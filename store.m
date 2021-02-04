@@ -730,7 +730,7 @@ memcached_printRow (struct tbuf* _out, u16 _tag, struct tbuf* _op)
 		{
 			struct MC_Object* m = _op->ptr;
 			const char*       k = m->data;
-			tbuf_printf (_out, "ADD_OR_REPLACE %.*s %.*s", ((int)m->klen), k, ((int)m->vlen), mc_o_val (m));
+			tbuf_printf (_out, "ADD_OR_REPLACE %u %.*s %.*s", m->exptime, ((int)m->klen), k, ((int)m->vlen), mc_o_val (m));
 			break;
 		}
 
