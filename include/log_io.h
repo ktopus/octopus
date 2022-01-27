@@ -297,7 +297,11 @@ struct shard_op {
 	struct shard_op_aux aux[0];
 } __attribute__((packed));
 
-bool our_shard(const struct shard_op *sop);
+/**
+ * @brief Определяем, является ли данный инстанс octopus одним из пиров
+ *        для данной конфигурации шарда
+ */
+bool our_shard (const struct shard_op* _sop);
 
 @protocol Executor
 - (id) init;
@@ -576,7 +580,10 @@ int read_log(const char *filename, void (*handler)(struct tbuf *out, u16 tag, st
 void print_row(struct tbuf *out, const struct row_v12 *row,
 	       void (*handler)(struct tbuf *out, u16 tag, struct tbuf *row));
 
-struct octopus_cfg_peer *cfg_peer_by_name(const char *name);
+/**
+ * @brief Получить конфигурацию заданного пира по его имени
+ */
+struct octopus_cfg_peer* cfg_peer_by_name (const char* _name);
 
 @interface DefaultExecutor : Object {
 @public

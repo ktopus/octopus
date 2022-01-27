@@ -414,52 +414,132 @@ local(struct iproto_ingress_svc *io, struct iproto *msg, struct iproto_handler *
 	return 1;
 }
 
+/**
+ * @brief Диспетчер IProto-команд
+ */
 static int
-classify(struct iproto_ingress_svc *io, struct iproto *msg)
+classify (struct iproto_ingress_svc* _io, struct iproto* _msg)
 {
-	struct shard_route *route;
-	struct iproto_handler *ih;
-	struct iproto *orig_msg = msg;
-	struct iproto_egress *proxy;
-	Shard<Shard> *shard;
-	@try {
+	@try
+	{
+		//
+		// Если команда была прислана другим инстансом octopus, то
+		// распаковываем пересланную команду
+		//
+		struct iproto* msg = _msg;
 		if (msg->msg_code == MSG_IPROXY)
-			msg++; // unwrap
+			++msg;
+
+		say_debug2 ("%s:%s peer:%s op:0x%x sync:%u",
+					__func__, ((msg == _msg) ? "" : " PROXED FROM"),
+					net_fd_name (_io->fd), msg->msg_code, msg->sync);
+
+		//
+		// Проверяем идентификатор шарда
+		//
+		if (msg->shard_id >= nelem (shard_rt))
+			return error (_io, msg, ERR_CODE_NONMASTER, "no such shard");
+
+		//
+		// Устанавливаем индекс обрабатываемого шарда для нити
+		//
 		fiber->ushard = msg->shard_id;
-		say_debug2("%s: %s peer:%s op:0x%x sync:%u  ", __func__, msg == orig_msg ? "" : "PROXY",
-			   net_fd_name(io->fd), msg->msg_code, msg->sync);
-		if (unlikely(msg->shard_id > nelem(shard_rt)))
-			return error(io, msg, ERR_CODE_NONMASTER, "no such shard");
-		route = shard_rt + msg->shard_id;
-		proxy = route->proxy;
-		shard = route->shard;
-		if (unlikely(shard && (shard->loading || !shard->executor)))
+
+		//
+		// Параметры обрабатываемого шарда
+		//
+		struct shard_route*   route = &shard_rt[msg->shard_id];
+		struct iproto_egress* proxy = route->proxy;
+		Shard<Shard>*         shard = route->shard;
+
+		//
+		// Если шард находится в состоянии загрузки или у него нет
+		// обработчика, то блокируем его обработку
+		//
+		if (shard && (shard->loading || !shard->executor))
 			shard = nil;
 
-		ih = service_find_code(io->service, msg->msg_code);
-		if (ih->flags & IPROTO_LOCAL)
-			goto local;
-		if (orig_msg == msg) { /* not via proxy */
-			if (proxy && (shard == nil || ih->flags & IPROTO_ON_MASTER)) {
-				if (proxy == (void *)0x1)
-					return error(io, msg, ERR_CODE_NONMASTER, "replica is readonly");
-				return !!iproto_proxy_send(proxy, io, MSG_IPROXY, msg, NULL, 0);
+		//
+		// Ищем обработчик команды
+		//
+		struct iproto_handler* ih = service_find_code (_io->service, msg->msg_code);
+
+		//
+		// Если для данной команды не установлен флаг только локальной её
+		// обработки (то есть команду можно проксировать на мастер)
+		//
+		if ((ih->flags&IPROTO_LOCAL) == 0)
+		{
+			//
+			// Если команда не была проксирована на данный инстанс octopus
+			//
+			if (msg == _msg)
+			{
+				//
+				// Если для шарда задан мастер и шард либо заблокирован либо
+				// отсутствует, либо данную команду может обработать только
+				// мастер
+				//
+				if (proxy && (!shard || (ih->flags&IPROTO_ON_MASTER)))
+				{
+					//
+					// Проверяем, что адрес мастера не является "пустышкой"
+					//
+					if (proxy == (void*)0x1)
+						return error (_io, msg, ERR_CODE_NONMASTER, "replica is readonly");
+
+					//
+					// Проксируем команду на мастер
+					//
+					return !!iproto_proxy_send (proxy, _io, MSG_IPROXY, msg, NULL, 0);
+				}
+
+				//
+				// Если шард на данном инстасе octopus заблокирован или отсутствует,
+				// то команду обработать невозможно
+				//
+				if (!shard)
+					return error (_io, msg, ERR_CODE_NONMASTER, "no such shard");
 			}
-			if (shard == nil)
-				return error(io, msg, ERR_CODE_NONMASTER, "no such shard");
-		} else {
-			if (shard == nil || (proxy && ih->flags & IPROTO_ON_MASTER))
-				return error(io, msg, ERR_CODE_NONMASTER, "route loop");
+			//
+			// Если команда была проксирована с другого инстанса octopus
+			//
+			else
+			{
+				//
+				// Если шард данном инстансе octopus заблокирован либо отсутствует или
+				// задан мастер (то есть данный инстанс octopus для данного шарда является
+				// слэйвом) и при этом команду может обработать только мастер, то сообщаем
+				// о проблеме с неверной маршрутизацией команды
+				//
+				if (!shard || (proxy && (ih->flags&IPROTO_ON_MASTER)))
+					return error (_io, msg, ERR_CODE_NONMASTER, "route loop");
+			}
+
+			//
+			// Если команда может быть обработана только на мастере (и при этом данный
+			// инстанс octopus и является мастером, что гарантируется предыдущими
+			// проверками) и при этом заблокирована запись в журнал транзакций, то
+			// сообщаем, что команда не может быть выполнена, так как инстанс находится
+			// в режиме "только-чтение"
+			//
+			if ((ih->flags&IPROTO_ON_MASTER) && !recovery->writer)
+				return error (_io, msg, ERR_CODE_NONMASTER, "replica is readonly");
 		}
-		if (ih->flags & IPROTO_ON_MASTER && recovery->writer == nil)
-			return error(io, msg, ERR_CODE_NONMASTER, "replica is readonly");
-	local:
-		return local(io, msg, ih);
+
+		//
+		// Запускаем локальную обработку команды
+		//
+		return local (_io, msg, ih);
 	}
-	@finally {
+	//
+	// При любом исходе обработки сбрасываем индекс текущего шарда для
+	// нити в неопределённое значение
+	//
+	@finally
+	{
 		fiber->ushard = -1;
 	}
-
 }
 
 static void

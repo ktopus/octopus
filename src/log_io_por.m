@@ -202,13 +202,40 @@ submit:(const void *)data len:(u32)len tag:(u16)tag
 - (void)
 adjust_route
 {
-	if ([self master] && recovery->writer) {
-		update_rt(self->id, self, NULL);
+	//
+	// Если данный инстанс octopus стал мастером
+	//
+	if ([self master] && recovery->writer)
+	{
+		//
+		// Отключаем перенаправление команд на мастер
+		//
+		update_rt (self->id, self, NULL);
+
+		//
+		// Обновляем свой статус
+		//
 		[self status_update:"primary"];
-		struct feeder_param empty = { .addr = { .sin_family = AF_UNSPEC } };
+
+		//
+		// Отключаем репликацию
+		//
+		struct feeder_param empty = {.addr = {.sin_family = AF_UNSPEC}};
 		[remote set_feeder:&empty];
-	} else {
-		update_rt(self->id, self, dummy ? "<dummy_addr>" : peer[0]);
+	}
+	//
+	// Если данный инстанс становится слейвом
+	//
+	else
+	{
+		//
+		// Включаем перенаправление команд на мастер
+		//
+		update_rt (self->id, self, dummy ? "<dummy_addr>" : peer[0]);
+
+		//
+		// Включаем репликацию данных с мастера
+		//
 		if (recovery->writer)
 			[self remote_hot_standby];
 		else

@@ -58,59 +58,81 @@ i64 fold_scn = 0;
 static void recovery_iproto_ignore(void);
 static void recovery_iproto(void);
 
-
 bool
-our_shard(const struct shard_op *sop)
+our_shard (const struct shard_op* _sop)
 {
-	for (int i = 0; i < nelem(sop->peer); i++)
-		if (strcmp(sop->peer[i], cfg.hostname) == 0)
+	for (int i = 0; i < nelem (_sop->peer); ++i)
+	{
+		if (strncmp (_sop->peer[i], cfg.hostname, 16) == 0)
 			return true;
+	}
+
 	return false;
 }
 
 struct octopus_cfg_peer *
-cfg_peer_by_name(const char *name)
+cfg_peer_by_name (const char* _name)
 {
-	for (struct octopus_cfg_peer **c = cfg.peer; *c; c++)
-		if (strcmp(name, (*c)->name) == 0)
+	for (struct octopus_cfg_peer **c = cfg.peer; *c; ++c)
+	{
+		if (strcmp (_name, (*c)->name) == 0)
 			return *c;
+	}
+
 	return NULL;
 }
 
+/**
+ * @brief Преобразовать имя и тип порта в адрес
+ */
 const struct sockaddr_in *
-peer_addr(const char *name, enum port_type port_type)
+peer_addr (const char* _name, enum port_type _port_type)
 {
 	static struct sockaddr_in sin;
-	struct octopus_cfg_peer *c = cfg_peer_by_name(name);
 
-	if (c == NULL)
-		return NULL;
-	if (atosin(c->addr, &sin) == -1)
-		return NULL;
-	switch (port_type) {
-	case PORT_PRIMARY:
-		break;
-	case PORT_REPLICATION:
-		if (c->replication_port > 0)
-			sin.sin_port = htons(c->replication_port);
-		break;
+	struct octopus_cfg_peer* c = cfg_peer_by_name (_name);
+	if (c)
+	{
+		if (atosin (c->addr, &sin) == 0)
+		{
+			if ((_port_type == PORT_REPLICATION) && (c->replication_port > 0))
+				sin.sin_port = htons (c->replication_port);
+
+			return &sin;
+		}
 	}
-	return &sin;
+
+	return NULL;
 }
 
 void
 update_rt (int _shard_id, Shard<Shard>* _shard, const char* _master_name)
 {
-	static struct msg_void_ptr msg;
+	//
+	// Сообщение "пустышка". Нужно только для того, чтобы использовать
+	// очередь в качестве сигнального объекта
+	//
+	static struct msg_void_ptr dummy_msg;
 
+	//
 	// FIXME: do a broadcast after change local destinations
+	//
+
+	//
+	// Шард, маршрут которого обновляется
+	//
 	struct shard_route* route = &shard_rt[_shard_id];
 
+	//
+	// Определяем адрес мастера для данного шарда
+	//
+	// Адрес определяется только если задано имя мастера и оно не является
+	// специальным именем: <dummy_addr>
+	//
 	const struct sockaddr_in* addr = NULL;
 	if (_master_name && (strcmp (_master_name, "<dummy_addr>") != 0))
 	{
 		addr = peer_addr (_master_name, PORT_PRIMARY);
-
 		if (!addr)
 		{
 			say_error ("Unknown peer %s, ignoring shard %i route update", _master_name, _shard_id);
@@ -118,23 +140,30 @@ update_rt (int _shard_id, Shard<Shard>* _shard, const char* _master_name)
 		}
 	}
 
+	//
+	// Переинициализируем шард и маршрут к мастеру
+	//
 	route->shard = _shard;
 	route->proxy = NULL;
 
+	//
+	// Если задано имя мастера
+	//
 	if (_master_name)
 	{
+		//
+		// Если в качестве мастера задан <dummy_addr>, то устанавливаем адрес
+		// мастера в специальное значение
+		//
 		if (!addr)
 		{
 			assert (_shard->dummy);
 			route->proxy = (void*)0x1; // FIXME: dummy struct;
-
 			goto exit;
 		}
 
 		//
-		// FIXME: распределяем, но никогда не удаляем. Это замена статического
-		//        контекста, когда сервер падал на segfault из-за отсутствия пула
-		//        распределения памяти
+		// Инициализируем статический контекст для управления памятью
 		//
 		static struct netmsg_pool_ctx* ctx = NULL;
 		if (!ctx)
@@ -143,166 +172,352 @@ update_rt (int _shard_id, Shard<Shard>* _shard, const char* _master_name)
 			netmsg_pool_ctx_init (ctx, "proxy_pool", 64*1024);
 		}
 
+		//
+		// Настраиваем маршрутизацию команд на мастер
+		//
 		route->proxy = iproto_remote_add_peer (NULL, addr, ctx); // will check for existing connect
 	}
 
 exit:
-	if ((_shard == nil) || _shard->loading)
+	//
+	// Если данный шард не сконфигурирован или находится в процессе
+	// загрузки, то ничего больше не делаем
+	//
+	if (!_shard || _shard->loading)
 		return;
 
+	//
+	// Если данная машина является мастером для шарда
+	//
 	if (cfg.hostname && (strcmp (_shard->peer[0], cfg.hostname) == 0))
 	{
 		shard_log ("route update, force notify", _shard_id);
 
-		if (msg.link.tqe_prev == NULL)
-			mbox_put (&recovery->rt_notify_mbox, &msg, link);
+		//
+		// Если сигнал об обновлении конфигурации ещё не отправлялся,
+		// то отправляем его, чтобы инстанс немедленно разослал информацию
+		// о её изменении
+		//
+		if (dummy_msg.link.tqe_prev == NULL)
+			mbox_put (&recovery->rt_notify_mbox, &dummy_msg, link);
 	}
 }
 
-void
-update_rt_notify(va_list ap __attribute__((unused)))
+/**
+ * @brief Процедура периодической рассылки сообщений о конфигурации шардов
+ *        данного инстанса octopus по всем машинам (пирам) кластера
+ */
+static void
+update_rt_notify (va_list)
 {
-	int sock = socket(AF_INET, SOCK_DGRAM, 0);
-	if (sock == -1) {
-		say_syserror("socket");
+	//
+	// Сокет для рассылки UDP-сообщений
+	//
+	int sock = socket (AF_INET, SOCK_DGRAM, 0);
+	if (sock == -1)
+	{
+		say_syserror ("socket");
 		return;
 	}
 
-	int peer_count = 0;
-	for (struct octopus_cfg_peer **p = cfg.peer; *p; p++)
-		if (strcmp((*p)->name, cfg.hostname) != 0)
-			peer_count++;
+	//
+	// Копируем имя хоста из блока памяти динамически определяемого
+	// размера в блок памяти фиксированного размера (требование
+	// протокола)
+	//
+	// Копируем имя хоста один раз в начале процедуры, так как данный
+	// параметр не может меняться в процессе работы программы
+	//
+	char hostname[16];
+	strncpy (hostname, cfg.hostname, sizeof (hostname));
 
-	struct sockaddr_in *buf = calloc(peer_count + 1, sizeof(*buf));
-	struct sockaddr_in *paddr = buf;
-	for (struct octopus_cfg_peer **p = cfg.peer; *p; p++) {
-		if (strcmp((*p)->name, cfg.hostname) == 0)
+	//
+	// Подсчитываем общее число пиров в кластере (себя не считаем) для
+	// распределения блока памяти нужного размера
+	//
+	int peer_count = 0;
+	for (struct octopus_cfg_peer** p = cfg.peer; *p; ++p)
+	{
+		if (strcmp ((*p)->name, hostname) != 0)
+			++peer_count;
+	}
+
+	//
+	// Распределяем на стеке память под адреса пиров
+	//
+	struct sockaddr_in peers[peer_count];
+
+	//
+	// Инициализируем адреса с подсчётом их количества (количество адресов
+	// может быть меньше количества пиров из конфигурации за счёт ошибок в
+	// написании адреса)
+	//
+	peer_count = 0;
+	for (struct octopus_cfg_peer** p = cfg.peer; *p; ++p)
+	{
+		//
+		// Себя пропускаем
+		//
+		if (strcmp ((*p)->name, hostname) == 0)
 			continue;
-		const struct sockaddr_in *addr = peer_addr((*p)->name, PORT_PRIMARY);
-		if (!addr || addr->sin_family == AF_UNSPEC) {
-			say_error("bad peer addr %s", (*p)->name);
+
+		//
+		// Адрес пира (возвращается адрес статической переменной, так что
+		// освобождение памяти не требуется). Некорректные адреса пропускаем
+		//
+		const struct sockaddr_in* addr = peer_addr ((*p)->name, PORT_PRIMARY);
+		if (!addr || (addr->sin_family == AF_UNSPEC))
+		{
+			say_error ("bad peer addr %s", (*p)->name);
 			continue;
 		}
-		*paddr++ = *addr;
+
+		//
+		// Добавляем корректный адрес в массив адресов
+		//
+		peers[peer_count++] = *addr;
 	}
-	paddr->sin_family = AF_UNSPEC;
 
-	for (;;) {
-		mbox_timedwait(&recovery->rt_notify_mbox, 1, 1);
-		mbox_clear(&recovery->rt_notify_mbox);
+	//
+	// Начинаем периодическую рассылку сообщений о конфигурации шардов
+	//
+	// Список пиров в конфигурации обозначен как "только-чтение" и не может
+	// меняться в процессе работы программы. Поэтому загружаем его один
+	// раз при старте процедуры
+	//
+	for (;;)
+	{
+		//
+		// Ждём либо сигнала о необходимости разослать изменённую конфигурацию
+		// шардов либо истечения заданного периода времени. Поскольку конкретное
+		// содержание сообщения в очереди нас не интересует, то сразу зачищаем
+		// очередь от всех сообщений
+		//
+		mbox_timedwait (&recovery->rt_notify_mbox, 1, 1);
+		mbox_clear (&recovery->rt_notify_mbox);
 
-		if (recovery->writer == nil)
+		//
+		// Если журнала для записи команд нет, то ничего не рассылаем
+		//
+		if (!recovery->writer)
 			continue;
 
-		for (int i = 0; i < nelem(shard_rt); i++) {
-			if (shard_rt[i].shard == nil ||
-			    shard_rt[i].shard->executor == nil ||
-			    shard_rt[i].lock.locked)
+		//
+		// Рассылаем по всем пирам текущую конфигурацию шардов
+		//
+		for (int i = 0; i < nelem (shard_rt); ++i)
+		{
+			//
+			// Пропускаем неинициализированные или заблокированные шарды
+			//
+			if (!shard_rt[i].shard || !shard_rt[i].shard->executor || shard_rt[i].lock.locked)
 				continue;
 
-			id<Shard> shard = shard_rt[i].shard;
-			char hostname[16];
-			strncpy(hostname, cfg.hostname, 16);
-			i64 scn = [shard scn];
-			struct shard_op *sop = [shard snapshot_header];
-			struct iproto header = { .msg_code = MSG_SHARD,
-						 .shard_id = [shard id],
-						 .data_len = sizeof(hostname) +
-							     sizeof(scn) +
-							     sizeof(*sop)};
-			struct iovec iov[] = { { &header, sizeof(header) },
-					       { hostname, 16 },
-					       { &scn, sizeof(scn) },
-					       { sop, sizeof(*sop) } };
-			struct msghdr msg = (struct msghdr){
-				.msg_namelen = sizeof(paddr[0]),
-				.msg_iov = iov,
-				.msg_iovlen = nelem(iov)
-			};
+			//
+			// Шард, для которого рассылается конфигурация
+			//
+			Shard<Shard>* shard = shard_rt[i].shard;
 
-			for (paddr = buf; paddr->sin_family != AF_UNSPEC; paddr++) {
-				msg.msg_name = paddr;
-				if (sendmsg(sock, &msg, 0) < 0)
-					say_syserror("sendmsg");
+			//
+			// Текущий счётчик журнала для шарда
+			//
+			i64 scn = [shard scn];
+
+			//
+			// Конфирурация шарда
+			//
+			struct shard_op* sop = [shard snapshot_header];
+
+			//
+			// Заголовок IProto-сообщения
+			//
+			struct iproto header = {.msg_code = MSG_SHARD,
+									.shard_id = [shard id],
+									.data_len = sizeof (hostname) + sizeof (scn) + sizeof (*sop)};
+
+			//
+			// Список блоков памяти, из которых будет собираться сообщение
+			//
+			struct iovec iov[] = {{&header, sizeof (header)},
+								  {hostname, sizeof (hostname)},
+								  {&scn, sizeof (scn)},
+								  {sop, sizeof (*sop)}};
+
+			//
+			// Сообщение для отправки пирам
+			//
+			struct msghdr msg = {.msg_namelen = sizeof (struct sockaddr_in), .msg_iov = iov, .msg_iovlen = nelem (iov)};
+
+			//
+			// Рассылаем сообщение о конфигурации шарда по всем пирам
+			//
+			for (int j = 0; j < peer_count; ++j)
+			{
+				msg.msg_name = &peers[j];
+				if (sendmsg (sock, &msg, 0) < 0)
+					say_syserror ("sendmsg");
 			}
 		}
 	}
 }
 
-static struct shard_op *
-validate_sop(struct netmsg_head *wbuf, const struct iproto *req, void *data, int len)
+/**
+ * @brief Вывод сообщения об ошибке в заданный буфер и лог
+ *
+ * Процедура, в которой используется данный макрос должна определять
+ * переменные _wbuf и _req
+ */
+#define sop_err(...) \
+	({ \
+		if (_wbuf) \
+			iproto_error_fmt (_wbuf, _req, ERR_CODE_ILLEGAL_PARAMS, __VA_ARGS__); \
+		say_error (__VA_ARGS__); \
+	})
+
+/**
+ * @brief Загрузка конфигурации шарда из заданного блока памяти с
+ *        проверкой её корректности
+ */
+static struct shard_op*
+validate_sop (struct netmsg_head* _wbuf, const struct iproto* _req, void* _data, int _len)
 {
-#define sop_err(...) ({							\
-		if (wbuf) iproto_error_fmt(wbuf, req, ERR_CODE_ILLEGAL_PARAMS, __VA_ARGS__); \
-		say_error(__VA_ARGS__);					\
-		})
-
-	if (len < sizeof(struct shard_op)) {
-		sop_err("sop: packet len is too small");
-		return NULL;
-	}
-	struct shard_op *sop = data;
-	if (sop->ver != 0) {
-		sop_err("sop: bad version");
-		return NULL;
-	}
-	if (!cfg.hostname || !cfg.peer || !cfg.peer[0]) {
-		sop_err("sop: cfg.hostname or cfg.peer unconfigured");
-		return NULL;
-	}
-
-	if (objc_lookUpClass(sop->mod_name) == Nil) {
-		sop_err("bad mod name '%s'", sop->mod_name);
-		return NULL;
-	}
-
-	if (strlen(sop->peer[0]) == 0) {
-		sop_err("sop: empty master");
-		return NULL;
-	}
-
-	for (int i = 0; i < nelem(sop->peer); i++) {
-		if (sop->peer[i][15] != 0) {
-			sop_err("sop: bad peer");
-			return NULL;
-		}
-		if (strlen(sop->peer[i]) == 0)
-			continue;
-		if (!cfg_peer_by_name(sop->peer[i])) {
-			sop_err("sop: unknown peer '%s'", sop->peer[i]);
-			return NULL;
-		}
-		for (int j = 0; j < i; j++) {
-			if (strcmp(sop->peer[i], sop->peer[j]) == 0) {
-				sop_err("sop: duplicate peer '%s'", sop->peer[i]);
-				return NULL;
-			}
-		}
-	}
-
-	if (sop->type == SHARD_TYPE_PART) {
-		if (strcmp(sop->peer[0], cfg.hostname) == 0) {
-			sop_err("sop: partial shard, bad master");
-			return NULL;
-		}
-		if (strcmp(sop->peer[1], cfg.hostname) != 0) {
-			sop_err("sop: partial shard, bad replica");
-			return NULL;
-		}
-		for (int i = 2; i < nelem(sop->peer); i++)
-			if (strlen(sop->peer[i]) != 0) {
-				sop_err("sop: partial shard, bad replica");
-				return NULL;
-			}
-	}
-
-	if (sop->type != SHARD_TYPE_PAXOS &&
-	    sop->type != SHARD_TYPE_POR &&
-	    sop->type != SHARD_TYPE_PART)
+	if (_len < sizeof (struct shard_op))
 	{
-		sop_err("sop: invalid shard type %i", sop->type);
+		sop_err ("sop: packet len is too small");
 		return NULL;
 	}
+
+	struct shard_op* sop = _data;
+
+	//
+	// Проверяем версию
+	//
+	if (sop->ver != 0)
+	{
+		sop_err ("sop: bad version");
+		return NULL;
+	}
+
+	//
+	// Проверяем локальную конфигурацию
+	//
+	if (!cfg.hostname || !cfg.peer || !cfg.peer[0])
+	{
+		sop_err ("sop: cfg.hostname or cfg.peer unconfigured");
+		return NULL;
+	}
+
+	//
+	// Проверяем наличие модуля, заданного в конфигурации шарда
+	//
+	if (!objc_lookUpClass (sop->mod_name))
+	{
+		sop_err ("bad mod name '%s'", sop->mod_name);
+		return NULL;
+	}
+
+	//
+	// Если для шарда не задан мастер
+	//
+	if (strlen (sop->peer[0]) == 0)
+	{
+		sop_err ("sop: empty master");
+		return NULL;
+	}
+
+	//
+	// Проверяем пиры шарда
+	//
+	for (int i = 0; i < nelem (sop->peer); ++i)
+	{
+		//
+		// Длина имени пира
+		//
+		size_t peer_len = strnlen (sop->peer[i], sizeof (sop->peer[i]));
+
+		//
+		// Имя пира должно завершаться символом '\0'
+		//
+		if (peer_len == sizeof (sop->peer[i]))
+		{
+			sop_err ("sop: bad peer");
+			return NULL;
+		}
+
+		//
+		// Если имя пира не задано, то пропускаем его
+		//
+		if (peer_len == 0)
+			continue;
+
+		//
+		// Если имя пира не может быть преобразовано в адрес
+		//
+		if (!cfg_peer_by_name (sop->peer[i]))
+		{
+			sop_err ("sop: unknown peer '%s'", sop->peer[i]);
+			return NULL;
+		}
+
+		//
+		// Проверяем список пиров на дубликаты
+		//
+		for (int j = 0; j < i; ++j)
+		{
+			if (strcmp (sop->peer[i], sop->peer[j]) == 0)
+			{
+				sop_err ("sop: duplicate peer '%s'", sop->peer[i]);
+				return NULL;
+			}
+		}
+	}
+
+	//
+	// Проверяем параметры "частичного" шарда
+	//
+	if (sop->type == SHARD_TYPE_PART)
+	{
+		//
+		// Данный инстанс octopus не может являться мастером
+		//
+		if (strcmp (sop->peer[0], cfg.hostname) == 0)
+		{
+			sop_err ("sop: partial shard, bad master");
+			return NULL;
+		}
+
+		//
+		// Данный инстанс octopus обязательно должен быть вторым
+		// пиром
+		//
+		if (strcmp (sop->peer[1], cfg.hostname) != 0)
+		{
+			sop_err ("sop: partial shard, bad replica");
+			return NULL;
+		}
+
+		//
+		// Все остальные пиры данного шарда должны быть пустыми
+		//
+		for (int i = 2; i < nelem (sop->peer); ++i)
+		{
+			if (strlen (sop->peer[i]) != 0)
+			{
+				sop_err ("sop: partial shard, bad replica");
+				return NULL;
+			}
+		}
+	}
+
+	//
+	// Проверяем корректность типа шарда
+	//
+	if ((sop->type != SHARD_TYPE_PAXOS) && (sop->type != SHARD_TYPE_POR) && (sop->type != SHARD_TYPE_PART))
+	{
+		sop_err ("sop: invalid shard type %i", sop->type);
+		return NULL;
+	}
+
 	return sop;
 }
 
@@ -435,12 +650,18 @@ shard_op_create:(int)shard_id sop:(struct shard_op *)sop
 }
 
 - (void)
-shard_op_alter_peer:(Shard<Shard> *)shard sop:(struct shard_op *)sop
+shard_op_alter_peer:(Shard<Shard>*)_shard sop:(struct shard_op*)_sop
 {
-	if ([shard submit:sop len:sizeof(*sop) tag:shard_alter|TAG_SYS] != 1)
-		iproto_raise(ERR_CODE_UNKNOWN_ERROR, "unable write wal row");
+	//
+	// Пишем новую конфигурацию шарда в журнал
+	//
+	if ([_shard submit:_sop len:sizeof (*_sop) tag:shard_alter|TAG_SYS] != 1)
+		iproto_raise (ERR_CODE_UNKNOWN_ERROR, "unable write wal row");
 
-	[shard alter:sop];
+	//
+	// Реальное изменение конфигурации шарда делает сам шард
+	//
+	[_shard alter:_sop];
 }
 
 - (void)
@@ -913,256 +1134,470 @@ status
 	return cfg.hostname;
 }
 
-
+/**
+ * @brief Индекс пира в данной конфигурации шарда
+ */
 static int
-peer_idx(const struct shard_op *sop, const char *peer)
+peer_idx (const struct shard_op* _sop, const char* _peer)
 {
-	for (int i = 0; i < nelem(sop->peer); i++)
-		if (memcmp(sop->peer[i], peer, 16) == 0)
+	for (int i = 0; i < nelem (_sop->peer); ++i)
+	{
+		if (strncmp (_sop->peer[i], _peer, 16) == 0)
 			return i;
+	}
+
 	return -1;
 }
 
-void
-iproto_shard_cb(struct netmsg_head *wbuf, struct iproto *req)
+/**
+ * @name Команды управления шардами
+ */
+/** @{*/
+#define SHARD_CMD_CREATE_SHARD 0
+#define SHARD_CMD_DELETE_SHARD 1
+#define SHARD_CMD_UPGRADE_DUMMY_SHARD 2
+#define SHARD_CMD_ADD_PEER 3
+#define SHARD_CMD_REMOVE_PEER 4
+#define SHARD_CMD_SET_MASTER_PEER 5
+#define SHARD_CMD_CHANGE_SHARD_TYPE 6
+/** @}*/
+
+/**
+ * @brief Управление шардами через протокол IProto
+ */
+static void
+iproto_shard_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 {
-	struct tbuf data = TBUF(req->data, req->data_len, NULL);
+	//
+	// Инициализируем буфер для чтения данных запроса
+	//
+	struct tbuf data = TBUF (_req->data, _req->data_len, NULL);
+
+	//
+	// Идентификатор шарда
+	//
+	int shard_id = _req->shard_id;
+	if (shard_id > nelem (shard_rt))
+		iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "shard_id too big");
+
+	//
+	// Версия протокола
+	//
 	int version = read_u8(&data);
-	int cmd = read_u8(&data);
-	int shard_id = req->shard_id;
-
 	if (version != 1)
-		iproto_raise(ERR_CODE_ILLEGAL_PARAMS, "bad version");
-	if (shard_id > nelem(shard_rt))
-		iproto_raise(ERR_CODE_ILLEGAL_PARAMS, "shard_id too big");
+		iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "bad version");
 
-	struct shard_route *route = shard_rt + shard_id;
+	//
+	// Субкоманда управления шардами
+	//
+	int cmd = read_u8(&data);
 
-	char *peer;
-	struct shard_op *sop;
-	int i;
+	//
+	// Шард, к которому будет применена команда
+	//
+	struct shard_route* route = &shard_rt[shard_id];
 
-	if (cmd == 0) {
+	//
+	// Обработка команды создания шарда
+	//
+	if (cmd == SHARD_CMD_CREATE_SHARD)
+	{
 		if (route->shard || route->proxy) // FIXME: race
-			iproto_raise(ERR_CODE_ILLEGAL_PARAMS, "shard already exists");
+			iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "shard already exists");
 
 		if (shard_rt[0].shard && shard_rt[0].shard->dummy)
-			iproto_raise(ERR_CODE_ILLEGAL_PARAMS, "can't create shards while dummy shard exists");
+			iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "can't create shards while dummy shard exists");
 
-		sop = &(struct shard_op){ .type = read_u8(&data) };
-		strncpy(sop->mod_name, [recovery->default_exec_class name], 16);
+		struct shard_op sop;
+		sop.type = read_u8 (&data);
+		strncpy (sop.mod_name, [recovery->default_exec_class name], 16);
 
-		switch (sop->type) {
-		case SHARD_TYPE_POR:
-			strcpy(sop->peer[0], cfg.hostname);
-			for (i = 1; i < nelem(sop->peer); i++)
-				strcpy(sop->peer[i], read_bytes(&data, 16));
-			break;
-		case SHARD_TYPE_PAXOS:
-			strcpy(sop->peer[0], cfg.hostname);
-			for (i = 1; i < 3; i++)
-				strcpy(sop->peer[i], read_bytes(&data, 16));
-			break;
-		case SHARD_TYPE_PART:
-			strcpy(sop->peer[0], read_bytes(&data, 16));
-			strcpy(sop->peer[1], cfg.hostname);
-			break;
-		default:
-			iproto_raise_fmt(ERR_CODE_ILLEGAL_PARAMS, "bad shard type %i", sop->type);
-		}
-		for (i = 0; i < nelem(sop->peer); i++) {
-			if (*sop->peer[i] &&
-			    peer_addr(sop->peer[i], PORT_PRIMARY) == NULL)
-				iproto_raise(ERR_CODE_ILLEGAL_PARAMS, "unknown peer");
+		switch (sop.type)
+		{
+			case SHARD_TYPE_POR:
+				strncpy (sop.peer[0], cfg.hostname, 16);
+				for (int i = 1; i < nelem (sop.peer); ++i)
+					strncpy (sop.peer[i], read_bytes (&data, 16), 16);
+				break;
+
+			case SHARD_TYPE_PAXOS:
+				strncpy (sop.peer[0], cfg.hostname, 16);
+				for (int i = 1; i < 3; ++i)
+					strncpy (sop.peer[i], read_bytes (&data, 16), 16);
+				break;
+
+			case SHARD_TYPE_PART:
+				strncpy (sop.peer[0], read_bytes (&data, 16), 16);
+				strncpy (sop.peer[1], cfg.hostname, 16);
+				break;
+
+			default:
+				iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "bad shard type %i", sop.type);
 		}
 
-		if (validate_sop(wbuf, req, sop, sizeof(*sop))) {
-			[recovery shard_op_create:shard_id sop:sop];
-			iproto_reply_small(wbuf, req, ERR_CODE_OK);
+		for (int i = 0; i < nelem (sop.peer); ++i)
+		{
+			if (*sop.peer[i] && (peer_addr (sop.peer[i], PORT_PRIMARY) == NULL))
+				iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "unknown peer");
 		}
+
+		if (validate_sop (_wbuf, _req, &sop, sizeof (sop)))
+		{
+			[recovery shard_op_create:shard_id sop:&sop];
+			iproto_reply_small (_wbuf, _req, ERR_CODE_OK);
+		}
+
 		return;
 	}
 
-	if (route->proxy) {
-		struct iproto_ingress *ingress = container_of(wbuf, struct iproto_ingress, wbuf);
-		iproto_proxy_send(route->proxy, ingress, MSG_IPROXY, req, NULL, 0);
+	//
+	// Если данный инстанс octopus не является мастером, то перенаправляем
+	// команду на мастер
+	//
+	if (route->proxy)
+	{
+		struct iproto_ingress* ingress = container_of (_wbuf, struct iproto_ingress, wbuf);
+		iproto_proxy_send (route->proxy, ingress, MSG_IPROXY, _req, NULL, 0);
 		return;
 	}
 
-	Shard<Shard> *shard = route->shard;
-
+	//
+	// Шард, для которого пришла команда
+	//
+	Shard<Shard>* shard = route->shard;
 	if (!shard)
-		iproto_raise(ERR_CODE_ILLEGAL_PARAMS, "no such shard");
+		iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "no such shard");
 	if (shard->loading)
-		iproto_raise(ERR_CODE_ILLEGAL_PARAMS, "shard is loading");
-	if (cmd !=2 && strcmp(shard->peer[0], cfg.hostname) != 0)
-		iproto_raise(ERR_CODE_ILLEGAL_PARAMS, "not master");
-	sop = [shard snapshot_header];
+		iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "shard is loading");
+	if ((cmd != SHARD_CMD_UPGRADE_DUMMY_SHARD) && (strcmp (shard->peer[0], cfg.hostname) != 0))
+		iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "not master");
 
-	if (cmd == 6) { /* change type */
-		char type = read_u8(&data);
+	//
+	// Текущая конфигурация шарда
+	//
+	struct shard_op* sop = [shard snapshot_header];
 
-		if (sop->type == SHARD_TYPE_POR && type == SHARD_TYPE_PAXOS) {
-			if (peer_idx(sop, (char[16]){0}) != 3)
-				iproto_raise(ERR_CODE_ILLEGAL_PARAMS, "bad peer count");
-		} else if (sop->type == SHARD_TYPE_POR && type == SHARD_TYPE_PART) {
-			if (peer_idx(sop, (char[16]){0}) != 2)
-				iproto_raise(ERR_CODE_ILLEGAL_PARAMS, "bad peer count");
-		} else
-			iproto_raise(ERR_CODE_ILLEGAL_PARAMS, "unsuported type change");
+	//
+	// Изменить тип шарда
+	//
+	if (cmd == SHARD_CMD_CHANGE_SHARD_TYPE)
+	{
+		char type = read_u8 (&data);
+
+		if ((sop->type == SHARD_TYPE_POR) && (type == SHARD_TYPE_PAXOS))
+		{
+			if (peer_idx (sop, "\0") != 3)
+				iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "bad peer count");
+		}
+		else if ((sop->type == SHARD_TYPE_POR) && (type == SHARD_TYPE_PART))
+		{
+			if (peer_idx (sop, "\0") != 2)
+				iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "bad peer count");
+		}
+		else
+		{
+			iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "unsuported type change");
+		}
+
 		[recovery shard_op_alter_type:shard type:type];
-		iproto_reply_small(wbuf, req, ERR_CODE_OK);
+		iproto_reply_small (_wbuf, _req, ERR_CODE_OK);
 		return;
 	}
 
-	if (sop->type != SHARD_TYPE_POR && !(sop->type == SHARD_TYPE_PART && cmd == 5))
-		iproto_raise(ERR_CODE_ILLEGAL_PARAMS, "unsupported");
+	if ((sop->type != SHARD_TYPE_POR) && !((sop->type == SHARD_TYPE_PART) && (cmd == SHARD_CMD_SET_MASTER_PEER)))
+		iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "unsupported");
 
-	switch (cmd) {
-	case 1: /* delete */
-		if (peer_idx(sop, (char[16]){0}) != 1)
-			iproto_raise(ERR_CODE_ILLEGAL_PARAMS, "can't delete shard with replicas");
-		update_rt(shard->id, nil, NULL);
-		[shard release];
-		[recovery request_snapshot]; // FIXME: do a proper WAL write
-		break;
-	case 2: /* upgrade dummy */
-		if (!shard->dummy)
-			iproto_raise(ERR_CODE_ILLEGAL_PARAMS, "not dummy");
-		if (!cfg.hostname)
-			iproto_raise(ERR_CODE_ILLEGAL_PARAMS, "hostname is not configured");
+	switch (cmd)
+	{
+		case SHARD_CMD_DELETE_SHARD:
+			if (peer_idx (sop, "\0") != 1)
+				iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "can't delete shard with replicas");
 
-		shard->dummy = false;
-		strcpy(shard->peer[0], cfg.hostname);
-		[recovery request_snapshot];
-		break;
-	case 3: /* add peer */
-		peer = read_bytes(&data, 16);
-		if (peer_addr(peer, PORT_PRIMARY) == NULL)
-			iproto_raise(ERR_CODE_ILLEGAL_PARAMS, "unknown peer");
-		if (peer_idx(sop, peer) == -1) {
-			i = peer_idx(sop, (char[16]){0});
+			update_rt (shard->id, nil, NULL);
+			[shard release];
+			[recovery request_snapshot]; // FIXME: do a proper WAL write
+			break;
+
+		case SHARD_CMD_UPGRADE_DUMMY_SHARD:
+			if (!shard->dummy)
+				iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "not dummy");
+			if (!cfg.hostname)
+				iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "hostname is not configured");
+
+			shard->dummy = false;
+			strncpy (shard->peer[0], cfg.hostname, 16);
+			[recovery request_snapshot];
+			break;
+
+		case SHARD_CMD_ADD_PEER:
+		{
+			char* peer = read_bytes (&data, 16);
+			if (peer_addr (peer, PORT_PRIMARY) == NULL)
+				iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "unknown peer");
+			if (peer_idx (sop, peer) == -1)
+			{
+				int i = peer_idx (sop, "\0");
+				if (i == -1)
+					iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "too many peers for shard");
+				strncpy (sop->peer[i], peer, 16);
+				[recovery shard_op_alter_peer:shard sop:sop];
+			}
+			break;
+		}
+
+		case SHARD_CMD_REMOVE_PEER:
+		{
+			char* peer = read_bytes (&data, 16);
+
+			int i = peer_idx (sop, peer);
+			if (i != -1)
+			{
+				for (; i < nelem (sop->peer) - 1; ++i)
+					memcpy (sop->peer[i], sop->peer[i + 1], 16);
+				memset (sop->peer[nelem (sop->peer) - 1], 0, 16);
+				[recovery shard_op_alter_peer:shard sop:sop];
+			}
+			break;
+		}
+
+		case SHARD_CMD_SET_MASTER_PEER:
+		{
+			//
+			// Имя пира, который становится мастером
+			//
+			char* peer = read_bytes (&data, 16);
+
+			//
+			// Ищем индекс пира в конфигурации
+			//
+			int i = peer_idx (sop, peer);
+
+			//
+			// Если пир не найден
+			//
 			if (i == -1)
-				iproto_raise(ERR_CODE_ILLEGAL_PARAMS, "too many peers for shard");
-			memcpy(sop->peer[i], peer, 16);
+				iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "shard has no such peer");
+
+			//
+			// Если пир ещё не является мастером, то свапим найденный пир и
+			// мастер (0-й пир)
+			//
+			if (i > 0)
+			{
+				char tmp[16];
+				strncpy (tmp, sop->peer[0], 16);
+				strncpy (sop->peer[0], sop->peer[i], 16);
+				strncpy (sop->peer[i], tmp, 16);
+			}
+
+			//
+			// Устанавливаем новую конфигурацию шарда
+			//
 			[recovery shard_op_alter_peer:shard sop:sop];
+			break;
 		}
-		break;
-	case 4: /* remove peer */
-		peer = read_bytes(&data, 16);
-		i = peer_idx(sop, peer);
-		if (i != -1) {
-			for (; i < nelem(sop->peer) - 1; i++)
-				memcpy(sop->peer[i], sop->peer[i + 1], 16);
-			memset(sop->peer[nelem(sop->peer) - 1], 0, 16);
-			[recovery shard_op_alter_peer:shard sop:sop];
-		}
-		break;
-	case 5: /* set master */
-		peer = read_bytes(&data, 16);
-		i = peer_idx(sop, peer);
-		if (i == -1)
-			iproto_raise(ERR_CODE_ILLEGAL_PARAMS, "shard has no such peer");
-		char tmp[16];
-		memcpy(tmp, sop->peer[0], 16);
-		memcpy(sop->peer[0], sop->peer[i], 16);
-		memcpy(sop->peer[i], tmp, 16);
-		[recovery shard_op_alter_peer:shard sop:sop];
-		break;
-	default:
-		iproto_raise(ERR_CODE_ILLEGAL_PARAMS, "unknown cmd");
+
+		default:
+			iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "unknown cmd");
 	}
-	iproto_reply_small(wbuf, req, ERR_CODE_OK);
+
+	iproto_reply_small (_wbuf, _req, ERR_CODE_OK);
 }
 
+/**
+ * @brief Отдать в ответ текущую конфигурацию шардов
+ */
 static void
-iproto_shard_rt_cb(struct netmsg_head *wbuf, struct iproto *req)
+iproto_shard_rt_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 {
-	struct iproto_retcode *reply = iproto_reply(wbuf, req, 0);
+	static struct sockaddr_in none = { .sin_family = AF_UNSPEC };
 
-	int sz = sizeof(struct sockaddr_in);
-	struct sockaddr_in none = { .sin_family = AF_UNSPEC };
+	struct iproto_retcode* reply = iproto_reply (_wbuf, _req, 0);
+
 	char version = 0x01;
-
-	net_add_iov_dup(wbuf, &version, sizeof(version));
-	for (int i = 0; i < nelem(shard_rt); i++) {
-		struct shard_route *e = &shard_rt[i];
-		if (e->shard == nil && e->proxy == NULL)
-			net_add_iov_dup(wbuf, &none, sz);
+	net_add_iov_dup (_wbuf, &version, sizeof (version));
+	for (int i = 0; i < nelem (shard_rt); ++i)
+	{
+		struct shard_route* e = &shard_rt[i];
+		if ((e->shard == nil) && (e->proxy == NULL))
+			net_add_iov_dup (_wbuf, &none, sizeof (none));
 		else if (e->proxy)
-			net_add_iov_dup(wbuf, &e->proxy->ts.daddr, sz);
+			net_add_iov_dup (_wbuf, &e->proxy->ts.daddr, sizeof (e->proxy->ts.daddr));
 		else
-			net_add_iov_dup(wbuf, peer_addr(e->shard->peer[0], PORT_PRIMARY), sz);
+			net_add_iov_dup (_wbuf, peer_addr (e->shard->peer[0], PORT_PRIMARY), sizeof (struct sockaddr_in));
 	};
 
-	iproto_reply_fixup(wbuf, reply);
+	iproto_reply_fixup (_wbuf, reply);
 }
-static void
-iproto_shard_load_aux(va_list ap)
-{
-	int shard_id = va_arg(ap, int);
-	struct shard_op sop = *va_arg(ap, struct shard_op *);
 
-	Shard<Shard> *shard = nil;
-	struct shard_route *route = shard_rt + shard_id;
-	@try {
-		wlock(&route->lock);
-		assert(route->shard == nil);
-		shard = [recovery shard_create:shard_id scn:-1 sop:&sop];
+/**
+ * @brief Загрузить данные шарда на данный инстанс octopus'а
+ */
+static void
+iproto_shard_load_aux (va_list _ap)
+{
+	//
+	// Идентификатор загружаемого шарда
+	//
+	int shard_id = va_arg (_ap, int);
+
+	//
+	// Копируем конфигурацию шарда на стек
+	//
+	struct shard_op sop = *va_arg (_ap, struct shard_op*);
+
+	//
+	// Реплицируемый шард
+	//
+	struct shard_route* route = &shard_rt[shard_id];
+	assert (route->shard == nil);
+
+	@try
+	{
+		//
+		// Блокируем операции с шардом на время загрузки
+		//
+		wlock (&route->lock);
+
+		//
+		// Создаём шард. Присвоение route->shard и route->master будут
+		// выполнены в процесcе его создания при вызове update_rt
+		//
+		Shard* shard = [recovery shard_create:shard_id scn:-1 sop:&sop];
+
+		//
+		// Загружаем данные для шарда с мастера
+		//
 		[shard load_from_remote];
+
+		//
+		// Если шард успешно инициализирован и нормально фукционирует,
+		// то планируем сброс снапшота на диск, иначе удаляем шард
+		//
 		if (shard->executor)
 			[recovery request_snapshot];
 		else
 			[shard release];
 	}
-	@finally {
-		wunlock(&route->lock);
+	//
+	// При любом результате репликации разблокируем шард
+	//
+	@finally
+	{
+		wunlock (&route->lock);
 	}
 }
 
+/**
+ * @brief Обработчик входящих UDP-сообщений о конфигурации шардов
+ *
+ * UDP-сообщения используются только для нстройки маршрутизации команд для
+ * тех шардов, которые на размещаются на данном инстансе и для начальной
+ * загрузки данных на инстанс при создании шарда. Назначение мастера для
+ * слейвов выполняется в процессе обработки команды SHARD_CMD_SET_MASTER_PEER
+ * которая приходит на инстанс либо извне, либо при обработке журналов.
+ */
 static void
-iproto_shard_udpcb(const char *buf, ssize_t len, void *data __attribute__((unused)))
+iproto_shard_udpcb (const char* _buf, ssize_t _len, void*)
 {
-	struct iproto *req = (void *)buf;
-	if (len < sizeof(struct iproto) || sizeof(*req) + req->data_len != len)
+	//
+	// UDP-сообщение представляет собой сообщение в формате IProto
+	//
+	struct iproto* req = (void*)_buf;
+
+	//
+	// Проверяем корректность размера сообщения
+	//
+	if ((_len < sizeof (struct iproto)) || ((sizeof (*req) + req->data_len) != _len))
 		return;
-	if (req->data_len != 16 + sizeof(i64) + sizeof(struct shard_op))
+	if (req->data_len != (/*hostname*/16 + /*scn*/sizeof (i64) + /*sop*/sizeof (struct shard_op)))
 		return;
 
+	//
+	// Идентификатор шарда, для которого пришло сообщение
+	//
 	int shard_id = req->shard_id;
-	struct shard_route *route = &shard_rt[shard_id];
-	Shard<Shard> *shard = route->shard;
-	const char *peer_name = (char *)req->data;
-	i64 scn = *(i64 *)(req->data + 16);
-	struct shard_op *sop = validate_sop(NULL, NULL,
-					    req->data + 16 + sizeof(i64),
-					    req->data_len - 16 - sizeof(i64));
+
+	//
+	// Шард, к которому относится сообщение
+	//
+	struct shard_route* route = &shard_rt[shard_id];
+
+	//
+	// Имя octopus, который прислал сообщение
+	//
+	const char* peer_name = (const char*)req->data;
+
+	//
+	// Метка журнала на octopus, который прислал сообщение
+	//
+	i64 scn = *(i64*)(req->data + 16);
+
+	//
+	// Проверяем корректность присланной конфигурации шарда
+	//
+	struct shard_op* sop = validate_sop (NULL, NULL, req->data + 16 + sizeof (i64), req->data_len - 16 - sizeof (i64));
 	if (sop == NULL)
 		return;
 
-	if (route->lock.locked) {
-		say_debug("ignore route update, shard %i loading", shard_id);
-		return;
-	}
-
-	if (shard == nil) {
-		if (!our_shard(sop))
-			update_rt(shard_id, nil, sop->peer[0]);
-		else
-			fiber_create("load shard", iproto_shard_load_aux, shard_id, sop);
-		return;
-	}
-
-	if (!our_shard(sop)) {
-		// we must get shard_alter via replication
-		say_warn("route update from %s: shard %i master %s, FIXME ignoring delete request",
-			 peer_name, shard_id, sop->peer[0]);
-		return;
-	}
-	if (scn > [shard scn] && strcmp(shard->peer[0], sop->peer[0]) != 0)
+	//
+	// Если данный шард находится в состоянии загрузки данных с удалённой машины,
+	// то присланную конфигурацию не анализируем. Проанализируем её после загрузки
+	// данных, когда она будет прислана ещё раз
+	//
+	if (route->lock.locked)
 	{
-		say_warn("route update from %s: shard %i master %s, FIXME ignoring alter request",
-			 peer_name, shard_id, sop->peer[0]);
+		say_debug ("ignore route update, shard %i loading", shard_id);
+		return;
+	}
+
+	//
+	// Если на данной машине данный шард ещё не сконфигурирован
+	//
+	if (!route->shard)
+	{
+		//
+		// Если шард не размещается на данном octopus, то просто обновляем
+		// конфигурацию для перенаправления команд на мастер данного шарда
+		//
+		if (!our_shard (sop))
+			update_rt (shard_id, nil, sop->peer[0]);
+		//
+		// Иначе запускаем процедуру репликации шарда на данный octopus
+		//
+		else
+			fiber_create ("load shard", iproto_shard_load_aux, shard_id, sop);
+
+		return;
+	}
+
+	//
+	// Если шард сконфигурирован, но при этом мы не входим в список машин, на
+	// которых он должен размещаться, то выводим предупреждение
+	//
+	// FIXME: игнорировать запросы на удаление шарда?
+	//
+	if (!our_shard (sop))
+	{
+		// we must get shard_alter via replication
+		say_warn ("route update from %s: shard %i master %s, FIXME ignoring delete request", peer_name, shard_id, sop->peer[0]);
+		return;
+	}
+
+	//
+	// Если присланная метка журнала больше чем текущая метка журнала на данной машине
+	// и при этом данная машина НЕ является мастером, то выводим предупреждение
+	//
+	// FIXME: очень странное предупреждение, если данная машина не является мастером, то
+	//        это вполне нормально, что присланный scn (например с мастера) больше чем
+	//        имеющийся на данной машине, если данные ещё не доехали. А вот если данная
+	//        машина является мастером и получен scn больший, чем на данной машине, то
+	//        это косяк - шард надо переводить в режим "только чтение" и сигнализировать
+	//        админам, что в качестве мастера нужно назначать другую машину
+	//
+	if ((scn > [route->shard scn]) && (strncmp (route->shard->peer[0], sop->peer[0], 16) != 0))
+	{
+		say_warn ("route update from %s: shard %i master %s, FIXME ignoring alter request", peer_name, shard_id, sop->peer[0]);
 		return;
 	}
 }

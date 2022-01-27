@@ -151,29 +151,43 @@ init_id:(int)shard_id scn:(i64)scn_ sop:(const struct shard_op *)sop
 - (void)
 adjust_route
 {
+	//
+	// Реализуется в субклассах
+	//
 	abort();
 }
 
 - (void)
-alter:(struct shard_op *)sop
+alter:(struct shard_op*)_sop
 {
-	for (int i = 0; i < nelem(sop->peer); i++)
-		strncpy(peer[i], sop->peer[i], 16);
+	//
+	// Копируем новые имена пиров в шард
+	//
+	for (int i = 0; i < nelem (_sop->peer); ++i)
+		strncpy (peer[i], _sop->peer[i], 16);
+
+	//
+	// Если шард не находится в процессе загрузки, то переключаем
+	// перенаправление команд и репликацию данных
+	//
 	if (!loading)
 		[self adjust_route];
 }
 
-- (struct shard_op *)
+- (struct shard_op*)
 snapshot_header
 {
 	static struct shard_op op;
-	op = (struct shard_op){ .ver = 0,
-				.type = type,
-				.row_count = [executor snapshot_estimate],
-				.run_crc_log = run_crc_log };
-	strncpy(op.mod_name, [[(id)executor class] name], 16);
-	for (int i = 0; i < nelem(peer) && peer[i]; i++)
-		strncpy(op.peer[i], peer[i], 16);
+
+	op.ver         = 0;
+	op.type        = type;
+	op.row_count   = [executor snapshot_estimate];
+	op.run_crc_log = run_crc_log;
+	strncpy (op.mod_name, [[(id)executor class] name], 16);
+
+	for (int i = 0; i < nelem (peer) && peer[i]; ++i)
+		strncpy (op.peer[i], peer[i], 16);
+
 	return &op;
 }
 

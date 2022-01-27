@@ -102,7 +102,11 @@ extern struct shard_route shard_rt[MAX_SHARD];
 void update_rt(int shard_id, Shard<Shard> *shard, const char *peer_name);
 
 enum port_type { PORT_PRIMARY, PORT_REPLICATION };
-const struct sockaddr_in *peer_addr(const char *name, enum port_type port_type);
+
+/**
+ * @brief Преобразовать заданное имя пира в адрес
+ */
+const struct sockaddr_in* peer_addr (const char* _name, enum port_type _port_type);
 
 void shard_log(const char *msg, int shard_id);
 void route_info(const struct shard_route *route, struct tbuf *buf);
