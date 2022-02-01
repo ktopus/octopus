@@ -58,6 +58,8 @@ struct name {								\
 	(mbox)->msg_count = 0;						\
 })
 
+#define mbox_count(mbox) ((mbox)->msg_count)
+
 #define mbox_put(mbox, msg, link) ({					\
 	TAILQ_INSERT_TAIL(&(mbox)->msg_list, msg, link); 		\
 	(mbox)->msg_count++;						\

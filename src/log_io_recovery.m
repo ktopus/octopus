@@ -194,18 +194,25 @@ exit:
 		shard_log ("route update, force notify", _shard_id);
 
 		//
-		// Если сигнал об обновлении конфигурации ещё не отправлялся,
-		// то отправляем его, чтобы инстанс немедленно разослал информацию
+		// Если сигнал об обновлении конфигурации ещё не отправлялся, то
+		// отправляем его, чтобы инстанс немедленно разослал информацию
 		// о её изменении
 		//
-		if (dummy_msg.link.tqe_prev == NULL)
+		if (mbox_count (&recovery->rt_notify_mbox) == 0)
 			mbox_put (&recovery->rt_notify_mbox, &dummy_msg, link);
 	}
 }
 
 /**
  * @brief Процедура периодической рассылки сообщений о конфигурации шардов
- *        данного инстанса octopus по всем машинам (пирам) кластера
+ *        данного инстанса octopus по всем инстансам кластера
+ *
+ * FIXME: присутствует некоторая путаница между peer в конфигурации octopus
+ *        и peer для шардов. На самом деле peer в конфигурации - это инстанс
+ *        octopus, а peer шарда - это инстанс, на котором размещена копия
+ *        его данных. peer'ы шарда - это всегда подмножество peer'ов из
+ *        конфигурации. Так вот рассылка UDP сообщений всегда выполняется
+ *        по всем peer'ам из конфигурации octopus.
  */
 static void
 update_rt_notify (va_list)
@@ -350,6 +357,7 @@ update_rt_notify (va_list)
 
 			//
 			// Рассылаем сообщение о конфигурации шарда по всем пирам
+			// кроме себя
 			//
 			for (int j = 0; j < peer_count; ++j)
 			{
@@ -1190,7 +1198,7 @@ iproto_shard_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	//
 	// Субкоманда управления шардами
 	//
-	int cmd = read_u8(&data);
+	int cmd = read_u8 (&data);
 
 	//
 	// Шард, к которому будет применена команда
@@ -1202,9 +1210,16 @@ iproto_shard_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	//
 	if (cmd == SHARD_CMD_CREATE_SHARD)
 	{
+		//
+		// FIXME: если одновременно дать команду на создание одного и того же
+		//        шарда двум инстансам, то кластер встанет раком
+		//
 		if (route->shard || route->proxy) // FIXME: race
 			iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "shard already exists");
 
+		//
+		// Пока есть dummy-шард новые шарды создать нельзя
+		//
 		if (shard_rt[0].shard && shard_rt[0].shard->dummy)
 			iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "can't create shards while dummy shard exists");
 
@@ -1212,22 +1227,49 @@ iproto_shard_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 		sop.type = read_u8 (&data);
 		strncpy (sop.mod_name, [recovery->default_exec_class name], 16);
 
+		//
+		// В зависимости от типа создаваемого шарда формируем список пиров
+		//
 		switch (sop.type)
 		{
 			case SHARD_TYPE_POR:
+				//
+				// Мастером для шарда будет инстанс octopus'а, на котором
+				// запущена данная команда
+				//
 				strncpy (sop.peer[0], cfg.hostname, 16);
+				//
+				// Репликами будут первые четыре заданные в параметрах команды
+				// создания шарда инстанса
+				//
 				for (int i = 1; i < nelem (sop.peer); ++i)
 					strncpy (sop.peer[i], read_bytes (&data, 16), 16);
 				break;
 
 			case SHARD_TYPE_PAXOS:
+				//
+				// Мастером для шарда будет инстанс octopus'а, на котором
+				// запущена данная команда
+				//
 				strncpy (sop.peer[0], cfg.hostname, 16);
+				//
+				// Репликами будут первые два заданные в параметрах команды
+				// создания шарда инстанса
+				//
 				for (int i = 1; i < 3; ++i)
 					strncpy (sop.peer[i], read_bytes (&data, 16), 16);
 				break;
 
 			case SHARD_TYPE_PART:
+				//
+				// Мастером будет первый заданный в параметрах создания
+				// хоста инстанс
+				//
 				strncpy (sop.peer[0], read_bytes (&data, 16), 16);
+				//
+				// Репликой будет инстанс octops'а, на котором запущена
+				// данная команда
+				//
 				strncpy (sop.peer[1], cfg.hostname, 16);
 				break;
 
@@ -1235,12 +1277,19 @@ iproto_shard_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 				iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "bad shard type %i", sop.type);
 		}
 
+		//
+		// Проверяем корректность заданных в конфигурации шарда пиров
+		//
 		for (int i = 0; i < nelem (sop.peer); ++i)
 		{
-			if (*sop.peer[i] && (peer_addr (sop.peer[i], PORT_PRIMARY) == NULL))
+			if (*sop.peer[i] && !peer_addr (sop.peer[i], PORT_PRIMARY))
 				iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "unknown peer");
 		}
 
+		//
+		// Если сформированная конфигурация шарда валидна, то запускаем
+		// собственно создание шарда
+		//
 		if (validate_sop (_wbuf, _req, &sop, sizeof (sop)))
 		{
 			[recovery shard_op_create:shard_id sop:&sop];
@@ -1253,6 +1302,9 @@ iproto_shard_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	//
 	// Если данный инстанс octopus не является мастером, то перенаправляем
 	// команду на мастер
+	//
+	// FIXME: в случае, если мастер потерян, то весь шард перестанет управляться
+	//        до тех пор, пока мастер не будет восстановлен на той же машине
 	//
 	if (route->proxy)
 	{
@@ -1269,6 +1321,16 @@ iproto_shard_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 		iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "no such shard");
 	if (shard->loading)
 		iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "shard is loading");
+
+	//
+	// Если это не команда преобразования dummy-шарда и данный инстанс не
+	// является мастером, то выполнение команд блокируется. То есть команды
+	// управления шардом, если это не команда создания шарда и не команда
+	// преобразования dummy-шарда, могут быть выполнены только на мастере
+	//
+	// FIXME: если мастер потерян, то шард перестанет управляться до тех,
+	//        пока мастер не будет восстановлен на той же машине
+	//
 	if ((cmd != SHARD_CMD_UPGRADE_DUMMY_SHARD) && (strcmp (shard->peer[0], cfg.hostname) != 0))
 		iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "not master");
 
@@ -1282,18 +1344,30 @@ iproto_shard_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	//
 	if (cmd == SHARD_CMD_CHANGE_SHARD_TYPE)
 	{
+		//
+		// Новый тип шарда
+		//
 		char type = read_u8 (&data);
 
+		//
+		// Для POR->PAXOS
+		//
 		if ((sop->type == SHARD_TYPE_POR) && (type == SHARD_TYPE_PAXOS))
 		{
 			if (peer_idx (sop, "\0") != 3)
 				iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "bad peer count");
 		}
+		//
+		// Для POR->PART
+		//
 		else if ((sop->type == SHARD_TYPE_POR) && (type == SHARD_TYPE_PART))
 		{
 			if (peer_idx (sop, "\0") != 2)
 				iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "bad peer count");
 		}
+		//
+		// PART->PAXOS, PART->POR, PAXOS->PART и PAXOS->POR не поддерживаются
+		//
 		else
 		{
 			iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "unsuported type change");
@@ -1304,14 +1378,34 @@ iproto_shard_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 		return;
 	}
 
+	//
+	// Команда смены мастера поддерживается только для шардов типа POR или PART
+	//
 	if ((sop->type != SHARD_TYPE_POR) && !((sop->type == SHARD_TYPE_PART) && (cmd == SHARD_CMD_SET_MASTER_PEER)))
 		iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "unsupported");
 
+	//
+	// Обрабатываем команды управления шардом
+	//
 	switch (cmd)
 	{
 		case SHARD_CMD_DELETE_SHARD:
+			//
+			// Шард с репликами удалять нельзя
+			//
+			// FIXME: надо посмотреть, может если запись пустого списка peer'ов
+			//        для шарда нормально будет его удалять с реплик, то данное
+			//        ограничение можно снять
+			//
 			if (peer_idx (sop, "\0") != 1)
 				iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "can't delete shard with replicas");
+
+			//
+			// FIXME: можно попробовать в качестве записи об удалении шарда использовать
+			//        запись sop с пустым списком пиров (то есть шард обязательно должен
+			//        иметь мастера, что кажется мне логичным). Может в этом случае ввобще
+			//        удастся использовать [recovery shard_op_alter_peer:shard sop:sop]?
+			//
 
 			update_rt (shard->id, nil, NULL);
 			[shard release];
@@ -1324,15 +1418,24 @@ iproto_shard_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 			if (!cfg.hostname)
 				iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "hostname is not configured");
 
+			//
+			// Преобразуем шард
+			//
 			shard->dummy = false;
+			//
+			// Мастером шарда становится инстанс, на котором выполнили команду
+			//
 			strncpy (shard->peer[0], cfg.hostname, 16);
+			//
+			// Планируем сброс снапшота
+			//
 			[recovery request_snapshot];
 			break;
 
 		case SHARD_CMD_ADD_PEER:
 		{
 			char* peer = read_bytes (&data, 16);
-			if (peer_addr (peer, PORT_PRIMARY) == NULL)
+			if (!peer_addr (peer, PORT_PRIMARY))
 				iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "unknown peer");
 			if (peer_idx (sop, peer) == -1)
 			{
@@ -1349,6 +1452,11 @@ iproto_shard_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 		{
 			char* peer = read_bytes (&data, 16);
 
+			//
+			// FIXME: а если это мастер? Может попытки удалить мастер с помощью данной
+			//        команды стоит вообще блокировать. Тем более, что если в качестве
+			//        команды удаления шарда использовать пустой список peer'ов
+			//
 			int i = peer_idx (sop, peer);
 			if (i != -1)
 			{
@@ -1491,11 +1599,13 @@ iproto_shard_load_aux (va_list _ap)
 /**
  * @brief Обработчик входящих UDP-сообщений о конфигурации шардов
  *
- * UDP-сообщения используются только для нстройки маршрутизации команд для
- * тех шардов, которые на размещаются на данном инстансе и для начальной
- * загрузки данных на инстанс при создании шарда. Назначение мастера для
- * слейвов выполняется в процессе обработки команды SHARD_CMD_SET_MASTER_PEER
- * которая приходит на инстанс либо извне, либо при обработке журналов.
+ * UDP-сообщения используются только для настройки маршрутизации команд для
+ * тех шардов, которые не размещаются на данном инстансе и для начальной
+ * загрузки данных на инстанс при создании шарда (или при добавлении реплики),
+ * так как пока инстанс не подключён к шарду никакие журналы не реплицируются.
+ *
+ * Переназначение мастера для реплик и команды изменения конфигурации шардов
+ * приезжают на инстанс в процессе репликации журналов.
  */
 static void
 iproto_shard_udpcb (const char* _buf, ssize_t _len, void*)
