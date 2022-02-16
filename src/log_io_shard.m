@@ -256,26 +256,51 @@ status_update:(const char *)fmt, ...
 - (bool)
 our_shard
 {
+	//
+	// Dummy шард всегда расположен на всех машинах кластера
+	//
 	if (dummy)
 		return 1;
-	for (int i = 0; i < nelem(peer); i++)
-		if (strcmp(peer[i], cfg.hostname) == 0)
+
+	//
+	// Проверяем, включён ли данный инстанс в списоп пиров шарда
+	//
+	for (int i = 0; i < nelem (peer); ++i)
+	{
+		if (strncmp (peer[i], cfg.hostname, sizeof (peer[i])) == 0)
 			return 1;
+	}
+
 	return 0;
 }
 
 - (void)
 wal_final_row
 {
-	if (loading) {
+	if (loading)
+	{
 		loading = false;
 
+		//
+		// FIXME: непонятно почему мы шард удаляем здесь. По идее это
+		//        должно быть частью реакции на записанные в журнале
+		//        команды изменения конфигурации шарда
+		//
 		if (![self our_shard]) {
 			[self release];
 			return;
 		}
+
+		//
+		// Настраиваем маршрутизацию команд шарда
+		//
 		[self adjust_route];
+
+		//
+		// Сообщаем бэку о том, что загрузка журнала завершена
+		//
 		[executor wal_final_row];
+
 		shard_log("wal_final_row", self->id);
 	}
 }
