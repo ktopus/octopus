@@ -290,6 +290,10 @@ init (void)
 	//
 	if (init_storage)
 	{
+		//
+		// Если в конфигурации заданы таблицы, то создаём шард по
+		// умолчанию
+		//
 		if (cfg.object_space)
 			[recovery shard_create_dummy:NULL];
 
