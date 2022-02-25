@@ -215,7 +215,7 @@ exit:
  *        по всем peer'ам из конфигурации octopus.
  */
 static void
-update_rt_notify (va_list)
+update_rt_notify (va_list _ap __attribute__ ((unused)))
 {
 	//
 	// Сокет для рассылки UDP-сообщений
