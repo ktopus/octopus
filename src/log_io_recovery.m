@@ -1608,7 +1608,7 @@ iproto_shard_load_aux (va_list _ap)
  * приезжают на инстанс в процессе репликации журналов.
  */
 static void
-iproto_shard_udpcb (const char* _buf, ssize_t _len, void*)
+iproto_shard_udpcb (const char* _buf, ssize_t _len, void* _p attribute ((unused)))
 {
 	//
 	// UDP-сообщение представляет собой сообщение в формате IProto
