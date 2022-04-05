@@ -584,20 +584,23 @@ netmsg_io_read_cb(ev_io *ev, int events)
 }
 
 void
-netmsg_io_init(struct netmsg_io *io, struct netmsg_pool_ctx *ctx, int fd)
+netmsg_io_init (struct netmsg_io* _io, struct netmsg_pool_ctx* _ctx, int _fd)
 {
-	netmsg_io_retain(io);
-	netmsg_head_init(&io->wbuf, ctx);
-	io->rbuf = TBUF(NULL, 0, NULL);
-	io->ctx = ctx;
-	ev_init(&io->in, netmsg_io_read_cb);
-	ev_init(&io->out, netmsg_io_write_cb);
+	_io->rc = 0;
+	netmsg_io_retain (_io);
 
-	if (fd >= 0)
-		netmsg_io_setfd(io, fd);
+	netmsg_head_init(&_io->wbuf, _ctx);
+	_io->rbuf = TBUF(NULL, 0, NULL);
+	_io->ctx = _ctx;
+	ev_init (&_io->in, netmsg_io_read_cb);
+	ev_init (&_io->out, netmsg_io_write_cb);
+
+	if (_fd >= 0)
+		netmsg_io_setfd (_io, _fd);
 	else
-		io->fd = -1;
-	say_debug2("%s: %p fd:%i", __func__, io, io->fd);
+		_io->fd = -1;
+
+	say_debug2 ("%s: %p rc:%d fd:%i", __func__, _io, _io->rc, _io->fd);
 }
 
 void

@@ -89,6 +89,8 @@ mbox_future(struct iproto_egress *dst, struct iproto_mbox *mbox, u32 sync)
 static void
 proxy_future(struct iproto_egress *dst, struct iproto_ingress *src, const struct iproto *msg, u32 sync)
 {
+	say_debug2 ("%s: fd out = %d, shard_id = %d, msg_code = %d, sync = %d", __func__, dst->fd, msg->shard_id, msg->msg_code, msg->sync);
+
 	struct iproto_future *future = slab_cache_alloc(&future_cache);
 	mh_i32_put(sync2future, sync, future, NULL);
 	TAILQ_INSERT_HEAD(&dst->future, future, link);
@@ -476,48 +478,78 @@ free
 @end
 
 static struct tac_list iproto_tac_list;
-struct iproto_egress *
-iproto_remote_add_peer(struct iproto_egress *peer, const struct sockaddr_in *daddr, struct netmsg_pool_ctx *ctx)
-{
-	struct tac_state *ts;
-	static struct Fiber *rendevouz_fiber;
-	if (rendevouz_fiber == NULL)
-		rendevouz_fiber = fiber_create("iproto_rendevouz", rendevouz, NULL, &iproto_tac_list);
 
-	if (peer == nil) {
-		SLIST_FOREACH(ts, &iproto_tac_list, link) {
-			peer = container_of(ts, struct iproto_egress, ts);
-			if (memcmp(&ts->daddr, daddr, sizeof(*daddr)) == 0 &&
-			    peer->ctx == ctx)
-				return peer;
+struct iproto_egress*
+iproto_remote_add_peer (struct iproto_egress* _peer, const struct sockaddr_in* _daddr, struct netmsg_pool_ctx* _ctx)
+{
+	struct tac_state* ts;
+	static struct Fiber* rendevouz_fiber;
+	if (rendevouz_fiber == NULL)
+		rendevouz_fiber = fiber_create ("iproto_rendevouz", rendevouz, NULL, &iproto_tac_list);
+
+	if (_peer == nil)
+	{
+		SLIST_FOREACH(ts, &iproto_tac_list, link)
+		{
+			_peer = container_of (ts, struct iproto_egress, ts);
+			if ((memcmp (&ts->daddr, _daddr, sizeof (ts->daddr)) == 0) && (_peer->ctx == _ctx))
+			{
+				//
+				// Увеличиваем число ссылок на соединение
+				//
+				netmsg_io_retain (_peer);
+				return _peer;
+			}
 		}
 
-		peer = [iproto_egress alloc];
+		_peer = [iproto_egress alloc];
 	}
-	netmsg_io_init(peer, ctx, -1);
 
-	ts = &peer->ts;
-	ts->io = peer;
+	//
+	// Инициализируем соединение. Здесь же выполняется приращение счётчика
+	// ссылок
+	//
+	netmsg_io_init (_peer, _ctx, -1);
+
+	ts = &_peer->ts;
+	ts->io = _peer;
 	ts->io->fd = ts->ev.fd = -1;
-	memcpy(&ts->daddr, daddr, sizeof(*daddr));
+	memcpy (&ts->daddr, _daddr, sizeof (ts->daddr));
 
-	netmsg_io_retain(peer);
 	ts->flags |= TAC_RECONNECT;
-	SLIST_INSERT_HEAD(&iproto_tac_list, ts, link);
-	fiber_wake(rendevouz_fiber, NULL);
-	return peer;
+	SLIST_INSERT_HEAD (&iproto_tac_list, ts, link);
+	fiber_wake (rendevouz_fiber, NULL);
+
+	say_debug2 ("%s: rc = %d", __func__, _peer->rc);
+	return _peer;
 }
 
 void
-iproto_remote_stop_reconnect(struct iproto_egress *peer)
+iproto_remote_stop_reconnect (struct iproto_egress* _peer)
 {
-	struct tac_state *ts = &peer->ts;
-	if (ts->flags & TAC_RECONNECT) {
-		abort_tcp_async_connect(ts);
-		ts->flags &= ~TAC_RECONNECT;
-		SLIST_REMOVE(&iproto_tac_list, ts, tac_state, link);
-		netmsg_io_release(peer);
+	say_debug2 ("%s: rc = %d", __func__, _peer->rc);
+
+	//
+	// Если число ссылок равно 1 (то есть это последняя ссылка на
+	// соединение и оно будет удалено)
+	//
+	if (_peer->rc == 1)
+	{
+		struct tac_state* ts = &_peer->ts;
+		if (ts->flags & TAC_RECONNECT)
+		{
+			abort_tcp_async_connect (ts);
+			ts->flags &= ~TAC_RECONNECT;
+		}
+
+		SLIST_REMOVE (&iproto_tac_list, ts, tac_state, link);
 	}
+
+	//
+	// Уменьшаем число ссылок и, если больше ссылок нет, то удаляем
+	// содинение
+	//
+	netmsg_io_release (_peer);
 }
 
 static void __attribute__((constructor))

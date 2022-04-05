@@ -119,7 +119,7 @@ void netmsg_verify_ownership(struct netmsg_head *h); /* debug method */
 
 ssize_t netmsg_writev(int fd, struct netmsg_head *head);
 
-void netmsg_io_init(struct netmsg_io *io, struct netmsg_pool_ctx *ctx, int fd);
+void netmsg_io_init (struct netmsg_io* _io, struct netmsg_pool_ctx* _ctx, int _fd);
 
 ssize_t netmsg_io_write_for_cb(ev_io *ev, int events);
 ssize_t netmsg_io_read_for_cb(ev_io *ev, int events);

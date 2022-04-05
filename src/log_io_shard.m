@@ -109,7 +109,7 @@ free
 		const char *master = peer[0];
 		if (strcmp(master, cfg.hostname) == 0)
 			master = NULL;
-		update_rt(self->id, nil, master);
+		update_route(self->id, nil, master);
 		shard_log("removed", self->id);
 	}
 	return [super free];
@@ -122,28 +122,40 @@ set_executor:(id)executor_
 	[executor set_shard:self];
 }
 
-- (id)
-init_id:(int)shard_id scn:(i64)scn_ sop:(const struct shard_op *)sop
+-(id)
+init_id:(int)_shard_id scn:(i64)_scn sop:(const struct shard_op*)_sop
 {
 	[super init];
-	rc = 1;
-	loading = true;
-	self->id = shard_id;
-	scn = scn_;
-	run_crc_log = sop->run_crc_log;
-	type = sop->type;
 
-	for (int i = 0; i < nelem(sop->peer); i++) {
-		if (strlen(sop->peer[i]) == 0)
+	//
+	// cfg.hostname может быть пустым только при создании dummy шарда
+	//
+	assert (self->dummy || cfg.hostname);
+
+	rc          = 1;
+	loading     = true;
+	self->id    = _shard_id;
+	scn         = _scn;
+	run_crc_log = _sop->run_crc_log;
+	type        = _sop->type;
+
+	for (int i = 0; i < nelem (_sop->peer); ++i)
+	{
+		if (strlen (_sop->peer[i]) == 0)
 			break;
 
-		strncpy(peer[i], sop->peer[i], 16); // FIXME: это данные из сети
-
-		assert(self->dummy || cfg.hostname); // cfg.hostname может быть пустым только при создании dummy шарда.
+		//
+		// FIXME: это данные из сети
+		//
+		strncpy (peer[i], _sop->peer[i], sizeof (peer[i]));
 	}
 
-	if (objc_lookUpClass(sop->mod_name) == Nil)
-		iproto_raise_fmt(ERR_CODE_ILLEGAL_PARAMS, "bad mod name '%s'", sop->mod_name);
+	//
+	// Проверяем, что класс движка управления данными, который пришёл
+	// из сети доступен в данном инстансе octopus
+	//
+	if (!objc_lookUpClass (_sop->mod_name))
+		iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "bad mod name '%s'", _sop->mod_name);
 
 	return self;
 }
@@ -169,7 +181,7 @@ alter:(struct shard_op*)_sop
 	// Копируем новые имена пиров в конфигурацию шарда
 	//
 	for (int i = 0; i < nelem (_sop->peer); ++i)
-		strncpy (peer[i], _sop->peer[i], 16);
+		strncpy (peer[i], _sop->peer[i], sizeof (peer[i]));
 
 	//
 	// Если шард не находится в процессе загрузки, то переключаем
@@ -257,13 +269,13 @@ status_update:(const char *)fmt, ...
 our_shard
 {
 	//
-	// Dummy шард всегда расположен на всех машинах кластера
+	// Dummy шард всегда расположен на всех инстансах кластера
 	//
 	if (dummy)
 		return 1;
 
 	//
-	// Проверяем, включён ли данный инстанс в списоп пиров шарда
+	// Проверяем, включён ли данный инстанс в список пиров шарда
 	//
 	for (int i = 0; i < nelem (peer); ++i)
 	{
@@ -272,6 +284,41 @@ our_shard
 	}
 
 	return 0;
+}
+
+-(bool)
+master
+{
+	//
+	// Реализуется в субклассах
+	//
+	abort ();
+
+	return false;
+}
+
+-(bool)
+master_of_shard:(const char*)_name
+{
+	(void)_name;
+
+	//
+	// Реализуется в субклассах
+	//
+	abort ();
+
+	return false;
+}
+
+-(bool)
+is_replica
+{
+	abort ();
+
+	//
+	// Реализуется в субклассах
+	//
+	return false;
 }
 
 - (void)
@@ -286,7 +333,8 @@ wal_final_row
 		//        должно быть частью реакции на записанные в журнале
 		//        команды изменения конфигурации шарда
 		//
-		if (![self our_shard]) {
+		if (![self our_shard])
+		{
 			[self release];
 			return;
 		}
@@ -297,11 +345,11 @@ wal_final_row
 		[self adjust_route];
 
 		//
-		// Сообщаем бэку о том, что загрузка журнала завершена
+		// Сообщаем бэку о том, что загрузка снапшота/журнала завершена
 		//
 		[executor wal_final_row];
 
-		shard_log("wal_final_row", self->id);
+		shard_log ("wal_final_row", self->id);
 	}
 }
 
@@ -312,7 +360,7 @@ enable_local_writes
 }
 
 - (void)
-fill_feeder_param:(struct feeder_param *)feeder peer:(int)i
+fill_feeder_param:(struct feeder_param*)feeder peer:(int)i
 {
 	void *filter_arg = feeder->filter.arg;
 	*feeder = (struct feeder_param){
@@ -347,10 +395,14 @@ load_from_remote
 }
 
 - (int)
-prepare_remote_row:(struct row_v12 *)row offt:(int)offt
+prepare_remote_row:(struct row_v12*)_row offt:(int)_offt
 {
-	(void)row;
-	(void)offt;
+	(void)_row;
+	(void)_offt;
+
+	//
+	// Базовая реализация, которая не фильтрует записи
+	//
 	return 1;
 }
 @end
@@ -369,11 +421,15 @@ set_shard:(Shard<Shard> *)shard_
 	shard = shard_;
 }
 
-- (u32)
-snapshot_estimate
+- (void)
+apply:(struct tbuf *)data tag:(u16)tag
 {
-	return 0;
+	(void)data;
+	(void)tag;
+
+	abort();
 }
+
 - (void)
 wal_final_row
 {
@@ -387,7 +443,21 @@ status_changed
 - (void)
 print:(const struct row_v12 *)row into:(struct tbuf *)buf
 {
-	tbuf_printf(buf, "%s: row=%p", __func__, row);
+	tbuf_printf (buf, "%s: row=%p", __func__, row);
+}
+
+- (u32)
+snapshot_estimate
+{
+	return 0;
+}
+
+- (void)
+snapshot_write_rows:(XLog*)snap
+{
+	(void)snap;
+
+	abort ();
 }
 @end
 

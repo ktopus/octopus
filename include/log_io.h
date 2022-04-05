@@ -103,7 +103,7 @@ const char *xlog_tag_to_a(u16 tag);
 @protocol Shard;
 @class Shard;
 
-extern Recovery *recovery;
+extern Recovery* recovery;
 
 @protocol XLogPuller
 - (struct row_v12 *) fetch_row;
@@ -212,8 +212,7 @@ typedef struct marker_desc {
 	size_t bytes_written, wet_rows_offset_size;
 	off_t offset, alloced, *wet_rows_offset;
 }
-+ (XLog *) open_for_read_filename:(const char *)filename
-			      dir:(XLogDir *)dir;
++ (XLog *) open_for_read_filename:(const char *)filename dir:(XLogDir *)dir;
 + (void) register_version11: (Class)xlog;
 + (void) register_version4: (Class)xlog;
 + (void) register_version3: (Class)xlog;
@@ -299,9 +298,15 @@ struct shard_op {
 
 /**
  * @brief Определяем, является ли данный инстанс octopus одним из пиров
- *        для данной конфигурации шарда
+ *        для заданной конфигурации шарда
  */
 bool our_shard (const struct shard_op* _sop);
+
+/**
+ * @brief Проверяем, является ли заданный инстанс octopus мастером
+ *        для заданной конфигурации шарда
+ */
+bool master_of_sop (const struct shard_op* _sop, const char* _name);
 
 @protocol Executor
 - (id) init;
@@ -367,8 +372,7 @@ bool our_shard (const struct shard_op* _sop);
 	i64 epoch, seq;
 	TAILQ_HEAD(wal_pack_tailq, wal_pack) wal_queue;
 }
-- (id) init_lsn:(i64)lsn
-	  state:(id<RecoveryState>)state;
+- (id) init_lsn:(i64)lsn state:(id<RecoveryState>)state;
 
 - (const struct child *) wal_writer;
 @end
@@ -399,7 +403,7 @@ bool our_shard (const struct shard_op* _sop);
 
 - (void) feeder_param:(struct feeder_param*)_feeder;
 /* returns -1 in case of handshake failure. puller is closed.  */
-- (int) handshake:(i64)scn;
+- (int) handshake:(i64)_scn;
 - (const char *)error;
 @end
 
@@ -450,104 +454,295 @@ enum feeder_filter_type {
 	FILTER_TYPE_MAX = 3
 };
 
-@interface XLogRemoteReader : Object {
-	XLogPuller *remote_puller;
-	id<RecoverRow> recovery;
-}
-- (id) init_recovery:(id<RecoverRow>)recovery_;
-- (int) load_from_remote:(struct feeder_param *)remote; /* throws exceptions on failure */
+/**
+ * @brief Загрузчик записей журнала с заданного мастера
+ *
+ * Загружает все записи журнала за один раз и завершает работу. Не
+ * выполняется запись в локальный журнал.
+ */
+@interface XLogRemoteReader : Object
+	{
+		/**
+		 * @brief Реализация протокола RecoverRow для обработки загруженных
+		 *        данных
+		 */
+		id<RecoverRow> m_recovery;
+	}
 
+	/**
+	 * @brief Инициализация интерфейса обработки загруженных записей
+	 */
+	-(id) init_recovery:(id<RecoverRow>)_recovery;
+
+	/**
+	 * @brief Основной цикл загрузки записей журнала с мастера
+	 */
+	-(int) recover_row_stream:(id<XLogPullerAsync>)_puller;
+
+	/**
+	 * @brief Запуск процедуры загрузки записей журнала с мастера
+	 *
+	 * При сбое может быть выброшено исключение.
+	 */
+	-(int) load_from_remote:(struct feeder_param*)_remote;
 @end
 
-@interface XLogReplica : Object {
-	struct feeder_param feeder;
-	XLogPuller *remote_puller;
-	struct mbox_void_ptr mbox;
-@public
-	Shard<Shard> *shard;
-}
-- (id)init_shard:(id<Shard>)shard;
-- (struct sockaddr_in) feeder_addr;
-- (bool) feeder_addr_configured;
-- (void) set_feeder:(struct feeder_param*)new;
-- (void) hot_standby:(struct feeder_param*)feeder_;
-- (void) abort_and_free;
+/**
+ * @brief Репликатор записей журнала с мастера
+ *
+ * Загружает все записи журнала с мастера и затем переходит в
+ * режим постоянного опроса мастера на предмет появления новых
+ * записей.
+ *
+ * Все загруженные записи сохраняются в локальном журнале.
+ */
+@interface XLogReplica : Object
+	{
+		/**
+		 * @brief Параметры соединения с мастером
+		 */
+		struct feeder_param m_feeder;
+
+		/**
+		 * @brief Движок для загрузки записей журнала с мастера
+		 */
+		XLogPuller* m_puller;
+
+		/**
+		 * @brief Сигнализатор изменения параметров соединения с мастером
+		 */
+		struct mbox_void_ptr m_mbox;
+
+	@public
+		/**
+		 * @brief Шард, для которого загружаются данные с мастера
+		 */
+		Shard<Shard>* m_shard;
+	}
+
+	/**
+	 * @brief Инициализация репликатора
+	 */
+	-(id) init_shard:(id<Shard>)_shard;
+
+	/**
+	 * @brief Останов и высвобождение ресурсов репликатора
+	 */
+	-(id) free;
+
+	/**
+	 * @brief Изменить текущий статус репликатора с сообщением
+	 *        причины изменения статуса
+	 */
+	-(void) status:(const char*)_status reason:(const char*)_reason;
+
+	/**
+	 * @brief Установить новые параметры соединения с мастером
+	 */
+	-(void) set_feeder:(struct feeder_param*)_feeder;
+
+	/**
+	 * @brief Проверить валидность параметров соединения с мастером
+	 */
+	-(bool) feeder_addr_configured;
+
+	/**
+	 * @brief Реализация загрузки и обработки записей с мастера
+	 */
+	-(int) replicate_row_stream:(id<XLogPullerAsync>)_puller;
+
+	/**
+	 * @brief Основной цикл загрузки и обработки записей с мастера
+	 *
+	 * В рамках данного цикла вызывается replicate_row_stream для
+	 * непосредственной загрузки и обработки записей журнала с
+	 * мастера.
+	 *
+	 * При выходе из этого цикла данный объект автоматически удаляется.
+	 */
+	-(void) connect_loop;
+
+	/**
+	 * @brief Запуск цикла загрузки и обработки записей журнала с
+	 *        мастера
+	 */
+	-(void) hot_standby:(struct feeder_param*)_feeder;
+
+	/**
+	 * @brief Прервать цикл обработки записей журнала с мастера и
+	 *        удалить данный объект
+	 */
+	-(void) abort_and_free;
 @end
 
+@protocol Shard<RecoverRow>
+	-(int) id;
+	-(i64) scn;
+	-(id<Executor>) executor;
+	-(ev_tstamp) last_update_tstamp;
+	-(ev_tstamp) lag;
 
-@protocol Shard <RecoverRow>
-- (int) id;
-- (i64) scn;
-- (id<Executor>)executor;
-- (ev_tstamp) last_update_tstamp;
-- (ev_tstamp) lag;
+	-(const char*) run_crc_status;
+	-(int) submit_run_crc;
+	-(ev_tstamp) run_crc_lag;
+	-(u32) run_crc_log;
 
-- (const char *) run_crc_status;
-- (int) submit_run_crc;
-- (ev_tstamp) run_crc_lag;
-- (u32) run_crc_log;
+	-(void) load_from_remote;
 
-- (void) load_from_remote;
+	-(int) submit:(const void*)_data len:(u32)_len tag:(u16)_tag;
 
-- (int) submit:(const void *)data len:(u32)len tag:(u16)tag;
+	-(const char*) status;
+	-(void) status_update:(const char*)_fmt, ...;
+	-(bool) is_replica;
 
-- (const char *) status;
-- (void) status_update:(const char *)fmt, ...;
-- (bool) is_replica;
-
-- (void) adjust_route;
-- (struct shard_op *)snapshot_header;
-- (struct row_v12 *)snapshot_write_header:(XLog *)snap;
+	-(void) adjust_route;
+	-(struct shard_op*)snapshot_header;
+	-(struct row_v12*)snapshot_write_header:(XLog*)_snap;
 @end
 
-@interface POR: Shard <Shard,RecoverRow> {
-	XLogReplica *remote;
-	bool partial_replica, partial_replica_loading;
-	i64 remote_scn;
-	struct feeder_param feeder;
-	char feeder_param_arg[32];
-}
-- (void) set_remote_scn:(const struct row_v12 *)row;
+/**
+ * @brief Шард с "ручной" настройкой репликации по командам пользователя
+ */
+@interface POR: Shard<Shard, RecoverRow>
+	{
+		/**
+		 * @brief Движок для загрузки данных с мастера шарда
+		 */
+		XLogReplica* m_remote;
+
+		/**
+		 * @brief Признак является ли данный шард полной или частичной
+		 *        репликой данных мастера
+		 */
+		bool m_partial_replica;
+
+		/**
+		 * @brief Признак выполнения начальной загрузки данных с мастера
+		 *        для частичной реплики
+		 */
+		bool m_partial_replica_loading;
+
+		/**
+		 * @brief Значение счётчика записей, загруженных с мастера
+		 */
+		i64 m_remote_scn;
+
+		/**
+		 * @brief Параметры подключения к мастеру
+		 */
+		struct feeder_param m_feeder;
+
+		/**
+		 * @brief Дополнительный аргумент для подключения к мастеру
+		 */
+		char m_feeder_param_arg[32];
+	}
+
+	/**
+	 * @name Реализация методов суперкласса Shard<Shard>
+	 */
+	/** @{*/
+	-(id) init_id:(int)_shard_id scn:(i64)_scn sop:(const struct shard_op*)_sop;
+	-(const char*) name;
+	-(bool) master;
+	-(bool) master_of_shard:(const char*)_name;
+	-(bool) is_replica;
+	-(i64) handshake_scn;
+	-(const struct row_v12*) snapshot_write_header:(XLog*)_snap;
+	-(int) prepare_remote_row:(struct row_v12*)_row offt:(int)_offt;
+	-(void) recover_row:(struct row_v12*)_row;
+	-(int) submit:(const void*)_data len:(u32)_len tag:(u16)_tag;
+	-(void) fill_feeder_param:(struct feeder_param*)_param peer:(int)_i;
+	-(void) adjust_route;
+	-(void) enable_local_writes;
+	/** @}*/
+
+	/**
+	 * @brief Установить счётчик записей в значение, полученное
+	 *        из заданной записи
+	 */
+	-(void) set_remote_scn:(const struct row_v12*)_row;
+
+	/**
+	 * @brief Задать параметры репликации
+	 *
+	 * Отключает репликацию, если задать @a _new с адресом AF_UNSPEC.
+	 * Используется в remote_not_standby для настройки параметров
+	 * репликации.
+	 */
+	-(void) set_feeder:(struct feeder_param*)_new;
+
+	/**
+	 * @brief Включить репликацию
+	 *
+	 * Работает только для реплик, на мастере будет падать на assert,
+	 * поэтому перед вызовом надо делать соответствующую проверку.
+	 */
+	-(void) remote_hot_standby;
+
+	/**
+	 * @brief Выключить репликацию
+	 *
+	 * Если репликация не была включена, то ничего не делается, так что
+	 * этот метод можно безопасно вызывать в любом случае.
+	 */
+	-(void) remote_hot_stop;
+
+	/**
+	 * @brief Деаллокация шарда
+	 */
+	-(id) free;
 @end
 
-@interface Recovery: Object <RecoveryState, RecoverRow> {
-	XLogReader *reader;
-	bool initial_snap, remote_loading;
+@interface Recovery:Object<RecoveryState, RecoverRow>
+	{
+		XLogReader* reader;
+		bool initial_snap;
+		bool remote_loading;
 
-	SnapWriter *snap_writer;
-	ev_timer snapshot_timer;
-	bool snapshot_running;
-	i64 last_snapshot_lsn;
-@public
-	id<XLogWriter> writer;
-	struct rwlock snapshot_lock;
-	struct mbox_void_ptr run_crc_mbox, rt_notify_mbox;
-	Class default_exec_class;
-}
-- (i64) lsn;
-- (id<XLogWriter>)writer;
+		SnapWriter* snap_writer;
+		ev_timer snapshot_timer;
 
-- (void) simple:(struct iproto_service *)service;
-- (void) lock; /* lock wal_dir & snap_dir */
+	@public
+		id<XLogWriter> writer;
+		bool snapshot_running;
+		struct rwlock snapshot_lock;
+		i64 last_snapshot_lsn;
+		struct mbox_void_ptr run_crc_mbox;
+		struct mbox_void_ptr rt_notify_mbox;
+		Class default_exec_class;
+	}
 
-- (void) configure_wal_writer:(i64)lsn;
+	-(i64) lsn;
+	-(id<XLogWriter>)writer;
 
-- (i64) load_from_local; /* load from local snap+wal */
-- (void) enable_local_writes;
+	-(void) simple:(struct iproto_service *)service;
+	-(void) lock; /* lock wal_dir & snap_dir */
 
-- (void) shard_info:(struct tbuf *)buf;
-- (int) write_initial_state;
-- (int) fork_and_snapshot;
-void fork_and_snapshot(va_list ap);
+	-(void) configure_wal_writer:(i64)lsn;
 
-- (Shard<Shard> *) shard_create_dummy:(const struct row_v12 *)row;
+	-(i64) load_from_local; /* load from local snap+wal */
+	-(void) enable_local_writes;
+
+	-(void) shard_info:(struct tbuf *)buf;
+	-(int) write_initial_state;
+	-(int) fork_and_snapshot;
+	-(void) request_snapshot;
+
+	-(Shard<Shard>*) shard_create_dummy:(const struct row_v12*)_row;
 @end
+
+/**
+ * @brief Запустить сброс данных на диск
+ */
+void fork_and_snapshot (va_list _ap);
+
 /* this method were exported for non-sharded configuration
  * (ie when only dummy shard #0)
  * It should be called in [executor wal_final_row] to setup
  * iproto_service for primary port, so some management
  * service commands will be registered */
-void set_recovery_service(struct iproto_service *service);
+void set_recovery_service (struct iproto_service* _service);
 
 @interface Recovery (Deprecated)
 - (void) apply:(struct tbuf *)op tag:(u16)tag;
@@ -585,16 +780,18 @@ void print_row(struct tbuf *out, const struct row_v12 *row,
  */
 struct octopus_cfg_peer* cfg_peer_by_name (const char* _name);
 
-@interface DefaultExecutor : Object {
+@interface DefaultExecutor : Object<Executor> {
 @public
 	Shard<Shard> *shard;
 }
 - (id) init;
 - (void) set_shard:(Shard<Shard> *)shard_;
-- (u32) snapshot_estimate;
+- (void) apply:(struct tbuf *)data tag:(u16)tag;
 - (void) wal_final_row;
 - (void) status_changed;
 - (void) print:(const struct row_v12 *)row into:(struct tbuf *)buf;
+- (u32) snapshot_estimate;
+- (void) snapshot_write_rows:(XLog*)snap;
 @end
 
 @interface DefaultExecutor (SnapFinal)

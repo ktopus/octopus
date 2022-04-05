@@ -1424,10 +1424,10 @@ adjust_route
 
 	if (leader_id < 0) {
 		say_info("leader unknown, %i -> %i", prev_leader, leader_id);
-		update_rt(self->id, self, NULL);
+		update_route(self->id, self, NULL);
 		[self status_update:"paxos/slave"];
 	} else if (!paxos_leader(self)) {
-		update_rt(self->id, self, peer[leader_id]);
+		update_route(self->id, self, peer[leader_id]);
 		[self status_update:"paxos/slave"];
 		say_info("leader is %s, %i -> %i", peer[leader_id], prev_leader, leader_id);
 	} else if (paxos_leader(self)) {
@@ -1440,7 +1440,7 @@ adjust_route
 			title("paxos_catchup_fail");
 			return;
 		}
-		update_rt(self->id, self, NULL);
+		update_route(self->id, self, NULL);
 		[self status_update:"paxos/leader"];
 	}
 	prev_leader = leader_id;

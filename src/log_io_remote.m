@@ -34,339 +34,668 @@
 
 
 @implementation XLogRemoteReader
-
-- (id) init_recovery:(id<RecoverRow>)recovery_
+-(id)
+init_recovery:(id<RecoverRow>)_recovery
 {
 	[super init];
-	recovery = recovery_;
+
+	m_recovery = _recovery;
+
 	return self;
 }
 
-- (int)
-recover_row_stream:(id<XLogPullerAsync>)puller
+-(int)
+recover_row_stream:(id<XLogPullerAsync>)_puller
 {
 	int count = 0;
-	int has_prepare = [(id)recovery respondsTo:@selector(prepare_remote_row:offt:)];
 
-	for (;;) {
-		struct row_v12 *row;
-		[puller recv_row];
-		while ((row = [puller fetch_row])) {
-			if ((row->tag & TAG_MASK) == wal_final) {
-				if ([(id)recovery respondsTo:@selector(wal_final_row)])
-					[(id)recovery wal_final_row];
+	//
+	// Проверяем поддержку метода фильтрации записей
+	//
+	// FIXME: непортируемая на C++ реализация. Необходимо переделать на
+	//        интерфейс
+	//
+	int has_prepare = [(id)m_recovery respondsTo:@selector(prepare_remote_row:offt:)];
+
+	for (;;)
+	{
+		//
+		// Загружаем
+		//
+		[_puller recv_row];
+
+		struct row_v12* row;
+		//
+		// Обрабатываем загруженные записи
+		//
+		while ((row = [_puller fetch_row]))
+		{
+			//
+			// Если пришёл признак того, что записей в журнале на мастере больше
+			// нет
+			//
+			if ((row->tag&TAG_MASK) == wal_final)
+			{
+				//
+				// Если поддерживается метод обработки завершения загрузки журнала,
+				// то вызываем его
+				//
+				// FIXME: непортируемая на C++ реализация. Необходимо переделать на
+				//        интерфейс
+				//
+				if ([(id)m_recovery respondsTo:@selector (wal_final_row)])
+					[(id)m_recovery wal_final_row];
+
+				//
+				// Возвращаем количество загруженных записей
+				//
 				return count;
 			}
 
-			if (has_prepare && [(id)recovery prepare_remote_row:row offt:0] != 1)
+			//
+			// Если поддерживается предварительная фильтрация записей
+			//
+			if (has_prepare && [(id)m_recovery prepare_remote_row:row offt:0] != 1)
 				continue;
 
-			[recovery recover_row:row];
-			count++;
+			//
+			// Запускаем обработку записи
+			//
+			[m_recovery recover_row:row];
+
+			//
+			// Увеличиваем счётчик обработанных записей
+			//
+			++count;
 		}
-		fiber_gc();
+
+		fiber_gc ();
 	}
 }
 
-- (int)
-load_from_remote:(struct feeder_param *)param
+-(int)
+load_from_remote:(struct feeder_param*)_param
 {
-	XLogPuller *puller = nil;
-	say_info("initial loading from WAL feeder %s", sintoa(&param->addr));
-	assert(fiber != sched); /* load_from_remote expects being called from fiber */
-	@try {
-		puller = [[XLogPuller alloc] init];
-		[puller feeder_param:param];
+	assert (fiber != sched); /* load_from_remote expects being called from fiber */
 
+	say_info ("initial loading from WAL feeder %s", sintoa (&_param->addr));
+
+	XLogPuller* puller = nil;
+
+	@try
+	{
+		//
+		// Создаём и настраиваем загрузчик записей журнала с мастера
+		//
+		puller = [[XLogPuller alloc] init];
+		[puller feeder_param:_param];
+
+		//
+		// Делаем пять попыток соединения с мастером с периодом в
+		// одну секунду
+		//
 		int i = 5;
-		while (i-- > 0) {
+		while (i-- > 0)
+		{
+			//
+			// Если нормально соединились, то прерываем цикл соединений
+			//
 			if ([puller handshake:0] > 0)
 				break;
-			fiber_sleep(1);
+
+			//
+			// Иначе уходим на ожидание
+			//
+			fiber_sleep (1.0);
 		}
-		if (i <= 0) {
-			say_error("feeder handshake failed: %s", [puller error]);
+
+		//
+		// Если все попытки соединиться оказались неуспешными
+		//
+		if (i <= 0)
+		{
+			say_error ("feeder handshake failed: %s", [puller error]);
 			return -1;
 		}
 
-		zero_io_collect_interval();
+		zero_io_collect_interval ();
+
+		//
+		// Запускаем загрузку и обработку записей журнала с мастера
+		//
 		return [self recover_row_stream:puller];
 	}
-	@finally {
-		[puller free]; //FIXME: do not drop connection after initial loading
-		unzero_io_collect_interval();
+	@finally
+	{
+		[puller free];
+
+		unzero_io_collect_interval ();
 	}
+
 	return -1;
 }
-
 @end
 
 @implementation XLogReplica
-
-- (id) init_shard:(id<Shard>)shard_
+-(id)
+init_shard:(id<Shard>)_shard
 {
 	[super init];
-	mbox_init(&mbox);
-	shard = shard_;
+
+	m_puller = nil;
+	mbox_init (&m_mbox);
+	m_shard = _shard;
+
 	return self;
 }
 
-- (id)
+-(id)
 free
 {
-	[remote_puller free];
+	if (m_puller)
+		[m_puller free];
+
 	return [super free];
 }
 
-- (void)
-status:(const char *)status reason:(const char *)reason
+-(void)
+status:(const char*)_status reason:(const char*)_reason
 {
-	if (strcmp(status, "unconfigured") == 0) {
+	if (strcmp (_status, "unconfigured") == 0)
+	{
 		// assert(local_writes);
 		// [shard status_update:"primary"];
 		return;
 	}
-	if (strcmp(status, "configured") == 0) {
-		say_info("configured remote hot standby, WAL feeder %s", reason);
+
+	if (strcmp (_status, "configured") == 0)
+	{
+		say_info("configured remote hot standby, WAL feeder %s", _reason);
 		return;
 	}
 
-	[shard status_update:"hot_standby/%s/%s%s%s",
-	       sintoa(&feeder.addr), status, reason ? ":" : "", reason ?: ""];
-	if (strcmp([shard status], "fail") == 0)
-		say_error("replication failure: %s", reason);
+	[m_shard status_update:"hot_standby/%s/%s%s%s", sintoa (&m_feeder.addr), _status, _reason ? ":" : "", _reason ? _reason: ""];
+
+	if (strcmp ([m_shard status], "fail") == 0)
+		say_error ("replication failure: %s", _reason);
 }
 
-
-- (void)
-set_feeder:(struct feeder_param*)new
+-(void)
+set_feeder:(struct feeder_param*)_feeder
 {
 	static struct msg_void_ptr msg;
 
-	if (feeder_param_eq(&feeder, new))
+	//
+	// Если параметры не меняются, то выходим
+	//
+	if (feeder_param_eq (&m_feeder, _feeder))
 		return;
 
-	free(feeder.filter.name);
-	free(feeder.filter.arg);
-	feeder = *new;
-	if (feeder.filter.name) {
-		feeder.filter.name = strdup(feeder.filter.name);
-	}
-	if (feeder.filter.arg) {
-		feeder.filter.arg = xmalloc(feeder.filter.arglen);
-		memcpy(feeder.filter.arg, new->filter.arg, feeder.filter.arglen);
+	//
+	// Копируем конфигурацию для репликации
+	//
+	free (m_feeder.filter.name);
+	free (m_feeder.filter.arg);
+	m_feeder = *_feeder;
+	if (_feeder->filter.name)
+		m_feeder.filter.name = strdup (_feeder->filter.name);
+	if (_feeder->filter.arg)
+	{
+		m_feeder.filter.arglen = _feeder->filter.arglen;
+		m_feeder.filter.arg = xmalloc (_feeder->filter.arglen);
+		memcpy (m_feeder.filter.arg, _feeder->filter.arg, _feeder->filter.arglen);
 	}
 
-	[remote_puller abort_recv];
-	if ([self feeder_addr_configured]) {
-		[self status:"configured" reason:sintoa(&feeder.addr)];
+	//
+	// Останавливаем текущий приём данных от мастера
+	//
+	[m_puller abort_recv];
+
+	//
+	// Если установлена не пустая конфигурация для репликации, то заново
+	// запускаем закачку данных
+	//
+	if ([self feeder_addr_configured])
+	{
+		[self status:"configured" reason:sintoa (&m_feeder.addr)];
 		if (msg.link.tqe_prev == NULL)
-			mbox_put(&mbox, &msg, link);
+			mbox_put (&m_mbox, &msg, link);
 	}
 }
 
-- (struct sockaddr_in)
-feeder_addr
-{
-	return feeder.addr;
-}
-
-- (bool)
+-(bool)
 feeder_addr_configured
 {
-	return feeder.addr.sin_family != AF_UNSPEC;
+	return m_feeder.addr.sin_family != AF_UNSPEC;
 }
 
-/* replicate remote rows: apply and save to local WAL
-   throws exceptions on failure */
-
-- (int)
-replicate_row_stream:(id<XLogPullerAsync>)puller
+//
+// replicate remote rows: apply and save to local WAL throws
+// exceptions on failure
+//
+-(int)
+replicate_row_stream:(id<XLogPullerAsync>)_puller
 {
-	struct row_v12 *row, *final_row = NULL, *rows[WAL_PACK_MAX];
 	/* TODO: use designated palloc_pool */
-	assert(recovery->writer != nil);
-	assert([recovery->writer lsn] > 0);
+	assert (recovery->writer != nil);
+	assert ([recovery->writer lsn] > 0);
 
-	bool dummy_writer = [DummyXLogWriter class] == [(id)recovery->writer class];
+	struct row_v12* row;
+	struct row_v12* final_row = NULL;
+
+	//
+	// Массив для накопления пакета записей от мастера
+	//
+	struct row_v12* rows[WAL_PACK_MAX];
+	//
+	// Число записей в пакете
+	//
 	int pack_rows = 0;
 
-	/* old version doesn's send wal_final_tag for us. */
-	if ([puller version] == 11)
-		[shard wal_final_row];
+	//
+	// В старой версии протокола нет отправки wal_final_tag, поэтому перед
+	// приёмом нового пакета данных сами отправляем соответствующее сообщение
+	// шарду
+	//
+	if ([_puller version] == 11)
+		[m_shard wal_final_row];
 
-	[puller recv_row];
+	//
+	// Загружаем новые записи (записи загружается целиком, это гарантирует код
+	// загрузчика)
+	//
+	[_puller recv_row];
 
-	while ((row = [puller fetch_row])) {
-		int tag = row->tag & TAG_MASK;
-
-		if (tag == wal_final) {
+	//
+	// Пока в буфере есть необработанные записи (их может быть больше одной)
+	//
+	while ((row = [_puller fetch_row]))
+	{
+		//
+		// Финальная запись в пакете
+		//
+		if ((row->tag&TAG_MASK) == wal_final)
+		{
 			final_row = row;
 			break;
 		}
 
-		if ([shard prepare_remote_row:row offt:pack_rows] == 0)
+		//
+		// Запускаем предобработку каждой записи, часть записей здесь
+		// может быть пропущена
+		//
+		if ([m_shard prepare_remote_row:row offt:pack_rows] == 0)
 			continue;
 
-		assert(shard->id == row->shard_id);
+		//
+		// Запись должна относиться к соответствующему шарду
+		//
+		assert (m_shard->id == row->shard_id);
+
+		//
+		// Запоминаем запись в пакете
+		//
 		rows[pack_rows++] = row;
-		if (pack_rows == WAL_PACK_MAX || tag == shard_alter)
+
+		//
+		// Если достигнуто максимальное число записей в пакете или
+		// пришла команда изменения конфигурации шарда, то прерываем
+		// загрузку записей
+		//
+		if ((pack_rows == WAL_PACK_MAX) || ((row->tag&TAG_MASK) == shard_alter))
 			break;
 	}
 
-	if (pack_rows > 0) {
-		rlock(&recovery->snapshot_lock);
+	//
+	// Если получены записи, которые должны быть загружены в движок
+	//
+	if (pack_rows > 0)
+	{
+		rlock (&recovery->snapshot_lock);
+
 #ifndef NDEBUG
-		i64 pack_min_scn = rows[0]->scn,
-		    pack_max_scn = rows[pack_rows - 1]->scn;
+		//
+		// SCN первой записи в пакете
+		//
+		i64 pack_min_scn = rows[0]->scn;
+		//
+		// SCN последней записи в пакете
+		//
+		i64 pack_max_scn = rows[pack_rows - 1]->scn;
 #endif
-		assert(!cfg.sync_scn_with_lsn || [shard scn] == pack_min_scn - 1);
-		@try {
-			for (int j = 0; j < pack_rows; j++) {
-				row = rows[j]; /* this pointer required for catch below */
-				if ((row->tag & TAG_MASK) == shard_alter)
+
+		//
+		// Проверяем непрерывность возрастания SCN, чтобы гарантировать,
+		// что никакие данные не будут пропущены
+		//
+		// FIXME: что-то мне пока не понятно, каким образом SCN должен быть
+		//        непрерывным, если часть записей выше может быть пропущена,
+		//        а часть относится к recovery, а не шарду
+		//
+		assert (!cfg.sync_scn_with_lsn || ([m_shard scn] == (pack_min_scn - 1)));
+
+		@try
+		{
+			//
+			// Начинаем обработку принятого пакета
+			//
+			for (int j = 0; j < pack_rows; ++j)
+			{
+				//
+				// Для корректной обработки ошибки запоминаем указатель на текущую
+				// обрабатываемую запись в пакете
+				//
+				row = rows[j];
+
+				//
+				// Если это запись об изменении конфигурации шарда, то перенаправляем
+				// её движку управления шардами
+				//
+				if ((row->tag&TAG_MASK) == shard_alter)
 					[recovery recover_row:row];
+				//
+				// Иначе отправляем запись непосредственно шарду
+				//
 				else
-					[shard recover_row:row];
+					[m_shard recover_row:row];
 			}
 		}
-		@catch (Error *e) {
-			panic("Replication failure: %s at %s:%i"
-			      " remote row LSN:%"PRIi64 " SCN:%"PRIi64,
-			      e->reason, e->file, e->line,
-			      row->lsn, row->scn);
+		@catch (Error* e)
+		{
+			panic ("Replication failure: %s at %s:%i remote row LSN:%"PRIi64 " SCN:%"PRIi64,
+					e->reason, e->file, e->line, row->lsn, row->scn);
 			[e release];
 		}
 
-		if (dummy_writer) {
-			[(id)recovery->writer incr_lsn:pack_rows];
-		} else {
-			int confirmed = 0;
-			while (confirmed != pack_rows) {
-				struct wal_pack pack;
+		//
+		// Начинаем запись полученных записей в журнал
+		//
 
-				wal_pack_prepare(recovery->writer, &pack);
-				for (int i = confirmed; i < pack_rows; i++) {
+		//
+		// Если журнал записывается через DummyXLogWriter, то просто
+		// увеличиваем число записей в журнале на число записей в
+		// пакете
+		//
+		if ([(id)recovery->writer class] == [DummyXLogWriter class])
+		{
+			[(id)recovery->writer incr_lsn:pack_rows];
+		}
+		//
+		// Иначе пишем в журнал сами записи
+		//
+		else
+		{
+			//
+			// Число гарантировано записанных в журнал записей
+			//
+			int confirmed = 0;
+			//
+			// Пока не все записи в пакете скинуты в журнал
+			//
+			while (confirmed != pack_rows)
+			{
+				//
+				// Открываем новый блок для записи данных в журнал
+				//
+				struct wal_pack pack;
+				wal_pack_prepare (recovery->writer, &pack);
+
+				//
+				// Начиная с первой незаписанной в журнал записи из пакета
+				// и до конца пакета
+				//
+				for (int i = confirmed; i < pack_rows; ++i)
+				{
+					//
+					// FIXME: зачем?
+					//
 					rows[i]->lsn = 0;
-					wal_pack_append_row(&pack, rows[i]);
+
+					//
+					// Включаем запись в блок для записи в журнал
+					//
+					wal_pack_append_row (&pack, rows[i]);
 				}
 
-				struct wal_reply *reply = [recovery->writer wal_pack_submit];
+				//
+				// Сбрасываем накопленный блок записей в журнал
+				//
+				struct wal_reply* reply = [recovery->writer wal_pack_submit];
+				//
+				// Корректируем число записанных в журнал записей в соответствии
+				// с числом успешно сохранённых записей в блоке
+				//
 				confirmed += reply->row_count;
-				if (confirmed != pack_rows) {
-					say_warn("WAL write failed confirmed:%i != sent:%i",
-						 confirmed, pack_rows);
-					fiber_sleep(0.05);
+
+				//
+				// Если не все записи в пакете сохранены в журнале, то делаем паузу и
+				// затем будем повторять попытку
+				//
+				if (confirmed != pack_rows)
+				{
+					say_warn ("WAL write failed confirmed:%i != sent:%i", confirmed, pack_rows);
+					fiber_sleep (0.05);
 				}
 			}
 		}
 
-		if (shard == nil)
-			return 2;
+		//
+		// FIXME: перенёс разблокировку до проверки наличия шарда
+		//
+		runlock (&recovery->snapshot_lock);
 
-		assert([shard scn] == pack_max_scn);
-		runlock(&recovery->snapshot_lock);
+		//
+		// Проверяем, что все данные пакета успешно обработаны шардом
+		//
+		// FIXME: здесь опять же вопрос с командами, которые обрабатываются
+		//        не самим шардом!
+		//
+		assert(!m_shard || ([m_shard scn] == pack_max_scn));
 	}
 
-	fiber_gc();
+	fiber_gc ();
 
-	if (final_row) {
-		[shard wal_final_row];
+	//
+	// Если в процессе обработки записей шард был удалён, то завершаем
+	// обработку журнала
+	//
+	if (!m_shard)
+		return 2;
+
+	//
+	// Обработка сообщения от мастера о финальной записи журнала
+	//
+	if (final_row)
+	{
+		[m_shard wal_final_row];
 		return 1;
 	}
 
 	return 0;
 }
 
-- (void)
+-(void)
 connect_loop
 {
 	ev_tstamp reconnect_delay = 0.1;
 	ev_tstamp warning_said = 0;
 	int wal_final_row = 0;
 
-	remote_puller = [[XLogPuller alloc] init];
-again:
-	mbox_wait(&mbox);
-	mbox_clear(&mbox);
+	//
+	// Если ещё не был запущен загрузчик записей, то запускаем его
+	//
+	if (!m_puller)
+		m_puller = [[XLogPuller alloc] init];
 
-	[self status:"connect" reason:NULL];
-	do {
-		[remote_puller feeder_param:&feeder];
+	//
+	// Начинаем цикл прима и обработки данных
+	//
+	for (;;)
+	{
+		//
+		// Ждём сообщения об установке валидной конфигурации
+		//
+		mbox_wait (&m_mbox);
+		mbox_clear (&m_mbox);
 
-		if ([remote_puller handshake:[shard handshake_scn]] <= 0) {
-			/* no more WAL rows in near future, notify module about that */
-			if (!wal_final_row) {
-				wal_final_row = 1;
-				[shard wal_final_row];
-			}
+		[self status:"connect" reason:NULL];
+		do
+		{
+			//
+			// Шард мог быть сброшен в период ожидания следующего цикла
+			//
+			if (!m_shard)
+				goto done;
 
-			if (shard == nil) /* [shard wal_final_row] may delete shard */
-				goto close;
-			if (!warning_said || ev_now() > warning_said + 300) {
-				[self status:"fail" reason:[remote_puller error]];
-				say_warn("feeder handshake failed: %s", [remote_puller error]);
-				say_info("will retry every %.2f second", reconnect_delay);
-				warning_said = ev_now();
-			}
-			goto sleep;
-		}
-		warning_said = 0;
-		reconnect_delay = 0.1;
-
-		@try {
-			[self status:"ok" reason:NULL];
-			for (;;) {
-				[self replicate_row_stream:remote_puller];
-				if (shard == nil)
-					goto close;
-			}
-		}
-		@catch (Error *e) {
-			[remote_puller close];
+			//
+			// Если установлен адрес мастера
+			//
 			if ([self feeder_addr_configured])
-				[self status:"fail" reason:e->reason];
-			[e release];
+			{
+				//
+				// Перед каждым циклом соединения и обработки записей
+				// переустанавливаем параметры соединения, они могли
+				// измениться
+				//
+				[m_puller feeder_param:&m_feeder];
+
+				//
+				// Пытаемся соединиться с мастером
+				//
+				// При неуспешной попытке соединения
+				//
+				if ([m_puller handshake:[m_shard handshake_scn]] <= 0)
+				{
+					//
+					// Если это была первая попытка соединение с мастером, то посылаем
+					// шарду сообщение о закрытии предыдущего журнала
+					//
+					if (!wal_final_row)
+					{
+						[m_shard wal_final_row];
+
+						wal_final_row = 1;
+					}
+
+					//
+					// Если в [shard wal_final_row] шард был удалён, то завершаем
+					// цикл получения от него данных
+					//
+					if (!m_shard)
+						goto done;
+
+					//
+					// Если слишком долго не удаётся соединиться с мастером, то сообщаем
+					// об этом
+					//
+					if ((warning_said == 0.0) || (ev_now() > (warning_said + 300.0)))
+					{
+						[self status:"fail" reason:[m_puller error]];
+
+						say_warn ("feeder handshake failed: %s", [m_puller error]);
+						say_info ("will retry every %.2f second", reconnect_delay);
+
+						warning_said = ev_now();
+					}
+
+					//
+					// Увеличиваем задержку перед следующей попыткой соединения пока
+					// она не достигнет одной минуты
+					//
+					if (reconnect_delay < 60)
+						reconnect_delay *= 1.15;
+				}
+				else
+				{
+					//
+					// Сбрасываем параметры обработки проблем соединенения в начальные
+					// значения
+					//
+					warning_said = 0.0;
+					reconnect_delay = 0.1;
+
+					@try
+					{
+						[self status:"ok" reason:NULL];
+
+						//
+						// Запускаем цикл приёма и обработки данных
+						//
+						for (;;)
+						{
+							[self replicate_row_stream:m_puller];
+
+							//
+							// В процессе обработки данных шард может быть удалён
+							//
+							if (!m_shard)
+								goto done;
+						}
+					}
+					@catch (Error* e)
+					{
+						if ([self feeder_addr_configured])
+							[self status:"fail" reason:e->reason];
+						[e release];
+					}
+				}
+
+				//
+				// Закрываем соединение с мастером, всё равно его надо переустанавливать
+				// каждый раз заново
+				//
+				[m_puller close];
+
+				//
+				// Чистим мусор
+				//
+				fiber_gc ();
+
+				//
+				// Встаём на задержку перед следующим соединением
+				//
+				fiber_sleep (reconnect_delay);
+			}
 		}
-	sleep:
-		fiber_gc();
-		fiber_sleep(reconnect_delay);
+		while ([self feeder_addr_configured]);
 
-		if (reconnect_delay < 60)
-			reconnect_delay *= 1.15;
-	} while ([self feeder_addr_configured]);
+		[self status:"unconfigured" reason:NULL];
+	}
 
-	[self status:"unconfigured" reason:NULL];
-
-	goto again;
-close:
-	say_info("close");
+done:
+	say_info ("close");
 	[self free];
-
 }
 
 static void
-hot_standby(va_list ap)
+hot_standby (va_list ap)
 {
-	XLogReplica *r = va_arg(ap, XLogReplica *);
+	XLogReplica* r = va_arg (ap, XLogReplica*);
 	[r connect_loop];
 }
 
-- (void)
-hot_standby:(struct feeder_param*)feeder_
+-(void)
+hot_standby:(struct feeder_param*)_feeder
 {
-	assert(recovery->writer != nil);
-	[self set_feeder:feeder_];
-	fiber_create("remote_hot_standby", hot_standby, self);
+	assert (recovery->writer != nil);
+
+	[self set_feeder:_feeder];
+
+	fiber_create ("remote_hot_standby", hot_standby, self);
 }
 
-- (void)
+-(void)
 abort_and_free
 {
-	[remote_puller abort_recv];
-	shard = nil; // connect_loop() will exit if shard is nil
-}
+	if (m_puller)
+		[m_puller abort_recv];
 
+	//
+	// После установки shard в nil connect_loop() будет завершён и
+	// данный объект будет удалён
+	//
+	m_shard = nil;
+}
 @end
 
 register_source();

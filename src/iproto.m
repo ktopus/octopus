@@ -454,7 +454,7 @@ classify (struct iproto_ingress_svc* _io, struct iproto* _msg)
 
 		//
 		// Если шард находится в состоянии загрузки или у него нет
-		// обработчика, то блокируем его обработку
+		// обработчика, то блокируем локальную обработку команды
 		//
 		if (shard && (shard->loading || !shard->executor))
 			shard = nil;
@@ -476,16 +476,19 @@ classify (struct iproto_ingress_svc* _io, struct iproto* _msg)
 			if (msg == _msg)
 			{
 				//
-				// Если для шарда задан мастер и шард либо заблокирован либо
-				// отсутствует, либо данную команду может обработать только
-				// мастер
+				// Если команду может обработать только мастер шарда
 				//
-				if (proxy && (!shard || (ih->flags&IPROTO_ON_MASTER)))
+				// Это может быть в случаях если данный инстанс не входит в
+				// число инстансов, на которых размещён шард или команда в
+				// принципе может быть выполнена только на мастере, которым
+				// данный инстанс не является
+				//
+				if (!shard || ((ih->flags&IPROTO_ON_MASTER) && ![shard master]))
 				{
 					//
-					// Проверяем, что адрес мастера не является "пустышкой"
+					// Проверяем подключение реплики к мастеру
 					//
-					if (proxy == (void*)0x1)
+					if (!proxy || (proxy == (void*)0x1))
 						return error (_io, msg, ERR_CODE_NONMASTER, "replica is readonly");
 
 					//
@@ -493,13 +496,6 @@ classify (struct iproto_ingress_svc* _io, struct iproto* _msg)
 					//
 					return !!iproto_proxy_send (proxy, _io, MSG_IPROXY, msg, NULL, 0);
 				}
-
-				//
-				// Если шард на данном инстасе octopus заблокирован или отсутствует,
-				// то команду обработать невозможно
-				//
-				if (!shard)
-					return error (_io, msg, ERR_CODE_NONMASTER, "no such shard");
 			}
 			//
 			// Если команда была проксирована с другого инстанса octopus
@@ -507,12 +503,9 @@ classify (struct iproto_ingress_svc* _io, struct iproto* _msg)
 			else
 			{
 				//
-				// Если шард данном инстансе octopus заблокирован либо отсутствует или
-				// задан мастер (то есть данный инстанс octopus для данного шарда является
-				// слэйвом) и при этом команду может обработать только мастер, то сообщаем
-				// о проблеме с неверной маршрутизацией команды
+				// Проверяем, что данная команда может быть выполнена на данном инстансе
 				//
-				if (!shard || (proxy && (ih->flags&IPROTO_ON_MASTER)))
+				if (!shard || ((ih->flags&IPROTO_ON_MASTER) && ![shard master]))
 					return error (_io, msg, ERR_CODE_NONMASTER, "route loop");
 			}
 
@@ -523,12 +516,15 @@ classify (struct iproto_ingress_svc* _io, struct iproto* _msg)
 			// сообщаем, что команда не может быть выполнена, так как инстанс находится
 			// в режиме "только-чтение"
 			//
-			if ((ih->flags&IPROTO_ON_MASTER) && !recovery->writer)
-				return error (_io, msg, ERR_CODE_NONMASTER, "replica is readonly");
+			if (!recovery->writer)
+				return error (_io, msg, ERR_CODE_NONMASTER, "master is readonly");
 		}
 
 		//
 		// Запускаем локальную обработку команды
+		//
+		// FIXME: что делать, если требуется локальная обработка команды,
+		//        однако шарда нет?
 		//
 		return local (_io, msg, ih);
 	}

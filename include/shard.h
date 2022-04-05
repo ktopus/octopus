@@ -36,57 +36,107 @@
 @protocol Shard;
 @protocol Executor;
 
-@interface Shard: Object {
-	ev_tstamp last_update_tstamp, lag;
-	u32 run_crc_log;
-	struct run_crc run_crc_state;
-	char status_buf[64];
-	char type;
-@public
-	int id, rc;
-	id<Executor> executor;
-	i64 scn;
-	bool dummy, loading, snap_loaded;
-	char peer[5][16];
-}
-- (id) init_id:(int)shard_id scn:(i64)scn_ sop:(const struct shard_op *)sop;
+@interface Shard: Object
+	{
+		ev_tstamp last_update_tstamp;
+		ev_tstamp lag;
+		u32 run_crc_log;
+		struct run_crc run_crc_state;
+		char status_buf[64];
+		char type;
 
-- (int) id;
-- (i64) scn;
-- (id<Executor>)executor;
-- (ev_tstamp) run_crc_lag;
-- (const char *) run_crc_status;
-- (u32) run_crc_log;
-- (int) submit_run_crc;
-- (void) status_update:(const char *)fmt, ...;
-- (const char *)status;
+	@public
+		int id;
+		int rc;
+		id<Executor> executor;
+		i64 scn;
+		bool dummy;
+		bool loading;
+		bool snap_loaded;
+		char peer[5][16];
+	}
 
-- (ev_tstamp) lag;
-- (ev_tstamp) last_update_tstamp;
+	-(id) init_id:(int)shard_id scn:(i64)scn_ sop:(const struct shard_op *)sop;
 
-- (struct shard_op *)snapshot_header;
-- (const struct row_v12 *)snapshot_write_header:(XLog *)snap;
+	-(int) id;
+	-(i64) scn;
+	-(id<Executor>)executor;
+	-(ev_tstamp) run_crc_lag;
+	-(const char *) run_crc_status;
+	-(u32) run_crc_log;
+	-(int) submit_run_crc;
+	-(void) status_update:(const char *)fmt, ...;
+	-(const char *)status;
 
-- (void) alter:(struct shard_op *)sop;
-- (void) wal_final_row;
-- (void) enable_local_writes;
-- (bool) our_shard;
+	-(ev_tstamp) lag;
+	-(ev_tstamp) last_update_tstamp;
 
-- (void) set_executor:(id)executor_;
+	-(struct shard_op *)snapshot_header;
+	-(const struct row_v12 *)snapshot_write_header:(XLog *)snap;
 
-- (void) fill_feeder_param:(struct feeder_param *)feeder peer:(int)i;
-- (i64) handshake_scn;
-- (void) load_from_remote;
-- (int) prepare_remote_row:(struct row_v12 *)row offt:(int)offt;
-- (void) update_run_crc:(const struct wal_reply *)reply;
+	-(void) alter:(struct shard_op *)sop;
+	-(void) wal_final_row;
+	-(void) enable_local_writes;
 
+	/**
+	 * @brief Шард должен размещаться на данном инстансе octopus
+	 */
+	-(bool) our_shard;
+
+	/**
+	 * @brief Данный инстанс является мастером для шарда
+	 */
+	-(bool) master;
+
+	/**
+	 * @brief Инстанс с заданным именем является мастером для шарда
+	 */
+	-(bool) master_of_shard:(const char*)_name;
+
+	/**
+	 * @brief Шард на данном инстансе является репликой
+	 */
+	-(bool) is_replica;
+
+	-(void) set_executor:(id)executor_;
+
+	-(void) fill_feeder_param:(struct feeder_param*)feeder peer:(int)i;
+	-(i64) handshake_scn;
+	-(void) load_from_remote;
+	-(int) prepare_remote_row:(struct row_v12 *)row offt:(int)offt;
+	-(void) update_run_crc:(const struct wal_reply *)reply;
 @end
 
 enum shard_type { SHARD_TYPE_POR, SHARD_TYPE_PAXOS, SHARD_TYPE_PART } ;
 
-struct shard_route {
-	Shard<Shard> *shard;
-	struct iproto_egress *proxy;
+/**
+ * @brief Запись в таблице маршрутизации с данными заданного шарда
+ */
+struct shard_route
+{
+	/**
+	 * @brief Шард
+	 */
+	Shard<Shard>* shard;
+
+	/**
+	 * @brief Ссылка на соединение с мастером для шарда
+	 *
+	 * Одно и то же соединение может использоваться параллельно
+	 * несколькими шардами. При этом гарантируется, что соединения,
+	 * распределённые в контексте соединений с мастерами не будет
+	 * пересекаться с соединениями для других подсистем.
+	 */
+	struct iproto_egress* proxy;
+
+	/**
+	 * @brief Время прихода последнего UDP-сообщения от мастера
+	 */
+	ev_tstamp proxy_alive;
+
+	/**
+	 * @brief Блокировка шарда на время загрузки данных
+	 */
 	struct rwlock lock;
 };
 
@@ -99,7 +149,15 @@ struct shard_conf {
 
 extern struct shard_route shard_rt[MAX_SHARD];
 
-void update_rt(int shard_id, Shard<Shard> *shard, const char *peer_name);
+/**
+ * @brief Перенастроить соединение с мастером заданного шарда
+ *
+ * @param _sid    идентификатор шарда
+ * @param _shard  шард, для которого настраивается маршрутизация
+ * @param _master имя инстанса, который является мастером для
+ *                данного шарда
+ */
+void update_route (int _sid, Shard<Shard>* _shard, const char* _master);
 
 enum port_type { PORT_PRIMARY, PORT_REPLICATION };
 

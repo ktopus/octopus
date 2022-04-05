@@ -36,236 +36,116 @@
 #include <string.h>
 
 @implementation POR
-- (id)
-init_id:(int)shard_id
-    scn:(i64)scn_
-    sop:(const struct shard_op *)sop
+-(id)
+init_id:(int)_shard_id scn:(i64)_scn sop:(const struct shard_op*)_sop
 {
-	[super init_id:shard_id scn:scn_ sop:sop];
-	feeder.filter.arg = feeder_param_arg;
+	[super init_id:_shard_id scn:_scn sop:_sop];
+
+	m_feeder.filter.arg = m_feeder_param_arg;
 	if (type == SHARD_TYPE_PART)
-		partial_replica = true;
+		m_partial_replica = true;
+
 	return self;
 }
 
-- (const char *)
+-(const char*)
 name
 {
-	if (partial_replica)
+	if (m_partial_replica)
 		return "POR/PART";
 	else
 		return "POR";
 }
 
-- (id) free
+-(bool)
+master
 {
-	if (remote)
-		[remote abort_and_free];
-	return [super free];
+	//
+	// Для случая шарда, создаваемого из конфигурации проверяем
+	// настройки мастера в конфигурации
+	//
+	if (dummy)
+		return feeder_param_fill_from_cfg (&m_feeder, NULL) || (m_feeder.addr.sin_family == AF_UNSPEC);
+
+	//
+	// Для случая микрошардинга проверяем конфигурацию шарда
+	//
+	return (strncmp (peer[0], cfg.hostname, sizeof (peer[0])) == 0);
 }
 
-- (const struct row_v12 *)
-snapshot_write_header:(XLog *)snap
+-(bool)
+master_of_shard:(const char*)_name
 {
-	struct shard_op *sop = [self snapshot_header];
-	struct row_v12 row = { .scn = scn,
-				.tm = ev_now(),
-				.tag = shard_create|TAG_SYS,
-				.shard_id = self->id,
-			       .len = sizeof(*sop) };
-	if (partial_replica) {
-		assert(sop->type == SHARD_TYPE_PART);
-		memcpy(row.remote_scn, &remote_scn, 6);
-	}
-	return [snap append_row:&row data:sop];
+	assert (!dummy);
+
+	return (strncmp (peer[0], _name, sizeof (peer[0])) == 0);
 }
 
-- (i64)
+-(bool)
+is_replica
+{
+	//
+	// Проверяем, что данный шард на данном инстансе octopus является
+	// репликой
+	//
+	if (![self master])
+		return 1;
+
+	if (recovery->writer == nil)
+		return 1;
+
+	return 0;
+}
+
+-(i64)
 handshake_scn
 {
-	if (partial_replica) {
-		assert(remote_scn > 0);
-		return remote_scn + 1;
+	if (m_partial_replica)
+	{
+		assert (m_remote_scn > 0);
+
+		return m_remote_scn + 1;
 	}
+
 	return [super handshake_scn];
 }
 
-
-- (void)
-set_feeder:(struct feeder_param*)new
+-(const struct row_v12*)
+snapshot_write_header:(XLog*)_snap
 {
-	/* legacy */
-	if (shard_rt[self->id].shard && shard_rt[self->id].proxy)
-		[remote set_feeder:new];
-}
+	struct shard_op* sop = [self snapshot_header];
+	struct row_v12 row = { .scn = scn, .tm = ev_now(), .tag = shard_create|TAG_SYS, .shard_id = self->id, .len = sizeof(*sop) };
 
-- (void)
-fill_feeder_param:(struct feeder_param *)param peer:(int)i
-{
-
-	[super fill_feeder_param:param peer:i];
-	if (partial_replica) {
-		assert(i == 0); /* only master has valid SCN */
-		param->filter.type = FILTER_TYPE_LUA;
-		param->filter.name = "partial";
-	}
-}
-
-- (bool)
-master
-{
-	if (dummy) {
-		enum feeder_cfg_e fid_err = feeder_param_fill_from_cfg(&feeder, NULL);
-		return fid_err || feeder.addr.sin_family == AF_UNSPEC;
-	}
-	return strcmp(cfg.hostname, peer[0]) == 0;
-}
-
-- (void)
-set_remote_scn:(const struct row_v12 *)row
-{
-	memcpy(&remote_scn, row->remote_scn, 6);
-}
-
-static void partial_replica_load(va_list ap);
-
-- (void)
-remote_hot_standby
-{
-	assert(![self master]);
-
-	if (partial_replica && remote_scn == 0) {
-		fiber_create("replica_load", partial_replica_load, self);
-		return;
-	}
-
-	if (dummy) {
-		enum feeder_cfg_e fid_err = feeder_param_fill_from_cfg(&feeder, NULL);
-		if (fid_err) panic("wrong feeder conf");
-	} else {
-		[self fill_feeder_param:&feeder peer:0];
-	}
-	if (remote == nil) {
-		[self status_update:"hot_standby/%s/init", net_sin_name(&feeder.addr)];
-		remote = [[XLogReplica alloc] init_shard:self];
-		[remote hot_standby:&feeder];
-	} else {
-		[remote set_feeder:&feeder];
-	}
-}
-
-static void
-partial_replica_load(va_list ap)
-{
-	POR *shard = va_arg(ap, POR *);
-	shard->partial_replica_loading = true;
-	[shard load_from_remote];
-	shard->partial_replica_loading = false;
-	if (shard->remote_scn == 0) {
-		[(id)shard->executor free];
-		shard->executor = nil;
-	}
-	if (shard->executor != nil) {
-		[recovery fork_and_snapshot];
-		[shard remote_hot_standby];
-	}
-}
-
-- (int)
-submit:(const void *)data len:(u32)len tag:(u16)tag
-{
-	static unsigned count;
-	static struct msg_void_ptr msg;
-
-	if (shard_rt[self->id].proxy) {
-		say_warn("not master");
-		return 0;
-	}
-
-	if (recovery->writer == nil) {
-		say_warn("local writes disabled");
-		return 0;
-	}
-
-	if (++count % 32 == 0 && msg.link.tqe_prev == NULL)
-	 	mbox_put(&recovery->run_crc_mbox, &msg, link);
-
-	struct wal_reply *reply = [recovery->writer submit:data len:len tag:tag shard_id:self->id];
-	if (reply->row_count) {
-		scn = reply->scn;
-		[self update_run_crc:reply];
-	}
-	return reply->row_count;
-}
-
-
-- (void)
-adjust_route
-{
-	//
-	// Если данный инстанс octopus стал мастером
-	//
-	if ([self master] && recovery->writer)
+	if (m_partial_replica)
 	{
-		//
-		// Отключаем перенаправление команд на мастер
-		//
-		update_rt (self->id, self, NULL);
+		assert (sop->type == SHARD_TYPE_PART);
 
-		//
-		// Обновляем свой статус
-		//
-		[self status_update:"primary"];
-
-		//
-		// Отключаем репликацию
-		//
-		struct feeder_param empty = {.addr = {.sin_family = AF_UNSPEC}};
-		[remote set_feeder:&empty];
+		memcpy (row.remote_scn, &m_remote_scn, 6);
 	}
-	//
-	// Если данный инстанс становится репликой
-	//
-	// FIXME: так же данная ветка должна отработать, если данный инстанс
-	//        octopus вообще отключён от шарда. Только непонятно, почему
-	//        не отключается репликация. По идее нам нужно отключить
-	//        репликацию для данного шарда с мастера и удалить данный шард
-	//        из памяти
-	//
-	else
-	{
-		//
-		// Включаем перенаправление команд на мастер
-		//
-		update_rt (self->id, self, dummy ? "<dummy_addr>" : peer[0]);
 
-		//
-		// Включаем репликацию данных с мастера
-		//
-		if (recovery->writer)
-			[self remote_hot_standby];
-		else
-			[self status_update:"hot_standby/local"];
-	}
+	return [_snap append_row:&row data:sop];
 }
 
-- (void)
-enable_local_writes
+-(int)
+prepare_remote_row:(struct row_v12*)_row offt:(int)_offt
 {
-	if ([self master]) {
-		if (self->loading)
-			[self wal_final_row];
-		else
-			[self adjust_route]; /* в случае local/hot_standby [wal_final_row]
-						будет вызван до вызван [enable_local_writes] */
-	} else {
-		[self remote_hot_standby];
+	if (m_partial_replica)
+	{
+		if (_row->scn <= m_remote_scn)
+			return 0;
+
+		memcpy (&_row->remote_scn, &_row->scn, 6);
+		_row->scn = scn + 1 + _offt;
 	}
+
+	return !(snap_loaded && (_row->scn <= scn));
 }
 
 -(void)
 recover_row:(struct row_v12*)_row
 {
+	say_debug3 ("%s", __func__);
+
 	assert ((_row->scn <= 0) ||
 			((_row->tag&TAG_MASK) == snap_data) ||
 			((_row->tag&TAG_MASK) == wal_data) ||
@@ -274,9 +154,9 @@ recover_row:(struct row_v12*)_row
 			(_row->shard_id == self->id));
 
 	int old_ushard = fiber->ushard;
-	fiber->ushard = self->id;
+	fiber->ushard  = self->id;
 
-	if (!partial_replica_loading)
+	if (!m_partial_replica_loading)
 	{
 		if (unlikely (cfg.sync_scn_with_lsn && dummy && (_row->lsn != _row->scn)))
 			panic ("LSN != SCN : %"PRIi64 " != %"PRIi64, _row->lsn, _row->scn);
@@ -297,7 +177,7 @@ recover_row:(struct row_v12*)_row
 			break;
 
 		case snap_final:
-			if (dummy || partial_replica)
+			if (dummy || m_partial_replica)
 				snap_loaded = true;
 
 			if (dummy && [(id)executor respondsTo:@selector (snap_final_row)])
@@ -305,7 +185,7 @@ recover_row:(struct row_v12*)_row
 			break;
 
 		case run_crc:
-			if (cfg.ignore_run_crc || partial_replica)
+			if (cfg.ignore_run_crc || m_partial_replica)
 				break;
 
 			if (_row->len != (sizeof (i64) + 2*sizeof (u32)))
@@ -340,11 +220,11 @@ recover_row:(struct row_v12*)_row
 			break;
 
 		default:
-			[executor apply:&TBUF (_row->data, _row->len, fiber->pool) tag:_row->tag];
+			[executor apply:&TBUF(_row->data, _row->len, fiber->pool) tag:_row->tag];
 			break;
 	}
 
-	if (!partial_replica_loading)
+	if (!m_partial_replica_loading)
 	{
 		last_update_tstamp = ev_now ();
 		lag = last_update_tstamp - _row->tm;
@@ -353,43 +233,257 @@ recover_row:(struct row_v12*)_row
 		{
 			run_crc_record (&run_crc_state, (struct run_crc_hist){.scn = _row->scn, .value = run_crc_log});
 			scn = _row->scn;
-			if (partial_replica)
-				memcpy (&remote_scn, _row->remote_scn, 6);
+			if (m_partial_replica)
+				memcpy (&m_remote_scn, _row->remote_scn, 6);
 		}
 	}
 	else
 	{
 		if (scn_changer (_row->tag))
-			memcpy (&remote_scn, _row->remote_scn, 6);
+			memcpy (&m_remote_scn, _row->remote_scn, 6);
 	}
 
 	fiber->ushard = old_ushard;
 }
 
-- (int)
-prepare_remote_row:(struct row_v12 *)row offt:(int)offt
+-(int)
+submit:(const void*)_data len:(u32)_len tag:(u16)_tag
 {
-	if (partial_replica) {
-		if (row->scn <= remote_scn)
-			return 0;
-		memcpy(&row->remote_scn, &row->scn, 6);
-		row->scn = scn + 1 + offt;
+	static unsigned count;
+	static struct msg_void_ptr msg;
+
+	if (![self master])
+	{
+		say_warn ("not master");
+		return 0;
 	}
 
-	return !(snap_loaded && row->scn <= scn);
+	if (!recovery->writer)
+	{
+		say_warn ("local writes disabled");
+		return 0;
+	}
+
+	if ((++count%32 == 0) && (msg.link.tqe_prev == NULL))
+		mbox_put (&recovery->run_crc_mbox, &msg, link);
+
+	struct wal_reply* reply = [recovery->writer submit:_data len:_len tag:_tag shard_id:self->id];
+	if (reply->row_count)
+	{
+		scn = reply->scn;
+		[self update_run_crc:reply];
+	}
+
+	return reply->row_count;
 }
 
-- (bool)
-is_replica
+-(void)
+fill_feeder_param:(struct feeder_param*)_param peer:(int)_i
 {
-	if (shard_rt[self->id].proxy)
-		return 1;
-	if (recovery->writer == nil)
-		return 1;
-	return 0;
+	[super fill_feeder_param:_param peer:_i];
+
+	if (m_partial_replica)
+	{
+		assert (_i == 0); /* only master has valid SCN */
+
+		_param->filter.type = FILTER_TYPE_LUA;
+		_param->filter.name = "partial";
+	}
 }
 
-@end
+-(void)
+adjust_route
+{
+	say_debug3 ("%s: [self master] = %d", __func__, (int)[self master]);
 
+	//
+	// Если данный инстанс octopus является мастером
+	//
+	if ([self master])
+	{
+		//
+		// Останавливаем репликацию
+		//
+		if (recovery->writer)
+			[self remote_hot_stop];
+
+		//
+		// Отключаем перенаправление команд на мастер
+		//
+		update_route (self->id, self, NULL);
+
+		//
+		// Обновляем свой статус
+		//
+		[self status_update:"primary"];
+	}
+	//
+	// Если данный инстанс является репликой
+	//
+	else
+	{
+		//
+		// Включаем перенаправление команд на мастер
+		//
+		update_route (self->id, self, dummy ? "<dummy_addr>" : peer[0]);
+
+		//
+		// Запускаем репликацию
+		//
+		if (recovery->writer)
+			[self remote_hot_standby];
+
+		//
+		// Обновляем статус в зависимости от возможности писать
+		// данные на диск
+		//
+		if (!recovery->writer)
+			[self status_update:"hot_standby/local"];
+	}
+}
+
+-(void)
+enable_local_writes
+{
+	if ([self master])
+	{
+		if (self->loading)
+			[self wal_final_row];
+		else
+			//
+			// в случае local/hot_standby [wal_final_row]
+			// будет вызван до вызова [enable_local_writes]
+			//
+			[self adjust_route];
+	}
+	else
+	{
+		[self remote_hot_standby];
+	}
+}
+
+-(void)
+set_remote_scn:(const struct row_v12 *)_row
+{
+	memcpy (&m_remote_scn, _row->remote_scn, 6);
+}
+
+-(void)
+set_feeder:(struct feeder_param*)_new
+{
+	//
+	// Устанавливаем новые параметры для репликации
+	//
+	if (shard_rt[self->id].shard && [self is_replica])
+		[m_remote set_feeder:_new];
+}
+
+/**
+ * @brief Загрузить данные с мастера шарда
+ */
+static void
+partial_replica_load (va_list _ap)
+{
+	POR* shard = va_arg (_ap, POR*);
+
+	shard->m_partial_replica_loading = true;
+	[shard load_from_remote];
+	shard->m_partial_replica_loading = false;
+
+	if (shard->m_remote_scn == 0)
+	{
+		[(id)shard->executor free];
+		shard->executor = nil;
+	}
+
+	if (shard->executor)
+	{
+		[recovery fork_and_snapshot];
+		[shard remote_hot_standby];
+	}
+}
+
+-(void)
+remote_hot_standby
+{
+	assert (![self master]);
+
+	//
+	// Если это частичная реплика и данных ещё нет, то запускаем
+	// задачу загрузки данных с мастера. Если уже идёт загрузка
+	// данных, то просто выходим
+	//
+	if (m_partial_replica && ((m_remote_scn == 0) || m_partial_replica_loading))
+	{
+		if (!m_partial_replica_loading)
+			fiber_create ("replica_load", partial_replica_load, self);
+		return;
+	}
+
+	//
+	// Для случая если схема шарда загружена из конфигурации, то
+	// загружаем параметры репликации оттуда же
+	//
+	if (dummy)
+	{
+		if (feeder_param_fill_from_cfg (&m_feeder, NULL))
+			panic ("wrong feeder conf");
+	}
+	//
+	// Иначе загружаем параметры репликации из данных шарда
+	//
+	else
+	{
+		[self fill_feeder_param:&m_feeder peer:0];
+	}
+
+	//
+	// Если репликатор уже запущен, то просто устанавливаем ему
+	// новые параметры репликации
+	//
+	if (m_remote)
+	{
+		[m_remote set_feeder:&m_feeder];
+	}
+	//
+	// Иначе создаём, конфигурируем и запускаем репликатор
+	//
+	else
+	{
+		[self status_update:"hot_standby/%s/init", net_sin_name (&m_feeder.addr)];
+
+		m_remote = [[XLogReplica alloc] init_shard:self];
+		[m_remote hot_standby:&m_feeder];
+	}
+}
+
+-(void)
+remote_hot_stop
+{
+	if (m_partial_replica_loading)
+	{
+		//
+		// FIXME: что делать, если идёт начальная загрузка данных в
+		//        partial_replica_load?
+		//
+		// Похоже придётся придумывать какую-нибудь схему с прерыванием загрузки
+		// данных для "параллельно" выполняющегося [shard load_from_remote]
+		//
+	}
+
+	if (m_remote)
+		[m_remote abort_and_free];
+	m_remote = nil;
+}
+
+-(id)
+free
+{
+	if (m_remote)
+		[m_remote abort_and_free];
+
+	return [super free];
+}
+@end
 
 register_source();

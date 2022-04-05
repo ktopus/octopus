@@ -220,8 +220,9 @@ struct iproto *iproto_sync_send(struct iproto_egress *peer,
 u32 iproto_proxy_send(struct iproto_egress *to, struct iproto_ingress *from,
 		      u32 wrap_code, const struct iproto *msg, const struct iovec *iov, int iovcnt);
 
-struct iproto_egress *iproto_remote_add_peer(struct iproto_egress *peer, const struct sockaddr_in *daddr, struct netmsg_pool_ctx *ctx);
-void iproto_remote_stop_reconnect(struct iproto_egress *peer);
+struct iproto_egress* iproto_remote_add_peer (struct iproto_egress* _peer, const struct sockaddr_in* _daddr, struct netmsg_pool_ctx* _ctx);
+
+void iproto_remote_stop_reconnect (struct iproto_egress* _peer);
 
 @interface IProtoError : Error {
 @public

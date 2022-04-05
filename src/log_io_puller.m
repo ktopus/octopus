@@ -444,9 +444,8 @@ recv
 abort_recv
 {
 	abort = 1;
-	if (in_recv) {
-		fiber_wake(in_recv, NULL);
-	}
+	if (in_recv)
+		fiber_wake (in_recv, NULL);
 }
 
 - (struct row_v12 *)
@@ -490,8 +489,8 @@ fetch_row
 	int old_ushard = fiber->ushard;
 	if (row->scn)
 		fiber->ushard = row->shard_id;
-	say_debug("%s: SCN:%"PRIi64 " tag:%s", __func__,
-		  row->scn, xlog_tag_to_a(row->tag));
+
+	say_debug ("%s: SCN:%"PRIi64 " tag:%s", __func__, row->scn, xlog_tag_to_a (row->tag));
 	fiber->ushard = old_ushard;
 
 	/* feeder may send keepalive rows */
