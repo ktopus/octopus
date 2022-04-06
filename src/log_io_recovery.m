@@ -912,154 +912,280 @@ recover_row:(struct row_v12 *)r
 	}
 }
 
-
-- (i64)
+-(i64)
 load_from_local
 {
-	if (fold_scn)  {
-		/* select snapshot before desired scn */
-		XLog *snap = [snap_dir find_with_scn:fold_scn shard:0];
+	if (fold_scn)
+	{
+		//
+		// select snapshot before desired scn
+		//
+		XLog* snap = [snap_dir find_with_scn:fold_scn shard:0];
 		[reader load_full:snap];
-		say_error("unable to find record with SCN:%"PRIi64, fold_scn);
-		exit(EX_OSFILE);
+
+		say_error ("unable to find record with SCN:%"PRIi64, fold_scn);
+		exit (EX_OSFILE);
 	}
 
 	i64 local_lsn = [reader load_full:nil];
-	title(NULL);
+	title (NULL);
+
 	return local_lsn;
 }
 
-- (int)
+-(int)
 load_from_remote
 {
 	int count = 0;
 	struct feeder_param feeder;
-	XLogRemoteReader *remote_reader = [[XLogRemoteReader alloc] init_recovery:self];
+	XLogRemoteReader* remote_reader = [[XLogRemoteReader alloc] init_recovery:self];
+
 	remote_loading = true;
-	if (cfg.wal_feeder_addr != NULL && *cfg.wal_feeder_addr != 0) {
- 		enum feeder_cfg_e fid_err = feeder_param_fill_from_cfg(&feeder, NULL);
+
+	//
+	// Если в конфиге заданы параметры соединения с мастером, то
+	// загружаем данные с него
+	//
+	if ((cfg.wal_feeder_addr != NULL) && (*cfg.wal_feeder_addr != 0))
+	{
+		enum feeder_cfg_e fid_err = feeder_param_fill_from_cfg (&feeder, NULL);
 		assert (!fid_err && feeder.addr.sin_family != AF_UNSPEC);
 		count = [remote_reader load_from_remote:&feeder];
-	} else {
-		for (struct octopus_cfg_peer **p = cfg.peer; cfg.peer && *p; p++) {
+	}
+	else
+	{
+		//
+		// Проходим по всем инстансам кластера
+		//
+		for (struct octopus_cfg_peer** p = cfg.peer; cfg.peer && *p; ++p)
+		{
+			//
+			// Пропускаем себя
+			//
 			if (strcmp((*p)->name, cfg.hostname) == 0)
 				continue;
 
-			feeder = (struct feeder_param){ .ver = 2,
-				.addr = *peer_addr((*p)->name, PORT_REPLICATION),
-				.filter = {.type = FILTER_TYPE_C,
-					.name = "shard" } };
+			//
+			// Запускаем загрузку данных с фильтром по шарду с каждого
+			// инстанса кластера
+			//
+			// FIXME: почему не делается попытка определить мастера
+			//        данного шарда для загрузки данных только с него?
+			//
+			// FIXME: почему не делается попытки грузить данные только для
+			//        тех шардов, которые находятся на данном инстансе
+			//
+			feeder = (struct feeder_param)
+			{
+				.ver = 2,
+				.addr = *peer_addr ((*p)->name, PORT_REPLICATION),
+				.filter = {.type = FILTER_TYPE_C, .name = "shard"}
+			};
 			count += [remote_reader load_from_remote:&feeder];
 		}
 	}
+
 	remote_loading = false;
+
 	[remote_reader free];
 	return count;
 }
 
 void
-wal_lock(va_list ap __attribute__((unused)))
+wal_lock (va_list ap __attribute__((unused)))
 {
 	while ([wal_dir lock] != 0)
-		fiber_sleep(1);
+		fiber_sleep (1);
 
 	[recovery enable_local_writes];
 }
 
-- (void)
-simple:(struct iproto_service *)service
+-(void)
+simple:(struct iproto_service*)service
 {
 	recovery_service = service;
-	recovery_iproto_ignore();
+	recovery_iproto_ignore ();
 
+	//
+	// Загружаем локальные данные
+	//
 	i64 local_lsn = [self load_from_local];
 
-	// if we dont have local data and replication is not configured then exit
-	if (local_lsn == 0) {
+	//
+	// Если локальных данных нет
+	//
+	if (local_lsn == 0)
+	{
+		//
+		// Загружаем параметры репликации из конфига
+		//
 		struct feeder_param feeder;
-		enum feeder_cfg_e fid_err = feeder_param_fill_from_cfg(&feeder, NULL);
-		if ((fid_err || feeder.addr.sin_family == AF_UNSPEC) && (cfg.peer == NULL || *cfg.peer == NULL)) {
-			say_error("unable to find initial snapshot");
-			say_info("don't you forget to initialize "
-				 "storage with --init-storage switch?");
-			exit(EX_USAGE);
+		enum feeder_cfg_e fid_err = feeder_param_fill_from_cfg (&feeder, NULL);
+
+		//
+		// Если репликация не настроена, то завершаем работу программы
+		//
+		if ((fid_err || (feeder.addr.sin_family == AF_UNSPEC)) && ((cfg.peer == NULL) || (*cfg.peer == NULL)))
+		{
+			say_error ("unable to find initial snapshot");
+			say_info ("don't you forget to initialize storage with --init-storage switch?");
+			exit (EX_USAGE);
 		}
 	}
 
-	if (cfg.local_hot_standby) {
+	//
+	// Если задана подгрузка данных с диска
+	//
+	if (cfg.local_hot_standby)
+	{
 		[reader hot_standby];
+
 		for (int i = 0; i < MAX_SHARD; i++)
 			[[self shard:i] wal_final_row];
-		fiber_create("wal_lock", wal_lock, self);
-	} else {
+
+		fiber_create ("wal_lock", wal_lock, self);
+	}
+	//
+	// Иначе запускаем подгрузку данных с мастера/мастеров
+	//
+	else
+	{
 		[self enable_local_writes];
 	}
 }
 
+/**
+ * @brief Проверка эквивалентности директорий
+ */
 static int
-same_dir(XLogDir *a, XLogDir *b)
+same_dir (XLogDir* _a, XLogDir* _b)
 {
 	struct stat sta, stb;
-	if ([a stat:&sta] == 0 && [a stat:&stb] == 0)
+	if (([_a stat:&sta] == 0) && ([_b stat:&stb] == 0))
 		return sta.st_ino == stb.st_ino;
 	else
-		return strcmp(a->dirname, b->dirname) == 0;
+		return strcmp (_a->dirname, _b->dirname) == 0;
 }
 
-- (void)
+-(void)
 lock
 {
+	//
+	// Проверяем, что директория локальных данных не захвачена каким-либо
+	// другим инстансом
+	//
 	if ([wal_dir lock] < 0)
-		panic_syserror("Can't lock wal_dir:%s", wal_dir->dirname);
+		panic_syserror ("Can't lock wal_dir:%s", wal_dir->dirname);
+	say_info ("WAL dir '%s' exclusive lock acquired", wal_dir->dirname);
 
-	if (!same_dir(wal_dir, snap_dir)) {
+	//
+	// Если директории снапшотов и журналов не совпадают, то захватываем
+	// обе директории
+	//
+	if (!same_dir (wal_dir, snap_dir))
+	{
 		if ([snap_dir lock] < 0)
-			panic_syserror("Can't lock snap_dir:%s", snap_dir->dirname);
+			panic_syserror ("Can't lock snap_dir:%s", snap_dir->dirname);
+		say_info ("SNAP dir '%s' exclusive lock acquired", snap_dir->dirname);
 	}
-	say_info("WAL dir exclusive lock acquired");
+	else
+	{
+		say_info ("SNAP dir '%s' equal to WAL dir '%s'. No additional lock required", snap_dir->dirname, wal_dir->dirname);
+	}
 }
 
-- (void)
+-(void)
 enable_local_writes
 {
+	//
+	// Захватываем директории для чтения/записи локальных данных
+	//
 	[self lock];
+
+	//
+	// Закрываем движок чтения локальных данных запоминая
+	// LSN последней прочитанной записи
+	//
 	i64 reader_lsn = [reader recover_finalize];
 	[reader free];
 	reader = nil;
 
+	//
+	// LSN с которой будут записываться последующие данные
+	// в журнал равен LSN последней прочинанной записи
+	//
 	i64 writer_lsn = reader_lsn;
-	if (reader_lsn == 0) {
+
+	//
+	// Если никаких данных загружено не было
+	//
+	if (reader_lsn == 0)
+	{
+		//
+		// Грузим все данные в память данного инстанса (запись в локальные
+		// журналы при этом не выполняется)
+		//
 		int count = [self load_from_remote];
-		if (count < 1) {
-			say_error("unable to pull initial snapshot");
-			exit(1);
+		//
+		// Если не пришло даже начальной записи, то завершаем работу инстанса
+		//
+		if (count < 1)
+		{
+			say_error ("unable to pull initial snapshot");
+			exit (1);
 		}
-		if ([self shard:0] && [self shard:0]->dummy) {
-			assert([[self shard:0] scn] > 0);
+
+		//
+		// Если не включено микрошардирование, то FIXME: ...
+		//
+		if ([self shard:0] && [self shard:0]->dummy)
+		{
+			assert ([[self shard:0] scn] > 0);
 			if (cfg.sync_scn_with_lsn)
 				writer_lsn = [[self shard:0] scn];
-		} else {
+		}
+		else
+		{
 			writer_lsn = 1;
 		}
 	}
 
+	//
+	// Включаем запись данных в локальные журналы начиная с последней
+	// загруженной из локальных данных записи
+	//
 	[self configure_wal_writer:writer_lsn];
 
-	if (reader_lsn == 0) {
-		say_debug("Saving initial replica snapshot LSN:%"PRIi64, writer_lsn);
-		/* don't wait for snapshot. our goal to be replica as fast as possible */
-		fiber_create("snapshot", fork_and_snapshot);
+	//
+	// Если данные были получены с других инстансов, а не загружены локально,
+	// то запускаем сброс загруженных данных на диск
+	//
+	if (reader_lsn == 0)
+	{
+		say_debug ("Saving initial replica snapshot LSN:%"PRIi64, writer_lsn);
+
+		//
+		// Запускаем сброс данных в "параллельном" потоке, чтобы максимально
+		// быстро выйти в рабочий режим
+		//
+		fiber_create ("snapshot", fork_and_snapshot);
 	}
 
-	for (int i = 0; i < MAX_SHARD; i++) {
-		Shard *shard = [self shard:i];
+	//
+	// Для шардов, которые расположены на данном инстансе, настраиваем
+	// маршрутизацию и включаем подгрузку новых данных с мастера. Все
+	// остальные шарды удаляем из памяти, чтобы они не мешались
+	//
+	for (int i = 0; i < MAX_SHARD; ++i)
+	{
+		Shard* shard = [self shard:i];
 		if (shard && [shard our_shard])
 			[shard enable_local_writes];
 		else
 			[shard release];
 	}
 
-	recovery_iproto();
+	recovery_iproto ();
 }
 
 static void

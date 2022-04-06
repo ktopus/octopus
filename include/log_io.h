@@ -694,7 +694,7 @@ enum feeder_filter_type {
 	-(id) free;
 @end
 
-@interface Recovery:Object<RecoveryState, RecoverRow>
+@interface Recovery: Object<RecoveryState, RecoverRow>
 	{
 		XLogReader* reader;
 		bool initial_snap;

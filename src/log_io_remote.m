@@ -32,7 +32,6 @@
 
 #include <assert.h>
 
-
 @implementation XLogRemoteReader
 -(id)
 init_recovery:(id<RecoverRow>)_recovery
