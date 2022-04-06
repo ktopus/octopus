@@ -209,26 +209,6 @@ update_route (int _sid, Shard<Shard>* _shard, const char* _master)
 	}
 
 	//
-	// Обрабатываем остановку/запуск репликации для шарда в случае смены мастера
-	//
-//	if (route->shard && (route->proxy != new_proxy))
-//	{
-//		//
-//		// Если есть подключение к старому мастеру, то останавливаем репликацию
-//		// с него
-//		//
-//		if (route->proxy && [route->shard respondsTo:@selector (remote_hot_stop)])
-//			[(id)route->shard remote_hot_stop];
-
-//		//
-//		// Если есть подключение к новому мастеру, то запускаем репликацию
-//		// с него
-//		//
-//		if (new_proxy && [route->shard respondsTo:@selector (remote_hot_standby)])
-//			[(id)route->shard remote_hot_standby];
-//	}
-
-	//
 	// Уменьшаем число ссылок на старое соединение с мастером если оно
 	// есть
 	//
@@ -680,112 +660,163 @@ init
 	return self;
 }
 
-- (Shard<Shard> *) shard:(unsigned)shard_id
+- (Shard<Shard> *)
+shard:(unsigned)_shard_id
 {
-	assert(shard_id < nelem(shard_rt));
-	return shard_rt[shard_id].shard;
+	assert (_shard_id < nelem (shard_rt));
+
+	return shard_rt[_shard_id].shard;
 }
 
-- (i64) lsn {
-	if (unlikely(initial_snap)) return 1;
-	if (writer) return [writer lsn];
-	if (reader) return [reader lsn];
+-(i64)
+lsn
+{
+	//
+	// Начальный снапшот
+	//
+	if (unlikely (initial_snap))
+		return 1;
+
+	//
+	// Шард находится в режиме сохранения данных в локальный журнал
+	//
+	if (writer)
+		return [writer lsn];
+
+	//
+	// Шард находится в режиме чтения данных
+	//
+	if (reader)
+		return [reader lsn];
+
 	return -1;
 }
 
-- (id<XLogWriter>) writer { return writer; }
-
-- (Shard<Shard> *)
-shard_alloc:(char)type
+-(id<XLogWriter>)
+writer
 {
-	switch (type) {
-	case SHARD_TYPE_PAXOS:
-		return [Paxos alloc];
-	case SHARD_TYPE_POR:
-	case SHARD_TYPE_PART:
-		return [POR alloc];
-	default:
-		iproto_raise(ERR_CODE_ILLEGAL_PARAMS, "bad shard type");
+	return writer;
+}
+
+-(Shard<Shard>*)
+shard_alloc:(char)_type
+{
+	switch (_type)
+	{
+		case SHARD_TYPE_PAXOS:
+			return [Paxos alloc];
+
+		case SHARD_TYPE_POR:
+		case SHARD_TYPE_PART:
+			return [POR alloc];
+
+		default:
+			iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "bad shard type");
 	}
 }
 
-- (Shard<Shard> *)
-shard_create:(int)shard_id scn:(i64)scn sop:(const struct shard_op *)sop
+-(Shard<Shard>*)
+shard_create:(int)_shard_id scn:(i64)_scn sop:(const struct shard_op*)_sop
 {
-	assert(sop->ver == 0);
-	assert(shard_rt[shard_id].shard == nil);
-	Shard<Shard> *shard = [self shard_alloc:sop->type];
-	[shard init_id:shard_id scn:scn sop:sop];
-	[shard set_executor:[[objc_lookUpClass(sop->mod_name) alloc] init]];
-	update_route(shard->id, shard, NULL);
-	shard_log("shard_create", shard->id);
+	assert (_sop->ver == 0);
+	assert (shard_rt[_shard_id].shard == nil);
 
+	Shard<Shard>* shard = [self shard_alloc:_sop->type];
+	[shard init_id:_shard_id scn:_scn sop:_sop];
+	[shard set_executor:[[objc_lookUpClass (_sop->mod_name) alloc] init]];
+
+	update_route (shard->id, shard, NULL);
+
+	shard_log ("shard_create", shard->id);
 	return shard;
 }
 
-- (Shard<Shard> *)
-shard_create_dummy:(const struct row_v12 *)row
+-(Shard<Shard>*)
+shard_create_dummy:(const struct row_v12*)_row
 {
 	i64 scn = 1;
 	u32 row_count = 0;
 	u32 run_crc = 0;
-	if (row) {
-		scn = row->scn;
-		if (row->len > sizeof(u32) * 2) {
-			// when loadding from v11 snapshot row has no row_count & row_crc
-			struct tbuf buf = TBUF(row->data, row->len, NULL);
-			row_count = read_u32(&buf);
-			run_crc = read_u32(&buf);
+
+	if (_row)
+	{
+		scn = _row->scn;
+		if (_row->len > (sizeof(u32)*2))
+		{
+			//
+			// При загрузке из снапшота v11 записи не имеют row_count и row_crc
+			//
+			struct tbuf buf = TBUF (_row->data, _row->len, NULL);
+			row_count = read_u32 (&buf);
+			run_crc = read_u32 (&buf);
 		}
 	}
 
-	struct shard_op op = { .ver = 0,
-			       .type = SHARD_TYPE_POR,
-			       .row_count = row_count,
-			       .run_crc_log = run_crc };
-	strncpy(op.mod_name, [default_exec_class name], 16);
+	struct shard_op op = { .ver = 0, .type = SHARD_TYPE_POR, .row_count = row_count, .run_crc_log = run_crc };
+	strncpy (op.mod_name, [default_exec_class name], sizeof (op.mod_name));
 
 	struct feeder_param feeder;
-	enum feeder_cfg_e fid_err = feeder_param_fill_from_cfg(&feeder, NULL);
-	bool is_master = !fid_err && feeder.addr.sin_family == AF_UNSPEC;
-	Shard<Shard> *shard = [self shard_alloc:op.type];
+	enum feeder_cfg_e fid_err = feeder_param_fill_from_cfg (&feeder, NULL);
+
+	bool is_master = !fid_err && (feeder.addr.sin_family == AF_UNSPEC);
+
+	Shard<Shard>* shard = [self shard_alloc:op.type];
 	shard->dummy = true;
 	[shard init_id:0 scn:scn sop:&op];
 	[shard set_executor:[[default_exec_class alloc] init]];
-	update_route(shard->id, shard, is_master ? NULL : "<dummy_addr>");
-	shard_log("shard_create_dummy", shard->id);
+
+	update_route (shard->id, shard, is_master ? NULL : "<dummy_addr>");
+
+	shard_log ("shard_create_dummy", shard->id);
 	return shard;
 }
 
-- (void)
-shard_alter_type:(Shard<Shard> **)shard sop:(struct shard_op *)sop
+-(void)
+shard_alter_type:(Shard<Shard>**)_shard sop:(struct shard_op*)_sop
 {
-	Shard *old_shard = *shard,
-	      *new_shard = [self shard_alloc:sop->type];
-	id executor = old_shard->executor;
-	[new_shard init_id:old_shard->id scn:old_shard->scn sop:sop];
+	Shard* old_shard = *_shard;
+	Shard* new_shard = [self shard_alloc:_sop->type];
+
+	[new_shard init_id:old_shard->id scn:old_shard->scn sop:_sop];
 	new_shard->loading = old_shard->loading;
-	[new_shard set_executor:executor];
-	*shard = new_shard;
-	[*shard alter:sop];
+	[new_shard set_executor:old_shard->executor];
+
+	*_shard = new_shard;
+	[*_shard alter:_sop];
+
 	old_shard->executor = nil;
 	[old_shard release];
 }
 
-- (void)
-shard_op_create:(int)shard_id sop:(struct shard_op *)sop
+-(void)
+shard_op_create:(int)_shard_id sop:(struct shard_op*)_sop
 {
-	Shard<Shard> *shard;
-	struct wal_reply *reply;
-	shard = [self shard_create:shard_id scn:1 sop:sop];
-	reply = [writer submit:sop len:sizeof(*sop)
-			   tag:shard_create|TAG_SYS shard_id:shard_id];
-	if (reply->row_count != 1) {
+	//
+	// Создаём шард заданного типа и конфигурации
+	//
+	Shard<Shard>* shard = [self shard_create:_shard_id scn:1 sop:_sop];
+
+	//
+	// Записываем в журнал конфигурацию шарда с тэгом создания нового шарда
+	//
+	struct wal_reply* reply = [writer submit:_sop len:sizeof (*_sop) tag:shard_create|TAG_SYS shard_id:_shard_id];
+
+	//
+	// Если записать в журнал информацию о создании шарда не удалось,
+	// то отменяем создание шарда и уведомляем пользователя
+	//
+	if (reply->row_count != 1)
+	{
 		[shard release];
-		iproto_raise(ERR_CODE_UNKNOWN_ERROR, "unable write wal row");
+		iproto_raise (ERR_CODE_UNKNOWN_ERROR, "unable write wal row");
 	}
+
+	//
+	// Фиксируем создание шарда
+	//
 	[shard wal_final_row];
-	assert(shard_rt[shard->id].shard == shard);
+
+	assert (shard_rt[shard->id].shard == shard);
 }
 
 - (void)
@@ -973,7 +1004,18 @@ load_from_remote
 			//        данного шарда для загрузки данных только с него?
 			//
 			// FIXME: почему не делается попытки грузить данные только для
-			//        тех шардов, которые находятся на данном инстансе
+			//        тех шардов, которые находятся на данном инстансе.
+			//        По сути получается, что мы грузим данные всего кластера
+			//        вместо того, чтобы загрузить только нужную часть. В
+			//        итоге для включения инстанса в кластер требуется, чтобы
+			//        на нём было достаточно оперативки для полного объёма
+			//        данных в кластере
+			//
+			//        Скорее всего дело в том, что пока не загрузишь все
+			//        данные не поймёшь, какие данные будут в итоге относится
+			//        к данному кластеру. Это можно было бы решить предварительным
+			//        опросом инстансов кластера, чтобы определить текущую
+			//        его конфигурацию
 			//
 			feeder = (struct feeder_param)
 			{
@@ -1165,7 +1207,7 @@ enable_local_writes
 		say_debug ("Saving initial replica snapshot LSN:%"PRIi64, writer_lsn);
 
 		//
-		// Запускаем сброс данных в "параллельном" потоке, чтобы максимально
+		// Запускаем сброс снапшота в "параллельном" потоке, чтобы максимально
 		// быстро выйти в рабочий режим
 		//
 		fiber_create ("snapshot", fork_and_snapshot);

@@ -321,7 +321,7 @@ is_replica
 	return false;
 }
 
-- (void)
+-(void)
 wal_final_row
 {
 	if (loading)
