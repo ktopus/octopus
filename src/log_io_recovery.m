@@ -437,8 +437,10 @@ route_notify (va_list _ap __attribute__ ((unused)))
  * @brief Проверить таблицу маршрутизации
  */
 static void
-route_check (va_list)
+route_check (va_list _va)
 {
+	(void)_va;
+
 	//
 	// Инициализируем таймер, по которому будем запускать проверку
 	// таблицы маршрутизации запросов
