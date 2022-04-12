@@ -91,9 +91,11 @@ static inline bool dummy_tag(int tag) /* dummy row tag */
 }
 
 
-extern const u32 default_version, version_11;
-extern const u32 marker, eof_marker;
-extern const char *inprogress_suffix;
+extern const u32 default_version;
+extern const u32 version_11;
+extern const u32 marker;
+extern const u32 eof_marker;
+extern const char* inprogress_suffix;
 
 const char *xlog_tag_to_a(u16 tag);
 
@@ -105,55 +107,89 @@ const char *xlog_tag_to_a(u16 tag);
 
 extern Recovery* recovery;
 
+/**
+ * @brief Интерфейс загрузки данных с мастера
+ */
 @protocol XLogPuller
-- (struct row_v12 *) fetch_row;
-- (u32) version;
-- (bool) eof;
-- (int) close;
+	-(struct row_v12*) fetch_row;
+	-(u32) version;
+	-(bool) eof;
+	-(int) close;
 @end
 
-@protocol XLogPullerAsync <XLogPuller>
-- (ssize_t) recv;
-- (void) abort_recv; /* abort running recv asynchronously */
-- (ssize_t)recv_row;
+/**
+ * @brief Интерфейс асинхронной загрузки данных с мастера
+ */
+@protocol XLogPullerAsync<XLogPuller>
+	-(ssize_t) recv;
+
+	/**
+	 * @brief Асинхронная остановка recv
+	 */
+	-(void) abort_recv;
+
+	-(ssize_t)recv_row;
 @end
 
 typedef void (follow_cb)(ev_stat *w, int events);
 
-@interface XLogDir: Object {
-	Class xlog_class;
-@public
-	int fd;
-	const char *filetype;
-	const char *suffix;
-	const char *dirname;
-};
-- (id) init_dirname:(const char *)dirname_;
-- (XLog *) open_for_read:(i64)lsn;
-- (XLog *) open_for_write:(i64)lsn scn:(const i64 *)shard_scn_map;
-- (XLog *) find_with_lsn:(i64)lsn;
-- (XLog *) find_with_scn:(i64)scn shard:(int)shard_id;
-- (i64) greatest_lsn;
-- (int) lock;
-- (int) stat:(struct stat *)buf;
-- (int) sync;
+/**
+ * @brief Работа с каталогом данных octopus
+ */
+@interface XLogDir: Object
+	{
+		Class xlog_class;
+
+	@public
+		int fd;
+		const char* filetype;
+		const char* suffix;
+		const char* dirname;
+	};
+
+	-(id) init_dirname:(const char*)_dirname;
+	-(XLog*) open_for_read:(i64)_lsn;
+	-(XLog*) open_for_write:(i64)_lsn scn:(const i64*)_shard_scn_map;
+	-(XLog*) find_with_lsn:(i64)_lsn;
+	-(XLog*) find_with_scn:(i64)_scn shard:(int)_shard_id;
+	-(i64) greatest_lsn;
+	-(int) lock;
+	-(int) stat:(struct stat*)_buf;
+	-(int) sync;
 @end
 
+/**
+ * @brief Каталог снапшотов
+ */
 @interface SnapDir: XLogDir
 @end
 
+/**
+ * @brief Каталог журналов
+ */
 @interface WALDir: XLogDir
 @end
 
-extern XLogDir *wal_dir, *snap_dir;
-struct _row_v04 {
+/**
+ * @brief Глобальный каталог журналов
+ */
+extern XLogDir* wal_dir;
+
+/**
+ * @brief Глобальный каталог снапшотов
+ */
+extern XLogDir* snap_dir;
+
+struct _row_v04
+{
 	i64 lsn;
 	u16 type;
 	u32 len;
 	u8 data[];
 } __attribute__((packed));
 
-struct _row_v11 {
+struct _row_v11
+{
 	u32 header_crc32c;
 	i64 lsn;
 	double tm;
@@ -162,7 +198,8 @@ struct _row_v11 {
 	u8 data[];
 } __attribute__((packed));
 
-struct row_v12 {
+struct row_v12
+{
 	u32 header_crc32c;
 	i64 lsn;
 	i64 scn;
@@ -176,69 +213,88 @@ struct row_v12 {
 	u32 data_crc32c;
 	u8 data[0];
 } __attribute__((packed));
-struct row_v12 *dummy_row(i64 lsn, i64 scn, u16 tag);
 
-typedef struct marker_desc {
-	u64 marker, eof;
-	off_t size, eof_size;
+/**
+ * @brief Создать пустую запись с заданными параметрами
+ */
+struct row_v12* dummy_row (i64 _lsn, i64 _scn, u16 _tag);
+
+typedef struct marker_desc
+{
+	u64 marker;
+	u64 eof;
+
+	off_t size;
+	off_t eof_size;
 } marker_desc_t;
 
-@interface XLog: Object <XLogPuller> {
-	size_t rows, wet_rows;
-	bool eof;
+@interface XLog: Object<XLogPuller>
+	{
+		size_t rows;
+		size_t wet_rows;
+		bool eof;
 
 #if HAVE_SYNC_FILE_RANGE
-	size_t sync_bytes;
-	off_t sync_offset;
+		size_t sync_bytes;
+		off_t sync_offset;
 #endif
-	void *vbuf;
-	ev_stat stat;
 
-	FILE *fd;
-	i64 last_read_lsn;
-@public
-	char *filename;
+		void* vbuf;
+		ev_stat stat;
 
-	XLogDir *dir;
-	i64 lsn, next_lsn;
+		FILE* fd;
+		i64 last_read_lsn;
 
-	enum log_mode {
-		LOG_READ,
-		LOG_WRITE
-	} mode;
+	@public
+		char* filename;
 
-	bool no_wet, inprogress;
+		XLogDir* dir;
+		i64 lsn;
+		i64 next_lsn;
 
-	size_t bytes_written, wet_rows_offset_size;
-	off_t offset, alloced, *wet_rows_offset;
-}
-+ (XLog *) open_for_read_filename:(const char *)filename dir:(XLogDir *)dir;
-+ (void) register_version11: (Class)xlog;
-+ (void) register_version4: (Class)xlog;
-+ (void) register_version3: (Class)xlog;
+		enum log_mode
+		{
+			LOG_READ,
+			LOG_WRITE
+		} mode;
 
-- (void) follow:(follow_cb *)cb data:(void *)data;
-- (int) inprogress_rename;
-- (int) read_header;
-- (int) write_header:(i64 *)shard_scn_map;
-- (int) flush;
-- (void) fadvise_dont_need;
-- (size_t) rows;
-- (i64) last_read_lsn;
-- (const struct row_v12 *) append_row:(const void *)data len:(u32)data_len scn:(i64)scn tag:(u16)tag;
-- (const struct row_v12 *) append_row:(const void *)data len:(u32)data_len shard:(Shard *)shard tag:(u16)tag;
-- (const struct row_v12 *) append_row:(struct row_v12 *)row data:(const void *)data;
+		bool no_wet;
+		bool inprogress;
 
-- (i64) confirm_write;
-- (void) append_successful:(size_t)bytes;
-- (int) fileno;
-- (int) write_eof_marker;
-- (marker_desc_t) marker_desc;
+		size_t bytes_written;
+		size_t wet_rows_offset_size;
+		off_t offset;
+		off_t alloced;
+		off_t* wet_rows_offset;
+	}
+
+	+(XLog*) open_for_read_filename:(const char*)_filename dir:(XLogDir*)_dir;
+	+(void) register_version11:(Class)_xlog;
+	+(void) register_version4:(Class)_xlog;
+	+(void) register_version3:(Class)_xlog;
+
+	-(void) follow:(follow_cb*)_cb data:(void*)_data;
+	-(int) inprogress_rename;
+	-(int) read_header;
+	-(int) write_header:(i64*)_shard_scn_map;
+	-(int) flush;
+	-(void) fadvise_dont_need;
+	-(size_t) rows;
+	-(i64) last_read_lsn;
+	-(const struct row_v12*) append_row:(const void*)_data len:(u32)_data_len scn:(i64)_scn tag:(u16)_tag;
+	-(const struct row_v12*) append_row:(const void*)_data len:(u32)_data_len shard:(Shard*)_shard tag:(u16)_tag;
+	-(const struct row_v12*) append_row:(struct row_v12*)_row data:(const void*)_data;
+
+	-(i64) confirm_write;
+	-(void) append_successful:(size_t)bytes;
+	-(int) fileno;
+	-(int) write_eof_marker;
+	-(marker_desc_t) marker_desc;
 @end
 
-struct tbuf *convert_row_v11_to_v12(struct tbuf *orig);
-void fixup_row_v12(struct row_v12 *);
-u16 fix_tag_v2(u16 tag);
+struct tbuf* convert_row_v11_to_v12(struct tbuf* _orig);
+void fixup_row_v12 (struct row_v12* _row);
+u16 fix_tag_v2 (u16 _tag);
 
 @interface XLog04: XLog
 @end
@@ -252,16 +308,19 @@ u16 fix_tag_v2(u16 tag);
 @interface XLog12: XLog
 @end
 
-struct wal_pack {
-	struct netmsg_head *netmsg;
-	struct row_v12 *row;
-	struct wal_request *request;
+struct wal_pack
+{
+	struct netmsg_head* netmsg;
+	struct row_v12* row;
+	struct wal_request* request;
 	TAILQ_ENTRY(wal_pack) link;
-	struct Fiber *fiber;
-	i64 epoch, seq;
+	struct Fiber* fiber;
+	i64 epoch;
+	i64 seq;
 };
 
-struct wal_request {
+struct wal_request
+{
 	u32 packet_len;
 	u32 row_count;
 	u32 magic;
@@ -269,24 +328,30 @@ struct wal_request {
 	i64 epoch;
 } __attribute__((packed));
 
-struct wal_reply {
+struct wal_reply
+{
 	u32 packet_len;
-	u32 row_count, crc_count;
-	i64 seq, epoch, lsn, scn;
+	u32 row_count;
+	u32 crc_count;
+	i64 seq;
+	i64 epoch;
+	i64 lsn;
+	i64 scn;
 
 	struct run_crc_hist row_crc[];
 } __attribute__((packed));
 
+void wal_pack_prepare (XLogWriter* _r, struct wal_pack*);
+u32 wal_pack_append_row (struct wal_pack* _pack, struct row_v12* _row);
+void wal_pack_append_data (struct wal_pack* _pack, const void* _data, size_t _len);
 
-void wal_pack_prepare(XLogWriter *r, struct wal_pack *);
-u32 wal_pack_append_row(struct wal_pack *pack, struct row_v12 *row);
-void wal_pack_append_data(struct wal_pack *pack, const void *data, size_t len);
-
-struct shard_op_aux {
+struct shard_op_aux
+{
 	i64 current_scn;
 };
 
-struct shard_op {
+struct shard_op
+{
 	u8 ver;
 	u8 type;
 	u32 row_count;
@@ -309,148 +374,296 @@ bool our_shard (const struct shard_op* _sop);
 bool master_of_sop (const struct shard_op* _sop, const char* _name);
 
 @protocol Executor
-- (id) init;
-- (void) set_shard:(Shard<Shard> *)obj;
-- (void) apply:(struct tbuf *)data tag:(u16)tag;
-- (void) wal_final_row;
-- (void) status_changed;
-- (void) print:(const struct row_v12 *)row into:(struct tbuf *)buf;
-- (u32) snapshot_estimate;
-- (int) snapshot_write_rows:(XLog *)snap;
+	-(id) init;
+	-(void) set_shard:(Shard<Shard>*)_obj;
+	-(void) apply:(struct tbuf*)_data tag:(u16)_tag;
+	-(void) wal_final_row;
+	-(void) status_changed;
+	-(void) print:(const struct row_v12*)_row into:(struct tbuf*)_buf;
+	-(u32) snapshot_estimate;
+	-(int) snapshot_write_rows:(XLog*)_snap;
 @end
 
 @protocol RecoveryState
-- (i64) lsn;
-- (Shard<Shard> *) shard:(unsigned)shard_id;
+	-(i64) lsn;
+	-(Shard<Shard>*) shard:(unsigned)_shard_id;
 @end
 
 @protocol RecoverRow
-- (void) recover_row:(struct row_v12 *)row;
+	-(void) recover_row:(struct row_v12*)_row;
 @end
 
-@interface XLogReader : Object {
-	i64 lsn;
-	id<RecoverRow> recovery;
-	XLog *current_wal;
-	ev_timer wal_timer;
-}
-- (id) init_recovery:(id<RecoverRow>)recovery;
-- (i64) lsn;
+@interface XLogReader : Object
+	{
+		i64 lsn;
+		id<RecoverRow> recovery;
+		XLog* current_wal;
+		ev_timer wal_timer;
+	}
 
-- (i64) load_full:(XLog *)preferred_snap;
-- (i64) load_incr:(XLog *)initial_xlog;
-- (void) hot_standby;
+	-(id) init_recovery:(id<RecoverRow>)recovery;
+	-(i64) lsn;
 
-- (void) recover_follow:(ev_tstamp)wal_dir_rescan_delay;
-- (i64) recover_snap;
-- (void) recover_remaining_wals;
-- (i64) recover_finalize;
+	-(i64) load_full:(XLog*)_preferred_snap;
+	-(i64) load_incr:(XLog*)_initial_xlog;
+	-(void) hot_standby;
+
+	-(void) recover_follow:(ev_tstamp)_wal_dir_rescan_delay;
+	-(i64) recover_snap;
+	-(void) recover_remaining_wals;
+	-(i64) recover_finalize;
 @end
 
-@interface SnapWriter: Object {
-	id<RecoveryState> state;
-}
-- (id) init_state:(id<RecoveryState>)state;
-- (int) snapshot_write;
+@interface SnapWriter: Object
+	{
+		id<RecoveryState> state;
+	}
+
+	-(id) init_state:(id<RecoveryState>)_state;
+	-(int) snapshot_write;
 @end
 
 @protocol XLogWriter
-- (i64) lsn;
-- (struct wal_reply *) submit:(const void *)data len:(u32)len tag:(u16)tag shard_id:(u16)shard_id;
-- (struct wal_reply *) wal_pack_submit;
+	-(i64) lsn;
+	-(struct wal_reply*) submit:(const void*)_data len:(u32)_len tag:(u16)_tag shard_id:(u16)_shard_id;
+	-(struct wal_reply*) wal_pack_submit;
 @end
 
+@interface XLogWriter: Object<XLogWriter>
+	{
+		i64 lsn;
+		id<RecoveryState> state;
+		struct child wal_writer;
+		struct netmsg_io* io;
+		ev_prepare prepare;
+		struct netmsg_pool_ctx ctx;
 
-@interface XLogWriter: Object <XLogWriter> {
-	i64 lsn;
-	id<RecoveryState> state;
-	struct child wal_writer;
-	struct netmsg_io *io;
-	ev_prepare prepare;
-	struct netmsg_pool_ctx ctx;
-@public
-	i64 epoch, seq;
-	TAILQ_HEAD(wal_pack_tailq, wal_pack) wal_queue;
-}
-- (id) init_lsn:(i64)lsn state:(id<RecoveryState>)state;
+	@public
+		i64 epoch;
+		i64 seq;
 
-- (const struct child *) wal_writer;
+		TAILQ_HEAD(wal_pack_tailq, wal_pack) wal_queue;
+	}
+
+	- (id) init_lsn:(i64)_lsn state:(id<RecoveryState>)_state;
+	- (const struct child*) wal_writer;
 @end
 
-@interface DummyXLogWriter: Object {
-	i64 lsn;
-}
-- (id) init_lsn:(i64)init_lsn;
-- (void) incr_lsn:(int)diff;
+@interface DummyXLogWriter: Object
+	{
+		i64 lsn;
+	}
+
+	-(id) init_lsn:(i64)_init_lsn;
+	-(void) incr_lsn:(int)_diff;
 @end
 
-@interface XLogPuller: Object <XLogPuller, XLogPullerAsync> {
-	int fd;
-	struct tbuf rbuf;
+@interface XLogPuller: Object<XLogPuller, XLogPullerAsync>
+	{
+		/**
+		 * @brief Дескриптор соединения с мастером
+		 */
+		int fd;
 
-	u32 version;
-	bool abort;
-	struct Fiber *in_recv;
-	struct feeder_param *feeder;
-	char errbuf[64];
-}
+		/**
+		 * @brief Буфер для обмена данными с мастером
+		 */
+		struct tbuf rbuf;
 
-- (ssize_t) recv;
-- (void) abort_recv;
+		/**
+		 * @brief Версия протокола
+		 */
+		u32 version;
 
-- (id) init;
-- (id) init:(struct feeder_param*)_feeder;
+		/**
+		 * @brief
+		 */
+		bool abort;
 
-- (void) feeder_param:(struct feeder_param*)_feeder;
-/* returns -1 in case of handshake failure. puller is closed.  */
-- (int) handshake:(i64)_scn;
-- (const char *)error;
+		/**
+		 * @brief Корутина, в которой выполняется приём данных
+		 */
+		struct Fiber* in_recv;
+
+		/**
+		 * @brief Параметры соединения с мастером
+		 */
+		struct feeder_param* feeder;
+
+		/**
+		 * @brief Буфер для формирования сообщения об ошибке
+		 */
+		char errbuf[64];
+	}
+
+	-(ssize_t) recv;
+	-(void) abort_recv;
+
+	-(id) init;
+	-(id) init:(struct feeder_param*)_feeder;
+
+	-(void) feeder_param:(struct feeder_param*)_feeder;
+
+	/**
+	 * @brief Запуск установления связи с мастером с заданными параметрами
+	 *
+	 * @return -1 если связь установить не удалось. Загрузчик будет зарыт.
+	 */
+	-(int) handshake:(i64)_scn;
+
+	-(const char*)error;
 @end
 
+/**
+ * @brief Максимальный размер имени фильтра
+ */
 #define REPLICATION_FILTER_NAME_LEN 32
+
+/**
+ * @brief Базовый набор полей для протокола установления связи
+ *        для репликации данных с мастера
+ */
 #define replication_handshake_base_fields \
 	u32 ver; \
 	i64 scn; \
 	char filter[REPLICATION_FILTER_NAME_LEN]
 
-struct replication_handshake_base {
+/**
+ * @brief Фиксированный заголовок протокола
+ *
+ * Используется для контроля размера принятых данных.
+ */
+struct replication_handshake_base
+{
 	replication_handshake_base_fields;
 } __attribute__((packed));
 
+/**
+ * @brief Первая версия протокола установления связи
+ */
 #define replication_handshake_v1 replication_handshake_base
 
-struct replication_handshake_v2 {
+/**
+ * @brief Вторая версия протокола установления связи
+ *
+ * Дополнительно передаются тип фильтра и его аргументы.
+ */
+struct replication_handshake_v2
+{
 	replication_handshake_base_fields;
 	u32 filter_type;
 	u32 filter_arglen;
 	char filter_arg[];
 } __attribute__((packed));
 
-struct feeder_param {
+/**
+ * @brief Параметры соединения с мастером для репликации данных
+ */
+struct feeder_param
+{
+	/**
+	 * @brief Адрес и порт для соединения с мастером
+	 */
 	struct sockaddr_in addr;
+
+	/**
+	 * @brief Версия протокола репликации
+	 */
 	u32 ver;
-	struct feeder_filter {
+
+	/**
+	 * @brief Параметры для фильтрации данных на мастере
+	 */
+	struct feeder_filter
+	{
+		/**
+		 * @brief Тип фильтра
+		 */
 		u32 type;
+
+		/**
+		 * @brief Размер строки аргументов
+		 */
 		u32 arglen;
-		char *name;
-		void *arg;
+
+		/**
+		 * @brief Имя фильтра
+		 */
+		char* name;
+
+		/**
+		 * @brief Строка аргументов
+		 */
+		void* arg;
 	} filter;
 };
 
-enum feeder_cfg_e {
+/**
+ * @brief Сравнение двух наборов параметров репликации
+ */
+bool feeder_param_eq (struct feeder_param* _this, struct feeder_param* _that);
+
+/**
+ * @brief Установить адрес мастера из строки
+ */
+bool feeder_param_set_addr (struct feeder_param* _param, const char* _addr);
+
+/**
+ * @brief Результат загрузки параметров соединения с мастером
+ */
+enum feeder_cfg_e
+{
+	/**
+	 * @brief Параметры соединения с мастером загружены успешно
+	 */
 	FEEDER_CFG_OK = 0,
+
+	/**
+	 * @brief Некорректно задан адрес мастера
+	 */
 	FEEDER_CFG_BAD_ADDR = 1,
+
+	/**
+	 * @brief Некорректно задан фильтр
+	 */
 	FEEDER_CFG_BAD_FILTER = 2,
+
+	/**
+	 * @brief Неверная версия протокола
+	 */
 	FEEDER_CFG_BAD_VERSION = 4,
 };
-enum feeder_cfg_e feeder_param_fill_from_cfg(struct feeder_param *param, struct octopus_cfg *cfg);
-bool feeder_param_set_addr(struct feeder_param *param, const char *addr);
-bool feeder_param_eq(struct feeder_param *this, struct feeder_param *that);
 
-enum feeder_filter_type {
-	FILTER_TYPE_ID  = 0,
+/**
+ * @brief Загрузить параметры соединения с мастером из конфигурации
+ */
+enum feeder_cfg_e feeder_param_fill_from_cfg (struct feeder_param* _param, struct octopus_cfg* _cfg);
+
+/**
+ * @brief Типы фильтров
+ */
+enum feeder_filter_type
+{
+	/**
+	 * @brief Фильтр задан с помощью идентификатора
+	 */
+	FILTER_TYPE_ID = 0,
+
+	/**
+	 * @brief Фильтр реализован в виде LUA-процедуры и идентифицируется
+	 *        именем процедуры
+	 */
 	FILTER_TYPE_LUA = 1,
+
+	/**
+	 * @brief Фильтр реализован в виде C-процедуры и идентифицируется именем
+	 *        в таблице
+	 */
 	FILTER_TYPE_C   = 2,
+
+	/**
+	 * @brief Количество типов фильтров
+	 */
 	FILTER_TYPE_MAX = 3
 };
 

@@ -82,20 +82,19 @@ Class version3 = nil;
 Class version4 = nil;
 Class version11 = nil;
 
-
-struct row_v12 *
-dummy_row(i64 lsn, i64 scn, u16 tag)
+struct row_v12*
+dummy_row (i64 lsn, i64 scn, u16 tag)
 {
-	struct row_v12 *r = palloc(fiber->pool, sizeof(struct row_v12));
+	struct row_v12* r = palloc (fiber->pool, sizeof (struct row_v12));
 
 	r->lsn = lsn;
 	r->scn = scn;
-	r->tm = ev_now();
+	r->tm  = ev_now();
 	r->tag = tag;
 	r->len = 0;
-	r->data_crc32c = crc32c(0, (unsigned char *)"", 0);
-	r->header_crc32c = crc32c(0, (unsigned char *)r + sizeof(r->header_crc32c),
-				  sizeof(*r) - sizeof(r->header_crc32c));
+	r->data_crc32c = crc32c (0, (unsigned char*)"", 0);
+	r->header_crc32c = crc32c (0, (unsigned char*)r + sizeof (r->header_crc32c), sizeof (*r) - sizeof (r->header_crc32c));
+
 	return r;
 }
 
@@ -1140,19 +1139,19 @@ fix_tag_v3(u16 tag)
 }
 
 void
-fixup_row_v12(struct row_v12 *row)
+fixup_row_v12 (struct row_v12* _row)
 {
-	if (cfg.io12_hack && row->scn == 0)
-		row->scn = row->lsn;
+	if (cfg.io12_hack && (_row->scn == 0))
+		_row->scn = _row->lsn;
 
-	int tag = row->tag & TAG_MASK;
-	int tag_type = row->tag & ~TAG_MASK;
+	int tag = _row->tag & TAG_MASK;
+	int tag_type = _row->tag & ~TAG_MASK;
 
 	/* compat: fix tags in old style row */
-	if (tag_type == 0 ||
-	    (tag_type == TAG_WAL && tag != wal_data && tag != tlv && tag < user_tag) ||
-	    (tag_type == TAG_SNAP && tag == snap_initial))
-		row->tag = fix_tag_v3(tag);
+	if ((tag_type == 0) ||
+		((tag_type == TAG_WAL) && (tag != wal_data) && (tag != tlv) && (tag < user_tag)) ||
+		((tag_type == TAG_SNAP) && (tag == snap_initial)))
+		_row->tag = fix_tag_v3 (tag);
 }
 
 - (struct row_v12 *)
