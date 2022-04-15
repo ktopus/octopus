@@ -200,6 +200,9 @@ free
 -(void)
 status:(const char*)_status reason:(const char*)_reason
 {
+	if (!m_shard)
+		return;
+
 	if (strcmp (_status, "unconfigured") == 0)
 	{
 		// assert(local_writes);
@@ -636,6 +639,15 @@ connect_loop
 						if ([self feeder_addr_configured])
 							[self status:"fail" reason:e->reason];
 						[e release];
+
+						//
+						// При прерывании  в режиме ожидания приёма данных от мастера
+						// m_shard будет установлен в 0 и после этого в m_puller::recv
+						// будет выброшено исключение. В этом случае нужно прервать работу
+						// и перейти к удалению XLogReplica
+						//
+						if (!m_shard)
+							goto done;
 					}
 				}
 

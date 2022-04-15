@@ -648,7 +648,7 @@ validate_sop (struct netmsg_head* _wbuf, const struct iproto* _req, void* _data,
 static void pending_snapshot(ev_timer *w, int events __attribute__((unused)));
 
 @implementation Recovery
-- (id)
+-(id)
 init
 {
 	[super init];
@@ -662,7 +662,7 @@ init
 	return self;
 }
 
-- (Shard<Shard> *)
+-(Shard<Shard>*)
 shard:(unsigned)_shard_id
 {
 	assert (_shard_id < nelem (shard_rt));
@@ -821,7 +821,7 @@ shard_op_create:(int)_shard_id sop:(struct shard_op*)_sop
 	assert (shard_rt[shard->id].shard == shard);
 }
 
-- (void)
+-(void)
 shard_op_alter_peer:(Shard<Shard>*)_shard sop:(struct shard_op*)_sop
 {
 	//
@@ -836,21 +836,21 @@ shard_op_alter_peer:(Shard<Shard>*)_shard sop:(struct shard_op*)_sop
 	[_shard alter:_sop];
 }
 
-- (void)
-shard_op_alter_type:(Shard<Shard> *)shard type:(char)type
+-(void)
+shard_op_alter_type:(Shard<Shard>*)_shard type:(char)_type
 {
-	struct shard_op *sop = [shard snapshot_header];
-	sop->type = type;
-	if ([shard submit:sop len:sizeof(*sop) tag:shard_alter|TAG_SYS] != 1)
+	struct shard_op* sop = [_shard snapshot_header];
+	sop->type = _type;
+	if ([_shard submit:sop len:sizeof(*sop) tag:shard_alter|TAG_SYS] != 1)
 		iproto_raise(ERR_CODE_UNKNOWN_ERROR, "unable write wal row");
 
-	[self shard_alter_type:&shard sop:sop];
-	shard_log("shard_alter_type", shard->id);
+	[self shard_alter_type:&_shard sop:sop];
+	shard_log("shard_alter_type", _shard->id);
 }
 
 
-- (void)
-recover_row:(struct row_v12 *)r
+-(void)
+recover_row:(struct row_v12*)r
 {
 	assert(r->shard_id < nelem(shard_rt));
 	Shard<Shard> *shard;
@@ -1287,7 +1287,7 @@ nop_hb_writer(va_list ap)
 	}
 }
 
-- (void)
+-(void)
 configure_wal_writer:(i64)lsn
 {
 	if (fold_scn)
@@ -1307,7 +1307,7 @@ configure_wal_writer:(i64)lsn
 		fiber_create("nop_hb", nop_hb_writer, cfg.nop_hb_delay);
 }
 
-- (int)
+-(int)
 write_initial_state
 {
 	initial_snap = true;
@@ -1414,17 +1414,17 @@ fork_and_snapshot
 	}
 }
 
-- (const char *)
+-(const char*)
 status
 {
-	Shard<Shard> *shard = [self shard:0];
+	Shard<Shard>* shard = [self shard:0];
 	if (shard && shard->dummy) // legacy mode
 		return [shard status];
 	return cfg.hostname;
 }
 
-- (void)
-shard_info:(struct tbuf *)buf
+-(void)
+shard_info:(struct tbuf*)buf
 {
 	for (int i = 0; i < nelem(shard_rt); i++) {
 		const struct shard_route *rt = shard_rt + i;
@@ -1484,6 +1484,8 @@ peer_idx (const struct shard_op* _sop, const char* _peer)
 #define SHARD_CMD_REMOVE_PEER 4
 #define SHARD_CMD_SET_MASTER_PEER 5
 #define SHARD_CMD_CHANGE_SHARD_TYPE 6
+#define SHARD_CMD_RESET_SHARD 7
+#define SHADR_CMD_FORCE_SHARD_CFG 8
 /** @}*/
 
 /**
@@ -1614,6 +1616,43 @@ iproto_shard_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 			iproto_reply_small (_wbuf, _req, ERR_CODE_OK);
 		}
 
+		return;
+	}
+
+	//
+	// Обработка команды сброса и перезагрузки шарда
+	//
+	if (cmd == SHARD_CMD_RESET_SHARD)
+	{
+		say_debug3 ("reset shard %d", route->shard ? route->shard->id : -1);
+
+		//
+		// Запоминаем шард во временной переменной, так как в update_route
+		// route->shard будет сброшен в nil
+		//
+		Shard<Shard>* shard = route->shard;
+
+		//
+		// Если перезагружать нечего
+		//
+		if (!shard)
+			iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "shard is not exist on this instance");
+
+		//
+		// Принудительно перезагрузить шард можно только на реплике
+		//
+		if ([shard master])
+			iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "can't reset shard on master");
+
+		//
+		// Удаляем шард из памяти и отключаемся от мастера. Ожидаем, что после
+		// прихода UDP сообщения от мастера шард будет перезагружен с него так
+		// же, как это делается при создании нового шарда
+		//
+		update_route (shard->id, nil, NULL);
+		[shard release];
+
+		iproto_reply_small (_wbuf, _req, ERR_CODE_OK);
 		return;
 	}
 

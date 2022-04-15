@@ -936,23 +936,39 @@ enum feeder_filter_type
 		Class default_exec_class;
 	}
 
+	-(id) init;
+	-(Shard<Shard>*) shard:(unsigned)_shard_id;
 	-(i64) lsn;
 	-(id<XLogWriter>)writer;
 
-	-(void) simple:(struct iproto_service *)service;
-	-(void) lock; /* lock wal_dir & snap_dir */
+	-(Shard<Shard>*) shard_alloc:(char)_type;
 
-	-(void) configure_wal_writer:(i64)lsn;
-
-	-(i64) load_from_local; /* load from local snap+wal */
-	-(void) enable_local_writes;
-
-	-(void) shard_info:(struct tbuf *)buf;
-	-(int) write_initial_state;
-	-(int) fork_and_snapshot;
-	-(void) request_snapshot;
+	/**
+	 * @brief Создаёт шард заданного типа в памяти, запись в журнал не выполняется
+	 */
+	-(Shard<Shard>*) shard_create:(int)_shard_id scn:(i64)_scn sop:(const struct shard_op*)_sop;
 
 	-(Shard<Shard>*) shard_create_dummy:(const struct row_v12*)_row;
+	-(void) shard_alter_type:(Shard<Shard>**)_shard sop:(struct shard_op*)_sop;
+	-(void) shard_op_create:(int)_shard_id sop:(struct shard_op*)_sop;
+	-(void) shard_op_alter_peer:(Shard<Shard>*)_shard sop:(struct shard_op*)_sop;
+	-(void)	shard_op_alter_type:(Shard<Shard>*)_shard type:(char)_type;
+	-(void) recover_row:(struct row_v12*)_r;
+	-(i64) load_from_local; /* load from local snap+wal */
+	-(int) load_from_remote;
+
+	-(void) simple:(struct iproto_service*)_service;
+	-(void) lock; /* lock wal_dir & snap_dir */
+
+	-(void) enable_local_writes;
+	-(void) configure_wal_writer:(i64)_lsn;
+
+	-(int) write_initial_state;
+	-(void) request_snapshot;
+	-(int) fork_and_snapshot;
+
+	-(const char*) status;
+	-(void) shard_info:(struct tbuf*)_buf;
 @end
 
 /**
