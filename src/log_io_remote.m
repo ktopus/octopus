@@ -530,7 +530,7 @@ connect_loop
 		m_puller = [[XLogPuller alloc] init];
 
 	//
-	// Начинаем цикл прима и обработки данных
+	// Начинаем цикл загрузки и обработки данных
 	//
 	for (;;)
 	{
@@ -639,15 +639,6 @@ connect_loop
 						if ([self feeder_addr_configured])
 							[self status:"fail" reason:e->reason];
 						[e release];
-
-						//
-						// При прерывании  в режиме ожидания приёма данных от мастера
-						// m_shard будет установлен в 0 и после этого в m_puller::recv
-						// будет выброшено исключение. В этом случае нужно прервать работу
-						// и перейти к удалению XLogReplica
-						//
-						if (!m_shard)
-							goto done;
 					}
 				}
 
