@@ -180,16 +180,14 @@ extern XLogDir* wal_dir;
  */
 extern XLogDir* snap_dir;
 
-struct _row_v04
-{
+struct _row_v04 {
 	i64 lsn;
 	u16 type;
 	u32 len;
 	u8 data[];
 } __attribute__((packed));
 
-struct _row_v11
-{
+struct _row_v11 {
 	u32 header_crc32c;
 	i64 lsn;
 	double tm;
@@ -198,8 +196,13 @@ struct _row_v11
 	u8 data[];
 } __attribute__((packed));
 
-struct row_v12
-{
+/**
+ * @brief Заголовок записи журнала версии 12
+ *
+ * @warning Скобка должна следовать за объявлением типа, иначе модуль
+ *          LUA ffi не может его найти
+ */
+struct row_v12 {
 	u32 header_crc32c;
 	i64 lsn;
 	i64 scn;

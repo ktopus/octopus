@@ -268,14 +268,14 @@ establish_connection
 
 	say_debug2 ("%s: connect", __func__);
 
+	struct tac_state s ={.daddr = feeder->addr, .ev = {.fd = -1}};
+	ev_watcher* w = NULL;
+
 	//
 	// Устанавливаем соединение с мастером
 	//
 	do
 	{
-		struct tac_state s ={.daddr = feeder->addr, .ev = {.fd = -1}};
-		ev_watcher* w = NULL;
-
 		fd = tcp_async_connect (&s, w, NULL, 5);
 		switch (fd)
 		{
