@@ -25,6 +25,7 @@ $name -s=<HOST> shard <SID> create part <MASTER>
 $name -s=<HOST> shard <SID> add_replica <NAME>
 $name -s=<HOST> shard <SID> del_replica <NAME>
 $name -s=<HOST> shard <SID> master <NAME>
+$name -s=<HOST> shard <SID> reset
 $name -s=<HOST> shard <SID> delete
 $name -s=<HOST> shard <SID> undummy
 $name -s=<HOST> shard <SID> type <por|paxos|part>
@@ -83,46 +84,57 @@ sub shift_int {
 }
 
 sub msg_shard {
-    my ($sid) = @_;
-    my $msg_code = 0xff02;
-    my $version = 1;
-    my $msg_subcode = shift_cast(create => 0, delete => 1,
-				 undummy => 2, add_replica => 3,
-				 del_replica => 4, master => 5,
-				 type => 6);
+	my ($sid) = @_;
+	my $msg_code = 0xff02;
+	my $version = 1;
+	my $msg_subcode = shift_cast(create => 0, delete => 1,
+								 undummy => 2, add_replica => 3,
+								 del_replica => 4, master => 5,
+								 type => 6, reset => 7);
 
-    my $head = pack("SSLL" . "CC",
-		    $msg_code, $sid, $iproto_len, $iproto_sync,
-		    $version, $msg_subcode);
+	my $head = pack("SSLL" . "CC",
+					$msg_code, $sid, $iproto_len, $iproto_sync,
+					$version, $msg_subcode);
 
-    if ($msg_subcode == 0) {
-	my $type = shift_cast(por => 0, paxos => 1, part => 2);
-	my ($peer1, $peer2, $peer3, $peer4) = @ARGV;
-	$peer1 ||= "";
-	$peer2 ||= "";
-	$peer3 ||= "";
-	$peer4 ||= "";
+	if ($msg_subcode == 0)
+	{
+		my $type = shift_cast(por => 0, paxos => 1, part => 2);
+		my ($peer1, $peer2, $peer3, $peer4) = @ARGV;
+		$peer1 ||= "";
+		$peer2 ||= "";
+		$peer3 ||= "";
+		$peer4 ||= "";
 
-	$head .= pack("C", $type);
-	if ($type == 0) {
-	    return $head . pack("a16" x 4, $peer1, $peer2, $peer3, $peer4);
-	} elsif ($type == 1) {
-	    usage "master not specified" unless $peer1 && $peer2 ;
-	    return $head . pack("a16" x 3, $peer1, $peer2, $peer3);
-	} elsif ($type == 2) {
-	    usage "master not specified" unless $peer1;
-	    return $head . pack("a16", $peer1);
+		$head .= pack("C", $type);
+		if ($type == 0)
+		{
+			return $head . pack("a16" x 4, $peer1, $peer2, $peer3, $peer4);
+		}
+		elsif ($type == 1)
+		{
+			usage "master not specified" unless $peer1 && $peer2 ;
+			return $head . pack("a16" x 3, $peer1, $peer2, $peer3);
+		}
+		elsif ($type == 2)
+		{
+			usage "master not specified" unless $peer1;
+			return $head . pack("a16", $peer1);
+		}
 	}
-    } elsif ($msg_subcode == 1 || $msg_subcode == 2) {
-	return $head;
-    } elsif ($msg_subcode == 3 || $msg_subcode == 4 || $msg_subcode == 5) {
-	return $head . pack("a16", ($ARGV[0] or ""));
-    } elsif ($msg_subcode == 6) {
-	my $type = shift_cast(por => 0, paxos => 1, part => 2);
-	return $head . pack("C", $type);
-    }
+	elsif ($msg_subcode == 1 || $msg_subcode == 2 || $msg_subcode == 7)
+	{
+		return $head;
+	}
+	elsif ($msg_subcode == 3 || $msg_subcode == 4 || $msg_subcode == 5)
+	{
+		return $head . pack("a16", ($ARGV[0] or ""));
+	}
+	elsif ($msg_subcode == 6)
+	{
+		my $type = shift_cast(por => 0, paxos => 1, part => 2);
+		return $head . pack("C", $type);
+	}
 }
-
 
 sub index_conf {
     my $version = 0x10;
@@ -197,7 +209,7 @@ usage() unless $s;
 my ($sid, $oid, $iid, $req, $resp);
 op('shard'); shift @ARGV;
 $sid = shift_int('SID', 65535);
-if (op(qr/create|(add|del)_replica|master|delete|undummy|type|obj_space/) ne 'obj_space') {
+if (op(qr/create|(add|del)_replica|master|reset|delete|undummy|type|obj_space/) ne 'obj_space') {
     $req = msg_shard($sid);
 } else {
     shift @ARGV;
