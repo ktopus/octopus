@@ -151,178 +151,200 @@ set_file_buf(FILE *fd, const int bufsize)
 }
 
 @implementation XLog
-- (bool) eof { return eof; }
-- (u32) version { return 0; }
-- (i64) last_read_lsn { return last_read_lsn; }
+-(bool)
+eof
+{
+	return eof;
+}
 
-- (XLog *)
-init_filename:(const char *)filename_
-           fd:(FILE *)fd_
-          dir:(XLogDir *)dir_
-	  vbuf:(char*)vbuf_
+-(u32)
+version
+{
+	return 0;
+}
+
+-(i64)
+last_read_lsn
+{
+	return last_read_lsn;
+}
+
+-(XLog*)
+init_filename:(const char*)_filename fd:(FILE *)_fd dir:(XLogDir*)_dir vbuf:(char*)_vbuf
 {
 	[super init];
-	filename = strdup(filename_);
-	fd = fd_;
-	mode = LOG_READ;
-	dir = dir_;
-	vbuf = vbuf_;
 
-	offset = ftello(fd);
+	filename = strdup (_filename);
+	fd       = _fd;
+	mode     = LOG_READ;
+	dir      = _dir;
+	vbuf     = _vbuf;
+
+	offset = ftello (fd);
 
 	wet_rows_offset_size = 16;
-	wet_rows_offset = xmalloc(wet_rows_offset_size * sizeof(*wet_rows_offset));
+	wet_rows_offset = xmalloc (wet_rows_offset_size*sizeof (*wet_rows_offset));
+
 	return self;
 }
 
-+ (XLog *)
-open_for_read_filename:(const char *)filename dir:(XLogDir *)dir
++(XLog*)
+open_for_read_filename:(const char*)_filename dir:(XLogDir*)_dir
 {
-	char filetype_[32], version_[32];
-	XLog *l = nil;
-	FILE *fd;
-	char *fbuf;
+	char ftype[32];
+	char ver[32];
+	XLog* log = nil;
+	FILE* fd;
+	char* fbuf;
 
-	if ((fd = fopen(filename, "r")) == NULL)
-		return nil; /* no cleanup needed */
-	/* libc will try prepread sizeof(vbuf) bytes on every fseeko,
-	   so no reason to make vbuf particulary large */
-	fbuf = set_file_buf(fd, 64 * 1024);
+	//
+	//  no cleanup needed
+	//
+	if ((fd = fopen (_filename, "r")) == NULL)
+		return nil;
 
-	if (fgets(filetype_, sizeof(filetype_), fd) == NULL ||
-	    fgets(version_, sizeof(version_), fd) == NULL)
+	//
+	// libc will try prepread sizeof(vbuf) bytes on every fseeko,
+	// so no reason to make vbuf particulary large
+	//
+	fbuf = set_file_buf (fd, 64*1024);
+
+	if ((fgets (ftype, sizeof (ftype), fd) == NULL) || (fgets (ver, sizeof (ver), fd) == NULL))
 	{
-		if (feof(fd))
-			say_error("unexpected EOF reading %s", filename);
+		if (feof (fd))
+			say_error ("unexpected EOF reading %s", _filename);
 		else
-			say_syserror("can't read header of %s", filename);
+			say_syserror ("can't read header of %s", _filename);
 		goto error;
 	}
 
-	if (dir != NULL && strncmp(dir->filetype, filetype_, sizeof(filetype_)) != 0) {
-		say_error("filetype mismatch of %s", filename);
+	if ((_dir != NULL) && (strncmp (_dir->filetype, ftype, sizeof (ftype)) != 0))
+	{
+		say_error ("filetype mismatch of %s", _filename);
 		goto error;
 	}
 
-	if (strcmp(version_, v11) == 0) {
-		if (version11 != nil) {
-			l = [version11 alloc];
-		} else {
-			l = [XLog11 alloc];
-		}
-	} else if (strcmp(version_, v12) == 0) {
-		l = [XLog12 alloc];
-	} else if (strcmp(version_, v04) == 0) {
-		if (version4 != nil) {
-			l = [version4 alloc];
-		} else {
-			l = [XLog04 alloc];
-		}
-	} else if (strcmp(version_, v03) == 0) {
-		if (version3 != nil) {
-			l = [version3 alloc];
-		}
-	}
-	if (l == nil) {
-		say_error("bad version `%s' of %s", version_, filename);
+	if (strcmp (ver, v11) == 0)
+		log = (version11 != nil) ? [version11 alloc] : [XLog11 alloc];
+	else if (strcmp(ver, v12) == 0)
+		log = [XLog12 alloc];
+	else if (strcmp(ver, v04) == 0)
+		log = (version4 != nil) ? [version4 alloc] : [XLog04 alloc];
+	else if (strcmp (ver, v03) == 0)
+		log = (version3 != nil) ? [version3 alloc] : nil;
+
+	if (log == nil)
+	{
+		say_error("bad version `%s' of %s", ver, _filename);
 		goto error;
 	}
 
-	[l init_filename:filename fd:fd dir:dir vbuf:fbuf];
-	if ([l read_header] < 0) {
+	[log init_filename:_filename fd:fd dir:_dir vbuf:fbuf];
+	if ([log read_header] < 0) {
 		if (feof(fd))
-			say_error("unexpected EOF reading %s", filename);
+			say_error("unexpected EOF reading %s", _filename);
 		else
-			say_syserror("can't read header of %s", filename);
-		[l free]; /* will do correct cleanup */
+			say_syserror("can't read header of %s", _filename);
+
+		//
+		// will do correct cleanup
+		//
+		[log free];
 		return nil;
 	}
 
-	return l;
+	return log;
 
 error:
-	fclose(fd);
-	free(fbuf);
+	fclose (fd);
+	free (fbuf);
 	return nil;
 }
 
-+ (void)
-register_version3: (Class)xlog
++(void)
+register_version3:(Class)_xlog
 {
-	version3 = xlog;
+	version3 = _xlog;
 }
 
-+ (void)
-register_version4: (Class)xlog
++(void)
+register_version4:(Class)_xlog
 {
-	version4 = xlog;
+	version4 = _xlog;
 }
 
-+ (void)
-register_version11: (Class)xlog
++(void)
+register_version11:(Class)_xlog
 {
-	version11 = xlog;
+	version11 = _xlog;
 }
 
-- (id)
+-(id)
 free
 {
-	ev_stat_stop(&stat);
+	ev_stat_stop (&stat);
 
-	if (mode == LOG_READ && rows == 0 && access(filename, F_OK) == 0) {
-		bool legacy_snap = ![self isMemberOf:[XLog12 class]] &&
-				   [dir isMemberOf:[SnapDir class]];
+	if ((mode == LOG_READ) && (rows == 0) && (access (filename, F_OK) == 0))
+	{
+		bool legacy_snap = ![self isMemberOf:[XLog12 class]] && [dir isMemberOf:[SnapDir class]];
 		if (!legacy_snap)
-			panic("no valid rows were read");
+			panic ("no valid rows were read");
 	}
 
-	if (fd) {
+	if (fd)
+	{
 		if (mode == LOG_WRITE)
 			[self write_eof_marker];
 		[self close];
 	}
 
-	free(wet_rows_offset);
-	free(filename);
-	free(vbuf);
+	free (wet_rows_offset);
+	free (filename);
+	free (vbuf);
+
 	return [super free];
 }
 
-- (size_t)
+-(size_t)
 rows
 {
 	return rows + wet_rows;
 }
 
-- (int)
+-(int)
 inprogress_rename
 {
 	int result = 0;
 
-	char *final_filename = strdup(filename);
-	char *suffix = strrchr(final_filename, '.');
-	assert(strcmp(suffix, inprogress_suffix) == 0);
-	*suffix = 0;
+	char* final_filename = strdup (filename);
+	char* suffix = strrchr (final_filename, '.');
+	assert (strcmp (suffix, inprogress_suffix) == 0);
+	*suffix = '\0';
 
-	if (rename(filename, final_filename) != 0) {
-		say_syserror("can't rename %s to %s", filename, final_filename);
+	if (rename (filename, final_filename) != 0)
+	{
+		say_syserror ("can't rename %s to %s", filename, final_filename);
 		result = -1;
-	} else {
-		assert(inprogress);
+	}
+	else
+	{
+		assert (inprogress);
 		inprogress = 0;
 		*(strrchr(filename, '.')) = 0;
 	}
 
-	free(final_filename);
-	if (result >= 0) {
+	free (final_filename);
+	if (result >= 0)
+	{
 		result = [dir sync];
 		if (result < 0)
-			say_syserror("can't fsync dir");
+			say_syserror ("can't fsync dir");
 	}
+
 	return result;
 }
 
-- (int)
+-(int)
 close
 {
 	if (fd == NULL)
@@ -330,25 +352,28 @@ close
 
 #if HAVE_POSIX_FADVISE
 	if ([dir isMemberOf:[SnapDir class]])
-		posix_fadvise(fileno(fd), 0, ftello(fd), POSIX_FADV_DONTNEED);
+		posix_fadvise (fileno (fd), 0, ftello (fd), POSIX_FADV_DONTNEED);
 #endif
 
-	if (fclose(fd) < 0) {
-		say_syserror("can't close");
+	if (fclose (fd) < 0)
+	{
+		say_syserror ("can't close");
 		return -1;
 	}
+
 	fd = NULL;
 	return 0;
 }
 
-- (int)
+-(int)
 write_eof_marker
 {
-	assert(mode == LOG_WRITE);
-	assert(fd != NULL);
+	assert (mode == LOG_WRITE);
+	assert (fd != NULL);
 
-	if (fwrite(&eof_marker, sizeof(eof_marker), 1, fd) != 1) {
-		say_syserror("can't write eof_marker");
+	if (fwrite (&eof_marker, sizeof (eof_marker), 1, fd) != 1)
+	{
+		say_syserror ("can't write eof_marker");
 		return -1;
 	}
 
@@ -357,83 +382,96 @@ write_eof_marker
 
 	if ([self close] == -1)
 		return -1;
+
 	return 0;
 }
 
-- (int)
+-(int)
 flush
 {
-	if (fflush(fd) < 0) {
-		say_syserror("fflush");
-		/* prevent silent drop of wet rows.
-		   it's required to call [confirm_write] in case of wet file */
-		assert(wet_rows == 0);
+	if (fflush (fd) < 0)
+	{
+		say_syserror ("fflush");
+		//
+		// prevent silent drop of wet rows.
+		// it's required to call [confirm_write] in case of wet file
+		//
+		assert (wet_rows == 0);
 		return -1;
 	}
 
 #if HAVE_FDATASYNC
-	if (fdatasync(fileno(fd)) < 0) {
-		say_syserror("fdatasync");
+	if (fdatasync (fileno (fd)) < 0)
+	{
+		say_syserror ("fdatasync");
 		return -1;
 	}
 #else
-	if (fsync(fileno(fd)) < 0) {
-		say_syserror("fsync");
+	if (fsync (fileno (fd)) < 0)
+	{
+		say_syserror ("fsync");
 		return -1;
 	}
 #endif
+
 	return 0;
 }
 
-- (void)
+-(void)
 fadvise_dont_need
 {
 #if HAVE_POSIX_FADVISE
-	off_t end = ftello(fd);
-	/* на всякий случай :-) */
+	off_t end = ftello (fd);
+	//
+	// на всякий случай :-)
+	//
 	if (end < 128*1024 + 4096)
 		return;
-	end -= 128*1024 + end % 4096;
-	posix_fadvise(fileno(fd), 0, end, POSIX_FADV_DONTNEED);
+	end -= 128*1024 + end%4096;
+	posix_fadvise (fileno (fd), 0, end, POSIX_FADV_DONTNEED);
 #endif
 }
 
-- (int)
-write_header:(const i64 *)shard_scn_map
+-(int)
+write_header:(const i64*)_shard_scn_map
 {
-	(void)shard_scn_map;
-	assert(false);
+	(void)_shard_scn_map;
+
+	assert (false);
 	return 0;
 }
 
-- (int)
+-(int)
 read_header
 {
-        char buf[256];
-        char *r;
-        for (;;) {
-                r = fgets(buf, sizeof(buf), fd);
-                if (r == NULL) {
-			say_syserror("fgets");
+	char buf[256];
+	char* r;
+	for (;;)
+	{
+		r = fgets (buf, sizeof (buf), fd);
+		if (r == NULL)
+		{
+			say_syserror ("fgets");
 			return -1;
 		}
 
-                if (strcmp(r, "\n") == 0 || strcmp(r, "\r\n") == 0)
-                        break;
-        }
-        return 0;
+		if ((strcmp (r, "\n") == 0) || (strcmp (r, "\r\n") == 0))
+			break;
+	}
+
+	return 0;
 }
 
-- (struct row_v12 *)
+-(struct row_v12*)
 read_row
 {
 	return NULL;
 }
 
-- (marker_desc_t)
+-(marker_desc_t)
 marker_desc
 {
-	return (marker_desc_t){
+	return (marker_desc_t) {
 		.marker = (u64)marker,
 		.eof = (u64)eof_marker,
 		.size = 4,
@@ -441,12 +479,16 @@ marker_desc
 	};
 }
 
-- (struct row_v12 *)
+-(struct row_v12*)
 fetch_row
 {
-	struct row_v12 *row;
-	u64 magic, magic_shift;
-	off_t marker_offset = 0, good_offset, eof_offset;
+	struct row_v12* row;
+	u64 magic;
+	u64 magic_shift;
+	off_t marker_offset = 0;
+	off_t good_offset;
+	off_t eof_offset;
+
 	marker_desc_t mdesc = [self marker_desc];
 
 	magic = 0;
@@ -455,80 +497,95 @@ fetch_row
 
 restart:
 
-	/*
-	 * reset stream status if we reached eof before,
-	 * subsequent fread() call could cache (at least on
-	 * FreeBSD) eof cache status
-	 */
-	if (feof(fd))
-		clearerr(fd);
+	//
+	// reset stream status if we reached eof before,
+	// subsequent fread() call could cache (at least on
+	// FreeBSD) eof cache status
+	//
+	if (feof (fd))
+		clearerr (fd);
 
 	if (marker_offset > 0)
-		fseeko(fd, marker_offset + 1, SEEK_SET);
+		fseeko (fd, marker_offset + 1, SEEK_SET);
 
-	say_debug3("%s: start offt %08" PRIofft, __func__, ftello(fd));
-	if (fread(&magic, mdesc.size, 1, fd) != 1)
+	say_debug3 ("%s: start offt %08" PRIofft, __func__, ftello(fd));
+	if (fread (&magic, mdesc.size, 1, fd) != 1)
 		goto eof;
 
-	while (magic != mdesc.marker) {
-		int c = fgetc(fd);
+	while (magic != mdesc.marker)
+	{
+		int c = fgetc (fd);
 		if (c == EOF)
 			goto eof;
+
 		magic >>= 8;
 		magic |= ((u64)c & 0xff) << magic_shift;
 	}
-	marker_offset = ftello(fd) - mdesc.size;
+
+	marker_offset = ftello (fd) - mdesc.size;
 	if (good_offset != marker_offset)
-		say_warn("skipped %" PRIofft " bytes after %08" PRIofft " offset",
-			 marker_offset - good_offset, good_offset);
-	say_debug3("	magic found at %08" PRIofft, marker_offset);
+		say_warn ("skipped %" PRIofft " bytes after %08" PRIofft " offset", marker_offset - good_offset, good_offset);
+	say_debug3 ("    magic found at %08" PRIofft, marker_offset);
 
 	row = [self read_row];
 
-	if (row == NULL) {
-		if (feof(fd))
+	if (row == NULL)
+	{
+		if (feof (fd))
 			goto eof;
-		say_warn("failed to read row");
-		clearerr(fd);
+
+		say_warn ("failed to read row");
+		clearerr (fd);
 		goto restart;
 	}
 
 	++rows;
 	last_read_lsn = row->lsn;
 	return row;
+
 eof:
 	eof_offset = ftello(fd);
-	if (eof_offset == good_offset + mdesc.eof_size) {
-		if (mdesc.eof_size == 0) {
+	if (eof_offset == good_offset + mdesc.eof_size)
+	{
+		if (mdesc.eof_size == 0)
+		{
 			eof = 1;
 			return NULL;
 		}
 
-		fseeko(fd, good_offset, SEEK_SET);
+		fseeko (fd, good_offset, SEEK_SET);
 
 		magic = 0;
-		/* reset stream status if we reached eof before */
-		if (feof(fd))
-			clearerr(fd);
+		//
+		// reset stream status if we reached eof before
+		//
+		if (feof (fd))
+			clearerr (fd);
 
-		if (fread(&magic, mdesc.eof_size, 1, fd) != 1) {
-			fseeko(fd, good_offset, SEEK_SET);
+		if (fread (&magic, mdesc.eof_size, 1, fd) != 1)
+		{
+			fseeko (fd, good_offset, SEEK_SET);
 			return NULL;
 		}
 
-		if (magic != mdesc.eof) {
-			fseeko(fd, good_offset, SEEK_SET);
+		if (magic != mdesc.eof)
+		{
+			fseeko (fd, good_offset, SEEK_SET);
 			return NULL;
 		}
 
 		eof = 1;
 		return NULL;
 	}
-	/* libc will try prepread sizeof(vbuf) bytes on fseeko,
-	   and this behavior will trash system on continous log follow mode
-	   since every fetch_row will result in seek + read(sizeof(vbuf)) */
+
+	//
+	// libc will try prepread sizeof(vbuf) bytes on fseeko,
+	// and this behavior will trash system on continous log follow mode
+	// since every fetch_row will result in seek + read(sizeof(vbuf))
+	//
 	if (eof_offset != good_offset)
-		fseeko(fd, good_offset, SEEK_SET);
+		fseeko (fd, good_offset, SEEK_SET);
+
 	return NULL;
 }
 

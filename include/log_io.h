@@ -397,12 +397,19 @@ bool master_of_sop (const struct shard_op* _sop, const char* _name);
 	{
 		i64 lsn;
 		id<RecoverRow> recovery;
-		XLog* current_wal;
 		ev_timer wal_timer;
+
+	@public
+		XLog* current_wal;
 	}
 
 	-(id) init_recovery:(id<RecoverRow>)recovery;
 	-(i64) lsn;
+
+	-(void) recover_row_stream:(XLog*)_stream;
+	-(i64) recover_snap:(XLog*)_snap;
+	-(void) close_current_wal;
+	-(XLog*)open_next_wal;
 
 	-(i64) load_full:(XLog*)_preferred_snap;
 	-(i64) load_incr:(XLog*)_initial_xlog;
@@ -981,12 +988,18 @@ static inline struct row_v12 *row_v12(const struct tbuf *t)
 	return (struct row_v12 *)t->ptr;
 }
 
+/**
+ * @brief Печать заданного снапшота/журнала на стандартный вывод
+ *
+ * Не использовать слишком часто! Эта процедура блокирует работу всего octopus.
+ */
+int read_log (const char* _filename, void (*_handler) (struct tbuf* _out, u16 _tag, struct tbuf* _row));
 
-int read_log(const char *filename, void (*handler)(struct tbuf *out, u16 tag, struct tbuf *row));
-
-
-void print_row(struct tbuf *out, const struct row_v12 *row,
-	       void (*handler)(struct tbuf *out, u16 tag, struct tbuf *row));
+/**
+ * @brief Вывод строки снапшота/журнала в заданный буфер с использованием @a _handler
+ *        для расшифровки пользовательских данных
+ */
+void print_row (struct tbuf* _out, const struct row_v12* _row, void (*_handler) (struct tbuf* _out, u16 _tag, struct tbuf* _row));
 
 /**
  * @brief Получить конфигурацию заданного пира по его имени
