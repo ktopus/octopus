@@ -1485,7 +1485,7 @@ peer_idx (const struct shard_op* _sop, const char* _peer)
 #define SHARD_CMD_SET_MASTER_PEER 5
 #define SHARD_CMD_CHANGE_SHARD_TYPE 6
 #define SHARD_CMD_RESET_SHARD 7
-#define SHADR_CMD_FORCE_SHARD_CFG 8
+#define SHADR_CMD_FORCE_MASTER 8
 /** @}*/
 
 /**
@@ -1651,6 +1651,99 @@ iproto_shard_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 		//
 		update_route (shard->id, nil, NULL);
 		[shard release];
+
+		iproto_reply_small (_wbuf, _req, ERR_CODE_OK);
+		return;
+	}
+
+	//
+	// Обработка команды принудительной установки мастера шарда
+	//
+	// В качестве мастера устанавливается текущий инстанс
+	//
+	if (cmd == SHADR_CMD_FORCE_MASTER)
+	{
+		say_debug3 ("force master of shard %d", route->shard ? route->shard->id : -1);
+
+		//
+		// Запоминаем шард во временной переменной (здесь это не обязательно,
+		// но для симметрии и небольшого сокращения писанины)
+		//
+		Shard<Shard>* shard = route->shard;
+
+		//
+		// Если на данном инстансе такого шарда нет
+		//
+		if (!shard)
+			iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "shard is not exist on this instance");
+
+		//
+		// Принудительно переназначить в качестве мастера шарда можно только реплику
+		//
+		if ([shard master])
+			iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "can't force shard master on master");
+
+		//
+		// Если мастер доступен, то принудительно переназначить мастер на реплику
+		// нельзя, надо использовать команду SET_MASTER_PEER
+		//
+		if (route->proxy && (route->proxy != (void*)0x1))
+			iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "can't force shard master, use set_master cmd");
+
+		//
+		// Текущая конфиурация шарда
+		//
+		struct shard_op* sop = [shard snapshot_header];
+
+		//
+		// Ищем свой индекс в конфигурации
+		//
+		int i = peer_idx (sop, cfg.hostname);
+
+		//
+		// Если не нашли
+		//
+		if (i == -1)
+			iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "hostname is not in shard cfg");
+
+		//
+		// Если нашли, но он почему-то и так является мастером
+		//
+		// По сути это дубликат проверки [shard master], но пусть будет, лишнего кода
+		// не много и проверка очень быстрая
+		//
+		if (i == 0)
+			iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "can't force shard master on master");
+
+		//
+		// Свапим найденный пир и мастер (0-й пир)
+		//
+		{
+			char tmp[16];
+			strncpy (tmp, sop->peer[0], sizeof (tmp));
+			strncpy (sop->peer[0], sop->peer[i], sizeof (sop->peer[0]));
+			strncpy (sop->peer[i], tmp, sizeof (sop->peer[i]));
+		}
+
+		//
+		// Здесь нельзя использовать [recovery shard_op_alter_peer:shard sop:sop],
+		// так как там сначала делается попытка записать операцию в журнал, а уже
+		// затем - смена конфигурации шарда. При записи в журнал операция останавливается,
+		// так как писать в журнал может только мастер. Так что здесь приходится сначала
+		// устанавливать новую конфигурацию, а уже затем писать данные в журнал
+		//
+		{
+			//
+			// Реальное изменение конфигурации шарда делает сам шард
+			//
+			[shard alter:sop];
+
+			//
+			// Пишем новую конфигурацию шарда в журнал
+			//
+			if ([shard submit:sop len:sizeof (*sop) tag:shard_alter|TAG_SYS] != 1)
+				iproto_raise (ERR_CODE_UNKNOWN_ERROR, "unable write wal row");
+		}
 
 		iproto_reply_small (_wbuf, _req, ERR_CODE_OK);
 		return;

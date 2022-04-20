@@ -255,34 +255,51 @@ request_parse(struct request *request, int row_count, struct tbuf *rbuf)
 }
 
 static void
-assign_scn(struct shard_state *st, struct row_v12 *h)
+assign_scn (struct shard_state* _st, struct row_v12* _h)
 {
-	st += h->shard_id;
-	const struct shard_op *sop = NULL;
+	_st += _h->shard_id;
 
-	int tag = h->tag & TAG_MASK;
-	if (unlikely(tag == shard_create || tag == shard_alter)) {
-		sop = (void *)h->data;
-		assert(sop->ver == 0);
+	int tag = _h->tag & TAG_MASK;
 
-		/* shard seen first time */
-		if (st->scn == 0 && our_shard(sop)) {
-			st->run_crc = sop->run_crc_log;
-			if (h->scn) {
-				st->scn = h->scn - 1;
-			} else {
-				h->scn = 1;
-				assert(tag == shard_create);
+	if (unlikely ((tag == shard_create) || (tag == shard_alter)))
+	{
+		const struct shard_op* sop = (void*)_h->data;
+		assert (sop->ver == 0);
+
+		//
+		// Данный шард мы видим в первый раз
+		//
+		if ((_st->scn == 0) && our_shard (sop))
+		{
+			_st->run_crc = sop->run_crc_log;
+
+			if (_h->scn)
+			{
+				_st->scn = _h->scn - 1;
 			}
-			say_info("\tshard:%i SCN:%"PRIi64, h->shard_id, h->scn);
+			else
+			{
+				_h->scn = 1;
+
+				//
+				// FIXME: сейчас нам может придти и shard_alter. Это может происходить
+				//        из-за того, что мы не прогружаем полностью журналы при начальной
+				//        загрузке данных для шарда с мастера. Поэтому при принудительной
+				//        установке мастера при сбое прошлого мастера в журнал может быть
+				//        первой записана команда shard_alter
+				//
+				// assert(tag == shard_create);
+			}
+
+			say_info ("\tshard:%i SCN:%"PRIi64, _h->shard_id, _h->scn);
 			return;
 		}
 	}
 
-	if (h->scn)
-		st->wet_scn = h->scn;
+	if (_h->scn)
+		_st->wet_scn = _h->scn;
 	else
-		h->scn = ++st->wet_scn;
+		_h->scn = ++_st->wet_scn;
 }
 
 static void
