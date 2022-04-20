@@ -1547,7 +1547,7 @@ iproto_shard_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	//
 	// Версия протокола
 	//
-	int version = read_u8(&data);
+	int version = read_u8 (&data);
 	if (version != 1)
 		iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "bad version");
 
@@ -1567,10 +1567,10 @@ iproto_shard_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	if (cmd == SHARD_CMD_CREATE_SHARD)
 	{
 		//
-		// FIXME: если одновременно дать команду на создание одного и того же
-		//        шарда двум инстансам, то кластер встанет раком
+		// FIXME: если одновременно дать команду на создание одного и того
+		//        же шарда двум инстансам, то кластер встанет раком
 		//
-		if (route->shard || route->proxy) // FIXME: race
+		if (route->shard || route->proxy)
 			iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "shard already exists");
 
 		//
