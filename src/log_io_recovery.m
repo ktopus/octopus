@@ -1567,8 +1567,10 @@ iproto_shard_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	if (cmd == SHARD_CMD_CREATE_SHARD)
 	{
 		//
-		// FIXME: если одновременно дать команду на создание одного и того
-		//        же шарда двум инстансам, то кластер встанет раком
+		// Если одновременно дать команду на создание одного и того
+		// же шарда двум инстансам, то кластер встанет раком. Однако
+		// данная проблема решается командами управления шардами, так
+		// что бороться с данной проблемой не будем, слишком сложно
 		//
 		if (route->shard || route->proxy)
 			iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "shard already exists");
@@ -1645,15 +1647,17 @@ iproto_shard_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 		}
 
 		//
-		// Если сформированная конфигурация шарда валидна, то запускаем
-		// собственно создание шарда
+		// Если сформированная конфигурация шарда валидна
 		//
-		if (validate_sop (_wbuf, _req, &sop, sizeof (sop)))
-		{
-			[recovery shard_op_create:shard_id sop:&sop];
-			iproto_reply_small (_wbuf, _req, ERR_CODE_OK);
-		}
+		if (!validate_sop (_wbuf, _req, &sop, sizeof (sop)))
+			iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "wrong shard configuration");
 
+		//
+		// То запускаем собственно создание шарда
+		//
+		[recovery shard_op_create:shard_id sop:&sop];
+
+		iproto_reply_small (_wbuf, _req, ERR_CODE_OK);
 		return;
 	}
 
