@@ -1477,14 +1477,52 @@ peer_idx (const struct shard_op* _sop, const char* _peer)
  * @name Команды управления шардами
  */
 /** @{*/
+/**
+ * @brief Создать новый шард с заданным списком реплик и текущим
+ *        инстансом в качестве мастера
+ */
 #define SHARD_CMD_CREATE_SHARD 0
+/**
+ * @brief Удалить шард
+ *
+ * Предварительно от шарда должны быть отключены все реплики
+ */
 #define SHARD_CMD_DELETE_SHARD 1
+/**
+ * @brief Преобразовать DUMMY-шард в обычный шард
+ */
 #define SHARD_CMD_UPGRADE_DUMMY_SHARD 2
+/**
+ * @brief Подключить реплику к шарду
+ */
 #define SHARD_CMD_ADD_PEER 3
+/**
+ * @brief Отключить реплику от шарда
+ */
 #define SHARD_CMD_REMOVE_PEER 4
-#define SHARD_CMD_SET_MASTER_PEER 5
+/**
+ * @brief Задать новый мастер шарда из списка его пиров
+ */
+#define SHARD_CMD_SET_MASTER 5
+/**
+ * @brief Изменить тип шарда
+ */
 #define SHARD_CMD_CHANGE_SHARD_TYPE 6
-#define SHARD_CMD_RESET_SHARD 7
+/**
+ * @brief Удалить шард из памяти и заново перезагрузить его
+ *        с мастера
+ */
+#define SHARD_CMD_RESET 7
+/**
+ * @brief Принудительно назначить реплику в качестве мастера
+ *
+ * Данная команда работает только если мастер недоступен. При
+ * этом данная команда назначает в качестве мастера текущий
+ * инстанс. Никаких других изменений конфигурации не выполняется,
+ * поэтому удалять недоступый мастер нужно командой REMOVE_PEER.
+ * После выполнения данной команды на репликах шарда необходимо
+ * выполнить команду RESET.
+ */
 #define SHADR_CMD_FORCE_MASTER 8
 /** @}*/
 
@@ -1620,23 +1658,25 @@ iproto_shard_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	}
 
 	//
+	// Шард, для которого пришла команда
+	//
+	Shard<Shard>* shard = route->shard;
+	if (!shard)
+		iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "no such shard");
+	if (shard->loading)
+		iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "shard is loading");
+
+	//
+	// Текущая конфигурация шарда
+	//
+	struct shard_op* sop = [shard snapshot_header];
+
+	//
 	// Обработка команды сброса и перезагрузки шарда
 	//
-	if (cmd == SHARD_CMD_RESET_SHARD)
+	if (cmd == SHARD_CMD_RESET)
 	{
 		say_debug3 ("reset shard %d", route->shard ? route->shard->id : -1);
-
-		//
-		// Запоминаем шард во временной переменной, так как в update_route
-		// route->shard будет сброшен в nil
-		//
-		Shard<Shard>* shard = route->shard;
-
-		//
-		// Если перезагружать нечего
-		//
-		if (!shard)
-			iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "shard is not exist on this instance");
 
 		//
 		// Принудительно перезагрузить шард можно только на реплике
@@ -1666,34 +1706,11 @@ iproto_shard_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 		say_debug3 ("force master of shard %d", route->shard ? route->shard->id : -1);
 
 		//
-		// Запоминаем шард во временной переменной (здесь это не обязательно,
-		// но для симметрии и небольшого сокращения писанины)
-		//
-		Shard<Shard>* shard = route->shard;
-
-		//
-		// Если на данном инстансе такого шарда нет
-		//
-		if (!shard)
-			iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "shard is not exist on this instance");
-
-		//
-		// Принудительно переназначить в качестве мастера шарда можно только реплику
-		//
-		if ([shard master])
-			iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "can't force shard master on master");
-
-		//
-		// Если мастер доступен, то принудительно переназначить мастер на реплику
-		// нельзя, надо использовать команду SET_MASTER_PEER
+		// Если мастер доступен, то принудительно переназначить мастер на
+		// реплику нельзя, надо использовать команду SET_MASTER
 		//
 		if (route->proxy && (route->proxy != (void*)0x1))
-			iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "can't force shard master, use set_master cmd");
-
-		//
-		// Текущая конфиурация шарда
-		//
-		struct shard_op* sop = [shard snapshot_header];
+			iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "can't force shard master due master avaliability, use set_master cmd on master");
 
 		//
 		// Ищем свой индекс в конфигурации
@@ -1704,16 +1721,13 @@ iproto_shard_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 		// Если не нашли
 		//
 		if (i == -1)
-			iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "hostname is not in shard cfg");
+			iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "instance is not in shard cfg");
 
 		//
-		// Если нашли, но он почему-то и так является мастером
-		//
-		// По сути это дубликат проверки [shard master], но пусть будет, лишнего кода
-		// не много и проверка очень быстрая
+		// Если нашли, но он и так является мастером
 		//
 		if (i == 0)
-			iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "can't force shard master on master");
+			iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "this instance is master allready");
 
 		//
 		// Свапим найденный пир и мастер (0-й пир)
@@ -1730,7 +1744,8 @@ iproto_shard_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 		// так как там сначала делается попытка записать операцию в журнал, а уже
 		// затем - смена конфигурации шарда. При записи в журнал операция останавливается,
 		// так как писать в журнал может только мастер. Так что здесь приходится сначала
-		// устанавливать новую конфигурацию, а уже затем писать данные в журнал
+		// устанавливать новую конфигурациюб чтобы данный инстанс стал мастером, а уже
+		// затем писать данные в журнал
 		//
 		{
 			//
@@ -1760,30 +1775,14 @@ iproto_shard_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	//
 
 	//
-	// Шард, для которого пришла команда
-	//
-	Shard<Shard>* shard = route->shard;
-	if (!shard)
-		iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "no such shard");
-	if (shard->loading)
-		iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "shard is loading");
-
-	//
 	// Если это не команда преобразования dummy-шарда и данный инстанс не
 	// является мастером, то выполнение команд блокируется. То есть команды
-	// управления шардом, если это не команда создания шарда и не команда
-	// преобразования dummy-шарда, могут быть выполнены только на мастере
-	//
-	// FIXME: если мастер потерян, то шард перестанет управляться до тех,
-	//        пока мастер не будет восстановлен на той же машине
+	// управления шардом, если это не команды создания шарда, принудительной
+	// установки мастера и преобразования dummy-шарда, могут быть выполнены
+	// только на мастере
 	//
 	if ((cmd != SHARD_CMD_UPGRADE_DUMMY_SHARD) && ![shard master])
 		iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "not master");
-
-	//
-	// Текущая конфигурация шарда
-	//
-	struct shard_op* sop = [shard snapshot_header];
 
 	//
 	// Изменить тип шарда
@@ -1819,7 +1818,11 @@ iproto_shard_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 			iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "unsuported type change");
 		}
 
+		//
+		// Перенастраиваем маршруты и пишем новую конфигурацию в журнал
+		//
 		[recovery shard_op_alter_type:shard type:type];
+
 		iproto_reply_small (_wbuf, _req, ERR_CODE_OK);
 		return;
 	}
@@ -1827,7 +1830,7 @@ iproto_shard_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	//
 	// Команда смены мастера поддерживается только для шардов типа POR или PART
 	//
-	if ((sop->type != SHARD_TYPE_POR) && !((sop->type == SHARD_TYPE_PART) && (cmd == SHARD_CMD_SET_MASTER_PEER)))
+	if ((sop->type != SHARD_TYPE_POR) && !((sop->type == SHARD_TYPE_PART) && (cmd == SHARD_CMD_SET_MASTER)))
 		iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "unsupported");
 
 	//
@@ -1847,15 +1850,17 @@ iproto_shard_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 				iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "can't delete shard with replicas");
 
 			//
-			// FIXME: можно попробовать в качестве записи об удалении шарда использовать
-			//        запись sop с пустым списком пиров (то есть шард обязательно должен
-			//        иметь мастера, что кажется мне логичным). Может в этом случае ввобще
-			//        удастся использовать [recovery shard_op_alter_peer:shard sop:sop]?
+			// Удаляем шард из памяти
 			//
-
 			update_route (shard->id, nil, NULL);
 			[shard release];
-			[recovery request_snapshot]; // FIXME: do a proper WAL write
+
+			//
+			// FIXME: вместо сброса снапшота надо записать правильную запись в журнал.
+			//        Например - конфигурацию с пустым списком тэгов. Только надо
+			//        проверить правильную реакцию на такую запись на репликах
+			//
+			[recovery request_snapshot];
 			break;
 
 		case SHARD_CMD_UPGRADE_DUMMY_SHARD:
@@ -1881,16 +1886,40 @@ iproto_shard_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 		case SHARD_CMD_ADD_PEER:
 		{
 			char* peer = read_bytes (&data, 16);
+
+			//
+			// Проверяем корректность задания пира
+			//
 			if (!peer_addr (peer, PORT_PRIMARY))
 				iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "unknown peer");
-			if (peer_idx (sop, peer) == -1)
-			{
-				int i = peer_idx (sop, "\0");
-				if (i == -1)
-					iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "too many peers for shard");
-				strncpy (sop->peer[i], peer, 16);
-				[recovery shard_op_alter_peer:shard sop:sop];
-			}
+
+			//
+			// Ищем заданный пир в конфигурации шарда
+			//
+			int i = peer_idx (sop, peer);
+
+			//
+			// Если такой пир уже есть в конфигурации
+			//
+			if (i >= 0)
+				iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "peer is in shard cfg allready");
+
+			//
+			// Ищем первый свободный слот в конфигурации
+			//
+			int j = peer_idx (sop, "\0");
+
+			//
+			// Если свободных слотов нет
+			//
+			if (j == -1)
+				iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "too many peers for shard");
+
+			//
+			// Заносим заданный пир в конфигурацию и запускаем её применение
+			//
+			strncpy (sop->peer[j], peer, sizeof (sop->peer[j]));
+			[recovery shard_op_alter_peer:shard sop:sop];
 			break;
 		}
 
@@ -1899,22 +1928,37 @@ iproto_shard_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 			char* peer = read_bytes (&data, 16);
 
 			//
-			// FIXME: а если это мастер? Может попытки удалить мастер с помощью данной
-			//        команды стоит вообще блокировать. Тем более, что если в качестве
-			//        команды удаления шарда использовать пустой список peer'ов
+			// Ищем заданный пир в конфигурации шарда
 			//
 			int i = peer_idx (sop, peer);
-			if (i != -1)
-			{
-				for (; i < nelem (sop->peer) - 1; ++i)
-					memcpy (sop->peer[i], sop->peer[i + 1], 16);
-				memset (sop->peer[nelem (sop->peer) - 1], 0, 16);
-				[recovery shard_op_alter_peer:shard sop:sop];
-			}
+
+			//
+			// Если такого пира нет в конфигурации
+			//
+			if (i < 0)
+				iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "peer is not in shard cfg");
+
+			//
+			// Если удаляемый пир является мастером, то такую команду блокируем
+			//
+			if (i == 0)
+				iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "can't remove master of shard");
+
+			//
+			// Удаляем пир из списка конфигурации
+			//
+			for (; i < nelem (sop->peer) - 1; ++i)
+				memcpy (sop->peer[i], sop->peer[i + 1], sizeof (sop->peer[i]));
+			memset (sop->peer[nelem (sop->peer) - 1], 0, sizeof (sop->peer[nelem (sop->peer) - 1]));
+
+			//
+			// Перенастраиваем маршруты и записываем конфигурацию в журнал
+			//
+			[recovery shard_op_alter_peer:shard sop:sop];
 			break;
 		}
 
-		case SHARD_CMD_SET_MASTER_PEER:
+		case SHARD_CMD_SET_MASTER:
 		{
 			//
 			// Имя пира, который становится мастером
@@ -1933,10 +1977,14 @@ iproto_shard_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 				iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "shard has no such peer");
 
 			//
-			// Если пир ещё не является мастером, то свапим найденный пир и
-			// мастер (0-й пир)
+			// Если пир уже является мастером
 			//
-			if (i > 0)
+			if (i == 0)
+				iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "peer is master allready");
+
+			//
+			// Устанавливаем пир в качестве нового мастера
+			//
 			{
 				char tmp[16];
 				strncpy (tmp, sop->peer[0], sizeof (tmp));
