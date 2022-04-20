@@ -1474,7 +1474,7 @@ peer_idx (const struct shard_op* _sop, const char* _peer)
 }
 
 /**
- * @name Команды управления шардами
+ * @name Команды управления шардом
  */
 /** @{*/
 /**
