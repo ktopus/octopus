@@ -1523,7 +1523,7 @@ peer_idx (const struct shard_op* _sop, const char* _peer)
  * После выполнения данной команды на репликах шарда необходимо
  * выполнить команду RESET.
  */
-#define SHADR_CMD_FORCE_MASTER 8
+#define SHARD_CMD_FORCE_MASTER 8
 /** @}*/
 
 /**
@@ -1671,9 +1671,47 @@ iproto_shard_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 		iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "shard is loading");
 
 	//
+	// Команда преобразования DUMMY-шарда в обычный
+	//
+	if (cmd == SHARD_CMD_UPGRADE_DUMMY_SHARD)
+	{
+		if (!shard->dummy)
+			iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "not dummy");
+		if (!cfg.hostname)
+			iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "hostname is not configured");
+
+		//
+		// Преобразуем шард
+		//
+		shard->dummy = false;
+		//
+		// Мастером шарда становится инстанс, на котором выполнили команду
+		//
+		strncpy (shard->peer[0], cfg.hostname, sizeof (shard->peer[0]));
+		//
+		// Планируем сброс снапшота
+		//
+		// FIXME: может быть можно обойтись записью в журнал конфигурации шарда?
+		//
+		[recovery request_snapshot];
+
+		iproto_reply_small (_wbuf, _req, ERR_CODE_OK);
+		return;
+	}
+
+	//
 	// Текущая конфигурация шарда
 	//
 	struct shard_op* sop = [shard snapshot_header];
+
+	//
+	// Команды смены мастера поддерживаются только для шардов типа POR или PART
+	//
+	if ((cmd == SHARD_CMD_SET_MASTER) || (cmd == SHARD_CMD_FORCE_MASTER))
+	{
+		if ((sop->type != SHARD_TYPE_POR) && (sop->type != SHARD_TYPE_PART))
+			iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "unsupported");
+	}
 
 	//
 	// Обработка команды сброса и перезагрузки шарда
@@ -1705,7 +1743,7 @@ iproto_shard_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	//
 	// В качестве мастера устанавливается текущий инстанс
 	//
-	if (cmd == SHADR_CMD_FORCE_MASTER)
+	if (cmd == SHARD_CMD_FORCE_MASTER)
 	{
 		say_debug3 ("force master of shard %d", route->shard ? route->shard->id : -1);
 
@@ -1779,13 +1817,9 @@ iproto_shard_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	//
 
 	//
-	// Если это не команда преобразования dummy-шарда и данный инстанс не
-	// является мастером, то выполнение команд блокируется. То есть команды
-	// управления шардом, если это не команды создания шарда, принудительной
-	// установки мастера и преобразования dummy-шарда, могут быть выполнены
-	// только на мастере
+	// Все остальные команды могут быть выполнены только на мастере
 	//
-	if ((cmd != SHARD_CMD_UPGRADE_DUMMY_SHARD) && ![shard master])
+	if (![shard master])
 		iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "not master");
 
 	//
@@ -1832,12 +1866,6 @@ iproto_shard_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	}
 
 	//
-	// Команда смены мастера поддерживается только для шардов типа POR или PART
-	//
-	if ((sop->type != SHARD_TYPE_POR) && !((sop->type == SHARD_TYPE_PART) && (cmd == SHARD_CMD_SET_MASTER)))
-		iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "unsupported");
-
-	//
 	// Обрабатываем команды управления шардом
 	//
 	switch (cmd)
@@ -1863,26 +1891,6 @@ iproto_shard_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 			// FIXME: вместо сброса снапшота надо записать правильную запись в журнал.
 			//        Например - конфигурацию с пустым списком тэгов. Только надо
 			//        проверить правильную реакцию на такую запись на репликах
-			//
-			[recovery request_snapshot];
-			break;
-
-		case SHARD_CMD_UPGRADE_DUMMY_SHARD:
-			if (!shard->dummy)
-				iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "not dummy");
-			if (!cfg.hostname)
-				iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "hostname is not configured");
-
-			//
-			// Преобразуем шард
-			//
-			shard->dummy = false;
-			//
-			// Мастером шарда становится инстанс, на котором выполнили команду
-			//
-			strncpy (shard->peer[0], cfg.hostname, 16);
-			//
-			// Планируем сброс снапшота
 			//
 			[recovery request_snapshot];
 			break;
