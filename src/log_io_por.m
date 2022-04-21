@@ -201,6 +201,13 @@ recover_row:(struct row_v12*)_row
 			assert (false);
 
 		case shard_create:
+			//
+			// В журнале может несколько раз подряд встречаться команды создания/удаления
+			// шарда (удаление - это shard_alter с пустым списком пиров), поэтому по
+			// команде создания шарда нужно восстановить его конфигурацию, которая ранее
+			// могла быть изменена командой shard_alter
+			//
+			[self alter:(struct shard_op*)_row->data];
 			break;
 
 		case shard_alter:
@@ -294,7 +301,13 @@ fill_feeder_param:(struct feeder_param*)_param peer:(int)_i
 -(void)
 adjust_route
 {
-	say_debug3 ("%s: [self master] = %d", __func__, (int)[self master]);
+	say_debug3 ("%s: [self master] = %d, [self our_shard] = %d", __func__, (int)[self master], (int)[self our_shard]);
+
+	//
+	// В процессе начальной загрузки шарда ничего не перенастраиваем
+	//
+	if (loading)
+		return;
 
 	//
 	// Если данный инстанс octopus является мастером
@@ -302,7 +315,7 @@ adjust_route
 	if ([self master])
 	{
 		//
-		// Останавливаем репликацию
+		// Останавливаем репликацию, если она была запущена
 		//
 		if (recovery->writer)
 			[self remote_hot_stop];
@@ -320,7 +333,7 @@ adjust_route
 	//
 	// Если данный инстанс является репликой
 	//
-	else
+	else if ([self our_shard])
 	{
 		//
 		// Включаем перенаправление команд на мастер
@@ -339,6 +352,27 @@ adjust_route
 		//
 		if (!recovery->writer)
 			[self status_update:"hot_standby/local"];
+	}
+	//
+	// Если данный инстанс не входит в список пиров шарда
+	//
+	else
+	{
+		//
+		// Останавливаем репликацию, если она была запущена
+		//
+		if (recovery->writer)
+			[self remote_hot_stop];
+
+		//
+		// Отключаем маршрутизацию
+		//
+		update_route (self->id, nil, NULL);
+
+		//
+		// Шард будет удалён из памяти в POR::recover_row: или в Shard::wal_final_row
+		// после отработки данной процедуры
+		//
 	}
 }
 

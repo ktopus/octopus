@@ -162,7 +162,7 @@ update_route (int _sid, Shard<Shard>* _shard, const char* _master)
 			addr = peer_addr (_master, PORT_PRIMARY);
 			if (!addr)
 			{
-				say_error ("Unknown peer %s, ignoring shard %i route update", _master, _sid);
+				say_error ("Unknown peer '%s', ignoring shard %i route update", _master, _sid);
 				return;
 			}
 		}
@@ -1704,7 +1704,10 @@ iproto_shard_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 			iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "wrong shard configuration");
 
 		//
-		// То запускаем собственно создание шарда
+		// ... то запускаем собственно создание шарда
+		//
+		// FIXME: здесь надо корректно инициализировать SCN команды создания
+		//        шарда, чтобы репликация начиналась с корректного номера
 		//
 		[recovery shard_op_create:shard_id sop:&sop];
 
@@ -1923,27 +1926,31 @@ iproto_shard_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	{
 		case SHARD_CMD_DELETE_SHARD:
 			//
-			// Шард с репликами удалять нельзя
+			// Убираем все пиры из конфигурации
 			//
-			// FIXME: надо посмотреть, может если запись пустого списка peer'ов
-			//        для шарда нормально будет его удалять с реплик, то данное
-			//        ограничение можно снять
-			//
-			if (peer_idx (sop, "\0") != 1)
-				iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "can't delete shard with replicas");
+			memset (sop->peer, 0, sizeof (sop->peer));
 
 			//
-			// Удаляем шард из памяти
+			// Запускаем удаление шарда из всех реплик
 			//
-			update_route (shard->id, nil, NULL);
-			[shard release];
+			// FIXME: здесь получается полная жопа, при повторном
+			//        создании шарда мы получаем, что постоянно читается
+			//        команда alter, так как create шард всегда начинает
+			//        счётчик scn с 1
+			//
+			[recovery shard_op_alter_peer:shard sop:sop];
 
 			//
-			// FIXME: вместо сброса снапшота надо записать правильную запись в журнал.
-			//        Например - конфигурацию с пустым списком тэгов. Только надо
-			//        проверить правильную реакцию на такую запись на репликах
+			// FIXME: здесь приходится сбрасывать снапшот, так как иначе при
+			//        повторном создании шарда получается что при загрузке
+			//        журнала сначала будет отработаны команды создания шарда
+			//        и его удаления, затем снова создание шарда, что приведёт
+			//        к повторной загрузке журнала и зацикливанию
 			//
-			[recovery request_snapshot];
+			// Использовать [recovery request_snapshot] нельзя, так как там стоит
+			// задержка в минуту, а нам нужно сбросить снапшот как можно быстрее
+			//
+			fiber_create ("snapshot/delete_shard", fork_and_snapshot);
 			break;
 
 		case SHARD_CMD_ADD_PEER:
