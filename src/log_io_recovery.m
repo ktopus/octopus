@@ -898,19 +898,24 @@ recover_row:(struct row_v12*)_r
 		if (_r->len)
 			say_debug3 ("	%s", tbuf_to_hex (&TBUF (_r->data, _r->len, fiber->pool)));
 
-		int tag = _r->tag & TAG_MASK;
+		int tag = _r->tag&TAG_MASK;
 		switch (tag)
 		{
 			case snap_initial:
-				if (_r->scn != -1) /* no sharding */
+				//
+				// Если шардирование не включено
+				//
+				if (_r->scn != -1)
 					shard = [self shard_create_dummy:_r];
+
 				state = snap_initial;
 				break;
 
 			case snap_final:
-				state = snap_final;
 				if ([self shard:0] && [self shard:0]->dummy)
 					[[self shard:0] recover_row:_r];
+
+				state = snap_final;
 				return;
 
 			case wal_final:
@@ -921,20 +926,21 @@ recover_row:(struct row_v12*)_r
 					panic("cfg.hostname is missing");
 				assert (shard == nil);
 
-				struct shard_op* sop = (struct shard_op*)_r->data;
-
-				if (our_shard (sop) || remote_loading)
 				{
-					shard = [self shard_create:_r->shard_id scn:_r->scn sop:sop];
-					if (sop->type == SHARD_TYPE_PART)
-						[(POR*)shard set_remote_scn:_r];
+					struct shard_op* sop = (struct shard_op*)_r->data;
+					if (our_shard (sop) || remote_loading)
+					{
+						shard = [self shard_create:_r->shard_id scn:_r->scn sop:sop];
+						if (sop->type == SHARD_TYPE_PART)
+							[(POR*)shard set_remote_scn:_r];
 
-					if (state == snap_final)
-						shard->snap_loaded = true;
-				}
-				else
-				{
-					say_error ("shard %i will be ignored", _r->shard_id);
+						if (state == snap_final)
+							shard->snap_loaded = true;
+					}
+					else
+					{
+						say_error ("shard %i will be ignored", _r->shard_id);
+					}
 				}
 				return;
 
@@ -969,20 +975,25 @@ recover_row:(struct row_v12*)_r
 			}
 		}
 	}
-	@catch (Error *e)
+	@catch (Error* e)
 	{
 		say_error ("Recovery: %s at %s:%i\n%s", e->reason, e->file, e->line, e->backtrace);
+
 		struct tbuf* out = tbuf_alloc (fiber->pool);
 		[[shard executor] print:_r into:out];
 
-		say_error ("Failed row: %.*s\n", tbuf_len (out), (char *)out->ptr);
+		say_error ("Failed row: %.*s\n", tbuf_len (out), (char*)out->ptr);
 		@throw;
 	}
 	@finally
 	{
-		say_debug2 ("%s: => recovery LSN:%"PRIi64, __func__, [self lsn]);
+		//
+		// В любом случае восстанавливаем текущий шард
+		//
 		fiber->ushard = old_ushard;
 	}
+
+	say_debug2 ("%s: => recovery LSN:%"PRIi64, __func__, [self lsn]);
 }
 
 -(i64)
