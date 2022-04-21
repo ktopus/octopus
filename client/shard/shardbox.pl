@@ -26,6 +26,7 @@ $name -s=<HOST> shard <SID> add_replica <NAME>
 $name -s=<HOST> shard <SID> del_replica <NAME>
 $name -s=<HOST> shard <SID> master <NAME>
 $name -s=<HOST> shard <SID> reset
+$name -s=<HOST> shard <SID> force
 $name -s=<HOST> shard <SID> delete
 $name -s=<HOST> shard <SID> undummy
 $name -s=<HOST> shard <SID> type <por|paxos|part>
@@ -90,7 +91,7 @@ sub msg_shard {
 	my $msg_subcode = shift_cast(create => 0, delete => 1,
 								 undummy => 2, add_replica => 3,
 								 del_replica => 4, master => 5,
-								 type => 6, reset => 7);
+								 type => 6, reset => 7, force =>8);
 
 	my $head = pack("SSLL" . "CC",
 					$msg_code, $sid, $iproto_len, $iproto_sync,
@@ -121,7 +122,7 @@ sub msg_shard {
 			return $head . pack("a16", $peer1);
 		}
 	}
-	elsif ($msg_subcode == 1 || $msg_subcode == 2 || $msg_subcode == 7)
+	elsif ($msg_subcode == 1 || $msg_subcode == 2 || $msg_subcode == 7 || $msg_subcode == 8)
 	{
 		return $head;
 	}
@@ -209,7 +210,7 @@ usage() unless $s;
 my ($sid, $oid, $iid, $req, $resp);
 op('shard'); shift @ARGV;
 $sid = shift_int('SID', 65535);
-if (op(qr/create|(add|del)_replica|master|reset|delete|undummy|type|obj_space/) ne 'obj_space') {
+if (op(qr/create|(add|del)_replica|master|reset|force|delete|undummy|type|obj_space/) ne 'obj_space') {
     $req = msg_shard($sid);
 } else {
     shift @ARGV;
