@@ -301,7 +301,7 @@ route_notify (va_list _ap __attribute__ ((unused)))
 	int peer_count = 0;
 	for (struct octopus_cfg_peer** p = cfg.peer; *p; ++p)
 	{
-		if (strcmp ((*p)->name, hostname) != 0)
+		if (strncmp ((*p)->name, hostname, sizeof (hostname)) != 0)
 			++peer_count;
 	}
 
@@ -321,7 +321,7 @@ route_notify (va_list _ap __attribute__ ((unused)))
 		//
 		// Себя пропускаем
 		//
-		if (strcmp ((*p)->name, hostname) == 0)
+		if (strncmp ((*p)->name, hostname, sizeof (hostname)) == 0)
 			continue;
 
 		//
@@ -854,99 +854,133 @@ shard_op_alter_type:(Shard<Shard>*)_shard type:(char)_type
 	shard_log("shard_alter_type", _shard->id);
 }
 
-
 -(void)
-recover_row:(struct row_v12*)r
+recover_row:(struct row_v12*)_r
 {
-	assert(r->shard_id < nelem(shard_rt));
-	Shard<Shard> *shard;
+	static int state = -1;
+
+	assert (_r->shard_id < nelem (shard_rt));
+
+	//
+	// Шард, который будет изменяться
+	//
+	Shard<Shard>* shard;
 	if (shard_rt[0].shard && shard_rt[0].shard->dummy)
 		shard = shard_rt[0].shard;
 	else
-		shard = shard_rt[r->shard_id].shard;
-	int old_ushard = fiber->ushard;
-	static int state = -1;
-	if (shard) {
-		if (r->scn <= shard->scn && shard->snap_loaded && !shard->dummy) {
-			say_debug("%s: skip LSN:%"PRIi64" SCN:%"PRIi64" tag:%s",
-				  __func__, r->lsn, r->scn, xlog_tag_to_a(r->tag));
+		shard = shard_rt[_r->shard_id].shard;
 
+	int old_ushard = fiber->ushard;
+
+	//
+	// Если на данной машине существует шард, к которому относится команда
+	//
+	if (shard)
+	{
+		//
+		// Проверяем корректность применения команды к шарду
+		//
+		if ((_r->scn <= shard->scn) && shard->snap_loaded && !shard->dummy)
+		{
+			say_debug ("%s: skip LSN:%"PRIi64" SCN:%"PRIi64" tag:%s", __func__, _r->lsn, _r->scn, xlog_tag_to_a (_r->tag));
 			return;
 		}
 
+		//
+		// Устанавливаем текущим шардом для потока изменяемый шард
+		//
 		fiber->ushard = shard->id;
 	}
-	@try {
-		say_debug("%s: LSN:%"PRIi64" SCN:%"PRIi64" tag:%s",
-			  __func__, r->lsn, r->scn, xlog_tag_to_a(r->tag));
-		if (r->len)
-			say_debug3("	%s", tbuf_to_hex(&TBUF(r->data, r->len, fiber->pool)));
 
-		int tag = r->tag & TAG_MASK;
-		switch (tag) {
-		case snap_initial:
-			if (r->scn != -1) /* no sharding */
-				shard = [self shard_create_dummy:r];
-			state = snap_initial;
-			break;
-		case snap_final:
-			state = snap_final;
-			if ([self shard:0] && [self shard:0]->dummy)
-				[[self shard:0] recover_row:r];
-			return;
-		case wal_final:
-			assert(false);
-		case shard_create:
-			if (cfg.hostname == NULL)
-				panic("cfg.hostname is missing");
-			assert(shard == nil);
-			struct shard_op *sop = (struct shard_op *)r->data;
-			if (our_shard(sop) || remote_loading) {
-				shard = [self shard_create:r->shard_id scn:r->scn sop:sop];
-				if (sop->type == SHARD_TYPE_PART)
-					[(POR *)shard set_remote_scn:r];
-				if (state == snap_final)
-					shard->snap_loaded = true;
-			} else {
-				say_error("shard %i will be ignored", r->shard_id);
-			}
-			return;
-		case shard_alter: {
-			if (cfg.hostname == NULL)
-				panic("cfg.hostname is missing");
-			struct shard_op *sop = (struct shard_op *)r->data;
-			if (our_shard(sop) && shard) {
-				struct shard_op *old = [shard snapshot_header];
+	@try
+	{
+		say_debug ("%s: LSN:%"PRIi64" SCN:%"PRIi64" tag:%s", __func__, _r->lsn, _r->scn, xlog_tag_to_a (_r->tag));
+		if (_r->len)
+			say_debug3 ("	%s", tbuf_to_hex (&TBUF (_r->data, _r->len, fiber->pool)));
 
-				if (sop->type != old->type)
-					[self shard_alter_type:&shard sop:sop];
-			}
+		int tag = _r->tag & TAG_MASK;
+		switch (tag)
+		{
+			case snap_initial:
+				if (_r->scn != -1) /* no sharding */
+					shard = [self shard_create_dummy:_r];
+				state = snap_initial;
+				break;
+
+			case snap_final:
+				state = snap_final;
+				if ([self shard:0] && [self shard:0]->dummy)
+					[[self shard:0] recover_row:_r];
+				return;
+
+			case wal_final:
+				assert (false);
+
+			case shard_create:
+				if (cfg.hostname == NULL)
+					panic("cfg.hostname is missing");
+				assert (shard == nil);
+
+				struct shard_op* sop = (struct shard_op*)_r->data;
+
+				if (our_shard (sop) || remote_loading)
+				{
+					shard = [self shard_create:_r->shard_id scn:_r->scn sop:sop];
+					if (sop->type == SHARD_TYPE_PART)
+						[(POR*)shard set_remote_scn:_r];
+
+					if (state == snap_final)
+						shard->snap_loaded = true;
+				}
+				else
+				{
+					say_error ("shard %i will be ignored", _r->shard_id);
+				}
+				return;
+
+			case shard_alter:
+				if (cfg.hostname == NULL)
+					panic ("cfg.hostname is missing");
+
+				{
+					struct shard_op* sop = (struct shard_op*)_r->data;
+					if (our_shard (sop) && shard)
+					{
+						struct shard_op* old = [shard snapshot_header];
+						if (sop->type != old->type)
+							[self shard_alter_type:&shard sop:sop];
+					}
+				}
+				break;
+
+			default:
+				break;
 		}
-		default:
-			break;
-		}
 
-		[shard recover_row:r];
+		[shard recover_row:_r];
 
-		if (unlikely(fold_scn)) {
-			if (r->scn == fold_scn && (r->tag & ~TAG_MASK) == TAG_WAL) {
-				if ([(id)[shard executor] respondsTo:@selector(snapshot_fold)])
-					exit([(id)[shard executor] snapshot_fold]);
-				exit([snap_writer snapshot_write]);
+		if (unlikely (fold_scn))
+		{
+			if ((_r->scn == fold_scn) && ((_r->tag & ~TAG_MASK) == TAG_WAL))
+			{
+				if ([(id)[shard executor] respondsTo:@selector (snapshot_fold)])
+					exit ([(id)[shard executor] snapshot_fold]);
+				exit ([snap_writer snapshot_write]);
 			}
 		}
 	}
-	@catch (Error *e) {
-		say_error("Recovery: %s at %s:%i\n%s", e->reason, e->file, e->line,
-				e->backtrace);
-		struct tbuf *out = tbuf_alloc(fiber->pool);
-		[[shard executor] print:r into:out];
-		say_error("Failed row: %.*s\n", tbuf_len(out), (char *)out->ptr);
+	@catch (Error *e)
+	{
+		say_error ("Recovery: %s at %s:%i\n%s", e->reason, e->file, e->line, e->backtrace);
+		struct tbuf* out = tbuf_alloc (fiber->pool);
+		[[shard executor] print:_r into:out];
 
+		say_error ("Failed row: %.*s\n", tbuf_len (out), (char *)out->ptr);
 		@throw;
 	}
-	@finally {
-		say_debug2("%s: => recovery LSN:%"PRIi64, __func__, [self lsn]);
+	@finally
+	{
+		say_debug2 ("%s: => recovery LSN:%"PRIi64, __func__, [self lsn]);
 		fiber->ushard = old_ushard;
 	}
 }
@@ -2191,11 +2225,46 @@ iproto_shard_udpcb (const char* _buf, ssize_t _len, void* _p __attribute__ ((unu
 	}
 
 	//
-	// Обрабатываем получение сообщения от мастера шарда (проверку выполняем
-	// по внутренней, а не присланной конфигурации)
+	// Если на данном инстансе данный шард не сконфигурирован
 	//
-	if (route->shard && [route->shard master_of_shard:peer_name])
+	if (!route->shard)
 	{
+		//
+		// Проверяем, что сообщение пришло от мастера по присланной
+		// конфигурации и устанавливаем время получения сообщения
+		// от мастера
+		//
+		if (master_of_sop (sop, peer_name))
+			route->proxy_alive = ev_now ();
+
+		//
+		// Если шард не размещается на данном octopus, то просто обновляем
+		// соединение с мастером для перенаправления команд
+		//
+		if (!our_shard (sop))
+			update_route (shard_id, route->shard, sop->peer[0]);
+		//
+		// Иначе, если шарда нет, но он должен находиться на данном инстансе,
+		// то запускаем процедуру репликации шарда на данный octopus
+		//
+		else
+			fiber_create ("load shard", iproto_shard_load_aux, shard_id, sop);
+
+		return;
+	}
+
+	//
+	// Если шард находится на данном инстансе, то обрабатываем получение
+	// сообщения от мастера шарда (проверку выполняем по внутренней, а не
+	// присланной конфигурации)
+	//
+	if ([route->shard master_of_shard:peer_name])
+	{
+		//
+		// Устанавливаем время получения сообщения от мастера
+		//
+		route->proxy_alive = ev_now ();
+
 		//
 		// Если источник сообщения тоже считает, что является мастером
 		// (конфигурации согласованы), то обновляем маршрут до мастера
@@ -2212,32 +2281,6 @@ iproto_shard_udpcb (const char* _buf, ssize_t _len, void* _p __attribute__ ((unu
 		//
 		else
 			update_route (shard_id, route->shard, NULL);
-
-		//
-		// Устанавливаем время получения сообщения от мастера
-		//
-		route->proxy_alive = ev_now ();
-	}
-
-	//
-	// Если на данной машине данный шард не сконфигурирован
-	//
-	if (!route->shard)
-	{
-		//
-		// Если шард не размещается на данном octopus, то просто обновляем
-		// соединение с мастером для перенаправления команд
-		//
-		if (!our_shard (sop))
-			update_route (shard_id, route->shard, sop->peer[0]);
-		//
-		// Иначе, если шарда нет, но он должен находиться на данном инстансе,
-		// то запускаем процедуру репликации шарда на данный octopus
-		//
-		else
-			fiber_create ("load shard", iproto_shard_load_aux, shard_id, sop);
-
-		return;
 	}
 
 	//
