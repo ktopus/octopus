@@ -303,31 +303,31 @@ assign_scn (struct shard_state* _st, struct row_v12* _h)
 }
 
 static void
-commit_scn(struct shard_state *st, struct wal_reply *reply, const struct row_v12 *row)
+commit_scn (struct shard_state* _st, struct wal_reply* _reply, const struct row_v12* _row)
 {
-	if (!scn_changer(row->tag))
+	if (!scn_changer (_row->tag))
 		return;
 
-	/* next_scn is used for writing XLog header, which is turn used to
-	   find correct file for replication replay.
-	   so, next_scn should be updated only when data modification occurs */
-	if (cfg.panic_on_scn_gap &&
-	    row->scn - st->scn != 1 &&
-	    st->scn != 0)
+	//
+	// next_scn is used for writing XLog header, which is turn used to
+	// find correct file for replication replay.
+	// so, next_scn should be updated only when data modification occurs
+	//
+	if (cfg.panic_on_scn_gap && ((_row->scn - _st->scn) != 1) && (_st->scn != 0))
 	{
-		struct tbuf *buf = tbuf_alloc(fiber->pool);
-		print_row(buf, row, NULL);
-		panic("SCN GAP:%"PRIi64" rows:%i row:%s", row->scn - st->scn,
-		      reply->row_count, (const char *)buf->ptr);
+		struct tbuf* buf = tbuf_alloc (fiber->pool);
+		print_row (buf, _row, NULL);
+
+		panic ("SCN GAP:%"PRIi64" rows:%i row:%s", _row->scn - _st->scn, _reply->row_count, (const char*)buf->ptr);
 	}
 
-	run_crc_calc(&st->run_crc, row->tag, row->data, row->len);
-	struct run_crc_hist *row_crc = reply->row_crc + reply->crc_count++;
-	row_crc->scn = row->scn;
-	row_crc->value = st->run_crc;
+	run_crc_calc (&_st->run_crc, _row->tag, _row->data, _row->len);
+	struct run_crc_hist* row_crc = _reply->row_crc + _reply->crc_count++;
+	row_crc->scn = _row->scn;
+	row_crc->value = _st->run_crc;
 
-	reply->scn = row->scn;
-	st->scn = row->scn;
+	_reply->scn = _row->scn;
+	_st->scn = _row->scn;
 }
 
 int
@@ -504,127 +504,156 @@ submit:(const void *)data len:(u32)data_len tag:(u16)tag shard_id:(u16)shard_id
 @implementation XLogWriter
 
 static void
-wal_disk_writer_input_dispatch(ev_io *ev, int __attribute__((unused)) events)
+wal_disk_writer_input_dispatch (ev_io* _ev, int _events __attribute__((unused)))
 {
-	XLogWriter *self = ev->data;
-	struct netmsg_io *io = container_of(ev, struct netmsg_io, in);
-	struct tbuf *rbuf = &io->rbuf;
+	XLogWriter* self = _ev->data;
+	struct netmsg_io* io = container_of (_ev, struct netmsg_io, in);
+	struct tbuf* rbuf = &io->rbuf;
 
 	static struct wal_reply err_reply;
 	ssize_t r;
 	do
-		r = rbuf_recv(io, 64 * 1024);
-	while (tbuf_free(&io->rbuf) == 0);
+		r = rbuf_recv (io, 64*1024);
+	while (tbuf_free (&io->rbuf) == 0);
 
+	//
+	// FIXME: при удалении реплики из списка пиров здесь команда падает
+	//
 	if (r == 0)
-		panic("WAL writer connection EOF");
-	if (r < 0) {
-		if (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) {
-			say_syserror("%s: recv", __func__);
-			panic("WAL writer connection read error");
+		panic ("WAL writer connection EOF");
+
+	if (r < 0)
+	{
+		if ((errno != EAGAIN) && (errno != EWOULDBLOCK) && (errno != EINTR))
+		{
+			say_syserror ("%s: recv", __func__);
+			panic ("WAL writer connection read error");
 		}
 	}
 
-	while (rbuf_len(io) > sizeof(u32)) {
-		int len = *(u32 *)rbuf->ptr;
-		if (rbuf_len(io) < len)
+	while (rbuf_len (io) > sizeof (u32))
+	{
+		int len = *(u32*)rbuf->ptr;
+		if (rbuf_len (io) < len)
 			break;
 
-		struct wal_pack *pack = TAILQ_FIRST(&self->wal_queue);
-		struct wal_reply *reply = rbuf->ptr;
-		assert(pack->seq == reply->seq);
+		struct wal_pack* pack = TAILQ_FIRST (&self->wal_queue);
+		struct wal_reply* reply = rbuf->ptr;
+		assert (pack->seq == reply->seq);
 
 		if (reply->row_count > 0) /* success or partial success */
-			resume(pack->fiber, reply);
+			resume (pack->fiber, reply);
 
-		if (reply->epoch > self->epoch) {
-			struct wal_pack *tmp;
-			TAILQ_FOREACH_REVERSE_SAFE(pack, &self->wal_queue, wal_pack_tailq, link, tmp) {
-				assert(pack->epoch == self->epoch);
-				resume(pack->fiber, &err_reply); /* row_count == 0 => error */
+		if (reply->epoch > self->epoch)
+		{
+			struct wal_pack* tmp;
+			TAILQ_FOREACH_REVERSE_SAFE (pack, &self->wal_queue, wal_pack_tailq, link, tmp)
+			{
+				assert (pack->epoch == self->epoch);
+				resume (pack->fiber, &err_reply); /* row_count == 0 => error */
 			}
+
 			self->epoch = reply->epoch;
-		} else if (reply->epoch < self->epoch){
-			assert(reply->row_count == 0);
 		}
-		rbuf_ltrim(io, len);
+		else if (reply->epoch < self->epoch)
+		{
+			assert (reply->row_count == 0);
+		}
+
+		rbuf_ltrim (io, len);
 	}
 
-	netmsg_pool_ctx_gc(&self->ctx);
+	netmsg_pool_ctx_gc (&self->ctx);
 }
 
-- (i64) lsn { return lsn; }
-- (const struct child *) wal_writer { return &wal_writer; };
-
-void optimistic_write(ev_prepare *ev, int events __attribute__((unused)))
+-(i64)
+lsn
 {
-	XLogWriter *self = container_of(ev, XLogWriter, prepare);
-	struct netmsg_io *io = self->io;
-	if (io->wbuf.bytes > 0) {
+	return lsn;
+}
+
+-(const struct child*)
+wal_writer
+{
+	return &wal_writer;
+}
+
+void
+optimistic_write (ev_prepare* _ev, int _events __attribute__((unused)))
+{
+	XLogWriter* self = container_of (_ev, XLogWriter, prepare);
+	struct netmsg_io* io = self->io;
+
+	if (io->wbuf.bytes > 0)
+	{
 		ssize_t r;
-		do r = netmsg_writev(io->fd, &io->wbuf);
+		do
+			r = netmsg_writev (io->fd, &io->wbuf);
 		while (r > 0);
 
-		if (r < 0) {
-			say_syswarn("writev() to %s failed, closing connection",
-				    net_fd_name(io->fd));
+		if (r < 0)
+		{
+			say_syswarn ("writev() to %s failed, closing connection", net_fd_name (io->fd));
 			[io close];
 			return;
 		}
 	}
 
 	if (io->wbuf.bytes > 0)
-		ev_io_start(&io->out);
+		ev_io_start (&io->out);
 	else
-		ev_io_stop(&io->out);
+		ev_io_stop (&io->out);
 }
 
-- (id)
-init_lsn:(i64)init_lsn
-   state:(id<RecoveryState>)state_
+-(id)
+init_lsn:(i64)_lsn state:(id<RecoveryState>)_state
 {
-	assert(init_lsn > 0);
-	assert(!([state_ shard:0] && [state_ shard:0]->dummy) || [[state_ shard:0] scn] > 0);
+	assert (_lsn > 0);
+	assert (!([_state shard:0] && [_state shard:0]->dummy) || [[_state shard:0] scn] > 0);
 
-	TAILQ_INIT(&wal_queue);
-	lsn = init_lsn;
-	state = state_;
+	TAILQ_INIT (&wal_queue);
+	lsn = _lsn;
+	state = _state;
 
 	if (cfg.rows_per_wal <= 4)
-		panic("inacceptable value of 'rows_per_wal'");
+		panic ("inacceptable value of 'rows_per_wal'");
 
-	say_info("Configuring WAL writer LSN:%"PRIi64, lsn);
+	say_info ("Configuring WAL writer LSN:%"PRIi64, lsn);
 
-	struct wal_disk_writer_conf *conf = xcalloc(1, sizeof(*conf));
+	struct wal_disk_writer_conf* conf = xcalloc (1, sizeof (struct wal_disk_writer_conf));
 	conf->lsn = lsn;
-	for (int i = 0; i < MAX_SHARD; i++) {
+	for (int i = 0; i < MAX_SHARD; ++i)
+	{
 		id<Shard> shard = [state shard:i];
 		if (shard == nil)
 			continue;
+
 		conf->st[i].scn = [shard scn];
 		conf->st[i].run_crc = [shard run_crc_log];
 		if (conf->st[i].scn)
-			say_info("\tShard:%i SCN:%"PRIi64, i, conf->st[i].scn);
+			say_info ("\tShard:%i SCN:%"PRIi64, i, conf->st[i].scn);
 	}
-	wal_writer = spawn_child("wal_writer", wal_disk_writer, nil, -1, conf, sizeof(*conf));
+
+	wal_writer = spawn_child ("wal_writer", wal_disk_writer, nil, -1, conf, sizeof (*conf));
 	if (wal_writer.pid < 0)
-		panic("unable to start WAL writer");
+		panic ("unable to start WAL writer");
+
 	io = [netmsg_io alloc];
-	netmsg_pool_ctx_init(&ctx, "wal_writer", 4 * 1024 * 1024);
-	netmsg_io_init(io, &ctx, wal_writer.fd);
-	ev_init(&io->in, wal_disk_writer_input_dispatch);
+	netmsg_pool_ctx_init (&ctx, "wal_writer", 4 * 1024 * 1024);
+	netmsg_io_init (io, &ctx, wal_writer.fd);
+	ev_init (&io->in, wal_disk_writer_input_dispatch);
 	io->in.data = self;
-	ev_set_priority(&io->in, 1);
-	ev_set_priority(&io->out, 1);
-	ev_io_start(&io->in);
-	ev_prepare_init(&self->prepare, optimistic_write);
-	ev_set_priority(&self->prepare, -1);
-	ev_prepare_start(&self->prepare);
+	ev_set_priority (&io->in, 1);
+	ev_set_priority (&io->out, 1);
+	ev_io_start (&io->in);
+	ev_prepare_init (&self->prepare, optimistic_write);
+	ev_set_priority (&self->prepare, -1);
+	ev_prepare_start (&self->prepare);
+
 	return self;
 }
 
-
-- (struct wal_reply *)
+-(struct wal_reply*)
 submit:(const void *)data len:(u32)data_len tag:(u16)tag shard_id:(u16)shard_id
 {
 	struct row_v12 row = { .scn = 0,
