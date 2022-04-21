@@ -488,12 +488,16 @@ route_check (va_list _va)
  * Процедура, в которой используется данный макрос должна определять
  * переменные _wbuf и _req
  */
-#define sop_err(...) \
-	({ \
-		if (_wbuf) \
-			iproto_error_fmt (_wbuf, _req, ERR_CODE_ILLEGAL_PARAMS, __VA_ARGS__); \
+#define sop_err(_w, _r, ...) \
+	{ \
+		struct netmsg_head* w = (_w); \
+		if (w) \
+		{ \
+			const struct iproto* r = (_r); \
+			iproto_error_fmt (w, r, ERR_CODE_ILLEGAL_PARAMS, __VA_ARGS__); \
+		} \
 		say_error (__VA_ARGS__); \
-	})
+	}
 
 /**
  * @brief Загрузка конфигурации шарда из заданного блока памяти с
@@ -502,12 +506,23 @@ route_check (va_list _va)
 static struct shard_op*
 validate_sop (struct netmsg_head* _wbuf, const struct iproto* _req, void* _data, int _len)
 {
-	if (_len < sizeof (struct shard_op))
+	//
+	// Проверяем локальную конфигурацию
+	//
+	if (!cfg.hostname || !cfg.peer || !cfg.peer[0])
 	{
-		sop_err ("sop: packet len is too small");
+		sop_err (_wbuf, _req, "sop: cfg.hostname or cfg.peer unconfigured");
 		return NULL;
 	}
 
+	//
+	// Данные должны содержать как минимум shard_op структуру
+	//
+	if (_len < sizeof (struct shard_op))
+	{
+		sop_err (_wbuf, _req, "sop: packet len is too small");
+		return NULL;
+	}
 	struct shard_op* sop = _data;
 
 	//
@@ -515,16 +530,7 @@ validate_sop (struct netmsg_head* _wbuf, const struct iproto* _req, void* _data,
 	//
 	if (sop->ver != 0)
 	{
-		sop_err ("sop: bad version");
-		return NULL;
-	}
-
-	//
-	// Проверяем локальную конфигурацию
-	//
-	if (!cfg.hostname || !cfg.peer || !cfg.peer[0])
-	{
-		sop_err ("sop: cfg.hostname or cfg.peer unconfigured");
+		sop_err (_wbuf, _req, "sop: bad version");
 		return NULL;
 	}
 
@@ -533,16 +539,16 @@ validate_sop (struct netmsg_head* _wbuf, const struct iproto* _req, void* _data,
 	//
 	if (!objc_lookUpClass (sop->mod_name))
 	{
-		sop_err ("bad mod name '%s'", sop->mod_name);
+		sop_err (_wbuf, _req, "bad mod name '%s'", sop->mod_name);
 		return NULL;
 	}
 
 	//
 	// Если для шарда не задан мастер
 	//
-	if (strlen (sop->peer[0]) == 0)
+	if (strnlen (sop->peer[0], sizeof (sop->peer[0])) == 0)
 	{
-		sop_err ("sop: empty master");
+		sop_err (_wbuf, _req, "sop: empty master");
 		return NULL;
 	}
 
@@ -561,7 +567,7 @@ validate_sop (struct netmsg_head* _wbuf, const struct iproto* _req, void* _data,
 		//
 		if (peer_len == sizeof (sop->peer[i]))
 		{
-			sop_err ("sop: bad peer");
+			sop_err (_wbuf, _req, "sop: bad peer");
 			return NULL;
 		}
 
@@ -576,7 +582,7 @@ validate_sop (struct netmsg_head* _wbuf, const struct iproto* _req, void* _data,
 		//
 		if (!cfg_peer_by_name (sop->peer[i]))
 		{
-			sop_err ("sop: unknown peer '%s'", sop->peer[i]);
+			sop_err (_wbuf, _req, "sop: unknown peer '%s'", sop->peer[i]);
 			return NULL;
 		}
 
@@ -585,9 +591,9 @@ validate_sop (struct netmsg_head* _wbuf, const struct iproto* _req, void* _data,
 		//
 		for (int j = 0; j < i; ++j)
 		{
-			if (strcmp (sop->peer[i], sop->peer[j]) == 0)
+			if (strncmp (sop->peer[i], sop->peer[j], sizeof (sop->peer[i])) == 0)
 			{
-				sop_err ("sop: duplicate peer '%s'", sop->peer[i]);
+				sop_err (_wbuf, _req, "sop: duplicate peer '%s'", sop->peer[i]);
 				return NULL;
 			}
 		}
@@ -599,11 +605,11 @@ validate_sop (struct netmsg_head* _wbuf, const struct iproto* _req, void* _data,
 	if (sop->type == SHARD_TYPE_PART)
 	{
 		//
-		// Данный инстанс octopus не может являться мастером
+		// "Частичный" шард может размещаться только на реплике
 		//
-		if (strcmp (sop->peer[0], cfg.hostname) == 0)
+		if (strncmp (sop->peer[0], cfg.hostname, sizeof (sop->peer[0])) == 0)
 		{
-			sop_err ("sop: partial shard, bad master");
+			sop_err (_wbuf, _req, "sop: partial shard, bad master");
 			return NULL;
 		}
 
@@ -611,9 +617,9 @@ validate_sop (struct netmsg_head* _wbuf, const struct iproto* _req, void* _data,
 		// Данный инстанс octopus обязательно должен быть вторым
 		// пиром
 		//
-		if (strcmp (sop->peer[1], cfg.hostname) != 0)
+		if (strncmp (sop->peer[1], cfg.hostname, sizeof (sop->peer[1])) != 0)
 		{
-			sop_err ("sop: partial shard, bad replica");
+			sop_err (_wbuf, _req, "sop: partial shard, bad replica");
 			return NULL;
 		}
 
@@ -622,9 +628,9 @@ validate_sop (struct netmsg_head* _wbuf, const struct iproto* _req, void* _data,
 		//
 		for (int i = 2; i < nelem (sop->peer); ++i)
 		{
-			if (strlen (sop->peer[i]) != 0)
+			if (strnlen (sop->peer[i], sizeof (sop->peer[i])) != 0)
 			{
-				sop_err ("sop: partial shard, bad replica");
+				sop_err (_wbuf, _req, "sop: partial shard, bad replica");
 				return NULL;
 			}
 		}
@@ -635,7 +641,7 @@ validate_sop (struct netmsg_head* _wbuf, const struct iproto* _req, void* _data,
 	//
 	if ((sop->type != SHARD_TYPE_PAXOS) && (sop->type != SHARD_TYPE_POR) && (sop->type != SHARD_TYPE_PART))
 	{
-		sop_err ("sop: invalid shard type %i", sop->type);
+		sop_err (_wbuf, _req, "sop: invalid shard type %i", sop->type);
 		return NULL;
 	}
 
@@ -1598,8 +1604,8 @@ iproto_shard_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 				//
 				strncpy (sop.peer[0], cfg.hostname, sizeof (sop.peer[0]));
 				//
-				// Репликами будут первые четыре заданные в параметрах команды
-				// создания шарда инстанса
+				// Репликами будут первые четыре инстанса, заданных в параметрах
+				// команды
 				//
 				for (int i = 1; i < nelem (sop.peer); ++i)
 					strncpy (sop.peer[i], read_bytes (&data, sizeof (sop.peer[i])), sizeof (sop.peer[i]));
@@ -1621,12 +1627,12 @@ iproto_shard_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 
 			case SHARD_TYPE_PART:
 				//
-				// Мастером будет первый заданный в параметрах создания
+				// Мастером для шарда будет первый заданный в параметрах создания
 				// хоста инстанс
 				//
 				strncpy (sop.peer[0], read_bytes (&data, sizeof (sop.peer[0])), sizeof (sop.peer[0]));
 				//
-				// Репликой будет инстанс octops'а, на котором запущена
+				// Репликой будет инстанс octopus'а, на котором запущена
 				// данная команда
 				//
 				strncpy (sop.peer[1], cfg.hostname, sizeof (sop.peer[1]));
@@ -1923,6 +1929,8 @@ iproto_shard_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 
 			//
 			// Если свободных слотов нет
+			//
+			// FIXME: почему нет проверки на тип шарда?
 			//
 			if (j == -1)
 				iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "too many peers for shard");
