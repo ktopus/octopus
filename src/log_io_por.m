@@ -153,7 +153,7 @@ recover_row:(struct row_v12*)_row
 			((_row->tag&TAG_MASK) == snap_final) ||
 			(_row->shard_id == self->id));
 
-	int old_ushard = fiber->ushard;
+	int save_ushard = fiber->ushard;
 	fiber->ushard  = self->id;
 
 	if (!m_partial_replica_loading)
@@ -161,7 +161,7 @@ recover_row:(struct row_v12*)_row
 		if (unlikely (cfg.sync_scn_with_lsn && dummy && (_row->lsn != _row->scn)))
 			panic ("LSN != SCN : %"PRIi64 " != %"PRIi64, _row->lsn, _row->scn);
 
-		if (unlikely (((_row->scn - scn) != 1) && ((_row->tag & ~TAG_MASK) == TAG_WAL) && cfg.panic_on_scn_gap))
+		if (unlikely (((_row->scn - scn) != 1) && ((_row->tag&~TAG_MASK) == TAG_WAL) && cfg.panic_on_scn_gap))
 			panic ("SCN sequence has gap after %"PRIi64 " -> %"PRIi64, scn, _row->scn);
 
 		//
@@ -171,7 +171,7 @@ recover_row:(struct row_v12*)_row
 			run_crc_calc (&run_crc_log, _row->tag, _row->data, _row->len);
 	}
 
-	switch (_row->tag & TAG_MASK)
+	switch (_row->tag&TAG_MASK)
 	{
 		case snap_initial:
 			break;
@@ -202,22 +202,26 @@ recover_row:(struct row_v12*)_row
 
 		case shard_create:
 			//
-			// В журнале может несколько раз подряд встречаться команды создания/удаления
-			// шарда (удаление - это shard_alter с пустым списком пиров), поэтому по
-			// команде создания шарда нужно восстановить его конфигурацию, которая ранее
-			// могла быть изменена командой shard_alter
+			// Команду создания шарда игнорируем, так как шард уже создан и в текущей
+			// концепции не может быть удалён
 			//
-			[self alter:(struct shard_op*)_row->data];
 			break;
 
 		case shard_alter:
+			//
+			// Сохранем новую конфигурацию шарда
+			//
 			[self alter:(struct shard_op*)_row->data];
 
+			//
+			// Если загрузка шарда закончена и шард не находится на данном инстансе,
+			// то удаляем его из памяти
+			//
 			if (!loading && ![self our_shard])
 			{
-				[self free];
+				[self release];
 
-				fiber->ushard = old_ushard;
+				fiber->ushard = save_ushard;
 				return;
 			}
 			break;
@@ -227,6 +231,9 @@ recover_row:(struct row_v12*)_row
 			break;
 
 		default:
+			//
+			// Все остальные команды перенаправляем движку модуля
+			//
 			[executor apply:&TBUF(_row->data, _row->len, fiber->pool) tag:_row->tag];
 			break;
 	}
@@ -250,7 +257,7 @@ recover_row:(struct row_v12*)_row
 			memcpy (&m_remote_scn, _row->remote_scn, 6);
 	}
 
-	fiber->ushard = old_ushard;
+	fiber->ushard = save_ushard;
 }
 
 -(int)
@@ -291,7 +298,10 @@ fill_feeder_param:(struct feeder_param*)_param peer:(int)_i
 
 	if (m_partial_replica)
 	{
-		assert (_i == 0); /* only master has valid SCN */
+		//
+		// Частичной может быть только реплика
+		//
+		assert (_i == 0);
 
 		_param->filter.type = FILTER_TYPE_LUA;
 		_param->filter.name = "partial";
@@ -304,10 +314,9 @@ adjust_route
 	say_debug3 ("%s: [self master] = %d, [self our_shard] = %d", __func__, (int)[self master], (int)[self our_shard]);
 
 	//
-	// В процессе начальной загрузки шарда ничего не перенастраиваем
+	// В процессе загрузки данных данный метод вызываться не должен
 	//
-	if (loading)
-		return;
+	assert (!loading);
 
 	//
 	// Если данный инстанс octopus является мастером
@@ -370,8 +379,8 @@ adjust_route
 		update_route (self->id, nil, NULL);
 
 		//
-		// Шард будет удалён из памяти в POR::recover_row: или в Shard::wal_final_row
-		// после отработки данной процедуры
+		// Сам шард будет удалён из памяти после того, как отработает
+		// данная процедура в другом коде
 		//
 	}
 }

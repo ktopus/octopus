@@ -862,7 +862,7 @@ recover_row:(struct row_v12*)_r
 	assert (_r->shard_id < nelem (shard_rt));
 
 	//
-	// Шард, который будет изменяться
+	// Шард, к которому будет применяться данная запись
 	//
 	Shard<Shard>* shard;
 	if (shard_rt[0].shard && shard_rt[0].shard->dummy)
@@ -870,7 +870,7 @@ recover_row:(struct row_v12*)_r
 	else
 		shard = shard_rt[_r->shard_id].shard;
 
-	int old_ushard = fiber->ushard;
+	int save_ushard = fiber->ushard;
 
 	//
 	// Если на данной машине существует шард, к которому относится команда
@@ -895,7 +895,7 @@ recover_row:(struct row_v12*)_r
 	@try
 	{
 		say_debug ("%s: LSN:%"PRIi64" SCN:%"PRIi64" tag:%s", __func__, _r->lsn, _r->scn, xlog_tag_to_a (_r->tag));
-		if (_r->len)
+		if (_r->len > 0)
 			say_debug3 ("	%s", tbuf_to_hex (&TBUF (_r->data, _r->len, fiber->pool)));
 
 		int tag = _r->tag&TAG_MASK;
@@ -923,9 +923,9 @@ recover_row:(struct row_v12*)_r
 
 			case shard_create:
 				if (cfg.hostname == NULL)
-					panic("cfg.hostname is missing");
-				assert (shard == nil);
+					panic ("cfg.hostname is missing");
 
+				assert (shard == nil);
 				{
 					struct shard_op* sop = (struct shard_op*)_r->data;
 					if (our_shard (sop) || remote_loading)
@@ -934,6 +934,10 @@ recover_row:(struct row_v12*)_r
 						if (sop->type == SHARD_TYPE_PART)
 							[(POR*)shard set_remote_scn:_r];
 
+						//
+						// Если команда создания шарда загружена из журнала, а не снапшота,
+						// то устанавливаем для шарда признак, что снапшот уже загружен
+						//
 						if (state == snap_final)
 							shard->snap_loaded = true;
 					}
@@ -948,9 +952,16 @@ recover_row:(struct row_v12*)_r
 				if (cfg.hostname == NULL)
 					panic ("cfg.hostname is missing");
 
+				//
+				// Если есть что альтерить
+				//
+				// Здесь отрабатываем только изменение типа шарда, остальные варианты команды
+				// alter (изменение списка пиров) будет выполнена непосредственно шардом
+				//
+				if (shard)
 				{
 					struct shard_op* sop = (struct shard_op*)_r->data;
-					if (our_shard (sop) && shard)
+					if (our_shard (sop))
 					{
 						struct shard_op* old = [shard snapshot_header];
 						if (sop->type != old->type)
@@ -963,11 +974,14 @@ recover_row:(struct row_v12*)_r
 				break;
 		}
 
+		//
+		// Применяем запись непосредственно к шарду
+		//
 		[shard recover_row:_r];
 
 		if (unlikely (fold_scn))
 		{
-			if ((_r->scn == fold_scn) && ((_r->tag & ~TAG_MASK) == TAG_WAL))
+			if ((_r->scn == fold_scn) && ((_r->tag&~TAG_MASK) == TAG_WAL))
 			{
 				if ([(id)[shard executor] respondsTo:@selector (snapshot_fold)])
 					exit ([(id)[shard executor] snapshot_fold]);
@@ -990,7 +1004,7 @@ recover_row:(struct row_v12*)_r
 		//
 		// В любом случае восстанавливаем текущий шард
 		//
-		fiber->ushard = old_ushard;
+		fiber->ushard = save_ushard;
 	}
 
 	say_debug2 ("%s: => recovery LSN:%"PRIi64, __func__, [self lsn]);
@@ -1809,6 +1823,12 @@ iproto_shard_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 			iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "can't force shard master due master avaliability, use set_master cmd on master");
 
 		//
+		// Частичная реплика не может стать мастером!
+		//
+		if (sop->type == SHARD_TYPE_PART)
+			iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "partial replica can't be set as master");
+
+		//
 		// Ищем свой индекс в конфигурации
 		//
 		int i = peer_idx (sop, cfg.hostname);
@@ -1926,31 +1946,48 @@ iproto_shard_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	{
 		case SHARD_CMD_DELETE_SHARD:
 			//
+			// FIXME: проблемы с командой DELETE
+			//
+			// В процессе реализации команды выяснилось, что новый шард всегда
+			// создаётся с SCN, равным 1 (в том числе и на репликах при приходе
+			// UDP-сообщения). Это приводит к тому, что реплика после создания
+			// шарда при переходе в режим прослушивания начинает вычитывать
+			// журналы начиная с SCN, равным 2. При последовательности команд -
+			// create(SCN = 1), delete (alter с пустым списком пиров, SCN = 2),
+			// create (SCN = 1) после второй команды create из журнала вычитывается
+			// команда delete от предыдущей версии шарда и новый шард удаляется.
+			// После этого с мастера опять приходит UDP-сообщение и всё повторяется
+			// по новой. Это происходит потому, что шард идентифицируется его индексом
+			// в массиве шардов, и, следовательно, новый шард получается продолжением
+			// шарда с тем же индексом. В качестве решения можно было бы перейти к
+			// идентификацит шардов с помощью UUID, однако это требует изменения
+			// формата журнала и протокола взаимодействия с клиентами. В общем пока
+			// наилучшим выходом видится невозможность удаления шарда после первого
+			// создания
+			//
+
+			//
 			// Убираем все пиры из конфигурации
 			//
-			memset (sop->peer, 0, sizeof (sop->peer));
-
+			// memset (sop->peer, 0, sizeof (sop->peer));
 			//
 			// Запускаем удаление шарда из всех реплик
 			//
-			// FIXME: здесь получается полная жопа, при повторном
-			//        создании шарда мы получаем, что постоянно читается
-			//        команда alter, так как create шард всегда начинает
-			//        счётчик scn с 1
+			// [recovery shard_op_alter_peer:shard sop:sop];
 			//
-			[recovery shard_op_alter_peer:shard sop:sop];
-
+			// Удаляем шард из памяти, в shard_op_alter_peer это не делается
 			//
-			// FIXME: здесь приходится сбрасывать снапшот, так как иначе при
-			//        повторном создании шарда получается что при загрузке
-			//        журнала сначала будет отработаны команды создания шарда
-			//        и его удаления, затем снова создание шарда, что приведёт
-			//        к повторной загрузке журнала и зацикливанию
+			// [shard release];
+			//
+			// Сбросим снапшот, чтобы при рестарте в память не грузились лищние
+			// данные
 			//
 			// Использовать [recovery request_snapshot] нельзя, так как там стоит
 			// задержка в минуту, а нам нужно сбросить снапшот как можно быстрее
 			//
-			fiber_create ("snapshot/delete_shard", fork_and_snapshot);
+			// fiber_create ("snapshot/delete_shard", fork_and_snapshot);
+
+			iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "peer is in shard cfg allready");
 			break;
 
 		case SHARD_CMD_ADD_PEER:
@@ -2053,6 +2090,11 @@ iproto_shard_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 			//
 			if (i == 0)
 				iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "peer is master allready");
+
+			//
+			// FIXME: частичная реплика не может стать мастером, однако здесь это
+			//        проверить нельзя!
+			//
 
 			//
 			// Устанавливаем пир в качестве нового мастера
