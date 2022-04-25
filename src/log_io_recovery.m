@@ -1993,7 +1993,7 @@ iproto_shard_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 			//
 			// fiber_create ("snapshot/delete_shard", fork_and_snapshot);
 
-			iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "peer is in shard cfg allready");
+			iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "shard DELETE command is not supported (you can clean shard space and reuse it)");
 			break;
 
 		case SHARD_CMD_ADD_PEER:
