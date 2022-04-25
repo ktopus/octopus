@@ -80,4 +80,3 @@ src-lua/cdef.lua: cfg/octopus.h include/config.h include/fiber.h include/index.h
 	@mkdir -p $(dir $@)
 	$(E) "GEN	$@"
 	$(Q)CPP="$(CPP) -P $(XCPPFLAGS) $(CPPFLAGS)" SED="$(SED)" srcdir="$(srcdir)" sh $(srcdir)/src-lua/gen_cdef.sh > $@
-

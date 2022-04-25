@@ -19,6 +19,7 @@ m4_include([third_party/libev/libev.m4])
 
 # Checks for programs.
 AC_PROG_CC
+AC_PROG_CPP
 AC_PROG_MAKE_SET
 AC_PROG_SED
 AC_PROG_RANLIB
@@ -227,9 +228,11 @@ AC_SUBST(WCFLAGS)
 
 XCFLAGS=-Wall
 AC_CC_FLAG_CHECK([-fno-stack-protector], [XCFLAGS="-fno-stack-protector $XCFLAGS"])
+AC_CC_FLAG_CHECK([-fasm], [XCFLAGS="-fasm $XCFLAGS"])
 AC_CC_FLAG_CHECK([-Wno-address-of-packed-member], [XCFLAGS="-Wno-address-of-packed-member $XCFLAGS"])
 AC_CC_FLAG_CHECK([-pipe], [XCFLAGS="-pipe $XCFLAGS"])
 AC_CC_FLAG_CHECK([-MD -MP], [XCFLAGS="-MD -MP $XCFLAGS"])
+AC_CC_FLAG_CHECK([-std=gnu11], [XCFLAGS="-std=gnu11 $XCFLAGS"])
 AC_SUBST(XCFLAGS)
 
 AS_IF([test "x$ac_cv_werror" == xyes],
