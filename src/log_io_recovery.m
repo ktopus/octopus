@@ -379,6 +379,12 @@ route_notify (va_list _ap __attribute__ ((unused)))
 			Shard<Shard>* shard = shard_rt[i].shard;
 
 			//
+			// Только мастер рассылает сообщения о конфигурации
+			//
+			if (![shard master])
+				continue;
+
+			//
 			// Текущий счётчик журнала для шарда
 			//
 			i64 scn = [shard scn];
