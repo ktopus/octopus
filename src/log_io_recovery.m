@@ -319,7 +319,7 @@ route_notify (va_list _ap __attribute__ ((unused)))
 	for (struct octopus_cfg_peer** p = cfg.peer; *p; ++p)
 	{
 		//
-		// Себя пропускаем
+		// Себе сообщения не рассылаем
 		//
 		if (strncmp ((*p)->name, hostname, sizeof (hostname)) == 0)
 			continue;
