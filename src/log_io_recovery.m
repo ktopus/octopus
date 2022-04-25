@@ -1781,10 +1781,12 @@ iproto_shard_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	//
 	// Команды смены мастера поддерживаются только для шардов типа POR или PART
 	//
+	// FIXME: с типом PART надо проверить логику переназначения мастера
+	//
 	if ((cmd == SHARD_CMD_SET_MASTER) || (cmd == SHARD_CMD_FORCE_MASTER))
 	{
 		if ((sop->type != SHARD_TYPE_POR) && (sop->type != SHARD_TYPE_PART))
-			iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "unsupported");
+			iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "support set master and force set master only for POR and PART shard type");
 	}
 
 	//
