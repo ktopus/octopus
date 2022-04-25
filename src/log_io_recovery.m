@@ -1855,7 +1855,7 @@ iproto_shard_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 		// Свапим найденный пир и мастер (0-й пир)
 		//
 		{
-			char tmp[16];
+			char tmp[sizeof (sop->peer[0])];
 			strncpy (tmp, sop->peer[0], sizeof (tmp));
 			strncpy (sop->peer[0], sop->peer[i], sizeof (sop->peer[0]));
 			strncpy (sop->peer[i], tmp, sizeof (sop->peer[i]));
