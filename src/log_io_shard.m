@@ -377,13 +377,22 @@ handshake_scn
 - (void)
 load_from_remote
 {
+	//
+	// Настраиваем параметры загрузки данных с мастера
+	//
 	char feeder_param_arg[16];
 	struct feeder_param feeder = { .filter = { .arg = feeder_param_arg } };
-	XLogRemoteReader *reader = [[XLogRemoteReader alloc] init_recovery:(id)self];
 	[self fill_feeder_param:&feeder peer:0];
+
+	//
+	// Загружаем данные с мастера
+	//
+	XLogRemoteReader* reader = [[XLogRemoteReader alloc] init_recovery:(id)self];
 	int ret = [reader load_from_remote:&feeder];
 	[reader free];
-	if (ret < 0) {
+
+	if (ret < 0)
+	{
 		[(id)executor free];
 		executor = nil;
 	}

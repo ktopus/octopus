@@ -104,6 +104,10 @@ handshake_scn
 	{
 		assert (m_remote_scn > 0);
 
+		//
+		// Для частичной реплики загрузка записей должна начаться с SCN
+		// последней полученной с мастера записи
+		//
 		return m_remote_scn + 1;
 	}
 
@@ -114,7 +118,7 @@ handshake_scn
 snapshot_write_header:(XLog*)_snap
 {
 	struct shard_op* sop = [self snapshot_header];
-	struct row_v12 row = { .scn = scn, .tm = ev_now(), .tag = shard_create|TAG_SYS, .shard_id = self->id, .len = sizeof(*sop) };
+	struct row_v12 row = { .scn = scn, .tm = ev_now (), .tag = shard_create|TAG_SYS, .shard_id = self->id, .len = sizeof (*sop) };
 
 	if (m_partial_replica)
 	{
@@ -131,14 +135,35 @@ prepare_remote_row:(struct row_v12*)_row offt:(int)_offt
 {
 	if (m_partial_replica)
 	{
+		//
+		// Если SCN записи, полученной с мастера меньше чем SCN последней,
+		// полученной с него записи, то пропускаем её
+		//
 		if (_row->scn <= m_remote_scn)
 			return 0;
 
+		//
+		// Запоминаем исходный SCN полученной записи в самой записи
+		//
 		memcpy (&_row->remote_scn, &_row->scn, 6);
+
+		//
+		// Делаем последовательность SCN для записей частичной реплики
+		// непрерывной. Здесь scn - это номер последней записи, сохранённой
+		// на реплике, соответственно номер новой записи должен быть на
+		// единицу больше последней сохранённой записи плюс индекс новой
+		// записи в обрабатываемом пакете
+		//
 		_row->scn = scn + 1 + _offt;
 	}
 
-	return !(snap_loaded && (_row->scn <= scn));
+	//
+	// Сохраняем запись локально если это загрузка снапшота или SCN записи
+	// больше SCN последней записи сохранённой локально (для частичной реплики
+	// это скорректированный scn, который всегда больше последнего локально
+	// сохранённого по способу его вычисления)
+	//
+	return !snap_loaded || (_row->scn > scn);
 }
 
 -(void)
@@ -238,21 +263,51 @@ recover_row:(struct row_v12*)_row
 			break;
 	}
 
+	//
+	// Если не находимся в режиме загрузки частичной реплики
+	//
 	if (!m_partial_replica_loading)
 	{
+		//
+		// Время последней загрузки данных с мастера
+		//
 		last_update_tstamp = ev_now ();
+
+		//
+		// Вычисляем задержку между созданием записи на мастере и её приходом
+		// на реплику
+		//
 		lag = last_update_tstamp - _row->tm;
 
+		//
+		// Если запись меняет SCN шарда
+		//
 		if (scn_changer (_row->tag))
 		{
+			//
+			// Добавляем запись в лог расчёта CRC
+			//
 			run_crc_record (&run_crc_state, (struct run_crc_hist){.scn = _row->scn, .value = run_crc_log});
+
+			//
+			// SCN последней записи, записанный в локальный журнал
+			//
 			scn = _row->scn;
+
+			//
+			// Если это частичная реплика, то запоминаем и SCN последней загруженной
+			// с мастера записи
+			//
 			if (m_partial_replica)
 				memcpy (&m_remote_scn, _row->remote_scn, 6);
 		}
 	}
 	else
 	{
+		//
+		// Если находимся в режиме загрузки частичной реплики, то только запоминаем
+		// SNC последней загруженной с мастера записи
+		//
 		if (scn_changer (_row->tag))
 			memcpy (&m_remote_scn, _row->remote_scn, 6);
 	}
@@ -299,7 +354,7 @@ fill_feeder_param:(struct feeder_param*)_param peer:(int)_i
 	if (m_partial_replica)
 	{
 		//
-		// Частичной может быть только реплика
+		// Частичый шард может находиться только на реплике
 		//
 		assert (_i == 0);
 
@@ -406,7 +461,7 @@ enable_local_writes
 }
 
 -(void)
-set_remote_scn:(const struct row_v12 *)_row
+set_remote_scn:(const struct row_v12*)_row
 {
 	memcpy (&m_remote_scn, _row->remote_scn, 6);
 }
@@ -422,7 +477,7 @@ set_feeder:(struct feeder_param*)_new
 }
 
 /**
- * @brief Загрузить данные с мастера шарда
+ * @brief Загрузить данные с мастера шарда для частичной реплики
  */
 static void
 partial_replica_load (va_list _ap)

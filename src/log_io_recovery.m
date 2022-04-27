@@ -1653,6 +1653,7 @@ iproto_shard_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 			iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "can't create shards while dummy shard exists");
 
 		struct shard_op sop;
+		memset (&sop, 0, sizeof (sop));
 		sop.ver  = 0;
 		sop.type = read_u8 (&data);
 		strncpy (sop.mod_name, [recovery->default_exec_class name], sizeof (sop.mod_name));
@@ -1726,8 +1727,9 @@ iproto_shard_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 		//
 		// ... то запускаем собственно создание шарда
 		//
-		// FIXME: здесь надо корректно инициализировать SCN команды создания
-		//        шарда, чтобы репликация начиналась с корректного номера
+		// FIXME: для PART шарда здесь будет что-то странное - мастером должен быть
+		//        другой сервер, а запись в журнал должна быть выполнена здесь, на
+		//        частичной реплике
 		//
 		[recovery shard_op_create:shard_id sop:&sop];
 
@@ -1779,14 +1781,90 @@ iproto_shard_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	struct shard_op* sop = [shard snapshot_header];
 
 	//
-	// Команды смены мастера поддерживаются только для шардов типа POR или PART
+	// Обработка команды смены мастера
 	//
-	// FIXME: с типом PART надо проверить логику переназначения мастера
-	//
-	if ((cmd == SHARD_CMD_SET_MASTER) || (cmd == SHARD_CMD_FORCE_MASTER))
+	if (cmd == SHARD_CMD_SET_MASTER)
 	{
-		if ((sop->type != SHARD_TYPE_POR) && (sop->type != SHARD_TYPE_PART))
-			iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "support set master and force set master only for POR and PART shard type");
+		//
+		// Имя пира, который становится мастером
+		//
+		char* peer = read_bytes (&data, 16);
+
+		//
+		// Проверяем, что мастер задан корректно
+		//
+		if (*peer && !peer_addr (peer, PORT_PRIMARY))
+			iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "unknown peer");
+
+		//
+		// Ищем индекс пира в конфигурации
+		//
+		int i = peer_idx (sop, peer);
+
+		//
+		// Если пир уже является мастером
+		//
+		if (i == 0)
+			iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "peer is master allready");
+
+		//
+		// Смена мастера на частичном шарде означает переключение на
+		// новый мастер для скачивания данных
+		//
+		if (sop->type == SHARD_TYPE_PART)
+		{
+			//
+			// Что-то странное, смена мастера на частичной реплике
+			//
+			if ([shard master])
+				iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "master of partial shard may be set only on replica");
+
+			//
+			// Мастер должен переключиться на новый инстанс
+			//
+			if (i != -1)
+				iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "replica can't be set as master in PART replica");
+
+			//
+			// Задаём новый мастер
+			//
+			strncpy (sop->peer[0], peer, sizeof (sop->peer[0]));
+		}
+		//
+		// Для типов POR и PAXOS
+		//
+		else
+		{
+			//
+			// Смена мастера может быть выполнена только на мастере
+			//
+			if (![shard master])
+				iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "not master");
+
+			//
+			// Если пир не найден
+			//
+			if (i == -1)
+				iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "shard has no such peer");
+
+			//
+			// Устанавливаем пир в качестве нового мастера
+			//
+			{
+				char tmp[16];
+				strncpy (tmp, sop->peer[0], sizeof (tmp));
+				strncpy (sop->peer[0], sop->peer[i], sizeof (sop->peer[0]));
+				strncpy (sop->peer[i], tmp, sizeof (sop->peer[i]));
+			}
+		}
+
+		//
+		// Устанавливаем новую конфигурацию шарда
+		//
+		[recovery shard_op_alter_peer:shard sop:sop];
+
+		iproto_reply_small (_wbuf, _req, ERR_CODE_OK);
+		return;
 	}
 
 	//
@@ -1801,6 +1879,15 @@ iproto_shard_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 		//
 		if ([shard master])
 			iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "can't reset shard on master");
+
+		//
+		// Частичную реплику сбросить нельзя, так как её сброс приведёт к тому,
+		// что она будет просто потеряна, так как она не входит в список пиров
+		// шарда и, следовательно, по приходу UDP-сообщения от мастера не
+		// перезагружается
+		//
+		if (sop->type == SHARD_TYPE_PART)
+			iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "can't reset partial shard replica");
 
 		//
 		// Удаляем шард из памяти и отключаемся от мастера. Ожидаем, что после
@@ -1836,6 +1923,12 @@ iproto_shard_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 		//
 		if (sop->type == SHARD_TYPE_PART)
 			iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "partial replica can't be set as master");
+
+		//
+		// Реплика в режиме PAXOS не может стать мастером
+		//
+		if (sop->type == SHARD_TYPE_PAXOS)
+			iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "you can't manually set master of PAXOS shard on replica");
 
 		//
 		// Ищем свой индекс в конфигурации
@@ -1916,21 +2009,27 @@ iproto_shard_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 		char type = read_u8 (&data);
 
 		//
-		// Для POR->PAXOS
+		// Для POR->PAXOS - здесь смена типа означает смену алгоритма
+		// взаимодействия между мастером и репликами. Возможно и обратный
+		// перевод в принципе возможен, так как распределение данных на
+		// самом деле не меняется
 		//
 		if ((sop->type == SHARD_TYPE_POR) && (type == SHARD_TYPE_PAXOS))
 		{
 			if (peer_idx (sop, "\0") != 3)
-				iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "bad peer count");
+				iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "you can change type from POR to PAXOS only for 3-peer configuration");
 		}
 		//
-		// Для POR->PART
+		// POR->PART поддержать нельзя, так как мастер на самом деле ничего
+		// не знает о своих частичных репликах и сменить тип на нём значило
+		// бы на самом деле перевести его в полностью непонятное состояние
+		// получения данных с самого себя
 		//
-		else if ((sop->type == SHARD_TYPE_POR) && (type == SHARD_TYPE_PART))
-		{
-			if (peer_idx (sop, "\0") != 2)
-				iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "bad peer count");
-		}
+		// else if ((sop->type == SHARD_TYPE_POR) && (type == SHARD_TYPE_PART))
+		// {
+		//	if (peer_idx (sop, "\0") != 2)
+		//		iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "bad peer count");
+		// }
 		//
 		// PART->PAXOS, PART->POR, PAXOS->PART и PAXOS->POR не поддерживаются
 		//
@@ -2004,6 +2103,12 @@ iproto_shard_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 			char* peer = read_bytes (&data, 16);
 
 			//
+			// Добавить пира в частичную реплику нельзя
+			//
+			if (sop->type == SHARD_TYPE_PART)
+				iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "you can't add peer into partial replica");
+
+			//
 			// Проверяем корректность задания пира
 			//
 			if (!peer_addr (peer, PORT_PRIMARY))
@@ -2046,6 +2151,12 @@ iproto_shard_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 			char* peer = read_bytes (&data, 16);
 
 			//
+			// Добавить пира в частичную реплику нельзя
+			//
+			if (sop->type == SHARD_TYPE_PART)
+				iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "you can't remove peer from partial replica");
+
+			//
 			// Ищем заданный пир в конфигурации шарда
 			//
 			int i = peer_idx (sop, peer);
@@ -2071,52 +2182,6 @@ iproto_shard_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 
 			//
 			// Перенастраиваем маршруты и записываем конфигурацию в журнал
-			//
-			[recovery shard_op_alter_peer:shard sop:sop];
-			break;
-		}
-
-		case SHARD_CMD_SET_MASTER:
-		{
-			//
-			// Имя пира, который становится мастером
-			//
-			char* peer = read_bytes (&data, 16);
-
-			//
-			// Ищем индекс пира в конфигурации
-			//
-			int i = peer_idx (sop, peer);
-
-			//
-			// Если пир не найден
-			//
-			if (i == -1)
-				iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "shard has no such peer");
-
-			//
-			// Если пир уже является мастером
-			//
-			if (i == 0)
-				iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "peer is master allready");
-
-			//
-			// FIXME: частичная реплика не может стать мастером, однако здесь это
-			//        проверить нельзя!
-			//
-
-			//
-			// Устанавливаем пир в качестве нового мастера
-			//
-			{
-				char tmp[16];
-				strncpy (tmp, sop->peer[0], sizeof (tmp));
-				strncpy (sop->peer[0], sop->peer[i], sizeof (sop->peer[0]));
-				strncpy (sop->peer[i], tmp, sizeof (sop->peer[i]));
-			}
-
-			//
-			// Устанавливаем новую конфигурацию шарда
 			//
 			[recovery shard_op_alter_peer:shard sop:sop];
 			break;

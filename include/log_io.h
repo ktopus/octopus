@@ -76,18 +76,38 @@ enum row_tag {
 #define TAG_WAL 0x8000
 #define TAG_SYS 0xc000
 
-static inline bool scn_changer(int tag)
+/**
+ * @brief Запись изменяет SCN шарда
+ */
+static inline bool
+scn_changer (int _tag)
 {
-	int tag_type = tag & ~TAG_MASK;
-	tag &= TAG_MASK;
-	return tag_type == TAG_WAL || tag == nop || tag == run_crc ||
-		tag == shard_create || tag == shard_alter ||
-		tag == snap_final;
+	//
+	// Тип тэга
+	//
+	int tag_type = _tag&~TAG_MASK;
+
+	//
+	// Значение тэга
+	//
+	int tag = _tag&TAG_MASK;
+
+	return
+		(tag_type == TAG_WAL) || // все записи из журнала изменяют SCN шарда
+		(tag == nop)          || // любая запись Not OPeration изменяет SCN шарда
+		(tag == run_crc)      || // любая запись промежуточной контрольной суммы изменяет SCN шарда
+		(tag == shard_create) || // любая запись о создании шарда изменяет SCN шарда
+		(tag == shard_alter)  || // любая запись об изменении конфигурации шарда изменяет SCN шарда
+		(tag == snap_final);     // запись о завершении снапшота изменяет SCN шарда
 }
 
-static inline bool dummy_tag(int tag) /* dummy row tag */
+/**
+ * @brief Тэг "пустой" записи
+ */
+static inline bool
+dummy_tag (int _tag)
 {
-	return (tag & TAG_MASK) == wal_final;
+	return (_tag&TAG_MASK) == wal_final;
 }
 
 
@@ -199,8 +219,9 @@ struct _row_v11 {
 /**
  * @brief Заголовок записи журнала версии 12
  *
- * @warning Скобка должна следовать за объявлением типа, иначе модуль
- *          LUA ffi не может его найти
+ * @warning Скобка должна следовать за объявлением типа, иначе скрипт
+ *          генерации объявлений для LUA src-lua/gen_cdef.sh не сможет
+ *          его найти
  */
 struct row_v12 {
 	u32 header_crc32c;
@@ -847,6 +868,11 @@ enum feeder_filter_type
 
 		/**
 		 * @brief Значение счётчика записей, загруженных с мастера
+		 *
+		 * @a m_remote_scn может как опережать собственный SCN шарда, так
+		 * и опережать его (если частичная реплика предназначена для хранения
+		 * преобразованных, а не отфильтрованных записей и в них проскакивают
+		 * записи управления самой частичной репликой)
 		 */
 		i64 m_remote_scn;
 
