@@ -936,7 +936,15 @@ recover_row:(struct row_v12*)_r
 					struct shard_op* sop = (struct shard_op*)_r->data;
 					if (our_shard (sop) || remote_loading)
 					{
+						//
+						// Создаём шард с заданными параметрами
+						//
 						shard = [self shard_create:_r->shard_id scn:_r->scn sop:sop];
+
+						//
+						// Если это частичная реплика, то устанавливаем для неё
+						// начальный SCN для загрузки данных с мастера
+						//
 						if (sop->type == SHARD_TYPE_PART)
 							[(POR*)shard set_remote_scn:_r];
 
@@ -1638,25 +1646,48 @@ iproto_shard_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	if (cmd == SHARD_CMD_CREATE_SHARD)
 	{
 		//
-		// Если одновременно дать команду на создание одного и того
-		// же шарда двум инстансам, то кластер встанет раком. Однако
-		// данная проблема решается командами управления шардами, так
-		// что бороться с данной проблемой не будем, слишком сложно
-		//
-		if (route->shard || route->proxy)
-			iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "shard already exists");
-
-		//
 		// Пока есть dummy-шард новые шарды создать нельзя
+		//
+		// То есть нельзя смешивать две схемы развёртывания кластера: со
+		// статической настройкой схемы данных и репликации из конфигурации
+		// и динамической настройкой
 		//
 		if (shard_rt[0].shard && shard_rt[0].shard->dummy)
 			iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "can't create shards while dummy shard exists");
 
+		//
+		// Повторно создать уже существующий шард нельзя
+		//
+		// Если одновременно дать команду на создание одного и того же шарда
+		// двум инстансам, то кластер встанет раком. Однако данная проблема
+		// вроде бы решается командами управления шардами, так что бороться
+		// с данной проблемой не будем, слишком сложно
+		//
+		if (route->shard)
+			iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "shard already exists");
+
+		//
+		// Формируем конфигурацию шарда по данных пользователя
+		//
 		struct shard_op sop;
 		memset (&sop, 0, sizeof (sop));
 		sop.ver  = 0;
 		sop.type = read_u8 (&data);
 		strncpy (sop.mod_name, [recovery->default_exec_class name], sizeof (sop.mod_name));
+
+		//
+		// Для шарда, который существует в кластере, но не находится на
+		// данном инстансе можно создать только частичную реплику
+		//
+		if (route->proxy && (sop.type != SHARD_TYPE_PART))
+			iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "shard already exists, you can create only partial replica for it");
+
+		//
+		// Частичную реплику можно создать только для шарда, который уже
+		// есть где-то в кластере
+		//
+		if (!route->proxy && (sop.type == SHARD_TYPE_PART))
+			iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "shard is not exists, can't create partial replica");
 
 		//
 		// В зависимости от типа создаваемого шарда формируем список пиров
@@ -1698,8 +1729,8 @@ iproto_shard_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 				//
 				strncpy (sop.peer[0], read_bytes (&data, sizeof (sop.peer[0])), sizeof (sop.peer[0]));
 				//
-				// Репликой будет инстанс octopus'а, на котором запущена
-				// данная команда
+				// Репликой будет инстанс octopus'а, на котором запущена данная
+				// команда
 				//
 				strncpy (sop.peer[1], cfg.hostname, sizeof (sop.peer[1]));
 				break;
@@ -1729,7 +1760,7 @@ iproto_shard_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 		//
 		// FIXME: для PART шарда здесь будет что-то странное - мастером должен быть
 		//        другой сервер, а запись в журнал должна быть выполнена здесь, на
-		//        частичной реплике
+		//        частичной реплике. Надо проверить, как это сработает
 		//
 		[recovery shard_op_create:shard_id sop:&sop];
 
@@ -1742,9 +1773,9 @@ iproto_shard_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	//
 	Shard<Shard>* shard = route->shard;
 	if (!shard)
-		iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "no such shard");
+		iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "no such shard on this instance");
 	if (shard->loading)
-		iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "shard is loading");
+		iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "shard is in loading state, please wait");
 
 	//
 	// Команда преобразования DUMMY-шарда в обычный
@@ -1764,6 +1795,11 @@ iproto_shard_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 		// Мастером шарда становится инстанс, на котором выполнили команду
 		//
 		strncpy (shard->peer[0], cfg.hostname, sizeof (shard->peer[0]));
+		//
+		// DUMMY шард всегда является шард типа POR. После преобразования он
+		// не имеет реплик, так что ему их надо добавлять отдельно
+		//
+
 		//
 		// Планируем сброс снапшота
 		//
@@ -1814,13 +1850,15 @@ iproto_shard_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 		if (sop->type == SHARD_TYPE_PART)
 		{
 			//
-			// Что-то странное, смена мастера на частичной реплике
+			// Сменить мастер для частичной реплики можно только на реплике
 			//
 			if ([shard master])
 				iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "master of partial shard may be set only on replica");
 
 			//
-			// Мастер должен переключиться на новый инстанс
+			// Мастер должен переключиться на новый инстанс (то есть нельзя
+			// сделать саму реплику мастером, она так и должна остаться
+			// репликой)
 			//
 			if (i != -1)
 				iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "replica can't be set as master in PART replica");
@@ -1842,7 +1880,10 @@ iproto_shard_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 				iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "not master");
 
 			//
-			// Если пир не найден
+			// Если пир не найден (поменять мастер можно только на инстанс,
+			// на котором содержится полная реплика данных, то есть только
+			// на один из тех пиров, которые уже находятся в конфигурации
+			// шарда)
 			//
 			if (i == -1)
 				iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "shard has no such peer");
@@ -1860,6 +1901,10 @@ iproto_shard_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 
 		//
 		// Устанавливаем новую конфигурацию шарда
+		//
+		// FIXME: Необходимо проверить как сработает для частичного шарда,
+		//        так как там будет попытка записи в журнал на реплике команды,
+		//        которая не пришла с мастера
 		//
 		[recovery shard_op_alter_peer:shard sop:sop];
 
@@ -2085,6 +2130,23 @@ iproto_shard_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 			// под одним и тем же номером может существовать только один шард, то клиентов
 			// можно не менять и они могут продолжать использовать только номера
 			//
+			// FIXME: не понятно, что делать с PART шардами. Сейчас получатся, что после
+			//        создания такого шарда его можно снести только вместе с инстансом.
+			//        Перенастроить в таком шарде можно только мастера, причём новый мастер
+			//        должен быть репликой предыдущих данных. При этом инстанс всё равно
+			//        должен входить в список пиров, перечисленных в конфигурациях инстансов,
+			//        иначе на него не будут приходить UDP-сообщения от мастеров шарда.
+			//        То есть единственным способом управлять частичным шардом является
+			//        завести под них отдельный инстанс и при необходимости поменять какой
+			//        либо частичный шард полностью сносить все шарды полным удалением
+			//        локальных данных (с полным перезапуском сервера) с последующим повторным
+			//        созданием всех частичных реплик с загрузкой новых данных. С другой
+			//        стороны поскольку сейчас при использовании шардов за каждым из номеров
+			//        шардов жёстко закрепляется его назначение и набор данных, то всё
+			//        управление частичными репликами и сводится к простому переназначению
+			//        мастера (при выходе исходного мастера из строя и перенезначения
+			//        роли мастера на одну из реплик)
+			//
 
 			//
 			// Убираем все пиры из конфигурации
@@ -2115,7 +2177,7 @@ iproto_shard_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 			char* peer = read_bytes (&data, 16);
 
 			//
-			// Добавить пира в частичную реплику нельзя
+			// Добавить пир в частичную реплику нельзя
 			//
 			if (sop->type == SHARD_TYPE_PART)
 				iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "you can't add peer into partial replica");
