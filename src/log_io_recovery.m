@@ -1667,11 +1667,10 @@ iproto_shard_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 			iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "shard already exists");
 
 		//
-		// Формируем конфигурацию шарда по данных пользователя
+		// Формируем конфигурацию шарда по данным пользователя
 		//
 		struct shard_op sop;
 		memset (&sop, 0, sizeof (sop));
-		sop.ver  = 0;
 		sop.type = read_u8 (&data);
 		strncpy (sop.mod_name, [recovery->default_exec_class name], sizeof (sop.mod_name));
 

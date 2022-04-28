@@ -186,11 +186,23 @@ recover_row:(struct row_v12*)_row
 	int save_ushard = fiber->ushard;
 	fiber->ushard  = self->id;
 
+	//
+	// Если шард не находится в режиме загрузки частичной реплики
+	//
 	if (!m_partial_replica_loading)
 	{
+		//
+		// Проверяем, что LSN синхронизирован с SCN записи (работает только
+		// для DUMMY-шарда, который существует в кластере в единственном
+		// экземпляре)
+		//
 		if (unlikely (cfg.sync_scn_with_lsn && dummy && (_row->lsn != _row->scn)))
 			panic ("LSN != SCN : %"PRIi64 " != %"PRIi64, _row->lsn, _row->scn);
 
+		//
+		// Проверяем, что последовательность локальных записей в журнале
+		// непрерывна
+		//
 		if (unlikely (((_row->scn - scn) != 1) && ((_row->tag&~TAG_MASK) == TAG_WAL) && cfg.panic_on_scn_gap))
 			panic ("SCN sequence has gap after %"PRIi64 " -> %"PRIi64, scn, _row->scn);
 
