@@ -1972,6 +1972,11 @@ iproto_shard_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 		//
 		// Реплика в режиме PAXOS не может стать мастером
 		//
+		// FIXME: данная проверка сделана в предположении, что в PAXOS кластере
+		//        переназначение мастера выполняется автоматически и не требует
+		//        ручного вмешательства или всё же может быть ручное переназначение
+		//        мастер?
+		//
 		if (sop->type == SHARD_TYPE_PAXOS)
 			iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "you can't manually set master of PAXOS shard on replica");
 
@@ -2055,9 +2060,14 @@ iproto_shard_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 
 		//
 		// Для POR->PAXOS - здесь смена типа означает смену алгоритма
-		// взаимодействия между мастером и репликами. Возможно и обратный
-		// перевод в принципе возможен, так как распределение данных на
-		// самом деле не меняется
+		// взаимодействия между мастером и репликами
+		//
+		// Возможно и обратный перевод в принципе возможен, так как
+		// распределение данных на самом деле не меняется. При этом
+		// команда корректно должна переехать на реплики и они тоже
+		// переведут свои шарда к новому типу. По коду я посмотрел,
+		// вроде всё должно работать корректно, но надо убедиться
+		// что алгоритм PAXOS это позволит
 		//
 		if ((sop->type == SHARD_TYPE_POR) && (type == SHARD_TYPE_PAXOS))
 		{
@@ -2065,16 +2075,38 @@ iproto_shard_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 				iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "you can change type from POR to PAXOS only for 3-peer configuration");
 		}
 		//
-		// POR->PART поддержать нельзя, так как мастер на самом деле ничего
-		// не знает о своих частичных репликах и сменить тип на нём значило
-		// бы на самом деле перевести его в полностью непонятное состояние
-		// получения данных с самого себя
+		// POR->PART изменяет тип шарда на частичную реплику с одновременной
+		// сменой позиции данного инстанса с мастера на реплику. Последствия
+		// такой операции пока представляются туманными, так как есть много
+		// вариантов
 		//
-		// else if ((sop->type == SHARD_TYPE_POR) && (type == SHARD_TYPE_PART))
-		// {
-		//	if (peer_idx (sop, "\0") != 2)
-		//		iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "bad peer count");
-		// }
+		// FIXME: мне не понятно, зачем вообще может понадобиться такая смена
+		//        типа. Надо уточнить у Тимохи
+		//
+		else if ((sop->type == SHARD_TYPE_POR) && (type == SHARD_TYPE_PART))
+		{
+			//
+			// В шарде типа PART может быть только два пира
+			//
+			if (peer_idx (sop, "\0") != 2)
+				iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "bad peer count");
+
+			//
+			// Команду мы выполняем на мастере, но в шарде типа PART он должен
+			// стать репликой, а реплика - мастером
+			//
+			{
+				char tmp[sizeof (sop->peer[0])];
+				strncpy (tmp, sop->peer[0], sizeof (tmp));
+				strncpy (sop->peer[0], sop->peer[1], sizeof (sop->peer[0]));
+				strncpy (sop->peer[1], tmp, sizeof (sop->peer[1]));
+			}
+
+			//
+			// Здесь используется то, что shard_op_alter_type помимо изменения
+			// типа шарда изменит и конфигурацию пиров
+			//
+		}
 		//
 		// PART->PAXOS, PART->POR, PAXOS->PART и PAXOS->POR не поддерживаются
 		//
