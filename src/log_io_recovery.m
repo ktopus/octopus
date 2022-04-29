@@ -2232,7 +2232,7 @@ iproto_shard_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 			char* peer = read_bytes (&data, 16);
 
 			//
-			// Добавить пира в частичную реплику нельзя
+			// Удалить пир из частичной реплики нельзя
 			//
 			if (sop->type == SHARD_TYPE_PART)
 				iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "you can't remove peer from partial replica");
