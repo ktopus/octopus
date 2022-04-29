@@ -1774,6 +1774,11 @@ iproto_shard_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	Shard<Shard>* shard = route->shard;
 	if (!shard)
 		iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "no such shard on this instance");
+
+	//
+	// Если шард находится в состоянии загрузки, то никакие команды
+	// для него выполнить нельзя, надо дождаться загрузки
+	//
 	if (shard->loading)
 		iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "shard is in loading state, please wait");
 
