@@ -189,7 +189,7 @@ alter:(struct shard_op*)_sop
 		[self adjust_route];
 }
 
-- (struct shard_op*)
+-(struct shard_op*)
 snapshot_header
 {
 	static struct shard_op op;
@@ -202,17 +202,17 @@ snapshot_header
 	strncpy (op.mod_name, [[(id)executor class] name], 16);
 
 	for (int i = 0; i < nelem (peer) && peer[i]; ++i)
-		strncpy (op.peer[i], peer[i], 16);
+		strncpy (op.peer[i], peer[i], sizeof (op.peer[i]));
 
 	return &op;
 }
 
-- (const struct row_v12 *)
-snapshot_write_header:(XLog *)snap
+-(const struct row_v12*)
+snapshot_write_header:(XLog*)_snap
 {
 	struct shard_op* sop = [self snapshot_header];
 
-	return [snap append_row:sop len:sizeof (*sop) shard:self tag:shard_create|TAG_SYS];
+	return [_snap append_row:sop len:sizeof (*sop) shard:self tag:shard_create|TAG_SYS];
 }
 
 - (int)

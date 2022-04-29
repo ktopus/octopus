@@ -360,7 +360,7 @@ recover_row:(struct row_v12*)_row
 			run_crc_record (&run_crc_state, (struct run_crc_hist){.scn = _row->scn, .value = run_crc_log});
 
 			//
-			// SCN последней записи, записанный в локальный журнал
+			// Запоминаем SCN последней записи, записанной в локальный журнал
 			//
 			scn = _row->scn;
 
