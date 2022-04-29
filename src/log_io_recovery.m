@@ -2117,7 +2117,7 @@ iproto_shard_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	}
 
 	//
-	// Обрабатываем команды управления шардом
+	// Обрабатываем оставшиеся команды управления шардом
 	//
 	switch (cmd)
 	{
