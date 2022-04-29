@@ -210,9 +210,9 @@ snapshot_header
 - (const struct row_v12 *)
 snapshot_write_header:(XLog *)snap
 {
-	struct shard_op *sop = [self snapshot_header];
-	return [snap append_row:sop len:sizeof(*sop)
-			  shard:self tag:shard_create|TAG_SYS];
+	struct shard_op* sop = [self snapshot_header];
+
+	return [snap append_row:sop len:sizeof (*sop) shard:self tag:shard_create|TAG_SYS];
 }
 
 - (int)

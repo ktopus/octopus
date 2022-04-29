@@ -365,7 +365,7 @@ struct wal_reply
 	struct run_crc_hist row_crc[];
 } __attribute__((packed));
 
-void wal_pack_prepare (XLogWriter* _r, struct wal_pack*);
+void wal_pack_prepare (XLogWriter* _w, struct wal_pack*_pack);
 u32 wal_pack_append_row (struct wal_pack* _pack, struct row_v12* _row);
 void wal_pack_append_data (struct wal_pack* _pack, const void* _data, size_t _len);
 
@@ -485,8 +485,9 @@ bool master_of_sop (const struct shard_op* _sop, const char* _name);
 		i64 lsn;
 	}
 
-	-(id) init_lsn:(i64)_init_lsn;
+	-(id) init_lsn:(i64)_lsn;
 	-(void) incr_lsn:(int)_diff;
+	-(struct wal_reply*) submit:(const void*)_data len:(u32)_len tag:(u16)_tag shard_id:(u16)_id;
 @end
 
 @interface XLogPuller: Object<XLogPuller, XLogPullerAsync>

@@ -475,34 +475,43 @@ exit:
 }
 
 @implementation DummyXLogWriter
-- (i64) lsn { return lsn; }
-- (void) incr_lsn:(int)diff { lsn += diff; }
+-(i64)
+lsn
+{
+	return lsn;
+}
 
-- (id)
-init_lsn:(i64)init_lsn
+-(void)
+incr_lsn:(int)_diff
+{
+	lsn += _diff;
+}
+
+-(id)
+init_lsn:(i64)_lsn
 {
 	[super init];
-	lsn = init_lsn;
+	lsn = _lsn;
+
 	return self;
 }
 
-- (struct wal_reply *)
-submit:(const void *)data len:(u32)data_len tag:(u16)tag shard_id:(u16)shard_id
+-(struct wal_reply*)
+submit:(const void*)_data len:(u32)_len tag:(u16)_tag shard_id:(u16)_id
 {
-	(void)data;
-	(void)data_len;
-	(void)tag;
-	(void)shard_id;
+	(void)_data;
+	(void)_len;
+	(void)_tag;
+	(void)_id;
+
 	static struct wal_reply reply = { .row_count = 1 };
-	lsn++;
-	reply.scn = lsn;
+
+	reply.scn = ++lsn;
 	return &reply;
 }
-
 @end
 
 @implementation XLogWriter
-
 static void
 wal_disk_writer_input_dispatch (ev_io* _ev, int _events __attribute__((unused)))
 {
@@ -654,111 +663,121 @@ init_lsn:(i64)_lsn state:(id<RecoveryState>)_state
 }
 
 -(struct wal_reply*)
-submit:(const void *)data len:(u32)data_len tag:(u16)tag shard_id:(u16)shard_id
+submit:(const void*)_data len:(u32)_len tag:(u16)_tag shard_id:(u16)_id
 {
-	struct row_v12 row = { .scn = 0,
-			       .tag = tag,
-			       .shard_id = shard_id };
+	struct row_v12 row = { .scn = 0, .tag = _tag, .shard_id = _id };
+
 	struct wal_pack pack;
-	wal_pack_prepare(self, &pack);
-	wal_pack_append_row(&pack, &row);
-	wal_pack_append_data(&pack, data, data_len);
+	wal_pack_prepare (self, &pack);
+	wal_pack_append_row (&pack, &row);
+	wal_pack_append_data (&pack, _data, _len);
+
 	return [self wal_pack_submit];
 }
 
 void
-wal_pack_prepare(XLogWriter *w, struct wal_pack *pack)
+wal_pack_prepare (XLogWriter* _w, struct wal_pack* _pack)
 {
-	TAILQ_INSERT_TAIL(&w->wal_queue, pack, link);
-	pack->netmsg = &w->io->wbuf;
-	pack->fiber = fiber;
-	pack->seq = w->seq++;
-	pack->epoch = w->epoch;
-	pack->request = net_add_alloc(pack->netmsg, sizeof(*pack->request));
-	pack->request->packet_len = sizeof(*pack->request);
-	pack->request->magic = 0xba0babed;
-	pack->request->seq = pack->seq;
-	pack->request->epoch = pack->epoch;
-	pack->request->row_count = 0;
+	TAILQ_INSERT_TAIL (&_w->wal_queue, _pack, link);
+
+	_pack->netmsg = &_w->io->wbuf;
+	_pack->fiber  = fiber;
+	_pack->seq    = _w->seq++;
+	_pack->epoch  = _w->epoch;
+
+	_pack->request = net_add_alloc (_pack->netmsg, sizeof(*_pack->request));
+	_pack->request->packet_len = sizeof (*_pack->request);
+	_pack->request->magic      = 0xba0babed;
+	_pack->request->seq        = _pack->seq;
+	_pack->request->epoch      = _pack->epoch;
+	_pack->request->row_count  = 0;
 }
 
 u32
-wal_pack_append_row(struct wal_pack *pack, struct row_v12 *row)
+wal_pack_append_row (struct wal_pack* _pack, struct row_v12* _row)
 {
-	assert(pack->request->row_count <= WAL_PACK_MAX);
-	assert(row->tag & ~TAG_MASK);
+	assert (_pack->request->row_count <= WAL_PACK_MAX);
+	assert (_row->tag & ~TAG_MASK);
 
-	pack->request->packet_len += sizeof(*row) + row->len;
-	pack->request->row_count++;
+	_pack->request->packet_len += sizeof (*_row) + _row->len;
+	_pack->request->row_count++;
 
-	int row_len = sizeof(*row) + row->len;
-	if (row_len < 512) {
-		pack->row = net_add_alloc(pack->netmsg, row_len);
-		memcpy(pack->row, row, row_len);
-	} else {
-		pack->row = row;
-		net_add_iov(pack->netmsg, row, row_len);
+	int row_len = sizeof (*_row) + _row->len;
+	if (row_len < 512)
+	{
+		_pack->row = net_add_alloc (_pack->netmsg, row_len);
+		memcpy (_pack->row, _row, row_len);
 	}
-	return WAL_PACK_MAX - pack->request->row_count;
+	else
+	{
+		_pack->row = _row;
+		net_add_iov (_pack->netmsg, _row, row_len);
+	}
+
+	return WAL_PACK_MAX - _pack->request->row_count;
 }
 
 void
-wal_pack_append_data(struct wal_pack *pack, const void *data, size_t len)
+wal_pack_append_data (struct wal_pack* _pack, const void* _data, size_t _len)
 {
-	pack->request->packet_len += len;
-	pack->row->len += len;
-	if (len < 512)
-		net_add_iov_dup(pack->netmsg, data, len);
+	_pack->request->packet_len += _len;
+	_pack->row->len += _len;
+
+	if (_len < 512)
+		net_add_iov_dup(_pack->netmsg, _data, _len);
 	else
-		net_add_iov(pack->netmsg, data, len);
+		net_add_iov(_pack->netmsg, _data, _len);
 }
 
-- (struct wal_reply *)
+-(struct wal_reply*)
 wal_pack_submit
 {
-	struct wal_pack *pack = TAILQ_LAST(&wal_queue, wal_pack_tailq);
-	struct wal_reply *reply = yield();
+	struct wal_pack* pack = TAILQ_LAST (&wal_queue, wal_pack_tailq);
+	struct wal_reply* reply = yield ();
+
 	if (reply->row_count == 0)
-		say_warn("WAL writer returned error status");
+		say_warn ("WAL writer returned error status");
 	else
 		lsn = reply->lsn;
 
-	say_debug("%s: => rows:%i LSN:%"PRIi64, __func__, reply->row_count, lsn);
-	TAILQ_REMOVE(&wal_queue, pack, link);
+	say_debug ("%s: => rows:%i LSN:%"PRIi64, __func__, reply->row_count, lsn);
+	TAILQ_REMOVE (&wal_queue, pack, link);
+
 	return reply;
 }
 @end
 
 @implementation SnapWriter
-
-- (id)
-init_state:(id<RecoveryState>)state_
+-(id)
+init_state:(id<RecoveryState>)_state
 {
 	[self init];
-	state = state_;
+	state = _state;
+
 	return self;
 }
 
-
-- (int)
+-(int)
 snapshot_write
 {
-        XLog *snap;
-	i64 *scn;
+	XLog* snap;
+	i64* scn;
 	u32 total_rows = 0;
 	bool legacy_mode = 0;
 
-	say_debug("%s: LSN:%"PRIi64, __func__, [state lsn]);
+	say_debug ("%s: LSN:%"PRIi64, __func__, [state lsn]);
 
 	if ([state lsn] < 0)
 		return -1;
 
-	scn = xcalloc(MAX_SHARD, sizeof(*scn));
-	for (int i = 0; i < MAX_SHARD; i++) {
-		Shard<Shard> *shard = [state shard:i];
-		if (shard == nil)
+	scn = xcalloc (MAX_SHARD, sizeof (*scn));
+	for (int i = 0; i < MAX_SHARD; ++i)
+	{
+		Shard<Shard>* shard = [state shard:i];
+		if (!shard)
 			continue;
-		if (i == 0 && shard->dummy)
+
+		if ((i == 0) && shard->dummy)
 			legacy_mode = 1;
 
 		scn[i] = [shard scn];
@@ -766,75 +785,86 @@ snapshot_write
 	}
 
 	snap = [snap_dir open_for_write:[state lsn] scn:scn];
-	if (snap == nil) {
-		say_syserror("can't open snap for writing");
+	if (!snap)
+	{
+		say_syserror ("can't open snap for writing");
 		return -1;
 	}
-	snap->no_wet = true; /* We don't handle write errors here because
-				snapshot can't be partially saved.
-				so, disable wet row tracking */;
 
-	/*
-	 * While saving a snapshot, snapshot name is set to
-	 * <lsn>.snap.inprogress. When done, the snapshot is
-	 * renamed to <lsn>.snap.
-	 */
+	//
+	// We don't handle write errors here because snapshot can't be
+	// partially saved. so, disable wet row tracking
+	//
+	snap->no_wet = true;
 
-	char *filename = strdup(snap->filename);
-	char *suffix = strrchr(filename, '.');
+	//
+	// While saving a snapshot, snapshot name is set to <lsn>.snap.inprogress.
+	// When done, the snapshot is renamed to <lsn>.snap.
+	//
+	char* filename = strdup (snap->filename);
+	char* suffix = strrchr (filename, '.');
 	*suffix = 0;
-	say_info("saving snapshot `%s'", filename);
+	say_info ("saving snapshot `%s'", filename);
 
 	i64 snap_scn = -1;
 
-	if (legacy_mode) {
-		say_info("legacy snapshot without microsharding");
-		struct tbuf *snap_ini = tbuf_alloc(fiber->pool);
-		tbuf_append(snap_ini, &total_rows, sizeof(total_rows));
+	if (legacy_mode)
+	{
+		say_info ("legacy snapshot without microsharding");
 
+		struct tbuf* snap_ini = tbuf_alloc (fiber->pool);
+
+		tbuf_append (snap_ini, &total_rows, sizeof (total_rows));
 		u32 run_crc_log = [[state shard:0] run_crc_log];
-		tbuf_append(snap_ini, &run_crc_log, sizeof(run_crc_log));
+		tbuf_append (snap_ini, &run_crc_log, sizeof (run_crc_log));
 		u32 run_crc_mod = 0;
-		tbuf_append(snap_ini, &run_crc_mod, sizeof(run_crc_mod));
+		tbuf_append (snap_ini, &run_crc_mod, sizeof (run_crc_mod));
 
-		if ([state lsn] == 1) {
+		if ([state lsn] == 1)
+		{
 			snap_scn = 1;
-		} else {
-			assert([state shard:0]);
+		}
+		else
+		{
+			assert ([state shard:0]);
+
 			snap_scn = [[state shard:0] scn];
 		}
 
-		if ([snap append_row:snap_ini->ptr len:tbuf_len(snap_ini)
-				 scn:snap_scn tag:snap_initial|TAG_SYS] == NULL)
+		if ([snap append_row:snap_ini->ptr len:tbuf_len (snap_ini) scn:snap_scn tag:snap_initial|TAG_SYS] == NULL)
 		{
-			say_error("unable write initial row");
+			say_error ("unable write initial row");
 			return -1;
 		}
+
 		if ([[[state shard:0] executor] snapshot_write_rows:snap] < 0)
 			return -1;
-	} else {
-		struct tbuf *snap_ini = tbuf_alloc(fiber->pool);
-		u8 ver = 0;
-		tbuf_append(snap_ini, &ver, sizeof(ver));
-		tbuf_append(snap_ini, &total_rows, sizeof(total_rows));
-		u32 flags = 0;
-		tbuf_append(snap_ini, &flags, sizeof(flags));
+	}
+	else
+	{
+		struct tbuf* snap_ini = tbuf_alloc (fiber->pool);
 
-		if ([snap append_row:snap_ini->ptr len:tbuf_len(snap_ini)
-				 scn:snap_scn tag:snap_initial|TAG_SYS] == NULL)
+		u8 ver = 0;
+		tbuf_append (snap_ini, &ver, sizeof (ver));
+		tbuf_append (snap_ini, &total_rows, sizeof (total_rows));
+		u32 flags = 0;
+		tbuf_append (snap_ini, &flags, sizeof (flags));
+
+		if ([snap append_row:snap_ini->ptr len:tbuf_len (snap_ini) scn:snap_scn tag:snap_initial|TAG_SYS] == NULL)
 		{
-			say_error("unable write initial row");
+			say_error ("unable write initial row");
 			return -1;
 		}
 
-		for (int i = 0; i < MAX_SHARD; i++) {
-			Shard<Shard> *shard = [state shard:i];
-			if (shard == nil)
+		for (int i = 0; i < MAX_SHARD; ++i)
+		{
+			Shard<Shard>* shard = [state shard:i];
+			if (!shard)
 				continue;
 
 			if ([shard snapshot_write_header:snap] == NULL)
 			{
-				say_error("unable write initial row");
+				say_error ("unable write initial row");
 				return -1;
 			}
 
@@ -842,42 +872,49 @@ snapshot_write
 				return -1;
 
 			char dummy[2] = { 0 };
-			if ([snap append_row:dummy len:sizeof(dummy)
-				       shard:shard tag:shard_final|TAG_SYS] == NULL)
+			if ([snap append_row:dummy len:sizeof(dummy) shard:shard tag:shard_final|TAG_SYS] == NULL)
 				return -1;
 		}
 	}
 
 	const char end[] = "END";
-	if ([snap append_row:end len:strlen(end) scn:snap_scn tag:snap_final|TAG_SYS] == NULL) {
-		say_error("unable write final row");
+	if ([snap append_row:end len:strlen (end) scn:snap_scn tag:snap_final|TAG_SYS] == NULL)
+	{
+		say_error ("unable write final row");
 		return -1;
 	}
 
-	if ([snap rows] == 0) /* initial snapshot in compat mode has no rows */
-		[snap append_successful:1]; /* -[XLog close] won't rename empty .inprogress, trick it */
+	//
+	// initial snapshot in compat mode has no rows
+	//
+	// [XLog close] won't rename empty .inprogress, trick it
+	//
+	if ([snap rows] == 0)
+		[snap append_successful:1];
 
-	if ([snap flush] == -1) {
-		say_syserror("snap flush failed");
+	if ([snap flush] == -1)
+	{
+		say_syserror ("snap flush failed");
 		return -1;
 	}
 
-	if ([snap write_eof_marker] == -1) {
-		say_syserror("snap close failed");
+	if ([snap write_eof_marker] == -1)
+	{
+		say_syserror ("snap close failed");
 		return -1;
 	}
 
-	if ([snap inprogress_rename] == -1) {
-		say_syserror("snap inprogress rename failed");
+	if ([snap inprogress_rename] == -1)
+	{
+		say_syserror ("snap inprogress rename failed");
 		return -1;
 	}
 
 	[snap free];
-	say_info("done");
+
+	say_info ("done");
 	return 0;
 }
-
-
 @end
 
 register_source();
