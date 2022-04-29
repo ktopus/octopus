@@ -194,6 +194,7 @@ snapshot_header
 {
 	static struct shard_op op;
 
+	memset (&op, 0, sizeof (op));
 	op.ver         = 0;
 	op.type        = type;
 	op.row_count   = [executor snapshot_estimate];
