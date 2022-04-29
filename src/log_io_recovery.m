@@ -2144,6 +2144,9 @@ iproto_shard_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 			// варианта приняли невозможность удаления шарда типа POR/PAXOS после первого
 			// создания
 			//
+			if (sop->type != SHARD_TYPE_PART)
+				iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "DELETE command for POR and PAXOS shards is not supported"
+													   " (you can clean shard space and reuse it instead)");
 
 			//
 			// Для PART-шардов ситуация иная. Каждый PART-шард создаётся независимо от всех
@@ -2154,33 +2157,25 @@ iproto_shard_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 			// близко к команде RESET для реплик, только без автоматического пересоздания
 			// шарда
 			//
-			if (sop->type == SHARD_TYPE_PART)
-			{
-				//
-				// Убираем все пиры из конфигурации
-				//
-				memset (sop->peer, 0, sizeof (sop->peer));
-				//
-				// Фиксируем новую конфигурацию (здесь будет сделана запись в журнал, вызвана
-				// adjust_route и, поскольку данный инстанс больше не входит в список пиров -
-				// update_route (shard->id, nil, NULL))
-				//
-				[recovery shard_op_alter_peer:shard sop:sop];
-				//
-				// Удаляем шард из памяти (в shard_op_alter_peer это не делается)
-				//
-				[shard release];
+			// Убираем все пиры из конфигурации
+			//
+			memset (sop->peer, 0, sizeof (sop->peer));
+			//
+			// Фиксируем новую конфигурацию (здесь будет сделана запись в журнал, вызвана
+			// adjust_route и, поскольку данный инстанс больше не входит в список пиров -
+			// update_route (shard->id, nil, NULL))
+			//
+			[recovery shard_op_alter_peer:shard sop:sop];
+			//
+			// Удаляем шард из памяти (в shard_op_alter_peer это не делается)
+			//
+			[shard release];
 
-				//
-				// Планируем сброс снапшота, чтобы данный шард не поднимался снова при перезапуске
-				// инстанса, это может сэкономить много времени
-				//
-				[recovery request_snapshot];
-				break;
-			}
-
-			iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "DELETE command for POR and PAXOS shards is not supported"
-												   " (you can clean shard space and reuse it instead)");
+			//
+			// Планируем сброс снапшота, чтобы данный шард не поднимался снова при перезапуске
+			// инстанса, это может сэкономить много времени
+			//
+			[recovery request_snapshot];
 			break;
 
 		case SHARD_CMD_ADD_PEER:
