@@ -226,25 +226,26 @@ open_for_read_filename:(const char*)_filename dir:(XLogDir*)_dir
 
 	if (strcmp (ver, v11) == 0)
 		log = (version11 != nil) ? [version11 alloc] : [XLog11 alloc];
-	else if (strcmp(ver, v12) == 0)
+	else if (strcmp (ver, v12) == 0)
 		log = [XLog12 alloc];
-	else if (strcmp(ver, v04) == 0)
+	else if (strcmp (ver, v04) == 0)
 		log = (version4 != nil) ? [version4 alloc] : [XLog04 alloc];
 	else if (strcmp (ver, v03) == 0)
 		log = (version3 != nil) ? [version3 alloc] : nil;
 
 	if (log == nil)
 	{
-		say_error("bad version `%s' of %s", ver, _filename);
+		say_error ("bad version `%s' of %s", ver, _filename);
 		goto error;
 	}
 
 	[log init_filename:_filename fd:fd dir:_dir vbuf:fbuf];
-	if ([log read_header] < 0) {
-		if (feof(fd))
-			say_error("unexpected EOF reading %s", _filename);
+	if ([log read_header] < 0)
+	{
+		if (feof (fd))
+			say_error ("unexpected EOF reading %s", _filename);
 		else
-			say_syserror("can't read header of %s", _filename);
+			say_syserror ("can't read header of %s", _filename);
 
 		//
 		// will do correct cleanup
@@ -609,133 +610,222 @@ follow:(follow_cb *)cb data:(void *)data
 - (i64)
 next_lsn
 {
-	assert(next_lsn != 0);
+	assert (next_lsn != 0);
+
+	//
+	// Для снапшота всегда возвращается один и тот же LSN
+	//
 	if ([dir isKindOf:[SnapDir class]])
 		return next_lsn;
+
+	//
+	// Для журналов возвращается следующий LSN по порядку
+	// сохранения записей в журнале
+	//
 	return next_lsn + wet_rows;
 }
 
-- (void)
-append_successful:(size_t)bytes
+-(void)
+append_successful:(size_t)_bytes
 {
-	if (no_wet) {
-		rows++;
+	if (no_wet)
+	{
+		++rows;
 		return;
 	}
 
-	if (wet_rows_offset_size == wet_rows) {
+	//
+	// Если превышен размер буфера неподтверждённых данных, то увеличиваем его
+	// в два раза
+	//
+	if (wet_rows_offset_size == wet_rows)
+	{
 		wet_rows_offset_size *= 2;
-		wet_rows_offset = xrealloc(wet_rows_offset,
-					   wet_rows_offset_size * sizeof(*wet_rows_offset));
+		wet_rows_offset = xrealloc (wet_rows_offset, wet_rows_offset_size*sizeof (*wet_rows_offset));
 	}
 
-	off_t prev_offt = wet_rows == 0 ? offset : wet_rows_offset[wet_rows - 1];
-	wet_rows_offset[wet_rows] = prev_offt + bytes;
-	wet_rows++;
+	//
+	// Значение смещения для предыдущей неподтверждённой записи
+	//
+	off_t prev_offt = (wet_rows == 0) ? offset : wet_rows_offset[wet_rows - 1];
+	//
+	// Запоминаем значение смещения в файле для новой неподтверждённой записи
+	//
+	wet_rows_offset[wet_rows] = prev_offt + _bytes;
+	//
+	// Увеличиваем счётчик неподверждённых записей
+	//
+	++wet_rows;
 }
 
 static void
-assert_row(const struct row_v12 *row)
+assert_row (const struct row_v12* _row)
 {
-	(void)row;
-	assert(row->tag & ~TAG_MASK);
-	assert(row->len > 0); /* fwrite() has funny behavior if size == 0 */
+	//
+	// На случай сборки с NDEBUG, чтобы не выдавало предупреждения
+	//
+	(void)_row;
+
+	assert (_row->tag & ~TAG_MASK);
+	assert (_row->len > 0); /* fwrite() has funny behavior if size == 0 */
 }
 
-- (const struct row_v12 *)
-append_row:(struct row_v12 *)row data:(const void *)data
+-(const struct row_v12*)
+append_row:(struct row_v12*)_row data:(const void*)_data
 {
-	(void)row; (void)data;
-	panic("%s: virtual", __func__);
+	(void)_row;
+	(void)_data;
+
+	panic ("%s: virtual", __func__);
+	return _row;
 }
 
-- (const struct row_v12 *)
-append_row:(const void *)data len:(u32)len scn:(i64)scn tag:(u16)tag
+-(const struct row_v12*)
+append_row:(const void*)_data len:(u32)_len scn:(i64)_scn tag:(u16)_tag
 {
+	//
+	// Распределяем память под заголовок строки статически, так как нам
+	// нужно будет вернуть на него валидный указатель
+	//
 	static struct row_v12 row;
-	row = (struct row_v12){ .scn = scn,
-				.tm = ev_now(),
-				.tag = tag,
-				.len = len };
 
-	return [self append_row:&row data:data];
+	memset (&row, 0, sizeof (row));
+	row.scn = _scn;
+	row.tm  = ev_now ();
+	row.tag = _tag;
+	row.len = _len;
+
+	return [self append_row:&row data:_data];
 }
 
-- (const struct row_v12 *)
-append_row:(const void *)data len:(u32)len shard:(Shard *)shard tag:(u16)tag
+-(const struct row_v12*)
+append_row:(const void*)_data len:(u32)_len shard:(Shard*)_shard tag:(u16)_tag
 {
+	//
+	// Распределяем память под заголовок строки статически, так как нам
+	// нужно будет вернуть на него валидный указатель
+	//
 	static struct row_v12 row;
-	row = (struct row_v12){ .scn = shard->scn,
-				.tm = ev_now(),
-				.tag = tag,
-				.shard_id = shard->id,
-				.len = len };
 
-	return [self append_row:&row data:data];
+	memset (&row, 0, sizeof (row));
+	row.scn      = _shard->scn;
+	row.tm       = ev_now ();
+	row.tag      = _tag;
+	row.shard_id = _shard->id;
+	row.len      = _len;
+
+	return [self append_row:&row data:_data];
 }
 
-- (i64)
+-(i64)
 confirm_write
 {
-	assert(next_lsn != 0);
-	assert(mode == LOG_WRITE);
-	/* XXX teodor
-	 * assert(!no_wet);
-	 */
+	assert (next_lsn != 0);
+	assert (mode == LOG_WRITE);
 
-	off_t tail;
-
+	//
+	// Если нет неподтверждённых записей, то здесь делать нечего
+	//
 	if (wet_rows == 0)
 		goto exit;
 
-	if (fflush(fd) < 0) {
-		say_syserror("fflush");
+	off_t tail;
 
-		tail = ftello(fd);
+	//
+	// При ошибке сброса данных на диск
+	//
+	if (fflush (fd) < 0)
+	{
+		say_syserror ("fflush");
 
-		say_debug3("%s offset:%llu tail:%lli", __func__, (long long)offset, (long long)tail);
+		//
+		// Текущее место в файле, до которого данные успешно сброшены
+		//
+		tail = ftello (fd);
 
+		say_debug3 ("%s offset:%llu tail:%lli", __func__, (long long)offset, (long long)tail);
+
+		//
+		// Смещение до конца записей, успешно сброшенных на диск
+		//
 		off_t confirmed_offset = 0;
-		for (int i = 0; i < wet_rows; i++) {
-			if (wet_rows_offset[i] > tail) {
-				say_error("failed to sync %lli rows", (long long)(wet_rows - i));
-				if (confirmed_offset) {
-					if (fseeko(fd, confirmed_offset, SEEK_SET) == -1)
-						say_syserror("fseeko");
-					if (ftruncate(fileno(fd), confirmed_offset) == -1)
-						say_syserror("ftruncate");
+
+		//
+		// Проверяем какие записи были успешно сброшены на диск
+		//
+		for (int i = 0; i < wet_rows; ++i)
+		{
+			//
+			// Если нашли запись, которая уже не полностью сброшена на диск
+			//
+			if (wet_rows_offset[i] > tail)
+			{
+				say_error ("failed to sync %lli rows", (long long)(wet_rows - i));
+				//
+				// Если на диск всё же была сброшена часть записей, то обрезаем файл по
+				// размеру успешно сброшенных записей
+				//
+				if (confirmed_offset > 0)
+				{
+					if (fseeko (fd, confirmed_offset, SEEK_SET) == -1)
+						say_syserror ("fseeko");
+					if (ftruncate (fileno(fd), confirmed_offset) == -1)
+						say_syserror ("ftruncate");
 				}
+
 				break;
 			}
+
+			//
+			// Подтверждаем успешность сброса на диск очередной записи
+			//
 			confirmed_offset = wet_rows_offset[i];
-			say_debug3("confirmed offset %lli", (long long)confirmed_offset);
-			next_lsn++;
-			rows++;
+
+			say_debug3 ("confirmed offset %lli", (long long)confirmed_offset);
+
+			//
+			// Корректируем счётчики с учётом подтверждённых записей
+			//
+			++next_lsn;
+			++rows;
 		}
-	} else {
+	}
+	//
+	// Если все данные успешно сброшены на диск, то просто фиксируем новые
+	// значения счётчиков
+	//
+	else
+	{
 		tail = wet_rows_offset[wet_rows - 1];
 		next_lsn += wet_rows;
 		rows += wet_rows;
 	}
+
 #if HAVE_SYNC_FILE_RANGE
 	sync_bytes += tail - offset;
-	if (unlikely(sync_bytes > 32 * 4096)) {
-		sync_file_range(fileno(fd), sync_offset, 0, SYNC_FILE_RANGE_WRITE);
+	if (unlikely (sync_bytes > 32*4096))
+	{
+		sync_file_range (fileno (fd), sync_offset, 0, SYNC_FILE_RANGE_WRITE);
 		sync_offset += sync_bytes;
 		sync_bytes = 0;
 	}
 #endif
+
 	bytes_written += tail - offset;
 	offset = tail;
 	wet_rows = 0;
+
 exit:
+	//
+	// Возвращаем LSN последней сохранённой в файле записи
+	//
 	return next_lsn - 1;
 }
 
-- (int)
+-(int)
 fileno
 {
-	return fileno(fd);
+	return fileno (fd);
 }
 @end
 
@@ -958,7 +1048,6 @@ read_row
 			say_error ("fread error");
 		return NULL;
 	}
-
 	//
 	// Проматываем указатель буфера для добавления данных на область
 	// данных записи
@@ -1002,7 +1091,7 @@ read_row
 	//
 	u32 data_crc = crc32c (0, _row_v11 (v11)->data, _row_v11 (v11)->len);
 	//
-	// ... и проверяем корректность загрузки заголовка
+	// ... и проверяем корректность загрузки данных
 	//
 	if (_row_v11 (v11)->data_crc32c != data_crc)
 	{
@@ -1038,7 +1127,6 @@ read_row
 
 	return v12;
 }
-
 
 - (const struct row_v12 *)
 append_row:(struct row_v12 *)row12 data:(const void *)data
@@ -1107,91 +1195,71 @@ append_row:(struct row_v12 *)row12 data:(const void *)data
 	                        data_len];
 	return row12;
 }
-
 @end
 
-
-@implementation XLog12
-- (u32) version { return 12; }
-
-- (int)
-read_header
-{
-        char buf[256];
-        char *r;
-        for (;;) {
-                r = fgets(buf, sizeof(buf), fd);
-                if (r == NULL)
-                        return -1;
-		if (strcmp(r, "\n") == 0 || strcmp(r, "\r\n") == 0)
-                        break;
-        }
-        return 0;
-}
-
-- (int)
-write_header:(const i64 *)shard_scn_map
-{
-	fwrite (dir->filetype, strlen(dir->filetype), 1, fd);
-	fwrite (v12, strlen(v12), 1, fd);
-	fprintf (fd, "Created-by: octopus\n");
-	if (cfg.log_io_octopus_version > 0)
-		fprintf (fd, "Octopus-version: %s\n", octopus_version ());
-
-	if (shard_scn_map)
-	{
-		for (int i = 0; i < MAX_SHARD; ++i)
-		{
-			if (shard_scn_map[i] == 0)
-				continue;
-
-			if (i == 0)
-				fprintf (fd, "SCN: %"PRIi64"\n", shard_scn_map[i]);
-			else
-				fprintf (fd, "SCN-%i: %"PRIi64"\n", i, shard_scn_map[i]);
-		}
-	}
-
-	fprintf (fd, "\n");
-	if (((offset = ftello(fd)) < 0) || ferror (fd))
-		return -1;
-
-	return 0;
-}
-
 u16
-fix_tag_v2(u16 tag)
+fix_tag_v2 (u16 _tag)
 {
-	switch (tag) {
-	case snap_initial:	return tag|TAG_SNAP;
-	case snap_data:		return tag|TAG_SNAP;
-	case wal_data:		return tag|TAG_WAL;
-	case snap_final:	return tag|TAG_SNAP;
-	case wal_final:		return tag|TAG_WAL;
-	case run_crc:		return tag|TAG_WAL;
-	case nop:		return tag|TAG_WAL;
-	case paxos_promise:	return tag|TAG_SYS;
-	case paxos_accept:	return tag|TAG_SYS;
-	case paxos_nop:		return tag|TAG_SYS;
-	default:		abort();
+	switch (_tag)
+	{
+		case snap_initial:
+			return _tag|TAG_SNAP;
+
+		case snap_data:
+			return _tag|TAG_SNAP;
+
+		case wal_data:
+			return _tag|TAG_WAL;
+
+		case snap_final:
+			return _tag|TAG_SNAP;
+
+		case wal_final:
+			return _tag|TAG_WAL;
+
+		case run_crc:
+			return _tag|TAG_WAL;
+
+		case nop:
+			return _tag|TAG_WAL;
+
+		case paxos_promise:
+			return _tag|TAG_SYS;
+
+		case paxos_accept:
+			return _tag|TAG_SYS;
+
+		case paxos_nop:
+			return _tag|TAG_SYS;
+
+		default:
+			abort ();
 	}
 }
 
 static u16
-fix_tag_v3(u16 tag)
+fix_tag_v3 (u16 _tag)
 {
-	switch (tag) {
-	case snap_data:		return tag|TAG_SNAP;
-	case wal_data:		return tag|TAG_WAL;
-	case snap_initial:
-	case snap_final:
-	case wal_final:
-	case run_crc:
-	case nop:
-	case paxos_promise:
-	case paxos_accept:
-	case paxos_nop:		return tag|TAG_SYS;
-	default:		abort();
+	switch (_tag)
+	{
+		case snap_data:
+			return _tag|TAG_SNAP;
+
+		case wal_data:
+			return _tag|TAG_WAL;
+
+		case snap_initial:
+		case snap_final:
+		case wal_final:
+		case run_crc:
+		case nop:
+		case paxos_promise:
+		case paxos_accept:
+		case paxos_nop:
+			return _tag|TAG_SYS;
+
+		default:
+			abort ();
 	}
 }
 
@@ -1211,92 +1279,207 @@ fixup_row_v12 (struct row_v12* _row)
 		_row->tag = fix_tag_v3 (tag);
 }
 
-- (struct row_v12 *)
+@implementation XLog12
+-(u32)
+version
+{
+	return 12;
+}
+
+-(int)
+read_header
+{
+	char buf[256];
+	for (;;)
+	{
+		char* r = fgets (buf, sizeof (buf), fd);
+		if (r == NULL)
+			return -1;
+
+		if ((strcmp (r, "\n") == 0) || (strcmp (r, "\r\n") == 0))
+			break;
+	}
+
+	return 0;
+}
+
+-(int)
+write_header:(const i64*)_shard_scn_map
+{
+	fwrite (dir->filetype, strlen (dir->filetype), 1, fd);
+	fwrite (v12, strlen (v12), 1, fd);
+	fprintf (fd, "Created-by: octopus\n");
+	if (cfg.log_io_octopus_version > 0)
+		fprintf (fd, "Octopus-version: %s\n", octopus_version ());
+
+	if (_shard_scn_map)
+	{
+		for (int i = 0; i < MAX_SHARD; ++i)
+		{
+			if (_shard_scn_map[i] == 0)
+				continue;
+
+			if (i == 0)
+				fprintf (fd, "SCN: %"PRIi64"\n", _shard_scn_map[i]);
+			else
+				fprintf (fd, "SCN-%i: %"PRIi64"\n", i, _shard_scn_map[i]);
+		}
+	}
+
+	fprintf (fd, "\n");
+	if (((offset = ftello (fd)) < 0) || ferror (fd))
+		return -1;
+
+	return 0;
+}
+
+-(struct row_v12*)
 read_row
 {
-	struct tbuf *m = tbuf_alloc(fiber->pool);
+	//
+	// Распределяем буфер для чтения в пуле текущего потока управления
+	//
+	struct tbuf* m = tbuf_alloc (fiber->pool);
 
-	u32 header_crc, data_crc;
-
-	tbuf_ensure(m, sizeof(struct row_v12));
-	if (fread(m->ptr, sizeof(struct row_v12), 1, fd) != 1) {
-		if (ferror(fd))
+	//
+	// Резервируем достаточно памяти в буфере для загрузки заголовка
+	// записи
+	//
+	tbuf_ensure (m, sizeof (struct row_v12));
+	//
+	// Читаем заголовок записи непосредственно в буфер
+	//
+	if (fread (m->ptr, sizeof(struct row_v12), 1, fd) != 1)
+	{
+		if (ferror (fd))
 			say_error("fread error");
 		return NULL;
 	}
+	//
+	// Корректируем размер буфера с учётом прочитанных данных
+	//
+	tbuf_append (m, NULL, offsetof (struct row_v12, data));
 
-	tbuf_append(m, NULL, offsetof(struct row_v12, data));
-
-	/* header crc32c calculated on all fields before data_crc32c> */
-	header_crc = crc32c(0, m->ptr + offsetof(struct row_v12, lsn),
-			    sizeof(struct row_v12) - offsetof(struct row_v12, lsn));
-
-	if (row_v12(m)->header_crc32c != header_crc) {
-		say_error("header crc32c mismatch");
+	//
+	// Считаем контрольную сумму заголовка записи
+	//
+	u32 header_crc = crc32c (0, m->ptr + offsetof (struct row_v12, lsn), sizeof (struct row_v12) - offsetof (struct row_v12, lsn));
+	//
+	// Проверяем корректность загрузки данных
+	//
+	if (row_v12 (m)->header_crc32c != header_crc)
+	{
+		say_error ("header crc32c mismatch");
 		return NULL;
 	}
 
-	tbuf_ensure(m, tbuf_len(m) + row_v12(m)->len);
-	if (fread(row_v12(m)->data, row_v12(m)->len, 1, fd) != 1) {
-		if (ferror(fd))
+	//
+	// Резервируем в буфере достаточно места для загрузки пользовательских
+	// данных записи
+	//
+	tbuf_ensure (m, tbuf_len (m) + row_v12 (m)->len);
+	//
+	// Читаем пользовательские данные непосредственно в буфер
+	//
+	if (fread (row_v12(m)->data, row_v12 (m)->len, 1, fd) != 1)
+	{
+		if (ferror (fd))
 			say_error("fread error");
 		return NULL;
 	}
+	//
+	// Корректируем размер буфера с учётом прочитанных данных
+	//
+	tbuf_append (m, NULL, row_v12 (m)->len);
 
-	tbuf_append(m, NULL, row_v12(m)->len);
-
-	data_crc = crc32c(0, row_v12(m)->data, row_v12(m)->len);
-	if (row_v12(m)->data_crc32c != data_crc) {
-		say_error("data crc32c mismatch");
+	//
+	// Считаем контрольную сумму пользовательских данных
+	//
+	u32 data_crc = crc32c (0, row_v12 (m)->data, row_v12 (m)->len);
+	//
+	// Проверяем корректность загрузки данных
+	//
+	if (row_v12 (m)->data_crc32c != data_crc)
+	{
+		say_error ("data crc32c mismatch");
 		return NULL;
 	}
 
-	if (tbuf_len(m) < sizeof(struct row_v12)) {
-		say_error("row is too short");
+	//
+	// Проверяем минимальный размер загруженных данных
+	//
+	// Странная проверка, так как её прохождение гарантируется схемой
+	// загрузки заголовка. Однако пусть будет, ни на что она особо не
+	// влияет
+	//
+	if (tbuf_len (m) < sizeof (struct row_v12))
+	{
+		say_error ("row is too short");
 		return NULL;
 	}
 
-	fixup_row_v12(row_v12(m));
-	say_debug2("%s: LSN:%" PRIi64, __func__, row_v12(m)->lsn);
+	//
+	// Корректируем тэги для записей, сохранённых в стиле предыдущих
+	// версий
+	//
+	fixup_row_v12 (row_v12 (m));
 
+	say_debug2 ("%s: LSN:%" PRIi64, __func__, row_v12 (m)->lsn);
 	return m->ptr;
 }
 
-- (const struct row_v12 *)
-append_row:(struct row_v12 *)row data:(const void *)data
+-(const struct row_v12*)
+append_row:(struct row_v12*)_row data:(const void*)_data
 {
-	assert_row(row);
+	assert_row (_row);
 
-	row->lsn = [self next_lsn];
-	row->scn = row->scn ?: row->lsn;
-	row->data_crc32c = crc32c(0, data, row->len);
-	row->header_crc32c = crc32c(0, (unsigned char *)row + sizeof(row->header_crc32c),
-				   sizeof(*row) - sizeof(row->header_crc32c));
+	//
+	// Устанавливаем LSN записи по счётчику LSN файла
+	//
+	_row->lsn = [self next_lsn];
+	//
+	// SCN записи должен либо задаваться явно, либо совпадать с LSN
+	//
+	_row->scn = _row->scn ?: _row->lsn;
+	//
+	// Считаем контрольную сумму пользовательских данных
+	//
+	_row->data_crc32c = crc32c (0, _data, _row->len);
+	//
+	// Считаем контрольную сумму заголовка записи (вместе с _row->data_src32c,
+	// поэтому контрольную сумму заголовка считаем ПОСЛЕ контрольной суммы
+	// пользовательских данных)
+	//
+	_row->header_crc32c = crc32c (0, (unsigned char*)_row + sizeof (_row->header_crc32c), sizeof (*_row) - sizeof (_row->header_crc32c));
 
 #if LOG_IO_ERROR_INJECT
-	const void *ptr = data;
-	int len = row->len;
-	while ((ptr = memmem(ptr, len, "sleep", 5))) {
-		sleep(3);
+	const void* ptr = _data;
+	int len = _row->len;
+	while ((ptr = memmem (ptr, len, "sleep", 5)))
+	{
+		sleep (3);
 		ptr += 5;
-		len = row->len - (ptr - data);
+		len = _row->len - (ptr - _data);
 	}
-	if (memmem(data, row->len, "error", 5))
+	if (memmem (_data, _row->len, "error", 5))
 		return NULL;
 #endif
 
-	if (fwrite(&marker, sizeof(marker), 1, fd) != 1 ||
-	    fwrite(row, sizeof(*row), 1, fd) != 1 ||
-	    fwrite(data, row->len, 1, fd) != 1)
+	//
+	// Пишем в файл маркер записи, заголовок записи и пользовательские данные
+	//
+	if ((fwrite (&marker, sizeof (marker), 1, fd) != 1) || (fwrite (_row, sizeof (*_row), 1, fd) != 1) || (fwrite (_data, _row->len, 1, fd) != 1))
 	{
-		say_syserror("fwrite");
+		say_syserror ("fwrite");
 		return NULL;
 	}
 
-	[self append_successful:sizeof(marker) + sizeof(*row) + row->len];
-	return row;
+	//
+	// Фиксируем добавление в файл нового объёма данных
+	//
+	[self append_successful:sizeof (marker) + sizeof (*_row) + _row->len];
+	return _row;
 }
-
 @end
 
 @implementation XLogDir

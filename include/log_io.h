@@ -128,7 +128,10 @@ const char *xlog_tag_to_a(u16 tag);
 extern Recovery* recovery;
 
 /**
- * @brief Интерфейс загрузки данных с мастера
+ * @brief Интерфейс загрузки данных
+ *
+ * Используется для загрузки как данных, расположенных локально, так и
+ * данных, размещённых на других инстансах.
  */
 @protocol XLogPuller
 	-(struct row_v12*) fetch_row;
@@ -228,7 +231,8 @@ struct row_v12 {
 	/**
 	 * @brief Контрольная сумма заголовка
 	 *
-	 * FIXME: выснить, что входит в заголовок
+	 * Контрольная сумма считается по всем полям, начиная с @a lsn и до
+	 * @a data.
 	 */
 	u32 header_crc32c;
 
@@ -319,7 +323,16 @@ typedef struct marker_desc
 
 @interface XLog: Object<XLogPuller>
 	{
+		/**
+		 * @brief Число подтверждённых записей, сохранённых в файле
+		 */
 		size_t rows;
+		/**
+		 * @brief Число неподтверждённых записей, сохранённых в файле
+		 *
+		 * Записи переходят в разряд подтверждённых только при успешном сбросе
+		 * данных на диск
+		 */
 		size_t wet_rows;
 		bool eof;
 
@@ -347,13 +360,38 @@ typedef struct marker_desc
 			LOG_WRITE
 		} mode;
 
+		/**
+		 * @brief Использовать ли механизм подтверждения сохранения записей в файле
+		 *
+		 * Данный признак устанавливается при записи снапшотов, так как там не может
+		 * быть частичной записи, снапшот либо должне быть записан полностью, либо
+		 * не записан вообще.
+		 */
 		bool no_wet;
+
 		bool inprogress;
 
+		/**
+		 * @brief Общий размер сохранённых в файле данных
+		 */
 		size_t bytes_written;
+
+		/**
+		 * @brief Размер буфера для хранения смещений неподтверждённых записей
+		 */
 		size_t wet_rows_offset_size;
+
+		/**
+		 * @brief Смещение до конца подтверждённых записей
+		 */
 		off_t offset;
+
 		off_t alloced;
+
+		/**
+		 * @brief Буфер, в котором хранятся смещения от начала файла до конца каждой из
+		 *        неподтверждённых записей
+		 */
 		off_t* wet_rows_offset;
 	}
 
@@ -541,8 +579,8 @@ bool master_of_sop (const struct shard_op* _sop, const char* _name);
 		TAILQ_HEAD(wal_pack_tailq, wal_pack) wal_queue;
 	}
 
-	- (id) init_lsn:(i64)_lsn state:(id<RecoveryState>)_state;
-	- (const struct child*) wal_writer;
+	-(id) init_lsn:(i64)_lsn state:(id<RecoveryState>)_state;
+	-(const struct child*) wal_writer;
 @end
 
 @interface DummyXLogWriter: Object

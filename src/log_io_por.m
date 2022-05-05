@@ -388,28 +388,53 @@ recover_row:(struct row_v12*)_row
 -(int)
 submit:(const void*)_data len:(u32)_len tag:(u16)_tag
 {
-	static unsigned count;
+	//
+	// Для отправки сигнала о необходимости расчёта CRC
+	//
 	static struct msg_void_ptr msg;
 
+	//
+	// Общий счётчик сохранённых записей
+	//
+	static unsigned count;
+
+	//
+	// FIXME: для частичного шарда данные может писать только реплика,
+	//        но не мастер
+	//
 	if (![self master])
 	{
 		say_warn ("not master");
 		return 0;
 	}
 
+	//
+	// Если некуда писать
+	//
 	if (!recovery->writer)
 	{
 		say_warn ("local writes disabled");
 		return 0;
 	}
 
+	//
+	// Каждые 32 записи запускаем расчёт контрольной суммы если
+	// это ещё не было сделано ранее
+	//
 	if ((++count%32 == 0) && (msg.link.tqe_prev == NULL))
 		mbox_put (&recovery->run_crc_mbox, &msg, link);
 
+	//
+	// Пишем данные в журнал
+	//
 	struct wal_reply* reply = [recovery->writer submit:_data len:_len tag:_tag shard_id:self->id];
-	if (reply->row_count)
+	if (reply->row_count > 0)
 	{
+		//
+		// Запоминаем SCN последней записи
+		//
 		scn = reply->scn;
+
 		[self update_run_crc:reply];
 	}
 

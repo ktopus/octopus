@@ -1372,7 +1372,8 @@ configure_wal_writer:(i64)lsn
 	if (fold_scn)
 		return;
 
-	if (cfg.wal_writer_inbox_size == 0) {
+	if (cfg.wal_writer_inbox_size == 0)
+	{
 		writer = [[DummyXLogWriter alloc] init_lsn:lsn];
 		return;
 	}
@@ -1380,10 +1381,10 @@ configure_wal_writer:(i64)lsn
 	writer = [[XLogWriter alloc] init_lsn:lsn state:self];
 
 	if (cfg.run_crc_delay > 0)
-		fiber_create("run_crc", run_crc_writer, cfg.run_crc_delay);
+		fiber_create ("run_crc", run_crc_writer, cfg.run_crc_delay);
 
 	if (cfg.nop_hb_delay > 0)
-		fiber_create("nop_hb", nop_hb_writer, cfg.nop_hb_delay);
+		fiber_create ("nop_hb", nop_hb_writer, cfg.nop_hb_delay);
 }
 
 -(int)
