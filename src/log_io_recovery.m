@@ -806,6 +806,12 @@ shard_alter_type:(Shard<Shard>**)_shard sop:(struct shard_op*)_sop
 shard_op_create:(int)_shard_id sop:(struct shard_op*)_sop
 {
 	//
+	// FIXME: добавить проверку, что запись о создании может сделать
+	//        только мастер для POR/PAXOS шардов и реплика, но входящая
+	//        в конфигурацию для PART шарда
+	//
+
+	//
 	// Создаём шард заданного типа и конфигурации
 	//
 	Shard<Shard>* shard = [self shard_create:_shard_id scn:1 sop:_sop];
@@ -822,6 +828,7 @@ shard_op_create:(int)_shard_id sop:(struct shard_op*)_sop
 	if (reply->row_count != 1)
 	{
 		[shard release];
+
 		iproto_raise (ERR_CODE_UNKNOWN_ERROR, "unable write wal row");
 	}
 

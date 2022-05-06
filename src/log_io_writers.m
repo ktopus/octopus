@@ -515,15 +515,21 @@ submit:(const void*)_data len:(u32)_len tag:(u16)_tag shard_id:(u16)_id
 static void
 wal_disk_writer_input_dispatch (ev_io* _ev, int _events __attribute__((unused)))
 {
+	static struct wal_reply err_reply;
+
 	XLogWriter* self = _ev->data;
 	struct netmsg_io* io = container_of (_ev, struct netmsg_io, in);
 	struct tbuf* rbuf = &io->rbuf;
 
-	static struct wal_reply err_reply;
+	//
+	// FIXME: Вообще не понимаю смысла условия выхода из цикла - типа пока
+	//        в буфере нет свободного места, то продолжаем попытки чтения
+	//        в этот буфер?
+	//
 	ssize_t r;
 	do
 		r = rbuf_recv (io, 64*1024);
-	while (tbuf_free (&io->rbuf) == 0);
+	while (tbuf_free (rbuf) == 0);
 
 	//
 	// FIXME: при удалении реплики из списка пиров здесь команда падает
@@ -540,17 +546,25 @@ wal_disk_writer_input_dispatch (ev_io* _ev, int _events __attribute__((unused)))
 		}
 	}
 
+	//
+	// Пока остаются необработанные ответы
+	//
 	while (rbuf_len (io) > sizeof (u32))
 	{
 		int len = *(u32*)rbuf->ptr;
 		if (rbuf_len (io) < len)
 			break;
 
-		struct wal_pack* pack = TAILQ_FIRST (&self->wal_queue);
+		struct wal_pack*  pack = TAILQ_FIRST (&self->wal_queue);
 		struct wal_reply* reply = rbuf->ptr;
 		assert (pack->seq == reply->seq);
 
-		if (reply->row_count > 0) /* success or partial success */
+		//
+		// Если от процесса, пишушего данные журнала на диск, получено сообщение
+		// об успешной записи, то устанавливаем его в качестве результат работы
+		// для нити, которая запрашивала запись в журнал, и запускаем её
+		//
+		if (reply->row_count > 0)
 			resume (pack->fiber, reply);
 
 		if (reply->epoch > self->epoch)
@@ -648,7 +662,7 @@ init_lsn:(i64)_lsn state:(id<RecoveryState>)_state
 		panic ("unable to start WAL writer");
 
 	io = [netmsg_io alloc];
-	netmsg_pool_ctx_init (&ctx, "wal_writer", 4 * 1024 * 1024);
+	netmsg_pool_ctx_init (&ctx, "wal_writer", 4*1024*1024);
 	netmsg_io_init (io, &ctx, wal_writer.fd);
 	ev_init (&io->in, wal_disk_writer_input_dispatch);
 	io->in.data = self;
@@ -665,7 +679,11 @@ init_lsn:(i64)_lsn state:(id<RecoveryState>)_state
 -(struct wal_reply*)
 submit:(const void*)_data len:(u32)_len tag:(u16)_tag shard_id:(u16)_id
 {
-	struct row_v12 row = { .scn = 0, .tag = _tag, .shard_id = _id };
+	struct row_v12 row;
+	memset (&row, 0, sizeof (row));
+	row.scn = 0;
+	row.tag = _tag;
+	row.shard_id = _id;
 
 	struct wal_pack pack;
 	wal_pack_prepare (self, &pack);
@@ -685,7 +703,7 @@ wal_pack_prepare (XLogWriter* _w, struct wal_pack* _pack)
 	_pack->seq    = _w->seq++;
 	_pack->epoch  = _w->epoch;
 
-	_pack->request = net_add_alloc (_pack->netmsg, sizeof(*_pack->request));
+	_pack->request = net_add_alloc (_pack->netmsg, sizeof (*_pack->request));
 	_pack->request->packet_len = sizeof (*_pack->request);
 	_pack->request->magic      = 0xba0babed;
 	_pack->request->seq        = _pack->seq;
@@ -699,10 +717,11 @@ wal_pack_append_row (struct wal_pack* _pack, struct row_v12* _row)
 	assert (_pack->request->row_count <= WAL_PACK_MAX);
 	assert (_row->tag & ~TAG_MASK);
 
-	_pack->request->packet_len += sizeof (*_row) + _row->len;
+	int row_len = sizeof (*_row) + _row->len;
+
+	_pack->request->packet_len += row_len;
 	_pack->request->row_count++;
 
-	int row_len = sizeof (*_row) + _row->len;
 	if (row_len < 512)
 	{
 		_pack->row = net_add_alloc (_pack->netmsg, row_len);
@@ -724,15 +743,15 @@ wal_pack_append_data (struct wal_pack* _pack, const void* _data, size_t _len)
 	_pack->row->len += _len;
 
 	if (_len < 512)
-		net_add_iov_dup(_pack->netmsg, _data, _len);
+		net_add_iov_dup (_pack->netmsg, _data, _len);
 	else
-		net_add_iov(_pack->netmsg, _data, _len);
+		net_add_iov (_pack->netmsg, _data, _len);
 }
 
 -(struct wal_reply*)
 wal_pack_submit
 {
-	struct wal_pack* pack = TAILQ_LAST (&wal_queue, wal_pack_tailq);
+	struct wal_pack*  pack = TAILQ_LAST (&wal_queue, wal_pack_tailq);
 	struct wal_reply* reply = yield ();
 
 	if (reply->row_count == 0)

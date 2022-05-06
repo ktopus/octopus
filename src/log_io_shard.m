@@ -215,11 +215,14 @@ snapshot_write_header:(XLog*)_snap
 	return [_snap append_row:sop len:sizeof (*sop) shard:self tag:shard_create|TAG_SYS];
 }
 
-- (int)
-submit:(const void *)data len:(u32)len tag:(u16)tag
+-(int)
+submit:(const void*)_data len:(u32)_len tag:(u16)_tag
 {
-	(void)data; (void)len; (void)tag;
-	abort();
+	(void)_data;
+	(void)_len;
+	(void)_tag;
+
+	abort ();
 }
 
 - (int)
