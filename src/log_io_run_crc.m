@@ -32,66 +32,99 @@
 #include <third_party/crc32.h>
 
 void
-run_crc_calc(u32 *crc, u16 row_tag, const void *data, int len)
+run_crc_calc (u32* _crc, u16 _tag, const void* _data, int _len)
 {
-	int tag_type = row_tag & ~TAG_MASK;
-	int tag = row_tag & TAG_MASK;
+	int tag_type = _tag & ~TAG_MASK;
+	int tag      = _tag & TAG_MASK;
 
-	if ((tag_type == TAG_WAL && (tag == wal_data || tag >= user_tag)) ||
-	    tag == shard_alter)
-		*crc = crc32c(*crc, data, len);
+	//
+	// Учитываем при расчёте CRC32 только пользовательские данные и
+	// команды изменения конфигурации шарда
+	//
+	if (((tag_type == TAG_WAL) && ((tag == wal_data) || (tag >= user_tag))) || (tag == shard_alter))
+		*_crc = crc32c (*_crc, _data, _len);
 }
 
 void
-run_crc_record (struct run_crc* run_crc, struct run_crc_hist entry)
+run_crc_record (struct run_crc* _run_crc, struct run_crc_hist _entry)
 {
-	say_debug ("save crc_hist SCN:%"PRIi64" CRC:0x%08x", entry.scn, entry.value);
+	say_debug ("save crc_hist SCN:%"PRIi64" CRC:0x%08x", _entry.scn, _entry.value);
 
-	run_crc->hist[++(run_crc->i)%nelem (run_crc->hist)] = entry;
+	_run_crc->hist[++(_run_crc->i)%nelem (_run_crc->hist)] = _entry;
 }
 
 void
-run_crc_verify(struct run_crc *run_crc, struct tbuf *buf)
+run_crc_verify (struct run_crc* _run_crc, struct tbuf* _buf)
 {
-	i64 scn_of_crc = read_u64(buf);
-	u32 log = read_u32(buf);
-	read_u32(buf); /* ignore run_crc_mod */
+	//
+	// Загружаем из буфера SCN записи, до которой расчитана данная
+	// контрольная сумма
+	//
+	i64 scn = read_u64 (_buf);
+	//
+	// Значение контрольной суммы из лога
+	//
+	u32 value = read_u32 (_buf);
+	//
+	// Игнорируем run_crc_mod
+	//
+	read_u32 (_buf);
 
-	struct run_crc_hist *h = NULL;
-	for (unsigned i = run_crc->i, j = 0; j < nelem(run_crc->hist); j++, i--) {
-		struct run_crc_hist *p = run_crc->hist + (i % nelem(run_crc->hist));
-		if (p->scn == scn_of_crc) {
+	//
+	// Ищем в истории контрольных сумм сумму, соответствующую
+	// данному scn
+	//
+	struct run_crc_hist* h = NULL;
+	for (unsigned i = _run_crc->i, j = 0; j < nelem (_run_crc->hist); ++j, --i)
+	{
+		struct run_crc_hist* p = _run_crc->hist + (i%nelem (_run_crc->hist));
+		if (p->scn == scn)
+		{
 			h = p;
 			break;
 		}
 	}
 
-	if (!h) {
-		say_warn("run_crc: crc history too short CRC_SCN:%"PRIi64,
-			 scn_of_crc);
+	//
+	// Если соотсветствующая запись не найдена, то проверка
+	// невозможна
+	//
+	if (!h)
+	{
+		say_warn ("run_crc: crc history too short CRC_SCN:%"PRIi64, scn);
 		return;
 	}
 
-	if (h->value != log) {
-		run_crc->mismatch |= 1;
-		say_error("run_crc: error SCN:%"PRIi64" saved:0x%08x computed:0x%08x",
-			  scn_of_crc, log, h->value);
-	} else {
-		say_info("run_crc: ok SCN:%"PRIi64, h->scn);
-	}
-	run_crc->verify_tstamp = ev_now();
+	//
+	// Проверяем контрольную сумму. Если она не совпала хотя
+	// бы один раз, то это значит что целостность журнала
+	// безвозвратно нарушена
+	//
+	_run_crc->mismatch |= (h->value != value);
+	//
+	// Время последней сверки контрольных сумм
+	//
+	_run_crc->verify_tstamp = ev_now ();
+
+	//
+	// Сообщаем результат сверки в лог
+	//
+	if (h->value != value)
+		say_error ("run_crc: error SCN:%"PRIi64" saved:0x%08x computed:0x%08x", scn, value, h->value);
+	else
+		say_info ("run_crc: ok SCN:%"PRIi64, h->scn);
 }
 
 ev_tstamp
-run_crc_lag(struct run_crc *run_crc)
+run_crc_lag (struct run_crc* _run_crc)
 {
-	return ev_now() - run_crc->verify_tstamp;
+	return ev_now () - _run_crc->verify_tstamp;
 }
 
-const char *
-run_crc_status(struct run_crc *run_crc)
+const char*
+run_crc_status (struct run_crc* _run_crc)
 {
-	if (run_crc->mismatch)
+	if (_run_crc->mismatch)
 		return "LOG_CRC_MISMATCH";
 	return "ok";
 }

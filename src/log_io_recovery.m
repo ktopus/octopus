@@ -2334,6 +2334,13 @@ iproto_shard_load_aux (va_list _ap)
 	// Копируем конфигурацию шарда на стек
 	//
 	struct shard_op sop = *va_arg (_ap, struct shard_op*);
+	//
+	// Поскольку конфигурация шарда здесь приходит по сети, а при
+	// её рассылке шард сохраняет в run_crc_log данные из своей
+	// конфигурации, то здесь нам надо сбросить run_crc_log в 0,
+	// чтобы у нас сошлась контрольная сумма с данными мастера
+	//
+	sop.run_crc_log = 0;
 
 	//
 	// Реплицируемый шард
@@ -2364,6 +2371,8 @@ iproto_shard_load_aux (va_list _ap)
 		//
 		// Создаём шард. Присвоение route->shard и route->master будут
 		// выполнены в процесcе его создания при вызове update_rt
+		//
+		// FIXME: почему здесь инициализация выполняется с scn = -1?
 		//
 		Shard* shard = [recovery shard_create:shard_id scn:-1 sop:&sop];
 
