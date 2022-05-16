@@ -225,24 +225,54 @@ submit:(const void*)_data len:(u32)_len tag:(u16)_tag
 	abort ();
 }
 
-- (int)
+-(int)
 submit_run_crc
 {
-	struct tbuf *b = tbuf_alloc(fiber->pool);
-	tbuf_append(b, &scn, sizeof(scn));
-	tbuf_append(b, &run_crc_log, sizeof(run_crc_log));
-	typeof(run_crc_log) run_crc_mod = 0;
-	tbuf_append(b, &run_crc_mod, sizeof(run_crc_mod));
+	//
+	// Буфер для создания записи о конрольной сумме в журнале
+	//
+	struct tbuf* b = tbuf_alloc (fiber->pool);
 
+	//
+	// Добавляем в буфер текущий SCN шарда (до него просчитана
+	// контрольная сумма)
+	//
+	tbuf_append (b, &scn, sizeof (scn));
+
+	//
+	// Добавляем в запись накопленную контрольную сумму
+	//
+	tbuf_append (b, &run_crc_log, sizeof (run_crc_log));
+
+	//
+	// Добаляем пустышку
+	//
+	typeof(run_crc_log) run_crc_mod = 0;
+	tbuf_append (b, &run_crc_mod, sizeof (run_crc_mod));
+
+	//
+	// Сбрасываем запись о контрольной сумме на диск
+	//
 	return [self submit:b->ptr len:tbuf_len(b) tag:run_crc|TAG_SYS];
 }
 
 - (void)
-update_run_crc:(const struct wal_reply *)reply
+update_run_crc:(const struct wal_reply*)_reply
 {
-	for (int i = 0; i < reply->crc_count; i++) {
-		run_crc_log = reply->row_crc[i].value;
-		run_crc_record(&run_crc_state, reply->row_crc[i]);
+	//
+	// Для всех записей, сохранённых в журнале
+	//
+	for (int i = 0; i < _reply->crc_count; ++i)
+	{
+		//
+		// Запоминаем контрольную сумму посчитанную для последней записи
+		//
+		run_crc_log = _reply->row_crc[i].value;
+
+		//
+		// Запоминаем историю контрольных сумм
+		//
+		run_crc_record (&run_crc_state, _reply->row_crc[i]);
 	}
 }
 

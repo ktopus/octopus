@@ -371,7 +371,8 @@ recover_row:(struct row_v12*)_row
 		if (scn_changer (_row->tag))
 		{
 			//
-			// Добавляем запись в лог расчёта CRC
+			// Добавляем текущее значение рассчитанной CRC-суммы с учётом новой
+			// записи в список
 			//
 			run_crc_record (&run_crc_state, (struct run_crc_hist){.scn = _row->scn, .value = run_crc_log});
 
@@ -434,8 +435,8 @@ submit:(const void*)_data len:(u32)_len tag:(u16)_tag
 	}
 
 	//
-	// Каждые 32 записи запускаем расчёт контрольной суммы если
-	// это ещё не было сделано ранее
+	// Каждые 32 записи запускаем сброс в журнал контрольной суммы
+	// если это ещё не сделано
 	//
 	if ((++count%32 == 0) && (msg.link.tqe_prev == NULL))
 		mbox_put (&recovery->run_crc_mbox, &msg, link);
@@ -451,6 +452,11 @@ submit:(const void*)_data len:(u32)_len tag:(u16)_tag
 		//
 		scn = reply->scn;
 
+		//
+		// Обновляем run_crc_log по результатам записи данных в журнал. Сами накопленные
+		// контрольные суммы просчитываются после записи данных в журнал, так как нам
+		// нужны котрольные суммы только гарантировано сохранённых записей
+		//
 		[self update_run_crc:reply];
 	}
 

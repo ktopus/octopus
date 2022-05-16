@@ -1318,37 +1318,61 @@ enable_local_writes
 	recovery_iproto ();
 }
 
+/**
+ * @brief Поток, выполняющий сброс по сигналу накопленных в run_crc_log
+ *        контрольных сумм в журнал
+ */
 static void
 run_crc_writer(va_list ap)
 {
-	ev_tstamp submit_tstamp = ev_now(),
-			  delay = va_arg(ap, ev_tstamp);
-	for (;;) {
-		mbox_wait(&recovery->run_crc_mbox);
-		mbox_clear(&recovery->run_crc_mbox);
+	ev_tstamp submit_tstamp = ev_now ();
+	ev_tstamp delay = va_arg (ap, ev_tstamp);
 
-		if (ev_now() - submit_tstamp < delay)
+	for (;;)
+	{
+		mbox_wait (&recovery->run_crc_mbox);
+		mbox_clear (&recovery->run_crc_mbox);
+
+		//
+		// Контрольная сумма сбрасывается не чаще заданной в конфигурациии
+		// величины
+		//
+		if ((ev_now () - submit_tstamp) < delay)
 			continue;
 
-		@try {
-			for (int i = 0; i < MAX_SHARD; i++) {
+		@try
+		{
+			//
+			// Сбрасываем контрольные суммы для всех шардов
+			//
+			for (int i = 0; i < MAX_SHARD; ++i)
+			{
 				id<Shard> shard = [recovery shard:i];
 				if (shard == nil)
 					continue;
+
+				//
+				// Реплики контрольные суммы не сбрасывают (в том числе и
+				// частичные реплики)
+				//
 				if ([shard is_replica])
 					continue;
+
+				//
+				// Пытаемся выполнить записб контрольной суммы в журнал
+				//
 				while ([shard submit_run_crc] < 0)
-					fiber_sleep(0.1);
+					fiber_sleep (0.1);
 			}
 		}
-		@catch (Error *e) {
-			say_warn("run_crc submit failed, [%s reason:\"%s\"] at %s:%d",
-				 [[e class] name], e->reason, e->file, e->line);
+		@catch (Error* e)
+		{
+			say_warn ("run_crc submit failed, [%s reason:\"%s\"] at %s:%d", [[e class] name], e->reason, e->file, e->line);
 			[e release];
 		}
 
-		submit_tstamp = ev_now();
-		fiber_gc();
+		submit_tstamp = ev_now ();
+		fiber_gc ();
 	}
 }
 
