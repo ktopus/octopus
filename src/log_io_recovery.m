@@ -2353,24 +2353,10 @@ iproto_shard_load_aux (va_list _ap)
 	// Идентификатор загружаемого шарда
 	//
 	int shard_id = va_arg (_ap, int);
-
 	//
-	// Копируем конфигурацию шарда на стек
+	// Указатель на конфигурацию шарда, пришедшую по сети
 	//
-	struct shard_op sop = *va_arg (_ap, struct shard_op*);
-	//
-	// Поскольку конфигурация шарда здесь приходит по сети, а при
-	// её рассылке шард сохраняет в run_crc_log данные из своей
-	// конфигурации, то здесь нам надо сбросить run_crc_log в 0,
-	// чтобы у нас сошлась контрольная сумма с данными мастера
-	//
-	sop.run_crc_log = 0;
-
-	//
-	// Реплицируемый шард
-	//
-	struct shard_route* route = &shard_rt[shard_id];
-	assert (route->shard == nil);
+	struct shard_op* received_sop = va_arg (_ap, struct shard_op*);
 
 	//
 	// Проверяем не мы ли являемся мастером с точки зрения инстанса,
@@ -2382,8 +2368,27 @@ iproto_shard_load_aux (va_list _ap)
 	// при перезапуске мастера. Один раз у меня такое произошло, правда
 	// потом повторить так и не смог)
 	//
-	if (master_of_sop (&sop, cfg.hostname))
+	if (master_of_sop (received_sop, cfg.hostname))
 		return;
+
+	//
+	// Из всей конфигурации шарда нам нужны только версия, тип, имя
+	// модуля и список пиров. Все остальные поля отражают состояние
+	// шарда на мастере и не соответствуют текущему состоянию шарда
+	// на данном инстансе (здесь в нём попросту ещё нет данных)
+	//
+	struct shard_op sop;
+	memset (&sop, 0, sizeof (sop));
+	sop.ver  = received_sop->ver;
+	sop.type = received_sop->type;
+	memcpy (sop.mod_name, received_sop->mod_name, sizeof (sop.mod_name));
+	memcpy (sop.peer, received_sop->peer, sizeof (sop.peer));
+
+	//
+	// Реплицируемый шард
+	//
+	struct shard_route* route = &shard_rt[shard_id];
+	assert (route->shard == nil);
 
 	@try
 	{

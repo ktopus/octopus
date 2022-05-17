@@ -270,19 +270,23 @@ struct row_v12 {
 	u16 shard_id;
 
 	/**
-	 * @brief Счётчик записей шарда на мастере
+	 * @brief Счётчик записей шарда на мастере, который ведётся на
+	 *        "частичой" реплике
 	 *
 	 * При создании "частичных" реплик счётчики записей шарда на мастере и
 	 * локально могут отличаться за счёт того, что данные могут фильтроваться
 	 * или/и локально могут встречаться команды управления "частичной"
 	 * репликой. Данный счётчик не обязательно должен быть непрерывным, но
-	 * должен обязательно быть неубывающим. В снапшоте все записи имеют один
-	 * и тот же Remote SCN, соответствующий последней записи, полученной с
-	 * мастера. Данный счётчик используется для запроса новых записей с
-	 * мастера.
+	 * должен обязательно быть неубывающим. Так же несколько записей могут
+	 * иметь один и тот же remote_scn за счёт локальных команд конфигурирования
+	 * реплики. В снапшоте все записи имеют один и тот же Remote SCN,
+	 * соответствующий последней записи, полученной с мастера. Данный счётчик
+	 * используется для запроса новых записей с мастера.
 	 *
-	 * FIXME: посмотреть, как меняется данный счётчки при сохранении локальных
+	 * FIXME: посмотреть, как меняется данный счётчик при сохранении локальных
 	 *        для "частичной" реплики команд.
+	 *
+	 * FIXME: почему данный счётчик имеет размер 6 байт, а не 8 (sizeof (int64))?
 	 */
 	u8 remote_scn[6];
 
@@ -309,6 +313,8 @@ struct row_v12 {
 
 /**
  * @brief Создать пустую запись с заданными параметрами
+ *
+ * Память под запись распределяется в пуле потока.
  */
 struct row_v12* dummy_row (i64 _lsn, i64 _scn, u16 _tag);
 
@@ -559,7 +565,8 @@ bool master_of_sop (const struct shard_op* _sop, const char* _name);
 
 @protocol XLogWriter
 	-(i64) lsn;
-	-(struct wal_reply*) submit:(const void*)_data len:(u32)_len tag:(u16)_tag shard_id:(u16)_shard_id;
+	-(struct wal_reply*) submit:(const void*)_data len:(u32)_len tag:(u16)_tag shard_id:(u16)_id;
+	-(struct wal_reply*) submit:(const void*)_data len:(u32)_len tag:(u16)_tag shard_id:(u16)_id rscn:(i64)_rscn;
 	-(struct wal_reply*) wal_pack_submit;
 @end
 
@@ -580,6 +587,10 @@ bool master_of_sop (const struct shard_op* _sop, const char* _name);
 	}
 
 	-(id) init_lsn:(i64)_lsn state:(id<RecoveryState>)_state;
+	-(struct wal_reply*) submit:(const void*)_data len:(u32)_len tag:(u16)_tag shard_id:(u16)_id;
+	-(struct wal_reply*) submit:(const void*)_data len:(u32)_len tag:(u16)_tag shard_id:(u16)_id rscn:(i64)_rscn;
+	-(struct wal_reply*) wal_pack_submit;
+
 	-(const struct child*) wal_writer;
 @end
 
@@ -591,6 +602,7 @@ bool master_of_sop (const struct shard_op* _sop, const char* _name);
 	-(id) init_lsn:(i64)_lsn;
 	-(void) incr_lsn:(int)_diff;
 	-(struct wal_reply*) submit:(const void*)_data len:(u32)_len tag:(u16)_tag shard_id:(u16)_id;
+	-(struct wal_reply*) submit:(const void*)_data len:(u32)_len tag:(u16)_tag shard_id:(u16)_id rscn:(i64)_rscn;
 @end
 
 @interface XLogPuller: Object<XLogPuller, XLogPullerAsync>

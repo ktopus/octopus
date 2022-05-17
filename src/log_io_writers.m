@@ -509,6 +509,14 @@ submit:(const void*)_data len:(u32)_len tag:(u16)_tag shard_id:(u16)_id
 	reply.scn = ++lsn;
 	return &reply;
 }
+
+-(struct wal_reply*)
+submit:(const void*)_data len:(u32)_len tag:(u16)_tag shard_id:(u16)_id rscn:(i64)_rscn
+{
+	(void)_rscn;
+
+	return [self submit:_data len:_len tag:_tag shard_id:_id];
+}
 @end
 
 @implementation XLogWriter
@@ -684,6 +692,24 @@ submit:(const void*)_data len:(u32)_len tag:(u16)_tag shard_id:(u16)_id
 	row.scn = 0;
 	row.tag = _tag;
 	row.shard_id = _id;
+
+	struct wal_pack pack;
+	wal_pack_prepare (self, &pack);
+	wal_pack_append_row (&pack, &row);
+	wal_pack_append_data (&pack, _data, _len);
+
+	return [self wal_pack_submit];
+}
+
+-(struct wal_reply*)
+submit:(const void*)_data len:(u32)_len tag:(u16)_tag shard_id:(u16)_id rscn:(i64)_rscn
+{
+	struct row_v12 row;
+	memset (&row, 0, sizeof (row));
+	row.scn = 0;
+	row.tag = _tag;
+	row.shard_id = _id;
+	memcpy (row.remote_scn, &_rscn, 6);
 
 	struct wal_pack pack;
 	wal_pack_prepare (self, &pack);
