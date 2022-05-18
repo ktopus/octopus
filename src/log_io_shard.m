@@ -23,7 +23,6 @@
  * OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
  * SUCH DAMAGE.
  */
-
 #import <util.h>
 #import <log_io.h>
 #import <shard.h>
@@ -32,22 +31,81 @@
 #import <paxos.h>
 #import <cfg/defs.h>
 
-
 @implementation Shard
-- (int) id { return self->id; }
-- (i64) scn { return scn; }
-- (id<Executor>) executor { return executor; }
-- (ev_tstamp) lag { return lag; }
-- (ev_tstamp) last_update_tstamp { return last_update_tstamp; }
+-(int)
+id
+{
+	return self->id;
+}
 
-- (const char *) name { return [[self class] name]; }
-- (const char *) status { return status_buf; }
-- (ev_tstamp) run_crc_lag { return run_crc_lag(&run_crc_state); }
-- (const char *) run_crc_status { return run_crc_status(&run_crc_state); }
-- (u32) run_crc_log { return run_crc_log; }
+-(i64)
+scn
+{
+	return scn;
+}
 
-- (id) retain { rc++; return self; }
-- (void) release { if (--rc == 0) [self free]; }
+-(id<Executor>)
+executor
+{
+	return executor;
+}
+
+-(ev_tstamp)
+lag
+{
+	return m_lag;
+}
+
+-(ev_tstamp)
+last_update_tstamp
+{
+	return m_last_update_tstamp;
+}
+
+-(const char*)
+name
+{
+	return [[self class] name];
+}
+
+-(const char*)
+status
+{
+	return m_status_buf;
+}
+
+-(ev_tstamp)
+run_crc_lag
+{
+	return run_crc_lag (&m_run_crc_state);
+}
+
+-(const char*)
+run_crc_status
+{
+	return run_crc_status (&m_run_crc_state);
+}
+
+-(u32)
+run_crc_log
+{
+	return m_run_crc_log;
+}
+
+-(id)
+retain
+{
+	++m_rc;
+
+	return self;
+}
+
+-(void)
+release
+{
+	if (--m_rc == 0)
+		[self free];
+}
 
 static void
 shard_info(Shard *shard, struct tbuf *buf)
@@ -132,12 +190,12 @@ init_id:(int)_shard_id scn:(i64)_scn sop:(const struct shard_op*)_sop
 	//
 	assert (self->dummy || cfg.hostname);
 
-	rc          = 1;
-	loading     = true;
-	self->id    = _shard_id;
-	scn         = _scn;
-	run_crc_log = _sop->run_crc_log;
-	type        = _sop->type;
+	m_rc          = 1;
+	loading       = true;
+	self->id      = _shard_id;
+	scn           = _scn;
+	m_run_crc_log = _sop->run_crc_log;
+	m_type        = _sop->type;
 
 	for (int i = 0; i < nelem (_sop->peer); ++i)
 	{
@@ -196,9 +254,9 @@ snapshot_header
 
 	memset (&op, 0, sizeof (op));
 	op.ver         = 0;
-	op.type        = type;
+	op.type        = m_type;
 	op.row_count   = [executor snapshot_estimate];
-	op.run_crc_log = run_crc_log;
+	op.run_crc_log = m_run_crc_log;
 	strncpy (op.mod_name, [[(id)executor class] name], 16);
 
 	for (int i = 0; i < nelem (peer) && peer[i]; ++i)
@@ -242,12 +300,12 @@ submit_run_crc
 	//
 	// Добавляем в запись накопленную контрольную сумму
 	//
-	tbuf_append (b, &run_crc_log, sizeof (run_crc_log));
+	tbuf_append (b, &m_run_crc_log, sizeof (m_run_crc_log));
 
 	//
 	// Добаляем пустышку
 	//
-	typeof(run_crc_log) run_crc_mod = 0;
+	typeof(m_run_crc_log) run_crc_mod = 0;
 	tbuf_append (b, &run_crc_mod, sizeof (run_crc_mod));
 
 	//
@@ -267,31 +325,31 @@ update_run_crc:(const struct wal_reply*)_reply
 		//
 		// Запоминаем контрольную сумму посчитанную для последней записи
 		//
-		run_crc_log = _reply->row_crc[i].value;
+		m_run_crc_log = _reply->row_crc[i].value;
 
 		//
 		// Запоминаем историю контрольных сумм
 		//
-		run_crc_record (&run_crc_state, _reply->row_crc[i]);
+		run_crc_record (&m_run_crc_state, _reply->row_crc[i]);
 	}
 }
 
 - (void)
 status_update:(const char *)fmt, ...
 {
-	char buf[sizeof(status_buf)];
+	char buf[sizeof(m_status_buf)];
 	va_list ap;
 	va_start(ap, fmt);
 	vsnprintf(buf, sizeof(buf), fmt, ap);
 	va_end(ap);
 
-	if (strcmp(buf, status_buf) == 0)
+	if (strcmp(buf, m_status_buf) == 0)
 		return;
 
 	shard_log(buf, self->id);
 
-	strncpy(status_buf, buf, sizeof(status_buf));
-	status_buf[sizeof(status_buf)-1] = '\0';
+	strncpy(m_status_buf, buf, sizeof(m_status_buf));
+	m_status_buf[sizeof(m_status_buf)-1] = '\0';
 	title(NULL);
 
 	[executor status_changed];

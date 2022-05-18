@@ -1246,8 +1246,8 @@ write_scn:(i64)scn_ data:(const void *)data len:(u32)len tag:(u16)tag
 	if (reply->row_count) {
 		run_crc_scn = reply->scn;
 		for (int i = 0; i < reply->crc_count; i++) {
-			run_crc_log = reply->row_crc[i].value;
-			run_crc_record(&run_crc_state, reply->row_crc[i]);
+			m_run_crc_log = reply->row_crc[i].value;
+			run_crc_record(&m_run_crc_state, reply->row_crc[i]);
 		}
 	}
 	return reply->row_count;
@@ -1295,7 +1295,7 @@ recover_row_sys:(const struct row_v12 *)r
 		p->flags |= P_WALED;
 		proposal_mark_applied(self, p);
 
-		run_crc_verify(&run_crc_state, &row_data);
+		run_crc_verify(&m_run_crc_state, &row_data);
 		break;
 
 	case paxos_promise:
@@ -1348,7 +1348,7 @@ recover_row:(struct row_v12 *)r
 {
 	// calculate run_crc _before_ calling executor: executor may change row
 	if (scn_changer(r->tag))
-		run_crc_calc(&run_crc_log, r->tag, r->data, r->len);
+		run_crc_calc(&m_run_crc_log, r->tag, r->data, r->len);
 
 	if ((r->tag & ~TAG_MASK) != TAG_SYS) {
 		[executor apply:&TBUF(r->data, r->len, fiber->pool) tag:r->tag];
@@ -1364,7 +1364,7 @@ recover_row:(struct row_v12 *)r
 		[self recover_row_sys:r];
 
 	if (scn_changer(r->tag)) {
-		run_crc_record(&run_crc_state, (struct run_crc_hist){ .scn = r->scn, .value = run_crc_log });
+		run_crc_record(&m_run_crc_state, (struct run_crc_hist){ .scn = r->scn, .value = m_run_crc_log });
 		scn = r->scn;
 		if (max_scn < scn)
 			max_scn = scn;
@@ -1375,7 +1375,7 @@ recover_row:(struct row_v12 *)r
 submit_run_crc
 {
 	/* history overflow */
-	if (max_scn - scn > nelem(run_crc_state.hist))
+	if (max_scn - scn > nelem(m_run_crc_state.hist))
 		return -1;
 
 	if (run_crc_scn == 0)
@@ -1383,8 +1383,8 @@ submit_run_crc
 
 	struct tbuf *b = tbuf_alloc(fiber->pool);
 	tbuf_append(b, &run_crc_scn, sizeof(scn));
-	tbuf_append(b, &run_crc_log, sizeof(run_crc_log));
-	typeof(run_crc_log) run_crc_mod = 0;
+	tbuf_append(b, &m_run_crc_log, sizeof(m_run_crc_log));
+	typeof(m_run_crc_log) run_crc_mod = 0;
 	tbuf_append(b, &run_crc_mod, sizeof(run_crc_mod));
 
 	return [self submit:b->ptr len:tbuf_len(b) tag:run_crc|TAG_WAL];

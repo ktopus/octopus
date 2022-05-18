@@ -42,7 +42,7 @@ init_id:(int)_shard_id scn:(i64)_scn sop:(const struct shard_op*)_sop
 	[super init_id:_shard_id scn:_scn sop:_sop];
 
 	m_feeder.filter.arg = m_feeder_param_arg;
-	if (type == SHARD_TYPE_PART)
+	if (m_type == SHARD_TYPE_PART)
 		m_partial_replica = true;
 
 	return self;
@@ -215,7 +215,7 @@ recover_row:(struct row_v12*)_row
 		// сумму шарда с учётом новой записи
 		//
 		if (scn_changer (_row->tag))
-			run_crc_calc (&run_crc_log, _row->tag, _row->data, _row->len);
+			run_crc_calc (&m_run_crc_log, _row->tag, _row->data, _row->len);
 	}
 
 	switch (_row->tag&TAG_MASK)
@@ -252,7 +252,7 @@ recover_row:(struct row_v12*)_row
 			//
 			// Проверяем контрольную сумму по истории
 			//
-			run_crc_verify (&run_crc_state, &TBUF (_row->data, _row->len, NULL));
+			run_crc_verify (&m_run_crc_state, &TBUF (_row->data, _row->len, NULL));
 			break;
 
 		case nop:
@@ -360,13 +360,13 @@ recover_row:(struct row_v12*)_row
 		//
 		// Время последней загрузки данных с мастера
 		//
-		last_update_tstamp = ev_now ();
+		m_last_update_tstamp = ev_now ();
 
 		//
 		// Вычисляем задержку между созданием записи на мастере и её приходом
 		// на реплику
 		//
-		lag = last_update_tstamp - _row->tm;
+		m_lag = m_last_update_tstamp - _row->tm;
 
 		//
 		// Если запись меняет SCN шарда
@@ -377,7 +377,7 @@ recover_row:(struct row_v12*)_row
 			// Добавляем текущее значение рассчитанной CRC-суммы с учётом новой
 			// записи в список
 			//
-			run_crc_record (&run_crc_state, (struct run_crc_hist){.scn = _row->scn, .value = run_crc_log});
+			run_crc_record (&m_run_crc_state, (struct run_crc_hist){.scn = _row->scn, .value = m_run_crc_log});
 
 			//
 			// Запоминаем SCN последней записи, записанной в локальный журнал
