@@ -290,13 +290,19 @@ recover_row:(struct row_v12*)_row
 			if (m_partial_replica && (sop->type != SHARD_TYPE_PART))
 			{
 				//
+				// FIXME: возможно здесь следует автоматически реагировать на смену
+				//        мастера для шарда. Однако надо проверить, насколько это будет
+				//        согласовываться с командой смены мастера для частичной реплики
+				//
+
+				//
 				// Проверяем конфигурацию и сообщаем о странностях
 				//
 				for (int i = 0; i < nelem (sop->peer); ++i)
 				{
 					if (strncmp (sop->peer[i], cfg.hostname, sizeof (sop->peer[i])) == 0)
 					{
-						say_error ("partial replica %s can't appear as peer in main shard %d/%d configuration",
+						say_error ("partial replica %s can't appear as peer in main shard %d[%d] configuration",
 								   cfg.hostname, _row->shard_id, i);
 						break;
 					}
@@ -620,27 +626,66 @@ set_feeder:(struct feeder_param*)_new
 
 /**
  * @brief Загрузить данные с мастера шарда для частичной реплики
+ *
+ * FIXME: здесь при невозможности загрузить данные в случае, если
+ *        шард будет удалён, то программа упадёт на segfault
  */
 static void
 partial_replica_load (va_list _ap)
 {
+	//
+	// Шард, для которого выполняется загрузка
+	//
 	POR* shard = va_arg (_ap, POR*);
 
+	//
+	// Код возврата из процедуры загрузки данных шарда
+	//
+	int ret = -1;
+
+	//
+	// Повторяем загрузку данных частичного шарда с мастера пока не
+	// сможем данные загрузить
+	//
 	shard->m_partial_replica_loading = true;
-	[shard load_from_remote];
+	do
+	{
+		ret = [shard load_from_remote];
+
+		//
+		// Если данные не удалось нормально загрузить
+		//
+		if (ret < 0)
+		{
+			//
+			// Сообщаем о невозможности загрузить данные в лог, больше просто некуда
+			//
+			say_error ("can't load data for partial shard %i from master %s. See master log for details. Retry after 15 sec", shard->id, shard->peer[0]);
+
+			//
+			// Ждём 15 секунд и повторяем попытку загрузки данных
+			//
+			fiber_sleep (15.0);
+		}
+	}
+	while (ret < 0);
 	shard->m_partial_replica_loading = false;
 
-	if (shard->m_remote_scn == 0)
-	{
-		[(id)shard->executor free];
-		shard->executor = nil;
-	}
+	//
+	// Как минимум команда создания шарда с мастера должна загрузиться
+	//
+	assert (ret > 0);
 
-	if (shard->executor)
-	{
-		[recovery fork_and_snapshot];
-		[shard remote_hot_standby];
-	}
+	//
+	// После нормальной загрузки данных планируем сброс того, что
+	// загрузилось в виде снапшота
+	//
+	[recovery fork_and_snapshot];
+
+	//
+	// Переходим в режим ожидания новых данных от мастера
+	//
+	[shard remote_hot_standby];
 }
 
 -(void)
@@ -700,20 +745,19 @@ remote_hot_standby
 -(void)
 remote_hot_stop
 {
-	if (m_partial_replica_loading)
+	//
+	// FIXME: что делать, если идёт начальная загрузка данных в
+	//        partial_replica_load?
+	//
+	// Похоже придётся придумывать какую-нибудь схему с прерыванием загрузки
+	// данных для "параллельно" выполняющегося [shard load_from_remote]
+	//
+	if (!m_partial_replica_loading)
 	{
-		//
-		// FIXME: что делать, если идёт начальная загрузка данных в
-		//        partial_replica_load?
-		//
-		// Похоже придётся придумывать какую-нибудь схему с прерыванием загрузки
-		// данных для "параллельно" выполняющегося [shard load_from_remote]
-		//
+		if (m_remote)
+			[m_remote abort_and_free];
+		m_remote = nil;
 	}
-
-	if (m_remote)
-		[m_remote abort_and_free];
-	m_remote = nil;
 }
 
 -(id)

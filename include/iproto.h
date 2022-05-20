@@ -44,28 +44,52 @@
 #define MSG_IPROXY	0xff03
 #define MSG_SHARD_RT	0xff04
 
-
-static inline struct iproto *iproto(const struct tbuf *t)
+/**
+ * @brief Получение заголовка запроса из буфера
+ */
+static inline struct iproto*
+iproto (const struct tbuf* _t)
 {
-	return (struct iproto *)t->ptr;
+	return (struct iproto*)_t->ptr;
 }
 
-static inline struct iproto_retcode *iproto_retcode(const struct tbuf *t)
+/**
+ * @brief Проверка и разбор запроса/ответа из буфера
+ */
+static inline struct iproto*
+iproto_parse (struct tbuf* _t)
 {
-	return (struct iproto_retcode *)t->ptr;
-}
-
-static inline struct iproto *iproto_parse(struct tbuf *t)
-{
-	if (tbuf_len(t) < sizeof(struct iproto) ||
-	    tbuf_len(t) < sizeof(struct iproto) + iproto(t)->data_len)
+	//
+	// Проверяем, что в буфере есть полный запрос/ответ (заголовок + данные,
+	// размер которых указан в заголовке)
+	//
+	if ((tbuf_len (_t) < sizeof (struct iproto)) || (tbuf_len (_t) < (sizeof (struct iproto) + iproto (_t)->data_len)))
 		return NULL;
 
-	struct iproto *ret = iproto(t);
-	tbuf_ltrim(t, sizeof(struct iproto) + ret->data_len);
-	return ret;
+	//
+	// Заголовок запроса для возврата
+	//
+	struct iproto* r = iproto (_t);
+
+	//
+	// Перематываем буфер за полученный запрос
+	//
+	tbuf_ltrim (_t, sizeof (struct iproto) + r->data_len);
+
+	//
+	// Возвращаем указатель на запрос
+	//
+	return r;
 }
 
+/**
+ * @brief Получение заголовка ответа из буфера
+ */
+static inline struct iproto_retcode*
+iproto_retcode (const struct tbuf* _t)
+{
+	return (struct iproto_retcode*)_t->ptr;
+}
 
 struct netmsg_head;
 struct iproto_retcode * iproto_reply(struct netmsg_head *h, const struct iproto *request, u32 ret_code);

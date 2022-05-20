@@ -218,7 +218,7 @@ init_id:(int)_shard_id scn:(i64)_scn sop:(const struct shard_op*)_sop
 	return self;
 }
 
-- (void)
+-(void)
 adjust_route
 {
 	//
@@ -227,7 +227,7 @@ adjust_route
 	abort();
 }
 
-- (void)
+-(void)
 alter:(struct shard_op*)_sop
 {
 	//
@@ -463,13 +463,13 @@ fill_feeder_param:(struct feeder_param*)feeder peer:(int)i
 	};
 }
 
-- (i64)
+-(i64)
 handshake_scn
 {
 	return scn + 1;
 }
 
-- (void)
+-(int)
 load_from_remote
 {
 	//
@@ -486,11 +486,7 @@ load_from_remote
 	int ret = [reader load_from_remote:&feeder];
 	[reader free];
 
-	if (ret < 0)
-	{
-		[(id)executor free];
-		executor = nil;
-	}
+	return ret;
 }
 
 - (int)

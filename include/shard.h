@@ -125,19 +125,19 @@
 	-(i64) scn;
 	-(id<Executor>)executor;
 	-(ev_tstamp) run_crc_lag;
-	-(const char *) run_crc_status;
+	-(const char*) run_crc_status;
 	-(u32) run_crc_log;
 	-(int) submit_run_crc;
-	-(void) status_update:(const char *)fmt, ...;
-	-(const char *)status;
+	-(void) status_update:(const char*)fmt, ...;
+	-(const char*)status;
 
 	-(ev_tstamp) lag;
 	-(ev_tstamp) last_update_tstamp;
 
-	-(struct shard_op *)snapshot_header;
-	-(const struct row_v12 *)snapshot_write_header:(XLog *)snap;
+	-(struct shard_op*)snapshot_header;
+	-(const struct row_v12*)snapshot_write_header:(XLog*)snap;
 
-	-(void) alter:(struct shard_op *)sop;
+	-(void) alter:(struct shard_op*)sop;
 	-(void) wal_final_row;
 	-(void) enable_local_writes;
 
@@ -165,9 +165,9 @@
 
 	-(void) fill_feeder_param:(struct feeder_param*)feeder peer:(int)i;
 	-(i64) handshake_scn;
-	-(void) load_from_remote;
-	-(int) prepare_remote_row:(struct row_v12 *)row offt:(int)offt;
-	-(void) update_run_crc:(const struct wal_reply *)reply;
+	-(int) load_from_remote;
+	-(int) prepare_remote_row:(struct row_v12*)row offt:(int)offt;
+	-(void) update_run_crc:(const struct wal_reply*)reply;
 @end
 
 enum shard_type { SHARD_TYPE_POR, SHARD_TYPE_PAXOS, SHARD_TYPE_PART } ;

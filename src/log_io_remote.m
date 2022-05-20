@@ -46,6 +46,9 @@ init_recovery:(id<RecoverRow>)_recovery
 -(int)
 recover_row_stream:(id<XLogPullerAsync>)_puller
 {
+	//
+	// Подсчёт загруженных с мастера записей
+	//
 	int count = 0;
 
 	//
@@ -56,6 +59,9 @@ recover_row_stream:(id<XLogPullerAsync>)_puller
 	//
 	int has_prepare = [(id)m_recovery respondsTo:@selector(prepare_remote_row:offt:)];
 
+	//
+	// Грузим данные с мастера пока не придёт строка wal_final
+	//
 	for (;;)
 	{
 		//
@@ -110,6 +116,8 @@ recover_row_stream:(id<XLogPullerAsync>)_puller
 
 		fiber_gc ();
 	}
+
+	return count;
 }
 
 -(int)
@@ -163,6 +171,11 @@ load_from_remote:(struct feeder_param*)_param
 		// Запускаем загрузку и обработку записей журнала с мастера
 		//
 		return [self recover_row_stream:puller];
+	}
+	@catch (Error* e)
+	{
+		say_error ("load from remote failure: %s at %s:%i", e->reason, e->file, e->line);
+		[e release];
 	}
 	@finally
 	{

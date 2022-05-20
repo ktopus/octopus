@@ -551,6 +551,8 @@ netmsg_io_read_for_cb (ev_io* _ev, int _events __attribute__((unused)))
 	//
 	// Если вернулся 0, значит соединение закрыто с другой стороны
 	//
+	// @see man recv
+	//
 	if (r == 0)
 	{
 		say_debug ("peer %s [%i] closed connection", net_fd_name (_ev->fd), _ev->fd);
@@ -612,30 +614,32 @@ netmsg_io_setfd(struct netmsg_io *io, int fd)
 }
 
 @implementation netmsg_io
-- (id)
+-(id)
 retain
 {
-	netmsg_io_retain(self);
+	netmsg_io_retain (self);
 	return self;
 }
 
-- (void)
+-(void)
 release
 {
-	netmsg_io_release(self);
+	netmsg_io_release (self);
 }
 
-
-/* never call [free] directly, use [release] */
-- (void)
+//
+// never call [free] directly, use [release]
+//
+-(void)
 free
 {
+	say_debug2 ("%s: %p", __func__, self);
+
 	if (fd != -1)
 		[self close];
-	rbuf_reset(self);
-	netmsg_head_dealloc(&wbuf);
+	rbuf_reset (self);
+	netmsg_head_dealloc (&wbuf);
 	[super free];
-	say_debug2("%s: %p", __func__, self);
 }
 
 - (void)

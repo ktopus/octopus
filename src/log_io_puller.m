@@ -402,7 +402,7 @@ replication_handshake:(void*)_hshake len:(size_t)_hsize
 		// Ожидаем ответ от мастера в течении 5 секунд
 		//
 		tbuf_ensure (&rbuf, 16*1024);
-		ssize_t r = [self recv_with_timeout: 5];
+		ssize_t r = [self recv_with_timeout:5];
 
 		//
 		// При ошибке
@@ -430,6 +430,7 @@ replication_handshake:(void*)_hshake len:(size_t)_hsize
 
 				default:
 					snprintf (errbuf, sizeof (errbuf), "can't read initial handshake, %s", strerror_o (errno));
+					break;
 			}
 
 			return -1;
@@ -464,7 +465,8 @@ replication_handshake:(void*)_hshake len:(size_t)_hsize
 		return -1;
 	}
 
-	say_debug ("%s: iproto_reply data_len:%i, rbuf len:%i", __func__, reply->data_len, tbuf_len (&rbuf));
+	say_debug ("%s: iproto_reply data_len:%i, rest rbuf len:%i, version = %i",
+			   __func__, reply->data_len, tbuf_len (&rbuf), *(u32*)reply->data);
 
 	//
 	// Запоминаем поддерживаемую мастером версию протокола репликации
@@ -599,7 +601,7 @@ recv
 		raise_fmt ("recv aborted");
 
 	tbuf_ensure (&rbuf, 256*1024);
-	ssize_t r = [self recv_with_timeout: cfg.wal_feeder_keepalive_timeout];
+	ssize_t r = [self recv_with_timeout:cfg.wal_feeder_keepalive_timeout];
 	if (r <= 0)
 	{
 		switch (r)

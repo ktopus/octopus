@@ -842,7 +842,7 @@ enum feeder_filter_type
 	/**
 	 * @brief Запуск процедуры загрузки записей журнала с мастера
 	 *
-	 * При сбое может быть выброшено исключение.
+	 * При ошибке возвращает -1
 	 */
 	-(int) load_from_remote:(struct feeder_param*)_remote;
 @end
@@ -947,7 +947,7 @@ enum feeder_filter_type
 	-(ev_tstamp) run_crc_lag;
 	-(u32) run_crc_log;
 
-	-(void) load_from_remote;
+	-(int) load_from_remote;
 
 	-(int) submit:(const void*)_data len:(u32)_len tag:(u16)_tag;
 

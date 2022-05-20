@@ -23,36 +23,73 @@
  * OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
  * SUCH DAMAGE.
  */
-
+/*
+ * This file is shared between libiproto and octopus, C and Objective-C
+ */
 #ifndef IPROTO_DEF_H
 #define IPROTO_DEF_H
 
 #include <stdint.h>
 
-/*
- * This file is shared between libiproto and octopus, C and Objective-C
+/**
+ * @brief Общий заголовок протокола, применяется и для запросов
+ *        и для ответов
  */
-
-
-/*
- * struct iproto_header and struct iproto_header_retcode
- * share common prefix {msg_code, len, sync}
- */
-
 struct iproto {
+	/**
+	 * @brief Код запроса
+	 */
 	uint16_t msg_code;
+
+	/**
+	 * @brief Шард, к которому относится запрос
+	 */
 	uint16_t shard_id;
-	uint32_t data_len;						/* not including header */
+
+	/**
+	 * @brief Размер данных (начиная с data)
+	 */
+	uint32_t data_len;
+
+	/**
+	 * @brief Ожидать или нет ответа
+	 */
 	uint32_t sync;
+
+	/**
+	 * @brief Начало блока данных запроса
+	 */
 	uint8_t data[0];
 } __attribute__((packed));
 
+/**
+ * @brief Заголовок ответа
+ *
+ * Заголовок ответа включает общий заголовок протокола, при этом размер
+ * данных (@a data_len) считается вместе с @a ret_code. То есть:
+ * @code
+ * data_len == sizeof (ret_code) + <размер данных, начиная с data>
+ * @endcode
+ */
 struct iproto_retcode {
+	/**
+	 * @name Заголовок iproto
+	 */
+	/** @{*/
 	uint16_t msg_code;
 	uint16_t shard_id;
 	uint32_t data_len;
 	uint32_t sync;
+	/** @}*/
+
+	/**
+	 * @brief Код ответа на запрос
+	 */
 	uint32_t ret_code;
+
+	/**
+	 * @brief Дополнительные данные ответа
+	 */
 	uint8_t data[0];
 } __attribute__((packed));
 
