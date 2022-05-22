@@ -514,7 +514,8 @@ fill_feeder_param:(struct feeder_param*)_param peer:(int)_i
 -(void)
 adjust_route
 {
-	say_debug3 ("%s: [self master] = %d, [self our_shard] = %d", __func__, (int)[self master], (int)[self our_shard]);
+	say_debug3 ("%s: shard:%i [self master] = %d, [self our_shard] = %d",
+				__func__, [self id], (int)[self master], (int)[self our_shard]);
 
 	//
 	// В процессе загрузки данных данный метод вызываться не должен

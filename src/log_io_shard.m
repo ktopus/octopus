@@ -110,7 +110,7 @@ release
 static void
 shard_info(Shard *shard, struct tbuf *buf)
 {
-	tbuf_printf(buf, "SCN: %"PRIi64", type: %s, ", [shard scn], [shard name]);
+	tbuf_printf(buf, "SHARD:%d, SCN: %"PRIi64", type: %s, ", [shard id], [shard scn], [shard name]);
 	tbuf_printf(buf, "peer: [%s", shard->peer[0]);
 	for (int i = 1; i < nelem(shard->peer) && shard->peer[i][0]; i++)
 		tbuf_printf(buf, ", %s", shard->peer[i]);
