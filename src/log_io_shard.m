@@ -268,9 +268,9 @@ snapshot_header
 -(const struct row_v12*)
 snapshot_write_header:(XLog*)_snap
 {
-	struct shard_op* sop = [self snapshot_header];
+	struct shard_op sop = *[self snapshot_header];
 
-	return [_snap append_row:sop len:sizeof (*sop) shard:self tag:shard_create|TAG_SYS];
+	return [_snap append_row:&sop len:sizeof (sop) shard:self tag:shard_create|TAG_SYS];
 }
 
 -(int)
@@ -480,7 +480,8 @@ load_from_remote
 	[self fill_feeder_param:&feeder peer:0];
 
 	//
-	// Загружаем данные с мастера
+	// Загружаем данные с мастера (загрузка ведётся всегда из последнего
+	// валидного снапшота на мастере, это жёстко прошито в XLogRemoteReader)
 	//
 	XLogRemoteReader* reader = [[XLogRemoteReader alloc] init_recovery:(id)self];
 	int ret = [reader load_from_remote:&feeder];

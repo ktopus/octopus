@@ -117,17 +117,17 @@ handshake_scn
 -(const struct row_v12*)
 snapshot_write_header:(XLog*)_snap
 {
-	struct shard_op* sop = [self snapshot_header];
-	struct row_v12 row = { .scn = scn, .tm = ev_now (), .tag = shard_create|TAG_SYS, .shard_id = self->id, .len = sizeof (*sop) };
+	struct shard_op sop = *[self snapshot_header];
+	struct row_v12 row = { .scn = scn, .tm = ev_now (), .tag = shard_create|TAG_SYS, .shard_id = self->id, .len = sizeof (sop) };
 
 	if (m_partial_replica)
 	{
-		assert (sop->type == SHARD_TYPE_PART);
+		assert (sop.type == SHARD_TYPE_PART);
 
 		memcpy (row.remote_scn, &m_remote_scn, 6);
 	}
 
-	return [_snap append_row:&row data:sop];
+	return [_snap append_row:&row data:&sop];
 }
 
 -(int)
@@ -338,6 +338,7 @@ recover_row:(struct row_v12*)_row
 			//
 			if (!loading && ![self our_shard])
 			{
+				update_route (self->id, nil, NULL);
 				[self release];
 
 				fiber->ushard = save_ushard;

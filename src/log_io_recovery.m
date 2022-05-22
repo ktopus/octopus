@@ -392,14 +392,14 @@ route_notify (va_list _ap __attribute__ ((unused)))
 			//
 			// Конфирурация шарда
 			//
-			struct shard_op* sop = [shard snapshot_header];
+			struct shard_op sop = *[shard snapshot_header];
 
 			//
 			// Заголовок IProto-сообщения
 			//
 			struct iproto header = {.msg_code = MSG_SHARD,
 									.shard_id = [shard id],
-									.data_len = sizeof (hostname) + sizeof (scn) + sizeof (*sop)};
+									.data_len = sizeof (hostname) + sizeof (scn) + sizeof (sop)};
 
 			//
 			// Список блоков памяти, из которых будет собираться сообщение
@@ -407,7 +407,7 @@ route_notify (va_list _ap __attribute__ ((unused)))
 			struct iovec iov[] = {{&header, sizeof (header)},
 								  {hostname, sizeof (hostname)},
 								  {&scn, sizeof (scn)},
-								  {sop, sizeof (*sop)}};
+								  {&sop, sizeof (sop)}};
 
 			//
 			// Сообщение для отправки пирам
@@ -858,13 +858,13 @@ shard_op_alter_peer:(Shard<Shard>*)_shard sop:(struct shard_op*)_sop
 -(void)
 shard_op_alter_type:(Shard<Shard>*)_shard type:(char)_type
 {
-	struct shard_op* sop = [_shard snapshot_header];
-	sop->type = _type;
-	if ([_shard submit:sop len:sizeof(*sop) tag:shard_alter|TAG_SYS] != 1)
+	struct shard_op sop = *[_shard snapshot_header];
+	sop.type = _type;
+	if ([_shard submit:&sop len:sizeof (sop) tag:shard_alter|TAG_SYS] != 1)
 		iproto_raise(ERR_CODE_UNKNOWN_ERROR, "unable write wal row");
 
-	[self shard_alter_type:&_shard sop:sop];
-	shard_log("shard_alter_type", _shard->id);
+	[self shard_alter_type:&_shard sop:&sop];
+	shard_log ("shard_alter_type", _shard->id);
 }
 
 -(void)
@@ -895,7 +895,7 @@ recover_row:(struct row_v12*)_r
 		//
 		if ((_r->scn <= shard->scn) && shard->snap_loaded && !shard->dummy)
 		{
-			say_debug ("%s: skip LSN:%"PRIi64" SCN:%"PRIi64" tag:%s", __func__, _r->lsn, _r->scn, xlog_tag_to_a (_r->tag));
+			say_debug ("%s: skip SHARD:%d LSN:%"PRIi64" SCN:%"PRIi64" tag:%s", __func__, _r->shard_id, _r->lsn, _r->scn, xlog_tag_to_a (_r->tag));
 			return;
 		}
 
@@ -907,7 +907,7 @@ recover_row:(struct row_v12*)_r
 
 	@try
 	{
-		say_debug ("%s: LSN:%"PRIi64" SCN:%"PRIi64" tag:%s", __func__, _r->lsn, _r->scn, xlog_tag_to_a (_r->tag));
+		say_debug ("%s: SHARD:%d LSN:%"PRIi64" SCN:%"PRIi64" tag:%s", __func__, _r->shard_id, _r->lsn, _r->scn, xlog_tag_to_a (_r->tag));
 		if (_r->len > 0)
 			say_debug3 ("	%s", tbuf_to_hex (&TBUF (_r->data, _r->len, fiber->pool)));
 
@@ -984,8 +984,8 @@ recover_row:(struct row_v12*)_r
 					struct shard_op* sop = (struct shard_op*)_r->data;
 					if (our_shard (sop))
 					{
-						struct shard_op* old = [shard snapshot_header];
-						if (sop->type != old->type)
+						struct shard_op old = *[shard snapshot_header];
+						if (sop->type != old.type)
 							[self shard_alter_type:&shard sop:sop];
 					}
 				}
@@ -996,15 +996,24 @@ recover_row:(struct row_v12*)_r
 		}
 
 		//
+		// Если здесь шарда нет, то сообщаем о проблеме
+		//
+		if (!shard && (tag != snap_initial))
+			say_warn ("shard %d is not exist for row with LSN:%"PRIi64" SCN:%"PRIi64" tag:%s [%s]",
+					  _r->shard_id, _r->lsn, _r->scn, xlog_tag_to_a (_r->tag),
+					  tbuf_to_hex (&TBUF (_r->data, _r->len, fiber->pool)));
+
+		//
 		// Применяем запись непосредственно к шарду
 		//
-		[shard recover_row:_r];
+		if (shard)
+			[shard recover_row:_r];
 
 		if (unlikely (fold_scn))
 		{
 			if ((_r->scn == fold_scn) && ((_r->tag&~TAG_MASK) == TAG_WAL))
 			{
-				if ([(id)[shard executor] respondsTo:@selector (snapshot_fold)])
+				if (shard && [(id)[shard executor] respondsTo:@selector (snapshot_fold)])
 					exit ([(id)[shard executor] snapshot_fold]);
 				exit ([snap_writer snapshot_write]);
 			}
@@ -1851,7 +1860,10 @@ iproto_shard_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	//
 	// Текущая конфигурация шарда
 	//
-	struct shard_op* sop = [shard snapshot_header];
+	// Копируем на стек, чтобы гарантировать, что данные не будут переписаны
+	// очередным вызовом [shard snapshot_header]
+	//
+	struct shard_op sop = *[shard snapshot_header];
 
 	//
 	// Обработка команды смены мастера
@@ -1872,7 +1884,7 @@ iproto_shard_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 		//
 		// Ищем индекс пира в конфигурации
 		//
-		int i = peer_idx (sop, peer);
+		int i = peer_idx (&sop, peer);
 
 		//
 		// Если пир уже является мастером
@@ -1884,7 +1896,7 @@ iproto_shard_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 		// Смена мастера на частичном шарде означает переключение на
 		// новый мастер для скачивания данных
 		//
-		if (sop->type == SHARD_TYPE_PART)
+		if (sop.type == SHARD_TYPE_PART)
 		{
 			//
 			// Сменить мастер для частичной реплики можно только на реплике
@@ -1903,7 +1915,7 @@ iproto_shard_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 			//
 			// Задаём новый мастер
 			//
-			strncpy (sop->peer[0], peer, sizeof (sop->peer[0]));
+			strncpy (sop.peer[0], peer, sizeof (sop.peer[0]));
 		}
 		//
 		// Для типов POR и PAXOS
@@ -1929,10 +1941,10 @@ iproto_shard_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 			// Устанавливаем пир в качестве нового мастера
 			//
 			{
-				char tmp[16];
-				strncpy (tmp, sop->peer[0], sizeof (tmp));
-				strncpy (sop->peer[0], sop->peer[i], sizeof (sop->peer[0]));
-				strncpy (sop->peer[i], tmp, sizeof (sop->peer[i]));
+				char tmp[sizeof (sop.peer[0])];
+				strncpy (tmp, sop.peer[0], sizeof (tmp));
+				strncpy (sop.peer[0], sop.peer[i], sizeof (sop.peer[0]));
+				strncpy (sop.peer[i], tmp, sizeof (tmp));
 			}
 		}
 
@@ -1943,7 +1955,7 @@ iproto_shard_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 		//        там будет попытка записи в журнал на реплике команды, которая не
 		//        пришла с мастера
 		//
-		[recovery shard_op_alter_peer:shard sop:sop];
+		[recovery shard_op_alter_peer:shard sop:&sop];
 
 		iproto_reply_small (_wbuf, _req, ERR_CODE_OK);
 		return;
@@ -1968,7 +1980,7 @@ iproto_shard_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 		// шарда и, следовательно, по приходу UDP-сообщения от мастера не
 		// перезагружается
 		//
-		if (sop->type == SHARD_TYPE_PART)
+		if (sop.type == SHARD_TYPE_PART)
 			iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "can't reset partial shard replica");
 
 		//
@@ -2003,7 +2015,7 @@ iproto_shard_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 		//
 		// Частичная реплика не может стать мастером!
 		//
-		if (sop->type == SHARD_TYPE_PART)
+		if (sop.type == SHARD_TYPE_PART)
 			iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "partial replica can't be set as master");
 
 		//
@@ -2014,13 +2026,13 @@ iproto_shard_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 		//        ручного вмешательства или всё же может быть ручное переназначение
 		//        мастер?
 		//
-		if (sop->type == SHARD_TYPE_PAXOS)
+		if (sop.type == SHARD_TYPE_PAXOS)
 			iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "you can't manually set master of PAXOS shard on replica");
 
 		//
 		// Ищем свой индекс в конфигурации
 		//
-		int i = peer_idx (sop, cfg.hostname);
+		int i = peer_idx (&sop, cfg.hostname);
 
 		//
 		// Если не нашли
@@ -2038,30 +2050,30 @@ iproto_shard_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 		// Свапим найденный пир и мастер (0-й пир)
 		//
 		{
-			char tmp[sizeof (sop->peer[0])];
-			strncpy (tmp, sop->peer[0], sizeof (tmp));
-			strncpy (sop->peer[0], sop->peer[i], sizeof (sop->peer[0]));
-			strncpy (sop->peer[i], tmp, sizeof (sop->peer[i]));
+			char tmp[sizeof (sop.peer[0])];
+			strncpy (tmp, sop.peer[0], sizeof (tmp));
+			strncpy (sop.peer[0], sop.peer[i], sizeof (sop.peer[0]));
+			strncpy (sop.peer[i], tmp, sizeof (sop.peer[i]));
 		}
 
 		//
-		// Здесь нельзя использовать [recovery shard_op_alter_peer:shard sop:sop],
+		// Здесь нельзя использовать [recovery shard_op_alter_peer:shard sop:&sop],
 		// так как там сначала делается попытка записать операцию в журнал, а уже
 		// затем - смена конфигурации шарда. При записи в журнал операция останавливается,
 		// так как писать в журнал может только мастер. Так что здесь приходится сначала
-		// устанавливать новую конфигурациюб чтобы данный инстанс стал мастером, а уже
+		// устанавливать новую конфигурацию, чтобы данный инстанс стал мастером, а уже
 		// затем писать данные в журнал
 		//
 		{
 			//
 			// Реальное изменение конфигурации шарда делает сам шард
 			//
-			[shard alter:sop];
+			[shard alter:&sop];
 
 			//
 			// Пишем новую конфигурацию шарда в журнал
 			//
-			if ([shard submit:sop len:sizeof (*sop) tag:shard_alter|TAG_SYS] != 1)
+			if ([shard submit:&sop len:sizeof (sop) tag:shard_alter|TAG_SYS] != 1)
 				iproto_raise (ERR_CODE_UNKNOWN_ERROR, "unable write wal row");
 		}
 
@@ -2111,7 +2123,7 @@ iproto_shard_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 		// варианта приняли невозможность удаления шарда типа POR/PAXOS после первого
 		// создания
 		//
-//		if (sop->type != SHARD_TYPE_PART)
+//		if (sop.type != SHARD_TYPE_PART)
 //			iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "DELETE command for POR and PAXOS shards is not supported"
 //												   " (you can clean shard space and reuse it instead)");
 
@@ -2135,13 +2147,13 @@ iproto_shard_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 		//
 		// Убираем все пиры из конфигурации
 		//
-//		memset (sop->peer, 0, sizeof (sop->peer));
+//		memset (sop.peer, 0, sizeof (sop.peer));
 		//
 		// Фиксируем новую конфигурацию (здесь будет сделана запись в журнал, вызвана
 		// adjust_route и, поскольку данный инстанс больше не входит в список пиров -
 		// update_route (shard->id, nil, NULL))
 		//
-//		[recovery shard_op_alter_peer:shard sop:sop];
+//		[recovery shard_op_alter_peer:shard sop:&sop];
 		//
 		// Удаляем шард из памяти (в shard_op_alter_peer это не делается)
 		//
@@ -2192,9 +2204,9 @@ iproto_shard_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 		// типа POR их не смогут загрузить. Впрочем хорошо бы в этом
 		// убедиться, возможно их просто можно игнорировать
 		//
-		if ((sop->type == SHARD_TYPE_POR) && (type == SHARD_TYPE_PAXOS))
+		if ((sop.type == SHARD_TYPE_POR) && (type == SHARD_TYPE_PAXOS))
 		{
-			if (peer_idx (sop, "\0") != 3)
+			if (peer_idx (&sop, "\0") != 3)
 				iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "you can change type from POR to PAXOS only for 3-peer configuration");
 		}
 		//
@@ -2253,7 +2265,7 @@ iproto_shard_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 			//
 			// Добавить пир в частичную реплику нельзя
 			//
-			if (sop->type == SHARD_TYPE_PART)
+			if (sop.type == SHARD_TYPE_PART)
 				iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "you can't add peer into partial replica");
 
 			//
@@ -2265,7 +2277,7 @@ iproto_shard_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 			//
 			// Ищем заданный пир в конфигурации шарда
 			//
-			int i = peer_idx (sop, peer);
+			int i = peer_idx (&sop, peer);
 
 			//
 			// Если такой пир уже есть в конфигурации
@@ -2276,7 +2288,7 @@ iproto_shard_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 			//
 			// Ищем первый свободный слот в конфигурации
 			//
-			int j = peer_idx (sop, "\0");
+			int j = peer_idx (&sop, "\0");
 
 			//
 			// Если свободных слотов нет
@@ -2290,8 +2302,8 @@ iproto_shard_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 			//
 			// Заносим заданный пир в конфигурацию и запускаем её применение
 			//
-			strncpy (sop->peer[j], peer, sizeof (sop->peer[j]));
-			[recovery shard_op_alter_peer:shard sop:sop];
+			strncpy (sop.peer[j], peer, sizeof (sop.peer[j]));
+			[recovery shard_op_alter_peer:shard sop:&sop];
 			break;
 		}
 
@@ -2302,13 +2314,13 @@ iproto_shard_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 			//
 			// Удалить пир из частичной реплики нельзя
 			//
-			if (sop->type == SHARD_TYPE_PART)
+			if (sop.type == SHARD_TYPE_PART)
 				iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "you can't remove peer from partial replica");
 
 			//
 			// Ищем заданный пир в конфигурации шарда
 			//
-			int i = peer_idx (sop, peer);
+			int i = peer_idx (&sop, peer);
 
 			//
 			// Если такого пира нет в конфигурации
@@ -2328,14 +2340,14 @@ iproto_shard_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 			// FIXME: PAXOS шарды могут иметь только 3 инстанса, как учесть при этом
 			//        сохранив возможность перенастраивать шард
 			//
-			for (; i < nelem (sop->peer) - 1; ++i)
-				memcpy (sop->peer[i], sop->peer[i + 1], sizeof (sop->peer[i]));
-			memset (sop->peer[nelem (sop->peer) - 1], 0, sizeof (sop->peer[nelem (sop->peer) - 1]));
+			for (; i < nelem (sop.peer) - 1; ++i)
+				memcpy (sop.peer[i], sop.peer[i + 1], sizeof (sop.peer[i]));
+			memset (sop.peer[nelem (sop.peer) - 1], 0, sizeof (sop.peer[nelem (sop.peer) - 1]));
 
 			//
 			// Перенастраиваем маршруты и записываем конфигурацию в журнал
 			//
-			[recovery shard_op_alter_peer:shard sop:sop];
+			[recovery shard_op_alter_peer:shard sop:&sop];
 			break;
 		}
 
@@ -2434,26 +2446,49 @@ iproto_shard_load_aux (va_list _ap)
 		//
 		// FIXME: почему здесь инициализация выполняется с scn = -1?
 		//
-		Shard* shard = [recovery shard_create:shard_id scn:-1 sop:&sop];
+		Shard<Shard>* shard = [recovery shard_create:shard_id scn:-1 sop:&sop];
 
 		//
 		// Загружаем данные для шарда с мастера
 		//
-		// По завершении загрузки придёт запись (обрабатываемая в
-		// XLogRemoteReader::recover_row_stream), запускающая Shard::wal_final_row,
-		// в которой шард будет переведён в режим загрузки новых данных по мере их
-		// появления (в POR::adjust_route)
+		// По завершении отдачи самого старшего снапшота feeder мастера передаст
+		// все журналы, в которых есть записи более поздние чем данные снапшота,
+		// и, в самом конце, передаст wal_final, которая будет обработана в
+		// XLogRemoteReader::recover_row_stream и запустит Shard::wal_final_row,
+		// в которой будет выполнена финальная настройка шарда, поэтому никаких
+		// специальных донастроек делать не надо
 		//
-		[shard load_from_remote];
+		if ([shard load_from_remote] != -1)
+		{
+			say_info ("load shard %d from master [%s] with SCN:%"PRIi64, shard_id, sop.peer[0], [shard scn]);
 
-		//
-		// Если шард успешно инициализирован и нормально фукционирует,
-		// то планируем сброс снапшота на диск, иначе удаляем шард
-		//
-		if (shard->executor)
+			//
+			// Если шард успешно загружен, то запрашиваем сохранение локального
+			// снапшота
+			//
+			// Здесь получается загогулина, поскольку load_from_remote шарда грузит
+			// данные без записи в локальные журналы, то мы гарантировано получаем
+			// локальный журнал без команды создания шарда даже если самый свежий
+			// снапшот был без данного шарда и мы получили команду создания шарда
+			// из журнала. То есть восстановить шард по последнему снапшоту и журналам
+			// мы не сможем, если не будет сохранён снапшот
+			//
 			[recovery request_snapshot];
+		}
 		else
+		{
+			say_error ("can't load shard %d from master [%s]", shard_id, sop.peer[0]);
+
+			//
+			// Убираем шард из таблицы маршрутов
+			//
+			update_route (shard->id, nil, NULL);
+
+			//
+			// ... и удаляем его
+			//
 			[shard release];
+		}
 	}
 	//
 	// При любом результате репликации разблокируем шард
@@ -2602,8 +2637,8 @@ iproto_shard_udpcb (const char* _buf, ssize_t _len, void* _p __attribute__ ((unu
 		// по определению не входят в присланную мастером шарда конфигурацию и
 		// имеют собственную независимо управляемую конфигурацию
 		//
-		struct shard_op* local_sop = [route->shard snapshot_header];
-		if (local_sop->type != SHARD_TYPE_PART)
+		struct shard_op local_sop = *[route->shard snapshot_header];
+		if (local_sop.type != SHARD_TYPE_PART)
 			say_warn ("route update from %s: shard %i master %s, ignoring delete request", peer_name, shard_id, sop->peer[0]);
 
 		return;

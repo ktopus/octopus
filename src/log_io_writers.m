@@ -415,8 +415,8 @@ wal_disk_writer(int fd, int cfd __attribute__((unused)), void *state, int len)
 				}
 
 				rows_appended++;
-				say_debug("|	shard:%i SCN:%"PRIi64" tag:%s data_len:%u",
-					  row->shard_id, row->scn, xlog_tag_to_a(row->tag), row->len);
+				say_debug ("|\tshard:%i SCN:%"PRIi64" tag:%s data_len:%u",
+							row->shard_id, row->scn, xlog_tag_to_a(row->tag), row->len);
 			}
 			for (; j < row_count && request->epoch != epoch; j++)
 				request->rows[j] = NULL;
