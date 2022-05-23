@@ -2066,7 +2066,12 @@ iproto_shard_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 		//
 		{
 			//
-			// Реальное изменение конфигурации шарда делает сам шард
+			// Сохраняем текущую конфигурацию
+			//
+			struct shard_op psop = *[shard snapshot_header];
+
+			//
+			// Меняем конфигурацию шарда на новую версию
 			//
 			[shard alter:&sop];
 
@@ -2074,7 +2079,14 @@ iproto_shard_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 			// Пишем новую конфигурацию шарда в журнал
 			//
 			if ([shard submit:&sop len:sizeof (sop) tag:shard_alter|TAG_SYS] != 1)
+			{
+				//
+				// Если запись не удалась, то восстанавливаем предыдущую конфигурацию
+				//
+				[shard alter:&psop];
+
 				iproto_raise (ERR_CODE_UNKNOWN_ERROR, "unable write wal row");
+			}
 		}
 
 		iproto_reply_small (_wbuf, _req, ERR_CODE_OK);
