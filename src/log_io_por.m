@@ -664,7 +664,8 @@ partial_replica_load (va_list _ap)
 			//
 			// Сообщаем о невозможности загрузить данные в лог, больше просто некуда
 			//
-			say_error ("can't load data for partial shard %i from master [%s]. See master log for details. Retry after 15 sec", shard->id, shard->peer[0]);
+			say_error ("can't load data for partial shard %i from master [%s]. "
+					   "See master log for details. Retry after 15 sec", shard->id, shard->peer[0]);
 
 			//
 			// Ждём 15 секунд и повторяем попытку загрузки данных
