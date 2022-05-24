@@ -338,7 +338,6 @@ recover_row:(struct row_v12*)_row
 			//
 			if (!loading && ![self our_shard])
 			{
-				update_route (self->id, nil, NULL);
 				[self release];
 
 				fiber->ushard = save_ushard;

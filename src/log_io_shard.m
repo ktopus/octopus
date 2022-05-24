@@ -159,17 +159,17 @@ shard_log(const char *msg, int shard_id)
 	fiber->ushard = old_ushard;
 }
 
-- (id)
+-(id)
 free
 {
 	[(id)executor free];
-	if (shard_rt[self->id].shard == self) {
-		const char *master = peer[0];
-		if (strcmp(master, cfg.hostname) == 0)
-			master = NULL;
-		update_route(self->id, nil, master);
-		shard_log("removed", self->id);
+
+	if (shard_rt[self->id].shard == self)
+	{
+		update_route (self->id, nil, NULL);
+		shard_log ("removed", self->id);
 	}
+
 	return [super free];
 }
 
@@ -420,6 +420,7 @@ wal_final_row
 
 		//
 		// Настраиваем маршрутизацию команд шарда после загрузки
+		// и репликацию
 		//
 		[self adjust_route];
 

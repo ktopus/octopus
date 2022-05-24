@@ -88,9 +88,6 @@ cfg_peer_by_name (const char* _name)
 	return NULL;
 }
 
-/**
- * @brief Преобразовать имя и тип порта в адрес
- */
 const struct sockaddr_in *
 peer_addr (const char* _name, enum port_type _port_type)
 {
@@ -1318,10 +1315,13 @@ enable_local_writes
 	for (int i = 0; i < MAX_SHARD; ++i)
 	{
 		Shard* shard = [self shard:i];
-		if (shard && [shard our_shard])
-			[shard enable_local_writes];
-		else
-			[shard release];
+		if (shard)
+		{
+			if ([shard our_shard])
+				[shard enable_local_writes];
+			else
+				[shard release];
+		}
 	}
 
 	recovery_iproto ();
@@ -1332,10 +1332,10 @@ enable_local_writes
  *        контрольных сумм в журнал
  */
 static void
-run_crc_writer(va_list ap)
+run_crc_writer (va_list _ap)
 {
 	ev_tstamp submit_tstamp = ev_now ();
-	ev_tstamp delay = va_arg (ap, ev_tstamp);
+	ev_tstamp delay = va_arg (_ap, ev_tstamp);
 
 	for (;;)
 	{
@@ -1385,44 +1385,66 @@ run_crc_writer(va_list ap)
 	}
 }
 
+/**
+ * @brief Процедура периодической записи в журнал "пустых" команд
+ *        для поддержки связи с репликами
+ */
 static void
-nop_hb_writer(va_list ap)
+nop_hb_writer (va_list _ap)
 {
-	ev_tstamp delay = va_arg(ap, ev_tstamp);
+	ev_tstamp delay = va_arg (_ap, ev_tstamp);
 	char body[2] = {0};
 
-	for (;;) {
-		fiber_sleep(delay);
+	for (;;)
+	{
+		fiber_sleep (delay);
 
-		for (int i = 0; i < MAX_SHARD; i++) {
-			Shard<Shard> *shard = [recovery shard:i];
-			if (shard == nil || shard->loading)
-				continue;
-			if ([shard is_replica])
-				continue;
+		for (int i = 0; i < MAX_SHARD; i++)
+		{
+			Shard<Shard>* shard = [recovery shard:i];
 
-			[shard submit:body len:nelem(body) tag:nop|TAG_SYS];
+			//
+			// На мастере шарда пишем в журнал пустую команду
+			//
+			if (shard && [shard master])
+				[shard submit:body len:nelem(body) tag:nop|TAG_SYS];
 		}
 	}
 }
 
 -(void)
-configure_wal_writer:(i64)lsn
+configure_wal_writer:(i64)_lsn
 {
 	if (fold_scn)
 		return;
 
+	//
+	// Если запись в локальные журналы заблокирована то создаём
+	// специльную заглушку
+	//
 	if (cfg.wal_writer_inbox_size == 0)
 	{
-		writer = [[DummyXLogWriter alloc] init_lsn:lsn];
+		writer = [[DummyXLogWriter alloc] init_lsn:_lsn];
 		return;
 	}
 
-	writer = [[XLogWriter alloc] init_lsn:lsn state:self];
+	//
+	// Создаём объект для записи данных в локальные журналы
+	//
+	writer = [[XLogWriter alloc] init_lsn:_lsn state:self];
 
+	//
+	// Если задан режим сверки контрольных сумм, то создаём
+	// поток периодического сброса накопленной контрольной
+	// суммы для шардов в журнал
+	//
 	if (cfg.run_crc_delay > 0)
 		fiber_create ("run_crc", run_crc_writer, cfg.run_crc_delay);
 
+	//
+	// Если задан режим поддержки связи с репликами, то включаем
+	// поток периодического сброса NOP-команды в журнал
+	//
 	if (cfg.nop_hb_delay > 0)
 		fiber_create ("nop_hb", nop_hb_writer, cfg.nop_hb_delay);
 }
@@ -1487,6 +1509,10 @@ fork_and_snapshot
 				close (fd);
 			}
 
+			//
+			// Разрешаем процессу дампера работать только на заданном списке
+			// процессоров
+			//
 			if (cfg.snapper_sched_affinity != NULL)
 			{
 				long nproc = sysconf (_SC_NPROCESSORS_ONLN);
@@ -1505,6 +1531,9 @@ fork_and_snapshot
 				say_info ("current snapper sched cpu = %d", sched_getcpu ());
 			}
 
+			//
+			// Настраиваем приоритет работы дампера
+			//
 			if (cfg.snapper_proc_priority)
 			{
 				id_t pid  = getpid ();
@@ -1517,12 +1546,15 @@ fork_and_snapshot
 					say_info ("set snapper process priority to %d", cfg.snapper_proc_priority);
 			}
 
+			//
+			// Выполняем сброс снапшота на диск
+			//
 			int r = [snap_writer snapshot_write];
 
 #ifdef COVERAGE
 			__gcov_flush ();
 #endif
-			_exit(r != 0 ? errno : 0);
+			_exit (r != 0 ? errno : 0);
 
 		default: /* parent, wait for child */
 			snapshot_running = true;
@@ -1984,12 +2016,12 @@ iproto_shard_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 			iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "can't reset partial shard replica");
 
 		//
-		// Удаляем шард из памяти и отключаемся от мастера. Ожидаем, что после
-		// прихода UDP сообщения от мастера шард будет перезагружен с него так
-		// же, как это делается при создании нового шарда с той разницей, что
-		// шард будет загружен со всеми данными, которые хранятся на мастере
+		// Удаляем шард из памяти (здесь будет сброшен и маршрут). Ожидаем,
+		// что после прихода UDP сообщения от мастера шард будет перезагружен
+		// с него так же, как это делается при создании нового шарда с той
+		// разницей, что шард будет загружен со всеми данными, которые хранятся
+		// на мастере
 		//
-		update_route (shard->id, nil, NULL);
 		[shard release];
 
 		iproto_reply_small (_wbuf, _req, ERR_CODE_OK);
@@ -2066,7 +2098,7 @@ iproto_shard_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 		//
 		{
 			//
-			// Сохраняем текущую конфигурацию
+			// Сохраняем текущую конфигурацию шарда
 			//
 			struct shard_op psop = *[shard snapshot_header];
 
@@ -2104,17 +2136,7 @@ iproto_shard_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 		say_debug3 ("delete shard %d", shard->id);
 
 		//
-		// FIXME: пока не решена проблема с удалением шардов блокируем
-		//        команду удаления
-		//
-		// Для PART-шардов проблема аналогичная, только там при вычитывании
-		// журнала возникает ошибка с неправильной последовательностью SCN
-		// из-за того, что два ряда записей накладываются друг на друга.
-		//
-		iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "DELETE command for PART, POR and PAXOS shards is not supported");
-
-		//
-		// FIXME: проблемы с командой DELETE при удалении шардов типа PART, POR и PAXOS
+		// FIXME: проблемы с командой DELETE при удалении шардов типа POR и PAXOS
 		//
 		// В процессе реализации команды выяснилось, что новый шард всегда создаётся
 		// с SCN, равным 1 (в том числе и на репликах при приходе UDP-сообщения). Это
@@ -2135,9 +2157,9 @@ iproto_shard_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 		// варианта приняли невозможность удаления шарда типа POR/PAXOS после первого
 		// создания
 		//
-//		if (sop.type != SHARD_TYPE_PART)
-//			iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "DELETE command for POR and PAXOS shards is not supported"
-//												   " (you can clean shard space and reuse it instead)");
+		if (sop.type != SHARD_TYPE_PART)
+			iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "DELETE command for POR and PAXOS shards is not supported"
+												   " (you can clean shard space and reuse it instead)");
 
 		//
 		// Команда может быть выполнена только на реплике
@@ -2145,39 +2167,41 @@ iproto_shard_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 		// В сочетании с предыдущей проверкой гарантируется, что реплика только
 		// одна и она совпадает с данным хостом
 		//
-//		if (![shard is_replica])
-//			iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "is not a replica");
+		if (![shard is_replica])
+			iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "is not a replica");
 
 		//
-		// Для PART-шардов ситуация иная. Каждый PART-шард создаётся независимо от всех
-		// остальных и, поскольку всегда является репликой, при создании читает данные с
-		// мастера типа POR или PAXOS. Поскольку шарды типа POR и PAXOS на текущий момент
-		// не удаляются, то никаких коллизий при загрузке данных начиная с SCN=1 не
-		// возникает. Поэтому PART-шарды можно безопасно удалять с инстанса. Это по сути
-		// близко к команде RESET для реплик, только без автоматического пересоздания
-		// шарда
+		// Для PART-шардов ситуация иная. Каждый PART-шард создаётся независимо
+		// от всех остальных и, поскольку всегда является репликой, при создании
+		// читает данные с мастера типа POR или PAXOS. Поскольку шарды типа POR
+		// и PAXOS на текущий момент не удаляются, то никаких коллизий при загрузке
+		// данных начиная с SCN=1 не возникает. Поэтому PART-шарды можно безопасно
+		// удалять с инстанса. Это по сути близко к команде RESET для реплик,
+		// только без автоматического пересоздания шарда
 		//
 		// Убираем все пиры из конфигурации
 		//
-//		memset (sop.peer, 0, sizeof (sop.peer));
+		memset (sop.peer, 0, sizeof (sop.peer));
 		//
-		// Фиксируем новую конфигурацию (здесь будет сделана запись в журнал, вызвана
-		// adjust_route и, поскольку данный инстанс больше не входит в список пиров -
-		// update_route (shard->id, nil, NULL))
+		// Фиксируем новую конфигурацию (здесь будет сделана запись в журнал,
+		// вызвана adjust_route и, поскольку данный инстанс больше не входит
+		// в список пиров - update_route (shard->id, nil, NULL))
 		//
-//		[recovery shard_op_alter_peer:shard sop:&sop];
+		[recovery shard_op_alter_peer:shard sop:&sop];
 		//
 		// Удаляем шард из памяти (в shard_op_alter_peer это не делается)
 		//
-//		[shard release];
+		[shard release];
 
 		//
-		// Планируем сброс снапшота, чтобы данный шард не поднимался снова при перезапуске
-		// инстанса, это может сэкономить много времени
+		// Планируем сброс снапшота, чтобы данный шард не поднимался снова
+		// при перезапуске инстанса, это может сэкономить много времени
 		//
-//		[recovery request_snapshot];
+		// FIXME: пока для отладки данный код отключёт, должно работать
+		//        без него
+		//[recovery request_snapshot];
 
-//		iproto_reply_small (_wbuf, _req, ERR_CODE_OK);
+		iproto_reply_small (_wbuf, _req, ERR_CODE_OK);
 		return;
 	}
 
