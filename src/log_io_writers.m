@@ -51,9 +51,9 @@
 #include <linux/falloc.h>
 #endif
 
-
 struct shard_state {
-	i64 scn, wet_scn;
+	i64 scn;
+	i64 wet_scn;
 	u32 run_crc;
 };
 
@@ -305,6 +305,9 @@ assign_scn (struct shard_state* _st, struct row_v12* _h)
 static void
 commit_scn (struct shard_state* _st, struct wal_reply* _reply, const struct row_v12* _row)
 {
+	//
+	// Если запись не изменяет SCN, то ничего не делаем
+	//
 	if (!scn_changer (_row->tag))
 		return;
 
@@ -318,24 +321,24 @@ commit_scn (struct shard_state* _st, struct wal_reply* _reply, const struct row_
 		struct tbuf* buf = tbuf_alloc (fiber->pool);
 		print_row (buf, _row, NULL);
 
-		panic ("SCN GAP:%"PRIi64" rows:%i row:%s", _row->scn - _st->scn, _reply->row_count, (const char*)buf->ptr);
+		panic ("row->scn:%"PRIi64" st->scn:%"PRIi64" SCN GAP(row->scn - st->scn):%"PRIi64" rows:%i row:%s",
+			   _row->scn, _st->scn, _row->scn - _st->scn, _reply->row_count, (const char*)buf->ptr);
 	}
 
 	run_crc_calc (&_st->run_crc, _row->tag, _row->data, _row->len);
 	struct run_crc_hist* row_crc = _reply->row_crc + _reply->crc_count++;
-	row_crc->scn = _row->scn;
+	row_crc->scn   = _row->scn;
 	row_crc->value = _st->run_crc;
 
-	_reply->scn = _row->scn;
-	_st->scn = _row->scn;
+	_reply->scn = _st->scn = _row->scn;
 }
 
 int
-wal_disk_writer(int fd, int cfd __attribute__((unused)), void *state, int len)
+wal_disk_writer (int fd, int cfd __attribute__((unused)), void* state, int len)
 {
-	struct wal_disk_writer_conf *conf = state;
-	WALDiskWriter *writer = [[WALDiskWriter alloc] init_conf:conf];
-	struct shard_state *st = conf->st;
+	struct wal_disk_writer_conf* conf = state;
+	WALDiskWriter* writer = [[WALDiskWriter alloc] init_conf:conf];
+	struct shard_state* st = conf->st;
 	struct request requests[BATCH_SIZE];
 	struct tbuf rbuf = TBUF(NULL, 0, fiber->pool);
 	int result = EXIT_FAILURE;
@@ -344,7 +347,7 @@ wal_disk_writer(int fd, int cfd __attribute__((unused)), void *state, int len)
 	int request_count;
 	i64 epoch = 0;
 
-	assert(sizeof(*conf) == len);
+	assert (sizeof(*conf) == len);
 
 	ev_tstamp start_time = ev_now();
 	palloc_register_gc_root(fiber->pool, &rbuf, tbuf_gc);
@@ -656,11 +659,12 @@ init_lsn:(i64)_lsn state:(id<RecoveryState>)_state
 	for (int i = 0; i < MAX_SHARD; ++i)
 	{
 		id<Shard> shard = [state shard:i];
-		if (shard == nil)
-			continue;
+		if (shard)
+		{
+			conf->st[i].scn = [shard scn];
+			conf->st[i].run_crc = [shard run_crc_log];
+		}
 
-		conf->st[i].scn = [shard scn];
-		conf->st[i].run_crc = [shard run_crc_log];
 		if (conf->st[i].scn)
 			say_info ("\tShard:%i SCN:%"PRIi64, i, conf->st[i].scn);
 	}

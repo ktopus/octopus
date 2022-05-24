@@ -659,12 +659,12 @@ partial_replica_load (va_list _ap)
 		//
 		// Если данные не удалось нормально загрузить
 		//
-		if (ret < 0)
+		if (ret == -1)
 		{
 			//
 			// Сообщаем о невозможности загрузить данные в лог, больше просто некуда
 			//
-			say_error ("can't load data for partial shard %i from master %s. See master log for details. Retry after 15 sec", shard->id, shard->peer[0]);
+			say_error ("can't load data for partial shard %i from master [%s]. See master log for details. Retry after 15 sec", shard->id, shard->peer[0]);
 
 			//
 			// Ждём 15 секунд и повторяем попытку загрузки данных
@@ -684,7 +684,7 @@ partial_replica_load (va_list _ap)
 	// После нормальной загрузки данных планируем сброс того, что
 	// загрузилось в виде снапшота
 	//
-	[recovery fork_and_snapshot];
+	fiber_create ("snapshot", fork_and_snapshot);
 
 	//
 	// Переходим в режим ожидания новых данных от мастера
@@ -763,8 +763,7 @@ remote_hot_stop
 -(id)
 free
 {
-	if (m_remote)
-		[m_remote abort_and_free];
+	[self remote_hot_stop];
 
 	return [super free];
 }

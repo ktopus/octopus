@@ -803,26 +803,21 @@ shard_alter_type:(Shard<Shard>**)_shard sop:(struct shard_op*)_sop
 shard_op_create:(int)_shard_id sop:(struct shard_op*)_sop
 {
 	//
-	// FIXME: добавить проверку, что запись о создании может сделать
-	//        только мастер для POR/PAXOS шардов и реплика, но входящая
-	//        в конфигурацию для PART шарда
-	//
-
-	//
 	// Создаём шард заданного типа и конфигурации
 	//
 	Shard<Shard>* shard = [self shard_create:_shard_id scn:1 sop:_sop];
+	assert (shard_rt[shard->id].shard == shard);
 
 	//
 	// Записываем в журнал конфигурацию шарда с тэгом создания нового шарда
 	//
-	struct wal_reply* reply = [writer submit:_sop len:sizeof (*_sop) tag:shard_create|TAG_SYS shard_id:_shard_id];
+	int count = [shard submit:_sop len:sizeof (*_sop) tag:shard_create|TAG_SYS];
 
 	//
 	// Если записать в журнал информацию о создании шарда не удалось,
 	// то отменяем создание шарда и уведомляем пользователя
 	//
-	if (reply->row_count != 1)
+	if (count != 1)
 	{
 		[shard release];
 
@@ -832,9 +827,10 @@ shard_op_create:(int)_shard_id sop:(struct shard_op*)_sop
 	//
 	// Фиксируем создание шарда
 	//
+	// Для "частичной" реплики здесь будет запущена загрузка данных с мастера
+	// с последующим сбросом снапшота (через adjust_route в remote_hot_standby)
+	//
 	[shard wal_final_row];
-
-	assert (shard_rt[shard->id].shard == shard);
 }
 
 -(void)
@@ -1240,7 +1236,8 @@ enable_local_writes
 
 	//
 	// Закрываем движок чтения локальных данных запоминая
-	// LSN последней прочитанной записи
+	// LSN последней прочитанной записи, после старта программы
+	// и начальной загрузки данных с диска он больше не нужен
 	//
 	i64 reader_lsn = [reader recover_finalize];
 	[reader free];
@@ -1293,6 +1290,27 @@ enable_local_writes
 	[self configure_wal_writer:writer_lsn];
 
 	//
+	// Для шардов, которые расположены на данном инстансе, настраиваем
+	// маршрутизацию и включаем подгрузку новых данных с мастера. Все
+	// остальные шарды удаляем из памяти, чтобы они не мешались
+	//
+	// Это необходимо и при начальной загрузке данных с мастеров при
+	// старте пустого сервера, так как обработка загруженных записей
+	// выполняется через Recovery, который не поддерживает wal_final_row
+	//
+	for (int i = 0; i < MAX_SHARD; ++i)
+	{
+		Shard* shard = [self shard:i];
+		if (shard)
+		{
+			if ([shard our_shard])
+				[shard enable_local_writes];
+			else
+				[shard release];
+		}
+	}
+
+	//
 	// Если данные были получены с других инстансов, а не загружены
 	// локально, то запускаем сброс загруженных данных на диск
 	//
@@ -1305,23 +1323,6 @@ enable_local_writes
 		// чтобы максимально быстро выйти в рабочий режим
 		//
 		fiber_create ("snapshot", fork_and_snapshot);
-	}
-
-	//
-	// Для шардов, которые расположены на данном инстансе, настраиваем
-	// маршрутизацию и включаем подгрузку новых данных с мастера. Все
-	// остальные шарды удаляем из памяти, чтобы они не мешались
-	//
-	for (int i = 0; i < MAX_SHARD; ++i)
-	{
-		Shard* shard = [self shard:i];
-		if (shard)
-		{
-			if ([shard our_shard])
-				[shard enable_local_writes];
-			else
-				[shard release];
-		}
 	}
 
 	recovery_iproto ();
@@ -1883,7 +1884,7 @@ iproto_shard_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 		//
 		// FIXME: может быть можно обойтись записью в журнал конфигурации шарда?
 		//
-		[recovery request_snapshot];
+		fiber_create ("snapshot", fork_and_snapshot);
 
 		iproto_reply_small (_wbuf, _req, ERR_CODE_OK);
 		return;
@@ -2197,9 +2198,7 @@ iproto_shard_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 		// Планируем сброс снапшота, чтобы данный шард не поднимался снова
 		// при перезапуске инстанса, это может сэкономить много времени
 		//
-		// FIXME: пока для отладки данный код отключёт, должно работать
-		//        без него
-		//[recovery request_snapshot];
+		fiber_create ("snapshot", fork_and_snapshot);
 
 		iproto_reply_small (_wbuf, _req, ERR_CODE_OK);
 		return;
@@ -2516,19 +2515,14 @@ iproto_shard_load_aux (va_list _ap)
 			// из журнала. То есть восстановить шард по последнему снапшоту и
 			// журналам мы не сможем, если не будет сохранён снапшот
 			//
-			[recovery request_snapshot];
+			fiber_create ("snapshot", fork_and_snapshot);
 		}
 		else
 		{
 			say_error ("can't load shard %d from master [%s]", shard_id, sop.peer[0]);
 
 			//
-			// Убираем шард из таблицы маршрутов
-			//
-			update_route (shard->id, nil, NULL);
-
-			//
-			// ... и удаляем его
+			// Удаляем шард
 			//
 			[shard release];
 		}
