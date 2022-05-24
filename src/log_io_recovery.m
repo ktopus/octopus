@@ -2099,12 +2099,12 @@ iproto_shard_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 		//
 		{
 			//
-			// Сохраняем текущую конфигурацию шарда
+			// Запоминаем текущую конфигурацию шарда
 			//
 			struct shard_op psop = *[shard snapshot_header];
 
 			//
-			// Меняем конфигурацию шарда на новую версию
+			// Меняем конфигурацию шарда на новую
 			//
 			[shard alter:&sop];
 
