@@ -676,6 +676,13 @@ partial_replica_load (va_list _ap)
 		ret = [shard load_from_remote];
 
 		//
+		// Если шард больше не доступен, то завершаем цикл загрузки, грузить
+		// больше нечего
+		//
+		if (![recovery shard:shard_id])
+			break;
+
+		//
 		// Если данные не удалось нормально загрузить
 		//
 		if (ret < 0)
@@ -687,29 +694,31 @@ partial_replica_load (va_list _ap)
 					   "See master log for details. Retry after 15 sec", shard->id, shard->peer[0]);
 
 			//
-			// Ждём 15 секунд и повторяем попытку загрузки данных если шард ещё
-			// доступен
+			// Ждём 15 секунд и повторяем попытку загрузки данных
 			//
-			if ([recovery shard:shard_id])
-				fiber_sleep (15.0);
+			fiber_sleep (15.0);
 		}
 	}
-	while ((ret < 0) && [recovery shard:shard_id]);
+	while (ret < 0);
 
 	//
-	// Сбрасываем режим загрузки чистичной реплики
+	// Если шард нормально загрузился
 	//
 	if ([recovery shard:shard_id])
+	{
+		//
+		// Сбрасываем режим загрузки чистичной реплики
+		//
 		shard->m_partial_replica_loading = false;
 
-	//
-	// Поскольку в цикле мы находились в режиме m_partial_replica_loading,
-	// который будет сброшен только при выходе из него, то по приходе wal_final
-	// в режим remote_hot_standby реплика не встанет и необходимо перевести её
-	// в него явно
-	//
-	if ([recovery shard:shard_id])
+		//
+		// Поскольку в цикле мы находились в режиме m_partial_replica_loading,
+		// который будет сброшен только при выходе из него, то по приходе wal_final
+		// в режим remote_hot_standby реплика не встанет и необходимо перевести её
+		// в него явно
+		//
 		[shard remote_hot_standby];
+	}
 
 	//
 	// В любом случае запускаем сброс снапшота, чтобы зафиксировать то, что в
