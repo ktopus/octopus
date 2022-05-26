@@ -298,35 +298,101 @@ struct request {
 	struct row_v12 **rows;
 };
 
+/**
+ * @brief Максимальное количество запросов для передачи
+ */
 #define BATCH_SIZE 1024
-static int flush(int fd, const struct request *requests, int count)
+
+/**
+ * @brief Записать запросы в заданный файл
+ */
+static int
+flush (int _fd, const struct request* _requests, int _count)
 {
-	struct iovec iovbuf[BATCH_SIZE], *iov = iovbuf;
-	for (int i = 0; i < count; i++) {
-		struct wal_reply *reply = requests[i].reply;
-		iov[i] = (struct iovec){ .iov_base = reply,
-					 .iov_len = reply->packet_len };
+	struct iovec iovbuf[BATCH_SIZE];
+	struct iovec* iov = iovbuf;
+
+	//
+	// Заполняем вектор данных для записи запросов в файл
+	//
+	for (int i = 0; i < _count; ++i)
+	{
+		iov[i].iov_base = _requests[i].reply;
+		iov[i].iov_len  = _requests[i].reply->packet_len;
 	}
 
-	do {
-		ssize_t r = writev(fd, iov, count);
-		if (r < 0) {
+	//
+	// Цикл записи собранного вектора в файл пока не будут
+	// отправлены все записи
+	//
+	do
+	{
+		//
+		// Начинаем запись с незаписанного остатка вектора
+		//
+		ssize_t r = writev (_fd, iov, _count);
+
+		//
+		// Ошибка записи
+		//
+		if (r < 0)
+		{
+			//
+			// Требуется повтор последней попытки записи
+			//
 			if (errno == EINTR)
 				continue;
+
 			return -1;
 		}
-		do {
-			if (iov->iov_len <= r) {
+
+		//
+		// Ищем не переданный блок данных
+		//
+		do
+		{
+			//
+			// Если размер текущего запроса меньше чем размер
+			// записанных данных
+			//
+			if (iov->iov_len <= r)
+			{
+				//
+				// Уменьшаем размер записанных данных на размер запроса
+				//
 				r -= iov->iov_len;
-				count--;
-				iov++;
-			} else {
+
+				//
+				// Уменьшаем число незаписанных запросов
+				//
+				--_count;
+
+				//
+				// Переходим к следующему запросу
+				//
+				++iov;
+			}
+			//
+			// Иначе текущий запрос ещё не весь записан
+			//
+			else
+			{
+				//
+				// Корректируем остаток запроса для записи
+				//
 				iov->iov_base += r;
-				iov->iov_len -= r;
+				iov->iov_len  -= r;
+
+				//
+				// Переходим к следующей попытки записи
+				//
 				break;
 			}
-		} while (r);
-	} while (count > 0);
+		}
+		while (r > 0);
+	}
+	while (_count > 0);
+
 	return 0;
 }
 
