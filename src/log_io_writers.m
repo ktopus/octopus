@@ -51,117 +51,235 @@
 #include <linux/falloc.h>
 #endif
 
+/**
+ * @brief Состояние шарда, которое используется при занесении
+ *        записей в журнал
+ */
 struct shard_state {
+	/**
+	 * @brief SCN шарда, зафиксированный в журнале
+	 */
 	i64 scn;
+
+	/**
+	 * @brief SCN шарда, который назначен записям ещё не скинутым
+	 *        в журнал
+	 */
 	i64 wet_scn;
+
+	/**
+	 * @brief Накопленная контрольная сумма шарда
+	 */
 	u32 run_crc;
 };
 
+/**
+ * @brief Состояние журнала
+ */
 struct wal_disk_writer_conf {
+	/**
+	 * @brief Текущий номер записи в журнале
+	 */
 	i64 lsn;
+
+	/**
+	 * @brief Состояние шардов
+	 */
 	struct shard_state st[MAX_SHARD];
 };
 
+/**
+ * @brief Подсистема управления журналами
+ */
+@interface WALDiskWriter: Object
+	{
+	@public
+		/**
+		 * @brief Номер последней успешно записанной в журнал записи
+		 */
+		i64 lsn;
 
-@interface WALDiskWriter: Object {
-@public
-	i64 lsn;
-	XLog *current_wal;	/* the WAL we'r currently reading/writing from/to */
-	XLog *wal_to_close;
-}
-- (id) init_conf:(const struct wal_disk_writer_conf *)conf_;
+		/**
+		 * @brief Текущий журнал для чтения/записи
+		 */
+		XLog* current_wal;
+
+		/**
+		 * @brief Журнал, который будет закрыт и переименован как только
+		 *        в новом журнале появится хотя бы одна запись
+		 */
+		XLog* wal_to_close;
+	}
+
+	-(id) init_conf:(const struct wal_disk_writer_conf*)_conf;
+	-(const struct row_v12*) append_row:(struct row_v12*)_row data:(const void*)_data;
+	-(int) prepare_write:(const struct shard_state*)_st;
+	-(i64) confirm_write;
 @end
 
-
 @implementation WALDiskWriter
-
-- (id)
-init_conf:(const struct wal_disk_writer_conf *)conf
+-(id)
+init_conf:(const struct wal_disk_writer_conf*)_conf
 {
 	[self init];
-	lsn = conf->lsn;
+	lsn = _conf->lsn;
+
 	return self;
 }
 
-- (const struct row_v12 *)
-append_row:(struct row_v12 *)row data:(const void *)data
+-(const struct row_v12*)
+append_row:(struct row_v12*)_row data:(const void*)_data
 {
-	row->tm = ev_now();
-	return [current_wal append_row:row data:data];
+	_row->tm = ev_now ();
+
+	return [current_wal append_row:_row data:_data];
 }
 
-- (int)
-prepare_write:(const struct shard_state *)st
+-(int)
+prepare_write:(const struct shard_state*)_st
 {
-	if (current_wal == nil) {
+	//
+	// Если журнал для записи ещё не открыт
+	//
+	if (current_wal == nil)
+	{
+		//
+		// Инициализируем SCN шардов по переданному массиву состояний
+		//
 		static i64 scn[MAX_SHARD];
-		for (int i = 0; i < MAX_SHARD; i++)
-			scn[i] = st[i].scn ? st[i].scn + 1 : 0;
+		for (int i = 0; i < MAX_SHARD; ++i)
+			scn[i] = _st[i].scn ? _st[i].scn + 1 : 0;
 
+		//
+		// Открываем журнал
+		//
 		current_wal = [wal_dir open_for_write:lsn + 1 scn:scn];
 	}
 
-        if (current_wal == nil) {
-                say_syserror("can't open wal");
-                return -1;
-        }
+	//
+	// Если журнал не удалось открыть
+	//
+	if (current_wal == nil)
+	{
+			say_syserror ("can't open wal");
+			return -1;
+	}
 
 #if HAVE_FALLOCATE && defined(FALLOC_FL_KEEP_SIZE)
-	if (current_wal->alloced < current_wal->offset + 512*1024) {
+	//
+	// Увеличиваем размер файла журнала, если его не хватает
+	//
+	if (current_wal->alloced < (current_wal->offset + 512*1024))
+	{
 		off_t old_alloced = current_wal->alloced;
-		while (current_wal->alloced < current_wal->offset + 512*1024) {
+		while (current_wal->alloced < current_wal->offset + 512*1024)
 			current_wal->alloced += 1024*1024;
-		}
-		int r = fallocate([current_wal fileno], FALLOC_FL_KEEP_SIZE, old_alloced, current_wal->alloced - old_alloced);
+
+		int r = fallocate ([current_wal fileno], FALLOC_FL_KEEP_SIZE, old_alloced, current_wal->alloced - old_alloced);
 		if (r == -1)
-			say_syserror("fallocate");
+			say_syserror ("fallocate");
 	}
 #endif
 
 	return 0;
 }
 
-- (i64)
+-(i64)
 confirm_write
 {
+	//
+	// Время последнего сброса данных на диск
+	//
 	static ev_tstamp last_flush;
 
-	if (current_wal != nil) {
+	//
+	// Если журнал для записи открыт
+	//
+	if (current_wal != nil)
+	{
+		//
+		// LSN последней подтверждённой записи в журнале
+		//
 		i64 confirmed_lsn = [current_wal confirm_write];
 
-		if (current_wal->inprogress && [current_wal rows] > 0) {
-			/* invariant: .xlog must have at least one valid row
-			   rename .xlog.inprogress to .xlog only after [confirm_write]
-			   successfully writes some rows.
-			   it's ok to discard rows on rename failure: they are not confirmed yet */
+		//
+		// Если текущий журнал находится в режиме создания и в нём уже есть
+		// хотя бы одна запись (то есть файл не пустой)
+		//
+		if (current_wal->inprogress && ([current_wal rows] > 0))
+		{
+			//
+			// invariant: .xlog must have at least one valid row rename
+			// .xlog.inprogress to .xlog only after [confirm_write]
+			// successfully writes some rows
+			//
+			// it's ok to discard rows on rename failure: they are not
+			// confirmed yet
+			//
 
-			if ([current_wal inprogress_rename] != 0) {
-				unlink(current_wal->filename);
+			//
+			// Если переименовывание файла лога из .xlog.inprogress в .xlog
+			// не удалось, то удаляем текущий файл со всеми неподтверждёнными
+			// записями, неприятно, но не смертельно
+			//
+			if ([current_wal inprogress_rename] != 0)
+			{
+				unlink (current_wal->filename);
 				[current_wal free];
 				current_wal = nil;
+
 				return lsn;
 			}
 
-			say_info("created `%s'", current_wal->filename);
+			//
+			// Здесь считаем журнал окончательно созданным
+			//
+			say_info ("created `%s'", current_wal->filename);
+
+			//
+			// Предыдущий журнал можно закрывать, произошло успешное
+			// переключение на запись в новый журнал
+			//
 			[wal_to_close free];
 			wal_to_close = nil;
 		}
 
+		//
+		// Новое значение LSN подтверждённых записей
+		//
 		lsn = confirmed_lsn;
 
-		if (cfg.wal_fsync_delay >= 0 && ev_now() - last_flush >= cfg.wal_fsync_delay) {
-			/* note: [flush] silently drops unwritten rows.
-			   it's ok here because of previous call to [confirm_write] */
-			if ([current_wal flush] < 0) {
-				say_syserror("can't flush wal");
-			} else {
-				ev_now_update();
+		//
+		// Если сконфигурирована задержка сброса буферов на диск и она истекла
+		//
+		if ((cfg.wal_fsync_delay >= 0) && ((ev_now () - last_flush) >= cfg.wal_fsync_delay))
+		{
+			//
+			// note: [flush] silently drops unwritten rows. It's ok here because
+			// of previous call to [confirm_write]
+			//
+
+			//
+			// Сбрасываем данные журнала на диск и обновляем время последней
+			// синхронизации если всё прошло нормально
+			//
+			if ([current_wal flush] < 0)
+			{
+				say_syserror ("can't flush wal");
+			}
+			else
+			{
+				ev_now_update ();
 				last_flush = ev_now();
 			}
 		}
 
-		if (cfg.rows_per_wal <= [current_wal rows] ||
-		    (lsn + 1) % cfg.rows_per_wal == 0)
+		//
+		// Если превышен лимит на количество записей на журнал, то переводим
+		// журнал в ожидание закрытия и подготавливаемся к открытию нового
+		// журнала
+		//
+		if ((cfg.rows_per_wal <= [current_wal rows]) || ((lsn + 1)%cfg.rows_per_wal == 0))
 		{
 			wal_to_close = current_wal;
 			current_wal = nil;
@@ -170,7 +288,6 @@ confirm_write
 
 	return lsn;
 }
-
 @end
 
 struct request {
@@ -254,52 +371,77 @@ request_parse(struct request *request, int row_count, struct tbuf *rbuf)
 	}
 }
 
+/**
+ * @brief Устанавливаем текущий SCN шарда по строке
+ */
 static void
-assign_scn (struct shard_state* _st, struct row_v12* _h)
+assign_scn (struct shard_state* _st, struct row_v12* _r)
 {
-	_st += _h->shard_id;
+	//
+	// Состояние шарда, к которому относится запись
+	//
+	_st += _r->shard_id;
 
-	int tag = _h->tag & TAG_MASK;
+	//
+	// Тэг записи
+	//
+	int tag = _r->tag & TAG_MASK;
 
+	//
+	// При создании и модификации шарда
+	//
 	if (unlikely ((tag == shard_create) || (tag == shard_alter)))
 	{
-		const struct shard_op* sop = (void*)_h->data;
+		//
+		// Для этих команд в записи хранится конфигурация шарда
+		//
+		const struct shard_op* sop = (void*)_r->data;
 		assert (sop->ver == 0);
 
 		//
-		// Данный шард мы видим в первый раз
+		// Данный шард мы видим в первый раз и шард размещается на
+		// данном инстансе
 		//
 		if ((_st->scn == 0) && our_shard (sop))
 		{
+			//
+			// Запоминаем контрольную сумму, которая передана в команде
+			//
 			_st->run_crc = sop->run_crc_log;
 
-			if (_h->scn)
-			{
-				_st->scn = _h->scn - 1;
-			}
+			//
+			// Если SCN записи не ноль, то SCN шарда меньше на единицу
+			//
+			if (_r->scn > 0)
+				_st->scn = _r->scn - 1;
+			//
+			// Если SCN записи ноль, то SCN шарда 1
+			//
 			else
-			{
-				_h->scn = 1;
+				_r->scn = 1;
 
-				//
-				// FIXME: сейчас нам может придти и shard_alter. Это может происходить
-				//        из-за того, что мы не прогружаем полностью журналы при начальной
-				//        загрузке данных для шарда с мастера. Поэтому при принудительной
-				//        установке мастера при сбое прошлого мастера в журнал может быть
-				//        первой записана команда shard_alter
-				//
-				// assert(tag == shard_create);
-			}
-
-			say_info ("\tshard:%i SCN:%"PRIi64, _h->shard_id, _h->scn);
+			say_info ("\tshard:%i SCN:%"PRIi64, _r->shard_id, _r->scn);
 			return;
 		}
 	}
 
-	if (_h->scn)
-		_st->wet_scn = _h->scn;
+	//
+	// Если запись содержит что-то кроме команд создания или модификации
+	// конфигурации шарда или ранее для данного шарда уже поступали
+	// команды
+	//
+
+	//
+	// Если для записи уже установлен SCN, то корректируем текущий SCN
+	// по SCN записи
+	//
+	if (_r->scn > 0)
+		_st->wet_scn = _r->scn;
+	//
+	// Иначе наоборот устаналиваем SCN записи по SCN шарда
+	//
 	else
-		_h->scn = ++_st->wet_scn;
+		_r->scn = ++_st->wet_scn;
 }
 
 static void
@@ -542,9 +684,6 @@ wal_disk_writer_input_dispatch (ev_io* _ev, int _events __attribute__((unused)))
 		r = rbuf_recv (io, 64*1024);
 	while (tbuf_free (rbuf) == 0);
 
-	//
-	// FIXME: при удалении реплики из списка пиров здесь команда падает
-	//
 	if (r == 0)
 		panic ("WAL writer connection EOF");
 

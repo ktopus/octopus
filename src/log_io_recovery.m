@@ -118,10 +118,6 @@ update_route (int _sid, Shard<Shard>* _shard, const char* _master)
 	static struct msg_void_ptr dummy_msg;
 
 	//
-	// FIXME: do a broadcast after change local destinations
-	//
-
-	//
 	// Шард, маршрут которого обновляется
 	//
 	struct shard_route* route = &shard_rt[_sid];
@@ -1832,10 +1828,6 @@ iproto_shard_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 		//
 		// ... то запускаем собственно создание шарда
 		//
-		// FIXME: Необходимо проверить как сработает для частичного шарда, так как
-		//        там будет попытка записи в журнал на реплике команды, которая не
-		//        пришла с мастера
-		//
 		[recovery shard_op_create:shard_id sop:&sop];
 
 		iproto_reply_small (_wbuf, _req, ERR_CODE_OK);
@@ -1984,10 +1976,6 @@ iproto_shard_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 		//
 		// Устанавливаем новую конфигурацию шарда
 		//
-		// FIXME: Необходимо проверить как сработает для частичного шарда, так как
-		//        там будет попытка записи в журнал на реплике команды, которая не
-		//        пришла с мастера
-		//
 		[recovery shard_op_alter_peer:shard sop:&sop];
 
 		iproto_reply_small (_wbuf, _req, ERR_CODE_OK);
@@ -2128,9 +2116,6 @@ iproto_shard_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 
 	//
 	// Обработка команды удаления шарда
-	//
-	// FIXME: с удалением PART шардов тоже что-то не так, падает в
-	//        log_io_writers.m:321
 	//
 	if (cmd == SHARD_CMD_DELETE_SHARD)
 	{
