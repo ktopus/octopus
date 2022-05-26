@@ -438,7 +438,7 @@ request_parse(struct request *request, int row_count, struct tbuf *rbuf)
 }
 
 /**
- * @brief Устанавливаем текущий SCN шарда по строке
+ * @brief Устанавливаем текущий SCN шарда по записи
  */
 static void
 assign_scn (struct shard_state* _st, struct row_v12* _r)
