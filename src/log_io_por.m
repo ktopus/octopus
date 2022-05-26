@@ -722,7 +722,7 @@ partial_replica_load (va_list _ap)
 
 	//
 	// В любом случае запускаем сброс снапшота, чтобы зафиксировать то, что в
-	// итоге загрузлось
+	// итоге загрузилось
 	//
 	fiber_create ("snapshot", fork_and_snapshot);
 }
