@@ -89,7 +89,7 @@ struct wal_disk_writer_conf {
 };
 
 /**
- * @brief Подсистема управления журналами
+ * @brief Подсистема переключения между журналами
  */
 @interface WALDiskWriter: Object
 	{
