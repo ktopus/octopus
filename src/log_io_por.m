@@ -627,9 +627,6 @@ set_feeder:(struct feeder_param*)_new
 
 /**
  * @brief Загрузить данные с мастера шарда для частичной реплики
- *
- * FIXME: здесь при невозможности загрузить данные в случае, если
- *        шард будет удалён, то программа упадёт на segfault
  */
 static void
 partial_replica_load (va_list _ap)
@@ -655,8 +652,7 @@ partial_replica_load (va_list _ap)
 	//
 	// Устанавливаем режим загрузки частичной реплики
 	//
-	if ([recovery shard:shard_id])
-		shard->m_partial_replica_loading = true;
+	shard->m_partial_replica_loading = true;
 
 	//
 	// Повторяем загрузку данных частичного шарда с мастера пока не
@@ -667,13 +663,6 @@ partial_replica_load (va_list _ap)
 	//
 	do
 	{
-		//
-		// Если в процессе загрузки по каким-либо причинам шард был удалён,
-		// то больше делать здесь нечего
-		//
-		if (![recovery shard:shard_id])
-			break;
-
 		//
 		// По завершении отдачи самого старшего снапшота feeder мастера передаст
 		// все журналы, в которых есть более поздние записи чем данные снапшота,
@@ -698,12 +687,14 @@ partial_replica_load (va_list _ap)
 					   "See master log for details. Retry after 15 sec", shard->id, shard->peer[0]);
 
 			//
-			// Ждём 15 секунд и повторяем попытку загрузки данных
+			// Ждём 15 секунд и повторяем попытку загрузки данных если шард ещё
+			// доступен
 			//
-			fiber_sleep (15.0);
+			if ([recovery shard:shard_id])
+				fiber_sleep (15.0);
 		}
 	}
-	while (ret < 0);
+	while ((ret < 0) && [recovery shard:shard_id]);
 
 	//
 	// Сбрасываем режим загрузки чистичной реплики
@@ -724,7 +715,7 @@ partial_replica_load (va_list _ap)
 	// В любом случае запускаем сброс снапшота, чтобы зафиксировать то, что в
 	// итоге загрузилось
 	//
-	fiber_create ("snapshot", fork_and_snapshot);
+	fiber_create ("snapshot/partial_replica_load", fork_and_snapshot);
 }
 
 -(void)

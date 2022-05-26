@@ -1884,7 +1884,7 @@ iproto_shard_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 		//
 		// FIXME: может быть можно обойтись записью в журнал конфигурации шарда?
 		//
-		fiber_create ("snapshot", fork_and_snapshot);
+		fiber_create ("snapshot/iproto_shard_cb(UPGRADE_DUMMY)", fork_and_snapshot);
 
 		iproto_reply_small (_wbuf, _req, ERR_CODE_OK);
 		return;
@@ -2198,7 +2198,7 @@ iproto_shard_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 		// Запускаем сброс снапшота, чтобы данный шард не поднимался снова
 		// при перезапуске инстанса, это может сэкономить много времени
 		//
-		fiber_create ("snapshot", fork_and_snapshot);
+		fiber_create ("snapshot/iproto_shard_cb(DELETE)", fork_and_snapshot);
 
 		iproto_reply_small (_wbuf, _req, ERR_CODE_OK);
 		return;
@@ -2532,7 +2532,7 @@ iproto_shard_load_aux (va_list _ap)
 			// по последнему снапшоту и журналам мы не сможем, если не будет сохранён
 			// новый локальный снапшот
 			//
-			fiber_create ("snapshot", fork_and_snapshot);
+			fiber_create ("snapshot/iproto_shard_load_aux", fork_and_snapshot);
 		}
 	}
 	//
