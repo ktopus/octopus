@@ -322,7 +322,7 @@ stat_unregister (int _base)
 	//
 	// Проверяем валидность памяти блока
 	//
-	assert((bs->name != NULL) && (bs->next_free == -2));
+	assert ((bs->name != NULL) && (bs->next_free == -2));
 
 	//
 	// Возвращаем блок статистики в список свободных блоков
@@ -356,7 +356,7 @@ stat_unregister (int _base)
 	// Очищаем память динамических блоков
 	//
 	stat_accum_destruct (&bs->current.dynamic_names);
-	for (int i = 0; i < nelem(bs->records); ++i)
+	for (int i = 0; i < nelem (bs->records); ++i)
 		stat_accum_destruct (&bs->records[i]);
 }
 
