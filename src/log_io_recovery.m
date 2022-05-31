@@ -1531,7 +1531,7 @@ request_snapshot
 	//
 	static ev_tstamp delay = 0.0;
 	if (delay == 0.0)
-		delay = getenv ("OCTOPUS_TEST") ? 0.1 : 1.0;
+		delay = getenv ("OCTOPUS_TEST") ? 0.1 : 15.0;
 
 	ev_timer_stop (&snapshot_timer);
 	ev_timer_set (&snapshot_timer, delay, 0.0);
