@@ -307,29 +307,57 @@ stat_register_any(char const *base_name, enum stat_base_type type,
 }
 
 void
-stat_unregister(int base)
+stat_unregister (int _base)
 {
-	int i;
-	struct stat_base *bs;
-	assert(base < stat_basen);
-	bs = stat_bases + base;
-	assert(bs->name != NULL && bs->next_free == -2);
+	//
+	// Индекс блока статистики должен быть в пределах распределённой
+	// под блоки памяти
+	//
+	assert (_base < stat_basen);
+
+	//
+	// Указатель на область памяти блока
+	//
+	struct stat_base* bs = stat_bases + _base;
+	//
+	// Проверяем валидность памяти блока
+	//
+	assert((bs->name != NULL) && (bs->next_free == -2));
+
+	//
+	// Возвращаем блок статистики в список свободных блоков
+	//
 	bs->next_free = stat_free;
-	stat_free = base;
-	if (bs->type == SBASE_STATIC) {
-		struct accum *v = bs->current.static_names.v;
-		for (i = 0; i < bs->current.static_names.n; i++) {
-			if (v[i].hist != NULL) {
-				free(v[i].hist);
-			}
-			free((void*)v[i].name);
+	stat_free = _base;
+
+	//
+	// Удаляем имя блока из памяти
+	//
+	free ((void*)bs->name);
+
+	//
+	// Очищаем память, распределённую под статические блоки
+	//
+	if (bs->type == SBASE_STATIC)
+	{
+		struct accum* v = bs->current.static_names.v;
+		for (int i = 0; i < bs->current.static_names.n; ++i)
+		{
+			if (v[i].hist)
+				free (v[i].hist);
+
+			free ((void*)v[i].name);
 		}
-		free(v);
+
+		free (v);
 	}
-	stat_accum_destruct(&bs->current.dynamic_names);
-	for (i = 0; i < nelem(bs->records); i++) {
-		stat_accum_destruct(&bs->records[i]);
-	}
+
+	//
+	// Очищаем память динамических блоков
+	//
+	stat_accum_destruct (&bs->current.dynamic_names);
+	for (int i = 0; i < nelem(bs->records); ++i)
+		stat_accum_destruct (&bs->records[i]);
 }
 
 static void
@@ -386,9 +414,13 @@ stat_shift_all(ev_periodic *w _unused_, int revents _unused_) {
 	for (stat_current_base=0; stat_current_base<stat_basen; stat_current_base++) {
 		struct stat_base *bs = stat_bases + stat_current_base;
 		struct stat_accum cur;
-		if (bs->name == NULL) {
+
+		//
+		// Пропускаем все блоки, которые помечены как нераспределённые
+		//
+		if (bs->next_free != -2)
 			continue;
-		}
+
 		if (bs->type == SBASE_CALLBACK) {
 			bs->cb(stat_current_base);
 		}

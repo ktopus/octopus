@@ -44,7 +44,7 @@ int stat_register_named(char const * base_name);
 int stat_register_static(char const * base_name, char const * const * opnames, size_t count);
 
 /* unregister stat */
-void stat_unregister(int base);
+void stat_unregister (int _base);
 
 /* api for named stat */
 void stat_sum_named(int base, char const * name, int len, double value);
