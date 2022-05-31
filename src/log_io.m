@@ -1912,176 +1912,249 @@ init_dirname:(const char *)dirname_
 }
 @end
 
-
+/**
+ * @brief Вывод данных записи в виде шестнадцатеричного дампа
+ */
 static void
-hexdump(struct tbuf *out, u16 tag __attribute__((unused)), struct tbuf *row)
+hexdump (struct tbuf* _out, u16 _tag __attribute__((unused)), struct tbuf* _row_data)
 {
-	tbuf_printf(out, "%s", tbuf_to_hex(row));
+	tbuf_printf (_out, "%s", tbuf_to_hex (_row_data));
 }
 
 void
-print_row(struct tbuf *buf, const struct row_v12 *row,
-	  void (*handler)(struct tbuf *out, u16 tag, struct tbuf *row))
+print_row (struct tbuf* _buf, const struct row_v12* _row, void (*_handler) (struct tbuf*, u16, struct tbuf*))
 {
-	static struct tbuf row_data;
-	row_data = TBUF(row->data, row->len, fiber->pool);
-
-	int tag = row->tag & TAG_MASK;
-	int tag_type = row->tag & ~TAG_MASK;
-	int inner_tag;
-	u64 ballot;
-	u32 value_len;
-
+	//
+	// Нужна ли печать заголовка
+	//
+	// Инициализируем один раз при первом вызове
+	//
 	static int print_header = -1;
-	if (print_header == -1) {
-		if (getenv("OCTOPUS_CAT_ROW_HEADER"))
-			print_header = atoi(getenv("OCTOPUS_CAT_ROW_HEADER"));
+	if (print_header == -1)
+	{
+		if (getenv ("OCTOPUS_CAT_ROW_HEADER"))
+			print_header = atoi (getenv ("OCTOPUS_CAT_ROW_HEADER"));
 		else
 			print_header = 1;
 	}
-	if (print_header == 1) {
-		//tbuf_printf(buf, "lsn:%" PRIi64, row->lsn);
-		tbuf_append_lit(buf, "lsn:");
-		tbuf_putl(buf, row->lsn);
-		if (row->scn != -1) {
-			//tbuf_printf(buf, " shard:%i", row->shard_id);
-			tbuf_append_lit(buf, " shard:");
-			tbuf_putu(buf, row->shard_id);
+
+	int tag      = _row->tag&TAG_MASK;
+	int tag_type = _row->tag&~TAG_MASK;
+
+	//
+	// Буфер для разбора дополнительной части данных
+	//
+	struct tbuf row_data = TBUF (_row->data, _row->len, fiber->pool);
+
+	//
+	// Если задан вывод заголовка
+	//
+	if (print_header == 1)
+	{
+		tbuf_append_lit (_buf, "lsn:");
+		tbuf_putl       (_buf, _row->lsn);
+		if (_row->scn != -1)
+		{
+			tbuf_append_lit (_buf, " shard:");
+			tbuf_putu       (_buf, _row->shard_id);
+
 			i64 rem_scn = 0;
-			memcpy(&rem_scn, row->remote_scn, 6);
-			if (rem_scn) {
-				tbuf_printf(buf, " rem_scn:%"PRIi64, rem_scn);
-				tbuf_append_lit(buf, " rem_scn:");
-				tbuf_putl(buf, rem_scn);
+			memcpy (&rem_scn, _row->remote_scn, 6);
+			if (rem_scn != 0)
+			{
+				tbuf_append_lit (_buf, " rem_scn:");
+				tbuf_putl       (_buf, rem_scn);
 			}
 		}
 
-		//tbuf_printf(buf, " scn:%" PRIi64 " tm:%.3f t:%s ",
-			    //row->scn, row->tm,
-			    //xlog_tag_to_a(row->tag));
-		tbuf_append_lit(buf, " scn:");
-		tbuf_putl(buf, row->scn);
-		tbuf_append_lit(buf, " tm:");
-		tbuf_putl(buf, row->tm);
-		tbuf_putc(buf, '.');
-		tbuf_putl(buf, (long)((row->tm-(long)row->tm)*1000));
-		tbuf_append_lit(buf, " t:");
-		tbuf_append_lit(buf, xlog_tag_to_a(row->tag));
-		tbuf_putc(buf, ' ');
+		tbuf_append_lit (_buf, " scn:");
+		tbuf_putl       (_buf, _row->scn);
+
+		tbuf_append_lit (_buf, " tm:");
+		tbuf_putl       (_buf, _row->tm);
+		tbuf_putc       (_buf, '.');
+		tbuf_putl       (_buf, (long)((_row->tm - (long)_row->tm)*1000));
+
+		tbuf_append_lit (_buf, " t:");
+		tbuf_append_lit (_buf, xlog_tag_to_a (_row->tag));
+
+		tbuf_putc(_buf, ' ');
 	}
 
-	if (!handler)
-		handler = hexdump;
+	//
+	// Если не задана функция вывода пользовательской части записи, то
+	// выводим её в виде блока памяти в шестнадцатиричном виде
+	//
+	if (!_handler)
+		_handler = hexdump;
 
-	if (tag_type != TAG_SYS) {
-		handler(buf, row->tag, &row_data);
+	//
+	// Если это не запись в системном журнале, то печатаем блок данных с
+	// помощью заданной функции и выходим
+	//
+	if (tag_type != TAG_SYS)
+	{
+		_handler (_buf, _row->tag, &row_data);
 		return;
-	} else if (!print_header) {
+	}
+
+	//
+	// Если не задана печать, то больше ничего не выводим
+	//
+	if (print_header == 0)
 		return;
-	}
 
-	switch (tag) {
-	case snap_initial:
-		if (tbuf_len(&row_data) == sizeof(u32) * 3) {
-			u32 count = read_u32(&row_data);
-			u32 log = read_u32(&row_data);
-			u32 mod = read_u32(&row_data);
-			tbuf_printf(buf, "count:%u run_crc_log:0x%08x run_crc_mod:0x%08x",
-				    count, log, mod);
-		} else if (row->scn == -1) {
-			u8 ver = read_u8(&row_data);
-			u32 count = read_u32(&row_data);
-			u32 flags = read_u32(&row_data);
-			tbuf_printf(buf, "ver:%i count:%u flags:0x%08x", ver, count, flags);
-		} else {
-			tbuf_printf(buf, "unknow format");
-		}
+	//
+	// Выводим содержимое записи в системном журнале в зависимости
+	// от тэга
+	//
+	switch (tag)
+	{
+		case snap_initial:
+			if (tbuf_len (&row_data) == sizeof (u32)*3)
+			{
+				u32 count = read_u32 (&row_data);
+				u32 log   = read_u32 (&row_data);
+				u32 mod   = read_u32 (&row_data);
 
-		break;
-	case run_crc: {
-		i64 scn = -1;
-		if (tbuf_len(&row_data) == sizeof(i64) + 2 * sizeof(u32))
-			scn = read_u64(&row_data);
-		u32 log = read_u32(&row_data);
-		(void)read_u32(&row_data); /* ignore run_crc_mod */
-		tbuf_printf(buf, "SCN:%"PRIi64 " log:0x%08x", scn, log);
-		break;
-	}
-	case shard_alter:
-	case shard_create: {
-		int ver = read_u8(&row_data);
-		if (ver != 0) {
-			tbuf_printf(buf, "unknow version: %i", ver);
+				tbuf_printf (_buf, "count:%u run_crc_log:0x%08x run_crc_mod:0x%08x", count, log, mod);
+			}
+			else if (_row->scn == -1)
+			{
+				u8  ver   = read_u8  (&row_data);
+				u32 count = read_u32 (&row_data);
+				u32 flags = read_u32 (&row_data);
+
+				tbuf_printf (_buf, "ver:%i count:%u flags:0x%08x", ver, count, flags);
+			}
+			else
+			{
+				tbuf_printf (_buf, "unknow format");
+			}
+
+			break;
+
+		case run_crc:
+		{
+			i64 scn = -1;
+			if (tbuf_len (&row_data) == sizeof (i64) + 2*sizeof (u32))
+				scn = read_u64 (&row_data);
+			u32 log = read_u32 (&row_data);
+			(void)read_u32 (&row_data); /* игнорируем run_crc_mod */
+
+			tbuf_printf (_buf, "SCN:%"PRIi64 " log:0x%08x", scn, log);
 			break;
 		}
 
-		int type = read_u8(&row_data);
-		u32 estimated_row_count = read_u32(&row_data);
-		u32 run_crc = read_u32(&row_data);
-		const char *mod_name = read_bytes(&row_data, 16);
+		case shard_alter:
+		case shard_create:
+		{
+			int ver = read_u8(&row_data);
+			if (ver != 0)
+			{
+				tbuf_printf (_buf, "unknow version: %i", ver);
+				break;
+			}
 
-		switch (tag & TAG_MASK) {
-		case shard_create: tbuf_printf(buf, "SHARD_CREATE"); break;
-		case shard_alter: tbuf_printf(buf, "SHARD_ALTER"); break;
-		default: assert(false);
-		}
-		tbuf_printf(buf, " shard_id:%i", row->shard_id);
+			u8 type                 = read_u8    (&row_data);
+			u32 estimated_row_count = read_u32   (&row_data);
+			u32 run_crc             = read_u32   (&row_data);
+			const char* mod_name    = read_bytes (&row_data, 16);
 
-		switch (type) {
-		case SHARD_TYPE_PAXOS: tbuf_printf(buf, " PAXOS"); break;
-		case SHARD_TYPE_POR: tbuf_printf(buf, " POR"); break;
-		case SHARD_TYPE_PART: tbuf_printf(buf, " PART"); break;
-		default: assert(false);
-		}
-		tbuf_printf(buf, " %s", mod_name);
-		tbuf_printf(buf, " count:%i run_crc:0x%08x", estimated_row_count, run_crc);
-		tbuf_printf(buf, " master:%s", (const char *)read_bytes(&row_data, 16));
-		while (tbuf_len(&row_data) > 0) {
-			const char *str = read_bytes(&row_data, 16);
-			if (strlen(str))
-			    tbuf_printf(buf, " repl:%s", str);
-		}
+			switch (tag & TAG_MASK)
+			{
+				case shard_create:
+					tbuf_printf (_buf, "SHARD_CREATE");
+					break;
 
-		break;
-	}
-	case shard_final:
-	case snap_final:
-	case nop:
-		break;
+				case shard_alter:
+					tbuf_printf (_buf, "SHARD_ALTER");
+					break;
 
-	case paxos_promise:
-	case paxos_nop:
-		ballot = read_u64(&row_data);
-		tbuf_printf(buf, "ballot:%"PRIx64, ballot);
-		break;
-	case paxos_accept:
-		ballot = read_u64(&row_data);
-		inner_tag = read_u16(&row_data);
-		value_len = read_u32(&row_data);
-		(void)value_len;
-		assert(value_len == tbuf_len(&row_data));
-		tbuf_printf(buf, "ballot:%"PRIx64" it:%s ", ballot, xlog_tag_to_a(inner_tag));
+				default:
+					assert (false);
+			}
 
-		switch(inner_tag & TAG_MASK) {
-		case run_crc: {
-			i64 scn = read_u64(&row_data);
-			u32 log = read_u32(&row_data);
-			(void)read_u32(&row_data); /* ignore run_crc_mod */
-			tbuf_printf(buf, "SCN:%"PRIi64 " log:0x%08x", scn, log);
+			tbuf_printf (_buf, " shard_id:%i", _row->shard_id);
+
+			switch (type)
+			{
+				case SHARD_TYPE_PAXOS:
+					tbuf_printf (_buf, " PAXOS");
+					break;
+
+				case SHARD_TYPE_POR:
+					tbuf_printf (_buf, " POR");
+					break;
+
+				case SHARD_TYPE_PART:
+					tbuf_printf (_buf, " PART");
+					break;
+
+				default:
+					assert (false);
+			}
+
+			tbuf_printf (_buf, " %s", mod_name);
+			tbuf_printf (_buf, " count:%i run_crc:0x%08x", estimated_row_count, run_crc);
+			tbuf_printf (_buf, " master:%s", (const char *)read_bytes (&row_data, 16));
+			while (tbuf_len (&row_data) > 0)
+			{
+				const char* s = read_bytes (&row_data, 16);
+				if (strlen (s))
+					tbuf_printf (_buf, " repl:%s", s);
+			}
+
 			break;
 		}
+
+		case shard_final:
+		case snap_final:
 		case nop:
 			break;
-		default:
-			handler(buf, inner_tag, &row_data);
+
+		case paxos_promise:
+		case paxos_nop:
+		{
+			u64 ballot = read_u64 (&row_data);
+			tbuf_printf (_buf, "ballot:%"PRIx64, ballot);
 			break;
 		}
-		break;
-	default:
-		handler(buf, row->tag, &row_data);
+
+		case paxos_accept:
+		{
+			u64 ballot    = read_u64 (&row_data);
+			u16 inner_tag = read_u16 (&row_data);
+			u32 value_len = read_u32 (&row_data);
+			(void)value_len; // чтобы не ругалось при сборке без assert
+			assert (value_len == tbuf_len (&row_data));
+
+			tbuf_printf (_buf, "ballot:%"PRIx64" it:%s ", ballot, xlog_tag_to_a(inner_tag));
+			switch (inner_tag&TAG_MASK)
+			{
+				case run_crc:
+				{
+					i64 scn = read_u64 (&row_data);
+					u32 log = read_u32 (&row_data);
+					(void)read_u32 (&row_data); /* игнорируем run_crc_mod */
+					tbuf_printf (_buf, "SCN:%"PRIi64 " log:0x%08x", scn, log);
+					break;
+				}
+
+				case nop:
+					break;
+
+				default:
+					_handler (_buf, inner_tag, &row_data);
+					break;
+			}
+
+			break;
+		}
+
+		default:
+			_handler (_buf, _row->tag, &row_data);
 	}
 }
-
-
 
 register_source();

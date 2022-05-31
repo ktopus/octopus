@@ -38,8 +38,8 @@ run_crc_calc (u32* _crc, u16 _tag, const void* _data, int _len)
 	int tag      = _tag & TAG_MASK;
 
 	//
-	// Учитываем при расчёте CRC32 только пользовательские данные и
-	// команды изменения конфигурации шарда
+	// Учитываем при расчёте CRC32 только команды журнала, пользовательские
+	// данные и команды изменения конфигурации шарда
 	//
 	if (((tag_type == TAG_WAL) && ((tag == wal_data) || (tag >= user_tag))) || (tag == shard_alter))
 		*_crc = crc32c (*_crc, _data, _len);

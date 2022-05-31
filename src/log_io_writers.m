@@ -481,7 +481,7 @@ assign_scn (struct shard_state* _st, struct row_v12* _r)
 			if (_r->scn > 0)
 				_st->scn = _r->scn - 1;
 			//
-			// Если SCN записи ноль, то SCN шарда 1
+			// Если SCN записи ноль или меньше, то устанавливаем её SCN в 1
 			//
 			else
 				_r->scn = 1;
@@ -868,10 +868,10 @@ init_lsn:(i64)_lsn state:(id<RecoveryState>)_state
 		{
 			conf->st[i].scn = [shard scn];
 			conf->st[i].run_crc = [shard run_crc_log];
-		}
 
-		if (conf->st[i].scn)
-			say_info ("\tShard:%i SCN:%"PRIi64, i, conf->st[i].scn);
+			if (conf->st[i].scn)
+				say_info ("\tShard:%i SCN:%"PRIi64, i, conf->st[i].scn);
+		}
 	}
 
 	wal_writer = spawn_child ("wal_writer", wal_disk_writer, nil, -1, conf, sizeof (*conf));

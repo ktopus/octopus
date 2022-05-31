@@ -635,12 +635,10 @@ abort_recv
 fetch_row
 {
 	struct tbuf* buf = NULL;
-	struct row_v12* row = NULL;
-	u32 data_crc;
-
 	switch (version)
 	{
 		case 12:
+		{
 			//
 			// Если полная запись ещё не загружена в буфер
 			//
@@ -655,14 +653,16 @@ fetch_row
 			//
 			// Подсчитываем и проверяем контрольную сумму записи
 			//
-			data_crc = crc32c (0, row_v12 (buf)->data, row_v12 (buf)->len);
+			u32 data_crc = crc32c (0, row_v12 (buf)->data, row_v12 (buf)->len);
 			if (row_v12 (buf)->data_crc32c != data_crc)
 				raise_fmt ("data crc32c mismatch");
 
 			fixup_row_v12 (row_v12 (buf));
 			break;
+		}
 
 		case 11:
+		{
 			//
 			// Если полная запись ещё не загружена в буфер
 			//
@@ -677,29 +677,30 @@ fetch_row
 			//
 			// Подсчитываем и проверяем контрольную сумму записи
 			//
-			data_crc = crc32c (0, _row_v11 (buf)->data, _row_v11 (buf)->len);
+			u32 data_crc = crc32c (0, _row_v11 (buf)->data, _row_v11 (buf)->len);
 			if (_row_v11 (buf)->data_crc32c != data_crc)
 				raise_fmt ("data crc32c mismatch");
 
 			buf = convert_row_v11_to_v12 (buf);
 			break;
+		}
 
 		default:
 			assert (false);
 	}
 
-	row = buf->ptr;
-
-	int old_ushard = fiber->ushard;
-	if (row->scn)
-		fiber->ushard = row->shard_id;
-
-	say_debug ("%s: SCN:%"PRIi64 " tag:%s", __func__, row->scn, xlog_tag_to_a (row->tag));
-	fiber->ushard = old_ushard;
+	struct row_v12* row = buf->ptr;
+	say_debug ("%s: LSN:%"PRIi64" SCN:%"PRIi64" tag:%s", __func__, row->lsn, row->scn, xlog_tag_to_a (row->tag));
 
 	//
-	// Если эта запись отправлена только для поддержания соединения в
-	// активном состоянии
+	// Feeder на мастере, если сконфигурирован, сам может отсылать команды
+	// NOP для поддержки соединения в активном режиме. Эти команды отличаются
+	// от команд NOP, отправляемых в nop_hb_writer, которые пишутся в журнал,
+	// тем, что у них всегда LSN и SCN равны нулю. Команды от Feeder'а мы
+	// просто игнорируем
+	//
+	// FIXME: я вообще не понял, зачем понадобилось два параллельных механизма
+	//        поддержки активности соединения - через Feeder и через журнал
 	//
 	if ((row->lsn == 0) && (row->scn == 0) && (row->tag == (nop|TAG_SYS)))
 		return NULL;
