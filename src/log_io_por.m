@@ -476,6 +476,9 @@ submit:(const void*)_data len:(u32)_len tag:(u16)_tag
 	// полученной записи с мастера, чтобы при восстановлении данных из журнала
 	// m_remote_scn так же был корректно восстановлен
 	//
+	// За корректный откат всех параллельно запущенных сабмитов отвечает реализация
+	// процедуры записи XLogWriter
+	//
 	struct wal_reply* reply;
 	if (!m_partial_replica)
 		reply = [recovery->writer submit:_data len:_len tag:_tag shard_id:self->id];

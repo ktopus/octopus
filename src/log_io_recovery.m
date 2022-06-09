@@ -2006,6 +2006,12 @@ iproto_shard_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 		char* peer = read_bytes (&data, 16);
 
 		//
+		// Команда смены мастера доступна только для шардов типа POR/PART
+		//
+		if ((sop.type != SHARD_TYPE_POR) && (sop.type != SHARD_TYPE_PART))
+			iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "set master supported only for POR/PART shards");
+
+		//
 		// Проверяем, что мастер задан корректно
 		//
 		if (*peer && !peer_addr (peer, PORT_PRIMARY))
@@ -2053,7 +2059,7 @@ iproto_shard_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 			[recovery shard_op_alter_peer:shard sop:&sop];
 		}
 		//
-		// Для типов POR и PAXOS
+		// Для типа POR
 		//
 		else
 		{
@@ -2155,28 +2161,18 @@ iproto_shard_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 		say_debug3 ("force master of shard %d", shard->id);
 
 		//
+		// Команда принудительной смены мастера доступна только для шардов
+		// типа POR
+		//
+		if (sop.type != SHARD_TYPE_POR)
+			iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "force set master supported only for POR shards");
+
+		//
 		// Если мастер доступен, то принудительно переназначить мастер на
 		// реплику нельзя, надо использовать команду SET_MASTER
 		//
 		if (route->proxy && (route->proxy != (void*)0x1))
 			iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "can't force shard master due master avaliability, use set_master cmd on master");
-
-		//
-		// Частичная реплика не может стать мастером!
-		//
-		if (sop.type == SHARD_TYPE_PART)
-			iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "partial replica can't be set as master");
-
-		//
-		// Реплика в режиме PAXOS не может стать мастером
-		//
-		// FIXME: данная проверка сделана в предположении, что в PAXOS кластере
-		//        переназначение мастера выполняется автоматически и не требует
-		//        ручного вмешательства или всё же может быть ручное переназначение
-		//        мастер?
-		//
-		if (sop.type == SHARD_TYPE_PAXOS)
-			iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "you can't manually set master of PAXOS shard on replica");
 
 		//
 		// Ищем свой индекс в конфигурации
@@ -2345,23 +2341,14 @@ iproto_shard_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 		// Новый тип шарда
 		//
 		char type = read_u8 (&data);
+		(void)type;
 
 		//
-		// Для POR->PAXOS - здесь смена типа означает смену алгоритма
-		// взаимодействия между мастером и репликами
+		// Смена типов POR <-> RAFT, POR <-> PAXOS, POR <-> RAFT и RAFT <-> PAXOS
+		// в принципе не возможна, так используется принципиально разный набор
+		// типов записей в журналах
 		//
-		// Обратное преобразование в общем случае невозможно, так как
-		// набор тэгов для данных в журнале для PAXOS больше и шарды
-		// типа POR их не смогут загрузить. Впрочем хорошо бы в этом
-		// убедиться, возможно их просто можно игнорировать
-		//
-		if ((sop.type == SHARD_TYPE_POR) && (type == SHARD_TYPE_PAXOS))
-		{
-			if (peer_idx (&sop, "\0") != 3)
-				iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "you can change type from POR to PAXOS only for 3-peer configuration");
-		}
-		//
-		// PART->PAXOS, PART->POR, PAXOS->PART и PAXOS->POR не поддерживаются
+		// PART<->PAXOS, PART<->POR и PART<->RAFT не поддерживаются
 		//
 		// Как корректно реализовать преобразование POR->PART я так и не придумал,
 		// каждый раз получается лажа:
@@ -2388,19 +2375,16 @@ iproto_shard_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 		//       отфильтрованных и преобразованных данных с мастера. Это гарантирует
 		//       полностью консистентный набор данных на всех инстансах кластера.
 		//
-		// В итоге я данное преобразование (POR->PART) тоже заблокировал.
+		// В итоге я заблокировал вообще все преобразования типов
 		//
-		else
-		{
-			iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "unsuported type change");
-		}
+		iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "type change is not supported");
 
 		//
 		// Перенастраиваем маршруты и пишем новую конфигурацию в журнал
 		//
-		[recovery shard_op_alter_type:shard type:type];
-
-		iproto_reply_small (_wbuf, _req, ERR_CODE_OK);
+		//[recovery shard_op_alter_type:shard type:type];
+		//
+		//iproto_reply_small (_wbuf, _req, ERR_CODE_OK);
 		return;
 	}
 
