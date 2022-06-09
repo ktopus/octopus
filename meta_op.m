@@ -588,13 +588,15 @@ box_meta_cb (struct netmsg_head* _wbuf, struct iproto* _request)
 		iproto_raise (ERR_CODE_NONMASTER, "replica is readonly");
 
 	//
-	// Блокируем изменение метаданных для сконфигурированных пространств имён
+	// Блокируем изменение структуры данных в случае, если она была загружена
+	// из конфигурационного файла
 	//
 	if (box->shard->dummy  && (tx.op != TRUNCATE))
 		iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "metadata updates are forbidden because cfg.object_space is configured");
 
 	//
-	// Если мета-информация задана в конфигурации, то её изменение не поддерживается
+	// Если структура данных задана в конфигурации, то её изменение не
+	// поддерживается (FIXME: дублирование предыдущей проверки?)
 	//
 	if (cfg.object_space  && (tx.op != TRUNCATE))
 		say_warn ("metadata updates with configured cfg.object_space");
