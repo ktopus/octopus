@@ -1025,7 +1025,7 @@ snapshot_write_rows: (XLog*)_log
 	for (int i = 1; (o = [m_index iterator_next]); ++i)
 	{
 		struct MC_Object* m = mc_o_get (o);
-		if ([_log append_row:m len:mc_o_len (m) shard:m_shard tag:MC_ADD_OR_REPLACE|TAG_SNAP] == NULL)
+		if (xlog_append_shard_data (_log, [m_shard id], [m_shard scn], MC_ADD_OR_REPLACE|TAG_SNAP, mc_o_len (m), m) == NULL)
 			return -1;
 
 		if (i%100000 == 0)
@@ -1035,7 +1035,7 @@ snapshot_write_rows: (XLog*)_log
 		}
 
 		if (i%10000 == 0)
-			[_log confirm_write];
+			xlog_confirm_write (_log);
 	}
 
 	say_info ("%s, snapshot finished", __PRETTY_FUNCTION__);
