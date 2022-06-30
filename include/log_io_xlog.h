@@ -40,18 +40,42 @@ enum row_tag {
 	user_tag = 32
 };
 
-/* two highest bit in tag encode tag type:
-   00 - invalid
-   01 - snap
-   10 - wal
-   11 - system wal */
+/**
+ * @name Тип тэга для записей журнала хранится в двух старших
+ *       битах тэга
+ *
+ * Определены следующие типы тэгов:
+ *     01 - невалидный тэг;
+ *     01 - снапшот;
+ *     10 - пользовательские данные журнала;
+ *     11 - системные данные журнала.
+ */
+/** @{*/
+/**
+ * @brief Маска для разделения тэга и его типа
+ */
+static const u16 TAG_MASK = 0x3fff;
+/**
+ * @brief Размер тэга в битах
+ */
+static const u16 TAG_SIZE = 14;
+/**
+ * @brief Запись снапшота
+ */
+static const u16 TAG_SNAP = 0x4000;
+/**
+ * @brief Пользовательские записи журнала
+ */
+static const u16 TAG_WAL = 0x8000;
+/**
+ * @brief Системные записи журнала
+ */
+static const u16 TAG_SYS = 0xc000;
+/**@}*/
 
-#define TAG_MASK 0x3fff
-#define TAG_SIZE 14
-#define TAG_SNAP 0x4000
-#define TAG_WAL 0x8000
-#define TAG_SYS 0xc000
-
+/**
+ * @brief Максиамльное количество шардов в системе
+ */
 #define MAX_SHARD 4096
 
 /**
@@ -71,7 +95,7 @@ enum row_tag {
 extern const u32 g_version_11;
 
 /**
- * @brief Версия журнала/снапшота по умолчанию
+ * @brief Версия журнала/снапшота по умолчанию (версия 12)
  */
 extern const u32 g_default_version;
 
@@ -416,7 +440,7 @@ XLog* xdir_open_for_read (XLogDir* _xdir, i64 _lsn);
 /**
  * @brief Открыть файл журнала с заданным @a _lsn для записи данных
  */
-XLog* xdir_open_for_write (XLogDir* _xdir, i64 _lsn, i64* _shard_scn_map);
+XLog* xdir_open_for_write (XLogDir* _xdir, i64 _lsn, const i64* _shard_scn_map);
 
 /**
  * @brief Максимальный @a lsn в каталоге

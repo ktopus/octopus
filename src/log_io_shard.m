@@ -481,6 +481,30 @@ wal_final_row
 		//
 		if (![self our_shard])
 		{
+			//
+			// Отсылаем журналу сообщение, что отслеживать состояние данного
+			// шарда и писать его в заголовки файлов журналов на данном
+			// инстансе больше не нужно
+			//
+			if ([recovery writer])
+			{
+				struct row_v12 row;
+				memset (&row, 0, sizeof (row));
+				row.shard_id = self->id;
+
+				struct wal_pack pack;
+				[[recovery writer] wal_pack_prepare:&pack];
+				[[recovery writer] wal_pack_append:&pack row:&row];
+				[[recovery writer] wal_pack_append:&pack data:NULL len:0];
+				const struct wal_reply* reply = [[recovery writer] wal_pack_submit:&pack];
+
+				//
+				// Запись всегда должна быть успешна и её параметры не должны
+				// измениться
+				//
+				assert ((reply->row_count == 1) && (reply->lsn == 0) && (reply->scn == 0));
+			}
+
 			[self release];
 			return;
 		}

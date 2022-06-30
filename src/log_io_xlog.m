@@ -124,6 +124,9 @@ find (int _count, const char* _type, i64 _needle, i64* _haystack, i64* _lsns)
 		// Если *haystack == 0 то вернуть последний файл, потому что мы не
 		// знаем заранее, есть ли в этом файле нужная запись или нет
 		//
+		// FIXME: проверить, надо <= или < с учётом, что сейчас в файле сохраняются
+		//        @a scn шардов, соответствущие последним добавленным в него записям
+		//
 		if (*_haystack <= _needle)
 		{
 			say_debug2 ("%s: %s:%"PRIi64 " lsn:%"PRIi64, __func__, _type, _needle, *_lsns);
@@ -2318,7 +2321,7 @@ xdir_open_for_read (XLogDir* _xdir, i64 _lsn)
 }
 
 XLog*
-xdir_open_for_write (XLogDir* _xdir, i64 _lsn, i64* _shard_scn_map)
+xdir_open_for_write (XLogDir* _xdir, i64 _lsn, const i64* _shard_scn_map)
 {
 	assert (_xdir);
 	assert (_lsn > 0);
