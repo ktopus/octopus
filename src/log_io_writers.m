@@ -512,10 +512,11 @@ pack_parse (struct pack* _pack, int _row_count, struct tbuf* _rbuf)
 	// Заполняем шаблон ответа
 	//
 	_pack->reply.packet_len = sizeof (struct wal_reply);
-	_pack->reply.row_count = 0;
-	_pack->reply.seq = read_u64 (_rbuf);
-	_pack->reply.scn = -1;
-	_pack->reply.lsn = -1;
+	_pack->reply.row_count  = 0;
+	_pack->reply.seq        = read_u64 (_rbuf);
+	_pack->reply.epoch      = -1;
+	_pack->reply.lsn        = -1;
+	_pack->reply.scn        = -1;
 
 	//
 	// Распределяем память под указатели на записи в буфере (с инициализацией
@@ -548,7 +549,7 @@ pack_parse (struct pack* _pack, int _row_count, struct tbuf* _rbuf)
  *        подтверждено успешное сохранение в журнале
  */
 static void
-commit_row (i64* _st, struct wal_reply* _reply, const struct row_v12* _row)
+commit_row (i64* _state, struct wal_reply* _reply, const struct row_v12* _row)
 {
 	//
 	// Если задано в конфигурации, то проверяем, чтобы не было "дырок" в
@@ -557,26 +558,31 @@ commit_row (i64* _st, struct wal_reply* _reply, const struct row_v12* _row)
 	// собой особый случай принудительного сброса состояния шарда в
 	// случае удаления шарда с инстанса
 	//
-	if (cfg.panic_on_scn_gap && (*_st != 0) && (_row->scn != 0) && ((_row->scn - *_st) != 1) && ((_row->scn - *_st) != 0))
+	if (cfg.panic_on_scn_gap && (*_state != 0) && (_row->scn != 0) && ((_row->scn - *_state) != 1) && ((_row->scn - *_state) != 0))
 	{
 		struct tbuf buf = TBUF (NULL, 0, fiber->pool);
 		print_row (&buf, _row, NULL);
 
 		panic ("row->scn:%"PRIi64" shard->scn:%"PRIi64" scn gap(row->scn - shard->scn):%"PRIi64" row:%s",
-				_row->scn, *_st, _row->scn - *_st, (const char*)buf.ptr);
+				_row->scn, *_state, _row->scn - *_state, (const char*)buf.ptr);
 	}
 
 	//
-	// Устанавливаем параметры ответа
+	// Устанавливаем параметры ответа - учитываем только записи
+	// с @a scn != 0
 	//
-	_reply->lsn = _row->lsn;
-	_reply->scn = _row->scn;
+	if (_row->scn != 0)
+	{
+		_reply->lsn = _row->lsn;
+		_reply->scn = _row->scn;
+	}
 
 	//
 	// Обновляем состояние шарда для сохранения в заголовке нового
-	// файла журнала
+	// файла журнала. Собственно ради этой строчки и писался код для
+	// проброса записей с @a scn == 0
 	//
-	*_st = _row->scn;
+	*_state = _row->scn;
 }
 
 /**
@@ -719,9 +725,17 @@ wlog_writer (int _fd, int _cfd __attribute__((unused)), void* _state, int _len)
 		ev_now_update ();
 
 		//
-		// Пока в буфере для пакетов есть место
+		// Всего обработано записей
 		//
 		u32 rows_appended = 0;
+		//
+		// Из них записей с @a scn == 0
+		//
+		u32 rows_0_appended = 0;
+
+		//
+		// Пока в буфере для пакетов есть место
+		//
 		for (int i = 0; i < nelem (packs); ++i)
 		{
 			//
@@ -762,7 +776,7 @@ wlog_writer (int _fd, int _cfd __attribute__((unused)), void* _state, int _len)
 				// Если данная запись должна быть сохранена в журнале, то пытаемся
 				// записать её в текущий файл журнала
 				//
-				if ((row->scn != 0) && wlog_append_row (wlog, row, row->data) == NULL)
+				if ((row->scn != 0) && (wlog_append_row (wlog, row, row->data) == NULL))
 				{
 					say_error ("append_row failed");
 					++epoch;
@@ -773,11 +787,17 @@ wlog_writer (int _fd, int _cfd __attribute__((unused)), void* _state, int _len)
 						   wlog_filename (wlog), row->shard_id, row->lsn, row->scn, xlog_tag_to_a (row->tag), row->len);
 
 				//
-				// Число сохранённых записей в журнале для пакета (это ещё не успешно
-				// сохранённые записи на диске, а только записанные в журнал, так как
-				// здесь они ещё могут болтаться в буферах программы и операционки)
+				// Число сохранённых записей в журнале для пакета и записей из него
+				// у которых @a scn == 0 (это ещё не успешно сохранённые записи на
+				// диске, а только записанные в журнал, так как здесь они ещё могут
+				// болтаться в буферах программы и операционки)
 				//
 				++pack->reply.row_count;
+				//
+				// ... из них с @a scn == 0
+				//
+				if (row->scn == 0)
+					++rows_0_appended;
 				//
 				// ... и всего
 				//
@@ -798,12 +818,17 @@ wlog_writer (int _fd, int _cfd __attribute__((unused)), void* _state, int _len)
 			continue;
 
 		//
-		// Сбрасываем все записи, добавленные в журнал на диск, если есть что
+		// Сбрасываем все записи, добавленные в журнал, на диск, если есть что
 		// сбрасывать
+		//
+		// Общее число подтверждённых записей равно количеству сброшенных на
+		// диск и количеству записей с @a scn == 0, которые всегда являются
+		// подтверждёнными, так как при их обработке не может возникнуть
+		// сбоев
 		//
 		u32 rows_confirmed = 0;
 		if (rows_appended > 0)
-			rows_confirmed = wlog_confirm (wlog) - start_lsn;
+			rows_confirmed = (wlog_confirm (wlog) - start_lsn) + rows_0_appended;
 		assert (rows_appended >= rows_confirmed);
 
 		//
@@ -819,8 +844,7 @@ wlog_writer (int _fd, int _cfd __attribute__((unused)), void* _state, int _len)
 		{
 			//
 			// Донастраиваем заголовок ответа - учитываем, что успешно может быть
-			// сохранено не более чем записано в журнал и не более чем из этого
-			// подтверждено, что сброшено на диск
+			// сохранено не более чем в итоге подтверждено
 			//
 			packs[i].reply.row_count  = MIN (rows_confirmed, packs[i].reply.row_count);
 			packs[i].reply.epoch      = epoch;
@@ -943,6 +967,14 @@ wal_pack_prepare:(struct wal_pack*)_pack
 	_pack->epoch = _pack->request->epoch;
 	_pack->fiber = fiber;
 	_pack->row   = NULL;
+
+	//
+	// Инициализируем ответ
+	//
+	reply.seq       = _pack->request->seq;
+	reply.epoch     = _pack->request->epoch;
+	reply.lsn       = -1;
+	reply.scn       = -1;
 }
 
 -(u32)
@@ -961,7 +993,8 @@ wal_pack_append:(struct wal_pack*)_pack row:(struct row_v12*)_row
 	// до процесса, который вызвал их сохранение, не доходят (они все остаются
 	// на уровне процесса записи)
 	//
-	_row->lsn           = ++lsn;
+	if (_row->scn != 0)
+		_row->lsn = ++lsn;
 	_row->data_crc32c   = 0;
 	_row->header_crc32c = 0;
 
@@ -970,7 +1003,11 @@ wal_pack_append:(struct wal_pack*)_pack row:(struct row_v12*)_row
 	// реального процесса записи в журнал и сбоев быть не может, а хранить
 	// какие-то промежуточные данные не хочется
 	//
-	reply.scn = _row->scn;
+	if (_row->scn != 0)
+	{
+		reply.lsn = _row->lsn;
+		reply.scn = _row->scn;
+	}
 
 	return WAL_PACK_MAX - _pack->request->row_count;
 }
@@ -992,6 +1029,9 @@ wal_pack_submit:(struct wal_pack*)_pack
 	assert (_pack->fiber == fiber);
 	assert (_pack->request == &request);
 
+	//
+	// Инициализируем ответ
+	//
 	reply.row_count = _pack->request->row_count;
 
 	_pack->fiber = NULL;
@@ -1257,9 +1297,11 @@ wlog_writer_recv (ev_io* _ev, int _events __attribute__((unused)))
 			{
 				//
 				// Корректируем собственный @a lsn по последней успешно сохранённой
-				// записи
+				// записи (записи с @a scn == 0 в журнале не сохраняются, поэтому
+				// для них @a lsn == -1 и их не учитываем)
 				//
-				xlog->lsn = reply->lsn;
+				if (reply->lsn != -1)
+					xlog->lsn = reply->lsn;
 
 				//
 				// ... и запускаем соответствующую нить с передачей ей ответа в качестве

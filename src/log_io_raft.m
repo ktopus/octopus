@@ -3132,7 +3132,11 @@ adjust_route
 
 	say_info ("%s: %s leader:%i %s", __func__, raft_scn_info (self), leader_id, (self->role == LEADER) ? "leader" : "");
 
-	if (recovery->writer)
+	//
+	// FIXME: реакция на то, что данный инстанс удалён из конфигурации
+	//        и шард надо удалить
+	//
+	if ([recovery writer])
 	{
 		//
 		// FIXME: шарды могут и удаляться!
