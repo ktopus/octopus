@@ -659,7 +659,10 @@ box_cat_scn (i64 _stop_scn)
 	BoxPrint*   printer = [[BoxPrint alloc] init_stop_scn:_stop_scn];
 	XLogReader* reader  = [[XLogReader alloc] init_recovery:(id)printer];
 
-	XLog* snap = [snap_dir find_with_scn:_stop_scn shard:0];
+	//
+	// FIXME: загрузка делается всегда для шарда с идентификатором 0
+	//
+	XLog* snap = xdir_find_with_scn (g_snap_dir, _stop_scn, 0);
 
 	[reader load_full:snap];
 	return 0;

@@ -43,7 +43,7 @@
 #import <mod/box/box.h>
 #import <mod/box/src-lua/moonbox.h>
 
-#import <shard.h>
+#import <log_io_shard.h>
 
 const int object_space_max_idx = MAX_IDX;
 

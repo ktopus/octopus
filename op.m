@@ -36,9 +36,9 @@
 #import <tbuf.h>
 #import <objc.h>
 #import <index.h>
-#import <shard.h>
 
 #import <log_io.h>
+#import <log_io_shard.h>
 
 #import <mod/box/meta_op.h>
 #import <mod/box/box.h>
@@ -2594,7 +2594,7 @@ box_cb (struct netmsg_head* _wbuf, struct iproto* _request)
 		// в журнал
 		//
 		if (box_submit (tx) == -1)
-			iproto_raise(ERR_CODE_UNKNOWN_ERROR, "unable write wal row");
+			iproto_raise (ERR_CODE_UNKNOWN_ERROR, "unable write wal row");
 
 		//
 		// Конструируем ответ сервера на запрос
@@ -2627,9 +2627,8 @@ box_cb (struct netmsg_head* _wbuf, struct iproto* _request)
 	{
 		//
 		// Пишем информацию в лог если для исключения задан файл исходного кода
-		// и это не src/paxos.m
 		//
-		if (e->file && (strcmp (e->file, "src/paxos.m") != 0))
+		if (e->file)
 		{
 			say_warn ("aborting txn, [%s reason:\"%s\"] at %s:%d peer:%s",
 				 [[e class] name], e->reason, e->file, e->line,

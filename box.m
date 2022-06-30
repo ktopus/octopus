@@ -35,7 +35,8 @@
 #import <objc.h>
 #import <index.h>
 #import <spawn_child.h>
-#import <shard.h>
+
+#import <log_io_shard.h>
 
 #import <mod/box/op.h>
 #import <mod/box/meta_op.h>
@@ -1585,7 +1586,7 @@ snapshot_write_rows:(XLog*)_log
 				write_i8   (buf, osp->cardinality);
 				index_conf_write (buf, &pk->conf);
 
-				if ([_log append_row:buf->ptr len:tbuf_len (buf) shard:shard tag:(CREATE_OBJECT_SPACE<<5)|TAG_SNAP] == NULL)
+				if (xlog_append_shard_data (_log, [shard id], [shard scn], (CREATE_OBJECT_SPACE<<5)|TAG_SNAP, tbuf_len (buf), buf->ptr) == NULL)
 					@throw [Error with_reason:"can't write object space configuration into snapshot"];
 			}
 
@@ -1638,7 +1639,7 @@ snapshot_write_rows:(XLog*)_log
 				tbuf_append (buf, &header, sizeof (header));
 				tbuf_append (buf, tuple_data (obj), header.data_size);
 
-				if ([_log append_row:buf->ptr len:tbuf_len (buf) shard:shard tag:snap_data|TAG_SNAP] == NULL)
+				if (xlog_append_shard_data (_log, [shard id], [shard scn], snap_data|TAG_SNAP, tbuf_len (buf), buf->ptr) == NULL)
 					@throw [Error with_reason:"can't write tuple into WAL"];
 
 				//
@@ -1682,7 +1683,7 @@ snapshot_write_rows:(XLog*)_log
 					write_i8   (buf, index->conf.n);
 					index_conf_write (buf, &index->conf);
 
-					if ([_log append_row:buf->ptr len:tbuf_len(buf) shard:shard tag:(CREATE_INDEX<<5)|TAG_SNAP] == NULL)
+					if (xlog_append_shard_data (_log, [shard id], [shard scn], (CREATE_INDEX<<5)|TAG_SNAP, tbuf_len (buf), buf->ptr) == NULL)
 						@throw [Error with_reason:"can't write index configuration into snapshot"];
 				}
 			}

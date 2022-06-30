@@ -28,6 +28,8 @@
 #import <pickle.h>
 #import <say.h>
 
+#import <log_io_shard.h>
+
 #import <mod/box/tuple_index.h>
 #import <mod/box/meta_op.h>
 
