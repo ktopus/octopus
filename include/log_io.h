@@ -174,11 +174,11 @@ bool master_of_sop (const struct shard_op* _sop, const char* _name);
 /**
  * @brief Протокол обработки записей из журнала
  *
- * Добавить сюда prepare_remote_row
+ * FIXME: может перенести сюда prepare_remote_row из Shard?
  */
 @protocol RecoverRow
 	/**
-	 * @brief Применить загруженную запись к шарду
+	 * @brief Применить запись к объекту
 	 */
 	-(void) recover_row:(struct row_v12*)_row;
 @end
@@ -333,21 +333,6 @@ bool master_of_sop (const struct shard_op* _sop, const char* _name);
 /**
  * @brief FIXME: описание
  */
-@protocol RecoveryState
-	/**
-	 * @brief FIXME: описание
-	 */
-	-(i64) lsn;
-
-	/**
-	 * @brief Запросить интерфейс шарда с заданным идентификатором
-	 */
-	-(id<Shard>) shard:(unsigned)_id;
-@end
-
-/**
- * @brief FIXME: описание
- */
 @protocol Executor
 	-(id) init;
 	/**
@@ -449,15 +434,6 @@ bool master_of_sop (const struct shard_op* _sop, const char* _name);
 	-(int) handshake:(i64)_scn;
 
 	-(const char*)error;
-@end
-
-@interface SnapWriter: Object
-	{
-		id<RecoveryState> state;
-	}
-
-	-(id) init_state:(id<RecoveryState>)_state;
-	-(int) snapshot_write;
 @end
 
 /**
@@ -740,7 +716,6 @@ enum feeder_filter_type
 		bool initial_snap;
 		bool remote_loading;
 
-		SnapWriter* snap_writer;
 		ev_timer snapshot_timer;
 
 	@public
@@ -760,13 +735,18 @@ enum feeder_filter_type
 	 */
 	/** @{*/
 	-(i64) lsn;
-	-(id<Shard>) shard:(unsigned)_shard_id;
+	-(i64) scn:(unsigned)_shard_id;
 	/** @}*/
 
 	/**
 	 * @brief Журнал для сохранения записей
 	 */
 	-(id<XLogWriter>) writer;
+
+	/**
+	 * @brief Вернуть интерфейс заданного шарда
+	 */
+	-(id<Shard>) shard:(unsigned)_id;
 
 	-(Shard<Shard>*) shard_alloc:(char)_type;
 

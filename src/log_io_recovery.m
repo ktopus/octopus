@@ -680,13 +680,13 @@ static void pending_snapshot(ev_timer *w, int events __attribute__((unused)));
 init
 {
 	[super init];
-	mbox_init(&run_crc_mbox);
-	mbox_init(&rt_notify_mbox);
+
+	mbox_init (&run_crc_mbox);
+	mbox_init (&rt_notify_mbox);
 
 	reader = [[XLogReader alloc] init_recovery:self];
-	snap_writer = [[SnapWriter alloc] init_state:self];
 
-	ev_init(&snapshot_timer, pending_snapshot);
+	ev_init (&snapshot_timer, pending_snapshot);
 	return self;
 }
 
@@ -714,18 +714,24 @@ lsn
 	return -1;
 }
 
--(id<Shard>)
-shard:(unsigned)_id
+-(i64)
+scn:(unsigned)_id
 {
 	assert (_id < nelem (shard_rt));
 
-	return shard_rt[_id].shard;
+	return [shard_rt[_id].shard scn];
 }
 
 -(id<XLogWriter>)
 writer
 {
 	return writer;
+}
+
+-(id<Shard>)
+shard:(unsigned)_id
+{
+	return shard_rt[_id].shard;
 }
 
 -(Shard<Shard>*)
@@ -1027,7 +1033,7 @@ recover_row:(struct row_v12*)_r
 			{
 				if (shard && [(id)[shard executor] respondsTo:@selector (snapshot_fold)])
 					exit ([(id)[shard executor] snapshot_fold]);
-				exit ([snap_writer snapshot_write]);
+				exit (snap_write ());
 			}
 		}
 	}
@@ -1554,7 +1560,7 @@ configure_wal_writer:(i64)_lsn
 write_initial_state
 {
 	initial_snap = true;
-	return [snap_writer snapshot_write];
+	return snap_write ();
 }
 
 -(void)
@@ -1653,7 +1659,7 @@ fork_and_snapshot
 			//
 			// Выполняем сброс снапшота на диск
 			//
-			int r = [snap_writer snapshot_write];
+			int r = snap_write ();
 
 #ifdef COVERAGE
 			__gcov_flush ();

@@ -1284,13 +1284,13 @@ raft_log_entry_mark_commited (Raft* _self, struct log_entry* _le)
 	//
 	// При коммите запись может только повышать @a scn шарда на
 	// единицу. Понижаться @a scn может только в логе до применения
-	// к шарду
+	// к шарду и, соответственно, влияния на @a scn шарда
 	//
 	assert ((_self->scn + 1) == _le->entry_scn);
 
 	//
-	// Это для того, чтобы информацию о применённых записях
-	// увидели те, кто работает с нами через общий код
+	// @a scn шарда соответствует @a scn последней записи, которая
+	// изменила его состояние
 	//
 	_self->scn = _le->entry_scn;
 
@@ -3269,7 +3269,7 @@ submit:(const void*)_data len:(u32)_len tag:(u16)_tag
 	// Новая запись в логе
 	//
 	struct log_entry *le = raft_log_entry_alloc (self, 0, self->commited->entry_scn, prev_le->prev_entry_term, prev_le->entry_scn + 1,
-											self->term, _tag, _len, _data);
+													self->term, _tag, _len, _data);
 
 	//
 	// Результат подтверждения записи кворумом

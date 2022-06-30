@@ -39,7 +39,7 @@
  * @brief Запись изменяет состояние POR-шарда
  */
 static inline bool
-shard_state_changer (u16 _tag)
+change_shard_state (u16 _tag)
 {
 	//
 	// Тип тэга
@@ -69,6 +69,8 @@ init_id:(int)_shard_id scn:(i64)_scn sop:(const struct shard_op*)_sop
 	m_feeder.filter.arg = m_feeder_param_arg;
 	if (m_type == SHARD_TYPE_PART)
 		m_partial_replica = true;
+
+	wet_scn = self->scn;
 
 	return self;
 }
@@ -167,7 +169,7 @@ snapshot_write_header:(XLog*)_snap
 	{
 		assert (sop->type == SHARD_TYPE_PART);
 
-		memcpy (row.remote_scn, &m_remote_scn, 6);
+		memcpy (row.remote_scn, &m_remote_scn, sizeof (row.remote_scn));
 	}
 
 	//
@@ -428,7 +430,7 @@ recover_row:(struct row_v12*)_row
 		//
 		// Если данная запись изменяет состояние шарда
 		//
-		if (shard_state_changer (_row->tag))
+		if (change_shard_state (_row->tag))
 		{
 			//
 			// Устанавливаем для шарда @a scn записи, которой соответствует его
@@ -460,7 +462,7 @@ recover_row:(struct row_v12*)_row
 		// Если находимся в режиме загрузки частичной реплики, то только
 		// запоминаем @a scn последней загруженной с мастера записи
 		//
-		if (shard_state_changer (_row->tag))
+		if (change_shard_state (_row->tag))
 			[self set_remote_scn:_row];
 	}
 
@@ -511,7 +513,7 @@ submit:(const void*)_data len:(u32)_len tag:(u16)_tag
 		mbox_put (&recovery->run_crc_mbox, &msg, link);
 
 	//
-	// Создаём и упаковываем запись
+	// Создаём и упаковываем запись в пакет
 	//
 	// Для частичной реплики сохраняем в записи так же m_remote_scn последней
 	// полученной записи с мастера, чтобы при восстановлении данных из журнала
@@ -520,7 +522,7 @@ submit:(const void*)_data len:(u32)_len tag:(u16)_tag
 	struct row_v12 row;
 	memset (&row, 0, sizeof (row));
 	row.shard_id = [self id];
-	row.scn      = scn + 1;
+	row.scn      = ++wet_scn;
 	row.tag      = _tag;
 	row.tm       = ev_now ();
 	if (m_partial_replica)
@@ -540,34 +542,52 @@ submit:(const void*)_data len:(u32)_len tag:(u16)_tag
 	const struct wal_reply* reply = [[recovery writer] wal_pack_submit:&pack];
 
 	//
-	// По реально сохранённым в журнале записям устанавливаем @a scn нового
-	// состояния шарда и пересчитываем контрольную сумму. С учётом того, что
-	// на submit шард выходит только в случае если данные реально могут быть
-	// применены к шарду изменение его @a scn здесь безопасно
+	// Если запись удалось успешно сохранить в журнале
 	//
-	if ((reply->row_count > 0) && (shard_state_changer (_tag)))
+	if (reply->row_count == 1)
 	{
 		//
-		// Проверяем, что для шарда, эмулирующего поведение предыдущей версии
-		// octopus, lsn должен быть равен scn (они должны представлять собой
-		// две эквивалентные монотонно возрастающие последовательности). С
-		// учётом того, что они назначаются в разных места и по разной логике
-		// это ещё и хорошо проверит согласованность этих логик
+		// Для записей, которые изменяют состояние шарда
 		//
-		assert (![self is_dummy] || (cfg.sync_scn_with_lsn && (reply->lsn == reply->scn)));
+		if (change_shard_state (_tag))
+		{
+			//
+			// Проверяем, что для шарда, эмулирующего поведение предыдущей версии
+			// octopus, @a lsn должен быть равен @a scn (они должны представлять
+			// собой две эквивалентные монотонно возрастающие последовательности).
+			// С учётом того, что они назначаются в разных места и по разной логике
+			// это ещё и хорошо проверит согласованность этих логик
+			//
+			assert (![self is_dummy] || (cfg.sync_scn_with_lsn && (reply->lsn == reply->scn)));
+
+			//
+			// Запоминаем @a scn последней записи, которая изменяет состояние
+			// шарда (в нормальном режиме без сбоев @a scn будет постепенно догонять
+			// @a wet_scn, пока все записи не будут закоммичены)
+			//
+			scn = reply->scn;
+
+			//
+			// Обновляем накопленную контрольную сумму шарда на мастере, она потом
+			// будет сброшена в журнал и сверена на репликах в нити run_crc_writer,
+			// определённой в log_io_recovery.m
+			//
+			[self update_run_crc:scn len:_len data:_data];
+		}
+	}
+	//
+	// При возникновении ошибки
+	//
+	else
+	{
+		assert ((reply->row_count == 0) && (reply->lsn == -1) && (reply->scn == -1));
 
 		//
-		// Запоминаем @a scn последней записи, которая изменила состояние
-		// шарда
+		// Поскольку записи откатываются в обратном добавлению порядке все за один
+		// раз, то мы можем просто уменьшать @a wet_scn на единицу для каждой записи
+		// никто в этот процесс отката вклиниться не может
 		//
-		scn = reply->scn;
-
-		//
-		// Обновляем накопленную контрольную сумму на мастере, она потом
-		// будет сброшена в журнал и сверена на репликах (и при этом сама
-		// тоже войдёт в накопленную контрольную сумму)
-		//
-		[self update_run_crc:scn len:_len data:_data];
+		--wet_scn;
 	}
 
 	return reply->row_count;

@@ -72,7 +72,7 @@ struct wal_disk_writer_conf
 	 * в отдельном процессе, чтобы не блокировать остальной код, и не имеет
 	 * доступа к последним изменениям глобальных переменных после запуска.
 	 */
-	i64 st[MAX_SHARD];
+	i64 state[MAX_SHARD];
 };
 
 /**
@@ -627,8 +627,8 @@ wlog_writer (int _fd, int _cfd __attribute__((unused)), void* _state, int _len)
 	say_debug("%s: configured lsn:%"PRIi64, __func__, conf->lsn);
 	for (int i = 0; i < MAX_SHARD; i++)
 	{
-		if (conf->st[i] > 0)
-			say_debug ("shard:%i scn:%"PRIi64"", i, conf->st[i]);
+		if (conf->state[i] > 0)
+			say_debug ("shard:%i scn:%"PRIi64"", i, conf->state[i]);
 	}
 
 	//
@@ -709,7 +709,7 @@ wlog_writer (int _fd, int _cfd __attribute__((unused)), void* _state, int _len)
 		//
 		// Предварительная подготовка журнала
 		//
-		if (wlog_prepare (wlog, conf->st) == -1)
+		if (wlog_prepare (wlog, conf->state) == -1)
 			++epoch;
 
 		//
@@ -834,7 +834,7 @@ wlog_writer (int _fd, int _cfd __attribute__((unused)), void* _state, int _len)
 			// журналов
 			//
 			for (int j = 0; j < packs[i].reply.row_count; ++j)
-				commit_row (conf->st + packs[i].rows[j]->shard_id, &packs[i].reply, packs[i].rows[j]);
+				commit_row (conf->state + packs[i].rows[j]->shard_id, &packs[i].reply, packs[i].rows[j]);
 
 			//
 			// Уменьшаем число успешно сохранённых записей на число сохранённых
@@ -1451,7 +1451,6 @@ wal_pack_submit:(struct wal_pack*)_pack
 XLogWriter_init:(i64)_lsn state:(id<RecoveryState>)_state
 {
 	assert (_lsn > 0);
-	assert (!([_state shard:0] && [[_state shard:0] is_dummy]) || [[_state shard:0] scn] > 0);
 
 	TAILQ_INIT (&queue);
 	lsn   = _lsn;
@@ -1471,13 +1470,9 @@ XLogWriter_init:(i64)_lsn state:(id<RecoveryState>)_state
 	conf->lsn = lsn;
 	for (int i = 0; i < MAX_SHARD; ++i)
 	{
-		id<Shard> shard = [_state shard:i];
-		if (shard)
-		{
-			conf->st[i] = [shard scn];
-			if (conf->st[i] != 0)
-				say_info ("configure shard:%i with scn:%"PRIi64, i, conf->st[i]);
-		}
+		conf->state[i] = [_state scn:i];
+		if (conf->state[i] != 0)
+			say_info ("configure shard:%i with scn:%"PRIi64, i, conf->state[i]);
 	}
 
 	//
@@ -1523,44 +1518,64 @@ xlog_writer_xlog (i64 _lsn, id<RecoveryState> _state)
 	return [[XLogWriter alloc] XLogWriter_init:_lsn state:_state];
 }
 
-@implementation SnapWriter
--(id)
-init_state:(id<RecoveryState>)_state
+int
+snap_write ()
 {
-	[self init];
-	state = _state;
-
-	return self;
-}
-
--(int)
-snapshot_write
-{
+	//
+	// Файл снапшота
+	//
 	XLog* snap;
-	i64* scn;
+
+	//
+	// Общее число записей в снапшоте
+	//
 	u32 total_rows = 0;
+
+	//
+	// Снапшот запущен для сохранения в совместимом режиме
+	//
 	bool legacy_mode = 0;
 
-	say_debug ("%s: LSN:%"PRIi64, __func__, [state lsn]);
-
-	if ([state lsn] < 0)
+	say_debug ("%s: LSN:%"PRIi64, __func__, [recovery lsn]);
+	if ([recovery lsn] < 0)
 		return -1;
 
-	scn = xcalloc (MAX_SHARD, sizeof (*scn));
+	//
+	// Формируем таблицу состояний шардов для сохранения в заголовке
+	// снапшота. Изначально все значения инициализаруются в 0
+	//
+	i64* scn = xcalloc (MAX_SHARD, sizeof (*scn));
 	for (int i = 0; i < MAX_SHARD; ++i)
 	{
-		id<Shard> shard = [state shard:i];
+		id<Shard> shard = [recovery shard:i];
 		if (!shard)
 			continue;
 
-		if ((i == 0) && [shard is_dummy])
-			legacy_mode = 1;
-
+		//
+		// Запоминаем @a scn состояния шарда
+		//
 		scn[i] = [shard scn];
+
+		//
+		// Число записей в шарде
+		//
 		total_rows += [[shard executor] snapshot_estimate];
+
+		//
+		// Вычисляем режим совместимости
+		//
+		if ((i == 0) && [shard is_dummy])
+		{
+			legacy_mode = 1;
+			break;
+		}
 	}
 
-	snap = xdir_open_for_write (g_snap_dir, [state lsn], scn);
+	//
+	// Открываем файл для сохранения снапшота с сохранением
+	// заголовка
+	//
+	snap = xdir_open_for_write (g_snap_dir, [recovery lsn], scn);
 	if (!snap)
 	{
 		say_syserror ("can't open snap for writing");
@@ -1568,129 +1583,200 @@ snapshot_write
 	}
 
 	//
-	// While saving a snapshot, snapshot name is set to <lsn>.snap.inprogress.
-	// When done, the snapshot is renamed to <lsn>.snap.
+	// Пока снапшот сохраняется его имя файла представляет собой
+	// <lsn>.snap.inprogress. После сохранения снапшота файл будет
+	// переименован в <lsn>.snap. Учитываем это при выводе сообщения
+	// в лог
 	//
-	char* filename = strdup (xlog_filename (snap));
-	char* suffix = strrchr (filename, '.');
-	*suffix = 0;
-	say_info ("saving snapshot `%s'", filename);
+	{
+		const char* snapname = xlog_filename (snap);
+		char* snapsfx = strrchr (snapname, '.');
+		say_info ("saving snapshot into %*.s'", (int)(snapsfx - snapname), snapname);
+	}
 
-	i64 snap_scn = -1;
+	//i64 snap_scn = -1;
 
+	//
+	// В режиме совместимости только нулевой шард содержит данные
+	//
 	if (legacy_mode)
 	{
-		say_info ("legacy snapshot without microsharding");
+		say_info ("legacy snapshot without multi-sharding");
 
-		struct tbuf* snap_ini = tbuf_alloc (fiber->pool);
+		struct tbuf snap_ini = TBUF (NULL, 0, fiber->pool);
 
-		tbuf_append (snap_ini, &total_rows, sizeof (total_rows));
-		u32 run_crc_log = [[state shard:0] run_crc_log];
-		tbuf_append (snap_ini, &run_crc_log, sizeof (run_crc_log));
+		//
+		// Пишем общее количество записей dummy-шарда
+		//
+		tbuf_append (&snap_ini, &total_rows, sizeof (total_rows));
+
+		//
+		// Пишем контрольную сумму dummy-шарда
+		//
+		u32 run_crc_log = [[recovery shard:0] run_crc_log];
+		tbuf_append (&snap_ini, &run_crc_log, sizeof (run_crc_log));
+
+		//
+		// Пишем заглушку для совместимости
+		//
 		u32 run_crc_mod = 0;
-		tbuf_append (snap_ini, &run_crc_mod, sizeof (run_crc_mod));
+		tbuf_append (&snap_ini, &run_crc_mod, sizeof (run_crc_mod));
 
-		if ([state lsn] == 1)
-		{
-			snap_scn = 1;
-		}
-		else
-		{
-			assert ([state shard:0]);
-
-			snap_scn = [[state shard:0] scn];
-		}
+		//
+		// Начальный @a scn снапшота
+		//
+		i64 snap_scn = ([recovery lsn] == 1) ? 1 : [[recovery shard:0] scn];
+		assert (snap_scn > 0);
 
 		//
 		// Пишем начальную запись снапшота
 		//
-		if (xlog_append_data (snap, snap_scn, snap_initial|TAG_SYS, tbuf_len (snap_ini), snap_ini->ptr) == NULL)
+		if (xlog_append_data (snap, snap_scn, snap_initial|TAG_SYS, tbuf_len (&snap_ini), snap_ini.ptr) == NULL)
 		{
 			say_error ("unable write initial row");
 			return -1;
 		}
 
-		if ([[[state shard:0] executor] snapshot_write_rows:snap] < 0)
+		//
+		// Запускаем сохранение состояния dummy-шарда в снапшот
+		//
+		if ([[[recovery shard:0] executor] snapshot_write_rows:snap] < 0)
 			return -1;
+
+		//
+		// Пишем финальную запись снапшота
+		//
+		const char end[] = "END";
+		if (xlog_append_data (snap, snap_scn, snap_final|TAG_SYS, strlen (end), end) == NULL)
+		{
+			say_error ("unable write final row");
+			return -1;
+		}
 	}
+	//
+	// В режиме мульти-шардинга сохраняем данные всех непустых шардов
+	//
 	else
 	{
-		struct tbuf* snap_ini = tbuf_alloc (fiber->pool);
+		struct tbuf snap_ini = TBUF (NULL, 0, fiber->pool);
 
+		//
+		// Пишем версию снапшота
+		//
 		u8 ver = 0;
-		tbuf_append (snap_ini, &ver, sizeof (ver));
-		tbuf_append (snap_ini, &total_rows, sizeof (total_rows));
+		tbuf_append (&snap_ini, &ver, sizeof (ver));
+
+		//
+		// Пишем общее количество записей для всех шардов
+		//
+		tbuf_append (&snap_ini, &total_rows, sizeof (total_rows));
+
+		//
+		// Пишем флаги (FIXME: для совместимости с чем?)
+		//
 		u32 flags = 0;
-		tbuf_append (snap_ini, &flags, sizeof (flags));
+		tbuf_append (&snap_ini, &flags, sizeof (flags));
 
 		//
 		// Пишем начальную запись снапшота
 		//
-		if (xlog_append_data (snap, snap_scn, snap_initial|TAG_SYS, tbuf_len (snap_ini), snap_ini->ptr) == NULL)
+		if (xlog_append_data (snap, -1, snap_initial|TAG_SYS, tbuf_len (&snap_ini), snap_ini.ptr) == NULL)
 		{
 			say_error ("unable write initial row");
 			return -1;
 		}
 
+		//
+		// Для всех шардов
+		//
 		for (int i = 0; i < MAX_SHARD; ++i)
 		{
-			Shard<Shard>* shard = [state shard:i];
+			//
+			// Шард, данные которого будем сохранять
+			//
+			id<Shard> shard = [recovery shard:i];
 			if (!shard)
 				continue;
 
+			//
+			// Пишем заголовок шарда. Здесь будет сохранена его конфигурация
+			// в виде команды shard_create с текущей конфигурацией шарда и
+			// @a scn
+			//
 			if ([shard snapshot_write_header:snap] == NULL)
 			{
 				say_error ("unable write initial row");
 				return -1;
 			}
 
+			//
+			// Сохраняем состояние шарда в виде набора записей, соответствующих
+			// текущему закоммиченному состоянию, соответствующего @a scn шарда
+			//
 			if ([[shard executor] snapshot_write_rows:snap] < 0)
 				return -1;
 
+			//
+			// Пишем закрывающую запись шарда
+			//
 			char dummy[2] = {0};
 			if (xlog_append_shard_data (snap, [shard id], [shard scn], shard_final|TAG_SYS, sizeof (dummy), dummy) == NULL)
 				return -1;
 		}
+
+		//
+		// Пишем финальную запись снапшота
+		//
+		const char end[] = "END";
+		if (xlog_append_data (snap, -1, snap_final|TAG_SYS, strlen (end), end) == NULL)
+		{
+			say_error ("unable write final row");
+			return -1;
+		}
 	}
 
-	const char end[] = "END";
-	if (xlog_append_data (snap, snap_scn, snap_final|TAG_SYS, strlen (end), end) == NULL)
-	{
-		say_error ("unable write final row");
-		return -1;
-	}
-
-	//
-	// initial snapshot in compat mode has no rows
 	//
 	// [XLog close] won't rename empty .inprogress, trick it
 	//
-	if (xlog_rows (snap) == 0)
-		xlog_append_successful (snap, 1);
+	// FIXME: вроде сейчас это уже не так, надо проверить
+	//
+	//if (xlog_rows (snap) == 0)
+	//	xlog_append_successful (snap, 1);
 
-	if (xlog_flush (snap) == -1)
-	{
-		say_syserror ("snap flush failed");
-		return -1;
-	}
-
+	//
+	// Пишем метку конца снапшота
+	//
 	if (xlog_write_eof_mark (snap) == -1)
 	{
 		say_syserror ("snap close failed");
 		return -1;
 	}
 
+	//
+	// Фиксируем данные снапшота на диске
+	//
+	if (xlog_flush (snap) == -1)
+	{
+		say_syserror ("snap flush failed");
+		return -1;
+	}
+
+	//
+	// Переименовываем файл в <lsn>.snap
+	//
 	if (xlog_inprogress_rename (snap) == -1)
 	{
 		say_syserror ("snap inprogress rename failed");
 		return -1;
 	}
 
+	//
+	// Закрываем и удаляем снапшот
+	//
 	xlog_free (snap);
 
 	say_info ("done");
 	return 0;
 }
-@end
 
 register_source();
