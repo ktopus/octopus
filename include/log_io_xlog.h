@@ -395,7 +395,7 @@ void xlog_append_successful (XLog* _xlog, size_t _bytes);
 /**
  * @brief Подтвердить запись данных в журнал
  */
-i64 xlog_confirm_write (XLog* _xlog);
+i64 xlog_confirm (XLog* _xlog);
 
 /**
  * @brief Тип файлов журналов, для хранения которых предназначен каталог

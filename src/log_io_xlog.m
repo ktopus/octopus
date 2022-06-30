@@ -748,15 +748,11 @@ int
 xlog_flush (XLog* _xlog)
 {
 	assert (_xlog);
+	assert (_xlog->wet_rows == 0);
 
 	if (fflush (_xlog->fd) < 0)
 	{
 		say_syserror ("fflush");
-		//
-		// prevent silent drop of wet rows.
-		// it's required to call [confirm_write] in case of wet file
-		//
-		assert (_xlog->wet_rows == 0);
 		return -1;
 	}
 
@@ -1318,7 +1314,7 @@ xlog_append_successful (XLog* _xlog, size_t _bytes)
  * @brief Подтвердить запись данных в журнал
  */
 i64
-xlog_confirm_write (XLog* _xlog)
+xlog_confirm (XLog* _xlog)
 {
 	assert (_xlog);
 	assert (_xlog->next_lsn != 0);
