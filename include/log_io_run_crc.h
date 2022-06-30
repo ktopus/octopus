@@ -23,14 +23,19 @@
  * OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
  * SUCH DAMAGE.
  */
+#ifndef __LOG_IO_RUN_CRC_H
+#define __LOG_IO_RUN_CRC_H
+
+#include <config.h>
+#include <iproto.h>
 
 /**
  * @brief Запись в истории расчёта контрольных сумм
  */
-struct run_crc_hist
+struct run_crc_entry
 {
 	/**
-	 * @brief SCN до которого расчитана данная контрольная сумма
+	 * @brief SCN до которого рассчитана данная контрольная сумма
 	 */
 	i64 scn;
 
@@ -50,7 +55,7 @@ struct run_crc
 	 *
 	 * Размер буфера должен быть больше чем cfg.wal_writer_inbox_size
 	 */
-	struct run_crc_hist hist[512];
+	struct run_crc_entry hist[512];
 
 	/**
 	 * @brief Общий счётчик сохранённых в буфере контрольных сумм
@@ -85,7 +90,7 @@ void run_crc_calc (u32* _crc, u16 _tag, const void* _data, int _len);
  * @param[inout] _run_crc история расчёта/сверки контрольных сумм
  * @param[in] _entry новая запись, которую надо сохранить в истории
  */
-void run_crc_record (struct run_crc* _run_crc, struct run_crc_hist _entry);
+void run_crc_record (struct run_crc* _run_crc, struct run_crc_entry _entry);
 
 /**
  * @brief Выполнить проверку контрольной суммы, сохранённой в журнале по
@@ -96,5 +101,16 @@ void run_crc_record (struct run_crc* _run_crc, struct run_crc_hist _entry);
  */
 void run_crc_verify (struct run_crc* _run_crc, struct tbuf* _buf);
 
+/**
+ * @brief Время, прошедшее с момента последней сверки накопленной
+ *        контрольной суммы
+ */
 ev_tstamp run_crc_lag (struct run_crc* _run_crc);
+
+/**
+ * @brief Статус сверки накопленных контрольных сумм в текстовом
+ *        представлении
+ */
 const char* run_crc_status (struct run_crc* _run_crc);
+
+#endif

@@ -24,14 +24,27 @@
  * SUCH DAMAGE.
  */
 #import <util.h>
-#import <log_io.h>
-#import <shard.h>
+#import <iproto.h>
 #import <say.h>
 #import <tbuf.h>
-#import <paxos.h>
+
 #import <cfg/defs.h>
 
+#import <log_io.h>
+#import <log_io_shard.h>
+
 @implementation Shard
+-(void)
+recover_row:(struct row_v12*)_row
+{
+	(void)_row;
+
+	//
+	// Реализуется в субклассах
+	//
+	abort ();
+}
+
 -(int)
 id
 {
@@ -118,32 +131,33 @@ shard_info(Shard *shard, struct tbuf *buf)
 }
 
 void
-route_info(const struct shard_route *route, struct tbuf *buf)
+route_info (const struct shard_route* route, struct tbuf* buf)
 {
-	tbuf_printf(buf, "mode: ");
-	if (route->shard == nil && route->proxy == nil) {
-		tbuf_printf(buf, "NONE");
-	} else if (route->shard && route->shard->loading) {
-		tbuf_printf(buf, "LOADING");
-	} else if (route->shard && route->shard->dummy) {
-		tbuf_printf(buf, "LEGACY");
-	} else if (route->shard && route->shard->executor == nil) {
-		tbuf_printf(buf, "INVALID");
-	} else if (route->shard && route->proxy) {
-		tbuf_printf(buf, "PARTIAL_PROXY");
-	} else if (route->proxy) {
-		tbuf_printf(buf, "PROXY");
-	} else {
-		tbuf_printf(buf, "LOCAL");
+	tbuf_printf (buf, "mode: ");
+
+	if ((route->shard == nil) && (route->proxy == NULL))
+		tbuf_printf (buf, "NONE");
+	else if (route->shard && route->shard->loading)
+		tbuf_printf (buf, "LOADING");
+	else if (route->shard && route->shard->dummy)
+		tbuf_printf (buf, "LEGACY");
+	else if (route->shard && route->shard->executor == nil)
+		tbuf_printf (buf, "INVALID");
+	else if (route->shard && route->proxy)
+		tbuf_printf (buf, "PARTIAL_PROXY");
+	else if (route->proxy)
+		tbuf_printf (buf, "PROXY");
+	else
+		tbuf_printf (buf, "LOCAL");
+
+	if (route->shard && !route->shard->loading)
+	{
+		tbuf_printf (buf, ", ");
+		shard_info (route->shard, buf);
 	}
 
-	if (route->shard && !route->shard->loading) {
-		tbuf_printf(buf, ", ");
-		shard_info(route->shard, buf);
-	}
-
-	if (route->proxy && route->proxy != (void *)0x1)
-		tbuf_printf(buf, ", proxy_addr: '%s'", net_sin_name(&route->proxy->ts.daddr));
+	if (route->proxy && (route->proxy != (void *)0x1))
+		tbuf_printf (buf, ", proxy_addr: '%s'", net_sin_name (&route->proxy->ts.daddr));
 }
 
 void
@@ -174,10 +188,12 @@ free
 }
 
 - (void)
-set_executor:(id)executor_
+set_executor:(id)_executor
 {
-	executor = executor_;
-	[executor set_shard:self];
+	executor = _executor;
+
+	if (executor)
+		[executor set_shard:self];
 }
 
 -(id)
@@ -250,27 +266,32 @@ alter:(struct shard_op*)_sop
 -(struct shard_op*)
 snapshot_header
 {
-	static struct shard_op op;
+	static struct shard_op sop;
 
-	memset (&op, 0, sizeof (op));
-	op.ver         = 0;
-	op.type        = m_type;
-	op.row_count   = [executor snapshot_estimate];
-	op.run_crc_log = m_run_crc_log;
-	strncpy (op.mod_name, [[(id)executor class] name], 16);
+	memset (&sop, 0, sizeof (sop));
+	sop.ver         = 0;
+	sop.type        = m_type;
+	sop.row_count   = [executor snapshot_estimate];
+	sop.run_crc_log = m_run_crc_log;
+	strncpy (sop.mod_name, [[(id)executor class] name], 16);
 
 	for (int i = 0; i < nelem (peer) && peer[i]; ++i)
-		strncpy (op.peer[i], peer[i], sizeof (op.peer[i]));
+		strncpy (sop.peer[i], peer[i], sizeof (sop.peer[i]));
 
-	return &op;
+	return &sop;
 }
 
 -(const struct row_v12*)
 snapshot_write_header:(XLog*)_snap
 {
-	struct shard_op sop = *[self snapshot_header];
+	(void)_snap;
 
-	return [_snap append_row:&sop len:sizeof (sop) shard:self tag:shard_create|TAG_SYS];
+	//
+	// Реализуется в субклассах
+	//
+	abort ();
+
+	return NULL;
 }
 
 -(int)
@@ -280,6 +301,9 @@ submit:(const void*)_data len:(u32)_len tag:(u16)_tag
 	(void)_len;
 	(void)_tag;
 
+	//
+	// Реализуется в субклассах
+	//
 	abort ();
 }
 
@@ -292,7 +316,7 @@ submit_run_crc
 	struct tbuf* b = tbuf_alloc (fiber->pool);
 
 	//
-	// Добавляем в буфер текущий SCN шарда (до него просчитана
+	// Добавляем в буфер текущий @a scn шарда (до него просчитана
 	// контрольная сумма)
 	//
 	tbuf_append (b, &scn, sizeof (scn));
@@ -314,27 +338,41 @@ submit_run_crc
 	return [self submit:b->ptr len:tbuf_len(b) tag:run_crc|TAG_SYS];
 }
 
-- (void)
-update_run_crc:(const struct wal_reply*)_reply
+-(void)
+set_run_crc:(u32)_crc
 {
 	//
-	// Для всех записей, сохранённых в журнале
+	// Устанавливаем новое значение накопленной контрольной суммы
 	//
-	for (int i = 0; i < _reply->crc_count; ++i)
-	{
-		//
-		// Запоминаем контрольную сумму посчитанную для последней записи
-		//
-		m_run_crc_log = _reply->row_crc[i].value;
+	m_run_crc_log = _crc;
 
-		//
-		// Запоминаем историю контрольных сумм
-		//
-		run_crc_record (&m_run_crc_state, _reply->row_crc[i]);
-	}
+	//
+	// Сбрасываем буфер накопленных контрольных сумм для сверки
+	//
+	memset (&m_run_crc_state, 0, sizeof (m_run_crc_state));
 }
 
-- (void)
+-(void)
+update_run_crc:(i64)_scn len:(u32)_len data:(const void*)_data
+{
+	//
+	// Пересчитываем накопленную контрольную сумму с учётом новых данных
+	//
+	run_crc_calc (&m_run_crc_log, 0, _data, _len);
+
+	//
+	// Сохраняем контрольную сумму в истории для сверки
+	//
+	run_crc_record (&m_run_crc_state, (struct run_crc_entry){.scn = _scn, .value = m_run_crc_log});
+}
+
+-(void)
+run_crc_verify:(struct tbuf*) _buf
+{
+	run_crc_verify (&m_run_crc_state, _buf);
+}
+
+-(void)
 status_update:(const char *)fmt, ...
 {
 	char buf[sizeof(m_status_buf)];
@@ -403,11 +441,11 @@ master_of_shard:(const char*)_name
 -(bool)
 is_replica
 {
-	abort ();
-
 	//
 	// Реализуется в субклассах
 	//
+	abort ();
+
 	return false;
 }
 
@@ -503,7 +541,6 @@ prepare_remote_row:(struct row_v12*)_row offt:(int)_offt
 	return 1;
 }
 @end
-
 
 @implementation DefaultExecutor
 - (id)

@@ -23,20 +23,12 @@
  * OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
  * SUCH DAMAGE.
  */
+#ifndef LOG_IO_SHARD_H
+#define LOG_IO_SHARD_H
 
-#ifndef SHARD_H
-#define SHARD_H
+#import <log_io.h>
 
-#include <util.h>
-#import <run_crc.h>
-
-#define MAX_SHARD 4096
-
-@class XLog;
-@protocol Shard;
-@protocol Executor;
-
-@interface Shard: Object
+@interface Shard : Object<Shard>
 	{
 		/**
 		 * @brief Счётчик ссылок на шард
@@ -119,7 +111,9 @@
 		char peer[5][16];
 	}
 
-	-(id) init_id:(int)shard_id scn:(i64)scn_ sop:(const struct shard_op *)sop;
+	-(id) init_id:(int)_shard_id scn:(i64)_scn sop:(const struct shard_op*)_sop;
+
+	-(void) recover_row:(struct row_v12*)_row;
 
 	-(int) id;
 	-(i64) scn;
@@ -167,10 +161,33 @@
 	-(i64) handshake_scn;
 	-(int) load_from_remote;
 	-(int) prepare_remote_row:(struct row_v12*)row offt:(int)offt;
-	-(void) update_run_crc:(const struct wal_reply*)reply;
+
+	/**
+	 * @brief Задать начальное значение накопленной контрольной сумму шарда
+	 */
+	-(void) set_run_crc:(u32)_crc;
+
+	/**
+	 * @brief Пересчитать накопленную контрольную сумму для заданных
+	 *        данных
+	 */
+	-(void) update_run_crc:(i64)_scn len:(u32)_len data:(const void*)_data;
+
+	/**
+	 * @brief Сверить пришедшую контрольную сумму с локальной
+	 */
+	-(void) run_crc_verify:(struct tbuf*) _buf;
 @end
 
-enum shard_type { SHARD_TYPE_POR, SHARD_TYPE_PAXOS, SHARD_TYPE_PART } ;
+/**
+ * @brief Типы шардов
+ */
+enum shard_type
+{
+	SHARD_TYPE_POR,
+	SHARD_TYPE_RAFT,
+	SHARD_TYPE_PART
+} ;
 
 /**
  * @brief Запись в таблице маршрутизации с данными заданного шарда

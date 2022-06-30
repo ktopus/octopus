@@ -53,7 +53,7 @@ contains_full_row_v12 (const struct tbuf* _b)
 static bool
 contains_full_row_v11 (const struct tbuf* _b)
 {
-	return (tbuf_len (_b) >= sizeof (struct _row_v11)) && (tbuf_len (_b) >= (sizeof (struct _row_v11) + _row_v11 (_b)->len));
+	return (tbuf_len (_b) >= sizeof (struct _row_v11)) && (tbuf_len (_b) >= (sizeof (struct _row_v11) + row_v11 (_b)->len));
 }
 
 bool
@@ -532,7 +532,7 @@ handshake:(i64)_scn
 			goto err;
 	}
 
-	if ((version != default_version) && (version != version_11))
+	if ((version != g_default_version) && (version != g_version_11))
 	{
 		snprintf (errbuf, sizeof (errbuf), "unknown remote version");
 		goto err;
@@ -666,19 +666,19 @@ fetch_row
 			//
 			// Если полная запись ещё не загружена в буфер
 			//
-			if (!contains_full_row_v11(&rbuf))
+			if (!contains_full_row_v11 (&rbuf))
 					return NULL;
 
 			//
 			// Отрезаем полную запись из буфера в отдельный буфер
 			//
-			buf = tbuf_split (&rbuf, sizeof (struct _row_v11) + _row_v11 (&rbuf)->len);
+			buf = tbuf_split (&rbuf, sizeof (struct _row_v11) + row_v11 (&rbuf)->len);
 
 			//
 			// Подсчитываем и проверяем контрольную сумму записи
 			//
-			u32 data_crc = crc32c (0, _row_v11 (buf)->data, _row_v11 (buf)->len);
-			if (_row_v11 (buf)->data_crc32c != data_crc)
+			u32 data_crc = crc32c (0, row_v11 (buf)->data, row_v11 (buf)->len);
+			if (row_v11 (buf)->data_crc32c != data_crc)
 				raise_fmt ("data crc32c mismatch");
 
 			buf = convert_row_v11_to_v12 (buf);

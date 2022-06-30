@@ -51,10 +51,14 @@ follow_dir (ev_timer* _w, int _events __attribute__((unused)))
 
 	tick = 5;
 
-	say_debug2 ("%s: current_wal:%s", __func__, reader->current_wal ? reader->current_wal->filename : NULL);
+	say_debug2 ("%s: current_wal:%s", __func__, reader->current_wal ? xlog_filename (reader->current_wal) : NULL);
 
 	[reader recover_remaining_wals];
-	[reader->current_wal follow:follow_file data:reader];
+
+	//
+	// Настраиваемся отслеживать добавление записей в журнал
+	//
+	xlog_follow (reader->current_wal, follow_file, reader);
 }
 
 static void
@@ -62,13 +66,13 @@ follow_file (ev_stat* _w, int _events __attribute__((unused)))
 {
 	XLogReader* reader = _w->data;
 
-	say_debug2 ("%s: current_wal:%s", __func__, reader->current_wal ? reader->current_wal->filename : NULL);
+	say_debug2 ("%s: current_wal:%s", __func__, reader->current_wal ? xlog_filename (reader->current_wal) : NULL);
 
 	[reader recover_row_stream:reader->current_wal];
 
-	if ([reader->current_wal eof])
+	if (xlog_eof (reader->current_wal))
 	{
-		say_info ("done `%s' LSN:%"PRIi64, reader->current_wal->filename, [reader lsn]);
+		say_info ("done `%s' LSN:%"PRIi64, xlog_filename (reader->current_wal), [reader lsn]);
 
 		[reader close_current_wal];
 		follow_dir (&(struct ev_timer){.data = reader}, 0);
@@ -109,9 +113,9 @@ recover_row_stream:(XLog*)_stream
 		// Если это каталог снапшотов, то проверяем и пропускаем
 		// первую запись
 		//
-		if (_stream->dir == snap_dir)
+		if (xlog_dir (_stream) == g_snap_dir)
 		{
-			row = [_stream fetch_row];
+			row = xlog_fetch_row (_stream);
 			if (row && ((row->tag & TAG_MASK) == snap_initial))
 			{
 				struct tbuf row_data = TBUF(row->data, row->len, NULL);
@@ -141,7 +145,7 @@ recover_row_stream:(XLog*)_stream
 			//
 			// Находим запись, LSN которой больше LSN ранее обработанных записей
 			//
-			while ((row = [_stream fetch_row]))
+			while ((row = xlog_fetch_row (_stream)))
 			{
 				if (row->lsn > lsn)
 					break;
@@ -151,7 +155,7 @@ recover_row_stream:(XLog*)_stream
 		//
 		// Загружаем все новые записи
 		//
-		for (; row; row = [_stream fetch_row])
+		for (; row; row = xlog_fetch_row (_stream))
 		{
 			//
 			// Запускаем обработку записи глобальным обработчиком
@@ -229,7 +233,7 @@ recover_snap:(XLog*)_snap
 			//
 			// LSN последнего снапшота
 			//
-			i64 snap_lsn = [snap_dir greatest_lsn];
+			i64 snap_lsn = xdir_greatest_lsn (g_snap_dir);
 
 			//
 			// Если такого нет, то что-то не так с настройками или
@@ -247,28 +251,28 @@ recover_snap:(XLog*)_snap
 			//
 			// Открываем последний снапшот
 			//
-			_snap = [snap_dir open_for_read:snap_lsn];
+			_snap = xdir_open_for_read (g_snap_dir, snap_lsn);
 			if (_snap == nil)
 				raise_fmt ("can't find/open snapshot");
 		}
 
-		say_info ("recover from `%s'", _snap->filename);
+		say_info ("recover from `%s'", xlog_filename (_snap));
 
 		//
 		// Проверяем параметры конфигурации, необходимые при загрузке из старых
-		// v11 снапшотов
+		// версий снапшотов
 		//
-		bool legacy_snap = ![_snap isKindOf:[XLog12 class]];
+		bool legacy_snap = (xlog_version (_snap) < g_default_version);
 		if (legacy_snap && !cfg.sync_scn_with_lsn)
-			panic ("sync_scn_with_lsn is required when loading from v11 snapshots");
+			panic ("sync_scn_with_lsn is required when loading from legacy snapshots");
 
-		lsn = _snap->lsn;
+		lsn = xlog_lsn (_snap);
 
 		//
 		// Для старых снапшотов v11 имитируем начало снапшота
 		//
 		if (legacy_snap)
-			[recovery recover_row:dummy_row (_snap->lsn, _snap->lsn, snap_initial|TAG_SYS)];
+			[recovery recover_row:dummy_row (xlog_lsn (_snap), xlog_lsn (_snap), snap_initial|TAG_SYS)];
 
 		//
 		// Загружаем снапшот
@@ -281,21 +285,21 @@ recover_snap:(XLog*)_snap
 		// Для них scn == lsn из имени файла
 		//
 		if (legacy_snap)
-			[recovery recover_row:dummy_row (_snap->lsn, _snap->lsn, snap_final|TAG_SYS)];
+			[recovery recover_row:dummy_row (xlog_lsn (_snap), xlog_lsn (_snap), snap_final|TAG_SYS)];
 
 		//
 		// Если снапшот не был полностью загружен
 		//
-		if (![_snap eof])
+		if (!xlog_eof (_snap))
 			raise_fmt ("unable to fully read snapshot");
 
-		say_info ("close `%s' LSN:%"PRIi64, _snap->filename, lsn);
+		say_info ("close `%s' LSN:%"PRIi64, xlog_filename (_snap), lsn);
 	}
 	@finally
 	{
 		palloc_cutoff (fiber->pool);
 
-		[_snap free];
+		xlog_free (_snap);
 		_snap = nil;
 	}
 
@@ -315,12 +319,12 @@ close_current_wal
 	if (current_wal == nil)
 		return;
 
-	if (![current_wal eof])
-		say_warn ("WAL `%s' wasn't correctly closed", current_wal->filename);
+	if (!xlog_eof (current_wal))
+		say_warn ("WAL `%s' wasn't correctly closed", xlog_filename (current_wal));
 
-	say_info ("close `%s' LSN:%"PRIi64, current_wal->filename, lsn);
+	say_info ("close `%s' LSN:%"PRIi64, xlog_filename (current_wal), lsn);
 
-	[current_wal free];
+	xlog_free (current_wal);
 	current_wal = nil;
 }
 
@@ -329,9 +333,9 @@ open_next_wal
 {
 	[self close_current_wal];
 
-	current_wal = [wal_dir open_for_read:(lsn + 1)];
-	if (current_wal != nil)
-		say_info ("recover from `%s'", current_wal->filename);
+	current_wal = xdir_open_for_read (g_wal_dir, lsn + 1);
+	if (current_wal)
+		say_info ("recover from `%s'", xlog_filename (current_wal));
 	return current_wal;
 }
 
@@ -345,7 +349,7 @@ recover_remaining_wals
 
 	say_debug ("%s: LSN:%"PRIi64, __func__, lsn);
 
-	i64 wal_greatest_lsn = [wal_dir greatest_lsn];
+	i64 wal_greatest_lsn = xdir_greatest_lsn (g_wal_dir);
 	if (wal_greatest_lsn == -1)
 		raise_fmt ("wal_dir reading failed");
 
@@ -354,7 +358,7 @@ recover_remaining_wals
 	//
 	if (current_wal != nil)
 	{
-		say_debug ("%s: current_wal:%s", __func__, current_wal->filename);
+		say_debug ("%s: current_wal:%s", __func__, xlog_filename (current_wal));
 		[self recover_row_stream:current_wal];
 	}
 
@@ -382,13 +386,13 @@ recover_remaining_wals
 -(i64)
 load_full:(XLog*)_preferred_snap
 {
-	if (([wal_dir greatest_lsn] == 0) && ([snap_dir greatest_lsn] == 0))
+	if ((xdir_greatest_lsn (g_wal_dir) == 0) && (xdir_greatest_lsn (g_snap_dir) == 0))
 	{
 		say_info ("local state is empty: no snapshot and xlog found");
 		return 0;
 	}
 
-	say_debug ("snap greatest LSN:%"PRIi64 ", wal greatest LSN:%"PRIi64, [snap_dir greatest_lsn], [wal_dir greatest_lsn]);
+	say_debug ("snap greatest LSN:%"PRIi64 ", wal greatest LSN:%"PRIi64, xdir_greatest_lsn (g_snap_dir), xdir_greatest_lsn (g_wal_dir));
 
 	say_info ("local full recovery start");
 	if ([(id)recovery respondsTo:@selector(status_update:)])
@@ -404,18 +408,18 @@ load_full:(XLog*)_preferred_snap
 	// Ищем минимальный журнал, LSN которого меньше прочитанного из снапшота
 	// и загружаем данные начиная с него
 	//
-	current_wal = [wal_dir find_with_lsn:(lsn + 1)];
+	current_wal = xdir_find_with_lsn (g_wal_dir, lsn + 1);
 	if (current_wal != nil)
-		say_info ("recover from `%s'", current_wal->filename);
+		say_info ("recover from `%s'", xlog_filename (current_wal));
 	[self recover_remaining_wals];
 	say_info ("WALs recovered, LSN:%"PRIi64, lsn);
 
 	//
 	// Проверяем, что из журналов были загружены дополнительные данные
 	//
-	if ((snap_lsn == lsn) && (current_wal != nil) && ([current_wal last_read_lsn] < snap_lsn))
+	if ((snap_lsn == lsn) && (current_wal != nil) && (xlog_last_read_lsn (current_wal) < snap_lsn))
 		raise_fmt ("last WAL is missing or truncated: snapshot LSN:%"PRIi64" > last WAL row LSN:%"PRIi64,
-				   snap_lsn, [current_wal last_read_lsn]);
+				   snap_lsn, xlog_last_read_lsn (current_wal));
 
 	return lsn;
 }
@@ -430,9 +434,9 @@ load_incr:(XLog*)_initial_xlog
 	//
 	// valid lsn is vital for [recover_follow]: [open_next_wal] relies on valid LSN
 	//
-	lsn = current_wal->lsn - 1;
+	lsn = xlog_lsn (current_wal) - 1;
 
-	say_info ("recover from `%s'", current_wal->filename);
+	say_info ("recover from `%s'", xlog_filename (current_wal));
 
 	[self recover_remaining_wals];
 
@@ -446,7 +450,7 @@ recover_follow:(ev_tstamp)_wal_dir_rescan_delay
 	ev_timer_init (&wal_timer, follow_dir, _wal_dir_rescan_delay/5, _wal_dir_rescan_delay/5);
 	ev_timer_start (&wal_timer);
 	if (current_wal != nil)
-		[current_wal follow:follow_file data:self];
+		xlog_follow (current_wal, follow_file, self);
 }
 
 -(i64)
@@ -489,49 +493,5 @@ free
 	return [super free];
 }
 @end
-
-int
-read_log (const char* _filename, void (*_handler)(struct tbuf* _out, u16 _tag, struct tbuf* _row))
-{
-	XLog* log = [XLog open_for_read_filename:_filename dir:NULL];
-	if (log == nil)
-	{
-		say_syserror ("unable to open filename `%s'", _filename);
-		return -1;
-	}
-
-	palloc_register_cut_point (fiber->pool);
-
-	const struct row_v12* row;
-	int row_count = 0;
-	while ((row = [log fetch_row]))
-	{
-		struct tbuf out = TBUF(NULL, 0, fiber->pool);
-		print_row (&out, row, _handler);
-
-		if (tbuf_len (&out) > 0)
-		{
-			write_i8 (&out, '\n');
-			fwrite (out.ptr, 1, tbuf_len (&out), stdout);
-		}
-
-		if (row_count++ > 1024)
-		{
-			palloc_cutoff (fiber->pool);
-			palloc_register_cut_point (fiber->pool);
-			row_count = 0;
-		}
-	}
-
-	palloc_cutoff (fiber->pool);
-
-	if (![log eof])
-	{
-		say_error ("binary log `%s' wasn't correctly closed", _filename);
-		return -1;
-	}
-
-	return 0;
-}
 
 register_source();

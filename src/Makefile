@@ -21,6 +21,7 @@ obj += src/octopus.o
 obj += src/errcode.o
 
 obj-log-io += src/log_io.o
+obj-log-io += src/log_io_xlog.o
 obj-log-io += src/log_io_reader.o
 obj-log-io += src/log_io_remote.o
 obj-log-io += src/log_io_writers.o
@@ -29,7 +30,7 @@ obj-log-io += src/log_io_shard.o
 obj-log-io += src/log_io_por.o
 obj-log-io += src/log_io_puller.o
 obj-log-io += src/log_io_run_crc.o
-obj-log-io += src/paxos.o
+obj-log-io += src/log_io_raft.o
 
 ifeq (1,$(HAVE_RAGEL))
 	dist-clean += src/admin.m

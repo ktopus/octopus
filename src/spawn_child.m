@@ -174,8 +174,7 @@ fork_spawner()
 #error CFG_snap_dir implies OCT_CHILDREN
 #endif
 	extern int keepalive_pipe[2];
-	close_all_xcpt(6, fsock, stderrfd, sayfd, keepalive_pipe[1],
-		       snap_dir->fd, wal_dir->fd);
+	close_all_xcpt (6, fsock, stderrfd, sayfd, keepalive_pipe[1], xdir_fd (g_snap_dir), xdir_fd (g_wal_dir));
 #elif OCT_CHILDREN
 	extern int keepalive_pipe[2];
 	close_all_xcpt(4, fsock, stderrfd, sayfd, keepalive_pipe[1]);

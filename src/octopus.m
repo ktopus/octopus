@@ -74,7 +74,10 @@
 
 #include <sched.h>
 
+#include <log_io_shard.h>
+
 struct shard_route shard_rt[MAX_SHARD];
+
 u64 seed[2];
 struct tnt_module *modules_head, *current_module;
 #define DEFAULT_CFG_FILENAME "octopus.cfg"
@@ -89,7 +92,7 @@ int cfg_err_len, cfg_err_offt;
 struct octopus_cfg cfg;
 
 Recovery *recovery;
-XLogDir *wal_dir = nil, *snap_dir = nil;
+
 static ev_timer coredump_timer = { .coro = 0 };
 #if OCT_CHILDREN
 int keepalive_pipe[2] = {-1, -1};
@@ -681,8 +684,12 @@ octopus(int argc, char **argv)
 				if (load_cfg(&cfg, 0) != 0)
 					panic("can't load config: %s", cfg_err);
 			}
-			snap_dir = [[SnapDir alloc] init_dirname:strdup(cfg.snap_dir)];
-			wal_dir = [[WALDir alloc] init_dirname:strdup(cfg.wal_dir)];
+
+			//
+			// Инициализируем каталоги журналов и снапшотов
+			//
+			g_snap_dir = xdir_snap_new (cfg.snap_dir);
+			g_wal_dir  = xdir_wal_new  (cfg.wal_dir);
 
 			i64 stop_scn = atol(cat_filename);
 			if (!stop_scn) {
@@ -840,8 +847,8 @@ octopus(int argc, char **argv)
 #if OCT_RECOVERY
 init_storage:
 #endif
-	snap_dir = [[SnapDir alloc] init_dirname:strdup(cfg.snap_dir)];
-	wal_dir = [[WALDir alloc] init_dirname:strdup(cfg.wal_dir)];
+	g_snap_dir = xdir_snap_new (cfg.snap_dir);
+	g_wal_dir  = xdir_wal_new  (cfg.wal_dir);
 
 	if (gopt(opt, 'i')) {
 		init_storage = true;

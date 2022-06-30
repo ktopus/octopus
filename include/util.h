@@ -23,11 +23,12 @@
  * OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
  * SUCH DAMAGE.
  */
-
 #ifndef UTIL_H
 #define UTIL_H
 
 #include <config.h>
+
+#include <assert.h>
 
 #ifndef HAVE_ALLOCA
 #error Working alloca() required
@@ -209,16 +210,6 @@ struct symbol {
 };
 struct symbol *addr2symbol(void *addr);
 void load_symbols(const char *name);
-#endif
-
-#ifdef NDEBUG
-#  define assert(pred) (void)(0)
-#else
-#  define assert(pred) ((pred) ? (void)(0) :				\
-			assert_fail(#pred, __FILE__, __LINE__, __FUNCTION__))
-void assert_fail(const char *assertion, const char *file,
-		 unsigned int line, const char *function)
-	__attribute__ ((noreturn));
 #endif
 
 #define atoh(str, len) ({				\

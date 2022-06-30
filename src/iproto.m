@@ -23,29 +23,33 @@
  * OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
  * SUCH DAMAGE.
  */
+#include <config.h>
 
+#include <sys/types.h>
+#include <sys/socket.h>
+#include <netinet/tcp.h>
+#include <stdio.h>
+#include <string.h>
+#include <unistd.h>
+#include <fcntl.h>
+
+#import <objc.h>
 #import <util.h>
 #import <palloc.h>
 #import <fiber.h>
-#import <iproto.h>
 #import <tbuf.h>
 #import <say.h>
 #import <assoc.h>
 #import <salloc.h>
 #import <index.h>
-#import <objc.h>
 #import <stat.h>
-#import <shard.h>
-#import <log_io.h>
 
 #import <cfg/defs.h>
-#include <stdio.h>
-#include <string.h>
-#include <unistd.h>
-#include <fcntl.h>
-#include <sys/types.h>
-#include <sys/socket.h>
-#include <netinet/tcp.h>
+
+#import <log_io.h>
+#import <log_io_shard.h>
+
+#import <iproto.h>
 
 #define STAT(_) \
         _(IPROTO_WORKER_STARVATION, 1)			\

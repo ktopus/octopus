@@ -23,21 +23,9 @@
  * OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
  * SUCH DAMAGE.
  */
+#include <config.h>
 
-#import <util.h>
-#import <fiber.h>
-#import <log_io.h>
-#import <palloc.h>
-#import <say.h>
-#import <pickle.h>
-#import <tbuf.h>
-#import <net_io.h>
-#import <assoc.h>
-#import <paxos.h>
-#import <shard.h>
-#import <cfg/defs.h>
-
-#include <third_party/crc32.h>
+#include <sys/resource.h>
 
 #include <dirent.h>
 #include <errno.h>
@@ -48,15 +36,37 @@
 #include <sys/socket.h>
 #include <unistd.h>
 #include <sysexits.h>
-
 #include <sched.h>
-#include <sys/resource.h>
+
+#include <third_party/crc32.h>
+
+#import <util.h>
+#import <fiber.h>
+#import <palloc.h>
+#import <say.h>
+#import <pickle.h>
+#import <tbuf.h>
+#import <net_io.h>
+#import <assoc.h>
+
+#import <cfg/defs.h>
+
+#import <log_io.h>
+#import <log_io_shard.h>
+#import <log_io_por.h>
+#import <log_io_raft.h>
 
 static struct iproto_service *recovery_service = NULL;
 i64 fold_scn = 0;
 
-static void recovery_iproto_ignore(void);
-static void recovery_iproto(void);
+static void recovery_iproto_ignore (void);
+static void recovery_iproto (void);
+
+size_t
+sopsz (void* _sop)
+{
+	return sizeof (struct shard_op) + ((struct shard_op*)_sop)->aux_len;
+}
 
 bool
 our_shard (const struct shard_op* _sop)
@@ -383,16 +393,19 @@ route_notify (va_list _ap __attribute__ ((unused)))
 			i64 scn = [shard scn];
 
 			//
-			// Конфирурация шарда
+			// Копируем конфирурацию шарда на стек, так как в параллельных
+			// нитях может быть снова вызвана [shard snapshot_header]
 			//
-			struct shard_op sop = *[shard snapshot_header];
+			struct shard_op* psop = [shard snapshot_header];
+			u8 bsop[sopsz (psop)];
+			struct shard_op* sop = (struct shard_op*)memcpy (bsop, psop, sopsz (psop));;
 
 			//
 			// Заголовок IProto-сообщения
 			//
 			struct iproto header = {.msg_code = MSG_SHARD,
 									.shard_id = [shard id],
-									.data_len = sizeof (hostname) + sizeof (scn) + sizeof (sop)};
+									.data_len = sizeof (hostname) + sizeof (scn) + sopsz (sop)};
 
 			//
 			// Список блоков памяти, из которых будет собираться сообщение
@@ -400,7 +413,7 @@ route_notify (va_list _ap __attribute__ ((unused)))
 			struct iovec iov[] = {{&header, sizeof (header)},
 								  {hostname, sizeof (hostname)},
 								  {&scn, sizeof (scn)},
-								  {&sop, sizeof (sop)}};
+								  {&sop, sopsz (sop)}};
 
 			//
 			// Сообщение для отправки пирам
@@ -522,6 +535,16 @@ validate_sop (struct netmsg_head* _wbuf, const struct iproto* _req, void* _data,
 		sop_err (_wbuf, _req, "sop: packet len is too small");
 		return NULL;
 	}
+
+	//
+	// Данные должны содержать полную структуру shard_op
+	//
+	if (_len < sopsz (_data))
+	{
+		sop_err (_wbuf, _req, "sop: packet len is too small");
+		return NULL;
+	}
+
 	struct shard_op* sop = _data;
 
 	//
@@ -638,7 +661,7 @@ validate_sop (struct netmsg_head* _wbuf, const struct iproto* _req, void* _data,
 	//
 	// Проверяем корректность типа шарда
 	//
-	if ((sop->type != SHARD_TYPE_PAXOS) && (sop->type != SHARD_TYPE_POR) && (sop->type != SHARD_TYPE_PART))
+	if ((sop->type != SHARD_TYPE_RAFT) && (sop->type != SHARD_TYPE_POR) && (sop->type != SHARD_TYPE_PART))
 	{
 		sop_err (_wbuf, _req, "sop: invalid shard type %i", sop->type);
 		return NULL;
@@ -710,8 +733,8 @@ shard_alloc:(char)_type
 {
 	switch (_type)
 	{
-		case SHARD_TYPE_PAXOS:
-			return [Paxos alloc];
+		case SHARD_TYPE_RAFT:
+			return [Raft alloc];
 
 		case SHARD_TYPE_POR:
 		case SHARD_TYPE_PART:
@@ -1037,7 +1060,7 @@ load_from_local
 		//
 		// select snapshot before desired scn
 		//
-		XLog* snap = [snap_dir find_with_scn:fold_scn shard:0];
+		XLog* snap = xdir_find_with_scn (g_snap_dir, fold_scn, 0);
 		[reader load_full:snap];
 
 		say_error ("unable to find record with SCN:%"PRIi64, fold_scn);
@@ -1122,7 +1145,7 @@ load_from_remote
 void
 wal_lock (va_list ap __attribute__((unused)))
 {
-	while ([wal_dir lock] != 0)
+	while (xdir_lock (g_wal_dir) != 0)
 		fiber_sleep (1);
 
 	[recovery enable_local_writes];
@@ -1188,11 +1211,13 @@ simple:(struct iproto_service*)service
 static int
 same_dir (XLogDir* _a, XLogDir* _b)
 {
-	struct stat sta, stb;
-	if (([_a stat:&sta] == 0) && ([_b stat:&stb] == 0))
+	struct stat sta;
+	struct stat stb;
+
+	if ((xdir_stat (_a, &sta) == 0) && (xdir_stat (_b, &stb) == 0))
 		return sta.st_ino == stb.st_ino;
 	else
-		return strcmp (_a->dirname, _b->dirname) == 0;
+		return strcmp (xdir_dirname (_a), xdir_dirname (_b)) == 0;
 }
 
 -(void)
@@ -1202,23 +1227,23 @@ lock
 	// Проверяем, что директория локальных данных не захвачена каким-либо
 	// другим инстансом
 	//
-	if ([wal_dir lock] < 0)
-		panic_syserror ("Can't lock wal_dir:%s", wal_dir->dirname);
-	say_info ("WAL dir '%s' exclusive lock acquired", wal_dir->dirname);
+	if (xdir_lock (g_wal_dir) < 0)
+		panic_syserror ("Can't lock wal_dir:%s", xdir_dirname (g_wal_dir));
+	say_info ("WAL dir '%s' exclusive lock acquired", xdir_dirname (g_wal_dir));
 
 	//
 	// Если директории снапшотов и журналов не совпадают, то захватываем
 	// обе директории
 	//
-	if (!same_dir (wal_dir, snap_dir))
+	if (!same_dir (g_wal_dir, g_snap_dir))
 	{
-		if ([snap_dir lock] < 0)
-			panic_syserror ("Can't lock snap_dir:%s", snap_dir->dirname);
-		say_info ("SNAP dir '%s' exclusive lock acquired", snap_dir->dirname);
+		if (xdir_lock (g_snap_dir) < 0)
+			panic_syserror ("Can't lock snap_dir:%s", xdir_dirname (g_snap_dir));
+		say_info ("SNAP dir '%s' exclusive lock acquired", xdir_dirname (g_snap_dir));
 	}
 	else
 	{
-		say_info ("SNAP dir '%s' equal to WAL dir '%s'. No additional lock required", snap_dir->dirname, wal_dir->dirname);
+		say_info ("SNAP dir '%s' equal to WAL dir '%s'. No additional lock required", xdir_dirname (g_snap_dir), xdir_dirname (g_wal_dir));
 	}
 }
 
@@ -1338,7 +1363,7 @@ enable_local_writes
 
 /**
  * @brief Поток, выполняющий сброс по сигналу накопленных в run_crc_log
- *        контрольных сумм в журнал
+ *        контрольных сумм шардов в журнал
  */
 static void
 run_crc_writer (va_list _ap)
@@ -1348,12 +1373,17 @@ run_crc_writer (va_list _ap)
 
 	for (;;)
 	{
+		//
+		// Ждём, когда для какого-нибудь из шардов, для которых мастером является
+		// данный инстанс не будет запрошен сброс в журнал накопленной контрольной
+		// суммы
+		//
 		mbox_wait (&recovery->run_crc_mbox);
 		mbox_clear (&recovery->run_crc_mbox);
 
 		//
-		// Контрольная сумма сбрасывается не чаще заданной в конфигурации
-		// величины
+		// Контрольная сумма сбрасывается не чаще заданного в конфигурации
+		// периода времени
 		//
 		if ((ev_now () - submit_tstamp) < delay)
 			continue;
@@ -1361,7 +1391,8 @@ run_crc_writer (va_list _ap)
 		@try
 		{
 			//
-			// Сбрасываем контрольные суммы для всех шардов
+			// Сбрасываем контрольные суммы для всех шардов, для которых
+			// данный инстанс является мастером
 			//
 			for (int i = 0; i < MAX_SHARD; ++i)
 			{
@@ -1465,13 +1496,17 @@ nop_hb_writer (va_list _ap)
 				// Если SCN шарда на мастере не изменился за заданное время,
 				// то пишем в журнал пустую команду
 				//
+				// В случае невозможности сохранить команду в шарде здесь
+				// просто не будут выполнены никакие изменения, попробуем
+				// позже
+				//
 				if ((scns[i] == [shard scn]) && [shard master])
 					[shard submit:body len:sizeof (body) tag:nop|TAG_SYS];
 
 				//
-				// Обновляем SCN (поскольку NOP тоже меняет SCN шарда, то нельзя
-				// до предыдущей проверки сохранить scn и затем использовать его
-				// здесь)
+				// Обновляем SCN (поскольку NOP тоже может поменять SCN шарда, то
+				// нельзя до предыдущей проверки сохранить scn и затем использовать
+				// его здесь)
 				//
 				scns[i] = [shard scn];
 			}
@@ -1491,14 +1526,14 @@ configure_wal_writer:(i64)_lsn
 	//
 	if (cfg.wal_writer_inbox_size == 0)
 	{
-		writer = [[DummyXLogWriter alloc] init_lsn:_lsn];
+		writer = xlog_writer_dummy (_lsn);
 		return;
 	}
 
 	//
 	// Создаём объект для записи данных в локальные журналы
 	//
-	writer = [[XLogWriter alloc] init_lsn:_lsn state:self];
+	writer = xlog_writer_xlog (_lsn, self);
 
 	//
 	// Если задан режим сверки контрольных сумм, то создаём
@@ -1569,7 +1604,7 @@ fork_and_snapshot
 			title ("(%" PRIu32 ")", getppid ());
 			fiber_destroy_all ();
 			palloc_unmap_unused ();
-			close_all_xcpt (3, stderrfd, sayfd, snap_dir->fd);
+			close_all_xcpt (3, stderrfd, sayfd, xdir_fd (g_snap_dir));
 
 			int fd = open ("/proc/self/oom_score_adj", O_WRONLY);
 			if (fd)
@@ -1878,12 +1913,12 @@ iproto_shard_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 					strncpy (sop.peer[i], read_bytes (&data, sizeof (sop.peer[i])), sizeof (sop.peer[i]));
 				break;
 
-			case SHARD_TYPE_PAXOS:
+			case SHARD_TYPE_RAFT:
 				//
 				// Мастером для шарда будет инстанс octopus'а, на котором
 				// запущена данная команда
 				//
-				strncpy (sop.peer[0], cfg.hostname, 16);
+				strncpy (sop.peer[0], cfg.hostname, sizeof (sop.peer[0]));
 				//
 				// Репликами будут первые два заданные в параметрах команды
 				// создания шарда инстанса
@@ -2106,6 +2141,10 @@ iproto_shard_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 			// CRC-32 сумме и придётся использовать команду RESET, чтобы принудительно
 			// привести данные реплики в соответствие с данными нового мастера, так как
 			// локальные журналы будут непоправимо испорчены
+			//
+			// FIXME: надо запретить здесь делать данную реплику мастером, только перенастроить
+			//        её на новый мастер. Иначе получается фигня - реплика становится мастером,
+			//        но без записи в журнал
 			//
 			else
 				[shard alter:&sop];
@@ -2826,6 +2865,7 @@ recovery_iproto (void)
 		// Запускаем процедуру периодической проверки доступности мастеров
 		//
 		fiber_create ("route_check", route_check);
+
 		//
 		// Регистрируем процедуру команд управления кластером
 		//
@@ -2834,16 +2874,15 @@ recovery_iproto (void)
 		// Регистрируем процедуру ответа на запрос о текущей конфигурации кластера
 		//
 		service_register_iproto (recovery_service, MSG_SHARD_RT, iproto_shard_rt_cb, IPROTO_LOCAL);
-
 		//
-		// Запускаем сервисы
+		// Запускаем дополнительные сервисы для работы RAFT-шардов
 		//
-		paxos_service (recovery_service);
+		raft_services (recovery_service);
 	}
 }
 
 static void
-iproto_ignore (struct netmsg_head *h __attribute__((unused)), struct iproto *r __attribute__((unused)))
+iproto_ignore (struct netmsg_head*  _h __attribute__((unused)), struct iproto* _r __attribute__((unused)))
 {}
 
 static void
@@ -2855,10 +2894,9 @@ recovery_iproto_ignore ()
 	if (cfg.peer && *cfg.peer && cfg.hostname && cfg_peer_by_name(cfg.hostname))
 	{
 		service_register_iproto (recovery_service, MSG_SHARD, iproto_ignore, IPROTO_LOCAL|IPROTO_NONBLOCK);
-		service_register_iproto (recovery_service, LEADER_PROPOSE, iproto_ignore, IPROTO_LOCAL|IPROTO_NONBLOCK);
-		service_register_iproto (recovery_service, PREPARE, iproto_ignore, IPROTO_LOCAL|IPROTO_NONBLOCK);
-		service_register_iproto (recovery_service, ACCEPT, iproto_ignore, IPROTO_LOCAL|IPROTO_NONBLOCK);
-		service_register_iproto (recovery_service, DECIDE, iproto_ignore, IPROTO_LOCAL|IPROTO_NONBLOCK);
+		service_register_iproto (recovery_service, MSG_SHARD_RT, iproto_ignore, IPROTO_LOCAL|IPROTO_NONBLOCK);
+
+		raft_services_ignore (recovery_service);
 	}
 	else
 	{

@@ -23,30 +23,28 @@
  * OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
  * SUCH DAMAGE.
  */
-
 #import <util.h>
 #import <pickle.h>
-#import <log_io.h>
 #import <say.h>
 
 #include <third_party/crc32.h>
 
+#import <log_io_run_crc.h>
+
 void
 run_crc_calc (u32* _crc, u16 _tag, const void* _data, int _len)
 {
-	int tag_type = _tag & ~TAG_MASK;
-	int tag      = _tag & TAG_MASK;
+	(void)_tag;
 
 	//
-	// Учитываем при расчёте CRC32 только команды журнала, пользовательские
-	// данные и команды изменения конфигурации шарда
+	// Тот, кто запускает данный расчёт должен сам отвечать за то, какие
+	// записи и данные должны в нём участвовать
 	//
-	if (((tag_type == TAG_WAL) && ((tag == wal_data) || (tag >= user_tag))) || (tag == shard_alter))
-		*_crc = crc32c (*_crc, _data, _len);
+	*_crc = crc32c (*_crc, _data, _len);
 }
 
 void
-run_crc_record (struct run_crc* _run_crc, struct run_crc_hist _entry)
+run_crc_record (struct run_crc* _run_crc, struct run_crc_entry _entry)
 {
 	say_debug ("save crc_hist SCN:%"PRIi64" CRC:0x%08x", _entry.scn, _entry.value);
 
@@ -57,7 +55,7 @@ void
 run_crc_verify (struct run_crc* _run_crc, struct tbuf* _buf)
 {
 	//
-	// Загружаем из буфера SCN записи, до которой расчитана данная
+	// Загружаем из буфера @a scn записи, до которой расчитана данная
 	// контрольная сумма
 	//
 	i64 scn = read_u64 (_buf);
@@ -72,15 +70,15 @@ run_crc_verify (struct run_crc* _run_crc, struct tbuf* _buf)
 
 	//
 	// Ищем в истории контрольных сумм сумму, соответствующую
-	// данному scn
+	// данному @a scn
 	//
-	struct run_crc_hist* h = NULL;
+	struct run_crc_entry* h = NULL;
 	for (unsigned i = _run_crc->i, j = 0; j < nelem (_run_crc->hist); ++j, --i)
 	{
-		struct run_crc_hist* p = _run_crc->hist + (i%nelem (_run_crc->hist));
-		if (p->scn == scn)
+		struct run_crc_entry* e = _run_crc->hist + (i%nelem (_run_crc->hist));
+		if (e->scn == scn)
 		{
-			h = p;
+			h = e;
 			break;
 		}
 	}
@@ -96,9 +94,8 @@ run_crc_verify (struct run_crc* _run_crc, struct tbuf* _buf)
 	}
 
 	//
-	// Проверяем контрольную сумму. Если она не совпала хотя
-	// бы один раз, то это значит что целостность журнала
-	// безвозвратно нарушена
+	// Проверяем контрольную сумму. Если она не совпала хотя бы один раз, то
+	// это значит что целостность журнала безвозвратно нарушена
 	//
 	_run_crc->mismatch |= (h->value != value);
 	//
@@ -129,4 +126,4 @@ run_crc_status (struct run_crc* _run_crc)
 	return "ok";
 }
 
-register_source();
+register_source ();

@@ -23,17 +23,42 @@
  * OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
  * SUCH DAMAGE.
  */
-
-#import <util.h>
-#import <log_io.h>
-#import <fiber.h>
-#import <say.h>
-#import <pickle.h>
-#import <tbuf.h>
-#import <shard.h>
+#include <string.h>
 
 #include <third_party/crc32.h>
-#include <string.h>
+
+#import <util.h>
+#import <fiber.h>
+#import <pickle.h>
+#import <tbuf.h>
+#import <say.h>
+
+#import <log_io_por.h>
+
+/**
+ * @brief Запись изменяет состояние POR-шарда
+ */
+static inline bool
+shard_state_changer (u16 _tag)
+{
+	//
+	// Тип тэга
+	//
+	u16 tag_type = _tag&~TAG_MASK;
+
+	//
+	// Значение тэга
+	//
+	u16 tag = _tag&TAG_MASK;
+
+	return
+		(tag_type == TAG_WAL) || // все записи из журнала изменяют SCN шарда
+		(tag == nop)          || // любая запись Not OPeration изменяет SCN шарда
+		(tag == run_crc)      || // любая запись промежуточной контрольной суммы изменяет SCN шарда
+		(tag == shard_create) || // любая запись о создании шарда изменяет SCN шарда
+		(tag == shard_alter)  || // любая запись об изменении конфигурации шарда изменяет SCN шарда
+		(tag == snap_final);     // запись о завершении снапшота изменяет SCN шарда
+}
 
 @implementation POR
 -(id)
@@ -68,7 +93,7 @@ master
 		return feeder_param_fill_from_cfg (&m_feeder, NULL) || (m_feeder.addr.sin_family == AF_UNSPEC);
 
 	//
-	// Для случая микрошардинга проверяем конфигурацию шарда
+	// Для случая мультишардинга проверяем конфигурацию шарда
 	//
 	return (strncmp (peer[0], cfg.hostname, sizeof (peer[0])) == 0);
 }
@@ -76,6 +101,10 @@ master
 -(bool)
 master_of_shard:(const char*)_name
 {
+	//
+	// FIXME: перенести в log_io_shard.m, так как это общая реализация
+	//        для любого типа шарда
+	//
 	assert (!dummy);
 
 	return (strncmp (peer[0], _name, sizeof (peer[0])) == 0);
@@ -117,17 +146,34 @@ handshake_scn
 -(const struct row_v12*)
 snapshot_write_header:(XLog*)_snap
 {
-	struct shard_op sop = *[self snapshot_header];
-	struct row_v12 row = { .scn = scn, .tm = ev_now (), .tag = shard_create|TAG_SYS, .shard_id = self->id, .len = sizeof (sop) };
+	//
+	// Здесь можно не копировать shard_op на стек, так как все операции
+	// в append_row выполняются в синхронном режиме и второго вызова
+	// self snapshot_header не будет
+	//
+	struct shard_op* sop = [self snapshot_header];
 
+	//
+	// Инициализируем заголовок записи
+	//
+	struct row_v12 row;
+	memset (&row, 0, sizeof (row));
+	row.scn      = scn;
+	row.tm       = ev_now ();
+	row.tag      = shard_create|TAG_SYS;
+	row.shard_id = self->id;
+	row.len      = sopsz (sop);
 	if (m_partial_replica)
 	{
-		assert (sop.type == SHARD_TYPE_PART);
+		assert (sop->type == SHARD_TYPE_PART);
 
 		memcpy (row.remote_scn, &m_remote_scn, 6);
 	}
 
-	return [_snap append_row:&row data:&sop];
+	//
+	// Пишем данные в снапшот
+	//
+	return xlog_append_row (_snap, &row, sop);
 }
 
 -(int)
@@ -190,7 +236,8 @@ recover_row:(struct row_v12*)_row
 	fiber->ushard  = self->id;
 
 	//
-	// Если шард не находится в режиме загрузки частичной реплики
+	// Для полной реплики проверяем ряд условий, которым должна соответствовать
+	// полученная от мастера записб
 	//
 	if (!m_partial_replica_loading)
 	{
@@ -209,15 +256,11 @@ recover_row:(struct row_v12*)_row
 		//
 		if (unlikely (((_row->scn - scn) != 1) && ((_row->tag&~TAG_MASK) == TAG_WAL) && cfg.panic_on_scn_gap))
 			panic ("SCN sequence has gap after %"PRIi64 " -> %"PRIi64, scn, _row->scn);
-
-		//
-		// Если данная запись изменяет SCN шарда, то пересчитываем контрольную
-		// сумму шарда с учётом новой записи
-		//
-		if (scn_changer (_row->tag))
-			run_crc_calc (&m_run_crc_log, _row->tag, _row->data, _row->len);
 	}
 
+	//
+	// Применяем запись к внутреннему состоянию шарда
+	//
 	switch (_row->tag&TAG_MASK)
 	{
 		case snap_initial:
@@ -255,7 +298,7 @@ recover_row:(struct row_v12*)_row
 			//
 			// Проверяем контрольную сумму по истории
 			//
-			run_crc_verify (&m_run_crc_state, &TBUF (_row->data, _row->len, NULL));
+			[self run_crc_verify:&TBUF (_row->data, _row->len, NULL)];
 			break;
 
 		case nop:
@@ -265,23 +308,13 @@ recover_row:(struct row_v12*)_row
 			assert (false);
 
 		case shard_create:
-		{
 			//
-			// Здесь шард уже создан, нам нужно только его настроить
+			// При создании шарда на данном инстансе нам нужно запомнить
+			// накопленную контрольную сумму, которая соответствует его
+			// @a scn
 			//
-			struct shard_op* sop = (struct shard_op*)_row->data;
-
-			//
-			// Запомнить контрольную сумму нам нужно поскольку эта команда
-			// используется и при загрузке снапшота, в котором прописана
-			// контрольная сумма каждого шарда, от которой начнётся отсчёт
-			// дальнейшего накопления контрольной суммы для сверки данных
-			// с мастером
-			//
-			m_run_crc_log = sop->run_crc_log;
-
+			[self set_run_crc:((struct shard_op*)_row->data)->run_crc_log];
 			break;
-		}
 
 		case shard_alter:
 		{
@@ -390,24 +423,29 @@ recover_row:(struct row_v12*)_row
 		m_lag = m_last_update_tstamp - _row->tm;
 
 		//
-		// Если запись меняет SCN шарда
+		// Если данная запись изменяет состояние шарда
 		//
-		if (scn_changer (_row->tag))
+		if (shard_state_changer (_row->tag))
 		{
 			//
-			// Добавляем текущее значение рассчитанной CRC-суммы с учётом новой
-			// записи в список
-			//
-			run_crc_record (&m_run_crc_state, (struct run_crc_hist){.scn = _row->scn, .value = m_run_crc_log});
-
-			//
-			// Запоминаем SCN последней записи, записанной в локальный журнал
+			// Устанавливаем для шарда @a scn записи, которой соответствует его
+			// состояние
 			//
 			scn = _row->scn;
 
 			//
-			// Если это частичная реплика, то запоминаем и SCN последней загруженной
-			// с мастера записи
+			// Пересчитываем контрольную сумму
+			//
+			// Пересчёт накопленной контрольной суммы для записи о сверке контрольных
+			// сумм должен выполняться после сверки, так как именно так она записывается:
+			// сначала сброс контрольной суммы для сверки в журнал, а затем уже учёт
+			// сброшенной сверки в накопленной контрольной сумме
+			//
+			[self update_run_crc:_row->scn len:_row->len data:_row->data];
+
+			//
+			// Если это частичная реплика, то запоминаем и @a scn последней загруженной
+			// с мастера записи для последующей синхронизации с ним
 			//
 			if (m_partial_replica)
 				[self set_remote_scn:_row];
@@ -417,9 +455,9 @@ recover_row:(struct row_v12*)_row
 	{
 		//
 		// Если находимся в режиме загрузки частичной реплики, то только
-		// запоминаем SNC последней загруженной с мастера записи
+		// запоминаем @a scn последней загруженной с мастера записи
 		//
-		if (scn_changer (_row->tag))
+		if (shard_state_changer (_row->tag))
 			[self set_remote_scn:_row];
 	}
 
@@ -452,7 +490,7 @@ submit:(const void*)_data len:(u32)_len tag:(u16)_tag
 	//
 	// Если некуда писать
 	//
-	if (!recovery->writer)
+	if (![recovery writer])
 	{
 		say_warn ("local writes disabled");
 		return 0;
@@ -470,42 +508,52 @@ submit:(const void*)_data len:(u32)_len tag:(u16)_tag
 		mbox_put (&recovery->run_crc_mbox, &msg, link);
 
 	//
-	// Пишем данные в журнал
+	// Создаём и упаковываем запись
 	//
 	// Для частичной реплики сохраняем в записи так же m_remote_scn последней
 	// полученной записи с мастера, чтобы при восстановлении данных из журнала
 	// m_remote_scn так же был корректно восстановлен
 	//
+	struct row_v12 row;
+	memset (&row, 0, sizeof (row));
+	row.shard_id = [self id];
+	row.scn      = scn + 1;
+	row.tag      = _tag;
+	row.tm       = ev_now ();
+	if (m_partial_replica)
+		memcpy (row.remote_scn, &m_remote_scn, sizeof (row.remote_scn));
+
+	struct wal_pack pack;
+	[[recovery writer] wal_pack_prepare:&pack];
+	[[recovery writer] wal_pack_append:&pack row:&row];
+	[[recovery writer] wal_pack_append:&pack data:_data len:_len];
+
+	//
+	// Пишем данные в журнал
+	//
 	// За корректный откат всех параллельно запущенных сабмитов отвечает реализация
 	// процедуры записи XLogWriter
 	//
-	struct wal_reply* reply;
-	if (!m_partial_replica)
-		reply = [recovery->writer submit:_data len:_len tag:_tag shard_id:self->id];
-	else
-		reply = [recovery->writer submit:_data len:_len tag:_tag shard_id:self->id rscn:self->m_remote_scn];
+	const struct wal_reply* reply = [[recovery writer] wal_pack_submit:&pack];
 
 	//
-	// По реально сохранённым в журнале записям устанавливаем SCN и
-	// контрольную сумму
+	// По реально сохранённым в журнале записям устанавливаем @a scn нового
+	// состояния шарда и пересчитываем контрольную сумму
 	//
-	if (reply->row_count > 0)
+	if ((reply->row_count > 0) && (shard_state_changer (_tag)))
 	{
 		//
-		// Запоминаем SCN последней записи
+		// Запоминаем @a scn последней записи, которая изменила состояние
+		// шарда
 		//
 		scn = reply->scn;
 
 		//
-		// Обновляем run_crc_log по результатам записи данных в журнал. Сами накопленные
-		// контрольные суммы просчитываются после записи данных в журнал, так как нам
-		// нужны котрольные суммы только гарантировано сохранённых записей
+		// Обновляем накопленную контрольную сумму на мастере, она потом
+		// будет сброшена в журнал и сверена на репликах (и при этом сама
+		// тоже войдёт в накопленную контрольную сумму)
 		//
-		// Поскольку при загрузке частичной реплики контрольные суммы не сверяются, то
-		// никаких действий по корректному расчёту контрольной суммы не делаем, что
-		// получилось, то и получилось
-		//
-		[self update_run_crc:reply];
+		[self update_run_crc:scn len:_len data:_data];
 	}
 
 	return reply->row_count;

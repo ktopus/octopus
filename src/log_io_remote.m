@@ -23,14 +23,15 @@
  * OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
  * SUCH DAMAGE.
  */
-
-#import <util.h>
-#import <log_io.h>
-#import <say.h>
-#import <fiber.h>
-#import <objc.h>
-
 #include <assert.h>
+
+#import <objc.h>
+#import <util.h>
+#import <fiber.h>
+#import <say.h>
+
+#import <log_io.h>
+#import <log_io_shard.h>
 
 @implementation XLogRemoteReader
 -(id)
@@ -284,16 +285,12 @@ feeder_addr_configured
 	return m_feeder.addr.sin_family != AF_UNSPEC;
 }
 
-//
-// replicate remote rows: apply and save to local WAL throws
-// exceptions on failure
-//
 -(int)
 replicate_row_stream:(id<XLogPullerAsync>)_puller
 {
 	/* TODO: use designated palloc_pool */
-	assert (recovery->writer != nil);
-	assert ([recovery->writer lsn] > 0);
+	assert ([recovery writer]);
+	assert ([[recovery writer] lsn] > 0);
 
 	struct row_v12* row;
 	struct row_v12* final_row = NULL;
@@ -327,7 +324,7 @@ replicate_row_stream:(id<XLogPullerAsync>)_puller
 	while ((row = [_puller fetch_row]))
 	{
 		//
-		// Финальная запись в пакете
+		// Финальная запись в журнале
 		//
 		if ((row->tag&TAG_MASK) == wal_final)
 		{
@@ -336,8 +333,9 @@ replicate_row_stream:(id<XLogPullerAsync>)_puller
 		}
 
 		//
-		// Запускаем предобработку каждой записи, часть записей здесь
-		// может быть пропущена
+		// Запускаем предобработку каждой записи, часть записей с мастера здесь
+		// может быть пропущена, поскольку не имеют применения на реплик. Это
+		// определяется реализацией шарда
 		//
 		if ([m_shard prepare_remote_row:row offt:pack_rows] == 0)
 			continue;
@@ -345,7 +343,7 @@ replicate_row_stream:(id<XLogPullerAsync>)_puller
 		//
 		// Запись должна относиться к соответствующему шарду
 		//
-		assert (m_shard->id == row->shard_id);
+		assert ([m_shard id] == row->shard_id);
 
 		//
 		// Запоминаем запись в пакете
@@ -353,11 +351,17 @@ replicate_row_stream:(id<XLogPullerAsync>)_puller
 		rows[pack_rows++] = row;
 
 		//
-		// Если достигнуто максимальное число записей в пакете или
-		// пришла команда изменения конфигурации шарда, то прерываем
+		// Если достигнуто максимальное число записей в пакете, то прерываем
 		// загрузку записей
 		//
-		if ((pack_rows == WAL_PACK_MAX) || ((row->tag&TAG_MASK) == shard_alter))
+		// Оптимизация, которая была реализована в прошлом коде, когда прерывание
+		// загрузки записей выполнялось так же по получению команды shard_alter
+		// больше не применима, так как даже получение такой команды не означает,
+		// что она будет применена к шарду (в RAFT применение команд к шарду
+		// выполняется в момент коммита, который приходит вместе со следующими
+		// записями)
+		//
+		if (pack_rows == WAL_PACK_MAX)
 			break;
 	}
 
@@ -385,10 +389,65 @@ replicate_row_stream:(id<XLogPullerAsync>)_puller
 		//
 		assert (!cfg.sync_scn_with_lsn || ([m_shard scn] == (pack_min_scn - 1)));
 
+		//
+		// Сохраняем полученные записи в локальном журнале
+		//
+		// Записи должны быть сохранены в журнале прежде чем они будут
+		// применены к шарду, иначе внутреннее состояние шарда может
+		// оказаться не соответствующим данным в локальном журнале, что
+		// неприемлемо. Лучше, если оно будет отставать от журнала
+		//
+		{
+			//
+			// Пока не все записи в пакете скинуты в журнал
+			//
+			// Здесь зависаем пока не сможем сохранить все записи или нас не
+			// убьют админы, так как без рабочего журнала жизни всё равно нет
+			//
+			for (int confirmed = 0; confirmed < pack_rows;)
+			{
+				//
+				// Открываем новый пакет для накопления записей для сохранения
+				// данных в журнале
+				//
+				struct wal_pack pack;
+				[[recovery writer] wal_pack_prepare:&pack];
+
+				//
+				// Начиная с первой незаписанной в журнал записи из пакета с
+				// предыдущей попытки и до конца пакета добавляем записи в
+				// пакет
+				//
+				// @a lsn записи можно не сбрасывать, он будет жёстко переприсвоен
+				// при сохранении записи в журнале, а нам здесь он не важен
+				//
+				for (int i = confirmed; i < pack_rows; ++i)
+					[[recovery writer] wal_pack_append:&pack row:rows[i]];
+
+				//
+				// Сбрасываем накопленный блок записей в журнал и ждём он него
+				// подтверждения, после чего корректируем число успешно сохранённых
+				// записей
+				//
+				confirmed += [[recovery writer] wal_pack_submit:&pack]->row_count;
+
+				//
+				// Если не все записи в пакете сохранены в журнале, то делаем паузу и
+				// затем будем повторять попытку
+				//
+				if (confirmed < pack_rows)
+				{
+					say_warn ("WAL write failed confirmed:%i != sent:%i", confirmed, pack_rows);
+					fiber_sleep (0.05);
+				}
+			}
+		}
+
 		@try
 		{
 			//
-			// Начинаем обработку принятого пакета
+			// Начинаем применение принятого и сохранённого в журнале пакета записей
+			// к шардам
 			//
 			for (int j = 0; j < pack_rows; ++j)
 			{
@@ -402,6 +461,9 @@ replicate_row_stream:(id<XLogPullerAsync>)_puller
 				// Если это запись об изменении конфигурации шарда, то перенаправляем
 				// её движку управления шардами
 				//
+				// FIXME: Может обработку всех записей делать через recovery, а уже
+				//        он пусть разбирается, к чему их применять
+				//
 				if ((row->tag&TAG_MASK) == shard_alter)
 					[recovery recover_row:row];
 				//
@@ -413,82 +475,16 @@ replicate_row_stream:(id<XLogPullerAsync>)_puller
 		}
 		@catch (Error* e)
 		{
-			panic ("Replication failure: %s at %s:%i remote row LSN:%"PRIi64 " SCN:%"PRIi64,
+			//
+			// Если по каким-то причинам мы не смогли привести внутреннее состояние
+			// шарда в соответствие с загруженными с мастера записями, то дальнейшая
+			// работа бессмыслена, мы не можем гарантировать достоверность результата
+			//
+			// Так что падаем с сообщением
+			//
+			panic ("Replication failure: %s at %s:%i remote row lsn:%"PRIi64 " scn:%"PRIi64,
 					e->reason, e->file, e->line, row->lsn, row->scn);
 			[e release];
-		}
-
-		//
-		// Начинаем сохранение полученных записей в локальном журнале
-		//
-
-		//
-		// Если журнал записывается через DummyXLogWriter, то просто
-		// увеличиваем число записей в журнале на число записей в
-		// пакете
-		//
-		if ([(id)recovery->writer class] == [DummyXLogWriter class])
-		{
-			[(id)recovery->writer incr_lsn:pack_rows];
-		}
-		//
-		// Иначе пишем в журнал сами записи
-		//
-		else
-		{
-			//
-			// Число гарантировано записанных в журнал записей
-			//
-			int confirmed = 0;
-			//
-			// Пока не все записи в пакете скинуты в журнал
-			//
-			while (confirmed != pack_rows)
-			{
-				//
-				// Открываем новый блок для записи данных в журнал
-				//
-				struct wal_pack pack;
-				wal_pack_prepare (recovery->writer, &pack);
-
-				//
-				// Начиная с первой незаписанной в журнал записи из пакета
-				// и до конца пакета
-				//
-				for (int i = confirmed; i < pack_rows; ++i)
-				{
-					//
-					// Сбрасываем LSN записи, он должен быть присвоен локально
-					// с учётом порядка следования записей в локальном журнале
-					//
-					rows[i]->lsn = 0;
-
-					//
-					// Включаем запись в блок для записи в журнал
-					//
-					wal_pack_append_row (&pack, rows[i]);
-				}
-
-				//
-				// Сбрасываем накопленный блок записей в журнал
-				//
-				struct wal_reply* reply = [recovery->writer wal_pack_submit];
-				//
-				// Корректируем число записанных в журнал записей в соответствии
-				// с числом успешно сохранённых записей в блоке
-				//
-				confirmed += reply->row_count;
-
-				//
-				// Если не все записи в пакете сохранены в журнале, то делаем паузу и
-				// затем будем повторять попытку
-				//
-				if (confirmed != pack_rows)
-				{
-					say_warn ("WAL write failed confirmed:%i != sent:%i", confirmed, pack_rows);
-					fiber_sleep (0.05);
-				}
-			}
 		}
 
 		//
@@ -502,7 +498,7 @@ replicate_row_stream:(id<XLogPullerAsync>)_puller
 		// FIXME: здесь опять же вопрос с командами, которые обрабатываются
 		//        не самим шардом!
 		//
-		assert(!m_shard || ([m_shard scn] == pack_max_scn));
+		assert (!m_shard || ([m_shard scn] == pack_max_scn));
 	}
 
 	fiber_gc ();
