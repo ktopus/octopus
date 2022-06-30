@@ -896,18 +896,54 @@ xlog_writer_dummy (i64 _lsn)
  */
 @interface XLogWriter : Object<XLogWriter>
 	{
+
+		/**
+		 * @brief Очередь пакетов для записи в журнал
+		 */
+		TAILQ_HEAD(wal_pack_tailq, wal_pack) queue;
+
+		/**
+		 * @brief Номер @ lsn, присвоенные последней сохранённой в журнале
+		 *        записи
+		 */
 		i64 lsn;
-		id<RecoveryState> state;
-		struct child wal_writer;
-		struct netmsg_io* io;
+
+		/**
+		 * @brief Таймер для запуска процедуры передачи сформированных
+		 *        пакетов процессу сохранения записей в журнале
+		 *
+		 * Процедура, привязанная к данному таймеру будет запускаться
+		 * каждый раз в начале цикла обработки событий ev_loop.
+		 */
 		ev_prepare prepare;
+
+		/**
+		 * @brief Контекст управления памятью для буфера
+		 */
 		struct netmsg_pool_ctx ctx;
 
-	@public
-		i64 epoch;
-		i64 seq;
+		/**
+		 * @brief Буфер для обмена данными с процессом сохранения записей
+		 *        в журнале
+		 */
+		struct netmsg_io* io;
 
-		TAILQ_HEAD(wal_pack_tailq, wal_pack) wal_queue;
+		/**
+		 * @brief Сокет для обмена данными с процессом сохранения записей
+		 *        в журнале
+		 */
+		struct child wal_writer;
+
+		/**
+		 * @brief Текущая эпоха, в которой формируются пакеты для записи
+		 *        в журнал
+		 */
+		i64 epoch;
+
+		/**
+		 * @brief Следующий свободный номер пакета
+		 */
+		i64 seq;
 	}
 
 	/**
@@ -1049,7 +1085,7 @@ wal_disk_writer_input_dispatch (ev_io* _ev, int _events __attribute__((unused)))
 		//
 		// Первый пакет, для которого ждём ответы
 		//
-		struct wal_pack*  pack = TAILQ_FIRST (&xlog->wal_queue);
+		struct wal_pack*  pack = TAILQ_FIRST (&xlog->queue);
 		//
 		// Поскольку у нас запись в журнал должна вестись строго последовательно,
 		// то порядковый номер полученного ответа должен соответствовать номеру
@@ -1082,7 +1118,7 @@ wal_disk_writer_input_dispatch (ev_io* _ev, int _events __attribute__((unused)))
 		if (pack->epoch < reply->epoch)
 		{
 			struct wal_pack* tmp;
-			TAILQ_FOREACH_REVERSE_SAFE (pack, &xlog->wal_queue, wal_pack_tailq, link, tmp)
+			TAILQ_FOREACH_REVERSE_SAFE (pack, &xlog->queue, wal_pack_tailq, link, tmp)
 			{
 				//
 				// Эпоха пакетов должна быть равна текущей эпохе объекта сохранения
@@ -1129,7 +1165,7 @@ wal_pack_prepare:(struct wal_pack*)_pack
 	// Вставляем заданный пакет в очередь, чтобы зафиксировать позицию
 	// добавляемых в него записей в журнале
 	//
-	TAILQ_INSERT_TAIL (&wal_queue, _pack, link);
+	TAILQ_INSERT_TAIL (&queue, _pack, link);
 
 	//
 	// Добавляем в выходной буфер заголовок запроса и инициализируем его
@@ -1209,7 +1245,7 @@ wal_pack_submit:(struct wal_pack*)_pack
 	// Мы всегда должны встать на ожидание сразу после формирования
 	// пакета, никто не должен вклиниться
 	//
-	assert (_pack == TAILQ_LAST (&wal_queue, wal_pack_tailq));
+	assert (_pack == TAILQ_LAST (&queue, wal_pack_tailq));
 
 	//
 	// Ждём результата сохранения записей из пакета на диск
@@ -1231,7 +1267,7 @@ wal_pack_submit:(struct wal_pack*)_pack
 	//
 	// Пакет полностью обработан, его можно удалить из очереди и очистить
 	//
-	TAILQ_REMOVE (&wal_queue, _pack, link);
+	TAILQ_REMOVE (&queue, _pack, link);
 	_pack->fiber = NULL;
 	_pack->row   = 0;
 
@@ -1244,9 +1280,8 @@ XLogWriter_init:(i64)_lsn state:(id<RecoveryState>)_state
 	assert (_lsn > 0);
 	assert (!([_state shard:0] && [_state shard:0]->dummy) || [[_state shard:0] scn] > 0);
 
-	TAILQ_INIT (&wal_queue);
-	lsn   = _lsn;
-	state = _state;
+	TAILQ_INIT (&queue);
+	lsn = _lsn;
 
 	//
 	// Журнал должен позволять хранить не меньше 4-х записей
@@ -1262,7 +1297,7 @@ XLogWriter_init:(i64)_lsn state:(id<RecoveryState>)_state
 	conf->lsn = lsn;
 	for (int i = 0; i < MAX_SHARD; ++i)
 	{
-		id<Shard> shard = [state shard:i];
+		id<Shard> shard = [_state shard:i];
 		if (shard)
 		{
 			conf->st[i].scn     = [shard scn];
