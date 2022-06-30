@@ -768,9 +768,9 @@ exit:
 		struct wal_request request;
 
 		/**
-		 * @brief Память под "ответ" на запрос
+		 * @brief "Ответ" на запрос
 		 */
-		u8 reply_mem[sizeof (struct wal_reply)];
+		struct wal_reply reply;
 	}
 
 	/**
@@ -798,7 +798,7 @@ lsn
 wal_pack_prepare:(struct wal_pack*)_pack
 {
 	memset (&request, 0, sizeof (request));
-	memset (reply_mem, 0, sizeof (reply_mem));
+	memset (&reply  , 0, sizeof (reply));
 
 	//
 	// Создаём заголовок запроса
@@ -843,7 +843,7 @@ wal_pack_append:(struct wal_pack*)_pack row:(struct row_v12*)_row
 	// реального процесса записи в журнал и сбоев быть не может, а хранить
 	// какие-то промежуточные данные не хочется
 	//
-	((struct wal_reply*)reply_mem)->scn = _row->scn;
+	reply.scn = _row->scn;
 
 	return WAL_PACK_MAX - _pack->request->row_count;
 }
@@ -865,11 +865,11 @@ wal_pack_submit:(struct wal_pack*)_pack
 	assert (_pack->fiber == fiber);
 	assert (_pack->request == &request);
 
+	reply.row_count = _pack->request->row_count;
+
 	_pack->fiber = NULL;
 	_pack->row   = 0;
-	((struct wal_reply*)reply_mem)->row_count = _pack->request->row_count;
-
-	return (struct wal_reply*)reply_mem;
+	return &reply;
 }
 
 -(id)
