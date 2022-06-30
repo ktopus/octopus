@@ -132,26 +132,23 @@ id_filter(struct row_v12 *r, __attribute((unused)) const char *arg, __attribute_
 	return r;
 }
 
-struct row_v12 *
-shard_filter(struct row_v12 *row, const char *arg, int arglen)
+struct row_v12*
+shard_filter (struct row_v12* _row, const char* _arg, int _arglen)
 {
-	if (row == NULL) {
-		if (arglen)
-			feeder->shard_id = atoi(arg);
+	if (_row == NULL)
+	{
+		if (_arglen)
+			feeder->shard_id = atoi (_arg);
 		return NULL;
 	}
-	if (row->scn == -1 || (row->lsn == 0 && row->scn == 0))
-		return row;
-	if (feeder->shard_id != -1 && row->shard_id != feeder->shard_id)
+
+	if ((_row->scn == -1) || ((_row->lsn == 0) && (_row->scn == 0)))
+		return _row;
+
+	if ((feeder->shard_id != -1) && (_row->shard_id != feeder->shard_id))
 		return NULL;
-	switch (row->tag & TAG_MASK) {
-	case paxos_promise:
-	case paxos_accept:
-	case paxos_nop:
-		return NULL;
-	default:
-		return row;
-	}
+
+	return _row;
 }
 
 #if CFG_lua_path
@@ -320,9 +317,9 @@ load_from:(i64)xid
 	//
 	// special case: newborn peer without WALs
 	//
-	if ([snap_dir greatest_lsn])
+	if (xdir_greatest_lsn (g_snap_dir) > 0)
 	{
-		while ([wal_dir greatest_lsn] <= 0)
+		while (xdir_greatest_lsn (g_wal_dir) <= 0)
 		{
 			sleep (1);
 			keepalive ();
@@ -334,7 +331,7 @@ load_from:(i64)xid
 	{
 		min_scn = xid;
 
-		initial_wal = [wal_dir find_with_scn:xid shard:shard_id];
+		initial_wal = xdir_find_with_scn (g_wal_dir, xid, shard_id);
 		if (initial_wal == nil)
 			raise_fmt ("unable to find initial WAL with scn:%"PRIi64" and shard:%i", xid, shard_id);
 	}
@@ -342,7 +339,7 @@ load_from:(i64)xid
 	{
 		min_lsn = xid;
 
-		initial_wal = [wal_dir find_with_lsn:xid];
+		initial_wal = xdir_find_with_lsn (g_wal_dir, xid);
 		if (initial_wal == nil)
 			raise_fmt ("unable to find initial WAL with lsn:%li", xid);
 	}
@@ -415,13 +412,13 @@ handshake(int sock, struct iproto *req, struct feeder_filter *filter)
 	}
 	tbuf_append(rep, &(struct iproto_retcode)
 			 { .msg_code = req->msg_code,
-			   .data_len = sizeof(default_version) +
+			   .data_len = sizeof(g_default_version) +
 				       field_sizeof(struct iproto_retcode, ret_code),
 			   .sync = req->sync,
 			   .ret_code = 0 },
 		    sizeof(struct iproto_retcode));
 
-	tbuf_append(rep, &default_version, sizeof(default_version));
+	tbuf_append(rep, &g_default_version, sizeof(g_default_version));
 	writef(sock, rep->ptr, tbuf_len(rep));
 
 	return hshake->scn;
