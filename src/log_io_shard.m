@@ -57,6 +57,18 @@ scn
 	return scn;
 }
 
+-(bool)
+is_dummy
+{
+	return dummy;
+}
+
+-(bool)
+is_loading
+{
+	return loading;
+}
+
 -(id<Executor>)
 executor
 {

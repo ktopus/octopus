@@ -117,6 +117,8 @@
 
 	-(int) id;
 	-(i64) scn;
+	-(bool) is_dummy;
+	-(bool) is_loading;
 	-(id<Executor>)executor;
 	-(ev_tstamp) run_crc_lag;
 	-(const char*) run_crc_status;

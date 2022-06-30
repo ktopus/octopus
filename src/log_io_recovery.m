@@ -690,14 +690,6 @@ init
 	return self;
 }
 
--(Shard<Shard>*)
-shard:(unsigned)_shard_id
-{
-	assert (_shard_id < nelem (shard_rt));
-
-	return shard_rt[_shard_id].shard;
-}
-
 -(i64)
 lsn
 {
@@ -720,6 +712,14 @@ lsn
 		return [reader lsn];
 
 	return -1;
+}
+
+-(id<Shard>)
+shard:(unsigned)_id
+{
+	assert (_id < nelem (shard_rt));
+
+	return shard_rt[_id].shard;
 }
 
 -(id<XLogWriter>)
@@ -937,7 +937,7 @@ recover_row:(struct row_v12*)_r
 				break;
 
 			case snap_final:
-				if ([self shard:0] && [self shard:0]->dummy)
+				if ([self shard:0] && [[self shard:0] is_dummy])
 					[[self shard:0] recover_row:_r];
 
 				state = snap_final;
@@ -1294,7 +1294,7 @@ enable_local_writes
 		// Если не включено микрошардирование и задана синхронизация SCN с LSN,
 		// то устанавливаем начальный LSN для записи по SCN загруженного шарда
 		//
-		if ([self shard:0] && [self shard:0]->dummy)
+		if ([self shard:0] && [[self shard:0] is_dummy])
 		{
 			assert ([[self shard:0] scn] > 0);
 			if (cfg.sync_scn_with_lsn)
@@ -1375,7 +1375,7 @@ run_crc_writer (va_list _ap)
 	{
 		//
 		// Ждём, когда для какого-нибудь из шардов, для которых мастером является
-		// данный инстанс не будет запрошен сброс в журнал накопленной контрольной
+		// данный инстанс, не будет запрошен сброс в журнал накопленной контрольной
 		// суммы
 		//
 		mbox_wait (&recovery->run_crc_mbox);
@@ -1397,21 +1397,14 @@ run_crc_writer (va_list _ap)
 			for (int i = 0; i < MAX_SHARD; ++i)
 			{
 				id<Shard> shard = [recovery shard:i];
-				if (shard == nil)
-					continue;
-
-				//
-				// Реплики контрольные суммы не сбрасывают (в том числе и
-				// частичные реплики)
-				//
-				if ([shard is_replica])
-					continue;
-
-				//
-				// Пытаемся выполнить запись контрольной суммы в журнал
-				//
-				while ([shard submit_run_crc] < 0)
-					fiber_sleep (0.1);
+				if (shard && ![shard is_loading] && ![shard is_replica])
+				{
+					//
+					// Пытаемся выполнить запись контрольной суммы в журнал
+					//
+					while ([shard submit_run_crc] < 0)
+						fiber_sleep (0.1);
+				}
 			}
 		}
 		@catch (Error* e)
@@ -1522,33 +1515,39 @@ configure_wal_writer:(i64)_lsn
 
 	//
 	// Если запись в локальные журналы заблокирована то создаём
-	// специльную заглушку
+	// специальную заглушку, которая просто подсчитывает число
+	// "сохранённых" записей
 	//
 	if (cfg.wal_writer_inbox_size == 0)
 	{
 		writer = xlog_writer_dummy (_lsn);
-		return;
 	}
+	//
+	// Иначе создаём полноценный журнал и запускаем нити периодического
+	// сброса в него служебных записей по шардам
+	//
+	else
+	{
+		//
+		// Создаём объект для записи данных в локальные журналы
+		//
+		writer = xlog_writer_xlog (_lsn, self);
 
-	//
-	// Создаём объект для записи данных в локальные журналы
-	//
-	writer = xlog_writer_xlog (_lsn, self);
+		//
+		// Если задан режим сверки контрольных сумм, то создаём
+		// поток сброса накопленной контрольной суммы для шардов
+		// в журнал
+		//
+		if (cfg.run_crc_delay > 0)
+			fiber_create ("run_crc", run_crc_writer, cfg.run_crc_delay);
 
-	//
-	// Если задан режим сверки контрольных сумм, то создаём
-	// поток сброса накопленной контрольной суммы для шардов
-	// в журнал
-	//
-	if (cfg.run_crc_delay > 0)
-		fiber_create ("run_crc", run_crc_writer, cfg.run_crc_delay);
-
-	//
-	// Если задан режим поддержки связи с репликами, то включаем
-	// поток периодического сброса NOP-команд в журнал
-	//
-	if (cfg.nop_hb_delay > 0)
-		fiber_create ("nop_hb", nop_hb_writer, cfg.nop_hb_delay);
+		//
+		// Если задан режим поддержки связи с репликами, то включаем
+		// поток периодического сброса NOP-команд в журнал
+		//
+		if (cfg.nop_hb_delay > 0)
+			fiber_create ("nop_hb", nop_hb_writer, cfg.nop_hb_delay);
+	}
 }
 
 -(int)

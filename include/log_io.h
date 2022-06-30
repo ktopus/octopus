@@ -211,6 +211,17 @@ bool master_of_sop (const struct shard_op* _sop, const char* _name);
 	-(i64) scn;
 
 	/**
+	 * @brief Данный шард представляет собой заглушку для эмуляции поведения
+	 *        предыдущих версий octopus
+	 */
+	-(bool) is_dummy;
+
+	/**
+	 * @brief Шард находится в режиме начальной загрузки данных
+	 */
+	-(bool) is_loading;
+
+	/**
 	 * @brief Движок управления внутренним состоянием шарда
 	 */
 	-(id<Executor>) executor;
@@ -311,6 +322,12 @@ bool master_of_sop (const struct shard_op* _sop, const char* _name);
 	 * FIXME: посмотреть, нельзя ли сделать данный метод невиртуальным.
 	 */
 	-(struct row_v12*) snapshot_write_header:(XLog*)_snap;
+
+	/**
+	 * @brief Сообщить шарду, что загружена последняя на текущий момент
+	 *        запись журнала и ему можно настроится
+	 */
+	-(void) wal_final_row;
 @end
 
 /**
@@ -323,13 +340,9 @@ bool master_of_sop (const struct shard_op* _sop, const char* _name);
 	-(i64) lsn;
 
 	/**
-	 * @brief FIXME: описание
-	 *
-	 * FIXME: Здесь надо заменить возврат конкретного класса, реализующего
-	 *        протокол на возврат неопределённого класса, реализующего
-	 *        протокол - id<Shard>
+	 * @brief Запросить интерфейс шарда с заданным идентификатором
 	 */
-	-(Shard<Shard>*) shard:(unsigned)_shard_id;
+	-(id<Shard>) shard:(unsigned)_id;
 @end
 
 /**
@@ -741,8 +754,14 @@ enum feeder_filter_type
 	}
 
 	-(id) init;
-	-(Shard<Shard>*) shard:(unsigned)_shard_id;
+
+	/**
+	 * @brief Реализация интерфейса RecoveryState
+	 */
+	/** @{*/
 	-(i64) lsn;
+	-(id<Shard>) shard:(unsigned)_shard_id;
+	/** @}*/
 
 	/**
 	 * @brief Журнал для сохранения записей
