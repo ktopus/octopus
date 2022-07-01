@@ -234,14 +234,14 @@ set_executor:(id)_executor
 }
 
 -(id)
-init_id:(int)_shard_id scn:(i64)_scn sop:(const struct shard_op*)_sop
+init_id:(int)_shard_id scn:(i64)_scn sop:(const struct shard_op*)_sop dummy:(bool)_dummy
 {
 	[super init];
 
 	//
 	// cfg.hostname может быть пустым только при создании dummy шарда
 	//
-	assert (self->dummy || cfg.hostname);
+	assert (_dummy || cfg.hostname);
 
 	m_rc          = 1;
 	loading       = true;
@@ -249,6 +249,7 @@ init_id:(int)_shard_id scn:(i64)_scn sop:(const struct shard_op*)_sop
 	scn           = _scn;
 	m_run_crc_log = _sop->run_crc_log;
 	m_type        = _sop->type;
+	dummy         = _dummy;
 
 	for (int i = 0; i < nelem (_sop->peer); ++i)
 	{

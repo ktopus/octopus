@@ -109,7 +109,7 @@
 	 * @name Реализация методов суперкласса Shard<Shard>
 	 */
 	/** @{*/
-	-(id) init_id:(int)_shard_id scn:(i64)_scn sop:(const struct shard_op*)_sop;
+	-(id) init_id:(int)_shard_id scn:(i64)_scn sop:(const struct shard_op*)_sop dummy:(bool)_dummy;
 	-(const char*) name;
 	-(bool) master;
 	-(bool) master_of_shard:(const char*)_name;

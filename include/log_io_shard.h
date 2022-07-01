@@ -111,7 +111,7 @@
 		char peer[5][16];
 	}
 
-	-(id) init_id:(int)_shard_id scn:(i64)_scn sop:(const struct shard_op*)_sop;
+	-(id) init_id:(int)_shard_id scn:(i64)_scn sop:(const struct shard_op*)_sop dummy:(bool)_dummy;
 
 	-(void) recover_row:(struct row_v12*)_row;
 

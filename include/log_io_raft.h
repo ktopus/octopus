@@ -154,7 +154,7 @@ enum raft_msg_code ENUM_INITIALIZER(RAFT_CODE);
 		i64 last_wal_append;
 	}
 
-	-(id) init_id:(int)_shard_id scn:(i64)_scn sop:(const struct shard_op*)_sop;
+	-(id) init_id:(int)_shard_id scn:(i64)_scn sop:(const struct shard_op*)_sop dummy:(bool)_dummy;
 	-(struct shard_op*) snapshot_header;
 	-(const struct row_v12*) snapshot_write_header:(XLog*)_snap;
 	-(bool) master;

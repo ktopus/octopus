@@ -119,6 +119,16 @@ struct shard_op
 size_t sopsz (void* _sop);
 
 /**
+ * @brief Индекс пира в данной конфигурации шарда
+ */
+int peer_idx (const struct shard_op* _sop, const char* _peer);
+
+/**
+ * @brief Поменять местами два пира в заданной конфигурации
+ */
+void swap (struct shard_op* _sop, int _i, int _j);
+
+/**
  * @brief Определяем, является ли данный инстанс octopus одним из пиров
  *        для заданной конфигурации шарда
  */
@@ -343,7 +353,7 @@ bool master_of_sop (const struct shard_op* _sop, const char* _name);
 	 *        класс, реализующий протокол, а неопределённых класс, реализующий
 	 *        протокол - id<Shard>.
 	 */
-	-(void) set_shard:(Shard<Shard>*)_obj;
+	-(void) set_shard:(id<Shard>)_obj;
 	-(void) apply:(struct tbuf*)_data tag:(u16)_tag;
 	-(void) wal_final_row;
 	-(void) status_changed;
@@ -746,20 +756,24 @@ enum feeder_filter_type
 	/**
 	 * @brief Вернуть интерфейс заданного шарда
 	 */
-	-(id<Shard>) shard:(unsigned)_id;
-
-	-(Shard<Shard>*) shard_alloc:(char)_type;
+	-(id<Shard>) shard:(int)_id;
 
 	/**
-	 * @brief Создаёт шард заданного типа в памяти, запись в журнал не выполняется
+	 * @brief Создать шард заданного типа, запись в журнал не выполняется
 	 */
-	-(Shard<Shard>*) shard_create:(int)_shard_id scn:(i64)_scn sop:(const struct shard_op*)_sop;
+	-(void) shard_create:(int)_id scn:(i64)_scn sop:(const struct shard_op*)_sop;
 
-	-(Shard<Shard>*) shard_create_dummy:(const struct row_v12*)_row;
-	-(void) shard_alter_type:(Shard<Shard>**)_shard sop:(struct shard_op*)_sop;
+	/**
+	 * @brief Создать шард для эмуляции пердыдущих версий octopus
+	 */
+	-(void) shard_create_dummy:(const struct row_v12*)_row;
+
+	-(void) shard_alter_type:(int)_id sop:(struct shard_op*)_sop;
+
 	-(void) shard_op_create:(int)_shard_id sop:(struct shard_op*)_sop;
-	-(void) shard_op_alter_peer:(Shard<Shard>*)_shard sop:(struct shard_op*)_sop;
-	-(void)	shard_op_alter_type:(Shard<Shard>*)_shard type:(char)_type;
+	-(void) shard_op_alter_peer:(int)_id sop:(struct shard_op*)_sop;
+	-(void) shard_op_alter_type:(int)_id type:(char)_type;
+
 	-(void) recover_row:(struct row_v12*)_r;
 	-(i64) load_from_local; /* load from local snap+wal */
 	-(int) load_from_remote;

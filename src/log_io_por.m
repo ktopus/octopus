@@ -62,9 +62,9 @@ change_shard_state (u16 _tag)
 
 @implementation POR
 -(id)
-init_id:(int)_shard_id scn:(i64)_scn sop:(const struct shard_op*)_sop
+init_id:(int)_shard_id scn:(i64)_scn sop:(const struct shard_op*)_sop dummy:(bool)_dummy
 {
-	[super init_id:_shard_id scn:_scn sop:_sop];
+	[super init_id:_shard_id scn:_scn sop:_sop dummy:_dummy];
 
 	m_feeder.filter.arg = m_feeder_param_arg;
 	if (m_type == SHARD_TYPE_PART)

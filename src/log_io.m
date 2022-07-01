@@ -46,22 +46,6 @@
 #import <log_io.h>
 #import <log_io_shard.h>
 
-struct row_v12*
-dummy_row (i64 lsn, i64 scn, u16 tag)
-{
-	struct row_v12* r = palloc (fiber->pool, sizeof (struct row_v12));
-
-	r->lsn = lsn;
-	r->scn = scn;
-	r->tm  = ev_now();
-	r->tag = tag;
-	r->len = 0;
-	r->data_crc32c = crc32c (0, (unsigned char*)"", 0);
-	r->header_crc32c = crc32c (0, (unsigned char*)r + sizeof (r->header_crc32c), sizeof (*r) - sizeof (r->header_crc32c));
-
-	return r;
-}
-
 /**
  * @brief Преобразование тэга в строковое представление
  */
@@ -176,6 +160,72 @@ xlog_tag_to_a (u16 _tag)
 	}
 
 	return buf;
+}
+
+struct row_v12*
+dummy_row (i64 lsn, i64 scn, u16 tag)
+{
+	struct row_v12* r = palloc (fiber->pool, sizeof (struct row_v12));
+
+	r->lsn = lsn;
+	r->scn = scn;
+	r->tm  = ev_now();
+	r->tag = tag;
+	r->len = 0;
+	r->data_crc32c = crc32c (0, (unsigned char*)"", 0);
+	r->header_crc32c = crc32c (0, (unsigned char*)r + sizeof (r->header_crc32c), sizeof (*r) - sizeof (r->header_crc32c));
+
+	return r;
+}
+
+size_t
+sopsz (void* _sop)
+{
+	return sizeof (struct shard_op) + ((struct shard_op*)_sop)->aux_len;
+}
+
+int
+peer_idx (const struct shard_op* _sop, const char* _peer)
+{
+	for (int i = 0; i < nelem (_sop->peer); ++i)
+	{
+		if (strncmp (_sop->peer[i], _peer, sizeof (_sop->peer[i])) == 0)
+			return i;
+	}
+
+	return -1;
+}
+
+void
+swap (struct shard_op* _sop, int _i, int _j)
+{
+	assert ((_i > -1) && (_j > -1));
+
+	if (_i != _j)
+	{
+		char tmp[sizeof (_sop->peer[_i])];
+		strncpy (tmp, _sop->peer[_i], sizeof (tmp));
+		strncpy (_sop->peer[_i], _sop->peer[_j], sizeof (_sop->peer[_i]));
+		strncpy (_sop->peer[_j], tmp, sizeof (tmp));
+	}
+}
+
+bool
+our_shard (const struct shard_op* _sop)
+{
+	for (int i = 0; i < nelem (_sop->peer); ++i)
+	{
+		if (strncmp (_sop->peer[i], cfg.hostname, sizeof (_sop->peer[i])) == 0)
+			return true;
+	}
+
+	return false;
+}
+
+bool
+master_of_sop (const struct shard_op* _sop, const char* _name)
+{
+	return (strncmp (_sop->peer[0], _name, sizeof (_sop->peer[0])) == 0);
 }
 
 /**

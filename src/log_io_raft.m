@@ -2357,42 +2357,6 @@ raft_sop_commit (va_list _ap)
 }
 
 /**
- * @brief Индекс пира в данной конфигурации шарда
- *
- * FIXME: объединить с peer_idx из log_io_recovery.m
- */
-static int
-peer_idx (const struct shard_op* _sop, const char* _peer)
-{
-	for (int i = 0; i < nelem (_sop->peer); ++i)
-	{
-		if (strncmp (_sop->peer[i], _peer, sizeof (_sop->peer[i])) == 0)
-			return i;
-	}
-
-	return -1;
-}
-
-/**
- * @brief Поменять местами два пира в заданной конфигурации
- *
- * FIXME: объединить с таким же кодом в log_io_recovery.m
- */
-static void
-swap (struct shard_op* _sop, int _i, int _j)
-{
-	assert ((_i > -1) && (_j > -1));
-
-	if (_i != _j)
-	{
-		char tmp[sizeof (_sop->peer[_i])];
-		strncpy (tmp, _sop->peer[_i], sizeof (tmp));
-		strncpy (_sop->peer[_i], _sop->peer[_j], sizeof (_sop->peer[_i]));
-		strncpy (_sop->peer[_j], tmp, sizeof (tmp));
-	}
-}
-
-/**
  * @brief Отдельная нить, реализующая цикл перевыборов лидера
  */
 static void
@@ -3002,7 +2966,7 @@ static struct netmsg_pool_ctx raft_pool_ctx;
 
 @implementation Raft
 -(id)
-init_id:(int)_shard_id scn:(i64)_scn sop:(const struct shard_op*)_sop
+init_id:(int)_shard_id scn:(i64)_scn sop:(const struct shard_op*)_sop dummy:(bool)_dummy
 {
 	//
 	// FIXME: надо учесть, что данный метод может вызываться в любой
@@ -3014,7 +2978,7 @@ init_id:(int)_shard_id scn:(i64)_scn sop:(const struct shard_op*)_sop
 	if (cfg.local_hot_standby)
 		panic ("local_hot_standby is incompatible with RAFT");
 
-	[super init_id:_shard_id scn:_scn sop:_sop];
+	[super init_id:_shard_id scn:_scn sop:_sop dummy:_dummy];
 
 	TAILQ_INIT (&log);
 	peer_id = leader_id = -1;
