@@ -36,7 +36,9 @@
 #import <index.h>
 #import <spawn_child.h>
 
-#import <log_io_shard.h>
+#import <log_io.h>
+#import <log_io_puller.h>
+#import <log_io_recovery.h>
 
 #import <mod/box/op.h>
 #import <mod/box/meta_op.h>

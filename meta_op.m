@@ -28,7 +28,8 @@
 #import <pickle.h>
 #import <say.h>
 
-#import <log_io_shard.h>
+#import <log_io.h>
+#import <log_io_recovery.h>
 
 #import <mod/box/tuple_index.h>
 #import <mod/box/meta_op.h>
@@ -321,26 +322,27 @@ box_meta_truncate (int _id, int _n)
 	//
 	// Проверяем корректность идентификатора шарда
 	//
-	if ((_id < 0) || (_id >= nelem (shard_rt)))
+	if ((_id < 0) || (_id >= MAX_SHARD))
 		return -2;
 
 	//
-	// Проверяем, что шард с заданным идентификатором корректен
+	// Проверяем, что шард с заданным идентификатором существует
 	//
-	if (shard_rt[_id].shard == NULL)
+	id<Shard> shard = [recovery shard:_id];
+	if (!shard)
 		return -3;
 
 	//
-	// Модуль для заданного шарда
+	// Модуль управления состоянием для заданного шарда
 	//
-	Box* box = shard_rt[_id].shard->executor;
+	Box* box = [shard executor];
 	if (box == NULL)
 		return -4;
 
 	//
-	// Для реплик изменение мета-информации не поддерживается
+	// Изменять состояние может только мастер
 	//
-	if ([[box shard] is_replica])
+	if (![[box shard] master])
 		return -5;
 
 	//
@@ -576,7 +578,7 @@ box_meta_cb (struct netmsg_head* _wbuf, struct iproto* _request)
 	//
 	// Модуль, для которого вызвана процедура изменения мета-информации
 	//
-	Box* box = shard_rt[_request->shard_id].shard->executor;
+	Box* box = [[recovery shard:_request->shard_id] executor];
 
 	//
 	// Создаём мета-транзакцию
@@ -586,7 +588,7 @@ box_meta_cb (struct netmsg_head* _wbuf, struct iproto* _request)
 	//
 	// Для реплик изменение мета-информации не поддерживается
 	//
-	if ([[box shard] is_replica])
+	if (![[box shard] master])
 		iproto_raise (ERR_CODE_NONMASTER, "replica is readonly");
 
 	//

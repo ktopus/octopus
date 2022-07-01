@@ -31,7 +31,9 @@
 #import <iproto.h>
 #import <net_io.h>
 #import <objc.h>
+
 #import <log_io.h>
+#import <log_io_executor.h>
 
 #import <mod/box/common.h>
 #import <mod/box/tuple.h>
@@ -75,29 +77,29 @@ void snap_insert_row (struct object_space* _osp, size_t _cardinality, const void
 /**
  * @brief Реализация модуля нереляционной базы данных
  */
-@interface Box : DefaultExecutor<Executor>
-{
-@public
-	/**
-	 * @brief Список таблиц для данных
-	 */
-	struct object_space* object_space_registry[OBJECT_SPACE_MAX];
+@interface Box : DefaultExecutor
+	{
+	@public
+		/**
+		 * @brief Список таблиц для данных
+		 */
+		struct object_space* object_space_registry[OBJECT_SPACE_MAX];
 
-	/**
-	 * @brief Версия модуля
-	 */
-	int version;
-}
+		/**
+		 * @brief Версия модуля
+		 */
+		int version;
+	}
 
--(void) set_shard:(id<Shard>)_shard;
--(void) apply:(struct tbuf*)_data tag:(u16)_tag;
--(void) snap_final_row;
--(void) wal_final_row;
--(void) status_changed;
--(void) print:(const struct row_v12*)_row into:(struct tbuf*)_buf;
--(int) snapshot_fold;
--(u32) snapshot_estimate;
--(int) snapshot_write_rows:(XLog*)_log;
+	-(void) set_shard:(id<Shard>)_shard;
+	-(void) apply:(struct tbuf*)_data tag:(u16)_tag;
+	-(void) print:(const struct row_v12*)_row into:(struct tbuf*)_buf;
+	-(void) snap_final_row;
+	-(void) wal_final_row;
+	-(void) status_changed;
+	-(u32) snapshot_estimate;
+	-(int) snapshot_write_rows:(XLog*)_log;
+	-(int) snapshot_fold;
 @end
 
 /**

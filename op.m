@@ -38,7 +38,7 @@
 #import <index.h>
 
 #import <log_io.h>
-#import <log_io_shard.h>
+#import <log_io_recovery.h>
 
 #import <mod/box/meta_op.h>
 #import <mod/box/box.h>
@@ -2409,7 +2409,7 @@ box_txn_alloc (int _shard_id, enum txn_mode _mode, const char* _name)
 	//
 	// Инициализируем данные транзакции
 	//
-	tx->box   = (shard_rt + _shard_id)->shard->executor;
+	tx->box   = [[recovery shard:_shard_id] executor];
 	tx->id    = cnt++;
 	tx->mode  = _mode;
 	tx->state = UNDECIDED;
@@ -2656,7 +2656,7 @@ box_select_cb (struct netmsg_head* _wbuf, struct iproto* _request)
 	//
 	// Блок данных для выборки
 	//
-	Box* box = (shard_rt + _request->shard_id)->shard->executor;
+	Box* box = [[recovery shard:_request->shard_id] executor];
 
 	//
 	// Запрос

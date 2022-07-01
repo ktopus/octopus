@@ -30,6 +30,9 @@
 #import <fiber.h>
 #import <say.h>
 
+#import <log_io.h>
+#import <log_io_recovery.h>
+
 #import <mod/box/common.h>
 #import <mod/box/op.h>
 #import <mod/box/box.h>

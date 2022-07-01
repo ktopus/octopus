@@ -43,7 +43,7 @@
 #import <mod/box/box.h>
 #import <mod/box/src-lua/moonbox.h>
 
-#import <log_io_shard.h>
+#import <log_io_recovery.h>
 
 const int object_space_max_idx = MAX_IDX;
 
@@ -59,24 +59,31 @@ object_space_l(Box *box, int n)
 }
 
 int
-shard_box_next_primary_n(int n)
+shard_box_next_primary_n (int _n)
 {
 	int i = MAX_SHARD;
-	n++;
-	if (n < 0) n = 0;
-	for (;i>0;n++,i--) {
-		if (n >= MAX_SHARD)
-			n = 0;
-		if (shard_rt[n].shard &&
-		    shard_rt[n].shard->executor &&
-		    ![shard_rt[n].shard is_replica])
-			return n;
+
+	++_n;
+
+	if (_n < 0)
+		_n = 0;
+
+	for (; i > 0; ++_n, --i)
+	{
+		if (_n >= MAX_SHARD)
+			_n = 0;
+
+		id<Shard> shard = [recovery shard:_n];
+
+		if (shard && [shard executor] && [shard master])
+			return _n;
 	}
+
 	return -1;
 }
 
 bool
-box_is_primary(Box* box)
+box_is_primary (Box* box)
 {
 	return [[box shard] master];
 }
