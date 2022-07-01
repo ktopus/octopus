@@ -1014,8 +1014,8 @@ status_changed
 	}
 }
 
-- (int)
-snapshot_write_rows: (XLog*)_log
+-(int)
+snapshot_write_rows:(XLog*)_log
 {
 	struct tnt_object* o = NULL;
 
@@ -1034,8 +1034,13 @@ snapshot_write_rows: (XLog*)_log
 			title ("dumper of pid %" PRIu32 ": dumping actions (%.1fM  rows )", getppid (), i/1000000.0);
 		}
 
+		//
+		// FIXME: xlog_confirm возвращает @a lsn последней записи, которую удалось
+		//        зафиксировать и не обязательно все записи он сможет сохранить, так
+		//        что здесь надо что-то делать с ошибкой
+		//
 		if (i%10000 == 0)
-			xlog_confirm_write (_log);
+			xlog_confirm (_log);
 	}
 
 	say_info ("%s, snapshot finished", __PRETTY_FUNCTION__);
