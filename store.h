@@ -31,9 +31,10 @@
 #include <util.h>
 #include <index.h>
 
-#include <net_io.h>
-#include <log_io.h>
-#include <fiber.h>
+#import <net_io.h>
+#import <fiber.h>
+#import <log_io.h>
+#import <log_io_executor.h>
 
 /**
  * @brief Параметры команды
@@ -86,7 +87,7 @@ struct MC_Params
  *
  * FIXME: перенести сюда объявление реализуемых методов
  */
-@interface Memcached : Object<Executor>
+@interface Memcached : DefaultExecutor
 	{
 	@public
 		Fiber* expire_fiber;
@@ -95,6 +96,19 @@ struct MC_Params
 
 		CStringHash* m_index;
 	}
+
+	-(id) init;
+
+	/**
+	 * @name Реализация интерфейса Executor
+	 */
+	/** @{*/
+	-(void) apply:(struct tbuf*)_op tag:(u16)_tag;
+	-(void) print:(const struct row_v12*)_row into:(struct tbuf*)_buf;
+	-(void) status_changed;
+	-(int) snapshot_write_rows:(XLog*)_log;
+	-(u32) snapshot_estimate;
+	/** @}*/
 @end
 
 /**

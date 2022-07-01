@@ -30,15 +30,16 @@
 #include <iproto.h>
 #include <util.h>
 #include <fiber.h>
-#include <log_io.h>
 #include <index.h>
 #include <say.h>
 #include <pickle.h>
 
 #include <octopus.h>
 
+#import <log_io_recovery.h>
+#import "store.h"
+
 #include "memcached_version.h"
-#include "store.h"
 
 /**
  * @brief Тэги модификации кэша для записи в журнал
@@ -724,7 +725,7 @@ memcached_expire (va_list _ap __attribute__((unused)))
 static void
 memcached_printRow (struct tbuf* _out, u16 _tag, struct tbuf* _op)
 {
-	switch(_tag & TAG_MASK)
+	switch(_tag&TAG_MASK)
 	{
 		case MC_ADD_OR_REPLACE:
 		{
@@ -902,16 +903,11 @@ memcached_dtor (struct tnt_object* _o, struct index_node* _n, void* _arg __attri
 init
 {
 	[super init];
+
 	m_index = [[CStringHash alloc] init:NULL dtor:NULL];
 	m_index->dtor = memcached_dtor;
 
 	return self;
-}
-
--(void)
-set_shard:(id<Shard>)_shard
-{
-	m_shard = _shard;
 }
 
 -(void)
@@ -998,9 +994,11 @@ apply:(struct tbuf*)_op tag:(u16)_tag
 	}
 }
 
-- (void)
-wal_final_row
-{}
+-(void)
+print:(const struct row_v12*)_row into:(struct tbuf*)_buf
+{
+	print_row (_buf, _row, memcached_printRow);
+}
 
 -(void)
 status_changed
@@ -1051,16 +1049,10 @@ snapshot_write_rows:(XLog*)_log
 	return 0;
 }
 
-- (u32)
+-(u32)
 snapshot_estimate
 {
 	return [m_index size];
-}
-
-- (void)
-print:(const struct row_v12*)_row into:(struct tbuf*)_buf
-{
-	print_row (_buf, _row, memcached_printRow);
 }
 @end
 
