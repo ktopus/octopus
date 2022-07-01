@@ -2288,12 +2288,6 @@ append_row:(struct row_v12*)_row12 data:(const void*)_data
 			// @see snap_write в log_io_recovery.m
 			//
 			usleep (sec*1e6);
-
-			//
-			// После слипа обновляем текущее время, показатели не пересчитываем,
-			// они нам больше не понадобятся
-			//
-			ev_now_update ();
 		}
 
 		//
