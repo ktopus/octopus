@@ -236,7 +236,7 @@ update_route (int _sid, Shard<Shard>* _shard, const char* _master)
 	// Если данный шард не сконфигурирован или находится в процессе
 	// загрузки, то ничего больше не делаем
 	//
-	if (!_shard || _shard->loading)
+	if (!_shard || [_shard is_loading])
 		return;
 
 	//
@@ -670,10 +670,278 @@ validate_sop (struct netmsg_head* _wbuf, const struct iproto* _req, void* _data,
 	return sop;
 }
 
+/**
+ * @brief Сохранить снапшот
+ *
+ * Данная функция работает в синхронном режиме для того, чтобы гарантировать
+ * неизменность состояния шардов во время сохранения состояния. Реализации
+ * модулей, которые обеспечивают управление состояниями шардов и собственно
+ * сохраняют это состояние в снапшотах могут реализовывать временные засыпания
+ * процесса сохранения, чтобы дать возможность поработать с диском другим
+ * процессам, но должны это делать с помощью синхронных блокировок, а не
+ * fiber_sleep. Если требуется сохранить снапшот во время работы octopus
+ * для обслуживания клиентов, которая не должна блокироваться следует
+ * запускать эту процедуру в форке, который гарантирует неизменность состояния
+ * шардов в процессе сохранения данных.
+ */
+static int
+snap_write ()
+{
+	say_debug ("%s: lsn:%"PRIi64, __func__, [recovery lsn]);
+	if ([recovery lsn] < 0)
+		return -1;
 
-/// Recovery
+	//
+	// Общее число записей в снапшоте
+	//
+	u32 total_rows = 0;
 
-static void pending_snapshot(ev_timer *w, int events __attribute__((unused)));
+	//
+	// Снапшот запущен для сохранения в совместимом режиме
+	//
+	bool legacy_mode = 0;
+
+	//
+	// Формируем таблицу состояний шардов для сохранения в заголовке
+	// снапшота. Изначально все значения инициализируются в 0
+	//
+	i64 scns[MAX_SHARD] = {0};
+	for (int i = 0; i < MAX_SHARD; ++i)
+	{
+		id<Shard> shard = [recovery shard:i];
+		if (!shard)
+			continue;
+
+		//
+		// Запоминаем @a scn состояния шарда
+		//
+		scns[i] = [shard scn];
+
+		//
+		// Число записей в шарде
+		//
+		total_rows += [[shard executor] snapshot_estimate];
+
+		//
+		// Вычисляем режим совместимости
+		//
+		if ((i == 0) && [shard is_dummy])
+		{
+			legacy_mode = 1;
+			break;
+		}
+	}
+
+	//
+	// Открываем файл для сохранения снапшота с сохранением
+	// заголовка
+	//
+	XLog* snap = xdir_open_for_write (g_snap_dir, [recovery lsn], scns);
+	if (!snap)
+	{
+		say_syserror ("can't open snap for writing");
+		return -1;
+	}
+
+	//
+	// Пока снапшот сохраняется его имя файла представляет собой
+	// <lsn>.snap.inprogress. После сохранения снапшота файл будет
+	// переименован в <lsn>.snap. Учитываем это при выводе сообщения
+	// в лог
+	//
+	{
+		const char* snapname = xlog_filename (snap);
+		char* snapsfx = strrchr (snapname, '.');
+		say_info ("saving snapshot into %*.s'", (int)(snapsfx - snapname), snapname);
+	}
+
+	//i64 snap_scn = -1;
+
+	//
+	// В режиме совместимости только нулевой шард содержит данные
+	//
+	if (legacy_mode)
+	{
+		say_info ("legacy snapshot without multi-sharding");
+
+		struct tbuf snap_ini = TBUF (NULL, 0, fiber->pool);
+
+		//
+		// Пишем общее количество записей dummy-шарда
+		//
+		tbuf_append (&snap_ini, &total_rows, sizeof (total_rows));
+
+		//
+		// Пишем контрольную сумму dummy-шарда
+		//
+		u32 run_crc_log = [[recovery shard:0] run_crc_log];
+		tbuf_append (&snap_ini, &run_crc_log, sizeof (run_crc_log));
+
+		//
+		// Пишем заглушку для совместимости
+		//
+		u32 run_crc_mod = 0;
+		tbuf_append (&snap_ini, &run_crc_mod, sizeof (run_crc_mod));
+
+		//
+		// Начальный @a scn снапшота
+		//
+		i64 snap_scn = ([recovery lsn] == 1) ? 1 : [[recovery shard:0] scn];
+		assert (snap_scn > 0);
+
+		//
+		// Пишем начальную запись снапшота
+		//
+		if (xlog_append_data (snap, snap_scn, snap_initial|TAG_SYS, tbuf_len (&snap_ini), snap_ini.ptr) == NULL)
+		{
+			say_error ("unable write initial row");
+			return -1;
+		}
+
+		//
+		// Запускаем сохранение состояния dummy-шарда в снапшот
+		//
+		if ([[[recovery shard:0] executor] snapshot_write_rows:snap] < 0)
+			return -1;
+
+		//
+		// Пишем финальную запись снапшота
+		//
+		const char end[] = "END";
+		if (xlog_append_data (snap, snap_scn, snap_final|TAG_SYS, strlen (end), end) == NULL)
+		{
+			say_error ("unable write final row");
+			return -1;
+		}
+	}
+	//
+	// В режиме мульти-шардинга сохраняем данные всех непустых шардов
+	//
+	else
+	{
+		struct tbuf snap_ini = TBUF (NULL, 0, fiber->pool);
+
+		//
+		// Пишем версию снапшота
+		//
+		u8 ver = 0;
+		tbuf_append (&snap_ini, &ver, sizeof (ver));
+
+		//
+		// Пишем общее количество записей для всех шардов
+		//
+		tbuf_append (&snap_ini, &total_rows, sizeof (total_rows));
+
+		//
+		// Пишем флаги (FIXME: для совместимости с чем?)
+		//
+		u32 flags = 0;
+		tbuf_append (&snap_ini, &flags, sizeof (flags));
+
+		//
+		// Пишем начальную запись снапшота
+		//
+		if (xlog_append_data (snap, -1, snap_initial|TAG_SYS, tbuf_len (&snap_ini), snap_ini.ptr) == NULL)
+		{
+			say_error ("unable write initial row");
+			return -1;
+		}
+
+		//
+		// Для всех шардов
+		//
+		for (int i = 0; i < MAX_SHARD; ++i)
+		{
+			//
+			// Шард, данные которого будем сохранять
+			//
+			id<Shard> shard = [recovery shard:i];
+			if (!shard)
+				continue;
+
+			//
+			// Пишем заголовок шарда. Здесь будет сохранена его конфигурация
+			// в виде команды shard_create с текущей конфигурацией шарда и
+			// @a scn
+			//
+			if ([shard snapshot_write_header:snap] == NULL)
+			{
+				say_error ("unable write initial row");
+				return -1;
+			}
+
+			//
+			// Сохраняем состояние шарда в виде набора записей, соответствующих
+			// текущему закоммиченному состоянию, соответствующего @a scn шарда
+			//
+			if ([[shard executor] snapshot_write_rows:snap] < 0)
+				return -1;
+
+			//
+			// Пишем закрывающую запись шарда
+			//
+			char dummy[2] = {0};
+			if (xlog_append_shard_data (snap, [shard id], [shard scn], shard_final|TAG_SYS, sizeof (dummy), dummy) == NULL)
+				return -1;
+		}
+
+		//
+		// Пишем финальную запись снапшота
+		//
+		const char end[] = "END";
+		if (xlog_append_data (snap, -1, snap_final|TAG_SYS, strlen (end), end) == NULL)
+		{
+			say_error ("unable write final row");
+			return -1;
+		}
+	}
+
+	//
+	// [XLog close] won't rename empty .inprogress, trick it
+	//
+	// FIXME: вроде сейчас это уже не так, надо проверить
+	//
+	//if (xlog_rows (snap) == 0)
+	//	xlog_append_successful (snap, 1);
+
+	//
+	// Пишем метку конца снапшота
+	//
+	if (xlog_write_eof_mark (snap) == -1)
+	{
+		say_syserror ("snap close failed");
+		return -1;
+	}
+
+	//
+	// Фиксируем данные снапшота на диске
+	//
+	if (xlog_flush (snap) == -1)
+	{
+		say_syserror ("snap flush failed");
+		return -1;
+	}
+
+	//
+	// Переименовываем файл в <lsn>.snap
+	//
+	if (xlog_inprogress_rename (snap) == -1)
+	{
+		say_syserror ("snap inprogress rename failed");
+		return -1;
+	}
+
+	//
+	// Закрываем и удаляем снапшот
+	//
+	xlog_free (snap);
+
+	fiber_gc ();
+	say_info ("done");
+	return 0;
+}
+
+static void pending_snapshot (ev_timer* _w, int _events __attribute__((unused)));
 
 @implementation Recovery
 -(id)
@@ -1467,8 +1735,8 @@ nop_hb_writer (va_list _ap)
 	i64 scns[MAX_SHARD];
 	for (int i = 0; i < MAX_SHARD; ++i)
 	{
-		Shard<Shard>* shard = [recovery shard:i];
-		scns[i] = (shard && !shard->loading) ? [shard scn] : 0;
+		id<Shard> shard = [recovery shard:i];
+		scns[i] = (shard && ![shard is_loading]) ? [shard scn] : 0;
 	}
 
 	for (;;)
@@ -1483,13 +1751,13 @@ nop_hb_writer (va_list _ap)
 		//
 		for (int i = 0; i < MAX_SHARD; ++i)
 		{
-			Shard<Shard>* shard = [recovery shard:i];
+			id<Shard> shard = [recovery shard:i];
 
 			//
 			// Если на данном инстансе есть шард и он не находится в режиме
 			// загрузки данных
 			//
-			if (shard && !shard->loading)
+			if (shard && ![shard is_loading])
 			{
 				//
 				// Если SCN шарда на мастере не изменился за заданное время,

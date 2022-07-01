@@ -823,18 +823,20 @@ int read_log (const char* _filename, void (*_handler) (struct tbuf* _out, u16 _t
  */
 struct octopus_cfg_peer* cfg_peer_by_name (const char* _name);
 
-@interface DefaultExecutor : Object<Executor> {
-@public
-	Shard<Shard> *shard;
-}
-- (id) init;
-- (void) set_shard:(Shard<Shard> *)shard_;
-- (void) apply:(struct tbuf *)data tag:(u16)tag;
-- (void) wal_final_row;
-- (void) status_changed;
-- (void) print:(const struct row_v12 *)row into:(struct tbuf *)buf;
-- (u32) snapshot_estimate;
-- (void) snapshot_write_rows:(XLog*)snap;
+@interface DefaultExecutor : Object<Executor>
+	{
+		id<Shard> shard;
+	}
+
+	-(id) init;
+	-(id<Shard>) shard;
+	-(void) set_shard:(id<Shard>)_shard;
+	-(void) apply:(struct tbuf*)_data tag:(u16)_tag;
+	-(void) wal_final_row;
+	-(void) status_changed;
+	-(void) print:(const struct row_v12*)_row into:(struct tbuf*)_buf;
+	-(u32) snapshot_estimate;
+	-(void) snapshot_write_rows:(XLog*)_snap;
 @end
 
 @interface DefaultExecutor (SnapFinal)

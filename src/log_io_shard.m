@@ -580,56 +580,68 @@ prepare_remote_row:(struct row_v12*)_row offt:(int)_offt
 @end
 
 @implementation DefaultExecutor
-- (id)
+-(id)
 init
 {
+	shard = nil;
+
 	return self;
 }
 
-- (void)
-set_shard:(Shard<Shard> *)shard_
+-(id<Shard>)
+shard
 {
-	shard = shard_;
+	return shard;
 }
 
-- (void)
-apply:(struct tbuf *)data tag:(u16)tag
+-(void)
+set_shard:(id<Shard>)_shard
 {
-	(void)data;
-	(void)tag;
-
-	abort();
+	shard = _shard;
 }
 
-- (void)
+-(void)
+apply:(struct tbuf*)_data tag:(u16)_tag
+{
+	(void)_data;
+	(void)_tag;
+
+	//
+	// Должно быть реализовано в субклассах
+	//
+	abort ();
+}
+
+-(void)
 wal_final_row
-{
-}
+{}
 
-- (void)
+-(void)
 status_changed
+{}
+
+-(void)
+print:(const struct row_v12*)_row into:(struct tbuf*)_buf
 {
+	tbuf_printf (_buf, "%s: row=[%p]", __func__, _row);
 }
 
-- (void)
-print:(const struct row_v12 *)row into:(struct tbuf *)buf
-{
-	tbuf_printf (buf, "%s: row=%p", __func__, row);
-}
-
-- (u32)
+-(u32)
 snapshot_estimate
 {
 	return 0;
 }
 
-- (void)
-snapshot_write_rows:(XLog*)snap
+-(void)
+snapshot_write_rows:(XLog*)_snap
 {
-	(void)snap;
+	(void)_snap;
 
+	//
+	// Должно быть реализовано в субклассах
+	//
 	abort ();
 }
 @end
 
-register_source();
+register_source ();
