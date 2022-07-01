@@ -89,7 +89,7 @@ void snap_insert_row (struct object_space* _osp, size_t _cardinality, const void
 	int version;
 }
 
--(void) set_shard:(Shard<Shard>*)_shard;
+-(void) set_shard:(id<Shard>)_shard;
 -(void) apply:(struct tbuf*)_data tag:(u16)_tag;
 -(void) snap_final_row;
 -(void) wal_final_row;

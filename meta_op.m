@@ -340,7 +340,7 @@ box_meta_truncate (int _id, int _n)
 	//
 	// Для реплик изменение мета-информации не поддерживается
 	//
-	if ([box->shard is_replica])
+	if ([[box shard] is_replica])
 		return -5;
 
 	//
@@ -369,7 +369,7 @@ box_meta_truncate (int _id, int _n)
 		//
 		// Пишем буфер в журнал
 		//
-		if ([box->shard submit:buf.ptr len:tbuf_len (&buf) tag:(TRUNCATE<<5)|TAG_WAL] != 1)
+		if ([[box shard] submit:buf.ptr len:tbuf_len (&buf) tag:(TRUNCATE<<5)|TAG_WAL] != 1)
 		{
 			box_stat_collect (SUBMIT_ERROR, 1);
 			return -7;
@@ -586,14 +586,14 @@ box_meta_cb (struct netmsg_head* _wbuf, struct iproto* _request)
 	//
 	// Для реплик изменение мета-информации не поддерживается
 	//
-	if ([box->shard is_replica])
+	if ([[box shard] is_replica])
 		iproto_raise (ERR_CODE_NONMASTER, "replica is readonly");
 
 	//
 	// Блокируем изменение структуры данных в случае, если она была загружена
 	// из конфигурационного файла
 	//
-	if (box->shard->dummy  && (tx.op != TRUNCATE))
+	if ([[box shard] is_dummy]  && (tx.op != TRUNCATE))
 		iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "metadata updates are forbidden because cfg.object_space is configured");
 
 	//
@@ -613,7 +613,7 @@ box_meta_cb (struct netmsg_head* _wbuf, struct iproto* _request)
 		//
 		// Записываем изменения в журнал
 		//
-		if ([box->shard submit:_request->data len:_request->data_len tag:(_request->msg_code<<5)|TAG_WAL] != 1)
+		if ([[box shard] submit:_request->data len:_request->data_len tag:(_request->msg_code<<5)|TAG_WAL] != 1)
 		{
 			box_stat_collect (SUBMIT_ERROR, 1);
 			iproto_raise (ERR_CODE_UNKNOWN_ERROR, "unable write wal row");

@@ -558,7 +558,7 @@ shard_box ()
 int
 shard_box_id ()
 {
-	return shard_box ()->shard->id;
+	return [[shard_box () shard] id];
 }
 
 int
@@ -573,7 +573,7 @@ box_shard_id (Box* _box)
 	if (_box == NULL)
 		return -1;
 
-	return _box->shard->id;
+	return [[_box shard] id];
 }
 
 struct object_space*
@@ -1216,13 +1216,13 @@ verify_indexes (struct object_space* _osp, size_t _rows)
 
 @implementation Box
 -(void)
-set_shard:(Shard<Shard>*)_shard
+set_shard:(id<Shard>)_shard
 {
-	shard = _shard;
+	[super set_shard:_shard];
 
 	if (cfg.object_space != NULL)
 	{
-		if (shard->dummy)
+		if ([[super shard] is_dummy])
 			configure_pk (self);
 		else
 			say_warn ("cfg.object_space ignored");
@@ -1538,7 +1538,7 @@ snapshot_write_rows:(XLog*)_log
 	// Привязываем буфер к пулу управления памятью. Буфер делаем один на все
 	// операции, чтобы не забивать память постоянными перераспределениями
 	//
-	struct tbuf* buf = tbuf_alloc (pool);
+	struct tbuf buf = TBUF (NULL, 0, pool);
 
 	//
 	// Общее число записей
@@ -1576,17 +1576,17 @@ snapshot_write_rows:(XLog*)_log
 			//
 			// Пишем в журнал конфигурацию таблицы и первичного индекса
 			//
-			if (!shard->dummy)
+			if (![shard is_dummy])
 			{
 				int flags = (osp->snap ? 1 : 0) | (osp->wal ? 2 : 0);
 
-				tbuf_reset (buf);
-				write_i32  (buf, n);
-				write_i32  (buf, flags);
-				write_i8   (buf, osp->cardinality);
-				index_conf_write (buf, &pk->conf);
+				tbuf_reset (&buf);
+				write_i32  (&buf, n);
+				write_i32  (&buf, flags);
+				write_i8   (&buf, osp->cardinality);
+				index_conf_write (&buf, &pk->conf);
 
-				if (xlog_append_shard_data (_log, [shard id], [shard scn], (CREATE_OBJECT_SPACE<<5)|TAG_SNAP, tbuf_len (buf), buf->ptr) == NULL)
+				if (xlog_append_shard_data (_log, [shard id], [shard scn], (CREATE_OBJECT_SPACE<<5)|TAG_SNAP, tbuf_len (&buf), buf.ptr) == NULL)
 					@throw [Error with_reason:"can't write object space configuration into snapshot"];
 			}
 
@@ -1635,11 +1635,11 @@ snapshot_write_rows:(XLog*)_log
 				//
 				// Пишем запись в буфер, который затем выводим в лог
 				//
-				tbuf_reset  (buf);
-				tbuf_append (buf, &header, sizeof (header));
-				tbuf_append (buf, tuple_data (obj), header.data_size);
+				tbuf_reset  (&buf);
+				tbuf_append (&buf, &header, sizeof (header));
+				tbuf_append (&buf, tuple_data (obj), header.data_size);
 
-				if (xlog_append_shard_data (_log, [shard id], [shard scn], snap_data|TAG_SNAP, tbuf_len (buf), buf->ptr) == NULL)
+				if (xlog_append_shard_data (_log, [shard id], [shard scn], snap_data|TAG_SNAP, tbuf_len (&buf), buf.ptr) == NULL)
 					@throw [Error with_reason:"can't write tuple into WAL"];
 
 				//
@@ -1663,7 +1663,7 @@ snapshot_write_rows:(XLog*)_log
 			//
 			// Пишем конфигурацию индексов
 			//
-			if (!shard->dummy)
+			if (![[super shard] is_dummy])
 			{
 				foreach_index (index, osp)
 				{
@@ -1677,13 +1677,13 @@ snapshot_write_rows:(XLog*)_log
 					//
 					// Пишем в буфер конфигурацию индекса
 					//
-					tbuf_reset (buf);
-					write_i32  (buf, n);
-					write_i32  (buf, 0); // flags
-					write_i8   (buf, index->conf.n);
-					index_conf_write (buf, &index->conf);
+					tbuf_reset (&buf);
+					write_i32  (&buf, n);
+					write_i32  (&buf, 0); // flags
+					write_i8   (&buf, index->conf.n);
+					index_conf_write (&buf, &index->conf);
 
-					if (xlog_append_shard_data (_log, [shard id], [shard scn], (CREATE_INDEX<<5)|TAG_SNAP, tbuf_len (buf), buf->ptr) == NULL)
+					if (xlog_append_shard_data (_log, [shard id], [shard scn], (CREATE_INDEX<<5)|TAG_SNAP, tbuf_len (&buf), buf.ptr) == NULL)
 						@throw [Error with_reason:"can't write index configuration into snapshot"];
 				}
 			}

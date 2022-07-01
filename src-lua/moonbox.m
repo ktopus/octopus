@@ -78,7 +78,7 @@ shard_box_next_primary_n(int n)
 bool
 box_is_primary(Box* box)
 {
-	return ![box->shard is_replica];
+	return [[box shard] master];
 }
 
 u32 *

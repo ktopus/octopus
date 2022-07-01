@@ -2307,27 +2307,27 @@ box_submit (struct box_txn* _tx)
 		//
 		// Записываем данные в журнал с кодом операции в качестве тэга
 		//
-		_tx->submit = [_tx->box->shard submit:single->data len:single->data_len tag:(single->op<<5)|TAG_WAL];
+		_tx->submit = [[_tx->box shard] submit:single->data len:single->data_len tag:(single->op<<5)|TAG_WAL];
 	}
 	else
 	{
 		//
 		// Буфер для записи данных обо всех выполненых операциях
 		//
-		struct tbuf* buf = tbuf_alloc (fiber->pool);
+		struct tbuf buf = TBUF (NULL, 0, fiber->pool);
 
 		//
 		// Проверяем, что в буфере хватит места под заголовок tlv-структуры
 		// для мультиоперации
 		//
-		if (!tbuf_enough (buf, sizeof (struct tlv)))
+		if (!tbuf_enough (&buf, sizeof (struct tlv)))
 			return -1;
 
 		//
 		// Добавляем в буфер заголовок tlv-структуры с тэгом
 		// последовательности операций
 		//
-		int off_mop = tlv_add (buf, BOX_MULTI_OP);
+		int off_mop = tlv_add (&buf, BOX_MULTI_OP);
 
 		//
 		// Для каждой операции транзакции
@@ -2338,40 +2338,40 @@ box_submit (struct box_txn* _tx)
 			// Проверяем, что в буфере хватит места под заголовок tlv-структуры,
 			// код операции и данные операции
 			//
-			if (!tbuf_enough (buf, sizeof (struct tlv) + sizeof (bop->op) + bop->data_len))
+			if (!tbuf_enough (&buf, sizeof (struct tlv) + sizeof (bop->op) + bop->data_len))
 				return -1;
 
 			//
 			// Добавляем в буфер заголовок tlv-структуры с тэгом
 			// одиночной операции
 			//
-			int off_op = tlv_add (buf, BOX_OP);
+			int off_op = tlv_add (&buf, BOX_OP);
 
 			//
 			// Добавляем в буфер код операции
 			//
-			tbuf_append (buf, &bop->op, sizeof (bop->op));
+			tbuf_append (&buf, &bop->op, sizeof (bop->op));
 
 			//
 			// Добавляем в буфер данные операции
 			//
-			tbuf_append (buf, bop->data, bop->data_len);
+			tbuf_append (&buf, bop->data, bop->data_len);
 
 			//
 			// Фиксируем размер данных tlv-структуры
 			//
-			tlv_end (buf, off_op);
+			tlv_end (&buf, off_op);
 		}
 
 		//
 		// Фиксируем размер данных tlv-структуры
 		//
-		tlv_end (buf, off_mop);
+		tlv_end (&buf, off_mop);
 
 		//
 		// Записываем данные из буфера в журнал с тэгом tlv
 		//
-		_tx->submit = [_tx->box->shard submit:buf->ptr len:tbuf_len (buf) tag:tlv|TAG_WAL];
+		_tx->submit = [[_tx->box shard] submit:buf.ptr len:tbuf_len (&buf) tag:tlv|TAG_WAL];
 	}
 
 	//
@@ -2502,7 +2502,7 @@ box_proc_cb (struct netmsg_head* _wbuf, struct iproto* _request)
 	// Начинаем транзакцию, если это не реплика, то разрешаем чтение и запись
 	//
 	struct box_txn* tx = box_txn_alloc (_request->shard_id, RO, txnname.ptr);
-	if (![tx->box->shard is_replica])
+	if (![[tx->box shard] is_replica])
 		tx->mode = RW;
 
 	@try
@@ -2579,7 +2579,7 @@ box_cb (struct netmsg_head* _wbuf, struct iproto* _request)
 		//
 		// Для реплики команды модификации не доступны, её можно только читать
 		//
-		if ([tx->box->shard is_replica])
+		if ([[tx->box shard] is_replica])
 			iproto_raise (ERR_CODE_NONMASTER, "replica is readonly");
 
 		//
