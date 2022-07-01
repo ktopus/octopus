@@ -422,7 +422,7 @@ memcached_addOrReplace (Memcached* _memc, const char* _key, u32 _exptime, u32 _f
 {
 	assert (_memc != NULL);
 
-	if ([_memc->m_shard is_replica])
+	if (![_memc->m_shard master])
 		return 0;
 
 	//
@@ -517,7 +517,7 @@ memcached_erase (Memcached* _memc, const char* _keys[], int _n)
 	//
 	// Из реплики ничего не удаляем
 	//
-	if ([_memc->m_shard is_replica])
+	if (![_memc->m_shard master])
 		return 0;
 
 	//
@@ -672,8 +672,8 @@ memcached_expire (va_list _ap __attribute__((unused)))
 	if (cfg.memcached_no_expire)
 		return;
 
-	Shard<Shard>* shard = [recovery shard:0];
-	Memcached*    memc  = [shard executor];
+	id<Shard>  shard = [recovery shard:0];
+	Memcached* memc  = [shard executor];
 
 	char** keys = xmalloc (cfg.memcached_expire_per_loop*sizeof(void*));
 
@@ -689,7 +689,7 @@ memcached_expire (va_list _ap __attribute__((unused)))
 		fiber_sleep (delay);
 
 		say_debug ("%s, expire loop", __PRETTY_FUNCTION__);
-		if ([shard is_replica])
+		if (![shard master])
 			continue;
 
 		if (i >= [memc->m_index slots])
@@ -761,7 +761,7 @@ memcached_handler (va_list _ap)
 
 	int fd = va_arg (_ap, int);
 
-	Shard<Shard>* shard = [recovery shard:0];
+	id<Shard> shard = [recovery shard:0];
 	assert (shard != NULL);
 
 	Memcached* memc = [shard executor];
@@ -864,6 +864,10 @@ memcached_init ()
 	recovery = [[Recovery alloc] init];
 	recovery->default_exec_class = [Memcached class];
 
+	//
+	// FIXME: надо переделать, нужно, чтобы инициализация хранилища не
+	//        зависела от dummy
+	//
 	if (init_storage)
 	{
 		[recovery shard_create_dummy:NULL];
@@ -894,7 +898,7 @@ memcached_dtor (struct tnt_object* _o, struct index_node* _n, void* _arg __attri
 }
 
 @implementation Memcached
-- (id)
+-(id)
 init
 {
 	[super init];
@@ -904,13 +908,13 @@ init
 	return self;
 }
 
-- (void)
-set_shard:(Shard<Shard>*)_shard
+-(void)
+set_shard:(id<Shard>)_shard
 {
 	m_shard = _shard;
 }
 
-- (void)
+-(void)
 apply:(struct tbuf*)_op tag:(u16)_tag
 {
 	/*
@@ -998,16 +1002,16 @@ apply:(struct tbuf*)_op tag:(u16)_tag
 wal_final_row
 {}
 
-- (void)
+-(void)
 status_changed
 {
 	if (cfg.memcached_no_expire)
 		return;
 
-	if ([m_shard is_replica] && expire_fiber != NULL)
+	if (![m_shard master] && expire_fiber != NULL)
 		panic ("can't downgrade from primary");
 
-	if (![m_shard is_replica])
+	if ([m_shard master])
 	{
 		if (expire_fiber == NULL)
 			expire_fiber = fiber_create ("memecached_expire", memcached_expire);

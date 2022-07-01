@@ -83,13 +83,15 @@ struct MC_Params
 
 /**
  * @brief In Memory хранилище ключ/объект с возможностью восстановления состояния после перезапуска
+ *
+ * FIXME: перенести сюда объявление реализуемых методов
  */
 @interface Memcached : Object<Executor>
 	{
+	@public
 		Fiber* expire_fiber;
 
-	@public
-		Shard<Shard>* m_shard;
+		id<Shard> m_shard;
 
 		CStringHash* m_index;
 	}
