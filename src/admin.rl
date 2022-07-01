@@ -23,6 +23,14 @@
  * OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
  * SUCH DAMAGE.
  */
+#include <config.h>
+
+#include <stdio.h>
+#include <stdbool.h>
+#include <unistd.h>
+#include <stdlib.h>
+
+#include <third_party/luajit/src/lua.h>
 
 #import <util.h>
 #import <fiber.h>
@@ -30,18 +38,12 @@
 #import <salloc.h>
 #import <say.h>
 #import <stat.h>
-#import <log_io.h>
-#import <octopus.h>
 #import <tbuf.h>
 #import <net_io.h>
 #import <pickle.h>
-
-#include <third_party/luajit/src/lua.h>
-
-#include <stdio.h>
-#include <stdbool.h>
-#include <unistd.h>
-#include <stdlib.h>
+#import <log_io_recovery.h>
+#import <log_io.h>
+#import <octopus.h>
 
 static const char help[] =
 	"available commands:" CRLF

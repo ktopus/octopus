@@ -31,7 +31,9 @@
 #import <say.h>
 
 #import <log_io.h>
-#import <log_io_shard.h>
+#import <log_io_recovery.h>
+#import <log_io_reader.h>
+#import <log_io_remote.h>
 
 @implementation XLogRemoteReader
 -(id)

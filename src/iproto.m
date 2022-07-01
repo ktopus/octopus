@@ -47,7 +47,7 @@
 #import <cfg/defs.h>
 
 #import <log_io.h>
-#import <log_io_shard.h>
+#import <log_io_recovery.h>
 
 #import <iproto.h>
 
@@ -118,11 +118,11 @@ iproto_worker(va_list ap)
 		fiber->ushard = a.r->shard_id;
 		netmsg_io_retain(a.io);
 
-		struct rwlock *lock = &(shard_rt + a.r->shard_id)->lock;
+		struct rwlock* lock = [recovery lock:a.r->shard_id];
 		if ((a.ih->flags & IPROTO_WLOCK) == 0)
-			rlock(lock);
+			rlock (lock);
 		else
-			wlock(lock);
+			wlock (lock);
 #if CFG_warn_cb_time
 		ev_tstamp start = ev_time();
 #endif
@@ -441,7 +441,7 @@ classify (struct iproto_ingress_svc* _io, struct iproto* _msg)
 		//
 		// Проверяем идентификатор шарда
 		//
-		if (msg->shard_id >= nelem (shard_rt))
+		if (msg->shard_id >= MAX_SHARD)
 			return error (_io, msg, ERR_CODE_NONMASTER, "no such shard");
 
 		//
@@ -450,17 +450,16 @@ classify (struct iproto_ingress_svc* _io, struct iproto* _msg)
 		fiber->ushard = msg->shard_id;
 
 		//
-		// Параметры обрабатываемого шарда
+		// Шард и его мастер
 		//
-		struct shard_route*   route = &shard_rt[msg->shard_id];
-		struct iproto_egress* proxy = route->proxy;
-		Shard<Shard>*         shard = route->shard;
+		id<Shard>             shard = [recovery shard:msg->shard_id];
+		struct iproto_egress* proxy = [recovery proxy:msg->shard_id];
 
 		//
 		// Если шард находится в состоянии загрузки или у него нет
 		// обработчика, то блокируем локальную обработку команды
 		//
-		if (shard && (shard->loading || !shard->executor))
+		if (shard && ([shard is_loading] || ![shard executor]))
 			shard = nil;
 
 		//

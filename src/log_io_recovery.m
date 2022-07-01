@@ -55,40 +55,65 @@
 #import <log_io_shard.h>
 #import <log_io_por.h>
 #import <log_io_raft.h>
+#import <log_io_recovery.h>
 
-static struct iproto_service *recovery_service = NULL;
+/**
+ * @brief Запись в таблице маршрутизации с данными заданного шарда
+ */
+struct shard_route
+{
+	/**
+	 * @brief Шард
+	 */
+	Shard* shard;
+
+	/**
+	 * @brief Ссылка на соединение с мастером для шарда
+	 *
+	 * Одно и то же соединение может использоваться параллельно
+	 * несколькими шардами. При этом гарантируется, что соединения,
+	 * распределённые в контексте соединений с мастерами не будет
+	 * пересекаться с соединениями для других подсистем.
+	 */
+	struct iproto_egress* proxy;
+
+	/**
+	 * @brief Время прихода последнего UDP-сообщения от мастера
+	 */
+	ev_tstamp proxy_alive;
+
+	/**
+	 * @brief Блокировка шарда на время загрузки данных
+	 */
+	struct rwlock lock;
+};
+
+static struct shard_route shard_rt[MAX_SHARD];
+
+//struct shard_conf
+//{
+//	int id;
+//	const char *mod_name;
+//	enum shard_type type;
+//	const struct feeder_param *feeder_param;
+//};
+
+static struct iproto_service* recovery_service = NULL;
+
 i64 fold_scn = 0;
+
+Recovery *recovery;
 
 static void recovery_iproto_ignore (void);
 static void recovery_iproto (void);
 
-struct octopus_cfg_peer *
+struct octopus_cfg_peer*
 cfg_peer_by_name (const char* _name)
 {
-	for (struct octopus_cfg_peer **c = cfg.peer; *c; ++c)
+	for (struct octopus_cfg_peer** c = cfg.peer; *c; ++c)
 	{
 		if (strcmp (_name, (*c)->name) == 0)
 			return *c;
-	}
-
-	return NULL;
-}
-
-const struct sockaddr_in *
-peer_addr (const char* _name, enum port_type _port_type)
-{
-	static struct sockaddr_in sin;
-
-	struct octopus_cfg_peer* c = cfg_peer_by_name (_name);
-	if (c)
-	{
-		if (atosin (c->addr, &sin) == 0)
-		{
-			if ((_port_type == PORT_REPLICATION) && (c->replication_port > 0))
-				sin.sin_port = htons (c->replication_port);
-
-			return &sin;
-		}
 	}
 
 	return NULL;
@@ -234,6 +259,49 @@ update_route (int _sid, Shard<Shard>* _shard, const char* _master)
 	}
 }
 
+static void
+route_info (const struct shard_route* _route, struct tbuf* _buf)
+{
+	tbuf_printf (_buf, "mode: ");
+
+	if ((_route->shard == nil) && (_route->proxy == NULL))
+		tbuf_printf (_buf, "NONE");
+	else if (_route->shard && _route->shard->loading)
+		tbuf_printf (_buf, "LOADING");
+	else if (_route->shard && _route->shard->dummy)
+		tbuf_printf (_buf, "LEGACY");
+	else if (_route->shard && _route->shard->executor == nil)
+		tbuf_printf (_buf, "INVALID");
+	else if (_route->shard && _route->proxy)
+		tbuf_printf (_buf, "PARTIAL_PROXY");
+	else if (_route->proxy)
+		tbuf_printf (_buf, "PROXY");
+	else
+		tbuf_printf (_buf, "LOCAL");
+
+	if (_route->shard && !_route->shard->loading)
+	{
+		tbuf_printf (_buf, ", ");
+		shard_info (_route->shard, _buf);
+	}
+
+	if (_route->proxy && (_route->proxy != (void *)0x1))
+		tbuf_printf (_buf, ", proxy_addr: '%s'", net_sin_name (&_route->proxy->ts.daddr));
+}
+
+void
+shard_log(const char *msg, int shard_id)
+{
+	int old_ushard = fiber->ushard;
+	fiber->ushard = shard_id;
+
+	struct tbuf *buf = tbuf_alloc(fiber->pool);
+	route_info(shard_rt + shard_id, buf);
+	tbuf_printf(buf, " => %s", msg);
+	say_info("META %s", (char *)buf->ptr);
+	fiber->ushard = old_ushard;
+}
+
 /**
  * @brief Процедура периодической рассылки сообщений о конфигурации шардов
  *        данного инстанса octopus по всем инстансам кластера
@@ -349,7 +417,7 @@ route_notify (va_list _ap __attribute__ ((unused)))
 			//
 			// Пропускаем неинициализированные или заблокированные шарды
 			//
-			if (!shard_rt[i].shard || !shard_rt[i].shard->executor || shard_rt[i].lock.locked)
+			if (!shard_rt[i].shard || ![shard_rt[i].shard executor] || shard_rt[i].lock.locked)
 				continue;
 
 			//
@@ -911,6 +979,13 @@ snap_write ()
 
 static void pending_snapshot (ev_timer* _w, int _events __attribute__((unused)));
 
+void
+fork_and_snapshot (va_list _ap __attribute__((unused)))
+{
+	if ([recovery fork_and_snapshot] != 0)
+		[recovery request_snapshot];
+}
+
 @implementation Recovery
 -(id)
 init
@@ -968,6 +1043,18 @@ writer
 shard:(int)_id
 {
 	return shard_rt[_id].shard;
+}
+
+-(struct iproto_egress*)
+proxy:(int)_id
+{
+	return shard_rt[_id].proxy;
+}
+
+-(struct rwlock*)
+lock:(int)_id
+{
+	return &shard_rt[_id].lock;
 }
 
 /**
@@ -1942,13 +2029,6 @@ shard_info:(struct tbuf*)buf
 }
 @end
 
-void
-fork_and_snapshot (va_list _ap __attribute__((unused)))
-{
-	if ([recovery fork_and_snapshot] != 0)
-		[recovery request_snapshot];
-}
-
 static void
 pending_snapshot (ev_timer* _w, int _events __attribute__((unused)))
 {
@@ -2768,6 +2848,7 @@ iproto_shard_rt_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	for (int i = 0; i < nelem (shard_rt); ++i)
 	{
 		struct shard_route* e = &shard_rt[i];
+
 		if ((e->shard == nil) && (e->proxy == NULL))
 			net_add_iov_dup (_wbuf, &none, sizeof (none));
 		else if (e->proxy)

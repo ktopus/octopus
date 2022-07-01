@@ -26,6 +26,7 @@
 #ifndef __LOG_IO_POR_H
 #define __LOG_IO_POR_H
 
+#import <log_io_remote.h>
 #import <log_io_shard.h>
 
 /**

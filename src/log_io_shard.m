@@ -31,7 +31,9 @@
 #import <cfg/defs.h>
 
 #import <log_io.h>
+#import <log_io_remote.h>
 #import <log_io_shard.h>
+#import <log_io_recovery.h>
 
 @implementation Shard
 -(void)
@@ -132,65 +134,12 @@ release
 		[self free];
 }
 
-static void
-shard_info(Shard *shard, struct tbuf *buf)
-{
-	tbuf_printf(buf, "SHARD:%d, SCN: %"PRIi64", type: %s, ", [shard id], [shard scn], [shard name]);
-	tbuf_printf(buf, "peer: [%s", shard->peer[0]);
-	for (int i = 1; i < nelem(shard->peer) && shard->peer[i][0]; i++)
-		tbuf_printf(buf, ", %s", shard->peer[i]);
-	tbuf_printf(buf, "]");
-}
-
-void
-route_info (const struct shard_route* route, struct tbuf* buf)
-{
-	tbuf_printf (buf, "mode: ");
-
-	if ((route->shard == nil) && (route->proxy == NULL))
-		tbuf_printf (buf, "NONE");
-	else if (route->shard && route->shard->loading)
-		tbuf_printf (buf, "LOADING");
-	else if (route->shard && route->shard->dummy)
-		tbuf_printf (buf, "LEGACY");
-	else if (route->shard && route->shard->executor == nil)
-		tbuf_printf (buf, "INVALID");
-	else if (route->shard && route->proxy)
-		tbuf_printf (buf, "PARTIAL_PROXY");
-	else if (route->proxy)
-		tbuf_printf (buf, "PROXY");
-	else
-		tbuf_printf (buf, "LOCAL");
-
-	if (route->shard && !route->shard->loading)
-	{
-		tbuf_printf (buf, ", ");
-		shard_info (route->shard, buf);
-	}
-
-	if (route->proxy && (route->proxy != (void *)0x1))
-		tbuf_printf (buf, ", proxy_addr: '%s'", net_sin_name (&route->proxy->ts.daddr));
-}
-
-void
-shard_log(const char *msg, int shard_id)
-{
-	int old_ushard = fiber->ushard;
-	fiber->ushard = shard_id;
-
-	struct tbuf *buf = tbuf_alloc(fiber->pool);
-	route_info(shard_rt + shard_id, buf);
-	tbuf_printf(buf, " => %s", msg);
-	say_info("META %s", (char *)buf->ptr);
-	fiber->ushard = old_ushard;
-}
-
 -(id)
 free
 {
 	[(id)executor free];
 
-	if (shard_rt[self->id].shard == self)
+	if ([recovery shard:self->id] == self)
 	{
 		update_route (self->id, nil, NULL);
 
@@ -413,20 +362,21 @@ run_crc_verify:(struct tbuf*) _buf
 -(void)
 status_update:(const char *)fmt, ...
 {
-	char buf[sizeof(m_status_buf)];
+	char buf[sizeof (m_status_buf)];
+
 	va_list ap;
-	va_start(ap, fmt);
-	vsnprintf(buf, sizeof(buf), fmt, ap);
+	va_start (ap, fmt);
+	vsnprintf (buf, sizeof (buf), fmt, ap);
 	va_end(ap);
 
-	if (strcmp(buf, m_status_buf) == 0)
+	if (strcmp (buf, m_status_buf) == 0)
 		return;
 
-	shard_log(buf, self->id);
+	shard_log (buf, self->id);
 
-	strncpy(m_status_buf, buf, sizeof(m_status_buf));
-	m_status_buf[sizeof(m_status_buf)-1] = '\0';
-	title(NULL);
+	strncpy (m_status_buf, buf, sizeof (m_status_buf));
+	m_status_buf[sizeof (m_status_buf) - 1] = '\0';
+	title (NULL);
 
 	[executor status_changed];
 }
@@ -580,69 +530,14 @@ prepare_remote_row:(struct row_v12*)_row offt:(int)_offt
 }
 @end
 
-@implementation DefaultExecutor
--(id)
-init
+void
+shard_info (Shard* _shard, struct tbuf* _buf)
 {
-	shard = nil;
-
-	return self;
+	tbuf_printf (_buf, "SHARD:%d, SCN: %"PRIi64", type: %s, ", [_shard id], [_shard scn], [_shard name]);
+	tbuf_printf (_buf, "peer: [%s", _shard->peer[0]);
+	for (int i = 1; i < nelem(_shard->peer) && _shard->peer[i][0]; i++)
+		tbuf_printf (_buf, ", %s", _shard->peer[i]);
+	tbuf_printf (_buf, "]");
 }
-
--(id<Shard>)
-shard
-{
-	return shard;
-}
-
--(void)
-set_shard:(id<Shard>)_shard
-{
-	shard = _shard;
-}
-
--(void)
-apply:(struct tbuf*)_data tag:(u16)_tag
-{
-	(void)_data;
-	(void)_tag;
-
-	//
-	// Должно быть реализовано в субклассах
-	//
-	abort ();
-}
-
--(void)
-wal_final_row
-{}
-
--(void)
-status_changed
-{}
-
--(void)
-print:(const struct row_v12*)_row into:(struct tbuf*)_buf
-{
-	tbuf_printf (_buf, "%s: row=[%p]", __func__, _row);
-}
-
--(u32)
-snapshot_estimate
-{
-	return 0;
-}
-
--(void)
-snapshot_write_rows:(XLog*)_snap
-{
-	(void)_snap;
-
-	//
-	// Должно быть реализовано в субклассах
-	//
-	abort ();
-}
-@end
 
 register_source ();

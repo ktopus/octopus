@@ -74,9 +74,8 @@
 
 #include <sched.h>
 
-#include <log_io_shard.h>
-
-struct shard_route shard_rt[MAX_SHARD];
+#include <log_io.h>
+#include <log_io_recovery.h>
 
 u64 seed[2];
 struct tnt_module *modules_head, *current_module;
@@ -90,8 +89,6 @@ static void *opt = NULL;
 char cfg_err_buf[1024], *cfg_err;
 int cfg_err_len, cfg_err_offt;
 struct octopus_cfg cfg;
-
-Recovery *recovery;
 
 static ev_timer coredump_timer = { .coro = 0 };
 #if OCT_CHILDREN

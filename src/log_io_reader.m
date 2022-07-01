@@ -28,8 +28,9 @@
 #import <palloc.h>
 #import <say.h>
 #import <fiber.h>
-#import <log_io.h>
 #import <pickle.h>
+
+#import <log_io_reader.h>
 
 static void follow_file (ev_stat*, int);
 

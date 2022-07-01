@@ -44,7 +44,7 @@
 #import <pickle.h>
 #import <tbuf.h>
 #import <log_io.h>
-#import <log_io_shard.h>
+#import <log_io_recovery.h>
 
 /**
  * @brief Преобразование тэга в строковое представление
@@ -531,4 +531,24 @@ read_log (const char* _filename, void (*_handler)(struct tbuf* _out, u16 _tag, s
 	return 0;
 }
 
-register_source();
+const struct sockaddr_in *
+peer_addr (const char* _name, enum port_type _port_type)
+{
+	static struct sockaddr_in sin;
+
+	struct octopus_cfg_peer* c = cfg_peer_by_name (_name);
+	if (c)
+	{
+		if (atosin (c->addr, &sin) == 0)
+		{
+			if ((_port_type == PORT_REPLICATION) && (c->replication_port > 0))
+				sin.sin_port = htons (c->replication_port);
+
+			return &sin;
+		}
+	}
+
+	return NULL;
+}
+
+register_source ();

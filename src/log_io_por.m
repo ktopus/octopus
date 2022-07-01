@@ -33,6 +33,7 @@
 #import <tbuf.h>
 #import <say.h>
 
+#import <log_io_recovery.h>
 #import <log_io_por.h>
 
 /**
@@ -272,8 +273,8 @@ recover_row:(struct row_v12*)_row
 			if (dummy || m_partial_replica)
 				snap_loaded = true;
 
-			if (dummy && [(id)executor respondsTo:@selector (snap_final_row)])
-				[(id)executor snap_final_row];
+			if (dummy)
+				[executor snap_final_row];
 			break;
 
 		case run_crc:
@@ -720,7 +721,7 @@ set_feeder:(struct feeder_param*)_new
 	//
 	// Устанавливаем новые параметры для репликации
 	//
-	if (shard_rt[self->id].shard && [self is_replica])
+	if ([recovery shard:self->id] && ![self master])
 		[m_remote set_feeder:_new];
 }
 

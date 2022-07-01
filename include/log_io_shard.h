@@ -27,6 +27,17 @@
 #define LOG_IO_SHARD_H
 
 #import <log_io.h>
+#import <log_io_run_crc.h>
+
+/**
+ * @brief Типы шардов
+ */
+enum shard_type
+{
+	SHARD_TYPE_POR,
+	SHARD_TYPE_RAFT,
+	SHARD_TYPE_PART
+} ;
 
 @interface Shard : Object<Shard>
 	{
@@ -182,73 +193,8 @@
 @end
 
 /**
- * @brief Типы шардов
+ * @brief Вывести информацию о шарде в буфер в символьном представлении
  */
-enum shard_type
-{
-	SHARD_TYPE_POR,
-	SHARD_TYPE_RAFT,
-	SHARD_TYPE_PART
-} ;
-
-/**
- * @brief Запись в таблице маршрутизации с данными заданного шарда
- */
-struct shard_route
-{
-	/**
-	 * @brief Шард
-	 */
-	Shard<Shard>* shard;
-
-	/**
-	 * @brief Ссылка на соединение с мастером для шарда
-	 *
-	 * Одно и то же соединение может использоваться параллельно
-	 * несколькими шардами. При этом гарантируется, что соединения,
-	 * распределённые в контексте соединений с мастерами не будет
-	 * пересекаться с соединениями для других подсистем.
-	 */
-	struct iproto_egress* proxy;
-
-	/**
-	 * @brief Время прихода последнего UDP-сообщения от мастера
-	 */
-	ev_tstamp proxy_alive;
-
-	/**
-	 * @brief Блокировка шарда на время загрузки данных
-	 */
-	struct rwlock lock;
-};
-
-struct shard_conf {
-	int id;
-	const char *mod_name;
-	enum shard_type type;
-	const struct feeder_param *feeder_param;
-};
-
-extern struct shard_route shard_rt[MAX_SHARD];
-
-/**
- * @brief Перенастроить соединение с мастером заданного шарда
- *
- * @param _sid    идентификатор шарда
- * @param _shard  шард, для которого настраивается маршрутизация
- * @param _master имя инстанса, который является мастером для
- *                данного шарда
- */
-void update_route (int _sid, Shard<Shard>* _shard, const char* _master);
-
-enum port_type { PORT_PRIMARY, PORT_REPLICATION };
-
-/**
- * @brief Преобразовать заданное имя пира в адрес
- */
-const struct sockaddr_in* peer_addr (const char* _name, enum port_type _port_type);
-
-void shard_log(const char *msg, int shard_id);
-void route_info(const struct shard_route *route, struct tbuf *buf);
+void shard_info (Shard* _shard, struct tbuf* _buf);
 
 #endif

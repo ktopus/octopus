@@ -39,24 +39,13 @@
 #import <spawn_child.h>
 #import <mbox.h>
 
-#import <log_io_run_crc.h>
 #import <log_io_xlog.h>
-#import <log_io_writers.h>
 
-#define RECOVER_READONLY 1
-
-/**
- * @brief Преобразовать численное значение тэга в строковое
- *        представление
- */
-const char* xlog_tag_to_a (u16 _tag);
-
-/**
- * @brief Создать пустую запись с заданными параметрами
- *
- * Память под запись распределяется в пуле потока.
- */
-struct row_v12* dummy_row (i64 _lsn, i64 _scn, u16 _tag);
+enum port_type
+{
+	PORT_PRIMARY,
+	PORT_REPLICATION
+};
 
 /**
  * @brief Конфигурация шарда
@@ -109,36 +98,6 @@ struct shard_op
 	 */
 	u8 aux[0];
 } __attribute__((packed));
-
-/**
- * @brief Общий размер структуры shard_op
- *
- * Передаём как void*, чтобы не заниматься приведением типов при работе
- * с буфером или указателем на struct shard_op.
- */
-size_t sopsz (void* _sop);
-
-/**
- * @brief Индекс пира в данной конфигурации шарда
- */
-int peer_idx (const struct shard_op* _sop, const char* _peer);
-
-/**
- * @brief Поменять местами два пира в заданной конфигурации
- */
-void swap (struct shard_op* _sop, int _i, int _j);
-
-/**
- * @brief Определяем, является ли данный инстанс octopus одним из пиров
- *        для заданной конфигурации шарда
- */
-bool our_shard (const struct shard_op* _sop);
-
-/**
- * @brief Проверяем, является ли заданный инстанс octopus мастером
- *        для заданной конфигурации шарда
- */
-bool master_of_sop (const struct shard_op* _sop, const char* _name);
 
 /**
  * @brief Протокол синхронной загрузки данных
@@ -277,6 +236,12 @@ bool master_of_sop (const struct shard_op* _sop, const char* _name);
 	-(ev_tstamp) run_crc_lag;
 
 	/**
+	 * @brief @a scn записи, начиная с которого нужно получить записи
+	 *        с мастера
+	 */
+	-(i64) handshake_scn;
+
+	/**
 	 * @brief Текущая накопленная контрольная сумма
 	 */
 	-(u32) run_crc_log;
@@ -341,482 +306,106 @@ bool master_of_sop (const struct shard_op* _sop, const char* _name);
 @end
 
 /**
- * @brief FIXME: описание
+ * @brief Протокол, который должен реализовать модуль управления состоянием
+ *        шарда
  */
 @protocol Executor
-	-(id) init;
 	/**
-	 * @brief Установить для объекта, управляющего состоянием шарда,
-	 *        шард, который им управляет
-	 *
-	 * FIXME: в качестве параметра протокол должен принимать не конкретный
-	 *        класс, реализующий протокол, а неопределённых класс, реализующий
-	 *        протокол - id<Shard>.
+	 * @brief Шард, с которым связан данный модуль
+	 */
+	-(id<Shard>) shard;
+
+	/**
+	 * @brief Связать модуль с шардом, частью которого он является
 	 */
 	-(void) set_shard:(id<Shard>)_obj;
+
+	/**
+	 * @brief Изменить состояние модуля в соответствии с переданными данными
+	 */
 	-(void) apply:(struct tbuf*)_data tag:(u16)_tag;
-	-(void) wal_final_row;
-	-(void) status_changed;
+
+	/**
+	 * @brief Вывести заданную записи в текстовом предаставлении в буфер
+	 */
 	-(void) print:(const struct row_v12*)_row into:(struct tbuf*)_buf;
+
+	/**
+	 * @brief Шард закончил загрузку данных из журнала и модуль может выполнить
+	 *        отложенные операции
+	 */
+	-(void) wal_final_row;
+
+	/**
+	 * @brief Шард закончил загрузку данных из снапшота и модуль может выполнить
+	 *        отложенные операции
+	 */
+	-(void) snap_final_row;
+
+	/**
+	 * @brief Статус шарда изменён
+	 */
+	-(void) status_changed;
+
+	/**
+	 * @brief Запросить модуль о количестве записей, которые будут сохранены в
+	 *        снапшоте при вызове snapshot_write_rows:
+	 */
 	-(u32) snapshot_estimate;
+
+	/**
+	 * @brief Сохранить состояние модуля в виде записей в заданном снапшоте
+	 */
 	-(int) snapshot_write_rows:(XLog*)_snap;
-@end
-
-@interface XLogReader : Object
-	{
-		i64 lsn;
-		id<RecoverRow> recovery;
-		ev_timer wal_timer;
-
-	@public
-		XLog* current_wal;
-	}
-
-	-(id) init_recovery:(id<RecoverRow>)recovery;
-	-(i64) lsn;
-
-	-(void) recover_row_stream:(XLog*)_stream;
-	-(i64) recover_snap:(XLog*)_snap;
-	-(void) close_current_wal;
-	-(XLog*)open_next_wal;
-
-	-(i64) load_full:(XLog*)_preferred_snap;
-	-(i64) load_incr:(XLog*)_initial_xlog;
-	-(void) hot_standby;
-
-	-(void) recover_follow:(ev_tstamp)_wal_dir_rescan_delay;
-	-(i64) recover_snap;
-	-(void) recover_remaining_wals;
-	-(i64) recover_finalize;
-@end
-
-@interface XLogPuller : Object<XLogPuller, XLogPullerAsync>
-	{
-		/**
-		 * @brief Дескриптор соединения с мастером
-		 */
-		int fd;
-
-		/**
-		 * @brief Буфер для обмена данными с мастером
-		 */
-		struct tbuf rbuf;
-
-		/**
-		 * @brief Версия протокола
-		 */
-		u32 version;
-
-		/**
-		 * @brief
-		 */
-		bool abort;
-
-		/**
-		 * @brief Корутина, в которой выполняется приём данных
-		 */
-		struct Fiber* in_recv;
-
-		/**
-		 * @brief Параметры соединения с мастером
-		 */
-		struct feeder_param* feeder;
-
-		/**
-		 * @brief Буфер для формирования сообщения об ошибке
-		 */
-		char errbuf[64];
-	}
-
-	-(ssize_t) recv;
-	-(void) abort_recv;
-
-	-(id) init;
-	-(id) init:(struct feeder_param*)_feeder;
-
-	-(void) feeder_param:(struct feeder_param*)_feeder;
 
 	/**
-	 * @brief Запуск установления связи с мастером с заданными параметрами
-	 *
-	 * @return -1 если связь установить не удалось. Загрузчик будет зарыт.
+	 * @brief FIXME: разобраться что это и зачем нужно
 	 */
-	-(int) handshake:(i64)_scn;
-
-	-(const char*)error;
+	-(int) snapshot_fold;
 @end
 
 /**
- * @brief Максимальный размер имени фильтра
+ * @brief Преобразовать численное значение тэга в строковое
+ *        представление
  */
-#define REPLICATION_FILTER_NAME_LEN 32
+const char* xlog_tag_to_a (u16 _tag);
 
 /**
- * @brief Базовый набор полей для протокола установления связи
- *        для репликации данных с мастера
- */
-#define replication_handshake_base_fields \
-	u32 ver; \
-	i64 scn; \
-	char filter[REPLICATION_FILTER_NAME_LEN]
-
-/**
- * @brief Фиксированный заголовок протокола
+ * @brief Создать пустую запись с заданными параметрами
  *
- * Используется для контроля размера принятых данных.
+ * Память под запись распределяется в пуле потока.
  */
-struct replication_handshake_base
-{
-	replication_handshake_base_fields;
-} __attribute__((packed));
+struct row_v12* dummy_row (i64 _lsn, i64 _scn, u16 _tag);
 
 /**
- * @brief Первая версия протокола установления связи
- */
-#define replication_handshake_v1 replication_handshake_base
-
-/**
- * @brief Вторая версия протокола установления связи
+ * @brief Общий размер структуры shard_op
  *
- * Дополнительно передаются тип фильтра и его аргументы.
+ * Передаём как void*, чтобы не заниматься приведением типов при работе
+ * с буфером или указателем на struct shard_op.
  */
-struct replication_handshake_v2
-{
-	replication_handshake_base_fields;
-	u32 filter_type;
-	u32 filter_arglen;
-	char filter_arg[];
-} __attribute__((packed));
+size_t sopsz (void* _sop);
 
 /**
- * @brief Параметры соединения с мастером для репликации данных
+ * @brief Индекс пира в данной конфигурации шарда
  */
-struct feeder_param
-{
-	/**
-	 * @brief Адрес и порт для соединения с мастером
-	 */
-	struct sockaddr_in addr;
-
-	/**
-	 * @brief Версия протокола репликации
-	 */
-	u32 ver;
-
-	/**
-	 * @brief Параметры для фильтрации данных на мастере
-	 */
-	struct feeder_filter
-	{
-		/**
-		 * @brief Тип фильтра
-		 */
-		u32 type;
-
-		/**
-		 * @brief Размер строки аргументов
-		 */
-		u32 arglen;
-
-		/**
-		 * @brief Имя фильтра
-		 */
-		char* name;
-
-		/**
-		 * @brief Строка аргументов
-		 */
-		void* arg;
-	} filter;
-};
+int peer_idx (const struct shard_op* _sop, const char* _peer);
 
 /**
- * @brief Сравнение двух наборов параметров репликации
+ * @brief Поменять местами два пира в заданной конфигурации
  */
-bool feeder_param_eq (struct feeder_param* _this, struct feeder_param* _that);
+void swap (struct shard_op* _sop, int _i, int _j);
 
 /**
- * @brief Установить адрес мастера из строки
+ * @brief Определяем, является ли данный инстанс octopus одним из пиров
+ *        для заданной конфигурации шарда
  */
-bool feeder_param_set_addr (struct feeder_param* _param, const char* _addr);
+bool our_shard (const struct shard_op* _sop);
 
 /**
- * @brief Результат загрузки параметров соединения с мастером
+ * @brief Проверяем, является ли заданный инстанс octopus мастером
+ *        для заданной конфигурации шарда
  */
-enum feeder_cfg_e
-{
-	/**
-	 * @brief Параметры соединения с мастером загружены успешно
-	 */
-	FEEDER_CFG_OK = 0,
-
-	/**
-	 * @brief Некорректно задан адрес мастера
-	 */
-	FEEDER_CFG_BAD_ADDR = 1,
-
-	/**
-	 * @brief Некорректно задан фильтр
-	 */
-	FEEDER_CFG_BAD_FILTER = 2,
-
-	/**
-	 * @brief Неверная версия протокола
-	 */
-	FEEDER_CFG_BAD_VERSION = 4,
-};
-
-/**
- * @brief Загрузить параметры соединения с мастером из конфигурации
- */
-enum feeder_cfg_e feeder_param_fill_from_cfg (struct feeder_param* _param, struct octopus_cfg* _cfg);
-
-/**
- * @brief Типы фильтров
- */
-enum feeder_filter_type
-{
-	/**
-	 * @brief Фильтр задан с помощью идентификатора
-	 */
-	FILTER_TYPE_ID = 0,
-
-	/**
-	 * @brief Фильтр реализован в виде LUA-процедуры и идентифицируется
-	 *        именем процедуры
-	 */
-	FILTER_TYPE_LUA = 1,
-
-	/**
-	 * @brief Фильтр реализован в виде C-процедуры и идентифицируется именем
-	 *        в таблице
-	 */
-	FILTER_TYPE_C   = 2,
-
-	/**
-	 * @brief Количество типов фильтров
-	 */
-	FILTER_TYPE_MAX = 3
-};
-
-/**
- * @brief Загрузчик записей журнала с заданного мастера
- *
- * Загружает все записи журнала за один раз и завершает работу. Не
- * выполняется запись в локальный журнал.
- */
-@interface XLogRemoteReader : Object
-	{
-		/**
-		 * @brief Реализация протокола RecoverRow для обработки загруженных
-		 *        данных
-		 */
-		id<RecoverRow> m_recovery;
-	}
-
-	/**
-	 * @brief Инициализация интерфейса обработки загруженных записей
-	 */
-	-(id) init_recovery:(id<RecoverRow>)_recovery;
-
-	/**
-	 * @brief Основной цикл загрузки записей журнала с мастера
-	 */
-	-(int) recover_row_stream:(id<XLogPullerAsync>)_puller;
-
-	/**
-	 * @brief Запуск процедуры загрузки записей журнала с мастера
-	 *
-	 * При ошибке возвращает -1
-	 */
-	-(int) load_from_remote:(struct feeder_param*)_remote;
-@end
-
-/**
- * @brief Репликатор записей журнала с мастера
- *
- * Загружает все записи журнала с мастера и затем переходит в
- * режим постоянного опроса мастера на предмет появления новых
- * записей.
- *
- * Все загруженные записи сохраняются в локальном журнале.
- */
-@interface XLogReplica : Object
-	{
-		/**
-		 * @brief Параметры соединения с мастером
-		 */
-		struct feeder_param m_feeder;
-
-		/**
-		 * @brief Движок для загрузки записей журнала с мастера
-		 */
-		XLogPuller* m_puller;
-
-		/**
-		 * @brief Сигнализатор изменения параметров соединения с мастером
-		 */
-		struct mbox_void_ptr m_mbox;
-
-	@public
-		/**
-		 * @brief Шард, для которого загружаются данные с мастера
-		 */
-		Shard<Shard>* m_shard;
-	}
-
-	/**
-	 * @brief Инициализация репликатора
-	 */
-	-(id) init_shard:(id<Shard>)_shard;
-
-	/**
-	 * @brief Останов и высвобождение ресурсов репликатора
-	 */
-	-(id) free;
-
-	/**
-	 * @brief Изменить текущий статус репликатора с сообщением
-	 *        причины изменения статуса
-	 */
-	-(void) status:(const char*)_status reason:(const char*)_reason;
-
-	/**
-	 * @brief Установить новые параметры соединения с мастером
-	 */
-	-(void) set_feeder:(struct feeder_param*)_feeder;
-
-	/**
-	 * @brief Проверить валидность параметров соединения с мастером
-	 */
-	-(bool) feeder_addr_configured;
-
-	/**
-	 * @brief Реализация загрузки и обработки записей с мастера
-	 */
-	-(int) replicate_row_stream:(id<XLogPullerAsync>)_puller;
-
-	/**
-	 * @brief Основной цикл загрузки и обработки записей с мастера
-	 *
-	 * В рамках данного цикла вызывается replicate_row_stream для
-	 * непосредственной загрузки и обработки записей журнала с
-	 * мастера.
-	 *
-	 * При выходе из этого цикла данный объект автоматически удаляется.
-	 */
-	-(void) connect_loop;
-
-	/**
-	 * @brief Запуск цикла загрузки и обработки записей журнала с
-	 *        мастера
-	 */
-	-(void) hot_standby:(struct feeder_param*)_feeder;
-
-	/**
-	 * @brief Прервать цикл обработки записей журнала с мастера и
-	 *        удалить данный объект
-	 */
-	-(void) abort_and_free;
-@end
-
-@interface Recovery : Object<RecoveryState, RecoverRow>
-	{
-		XLogReader* reader;
-		bool initial_snap;
-		bool remote_loading;
-
-		ev_timer snapshot_timer;
-
-	@public
-		id<XLogWriter> writer;
-		bool snapshot_running;
-		struct rwlock snapshot_lock;
-		i64 last_snapshot_lsn;
-		struct mbox_void_ptr run_crc_mbox;
-		struct mbox_void_ptr rt_notify_mbox;
-		Class default_exec_class;
-	}
-
-	-(id) init;
-
-	/**
-	 * @brief Реализация интерфейса RecoveryState
-	 */
-	/** @{*/
-	-(i64) lsn;
-	-(i64) scn:(unsigned)_shard_id;
-	/** @}*/
-
-	/**
-	 * @brief Журнал для сохранения записей
-	 */
-	-(id<XLogWriter>) writer;
-
-	/**
-	 * @brief Вернуть интерфейс заданного шарда
-	 */
-	-(id<Shard>) shard:(int)_id;
-
-	/**
-	 * @brief Создать шард заданного типа, запись в журнал не выполняется
-	 */
-	-(void) shard_create:(int)_id scn:(i64)_scn sop:(const struct shard_op*)_sop;
-
-	/**
-	 * @brief Создать шард для эмуляции пердыдущих версий octopus
-	 */
-	-(void) shard_create_dummy:(const struct row_v12*)_row;
-
-	-(void) shard_alter_type:(int)_id sop:(struct shard_op*)_sop;
-
-	-(void) shard_op_create:(int)_shard_id sop:(struct shard_op*)_sop;
-	-(void) shard_op_alter_peer:(int)_id sop:(struct shard_op*)_sop;
-	-(void) shard_op_alter_type:(int)_id type:(char)_type;
-
-	-(void) recover_row:(struct row_v12*)_r;
-	-(i64) load_from_local; /* load from local snap+wal */
-	-(int) load_from_remote;
-
-	-(void) simple:(struct iproto_service*)_service;
-	-(void) lock; /* lock wal_dir & snap_dir */
-
-	-(void) enable_local_writes;
-	-(void) configure_wal_writer:(i64)_lsn;
-
-	-(int) write_initial_state;
-	-(void) request_snapshot;
-	-(int) fork_and_snapshot;
-
-	-(const char*) status;
-	-(void) shard_info:(struct tbuf*)_buf;
-@end
-
-/**
- * @brief Запустить сброс данных на диск
- */
-void fork_and_snapshot (va_list _ap);
-
-/* this method were exported for non-sharded configuration
- * (ie when only dummy shard #0)
- * It should be called in [executor wal_final_row] to setup
- * iproto_service for primary port, so some management
- * service commands will be registered */
-void set_recovery_service (struct iproto_service* _service);
-
-@interface Recovery (Deprecated)
-- (void) apply:(struct tbuf *)op tag:(u16)tag;
-@end
-
-@interface Recovery (Fold)
-- (int) snapshot_fold;
-@end
-
-extern i64 fold_scn;
-
-//@class Recovery;
-
-extern Recovery* recovery;
+bool master_of_sop (const struct shard_op* _sop, const char* _name);
 
 /**
  * @brief Вывод строки снапшота/журнала в заданный буфер с использованием @a _handler
@@ -837,24 +426,9 @@ int read_log (const char* _filename, void (*_handler) (struct tbuf* _out, u16 _t
  */
 struct octopus_cfg_peer* cfg_peer_by_name (const char* _name);
 
-@interface DefaultExecutor : Object<Executor>
-	{
-		id<Shard> shard;
-	}
-
-	-(id) init;
-	-(id<Shard>) shard;
-	-(void) set_shard:(id<Shard>)_shard;
-	-(void) apply:(struct tbuf*)_data tag:(u16)_tag;
-	-(void) wal_final_row;
-	-(void) status_changed;
-	-(void) print:(const struct row_v12*)_row into:(struct tbuf*)_buf;
-	-(u32) snapshot_estimate;
-	-(void) snapshot_write_rows:(XLog*)_snap;
-@end
-
-@interface DefaultExecutor (SnapFinal)
-- (void)snap_final_row;
-@end
+/**
+ * @brief Преобразовать заданное имя пира в адрес
+ */
+const struct sockaddr_in* peer_addr (const char* _name, enum port_type _port_type);
 
 #endif

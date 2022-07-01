@@ -28,6 +28,9 @@
 #import <say.h>
 
 #import <log_io.h>
+#import <log_io_puller.h>
+#import <log_io_recovery.h>
+
 #import <log_io_raft.h>
 
 #ifdef RANDOM_DROP
@@ -530,23 +533,23 @@ msg_get_reply (struct iproto* _msg)
 static Raft*
 msg_get_raft (struct iproto* _msg)
 {
-	struct shard_route* route = &shard_rt[_msg->shard_id];
+	id<Shard> shard = [recovery shard:_msg->shard_id];
 
 	//
 	// Вообще-то перед вызовом наших методов должно быть проверено
 	// существование шарда, но оставим дополнительную проверку здесь
 	// на всякий случай
 	//
-	if (route->shard == nil)
+	if (!shard)
 		iproto_raise (ERR_CODE_BAD_CONNECTION, "no such shard");
 
 	//
 	// Проверяем, что это действительно RAFT-шард
 	//
-	if ([(id)route->shard class] != [Raft class])
+	if ([(id)shard class] != [Raft class])
 		iproto_raise (ERR_CODE_BAD_CONNECTION, "not a RAFT shard");
 
-	return (Raft*)route->shard;
+	return (Raft*)shard;
 }
 
 /**

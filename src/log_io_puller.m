@@ -23,20 +23,20 @@
  * OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
  * SUCH DAMAGE.
  */
-
-#import <util.h>
-#import <fiber.h>
-#import <log_io.h>
-#import <net_io.h>
-#import <iproto.h>
-#import <say.h>
-
-#include <third_party/crc32.h>
-
 #include <sys/types.h>
 #include <sys/socket.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
+
+#include <third_party/crc32.h>
+
+#import <util.h>
+#import <fiber.h>
+#import <net_io.h>
+#import <iproto.h>
+#import <say.h>
+
+#import <log_io_puller.h>
 
 /**
  * @brief Проверить, что заданный буфер содержит полную строку версии 12
@@ -54,137 +54,6 @@ static bool
 contains_full_row_v11 (const struct tbuf* _b)
 {
 	return (tbuf_len (_b) >= sizeof (struct _row_v11)) && (tbuf_len (_b) >= (sizeof (struct _row_v11) + row_v11 (_b)->len));
-}
-
-bool
-feeder_param_eq (struct feeder_param* _this, struct feeder_param* _that)
-{
-	bool equal =
-		(_this->ver == _that->ver) &&
-		(_this->addr.sin_family == _that->addr.sin_family) &&
-		(_this->addr.sin_addr.s_addr == _that->addr.sin_addr.s_addr) &&
-		(_this->addr.sin_port == _that->addr.sin_port) &&
-		(_this->filter.type == _that->filter.type) &&
-		(_this->filter.arglen == _that->filter.arglen);
-	if (!equal)
-		return false;
-
-	bool this_name_empty = (_this->filter.name == NULL) || (strlen(_this->filter.name) == 0);
-	bool that_name_empty = (_that->filter.name == NULL) || (strlen(_that->filter.name) == 0);
-
-	equal = (this_name_empty && that_name_empty) ||
-			(!this_name_empty && !that_name_empty && (strcmp(_this->filter.name, _that->filter.name) == 0));
-	if (!equal)
-		return false;
-
-	equal = (_this->filter.arglen == 0) || (memcmp(_this->filter.arg, _that->filter.arg, _this->filter.arglen) == 0);
-
-	return equal;
-}
-
-bool
-feeder_param_set_addr (struct feeder_param* _feeder, const char* _addr)
-{
-	_feeder->addr.sin_family      = AF_UNSPEC;
-	_feeder->addr.sin_addr.s_addr = INADDR_ANY;
-
-	//
-	// Пустой адрес мастера допустим
-	//
-	if ((_addr == NULL) || (*_addr == '\0'))
-		return true;
-
-	//
-	// Преобразуем строковое представление адреса во внутренний
-	// формат
-	//
-	if (strnlen (_addr, 23) <= 22)
-	{
-		if (atosin (_addr, &_feeder->addr) == 0)
-			return true;
-	}
-
-	say_error ("invalid feeder address '%.*s'", 23, _addr);
-	return false;
-}
-
-enum feeder_cfg_e
-feeder_param_fill_from_cfg (struct feeder_param* _param, struct octopus_cfg* _cfg)
-{
-	if (_cfg == NULL)
-		_cfg = &cfg;
-
-	memset (_param, 0, sizeof (*_param));
-
-	enum feeder_cfg_e e = 0;
-	if (!feeder_param_set_addr (_param, _cfg->wal_feeder_addr))
-	{
-		say_error ("replication feeder address wrong");
-		e |= FEEDER_CFG_BAD_ADDR;
-	}
-
-	if ((_cfg->wal_feeder_filter == NULL) || (*(_cfg->wal_feeder_filter) == 0))
-	{
-		_param->filter.name = NULL;
-	}
-	else if (strnlen (_cfg->wal_feeder_filter, REPLICATION_FILTER_NAME_LEN + 2) >= REPLICATION_FILTER_NAME_LEN)
-	{
-		say_error ("replication filter name too long");
-		e |= FEEDER_CFG_BAD_FILTER;
-	}
-	else
-	{
-		_param->filter.name = _cfg->wal_feeder_filter;
-	}
-
-	if (_cfg->replication_compat)
-	{
-		if (_param->filter.name != NULL)
-		{
-			say_error ("replication_compat is incompatible with wal_feeder_filter");
-			e |= FEEDER_CFG_BAD_VERSION;
-		}
-
-		_param->ver = 0;
-	}
-	else
-	{
-		if (_cfg->wal_feeder_filter_type != NULL)
-		{
-			if (strncasecmp (_cfg->wal_feeder_filter_type, "id", 4) == 0)
-				_param->filter.type = FILTER_TYPE_ID;
-			else if (strncasecmp (_cfg->wal_feeder_filter_type, "lua", 4) == 0)
-				_param->filter.type = FILTER_TYPE_LUA;
-			else if (strncasecmp (_cfg->wal_feeder_filter_type, "c", 4) == 0)
-				_param->filter.type = FILTER_TYPE_C;
-		}
-		else if (_param->filter.name == NULL)
-		{
-			_param->filter.type = FILTER_TYPE_ID;
-		}
-		else
-		{
-			_param->filter.type = FILTER_TYPE_LUA;
-		}
-
-		_param->filter.arg    = NULL;
-		_param->filter.arglen = 0;
-		if (_param->filter.type != FILTER_TYPE_ID)
-		{
-			if (_cfg->wal_feeder_filter_arg != NULL)
-			{
-				_param->filter.arg    = _cfg->wal_feeder_filter_arg;
-				_param->filter.arglen = strlen(_cfg->wal_feeder_filter_arg);
-			}
-		}
-
-		if ((_param->filter.type == FILTER_TYPE_ID) || (_param->filter.type == FILTER_TYPE_LUA && _param->filter.arg == NULL))
-			_param->ver = 1;
-		else
-			_param->ver = 2;
-	}
-
-	return e;
 }
 
 /**
@@ -754,4 +623,135 @@ error
 }
 @end
 
-register_source();
+bool
+feeder_param_eq (struct feeder_param* _this, struct feeder_param* _that)
+{
+	bool equal =
+		(_this->ver == _that->ver) &&
+		(_this->addr.sin_family == _that->addr.sin_family) &&
+		(_this->addr.sin_addr.s_addr == _that->addr.sin_addr.s_addr) &&
+		(_this->addr.sin_port == _that->addr.sin_port) &&
+		(_this->filter.type == _that->filter.type) &&
+		(_this->filter.arglen == _that->filter.arglen);
+	if (!equal)
+		return false;
+
+	bool this_name_empty = (_this->filter.name == NULL) || (strlen(_this->filter.name) == 0);
+	bool that_name_empty = (_that->filter.name == NULL) || (strlen(_that->filter.name) == 0);
+
+	equal = (this_name_empty && that_name_empty) ||
+			(!this_name_empty && !that_name_empty && (strcmp(_this->filter.name, _that->filter.name) == 0));
+	if (!equal)
+		return false;
+
+	equal = (_this->filter.arglen == 0) || (memcmp(_this->filter.arg, _that->filter.arg, _this->filter.arglen) == 0);
+
+	return equal;
+}
+
+bool
+feeder_param_set_addr (struct feeder_param* _feeder, const char* _addr)
+{
+	_feeder->addr.sin_family      = AF_UNSPEC;
+	_feeder->addr.sin_addr.s_addr = INADDR_ANY;
+
+	//
+	// Пустой адрес мастера допустим
+	//
+	if ((_addr == NULL) || (*_addr == '\0'))
+		return true;
+
+	//
+	// Преобразуем строковое представление адреса во внутренний
+	// формат
+	//
+	if (strnlen (_addr, 23) <= 22)
+	{
+		if (atosin (_addr, &_feeder->addr) == 0)
+			return true;
+	}
+
+	say_error ("invalid feeder address '%.*s'", 23, _addr);
+	return false;
+}
+
+enum feeder_cfg_e
+feeder_param_fill_from_cfg (struct feeder_param* _param, struct octopus_cfg* _cfg)
+{
+	if (_cfg == NULL)
+		_cfg = &cfg;
+
+	memset (_param, 0, sizeof (*_param));
+
+	enum feeder_cfg_e e = 0;
+	if (!feeder_param_set_addr (_param, _cfg->wal_feeder_addr))
+	{
+		say_error ("replication feeder address wrong");
+		e |= FEEDER_CFG_BAD_ADDR;
+	}
+
+	if ((_cfg->wal_feeder_filter == NULL) || (*(_cfg->wal_feeder_filter) == 0))
+	{
+		_param->filter.name = NULL;
+	}
+	else if (strnlen (_cfg->wal_feeder_filter, REPLICATION_FILTER_NAME_LEN + 2) >= REPLICATION_FILTER_NAME_LEN)
+	{
+		say_error ("replication filter name too long");
+		e |= FEEDER_CFG_BAD_FILTER;
+	}
+	else
+	{
+		_param->filter.name = _cfg->wal_feeder_filter;
+	}
+
+	if (_cfg->replication_compat)
+	{
+		if (_param->filter.name != NULL)
+		{
+			say_error ("replication_compat is incompatible with wal_feeder_filter");
+			e |= FEEDER_CFG_BAD_VERSION;
+		}
+
+		_param->ver = 0;
+	}
+	else
+	{
+		if (_cfg->wal_feeder_filter_type != NULL)
+		{
+			if (strncasecmp (_cfg->wal_feeder_filter_type, "id", 4) == 0)
+				_param->filter.type = FILTER_TYPE_ID;
+			else if (strncasecmp (_cfg->wal_feeder_filter_type, "lua", 4) == 0)
+				_param->filter.type = FILTER_TYPE_LUA;
+			else if (strncasecmp (_cfg->wal_feeder_filter_type, "c", 4) == 0)
+				_param->filter.type = FILTER_TYPE_C;
+		}
+		else if (_param->filter.name == NULL)
+		{
+			_param->filter.type = FILTER_TYPE_ID;
+		}
+		else
+		{
+			_param->filter.type = FILTER_TYPE_LUA;
+		}
+
+		_param->filter.arg    = NULL;
+		_param->filter.arglen = 0;
+		if (_param->filter.type != FILTER_TYPE_ID)
+		{
+			if (_cfg->wal_feeder_filter_arg != NULL)
+			{
+				_param->filter.arg    = _cfg->wal_feeder_filter_arg;
+				_param->filter.arglen = strlen(_cfg->wal_feeder_filter_arg);
+			}
+		}
+
+		if ((_param->filter.type == FILTER_TYPE_ID) || (_param->filter.type == FILTER_TYPE_LUA && _param->filter.arg == NULL))
+			_param->ver = 1;
+		else
+			_param->ver = 2;
+	}
+
+	return e;
+}
+
+register_source ();
