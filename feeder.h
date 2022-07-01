@@ -23,26 +23,32 @@
  * OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
  * SUCH DAMAGE.
  */
+#ifndef __MOD_FEEDER_H
+#define __MOD_FEEDER_H
 
-#ifndef OCTOPUS_FEEDER_H
-#define OCTOPUS_FEEDER_H
+#import <log_io.h>
+#import <log_io_reader.h>
+#import <log_io_puller.h>
 
 typedef struct row_v12 *(*filter_callback)(struct row_v12 *r, const char *arg, int arglen);
 
-@interface Feeder : Object <RecoverRow> {
-	int fd;
-	filter_callback filter;
-	i64 min_scn, min_lsn;
-	int shard_id;
-	XLogReader *reader;
+@interface Feeder : Object<RecoverRow>
+	{
+		int fd;
+		filter_callback filter;
+		i64 min_scn, min_lsn;
+		int shard_id;
 
-        /* flag is set to 1 when initial full_load to replica is done and keepalive fiber is started */
-        bool keepalive_fiber_enabled;
-}
-+ (void) register_filter: (const char*)name call: (filter_callback)filter;
+		XLogReader *reader;
+
+		/* flag is set to 1 when initial full_load to replica is done and keepalive fiber is started */
+		bool keepalive_fiber_enabled;
+	}
+
+	+ (void) register_filter:(const char*)_name call: (filter_callback)_filter;
 @end
 
-void feeder_service(struct iproto_service *s);
+void feeder_service (struct iproto_service* _s);
 
 #endif /*OCTOPUS_FEEDER_H*/
 
