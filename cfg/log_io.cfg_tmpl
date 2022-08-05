@@ -26,30 +26,70 @@ run_crc_delay=5.0, ro
 # completly ignore run_crc
 ignore_run_crc=0, ro
 
-# how often nop heartbeat is submited to wal
+#
+# Период в секундах генерации nop-операций в случае отсутствия активности
+# для заданного шарда
+#
 nop_hb_delay=60.0, ro
 
 # size of WAL writer requests buffer
 # WAL is disabled if wal_writer_inbox_size is equal to 0
 wal_writer_inbox_size=128, ro
 
-# Local hot standby (if enabled server will run in locale hot standby mode
-# continuously fetching WAL records from shared local directory
+#
+# Режим local hot standby, когда инстанс постоянно следит за появлением
+# новых данных в локальном журнале и подгружает их. В этом режиме инстанс
+# не захватывает блокировки на каталоги журналов и снапшотов и только
+# читает их
+#
 local_hot_standby=0, ro
-# delay in fractional seconds between successive re-readings of wal_dir
-wal_dir_rescan_delay=5.0, ro
 
+#
+# Задержка в секундах между успешными перечитываниями локального журнала
+#
+wal_dir_rescan_delay=1.0, ro
 
-# Remote hot standby (if wal_feeder_addr configured server will run in
-# hot standby mode continuously fetching WAL records from it
-# setting env var SYNC_DUMP=1 will force replica do initial dump without forking.
-wal_feeder_addr=NULL, rw
-wal_feeder_primary_port=0, rw
-wal_feeder_filter=NULL, rw
-wal_feeder_keepalive_timeout=120.0, rw
-wal_feeder_filter_type=NULL, rw
-wal_feeder_filter_arg=NULL, rw
+#
+# Данный параметр указывает, то инстанс запускается в режиме remote hot
+# standby, когда он является полной копией заданного в данном параметре
+# инстанса. В этом режиме данный инстанс следит за появлением записей
+# на заданном инстанссе и копирует их к себе. При этом разбивка журнала
+# по файлам и файлы снапшотов могут отличаться от соответвующих файлов
+# на заданном инстансе. Гарантируется только идентичность сотояний
+# инстансов
+#
+# FIXME: не раелизовано поведение предыдущей версии octopus: env var
+# SYNC_DUMP=1 will force replica do initial dump without forking.
+#
+wal_feeder_addr = NULL, ro
 
+#
+# Версия feeder'а
+#
+# 0 - режим совместимости с tarantool.org, который отдаёт записи в формате
+#     11-ой версии с запуском feeder на отдельном порту и запросом только
+#     по lsn
+#
+# 1 - загрузка данных в формате 11-ой версии, но с запросом в формате iproto
+#
+# 2 - загрузка данных в формате 12-ой версии, с запросом в формате iproto
+#
+# 3 - загрузка данных в формате 14-ой версии с запуском feeder на отдельном
+#     порту и запросом в новом формате
+#
+# Данная версия используется только в режиме работы remote hot standby. При
+# работе в нормальном режиме используется только версия 3.
+#
+wal_feeder_ver = 3, rw
+
+#
+# Данные переменные больше не используется
+#
+#wal_feeder_primary_port = -1, rw
+#wal_feeder_filter=NULL, rw
+#wal_feeder_keepalive_timeout=120.0, rw
+#wal_feeder_filter_type=NULL, rw
+#wal_feeder_filter_arg=NULL, rw
 
 ## backward compatibility mode
 # load from xlogs with scn == 0, broken format between 11 and 12

@@ -1,30 +1,8 @@
 /*
- * Copyright (C) 2010, 2011, 2012, 2013, 2014, 2016 Mail.RU
- * Copyright (C) 2010, 2011, 2012, 2013, 2014, 2016, 2017 Yuriy Vostrikov
- *
- * Redistribution and use in source and binary forms, with or without
- * modification, are permitted provided that the following conditions
- * are met:
- * 1. Redistributions of source code must retain the above copyright
- *    notice, this list of conditions and the following disclaimer.
- * 2. Redistributions in binary form must reproduce the above copyright
- *    notice, this list of conditions and the following disclaimer in the
- *    documentation and/or other materials provided with the distribution.
- *
- * THIS SOFTWARE IS PROVIDED BY AUTHOR AND CONTRIBUTORS ``AS IS'' AND
- * ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
- * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
- * ARE DISCLAIMED.  IN NO EVENT SHALL AUTHOR OR CONTRIBUTORS BE LIABLE
- * FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
- * DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS
- * OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
- * HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
- * LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY
- * OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
- * SUCH DAMAGE.
+ * FIXME: данный файл будет удалён, пока используется для референса
  */
-#ifndef __LOG_IO_PULLER_H
-#define __LOG_IO_PULLER_H
+#ifndef LOG_IO_PULLER_H
+#define LOG_IO_PULLER_H
 
 #include <config.h>
 
@@ -67,32 +45,6 @@ enum feeder_filter_type
 };
 
 /**
- * @brief Результат загрузки параметров соединения с мастером
- */
-enum feeder_cfg_e
-{
-	/**
-	 * @brief Параметры соединения с мастером загружены успешно
-	 */
-	FEEDER_CFG_OK = 0,
-
-	/**
-	 * @brief Некорректно задан адрес мастера
-	 */
-	FEEDER_CFG_BAD_ADDR = 1,
-
-	/**
-	 * @brief Некорректно задан фильтр
-	 */
-	FEEDER_CFG_BAD_FILTER = 2,
-
-	/**
-	 * @brief Неверная версия протокола
-	 */
-	FEEDER_CFG_BAD_VERSION = 4,
-};
-
-/**
  * @brief Максимальный размер имени фильтра
  */
 #define REPLICATION_FILTER_NAME_LEN 32
@@ -117,7 +69,7 @@ struct replication_handshake_base
 } __attribute__((packed));
 
 /**
- * @brief Первая версия протокола установления связи
+ * @brief Первая версия протокола
  */
 #define replication_handshake_v1 replication_handshake_base
 
@@ -160,7 +112,7 @@ struct feeder_param
 		u32 type;
 
 		/**
-		 * @brief Размер строки аргументов
+		 * @brief Размер параметров
 		 */
 		u32 arglen;
 
@@ -170,13 +122,13 @@ struct feeder_param
 		char* name;
 
 		/**
-		 * @brief Строка аргументов
+		 * @brief Параметры
 		 */
 		void* arg;
 	} filter;
 };
 
-@interface XLogPuller : Object<XLogPuller, XLogPullerAsync>
+@interface WLogPuller : Object<WLogPuller, WLogPullerAsync>
 	{
 		/**
 		 * @brief Дескриптор соединения с мастером
@@ -189,7 +141,14 @@ struct feeder_param
 		struct tbuf rbuf;
 
 		/**
-		 * @brief Версия протокола
+		 * @brief Версия протокола, которая поддерживается я feeder'ом,
+		 *        с которого мы получаем данные
+		 *
+		 * FIXME: Сейчас реализована поддержка версий 11, 12 и надо добавить
+		 *        поддержку версии 14.
+		 *
+		 * FIXME: полноценная работа в режимах мультишардинга с использованием
+		 *        протокола RAFT возможна только в версии 14.
 		 */
 		u32 version;
 
@@ -241,10 +200,5 @@ bool feeder_param_eq (struct feeder_param* _this, struct feeder_param* _that);
  * @brief Установить адрес мастера из строки
  */
 bool feeder_param_set_addr (struct feeder_param* _param, const char* _addr);
-
-/**
- * @brief Загрузить параметры соединения с мастером из конфигурации
- */
-enum feeder_cfg_e feeder_param_fill_from_cfg (struct feeder_param* _param, struct octopus_cfg* _cfg);
 
 #endif

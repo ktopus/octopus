@@ -1,179 +1,247 @@
-/*
- * Copyright (C) 2011, 2012, 2013, 2014, 2016 Mail.RU
- * Copyright (C) 2011, 2012, 2013, 2014, 2016 Yuriy Vostrikov
+/**
+ * @file
+ * @brief Реализация протокола <Shard> для режимов снихронизации POR/RAFT
+ * @author Yuriy Vostrikov
+ * @author Sergey N. Yatskevich <syatskevich@gmail.com>
  *
- * Redistribution and use in source and binary forms, with or without
- * modification, are permitted provided that the following conditions
- * are met:
- * 1. Redistributions of source code must retain the above copyright
- *    notice, this list of conditions and the following disclaimer.
- * 2. Redistributions in binary form must reproduce the above copyright
- *    notice, this list of conditions and the following disclaimer in the
- *    documentation and/or other materials provided with the distribution.
- *
- * THIS SOFTWARE IS PROVIDED BY AUTHOR AND CONTRIBUTORS ``AS IS'' AND
- * ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
- * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
- * ARE DISCLAIMED.  IN NO EVENT SHALL AUTHOR OR CONTRIBUTORS BE LIABLE
- * FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
- * DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS
- * OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
- * HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
- * LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY
- * OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
- * SUCH DAMAGE.
+ * @copyright Mail.RU
  */
 #ifndef LOG_IO_RAFT_H
 #define LOG_IO_RAFT_H
 
-#import <log_io_shard.h>
+#import <log_io.h>
 
-#define RAFT_CODE(_)               \
-	_(RAFT_REQUEST_VOTE,   0xffa1) \
-	_(RAFT_APPEND_ENTRIES, 0xffa2) \
-	_(RAFT_PULL_ENTRIES,   0xffa3)
-
-enum raft_msg_code ENUM_INITIALIZER(RAFT_CODE);
+//
+// Предобъявление внутренних структур
+//
+struct log_entry;
 
 /**
- * @brief Шард, реализующий RAFT-алгоритм синхронной репликации с
- *        кворумом и автоматическим переконфигурированием
+ * @brief Шард, реализующий POR/RAFT-алгоритмы синхронизации данных шарда
+ *        между инстансами
  */
-@interface Raft : Shard<Shard>
+@interface Raft : Unknown<Shard>
 	{
-	@public
 		/**
-		 * @brief Список коннектов с остальными инстансами даннго шарда
-		 *        в виде массива
+		 * @brief Объект состояния шарда
 		 */
-		struct iproto_egress* remotes[5 - 1];
+		id<Executor> m_executor;
 
 		/**
-		 * @brief Список коннектов с остальными инстансами данного шарда
-		 *        в виде списка
+		 * @brief Идентификатор шарда
+		 */
+		u16 m_id;
+
+		/**
+		 * @brief Роль, которую выполняет данный инстанс в шарде
+		 */
+		u8 m_role;
+
+		/**
+		 * @brief Режим синхронизации шарда
+		 */
+		u8 m_mode;
+
+		/**
+		 * @brief Список инстансов шарда
 		 *
-		 * Нужно для передачи в функцию инициализации списка рассылки
-		 * сообщений.
-		 */
-		struct iproto_egress_list remotes_list;
-
-		/**
-		 * @brief Общее число коннектов с остальными инстансами
-		 */
-		int remote_count;
-
-		/**
-		 * @brief Список нитей, которые синхронизируют данные с соответствующими
-		 *        фолловерами
-		 */
-		struct Fiber* catchup[5 - 1];
-
-		/**
-		 * @brief Нить подтверждения новой конфигурации
+		 * Храним идентификаторы имён, полученные из конфигурации с помощью
+		 * cfg_peer_id. Это эффективно и по памяти и по скорости работы.
 		 *
-		 * Пока эта нить работает никакие новые записи в логе не должны
-		 * появляться.
+		 * FIXME: пока не более 5 инстансов. В дальнейшем можно увеличить
+		 *        простым измением размера массива. В остальных частях
+		 *        программы данный размер вычисляется на основании размера
+		 *        данного массива, а не кодируется напрямую. Нельзя делать
+		 *        менее 3, так как перестанет работать протокол Raft.
 		 */
-		struct Fiber* commit_sop;
+		u8 m_peers[5];
 
 		/**
-		 * @brief Нить, реализующая слежение за доступностью лидера и
-		 *        организующая новый выборный цикл
+		 * @brief Актуальное число инстансов шарда
 		 */
-		struct Fiber* election;
+		u8 m_peers_count;
 
 		/**
-		 * @brief Индекс лидера в конфигурации шарда
+		 * @brief Список коннектов с остальными инстансами шарда
 		 *
-		 * FIXME: нужно переделывать на общую схему управления конфигурацией -
-		 *        первый инстанс в конфигурации является лидером. Идентификация
-		 *        инстансов только по именам.
+		 * Для лидера и кандидата заполняются все элементы, начиная с 1 и до
+		 * m_peers_count-1, где каждое соединение соответствует идентификатору
+		 * из m_peers. Для фолловера заполняется только m_cpeers[0],
+		 * соответствующий m_peers[0].
 		 */
-		int leader_id;
+		struct iproto_egress* m_cpeers[nelem (m_peers)];
 
 		/**
-		 * @brief Индекс данного инстанса в конфигурации
+		 * @brief Текущий выборный цикл, который установлен для данного инстанса
+		 */
+		u64 m_term;
+
+		/**
+		 * @brief Время последнего обновления данных
+		 */
+		ev_tstamp m_last_update_tstamp;
+
+		/**
+		 * @brief Задержка между временем обновления данных на лидере и
+		 *        данной реплике
 		 *
-		 * FIXME: аналогично @a leader_id - надо использовать cfg.hostname
+		 * FIXME: наверное здесь надо считать среднюю задержку, и, кстати,
+		 *        как её считать - по @a ssn записи или первую пришедшую,
+		 *        тогда при приходе множества записей данное значение
+		 *        быстро снизится до нуля.
 		 */
-		int peer_id;
+		ev_tstamp m_lag;
 
 		/**
-		 * @brief Список записей лога, находящихся в оперативной памяти
+		 * @brief Накопленная контрольная сумма по всем записям журнала для
+		 *        шарда
+		 */
+		u32 m_run_crc;
+
+		/**
+		 * @brief Циклический буфер для хранения накопленных контрольных сумм
+		 *        журнала для сверки
+		 */
+		struct run_crc m_run_crc_log;
+
+		/**
+		 * @brief Время, до которого лидер должен прислать сообщение и тем самым
+		 *        подтвердить свои полномочия
+		 */
+		ev_tstamp m_deadline;
+
+		/**
+		 * @brief Идентификатор инстанса, за которого проголосовал данный инстанс
+		 */
+		u8 m_voted_for;
+
+		/**
+		 * @brief @a lsn последней добавленной в журнал записи
+		 *
+		 * Используем для контроля добавляемых записей.
+		 */
+		u64 m_last_wlog_lsn;
+
+		/**
+		 * @brief @a ssn последней добавленной в журнал записи
+		 *
+		 * Используем для контроля добавляемых записей.
+		 */
+		u64 m_last_wlog_ssn;
+
+		/**
+		 * @brief @a ssn записи, для которой была пересчитана контрольная сумма
+		 *
+		 * Используем для контроля добавляемых в журнал записей и правильности
+		 * расчёта накопленной контрольной суммы, так как она зависит от порядка
+		 * добавления записей.
+		 */
+		u64 m_last_crc_ssn;
+
+		/**
+		 * @brief Список записей журнала, находящихся в оперативной памяти
 		 *
 		 * В этом списке находятся все добавленные лидером, но незакоммиченные
 		 * им записи. По сути - это копия куска журнала, который хранится на диске,
 		 * но с некоторыми дополнительными полями.
 		 *
-		 * В дальнейшем для простоты при ссылке на данный список будет говорить - лог,
-		 * а для ссылки на данные на диске - журнал.
+		 * Данный лог работает и в режиме синхронизации RAFT и в режиме синхронизации
+		 * POR.
+		 *
+		 * В дальнейшем для простоты при ссылке на данный список буду писать - лог,
+		 * а при ссылке на данные на диске - журнал.
 		 */
-		TAILQ_HEAD(log_tailq, log_entry) log;
+		TAILQ_HEAD(log_tailq, log_entry) m_log;
 
 		/**
-		 * @brief Указатель на последнюю, подтверждённую лидером запись, в логе
+		 * @brief Указатель на последнюю, подтверждённую лидером, запись в логе
 		 *
 		 * Данная запись обязательно должна существовать в памяти. Она формируется
-		 * либо как пустышка при старте программы если нет журнала, либо при загрузке
-		 * журнала при старте программы, либо в процессе работы при подтверждении
-		 * записи лидером.
+		 * либо как пустышка при создании шарда если нет журнала, либо при загрузке
+		 * журнала программы, либо в процессе работы при подтверждении записи лидером.
 		 */
-		struct log_entry* commited;
+		struct log_entry* m_commited;
 
 		/**
-		 * @brief Роли, которые может играть данный инстанс
+		 * @brief Файл для сохранения записей снапшота
 		 */
-		enum
-		{
-			FOLLOWER,
-			CANDIDATE,
-			LEADER
-		} role;
+		XLog* m_snap;
 
 		/**
-		 * @brief Текущий выборный цикл, который установлен для данного инстанса
+		 * @brief @a ssn последней сохранённой записи шарда
 		 */
-		i64 term;
+		u64 m_snap_ssn;
 
 		/**
-		 * @brief Время до которого лидер должен подтвердить свои полномочия
+		 * @brief Загрузчик записей с лидера для работы без кворума
 		 */
-		ev_tstamp deadline;
+		id<XLogReader> m_reader;
 
 		/**
-		 * @brief Индекс инстанса в конфигурации, за которого проголосовал данный
-		 *        инстанс в текущей конфигурации
-		 */
-		int voted_for;
-
-		/**
-		 * @brief @a scn последней добавленной в журнал записи
+		 * @brief Список нитей, которые синхронизируют данные с соответствующими
+		 *        фолловерами
 		 *
-		 * Используем для контроля добавляемых записей.
+		 * Не смотря на то, что для лидера никогда данная нить не запускается всё
+		 * равно оставляем под неё место, чтобы не заниматься перевычислениями
+		 * индексов.
 		 */
-		i64 last_wal_append;
+		struct Fiber* m_catchup[nelem (m_peers)];
+
+		/**
+		 * @brief Нить, запускаемая только на фолловерах и реализующая слежение за
+		 *        доступностью лидера и организующая новый выборный цикл
+		 */
+		struct Fiber* m_election;
+
+		/**
+		 * @brief Нить синхронизации данных
+		 */
+		struct Fiber* m_load_from;
 	}
 
-	-(id) init_id:(int)_shard_id scn:(i64)_scn sop:(const struct shard_op*)_sop dummy:(bool)_dummy;
-	-(struct shard_op*) snapshot_header;
-	-(const struct row_v12*) snapshot_write_header:(XLog*)_snap;
-	-(bool) master;
-	-(bool) is_replica;
-	-(void) adjust_route;
-	-(int) prepare_remote_row:(struct row_v12*)_row offt:(int)_offt;
-	-(void) recover_row:(struct row_v12*)_row;
-	-(int) submit:(const void*)_data len:(u32)_len tag:(u16)_tag;
-	-(void) wal_final_row;
+	/**
+	 * @brief Инициализация объекта шарда
+	 */
+	-(id<Shard>) init_with_id:(u16)_id sop:(const struct shard_op*)_sop;
+
+	/**
+	 * @brief Окончательное удаление объекта шарда
+	 */
+	-(id) free;
+
+	/**
+	 * @name Реализация методов протокола RecoveryRow
+	 */
+	/** @{*/
+	-(const struct row_v14*) recover_row:(const struct row_v14*)_row source:(int)_source;
+	/** @}*/
+
+	/**
+	 * @name Реализация методов протокола Shard
+	 */
+	/** @{*/
+	-(u16) id;
+	-(u64) lcn;
+	-(u64) scn;
+	-(struct iproto_egress*) proxy;
+	-(u8) role;
+	-(u8) mode;
+	-(id<Executor>) executor;
+	-(struct shard_op*) sop;
+	-(u64) submit:(u16)_tag len:(u32)_len data:(const void*)_data;
+	-(u64) submit_and_apply_sop:(struct shard_op*)_sop;
+	-(u64) submit_and_apply_run_crc;
+	-(u64) snapshot:(XLog*)_snap ssn:(u64)_ssn;
+	-(void) info:(struct tbuf*)_buf;
+	-(void) run;
+	-(void) stop;
+	/** @}*/
 @end
 
 /**
- * @brief Регистрация обработчиков протокола
+ * @brief Регистрация обработчиков протокола IProto для режима синхронизации
+ *        @a SHARD_MODE_RAFT
  */
 void raft_services (struct iproto_service* _s);
-
-/**
- * @brief Регистрация обработчиков протокола в режиме игнорирования
- */
-void raft_services_ignore (struct iproto_service* _s);
 
 #endif

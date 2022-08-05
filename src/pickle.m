@@ -318,4 +318,4 @@ write_field_s (struct tbuf* _b, const u8* _s, u32 _n)
 	tbuf_append (_b, _s, _n);
 }
 
-register_source ();
+register_source ()

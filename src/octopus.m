@@ -418,9 +418,9 @@ tnt_uptime(void)
 
 #if OCT_RECOVERY
 static void
-save_snapshot(void *ev __attribute__((unused)), int events __attribute__((unused)))
+save_snapshot (void* _ev __attribute__((unused)), int _events __attribute__((unused)))
 {
-	fiber_create("snapshot", fork_and_snapshot);
+	fiber_create ("snapshot", fork_and_snapshot);
 }
 #endif
 
@@ -614,9 +614,11 @@ octopus(int argc, char **argv)
 				       "=FILE|SCN", "cat xlog to stdout in readable format and exit"),
 			   gopt_option('F', GOPT_ARG, gopt_shorts(0), gopt_longs("fold"),
 				       "=SCN", "calculate CRC32C of storage at given SCN and exit"),
+#if 0
 			   gopt_option('i', 0, gopt_shorts('i'),
 				       gopt_longs("init-storage"),
 				       NULL, "initialize storage (an empty snapshot file) and exit"),
+#endif
 #endif
 			   gopt_option('v', GOPT_ARG|GOPT_REPEAT, gopt_shorts('v'), gopt_longs("verbose"),
 				       "=LEVEL", "increase verbosity level of particular source or ALL; where LEVEL is n|ALL[=n]|filename[=n] , n = 1..6"),
@@ -640,7 +642,7 @@ octopus(int argc, char **argv)
 	}
 
 	if (gopt(opt, 'h')) {
-		puts("Tarantool -- an efficient in-memory data store.");
+		puts("Octopus -- an efficient in-memory data store.");
 		printf("Usage: %s [OPTIONS]\n", basename(argv[0]));
 		puts("");
 		gopt_help(opt_def);
@@ -686,7 +688,7 @@ octopus(int argc, char **argv)
 			// Инициализируем каталоги журналов и снапшотов
 			//
 			g_snap_dir = xdir_snap_new (cfg.snap_dir);
-			g_wal_dir  = xdir_wal_new  (cfg.wal_dir);
+			g_wlog_dir  = xdir_wlog_new  (cfg.wal_dir);
 
 			i64 stop_scn = atol(cat_filename);
 			if (!stop_scn) {
@@ -845,8 +847,17 @@ octopus(int argc, char **argv)
 init_storage:
 #endif
 	g_snap_dir = xdir_snap_new (cfg.snap_dir);
-	g_wal_dir  = xdir_wal_new  (cfg.wal_dir);
+	g_wlog_dir  = xdir_wlog_new  (cfg.wal_dir);
 
+//
+// Больше не обрабатываем инициализацию каталогов журналов, это
+// выполняется автоматически
+//
+// FIXME: Надо ли оставить ручную инициализацию, может это для чего-то
+//        нужно?
+//
+//
+#if 0
 	if (gopt(opt, 'i')) {
 		init_storage = true;
 		salloc_init(0, 0, 0);
@@ -860,6 +871,7 @@ init_storage:
 		module_init(module(NULL));
 		exit([recovery write_initial_state]);
 	}
+#endif
 #endif
 
 	io_collect_zeroers = 0;

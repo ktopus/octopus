@@ -121,32 +121,38 @@ iproto_mbox_release(struct iproto_mbox *mbox)
 	mbox_init(mbox);
 }
 
-static void iproto_egress_future_err(struct iproto_egress *c);
+static void iproto_egress_future_err (struct iproto_egress* c);
 
 static void
-prepare(struct iproto_egress *peer)
+prepare (struct iproto_egress* _peer)
 {
-	if (peer->fd >= 0) {
-		ev_io_start(&peer->out);
+	if (_peer->fd >= 0)
+	{
+		ev_io_start (&_peer->out);
 		return;
 	}
 
-	if (peer->unsent_limit) {
+	if (_peer->unsent_limit)
+	{
 		int count = 0;
-		struct iproto_future *f;
-		TAILQ_FOREACH(f, &peer->future, link)
-			count++;
+		{
+			struct iproto_future* f;
+			TAILQ_FOREACH (f, &_peer->future, link)
+				++count;
+		}
 
-		if (count < peer->unsent_limit)
+		if (count < _peer->unsent_limit)
 			return;
 	}
-	iproto_egress_future_err(peer);
+
+	iproto_egress_future_err (_peer);
 }
 
-/* TODO: что делать, если на коннекте будет толпа подвисших future в состоянии orphan?
-   Если в них хранить таймстемп отправки, то можно переодиически ходить таймером и удалять их,
-   как только время их сиротства превысит нужно кол-во минут? */
-
+/*
+ * TODO: что делать, если на коннекте будет толпа подвисших future в состоянии orphan?
+ *       Если в них хранить таймстемп отправки, то можно переодиически ходить таймером
+ *       и удалять их, как только время их сиротства превысит нужно кол-во минут?
+ */
 static int
 msg_send_wrap(struct iproto_egress *peer,
 	 u32 wrap_code,
@@ -182,57 +188,80 @@ msg_send_wrap(struct iproto_egress *peer,
 }
 
 static int
-msg_send(struct iproto_egress *peer,
-	 const struct iproto *orig_msg,
-	 const struct iovec *iov, int iovcnt)
+msg_send (struct iproto_egress* _peer, const struct iproto* _msg, const struct iovec* _iov, int _iovcnt)
 {
-	struct netmsg_head *h = &peer->wbuf;
-	prepare(peer);
-	if (peer->wbuf.bytes > cfg.output_high_watermark)
+	struct netmsg_head* h = &_peer->wbuf;
+	prepare (_peer);
+	if (_peer->wbuf.bytes > cfg.output_high_watermark)
 		return 0;
 
-	int msglen = sizeof(*orig_msg) + orig_msg->data_len;
-	struct iproto *msg = net_add_alloc(h, msglen);
-	memcpy(msg, orig_msg, msglen);
-	msg->sync = iproto_next_sync();
-	for (int i = 0; i < iovcnt; i++)
-		msg->data_len += iov[i].iov_len;
+	int msglen = sizeof (*_msg) + _msg->data_len;
 
-	for (int i = 0; i < iovcnt; i++)
-		net_add_iov_dup(h, iov[i].iov_base, iov[i].iov_len);
+	struct iproto* msg = net_add_alloc (h, msglen);
+	memcpy (msg, _msg, msglen);
+	msg->sync = iproto_next_sync ();
+	for (int i = 0; i < _iovcnt; ++i)
+	{
+		msg->data_len += _iov[i].iov_len;
+		net_add_iov_dup (h, _iov[i].iov_base, _iov[i].iov_len);
+	}
 
-	say_debug3("|    peer:%s\top:0x%x sync:%u len:%zu data_len:%i", net_fd_name(peer->fd),
-		   msg->msg_code, msg->sync, sizeof(*msg) + msg->data_len,
-		   msg->data_len);
+	say_debug3 ("%s: peer:%s\top:0x%x sync:%u len:%zu data_len:%i", __func__, net_fd_name (_peer->fd),
+				msg->msg_code, msg->sync, sizeof (*msg) + msg->data_len, msg->data_len);
 	return msg->sync;
 }
 
 u32
-iproto_mbox_send(struct iproto_mbox *mbox, struct iproto_egress *peer,
-		 const struct iproto *msg, const struct iovec *iov, int iovcnt)
+iproto_mbox_send (struct iproto_mbox* mbox, struct iproto_egress* peer, const struct iproto* msg, const struct iovec* iov, int iovcnt)
 {
-	u32 sync = msg_send(peer, msg, iov, iovcnt);
+	u32 sync = msg_send (peer, msg, iov, iovcnt);
 	if (sync)
-		mbox_future(peer, mbox, sync);
+		mbox_future (peer, mbox, sync);
 	return sync;
 }
 
 int
-iproto_mbox_broadcast(struct iproto_mbox *mbox, struct iproto_egress_list *list,
-		      const struct iproto *msg, const struct iovec *iov, int iovcnt)
+iproto_mbox_broadcast (struct iproto_mbox* _mbox, struct iproto_egress_list* _peers,
+					   const struct iproto* _msg, const struct iovec* _iov, int _iovcnt)
 {
-	say_debug2("%s: op:0x%x", __func__, msg->msg_code);
+	say_debug2 ("%s: op:0x%x", __func__, _msg->msg_code);
 
-	struct iproto_egress *peer;
 	int ret = 0;
-	SLIST_FOREACH(peer, list, link) {
-		u32 sync = msg_send(peer, msg, iov, iovcnt);
-		if (sync) {
-			if (mbox)
-				mbox_future(peer, mbox, sync);
-			ret++;
+	{
+		struct iproto_egress* peer;
+		SLIST_FOREACH(peer, _peers, link)
+		{
+			u32 sync = msg_send (peer, _msg, _iov, _iovcnt);
+			if (sync)
+			{
+				if (_mbox)
+					mbox_future (peer, _mbox, sync);
+				++ret;
+			}
 		}
 	}
+
+	return ret;
+}
+
+int
+iproto_mbox_broadcast2 (struct iproto_mbox* _mbox, struct iproto_egress** _peers, i8 _peers_count,
+						const struct iproto* _msg, const struct iovec* _iov, int _iovcnt)
+{
+	say_debug2 ("%s: op:0x%x", __func__, _msg->msg_code);
+
+	int ret = 0;
+	for (i8 i = 0; i < _peers_count; ++i)
+	{
+		u32 sync = msg_send (_peers[i], _msg, _iov, _iovcnt);
+		if (sync)
+		{
+			if (_mbox)
+				mbox_future (_peers[i], _mbox, sync);
+			++ret;
+		}
+	}
+
 	return ret;
 }
 

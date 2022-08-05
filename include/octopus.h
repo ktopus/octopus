@@ -44,23 +44,106 @@ struct gc_oct_object {
 	struct tnt_object obj;
 };
 
-enum {
+/**
+ * @brief Состояния инициализации модуля
+ */
+enum
+{
 	TNT_MODULE_WAITING = 0,
 	TNT_MODULE_INPROGRESS = 1,
 	TNT_MODULE_INITED = 2,
 };
 
-struct tnt_module {
-	struct tnt_module *next;
-	const char *name, *version, **init_before, **depend_on;
+/**
+ * @brief Флаги модуля
+ */
+enum
+{
+	/**
+	 * @brief Модуль может работать только в режиме совместимости с версией 11
+	 */
+	TNT_MODULE_FLAG_V11ONLY = (1 << 0)
+};
+
+/**
+ * @brief Описание модуля расширения
+ */
+struct tnt_module
+{
+	/**
+	 * @brief Внутреннее поле - следующее описание модуля в списке
+	 */
+	struct tnt_module* next;
+
+	/**
+	 * @brief Внутреннее поле - текущее состояние инициализации модуля
+	 */
 	int _state;
+
+	/**
+	 * @brief Наименование модуля
+	 */
+	const char* name;
+
+	/**
+	 * @brief Версия модуля
+	 */
+	const char *version;
+
+	/**
+	 * @brief Должен быть инициализирован до модуля с заданным именем
+	 */
+	const char** init_before;
+
+	/**
+	 * @brief Зависит от инициализации модуля с заданным именем
+	 */
+	const char** depend_on;
+
+	/**
+	 * @brief Дополнительные флаги модуля
+	 */
+	u8 flags;
+
+	/**
+	 * @brief Функция инициализации модуля
+	 */
 	void (*init)(void);
-	i32  (*check_config)(struct octopus_cfg *conf);
-	void (*reload_config)(struct octopus_cfg *old_conf, struct octopus_cfg *new_conf);
-	int  (*cat)(const char *filename);
-	int  (*cat_scn)(i64 scn);
-	void (*info)(struct tbuf *out, const char *what);
-	void (*exec)(char *str, int len, struct tbuf *out);
+
+	/**
+	 * @brief Функция проверки конфигурации модуля
+	 */
+	i32  (*check_config) (struct octopus_cfg *conf);
+
+	/**
+	 * @brief Функция перезагрузки конфигурации модуля
+	 */
+	void (*reload_config) (struct octopus_cfg* _old, struct octopus_cfg* _new);
+
+	/**
+	 * @brief Функция вывода в текстовом виде заданного файла снапшота или журнала
+	 */
+	int (*cat) (const char* _filename);
+
+	/**
+	 * @brief FIXME:???
+	 */
+	int (*cat_scn) (i64 _scn);
+
+	/**
+	 * @brif Функция вывода запрошенной информации по модулю
+	 */
+	void (*info) (struct tbuf* _out, const char* _what);
+
+	/**
+	 * @brief FIXME:???
+	 */
+	void (*exec) (char* _s, int _len, struct tbuf* _out);
+
+	/**
+	 * @brief Функция создания объекта управления состоянием для заданного шарда
+	 */
+	id<Executor> (*create) (id<Shard> _shard);
 };
 extern struct tnt_module *modules_head, *current_module;
 struct tnt_module *module(const char *);

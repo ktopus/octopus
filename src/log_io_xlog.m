@@ -1,8 +1,10 @@
 /**
  * @file
  * @brief Модуль работы с файлами и каталогами журналов и снапшотов
- * @author Yura Sokolov
+ * @author Yuriy Vostrikov
  * @author Sergey N. Yatskevich <syatskevich@gmail.com>
+ *
+ * @copyright Mail.RU
  */
 #include <config.h>
 
@@ -22,8 +24,8 @@
 #import <fiber.h>
 #import <palloc.h>
 #import <say.h>
-#import <pickle.h>
 #import <tbuf.h>
+#import <pickle.h>
 
 #import <log_io_xlog.h>
 
@@ -31,17 +33,17 @@
 extern int fdatasync (int fd);
 #endif
 
-static const char* g_v03 = "0.03\n";
 static const char* g_v04 = "0.04\n";
 static const char* g_v11 = "0.11\n";
 static const char* g_v12 = "0.12\n";
+static const char* g_v14 = "0.14\n";
 
 static const char* g_snap_mark = "SNAP\n";
 static const char* g_xlog_mark = "XLOG\n";
 static const char* g_inprogress_suffix = ".inprogress";
 
 /**
- * @brief Маркер начала записи для версии журнала v12
+ * @brief Маркер начала записи для версий журнала v11, v12 и v14
  *
  * Задание маркера как массива байт будет одинаково работать на
  * любой архитектуре в отличии от задания маркера как целого
@@ -50,14 +52,15 @@ static const char* g_inprogress_suffix = ".inprogress";
 static const u8 g_row_mark_value[] = {0xED, 0xAB, 0x0B, 0xBA};
 
 /**
- * @brief Маркер конца журнала для версии журнала v12
+ * @brief Маркер конца журнала для версий журнала v11, v12 и v14
  */
 static const u8 g_eof_mark_value[] = {0x1E, 0xAB, 0xAD, 0x10};
 
 const u32 g_version_11 = 11;
-const u32 g_default_version = 12;
-XLogDir* g_snap_dir = nil;
-XLogDir* g_wal_dir = nil;
+const u32 g_version_12 = 12;
+const u32 g_version_14 = 14;
+XDir* g_snap_dir = nil;
+XDir* g_wlog_dir = nil;
 int g_allow_snap_overwrite = 0;
 
 /**
@@ -77,160 +80,510 @@ typedef struct mark_t
 } mark_t;
 
 /**
- * @brief Сравнение двух 64-х битных целых для сортировки с использованием
- *        qsort
- */
-static int
-cmp_i64 (const void* _a, const void* _b)
-{
-	const i64* a = _a;
-	const i64* b = _b;
-
-	if (*a == *b)
-		return 0;
-
-	return (*a > *b) ? 1 : -1;
-}
-
-/**
- * @brief Сравнить два числа на _a < _b
- */
-static bool
-lt_i64 (i64 _a, i64 _b)
-{
-	return _a < _b;
-}
-
-/**
- * @brief Сравнить два числа на _a <= _b
- */
-static bool
-le_i64 (i64 _a, i64 _b)
-{
-	return _a <= _b;
-}
-
-/**
- * @brief Найти @a lsn журнала, в котором содержится запись, которая
- *        идентифицируется @a _needle по @a _haystack
- *
- * @a haystack может либо совпадать с @a _lsns, либо содержать @a scn,
- * загруженные для конкретного шарда из файла журнала с соответствующим
- * @a _lsn.
- *
- * Дополнительная функция сравнения нужна потому, что поиск в случае
- * поиска по @ lsn и по @ scn требует разного сравнения. В случае
- * поиска по @a lsn номер журнала (его начальный @a lsn) соответствует
- * @a lsn первой сохранённой в нём записи, поэтому при поиске журнала
- * нам нужен журнал, чей @a lsn меньше либо равен заданному. В случае
- * же @a scn нам нужен журнал, в котором @a scn заданного шарда
- * соответствует состоянию до того состояния, которому соответствует
- * заданная запись.
- *
- * Раньше данная разница нивелировалась тем, что в файл писались @a scn
- * шардов, увеличенные на единицу, однако мне это не очень нравится, так
- * как требует дополнительных действий при сохранении файлов, где не
- * очень ясно, что это делается для того, чтобы унифицированно работал
- * алгоритм, реализованный совсем в другом месте.
- */
-static i64
-find (int _count, const char* _type, i64 _needle, i64* _haystack, i64* _lsns, bool (*_cmp) (i64, i64))
-{
-	//
-	// Переходим в конец списков
-	//
-	_haystack += _count - 1;
-	_lsns      += _count - 1;
-
-	//
-	// Пока в списках есть непросмотренные записи
-	//
-	while (_count > 0)
-	{
-		//
-		// Ошибка
-		//
-		if (*_haystack < 0)
-			return -1;
-
-		//
-		// Если *haystack == 0 то вернуть нужно данный файл, потому что мы не
-		// знаем заранее, есть ли в этом файле нужная запись или нет
-		//
-		// Ищем строго меньше, так как нам нужен журнал, при создании которого
-		// шард был в состоянии, которое было до того, как появилась нужная нам
-		// запись. Например при создании шарда (@a scn == 1) нам нужен первый
-		// журнал, который соответствует состоянию до создания шарда (@a scn == 0),
-		// это гарантирует, что в этом или последующем журнале точно есть данная
-		// запись
-		//
-		// Это условие так же гарантирует, что как только будет найден журнал,
-		// в котором нет записи о шарде (*_haystack == 0), то он и будет возвращён,
-		// так как @a scn всегда больше нуля
-		//
-		// А вот для legacy журналов, в которых @a scn == @a lsn это условие не
-		// очень оптимально, так как там журнал соответствует @a lsn первой
-		// имеющейся в нём записи. При данном условии мы будем возвращать
-		// предыдущий журнал
-		//
-		if (_cmp (*_haystack, _needle))
-		{
-			say_debug2 ("%s: %s:%"PRIi64 " lsn:%"PRIi64, __func__, _type, _needle, *_lsns);
-			return *_lsns;
-		}
-
-		//
-		// Переходим к предыдущим элементам списка
-		//
-		--_haystack;
-		--_lsns;
-		--_count;
-	}
-
-	say_warn ("%s: requested %s:%"PRIi64" is missing", __func__, _type, _needle);
-	return -1;
-}
-
-/**
- * @brief Назначить буфер для предварительного чтения данных файла
+ * @brief Назначить буфер для блочного чтения/записи файла
  */
 static char*
-set_file_buf (FILE* _fd, int _fsize)
+set_file_buf (FILE* _fd, size_t _size)
 {
-	char* vbuf = xmalloc (_fsize);
-	setvbuf (_fd, vbuf, _IOFBF, _fsize);
+	char* vbuf = xmalloc (_size);
+	setvbuf (_fd, vbuf, _IOFBF, _size);
 
 	return vbuf;
 }
 
+/**
+ * @brief Гарантировать, что тэг журнала/снапшота соответствует версии 14
+ *
+ * @param[in] _tag тэг записи из журнала/снапшота любой версии
+ * @param[in] _type тип записи, соответствущий источнику (TAG_SNAP для
+ *                  снапшотов и TAG_WLOG для журналов)
+ *
+ * FIXME: могут быть проблемы с загрузкой записей через feeder, так как
+ *        нам нужно указать откуда загружена запись - из снапшота или из
+ *        журнала. Не все записи можно различить только по тэгам, так как
+ *        некоторые из них могут появляться и в снапшоте и в журнале (
+ *        для версии 12). Придётся как-то трэчить что именно сейчас грузится
+ *        через feeder. Можно попробовать ориентироваться на состояние
+ *        [shard executor] - если @a *LOCAL_SNAP или @a *REMOTE_SNAP -
+ *        значит грузим снапшот, иначе - грузим журнал. Исключение -
+ *        состояние @a *INITIAL, но в этом состоянии может пойти только
+ *        тэг @a snap_initial для снапшота для версии 12 и её отправлять
+ *        всегда с типом TAG_SNAP как и положено, а всё остальное - TAG_WLOG,
+ *        так как с других тэгов может начинаться только журнал. Для версии
+ *        12 если запись имеет scn == -1, то она отправляется минуя фильтры,
+ *        (это записи snap_initial/snap_final), так что всё норм. Если
+ *        версия 12 отправляет записи версии 11, то она эти "скобки"
+ *        эмулирует. А для версии 11 записи журнала и снапшота легко
+ *        различаются по тэгам. Так что так или иначе, но различить
+ *        получится.
+ */
 static u16
-fix_tag_v3 (u16 _tag)
+fix_tag (u16 _tag, u16 _type)
 {
-	switch (_tag)
+	assert ((_type == TAG_SNAP) || (_type == TAG_WLOG));
+
+	//
+	// Очищаем тэг от типа, так как в предыдущих версиях тип тэга не
+	// нёс по сути никакой нагрузки. Сэйчас же тип указывает откуда
+	// именно загружена записи и есть или нет у неё дополнительные
+	// данные в поле @a data
+	//
+	u16 tag = _tag&TAG_MASK;
+
+	//
+	// В зависимости от тэга и источника записи назначаем тип
+	// тэга
+	//
+	switch (tag)
 	{
-		case snap_data:
-			return _tag|TAG_SNAP;
-
-		case wal_data:
-			return _tag|TAG_WAL;
-
 		case snap_initial:
 		case snap_final:
-		case wal_final:
+		case snap_data:
+		case shard_final:
+			assert (_type == TAG_SNAP);
+			return tag|TAG_SNAP;
+
+		case wlog_data:
 		case run_crc:
 		case nop:
-		case raft_append:
-		case raft_vote:
-		case unused:
-			return _tag|TAG_SYS;
+		case shard_alter:
+		case shard_vote:
+			assert (_type == TAG_WLOG);
+			return tag|TAG_WLOG;
 
+		case shard_state:
+		case wlog_cut:
+		case wlog_scn:
+			return tag|TAG_SYS;
+
+		case shard_create:
+		case tlv:
 		default:
-			abort ();
+			return tag|_type;
 	}
+
+	assert (false);
+	return 0;
+}
+
+struct row_v14*
+convert_row_v04_to_v14 (struct tbuf* _b, u16 _type)
+{
+	assert (_type == TAG_WLOG);
+
+	//
+	// Заголовок записи версии 04
+	//
+	struct row_v04* v04 = _row_v04 (_b);
+
+	//
+	// Буфер под новую версию записи
+	//
+	struct tbuf b = TBUF (NULL, 0, _b->pool);
+
+	//
+	// Сразу резервируем место под данные, чтобы избежать перераспределения
+	// и перерасхода памяти
+	//
+	tbuf_ensure (&b, sizeof (struct row_v14) + 2*sizeof (u64)/*prev_term, term*/ + v04->len + sizeof (u16)/*type*/);
+
+	//
+	// Заголовок записи версии 14
+	//
+	// Поскольку мы сразу зарезервировали достаточно памяти, чтобы она не
+	// перераспределялась, то можем сохранить указатель и работать через
+	// него, а не кастовать его каждый раз после добавления новых данных
+	//
+	struct row_v14* v14 = _row_v14 (&b);
+
+	//
+	// Перематываем указатель позиции записи в буфере за заголовок записи
+	//
+	tbuf_append (&b, NULL, sizeof (*v14));
+
+	//
+	// Остальные поля заголовка
+	//
+	v14->shard_id = 0;
+	v14->lsn      = (v11->lsn > 0) ? v11->lsn : 0;
+	v14->tm       = 0;
+	v14->tag      = wlog_data|TAG_WLOG;
+	v14->len      = 2*sizeof (u64)/*prev_term, term*/ + v04->len + sizeof (u16)/*type*/;
+
+	//
+	// Заполняем поля @a scn и @a ssn в зависимости от того, откуда
+	// взята запись
+	//
+	if (_type == TAG_SNAP)
+	{
+		v14->scn = v14->lsn;
+		v14->ssn = 0;
+	}
+	else
+	{
+		assert (v14->lsn > 0);
+
+		v14->scn = v14->lsn - 1;
+		v14->ssn = v14->lsn;
+	}
+
+	//
+	// Добавляем в блок данных два фиксированных поля @a prev_term
+	// и @a term с одним и тем же значением 1
+	//
+	write_u64 (&b, 1);
+	write_u64 (&b, 1);
+
+	//
+	// Тип записи добавляем в буфер как часть данных записи
+	//
+	write_u16 (&b, v04->type);
+
+	//
+	// Добавляем данные исходной записи в буфер
+	//
+	tbuf_append (&b, v04->data, v04->len);
+
+	//
+	// Считаем контрольную сумму данных
+	//
+	v14->data_crc = crc32c (0, v14->data, v14->len);
+
+	//
+	// Считаем контрольную сумму заголовка записи
+	//
+	v14->head_crc = crc32c (0, b->ptr + sizeof (u32), sizeof (struct row_v14) - sizeof (u32));
+
+	return v14;
+}
+
+struct row_v14*
+convert_row_v11_to_v14 (struct tbuf* _b, u16 _type)
+{
+	assert ((_type == TAG_SNAP) || (_type == TAG_WLOG));
+
+	//
+	// Заголовок записи версии 11
+	//
+	struct row_v11* v11 = _row_v11 (_b);
+
+	//
+	// Буфер под новую версию записи
+	//
+	struct tbuf b = TBUF (NULL, 0, _b->pool);
+
+	//
+	// Сразу резервируем место под данные, чтобы избежать перераспределения
+	// и перерасхода памяти
+	//
+	if (_type == TAG_SNAP)
+		tbuf_ensure (&b, sizeof (struct row_v14) + v11->len - sizeof (u16)/*tag*/ - sizeof (u64)/*cookie*/);
+	else
+		tbuf_ensure (&b, sizeof (struct row_v14) + 2*sizeof (u64)/*prev_term, term*/ + v11->len - sizeof (u16)/*tag*/ - sizeof (u64)/*cookie*/);
+
+	//
+	// Заголовок записи версии 14
+	//
+	// Поскольку мы сразу зарезервировали достаточно памяти, чтобы она не
+	// перераспределялась, то можем сохранить указатель и работать через
+	// него, а не кастовать его каждый раз после добавления новых данных
+	//
+	struct row_v14* v14 = _row_v14 (&b);
+
+	//
+	// Перематываем указатель позиции записи в буфере за заголовок записи
+	//
+	tbuf_append (&b, NULL, sizeof (*v14));
+
+	//
+	// Заполняем заголовок данными из заголовка записи версии 11. Поскольку
+	// в 11 версии у нас даже близко не было шардирования, то все записи
+	// этой версии относим к нулевому шарду
+	//
+	v14->lsn      = (v11->lsn > 0) ? v11->lsn : 0;
+	v14->shard_id = 0;
+	v14->tm       = v11->tm;
+
+	//
+	// Заполняем поля @a scn и @a ssn в зависимости от того, откуда
+	// взята запись
+	//
+	if (_type == TAG_SNAP)
+	{
+		v14->scn = v14->lsn;
+		v14->ssn = 0;
+	}
+	else
+	{
+		assert (v14->lsn > 0);
+
+		v14->scn = v14->lsn - 1;
+		v14->ssn = v14->lsn;
+	}
+
+	//
+	// Длина записи зависит от того, откуда она взята
+	//
+	if (_type == TAG_SNAP)
+		v14->len = v11->len - sizeof (u16)/*tag*/ - sizeof (u64)/*cookie*/;
+	else
+		v14->len = 2*sizeof (u64)/*prev_term, term*/ + v11->len - sizeof (u16)/*tag*/ - sizeof (u64)/*cookie*/;
+
+	//
+	// Пропускаем заголовок в исходном буфере
+	//
+	tbuf_ltrim (_b, sizeof (struct row_v11));
+
+	//
+	// Читаем тэг записи
+	//
+	u16 tag = read_u16 (_b);
+	assert (((_type == TAG_SNAP) && (tag == (u16)-1)) ||
+			((_type == TAG_WLOG) && (tag == (u16)-2)));
+
+	//
+	// Восстанавливаем тэг
+	//
+	if (tag == (u16)-1)
+		v14->tag = snap_data|TAG_SNAP;
+	else if (tag == (u16)-2)
+		v14->tag = wlog_data|TAG_WLOG;
+
+	//
+	// Пропускаем куку, она нам не нужна
+	//
+	(void)read_u64 (_b);
+
+	//
+	// Добавляем в блок данных два фиксированных поля @a prev_term
+	// и @a term с одним и тем же значением 1 если запись из журнала
+	//
+	if (_type == TAG_WLOG)
+	{
+		write_u64 (&b, 1);
+		write_u64 (&b, 1);
+	}
+
+	//
+	// Оставшиеся данные из исходной записи переписываем в новую
+	//
+	tbuf_append (&b, _b->ptr, tbuf_len (_b));
+
+	//
+	// Считаем контрольную сумму данных
+	//
+	v14->data_crc = crc32c (0, v14->data, v14->len);
+
+	//
+	// Считаем контрольную сумму заголовка записи
+	//
+	v14->head_crc = crc32c (0, b->ptr + sizeof (u32), sizeof (struct row_v14) - sizeof (u32));
+
+	return v14;
+}
+
+struct row_v14*
+convert_row_v12_to_v14 (struct tbuf* _b, u16 _type)
+{
+	assert ((_type == TAG_SNAP) || (_type == TAG_WLOG));
+
+	//
+	// Заголовок записи версии 12
+	//
+	struct row_v12* v12 = _row_v12 (_b);
+
+	//
+	// Буфер под новую версию записи
+	//
+	struct tbuf b = TBUF (NULL, 0, _b->pool);
+
+	//
+	// Сразу резервируем место под данные, чтобы избежать перераспределения
+	// и перерасхода памяти в большинстве случаев
+	//
+	if (_type == TAG_SNAP)
+		tbuf_ensure (&b, sizeof (struct row_v14) + v12->len);
+	else
+		tbuf_ensure (&b, sizeof (struct row_v14) + 2*sizeof (u64)/*prev_term, term*/ + v12->len);
+
+	//
+	// Перематываем указатель позиции записи в буфере за заголовок записи
+	// на поле данных
+	//
+	tbuf_append (&b, NULL, sizeof (struct row_v14));
+	{
+		//
+		// Заголовок записи версии 14
+		//
+		// Поскольку мы сразу зарезервировали достаточно памяти, чтобы она не
+		// перераспределялась, то можем сохранить указатель и работать через
+		// него, а не кастовать его каждый раз после добавления новых данных
+		//
+		struct row_v14* v14 = _row_v14 (b);
+
+		//
+		// Сначала преобразуем тэг, так как от него потом много что зависит
+		//
+		// В версии 12 были попытки реализовать PAXOS и RAFT алгоритмы синхронизации,
+		// которые предполагали хранение дополнительных данных в блоке данных, однако
+		// в бой они не пошли и там работает только старый вариант синхронизации,
+		// аналогичный версии 11, так что никаких дополнительных данных в блоке
+		// данных не хранится и мы эти нереализованные варианты не учитываем
+		//
+		// Более того, практически все новые тэги удалось впихнуть вместо тэгов PAXOS
+		// и RAFT версии 12, так что попытка загрузить данные от этих вариантов даст
+		// такое месиво, что лучше даже не пытаться. Впрочем Юра тоже с этим не сильно
+		// заморачивался, так как тэги RAFT у него были помещены на место тэгов PAXOS
+		//
+		v14->tag = fix_tag (v12->tag, _type);
+
+		//
+		// Немногое, что переезжает почти без изменений :-)
+		//
+		assert (v12->lsn > 0);
+		v14->lsn = (u64)v12->lsn;
+		v14->tm  = v12->tm;
+
+		//
+		// Преобразуем идентификатор шарда, учитываем, что теперь в идентификатор
+		// шарда к записям, которые не относятся ни к каким шардам пишется
+		// невалидное значение шарда, что, как мне кажется, более правильно, чем
+		// писать нулевой шард
+		//
+		if ((v12->tag == snap_initial|TAG_SNAP) || (v12->tag == snap_final|TAG_SNAP))
+			v14->shard_id = SHARD_ID_UNDEFINED;
+		else
+			v14->shard_id = v12->shard_id;
+
+		//
+		// Длина изначально всегда 0, чтобы дать возможность записывать в выходной
+		// буфер данные, которые превышают его изначально выделенный размер
+		//
+		v14->len = 0;
+
+		//
+		// Заполняем поля @a ssn и @a scn в зависимости от того, откуда
+		// взята запись
+		//
+		if (_type == TAG_SNAP)
+		{
+			v14->scn = (v12->scn > 0) ? (u64)v12->scn : 0;
+			v14->ssn = 0;
+		}
+		else
+		{
+			//
+			// FIXME: Непонятные телодвижения из предыдущей версии кода,
+			//        пока впихнул туда, где мне это показалось логичным
+			//
+			// FIXME: в шаблоне конфига есть пояснение по этому параметру,
+			//        надо разобраться
+			//
+			if (cfg.io12_hack && (v12->scn <= 0))
+			{
+				assert (v14->lsn > 0);
+
+				v14->ssn = v14->lsn;
+				v14->scn = v14->ssn - 1;
+			}
+			//
+			// Вот так должно быть в большинстве случаев
+			//
+			else
+			{
+				//
+				// FIXME: проверить, что это корректно и scn в версии 12 не может
+				//        быть нулевым
+				//
+				assert (v12->scn > 0);
+
+				v14->ssn = (u64)v12->scn;
+				v14->scn = v14->ssn - 1;
+			}
+		}
+	}
+
+	//
+	// Далее нельзя использовать @a v14, так как память буфера может переехать
+	// при перераспределении в случае добавления данных, больших чем есть сейчас
+	// памяти (в ряде случаев можно, однако лучше этого не делать для общности
+	// кода, оверхэд небольшой)
+	//
+
+	//
+	// Добавляем @a prev_term и @a term в записи журнала
+	//
+	if (_type == TAG_WLOG)
+	{
+		write_u64 (&b, 1);
+		_row_v14 (&b)->len += sizeof (u64);
+
+		write_u64 (&b, 1);
+		_row_v14 (&b)->len += sizeof (u64);
+	}
+
+	//
+	// Для начальной записи снапшота данные исходной записи игнорируем
+	//
+	if (_row_v14 (&b)->tag == snap_initial|TAG_SNAP)
+	{
+		write_u8 (&b, 1);
+		_row_v14 (&b)->len += sizeof (u8);
+	}
+	//
+	// Для финальной записи снапшота данные исходной записи игнорируем
+	//
+	else if (_row_v14 (&b)->tag == snap_final|TAG_SNAP)
+	{
+		static const char end[] = "END";
+		tbuf_append (&b, end, sizeof (end));
+		_row_v14 (&b)->len += sizeof (end);
+	}
+	//
+	// FIXME: преобразование shard_op из версии 0 в версию 1 для тэгов
+	//        shard_alter/shard_create. А надо ли? Может пока все боевые
+	//        данные хранятся только в формате версии 11 и конверсия из
+	//        версии 12 вообще не нужна? Было же зачем-то в версии 12
+	//        реализовано сохранение данных в режиме версии 11 и работа
+	//        в таком режиме ...
+	else if ((_row_v14 (&b)->tag == shard_create|TAG_SNAP) ||
+			 (_row_v14 (&b)->tag == shard_create|TAG_WLOG) ||
+			 (_row_v14 (&b)->tag == shard_alter|TAG_WLOG))
+	{
+		struct shard_op* sop = NULL;
+		tbuf_append (&b, sop, sop_size (sop));
+		_row_v14 (&b)->len += sop_size (sop);
+	}
+	//
+	// Для финальной записи шарда данные исходной записи игнорируем
+	//
+	else if (_row_v14 (&b)->tag == shard_final|TAG_SNAP)
+	{
+		static const char nop[2] = {0};
+		tbuf_append (&b, nop, sizeof (nop));
+		_row_v14 (&b)->len += sizeof (nop);
+	}
+	else
+	{
+		tbuf_append (&b, v12->data, v12->len);
+		_row_v14 (&b)->len += v12->len;
+	}
+
+	//
+	// Считаем контрольную сумму данных
+	//
+	_row_v14 (&b)->data_crc = crc32c (0, v14->data, v14->len);
+
+	//
+	// Считаем контрольную сумму заголовка записи
+	//
+	_row_v14 (&b)->head_crc = crc32c (0, b->ptr + sizeof (u32), sizeof (struct row_v14) - sizeof (u32));
+
+	return _row_v14 (&b);
 }
 
 const char*
-buf_to_hex (const u8* _data, size_t _len)
+buf_to_hex (size_t _len, const u8* _data, char* _out)
 {
 	//
 	// Набор шестнадцатеричных символов
@@ -243,7 +596,9 @@ buf_to_hex (const u8* _data, size_t _len)
 	// с предшествующей запятой, если это не первый байт и
 	// завершающим нулём
 	//
-	static char out[150*3] = {0};
+	static char buf[150*3] = {0};
+
+	char* out = _out ? _out : buf;
 
 	//
 	// Текущая позиция записи
@@ -253,7 +608,7 @@ buf_to_hex (const u8* _data, size_t _len)
 	//
 	// Пока не конец данных и не конец буфера
 	//
-	for (const u8* e = _data; e < (_data + _len) && (p < (out + sizeof (out) - 4)); ++e)
+	for (const u8* e = _data; e < (_data + _len) && (p < (out + sizeof (buf) - 4)); ++e)
 	{
 		u8 c = *e;
 
@@ -264,15 +619,15 @@ buf_to_hex (const u8* _data, size_t _len)
 	}
 
 	//
-	// Если достигнут конец буфера, то по возможности пишем ...
+	// Если достигнут конец буфера, то по возможности пишем "..."
 	//
-	if (p >= (out + sizeof (out) - 4))
+	if (p >= (out + sizeof (buf) - 4))
 	{
-		if (p < (out + sizeof (out) - 3))
+		if (p < (out + sizeof (buf) - 3))
 			*p++ = '.';
-		if (p < (out + sizeof (out) - 2))
+		if (p < (out + sizeof (buf) - 2))
 			*p++ = '.';
-		if (p < (out + sizeof (out) - 1))
+		if (p < (out + sizeof (buf) - 1))
 			*p++ = '.';
 	}
 
@@ -281,25 +636,15 @@ buf_to_hex (const u8* _data, size_t _len)
 	return out;
 }
 
-void
-fixup_row_v12 (struct row_v12* _row)
-{
-	if (cfg.io12_hack && (_row->scn == 0))
-		_row->scn = _row->lsn;
+@class XDir;
 
-	int tag      = _row->tag&TAG_MASK;
-	int tag_type = _row->tag&~TAG_MASK;
-
-	//
-	// compat: fix tags in old style row
-	//
-	if ((tag_type == 0) ||
-		((tag_type == TAG_WAL) && (tag != wal_data) && (tag != tlv) && (tag < user_tag)) ||
-		((tag_type == TAG_SNAP) && (tag == snap_initial)))
-		_row->tag = fix_tag_v3 (tag);
-}
-
-@class XLogDir;
+/**
+ * @name Режимы открытия файла снапшота/журнала
+ */
+/** @{*/
+static const int LOG_READ  = 0;
+static const int LOG_WRITE = 1;
+/** @}*/
 
 /**
  * @brief Базовый класс для реализации журналов для записи данных в файл
@@ -321,6 +666,9 @@ fixup_row_v12 (struct row_v12* _row)
 		 */
 		size_t wet_rows;
 
+		/**
+		 * @brief Флаг, устанавливающийся, когда обнаружен конец файла
+		 */
 		bool eof;
 
 #if HAVE_SYNC_FILE_RANGE
@@ -328,24 +676,60 @@ fixup_row_v12 (struct row_v12* _row)
 		off_t sync_offset;
 #endif
 
-		void* vbuf;
+		/**
+		 * @brief Структура для реализации наблюдения за добавлением в файл новых записей
+		 */
 		ev_stat stat;
 
+		/**
+		 * @brief Файл снапшота/журнала
+		 */
 		FILE* fd;
-		i64 last_read_lsn;
 
-	@public
+		/**
+		 * @brief Буфер блочного ввода/вывода, присоединённый к дескриптору файла
+		 */
+		void* vbuf;
+
+		/**
+		 * @brief Имя файла снапшота/журнала
+		 */
 		char* filename;
 
-		XLogDir* dir;
-		i64 lsn;
-		i64 next_lsn;
+		/**
+		 * @brief Тип файла снапшота/журнала
+		 *
+		 * Должен быть либо @a g_snap_mark либо @a g_xlog_mark
+		 */
+		const char* filetype;
 
-		enum log_mode
-		{
-			LOG_READ,
-			LOG_WRITE
-		} mode;
+		/**
+		 * @brief Каталог, в котором находится файл
+		 *
+		 * @a note Может быть NULL.
+		 */
+		XDir* dir;
+
+		/**
+		 * @brief @a lsn первой записи, сохранённой в данном файле
+		 */
+		u64 lsn;
+
+		/**
+		 * @brief @a lsn последней записи, которая сохранена в файле журнала или
+		 *        прочитана из него
+		 *
+		 * При открытии журнала на запись @a lsn_last == @a lsn и записей в нём ещё нет,
+		 * поэтому в качестве @a lsn новой записи возвращается @a lsn а не @a lsn_last + 1.
+		 *
+		 * При открытии журнала на чтение @a lsn_last == 0.
+		 */
+		u64 lsn_last;
+
+		/**
+		 * @brief Режим, в котором открыт файл
+		 */
+		int mode;
 
 		/**
 		 * @brief Использовать ли механизм подтверждения сохранения записей в файле
@@ -356,6 +740,9 @@ fixup_row_v12 (struct row_v12* _row)
 		 */
 		bool no_wet;
 
+		/**
+		 * @brief Имеет ли файл в данный момент расширение .inprogress
+		 */
 		bool inprogress;
 
 		/**
@@ -386,55 +773,56 @@ fixup_row_v12 (struct row_v12* _row)
 		 *        неподтверждённых записей
 		 */
 		off_t* wet_rows_offset;
+
+		/**
+		 * @brief Буфер для заголовков записей
+		 */
+		struct row_v14 row;
 	}
 
 	/**
-	 * @brief Версия журнала
+	 * @brief Версия файла
 	 */
 	-(u32) version;
 
 	/**
-	 * @brief Маркер начала записи в журнале
+	 * @brief Маркер начала записи в файле
+	 *
+	 * Реализация для XLog возвращает маркер для версий 11, 12 и 14.
 	 */
 	-(const mark_t*) row_mark;
 
 	/**
-	 * @brief Маркер конца журнала
+	 * @brief Маркер конца файла
+	 *
+	 * Реализация для XLog возвращает маркер для версий 11, 12 и 14.
 	 */
 	-(const mark_t*) eof_mark;
 
 	/**
-	 * @brief Проверить и пропустить заголовок журнала
+	 * @brief Загрузить данные из заголовка файла
+	 *
+	 * @param[in] _scns данные из заголовка. Если NULL, то просто пропустить
+	 *                  заголовок
+	 *
+	 * Базовая реализация для XLog разбирает заголовок версий 12 и 14.
 	 */
-	-(int) read_header;
+	-(int) head_read:(u64*)_scns;
 
 	/**
-	 * @brief Записать заголовок журнала
+	 * @brief Записать заголовок файла
 	 */
-	-(int) write_header:(const i64*)_shard_scn_map;
+	-(int) head_write:(const u64*)_scns;
 
 	/**
-	 * @brief Прочитать запись из журнала
+	 * @brief Прочитать запись из файла
 	 */
-	-(struct row_v12*) read_row;
+	-(struct row_v14*) read_row;
 
 	/**
-	 * @brief Добавить запись в журнал
+	 * @brief Добавить запись в файл
 	 */
-	-(const struct row_v12*) append_row:(struct row_v12*)_row data:(const void*)_data;
-@end
-
-/**
- * @brief Реализация загрузки журнала версии 03
- *
- * FIXME: похоже недоделана, так как нет собственно загрузки и преобразования
- *        данных. Может удалить?
- */
-@interface XLog03Template : XLog
-	-(u32) version;
-	-(const mark_t*) row_mark;
-	-(const mark_t*) eof_mark;
-	-(int) read_header;
+	-(const struct row_v14*) append_row:(struct row_v14*)_row data:(const void*)_data;
 @end
 
 /**
@@ -444,38 +832,99 @@ fixup_row_v12 (struct row_v12* _row)
 	-(u32) version;
 	-(const mark_t*) row_mark;
 	-(const mark_t*) eof_mark;
-	-(int) read_header;
+	-(int) head_read:(u64*)_scns;
 	-(struct row_v12*) read_row;
 @end
 
 /**
- * @brief Реализация загрузки/записи журнала версии 11
+ * @brief Реализация загрузки снапшота версии 04
+ */
+@interface XSnap04 : XLog04
+	{
+		/**
+		 * @brief @a ssn, назначенный последней загруженной из снапшота
+		 *        записи
+		 */
+		u64 m_ssn_lasn;
+	}
+
+	-(XLog*) init;
+	-(struct row_v14*) read_row;
+@end
+
+/**
+ * @brief Реализация загрузки журнала версии 11
  */
 @interface XLog11 : XLog
 	-(u32) version;
-	-(int) write_header:(const i64*)_shard_scn_map;
-	-(struct row_v12*) read_row;
-	-(const struct row_v12*) append_row:(struct row_v12*)_row12 data:(const void*)_data;
+	-(int) head_read:(u64*)_scns;
+	-(struct row_v14*) read_row;
 @end
 
 /**
- * @brief Реализация загрузки/записи журнала версии 12
+ * @brief Реализация загрузки снапшота версии 11
+ */
+@interface XSnap11 : XLog11
+	{
+		/**
+		 * @brief @a ssn, назначенный последней загруженной из снапшота
+		 *        записи
+		 */
+		u64 m_ssn_lasn;
+	}
+
+	-(XLog*) init;
+	-(struct row_v14*) read_row;
+@end
+
+/**
+ * @brief Реализация загрузки журнала версии 12
  */
 @interface XLog12 : XLog
 	-(u32) version;
-	-(int) read_header;
-	-(int) write_header:(const i64*)_shard_scn_map;
-	-(struct row_v12*) read_row;
-	-(const struct row_v12*) append_row:(struct row_v12*)_row data:(const void*)_data;
+	-(struct row_v14*) read_row;
 @end
 
 /**
- * @brief Реализация загрузки/записи снапшота версии 12
+ * @brief Реализация загрузки снапшота версии 12
  */
-@interface Snap12 : XLog12
+@interface XSnap12 : XLog12
 	{
 		/**
-		 * @brief Общий объем сохранённых в снапшоте данных
+		 * @brief @a ssn, назначенный последней загруженной из снапшота
+		 *        записи
+		 */
+		u64 m_ssn_lasn;
+	}
+
+	-(XLog*) init;
+	-(struct row_v14*) read_row;
+@end
+
+/**
+ * @brief Реализация загрузки/записи журнала версии 14
+ */
+@interface XLog14 : XLog
+	-(u32) version;
+	-(int) head_write:(const u64*)_scns;
+	-(struct row_v14*) read_row;
+	-(const struct row_v14*) append_row:(struct row_v14*)_row data:(const void*)_data;
+@end
+
+/**
+ * @brief Реализация загрузки снапшота версии 14
+ *
+ * Поскольку данный класс реализует только замедление сохранения записей
+ * никак не затрагивая формат (который совпадает с журналом), то отдельный
+ * класс снапшота реализуется только для той версии, которая сохраняет
+ * данные. Чтение файлов снапшота и журнала выполняется одним и тем же
+ * классом, тип которого различается по каталогу, из которого файл открыт.
+ */
+@interface XSnap14 : XLog14
+	{
+		/**
+		 * @brief Общий объем сохранённых в снапшоте данных на одной итерации
+		 *        расчёта средней скорости сохранения данных
 		 */
 		size_t bytes;
 
@@ -492,7 +941,7 @@ fixup_row_v12 (struct row_v12* _row)
 		ev_tstamp last_ts;
 	}
 
-	-(const struct row_v12*) append_row:(struct row_v12*)_row12 data:(const void*)_data;
+	-(const struct row_v14*) append_row:(struct row_v14*)_row data:(const void*)_data;
 @end
 
 /**
@@ -501,21 +950,46 @@ fixup_row_v12 (struct row_v12* _row)
  * В принципе здесь класс не нужен, так как все функции невиртуальные,
  * но оставим, так как со структурой несколько больше хлопот.
  */
-@interface XLogDir : Object
+@interface XDir : Object
 	{
+		/**
+		 * @brief Класс файла, который связан с данным каталогом
+		 */
 		Class xlog_class;
+
+		/**
+		 * @brief Файловый дескриптор каталога
+		 */
 		int fd;
+
+		/**
+		 * @brief Тип файлов в каталоге (снапшоты или журналы)
+		 */
 		const char* filetype;
+
+		/**
+		 * @brief Расширение имён файлов в каталоге
+		 */
 		const char* suffix;
+
+		/**
+		 * @brief Полное имя каталога
+		 */
 		const char* dirname;
 	};
 @end
+
+//
+// Предварительные объявления некоторых функций
+//
+static const char* _xlog_filetype (XLog* _xlog);
+static const char* _xdir_filetype (XDir* _xdir);
 
 @implementation XLog
 -(u32)
 version
 {
-	panic ("%s: must be reimplemented in subclasses", __func__);
+	panic ("%s: must be reimplemented in subclass", __func__);
 	return 0;
 }
 
@@ -536,65 +1010,129 @@ eof_mark
 }
 
 -(int)
-read_header
+head_read:(u64*)_scns
 {
+	static const char created_by[] = "Created-by:";
+	static const char octopus_vr[] = "Octopus-version:";
+
+	if (_scns)
+		memset (_scns, 0, sizeof (*_scns)*MAX_SHARDS);
+
 	char buf[256];
-	char* r;
+	u16 sid;
+	u64 scn;
+
+	//
+	// Построчно сканируем заголовок файла журнала
+	//
 	for (;;)
 	{
-		r = fgets (buf, sizeof (buf), fd);
-		if (r == NULL)
-		{
-			say_syserror ("fgets");
+		//
+		// Загружаем новую строку из файла в буфер
+		//
+		if (fgets (buf, sizeof (buf), xlog_fd (self)) == NULL)
 			return -1;
-		}
 
-		if ((strcmp (r, "\n") == 0) || (strcmp (r, "\r\n") == 0))
+		//
+		// Если буфер представляет собой пустую строку, то весь заголовок
+		// файла просканирован
+		//
+		if ((strcmp (buf, "\n") == 0) || (strcmp (buf, "\r\n") == 0))
 			break;
+
+		//
+		// Пропускаем заголовки Created-by и Octopus-version
+		//
+		if (strncmp (buf, created_by, sizeof (created_by)) == 0)
+			continue;
+		if (strncmp (buf, octopus_vr, sizeof (octopus_vr)) == 0)
+			continue;
+
+		//
+		// Пытаемся распознать @a scn для нулевого шарда
+		//
+		if (sscanf (buf, "SCN: %%"PRIu64, &scn) == 1)
+		{
+			if (scn == 0)
+				say_error ("%s: skip invalid scn:%"PRIu64, scn);
+			else if (_scns)
+				_scns[0] = scn;
+		}
+		//
+		// Пытаемся распознать @a scn для ненулевого шарда
+		//
+		else if (sscanf (buf, "SCN-%%"PRIu16": %%"PRIu64, &sid, &scn) == 2)
+		{
+			if (sid >= MAX_SHARDS)
+				say_error ("%s: skip out of range shard:%"PRIu16, sid);
+			else if (scn == 0)
+				say_error ("%s: skip invalid scn:%"PRIu64, scn);
+			else if (_scns)
+				_scns[sid] = scn;
+		}
+		//
+		// Нераспознанная строка заголовка
+		//
+		else
+		{
+			say_warn ("%s: unknown header record '%s' of file '%s'", __func__, buf, xlog_filename (self));
+		}
 	}
 
 	return 0;
 }
 
 -(int)
-write_header:(const i64*)_shard_scn_map
+head_write:(const u64*)_scns
 {
-	(void)_shard_scn_map;
+	(void)_scns;
 
-	panic ("%s: must be reimplemented in subclasses", __func__);
+	panic ("%s: must be reimplemented in subclass", __func__);
 	return 0;
 }
 
--(struct row_v12*)
+-(struct row_v14*)
 read_row
 {
+	panic ("%s: must be reimplemented in subclass", __func__);
 	return NULL;
 }
 
--(const struct row_v12*)
-append_row:(struct row_v12*)_row data:(const void*)_data
+-(const struct row_v14*)
+append_row:(struct row_v14*)_row data:(const void*)_data
 {
 	(void)_row;
 	(void)_data;
 
-	panic ("%s: must be reimplemented in subclasses", __func__);
+	panic ("%s: must be reimplemented in subclass", __func__);
 	return _row;
 }
 
 /**
  * @brief Иницализация XLog
+ *
+ * @param[in] _filetype тип файла. Должен быть либо @a g_snap_mark либо
+ *                      @a g_xlog_mark. Поскольку тип указывает на статическую
+ *                      строку, то его не strdup'им и сравнивать его можно
+ *                      по указателю, а не по строке.
  */
 static XLog*
-xlog_init (XLog* _xlog, const char* _filename, FILE* _fd, XLogDir* _dir, char* _vbuf, i64 _lsn, enum log_mode _mode, int _inprogress, bool _no_wet)
+xlog_init (XLog* _xlog, const char* _filename, const char* _filetype, FILE* _fd, XDir* _xdir, char* _vbuf, u64 _lsn,
+		   int _mode, bool _inprogress, bool _no_wet)
 {
+	assert (_xlog && _filename && _filetype && _vbuf && ((_mode == LOG_READ) || (_mode == LOG_WRITE)));
+	assert ((_filetype == g_snap_mark) || (_filetype == g_xlog_mark));
+	assert (!_xdir || (_filetype == _xdir_filetype (_xdir)));
+
 	[_xlog init];
 
 	_xlog->filename   = strdup (_filename);
+	_xlog->filetype   = _filetype;
 	_xlog->fd         = _fd;
-	_xlog->dir        = _dir;
+	_xlog->dir        = _xdir;
 	_xlog->vbuf       = _vbuf;
 	_xlog->lsn        = _lsn;
-	_xlog->next_lsn   = _lsn;
+	_xlog->lsn_last   = (_mode == LOG_WRITE) ? _lsn : 0;
 	_xlog->mode       = _mode;
 	_xlog->inprogress = _inprogress;
 
@@ -602,20 +1140,22 @@ xlog_init (XLog* _xlog, const char* _filename, FILE* _fd, XLogDir* _dir, char* _
 	_xlog->offset  = ftello (_xlog->fd);
 
 	_xlog->wet_rows_offset_size = 0;
-	_xlog->wet_rows_offset = NULL;
-	_xlog->no_wet = _no_wet;
+	_xlog->wet_rows_offset      = NULL;
+	_xlog->no_wet               = _no_wet;
 	if (!_xlog->no_wet)
 	{
 		_xlog->wet_rows_offset_size = 16;
-		_xlog->wet_rows_offset = xmalloc (_xlog->wet_rows_offset_size*sizeof (*_xlog->wet_rows_offset));
+		_xlog->wet_rows_offset      = xmalloc (_xlog->wet_rows_offset_size*sizeof (*_xlog->wet_rows_offset));
 	}
 
 	return _xlog;
 }
 
 XLog*
-xlog_open_for_read (const char* _filename, XLogDir* _dir)
+xlog_open_for_read (const char* _filename, XDir* _xdir, u64* _scns)
 {
+	assert (_filename);
+
 	//
 	// Объявляем здесь, чтобы исключить освобождение неинициализированной
 	// переменной
@@ -624,14 +1164,14 @@ xlog_open_for_read (const char* _filename, XLogDir* _dir)
 	FILE* fd   = NULL;
 
 	//
-	// Если файл открыть не удалось, то просто выходим, нет
-	// необходимости что-то чистить
+	// Если файл открыть не удалось, то просто выходим, нет необходимости
+	// что-то чистить
 	//
 	if ((fd = fopen (_filename, "r")) == NULL)
 		return nil;
 
 	//
-	// Читаем тип и версию журнала
+	// Читаем тип и версию файла
 	//
 	char ftype[32];
 	char ver[32];
@@ -645,47 +1185,70 @@ xlog_open_for_read (const char* _filename, XLogDir* _dir)
 	}
 
 	//
-	// Сверяем тип журнала и тип каталога, в котором они хранятся
+	// Проверяем тип файла
 	//
-	if (_dir && (strncmp (xdir_filetype (_dir), ftype, sizeof (ftype)) != 0))
+	const char* ftype_mark = NULL;
+	if (strcmp (ftype, g_snap_mark) == 0)
+		ftype_mark = g_snap_mark;
+	else if (strcmp (ftype, g_xlog_mark) == 0)
+		ftype_mark = g_xlog_mark;
+	if (!ftype_mark)
 	{
-		say_error ("filetype mismatch of %s", _filename);
+		say_error ("unknown file type: %s", ftype);
 		goto error;
 	}
 
 	//
-	// Создаём класс для работы с журналом соответствующей версии
+	// Сверяем тип файла и тип каталога, в котором он хранится
 	//
-	XLog* xlog = nil;
-	if (strcmp (ver, g_v12) == 0)
-		xlog = [XLog12 alloc];
-	else if (strcmp (ver, g_v11) == 0)
-		xlog = [XLog11 alloc];
-	else if (strcmp (ver, g_v04) == 0)
-		xlog = [XLog04 alloc];
-	else if (strcmp (ver, g_v03) == 0)
-		xlog = [XLog03Template alloc];
+	if (_xdir && (ftype_mark != _xdir_filetype (_xdir)))
+	{
+		say_error ("filetype mismatch of %s (%s != %s)", _filename, ftype_mark, _xdir_filetype (_xdir));
+		goto error;
+	}
 
 	//
-	// Если обработчик лога создать не удалось
+	// Создаём класс для работы с файлом соответствующей версии и типа
+	//
+	XLog* xlog = nil;
+	if ((ftype_mark == g_snap_mark) && (strcmp (ver, g_v14) == 0))
+		xlog = [[XSnap14 alloc] init];
+	else if ((ftype_mark == g_xlog_mark) && (strcmp (ver, g_v14) == 0))
+		xlog = [[XLog14 alloc] init];
+	else if ((ftype_mark == g_snap_mark) && (strcmp (ver, g_v12) == 0))
+		xlog = [[XSnap12 alloc] init];
+	else if ((ftype_mark == g_xlog_mark) && (strcmp (ver, g_v12) == 0))
+		xlog = [[XLog12 alloc] init];
+	else if ((ftype_mark == g_snap_mark) && (strcmp (ver, g_v11) == 0))
+		xlog = [[XSnap11 alloc] init];
+	else if ((ftype_mark == g_xlog_mark) && (strcmp (ver, g_v11) == 0))
+		xlog = [[XLog11 alloc] init];
+	else if ((ftype_mark == g_snap_mark) && (strcmp (ver, g_v04) == 0))
+		xlog = [[XSnap04 alloc] init];
+	else if ((ftype_mark == g_xlog_mark) && (strcmp (ver, g_v04) == 0))
+		xlog = [[XLog04 alloc] init];
+
+	//
+	// Если дескриптор файла не создан
 	//
 	if (xlog == nil)
 	{
-		say_error ("bad version `%s' of %s", ver, _filename);
+		say_error ("bad version '%s' of '%s'", ver, _filename);
 		goto error;
 	}
 
 	//
-	// libc will try prepread sizeof(vbuf) bytes on every fseeko,
-	// so no reason to make vbuf particulary large
+	// libc будет пытаться прочитать блок данных, размером с назначенный
+	// файлу буфер на каждый fseek, так что нет смысла делать буфер очень
+	// большим
 	//
 	fbuf = set_file_buf (fd, 64*1024);
 
 	//
-	// Инициализируем обработчик лога и читаем заголовок
+	// Инициализируем дескриптор и читаем заголовок
 	//
-	xlog_init (xlog, _filename, fd, _dir, fbuf, 0, LOG_READ, 0, false);
-	if ([xlog read_header] < 0)
+	xlog_init (xlog, _filename, ftype_mark, fd, _xdir, fbuf, 0, LOG_READ, 0, false);
+	if ([xlog head_read:_scns] < 0)
 	{
 		if (feof (xlog->fd))
 			say_error ("unexpected EOF reading %s", _filename);
@@ -693,7 +1256,8 @@ xlog_open_for_read (const char* _filename, XLogDir* _dir)
 			say_syserror ("can't read header of %s", _filename);
 
 		//
-		// Аккуратно чистим при ошибке
+		// Аккуратно чистим при ошибке. Дескриптор сам закроет файл и удалит
+		// связанный с ним буфер, так что переходить к error: не нужно
 		//
 		xlog_free (xlog);
 		return nil;
@@ -705,6 +1269,14 @@ error:
 	fclose (fd);
 	free (fbuf);
 	return nil;
+}
+
+static const char*
+_xlog_filetype (XLog* _xlog)
+{
+	assert (_xlog);
+
+	return _xlog->filetype;
 }
 
 u32
@@ -723,7 +1295,29 @@ xlog_filename (XLog* _xlog)
 	return _xlog->filename;
 }
 
-XLogDir*
+u16
+xlog_filetype (XLog* _xlog)
+{
+	assert (_xlog);
+
+	if (_xlog->filetype == g_snap_mark)
+		return TAG_SNAP;
+
+	if (_xlog->filetype == g_wlog_mark)
+		return TAG_WLOG;
+
+	return TAG_INVALID;
+}
+
+FILE*
+xlog_fd (XLog* _xlog)
+{
+	assert (_xlog);
+
+	return _xlog->fd;
+}
+
+XDir*
 xlog_dir (XLog* _xlog)
 {
 	assert (_xlog);
@@ -739,7 +1333,7 @@ xlog_eof (XLog* _xlog)
 	return _xlog->eof;
 }
 
-i64
+u64
 xlog_lsn (XLog* _xlog)
 {
 	assert (_xlog);
@@ -747,12 +1341,40 @@ xlog_lsn (XLog* _xlog)
 	return _xlog->lsn;
 }
 
-i64
-xlog_last_read_lsn (XLog* _xlog)
+u64
+xlog_lsn_last (XLog* _xlog)
 {
 	assert (_xlog);
 
-	return _xlog->last_read_lsn;
+	return _xlog->lsn_last;
+}
+
+/**
+ * @brief Следующий @a lsn, который должен быть назначен сохраняемой
+ *        записи
+ */
+static u64
+xlog_lsn_next (XLog* _xlog)
+{
+	assert (_xlog);
+	assert (_xlog->fd);
+	assert (_xlog->mode == LOG_WRITE);
+	assert (_xlog->lsn != 0);
+
+	//
+	// Для снапшота всегда возвращается один и тот же @a lsn, равный
+	// @a lsn самого снапшота
+	//
+	if (_xlog_filetype (_xlog) == g_snap_mark)
+		return _xlog->lsn;
+
+	//
+	// Для журналов возвращается следующий @a lsn по порядку сохранения
+	// записей в журнале. При этом когда файл только открыт вызвращается
+	// @a lsn журнала, так как он должен соответствовать @a lsn первой
+	// записи, которая в нём должна быть сохранена
+	//
+	return ((_xlog->lsn_last == _xlog->lsn) ? _xlog->lsn : (_xlog->lsn_last + 1)) + _xlog->wet_rows;
 }
 
 size_t
@@ -761,6 +1383,14 @@ xlog_rows (XLog* _xlog)
 	assert (_xlog);
 
 	return _xlog->rows + _xlog->wet_rows;
+}
+
+size_t
+xlog_wet_rows (XLog* _xlog)
+{
+	assert (_xlog);
+
+	return _xlog->wet_rows;
 }
 
 bool
@@ -775,6 +1405,10 @@ void
 xlog_prealloc (XLog* _xlog, off_t _reserved)
 {
 #if HAVE_FALLOCATE && defined (FALLOC_FL_KEEP_SIZE)
+	assert (_xlog);
+	assert (_xlog->fd);
+	assert (_xlog->mode == LOG_WRITE);
+
 	//
 	// Если текущий размер дисковой памяти для файла меньше чем
 	// текущее смещение плюс 512Кб
@@ -787,7 +1421,7 @@ xlog_prealloc (XLog* _xlog, off_t _reserved)
 		off_t old_alloced = _xlog->alloced;
 
 		//
-		// Вычисляем новое место так, чтобы оно превышало превышало заданный
+		// Вычисляем новое место так, чтобы оно превышало заданный
 		// лимит и было кратно 512Кб
 		//
 		while (_xlog->alloced < (_xlog->offset + _reserved))
@@ -807,6 +1441,8 @@ int
 xlog_flush (XLog* _xlog)
 {
 	assert (_xlog);
+	assert (_xlog->fd);
+	assert (_xlog->mode == LOG_WRITE);
 	assert (_xlog->wet_rows == 0);
 
 	if (fflush (_xlog->fd) < 0)
@@ -837,7 +1473,7 @@ xlog_close (XLog* _xlog)
 {
 	assert (_xlog);
 
-	if (_xlog->fd == NULL)
+	if (!_xlog->fd)
 		return 0;
 
 #if HAVE_POSIX_FADVISE
@@ -862,11 +1498,17 @@ xlog_free (XLog* _xlog)
 
 	ev_stat_stop (&_xlog->stat);
 
+	//
+	// Если файл открыт, то он должен быть прочитан
+	//
 	if ((_xlog->mode == LOG_READ) && (_xlog->rows == 0) && (access (_xlog->filename, F_OK) == 0))
 	{
-		bool legacy_snap = ([_xlog version] < g_default_version) && (strcmp (xdir_filetype (_xlog->dir), g_snap_mark) == 0);
-		if (!legacy_snap)
-			panic ("no valid rows were read");
+		//
+		// Только снапшот версии 11 может быть пустым. Снапшоты более старших версий
+		// должны содержать как минимум записи snap_initial/snap_final
+		//
+		if (([_xlog version] != g_version_11) && (_xlog_filetype (_xlog) == g_snap_mark))
+			say_warn ("%s: no valid rows were read from %s", __func__, xlog_filename (_xlog));
 	}
 
 	if (_xlog->fd)
@@ -887,17 +1529,13 @@ int
 xlog_write_eof_mark (XLog* _xlog)
 {
 	assert (_xlog);
-	assert (_xlog->mode == LOG_WRITE);
 	assert (_xlog->fd);
+	assert (_xlog->mode == LOG_WRITE);
 
-	//
-	// Мы всегда сохраняем данные в формате последней версии журнала,
-	// поэтому здесь маркеры не запрашиваем, а жёстко пишем маркеры
-	// последней версии
-	//
-	if (fwrite (g_eof_mark_value, sizeof (g_eof_mark_value), 1, _xlog->fd) != 1)
+	mark_t* eof_mark = [_xlog eof_mark];
+	if (fwrite (eof_mark->mark, eof_mark->size, 1, _xlog->fd) != 1)
 	{
-		say_syserror ("can't write eof_marker");
+		say_syserror ("can't write eof mark");
 		return -1;
 	}
 
@@ -949,7 +1587,7 @@ xlog_inprogress_rename (XLog* _xlog)
 	}
 
 	//
-	// Файл журнала больше не рабочий
+	// Файл журнала больше не временный
 	//
 	_xlog->inprogress = 0;
 
@@ -963,6 +1601,8 @@ xlog_inprogress_rename (XLog* _xlog)
 
 	//
 	// Гарантируем, что изменённое имя файла сохранено на диске
+	//
+	// FIXME: надо ли откатывать переименование?
 	//
 	int result = xdir_sync (_xlog->dir);
 	if (result < 0)
@@ -979,6 +1619,7 @@ static void
 xlog_fadvise_dont_need (XLog* _xlog)
 {
 	assert (_xlog);
+	assert (_xlog->fd);
 
 #if HAVE_POSIX_FADVISE
 	//
@@ -1005,220 +1646,269 @@ xlog_fadvise_dont_need (XLog* _xlog)
 #endif
 }
 
-struct row_v12*
+struct row_v14*
 xlog_fetch_row (XLog* _xlog)
 {
 	assert (_xlog);
+	assert (_xlog->fd > 0);
+	assert (_xlog->mode == LOG_READ);
 
 	//
-	// Маркер записи для текущего формата журнала
+	// Маркер начала записи
 	//
 	const mark_t* row_mark = [_xlog row_mark];
 
 	//
-	// Маркер конца журнала
+	// Маркер конца файла
 	//
 	const mark_t* eof_mark = [_xlog eof_mark];
 
 	//
-	// Буфер для поиска маркера начала записи
+	// Буфер для поиска маркеров
 	//
-	u8 magic[row_mark->size];
+	u8 mark_buf[MAX (row_mark->size, eof_mark->size)];
 
 	//
-	// Запоминаем начало поиска маркера записи (считаем, что до него
-	// всё прочлось успешно)
+	// Запоминаем текущую позицию. Начиная с неё при правильном формате
+	// файла должен находится либо маркер начала записи (и следующая за
+	// ним запись), либо маркер конца файла
 	//
-	off_t good_offset = ftello (_xlog->fd);
-
-restart:
-	//
-	// Смещение до маркера начала текущей записи
-	//
-	off_t mark_offt = 0;
+	off_t good_offt = ftello (_xlog->fd);
 
 	//
-	// Если установлен статус достижения конца файла, то сбрасываем
-	// его
+	// Смещение до найденного маркера начала записи. В идеальном случае
+	// должен оказаться равным @a goog_offt
+	//
+	off_t row_mark_offt = 0;
+
+	//
+	// Если при предыдущих вызовах мы упирались в конец файла, то сбрасываем
+	// соответствущий статус, так как файл мог быть дополнен между чтениями
+	// и его надо анализировать заново
 	//
 	if (feof (_xlog->fd))
 		clearerr (_xlog->fd);
 
 	//
-	// Если мы ранее уже находили маркер, то начинаем поиск следующего
-	// с его второго байта (FIXME: а нафига?)
+	// Начинаем поиск начала и загрузку записи
 	//
-	if (mark_offt > 0)
-		fseeko (_xlog->fd, mark_offt + 1, SEEK_SET);
-
-	say_debug3 ("%s: start offt %08" PRIofft, __func__, ftello (_xlog->fd));
-
-	//
-	// Читаем блок файла размером с маркер начала записи
-	//
-	if (fread (magic, row_mark->size, 1, _xlog->fd) != 1)
-		goto eof;
-
-	//
-	// Пока не найден маркер начала следующей записи сдвигаем
-	// блок маркера на один байт
-	//
-	while (memcmp (magic, row_mark->mark, row_mark->size) != 0)
+	for (;;)
 	{
 		//
-		// Читаем следующий байт из файла
+		// Если ранее был найден маркер начала записи, то это значит, что после
+		// него запись прочесть не удалось и при этом конец файла не достигнут,
+		// то есть файл порушен
 		//
-		int c = fgetc (_xlog->fd);
-		if (c == EOF)
-			goto eof;
+		// Попытаемся найти следующий маркер и загрузить запись после него. Для
+		// этого начнём поиск с позиции, следующей за первым символом ранее
+		// найденного маркера. Это с одной стороны не даст нам попасть в
+		// бесконечный цикл обнаружения одного и того же маркера, а с другой -
+		// даст возможность проверить все возможные положения чего-то, похожего
+		// на маркер. В порушенном файле может быть что угодно
+		//
+		// При нормальном режиме работы octopus такие сбои приведут к его
+		// неработоспособности, так как там выполняется жёсткий контроль
+		// последовательности записей
+		//
+		if (row_mark_offt > 0)
+			fseeko (_xlog->fd, row_mark_offt + 1, SEEK_SET);
+
+		say_debug3 ("%s: start offt %08" PRIofft, __func__, ftello (_xlog->fd));
 
 		//
-		// Сдвигаем блок маркера на один байт влево
+		// Читаем блок файла размером с маркер начала записи. Если не удалось,
+		// то идём на проверку завершения файла (размеры маркеров записи и конца
+		// файла могут быть разными, поэтому то, что не удалось прочесть маркер
+		// начала записи не означает, что не сможем прочесть маркер конца файла
 		//
-		memmove (magic, magic + 1, row_mark->size - 1);
+		if (fread (mark_buf, row_mark->size, 1, _xlog->fd) != 1)
+			break;
+
 		//
-		// Пишем в конец загруженный из файла байт
+		// Если удалось прочитать блок файла размером с маркер начала записи, то
+		// проверяем не найден ли маркер начала записи и пока не найдём или не
+		// доберёмся до конца файла пытаемся читать файл посимвольно и проверять
+		// не нашёлся ли маркер начала записи
 		//
-		magic[row_mark->size - 1] = (u8)(c&0xFF);
-	}
+		while (memcmp (mark_buf, row_mark->mark, row_mark->size) != 0)
+		{
+			//
+			// Читаем следующий байт из файла
+			//
+			int c = fgetc (_xlog->fd);
+			//
+			// Если дошли до конца файла, то поиск маркера начала записи
+			// завершаем
+			//
+			if (c == EOF)
+				break;
 
-	//
-	// Начало маркера записи (с учётом, что ftello вернёт смещение, указывающее
-	// на первый байт за маркером, так как маркер мы уже прочитали)
-	//
-	mark_offt = ftello (_xlog->fd) - row_mark->size;
+			//
+			// Выбрасываем первый символ из прочитанного ранее блока
+			//
+			memmove (mark_buf, mark_buf + 1, row_mark->size - 1);
+			//
+			// Пишем в конец блока загруженный из файла байт
+			//
+			mark_buf[row_mark->size - 1] = (u8)(c&0xFF);
+		}
 
-	//
-	// Если мы не нашли маркер с текущей позиции, то это значит, что мы не вычитали
-	// полностью предыдущую записи или неправильно прочли заголовок. В общем у нас
-	// проблемы с форматом файла
-	//
-	if (good_offset != mark_offt)
-		say_warn ("skipped %" PRIofft " bytes after %08" PRIofft " offset", mark_offt - good_offset, good_offset);
-	say_debug3 ("    magic found at %08" PRIofft, mark_offt);
-
-	//
-	// Читаем запись после маркера
-	//
-	struct row_v12* row = [_xlog read_row];
-
-	//
-	// Если прочесть запись не удалось, то это значит, что в файле обнаружена
-	// какая-то ошибка
-	//
-	if (row == NULL)
-	{
 		//
-		// Если файл закончился, то идём на обработку ошибки формата файла
+		// Если при поиске маркера дошли до конца файла, то идём на проверку
+		// его завершения
 		//
 		if (feof (_xlog->fd))
-			goto eof;
+			break;
 
 		//
-		// Иначе снова ищем маркер
+		// Здесь мы успешно нашли маркер начала записи (не факт, что это именно
+		// он, может так совпали байты) и при этом не оказались в конце файла
 		//
-		say_warn ("failed to read row");
-		clearerr (_xlog->fd);
-		goto restart;
+		// Запоминаем позицию его начала, чтобы если что-то пойдёт не так, то
+		// продолжить поиск следующего маркера с него
+		//
+		row_mark_offt = ftello (_xlog->fd) - row_mark->size;
+
+		//
+		// Если так оказалось, что маркер начала записи мы нашли не с начала
+		// анализируемой части файла (то есть файл почему-то порушен), то
+		// выводим предупреждение об этом
+		//
+		if (good_offt != row_mark_offt)
+			say_warn ("skipped %"PRIofft" bytes after %08"PRIofft" offset", row_mark_offt - good_offt, good_offt);
+		say_debug3 ("    row mark found at %08" PRIofft, row_mark_offt);
+
+		//
+		// Читаем запись после маркера
+		//
+		struct row_v14* row = [_xlog read_row];
+		//
+		// Если прочесть запись не удалось
+		//
+		if (!row)
+		{
+			//
+			// Если файл при чтении закончился, то это может означать, что
+			// запись в нём сохранена не полностью. Это не ошибка, просто
+			// возможно ещё не все данные дописаны, поэтому идём на проверку
+			// завершения файла
+			//
+			if (feof (_xlog->fd))
+				break;
+
+			//
+			// Если конец файла не достигнут, а запись прочитать не удалось,
+			// то это значит нарушен формат записи.	Предупреждаем об этом и
+			// идём на поиск следующего маркера начала записи, может с ним
+			// всё получится
+			//
+			say_warn ("failed to read row");
+			clearerr (_xlog->fd);
+			continue;
+		}
+
+		//
+		// Запись удалось прочитать полностью и корректно
+		//
+
+		//
+		// Увеличиваем число прочитанных записей
+		//
+		++_xlog->rows;
+
+		//
+		// Запоминаем @a lsn последней прочитанной записи
+		//
+		_xlog->lsn_last = row->lsn;
+
+		//
+		// Возвращаем прочитанную запись
+		//
+		return row;
 	}
 
 	//
-	// Увеличиваем число прочитанных записей
+	// Здесь мы оказываемся, если в процессе чтения добрались до конца
+	// файла
 	//
-	++_xlog->rows;
+	off_t eof_offt = ftello (_xlog->fd);
 
 	//
-	// Запоминаем @a lsn последней прочитанной записи
+	// Если размер от начального смещения до конца файла равен размеру
+	// маркера конца файла
 	//
-	_xlog->last_read_lsn = row->lsn;
-
-	return row;
-
-eof:
-	off_t eof_offset = ftello (_xlog->fd);
-
-	//
-	// Если это ожидаемый конец журнала
-	//
-	if (eof_offset == (good_offset + eof_mark->size))
+	if (eof_offt == (good_offt + eof_mark->size))
 	{
 		//
-		// Если данный формат журнала не имеет маркера конца
+		// Если данный формат файла не имеет маркера конца, то считаем,
+		// что файл нормально завершился, выставляем соответствующий
+		// признак и выходим
 		//
 		if (eof_mark->size == 0)
 		{
-			//
-			// Нашли маркер конца файла
-			//
 			_xlog->eof = 1;
-
 			return NULL;
 		}
 
 		//
-		// Снова смещаемся в точку начала поиска маркера
+		// Смещаемся в точку начала анализа файла и очищаем статус
 		//
-		fseeko (_xlog->fd, good_offset, SEEK_SET);
-
-		//
-		// Если достигнут конец файла, то сбрасываем статус
-		//
-		if (feof (_xlog->fd))
-			clearerr (_xlog->fd);
+		fseeko (_xlog->fd, good_offt, SEEK_SET);
+		clearerr (_xlog->fd);
 
 		//
 		// Зачищаем буфер для поиска маркера
 		//
-		memset (magic, 0, sizeof (magic));
+		memset (mark_buf, 0, sizeof (mark_buf));
 
 		//
-		// Читаем блок файла размером с маркер конца журнала
+		// Читаем блок файла размером с маркер конца файла. Если
+		// неудачно, то снова восстанавливаем исходное состояние
+		// и выходим
 		//
-		if (fread (magic, eof_mark->size, 1, _xlog->fd) != 1)
+		if (fread (mark_buf, eof_mark->size, 1, _xlog->fd) != 1)
 		{
-			//
-			// Неудачно - опять возвращаем файл в исходное состояние
-			//
-			fseeko (_xlog->fd, good_offset, SEEK_SET);
+			fseeko (_xlog->fd, good_offt, SEEK_SET);
 			return NULL;
 		}
 
 		//
-		// Если это не маркер конца журнала
+		// Если это не маркер конца файла, то это значит, что конец
+		// файла ещё не достигнут. Возвращаем всё в исходное состояние
+		// и выходим
 		//
-		if (memcmp (magic, eof_mark->mark, eof_mark->size) != 0)
+		if (memcmp (mark_buf, eof_mark->mark, eof_mark->size) != 0)
 		{
-			//
-			// Возвращаем файл в исходное состояние
-			//
-			fseeko (_xlog->fd, good_offset, SEEK_SET);
+			fseeko (_xlog->fd, good_offt, SEEK_SET);
 			return NULL;
 		}
 
 		//
-		// Нашли маркер конца журнала
+		// Ура, мы нашли маркер конца файла, весь файл прочитан и
+		// новых записей в нём гарантировано не появится
 		//
 		_xlog->eof = 1;
-
 		return NULL;
 	}
 
 	//
-	// libc will try prepread sizeof(vbuf) bytes on fseeko,
-	// and this behavior will trash system on continous log follow mode
-	// since every fetch_row will result in seek + read(sizeof(vbuf))
+	// Здесь мы оказываемся, если достигнут конец файла, но при этом
+	// блок файла от good_offt до его конца не заполнен корректными
+	// данными
 	//
-	// libc пытается предварительно прочитать sizeof(vbuf) байт на каждый
-	// fseeko и такое поведение приводит к падению системы в режиме непрерывного
-	// чтения файла журнала так как кажды fetch_row будет вызывать чтение
-	// seek + read (sizeof (vbuf)). Поэтому каждый раз возвращаем файл к
-	// месту последнему месту успешного чтения.
+	// Это абсолютно нормальная ситуация, если в файл ещё не дописано
+	// ни одной полной записи с предыдущего чтения и файл не закрыт
 	//
-	// FIXME: что-то мне это место не совсем ясно, надо как-то проверить
-	//        данное утверждение предыдущего автора
+	// Восстанавливаем исходное состояние файла и выходим
 	//
-	if (eof_offset != good_offset)
-		fseeko (_xlog->fd, good_offset, SEEK_SET);
+	// FIXME: вроде всё работает, но предыдущий автор оставил такое
+	//        замечание. Надо разобраться:
+	// libc will try prepread sizeof(vbuf) bytes on fseeko, and this
+	// behavior will trash system on continous log follow mode since
+	// every fetch_row will result in seek + read(sizeof(vbuf))
+	//
+	if (eof_offt != good_offt)
+		fseeko (_xlog->fd, good_offt, SEEK_SET);
 
 	return NULL;
 }
@@ -1229,15 +1919,12 @@ xlog_follow (XLog* _xlog, follow_cb* _cb, void* _data)
 	assert (_xlog);
 
 	//
-	// Если слежение за статусом файла уже активно, то ничего
-	// не делаем
-	//
-	if (ev_is_active (&_xlog->stat))
-		return;
-
-	//
 	// Если в качестве обратного вызова задан NULL, то останавливаем
 	// слежение за журналом
+	//
+	// FIXME: здесь могут быть проблемы, если вызывать отключение
+	//        коллбэка в самой процедуре реакции? Но вообще-то другие
+	//        эвентеры вполне справляются с остановкой в реакции
 	//
 	if (_cb == NULL)
 	{
@@ -1246,7 +1933,14 @@ xlog_follow (XLog* _xlog, follow_cb* _cb, void* _data)
 	}
 
 	//
-	// Устанавливаем запуск обратного вызова на каждое изменение
+	// Если слежение за статусом файла уже активно, то ничего не
+	// делаем
+	//
+	if (ev_is_active (&_xlog->stat))
+		return;
+
+	//
+	// Устанавливаем запуск заданного обратного вызова на каждое изменение
 	// статуса файла
 	//
 	ev_stat_init (&_xlog->stat, _cb, _xlog->filename, 0.0);
@@ -1266,71 +1960,39 @@ xlog_follow (XLog* _xlog, follow_cb* _cb, void* _data)
 	ev_stat_start (&_xlog->stat);
 }
 
-i64
-xlog_next_lsn (XLog* _xlog)
+const struct row_v14*
+xlog_append_row (XLog* _xlog, struct row_v14* _row, const void* _data)
 {
 	assert (_xlog);
-	assert (_xlog->next_lsn != 0);
+	assert (_xlog->fd);
+	assert (_xlog->mode == LOG_WRITE);
 
-	//
-	// Для снапшота всегда возвращается один и тот же @a lsn, равный
-	// @a lsn последней сохранённой в снапшоте записи
-	//
-	if (strcmp (xdir_filetype (_xlog->dir), g_snap_mark) == 0)
-		return _xlog->next_lsn;
-
-	//
-	// Для журналов возвращается следующий @a lsn по порядку
-	// сохранения записей в журнале
-	//
-	return _xlog->next_lsn + _xlog->wet_rows;
-}
-
-const struct row_v12*
-xlog_append_row (XLog* _xlog, struct row_v12* _row, const void* _data)
-{
-	assert (_xlog);
-	assert (_row->scn != 0);
+	assert_row (_row);
+	assert (_row->ssn > 0);
+	assert (_row->tag&TAG_TYPE_MASK == xlog_filetype (_xlog));
 
 	return [_xlog append_row:_row data:_data];
 }
 
-const struct row_v12*
-xlog_append_data (XLog* _xlog, i64 _scn, u16 _tag, u32 _len, const void* _data)
+const struct row_v14*
+xlog_append (XLog* _xlog, u16 _sid, u64 _scn, u64 _ssn, u16 _tag, u32 _len, const void* _data)
 {
-	//
-	// Распределяем память под заголовок строки статически, так как нам
-	// нужно будет вернуть на него валидный указатель
-	//
-	// FIXME: может стоит делать для этого буфер в XLog, чтобы хотя бы
-	//        по разным xlog буфера не пересекались?
-	//
-	static struct row_v12 row;
-	memset (&row, 0, sizeof (row));
-	row.scn = _scn;
-	row.tm  = ev_now ();
-	row.tag = _tag;
-	row.len = _len;
+	assert (_xlog);
 
-	return xlog_append_row (_xlog, &row, _data);
-}
-
-const struct row_v12*
-xlog_append_shard_data (XLog* _xlog, i64 _shard_id, i64 _scn, u16 _tag, u32 _len, const void* _data)
-{
 	//
-	// Распределяем память под заголовок строки статически, так как нам
-	// нужно будет вернуть на него валидный указатель
+	// Используем под заголовок записи буфер в XLog, так как нам нужно
+	// вернуть заголовок на память, которая будет валидна после вызова,
+	// а память аллочить не хочется
 	//
-	static struct row_v12 row;
-	memset (&row, 0, sizeof (row));
-	row.scn      = _scn;
-	row.tm       = ev_now ();
-	row.tag      = _tag;
-	row.shard_id = _shard_id;
-	row.len      = _len;
+	memset (&_xlog->row, 0, sizeof (_xlog->row));
+	_xlog->row.shard_id = _sid;
+	_xlog->row.scn      = _scn;
+	_xlog->row.ssn      = _ssn;
+	_xlog->row.tm       = ev_now ();
+	_xlog->row.tag      = _tag;
+	_xlog->row.len      = _len;
 
-	return xlog_append_row (_xlog, &row, _data);
+	return xlog_append_row (_xlog, &_xlog->row, _data);
 }
 
 /**
@@ -1339,6 +2001,10 @@ xlog_append_shard_data (XLog* _xlog, i64 _shard_id, i64 _scn, u16 _tag, u32 _len
 void
 xlog_append_successful (XLog* _xlog, size_t _bytes)
 {
+	assert (_xlog);
+	assert (_xlog->fd);
+	assert (_xlog->mode == LOG_WRITE);
+
 	if (_xlog->no_wet)
 	{
 		++_xlog->rows;
@@ -1372,225 +2038,121 @@ xlog_append_successful (XLog* _xlog, size_t _bytes)
 /**
  * @brief Подтвердить запись данных в журнал
  */
-i64
+u64
 xlog_confirm (XLog* _xlog)
 {
 	assert (_xlog);
-	assert (_xlog->next_lsn != 0);
+	assert (_xlog->fd);
 	assert (_xlog->mode == LOG_WRITE);
+	assert (_xlog->lsn_last > 0);
 
 	//
-	// Если нет неподтверждённых записей, то здесь делать нечего
+	// Если есть неподтверждённые записи
 	//
-	if (_xlog->wet_rows == 0)
-		goto exit;
-
-	off_t tail;
-
-	//
-	// Пытаемся сбросить добавленные в журнал данные на диск. Если
-	// не удалось
-	//
-	if (fflush (_xlog->fd) < 0)
+	if (_xlog->wet_rows > 0)
 	{
-		say_syserror ("fflush");
+		//
+		// Текущий "хвост" файла
+		//
+		off_t tail;
 
 		//
-		// Текущее место в файле, до которого данные успешно сброшены
+		// Пытаемся сбросить добавленные в журнал данные на диск. Если
+		// не удалось сбросить всё, то пытаемся обрезать файл по размеру
+		// успешно сохранённых записей с выяснением @a lsn последней
 		//
-		tail = ftello (_xlog->fd);
-
-		say_debug3 ("%s offset:%llu tail:%lli", __func__, (long long)_xlog->offset, (long long)tail);
-
-		//
-		// Смещение до конца записей, успешно сброшенных на диск
-		//
-		off_t confirmed_offset = 0;
-
-		//
-		// Проверяем какие записи были успешно сброшены на диск
-		//
-		for (int i = 0; i < _xlog->wet_rows; ++i)
+		if (fflush (_xlog->fd) < 0)
 		{
-			//
-			// Если нашли запись, которая уже не полностью сброшена на диск
-			//
-			if (_xlog->wet_rows_offset[i] > tail)
-			{
-				say_error ("failed to sync %lli rows", (long long)(_xlog->wet_rows - i));
+			say_syserror ("fflush");
 
+			//
+			// Текущее место в файле, до которого данные успешно сброшены
+			//
+			tail = ftello (_xlog->fd);
+
+			say_debug3 ("%s offset:%"PRIofft" tail:%"PRIofft, __func__, _xlog->offset, tail);
+
+			//
+			// Смещение до конца записей, успешно сброшенных на диск
+			//
+			off_t confirmed_offset = 0;
+
+			//
+			// Проверяем какие записи были успешно сброшены на диск
+			//
+			for (size_t i = 0; i < _xlog->wet_rows; ++i)
+			{
 				//
-				// Если на диск всё же была сброшена часть записей, то обрезаем файл по
-				// размеру успешно сброшенных записей
+				// Если нашли запись, которая уже не полностью сброшена на диск
 				//
-				if (confirmed_offset > 0)
+				if (tail < _xlog->wet_rows_offset[i])
 				{
-					if (fseeko (_xlog->fd, confirmed_offset, SEEK_SET) == -1)
-						say_syserror ("fseeko");
-					if (ftruncate (fileno (_xlog->fd), confirmed_offset) == -1)
-						say_syserror ("ftruncate");
+					say_error ("failed to sync %llu rows", _xlog->wet_rows - i);
+
+					//
+					// Если на диск всё же была сброшена часть записей, то обрезаем файл по
+					// размеру успешно сброшенных записей
+					//
+					if (confirmed_offset > 0)
+					{
+						if (fseeko (_xlog->fd, confirmed_offset, SEEK_SET) == -1)
+							say_syserror ("fseeko");
+						if (ftruncate (fileno (_xlog->fd), confirmed_offset) == -1)
+							say_syserror ("ftruncate");
+					}
+
+					break;
 				}
 
-				break;
+				//
+				// Подтверждаем успешность сброса на диск очередной записи
+				//
+				confirmed_offset = _xlog->wet_rows_offset[i];
+
+				say_debug3 ("confirmed offset %"PRIofft, confirmed_offset);
+
+				//
+				// Корректируем счётчики с учётом подтверждённых записей
+				//
+				++_xlog->lsn_last;
+				++_xlog->rows;
 			}
-
-			//
-			// Подтверждаем успешность сброса на диск очередной записи
-			//
-			confirmed_offset = _xlog->wet_rows_offset[i];
-
-			say_debug3 ("confirmed offset %lli", (long long)confirmed_offset);
-
-			//
-			// Корректируем счётчики с учётом подтверждённых записей
-			//
-			++_xlog->next_lsn;
-			++_xlog->rows;
 		}
-	}
-	//
-	// Если все данные успешно сброшены на диск, то просто фиксируем новые
-	// значения счётчиков
-	//
-	else
-	{
-		tail             = _xlog->wet_rows_offset[_xlog->wet_rows - 1];
-		_xlog->next_lsn += _xlog->wet_rows;
-		_xlog->rows     += _xlog->wet_rows;
-	}
+		//
+		// Если все данные успешно сброшены на диск, то просто фиксируем новые
+		// значения счётчиков
+		//
+		else
+		{
+			tail             = _xlog->wet_rows_offset[_xlog->wet_rows - 1];
+			_xlog->lsn_last += _xlog->wet_rows;
+			_xlog->rows     += _xlog->wet_rows;
+		}
 
 #if HAVE_SYNC_FILE_RANGE
-	_xlog->sync_bytes += tail - _xlog->offset;
-	if (_xlog->sync_bytes > 32*4096)
-	{
-		sync_file_range (fileno (_xlog->fd), _xlog->sync_offset, 0, SYNC_FILE_RANGE_WRITE);
-		_xlog->sync_offset += _xlog->sync_bytes;
-		_xlog->sync_bytes = 0;
-	}
+		_xlog->sync_bytes += tail - _xlog->offset;
+		if (_xlog->sync_bytes > 32*4096)
+		{
+			//
+			// FIXME: функция может вернуть ошибку!
+			//
+			sync_file_range (fileno (_xlog->fd), _xlog->sync_offset, 0, SYNC_FILE_RANGE_WRITE);
+			_xlog->sync_offset += _xlog->sync_bytes;
+			_xlog->sync_bytes = 0;
+		}
 #endif
 
-	_xlog->bytes_written += tail - _xlog->offset;
-	_xlog->offset         = tail;
-	_xlog->wet_rows       = 0;
+		_xlog->bytes_written += tail - _xlog->offset;
+		_xlog->offset         = tail;
+		_xlog->wet_rows       = 0;
+	}
 
-exit:
 	//
-	// Возвращаем @a lsn последней сохранённой в файле записи
+	// Возвращаем @a lsn последней успешно сохранённой в файле записи
 	//
-	return _xlog->next_lsn - 1;
+	return _xlog->lsn_last;
 }
 @end
-
-@implementation XLog03Template
--(u32)
-version
-{
-	return 3;
-}
-
--(const mark_t*)
-row_mark
-{
-	static const u8 row_mark_value_v03[] = {0xFF, 0xFF, 0xFF, 0xFF};
-	static const mark_t row_mark_v03 = {row_mark_value_v03, sizeof (row_mark_value_v03)};
-
-	return &row_mark_v03;
-}
-
--(const mark_t*)
-eof_mark
-{
-	static const mark_t eof_mark_v03 = {NULL, 0};
-
-	return &eof_mark_v03;
-}
-
--(int)
-read_header
-{
-	char buf[256];
-	int year, mon, day, hour, min, sec;
-
-	char* r = fgets (buf, sizeof (buf), fd);
-	if (r == NULL)
-		return -1;
-
-	int n = sscanf (r, "%d %d %d %d:%d:%d\n", &year, &mon, &day, &hour, &min, &sec);
-	if (n != 6)
-		return -1;
-
-	return 0;
-}
-@end
-
-/**
- * @brief Заголовок записи журнала версии 04
- */
-struct _row_v04
-{
-	i64 lsn;
-	u16 type;
-	u32 len;
-	u8 data[];
-} __attribute__((packed));
-
-/**
- * @brief Получить указатель на заголовок записи из буфера
- */
-static inline struct _row_v04* row_v04 (const struct tbuf* _tbuf)
-{
-	return (struct _row_v04*)_tbuf->ptr;
-}
-
-/**
- * @brief Преобразование записи в формате 04 в формат 12
- */
-static struct tbuf*
-convert_row_v04_to_v12 (struct tbuf* _m)
-{
-	struct tbuf* v12 = tbuf_alloc (_m->pool);
-
-	//
-	// Добавляем в буфер место под заголовок записи
-	//
-	tbuf_append (v12, NULL, sizeof (struct row_v12));
-	//
-	// Очищаем заголовок
-	//
-	memset (row_v12 (v12), 0, sizeof (struct row_v12));
-
-	//
-	// Заполняем заголовок данными из заголовка записи версии 04
-	//
-	row_v12 (v12)->lsn = row_v04 (_m)->lsn;
-	row_v12 (v12)->scn = row_v04 (_m)->lsn;
-	row_v12 (v12)->tm  = 0;
-	row_v12 (v12)->len = row_v04 (_m)->len + sizeof (u16); /* type */
-	row_v12 (v12)->tag = wal_data|TAG_WAL;
-
-	//
-	// Тип записи добавляем в буфер как часть данных записи
-	//
-	tbuf_add_dup (v12, &row_v04 (_m)->type);
-
-	//
-	// Добавляем данные записи в буфер
-	//
-	tbuf_append (v12, _m->ptr + sizeof (struct _row_v04), row_v04 (_m)->len);
-
-	//
-	// Считаем контрольную сумму данных
-	//
-	row_v12 (v12)->data_crc32c = crc32c (0, row_v12 (v12)->data, row_v12 (v12)->len);
-
-	//
-	// Считаем контрольную сумму заголовка записи
-	//
-	size_t header_crc32_s = field_sizeof (struct row_v12, header_crc32c);
-	row_v12 (v12)->header_crc32c = crc32c (0, v12->ptr + header_crc32_s, sizeof (struct row_v12) - header_crc32_s);
-
-	return v12;
-}
 
 @implementation XLog04
 -(u32)
@@ -1618,40 +2180,70 @@ eof_mark
 }
 
 -(int)
-read_header
+head_read:(u64*)_scns
 {
+	//
+	// Учитываем, что тип и версию мы уже прочитали
+	//
+
 	char buf[256];
 	int year, mon, day, hour, min, sec;
 
-	char* r = fgets (buf, sizeof (buf), fd);
+	char* r = fgets (buf, sizeof (buf), xlog_fd (self));
 	if (r == NULL)
 		return -1;
 
-	int n = sscanf(r, "%d %d %d %d:%d:%d\n", &year, &mon, &day, &hour, &min, &sec);
+	int n = sscanf (r, "%d %d %d %d:%d:%d\n", &year, &mon, &day, &hour, &min, &sec);
 	if (n != 6)
 		return -1;
+
+	//
+	// Если задана загрузка данных заголовка, то конвертируем @a lsn
+	// файла в @a scn так же, как конвертировали соответсвующее поле
+	// в convert_row_v04_to_v14 (по сути это @a scn первой записи в
+	// данном файле журнала)
+	//
+	if (_scns)
+	{
+		//
+		// Зачищаем список
+		//
+		memset (_scns, 0, sizeof (*_scns)*MAX_SHARDS);
+
+		//
+		// Преобразуем @a lsn журнала в @a scn нулевого шарда
+		//
+		i64 lsn = xlog_lsn (self);
+		if (lsn > 0)
+		{
+			if (_xlog_filetype (self) == g_xlog_mark)
+				_scns[0] = (u64)lsn - 1;
+			else
+				_scns[0] = (u64)lsn;
+		}
+	}
 
 	return 0;
 }
 
--(struct row_v12*)
+-(struct row_v14*)
 read_row
 {
 	//
-	// Буфер под чтение записи версии 04
+	// Буфер под чтение записи
 	//
-	struct tbuf* m = tbuf_alloc (fiber->pool);
+	struct tbuf b = TBUF (NULL, 0, fiber->pool);
 
 	//
 	// Резервируем место в буфере под заголовок записи
 	//
-	tbuf_append (m, NULL, sizeof (struct _row_v04));
+	tbuf_append (&b, NULL, sizeof (struct row_v04));
 	//
 	// Читаем заголовок из файла
 	//
-	if (fread (m->ptr, sizeof (struct _row_v04), 1, fd) != 1)
+	if (fread (b.ptr, sizeof (struct row_v04), 1, xlog_fd (self)) != 1)
 	{
-		if (ferror (fd))
+		if (ferror (xlog_fd (self)))
 			say_error ("fread error");
 		return NULL;
 	}
@@ -1659,13 +2251,13 @@ read_row
 	//
 	// Резервируем в буфере место под данные записи
 	//
-	tbuf_append (m, NULL, row_v04 (m)->len);
+	tbuf_append (&b, NULL, _row_v04 (&b)->len);
 	//
 	// Читаем данные из файла
 	//
-	if (fread (row_v04 (m)->data, row_v04 (m)->len, 1, fd) != 1)
+	if (fread (_row_v04 (&b)->data, _row_v04 (&b)->len, 1, xlog_fd (self)) != 1)
 	{
-		if (ferror (fd))
+		if (ferror (xlog_fd (self)))
 			say_error ("fread error");
 		return NULL;
 	}
@@ -1674,20 +2266,18 @@ read_row
 	// Читаем контрольную сумму записи
 	//
 	u32 row_crc;
-	if (fread (&row_crc, sizeof (row_crc), 1, fd) != 1)
+	if (fread (&row_crc, sizeof (row_crc), 1, xlog_fd (self)) != 1)
 	{
-		if (ferror (fd))
+		if (ferror (xlog_fd (self)))
 			say_error ("fread error");
 		return NULL;
 	}
-
 	//
-	// Подсчитываем контрольную сумму прочитанных данных
+	// Подсчитываем контрольную сумму записи
 	//
-	u32 calc_crc = crc32 (m->ptr, tbuf_len (m));
-
+	u32 calc_crc = crc32 (b.ptr, tbuf_len (&b));
 	//
-	// Если контрольный суммы не совпадают
+	// Если контрольные суммы не совпадают
 	//
 	if (row_crc != calc_crc)
 	{
@@ -1695,83 +2285,45 @@ read_row
 		return NULL;
 	}
 
-	say_debug2 ("%s: lsn:%"PRIu64, __func__, row_v04 (m)->lsn);
+	say_debug2 ("%s: lsn:%"PRIi64, __func__, _row_v04 (&b)->lsn);
 
 	//
-	// Возвращаем преобразованную в формат 12 версию записи
+	// В зависимости от типа файла возвращаем преобразованную версию записи
 	//
-	return convert_row_v04_to_v12 (m)->ptr;
+	return convert_row_v04_to_v14 (&b, xlog_filetype (self));
 }
 @end
 
-struct tbuf*
-convert_row_v11_to_v12 (struct tbuf* _v11)
+@implementation XSnap04
+-(XLog*)
+init
 {
-	struct tbuf* v12 = tbuf_alloc (_v11->pool);
+	[super init];
 
 	//
-	// Резервируем в буфере место под заголовок
+	// Поскольку на уровне загрузки файла снапшота 04 версии в XLogReader нам
+	// создаются виртуальные записи о начале и конце снапшота (snap_initial/snap_final
+	// и шарда shard_create/shard_final), то здесь для версии 04 мы начинаем с
+	// записи, следующей за виртуальной shard_create
 	//
-	tbuf_append (v12, NULL, sizeof (struct row_v12));
+	// Делать генерацию виртуальных записей где-то в другом месте, кроме загрузчика
+	// неудобно, так как всё равно придётся их генерировать там при загрузке данных
+	// из инстанса, присылающего данные версии 11
 	//
-	// Очищаем заголовок
-	//
-	memset (row_v12 (v12), 0, sizeof (struct row_v12));
-
-	//
-	// Заполняем заголовок данными из заголовка записи версии 11
-	//
-	row_v12 (v12)->scn = row_v11 (_v11)->lsn;
-	row_v12 (v12)->lsn = row_v11 (_v11)->lsn;
-	row_v12 (v12)->tm  = row_v11 (_v11)->tm;
-	row_v12 (v12)->len = row_v11 (_v11)->len - sizeof (u16) - sizeof (u64); /* tag & cookie */
-
-	//
-	// Переходим к данным в буфере записи версии 11
-	//
-	tbuf_ltrim (_v11, sizeof (struct _row_v11));
-
-	//
-	// Восстанавливаем тэг записи
-	//
-	u16 tag = read_u16 (_v11);
-	if (tag == (u16)-1)
-	{
-		row_v12 (v12)->tag = snap_data|TAG_SNAP;
-	}
-	else if (tag == (u16)-2)
-	{
-		row_v12 (v12)->tag = wal_data|TAG_WAL;
-	}
-	else
-	{
-		say_error ("unknown tag %i", (int)tag);
-		return NULL;
-	}
-
-	//
-	// Пропускаем куку
-	//
-	(void)read_u64 (_v11);
-
-	//
-	// Оставшиеся данные переписываем в итоговый буфер
-	//
-	tbuf_append (v12, _v11->ptr, row_v12 (v12)->len);
-
-	//
-	// Контрольная сумма блока данных
-	//
-	row_v12 (v12)->data_crc32c = crc32c (0, _v11->ptr, row_v12 (v12)->len);
-
-	//
-	// Контрольная сумма заголовка
-	//
-	size_t header_crc32c_s = field_sizeof (struct row_v12, header_crc32c);
-	row_v12 (v12)->header_crc32c = crc32c (0, v12->ptr + header_crc32c_s, sizeof (struct row_v12) - header_crc32c_s);
-
-	return v12;
+	m_ssn_lasn = 2;
 }
+
+-(struct row_v14*)
+read_row
+{
+	struct row_v14* row = [super read_row];
+
+	if (row)
+		row->ssn = ++m_ssn_last;
+
+	return row;
+}
+@end
 
 @implementation XLog11
 -(u32)
@@ -1781,85 +2333,109 @@ version
 }
 
 -(int)
-write_header:(const i64*)_shard_scn_map
+head_read:(u64*)_scns
 {
-	assert (_shard_scn_map == NULL);
+	//
+	// Учитываем, что тип и версию мы уже прочитали
+	//
 
-	fwrite (xdir_filetype (dir), strlen (xdir_filetype (dir)), 1, fd);
-	fwrite (g_v11, strlen (g_v11), 1, fd);
-	fwrite ("\n", 1, 1, fd);
+	char buf[256];
+	int year, mon, day, hour, min, sec;
 
-	if (((offset = ftello (fd)) < 0) || ferror (fd))
+	char* r = fgets (buf, sizeof (buf), xlog_fd (self));
+	if (r == NULL)
 		return -1;
+
+	int n = sscanf (r, "%d %d %d %d:%d:%d\n", &year, &mon, &day, &hour, &min, &sec);
+	if (n != 6)
+		return -1;
+
+	//
+	// Если задана загрузка данных заголовка, то конвертируем @a lsn
+	// файла в @a scn так же, как конвертировали соответсвующее поле
+	// в convert_row_v11_to_v14 (по сути это @a scn первой записи в
+	// данном файле журнала)
+	//
+	if (_scns)
+	{
+		//
+		// Зачищаем список
+		//
+		memset (_scns, 0, sizeof (*_scns)*MAX_SHARDS);
+
+		//
+		// Преобразуем @a lsn журнала в @a scn нулевого шарда
+		//
+		i64 lsn = xlog_lsn (self);
+		if (lsn > 0)
+		{
+			if (_xlog_filetype (self) == g_xlog_mark)
+				_scns[0] = (u64)lsn - 1;
+			else
+				_scns[0] = (u64)lsn;
+		}
+	}
 
 	return 0;
 }
 
--(struct row_v12*)
+-(struct row_v14*)
 read_row
 {
-	struct tbuf* v11 = tbuf_alloc (fiber->pool);
+	//
+	// Буфер под чтение записи
+	//
+	struct tbuf b = TBUF (NULL, 0, fiber->pool);
 
 	//
-	// Аллоцируем память под заголовок записи
+	// Резервируем место в буфере под заголовок записи
 	//
-	tbuf_ensure (v11, sizeof (struct _row_v11));
+	tbuf_append (&b, NULL, sizeof (struct row_v11));
 	//
-	// Читаем заголовок записи из файла
+	// Читаем заголовок из файла
 	//
-	if (fread (v11->ptr, sizeof (struct _row_v11), 1, fd) != 1)
+	if (fread (b.ptr, sizeof (struct row_v11), 1, xlog_fd (self)) != 1)
 	{
-		if (ferror (fd))
+		if (ferror (xlog_fd (self)))
 			say_error ("fread error");
 		return NULL;
 	}
-	//
-	// Проматываем указатель буфера для добавления данных на область
-	// данных записи
-	//
-	tbuf_append (v11, NULL, offsetof (struct _row_v11, data));
 
 	//
 	// Считаем CRC32 загруженного заголовка по полям <lsn, tm, len, data_crc32c>
 	//
-	size_t header_crc_s = offsetof (struct _row_v11, lsn);
-	u32 header_crc = crc32c (0, v11->ptr + header_crc_s, sizeof (struct _row_v11) - header_crc_s);
+	u32 head_crc = crc32c (0, b.ptr + sizeof (u32), sizeof (struct row_v11) - sizeof (u32));
 	//
 	// ... и проверяем корректность загрузки заголовка
 	//
-	if (row_v11 (v11)->header_crc32c != header_crc)
+	if (_row_v11 (&b)->header_crc32c != head_crc)
 	{
 		say_error ("header crc32c mismatch");
 		return NULL;
 	}
 
 	//
-	// Добавляем в буфер память под данные записи
+	// Резервируем в буфере место под данные записи
 	//
-	tbuf_ensure (v11, tbuf_len (v11) + row_v11 (v11)->len);
+	tbuf_append (&b, NULL, _row_v11 (&b)->len);
 	//
-	// Читаем данные записи из файла
+	// Читаем данные из файла
 	//
-	if (fread (row_v11 (v11)->data, row_v11 (v11)->len, 1, fd) != 1)
+	if (fread (_row_v11 (&b)->data, _row_v11 (&b)->len, 1, xlog_fd  (self)) != 1)
 	{
-		if (ferror (fd))
+		if (ferror (xlog_fd (self)))
 			say_error ("fread error");
 		return NULL;
 	}
 
 	//
-	// Проматываем указатель буфера для добавления данных за область записи
-	//
-	tbuf_append (v11, NULL, row_v11 (v11)->len);
-
-	//
 	// Считаем CRC32 данных записи
 	//
-	u32 data_crc = crc32c (0, row_v11 (v11)->data, row_v11 (v11)->len);
+	u32 data_crc = crc32c (0, _row_v11 (&b)->data, _row_v11 (&b)->len);
 	//
 	// ... и проверяем корректность загрузки данных
 	//
-	if (row_v11 (v11)->data_crc32c != data_crc)
+	if (_row_v11 (&b)->data_crc32c != data_crc)
 	{
 		say_error ("data crc32c mismatch");
 		return NULL;
@@ -1869,116 +2445,59 @@ read_row
 	// Если длина загруженной записи меньше чем заголовок и обязательный тэг,
 	// то запись прочитана не полностью
 	//
-	if (tbuf_len (v11) < (sizeof (struct _row_v11) + sizeof (u16)))
+	if (tbuf_len (&b) < (sizeof (struct row_v11) + sizeof (u16)))
 	{
 		say_error ("row is too short");
 		return NULL;
 	}
 
-	say_debug2 ("%s: lsn:%" PRIi64, __func__, row_v11 (v11)->lsn);
+	say_debug2 ("%s: lsn:%"PRIi64, __func__, _row_v11 (&b)->lsn);
 
 	//
-	// Конвертируем запись версии 11 в запись версии 12
+	// В зависимости от типа файла конвертируем версию записи
 	//
-	struct row_v12* v12 = row_v12 (convert_row_v11_to_v12 (v11)->ptr);
+	struct row_v14* row = convert_row_v11_to_v14 (&b, xlog_filetype (self));
 
 	//
-	// Некоторые старые версии снапшотов Tarantool'а содержат все
-	// записи с lsn == 0, то есть использование lsn из записи сбросит
-	// lsn, установленный snap_initial_tag в 0. Так же снапшоты версии 0.11
-	// подразумевают, что scn == lsn, поэтому scn тоже корректируем
+	// Некоторые старые версии снапшотов Tarantool'а содержат все записи с
+	// @a lsn == 0. Корректируем все зависящие от @a lsn поля, устанавливая
+	// их из @a lsn самого снапшота
 	//
-	if ((v12->lsn == 0) && ((v12->tag&TAG_SNAP) == TAG_SNAP))
-		v12->scn = v12->lsn = self->lsn;
+	if (row && (row->tag&TAG_TYPE_MASK == TAG_SNAP) && (row->lsn == 0))
+		row->ssn = row->scn = row->lsn = xlog_lsn (self);
 
-	return v12;
+	return row;
+}
+@end
+
+@implementation XSnap11
+-(XLog*)
+init
+{
+	[super init];
+
+	//
+	// Поскольку на уровне загрузки файла снапшота 11 версии в XLogReader нам
+	// создаются виртуальные записи о начале и конце снапшота (snap_initial/snap_final
+	// и шарда shard_create/shard_final), то здесь для версии 11 мы начинаем с
+	// записи, следующей за виртуальной shard_create
+	//
+	// Делать генерацию виртуальных записей где-то в другом месте, кроме загрузчика
+	// неудобно, так как всё равно придётся их генерировать там при загрузке данных
+	// из инстанса, присылающего данные версии 11
+	//
+	m_ssn_lasn = 2;
 }
 
--(const struct row_v12*)
-append_row:(struct row_v12*)_row12 data:(const void*)_data
+-(struct row_v14*)
+read_row
 {
-	assert (_row12->tag & ~TAG_MASK);
-	assert (_row12->len > 0); /* fwrite() has funny behavior if size == 0 */
+	struct row_v14* row = [super read_row];
 
-	struct _row_v11 row;
-	u16 tag    = _row12->tag&TAG_MASK;
-	u64 cookie = 0;
+	if (row)
+		row->ssn = ++m_ssn_last;
 
-	if (tag == snap_data)
-	{
-		tag = (u16)-1;
-	}
-	else if (tag == wal_data)
-	{
-		tag = (u16)-2;
-	}
-	else if ((tag == snap_initial) || (tag == snap_final) || (tag == wal_final))
-	{
-		/* SEGV value non equal to NULL */
-		return (const struct row_v12 *)(intptr_t)1;
-	}
-	else
-	{
-		say_error ("unknown tag %i", (int)tag);
-		errno = EINVAL;
-
-		return NULL;
-	}
-
-	_row12->lsn = row.lsn = xlog_next_lsn (self);
-	if (_row12->scn == 0)
-		_row12->scn = _row12->lsn;
-
-	//
-	// When running remote recovery of octopus (read: we'r replica) remote
-	// rows come in v12 format with SCN != 0
-	//
-	// If cfg.io_compat enabled, ensure invariant LSN == SCN, since in this
-	// mode rows doesn't have distinct SCN field
-	//
-	if (_row12->scn != _row12->lsn)
-	{
-		say_error ("io_compat mode doesn't support SCN tagged rows");
-		errno = EINVAL;
-
-		return NULL;
-	}
-
-	row.tm  = ev_now();
-	row.len = sizeof (tag) + sizeof (cookie) + _row12->len;
-
-	//
-	// Контрольная сумма данных
-	//
-	row.data_crc32c = crc32c (0, (void*)&tag, sizeof (tag));
-	row.data_crc32c = crc32c (row.data_crc32c, (void*)&cookie, sizeof (cookie));
-	row.data_crc32c = crc32c (row.data_crc32c, _data, _row12->len);
-
-	//
-	// Контрольная сумма заголовка
-	//
-	row.header_crc32c = crc32c (0, (void*)&row + sizeof (row.header_crc32c), sizeof (row) - sizeof (row.header_crc32c));
-
-	//
-	// Пишем запись в журнал
-	//
-	if ((fwrite (g_row_mark_value, sizeof (g_row_mark_value), 1, fd) != 1) ||
-		(fwrite (&row, sizeof (row), 1, fd) != 1) ||
-		(fwrite (&tag, sizeof (tag), 1, fd) != 1) ||
-		(fwrite (&cookie, sizeof (cookie), 1, fd) != 1) ||
-		(fwrite (_data, _row12->len, 1, fd) != 1))
-	{
-		say_syserror ("fwrite");
-
-		return NULL;
-	}
-
-	//
-	// Фиксируем добавление записи в журнал
-	//
-	xlog_append_successful (self, sizeof (g_row_mark_value) + sizeof (row) + sizeof (tag) + sizeof (cookie) + _row12->len);
-
-	return _row12;
+	return row;
 }
 @end
 
@@ -1989,191 +2508,257 @@ version
 	return 12;
 }
 
--(int)
-read_header
-{
-	char buf[256];
-	for (;;)
-	{
-		char* r = fgets (buf, sizeof (buf), fd);
-		if (r == NULL)
-			return -1;
-
-		if ((strcmp (r, "\n") == 0) || (strcmp (r, "\r\n") == 0))
-			break;
-	}
-
-	return 0;
-}
-
--(int)
-write_header:(const i64*)_shard_scn_map
-{
-	fwrite (xdir_filetype (dir), strlen (xdir_filetype (dir)), 1, fd);
-	fwrite (g_v12, strlen (g_v12), 1, fd);
-	fprintf (fd, "Created-by: octopus\n");
-	if (cfg.log_io_octopus_version > 0)
-		fprintf (fd, "Octopus-version: %s\n", octopus_version ());
-
-	if (_shard_scn_map)
-	{
-		for (int i = 0; i < MAX_SHARD; ++i)
-		{
-			if (_shard_scn_map[i] != 0)
-			{
-				if (i == 0)
-					fprintf (fd, "SCN: %"PRIi64"\n", _shard_scn_map[i]);
-				else
-					fprintf (fd, "SCN-%i: %"PRIi64"\n", i, _shard_scn_map[i]);
-			}
-		}
-	}
-
-	fprintf (fd, "\n");
-	if (((offset = ftello (fd)) < 0) || ferror (fd))
-		return -1;
-
-	return 0;
-}
-
--(struct row_v12*)
+-(struct row_v14*)
 read_row
 {
 	//
-	// Распределяем буфер для чтения в пуле текущего потока управления
+	// Буфер под чтение записи
 	//
-	struct tbuf* m = tbuf_alloc (fiber->pool);
+	struct tbuf b = TBUF (NULL, 0, fiber->pool);
 
 	//
-	// Резервируем достаточно памяти в буфере для загрузки заголовка
-	// записи
+	// Резервируем место в буфере под заголовок записи
 	//
-	tbuf_ensure (m, sizeof (struct row_v12));
+	tbuf_append (&b, NULL, sizeof (struct row_v12));
 	//
-	// Читаем заголовок записи непосредственно в буфер
+	// Читаем заголовок из файла
 	//
-	if (fread (m->ptr, sizeof (struct row_v12), 1, fd) != 1)
+	if (fread (b.ptr, sizeof (struct row_v12), 1, xlog_fd (self)) != 1)
 	{
-		if (ferror (fd))
-			say_error("fread error");
+		if (ferror (xlog_fd (self)))
+			say_error ("fread error");
 		return NULL;
 	}
-	//
-	// Корректируем размер буфера с учётом прочитанных данных
-	//
-	tbuf_append (m, NULL, offsetof (struct row_v12, data));
 
 	//
-	// Считаем контрольную сумму заголовка записи
+	// Считаем CRC32 загруженного заголовка по полям <lsn, tm, len, data_crc32c>
 	//
-	size_t header_crc_s = offsetof (struct row_v12, lsn);
-	u32 header_crc = crc32c (0, m->ptr + header_crc_s, sizeof (struct row_v12) - header_crc_s);
+	u32 head_crc = crc32c (0, b.ptr + sizeof (u32), sizeof (struct row_v12) - sizeof (u32));
 	//
-	// Проверяем корректность загрузки данных
+	// ... и проверяем корректность загрузки заголовка
 	//
-	if (row_v12 (m)->header_crc32c != header_crc)
+	if (_row_v12 (&b)->header_crc32c != head_crc)
 	{
 		say_error ("header crc32c mismatch");
 		return NULL;
 	}
 
 	//
-	// Резервируем в буфере достаточно места для загрузки пользовательских
-	// данных записи
+	// Резервируем в буфере место под данные записи
 	//
-	tbuf_ensure (m, tbuf_len (m) + row_v12 (m)->len);
+	tbuf_append (&b, NULL, _row_v12 (&b)->len);
 	//
-	// Читаем пользовательские данные непосредственно в буфер
+	// Читаем данные из файла
 	//
-	if (fread (row_v12 (m)->data, row_v12 (m)->len, 1, fd) != 1)
+	if (fread (_row_v12 (&b)->data, _row_v12 (&b)->len, 1, xlog_fd (self)) != 1)
 	{
-		if (ferror (fd))
-			say_error("fread error");
+		if (ferror (xlog_fd (self)))
+			say_error ("fread error");
 		return NULL;
 	}
-	//
-	// Корректируем размер буфера с учётом прочитанных данных
-	//
-	tbuf_append (m, NULL, row_v12 (m)->len);
 
 	//
-	// Считаем контрольную сумму пользовательских данных
+	// Считаем CRC32 данных записи
 	//
-	u32 data_crc = crc32c (0, row_v12 (m)->data, row_v12 (m)->len);
+	u32 data_crc = crc32c (0, _row_v12 (&b)->data, _row_v12 (&b)->len);
 	//
-	// Проверяем корректность загрузки данных
+	// ... и проверяем корректность загрузки данных
 	//
-	if (row_v12 (m)->data_crc32c != data_crc)
+	if (_row_v12 (&b)->data_crc32c != data_crc)
 	{
 		say_error ("data crc32c mismatch");
 		return NULL;
 	}
 
-	//
-	// Проверяем размер загруженных данных
-	//
-	assert (tbuf_len (m) == (sizeof (struct row_v12) + row_v12 (m)->len));
+	say_debug2 ("%s: lsn:%"PRIi64, __func__, _row_v12 (&b)->lsn);
 
 	//
-	// Корректируем тэги для записей, сохранённых в стиле предыдущих
-	// версий
+	// В зависимости от типа файла возвращаем преобразованную версию записи
 	//
-	fixup_row_v12 (row_v12 (m));
+	return convert_row_v12_to_v14 (&b, xlog_filetype (self));
+}
+@end
 
-	say_debug2 ("%s: lsn:%" PRIi64, __func__, row_v12 (m)->lsn);
-	return m->ptr;
+@implementation XSnap12
+-(XLog*)
+init
+{
+	[super init];
+
+	m_ssn_lasn = 0;
 }
 
--(const struct row_v12*)
-append_row:(struct row_v12*)_row data:(const void*)_data
+-(struct row_v14*)
+read_row
 {
-	assert (_row->tag & ~TAG_MASK);
-	assert (_row->len > 0); /* fwrite() has funny behavior if size == 0 */
+	struct row_v14* row = [super read_row];
 
-	//
-	// Устанавливаем LSN записи по счётчику LSN данного файла
-	//
-	_row->lsn = xlog_next_lsn (self);
-	//
-	// Считаем контрольную сумму пользовательских данных
-	//
-	_row->data_crc32c = crc32c (0, _data, _row->len);
-	//
-	// Считаем контрольную сумму заголовка записи (вместе с _row->data_src32c,
-	// поэтому контрольную сумму заголовка считаем ПОСЛЕ контрольной суммы
-	// пользовательских данных)
-	//
-	_row->header_crc32c = crc32c (0, (unsigned char*)_row + sizeof (_row->header_crc32c), sizeof (*_row) - sizeof (_row->header_crc32c));
+	if (row)
+		row->ssn = ++m_ssn_last;
 
-	//
-	// Пишем в файл маркер записи, заголовок записи и пользовательские данные
-	//
-	if ((fwrite (g_row_mark_value, sizeof (g_row_mark_value), 1, fd) != 1) ||
-		(fwrite (_row, sizeof (*_row), 1, fd) != 1) ||
-		(fwrite (_data, _row->len, 1, fd) != 1))
+	return row;
+}
+@end
+
+@implementation XLog14
+-(u32)
+version
+{
+	return 14;
+}
+
+-(int)
+head_write:(const u64*)_scns
+{
+	const char* ftype = _xlog_filetype (self);
+
+	fwrite (ftype, strlen (ftype), 1, xlog_fd (self));
+	fwrite (g_v14, strlen (g_v14), 1, xlog_fd (self));
+	fprintf (xlog_fd (self), "Created-by: octopus\n");
+	if (cfg.log_io_octopus_version > 0)
+		fprintf (xlog_fd (self), "Octopus-version: %s\n", octopus_version ());
+
+	if (_scns)
 	{
-		say_syserror ("fwrite");
+		for (u16 i = 0; i < MAX_SHARDS; ++i)
+		{
+			if (_scns[i] != 0)
+			{
+				if (i == 0)
+					fprintf (xlog_fd (self), "SCN: %"PRIu64"\n", _scns[i]);
+				else
+					fprintf (xlog_fd (self), "SCN-%i: %"PRIu64"\n", i, _scns[i]);
+			}
+		}
+	}
 
+	fprintf (xlog_fd (self), "\n");
+	if (((offset = ftello (xlog_fd (self))) < 0) || ferror (xlog_fd (self)))
+		return -1;
+
+	return 0;
+}
+
+-(struct row_v14*)
+read_row
+{
+	//
+	// Буфер под чтение записи
+	//
+	struct tbuf b = TBUF (NULL, 0, fiber->pool);
+
+	//
+	// Резервируем место в буфере под заголовок записи
+	//
+	tbuf_append (&b, NULL, sizeof (struct row_v14));
+	//
+	// Читаем заголовок из файла
+	//
+	if (fread (b.ptr, sizeof (struct row_v14), 1, xlog_fd (self)) != 1)
+	{
+		if (ferror (xlog_fd (self)))
+			say_error ("fread error");
 		return NULL;
 	}
 
 	//
-	// Фиксируем добавление в файл нового объёма данных
+	// Считаем CRC32 загруженного заголовка по полям <lsn, tm, len, data_crc32c>
 	//
-	xlog_append_successful (self, sizeof (g_row_mark_value) + sizeof (*_row) + _row->len);
+	u32 head_crc = crc32c (0, b.ptr + sizeof (u32), sizeof (struct row_v12) - sizeof (u32));
+	//
+	// ... и проверяем корректность загрузки заголовка
+	//
+	if (_row_v14 (&b)->head_crc != head_crc)
+	{
+		say_error ("header crc32c mismatch");
+		return NULL;
+	}
+
+	//
+	// Резервируем в буфере место под данные записи
+	//
+	tbuf_append (&b, NULL, _row_v14 (&b)->len);
+	//
+	// Читаем данные из файла
+	//
+	if (fread (_row_v14 (&b)->data, _row_v14 (&b)->len, 1, xlog_fd (self)) != 1)
+	{
+		if (ferror (xlog_fd (self)))
+			say_error ("fread error");
+		return NULL;
+	}
+
+	//
+	// Считаем CRC32 данных записи
+	//
+	u32 data_crc = crc32c (0, _row_v14 (&b)->data, _row_v14 (&b)->len);
+	//
+	// ... и проверяем корректность загрузки данных
+	//
+	if (_row_v14 (&b)->data_crc != data_crc)
+	{
+		say_error ("data crc32c mismatch");
+		return NULL;
+	}
+
+	say_debug2 ("%s: lsn:%"PRIu64, __func__, _row_v14 (&b)->lsn);
+	return _row_v14 (&b);
+}
+
+-(const struct row_v14*)
+append_row:(struct row_v14*)_row data:(const void*)_data
+{
+	assert (_row->tag&TAG_TYPE_MASK == xlog_filetype (self));
+	assert (_row->len > 0); /* fwrite() has funny behavior if size == 0 */
+
+	//
+	// Маркер начала записи
+	//
+	const mark_t* row_mark = [self row_mark];
+
+	//
+	// Устанавливаем @a lsn записи по счётчику @a lsn данного файла
+	//
+	_row->lsn = xlog_lsn_next (self);
+	//
+	// Считаем контрольную сумму пользовательских данных
+	//
+	_row->data_crc = crc32c (0, _data, _row->len);
+	//
+	// Считаем контрольную сумму заголовка записи (вместе с _row->data_crc,
+	// поэтому контрольную сумму заголовка считаем ПОСЛЕ контрольной суммы
+	// пользовательских данных)
+	//
+	_row->head_crc = crc32c (0, (unsigned char*)_row + sizeof (_row->head_crc), sizeof (*_row) - sizeof (_row->head_crc));
+
+	//
+	// Пишем в файл маркер записи, заголовок записи и пользовательские данные
+	//
+	if ((fwrite (row_mark->mark, row_mark->size, 1, xlog_fd (self)) != 1) ||
+		(fwrite (_row, sizeof (*_row), 1, xlog_fd (self)) != 1) ||
+		(fwrite (_data, _row->len, 1, xlog_fd (self)) != 1))
+	{
+		say_syserror ("fwrite");
+		return NULL;
+	}
+
+	//
+	// Фиксируем добавление в файл новой записи
+	//
+	xlog_append_successful (self, row_mark->size + sizeof (*_row) + _row->len);
 
 	return _row;
 }
 @end
 
-@implementation Snap12
--(const struct row_v12*)
-append_row:(struct row_v12*)_row12 data:(const void*)_data
+@implementation XSnap14
+-(const struct row_v14*)
+append_row:(struct row_v14*)_row data:(const void*)_data
 {
 	//
 	// Добавляем строку в файл снапшота
 	//
-	const struct row_v12* row = [super append_row:_row12 data:_data];
+	const struct row_v12* row = [super append_row:_row data:_data];
 	if (row == NULL)
 		return NULL;
 
@@ -2285,7 +2870,7 @@ append_row:(struct row_v12*)_row12 data:(const void*)_data
 			// функцию, а не fiber_sleep, так как нам нужно, чтобы состояние
 			// шардов гарантировано не менялось в процессе записи снапшота
 			//
-			// @see snap_write в log_io_recovery.m
+			// @see rcvr_snapshot_write в log_io_recovery.m
 			//
 			usleep (sec*1e6);
 		}
@@ -2333,12 +2918,28 @@ append_row:(struct row_v12*)_row12 data:(const void*)_data
 }
 @end
 
-@implementation XLogDir
+/**
+ * @brief Сравнение двух беззнаковых 64-х битных целых для сортировки
+ *        с использованием qsort
+ */
+static int
+cmp_u64 (const void* _a, const void* _b)
+{
+	const u64* a = _a;
+	const u64* b = _b;
+
+	if (*a == *b)
+		return 0;
+
+	return (*a < *b) ? -1 : 1;
+}
+
+@implementation XDir
 /**
  * @brief Инициализация класса каталога журналов/снапшотов
  */
-static XLogDir*
-xdir_init (XLogDir* _xdir, const char* _dirname, Class _xlog_class)
+static XDir*
+xdir_init (XDir* _xdir, const char* _dirname, Class _xlog_class)
 {
 	assert (_xdir);
 
@@ -2356,23 +2957,29 @@ xdir_init (XLogDir* _xdir, const char* _dirname, Class _xlog_class)
 }
 
 const char*
-xdir_filetype (XLogDir* _xdir)
-{
-	assert (_xdir);
-
-	return _xdir->filetype;
-}
-
-const char*
-xdir_dirname (XLogDir* _xdir)
+xdir_dirname (XDir* _xdir)
 {
 	assert (_xdir);
 
 	return _xdir->dirname;
 }
 
+u16
+xdir_filetype (XDir* _xdir)
+{
+	assert (_xdir);
+
+	if (_xdir->filetype == g_snap_mark)
+		return TAG_SNAP;
+
+	if (_xdir->filetype == g_wlog_mark)
+		return TAG_WLOG;
+
+	return TAG_INVALID;
+}
+
 int
-xdir_fd (XLogDir* _xdir)
+xdir_fd (XDir* _xdir)
 {
 	assert (_xdir);
 
@@ -2380,7 +2987,7 @@ xdir_fd (XLogDir* _xdir)
 }
 
 int
-xdir_sync (XLogDir* _xdir)
+xdir_sync (XDir* _xdir)
 {
 	assert (_xdir);
 
@@ -2388,7 +2995,7 @@ xdir_sync (XLogDir* _xdir)
 }
 
 id
-xdir_free (XLogDir* _xdir)
+xdir_free (XDir* _xdir)
 {
 	assert (_xdir);
 
@@ -2398,7 +3005,7 @@ xdir_free (XLogDir* _xdir)
 }
 
 int
-xdir_lock (XLogDir* _xdir)
+xdir_lock (XDir* _xdir)
 {
 	assert (_xdir);
 
@@ -2406,7 +3013,15 @@ xdir_lock (XLogDir* _xdir)
 }
 
 int
-xdir_stat (XLogDir* _xdir, struct stat* _buf)
+xdir_unlock (XDir* _xdir)
+{
+	assert (_xdir);
+
+	return flock (_xdir->fd, LOCK_UN);
+}
+
+int
+xdir_stat (XDir* _xdir, struct stat* _buf)
 {
 	assert (_xdir);
 
@@ -2417,7 +3032,7 @@ xdir_stat (XLogDir* _xdir, struct stat* _buf)
  * @brief Форматируем имя файла
  */
 static const char*
-xdir_format_filename_full (XLogDir* _xdir, i64 _lsn, const char* _prefix, const char* _suffix)
+xdir_format_filename_full (XDir* _xdir, u64 _lsn, const char* _prefix, const char* _suffix)
 {
 	assert (_xdir);
 
@@ -2425,12 +3040,12 @@ xdir_format_filename_full (XLogDir* _xdir, i64 _lsn, const char* _prefix, const 
 	// Распределяем память под имя файла статически, так как нам
 	// нужно будет вернуть на него валидный указатель
 	//
-	// FIXME: может стоит делать для этого буфер в XLogDir, чтобы
-	//        хотя бы по разным xdir буфера не пересекались?
+	// Поскольку далее имя файла будет strdup'иться, то можно не
+	// париться с защитой от перезаписи
 	//
 	static char filename[PATH_MAX + 1];
 
-	snprintf (filename, sizeof (filename), "%s%s/%020"PRIi64"%s%s", _prefix, _xdir->dirname, _lsn, _xdir->suffix, _suffix);
+	snprintf (filename, sizeof (filename), "%s%s/%020"PRIu64"%s%s", _prefix, _xdir->dirname, _lsn, _xdir->suffix, _suffix);
 
 	return filename;
 }
@@ -2439,7 +3054,7 @@ xdir_format_filename_full (XLogDir* _xdir, i64 _lsn, const char* _prefix, const 
  * @brief Форматируем имя файла
  */
 static const char*
-xdir_format_filename_suffix (XLogDir* _xdir, i64 _lsn, const char* _suffix)
+xdir_format_filename_suffix (XDir* _xdir, u64 _lsn, const char* _suffix)
 {
 	assert (_xdir);
 
@@ -2450,7 +3065,7 @@ xdir_format_filename_suffix (XLogDir* _xdir, i64 _lsn, const char* _suffix)
  * @brief Форматируем имя файла
  */
 static const char*
-xdir_format_filename (XLogDir* _xdir, i64 _lsn)
+xdir_format_filename (XDir* _xdir, u64 _lsn)
 {
 	assert (_xdir);
 
@@ -2458,18 +3073,17 @@ xdir_format_filename (XLogDir* _xdir, i64 _lsn)
 }
 
 XLog*
-xdir_open_for_read (XLogDir* _xdir, i64 _lsn)
+xdir_open_for_read (XDir* _xdir, u64 _lsn, u64* _scns)
 {
-	assert (_xdir);
+	assert (_xdir && (_lsn > 0));
 
-	return xlog_open_for_read (xdir_format_filename (_xdir, _lsn), _xdir);
+	return xlog_open_for_read (xdir_format_filename (_xdir, _lsn), _xdir, _scns);
 }
 
 XLog*
-xdir_open_for_write (XLogDir* _xdir, i64 _lsn, const i64* _shard_scn_map)
+xdir_open_for_write (XDir* _xdir, u64 _lsn, const u64* _scns)
 {
-	assert (_xdir);
-	assert (_lsn > 0);
+	assert (_xdir && (_lsn > 0));
 
 	//
 	// Объявляем здесь, чтобы нормально обработать ошибки
@@ -2495,13 +3109,15 @@ xdir_open_for_write (XLogDir* _xdir, i64 _lsn, const i64* _shard_scn_map)
 	}
 
 	//
-	// Имя файла для журнала, в который будет вестись запись
+	// Имя файла для файла, в который будет вестись запись (добавляем
+	// расширение .inprogress)
 	//
 	filename = xdir_format_filename_suffix (_xdir, _lsn, g_inprogress_suffix);
 
 	//
-	// .inprogress file не может потверждённых записей, поэтому перезаписываем его
-	// без дополнительных сообщений
+	// .inprogress файл не может содержать подтверждённых записей (это гарантируется
+	// логикой, реализованной в WLog), поэтому перезаписываем его без дополнительных
+	// сообщений
 	//
 	fd = fopen (filename, "w");
 	if (!fd)
@@ -2513,13 +3129,13 @@ xdir_open_for_write (XLogDir* _xdir, i64 _lsn, const i64* _shard_scn_map)
 	//
 	// Создаём описатель файла журнала, тип которого задан в описателе каталога
 	//
-	// Для снапшотов отключаем режим сохранения черновых записей. Снапшот может
-	// быть сохранён только целиком
+	// Для снапшотов отключаем режим сохранения черновых записей с последующим
+	// подтверждением успешно сброшенных на диск. Снапшот может быть сохранён
+	// только целиком
 	//
 	fbuf = set_file_buf (fd, 1024*1024);
-	xlog = xlog_init ([_xdir->xlog_class alloc], filename, fd, _xdir, fbuf, _lsn, LOG_WRITE, 1,
-						(strcmp (xdir_filetype (_xdir), g_snap_mark) == 0));
-
+	xlog = xlog_init ([_xdir->xlog_class alloc], filename, _xdir_filetype (_xdir), fd, _xdir, fbuf, _lsn, LOG_WRITE, true,
+						(_xdir_filetype (_xdir) == g_snap_mark));
 	if (!xlog)
 		goto error;
 
@@ -2531,7 +3147,8 @@ xdir_open_for_write (XLogDir* _xdir, i64 _lsn, const i64* _shard_scn_map)
 	fbuf = NULL;
 	fd   = NULL;
 
-	if ([xlog write_header:_shard_scn_map] < 0) {
+	if ([xlog head_write:_scns] < 0)
+	{
 		say_syserror ("failed to write header");
 		goto error;
 	}
@@ -2556,46 +3173,62 @@ error:
  * @a lsn с которого начинаются записи в этом журнале. Для того, чтобы всё
  * это работало, чтобы @lsn записей, сохраняемых в этом журнале, нумеровались
  * с помощью монотонно возрастающей последовательности.
+ *
+ * @return число найденных @a lsn
  */
-static ssize_t
-xdir_scan (XLogDir* _xdir, i64** _lsns)
+static size_t
+xdir_scan (XDir* _xdir, u64** _lsns)
 {
 	assert (_xdir);
 
-	ssize_t result = -1;
+	//
+	// Число загруженных @a lsn
+	//
+	size_t count = 0;
 
 	//
 	// Каталог для сканирования
 	//
 	DIR* dh = opendir (_xdir->dirname);
-	if (dh == NULL)
-		goto out;
+	if (!dh)
+	{
+		say_syserror ("%s: can't open directory '%s'", __func__, _xdir->dirname);
+		return 0;
+	}
 
 	//
-	// Массив под результаты сканирования с начальным резервом
+	// Массив под результаты сканирования с начальным резервом в 8Кбайт
 	//
 	size_t size = 1024;
-	i64* lsns = palloc (fiber->pool, sizeof (i64)*size);
-	if (lsns == NULL)
-		goto out;
+
+	//
+	// Пытаемся распределить начальный массив
+	//
+	u64* lsns = palloc (fiber->pool, sizeof (u64)*size);
+	if (!lsns)
+	{
+		say_error ("%s: can't allocate "PRIu64"Kb memory block", sizeof (u64)*size/1024);
+		closedir (dh);
+		return 0;
+	}
 
 	//
 	// Сканируем каталог выбирая из него все файлы журналов и
 	// преобразуя их имена в @a lsn
 	//
 	errno = 0;
-	size_t i = 0;
 	struct dirent* dent = NULL;
-	while ((dent = readdir (dh)) != NULL)
+	while ((dent = readdir (dh)))
 	{
 		//
 		// Пытаемся выделить lsn из имени файла
 		//
 		char* psuffix = dent->d_name;
-		i64 lsn = strtoll (dent->d_name, &psuffix, 10);
+		u64 lsn = strtoull (dent->d_name, &psuffix, 10);
 
 		//
-		// Проверяем, что мы разбирали именно файл журнала (по расширению)
+		// Проверяем, что это нужный файл (по расширению файлов в каталоге и
+		// без .inprogress)
 		//
 		if ((dent->d_name == psuffix) || (strncmp (psuffix, _xdir->suffix, strlen (_xdir->suffix)) != 0))
 		{
@@ -2606,275 +3239,229 @@ xdir_scan (XLogDir* _xdir, i64** _lsns)
 		//
 		// Проверяем валидность значения @a lsn
 		//
-		if ((lsn == LLONG_MAX) || (lsn == LLONG_MIN))
+		if ((lsn == 0) || (lsn == ULLONG_MAX))
 		{
 			say_warn ("can't parse `%s', skipping", dent->d_name);
 			continue;
 		}
 
 		//
-		// Запоминаем выделенный @a lsn
+		// Запоминаем извлечённый из имени файла @a lsn
 		//
-		lsns[i++] = lsn;
+		lsns[count++] = lsn;
 
 		//
 		// Если достигли конца ранее распределённого под результат массива,
 		// то перераспределяем его с увеличением размера в два раза от
 		// текущего
 		//
-		if (i == size)
+		if (count == size)
 		{
-			lsns = prealloc (fiber->pool, lsns, sizeof (i64)*size, sizeof (i64)*size*2);
-			if (lsns == NULL)
-				goto out;
+			lsns = prealloc (fiber->pool, lsns, sizeof (u64)*size, sizeof (u64)*size*2);
+			if (!lsns)
+			{
+				say_error ("%s: can't allocate "PRIu64"Kb memory block", sizeof (u64)*size/1024);
+				closedir (dh);
+				return 0;
+			}
 
 			size = size*2;
 		}
 	}
 
 	//
-	// Сортируем массив @a lsn по возрастанию значений
+	// Сортируем массив @a lsn по возрастанию значений и возвращаем
+	// успешный результат
 	//
-	qsort (lsns, i, sizeof (i64), cmp_i64);
+	if (count > 0)
+	{
+		qsort (lsns, count, sizeof (u64), cmp_u64);
+		*_lsns = lsns;
+	}
 
-	//
-	// Запоминаем успешный результата
-	//
-	*_lsns = lsns;
-	result = i;
-
-out:
-	if (errno != 0)
-		say_syserror ("error reading directory `%s'", _xdir->dirname);
-
-	if (dh != NULL)
-		closedir (dh);
-
-	return result;
+	return count;
 }
 
-i64
-xdir_greatest_lsn (XLogDir* _xdir)
+u64
+xdir_greatest_lsn (XDir* _xdir)
 {
 	assert (_xdir);
 
 	//
-	// Сканируем файлы в каталоге
+	// Сканируем каталог
 	//
-	i64* lsns;
-	ssize_t count = xdir_scan (_xdir, &lsns);
+	u64* lsns = NULL;
+	size_t count = xdir_scan (_xdir, &lsns);
 
 	//
-	// При ошибке возвращаем код ошибки от xdir_scan
+	// При ошибке возвращаем невалидный @a lsn
 	//
-	if (count <= 0)
-		return count;
-
-	return lsns[count - 1];
+	return (count > 0) ? lsns[count - 1] : 0;
 }
 
 XLog*
-xdir_xlog_containg_lsn (XLogDir* _xdir, i64 _lsn)
+xdir_find_with_lsn (XDir* _xdir, u64 _lsn)
 {
 	assert (_xdir);
 
-	i64* lsns;
-	ssize_t count = xdir_scan (_xdir, &lsns);
+	//
+	// Загружаем отсортированный список @a lsn для всех файлов
+	// в каталоге журналов
+	//
+	u64* lsns;
+	size_t count = xdir_scan (_xdir, &lsns);
 
 	//
-	// При ошибке сканирования
+	// Если файлов в каталоге нет
 	//
-	if (count <= 0)
+	if (count == 0)
 		return nil;
 
 	//
-	// Если заданный @a lsn меньше наименьшего @a lsn в каталоге
+	// Сразу проверяем крайний случай, когда заданный @a lsn меньше
+	// наименьшего @a lsn в каталоге
 	//
 	if (_lsn < *lsns)
 	{
-		say_warn ("%s: requested lsn:%"PRIi64" is missing", __func__, _lsn);
+		say_warn ("%s: requested lsn:%"PRIu64" is missing", __func__, _lsn);
 		return nil;
 	}
 
 	//
-	// Начиная с наименьшего из @a lsn
+	// Ищем с конца списка
 	//
-	while (count > 1)
+	_lsns += _count - 1;
+
+	//
+	// Пока в списке есть непроверенные @a lsn
+	//
+	while (_count > 0)
 	{
 		//
-		// Если заданный @a lsn находится в пределах одного из журналов,
-		// то мы нашли нужный журнал
+		// Если @a lsn файла меньше или равен заданному @a lsn, то нужный
+		// нам файл найден
 		//
-		if ((*lsns <= _lsn) && (_lsn < *(lsns + 1)))
-			goto out;
+		if (*lsns <= _lsn)
+			break;
 
-		++lsns;
-		--count;
+		//
+		// Переходим к предыдущим элементам списка
+		//
+		--_lsns;
+		--_count;
 	}
 
 	//
-	// Если мы дошли до конца списка журналов, то возвращаем последний,
-	// поскольку здесь слишком сложно проверять имеет или нет последний
-	// журнал запись с заданным @a lsn
+	// Нужный файл найден
 	//
-
-out:
-	say_debug2 ("%s: target_lsn:%"PRIi64 " file_lsn:%"PRIi64, __func__, _lsn, *lsns);
-
-	return xdir_open_for_read (_xdir, *lsns);
+	assert (count > 0);
+	return xdir_open_for_read (_xdir, *lsns, NULL);
 }
 
-/**
- * @brief Вернуть список @a scn для заданного списка @a _lsn и шарда
- *
- * @a scn будут содержать -1 в случае ошибки чтения журнала с заданным @a lsn,
- * 0 - если в журнале с заданным @a lsn шард с заданным @a _shard_id отсутствует
- * и значение @a scn для шарда @a _shard_id.
- */
-static i64*
-xdir_scan_for_shard (XLogDir* _xdir, int _shard_id, i64* _lsn, int _count)
+XLog*
+xdir_find_with_scn (XDir* _xdir, u64 _scn, u16 _sid)
 {
 	assert (_xdir);
-
-	i64* scns = p0alloc (fiber->pool, sizeof (i64)*_count);
+	assert (_scn > 0);
+	assert (_sid < MAX_SHARDS);
 
 	//
-	// Для всех заданных @ _lsn
+	// Реализация не максимально эффективная, зато предельно простая,
+	// а с учётом того, что данная функция пока нигде не используется,
+	// то и так сойдёт
 	//
-	for (int i = 0; i < _count; ++i)
+	u64 scns[MAX_SHARDS] = {0};
+	scns[_sid] = _scn;
+	return xdir_find_with_scns (_xdir, scns);
+}
+
+XLog*
+xdir_find_with_scns (XDir* _xdir, const u64* _scns)
+{
+	assert (_xdir && _scns);
+
+	//
+	// Загружаем отсортированный список @a lsn для всех файлов
+	// в заданном каталоге
+	//
+	u64* lsns;
+	size_t count = xdir_scan (_xdir, &lsns);
+	if (count == 0)
+		return nil;
+
+	//
+	// Ищем с конца списка
+	//
+	_lsns += _count - 1;
+
+	//
+	// Список @a scn шардов из заголовка файла. Здесь список можно
+	// не инициализировать, всё равно будет полностью перезаписан
+	//
+	// Сейчас занимает 32Кбайта, так что можно распределить и на
+	// стеке. Если увеличить количество шардов, то может оказаться
+	// необходимым palloc'ить память
+	//
+	u64 scns[MAX_SHARDS];
+
+	//
+	// Пока в списках есть непросмотренные записи
+	//
+	while (_count > 0)
 	{
-		//
-		// Имя файла журнала (сканируем только закрытые журналы)
-		//
-		const char* filename = xdir_format_filename (_xdir, _lsn[i]);
-
 		//
 		// Открываем файл журнала
 		//
-		FILE* fd = fopen (filename, "r");
-		if (!fd)
+		XLog* xlog = xdir_open_for_read (_xdir, *_lsns, scns);
+		if (!xlog)
 		{
-			say_syserror ("fopen of %s for reading failed in %s", filename, __func__);
-			scns[i] = -1;
-			continue;
+			say_error ("can't open xlog with lsn:%"PRIu64" in '%s'", *_lsns, xdir_dirname (_xdir));
+			return nil;
 		}
 
 		//
-		// Конструируем формат для вызова функции сканирования буфера
+		// Проверяем является ли данный файл файлом, у которого все @a scn
+		// шардов в заголовке меньше заданных. Для этого ищем хоть один
+		// @a scn в заголовке, который не удовлетворяет заданным условиям
 		//
-		char fmt[256] = {'\0'};
-		if (_shard_id == 0)
-			snprintf (fmt, sizeof (fmt), "SCN: %%"PRIi64);
-		else
-			snprintf (fmt, sizeof (fmt), "SCN-%i: %%"PRIi64, _shard_id);
-
-		//
-		// Построчно сканируем заголовок файла журнала
-		//
-		for (;;)
+		for (u64 i = 0; i < MAX_SHARDS; ++i)
 		{
-			char buf[256];
-			i64 scn;
-
 			//
-			// Загружаем новую строку из файла журнала в буфер
+			// Если @a scn соответствующего шарда задан и он меньше или
+			// равен @a scn данного шарда из заголовка файла, то данный
+			// файл нам не подходит
 			//
-			if (fgets (buf, sizeof (buf), fd) == NULL)
-			{
-				say_syserror ("fgets failed for %s in %s", filename, __func__);
-				scns[i] = -1;
+			if ((_scns[i] > 0) && (_scns[i] <= scns[i]))
 				break;
-			}
-
-			//
-			// Если буфер представляет собой пустую строку, то весь заголовок
-			// файла журнала просканирован и ничего не найдено. Поскольку у нас
-			// весь список @a scns инициализирован нулями, то здесь можно ничего
-			// не делать
-			//
-			if ((strcmp (buf, "\n") == 0) || (strcmp (buf, "\r\n") == 0))
-				break;
-
-			//
-			// Пытаемся выделить из буфера @a scn для заданного шарда. Поскольку
-			// строка формата уже включает в себя индекс шарда, то здесь дополнительно
-			// совпадение на номер шарда не проверяем
-			//
-			if (sscanf (buf, fmt, &scn) == 1)
-			{
-				scns[i] = scn;
-				break;
-			}
 		}
+
+		//
+		// Если все @a scn в заголовке файла оказались меньше заданных
+		// @a scn, то нужный файл найден. Его и возвращаем
+		//
+		if (i == MAX_SHARDS)
+			return xlog;
+
+		//
+		// Закрываем проверенный, но не подошедший файл
+		//
+		xlog_free (xlog);
+
+		//
+		// ... и переходим к предыдущему элементу списка
+		//
+		--_lsns;
+		--_count;
 	}
 
-	return scns;
+	say_warn ("%s: requested scns is missing", __func__);
+	return nil;
 }
 
-XLog*
-xdir_find_with_lsn (XLogDir* _xdir, i64 _lsn)
+XDir*
+xdir_wlog_new (const char* _dirname)
 {
-	assert (_xdir);
-
-	//
-	// Загружаем отсортированный список @a lsn для всех файлов
-	// в каталоге журналов
-	//
-	i64* lsns;
-	ssize_t count = xdir_scan (_xdir, &lsns);
-
-	//
-	// Ищем @a lsn файла журнала, который содержит заданный @a _lsn
-	//
-	i64 lsn = find (count, "LSN", _lsn, lsns, lsns, le_i64);
-	if (lsn <= 0)
-		return nil;
-
-	//
-	// Открываем найденный журнал для чтения
-	//
-	return xdir_open_for_read (_xdir, lsn);
-}
-
-XLog*
-xdir_find_with_scn (XLogDir* _xdir, i64 _scn, int _shard_id)
-{
-	assert (_xdir);
-
-	//
-	// Загружаем отсортированный список @a lsn для всех файлов
-	// в каталоге журналов
-	//
-	i64* lsns;
-	ssize_t count = xdir_scan (_xdir, &lsns);
-
-	//
-	// Загружаем список @a scn, соответствующие заданному шарду
-	// для всех файлов журналов
-	//
-	i64* scns = xdir_scan_for_shard (_xdir, _shard_id, lsns, count);
-
-	//
-	// Ищем @a lsn журнала, который содержит запись для заданного
-	// шарда с заданным @a scn
-	//
-	// Если у нас были откаты @a scn записей, то будет найден последний
-	// из журналов, который содержит заданный @a scn
-	//
-	i64 lsn = find (count, "SCN", _scn, scns, lsns, lt_i64);
-	if (lsn <= 0)
-		return nil;
-
-	//
-	// Открываем найденный журнал для чтения
-	//
-	return xdir_open_for_read (_xdir, lsn);
-}
-
-XLogDir*
-xdir_wal_new (const char* _dirname)
-{
-	XLogDir* xdir = xdir_init ([XLogDir alloc], _dirname, [XLog12 class]);
+	XDir* xdir = xdir_init ([XDir alloc], _dirname, [XLog14 class]);
 	if (xdir)
 	{
 		xdir->filetype = g_xlog_mark;
@@ -2884,10 +3471,10 @@ xdir_wal_new (const char* _dirname)
 	return xdir;
 }
 
-XLogDir*
+XDir*
 xdir_snap_new (const char* _dirname)
 {
-	XLogDir* xdir = xdir_init ([XLogDir alloc], _dirname, [Snap12 class]);
+	XDir* xdir = xdir_init ([XDir alloc], _dirname, [XSnap14 class]);
 	if (xdir)
 	{
 		xdir->filetype = g_snap_mark;
@@ -2898,4 +3485,4 @@ xdir_snap_new (const char* _dirname)
 }
 @end
 
-register_source();
+register_source ()

@@ -3,11 +3,11 @@
 #
 # Primary port (where updates are accepted)
 primary_addr="", ro
-primary_port=0, ro
+primary_port=33000, ro
 
 # Secondary port (where only selects are accepted)
 secondary_addr="", ro
-secondary_port=0, ro
+secondary_port=33001, ro
 
 # warn about requests which take longer to process
 warn_cb_time=0.05, rw

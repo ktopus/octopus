@@ -41,8 +41,10 @@
 #import <tbuf.h>
 #import <net_io.h>
 #import <pickle.h>
-#import <log_io_recovery.h>
+
 #import <log_io.h>
+#import <log_io_recovery.h>
+
 #import <octopus.h>
 
 static const char help[] =
@@ -274,7 +276,7 @@ admin_dispatch(int fd, struct tbuf *rbuf)
 
 		action show_shard {
 			start(out);
-			[recovery shard_info:out];
+			[recovery_get () shard_info:out];
 			end(out);
 		}
 		action lua_exec {
@@ -340,7 +342,7 @@ admin_dispatch(int fd, struct tbuf *rbuf)
 		}
 
 		action save_snapshot {
-			int ret = [recovery fork_and_snapshot];
+			int ret = [recovery_get () fork_and_snapshot];
 
 			if (ret == 0)
 				ok(out);

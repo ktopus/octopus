@@ -1,30 +1,8 @@
 /*
- * Copyright (C) 2011, 2012, 2013, 2014, 2016 Mail.RU
- * Copyright (C) 2011, 2012, 2013, 2014, 2016 Yuriy Vostrikov
- *
- * Redistribution and use in source and binary forms, with or without
- * modification, are permitted provided that the following conditions
- * are met:
- * 1. Redistributions of source code must retain the above copyright
- *    notice, this list of conditions and the following disclaimer.
- * 2. Redistributions in binary form must reproduce the above copyright
- *    notice, this list of conditions and the following disclaimer in the
- *    documentation and/or other materials provided with the distribution.
- *
- * THIS SOFTWARE IS PROVIDED BY AUTHOR AND CONTRIBUTORS ``AS IS'' AND
- * ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
- * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
- * ARE DISCLAIMED.  IN NO EVENT SHALL AUTHOR OR CONTRIBUTORS BE LIABLE
- * FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
- * DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS
- * OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
- * HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
- * LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY
- * OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
- * SUCH DAMAGE.
+ * FIXME: данный файл будет удалён, пока используется для референса
  */
-#ifndef __LOG_IO_POR_H
-#define __LOG_IO_POR_H
+#ifndef LOG_IO_POR_H
+#define LOG_IO_POR_H
 
 #import <log_io_remote.h>
 #import <log_io_shard.h>
@@ -72,18 +50,16 @@
 		bool m_partial_replica_loading;
 
 		/**
-		 * @brief Номер, присвоенный последней созданной, но возможно ещё
-		 *        сохранённой записи
-		 *
-		 * Все новые записи получают следующий номер, основываясь на
-		 * приращении данного счётчика, чтобы гарантировать что @a scn
-		 * записей будут представлять собой монотонно возрастающую
-		 * последовательность.
-		 *
-		 * Счётчик @a scn шарда будет корректироваться по мере получения
-		 * подтверждения о сохранении записей в журнале по их @a scn.
+		 * @brief Серийный номер записи, которой соответствует текущее
+		 *        состояние шарда
 		 */
-		i64 wet_scn;
+		i64 scn;
+
+		/**
+		 * @brief Серийный номер, который должен быть присвоен новой
+		 *        записи в submit
+		 */
+		i64 ssn;
 
 		/**
 		 * @brief Значение счётчика записей, загруженных с мастера
@@ -107,10 +83,10 @@
 	}
 
 	/**
-	 * @name Реализация методов суперкласса Shard<Shard>
+	 * @name Реализация методов суперкласса Shard
 	 */
 	/** @{*/
-	-(id) init_id:(int)_shard_id scn:(i64)_scn sop:(const struct shard_op*)_sop dummy:(bool)_dummy;
+	-(id) init_with_id:(int)_id scn:(i64)_scn sop:(const struct shard_op*)_sop exec:(id<Executor>)_exec dummy:(bool)_dummy;
 	-(const char*) name;
 	-(bool) master;
 	-(bool) master_of_shard:(const char*)_name;

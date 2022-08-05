@@ -1,27 +1,5 @@
 /*
- * Copyright (C) 2010, 2011, 2012, 2013, 2014, 2016 Mail.RU
- * Copyright (C) 2010, 2011, 2012, 2013, 2014, 2016 Yuriy Vostrikov
- *
- * Redistribution and use in source and binary forms, with or without
- * modification, are permitted provided that the following conditions
- * are met:
- * 1. Redistributions of source code must retain the above copyright
- *    notice, this list of conditions and the following disclaimer.
- * 2. Redistributions in binary form must reproduce the above copyright
- *    notice, this list of conditions and the following disclaimer in the
- *    documentation and/or other materials provided with the distribution.
- *
- * THIS SOFTWARE IS PROVIDED BY AUTHOR AND CONTRIBUTORS ``AS IS'' AND
- * ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
- * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
- * ARE DISCLAIMED.  IN NO EVENT SHALL AUTHOR OR CONTRIBUTORS BE LIABLE
- * FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
- * DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS
- * OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
- * HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
- * LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY
- * OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
- * SUCH DAMAGE.
+ * FIXME: данный файл будет удалён, пока используется для референса
  */
 #include <sys/types.h>
 #include <sys/socket.h>
@@ -59,7 +37,7 @@ contains_full_row_v11 (const struct tbuf* _b)
 /**
  * @brief Дополнительный набор методов для XLogPuller
  */
-@interface XLogPuller (Helpers)
+@interface WLogPuller (Helpers)
 	/**
 	 * @brief Ожидание ответа от мастера с заданным таймаутом
 	 */
@@ -79,7 +57,7 @@ contains_full_row_v11 (const struct tbuf* _b)
 	-(int) replication_handshake:(void*)_hshake len:(size_t)_len;
 @end
 
-@implementation XLogPuller
+@implementation WLogPuller
 -(u32)
 version
 {
@@ -137,7 +115,17 @@ establish_connection
 
 	say_debug2 ("%s: connect", __func__);
 
-	struct tac_state s ={.daddr = feeder->addr, .ev = {.fd = -1}};
+	//
+	// Параметры соединения
+	//
+	struct tac_state s = {.daddr = feeder->addr, .ev = {.fd = -1}};
+
+	//
+	// В данной переменной будем запоминать событие, которое вернёт
+	// yield для передачи в повторный вызов tcp_async_connect, чтобы
+	// он мог определить пришло ли событие изменения состояния сокета
+	// или таймаут
+	//
 	ev_watcher* w = NULL;
 
 	//
@@ -176,11 +164,14 @@ establish_connection
 				return -1;
 
 			//
-			// Непонятный сбой соединения
+			// Непонятно почему нас разбудило не событие из tac_state (ev или timer)
 			//
 			case tac_alien_event:
 				assert (false);
 
+			//
+			// Успешное соединение
+			//
 			default:
 				break;
 		}
@@ -244,6 +235,9 @@ replication_handshake:(void*)_hshake len:(size_t)_hsize
 
 	//
 	// Формируем запрос к мастеру
+	//
+	// FIXME: здесь что-то странное, по идее до версии 12 у нас не было в IProto
+	//        указания шарда, то есть с версией 11 заголовок должен быть другим
 	//
 	struct iproto ireq = { .msg_code = MSG_REPLICA, .sync = 0, .data_len = _hsize };
 	tbuf_add_dup (req, &ireq);
@@ -401,7 +395,7 @@ handshake:(i64)_scn
 			goto err;
 	}
 
-	if ((version != g_default_version) && (version != g_version_11))
+	if ((version != g_version_11) && (version != g_version_12))
 	{
 		snprintf (errbuf, sizeof (errbuf), "unknown remote version");
 		goto err;
@@ -504,7 +498,7 @@ abort_recv
 fetch_row
 {
 	struct tbuf* buf = NULL;
-	switch (version)
+	switch (self->version)
 	{
 		case 12:
 		{
@@ -536,7 +530,7 @@ fetch_row
 			// Если полная запись ещё не загружена в буфер
 			//
 			if (!contains_full_row_v11 (&rbuf))
-					return NULL;
+				return NULL;
 
 			//
 			// Отрезаем полную запись из буфера в отдельный буфер
@@ -555,7 +549,8 @@ fetch_row
 		}
 
 		default:
-			assert (false);
+			panic ("unsupported remote version of feeder:%"PRIu32, version);
+			break;
 	}
 
 	struct row_v12* row = buf->ptr;
@@ -675,83 +670,4 @@ feeder_param_set_addr (struct feeder_param* _feeder, const char* _addr)
 	return false;
 }
 
-enum feeder_cfg_e
-feeder_param_fill_from_cfg (struct feeder_param* _param, struct octopus_cfg* _cfg)
-{
-	if (_cfg == NULL)
-		_cfg = &cfg;
-
-	memset (_param, 0, sizeof (*_param));
-
-	enum feeder_cfg_e e = 0;
-	if (!feeder_param_set_addr (_param, _cfg->wal_feeder_addr))
-	{
-		say_error ("replication feeder address wrong");
-		e |= FEEDER_CFG_BAD_ADDR;
-	}
-
-	if ((_cfg->wal_feeder_filter == NULL) || (*(_cfg->wal_feeder_filter) == 0))
-	{
-		_param->filter.name = NULL;
-	}
-	else if (strnlen (_cfg->wal_feeder_filter, REPLICATION_FILTER_NAME_LEN + 2) >= REPLICATION_FILTER_NAME_LEN)
-	{
-		say_error ("replication filter name too long");
-		e |= FEEDER_CFG_BAD_FILTER;
-	}
-	else
-	{
-		_param->filter.name = _cfg->wal_feeder_filter;
-	}
-
-	if (_cfg->replication_compat)
-	{
-		if (_param->filter.name != NULL)
-		{
-			say_error ("replication_compat is incompatible with wal_feeder_filter");
-			e |= FEEDER_CFG_BAD_VERSION;
-		}
-
-		_param->ver = 0;
-	}
-	else
-	{
-		if (_cfg->wal_feeder_filter_type != NULL)
-		{
-			if (strncasecmp (_cfg->wal_feeder_filter_type, "id", 4) == 0)
-				_param->filter.type = FILTER_TYPE_ID;
-			else if (strncasecmp (_cfg->wal_feeder_filter_type, "lua", 4) == 0)
-				_param->filter.type = FILTER_TYPE_LUA;
-			else if (strncasecmp (_cfg->wal_feeder_filter_type, "c", 4) == 0)
-				_param->filter.type = FILTER_TYPE_C;
-		}
-		else if (_param->filter.name == NULL)
-		{
-			_param->filter.type = FILTER_TYPE_ID;
-		}
-		else
-		{
-			_param->filter.type = FILTER_TYPE_LUA;
-		}
-
-		_param->filter.arg    = NULL;
-		_param->filter.arglen = 0;
-		if (_param->filter.type != FILTER_TYPE_ID)
-		{
-			if (_cfg->wal_feeder_filter_arg != NULL)
-			{
-				_param->filter.arg    = _cfg->wal_feeder_filter_arg;
-				_param->filter.arglen = strlen(_cfg->wal_feeder_filter_arg);
-			}
-		}
-
-		if ((_param->filter.type == FILTER_TYPE_ID) || (_param->filter.type == FILTER_TYPE_LUA && _param->filter.arg == NULL))
-			_param->ver = 1;
-		else
-			_param->ver = 2;
-	}
-
-	return e;
-}
-
-register_source ();
+register_source ()

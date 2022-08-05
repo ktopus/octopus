@@ -1,30 +1,8 @@
 /*
- * Copyright (C) 2010, 2011, 2012, 2013, 2014, 2016 Mail.RU
- * Copyright (C) 2010, 2011, 2012, 2013, 2014, 2016, 2017 Yuriy Vostrikov
- *
- * Redistribution and use in source and binary forms, with or without
- * modification, are permitted provided that the following conditions
- * are met:
- * 1. Redistributions of source code must retain the above copyright
- *    notice, this list of conditions and the following disclaimer.
- * 2. Redistributions in binary form must reproduce the above copyright
- *    notice, this list of conditions and the following disclaimer in the
- *    documentation and/or other materials provided with the distribution.
- *
- * THIS SOFTWARE IS PROVIDED BY AUTHOR AND CONTRIBUTORS ``AS IS'' AND
- * ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
- * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
- * ARE DISCLAIMED.  IN NO EVENT SHALL AUTHOR OR CONTRIBUTORS BE LIABLE
- * FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
- * DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS
- * OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
- * HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
- * LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY
- * OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
- * SUCH DAMAGE.
+ * FIXME: данный файл будет удалён, пока используется для референса
  */
-#ifndef __LOG_IO_REMOTE_H
-#define __LOG_IO_REMOTE_H
+#ifndef LOG_IO_REMOTE_H
+#define LOG_IO_REMOTE_H
 
 #include <config.h>
 
@@ -39,8 +17,13 @@
 #import <log_io.h>
 #import <log_io_puller.h>
 
+//
+// Здесь нам нужна реализация двух загрузчиков:
+//     1. реализующий загрузку начального состояния с заданного сервера
+//
+
 /**
- * @brief Загрузчик записей журнала с заданного мастера
+ * @brief Загрузчик записей журнала с заданного инстанса
  *
  * Загружает все записи журнала за один раз и завершает работу. Не
  * выполняется запись в локальный журнал.
@@ -48,16 +31,15 @@
 @interface XLogRemoteReader : Object
 	{
 		/**
-		 * @brief Реализация протокола RecoverRow для обработки загруженных
-		 *        данных
+		 * @brief Обработчик загруженных записей
 		 */
-		id<RecoverRow> m_recovery;
+		id<RecoveryRow> m_recovr;
 	}
 
 	/**
 	 * @brief Инициализация интерфейса обработки загруженных записей
 	 */
-	-(id) init_recovery:(id<RecoverRow>)_recovery;
+	-(id) init_recovery:(id<RecoveryRow>)_recovr;
 
 	/**
 	 * @brief Основной цикл загрузки записей журнала с мастера
@@ -91,7 +73,7 @@
 		/**
 		 * @brief Движок для загрузки записей журнала с мастера
 		 */
-		XLogPuller* m_puller;
+		WLogPuller* m_puller;
 
 		/**
 		 * @brief Сигнализатор изменения параметров соединения с мастером
@@ -102,13 +84,13 @@
 		/**
 		 * @brief Шард, для которого загружаются данные с мастера
 		 */
-		id<Shard> m_shard;
+		id<RecoveryRow> m_recovr;
 	}
 
 	/**
 	 * @brief Инициализация репликатора
 	 */
-	-(id) init_shard:(id<Shard>)_shard;
+	-(id) init_recovery:(id<RecoveryRow>)_recovr;
 
 	/**
 	 * @brief Останов и высвобождение ресурсов репликатора

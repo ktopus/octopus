@@ -1,30 +1,13 @@
-/*
- * Copyright (C) 2010, 2011, 2012, 2013, 2014, 2016 Mail.RU
- * Copyright (C) 2010, 2011, 2012, 2013, 2014, 2016, 2017 Yuriy Vostrikov
+/**
+ * @file
+ * @brief Модуль управления работой шардов
+ * @author Yuriy Vostrikov
+ * @author Sergey N. Yatskevich <syatskevich@gmail.com>
  *
- * Redistribution and use in source and binary forms, with or without
- * modification, are permitted provided that the following conditions
- * are met:
- * 1. Redistributions of source code must retain the above copyright
- *    notice, this list of conditions and the following disclaimer.
- * 2. Redistributions in binary form must reproduce the above copyright
- *    notice, this list of conditions and the following disclaimer in the
- *    documentation and/or other materials provided with the distribution.
- *
- * THIS SOFTWARE IS PROVIDED BY AUTHOR AND CONTRIBUTORS ``AS IS'' AND
- * ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
- * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
- * ARE DISCLAIMED.  IN NO EVENT SHALL AUTHOR OR CONTRIBUTORS BE LIABLE
- * FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
- * DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS
- * OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
- * HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
- * LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY
- * OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
- * SUCH DAMAGE.
+ * @copyright Mail.RU
  */
-#ifndef __LOG_IO_RECOVERY_H
-#define __LOG_IO_RECOVERY_H
+#ifndef LOG_IO_RECOVERY_H
+#define LOG_IO_RECOVERY_H
 
 #include <config.h>
 
@@ -37,129 +20,164 @@
 #include <iproto.h>
 
 #import <log_io.h>
-#import <log_io_writers.h>
-#import <log_io_reader.h>
-#import <log_io_shard.h>
-
-/**
- * @brief Перенастроить соединение с мастером заданного шарда
- *
- * @param _sid    идентификатор шарда
- * @param _shard  шард, для которого настраивается маршрутизация
- * @param _master имя инстанса, который является мастером для
- *                данного шарда
- */
-void update_route (int _sid, Shard* _shard, const char* _master);
-
-void shard_log (const char* _msg, int _id);
-
-@interface Recovery : Object<RecoveryState, RecoverRow>
-	{
-		XLogReader* reader;
-		bool initial_snap;
-		bool remote_loading;
-
-		ev_timer snapshot_timer;
-
-	@public
-		id<XLogWriter> writer;
-		bool snapshot_running;
-		struct rwlock snapshot_lock;
-		i64 last_snapshot_lsn;
-		struct mbox_void_ptr run_crc_mbox;
-		struct mbox_void_ptr rt_notify_mbox;
-		Class default_exec_class;
-	}
-
-	-(id) init;
-
-	/**
-	 * @brief Реализация интерфейса RecoveryState
-	 */
-	/** @{*/
-	-(i64) lsn;
-	-(i64) scn:(unsigned)_shard_id;
-	/** @}*/
-
-	/**
-	 * @brief Журнал для сохранения записей
-	 */
-	-(id<XLogWriter>) writer;
-
-	/**
-	 * @brief Вернуть интерфейс заданного шарда
-	 */
-	-(id<Shard>) shard:(int)_id;
-
-	/**
-	 * @brief Соединение с мастером заданного шарда
-	 */
-	-(struct iproto_egress*) proxy:(int)_id;
-
-	/**
-	 * @brief Глобальная блокировка шарда
-	 */
-	-(struct rwlock*) lock:(int)_id;
-
-	/**
-	 * @brief Создать шард заданного типа, запись в журнал не выполняется
-	 */
-	-(void) shard_create:(int)_id scn:(i64)_scn sop:(const struct shard_op*)_sop;
-
-	/**
-	 * @brief Создать шард для эмуляции пердыдущих версий octopus
-	 */
-	-(void) shard_create_dummy:(const struct row_v12*)_row;
-
-	-(void) shard_alter_type:(int)_id sop:(struct shard_op*)_sop;
-
-	-(void) shard_op_create:(int)_shard_id sop:(struct shard_op*)_sop;
-	-(void) shard_op_alter_peer:(int)_id sop:(struct shard_op*)_sop;
-	-(void) shard_op_alter_type:(int)_id type:(char)_type;
-
-	-(void) recover_row:(struct row_v12*)_r;
-	-(i64) load_from_local; /* load from local snap+wal */
-	-(int) load_from_remote;
-
-	-(void) simple:(struct iproto_service*)_service;
-	-(void) lock; /* lock wal_dir & snap_dir */
-
-	-(void) enable_local_writes;
-	-(void) configure_wal_writer:(i64)_lsn;
-
-	-(int) write_initial_state;
-	-(void) request_snapshot;
-	-(int) fork_and_snapshot;
-
-	-(const char*) status;
-	-(void) shard_info:(struct tbuf*)_buf;
-@end
-
-void fork_and_snapshot (va_list _ap);
-
-/* this method were exported for non-sharded configuration
- * (ie when only dummy shard #0)
- * It should be called in [executor wal_final_row] to setup
- * iproto_service for primary port, so some management
- * service commands will be registered */
-void set_recovery_service (struct iproto_service* _service);
-
-//@interface Recovery (Deprecated)
-//- (void) apply:(struct tbuf *)op tag:(u16)tag;
-//@end
-
-//@interface Recovery (Fold)
-//- (int) snapshot_fold;
-//@end
 
 //
-// FIXME: Разобраться
+// FIXME: Для удаления
 //
 extern i64 fold_scn;
 
-//
-// Для удаления
-//
-extern Recovery* recovery;
+/**
+ * @name Режимы работы инстанса
+ *
+ * FIXME: режим работы можно сменить только изменением конфигурации
+ *        с полной перезагрузкой инстанса. Это не совсем HOT STANDBY.
+ *        HOT STANDBY был бы, если бы можно было сменить режим "на лету".
+ */
+/** @{*/
+/**
+ * @brief Инстанс работает в обычном режиме
+ */
+static const int RCVR_MODE_NORMAL = 0;
+/**
+ * @brief Инстанс работает в режиме полной реплики с подгрузкой
+ *        данных из другого источника
+ */
+static const int RCVR_MODE_HOT_STANDBY = 1;
+/** @}*/
+
+/**
+ * @brief @a lsn последней записи локального журнала
+ *
+ * В случае невозможности определить текущий @a lsn возвращается 0.
+ */
+u64 rcvr_lsn ();
+
+/**
+ * @brief Текущий режим работы инстанса
+ */
+int rcvr_mode ();
+
+/**
+ * @brief Шард с заданым идентификатором
+ */
+id<Shard> rcvr_shard (u16 _sid);
+
+/**
+ * @brief Глобальный объект синхронизации для обработчиков запросов
+ *        для заданного шарда
+ */
+rwlock* rcvr_lock (u16 _sid);
+
+/**
+ * @brief Соединение с лидером для шарда с заданным идентификатором
+ */
+struct iproto_egress* rcvr_proxy (u16 _sid);
+
+/**
+ * @brief Удалить шард с заданным идентификатором из таблицы марштуризации
+ *
+ * Сам шард при этом из памяти не удаляется.
+ */
+void rcvr_shard_reset (u16 _sid);
+
+/**
+ * @brief Вывести данные по шарду в лог с заданным дополнительным
+ *        сообщением
+ */
+void rcvr_shard_log (u16 _sid, const char* _msg);
+
+/**
+ * @brief Создать пустой шард с записью в журнале для заданного модуля
+ *
+ * Данной функцией следует пользоваться с особой осторожностью, так как
+ * при запуске в распределённой конфигурации никогда не знаешь - есть
+ * уже такой шард где-то в кластере или нет. Разработчики модулей,
+ * десять раз подумайте, что вы делаете!
+ */
+id<Shard> rcvr_shard_create (u16 _sid, const char *_module);
+
+/**
+ * @brief Журнал для сохранения записей
+ */
+id<WLog> rcvr_wlog ();
+
+/**
+ * @brief Запуск рассылки текущей конфигурации шардов для шардов,
+ *        мастером которых является данный инстанс
+ */
+void rcvr_notify_force ();
+
+/**
+ * @brief Запросить сохранение снапшота
+ *
+ * По данной команде сохранение снапшота не запускается, а только
+ * планируется с некоторой задержкой для того, чтобы когда идут
+ * массированные запросы на сохранение снапшотов у нас не генерировалось
+ * их несметное количество. Поэтому если нет жёсткой необходимости
+ * попытаться сохранить снапшот как можно быстрее, то следует
+ * использовать эту функцию.
+ */
+void rcvr_snapshot_request ();
+
+/**
+ * @brief Запустить сброс снапшота немедленно
+ *
+ * Сброс снапшота выполняется в отдельном процессе с подвешиванием
+ * запустившей его нити в неблокирующем ожидании для того, чтобы не
+ * останавливать работу других нитей процесса.
+ *
+ * Перед запуском проверяется полная готовность всех шардов. Если
+ * шарды не готовы, то будет запрошен сброс снапшота позже с помощью
+ * rcvr_shapshot_request. Выход всех шардов в рабочее состояние
+ * нужно для того, чтобы не получить несогласованный снапшот, поскольку
+ * после его сброса в нём уже невозможно разделить шарды в рабочем и
+ * нерабочем состоянии и можно просто потерять часть данных не только
+ * при собственной перезагрузке, но и при запуске пустых фолловеров
+ * для начальной инициализации, так как они будут грузить данные с
+ * последнего доступного снапшота.
+ *
+ * Если запустить сброс снапшота в отдельном процессе не удалось, то
+ * будет запрошен сброс снапшота позже с помощью rcvr_shapshot_request.
+ *
+ * FIXME: можно записывать в снапшот текущее состояние шарда, однако
+ *        на мой взгляд от такого снапшота всё равно больше вреда, чем
+ *        пользы, так как админы будут путаться, какие снапшоты у них
+ *        нормальные, а какие неполные и могут почистить важные данные.
+ */
+void rcvr_snapshot_run ();
+
+/**
+ * @brief Регистрация сервисов для работы модуля recovery
+ *
+ * Данную функцию следует вызывать из процедуры финализации запуска
+ * модуля recovery, передаваемую в rcvr_run.
+ *
+ * FIXME: конвертация данных в мультишардинговую конфигурацию -
+ *        по ключу, отдельной утилитой с перезагрузкой в новый
+ *        кластер, так как есть сейчас - внешней командой. Вопрос
+ *        здесь так как от ответа зависит какие сервисы в каком
+ *        режиме регистрировать.
+ */
+void rcvr_services (struct iproto_service* _s);
+
+/**
+ * @brief Запуск модуля recovery в работу
+ *
+ * @param[in] _finalize процедура, которая будет вызвана в конце запуска
+ *                      модуля recovery
+ * @param[in] _data     данные, которые будут переданы в процедуру
+ *                      @a _finalize
+ *
+ * После завершения загрузки данных будет вызвана процедура @a _finalize
+ * с передачей ей в качестве параметра @a _data.
+ *
+ * В процессе работы данной процедуры будут созданы необходимые шарды,
+ * загружены локальные данные и шарды будут запущены в работу.
+ *
+ * Данная процедура делает минимальную необходимую настройку в синхронном
+ * режиме и запускает нить для загрузки данных, чтобы как можно быстрее
+ * отпустить управление основной нити для перехода в цикл обработки событий.
+ */
+void rcvr_run (void (*_finalize) (void*), void* _data);
 
 #endif

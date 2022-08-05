@@ -104,56 +104,139 @@ struct iproto *iproto_rbuf_req(struct netmsg_io *io)
 }
 
 void
-iproto_worker(va_list ap)
+iproto_worker (va_list _ap)
 {
-	struct iproto_service *service = va_arg(ap, typeof(service));
-	struct worker_arg a;
+	struct iproto_service* service = va_arg (_ap, struct iproto_service*);
 
-	for (;;) {
-		SLIST_INSERT_HEAD(&service->workers, fiber, worker_link);
+	//
+	// Placeholder для хранения текущих аргументов для воркера
+	//
+	struct worker_arg warg;
+	for (;;)
+	{
+		//
+		// Добавляем себя в список свободных воркеров для обслуживания
+		// запросов
+		//
+		SLIST_INSERT_HEAD (&service->workers, fiber, worker_link);
 
-		memcpy(&a, yield(), sizeof(a));
-		size_t req_size = sizeof(struct iproto) + a.r->data_len;
-		a.r = memcpy(palloc(fiber->pool, req_size), a.r, req_size);
-		fiber->ushard = a.r->shard_id;
-		netmsg_io_retain(a.io);
+		//
+		// Повисаем на ожидании передачи нам управления с заданными
+		// аргументами от нити приёма запросов от клиентов
+		//
+		// После получения управления копируем переданный нам
+		// аргумент в placeholder
+		//
+		memcpy (&warg, yield (), sizeof (warg));
 
-		struct rwlock* lock = [recovery lock:a.r->shard_id];
-		if ((a.ih->flags & IPROTO_WLOCK) == 0)
-			rlock (lock);
-		else
+		//
+		// Копируруем себе в пул нити полученный запрос
+		//
+		size_t req_size = sizeof (struct iproto) + warg.r->data_len;
+		warg.r = memcpy (palloc (fiber->pool, req_size), warg.r, req_size);
+
+		//
+		// Делаем текущим шардом нити шард, к которому отправлен запрос
+		//
+		fiber->ushard = warg.r->shard_id;
+
+		//
+		// Захватываем себе ввод/вывод, чтобы его не удалили в процессе
+		// обработки запроса
+		//
+		netmsg_io_retain (warg.io);
+
+		//
+		// Синхронизируемся с другими нитями, которые работают с данным
+		// шардом в зависимости от флагов обработчика либо в исключительном
+		// режиме, либо в режиме разделения доступа
+		//
+		struct rwlock* lock = rcvr_lock (warg.r->shard_id);
+		if (warg.ih->flags&IPROTO_WLOCK)
 			wlock (lock);
-#if CFG_warn_cb_time
-		ev_tstamp start = ev_time();
-#endif
-		@try {
-			a.ih->cb(&a.io->wbuf, a.r);
-		}
-		@catch (Error *e) {
-			/* FIXME: where is no way to rollback modifications of wbuf.
-			   cb() must not throw any exceptions after it modified wbuf */
+		else
+			rlock (lock);
 
-			iproto_error(&a.io->wbuf, a.r, exc_rc(e), e->reason);
+#if CFG_warn_cb_time
+		//
+		// Обновляем текущее время цикла обработки событий
+		//
+		ev_now_update ();
+
+		//
+		// Засекаем время начала работы обработчика запроса
+		//
+		ev_tstamp start = ev_now ();
+#endif
+
+		@try
+		{
+			//
+			// Запускаем обработчик запроса
+			//
+			warg.ih->cb (&warg.io->wbuf, warg.r);
+		}
+		@catch (Error* e)
+		{
+			//
+			// Пишем в выходной буфер сообщение об ошибке для передачи клиенту
+			//
+			// У нас здесь нет возможности откатить изменения, сделанные
+			// обработчиком в warg.io->wbuf, поэтому на обработчики накладывается
+			// ограничение - все исключения при ошибках должны быть выброшены
+			// до того, как обработчик начнёт писать в буфер данные для передачи
+			// клиенту
+			//
+			iproto_error (&warg.io->wbuf, warg.r, exc_rc (e), e->reason);
 			[e release];
 		}
+
 #if CFG_warn_cb_time
-		if (ev_time() - start > cfg.warn_cb_time)
-			say_warn("too long IPROTO:%i %.3f sec", a.r->msg_code, ev_now() - start);
+		//
+		// Обновляем текущее время цикла обработки событий
+		//
+		ev_now_update ();
+
+		//
+		// Если время работы обработчика превышает верхний предел, заданный в
+		// конфигурации, то выводим предупреждение в лог
+		//
+		if ((ev_now () - start) > cfg.warn_cb_time)
+			say_warn ("too long IPROTO:%i %.3f sec", warg.r->msg_code, ev_now () - start);
 #endif
 
-		if (a.io->fd >= 0 && a.io->prepare_link.le_prev == NULL) {
-			LIST_INSERT_HEAD(&service->prepare, a.io, prepare_link);
-			ev_io_start(&a.io->out);
+		//
+		// Если открыт сокет соединения с клиетом, то переводим ввод/вывод для
+		// передачи данных, накопленных в args.io->wbuf, клиенту
+		//
+		if ((warg.io->fd >= 0) && (warg.io->prepare_link.le_prev == NULL))
+		{
+			LIST_INSERT_HEAD (&service->prepare, warg.io, prepare_link);
+			ev_io_start (&warg.io->out);
 		}
 
-		if ((a.ih->flags & IPROTO_WLOCK) == 0)
-			runlock(lock);
+		//
+		// Освобождаем блокировку
+		//
+		if (warg.ih->flags&IPROTO_WLOCK)
+			wunlock (lock);
 		else
-			wunlock(lock);
-		netmsg_io_release(a.io);
+			runlock (lock);
+
+		//
+		// Освобождаем захваченную ссылку на ввод/вывод
+		//
+		netmsg_io_release (warg.io);
+
+		//
+		// Сбрасываем идентификатор текущего шарда
+		//
 		fiber->ushard = -1;
 
-		fiber_gc();
+		//
+		// Чистим память нити обработки запроса
+		//
+		fiber_gc ();
 	}
 }
 
@@ -441,7 +524,7 @@ classify (struct iproto_ingress_svc* _io, struct iproto* _msg)
 		//
 		// Проверяем идентификатор шарда
 		//
-		if (msg->shard_id >= MAX_SHARD)
+		if (msg->shard_id >= MAX_SHARDS)
 			return error (_io, msg, ERR_CODE_NONMASTER, "no such shard");
 
 		//
@@ -452,14 +535,14 @@ classify (struct iproto_ingress_svc* _io, struct iproto* _msg)
 		//
 		// Шард и его мастер
 		//
-		id<Shard>             shard = [recovery shard:msg->shard_id];
-		struct iproto_egress* proxy = [recovery proxy:msg->shard_id];
+		id<Shard>             shard = rcvr_shard (msg->shard_id);
+		struct iproto_egress* proxy = rcvr_proxy (msg->shard_id);
 
 		//
-		// Если шард находится в состоянии загрузки или у него нет
-		// обработчика, то блокируем локальную обработку команды
+		// Если шард не находится в стабильном состоянии, то блокируем локальную
+		// обработку команды а всех перенаправляем на лидер
 		//
-		if (shard && ([shard is_loading] || ![shard executor]))
+		if (shard && ([[shard executor] state] != SHARD_STATE_VALID))
 			shard = nil;
 
 		//
@@ -519,7 +602,7 @@ classify (struct iproto_ingress_svc* _io, struct iproto* _msg)
 			// сообщаем, что команда не может быть выполнена, так как инстанс находится
 			// в режиме "только-чтение"
 			//
-			if (!recovery->writer)
+			if (!rcvr_wlog ())
 				return error (_io, msg, ERR_CODE_NONMASTER, "master is readonly");
 		}
 

@@ -38,11 +38,12 @@
 
 #include <iproto_def.h>
 
-#define MSG_PING	0xff00
-#define MSG_REPLICA	0xff01
-#define MSG_SHARD	0xff02
-#define MSG_IPROXY	0xff03
-#define MSG_SHARD_RT	0xff04
+#define MSG_PING 0xff00
+#define MSG_REPLICA 0xff01
+#define MSG_SHARD_ALTER 0xff02
+#define MSG_IPROXY 0xff03
+#define MSG_SHARD_RT 0xff04
+#define MSG_SHARD_CREATE 0xff05
 
 /**
  * @brief Получение заголовка запроса из буфера
@@ -133,15 +134,90 @@ SLIST_HEAD(iproto_egress_list, iproto_egress);
 
 void iproto_ping(struct netmsg_head *h, struct iproto *r);
 
-@class Shard;
+//@class Shard;
 @protocol Shard;
 
-enum { IPROTO_NONBLOCK = 1, IPROTO_LOCAL = 2, IPROTO_ON_MASTER = 4, IPROTO_DROP_ERROR = 8,
-       IPROTO_WLOCK = 16};
-typedef void (*iproto_cb)(struct netmsg_head *, struct iproto *);
-struct iproto_handler {
+/**
+ * @brief Флаги запросов для регистрации
+ */
+enum
+{
+	/**
+	 * @brief Обработчик запроса никогда не будет переходить в режим
+	 *        ожидания события
+	 *
+	 * Данные обработчики никогда не ожидают никаких событий пока не сделают
+	 * всю работу, поэтому их нет смысла запускать в отдельных нитях "обработчиках".
+	 * Маркировка таких обработчиков как @a IPROTO_NONBLOCK запускает обработку
+	 * запросов непосредственно в основной нити обработки запросов для максимальной
+	 * скорости выполнения.
+	 */
+	IPROTO_NONBLOCK = 1,
+
+	/**
+	 * @brief Запрос может быть обработан только локально на данном инстансе
+	 *        и не должен проксироваться
+	 */
+	IPROTO_LOCAL = 2,
+
+	/**
+	 * @brief Запрос может быть обработан только лидером шарда
+	 *
+	 * Если данный инстанс не является лидером, запрос не помечен как
+	 * @a IPROTO_LOCAL и у шарда на данном инстансе открыто соединение
+	 * с лидером, то запрос будет переслан на лидер шарда и клиенту
+	 * будет возвращён от него ответ.
+	 */
+	IPROTO_ON_MASTER = 4,
+
+	/**
+	 * @brief Если данный флаг установлен, то клиентам не будут отправлятся
+	 *        ошибки обработки запроса
+	 *
+	 * Речь идёт только об ошибках, которые обнаружены до запуска обработчика
+	 * запроса. Ошибки, которые обнаружил сам обработчик будут отправляться
+	 * всегда.
+	 *
+	 * FIXME: Данный флаг используется только для регистрации обработчиков
+	 *        запросов протокола Raft. Разобраться, зачем и насколько он
+	 *        нужен. Скорее всего от него можно отказаться, так как сейчас
+	 *        в протоколе Raft обрабатываются все ошибки.
+	 */
+	IPROTO_DROP_ERROR = 8,
+
+	/**
+	 * @brief Выполнение запросов к шарду в разделяемом или искючительном
+	 *        режиме
+	 *
+	 * Если данный флаг установлен, то перед запуском обработчика будет
+	 * захвачена исключительная блокировка шарда, если нет - разделяемая.
+	 */
+	IPROTO_WLOCK = 16
+};
+
+/**
+ * @brief Тип обработчика запросов
+ */
+typedef void (*iproto_cb)(struct netmsg_head*, struct iproto*);
+
+/**
+ * @brief Структура для регистрации запроса
+ */
+struct iproto_handler
+{
+	/**
+	 * @brief Обработчик запросов
+	 */
 	iproto_cb cb;
+
+	/**
+	 * @brief Флаги обработчика
+	 */
 	int flags;
+
+	/**
+	 * @brief Код запроса, по которому будет выбираться данный обработчик
+	 */
 	int code;
 };
 
@@ -166,7 +242,7 @@ struct iproto_service {
 };
 void iproto_service(struct iproto_service *service, const char *addr);
 void iproto_service_info(struct tbuf *out, struct iproto_service *service);
-void iproto_worker(va_list ap);
+void iproto_worker(va_list _ap);
 #define SERVICE_DEFAULT_CAPA 0x100
 void service_set_handler(struct iproto_service *s, struct iproto_handler h);
 static inline struct iproto_handler *service_find_code(struct iproto_service *s, int code)
@@ -231,11 +307,24 @@ struct iproto *iproto_rbuf_req(struct netmsg_io *io);
 extern struct iproto_ingress *blackhole_ingress;
 extern struct iproto_mbox *blackhole_mbox;
 
+/**
+ * @brief Отправить сообщение заданному инстансу
+ */
+u32 iproto_mbox_send (struct iproto_mbox* _mbox, struct iproto_egress* _peer, const struct iproto* _msg, const struct iovec* _iov, int _iovcnt);
 
-u32 iproto_mbox_send(struct iproto_mbox *mbox, struct iproto_egress *peer,
-		     const struct iproto *msg, const struct iovec *iov, int iovcnt);
-int iproto_mbox_broadcast(struct iproto_mbox *mbox, struct iproto_egress_list *group,
-			  const struct iproto *msg, const struct iovec *iov, int iovcnt);
+/**
+ * @brief Отправить сообщение списку инстансов, заданному в виде @a iproto_egress_list
+ */
+int iproto_mbox_broadcast (struct iproto_mbox* _mbox, struct iproto_egress_list* _peers,
+						   const struct iproto* _msg, const struct iovec* _iov, int _iovcnt);
+
+/**
+ * @brief Отправить сообщение списку инстансов, заданному в виде массива @a iproto_egress
+ *        с заданным размером
+ */
+int iproto_mbox_broadcast2 (struct iproto_mbox* _mbox, struct iproto_egress** _peers, i8 _peers_count,
+							const struct iproto* _msg, const struct iovec* _iov, int _iovcnt);
+
 void iproto_mbox_wait_all(struct iproto_mbox *mbox, ev_tstamp timeout);
 
 struct iproto *iproto_sync_send(struct iproto_egress *peer,

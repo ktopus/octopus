@@ -39,24 +39,58 @@ struct tbuf {
 	struct palloc_pool *pool;
 };
 
-#define TBUF(d, l, p) (struct tbuf){ .free = 0, .ptr = (char *)(d), .end = (char *)(d) + (l), .pool = (p) }
+/**
+ * @brief Инициализация объявления буфера с пулом памяти и заданным
+ *        началом и размером блока памяти
+ *
+ * Следует использовать всегда, когда объявляется переменная буфер для
+ * чтения данных из блока памяти или когда объявляется буфер для записи,
+ * который не предполагается возвращать как результат работы процедуры.
+ *
+ * При объявлении буфера для записи как правило используется конструкция:
+ * @code
+ *     struct tbuf buf = TBUF (NULL, 0, pool);
+ * @endcode
+ *
+ * При объявлении буфера для чтения:
+ * @code
+ *     struct tbuf buf = TBUF (data, data_len, NULL);
+ * @endcode
+ */
+#define TBUF(d, l, p) /*(struct tbuf)*/{ .free = 0, .ptr = (char *)(d), .end = (char *)(d) + (l), .pool = (p) }
 
-static inline int __attribute__((pure)) tbuf_len(const struct tbuf *b)
+/**
+ * @brief Текущий размер данных в буфере
+ */
+static inline int __attribute__((pure)) tbuf_len (const struct tbuf* _b)
 {
 #ifdef TBUF_PARANOIA
-	assert(b != NULL);
-	assert(b->end >= b->ptr);
+	assert (_b != NULL);
+	assert (_b->end >= _b->ptr);
 #endif
-	return b->end - b->ptr;
+	return _b->end - _b->ptr;
 }
-static inline int __attribute__((pure)) tbuf_size(const struct tbuf *b)
+
+/**
+ * @brief Общий размер блока памяти в буфере с учётом данных и оставшегося
+ *        свободного места
+ *
+ * С учётом того, что при чтении данных из буфера @a _b->ptr корректируется,
+ * то данная функция возвращает не общий размер памяти изначально распределённой
+ * в буфере
+ */
+static inline int __attribute__((pure)) tbuf_size (const struct tbuf* _b)
 {
 #ifdef TBUF_PARANOIA
-	assert(b != NULL);
+	assert(_b != NULL);
 #endif
-	return b->end - b->ptr + b->free;
+	return _b->end - _b->ptr + _b->free;
 }
-static inline int __attribute__((pure)) tbuf_free(const struct tbuf *b)
+
+/**
+ * @brief Размер свободной обрасти буфера
+ */
+static inline int __attribute__((pure)) tbuf_free (const struct tbuf* b)
 {
 #ifdef TBUF_PARANOIA
 	assert(b != NULL);
@@ -64,7 +98,15 @@ static inline int __attribute__((pure)) tbuf_free(const struct tbuf *b)
 	return b->free;
 }
 
-struct tbuf *tbuf_alloc(struct palloc_pool *pool);
+/**
+ * @brief Распределить буфер в заданном пуле памяти и настроить его на
+ *        работу с ним
+ *
+ * Данную функцию следует использовать, когда распределяется буфер для
+ * записи, который предполагается вернуть в качестве результата.
+ */
+struct tbuf* tbuf_alloc (struct palloc_pool* _pool);
+
 void tbuf_ensure_resize(struct tbuf *e, size_t bytes_required);
 int tbuf_enough(struct tbuf* _e, size_t _required);
 static __attribute__((always_inline)) inline void

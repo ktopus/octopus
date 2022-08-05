@@ -1,30 +1,13 @@
-/*
- * Copyright (C) 2015 Mail.RU
- * Copyright (C) 2015 Yuriy Vostrikov
+/**
+ * @file
+ * @brief Модуль расчёта и проверки накопительных контрольных сумм
+ * @author Yuriy Vostrikov
+ * @author Sergey N. Yatskevich <syatskevich@gmail.com>
  *
- * Redistribution and use in source and binary forms, with or without
- * modification, are permitted provided that the following conditions
- * are met:
- * 1. Redistributions of source code must retain the above copyright
- *    notice, this list of conditions and the following disclaimer.
- * 2. Redistributions in binary form must reproduce the above copyright
- *    notice, this list of conditions and the following disclaimer in the
- *    documentation and/or other materials provided with the distribution.
- *
- * THIS SOFTWARE IS PROVIDED BY AUTHOR AND CONTRIBUTORS ``AS IS'' AND
- * ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
- * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
- * ARE DISCLAIMED.  IN NO EVENT SHALL AUTHOR OR CONTRIBUTORS BE LIABLE
- * FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
- * DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS
- * OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
- * HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
- * LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY
- * OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
- * SUCH DAMAGE.
+ * @copyright Mail.RU
  */
-#ifndef __LOG_IO_RUN_CRC_H
-#define __LOG_IO_RUN_CRC_H
+#ifndef LOG_IO_RUN_CRC_H
+#define LOG_IO_RUN_CRC_H
 
 #include <config.h>
 #include <iproto.h>
@@ -35,12 +18,12 @@
 struct run_crc_entry
 {
 	/**
-	 * @brief SCN до которого рассчитана данная контрольная сумма
+	 * @brief @a ssn до которого рассчитана данная контрольная сумма
 	 */
-	i64 scn;
+	u64 ssn;
 
 	/**
-	 * @brief Значение контрольной суммы
+	 * @brief Значение накопленной контрольной суммы
 	 */
 	u32 value;
 } __attribute__((packed));
@@ -48,7 +31,7 @@ struct run_crc_entry
 /**
  * @brief История расчёта/сверки контрольных сумм
  */
-struct run_crc
+struct run_crc_log
 {
 	/**
 	 * @brief Кольцевой буфер для хранения расчитанных контрольных сумм
@@ -77,12 +60,11 @@ struct run_crc
 /**
  * @brief Добавить к ранее расчитанной контрольной сумме новые данные
  *
- * @param[inout] _crc указатель на контрольную сумму
- * @param[in] _tag тэг записи
- * @param[in] _data данные по которым считается контрольная сумма
+ * @param[inout] _crc указатель на накопленную контрольную сумму
  * @param[in] _len размер данных
+ * @param[in] _data данные по которым считается контрольная сумма
  */
-void run_crc_calc (u32* _crc, u16 _tag, const void* _data, int _len);
+void run_crc_calc (u32* _crc, u32 _len, const void* _data);
 
 /**
  * @brief Сохранить запись в истории расчёта/сверки контрольных сумм
@@ -90,7 +72,7 @@ void run_crc_calc (u32* _crc, u16 _tag, const void* _data, int _len);
  * @param[inout] _run_crc история расчёта/сверки контрольных сумм
  * @param[in] _entry новая запись, которую надо сохранить в истории
  */
-void run_crc_record (struct run_crc* _run_crc, struct run_crc_entry _entry);
+void run_crc_record (struct run_crc_log* _run_crc_log, struct run_crc_entry _entry);
 
 /**
  * @brief Выполнить проверку контрольной суммы, сохранённой в журнале по
@@ -99,18 +81,18 @@ void run_crc_record (struct run_crc* _run_crc, struct run_crc_entry _entry);
  * @param[inout] _run_crc история расчёта/сверки контрольных сумм
  * @param[in] _buf запись о контрольной сумме их журнала
  */
-void run_crc_verify (struct run_crc* _run_crc, struct tbuf* _buf);
+void run_crc_verify (struct run_crc_log* _run_crc_log, u32 _len, const void* _data);
 
 /**
  * @brief Время, прошедшее с момента последней сверки накопленной
  *        контрольной суммы
  */
-ev_tstamp run_crc_lag (struct run_crc* _run_crc);
+ev_tstamp run_crc_lag (struct run_crc_log* _run_crc_log);
 
 /**
  * @brief Статус сверки накопленных контрольных сумм в текстовом
  *        представлении
  */
-const char* run_crc_status (struct run_crc* _run_crc);
+const char* run_crc_status (struct run_crc_log* _run_crc_log);
 
 #endif

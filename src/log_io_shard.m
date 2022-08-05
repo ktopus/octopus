@@ -1,27 +1,5 @@
 /*
- * Copyright (C) 2010, 2011, 2012, 2013, 2014, 2016 Mail.RU
- * Copyright (C) 2010, 2011, 2012, 2013, 2014, 2016 Yuriy Vostrikov
- *
- * Redistribution and use in source and binary forms, with or without
- * modification, are permitted provided that the following conditions
- * are met:
- * 1. Redistributions of source code must retain the above copyright
- *    notice, this list of conditions and the following disclaimer.
- * 2. Redistributions in binary form must reproduce the above copyright
- *    notice, this list of conditions and the following disclaimer in the
- *    documentation and/or other materials provided with the distribution.
- *
- * THIS SOFTWARE IS PROVIDED BY AUTHOR AND CONTRIBUTORS ``AS IS'' AND
- * ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
- * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
- * ARE DISCLAIMED.  IN NO EVENT SHALL AUTHOR OR CONTRIBUTORS BE LIABLE
- * FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
- * DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS
- * OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
- * HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
- * LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY
- * OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
- * SUCH DAMAGE.
+ * FIXME: данный файл будет удалён, пока используется для референса
  */
 #import <util.h>
 #import <iproto.h>
@@ -29,6 +7,7 @@
 #import <tbuf.h>
 
 #import <cfg/defs.h>
+#import <octopus.h>
 
 #import <log_io.h>
 #import <log_io_remote.h>
@@ -66,9 +45,9 @@ is_dummy
 }
 
 -(bool)
-is_loading
+is_ready
 {
-	return loading;
+	return !loading && executor && [executor is_ready];
 }
 
 -(id<Executor>)
@@ -137,38 +116,40 @@ release
 -(id)
 free
 {
+	assert (rcvr_shard (self->id) == self);
+
 	[(id)executor free];
 
-	if ([recovery shard:self->id] == self)
+	//
+	// Убираем себя из таблицы маршрутизации
+	//
+	rcvr_shard_reset (self->id);
+
+	//
+	// Отсылаем журналу сообщение, что отслеживать состояние данного
+	// шарда и писать его в заголовки файлов журналов на данном
+	// инстансе больше не нужно
+	//
+	// Здесь журнал не разрываем - это сделает его мастер у себя, когда
+	// будет сбрасывать снапшот после удаления шарда у себя
+	//
+	if (rcvr_wlog ())
 	{
-		update_route (self->id, nil, NULL);
+		struct row_v12* row = control_row (self->id, wlog_scn|TAG_SYS, fiber->pool);
+
+		struct wlog_pack pack;
+		[rcvr_wlog () pack_prepare:&pack];
+		[rcvr_wlog () pack_append:&pack row:row];
+		const struct wlog_reply* reply = [rcvr_wlog () pack_submit:&pack];
 
 		//
-		// Отсылаем журналу сообщение, что отслеживать состояние данного
-		// шарда и писать его в заголовки файлов журналов на данном
-		// инстансе больше не нужно
+		// Запись всегда должна быть успешна, так как это команда
 		//
-		if ([recovery writer])
-		{
-			struct row_v12 row;
-			memset (&row, 0, sizeof (row));
-			row.shard_id = self->id;
-
-			struct wal_pack pack;
-			[[recovery writer] wal_pack_prepare:&pack];
-			[[recovery writer] wal_pack_append:&pack row:&row];
-			[[recovery writer] wal_pack_append:&pack data:NULL len:0];
-			const struct wal_reply* reply = [[recovery writer] wal_pack_submit:&pack];
-
-			//
-			// Запись всегда должна быть успешна
-			//
-			(void)reply;
-			assert ((reply->row_count == 1) && (reply->lsn == -1) && (reply->scn == -1));
-		}
-
-		shard_log ("removed", self->id);
+		if (!reply || (reply->row_count != 1))
+			panic ("can't reset shard scn in wlog");
 	}
+
+	rcvr_shard_log ("removed", self->id);
 
 	return [super free];
 }
@@ -183,7 +164,7 @@ set_executor:(id)_executor
 }
 
 -(id)
-init_id:(int)_shard_id scn:(i64)_scn sop:(const struct shard_op*)_sop dummy:(bool)_dummy
+init_with_id:(int)_id scn:(i64)_scn sop:(const struct shard_op*)_sop dummy:(bool)_dummy;
 {
 	[super init];
 
@@ -192,13 +173,22 @@ init_id:(int)_shard_id scn:(i64)_scn sop:(const struct shard_op*)_sop dummy:(boo
 	//
 	assert (_dummy || cfg.hostname);
 
+	//
+	// Проверяем, что модуль управления состоянием, который пришёл
+	// по сети доступен в данном инстансе octopus
+	//
+	if (!module (_sop->mod_name))
+		iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "bad mod name '%s'", _sop->mod_name);
+
 	m_rc          = 1;
 	loading       = true;
-	self->id      = _shard_id;
+	self->id      = _id;
 	scn           = _scn;
-	m_run_crc_log = _sop->run_crc_log;
-	m_type        = _sop->type;
+	m_run_crc_log = _sop->run_crc;
+	m_type        = _sop->mode;
 	dummy         = _dummy;
+
+	strncpy (mod_name, _sop->mod_name, sizeof (mod_name));
 
 	for (int i = 0; i < nelem (_sop->peer); ++i)
 	{
@@ -206,17 +196,13 @@ init_id:(int)_shard_id scn:(i64)_scn sop:(const struct shard_op*)_sop dummy:(boo
 			break;
 
 		//
-		// FIXME: это данные из сети
+		// FIXME: это данные из сети, надо проверить хотя бы по
+		//        конфигурации
 		//
 		strncpy (peer[i], _sop->peer[i], sizeof (peer[i]));
 	}
 
-	//
-	// Проверяем, что класс движка управления данными, который пришёл
-	// из сети доступен в данном инстансе octopus
-	//
-	if (!objc_lookUpClass (_sop->mod_name))
-		iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "bad mod name '%s'", _sop->mod_name);
+	executor = module (mod_name)->create (self);
 
 	return self;
 }
@@ -251,21 +237,24 @@ alter:(struct shard_op*)_sop
 }
 
 -(struct shard_op*)
-snapshot_header
+sop:(size_t)_aux_len
 {
-	static struct shard_op sop;
+	//
+	// Распределяем память под базовую конфигурацию плюс запрошенную
+	// дополнительную память
+	//
+	struct shard_op* sop = p0alloc (fiber->pool, sizeof (sop) + _aux_len);
 
-	memset (&sop, 0, sizeof (sop));
-	sop.ver         = 0;
-	sop.type        = m_type;
-	sop.row_count   = [executor snapshot_estimate];
-	sop.run_crc_log = m_run_crc_log;
-	strncpy (sop.mod_name, [[(id)executor class] name], 16);
-
+	sop->ver         = 0;
+	sop->mode        = m_type;
+	sop->row_count   = [executor snapshot_estimate];
+	sop->run_crc_log = m_run_crc_log;
+	strncpy (sop->mod_name, mod_name, sizeof (mod_name));
 	for (int i = 0; i < nelem (peer) && peer[i]; ++i)
-		strncpy (sop.peer[i], peer[i], sizeof (sop.peer[i]));
+		strncpy (sop->peer[i], peer[i], sizeof (sop->peer[i]));
+	sop->aux_len = _aux_len;
 
-	return &sop;
+	return sop;
 }
 
 -(const struct row_v12*)
@@ -300,29 +289,37 @@ submit_run_crc
 	//
 	// Буфер для создания записи о конрольной сумме в журнале
 	//
-	struct tbuf* b = tbuf_alloc (fiber->pool);
+	struct tbuf b = TBUF (0, NULL, fiber->pool);
+
+	//
+	// Сразу резервируем нужный объём памяти, чтобы лишний раз её
+	// не перераспределять
+	//
+	tbuf_ensure (&b, sizeof (self->m_commited->ssn) + 2*sizeof (self->m_run_crc));
 
 	//
 	// Добавляем в буфер текущий @a scn шарда (до него просчитана
 	// контрольная сумма)
 	//
-	tbuf_append (b, &scn, sizeof (scn));
+	tbuf_append (&b, &self->m_commited->ssn, sizeof (self->m_commited->ssn));
 
 	//
 	// Добавляем в запись накопленную контрольную сумму
 	//
-	tbuf_append (b, &m_run_crc_log, sizeof (m_run_crc_log));
+	tbuf_append (&b, &self->m_run_crc, sizeof (self->m_run_crc));
 
 	//
-	// Добаляем пустышку
+	// Добавляем пустышку в качестве алгоритма расчёта контрольной суммы.
+	// Это задел на будущее, если появятся разные алгоритмы контроля, пока
+	// нам хватает CRC32
 	//
-	typeof(m_run_crc_log) run_crc_mod = 0;
-	tbuf_append (b, &run_crc_mod, sizeof (run_crc_mod));
+	typeof(self->m_run_crc) run_crc_mod = 0;
+	tbuf_append (&b, &run_crc_mod, sizeof (run_crc_mod));
 
 	//
-	// Сбрасываем запись о контрольной сумме на диск
+	// Данная запись является "обычной" записью журнала
 	//
-	return [self submit:b->ptr len:tbuf_len(b) tag:run_crc|TAG_SYS];
+	return [self submit:run_crc|TAG_WLOG len:tbuf_len (b) data:b->ptr];
 }
 
 -(void)
@@ -360,25 +357,14 @@ run_crc_verify:(struct tbuf*) _buf
 }
 
 -(void)
-status_update:(const char *)fmt, ...
+status_update:(const char *)_status
 {
-	char buf[sizeof (m_status_buf)];
-
-	va_list ap;
-	va_start (ap, fmt);
-	vsnprintf (buf, sizeof (buf), fmt, ap);
-	va_end(ap);
-
-	if (strcmp (buf, m_status_buf) == 0)
-		return;
-
-	shard_log (buf, self->id);
-
 	strncpy (m_status_buf, buf, sizeof (m_status_buf));
-	m_status_buf[sizeof (m_status_buf) - 1] = '\0';
-	title (NULL);
+	rcvr_shard_log (m_status_buf, self->id);
 
 	[executor status_changed];
+
+	title (NULL);
 }
 
 - (bool)
@@ -403,7 +389,7 @@ our_shard
 }
 
 -(bool)
-master
+is_master
 {
 	//
 	// Реализуется в субклассах
@@ -466,7 +452,7 @@ wal_final_row
 		//
 		[executor wal_final_row];
 
-		shard_log ("wal_final_row", self->id);
+		rcvr_shard_log ("wal_final_row", self->id);
 	}
 }
 
@@ -482,7 +468,7 @@ fill_feeder_param:(struct feeder_param*)feeder peer:(int)i
 	void *filter_arg = feeder->filter.arg;
 	*feeder = (struct feeder_param){
 		.ver = 2,
-		.addr = *peer_addr(peer[i], PORT_REPLICATION),
+		.addr = *peer_addr(peer[i], PORT_WAL_FEEDER),
 		.filter = {.type = FILTER_TYPE_C,
 			   .name = "shard",
 			   .arg = filter_arg,
@@ -510,7 +496,7 @@ load_from_remote
 	// Загружаем данные с мастера (загрузка ведётся всегда из последнего
 	// валидного снапшота на мастере, это жёстко прошито в XLogRemoteReader)
 	//
-	XLogRemoteReader* reader = [[XLogRemoteReader alloc] init_recovery:(id)self];
+	XLogRemoteReader* reader = [[XLogRemoteReader alloc] init_recovery:self];
 	int ret = [reader load_from_remote:&feeder];
 	[reader free];
 
@@ -518,11 +504,8 @@ load_from_remote
 }
 
 - (int)
-prepare_remote_row:(struct row_v12*)_row offt:(int)_offt
+prepare_remote_row:(struct row_v12*) offt:(int)
 {
-	(void)_row;
-	(void)_offt;
-
 	//
 	// Базовая реализация, которая не фильтрует записи
 	//
@@ -530,14 +513,4 @@ prepare_remote_row:(struct row_v12*)_row offt:(int)_offt
 }
 @end
 
-void
-shard_info (Shard* _shard, struct tbuf* _buf)
-{
-	tbuf_printf (_buf, "SHARD:%d, SCN: %"PRIi64", type: %s, ", [_shard id], [_shard scn], [_shard name]);
-	tbuf_printf (_buf, "peer: [%s", _shard->peer[0]);
-	for (int i = 1; i < nelem(_shard->peer) && _shard->peer[i][0]; i++)
-		tbuf_printf (_buf, ", %s", _shard->peer[i]);
-	tbuf_printf (_buf, "]");
-}
-
-register_source ();
+register_source ()

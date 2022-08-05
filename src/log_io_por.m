@@ -1,27 +1,5 @@
 /*
- * Copyright (C) 2010, 2011, 2012, 2013, 2014, 2016 Mail.RU
- * Copyright (C) 2010, 2011, 2012, 2013, 2014, 2016 Yuriy Vostrikov
- *
- * Redistribution and use in source and binary forms, with or without
- * modification, are permitted provided that the following conditions
- * are met:
- * 1. Redistributions of source code must retain the above copyright
- *    notice, this list of conditions and the following disclaimer.
- * 2. Redistributions in binary form must reproduce the above copyright
- *    notice, this list of conditions and the following disclaimer in the
- *    documentation and/or other materials provided with the distribution.
- *
- * THIS SOFTWARE IS PROVIDED BY AUTHOR AND CONTRIBUTORS ``AS IS'' AND
- * ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
- * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
- * ARE DISCLAIMED.  IN NO EVENT SHALL AUTHOR OR CONTRIBUTORS BE LIABLE
- * FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
- * DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS
- * OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
- * HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
- * LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY
- * OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
- * SUCH DAMAGE.
+ * FIXME: данный файл будет удалён, пока используется для референса
  */
 #include <string.h>
 
@@ -53,7 +31,7 @@ change_shard_state (u16 _tag)
 	u16 tag = _tag&TAG_MASK;
 
 	return
-		(tag_type == TAG_WAL) || // все записи из журнала изменяют SCN шарда
+		(tag_type == TAG_WLOG) || // все записи из журнала изменяют SCN шарда
 		(tag == nop)          || // любая запись Not OPeration изменяет SCN шарда
 		(tag == run_crc)      || // любая запись промежуточной контрольной суммы изменяет SCN шарда
 		(tag == shard_create) || // любая запись о создании шарда изменяет SCN шарда
@@ -63,15 +41,15 @@ change_shard_state (u16 _tag)
 
 @implementation POR
 -(id)
-init_id:(int)_shard_id scn:(i64)_scn sop:(const struct shard_op*)_sop dummy:(bool)_dummy
+init_with_id:(int)_id scn:(i64)_scn sop:(const struct shard_op*)_sop dummy:(bool)_dummy;
 {
-	[super init_id:_shard_id scn:_scn sop:_sop dummy:_dummy];
+	[super init_with_id:_id scn:_scn sop:_sop dummy:_dummy];
 
 	m_feeder.filter.arg = m_feeder_param_arg;
 	if (m_type == SHARD_TYPE_PART)
 		m_partial_replica = true;
 
-	wet_scn = self->scn;
+	ssn = _scn + 1;
 
 	return self;
 }
@@ -86,17 +64,19 @@ name
 }
 
 -(bool)
-master
+is_master
 {
 	//
-	// Для случая шарда, создаваемого из конфигурации проверяем
-	// настройки мастера в конфигурации
+	// Для режима совместимости проверяем задание адреса для получения
+	// записей с мастера в конфигурации. Если такого адреса нет, то это
+	// значит, что мы и являемся мастером
 	//
 	if (dummy)
-		return feeder_param_fill_from_cfg (&m_feeder, NULL) || (m_feeder.addr.sin_family == AF_UNSPEC);
+		return (peer_addr ("[[cfg.wal_feeder_addr]]", PORT_PRIMARY) != NULL);
 
 	//
-	// Для случая мультишардинга проверяем конфигурацию шарда
+	// Для случая мультишардинга мастером POR-шарда является первый пир,
+	// заданный в конфигурации и мы проверяем, что это мы
 	//
 	return (strncmp (peer[0], cfg.hostname, sizeof (peer[0])) == 0);
 }
@@ -146,42 +126,21 @@ handshake_scn
 	return [super handshake_scn];
 }
 
--(const struct row_v12*)
-snapshot_write_header:(XLog*)_snap
-{
-	//
-	// Здесь можно не копировать shard_op на стек, так как все операции
-	// в append_row выполняются в синхронном режиме и второго вызова
-	// self snapshot_header не будет
-	//
-	struct shard_op* sop = [self snapshot_header];
-
-	//
-	// Инициализируем заголовок записи
-	//
-	struct row_v12 row;
-	memset (&row, 0, sizeof (row));
-	row.scn      = scn;
-	row.tm       = ev_now ();
-	row.tag      = shard_create|TAG_SYS;
-	row.shard_id = self->id;
-	row.len      = sopsz (sop);
-	if (m_partial_replica)
-	{
-		assert (sop->type == SHARD_TYPE_PART);
-
-		memcpy (row.remote_scn, &m_remote_scn, sizeof (row.remote_scn));
-	}
-
-	//
-	// Пишем данные в снапшот
-	//
-	return xlog_append_row (_snap, &row, sop);
-}
-
 -(int)
-prepare_remote_row:(struct row_v12*)_row offt:(int)_offt
+prepare_remote_row:(struct row_v12*)_row offt:(int)_oft
 {
+	//
+	// Нас попросили обработать запись, которая не имеет к нам
+	// отношения - где-то ошибка в логике
+	//
+	assert (_row->shard_id == [self id]);
+
+	//
+	// Проверяем непрерывность возрастания SCN, чтобы гарантировать,
+	// что никакие данные не будут пропущены
+	//
+	assert (!cfg.sync_scn_with_lsn || ((_row->lsn == _row->scn) && (([self scn] + _oft + 1) == _row->scn)));
+
 	//
 	// Для частичной реплики нужна специальная обработка счётчиков
 	// scn и remote_scn, так как удалённая последовательность данных
@@ -211,7 +170,7 @@ prepare_remote_row:(struct row_v12*)_row offt:(int)_offt
 		// так и добавление записей относительно мастера за счёт команд
 		// управления конфигурацией частичной реплики
 		//
-		_row->scn = scn + 1 + _offt;
+		_row->scn = scn + 1 + _oft;
 	}
 
 	//
@@ -230,7 +189,7 @@ recover_row:(struct row_v12*)_row
 
 	assert ((_row->scn <= 0) ||
 			((_row->tag&TAG_MASK) == snap_data) ||
-			((_row->tag&TAG_MASK) == wal_data) ||
+			((_row->tag&TAG_MASK) == wlog_data) ||
 			((_row->tag&TAG_MASK) == snap_initial) ||
 			((_row->tag&TAG_MASK) == snap_final) ||
 			(_row->shard_id == self->id));
@@ -257,7 +216,7 @@ recover_row:(struct row_v12*)_row
 		// Проверяем, что последовательность локальных записей шарда в журнале
 		// непрерывна
 		//
-		if (unlikely (((_row->scn - scn) != 1) && ((_row->tag&~TAG_MASK) == TAG_WAL) && cfg.panic_on_scn_gap))
+		if (unlikely (((_row->scn - scn) != 1) && ((_row->tag&~TAG_MASK) == TAG_WLOG) && cfg.panic_on_scn_gap))
 			panic ("SCN sequence has gap after %"PRIi64 " -> %"PRIi64, scn, _row->scn);
 	}
 
@@ -307,7 +266,7 @@ recover_row:(struct row_v12*)_row
 		case nop:
 			break;
 
-		case wal_final:
+		case wlog_cut:
 			assert (false);
 
 		case shard_create:
@@ -341,7 +300,7 @@ recover_row:(struct row_v12*)_row
 			// FIXME: реализация автоматического слежения частичного шарда
 			//        за сменой мастера шарда
 			//
-			if (m_partial_replica && (sop->type != SHARD_TYPE_PART))
+			if (m_partial_replica && (sop->mode != SHARD_TYPE_PART))
 			{
 				//
 				// FIXME: возможно здесь следует автоматически реагировать на смену
@@ -373,7 +332,7 @@ recover_row:(struct row_v12*)_row
 			// assert ставить ссыкотно, поэтому просто выводим информацию
 			// в лог
 			//
-			if (!m_partial_replica && (sop->type == SHARD_TYPE_PART))
+			if (!m_partial_replica && (sop->mode == SHARD_TYPE_PART))
 			{
 				say_error ("try alter shard %d with no PART type with PART configuration", _row->shard_id);
 				break;
@@ -479,7 +438,7 @@ submit:(const void*)_data len:(u32)_len tag:(u16)_tag
 	static struct msg_void_ptr msg;
 
 	//
-	// Общий на все POR/PART шарды счётчик сохранённых в журнале записей
+	// Общий на все POR-шарды счётчик сохранённых в журнале записей
 	//
 	static unsigned count;
 
@@ -487,7 +446,7 @@ submit:(const void*)_data len:(u32)_len tag:(u16)_tag
 	// реплика (которая может писать команды создания и изменения
 	// своей конфигурации)
 	//
-	if (![self master] && !(m_partial_replica && (((_tag&TAG_MASK) == shard_create) || ((_tag&TAG_MASK) == shard_alter))))
+	if (![self is_master] && !(m_partial_replica && (((_tag&TAG_MASK) == shard_create) || ((_tag&TAG_MASK) == shard_alter))))
 	{
 		say_warn ("not master or partial replica");
 		return 0;
@@ -496,7 +455,7 @@ submit:(const void*)_data len:(u32)_len tag:(u16)_tag
 	//
 	// Если некуда писать
 	//
-	if (![recovery writer])
+	if (!rcvr_wlog ())
 	{
 		say_warn ("local writes disabled");
 		return 0;
@@ -520,19 +479,18 @@ submit:(const void*)_data len:(u32)_len tag:(u16)_tag
 	// полученной записи с мастера, чтобы при восстановлении данных из журнала
 	// m_remote_scn так же был корректно восстановлен
 	//
-	struct row_v12 row;
+	struct row_v14 row;
 	memset (&row, 0, sizeof (row));
 	row.shard_id = [self id];
-	row.scn      = ++wet_scn;
+	row.scn      = scn;
+	row.ssn      = wet_ssn++;
 	row.tag      = _tag;
 	row.tm       = ev_now ();
-	if (m_partial_replica)
-		memcpy (row.remote_scn, &m_remote_scn, sizeof (row.remote_scn));
 
-	struct wal_pack pack;
-	[[recovery writer] wal_pack_prepare:&pack];
-	[[recovery writer] wal_pack_append:&pack row:&row];
-	[[recovery writer] wal_pack_append:&pack data:_data len:_len];
+	struct wlog_pack pack;
+	[rcvr_wlog () pack_prepare:&pack];
+	[rcvr_wlog () pack_append:&pack row:&row];
+	[rcvr_wlog () pack_append:&pack data:_data len:_len];
 
 	//
 	// Пишем данные в журнал
@@ -545,7 +503,7 @@ submit:(const void*)_data len:(u32)_len tag:(u16)_tag
 	//
 	// Если запись удалось успешно сохранить в журнале
 	//
-	if (reply->row_count == 1)
+	if (reply && (reply->row_count == 1))
 	{
 		//
 		// Для записей, которые изменяют состояние шарда
@@ -554,19 +512,19 @@ submit:(const void*)_data len:(u32)_len tag:(u16)_tag
 		{
 			//
 			// Проверяем, что для шарда, эмулирующего поведение предыдущей версии
-			// octopus, @a lsn должен быть равен @a scn (они должны представлять
+			// octopus, @a lsn должен быть равен @a ssn (они должны представлять
 			// собой две эквивалентные монотонно возрастающие последовательности).
 			// С учётом того, что они назначаются в разных места и по разной логике
 			// это ещё и хорошо проверит согласованность этих логик
 			//
-			assert (![self is_dummy] || (cfg.sync_scn_with_lsn && (reply->lsn == reply->scn)));
+			assert (![self is_dummy] || (cfg.sync_ssn_with_lsn && (reply->lsn == reply->ssn)));
 
 			//
-			// Запоминаем @a scn последней записи, которая изменяет состояние
-			// шарда (в нормальном режиме без сбоев @a scn будет постепенно догонять
-			// @a wet_scn, пока все записи не будут закоммичены)
+			// Запоминаем @a ssn последней записи, которая изменяет состояние
+			// шарда (в нормальном режиме без сбоев @a scn шарда будет постепенно
+			// догонять @a wet_scn)
 			//
-			scn = reply->scn;
+			scn = reply->ssn;
 
 			//
 			// Обновляем накопленную контрольную сумму шарда на мастере, она потом
@@ -577,11 +535,11 @@ submit:(const void*)_data len:(u32)_len tag:(u16)_tag
 		}
 	}
 	//
-	// При возникновении ошибки
+	// При возникновении ошибки записи или прерывании нас с помощью resume (..., NULL)
 	//
 	else
 	{
-		assert ((reply->row_count == 0) && (reply->lsn == -1) && (reply->scn == -1));
+		assert (!reply || ((reply->row_count == 0) && (reply->lsn == -1) && (reply->scn == -1)));
 
 		//
 		// Поскольку записи откатываются в обратном добавлению порядке все за один
@@ -591,7 +549,7 @@ submit:(const void*)_data len:(u32)_len tag:(u16)_tag
 		--wet_scn;
 	}
 
-	return reply->row_count;
+	return reply ? reply->row_count : -1;
 }
 
 -(void)
@@ -712,7 +670,7 @@ enable_local_writes
 -(void)
 set_remote_scn:(const struct row_v12*)_row
 {
-	memcpy (&m_remote_scn, _row->remote_scn, 6);
+	memcpy (&m_remote_scn, _row->remote_scn, sizeof (_row->remote_scn));
 }
 
 -(void)

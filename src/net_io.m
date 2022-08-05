@@ -1138,7 +1138,7 @@ atosin(const char *orig, struct sockaddr_in *addr)
 		port = atoi(str);
 	}
 
-	if (port <= 0 || port >= 0xffff) {
+	if (port <= 0 || port >= UINT16_MAX) {
 		say_error("bad port in addr: %s", orig);
 		return -1;
 	}
