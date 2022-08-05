@@ -6,8 +6,8 @@
  *
  * @copyright Mail.RU
  */
-#ifndef __LOG_IO_H
-#define __LOG_IO_H
+#ifndef LOG_IO_H
+#define LOG_IO_H
 
 #include <config.h>
 
