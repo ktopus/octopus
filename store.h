@@ -97,7 +97,7 @@ struct MC_Params
 		CStringHash* m_index;
 	}
 
-	-(id) init;
+	-(id) init_with_shard:(id<Shard>) _shard;
 
 	/**
 	 * @name Реализация интерфейса Executor
