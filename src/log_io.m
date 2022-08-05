@@ -1244,7 +1244,7 @@ read_log (const char* _filename, void (*_handler)(struct tbuf* _out, u16 _tag, s
 	//
 	// Открываем заданный журнал для чтения
 	//
-	XLog* log = xlog_open_for_read (_filename, NULL);
+	XLog* log = xlog_open_for_read (_filename, NULL, NULL);
 	if (!log)
 	{
 		say_syserror ("unable to open filename `%s'", _filename);

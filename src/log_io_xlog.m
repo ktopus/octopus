@@ -3410,7 +3410,7 @@ xdir_find_with_scns (XDir* _xdir, const u64* _scns)
 	while (_count > 0)
 	{
 		//
-		// Открываем файл журнала
+		// Открываем файл журнала с разбором заголовка
 		//
 		XLog* xlog = xdir_open_for_read (_xdir, *_lsns, scns);
 		if (!xlog)

@@ -133,9 +133,6 @@ reader_scns (XLogReader* _self)
  *
  * Данная функция может применяться к одному и тому же @a _reader любое
  * число раз, так как @a _reader помнит своё состояние.
- *
- * FIXME: должна переехать в log_io_reader.m, пока не переношу, чтобы
- *        можно было использовать старый код как референс
  */
 static u64
 reader_load (XLogReader* _self, id<RecoverRow> _recovr, ev_tstamp _timeout)
@@ -182,7 +179,7 @@ reader_load (XLogReader* _self, id<RecoverRow> _recovr, ev_tstamp _timeout)
 	//        выцеплять самостоятельно. Это замечание для реализации
 	//        XLogReaderRemote
 	//
-	struct row_v14* row = NULL;
+	const struct row_v14* row = NULL;
 	while (!row || (row->tag != wlog_cut|TAG_SYS))
 	{
 		//
@@ -584,8 +581,6 @@ reader_load (XLogReader* _self, id<RecoverRow> _recovr, ev_tstamp _timeout)
 
 /**
  * @brief Универсальная реализация нити local/remote hot_standby:timeout:
- *
- * FIXME: должна переехать в log_io_reader.m
  */
 static void
 _reader_hot_standby (va_list _ap)
@@ -648,8 +643,6 @@ _reader_hot_standby (va_list _ap)
 
 /**
  * @brief Универсальная реализация функции local/remote hot_standby:timeout:
- *
- * FIXME: должна переехать в log_io_reader.m
  */
 static Fiber*
 reader_hot_standby (XLogReader* _reader, id<RecoverRow> _recovr, ev_tstamp _timeout)
@@ -755,7 +748,8 @@ stop
 
 @implementation XLogReaderLocal
 /**
- * @brief Закрыть @a m_xlog и сбросить соответствующую переменную
+ * @brief Закрыть @a m_xlog и сбросить соответствующую переменную,
+ *        плюс переключение версий
  */
 static inline void
 reader_local_close_xlog (XLogReaderLocal* _self)
@@ -788,7 +782,7 @@ reader_local_close_xlog (XLogReaderLocal* _self)
 
 /**
  * @brief Проверка на "дырки" в последовательности записей в локальном
- *        журнале
+ *        снапшоте/журнале
  */
 static inline void
 reader_local_gap (XLogReaderLocal* _self, struct row_v14* _row)
