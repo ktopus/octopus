@@ -218,7 +218,7 @@ recover_row:(struct row_v12 *)row
 		} else {
 			double cur_time = ev_time();
 			if (cur_time - prev_time > cfg.wal_feeder_keepalive_timeout / 3.0) {
-				struct row_v12* sysnop = dummy_row(0, 0, nop|TAG_SYS);
+				struct row_v12* sysnop = control_row (0, nop|TAG_SYS, 0, NULL, feeder_pool);
 				[self send_row:sysnop];
 				prev_time = cur_time;
 			}
@@ -236,7 +236,7 @@ recover_row:(struct row_v12 *)row
 - (void)
 wal_final_row
 {
-	[self recover_row:dummy_row(0, 0, wal_final|TAG_SYS)];
+	[self recover_row:control_row (SHARD_ID_UNDEFINED, wlog_cut|TAG_SYS, 0, NULL, feeder_pool)];
 }
 
 - (void)
@@ -319,7 +319,7 @@ load_from:(i64)xid
 	//
 	if (xdir_greatest_lsn (g_snap_dir) > 0)
 	{
-		while (xdir_greatest_lsn (g_wal_dir) <= 0)
+		while (xdir_greatest_lsn (g_wlog_dir) <= 0)
 		{
 			sleep (1);
 			keepalive ();
@@ -331,7 +331,7 @@ load_from:(i64)xid
 	{
 		min_scn = xid;
 
-		initial_wal = xdir_find_with_scn (g_wal_dir, xid, shard_id);
+		initial_wal = xdir_find_with_scn (g_wlog_dir, xid, shard_id);
 		if (initial_wal == nil)
 			raise_fmt ("unable to find initial WAL with scn:%"PRIi64" and shard:%i", xid, shard_id);
 	}
@@ -339,7 +339,7 @@ load_from:(i64)xid
 	{
 		min_lsn = xid;
 
-		initial_wal = xdir_find_with_lsn (g_wal_dir, xid);
+		initial_wal = xdir_find_with_lsn (g_wlog_dir, xid);
 		if (initial_wal == nil)
 			raise_fmt ("unable to find initial WAL with lsn:%li", xid);
 	}
@@ -412,13 +412,13 @@ handshake(int sock, struct iproto *req, struct feeder_filter *filter)
 	}
 	tbuf_append(rep, &(struct iproto_retcode)
 			 { .msg_code = req->msg_code,
-			   .data_len = sizeof(g_default_version) +
+			   .data_len = sizeof(g_version_11) +
 				       field_sizeof(struct iproto_retcode, ret_code),
 			   .sync = req->sync,
 			   .ret_code = 0 },
 		    sizeof(struct iproto_retcode));
 
-	tbuf_append(rep, &g_default_version, sizeof(g_default_version));
+	tbuf_append(rep, &g_version_12, sizeof(g_version_12));
 	writef(sock, rep->ptr, tbuf_len(rep));
 
 	return hshake->scn;
@@ -434,11 +434,15 @@ eof_monitor(void)
 	_exit(0);
 }
 
+//
+// FIXME: Удалять! Новые сервера пишут NOP в журнал, так как там очень
+//        много функций на эти NOP возложены
+//
 static void
 keepalive_send(va_list ap)
 {
 	Feeder *feeder = va_arg(ap, typeof(feeder));
-	struct row_v12* sysnop = dummy_row(0, 0, nop|TAG_SYS);
+	struct row_v12* sysnop = control_row (0, nop|TAG_SYS, 0, NULL, feeder_pool);
 
 	for (;;) {
 		if (cfg.wal_feeder_keepalive_timeout > 0.0) {
@@ -494,45 +498,100 @@ recover_feed_slave(int sock, struct iproto *req)
 	ev_run(0);
 }
 
-static struct iproto *
-recv_req(int fd)
+/**
+ * @brief Получить полный запрос от клиента через заданный дескриптор
+ */
+static struct iproto*
+recv_req (int fd)
 {
-	struct iproto *req;
-	struct tbuf *input = tbuf_alloc(fiber->pool);
+	struct tbuf* input = tbuf_alloc (fiber->pool);
+	for (;;)
+	{
+		//
+		// Сразу резервируем блок памяти в 4Кб
+		//
+		tbuf_ensure (input, 4096);
 
-	for (;;) {
-		tbuf_ensure(input, 4096);
-		ssize_t r = tbuf_recv(input, fd);
-		if (r < 0 && errno == EINTR)
+		//
+		// Ожидаем прихода данных от клиента
+		//
+		ssize_t r = tbuf_recv (input, fd);
+
+		//
+		// Если просьба повторить приём данных
+		//
+		if ((r < 0) && errno == EINTR)
 			continue;
-		if (r <= 0) {
-			say_syserror("closing connection, recv");
-			_exit(EXIT_SUCCESS);
+
+		//
+		// Если ошибка, то закрываем процесс взаимодействия с клиентом
+		//
+		if (r <= 0)
+		{
+			say_syserror ("closing connection, recv");
+			_exit (EXIT_SUCCESS);
 		}
-		if (tbuf_len(input) < sizeof(i64))
+
+		//
+		// Если в буфере ещё нет даже размера запроса, то продолжаем
+		// приём данных
+		//
+		if (tbuf_len (input) < sizeof (i64))
 			continue;
 
-		if ((req = iproto_parse(input)) != NULL)
+		//
+		// Если получен корректный запрос, то его и возвращаем. Иначе
+		// продолжаем получение запроса от клиента
+		//
+		struct iproto* req = iproto_parse (input);
+		if (req)
 			return req;
 	}
 }
 
+/**
+ * @brief Обработчик запросов
+ *
+ * Запускается в отдельном пустом процессе.
+ */
 static int
-feeder_worker (int _parent_fd, int _fd, void* _state, int _len)
+feeder_worker (int _parent_fd, int _fd, void* _data, int _len)
 {
+	//
+	// Корректность переданных данных не проверяем, так как это гарантируется
+	// внешним кодом
+	//
+
+	//
+	// Закрываем свою сторону пары сокетов для взаимодействия с вызвавшим
+	// нас процессом
+	//
 	close (_parent_fd);
 
-	recover_feed_slave (_fd, (_len > 1) ? _state : recv_req (_fd));
+	//
+	// Запускаем взаимодействие с клиентом либо передавая ему полный запрос
+	// который за нас приняла подсистема iproto, либо полученный от клиента
+	// напрямую через сокет
+	//
+	recover_feed_slave (_fd, (_len > 1) ? _data : recv_req (_fd));
 
 	return 0;
 }
 
 /**
- * @brief Передача сокета другому процессу для обработки вызываемая в отдельной нити
+ * @brief Запуск процесса-обработчика на основе пустого процесса-шаблона для
+ *        обработки запросов от клиента
  *
- * Для передачи нужна отдельная нить, т.к. spawn_child использует блокировки
- * wlock/wunlock. wlock/wunlock требуют отдельной нити для поддержания списка
- * побудок
+ * Обрабатывать запросы к фидеру по одному соединению мы не можем, так как
+ * запросы к feeder'у являются запросами с глобальным состоянием, которое
+ * влияет на состав всех данных, передаваемых по одному соединению. Поэтому
+ * на каждый запрос мы запускаем отдельный процесс. Поскольку никаких данных
+ * кроме глобальных каталогов и дескриптора для взаимодействия с клиентом
+ * этим процессам не нужно, то запускаем эти процессы на основе пустого
+ * процесса-шаблона, запущенного в начале программы с минимумом данных.
+ *
+ * Для передачи нужна отдельная нить, т.к. spawn_child использует глобальные
+ * блокировки wlock/wunlock и может заблокировать всю программу.
  */
 static void
 feeder_spawn_worker (va_list _ap)
@@ -542,49 +601,63 @@ feeder_spawn_worker (va_list _ap)
 	void*             req = va_arg (_ap, void*);
 	int               len = va_arg (_ap, int);
 
+	//
+	// Нам должна либо быть передана ссылка на @a io на соединение с
+	// клиентом, либо валидный дескриптор соединения с клиентом
+	//
+	assert (io || (fd > 0));
+	//
+	// Мы обязательно должны получить хоть какие-то данные для передачи
+	// через spawn_child
+	//
+	// FIXME: надо проверить, что это точно так
+	//
+
+	//
+	// Дополнительно настраиваем сокет
+	//
 	struct timeval tm = { .tv_sec = cfg.wal_feeder_write_timeout, .tv_usec = 0 };
 	setsockopt (fd, SOL_SOCKET, SO_RCVTIMEO, &tm, sizeof (tm));
 	setsockopt (fd, SOL_SOCKET, SO_SNDTIMEO, &tm, sizeof (tm));
 
-	int zero = 0;
-	if (ioctl (fd, FIONBIO, &zero) < 0)
+	int opt = 0;
+	if (ioctl (fd, FIONBIO, &opt) < 0)
 		say_syserror ("ioctl");
 
 	//
-	// Передаём сокет для обработки другому процессу
+	// Передаём сокет для обработки процессу, созданному на основе пустого
+	// процесса-шаблона. То есть здесь данный процесс сам не форкается а
+	// просто запрашивает об этом процесс-шаблон
 	//
-	struct child child = spawn_child ("feeder/worker", feeder_worker, io, fd, req, len);
+	// Здесь мы можем подвиснуть на блокировке в ожидании запуска процесса-
+	// обработчика, однако закрытия дескриптора, переданного нам через @a io,
+	// в результате его релиза до передачи его процессу-обработчику можно не
+	// бояться, так как мы захватили ранее свою ссылку на него
+	//
+	struct child child = spawn_child ("feeder/worker", feeder_worker, (io ? io->fd : fd), req, len);
 
 	//
-	// Можно закрывать свой сокет, так как нам он больше не нужен
+	// Релизим ранее захваченную в запустившей нас функции iproto_feeder_cb
+	// свою ссылку на @a io, здесь же будет закрыта и наша копия дескриптора,
+	// который мы передали процессу-обработчику, если это была последняя
+	// ссылка
 	//
 	if (io)
-	{
-		//
-		// Здесь обязательно надо проверять, что сокет уже закрыт, так
-		// как это закрытие для некоторых реализаций может приводить к
-		// релизу соединения и если сокет ранее уже был закрыт, то второе
-		// закрытие (релиз) будет уже лишним. Если же сокет ещё не закрыт,
-		// то мы релизим соединение дважды - свою захваченную ссылку и
-		// ссылку, которую нам передали.
-		//
-		// Получается несколько запутанно, но зато полностью соответствует
-		// ранее реализованной логике и гарантирует защиту от параллельного
-		// закрытия и удаления соединения.
-		//
-		if (io->fd >= 0)
-			[io close];
 		[io release];
-	}
+	//
+	// Если дескриптор был передан без @a _io, то явно закрываем свою копию
+	// дескриптора
+	//
 	else
-	{
 		close (fd);
-	}
 
+	//
+	// Если процесс-обработчик успешно запущен, то свою сторону переданной нам
+	// для взаимодействия с ним пары сокетов можно закрывать
+	//
 	if (child.pid > 0)
 	{
-		say_info ("WAL feeder client");
-
+		say_info ("WAL feeder client started successfully");
 		close (child.fd);
 	}
 }
@@ -610,22 +683,28 @@ iproto_feeder_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 
 	//
 	// Захватываем io, так как нам нужно гарантировать, что он не будет
-	// параллельно удалён
+	// удалён вызвавшей нас подсистемой когда мы вернём управление
 	//
 	[io retain];
 
 	//
 	// Запускаем нить для передачи сокета другому процессу
 	//
-	fiber_create ("feeder_spawn_worker", feeder_spawn_worker, io->fd, io, _req, sizeof (struct iproto) + _req->data_len);
+	fiber_create ("feeder_spawn_worker", feeder_spawn_worker, -1, io, _req, sizeof (struct iproto) + _req->data_len);
 }
 
 void
-feeder_service (struct iproto_service* _s)
+feeder_services (struct iproto_service* _s)
 {
+	//
+	// Если feeder заблокирован, то ничего не делаем
+	//
 	if (cfg.wal_writer_inbox_size == 0)
 		return;
 
+	//
+	// Соединение с feeder'ом через IProto-запрос
+	//
 	service_register_iproto (_s, MSG_REPLICA, iproto_feeder_cb, IPROTO_LOCAL);
 }
 
@@ -646,25 +725,30 @@ init (void)
 	if (atosin (cfg.wal_feeder_bind_addr, &server_addr) == -1)
 		panic ("bad wal_feeder_bind_addr: '%s'", cfg.wal_feeder_bind_addr);
 
+	//
+	// Приём соединений с feeder'ом на заданном порту
+	//
 	fiber_create ("feeder/acceptor", tcp_server, cfg.wal_feeder_bind_addr, feeder_accept, NULL, NULL);
 }
 
 static int
 feeder_fixup_addr(struct octopus_cfg *cfg)
 {
-	extern void out_warning(int v, char *format, ...);
-	if (net_fixup_addr(&cfg->wal_feeder_bind_addr, cfg->wal_feeder_bind_port) < 0)
+	extern void out_warning (int _v, char* _fmt, ...);
+
+	if (net_fixup_addr (&cfg->wal_feeder_bind_addr, cfg->wal_feeder_bind_port) < 0)
 		out_warning(0, "Option 'wal_feeder_bind_addr' is overridden by 'wal_feeder_bind_port'");
 
 	return 0;
 }
 
-static struct tnt_module mod_feeder = {
+static struct tnt_module mod_feeder =
+{
 	.name = "feeder",
 	.version = feeder_version_string,
 	.check_config = feeder_fixup_addr,
 	.init = init
 };
 
-register_module(mod_feeder);
-register_source();
+register_module (mod_feeder)
+register_source ()

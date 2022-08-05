@@ -32,7 +32,7 @@
 
 typedef struct row_v12 *(*filter_callback)(struct row_v12 *r, const char *arg, int arglen);
 
-@interface Feeder : Object<RecoverRow>
+@interface Feeder : Object<RecoveryRow>
 	{
 		int fd;
 		filter_callback filter;
@@ -48,7 +48,7 @@ typedef struct row_v12 *(*filter_callback)(struct row_v12 *r, const char *arg, i
 	+ (void) register_filter:(const char*)_name call: (filter_callback)_filter;
 @end
 
-void feeder_service (struct iproto_service* _s);
+void feeder_services (struct iproto_service* _s);
 
 #endif /*OCTOPUS_FEEDER_H*/
 
