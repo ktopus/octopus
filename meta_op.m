@@ -322,7 +322,7 @@ box_meta_truncate (int _id, int _n)
 	//
 	// Проверяем корректность идентификатора шарда
 	//
-	if ((_id < 0) || (_id >= MAX_SHARD))
+	if ((_id < 0) || (_id >= MAX_SHARDS))
 		return -2;
 
 	//
@@ -371,7 +371,7 @@ box_meta_truncate (int _id, int _n)
 		//
 		// Пишем буфер в журнал
 		//
-		if ([[box shard] submit:buf.ptr len:tbuf_len (&buf) tag:(TRUNCATE<<5)|TAG_WAL] != 1)
+		if ([[box shard] submit:buf.ptr len:tbuf_len (&buf) tag:(TRUNCATE<<5)|TAG_WLOG] != 1)
 		{
 			box_stat_collect (SUBMIT_ERROR, 1);
 			return -7;

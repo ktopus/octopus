@@ -91,7 +91,16 @@ void snap_insert_row (struct object_space* _osp, size_t _cardinality, const void
 		int version;
 	}
 
-	-(void) set_shard:(id<Shard>)_shard;
+	/**
+	 * @brief Инициализация модуля
+	 */
+	-(id) init_with_shard:(id<Shard>)_shard;
+
+	/**
+	 * @brief Реализация интерфейса Executor
+	 */
+	 /** @{*/
+	//	-(void) set_shard:(id<Shard>)_shard;
 	-(void) apply:(struct tbuf*)_data tag:(u16)_tag;
 	-(void) print:(const struct row_v12*)_row into:(struct tbuf*)_buf;
 	-(void) snap_final_row;
@@ -100,6 +109,7 @@ void snap_insert_row (struct object_space* _osp, size_t _cardinality, const void
 	-(u32) snapshot_estimate;
 	-(int) snapshot_write_rows:(XLog*)_log;
 	-(int) snapshot_fold;
+	/** @}*/
 @end
 
 /**

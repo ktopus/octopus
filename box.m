@@ -40,6 +40,12 @@
 #import <log_io_puller.h>
 #import <log_io_recovery.h>
 
+//
+// FIXME: Вообще другой модуль, который может и не собираться.
+//        Надо feeder вкрячивать в log_io_*
+//
+#import <mod/feeder/feeder.h>
+
 #import <mod/box/op.h>
 #import <mod/box/meta_op.h>
 #import <mod/box/box.h>
@@ -47,7 +53,6 @@
 #import <mod/box/box_version.h>
 #import <mod/box/print.h>
 #import <mod/box/tuple_index.h>
-#import <mod/feeder/feeder.h>
 
 #if CFG_lua_path
 #import <src-lua/octopus_lua.h>
@@ -64,6 +69,11 @@
 #include <sysexits.h>
 #include <time.h>
 
+/**
+ * @brief Имя модуля
+ */
+static const char module_name[] = "Box";
+
 static struct iproto_service box_primary;
 static struct iproto_service box_secondary;
 
@@ -78,25 +88,9 @@ box_service (struct iproto_service* s)
 	//
 	// Регистрируем обработчики выборок
 	//
-	// Данные обработчики ничего не меняют, никуда ничего не пишут, создают
-	// свой отдельный результат работы для возврата клиенту и могут выполняться
-	// параллельно с командами модификации (из-за реализации транзакций),
-	// поэтому никогда не блокируются. Запускаем их выполнение сразу в потоке
-	// приёма соединений на максимальной скорости работы сервера
-	//
-	// FIXME: не понятно как будут работать данные процедуры в "параллель" с
-	//        процедурами модификации структуры базы. Может всё же запускать
-	//        их надо на общих основаниях с командами модификации данных, но
-	//        только без ограничения на выполнение только на мастере?
-	//
-	//        Впрочем у нас только одна точка возможной передачи управления
-	//        запросам на выборку при модификации структуры данных - это момент
-	//        записи информации на диск на мастере. В этот момент селект может
-	//        получить доступ к данным. Однако поскольку коммита пока ещё не
-	//        было, то и доступа к изменённой структуры у селекта не будет,
-	//        так что вроде как и безопасно а количество локов уменьшается
-	//        и селект может идти в параллель к любым модификациям и структуры
-	//        и самих данных
+	// Эти обработчики никогда не встают на ожидании каких-либо событий,
+	// поэтому они выполняются в основной нити обработки запросов без
+	// передачи их в нити "воркеры", поскольку это бессмыслено
 	//
 	foreach_op (NOP, SELECT, SELECT_LIMIT)
 		service_register_iproto (s, *op, box_select_cb, IPROTO_NONBLOCK);
@@ -104,18 +98,18 @@ box_service (struct iproto_service* s)
 	//
 	// Регистрируем обработчики команд модификации данных
 	//
-	// Передача управления другим потокам обработки команд может быть выполнена
-	// только в box_submit (из-за однопоточной природы сервера) после всех заданных
-	// модификаций, где данный поток будет ждать подтверждения выполнения записи
-	// данных на диск и/или ответа от RAFT-follower'ов. В это время в продолжение
-	// данной транзакции может быть запущена новая транзакция, модификации которой
-	// будут "подвязаны" в продолжение текущей транзакции
-	//
-	// За то, что последующие транзакции тоже должны быть отменены если не удалась
-	// одна из предыдущих должна отвечать реализация {POR, RAFT}::submit
-	//
-	// Это позволяет зарегистрировать команды модификации данных без IPROTO_WLOCK
-	// в режиме "параллельной" обработки
+	// Данные команды запускаются в отдельных нитях, так как они могут повисать
+	// на ожидании в [shard submit:len:data]. В момент ожидания управление будет
+	// передано другим нитям обработки запросов. Для этого регистрируем данные
+	// обработчики без IPROTO_NONBLOCK. Поскольку это команды модификации данных,
+	// то они могут быть запущены только на мастере. Для этого регистрируем их
+	// с флагом IPROTO_ON_MASTER. Поскольку у нас реализованы транзакции, то
+	// данные обработчики могут выполняться "параллельно" добавляя новые
+	// модификации после предыдущих. При этом модификации никогда не смешиваются,
+	// а выстраиваются в очередь. Если возникнет сбой в одном из запросов, то
+	// будут отменены его модификации и модификации, сделанные всеми последующими
+	// запросами. Транзакции позволяют регистрировать обработчики без указания
+	// флага IPROTO_WLOCK и выполнять запросы "параллельно"
 	//
 	foreach_op (INSERT, UPDATE_FIELDS, DELETE, DELETE_1_3)
 		service_register_iproto (s, *op, box_cb, IPROTO_ON_MASTER);
@@ -124,7 +118,8 @@ box_service (struct iproto_service* s)
 	// Регистрируем обработчики команд модификации структуры данных
 	//
 	// Данные обработчики хотя и выполняются в рамках транзакций однако требуют
-	// полной блокировки данных от "параллельной" работы с этими данными
+	// работы в режиме исключительного доступа к шарду и могут выполняться только
+	// на мастере, поэтому регистрируем их с флагами IPROTO_ON_MASTER и IPROTO_WLOCK
 	//
 	foreach_op (CREATE_OBJECT_SPACE, CREATE_INDEX, DROP_OBJECT_SPACE, DROP_INDEX, TRUNCATE)
 		service_register_iproto (s, *op, box_meta_cb, IPROTO_ON_MASTER|IPROTO_WLOCK);
@@ -158,8 +153,8 @@ box_service_ro (struct iproto_service* _s)
 	service_register_iproto (_s, SELECT, box_select_cb, IPROTO_NONBLOCK);
 	service_register_iproto (_s, SELECT_LIMIT, box_select_cb, IPROTO_NONBLOCK);
 
-	foreach_op (INSERT, UPDATE_FIELDS, DELETE, DELETE_1_3, PAXOS_LEADER,
-				CREATE_OBJECT_SPACE, CREATE_INDEX, DROP_OBJECT_SPACE, DROP_INDEX, TRUNCATE)
+	foreach_op (INSERT, UPDATE_FIELDS, DELETE, DELETE_1_3, CREATE_OBJECT_SPACE,
+				CREATE_INDEX, DROP_OBJECT_SPACE, DROP_INDEX, TRUNCATE)
 		service_register_iproto (_s, *op, box_roerr, IPROTO_NONBLOCK);
 
 #if CFG_lua_path || CFG_caml_path
@@ -176,8 +171,6 @@ box_service_ro (struct iproto_service* _s)
 static void
 initialize_primary_service ()
 {
-	say_info ("box %s (%i workers)", __func__, cfg.wal_writer_inbox_size);
-
 	//
 	// Инициализация службы приёма и диспетчеризации запросов
 	//
@@ -185,19 +178,49 @@ initialize_primary_service ()
 	box_primary.options = SERVICE_SHARDED;
 
 	//
-	// Настройка сервиса обработки запросов
+	// Если мы находимся в нормальном режиме работы
 	//
-	box_service (&box_primary);
+	if (rcvr_mode () == RCVR_MODE_NORMAL)
+	{
+		say_info ("%s %s (%i workers)", module_name, __func__, MAX (1, cfg.wal_writer_inbox_size));
+
+		//
+		// Настройка сервиса для обработки всех запросов к Box
+		//
+		box_service (&box_primary);
+
+		//
+		// Запускаем нити обработки запросов от клиентов (используем
+		// стандарный диспетчер запросов, предоставляемый iproto, он
+		// нас вполне устраивает)
+		//
+		for (int i = 0; i < MAX (1, cfg.wal_writer_inbox_size); ++i)
+			fiber_create ("Box/worker", iproto_worker, &box_primary);
+	}
 	//
-	// Настройка сервиса репликации
+	// В остальных режимах работы
 	//
-	feeder_service (&box_primary);
+	else
+	{
+		say_info ("%s %s (%i workers)", module_name, __func__, 1);
+
+		//
+		// Настройка сервиса обработки запросов для режима "только-чтение"
+		//
+		box_service_ro (&box_primary);
+
+		//
+		// В режиме "только-чтение" запускаем только одну нить обработки
+		// запросов (для LUA'шек)
+		//
+		fiber_create ("Box/worker", iproto_worker, &box_primary);
+	}
 
 	//
-	// Запускаем потоки обработчиков запросов от клиентов
+	// Дополнительные сервисы сами разберутся, что и в каком режиме
+	// регистрировать, главное - указать где
 	//
-	for (int i = 0; i < MAX (1, cfg.wal_writer_inbox_size); ++i)
-		fiber_create ("box_worker", iproto_worker, &box_primary);
+	rcvr_services (&box_primary);
 }
 
 /**
@@ -211,17 +234,137 @@ initialize_secondary_service ()
 	//
 	if ((cfg.secondary_addr != NULL) && (strcmp (cfg.secondary_addr, cfg.primary_addr) != 0))
 	{
-		say_info ("box %s", __func__);
+		say_info ("%s %s", module_name, __func__);
 
 		iproto_service (&box_secondary, cfg.secondary_addr);
 		box_secondary.options = SERVICE_SHARDED;
 		box_service_ro (&box_secondary);
 
 		//
-		// Для дополнительного сервиса обработки запросов запускаем только один
-		// поток
+		// Для дополнительного сервиса обработки запросов запускаем только одну
+		// нить обработки запросов (для LUA'шек)
 		//
-		fiber_create ("box_secondary_worker", iproto_worker, &box_secondary);
+		fiber_create ("Box/secondary_worker", iproto_worker, &box_secondary);
+	}
+}
+
+/**
+ * @brief Создание индекса для заданного в конфигурации object_space
+ */
+static Index*
+configure_index (int _i, int _j, Index* _pk)
+{
+	struct index_conf* ic = cfg_box2index_conf (cfg.object_space[_i]->index[_j], _i, _j, 1);
+
+	//
+	// Конфигурацию индекса загрузить не удалось
+	//
+	if (!ic)
+		panic ("(object_space = %"PRIu32" index = %"PRIu32") unknown index type `%s'",
+			   _i, _j, cfg.object_space[_i]->index[_j]->type);
+
+	ic->n = _j;
+
+	//
+	// Первичный индекс должен быть уникальным
+	//
+	if ((_j == 0) && !ic->unique)
+		panic ("(object_space = %"PRIu32") object_space PK index must be unique", _i);
+
+	//
+	// Для остальных неуникальных индексов добавляем в них поля
+	// первичного индекса для того, чтобы сделать их уникальными
+	//
+	if ((_j > 0) && !ic->unique)
+	{
+		assert (_pk != NULL);
+
+		index_conf_merge_unique (ic, &_pk->conf);
+	}
+
+	//
+	// Создаём индекс с заданной конфигурацией и удаляем её
+	//
+	Index* index = [Index new_conf:ic dtor:box_tuple_dtor ()];
+	free (ic);
+
+	//
+	// Если индекс по каким-то причинам создать не удалось
+	//
+	if (!index)
+		panic ("(object_space = %" PRIu32 " index = %" PRIu32 ") "
+			   "XXX unknown index type `%s'", _i, _j, cfg.object_space[_i]->index[_j]->type);
+
+	//
+	// Если индекс поддерживает резервирование, то резервируем место для
+	// данных либо по предположительному количеству записей, либо по размеру
+	// первичного индекса
+	//
+	// FIXME: only reasonable for HASH indexes
+	//
+	if ([index respondsTo:@selector(resize:)])
+	{
+		if (!_pk)
+			[(id)index resize:cfg.object_space[_i]->estimated_rows];
+		else
+			[(id)index resize:[_pk size]];
+	}
+
+	return index;
+}
+
+/**
+ * @brief Создание таблиц из конфигурации
+ */
+static void
+configure_pk (Box* _box)
+{
+	//
+	// Для всех возможных таблиц
+	//
+	for (int i = 0; i < nelem (_box->object_space_registry); ++i)
+	{
+		//
+		// Если конфигурация таблицы не задана, то завершаем
+		//
+		if (!cfg.object_space[i])
+			break;
+
+		//
+		// Пропускаем не определённые конфигурации
+		//
+		if (!CNF_STRUCT_DEFINED (cfg.object_space[i]))
+			continue;
+
+		//
+		// Создаём таблицу
+		//
+		struct object_space* osp = _box->object_space_registry[i] = xcalloc (1, sizeof (struct object_space));
+		//
+		// Копируем конфигурацию
+		//
+		osp->n           = i;
+		osp->ignored     = !!cfg.object_space[i]->ignored;
+		osp->snap        = !!cfg.object_space[i]->snap;
+		osp->wal         = osp->snap && !!cfg.object_space[i]->wal;
+		osp->cardinality = cfg.object_space[i]->cardinality;
+
+		osp->statbase = -1;
+		if (cfg.box_extended_stat)
+			object_space_fill_stat_names (osp);
+
+		//
+		// Если конфигурация индекса для таблицы не задана
+		//
+		if (cfg.object_space[i]->index == NULL)
+			panic ("(object_space = %"PRIu32") at least one index must be defined", i);
+
+		//
+		// Создаём первичный индекс для таблицы
+		//
+		osp->index[0] = configure_index (i, 0, NULL);
+
+		say_info ("object space %i PK %i:%s ", i, osp->index[0]->conf.n, [[osp->index[0] class] name]);
 	}
 }
 
@@ -231,6 +374,9 @@ initialize_secondary_service ()
 static void
 init_second_stage (va_list _ap __attribute__((unused)))
 {
+	initialize_primary_service ();
+	initialize_secondary_service ();
+
 #if CFG_lua_path
 	//
 	// Инициализация подсистемы запуска Lua-скриптов
@@ -247,10 +393,37 @@ init_second_stage (va_list _ap __attribute__((unused)))
 	oct_caml_plugins ();
 #endif
 
-	if (box_primary.name != NULL)
-		[recovery simple:&box_primary];
-	else
-		[recovery simple:NULL];
+	//
+	// FIXME: это примерный вариант с учётом только локальных условий, надо
+	//        продумать лучше условия создания нулевого шарда. Например здесь
+	//        не учтено, что данный шард может существовать где-то на другом
+	//        инстансе кластера
+	//
+	// В принципе если object_space использовать только в старом стиле, где
+	// есть только один лидер, который обрабатывает все запросы к шардам,
+	// а все остальные работают только в режиме @a RCVR_MODE_HOT_STANDBY_REMOTE,
+	// то всё будет работать отлично. Надо только придумать, что делать в этом
+	// режиме с конфигурацией
+	//
+	if (cfg.object_space && (rcvr_mode () == RCVR_MODE_NORMAL) && (rcvr_lsn () == 1))
+	{
+		if (!rcvr_shard (0))
+		{
+			id<Shard> s0 = rcvr_shard_create (0, module_name);
+			if (!s0)
+				panic ("box: can't create initial shard");
+
+			//
+			// Загружаем определение таблиц
+			//
+			configure_pk ((Box*)[s0 executor]);
+
+			//
+			// Запрашиваем сброс снапшота
+			//
+			rcvr_snapshot_request ();
+		}
+	}
 }
 
 /**
@@ -262,18 +435,18 @@ stat_mem_callback (int _base _unused_)
 	char cbuf[64];
 	struct tbuf buf = TBUF_BUF (cbuf);
 
-	for (int i = 0; i < MAX_SHARD; ++i)
+	for (u16 i = 0; i < MAX_SHARDS; ++i)
 	{
-		id<Shard> shard = [recovery shard:i];
-		if (shard == nil)
+		id<Shard> shard = rcvr_shard (i);
+		if (!shard)
 			continue;
 
-		id<Executor> exec = [shard executor];
-		if (![(id)exec isKindOf: [Box class]])
+		id<Executor> executor = [shard executor];
+		if (strcmp ([executor module], module_name) != 0)
 			continue;
 
-		Box* box = exec;
-		for (uint32_t n = 0; n < nelem(box->object_space_registry); ++n)
+		Box* box = executor;
+		for (u32 n = 0; n < nelem (box->object_space_registry); ++n)
 		{
 			if (box->object_space_registry[n] == NULL)
 				continue;
@@ -324,27 +497,9 @@ stat_mem_callback (int _base _unused_)
  *        вызывается для инициализации модуля
  */
 static void
-init (void)
+box_init (void)
 {
 	title ("loading");
-
-	recovery = [[Recovery alloc] init];
-	recovery->default_exec_class = [Box class];
-
-	//
-	// Если задана начальная инициализация хранилища
-	//
-	if (init_storage)
-	{
-		//
-		// Если в конфигурации заданы таблицы, то создаём шард по
-		// умолчанию
-		//
-		if (cfg.object_space)
-			[recovery shard_create_dummy:NULL];
-
-		return;
-	}
 
 	//
 	// Инициализация системы управления памятью для box_phi и box_phi_cell
@@ -362,31 +517,22 @@ init (void)
 	stat_register_callback ("box_mem", stat_mem_callback);
 
 	//
-	// Инициализация сервисов
+	// Запускаем подсистему мультишардинга. После инициализации и
+	// загрузки локальных данных она вызовет переданную ей функцию
+	// для доинициализации
 	//
-	if (cfg.object_space == NULL)
-	{
-		initialize_primary_service ();
-
-		initialize_secondary_service ();
-	}
-
-	//
-	// Второй этап инициализации должен выполняться в сопроцедуре для
-	// нормальной работы получения данных с удалённого сервера
-	//
-	fiber_create ("box_init", init_second_stage);
+	rcvr_run (init_second_stage, NULL);
 }
 
 /**
  * @brief Вывод информации о сервисе
  */
 static void
-info (struct tbuf* _out, const char* _what)
+box_info (struct tbuf* _out, const char* _what)
 {
 	extern Recovery* recovery;
 
-	if (_what == NULL)
+	if (!_what)
 	{
 		tbuf_printf (_out, "info:" CRLF);
 		tbuf_printf (_out, "  version: \"%s\"" CRLF, octopus_version ());
@@ -395,18 +541,22 @@ info (struct tbuf* _out, const char* _what)
 		tbuf_printf (_out, "  lsn: %" PRIi64 CRLF, [recovery lsn]);
 		tbuf_printf (_out, "  shards:" CRLF);
 
-		for (int i = 0; i < MAX_SHARD; ++i)
+		for (u16 i = 0; i < MAX_SHARDS; ++i)
 		{
 			id<Shard> shard = [recovery shard:i];
-			if (shard == nil)
+			if (!shard)
 				continue;
 
-			tbuf_printf (_out, "  - shard_id: %i" CRLF, i);
-			tbuf_printf (_out, "    scn: %" PRIi64 CRLF, [shard scn]);
+			tbuf_printf (_out, "  - shard_id:%"PRIu16 CRLF, i);
+			tbuf_printf (_out, "    scn:%"PRIu64 CRLF, [shard scn]);
+
+			//
+			// FIXME: статус в текстовом виде должен предоставить сам Box
+			//
 			tbuf_printf (_out, "    status: %s%s%s" CRLF, [shard status],
 							cfg.custom_proc_title ? "@" : "", cfg.custom_proc_title ?: "");
 
-			if ([shard is_replica])
+			if ([shard role] == SHARD_ROLE_FOLLOWER)
 			{
 				tbuf_printf (_out, "    recovery_lag: %.3f" CRLF, [shard lag]);
 				tbuf_printf (_out, "    recovery_last_update: %.3f" CRLF, [shard last_update_tstamp]);
@@ -414,9 +564,13 @@ info (struct tbuf* _out, const char* _what)
 					tbuf_printf (_out, "    recovery_run_crc_status: %s" CRLF, [shard run_crc_status]);
 			}
 
+			//
+			// FIXME: Не каждый шард работает с модулем Box!!!
+			//
 			Box* box = [shard executor];
+
 			tbuf_printf (_out, "    namespaces:" CRLF);
-			for (uint32_t n = 0; n < nelem(box->object_space_registry); ++n)
+			for (u32 n = 0; n < nelem (box->object_space_registry); ++n)
 			{
 				if (box->object_space_registry[n] == NULL)
 					continue;
@@ -451,7 +605,7 @@ info (struct tbuf* _out, const char* _what)
  * @brief Проверка конфигурации
  */
 static int
-check_config (struct octopus_cfg* _new)
+box_config_check (struct octopus_cfg* _new)
 {
 	extern void out_warning (int _v, char* _format, ...);
 
@@ -459,6 +613,11 @@ check_config (struct octopus_cfg* _new)
 	enum feeder_cfg_e e = feeder_param_fill_from_cfg (&feeder, _new);
 
 	bool errors = false;
+
+	//
+	// FIXME: в режиме мультишардинга фидер не конфигурируется на уровне
+	//        конфига
+	//
 	if (e)
 	{
 		out_warning (0, "wal_feeder config is wrong");
@@ -467,7 +626,7 @@ check_config (struct octopus_cfg* _new)
 
 	if (_new->object_space != NULL)
 	{
-		for (int i = 0; i < OBJECT_SPACE_MAX; ++i)
+		for (u32 i = 0; i < OBJECT_SPACE_MAX; ++i)
 		{
 			if (_new->object_space[i] == NULL)
 				break;
@@ -477,7 +636,7 @@ check_config (struct octopus_cfg* _new)
 
 			if (_new->object_space[i]->index == NULL)
 			{
-				out_warning (0, "(object_space = %" PRIu32 ") at least one index must be defined", i);
+				out_warning (0, "(object_space = %"PRIu32") at least one index must be defined", i);
 				errors = true;
 			}
 
@@ -536,15 +695,18 @@ check_config (struct octopus_cfg* _new)
  * @brief Перезагрузка конфигурации
  */
 static void
-reload_config (struct octopus_cfg* _old __attribute__((unused)), struct octopus_cfg* _new __attribute__((unused)))
+box_config_reload (struct octopus_cfg* _old __attribute__((unused)), struct octopus_cfg* _new __attribute__((unused)))
 {
-	Shard<Shard>* shard = [recovery shard:0];
-	if ((shard == NULL) || !shard->dummy)
+	id<Shard> shard = rcvr_shard (0);
+	if (!shard || !shard->dummy)
 	{
 		say_error ("ignoring legacy configuration request");
 		return;
 	}
 
+	//
+	// FIXME: проверить логику
+	//
 	if ([(id)shard respondsTo:@selector (adjust_route)])
 		[(id)shard perform:@selector (adjust_route)];
 	else
@@ -572,7 +734,7 @@ box_version ()
 int
 box_shard_id (Box* _box)
 {
-	if (_box == NULL)
+	if (!_box)
 		return -1;
 
 	return [[_box shard] id];
@@ -594,126 +756,6 @@ object_space (Box* _box, int _n)
 		iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "object_space %i is not enabled", _n);
 
 	return _box->object_space_registry[_n];
-}
-
-/**
- * @brief Создание индекса
- */
-static Index*
-configure_index (int _i, int _j, Index* _pk)
-{
-	struct index_conf* ic = cfg_box2index_conf (cfg.object_space[_i]->index[_j], _i, _j, 1);
-
-	//
-	// Конфигурацию индекса загрузить не удалось
-	//
-	if (ic == NULL)
-		panic ("(object_space = %" PRIu32 " index = %" PRIu32 ") "
-			   "unknown index type `%s'", _i, _j, cfg.object_space[_i]->index[_j]->type);
-
-	ic->n = _j;
-
-	//
-	// Первичный индекс должен быть уникальным
-	//
-	if ((_j == 0) && !ic->unique)
-		panic ("(object_space = %" PRIu32 ") object_space PK index must be unique", _i);
-
-	//
-	// Для остальных неуникальных индексов добавляем в них поля
-	// первичного индекса для того, чтобы сделать их уникальными
-	//
-	if ((_j > 0) && !ic->unique)
-	{
-		assert (_pk != NULL);
-
-		index_conf_merge_unique (ic, &_pk->conf);
-	}
-
-	//
-	// Создаём индекс с заданной конфигурацией и удаляем её
-	//
-	Index* index = [Index new_conf:ic dtor:box_tuple_dtor ()];
-	free (ic);
-
-	//
-	// Если индекс по каким-то причинам создать не удалось
-	//
-	if (index == NULL)
-		panic ("(object_space = %" PRIu32 " index = %" PRIu32 ") "
-			   "XXX unknown index type `%s'", _i, _j, cfg.object_space[_i]->index[_j]->type);
-
-	//
-	// Если индекс поддерживает резервирование, то резервируем место для
-	// данных либо по предположительному количеству записей, либо по размеру
-	// первичного индекса
-	//
-	// FIXME: only reasonable for HASH indexes
-	//
-	if ([index respondsTo:@selector(resize:)])
-	{
-		if (_pk == NULL)
-			[(id)index resize:cfg.object_space[_i]->estimated_rows];
-		else
-			[(id)index resize:[_pk size]];
-	}
-
-	return index;
-}
-
-/**
- * @brief Создание таблиц
- */
-static void
-configure_pk (Box* _box)
-{
-	//
-	// Для всех возможных таблиц
-	//
-	for (int i = 0; i < nelem (_box->object_space_registry); ++i)
-	{
-		//
-		// Если конфигурация таблицы не задана, то завершаем
-		//
-		if (cfg.object_space[i] == NULL)
-			break;
-
-		//
-		// Пропускаем не определённые конфигурации
-		//
-		if (!CNF_STRUCT_DEFINED (cfg.object_space[i]))
-			continue;
-
-		//
-		// Создаём таблицу
-		//
-		struct object_space* osp = _box->object_space_registry[i] = xcalloc (1, sizeof (struct object_space));
-		//
-		// Копируем конфигурацию
-		//
-		osp->n           = i;
-		osp->ignored     = !!cfg.object_space[i]->ignored;
-		osp->snap        = !!cfg.object_space[i]->snap;
-		osp->wal         = osp->snap && !!cfg.object_space[i]->wal;
-		osp->cardinality = cfg.object_space[i]->cardinality;
-
-		osp->statbase = -1;
-		if (cfg.box_extended_stat)
-			object_space_fill_stat_names (osp);
-
-		//
-		// Если конфигурация индекса для таблицы не задана
-		//
-		if (cfg.object_space[i]->index == NULL)
-			panic ("(object_space = %" PRIu32 ") at least one index must be defined", i);
-
-		//
-		// Создаём первичный индекс для таблицы
-		//
-		osp->index[0] = configure_index (i, 0, NULL);
-
-		say_info ("object space %i PK %i:%s ", i, osp->index[0]->conf.n, [[osp->index[0] class] name]);
-	}
 }
 
 void
@@ -1217,6 +1259,36 @@ verify_indexes (struct object_space* _osp, size_t _rows)
 }
 
 @implementation Box
+-(id)
+init_with_shard:(id<Shard>)_shard
+{
+	[super init_with_shard:_shard];
+
+	//
+	// Если в конфигурации задана конфигурация таблиц
+	//
+	if (cfg.object_space)
+	{
+		//
+		// Если инстанс запущен в режиме совместимости с версией 11, то
+		// конфигурируем модуль в соответствии с заданной структурой
+		// таблиц
+		//
+		if ([_shard is_dummy])
+			configure_pk (self);
+		//
+		// Иначе выводим предупреждение, что заданная в конфигурационном
+		// файле структура таблиц будет проигнорирована. Такое может быть,
+		// если инстанс был перезапущен без изменения конфигурационного
+		// файла после переключения инстанса в мультишардинговый режим
+		// работы
+		//
+		else
+			say_warn ("cfg.object_space ignored");
+	}
+
+}
+
 -(void)
 set_shard:(id<Shard>)_shard
 {
@@ -1267,7 +1339,7 @@ apply:(struct tbuf*)_data tag:(u16)_tag
 	//
 	switch (tag_type)
 	{
-		case TAG_WAL:
+		case TAG_WLOG:
 		{
 			struct box_txn tx = {.box = self, .mode = RW, .ops = TAILQ_HEAD_INITIALIZER (tx.ops)};
 
@@ -1392,12 +1464,26 @@ apply:(struct tbuf*)_data tag:(u16)_tag
 }
 
 -(void)
-snap_final_row
+state_done
 {
 	//
-	// Вызывается только в режиме legacy
+	// Строим вторичные индексы для всех загруженных данных
 	//
 	configure_secondary (self);
+
+	//
+	// Выводим информацию по текущей конфигурации в лог
+	//
+	for (u32 n = 0; n < nelem (object_space_registry); ++n)
+	{
+		struct object_space* osp = object_space_registry[n];
+		if (osp == NULL)
+			continue;
+
+		say_info ("Object space %i", n);
+		foreach_index (index, osp)
+			say_info ("    index[%i]: %s", index->conf.n, [index info]);
+	}
 }
 
 -(void)
@@ -1418,6 +1504,10 @@ wal_final_row
 -(void)
 status_changed
 {
+	//
+	// Если octopus запускался в режиме совместимости с предыдущими
+	// версиями octopus
+	//
 	if (cfg.object_space != NULL)
 	{
 		enum box_status
@@ -1431,6 +1521,9 @@ status_changed
 		enum box_status cur_status = NOTHING;
 		const char*     status     = [shard status];
 
+		//
+		// Анализируем переданный нам статус запуска
+		//
 		if (strcmp (status, "primary") == 0)
 			cur_status = PRIMARY;
 		else if (strncmp (status, "hot_standby/local", 17) == 0)
@@ -1438,12 +1531,22 @@ status_changed
 		else if ((strncmp (status, "hot_standby/", 12) == 0) && (strstr (status, "/ok") != NULL))
 			cur_status = REMOTE_STANDBY;
 
+		//
+		// Если нас запустили как мастер или фолловер и при этом до этого
+		// не были инициализированы обработчики входящих запросов на изменение
+		// данных, то настраиваем их сейчас
+		//
 		if (((cur_status == PRIMARY) || (cur_status == REMOTE_STANDBY)) && (box_primary.name == NULL))
 		{
 			initialize_primary_service ();
 			set_recovery_service (&box_primary);
 		}
 
+		//
+		// Если нас запустили в любом другом режиме (включая слежение за
+		// появлением журналов в каталоге журналов и их подгрузку), то
+		// инициализируем обработчики входяших запросов на чтение данных
+		//
 		if ((cur_status != NOTHING) && (box_secondary.name == NULL))
 			initialize_secondary_service ();
 	}
@@ -1453,61 +1556,6 @@ status_changed
 print:(const struct row_v12*)_row into:(struct tbuf*)_buf
 {
 	print_row (_buf, _row, box_print_row);
-}
-
--(int)
-snapshot_fold
-{
-	struct tnt_object* obj = NULL;
-
-	u32 crc = 0;
-
-#ifdef FOLD_DEBUG
-	int count = 0;
-#endif
-
-	for (int n = 0; n < nelem (object_space_registry); ++n)
-	{
-		if ((object_space_registry[n] == NULL) || (!object_space_registry[n]->snap))
-			continue;
-
-		//
-		// Первичный индекс таблицы
-		//
-		id pk = object_space_registry[n]->index[0];
-		//
-		// Инициализируем итератор обхода записей таблицы в зависимости
-		// от поддержки упорядоченного обхода (для фиксации порядка обхода,
-		// чтобы вычисляемая CRC32-сумма не зависила от размещения данных
-		// в памяти)
-		//
-		if ([pk respondsTo:@selector (ordered_iterator_init)])
-			[pk ordered_iterator_init];
-		else
-			[pk iterator_init];
-
-		//
-		// Проходим по всем записях таблицы
-		//
-		while ((obj = [pk iterator_next]))
-		{
-#ifdef FOLD_DEBUG
-			struct tbuf* b = tbuf_alloc (fiber->pool);
-			tuple_print (b, tuple->cardinality, tuple->data);
-			say_info ("row %i: %.*s", count++, tbuf_len (b), (char*)b->ptr);
-#endif
-			//
-			// Приводим заголовки SMALL_TUPLE и TUPLE к единому виду и вычисляем
-			// для записи CRC32 контрольную сумму
-			//
-			u32 header[2] = {tuple_bsize (obj), tuple_cardinality (obj)};
-			crc = crc32c (crc, (unsigned char*)header, sizeof (header));
-			crc = crc32c (crc, tuple_data (obj), header[0]/*bsize*/);
-		}
-	}
-
-	printf ("CRC: 0x%08x\n", crc);
-	return 0;
 }
 
 -(u32)
@@ -1578,19 +1626,16 @@ snapshot_write_rows:(XLog*)_log
 			//
 			// Пишем в журнал конфигурацию таблицы и первичного индекса
 			//
-			if (![shard is_dummy])
-			{
-				int flags = (osp->snap ? 1 : 0) | (osp->wal ? 2 : 0);
+			int flags = (osp->snap ? 1 : 0) | (osp->wal ? 2 : 0);
 
-				tbuf_reset (&buf);
-				write_i32  (&buf, n);
-				write_i32  (&buf, flags);
-				write_i8   (&buf, osp->cardinality);
-				index_conf_write (&buf, &pk->conf);
+			tbuf_reset (&buf);
+			write_i32  (&buf, n);
+			write_i32  (&buf, flags);
+			write_i8   (&buf, osp->cardinality);
+			index_conf_write (&buf, &pk->conf);
 
-				if (xlog_append_shard_data (_log, [shard id], [shard scn], (CREATE_OBJECT_SPACE<<5)|TAG_SNAP, tbuf_len (&buf), buf.ptr) == NULL)
-					@throw [Error with_reason:"can't write object space configuration into snapshot"];
-			}
+			if (xlog_append_shard_data (_log, [shard id], [shard scn], (CREATE_OBJECT_SPACE<<5)|TAG_SNAP, tbuf_len (&buf), buf.ptr) == NULL)
+				@throw [Error with_reason:"can't write object space configuration into snapshot"];
 
 			//
 			// Проходим по всем записям таблицы
@@ -1665,29 +1710,29 @@ snapshot_write_rows:(XLog*)_log
 			//
 			// Пишем конфигурацию индексов
 			//
-			if (![[super shard] is_dummy])
+			foreach_index (index, osp)
 			{
-				foreach_index (index, osp)
-				{
-					//
-					// Пропускаем первичный индекс таблицы так как он уже
-					// был сохранён ранее как часть описания таблицы
-					//
-					if (index->conf.n == 0)
-						continue;
+				//
+				// Пропускаем первичный индекс таблицы так как он уже
+				// был сохранён ранее как часть описания таблицы
+				//
+				if (index->conf.n == 0)
+					continue;
 
-					//
-					// Пишем в буфер конфигурацию индекса
-					//
-					tbuf_reset (&buf);
-					write_i32  (&buf, n);
-					write_i32  (&buf, 0); // flags
-					write_i8   (&buf, index->conf.n);
-					index_conf_write (&buf, &index->conf);
+				//
+				// Пишем в буфер конфигурацию индекса
+				//
+				tbuf_reset (&buf);
+				write_i32  (&buf, n);
+				write_i32  (&buf, 0); // flags
+				write_i8   (&buf, index->conf.n);
+				index_conf_write (&buf, &index->conf);
 
-					if (xlog_append_shard_data (_log, [shard id], [shard scn], (CREATE_INDEX<<5)|TAG_SNAP, tbuf_len (&buf), buf.ptr) == NULL)
-						@throw [Error with_reason:"can't write index configuration into snapshot"];
-				}
+				//
+				// FIXME: пример записи в лог
+				//
+				if ([[self shard] submit:(CREATE_INDEX<<5)|TAG_SNAP len:tbuf_len (&buf) data:buf.ptr] != 1)
+					@throw [Error with_reason:"can't write index configuration into snapshot"];
 			}
 
 			//
@@ -1729,18 +1774,34 @@ snapshot_write_rows:(XLog*)_log
 }
 @end
 
-static struct tnt_module box_mod =
+/**
+ * @brief Создать блок управления состоянием для заданного
+ *        шарда
+ */
+static id<Executor>
+box_create (id<Shard> _shard)
 {
-	.name          = "box",
+	return [[Box alloc] init_with_shard:_shard];
+}
+
+//
+// В качестве имени используем имя, совпадающее с именем класса
+// для совместимости с версиями до рефакторинга, так как там в
+// качестве имени модуля использовалось имя класс
+//
+static struct tnt_module module_box =
+{
+	.name          = module_name,
 	.version       = box_version_string,
 	.depend_on     = (const char*[]) {"onlineconf", NULL},
-	.init          = init,
-	.check_config  = check_config,
-	.reload_config = reload_config,
+	.init          = box_init,
+	.check_config  = box_config_check,
+	.reload_config = box_config_reload,
 	.cat           = box_cat,
 	.cat_scn       = box_cat_scn,
-	.info          = info,
-};
+	.info          = box_info
+	.create        = box_create
+}
 
-register_module (box_mod);
-register_source ();
+register_module (module_box)
+register_source ()

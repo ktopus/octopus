@@ -551,7 +551,7 @@ box_print_row (struct tbuf* _out, u16 _tag, struct tbuf* _r)
 	int tag_type = _tag & ~TAG_MASK;
 	_tag &= TAG_MASK;
 
-	if (_tag == wal_data)
+	if (_tag == wlog_data)
 	{
 		u16 op = read_u16 (_r);
 
@@ -576,7 +576,7 @@ box_print_row (struct tbuf* _out, u16 _tag, struct tbuf* _r)
 		}
 	}
 
-	else if (tag_type == TAG_WAL)
+	else if (tag_type == TAG_WLOG)
 	{
 		u16 op = _tag >> 5;
 
@@ -617,7 +617,7 @@ box_row_to_a (u16 _tag, struct tbuf* _data)
 }
 
 
-@interface BoxPrint : Box<RecoverRow>
+@interface BoxPrint : Box<RecoveryRow>
 {
 	i64 stop_scn;
 }
@@ -644,7 +644,7 @@ recover_row:(struct row_v12*)_r
 	[self print:_r into:buf];
 	puts (buf->ptr);
 
-	if ((_r->scn >= stop_scn) && ((_r->tag & ~TAG_MASK) == TAG_WAL))
+	if ((_r->scn >= stop_scn) && ((_r->tag & ~TAG_MASK) == TAG_WLOG))
 		exit (0);
 }
 

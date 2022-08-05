@@ -61,7 +61,7 @@ object_space_l(Box *box, int n)
 int
 shard_box_next_primary_n (int _n)
 {
-	int i = MAX_SHARD;
+	int i = MAX_SHARDS;
 
 	++_n;
 
@@ -70,7 +70,7 @@ shard_box_next_primary_n (int _n)
 
 	for (; i > 0; ++_n, --i)
 	{
-		if (_n >= MAX_SHARD)
+		if (_n >= MAX_SHARDS)
 			_n = 0;
 
 		id<Shard> shard = [recovery shard:_n];

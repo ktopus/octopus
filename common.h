@@ -74,6 +74,7 @@ enum tlv_tag
 //     _(SELECT_OLD, 14)
 //     _(UPDATE_FIELDS_OLD, 16)
 //     _(JUBOX_ALIVE, 11)
+//     _(PAXOS_LEADER, 90)
 //
 // НЕ ИСПОЛЬЗУЙТЕ эти идентификаторы!
 //
@@ -90,7 +91,6 @@ enum tlv_tag
 	_(DELETE_1_3, 20)           \
 	_(DELETE, 21)               \
 	_(EXEC_LUA, 22)             \
-	_(PAXOS_LEADER, 90)         \
 	_(SELECT_KEYS, 99)          \
 	_(SELECT_TUPLES, 100)       \
 	_(SUBMIT_ERROR, 101)        \
