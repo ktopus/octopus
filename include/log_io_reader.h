@@ -189,7 +189,7 @@
 @end
 
 /**
- * @brief Загрузчик данных из локального снапшота/журнала
+ * @brief Загрузчик локальных данных
  */
 @interface XLogReaderLocal : XLogReader
 	{
