@@ -750,6 +750,9 @@ raft_peer_idx (Raft* _self, u8 _peer)
 static int
 raft_wlog_vote (Raft* _self, u8 _vote)
 {
+	assert (_self);
+	assert (rcvr_wlog ());
+
 	//
 	// Имя инстанса, за которого отдан наш голос
 	//
@@ -828,6 +831,7 @@ raft_wlog_vote (Raft* _self, u8 _vote)
 static int
 raft_wlog_entry (Raft* _self, struct log_entry* _le)
 {
+	assert (rcvr_wlog ());
 	assert (_le);
 	assert (_le->tag&TAG_TYPE_MASK == TAG_WLOG);
 	assert (!(_le->state&LOG_ENTRY_PERSIST));
@@ -897,6 +901,49 @@ raft_wlog_entry (Raft* _self, struct log_entry* _le)
 	// Возвращаем результат
 	//
 	return reply ? (int)reply->row_count : -1;
+}
+
+/**
+ * @brief Выполнить сохранение данных об удалении шарда из журнала на
+ *        данном инстансе
+ *
+ * @return Статус удаления шарда из журнала:
+ *             *  1 - шард успешно удалён из журнала;
+ *             *  0 - шард не удалось удалить из журнала;
+ *             * -1 - удаление шарда было прервано.
+ */
+static int
+raft_wlog_remove (Raft* _self)
+{
+	assert (_self);
+	assert (rcvr_wlog ());
+
+	//
+	// Отсылаем журналу сообщение, что отслеживать состояние данного
+	// шарда и писать его в заголовки файлов журналов на данном
+	// инстансе больше не нужно
+	//
+	struct wlog_pack pack;
+	[rcvr_wlog () pack_prepare:&pack];
+	[rcvr_wlog () pack_append:&pack row:control_row (m_id, wlog_scn|TAG_SYS, 0, NULL, fiber->pool)];
+	const struct wlog_reply* reply = [rcvr_wlog () pack_submit:&pack];
+	//
+	// FIXME: если запись не успешна, то пока паникуем, так как я
+	//        не придумал, что здесь лучше сделать
+	//
+	if (!reply || (reply->row_count != 1))
+		panic ("can't reset shard:"PRIu16" scn in wlog", _self->m_id);
+
+	//
+	// Запрашиваем сброс снапшота, чтобы зафиксировать удаление шарда.
+	// там же будет выполнен и принудительный разрыв журнала, чтобы
+	// обеспечить корректную загрузку данных начиная с данного снапшота
+	// без интерференции с предыдущими командами, относящимися к шарду
+	// и имеющих дублирующие закоммиченные ssn (если этого не сделать,
+	// то шард встанет в состояние *INVALID из-за отката @a scn и
+	// @a ssn)
+	//
+	rcvr_snapshot_request ();
 }
 
 /**
@@ -1045,17 +1092,18 @@ static void
 raft_load_from_stop (Raft* _self)
 {
 	//
-	// Данный вызов никогда не может придти из самой нити raft_load_from
+	// Если нам пришёл вызов от другой нити, нежели raft_load_from,
+	// то снимаем её с ожидания события
 	//
-	assert (_self->m_load_from != fiber);
+	if (_self->m_load_from && (_self->m_load_from != fiber))
+		resume (_self->m_load_from, NULL);
 
 	//
-	// Если нам пришёл вызов от другой нити, нежели raft_load_from, то
-	// останавливаем её работу
+	// Устанавливаем @a m_load_from в nil, чтобы сообщить нити
+	// raft_load_from о необходимости завершиться ASAP, если
+	// вызов пришёл из этой нити
 	//
-	if (_self->m_load_from)
-		resume (_self->m_load_from, NULL);
-	assert (!_self->m_load_from);
+	_self->m_load_from = nil;
 }
 
 /**
@@ -1070,11 +1118,18 @@ raft_workers_stop (Raft* _self)
 	for (u8 i = 0; i < _self->m_peers_count; ++i)
 	{
 		//
-		// Учитываем, что данная функция может быть вызвана из самой
-		// нити синхронизации с фолловером
+		// Если нам пришёл вызов от другой нити, нежели m_catchup[i],
+		// то снимаем её с ожидания события
 		//
 		if (_self->m_catchup[i] && (_self->m_catchup[i] != fiber))
 			resume (_self->m_catchup[i], NULL);
+
+		//
+		// Устанавливаем @a m_catchup[i] в nil, чтобы сообщить нити
+		// raft_catchup о необходимости завершиться ASAP, если вызов
+		// пришёл из этой нити
+		//
+		_self->m_catchup[i] = nil;
 	}
 
 	//
@@ -1145,13 +1200,12 @@ raft_workers_stop (Raft* _self)
 		if (le->waiter)
 		{
 			say_debug ("%s: resume worker of ssn:%"PRIu64, __func__, le->ssn);
-
 			resume (le->waiter, NULL);
 		}
 
 		//
-		// Здесь мы уже обращаться к записи не можем, так как она может
-		// быть уже удалена
+		// Здесь мы обращаться к записи не можем, так как она может быть уже
+		// удалена
 		//
 	}
 }
@@ -1280,8 +1334,7 @@ raft_as_candidate (Raft* _self, u64 _term)
 static void
 raft_as_follower (Raft* _self, u64 _term)
 {
-	assert ((_self->m_term <= _term));
-	assert (!_self->m_load_from);
+	assert (_self->m_term <= _term);
 
 	//
 	// Остановить все рабочие нити
@@ -1319,9 +1372,9 @@ raft_as_follower (Raft* _self, u64 _term)
 	raft_reconnect_all (_self, true);
 
 	//
-	// Если лидер не будет нам присылать запросы о подтверждении записей,
-	// то нам нужно будет скачивать их с него самостоятельно, поэтому
-	// переустанавливаем соединение с новым лидером
+	// Если лидер не будет нам сам присылать запросы о подтверждении
+	// записей, то нам нужно будет скачивать их с него самостоятельно,
+	// поэтому переустанавливаем соединение с новым лидером
 	//
 	if (raft_quorum (_self) == 1)
 	{
@@ -1334,8 +1387,7 @@ raft_as_follower (Raft* _self, u64 _term)
 		//
 		// Запускаем загрузчик в работу без таймаута, так как это работа
 		// в режиме слежения за новыми данными, появляющимися в журнале
-		// лидера, время появления которых не определено. Все таймауты
-		// будут обрабатываться в raft_election
+		// лидера, время появления которых не определено
 		//
 		// Здесь всегда загрузка идёт начиная с журнала. Загрузка снапшота
 		// должна была быть выполнена при старте шарда
@@ -1345,20 +1397,20 @@ raft_as_follower (Raft* _self, u64 _term)
 	}
 
 	//
-	// Останавливаем нить перевыборов, возможно у нас поменялся режим и
+	// Останавливаем нить отслеживания активности лидера, возможно у нас поменялся режим и
 	// в новом режиме она уже не нужна
 	//
 	raft_check_leader_stop (_self);
 
 	//
-	// Если лидер будет нам присылать запросы для подтверждения записей,
-	// то запускаем нить raft_check_leader
+	// Если мы будем получать данные с лидера тем или иным образом,
+	// то запускаем процедуру проверки его доступности
 	//
 	// Если вызов процедуры был сделан из нити raft_check_leader, то
 	// запуск новой нити наблюдения за лидером остановит предыдущую
 	// нить ASAP
 	//
-	if (raft_quorum (_self) > 1)
+	if (raft_quorum (_self) > 0)
 		fiber_create ("raft/election", raft_check_leader, _self);
 }
 
@@ -2982,20 +3034,25 @@ raft_request_vote (Raft* _self, u8 _q)
  * @brief Отдельная нить, реализующая наблюдение за активностью
  *        лидера и организующая перевыборы в случае её длительного
  *        отсутствия
+ *
+ * Данная нить должна работать и в режиме POR, отслеживая активность
+ * лидера и сбрасывая proxy соединение с ним при её отсутствии (но
+ * без остановки m_reader, тот должен продолжать попытки соединения
+ * пока его не остановят)
  */
 static void
 raft_check_leader (va_list _ap)
 {
 	Raft* self = va_arg (_ap, Raft*);
+	assert (self);
+	assert (self->m_check_leader != fiber);
+	assert (self->m_role == SHARD_ROLE_FOLLOWER);
 
 	//
-	// Проверяем, что нет рекурсивного запуска
+	// Захватываем собственную ссылку на шард, чтобы его
+	// не удалили пока нить не завершиться
 	//
-	assert (self->m_check_leader != fiber);
-	//
-	// Данную нить может запустить только фолловер!
-	//
-	assert (self->m_role == SHARD_ROLE_FOLLOWER);
+	[self retain];
 
 	//
 	// Запоминаем, что наблюдение за лидером запущено
@@ -3005,7 +3062,7 @@ raft_check_leader (va_list _ap)
 	//
 	// Пока сохраняется режим RAFT данная нить продолжает работу
 	//
-	while (raft_quorum (self) > 1)
+	for (;;)
 	{
 		//
 		// Обновляем время, до которого лидер должен подтвердить свои
@@ -3043,6 +3100,20 @@ raft_check_leader (va_list _ap)
 		//
 		if (self->m_deadline > ev_now ())
 			continue;
+
+		//
+		// Если мы находимся в режиме POR, то останавливаем все
+		// соединения с лидером
+		//
+		// FIXME: его надо восстановить, как только заработает
+		//        получение данных с лидера в raft_apply?
+		//
+		if (raft_quorum (self) == 1)
+		{
+			if (self->m_cpeers[0])
+				raft_reconnect_all (self, false);
+			continue;
+		}
 
 		//
 		// Если лидер не подтвердил свои полномочия в заданный срок, то
@@ -3128,7 +3199,7 @@ raft_check_leader (va_list _ap)
 		//
 		// Ищем себя в конфигурации
 		//
-		int i = sop_peer_idx (sop, cfg.hostname);
+		int i = sop_peer_idx (sop, cfg_peer_id (cfg.hostname));
 		//
 		// Устанавливаем себя в качестве лидера
 		//
@@ -3175,6 +3246,11 @@ raft_check_leader (va_list _ap)
 	//
 	if (self->m_check_leader == fiber)
 		self->m_check_leader = nil;
+
+	//
+	// Освобождаем свою ссылку
+	//
+	[self release];
 }
 
 /**
@@ -3200,6 +3276,12 @@ raft_load_from (va_list _ap)
 	//
 	u8 peer = va_arg (_ap, u8);
 	assert (peer > 0);
+
+	//
+	// Захватываем свою ссылку на шард, чтобы его не удалили,
+	// пока данная нить не завершиться
+	//
+	[retain release];
 
 	//
 	// Начинаем работу нити загрузки
@@ -3750,16 +3832,32 @@ free
 	// Шард должен быть зарегистрирован в глобальной таблице
 	//
 	assert (rcvr_shard (m_id) == self);
+	//
+	// Шард должен быть полностью остановлен
+	//
+#ifndef NDEBUG
+	for (u8 i = 0; nelem (m_cpeers); ++i)
+		assert (!m_cpeers[i]);
+#endif
+	assert (!m_snap);
+	assert (!m_reader);
+#ifndef NDEBUG
+	for (u8 i = 0; nelem (m_catchup); ++i)
+		assert (!m_catchup[i]);
+#endif
+	assert (!m_check_leader);
+	assert (!m_load_from);
+
+	//
+	// Сообщаем о своём удалении. Обязательно это сделать здесь пока
+	// щард ещё доступен из глобальной таблицы
+	//
+	rcvr_shard_log (m_id, "removed");
 
 	//
 	// Убираем себя из глобальной таблицы
 	//
 	rcvr_shard_reset (m_id);
-
-	//
-	// Останавливаем шард
-	//
-	[self stop];
 
 	//
 	// Очищаем лог
@@ -3788,39 +3886,8 @@ free
 	[executor free];
 
 	//
-	// Отсылаем журналу сообщение, что отслеживать состояние данного
-	// шарда и писать его в заголовки файлов журналов на данном
-	// инстансе больше не нужно
-	//
-	// FIXME: надо ли здесь сбрасывать снапшот, чтобы ускорить загрузку
-	//        данных?
-	//
-	// FIXME: из-за того, что записи, которые предшествовали команде, не удалось
-	//        сохранить, команда может оказаться не выполненой. Как-то это надо
-	//        обработать! Отказаться от удаления объекта здесь мы тоже не можем
-	//
-	if (rcvr_wlog ())
-	{
-		struct row_v14* row = control_row (m_id, wlog_scn|TAG_SYS, 0, NULL, fiber->pool);
-
-		struct wlog_pack pack;
-		[rcvr_wlog () pack_prepare:&pack];
-		[rcvr_wlog () pack_append:&pack row:row];
-		const struct wlog_reply* reply = [rcvr_wlog () pack_submit:&pack];
-
-		//
-		// Запись всегда должна быть успешна, так как это команда
-		//
-		// FIXME: не всегда, смотри замечания в _wlog_run
-		//
-		if (!reply || (reply->row_count != 1))
-			panic ("can't reset shard scn in wlog");
-	}
-
-	//
 	// Окончательно вычищаем себя из памяти
 	//
-	rcvr_shard_log (m_id, "removed");
 	return [super free];
 }
 
@@ -4548,7 +4615,7 @@ stop
 	raft_reader_stop (_self);
 
 	//
-	// Останавливаем нить перевыборов
+	// Останавливаем нить слежения за лидером
 	//
 	raft_check_leader_stop (_self);
 
@@ -4561,6 +4628,14 @@ stop
 	// Закрываем все соединения без их переустановки
 	//
 	raft_reconnect_all (self, false);
+}
+
+-(void)
+remove
+{
+	[self stop];
+	raft_wlog_remove (self);
+	[self release];
 }
 @end
 

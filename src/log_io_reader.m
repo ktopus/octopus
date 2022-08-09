@@ -667,7 +667,7 @@ _reader_hot_standby (va_list _ap)
 		// собой непрерывный поток данных снапшота/журнала, изредко перемежаемый
 		// управляющими записями wlog_cut|TAG_SYS
 		//
-		if (!reader_recover_row (reader, recovr, control_row (SHARD_ID_UNDEFINED, wlog_cut|TAG_SYS, 0, NULL, fiber->pool)))
+		if (![_recovr recover_row:_row source:[_self source]] || !_self->m_loading)
 			break;
 
 		//
@@ -725,9 +725,9 @@ init
 -(id)
 free
 {
-	[self stop];
+	assert (!m_loading);
+	assert (!m_hot_snandby);
 
-	assert (![self is_hot_snandby]);
 	return [super free];
 }
 

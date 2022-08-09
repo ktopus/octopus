@@ -419,8 +419,9 @@ sop_allocate (u8 _mode, u64 _prev_term, u64 _scn, u64 _term, u32 _run_crc,
 
 	//
 	// Список имён инстансов. Заполняется если контрольная сумма равна 0
+	// и _peers_count > 0
 	//
-	const char* peers[_peers_count] = {NULL};
+	const char* peers[_peers_count];
 
 	//
 	// Довычисляем размер блока данных переменной длины в зависимости от
@@ -479,35 +480,38 @@ sop_allocate (u8 _mode, u64 _prev_term, u64 _scn, u64 _term, u32 _run_crc,
 	// Заполняем список идентификаторов/имён в зависимости от значения
 	// контрольной суммы
 	//
-	if (_peers_crc == 0)
+	if (_peers_count > 0)
 	{
-		//
-		// Заполняем список имён
-		//
-		u8* peer = peers_count + 1;
-		for (u8 i = 0; i < _peers_count; ++i)
+		if (_peers_crc == 0)
 		{
 			//
-			// Запоминаем длину имени. Здесь ничего не проверяем, так как длина
-			// имени проверяется при загрузке конфигурации инстанса
+			// Заполняем список имён
 			//
-			*peer = strlen (peers[i]) + 1;
-			//
-			// Копируем имя вместе с завершающим '\0'
-			//
-			memcpy (peer + 1, peers[i], *peer);
-			//
-			// Переходим к следующему имени в списке
-			//
-			peer += (1 + *peer);
+			u8* peer = peers_count + 1;
+			for (u8 i = 0; i < _peers_count; ++i)
+			{
+				//
+				// Запоминаем длину имени. Здесь ничего не проверяем, так как длина
+				// имени проверяется при загрузке конфигурации инстанса
+				//
+				*peer = strlen (peers[i]) + 1;
+				//
+				// Копируем имя вместе с завершающим '\0'
+				//
+				memcpy (peer + 1, peers[i], *peer);
+				//
+				// Переходим к следующему имени в списке
+				//
+				peer += (1 + *peer);
+			}
 		}
-	}
-	else
-	{
-		//
-		// Заполняем список идентификаторов
-		//
-		memcpy (peers_count + 1, _peers, _peers_count);
+		else
+		{
+			//
+			// Заполняем список идентификаторов
+			//
+			memcpy (peers_count + 1, _peers, _peers_count);
+		}
 	}
 
 	assert (sop_validate (sop_size (sop), sop));
@@ -554,7 +558,7 @@ sop_dup (const struct shard_op* _sop, u32 _peers_crc, struct palloc_pool* _pool)
 		return sop_allocate (_sop->mode, _sop->prev_term, _sop->scn, _sop->term, _sop->run_crc, peers_crc,
 							 /*имя модуля*/_sop->data + 1,
 							 /*длина списка инстансов*/_sop->data[1 + _sop->data[0]],
-							 /*список идентификаторов*/_sop->data + 1 + _sop->data[0] + 1,
+							 /*список идентификаторов инстансов*/_sop->data + 1 + _sop->data[0] + 1,
 							 _pool);
 
 	//
@@ -566,24 +570,27 @@ sop_dup (const struct shard_op* _sop, u32 _peers_crc, struct palloc_pool* _pool)
 	//
 	// Список идентификаторов
 	//
-	u8 peers[_sop->data[1 + _sop->data[0]]] = {0};
+	u8 peers[_sop->data[1 + _sop->data[0]]];
 
 	//
-	// Заполняем список идентификаторов
+	// Заполняем список идентификаторов, если они есть
 	//
-	u8* peer = _sop->data + 1 + _sop->data[0] + 1;
-	for (u8 i = 0; i < _sop->data[1 + _sop->data[0]]; ++i)
+	if (_sop->data[1 + _sop->data[0]] > 0)
 	{
-		peers[i] = cfg_peer_id (peer + 1);
-		assert (peers[i] != 0);
+		u8* peer = _sop->data + 1 + _sop->data[0] + 1;
+		for (u8 i = 0; i < _sop->data[1 + _sop->data[0]]; ++i)
+		{
+			peers[i] = cfg_peer_id (peer + 1);
+			assert (peers[i] != 0);
 
-		peer += (1 + *peer);
+			peer += (1 + *peer);
+		}
 	}
 
 	return sop_allocate (_sop->mode, _sop->prev_term, _sop->scn, _sop->term, _sop->run_crc, peers_crc,
 						 /*имя модуля*/_sop->data + 1,
 						 /*длина списка инстансов*/_sop->data[1 + _sop->data[0]],
-						 /*список идентификаторов*/peers,
+						 /*список идентификаторов инстансов*/peers,
 						 _pool);
 }
 
@@ -662,8 +669,7 @@ sop_validate (u32 _len, void* _data)
 	{
 		u32 data_len = 1/*размер длины имени модуля*/ +
 					   2/*минимум два символа на имя модуля {<значащий символ>, '\0'}*/ +
-					   1/*размер длины списка инстансов, на которых расположен шард*/ +
-					   3/*хотя бы одно имя инстанса {<длина имени>, <значащий символ>, '\0'}*/;
+					   1/*размер длины списка инстансов, на которых расположен шард*/;
 		if (sop->data_len < data_len)
 		{
 			sop_err (_wbuf, _req, "sop: data len must be greater than %"PRIu16, data_len);
@@ -672,8 +678,7 @@ sop_validate (u32 _len, void* _data)
 
 		data_len = 1/*размер длины имени модуля*/ +
 				   sop->data[0]/*реальная длина имени модуля*/ +
-				   1/*размер длины списка инстансов, на которых расположен шард*/ +
-				   3/*хотя бы одно имя инстанса {<длина имени>, <значащий символ>, '\0'}*/;
+				   1/*размер длины списка инстансов, на которых расположен шард*/;
 		if (sop->data_len < data_len)
 		{
 			sop_err (_wbuf, _req, "sop: bad module name len");
@@ -681,89 +686,84 @@ sop_validate (u32 _len, void* _data)
 		}
 
 		//
-		// Реальный размер без учёта списка имён
-		//
-		data_len = 1/*размер длины имени модуля*/ +
-				   sop->data[0]/*реальная длина имени модуля*/ +
-				   1/*размер длины списка инстансов, на которых расположен шард*/;
-
-		//
 		// Число инстансов, на которых размещён шард
 		//
 		u8* peers_count = sop->data + 1 + sop->data[0];
-
-		//
-		// Таблица идентификаторов (для контроля дубликатов)
-		//
-		u8 peers[peers_count] = {0};
-
-		//
-		// Проверяем все имена из списка
-		//
-		u8* peer = peers_count + 1;
-		for (u8 i = 0; i < *peers_count; ++i)
+		if (*peers_count > 0)
 		{
 			//
-			// Общая длина с учётом данного имени
+			// Таблица идентификаторов (для контроля дубликатов)
 			//
-			data_len += (1 + *peer);
+			u8 peers[*peers_count] = {0};
 
 			//
-			// Проверяем, что есть место
+			// Проверяем все имена из списка
 			//
-			if (sop->data_len < data_len)
-			{
-				sop_err (_wbuf, _req, "sop: bad peer name len");
-				return NULL;
-			}
-
-			//
-			// Проверяем завершение имени '\0'
-			//
-			if (peer[*peer] != '\0')
-			{
-				sop_err (_wbuf, _req, "sop: bad peer name termination");
-				return NULL;
-			}
-
-			//
-			// Проверяем корректность имени
-			//
-			if (*peer != (strlen (peer + 1) + 1))
-			{
-				sop_err (_wbuf, _req, "sop: bad peer name");
-				return NULL;
-			}
-
-			//
-			// Транслируем имя в идентификатор
-			//
-			peers[i] = cfg_peer_id (peer + 1);
-			if (!peers[i])
-			{
-				sop_err (_wbuf, _req, "sop: unknown peer %s", (peer + 1));
-				return NULL;
-			}
-
-			//
-			// Проверяем дубликаты
-			//
-			for (u8 j = 0; j < i; ++j)
+			u8* peer = peers_count + 1;
+			for (u8 i = 0; i < *peers_count; ++i)
 			{
 				//
-				// Дубликаты проверяем только для валидных идентификаторов
+				// Общая длина с учётом данного имени
 				//
-				if (peers[i] && peers[j] && (peers[i] == peers[j]))
+				data_len += (1 + *peer);
+
+				//
+				// Проверяем, что есть место
+				//
+				if (sop->data_len < data_len)
 				{
-					sop_err (_wbuf, _req, "sop: duplicate peer '%s'", (peer + 1));
+					sop_err (_wbuf, _req, "sop: bad peer name len");
 					return NULL;
 				}
-			}
 
-			//
-			// Переходим к следующему имени в списке
-			//
-			peer += (1 + *peer);
+				//
+				// Проверяем завершение имени '\0'
+				//
+				if (peer[*peer] != '\0')
+				{
+					sop_err (_wbuf, _req, "sop: bad peer name termination");
+					return NULL;
+				}
+
+				//
+				// Проверяем корректность имени
+				//
+				if (*peer != (strlen (peer + 1) + 1))
+				{
+					sop_err (_wbuf, _req, "sop: bad peer name");
+					return NULL;
+				}
+
+				//
+				// Транслируем имя в идентификатор
+				//
+				peers[i] = cfg_peer_id (peer + 1);
+				if (!peers[i])
+				{
+					sop_err (_wbuf, _req, "sop: unknown peer %s", (peer + 1));
+					return NULL;
+				}
+
+				//
+				// Проверяем дубликаты
+				//
+				for (u8 j = 0; j < i; ++j)
+				{
+					//
+					// Дубликаты проверяем только для валидных идентификаторов
+					//
+					if (peers[i] && peers[j] && (peers[i] == peers[j]))
+					{
+						sop_err (_wbuf, _req, "sop: duplicate peer '%s'", (peer + 1));
+						return NULL;
+					}
+				}
+
+				//
+				// Переходим к следующему имени в списке
+				//
+				peer += (1 + *peer);
+			}
 		}
 
 		//
@@ -779,8 +779,7 @@ sop_validate (u32 _len, void* _data)
 	{
 		u32 data_len = 1/*размер длины имени модуля*/ +
 					   2/*минимум два символа на имя модуля {<значащий символ>, '\0'}*/ +
-					   1/*размер длины списка инстансов, на которых расположен шард*/ +
-					   1/*хотя бы одни идентификатор инстанса*/;
+					   1/*размер длины списка инстансов, на которых расположен шард*/;
 		if (sop->data_len < data_len)
 		{
 			sop_err (_wbuf, _req, "sop: data len must be greater than %"PRIu16, data_len);
@@ -789,8 +788,7 @@ sop_validate (u32 _len, void* _data)
 
 		data_len = 1/*размер длины имени модуля*/ +
 				   sop->data[0]/*реальная длина имени модуля*/ +
-				   1/*размер длины списка инстансов, на которых расположен шард*/ +
-				   1/*хотя бы один идентификатор инстанса*/;
+				   1/*размер длины списка инстансов, на которых расположен шард*/;
 		if (sop->data_len < data_len)
 		{
 			sop_err (_wbuf, _req, "sop: bad module name len");
@@ -813,41 +811,43 @@ sop_validate (u32 _len, void* _data)
 		// Само число не проверяем, оно проверено ранее
 		//
 		u8* peers_count = sop->data + 1 + sop->data[0];
-
-		//
-		// Начало списка идентификаторов
-		//
-		u8* peers = peers_count + 1;
-
-		//
-		// Проверяем идентификаторы в списке
-		//
-		for (u8 i = 0; i < *peers_count; ++i)
+		if (*peers_count > 0)
 		{
 			//
-			// Преобразуем идентификатор в имя (здесь автоматически будет
-			// проверена и валидность идентификатора)
+			// Начало списка идентификаторов
 			//
-			const char* pname = cfg_peer_name (peers[i]);
+			u8* peers = peers_count + 1;
 
 			//
-			// Проверяем возможность преобразования идентфикатора в имя
+			// Проверяем идентификаторы в списке
 			//
-			if (!pname)
+			for (u8 i = 0; i < *peers_count; ++i)
 			{
-				sop_err (_wbuf, _req, "sop: unknown peer with id:%"PRIu8, peers[i]);
-				return NULL;
-			}
+				//
+				// Преобразуем идентификатор в имя (здесь автоматически будет
+				// проверена и валидность идентификатора)
+				//
+				const char* pname = cfg_peer_name (peers[i]);
 
-			//
-			// Проверяем дубликаты
-			//
-			for (u8 j = 0; j < i; ++j)
-			{
-				if (peers[i] == peers[j])
+				//
+				// Проверяем возможность преобразования идентфикатора в имя
+				//
+				if (!pname)
 				{
-					sop_err (_wbuf, _req, "sop: duplicate peer '%s'", pname);
+					sop_err (_wbuf, _req, "sop: unknown peer with id:%"PRIu8, peers[i]);
 					return NULL;
+				}
+
+				//
+				// Проверяем дубликаты
+				//
+				for (u8 j = 0; j < i; ++j)
+				{
+					if (peers[i] == peers[j])
+					{
+						sop_err (_wbuf, _req, "sop: duplicate peer '%s'", pname);
+						return NULL;
+					}
 				}
 			}
 		}

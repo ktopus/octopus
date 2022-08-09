@@ -38,12 +38,17 @@
 
 #include <iproto_def.h>
 
+//
+// Код 0xff06 зарезервирован для реализации опции LIBIPROTO_OPT_HELLO,
+// в клиентской библиотеке libiproto
+//
 #define MSG_PING 0xff00
 #define MSG_REPLICA 0xff01
 #define MSG_SHARD_ALTER 0xff02
 #define MSG_IPROXY 0xff03
 #define MSG_SHARD_RT 0xff04
 #define MSG_SHARD_CREATE 0xff05
+#define MSG_SHARD_ALTER_FORCE 0xff07
 
 /**
  * @brief Получение заголовка запроса из буфера

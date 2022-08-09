@@ -1303,13 +1303,13 @@ rcvr_shard_create (u16 _sid, const char* _module)
  * RAFT-шарды в случае потери мастера должны сами перевыбрать мастера и выполнить
  * синхронизацию данных.
  */
-#define SHARD_CMD_FORCE_MASTER 7
+#define SHARD_CMD_FORCE_LEADER 7
 /**
- * @brief Удалить шард из памяти и заново перезагрузить его с мастера по
- *        приходу UDP-сообщения
+ * @brief Удалить шард с данного инстанса и заново перезагрузить его с лидера
+ *        по приходу UDP-сообщения
  *
  * Данная команда позволяет администратору принудительно перезагрузить шард на
- * инстансе в случае если он подвис в некорректном состоянии.
+ * фолловере в случае если он подвис в некорректном состоянии.
  */
 #define SHARD_CMD_RESET 8
 /** @}*/
@@ -1385,7 +1385,7 @@ rcvr_shard_create_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	//
 	peers[0] = cfg_peer_id (cfg.hostname);
 	if (peers[0] == 0)
-		panic ("%s: can't resolve cfg.hostname '%s' into id, check configuration ...", __func__, cfg.hostname);
+		panic ("%s: can't resolve cfg.hostname '%s' into id by cfg.peer, check configuration ...", __func__, cfg.hostname);
 
 	//
 	// Читаем список фолловеров в конфигурацию с проверкой
@@ -1600,93 +1600,6 @@ rcvr_shard_alter_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	}
 
 	//
-	// Обработка команды принудительной установки мастера шарда
-	//
-	// В качестве мастера устанавливается текущий инстанс
-	//
-	if (cmd == SHARD_CMD_FORCE_MASTER)
-	{
-		//
-		// FIXME: Аналогично предыдущему варианту, только даже без предварительной
-		//        проверки имени пира и передачи его шарду, так как мастером должен
-		//        стать данный инстанс
-		//
-		[shard master_force];
-
-//		//
-//		// Команда принудительной смены мастера доступна только для шардов
-//		// типа POR
-//		//
-//		if (sop->type != SHARD_TYPE_POR)
-//			iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "force set master supported only for POR shards");
-
-//		//
-//		// Если мастер доступен, то принудительно переназначить мастер на
-//		// реплику нельзя, надо использовать команду SET_MASTER
-//		//
-//		if (route->proxy && (route->proxy != (void*)0x1))
-//			iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "can't force shard master due master avaliability, use set_master cmd on master");
-
-//		//
-//		// Ищем свой индекс в конфигурации
-//		//
-//		int i = peer_idx (sop, cfg.hostname);
-
-//		//
-//		// Если не нашли
-//		//
-//		if (i == -1)
-//			iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "instance is not in shard cfg");
-
-//		//
-//		// Если нашли, но он и так является мастером
-//		//
-//		if (i == 0)
-//			iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "this instance is master allready");
-
-//		//
-//		// Устанавливаем себя в качестве мастера
-//		//
-//		swap (sop, 0, i);
-
-//		//
-//		// Здесь нельзя использовать [recovery shard_op_alter_peer:shard sop:sop],
-//		// так как там сначала делается попытка записать операцию в журнал, а уже
-//		// затем - смена конфигурации шарда. При записи в журнал операция останавливается,
-//		// так как писать в журнал может только мастер. Так что здесь приходится сначала
-//		// устанавливать новую конфигурацию, чтобы данный инстанс стал мастером, а уже
-//		// затем писать данные в журнал
-//		//
-//		{
-//			//
-//			// Запоминаем текущую конфигурацию шарда
-//			//
-//			struct shard_op* sop_o = [shard sop:0];
-
-//			//
-//			// Меняем конфигурацию шарда на новую
-//			//
-//			[shard alter:sop];
-
-//			//
-//			// Пишем новую конфигурацию шарда в журнал
-//			//
-//			if ([shard submit:sop len:sopsz (sop) tag:shard_alter|TAG_SYS] != 1)
-//			{
-//				//
-//				// Если запись не удалась, то восстанавливаем предыдущую конфигурацию
-//				//
-//				[shard alter:sop_o];
-
-//				iproto_raise (ERR_CODE_UNKNOWN_ERROR, "unable write wal row");
-//			}
-//		}
-
-		iproto_reply_small (_wbuf, _req, ERR_CODE_OK);
-		return;
-	}
-
-	//
 	// Обработка команды удаления шарда
 	//
 	if (cmd == SHARD_CMD_DELETE_SHARD)
@@ -1735,6 +1648,28 @@ rcvr_shard_alter_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 		//        будет прописано, что шард удалён?
 		//
 		iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "DELETE command is not implemented yet");
+
+		//
+		// Текущая конфигурация шарда во внутреннем формате
+		//
+		struct shard_op* sop = [shard sop:cfg_peers_crc ()];
+
+		//
+		// Забмитим пустую конфигурацию. Это удалит и сбросит шард на
+		// всех инстансах при применении данной конфигурации к шарду,
+		// плюс сбросит @a scn для данного шарда на всех инстансах
+		//
+		// Так же будет запрошен сброс снапшота на всех инстансах, чтобы
+		// данный шард не грузился в процессе перезагрузки, плюс в процессе
+		// сброса снапшота будет выполнен принудительный разрыв журнала,
+		// чтобы предыдущие команды, относящиеся к шарду не мешались при
+		// его повторном создании (разрыв журнала в совокупности со сбросом
+		// @a scn запишет 0 для данного шарда в начало файла журнала и при
+		// поиске соответствующего журнала при загрузке шарда поиск не будет
+		// выполняться ранее данного разрыва)
+		//
+		[shard submit_and_apply_sop:sop_allocate (sop->mode, sop->prev_term, sop->scn, sop->term, sop->run_crc,
+												  0, sop->data + 1, 0, NULL, fiber->pool)];
 
 		iproto_reply_small (_wbuf, _req, ERR_CODE_OK);
 		return;
@@ -1903,6 +1838,177 @@ rcvr_shard_alter_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 }
 
 /**
+ * @brief Управление шардами через протокол IProto
+ */
+static void
+rcvr_shard_alter_force_cb (struct netmsg_head* _wbuf, struct iproto* _req)
+{
+	//
+	// Проверяем режим работы
+	//
+	if (rcvr_mode () != RCVR_MODE_NORMAL)
+		iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "instance is not in normal mode");
+
+	//
+	// Идентификатор шарда
+	//
+	u16 shard_id = _req->shard_id;
+	if (shard_id >= MAX_SHARDS)
+		iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "shard_id too big");
+
+	//
+	// Инициализируем буфер для чтения данных запроса
+	//
+	struct tbuf data = TBUF (_req->data, _req->data_len, NULL);
+
+	//
+	// Версия протокола
+	//
+	u8 version = read_u8 (&data);
+	if (version != 2)
+		iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "bad version");
+
+	//
+	// Субкоманда управления шардами
+	//
+	u8 cmd = read_u8 (&data);
+
+	//
+	// Шард, для которого пришла команда. Для всех последующих команд
+	// шард должен существовать
+	//
+	id<Shard> shard = rcvr_shard (shard_id);
+	if (!shard)
+		iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "no such shard on this instance");
+
+	//
+	// Обработка команды принудительной установки в качестве лидера
+	// шарда текущий инстанс
+	//
+	if (cmd == SHARD_CMD_FORCE_LEADER)
+	{
+		struct shard_op* sop = [shard sop:cfg_peers_crc ()];
+		if (sop->mode == SHARD_MODE_RAFT)
+			iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "force leader command is not alloved in RAFT mode");
+
+		//
+		// Если лидер доступен, то принудительно переназначить лидером
+		// фолловера нельзя, надо использовать команду SET_LEADER
+		//
+		if (rcvr_proxy ([shard id]))
+			iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "can't force shard master due master avaliability, use set_master cmd on master");
+
+		//
+		// Ищем себя в конфигурации
+		//
+		int i = sop_peer_idx (sop, cfg_peer_id (cfg.hostname));
+
+		//
+		// Если не нашли
+		//
+		if (i == -1)
+			iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "instance is not in shard cfg");
+
+		//
+		// Если нашли, но он и так является лидером
+		//
+		if (i == 0)
+			iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "this instance is leader allready");
+
+		//
+		// Устанавливаем себя в качестве лидера
+		//
+		sop_swap_peers (sop, 0, i);
+
+		//
+		// Пишем новую конфигурацию в собственный журнал
+		//
+		if ([self submit_and_apply_sop:(sop_dup (sop, 0, fiber->pool))] > 0)
+		{
+			//
+			// FIXME: необходимо все фолловеры пнуть на предмет принудительного
+			//        переключения на себя (RAFT_REQUEST_PULL)
+			//
+		}
+
+		//
+		// FIXME: Аналогично предыдущему варианту, только даже без предварительной
+		//        проверки имени пира и передачи его шарду, так как мастером должен
+		//        стать данный инстанс
+		//
+		[shard master_force];
+
+//		//
+//		// Команда принудительной смены мастера доступна только для шардов
+//		// типа POR
+//		//
+//		if (sop->type != SHARD_TYPE_POR)
+//			iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "force set master supported only for POR shards");
+
+//		//
+//		// Если мастер доступен, то принудительно переназначить мастер на
+//		// реплику нельзя, надо использовать команду SET_MASTER
+//		//
+//		if (route->proxy && (route->proxy != (void*)0x1))
+//			iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "can't force shard master due master avaliability, use set_master cmd on master");
+
+//		//
+//		// Ищем свой индекс в конфигурации
+//		//
+//		int i = peer_idx (sop, cfg.hostname);
+
+//		//
+//		// Устанавливаем себя в качестве мастера
+//		//
+//		swap (sop, 0, i);
+
+//		//
+//		// Здесь нельзя использовать [recovery shard_op_alter_peer:shard sop:sop],
+//		// так как там сначала делается попытка записать операцию в журнал, а уже
+//		// затем - смена конфигурации шарда. При записи в журнал операция останавливается,
+//		// так как писать в журнал может только мастер. Так что здесь приходится сначала
+//		// устанавливать новую конфигурацию, чтобы данный инстанс стал мастером, а уже
+//		// затем писать данные в журнал
+//		//
+//		{
+//			//
+//			// Запоминаем текущую конфигурацию шарда
+//			//
+//			struct shard_op* sop_o = [shard sop:0];
+
+//			//
+//			// Меняем конфигурацию шарда на новую
+//			//
+//			[shard alter:sop];
+
+//			//
+//			// Пишем новую конфигурацию шарда в журнал
+//			//
+//			if ([shard submit:sop len:sopsz (sop) tag:shard_alter|TAG_SYS] != 1)
+//			{
+//				//
+//				// Если запись не удалась, то восстанавливаем предыдущую конфигурацию
+//				//
+//				[shard alter:sop_o];
+
+//				iproto_raise (ERR_CODE_UNKNOWN_ERROR, "unable write wal row");
+//			}
+//		}
+
+		iproto_reply_small (_wbuf, _req, ERR_CODE_OK);
+		return;
+	}
+
+	if (cmd == SHARD_CMD_RESET)
+	{
+		[shard remove];
+
+		iproto_reply_small (_wbuf, _req, ERR_CODE_OK);
+		return;
+	}
+}
+
+/**
  * @brief Отдать в ответ текущую таблицу маршрутизации шардов
  */
 static void
@@ -1979,12 +2085,30 @@ rcvr_services (struct iproto_service* _s)
 	//
 	// Регистрируем процедуру обработки команды создания шардов
 	//
+	// Она отделена от команд модификации конфигурации шарда, так как
+	// она выполняется на локальной машине, а не на мастере и без
+	// блокировки шарда, которого ещё нет
+	//
 	service_register_iproto (_s, MSG_SHARD_CREATE, rcvr_shard_create_cb, IPROTO_LOCAL);
 	//
 	// Регистрируем процедуру обработки команд управления существующими
-	// шардами
+	// шардами для захвата исключительной блокировки шарда в режиме
+	// @a IPROTO_WLOCK (помимо @a IPROTO_ON_MASTER) для того, чтобы
+	// уменьшить количество отказов клиентам из-за изменения конфигурации.
+	// То есть на мастере, прежде чем начать модификацию конфигурации,
+	// шард будет заблокирован и пока изменения не завершаться другие
+	// клиенты, модифицирующие шард, будут ждать, пока модификация
+	// конфигурации не завершиться. Это позволяет обеспечить выполнение
+	// запросов клиентов на стабильной конфигурации. Сюда относятся
+	// команды: DELETE, SET_LEADER, SET_MODE, ADD_PEER, REMOVE_PEER
 	//
 	service_register_iproto (_s, MSG_SHARD_ALTER, rcvr_shard_alter_cb, IPROTO_ON_MASTER|IPROTO_WLOCK);
+	//
+	// В этот запрос вынесены команды, которые выполняются только локально
+	// и которые требуют исключительной блокировки шарда: FORCE_LEADER
+	// и RESET
+	//
+	service_register_iproto (_s, MSG_SHARD_ALTER_FORCE, rcvr_shard_alter_force_cb, IPROTO_LOCAL|IPROTO_WLOCK);
 	//
 	// Регистрируем процедуру ответа на запрос о текущей конфигурации
 	// кластера

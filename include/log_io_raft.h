@@ -254,6 +254,7 @@ struct log_entry;
 	-(void) info:(struct tbuf*)_buf;
 	-(void) run;
 	-(void) stop;
+	-(void) remove;
 	/** @}*/
 @end
 
