@@ -32,8 +32,8 @@ reader_set (XLogReader* _self, u64 _lsn, u64 _scn, u64 _ssn, u16 _tag, u16 _sid)
 	//
 	// Для того, чтобы можно было использовать данный массив и для
 	// трека записей и для фильтрации блокируем "откаты" @a snc
-	// в данном массиве. Это то немногое, что корректно работает и
-	// для снапшота и для журнала
+	// в данном массиве. Это то немногое, что одновременно работает и
+	// как трек и как фильтр
 	//
 	if ((_sid < MAX_SHARDS) && (_self->m_scns[_sid] < _scn))
 		_self->m_scns[_sid] = _scn;
@@ -126,6 +126,42 @@ reader_scns (XLogReader* _self)
 }
 
 /**
+ * @brief Завершение загрузки данных
+ *
+ * После вызова данной функции @a _self должен считаться невалидным и
+ * к нему не должно быть обращений.
+ */
+static void
+reader_load_done (XLogReader* _self)
+{
+	assert (_self);
+
+	_self->m_loading = false;
+	[_self release];
+	palloc_cutoff (fiber->pool);
+}
+
+/**
+ * @brief Обработать запись
+ *
+ * @return false, если обработку записей следует прекратить. В этом случае
+ *         @a _self должен считаться невалидным и к нему не должно быть
+ *         обращений. true, если обработку записей можно продолжать дальше.
+ */
+static bool
+reader_recover_row (XLogReader* _self, id<RecoverRow> _recovr, const struct row_v14* _row)
+{
+	assert (_self);
+	assert (_recovr);
+
+	bool cont = ([_recovr recover_row:_row source:[_self source]] != NULL) && _self->m_loading;
+	if (!cont)
+		reader_load_done (_self);
+
+	return cont;
+}
+
+/**
  * @brief Универсальная реализация функции local/remote load:timeout:
  *
  * @return @a lsn последней загруженной и обработанной записи. Если
@@ -163,9 +199,15 @@ reader_load (XLogReader* _self, id<RecoverRow> _recovr, ev_tstamp _timeout)
 	palloc_register_cut_point (fiber->pool);
 
 	//
-	// Счётчик обработанных записей
+	// Счётчик обработанных записей для периодического сброса использованной
+	// памяти
 	//
 	int row_count = 0;
+
+	//
+	// Начинаем загрузку данных
+	//
+	self->m_loading = true;
 
 	//
 	// Пока не получена запись с тэгом wlog_cut|TAG_SYS
@@ -193,8 +235,7 @@ reader_load (XLogReader* _self, id<RecoverRow> _recovr, ev_tstamp _timeout)
 		//
 		if ([_self recv:_timeout] == 0)
 		{
-			[_self release];
-			palloc_cutoff (fiber->pool);
+			reader_load_done (_self);
 			return 0;
 		}
 
@@ -250,12 +291,8 @@ reader_load (XLogReader* _self, id<RecoverRow> _recovr, ev_tstamp _timeout)
 				//
 				if (reader_fp_ssn (_self) < row_init->ssn)
 				{
-					if (![_recovr recover_row:row_init source:[_self source]])
-					{
-						[_self release];
-						palloc_cutoff (fiber->pool);
+					if (!reader_recover_row (_self, _recovr, row_init))
 						return 0;
-					}
 				}
 
 				//
@@ -273,7 +310,7 @@ reader_load (XLogReader* _self, id<RecoverRow> _recovr, ev_tstamp _timeout)
 				//
 				u8 peers[1] = { cfg_peer_id (cfg.hostname) };
 				if (peers[0] == 0)
-					panic ("%s: can't resolve cfg.hostname '%s' into id, check configuration ...", __func__, cfg.hostname);
+					panic ("%s: can't resolve cfg.hostname '%s' into id by cfg.peer, check configuration ...", __func__, cfg.hostname);
 
 				//
 				// Конфигурация шарда в независимом от конфигурации инстанса формате,
@@ -314,12 +351,8 @@ reader_load (XLogReader* _self, id<RecoverRow> _recovr, ev_tstamp _timeout)
 						((reader_fp_sid (_self) == SHARD_ID_UNDEFINED) ||
 						 (row->shard_id == reader_fp_sid (_self))))
 				{
-					if (![_recovr recover_row:row_shard source:[_self source]])
-					{
-						[_self release];
-						palloc_cutoff (fiber->pool);
+					if (!reader_recover_row (_self, _recovr, row_shard))
 						return 0;
-					}
 				}
 			}
 
@@ -377,16 +410,12 @@ reader_load (XLogReader* _self, id<RecoverRow> _recovr, ev_tstamp _timeout)
 						((reader_fp_sid (_self) == SHARD_ID_UNDEFINED) ||
 						 (row->shard_id == reader_fp_sid (_self))))
 				{
-					if (![_recovr recover_row:row_shard source:[_self source]])
-					{
-						[_self release];
-						palloc_cutoff (fiber->pool);
+					if (!reader_recover_row (_self, _recovr, row_shard))
 						return 0;
-					}
 				}
 
 				//
-				// Генерируем запись о завершения снапшота
+				// Генерируем запись о завершении снапшота
 				//
 				// FIXME: контрольные суммы!
 				//
@@ -425,28 +454,24 @@ reader_load (XLogReader* _self, id<RecoverRow> _recovr, ev_tstamp _timeout)
 				//
 				if (reader_fp_ssn (_self) < row_final->ssn)
 				{
-					if (![_recovr recover_row:row_final source:[self source]])
-					{
-						[_self release];
-						palloc_cutoff (fiber->pool);
+					if (!reader_recover_row (_self, _recovr, row_final))
 						return 0;
-					}
 				}
 			}
 
 			//
-			// Если пришло сообщение, что записей пока больше нет, то прерываем обработку
-			// записей. На обработку в @a _recovr эту запись не отправляем, так как это
-			// может привести к финализации состояния шарда
+			// Если пришло сообщение, что записей пока больше нет, то прерываем загрузку.
+			// На обработку в @a _recovr эту запись не отправляем, так как это может
+			// привести к финализации состояния шарда
 			//
-			// Трэчить записи TAG_SYS не нужно
+			// Трэчить записи TAG_SYS не нужно, они идут помимо счётчиков
 			//
 			// @warning Сам XLogReader при простой загрузке не рассылает сообщения
 			//          wlog_cut|TAG_SYS подключённому к нему @a _recovery, а просто
 			//          завершает загрузку с возвратом @a lsn последней прочитанной
-			//          записи, что даёт тому, кто делал загрузку, отличить ошибку
+			//          записи, что даёт тому, кто запустил загрузку, отличить ошибку
 			//          загрузки от завершения по wlog_cut|TAG_SYS и реализовать
-			//          собственную стратегию рассылки данных сообщений
+			//          собственную стратегию рассылки управляющих сообщений
 			//
 			if (row->tag == wlog_cut|TAG_SYS)
 				break;
@@ -454,7 +479,7 @@ reader_load (XLogReader* _self, id<RecoverRow> _recovr, ev_tstamp _timeout)
 			//
 			// Если пришёл keepalive, то его просто пропускаем
 			//
-			// Трэчить записи TAG_SYS не нужно
+			// Трэчить записи TAG_SYS не нужно, они идут помимо счётчиков
 			//
 			if (row->tag == nop|TAG_SYS)
 				continue;
@@ -483,19 +508,19 @@ reader_load (XLogReader* _self, id<RecoverRow> _recovr, ev_tstamp _timeout)
 				// чтобы корректно переключаться между снапшотом и файлами журнала
 				//
 				// @a scn здесь не поменяется, если он был больше или равен @a scn записи,
-				// а если поменялся, то нам это и нужно, чтобы корректно переключиться
+				// а если поменяется, то нам это и нужно, чтобы корректно переключиться
 				// со снапшота на журнал, так что меняем смело
 				//
 				reader_set (_self, row->lsn, row->scn, row->ssn, row->tag, row->shard_id);
 
 				//
 				// Для журнала фильтруем записи по заданному @a lsn, чтобы промотать журнал
-				// до нужной записи не передавая текущую запись на обработку. Поскольку параметры
-				// записи мы установили ранее, то переключение между файлами журнала будет
-				// работать нормально
+				// до нужной записи не передавая текущую запись на обработку. Поскольку трек
+				// записей по @a lsn отделён от фильтра, то даже в случае фильтрации записей
+				// переключение между файлами журнала будет работать корректно
 				//
 				// Для снапшота этот код использовать нельзя, так как там у всех записей
-				// @a lsn равны и этот код выкинет все записи снапшота кроме первой
+				// @a lsn равны и этот код выкинет все записи снапшота, кроме первой
 				//
 				// Записей с row->lsn == 0 в снапшоте и журнале быть не должно, так что если
 				// фильтр сброшен, то он будет пропускать все записи
@@ -540,12 +565,8 @@ reader_load (XLogReader* _self, id<RecoverRow> _recovr, ev_tstamp _timeout)
 			if ((row->shard_id == SHARD_ID_UNDEFINED) || (reader_fp_sid (_self) == SHARD_ID_UNDEFINED) ||
 					(row->shard_id == reader_fp_sid (_self)))
 			{
-				if (![_recovr recover_row:row source:[_self source]])
-				{
-					[_self release];
-					palloc_cutoff (fiber->pool);
+				if (!reader_recover_row (_self, _recovr, row))
 					return 0;
-				}
 			}
 
 			//
@@ -573,9 +594,7 @@ reader_load (XLogReader* _self, id<RecoverRow> _recovr, ev_tstamp _timeout)
 	// @a lsn последней загруженной записи
 	//
 	u64 lsn = reader_lsn (_self);
-
-	[_self release];
-	palloc_cutoff (fiber->pool);
+	reader_load_done (_self);
 	return lsn;
 }
 
@@ -590,6 +609,7 @@ _reader_hot_standby (va_list _ap)
 	//
 	XLogReader* reader = va_arg (_ap, XLogReader*);
 	assert (reader);
+	assert (!reader->m_hot_standby);
 
 	//
 	// Интерфейс обработчика записей
@@ -604,12 +624,23 @@ _reader_hot_standby (va_list _ap)
 	assert (timeout >= 0.0);
 
 	//
+	// Захватываем свою ссылку на загрузчик
+	//
+	[reader retain];
+
+	//
+	// Фиксируем запуск нити
+	//
+	reader->m_hot_standby = fiber;
+
+	//
 	// Грузим данные с текущего лидера, пока не загрузим все, что у него есть
 	//
 	// FIXME: если мы грузимся с лидера, который находится под сильной
-	//        нагрузкой, то не получится ли так, что мы никогда не завершим
-	//        начальную загрузку данных с него, так как его feeder просто не
-	//        успеет прислать нам wlog_cut? А значение это имеет, так как не
+	//        нагрузкой и скорость сохранения записей на диск больше или равна
+	//        скорости их загрузки, то не получится ли так, что мы никогда не
+	//        завершим начальную загрузку данных с него, так как его feeder просто
+	//        никогда не пришлёт нам wlog_cut? А значение это имеет, так как не
 	//        завершив начальную загрузку шард никогда не перейдёт к нормальной
 	//        работе. Может ввести какой-то лимит по времени или количеству
 	//        записей после достижения которого шард в принудительном порядке
@@ -622,36 +653,52 @@ _reader_hot_standby (va_list _ap)
 		// или ошибка обработки записей, то завершаем работу процедуры
 		//
 		if (reader_load (reader, recovr, timeout) == 0)
-			return;
+			break;
 
 		//
 		// Иначе мы получили wlog_cut|TAG_SYS
 		//
 		// В режиме hot standby это не прерывает нашу работу, но просто сообщаем
 		// дальше, что очередной пакет записей закончился и снова переходим к ожиданию
-		// и загрузке новых данных
+		// и загрузке новых данных, если обработка предыдущего блока (вместе с
+		// wlog_cut|TAG_SYS) не привела к отмене hot standby режима
 		//
-		if (![_recovr recovery_row:control_row (SHARD_ID_UNDEFINED, wlog_cut|TAG_SYS, 0, NULL, fiber->pool) source:[_reader source]])
-			panic ("%s: recover can't handle wlog_cut|TAG_SYS command", __func__);
+		// То есть с точки зрения @a _recovr весь поток записей будет представлять
+		// собой непрерывный поток данных снапшота/журнала, изредко перемежаемый
+		// управляющими записями wlog_cut|TAG_SYS
+		//
+		if (!reader_recover_row (reader, recovr, control_row (SHARD_ID_UNDEFINED, wlog_cut|TAG_SYS, 0, NULL, fiber->pool)))
+			break;
 
 		//
-		// Полностью подчищаем память нити
+		// Каждый цикл загрузки данных полностью подчищаем память нити
+		// от мусора
 		//
 		fiber_gc ();
 	}
+
+	//
+	// Фиксируем завершение нити
+	//
+	reader->m_hot_standby = nil;
+
+	//
+	// Освобождаем свою ссылку на загрузчик
+	//
+	[reader release];
 }
 
 /**
  * @brief Универсальная реализация функции local/remote hot_standby:timeout:
  */
-static Fiber*
+static void
 reader_hot_standby (XLogReader* _reader, id<RecoverRow> _recovr, ev_tstamp _timeout)
 {
 	assert (_reader);
 	assert (_recovr);
 	assert (_timeout >= 0.0);
 
-	return fiber_create ("reader/hot_standby", _reader_hot_standby, _reader, _recovr, _timeout);
+	fiber_create ("reader/hot_standby", _reader_hot_standby, _reader, _recovr, _timeout);
 }
 
 -(XLogReader*)
@@ -669,6 +716,7 @@ init
 	m_fp_ssn = 0;
 	m_fp_sid = SHARD_ID_UNDEFINED;
 
+	m_loading     = false;
 	m_not_standby = nil;
 
 	return self;
@@ -732,16 +780,37 @@ hot_standby:(id<RecoverRow>)_recovr timeout:(ev_tstamp)_timeout
 {
 	[self stop];
 
-	m_hot_standby = reader_hot_standby (self, _recovr, _timeout);
+	reader_hot_standby (self, _recovr, _timeout);
 }
 
 -(void)
 stop
 {
+	//
+	// Сигнализируем, что загрузка данных должна быть безусловно
+	// остановлена, что в функции reader_load, то в нити hot
+	// standby
+	//
+	m_loading = false;
+
+	//
+	// Если запущена нить hot standby
+	//
 	if (m_hot_standby)
 	{
-		resume (m_hot_standby, NULL);
-		m_hot_standby = nil;
+		//
+		// Если запрос на остановку был вызван из другой нити, нежели
+		// сама нить hot standby, то запрашиваем снятие нити hot standby
+		// с ожидания событий с запросом остановки обработки записей
+		//
+		if (m_hot_standby != fiber)
+			resume (m_hot_standby, NULL);
+
+		//
+		// Если запрос на остановку был вызван из нити hot standby (при
+		// обработке записи, то она будет остановлена на общих основаниях
+		// с процедурой загрузки по m_loading == false)
+		//
 	}
 }
 @end
