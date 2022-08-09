@@ -417,7 +417,7 @@ raft_msg_header_is_valid (struct raft_msg_header* _h)
 // Предварительные объявления некоторых функций
 //
 static void raft_apply (Raft* _self, u64 _ssn, u16 _tag, u32 _len, const void* _data);
-static void raft_election (va_list _ap);
+static void raft_check_leader (va_list _ap);
 static void raft_load_from (va_list _ap);
 
 /**
@@ -1017,19 +1017,19 @@ raft_reader_stop (Raft* _self)
 }
 
 /**
- * @brief Остановить нить перевыборов
+ * @brief Остановить нить проверки активности лидера
  */
 static void
-raft_election_stop (Raft* _self)
+raft_check_leader_stop (Raft* _self)
 {
 	//
-	// Если нам пришёл вызов от другой нити, нежели raft_election, то
-	// останавливаем её работу. Нить raft_election при переходе в другой
+	// Если нам пришёл вызов от другой нити, нежели raft_check_leader, то
+	// останавливаем её работу. Нить raft_check_leader при переходе в другой
 	// режим сама должна решить, что ей делать, завершаться или нет
 	//
-	if (_self->m_election && (_self->m_election != fiber))
-		resume (_self->m_election, NULL);
-	assert (!_self->m_election || (_self->m_election == fiber));
+	if (_self->m_check_leader && (_self->m_check_leader != fiber))
+		resume (_self->m_check_leader, NULL);
+	assert (!_self->m_check_leader || (_self->m_check_leader == fiber));
 }
 
 
@@ -1216,21 +1216,22 @@ raft_as_leader (Raft* _self, u64 _term)
 	raft_reader_stop (_self);
 
 	//
-	// Останавливаем нить перевыборов, в режиме лидера она не нужна
+	// Останавливаем нить проверки активности лидера, в режиме лидера
+	//она не нужна
 	//
-	raft_election_stop (_self);
+	raft_check_leader_stop (_self);
 }
 
 /**
  * @brief Сменить свой статус на статус кандидата заданного
  *        выборного цикла
  *
- * Это может сделать только нить перевыборов.
+ * Это может сделать только нить проверки за активностью лидера.
  */
 static void
 raft_as_candidate (Raft* _self, u64 _term)
 {
-	assert (_self->m_election == fiber);
+	assert (_self->m_check_leader == fiber);
 	assert ((_self->m_term <= _term));
 	assert (!_self->m_reader);
 	assert (!_self->m_load_from);
@@ -1241,7 +1242,7 @@ raft_as_candidate (Raft* _self, u64 _term)
 	//
 	// Проверяем, что нет висящих нитей на записях, так как переход в режим
 	// кандидата может быть выполнен только из режима фолловера при длительном
-	// отсутствии запросов от лидера. При таких условиях не понятно, откуда
+	// отсутствии данных от лидера. При таких условиях не понятно, откуда
 	// могут взяться висящие нити
 	//
 	struct log_entry* le;
@@ -1342,7 +1343,7 @@ raft_as_follower (Raft* _self, u64 _term)
 	// Останавливаем нить перевыборов, возможно у нас поменялся режим и
 	// в новом режиме она уже не нужна
 	//
-	raft_election_stop (_self);
+	raft_check_leader_stop (_self);
 
 	//
 	// Если лидер будет нам присылать запросы для подтверждения записей,
@@ -1351,8 +1352,8 @@ raft_as_follower (Raft* _self, u64 _term)
 	// Если вызов процедуры был сделан из нити raft_election, то ничего не
 	// делаем, пусть она сама разбирается
 	//
-	if (!_self->m_election && (raft_quorum (_self) > 1))
-		_self->m_election = fiber_create ("raft/election", raft_election, _self);
+	if (!_self->m_check_leader && (raft_quorum (_self) > 1))
+		_self->m_check_leader = fiber_create ("raft/election", raft_check_leader, _self);
 }
 
 /**
@@ -2979,19 +2980,22 @@ raft_request_vote (Raft* _self, u8 _q)
 }
 
 /**
- * @brief Отдельная нить, реализующая цикл перевыборов лидера
+ * @brief Отдельная нить, реализующая наблюдение за активностью
+ *        лидера и организующая перевыборы в случае её длительного
+ *        отсутствия
  */
 static void
-raft_election (va_list _ap)
+raft_check_leader (va_list _ap)
 {
 	Raft* self = va_arg (_ap, Raft*);
 
 	//
-	// Запустить нить голосования можно только один раз на один шард
+	// Запустить нить наблюдения за лидером можно только один раз на
+	// один шард
 	//
-	assert (self->m_election == NULL);
+	assert (self->m_check_leader == NULL);
 	//
-	// Данную нить может запустить только фолловер!!!
+	// Данную нить может запустить только фолловер!
 	//
 	assert (self->m_role == SHARD_ROLE_FOLLOWER);
 	//
@@ -3001,9 +3005,9 @@ raft_election (va_list _ap)
 	assert (raft_quorum (self) > 1);
 
 	//
-	// Запоминаем, что процедура запущена
+	// Запоминаем, что наблюдение за лидером запущено
 	//
-	self->m_election = fiber;
+	self->m_check_leader = fiber;
 
 	//
 	// Пока сохраняется режим RAFT данная нить продолжает работу
@@ -3018,24 +3022,26 @@ raft_election (va_list _ap)
 
 		//
 		// Здесь мы являемся фолловером и ждём до конца срока подтверждения
-		// полномочий лидера. Одновременно это позволяет инстансам вступать
-		// в выборную гонку в случайном порядке и таким образом увеличить
-		// скорость перевыборов
+		// полномочий лидера. Поскольку deadline вычисляется случайным образом,
+		// то одновременно это позволяет инстансам вступать в выборную гонку в
+		// случайном порядке и таким образом увеличивает скорость перевыборов,
+		// так как высока вероятность, что первый вступивший в гонку и выиграет
+		// выборы, поскольку все остальные просто его поддержат
 		//
 		{
 			assert (fiber != sched);
 
-			ev_timer wsleep = { .coro = 1 };
-			ev_timer_init (&wsleep, (void*)fiber, self->m_deadline - ev_now (), 0.0);
-			ev_timer_start (&wsleep);
-			void* ws = yield ();
-			assert (!ws || (ws == &wsleep));
-			ev_timer_stop (&wsleep);
+			ev_timer ws = { .coro = 1 };
+			ev_timer_init (&ws, (void*)fiber, self->m_deadline - ev_now (), 0.0);
+			ev_timer_start (&ws);
+			void* w = yield ();
+			assert (!w || (w == &ws));
+			ev_timer_stop (&ws);
 
 			//
 			// Если нас явно запросили о завершении, то ... завершаемся :-)
 			//
-			if (!ws)
+			if (!w)
 				break;
 		}
 
@@ -3067,13 +3073,13 @@ raft_election (va_list _ap)
 		//
 		if (raft_wlog_vote (self, self->m_voted_for) != 1)
 		{
-			say_error ("%s: can't write my vote into wlog for shard:%"PRIu16, __func__, self->m_id);
+			say_error ("%s: can't write my vote into wlog for shard:%"PRIu16", falllback into follower mode", __func__, self->m_id);
 
 			//
 			// Если запись в журнал выполнить не удалось, то переводим шард
 			// в невалидное состояние и завершаем нить
 			//
-			// Переход в соответствующий режим будет сделано в реакции на
+			// Переход в соответствующий режим будет сделан в реакции на
 			// переход в невалидное состояние
 			//
 			raft_apply (self, 0, shard_state|TAG_SYS, sizeof (SHARD_STATE_INVALID), &SHARD_STATE_INVALID);
@@ -3100,6 +3106,7 @@ raft_election (va_list _ap)
 		//
 		// Если число голосов недостаточно, то становимся фолловером
 		// и переходим к ожиданию прихода сообщений от нового лидера
+		// данного или более старшего выборного цикла
 		//
 		// raft_as_follower, вызванная из данной нити её не завершает,
 		// а нам завершаться не нужно, пока сохраняется режим работы
@@ -3107,7 +3114,8 @@ raft_election (va_list _ap)
 		//
 		if (votes < q)
 		{
-			say_info ("%s: quorum for shard:%"PRIu16" is not reached v/q:%"PRIu8"/%"PRIu8, __func__, self->m_id, votes, q);
+			say_info ("%s: quorum for shard:%"PRIu16" is not reached v/q:%"PRIu8"/%"PRIu8", fallback into follower mode",
+					  __func__, self->m_id, votes, q);
 			raft_as_follower (self, self->m_term);
 
 			//
@@ -3117,7 +3125,8 @@ raft_election (va_list _ap)
 			continue;
 		}
 
-		say_info ("%s: quorum for shard:%"PRIu16" reached v/q:%"PRIu8"/%"PRIu8, __func__, self->m_id, votes, q);
+		say_info ("%s: quorum for shard:%"PRIu16" reached v/q:%"PRIu8"/%"PRIu8", try to distribute new configuration",
+				  __func__, self->m_id, votes, q);
 
 		//
 		// Текущая конфигурация шарда во внутреннем формате
@@ -3135,11 +3144,11 @@ raft_election (va_list _ap)
 
 		//
 		// Когда на конфигурацию будет получен кворум, то это значит, что
-		// она успешно применится и там же будет выполнена установка самого
-		// себя как лидера, а процедуру выборного цикла можно завершать, так
-		// как для лидера она не имеет смысла
+		// она успешно применится на всех фолловерах и там же будет выполнена
+		// установка самого себя как лидера, а процедуру выборного цикла можно
+		// завершать, так как для лидера она не имеет смысла
 		//
-		// Сабмитить конфигурацию надо в универсальном формате
+		// @note Сабмитить конфигурацию надо в универсальном формате
 		//
 		if ([self submit_and_apply_sop:(sop_dup (sop, 0, fiber->pool))] > 0)
 			break;
@@ -3148,18 +3157,22 @@ raft_election (va_list _ap)
 		// Если нашу конфигурацию не подтвердили, то переходим в режим
 		// фолловера и снова уходим на ожидание
 		//
+		say_info ("%s: can't distribute and apply new configuration on followers for shard:"%PRIu16", fallback into follower mode",
+				  __func__, self->m_id);
 		raft_as_follower (self, self->m_term);
 
 		//
-		// Чистим память нашей нити от всего, что насоздавали в процессе перевыборов
+		// Чистим память нашей нити от всего, что насоздавали в процессе
+		// перевыборов и идём на очередной цикл
 		//
 		fiber_gc ();
 	}
 
 	//
-	// Остановка процедуры
+	// Остановка процедуры. Чистка памяти будет выполнена автоматически
+	// при выходе из функции
 	//
-	self->m_election = nil;
+	self->m_check_leader = nil;
 }
 
 /**
@@ -3315,7 +3328,7 @@ raft_check_request (Raft* _self, struct raft_msg_header* _mhd)
 
 	//
 	// Если мы не находимся в нормальном режиме работы, то все методы
-	// должны давать отказ
+	// должны давать "мягкий" отказ
 	//
 	if (rcvr_mode () != RCVR_MODE_NORMAL)
 		return SHARD_STATE_RETRY_LATER;
@@ -3334,7 +3347,7 @@ raft_check_request (Raft* _self, struct raft_msg_header* _mhd)
 	//
 	if (_mhd->cfg_peers_crc != cfg_peers_crc ())
 	{
-		say_warn ("%s: ignore request from leader with incompatible global configuration");
+		say_warn ("%s: ignore request from leader with incompatible cfg.peer configuration");
 		return SHARD_STATE_RETRY_LATER;
 	}
 
@@ -3394,8 +3407,8 @@ raft_vote_cb (struct netmsg_head* _wbuf, struct iproto* _msg)
 	//
 	// Обновляем время до следующего выборного цикла, чтобы у нас не
 	// сработал таймаут ожидания подтверждений полномочий от лидера.
-	// Мы в данном перевыборном цикле так или иначе уже поучаствуем,
-	// но уже не в роли кандидата
+	// Мы в данных перевыборах так или иначе поучаствуем, но уже не
+	// в роли кандидата
 	//
 	raft_deadline_update (self);
 
@@ -3407,7 +3420,9 @@ raft_vote_cb (struct netmsg_head* _wbuf, struct iproto* _msg)
 	// как если не голосовали, то наш выборный срок по определению должен
 	// быть меньше выборного срока кандидата, а если они равны, то мы тем
 	// или иным образом уже проголосовали. Так же не имеет смысла проверять
-	// наш статус - кандидат или фолловер
+	// наш статус - кандидат или фолловер, так как кандидат от фолловера в
+	// контексте ответа на запрос о голосе отличается только тем, что
+	// кандидат уже проголосовал сам за себя
 	//
 	if (self->m_term == msg->header.term)
 	{
@@ -3437,8 +3452,8 @@ raft_vote_cb (struct netmsg_head* _wbuf, struct iproto* _msg)
 	if ((last_le->term < msg->last_term) || ((last_le->term == msg->last_term) && (last_le->ssn <= msg->last_ssn)))
 	{
 		//
-		// Отмечаем, то на данных перевыборах мы проголосовали и свой голос
-		// и роль больше менять не можем
+		// Отмечаем, то на данных перевыборах мы проголосовали не за себя и
+		// свой голос и роль больше менять не можем
 		//
 		// Учитываем, что в данном выборном цикле мы проголосовали даже в том
 		// случае, если ничего не смогли записать в журнал, поскольку в этом
@@ -3465,7 +3480,9 @@ raft_vote_cb (struct netmsg_head* _wbuf, struct iproto* _msg)
 	}
 
 	//
-	// В остальных случаях отказываем кандидату в своём голосе
+	// В остальных случаях отказываем кандидату в своём голосе и ждём
+	// либо запроса от более подходящего кандидата, либо своего собственного
+	// перехода в роль кандидата
 	//
 	raft_reply (self, _wbuf, _msg, 0);
 }
@@ -3510,15 +3527,21 @@ raft_append_cb (struct netmsg_head* _wbuf, struct iproto* _msg)
 	// Считаем, что сообщение пришло от нового лидера того же или более нового
 	// выборного цикла и мы становимся его фолловером в его выборном цикле
 	//
-	// Мы здесь гарантировано находимся в режиме RAFT, поэтому вызов данной
-	// процедуры на каждый запрос от лидера вполне эффективен, так как закрытия
-	// и открытия соединения с feeder'ом лидера не будет
+	// Мы здесь гарантировано находимся в режиме RAFT (иначе не прошёл бы check),
+	// поэтому вызов данной процедуры на каждый запрос от лидера вполне эффективен,
+	// так как закрытия и открытия соединения с feeder'ом лидера не будет, а
+	// пересоединение с лидером будет заключаться просто в увеличении и уменьшении
+	// счётчика ссылок на него, если он не менялся. А если поменялся, то нам всё
+	// равно надо переустановить соединение с лидером для правильного проксирования
+	// запросов
 	//
 	raft_as_follower (self, msg->header.term);
 
 	//
-	// Добавляем запись в лог с автоматическим применением записей с @a ssn
-	// меньшем или равным @a msg->scn
+	// Добавляем запись в лог с применением записей с @a ssn меньшем или равным
+	// @a msg->scn (в зависимости от флага автоматического применения) и установкой
+	// флага автоматического применения данной записи при приходе нового сообщения
+	// от лидера с более старшим значением @a msg->scn
 	//
 	i8 result = raft_append (self, LOG_ENTRY_AUTO_APPLY, msg->scn, msg->prev_term, msg->ssn, msg->term,
 							 msg->tag, msg->len, msg->data);
@@ -3560,16 +3583,10 @@ raft_pull_cb (struct netmsg_head* _wbuf, struct iproto* _msg)
 	}
 
 	//
-	// Мы получили сообщение от правильного лидера, обновляем время ожидания
-	// подтверждения его полномочий в следующий раз
-	//
-	raft_deadline_update (self);
-
-	//
 	// Останавливаем нить перевыборов, пока мы грузим данные в ней нет
 	// смысла
 	//
-	raft_election_stop (_self);
+	raft_check_leader_stop (_self);
 
 	//
 	// Запускаем нить синхронизации для синхронизации с тем инстансом,
@@ -3589,7 +3606,7 @@ raft_pull_cb (struct netmsg_head* _wbuf, struct iproto* _msg)
 	raft_reply (self, _wbuf, _msg, 1);
 }
 
--(id<Shard>)
+-(Raft*)
 init_with_id:(int)_id sop:(const struct shard_op*)_sop
 {
 	[super init];
@@ -3605,7 +3622,7 @@ init_with_id:(int)_id sop:(const struct shard_op*)_sop
 	//        не соответствовать текущей конфигурации инстанса
 	//
 	//        Здесь можно упростить себе жизнь, так как корректность структуры
-	//        конфигурации шарда гарантируется либо в месте её создания. То есть
+	//        конфигурации шарда гарантируется в месте её создания. То есть
 	//        конфигурация, загруженная из журнала, всё так же корректна только
 	//        может не соответствовать текущей конфигурации инстанса
 	//
@@ -3671,7 +3688,7 @@ init_with_id:(int)_id sop:(const struct shard_op*)_sop
 	// Инициализируем указатели на нити
 	//
 	memset(m_catchup, 0, sizeof (m_catchup));
-	m_election = nil;
+	m_check_leader = nil;
 	m_load_from = nil;
 
 	//
@@ -4323,7 +4340,7 @@ submit_and_apply_sop:(struct shard_op*)_sop
 	//
 	// Применяем конфигурацию у себя. Мы обязаны это сделать, если нам её подтвердили,
 	// иначе мы не сможем быть лидером. Делаем это даже в случае, если на последующий
-	// NOP пришёл отлуп
+	// NOP пришёл отлуп. Нам это необходимо сделать, так как submit этого не делает
 	//
 	// FIXME: В данном случае получается, что предыдущий лидер применит у себя новую
 	//        конфигурацию последним. Могут уже начать приходить сообщения от нового
@@ -4337,14 +4354,22 @@ submit_and_apply_sop:(struct shard_op*)_sop
 
 	//
 	// NOP тоже надо применить, так как это означает в том числе расчёт контрольных
-	// сумм по журналу, куда должен войти и NOP
+	// сумм по журналу, куда должен войти и NOP. Нам это необходимо сделать, так как
+	// submit этого не делает
 	//
 	if (ssn_nop > 0)
 		raft_apply (self, ssn_nop, nop|TAG_WLOG, sizeof (nop), nop);
 
 	//
+	// FIXME: если конфигурация успешно применена в режиме POR, то по идее для
+	//        случая принудительной смены лидера надо бы разослать всем инстансам
+	//        шарда запрос на синхронизацию с новым лидером, так как автоматом они
+	//        этого не сделают
+	//
+
+	//
 	// Применяем обе записи, но возвращаем @a ssn NOP, как результат всей операции по
-	// смене конфигурации
+	// смене конфигурации, так как только её результат подтверждает её применение
 	//
 	return ssn_nop;
 }
@@ -4389,7 +4414,7 @@ submit_and_apply_run_crc
 
 	//
 	// Если запись успешно сохранена и подтверждена, то её необходимо
-	// применить к шарду
+	// применить к шарду, так как submit этого не делает
 	//
 	if (ssn > 0)
 		raft_apply (self, ssn, run_crc|TAG_WLOG, tbuf_len (buf), buf.ptr);
@@ -4523,7 +4548,7 @@ stop
 	//
 	// Останавливаем нить перевыборов
 	//
-	raft_election_stop (_self);
+	raft_check_leader_stop (_self);
 
 	//
 	// Останавливаем нить загрузки

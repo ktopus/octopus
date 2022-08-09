@@ -189,9 +189,9 @@ struct log_entry;
 
 		/**
 		 * @brief Нить, запускаемая только на фолловерах и реализующая слежение за
-		 *        доступностью лидера и организующая новый выборный цикл
+		 *        активностью лидера и организующая новый выборный цикл
 		 */
-		struct Fiber* m_election;
+		struct Fiber* m_check_leader;
 
 		/**
 		 * @brief Нить синхронизации данных
@@ -202,7 +202,7 @@ struct log_entry;
 	/**
 	 * @brief Инициализация объекта шарда
 	 */
-	-(id<Shard>) init_with_id:(u16)_id sop:(const struct shard_op*)_sop;
+	-(Raft*) init_with_id:(u16)_id sop:(const struct shard_op*)_sop;
 
 	/**
 	 * @brief Окончательное удаление объекта шарда
