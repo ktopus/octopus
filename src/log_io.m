@@ -181,7 +181,7 @@ cfg_peers_init ()
 	{
 		g_hostname_id = cfg_peer_id (cfg.hostname);
 		if (g_hostname_id == 0)
-			panic ("can't resolve cfg.hostname '%s' into id", cfg.hostname);
+			panic ("can't resolve cfg.hostname '%s' into id with cfg.peer", cfg.hostname);
 	}
 }
 

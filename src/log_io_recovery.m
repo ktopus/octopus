@@ -2619,7 +2619,12 @@ rcvr_run (void (*_finalize) (void*), void* _data)
 	// standby
 	//
 	if (!(cfg.local_hot_standby || cfg.wal_feeder_addr) && (cfg.nop_hb_delay <= 0))
-		panic ("cfg.nop_hb_delay must be > 0");
+		panic ("cfg.nop_hb_delay must be > 0 in normal mode");
+
+	//
+	// Инициализация и проверка конфигурации cfg.peers и cfg.hostname
+	//
+	(void)cfg_hostname_id ();
 
 	//
 	// Предупреждаем об отключении сброса накопленных контрольных сумм
