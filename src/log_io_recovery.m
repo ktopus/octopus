@@ -738,47 +738,34 @@ rcvr_udp_notify ()
 	}
 
 	//
-	// Подсчитываем общее число инстансов в кластере (себя не считаем) для
-	// распределения блока памяти нужного размера
+	// Распределяем на стеке память под адреса инстансов за исключением
+	// себя. Список инстансов является постоянным, поэтому распеределяем
+	// массив адресов сразу и до конца работы процедуры
 	//
-	// Список инстансов в конфигурации обозначен как "только-чтение" и не может
-	// меняться в процессе работы программы. Поэтому загружаем его один раз при
-	// старте процедуры
-	//
-	int peer_count = 0;
-	for (struct octopus_cfg_peer** p = cfg.peer; *p; ++p)
-	{
-		if (strcmp ((*p)->name, cfg.hostname) != 0)
-			++peer_count;
-	}
-
-	//
-	// Распределяем на стеке память под адреса пиров
-	//
-	struct sockaddr_in peers[peer_count];
+	struct sockaddr_in peers[cfg_peers_count () - 1];
 
 	//
 	// Инициализируем адреса с подсчётом их количества (количество адресов
 	// может быть меньше количества пиров из конфигурации за счёт ошибок в
 	// написании адреса)
 	//
-	peer_count = 0;
-	for (struct octopus_cfg_peer** p = cfg.peer; *p; ++p)
+	u8 peer_count = 0;
+	for (u8 i = 1; i <= cfg_peers_count (); ++i)
 	{
 		//
 		// Себе сообщения не рассылаем
 		//
-		if (strcmp ((*p)->name, cfg.hostname) == 0)
+		if (i == cfg_hostname_id ())
 			continue;
 
 		//
 		// Адрес инстанса (возвращается адрес статической переменной, так что
 		// освобождение памяти не требуется). Некорректные адреса пропускаем
 		//
-		const struct sockaddr_in* addr = peer_addr ((*p)->name, PORT_PRIMARY);
+		const struct sockaddr_in* addr = peer_addr (cfg_peer_name (i), PORT_PRIMARY);
 		if (!addr || (addr->sin_family == AF_UNSPEC))
 		{
-			say_error ("bad peer addr %s", (*p)->name);
+			say_error ("bad addr for peer '%s'", cfg_peer_name (i));
 			continue;
 		}
 
@@ -863,7 +850,7 @@ rcvr_udp_notify ()
 			//
 			// Рассылаем сообщение о конфигурации шарда по всем инстансам кроме себя
 			//
-			for (int j = 0; j < peer_count; ++j)
+			for (u8 j = 0; j < peer_count; ++j)
 			{
 				msg.msg_name = &peers[j];
 				if (sendmsg (sock, &msg, 0) < 0)
@@ -1106,8 +1093,6 @@ rcvr_shard_create (u16 _sid, const struct shard_op* _sop)
 static Raft*
 rcvr_shard_create_wlog (u16 _sid, struct shard_op* _sop)
 {
-	static struct msg_void_ptr dummy_msg;
-
 	//
 	// Проверяем конфигурацию на неопределённость
 	//
@@ -1146,12 +1131,12 @@ rcvr_shard_create_wlog (u16 _sid, struct shard_op* _sop)
 		_sop = sop_dup (_sop, 0, fiber->pool);
 
 	//
-	// Записываем в журнал команду создания шарда, соответственно шард
-	// перейдёт из неопределённого в определённое состояние
+	// Записываем в журнал команду создания шарда
 	//
 	// Поскольку шард создаётся в режиме синхронизации SHARD_MODE_POR, то
 	// создание шарда будет подтверждено фактом сохранения записи о его
-	// создании в журнале и никаких зацикливаний не произойдёт
+	// создании в журнале и никаких зацикливаний при ожидании кворума
+	// от несушествующих копий шардов на других инстансах не произойдёт
 	//
 	if ([shard submit:shard_create|TAG_WLOG len:sop_size (_sop) data:_sop] != 1)
 	{
@@ -1163,7 +1148,7 @@ rcvr_shard_create_wlog (u16 _sid, struct shard_op* _sop)
 	// Запускаем шард в работу (поскольку при создании шарда с записью в журнал
 	// данный инстанс становится лидером шарда, то никакой загрузки с других
 	// инстансов не будет и в recover_row:state: шарда будет передана единственная
-	// запись wlog_cut|TAG_SYS)
+	// запись wlog_cut|TAG_SYS, что переведёт его в режим ответов на запросы)
 	//
 	[shard run];
 
@@ -1181,8 +1166,8 @@ rcvr_shard_create (u16 _sid, const char* _module)
 {
 	assert (!g_shards[sid].shard);
 
-	u8 peers[1] = {cfg_peer_id (cfg.hostname)};
-	struct shard_op* sop = sop_allocate (SHARD_MODE_POR, 0, 0, 0, 0, 0, _module, 1, peers, fiber->pool);
+	u8 peers[1] = {cfg_hostname_id ()};
+	struct shard_op* sop = sop_alloc (SHARD_MODE_POR, 0, 0, 0, 0, 0, _module, 1, peers, fiber->pool);
 
 	return rcvr_shard_create_wlog (_sid, sop);
 }
@@ -1320,9 +1305,7 @@ rcvr_shard_create_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	//
 	// Лидером шарда всегда являемся мы
 	//
-	peers[0] = cfg_peer_id (cfg.hostname);
-	if (peers[0] == 0)
-		panic ("%s: can't resolve cfg.hostname '%s' into id by cfg.peer, check configuration ...", __func__, cfg.hostname);
+	peers[0] = cfg_hostname_id ();
 
 	//
 	// Читаем список фолловеров в конфигурацию с проверкой
@@ -1338,7 +1321,7 @@ rcvr_shard_create_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	//
 	// Создаём конфигурацию шарда
 	//
-	struct shard_op* sop = sop_allocate (SHARD_MODE_POR, 0, 0, 0, 0, 0, module (NULL)->name, peers_count + 1, peers, fiber->pool);
+	struct shard_op* sop = sop_alloc (SHARD_MODE_POR, 0, 0, 0, 0, 0, module (NULL)->name, peers_count + 1, peers, fiber->pool);
 
 	//
 	// Запускаем собственно создание шарда
@@ -1605,7 +1588,7 @@ rcvr_shard_alter_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 		// поиске соответствующего журнала при загрузке шарда поиск не будет
 		// выполняться ранее данного разрыва)
 		//
-		[shard submit_and_apply_sop:sop_allocate (sop->mode, sop->prev_term, sop->scn, sop->term, sop->run_crc,
+		[shard submit_and_apply_sop:sop_alloc (sop->mode, sop->prev_term, sop->scn, sop->term, sop->run_crc,
 												  0, sop->data + 1, 0, NULL, fiber->pool)];
 
 		iproto_reply_small (_wbuf, _req, ERR_CODE_OK);
@@ -1838,7 +1821,7 @@ rcvr_shard_alter_force_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 		//
 		// Ищем себя в конфигурации
 		//
-		int i = sop_peer_idx (sop, cfg_peer_id (cfg.hostname));
+		int i = sop_peer_idx (sop, cfg_hostname_id ());
 
 		//
 		// Если не нашли
@@ -1975,7 +1958,7 @@ rcvr_route_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 		if (route->shard)
 		{
 			if ([route->shard role] == SHARD_ROLE_LEADER)
-				net_add_iov_dup (_wbuf, peer (cfg.hostname, PORT_PRIMARY), sizeof (struct sockaddr_in));
+				net_add_iov_dup (_wbuf, peer_addr (cfg.hostname, PORT_PRIMARY), sizeof (struct sockaddr_in));
 			else if ([route->shard proxy])
 				net_add_iov_dup (_wbuf, &[route->shard proxy]->ts.daddr, sizeof (struct sockaddr_in));
 			else
@@ -2645,18 +2628,6 @@ rcvr_run (void (*_finalize) (void*), void* _data)
 	if (cfg.run_crc_delay <= 0)
 		say_warn ("run_crc is disabled! Check what do you mean. Use cfg.ignore_run_crc "
 				  "if you don't want to check run_crc");
-
-	//
-	// Если мы запускаемся в мультишардинговом режиме, то проверяем
-	// задание обязательных параметров конфигурации
-	//
-	// FIXME: подумать, можно ли данные параметры не указывать для режимов
-	//        local/remote hot standby
-	//
-	if (!cfg.hostname)
-		panic ("cfg.hostname is missing");
-	if (!cfg.peer || !cfg.peer[0])
-		panic ("cfg.peer must be defined");
 
 	//
 	// Инициализируем глобальные переменные

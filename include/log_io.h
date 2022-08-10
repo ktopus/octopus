@@ -760,6 +760,13 @@ static const i8 SHARD_STATE_RETRY_LATER = INT8_MIN;
 u32 cfg_peers_crc ();
 
 /**
+ * @brief Общее число сконфигурированных идентификаторов
+ *
+ * Все идентификаторы имеют значения в диапазоне: [1, cfg_peers_count ()].
+ */
+u8 cfg_peers_count ();
+
+/**
  * @brief Целочисленный идентификатор инстанса с заданным именем
  *
  * Значение идентификатора всегда больше нуля. Нулевое значение
@@ -776,6 +783,14 @@ u32 cfg_peers_crc ();
  * с текстовыми именами.
  */
 u8 cfg_peer_id (const char* _name);
+
+/**
+ * @brief Идентификатор от cfg.hostname
+ *
+ * Инициализируем в начале работы и выдаём при запросе, чтобы не
+ * конвертировать cfg.hostname каждый раз.
+ */
+u8 cfg_hostname_id ();
 
 /**
  * @brief Преобразовать идентификатор инстанса в имя
@@ -828,7 +843,7 @@ size_t sop_size (void* _sop);
  *                       этом случае списо имён заполняется в виде
  *                       идентификаторов имён для заданной конфигурации
  */
-struct shard_op* sop_allocate (u8 _mode, u64 _prev_term, u64 _scn, u64 _term, u32 _run_crc,
+struct shard_op* sop_alloc (u8 _mode, u64 _prev_term, u64 _scn, u64 _term, u32 _run_crc,
 							   u32 _peers_crc, const char* _module, u8 _peers_count, const u8* _peers,
 							   struct palloc_pool* _pool);
 

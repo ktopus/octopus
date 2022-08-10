@@ -50,6 +50,11 @@ static size_t g_cfg_peers_count = 0;
  */
 static u32 g_cfg_peers_crc = 0;
 
+/**
+ * @brief Идентификатор cfg.hostname
+ */
+static u8 g_hostname_id = 0;
+
 @implementation Unknown
 -(id)
 init
@@ -111,7 +116,7 @@ cfg_peers_init ()
 		// FIXME: нужно определиться с режимами работы octopus и понять,
 		//        насколько необходимо такое жёсткое ограничение
 		//
-		if (!cfg.hostname || !cfg.peer || !cfg.peer[0])
+		if (!cfg.hostname || !cfg.peer || (cfg.peer[0] == '\0'))
 			panic ("cfg.hostname and cfg.peer must be defined");
 
 		//
@@ -171,6 +176,13 @@ cfg_peers_init ()
 		for (size_t i = 0; i < g_cfg_peers_count; ++i)
 			g_cfg_peers_crc = crc32c (g_cfg_peers_crc, (void*)g_cfg_peers[i], strlen (g_cfg_peers[i]) + 1);
 	}
+
+	if (g_hostname_id == 0)
+	{
+		g_hostname_id = cfg_peer_id (cfg.hostname);
+		if (g_hostname_id == 0)
+			panic ("can't resolve cfg.hostname '%s' into id", cfg.hostname);
+	}
 }
 
 u32
@@ -186,6 +198,22 @@ cfg_peers_crc ()
 	// Возвращаем контрольную сумму конфигурации инстансов
 	//
 	return g_cfg_peers_crc;
+}
+
+u8
+cfg_peers_count ()
+{
+	//
+	// Гарантируем инициализацию внутренних переменных перед обращением
+	// к ним
+	//
+	cfg_peers_init ();
+
+	//
+	// Возвращаем число инстансов в конфигурации (по совместительству -
+	// максимальное значение идентификатора)
+	//
+	return (u8)g_cfg_peers_count;
 }
 
 u8
@@ -216,6 +244,18 @@ cfg_peer_id (const char* _name)
 	// на имя в массиве, а не просто указатель на имя
 	//
 	return (u8)((name - g_cfg_peers)/sizeof (const char*)) + 1;
+}
+
+u8
+cfg_hostname_id ()
+{
+	//
+	// Гарантируем инициализацию внутренних переменных перед обращением
+	// к ним
+	//
+	cfg_peers_init ();
+
+	return g_hostname_id;
 }
 
 const char*
@@ -400,9 +440,9 @@ sop_size (void* _sop)
 }
 
 struct shard_op*
-sop_allocate (u8 _mode, u64 _prev_term, u64 _scn, u64 _term, u32 _run_crc,
-			  u32 _peers_crc, const char* _module, u8 _peers_count, const u8* _peers,
-			  struct palloc_pool* _pool)
+sop_alloc (u8 _mode, u64 _prev_term, u64 _scn, u64 _term, u32 _run_crc,
+		   u32 _peers_crc, const char* _module, u8 _peers_count, const u8* _peers,
+		   struct palloc_pool* _pool)
 {
 	assert ((_peers_crc == 0) || (_peers_crc == cfg_peers_crc ()));
 	assert (strlen (_module) < 0xFF);
@@ -555,7 +595,7 @@ sop_dup (const struct shard_op* _sop, u32 _peers_crc, struct palloc_pool* _pool)
 	// в список имён
 	//
 	if ((_sop->peers_crc != 0) && (peers_crc == 0))
-		return sop_allocate (_sop->mode, _sop->prev_term, _sop->scn, _sop->term, _sop->run_crc, peers_crc,
+		return sop_alloc (_sop->mode, _sop->prev_term, _sop->scn, _sop->term, _sop->run_crc, peers_crc,
 							 /*имя модуля*/_sop->data + 1,
 							 /*длина списка инстансов*/_sop->data[1 + _sop->data[0]],
 							 /*список идентификаторов инстансов*/_sop->data + 1 + _sop->data[0] + 1,
@@ -587,7 +627,7 @@ sop_dup (const struct shard_op* _sop, u32 _peers_crc, struct palloc_pool* _pool)
 		}
 	}
 
-	return sop_allocate (_sop->mode, _sop->prev_term, _sop->scn, _sop->term, _sop->run_crc, peers_crc,
+	return sop_alloc (_sop->mode, _sop->prev_term, _sop->scn, _sop->term, _sop->run_crc, peers_crc,
 						 /*имя модуля*/_sop->data + 1,
 						 /*длина списка инстансов*/_sop->data[1 + _sop->data[0]],
 						 /*список идентификаторов инстансов*/peers,
@@ -597,285 +637,88 @@ sop_dup (const struct shard_op* _sop, u32 _peers_crc, struct palloc_pool* _pool)
 struct shard_op*
 sop_validate (u32 _len, void* _data)
 {
-	//
-	// Проверяем локальную конфигурацию
-	//
-	if (!cfg.hostname || !cfg.peer || !cfg.peer[0])
+	@try
 	{
-		say_error ("sop: cfg.hostname or cfg.peer unconfigured");
-		return NULL;
-	}
+		struct tbuf sop_data = TBUF (_data, _len, NULL);
 
-	//
-	// Данные должны содержать как минимум shard_op структуру
-	//
-	if (_len < sizeof (struct shard_op))
-	{
-		say_error ("sop: packet len is too small");
-		return NULL;
-	}
+		//
+		// Проверяем локальную конфигурацию
+		//
+		if (!cfg.hostname || !cfg.peer || !cfg.peer[0])
+			@throw [Error with_reason:"cfg.hostname or cfg.peer unconfigured"];
 
-	//
-	// Общий размер конфигурации
-	//
-	ssize_t sz = sop_size (_data);
+		//
+		// Читаем заголовок конфигурации
+		//
+		struct shard_op* sop = read_bytes (&sop_data, sizeof (struct shard_op));
 
-	//
-	// Данные должны содержать полную конфигурацию
-	//
-	if (_len < sz)
-	{
-		say_error ("sop: packet len is too small");
-		return NULL;
-	}
+		//
+		// Валидируем размер дополнительных данных
+		//
+		if (sop->data_len != tbuf_len (&sop_data))
+			@throw [Error with_format:"expected aux len:%"PRIu32", got aux len:%i", sop->data_len, tbuf_len (&sop_data)];
 
-	//
-	// Получаем указатель на структуру
-	//
-	struct shard_op* sop = _data;
+		//
+		// Проверяем версию
+		//
+		if (sop->ver != 1)
+			@throw [Error with_format:"bad version:%"PRIu8, sop->ver];
 
-	//
-	// Проверяем версию
-	//
-	if (sop->ver != 1)
-	{
-		sop_err (_wbuf, _req, "sop: bad version");
-		return NULL;
-	}
+		//
+		// Проверяем тип синхронизации
+		//
+		if ((sop->mode != SHARD_MODE_POR) && (sop->mode != SHARD_MODE_RAFT))
+			@throw [Error with_format:"bad replication mode:%"PRIu8, sop->mode];
 
-	//
-	// Проверяем тип синхронизации
-	//
-	if ((sop->mode != SHARD_MODE_POR) && (sop->mode != SHARD_MODE_RAFT))
-	{
-		sop_err (_wbuf, _req, "sop: bad replication mode %"PRIu8, sop->mode);
-		return NULL;
-	}
+		//
+		// Проверяем валидность контрольных сумм конфигураций инстансов
+		//
+		if ((sop->peers_crc == 0) || (sop->peers_crc != cfg_peers_crc ()))
+			@throw [Error with_format:"mismatch instance configuration, got:%"PRIu32", expect:%"PRIu32,
+										sop->peers_crc, cfg_peers_crc ()];
 
-	//
-	// Проверяем валидность контрольных сумм конфигураций инстансов
-	//
-	if ((sop->peers_crc == 0) || (sop->peers_crc != cfg_peers_crc ()))
-	{
-		sop_err (_wbuf, _req, "sop: mismatch cfg.peer crc");
-		return NULL;
-	}
-
-	//
-	// Проверяем согласованность размеров в блоке данных переменной длины в
-	// зависимости от контрольной суммы конфигурации
-	//
-	if (sop->peers_crc == 0)
-	{
-		u32 data_len = 1/*размер длины имени модуля*/ +
-					   2/*минимум два символа на имя модуля {<значащий символ>, '\0'}*/ +
-					   1/*размер длины списка инстансов, на которых расположен шард*/;
-		if (sop->data_len < data_len)
+		//
+		// Проверяем имя модуля
+		//
 		{
-			sop_err (_wbuf, _req, "sop: data len must be greater than %"PRIu16, data_len);
-			return NULL;
-		}
-
-		data_len = 1/*размер длины имени модуля*/ +
-				   sop->data[0]/*реальная длина имени модуля*/ +
-				   1/*размер длины списка инстансов, на которых расположен шард*/;
-		if (sop->data_len < data_len)
-		{
-			sop_err (_wbuf, _req, "sop: bad module name len");
-			return NULL;
+			u8          module_name_len = read_u8 (&sop_data);
+			const char* module_name     = read_bytes (&sop_data, module_name_len);
+			if ((module_name[module_name_len - 1] != '\0') || !module (module_name))
+				@throw [Error with_format:"wrong module name '%*.s'", (int)module_name_len, module_name];
 		}
 
 		//
-		// Число инстансов, на которых размещён шард
+		// Количество инстансов в конфигурации
 		//
-		u8* peers_count = sop->data + 1 + sop->data[0];
-		if (*peers_count > 0)
+		u8 peers_count = read_u8 (&sop_data);
+		//
+		// Проверяем инстансы
+		//
+		for (u8 i = 0; i < peers_count; ++i)
 		{
-			//
-			// Таблица идентификаторов (для контроля дубликатов)
-			//
-			u8 peers[*peers_count] = {0};
-
-			//
-			// Проверяем все имена из списка
-			//
-			u8* peer = peers_count + 1;
-			for (u8 i = 0; i < *peers_count; ++i)
+			if (sop->peers_crc == 0)
 			{
-				//
-				// Общая длина с учётом данного имени
-				//
-				data_len += (1 + *peer);
+				u8          peer_name_len = read_u8 (&sop_data);
+				const char* peer_name     = read_bytes (&sop_data, peer_name_len);
+				if ((peer_name_len == 0) || (peer_name[peer_name_len - 1] != '\0'))
+					@throw [Error with_format:"wrong peer name '%*.s'", (int)peer_name_len, peer_name];
 
-				//
-				// Проверяем, что есть место
-				//
-				if (sop->data_len < data_len)
-				{
-					sop_err (_wbuf, _req, "sop: bad peer name len");
-					return NULL;
-				}
-
-				//
-				// Проверяем завершение имени '\0'
-				//
-				if (peer[*peer] != '\0')
-				{
-					sop_err (_wbuf, _req, "sop: bad peer name termination");
-					return NULL;
-				}
-
-				//
-				// Проверяем корректность имени
-				//
-				if (*peer != (strlen (peer + 1) + 1))
-				{
-					sop_err (_wbuf, _req, "sop: bad peer name");
-					return NULL;
-				}
-
-				//
-				// Транслируем имя в идентификатор
-				//
-				peers[i] = cfg_peer_id (peer + 1);
-				if (!peers[i])
-				{
-					sop_err (_wbuf, _req, "sop: unknown peer %s", (peer + 1));
-					return NULL;
-				}
-
-				//
-				// Проверяем дубликаты
-				//
-				for (u8 j = 0; j < i; ++j)
-				{
-					//
-					// Дубликаты проверяем только для валидных идентификаторов
-					//
-					if (peers[i] && peers[j] && (peers[i] == peers[j]))
-					{
-						sop_err (_wbuf, _req, "sop: duplicate peer '%s'", (peer + 1));
-						return NULL;
-					}
-				}
-
-				//
-				// Переходим к следующему имени в списке
-				//
-				peer += (1 + *peer);
+				u8 peer = cfg_peer_id (peer_name);
+				if (peer == 0)
+					@throw [Error with_format:"wrong peer name '%*.s'", (int)peer_name_len, peer_name];
 			}
-		}
-
-		//
-		// Проверяем совпадение длин
-		//
-		if (sop->data_len != data_len)
-		{
-			sop_err (_wbuf, _req, "sop: length mismatch %"PRIu32" != %"PRIu32, sop->data_len, data_len);
-			return NULL;
-		}
-	}
-	else
-	{
-		u32 data_len = 1/*размер длины имени модуля*/ +
-					   2/*минимум два символа на имя модуля {<значащий символ>, '\0'}*/ +
-					   1/*размер длины списка инстансов, на которых расположен шард*/;
-		if (sop->data_len < data_len)
-		{
-			sop_err (_wbuf, _req, "sop: data len must be greater than %"PRIu16, data_len);
-			return NULL;
-		}
-
-		data_len = 1/*размер длины имени модуля*/ +
-				   sop->data[0]/*реальная длина имени модуля*/ +
-				   1/*размер длины списка инстансов, на которых расположен шард*/;
-		if (sop->data_len < data_len)
-		{
-			sop_err (_wbuf, _req, "sop: bad module name len");
-			return NULL;
-		}
-
-		data_len = 1/*размер размера имени модуля*/ +
-				   sop->data[0]/*реальный размер имени модуля*/ +
-				   1/*размер длины списка инстансов, на которых расположен шард*/ +
-				   sop->data[1 + sop->data[0]]/*реальная длина списка инстансов*/;
-		if (sop->data_len != data_len)
-		{
-			sop_err (_wbuf, _req, "sop: bad peers count");
-			return NULL;
-		}
-
-		//
-		// Число идентификаторов имён инстансов, на которых размещён шард
-		//
-		// Само число не проверяем, оно проверено ранее
-		//
-		u8* peers_count = sop->data + 1 + sop->data[0];
-		if (*peers_count > 0)
-		{
-			//
-			// Начало списка идентификаторов
-			//
-			u8* peers = peers_count + 1;
-
-			//
-			// Проверяем идентификаторы в списке
-			//
-			for (u8 i = 0; i < *peers_count; ++i)
+			else
 			{
-				//
-				// Преобразуем идентификатор в имя (здесь автоматически будет
-				// проверена и валидность идентификатора)
-				//
-				const char* pname = cfg_peer_name (peers[i]);
-
-				//
-				// Проверяем возможность преобразования идентфикатора в имя
-				//
-				if (!pname)
-				{
-					sop_err (_wbuf, _req, "sop: unknown peer with id:%"PRIu8, peers[i]);
-					return NULL;
-				}
-
-				//
-				// Проверяем дубликаты
-				//
-				for (u8 j = 0; j < i; ++j)
-				{
-					if (peers[i] == peers[j])
-					{
-						sop_err (_wbuf, _req, "sop: duplicate peer '%s'", pname);
-						return NULL;
-					}
-				}
+				u8 peer = read_u8 (&sop_data);
+				if (cfg_peer_name (peer))
+					@throw [Error with_format:"wrong peer id:"PRIu8, peer];
 			}
 		}
 	}
-
-	//
-	// Проверяем корректное завершение имени модуля
-	//
-	if (sop->data[sop->data[0]] != '\0')
+	@catch (Error* e)
 	{
-		sop_err (_wbuf, _req, "sop: bad module name termination");
-		return NULL;
-	}
-	//
-	// Проверяем корректность задания размера имени
-	//
-	if (sop->data[0] != (strlen ((const char*)(sop->data + 1)) + 1))
-	{
-		sop_err (_wbuf, _req, "sop: bad module name len");
-		return NULL;
-	}
-
-	//
-	// Проверяем наличие модуля, заданного в конфигурации шарда
-	//
-	if (!module ((const char*)(sop->data + 1)))
-	{
-		sop_err (_wbuf, _req, "sop: bad module name '%s'", (sop->data + 1));
+		say_error ("%s: sop invalid with reason: '%s'", __func__, [e reason]);
+		[e release];
 		return NULL;
 	}
 

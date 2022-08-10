@@ -366,7 +366,7 @@ raft_msg_header_init (struct raft_msg_header* _h, u64 _term)
 	//
 	_h->version       = g_proto_version;
 	_h->cfg_peers_crc = cfg_peers_crc ();
-	_h->peer          = cfg_peer_id (cfg.hostname);
+	_h->peer          = cfg_hostname_id ();
 	_h->term          = _term;
 }
 
@@ -1182,24 +1182,27 @@ raft_workers_stop (Raft* _self)
  * @brief Проверить текущую конфигурацию шарда на валидность
  */
 static bool
-raft_sop_is_valid (Raft* _self)
+raft_is_valid (Raft* _self)
 {
 	//
-	// FIXME: реализация
+	// Проверяем количество идентификаторов инстансов
+	//
+	if (_self->m_peers_count == 0)
+		return false;
+
+	//
+	// Проверяем валидность самих идентификаторов инстансов
+	//
+	for (u8 i = 0; i < _self->m_peers_count; ++i)
+	{
+		if (_self->m_peers[i] == 0)
+			return false;
+	}
+
+	//
+	// Конфигурация в порядке, можно работать
 	//
 	return true;
-}
-
-/**
- * @brief Проверить соответствие конфигурации роли лидера
- */
-static bool
-raft_is_leader (Raft* _self)
-{
-	assert (_self);
-
-	return (_self->m_peers_count > 0) && (_self->m_peers[0] == cfg_peer_id (cfg.hostname)) &&
-			((_self->m_voted_for == 0) || (_self->m_voted_for == _self->m_peers[0]));
 }
 
 /**
@@ -1210,22 +1213,15 @@ static void
 raft_as_leader (Raft* _self, u64 _term)
 {
 	assert (_self->m_term <= _term);
-	assert (!_self->m_load_from);
 
 	//
-	// Валидация текущей конфигурации, если конфигурация невалидна,
-	// то переход в режим фолловера
+	// Останавливаем загрузчик данных
 	//
-	if (!raft_sop_is_valid (_self))
-	{
-		raft_as_follower (_self, _term);
-		return;
-	}
-
+	raft_reader_stop (_self);
 	//
-	// Останавливаем работу шарда
+	// Останавливаем нить наблюдения за лидером
 	//
-	[_self stop];
+	raft_check_leader_stop (_self);
 
 	//
 	// В новом цикле мы ни за кого не голосовали
@@ -1237,8 +1233,7 @@ raft_as_leader (Raft* _self, u64 _term)
 	_self->m_term = _term;
 
 	//
-	// Переустанавливаем соединения с фолловерами, если это
-	// необходимо
+	// Переустанавливаем соединения с фолловерами
 	//
 	raft_reconnect_all (_self, true);
 }
@@ -1252,19 +1247,22 @@ raft_as_leader (Raft* _self, u64 _term)
 static void
 raft_as_candidate (Raft* _self, u64 _term)
 {
-	assert (_self->m_check_leader == fiber);
 	assert ((_self->m_term <= _term));
-	assert (!_self->m_reader);
-	assert (!_self->m_load_from);
-	assert (raft_sop_is_valid (_self));
+	assert (_self->m_role != SHARD_ROLE_CANDIDATE);
+	assert (raft_is_valid (_self));
 	assert (raft_quorum (_self) > 1);
+	//
+	// Перевод в режим кандидата может быть сделан только из нити
+	// слежения за активностью лидера
+	//
+	assert (_self->m_check_leader == fiber);
 
 #ifndef NDEBUG
 	//
-	// Проверяем, что нет висящих нитей на записях, так как переход в режим
-	// кандидата может быть выполнен только из режима фолловера при длительном
-	// отсутствии данных от лидера. При таких условиях не понятно, откуда
-	// могут взяться висящие нити
+	// Проверяем, что нет висящих нитей на записях, так как переход
+	// в режим кандидата может быть выполнен только из режима фолловера
+	// при длительном отсутствии данных от лидера. При таких условиях
+	// не понятно, откуда могут взяться висящие нити
 	//
 	struct log_entry* le;
 	TAILQ_FOREACH (&_self->m_log, le, link)
@@ -1299,11 +1297,6 @@ raft_as_follower (Raft* _self, u64 _term)
 	assert (_self->m_term <= _term);
 
 	//
-	// Останавливаем работу шарда
-	//
-	[_self stop];
-
-	//
 	// В новом цикле мы ни за кого не голосовали
 	//
 	if (_self->m_term < _term)
@@ -1313,29 +1306,28 @@ raft_as_follower (Raft* _self, u64 _term)
 	_self->m_term = _term;
 
 	//
-	// Валидация текущей конфигурации, если конфигурация невалидна, то
-	// переход в невалидное состояние и завершение процедуры
+	// Останавливаем загрузку данных с лидера, если была запущена
 	//
-	if (!raft_sop_is_valid (_self))
-	{
-		raft_apply (_self, 0, shard_state|TAG_SYS, sizeof (SHARD_STATE_INVALID), &SHARD_STATE_INVALID);
-		return;
-	}
+	raft_reader_stop (_self);
 
 	//
 	// Переустанавливаем соединения в соответствии с новой конфигурацией
 	//
-	// Чисто на будущее, так как сейчас режиме фолловера никакие соединения
-	// не устанавливаются
-	//
 	raft_reconnect_all (_self, true);
 
 	//
+	// В режиме RAFT запускаем нить наблюдения за лидером
+	//
+	if (raft_quorum (_self) > 1)
+	{
+		fiber_create ("raft/check_leader", raft_check_leader, _self);
+	}
+	//
 	// Если лидер не будет нам сам присылать запросы о подтверждении
 	// записей, то нам нужно будет скачивать их с него самостоятельно,
-	// поэтому переустанавливаем соединение с новым лидером
+	// поэтому загрузчик данных с лидера в режиме слежения
 	//
-	if (raft_quorum (_self) == 1)
+	else if (raft_quorum (_self) == 1)
 	{
 		//
 		// Соединение с feeder'ом лидера
@@ -1346,8 +1338,7 @@ raft_as_follower (Raft* _self, u64 _term)
 		//
 		// Запускаем загрузчик в работу без таймаута, так как это работа
 		// в режиме слежения за новыми данными, появляющимися в журнале
-		// лидера, время появления которых не определено. За таймаутами
-		// будет следить нить raft_check_leader
+		// лидера, время появления которых не определено
 		//
 		// Здесь всегда загрузка идёт начиная с журнала. Загрузка снапшота
 		// должна была быть выполнена при старте шарда
@@ -1355,13 +1346,6 @@ raft_as_follower (Raft* _self, u64 _term)
 		_self->m_reader = [[XLogReaderRemote alloc] init_wlog_with_scn:[_self scn] peer:wal_feeder ver:3];
 		[_self->m_reader hot_standby:_self timeout:0];
 	}
-
-	//
-	// Если мы будем получать данные с лидера тем или иным образом,
-	// то запускаем процедуру проверки его доступности
-	//
-	if (raft_quorum (_self) > 0)
-		fiber_create ("raft/election", raft_check_leader, _self);
 }
 
 /**
@@ -1425,28 +1409,113 @@ raft_apply (Raft* _self, u64 _ssn, u16 _tag, u32 _len, const void* _data)
 		// Устанавливаем новую конфигурацию
 		//
 		case shard_alter|TAG_WLOG:
-			//
-			// FIXME: Запомнить новую конфигурацию шарда
-			//
-			//[_self alter:(struct shard_op*)_data];
+		{
+			@try
+			{
+				//
+				// Автоматически валидируем конфигурацию так как постоянно
+				// проверяется выход за границы буфера. Использовать функцию
+				// sop_validate здесь нельзя, так как конфигурация может быть
+				// не валидна с точки зрения конфигурации инстанса, однако
+				// её надо загрузить, так как, возможно, она будет переписана
+				// позже, при приходе очередной записи shard_alter|TAG_WLOG
+				//
+				struct tbuf sop_data = TBUF (_data, _len, NULL);
 
-			//
-			// В процессе загрузки у нас может несколько раз меняться лидер,
-			// всё время трэчим его, чтобы клиентов максимально не обламывать
-			//
-			// Поскольку в течении всей загрузки мы остаёмся фолловером, то
-			// соединение устанавливается только с лидером
-			//
-			raft_reconnect_all (_self, true);
+				//
+				// Новая конфигурация шарда
+				//
+				const struct shard_op* sop = read_bytes (&sop_data, sizeof (struct shard_op));
+				//
+				// Должна иметь корректную версию
+				//
+				if (sop->ver != 1)
+					@throw [Error with_format:"bad version:%"PRIu8, sop->ver];
+				//
+				// Должна иметь корректный тип синхронизации
+				//
+				if ((sop->mode != SHARD_MODE_POR) && (sop->mode != SHARD_MODE_RAFT))
+					@throw [Error with_format:"bad replication mode:%"PRIu8, sop->mode];
+				//
+				// Должна иметь соответствующую контрольную сумму
+				//
+				if (sop->run_crc != _self->m_run_crc);
+					@throw [Error with_format:"bad sop run_crc %"PRIu32" != %"PRIu32,
+												sop->run_crc, _self->m_run_crc];
+				//
+				// Должна быть в независимом формате
+				//
+				if (sop->peers_crc != 0)
+					@throw [Error with_format:"wrong sop peers_crc %"PRIu8" (must be 0)", sop->peers_crc];
+				//
+				// Должна быть создана на основе ранее закоммиченной записи
+				//
+				// FIXME: проверить согласованность с процедурами конвертации из
+				//        предыдущих версий
+				//
+				if ((sop->prev_term != m_commited->prev_term) || (sop->scn != m_commited->ssn) || (sop->term != m_commited->term))
+					@throw [Error with_format:"incompatible "
+												"sop (prev_term:%"PRIu64" scn:%"PRIu64" term:%"PRIu64") and "
+												"log (prev_term:%"PRIu64" scn:%"PRIu64" term:%"PRIu64")",
+												sop->prev_term, sop->scn, sop->term,
+												m_commited->prev_term, m_commited->ssn, m_commited->term];
+
+				//
+				// Имя модуля должно завершаться на '\0' и соответствовать нашему
+				//
+				{
+					u8          module_name_len = read_u8 (&sop_data);
+					const char* module_name     = read_bytes (&sop_data, module_name_len);
+					if ((module_name_len == 0) || (module_name[module_name_len - 1] != '\0') || (strcmp (module_name, [_self->m_executor name]) != 0))
+						@throw [Error with_format:"incompatible module names, got:'%*.s' must:'%s'",
+													(int)module_name_len, module_name, [_self->m_executor name]];
+				}
+
+				//
+				// Применяем конфигурацию к шарду
+				//
+				_self->m_mode        = sop->mode;
+				_self->m_peers_count = read_u8 (&sop_data);
+
+				//
+				// Читаем инстансы в конфигурацию шарда
+				//
+				memset (_self->m_peers, 0, sizeof (_self->m_peers));
+				for (u8 i = 0; i < _self->m_peers_count; ++i)
+				{
+					//
+					// Имя инстанса должно завершаться на '\0'
+					//
+					u8          peer_name_len = read_u8 (&sop_data);
+					const char* peer_name     = read_bytes (&sop_data, peer_name_len);
+					if ((peer_name_len == 0) || (peer_name[peer_name_len - 1] != '\0'))
+						@throw [Error with_format:"wrong peer name '%*.s'", (int)peer_name_len, peer_name];
+
+					//
+					// Здесь не обязательно все инстансы будут соответствовать нашей
+					// конфигурации инстанса и корректно преобразовываться в идентификаторы.
+					// Это нормально, так как мы можем грузить устаревшие конфигурации
+					//
+					_self->m_peer[i] = cfg_peer_id (peer_name);
+				}
+			}
+			@catch (Error* e)
+			{
+				say_error ("%s: can't apply sop to shard:%"PRIu16" with reason '%s'", __func__, _self->m_id, [e reason]);
+				raft_apply (_self, 0, shard_state|TAG_SYS, sizeof (SHARD_STATE_INVALID), &SHARD_STATE_INVALID);
+				[e release];
+				return;
+			}
 
 			//
 			// Если мы не находимся в рабочем режиме, то откладываем смену
-			// состояния до момента завершения загрузки иначе сообщаем об
-			// изменении конфигурации
+			// состояния до момента завершения загрузки иначе сразу реагируем
+			// на изменение конфигурации
 			//
 			if (state == SHARD_STATE_VALID)
 				raft_apply (_self, 0, shard_state|TAG_SYS, sizeof (SHARD_STATE_VALID), &SHARD_STATE_VALID);
 			break;
+		}
 
 		//
 		// Изменение состояния шарда
@@ -1454,43 +1523,52 @@ raft_apply (Raft* _self, u64 _ssn, u16 _tag, u32 _len, const void* _data)
 		case shard_state|TAG_SYS:
 		{
 			assert (_len == sizeof (i8));
-			i8 new_state = *(i8*)_data;
+			switch (*(i8*)_data)
+			{
+				//
+				// При переводе шарда в начальное или невалидное состояние
+				// полностью останавливаем его работу. Если что, она будет
+				// восстановлена в соответствии с конфигурацией шарда при
+				// его переводе в нормальное состояние
+				//
+				case SHARD_STATE_INITIAL:
+				case SHARD_STATE_INVALID:
+				case SHARD_STATE_INVALID_RUN_CRC:
+				case SHARD_STATE_INVALID_WLOG_MISMATCH:
+					[self stop];
+					break;
 
-			//
-			// При переводе шарда в начальное или невалидное состояние
-			// останавливаем его работу
-			//
-			if ((new_state == SHARD_STATE_INITIAL) ||
-					(state == SHARD_STATE_INVALID) ||
-					(state == SHARD_STATE_INVALID_RUN_CRC) ||
-					(state == SHARD_STATE_INVALID_WLOG_MISMATCH))
-			{
-				[self stop];
-			}
-			//
-			// При переводе шарда в состояние *VALID
-			//
-			else if (new_state == SHARD_STATE_VALID)
-			{
 				//
-				// Реальный запуск шарда в работу в режиме POR/RAFT возможен только
-				// в нормальном режиме запуска инстанса. Во всех остальных режимах
-				// мы всегда остаёмся фолловером, да ещё и никак не управляем никакими
-				// соединениями с внешним миром. Реагируем только на данные, присылаемые
-				// в recover_row:source:
+				// При переводе шарда в состояние *VALID
 				//
-				// При переходе шарда к нормальной работе перезапускаемся в одной из
-				// ролей. Здесь же отрабатывается и изменение конфигурации
-				//
-				if (rcvr_mode () == RCVR_MODE_NORMAL)
-				{
+				case SHARD_STATE_VALID:
 					//
 					// Если данный инстанс не присутствует в конфигурации шарда, то
 					// останавливаем шард и удаляем его из журнала и памяти
 					//
-					if (raft_peer_idx (_self, cfg_peer_id (cfg.hostname)) < 0)
+					if (raft_peer_idx (_self, cfg_hostname_id ()) < 0)
 					{
 						[_self remove];
+						return;
+					}
+
+					//
+					// Реальный запуск шарда в работу в режиме POR/RAFT возможен только
+					// в нормальном режиме запуска инстанса. Во всех остальных режимах
+					// мы всегда остаёмся фолловером, да ещё и никак не управляем никакими
+					// соединениями с внешним миром. Реагируем только на данные, присылаемые
+					// в recover_row:source:
+					//
+					if (rcvr_mode () != RCVR_MODE_NORMAL)
+						break;
+
+					//
+					// Если в результате всех загрузок нам так и не удалось получить
+					// валидную конфигурацию, то переводим шард в невалидное состояние
+					//
+					if (!raft_is_valid (_self))
+					{
+						raft_apply (_self, 0, shard_state|TAG_SYS, sizeof (SHARD_STATE_INVALID), &SHARD_STATE_INVALID);
 						return;
 					}
 
@@ -1498,18 +1576,21 @@ raft_apply (Raft* _self, u64 _ssn, u16 _tag, u32 _len, const void* _data)
 					// Если в текущей конфигурации мы являемся лидером, то становимся
 					// лидером шарда
 					//
-					if (raft_is_leader (_self))
+					if (_self->m_peers[0] == cfg_hostname_id ())
 						raft_as_leader (_self, _self->m_term);
 					//
 					// Иначе запускаемся в текущем выборном цикле как фолловер
 					//
 					else
 						raft_as_follower (_self, _self->m_term);
-				}
+					break;
+
+				//
+				// При переводе шарда в другие состояния ничего не трогаем
+				//
+				default:
+					break;
 			}
-			//
-			// При переводе шарда в другие состояния ничего не трогаем
-			//
 
 			//
 			// Передаём новое состояние объекту управления состоянием шарда в любом
@@ -2013,17 +2094,22 @@ static void
 raft_log_entry_mark_commited (Raft* _self, struct log_entry* _le)
 {
 	//
-	// Сдвигаем указатель закоммиченных записей лога
-	//
-	_self->m_commited = _le;
-
-	//
-	// Если задано, то применяем запись к шарду (в этой точке окончательно
-	// и необратимо будет изменено состояние шарда в соответствии с командой)
-	// и пересчитана накопленная контрольная сумма
+	// Если задано, то применяем запись к шарду (в этой точке
+	// окончательно и необратимо будет изменено состояние шарда
+	// в соответствии с командой) и пересчитана накопленная
+	// контрольная сумма
 	//
 	if (_le->state&LOG_ENTRY_AUTO_APPLY)
 		raft_apply (_self, _le->ssn, _le->tag, _le->len, _le->data);
+
+	//
+	// Сдвигаем указатель закоммиченных записей лога. Делаем это
+	// после применения записи, так как, например, при применение
+	// новой конфигурации проверяется согласованность с логом,
+	// для чего должна быть доступна предыдущая закоммиченная
+	// запись
+	//
+	_self->m_commited = _le;
 }
 
 /**
@@ -2858,7 +2944,7 @@ raft_log_entry_commit (Raft* _self, struct log_entry* _le)
 		raft_msg_append_init (_self, _le, &msg);
 
 		//
-		// Данные записи, которые будут присоединены к сообщению
+		// Присоединяем к сообщения данные записи
 		//
 		struct iovec iov = { .iov_base = _le->data, .iov_len = _le->len };
 
@@ -3003,10 +3089,11 @@ raft_check_leader (va_list _ap)
 	assert (self);
 	assert (self->m_check_leader != fiber);
 	assert (self->m_role == SHARD_ROLE_FOLLOWER);
+	assert (raft_quorum (self) > 1);
 
 	//
-	// Захватываем собственную ссылку на шард, чтобы его
-	// не удалили пока нить не завершиться
+	// Захватываем собственную ссылку на шард, чтобы его не удалили
+	// пока нить не завершиться
 	//
 	[self retain];
 
@@ -3045,7 +3132,7 @@ raft_check_leader (va_list _ap)
 			ev_timer_stop (&ws);
 
 			//
-			// Если нас явно запросили о завершении, то ... завершаемся :-)
+			// Если нас явно запросили о завершении
 			//
 			if (!w || (self->m_check_leader != fiber))
 				break;
@@ -3056,20 +3143,6 @@ raft_check_leader (va_list _ap)
 		//
 		if (self->m_deadline > ev_now ())
 			continue;
-
-		//
-		// Если мы находимся в режиме POR, то останавливаем все
-		// соединения с лидером
-		//
-		// FIXME: его надо восстановить, как только заработает
-		//        получение данных с лидера в raft_apply?
-		//
-		if (raft_quorum (self) == 1)
-		{
-			if (self->m_cpeers[0])
-				raft_reconnect_all (self, false);
-			continue;
-		}
 
 		//
 		// Если лидер не подтвердил свои полномочия в заданный срок, то
@@ -3084,7 +3157,7 @@ raft_check_leader (va_list _ap)
 		//
 		// Голосуем сами за себя
 		//
-		self->m_voted_for = cfg_peer_id (cfg.hostname);
+		self->m_voted_for = cfg_hostname_id ();
 		//
 		// Сохранение выбора в журнале нужно, чтобы при перезагрузке в процессе
 		// перевыборов голос данного инстанса не менялся
@@ -3155,7 +3228,7 @@ raft_check_leader (va_list _ap)
 		//
 		// Ищем себя в конфигурации
 		//
-		int i = sop_peer_idx (sop, cfg_peer_id (cfg.hostname));
+		int i = sop_peer_idx (sop, cfg_hostname_id ());
 		//
 		// Устанавливаем себя в качестве лидера
 		//
@@ -3231,8 +3304,8 @@ raft_load_from (va_list _ap)
 	assert (peer > 0);
 
 	//
-	// Захватываем свою ссылку на шард, чтобы его не удалили,
-	// пока данная нить не завершится
+	// Захватываем свою ссылку на шард, чтобы его не удалили, пока
+	// данная нить не завершится
 	//
 	[self retain];
 
@@ -3244,7 +3317,9 @@ raft_load_from (va_list _ap)
 		// Текущее состояние шарда
 		//
 		i8 state = [self->m_executor state];
-		assert ((state != SHARD_STATE_INVALID) && (state != SHARD_STATE_INVALID_RUN_CRC) && (state != SHARD_STATE_INVALID_WLOG_MISMATCH));
+		assert ((state != SHARD_STATE_INVALID) &&
+				(state != SHARD_STATE_INVALID_RUN_CRC) &&
+				(state != SHARD_STATE_INVALID_WLOG_MISMATCH));
 
 		//
 		// Устанавливаем шард в состояние начала длительной операции
@@ -3266,7 +3341,7 @@ raft_load_from (va_list _ap)
 	// Начинаем загрузку с заданного инстанса и продолжаем пока он
 	// валиден и это не мы (с себя загружаться, очевидно, нет смысла)
 	//
-	while (peer != cfg_peer_id (cfg.hostname))
+	while (peer != cfg_hostname_id ())
 	{
 		//
 		// Параметры соединения с feeder'ом инстанса
@@ -3294,9 +3369,9 @@ raft_load_from (va_list _ap)
 		// или загрузка не будет прервана по таймауту или при обработке
 		// записей
 		//
-		// Если возник таймаут или другое прерывание, то переходим в нерабочее
-		// состояние, так как не смогли восстановить актуальное состояние
-		// шарда
+		// Если возник таймаут или другое прерывание, то переходим в
+		// нерабочее состояние, так как не смогли до конца восстановить
+		// актуальное состояние шарда
 		//
 		if ([self->m_reader load:self timeout:cfg.wal_feeder_keepalive_timeout] == 0)
 		{
@@ -3393,13 +3468,6 @@ raft_check_request (Raft* _self, struct raft_msg_header* _mhd)
 		return SHARD_STATE_RETRY_LATER;
 
 	//
-	// Если мы не находимся в нормальном режиме работы, то все методы
-	// должны давать "мягкий" отказ
-	//
-	if (rcvr_mode () != RCVR_MODE_NORMAL)
-		return SHARD_STATE_RETRY_LATER;
-
-	//
 	// Если запрос пришёл от лидера из прошлого, то предлагаем ему
 	// подойти попозже, когда разберётся с тем, в каком времени он
 	// находится
@@ -3418,26 +3486,8 @@ raft_check_request (Raft* _self, struct raft_msg_header* _mhd)
 	}
 
 	//
-	// Здесь нам может придти RAFT-запрос от лидера, который уже перешёл в
-	// новый режим работы тогда, когда мы ещё находимся в старом (POR) просто
-	// нам ещё не дошла новая конфигурация или мы вообще запущены в режиме,
-	// который не предполагает добавление записей через RAFT-протокол.
-	// Предлагаем лидеру обратиться к нам попозже, когда что-то изменится
-	//
-	if (raft_quorum (_self) == 1)
-	{
-		//
-		// Должна быть надежда когда-нибудь конфигурацию загрузить
-		//
-		assert (_self->m_reader);
-
-		say_info ("%s: ignore request from leader with incompatible shard configuration");
-		return SHARD_STATE_RETRY_LATER;
-	}
-
-	//
-	// Совсем странная ситуация, мы получили RAFT-запрос, когда у нас режим
-	// работы вообще не предполагает соединение с кем-то в рамках шарда
+	// Мы получили RAFT-запрос, когда у нас режим работы вообще не
+	// предполагает соединение с кем-то в рамках шарда
 	//
 	if (raft_quorum (_self) == 0)
 	{
@@ -3461,12 +3511,21 @@ raft_vote_cb (struct netmsg_head* _wbuf, struct iproto* _msg)
 	struct raft_msg_vote* msg  = MSG_CAST (struct raft_msg_vote, _msg);
 
 	//
-	// Проверяем запрос на соответствие нашим возможностям
+	// Проверяем запрос на соответствие нашему состоянию
 	//
 	i8 state = raft_check_request (self, &msg->header);
 	if (state != SHARD_STATE_VALID)
 	{
 		raft_reply (self, _wbuf, _msg, state);
+		return;
+	}
+
+	//
+	// Запросы о голосовании в режиме POR игнорируем
+	//
+	if (raft_quorum (_self) == 1)
+	{
+		raft_reply (self, _wbuf, _msg, SHARD_STATE_RETRY_LATER);
 		return;
 	}
 
@@ -3574,7 +3633,7 @@ raft_append_cb (struct netmsg_head* _wbuf, struct iproto* _msg)
 	assert (!((_self->m_role == SHARD_ROLE_LEADER) && (_self->m_term == msg->header.term)));
 
 	//
-	// Проверяем запрос на соответствие нашим возможностям
+	// Проверяем запрос на соответствие нашему состоянию
 	//
 	i8 state = raft_check_request (self, &msg->header);
 	if (state != SHARD_STATE_VALID)
@@ -3584,47 +3643,51 @@ raft_append_cb (struct netmsg_head* _wbuf, struct iproto* _msg)
 	}
 
 	//
-	// Мы получили сообщение от правильного лидера, обновляем время ожидания
-	// подтверждения его полномочий в следующий раз
+	// Запросы на добавление записей в режиме POR игнорируем
 	//
-	raft_deadline_update (self);
+	if (raft_quorum (_self) == 1)
+	{
+		raft_reply (self, _wbuf, _msg, SHARD_STATE_RETRY_LATER);
+		return;
+	}
 
 	//
-	// Считаем, что сообщение пришло от нового лидера того же или более нового
-	// выборного цикла и мы становимся его фолловером в его выборном цикле
-	//
-	// Мы здесь гарантировано находимся в режиме RAFT (иначе не прошёл бы check),
-	// поэтому вызов данной процедуры на каждый запрос от лидера вполне эффективен,
-	// так как закрытия и открытия соединения с feeder'ом лидера не будет, а
-	// пересоединение с лидером будет заключаться просто в увеличении и уменьшении
-	// счётчика ссылок на него, если он не менялся. А если поменялся, то нам всё
-	// равно надо переустановить соединение с лидером для правильного проксирования
-	// запросов
+	// Считаем, что сообщение пришло от нового лидера того же или
+	// более нового выборного цикла и мы становимся его фолловером
+	// в его выборном цикле
 	//
 	raft_as_follower (self, msg->header.term);
 
 	//
-	// Добавляем запись в лог с применением записей с @a ssn меньшем или равным
-	// @a msg->scn (в зависимости от флага автоматического применения) и установкой
-	// флага автоматического применения данной записи при приходе нового сообщения
-	// от лидера с более старшим значением @a msg->scn
+	// Считаем, то мы получили сообщение от правильного лидера,
+	// обновляем время ожидания подтверждения его полномочий в
+	// следующий раз
 	//
-	i8 result = raft_append (self, LOG_ENTRY_AUTO_APPLY, msg->scn, msg->prev_term, msg->ssn, msg->term,
-							 msg->tag, msg->len, msg->data);
+	raft_deadline_update (self);
+
+	//
+	// Добавляем запись в лог с применением записей с @a ssn меньшем
+	// или равным @a msg->scn (в зависимости от флага автоматического
+	// применения) и установкой флага автоматического применения данной
+	// записи при приходе нового сообщения от лидера с более старшим
+	// значением @a msg->scn
+	//
+	state = raft_append (self, LOG_ENTRY_AUTO_APPLY, msg->scn,
+						 msg->prev_term, msg->ssn, msg->term,
+						 msg->tag, msg->len, msg->data);
 
 	//
 	// Возвращаем результат добавления записи в лог
 	//
-	raft_reply (self, _wbuf, _msg, result);
+	raft_reply (self, _wbuf, _msg, state);
 }
 
 /**
  * @brief Запрос фолловеру на самостоятельную синхронизацию данных
  *        с лидером
  *
- * FIXME: данная функция должна запустить процесс загрузки данных
- *        с лидера и сразу же отпустить ожидающего результат
- *        лидера.
+ * FIXME: данный запрос может так же придти с одного из фолловеров в
+ *        режиме POR, если он был принудительно установлен лидером.
  */
 static void
 raft_pull_cb (struct netmsg_head* _wbuf, struct iproto* _msg)
@@ -3633,13 +3696,7 @@ raft_pull_cb (struct netmsg_head* _wbuf, struct iproto* _msg)
 	struct raft_msg_pull* msg  = MSG_CAST (struct raft_msg_pull, _msg);
 
 	//
-	// Перед данным запросом мы должны были получить от лидера хотя бы
-	// один append запрос и там должен был произойти переход в фолловеры
-	//
-	assert (self->m_role == SHARD_ROLE_FOLLOWER);
-
-	//
-	// Проверяем запрос на соответствие нашим возможностям
+	// Проверяем запрос на соответствие нашему состоянию
 	//
 	i8 state = raft_check_request (self, &msg->header);
 	if (state != SHARD_STATE_VALID)
@@ -3649,17 +3706,39 @@ raft_pull_cb (struct netmsg_head* _wbuf, struct iproto* _msg)
 	}
 
 	//
+	// Проверку на нахождение в режиме POR здесь не выполняем, так
+	// как данное сообщение может придти от фолловера, котогого
+	// принудительно сделали лидером и он просит остальных перейти
+	// на новую версию конфигурации с ним во главе, которую надо
+	// скачать у него
+	//
+
+	//
+	// Считаем, что сообщение пришло от нового лидера того же или
+	// более нового выборного цикла и мы становимся его фолловером
+	// в его выборном цикле
+	//
+	raft_as_follower (self, msg->header.term);
+
+	//
+	// Считаем, то мы получили сообщение от правильного лидера,
+	// обновляем время ожидания подтверждения его полномочий в
+	// следующий раз
+	//
+	raft_deadline_update (self);
+
+	//
 	// Запускаем нить синхронизации для синхронизации с тем инстансом,
 	// который прислал запрос
 	//
 	fiber_create ("raft/load_from", raft_load_from, self, msg->header.peer);
 
 	//
-	// Возвращаем 1, но здесь по сути без разницы, что возвращать, так
-	// как ответ игнорируется. Наша задача просто вернуть какой-либо
+	// Возвращаем статус, но здесь по сути без разницы, что возвращать,
+	// так как ответ игнорируется. Наша задача просто вернуть какой-либо
 	// ответ, чтобы лидер продолжил обработку запросов
 	//
-	raft_reply (self, _wbuf, _msg, 1);
+	raft_reply (self, _wbuf, _msg, state);
 }
 
 -(Raft*)
@@ -3753,8 +3832,8 @@ init_with_id:(int)_id sop:(const struct shard_op*)_sop
 	m_commited = raft_log_entry_alloc_dummy (self, _sop->prev_term, _sop->scn, _sop->term);
 
 	//
-	// Для шарда в неопределённом состоянии (@a _sop->scn == 0) должен быть создан
-	// шард с параметрами:
+	// Для шарда в неопределённом состоянии (@a _sop->scn == 0) должен
+	// быть создан шард с параметрами:
 	//     term == 0;
 	//
 	// Последняя "закоммиченная" запись для него:
@@ -3763,7 +3842,8 @@ init_with_id:(int)_id sop:(const struct shard_op*)_sop
 	//     ssn       == 0;
 	//     term      == 0;
 	//
-	// Для пустого шарда (@a _sop->scn == 1) должен быть создан шард с параметрами:
+	// Для пустого шарда (@a _sop->scn == 1) должен быть создан шард
+	// с параметрами:
 	//     term == 1;
 	//
 	// Последняя "закоммиченная" запись для него:
@@ -3778,7 +3858,8 @@ init_with_id:(int)_id sop:(const struct shard_op*)_sop
 	//
 	m_executor = module (_sop->data + 1)->create (self);
 	//
-	// ... и сразу переводим шард в режим начальной загрузки данных
+	// ... и сразу переводим шард в режим начальной загрузки данных,
+	// если мы находимся в валидном состоянии
 	//
 	if ([m_executor state] == SHARD_STATE_VALID)
 		raft_apply (self, 0, shard_state|TAG_SYS, sizeof (SHARD_STATE_INITIAL), &SHARD_STATE_INITIAL);
@@ -4117,17 +4198,17 @@ recover_row:(const struct row_v14*)_row source:(int)_source
 		//
 		// Кто проголосовал
 		//
-		u8 peer_id = cfg_peer_id (read_bytes (&data, read_u8 (&data)));
+		u8 peer = cfg_peer_id (read_bytes (&data, read_u8 (&data)));
 		//
 		// За кого был отдан голос
 		//
-		u8 vote_id = cfg_peer_id (read_bytes (&data, read_u8 (&data)));
+		u8 vote = cfg_peer_id (read_bytes (&data, read_u8 (&data)));
 
 		//
 		// Если какой-либо из инстансов отсутствует в конфигурации данного инстанса,
 		// то это значит, что голосование слишком старое и его просто пропускаем
 		//
-		if ((peer_id != 0) && (vote_id != 0))
+		if ((peer != 0) && (vote != 0))
 		{
 			//
 			// Если это наша запись (здесь мы можем получать голосовалки лидеров
@@ -4137,7 +4218,7 @@ recover_row:(const struct row_v14*)_row source:(int)_source
 			// здесь мы можем получить только при начальной загрузке данных с диска,
 			// то в журнал ничего сохранять не надо
 			//
-			if (peer_id == cfg_peer_id (cfg.hostname))
+			if (peer == cfg_hostname_id ())
 			{
 				//
 				// FIXME: может ли наша голосовалка придти с другого лидера, если
@@ -4151,7 +4232,7 @@ recover_row:(const struct row_v14*)_row source:(int)_source
 				// конца загрузки, когда пойдёт финализация состояния
 				//
 				_self->m_term      = term;
-				_self->m_voted_for = vote_id;
+				_self->m_voted_for = vote;
 			}
 		}
 
@@ -4250,7 +4331,7 @@ sop:(u32)_peers_crc
 {
 	assert (m_commited);
 
-	return sop_allocate (m_mode, m_commited->prev_term, m_commited->ssn, m_commited->term, m_run_crc,
+	return sop_alloc (m_mode, m_commited->prev_term, m_commited->ssn, m_commited->term, m_run_crc,
 						 _peers_crc, [m_executor name], m_peers_count, m_peers, fiber->pool);
 }
 
@@ -4554,11 +4635,6 @@ run
 -(void)
 stop
 {
-	//
-	// Остановленный шард всегда находится в режиме фолловера
-	//
-	m_role = SHARD_ROLE_FOLLOWER;
-
 	//
 	// Останавливаем все рабочие нити
 	//

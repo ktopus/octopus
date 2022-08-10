@@ -318,7 +318,7 @@ reader_load (XLogReader* _self, id<RecoverRow> _recovr, ev_tstamp _timeout)
 				// POR очевиден, так как только такой режим и поддерживается в версии
 				// до 12-ой
 				//
-				struct shard_op* sop = sop_allocate (SHARD_MODE_POR, 0, 0, 0, 0, 0, module (NULL)->name, 1, &peers, fiber->pool);
+				struct shard_op* sop = sop_alloc (SHARD_MODE_POR, 0, 0, 0, 0, 0, module (NULL)->name, 1, &peers, fiber->pool);
 
 				//
 				// Генерируем запись о создании шарда
