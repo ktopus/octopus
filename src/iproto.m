@@ -533,10 +533,9 @@ classify (struct iproto_ingress_svc* _io, struct iproto* _msg)
 		fiber->ushard = msg->shard_id;
 
 		//
-		// Шард и его мастер
+		// Шард, для которого пришло сообщение
 		//
-		id<Shard>             shard = rcvr_shard (msg->shard_id);
-		struct iproto_egress* proxy = rcvr_proxy (msg->shard_id);
+		id<Shard> shard = rcvr_shard (msg->shard_id);
 
 		//
 		// Если шард не находится в стабильном состоянии, то блокируем локальную
@@ -552,7 +551,7 @@ classify (struct iproto_ingress_svc* _io, struct iproto* _msg)
 
 		//
 		// Если для данной команды не установлен флаг только локальной её
-		// обработки (то есть команду можно проксировать на мастер)
+		// обработки (то есть команду можно проксировать на лидер)
 		//
 		if ((ih->flags&IPROTO_LOCAL) == 0)
 		{
@@ -562,23 +561,28 @@ classify (struct iproto_ingress_svc* _io, struct iproto* _msg)
 			if (msg == _msg)
 			{
 				//
-				// Если команду может обработать только мастер шарда
+				// Если команду может обработать только лидер шарда
 				//
 				// Это может быть в случаях если данный инстанс не входит в
 				// число инстансов, на которых размещён шард или команда в
 				// принципе может быть выполнена только на мастере, которым
 				// данный инстанс не является
 				//
-				if (!shard || ((ih->flags&IPROTO_ON_MASTER) && ![shard master]))
+				if (!shard || ((ih->flags&IPROTO_ON_MASTER) && ([shard role] != SHARD_ROLE_LEADER)))
 				{
 					//
-					// Проверяем подключение реплики к мастеру
+					// Лидер шарда, который зарегистрирован в таблице шардов
 					//
-					if (!proxy || (proxy == (void*)0x1))
-						return error (_io, msg, ERR_CODE_NONMASTER, "replica is readonly");
+					struct iproto_egress* proxy = rcvr_proxy (msg->shard_id);
 
 					//
-					// Проксируем команду на мастер
+					// Проверяем подключение данного инстанса к лидеру
+					//
+					if (!proxy)
+						return error (_io, msg, ERR_CODE_NONMASTER, "no leader found");
+
+					//
+					// Проксируем команду на лидер
 					//
 					return !!iproto_proxy_send (proxy, _io, MSG_IPROXY, msg, NULL, 0);
 				}
@@ -591,7 +595,7 @@ classify (struct iproto_ingress_svc* _io, struct iproto* _msg)
 				//
 				// Проверяем, что данная команда может быть выполнена на данном инстансе
 				//
-				if (!shard || ((ih->flags&IPROTO_ON_MASTER) && ![shard master]))
+				if (!shard || ((ih->flags&IPROTO_ON_MASTER) && ([shard role] != SHARD_ROLE_LEADER)))
 					return error (_io, msg, ERR_CODE_NONMASTER, "route loop");
 			}
 
@@ -603,7 +607,7 @@ classify (struct iproto_ingress_svc* _io, struct iproto* _msg)
 			// в режиме "только-чтение"
 			//
 			if (!rcvr_wlog ())
-				return error (_io, msg, ERR_CODE_NONMASTER, "master is readonly");
+				return error (_io, msg, ERR_CODE_NONMASTER, "leader is readonly");
 		}
 
 		//

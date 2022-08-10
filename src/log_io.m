@@ -956,16 +956,20 @@ sop_leader (const struct shard_op* _sop)
 	// Число идентификаторов имён инстансов, на которых размещён шард
 	//
 	u8* peers_count = _sop->data + _sop->data[0] + 1;
+	if (*peers_count > 0)
+	{
+		//
+		// Начало списка идентификаторов
+		//
+		u8* peers = peers_count + 1;
 
-	//
-	// Начало списка идентификаторов
-	//
-	u8* peers = peers_count + 1;
+		//
+		// Возвращаем первый идентификатор в списке инстансов
+		//
+		return peers[0];
+	}
 
-	//
-	// Возвращаем первый идентификатор в списке инстансов
-	//
-	return peers[0];
+	return 0;
 }
 
 /**
@@ -1359,6 +1363,12 @@ const struct sockaddr_in*
 peer_addr (const char* _name, enum port_type _ptype)
 {
 	static struct sockaddr_in sin;
+
+	//
+	// Если имя не задано, то и адреса нет
+	//
+	if (!_name)
+		return NULL;
 
 	//
 	// Специальное имя для соединения с feeder'ом другого инстанса в режиме

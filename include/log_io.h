@@ -418,40 +418,40 @@ static const i8 SHARD_STATE_VALID = 0;
  * так как таких конфигураций в процессе загрузки может придти несколько,
  * а применить надо только последнюю.
  */
-static const i8 SHARD_STATE_INITIAL = -2;
+static const i8 SHARD_STATE_INITIAL = -1;
 /**
  * @brief Шард находится в нерабочем состоянии и может быть переведён
  *        в рабочее только вмешательством администратора
  */
-static const i8 SHARD_STATE_INVALID = -3;
+static const i8 SHARD_STATE_INVALID = -2;
 /**
  * @brief Шард находится в нерабочем состоянии из-за несовпадения
  *        накопленных контрольных сумм журнала и может быть переведён
  *        в рабочее только вмешательством администратора
  */
-static const i8 SHARD_STATE_INVALID_RUN_CRC = -4;
+static const i8 SHARD_STATE_INVALID_RUN_CRC = -3;
 /**
  * @brief Шард находится в нерабочем состоянии из-за несовпадения
  *        журналов и может быть переведён в рабочее только вмешательством
  *        администратора
  */
-static const i8 SHARD_STATE_INVALID_WLOG_MISMATCH = -5;
+static const i8 SHARD_STATE_INVALID_WLOG_MISMATCH = -4;
 /**
  * @brief Шард находится в процессе загрузки локального снапшота
  */
-static const i8 SHARD_STATE_LOCAL_SNAP = -6;
+static const i8 SHARD_STATE_LOCAL_SNAP = -5;
 /**
  * @brief Шард находится в процессе загрузки локального журнала
  */
-static const i8 SHARD_STATE_LOCAL_WLOG = -7;
+static const i8 SHARD_STATE_LOCAL_WLOG = -6;
 /**
  * @brief Шард находится в процессе загрузки снапшота с другого инстанса
  */
-static const i8 SHARD_STATE_REMOTE_SNAP = -8;
+static const i8 SHARD_STATE_REMOTE_SNAP = -7;
 /**
  * @brief Шард находится в процессе загрузки журнала с другого инстанса
  */
-static const i8 SHARD_STATE_REMOTE_WLOG = -9;
+static const i8 SHARD_STATE_REMOTE_WLOG = -8;
 /**
  * @brief Специальное состояние, не являющееся на самом деле состоянием,
  *        которое используется только в качестве ответа лидеру чтобы указать
@@ -459,7 +459,7 @@ static const i8 SHARD_STATE_REMOTE_WLOG = -9;
  *
  * При этом шард остаётся в рабочем состоянии.
  */
-static const i8 SHARD_STATE_RETRY_LATER = UINT8_MIN;
+static const i8 SHARD_STATE_RETRY_LATER = INT8_MIN;
 /** @}*/
 
 /**
@@ -482,17 +482,6 @@ static const i8 SHARD_STATE_RETRY_LATER = UINT8_MIN;
 	 *        шарда
 	 */
 	-(u64) scn;
-
-	/**
-	 * @brief Соединение для перенаправления команд, которые могут быть
-	 *        выполнены только на лидере, лидеру шарда
-	 *
-	 * Одно и то же соединение может использоваться параллельно несколькими
-	 * шардами. При этом гарантируется, что соединения, открытые для работы
-	 * с лидерами шардов, не будут пересекаться с соединениями для других
-	 * подсистем.
-	 */
-	-(struct iproto_egress*) proxy;
 
 	/**
 	 * @brief Текущая роль данного инстанса в шарде

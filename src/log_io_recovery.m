@@ -67,9 +67,16 @@ struct Route
 	 * @brief Соединение с лидером шарда, если на данном инстансе данный
 	 *        шард не распределён
 	 *
-	 * Данное поле определено только если не определено поле @a shard. Если
-	 * поле @a shard определено, то он сам управляет соединением с лидером
-	 * и выдаёт на него ссылку.
+	 * Данное соединение отслеживается независимо от @a shard по приходящим
+	 * UDP-сообщениям от лидера. Если данный инстанс сам стал лидером шарда,
+	 * то сам себе он UDP-сообщения не рассылает и через какое-то время
+	 * это соединение будет закрыто общим алгоритмом отслеживания соединений
+	 * с лидером.
+	 *
+	 * Время пока данный инстанс является лидером шарда и данное соединение
+	 * существует на работу сервера не влияет, так как в iproto.m/classify
+	 * перед перенаправлением сообщения явно проходит проверка на лидерство
+	 * данного инстанса.
 	 */
 	struct iproto_egress* proxy;
 
@@ -656,24 +663,13 @@ rcvr_lock (u16 _sid)
 struct iproto_egress*
 rcvr_proxy (u16 _sid)
 {
-	return (g_shards[_sid].shard) ? [g_shards[_sid].shard proxy] : g_shards[_sid].proxy;
+	return g_shards[_sid].proxy;
 }
 
 void
 rcvr_shard_reset (u16 _sid)
 {
-	assert (g_shards[_sid].shard && !g_shards[_sid].proxy);
-
-	//
-	// Если это не лидер и он имеет соединение со своим лидером, то
-	// запоминаем ссылку на это соединение в таблице маршрутизации
-	//
-	// Это позволяет при удалении шарда не прерывать запроксированные
-	// через него запросы
-	//
-	struct iproto_egress* proxy = [g_shards[_sid].shard proxy];
-	if (proxy)
-		g_shards[_sid].proxy = remote_add_peer_primary (&proxy->ts.daddr);
+	assert (g_shards[_sid].shard);
 
 	//
 	// Убираем шард из таблицы маршрутизации
@@ -852,7 +848,7 @@ rcvr_udp_notify ()
 			//
 			// Заголовок IProto-сообщения
 			//
-			struct iproto header = {.msg_code = MSG_SHARD_CREATE, .shard_id = [shard id], .data_len = sop_size (sop)};
+			struct iproto header = {.msg_code = MSG_PING, .shard_id = [shard id], .data_len = sop_size (sop)};
 
 			//
 			// Список блоков памяти, из которых будет собираться сообщение
@@ -912,16 +908,16 @@ rcvr_udp_notify_cb (void* _buf, ssize_t _len, void*)
 	//
 	if ((_len < sizeof (*req)) || ((sizeof (*req) + req->data_len) != _len))
 	{
-		say_error ("skip udp message with wrong size");
+		say_warn ("skip UDP message with wrong size");
 		return;
 	}
 
 	//
 	// Проверяем код сообщения
 	//
-	if (req->msg_code != MSG_SHARD_CREATE)
+	if (req->msg_code != MSG_PING)
 	{
-		say_error ("skip udp message with wrong msg_code");
+		say_warn ("skip UDP message with wrong msg_code:%"PRIu16, req->msg_code);
 		return;
 	}
 
@@ -930,14 +926,17 @@ rcvr_udp_notify_cb (void* _buf, ssize_t _len, void*)
 	//
 	struct shard_op* sop = sop_validate (req->data_len, req->data);
 	if (!sop)
+	{
+		say_warn ("skip UDP sop message with invalid sop");
 		return;
+	}
 
 	//
 	// Конфигурация должна быть во внутреннем формате
 	//
-	if (!sop->peers_crc)
+	if (sop->peers_crc != cfg_peers_crc ())
 	{
-		say_warn ("skip udp sop message with wrong format");
+		say_warn ("skip UDP sop message with wrong format");
 		return;
 	}
 
@@ -947,78 +946,24 @@ rcvr_udp_notify_cb (void* _buf, ssize_t _len, void*)
 	u16 sid = req->shard_id;
 
 	//
-	// Шард, к которому относится сообщение
+	// Запись в таблице шардов, к которой относится сообщение
 	//
 	struct Route* route = &g_shards[sid];
 
 	//
-	// Обновляем время прихода сообщения от мастера
+	// Идентификатор лидера конфигурации
 	//
-	route->proxy_alive = ev_now ();
-
-	//
-	// Если такой шард уже есть локально, то больше ничего делать не надо,
-	// он работает полностью самостоятельно
-	//
-	if (route->shard)
+	u8 leader = sop_leader (sop);
+	if (leader > 0)
 	{
-		say_debug2 ("don't need do anything with udp sop message");
-		return;
-	}
-
-	//
-	// Если шарда нет, но он должен находиться на данном инстансе, то
-	// запускаем процедуру репликации шарда на данный инстанс
-	//
-	if (sop_our_shard (sop))
-	{
-		//
-		// Здесь нам нужно создать шард в неопределённом состоянии, чтобы он
-		// начал загрузку данных с лидера, поэтому очищаем привязку конфигурации
-		// к конкретному состоянию шарда на лидере
-		//
-		sop->scn       = 0;
-		sop->prev_term = 0;
-		sop->term      = 0;
-		sop->run_crc   = 0;
+		assert (leader != cfg_peer_id (cfg.hostname));
 
 		//
-		// Создаём шард с заданной конфигурацией
+		// Новое соединение с лидером (если лидер не менялся, то соединение
+		// будет указывать на старое соединение, но с увеличенным числом
+		// ссылок)
 		//
-		// Запись в журнал не делаем, так как мы не знаем в каком состоянии
-		// мы загрузим его данные. Поэтому шард при загрузке из неопределённого
-		// состояния должен сам по окончании загрузки запустить сохранение
-		// снапшота
-		//
-		Raft* shard = rcvr_shard_create (sid, sop);
-
-		//
-		// Запускаем шард для самостоятельной работы, так как локальных данных
-		// для него нет
-		//
-		[shard run];
-
-		//
-		// Отключить проксирование команд на мастер (шард должен при запуске в
-		// работу сразу открыть соединение с мастером через разделяемое соединение,
-		// тогда здесь уже запроксированные соединения не прервутся, если лидер не
-		// поменялся)
-		//
-		if (route->proxy)
-			iproto_remote_stop_reconnect (route->proxy);
-		route->proxy = nil;
-	}
-	//
-	// Иначе если шард не размещается на данном инстансе, то просто обновляем
-	// соединение с мастером для перенаправления запросов
-	//
-	else
-	{
-		//
-		// Новое соединение с лидером (если лидер не менялся, то соединение будет
-		// указывать на старое соединение, но с увеличенным числом ссылок)
-		//
-		struct iproto_egress* new_proxy = remote_add_peer_primary (peer_addr (cfg_peer_name (sop_leader (sop)), PORT_PRIMARY));
+		struct iproto_egress* new_proxy = remote_add_peer_primary (peer_addr (cfg_peer_name (leader), PORT_PRIMARY));
 
 		//
 		// Освобождаем старое соединение, если оно не равно новому и более нигде не
@@ -1030,6 +975,44 @@ rcvr_udp_notify_cb (void* _buf, ssize_t _len, void*)
 		// Запоминаем новое соединение
 		//
 		route->proxy = new_proxy;
+
+		//
+		// Обновляем время прихода сообщения от мастера
+		//
+		route->proxy_alive = ev_now ();
+
+		//
+		// Если шарда нет, но он должен находиться на данном инстансе, то
+		// запускаем процедуру репликации шарда на данный инстанс
+		//
+		if (!route->shard && sop_our_shard (sop))
+		{
+			//
+			// Здесь нам нужно создать шард в неопределённом состоянии, чтобы он
+			// начал загрузку данных с лидера, поэтому очищаем привязку конфигурации
+			// к конкретному состоянию шарда на лидере
+			//
+			sop->scn       = 0;
+			sop->prev_term = 0;
+			sop->term      = 0;
+			sop->run_crc   = 0;
+
+			//
+			// Создаём шард с заданной конфигурацией
+			//
+			// Запись в журнал не делаем, так как мы не знаем в каком состоянии
+			// мы загрузим его данные. Поэтому шард при загрузке из неопределённого
+			// состояния должен сам по окончании загрузки запустить сохранение
+			// снапшота, если считает нужным
+			//
+			id<Shard> shard = rcvr_shard_create (sid, sop);
+
+			//
+			// Запускаем шард для самостоятельной работы, так как локальных данных
+			// для него нет
+			//
+			[shard run];
+		}
 	}
 }
 
@@ -1058,7 +1041,7 @@ rcvr_udp_check ()
 
 		//
 		// Если находимся в режимах local/remote hot standby, то ничего не
-		// рассылаем
+		// проверяем
 		//
 		if (rcvr_mode () != RCVR_MODE_NORMAL)
 			continue;
@@ -1071,27 +1054,14 @@ rcvr_udp_check ()
 			struct Route* route = &g_shards[i];
 
 			//
-			// Шард и соединение с мастером не могут быть указаны одновременно
-			//
-			assert ((!route->shard &&  route->proxy) ||
-					( route->shard && !route->proxy) ||
-					(!route->shard && !route->proxy));
-
-			//
-			// Пропускаем шарды, которые распределены локально (они самостоятельно
-			// следят за актуальностью соединения с лидером)
-			//
-			if (route->shard)
-				continue;
-
-			//
 			// Пропускаем шарды, от которых недавно получали UDP-сообщения
 			//
 			if (route->proxy_alive > (ev_now () - cfg.nop_hb_delay*2))
 				continue;
 
 			//
-			// Для остальных отключаем соединение с мастером
+			// Для остальных отключаем соединение с мастером. Здесь будут
+			// оборваны все запроксированные соединения клиентов
 			//
 			if (route->proxy)
 				iproto_remote_stop_reconnect (route->proxy);
@@ -1122,7 +1092,7 @@ rcvr_shard_create (u16 _sid, const struct shard_op* _sop)
 	//
 	g_shards[_sid].shard = [[Raft alloc] init_with_id:_sid sop:_sop];
 
-	rcvr_shard_log ("shard_create", [g_shards[_sid].shard id]);
+	rcvr_shard_log (_sid, "shard_create");
 	return g_shards[_sid].shard;
 }
 
@@ -1217,39 +1187,6 @@ rcvr_shard_create (u16 _sid, const char* _module)
 	return rcvr_shard_create_wlog (_sid, sop);
 }
 
-//**
-// * @brief Изменить конфигурацию заданного шарда с соответствующей записью
-// *        в журнале
-// *
-// * FIXME: эту команду должен выполнять полностью шард, так как только он знает,
-// *        когда можно изменить его внутреннюю конфигурацию. Например для RAFT-шарда
-// *        нужно получить кворум не только на саму запись о новой конфигурации, но и
-// *        на последующую nop, которая подтвердит, что конфигурация применена на
-// *        большинстве реплик и не будет отброшена.
-// */
-//static void
-//rcvr_wlog_shard_alter (int _id, struct shard_op* _sop)
-//{
-//	assert (g_shards[_id].shard);
-
-//	//
-//	// Нам нужен указатель, а не просто интерфейс из-за alter дальше
-//	//
-//	Shard* shard = g_shards[_id].shard;
-
-//	//
-//	// Пишем новую конфигурацию шарда в журнал, если не удалось, то сообщаем
-//	// и больше ничего не делаем
-//	//
-//	if ([shard submit:_sop len:sizeof (*_sop) tag:shard_alter|TAG_SYS] != 1)
-//		iproto_raise (ERR_CODE_UNKNOWN_ERROR, "unable write wal row");
-
-//	//
-//	// Применяем конфигурацию шарда к шарду
-//	//
-//	[shard alter:_sop];
-//}
-
 /**
  * @name Команды управления шардом
  */
@@ -1258,7 +1195,7 @@ rcvr_shard_create (u16 _sid, const char* _module)
  * @brief Создать новый шард с заданным списком реплик и текущим
  *        инстансом в качестве мастера
  */
-//#define SHARD_CMD_CREATE_SHARD 0
+#define SHARD_CMD_CREATE_SHARD 0
 /**
  * @brief Удалить шард
  *
@@ -1286,7 +1223,7 @@ rcvr_shard_create (u16 _sid, const char* _module)
  * реплика после перенастройки загрузит команду смены конфигурации с
  * мастера и тогда уже запишет её в свой журнал.
  */
-#define SHARD_CMD_SET_MASTER 5
+#define SHARD_CMD_SET_LEADER 5
 /**
  * @brief Изменить режим синхронизации шарда
  */
@@ -1474,7 +1411,7 @@ rcvr_shard_alter_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	//
 	// Обработка команды смены мастера
 	//
-	if (cmd == SHARD_CMD_SET_MASTER)
+	if (cmd == SHARD_CMD_SET_LEADER)
 	{
 		//
 		// Имя пира, который становится мастером
@@ -2166,10 +2103,12 @@ rcvr_nop_hb_writer (va_list _ap)
 	ev_tstamp delay = va_arg (_ap, ev_tstamp);
 
 	//
-	// Данные команды NOP. Сейчас никак не используются, однако на будущее
-	// резервируем два байта
+	// Данные команды NOP. Сейчас никак не используются, однако нам
+	// всё равно надо здесь что-то задать, чтобы не обломалась запись
+	// на диск в журнале (fwrite очень негативно относится к отсутствию
+	// данных, а мы их отсутсвие не проверяем, чтобы не усложнять логику)
 	//
-	char body[2] = {0};
+	char nop[2] = {0};
 
 	//
 	// Инициализируем значения SCN шардов в начале работы
@@ -2209,7 +2148,7 @@ rcvr_nop_hb_writer (va_list _ap)
 				// позже
 				//
 				if ((scns[i] == [shard scn]) && [shard master])
-					[shard submit:body len:sizeof (body) tag:nop|TAG_WLOG];
+					[shard submit:nop|TAG_WLOG len:sizeof (nop) data:nop];
 
 				//
 				// Обновляем SCN (поскольку NOP тоже может поменять SCN шарда, то
@@ -2542,7 +2481,7 @@ rcvr_run_final (va_list _ap)
 	// однозначно показывает, что мы являемся полной копией и не можем сами
 	// становится лидером ни одного шарда
 	//
-	else if (const sockaddr_in* peer = peer_addr ("[[cfg.wal_feeder_addr]]", PORT_WAL_FEEDER))
+	else if (const sockaddr_in* wal_feeder = peer_addr ("[[cfg.wal_feeder_addr]]", PORT_WAL_FEEDER))
 	{
 		//
 		// Запускаем для записи локальный журнал, в него должны дублироваться
@@ -2567,7 +2506,7 @@ rcvr_run_final (va_list _ap)
 		//        версиями может потребоваться для downgrade системы
 		//
 		g_hot_standby_reader = [[XLogReaderRemote alloc] init_wlog_with_lsn:lsn shard:SHARD_ID_UNDEFINED ssn:0
-																			peer:peer ver:cfg.wal_feeder_ver];
+																			peer:wal_feeder ver:cfg.wal_feeder_ver];
 		g_hot_standby_recovr = [[Recovery alloc] init];
 
 		//
