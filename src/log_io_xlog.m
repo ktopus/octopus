@@ -27,6 +27,7 @@
 #import <tbuf.h>
 #import <pickle.h>
 
+#import <log_io.h>
 #import <log_io_xlog.h>
 
 #if !HAVE_DECL_FDATASYNC
@@ -140,15 +141,17 @@ fix_tag (u16 _tag, u16 _type)
 		case snap_final:
 		case snap_data:
 		case shard_final:
-			assert (_type == TAG_SNAP);
+			if (_type != TAG_SNAP)
+				panic ("%s: mismatch tag type %"PRIu16" and tag %"PRIu16, __func__, _type, tag);
 			return tag|TAG_SNAP;
 
+		case nop:
 		case wlog_data:
 		case run_crc:
-		case nop:
 		case shard_alter:
 		case shard_vote:
-			assert (_type == TAG_WLOG);
+			if (_type != TAG_WLOG)
+				panic ("%s: mismatch tag type %"PRIu16" and tag %"PRIu16, __func__, _type, tag);
 			return tag|TAG_WLOG;
 
 		case shard_state:
@@ -169,17 +172,15 @@ fix_tag (u16 _tag, u16 _type)
 struct row_v14*
 convert_row_v04_to_v14 (struct tbuf* _b, u16 _type)
 {
-	assert (_type == TAG_WLOG);
-
-	//
-	// Заголовок записи версии 04
-	//
-	struct row_v04* v04 = _row_v04 (_b);
-
 	//
 	// Буфер под новую версию записи
 	//
 	struct tbuf b = TBUF (NULL, 0, _b->pool);
+
+	//
+	// Читаем заголовок записи версии 04
+	//
+	struct row_v04* v04 = read_bytes (_b, sizeof (struct row_v04));
 
 	//
 	// Сразу резервируем место под данные, чтобы избежать перераспределения
@@ -205,9 +206,8 @@ convert_row_v04_to_v14 (struct tbuf* _b, u16 _type)
 	// Остальные поля заголовка
 	//
 	v14->shard_id = 0;
-	v14->lsn      = (v11->lsn > 0) ? v11->lsn : 0;
+	v14->lsn      = (v04->lsn > 0) ? v04->lsn : 0;
 	v14->tm       = 0;
-	v14->tag      = wlog_data|TAG_WLOG;
 	v14->len      = 2*sizeof (u64)/*prev_term, term*/ + v04->len + sizeof (u16)/*type*/;
 
 	//
@@ -216,6 +216,7 @@ convert_row_v04_to_v14 (struct tbuf* _b, u16 _type)
 	//
 	if (_type == TAG_SNAP)
 	{
+		v14->tag = snap_data|TAG_SNAP;
 		v14->scn = v14->lsn;
 		v14->ssn = 0;
 	}
@@ -223,6 +224,7 @@ convert_row_v04_to_v14 (struct tbuf* _b, u16 _type)
 	{
 		assert (v14->lsn > 0);
 
+		v14->tag = wlog_data|TAG_WLOG;
 		v14->scn = v14->lsn - 1;
 		v14->ssn = v14->lsn;
 	}
@@ -240,9 +242,10 @@ convert_row_v04_to_v14 (struct tbuf* _b, u16 _type)
 	write_u16 (&b, v04->type);
 
 	//
-	// Добавляем данные исходной записи в буфер
+	// Добавляем данные исходной записи в новый буфер
 	//
-	tbuf_append (&b, v04->data, v04->len);
+	assert (_b->ptr == v04->data);
+	tbuf_append (&b, read_bytes (_b, v04->len), v04->len);
 
 	//
 	// Считаем контрольную сумму данных
@@ -265,7 +268,7 @@ convert_row_v11_to_v14 (struct tbuf* _b, u16 _type)
 	//
 	// Заголовок записи версии 11
 	//
-	struct row_v11* v11 = _row_v11 (_b);
+	struct row_v11* v11 = read_bytes (_b, sizeof (struct row_v11));
 
 	//
 	// Буфер под новую версию записи
@@ -273,13 +276,18 @@ convert_row_v11_to_v14 (struct tbuf* _b, u16 _type)
 	struct tbuf b = TBUF (NULL, 0, _b->pool);
 
 	//
+	// Размер данных из исходной записи, который будет переписан в новую
+	//
+	u32 v11_len = v11->len - sizeof (u16)/*tag*/ - sizeof (u64)/*cookie*/;
+
+	//
 	// Сразу резервируем место под данные, чтобы избежать перераспределения
 	// и перерасхода памяти
 	//
 	if (_type == TAG_SNAP)
-		tbuf_ensure (&b, sizeof (struct row_v14) + v11->len - sizeof (u16)/*tag*/ - sizeof (u64)/*cookie*/);
+		tbuf_ensure (&b, sizeof (struct row_v14) + v11_len);
 	else
-		tbuf_ensure (&b, sizeof (struct row_v14) + 2*sizeof (u64)/*prev_term, term*/ + v11->len - sizeof (u16)/*tag*/ - sizeof (u64)/*cookie*/);
+		tbuf_ensure (&b, sizeof (struct row_v14) + 2*sizeof (u64)/*prev_term, term*/ + v11_len);
 
 	//
 	// Заголовок записи версии 14
@@ -322,17 +330,12 @@ convert_row_v11_to_v14 (struct tbuf* _b, u16 _type)
 	}
 
 	//
-	// Длина записи зависит от того, откуда она взята
+	// Длина итоговой записи зависит от того, откуда взята исходная
 	//
 	if (_type == TAG_SNAP)
-		v14->len = v11->len - sizeof (u16)/*tag*/ - sizeof (u64)/*cookie*/;
+		v14->len = v11_len;
 	else
-		v14->len = 2*sizeof (u64)/*prev_term, term*/ + v11->len - sizeof (u16)/*tag*/ - sizeof (u64)/*cookie*/;
-
-	//
-	// Пропускаем заголовок в исходном буфере
-	//
-	tbuf_ltrim (_b, sizeof (struct row_v11));
+		v14->len = 2*sizeof (u64)/*prev_term, term*/ + v11_len;
 
 	//
 	// Читаем тэг записи
@@ -367,7 +370,7 @@ convert_row_v11_to_v14 (struct tbuf* _b, u16 _type)
 	//
 	// Оставшиеся данные из исходной записи переписываем в новую
 	//
-	tbuf_append (&b, _b->ptr, tbuf_len (_b));
+	tbuf_append (&b, read_bytes (_b, v11_len), v11_len);
 
 	//
 	// Считаем контрольную сумму данных
@@ -390,7 +393,7 @@ convert_row_v12_to_v14 (struct tbuf* _b, u16 _type)
 	//
 	// Заголовок записи версии 12
 	//
-	struct row_v12* v12 = _row_v12 (_b);
+	struct row_v12* v12 = read_bytes (_b, sizeof (struct row_v12));
 
 	//
 	// Буфер под новую версию записи
@@ -529,6 +532,8 @@ convert_row_v12_to_v14 (struct tbuf* _b, u16 _type)
 	{
 		write_u8 (&b, 1);
 		_row_v14 (&b)->len += sizeof (u8);
+
+		(void)read_bytes (_b, v12->len);
 	}
 	//
 	// Для финальной записи снапшота данные исходной записи игнорируем
@@ -538,6 +543,8 @@ convert_row_v12_to_v14 (struct tbuf* _b, u16 _type)
 		static const char end[] = "END";
 		tbuf_append (&b, end, sizeof (end));
 		_row_v14 (&b)->len += sizeof (end);
+
+		(void)read_bytes (_b, v12->len);
 	}
 	//
 	// FIXME: преобразование shard_op из версии 0 в версию 1 для тэгов
@@ -546,6 +553,7 @@ convert_row_v12_to_v14 (struct tbuf* _b, u16 _type)
 	//        версии 12 вообще не нужна? Было же зачем-то в версии 12
 	//        реализовано сохранение данных в режиме версии 11 и работа
 	//        в таком режиме ...
+	//
 	else if ((_row_v14 (&b)->tag == shard_create|TAG_SNAP) ||
 			 (_row_v14 (&b)->tag == shard_create|TAG_WLOG) ||
 			 (_row_v14 (&b)->tag == shard_alter|TAG_WLOG))
@@ -553,6 +561,8 @@ convert_row_v12_to_v14 (struct tbuf* _b, u16 _type)
 		struct shard_op* sop = NULL;
 		tbuf_append (&b, sop, sop_size (sop));
 		_row_v14 (&b)->len += sop_size (sop);
+
+		(void)read_bytes (_b, v12->len);
 	}
 	//
 	// Для финальной записи шарда данные исходной записи игнорируем
@@ -562,10 +572,13 @@ convert_row_v12_to_v14 (struct tbuf* _b, u16 _type)
 		static const char nop[2] = {0};
 		tbuf_append (&b, nop, sizeof (nop));
 		_row_v14 (&b)->len += sizeof (nop);
+
+		(void)read_bytes (_b, v12->len);
 	}
 	else
 	{
-		tbuf_append (&b, v12->data, v12->len);
+		assert (_b->ptr == v12->data);
+		tbuf_append (&b, read_bytes (_b, v12->len), v12->len);
 		_row_v14 (&b)->len += v12->len;
 	}
 
@@ -2402,11 +2415,11 @@ read_row
 	}
 
 	//
-	// Считаем CRC32 загруженного заголовка по полям <lsn, tm, len, data_crc32c>
+	// Считаем CRC32 заголовка
 	//
 	u32 head_crc = crc32c (0, b.ptr + sizeof (u32), sizeof (struct row_v11) - sizeof (u32));
 	//
-	// ... и проверяем корректность загрузки заголовка
+	// ... и проверяем корректность заголовка
 	//
 	if (_row_v11 (&b)->header_crc32c != head_crc)
 	{
@@ -2433,7 +2446,7 @@ read_row
 	//
 	u32 data_crc = crc32c (0, _row_v11 (&b)->data, _row_v11 (&b)->len);
 	//
-	// ... и проверяем корректность загрузки данных
+	// ... и проверяем корректность данных
 	//
 	if (_row_v11 (&b)->data_crc32c != data_crc)
 	{
@@ -2531,11 +2544,11 @@ read_row
 	}
 
 	//
-	// Считаем CRC32 загруженного заголовка по полям <lsn, tm, len, data_crc32c>
+	// Считаем CRC32 заголовка
 	//
 	u32 head_crc = crc32c (0, b.ptr + sizeof (u32), sizeof (struct row_v12) - sizeof (u32));
 	//
-	// ... и проверяем корректность загрузки заголовка
+	// ... и проверяем корректность заголовка
 	//
 	if (_row_v12 (&b)->header_crc32c != head_crc)
 	{
@@ -2562,7 +2575,7 @@ read_row
 	//
 	u32 data_crc = crc32c (0, _row_v12 (&b)->data, _row_v12 (&b)->len);
 	//
-	// ... и проверяем корректность загрузки данных
+	// ... и проверяем корректность данных
 	//
 	if (_row_v12 (&b)->data_crc32c != data_crc)
 	{
@@ -2662,11 +2675,11 @@ read_row
 	}
 
 	//
-	// Считаем CRC32 загруженного заголовка по полям <lsn, tm, len, data_crc32c>
+	// Считаем CRC32 заголовка
 	//
 	u32 head_crc = crc32c (0, b.ptr + sizeof (u32), sizeof (struct row_v12) - sizeof (u32));
 	//
-	// ... и проверяем корректность загрузки заголовка
+	// ... и проверяем корректность заголовка
 	//
 	if (_row_v14 (&b)->head_crc != head_crc)
 	{
@@ -2693,7 +2706,7 @@ read_row
 	//
 	u32 data_crc = crc32c (0, _row_v14 (&b)->data, _row_v14 (&b)->len);
 	//
-	// ... и проверяем корректность загрузки данных
+	// ... и проверяем корректность данных
 	//
 	if (_row_v14 (&b)->data_crc != data_crc)
 	{

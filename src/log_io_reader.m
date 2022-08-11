@@ -126,6 +126,20 @@ reader_scns (XLogReader* _self)
 }
 
 /**
+ * @brief Начало загрузки данных
+ */
+static void
+reader_load_begin (XLogReader* _self)
+{
+	assert (_self);
+
+	[_self retain];
+	[_self load_begin];
+
+	self->m_loading = true;
+}
+
+/**
  * @brief Завершение загрузки данных
  *
  * После вызова данной функции @a _self должен считаться невалидным и
@@ -137,8 +151,9 @@ reader_load_done (XLogReader* _self)
 	assert (_self);
 
 	_self->m_loading = false;
+
+	[_self load_done];
 	[_self release];
-	palloc_cutoff (fiber->pool);
 }
 
 /**
@@ -188,17 +203,6 @@ reader_load (XLogReader* _self, id<RecoverRow> _recovr, ev_tstamp _timeout)
 	}
 
 	//
-	// Захватываем дополнительную ссылку на загрузчик, чтобы его не
-	// удалили, пока данная функция не закончит работу
-	//
-	[_self retain];
-
-	//
-	// Устанавливаем отсечку для освобождения памяти
-	//
-	palloc_register_cut_point (fiber->pool);
-
-	//
 	// Счётчик обработанных записей для периодического сброса использованной
 	// памяти
 	//
@@ -207,19 +211,10 @@ reader_load (XLogReader* _self, id<RecoverRow> _recovr, ev_tstamp _timeout)
 	//
 	// Начинаем загрузку данных
 	//
-	self->m_loading = true;
+	reader_load_begin (_self);
 
 	//
 	// Пока не получена запись с тэгом wlog_cut|TAG_SYS
-	//
-	// FIXME: может для старых версий протокола, которые не присылают
-	//        wlog_cut|TAG_SYS привязать финализацию шарда к отсутствию
-	//        данных в заданный таймаут? Только надо как-то обработать
-	//        присылаемые nop|TAG_SYS. К сожалению привязаться к nop|TAG_SYS
-	//        не получится, так как он шлётся постоянно вне зависимости от
-	//        того, есть данные или нет, так что отсутствие данных придётся
-	//        выцеплять самостоятельно. Это замечание для реализации
-	//        XLogReaderRemote
 	//
 	const struct row_v14* row = NULL;
 	while (!row || (row->tag != wlog_cut|TAG_SYS))
@@ -252,11 +247,11 @@ reader_load (XLogReader* _self, id<RecoverRow> _recovr, ev_tstamp _timeout)
 			// Таким образом учитываем, что снапшот версий до 12-ой может быть пустым
 			// и нам сразу придёт запись из журнала
 			//
-			// При этом так же учитываем, то файл журнала может оказаться более новой
-			// версии. Поэтому ориентируемся не на версию откуда взята пришедшая запись,
-			// а на версию предыдущего блока данных
+			// При этом так же учитываем, что блок данных журнала может оказаться более
+			// новой версии чем блок данных снапшота. Поэтому ориентируемся не на версию
+			// откуда взята пришедшая запись, а на версию предыдущего блока
 			//
-			if (([_self version:true] < g_version_12) && (reader_tag (_self) == TAG_INVALID))
+			if (([_self version:-1] < g_version_12) && (reader_tag (_self) == TAG_INVALID))
 			{
 				assert (reader_ssn (_self) == 0);
 
@@ -367,15 +362,16 @@ reader_load (XLogReader* _self, id<RecoverRow> _recovr, ev_tstamp _timeout)
 			// reader_tag (_self) установлен в TAG_SNAP в любом случае, даже если
 			// файл снапшота версии до 12-ой пустой и в таком случае мы сразу
 			// сгенерируем нужные записи перед обработкой поступившей, замкнув
-			// тем самым снапшот. При этом так же учитываем, то файл журнала может
-			// оказаться более новой версии. Поэтому ориентируемся не на версию
-			// откуда взята пришедшая запись, а на предыдущую версию
+			// тем самым снапшот. При этом так же учитываем, то блок данных журнала
+			// может оказаться более новой версии. Поэтому ориентируемся не на версию
+			// блока данных, откуда взята пришедшая запись, а на версию предыдущего
+			// блока
 			//
 			// Поскольку мы тречили @a ssn виртуальных записей на общих основаниях, то
 			// здесь он установлен корректно и его можно использовать для генерации
 			// @a ssn виртуальных финальных записей снапшота
 			//
-			if (([_self version:true] < g_version_12) && (reader_tag (_self)&TAG_TYPE_MASK == TAG_SNAP) &&
+			if (([_self version:-1] < g_version_12) && (reader_tag (_self)&TAG_TYPE_MASK == TAG_SNAP) &&
 					(row->tag&TAG_TYPE_MASK != TAG_SNAP))
 			{
 				//
@@ -570,14 +566,15 @@ reader_load (XLogReader* _self, id<RecoverRow> _recovr, ev_tstamp _timeout)
 			}
 
 			//
-			// Каждые 512 реальных записей сбрасываем использованную память и
-			// заново устанавливаем отсечку
+			// Каждые 512 реальных записей чистим использованную память
+			//
+			// Чистим именно с помощью fiber_gc, так как она позволяет регистрировать
+			// специальные обработчики памяти, которые переносят данные из пула,
+			// память в котором будет полностью сброшена - в новый пул. Это позволяет
+			// "выживать" буферам загрузки данных, которые не полностью обработаны.
 			//
 			if ((++row_count&0x1ff) == 0x1ff)
-			{
-				palloc_cutoff (fiber->pool);
-				palloc_register_cut_point (fiber->pool);
-			}
+				fiber_gc ();
 
 			//
 			// Каждые 1M записей выводим в лог информацию о загрузке
@@ -731,10 +728,18 @@ free
 	return [super free];
 }
 
+-(void)
+load_begin
+{}
+
+-(void)
+load_done
+{}
+
 -(u32)
-version:(bool)_before
+version:(i8)_idx
 {
-	(void)_before;
+	(void)_idx;
 
 	panic ("must be reimplemented in subclass");
 	return 0;
@@ -817,35 +822,47 @@ stop
 
 @implementation XLogReaderLocal
 /**
+ * @brief Обработать открытие очередного @a m_xlog
+ *
+ * Если файл не был открыт, то никаких изменений в версиях блоков данных
+ * не происходит.
+ */
+static void
+reader_local_xlog_opened (XLogReaderLocal* _self)
+{
+	assert (_self);
+
+	if (_self->m_xlog)
+	{
+		//
+		// Сдвигаем версию предыдущего блока данных
+		//
+		_self->m_version[0] = _self->m_version[1];
+
+		//
+		// Версия нового блока данных
+		//
+		_self->m_version[1] = xlog_version (_self->m_xlog);
+
+		//
+		// Если версия предыдущего блока данных не установлена,
+		// то устанавливаем её в версию нового блока данных
+		//
+		if (_self->m_version[0] == 0)
+			_self->m_version[0] = _self->m_version[1];
+	}
+}
+
+/**
  * @brief Закрыть @a m_xlog и сбросить соответствующую переменную,
  *        плюс переключение версий
  */
 static inline void
-reader_local_close_xlog (XLogReaderLocal* _self)
+reader_local_xlog_close (XLogReaderLocal* _self)
 {
 	assert (_self);
 
-	//
-	// Обновляем версии, если файл реально будет закрываться
-	//
-	if (_self->m_xlog)
-	{
-		//
-		// "Проталкиваем" очередь версий
-		//
-		_self->m_version_before[0] = _self->m_version_before[1];
-
-		//
-		// Помещаем в очередь версию текущего файла
-		//
-		_self->m_version_before[1] = xlog_version (_self->m_xlog);
-
-		//
-		// Закрываем текущий файл
-		//
-		xlog_free (_self->m_xlog);
-	}
-
+	xlog_free (_self->m_xlog);
 	_self->m_xlog = nil;
 }
 
@@ -928,6 +945,7 @@ init_snap_with_lsn:(u64)_lsn shard:(u16)_sid ssn:(u64)_ssn
 	m_xlog           = nil;
 	m_row_cache      = NULL;
 	m_wlog_cut_lsn   = 0;
+	memset (m_version, 0, sizeof (m_version));
 
 	//
 	// Если задана загрузка начиная с наиболее свежего снапшота
@@ -941,15 +959,9 @@ init_snap_with_lsn:(u64)_lsn shard:(u16)_sid ssn:(u64)_ssn
 	// позиции, то просто его открываем. Фильтровать будет reader_load
 	//
 	m_xlog = xdir_open_for_read (g_snap_dir, _lsn, NULL);
+	reader_local_xlog_opened (self);
 	assert (!m_xlog || (xlog_filetype (m_xlog) == TAG_SNAP));
 	assert (!m_xlog || (xlog_lsn (m_xlog) == _lsn));
-
-	//
-	// Устанавливаем версию
-	//
-	m_version_before[0] = m_version_before[1] = 0;
-	if (m_xlog)
-		m_version_before[0] = m_version_before[1] = xlog_version (m_xlog);
 
 	//
 	// @a lsn всех записей в снапшоте (то есть @a lsn "виртуальной"
@@ -975,6 +987,8 @@ init_snap_with_lsn:(u64)_lsn shard:(u16)_sid ssn:(u64)_ssn
 	// загрузки снапшота нам нужны все данные
 	//
 	reader_fp_set (self, 0, _ssn, _sid);
+
+	return self;
 }
 
 -(id<XLogReader>)
@@ -988,6 +1002,7 @@ init_wlog_with_lsn:(u64)_lsn shard:(u16)_sid
 	m_xlog           = nil;
 	m_row_cache      = NULL;
 	m_wlog_cut_lsn   = 0;
+	memset (m_version, 0, sizeof (m_version));
 
 	//
 	// Открываем файл журнала который может содержать запись с @a lsn на
@@ -995,14 +1010,8 @@ init_wlog_with_lsn:(u64)_lsn shard:(u16)_sid
 	// Данный код даст ошибку только если журналов вообще нет и читать нечего
 	//
 	m_xlog = xdir_find_with_lsn (g_wlog_dir, _lsn + 1);
+	reader_local_xlog_opened (self);
 	assert (!m_xlog || (xlog_filetype (m_xlog) == TAG_WLOG));
-
-	//
-	// Устанавливаем версию
-	//
-	m_version_before[0] = m_version_before[1] = 0;
-	if (m_xlog)
-		m_version_before[0] = m_version_before[1] = xlog_version (m_xlog);
 
 	//
 	// @lsn записи перед данным файлом журнала
@@ -1028,6 +1037,8 @@ init_wlog_with_lsn:(u64)_lsn shard:(u16)_sid
 	// с самого начала файла журнала
 	//
 	reader_fp_set (self, _lsn, 0, _sid);
+
+	return self;
 }
 
 -(id<XLogReader>)
@@ -1041,6 +1052,7 @@ init_wlog_with_scn:(u64)_scn shard:(u16)_sid
 	m_xlog           = nil;
 	m_row_cache      = NULL;
 	m_wlog_cut_lsn   = 0;
+	memset (m_version, 0, sizeof (m_version));
 
 	//
 	// Здесь небольшой "хак", чтобы оптимизировать использование
@@ -1058,14 +1070,8 @@ init_wlog_with_scn:(u64)_scn shard:(u16)_sid
 	// на данном инстансе уже не восстановить :-(
 	//
 	m_xlog = xdir_find_with_scns (g_wlog_dir, scns);
+	reader_local_xlog_opened (self);
 	assert (!m_xlog || (xlog_filetype (m_xlog) == TAG_WLOG));
-
-	//
-	// Устанавливаем версию
-	//
-	m_version_before[0] = m_version_before[1] = 0;
-	if (m_xlog)
-		m_version_before[0] = m_version_before[1] = xlog_version (m_xlog);
 
 	//
 	// @lsn записи перед данным файлом журнала
@@ -1095,36 +1101,24 @@ init_wlog_with_scn:(u64)_scn shard:(u16)_sid
 	// сделает задание @a _scn в предыдущем вызове
 	//
 	reader_fp_set (self, 0, 0, _sid);
+
+	return self;
 }
 
 -(id)
 free
 {
-	reader_local_close_xlog (self);
+	reader_local_xlog_close (self);
 
 	[super free];
 }
 
 -(u32)
-version:(bool)_before
+version:(i8)_idx
 {
-	//
-	// Версия предыдущего файла данных
-	//
-	if (_before && (m_version_before[0] > 0))
-		return m_version_before[0];
+	assert ((_idx == -1) || (_idx == 0));
 
-	//
-	// Версия текущего файла данных если он закрыт
-	//
-	if (!m_xlog && (m_version_before[1] > 0))
-		return m_version_before[1];
-
-	//
-	// Версия текущего файла данных, если он открыт или версия
-	// по умолчанию
-	//
-	return m_xlog ? xlog_version (m_xlog) : g_version_14;
+	return m_version[_idx + 1];
 }
 
 -(size_t)
@@ -1192,7 +1186,7 @@ recv:(ev_tstamp)_timeout
 		// данном файле больше не будет записей и его можно закрывать
 		//
 		if (xlog_eof (m_xlog))
-			reader_local_close_xlog (self);
+			reader_local_xlog_close (self);
 
 		//
 		// Если мы читали файл снапшота и запись прочитать не удалось,
@@ -1248,7 +1242,7 @@ recv:(ev_tstamp)_timeout
 		//
 		// Всё нормально, закрываем файл снапшота
 		//
-		reader_local_close_xlog (self);
+		reader_local_xlog_close (self);
 
 		//
 		// Открываем первый файл журнала, начиная с которого мы можем
@@ -1269,6 +1263,7 @@ recv:(ev_tstamp)_timeout
 		// далее
 		//
 		m_xlog = xdir_find_with_scns (g_wlog_dir, reader_scns (self));
+		reader_local_xlog_opened (self);
 		if (!m_xlog)
 		{
 			say_error ("%s: xlog containing required scns not found", __func__);
@@ -1334,7 +1329,7 @@ recv:(ev_tstamp)_timeout
 		//
 		// Закрываем файл журнала
 		//
-		reader_local_close_xlog (self);
+		reader_local_xlog_close (self);
 
 		//
 		// Пытаемся переключиться на файл журнала, содержащего следующую запись
@@ -1347,6 +1342,7 @@ recv:(ev_tstamp)_timeout
 		// журнал порушен окончательно и бесповоротно
 		//
 		m_xlog = xdir_open_for_read (m_wlog_dir, reader_lsn (self) + 1, NULL);
+		reader_local_xlog_opened (self);
 		if (!m_xlog)
 		{
 			say_error ("%s: xlog with lsn %"PRIu64" is missed", __func__, reader_lsn (self) + 1);
@@ -1457,7 +1453,7 @@ recv:(ev_tstamp)_timeout
 			//
 			if (xlog_eof (m_xlog))
 			{
-				reader_local_close_xlog (self);
+				reader_local_xlog_close (self);
 				break;
 			}
 
@@ -1499,6 +1495,7 @@ recv:(ev_tstamp)_timeout
 			// файла журнала с таким же начальным @a lsn
 			//
 			m_xlog = xdir_open_for_read (g_wlog_dir, reader_lsn (self) + 1, NULL);
+			reader_local_xlog_opened (self);
 			//
 			// Если удалось, то читаем запись из него
 			//
@@ -1580,6 +1577,341 @@ fetch
 source
 {
 	return SHARD_ROW_LOCAL;
+}
+@end
+
+/**
+ * @brief Проверить, что заданный буфер содержит полную запись версии 11
+ */
+static bool
+contains_full_row_v11 (const struct tbuf* _b)
+{
+	return (tbuf_len (_b) >= sizeof (struct row_v11)) && (tbuf_len (_b) >= (sizeof (struct row_v11) + _row_v11 (_b)->len));
+}
+
+/**
+ * @brief Проверить, что заданный буфер содержит полную запись версии 12
+ */
+static bool
+contains_full_row_v12 (const struct tbuf* _b)
+{
+	return (tbuf_len (_b) >= sizeof (struct row_v12)) && (tbuf_len (_b) >= (sizeof (struct row_v12) + _row_v12 (_b)->len));
+}
+
+/**
+ * @brief Проверить, что заданный буфер содержит полную запись версии 14
+ */
+static bool
+contains_full_row_v14 (const struct tbuf* _b)
+{
+	return (tbuf_len (_b) >= sizeof (struct row_v14)) && (tbuf_len (_b) >= (sizeof (struct row_v14) + _row_v14 (_b)->len));
+}
+
+/**
+ * @brief Обнаружена ошибка в потоке записей
+ */
+#define XLOG_READER_REMOTE_FAIL (1 << 0)
+
+@implementation XLogReaderRemote
+static int
+reader_remote_close (XLogReaderRemote* _self)
+{
+	assert (_self);
+
+	int fd = _self->m_fd;
+	_self->m_fd = -1;
+
+	return (fd < 0) ? 0 : close (fd);
+}
+
+-(XLogReaderRemote*)
+init_snap_with_lsn:(u64)_lsn shard:(u16)_sid ssn:(u64)_ssn peer:(const struct sockaddr_in*)_peer ver:(u32)_ver
+{
+	[super init];
+
+	m_fd           = -1;
+	m_proto_ver    = 0;
+	m_state        = 0;
+	m_wlog_cut_lsn = 0;
+
+	//
+	// FIXME: реализация
+	//
+
+	return self;
+}
+
+-(XLogReaderRemote*)
+init_wlog_with_lsn:(u64)_lsn shard:(u16)_sid peer:(const struct sockaddr_in*)_peer ver:(u32)_ver
+{
+	[super init];
+
+	m_fd           = -1;
+	m_proto_ver    = 0;
+	m_state        = 0;
+	m_wlog_cut_lsn = 0;
+
+	//
+	// FIXME: реализация
+	//
+
+	return self;
+}
+
+-(XLogReaderRemote*)
+init_wlog_with_scn:(u64)_scn shard:(u16)_sid peer:(const struct sockaddr_in*)_peer ver:(u32)_ver
+{
+	[super init];
+
+	m_fd           = -1;
+	m_proto_ver    = 0;
+	m_state        = 0;
+	m_wlog_cut_lsn = 0;
+
+	//
+	// FIXME: реализация
+	//
+
+	return self;
+}
+
+-(id)
+free
+{
+	reader_remote_close (self);
+
+	return [super free];
+}
+
+-(void)
+load_begin
+{
+	//
+	// Инициализируем буфер приёма данных от другого инстанса
+	//
+	m_rbuf = TBUF (NULL, 0, fiber->pool);
+
+	//
+	// Регистрируем функцию, которая будет переносить невычитаные из буфера
+	// данные в новый пул памяти при чистке памяти нити
+	//
+	palloc_register_gc_root (fiber->pool, &m_rbuf, tbuf_gc);
+}
+
+-(void)
+load_done
+{
+	//
+	// Если мы не выбрали весь буфер (например возникла ошибка), то чтобы
+	// корректно начать читать данные с последней успешно прочитанной
+	// позиции нам надо закрыть соединение с другим инстансом, чтобы
+	// при следующем вызове load произошло пересоединение
+	//
+	if (tbuf_len (&m_tbuf) > 0)
+		reader_remote_close (self);
+
+	//
+	// Убираем функцию копирования данных буфера в новый пул. После этого
+	// при очистке памяти нити вся память буфера будет снесена полностью,
+	// но нас это устраивает, так как в нём либо нет данных, либо соединение
+	// было закрыто и в следующий раз будет открыто заново
+	//
+	palloc_unregister_gc_root (fiber->pool, &m_rbuf);
+}
+
+-(u32)
+version:(i8)_idx
+{
+	(void)_idx;
+
+	//
+	// Здесь, в отличии от локальных данных, не может происходить
+	// переключение версий при переключении файлов снапшота/журнала
+	//
+	// Версия жёстко определяется протоколом взаимодействия с другим
+	// инстансом
+	//
+	// FIXME: из-за того, что версии до 12-ой не присылают wlog_cut|TAG_SYS
+	//        при отсутствии локальных данных я так и не придумал, как
+	//        корректно их генерировать на стороне клиента, а на них
+	//        многое завязано. Поэтому до того, как я придумаю как решить
+	//        эту проблему загрузка данных этих версий поддерживается
+	//        только из локального источника
+	//
+	switch (m_proto_ver)
+	{
+		case 2:
+			return g_version_12;
+
+		case 3:
+			return g_version_14;
+	}
+
+	panic ("%s: unsupported version of protocol %"PRIu32, m_proto_ver);
+	return 0;
+}
+
+-(size_t)
+recv:(ev_tstamp)_timeout
+{
+	//
+	// Если установлена ошибка загрузки записей
+	//
+	if (m_state&XLOG_READER_REMOTE_FAIL)
+		return 0;
+
+	//
+	// FIXME: реализация
+	//
+
+	return 0;
+}
+
+-(const struct row_v14*)
+fetch
+{
+	struct row_v14* row = NULL;
+	switch ([self version:0])
+	{
+		case 14:
+		{
+			//
+			// Если полная запись ещё не загружена в буфер
+			//
+			if (!contains_full_row_v14 (&m_rbuf))
+				break;
+
+			//
+			// Считаем CRC32 заголовка записи
+			//
+			u32 head_crc = crc32c (0, m_rbuf.ptr + sizeof (u32), sizeof (struct row_v12) - sizeof (u32));
+			//
+			// ... и проверяем корректность заголовка
+			//
+			if (_row_v14 (&b)->head_crc != head_crc)
+			{
+				say_error ("header crc32c mismatch");
+				m_state |= XLOG_READER_REMOTE_FAIL;
+				break;
+			}
+
+			//
+			// Считаем CRC32 данных записи
+			//
+			u32 data_crc = crc32c (0, _row_v14 (&m_rbuf)->data, _row_v14 (&m_rbuf)->len);
+			//
+			// ... и проверяем корректность данных
+			//
+			if (_row_v14 (&m_rbuf)->data_crc != data_crc)
+			{
+				say_error ("data crc32c mismatch");
+				m_state |= XLOG_READER_REMOTE_FAIL;
+				break;
+			}
+
+			//
+			// Читаем запись из буфера
+			//
+			row = read_bytes (&m_rbuf, sizeof (struct row_v14) + _row_v14 (&m_rbuf)->len);
+			break;
+		}
+
+		case 12:
+		{
+			//
+			// Если полная запись ещё не загружена в буфер
+			//
+			if (!contains_full_row_v12 (&m_rbuf))
+				break;
+
+			//
+			// Считаем CRC32 заголовка
+			//
+			u32 head_crc = crc32c (0, m_rbuf.ptr + sizeof (u32), sizeof (struct row_v12) - sizeof (u32));
+			//
+			// ... и проверяем корректность заголовка
+			//
+			if (_row_v12 (&b)->header_crc32c != head_crc)
+			{
+				say_error ("header crc32c mismatch");
+				m_state |= XLOG_READER_REMOTE_FAIL;
+				break;
+			}
+
+			//
+			// Считаем CRC32 данных записи
+			//
+			u32 data_crc = crc32c (0, _row_v12 (&m_rbuf)->data, _row_v12 (&m_rbuf)->len);
+			//
+			// ... и проверяем корректность данных
+			//
+			if (_row_v12 (&m_rbuf)->data_crc32c != data_crc)
+			{
+				say_error ("data crc32c mismatch");
+				m_state |= XLOG_READER_REMOTE_FAIL;
+				break;
+			}
+
+			//
+			// Если это известная служебная запись от feeder'а инстанса
+			//
+			if ((_row_v12 (&m_rbuf)->tag == nop|TAG_SYS) || (_row_v12 (&m_rbuf)->tag == wlog_cut|TAG_SYS))
+			{
+				//
+				// Выбрасываем запись из буфера
+				//
+				(void)read_bytes (&m_rbuf, sizeof (struct row_v12) + _row_v12 (&m_rbuf)->len);
+
+				//
+				// Генерируем аналогичную. Здесь нельзя вернуть NULL, так как
+				// в буфере ещё могут оставаться необработанные записи и возврат
+				// NULL переведёт загрузчик в режим ожидания новых записей без
+				// обработки ранее полученных до конца
+				//
+				row = control_row (SHARD_ID_UNDEFINED, _row_v12 (&m_rbuf)->tag, 0, NULL, fiber->pool);
+				break;
+			}
+
+			//
+			// Если была запрошена загрузка начиная со снапшота, то как
+			// минимум первая запись должна быть из снапшота (snap_initial)
+			//
+			if (reader_tag (self) == TAG_INVALID)
+				row = convert_row_v12_to_v14 (&m_rbuf, TAG_SNAP);
+			//
+			// Если предыдущей записью была snap_final, то это должна быть
+			// запись из журнала
+			//
+			else if (reader_tag (self) == snap_final|TAG_SNAP)
+				row = convert_row_v12_to_v14 (&m_rbuf, TAG_WLOG);
+			//
+			// В остальных случаях если предудущей записью была запись из снапшота,
+			// то и это должна быть запись из снапшота, а если из журнала - то и
+			// эта из журнала
+			//
+			else
+				row = convert_row_v12_to_v14 (&m_rbuf, reader_tag (self)&TAG_TYPE_MASK);
+			break;
+		}
+
+		default:
+			panic ("unsupported remote version of feeder:%"PRIu32, m_proto_ver);
+			break;
+	}
+
+	if (row)
+	{
+		say_debug ("%s: lsn:%"PRIu64" scn:%"PRIu64" ssn:"PRIu64" tag:%s", __func__,
+				   row->lsn, row->scn, row->ssn, xlog_tag_to_a (row->tag, NULL));
+	}
+
+	return row;
+}
+
+-(int)
+source
+{
+	return SHARD_ROW_REMOTE;
 }
 @end
 
