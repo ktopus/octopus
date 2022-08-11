@@ -59,7 +59,11 @@ static u8 g_hostname_id = 0;
 -(id)
 init
 {
+	[super init];
+
 	m_rc = 1;
+
+	return self;
 }
 
 -(id)
@@ -116,7 +120,7 @@ cfg_peers_init ()
 		// FIXME: нужно определиться с режимами работы octopus и понять,
 		//        насколько необходимо такое жёсткое ограничение
 		//
-		if (!cfg.hostname || !cfg.peer || (cfg.peer[0] == '\0'))
+		if (!cfg.hostname || !cfg.peer || !cfg.peer[0])
 			panic ("cfg.hostname and cfg.peer must be defined");
 
 		//
@@ -179,7 +183,7 @@ cfg_peers_init ()
 
 	if (g_hostname_id == 0)
 	{
-		g_hostname_id = cfg_peer_id (cfg.hostname);
+		g_hostname_id = cfg_peer_id ((const u8*)cfg.hostname);
 		if (g_hostname_id == 0)
 			panic ("can't resolve cfg.hostname '%s' into id with cfg.peer", cfg.hostname);
 	}
@@ -217,7 +221,7 @@ cfg_peers_count ()
 }
 
 u8
-cfg_peer_id (const char* _name)
+cfg_peer_id (const u8* _name)
 {
 	//
 	// Гарантируем инициализацию внутренних переменных перед обращением
@@ -258,7 +262,7 @@ cfg_hostname_id ()
 	return g_hostname_id;
 }
 
-const char*
+const u8*
 cfg_peer_name (u8 _id)
 {
 	//
@@ -276,7 +280,7 @@ cfg_peer_name (u8 _id)
 	//
 	// Возвращаем имя из массива по заданному индексу
 	//
-	return g_cfg_peers[_id - 1];
+	return (const u8*)g_cfg_peers[_id - 1];
 }
 
 struct octopus_cfg_peer*
@@ -414,9 +418,9 @@ xlog_tag_to_a (u16 _tag, char* _buf)
 }
 
 struct row_v14*
-control_row (u16 _sid, u16 _tag, u32 _len, const void *_data, palloc_pool *_pool)
+control_row (u16 _sid, u16 _tag, u32 _len, const void *_data, struct palloc_pool *_pool)
 {
-	assert (_tag&TAG_TYPE_MASK = TGA_SYS);
+	assert ((_tag&TAG_TYPE_MASK) == TAG_SYS);
 
 	struct row_v14* r = p0alloc (_pool, sizeof (struct row_v14) + _len);
 
@@ -434,23 +438,23 @@ control_row (u16 _sid, u16 _tag, u32 _len, const void *_data, palloc_pool *_pool
 }
 
 size_t
-sop_size (void* _sop)
+sop_size (const void* _sop)
 {
 	return sizeof (struct shard_op) + ((struct shard_op*)_sop)->data_len;
 }
 
 struct shard_op*
 sop_alloc (u8 _mode, u64 _prev_term, u64 _scn, u64 _term, u32 _run_crc,
-		   u32 _peers_crc, const char* _module, u8 _peers_count, const u8* _peers,
+		   u32 _peers_crc, const u8* _module, u8 _peers_count, const u8* _peers,
 		   struct palloc_pool* _pool)
 {
 	assert ((_peers_crc == 0) || (_peers_crc == cfg_peers_crc ()));
-	assert (strlen (_module) < 0xFF);
+	assert (strlen ((const char*)_module) < 0xFF);
 
 	//
 	// Размер имени модуля
 	//
-	u8 module_len = strlen (_module) + 1;
+	u8 module_len = strlen ((const char*)_module) + 1;
 
 	//
 	// Начальное значение размера блока данных переменной длины
@@ -461,7 +465,7 @@ sop_alloc (u8 _mode, u64 _prev_term, u64 _scn, u64 _term, u32 _run_crc,
 	// Список имён инстансов. Заполняется если контрольная сумма равна 0
 	// и _peers_count > 0
 	//
-	const char* peers[_peers_count];
+	const u8* peers[_peers_count];
 
 	//
 	// Довычисляем размер блока данных переменной длины в зависимости от
@@ -479,7 +483,7 @@ sop_alloc (u8 _mode, u64 _prev_term, u64 _scn, u64 _term, u32 _run_crc,
 			//
 			// Довычисляем размер
 			//
-			data_len += 1/*размер длины имени инстанса*/ + strlen (peers[i]) + 1/*'\0'*/;
+			data_len += 1/*размер длины имени инстанса*/ + strlen ((const char*)peers[i]) + 1/*'\0'*/;
 		}
 	}
 	else
@@ -534,7 +538,7 @@ sop_alloc (u8 _mode, u64 _prev_term, u64 _scn, u64 _term, u32 _run_crc,
 				// Запоминаем длину имени. Здесь ничего не проверяем, так как длина
 				// имени проверяется при загрузке конфигурации инстанса
 				//
-				*peer = strlen (peers[i]) + 1;
+				*peer = strlen ((const char*)peers[i]) + 1;
 				//
 				// Копируем имя вместе с завершающим '\0'
 				//
@@ -594,8 +598,8 @@ sop_dup (const struct shard_op* _sop, u32 _peers_crc, struct palloc_pool* _pool)
 	// Тоже простой случай ретрансляции конфигурации из списка идентификаторов
 	// в список имён
 	//
-	if ((_sop->peers_crc != 0) && (peers_crc == 0))
-		return sop_alloc (_sop->mode, _sop->prev_term, _sop->scn, _sop->term, _sop->run_crc, peers_crc,
+	if ((_sop->peers_crc != 0) && (_peers_crc == 0))
+		return sop_alloc (_sop->mode, _sop->prev_term, _sop->scn, _sop->term, _sop->run_crc, _peers_crc,
 							 /*имя модуля*/_sop->data + 1,
 							 /*длина списка инстансов*/_sop->data[1 + _sop->data[0]],
 							 /*список идентификаторов инстансов*/_sop->data + 1 + _sop->data[0] + 1,
@@ -617,7 +621,7 @@ sop_dup (const struct shard_op* _sop, u32 _peers_crc, struct palloc_pool* _pool)
 	//
 	if (_sop->data[1 + _sop->data[0]] > 0)
 	{
-		u8* peer = _sop->data + 1 + _sop->data[0] + 1;
+		const u8* peer = _sop->data + 1 + _sop->data[0] + 1;
 		for (u8 i = 0; i < _sop->data[1 + _sop->data[0]]; ++i)
 		{
 			peers[i] = cfg_peer_id (peer + 1);
@@ -627,7 +631,7 @@ sop_dup (const struct shard_op* _sop, u32 _peers_crc, struct palloc_pool* _pool)
 		}
 	}
 
-	return sop_alloc (_sop->mode, _sop->prev_term, _sop->scn, _sop->term, _sop->run_crc, peers_crc,
+	return sop_alloc (_sop->mode, _sop->prev_term, _sop->scn, _sop->term, _sop->run_crc, _peers_crc,
 						 /*имя модуля*/_sop->data + 1,
 						 /*длина списка инстансов*/_sop->data[1 + _sop->data[0]],
 						 /*список идентификаторов инстансов*/peers,
@@ -635,8 +639,10 @@ sop_dup (const struct shard_op* _sop, u32 _peers_crc, struct palloc_pool* _pool)
 }
 
 struct shard_op*
-sop_validate (u32 _len, void* _data)
+sop_validate (u32 _len, const void* _data)
 {
+	struct shard_op* sop = NULL;
+
 	@try
 	{
 		struct tbuf sop_data = TBUF (_data, _len, NULL);
@@ -650,7 +656,7 @@ sop_validate (u32 _len, void* _data)
 		//
 		// Читаем заголовок конфигурации
 		//
-		struct shard_op* sop = read_bytes (&sop_data, sizeof (struct shard_op));
+		sop = read_bytes (&sop_data, sizeof (struct shard_op));
 
 		//
 		// Валидируем размер дополнительных данных
@@ -698,8 +704,8 @@ sop_validate (u32 _len, void* _data)
 		{
 			if (sop->peers_crc == 0)
 			{
-				u8          peer_name_len = read_u8 (&sop_data);
-				const char* peer_name     = read_bytes (&sop_data, peer_name_len);
+				u8        peer_name_len = read_u8 (&sop_data);
+				const u8* peer_name     = read_bytes (&sop_data, peer_name_len);
 				if ((peer_name_len == 0) || (peer_name[peer_name_len - 1] != '\0'))
 					@throw [Error with_format:"wrong peer name '%*.s'", (int)peer_name_len, peer_name];
 
@@ -734,12 +740,12 @@ sop_peer_idx (const struct shard_op* _sop, u8 _peer)
 	// Число идентификаторов имён инстансов, на которых размещён
 	// шард
 	//
-	u8* peers_count = _sop->data + _sop->data[0] + 1;
+	const u8* peers_count = _sop->data + _sop->data[0] + 1;
 
 	//
 	// Начало списка идентификаторов
 	//
-	u8* peers = peers_count + 1;
+	const u8* peers = peers_count + 1;
 
 	//
 	// Ищем заданный идентификатор в списке
@@ -787,7 +793,7 @@ sop_our_shard (const struct shard_op* _sop)
 {
 	assert ((_sop->peers_crc != 0) && (_sop->peers_crc == cfg_peers_crc ()));
 
-	return sop_peer_idx (_sop, cfg_peer_id (cfg.hostname)) != -1;
+	return sop_peer_idx (_sop, cfg_hostname_id ()) != -1;
 }
 
 u8
@@ -798,13 +804,13 @@ sop_leader (const struct shard_op* _sop)
 	//
 	// Число идентификаторов имён инстансов, на которых размещён шард
 	//
-	u8* peers_count = _sop->data + _sop->data[0] + 1;
+	const u8* peers_count = _sop->data + _sop->data[0] + 1;
 	if (*peers_count > 0)
 	{
 		//
 		// Начало списка идентификаторов
 		//
-		u8* peers = peers_count + 1;
+		const u8* peers = peers_count + 1;
 
 		//
 		// Возвращаем первый идентификатор в списке инстансов
@@ -821,7 +827,7 @@ sop_leader (const struct shard_op* _sop)
 static void
 hexdump (struct tbuf* _out, u16, struct tbuf* _row_data)
 {
-	tbuf_printf (_out, "[%s]", buf_to_hex (_row_data->ptr, tbuf_len (_row_data), NULL));
+	tbuf_printf (_out, "[%s]", buf_to_hex (tbuf_len (_row_data), _row_data->ptr, NULL));
 }
 
 void
@@ -925,7 +931,7 @@ print_row (struct tbuf* _out, const struct row_v14* _row, void (*_handler) (stru
 	if (tag_type == TAG_SYS)
 	{
 		tbuf_append_lit (_out, "aux:");
-		hexdump (_out, row->tag, &row_data);
+		hexdump (_out, _row->tag, &row_data);
 		return;
 	}
 
@@ -1032,20 +1038,20 @@ print_row (struct tbuf* _out, const struct row_v14* _row, void (*_handler) (stru
 				//
 				// Модуль
 				//
-				tbuf_printf (_out, " module:%s", read_bytes (&sop_data, read_u8 (&b)));
+				tbuf_printf (_out, " module:%s", (const char*)read_bytes (&sop_data, read_u8 (&sop_data)));
 
 				//
 				// Список инстансов
 				//
-				u8 peers_count = read_u8 (&b);
+				u8 peers_count = read_u8 (&sop_data);
 				for (u8 i = 0; i < peers_count; ++i)
 				{
-					const char* peer = (sop->peers_crc > 0) ? cfg_peer_name (read_u8 (&b)) : read_bytes (&b, read_u8 (&b));
+					const u8* peer = (sop->peers_crc > 0) ? cfg_peer_name (read_u8 (&sop_data)) : read_bytes (&sop_data, read_u8 (&sop_data));
 
 					if (i == 0)
-						tbuf_printf (_out, " lead:%s", peer ? peer : "!!!INVALID!!!");
+						tbuf_printf (_out, " lead:%s", peer ? (const char*)peer : "!!!INVALID!!!");
 					else
-						tbuf_printf (_out, " foll:%s", peer ? peer : "!!!INVALID!!!");
+						tbuf_printf (_out, " foll:%s", peer ? (const char*)peer : "!!!INVALID!!!");
 				}
 			}
 
@@ -1253,7 +1259,7 @@ peer_addr (const char* _name, enum port_type _ptype)
 		// Если не удалось преобразовать строковое представление в адрес
 		//
 		if (atosin (c->addr, &sin) != 0)
-			panic ("%s: can't parse peer primary address '%s'", c->addr);
+			panic ("%s: can't parse peer primary address '%s'", __func__, c->addr);
 
 		//
 		// Если задано соединение с feeder'ом
@@ -1290,7 +1296,7 @@ peer_addr (const char* _name, enum port_type _ptype)
 			//
 			if (wal_feeder)
 			{
-				sin.sin_port = feeder_port;
+				sin.sin_port = wal_feeder->sin_port;
 				return &sin;
 			}
 

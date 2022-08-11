@@ -29,9 +29,9 @@
 
 #include <util.h>
 #include <tbuf.h>
-#include <cfg/octopus.h>
-
 #include <stdbool.h>
+
+#include <cfg/octopus.h>
 
 struct tnt_object {
 	uint8_t type: 4;
@@ -64,6 +64,9 @@ enum
 	 */
 	TNT_MODULE_FLAG_V11ONLY = (1 << 0)
 };
+
+@protocol Executor;
+@protocol Shard;
 
 /**
  * @brief Описание модуля расширения

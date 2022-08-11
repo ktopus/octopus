@@ -784,7 +784,7 @@ int xlog_inprogress_rename (XLog* _xlog);
  * }
  * @endcode
  */
-row_v14 *xlog_fetch_row (XLog* _xlog);
+struct row_v14 *xlog_fetch_row (XLog* _xlog);
 
 /**
  * @brief Установить обратный вызов для слежения за добавлением данных
@@ -798,7 +798,7 @@ void xlog_follow (XLog* _xlog, follow_cb* _cb, void* _data);
 /**
  * @brief Добавить запись в файл журнала
  */
-const row_v14* xlog_append_row (XLog* _xlog, struct row_v14* _row, const void* _data);
+const struct row_v14* xlog_append_row (XLog* _xlog, struct row_v14* _row, const void* _data);
 
 /**
  * @brief Добавить запись в файл журнал, сформированную из переданных данных

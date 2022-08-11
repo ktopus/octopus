@@ -57,7 +57,7 @@ struct tbuf {
  *     struct tbuf buf = TBUF (data, data_len, NULL);
  * @endcode
  */
-#define TBUF(d, l, p) /*(struct tbuf)*/{ .free = 0, .ptr = (char *)(d), .end = (char *)(d) + (l), .pool = (p) }
+#define TBUF(d, l, p) (struct tbuf){ .free = 0, .ptr = (char *)(d), .end = (char *)(d) + (l), .pool = (p) }
 
 /**
  * @brief Текущий размер данных в буфере

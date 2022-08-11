@@ -255,7 +255,7 @@ convert_row_v04_to_v14 (struct tbuf* _b, u16 _type)
 	//
 	// Считаем контрольную сумму заголовка записи
 	//
-	v14->head_crc = crc32c (0, b->ptr + sizeof (u32), sizeof (struct row_v14) - sizeof (u32));
+	v14->head_crc = crc32c (0, b.ptr + sizeof (u32), sizeof (struct row_v14) - sizeof (u32));
 
 	return v14;
 }
@@ -380,7 +380,7 @@ convert_row_v11_to_v14 (struct tbuf* _b, u16 _type)
 	//
 	// Считаем контрольную сумму заголовка записи
 	//
-	v14->head_crc = crc32c (0, b->ptr + sizeof (u32), sizeof (struct row_v14) - sizeof (u32));
+	v14->head_crc = crc32c (0, b.ptr + sizeof (u32), sizeof (struct row_v14) - sizeof (u32));
 
 	return v14;
 }
@@ -422,7 +422,7 @@ convert_row_v12_to_v14 (struct tbuf* _b, u16 _type)
 		// перераспределялась, то можем сохранить указатель и работать через
 		// него, а не кастовать его каждый раз после добавления новых данных
 		//
-		struct row_v14* v14 = _row_v14 (b);
+		struct row_v14* v14 = _row_v14 (&b);
 
 		//
 		// Сначала преобразуем тэг, так как от него потом много что зависит
@@ -453,7 +453,7 @@ convert_row_v12_to_v14 (struct tbuf* _b, u16 _type)
 		// невалидное значение шарда, что, как мне кажется, более правильно, чем
 		// писать нулевой шард
 		//
-		if ((v12->tag == snap_initial|TAG_SNAP) || (v12->tag == snap_final|TAG_SNAP))
+		if ((v12->tag == (snap_initial|TAG_SNAP)) || (v12->tag == (snap_final|TAG_SNAP)))
 			v14->shard_id = SHARD_ID_UNDEFINED;
 		else
 			v14->shard_id = v12->shard_id;

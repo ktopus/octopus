@@ -276,7 +276,7 @@ admin_dispatch(int fd, struct tbuf *rbuf)
 
 		action show_shard {
 			start(out);
-			[recovery_get () shard_info:out];
+			rcvr_shard_info (out);
 			end(out);
 		}
 		action lua_exec {
@@ -342,7 +342,7 @@ admin_dispatch(int fd, struct tbuf *rbuf)
 		}
 
 		action save_snapshot {
-			int ret = [recovery_get () fork_and_snapshot];
+			int ret = rcvr_snapshot_run ();
 
 			if (ret == 0)
 				ok(out);

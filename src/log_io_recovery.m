@@ -469,7 +469,7 @@ rcvr_snapshot_request ()
 	ev_timer_start (&g_snapshot_timer);
 }
 
-void
+int
 rcvr_snapshot_run ()
 {
 	pid_t p;
@@ -487,7 +487,7 @@ rcvr_snapshot_run ()
 	if (!g_wlog)
 	{
 		say_warn ("local wlog not run, snapshot is disabled");
-		return;
+		return -1;
 	}
 
 	//
@@ -496,7 +496,7 @@ rcvr_snapshot_run ()
 	// будет неконсистентным)
 	//
 	{
-		int shard_in_non_valid_state = 0;
+		u16 shard_in_non_valid_state = 0;
 		for (u16 i = 0; i < MAX_SHARDS; ++i)
 		{
 			id<Shard> shard = [recovery shard:i];
@@ -506,11 +506,9 @@ rcvr_snapshot_run ()
 				++shard_in_non_valid_state;
 			}
 		}
+
 		if (shard_in_non_valid_state > 0)
-		{
-			rcvr_snapshot_request ();
-			return;
-		}
+			return -1;
 	}
 
 	//
@@ -526,10 +524,7 @@ rcvr_snapshot_run ()
 	// извращаться, чтобы откатить разрыв журнала не будем
 	//
 	if (!rcvr_wlog_cut ())
-	{
-		rcvr_snapshot_request ();
-		return;
-	}
+		return -1;
 
 	//
 	// Текущий @a lsn журнала для его запоминания как последнего сохранённого
@@ -549,7 +544,6 @@ rcvr_snapshot_run ()
 		//
 		case -1:
 			say_syserror ("fork");
-			rcvr_shapshot_request ();
 			return -1;
 
 		//
@@ -686,6 +680,19 @@ rcvr_shard_log (u16 _sid, const char* _msg)
 	tbuf_printf (&out, " => %s", _msg);
 
 	say_info ("%*.s", tbuf_len (&out), (const char*)out.ptr);
+}
+
+void
+rcvr_shard_info (struct tbuf* _out)
+{
+	for (u16 i = 0; i < MAX_SHARDS; ++i)
+	{
+		if (g_shards[i].shard || g_shards[i].proxy)
+		{
+			rcvr_route_info (i, _out);
+			tbuf_printf (_out, "\r\n");
+		}
+	}
 }
 
 id<XLogWriter>

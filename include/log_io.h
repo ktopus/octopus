@@ -718,7 +718,7 @@ static const i8 SHARD_STATE_RETRY_LATER = INT8_MIN;
 /**
  * @brief Обобщённая реализация протокола Unknown
  */
-@interface Unknown : Object<XLogReader>
+@interface Unknown : Object<Unknown>
 	{
 		int m_rc;
 	}
@@ -782,7 +782,7 @@ u8 cfg_peers_count ();
  * один с идентификаторами - предельно компактный, а второй -
  * с текстовыми именами.
  */
-u8 cfg_peer_id (const char* _name);
+u8 cfg_peer_id (const u8 *_name);
 
 /**
  * @brief Идентификатор от cfg.hostname
@@ -795,7 +795,7 @@ u8 cfg_hostname_id ();
 /**
  * @brief Преобразовать идентификатор инстанса в имя
  */
-const char* cfg_peer_name (u8 _id);
+const u8 *cfg_peer_name (u8 _id);
 
 /**
  * @brief Получить конфигурацию нистанса по его имени
@@ -824,7 +824,7 @@ const char* xlog_tag_to_a (u16 _tag, char* _buf);
  * значения (нулевые) полей @a scn и @a ssn. Все остальные поля, включая
  * контрольные суммы корректно соответствуют данным записи.
  */
-row_v14* control_row (u16 _sid, u16 _tag, u32 _len, const void* _data, struct palloc_pool* _pool);
+struct row_v14* control_row (u16 _sid, u16 _tag, u32 _len, const void* _data, struct palloc_pool* _pool);
 
 /**
  * @brief Общий размер структуры shard_op
@@ -832,7 +832,7 @@ row_v14* control_row (u16 _sid, u16 _tag, u32 _len, const void* _data, struct pa
  * Передаём как void*, чтобы не заниматься приведением типов при работе
  * с буфером или указателем на struct shard_op.
  */
-size_t sop_size (void* _sop);
+size_t sop_size (const void *_sop);
 
 /**
  * @brief Распределить в заданном пуле памяти блок необходимой длины и
@@ -844,8 +844,8 @@ size_t sop_size (void* _sop);
  *                       идентификаторов имён для заданной конфигурации
  */
 struct shard_op* sop_alloc (u8 _mode, u64 _prev_term, u64 _scn, u64 _term, u32 _run_crc,
-							   u32 _peers_crc, const char* _module, u8 _peers_count, const u8* _peers,
-							   struct palloc_pool* _pool);
+							u32 _peers_crc, const u8 *_module, u8 _peers_count, const u8* _peers,
+							struct palloc_pool* _pool);
 
 /**
  * @brief Создать копию с возможной заменой списка имён на список идентификаторов и
@@ -867,7 +867,7 @@ struct shard_op* sop_dup (const struct shard_op* _sop, u32 _peers_crc, struct pa
  * конфигурации инстанса. Например конфигурация шарда, загруженная из снапшота
  * или журнала может просто устареть.
  */
-struct shard_op* sop_validate (u32 _len, void* _data);
+struct shard_op* sop_validate (u32 _len, const void *_data);
 
 /**
  * @brief Индекс пира в данной конфигурации шарда
