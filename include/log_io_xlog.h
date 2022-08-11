@@ -579,9 +579,11 @@ static inline struct row_v14* _row_v14 (const struct tbuf* _tbuf)
 /**
  * @brief Проверка соответствия строки общим требованиям
  */
-#define assert_row (_r) assert ((_r) && (((_r)->shard_id < MAX_SHARDS) || \
-								(((_r)->tag == snap_initial|TAG_SNAP) || ((_r)->tag == snap_final|TAG_SNAP) || ((_r)->tag == wlog_cut|TAG_SYS)) && \
-									((_r)->shard_id == SHARD_ID_UNDEFINED)));
+#define assert_row(_r) assert ((_r) && (((_r)->shard_id < MAX_SHARDS) || \
+								((((_r)->tag == (snap_initial|TAG_SNAP)) || \
+								 ((_r)->tag == (snap_final|TAG_SNAP)) || \
+								 ((_r)->tag == (wlog_cut|TAG_SYS))) && \
+									((_r)->shard_id == SHARD_ID_UNDEFINED))));
 
 /**
  * @brief Преобразование записи в формате версии 04 в формат версии 14

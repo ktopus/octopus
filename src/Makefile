@@ -24,10 +24,10 @@ obj-log-io += src/log_io.o
 obj-log-io += src/log_io_xlog.o
 obj-log-io += src/log_io_wlog.o
 obj-log-io += src/log_io_reader.o
-obj-log-io += src/log_io_recovery.o
 obj-log-io += src/log_io_executor.o
 obj-log-io += src/log_io_run_crc.o
 obj-log-io += src/log_io_raft.o
+obj-log-io += src/log_io_recovery.o
 
 ifeq (1,$(HAVE_RAGEL))
 	dist-clean += src/admin.m
