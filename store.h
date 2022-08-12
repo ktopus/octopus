@@ -89,25 +89,29 @@ struct MC_Params
  */
 @interface Memcached : DefaultExecutor
 	{
-	@public
-		Fiber* expire_fiber;
-
-		id<Shard> m_shard;
-
+		/**
+		 * @brief Индекс, в котором хранятся все данные
+		 */
 		CStringHash* m_index;
+
+		/**
+		 * @brief Нить для периодического обхода индекса и вычистки
+		 *        устаревших данных
+		 */
+		Fiber* m_expire;
 	}
 
-	-(id) init_with_shard:(id<Shard>) _shard;
+	-(Memcached*) init_with_shard:(id<Shard>) _shard;
 
 	/**
 	 * @name Реализация интерфейса Executor
 	 */
 	/** @{*/
-	-(void) apply:(struct tbuf*)_op tag:(u16)_tag;
-	-(void) print:(const struct row_v12*)_row into:(struct tbuf*)_buf;
-	-(void) status_changed;
-	-(int) snapshot_write_rows:(XLog*)_log;
-	-(u32) snapshot_estimate;
+	-(const char*) module;
+	-(void) apply:(u16)_tag len:(u32)_len data:(const void*)_data;
+	-(void) print:(u16)_tag len:(u32)_len data:(const void*)_data into:(struct tbuf*)_buf;
+	-(int) snapshot;
+	-(id) free;
 	/** @}*/
 @end
 
@@ -146,57 +150,57 @@ void memcached_statsAddRead (u64 _bytes);
 /**
  * @brief Реализация команды SET протокола memcached
  */
-void memcached_set (Memcached* _memc, struct MC_Params* _params, struct netmsg_head* _wbuf);
+void memcached_set (Memcached* _self, struct MC_Params* _params, struct netmsg_head* _wbuf);
 
 /**
  * @brief Реализация команды ADD протокола memcached
  */
-void memcached_add (Memcached* _memc, struct MC_Params* _params, struct netmsg_head* _wbuf);
+void memcached_add (Memcached* _self, struct MC_Params* _params, struct netmsg_head* _wbuf);
 
 /**
  * @brief Реализация команды REPLACE протокола memcached
  */
-void memcached_replace (Memcached* _memc, struct MC_Params* _params, struct netmsg_head* _wbuf);
+void memcached_replace (Memcached* _self, struct MC_Params* _params, struct netmsg_head* _wbuf);
 
 /**
  * @brief Реализация команды CAS протокола memcached
  */
-void memcached_cas (Memcached* _memc, struct MC_Params* _params, struct netmsg_head* _wbuf);
+void memcached_cas (Memcached* _self, struct MC_Params* _params, struct netmsg_head* _wbuf);
 
 /**
  * @brief Реализация команд APPEND и PREPEND протокола memcached
  */
-void memcached_append (Memcached* _memc, struct MC_Params* _params, struct netmsg_head* _wbuf, bool _back);
+void memcached_append (Memcached* _self, struct MC_Params* _params, struct netmsg_head* _wbuf, bool _back);
 
 /**
  * @brief Реализация команд INCR и DECR протокола memcached
  */
-void memcached_inc (Memcached* _memc, struct MC_Params* _params, struct netmsg_head* _wbuf, int _sign);
+void memcached_inc (Memcached* _self, struct MC_Params* _params, struct netmsg_head* _wbuf, int _sign);
 
 /**
  * @brief Реализация команды DELETE протокола memcached
  */
-void memcached_delete (Memcached* _memc, struct MC_Params* _params, struct netmsg_head* _wbuf);
+void memcached_delete (Memcached* _self, struct MC_Params* _params, struct netmsg_head* _wbuf);
 
 /**
  * @brief Реализация команд GETS и GET протокола memcached
  */
-void memcached_get (Memcached* _memc, struct MC_Params* _params, struct netmsg_head* _wbuf, bool _show_cas);
+void memcached_get (Memcached* _self, struct MC_Params* _params, struct netmsg_head* _wbuf, bool _show_cas);
 
 /**
  * @brief Реализация команды FLUSH_ALL протокола memcached
  */
-void memcached_flushAll (Memcached* _memc, struct MC_Params* _params, struct netmsg_head* _wbuf);
+void memcached_flushAll (Memcached* _self, struct MC_Params* _params, struct netmsg_head* _wbuf);
 
 /**
  * @brief Реализация команды STATS протокола memcached
  */
-void memcached_stats (Memcached* _memc, struct MC_Params* _params, struct netmsg_head* _wbuf);
+void memcached_stats (Memcached* _self, struct MC_Params* _params, struct netmsg_head* _wbuf);
 
 /**
  * @brief Реализация команды VERSION протокола memcached
  */
-void memcached_version (Memcached* _memc, struct MC_Params* _params, struct netmsg_head* _wbuf);
+void memcached_version (Memcached* _self, struct MC_Params* _params, struct netmsg_head* _wbuf);
 
 /**
  * @brief Парсер и диспетчер команд
