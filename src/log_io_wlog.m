@@ -1,4 +1,4 @@
-/**
+﻿/**
  * @file
  * @brief Модуль асинхронной работы с глобальным журналом
  * @author Yuriy Vostrikov
@@ -27,7 +27,7 @@
 #import <say.h>
 #import <spawn_child.h>
 
-//#import <log_io.h>
+#import <log_io.h>
 #import <log_io_wlog.h>
 
 /**
@@ -42,20 +42,20 @@
 		/**
 		 * @brief Указатель на текущее состояние журнала
 		 */
-		struct wlog_state* state;
+		struct wlog_state* m_state;
 
 		/**
 		 * @brief Текущий файл журнала для записи
 		 *
 		 * Файл создаётся только когда приходит первая запись для сохранения.
 		 */
-		XLog* xlog;
+		XLog* m_xlog;
 	}
 
 	/**
 	 * @brief Инициализация журнала с заданной конфигурацией
 	 */
-	-(_Wlog*) init_with_state:(struct wlog_conf*) _state;
+	-(_WLog*) _init_with_state:(struct wlog_state*)_state;
 
 	/**
 	 * @brief Закрыть журнал
@@ -70,9 +70,9 @@
 static const char*
 _wlog_filename (_WLog* _wlog)
 {
-	assert (_wlog && _wlog->xlog);
+	assert (_wlog && _wlog->m_xlog);
 
-	return xlog_filename (_wlog->xlog);
+	return xlog_filename (_wlog->m_xlog);
 }
 
 /**
@@ -103,22 +103,22 @@ _wlog_prepare (_WLog* _wlog)
 	// совпадающее с @a lsn первой записи в нём (то есть следующей за
 	// @a lsn записи, сохранённой в предыдущем файле журнала)
 	//
-	if (!_wlog->xlog)
-		_wlog->xlog = xdir_open_for_write (g_wlog_dir, _wlog->state->lsn + 1, _wlog->state->scns);
+	if (!_wlog->m_xlog)
+		_wlog->m_xlog = xdir_open_for_write (g_wlog_dir, _wlog->m_state->lsn + 1, _wlog->m_state->scns);
 
 	//
 	// Если журнал не удалось открыть
 	//
-	if (!_wlog->xlog)
+	if (!_wlog->m_xlog)
 	{
-		say_syserror ("can't open xlog with lsn:%"PRIu64, _wlog->state->lsn + 1);
+		say_syserror ("can't open xlog with lsn:%"PRIu64, _wlog->m_state->lsn + 1);
 		return -1;
 	}
 
 	//
 	// Если необходимо, то резервируем дополнительное пространство в 512Кб
 	//
-	xlog_prealloc (_wlog->xlog, 512*1024);
+	xlog_prealloc (_wlog->m_xlog, 512*1024);
 
 	return 0;
 }
@@ -129,9 +129,9 @@ _wlog_prepare (_WLog* _wlog)
 static const struct row_v14*
 _wlog_append_row (_WLog* _wlog, struct row_v14* _row, const void* _data)
 {
-	assert (_wlog && _wlog->xlog);
+	assert (_wlog && _wlog->m_xlog);
 
-	return xlog_append_row (_wlog->xlog, _row, _data);
+	return xlog_append_row (_wlog->m_xlog, _row, _data);
 }
 
 /**
@@ -153,59 +153,59 @@ _wlog_confirm (_WLog* _wlog)
 	//
 	// Если журнал для записи открыт
 	//
-	if (_wlog->xlog)
+	if (_wlog->m_xlog)
 	{
 		//
 		// Сбрасываем данные журнала окончательно на диск. В ответ нам
 		// будет возвращен @a lsn последней успешно зафиксированной на
 		// диске записи
 		//
-		u64 lsn = xlog_confirm (_wlog->xlog);
+		u64 lsn = xlog_confirm (_wlog->m_xlog);
 
 		//
 		// Если текущий журнал находится в режиме создания и в нём уже
 		// есть хотя бы одна запись (то есть файл не пустой)
 		//
-		if (xlog_inprogress (_wlog->xlog) && (xlog_rows (_wlog->xlog) > 0))
+		if (xlog_inprogress (_wlog->m_xlog) && (xlog_rows (_wlog->m_xlog) > 0))
 		{
 			//
 			// Проверяем, что в данном файле журнала до этого ещё не было
 			// успешно сохранённых записей
 			//
-			assert ((xlog_rows (_wlog->xlog) - xlog_wet_rows ()) == 0);
+			assert ((xlog_rows (_wlog->m_xlog) - xlog_wet_rows (_wlog->m_xlog)) == 0);
 
 			//
 			// Если переименовывание файла лога из .xlog.inprogress в .xlog
 			// не удалось, то удаляем текущий файл со всеми неподтверждёнными
 			// записями, неприятно, но не смертельно
 			//
-			if (xlog_inprogress_rename (_wlog->xlog) != 0)
+			if (xlog_inprogress_rename (_wlog->m_xlog) != 0)
 			{
-				if (xlog_close (_wlog->xlog) < 0)
-					panic ("%s: can't close wlog file: %s", __func__, xlog_filename (_wlog->xlog));
-				if (unlink (xlog_filename (_wlog->xlog)) < 0)
-					panic ("%s: can't remove wlog file: %s with error: %s", __func__, xlog_filename (_wlog->xlog), strerror (errno));
-				xlog_free (_wlog->xlog);
-				_wlog->xlog = nil;
+				if (xlog_close (_wlog->m_xlog) < 0)
+					panic ("%s: can't close wlog file: %s", __func__, xlog_filename (_wlog->m_xlog));
+				if (unlink (xlog_filename (_wlog->m_xlog)) < 0)
+					panic ("%s: can't remove wlog file: %s with error: %s", __func__, xlog_filename (_wlog->m_xlog), strerror (errno));
+				xlog_free (_wlog->m_xlog);
+				_wlog->m_xlog = nil;
 
 				//
 				// Возвращаем тот же @a lsn, что и был на момент вызова данной
 				// процедуры
 				//
-				return _wlog->state->lsn;
+				return _wlog->m_state->lsn;
 			}
 
 			//
 			// Здесь считаем новый файл журнала окончательно созданным и
 			// зафиксированным
 			//
-			say_info ("created `%s'", xlog_filename (_wlog->xlog));
+			say_info ("created `%s'", xlog_filename (_wlog->m_xlog));
 		}
 
 		//
 		// Новое значение @a lsn подтверждённых записей в журнале
 		//
-		_wlog->state->lsn = lsn;
+		_wlog->m_state->lsn = lsn;
 
 		//
 		// Если сконфигурирована задержка сброса буферов на диск и она истекла
@@ -215,9 +215,9 @@ _wlog_confirm (_WLog* _wlog)
 			//
 			// Сбрасываем данные журнала на диск
 			//
-			if (xlog_flush (_wlog->xlog) < 0)
+			if (xlog_flush (_wlog->m_xlog) < 0)
 			{
-				say_syserror ("can't flush %s", xlog_filename (_wlog->xlog));
+				say_syserror ("can't flush %s", xlog_filename (_wlog->m_xlog));
 			}
 			else
 			{
@@ -239,14 +239,14 @@ _wlog_confirm (_WLog* _wlog)
 		// журнала. Новый файл журнала будет открыт как только для него появятся
 		// записи для сохранения
 		//
-		if (cfg.rows_per_wal <= xlog_rows (_wlog->xlog))
+		if (cfg.rows_per_wal <= xlog_rows (_wlog->m_xlog))
 		{
-			xlog_free (_wlog->xlog);
-			_wlog->xlog = nil;
+			xlog_free (_wlog->m_xlog);
+			_wlog->m_xlog = nil;
 		}
 	}
 
-	return _wlog->state->lsn;
+	return _wlog->m_state->lsn;
 }
 
 /**
@@ -262,21 +262,21 @@ _wlog_cut (_WLog* _wlog)
 	// нём не осталось ни одной несохранённой записи ну или текущего
 	// файла журнала нет
 	//
-	assert (!_wlog->xlog || (!xlog_inprogress (_wlog->xlog) && (xlog_rows (_wlog->xlog) > 0) && (xlog_wet_rows (_wlog->xlog) == 0)));
+	assert (!_wlog->m_xlog || (!xlog_inprogress (_wlog->m_xlog) && (xlog_rows (_wlog->m_xlog) > 0) && (xlog_wet_rows (_wlog->m_xlog) == 0)));
 
 	//
 	// Если открыт файл журнала для записи, то закрываем его. Новый
 	// будет открыт при появлении новой записи
 	//
-	xlog_free (_wlog->xlog);
-	_wlog->xlog = nil;
+	xlog_free (_wlog->m_xlog);
+	_wlog->m_xlog = nil;
 }
 
 -(_WLog*)
-init_with_state:(struct wlog_state*) _state
+_init_with_state:(struct wlog_state*)_state
 {
-	state = _state;
-	xlog  = nil;
+	m_state = _state;
+	m_xlog  = nil;
 
 	return self;
 }
@@ -284,7 +284,7 @@ init_with_state:(struct wlog_state*) _state
 -(id)
 free
 {
-	xlog_free (_wlog->xlog);
+	xlog_free (m_xlog);
 
 	return [super free];
 }
@@ -447,7 +447,7 @@ _wlog_pack_row_count (struct tbuf* _rbuf)
 		//
 		// Если пакет находится в буфере целиком, то возвращаем
 		// количество записей в нём (второе 32-х разрядное число
-		// в начале пакета, см. wal_request)
+		// в начале пакета, см. wlog_request)
 		//
 		if (len >= p[0])
 			return (int)p[1];
@@ -523,11 +523,11 @@ _wlog_pack_parse (struct _Pack* _pack, int _row_count, struct tbuf* _rbuf)
  * @brief Проверить, что запись является управляющей командой
  */
 static bool
-_wlog_is_sys (struct row_v14* _row)
+_wlog_is_sys (const struct row_v14* _row)
 {
 	assert (_row);
 
-	return _row->tag&TAG_TYPE_MASK == TAG_SYS;
+	return (_row->tag&TAG_TYPE_MASK) == TAG_SYS;
 }
 
 /**
@@ -535,7 +535,7 @@ _wlog_is_sys (struct row_v14* _row)
  *        подтверждено успешное сохранение в журнале
  */
 static void
-_wlog_commit_row (_Wlog* _wlog, u64* _scn, struct wlog_reply* _reply, const struct row_v14* _row)
+_wlog_commit_row (_WLog* _wlog, u64* _scn, struct wlog_reply* _reply, const struct row_v14* _row)
 {
 	assert (_wlog);
 
@@ -597,7 +597,7 @@ _wlog_commit_row (_Wlog* _wlog, u64* _scn, struct wlog_reply* _reply, const stru
  *        процессе
  */
 static int
-_wlog_run (int _fd, int, void* _state, size_t _len)
+_wlog_run (int _fd, int, void* _state, int _len)
 {
 	//
 	// Запоминаем и проверяем начальное состояние журнала. Данное состояние будет
@@ -611,7 +611,7 @@ _wlog_run (int _fd, int, void* _state, size_t _len)
 	// с данными в переменной @a state, так как сохраняет указатель на неё, а не
 	// копирует её себе
 	//
-	_WLog* wlog = [[_WLog alloc] init_with_state:state];
+	_WLog* wlog = [[_WLog alloc] _init_with_state:state];
 
 	//
 	// Результат завершения данного процесса
@@ -806,7 +806,7 @@ _wlog_run (int _fd, int, void* _state, size_t _len)
 				}
 
 				say_debug ("%s: row xlog:'%s' shard:%"PRIu16" lsn:%"PRIu64" scn:%"PRIu64" ssn:%"PRIu64" tag:%s len:%"PRIu32,
-						   __func__, _wlog_filename (wlog), row->shard_id, row->lsn, row->scn, row->ssn, xlog_tag_to_a (row->tag), row->len);
+						   __func__, _wlog_filename (wlog), row->shard_id, row->lsn, row->scn, row->ssn, xlog_tag_to_a (row->tag, NULL), row->len);
 
 				//
 				// Число обработанных записей пакета (здесь учитываются и управляющие записи,
@@ -859,7 +859,7 @@ _wlog_run (int _fd, int, void* _state, size_t _len)
 		// для сохранения. Ну а чтобы не путать разработчиков распространяем это
 		// требование на все управляющие записи
 		//
-		assert ((rows_appended_sys == 0) || ((rows_appended_sys == 1) && _wlog_is_sys (packs[pack_count - 1]->rows[pack->reply.row_count - 1])));
+		assert ((rows_appended_sys == 0) || ((rows_appended_sys == 1) && _wlog_is_sys (packs[pack_count - 1].rows[packs[pack_count - 1].reply.row_count - 1])));
 
 		//
 		// Сбрасываем все записи, добавленные в журнал, на диск, если есть что
@@ -950,7 +950,7 @@ exit:
 	//
 	// Нам нужно в любом случае корректно закрыть wlog
 	//
-	_wlog_free (wlog);
+	[wlog free];
 
 	return result;
 }
@@ -964,25 +964,25 @@ exit:
 		/**
 		 * @brief Счётчик пакетов данных
 		 */
-		u64 seq;
+		u64 m_seq;
 
 		/**
 		 * @brief @a lsn последней успешно "сохранённой" записи в журнале
 		 */
-		u64 lsn;
+		u64 m_lsn;
 
 		/**
 		 * @brief Формируемый "запрос"
 		 */
-		struct wlog_request request;
+		struct wlog_request m_request;
 
 		/**
 		 * @brief "Ответ" на запрос
 		 */
-		struct wlog_reply reply;
+		struct wlog_reply m_reply;
 	}
 
-	-(id<WLog>) init_with_state:(const struct wlog_state*)_state;
+	-(WLogDummy*) init_with_state:(const struct wlog_state*)_state;
 
 	/**
 	 * @name Реализация интерфейса WLog
@@ -990,20 +990,20 @@ exit:
 	/** @{*/
 	-(u64) lsn;
 	-(void) pack_prepare:(struct wlog_pack*)_pack;
-	-(u32) pack_append:(struct wlog_pack*)_pack row:(struct row_v12*)_row;
+	-(u32) pack_append:(struct wlog_pack*)_pack row:(struct row_v14*)_row;
 	-(void) pack_append:(struct wlog_pack*)_pack len:(size_t)_len data:(const void*)_data;
 	-(const struct wlog_reply*) pack_submit:(struct wlog_pack*)_pack;
 	/** @}*/
 @end
 
 @implementation WLogDummy
--(id<WLog>)
+-(WLogDummy*)
 init_with_state:(const struct wlog_state*)_state
 {
 	[super init];
 
-	seq = 1;
-	lsn = _state->lsn;
+	m_seq = 1;
+	m_lsn = _state->lsn;
 
 	return self;
 }
@@ -1011,22 +1011,22 @@ init_with_state:(const struct wlog_state*)_state
 -(u64)
 lsn
 {
-	return lsn;
+	return m_lsn;
 }
 
 -(void)
 pack_prepare:(struct wlog_pack*)_pack
 {
-	memset (&request, 0, sizeof (request));
-	memset (&reply, 0, sizeof (reply));
+	memset (&m_request, 0, sizeof (m_request));
+	memset (&m_reply, 0, sizeof (m_reply));
 
 	//
 	// Создаём заголовок запроса
 	//
-	_pack->request = &request;
+	_pack->request = &m_request;
 	_pack->request->packet_len = 0;
 	_pack->request->row_count  = 0;
-	_pack->request->seq        = seq++;
+	_pack->request->seq        = m_seq++;
 	_pack->request->epoch      = 1;
 
 	//
@@ -1040,10 +1040,10 @@ pack_prepare:(struct wlog_pack*)_pack
 	//
 	// Инициализируем ответ
 	//
-	reply.seq       = _pack->request->seq;
-	reply.epoch     = _pack->request->epoch;
-	reply.lsn       = 0;
-	reply.ssn       = 0;
+	m_reply.seq       = _pack->request->seq;
+	m_reply.epoch     = _pack->request->epoch;
+	m_reply.lsn       = 0;
+	m_reply.ssn       = 0;
 }
 
 -(u32)
@@ -1054,12 +1054,12 @@ pack_append:(struct wlog_pack*)_pack row:(struct row_v14*)_row
 	assert (_pack && _pack->request && (_pack->row != _row));
 	assert (!_pack->row || (_pack->row->shard_id == _row->shard_id));
 	assert (_pack->fiber == fiber);
-	assert (_pack->request == &request);
+	assert (_pack->request == &m_request);
 	//
 	// Управляющая запись может быть в пакете единственной записью
 	//
-	assert ((_row->tag&TAG_TYPE_MASK != TAG_SYS) || (_pack->request->row_count == 0));
-	assert ((_row->tag&TAG_TYPE_MASK != TAG_SYS) && (!_pack->row || (_pack->row->tag&TAG_TYPE_MASK != TAG_SYS)));
+	assert (((_row->tag&TAG_TYPE_MASK) != TAG_SYS) || (_pack->request->row_count == 0));
+	assert (((_row->tag&TAG_TYPE_MASK) != TAG_SYS) && (!_pack->row || ((_pack->row->tag&TAG_TYPE_MASK) != TAG_SYS)));
 
 	_pack->request->packet_len += sizeof (*_row) + _row->len;
 	_pack->request->row_count  += 1;
@@ -1070,10 +1070,10 @@ pack_append:(struct wlog_pack*)_pack row:(struct row_v14*)_row
 	// до процесса, который вызвал их сохранение, не доходят (они все остаются
 	// на уровне процесса записи)
 	//
-	if (_row->tag&TAG_TYPE_MASK == TAG_WLOG)
-		_row->lsn = ++lsn;
-	else if (_row->tag&TAG_TYPE_MASK == TAG_SNAP)
-		_row->lsn = lsn;
+	if ((_row->tag&TAG_TYPE_MASK) == TAG_WLOG)
+		_row->lsn = ++m_lsn;
+	else if ((_row->tag&TAG_TYPE_MASK) == TAG_SNAP)
+		_row->lsn = m_lsn;
 	else
 		_row->lsn = 0;
 	_row->data_crc = 0;
@@ -1084,17 +1084,17 @@ pack_append:(struct wlog_pack*)_pack row:(struct row_v14*)_row
 	// реального процесса записи в журнал и сбоев быть не может, а хранить
 	// какие-то промежуточные данные не хочется
 	//
-	reply.lsn = _row->lsn;
-	reply.ssn = _row->ssn;
+	m_reply.lsn = _row->lsn;
+	m_reply.ssn = _row->ssn;
 
-	return WAL_PACK_MAX - _pack->request->row_count;
+	return WLOG_PACK_MAX - _pack->request->row_count;
 }
 
 -(void)
 pack_append:(struct wlog_pack*)_pack len:(size_t)_len data:(const void*)_data
 {
 	assert (_pack->fiber == fiber);
-	assert (_pack->request == &request);
+	assert (_pack->request == &m_request);
 
 	(void)_data;
 
@@ -1105,16 +1105,16 @@ pack_append:(struct wlog_pack*)_pack len:(size_t)_len data:(const void*)_data
 pack_submit:(struct wlog_pack*)_pack
 {
 	assert (_pack->fiber == fiber);
-	assert (_pack->request == &request);
+	assert (_pack->request == &m_request);
 
 	//
 	// Инициализируем ответ
 	//
-	reply.row_count = _pack->request->row_count;
+	m_reply.row_count = _pack->request->row_count;
 
 	_pack->fiber = NULL;
 	_pack->row   = 0;
-	return &reply;
+	return &m_reply;
 }
 @end
 
@@ -1127,13 +1127,13 @@ pack_submit:(struct wlog_pack*)_pack
 		/**
 		 * @brief Очередь пакетов для записи в журнал
 		 */
-		TAILQ_HEAD(wal_pack_tailq, wal_pack) queue;
+		TAILQ_HEAD(wlog_pack_tailq, wlog_pack) m_queue;
 
 		/**
 		 * @brief Номер @ lsn, присвоенный последней сохранённой в журнале
 		 *        записи
 		 */
-		u64 lsn;
+		u64 m_lsn;
 
 		/**
 		 * @brief Таймер для запуска процедуры передачи сформированных
@@ -1142,46 +1142,46 @@ pack_submit:(struct wlog_pack*)_pack
 		 * Процедура, привязанная к данному таймеру будет запускаться
 		 * каждый раз в начале цикла обработки событий ev_loop.
 		 */
-		ev_prepare prepare;
+		ev_prepare m_prepare;
 
 		/**
 		 * @brief Контекст управления памятью для буфера
 		 */
-		struct netmsg_pool_ctx ctx;
+		struct netmsg_pool_ctx m_ctx;
 
 		/**
 		 * @brief Буфер для обмена данными с процессом сохранения записей
 		 *        в журнале
 		 */
-		struct netmsg_io* io;
+		struct netmsg_io* m_io;
 
 		/**
 		 * @brief Сокет для обмена данными с процессом сохранения записей
 		 *        в журнале
 		 */
-		struct child wlog_pipe;
+		struct child m_wlog_pipe;
 
 		/**
 		 * @brief Текущая эпоха, в которой формируются пакеты для записи
 		 *        в журнал
 		 */
-		u64 epoch;
+		u64 m_epoch;
 
 		/**
 		 * @brief Следующий свободный номер пакета
 		 */
-		u64 seq;
+		u64 m_seq;
 	}
 
-	-(id<WLog>) init_with_state:(const struct wlog_state*)_state;
+	-(WLog*) init_with_state:(const struct wlog_state*)_state;
 
 	/**
 	 * @name Реализация интерфейса WLog
 	 */
 	/** @{*/
-	-(i64) lsn;
+	-(u64) lsn;
 	-(void) pack_prepare:(struct wlog_pack*)_pack;
-	-(u32) pack_append:(struct wlog_pack*)_pack row:(struct row_v12*)_row;
+	-(u32) pack_append:(struct wlog_pack*)_pack row:(struct row_v14*)_row;
 	-(void) pack_append:(struct wlog_pack*)_pack len:(size_t)_len data:(const void*)_data;
 	-(const struct wlog_reply*) pack_submit:(struct wlog_pack*)_pack;
 	/** @}*/
@@ -1198,20 +1198,20 @@ pack_submit:(struct wlog_pack*)_pack
 static void
 wlog_pipe_send (ev_prepare* _ev, int)
 {
-	WLog* self = container_of (_ev, WLog, prepare);
+	WLog* self = container_of (_ev, WLog, m_prepare);
 
 	//
 	// Если в буфере для формирования пакетов данных есть неотправленные
 	// данные
 	//
-	if (self->io->wbuf.bytes > 0)
+	if (self->m_io->wbuf.bytes > 0)
 	{
 		//
 		// Отправляем все накопленные данные процессу сохранения записей в журнале
 		//
 		ssize_t r;
 		do
-			r = netmsg_writev (self->io->fd, &self->io->wbuf);
+			r = netmsg_writev (self->m_io->fd, &self->m_io->wbuf);
 		while (r > 0);
 
 		//
@@ -1219,8 +1219,8 @@ wlog_pipe_send (ev_prepare* _ev, int)
 		//
 		if (r < 0)
 		{
-			say_syswarn ("writev() to %s failed, closing connection", net_fd_name (self->io->fd));
-			[self->io close];
+			say_syswarn ("writev() to %s failed, closing connection", net_fd_name (self->m_io->fd));
+			[self->m_io close];
 			return;
 		}
 	}
@@ -1230,14 +1230,14 @@ wlog_pipe_send (ev_prepare* _ev, int)
 	// готовности сокета для передачи данных. Вызвана будет стандартная
 	// функция netmsg_io, которая продолжит передачу буфера
 	//
-	if (self->io->wbuf.bytes > 0)
-		ev_io_start (&self->io->out);
+	if (self->m_io->wbuf.bytes > 0)
+		ev_io_start (&self->m_io->out);
 	//
 	// Иначе останавливаем наблюдение за готовностью сокета к передаче
 	// данных, так как их нет
 	//
 	else
-		ev_io_stop (&self->io->out);
+		ev_io_stop (&self->m_io->out);
 }
 
 /**
@@ -1260,7 +1260,7 @@ wlog_pipe_recv (ev_io* _ev, int)
 	//
 	// Инициатор передачи пакетов данных процессу сохранения запросов
 	//
-	WLog* xlog = _ev->data;
+	WLog* wlog = _ev->data;
 
 	//
 	// Ждём получения от процесса сохранения записей на диске хотя бы
@@ -1281,7 +1281,7 @@ wlog_pipe_recv (ev_io* _ev, int)
 		// данных нет, то это значит, что что-то пошло не так
 		//
 		if (r == 0)
-			panic ("WAL writer connection EOF");
+			panic ("WLOG writer connection EOF");
 
 		//
 		// Анализируем ошибки получения данных
@@ -1292,7 +1292,7 @@ wlog_pipe_recv (ev_io* _ev, int)
 			{
 				say_syserror ("%s: recv", __func__);
 
-				panic ("WAL writer connection read error");
+				panic ("WLOG writer connection read error");
 			}
 		}
 	}
@@ -1317,7 +1317,7 @@ wlog_pipe_recv (ev_io* _ev, int)
 		//
 		// Первый пакет, для которого ждём ответы
 		//
-		struct wlog_pack* pack = TAILQ_FIRST (&xlog->queue);
+		struct wlog_pack* pack = TAILQ_FIRST (&wlog->m_queue);
 		//
 		// Теоретически здесь возможно получение ответа на пакет, которого уже
 		// нет в очереди, поскольку при ошибке мы чистим всю очередь. Пока такие
@@ -1357,7 +1357,7 @@ wlog_pipe_recv (ev_io* _ev, int)
 				// записи
 				//
 				if (reply->lsn > 0)
-					xlog->lsn = reply->lsn;
+					wlog->m_lsn = reply->lsn;
 
 				//
 				// ... и запускаем соответствующую нить с передачей ей ответа в качестве
@@ -1387,13 +1387,13 @@ wlog_pipe_recv (ev_io* _ev, int)
 				// они друг от друга или нет
 				//
 				struct wlog_pack* tmp;
-				TAILQ_FOREACH_REVERSE_SAFE (pack, &xlog->queue, wal_pack_tailq, link, tmp)
+				TAILQ_FOREACH_REVERSE_SAFE (pack, &wlog->m_queue, wlog_pack_tailq, link, tmp)
 				{
 					//
 					// Эпоха пакетов должна быть равна текущей эпохе объекта сохранения
 					// записей в журнале
 					//
-					assert (pack->epoch == xlog->epoch);
+					assert (pack->epoch == wlog->m_epoch);
 
 					//
 					// Запускаем нить пакета для обработки ответа с row_count == 0. Нити
@@ -1406,7 +1406,7 @@ wlog_pipe_recv (ev_io* _ev, int)
 				// Переводим объект сохранения записей в журнале в ту же эпоху, что
 				// и процесс сохранения записей
 				//
-				xlog->epoch = reply->epoch;
+				wlog->m_epoch = reply->epoch;
 			}
 		}
 
@@ -1419,17 +1419,17 @@ wlog_pipe_recv (ev_io* _ev, int)
 	//
 	// Чистим более ненужную память
 	//
-	netmsg_pool_ctx_gc (&xlog->ctx);
+	netmsg_pool_ctx_gc (&wlog->m_ctx);
 }
 
--(id<WLog>)
+-(WLog*)
 init_with_state:(const struct wlog_state*)_state
 {
 	assert (_state->lsn > 0);
 
-	TAILQ_INIT (&queue);
-	lsn   = _state->lsn;
-	epoch = 1;
+	TAILQ_INIT (&m_queue);
+	m_lsn   = _state->lsn;
+	m_epoch = 1;
 
 	//
 	// Журнал должен позволять хранить не меньше 4-х записей
@@ -1440,16 +1440,16 @@ init_with_state:(const struct wlog_state*)_state
 	//
 	// Запускаем процесс сохранения записей на диск
 	//
-	wlog_pipe = spawn_child ("wlog_run", _wlog_run, -1, _state, sizeof (*_state));
-	if (wlog_pipe.pid < 0)
-		panic ("unable to start WAL writer");
+	m_wlog_pipe = spawn_child ("wlog_run", _wlog_run, -1, _state, sizeof (*_state));
+	if (m_wlog_pipe.pid < 0)
+		panic ("unable to start WLOG writer");
 
 	//
 	// Создаём буфер для общения с процессом сохранения записей в журнале
 	//
-	io = [[netmsg_io alloc] init];
-	netmsg_pool_ctx_init (&ctx, "wlog_pool_ctx", 4*1024*1024);
-	netmsg_io_init (io, &ctx, wlog_pipe.fd);
+	m_io = [[netmsg_io alloc] init];
+	netmsg_pool_ctx_init (&m_ctx, "wlog_pool_ctx", 4*1024*1024);
+	netmsg_io_init (m_io, &m_ctx, m_wlog_pipe.fd);
 
 	//
 	// Вместо стандартного обработчика готовности сокета для чтения
@@ -1460,33 +1460,33 @@ init_with_state:(const struct wlog_state*)_state
 	// ссылки на себя, через расчёт смещения от переданного указателя
 	// на поле
 	//
-	ev_init         (&io->in, wlog_pipe_recv);
-	ev_set_priority (&io->in, 1);
-	ev_io_start     (&io->in);
+	ev_init         (&m_io->in, wlog_pipe_recv);
+	ev_set_priority (&m_io->in, 1);
+	ev_io_start     (&m_io->in);
 
 	//
 	// Для сокета записи только устанавливаем приоритет. Запись будет
 	// запускаться в самом начале цикла обработки событий через
 	// ev_prepare
 	//
-	ev_set_priority (&io->out, 1);
+	ev_set_priority (&m_io->out, 1);
 
 	//
 	// Настраиваем и запускаем обработчик, который будет передавать
 	// процессу сохранения записей в журнале помещённые в очередь
 	// на сохранение пакеты записей
 	//
-	ev_prepare_init  (&self->prepare, wlog_pipe_send);
-	ev_set_priority  (&self->prepare, -1);
-	ev_prepare_start (&self->prepare);
+	ev_prepare_init  (&self->m_prepare, wlog_pipe_send);
+	ev_set_priority  (&self->m_prepare, -1);
+	ev_prepare_start (&self->m_prepare);
 
 	return self;
 }
 
--(i64)
+-(u64)
 lsn
 {
-	return lsn;
+	return m_lsn;
 }
 
 -(void)
@@ -1498,16 +1498,16 @@ pack_prepare:(struct wlog_pack*)_pack
 	// Вставляем заданный пакет в очередь, чтобы зафиксировать позицию
 	// добавляемых в него записей в журнале
 	//
-	TAILQ_INSERT_TAIL (&queue, _pack, link);
+	TAILQ_INSERT_TAIL (&m_queue, _pack, link);
 
 	//
 	// Добавляем в выходной буфер заголовок запроса и инициализируем его
 	//
-	_pack->request = net_add_alloc (&io->wbuf, sizeof (*_pack->request));
+	_pack->request = net_add_alloc (&m_io->wbuf, sizeof (*_pack->request));
 	_pack->request->packet_len = sizeof (*_pack->request);
 	_pack->request->row_count  = 0;
-	_pack->request->seq        = seq++;
-	_pack->request->epoch      = epoch;
+	_pack->request->seq        = m_seq++;
+	_pack->request->epoch      = m_epoch;
 
 	//
 	// Инициализируем пакет
@@ -1519,7 +1519,7 @@ pack_prepare:(struct wlog_pack*)_pack
 }
 
 -(u32)
-pack_append:(struct wlog_pack*)_pack row:(struct row_v12*)_row
+pack_append:(struct wlog_pack*)_pack row:(struct row_v14*)_row
 {
 	assert_row (_row);
 	assert (_pack->request->row_count < WLOG_PACK_MAX);
@@ -1529,8 +1529,8 @@ pack_append:(struct wlog_pack*)_pack row:(struct row_v12*)_row
 	//
 	// Управляющая запись может быть в пакете единственной записью
 	//
-	assert ((_row->tag&TAG_TYPE_MASK != TAG_SYS) || (_pack->request->row_count == 0));
-	assert ((_row->tag&TAG_TYPE_MASK != TAG_SYS) && (!_pack->row || (_pack->row->tag&TAG_TYPE_MASK != TAG_SYS)));
+	assert (((_row->tag&TAG_TYPE_MASK) != TAG_SYS) || (_pack->request->row_count == 0));
+	assert (((_row->tag&TAG_TYPE_MASK) != TAG_SYS) && (!_pack->row || ((_pack->row->tag&TAG_TYPE_MASK) != TAG_SYS)));
 
 	int len = sizeof (*_row) + _row->len;
 
@@ -1542,14 +1542,14 @@ pack_append:(struct wlog_pack*)_pack row:(struct row_v12*)_row
 	// память под запись и копируем туда её данные
 	//
 	if (len < 512)
-		memcpy ((_pack->row = net_add_alloc (&io->wbuf, len)), _row, len);
+		memcpy ((_pack->row = net_add_alloc (&m_io->wbuf, len)), _row, len);
 	//
 	// Иначе добавляем в выходной буфер только указатель на строку
 	//
 	else
-		net_add_iov (&io->wbuf, (_pack->row = _row), len);
+		net_add_iov (&m_io->wbuf, (_pack->row = _row), len);
 
-	return WAL_PACK_MAX - _pack->request->row_count;
+	return WLOG_PACK_MAX - _pack->request->row_count;
 }
 
 -(void)
@@ -1569,33 +1569,32 @@ pack_append:(struct wlog_pack*)_pack len:(size_t) _len data:(const void*) _data
 	// данные в выходной буфер
 	//
 	if (_len < 512)
-		net_add_iov_dup (&io->wbuf, _data, _len);
+		net_add_iov_dup (&m_io->wbuf, _data, _len);
 	//
 	// Иначе добавляем в буфер только указатель на данные
 	//
 	else
-		net_add_iov (&io->wbuf, _data, _len);
+		net_add_iov (&m_io->wbuf, _data, _len);
 }
 
 -(const struct wlog_reply*)
 pack_submit:(struct wlog_pack*)_pack
 {
 	assert (_pack && _pack->request && _pack->row);
-	assert ((_pack->row->tag == wlog_scn|TAG_SYS) &&
-			(_pack->request->row_count == 1) &&
-			(_pack->row->scn == 0) &&
-			(_row->shard_id < MAX_SHARDS));
-	assert ((_pack->row->tag == wlog_cut|TAG_SYS) &&
-			(_pack->request->row_count == 1) &&
-			((_pack->row->len == (sizeof (g_version_11) + sizeof (u8))) && (*(u32*)_pack->row->data == g_version_11)) ||
-			((_pack->row->len == (sizeof (g_version_12) + sizeof (u8))) && (*(u32*)_pack->row->data == g_version_12)));
+	assert ((_pack->row->tag != (wlog_scn|TAG_SYS)) ||
+			((_pack->request->row_count == 1) &&
+			 (_pack->row->scn == 0) &&
+			 (_pack->row->shard_id < MAX_SHARDS)));
+	assert ((_pack->row->tag != (wlog_cut|TAG_SYS)) ||
+			((_pack->request->row_count == 1) &&
+			 (_pack->row->shard_id == SHARD_ID_UNDEFINED)));
 	assert (_pack->fiber == fiber);
 
 	//
 	// Мы всегда должны встать на ожидание сразу после формирования
 	// пакета, никто не должен вклиниться
 	//
-	assert (_pack == TAILQ_LAST (&queue, wal_pack_tailq));
+	assert (_pack == TAILQ_LAST (&m_queue, wlog_pack_tailq));
 
 	//
 	// Ждём результата сохранения записей из пакета на диск
@@ -1608,7 +1607,7 @@ pack_submit:(struct wlog_pack*)_pack
 	// который происходит сохранение
 	//
 	if (reply && (reply->row_count > 0))
-		lsn = reply->lsn;
+		m_lsn = reply->lsn;
 	else if (reply && (reply->row_count == 0))
 		say_warn ("WLOG writer returned error status");
 	else
@@ -1617,7 +1616,7 @@ pack_submit:(struct wlog_pack*)_pack
 	//
 	// Пакет полностью обработан, его можно удалить из очереди и очистить
 	//
-	TAILQ_REMOVE (&queue, _pack, link);
+	TAILQ_REMOVE (&m_queue, _pack, link);
 	_pack->fiber = NULL;
 	_pack->row   = 0;
 

@@ -20,7 +20,8 @@
 #include <iproto.h>
 
 #import <log_io.h>
-#import <log_io_wlog.h>
+
+@protocol WLog;
 
 //
 // FIXME: Для удаления

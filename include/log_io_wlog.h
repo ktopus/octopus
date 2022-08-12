@@ -80,7 +80,7 @@ struct wlog_request
  */
 struct wlog_pack
 {
-	TAILQ_ENTRY(wal_pack) link;
+	TAILQ_ENTRY(wlog_pack) link;
 
 	/**
 	 * @brief Заголовок пакета

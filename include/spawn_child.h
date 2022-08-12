@@ -93,6 +93,6 @@ ssize_t recvfd (int _sock, int* _fd, struct iovec* _iov, int _iovlen);
  *       это было бы быстрее и проще, однако требовало бы контроля, что в этих
  *       потоках нет доступа к разделяемым данным.
  */
-struct child spawn_child (const char* _name, int (*_h) (int, int, void*, int), int _fd, void* _data, int _len);
+struct child spawn_child (const char* _name, int (*_h) (int, int, void*, int), int _fd, const void* _data, int _len);
 
 #endif /* __SPAWN_CHILD_H */

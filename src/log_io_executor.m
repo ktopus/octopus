@@ -12,13 +12,15 @@
 #import <log_io_executor.h>
 
 @implementation DefaultExecutor
--(id)
+-(DefaultExecutor*)
 init_with_shard:(id<Shard>)_shard
 {
 	[super init];
 
 	m_shard = _shard;
 	m_state = SHARD_STATE_VALID;
+
+	return self;
 }
 
 -(const char*)
@@ -43,7 +45,7 @@ state
 -(void)
 apply:(u16)_tag len:(u32)_len data:(const void*)_data
 {
-	if ((_tag == shard_state|TAG_SYS) && (_len == sizeof (i8)))
+	if ((_tag == (shard_state|TAG_SYS)) && (_len == sizeof (i8)))
 		m_state = *(const i8*)_data;
 }
 
@@ -67,7 +69,7 @@ snapshot
 -(id)
 free
 {
-	[super free];
+	return [super free];
 }
 @end
 

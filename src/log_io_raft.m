@@ -33,7 +33,7 @@
 
 #import <log_io.h>
 #import <log_io_wlog.h>
-#import <log_io_puller.h>
+#import <log_io_reader.h>
 #import <log_io_recovery.h>
 
 #import <log_io_raft.h>
@@ -48,7 +48,7 @@
 
 enum raft_msg_code ENUM_INITIALIZER(RAFT_CODE);
 
-static const char* raft_msg_code[] = ENUM_STR_INITIALIZER(RAFT_CODE);
+// static const char* raft_msg_code[] = ENUM_STR_INITIALIZER(RAFT_CODE);
 
 /**
  * @brief Текущая внутренняя версия протокола
@@ -569,7 +569,7 @@ raft_reply (Raft* _self, struct netmsg_head* _h, const struct iproto* _msg, i8 _
 	//
 	// Инициализация RAFT-заголовка
 	//
-	raft_msg_header_init (&reply->header, _self->term);
+	raft_msg_header_init (&reply->header, _self->m_term);
 
 	//
 	// Собственно результат
@@ -598,7 +598,7 @@ raft_msg_reply_get (struct iproto* _msg)
 	//
 	if (!_msg || (_msg->data_len != (sizeof (struct raft_msg_reply) - sizeof (struct iproto))))
 	{
-		say_error ("%s: got reply with wrong size %"PRIu32" instead %d", _msg->data_len,
+		say_error ("%s: got reply with wrong size %"PRIu32" instead %"PRIu64, __func__, _msg->data_len,
 				   (sizeof (struct raft_msg_reply) - sizeof (struct iproto)));
 		return NULL;
 	}
@@ -616,7 +616,7 @@ raft_msg_reply_get (struct iproto* _msg)
 	if (msg->ret_code != 0)
 	{
 		say_warn ("%s: error from peer: sync:%x 0x%x %.*s", __func__, msg->sync, msg->ret_code,
-				  msg->data_len - sizeof (u32), msg->data);
+				  msg->data_len - (u32)sizeof (u32), msg->data);
 
 		return NULL;
 	}
@@ -624,7 +624,7 @@ raft_msg_reply_get (struct iproto* _msg)
 	//
 	// Полученный ответ
 	//
-	raft_msg_reply* reply = container_of (_msg, struct raft_msg_reply, header_iproto);
+	struct raft_msg_reply* reply = container_of (msg, struct raft_msg_reply, header_iproto);
 
 	//
 	// Возвращаем с проверкой на валидность заголовка
@@ -714,7 +714,7 @@ raft_get (struct iproto* _msg)
 	//
 	// Для C++ легко меняется на dynamic_cast<Raft*>, поэтому оставляем
 	//
-	if (shard && ([shard class] != [Raft class]))
+	if (shard && ([(id)shard class] != [Raft class]))
 		iproto_raise (ERR_CODE_BAD_CONNECTION, "not a RAFT shard");
 
 	return (Raft*)shard;
@@ -759,7 +759,7 @@ raft_wlog_vote (Raft* _self, u8 _vote)
 	// между загрузками конфигурация может поменяться и идентификаторы
 	// изменятся
 	//
-	const char* vote = cfg_peer_name (_vote);
+	const u8* vote = cfg_peer_name (_vote);
 
 	//
 	// Резервируем место в очереди на запись данных в журнал
@@ -772,8 +772,8 @@ raft_wlog_vote (Raft* _self, u8 _vote)
 	//
 	struct row_v14 row;
 	memset (&row, 0, sizeof (row));
-	row.shard_id = _self->id;
-	row.scn      = _self->commited->ssn;
+	row.shard_id = _self->m_id;
+	row.scn      = _self->m_commited->ssn;
 	row.tag      = shard_vote|TAG_WLOG;
 
 	//
@@ -785,8 +785,8 @@ raft_wlog_vote (Raft* _self, u8 _vote)
 	//
 	// Размер имени инстанса, за который отдан наш голос
 	//
-	assert (vote && (strlen (vote) < UINT8_MAX));
-	u8 vote_len = (u8)strlen (vote) + 1;
+	assert (vote && (strlen ((const char*)vote) < UINT8_MAX));
+	u8 vote_len = (u8)strlen ((const char*)vote) + 1;
 
 	//
 	// Присоединяем запись к пакету
@@ -832,7 +832,7 @@ raft_wlog_entry (Raft* _self, struct log_entry* _le)
 {
 	assert (rcvr_wlog ());
 	assert (_le);
-	assert (_le->tag&TAG_TYPE_MASK == TAG_WLOG);
+	assert ((_le->tag&TAG_TYPE_MASK) == TAG_WLOG);
 	assert (!(_le->state&LOG_ENTRY_PERSIST));
 
 	//
@@ -846,7 +846,7 @@ raft_wlog_entry (Raft* _self, struct log_entry* _le)
 	//
 	struct row_v14 row;
 	memset (&row, 0, sizeof (row));
-	row.shard_id = _self->id;
+	row.shard_id = _self->m_id;
 	row.scn      = _le->scn;
 	row.ssn      = _le->ssn;
 	row.tag      = _le->tag;
@@ -911,7 +911,7 @@ raft_wlog_entry (Raft* _self, struct log_entry* _le)
  *             *  0 - шард не удалось удалить из журнала;
  *             * -1 - удаление шарда было прервано.
  */
-static int
+static void
 raft_wlog_remove (Raft* _self)
 {
 	assert (_self);
@@ -924,14 +924,14 @@ raft_wlog_remove (Raft* _self)
 	//
 	struct wlog_pack pack;
 	[rcvr_wlog () pack_prepare:&pack];
-	[rcvr_wlog () pack_append:&pack row:control_row (m_id, wlog_scn|TAG_SYS, 0, NULL, fiber->pool)];
+	[rcvr_wlog () pack_append:&pack row:control_row (_self->m_id, wlog_scn|TAG_SYS, 0, NULL, fiber->pool)];
 	const struct wlog_reply* reply = [rcvr_wlog () pack_submit:&pack];
 	//
 	// FIXME: если запись не успешна, то пока паникуем, так как я
 	//        не придумал, что здесь лучше сделать
 	//
 	if (!reply || (reply->row_count != 1))
-		panic ("can't reset shard:"PRIu16" scn in wlog", _self->m_id);
+		panic ("can't reset shard:%"PRIu16" scn in wlog", _self->m_id);
 
 	//
 	// Запрашиваем сброс снапшота, чтобы зафиксировать удаление шарда.
@@ -982,7 +982,8 @@ raft_reconnect_all (Raft* _self, bool _reconnect)
 	//
 	// Новый список соединений, изначально полностью пустой
 	//
-	struct iproto_egress* cpeers[_self->m_peers_count] = {nil};
+	struct iproto_egress* cpeers[_self->m_peers_count];
+	memset (cpeers, 0, sizeof (cpeers));
 
 	//
 	// Если задан реконнект, а не просто отключение всех соединений и
@@ -992,7 +993,7 @@ raft_reconnect_all (Raft* _self, bool _reconnect)
 	if (_reconnect && (_self->m_role == SHARD_ROLE_LEADER) && (raft_quorum (_self) > 1))
 	{
 		for (u8 i = 1; i < _self->m_peers_count; ++i)
-			cpeers[i] = remote_add_peer_primary (peer_addr (cfg_peer_name (_self->m_peers[i]), PORT_PRIMARY));
+			cpeers[i] = remote_add_peer_primary (peer_addr ((const char*)cfg_peer_name (_self->m_peers[i]), PORT_PRIMARY));
 	}
 
 	//
@@ -1265,7 +1266,7 @@ raft_as_candidate (Raft* _self, u64 _term)
 	// не понятно, откуда могут взяться висящие нити
 	//
 	struct log_entry* le;
-	TAILQ_FOREACH (&_self->m_log, le, link)
+	TAILQ_FOREACH (le, &_self->m_log, link)
 	{
 		assert (!le->waiter);
 	}
@@ -1278,7 +1279,7 @@ raft_as_candidate (Raft* _self, u64 _term)
 		_self->m_voted_for = 0;
 
 	_self->m_role = SHARD_ROLE_CANDIDATE;
-	_self->term   = _term;
+	_self->m_term = _term;
 
 	//
 	// Переустанавливаем соединения в соответствии с конфигурацией для
@@ -1332,7 +1333,7 @@ raft_as_follower (Raft* _self, u64 _term)
 		//
 		// Соединение с feeder'ом лидера
 		//
-		struct sockaddr_in* wal_feeder = peer_addr (cfg_peer_name (_self->m_peers[0]), PORT_WAL_FEEDER);
+		const struct sockaddr_in* wal_feeder = peer_addr ((const char*)cfg_peer_name (_self->m_peers[0]), PORT_WAL_FEEDER);
 		assert (wal_feeder);
 
 		//
@@ -1343,7 +1344,7 @@ raft_as_follower (Raft* _self, u64 _term)
 		// Здесь всегда загрузка идёт начиная с журнала. Загрузка снапшота
 		// должна была быть выполнена при старте шарда
 		//
-		_self->m_reader = [[XLogReaderRemote alloc] init_wlog_with_scn:[_self scn] peer:wal_feeder ver:3];
+		_self->m_reader = [[XLogReaderRemote alloc] init_wlog_with_scn:[_self scn] shard:[_self id] peer:wal_feeder ver:3];
 		[_self->m_reader hot_standby:_self timeout:0];
 	}
 }
@@ -1439,7 +1440,7 @@ raft_apply (Raft* _self, u64 _ssn, u16 _tag, u32 _len, const void* _data)
 				//
 				// Должна иметь соответствующую контрольную сумму
 				//
-				if (sop->run_crc != _self->m_run_crc);
+				if (sop->run_crc != _self->m_run_crc)
 					@throw [Error with_format:"bad sop run_crc %"PRIu32" != %"PRIu32,
 												sop->run_crc, _self->m_run_crc];
 				//
@@ -1453,12 +1454,12 @@ raft_apply (Raft* _self, u64 _ssn, u16 _tag, u32 _len, const void* _data)
 				// FIXME: проверить согласованность с процедурами конвертации из
 				//        предыдущих версий
 				//
-				if ((sop->prev_term != m_commited->prev_term) || (sop->scn != m_commited->ssn) || (sop->term != m_commited->term))
+				if ((sop->prev_term != _self->m_commited->prev_term) || (sop->scn != _self->m_commited->ssn) || (sop->term != _self->m_commited->term))
 					@throw [Error with_format:"incompatible "
 												"sop (prev_term:%"PRIu64" scn:%"PRIu64" term:%"PRIu64") and "
 												"log (prev_term:%"PRIu64" scn:%"PRIu64" term:%"PRIu64")",
 												sop->prev_term, sop->scn, sop->term,
-												m_commited->prev_term, m_commited->ssn, m_commited->term];
+												_self->m_commited->prev_term, _self->m_commited->ssn, _self->m_commited->term];
 
 				//
 				// Имя модуля должно завершаться на '\0' и соответствовать нашему
@@ -1466,9 +1467,9 @@ raft_apply (Raft* _self, u64 _ssn, u16 _tag, u32 _len, const void* _data)
 				{
 					u8          module_name_len = read_u8 (&sop_data);
 					const char* module_name     = read_bytes (&sop_data, module_name_len);
-					if ((module_name_len == 0) || (module_name[module_name_len - 1] != '\0') || (strcmp (module_name, [_self->m_executor name]) != 0))
+					if ((module_name_len == 0) || (module_name[module_name_len - 1] != '\0') || (strcmp (module_name, [_self->m_executor module]) != 0))
 						@throw [Error with_format:"incompatible module names, got:'%*.s' must:'%s'",
-													(int)module_name_len, module_name, [_self->m_executor name]];
+													(int)module_name_len, module_name, [_self->m_executor module]];
 				}
 
 				//
@@ -1486,17 +1487,17 @@ raft_apply (Raft* _self, u64 _ssn, u16 _tag, u32 _len, const void* _data)
 					//
 					// Имя инстанса должно завершаться на '\0'
 					//
-					u8          peer_name_len = read_u8 (&sop_data);
-					const char* peer_name     = read_bytes (&sop_data, peer_name_len);
+					u8        peer_name_len = read_u8 (&sop_data);
+					const u8* peer_name     = read_bytes (&sop_data, peer_name_len);
 					if ((peer_name_len == 0) || (peer_name[peer_name_len - 1] != '\0'))
-						@throw [Error with_format:"wrong peer name '%*.s'", (int)peer_name_len, peer_name];
+						@throw [Error with_format:"wrong peer name '%*.s'", (int)peer_name_len, (const char*)peer_name];
 
 					//
 					// Здесь не обязательно все инстансы будут соответствовать нашей
 					// конфигурации инстанса и корректно преобразовываться в идентификаторы.
 					// Это нормально, так как мы можем грузить устаревшие конфигурации
 					//
-					_self->m_peer[i] = cfg_peer_id (peer_name);
+					_self->m_peers[i] = cfg_peer_id (peer_name);
 				}
 			}
 			@catch (Error* e)
@@ -1535,8 +1536,9 @@ raft_apply (Raft* _self, u64 _ssn, u16 _tag, u32 _len, const void* _data)
 				case SHARD_STATE_INVALID:
 				case SHARD_STATE_INVALID_RUN_CRC:
 				case SHARD_STATE_INVALID_WLOG_MISMATCH:
-					[self stop];
-					break;
+					[_self->m_executor apply:_tag len:_len data:_data];
+					[_self stop];
+					return;
 
 				//
 				// При переводе шарда в состояние *VALID
@@ -1613,7 +1615,7 @@ raft_apply (Raft* _self, u64 _ssn, u16 _tag, u32 _len, const void* _data)
 	// Накопленную контрольную сумму пересчитываем только для записей из
 	// журнала. Записи из снапшота и команды - игнорируем
 	//
-	if (_tag&TAG_TYPE_MASK == TAG_WLOG)
+	if ((_tag&TAG_TYPE_MASK) == TAG_WLOG)
 		raft_run_crc_update (_self, _ssn, _len, _data);
 }
 
@@ -1683,7 +1685,7 @@ raft_log_entry_alloc_dummy (Raft* _self, u64 _prev_term, u64 _ssn, u64 _term)
 	//
 	// Добавляем новую запись в лог
 	//
-	TAILQ_INSERT_TAIL (&_self->log, le, link);
+	TAILQ_INSERT_TAIL (&_self->m_log, le, link);
 
 	return le;
 }
@@ -1703,17 +1705,17 @@ raft_log_entry_alloc (Raft* _self, int _state, u64 _scn, u64 _prev_term, u64 _ss
 	//
 	// Тип обязательно должен быть TAG_WLOG
 	//
-	assert (_tag&TAG_TYPE_MASK == TAG_WLOG);
+	assert ((_tag&TAG_TYPE_MASK) == TAG_WLOG);
 	//
 	// И @a ssn и @a term должны быть назначены
 	//
-	assert ((_ssn > 0) && (_term >= 0));
+	assert ((_ssn > 0) && (_term > 0));
 
 	//
 	// Последняя запись в журнале (не важно, сохранённая на диск и подтверждённая
 	// кворумом или нет)
 	//
-	struct log_entry* last_le = TAILQ_LAST (&_self->log, log_tailq);
+	struct log_entry* last_le = TAILQ_LAST (&_self->m_log, log_tailq);
 	//
 	// Она должна существовать
 	//
@@ -1813,8 +1815,8 @@ raft_log_truncate (Raft* _self, struct log_entry* _needle)
 		// Здесь может быть только нить, которая ждёт сохранения записи
 		// на диск, нити, которая ждёт кворума, здесь быть не может
 		//
-		assert (( le->waiter && !(_le->state&LOG_ENTRY_PERSIST)) ||
-				(!le->waiter &&  (_le->state&LOG_ENTRY_PERSIST)));
+		assert (( le->waiter && !(le->state&LOG_ENTRY_PERSIST)) ||
+				(!le->waiter &&  (le->state&LOG_ENTRY_PERSIST)));
 
 		//
 		// Прерываем нить, ждущую сохранения записи в журнал. Она сама
@@ -1884,7 +1886,7 @@ raft_log_entry_append (Raft* _self, struct log_entry* _prev_le, int _state, i64 
 	assert (_prev_le);
 	assert (_prev_le->ssn == (_ssn - 1));
 	assert (_prev_le->term == _prev_term);
-	assert (_prev_le->ssn >= _self->commited->ssn);
+	assert (_prev_le->ssn >= _self->m_commited->ssn);
 
 	say_debug2 ("%s: append log entry with scn:%"PRIu64", prev term:%"PRIu64", "
 				"ssn:%"PRIu64", term:%"PRIu64", tag:%s and len:%i", __func__,
@@ -1925,16 +1927,16 @@ raft_log_entry_append (Raft* _self, struct log_entry* _prev_le, int _state, i64 
 		{
 			if (next_le->scn != _scn)
 			{
-				say_error ("%s: unrecoverable wlog error found for shard:"PRIu16" mismatch scn local:%"PRIu64" remote:%"PRIu64,
-						   __func__, _self->id, next_le->scn, _scn);
+				say_error ("%s: unrecoverable wlog error found for shard:%"PRIu16" mismatch scn local:%"PRIu64" remote:%"PRIu64,
+						   __func__, _self->m_id, next_le->scn, _scn);
 
 				raft_apply (_self, 0, shard_state|TAG_SYS, sizeof (SHARD_STATE_INVALID_WLOG_MISMATCH), &SHARD_STATE_INVALID_WLOG_MISMATCH);
 				return NULL;
 			}
 			if (next_le->prev_term != _prev_term)
 			{
-				say_error ("%s: unrecoverable wlog error found for shard:"PRIu16" mismatch prev_term local:%"PRIu64" remote:%"PRIu64,
-						   __func__, _self->id, next_le->prev_term, _prev_term);
+				say_error ("%s: unrecoverable wlog error found for shard:%"PRIu16" mismatch prev_term local:%"PRIu64" remote:%"PRIu64,
+						   __func__, _self->m_id, next_le->prev_term, _prev_term);
 
 				raft_apply (_self, 0, shard_state|TAG_SYS, sizeof (SHARD_STATE_INVALID_WLOG_MISMATCH), &SHARD_STATE_INVALID_WLOG_MISMATCH);
 				return NULL;
@@ -1946,23 +1948,23 @@ raft_log_entry_append (Raft* _self, struct log_entry* _prev_le, int _state, i64 
 				char tag_remote[32];
 				xlog_tag_to_a (_tag, tag_remote);
 
-				say_error ("%s: unrecoverable wlog error found for shard:"PRIu16" mismatch tag local:%s remote:%s",
-						   __func__, _self->id, tag_local, tag_remote);
+				say_error ("%s: unrecoverable wlog error found for shard:%"PRIu16" mismatch tag local:%s remote:%s",
+						   __func__, _self->m_id, tag_local, tag_remote);
 
 				raft_apply (_self, 0, shard_state|TAG_SYS, sizeof (SHARD_STATE_INVALID_WLOG_MISMATCH), &SHARD_STATE_INVALID_WLOG_MISMATCH);
 				return NULL;
 			}
 			if (next_le->len != _len)
 			{
-				say_error ("%s: unrecoverable wlog error found for shard:"PRIu16" mismatch prev_term local:%"PRIu32" remote:%"PRIu32,
-						   __func__, _self->id, next_le->len, _len);
+				say_error ("%s: unrecoverable wlog error found for shard:%"PRIu16" mismatch prev_term local:%"PRIu32" remote:%"PRIu32,
+						   __func__, _self->m_id, next_le->len, _len);
 
 				raft_apply (_self, 0, shard_state|TAG_SYS, sizeof (SHARD_STATE_INVALID_WLOG_MISMATCH), &SHARD_STATE_INVALID_WLOG_MISMATCH);
 				return NULL;
 			}
 			if (memcmp (next_le->data, _data, _len) != 0)
 			{
-				say_error ("%s: unrecoverable wlog error found for shard:"PRIu16" data mismatch", __func__, _self->id);
+				say_error ("%s: unrecoverable wlog error found for shard:%"PRIu16" data mismatch", __func__, _self->m_id);
 
 				raft_apply (_self, 0, shard_state|TAG_SYS, sizeof (SHARD_STATE_INVALID_WLOG_MISMATCH), &SHARD_STATE_INVALID_WLOG_MISMATCH);
 				return NULL;
@@ -1989,8 +1991,8 @@ raft_log_entry_append (Raft* _self, struct log_entry* _prev_le, int _state, i64 
 		//
 		if (next_le->term >= _term)
 		{
-			say_error ("%s: unrecoverable log error found for shard:"PRIu16" incompatible term local:%"PRIu64" remote:%"PRIu64,
-					   __func__, _self->id, next_le->term, _term);
+			say_error ("%s: unrecoverable log error found for shard:%"PRIu16" incompatible term local:%"PRIu64" remote:%"PRIu64,
+					   __func__, _self->m_id, next_le->term, _term);
 
 			raft_apply (_self, 0, shard_state|TAG_SYS, sizeof (SHARD_STATE_INVALID_WLOG_MISMATCH), &SHARD_STATE_INVALID_WLOG_MISMATCH);
 			return NULL;
@@ -2007,7 +2009,7 @@ raft_log_entry_append (Raft* _self, struct log_entry* _prev_le, int _state, i64 
 	//
 	// Здесь @a _prev_le должен совпадать с последней записью в логе
 	//
-	assert (_prev_le == TAILQ_LAST (_self->log, log_tailq));
+	assert (_prev_le == TAILQ_LAST (&_self->m_log, log_tailq));
 
 	//
 	// Добавляем новую запись в конец лога, сразу после @a _prev_le
@@ -2028,7 +2030,7 @@ raft_log_entry_persist (Raft* _self, struct log_entry* _le)
 {
 	assert (_self);
 	assert (_le);
-	assert (_le->tag&TAG_TYPE_MASK == TAG_WLOG);
+	assert ((_le->tag&TAG_TYPE_MASK) == TAG_WLOG);
 	assert (!(_le->state&LOG_ENTRY_PERSIST));
 	assert (_le == TAILQ_LAST (&_self->m_log, log_tailq));
 
@@ -2047,7 +2049,7 @@ raft_log_entry_persist (Raft* _self, struct log_entry* _le)
 	//
 	// Собственно запускаем сохранение записи в журнале с ожиданием результата
 	//
-	int result = raft_wlog_entry (_self->id, _le);
+	int result = raft_wlog_entry (_self, _le);
 
 	//
 	// Если запись успешно сохранена в журнале
@@ -2122,7 +2124,7 @@ raft_log_commit_to (Raft* _self, u64 _ssn)
 	// Нельзя подтверждать ранее уже подтверждённые записи, так
 	// как непонятен результат такой операции
 	//
-	assert (_self->commited->ssn < _ssn);
+	assert (_self->m_commited->ssn < _ssn);
 
 	//
 	// Идём по всему списку записей, начиная от следующей за последней
@@ -2234,7 +2236,7 @@ raft_log_find (struct Raft* _self, i64 _ssn)
 	//
 	// Начинаем с последней записи в нашем логе
 	//
-	struct log_entry* le = TAILQ_LAST (&_self->log, log_tailq);
+	struct log_entry* le = TAILQ_LAST (&_self->m_log, log_tailq);
 
 	//
 	// Ищем запись, которая максимально соответствует заданному
@@ -2292,7 +2294,7 @@ raft_append (Raft* _self, int _state, u64 _scn, u64 _prev_term, u64 _ssn, u64 _t
 	// То есть если мы нашли точку схождения лога лидера и нашего и наш лог может
 	// быть усечён до заданной записи (исключая её саму)
 	//
-	if (prev_le && (prev_le->term == _prev_term) && (prev_le->ssn >= _self->commited->ssn))
+	if (prev_le && (prev_le->term == _prev_term) && (prev_le->ssn >= _self->m_commited->ssn))
 	{
 		//
 		// Добавляем запись в наш лог (здесь же при необходимости будет выполнено
@@ -2385,7 +2387,7 @@ raft_append (Raft* _self, int _state, u64 _scn, u64 _prev_term, u64 _ssn, u64 _t
 	// нормально и логи сойдутся, если лидер перешлёт нам предыдущие записи
 	// из своего лога, о чём мы его и просим
 	//
-	else if (TAILQ_LAST (&_self->log, log_tailq)->ssn < (_ssn - 1))
+	else if (TAILQ_LAST (&_self->m_log, log_tailq)->ssn < (_ssn - 1))
 	{
 		result = 0;
 	}
@@ -2401,7 +2403,7 @@ raft_append (Raft* _self, int _state, u64 _scn, u64 _prev_term, u64 _ssn, u64 _t
 	//
 	else
 	{
-		say_error ("%s: unrecoverable wlog error found for shard:"PRIu16, __func__, _self->id);
+		say_error ("%s: unrecoverable wlog error found for shard:%"PRIu16, __func__, _self->m_id);
 
 		result = SHARD_STATE_INVALID_WLOG_MISMATCH;
 
@@ -2427,7 +2429,7 @@ raft_request_pull (Raft* _self, int _peer_idx)
 	assert (_self->m_cpeers[_peer_idx]);
 	assert (raft_quorum (_self) > 1);
 	assert (_peer_idx > 0);
-	assert (_peer_idx < (int)_self->m_peer_count);
+	assert (_peer_idx < (int)_self->m_peers_count);
 
 	//
 	// Формируем запрос на голосование
@@ -2444,12 +2446,13 @@ raft_request_pull (Raft* _self, int _peer_idx)
 	//
 	// Отправляем сообщение заданному фолловеру
 	//
-	iproto_mbox_send (&mbox, _self->m_peerd_c[_peer_id], &msg.header.iproto, NULL, 0);
+	iproto_mbox_send (&mbox, _self->m_cpeers[_peer_idx], &msg.header_iproto, NULL, 0);
 
 	//
 	// Ждём ответа от фолловера
 	//
-	struct raft_msg_reply* reply = raft_msg_reply_get (mbox_timedwait (mbox, 1, cfg.nop_hb_delay/3));
+	mbox_timedwait (&mbox, 1, cfg.nop_hb_delay/3);
+	struct raft_msg_reply* reply = raft_msg_reply_get (iproto_mbox_get (&mbox));
 
 	//
 	// Если получен ответ от инстанса из будущего, то становимся фолловером и
@@ -2504,12 +2507,13 @@ raft_log_entry_send (Raft* _self, int _peer_idx, struct log_entry* _le)
 	//
 	// Отправляем сообщение заданному фолловеру
 	//
-	iproto_mbox_send (&mbox, _self->m_cpeers[_peer_idx], &msg.header.iproto, &iov, 1);
+	iproto_mbox_send (&mbox, _self->m_cpeers[_peer_idx], &msg.header_iproto, &iov, 1);
 
 	//
 	// Ждём ответа от фолловера
 	//
-	struct raft_msg_reply* reply = raft_msg_reply_get (mbox_timedwait (mbox, 1, cfg.nop_hb_delay/3));
+	mbox_timedwait (&mbox, 1, cfg.nop_hb_delay/3);
+	struct raft_msg_reply* reply = raft_msg_reply_get (iproto_mbox_get (&mbox));
 
 	//
 	// Если получен ответ от инстанса из будущего, то становимся фолловером
@@ -2545,14 +2549,14 @@ raft_catchup (va_list _ap)
 	//
 	assert ((0 < peer_idx) && (peer_idx < self->m_peers_count));
 	assert (self->m_role == SHARD_ROLE_LEADER);
-	assert (self->m_cpeers[_peer_idx]);
+	assert (self->m_cpeers[peer_idx]);
 
 	struct log_entry* le = NULL;
 
 	//
 	// Устанавливаем себя как нить синхронизации данных с фолловером
 	//
-	self->catchup[peer_idx] = fiber;
+	self->m_catchup[peer_idx] = fiber;
 
 	//
 	// Отправляем наш лог на фолловер начиная с последней записи в нём
@@ -2824,7 +2828,8 @@ raft_wait_for_quorum (Raft* _self, struct iproto_mbox* _mbox, u8 _quorum, u8 _to
 			//
 			if (reply->header.cfg_peers_crc != cfg_peers_crc ())
 			{
-				say_warn ("%s: configuration mismatch, got %"PRIu32" instead %"PRIu32, reply->header.cfg_peers_crc, cfg_peers_crc ());
+				say_warn ("%s: configuration mismatch, got %"PRIu32" instead %"PRIu32, __func__,
+						  reply->header.cfg_peers_crc, cfg_peers_crc ());
 			}
 			//
 			// Если конфигурации совпадают, то запускаем синхронизацию логов
@@ -2840,7 +2845,7 @@ raft_wait_for_quorum (Raft* _self, struct iproto_mbox* _mbox, u8 _quorum, u8 _to
 				// Запускаем нить синхронизации нашего лога и лога фолловера, который
 				// не смог добавить запись, если она ещё не запущена
 				//
-				if ((peer_idx > 0) && (peer_idx < _self->m_peer_count) && !_self->catchup[peer_idx])
+				if ((peer_idx > 0) && (peer_idx < _self->m_peers_count) && !_self->m_catchup[peer_idx])
 					fiber_create ("raft/catchup", raft_catchup, _self, peer_idx);
 			}
 		}
@@ -3005,7 +3010,7 @@ raft_log_entry_commit (Raft* _self, struct log_entry* _le)
 		if (_le->ssn <= _self->m_commited->ssn)
 		{
 			say_warn ("%s: commit entry with ssn:%"PRIu64" by followed entry with ssn:%"PRIu64, __func__,
-					  _le->ssn, _self->commited->ssn);
+					  _le->ssn, _self->m_commited->ssn);
 
 			return true;
 		}
@@ -3255,7 +3260,7 @@ raft_check_leader (va_list _ap)
 		// фолловера и завершаемся, raft_as_follower запустит новую
 		// нить при необходимости
 		//
-		say_info ("%s: can't distribute and apply new configuration on followers for shard:"%PRIu16", fallback into follower mode",
+		say_info ("%s: can't distribute and apply new configuration on followers for shard:%"PRIu16", fallback into follower mode",
 				  __func__, self->m_id);
 		raft_as_follower (self, self->m_term);
 		assert (self->m_check_leader != fiber);
@@ -3300,7 +3305,7 @@ raft_load_from (va_list _ap)
 	// Особенно это важно при старте шарда, при котором ещё ничего
 	// не настроено и нужно эту настройку запустить
 	//
-	u8 peer = va_arg (_ap, u8);
+	u8 peer = (u8)va_arg (_ap, int);
 	assert (peer > 0);
 
 	//
@@ -3346,11 +3351,11 @@ raft_load_from (va_list _ap)
 		//
 		// Параметры соединения с feeder'ом инстанса
 		//
-		const struct sockaddr_in* wal_feeder = peer_addr (cfg_peer_name (peer), PORT_WAL_FEEDER);
+		const struct sockaddr_in* wal_feeder = peer_addr ((const char*)cfg_peer_name (peer), PORT_WAL_FEEDER);
 		if (!wal_feeder)
 		{
 			say_error ("%s: can't resolve peer with id %"PRIu8" and name '%s'", __func__,
-					   peer, cfg_peer_name (peer));
+					   peer, (const char*)cfg_peer_name (peer));
 			break;
 		}
 
@@ -3373,7 +3378,7 @@ raft_load_from (va_list _ap)
 		// нерабочее состояние, так как не смогли до конца восстановить
 		// актуальное состояние шарда
 		//
-		if ([self->m_reader load:self timeout:cfg.wal_feeder_keepalive_timeout] == 0)
+		if ([self->m_reader load:self timeout:cfg.wal_feeder_write_timeout] == 0)
 		{
 			say_error ("shard[%"PRIu16"]: abort loading", self->m_id);
 
@@ -3464,7 +3469,7 @@ raft_check_request (Raft* _self, struct raft_msg_header* _mhd)
 	//
 	// Проверяем заголовок сообщения
 	//
-	if (!raft_msg_header_is_valid (_hdr))
+	if (!raft_msg_header_is_valid (_mhd))
 		return SHARD_STATE_RETRY_LATER;
 
 	//
@@ -3481,7 +3486,7 @@ raft_check_request (Raft* _self, struct raft_msg_header* _mhd)
 	//
 	if (_mhd->cfg_peers_crc != cfg_peers_crc ())
 	{
-		say_warn ("%s: ignore request from leader with incompatible cfg.peer configuration");
+		say_warn ("%s: ignore request from leader with incompatible cfg.peer configuration", __func__);
 		return SHARD_STATE_RETRY_LATER;
 	}
 
@@ -3491,7 +3496,7 @@ raft_check_request (Raft* _self, struct raft_msg_header* _mhd)
 	//
 	if (raft_quorum (_self) == 0)
 	{
-		say_info ("%s: ignore request from leader with incompatible instance configuration");
+		say_info ("%s: ignore request from leader with incompatible instance configuration", __func__);
 		return SHARD_STATE_RETRY_LATER;
 	}
 
@@ -3523,7 +3528,7 @@ raft_vote_cb (struct netmsg_head* _wbuf, struct iproto* _msg)
 	//
 	// Запросы о голосовании в режиме POR игнорируем
 	//
-	if (raft_quorum (_self) == 1)
+	if (raft_quorum (self) == 1)
 	{
 		raft_reply (self, _wbuf, _msg, SHARD_STATE_RETRY_LATER);
 		return;
@@ -3560,7 +3565,7 @@ raft_vote_cb (struct netmsg_head* _wbuf, struct iproto* _msg)
 	// нас и запустил новый выборный цикл (это сработает даже если до этого
 	// мы были лидером предыдущего выборного цикла)
 	//
-	assert (self->term < req->header.term);
+	assert (self->m_term < msg->header.term);
 
 	//
 	// Последняя запись в нашем логе
@@ -3630,7 +3635,7 @@ raft_append_cb (struct netmsg_head* _wbuf, struct iproto* _msg)
 	// когда мы сами считаем себя лидером, то это ошибка реализации
 	// протокола
 	//
-	assert (!((_self->m_role == SHARD_ROLE_LEADER) && (_self->m_term == msg->header.term)));
+	assert (!((self->m_role == SHARD_ROLE_LEADER) && (self->m_term == msg->header.term)));
 
 	//
 	// Проверяем запрос на соответствие нашему состоянию
@@ -3645,7 +3650,7 @@ raft_append_cb (struct netmsg_head* _wbuf, struct iproto* _msg)
 	//
 	// Запросы на добавление записей в режиме POR игнорируем
 	//
-	if (raft_quorum (_self) == 1)
+	if (raft_quorum (self) == 1)
 	{
 		raft_reply (self, _wbuf, _msg, SHARD_STATE_RETRY_LATER);
 		return;
@@ -3731,7 +3736,7 @@ raft_pull_cb (struct netmsg_head* _wbuf, struct iproto* _msg)
 	// Запускаем нить синхронизации для синхронизации с тем инстансом,
 	// который прислал запрос
 	//
-	fiber_create ("raft/load_from", raft_load_from, self, msg->header.peer);
+	fiber_create ("raft/load_from", raft_load_from, self, (int)msg->header.peer);
 
 	//
 	// Возвращаем статус, но здесь по сути без разницы, что возвращать,
@@ -3742,7 +3747,7 @@ raft_pull_cb (struct netmsg_head* _wbuf, struct iproto* _msg)
 }
 
 -(Raft*)
-init_with_id:(int)_id sop:(const struct shard_op*)_sop
+init_with_id:(u16)_id sop:(const struct shard_op*)_sop
 {
 	[super init];
 
@@ -3856,7 +3861,7 @@ init_with_id:(int)_id sop:(const struct shard_op*)_sop
 	//
 	// Создаём объект внутреннего состояния
 	//
-	m_executor = module (_sop->data + 1)->create (self);
+	m_executor = module ((const char*)(_sop->data + 1))->create (self);
 	//
 	// ... и сразу переводим шард в режим начальной загрузки данных,
 	// если мы находимся в валидном состоянии
@@ -3907,7 +3912,7 @@ free
 	{
 		struct log_entry* le;
 		struct log_entry* tmp;
-		TAILQ_FOREACH_SAFE (le, &_self->log, link, tmp)
+		TAILQ_FOREACH_SAFE (le, &m_log, link, tmp)
 		{
 			//
 			// Здесь у записи не должно быть ждущей нити, она должна была так или
@@ -3918,14 +3923,14 @@ free
 			//
 			// Безусловно удаляем запись из головы лога, так как чистим память
 			//
-			raft_log_entry_discard (_self, le, LOG_ENTRY_HEAD);
+			raft_log_entry_discard (self, le, LOG_ENTRY_HEAD);
 		}
 	}
 
 	//
 	// Удаляем объект состояния шарда
 	//
-	[executor free];
+	[m_executor free];
 
 	//
 	// Окончательно вычищаем себя из памяти
@@ -3938,7 +3943,7 @@ recover_row:(const struct row_v14*)_row source:(int)_source
 {
 	assert_row (_row);
 	assert ((_source = SHARD_ROW_LOCAL) || (_source == SHARD_ROW_REMOTE));
-	assert ((_row->shard_id == m_id) || (_row->tag == wlog_cut|TAG_SYS));
+	assert ((_row->shard_id == m_id) || (_row->tag == (wlog_cut|TAG_SYS)));
 	assert (m_executor);
 
 	//
@@ -3949,7 +3954,7 @@ recover_row:(const struct row_v14*)_row source:(int)_source
 	// ожидать подтверждения полномочий от лидера мы будем только после
 	// завершения загрузки данных
 	//
-	raft_deadline_update (_self);
+	raft_deadline_update (self);
 
 	//
 	// Проверяем текущее состояние шарда
@@ -4029,17 +4034,17 @@ recover_row:(const struct row_v14*)_row source:(int)_source
 		//
 		// Грузим шард из локального снапшота
 		//
-		if ((_row->tag&TAG_TYPE_MASK == TAG_SNAP) && (_source == SHARD_ROW_LOCAL))
+		if (((_row->tag&TAG_TYPE_MASK) == TAG_SNAP) && (_source == SHARD_ROW_LOCAL))
 			raft_apply (self, 0, shard_state|TAG_SYS, sizeof (SHARD_STATE_LOCAL_SNAP), &SHARD_STATE_LOCAL_SNAP);
 		//
 		// Грузим шард из снапшота другого инстанса
 		//
-		else if ((_row->tag&TAG_TYPE_MASK == TAG_SNAP) && (_source == SHARD_ROW_REMOTE))
+		else if (((_row->tag&TAG_TYPE_MASK) == TAG_SNAP) && (_source == SHARD_ROW_REMOTE))
 			raft_apply (self, 0, shard_state|TAG_SYS, sizeof (SHARD_STATE_REMOTE_SNAP), &SHARD_STATE_REMOTE_SNAP);
 		//
 		// Грузим шард из локального журнала
 		//
-		else if ((_row->tag&TAG_TYPE_MASK == TAG_WLOG) && (_source == SHARD_ROW_LOCAL))
+		else if (((_row->tag&TAG_TYPE_MASK) == TAG_WLOG) && (_source == SHARD_ROW_LOCAL))
 			raft_apply (self, 0, shard_state|TAG_SYS, sizeof (SHARD_STATE_LOCAL_WLOG), &SHARD_STATE_LOCAL_WLOG);
 		//
 		// Грузим шард из журнала другого инстанса
@@ -4051,7 +4056,7 @@ recover_row:(const struct row_v14*)_row source:(int)_source
 	//
 	// Если это запись из журнала
 	//
-	if (_row->tag&TAG_TYPE_MASK == TAG_WLOG)
+	if ((_row->tag&TAG_TYPE_MASK) == TAG_WLOG)
 	{
 		//
 		// Если мы находились в состоянии загрузки снапшота
@@ -4082,13 +4087,13 @@ recover_row:(const struct row_v14*)_row source:(int)_source
 	// Это первая запись о создании шарда, ничего не делаем, всё, что надо, мы
 	// уже сделали ранее
 	//
-	if (_row->tag&TAG_MASK == shard_create)
-		return row;
+	if ((_row->tag&TAG_MASK) == shard_create)
+		return _row;
 
 	//
 	// Завершена загрузка шарда из снапшота
 	//
-	if (_row->tag == shard_final|TAG_SNAP)
+	if (_row->tag == (shard_final|TAG_SNAP))
 	{
 		assert ((state == SHARD_STATE_LOCAL_SNAP) || (state == SHARD_STATE_REMOTE_SNAP));
 
@@ -4113,7 +4118,7 @@ recover_row:(const struct row_v14*)_row source:(int)_source
 	// данным (при больших объёмах данных, например, в Box это может ускорить
 	// работу по построению вторичных индексов и началу работы)
 	//
-	if ((row->tag == wlog_cut|TAG_SYS))
+	if ((_row->tag == (wlog_cut|TAG_SYS)))
 	{
 		//
 		// Чтобы не дёргать шард на каждый приход wlog_cut|TAG_SYS от журнала
@@ -4135,7 +4140,7 @@ recover_row:(const struct row_v14*)_row source:(int)_source
 	// каком режиме работы мы находимся. Если надо, то всё будет потом сохранено
 	// администратором явным сбросом локального снапшота
 	//
-	if (_row->tag&TAG_TYPE_MASK == TAG_SNAP)
+	if ((_row->tag&TAG_TYPE_MASK) == TAG_SNAP)
 	{
 		raft_apply (self, _row->ssn, _row->tag, _row->len, _row->data);
 		return _row;
@@ -4144,7 +4149,7 @@ recover_row:(const struct row_v14*)_row source:(int)_source
 	//
 	// Обрабатываем запись о голосовании
 	//
-	if (_row->tag == shard_vote|TAG_WLOG)
+	if (_row->tag == (shard_vote|TAG_WLOG))
 	{
 		//
 		// Если мы находимся в режиме @a RCVR_MODE_HOT_STANDBY_LOCAL
@@ -4162,13 +4167,17 @@ recover_row:(const struct row_v14*)_row source:(int)_source
 		// записи завершаем, так как данный инстанс в таком режиме никакого участия
 		// в "жизни" шарда не принимает
 		//
+		// (void*) для _row в pack_append используется для отключения квалификатора
+		// const. В данном случае это допустимо, так как дополнительных данных к
+		// записи не добавляется, а следовательно запись не меняется
+		//
 		if ((rcvr_mode () == RCVR_MODE_HOT_STANDBY) && (_source == SHARD_ROW_REMOTE))
 		{
 			assert (rcvr_wlog ());
 
-			wlog_pack pack;
+			struct wlog_pack pack;
 			[rcvr_wlog () pack_prepare:&pack];
-			[rcvr_wlog () pack_append:&pack row:_row];
+			[rcvr_wlog () pack_append:&pack row:(void*)_row];
 			const struct wlog_reply* reply = [rcvr_wlog () pack_submit:&pack];
 
 			//
@@ -4184,7 +4193,7 @@ recover_row:(const struct row_v14*)_row source:(int)_source
 		//
 		// Здесь должна быть запись из журнала
 		//
-		assert (_row->tag&TAG_TYPE_MASK == TAG_WLOG);
+		assert ((_row->tag&TAG_TYPE_MASK) == TAG_WLOG);
 
 		//
 		// Для нормального режима работы мы должны обработать данные о голосовании
@@ -4231,8 +4240,8 @@ recover_row:(const struct row_v14*)_row source:(int)_source
 				// При этом свою роль не меняем, остаёмся в режиме фолловера до
 				// конца загрузки, когда пойдёт финализация состояния
 				//
-				_self->m_term      = term;
-				_self->m_voted_for = vote;
+				m_term      = term;
+				m_voted_for = vote;
 			}
 		}
 
@@ -4245,7 +4254,7 @@ recover_row:(const struct row_v14*)_row source:(int)_source
 	//
 	// Здесь могут быть только записи журнала
 	//
-	assert (_row->tag&TAG_TYPE_MASK == TAG_WLOG);
+	assert ((_row->tag&TAG_TYPE_MASK) == TAG_WLOG);
 	struct tbuf data = TBUF (_row->data, _row->len, NULL);
 
 	//
@@ -4265,11 +4274,11 @@ recover_row:(const struct row_v14*)_row source:(int)_source
 	// Так же здесь будут применены к состоянию шарда все полученные ранее записи с
 	// @a ssn меньшим или равным, чем @a _row->scn
 	//
-	if (raft_append (_self, ((_source == SHARD_ROW_LOCAL) ? LOG_ENTRY_PERSIST : 0)|LOG_ENTRY_AUTO_APPLY,
+	if (raft_append (self, ((_source == SHARD_ROW_LOCAL) ? LOG_ENTRY_PERSIST : 0)|LOG_ENTRY_AUTO_APPLY,
 					 _row->scn, prev_term, _row->ssn, term, _row->tag, tbuf_len (&data), data.ptr) != 1)
 	{
 		struct tbuf out = TBUF (NULL, 0, fiber->pool);
-		[m_executor print:(tbuf_len (&data)) data:data.ptr into:&out];
+		[m_executor print:_row->tag len:tbuf_len (&data) data:data.ptr into:&out];
 
 		say_error ("failed row for shard:%"PRIu16" with lsn:%"PRIu64" scn:%"PRIu64" ssn:%"PRIu64" tag:%s and data: %.*s\n",
 				   _row->shard_id, _row->lsn, _row->scn, _row->ssn, xlog_tag_to_a (_row->tag, NULL),
@@ -4298,6 +4307,14 @@ recover_row:(const struct row_v14*)_row source:(int)_source
 id
 {
 	return m_id;
+}
+
+-(u64)
+lsn
+{
+	assert (m_commited);
+
+	return m_commited->lsn;
 }
 
 -(u64)
@@ -4332,21 +4349,21 @@ sop:(u32)_peers_crc
 	assert (m_commited);
 
 	return sop_alloc (m_mode, m_commited->prev_term, m_commited->ssn, m_commited->term, m_run_crc,
-						 _peers_crc, [m_executor name], m_peers_count, m_peers, fiber->pool);
+						 _peers_crc, (const u8*)[m_executor module], m_peers_count, m_peers, fiber->pool);
 }
 
 -(u64)
 submit:(u16)_tag len:(u32)_len data:(const void*)_data
 {
-	assert (_tag&TAG_TYPE_MASK != TAG_SYS);
-	assert (((_tag&TAG_TYPE_MASK == TAG_WLOG) && rcvr_wlog ()) || ((_tag&TAG_TYPE_MASK == TAG_SNAP) && self->m_snap));
-	assert (self->role == SHARD_ROLE_LEADER);
+	assert ((_tag&TAG_TYPE_MASK) != TAG_SYS);
+	assert ((((_tag&TAG_TYPE_MASK) == TAG_WLOG) && rcvr_wlog ()) || (((_tag&TAG_TYPE_MASK) == TAG_SNAP) && m_snap));
+	assert (m_role == SHARD_ROLE_LEADER);
 	assert (fiber->wake_link.tqe_prev == NULL);
 
 	//
 	// Если это запись в журнале
 	//
-	if (_tag&TAG_TYPE_MASK == TAG_WLOG)
+	if ((_tag&TAG_TYPE_MASK) == TAG_WLOG)
 	{
 		//
 		// Последняя запись в логе
@@ -4359,8 +4376,8 @@ submit:(u16)_tag len:(u32)_len data:(const void*)_data
 		// Флаг автоматического подтверждения не ставим, так как вызывающий код
 		// сам применит данную запись к состоянию шарда при её успешном добавлении
 		//
-		struct log_entry *le = raft_log_entry_alloc (self, 0, self->commited->ssn, last_le->term, last_le->ssn + 1,
-													 self->term, _tag, _len, _data);
+		struct log_entry *le = raft_log_entry_alloc (self, 0, m_commited->ssn, last_le->term, last_le->ssn + 1,
+													 m_term, _tag, _len, _data);
 
 		//
 		// Результат подтверждения записи кворумом
@@ -4414,12 +4431,12 @@ submit_and_apply_sop:(struct shard_op*)_sop
 	u64 ssn_sop = 0;
 	u64 ssn_nop = 0;
 
-	u8 nop[2] = {0};
+	u8 data[2] = {0};
 
 	//
 	// Сабмитим новую конфигурацию
 	//
-	if ((ssn_sop = [self submit:shard_alter|TAG_WLOG len:(sop_size (sop)) data:sop]) > 0)
+	if ((ssn_sop = [self submit:shard_alter|TAG_WLOG len:sop_size (_sop) data:_sop]) > 0)
 	{
 		//
 		// Сабмитим NOP, чтобы новая конфигурация применилась на всех инстансах
@@ -4439,7 +4456,7 @@ submit_and_apply_sop:(struct shard_op*)_sop
 		//             на всех доступных инстансах, только тогда он может сложить
 		//             с себя полномочия окончательно
 		//
-		ssn_nop = [self submit:nop|TAG_WLOG len:(sizeof (nop)) data:nop];
+		ssn_nop = [self submit:nop|TAG_WLOG len:sizeof (data) data:data];
 	}
 
 	//
@@ -4455,7 +4472,7 @@ submit_and_apply_sop:(struct shard_op*)_sop
 	//        новой конфигурации, что с ними будет?
 	//
 	if (ssn_sop > 0)
-		raft_apply (self, ssn_sop, shard_alter|TAG_WLOG, sop_size (_sop), sop);
+		raft_apply (self, ssn_sop, shard_alter|TAG_WLOG, sop_size (_sop), _sop);
 
 	//
 	// NOP тоже надо применить, так как это означает в том числе расчёт контрольных
@@ -4463,7 +4480,7 @@ submit_and_apply_sop:(struct shard_op*)_sop
 	// submit этого не делает
 	//
 	if (ssn_nop > 0)
-		raft_apply (self, ssn_nop, nop|TAG_WLOG, sizeof (nop), nop);
+		raft_apply (self, ssn_nop, nop|TAG_WLOG, sizeof (data), data);
 
 	//
 	// FIXME: если конфигурация успешно применена в режиме POR, то по идее для
@@ -4485,7 +4502,7 @@ submit_and_apply_run_crc
 	//
 	// Буфер для создания записи о конрольной сумме в журнале
 	//
-	struct tbuf buf = TBUF (0, NULL, fiber->pool);
+	struct tbuf buf = TBUF (NULL, 0, fiber->pool);
 
 	//
 	// Сразу резервируем нужный объём памяти, чтобы лишний раз её
@@ -4515,14 +4532,14 @@ submit_and_apply_run_crc
 	//
 	// Сохраняем запись в журнале
 	//
-	u64 ssn = [self submit:run_crc|TAG_WLOG len:tbuf_len (buf) data:buf.ptr];
+	u64 ssn = [self submit:run_crc|TAG_WLOG len:tbuf_len (&buf) data:buf.ptr];
 
 	//
 	// Если запись успешно сохранена и подтверждена, то её необходимо
 	// применить к шарду, так как submit этого не делает
 	//
 	if (ssn > 0)
-		raft_apply (self, ssn, run_crc|TAG_WLOG, tbuf_len (buf), buf.ptr);
+		raft_apply (self, ssn, run_crc|TAG_WLOG, tbuf_len (&buf), buf.ptr);
 
 	return ssn;
 }
@@ -4537,7 +4554,7 @@ snapshot:(XLog*)_snap ssn:(u64)_ssn;
 	//
 	// @a scn шарда
 	//
-	u64 scn = [seld scn];
+	u64 scn = [self scn];
 	//
 	// Если шард "отсутствует", то ничего не сохраняем, но и ошибки не выдаём,
 	// он просто будет пропущен
@@ -4598,7 +4615,7 @@ snapshot:(XLog*)_snap ssn:(u64)_ssn;
 info:(struct tbuf*)_buf
 {
 	tbuf_printf (_buf, "SCN:%"PRIu64", MODE:%s, MODULE:%s", m_commited->ssn,
-				 (m_mode == SHARD_MODE_RAFT) ? "RAFT" : "POR", [m_executor name]);
+				 (m_mode == SHARD_MODE_RAFT) ? "RAFT" : "POR", [m_executor module]);
 
 	tbuf_printf (_buf, ", PEERS: [");
 	for (u8 i = 0; i < m_peers_count; ++i)
@@ -4619,7 +4636,7 @@ run
 	// цикл обработки событий
 	//
 	if (rcvr_mode () == RCVR_MODE_NORMAL)
-		fiber_create ("raft/load_from", raft_load_from, self, m_peers[0]);
+		fiber_create ("raft/load_from", raft_load_from, self, (int)m_peers[0]);
 
 	//
 	// В режиме работы RCVR_MODE_HOT_STANDBY_LOCAL сообщение о том, что локальных
@@ -4643,17 +4660,17 @@ stop
 	//
 	// Если мы получали данные с лидера, то останавливаем загрузку
 	//
-	raft_reader_stop (_self);
+	raft_reader_stop (self);
 
 	//
 	// Останавливаем нить слежения за лидером
 	//
-	raft_check_leader_stop (_self);
+	raft_check_leader_stop (self);
 
 	//
 	// Останавливаем нить загрузки
 	//
-	raft_load_from_stop (_self);
+	raft_load_from_stop (self);
 
 	//
 	// Закрываем все соединения без их переустановки

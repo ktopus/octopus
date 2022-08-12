@@ -307,6 +307,11 @@ static const int SHARD_ROW_REMOTE = 1;
  */
 @protocol XLogReader<Unknown>
 	/**
+	 * @brief Локальный серийный номер последней прочитанной записи
+	 */
+	-(u64) lsn;
+
+	/**
 	 * @brief Класс источника записей (@a *LOCAL или @a *REMOTE)
 	 */
 	-(int) source;

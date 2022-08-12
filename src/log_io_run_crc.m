@@ -25,7 +25,7 @@ run_crc_calc (u32* _crc, u32 _len, const void* _data)
 }
 
 void
-run_crc_record (run_crc_log *_run_crc_log, struct run_crc_entry _entry)
+run_crc_record (struct run_crc_log *_run_crc_log, struct run_crc_entry _entry)
 {
 	say_debug ("save crc_hist SCN:%"PRIi64" CRC:0x%08x", _entry.ssn, _entry.value);
 
@@ -33,7 +33,7 @@ run_crc_record (run_crc_log *_run_crc_log, struct run_crc_entry _entry)
 }
 
 void
-run_crc_verify (run_crc_log *_run_crc_log, u32 _len, const void *_data)
+run_crc_verify (struct run_crc_log *_run_crc_log, u32 _len, const void *_data)
 {
 	assert (_run_crc_log);
 
@@ -49,7 +49,7 @@ run_crc_verify (run_crc_log *_run_crc_log, u32 _len, const void *_data)
 	//
 	// Читать будем из буфера, так удобнее
 	//
-	struct tbuf b = TBUF (_len, _data, NULL);
+	struct tbuf b = TBUF (_data, _len, NULL);
 
 	//
 	// Загружаем из буфера @a scn записи, до которой расчитана данная
@@ -110,13 +110,13 @@ run_crc_verify (run_crc_log *_run_crc_log, u32 _len, const void *_data)
 }
 
 ev_tstamp
-run_crc_lag (run_crc_log *_run_crc_log)
+run_crc_lag (struct run_crc_log *_run_crc_log)
 {
 	return ev_now () - _run_crc_log->verify_tstamp;
 }
 
 const char*
-run_crc_status (run_crc_log *_run_crc_log)
+run_crc_status (struct run_crc_log *_run_crc_log)
 {
 	if (_run_crc_log->mismatch)
 		return "LOG_CRC_MISMATCH";

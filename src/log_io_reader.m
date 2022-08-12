@@ -13,6 +13,8 @@
 #import <fiber.h>
 #import <pickle.h>
 
+#include <third_party/crc32.h>
+
 #import <log_io_reader.h>
 
 @implementation XLogReader
@@ -37,8 +39,6 @@ reader_set (XLogReader* _self, u64 _lsn, u64 _scn, u64 _ssn, u16 _tag, u16 _sid)
 	//
 	if ((_sid < MAX_SHARDS) && (_self->m_scns[_sid] < _scn))
 		_self->m_scns[_sid] = _scn;
-
-	return _self;
 }
 
 /**
@@ -53,8 +53,6 @@ reader_fp_set (XLogReader* _self, u64 _lsn, u64 _ssn, u16 _sid)
 	_self->m_fp_lsn = _lsn;
 	_self->m_fp_ssn = _ssn;
 	_self->m_fp_sid = _sid;
-
-	return _self;
 }
 
 static inline u64
@@ -71,7 +69,7 @@ reader_scn (XLogReader* _self, u16 _sid)
 	assert (_self);
 	assert (_sid < MAX_SHARDS);
 
-	return _self->m_scn[_sid];
+	return _self->m_scns[_sid];
 }
 
 static inline u64
@@ -136,7 +134,7 @@ reader_load_begin (XLogReader* _self)
 	[_self retain];
 	[_self load_begin];
 
-	self->m_loading = true;
+	_self->m_loading = true;
 }
 
 /**
@@ -217,7 +215,7 @@ reader_load (XLogReader* _self, id<RecoverRow> _recovr, ev_tstamp _timeout)
 	// Пока не получена запись с тэгом wlog_cut|TAG_SYS
 	//
 	const struct row_v14* row = NULL;
-	while (!row || (row->tag != wlog_cut|TAG_SYS))
+	while (!row || (row->tag != (wlog_cut|TAG_SYS)))
 	{
 		//
 		// Принимаем данные, пока не будет получена хотя бы одна полная запись
@@ -303,9 +301,7 @@ reader_load (XLogReader* _self, id<RecoverRow> _recovr, ev_tstamp _timeout)
 				//       получается замороченной, а данный код всё равно будет исполняться
 				//       очень редко
 				//
-				u8 peers[1] = { cfg_peer_id (cfg.hostname) };
-				if (peers[0] == 0)
-					panic ("%s: can't resolve cfg.hostname '%s' into id by cfg.peer, check configuration ...", __func__, cfg.hostname);
+				u8 peers[1] = { cfg_hostname_id () };
 
 				//
 				// Конфигурация шарда в независимом от конфигурации инстанса формате,
@@ -313,7 +309,7 @@ reader_load (XLogReader* _self, id<RecoverRow> _recovr, ev_tstamp _timeout)
 				// POR очевиден, так как только такой режим и поддерживается в версии
 				// до 12-ой
 				//
-				struct shard_op* sop = sop_alloc (SHARD_MODE_POR, 0, 0, 0, 0, 0, module (NULL)->name, 1, &peers, fiber->pool);
+				struct shard_op* sop = sop_alloc (SHARD_MODE_POR, 0, 0, 0, 0, 0, (const u8*)module (NULL)->name, 1, peers, fiber->pool);
 
 				//
 				// Генерируем запись о создании шарда
@@ -342,9 +338,9 @@ reader_load (XLogReader* _self, id<RecoverRow> _recovr, ev_tstamp _timeout)
 				// по @a ssn, @a scn и @a sid
 				//
 				if ((reader_fp_ssn (_self) < row_shard->ssn) &&
-						(reader_scn (_self, row_shard->shard_id) <= row_shard->scn)
+						(reader_scn (_self, row_shard->shard_id) <= row_shard->scn) &&
 						((reader_fp_sid (_self) == SHARD_ID_UNDEFINED) ||
-						 (row->shard_id == reader_fp_sid (_self))))
+						 (row_shard->shard_id == reader_fp_sid (_self))))
 				{
 					if (!reader_recover_row (_self, _recovr, row_shard))
 						return 0;
@@ -371,8 +367,8 @@ reader_load (XLogReader* _self, id<RecoverRow> _recovr, ev_tstamp _timeout)
 			// здесь он установлен корректно и его можно использовать для генерации
 			// @a ssn виртуальных финальных записей снапшота
 			//
-			if (([_self version:-1] < g_version_12) && (reader_tag (_self)&TAG_TYPE_MASK == TAG_SNAP) &&
-					(row->tag&TAG_TYPE_MASK != TAG_SNAP))
+			if (([_self version:-1] < g_version_12) && ((reader_tag (_self)&TAG_TYPE_MASK) == TAG_SNAP) &&
+					((row->tag&TAG_TYPE_MASK) != TAG_SNAP))
 			{
 				//
 				// Генерируем запись о завершении шарда
@@ -402,9 +398,9 @@ reader_load (XLogReader* _self, id<RecoverRow> _recovr, ev_tstamp _timeout)
 				// по @a ssn, @a scn и @a sid
 				//
 				if ((reader_fp_ssn (_self) < row_shard->ssn) &&
-						(reader_scn (_self, row_shard->shard_id) <= row_shard->scn)
+						(reader_scn (_self, row_shard->shard_id) <= row_shard->scn) &&
 						((reader_fp_sid (_self) == SHARD_ID_UNDEFINED) ||
-						 (row->shard_id == reader_fp_sid (_self))))
+						 (row_shard->shard_id == reader_fp_sid (_self))))
 				{
 					if (!reader_recover_row (_self, _recovr, row_shard))
 						return 0;
@@ -469,7 +465,7 @@ reader_load (XLogReader* _self, id<RecoverRow> _recovr, ev_tstamp _timeout)
 			//          загрузки от завершения по wlog_cut|TAG_SYS и реализовать
 			//          собственную стратегию рассылки управляющих сообщений
 			//
-			if (row->tag == wlog_cut|TAG_SYS)
+			if (row->tag == (wlog_cut|TAG_SYS))
 				break;
 
 			//
@@ -477,7 +473,7 @@ reader_load (XLogReader* _self, id<RecoverRow> _recovr, ev_tstamp _timeout)
 			//
 			// Трэчить записи TAG_SYS не нужно, они идут помимо счётчиков
 			//
-			if (row->tag == nop|TAG_SYS)
+			if (row->tag == (nop|TAG_SYS))
 				continue;
 
 			//
@@ -664,7 +660,7 @@ _reader_hot_standby (va_list _ap)
 		// собой непрерывный поток данных снапшота/журнала, изредко перемежаемый
 		// управляющими записями wlog_cut|TAG_SYS
 		//
-		if (![_recovr recover_row:_row source:[_self source]] || !_self->m_loading)
+		if (![recovr recover_row:control_row (SHARD_ID_UNDEFINED, wlog_cut|TAG_SYS, 0, NULL, fiber->pool) source:[reader source]] || !reader->m_loading)
 			break;
 
 		//
@@ -714,7 +710,7 @@ init
 	m_fp_sid = SHARD_ID_UNDEFINED;
 
 	m_loading     = false;
-	m_not_standby = nil;
+	m_hot_standby = nil;
 
 	return self;
 }
@@ -723,7 +719,7 @@ init
 free
 {
 	assert (!m_loading);
-	assert (!m_hot_snandby);
+	assert (!m_hot_standby);
 
 	return [super free];
 }
@@ -759,6 +755,12 @@ fetch
 {
 	panic ("must be reimplemented in subclass");
 	return NULL;
+}
+
+-(u64)
+lsn
+{
+	return m_lsn;
 }
 
 -(int)
@@ -876,7 +878,7 @@ reader_local_gap (XLogReaderLocal* _self, struct row_v14* _row)
 	if (_row && cfg.panic_on_lsn_gap)
 	{
 		u16 tag_type = _row->tag&TAG_TYPE_MASK;
-		u16 lsn      = reader_lsn (_self);
+		u64 lsn      = reader_lsn (_self);
 
 		if (lsn > 0)
 		{
@@ -886,7 +888,7 @@ reader_local_gap (XLogReaderLocal* _self, struct row_v14* _row)
 				// Проверяем @a lsn только для последовательности записей в журнале.
 				// При переходе со снапшота на журнал @a lsn может иметь "откат"
 				//
-				if ((reader_tag (_self)&TAG_TYPE_MASK == TAG_WLOG) && (_row->lsn != (lsn + 1)))
+				if (((reader_tag (_self)&TAG_TYPE_MASK) == TAG_WLOG) && (_row->lsn != (lsn + 1)))
 					panic ("%s: wlog gap in lsn found %"PRIu64" -> %"PRIu64, __func__, lsn, _row->lsn);
 			}
 
@@ -895,7 +897,7 @@ reader_local_gap (XLogReaderLocal* _self, struct row_v14* _row)
 				//
 				// Проверку делаем только для последовательности записей в снапшоте
 				//
-				if (reader_tag (_self)&TAG_TYPE_MASK == TAG_SNAP)
+				if ((reader_tag (_self)&TAG_TYPE_MASK) == TAG_SNAP)
 				{
 					if (_row->lsn != reader_lsn (_self))
 						panic ("%s: snap gap in lsn found %"PRIu64" -> %"PRIu64, __func__, lsn, _row->lsn);
@@ -934,7 +936,7 @@ reader_local_xlog_follow_cb (ev_stat* _stat, int)
 	resume ((Fiber*)_stat->data, _stat);
 }
 
--(id<XLogReader>)
+-(XLogReaderLocal*)
 init_snap_with_lsn:(u64)_lsn shard:(u16)_sid ssn:(u64)_ssn
 {
 	assert ((_sid < MAX_SHARDS) || (_sid == SHARD_ID_UNDEFINED));
@@ -991,7 +993,7 @@ init_snap_with_lsn:(u64)_lsn shard:(u16)_sid ssn:(u64)_ssn
 	return self;
 }
 
--(id<XLogReader>)
+-(XLogReaderLocal*)
 init_wlog_with_lsn:(u64)_lsn shard:(u16)_sid
 {
 	assert (_lsn > 0);
@@ -1041,7 +1043,7 @@ init_wlog_with_lsn:(u64)_lsn shard:(u16)_sid
 	return self;
 }
 
--(id<XLogReader>)
+-(XLogReaderLocal*)
 init_wlog_with_scn:(u64)_scn shard:(u16)_sid
 {
 	assert (_scn > 0);
@@ -1110,7 +1112,7 @@ free
 {
 	reader_local_xlog_close (self);
 
-	[super free];
+	return [super free];
 }
 
 -(u32)
@@ -1163,7 +1165,7 @@ recv:(ev_tstamp)_timeout
 	// Это достаточно эффективно, так как ресканирование идёт один раз
 	// на один файл, а не на каждую запись
 	//
-	u64 glsn = xlog_greatest_lsn (g_wlog_dir);
+	u64 glsn = xdir_greatest_lsn (g_wlog_dir);
 
 	//
 	// Проверяем, что закончились записи в последнем файле журнала, или
@@ -1341,7 +1343,7 @@ recv:(ev_tstamp)_timeout
 		// файл журнала удалён но сохранились более поздние. В этом случае
 		// журнал порушен окончательно и бесповоротно
 		//
-		m_xlog = xdir_open_for_read (m_wlog_dir, reader_lsn (self) + 1, NULL);
+		m_xlog = xdir_open_for_read (g_wlog_dir, reader_lsn (self) + 1, NULL);
 		reader_local_xlog_opened (self);
 		if (!m_xlog)
 		{
@@ -1401,10 +1403,10 @@ recv:(ev_tstamp)_timeout
 			// Если задан таймаут, то настраиваемся на ожидание в течении
 			// оставшегося времени
 			//
-			ev_timer timeout = { coro = 1 };
+			ev_timer timeout = { .coro = 1 };
 			if (_timeout > 0)
 			{
-				ev_timer_init (&timeout, fiber, deadline - ev_now (), 0);
+				ev_timer_init (&timeout, (void*)fiber, deadline - ev_now (), 0);
 				ev_timer_start (&timeout);
 			}
 
@@ -1419,7 +1421,7 @@ recv:(ev_tstamp)_timeout
 			// работу таймера
 			//
 			if (_timeout > 0)
-				ev_timer_stop (&timer);
+				ev_timer_stop (&timeout);
 
 			//
 			// Отключаемся от файла
@@ -1525,15 +1527,15 @@ recv:(ev_tstamp)_timeout
 			// использовать заданный таймаут (если он задан конечно)
 			//
 			ev_tstamp rescan_timeout = cfg.wal_dir_rescan_delay;
-			if ((timeout > 0) && (deadline < (ev_now () + cfg.wal_dir_rescan_delay)))
+			if ((_timeout > 0) && (deadline < (ev_now () + cfg.wal_dir_rescan_delay)))
 				rescan_timeout = deadline - ev_now ();
 
 			//
 			// Повисаем на ожидании истечения таймаута между ресканированиями
 			// каталога файлов журнала
 			//
-			ev_timer step = { coro = 1 };
-			ev_timer_init (&step, fiber, rescan_timeout, 0);
+			ev_timer step = { .coro = 1 };
+			ev_timer_init (&step, (void*)fiber, rescan_timeout, 0);
 			ev_timer_start (&step);
 			void* w = yield ();
 			ev_timer_stop (&step);
@@ -1580,14 +1582,14 @@ source
 }
 @end
 
-/**
- * @brief Проверить, что заданный буфер содержит полную запись версии 11
- */
-static bool
-contains_full_row_v11 (const struct tbuf* _b)
-{
-	return (tbuf_len (_b) >= sizeof (struct row_v11)) && (tbuf_len (_b) >= (sizeof (struct row_v11) + _row_v11 (_b)->len));
-}
+///**
+// * @brief Проверить, что заданный буфер содержит полную запись версии 11
+// */
+//static bool
+//contains_full_row_v11 (const struct tbuf* _b)
+//{
+//	return (tbuf_len (_b) >= sizeof (struct row_v11)) && (tbuf_len (_b) >= (sizeof (struct row_v11) + _row_v11 (_b)->len));
+//}
 
 /**
  * @brief Проверить, что заданный буфер содержит полную запись версии 12
@@ -1627,10 +1629,15 @@ reader_remote_close (XLogReaderRemote* _self)
 -(XLogReaderRemote*)
 init_snap_with_lsn:(u64)_lsn shard:(u16)_sid ssn:(u64)_ssn peer:(const struct sockaddr_in*)_peer ver:(u32)_ver
 {
+	(void)_lsn;
+	(void)_sid;
+	(void)_ssn;
+
 	[super init];
 
+	m_peer         = *_peer;
 	m_fd           = -1;
-	m_proto_ver    = 0;
+	m_proto_ver    = _ver;
 	m_state        = 0;
 	m_wlog_cut_lsn = 0;
 
@@ -1644,10 +1651,14 @@ init_snap_with_lsn:(u64)_lsn shard:(u16)_sid ssn:(u64)_ssn peer:(const struct so
 -(XLogReaderRemote*)
 init_wlog_with_lsn:(u64)_lsn shard:(u16)_sid peer:(const struct sockaddr_in*)_peer ver:(u32)_ver
 {
+	(void)_lsn;
+	(void)_sid;
+
 	[super init];
 
+	m_peer         = *_peer;
 	m_fd           = -1;
-	m_proto_ver    = 0;
+	m_proto_ver    = _ver;
 	m_state        = 0;
 	m_wlog_cut_lsn = 0;
 
@@ -1661,10 +1672,14 @@ init_wlog_with_lsn:(u64)_lsn shard:(u16)_sid peer:(const struct sockaddr_in*)_pe
 -(XLogReaderRemote*)
 init_wlog_with_scn:(u64)_scn shard:(u16)_sid peer:(const struct sockaddr_in*)_peer ver:(u32)_ver
 {
+	(void)_scn;
+	(void)_sid;
+
 	[super init];
 
+	m_peer         = *_peer;
 	m_fd           = -1;
-	m_proto_ver    = 0;
+	m_proto_ver    = _ver;
 	m_state        = 0;
 	m_wlog_cut_lsn = 0;
 
@@ -1707,7 +1722,7 @@ load_done
 	// позиции нам надо закрыть соединение с другим инстансом, чтобы
 	// при следующем вызове load произошло пересоединение
 	//
-	if (tbuf_len (&m_tbuf) > 0)
+	if (tbuf_len (&m_rbuf) > 0)
 		reader_remote_close (self);
 
 	//
@@ -1747,13 +1762,15 @@ version:(i8)_idx
 			return g_version_14;
 	}
 
-	panic ("%s: unsupported version of protocol %"PRIu32, m_proto_ver);
+	panic ("%s: unsupported version of protocol %"PRIu32, __func__, m_proto_ver);
 	return 0;
 }
 
 -(size_t)
 recv:(ev_tstamp)_timeout
 {
+	(void)_timeout;
+
 	//
 	// Если установлена ошибка загрузки записей
 	//
@@ -1788,7 +1805,7 @@ fetch
 			//
 			// ... и проверяем корректность заголовка
 			//
-			if (_row_v14 (&b)->head_crc != head_crc)
+			if (_row_v14 (&m_rbuf)->head_crc != head_crc)
 			{
 				say_error ("header crc32c mismatch");
 				m_state |= XLOG_READER_REMOTE_FAIL;
@@ -1831,7 +1848,7 @@ fetch
 			//
 			// ... и проверяем корректность заголовка
 			//
-			if (_row_v12 (&b)->header_crc32c != head_crc)
+			if (_row_v12 (&m_rbuf)->header_crc32c != head_crc)
 			{
 				say_error ("header crc32c mismatch");
 				m_state |= XLOG_READER_REMOTE_FAIL;
@@ -1855,7 +1872,7 @@ fetch
 			//
 			// Если это известная служебная запись от feeder'а инстанса
 			//
-			if ((_row_v12 (&m_rbuf)->tag == nop|TAG_SYS) || (_row_v12 (&m_rbuf)->tag == wlog_cut|TAG_SYS))
+			if ((_row_v12 (&m_rbuf)->tag == (nop|TAG_SYS)) || (_row_v12 (&m_rbuf)->tag == (wlog_cut|TAG_SYS)))
 			{
 				//
 				// Выбрасываем запись из буфера
@@ -1882,7 +1899,7 @@ fetch
 			// Если предыдущей записью была snap_final, то это должна быть
 			// запись из журнала
 			//
-			else if (reader_tag (self) == snap_final|TAG_SNAP)
+			else if (reader_tag (self) == (snap_final|TAG_SNAP))
 				row = convert_row_v12_to_v14 (&m_rbuf, TAG_WLOG);
 			//
 			// В остальных случаях если предудущей записью была запись из снапшота,
@@ -1901,7 +1918,7 @@ fetch
 
 	if (row)
 	{
-		say_debug ("%s: lsn:%"PRIu64" scn:%"PRIu64" ssn:"PRIu64" tag:%s", __func__,
+		say_debug ("%s: lsn:%"PRIu64" scn:%"PRIu64" ssn:%"PRIu64" tag:%s", __func__,
 				   row->lsn, row->scn, row->ssn, xlog_tag_to_a (row->tag, NULL));
 	}
 

@@ -494,7 +494,7 @@ io_ready (int event)
 }
 
 struct child
-spawn_child (const char* _name, int (*_h) (int, int, void*, int), int _fd, void* _data, int _len)
+spawn_child (const char* _name, int (*_h) (int, int, void*, int), int _fd, const void* _data, int _len)
 {
 	static struct child err = { .pid = -1, .fd = -1};
 

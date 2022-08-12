@@ -252,6 +252,7 @@
 	 * @name Реализация протокола XLogReader
 	 */
 	/** @{*/
+	-(u64) lsn;
 	-(int) source;
 	-(u64) load:(id<RecoverRow>)_recovr timeout:(ev_tstamp)_timeout;
 	-(void) hot_standby:(id<RecoverRow>)_recovr timeout:(ev_tstamp)_timeout;

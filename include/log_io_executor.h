@@ -35,7 +35,7 @@
 	/**
 	 * @brief Инициализация объекта состояния
 	 */
-	-(id) init_with_shard:(id<Shard>)_shard;
+	-(DefaultExecutor*) init_with_shard:(id<Shard>)_shard;
 
 	/**
 	 * @brief Реализация протокола Executor

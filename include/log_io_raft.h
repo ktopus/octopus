@@ -10,11 +10,17 @@
 #define LOG_IO_RAFT_H
 
 #import <log_io.h>
+#import <log_io_run_crc.h>
 
 //
 // Предобъявление внутренних структур
 //
 struct log_entry;
+
+/**
+ * @brief Максиамльное число инстансов в конфигурации шарда
+ */
+#define MAX_SHARD_PEERS 5
 
 /**
  * @brief Шард, реализующий POR/RAFT-алгоритмы синхронизации данных шарда
@@ -54,7 +60,7 @@ struct log_entry;
 		 *        данного массива, а не кодируется напрямую. Нельзя делать
 		 *        менее 3, так как перестанет работать протокол Raft.
 		 */
-		u8 m_peers[5];
+		u8 m_peers[MAX_SHARD_PEERS];
 
 		/**
 		 * @brief Актуальное число инстансов шарда
@@ -76,7 +82,7 @@ struct log_entry;
 		 * не предпринимаем, так как соединения сами предпринимают усилия по
 		 * пересоединению при обрыве (FIXME: вроде как).
 		 */
-		struct iproto_egress* m_cpeers[nelem (m_peers)];
+		struct iproto_egress* m_cpeers[MAX_SHARD_PEERS];
 
 		/**
 		 * @brief Текущий выборный цикл, который установлен для данного инстанса
@@ -109,7 +115,7 @@ struct log_entry;
 		 * @brief Циклический буфер для хранения накопленных контрольных сумм
 		 *        журнала для сверки
 		 */
-		struct run_crc m_run_crc_log;
+		struct run_crc_log m_run_crc_log;
 
 		/**
 		 * @brief Время, до которого лидер должен прислать сообщение и тем самым
@@ -195,7 +201,7 @@ struct log_entry;
 		 *
 		 * FIXME: реализовать ту же схему прерывания, что и для @a m_check_leader.
 		 */
-		struct Fiber* m_catchup[nelem (m_peers)];
+		struct Fiber* m_catchup[MAX_SHARD_PEERS];
 
 		/**
 		 * @brief Нить, запускаемая только на фолловерах и реализующая слежение
@@ -250,12 +256,12 @@ struct log_entry;
 	 */
 	/** @{*/
 	-(u16) id;
-	-(u64) lcn;
+	-(u64) lsn;
 	-(u64) scn;
 	-(u8) role;
 	-(u8) mode;
 	-(id<Executor>) executor;
-	-(struct shard_op*) sop;
+	-(struct shard_op*) sop:(u32)_peers_crc;
 	-(u64) submit:(u16)_tag len:(u32)_len data:(const void*)_data;
 	-(u64) submit_and_apply_sop:(struct shard_op*)_sop;
 	-(u64) submit_and_apply_run_crc;

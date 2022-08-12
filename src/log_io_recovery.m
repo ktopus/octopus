@@ -61,7 +61,7 @@ struct Route
 	 * обработчиков запросов в зависимости от флага IPROTO_WLOCK, задаваемый
 	 * при регистрации обработчика запросов в struct iproto_service.
 	 */
-	rwlock lock;
+	struct rwlock lock;
 
 	/**
 	 * @brief Соединение с лидером шарда, если на данном инстансе данный
@@ -133,7 +133,7 @@ static id<XLogReader> g_hot_standby_reader = nil;
  * @brief Обработчик для загрузчика данных в режиме слежения за
  *        журналом
  */
-static RecoveryLocal* g_hot_standby_recovr = nil;
+static Recovery* g_hot_standby_recovr = nil;
 
 /**
  * @brief Журнал для сохранения записей
@@ -239,7 +239,7 @@ rcvr_lsn ()
 	// частый, чем предыдущий, поэтому проверяем его следующим
 	//
 	if (g_hot_standby_reader)
-		return [g_hot_standby_reader lsn:0];
+		return [g_hot_standby_reader lsn];
 
 	//
 	// Если @a lsn определить невозможно, то ни одного шарда быть
@@ -411,9 +411,10 @@ rcvr_wlog_cut ()
 		struct wlog_pack pack;
 		[g_wlog pack_prepare:&pack];
 		[g_wlog pack_append:&pack row:control_row (SHARD_ID_UNDEFINED, wlog_cut|TAG_SYS, 0, NULL, fiber->pool)];
-		if ([g_wlog pack_submit:&pack] != 1)
+		const struct wlog_reply* reply = [g_wlog pack_submit:&pack];
+		if (!reply || (reply->row_count != 1))
 		{
-			say_error ("unable to cut wlog");
+			say_error ("%s: unable to cut wlog", __func__);
 			return false;
 		}
 
@@ -451,7 +452,7 @@ rcvr_pending_snapshot_run (ev_timer* _w, int)
 	// событий, который запустил данную функцию как можно быстрее продолжил
 	// дальнейшую работу
 	//
-	fiber_create ("pending snapshot run", rcvr_snapshot_run);
+	fiber_create ("pending snapshot run", (void*)rcvr_snapshot_run);
 }
 
 void
@@ -499,10 +500,10 @@ rcvr_snapshot_run ()
 		u16 shard_in_non_valid_state = 0;
 		for (u16 i = 0; i < MAX_SHARDS; ++i)
 		{
-			id<Shard> shard = [recovery shard:i];
+			id<Shard> shard = g_shards[i].shard;
 			if (shard && ([[shard executor] state] != SHARD_STATE_VALID))
 			{
-				rcvr_shard_log (i, "snapshot delayed ...");
+				rcvr_shard_log (i, "in non valid state ...");
 				++shard_in_non_valid_state;
 			}
 		}
@@ -648,7 +649,7 @@ rcvr_shard (u16 _sid)
 	return g_shards[_sid].shard;
 }
 
-rwlock*
+struct rwlock*
 rcvr_lock (u16 _sid)
 {
 	return &g_shards[_sid].lock;
@@ -695,7 +696,7 @@ rcvr_shard_info (struct tbuf* _out)
 	}
 }
 
-id<XLogWriter>
+id<WLog>
 rcvr_wlog ()
 {
 	return g_wlog;
@@ -769,10 +770,10 @@ rcvr_udp_notify ()
 		// Адрес инстанса (возвращается адрес статической переменной, так что
 		// освобождение памяти не требуется). Некорректные адреса пропускаем
 		//
-		const struct sockaddr_in* addr = peer_addr (cfg_peer_name (i), PORT_PRIMARY);
+		const struct sockaddr_in* addr = peer_addr ((const char*)cfg_peer_name (i), PORT_PRIMARY);
 		if (!addr || (addr->sin_family == AF_UNSPEC))
 		{
-			say_error ("bad addr for peer '%s'", cfg_peer_name (i));
+			say_error ("bad addr for peer '%s'", (const char*)cfg_peer_name (i));
 			continue;
 		}
 
@@ -950,14 +951,14 @@ rcvr_udp_notify_cb (void* _buf, ssize_t _len, void*)
 	u8 leader = sop_leader (sop);
 	if (leader > 0)
 	{
-		assert (leader != cfg_peer_id (cfg.hostname));
+		assert (leader != cfg_hostname_id ());
 
 		//
 		// Новое соединение с лидером (если лидер не менялся, то соединение
 		// будет указывать на старое соединение, но с увеличенным числом
 		// ссылок)
 		//
-		struct iproto_egress* new_proxy = remote_add_peer_primary (peer_addr (cfg_peer_name (leader), PORT_PRIMARY));
+		struct iproto_egress* new_proxy = remote_add_peer_primary (peer_addr ((const char*)cfg_peer_name (leader), PORT_PRIMARY));
 
 		//
 		// Освобождаем старое соединение, если оно не равно новому и более нигде не
