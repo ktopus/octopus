@@ -183,7 +183,7 @@ cfg_peers_init ()
 
 	if (g_hostname_id == 0)
 	{
-		g_hostname_id = cfg_peer_id ((const u8*)cfg.hostname);
+		g_hostname_id = cfg_peer_id (cfg.hostname);
 		if (g_hostname_id == 0)
 			panic ("can't resolve cfg.hostname '%s' into id with cfg.peer", cfg.hostname);
 	}
@@ -221,7 +221,7 @@ cfg_peers_count ()
 }
 
 u8
-cfg_peer_id (const u8* _name)
+cfg_peer_id (const char* _name)
 {
 	//
 	// Гарантируем инициализацию внутренних переменных перед обращением
@@ -262,7 +262,7 @@ cfg_hostname_id ()
 	return g_hostname_id;
 }
 
-const u8*
+const char*
 cfg_peer_name (u8 _id)
 {
 	//
@@ -280,7 +280,7 @@ cfg_peer_name (u8 _id)
 	//
 	// Возвращаем имя из массива по заданному индексу
 	//
-	return (const u8*)g_cfg_peers[_id - 1];
+	return g_cfg_peers[_id - 1];
 }
 
 struct octopus_cfg_peer*
@@ -445,16 +445,16 @@ sop_size (const void* _sop)
 
 struct shard_op*
 sop_alloc (u8 _mode, u64 _prev_term, u64 _scn, u64 _term, u32 _run_crc,
-		   u32 _peers_crc, const u8* _module, u8 _peers_count, const u8* _peers,
+		   u32 _peers_crc, const char* _module, u8 _peers_count, const u8* _peers,
 		   struct palloc_pool* _pool)
 {
 	assert ((_peers_crc == 0) || (_peers_crc == cfg_peers_crc ()));
-	assert (strlen ((const char*)_module) < 0xFF);
+	assert (strlen (_module) < 0xFF);
 
 	//
 	// Размер имени модуля
 	//
-	u8 module_len = strlen ((const char*)_module) + 1;
+	u8 module_len = (u8)strlen (_module) + 1;
 
 	//
 	// Начальное значение размера блока данных переменной длины
@@ -465,7 +465,7 @@ sop_alloc (u8 _mode, u64 _prev_term, u64 _scn, u64 _term, u32 _run_crc,
 	// Список имён инстансов. Заполняется если контрольная сумма равна 0
 	// и _peers_count > 0
 	//
-	const u8* peers[_peers_count];
+	const char* peers[_peers_count];
 
 	//
 	// Довычисляем размер блока данных переменной длины в зависимости от
@@ -483,7 +483,7 @@ sop_alloc (u8 _mode, u64 _prev_term, u64 _scn, u64 _term, u32 _run_crc,
 			//
 			// Довычисляем размер
 			//
-			data_len += 1/*размер длины имени инстанса*/ + strlen ((const char*)peers[i]) + 1/*'\0'*/;
+			data_len += 1/*размер длины имени инстанса*/ + (u8)strlen (peers[i]) + 1/*'\0'*/;
 		}
 	}
 	else
@@ -538,7 +538,7 @@ sop_alloc (u8 _mode, u64 _prev_term, u64 _scn, u64 _term, u32 _run_crc,
 				// Запоминаем длину имени. Здесь ничего не проверяем, так как длина
 				// имени проверяется при загрузке конфигурации инстанса
 				//
-				*peer = strlen ((const char*)peers[i]) + 1;
+				*peer = (u8)strlen (peers[i]) + 1;
 				//
 				// Копируем имя вместе с завершающим '\0'
 				//
@@ -600,7 +600,7 @@ sop_dup (const struct shard_op* _sop, u32 _peers_crc, struct palloc_pool* _pool)
 	//
 	if ((_sop->peers_crc != 0) && (_peers_crc == 0))
 		return sop_alloc (_sop->mode, _sop->prev_term, _sop->scn, _sop->term, _sop->run_crc, _peers_crc,
-							 /*имя модуля*/_sop->data + 1,
+							 /*имя модуля*/(const char*)(_sop->data + 1),
 							 /*длина списка инстансов*/_sop->data[1 + _sop->data[0]],
 							 /*список идентификаторов инстансов*/_sop->data + 1 + _sop->data[0] + 1,
 							 _pool);
@@ -624,7 +624,7 @@ sop_dup (const struct shard_op* _sop, u32 _peers_crc, struct palloc_pool* _pool)
 		const u8* peer = _sop->data + 1 + _sop->data[0] + 1;
 		for (u8 i = 0; i < _sop->data[1 + _sop->data[0]]; ++i)
 		{
-			peers[i] = cfg_peer_id (peer + 1);
+			peers[i] = cfg_peer_id ((const char*)(1 + peer));
 			assert (peers[i] != 0);
 
 			peer += (1 + *peer);
@@ -632,7 +632,7 @@ sop_dup (const struct shard_op* _sop, u32 _peers_crc, struct palloc_pool* _pool)
 	}
 
 	return sop_alloc (_sop->mode, _sop->prev_term, _sop->scn, _sop->term, _sop->run_crc, _peers_crc,
-						 /*имя модуля*/_sop->data + 1,
+						 /*имя модуля*/(const char*)(_sop->data + 1),
 						 /*длина списка инстансов*/_sop->data[1 + _sop->data[0]],
 						 /*список идентификаторов инстансов*/peers,
 						 _pool);
@@ -690,7 +690,7 @@ sop_validate (u32 _len, const void* _data)
 			u8          module_name_len = read_u8 (&sop_data);
 			const char* module_name     = read_bytes (&sop_data, module_name_len);
 			if ((module_name[module_name_len - 1] != '\0') || !module (module_name))
-				@throw [Error with_format:"wrong module name '%*.s'", (int)module_name_len, module_name];
+				@throw [Error with_format:"wrong module name '%*s'", (int)module_name_len, module_name];
 		}
 
 		//
@@ -704,14 +704,14 @@ sop_validate (u32 _len, const void* _data)
 		{
 			if (sop->peers_crc == 0)
 			{
-				u8        peer_name_len = read_u8 (&sop_data);
-				const u8* peer_name     = read_bytes (&sop_data, peer_name_len);
+				u8          peer_name_len = read_u8 (&sop_data);
+				const char* peer_name     = read_bytes (&sop_data, peer_name_len);
 				if ((peer_name_len == 0) || (peer_name[peer_name_len - 1] != '\0'))
-					@throw [Error with_format:"wrong peer name '%*.s'", (int)peer_name_len, peer_name];
+					@throw [Error with_format:"wrong peer name '%*s'", (int)peer_name_len, peer_name];
 
 				u8 peer = cfg_peer_id (peer_name);
 				if (peer == 0)
-					@throw [Error with_format:"wrong peer name '%*.s'", (int)peer_name_len, peer_name];
+					@throw [Error with_format:"wrong peer name '%*s'", (int)peer_name_len, peer_name];
 			}
 			else
 			{
@@ -941,37 +941,19 @@ print_row (struct tbuf* _out, const struct row_v14* _row, void (*_handler) (stru
 	//
 	switch (tag)
 	{
-		//
-		// FIXME: проверить и поправить
-		//
 		case snap_initial:
-			if (tbuf_len (&row_data) == sizeof (u32)*3)
-			{
-				u32 count = read_u32 (&row_data);
-				u32 log   = read_u32 (&row_data);
-				u32 mod   = read_u32 (&row_data);
-
-				tbuf_printf (_out, "count:%u run_crc_log:0x%08x run_crc_mod:0x%08x", count, log, mod);
-			}
-			else if (_row->scn == -1)
-			{
-				u8  ver   = read_u8  (&row_data);
-				u32 count = read_u32 (&row_data);
-				u32 flags = read_u32 (&row_data);
-
-				tbuf_printf (_out, "ver:%i count:%u flags:0x%08x", ver, count, flags);
-			}
+			if (tbuf_len (&row_data) == sizeof (u8))
+				tbuf_printf (_out, "ver:%"PRIu8, read_u8 (&row_data));
 			else
-			{
 				tbuf_printf (_out, "unknow format");
-			}
 
 			break;
 
-		//
-		// FIXME: реализация
-		//
 		case snap_final:
+			if (tbuf_len (&row_data) == 4)
+				tbuf_printf (_out, "%*s", (int)3, (const char*)read_bytes (&row_data, 4));
+			else
+				tbuf_printf (_out, "unknow format");
 			break;
 
 		case run_crc:
@@ -1046,12 +1028,12 @@ print_row (struct tbuf* _out, const struct row_v14* _row, void (*_handler) (stru
 				u8 peers_count = read_u8 (&sop_data);
 				for (u8 i = 0; i < peers_count; ++i)
 				{
-					const u8* peer = (sop->peers_crc > 0) ? cfg_peer_name (read_u8 (&sop_data)) : read_bytes (&sop_data, read_u8 (&sop_data));
+					const char* peer = (sop->peers_crc > 0) ? cfg_peer_name (read_u8 (&sop_data)) : read_bytes (&sop_data, read_u8 (&sop_data));
 
 					if (i == 0)
-						tbuf_printf (_out, " lead:%s", peer ? (const char*)peer : "!!!INVALID!!!");
+						tbuf_printf (_out, " lead:%s", peer ? peer : "!!!INVALID!!!");
 					else
-						tbuf_printf (_out, " foll:%s", peer ? (const char*)peer : "!!!INVALID!!!");
+						tbuf_printf (_out, " foll:%s", peer ? peer : "!!!INVALID!!!");
 				}
 			}
 

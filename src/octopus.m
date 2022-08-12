@@ -420,7 +420,7 @@ tnt_uptime(void)
 static void
 save_snapshot (void* _ev __attribute__((unused)), int _events __attribute__((unused)))
 {
-	fiber_create ("snapshot", fork_and_snapshot);
+	fiber_create ("snapshot", (void*)rcvr_snapshot_run);
 }
 #endif
 

@@ -522,8 +522,8 @@ spawn_child (const char* _name, int (*_h) (int, int, void*, int), int _fd, const
 	//
 	struct iovec req_iov[2] =
 		{
-			{ .iov_base = &request, .iov_len = sizeof (request) },
-			{ .iov_base = _data   , .iov_len = _len             }
+			{ .iov_base = &request    , .iov_len = sizeof (request) },
+			{ .iov_base = (void*)_data, .iov_len = _len             }
 		};
 
 	//

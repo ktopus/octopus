@@ -1211,8 +1211,8 @@ sintoname(const struct sockaddr_in *addr)
 			continue;
 		if (memcmp(addr, &sin, sizeof(sin)) == 0)
 			return (*c)->name;
-		if ((*c)->replication_port > 0) {
-			sin.sin_port = htons((*c)->replication_port);
+		if ((*c)->wal_feeder_port > 0) {
+			sin.sin_port = htons((*c)->wal_feeder_port);
 			if (memcmp(addr, &sin, sizeof(sin)) == 0)
 				return (*c)->name;
 		}

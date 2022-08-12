@@ -309,7 +309,7 @@ reader_load (XLogReader* _self, id<RecoverRow> _recovr, ev_tstamp _timeout)
 				// POR очевиден, так как только такой режим и поддерживается в версии
 				// до 12-ой
 				//
-				struct shard_op* sop = sop_alloc (SHARD_MODE_POR, 0, 0, 0, 0, 0, (const u8*)module (NULL)->name, 1, peers, fiber->pool);
+				struct shard_op* sop = sop_alloc (SHARD_MODE_POR, 0, 0, 0, 0, 0, module (NULL)->name, 1, peers, fiber->pool);
 
 				//
 				// Генерируем запись о создании шарда
@@ -1637,7 +1637,7 @@ init_snap_with_lsn:(u64)_lsn shard:(u16)_sid ssn:(u64)_ssn peer:(const struct so
 
 	m_peer         = *_peer;
 	m_fd           = -1;
-	m_proto_ver    = _ver;
+	m_version    = _ver;
 	m_state        = 0;
 	m_wlog_cut_lsn = 0;
 
@@ -1658,7 +1658,7 @@ init_wlog_with_lsn:(u64)_lsn shard:(u16)_sid peer:(const struct sockaddr_in*)_pe
 
 	m_peer         = *_peer;
 	m_fd           = -1;
-	m_proto_ver    = _ver;
+	m_version    = _ver;
 	m_state        = 0;
 	m_wlog_cut_lsn = 0;
 
@@ -1679,7 +1679,7 @@ init_wlog_with_scn:(u64)_scn shard:(u16)_sid peer:(const struct sockaddr_in*)_pe
 
 	m_peer         = *_peer;
 	m_fd           = -1;
-	m_proto_ver    = _ver;
+	m_version    = _ver;
 	m_state        = 0;
 	m_wlog_cut_lsn = 0;
 
@@ -1707,8 +1707,8 @@ load_begin
 	m_rbuf = TBUF (NULL, 0, fiber->pool);
 
 	//
-	// Регистрируем функцию, которая будет переносить невычитаные из буфера
-	// данные в новый пул памяти при чистке памяти нити
+	// Регистрируем функцию, которая будет переносить невычитаные
+	// из буфера данные в новый пул памяти при чистке памяти нити
 	//
 	palloc_register_gc_root (fiber->pool, &m_rbuf, tbuf_gc);
 }
@@ -1739,31 +1739,7 @@ version:(i8)_idx
 {
 	(void)_idx;
 
-	//
-	// Здесь, в отличии от локальных данных, не может происходить
-	// переключение версий при переключении файлов снапшота/журнала
-	//
-	// Версия жёстко определяется протоколом взаимодействия с другим
-	// инстансом
-	//
-	// FIXME: из-за того, что версии до 12-ой не присылают wlog_cut|TAG_SYS
-	//        при отсутствии локальных данных я так и не придумал, как
-	//        корректно их генерировать на стороне клиента, а на них
-	//        многое завязано. Поэтому до того, как я придумаю как решить
-	//        эту проблему загрузка данных этих версий поддерживается
-	//        только из локального источника
-	//
-	switch (m_proto_ver)
-	{
-		case 2:
-			return g_version_12;
-
-		case 3:
-			return g_version_14;
-	}
-
-	panic ("%s: unsupported version of protocol %"PRIu32, __func__, m_proto_ver);
-	return 0;
+	return m_version;
 }
 
 -(size_t)
@@ -1912,7 +1888,7 @@ fetch
 		}
 
 		default:
-			panic ("unsupported remote version of feeder:%"PRIu32, m_proto_ver);
+			panic ("unsupported remote version of feeder:%"PRIu32, m_version);
 			break;
 	}
 

@@ -787,7 +787,7 @@ u8 cfg_peers_count ();
  * один с идентификаторами - предельно компактный, а второй -
  * с текстовыми именами.
  */
-u8 cfg_peer_id (const u8 *_name);
+u8 cfg_peer_id (const char* _name);
 
 /**
  * @brief Идентификатор от cfg.hostname
@@ -800,7 +800,7 @@ u8 cfg_hostname_id ();
 /**
  * @brief Преобразовать идентификатор инстанса в имя
  */
-const u8 *cfg_peer_name (u8 _id);
+const char* cfg_peer_name (u8 _id);
 
 /**
  * @brief Получить конфигурацию нистанса по его имени
@@ -849,7 +849,7 @@ size_t sop_size (const void *_sop);
  *                       идентификаторов имён для заданной конфигурации
  */
 struct shard_op* sop_alloc (u8 _mode, u64 _prev_term, u64 _scn, u64 _term, u32 _run_crc,
-							u32 _peers_crc, const u8 *_module, u8 _peers_count, const u8* _peers,
+							u32 _peers_crc, const char *_module, u8 _peers_count, const u8* _peers,
 							struct palloc_pool* _pool);
 
 /**

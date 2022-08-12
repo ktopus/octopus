@@ -470,20 +470,21 @@ title(const char *fmt, ...)
 		va_end(ap);
 		if (strlen(tmp) > 0)
 			cat(buf, sizeof(buf), ":", tmp);
-	} else {
-		/* This block can be put under #ifdef too */
-		@try {
-			extern id recovery;
-			if ([recovery respondsTo:@selector(status)]) {
-				void *status = [recovery perform:@selector(status)];
-				cat(buf, sizeof(buf), ":", status);
-			}
-		}
-		@catch (id e) {
-			/* oops, bad object */
-			[e release];
-		}
 	}
+//	else {
+//		/* This block can be put under #ifdef too */
+//		@try {
+//			extern id recovery;
+//			if ([recovery respondsTo:@selector(status)]) {
+//				void *status = [recovery perform:@selector(status)];
+//				cat(buf, sizeof(buf), ":", status);
+//			}
+//		}
+//		@catch (id e) {
+//			/* oops, bad object */
+//			[e release];
+//		}
+//	}
 
 	cat(buf, sizeof(buf), "@", cfg.custom_proc_title);
 

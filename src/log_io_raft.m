@@ -759,7 +759,7 @@ raft_wlog_vote (Raft* _self, u8 _vote)
 	// между загрузками конфигурация может поменяться и идентификаторы
 	// изменятся
 	//
-	const u8* vote = cfg_peer_name (_vote);
+	const char* vote = cfg_peer_name (_vote);
 
 	//
 	// Резервируем место в очереди на запись данных в журнал
@@ -785,8 +785,8 @@ raft_wlog_vote (Raft* _self, u8 _vote)
 	//
 	// Размер имени инстанса, за который отдан наш голос
 	//
-	assert (vote && (strlen ((const char*)vote) < UINT8_MAX));
-	u8 vote_len = (u8)strlen ((const char*)vote) + 1;
+	assert (vote && (strlen (vote) < UINT8_MAX));
+	u8 vote_len = (u8)strlen (vote) + 1;
 
 	//
 	// Присоединяем запись к пакету
@@ -993,7 +993,7 @@ raft_reconnect_all (Raft* _self, bool _reconnect)
 	if (_reconnect && (_self->m_role == SHARD_ROLE_LEADER) && (raft_quorum (_self) > 1))
 	{
 		for (u8 i = 1; i < _self->m_peers_count; ++i)
-			cpeers[i] = remote_add_peer_primary (peer_addr ((const char*)cfg_peer_name (_self->m_peers[i]), PORT_PRIMARY));
+			cpeers[i] = remote_add_peer_primary (peer_addr (cfg_peer_name (_self->m_peers[i]), PORT_PRIMARY));
 	}
 
 	//
@@ -1333,7 +1333,7 @@ raft_as_follower (Raft* _self, u64 _term)
 		//
 		// Соединение с feeder'ом лидера
 		//
-		const struct sockaddr_in* wal_feeder = peer_addr ((const char*)cfg_peer_name (_self->m_peers[0]), PORT_WAL_FEEDER);
+		const struct sockaddr_in* wal_feeder = peer_addr (cfg_peer_name (_self->m_peers[0]), PORT_WAL_FEEDER);
 		assert (wal_feeder);
 
 		//
@@ -1468,7 +1468,7 @@ raft_apply (Raft* _self, u64 _ssn, u16 _tag, u32 _len, const void* _data)
 					u8          module_name_len = read_u8 (&sop_data);
 					const char* module_name     = read_bytes (&sop_data, module_name_len);
 					if ((module_name_len == 0) || (module_name[module_name_len - 1] != '\0') || (strcmp (module_name, [_self->m_executor module]) != 0))
-						@throw [Error with_format:"incompatible module names, got:'%*.s' must:'%s'",
+						@throw [Error with_format:"incompatible module names, got:'%*s' must:'%s'",
 													(int)module_name_len, module_name, [_self->m_executor module]];
 				}
 
@@ -1487,10 +1487,10 @@ raft_apply (Raft* _self, u64 _ssn, u16 _tag, u32 _len, const void* _data)
 					//
 					// Имя инстанса должно завершаться на '\0'
 					//
-					u8        peer_name_len = read_u8 (&sop_data);
-					const u8* peer_name     = read_bytes (&sop_data, peer_name_len);
+					u8          peer_name_len = read_u8 (&sop_data);
+					const char* peer_name     = read_bytes (&sop_data, peer_name_len);
 					if ((peer_name_len == 0) || (peer_name[peer_name_len - 1] != '\0'))
-						@throw [Error with_format:"wrong peer name '%*.s'", (int)peer_name_len, (const char*)peer_name];
+						@throw [Error with_format:"wrong peer name '%*s'", (int)peer_name_len, peer_name];
 
 					//
 					// Здесь не обязательно все инстансы будут соответствовать нашей
@@ -3351,11 +3351,11 @@ raft_load_from (va_list _ap)
 		//
 		// Параметры соединения с feeder'ом инстанса
 		//
-		const struct sockaddr_in* wal_feeder = peer_addr ((const char*)cfg_peer_name (peer), PORT_WAL_FEEDER);
+		const struct sockaddr_in* wal_feeder = peer_addr (cfg_peer_name (peer), PORT_WAL_FEEDER);
 		if (!wal_feeder)
 		{
 			say_error ("%s: can't resolve peer with id %"PRIu8" and name '%s'", __func__,
-					   peer, (const char*)cfg_peer_name (peer));
+					   peer, cfg_peer_name (peer));
 			break;
 		}
 
@@ -4349,7 +4349,7 @@ sop:(u32)_peers_crc
 	assert (m_commited);
 
 	return sop_alloc (m_mode, m_commited->prev_term, m_commited->ssn, m_commited->term, m_run_crc,
-						 _peers_crc, (const u8*)[m_executor module], m_peers_count, m_peers, fiber->pool);
+						 _peers_crc, [m_executor module], m_peers_count, m_peers, fiber->pool);
 }
 
 -(u64)

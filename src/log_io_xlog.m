@@ -1056,9 +1056,9 @@ head_read:(u64*)_scns
 		//
 		// Пропускаем заголовки Created-by и Octopus-version
 		//
-		if (strncmp (buf, created_by, sizeof (created_by)) == 0)
+		if (strncmp (buf, created_by, sizeof (created_by) - 1) == 0)
 			continue;
-		if (strncmp (buf, octopus_vr, sizeof (octopus_vr)) == 0)
+		if (strncmp (buf, octopus_vr, sizeof (octopus_vr) - 1) == 0)
 			continue;
 
 		//

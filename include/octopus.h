@@ -54,17 +54,6 @@ enum
 	TNT_MODULE_INITED = 2,
 };
 
-/**
- * @brief Флаги модуля
- */
-enum
-{
-	/**
-	 * @brief Модуль может работать только в режиме совместимости с версией 11
-	 */
-	TNT_MODULE_FLAG_V11ONLY = (1 << 0)
-};
-
 @protocol Executor;
 @protocol Shard;
 
@@ -102,11 +91,6 @@ struct tnt_module
 	 * @brief Зависит от инициализации модуля с заданным именем
 	 */
 	const char** depend_on;
-
-	/**
-	 * @brief Дополнительные флаги модуля
-	 */
-	u8 flags;
 
 	/**
 	 * @brief Функция инициализации модуля
