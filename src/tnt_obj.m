@@ -177,4 +177,4 @@ object_unlock(struct tnt_object *obj)
 }
 
 
-register_source();
+register_source()

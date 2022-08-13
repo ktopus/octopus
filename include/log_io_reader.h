@@ -94,7 +94,7 @@
 		/**
 		 * @brief Состояние загрузчика
 		 */
-		u16 m_status;
+		u16 m_state;
 
 		/**
 		 * @brief Запущенная нить загрузчика
@@ -182,7 +182,7 @@
 	 */
 	/** @{*/
 	-(u64) lsn;
-	-(u16) status;
+	-(u16) state;
 	-(int) source;
 	-(u64) load:(id<RecoverRow>)_recovr timeout:(ev_tstamp)_timeout;
 	-(void) hot_standby:(id<RecoverRow>)_recovr timeout:(ev_tstamp)_timeout;

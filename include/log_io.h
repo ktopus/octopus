@@ -254,17 +254,17 @@ static const int SHARD_ROW_REMOTE = 1;
 /**
  * @brief Обнаружена ошибка в потоке записей
  */
-#define XLOG_READER_FAIL (1 << 0)
+#define XLOG_READER_STATE_FAIL (1 << 0)
 
 /**
  * @brief В течении заданного таймаута не были получены данные
  */
-#define XLOG_READER_TIMEOUT (1 << 1)
+#define XLOG_READER_STATE_TIMEOUT (1 << 1)
 
 /**
  * @brief Запрошено прерывание работы загрузчика
  */
-#define XLOG_READER_ABORT (1 << 2)
+#define XLOG_READER_STATE_ABORT (1 << 2)
 
 /**
  * @brief Протокол загрузчика данных из снапшотов/журналов
@@ -281,9 +281,9 @@ static const int SHARD_ROW_REMOTE = 1;
 	-(int) source;
 
 	/**
-	 * @brief Набор флагов @a XLOG_READER_*
+	 * @brief Состояние загрузчка в виде набора флагов @a XLOG_READER_*
 	 */
-	-(u16) status;
+	-(u16) state;
 
 	/**
 	 * @brief Грузить данные пока процесс не будет прерван или пока не встретится

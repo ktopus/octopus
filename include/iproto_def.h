@@ -88,6 +88,9 @@ struct iproto_retcode {
 
 	/**
 	 * @brief Код ответа на запрос
+	 *
+	 * Входит в @a data_len, так как начинается с поля @a data заголовка
+	 * @a iproto.
 	 */
 	uint32_t ret_code;
 

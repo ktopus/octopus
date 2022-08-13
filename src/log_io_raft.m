@@ -1014,7 +1014,6 @@ raft_reader_stop (Raft* _self)
 		[_self->m_reader release];
 		_self->m_reader = nil;
 	}
-	assert (!_self->m_reader);
 }
 
 /**
@@ -1553,20 +1552,10 @@ raft_apply (Raft* _self, u64 _ssn, u16 _tag, u32 _len, const void* _data)
 					}
 
 					//
-					// Реальный запуск шарда в работу в режиме POR/RAFT возможен только
-					// в нормальном режиме запуска инстанса. Во всех остальных режимах
-					// мы всегда остаёмся фолловером, да ещё и никак не управляем никакими
-					// соединениями с внешним миром. Реагируем только на данные, присылаемые
-					// в recover_row:source:
+					// Если мы находиммся в нормальном режиме и в текущей валидной
+					// конфигурации мы являемся лидером, то становимся лидером шарда
 					//
-					if (rcvr_mode () != RCVR_MODE_NORMAL)
-						break;
-
-					//
-					// Если в текущей валидной конфигурации мы являемся лидером, то становимся
-					// лидером шарда
-					//
-					if (raft_is_valid (_self) && (_self->m_peers[0] == cfg_hostname_id ()))
+					if ((rcvr_mode () == RCVR_MODE_NORMAL) && raft_is_valid (_self) && (_self->m_peers[0] == cfg_hostname_id ()))
 						raft_as_leader (_self, _self->m_term);
 					//
 					// Во всех остальных случаях запускаемся в текущем выборном цикле как фолловер
@@ -3853,9 +3842,16 @@ init_with_id:(u16)_id sop:(const struct shard_op*)_sop
 	//
 
 	//
+	// Проверяем наличие модуля
+	//
+	struct tnt_module* m = module ((const char*)(_sop->data + 1));
+	if (!m || !m->create)
+		panic ("can't find module %s or module doesn't have create function", (const char*)(_sop->data + 1));
+
+	//
 	// Создаём объект внутреннего состояния
 	//
-	m_executor = module ((const char*)(_sop->data + 1))->create (self);
+	m_executor = m->create (self);
 	//
 	// ... и сразу переводим шард в режим начальной загрузки данных,
 	// если мы находимся в валидном состоянии

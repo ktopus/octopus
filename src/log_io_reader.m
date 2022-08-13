@@ -123,28 +123,37 @@ reader_scns (XLogReader* _self)
 	return _self->m_scns;
 }
 
+/**
+ * @brief Текущее состояние загрузчика
+ */
 static inline u16
-reader_status (XLogReader* _self)
+reader_state (XLogReader* _self)
 {
 	assert (_self);
 
-	return _self->m_status;
+	return _self->m_state;
 }
 
+/**
+ * @brief Установить новое состояние загрузчика
+ */
 static inline void
-reader_status_set (XLogReader* _self, u16 _status)
+reader_state_set (XLogReader* _self, u16 _state)
 {
 	assert (_self);
 
-	_self->m_status = _status;
+	_self->m_state = _state;
 }
 
+/**
+ * @brief Добавить заданный набор флагов к состоянию загрузчика
+ */
 static inline void
-reader_status_add (XLogReader* _self, u16 _add)
+reader_state_add (XLogReader* _self, u16 _add)
 {
 	assert (_self);
 
-	_self->m_status |= _add;
+	_self->m_state |= _add;
 }
 
 /**
@@ -155,7 +164,7 @@ reader_load_begin (XLogReader* _self)
 {
 	assert (_self);
 
-	reader_status_set (_self, 0);
+	reader_state_set (_self, 0);
 	[_self retain];
 	[_self load_begin];
 }
@@ -198,7 +207,7 @@ reader_load (XLogReader* _self, id<RecoverRow> _recovr, ev_tstamp _timeout)
 	if (reader_lsn (_self) == 0)
 	{
 		say_error ("%s: %s reader is not ready", __func__, ([_self source] == SHARD_ROW_LOCAL) ? "local" : "remote");
-		reader_status_add (_self, XLOG_READER_FAIL);
+		reader_state_add (_self, XLOG_READER_STATE_FAIL);
 		return 0;
 	}
 
@@ -222,7 +231,7 @@ reader_load (XLogReader* _self, id<RecoverRow> _recovr, ev_tstamp _timeout)
 		//
 		// Каждый раз проверяем статус
 		//
-		if (reader_status (_self) != 0)
+		if (reader_state (_self) != 0)
 		{
 			reader_load_done (_self);
 			return 0;
@@ -356,7 +365,7 @@ reader_load (XLogReader* _self, id<RecoverRow> _recovr, ev_tstamp _timeout)
 			{
 				if (![_recovr recover_row:row source:[_self source]])
 				{
-					reader_status_add (_self, XLOG_READER_FAIL);
+					reader_state_add (_self, XLOG_READER_STATE_FAIL);
 					reader_load_done (_self);
 					return 0;
 				}
@@ -467,7 +476,7 @@ _reader_hot_standby (va_list _ap)
 		//
 		// Что-то случилось при обработке wlog_cut|TAG_SYS
 		//
-		if (reader_status (reader) != 0)
+		if (reader_state (reader) != 0)
 			break;
 
 		//
@@ -516,7 +525,7 @@ init
 	m_fp_ssn = 0;
 	m_fp_sid = SHARD_ID_UNDEFINED;
 
-	m_status      = 0;
+	m_state      = 0;
 	m_hot_standby = nil;
 
 	return self;
@@ -561,9 +570,9 @@ lsn
 }
 
 -(u16)
-status
+state
 {
-	return reader_status (self);
+	return reader_state (self);
 }
 
 -(int)
@@ -601,7 +610,7 @@ stop
 	// остановлена, что в функции reader_load, то в нити hot
 	// standby
 	//
-	reader_status_add (self, XLOG_READER_ABORT);
+	reader_state_add (self, XLOG_READER_STATE_ABORT);
 
 	//
 	// Если запущена нить hot standby
@@ -962,7 +971,7 @@ recv:(ev_tstamp)_timeout
 		if (m_xlog && (xlog_filetype (m_xlog) == TAG_SNAP))
 		{
 			say_error ("%s: unrecoverable snapshot '%s' error found", __func__, xlog_filename (m_xlog));
-			reader_status_add (self, XLOG_READER_FAIL);
+			reader_state_add (self, XLOG_READER_STATE_FAIL);
 			return 0;
 		}
 
@@ -996,7 +1005,7 @@ recv:(ev_tstamp)_timeout
 		if (!xlog_eof (m_xlog))
 		{
 			say_error ("%s: unrecoverable snapshot '%s' error found", __func__, xlog_filename (m_xlog));
-			reader_status_add (self, XLOG_READER_FAIL);
+			reader_state_add (self, XLOG_READER_STATE_FAIL);
 			return 0;
 		}
 
@@ -1027,7 +1036,7 @@ recv:(ev_tstamp)_timeout
 		if (!m_xlog)
 		{
 			say_error ("%s: xlog containing required scns not found", __func__);
-			reader_status_add (self, XLOG_READER_FAIL);
+			reader_state_add (self, XLOG_READER_STATE_FAIL);
 			return 0;
 		}
 
@@ -1041,7 +1050,7 @@ recv:(ev_tstamp)_timeout
 		if (!m_row_cache)
 		{
 			say_error ("%s: unrecoverable error in xlog '%s' found", __func__, xlog_filename (m_xlog));
-			reader_status_add (self, XLOG_READER_FAIL);
+			reader_state_add (self, XLOG_READER_STATE_FAIL);
 			return 0;
 		}
 
@@ -1085,7 +1094,7 @@ recv:(ev_tstamp)_timeout
 		{
 			say_error ("%s: unrecoverable error in xlog '%s' found. File is not completed",
 					   __func__, xlog_filename (m_xlog));
-			reader_status_add (self, XLOG_READER_FAIL);
+			reader_state_add (self, XLOG_READER_STATE_FAIL);
 			return 0;
 		}
 
@@ -1108,7 +1117,7 @@ recv:(ev_tstamp)_timeout
 		if (!m_xlog)
 		{
 			say_error ("%s: xlog with lsn %"PRIu64" is missed", __func__, reader_lsn (self) + 1);
-			reader_status_add (self, XLOG_READER_FAIL);
+			reader_state_add (self, XLOG_READER_STATE_FAIL);
 			return 0;
 		}
 
@@ -1121,7 +1130,7 @@ recv:(ev_tstamp)_timeout
 		if (!m_row_cache)
 		{
 			say_error ("%s: unrecoverable error in xlog '%s' found", __func__, xlog_filename (m_xlog));
-			reader_status_add (self, XLOG_READER_FAIL);
+			reader_state_add (self, XLOG_READER_STATE_FAIL);
 			return 0;
 		}
 
@@ -1196,7 +1205,7 @@ recv:(ev_tstamp)_timeout
 			if (!w || (w == &timeout))
 			{
 				if (w == &timeout)
-					reader_status_add (self, XLOG_READER_TIMEOUT);
+					reader_state_add (self, XLOG_READER_STATE_TIMEOUT);
 				return 0;
 			}
 
@@ -1275,7 +1284,7 @@ recv:(ev_tstamp)_timeout
 				if (!m_row_cache)
 				{
 					say_error ("%s: unrecoverable error in xlog '%s' found", __func__, xlog_filename (m_xlog));
-					reader_status_add (self, XLOG_READER_FAIL);
+					reader_state_add (self, XLOG_READER_STATE_FAIL);
 					return 0;
 				}
 
@@ -1287,7 +1296,7 @@ recv:(ev_tstamp)_timeout
 			//
 			if ((_timeout > 0) && (deadline < ev_now ()))
 			{
-				reader_status_add (self, XLOG_READER_TIMEOUT);
+				reader_state_add (self, XLOG_READER_STATE_TIMEOUT);
 				break;
 			}
 
@@ -1357,16 +1366,34 @@ source
 static bool
 contains_full_row_v12 (struct tbuf* _b)
 {
-	return (tbuf_len (_b) >= sizeof (struct row_v12)) && (tbuf_len (_b) >= (sizeof (struct row_v12) + _row_v12 (_b)->len));
+	return
+		(tbuf_len (_b) >= sizeof (struct row_v12)) &&
+		(tbuf_len (_b) >= (sizeof (struct row_v12) + _row_v12 (_b)->len));
 }
 
 /**
- * @brief Проверить, что заданный буфер содержит полную запись версии 14
+ * @brief Проверить, что заданный буфер содержит полный @iproto ответ
+ *        любого типа
  */
 static inline bool
 contains_full_reply (struct tbuf* _b)
 {
-	return (tbuf_len (_b) >= sizeof (struct iproto)) && (tbuf_len (_b) >= (sizeof (struct iproto) + iproto (_b)->data_len));
+	return
+		(tbuf_len (_b) >= (sizeof (struct iproto))) &&
+		(tbuf_len (_b) >= (sizeof (struct iproto) + iproto (_b)->data_len));
+}
+
+/**
+ * @brief Проверить, что заданый @a iproto ответ содержит полную запись
+ *        версии 14
+ */
+static inline bool
+contains_full_row_v14 (const struct iproto_retcode* _reply)
+{
+	return
+		(_reply->data_len >= (sizeof (*_reply) - sizeof (struct iproto) + sizeof (struct row_v14))) &&
+		(_reply->data_len == (sizeof (*_reply) - sizeof (struct iproto) + sizeof (struct row_v14) +
+							 ((struct row_v14*)_reply->data)->len));
 }
 
 @implementation XLogReaderRemote
@@ -1476,7 +1503,7 @@ load_done
 	// позиции нам надо закрыть соединение с другим инстансом, чтобы
 	// при следующем вызове load произошло пересоединение
 	//
-	if ((tbuf_len (&m_rbuf) > 0) || (reader_status (self)&XLOG_READER_FAIL))
+	if ((tbuf_len (&m_rbuf) > 0) || (reader_state (self)&XLOG_READER_STATE_FAIL))
 		reader_remote_close (self);
 
 	//
@@ -1500,16 +1527,11 @@ recv:(ev_tstamp)_timeout
 	return 0;
 }
 
-/**
- * @brief Размер поля iproto_retcode::ret_code
- */
-#define sizeof_retcode field_sizeof (struct iproto_retcode, ret_code)
-
 -(const struct row_v14*)
 fetch
 {
 	struct row_v14* row = NULL;
-	while (!row && (reader_status (self) == 0))
+	while (!row && (reader_state (self) == 0))
 	{
 		switch (m_version)
 		{
@@ -1526,10 +1548,11 @@ fetch
 				// Проверяем IProto-заголовок
 				//
 				struct iproto_retcode* reply = read_bytes (&m_rbuf, sizeof (struct iproto_retcode));
-				if (reply->ret_code != 0)
+				if (reply->ret_code != ERR_CODE_OK)
 				{
-					say_error ("%s: error from remote %s", __func__, (const char*)reply->data);
-					reader_status_add (self, XLOG_READER_FAIL);
+					say_error ("%s: error from remote [%"PRIu32":%s] %s", __func__,
+							   reply->ret_code, errcode_desc (reply->ret_code), (const char*)reply->data);
+					reader_state_add (self, XLOG_READER_STATE_FAIL);
 					break;
 				}
 
@@ -1540,18 +1563,17 @@ fetch
 				{
 					say_error ("%s: wrong reply, msg_code:%"PRIu16" or sync:%"PRIu32, __func__,
 							   reply->msg_code, reply->sync);
-					reader_status_add (self, XLOG_READER_FAIL);
+					reader_state_add (self, XLOG_READER_STATE_FAIL);
 					break;
 				}
 
 				//
 				// Проверяем, что пришла запись
 				//
-				if ((reply->data_len <  (sizeof_retcode + sizeof (struct row_v14))) ||
-					(reply->data_len != (sizeof_retcode + sizeof (struct row_v14) + ((struct row_v14*)reply->data)->len)))
+				if (!contains_full_row_v14 (reply))
 				{
 					say_error ("%s: wrong reply size %"PRIu32, __func__, reply->data_len);
-					reader_status_add (self, XLOG_READER_FAIL);
+					reader_state_add (self, XLOG_READER_STATE_FAIL);
 					break;
 				}
 
@@ -1565,7 +1587,7 @@ fetch
 				if (_row_v14 (&m_rbuf)->head_crc != head_crc)
 				{
 					say_error ("header crc32c mismatch");
-					reader_status_add (self, XLOG_READER_FAIL);
+					reader_state_add (self, XLOG_READER_STATE_FAIL);
 					break;
 				}
 
@@ -1579,7 +1601,7 @@ fetch
 				if (_row_v14 (&m_rbuf)->data_crc != data_crc)
 				{
 					say_error ("data crc32c mismatch");
-					reader_status_add (self, XLOG_READER_FAIL);
+					reader_state_add (self, XLOG_READER_STATE_FAIL);
 					break;
 				}
 
@@ -1609,7 +1631,7 @@ fetch
 				if (_row_v12 (&m_rbuf)->header_crc32c != head_crc)
 				{
 					say_error ("header crc32c mismatch");
-					reader_status_add (self, XLOG_READER_FAIL);
+					reader_state_add (self, XLOG_READER_STATE_FAIL);
 					break;
 				}
 
@@ -1623,7 +1645,7 @@ fetch
 				if (_row_v12 (&m_rbuf)->data_crc32c != data_crc)
 				{
 					say_error ("data crc32c mismatch");
-					reader_status_add (self, XLOG_READER_FAIL);
+					reader_state_add (self, XLOG_READER_STATE_FAIL);
 					break;
 				}
 
@@ -1685,7 +1707,7 @@ fetch
 				if (reply->ret_code != 0)
 				{
 					say_error ("%s: error from remote %s", __func__, (const char*)reply->data);
-					reader_status_add (self, XLOG_READER_FAIL);
+					reader_state_add (self, XLOG_READER_STATE_FAIL);
 					break;
 				}
 
@@ -1696,17 +1718,17 @@ fetch
 				{
 					say_error ("%s: wrong reply, msg_code:%"PRIu16" or sync:%"PRIu32, __func__,
 							   reply->msg_code, reply->sync);
-					reader_status_add (self, XLOG_READER_FAIL);
+					reader_state_add (self, XLOG_READER_STATE_FAIL);
 					break;
 				}
 
 				//
 				// Если это не версия инстанса
 				//
-				if (reply->data_len != sizeof_retcode + sizeof (u32))
+				if (reply->data_len != (sizeof (*reply) - sizeof (struct iproto) + sizeof (u32)))
 				{
 					say_error ("%s: wrong reply size %"PRIu32, __func__, reply->data_len);
-					reader_status_add (self, XLOG_READER_FAIL);
+					reader_state_add (self, XLOG_READER_STATE_FAIL);
 					break;
 				}
 
@@ -1720,7 +1742,7 @@ fetch
 
 			default:
 				say_error ("%s: unsupported remote version of feeder:%"PRIu32, __func__, m_version);
-				reader_status_add (self, XLOG_READER_FAIL);
+				reader_state_add (self, XLOG_READER_STATE_FAIL);
 				break;
 		}
 	}
