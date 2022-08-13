@@ -62,7 +62,7 @@ size_t palloc_allocated(struct palloc_pool *);
 void palloc_register_gc_root(struct palloc_pool *pool,
 			     void *ptr, void (*copy)(struct palloc_pool *, void *));
 void palloc_unregister_gc_root(struct palloc_pool *pool, void *ptr);
-void palloc_gc(struct palloc_pool *pool);
+void palloc_gc(struct palloc_pool *_pool);
 
 struct palloc_cut_point *palloc_register_cut_point(struct palloc_pool *pool);
 // cut off to the latest cut point

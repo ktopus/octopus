@@ -1534,12 +1534,23 @@ fetch
 				}
 
 				//
+				// Проверяем корректность ответа
+				//
+				if ((reply->msg_code != MSG_REPLICA) || (reply->sync != 0))
+				{
+					say_error ("%s: wrong reply, msg_code:%"PRIu16" or sync:%"PRIu32, __func__,
+							   reply->msg_code, reply->sync);
+					reader_status_add (self, XLOG_READER_FAIL);
+					break;
+				}
+
+				//
 				// Проверяем, что пришла запись
 				//
 				if ((reply->data_len <  (sizeof_retcode + sizeof (struct row_v14))) ||
 					(reply->data_len != (sizeof_retcode + sizeof (struct row_v14) + ((struct row_v14*)reply->data)->len)))
 				{
-					say_error ("%s: wrong message size %"PRIu32, __func__, reply->data_len);
+					say_error ("%s: wrong reply size %"PRIu32, __func__, reply->data_len);
 					reader_status_add (self, XLOG_READER_FAIL);
 					break;
 				}
@@ -1679,17 +1690,29 @@ fetch
 				}
 
 				//
-				// Если это не версия инстанса
+				// Проверяем корректность ответа
 				//
-				if (reply->data_len != sizeof_retcode + sizeof (u32))
+				if ((reply->msg_code != MSG_REPLICA) || (reply->sync != 0))
 				{
-					say_error ("%s: wrong message size %"PRIu32, __func__, reply->data_len);
+					say_error ("%s: wrong reply, msg_code:%"PRIu16" or sync:%"PRIu32, __func__,
+							   reply->msg_code, reply->sync);
 					reader_status_add (self, XLOG_READER_FAIL);
 					break;
 				}
 
 				//
-				// Читаем версию инстанса
+				// Если это не версия инстанса
+				//
+				if (reply->data_len != sizeof_retcode + sizeof (u32))
+				{
+					say_error ("%s: wrong reply size %"PRIu32, __func__, reply->data_len);
+					reader_status_add (self, XLOG_READER_FAIL);
+					break;
+				}
+
+				//
+				// Читаем версию инстанса. Если нам версия неизвестна, то эта
+				// ошибка будет обнаружена и обработана на следующей итерации
 				//
 				m_version = read_u32 (&m_rbuf);
 				break;

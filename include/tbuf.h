@@ -122,7 +122,14 @@ tbuf_ensure(struct tbuf *e, size_t required)
 void tbuf_willneed(struct tbuf *e, size_t required);
 
 struct tbuf *tbuf_clone(struct palloc_pool *pool, const struct tbuf *orig);
-void tbuf_gc(struct palloc_pool *pool, void *ptr);
+
+/**
+ * @brief Функция для регистрации в palloc_register_gc_root
+ *
+ * Данная функция предназначена для переноса невычитанной памяти
+ * буфера в блок при чистке в fiber_gc.
+ */
+void tbuf_gc (struct palloc_pool* _pool, void* _p);
 
 struct tbuf *tbuf_split(struct tbuf *e, size_t at);
 void tbuf_reset(struct tbuf *b);

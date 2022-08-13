@@ -580,27 +580,47 @@ palloc_unregister_gc_root(struct palloc_pool *pool, void *ptr)
 }
 
 void
-palloc_gc(struct palloc_pool *pool)
+palloc_gc (struct palloc_pool* _pool)
 {
-	struct chunk_list_head old_chunks = pool->chunks;
+	//
+	// Старый список блоков памяти
+	//
+	struct chunk_list_head old_chunks = _pool->chunks;
 
-	TAILQ_INIT(&pool->chunks);
-	pool->allocated = 0;
+	//
+	// Переинициализируем пул памяти для работы с новыми
+	// блоками
+	//
+	TAILQ_INIT (&_pool->chunks);
+	_pool->allocated = 0;
 
-	struct gc_list new_list = SLIST_HEAD_INITIALIZER(list);
-	struct gc_root *old, *new;
-	SLIST_FOREACH(old, &pool->gc_list, link) {
-		new = palloc(pool, sizeof(*new));
-		memcpy(new, old, sizeof(*new));
-		SLIST_INSERT_HEAD(&new_list, new, link);
+	//
+	// Переносим все зарегистрированные функции релокации
+	// используемой памяти в новые блоки памяти
+	//
+	struct gc_list new_list = SLIST_HEAD_INITIALIZER (list);
+	struct gc_root* old;
+	struct gc_root* new;
+	SLIST_FOREACH (old, &_pool->gc_list, link)
+	{
+		new = palloc (_pool, sizeof (struct gc_root));
+		memcpy (new, old, sizeof (struct gc_root));
+		SLIST_INSERT_HEAD (&new_list, new, link);
 	}
-	memcpy(&pool->gc_list, &new_list, sizeof(new_list));
+	memcpy (&_pool->gc_list, &new_list, sizeof (new_list));
 
-	struct gc_root *root;
-	SLIST_FOREACH(root, &pool->gc_list, link)
-		root->copy(pool, root->ptr);
+	//
+	// Запускаем релокацию для всей используемой памяти в
+	// новые блоки
+	//
+	struct gc_root* root;
+	SLIST_FOREACH (root, &_pool->gc_list, link)
+		root->copy (_pool, root->ptr);
 
-	release_chunks(&old_chunks);
+	//
+	// Удаляем все старые блоки памяти
+	//
+	release_chunks (&old_chunks);
 }
 
 struct palloc_cut_point *

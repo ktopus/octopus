@@ -155,20 +155,53 @@ tbuf_clone(struct palloc_pool *pool, const struct tbuf *orig)
 }
 
 void
-tbuf_gc(struct palloc_pool *pool, void *ptr)
+tbuf_gc(struct palloc_pool* _pool, void* _p)
 {
-	struct tbuf *b = ptr;
-	tbuf_assert(b);
-	if (unlikely(tbuf_size(b) == 0)) {
-		b->ptr = b->end = NULL;
-	} else {
-		void *data = palloc(pool, tbuf_size(b));
-		int len = tbuf_len(b);
+	struct tbuf* b = _p;
+	tbuf_assert (b);
 
-		memcpy(data, b->ptr, len);
-		b->ptr = data;
-		b->end = data + len;
+	//
+	// Размер памяти для распределения в новом пуле
+	//
+	// Здесь учитываем и ещё не занятую память буфера, так
+	// как для буферов для записи пользователь мог заранее
+	// задать нужный объём памяти
+	//
+	int bsz = tbuf_size (b);
+
+	//
+	// Если ничего переносить не требуется
+	//
+	if (bsz == 0)
+	{
+		b->ptr = b->end = NULL;
 	}
+	else
+	{
+		//
+		// Распределяем память для буфера в новом пуле
+		//
+		void* data = palloc (_pool, bsz);
+
+		//
+		// Размер реальных данных для переноса
+		//
+		int blen = tbuf_len (b);
+
+		//
+		// Копируем реальные данные в новый пул и настраиваем
+		// указатели на новый блок памяти (free настраивать не
+		// надо, так как размер памяти под буфер не поменялся)
+		//
+		memcpy (data, b->ptr, blen);
+		b->ptr = data;
+		b->end = data + blen;
+	}
+
+	//
+	// Теперь старый пул можно удалять, данные буфера
+	// перенесены в новый и он перенастроен
+	//
 }
 
 struct tbuf *
