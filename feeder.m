@@ -1,27 +1,10 @@
-/*
- * Copyright (C) 2010, 2011, 2012, 2013, 2014, 2016 Mail.RU
- * Copyright (C) 2010, 2011, 2012, 2013, 2014, 2016, 2017  Yuriy Vostrikov
+/**
+ * @file
+ * @brief Реализация модуля отдачи локальных данных по запросу
+ * @author Yuriy Vostrikov
+ * @author Sergey N. Yatskevich <syatskevich@gmail.com>
  *
- * Redistribution and use in source and binary forms, with or without
- * modification, are permitted provided that the following conditions
- * are met:
- * 1. Redistributions of source code must retain the above copyright
- *    notice, this list of conditions and the following disclaimer.
- * 2. Redistributions in binary form must reproduce the above copyright
- *    notice, this list of conditions and the following disclaimer in the
- *    documentation and/or other materials provided with the distribution.
- *
- * THIS SOFTWARE IS PROVIDED BY AUTHOR AND CONTRIBUTORS ``AS IS'' AND
- * ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
- * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
- * ARE DISCLAIMED.  IN NO EVENT SHALL AUTHOR OR CONTRIBUTORS BE LIABLE
- * FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
- * DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS
- * OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
- * HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
- * LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY
- * OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
- * SUCH DAMAGE.
+ * @copyright Mail.RU
  */
 #include <string.h>
 #include <sys/types.h>
@@ -50,6 +33,45 @@
 
 #import "feeder_version.h"
 
+/**
+ * @brief Обработчик для загрузки локальных данных
+ */
+@interface Sender : Unknown<RecoverRow>
+	{
+		/**
+		 * @brief Дескриптор соединения с клиентом
+		 *
+		 * Данный объект им не владеет и не управляет.
+		 */
+		int m_fd;
+
+		/**
+		 * @brief Код сообщения для связи ответа с исходным запросом
+		 */
+		u16 m_mcode;
+
+		/**
+		 * @brief Код запроса для связи ответа с исходным запросом
+		 */
+		u32 m_sync;
+	}
+
+	-(Sender*) init_with_fd:(int)_fd mcode:(u16)_mcode sync:(u32)_sync;
+	-(int) fd;
+	-(u16) mcode;
+	-(u32) sync;
+
+	/**
+	 * @brief Реализация интерфейса RecoverRow
+	 */
+	/** @{*/
+	-(const struct row_v14*) recover_row:(const struct row_v14*)_row source:(int)_state;
+	/** @}*/
+@end
+
+/**
+ * @brief Монитор закрытия соединения клиентом
+ */
 static void
 eof_monitor (void)
 {
@@ -59,13 +81,11 @@ eof_monitor (void)
 
 /**
  * @brief Передать данные клиенту
- *
- * Посмотреть, нельзя ли заменить на fiber_write.
  */
-static void
+static bool
 writef (int _fd, const void* _b, size_t _len)
 {
-	do
+	while (_len > 0)
 	{
 		ssize_t r = write (_fd, _b, _len);
 
@@ -76,21 +96,19 @@ writef (int _fd, const void* _b, size_t _len)
 		}
 
 		if (r <= 0)
-		{
-			say_syserror ("write");
-			_exit (EXIT_SUCCESS);
-		}
+			return false;
 
-		_b += r;
+		_b   += r;
 		_len -= r;
 	}
-	while (_len > 0);
+
+	return true;
 }
 
 /**
  * @brief Отправить клиенту ответ
  */
-static void
+static bool
 send_reply (int _fd, u16 _mcode, u32 _sync, u32 _code, u16 _shard_id, u32 _len, const void* _data)
 {
 	char buf[sizeof (iproto_retcode) + _len];
@@ -108,16 +126,16 @@ send_reply (int _fd, u16 _mcode, u32 _sync, u32 _code, u16 _shard_id, u32 _len, 
 	p += _len;
 
 	assert ((p - (void*)buf) == sizeof (buf));
-	writef (_fd, buf, sizeof (buf));
+	return writef (_fd, buf, sizeof (buf));
 }
 
 /**
  * @brief Отправить заданную строку клиенту
  */
-static inline void
-send_row (int _fd, const struct row_v14* _row)
+static inline bool
+send_row (int _fd, u16 _mcode, u32 _sync, const struct row_v14* _row)
 {
-	send_reply (_fd, MSG_REPLICA, 0, 0, _row->shard_id, sizeof (*_row) + _row->len, _row);
+	return send_reply (_fd, _mcode, _sync, 0, _row->shard_id, sizeof (*_row) + _row->len, _row);
 }
 
 /**
@@ -199,7 +217,8 @@ handshake (int _fd, const struct iproto* _req)
 		//
 		const char* reason     = [e reason];
 		u32         reason_len = strlen (reason) + 1;
-		send_reply (_fd, _req->msg_code, _req->sync, 0, _req->shard_id, reason_len, reason);
+		if (!send_reply (_fd, _req->msg_code, _req->sync, 1, _req->shard_id, reason_len, reason))
+			say_syserror ("can't send data to client");
 
 		[e release];
 		return nil;
@@ -209,7 +228,12 @@ handshake (int _fd, const struct iproto* _req)
 	// Формируем ответ на запрос. В качестве версии пока вне зависимости от
 	// формата запроса возвращаем всегда 14-ю
 	//
-	send_reply (_fd, _req->msg_code, _req->sync, 0, _req->shard_id, sizeof (g_version_14), &g_version_14);
+	if (!send_reply (_fd, _req->msg_code, _req->sync, 0, _req->shard_id, sizeof (g_version_14), &g_version_14))
+	{
+		say_syserror ("can't send data to client");
+		[reader release];
+		return nil;
+	}
 
 	//
 	// Возвращаем настроенный загрузчик
@@ -231,10 +255,10 @@ feeder_hot_standby (va_list _ap)
 	assert (reader);
 
 	//
-	// Интерфейс обработчика локальных данных
+	// Интерфейс отправки данных клиенту
 	//
-	id<RecoverRow> recovr = va_arg (_ap, id<RecoverRow>);
-	assert (recovr);
+	Sender* sender = va_arg (_ap, Sender*);
+	assert (sender);
 
 	//
 	// Вычисляем таймаут
@@ -248,11 +272,34 @@ feeder_hot_standby (va_list _ap)
 	{
 		//
 		// Если в процессе загрузки записей нас прервали или возник таймаут
-		// или ошибка обработки записей, то отправляем keepalive сообщение и
-		// опять идём на ожидание появления записей
+		// или ошибка обработки записей
 		//
-		if ([reader load:recovr timeout:timeout] == 0)
-			[recovr recover_row:control_row (SHARD_ID_UNDEFINED, nop|TAG_SYS, 0, NULL, fiber->pool) source:[reader source]];
+		if ([reader load:sender timeout:timeout] == 0)
+		{
+			//
+			// Если вышел таймаут, то отправляем сообщение для поддержки связи и снова
+			// идём на ожидание данных
+			//
+			if ([reader status]&XLOG_READER_TIMEOUT)
+			{
+				if (![sender recover_row:control_row (SHARD_ID_UNDEFINED, nop|TAG_SYS, 0, NULL, fiber->pool) source:[reader source]])
+					break;
+
+				fiber_gc ();
+				continue;
+			}
+
+			//
+			// Во всех остальных случаях завершаем работу загрузчика сообщением
+			// об ошибке и выходим. После того как данная нить завершится feeder
+			// будет ждать закрытия соединения со стороны клиента
+			//
+			static const char msg_err[] = "can't read local wlog, please call admin";
+			if (!send_reply ([sender fd], [sender mcode], [sender sync], 1, SHARD_ID_UNDEFINED, sizeof (msg_err), msg_err))
+				say_syserror ("can't send data to client");
+			break;
+		}
+
 		//
 		// Иначе мы получили wlog_cut|TAG_SYS
 		//
@@ -260,8 +307,8 @@ feeder_hot_standby (va_list _ap)
 		// пакет записей закончился и снова переходим к ожиданию и загрузке новых
 		// данных
 		//
-		else
-			[recovr recover_row:control_row (SHARD_ID_UNDEFINED, wlog_cut|TAG_SYS, 0, NULL, fiber->pool) source:[reader source]];
+		if (![sender recover_row:control_row (SHARD_ID_UNDEFINED, wlog_cut|TAG_SYS, 0, NULL, fiber->pool) source:[reader source]])
+			break;
 
 		//
 		// Каждый цикл загрузки данных полностью подчищаем память нити
@@ -269,45 +316,44 @@ feeder_hot_standby (va_list _ap)
 		//
 		fiber_gc ();
 	}
+
+	[sender release];
+	[reader release];
 }
-
-
-/**
- * @brief Обработчик для загрузки локальных данных
- */
-@interface Sender : Unknown<RecoverRow>
-	{
-		/**
-		 * @brief Дескриптор соединения с клиентом
-		 *
-		 * Данный объект им не владеет и не управляет.
-		 */
-		int m_fd;
-	}
-
-	/**
-	 * @brief Инициализация
-	 */
-	-(Sender*) init_with_fd:(int)_fd;
-
-	/**
-	 * @brief Реализация интерфейса RecoverRow
-	 */
-	/** @{*/
-	-(const struct row_v14*) recover_row:(const struct row_v14*)_row source:(int)_state;
-	/** @}*/
-@end
 
 @implementation Sender
 -(Sender*)
-init_with_fd:(int)_fd
+init_with_fd:(int)_fd mcode:(u16)_mcode sync:(u32)_sync
 {
 	[super init];
 
 	assert (_fd > 0);
 	m_fd = _fd;
 
+	assert (_mcode == MSG_REPLICA);
+	m_mcode = _mcode;
+
+	m_sync = _sync;
+
 	return self;
+}
+
+-(int)
+fd
+{
+	return m_fd;
+}
+
+-(u16)
+mcode
+{
+	return m_mcode;
+}
+
+-(u32)
+sync
+{
+	return m_sync;
 }
 
 -(const struct row_v14*)
@@ -316,7 +362,12 @@ recover_row:(const struct row_v14*)_row source:(int)_state
 	assert (_row);
 	assert (_state == SHARD_ROW_LOCAL);
 
-	send_row (m_fd, _row);
+	if (!send_row (m_fd, m_mcode, m_sync, _row))
+	{
+		say_syserror ("can't send data to client");
+		return NULL;
+	}
+
 	return _row;
 }
 @end
@@ -357,19 +408,23 @@ recover_feed_slave (int _fd, const struct iproto* _req)
 	// Создаём загрузчик данных
 	//
 	id<XLogReader> reader = handshake (_fd, _req);
+	if (reader)
+	{
+		//
+		// Создаём отправителя локальных данных клиенту
+		//
+		Sender* sender = [[Sender alloc] init_with_fd:_fd mcode:_req->msg_code sync:_req->sync];
+
+		//
+		// Запускаем нить отправки данных клиенту. После запуска данная нить будет
+		// владеть и загрузчиком и отправителем сообщений клиенту
+		//
+		fiber_create ("feeder/hot_standby", feeder_hot_standby, reader, sender);
+	}
 
 	//
-	// Создаём отправителя локальных данных клиенту
-	//
-	id<RecoverRow> sender = [[Sender alloc] init_with_fd:_fd];
-
-	//
-	// Запускаем нить отправки данных клиенту
-	//
-	fiber_create ("feeder/hot_standby", feeder_hot_standby, reader, sender);
-
-	//
-	// Запускаем отдельный цикл обработки событий
+	// Запускаем отдельный цикл обработки событий и ждём до закрытия
+	// соединения с клиентом
 	//
 	ev_run (0);
 }
