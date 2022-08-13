@@ -268,14 +268,6 @@ static const u16 TAG_SYS = 0xc000;
 
 /**
  * @brief Версия журнала/снапшота для журналов/снапшотов в формате
- *        версии 11
- *
- * Для загрузки данных с инстансов этой версии.
- */
-extern const u32 g_version_11;
-
-/**
- * @brief Версия журнала/снапшота для журналов/снапшотов в формате
  *        версии 12
  *
  * Для загрузки данных с инстансов этой версии.
@@ -304,49 +296,6 @@ extern XDir* g_wlog_dir;
  * @brief Разрешить перезапись файлов снапшотов
  */
 extern int g_allow_snap_overwrite;
-
-/**
- * @brief Заголовок записи версии 04
- *
- * FIXME: По предыдущему коду получается, что все записи версии
- *        04 могут быть получены только из журнала.
- */
-struct row_v04 {
-	i64 lsn;
-	u16 type;
-	u32 len;
-	u8 data[];
-} __attribute__((packed));
-
-/**
- * @brief Получить указатель на заголовок записи из буфера
- */
-static inline struct row_v04* _row_v04 (const struct tbuf* _b)
-{
-	return (struct row_v04*)_b->ptr;
-}
-
-/**
- * @brief Заголовок записи версии 11
- *
- * Для загрузки данных с инстансов этой версии.
- */
-struct row_v11 {
-	u32 header_crc32c;
-	i64 lsn;
-	double tm;
-	u32 len;
-	u32 data_crc32c;
-	u8 data[];
-} __attribute__((packed));
-
-/**
- * @brief Получить указатель на заголовок записи из буфера
- */
-static inline struct row_v11* _row_v11 (const struct tbuf* _b)
-{
-	return (struct row_v11*)_b->ptr;
-}
 
 /**
  * @brief Заголовок записи версии 12
@@ -584,20 +533,6 @@ static inline struct row_v14* _row_v14 (const struct tbuf* _tbuf)
 								 ((_r)->tag == (snap_final|TAG_SNAP)) || \
 								 ((_r)->tag == (wlog_cut|TAG_SYS))) && \
 									((_r)->shard_id == SHARD_ID_UNDEFINED))));
-
-/**
- * @brief Преобразование записи в формате версии 04 в формат версии 14
- *
- * После отработки данной функции буфер будет перемотан в конец записи.
- */
-struct row_v14* convert_row_v04_to_v14 (struct tbuf* _b, u16 _type);
-
-/**
- * @brief Преобразование записи в формате версии 11 в формат версии 14
- *
- * После отработки данной функции буфер будет перемотан в конец записи.
- */
-struct row_v14* convert_row_v11_to_v14 (struct tbuf* _b, u16 _type);
 
 /**
  * @brief Преобразование записи в формате версии 12 в формат версии 14

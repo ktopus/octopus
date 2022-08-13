@@ -633,20 +633,8 @@ raft_msg_reply_get (struct iproto* _msg)
 }
 
 /**
- * @brief Простое большинство из заданного числа проголосовавших в зависимости
- *        от режима и конфигурации
- *
- * Помимо прямой функции вычисления кворума для алгоритма RAFT данный метод
- * используется для выбора между режимами работы инстанса в шарде, так как
- * позволяет учесть и текущий режим работы инстанса и режим синхронизации
- * шарда и количество его инстансов без отдельных проверок в каждом случае.
- *
- * @return 0 - если инстанс находится в режиме работы, при котором никакие
- *         соединения в рамках шарда не предусматривается, 1 - если нужно
- *         только одно соединение для самостоятельного скачивания данных
- *         с лидера или простое большинство, если лидеру требуется подтвердать
- *         записи у фолловеров. Данное число не зависит от роли инстанса в
- *         шарде и указывает на то, в каком режиме работает шард.
+ * @brief Необходимый кворум для подтверждения записи в зависимости от режима
+ *        и конфигурации
  */
 static u8
 raft_quorum (Raft* _self)
@@ -655,14 +643,8 @@ raft_quorum (Raft* _self)
 	assert (_self->m_peers_count < UINT8_MAX);
 
 	//
-	// Если мы работаем в режиме local/remote hot standby, то на уровне шарда
-	// ни с кем соединяться не надо, так что кворум 0
-	//
-	if (rcvr_mode () == RCVR_MODE_HOT_STANDBY)
-		return 0;
-
-	//
 	// Если текущая конфигурация не имеет инстансов, то не с кем соединяться
+	//  и возвращаем невалидный кворум
 	//
 	if (_self->m_peers_count == 0)
 		return 0;
@@ -988,7 +970,7 @@ raft_reconnect_all (Raft* _self, bool _reconnect)
 	//
 	// Если задан реконнект, а не просто отключение всех соединений и
 	// мы являемся лидером с кворумом больше 1 (то есть мы сами отправляем
-	// данные свои фолловерам), то открываем соединения с ними
+	// данные своим фолловерам), то открываем соединения с ними
 	//
 	if (_reconnect && (_self->m_role == SHARD_ROLE_LEADER) && (raft_quorum (_self) > 1))
 	{
@@ -1213,7 +1195,9 @@ raft_is_valid (Raft* _self)
 static void
 raft_as_leader (Raft* _self, u64 _term)
 {
+	assert (_self->m_mode == RCVR_MODE_NORMAL);
 	assert (_self->m_term <= _term);
+	assert (raft_is_valid (_self));
 
 	//
 	// Останавливаем загрузчик данных
@@ -1248,8 +1232,9 @@ raft_as_leader (Raft* _self, u64 _term)
 static void
 raft_as_candidate (Raft* _self, u64 _term)
 {
-	assert ((_self->m_term <= _term));
+	assert ((_self->m_term < _term));
 	assert (_self->m_role != SHARD_ROLE_CANDIDATE);
+	assert (_self->m_mode == RCVR_MODE_NORMAL);
 	assert (raft_is_valid (_self));
 	assert (raft_quorum (_self) > 1);
 	//
@@ -1291,6 +1276,9 @@ raft_as_candidate (Raft* _self, u64 _term)
 /**
  * @brief Сменить свой статус на статус фолловера заданного выборного
  *        цикла
+ *
+ * Это единственный режим в который можно перейти не в нормальном режиме
+ * работы или с невалидной конфигурацией
  */
 static void
 raft_as_follower (Raft* _self, u64 _term)
@@ -1312,6 +1300,16 @@ raft_as_follower (Raft* _self, u64 _term)
 	raft_reader_stop (_self);
 
 	//
+	// Во всех режимах работы кроме нормального с валидной конфигурацией
+	// останавливаем все соединения
+	//
+	if ((_self->m_mode != RCVR_MODE_NORMAL) || !raft_is_valid (_self))
+	{
+		raft_reconnect_all (_self, false);
+		return;
+	}
+
+	//
 	// Переустанавливаем соединения в соответствии с новой конфигурацией
 	//
 	raft_reconnect_all (_self, true);
@@ -1328,7 +1326,7 @@ raft_as_follower (Raft* _self, u64 _term)
 	// записей, то нам нужно будет скачивать их с него самостоятельно,
 	// поэтому загрузчик данных с лидера в режиме слежения
 	//
-	else if (raft_quorum (_self) == 1)
+	else
 	{
 		//
 		// Соединение с feeder'ом лидера
@@ -1565,23 +1563,13 @@ raft_apply (Raft* _self, u64 _ssn, u16 _tag, u32 _len, const void* _data)
 						break;
 
 					//
-					// Если в результате всех загрузок нам так и не удалось получить
-					// валидную конфигурацию, то переводим шард в невалидное состояние
-					//
-					if (!raft_is_valid (_self))
-					{
-						raft_apply (_self, 0, shard_state|TAG_SYS, sizeof (SHARD_STATE_INVALID), &SHARD_STATE_INVALID);
-						return;
-					}
-
-					//
-					// Если в текущей конфигурации мы являемся лидером, то становимся
+					// Если в текущей валидной конфигурации мы являемся лидером, то становимся
 					// лидером шарда
 					//
-					if (_self->m_peers[0] == cfg_hostname_id ())
+					if (raft_is_valid (_self) && (_self->m_peers[0] == cfg_hostname_id ()))
 						raft_as_leader (_self, _self->m_term);
 					//
-					// Иначе запускаемся в текущем выборном цикле как фолловер
+					// Во всех остальных случаях запускаемся в текущем выборном цикле как фолловер
 					//
 					else
 						raft_as_follower (_self, _self->m_term);
@@ -2266,6 +2254,8 @@ raft_log_find (struct Raft* _self, i64 _ssn)
  *             * 0 - шард нормально работает, но лидеру необходимо передать
  *                   предыдущую запись, чтобы синхронизировать логи;
  *             * меньше 0 - шард не может принимать записи от лидера.
+ *
+ * Данный метод вызывается только в режиме фолловера.
  */
 static i8
 raft_append (Raft* _self, int _state, u64 _scn, u64 _prev_term, u64 _ssn, u64 _term, u16 _tag, u32 _len, const void* _data)
@@ -2377,8 +2367,12 @@ raft_append (Raft* _self, int _state, u64 _scn, u64 _prev_term, u64 _ssn, u64 _t
 		// Это можно делать только если мы смогли сохранить запись в логе, так
 		// как это собственно и есть сохранение коммита
 		//
+		// В режимах с кворумом равным единице (то есть POR) идём на небольшую
+		// хитрость и применяем запись к состоянию по факту её сохранения в
+		// журнале (то есть ровно так же, как это происходит на лидере)
+		//
 		if (result == 1)
-			raft_log_commit_to (_self, le->scn);
+			raft_log_commit_to (_self, (raft_quorum (_self) == 1) ? le->scn : le->ssn);
 	}
 	//
 	// Мы не нашли точку схождения, но серийный номер добавляемой записи
@@ -2393,7 +2387,7 @@ raft_append (Raft* _self, int _state, u64 _scn, u64 _prev_term, u64 _ssn, u64 _t
 	}
 	//
 	// Здесь собраны всевозможные случаи несовпадения логов либо по @a _prev_term,
-	// либо из-за того, что уже наш лог пережает лог лидера настолько, что мы не
+	// либо из-за того, что уже наш лог опережает лог лидера настолько, что мы не
 	// можем найти точку их пересечения (в том числе это означает и то, что
 	// присланная нам запись находится до уже закоммиченной у нас)
 	//
@@ -3494,9 +3488,9 @@ raft_check_request (Raft* _self, struct raft_msg_header* _mhd)
 	// Мы получили RAFT-запрос, когда у нас режим работы вообще не
 	// предполагает соединение с кем-то в рамках шарда
 	//
-	if (raft_quorum (_self) == 0)
+	if (_self->m_mode != RCVR_MODE_NORMAL)
 	{
-		say_info ("%s: ignore request from leader with incompatible instance configuration", __func__);
+		say_info ("%s: ignore request from leader in non normal mode", __func__);
 		return SHARD_STATE_RETRY_LATER;
 	}
 
@@ -4152,14 +4146,10 @@ recover_row:(const struct row_v14*)_row source:(int)_source
 	if (_row->tag == (shard_vote|TAG_WLOG))
 	{
 		//
-		// Если мы находимся в режиме @a RCVR_MODE_HOT_STANDBY_LOCAL
-		// то запись просто игнорируем
+		// Если мы находимся в режиме local hot standby то запись просто игнорируем
 		//
-		if (rcvr_mode () == RCVR_MODE_HOT_STANDBY)
-		{
-			assert (_source == SHARD_ROW_LOCAL);
+		if ((rcvr_mode () == RCVR_MODE_HOT_STANDBY) && (_source == SHARD_ROW_LOCAL))
 			return _row;
-		}
 
 		//
 		// Если мы находимся в режиме работы remote hot standby, то сохраняем запись
@@ -4639,13 +4629,13 @@ run
 		fiber_create ("raft/load_from", raft_load_from, self, (int)m_peers[0]);
 
 	//
-	// В режиме работы RCVR_MODE_HOT_STANDBY_LOCAL сообщение о том, что локальных
-	// данных больше нет пришлёт загрузчик локальных данных, здесь ничего больше
-	// делать не надо
+	// В режиме работы local hot standby сообщение о том, что локальных данных
+	// больше нет пришлёт загрузчик локальных данных, здесь ничего больше делать
+	// не надо
 	//
-	// В режиме работы RCVR_MODE_HOT_STANDBY_REMOTE запись о завершении начальной
-	// загрузке журнала другого инстанса пришлёт глобальный	Recovery, поэтому здесь
-	// больше ничего делать не надо
+	// В режиме работы remote hot standby запись о завершении начальной загрузки
+	// журнала другого инстанса пришлёт глобальный	Recovery, поэтому здесь больше
+	// ничего делать не надо
 	//
 }
 

@@ -34,8 +34,6 @@
 extern int fdatasync (int fd);
 #endif
 
-static const char* g_v04 = "0.04\n";
-static const char* g_v11 = "0.11\n";
 static const char* g_v12 = "0.12\n";
 static const char* g_v14 = "0.14\n";
 
@@ -44,7 +42,7 @@ static const char* g_xlog_mark = "XLOG\n";
 static const char* g_inprogress_suffix = ".inprogress";
 
 /**
- * @brief Маркер начала записи для версий журнала v11, v12 и v14
+ * @brief Маркер начала записи для версий журнала v12 и v14
  *
  * Задание маркера как массива байт будет одинаково работать на
  * любой архитектуре в отличии от задания маркера как целого
@@ -53,11 +51,10 @@ static const char* g_inprogress_suffix = ".inprogress";
 static const u8 g_row_mark_value[] = {0xED, 0xAB, 0x0B, 0xBA};
 
 /**
- * @brief Маркер конца журнала для версий журнала v11, v12 и v14
+ * @brief Маркер конца журнала для версий журнала v12 и v14
  */
 static const u8 g_eof_mark_value[] = {0x1E, 0xAB, 0xAD, 0x10};
 
-const u32 g_version_11 = 11;
 const u32 g_version_12 = 12;
 const u32 g_version_14 = 14;
 XDir* g_snap_dir = nil;
@@ -169,221 +166,21 @@ fix_tag (u16 _tag, u16 _type)
 	return 0;
 }
 
-struct row_v14*
-convert_row_v04_to_v14 (struct tbuf* _b, u16 _type)
+struct shard_op_v12_aux
 {
-	//
-	// Буфер под новую версию записи
-	//
-	struct tbuf b = TBUF (NULL, 0, _b->pool);
+	i64 current_scn;
+};
 
-	//
-	// Читаем заголовок записи версии 04
-	//
-	struct row_v04* v04 = read_bytes (_b, sizeof (struct row_v04));
-
-	//
-	// Сразу резервируем место под данные, чтобы избежать перераспределения
-	// и перерасхода памяти
-	//
-	tbuf_ensure (&b, sizeof (struct row_v14) + 2*sizeof (u64)/*prev_term, term*/ + v04->len + sizeof (u16)/*type*/);
-
-	//
-	// Заголовок записи версии 14
-	//
-	// Поскольку мы сразу зарезервировали достаточно памяти, чтобы она не
-	// перераспределялась, то можем сохранить указатель и работать через
-	// него, а не кастовать его каждый раз после добавления новых данных
-	//
-	struct row_v14* v14 = _row_v14 (&b);
-
-	//
-	// Перематываем указатель позиции записи в буфере за заголовок записи
-	//
-	tbuf_append (&b, NULL, sizeof (*v14));
-
-	//
-	// Остальные поля заголовка
-	//
-	v14->shard_id = 0;
-	v14->lsn      = (v04->lsn > 0) ? v04->lsn : 0;
-	v14->tm       = 0;
-	v14->len      = 2*sizeof (u64)/*prev_term, term*/ + v04->len + sizeof (u16)/*type*/;
-
-	//
-	// Заполняем поля @a scn и @a ssn в зависимости от того, откуда
-	// взята запись
-	//
-	if (_type == TAG_SNAP)
-	{
-		v14->tag = snap_data|TAG_SNAP;
-		v14->scn = v14->lsn;
-		v14->ssn = 0;
-	}
-	else
-	{
-		assert (v14->lsn > 0);
-
-		v14->tag = wlog_data|TAG_WLOG;
-		v14->scn = v14->lsn - 1;
-		v14->ssn = v14->lsn;
-	}
-
-	//
-	// Добавляем в блок данных два фиксированных поля @a prev_term
-	// и @a term с одним и тем же значением 1
-	//
-	write_u64 (&b, 1);
-	write_u64 (&b, 1);
-
-	//
-	// Тип записи добавляем в буфер как часть данных записи
-	//
-	write_u16 (&b, v04->type);
-
-	//
-	// Добавляем данные исходной записи в новый буфер
-	//
-	assert (_b->ptr == v04->data);
-	tbuf_append (&b, read_bytes (_b, v04->len), v04->len);
-
-	//
-	// Считаем контрольную сумму данных
-	//
-	v14->data_crc = crc32c (0, v14->data, v14->len);
-
-	//
-	// Считаем контрольную сумму заголовка записи
-	//
-	v14->head_crc = crc32c (0, b.ptr + sizeof (u32), sizeof (struct row_v14) - sizeof (u32));
-
-	return v14;
-}
-
-struct row_v14*
-convert_row_v11_to_v14 (struct tbuf* _b, u16 _type)
+struct shard_op_v12
 {
-	assert ((_type == TAG_SNAP) || (_type == TAG_WLOG));
-
-	//
-	// Заголовок записи версии 11
-	//
-	struct row_v11* v11 = read_bytes (_b, sizeof (struct row_v11));
-
-	//
-	// Буфер под новую версию записи
-	//
-	struct tbuf b = TBUF (NULL, 0, _b->pool);
-
-	//
-	// Размер данных из исходной записи, который будет переписан в новую
-	//
-	u32 v11_len = v11->len - sizeof (u16)/*tag*/ - sizeof (u64)/*cookie*/;
-
-	//
-	// Сразу резервируем место под данные, чтобы избежать перераспределения
-	// и перерасхода памяти
-	//
-	if (_type == TAG_SNAP)
-		tbuf_ensure (&b, sizeof (struct row_v14) + v11_len);
-	else
-		tbuf_ensure (&b, sizeof (struct row_v14) + 2*sizeof (u64)/*prev_term, term*/ + v11_len);
-
-	//
-	// Заголовок записи версии 14
-	//
-	// Поскольку мы сразу зарезервировали достаточно памяти, чтобы она не
-	// перераспределялась, то можем сохранить указатель и работать через
-	// него, а не кастовать его каждый раз после добавления новых данных
-	//
-	struct row_v14* v14 = _row_v14 (&b);
-
-	//
-	// Перематываем указатель позиции записи в буфере за заголовок записи
-	//
-	tbuf_append (&b, NULL, sizeof (*v14));
-
-	//
-	// Заполняем заголовок данными из заголовка записи версии 11. Поскольку
-	// в 11 версии у нас даже близко не было шардирования, то все записи
-	// этой версии относим к нулевому шарду
-	//
-	v14->lsn      = (v11->lsn > 0) ? v11->lsn : 0;
-	v14->shard_id = 0;
-	v14->tm       = v11->tm;
-
-	//
-	// Заполняем поля @a scn и @a ssn в зависимости от того, откуда
-	// взята запись
-	//
-	if (_type == TAG_SNAP)
-	{
-		v14->scn = v14->lsn;
-		v14->ssn = 0;
-	}
-	else
-	{
-		assert (v14->lsn > 0);
-
-		v14->scn = v14->lsn - 1;
-		v14->ssn = v14->lsn;
-	}
-
-	//
-	// Длина итоговой записи зависит от того, откуда взята исходная
-	//
-	if (_type == TAG_SNAP)
-		v14->len = v11_len;
-	else
-		v14->len = 2*sizeof (u64)/*prev_term, term*/ + v11_len;
-
-	//
-	// Читаем тэг записи
-	//
-	u16 tag = read_u16 (_b);
-	assert (((_type == TAG_SNAP) && (tag == (u16)-1)) ||
-			((_type == TAG_WLOG) && (tag == (u16)-2)));
-
-	//
-	// Восстанавливаем тэг
-	//
-	if (tag == (u16)-1)
-		v14->tag = snap_data|TAG_SNAP;
-	else if (tag == (u16)-2)
-		v14->tag = wlog_data|TAG_WLOG;
-
-	//
-	// Пропускаем куку, она нам не нужна
-	//
-	(void)read_u64 (_b);
-
-	//
-	// Добавляем в блок данных два фиксированных поля @a prev_term
-	// и @a term с одним и тем же значением 1 если запись из журнала
-	//
-	if (_type == TAG_WLOG)
-	{
-		write_u64 (&b, 1);
-		write_u64 (&b, 1);
-	}
-
-	//
-	// Оставшиеся данные из исходной записи переписываем в новую
-	//
-	tbuf_append (&b, read_bytes (_b, v11_len), v11_len);
-
-	//
-	// Считаем контрольную сумму данных
-	//
-	v14->data_crc = crc32c (0, v14->data, v14->len);
-
-	//
-	// Считаем контрольную сумму заголовка записи
-	//
-	v14->head_crc = crc32c (0, b.ptr + sizeof (u32), sizeof (struct row_v14) - sizeof (u32));
-
-	return v14;
-}
+	u8 ver;
+	u8 type;
+	u32 row_count;
+	u32 run_crc_log;
+	char mod_name[16];
+	char peer[5][16];
+	struct shard_op_v12_aux aux[0];
+} __attribute__((packed));
 
 struct row_v14*
 convert_row_v12_to_v14 (struct tbuf* _b, u16 _type)
@@ -558,6 +355,9 @@ convert_row_v12_to_v14 (struct tbuf* _b, u16 _type)
 			 (_row_v14 (&b)->tag == (shard_create|TAG_WLOG)) ||
 			 (_row_v14 (&b)->tag == (shard_alter|TAG_WLOG)))
 	{
+		struct shard_op_v12* sop_v12 = (struct shard_op_v12*)v12->data;
+		(void)sop_v12;
+
 		struct shard_op* sop = NULL;
 		tbuf_append (&b, sop, sop_size (sop));
 		_row_v14 (&b)->len += sop_size (sop);
@@ -800,15 +600,11 @@ static const int LOG_WRITE = 1;
 
 	/**
 	 * @brief Маркер начала записи в файле
-	 *
-	 * Реализация для XLog возвращает маркер для версий 11, 12 и 14.
 	 */
 	-(const mark_t*) row_mark;
 
 	/**
 	 * @brief Маркер конца файла
-	 *
-	 * Реализация для XLog возвращает маркер для версий 11, 12 и 14.
 	 */
 	-(const mark_t*) eof_mark;
 
@@ -817,8 +613,6 @@ static const int LOG_WRITE = 1;
 	 *
 	 * @param[in] _scns данные из заголовка. Если NULL, то просто пропустить
 	 *                  заголовок
-	 *
-	 * Базовая реализация для XLog разбирает заголовок версий 12 и 14.
 	 */
 	-(int) head_read:(u64*)_scns;
 
@@ -836,58 +630,6 @@ static const int LOG_WRITE = 1;
 	 * @brief Добавить запись в файл
 	 */
 	-(const struct row_v14*) append_row:(struct row_v14*)_row data:(const void*)_data;
-@end
-
-/**
- * @brief Реализация загрузки журнала версии 04
- */
-@interface XLog04 : XLog
-	-(u32) version;
-	-(const mark_t*) row_mark;
-	-(const mark_t*) eof_mark;
-	-(int) head_read:(u64*)_scns;
-	-(struct row_v14*) read_row;
-@end
-
-/**
- * @brief Реализация загрузки снапшота версии 04
- */
-@interface XSnap04 : XLog04
-	{
-		/**
-		 * @brief @a ssn, назначенный последней загруженной из снапшота
-		 *        записи
-		 */
-		u64 m_ssn_last;
-	}
-
-	-(XLog*) init;
-	-(struct row_v14*) read_row;
-@end
-
-/**
- * @brief Реализация загрузки журнала версии 11
- */
-@interface XLog11 : XLog
-	-(u32) version;
-	-(int) head_read:(u64*)_scns;
-	-(struct row_v14*) read_row;
-@end
-
-/**
- * @brief Реализация загрузки снапшота версии 11
- */
-@interface XSnap11 : XLog11
-	{
-		/**
-		 * @brief @a ssn, назначенный последней загруженной из снапшота
-		 *        записи
-		 */
-		u64 m_ssn_last;
-	}
-
-	-(XLog*) init;
-	-(struct row_v14*) read_row;
 @end
 
 /**
@@ -1232,14 +974,6 @@ xlog_open_for_read (const char* _filename, XDir* _xdir, u64* _scns)
 		xlog = [[XSnap12 alloc] init];
 	else if ((ftype_mark == g_xlog_mark) && (strcmp (ver, g_v12) == 0))
 		xlog = [[XLog12 alloc] init];
-	else if ((ftype_mark == g_snap_mark) && (strcmp (ver, g_v11) == 0))
-		xlog = [[XSnap11 alloc] init];
-	else if ((ftype_mark == g_xlog_mark) && (strcmp (ver, g_v11) == 0))
-		xlog = [[XLog11 alloc] init];
-	else if ((ftype_mark == g_snap_mark) && (strcmp (ver, g_v04) == 0))
-		xlog = [[XSnap04 alloc] init];
-	else if ((ftype_mark == g_xlog_mark) && (strcmp (ver, g_v04) == 0))
-		xlog = [[XLog04 alloc] init];
 
 	//
 	// Если дескриптор файла не создан
@@ -1517,10 +1251,10 @@ xlog_free (XLog* _xlog)
 	if ((_xlog->m_mode == LOG_READ) && (_xlog->m_rows == 0) && (access (_xlog->m_filename, F_OK) == 0))
 	{
 		//
-		// Только снапшот версии 11 может быть пустым. Снапшоты более старших версий
-		// должны содержать как минимум записи snap_initial/snap_final
+		// Снапшоты версий 12 и 14 должны содержать как минимум записи
+		// snap_initial/snap_final
 		//
-		if (([_xlog version] != g_version_11) && (_xlog_filetype (_xlog) == g_snap_mark))
+		if (_xlog_filetype (_xlog) == g_snap_mark)
 			say_warn ("%s: no valid rows were read from %s", __func__, xlog_filename (_xlog));
 	}
 
@@ -2167,362 +1901,11 @@ xlog_confirm (XLog* _xlog)
 }
 @end
 
-@implementation XLog04
--(u32)
-version
-{
-	return 4;
-}
-
--(const mark_t*)
-row_mark
-{
-	static const u8 row_mark_value_v04[] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
-	static const mark_t row_mark_v04 = {row_mark_value_v04, sizeof (row_mark_value_v04)};
-
-	return &row_mark_v04;
-}
-
--(const mark_t*)
-eof_mark
-{
-	static const u8 eof_mark_value_v04[] = {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
-	static const mark_t eof_mark_v04 = {eof_mark_value_v04, sizeof (eof_mark_value_v04)};
-
-	return &eof_mark_v04;
-}
-
--(int)
-head_read:(u64*)_scns
-{
-	//
-	// Учитываем, что тип и версию мы уже прочитали
-	//
-
-	char buf[256];
-	int year, mon, day, hour, min, sec;
-
-	char* r = fgets (buf, sizeof (buf), xlog_fd (self));
-	if (r == NULL)
-		return -1;
-
-	int n = sscanf (r, "%d %d %d %d:%d:%d\n", &year, &mon, &day, &hour, &min, &sec);
-	if (n != 6)
-		return -1;
-
-	//
-	// Если задана загрузка данных заголовка, то конвертируем @a lsn
-	// файла в @a scn так же, как конвертировали соответсвующее поле
-	// в convert_row_v04_to_v14 (по сути это @a scn первой записи в
-	// данном файле журнала)
-	//
-	if (_scns)
-	{
-		//
-		// Зачищаем список
-		//
-		memset (_scns, 0, sizeof (*_scns)*MAX_SHARDS);
-
-		//
-		// Преобразуем @a lsn журнала в @a scn нулевого шарда
-		//
-		u64 lsn = xlog_lsn (self);
-		if (lsn > 0)
-		{
-			if (_xlog_filetype (self) == g_xlog_mark)
-				_scns[0] = lsn - 1;
-			else
-				_scns[0] = lsn;
-		}
-	}
-
-	return 0;
-}
-
--(struct row_v14*)
-read_row
-{
-	//
-	// Буфер под чтение записи
-	//
-	struct tbuf b = TBUF (NULL, 0, fiber->pool);
-
-	//
-	// Резервируем место в буфере под заголовок записи
-	//
-	tbuf_append (&b, NULL, sizeof (struct row_v04));
-	//
-	// Читаем заголовок из файла
-	//
-	if (fread (b.ptr, sizeof (struct row_v04), 1, xlog_fd (self)) != 1)
-	{
-		if (ferror (xlog_fd (self)))
-			say_error ("fread error");
-		return NULL;
-	}
-
-	//
-	// Резервируем в буфере место под данные записи
-	//
-	tbuf_append (&b, NULL, _row_v04 (&b)->len);
-	//
-	// Читаем данные из файла
-	//
-	if (fread (_row_v04 (&b)->data, _row_v04 (&b)->len, 1, xlog_fd (self)) != 1)
-	{
-		if (ferror (xlog_fd (self)))
-			say_error ("fread error");
-		return NULL;
-	}
-
-	//
-	// Читаем контрольную сумму записи
-	//
-	u32 row_crc;
-	if (fread (&row_crc, sizeof (row_crc), 1, xlog_fd (self)) != 1)
-	{
-		if (ferror (xlog_fd (self)))
-			say_error ("fread error");
-		return NULL;
-	}
-	//
-	// Подсчитываем контрольную сумму записи
-	//
-	u32 calc_crc = crc32 (b.ptr, tbuf_len (&b));
-	//
-	// Если контрольные суммы не совпадают
-	//
-	if (row_crc != calc_crc)
-	{
-		say_error ("data crc32c mismatch %x %x", row_crc, calc_crc);
-		return NULL;
-	}
-
-	say_debug2 ("%s: lsn:%"PRIi64, __func__, _row_v04 (&b)->lsn);
-
-	//
-	// В зависимости от типа файла возвращаем преобразованную версию записи
-	//
-	return convert_row_v04_to_v14 (&b, xlog_filetype (self));
-}
-@end
-
-@implementation XSnap04
--(XLog*)
-init
-{
-	[super init];
-
-	//
-	// Поскольку на уровне загрузки файла снапшота 04 версии в XLogReader нам
-	// создаются виртуальные записи о начале и конце снапшота (snap_initial/snap_final
-	// и шарда shard_create/shard_final), то здесь для версии 04 мы начинаем с
-	// записи, следующей за виртуальной shard_create
-	//
-	// Делать генерацию виртуальных записей где-то в другом месте, кроме загрузчика
-	// неудобно, так как всё равно придётся их генерировать там при загрузке данных
-	// из инстанса, присылающего данные версии 11
-	//
-	m_ssn_last = 2;
-
-	return self;
-}
-
--(struct row_v14*)
-read_row
-{
-	struct row_v14* row = [super read_row];
-
-	if (row)
-		row->ssn = ++m_ssn_last;
-
-	return row;
-}
-@end
-
-@implementation XLog11
--(u32)
-version
-{
-	return 11;
-}
-
--(int)
-head_read:(u64*)_scns
-{
-	//
-	// Учитываем, что тип и версию мы уже прочитали
-	//
-
-	char buf[256];
-	int year, mon, day, hour, min, sec;
-
-	char* r = fgets (buf, sizeof (buf), xlog_fd (self));
-	if (r == NULL)
-		return -1;
-
-	int n = sscanf (r, "%d %d %d %d:%d:%d\n", &year, &mon, &day, &hour, &min, &sec);
-	if (n != 6)
-		return -1;
-
-	//
-	// Если задана загрузка данных заголовка, то конвертируем @a lsn
-	// файла в @a scn так же, как конвертировали соответсвующее поле
-	// в convert_row_v11_to_v14 (по сути это @a scn первой записи в
-	// данном файле журнала)
-	//
-	if (_scns)
-	{
-		//
-		// Зачищаем список
-		//
-		memset (_scns, 0, sizeof (*_scns)*MAX_SHARDS);
-
-		//
-		// Преобразуем @a lsn журнала в @a scn нулевого шарда
-		//
-		i64 lsn = xlog_lsn (self);
-		if (lsn > 0)
-		{
-			if (_xlog_filetype (self) == g_xlog_mark)
-				_scns[0] = (u64)lsn - 1;
-			else
-				_scns[0] = (u64)lsn;
-		}
-	}
-
-	return 0;
-}
-
--(struct row_v14*)
-read_row
-{
-	//
-	// Буфер под чтение записи
-	//
-	struct tbuf b = TBUF (NULL, 0, fiber->pool);
-
-	//
-	// Резервируем место в буфере под заголовок записи
-	//
-	tbuf_append (&b, NULL, sizeof (struct row_v11));
-	//
-	// Читаем заголовок из файла
-	//
-	if (fread (b.ptr, sizeof (struct row_v11), 1, xlog_fd (self)) != 1)
-	{
-		if (ferror (xlog_fd (self)))
-			say_error ("fread error");
-		return NULL;
-	}
-
-	//
-	// Считаем CRC32 заголовка
-	//
-	u32 head_crc = crc32c (0, b.ptr + sizeof (u32), sizeof (struct row_v11) - sizeof (u32));
-	//
-	// ... и проверяем корректность заголовка
-	//
-	if (_row_v11 (&b)->header_crc32c != head_crc)
-	{
-		say_error ("header crc32c mismatch");
-		return NULL;
-	}
-
-	//
-	// Резервируем в буфере место под данные записи
-	//
-	tbuf_append (&b, NULL, _row_v11 (&b)->len);
-	//
-	// Читаем данные из файла
-	//
-	if (fread (_row_v11 (&b)->data, _row_v11 (&b)->len, 1, xlog_fd  (self)) != 1)
-	{
-		if (ferror (xlog_fd (self)))
-			say_error ("fread error");
-		return NULL;
-	}
-
-	//
-	// Считаем CRC32 данных записи
-	//
-	u32 data_crc = crc32c (0, _row_v11 (&b)->data, _row_v11 (&b)->len);
-	//
-	// ... и проверяем корректность данных
-	//
-	if (_row_v11 (&b)->data_crc32c != data_crc)
-	{
-		say_error ("data crc32c mismatch");
-		return NULL;
-	}
-
-	//
-	// Если длина загруженной записи меньше чем заголовок и обязательный тэг,
-	// то запись прочитана не полностью
-	//
-	if (tbuf_len (&b) < (sizeof (struct row_v11) + sizeof (u16)))
-	{
-		say_error ("row is too short");
-		return NULL;
-	}
-
-	say_debug2 ("%s: lsn:%"PRIi64, __func__, _row_v11 (&b)->lsn);
-
-	//
-	// В зависимости от типа файла конвертируем версию записи
-	//
-	struct row_v14* row = convert_row_v11_to_v14 (&b, xlog_filetype (self));
-
-	//
-	// Некоторые старые версии снапшотов Tarantool'а содержат все записи с
-	// @a lsn == 0. Корректируем все зависящие от @a lsn поля, устанавливая
-	// их из @a lsn самого снапшота
-	//
-	if (row && ((row->tag&TAG_TYPE_MASK) == TAG_SNAP) && (row->lsn == 0))
-		row->ssn = row->scn = row->lsn = xlog_lsn (self);
-
-	return row;
-}
-@end
-
-@implementation XSnap11
--(XLog*)
-init
-{
-	[super init];
-
-	//
-	// Поскольку на уровне загрузки файла снапшота 11 версии в XLogReader нам
-	// создаются виртуальные записи о начале и конце снапшота (snap_initial/snap_final
-	// и шарда shard_create/shard_final), то здесь для версии 11 мы начинаем с
-	// записи, следующей за виртуальной shard_create
-	//
-	// Делать генерацию виртуальных записей где-то в другом месте, кроме загрузчика
-	// неудобно, так как всё равно придётся их генерировать там при загрузке данных
-	// из инстанса, присылающего данные версии 11
-	//
-	m_ssn_last = 2;
-
-	return self;
-}
-
--(struct row_v14*)
-read_row
-{
-	struct row_v14* row = [super read_row];
-
-	if (row)
-		row->ssn = ++m_ssn_last;
-
-	return row;
-}
-@end
-
 @implementation XLog12
 -(u32)
 version
 {
-	return 12;
+	return g_version_12;
 }
 
 -(struct row_v14*)
@@ -2623,7 +2006,7 @@ read_row
 -(u32)
 version
 {
-	return 14;
+	return g_version_14;
 }
 
 -(int)

@@ -252,6 +252,21 @@ static const int SHARD_ROW_REMOTE = 1;
 @end
 
 /**
+ * @brief Обнаружена ошибка в потоке записей
+ */
+#define XLOG_READER_FAIL (1 << 0)
+
+/**
+ * @brief В течении заданного таймаута не были получены данные
+ */
+#define XLOG_READER_TIMEOUT (1 << 1)
+
+/**
+ * @brief Запрошено прерывание работы загрузчика
+ */
+#define XLOG_READER_ABORT (1 << 2)
+
+/**
  * @brief Протокол загрузчика данных из снапшотов/журналов
  *
  * FIXME: перенести в описание XLogReaderRemote или куда лучше.
@@ -317,6 +332,11 @@ static const int SHARD_ROW_REMOTE = 1;
 	-(int) source;
 
 	/**
+	 * @brief Набор флагов @a XLOG_READER_*
+	 */
+	-(u16) status;
+
+	/**
 	 * @brief Грузить данные пока процесс не будет прерван или пока не встретится
 	 *        запись wlog_cut|TAG_SYS
 	 *
@@ -369,8 +389,8 @@ static const int SHARD_ROW_REMOTE = 1;
 	 * Поэтому завершение работы загрузчика должно представлять собой
 	 * прямо или опосредовано пару:
 	 * @code
-	 *     [stop];
-	 *     [release];
+	 *     [reader stop];
+	 *     [reader release];
 	 * @endcode
 	 */
 	-(void) stop;
