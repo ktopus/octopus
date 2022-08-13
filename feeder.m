@@ -114,13 +114,13 @@ send_reply (int _fd, u16 _mcode, u32 _sync, u32 _code, u16 _shard_id, u32 _len, 
 	char buf[sizeof (iproto_retcode) + _len];
 	void* p = buf;
 
-	struct iproto_retcode* msg_head = p;
-	msg_head->msg_code = _mcode;
-	msg_head->shard_id = _shard_id;
-	msg_head->data_len = field_sizeof (struct iproto_retcode, ret_code) + _len;
-	msg_head->sync     = _sync;
-	msg_head->ret_code = _code;
-	p += sizeof (*msg_head);
+	struct iproto_retcode* reply = p;
+	reply->msg_code = _mcode;
+	reply->shard_id = _shard_id;
+	reply->data_len = sizeof (*reply) - sizeof (struct iproto) + _len;
+	reply->sync     = _sync;
+	reply->ret_code = _code;
+	p += sizeof (*reply);
 
 	memcpy (p, _data, _len);
 	p += _len;
@@ -135,7 +135,7 @@ send_reply (int _fd, u16 _mcode, u32 _sync, u32 _code, u16 _shard_id, u32 _len, 
 static inline bool
 send_row (int _fd, u16 _mcode, u32 _sync, const struct row_v14* _row)
 {
-	return send_reply (_fd, _mcode, _sync, 0, _row->shard_id, sizeof (*_row) + _row->len, _row);
+	return send_reply (_fd, _mcode, _sync, ERR_CODE_OK, _row->shard_id, sizeof (*_row) + _row->len, _row);
 }
 
 /**
@@ -157,7 +157,7 @@ handshake (int _fd, const struct iproto* _req)
 		// Проверяем код запроса
 		//
 		if (_req->msg_code != MSG_REPLICA)
-			@throw [Error with_format:"wrong request code:%"PRIu16, _req->msg_code];
+			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "wrong request code:%"PRIu16, _req->msg_code);
 
 		//
 		// Версия запроса
@@ -170,7 +170,7 @@ handshake (int _fd, const struct iproto* _req)
 				u8          feeder_name_len = read_u8 (&req_data);
 				const char* feeder_name     = read_bytes (&req_data, feeder_name_len);
 				if (feeder_name[feeder_name_len - 1] != '\0')
-					@throw [Error with_format:"wrong feeder name:%*s", (int)feeder_name_len, feeder_name];
+					iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "wrong feeder name:%*s", (int)feeder_name_len, feeder_name);
 
 				if (strcmp (feeder_name, "snap_lsn") == 0)
 				{
@@ -185,7 +185,7 @@ handshake (int _fd, const struct iproto* _req)
 				{
 					u64 lsn = read_u64 (&req_data);
 					if (lsn == 0)
-						@throw [Error with_reason:"lsn is undefined"];
+						iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "lsn is undefined");
 
 					reader = [[XLogReaderLocal alloc] init_wlog_with_lsn:lsn shard:_req->shard_id];
 					break;
@@ -195,40 +195,54 @@ handshake (int _fd, const struct iproto* _req)
 				{
 					u64 scn = read_u64 (&req_data);
 					if (_req->shard_id >= MAX_SHARDS)
-						@throw [Error with_format:"shard id:%"PRIu16" out of range [0, %"PRIu16"[", _req->shard_id, MAX_SHARDS];
+						iproto_raise_fmt (ERR_CODE_WRONG_NUMBER, "shard id:%"PRIu16" out of range [0, %"PRIu16"[", _req->shard_id, MAX_SHARDS);
 
 					reader = [[XLogReaderLocal alloc] init_wlog_with_scn:scn shard:_req->shard_id];
 					break;
 				}
 
-				@throw [Error with_format:"unknown feeder name:%s", feeder_name];
+				iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "unknown feeder name:%s", feeder_name);
 				break;
 			}
 
 			default:
-				@throw [Error with_format:"%s: bad replication version:%"PRIu32, __func__, req_ver];
+				iproto_raise_fmt (ERR_CODE_WRONG_VERSION, "%s: bad request version:%"PRIu32, __func__, req_ver);
 				break;
 		}
 	}
-	@catch (Error* e)
+	@catch (IProtoError* e)
 	{
-		//
-		// Отправляем ошибку
-		//
 		const char* reason     = [e reason];
 		u32         reason_len = strlen (reason) + 1;
-		if (!send_reply (_fd, _req->msg_code, _req->sync, 1, _req->shard_id, reason_len, reason))
+		if (!send_reply (_fd, _req->msg_code, _req->sync, e->code, _req->shard_id, reason_len, reason))
 			say_syserror ("can't send data to client");
 
 		[e release];
 		return nil;
+	}
+	@catch (Error* e)
+	{
+		const char* reason     = [e reason];
+		u32         reason_len = strlen (reason) + 1;
+		if (!send_reply (_fd, _req->msg_code, _req->sync, ERR_CODE_UNKNOWN_ERROR, _req->shard_id, reason_len, reason))
+			say_syserror ("can't send data to client");
+
+		[e release];
+	}
+	@catch (id e)
+	{
+		static const char unknown[] = "unknown error";
+		if (!send_reply (_fd, _req->msg_code, _req->sync, ERR_CODE_UNKNOWN_ERROR, _req->shard_id, sizeof (unknown), unknown))
+			say_syserror ("can't send data to client");
+
+		[e free];
 	}
 
 	//
 	// Формируем ответ на запрос. В качестве версии пока вне зависимости от
 	// формата запроса возвращаем всегда 14-ю
 	//
-	if (!send_reply (_fd, _req->msg_code, _req->sync, 0, _req->shard_id, sizeof (g_version_14), &g_version_14))
+	if (!send_reply (_fd, _req->msg_code, _req->sync, ERR_CODE_OK, _req->shard_id, sizeof (g_version_14), &g_version_14))
 	{
 		say_syserror ("can't send data to client");
 		[reader release];
@@ -277,10 +291,16 @@ feeder_hot_standby (va_list _ap)
 		if ([reader load:sender timeout:timeout] == 0)
 		{
 			//
-			// Если вышел таймаут, то отправляем сообщение для поддержки связи и снова
-			// идём на ожидание данных
+			// Обычного прерывания воникнуть не должно
 			//
-			if ([reader status]&XLOG_READER_TIMEOUT)
+			assert ([reader state] != 0);
+
+			//
+			// Если вышел таймаут, то отправляем сообщение для поддержки связи с
+			// клиентом и снова идём на ожидание данных. Так и будем повторять,
+			// пока клиент не закроет связь или не возникнет ошибка
+			//
+			if ([reader state] == XLOG_READER_STATE_TIMEOUT)
 			{
 				if (![sender recover_row:control_row (SHARD_ID_UNDEFINED, nop|TAG_SYS, 0, NULL, fiber->pool) source:[reader source]])
 					break;
@@ -291,11 +311,11 @@ feeder_hot_standby (va_list _ap)
 
 			//
 			// Во всех остальных случаях завершаем работу загрузчика сообщением
-			// об ошибке и выходим. После того как данная нить завершится feeder
+			// об ошибке и выходим. После того как данная нить завершится, feeder
 			// будет ждать закрытия соединения со стороны клиента
 			//
 			static const char msg_err[] = "can't read local wlog, please call admin";
-			if (!send_reply ([sender fd], [sender mcode], [sender sync], 1, SHARD_ID_UNDEFINED, sizeof (msg_err), msg_err))
+			if (!send_reply ([sender fd], [sender mcode], [sender sync], ERR_CODE_UNKNOWN_ERROR, SHARD_ID_UNDEFINED, sizeof (msg_err), msg_err))
 				say_syserror ("can't send data to client");
 			break;
 		}
@@ -357,10 +377,11 @@ sync
 }
 
 -(const struct row_v14*)
-recover_row:(const struct row_v14*)_row source:(int)_state
+recover_row:(const struct row_v14*)_row source:(int)_source
 {
 	assert (_row);
-	assert (_state == SHARD_ROW_LOCAL);
+	assert (_source == SHARD_ROW_LOCAL);
+	(void)_source;
 
 	if (!send_row (m_fd, m_mcode, m_sync, _row))
 	{
@@ -405,7 +426,10 @@ recover_feed_slave (int _fd, const struct iproto* _req)
 	ev_io_start (&io);
 
 	//
-	// Создаём загрузчик данных
+	// Создаём загрузчик данных. Если загрузчик не создался, значит
+	// в процессе установления соединения возникла ошибка и она
+	// отправлена клиенту. Ничего кроме слежения за состоянием
+	// соедиения с клиентом не запускаем и ждём его закрытия
 	//
 	id<XLogReader> reader = handshake (_fd, _req);
 	if (reader)
@@ -557,7 +581,7 @@ feeder_spawn_worker (va_list _ap)
 	//
 	if (child.pid > 0)
 	{
-		say_info ("WLOG feedert started successfully");
+		say_info ("WLOG feeder started successfully");
 		close (child.fd);
 	}
 }
