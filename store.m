@@ -417,11 +417,11 @@ memcached_onlyErase (Memcached* _self, const char* _key)
 {
 	assert (_self != NULL);
 
-	struct tnt_object* o = [_self->m_index find:_key];
-	if (o)
+	struct tnt_object* oo = [_self->m_index find:_key];
+	if (oo)
 	{
-		[_self->m_index remove:o];
-		object_decr_ref (o);
+		[_self->m_index remove:oo];
+		object_decr_ref (oo);
 	}
 }
 
@@ -446,14 +446,20 @@ memcached_onlyAddOrReplace (Memcached* _self, const char* _key, u32 _exptime, u3
 		g_mc_cas = m->cas + 1;
 
 	//
-	// Удаляем из кэша объект с таким же ключём
+	// Предыдущая версия объекта
 	//
-	memcached_onlyErase (_self, _key);
+	struct tnt_object* oo = [_self->m_index find:_key];
 
 	//
-	// Добавляем объект в кэш
+	// Добавляем или заменяем объект в кэше
 	//
 	[_self->m_index replace:o];
+
+	//
+	// Удаляем предыдущую версию объекта
+	//
+	if (oo)
+		object_decr_ref (o);
 }
 
 /**
@@ -468,21 +474,22 @@ memcached_onlyEraseTBUF (Memcached* _self, struct tbuf* _op)
 	assert (_self != NULL);
 
 	int klen = read_varint32 (_op);
+	if (klen < 1024)
+	{
+		char key[klen + 1];
+		memcpy (key, _op->ptr, klen);
+		key[klen] = '\0';
 
-	//
-	// Так как потенциально размеры значения могут быть весьма велики, то
-	// на стеке память не распределяем. Так же не используем palloc, поскольку
-	// для него нет зеркальной функции освобождения памяти, что для случая
-	// загрузки данных из снапшота или журнала приведёт к росту захваченной,
-	// но не освобождённой памяти (пока не будет вызван fiber_gc)
-	//
-	char* key = xmalloc (klen + 1);
-	memcpy (key, _op->ptr, klen);
-	key[klen] = '\0';
+		memcached_onlyErase (_self, key);
+	}
+	else
+	{
+		char* key = palloc (fiber->pool, klen + 1);
+		memcpy (key, _op->ptr, klen);
+		key[klen] = '\0';
 
-	memcached_onlyErase (_self, key);
-
-	free (key);
+		memcached_onlyErase (_self, key);
+	}
 }
 
 /**
@@ -517,32 +524,46 @@ memcached_onlyAddOrReplaceTBUF (Memcached* _self, struct tbuf* _op)
 
 /**
  * @brief Добавить или обновить объект в кэше с записью информации в журнал
- *        с блокировками объектов от параллельной модификации
+ *        с блокировками объектов от параллельной модификации и выбросом
+ *        исключения
  */
 static int
-memcached_addOrReplace (Memcached* _self, const char* _key, u32 _exptime, u32 _flags, u32 _vlen, const char* _value)
+_memcached_addOrReplace (Memcached* _self, struct tnt_object* _oo, const char* _key, u32 _exptime, u32 _flags, u32 _vlen, const char* _value)
 {
-	assert (_self != NULL);
+	assert (_self);
+	assert (_key);
+	assert (!_oo || (strcmp (mc_o_get (_oo)->data, _key) == 0));
 
-	if ([[_self shard] role] != SHARD_ROLE_LEADER)
-		return 0;
-
-	//
-	// Создаём объект для сохранения в кэше
-	//
-	struct tnt_object* o = mc_o_new (_key, _exptime, _flags, _vlen, _value, 0);
-	object_incr_ref (o);
-
+	struct tnt_object* o = NULL;
 	@try
 	{
+		//
+		// В реплику ничего не добавляем и не меняем
+		//
+		if ([[_self shard] role] != SHARD_ROLE_LEADER)
+			iproto_raise (ERR_CODE_NONMASTER, "not leader");
+
 		//
 		// Ищём в кэше объект с тем же ключём и если нашли, то блокируем
 		// объект в кэше, чтобы он не мог быть удалён или изменён в
 		// параллельных соединениях
 		//
-		struct tnt_object* oo = NULL;
-		if ((oo = [_self->m_index find_obj:o]))
-			object_lock (oo);
+		// Если объект был заблокирован, то будет выброшено исключение и
+		// мы дадим пользователю отказ в изменении объекта. С точки зрения
+		// производительности это лучше, чем пытаться заблокировать шард
+		// целиком на запись, чтобы гарантировать, что мы сможем выполнить
+		// команду, так как здесь блокировка идёт на уровне одного объекта
+		// а не всего шарда. Клиенты в memcache скорее всего будут работать
+		// с разными объектами
+		//
+		if (_oo)
+			object_lock (_oo);
+
+		//
+		// Создаём объект для сохранения в кэше
+		//
+		o = mc_o_new (_key, _exptime, _flags, _vlen, _value, 0);
+		object_incr_ref (o);
 
 		//
 		// Пишем данные о добавляемом объекте в лог
@@ -554,14 +575,14 @@ memcached_addOrReplace (Memcached* _self, const char* _key, u32 _exptime, u32 _f
 				//
 				// Если объект в кэше был заблокирован, то разблокируем его
 				//
-				if (oo)
-					object_unlock (oo);
+				if (_oo)
+					object_unlock (_oo);
 
 				//
 				// Выбрасываем исключение о невозможности записи в журнал
 				//
 				// FIXME: код ошибки выбран произвольно, так как подходящего
-				//        не объявлено
+				//        не нашёл
 				//
 				iproto_raise (ERR_CODE_MEMORY_ISSUE, "can't write WLOG record");
 			}
@@ -580,109 +601,82 @@ memcached_addOrReplace (Memcached* _self, const char* _key, u32 _exptime, u32 _f
 		// в кэше не находится и он в любом случае будет удалён. Но всё
 		// равно для чистоты кода разблокируем)
 		//
-		if (oo)
+		if (_oo)
 		{
-			object_unlock (oo);
-			object_decr_ref (oo);
+			object_unlock (_oo);
+			object_decr_ref (_oo);
 		}
-
-		//
-		// Возвращаем количество добавленных/обновлённых объектов
-		//
-		return 1;
-	}
-	@catch (Error* e)
-	{
-		say_warn ("%s, got exception: %s", __PRETTY_FUNCTION__, e->reason);
-		[e release];
 	}
 	@catch (id e)
 	{
-		say_warn ("%s, got exception: unknown", __PRETTY_FUNCTION__);
-		[e free];
+		if (o)
+			object_decr_ref (o);
+		@throw e;
 	}
 
-	//
-	// В случае ошибки удаляем созданный объект и возвращаем нулевое
-	// количество добавленных/изменённых объектов
-	//
-	object_decr_ref (o);
+	return 1;
+}
+
+/**
+ * @brief Добавить или обновить объект в кэше
+ */
+static int
+memcached_addOrReplace (Memcached* _self, struct tnt_object* _oo, const char* _key, u32 _exptime, u32 _flags, u32 _vlen, const char* _value)
+{
+	assert (_self != NULL);
+
+	@try
+	{
+		return _memcached_addOrReplace (_self, _oo, _key, _exptime, _flags, _vlen, _value);
+	}
+	@catch (IProtoError* e)
+	{
+		say_warn ("%s, got exception [%"PRIu16":%s] %s", __PRETTY_FUNCTION__, e->code, errcode_desc (e->code), e->reason);
+		[e release];
+	}
 
 	return 0;
 }
 
 /**
- * @brief Удалить объект из кэша с записью информации в журнал
- *        с блокировками объектов от параллельной модификации
+ * @brief Удалить объект из кэша с записью информации в журнал с блокировками
+ *        объекта от параллельной модификации
+ *
+ * Если хотя бы один объект не удалось заблокировать, то ни один объект удалён
+ * не будет.
  */
 static int
-memcached_erase (Memcached* _self, const char* _keys[], int _n)
+_memcached_erase (Memcached* _self, struct tnt_object* _oos[], int _n)
 {
 	assert (_self != NULL);
+	assert (_oos != NULL);
+	assert (_n > 0);
 
 	//
-	// Из реплики ничего не удаляем
+	// Число заблокированных объектов
 	//
-	if ([[_self shard] role] != SHARD_ROLE_LEADER)
-		return 0;
-
-	//
-	// Распределяем массив указателей для всех потенциально удаляемых объектов.
-	// Массив распределяем в памяти, которая будет удалена после обработки
-	// соединения
-	//
-	struct tnt_object** objs = palloc (fiber->pool, sizeof (struct tnt_object*)*_n);
-
-	//
-	// Собираем в массив все объекты для удаления
-	//
-	int k = 0;
-	for (int i = 0; i < _n; ++i)
+	int i = 0;
+	@try
 	{
 		//
-		// Если объект с заданным ключом найден в кэше
+		// Из реплики ничего не удаляем
 		//
-		if ((objs[k] = [_self->m_index find:*_keys++]))
-		{
-			@try
-			{
-				//
-				// Блокируем объект, чтобы его не могли изменить в параллельных
-				// соединениях. Здесь может быть выброшено исключение, которое
-				// обойдёт приращение счётчика объектов для удаления и соответственно
-				// данный объект не будет удалён
-				//
-				object_lock (objs[k]);
+		if ([[_self shard] role] != SHARD_ROLE_LEADER)
+			iproto_raise (ERR_CODE_NONMASTER, "not leader");
 
-				//
-				// Если объект успешно заблокирован, то увеличиваем счётчик
-				// объектов для удаления
-				//
-				++k;
-			}
-			@catch (Error* e)
-			{
-				say_warn ("%s, got exception: %s", __PRETTY_FUNCTION__, e->reason);
-				[e release];
-			}
-			@catch (id e)
-			{}
-		}
-	}
+		//
+		// Пытаемся захватить блокировки для всех объектов
+		//
+		for (; i < _n; ++i)
+			object_lock (_oos[i]);
 
-	//
-	// Если есть объекты для удаления
-	//
-	if (k > 0)
-	{
 		//
 		// Пишем в буфер все объекты для записи информации в журнал
 		//
 		struct tbuf buf = TBUF (NULL, 0, fiber->pool);
-		for (int i = 0; i < k; ++i)
+		for (int j = 0; j < i; ++j)
 		{
-			struct MC_Object* m = mc_o_get (objs[i]);
-
+			struct MC_Object* m = mc_o_get (_oos[j]);
 			tbuf_append (&buf, mc_o_key (m), m->klen);
 		}
 
@@ -691,30 +685,59 @@ memcached_erase (Memcached* _self, const char* _keys[], int _n)
 		// число реально удалённых объектов
 		//
 		if ([[_self shard] submit:MC_ERASE|TAG_WLOG len:tbuf_len (&buf) data:buf.ptr] == 0)
-			k = 0;
+			iproto_raise (ERR_CODE_UNKNOWN_ERROR, "can't submit to wlog");
 
 		//
 		// Для всех удалённых объектов
 		//
-		for (int i = 0; i < k; ++i)
+		for (int j = 0; j < i; ++j)
 		{
 			//
 			// Удаляем объекты из кэша
 			//
-			[_self->m_index remove:objs[i]];
+			[_self->m_index remove:_oos[j]];
 
 			//
 			// ... и из памяти
 			//
-			object_unlock (objs[i]);
-			object_decr_ref (objs[i]);
+			object_unlock (_oos[j]);
+			object_decr_ref (_oos[j]);
 		}
+	}
+	@catch (IProtoError* e)
+	{
+		for (int j = 0; j < i; ++j)
+			object_unlock (_oos[j]);
+		@throw e;
 	}
 
 	//
 	// Число реально удалённых объектов
 	//
-	return k;
+	return i;
+}
+
+/**
+ * @brief Удалить объект из кэша
+ */
+static int
+memcached_erase (Memcached* _self, struct tnt_object* _oos[], int _n)
+{
+	assert (_self != NULL);
+	assert (_oos != NULL);
+	assert (_n > 0);
+
+	@try
+	{
+		return _memcached_erase (_self, _oos, _n);
+	}
+	@catch (IProtoError* e)
+	{
+		say_warn ("%s, got exception [%"PRIu16":%s] %s", __PRETTY_FUNCTION__, e->code, errcode_desc (e->code), e->reason);
+		[e release];
+	}
+
+	return 0;
 }
 
 /**
@@ -722,7 +745,7 @@ memcached_erase (Memcached* _self, const char* _keys[], int _n)
  *        данных и выводом сообщения
  */
 static void
-memcached_addOrReplaceCommon (Memcached* _self, const char* _key, struct MC_Params* _params, struct netmsg_head* _wbuf)
+memcached_addOrReplaceCommon (Memcached* _self, struct tnt_object* _oo, const char* _key, struct MC_Params* _params, struct netmsg_head* _wbuf)
 {
 	assert (_self != NULL);
 
@@ -742,7 +765,7 @@ memcached_addOrReplaceCommon (Memcached* _self, const char* _key, struct MC_Para
 		return;
 	}
 
-	if (memcached_addOrReplace (_self, _key, _params->exptime, _params->flags, _params->bytes, _params->data) > 0)
+	if (memcached_addOrReplace (_self, _oo, _key, _params->exptime, _params->flags, _params->bytes, _params->data) > 0)
 	{
 		g_mc_stats.total_items++;
 
@@ -759,7 +782,7 @@ memcached_set (Memcached* _self, struct MC_Params* _params, struct netmsg_head* 
 {
 	const char* key = memcached_next_key (&_params->keys);
 
-	memcached_addOrReplaceCommon (_self, key, _params, _wbuf);
+	memcached_addOrReplaceCommon (_self, [_self->m_index find:key], key, _params, _wbuf);
 }
 
 void
@@ -767,11 +790,11 @@ memcached_add (Memcached* _self, struct MC_Params* _params, struct netmsg_head* 
 {
 	const char* key = memcached_next_key (&_params->keys);
 
-	struct tnt_object* o = [_self->m_index find:key];
-	if (!mc_o_missing (o))
+	struct tnt_object* oo = [_self->m_index find:key];
+	if (!mc_o_missing (oo))
 		MEMCACHED_ADD_IOV_LITERAL (_params->noreply, _wbuf, "NOT_STORED\r\n");
 	else
-		memcached_addOrReplaceCommon (_self, key, _params, _wbuf);
+		memcached_addOrReplaceCommon (_self, oo, key, _params, _wbuf);
 }
 
 void
@@ -779,11 +802,11 @@ memcached_replace (Memcached* _self, struct MC_Params* _params, struct netmsg_he
 {
 	const char* key = memcached_next_key (&_params->keys);
 
-	struct tnt_object* o = [_self->m_index find:key];
-	if (mc_o_missing (o))
+	struct tnt_object* oo = [_self->m_index find:key];
+	if (mc_o_missing (oo))
 		MEMCACHED_ADD_IOV_LITERAL (_params->noreply, _wbuf, "NOT_STORED\r\n");
 	else
-		memcached_addOrReplaceCommon (_self, key, _params, _wbuf);
+		memcached_addOrReplaceCommon (_self, oo, key, _params, _wbuf);
 }
 
 void
@@ -791,13 +814,13 @@ memcached_cas (Memcached* _self, struct MC_Params* _params, struct netmsg_head* 
 {
 	const char* key = memcached_next_key (&_params->keys);
 
-	struct tnt_object* o = [_self->m_index find:key];
-	if (mc_o_missing (o))
+	struct tnt_object* oo = [_self->m_index find:key];
+	if (mc_o_missing (oo))
 		MEMCACHED_ADD_IOV_LITERAL (_params->noreply, _wbuf, "NOT_FOUND\r\n");
-	else if (mc_o_get (o)->cas != _params->value)
+	else if (mc_o_get (oo)->cas != _params->value)
 		MEMCACHED_ADD_IOV_LITERAL (_params->noreply, _wbuf, "EXISTS\r\n");
 	else
-		memcached_addOrReplaceCommon (_self, key, _params, _wbuf);
+		memcached_addOrReplaceCommon (_self, oo, key, _params, _wbuf);
 }
 
 void
@@ -805,15 +828,15 @@ memcached_append (Memcached* _self, struct MC_Params* _params, struct netmsg_hea
 {
 	char* key = memcached_next_key (&_params->keys);
 
-	struct tnt_object* o = [_self->m_index find:key];
-	if (mc_o_missing (o))
+	struct tnt_object* oo = [_self->m_index find:key];
+	if (mc_o_missing (oo))
 	{
 		MEMCACHED_ADD_IOV_LITERAL (_params->noreply, _wbuf, "NOT_STORED\r\n");
 	}
 	else
 	{
-		struct MC_Object* m = mc_o_get (o);
-		struct tbuf*   b = tbuf_alloc (fiber->pool);
+		struct MC_Object* m = mc_o_get (oo);
+		struct tbuf*      b = tbuf_alloc (fiber->pool);
 
 		if (_back)
 		{
@@ -829,7 +852,7 @@ memcached_append (Memcached* _self, struct MC_Params* _params, struct netmsg_hea
 		_params->bytes += m->vlen;
 		_params->data   = (char*)b->ptr;
 
-		memcached_addOrReplaceCommon (_self, key, _params, _wbuf);
+		memcached_addOrReplaceCommon (_self, oo, key, _params, _wbuf);
 	}
 }
 
@@ -838,14 +861,14 @@ memcached_inc (Memcached* _self, struct MC_Params* _params, struct netmsg_head* 
 {
 	const char* key = memcached_next_key (&_params->keys);
 
-	struct tnt_object* o = [_self->m_index find:key];
-	if (mc_o_missing (o))
+	struct tnt_object* oo = [_self->m_index find:key];
+	if (mc_o_missing (oo))
 	{
 		MEMCACHED_ADD_IOV_LITERAL (_params->noreply, _wbuf, "NOT_FOUND\r\n");
 	}
 	else
 	{
-		struct MC_Object* m = mc_o_get (o);
+		struct MC_Object* m = mc_o_get (oo);
 
 		if (memcached_is_numeric (mc_o_val (m), m->vlen))
 		{
@@ -868,7 +891,7 @@ memcached_inc (Memcached* _self, struct MC_Params* _params, struct netmsg_head* 
 			struct tbuf* b = tbuf_alloc (fiber->pool);
 			tbuf_printf (b, "%"PRIu64, value);
 
-			if (memcached_addOrReplace (_self, key, m->exptime, m->flags, tbuf_len(b), b->ptr))
+			if (memcached_addOrReplace (_self, oo, key, m->exptime, m->flags, tbuf_len(b), b->ptr))
 			{
 				++g_mc_stats.total_items;
 
@@ -895,14 +918,14 @@ memcached_delete (Memcached* _self, struct MC_Params* _params, struct netmsg_hea
 {
 	const char* key = memcached_next_key (&_params->keys);
 
-	struct tnt_object* o = [_self->m_index find:key];
-	if (mc_o_missing (o))
+	struct tnt_object* oo = [_self->m_index find:key];
+	if (mc_o_missing (oo))
 	{
 		MEMCACHED_ADD_IOV_LITERAL (_params->noreply, _wbuf, "NOT_FOUND\r\n");
 	}
 	else
 	{
-		if (memcached_erase (_self, &key, 1) > 0)
+		if (memcached_erase (_self, &oo, 1) > 0)
 			MEMCACHED_ADD_IOV_LITERAL (_params->noreply, _wbuf, "DELETED\r\n");
 		else
 			MEMCACHED_ADD_IOV_LITERAL (_params->noreply, _wbuf, "SERVER_ERROR\r\n");
@@ -932,10 +955,10 @@ memcached_get (Memcached* _self, struct MC_Params* _params, struct netmsg_head* 
 
 		if (_show_cas)
 		{
-			struct tbuf* b = tbuf_alloc (fiber->pool);
-			tbuf_printf (b, "VALUE %s %"PRIu32" %"PRIu32" %"PRIu64"\r\n", key, m->flags, m->vlen, m->cas);
-			net_add_iov (_wbuf, b->ptr, tbuf_len (b));
-			g_mc_stats.bytes_written += tbuf_len (b);
+			struct tbuf b = TBUF (NULL, 0, fiber->pool);
+			tbuf_printf (&b, "VALUE %s %"PRIu32" %"PRIu32" %"PRIu64"\r\n", key, m->flags, m->vlen, m->cas);
+			net_add_iov (_wbuf, b.ptr, tbuf_len (&b));
+			g_mc_stats.bytes_written += tbuf_len (&b);
 		}
 		else
 		{
@@ -944,6 +967,10 @@ memcached_get (Memcached* _self, struct MC_Params* _params, struct netmsg_head* 
 			net_add_iov (_wbuf, suffix, m->slen);
 		}
 
+		//
+		// Здесь будет захвачена ссылка на объект, которая будет отпущена,
+		// когда вывод данных будет завершён
+		//
 		net_add_obj_iov (_wbuf, o, value, m->vlen);
 		MEMCACHED_ADD_IOV_LITERAL (_params->noreply, _wbuf, "\r\n");
 
