@@ -2445,7 +2445,7 @@ box_txn_alloc (int _shard_id, enum txn_mode _mode, const char* _name)
 		//
 		tx->start = ev_time ();
 
-		say_debug2 ("%s: txn:%i/%p name:%*.s", __func__, tx->id, tx, (int)tx->namelen, tx->name);
+		say_debug2 ("%s: txn:%i/%p name:%*s", __func__, tx->id, tx, (int)tx->namelen, tx->name);
 	}
 	else
 	{
