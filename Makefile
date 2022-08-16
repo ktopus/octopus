@@ -9,13 +9,13 @@ obj += $(obj-index)
 src/octopus.o src/net_io.o: XCFLAGS += -DOCT_OBJECT
 
 obj += mod/memcached/memcached.o
-obj += mod/memcached/memcached.rl.o
+obj += mod/memcached/memcached-proto.o
 
 mod/memcached/memcached.o: mod/memcached/memcached_version.h
 
 ifeq (1,$(HAVE_RAGEL))
-dist-clean += mod/memcached/memcached.rl.m
-dist += mod/memcached/memcached.rl.m
+dist-clean += mod/memcached/memcached-proto.m
+dist += mod/memcached/memcached-proto.m
 endif
 
 cfg_tmpl += cfg/log_io.cfg_tmpl
