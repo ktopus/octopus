@@ -121,7 +121,7 @@ cfg_peers_init ()
 		//        насколько необходимо такое жёсткое ограничение
 		//
 		if (!cfg.hostname || !cfg.peer || !cfg.peer[0])
-			panic ("cfg.hostname and cfg.peer must be defined");
+			panic ("%s: cfg.hostname and cfg.peer must be defined", __func__);
 
 		//
 		// Подсчитываем общее число инстансов в кластере для распределения блока
@@ -181,7 +181,11 @@ cfg_peers_init ()
 			g_cfg_peers_crc = crc32c (g_cfg_peers_crc, (void*)g_cfg_peers[i], strlen (g_cfg_peers[i]) + 1);
 	}
 
-	if (g_hostname_id == 0)
+	//
+	// Конвертируем cfg.hostname в идентификатор только в случае нормальной
+	// инициализации, чтобы не попасть в бесконечную рекурсию
+	//
+	if ((g_hostname_id == 0) && g_cfg_peers)
 	{
 		g_hostname_id = cfg_peer_id (cfg.hostname);
 		if (g_hostname_id == 0)
@@ -648,12 +652,6 @@ sop_validate (u32 _len, const void* _data)
 		struct tbuf sop_data = TBUF (_data, _len, NULL);
 
 		//
-		// Проверяем локальную конфигурацию
-		//
-		if (!cfg.hostname || !cfg.peer || !cfg.peer[0])
-			@throw [Error with_reason:"cfg.hostname or cfg.peer unconfigured"];
-
-		//
 		// Читаем заголовок конфигурации
 		//
 		sop = read_bytes (&sop_data, sizeof (struct shard_op));
@@ -679,7 +677,7 @@ sop_validate (u32 _len, const void* _data)
 		//
 		// Проверяем валидность контрольных сумм конфигураций инстансов
 		//
-		if ((sop->peers_crc == 0) || (sop->peers_crc != cfg_peers_crc ()))
+		if ((sop->peers_crc != 0) && (sop->peers_crc != cfg_peers_crc ()))
 			@throw [Error with_format:"mismatch instance configuration, got:%"PRIu32", expect:%"PRIu32,
 										sop->peers_crc, cfg_peers_crc ()];
 
@@ -689,7 +687,7 @@ sop_validate (u32 _len, const void* _data)
 		{
 			u8          module_name_len = read_u8 (&sop_data);
 			const char* module_name     = read_bytes (&sop_data, module_name_len);
-			if ((module_name[module_name_len - 1] != '\0') || !module (module_name))
+			if (module_name[module_name_len - 1] != '\0')
 				@throw [Error with_format:"wrong module name '%*s'", (int)module_name_len, module_name];
 		}
 
@@ -707,10 +705,6 @@ sop_validate (u32 _len, const void* _data)
 				u8          peer_name_len = read_u8 (&sop_data);
 				const char* peer_name     = read_bytes (&sop_data, peer_name_len);
 				if ((peer_name_len == 0) || (peer_name[peer_name_len - 1] != '\0'))
-					@throw [Error with_format:"wrong peer name '%*s'", (int)peer_name_len, peer_name];
-
-				u8 peer = cfg_peer_id (peer_name);
-				if (peer == 0)
 					@throw [Error with_format:"wrong peer name '%*s'", (int)peer_name_len, peer_name];
 			}
 			else
@@ -1010,7 +1004,8 @@ print_row (struct tbuf* _out, const struct row_v14* _row, void (*_handler) (stru
 				tbuf_printf (_out, " prev_term:%"PRIu64, sop->prev_term);
 				tbuf_printf (_out, " term:%"PRIu64, sop->term);
 				tbuf_printf (_out, " run_crc:0x%08"PRIx32, sop->run_crc);
-				tbuf_printf (_out, " peers_crc:0x%08"PRIx32"%s", sop->peers_crc, ((sop->peers_crc > 0) ? " (!!!INVALID!!!)" : ""));
+				tbuf_printf (_out, " peers_crc:0x%08"PRIx32"%s", sop->peers_crc,
+							 ((sop->peers_crc != 0) && (sop->peers_crc != cfg_peers_crc ())  ? " (!!!INVALID!!!)" : ""));
 
 				//
 				// Данные конфигурации переменной длины
@@ -1028,7 +1023,7 @@ print_row (struct tbuf* _out, const struct row_v14* _row, void (*_handler) (stru
 				u8 peers_count = read_u8 (&sop_data);
 				for (u8 i = 0; i < peers_count; ++i)
 				{
-					const char* peer = (sop->peers_crc > 0) ? cfg_peer_name (read_u8 (&sop_data)) : read_bytes (&sop_data, read_u8 (&sop_data));
+					const char* peer = (sop->peers_crc == 0) ? read_bytes (&sop_data, read_u8 (&sop_data)) :  cfg_peer_name (read_u8 (&sop_data));
 
 					if (i == 0)
 						tbuf_printf (_out, " lead:%s", peer ? peer : "!!!INVALID!!!");

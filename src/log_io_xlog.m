@@ -358,9 +358,63 @@ convert_row_v12_to_v14 (struct tbuf* _b, u16 _type)
 		struct shard_op_v12* sop_v12 = (struct shard_op_v12*)v12->data;
 		(void)sop_v12;
 
-		struct shard_op* sop = NULL;
-		tbuf_append (&b, sop, sop_size (sop));
-		_row_v14 (&b)->len += sop_size (sop);
+		struct shard_op sop;
+		sop.ver       = 1;
+		sop.mode      = SHARD_MODE_POR;
+		sop.scn       = _row_v14 (&b)->scn;
+		sop.prev_term = 1;
+		sop.term      = 1;
+		sop.run_crc   = sop_v12->run_crc_log;
+		sop.peers_crc = 0;
+
+		//
+		// Переменная часть конфигурации шарда
+		//
+		struct tbuf bsopv = TBUF (NULL, 0, fiber->pool);
+
+		//
+		// Имя модуля
+		//
+		{
+			u8 mod_name_len = strlen (sop_v12->mod_name) + 1;
+			write_u8 (&bsopv, mod_name_len);
+			tbuf_append (&bsopv, sop_v12->mod_name, mod_name_len);
+		}
+
+		//
+		// Число инстансов в конфигурации шарда
+		//
+		u8 n = 0;
+		for (; (n < nelem (sop_v12->peer) && (*sop_v12->peer[n] != '\0')); ++n)
+			;
+		write_u8 (&bsopv, n);
+
+		//
+		// Имена инстансов
+		//
+		for (u8 i = 0; i < n; ++i)
+		{
+			u8 peer_name_len = strlen (sop_v12->peer[i]) + 1;
+			write_u8 (&bsopv, peer_name_len);
+			tbuf_append (&bsopv, sop_v12->peer[i], peer_name_len);
+		}
+
+		//
+		// Общая длина блока данных переменной длины
+		//
+		sop.data_len = tbuf_len (&bsopv);
+
+		//
+		// Пишем заголовок
+		//
+		tbuf_append (&b, &sop, sizeof (sop));
+		_row_v14 (&b)->len += sizeof (sop);
+
+		//
+		// Пишем данные переменной длины
+		//
+		tbuf_append (&b, bsopv.ptr, sop.data_len);
+		_row_v14 (&b)->len += sop.data_len;
 
 		(void)read_bytes (_b, v12->len);
 	}
