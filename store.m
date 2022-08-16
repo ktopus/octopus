@@ -1121,7 +1121,7 @@ memcached_expire (va_list _ap)
 		//
 		// Обрабатываем новый участок индекса
 		//
-		for (int j = 0; j < cfg.memcached_expire_per_loop; j++, i++)
+		for (int j = 0; (j < cfg.memcached_expire_per_loop) && (j < [self->m_index slots]); j++, i++)
 		{
 			struct tnt_object* o = [self->m_index get:i];
 			if (!o || object_ghost (o))
