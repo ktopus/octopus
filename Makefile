@@ -3,20 +3,19 @@ XCFLAGS += -DOCT_CHILDREN -Wno-unused-const-variable
 obj += src/admin.o
 obj += $(obj-log-io)
 obj += src/tnt_obj.o
-obj += src/iproto.o
 obj += src/iproto_client.o
 obj += $(obj-index)
 
 src/octopus.o src/net_io.o: XCFLAGS += -DOCT_OBJECT
 
-obj += mod/memcached/store.o
-obj += mod/memcached/proto.o
+obj += mod/memcached/memcached.o
+obj += mod/memcached/memcached.rl.o
 
-mod/memcached/store.o: mod/memcached/memcached_version.h
+mod/memcached/memcached.o: mod/memcached/memcached_version.h
 
 ifeq (1,$(HAVE_RAGEL))
-dist-clean += mod/memcached/proto.rl.m
-dist += mod/memcached/proto.rl.m
+dist-clean += mod/memcached/memcached.rl.m
+dist += mod/memcached/memcached.rl.m
 endif
 
 cfg_tmpl += cfg/log_io.cfg_tmpl

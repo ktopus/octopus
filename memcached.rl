@@ -250,14 +250,17 @@ memcached_dispatch (Memcached* _memc, int _fd, struct tbuf* _rbuf, struct netmsg
 		noreply   = (spc "noreply"i %{ params.noreply = true; })?;
 		store     = spc key spc flags spc exptime spc bytes noreply eol;
 
+		//
+		// FIXME: реализация команд touch, gat, gats
+		//
 		set       = "set"i store @read @done @{ memcached_set (_memc, &params, _wbuf); };
 		add       = "add"i store @read @done @{ memcached_add (_memc, &params, _wbuf); };
 		replace   = "replace"i store @read @done @{ memcached_replace (_memc, &params, _wbuf); };
 		append    = "append"i store @read @done @{ memcached_append (_memc, &params, _wbuf, true); };
 		prepend   = "prepend"i store @read @done @{ memcached_append (_memc, &params, _wbuf, false); };
 		cas       = "cas"i spc key spc flags spc exptime spc bytes spc value noreply spc? eol @read @done @{ memcached_cas (_memc, &params, _wbuf); };
+		get       = "get"i spc key spc? eol @done @{ memcached_get (_memc, &params, _wbuf, false); };
 		gets      = "gets"i spc keys spc? eol @done @{ memcached_get (_memc, &params, _wbuf, true); };
-		get       = "get"i spc keys spc? eol @done @{ memcached_get (_memc, &params, _wbuf, false); };
 		del       = "delete"i spc key (spc exptime)? noreply spc? eol @done @{ memcached_delete (_memc, &params, _wbuf); };
 		incr      = "incr"i spc key spc value noreply spc? eol @done @{ memcached_inc (_memc, &params, _wbuf,  1); };
 		decr      = "decr"i spc key spc value noreply spc? eol @done @{ memcached_inc (_memc, &params, _wbuf, -1); };
