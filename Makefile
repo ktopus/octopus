@@ -3,6 +3,7 @@ XCFLAGS += -DOCT_CHILDREN -Wno-unused-const-variable
 obj += src/admin.o
 obj += $(obj-log-io)
 obj += src/tnt_obj.o
+obj += src/iproto.o
 obj += src/iproto_client.o
 obj += $(obj-index)
 
@@ -21,7 +22,7 @@ endif
 cfg_tmpl += cfg/log_io.cfg_tmpl
 cfg_tmpl += cfg/replication.cfg_tmpl
 cfg_tmpl += cfg/admin.cfg_tmpl
-cfg_tmpl += mod/memcached/memcached.cfg_tmpl
+cfg_tmpl += mod/memcached/memcached-cfg.cfg_tmpl
 
 
 test: test_memcached $(binary)

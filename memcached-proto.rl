@@ -1,27 +1,10 @@
-/*
- * Copyright (C) 2010, 2011, 2012, 2013 Mail.RU
- * Copyright (C) 2010, 2011, 2012, 2013 Yuriy Vostrikov
+/**
+ * @file
+ * @brief Модуль разбора команд протокола Memcached
+ * @author Yuriy Vostrikov
+ * @author Sergey N. Yatskevich <syatskevich@gmail.com>
  *
- * Redistribution and use in source and binary forms, with or without
- * modification, are permitted provided that the following conditions
- * are met:
- * 1. Redistributions of source code must retain the above copyright
- *    notice, this list of conditions and the following disclaimer.
- * 2. Redistributions in binary form must reproduce the above copyright
- *    notice, this list of conditions and the following disclaimer in the
- *    documentation and/or other materials provided with the distribution.
- *
- * THIS SOFTWARE IS PROVIDED BY AUTHOR AND CONTRIBUTORS ``AS IS'' AND
- * ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
- * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
- * ARE DISCLAIMED.  IN NO EVENT SHALL AUTHOR OR CONTRIBUTORS BE LIABLE
- * FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
- * DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS
- * OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
- * HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
- * LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY
- * OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
- * SUCH DAMAGE.
+ * @copyright Mail.RU
  */
 #include <util.h>
 #include <index.h>
@@ -32,7 +15,7 @@
 
 #include <string.h>
 
-#include "store.h"
+#include "memcached.h"
 
 /**
  * @brief Квотирование символов '\r', '\n' и непечатных символов
@@ -120,7 +103,7 @@ memcached_dispatch (Memcached* _memc, int _fd, struct tbuf* _rbuf, struct netmsg
 	struct MC_Params params;
 	memcached_paramInit (&params);
 
-	say_debug ("%s, %s'", __PRETTY_FUNCTION__, memcached_quote (p, (int)(pe - p)));
+	say_debug ("%s, %s'", __func__, memcached_quote (p, (int)(pe - p)));
 
 	%%{
 		action kmark
@@ -171,6 +154,12 @@ memcached_dispatch (Memcached* _memc, int _fd, struct tbuf* _rbuf, struct netmsg
 
 		action exptime
 		{
+			//
+			// FIXME: время может быть задано либо как Unix-Time, либо как
+			//        число секунд. Здесь всегда предполагается, что время
+			//        задаётся в секундах. Реализовать возможность задания
+			//        как Unix-Time
+			//
 			params.exptime = memcached_natoq (mark, p);
 			if ((params.exptime > 0) && (params.exptime <= 60*60*24*30))
 				params.exptime = params.exptime + ev_now ();
@@ -197,7 +186,7 @@ memcached_dispatch (Memcached* _memc, int _fd, struct tbuf* _rbuf, struct netmsg
 				int r = fiber_recv (_fd, _rbuf);
 				if (r <= 0)
 				{
-					say_debug ("%s, read returned %i, closing connection", __PRETTY_FUNCTION__, r);
+					say_debug ("%s, read returned %i, closing connection", __func__, r);
 					return -1;
 				}
 			}
@@ -250,22 +239,21 @@ memcached_dispatch (Memcached* _memc, int _fd, struct tbuf* _rbuf, struct netmsg
 		noreply   = (spc "noreply"i %{ params.noreply = true; })?;
 		store     = spc key spc flags spc exptime spc bytes noreply eol;
 
-		//
-		// FIXME: реализация команд touch, gat, gats
-		//
 		set       = "set"i store @read @done @{ memcached_set (_memc, &params, _wbuf); };
 		add       = "add"i store @read @done @{ memcached_add (_memc, &params, _wbuf); };
 		replace   = "replace"i store @read @done @{ memcached_replace (_memc, &params, _wbuf); };
 		append    = "append"i store @read @done @{ memcached_append (_memc, &params, _wbuf, true); };
 		prepend   = "prepend"i store @read @done @{ memcached_append (_memc, &params, _wbuf, false); };
 		cas       = "cas"i spc key spc flags spc exptime spc bytes spc value noreply spc? eol @read @done @{ memcached_cas (_memc, &params, _wbuf); };
-		get       = "get"i spc key spc? eol @done @{ memcached_get (_memc, &params, _wbuf, false); };
+		get       = "get"i spc keys spc? eol @done @{ memcached_get (_memc, &params, _wbuf, false); };
 		gets      = "gets"i spc keys spc? eol @done @{ memcached_get (_memc, &params, _wbuf, true); };
 		del       = "delete"i spc key (spc exptime)? noreply spc? eol @done @{ memcached_delete (_memc, &params, _wbuf); };
 		incr      = "incr"i spc key spc value noreply spc? eol @done @{ memcached_inc (_memc, &params, _wbuf,  1); };
 		decr      = "decr"i spc key spc value noreply spc? eol @done @{ memcached_inc (_memc, &params, _wbuf, -1); };
+		touch     = "touch"i spc key spc exptime noreply spc? eol @done @{ memcached_touch (_memc, &params, _wbuf); };
+		gat       = "gat"i spc exptime spc key spc? eol @done @{ memcached_touch (_memc, &params, _wbuf); memcached_get (_memc, &params, _wbuf, false); };
+		gats      = "gats"i spc exptime spc key spc? eol @done @{ memcached_touch (_memc, &params, _wbuf); memcached_get (_memc, &params, _wbuf, true); };
 		stats     = "stats"i eol @done @{ memcached_stats (_memc, &params, _wbuf); };
-		flush_all = "flush_all"i (spc delay)? noreply spc? eol @done @{ memcached_flushAll (_memc, &params, _wbuf); };
 		version   = "version"i eol @done @{ memcached_version (_memc, &params, _wbuf); };
 		quit      = "quit"i eol @done @{ return 0; };
 
@@ -281,7 +269,6 @@ memcached_dispatch (Memcached* _memc, int _fd, struct tbuf* _rbuf, struct netmsg
 				incr      |
 				decr      |
 				stats     |
-				flush_all |
 				version   |
 				quit;
 	}%%
@@ -291,7 +278,7 @@ memcached_dispatch (Memcached* _memc, int _fd, struct tbuf* _rbuf, struct netmsg
 
 	if (!done)
 	{
-		say_debug ("%s, parse failed at: `%s'", __PRETTY_FUNCTION__, memcached_quote (p, (int)(pe - p)));
+		say_debug ("%s, parse failed at: `%s'", __func__, memcached_quote (p, (int)(pe - p)));
 		if ((pe - p) > (1 << 20))
 		{
 			memcached_protoError (&params, _wbuf);

@@ -1,29 +1,12 @@
-/*
- * Copyright (C) 2010, 2011, 2012, 2013 Mail.RU
- * Copyright (C) 2010, 2011, 2012, 2013 Yuriy Vostrikov
+/**
+ * @file
+ * @brief Модуль реализации объекта состояния Memcached
+ * @author Yuriy Vostrikov
+ * @author Sergey N. Yatskevich <syatskevich@gmail.com>
  *
- * Redistribution and use in source and binary forms, with or without
- * modification, are permitted provided that the following conditions
- * are met:
- * 1. Redistributions of source code must retain the above copyright
- *    notice, this list of conditions and the following disclaimer.
- * 2. Redistributions in binary form must reproduce the above copyright
- *    notice, this list of conditions and the following disclaimer in the
- *    documentation and/or other materials provided with the distribution.
+ * @todo Реализация мета-команд протокола Memcached.
  *
- * THIS SOFTWARE IS PROVIDED BY AUTHOR AND CONTRIBUTORS ``AS IS'' AND
- * ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
- * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
- * ARE DISCLAIMED.  IN NO EVENT SHALL AUTHOR OR CONTRIBUTORS BE LIABLE
- * FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
- * DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS
- * OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
- * HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
- * LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY
- * OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
- * SUCH DAMAGE.
- *
- * FIXME: проверить реализацию в связи с новой схемой мультишардинга
+ * @copyright Mail.RU
  */
 #ifndef __OCTOPUS_MEMCACHED_H
 #define __OCTOPUS_MEMCACHED_H
@@ -183,14 +166,28 @@ void memcached_inc (Memcached* _self, struct MC_Params* _params, struct netmsg_h
 void memcached_delete (Memcached* _self, struct MC_Params* _params, struct netmsg_head* _wbuf);
 
 /**
- * @brief Реализация команд GETS и GET протокола memcached
+ * @brief Реализация команд GET, GETS, GAT и GATS протокола memcached
  */
 void memcached_get (Memcached* _self, struct MC_Params* _params, struct netmsg_head* _wbuf, bool _show_cas);
 
 /**
- * @brief Реализация команды FLUSH_ALL протокола memcached
+ * @brief Реализация команды TOUCH
+ *
+ * @todo Из-за того, что команда touch работает только с одним ключем
+ *       а команды gat и gats у нас реализованы как последовательность
+ *       команд touch и get/gets, то команды gat/gats так же у нас
+ *       могут работать только с одним ключем за раз, хотя протокол
+ *       memcached подразумевает, что команды gat/gats могут обрабатывать
+ *       множество ключей за один раз. Кроме того, команды gat/gats,
+ *       реализованные для множества ключей подразумевают одну запись
+ *       в журнал на все изменённые объекты, что требует переделки
+ *       функции записи в журнал memcached_addOrReplace и, соответственно,
+ *       переделки всех команд модификации данных. В общем я решил, что
+ *       проще ввести ограничение, чем всё это переделывать, тем более,
+ *       что в предыдущих версиях модуля memcached команды touch/gat/gats
+ *       вообще не были реализованы.
  */
-void memcached_flushAll (Memcached* _self, struct MC_Params* _params, struct netmsg_head* _wbuf);
+void memcached_touch (Memcached* _self, struct MC_Params* _params, struct netmsg_head* _wbuf);
 
 /**
  * @brief Реализация команды STATS протокола memcached

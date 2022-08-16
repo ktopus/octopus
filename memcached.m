@@ -1,27 +1,10 @@
-﻿/*
- * Copyright (C) 2010, 2011, 2012, 2013, 2014 Mail.RU
- * Copyright (C) 2010, 2011, 2012, 2013, 2014 Yuriy Vostrikov
+﻿/**
+ * @file
+ * @brief Модуль реализации объекта состояния Memcached
+ * @author Yuriy Vostrikov
+ * @author Sergey N. Yatskevich <syatskevich@gmail.com>
  *
- * Redistribution and use in source and binary forms, with or without
- * modification, are permitted provided that the following conditions
- * are met:
- * 1. Redistributions of source code must retain the above copyright
- *    notice, this list of conditions and the following disclaimer.
- * 2. Redistributions in binary form must reproduce the above copyright
- *    notice, this list of conditions and the following disclaimer in the
- *    documentation and/or other materials provided with the distribution.
- *
- * THIS SOFTWARE IS PROVIDED BY AUTHOR AND CONTRIBUTORS ``AS IS'' AND
- * ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
- * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
- * ARE DISCLAIMED.  IN NO EVENT SHALL AUTHOR OR CONTRIBUTORS BE LIABLE
- * FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
- * DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS
- * OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
- * HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
- * LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY
- * OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
- * SUCH DAMAGE.
+ * @copyright Mail.RU
  */
 #include <stat.h>
 #include <sysexits.h>
@@ -58,6 +41,27 @@ enum MC_ObjectType
 {
 	MC_OBJECT = 1
 };
+
+/**
+ * @brief Коды сообщений @a iproto для реализации протокола Memcached
+ */
+#define MEMCACHED_CODE(_)       \
+	_(MEMCACHED_SET, 512) \
+	_(MEMCACHED_ADD, 514) \
+	_(MEMCACHED_REPLACE, 515) \
+	_(MEMCACHED_APPEND, 516) \
+	_(MEMCACHED_PREPEND, 517) \
+	_(MEMCACHED_CAS, 518) \
+	_(MEMCACHED_GET, 519) \
+	_(MEMCACHED_GETS, 520) \
+	_(MEMCACHED_DEL, 521) \
+	_(MEMCACHED_INCR, 522) \
+	_(MEMCACHED_DECR, 523) \
+	_(MEMCACHED_TOUCH, 524) \
+	_(MEMCACHED_GAT, 525) \
+	_(MEMCACHED_GATS, 526)
+
+enum memcached_msg_code ENUM_INITIALIZER(MEMCACHED_CODE);
 
 /**
  * @brief Ключ/значение с дополнительными параметрами для хранения в memcached
@@ -624,6 +628,9 @@ _memcached_addOrReplace (Memcached* _self, struct tnt_object* _oo, const char* _
 		@throw e;
 	}
 
+	++g_mc_stats.cmd_set;
+	if (!_oo)
+		++g_mc_stats.total_items;
 	return 1;
 }
 
@@ -724,6 +731,7 @@ _memcached_erase (Memcached* _self, struct tnt_object* _oos[], int _n)
 	//
 	// Число реально удалённых объектов
 	//
+	g_mc_stats.total_items -= i;
 	return i;
 }
 
@@ -759,8 +767,6 @@ memcached_addOrReplaceCommon (Memcached* _self, struct tnt_object* _oo, const ch
 {
 	assert (_self);
 
-	++g_mc_stats.cmd_set;
-
 	//
 	// В идеале эту проверку надо бы поместить в парсер, чтобы не грузить
 	// через сеть заведомо слишком большие объекты, однако поскольку клиент
@@ -777,8 +783,6 @@ memcached_addOrReplaceCommon (Memcached* _self, struct tnt_object* _oo, const ch
 
 	if (memcached_addOrReplace (_self, _oo, _key, _params->exptime, _params->flags, _params->bytes, _params->data) > 0)
 	{
-		g_mc_stats.total_items++;
-
 		MEMCACHED_ADD_IOV_LITERAL (_params->noreply, _wbuf, "STORED\r\n");
 	}
 	else
@@ -993,6 +997,34 @@ memcached_get (Memcached* _self, struct MC_Params* _params, struct netmsg_head* 
 }
 
 void
+memcached_touch (Memcached* _self, struct MC_Params* _params, struct netmsg_head* _wbuf)
+{
+	assert (_self);
+
+	const char* key = memcached_next_key (&_params->keys);
+
+	struct tnt_object* oo = [_self->m_index find:key];
+	if (mc_o_missing (oo))
+	{
+		MEMCACHED_ADD_IOV_LITERAL (_params->noreply, _wbuf, "NOT_FOUND\r\n");
+	}
+	else
+	{
+		++g_mc_stats.cmd_set;
+
+		struct MC_Object* mc = mc_o_get (oo);
+		if (memcached_addOrReplace (_self, oo, key, _params->exptime, mc->flags, mc->vlen, mc_o_val (mc)) > 0)
+		{
+			MEMCACHED_ADD_IOV_LITERAL (_params->noreply, _wbuf, "STORED\r\n");
+		}
+		else
+		{
+			MEMCACHED_ADD_IOV_LITERAL (_params->noreply, _wbuf, "SERVER_ERROR\r\n");
+		}
+	}
+}
+
+void
 memcached_stats (Memcached* _self, struct MC_Params* _params, struct netmsg_head* _wbuf)
 {
 	(void)_params;
@@ -1041,31 +1073,6 @@ memcached_version (Memcached* _self, struct MC_Params* _params, struct netmsg_he
 
 	net_add_iov (_wbuf, out->ptr, tbuf_len (out));
 	netmsg_pool_ctx_gc (_wbuf->ctx);
-}
-
-static void
-_memcached_fiberFlush (va_list _ap)
-{
-	Memcached* self = va_arg (_ap, Memcached*);
-
-	u32 delay = va_arg (_ap, u32);
-	if (delay > ev_now ())
-		fiber_sleep (delay - ev_now ());
-
-	u32 slots = [self->m_index slots];
-	for (u32 i = 0; i < slots; ++i)
-	{
-		struct tnt_object* obj = [self->m_index get:i];
-		if (obj)
-			mc_o_get (obj)->exptime = 1;
-	}
-}
-
-void
-memcached_flushAll (Memcached* _self, struct MC_Params* _params, struct netmsg_head* _wbuf)
-{
-	fiber_create ("flush_all", _memcached_fiberFlush, _self, _params->delay);
-	MEMCACHED_ADD_IOV_LITERAL (_params->noreply, _wbuf, "OK\r\n");
 }
 
 /**
