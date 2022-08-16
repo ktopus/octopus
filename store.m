@@ -221,7 +221,7 @@ mc_o_expired (struct tnt_object* _o)
 static inline bool
 mc_o_missing (struct tnt_object* _o)
 {
-	return (_o == NULL) || object_ghost (_o) || mc_o_expired (_o);
+	return !_o || object_ghost (_o) || mc_o_expired (_o);
 }
 
 /**
@@ -365,7 +365,7 @@ memcached_dtor (struct tnt_object* _o, struct index_node* _n, void* _arg __attri
 static inline const char*
 cfgFileName ()
 {
-	return (cfg_filename_fullpath != NULL) ? cfg_filename_fullpath : cfg_filename;
+	return (cfg_filename_fullpath) ? cfg_filename_fullpath : cfg_filename;
 }
 
 u64
@@ -380,7 +380,7 @@ memcached_natoq (const char* _start, const char* _end)
 void
 memcached_paramInit (struct MC_Params* _params)
 {
-	assert (_params != NULL);
+	assert (_params);
 
 	_params->keys     = NULL;
 	_params->noreply  = false;
@@ -395,7 +395,7 @@ memcached_paramInit (struct MC_Params* _params)
 void
 memcached_protoError (struct MC_Params* _params, struct netmsg_head* _wbuf)
 {
-	say_warn ("%s, memcached proto error", __PRETTY_FUNCTION__);
+	say_warn ("%s, memcached proto error", __func__);
 	MEMCACHED_ADD_IOV_LITERAL (_params->noreply, _wbuf, "ERROR\r\n");
 	g_mc_stats.bytes_written += 7;
 }
@@ -415,7 +415,7 @@ memcached_statsAddRead (u64 _bytes)
 static void
 memcached_onlyErase (Memcached* _self, const char* _key)
 {
-	assert (_self != NULL);
+	assert (_self);
 
 	struct tnt_object* oo = [_self->m_index find:_key];
 	if (oo)
@@ -433,7 +433,7 @@ memcached_onlyErase (Memcached* _self, const char* _key)
 static void
 memcached_onlyAddOrReplace (Memcached* _self, const char* _key, u32 _exptime, u32 _flags, u32 _vlen, const char* _value, u64 _cas)
 {
-	assert (_self != NULL);
+	assert (_self);
 
 	struct tnt_object* o = mc_o_new (_key, _exptime, _flags, _vlen, _value, _cas);
 	object_incr_ref (o);
@@ -471,7 +471,7 @@ memcached_onlyAddOrReplace (Memcached* _self, const char* _key, u32 _exptime, u3
 static void
 memcached_onlyEraseTBUF (Memcached* _self, struct tbuf* _op)
 {
-	assert (_self != NULL);
+	assert (_self);
 
 	int klen = read_varint32 (_op);
 	if (klen < 1024)
@@ -501,7 +501,7 @@ memcached_onlyEraseTBUF (Memcached* _self, struct tbuf* _op)
 static void
 memcached_onlyAddOrReplaceTBUF (Memcached* _self, struct tbuf* _op)
 {
-	assert (_self != NULL);
+	assert (_self);
 
 	int   klen = read_varint32 (_op);
 	char* key  = read_bytes (_op, klen);
@@ -623,7 +623,7 @@ _memcached_addOrReplace (Memcached* _self, struct tnt_object* _oo, const char* _
 static int
 memcached_addOrReplace (Memcached* _self, struct tnt_object* _oo, const char* _key, u32 _exptime, u32 _flags, u32 _vlen, const char* _value)
 {
-	assert (_self != NULL);
+	assert (_self);
 
 	@try
 	{
@@ -631,7 +631,7 @@ memcached_addOrReplace (Memcached* _self, struct tnt_object* _oo, const char* _k
 	}
 	@catch (IProtoError* e)
 	{
-		say_warn ("%s, got exception [%"PRIu16":%s] %s", __PRETTY_FUNCTION__, e->code, errcode_desc (e->code), e->reason);
+		say_warn ("%s, got exception [%"PRIu16":%s] %s", __func__, e->code, errcode_desc (e->code), e->reason);
 		[e release];
 	}
 
@@ -648,8 +648,8 @@ memcached_addOrReplace (Memcached* _self, struct tnt_object* _oo, const char* _k
 static int
 _memcached_erase (Memcached* _self, struct tnt_object* _oos[], int _n)
 {
-	assert (_self != NULL);
-	assert (_oos != NULL);
+	assert (_self);
+	assert (_oos);
 	assert (_n > 0);
 
 	//
@@ -723,8 +723,8 @@ _memcached_erase (Memcached* _self, struct tnt_object* _oos[], int _n)
 static int
 memcached_erase (Memcached* _self, struct tnt_object* _oos[], int _n)
 {
-	assert (_self != NULL);
-	assert (_oos != NULL);
+	assert (_self);
+	assert (_oos);
 	assert (_n > 0);
 
 	@try
@@ -733,7 +733,7 @@ memcached_erase (Memcached* _self, struct tnt_object* _oos[], int _n)
 	}
 	@catch (IProtoError* e)
 	{
-		say_warn ("%s, got exception [%"PRIu16":%s] %s", __PRETTY_FUNCTION__, e->code, errcode_desc (e->code), e->reason);
+		say_warn ("%s, got exception [%"PRIu16":%s] %s", __func__, e->code, errcode_desc (e->code), e->reason);
 		[e release];
 	}
 
@@ -747,7 +747,7 @@ memcached_erase (Memcached* _self, struct tnt_object* _oos[], int _n)
 static void
 memcached_addOrReplaceCommon (Memcached* _self, struct tnt_object* _oo, const char* _key, struct MC_Params* _params, struct netmsg_head* _wbuf)
 {
-	assert (_self != NULL);
+	assert (_self);
 
 	++g_mc_stats.cmd_set;
 
@@ -760,7 +760,7 @@ memcached_addOrReplaceCommon (Memcached* _self, struct tnt_object* _oo, const ch
 	//
 	if (_params->bytes > (1 << 20))
 	{
-		say_debug ("%s, object too large %u", __PRETTY_FUNCTION__, _params->bytes);
+		say_debug ("%s, object too large %u", __func__, _params->bytes);
 		MEMCACHED_ADD_IOV_LITERAL (_params->noreply, _wbuf, "SERVER_ERROR object too large for cache\r\n");
 		return;
 	}
@@ -1083,7 +1083,7 @@ memcached_expire (va_list _ap)
 		return;
 
 	self->m_expire = fiber;
-	say_info ("%s, memcached expire fiber started", __PRETTY_FUNCTION__);
+	say_info ("%s, memcached expire fiber started", __func__);
 	for (u32 i = 0;;)
 	{
 		assert (fiber != sched);
@@ -1111,20 +1111,20 @@ memcached_expire (va_list _ap)
 		if (!w)
 			break;
 
-		say_debug ("%s, expire loop", __PRETTY_FUNCTION__);
+		say_debug ("%s, expire loop", __func__);
 		//
-		// Если мы обошли весь индекс, то начинаем сначала
+		// Если мы обошли весь индекс, то снова начинаем с начала
 		//
 		if (i >= [self->m_index slots])
 			i = 0;
 
 		//
-		// Обрабатываем заданный участок индекса
+		// Обрабатываем новый участок индекса
 		//
 		for (int j = 0; j < cfg.memcached_expire_per_loop; j++, i++)
 		{
 			struct tnt_object* o = [self->m_index get:i];
-			if ((o == NULL) || object_ghost (o))
+			if (!o || object_ghost (o))
 				continue;
 
 			if (!mc_o_expired (o))
@@ -1170,11 +1170,16 @@ apply:(u16)_tag len:(u32)_len data:(const void*)_data
 
 			if ([self state] == SHARD_STATE_VALID)
 			{
-				if (m_expire == NULL)
-					fiber_create ("Memcached/expire", memcached_expire, self);
+				say_debug ("%s, set valid state of Memcached", __func__);
+				if (!m_expire)
+				{
+					if (!fiber_create ("Memcached/expire", memcached_expire, self))
+						panic ("%s: can't run Memcached/expire", __func__);
+				}
 			}
 			else
 			{
+				say_debug ("%s, set state %"PRIi8" of Memcached", __func__, [self state]);
 				if (m_expire)
 					resume (m_expire, NULL);
 			}
@@ -1184,7 +1189,7 @@ apply:(u16)_tag len:(u32)_len data:(const void*)_data
 		case MC_ADD_OR_REPLACE|TAG_WLOG:
 		{
 			struct MC_Object* m = (struct MC_Object*)_data;
-			say_debug ("%s, ADD_OR_REPLACE %s", __PRETTY_FUNCTION__, mc_o_key (m));
+			say_debug ("%s, ADD_OR_REPLACE %s", __func__, mc_o_key (m));
 
 			memcached_onlyAddOrReplace (self, mc_o_key (m), m->exptime, m->flags, m->vlen, mc_o_val (m), m->cas);
 			break;
@@ -1196,7 +1201,7 @@ apply:(u16)_tag len:(u32)_len data:(const void*)_data
 			while (tbuf_len (&op) > 0)
 			{
 				const char* key = read_bytes (&op, strlen (op.ptr) + 1);
-				say_debug ("%s, ERASE %s", __PRETTY_FUNCTION__, key);
+				say_debug ("%s, ERASE %s", __func__, key);
 
 				memcached_onlyErase (self, key);
 			}
@@ -1217,7 +1222,7 @@ apply:(u16)_tag len:(u32)_len data:(const void*)_data
 			{
 				case 13:
 				{
-					say_debug ("%s, ADD_OR_REPLACE(compat)", __PRETTY_FUNCTION__);
+					say_debug ("%s, ADD_OR_REPLACE(compat)", __func__);
 
 					read_u32 (&op); /* flags */
 					read_u32 (&op); /* cardinality */
@@ -1228,7 +1233,7 @@ apply:(u16)_tag len:(u32)_len data:(const void*)_data
 
 				case 20:
 				{
-					say_debug ("%s, ERASE(compat)", __PRETTY_FUNCTION__);
+					say_debug ("%s, ERASE(compat)", __func__);
 
 					read_u32 (&op); /* key cardinality */
 
@@ -1249,7 +1254,7 @@ apply:(u16)_tag len:(u32)_len data:(const void*)_data
 		{
 			struct tbuf op = TBUF (_data, _len, NULL);
 
-			say_debug ("%s, SNAP(compat)", __PRETTY_FUNCTION__);
+			say_debug ("%s, SNAP(compat)", __func__);
 
 			read_u32 (&op); /* obj_space */
 			read_u32 (&op); /* cardinality */
@@ -1288,7 +1293,7 @@ snapshot
 
 		if (i%100000 == 0)
 		{
-			say_info ("%s, %.1fM rows written", __PRETTY_FUNCTION__, i/1000000.0);
+			say_info ("%s, %.1fM rows written", __func__, i/1000000.0);
 			title ("dumper of pid %"PRIu32": dumping actions (%.1fM  rows)", getppid (), i/1000000.0);
 		}
 	}
@@ -1351,7 +1356,7 @@ memcached_handler (va_list _ap)
 	palloc_register_gc_root (fiber->pool, &rbuf, tbuf_gc);
 
 	Memcached* memc = [shard executor];
-	assert (memc != NULL);
+	assert (memc);
 
 	@try
 	{
@@ -1383,7 +1388,7 @@ memcached_handler (va_list _ap)
 			p = memcached_dispatch (memc, fd, &rbuf, &wbuf);
 			if (p < 0)
 			{
-				say_debug ("%s, negative dispatch, closing connection", __PRETTY_FUNCTION__);
+				say_debug ("%s, negative dispatch, closing connection", __func__);
 				return;
 			}
 
@@ -1418,7 +1423,7 @@ memcached_handler (va_list _ap)
 			r = fiber_writev (fd, &wbuf);
 			if (r < 0)
 			{
-				say_debug ("%s, flush_output failed, closing connection", __PRETTY_FUNCTION__);
+				say_debug ("%s, flush_output failed, closing connection", __func__);
 				return;
 			}
 
@@ -1438,7 +1443,7 @@ memcached_handler (va_list _ap)
 	}
 	@catch (Error* e)
 	{
-		say_debug ("%s, got error %s", __PRETTY_FUNCTION__, e->reason);
+		say_debug ("%s, got error %s", __func__, e->reason);
 		[e release];
 	}
 	@finally
@@ -1515,7 +1520,7 @@ memcached_finalize (struct iproto_service* _s)
 	//        в протоколе IProto.
 	//
 	int shard_id = 0;
-	if (fiber_create ("memcached/acceptor", tcp_server, cfg.secondary_addr, memcached_accept, NULL, &shard_id) == NULL)
+	if (!fiber_create ("memcached/acceptor", tcp_server, cfg.secondary_addr, memcached_accept, NULL, &shard_id))
 		panic ("%s, can't start tcp_server on `%s'", __func__, cfg.secondary_addr);
 
 	//
@@ -1529,7 +1534,7 @@ memcached_finalize (struct iproto_service* _s)
 		if ((shard_id < 1) || (shard_id >= MAX_SHARDS))
 			panic ("%s: can't accept requests to shard:%i", __func__, shard_id);
 
-		if (fiber_create ("memcached/acceptor", tcp_server, (*p)->addr, memcached_accept, NULL, &shard_id) == NULL)
+		if (!fiber_create ("memcached/acceptor", tcp_server, (*p)->addr, memcached_accept, NULL, &shard_id))
 			panic ("%s, can't start tcp_server on `%s'", __func__, (*p)->addr);
 	}
 
@@ -1583,7 +1588,7 @@ memcached_cat (const char* _xlog)
 static void
 memcached_info (struct tbuf* _out, const char* _what)
 {
-	if (_what == NULL)
+	if (!_what)
 	{
 		tbuf_printf (_out, "info:" CRLF);
 		tbuf_printf (_out, "  version: \"%s\"" CRLF, octopus_version ());
