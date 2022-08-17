@@ -206,7 +206,7 @@ memcached_dispatch (Memcached* _memc, int _fd, struct tbuf* _rbuf, struct netmsg
 			//
 			if (strncmp ((char *)(p + params.bytes), "\r\n", 2) != 0)
 			{
-				memcached_protoError (&params, _wbuf);
+				memcached_parseError (&params, _wbuf);
 				return -1;
 			}
 
@@ -289,7 +289,7 @@ memcached_dispatch (Memcached* _memc, int _fd, struct tbuf* _rbuf, struct netmsg
 		say_debug ("%s, parse failed at: `%s'", __func__, memcached_quote (p, (int)(pe - p)));
 		if ((pe - p) > (1 << 20))
 		{
-			memcached_protoError (&params, _wbuf);
+			memcached_parseError (&params, _wbuf);
 			return -1;
 		}
 

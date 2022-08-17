@@ -121,9 +121,9 @@ u64 memcached_natoq (const char* _start, const char* _end);
 void memcached_paramInit (struct MC_Params* _params);
 
 /**
- * @brief Вывести сообщение об ошибке протокола
+ * @brief Передать клиенту сообщение об ошибке разбора команды
  */
-void memcached_protoError (struct MC_Params* _params, struct netmsg_head* _wbuf);
+void memcached_parseError (const struct MC_Params* _params, struct netmsg_head* _wbuf);
 
 /**
  * @brief Добавить к статистике количество прочитанных байт
@@ -133,32 +133,32 @@ void memcached_statsAddRead (u64 _bytes);
 /**
  * @brief Реализация команды SET протокола memcached
  */
-void memcached_setNoThrow (Memcached* _self, struct MC_Params* _params, struct netmsg_head* _wbuf);
+void memcached_setNoThrow (Memcached* _self, const struct MC_Params* _params, struct netmsg_head* _wbuf);
 
 /**
  * @brief Реализация команды ADD протокола memcached
  */
-void memcached_addNoThrow (Memcached* _self, struct MC_Params* _params, struct netmsg_head* _wbuf);
+void memcached_addNoThrow (Memcached* _self, const struct MC_Params* _params, struct netmsg_head* _wbuf);
 
 /**
  * @brief Реализация команды REPLACE протокола memcached
  */
-void memcached_replaceNoThrow (Memcached* _self, struct MC_Params* _params, struct netmsg_head* _wbuf);
+void memcached_replaceNoThrow (Memcached* _self, const struct MC_Params* _params, struct netmsg_head* _wbuf);
 
 /**
- * @brief Реализация команды CAS протокола memcached
+ * @brief Реализация команды (C)heck (A)nd (S)et протокола memcached
  */
-void memcached_casNoThrow (Memcached* _self, struct MC_Params* _params, struct netmsg_head* _wbuf);
+void memcached_casNoThrow (Memcached* _self, const struct MC_Params* _params, struct netmsg_head* _wbuf);
 
 /**
  * @brief Реализация команд APPEND и PREPEND протокола memcached
  */
-void memcached_appendNoThrow (Memcached* _self, struct MC_Params* _params, struct netmsg_head* _wbuf, bool _back);
+void memcached_appendNoThrow (Memcached* _self, const struct MC_Params* _params, struct netmsg_head* _wbuf, bool _back);
 
 /**
  * @brief Реализация команд INCR и DECR протокола memcached
  */
-void memcached_incNoThrow (Memcached* _self, struct MC_Params* _params, struct netmsg_head* _wbuf, int _sign);
+void memcached_incNoThrow (Memcached* _self, const struct MC_Params* _params, struct netmsg_head* _wbuf, int _sign);
 
 /**
  * @brief Реализация команды TOUCH
@@ -167,7 +167,7 @@ void memcached_incNoThrow (Memcached* _self, struct MC_Params* _params, struct n
  * множество ключей. Операция установки заданного времени жизни будет выполнена
  * либо для всех объектов либо ни для одного из них.
  */
-void memcached_touchNoThrow (Memcached* _self, struct MC_Params* _params, struct netmsg_head* _wbuf);
+void memcached_touchNoThrow (Memcached* _self, const struct MC_Params* _params, struct netmsg_head* _wbuf);
 
 /**
  * @brief Реализация команды DELETE протокола memcached
@@ -176,37 +176,37 @@ void memcached_touchNoThrow (Memcached* _self, struct MC_Params* _params, struct
  * ключей. Объекты будут удалены только все вместе, либо не будет удалён
  * ни один.
  */
-void memcached_delNoThrow (Memcached* _self, struct MC_Params* _params, struct netmsg_head* _wbuf);
+void memcached_delNoThrow (Memcached* _self, const struct MC_Params* _params, struct netmsg_head* _wbuf);
 
 /**
- * @brief Реализация команд GET и GETS протокола memcached
+ * @brief Реализация команд GET/GETS протокола memcached
  */
-void memcached_getNoThrow (Memcached* _self, struct MC_Params* _params, struct netmsg_head* _wbuf, bool _show_cas);
+void memcached_getNoThrow (Memcached* _self, const struct MC_Params* _params, struct netmsg_head* _wbuf, bool _show_cas);
 
 /**
- * @brief Реализация команд GAT и GATS протокола memcached
+ * @brief Реализация команд GAT/GATS протокола memcached
  */
-void memcached_gatNoThrow (Memcached* _self, struct MC_Params* _params, struct netmsg_head* _wbuf, bool _show_cas);
+void memcached_gatNoThrow (Memcached* _self, const struct MC_Params* _params, struct netmsg_head* _wbuf, bool _show_cas);
 
 /**
  * @brief Реализация команды FLUSH_ALL протокола memcached
  */
-void memcached_flushAllNoThrow (Memcached* _memc, struct MC_Params* _params, struct netmsg_head* _wbuf);
+void memcached_flushAllNoThrow (Memcached* _memc, const struct MC_Params* _params, struct netmsg_head* _wbuf);
 
 /**
  * @brief Реализация команды STATS протокола memcached
  */
-void memcached_stats (Memcached* _self, struct MC_Params* _params, struct netmsg_head* _wbuf);
+void memcached_stats (Memcached* _self, const struct MC_Params* _params, struct netmsg_head* _wbuf);
 
 /**
  * @brief Реализация команды VERSION протокола memcached
  */
-void memcached_version (Memcached* _self, struct MC_Params* _params, struct netmsg_head* _wbuf);
+void memcached_version (Memcached* _self, const struct MC_Params* _params, struct netmsg_head* _wbuf);
 
 /**
  * @brief Парсер и диспетчер команд
  *
- * Реализован в proto.rl с использованием Ragel
+ * Реализован в memcached-proto.rl с использованием Ragel
  */
 int memcached_dispatch (Memcached* _memc, int _fd, struct tbuf* _rbuf, struct netmsg_head* _wbuf);
 

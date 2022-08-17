@@ -436,10 +436,10 @@ memcached_next_key (char** _k)
 }
 
 /**
- * @brief Вывод записи в индексе в текстовом виде
+ * @brief Вывод записи в буфере в текстовом виде
  */
 static void
-memcached_printData (struct tbuf* _out, u16 _tag, struct tbuf* _op)
+memcached_print (struct tbuf* _out, u16 _tag, struct tbuf* _op)
 {
 	switch(_tag)
 	{
@@ -466,7 +466,7 @@ memcached_printData (struct tbuf* _out, u16 _tag, struct tbuf* _op)
 				//
 				const char* v = read_bytes (_op, m->vlen);
 
-				tbuf_printf (_out, " [%u %s %.*s]", m->exptime, k, (int)m->vlen, v);
+				tbuf_printf (_out, " [exp:%u key:%s value:%.*s]", m->exptime, k, (int)m->vlen, v);
 			}
 			break;
 		}
@@ -474,11 +474,11 @@ memcached_printData (struct tbuf* _out, u16 _tag, struct tbuf* _op)
 		case MC_ERASE_TAG|TAG_WLOG:
 			tbuf_printf (_out, "ERASE");
 			while (tbuf_len (_op) > 0)
-				tbuf_printf (_out, " %s", (const char*)read_bytes (_op, strlen (_op->ptr) + 1));
+				tbuf_printf (_out, " key:%s", (const char*)read_bytes (_op, strlen (_op->ptr) + 1));
 			break;
 
 		case MC_FLUSH_ALL_TAG|TAG_WLOG:
-			tbuf_printf (_out, "FLUSH_ALL %f", *(ev_tstamp*)read_bytes (_op, sizeof (ev_tstamp)));
+			tbuf_printf (_out, "FLUSH_ALL delay:%f", *(ev_tstamp*)read_bytes (_op, sizeof (ev_tstamp)));
 			break;
 
 		default:
@@ -530,9 +530,9 @@ memcached_paramInit (struct MC_Params* _params)
 }
 
 void
-memcached_protoError (struct MC_Params* _params, struct netmsg_head* _wbuf)
+memcached_parseError (const struct MC_Params* _params, struct netmsg_head* _wbuf)
 {
-	say_warn ("%s, memcached proto error", __func__);
+	say_warn ("%s, memcached parse error", __func__);
 	MEMCACHED_ADD_IOV_LITERAL (_params->noreply, _wbuf, "ERROR\r\n");
 }
 
@@ -664,7 +664,7 @@ memcached_eraseOneOnly (Memcached* _self, const char* _key)
 }
 
 /**
- * @brief Восстановление данных из журнала и/или снапшота
+ * @brief Восстановление данных из журнала/снапшота
  *
  * Используется при восстановлении данных из журнала/снапшота
  * сохранённых старой версией сервера.
@@ -1061,7 +1061,7 @@ memcached_eraseNoThrow (Memcached* _self, struct tnt_object* _oos[], int _n)
  *        данных и выводом сообщения
  */
 static void
-memcached_addOrReplaceOneNoThrowCommon (Memcached* _self, struct tnt_object* _oo, const char* _key, struct MC_Params* _params, struct netmsg_head* _wbuf)
+memcached_addOrReplaceOneNoThrowCommon (Memcached* _self, struct tnt_object* _oo, const char* _key, const struct MC_Params* _params, struct netmsg_head* _wbuf)
 {
 	assert (_self);
 
@@ -1086,15 +1086,14 @@ memcached_addOrReplaceOneNoThrowCommon (Memcached* _self, struct tnt_object* _oo
 }
 
 void
-memcached_setNoThrow (Memcached* _self, struct MC_Params* _params, struct netmsg_head* _wbuf)
+memcached_setNoThrow (Memcached* _self, const struct MC_Params* _params, struct netmsg_head* _wbuf)
 {
 	//
 	// Копируем ключи из буфера, так как память будет модифицирована
 	//
 	int klen = keyslen (_params->keys) + 1;
-	char keys[klen];
-	memcpy (keys, _params->keys, klen);
-	char* keysp = keys;
+	char* keysp = palloc (fiber->pool, klen);
+	memcpy (keysp, _params->keys, klen);
 
 	//
 	// Значение ключа
@@ -1105,7 +1104,7 @@ memcached_setNoThrow (Memcached* _self, struct MC_Params* _params, struct netmsg
 }
 
 /**
- * @brief Функция обработки set запроса к Memcached через IProto
+ * @brief Функция обработки SET запроса к Memcached через IProto
  *
  * Принимает следующие обязательные параметры в запросе:
  *     * u16 klen;
@@ -1149,15 +1148,14 @@ memcached_setp (struct netmsg_head* _wbuf, struct iproto* _req)
 }
 
 void
-memcached_addNoThrow (Memcached* _self, struct MC_Params* _params, struct netmsg_head* _wbuf)
+memcached_addNoThrow (Memcached* _self, const struct MC_Params* _params, struct netmsg_head* _wbuf)
 {
 	//
 	// Копируем ключи из буфера, так как память будет модифицирована
 	//
 	int klen = keyslen (_params->keys) + 1;
-	char keys[klen];
-	memcpy (keys, _params->keys, klen);
-	char* keysp = keys;
+	char* keysp = palloc (fiber->pool, klen);
+	memcpy (keysp, _params->keys, klen);
 
 	//
 	// Значение ключа
@@ -1172,7 +1170,7 @@ memcached_addNoThrow (Memcached* _self, struct MC_Params* _params, struct netmsg
 }
 
 /**
- * @brief Функция обработки add запроса к Memcached через IProto
+ * @brief Функция обработки ADD запроса к Memcached через IProto
  *
  * Принимает следующие обязательные параметры в запросе:
  *     * u16 klen;
@@ -1221,15 +1219,14 @@ memcached_addp (struct netmsg_head* _wbuf, struct iproto* _req)
 }
 
 void
-memcached_replaceNoThrow (Memcached* _self, struct MC_Params* _params, struct netmsg_head* _wbuf)
+memcached_replaceNoThrow (Memcached* _self, const struct MC_Params* _params, struct netmsg_head* _wbuf)
 {
 	//
 	// Копируем ключи из буфера, так как память будет модифицирована
 	//
 	int klen = keyslen (_params->keys) + 1;
-	char keys[klen];
-	memcpy (keys, _params->keys, klen);
-	char* keysp = keys;
+	char* keysp = palloc (fiber->pool, klen);
+	memcpy (keysp, _params->keys, klen);
 
 	//
 	// Значение ключа
@@ -1244,7 +1241,7 @@ memcached_replaceNoThrow (Memcached* _self, struct MC_Params* _params, struct ne
 }
 
 /**
- * @brief Функция обработки replace запроса к Memcached через IProto
+ * @brief Функция обработки REPLACE запроса к Memcached через IProto
  *
  * Принимает следующие обязательные параметры в запросе:
  *     * u16 klen;
@@ -1293,15 +1290,14 @@ memcached_replacep (struct netmsg_head* _wbuf, struct iproto* _req)
 }
 
 void
-memcached_casNoThrow (Memcached* _self, struct MC_Params* _params, struct netmsg_head* _wbuf)
+memcached_casNoThrow (Memcached* _self, const struct MC_Params* _params, struct netmsg_head* _wbuf)
 {
 	//
 	// Копируем ключи из буфера, так как память будет модифицирована
 	//
 	int klen = keyslen (_params->keys) + 1;
-	char keys[klen];
-	memcpy (keys, _params->keys, klen);
-	char* keysp = keys;
+	char* keysp = palloc (fiber->pool, klen);
+	memcpy (keysp, _params->keys, klen);
 
 	//
 	// Значение ключа
@@ -1318,7 +1314,7 @@ memcached_casNoThrow (Memcached* _self, struct MC_Params* _params, struct netmsg
 }
 
 /**
- * @brief Функция обработки cas запроса к Memcached через IProto
+ * @brief Функция обработки (C)heck (A)nd (S)et запроса к Memcached через IProto
  *
  * Принимает следующие обязательные параметры в запросе:
  *     * u16 klen;
@@ -1371,15 +1367,14 @@ memcached_casp (struct netmsg_head* _wbuf, struct iproto* _req)
 }
 
 void
-memcached_appendNoThrow (Memcached* _self, struct MC_Params* _params, struct netmsg_head* _wbuf, bool _back)
+memcached_appendNoThrow (Memcached* _self, const struct MC_Params* _params, struct netmsg_head* _wbuf, bool _back)
 {
 	//
 	// Копируем ключи из буфера, так как память будет модифицирована
 	//
 	int klen = keyslen (_params->keys) + 1;
-	char keys[klen];
-	memcpy (keys, _params->keys, klen);
-	char* keysp = keys;
+	char* keysp = palloc (fiber->pool, klen);
+	memcpy (keysp, _params->keys, klen);
 
 	//
 	// Значение ключа
@@ -1407,15 +1402,19 @@ memcached_appendNoThrow (Memcached* _self, struct MC_Params* _params, struct net
 			tbuf_append (&b, mc_o_val (m), m->vlen);
 		}
 
-		_params->bytes += m->vlen;
-		_params->data   = (char*)b.ptr;
+		//
+		// Новые данные команды
+		//
+		struct MC_Params new_params = *_params;
+		new_params.bytes += m->vlen;
+		new_params.data   = (char*)b.ptr;
 
-		memcached_addOrReplaceOneNoThrowCommon (_self, oo, key, _params, _wbuf);
+		memcached_addOrReplaceOneNoThrowCommon (_self, oo, key, &new_params, _wbuf);
 	}
 }
 
 /**
- * @brief Обобщённая реализация IProto запросов append/prepend
+ * @brief Обобщённая реализация IProto запросов APPEND/PREPEND
  */
 static void
 memcached_append (struct netmsg_head* _wbuf, struct iproto* _req, bool _back)
@@ -1513,15 +1512,14 @@ memcached_prependp (struct netmsg_head* _wbuf, struct iproto* _req)
 }
 
 void
-memcached_incNoThrow (Memcached* _self, struct MC_Params* _params, struct netmsg_head* _wbuf, int _sign)
+memcached_incNoThrow (Memcached* _self, const struct MC_Params* _params, struct netmsg_head* _wbuf, int _sign)
 {
 	//
 	// Копируем ключи из буфера, так как память будет модифицирована
 	//
 	int klen = keyslen (_params->keys) + 1;
-	char keys[klen];
-	memcpy (keys, _params->keys, klen);
-	char* keysp = keys;
+	char* keysp = palloc (fiber->pool, klen);
+	memcpy (keysp, _params->keys, klen);
 
 	//
 	// Значение ключа
@@ -1688,11 +1686,11 @@ memcached_decrp (struct netmsg_head* _wbuf, struct iproto* _req)
 }
 
 /**
- * @brief Команда touch без отправки ответа в случае успешного выполнения
+ * @brief Команда TOUCH без отправки ответа в случае успешного выполнения
  *        операции для протокола Memcached
  */
 static int
-memcached_touchNoThrow_noreply (Memcached* _self, struct MC_Params* _params, struct netmsg_head* _wbuf)
+memcached_touchNoThrow_noreply (Memcached* _self, const struct MC_Params* _params, struct netmsg_head* _wbuf)
 {
 	assert (_self);
 
@@ -1766,7 +1764,7 @@ memcached_touchNoThrow_noreply (Memcached* _self, struct MC_Params* _params, str
 }
 
 void
-memcached_touchNoThrow (Memcached* _self, struct MC_Params* _params, struct netmsg_head* _wbuf)
+memcached_touchNoThrow (Memcached* _self, const struct MC_Params* _params, struct netmsg_head* _wbuf)
 {
 	assert (_self);
 
@@ -1794,7 +1792,6 @@ memcached_touchp_noreply (struct iproto* _req)
 	//
 	struct tbuf bold = TBUF (NULL, 0, fiber->pool);
 	tbuf_ensure (&bold, sizeof (struct tnt_object*)*10);
-
 	//
 	// Преобразуем список ключей в список объектов
 	//
@@ -1811,13 +1808,13 @@ memcached_touchp_noreply (struct iproto* _req)
 		//
 		tbuf_append (&bold, &oo, sizeof (oo));
 	}
+
 	//
 	// Буфер для хранения указателей на новые версии объектов. Сразу
 	// резервируем место под 10 указателей
 	//
 	struct tbuf bnew = TBUF (NULL, 0, fiber->pool);
 	tbuf_ensure (&bnew, sizeof (struct tnt_object*)*10);
-
 	//
 	// Заполняем буфер с новыми версиями объектов копиями старых с новым
 	// значением exptime
@@ -1830,6 +1827,9 @@ memcached_touchp_noreply (struct iproto* _req)
 		tbuf_append (&bnew, &o, sizeof (o));
 	}
 
+	//
+	// Модифицируем кэш
+	//
 	memcached_addOrReplace (self, bold.ptr, bnew.ptr, tbuf_len (&bnew)/sizeof (struct tnt_object*));
 }
 
@@ -1852,7 +1852,7 @@ memcached_touchp (struct netmsg_head* _wbuf, struct iproto* _req)
 }
 
 void
-memcached_delNoThrow (Memcached* _self, struct MC_Params* _params, struct netmsg_head* _wbuf)
+memcached_delNoThrow (Memcached* _self, const struct MC_Params* _params, struct netmsg_head* _wbuf)
 {
 	//
 	// Буфер для хранения указателей на удаляемые объекты. Сразу
@@ -1865,9 +1865,8 @@ memcached_delNoThrow (Memcached* _self, struct MC_Params* _params, struct netmsg
 	// Копируем ключи из буфера, так как память будет модифицирована
 	//
 	int klen = keyslen (_params->keys) + 1;
-	char keys[klen];
-	memcpy (keys, _params->keys, klen);
-	char* keysp = keys;
+	char* keysp = palloc (fiber->pool, klen);
+	memcpy (keysp, _params->keys, klen);
 
 	//
 	// Находим объекты для всех заданных ключей
@@ -1895,7 +1894,7 @@ memcached_delNoThrow (Memcached* _self, struct MC_Params* _params, struct netmsg
 }
 
 /**
- * @brief Функция обработки del запроса к Memcached через IProto
+ * @brief Функция обработки DELETE запроса к Memcached через IProto
  *
  * Принимает следующие обязательные параметры в запросе:
  *     * u16 klen;
@@ -1944,7 +1943,7 @@ memcached_delp (struct netmsg_head* _wbuf, struct iproto* _req)
 }
 
 void
-memcached_getNoThrow (Memcached* _self, struct MC_Params* _params, struct netmsg_head* _wbuf, bool _show_cas)
+memcached_getNoThrow (Memcached* _self, const struct MC_Params* _params, struct netmsg_head* _wbuf, bool _show_cas)
 {
 	//
 	// Проверяем наличие шарда
@@ -1962,9 +1961,8 @@ memcached_getNoThrow (Memcached* _self, struct MC_Params* _params, struct netmsg
 	// Копируем ключи из буфера, так как память будет модифицирована
 	//
 	int klen = keyslen (_params->keys) + 1;
-	char keys[klen];
-	memcpy (keys, _params->keys, klen);
-	char* keysp = keys;
+	char* keysp = palloc (fiber->pool, klen);
+	memcpy (keysp, _params->keys, klen);
 
 	const char* key = NULL;
 	while ((key = memcached_next_key (&keysp)))
@@ -2007,7 +2005,7 @@ memcached_getNoThrow (Memcached* _self, struct MC_Params* _params, struct netmsg
 }
 
 /**
- * @brief Функция обработки get запроса к Memcached через IProto
+ * @brief Функция обработки GETS запроса к Memcached через IProto
  *
  * Принимает следующие обязательные параметры в запросе:
  *     * u16 klen;
@@ -2080,7 +2078,7 @@ memcached_getp (struct netmsg_head* _wbuf, struct iproto* _req)
 }
 
 void
-memcached_gatNoThrow (Memcached* _self, struct MC_Params* _params, struct netmsg_head* _wbuf, bool _show_cas)
+memcached_gatNoThrow (Memcached* _self, const struct MC_Params* _params, struct netmsg_head* _wbuf, bool _show_cas)
 {
 	if (memcached_touchNoThrow_noreply (_self, _params, _wbuf) == 0)
 		memcached_getNoThrow (_self, _params, _wbuf, _show_cas);
@@ -2112,7 +2110,7 @@ memcached_gatp (struct netmsg_head* _wbuf, struct iproto* _req)
 }
 
 void
-memcached_flushAllNoThrow (Memcached* _self, struct MC_Params* _params, struct netmsg_head* _wbuf)
+memcached_flushAllNoThrow (Memcached* _self, const struct MC_Params* _params, struct netmsg_head* _wbuf)
 {
 	@try
 	{
@@ -2129,7 +2127,7 @@ memcached_flushAllNoThrow (Memcached* _self, struct MC_Params* _params, struct n
 }
 
 /**
- * @brief Реализация команды FLUSH_ALL
+ * @brief Реализация команды FLUSH_ALL для протокола IProto
  *
  * Принимает следующие обязательные параметры в запросе:
  *     * i32 delay - задержка в секундах до реального сброса exptime всех
@@ -2158,7 +2156,7 @@ memcached_flushAllp (struct netmsg_head* _wbuf, struct iproto* _req)
 }
 
 void
-memcached_stats (Memcached* _self, struct MC_Params* _params, struct netmsg_head* _wbuf)
+memcached_stats (Memcached* _self, const struct MC_Params* _params, struct netmsg_head* _wbuf)
 {
 	(void)_params;
 
@@ -2196,7 +2194,7 @@ memcached_stats (Memcached* _self, struct MC_Params* _params, struct netmsg_head
 }
 
 void
-memcached_version (Memcached* _self, struct MC_Params* _params, struct netmsg_head* _wbuf)
+memcached_version (Memcached* _self, const struct MC_Params* _params, struct netmsg_head* _wbuf)
 {
 	(void)_self;
 	(void)_params;
@@ -2452,7 +2450,7 @@ print:(u16)_tag len:(u32)_len data:(const void*)_data into:(struct tbuf*)_out
 {
 	struct tbuf op = TBUF (_data, _len, NULL);
 
-	memcached_printData (_out, _tag, &op);
+	memcached_print (_out, _tag, &op);
 }
 
 -(int)
@@ -2488,11 +2486,12 @@ free
 	// Удаляем объекты, они не будут удалены при удалении кэша
 	//
 	// FIXME: проверить, как будет работать при выполнении параллельных
-	//        запросов
+	//        запросов. По идее перед free шард должен быть остановлен,
+	//        а все открытые с ним соединения - закрыты
 	//
 	struct tnt_object* o = NULL;
 	[m_index iterator_init];
-	for (u64 i = 1; (o = [m_index iterator_next]); ++i)
+	while ((o = [m_index iterator_next]))
 		object_decr_ref (o);
 
 	//
@@ -2523,17 +2522,17 @@ memcached_handler (va_list _ap)
 
 	//
 	// Инициализируем контекст памяти, в котором будет работать
-	// данное соединение
+	// буфер для формирования ответов
 	//
-	static struct netmsg_pool_ctx mc_ctx;
-	netmsg_pool_ctx_init (&mc_ctx, "Memcached/wbuf_pool", 1024*1024);
+	static struct netmsg_pool_ctx wbuf_ctx;
+	netmsg_pool_ctx_init (&wbuf_ctx, "Memcached/wbuf_ctx", 1024*1024);
 
 	//
 	// Инициализируем буфер, который будет использоваться для формирования
 	// ответов
 	//
 	struct netmsg_head wbuf;
-	netmsg_head_init (&wbuf, &mc_ctx);
+	netmsg_head_init (&wbuf, &wbuf_ctx);
 
 	//
 	// Проверяем наличие шарда
@@ -2548,7 +2547,8 @@ memcached_handler (va_list _ap)
 		fiber_writev (fd, &wbuf);
 
 		netmsg_head_dealloc (&wbuf);
-		netmsg_pool_ctx_destroy (&mc_ctx);
+		netmsg_pool_ctx_destroy (&wbuf_ctx);
+		close (fd);
 		return;
 	}
 
@@ -2562,8 +2562,8 @@ memcached_handler (va_list _ap)
 	// соединение. Ранее всё было проверено, поэтому здесь ничего не
 	// проверяем
 	//
-	Memcached* memc = [shard executor];
-	assert (memc);
+	Memcached* self = [shard executor];
+	assert (self);
 
 	//
 	// Регистрируем функцию переноса необработанных данных буфера
@@ -2590,7 +2590,7 @@ memcached_handler (va_list _ap)
 			//
 			// Перед выполнением команды проверяем состояние шарда
 			//
-			if ([memc state] != SHARD_STATE_VALID)
+			if ([self state] != SHARD_STATE_VALID)
 			{
 				say_debug ("%s, shard in non valid state, closing connection", __func__);
 				return;
@@ -2599,7 +2599,7 @@ memcached_handler (va_list _ap)
 			//
 			// Разбираем и выполняем команды из буфера
 			//
-			p = memcached_dispatch (memc, fd, &rbuf, &wbuf);
+			p = memcached_dispatch (self, fd, &rbuf, &wbuf);
 			if (p < 0)
 			{
 				say_debug ("%s, negative dispatch, closing connection", __func__);
@@ -2668,7 +2668,7 @@ memcached_handler (va_list _ap)
 	{
 		palloc_unregister_gc_root (fiber->pool, &rbuf);
 		netmsg_head_dealloc (&wbuf);
-		netmsg_pool_ctx_destroy (&mc_ctx);
+		netmsg_pool_ctx_destroy (&wbuf_ctx);
 		close (fd);
 
 		--g_mc_stats.curr_connections;
@@ -2809,7 +2809,7 @@ memcached_init ()
 static int
 memcached_cat (const char* _xlog)
 {
-	return read_log (_xlog, memcached_printData);
+	return read_log (_xlog, memcached_print);
 }
 
 /**
