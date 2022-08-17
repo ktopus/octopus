@@ -133,61 +133,60 @@ void memcached_statsAddRead (u64 _bytes);
 /**
  * @brief Реализация команды SET протокола memcached
  */
-void memcached_set (Memcached* _self, struct MC_Params* _params, struct netmsg_head* _wbuf);
+void memcached_setNoThrow (Memcached* _self, struct MC_Params* _params, struct netmsg_head* _wbuf);
 
 /**
  * @brief Реализация команды ADD протокола memcached
  */
-void memcached_add (Memcached* _self, struct MC_Params* _params, struct netmsg_head* _wbuf);
+void memcached_addNoThrow (Memcached* _self, struct MC_Params* _params, struct netmsg_head* _wbuf);
 
 /**
  * @brief Реализация команды REPLACE протокола memcached
  */
-void memcached_replace (Memcached* _self, struct MC_Params* _params, struct netmsg_head* _wbuf);
+void memcached_replaceNoThrow (Memcached* _self, struct MC_Params* _params, struct netmsg_head* _wbuf);
 
 /**
  * @brief Реализация команды CAS протокола memcached
  */
-void memcached_cas (Memcached* _self, struct MC_Params* _params, struct netmsg_head* _wbuf);
+void memcached_casNoThrow (Memcached* _self, struct MC_Params* _params, struct netmsg_head* _wbuf);
 
 /**
  * @brief Реализация команд APPEND и PREPEND протокола memcached
  */
-void memcached_append (Memcached* _self, struct MC_Params* _params, struct netmsg_head* _wbuf, bool _back);
+void memcached_appendNoThrow (Memcached* _self, struct MC_Params* _params, struct netmsg_head* _wbuf, bool _back);
 
 /**
  * @brief Реализация команд INCR и DECR протокола memcached
  */
-void memcached_inc (Memcached* _self, struct MC_Params* _params, struct netmsg_head* _wbuf, int _sign);
-
-/**
- * @brief Реализация команды DELETE протокола memcached
- */
-void memcached_delete (Memcached* _self, struct MC_Params* _params, struct netmsg_head* _wbuf);
-
-/**
- * @brief Реализация команд GET, GETS, GAT и GATS протокола memcached
- */
-void memcached_get (Memcached* _self, struct MC_Params* _params, struct netmsg_head* _wbuf, bool _show_cas);
+void memcached_incNoThrow (Memcached* _self, struct MC_Params* _params, struct netmsg_head* _wbuf, int _sign);
 
 /**
  * @brief Реализация команды TOUCH
  *
- * @todo Из-за того, что команда touch работает только с одним ключем
- *       а команды gat и gats у нас реализованы как последовательность
- *       команд touch и get/gets, то команды gat/gats так же у нас
- *       могут работать только с одним ключем за раз, хотя протокол
- *       memcached подразумевает, что команды gat/gats могут обрабатывать
- *       множество ключей за один раз. Кроме того, команды gat/gats,
- *       реализованные для множества ключей подразумевают одну запись
- *       в журнал на все изменённые объекты, что требует переделки
- *       функции записи в журнал memcached_addOrReplace и, соответственно,
- *       переделки всех команд модификации данных. В общем я решил, что
- *       проще ввести ограничение, чем всё это переделывать, тем более,
- *       что в предыдущих версиях модуля memcached команды touch/gat/gats
- *       вообще не были реализованы.
+ * В отличии от оригинального протокола мы разрешаем указывать в команде touch
+ * множество ключей. Операция установки заданного времени жизни будет выполнена
+ * либо для всех объектов либо ни для одного из них.
  */
-void memcached_touch (Memcached* _self, struct MC_Params* _params, struct netmsg_head* _wbuf);
+int memcached_touchNoThrow (Memcached* _self, struct MC_Params* _params, struct netmsg_head* _wbuf);
+
+/**
+ * @brief Реализация команды DELETE протокола memcached
+ *
+ * В отличии от стандартной реализации может принимать на вход несколько
+ * ключей. Объекты будут удалены только все вместе, либо не будет удалён
+ * ни один.
+ */
+void memcached_delNoThrow (Memcached* _self, struct MC_Params* _params, struct netmsg_head* _wbuf);
+
+/**
+ * @brief Реализация команд GET и GETS протокола memcached
+ */
+void memcached_getNoThrow (Memcached* _self, struct MC_Params* _params, struct netmsg_head* _wbuf, bool _show_cas);
+
+/**
+ * @brief Реализация команд GAT и GATS протокола memcached
+ */
+void memcached_gatNoThrow (Memcached* _self, struct MC_Params* _params, struct netmsg_head* _wbuf, bool _show_cas);
 
 /**
  * @brief Реализация команды FLUSH_ALL протокола memcached
