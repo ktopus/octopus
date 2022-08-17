@@ -167,7 +167,7 @@ void memcached_incNoThrow (Memcached* _self, struct MC_Params* _params, struct n
  * множество ключей. Операция установки заданного времени жизни будет выполнена
  * либо для всех объектов либо ни для одного из них.
  */
-int memcached_touchNoThrow (Memcached* _self, struct MC_Params* _params, struct netmsg_head* _wbuf);
+void memcached_touchNoThrow (Memcached* _self, struct MC_Params* _params, struct netmsg_head* _wbuf);
 
 /**
  * @brief Реализация команды DELETE протокола memcached
