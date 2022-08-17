@@ -155,14 +155,17 @@ memcached_dispatch (Memcached* _memc, int _fd, struct tbuf* _rbuf, struct netmsg
 		action exptime
 		{
 			//
-			// FIXME: время может быть задано либо как Unix-Time, либо как
-			//        число секунд. Здесь всегда предполагается, что время
-			//        задаётся в секундах. Реализовать возможность задания
-			//        как Unix-Time
+			// Из memcached/protocol.txt (Expiration times)
+			//
+			// Время может быть задано либо как Unix Time (число секунд, начиная с
+			// 1 января 1970 года), либо как число секунд, начиная от текущего времени.
+			// Во втором случае число не может превышать 30 дней (60*60*24*30 секунд).
+			// Если число превышает заданное значение, то это означает, что время задано
+			// как Unux Time
 			//
 			params.exptime = memcached_natoq (mark, p);
 			if ((params.exptime > 0) && (params.exptime <= 60*60*24*30))
-				params.exptime = params.exptime + ev_now ();
+				params.exptime += ev_now ();
 		}
 
 		action read
@@ -253,6 +256,7 @@ memcached_dispatch (Memcached* _memc, int _fd, struct tbuf* _rbuf, struct netmsg
 		touch     = "touch"i spc key spc exptime noreply spc? eol @done @{ memcached_touch (_memc, &params, _wbuf); };
 		gat       = "gat"i spc exptime spc key spc? eol @done @{ memcached_touch (_memc, &params, _wbuf); memcached_get (_memc, &params, _wbuf, false); };
 		gats      = "gats"i spc exptime spc key spc? eol @done @{ memcached_touch (_memc, &params, _wbuf); memcached_get (_memc, &params, _wbuf, true); };
+		flush_all = "flush_all"i (spc delay)? noreply spc? eol @done @{ memcached_flushAllNoThrow (_memc, &params, _wbuf); };
 		stats     = "stats"i eol @done @{ memcached_stats (_memc, &params, _wbuf); };
 		version   = "version"i eol @done @{ memcached_version (_memc, &params, _wbuf); };
 		quit      = "quit"i eol @done @{ return 0; };

@@ -190,6 +190,11 @@ void memcached_get (Memcached* _self, struct MC_Params* _params, struct netmsg_h
 void memcached_touch (Memcached* _self, struct MC_Params* _params, struct netmsg_head* _wbuf);
 
 /**
+ * @brief Реализация команды FLUSH_ALL протокола memcached
+ */
+void memcached_flushAllNoThrow (Memcached* _memc, struct MC_Params* _params, struct netmsg_head* _wbuf);
+
+/**
  * @brief Реализация команды STATS протокола memcached
  */
 void memcached_stats (Memcached* _self, struct MC_Params* _params, struct netmsg_head* _wbuf);
