@@ -97,8 +97,9 @@ struct netmsg_mark {
 	int offset;
 };
 
-void netmsg_pool_ctx_init(struct netmsg_pool_ctx *ctx, const char *name, int limit);
-void netmsg_pool_ctx_gc(struct netmsg_pool_ctx *ctx);
+void netmsg_pool_ctx_init (struct netmsg_pool_ctx* _ctx, const char* _name, int _limit);
+void netmsg_pool_ctx_destroy (struct netmsg_pool_ctx* _ctx);
+void netmsg_pool_ctx_gc (struct netmsg_pool_ctx* _ctx);
 
 void netmsg_head_init(struct netmsg_head *h, struct netmsg_pool_ctx *ctx);
 void netmsg_head_dealloc(struct netmsg_head *h);

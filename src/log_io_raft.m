@@ -681,23 +681,22 @@ raft_quorum (Raft* _self)
  * @brief Получение указателя на RAFT-шард из сообщения с проверкой
  */
 static Raft*
-raft_get (struct iproto* _msg)
+raft_getSelf (struct iproto* _msg)
 {
-	id<Shard> shard = rcvr_shard (_msg->shard_id);
-
 	//
 	// Проверяем наличие шарда
 	//
+	id<Shard> shard = rcvr_shard (_msg->shard_id);
 	if (!shard)
-		iproto_raise (ERR_CODE_BAD_CONNECTION, "no such shard");
+		iproto_raise_fmt (ERR_CODE_BAD_CONNECTION, "no such shard:%"PRIu16, _msg->shard_id);
 
 	//
 	// Проверяем, что это действительно RAFT-шард
 	//
 	// Для C++ легко меняется на dynamic_cast<Raft*>, поэтому оставляем
 	//
-	if (shard && ([(id)shard class] != [Raft class]))
-		iproto_raise (ERR_CODE_BAD_CONNECTION, "not a RAFT shard");
+	if ([(id)shard class] != [Raft class])
+		iproto_raise_fmt (ERR_CODE_BAD_CONNECTION, "not a RAFT shard:%"PRIu16, _msg->shard_id);
 
 	return (Raft*)shard;
 }
@@ -1465,7 +1464,7 @@ raft_apply (Raft* _self, u64 _ssn, u16 _tag, u32 _len, const void* _data)
 					u8          module_name_len = read_u8 (&sop_data);
 					const char* module_name     = read_bytes (&sop_data, module_name_len);
 					if ((module_name_len == 0) || (module_name[module_name_len - 1] != '\0') || (strcmp (module_name, [_self->m_executor module]) != 0))
-						@throw [Error with_format:"incompatible module names, got:'%*s' must:'%s'",
+						@throw [Error with_format:"incompatible module names, got:'%.*s' must:'%s'",
 													(int)module_name_len, module_name, [_self->m_executor module]];
 				}
 
@@ -1487,7 +1486,7 @@ raft_apply (Raft* _self, u64 _ssn, u16 _tag, u32 _len, const void* _data)
 					u8          peer_name_len = read_u8 (&sop_data);
 					const char* peer_name     = read_bytes (&sop_data, peer_name_len);
 					if ((peer_name_len == 0) || (peer_name[peer_name_len - 1] != '\0'))
-						@throw [Error with_format:"wrong peer name '%*s'", (int)peer_name_len, peer_name];
+						@throw [Error with_format:"wrong peer name '%.*s'", (int)peer_name_len, peer_name];
 
 					//
 					// Здесь не обязательно все инстансы будут соответствовать нашей
@@ -3495,7 +3494,7 @@ raft_check_request (Raft* _self, struct raft_msg_header* _mhd)
 static void
 raft_vote_cb (struct netmsg_head* _wbuf, struct iproto* _msg)
 {
-	struct Raft*          self = raft_get (_msg);
+	struct Raft*          self = raft_getSelf (_msg);
 	struct raft_msg_vote* msg  = MSG_CAST (struct raft_msg_vote, _msg);
 
 	//
@@ -3610,7 +3609,7 @@ raft_vote_cb (struct netmsg_head* _wbuf, struct iproto* _msg)
 static void
 raft_append_cb (struct netmsg_head* _wbuf, struct iproto* _msg)
 {
-	struct Raft*            self = raft_get (_msg);
+	struct Raft*            self = raft_getSelf (_msg);
 	struct raft_msg_append* msg  = MSG_CAST (struct raft_msg_append, _msg);
 
 	//
@@ -3680,7 +3679,7 @@ raft_append_cb (struct netmsg_head* _wbuf, struct iproto* _msg)
 static void
 raft_pull_cb (struct netmsg_head* _wbuf, struct iproto* _msg)
 {
-	struct Raft*          self = raft_get (_msg);
+	struct Raft*          self = raft_getSelf (_msg);
 	struct raft_msg_pull* msg  = MSG_CAST (struct raft_msg_pull, _msg);
 
 	//

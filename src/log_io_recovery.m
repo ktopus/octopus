@@ -311,7 +311,7 @@ rcvr_snapshot_write (u64 _lsn)
 	{
 		const char* snapname = xlog_filename (snap);
 		char* snapsfx = strrchr (snapname, '.');
-		say_info ("saving snapshot into %*s'", (int)(snapsfx - snapname), snapname);
+		say_info ("saving snapshot into %.*s'", (int)(snapsfx - snapname), snapname);
 	}
 
 	//
@@ -646,24 +646,29 @@ rcvr_mode ()
 id<Shard>
 rcvr_shard (u16 _sid)
 {
-	return g_shards[_sid].shard;
+	if (_sid < MAX_SHARDS)
+		return g_shards[_sid].shard;
+	return nil;
 }
 
 struct rwlock*
 rcvr_lock (u16 _sid)
 {
+	assert (_sid < MAX_SHARDS);
 	return &g_shards[_sid].lock;
 }
 
 struct iproto_egress*
 rcvr_proxy (u16 _sid)
 {
+	assert (_sid < MAX_SHARDS);
 	return g_shards[_sid].proxy;
 }
 
 void
 rcvr_shard_reset (u16 _sid)
 {
+	assert (_sid < MAX_SHARDS);
 	assert (g_shards[_sid].shard);
 
 	//
@@ -675,12 +680,14 @@ rcvr_shard_reset (u16 _sid)
 void
 rcvr_shard_log (u16 _sid, const char* _msg)
 {
+	assert (_sid < MAX_SHARDS);
+
 	struct tbuf out = TBUF (NULL, 0, fiber->pool);
 
 	rcvr_route_info (_sid, &out);
 	tbuf_printf (&out, " => %s", _msg);
 
-	say_info ("%*s", tbuf_len (&out), (const char*)out.ptr);
+	say_info ("%.*s", tbuf_len (&out), (const char*)out.ptr);
 }
 
 void

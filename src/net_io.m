@@ -64,40 +64,51 @@
 
 static struct slab_cache netmsg_cache;
 
-void
-netmsg_pool_ctx_init(struct netmsg_pool_ctx *ctx, const char *name, int limit)
-{
-	ctx->cfg = (struct palloc_config){ .name = name,
-					   .ctx = (void *)(uintptr_t)1 };
-	ctx->pool = palloc_create_pool(ctx->cfg);
-	ctx->limit = limit;
-}
 
 /* HACK WARNING: palloc_ctx() is used as integer counter */
-void
-palloc_ref(struct palloc_pool *pool)
+static void
+palloc_ref (struct palloc_pool* _pool)
 {
-	uintptr_t rc = (uintptr_t)palloc_ctx(pool, NULL);
-	palloc_ctx(pool, (void *)(rc + 1));
+	uintptr_t rc = (uintptr_t)palloc_ctx (_pool, NULL);
+	palloc_ctx (_pool, (void*)(rc + 1));
 }
 
-void
-palloc_unref(struct palloc_pool *pool)
+static void
+palloc_unref (struct palloc_pool* _pool)
 {
-	uintptr_t rc = (uintptr_t)palloc_ctx(pool, NULL);
+	uintptr_t rc = (uintptr_t)palloc_ctx (_pool, NULL);
 	if (rc == 1)
-		palloc_destroy_pool(pool);
+		palloc_destroy_pool (_pool);
 	else
-		palloc_ctx(pool, (void *)(rc - 1));
+		palloc_ctx (_pool, (void*)(rc - 1));
 }
 
+void
+netmsg_pool_ctx_init (struct netmsg_pool_ctx* _ctx, const char* _name, int _limit)
+{
+	_ctx->cfg.name = _name;
+	_ctx->cfg.ctx  = (void *)(uintptr_t)1;
+	_ctx->pool     = palloc_create_pool (_ctx->cfg);
+	_ctx->limit    = _limit;
+}
 
 void
-netmsg_pool_ctx_gc(struct netmsg_pool_ctx *ctx)
+netmsg_pool_ctx_destroy (struct netmsg_pool_ctx* _ctx)
 {
-	if (palloc_allocated(ctx->pool) > ctx->limit) {
-		palloc_unref(ctx->pool);
-		ctx->pool = palloc_create_pool(ctx->cfg);
+	if (_ctx->pool)
+	{
+		palloc_unref (_ctx->pool);
+		_ctx->pool = NULL;
+	}
+}
+
+void
+netmsg_pool_ctx_gc (struct netmsg_pool_ctx* _ctx)
+{
+	if (palloc_allocated(_ctx->pool) > _ctx->limit)
+	{
+		palloc_unref (_ctx->pool);
+		_ctx->pool = palloc_create_pool (_ctx->cfg);
 	}
 }
 

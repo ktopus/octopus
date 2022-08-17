@@ -688,7 +688,7 @@ sop_validate (u32 _len, const void* _data)
 			u8          module_name_len = read_u8 (&sop_data);
 			const char* module_name     = read_bytes (&sop_data, module_name_len);
 			if (module_name[module_name_len - 1] != '\0')
-				@throw [Error with_format:"wrong module name '%*s'", (int)module_name_len, module_name];
+				@throw [Error with_format:"wrong module name '%.*s'", (int)module_name_len, module_name];
 		}
 
 		//
@@ -705,7 +705,7 @@ sop_validate (u32 _len, const void* _data)
 				u8          peer_name_len = read_u8 (&sop_data);
 				const char* peer_name     = read_bytes (&sop_data, peer_name_len);
 				if ((peer_name_len == 0) || (peer_name[peer_name_len - 1] != '\0'))
-					@throw [Error with_format:"wrong peer name '%*s'", (int)peer_name_len, peer_name];
+					@throw [Error with_format:"wrong peer name '%.*s'", (int)peer_name_len, peer_name];
 			}
 			else
 			{
@@ -945,7 +945,7 @@ print_row (struct tbuf* _out, const struct row_v14* _row, void (*_handler) (stru
 
 		case snap_final:
 			if (tbuf_len (&row_data) == 4)
-				tbuf_printf (_out, "%*s", (int)3, (const char*)read_bytes (&row_data, 4));
+				tbuf_printf (_out, "%.*s", (int)3, (const char*)read_bytes (&row_data, 4));
 			else
 				tbuf_printf (_out, "unknow format");
 			break;
