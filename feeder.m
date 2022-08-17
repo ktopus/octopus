@@ -170,7 +170,7 @@ handshake (int _fd, const struct iproto* _req)
 				u8          feeder_name_len = read_u8 (&req_data);
 				const char* feeder_name     = read_bytes (&req_data, feeder_name_len);
 				if (feeder_name[feeder_name_len - 1] != '\0')
-					iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "wrong feeder name:%*s", (int)feeder_name_len, feeder_name);
+					iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "wrong feeder name:%.*s", (int)feeder_name_len, feeder_name);
 
 				if (strcmp (feeder_name, "snap_lsn") == 0)
 				{
