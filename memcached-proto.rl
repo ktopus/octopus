@@ -70,7 +70,7 @@ memcached_quote (const char* _p, int _len)
 %%write data;
 
 int
-memcached_dispatch (Memcached* _memc, int _fd, struct tbuf* _rbuf, struct netmsg_head* _wbuf)
+memcached_dispatch (u16 _sid, int _fd, struct tbuf* _rbuf, struct netmsg_head* _wbuf)
 {
 	//
 	// Переменная состояния для конечного автомата, сгенерированного Ragel
@@ -242,23 +242,23 @@ memcached_dispatch (Memcached* _memc, int _fd, struct tbuf* _rbuf, struct netmsg
 		noreply   = (spc "noreply"i %{ params.noreply = true; })?;
 		store     = spc key spc flags spc exptime spc bytes noreply eol;
 
-		set       = "set"i store @read @done @{ memcached_setNoThrow (_memc, &params, _wbuf); };
-		add       = "add"i store @read @done @{ memcached_addNoThrow (_memc, &params, _wbuf); };
-		replace   = "replace"i store @read @done @{ memcached_replaceNoThrow (_memc, &params, _wbuf); };
-		cas       = "cas"i spc key spc flags spc exptime spc bytes spc value noreply spc? eol @read @done @{ memcached_casNoThrow (_memc, &params, _wbuf); };
-		append    = "append"i store @read @done @{ memcached_appendNoThrow (_memc, &params, _wbuf, true); };
-		prepend   = "prepend"i store @read @done @{ memcached_appendNoThrow (_memc, &params, _wbuf, false); };
-		incr      = "incr"i spc key spc value noreply spc? eol @done @{ memcached_incNoThrow (_memc, &params, _wbuf,  1); };
-		decr      = "decr"i spc key spc value noreply spc? eol @done @{ memcached_incNoThrow (_memc, &params, _wbuf, -1); };
-		touch     = "touch"i spc keys spc exptime noreply spc? eol @done @{ memcached_touchNoThrow (_memc, &params, _wbuf); };
-		del       = "delete"i spc keys noreply spc? eol @done @{ memcached_delNoThrow (_memc, &params, _wbuf); };
-		get       = "get"i spc keys spc? eol @done @{ memcached_getNoThrow (_memc, &params, _wbuf, false); };
-		gets      = "gets"i spc keys spc? eol @done @{ memcached_getNoThrow (_memc, &params, _wbuf, true); };
-		gat       = "gat"i spc exptime spc keys spc? eol @done @{ memcached_gatNoThrow (_memc, &params, _wbuf, false); };
-		gats      = "gats"i spc exptime spc keys spc? eol @done @{ memcached_gatNoThrow (_memc, &params, _wbuf, true); };
-		flush_all = "flush_all"i (spc delay)? noreply spc? eol @done @{ memcached_flushAllNoThrow (_memc, &params, _wbuf); };
-		stats     = "stats"i eol @done @{ memcached_stats (_memc, &params, _wbuf); };
-		version   = "version"i eol @done @{ memcached_version (_memc, &params, _wbuf); };
+		set       = "set"i store @read @done @{ memcached_setNoThrow (_sid, &params, _wbuf); };
+		add       = "add"i store @read @done @{ memcached_addNoThrow (_sid, &params, _wbuf); };
+		replace   = "replace"i store @read @done @{ memcached_replaceNoThrow (_sid, &params, _wbuf); };
+		cas       = "cas"i spc key spc flags spc exptime spc bytes spc value noreply spc? eol @read @done @{ memcached_casNoThrow (_sid, &params, _wbuf); };
+		append    = "append"i store @read @done @{ memcached_appendNoThrow (_sid, &params, _wbuf, true); };
+		prepend   = "prepend"i store @read @done @{ memcached_appendNoThrow (_sid, &params, _wbuf, false); };
+		incr      = "incr"i spc key spc value noreply spc? eol @done @{ memcached_incNoThrow (_sid, &params, _wbuf,  1); };
+		decr      = "decr"i spc key spc value noreply spc? eol @done @{ memcached_incNoThrow (_sid, &params, _wbuf, -1); };
+		touch     = "touch"i spc keys spc exptime noreply spc? eol @done @{ memcached_touchNoThrow (_sid, &params, _wbuf); };
+		del       = "delete"i spc keys noreply spc? eol @done @{ memcached_delNoThrow (_sid, &params, _wbuf); };
+		get       = "get"i spc keys spc? eol @done @{ memcached_getNoThrow (_sid, &params, _wbuf, false); };
+		gets      = "gets"i spc keys spc? eol @done @{ memcached_getNoThrow (_sid, &params, _wbuf, true); };
+		gat       = "gat"i spc exptime spc keys spc? eol @done @{ memcached_gatNoThrow (_sid, &params, _wbuf, false); };
+		gats      = "gats"i spc exptime spc keys spc? eol @done @{ memcached_gatNoThrow (_sid, &params, _wbuf, true); };
+		flush_all = "flush_all"i (spc delay)? noreply spc? eol @done @{ memcached_flushAllNoThrow (_sid, &params, _wbuf); };
+		stats     = "stats"i eol @done @{ memcached_stats (_sid, &params, _wbuf); };
+		version   = "version"i eol @done @{ memcached_version (_sid, &params, _wbuf); };
 		quit      = "quit"i eol @done @{ return 0; };
 
 		main := set       |
