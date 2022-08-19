@@ -641,26 +641,6 @@ memcached_getSelf (struct iproto* _msg)
 
 @implementation Memcached
 /**
- * @brief Проверить регистрацию шарда в глобальной таблице
- *
- * Данная проверка необходима, так как в начале работы соединения по протоколу
- * Memcached мы захватываем свою ссылку на шард. Если в дальнейшем шард будет
- * остановлен, то удалён из памяти он не будет и поэтому нам нужно проверять,
- * его регистрацию в глобальной таблице, чтобы не пытаться писать в журнал
- * данные по уже удалённому шарду или отправлять данные пользователю.
- *
- * Работа по протоколу IProto от таких неудобств избавлена, так как там наличие
- * шарда проверяется перед каждой командой, а перед остановкой шарда все ожидающие
- * подтверждения команды будут остановлены.
- */
-//static bool
-//memcached_checkShard (Memcached* _self)
-//{
-//	id<Shard> shard = [_self shard];
-//	return shard == rcvr_shard ([shard id]);
-//}
-
-/**
  * @brief Сохранение данных в кэше без записи в журнал и без блокировок
  *
  * Используется при восстановлении данных из журнала/снапшота.
@@ -669,6 +649,8 @@ static void
 memcached_addOrReplaceOneOnly (Memcached* _self, const char* _key, u32 _exptime, u32 _flags, u64 _version, u32 _vlen, const char* _value)
 {
 	assert (_self);
+	assert (_key);
+	assert (_value);
 
 	//
 	// Новая версия объекта
@@ -741,6 +723,7 @@ static void
 memcached_addOrReplaceOneTBUF (Memcached* _self, struct tbuf* _op)
 {
 	assert (_self);
+	assert (_op);
 
 	int   klen = read_varint32 (_op);
 	char* key  = read_bytes (_op, klen);
@@ -771,6 +754,7 @@ static void
 memcached_eraseOneTBUF (Memcached* _self, struct tbuf* _op)
 {
 	assert (_self);
+	assert (_op);
 
 	int klen = read_varint32 (_op);
 	if (klen < 1024)
@@ -807,6 +791,9 @@ static int
 memcached_addOrReplace (Memcached* _self, struct tnt_object* _oos[], struct tnt_object* _os[], int _n)
 {
 	assert (_self);
+	assert (_oos);
+	assert (_os);
+	assert (_n > 0);
 
 	//
 	// Количество новых объектов
@@ -1051,6 +1038,9 @@ memcached_exptime_reset (va_list _ap)
 void
 memcached_flushAll (Memcached* _self, i32 _delay)
 {
+	assert (_self);
+	assert (_delay >= 0);
+
 	ev_tstamp deadline = ev_now () + (ev_tstamp)_delay;
 
 	//
@@ -1079,6 +1069,8 @@ static int
 memcached_addOrReplaceOneNoThrow (Memcached* _self, struct tnt_object* _oo, const char* _key, u32 _exptime, u32 _flags, u32 _vlen, const char* _value)
 {
 	assert (_self);
+	assert (_key);
+	assert (_value);
 
 	@try
 	{
@@ -1127,6 +1119,9 @@ static void
 memcached_addOrReplaceOneNoThrowCommon (Memcached* _self, struct tnt_object* _oo, const char* _key, const struct MC_Params* _params, struct netmsg_head* _wbuf)
 {
 	assert (_self);
+	assert (_key);
+	assert (_params);
+	assert (_wbuf);
 
 	//
 	// В идеале эту проверку надо бы поместить в парсер, чтобы не грузить
@@ -1151,6 +1146,10 @@ memcached_addOrReplaceOneNoThrowCommon (Memcached* _self, struct tnt_object* _oo
 void
 memcached_setNoThrow (u16 _sid, const struct MC_Params* _params, struct netmsg_head* _wbuf)
 {
+	assert (_sid < MAX_SHARDS);
+	assert (_params);
+	assert (_wbuf);
+
 	//
 	// Получаем указатель на Memcached, соответствующий заданному шарду
 	//
@@ -1195,6 +1194,9 @@ memcached_setNoThrow (u16 _sid, const struct MC_Params* _params, struct netmsg_h
 static void
 memcached_setp (struct netmsg_head* _wbuf, struct iproto* _req)
 {
+	assert (_wbuf);
+	assert (_req);
+
 	memcached_statsAddRead (sizeof (*_req) + _req->data_len);
 	Memcached* self = memcached_getSelf (_req);
 
@@ -1229,6 +1231,10 @@ memcached_setp (struct netmsg_head* _wbuf, struct iproto* _req)
 void
 memcached_addNoThrow (u16 _sid, const struct MC_Params* _params, struct netmsg_head* _wbuf)
 {
+	assert (_sid < MAX_SHARDS);
+	assert (_params);
+	assert (_wbuf);
+
 	//
 	// Получаем указатель на Memcached, соответствующий заданному шарду
 	//
@@ -1274,6 +1280,9 @@ memcached_addNoThrow (u16 _sid, const struct MC_Params* _params, struct netmsg_h
 static void
 memcached_addp (struct netmsg_head* _wbuf, struct iproto* _req)
 {
+	assert (_wbuf);
+	assert (_req);
+
 	memcached_statsAddRead (sizeof (*_req) + _req->data_len);
 	Memcached* self = memcached_getSelf (_req);
 
@@ -1313,6 +1322,10 @@ memcached_addp (struct netmsg_head* _wbuf, struct iproto* _req)
 void
 memcached_replaceNoThrow (u16 _sid, const struct MC_Params* _params, struct netmsg_head* _wbuf)
 {
+	assert (_sid < MAX_SHARDS);
+	assert (_params);
+	assert (_wbuf);
+
 	//
 	// Получаем указатель на Memcached, соответствующий заданному шарду
 	//
@@ -1358,6 +1371,9 @@ memcached_replaceNoThrow (u16 _sid, const struct MC_Params* _params, struct netm
 static void
 memcached_replacep (struct netmsg_head* _wbuf, struct iproto* _req)
 {
+	assert (_wbuf);
+	assert (_req);
+
 	memcached_statsAddRead (sizeof (*_req) + _req->data_len);
 	Memcached* self = memcached_getSelf (_req);
 
@@ -1397,6 +1413,10 @@ memcached_replacep (struct netmsg_head* _wbuf, struct iproto* _req)
 void
 memcached_casNoThrow (u16 _sid, const struct MC_Params* _params, struct netmsg_head* _wbuf)
 {
+	assert (_sid < MAX_SHARDS);
+	assert (_params);
+	assert (_wbuf);
+
 	//
 	// Получаем указатель на Memcached, соответствующий заданному шарду
 	//
@@ -1445,6 +1465,9 @@ memcached_casNoThrow (u16 _sid, const struct MC_Params* _params, struct netmsg_h
 static void
 memcached_casp (struct netmsg_head* _wbuf, struct iproto* _req)
 {
+	assert (_wbuf);
+	assert (_req);
+
 	memcached_statsAddRead (sizeof (*_req) + _req->data_len);
 	Memcached* self = memcached_getSelf (_req);
 
@@ -1487,6 +1510,10 @@ memcached_casp (struct netmsg_head* _wbuf, struct iproto* _req)
 void
 memcached_appendNoThrow (u16 _sid, const struct MC_Params* _params, struct netmsg_head* _wbuf, bool _back)
 {
+	assert (_sid < MAX_SHARDS);
+	assert (_params);
+	assert (_wbuf);
+
 	//
 	// Получаем указатель на Memcached, соответствующий заданному шарду
 	//
@@ -1550,6 +1577,8 @@ memcached_appendNoThrow (u16 _sid, const struct MC_Params* _params, struct netms
 static void
 memcached_append (struct netmsg_head* _wbuf, struct iproto* _req, bool _back)
 {
+	assert (_wbuf);
+	assert (_req);
 	Memcached* self = memcached_getSelf (_req);
 
 	//
@@ -1621,6 +1650,9 @@ memcached_append (struct netmsg_head* _wbuf, struct iproto* _req, bool _back)
 static void
 memcached_appendp (struct netmsg_head* _wbuf, struct iproto* _req)
 {
+	assert (_wbuf);
+	assert (_req);
+
 	memcached_statsAddRead (sizeof (*_req) + _req->data_len);
 	memcached_append (_wbuf, _req, true);
 }
@@ -1638,6 +1670,9 @@ memcached_appendp (struct netmsg_head* _wbuf, struct iproto* _req)
 static void
 memcached_prependp (struct netmsg_head* _wbuf, struct iproto* _req)
 {
+	assert (_wbuf);
+	assert (_req);
+
 	memcached_statsAddRead (sizeof (*_req) + _req->data_len);
 	memcached_append (_wbuf, _req, false);
 }
@@ -1645,6 +1680,10 @@ memcached_prependp (struct netmsg_head* _wbuf, struct iproto* _req)
 void
 memcached_incNoThrow (u16 _sid, const struct MC_Params* _params, struct netmsg_head* _wbuf, int _sign)
 {
+	assert (_sid < MAX_SHARDS);
+	assert (_params);
+	assert (_wbuf);
+
 	//
 	// Получаем указатель на Memcached, соответствующий заданному шарду
 	//
@@ -2806,37 +2845,6 @@ memcached_handler (va_list _ap)
 	netmsg_head_init (&wbuf, &wbuf_ctx);
 
 	//
-	// Проверяем наличие шарда
-	//
-//	id<Shard> shard = rcvr_shard (shard_id);
-//	if (!shard || ![shard executor] || ([(id)[shard executor] class] != [Memcached class]))
-//	{
-//		static const char NO_SHARD[] = "NO_SHARD\r\n";
-//		net_add_iov (&wbuf, NO_SHARD, sizeof (NO_SHARD) - 1);
-
-//		g_mc_stats.bytes_written += wbuf.bytes;
-//		fiber_writev (fd, &wbuf);
-
-//		netmsg_head_dealloc (&wbuf);
-//		netmsg_pool_ctx_destroy (&wbuf_ctx);
-//		close (fd);
-//		return;
-//	}
-
-	//
-	// Захватываем шард, чтобы его не удалили в процессе работы
-	//
-//	[shard retain];
-
-	//
-	// Указатель на объект состяния, с которым будет рабатать данное
-	// соединение. Ранее всё было проверено, поэтому здесь ничего не
-	// проверяем
-	//
-//	Memcached* self = [shard executor];
-//	assert (self);
-
-	//
 	// Регистрируем функцию переноса необработанных данных буфера
 	// в новый пул
 	//
@@ -2855,7 +2863,7 @@ memcached_handler (va_list _ap)
 			// Ждём данные от пользователя
 			//
 			if (fiber_recv (fd, &rbuf) <= 0)
-				return;
+				break;
 
 		dispatch:
 			//
@@ -2865,7 +2873,7 @@ memcached_handler (va_list _ap)
 			if (p < 0)
 			{
 				say_debug ("%s, negative dispatch, closing connection", __func__);
-				return;
+				break;
 			}
 
 			//
@@ -2900,7 +2908,7 @@ memcached_handler (va_list _ap)
 			if (r < 0)
 			{
 				say_debug ("%s, flush_output failed, closing connection", __func__);
-				return;
+				break;
 			}
 
 			//
@@ -2934,11 +2942,6 @@ memcached_handler (va_list _ap)
 		close (fd);
 
 		--g_mc_stats.curr_connections;
-
-		//
-		// Отпускаем шард
-		//
-//		[shard release];
 	}
 }
 
