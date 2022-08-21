@@ -242,21 +242,21 @@ memcached_dispatch (u16 _sid, int _fd, struct tbuf* _rbuf, struct netmsg_head* _
 		noreply   = (spc "noreply"i %{ params.noreply = true; })?;
 		store     = spc key spc flags spc exptime spc bytes noreply eol;
 
-		set       = "set"i store @read @done @{ memcached_setNoThrow (_sid, &params, _wbuf); };
-		add       = "add"i store @read @done @{ memcached_addNoThrow (_sid, &params, _wbuf); };
-		replace   = "replace"i store @read @done @{ memcached_replaceNoThrow (_sid, &params, _wbuf); };
-		cas       = "cas"i spc key spc flags spc exptime spc bytes spc value noreply spc? eol @read @done @{ memcached_casNoThrow (_sid, &params, _wbuf); };
-		append    = "append"i store @read @done @{ memcached_appendNoThrow (_sid, &params, _wbuf, true); };
-		prepend   = "prepend"i store @read @done @{ memcached_appendNoThrow (_sid, &params, _wbuf, false); };
-		incr      = "incr"i spc key spc value noreply spc? eol @done @{ memcached_incNoThrow (_sid, &params, _wbuf,  1); };
-		decr      = "decr"i spc key spc value noreply spc? eol @done @{ memcached_incNoThrow (_sid, &params, _wbuf, -1); };
-		touch     = "touch"i spc keys spc exptime noreply spc? eol @done @{ memcached_touchNoThrow (_sid, &params, _wbuf); };
-		del       = "delete"i spc keys noreply spc? eol @done @{ memcached_delNoThrow (_sid, &params, _wbuf); };
-		get       = "get"i spc keys spc? eol @done @{ memcached_getNoThrow (_sid, &params, _wbuf, false); };
-		gets      = "gets"i spc keys spc? eol @done @{ memcached_getNoThrow (_sid, &params, _wbuf, true); };
-		gat       = "gat"i spc exptime spc keys spc? eol @done @{ memcached_gatNoThrow (_sid, &params, _wbuf, false); };
-		gats      = "gats"i spc exptime spc keys spc? eol @done @{ memcached_gatNoThrow (_sid, &params, _wbuf, true); };
-		flush_all = "flush_all"i (spc delay)? noreply spc? eol @done @{ memcached_flushAllNoThrow (_sid, &params, _wbuf); };
+		set       = "set"i store @read @done @{ memcached_set (_sid, &params, _wbuf); };
+		add       = "add"i store @read @done @{ memcached_add (_sid, &params, _wbuf); };
+		replace   = "replace"i store @read @done @{ memcached_replace (_sid, &params, _wbuf); };
+		cas       = "cas"i spc key spc flags spc exptime spc bytes spc value noreply spc? eol @read @done @{ memcached_cas (_sid, &params, _wbuf); };
+		append    = "append"i store @read @done @{ memcached_append (_sid, &params, 1, _wbuf); };
+		prepend   = "prepend"i store @read @done @{ memcached_append (_sid, &params, -1, _wbuf); };
+		incr      = "incr"i spc key spc value noreply spc? eol @done @{ memcached_inc (_sid, &params, 1, _wbuf); };
+		decr      = "decr"i spc key spc value noreply spc? eol @done @{ memcached_inc (_sid, &params, -1, _wbuf); };
+		touch     = "touch"i spc keys spc exptime noreply spc? eol @done @{ memcached_touch (_sid, &params, _wbuf); };
+		del       = "delete"i spc keys noreply spc? eol @done @{ memcached_del (_sid, &params, _wbuf); };
+		get       = "get"i spc keys spc? eol @done @{ memcached_get (_sid, &params, 1, _wbuf); };
+		gets      = "gets"i spc keys spc? eol @done @{ memcached_get (_sid, &params, -1, _wbuf); };
+		gat       = "gat"i spc exptime spc keys spc? eol @done @{ memcached_gat (_sid, &params, 1, _wbuf); };
+		gats      = "gats"i spc exptime spc keys spc? eol @done @{ memcached_gat (_sid, &params, -1, _wbuf); };
+		flush_all = "flush_all"i (spc delay)? noreply spc? eol @done @{ memcached_flushAll (_sid, &params, _wbuf); };
 		stats     = "stats"i eol @done @{ memcached_stats (_sid, &params, _wbuf); };
 		version   = "version"i eol @done @{ memcached_version (_sid, &params, _wbuf); };
 		quit      = "quit"i eol @done @{ return 0; };
@@ -301,7 +301,7 @@ memcached_dispatch (u16 _sid, int _fd, struct tbuf* _rbuf, struct netmsg_head* _
 			while ((tbuf_len (_rbuf) >= 2) && (memcmp (_rbuf->ptr, "\r\n", 2) == 0))
 				tbuf_ltrim (_rbuf, 2);
 
-			MEMCACHED_ADD_IOV_LITERAL (params.noreply, _wbuf, "CLIENT_ERROR bad command line format\r\n");
+			MC_ADD_IOV_LITERAL (params.noreply, "CLIENT_ERROR\r\n", _wbuf);
 			return 1;
 		}
 

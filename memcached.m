@@ -16,11 +16,9 @@
 #include <index.h>
 #include <say.h>
 #include <pickle.h>
-
-#import <octopus.h>
+#include <octopus.h>
 
 #import <log_io_recovery.h>
-
 #import "memcached.h"
 
 #include "memcached_version.h"
@@ -35,7 +33,7 @@ enum MC_Tag
 	 *
 	 * В качестве параметра выступает список объектов в формате MC_Object.
 	 */
-	MC_ADD_OR_REPLACE_TAG = user_tag,
+	mc_add_or_replace = user_tag,
 
 	/**
 	 * @brief Запись в журнале об удалении объектов
@@ -43,7 +41,7 @@ enum MC_Tag
 	 * В качестве параметра выступает список ключей объектов, где каждый
 	 * ключ завершается символом '\0'.
 	 */
-	MC_ERASE_TAG,
+	mc_erase,
 
 	/**
 	 * @brief Запись в журнале о сбросе exptime всех объектов в 1, что
@@ -59,7 +57,7 @@ enum MC_Tag
 	 * реализация приведёт к более-менее идентичным результатам на всех
 	 * инстансах.
 	 */
-	MC_FLUSH_ALL_TAG
+	mc_flush_all
 };
 
 /**
@@ -73,22 +71,24 @@ enum MC_ObjectType
 /**
  * @brief Коды сообщений @a iproto для реализации протокола Memcached
  *
- * Команд GET и GAT нет, так как в ответе всегда выдаётся версия объекта.
+ * @a iproto запросы играют вспомогательную роль для реализации проксирования
+ * запросов к Memcached на лидер шарда. Поэтому они возвращают ровно такой же
+ * результат, как и соответствующие команды Memcached. Это позволяет просто
+ * копировать полученный результат пользователю без дополнительной обработки.
  */
 #define MEMCACHED_CODE(_) \
-	_(MEMCACHED_REQUEST_SET, 514) \
-	_(MEMCACHED_REQUEST_ADD, 515) \
-	_(MEMCACHED_REQUEST_REPLACE, 516) \
-	_(MEMCACHED_REQUEST_CAS, 517) \
-	_(MEMCACHED_REQUEST_APPEND, 518) \
-	_(MEMCACHED_REQUEST_PREPEND, 519) \
-	_(MEMCACHED_REQUEST_INCR, 520) \
-	_(MEMCACHED_REQUEST_DECR, 521) \
-	_(MEMCACHED_REQUEST_TOUCH, 522) \
-	_(MEMCACHED_REQUEST_DEL, 523) \
-	_(MEMCACHED_REQUEST_GETS, 524) \
-	_(MEMCACHED_REQUEST_GATS, 525) \
-	_(MEMCACHED_REQUEST_FLUSH_ALL, 526)
+	_(MC_REQUEST_SET, 514) \
+	_(MC_REQUEST_ADD, 515) \
+	_(MC_REQUEST_REPLACE, 516) \
+	_(MC_REQUEST_CAS, 517) \
+	_(MC_REQUEST_APPEND, 518) \
+	_(MC_REQUEST_INC, 519) \
+	_(MC_REQUEST_TOUCH, 520) \
+	_(MC_REQUEST_DEL, 521) \
+	_(MC_REQUEST_GET, 522) \
+	_(MC_REQUEST_GAT, 523) \
+	_(MC_REQUEST_FLUSH_ALL, 524) \
+	_(MC_REQUEST_STATS, 525)
 
 /**
  * @brief Генерация кодов сообщений
@@ -162,8 +162,7 @@ struct MC_Object
 } __attribute__((packed));
 
 /**
- * @brief In Memory хранилище ключ/объект с возможностью восстановления состояния
- *        после перезапуска
+ * @brief In Memory хранилище ключ/объект
  */
 @interface Memcached : DefaultExecutor
 	{
@@ -237,7 +236,7 @@ static struct MC_Stats
 	/**
 	 * @brief Число объектов, удалённых до истечения времени жизни
 	 *
-	 * На данный момент не актуально, так как у нас пока нет удаления
+	 * На данный момент всегда 0, так как у нас пока нет удаления
 	 * объектов по LRU.
 	 */
 	u64 evictions;
@@ -254,16 +253,108 @@ static struct MC_Stats
 } g_mc_stats = {0, 0, 0, 0, 0, 0, 0, 0, 0};
 
 /**
- * @brief IProto-сервисы, которые нужны для взаимодействия внутренних
- *        служб octopus и команд управления Memcached по данному
- *        протоколу
+ * @brief @a iproto сервисы, которые нужны для взаимодействия внутренних
+ *        служб octopus и команд управления Memcached по данному протоколу
  */
-static struct iproto_service g_memcached_service;
+static struct iproto_service g_memcached_services;
 
 /**
  * @brief Имя данного модуля
  */
 static const char g_module_name[] = "Memcached";
+
+/**
+ * @brief Сообщение об отсутствии ответа от сервера
+ */
+static const char g_NO_REPLY[] = "no reply";
+
+/**
+ * @name Сообщения Memcached
+ */
+/** @{*/
+static const char g_STORED[] = "STORED\r\n";
+static const char g_TOUCHED[] = "TOUCHED\r\n";
+static const char g_DELETED[] = "DELETED\r\n";
+static const char g_END[] = "END\r\n";
+static const char g_OK[] = "OK\r\n";
+static const char g_ERROR[] = "ERROR\r\n";
+static const char g_SERVER_ERROR[] = "SERVER_ERROR\r\n";
+static const char g_CLIENT_ERROR[] = "CLIENT_ERROR\r\n";
+static const char g_NOT_STORED[] = "NOT_STORED\r\n";
+static const char g_NOT_FOUND[] = "NOT_FOUND\r\n";
+static const char g_EXISTS[] = "EXISTS\r\n";
+/** @}*/
+
+/**
+ * @brief Проверка ответа и генерация исключения из сообщения
+ */
+#define MC_IPROTO_REPLY_CHECK(_reply) \
+	{ \
+		const struct iproto_retcode* __reply = (_reply); \
+		if (!__reply || (__reply->data_len < sizeof (__reply->ret_code)) || (__reply->ret_code != ERR_CODE_OK)) \
+		{ \
+			u32 __msg_code = ERR_CODE_BAD_CONNECTION; \
+			int __msg_len  = sizeof (g_NO_REPLY) - 1; \
+			const char* __msg = g_NO_REPLY; \
+			\
+			if (__reply && (__reply->data_len >= sizeof (__reply->ret_code))) \
+			{ \
+				__msg_code = __reply->ret_code; \
+				__msg_len  = __reply->data_len - sizeof (__reply->ret_code); \
+				__msg      = (const char*)__reply->data; \
+			} \
+			\
+			iproto_raise_fmt (__msg_code, "%s: %.*s", __func__, __msg_len, __msg); \
+		} \
+	}
+
+/**
+ * @brief Переписать ответ в выходной буфер
+ */
+#define MC_ADD_IOV_FROM_REPLY(_noreply, _reply, _wbuf) \
+	{ \
+		if (!_noreply) \
+		{ \
+			const struct iproto_retcode* __reply = (_reply); \
+			net_add_iov ((_wbuf), __reply->data, __reply->data_len - sizeof (__reply->ret_code)); \
+		} \
+	}
+
+/**
+ * @brief Перехват исключения с сообщением и очисткой
+ */
+#define MC_CATCH_SAY_AND_RELEASE_ERROR(_noreply, _msg, _wbuf) \
+	@catch (IProtoError* e) \
+	{ \
+		say_warn ("%s, got: [%"PRIu16":%s] %s", __func__, e->code, errcode_desc (e->code), e->reason); \
+		[e release]; \
+		\
+		MC_ADD_IOV_LITERAL (_noreply, _msg, _wbuf); \
+	} \
+	@catch (Error* e) \
+	{ \
+		say_warn ("%s, got: %s", __func__, e->reason); \
+		[e release]; \
+		\
+		MC_ADD_IOV_LITERAL (_noreply, _msg, _wbuf); \
+	} \
+	@catch (id e) \
+	{ \
+		say_warn ("%s, got: %s", __func__, "UNKNOWN"); \
+		[e free]; \
+		\
+		MC_ADD_IOV_LITERAL (_noreply, _msg, _wbuf); \
+	}
+
+/**
+ * @brief Проверка размера значения
+ */
+#define CHECK_VLEN(_vlen) \
+	{ \
+		u32 vlen = (_vlen); \
+		if (vlen > 1*1024*1024) \
+			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "%s: value too large:%"PRIu32, __func__, vlen); \
+	}
 
 /**
  * @brief Признак использования подсчёта ссылок при управлении памятью
@@ -283,9 +374,9 @@ mc_o_get (struct tnt_object* _o)
 }
 
 /**
- * @brief Общая длина объекта MC_Object вместе со всеми данными
+ * @brief Общая длина объекта @a MC_Object вместе со всеми данными
  *
- * Это именно длина объекта MC_Object без учёта данных для tnt_object.
+ * Это именно длина объекта @a MC_Object без учёта данных для @a tnt_object.
  */
 static inline int
 mc_o_len (const struct MC_Object* _m)
@@ -308,7 +399,7 @@ mc_o_key (const struct MC_Object* _m)
 }
 
 /**
- * @brief Суффикс (ничем не завершается, необходимо использовать slen)
+ * @brief Суффикс (ничем не завершается, необходимо использовать @a slen)
  */
 static inline const char*
 mc_o_sfx (const struct MC_Object* _m)
@@ -319,7 +410,7 @@ mc_o_sfx (const struct MC_Object* _m)
 }
 
 /**
- * @brief Значение (ничем не завершается, необходимо использовать vlen)
+ * @brief Значение (ничем не завершается, необходимо использовать @a vlen)
  */
 static inline const char*
 mc_o_val (const struct MC_Object* _m)
@@ -348,9 +439,9 @@ mc_o_expired (struct tnt_object* _o)
 /**
  * @brief Является ли данный объект "невалидным"
  *
- * Такие объекты не отдаются в командах GET/GETS/GAT/GATS и не учитываются
- * в командах модификации. При этом они могут присутствовать в индексах и
- * требуют блокировок при модификации на общих основаниях.
+ * Такие объекты не отдаются в командах GET/GETS/GAT/GATS и не учитываются при
+ * версионировании в командах модификации. При этом они могут присутствовать
+ * в индексах и требуют блокировок и удаления из индекса на общих основаниях.
  */
 static inline bool
 mc_o_missed (struct tnt_object* _o)
@@ -359,15 +450,31 @@ mc_o_missed (struct tnt_object* _o)
 }
 
 /**
- * @brief Упаковка параметров во вновь созданную структуру tnt_object{MC_Object}
+ * @brief Версия объекта
+ */
+static inline u64
+mc_o_version (struct tnt_object* _oo)
+{
+	return mc_o_missed (_oo) ? 0 : mc_o_get (_oo)->version;
+}
+
+/**
+ * @brief Упаковка параметров во вновь созданную структуру @a tnt_object{MC_Object}
  *
- * Объекты с распределением MC_USE_GC должны освобождаться только с использованием
+ * Объекты с распределением @a MC_USE_GC должны освобождаться только с использованием
  * object_decr_ref. При создании объекта он сразу получает счётчик ссылок, равный
  * единице.
+ *
+ * Мы всегда устанавливаем @a exptime, чтобы не копить мусор так как не можем
+ * реализовать стратегию LRU из-за того, что в этом случае можем получить
+ * непрогнозируемое расхождение лидера и фолловеров из-за разных конфигураций.
  */
 static struct tnt_object*
-mc_o_new (const char* _key, u32 _exptime, u32 _flags, u64 _version, u32 _vlen, const char* _value)
+mc_o_new (const char* _key, u32 _flags, u32 _exptime, u64 _version, u32 _vlen, const char* _value)
 {
+	if (_exptime == 0)
+		_exptime = (cfg.memcached_expire_force > 0) ? cfg.memcached_expire_force*24*60*60 + ev_now () : 0;
+
 	char suffix[43] = {0};
 	snprintf (suffix, sizeof (suffix) - 1, " %"PRIu32" %"PRIu32, _flags, _vlen);
 
@@ -378,8 +485,8 @@ mc_o_new (const char* _key, u32 _exptime, u32 _flags, u64 _version, u32 _vlen, c
 	object_incr_ref (o);
 
 	struct MC_Object* m = mc_o_get (o);
-	m->exptime = _exptime;
 	m->flags   = _flags;
+	m->exptime = _exptime;
 	m->version = _version;
 	m->klen    = klen;
 	m->slen    = slen;
@@ -408,24 +515,12 @@ memcached_is_numeric (const char* _value, u32 _vlen)
 }
 
 /**
- * @brief Длина строки ключей
- */
-static int
-keyslen (char* _k)
-{
-	int klen = 0;
-	for (; (*_k != '\r') && (*_k != '\n'); ++_k, ++klen)
-		;
-
-	return klen;
-}
-
-/**
  * @brief Получить указатель на первый ключ в списке
  *
  * Каждый ключ завершается символом '\0', после возврата указатель @a _k указывает
  * на память за символом '\0' возвращённого ключа. Данная функция модифицирует как
- * параметр @a _k, так и память, на которую он указывает
+ * параметр @a _k, так и память, на которую он указывает, поэтому повторно применить
+ * данную функцию к уже обработанному указателю нельзя.
  */
 static char*
 memcached_next_key (char** _k)
@@ -468,15 +563,73 @@ memcached_next_key (char** _k)
 }
 
 /**
- * @brief Вывод записи в буфере в текстовом виде
+ * @brief Разобрать ключи из строки в список
+ *
+ * Список ключей представляет собой:
+ *     * u16 keylen;
+ *     * u8 key[keylen] {key[keylen - 1] == '\0'};
+ *     * ...
+ *     * (u16)0.
+ *
+ * После выполнения данной функции @a _params->keys будет необратимо
+ * разрушен и повторно разобран быть не может.
+ */
+static const u8*
+memcached_parseKeys (struct MC_Params* _params)
+{
+	struct tbuf b = TBUF (NULL, 0, fiber->pool);
+
+	const char* key = NULL;
+	while ((key = memcached_next_key (&_params->keys)))
+	{
+		u16 keylen = strlen (key) + 1;
+
+		write_u16 (&b, keylen);
+		tbuf_append (&b, key, keylen);
+	}
+
+	write_u16 (&b, 0);
+	return b.ptr;
+}
+
+
+/**
+ * @brief Длина списка ключей в байтах
+ */
+static int
+memcached_keyslen (const u8* _keys)
+{
+	int klen = 0;
+	for (; *(const u16*)_keys; _keys += (sizeof (u16) + *(const u16*)_keys))
+		klen += (sizeof (u16) + *(const u16*)_keys);
+
+	klen += sizeof (u16);
+	return klen;
+}
+
+/**
+ * @brief Количество ключей в списке
+ */
+static int
+memcached_keyscount (const u8* _keys)
+{
+	int kcount = 0;
+	for (; *(const u16*)_keys; _keys += (sizeof (u16) + *(const u16*)_keys))
+		++kcount;
+
+	return kcount;
+}
+
+/**
+ * @brief Вывод записи в буфер в текстовом виде
  */
 static void
 memcached_print (struct tbuf* _out, u16 _tag, struct tbuf* _op)
 {
 	switch(_tag)
 	{
-		case MC_ADD_OR_REPLACE_TAG|TAG_SNAP:
-		case MC_ADD_OR_REPLACE_TAG|TAG_WLOG:
+		case mc_add_or_replace|TAG_SNAP:
+		case mc_add_or_replace|TAG_WLOG:
 		{
 			tbuf_printf (_out, "ADD_OR_REPLACE");
 			while (tbuf_len (_op) > 0)
@@ -498,18 +651,18 @@ memcached_print (struct tbuf* _out, u16 _tag, struct tbuf* _op)
 				//
 				const char* v = read_bytes (_op, m->vlen);
 
-				tbuf_printf (_out, " [exp:%u key:%s value:%.*s]", m->exptime, k, (int)m->vlen, v);
+				tbuf_printf (_out, " [exptime:%u key:%s value:%.*s]", m->exptime, k, (int)m->vlen, v);
 			}
 			break;
 		}
 
-		case MC_ERASE_TAG|TAG_WLOG:
+		case mc_erase|TAG_WLOG:
 			tbuf_printf (_out, "ERASE");
 			while (tbuf_len (_op) > 0)
-				tbuf_printf (_out, " key:%s", (const char*)read_bytes (_op, strlen (_op->ptr) + 1));
+				tbuf_printf (_out, " [key:%s]", (const char*)read_bytes (_op, strlen (_op->ptr) + 1));
 			break;
 
-		case MC_FLUSH_ALL_TAG|TAG_WLOG:
+		case mc_flush_all|TAG_WLOG:
 			tbuf_printf (_out, "FLUSH_ALL delay:%f", *(ev_tstamp*)read_bytes (_op, sizeof (ev_tstamp)));
 			break;
 
@@ -519,11 +672,14 @@ memcached_print (struct tbuf* _out, u16 _tag, struct tbuf* _op)
 	}
 }
 
+/**
+ * @brief Конструирование узла индекса для объекта
+ */
 static struct index_node*
-memcached_dtor (struct tnt_object* _o, struct index_node* _n, void* _arg __attribute__((unused)))
+memcached_dtor (struct tnt_object* _o, struct index_node* _n, void*)
 {
 	_n->obj     = _o;
-	_n->key.ptr = mc_o_get (_o)->data;
+	_n->key.ptr = mc_o_key (mc_o_get (_o));
 
 	return _n;
 }
@@ -562,10 +718,11 @@ memcached_paramInit (struct MC_Params* _params)
 }
 
 void
-memcached_parseError (const struct MC_Params* _params, struct netmsg_head* _wbuf)
+memcached_parseError (struct MC_Params *_params, struct netmsg_head* _wbuf)
 {
-	say_warn ("%s, memcached parse error", __func__);
-	MEMCACHED_ADD_IOV_LITERAL (_params->noreply, _wbuf, "ERROR\r\n");
+	say_warn ("%s: memcached parse error", __func__);
+
+	MC_ADD_IOV_LITERAL (_params->noreply, g_ERROR, _wbuf);
 }
 
 void
@@ -574,18 +731,24 @@ memcached_statsAddRead (u64 _bytes)
 	g_mc_stats.bytes_read += _bytes;
 }
 
+void
+memcached_statsAddWritted (u64 _bytes)
+{
+	g_mc_stats.bytes_written += _bytes;
+}
+
 /**
  * @brief Получение указателя на объект состояния из сообщения с проверкой
  */
 static Memcached*
-memcached_getSelfBySID (u16 _sid)
+memcached_getSelfByID (u16 _sid)
 {
 	//
 	// Проверяем наличие шарда
 	//
 	id<Shard> shard = rcvr_shard (_sid);
 	if (!shard)
-		iproto_raise_fmt (ERR_CODE_BAD_CONNECTION, "no such shard:%"PRIu16, _sid);
+		iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "%s: no such shard:%"PRIu16, __func__, _sid);
 
 	//
 	// Получаем указатель на объект состояния
@@ -598,100 +761,44 @@ memcached_getSelfBySID (u16 _sid)
 	// Для C++ легко меняется на dynamic_cast<Memcached*>, поэтому оставляем
 	//
 	if (!self || ([(id)self class] != [Memcached class]))
-		iproto_raise_fmt (ERR_CODE_BAD_CONNECTION, "not a Memcached shard:%"PRIu16, _sid);
+		iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "%s: no Memcached shard:%"PRIu16, __func__, _sid);
 
 	//
 	// Проверяем статус
 	//
 	if ([self state] != SHARD_STATE_VALID)
-		iproto_raise_fmt (ERR_CODE_BAD_CONNECTION, "shard:%"PRIu16" is not in calid state (%"PRIi8")", _sid, [self state]);
+		iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "%s: no valid shard:%"PRIu16, __func__, _sid);
 
 	return (Memcached*)self;
 }
 
-/**
- * @brief Получение указателя на объект состояния из сообщения с проверкой
- */
-static inline Memcached*
-memcached_getSelfBySIDNoThrow (u16 _sid)
-{
-	@try
-	{
-		return memcached_getSelfBySID (_sid);
-	}
-	@catch (IProtoError* e)
-	{
-		say_warn ("%s, got exception [%"PRIu16":%s] %s", __func__, e->code, errcode_desc (e->code), e->reason);
-		[e release];
-	}
-
-	return nil;
-}
-
-/**
- * @brief Получение указателя на объект состояния из сообщения с проверкой
- */
-static inline Memcached*
-memcached_getSelf (struct iproto* _msg)
-{
-	assert (_msg);
-
-	return memcached_getSelfBySID (_msg->shard_id);
-}
-
 @implementation Memcached
 /**
- * @brief Сохранение данных в кэше без записи в журнал и без блокировок
- *
- * Используется при восстановлении данных из журнала/снапшота.
+ * @brief Восстановление данных в индексе
  */
 static void
-memcached_addOrReplaceOneOnly (Memcached* _self, const char* _key, u32 _exptime, u32 _flags, u64 _version, u32 _vlen, const char* _value)
+memcached_addOrReplaceOneOnly (Memcached* _self, struct MC_Object* _m)
 {
 	assert (_self);
-	assert (_key);
-	assert (_value);
-
-	//
-	// Новая версия объекта
-	//
-	struct tnt_object* o = mc_o_new (_key, _exptime, _flags, _version, _vlen, _value);
+	assert (_m);
 
 	//
 	// Предыдущая версия объекта
 	//
-	struct tnt_object* oo = [_self->m_index find:_key];
+	struct tnt_object* oo = [_self->m_index find:mc_o_key (_m)];
+	if (oo && (oo->flags&(LOCKED|YIELD)))
+		panic ("%s: object with key %s is locked", __func__, mc_o_key (_m));
+
+	//
+	// Добавляем или заменяем объект в индексе
+	//
+	[_self->m_index replace:mc_o_new (mc_o_key (_m), _m->flags, _m->exptime, _m->version, _m->vlen, mc_o_val (_m))];
 	if (oo)
-	{
-		if (oo->flags&(LOCKED|YIELD))
-			panic ("%s: object with key %s is locked", __func__, _key);
-
-		//
-		// Проверка версии объекта
-		//
-		if ((mc_o_missed (oo) && (mc_o_get (o)->version != 1)) ||
-			(!mc_o_missed (oo) && ((mc_o_get (oo)->version + 1) != mc_o_get (o)->version)))
-		{
-			panic ("%s: object with key %s version gap found %"PRIu64" -> %"PRIu64, __func__, _key,
-				   !mc_o_missed (oo) ? mc_o_get (oo)->version : 0, mc_o_get (o)->version);
-		}
-
-		//
-		// Добавляем или заменяем объект в кэше
-		//
-		[_self->m_index replace:o];
-
-		//
-		// Удаляем предыдущую версию объекта
-		//
 		object_decr_ref (oo);
-	}
 }
 
 /**
- * @brief Удаление данных из кэша без записи в журнал и без блокировок
- *
- * Используется при восстановлении данных из журнала.
+ * @brief Удаление данных из индекса
  */
 static void
 memcached_eraseOneOnly (Memcached* _self, const char* _key)
@@ -699,84 +806,25 @@ memcached_eraseOneOnly (Memcached* _self, const char* _key)
 	assert (_self);
 	assert (_key);
 
+	//
+	// Предыдущая версия объекта
+	//
 	struct tnt_object* oo = [_self->m_index find:_key];
-
-	//
-	// Здесь проверяем на наличие объекта вне зависимости от статуса,
-	// так как удаление при восстановлении данных из журнала должно
-	// работать для объектов в любом состоянии
-	//
-	if (!oo || (oo->flags&(LOCKED|YIELD)))
+	if (oo && (oo->flags&(LOCKED|YIELD)))
 		panic ("%s: can't find object with key %s or it is locked", __func__, _key);
 
-	[_self->m_index remove:oo];
-	object_decr_ref (oo);
-}
-
-/**
- * @brief Восстановление данных из журнала/снапшота
- *
- * Используется при восстановлении данных из журнала/снапшота
- * сохранённых старой версией сервера.
- */
-static void
-memcached_addOrReplaceOneTBUF (Memcached* _self, struct tbuf* _op)
-{
-	assert (_self);
-	assert (_op);
-
-	int   klen = read_varint32 (_op);
-	char* key  = read_bytes (_op, klen);
-
-	int meta_len = read_varint32 (_op);
-	assert (meta_len == 16);
-
-	u32 exptime = read_u32 (_op);
-	u32 flags   = read_u32 (_op);
-	u64 version = read_u64 (_op);
-
-	int slen = read_varint32 (_op);
-	read_bytes (_op, slen);
-
-	int   vlen  = read_varint32 (_op);
-	char* value = read_bytes (_op, vlen);
-
-	memcached_addOrReplaceOneOnly (_self, key, exptime, flags, version, vlen, value);
-}
-
-/**
- * @brief Восстановление данных из журнала
- *
- * Используется при восстановлении данных из журнала сохранённых
- * старой версией сервера.
- */
-static void
-memcached_eraseOneTBUF (Memcached* _self, struct tbuf* _op)
-{
-	assert (_self);
-	assert (_op);
-
-	int klen = read_varint32 (_op);
-	if (klen < 1024)
+	//
+	// Удаляем объект
+	//
+	if (oo)
 	{
-		char key[klen + 1];
-		memcpy (key, _op->ptr, klen);
-		key[klen] = '\0';
-
-		memcached_eraseOneOnly (_self, key);
-	}
-	else
-	{
-		char* key = palloc (fiber->pool, klen + 1);
-		memcpy (key, _op->ptr, klen);
-		key[klen] = '\0';
-
-		memcached_eraseOneOnly (_self, key);
+		[_self->m_index remove:oo];
+		object_decr_ref (oo);
 	}
 }
 
 /**
- * @brief Добавить или обновить объекты в кэше с записью информации в журнал
+ * @brief Добавить или обновить объекты в индексе с записью информации в журнал
  *        с блокировками объектов от параллельной модификации и выбросом
  *        исключения
  *
@@ -786,6 +834,9 @@ memcached_eraseOneTBUF (Memcached* _self, struct tbuf* _op)
  * @param[in] _n число указателей в массивах @a _oos и @a _os
  *
  * Объекты будут либо все успешно добавлены либо операция целиком не состоится.
+ * При вызове данной функции принимается, что ей передаётся владение объектами
+ * @a _os, так что вызывающая функция никакие ссылки чистить не должна, всё
+ * буде очищено в данной функции есть ошибка или её нет.
  */
 static int
 memcached_addOrReplace (Memcached* _self, struct tnt_object* _oos[], struct tnt_object* _os[], int _n)
@@ -836,7 +887,7 @@ memcached_addOrReplace (Memcached* _self, struct tnt_object* _oos[], struct tnt_
 		//
 		// Пишем данные о новых объектах в лог
 		//
-		if ([[_self shard] submit:MC_ADD_OR_REPLACE_TAG|TAG_WLOG len:tbuf_len (&b) data:b.ptr] == 0)
+		if ([[_self shard] submit:mc_add_or_replace|TAG_WLOG len:tbuf_len (&b) data:b.ptr] == 0)
 			iproto_raise_fmt (ERR_CODE_UNKNOWN_ERROR, "%s: can't submit to WLOG", __func__);
 
 		//
@@ -845,17 +896,15 @@ memcached_addOrReplace (Memcached* _self, struct tnt_object* _oos[], struct tnt_
 		for (int j = 0; j < i; ++j)
 		{
 			//
-			// Добавляем объекты в кэш (блокировать его нет необходимости, так как
+			// Добавляем объекты в индекс (блокировать его нет необходимости, так как
 			// далее по коду он не используется и другие соединения могут его
 			// модифицировать после добавления как угодно)
 			//
 			[_self->m_index replace:_os[j]];
 
 			//
-			// Если в кэше был объект с тем же ключом, то разблокируем его и
-			// удаляем (в принципе разблокировка не нужна, так как объект уже
-			// в кэше не находится и он в любом случае будет удалён. Но всё
-			// равно для чистоты кода разблокируем)
+			// Если в индексе был объект с тем же ключом, то разблокируем его и
+			// удаляем
 			//
 			if (_oos[j])
 			{
@@ -868,7 +917,7 @@ memcached_addOrReplace (Memcached* _self, struct tnt_object* _oos[], struct tnt_
 	{
 		//
 		// При ошибке разблокируем все старые объекты, они остаются
-		// в кэше (этот код нормально сработает и при выбросе исключения
+		// в индексе (этот код нормально сработает и при выбросе исключения
 		// при блокировке объектов, будут разблокированы только успешно
 		// заблокированные объекты)
 		//
@@ -902,7 +951,7 @@ memcached_addOrReplace (Memcached* _self, struct tnt_object* _oos[], struct tnt_
 }
 
 /**
- * @brief Удалить объект из кэша с записью информации в журнал с блокировками
+ * @brief Удалить объект из индекса с записью информации в журнал с блокировками
  *        объекта от параллельной модификации
  *
  * Объекты будут либо все удалены, либо ни один из них удалён не будет.
@@ -938,17 +987,17 @@ memcached_erase (Memcached* _self, struct tnt_object* _oos[], int _n)
 		//
 		// Пишем в буфер ключи всех объектов для записи информации в журнал
 		//
-		struct tbuf buf = TBUF (NULL, 0, fiber->pool);
+		struct tbuf b = TBUF (NULL, 0, fiber->pool);
 		for (int j = 0; j < i; ++j)
 		{
 			struct MC_Object* m = mc_o_get (_oos[j]);
-			tbuf_append (&buf, mc_o_key (m), m->klen);
+			tbuf_append (&b, mc_o_key (m), m->klen);
 		}
 
 		//
 		// Пишем запись об удалении объектов в журнал
 		//
-		if ([[_self shard] submit:MC_ERASE_TAG|TAG_WLOG len:tbuf_len (&buf) data:buf.ptr] == 0)
+		if ([[_self shard] submit:mc_erase|TAG_WLOG len:tbuf_len (&b) data:b.ptr] == 0)
 			iproto_raise_fmt (ERR_CODE_UNKNOWN_ERROR, "%s: can't submit to WLOG", __func__);
 
 		//
@@ -957,7 +1006,7 @@ memcached_erase (Memcached* _self, struct tnt_object* _oos[], int _n)
 		for (int j = 0; j < i; ++j)
 		{
 			//
-			// Удаляем объекты из кэша
+			// Удаляем объекты из индекса
 			//
 			[_self->m_index remove:_oos[j]];
 
@@ -968,10 +1017,20 @@ memcached_erase (Memcached* _self, struct tnt_object* _oos[], int _n)
 			object_decr_ref (_oos[j]);
 		}
 	}
-	@catch (IProtoError* e)
+	@catch (id e)
 	{
+		//
+		// При ошибке разблокируем все старые объекты, они остаются
+		// в индексе (этот код нормально сработает и при выбросе исключения
+		// при блокировке объектов, будут разблокированы только успешно
+		// заблокированные объекты)
+		//
 		for (int j = 0; j < i; ++j)
 			object_unlock (_oos[j]);
+
+		//
+		// Пробрасываем ошибку дальше
+		//
 		@throw e;
 	}
 
@@ -979,6 +1038,1797 @@ memcached_erase (Memcached* _self, struct tnt_object* _oos[], int _n)
 	// Число реально удалённых объектов
 	//
 	return i;
+}
+
+/**
+ * @brief Общая реализация команды SET
+ */
+static void
+memcached_set_do (u16 _sid, const char* _key, u32 _flags, u32 _exptime,
+				  u32 _vlen, const char* _value, bool _noreply,
+				  struct netmsg_head* _wbuf)
+{
+	assert (_key);
+	assert (_wbuf);
+
+	//
+	// Проверяем размер значения
+	//
+	CHECK_VLEN (_vlen);
+
+	//
+	// Получаем указатель на Memcached, соответствующий заданному шарду
+	//
+	Memcached* self = memcached_getSelfByID (_sid);
+
+	//
+	// Предыдущая и новая версии объекта
+	//
+	struct tnt_object* oo = [self->m_index find:_key];
+	struct tnt_object* o  = mc_o_new (_key, _flags, _exptime, mc_o_version (oo) + 1, _vlen, _value);
+
+	//
+	// Выполняем замену объекта
+	//
+	memcached_addOrReplace (self, &oo, &o, 1);
+	MC_ADD_IOV_LITERAL (_noreply, g_STORED, _wbuf);
+}
+
+/**
+ * @brief @ iproto обработчик команды SET
+ *
+ * Принимает следующие параметры в запросе:
+ *     * u16 klen;
+ *     * u8  key[klen] {key[klen - 1] == '\0'}
+ *     * u32 flags;
+ *     * u32 exptime { 0 - без устаревания };
+ *     * u8  value[до конца запроса].
+ */
+static void
+memcached_set_cb (struct netmsg_head* _wbuf, struct iproto* _req)
+{
+	assert (_wbuf);
+	assert (_req);
+
+	//
+	// Статистика по полученным данным
+	//
+	memcached_statsAddRead (sizeof (*_req) + _req->data_len);
+
+	//
+	// Поскольку реализация не выбросывает исключение, а передаёт код
+	// выполнения операции в виде строки, то сразу создаём в выходном
+	// буфере ответ
+	//
+	struct iproto_retcode* reply = iproto_reply (_wbuf, _req, ERR_CODE_OK);
+
+	@try
+	{
+		//
+		// Разбираем запрос
+		//
+		struct tbuf req = TBUF (_req->data, _req->data_len, NULL);
+		const char* key = read_bytes (&req, read_u16 (&req));
+		u32 flags   = read_u32 (&req);
+		u32 exptime = read_u32 (&req);
+
+		//
+		// Выполняем команду, которая добавит свой результат в
+		// выходной буфер
+		//
+		memcached_set_do (_req->shard_id, key, flags, exptime, tbuf_len (&req), req.ptr, false, _wbuf);
+	}
+	MC_CATCH_SAY_AND_RELEASE_ERROR (false, g_SERVER_ERROR, _wbuf)
+
+	//
+	// Пересчитываем размер ответа
+	//
+	iproto_reply_fixup (_wbuf, reply);
+
+	//
+	// Статистика по отправленным данным
+	//
+	memcached_statsAddWritted (sizeof (*reply) + reply->data_len);
+}
+
+void
+memcached_set (u16 _sid, struct MC_Params* _params, struct netmsg_head* _wbuf)
+{
+	assert (_params);
+	assert (_wbuf);
+
+	@try
+	{
+		//
+		// Список ключей
+		//
+		const u8* keys = memcached_parseKeys (_params);
+		if (memcached_keyscount (keys) != 1)
+			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "%s: wrong keys count:%i (must be 1)",
+							  __func__, memcached_keyscount (keys));
+
+		//
+		// Локальный шард
+		//
+		id<Shard> shard = rcvr_shard (_sid);
+		//
+		// Соединение с лидером
+		//
+		struct iproto_egress* proxy = rcvr_proxy (_sid);
+
+		//
+		// Если данный инстанс является лидером шарда, то выполняем
+		// команду локально
+		//
+		if (shard && ([shard role] == SHARD_ROLE_LEADER))
+		{
+			memcached_set_do (_sid, (const char*)(keys + sizeof (u16)), _params->flags, _params->exptime,
+							  _params->bytes, _params->data, _params->noreply, _wbuf);
+		}
+		//
+		// Иначе если задано соединение с лидером
+		//
+		else if (proxy)
+		{
+			//
+			// Формируем @a iproto запрос
+			//
+			struct iproto msg = {MC_REQUEST_SET, _sid, 0, 0};
+			struct iovec data[] =
+				{
+					{(void*)keys      , sizeof (u16) + *(const u16*)keys},
+					{&_params->flags  , sizeof (_params->flags)         },
+					{&_params->exptime, sizeof (_params->exptime)       },
+					{_params->data    , _params->bytes                  }
+				};
+
+			//
+			// Отправляем запрос с ожиданием ответа
+			//
+			struct iproto_retcode* reply = (struct iproto_retcode*)iproto_sync_send (proxy, &msg, data, nelem (data));
+			MC_IPROTO_REPLY_CHECK (reply);
+
+			//
+			// Отдаём клиенту результат, который прислал сервер
+			//
+			MC_ADD_IOV_FROM_REPLY (_params->noreply, reply, _wbuf);
+		}
+		//
+		// Иначе выполнить команду невозможно
+		//
+		else
+		{
+			MC_ADD_IOV_LITERAL (_params->noreply, g_SERVER_ERROR, _wbuf);
+		}
+	}
+	MC_CATCH_SAY_AND_RELEASE_ERROR (_params->noreply, g_SERVER_ERROR, _wbuf)
+}
+
+/**
+ * @brief Общая реализация команды ADD
+ */
+static void
+memcached_add_do (u16 _sid, const char* _key, u32 _flags, u32 _exptime,
+				  u32 _vlen, const char* _value, bool _noreply,
+				  struct netmsg_head* _wbuf)
+{
+	assert (_key);
+	assert (_wbuf);
+
+	//
+	// Проверяем размер значения
+	//
+	CHECK_VLEN (_vlen);
+
+	//
+	// Получаем указатель на Memcached, соответствующий заданному шарду
+	//
+	Memcached* self = memcached_getSelfByID (_sid);
+
+	//
+	// Предыдущая версия объекта
+	//
+	struct tnt_object* oo = [self->m_index find:_key];
+	if (!mc_o_missed (oo))
+	{
+		MC_ADD_IOV_LITERAL (_noreply, g_NOT_STORED, _wbuf);
+		return;
+	}
+
+	//
+	// Новая версия объекта
+	//
+	struct tnt_object* o = mc_o_new (_key, _flags, _exptime, mc_o_version (oo) + 1, _vlen, _value);
+
+	//
+	// Выполняем замену объекта
+	//
+	memcached_addOrReplace (self, &oo, &o, 1);
+	MC_ADD_IOV_LITERAL (_noreply, g_STORED, _wbuf);
+}
+
+/**
+ * @brief @ iproto обработчик команды ADD
+ *
+ * Принимает следующие обязательные параметры в запросе:
+ *     * u16 klen;
+ *     * u8  key[klen] {key[klen - 1] == '\0'}
+ *     * u32 flags;
+ *     * u32 exptime { 0 - без устаревания };
+ *     * u8  value[до конца буфера].
+ */
+static void
+memcached_add_cb (struct netmsg_head* _wbuf, struct iproto* _req)
+{
+	assert (_wbuf);
+	assert (_req);
+
+	//
+	// Статистика по полученным данным
+	//
+	memcached_statsAddRead (sizeof (*_req) + _req->data_len);
+
+	//
+	// Поскольку реализация не выбросывает исключение, а передаёт код
+	// выполнения операции в виде строки, то сразу создаём в выходном
+	// буфере ответ
+	//
+	struct iproto_retcode* reply = iproto_reply (_wbuf, _req, ERR_CODE_OK);
+
+	@try
+	{
+		//
+		// Разбираем запрос
+		//
+		struct tbuf req = TBUF (_req->data, _req->data_len, NULL);
+		const char* key = read_bytes (&req, read_u16 (&req));
+		u32 flags   = read_u32 (&req);
+		u32 exptime = read_u32 (&req);
+
+		//
+		// Выполняем команду, которая добавит свой результат в
+		// выходной буфер
+		//
+		memcached_add_do (_req->shard_id, key, flags, exptime, tbuf_len (&req), req.ptr, false, _wbuf);
+	}
+	MC_CATCH_SAY_AND_RELEASE_ERROR (false, g_SERVER_ERROR, _wbuf)
+
+	//
+	// Пересчитываем размер ответа
+	//
+	iproto_reply_fixup (_wbuf, reply);
+
+	//
+	// Статистика по отправленным данным
+	//
+	memcached_statsAddWritted (sizeof (*reply) + reply->data_len);
+}
+
+void
+memcached_add (u16 _sid, struct MC_Params* _params, struct netmsg_head* _wbuf)
+{
+	assert (_params);
+	assert (_wbuf);
+
+	@try
+	{
+		//
+		// Список ключей
+		//
+		const u8* keys = memcached_parseKeys (_params);
+		if (memcached_keyscount (keys) != 1)
+			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "%s: wrong keys count:%i (must be 1)",
+							  __func__, memcached_keyscount (keys));
+
+		//
+		// Локальный шард
+		//
+		id<Shard> shard = rcvr_shard (_sid);
+		//
+		// Соединение с лидером
+		//
+		struct iproto_egress* proxy = rcvr_proxy (_sid);
+
+		//
+		// Если данный инстанс является лидером шарда, то выполняем
+		// команду локально
+		//
+		if (shard && ([shard role] == SHARD_ROLE_LEADER))
+		{
+			memcached_add_do (_sid, (const char*)(keys + sizeof (u16)), _params->flags, _params->exptime,
+							  _params->bytes, _params->data, _params->noreply, _wbuf);
+		}
+		//
+		// Иначе если задано соединение с лидером
+		//
+		else if (proxy)
+		{
+			//
+			// Формируем @a iproto запрос
+			//
+			struct iproto msg = {MC_REQUEST_ADD, _sid, 0, 0};
+			struct iovec data[] =
+				{
+					{(void*)keys      , sizeof (u16) + *(const u16*)keys},
+					{&_params->flags  , sizeof (_params->flags)         },
+					{&_params->exptime, sizeof (_params->exptime)       },
+					{_params->data    , _params->bytes                  }
+				};
+
+			//
+			// Отправляем запрос с ожиданием ответа
+			//
+			struct iproto_retcode* reply = (struct iproto_retcode*)iproto_sync_send (proxy, &msg, data, nelem (data));
+			MC_IPROTO_REPLY_CHECK (reply);
+
+			//
+			// Отдаём клиенту результат, который прислал сервер
+			//
+			MC_ADD_IOV_FROM_REPLY (_params->noreply, reply, _wbuf);
+		}
+		//
+		// Иначе выполнить команду невозможно
+		//
+		else
+		{
+			MC_ADD_IOV_LITERAL (_params->noreply, g_SERVER_ERROR, _wbuf);
+		}
+	}
+	MC_CATCH_SAY_AND_RELEASE_ERROR (_params->noreply, g_SERVER_ERROR, _wbuf)
+}
+
+/**
+ * @brief Общая реализация команды REPLACE
+ */
+static void
+memcached_replace_do (u16 _sid, const char* _key, u32 _flags, u32 _exptime,
+					  u32 _vlen, const char* _value, bool _noreply,
+					  struct netmsg_head* _wbuf)
+{
+	assert (_key);
+	assert (_wbuf);
+
+	//
+	// Проверяем размер значения
+	//
+	CHECK_VLEN (_vlen);
+
+	//
+	// Получаем указатель на Memcached, соответствующий заданному шарду
+	//
+	Memcached* self = memcached_getSelfByID (_sid);
+
+	//
+	// Предыдущая версия объекта
+	//
+	struct tnt_object* oo = [self->m_index find:_key];
+	if (mc_o_missed (oo))
+	{
+		MC_ADD_IOV_LITERAL (_noreply, g_NOT_STORED, _wbuf);
+		return;
+	}
+
+	//
+	// Новая версия объекта
+	//
+	struct tnt_object* o = mc_o_new (_key, _flags, _exptime, mc_o_version (oo) + 1, _vlen, _value);
+
+	//
+	// Выполняем замену объекта
+	//
+	memcached_addOrReplace (self, &oo, &o, 1);
+	MC_ADD_IOV_LITERAL (_noreply, g_STORED, _wbuf);
+}
+
+/**
+ * @brief @ iproto обработчик команды REPLACE
+ *
+ * Принимает следующие обязательные параметры в запросе:
+ *     * u16 klen;
+ *     * u8  key[klen] {key[klen - 1] == '\0'}
+ *     * u32 flags;
+ *     * u32 exptime { 0 - без устаревания };
+ *     * u8  value[до конца буфера].
+ */
+static void
+memcached_replace_cb (struct netmsg_head* _wbuf, struct iproto* _req)
+{
+	assert (_wbuf);
+	assert (_req);
+
+	//
+	// Статистика по полученным данным
+	//
+	memcached_statsAddRead (sizeof (*_req) + _req->data_len);
+
+	//
+	// Поскольку реализация не выбросывает исключение, а передаёт код
+	// выполнения операции в виде строки, то сразу создаём в выходном
+	// буфере ответ
+	//
+	struct iproto_retcode* reply = iproto_reply (_wbuf, _req, ERR_CODE_OK);
+
+	@try
+	{
+		//
+		// Разбираем запрос
+		//
+		struct tbuf req = TBUF (_req->data, _req->data_len, NULL);
+		const char* key = read_bytes (&req, read_u16 (&req));
+		u32 flags   = read_u32 (&req);
+		u32 exptime = read_u32 (&req);
+
+		//
+		// Выполняем команду, которая добавит свой результат в
+		// выходной буфер
+		//
+		memcached_replace_do (_req->shard_id, key, flags, exptime, tbuf_len (&req), req.ptr, false, _wbuf);
+	}
+	MC_CATCH_SAY_AND_RELEASE_ERROR (false, g_SERVER_ERROR, _wbuf)
+
+	//
+	// Пересчитываем размер ответа
+	//
+	iproto_reply_fixup (_wbuf, reply);
+
+	//
+	// Статистика по отправленным данным
+	//
+	memcached_statsAddWritted (sizeof (*reply) + reply->data_len);
+}
+
+void
+memcached_replace (u16 _sid, struct MC_Params* _params, struct netmsg_head* _wbuf)
+{
+	assert (_params);
+	assert (_wbuf);
+
+	@try
+	{
+		//
+		// Список ключей
+		//
+		const u8* keys = memcached_parseKeys (_params);
+		if (memcached_keyscount (keys) != 1)
+			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "%s: wrong keys count:%i (must be 1)",
+							  __func__, memcached_keyscount (keys));
+
+		//
+		// Локальный шард
+		//
+		id<Shard> shard = rcvr_shard (_sid);
+		//
+		// Соединение с лидером
+		//
+		struct iproto_egress* proxy = rcvr_proxy (_sid);
+
+		//
+		// Если данный инстанс является лидером шарда, то выполняем
+		// команду локально
+		//
+		if (shard && ([shard role] == SHARD_ROLE_LEADER))
+		{
+			memcached_replace_do (_sid, (const char*)(keys + sizeof (u16)), _params->flags, _params->exptime,
+								  _params->bytes, _params->data, _params->noreply, _wbuf);
+		}
+		//
+		// Иначе если задано соединение с лидером
+		//
+		else if (proxy)
+		{
+			//
+			// Формируем @a iproto запрос
+			//
+			struct iproto msg = {MC_REQUEST_REPLACE, _sid, 0, 0};
+			struct iovec data[] =
+				{
+					{(void*)keys      , sizeof (u16) + *(const u16*)keys},
+					{&_params->flags  , sizeof (_params->flags)         },
+					{&_params->exptime, sizeof (_params->exptime)       },
+					{_params->data    , _params->bytes                  }
+				};
+
+			//
+			// Отправляем запрос с ожиданием ответа
+			//
+			struct iproto_retcode* reply = (struct iproto_retcode*)iproto_sync_send (proxy, &msg, data, nelem (data));
+			MC_IPROTO_REPLY_CHECK (reply);
+
+			//
+			// Отдаём клиенту результат, который прислал сервер
+			//
+			MC_ADD_IOV_FROM_REPLY (_params->noreply, reply, _wbuf);
+		}
+		//
+		// Иначе выполнить команду невозможно
+		//
+		else
+		{
+			MC_ADD_IOV_LITERAL (_params->noreply, g_SERVER_ERROR, _wbuf);
+		}
+	}
+	MC_CATCH_SAY_AND_RELEASE_ERROR (_params->noreply, g_SERVER_ERROR, _wbuf)
+}
+
+/**
+ * @brief Общая реализация команды CAS
+ */
+static void
+memcached_cas_do (u16 _sid, const char* _key, u32 _flags, u32 _exptime, u64 _version,
+				  u32 _vlen, const char* _value, bool _noreply, struct netmsg_head* _wbuf)
+{
+	assert (_key);
+	assert (_wbuf);
+
+	//
+	// Проверяем размер значения
+	//
+	CHECK_VLEN (_vlen);
+
+	//
+	// Получаем указатель на Memcached, соответствующий заданному шарду
+	//
+	Memcached* self = memcached_getSelfByID (_sid);
+
+	//
+	// Предыдущая версия объекта
+	//
+	struct tnt_object* oo = [self->m_index find:_key];
+	if (mc_o_missed (oo))
+	{
+		MC_ADD_IOV_LITERAL (_noreply, g_NOT_FOUND, _wbuf);
+		return;
+	}
+	if (mc_o_get (oo)->version != _version)
+	{
+		MC_ADD_IOV_LITERAL (_noreply, g_EXISTS, _wbuf);
+		return;
+	}
+
+	//
+	// Новая версия объекта
+	//
+	struct tnt_object* o = mc_o_new (_key, _flags, _exptime, mc_o_version (oo) + 1, _vlen, _value);
+
+	//
+	// Выполняем замену объекта
+	//
+	memcached_addOrReplace (self, &oo, &o, 1);
+	MC_ADD_IOV_LITERAL (_noreply, g_STORED, _wbuf);
+}
+
+/**
+ * @brief @ iproto обработчик команды CAS
+ *
+ * Принимает следующие обязательные параметры в запросе:
+ *     * u16 klen;
+ *     * u8  key[klen] {key[klen - 1] == '\0'}
+ *     * u32 flags;
+ *     * u32 exptime { 0 - без устаревания };
+ *     * u64 version - версия для проверки;
+ *     * u8  value[до конца буфера].
+ */
+static void
+memcached_cas_cb (struct netmsg_head* _wbuf, struct iproto* _req)
+{
+	assert (_wbuf);
+	assert (_req);
+
+	//
+	// Статистика по полученным данным
+	//
+	memcached_statsAddRead (sizeof (*_req) + _req->data_len);
+
+	//
+	// Поскольку реализация не выбросывает исключение, а передаёт код
+	// выполнения операции в виде строки, то сразу создаём в выходном
+	// буфере ответ
+	//
+	struct iproto_retcode* reply = iproto_reply (_wbuf, _req, ERR_CODE_OK);
+
+	@try
+	{
+		//
+		// Разбираем запрос
+		//
+		struct tbuf req = TBUF (_req->data, _req->data_len, NULL);
+		const char* key = read_bytes (&req, read_u16 (&req));
+		u32 flags   = read_u32 (&req);
+		u32 exptime = read_u32 (&req);
+		u64 version = read_u64 (&req);
+
+		//
+		// Выполняем команду, которая добавит свой результат в
+		// выходной буфер
+		//
+		memcached_cas_do (_req->shard_id, key, flags, exptime, version, tbuf_len (&req), req.ptr, false, _wbuf);
+	}
+	MC_CATCH_SAY_AND_RELEASE_ERROR (false, g_SERVER_ERROR, _wbuf)
+
+	//
+	// Пересчитываем размер ответа
+	//
+	iproto_reply_fixup (_wbuf, reply);
+
+	//
+	// Статистика по отправленным данным
+	//
+	memcached_statsAddWritted (sizeof (*reply) + reply->data_len);
+}
+
+void
+memcached_cas (u16 _sid, struct MC_Params* _params, struct netmsg_head* _wbuf)
+{
+	assert (_params);
+	assert (_wbuf);
+
+	@try
+	{
+		//
+		// Список ключей
+		//
+		const u8* keys = memcached_parseKeys (_params);
+		if (memcached_keyscount (keys) != 1)
+			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "%s: wrong keys count:%i (must be 1)",
+							  __func__, memcached_keyscount (keys));
+
+		//
+		// Локальный шард
+		//
+		id<Shard> shard = rcvr_shard (_sid);
+		//
+		// Соединение с лидером
+		//
+		struct iproto_egress* proxy = rcvr_proxy (_sid);
+
+		//
+		// Если данный инстанс является лидером шарда, то выполняем
+		// команду локально
+		//
+		if (shard && ([shard role] == SHARD_ROLE_LEADER))
+		{
+			memcached_cas_do (_sid, (const char*)(keys + sizeof (u16)), _params->flags, _params->exptime, _params->value,
+							  _params->bytes, _params->data, _params->noreply, _wbuf);
+		}
+		//
+		// Иначе если задано соединение с лидером
+		//
+		else if (proxy)
+		{
+			//
+			// Формируем @a iproto запрос
+			//
+			struct iproto msg = {MC_REQUEST_CAS, _sid, 0, 0};
+			struct iovec data[] =
+				{
+					{(void*)keys      , sizeof (u16) + *(const u16*)keys},
+					{&_params->flags  , sizeof (_params->flags)         },
+					{&_params->exptime, sizeof (_params->exptime)       },
+					{&_params->value  , sizeof (_params->value)         },
+					{_params->data    , _params->bytes                  }
+				};
+
+			//
+			// Отправляем запрос с ожиданием ответа
+			//
+			struct iproto_retcode* reply = (struct iproto_retcode*)iproto_sync_send (proxy, &msg, data, nelem (data));
+			MC_IPROTO_REPLY_CHECK (reply);
+
+			//
+			// Отдаём клиенту результат, который прислал сервер
+			//
+			MC_ADD_IOV_FROM_REPLY (_params->noreply, reply, _wbuf);
+		}
+		//
+		// Иначе выполнить команду невозможно
+		//
+		else
+		{
+			MC_ADD_IOV_LITERAL (_params->noreply, g_SERVER_ERROR, _wbuf);
+		}
+	}
+	MC_CATCH_SAY_AND_RELEASE_ERROR (_params->noreply, g_SERVER_ERROR, _wbuf)
+}
+
+/**
+ * @brief Общая реализация команды APPEND
+ */
+static void
+memcached_append_do (u16 _sid, const char* _key, u32 _flags, u32 _exptime, i8 _back,
+					 u32 _vlen, const char* _value, bool _noreply, struct netmsg_head* _wbuf)
+{
+	assert (_key);
+	assert (_wbuf);
+
+	//
+	// Получаем указатель на Memcached, соответствующий заданному шарду
+	//
+	Memcached* self = memcached_getSelfByID (_sid);
+
+	//
+	// Предыдущая версия объекта
+	//
+	struct tnt_object* oo = [self->m_index find:_key];
+	if (mc_o_missed (oo))
+	{
+		MC_ADD_IOV_LITERAL (_noreply, g_NOT_STORED, _wbuf);
+		return;
+	}
+
+	//
+	// Получаем предыдущую версию и создаём буфер для формирования
+	// нового значения из значения предыдущей версии и нового
+	// значения
+	//
+	struct MC_Object* m = mc_o_get (oo);
+
+	//
+	// Проверяем суммарный размер значения
+	//
+	CHECK_VLEN (m->vlen + _vlen);
+
+	//
+	// Компонуем новое значение в зависимости от флага @ _back
+	//
+	struct tbuf b = TBUF (NULL, 0, fiber->pool);
+	tbuf_ensure (&b, m->vlen + _vlen);
+	if (_back > 0)
+	{
+		tbuf_append (&b, mc_o_val (m), m->vlen);
+		tbuf_append (&b, _value, _vlen);
+	}
+	else
+	{
+		tbuf_append (&b, _value, _vlen);
+		tbuf_append (&b, mc_o_val (m), m->vlen);
+	}
+
+	//
+	// Новая версия объекта
+	//
+	struct tnt_object* o = mc_o_new (_key, _flags, _exptime, mc_o_version (oo) + 1, tbuf_len (&b), b.ptr);
+
+	//
+	// Выполняем замену объекта
+	//
+	memcached_addOrReplace (self, &oo, &o, 1);
+	MC_ADD_IOV_LITERAL (_noreply, g_STORED, _wbuf);
+}
+
+/**
+ * @brief @ iproto обработчик команды APPEND
+ *
+ * Принимает следующие обязательные параметры в запросе:
+ *     * u16 klen;
+ *     * u8  key[klen] {key[klen - 1] == '\0'}
+ *     * u32 flags;
+ *     * u32 exptime { 0 - без устаревания };
+ *     * i8  back;
+ *     * u8  value[до конца буфера].
+ */
+static void
+memcached_append_cb (struct netmsg_head* _wbuf, struct iproto* _req)
+{
+	assert (_wbuf);
+	assert (_req);
+
+	//
+	// Статистика по полученным данным
+	//
+	memcached_statsAddRead (sizeof (*_req) + _req->data_len);
+
+	//
+	// Поскольку реализация не выбросывает исключение, а передаёт код
+	// выполнения операции в виде строки, то сразу создаём в выходном
+	// буфере ответ
+	//
+	struct iproto_retcode* reply = iproto_reply (_wbuf, _req, ERR_CODE_OK);
+
+	@try
+	{
+		//
+		// Разбираем запрос
+		//
+		struct tbuf req = TBUF (_req->data, _req->data_len, NULL);
+		const char* key = read_bytes (&req, read_u16 (&req));
+		u32 flags   = read_u32 (&req);
+		u32 exptime = read_u32 (&req);
+		i8  back    = read_i8  (&req);
+
+		//
+		// Выполняем команду, которая добавит свой результат в
+		// выходной буфер
+		//
+		memcached_append_do (_req->shard_id, key, flags, exptime, back, tbuf_len (&req), req.ptr, false, _wbuf);
+	}
+	MC_CATCH_SAY_AND_RELEASE_ERROR (false, g_SERVER_ERROR, _wbuf)
+
+	//
+	// Пересчитываем размер ответа
+	//
+	iproto_reply_fixup (_wbuf, reply);
+
+	//
+	// Статистика по отправленным данным
+	//
+	memcached_statsAddWritted (sizeof (*reply) + reply->data_len);
+}
+
+void
+memcached_append (u16 _sid, struct MC_Params* _params, i8 _back, struct netmsg_head* _wbuf)
+{
+	assert (_params);
+	assert (_wbuf);
+
+	@try
+	{
+		//
+		// Список ключей
+		//
+		const u8* keys = memcached_parseKeys (_params);
+		if (memcached_keyscount (keys) != 1)
+			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "%s: wrong keys count:%i (must be 1)",
+							  __func__, memcached_keyscount (keys));
+
+		//
+		// Локальный шард
+		//
+		id<Shard> shard = rcvr_shard (_sid);
+		//
+		// Соединение с лидером
+		//
+		struct iproto_egress* proxy = rcvr_proxy (_sid);
+
+		//
+		// Если данный инстанс является лидером шарда, то выполняем
+		// команду локально
+		//
+		if (shard && ([shard role] == SHARD_ROLE_LEADER))
+		{
+			memcached_append_do (_sid, (const char*)(keys + sizeof (u16)), _params->flags, _params->exptime, _back,
+								 _params->bytes, _params->data, _params->noreply, _wbuf);
+		}
+		//
+		// Иначе если задано соединение с лидером
+		//
+		else if (proxy)
+		{
+			//
+			// Формируем @a iproto запрос
+			//
+			struct iproto msg = {MC_REQUEST_APPEND, _sid, 0, 0};
+			struct iovec data[] =
+				{
+					{(void*)keys      , sizeof (u16) + *(const u16*)keys},
+					{&_params->flags  , sizeof (_params->flags)         },
+					{&_params->exptime, sizeof (_params->exptime)       },
+					{&_back           , sizeof (_back)                  },
+					{_params->data    , _params->bytes                  }
+				};
+
+			//
+			// Отправляем запрос с ожиданием ответа
+			//
+			struct iproto_retcode* reply = (struct iproto_retcode*)iproto_sync_send (proxy, &msg, data, nelem (data));
+			MC_IPROTO_REPLY_CHECK (reply);
+
+			//
+			// Отдаём клиенту результат, который прислал сервер
+			//
+			MC_ADD_IOV_FROM_REPLY (_params->noreply, reply, _wbuf);
+		}
+		//
+		// Иначе выполнить команду невозможно
+		//
+		else
+		{
+			MC_ADD_IOV_LITERAL (_params->noreply, g_SERVER_ERROR, _wbuf);
+		}
+	}
+	MC_CATCH_SAY_AND_RELEASE_ERROR (_params->noreply, g_SERVER_ERROR, _wbuf)
+}
+
+/**
+ * @brief Общая реализация команды INC
+ */
+static void
+memcached_inc_do (u16 _sid, const char* _key, i8 _sign, u64 _value, bool _noreply, struct netmsg_head* _wbuf)
+{
+	assert (_key);
+	assert (_wbuf);
+
+	//
+	// Получаем указатель на Memcached, соответствующий заданному шарду
+	//
+	Memcached* self = memcached_getSelfByID (_sid);
+
+	//
+	// Предыдущая версия объекта
+	//
+	struct tnt_object* oo = [self->m_index find:_key];
+	if (mc_o_missed (oo))
+	{
+		MC_ADD_IOV_LITERAL (_noreply, g_NOT_FOUND, _wbuf);
+		return;
+	}
+
+	//
+	// Получаем предыдущую версию и создаём буфер для формирования
+	// нового значения из значения предыдущей версии и нового
+	// значения
+	//
+	struct MC_Object* m = mc_o_get (oo);
+	if (!memcached_is_numeric (mc_o_val (m), m->vlen))
+	{
+		MC_ADD_IOV_LITERAL (_noreply, g_CLIENT_ERROR, _wbuf);
+		return;
+	}
+
+	//
+	// Преобразуем строку в значение
+	//
+	u64 value = memcached_natoq (mc_o_val (m), mc_o_val (m) + m->vlen);
+
+	//
+	// Меняем значение в соответствии с параметрами
+	//
+	if (_sign > 0)
+	{
+		value += _value;
+	}
+	else
+	{
+		if (_value > value)
+			value = 0;
+		else
+			value -= _value;
+	}
+
+	//
+	// Преобразуем новое значение обратно в строку
+	//
+	struct tbuf b = TBUF (NULL, 0, fiber->pool);
+	tbuf_printf (&b, "%"PRIu64, value);
+
+	//
+	// Новая версия объекта
+	//
+	struct tnt_object* o = mc_o_new (_key, m->flags, m->exptime, mc_o_version (oo) + 1, tbuf_len (&b), b.ptr);
+
+	//
+	// Выполняем замену объекта
+	//
+	memcached_addOrReplace (self, &oo, &o, 1);
+	if (!_noreply)
+	{
+		net_add_iov (_wbuf, b.ptr, tbuf_len (&b));
+		MC_ADD_IOV_LITERAL (_noreply, "\r\n", _wbuf);
+	}
+}
+
+/**
+ * @brief @ iproto обработчик команды INC
+ *
+ * Принимает следующие обязательные параметры в запросе:
+ *     * u16 klen;
+ *     * u8  key[klen] {key[klen - 1] == '\0'}
+ *     * i8  sign;
+ *     * u64 value - изменение значения.
+ *
+ * @return новое значение в виде строки или сообщение об ошибке.
+ */
+static void
+memcached_inc_cb (struct netmsg_head* _wbuf, struct iproto* _req)
+{
+	assert (_wbuf);
+	assert (_req);
+
+	//
+	// Статистика по полученным данным
+	//
+	memcached_statsAddRead (sizeof (*_req) + _req->data_len);
+
+	//
+	// Поскольку реализация не выбросывает исключение, а передаёт код
+	// выполнения операции в виде строки, то сразу создаём в выходном
+	// буфере ответ
+	//
+	struct iproto_retcode* reply = iproto_reply (_wbuf, _req, ERR_CODE_OK);
+
+	@try
+	{
+		//
+		// Разбираем запрос
+		//
+		struct tbuf req = TBUF (_req->data, _req->data_len, NULL);
+		const char* key = read_bytes (&req, read_u16 (&req));
+		i8  sign  = read_i8  (&req);
+		u64 value = read_u32 (&req);
+
+		//
+		// Выполняем команду, которая добавит свой результат в
+		// выходной буфер
+		//
+		memcached_inc_do (_req->shard_id, key, sign, value, false, _wbuf);
+	}
+	MC_CATCH_SAY_AND_RELEASE_ERROR (false, g_SERVER_ERROR, _wbuf)
+
+	//
+	// Пересчитываем размер ответа
+	//
+	iproto_reply_fixup (_wbuf, reply);
+
+	//
+	// Статистика по отправленным данным
+	//
+	memcached_statsAddWritted (sizeof (*reply) + reply->data_len);
+}
+
+void
+memcached_inc (u16 _sid, struct MC_Params* _params, i8 _sign, struct netmsg_head* _wbuf)
+{
+	assert (_params);
+	assert (_wbuf);
+
+	@try
+	{
+		//
+		// Список ключей
+		//
+		const u8* keys = memcached_parseKeys (_params);
+		if (memcached_keyscount (keys) != 1)
+			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "%s: wrong keys count:%i (must be 1)",
+							  __func__, memcached_keyscount (keys));
+
+		//
+		// Локальный шард
+		//
+		id<Shard> shard = rcvr_shard (_sid);
+		//
+		// Соединение с лидером
+		//
+		struct iproto_egress* proxy = rcvr_proxy (_sid);
+
+		//
+		// Если данный инстанс является лидером шарда, то выполняем
+		// команду локально
+		//
+		if (shard && ([shard role] == SHARD_ROLE_LEADER))
+		{
+			memcached_inc_do (_sid, (const char*)(keys + sizeof (u16)), _sign, _params->value, _params->noreply, _wbuf);
+		}
+		//
+		// Иначе если задано соединение с лидером
+		//
+		else if (proxy)
+		{
+			//
+			// Формируем @a iproto запрос
+			//
+			struct iproto msg = {MC_REQUEST_INC, _sid, 0, 0};
+			struct iovec data[] =
+				{
+					{(void*)keys    , sizeof (u16) + *(const u16*)keys},
+					{&_sign         , sizeof (_sign)                  },
+					{&_params->value, sizeof (_params->value)         }
+				};
+
+			//
+			// Отправляем запрос с ожиданием ответа
+			//
+			struct iproto_retcode* reply = (struct iproto_retcode*)iproto_sync_send (proxy, &msg, data, nelem (data));
+			MC_IPROTO_REPLY_CHECK (reply);
+
+			//
+			// Отдаём клиенту результат, который прислал сервер
+			//
+			MC_ADD_IOV_FROM_REPLY (_params->noreply, reply, _wbuf);
+		}
+		//
+		// Иначе выполнить команду невозможно
+		//
+		else
+		{
+			MC_ADD_IOV_LITERAL (_params->noreply, g_SERVER_ERROR, _wbuf);
+		}
+	}
+	MC_CATCH_SAY_AND_RELEASE_ERROR (_params->noreply, g_SERVER_ERROR, _wbuf)
+}
+
+/**
+ * @brief Общая реализация команды TOUCH
+ */
+static bool
+memcached_touch_do (u16 _sid, const u8* _keys, u32 _exptime, bool _noreply, struct netmsg_head* _wbuf)
+{
+	assert (_keys);
+	assert (_wbuf);
+
+	//
+	// Получаем указатель на Memcached, соответствующий заданному шарду
+	//
+	Memcached* self = memcached_getSelfByID (_sid);
+
+	//
+	// Буфер для хранения указателей на предыдущие версии объектов. Сразу
+	// резервируем место под 10 указателей
+	//
+	struct tbuf bold = TBUF (NULL, 0, fiber->pool);
+	tbuf_ensure (&bold, sizeof (struct tnt_object*)*10);
+
+	//
+	// Находим объекты для всех заданных ключей
+	//
+	for (; *(const u16*)_keys; _keys += (sizeof (u16) + *(const u16*)_keys))
+	{
+		struct tnt_object* oo = [self->m_index find:(const char*)(_keys + sizeof (u16))];
+		if (mc_o_missed (oo))
+		{
+			MC_ADD_IOV_LITERAL (_noreply, g_NOT_FOUND, _wbuf);
+			return false;
+		}
+
+		//
+		// Пишем в буфер указатель на найденный объект
+		//
+		tbuf_append (&bold, &oo, sizeof (oo));
+	}
+
+	//
+	// Буфер для хранения указателей на новые версии объектов. Сразу
+	// резервируем место под все указатели
+	//
+	struct tbuf bnew = TBUF (NULL, 0, fiber->pool);
+	tbuf_ensure (&bnew, tbuf_len (&bold));
+
+	//
+	// Заполняем буфер с новыми версиями объектов копиями старых с новым
+	// значением exptime
+	//
+	for (struct tnt_object** oo = bold.ptr; oo < (struct tnt_object**)bold.end; ++oo)
+	{
+		struct MC_Object*  m = mc_o_get (*oo);
+		struct tnt_object* o = mc_o_new (mc_o_key (m), m->flags, _exptime, m->version + 1, m->vlen, mc_o_val (m));
+
+		tbuf_append (&bnew, &o, sizeof (o));
+	}
+
+	memcached_addOrReplace (self, bold.ptr, bnew.ptr, tbuf_len (&bold)/sizeof (struct tnt_object*));
+	MC_ADD_IOV_LITERAL (_noreply, g_TOUCHED, _wbuf);
+	return true;
+}
+
+/**
+ * @brief @ iproto обработчик команды TOUCH
+ *
+ * Принимает следующие обязательные параметры в запросе:
+ *     * u16 klen;
+ *     * u8  key[klen] {key[klen - 1] == '\0'}
+ *     * ...
+ *     * u16 0;
+ *     * u32 exptime.
+ */
+static void
+memcached_touch_cb (struct netmsg_head* _wbuf, struct iproto* _req)
+{
+	assert (_wbuf);
+	assert (_req);
+
+	//
+	// Статистика по полученным данным
+	//
+	memcached_statsAddRead (sizeof (*_req) + _req->data_len);
+
+	//
+	// Поскольку реализация не выбросывает исключение, а передаёт код
+	// выполнения операции в виде строки, то сразу создаём в выходном
+	// буфере ответ
+	//
+	struct iproto_retcode* reply = iproto_reply (_wbuf, _req, ERR_CODE_OK);
+
+	@try
+	{
+		//
+		// Разбираем запрос
+		//
+		// FIXME: на memcached_keyslen может упасть, если в буфере некорректный
+		//        формат ключей
+		//
+		struct tbuf req = TBUF (_req->data, _req->data_len, NULL);
+		const u8* keys = read_bytes (&req, memcached_keyslen (req.ptr));
+		u32 exptime = read_u32 (&req);
+
+		//
+		// Выполняем команду, которая добавит свой результат в
+		// выходной буфер
+		//
+		memcached_touch_do (_req->shard_id, keys, exptime, false, _wbuf);
+	}
+	MC_CATCH_SAY_AND_RELEASE_ERROR (false, g_SERVER_ERROR, _wbuf)
+
+	//
+	// Пересчитываем размер ответа
+	//
+	iproto_reply_fixup (_wbuf, reply);
+
+	//
+	// Статистика по отправленным данным
+	//
+	memcached_statsAddWritted (sizeof (*reply) + reply->data_len);
+}
+
+void
+memcached_touch (u16 _sid, struct MC_Params* _params, struct netmsg_head* _wbuf)
+{
+	assert (_params);
+	assert (_wbuf);
+
+	@try
+	{
+		//
+		// Список ключей
+		//
+		const u8* keys = memcached_parseKeys (_params);
+		if (memcached_keyscount (keys) == 0)
+			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "%s: wrong keys count:%i (must be greater than 0)",
+							  __func__, memcached_keyscount (keys));
+
+		//
+		// Локальный шард
+		//
+		id<Shard> shard = rcvr_shard (_sid);
+		//
+		// Соединение с лидером
+		//
+		struct iproto_egress* proxy = rcvr_proxy (_sid);
+
+		//
+		// Если данный инстанс является лидером шарда, то выполняем
+		// команду локально
+		//
+		if (shard && ([shard role] == SHARD_ROLE_LEADER))
+		{
+			memcached_touch_do (_sid, keys, _params->exptime, _params->noreply, _wbuf);
+		}
+		//
+		// Иначе если задано соединение с лидером
+		//
+		else if (proxy)
+		{
+			//
+			// Формируем @a iproto запрос
+			//
+			struct iproto msg = {MC_REQUEST_TOUCH, _sid, 0, 0};
+			struct iovec data[] =
+				{
+					{(void*)keys      , memcached_keyslen (keys)   },
+					{&_params->exptime, sizeof (_params->exptime)}
+				};
+
+			//
+			// Отправляем запрос с ожиданием ответа
+			//
+			struct iproto_retcode* reply = (struct iproto_retcode*)iproto_sync_send (proxy, &msg, data, nelem (data));
+			MC_IPROTO_REPLY_CHECK (reply);
+
+			//
+			// Отдаём клиенту результат, который прислал сервер
+			//
+			MC_ADD_IOV_FROM_REPLY (_params->noreply, reply, _wbuf);
+		}
+		//
+		// Иначе выполнить команду невозможно
+		//
+		else
+		{
+			MC_ADD_IOV_LITERAL (_params->noreply, g_SERVER_ERROR, _wbuf);
+		}
+	}
+	MC_CATCH_SAY_AND_RELEASE_ERROR (_params->noreply, g_SERVER_ERROR, _wbuf)
+}
+
+/**
+ * @brief Общая реализация команды DELETE
+ */
+static void
+memcached_del_do (u16 _sid, const u8* _keys, bool _noreply, struct netmsg_head* _wbuf)
+{
+	assert (_keys);
+	assert (_wbuf);
+
+	//
+	// Получаем указатель на Memcached, соответствующий заданному шарду
+	//
+	Memcached* self = memcached_getSelfByID (_sid);
+
+	//
+	// Буфер для хранения указателей на предыдущие версии объектов. Сразу
+	// резервируем место под 10 указателей
+	//
+	struct tbuf bold = TBUF (NULL, 0, fiber->pool);
+	tbuf_ensure (&bold, sizeof (struct tnt_object*)*10);
+
+	//
+	// Находим объекты для всех заданных ключей
+	//
+	for (; *(const u16*)_keys; _keys += (sizeof (u16) + *(const u16*)_keys))
+	{
+		struct tnt_object* oo = [self->m_index find:(const char*)(_keys + sizeof (u16))];
+		if (mc_o_missed (oo))
+		{
+			MC_ADD_IOV_LITERAL (_noreply, g_NOT_FOUND, _wbuf);
+			return;
+		}
+
+		//
+		// Пишем в буфер указатель на найденный объект
+		//
+		tbuf_append (&bold, &oo, sizeof (oo));
+	}
+
+	memcached_erase (self, bold.ptr, tbuf_len (&bold)/sizeof (struct tnt_object*));
+	MC_ADD_IOV_LITERAL (_noreply, g_DELETED, _wbuf);
+}
+
+/**
+ * @brief @ iproto обработчик команды DELETE
+ *
+ * Принимает следующие обязательные параметры в запросе:
+ *     * u16 klen;
+ *     * u8  key[klen] {key[klen - 1] == '\0'}
+ *     * ...
+ *     * u16 0.
+ */
+static void
+memcached_del_cb (struct netmsg_head* _wbuf, struct iproto* _req)
+{
+	assert (_wbuf);
+	assert (_req);
+
+	//
+	// Статистика по полученным данным
+	//
+	memcached_statsAddRead (sizeof (*_req) + _req->data_len);
+
+	//
+	// Поскольку реализация не выбросывает исключение, а передаёт код
+	// выполнения операции в виде строки, то сразу создаём в выходном
+	// буфере ответ
+	//
+	struct iproto_retcode* reply = iproto_reply (_wbuf, _req, ERR_CODE_OK);
+
+	@try
+	{
+		//
+		// Разбираем запрос
+		//
+		// FIXME: на memcached_keyslen может упасть, если в буфере некорректный
+		//        формат ключей
+		//
+		struct tbuf req = TBUF (_req->data, _req->data_len, NULL);
+		const u8* keys = read_bytes (&req, memcached_keyslen (req.ptr));
+
+		//
+		// Выполняем команду, которая добавит свой результат в
+		// выходной буфер
+		//
+		memcached_del_do (_req->shard_id, keys, false, _wbuf);
+	}
+	MC_CATCH_SAY_AND_RELEASE_ERROR (false, g_SERVER_ERROR, _wbuf)
+
+	//
+	// Пересчитываем размер ответа
+	//
+	iproto_reply_fixup (_wbuf, reply);
+
+	//
+	// Статистика по отправленным данным
+	//
+	memcached_statsAddWritted (sizeof (*reply) + reply->data_len);
+}
+
+void
+memcached_del (u16 _sid, struct MC_Params* _params, struct netmsg_head* _wbuf)
+{
+	assert (_params);
+	assert (_wbuf);
+
+	@try
+	{
+		//
+		// Список ключей
+		//
+		const u8* keys = memcached_parseKeys (_params);
+		if (memcached_keyscount (keys) == 0)
+			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "%s: wrong keys count:%i (must be greater than 0)",
+							  __func__, memcached_keyscount (keys));
+
+		//
+		// Локальный шард
+		//
+		id<Shard> shard = rcvr_shard (_sid);
+		//
+		// Соединение с лидером
+		//
+		struct iproto_egress* proxy = rcvr_proxy (_sid);
+
+		//
+		// Если данный инстанс является лидером шарда, то выполняем
+		// команду локально
+		//
+		if (shard && ([shard role] == SHARD_ROLE_LEADER))
+		{
+			memcached_del_do (_sid, keys, _params->noreply, _wbuf);
+		}
+		//
+		// Иначе если задано соединение с лидером
+		//
+		else if (proxy)
+		{
+			//
+			// Формируем @a iproto запрос
+			//
+			struct iproto msg = {MC_REQUEST_DEL, _sid, 0, 0};
+			struct iovec data[] =
+				{
+					{(void*)keys, memcached_keyslen (keys)},
+				};
+
+			//
+			// Отправляем запрос с ожиданием ответа
+			//
+			struct iproto_retcode* reply = (struct iproto_retcode*)iproto_sync_send (proxy, &msg, data, nelem (data));
+			MC_IPROTO_REPLY_CHECK (reply);
+
+			//
+			// Отдаём клиенту результат, который прислал сервер
+			//
+			MC_ADD_IOV_FROM_REPLY (_params->noreply, reply, _wbuf);
+		}
+		//
+		// Иначе выполнить команду невозможно
+		//
+		else
+		{
+			MC_ADD_IOV_LITERAL (_params->noreply, g_SERVER_ERROR, _wbuf);
+		}
+	}
+	MC_CATCH_SAY_AND_RELEASE_ERROR (_params->noreply, g_SERVER_ERROR, _wbuf)
+}
+
+/**
+ * @brief Общая реализация команды GET/GETS
+ */
+static void
+memcached_get_do (u16 _sid, const u8* _keys, i8 _nover, struct netmsg_head* _wbuf)
+{
+	assert (_keys);
+	assert (_wbuf);
+
+	//
+	// Получаем указатель на Memcached, соответствующий заданному шарду
+	//
+	Memcached* self = memcached_getSelfByID (_sid);
+
+	//
+	// Счётчик выполненный команд
+	//
+	++g_mc_stats.cmd_get;
+
+	//
+	// Находим объекты для всех заданных ключей
+	//
+	for (; *(const u16*)_keys; _keys += (sizeof (u16) + *(const u16*)_keys))
+	{
+		struct tnt_object* o = [self->m_index find:(const char*)(_keys + sizeof (u16))];
+		if (mc_o_missed (o))
+		{
+			++g_mc_stats.get_misses;
+			continue;
+		}
+
+		++g_mc_stats.get_hits;
+		struct MC_Object* m = mc_o_get (o);
+		const char* key    = mc_o_key (m);
+		const char* suffix = mc_o_sfx (m);
+		const char* value  = mc_o_val (m);
+
+		if (_nover > 0)
+		{
+			MC_ADD_IOV_LITERAL (false, "VALUE ", _wbuf);
+			net_add_iov (_wbuf, key, m->klen - 1);
+			net_add_iov (_wbuf, suffix, m->slen);
+			net_add_iov (_wbuf, "\r\n", 2);
+		}
+		else
+		{
+			struct tbuf b = TBUF (NULL, 0, fiber->pool);
+			tbuf_printf (&b, "VALUE %s%.*s %"PRIu64"\r\n", key, m->slen, suffix, m->version);
+			net_add_iov (_wbuf, b.ptr, tbuf_len (&b));
+		}
+
+		//
+		// Здесь будет захвачена ссылка на объект, которая будет отпущена,
+		// когда вывод данных будет завершён
+		//
+		net_add_obj_iov (_wbuf, o, value, m->vlen);
+		MC_ADD_IOV_LITERAL (false, "\r\n", _wbuf);
+	}
+
+	MC_ADD_IOV_LITERAL (false, g_END, _wbuf);
+}
+
+/**
+ * @brief @ iproto обработчик команды GET/GETS
+ *
+ * Принимает следующие обязательные параметры в запросе:
+ *     * u16 klen;
+ *     * u8  key[klen] {key[klen - 1] == '\0'}
+ *     * ...
+ *     * u16 0;
+ *     * i8 nover.
+ */
+static void
+memcached_get_cb (struct netmsg_head* _wbuf, struct iproto* _req)
+{
+	assert (_wbuf);
+	assert (_req);
+
+	//
+	// Статистика по полученным данным
+	//
+	memcached_statsAddRead (sizeof (*_req) + _req->data_len);
+
+	//
+	// Поскольку реализация не выбросывает исключение, а передаёт код
+	// выполнения операции в виде строки, то сразу создаём в выходном
+	// буфере ответ
+	//
+	struct iproto_retcode* reply = iproto_reply (_wbuf, _req, ERR_CODE_OK);
+
+	@try
+	{
+		//
+		// Разбираем запрос
+		//
+		// FIXME: на memcached_keyslen может упасть, если в буфере некорректный
+		//        формат ключей
+		//
+		struct tbuf req = TBUF (_req->data, _req->data_len, NULL);
+		const u8* keys = read_bytes (&req, memcached_keyslen (req.ptr));
+		i8 nover = read_i8 (&req);
+
+		//
+		// Выполняем команду, которая добавит свой результат в
+		// выходной буфер
+		//
+		memcached_get_do (_req->shard_id, keys, nover, _wbuf);
+	}
+	MC_CATCH_SAY_AND_RELEASE_ERROR (false, g_SERVER_ERROR, _wbuf)
+
+	//
+	// Пересчитываем размер ответа
+	//
+	iproto_reply_fixup (_wbuf, reply);
+
+	//
+	// Статистика по отправленным данным
+	//
+	memcached_statsAddWritted (sizeof (*reply) + reply->data_len);
+}
+
+void
+memcached_get (u16 _sid, struct MC_Params* _params, i8 _nover, struct netmsg_head* _wbuf)
+{
+	assert (_params);
+	assert (_wbuf);
+
+	@try
+	{
+		//
+		// Список ключей
+		//
+		const u8* keys = memcached_parseKeys (_params);
+		if (memcached_keyscount (keys) == 0)
+			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "%s: wrong keys count:%i (must be greater than 0)",
+							  __func__, memcached_keyscount (keys));
+
+		//
+		// Локальный шард
+		//
+		id<Shard> shard = rcvr_shard (_sid);
+		//
+		// Соединение с лидером
+		//
+		struct iproto_egress* proxy = rcvr_proxy (_sid);
+
+		//
+		// Данную команду локально может выполнить любой шард
+		//
+		if (shard)
+		{
+			memcached_get_do (_sid, keys, _nover, _wbuf);
+		}
+		//
+		// Иначе если задано соединение с лидером
+		//
+		else if (proxy)
+		{
+			//
+			// Формируем @a iproto запрос
+			//
+			struct iproto msg = {MC_REQUEST_GET, _sid, 0, 0};
+			struct iovec data[] =
+				{
+					{(void*)keys, memcached_keyslen (keys)},
+					{&_nover    , sizeof (_nover)         }
+				};
+
+			//
+			// Отправляем запрос с ожиданием ответа
+			//
+			struct iproto_retcode* reply = (struct iproto_retcode*)iproto_sync_send (proxy, &msg, data, nelem (data));
+			MC_IPROTO_REPLY_CHECK (reply);
+
+			//
+			// Отдаём клиенту результат, который прислал сервер
+			//
+			MC_ADD_IOV_FROM_REPLY (false, reply, _wbuf);
+		}
+		//
+		// Иначе выполнить команду невозможно
+		//
+		else
+		{
+			MC_ADD_IOV_LITERAL (false, g_SERVER_ERROR, _wbuf);
+		}
+	}
+	MC_CATCH_SAY_AND_RELEASE_ERROR (false, g_SERVER_ERROR, _wbuf)
+}
+
+/**
+ * @brief Общая реализация команды GAT/GATS
+ */
+static void
+memcached_gat_do (u16 _sid, const u8* _keys, u32 _exptime, i8 _nover, struct netmsg_head* _wbuf)
+{
+	assert (_keys);
+	assert (_wbuf);
+
+	if (memcached_touch_do (_sid, _keys, _exptime, true, _wbuf))
+		memcached_get_do (_sid, _keys, _nover, _wbuf);
+}
+
+/**
+ * @brief @ iproto обработчик команды GAT/GATS
+ *
+ * Принимает следующие обязательные параметры в запросе:
+ *     * u16 klen;
+ *     * u8  key[klen] {key[klen - 1] == '\0'}
+ *     * ...
+ *     * u16 0;
+ *     * u32 exptime;
+ *     * i8 nover.
+ */
+static void
+memcached_gat_cb (struct netmsg_head* _wbuf, struct iproto* _req)
+{
+	assert (_wbuf);
+	assert (_req);
+
+	//
+	// Статистика по полученным данным
+	//
+	memcached_statsAddRead (sizeof (*_req) + _req->data_len);
+
+	//
+	// Поскольку реализация не выбросывает исключение, а передаёт код
+	// выполнения операции в виде строки, то сразу создаём в выходном
+	// буфере ответ
+	//
+	struct iproto_retcode* reply = iproto_reply (_wbuf, _req, ERR_CODE_OK);
+
+	@try
+	{
+		//
+		// Разбираем запрос
+		//
+		// FIXME: на memcached_keyslen может упасть, если в буфере некорректный
+		//        формат ключей
+		//
+		struct tbuf req = TBUF (_req->data, _req->data_len, NULL);
+		const u8* keys = read_bytes (&req, memcached_keyslen (req.ptr));
+		u32 exptime = read_u32 (&req);
+		i8  nover   = read_i8  (&req);
+
+		//
+		// Выполняем команду, которая добавит свой результат в
+		// выходной буфер
+		//
+		memcached_gat_do (_req->shard_id, keys, exptime, nover, _wbuf);
+	}
+	MC_CATCH_SAY_AND_RELEASE_ERROR (false, g_SERVER_ERROR, _wbuf)
+
+	//
+	// Пересчитываем размер ответа
+	//
+	iproto_reply_fixup (_wbuf, reply);
+
+	//
+	// Статистика по отправленным данным
+	//
+	memcached_statsAddWritted (sizeof (*reply) + reply->data_len);
+}
+
+void
+memcached_gat (u16 _sid, struct MC_Params* _params, i8 _nover, struct netmsg_head* _wbuf)
+{
+	assert (_params);
+	assert (_wbuf);
+
+	@try
+	{
+		//
+		// Список ключей
+		//
+		const u8* keys = memcached_parseKeys (_params);
+		if (memcached_keyscount (keys) == 0)
+			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "%s: wrong keys count:%i (must be greater than 0)",
+							  __func__, memcached_keyscount (keys));
+
+		//
+		// Локальный шард
+		//
+		id<Shard> shard = rcvr_shard (_sid);
+		//
+		// Соединение с лидером
+		//
+		struct iproto_egress* proxy = rcvr_proxy (_sid);
+
+		//
+		// Если данный инстанс является лидером шарда, то выполняем
+		// команду локально
+		//
+		if (shard && ([shard role] == SHARD_ROLE_LEADER))
+		{
+			memcached_gat_do (_sid, keys, _params->exptime, _nover, _wbuf);
+		}
+		//
+		// Иначе если задано соединение с лидером
+		//
+		else if (proxy)
+		{
+			//
+			// Формируем @a iproto запрос
+			//
+			struct iproto msg = {MC_REQUEST_GAT, _sid, 0, 0};
+			struct iovec data[] =
+				{
+					{(void*)keys      , memcached_keyslen (keys) },
+					{&_params->exptime, sizeof (_params->exptime)},
+					{&_nover          , sizeof (_nover)          }
+				};
+
+			//
+			// Отправляем запрос с ожиданием ответа
+			//
+			struct iproto_retcode* reply = (struct iproto_retcode*)iproto_sync_send (proxy, &msg, data, nelem (data));
+			MC_IPROTO_REPLY_CHECK (reply);
+
+			//
+			// Отдаём клиенту результат, который прислал сервер
+			//
+			MC_ADD_IOV_FROM_REPLY (_params->noreply, reply, _wbuf);
+		}
+		//
+		// Иначе выполнить команду невозможно
+		//
+		else
+		{
+			MC_ADD_IOV_LITERAL (_params->noreply, g_SERVER_ERROR, _wbuf);
+		}
+	}
+	MC_CATCH_SAY_AND_RELEASE_ERROR (_params->noreply, g_SERVER_ERROR, _wbuf)
 }
 
 /**
@@ -1011,10 +2861,11 @@ memcached_exptime_reset (va_list _ap)
 		fiber_sleep (deadline - ev_now ());
 
 	//
-	// Из-за того, что метод выполняется с задержкой перед выполнением
-	// действий надо убедиться, что шард ещё на месте и это наш шард
+	// Из-за того, что сброс @a exptime выполняется с задержкой перед
+	// выполнением действий надо убедиться, что шард ещё на месте и
+	// это наш шард
 	//
-	if ([self shard] == rcvr_shard ([[self shard] id]))
+	if (self == memcached_getSelfByID ([[self shard] id]))
 	{
 		//
 		// Для всех объектов устанавливаем exptime в 1
@@ -1032,1476 +2883,318 @@ memcached_exptime_reset (va_list _ap)
 }
 
 /**
- * @brief Запуск команды сброса exptime для всех объектов с записью
- *        в журнал
+ * @brief Общая реализация команды FLUSH_ALL
  */
-void
-memcached_flushAll (Memcached* _self, i32 _delay)
+static void
+memcached_flushAll_do (u16 _sid, i32 _delay, bool _noreply, struct netmsg_head* _wbuf)
 {
-	assert (_self);
-	assert (_delay >= 0);
+	//
+	// Получаем указатель на Memcached, соответствующий заданному шарду
+	//
+	Memcached* self = memcached_getSelfByID (_sid);
 
+	//
+	// Проверяем параметр
+	//
+	if (_delay < 0)
+	{
+		MC_ADD_IOV_LITERAL (_noreply, g_CLIENT_ERROR, _wbuf);
+		return;
+	}
+
+	//
+	// Вычисляем время сброса параметров. Именно оно будет записано в журнал
+	//
 	ev_tstamp deadline = ev_now () + (ev_tstamp)_delay;
 
 	//
 	// В реплику ничего не добавляем и не меняем
 	//
-	if ([[_self shard] role] != SHARD_ROLE_LEADER)
+	if ([[self shard] role] != SHARD_ROLE_LEADER)
 		iproto_raise (ERR_CODE_NONMASTER, "not leader");
 
 	//
 	// Пишем команду сброса exptime для всех объектов с указанием абсолютного
 	// времени относительно получения команды
 	//
-	if ([[_self shard] submit:MC_FLUSH_ALL_TAG|TAG_WLOG len:sizeof (deadline) data:&deadline] == 0)
+	if ([[self shard] submit:mc_flush_all|TAG_WLOG len:sizeof (deadline) data:&deadline] == 0)
 		iproto_raise_fmt (ERR_CODE_UNKNOWN_ERROR, "%s: can't submit to WLOG", __func__);
 
 	//
 	// Запускаем нить сброса exptime для всех объектов
 	//
-	fiber_create ("memcached/exptime_reset", memcached_exptime_reset, _self, deadline);
+	fiber_create ("memcached/exptime_reset", memcached_exptime_reset, self, deadline);
+	MC_ADD_IOV_LITERAL (_noreply, g_OK, _wbuf);
 }
 
 /**
- * @brief Добавить или обновить объект в кэше
- */
-static int
-memcached_addOrReplaceOneNoThrow (Memcached* _self, struct tnt_object* _oo, const char* _key, u32 _exptime, u32 _flags, u32 _vlen, const char* _value)
-{
-	assert (_self);
-	assert (_key);
-	assert (_value);
-
-	@try
-	{
-		struct tnt_object* o = mc_o_new (_key, _exptime, _flags, (!mc_o_missed (_oo) ? mc_o_get (_oo)->version : 0) + 1,
-										 _vlen, _value);
-
-		return memcached_addOrReplace (_self, &_oo, &o, 1);
-	}
-	@catch (IProtoError* e)
-	{
-		say_warn ("%s, got exception [%"PRIu16":%s] %s", __func__, e->code, errcode_desc (e->code), e->reason);
-		[e release];
-	}
-
-	return 0;
-}
-
-/**
- * @brief Удалить объект из кэша
- */
-static int
-memcached_eraseNoThrow (Memcached* _self, struct tnt_object* _oos[], int _n)
-{
-	assert (_self);
-	assert (_oos);
-	assert (_n > 0);
-
-	@try
-	{
-		return memcached_erase (_self, _oos, _n);
-	}
-	@catch (IProtoError* e)
-	{
-		say_warn ("%s, got exception [%"PRIu16":%s] %s", __func__, e->code, errcode_desc (e->code), e->reason);
-		[e release];
-	}
-
-	return 0;
-}
-
-/**
- * @brief Добавить или обновить объект в кэше с проверкой размера
- *        данных и выводом сообщения
- */
-static void
-memcached_addOrReplaceOneNoThrowCommon (Memcached* _self, struct tnt_object* _oo, const char* _key, const struct MC_Params* _params, struct netmsg_head* _wbuf)
-{
-	assert (_self);
-	assert (_key);
-	assert (_params);
-	assert (_wbuf);
-
-	//
-	// В идеале эту проверку надо бы поместить в парсер, чтобы не грузить
-	// через сеть заведомо слишком большие объекты, однако поскольку клиент
-	// может сначала пытаться всё пропихнуть на сервер и только потом
-	// анализировать его ответы, то проверку выполняем здесь после полного
-	// получения данных от клиента
-	//
-	if (_params->bytes > (1 << 20))
-	{
-		say_debug ("%s, object too large %u", __func__, _params->bytes);
-		MEMCACHED_ADD_IOV_LITERAL (_params->noreply, _wbuf, "SERVER_ERROR object too large for cache\r\n");
-		return;
-	}
-
-	if (memcached_addOrReplaceOneNoThrow (_self, _oo, _key, _params->exptime, _params->flags, _params->bytes, _params->data))
-		MEMCACHED_ADD_IOV_LITERAL (_params->noreply, _wbuf, "STORED\r\n");
-	else
-		MEMCACHED_ADD_IOV_LITERAL (_params->noreply, _wbuf, "SERVER_ERROR\r\n");
-}
-
-void
-memcached_setNoThrow (u16 _sid, const struct MC_Params* _params, struct netmsg_head* _wbuf)
-{
-	assert (_sid < MAX_SHARDS);
-	assert (_params);
-	assert (_wbuf);
-
-	//
-	// Получаем указатель на Memcached, соответствующий заданному шарду
-	//
-	// Это надо делать при выполнении каждой команды, так как пока висит
-	// соединение шард мог быть остановлен и удалён
-	//
-	Memcached* self = memcached_getSelfBySIDNoThrow (_sid);
-	if (!self)
-	{
-		MEMCACHED_ADD_IOV_LITERAL (_params->noreply, _wbuf, "NO_SHARD\r\n");
-		return;
-	}
-
-	//
-	// Копируем ключи из буфера, так как память будет модифицирована
-	//
-	int klen = keyslen (_params->keys) + 1;
-	char* keysp = palloc (fiber->pool, klen);
-	memcpy (keysp, _params->keys, klen);
-
-	//
-	// Значение ключа
-	//
-	const char* key = memcached_next_key (&keysp);
-
-	//
-	// Выполнение команды
-	//
-	memcached_addOrReplaceOneNoThrowCommon (self, [self->m_index find:key], key, _params, _wbuf);
-}
-
-/**
- * @brief Функция обработки SET запроса к Memcached через IProto
- *
- * Принимает следующие обязательные параметры в запросе:
- *     * u16 klen;
- *     * u8  key[klen] {key[klen - 1] == '\0'}
- *     * u32 flags;
- *     * u32 exptime { 0 - без устаревания };
- *     * u8  value[до конца буфера].
- */
-static void
-memcached_setp (struct netmsg_head* _wbuf, struct iproto* _req)
-{
-	assert (_wbuf);
-	assert (_req);
-
-	memcached_statsAddRead (sizeof (*_req) + _req->data_len);
-	Memcached* self = memcached_getSelf (_req);
-
-	//
-	// Буфер для разбора запроса
-	//
-	struct tbuf req = TBUF (_req->data, _req->data_len, NULL);
-
-	//
-	// Читаем параметры запроса
-	//
-	const char* key = read_bytes (&req, read_u16 (&req));
-	u32 flags   = read_u32 (&req);
-	u32 exptime = read_u32 (&req);
-
-	//
-	// Ищем предыдущую версию объекта и создаём новую
-	//
-	struct tnt_object* oo = [self->m_index find:key];
-	struct tnt_object* o  = mc_o_new (key, exptime, flags, (!mc_o_missed (oo) ? mc_o_get (oo)->version : 0) + 1,
-									  tbuf_len (&req), req.ptr);
-
-	//
-	// Пишем запись в журнал и модифицируем кэш
-	//
-	memcached_addOrReplace (self, &oo, &o, 1);
-
-	struct iproto_retcode* reply = iproto_reply_small (_wbuf, _req, ERR_CODE_OK);
-	g_mc_stats.bytes_written += sizeof (*reply) + reply->data_len;
-}
-
-void
-memcached_addNoThrow (u16 _sid, const struct MC_Params* _params, struct netmsg_head* _wbuf)
-{
-	assert (_sid < MAX_SHARDS);
-	assert (_params);
-	assert (_wbuf);
-
-	//
-	// Получаем указатель на Memcached, соответствующий заданному шарду
-	//
-	Memcached* self = memcached_getSelfBySIDNoThrow (_sid);
-	if (!self)
-	{
-		MEMCACHED_ADD_IOV_LITERAL (_params->noreply, _wbuf, "NO_SHARD\r\n");
-		return;
-	}
-
-	//
-	// Копируем ключи из буфера, так как память будет модифицирована
-	//
-	int klen = keyslen (_params->keys) + 1;
-	char* keysp = palloc (fiber->pool, klen);
-	memcpy (keysp, _params->keys, klen);
-
-	//
-	// Значение ключа
-	//
-	const char* key = memcached_next_key (&keysp);
-
-	//
-	// Выполнение команды
-	//
-	struct tnt_object* oo = [self->m_index find:key];
-	if (!mc_o_missed (oo))
-		MEMCACHED_ADD_IOV_LITERAL (_params->noreply, _wbuf, "NOT_STORED\r\n");
-	else
-		memcached_addOrReplaceOneNoThrowCommon (self, oo, key, _params, _wbuf);
-}
-
-/**
- * @brief Функция обработки ADD запроса к Memcached через IProto
- *
- * Принимает следующие обязательные параметры в запросе:
- *     * u16 klen;
- *     * u8  key[klen] {key[klen - 1] == '\0'}
- *     * u32 flags;
- *     * u32 exptime { 0 - без устаревания };
- *     * u8  value[до конца буфера].
- */
-static void
-memcached_addp (struct netmsg_head* _wbuf, struct iproto* _req)
-{
-	assert (_wbuf);
-	assert (_req);
-
-	memcached_statsAddRead (sizeof (*_req) + _req->data_len);
-	Memcached* self = memcached_getSelf (_req);
-
-	//
-	// Буфер для разбора запроса
-	//
-	struct tbuf req = TBUF (_req->data, _req->data_len, NULL);
-
-	//
-	// Получаем параметры запроса
-	//
-	const char* key = read_bytes (&req, read_u16 (&req));
-	u32 flags   = read_u32 (&req);
-	u32 exptime = read_u32 (&req);
-
-	//
-	// Ищем предыдущую версию объекта
-	//
-	struct tnt_object* oo = [self->m_index find:key];
-	if (!mc_o_missed (oo))
-		iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "NOT_STORED");
-
-	//
-	// Создаём новую
-	//
-	struct tnt_object* o = mc_o_new (key, exptime, flags, 1, tbuf_len (&req), req.ptr);
-
-	//
-	// Пишем запись в журнал и модифицируем кэш
-	//
-	memcached_addOrReplace (self, &oo, &o, 1);
-
-	struct iproto_retcode* reply = iproto_reply_small (_wbuf, _req, ERR_CODE_OK);
-	g_mc_stats.bytes_written += sizeof (*reply) + reply->data_len;
-}
-
-void
-memcached_replaceNoThrow (u16 _sid, const struct MC_Params* _params, struct netmsg_head* _wbuf)
-{
-	assert (_sid < MAX_SHARDS);
-	assert (_params);
-	assert (_wbuf);
-
-	//
-	// Получаем указатель на Memcached, соответствующий заданному шарду
-	//
-	Memcached* self = memcached_getSelfBySIDNoThrow (_sid);
-	if (!self)
-	{
-		MEMCACHED_ADD_IOV_LITERAL (_params->noreply, _wbuf, "NO_SHARD\r\n");
-		return;
-	}
-
-	//
-	// Копируем ключи из буфера, так как память будет модифицирована
-	//
-	int klen = keyslen (_params->keys) + 1;
-	char* keysp = palloc (fiber->pool, klen);
-	memcpy (keysp, _params->keys, klen);
-
-	//
-	// Значение ключа
-	//
-	const char* key = memcached_next_key (&keysp);
-
-	//
-	// Выполнение команды
-	//
-	struct tnt_object* oo = [self->m_index find:key];
-	if (mc_o_missed (oo))
-		MEMCACHED_ADD_IOV_LITERAL (_params->noreply, _wbuf, "NOT_STORED\r\n");
-	else
-		memcached_addOrReplaceOneNoThrowCommon (self, oo, key, _params, _wbuf);
-}
-
-/**
- * @brief Функция обработки REPLACE запроса к Memcached через IProto
- *
- * Принимает следующие обязательные параметры в запросе:
- *     * u16 klen;
- *     * u8  key[klen] {key[klen - 1] == '\0'}
- *     * u32 flags;
- *     * u32 exptime { 0 - без устаревания };
- *     * u8  value[до конца буфера].
- */
-static void
-memcached_replacep (struct netmsg_head* _wbuf, struct iproto* _req)
-{
-	assert (_wbuf);
-	assert (_req);
-
-	memcached_statsAddRead (sizeof (*_req) + _req->data_len);
-	Memcached* self = memcached_getSelf (_req);
-
-	//
-	// Буфер для разбора запроса
-	//
-	struct tbuf req = TBUF (_req->data, _req->data_len, NULL);
-
-	//
-	// Получаем параметры запроса
-	//
-	const char* key = read_bytes (&req, read_u16 (&req));
-	u32 flags   = read_u32 (&req);
-	u32 exptime = read_u32 (&req);
-
-	//
-	// Ищем предыдущую версию объекта
-	//
-	struct tnt_object* oo = [self->m_index find:key];
-	if (mc_o_missed (oo))
-		iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "NOT_STORED");
-
-	//
-	// Создаём новую
-	//
-	struct tnt_object* o = mc_o_new (key, exptime, flags, mc_o_get (oo)->version + 1, tbuf_len (&req), req.ptr);
-
-	//
-	// Пишем запись в журнал и модифицируем кэш
-	//
-	memcached_addOrReplace (self, &oo, &o, 1);
-
-	struct iproto_retcode* reply = iproto_reply_small (_wbuf, _req, ERR_CODE_OK);
-	g_mc_stats.bytes_written += sizeof (*reply) + reply->data_len;
-}
-
-void
-memcached_casNoThrow (u16 _sid, const struct MC_Params* _params, struct netmsg_head* _wbuf)
-{
-	assert (_sid < MAX_SHARDS);
-	assert (_params);
-	assert (_wbuf);
-
-	//
-	// Получаем указатель на Memcached, соответствующий заданному шарду
-	//
-	Memcached* self = memcached_getSelfBySIDNoThrow (_sid);
-	if (!self)
-	{
-		MEMCACHED_ADD_IOV_LITERAL (_params->noreply, _wbuf, "NO_SHARD\r\n");
-		return;
-	}
-
-	//
-	// Копируем ключи из буфера, так как память будет модифицирована
-	//
-	int klen = keyslen (_params->keys) + 1;
-	char* keysp = palloc (fiber->pool, klen);
-	memcpy (keysp, _params->keys, klen);
-
-	//
-	// Значение ключа
-	//
-	const char* key = memcached_next_key (&keysp);
-
-	//
-	// Выполнение команды
-	//
-	struct tnt_object* oo = [self->m_index find:key];
-	if (mc_o_missed (oo))
-		MEMCACHED_ADD_IOV_LITERAL (_params->noreply, _wbuf, "NOT_FOUND\r\n");
-	else if (mc_o_get (oo)->version != _params->value)
-		MEMCACHED_ADD_IOV_LITERAL (_params->noreply, _wbuf, "EXISTS\r\n");
-	else
-		memcached_addOrReplaceOneNoThrowCommon (self, oo, key, _params, _wbuf);
-}
-
-/**
- * @brief Функция обработки (C)heck (A)nd (S)et запроса к Memcached через IProto
- *
- * Принимает следующие обязательные параметры в запросе:
- *     * u16 klen;
- *     * u8  key[klen] {key[klen - 1] == '\0'}
- *     * u32 flags;
- *     * u32 exptime { 0 - без устаревания };
- *     * u64 vesion - версия для проверки;
- *     * u8  value[до конца буфера].
- */
-static void
-memcached_casp (struct netmsg_head* _wbuf, struct iproto* _req)
-{
-	assert (_wbuf);
-	assert (_req);
-
-	memcached_statsAddRead (sizeof (*_req) + _req->data_len);
-	Memcached* self = memcached_getSelf (_req);
-
-	//
-	// Буфер для разбора запроса
-	//
-	struct tbuf req = TBUF (_req->data, _req->data_len, NULL);
-
-	//
-	// Получаем параметры запроса
-	//
-	const char* key = read_bytes (&req, read_u16 (&req));
-	u32 flags   = read_u32 (&req);
-	u32 exptime = read_u32 (&req);
-	u64 version = read_u64 (&req);
-
-	//
-	// Ищем предыдущую версию объекта и проверяем условия замены
-	//
-	struct tnt_object* oo = [self->m_index find:key];
-	if (mc_o_missed (oo))
-		iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "NOT_FOUND");
-	if (mc_o_get (oo)->version != version)
-		iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "EXISTS");
-
-	//
-	// Создаём новую версию объекта
-	//
-	struct tnt_object* o = mc_o_new (key, exptime, flags, mc_o_get (oo)->version + 1, tbuf_len (&req), req.ptr);
-
-	//
-	// Пишем запись в журнал и модифицируем кэш
-	//
-	memcached_addOrReplace (self, &oo, &o, 1);
-
-	struct iproto_retcode* reply = iproto_reply_small (_wbuf, _req, ERR_CODE_OK);
-	g_mc_stats.bytes_written += sizeof (*reply) + reply->data_len;
-}
-
-void
-memcached_appendNoThrow (u16 _sid, const struct MC_Params* _params, struct netmsg_head* _wbuf, bool _back)
-{
-	assert (_sid < MAX_SHARDS);
-	assert (_params);
-	assert (_wbuf);
-
-	//
-	// Получаем указатель на Memcached, соответствующий заданному шарду
-	//
-	Memcached* self = memcached_getSelfBySIDNoThrow (_sid);
-	if (!self)
-	{
-		MEMCACHED_ADD_IOV_LITERAL (_params->noreply, _wbuf, "NO_SHARD\r\n");
-		return;
-	}
-
-	//
-	// Копируем ключи из буфера, так как память будет модифицирована
-	//
-	int klen = keyslen (_params->keys) + 1;
-	char* keysp = palloc (fiber->pool, klen);
-	memcpy (keysp, _params->keys, klen);
-
-	//
-	// Значение ключа
-	//
-	char* key = memcached_next_key (&keysp);
-
-	//
-	// Выполнение команды
-	//
-	struct tnt_object* oo = [self->m_index find:key];
-	if (mc_o_missed (oo))
-	{
-		MEMCACHED_ADD_IOV_LITERAL (_params->noreply, _wbuf, "NOT_STORED\r\n");
-	}
-	else
-	{
-		struct MC_Object* m = mc_o_get (oo);
-		struct tbuf       b = TBUF (NULL, 0, fiber->pool);
-
-		if (_back)
-		{
-			tbuf_append (&b, mc_o_val (m), m->vlen);
-			tbuf_append (&b, _params->data, _params->bytes);
-		}
-		else
-		{
-			tbuf_append (&b, _params->data, _params->bytes);
-			tbuf_append (&b, mc_o_val (m), m->vlen);
-		}
-
-		//
-		// Новые данные команды
-		//
-		struct MC_Params new_params = *_params;
-		new_params.bytes += m->vlen;
-		new_params.data   = (char*)b.ptr;
-
-		memcached_addOrReplaceOneNoThrowCommon (self, oo, key, &new_params, _wbuf);
-	}
-}
-
-/**
- * @brief Обобщённая реализация IProto запросов APPEND/PREPEND
- */
-static void
-memcached_append (struct netmsg_head* _wbuf, struct iproto* _req, bool _back)
-{
-	assert (_wbuf);
-	assert (_req);
-	Memcached* self = memcached_getSelf (_req);
-
-	//
-	// Буфер для разбора запроса
-	//
-	struct tbuf req = TBUF (_req->data, _req->data_len, NULL);
-
-	//
-	// Получаем параметры запроса
-	//
-	const char* key = read_bytes (&req, read_u16 (&req));
-	u32 flags   = read_u32 (&req);
-	u32 exptime = read_u32 (&req);
-
-	//
-	// Ищем предыдущую версию объекта
-	//
-	struct tnt_object* oo = [self->m_index find:key];
-	if (mc_o_missed (oo))
-		iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "NOT_STORED");
-
-	//
-	// Получаем предыдущую версию и создаём буфер для формирования
-	// нового значения из значения предыдущей версии и нового
-	// значения
-	//
-	struct MC_Object* m = mc_o_get (oo);
-	struct tbuf       b = TBUF (NULL, 0, fiber->pool);
-	tbuf_ensure (&b, m->vlen + tbuf_len (&req));
-
-	//
-	// Компонуем новое значение в зависимости от флага
-	//
-	if (_back)
-	{
-		tbuf_append (&b, mc_o_val (m), m->vlen);
-		tbuf_append (&b, req.ptr, tbuf_len (&req));
-	}
-	else
-	{
-		tbuf_append (&b, req.ptr, tbuf_len (&req));
-		tbuf_append (&b, mc_o_val (m), m->vlen);
-	}
-
-	//
-	// Создаём новую версию объекта
-	//
-	struct tnt_object* o = mc_o_new (key, exptime, flags, mc_o_get (oo)->version + 1, tbuf_len (&b), b.ptr);
-
-	//
-	// Пишем запись в журнал и модифицируем кэш
-	//
-	memcached_addOrReplace (self, &oo, &o, 1);
-
-	struct iproto_retcode* reply = iproto_reply_small (_wbuf, _req, ERR_CODE_OK);
-	g_mc_stats.bytes_written += sizeof (*reply) + reply->data_len;
-}
-
-/**
- * @brief Функция обработки APPEND запроса к Memcached через IProto
- *
- * Принимает следующие обязательные параметры в запросе:
- *     * u16 klen;
- *     * u8  key[klen] {key[klen - 1] == '\0'}
- *     * u32 flags;
- *     * u32 exptime { 0 - без устаревания };
- *     * u8  value[до конца буфера].
- */
-static void
-memcached_appendp (struct netmsg_head* _wbuf, struct iproto* _req)
-{
-	assert (_wbuf);
-	assert (_req);
-
-	memcached_statsAddRead (sizeof (*_req) + _req->data_len);
-	memcached_append (_wbuf, _req, true);
-}
-
-/**
- * @brief Функция обработки PREPEND запроса к Memcached через IProto
- *
- * Принимает следующие обязательные параметры в запросе:
- *     * u16 klen;
- *     * u8  key[klen] {key[klen - 1] == '\0'}
- *     * u32 flags;
- *     * u32 exptime { 0 - без устаревания };
- *     * u8  value[до конца буфера].
- */
-static void
-memcached_prependp (struct netmsg_head* _wbuf, struct iproto* _req)
-{
-	assert (_wbuf);
-	assert (_req);
-
-	memcached_statsAddRead (sizeof (*_req) + _req->data_len);
-	memcached_append (_wbuf, _req, false);
-}
-
-void
-memcached_incNoThrow (u16 _sid, const struct MC_Params* _params, struct netmsg_head* _wbuf, int _sign)
-{
-	assert (_sid < MAX_SHARDS);
-	assert (_params);
-	assert (_wbuf);
-
-	//
-	// Получаем указатель на Memcached, соответствующий заданному шарду
-	//
-	Memcached* self = memcached_getSelfBySIDNoThrow (_sid);
-	if (!self)
-	{
-		MEMCACHED_ADD_IOV_LITERAL (_params->noreply, _wbuf, "NO_SHARD\r\n");
-		return;
-	}
-
-	//
-	// Копируем ключи из буфера, так как память будет модифицирована
-	//
-	int klen = keyslen (_params->keys) + 1;
-	char* keysp = palloc (fiber->pool, klen);
-	memcpy (keysp, _params->keys, klen);
-
-	//
-	// Значение ключа
-	//
-	const char* key = memcached_next_key (&keysp);
-
-	//
-	// Выполнение команды
-	//
-	struct tnt_object* oo = [self->m_index find:key];
-	if (mc_o_missed (oo))
-	{
-		MEMCACHED_ADD_IOV_LITERAL (_params->noreply, _wbuf, "NOT_FOUND\r\n");
-	}
-	else
-	{
-		struct MC_Object* m = mc_o_get (oo);
-		if (memcached_is_numeric (mc_o_val (m), m->vlen))
-		{
-			u64 value = memcached_natoq (mc_o_val (m), mc_o_val (m) + m->vlen);
-			if (_sign > 0)
-			{
-				value += _params->value;
-			}
-			else
-			{
-				if (_params->value > value)
-					value = 0;
-				else
-					value -= _params->value;
-			}
-
-			struct tbuf b = TBUF (NULL, 0, fiber->pool);
-			tbuf_printf (&b, "%"PRIu64, value);
-
-			if (memcached_addOrReplaceOneNoThrow (self, oo, key, m->exptime, m->flags, tbuf_len (&b), b.ptr))
-			{
-				if (!_params->noreply)
-				{
-					net_add_iov (_wbuf, b.ptr, tbuf_len (&b));
-					MEMCACHED_ADD_IOV_LITERAL (_params->noreply, _wbuf, "\r\n");
-				}
-			}
-			else
-			{
-				MEMCACHED_ADD_IOV_LITERAL (_params->noreply, _wbuf, "SERVER_ERROR\r\n");
-			}
-		}
-		else
-		{
-			MEMCACHED_ADD_IOV_LITERAL (_params->noreply, _wbuf, "CLIENT_ERROR cannot increment or decrement non-numeric value\r\n");
-		}
-	}
-}
-
-/**
- * @brief Обобщённая реализация IProto запросов INCR/DECR
- *
- * Поскольку мы должны поддерживать совместимость с протоколом
- * Memcached, то предполагаем, что все значения хранятся в виде
- * строк.
- */
-static void
-memcached_inc (struct netmsg_head* _wbuf, struct iproto* _req, int _sign)
-{
-	assert (_wbuf);
-	assert (_req);
-
-	Memcached* self = memcached_getSelf (_req);
-
-	//
-	// Буфер для разбора запроса
-	//
-	struct tbuf req = TBUF (_req->data, _req->data_len, NULL);
-
-	//
-	// Получаем параметры запроса
-	//
-	const char* key = read_bytes (&req, read_u16 (&req));
-	u64 diff = read_u64 (&req);
-
-	//
-	// Ищем предыдущую версию объекта
-	//
-	struct tnt_object* oo = [self->m_index find:key];
-	if (mc_o_missed (oo))
-		iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "NOT_STORED");
-
-	//
-	// Проверяем, что объект имеет числовое значение
-	//
-	struct MC_Object* m = mc_o_get (oo);
-	if (!memcached_is_numeric (mc_o_val (m), m->vlen))
-		iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "CLIENT_ERROR cannot increment or decrement non-numeric value");
-
-	//
-	// Меняем значение в соответствии с параметрами
-	//
-	u64 value = memcached_natoq (mc_o_val (m), mc_o_val (m) + m->vlen);
-	if (_sign > 0)
-	{
-		value += diff;
-	}
-	else
-	{
-		if (diff > value)
-			value = 0;
-		else
-			value -= diff;
-	}
-
-	//
-	// Преобразуем новое значение обратно в строку
-	//
-	struct tbuf b = TBUF (NULL, 0, fiber->pool);
-	tbuf_printf (&b, "%"PRIu64, value);
-
-	//
-	// Новая версия объекта
-	//
-	struct tnt_object* o = mc_o_new (key, m->exptime, m->flags, mc_o_get (oo)->version + 1, tbuf_len (&b), b.ptr);
-
-	//
-	// Пишем запись в журнал и модифицируем кэш
-	//
-	memcached_addOrReplace (self, &oo, &o, 1);
-
-	//
-	// В качестве ответа помимо кода возвращаем новое значение в
-	// виде строки
-	//
-	struct iproto_retcode* reply = iproto_reply (_wbuf, _req, ERR_CODE_OK);
-	net_add_iov (_wbuf, b.ptr, tbuf_len (&b));
-	iproto_reply_fixup (_wbuf, reply);
-	g_mc_stats.bytes_written += sizeof (*reply) + reply->data_len;
-}
-
-/**
- * @brief Функция обработки INCR запроса к Memcached через IProto
- *
- * Принимает следующие обязательные параметры в запросе:
- *     * u16 klen;
- *     * u8  key[klen] {key[klen - 1] == '\0'}
- *     * u64 value - изменение значения.
- *
- * @return новое значение в виде строки.
- */
-static void
-memcached_incrp (struct netmsg_head* _wbuf, struct iproto* _req)
-{
-	assert (_wbuf);
-	assert (_req);
-
-	memcached_statsAddRead (sizeof (*_req) + _req->data_len);
-	memcached_inc (_wbuf, _req, 1);
-}
-
-/**
- * @brief Функция обработки DECR запроса к Memcached через IProto
- *
- * Принимает следующие обязательные параметры в запросе:
- *     * u16 klen;
- *     * u8  key[klen] {key[klen - 1] == '\0'}
- *     * u64 value - изменение значения.
- *
- * @return новое значение в виде строки.
- */
-static void
-memcached_decrp (struct netmsg_head* _wbuf, struct iproto* _req)
-{
-	assert (_wbuf);
-	assert (_req);
-
-	memcached_statsAddRead (sizeof (*_req) + _req->data_len);
-	memcached_inc (_wbuf, _req, -1);
-}
-
-/**
- * @brief Команда TOUCH без отправки ответа в случае успешного выполнения
- *        операции для протокола Memcached
- */
-static int
-memcached_touchNoThrow_noreply (Memcached* _self, const struct MC_Params* _params, struct netmsg_head* _wbuf)
-{
-	assert (_self);
-	assert (_params);
-	assert (_wbuf);
-
-	//
-	// Буфер для хранения указателей на предыдущие версии объектов. Сразу
-	// резервируем место под 10 указателей
-	//
-	struct tbuf bold = TBUF (NULL, 0, fiber->pool);
-	tbuf_ensure (&bold, sizeof (struct tnt_object*)*10);
-
-	//
-	// Копируем ключи из буфера, так как память будет модифицирована
-	//
-	int klen = keyslen (_params->keys) + 1;
-	char keys[klen];
-	memcpy (keys, _params->keys, klen);
-	char* keysp = keys;
-
-	//
-	// Находим объекты для всех заданных ключей
-	//
-	const char* key = NULL;
-	while ((key = memcached_next_key (&keysp)))
-	{
-		struct tnt_object* oo = [_self->m_index find:key];
-		if (mc_o_missed (oo))
-		{
-			MEMCACHED_ADD_IOV_LITERAL (_params->noreply, _wbuf, "NOT_FOUND\r\n");
-			return -1;
-		}
-
-		//
-		// Пишем в буфер указатель на объект
-		//
-		tbuf_append (&bold, &oo, sizeof (oo));
-	}
-
-	@try
-	{
-		//
-		// Буфер для хранения указателей на новые версии объектов. Сразу
-		// резервируем место под 10 указателей
-		//
-		struct tbuf bnew = TBUF (NULL, 0, fiber->pool);
-		tbuf_ensure (&bnew, sizeof (struct tnt_object*)*10);
-
-		//
-		// Заполняем буфер с новыми версиями объектов копиями старых с новым
-		// значением exptime
-		//
-		for (struct tnt_object** oo = bold.ptr; oo < (struct tnt_object**)bold.end; ++oo)
-		{
-			struct MC_Object*  m = mc_o_get (*oo);
-			struct tnt_object* o = mc_o_new (mc_o_key (m), m->exptime, m->flags, m->version + 1, m->vlen, mc_o_val (m));
-
-			tbuf_append (&bnew, &o, sizeof (o));
-		}
-
-		memcached_addOrReplace (_self, bold.ptr, bnew.ptr, tbuf_len (&bnew)/sizeof (struct tnt_object*));
-		return 0;
-	}
-	@catch (IProtoError* e)
-	{
-		say_warn ("%s, got exception [%"PRIu16":%s] %s", __func__, e->code, errcode_desc (e->code), e->reason);
-		[e release];
-
-		MEMCACHED_ADD_IOV_LITERAL (_params->noreply, _wbuf, "SERVER_ERROR\r\n");
-	}
-
-	return -1;
-}
-
-void
-memcached_touchNoThrow (u16 _sid, const struct MC_Params* _params, struct netmsg_head* _wbuf)
-{
-	assert (_sid < MAX_SHARDS);
-	assert (_params);
-	assert (_wbuf);
-
-	//
-	// Получаем указатель на Memcached, соответствующий заданному шарду
-	//
-	Memcached* self = memcached_getSelfBySIDNoThrow (_sid);
-	if (!self)
-	{
-		MEMCACHED_ADD_IOV_LITERAL (_params->noreply, _wbuf, "NO_SHARD\r\n");
-		return;
-	}
-
-	//
-	// Выполнение команды
-	//
-	if (memcached_touchNoThrow_noreply (self, _params, _wbuf) == 0)
-		MEMCACHED_ADD_IOV_LITERAL (_params->noreply, _wbuf, "STORED\r\n");
-}
-
-/**
- * @brief Команда TOUCH без отправки ответа в случае успешного выполнения
- *        операции для протокола IProto
- */
-static void
-memcached_touchp_noreply (struct iproto* _req)
-{
-	assert (_req);
-	Memcached* self = memcached_getSelf (_req);
-
-	//
-	// Буфер для разбора запроса
-	//
-	struct tbuf req = TBUF (_req->data, _req->data_len, NULL);
-
-	//
-	// Буфер для хранения указателей на предыдущие версии объектов. Сразу
-	// резервируем место под 10 указателей
-	//
-	struct tbuf bold = TBUF (NULL, 0, fiber->pool);
-	tbuf_ensure (&bold, sizeof (struct tnt_object*)*10);
-	//
-	// Преобразуем список ключей в список объектов
-	//
-	while (tbuf_len (&req) > 0)
-	{
-		const char* key = read_bytes (&req, read_u16 (&req));
-
-		struct tnt_object* oo = [self->m_index find:key];
-		if (mc_o_missed (oo))
-			iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "NOT_FOUND");
-
-		//
-		// Пишем в буфер указатель на объект
-		//
-		tbuf_append (&bold, &oo, sizeof (oo));
-	}
-
-	//
-	// Буфер для хранения указателей на новые версии объектов. Сразу
-	// резервируем место под 10 указателей
-	//
-	struct tbuf bnew = TBUF (NULL, 0, fiber->pool);
-	tbuf_ensure (&bnew, sizeof (struct tnt_object*)*10);
-	//
-	// Заполняем буфер с новыми версиями объектов копиями старых с новым
-	// значением exptime
-	//
-	for (struct tnt_object** oo = bold.ptr; oo < (struct tnt_object**)bold.end; ++oo)
-	{
-		struct MC_Object*  m = mc_o_get (*oo);
-		struct tnt_object* o = mc_o_new (mc_o_key (m), m->exptime, m->flags, m->version + 1, m->vlen, mc_o_val (m));
-
-		tbuf_append (&bnew, &o, sizeof (o));
-	}
-
-	//
-	// Модифицируем кэш
-	//
-	memcached_addOrReplace (self, bold.ptr, bnew.ptr, tbuf_len (&bnew)/sizeof (struct tnt_object*));
-}
-
-/**
- * @brief Функция обработки TOUCH запроса к Memcached через IProto
- *
- * Принимает следующие обязательные параметры в запросе:
- *     * u16 klen;
- *     * u8 key[klen] {key[klen - 1] == '\0'}
- *     * u32 exptime { 0 - без устаревания }.
- */
-static void
-memcached_touchp (struct netmsg_head* _wbuf, struct iproto* _req)
-{
-	assert (_wbuf);
-	assert (_req);
-
-	memcached_statsAddRead (sizeof (*_req) + _req->data_len);
-	memcached_touchp_noreply (_req);
-
-	struct iproto_retcode* reply = iproto_reply_small (_wbuf, _req, ERR_CODE_OK);
-	g_mc_stats.bytes_written += sizeof (*reply) + reply->data_len;
-}
-
-void
-memcached_delNoThrow (u16 _sid, const struct MC_Params* _params, struct netmsg_head* _wbuf)
-{
-	assert (_sid < MAX_SHARDS);
-	assert (_params);
-	assert (_wbuf);
-
-	//
-	// Получаем указатель на Memcached, соответствующий заданному шарду
-	//
-	Memcached* self = memcached_getSelfBySIDNoThrow (_sid);
-	if (!self)
-	{
-		MEMCACHED_ADD_IOV_LITERAL (_params->noreply, _wbuf, "NO_SHARD\r\n");
-		return;
-	}
-
-	//
-	// Буфер для хранения указателей на удаляемые объекты. Сразу
-	// резервируем место под 10 указателей
-	//
-	struct tbuf b = TBUF (NULL, 0, fiber->pool);
-	tbuf_ensure (&b, sizeof (struct tnt_object*)*10);
-
-	//
-	// Копируем ключи из буфера, так как память будет модифицирована
-	//
-	int klen = keyslen (_params->keys) + 1;
-	char* keysp = palloc (fiber->pool, klen);
-	memcpy (keysp, _params->keys, klen);
-
-	//
-	// Находим объекты для всех заданных ключей
-	//
-	const char* key = NULL;
-	while ((key = memcached_next_key (&keysp)))
-	{
-		struct tnt_object* oo = [self->m_index find:key];
-		if (mc_o_missed (oo))
-		{
-			MEMCACHED_ADD_IOV_LITERAL (_params->noreply, _wbuf, "NOT_FOUND\r\n");
-			return;
-		}
-
-		//
-		// Пишем в буфер указатель на объект
-		//
-		tbuf_append (&b, &oo, sizeof (oo));
-	}
-
-	//
-	// Выполнение команды
-	//
-	if (memcached_eraseNoThrow (self, b.ptr, tbuf_len (&b)/sizeof (struct tnt_object*)) > 0)
-		MEMCACHED_ADD_IOV_LITERAL (_params->noreply, _wbuf, "DELETED\r\n");
-	else
-		MEMCACHED_ADD_IOV_LITERAL (_params->noreply, _wbuf, "SERVER_ERROR\r\n");
-}
-
-/**
- * @brief Функция обработки DELETE запроса к Memcached через IProto
- *
- * Принимает следующие обязательные параметры в запросе:
- *     * u16 klen;
- *     * u8  key[klen] {key[klen - 1] == '\0'};
- *     * ...
- */
-static void
-memcached_delp (struct netmsg_head* _wbuf, struct iproto* _req)
-{
-	assert (_wbuf);
-	assert (_req);
-
-	memcached_statsAddRead (sizeof (*_req) + _req->data_len);
-	Memcached* self = memcached_getSelf (_req);
-
-	//
-	// Буфер для разбора запроса
-	//
-	struct tbuf req = TBUF (_req->data, _req->data_len, NULL);
-
-	//
-	// Буфер для хранения указателей на удаляемые объекты. Сразу
-	// резервируем место под 10 указателей
-	//
-	struct tbuf b = TBUF (NULL, 0, fiber->pool);
-	tbuf_ensure (&b, sizeof (struct tnt_object*)*10);
-
-	//
-	// Преобразуем список ключей в список объектов
-	//
-	while (tbuf_len (&b) > 0)
-	{
-		const char* key = read_bytes (&req, read_u16 (&req));
-
-		struct tnt_object* oo = [self->m_index find:key];
-		if (mc_o_missed (oo))
-			iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "NOT_FOUND");
-
-		//
-		// Пишем в буфер указатель на объект
-		//
-		tbuf_append (&b, &oo, sizeof (oo));
-	}
-
-	memcached_erase (self, b.ptr, tbuf_len (&b)/sizeof (struct tnt_object*));
-
-	struct iproto_retcode* reply = iproto_reply_small (_wbuf, _req, ERR_CODE_OK);
-	g_mc_stats.bytes_written += sizeof (*reply) + reply->data_len;
-}
-
-void
-memcached_getNoThrow (u16 _sid, const struct MC_Params* _params, struct netmsg_head* _wbuf, bool _show_cas)
-{
-	assert (_sid < MAX_SHARDS);
-	assert (_params);
-	assert (_wbuf);
-
-	//
-	// Получаем указатель на Memcached, соответствующий заданному шарду
-	//
-	Memcached* self = memcached_getSelfBySIDNoThrow (_sid);
-	if (!self)
-	{
-		MEMCACHED_ADD_IOV_LITERAL (_params->noreply, _wbuf, "NO_SHARD\r\n");
-		return;
-	}
-
-	++g_mc_stats.cmd_get;
-
-	//
-	// Копируем ключи из буфера, так как память будет модифицирована
-	//
-	int klen = keyslen (_params->keys) + 1;
-	char* keysp = palloc (fiber->pool, klen);
-	memcpy (keysp, _params->keys, klen);
-
-	//
-	// Выполнение команды для каждого ключа
-	//
-	const char* key = NULL;
-	while ((key = memcached_next_key (&keysp)))
-	{
-		struct tnt_object* o = [self->m_index find:key];
-		if (mc_o_missed (o))
-		{
-			++g_mc_stats.get_misses;
-			continue;
-		}
-
-		++g_mc_stats.get_hits;
-		struct MC_Object* m = mc_o_get (o);
-		const char* suffix = mc_o_sfx (m);
-		const char* value  = mc_o_val (m);
-
-		if (_show_cas)
-		{
-			struct tbuf b = TBUF (NULL, 0, fiber->pool);
-			tbuf_printf (&b, "VALUE %s%.*s %"PRIu64"\r\n", key, m->slen, mc_o_sfx (m), m->version);
-			net_add_iov (_wbuf, b.ptr, tbuf_len (&b));
-		}
-		else
-		{
-			MEMCACHED_ADD_IOV_LITERAL (_params->noreply, _wbuf, "VALUE ");
-			net_add_iov (_wbuf, key, m->klen - 1);
-			net_add_iov (_wbuf, suffix, m->slen);
-			net_add_iov (_wbuf, "\r\n", 2);
-		}
-
-		//
-		// Здесь будет захвачена ссылка на объект, которая будет отпущена,
-		// когда вывод данных будет завершён
-		//
-		net_add_obj_iov (_wbuf, o, value, m->vlen);
-		MEMCACHED_ADD_IOV_LITERAL (_params->noreply, _wbuf, "\r\n");
-	}
-
-	MEMCACHED_ADD_IOV_LITERAL (_params->noreply, _wbuf, "END\r\n");
-}
-
-/**
- * @brief Функция обработки GETS запроса к Memcached через IProto
- *
- * Принимает следующие обязательные параметры в запросе:
- *     * u16 klen;
- *     * u8  key[klen] {key[klen - 1] == '\0'};
- *     * ...
- *
- * @return список объектов в виде:
- *     * u16 klen;
- *     * u8  key[klen] {key[klen - 1] == '\0'};
- *     * u32 flags;
- *     * u32 exptime;
- *     * u64 version;
- *     * u32 vlen;
- *     * u8  value[vlen];
- *     * ...
- */
-static void
-memcached_getsp (struct netmsg_head* _wbuf, struct iproto* _req)
-{
-	assert (_wbuf);
-	assert (_req);
-
-	memcached_statsAddRead (sizeof (*_req) + _req->data_len);
-	Memcached* self = memcached_getSelf (_req);
-
-	++g_mc_stats.cmd_get;
-
-	//
-	// Сразу распределяем ответ. Далее в данной процедуре исключения
-	// не выбрасываются
-	//
-	struct iproto_retcode* reply = iproto_reply (_wbuf, _req, ERR_CODE_OK);
-
-	//
-	// Буфер для разбора запроса
-	//
-	struct tbuf req = TBUF (_req->data, _req->data_len, NULL);
-	while (tbuf_len (&req) > 0)
-	{
-		const char* key = read_bytes (&req, read_u16 (&req));
-		struct tnt_object* o = [self->m_index find:key];
-		if (mc_o_missed (o))
-		{
-			++g_mc_stats.get_misses;
-			continue;
-		}
-
-		++g_mc_stats.get_hits;
-		struct MC_Object* m = mc_o_get (o);
-		const char* value  = mc_o_val (m);
-
-		{
-			struct tbuf bhead = TBUF (NULL, 0, fiber->pool);
-			write_u16 (&bhead, m->klen);
-			tbuf_append (&bhead, mc_o_key (m), m->klen);
-			write_u32 (&bhead, m->flags);
-			write_u32 (&bhead, m->exptime);
-			write_u64 (&bhead, m->version);
-			write_u32 (&bhead, m->vlen);
-
-			net_add_iov (_wbuf, bhead.ptr, tbuf_len (&bhead));
-		}
-
-		//
-		// Здесь будет захвачена ссылка на объект, которая будет отпущена,
-		// когда вывод данных будет завершён
-		//
-		net_add_obj_iov (_wbuf, o, value, m->vlen);
-	}
-
-	iproto_reply_fixup (_wbuf, reply);
-	g_mc_stats.bytes_written += sizeof (*reply) + reply->data_len;
-}
-
-void
-memcached_gatNoThrow (u16 _sid, const struct MC_Params* _params, struct netmsg_head* _wbuf, bool _show_cas)
-{
-	assert (_sid < MAX_SHARDS);
-	assert (_params);
-	assert (_wbuf);
-
-	//
-	// Получаем указатель на Memcached, соответствующий заданному шарду
-	//
-	Memcached* self = memcached_getSelfBySIDNoThrow (_sid);
-	if (!self)
-	{
-		MEMCACHED_ADD_IOV_LITERAL (_params->noreply, _wbuf, "NO_SHARD\r\n");
-		return;
-	}
-
-	if (memcached_touchNoThrow_noreply (self, _params, _wbuf) == 0)
-		memcached_getNoThrow (_sid, _params, _wbuf, _show_cas);
-}
-
-/**
- * @brief Реализация команды GATS для протокола IProto
- *
- * Принимает следующие обязательные параметры в запросе:
- *     * u16 klen;
- *     * u8  key[klen] {key[klen - 1] == '\0'};
- *     * ...
- *
- * @return список объектов в виде:
- *     * u16 klen;
- *     * u8 key[klen] {key[klen - 1] == '\0'};
- *     * u32 flags;
- *     * u32 exptime;
- *     * u64 version;
- *     * u32 vlen;
- *     * u8 value[vlen];
- *     * ...
- */
-static void
-memcached_gatsp (struct netmsg_head* _wbuf, struct iproto* _req)
-{
-	assert (_wbuf);
-	assert (_req);
-
-	memcached_touchp_noreply (_req);
-	memcached_getsp (_wbuf, _req);
-}
-
-void
-memcached_flushAllNoThrow (u16 _sid, const struct MC_Params* _params, struct netmsg_head* _wbuf)
-{
-	assert (_sid < MAX_SHARDS);
-	assert (_params);
-	assert (_wbuf);
-
-	//
-	// Получаем указатель на Memcached, соответствующий заданному шарду
-	//
-	Memcached* self = memcached_getSelfBySIDNoThrow (_sid);
-	if (!self)
-	{
-		MEMCACHED_ADD_IOV_LITERAL (_params->noreply, _wbuf, "NO_SHARD\r\n");
-		return;
-	}
-
-	@try
-	{
-		memcached_flushAll (self, _params->delay);
-		MEMCACHED_ADD_IOV_LITERAL (_params->noreply, _wbuf, "OK\r\n");
-	}
-	@catch (IProtoError* e)
-	{
-		say_warn ("%s, got exception [%"PRIu16":%s] %s", __func__, e->code, errcode_desc (e->code), e->reason);
-		[e release];
-
-		MEMCACHED_ADD_IOV_LITERAL (_params->noreply, _wbuf, "SERVER_ERROR\r\n");
-	}
-}
-
-/**
- * @brief Реализация команды FLUSH_ALL для протокола IProto
+ * @brief @ iproto обработчик команды FLUSH_ALL
  *
  * Принимает следующие обязательные параметры в запросе:
  *     * i32 delay - задержка в секундах до реального сброса exptime всех
  *                   объектов
  */
 static void
-memcached_flushAllp (struct netmsg_head* _wbuf, struct iproto* _req)
+memcached_flushAll_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 {
 	assert (_wbuf);
 	assert (_req);
 
+	//
+	// Статистика по полученным данным
+	//
 	memcached_statsAddRead (sizeof (*_req) + _req->data_len);
-	Memcached* self = memcached_getSelf (_req);
 
 	//
-	// Буфер для разбора запроса
+	// Поскольку реализация не выбросывает исключение, а передаёт код
+	// выполнения операции в виде строки, то сразу создаём в выходном
+	// буфере ответ
 	//
-	struct tbuf req = TBUF (_req->data, _req->data_len, NULL);
-	i32 delay = read_i32 (&req);
+	struct iproto_retcode* reply = iproto_reply (_wbuf, _req, ERR_CODE_OK);
+
+	@try
+	{
+		//
+		// Разбираем запрос
+		//
+		struct tbuf req = TBUF (_req->data, _req->data_len, NULL);
+		i32 delay = read_i32 (&req);
+
+		//
+		// Выполняем команду, которая добавит свой результат в
+		// выходной буфер
+		//
+		memcached_flushAll_do (_req->shard_id, delay, false, _wbuf);
+	}
+	MC_CATCH_SAY_AND_RELEASE_ERROR (false, g_SERVER_ERROR, _wbuf)
 
 	//
-	// Запускаем сброс всех exptime для всех объектов с заданной
-	// задержкой
+	// Пересчитываем размер ответа
 	//
-	memcached_flushAll (self, delay);
+	iproto_reply_fixup (_wbuf, reply);
 
-	struct iproto_retcode* reply = iproto_reply_small (_wbuf, _req, ERR_CODE_OK);
-	g_mc_stats.bytes_written += sizeof (*reply) + reply->data_len;
+	//
+	// Статистика по отправленным данным
+	//
+	memcached_statsAddWritted (sizeof (*reply) + reply->data_len);
 }
 
 void
-memcached_stats (u16 _sid, const struct MC_Params* _params, struct netmsg_head* _wbuf)
+memcached_flushAll (u16 _sid, struct MC_Params* _params, struct netmsg_head* _wbuf)
 {
-	assert (_sid < MAX_SHARDS);
 	assert (_params);
 	assert (_wbuf);
-	(void)_params;
 
+	@try
+	{
+		//
+		// Локальный шард
+		//
+		id<Shard> shard = rcvr_shard (_sid);
+		//
+		// Соединение с лидером
+		//
+		struct iproto_egress* proxy = rcvr_proxy (_sid);
+
+		//
+		// Если данный инстанс является лидером шарда, то выполняем
+		// команду локально
+		//
+		if (shard && ([shard role] == SHARD_ROLE_LEADER))
+		{
+			memcached_flushAll_do (_sid, _params->delay, _params->noreply, _wbuf);
+		}
+		//
+		// Иначе если задано соединение с лидером
+		//
+		else if (proxy)
+		{
+			//
+			// Формируем @a iproto запрос
+			//
+			struct iproto msg = {MC_REQUEST_FLUSH_ALL, _sid, 0, 0};
+			struct iovec data[] =
+				{
+					{&_params->delay, sizeof (_params->delay)}
+				};
+
+			//
+			// Отправляем запрос с ожиданием ответа
+			//
+			struct iproto_retcode* reply = (struct iproto_retcode*)iproto_sync_send (proxy, &msg, data, nelem (data));
+			MC_IPROTO_REPLY_CHECK (reply);
+
+			//
+			// Отдаём клиенту результат, который прислал сервер
+			//
+			MC_ADD_IOV_FROM_REPLY (_params->noreply, reply, _wbuf);
+		}
+		//
+		// Иначе выполнить команду невозможно
+		//
+		else
+		{
+			MC_ADD_IOV_LITERAL (_params->noreply, g_SERVER_ERROR, _wbuf);
+		}
+	}
+	MC_CATCH_SAY_AND_RELEASE_ERROR (_params->noreply, g_SERVER_ERROR, _wbuf)
+}
+
+/**
+ * @brief Общая реализация команды STATS
+ */
+static void
+memcached_stats_do (u16 _sid, struct netmsg_head* _wbuf)
+{
 	//
 	// Получаем указатель на Memcached, соответствующий заданному шарду
 	//
-	Memcached* self = memcached_getSelfBySIDNoThrow (_sid);
-	if (!self)
-	{
-		MEMCACHED_ADD_IOV_LITERAL (_params->noreply, _wbuf, "NO_SHARD\r\n");
-		return;
-	}
+	Memcached* self = memcached_getSelfByID (_sid);
 
 	u64 bytes_used, items;
-	struct tbuf* out = tbuf_alloc (_wbuf->ctx->pool);
-
 	slab_total_stat (&bytes_used, &items);
 
-	tbuf_printf (out, "STAT config %s\r\n", cfgFileName ());
-	tbuf_printf (out, "STAT pid %"PRIu32"\r\n", (u32)getpid ());
-	tbuf_printf (out, "STAT uptime %"PRIu32"\r\n", (u32)tnt_uptime ());
-	tbuf_printf (out, "STAT time %"PRIu32"\r\n", (u32)ev_now ());
-	tbuf_printf (out, "STAT version %s\r\n", octopus_version ());
-	tbuf_printf (out, "STAT pointer_size %zu\r\n", sizeof (void*)*8/*bits*/);
-	tbuf_printf (out, "STAT curr_items %"PRIu64"\r\n", items);
-	tbuf_printf (out, "STAT bytes %"PRIu64"\r\n", bytes_used);
-	tbuf_printf (out, "STAT curr_connections %"PRIu32"\r\n", g_mc_stats.curr_connections);
-	tbuf_printf (out, "STAT total_connections %"PRIu32"\r\n", g_mc_stats.total_connections);
-	tbuf_printf (out, "STAT connection_structures %"PRIu32"\r\n", g_mc_stats.curr_connections); /* lie a bit */
-	tbuf_printf (out, "STAT cmd_get %"PRIu64"\r\n", g_mc_stats.cmd_get);
-	tbuf_printf (out, "STAT cmd_set %"PRIu64"\r\n", g_mc_stats.cmd_set);
-	tbuf_printf (out, "STAT get_hits %"PRIu64"\r\n", g_mc_stats.get_hits);
-	tbuf_printf (out, "STAT get_misses %"PRIu64"\r\n", g_mc_stats.get_misses);
-	tbuf_printf (out, "STAT evictions %"PRIu64"\r\n", g_mc_stats.evictions);
-	tbuf_printf (out, "STAT bytes_read %"PRIu64"\r\n", g_mc_stats.bytes_read);
-	tbuf_printf (out, "STAT bytes_written %"PRIu64"\r\n", g_mc_stats.bytes_written);
-	tbuf_printf (out, "STAT limit_maxbytes %"PRIu64"\r\n", (u64)(cfg.slab_alloc_arena * (1 << 30)));
-	tbuf_printf (out, "STAT memcached_size %"PRIu32"\r\n", [self->m_index size]);
-	tbuf_printf (out, "STAT memcached_slots %"PRIu32"\r\n", [self->m_index slots]);
-	tbuf_printf (out, "STAT threads 1\r\n");
-	tbuf_printf (out, "END\r\n");
+	struct tbuf out = TBUF (NULL, 0, fiber->pool);
+	tbuf_printf (&out, "STAT config %s\r\n", cfgFileName ());
+	tbuf_printf (&out, "STAT pid %"PRIu32"\r\n", (u32)getpid ());
+	tbuf_printf (&out, "STAT uptime %"PRIu32"\r\n", (u32)tnt_uptime ());
+	tbuf_printf (&out, "STAT time %"PRIu32"\r\n", (u32)ev_now ());
+	tbuf_printf (&out, "STAT version %s\r\n", octopus_version ());
+	tbuf_printf (&out, "STAT pointer_size %zu\r\n", sizeof (void*)*8/*bits*/);
+	tbuf_printf (&out, "STAT curr_items %"PRIu64"\r\n", items);
+	tbuf_printf (&out, "STAT bytes %"PRIu64"\r\n", bytes_used);
+	tbuf_printf (&out, "STAT curr_connections %"PRIu32"\r\n", g_mc_stats.curr_connections);
+	tbuf_printf (&out, "STAT total_connections %"PRIu32"\r\n", g_mc_stats.total_connections);
+	tbuf_printf (&out, "STAT connection_structures %"PRIu32"\r\n", g_mc_stats.curr_connections); /* lie a bit */
+	tbuf_printf (&out, "STAT cmd_get %"PRIu64"\r\n", g_mc_stats.cmd_get);
+	tbuf_printf (&out, "STAT cmd_set %"PRIu64"\r\n", g_mc_stats.cmd_set);
+	tbuf_printf (&out, "STAT get_hits %"PRIu64"\r\n", g_mc_stats.get_hits);
+	tbuf_printf (&out, "STAT get_misses %"PRIu64"\r\n", g_mc_stats.get_misses);
+	tbuf_printf (&out, "STAT evictions %"PRIu64"\r\n", g_mc_stats.evictions);
+	tbuf_printf (&out, "STAT bytes_read %"PRIu64"\r\n", g_mc_stats.bytes_read);
+	tbuf_printf (&out, "STAT bytes_written %"PRIu64"\r\n", g_mc_stats.bytes_written);
+	tbuf_printf (&out, "STAT limit_maxbytes %"PRIu64"\r\n", (u64)(cfg.slab_alloc_arena * (1 << 30)));
+	tbuf_printf (&out, "STAT memcached_size %"PRIu32"\r\n", [self->m_index size]);
+	tbuf_printf (&out, "STAT memcached_slots %"PRIu32"\r\n", [self->m_index slots]);
+	tbuf_printf (&out, "STAT threads 1\r\n");
+	tbuf_printf (&out, "END\r\n");
 
-	net_add_iov (_wbuf, out->ptr, tbuf_len (out));
-	netmsg_pool_ctx_gc (_wbuf->ctx);
+	net_add_iov (_wbuf, out.ptr, tbuf_len (&out));
+}
+
+/**
+ * @brief @ iproto обработчик команды STATS
+ *
+ * Команда не имеет параметров.
+ */
+static void
+memcached_stats_cb (struct netmsg_head* _wbuf, struct iproto* _req)
+{
+	assert (_wbuf);
+	assert (_req);
+
+	//
+	// Статистика по полученным данным
+	//
+	memcached_statsAddRead (sizeof (*_req) + _req->data_len);
+
+	//
+	// Поскольку реализация не выбросывает исключение, а передаёт код
+	// выполнения операции в виде строки, то сразу создаём в выходном
+	// буфере ответ
+	//
+	struct iproto_retcode* reply = iproto_reply (_wbuf, _req, ERR_CODE_OK);
+
+	//
+	// Выполняем команду, которая добавит свой результат в
+	// выходной буфер
+	//
+	@try
+	{
+		memcached_stats_do (_req->shard_id, _wbuf);
+	}
+	MC_CATCH_SAY_AND_RELEASE_ERROR (false, g_SERVER_ERROR, _wbuf)
+
+	//
+	// Пересчитываем размер ответа
+	//
+	iproto_reply_fixup (_wbuf, reply);
+
+	//
+	// Статистика по отправленным данным
+	//
+	memcached_statsAddWritted (sizeof (*reply) + reply->data_len);
 }
 
 void
-memcached_version (u16 _sid, const struct MC_Params* _params, struct netmsg_head* _wbuf)
+memcached_stats (u16 _sid, struct MC_Params* _params, struct netmsg_head* _wbuf)
 {
-	assert (_sid < MAX_SHARDS);
 	assert (_params);
 	assert (_wbuf);
 	(void)_params;
 
-	//
-	// Получаем указатель на Memcached, соответствующий заданному шарду
-	//
-	Memcached* self = memcached_getSelfBySIDNoThrow (_sid);
-	if (!self)
+	@try
 	{
-		MEMCACHED_ADD_IOV_LITERAL (_params->noreply, _wbuf, "NO_SHARD\r\n");
-		return;
-	}
+		//
+		// Локальный шард
+		//
+		id<Shard> shard = rcvr_shard (_sid);
+		//
+		// Соединение с лидером
+		//
+		struct iproto_egress* proxy = rcvr_proxy (_sid);
 
-	struct tbuf out = TBUF (NULL, 0, _wbuf->ctx->pool);
+		//
+		// Команду может выполнить любой локальный шард
+		//
+		if (shard)
+		{
+			memcached_stats_do (_sid, _wbuf);
+		}
+		//
+		// Иначе если задано соединение с лидером, то команду выполняет он
+		//
+		else if (proxy)
+		{
+			//
+			// Формируем @a iproto запрос
+			//
+			struct iproto msg = {MC_REQUEST_STATS, _sid, 0, 0};
+
+			//
+			// Отправляем запрос с ожиданием ответа
+			//
+			struct iproto_retcode* reply = (struct iproto_retcode*)iproto_sync_send (proxy, &msg, NULL, 0);
+			MC_IPROTO_REPLY_CHECK (reply);
+
+			//
+			// Отдаём клиенту результат, который прислал сервер
+			//
+			MC_ADD_IOV_FROM_REPLY (false, reply, _wbuf);
+		}
+		//
+		// Иначе выполнить команду невозможно
+		//
+		else
+		{
+			MC_ADD_IOV_LITERAL (false, g_SERVER_ERROR, _wbuf);
+		}
+	}
+	MC_CATCH_SAY_AND_RELEASE_ERROR (false, g_SERVER_ERROR, _wbuf)
+}
+
+void
+memcached_version (u16 _sid, struct MC_Params* _params, struct netmsg_head* _wbuf)
+{
+	assert (_params);
+	assert (_wbuf);
+	(void)_sid;
+	(void)_params;
+
+	//
+	// Команду может выполнить любой инстанс, даже если на нём нет шарда
+	//
+	struct tbuf out = TBUF (NULL, 0, fiber->pool);
 	tbuf_printf (&out, "VERSION %s\r\n", octopus_version ());
 
 	net_add_iov (_wbuf, out.ptr, tbuf_len (&out));
@@ -2527,6 +3220,7 @@ static void
 memcached_expire (va_list _ap)
 {
 	Memcached* self = va_arg (_ap, Memcached*);
+	assert (!self->m_expire);
 
 	if (cfg.memcached_no_expire)
 		return;
@@ -2567,11 +3261,12 @@ memcached_expire (va_list _ap)
 
 		//
 		// Проверяем, что шард не поменялся. Из-за наличия ожидания мы обязаны это
-		// сделать
+		// сделать, чтобы предотвратить работу функции с удалённым шардом. Вообще-то
+		// такого случиться не должно, так как шард должен перевести нас в состояние
+		// SHARD_STATE_INITIAL и данная нить должна быть остановлена, поэтому ставим
+		// assert, а не сообщение об ошибке
 		//
-		if ([self shard] != rcvr_shard ([[self shard] id]))
-			break;
-
+		assert (self == memcached_getSelfByID ([[self shard] id]));
 		say_debug ("%s, expire loop", __func__);
 
 		//
@@ -2595,13 +3290,13 @@ memcached_expire (va_list _ap)
 			//
 			// Если объект заблокирован для модификации или его кто-то
 			// ждёт, то пропускаем его, попробуем удалить в следующий
-			// раз. Объекты "привидения" (GHOST) удаляем
+			// раз. Объекты "привидения" (GHOST) тоже удаляем
 			//
 			if (o->flags&(LOCKED|YIELD))
 				continue;
 
 			//
-			// Удаляем объект из кэша
+			// Удаляем объект из индекса
 			//
 			memcached_eraseOneOnly (self, mc_o_key (mc_o_get (o)));
 		}
@@ -2633,125 +3328,87 @@ module
 -(void)
 apply:(u16)_tag len:(u32)_len data:(const void*)_data
 {
-	//
-	// * для тэга MC_ADD_OR_REPLACE _data содержит список объектов MC_Object
-	// * для тэга MC_ERASE _data содержит список ключей
-	// * для тэга MC_FLUSH_ALL _data содержит ev_tstamp когда нужно сбросить
-	//   exptime для всех объектов кэша
-	//
-	switch (_tag)
+	@try
 	{
-		case shard_state|TAG_SYS:
-			[super apply:_tag len:_len data:_data];
+		switch (_tag)
+		{
+			case shard_state|TAG_SYS:
+				[super apply:_tag len:_len data:_data];
 
-			if ([self state] == SHARD_STATE_VALID)
-			{
-				say_debug ("%s, set valid state of Memcached", __func__);
-				if (!m_expire)
+				if ([self state] == SHARD_STATE_VALID)
 				{
-					if (!fiber_create ("Memcached/expire", memcached_expire, self))
-						panic ("%s: can't run Memcached/expire", __func__);
+					say_debug ("%s, set valid state of Memcached", __func__);
+					if (!m_expire)
+					{
+						if (!fiber_create ("Memcached/expire", memcached_expire, self))
+							panic ("%s: can't run Memcached/expire", __func__);
+					}
 				}
-			}
-			else
-			{
-				say_debug ("%s, set state %"PRIi8" of Memcached", __func__, [self state]);
-				if (m_expire)
-					resume (m_expire, NULL);
-			}
-			break;
-
-		case MC_ADD_OR_REPLACE_TAG|TAG_SNAP:
-		case MC_ADD_OR_REPLACE_TAG|TAG_WLOG:
-		{
-			struct tbuf op = TBUF (_data, _len, NULL);
-			while (tbuf_len (&op) > 0)
-			{
-				assert (tbuf_len (&op) > sizeof (struct MC_Object));
-				struct MC_Object* m = read_bytes (&op, mc_o_len (op.ptr));
-				say_debug ("%s: ADD_OR_REPLACE %s", __func__, mc_o_key (m));
-
-				memcached_addOrReplaceOneOnly (self, mc_o_key (m), m->exptime, m->flags, m->version, m->vlen, mc_o_val (m));
-			}
-			break;
-		}
-
-		case MC_ERASE_TAG|TAG_WLOG:
-		{
-			struct tbuf op = TBUF (_data, _len, NULL);
-			while (tbuf_len (&op) > 0)
-			{
-				const char* key = read_bytes (&op, strlen (op.ptr) + 1);
-				say_debug ("%s, ERASE %s", __func__, key);
-
-				memcached_eraseOneOnly (self, key);
-			}
-			break;
-		}
-
-		case MC_FLUSH_ALL_TAG|TAG_WLOG:
-			assert (_len == sizeof (ev_tstamp));
-			fiber_create ("memcached/exptime_reset", memcached_exptime_reset, self, *(ev_tstamp*)_data);
-			break;
-
-		//
-		// compat with box emulation
-		//
-		case wlog_data|TAG_WLOG:
-		{
-			struct tbuf op = TBUF (_data, _len, NULL);
-
-			u16 code = read_u16 (&op);
-			read_u32 (&op); /* obj_space */
-
-			switch (code)
-			{
-				case 13:
+				else
 				{
-					say_debug ("%s, ADD_OR_REPLACE(compat)", __func__);
-
-					read_u32 (&op); /* flags */
-					read_u32 (&op); /* cardinality */
-
-					memcached_addOrReplaceOneTBUF (self, &op);
-					break;
+					say_debug ("%s, set state %"PRIi8" of Memcached", __func__, [self state]);
+					if (m_expire)
+						resume (m_expire, NULL);
 				}
+				break;
 
-				case 20:
+			case mc_add_or_replace|TAG_SNAP:
+			case mc_add_or_replace|TAG_WLOG:
+			{
+				struct tbuf op = TBUF (_data, _len, NULL);
+				while (tbuf_len (&op) > 0)
 				{
-					say_debug ("%s, ERASE(compat)", __func__);
+					assert (tbuf_len (&op) > sizeof (struct MC_Object));
+					struct MC_Object* m = read_bytes (&op, mc_o_len (op.ptr));
+					say_debug ("%s: ADD_OR_REPLACE %s", __func__, mc_o_key (m));
 
-					read_u32 (&op); /* key cardinality */
-
-					memcached_eraseOneTBUF (self, &op);
-					break;
+					memcached_addOrReplaceOneOnly (self, m);
 				}
-
-				default:
-					panic ("unknown operation:%"PRIu16, code);
-					break;
+				break;
 			}
 
-			assert (tbuf_len (&op) == 0);
-			break;
+			case mc_erase|TAG_WLOG:
+			{
+				struct tbuf op = TBUF (_data, _len, NULL);
+				while (tbuf_len (&op) > 0)
+				{
+					const char* key = read_bytes (&op, strlen (op.ptr) + 1);
+					say_debug ("%s, ERASE %s", __func__, key);
+
+					memcached_eraseOneOnly (self, key);
+				}
+				break;
+			}
+
+			case mc_flush_all|TAG_WLOG:
+				assert (_len == sizeof (ev_tstamp));
+				fiber_create ("memcached/exptime_reset", memcached_exptime_reset, self, *(ev_tstamp*)_data);
+				break;
+
+			default:
+				break;
 		}
+	}
+	@catch (IProtoError* e)
+	{
+		say_warn ("%s, got: [%"PRIu16":%s] %s", __func__, e->code, errcode_desc (e->code), e->reason);
+		[e release];
 
-		case snap_data|TAG_SNAP:
-		{
-			struct tbuf op = TBUF (_data, _len, NULL);
+		[self apply:shard_state|TAG_SYS len:sizeof (SHARD_STATE_INVALID) data:&SHARD_STATE_INVALID];
+	}
+	@catch (Error* e)
+	{
+		say_warn ("%s, got: %s", __func__, e->reason);
+		[e release];
 
-			say_debug ("%s, SNAP(compat)", __func__);
+		[self apply:shard_state|TAG_SYS len:sizeof (SHARD_STATE_INVALID) data:&SHARD_STATE_INVALID];
+	}
+	@catch (id e)
+	{
+		say_warn ("%s, got: %s", __func__, "UNKNOWN");
+		[e free];
 
-			read_u32 (&op); /* obj_space */
-			read_u32 (&op); /* cardinality */
-			read_u32 (&op); /* data_size */
-
-			memcached_addOrReplaceOneTBUF (self, &op);
-			break;
-		}
-
-		default:
-			break;
+		[self apply:shard_state|TAG_SYS len:sizeof (SHARD_STATE_INVALID) data:&SHARD_STATE_INVALID];
 	}
 }
 
@@ -2759,7 +3416,6 @@ apply:(u16)_tag len:(u32)_len data:(const void*)_data
 print:(u16)_tag len:(u32)_len data:(const void*)_data into:(struct tbuf*)_out
 {
 	struct tbuf op = TBUF (_data, _len, NULL);
-
 	memcached_print (_out, _tag, &op);
 }
 
@@ -2773,7 +3429,7 @@ snapshot
 	for (u64 i = 1; (o = [m_index iterator_next]); ++i)
 	{
 		struct MC_Object* m = mc_o_get (o);
-		if ([[self shard] submit:MC_ADD_OR_REPLACE_TAG|TAG_SNAP len:mc_o_len (m) data:m] == 0)
+		if ([[self shard] submit:mc_add_or_replace|TAG_SNAP len:mc_o_len (m) data:m] == 0)
 			return -1;
 
 		if (i%100000 == 0)
@@ -2793,7 +3449,7 @@ free
 		resume (m_expire, NULL);
 
 	//
-	// Удаляем объекты, они не будут удалены при удалении кэша
+	// Удаляем объекты, они не будут удалены при удалении индекса
 	//
 	// FIXME: проверить, как будет работать при выполнении параллельных
 	//        запросов. По идее перед free шард должен быть остановлен,
@@ -2805,7 +3461,7 @@ free
 		object_decr_ref (o);
 
 	//
-	// Удаляем кэш
+	// Удаляем сам индекс
 	//
 	[m_index free];
 
@@ -2969,41 +3625,26 @@ memcached_finalize (struct iproto_service* _s)
 	_s->options = SERVICE_SHARDED;
 
 	//
-	// Регистрируем IProto-обработчики recovery
+	// Регистрируем IProto-обработчики модуля Recovery
 	//
 	rcvr_services (_s);
 
 	//
-	// Регистрируем собственные IProto-обработчкики для команд сохранения/
-	// получения данных
+	// Регистрируем собственные @a iproto обработчики для команд
+	// сохранения/получения данных
 	//
-	// Получение данных - в режиме IPROTO_NONBLOCK, обновления данных -
-	// в режиме IPROTO_ON_MASTER. Синхронизация по записи сделана на
-	// уровне отдельных записей, чтобы увеличить параллелизацию за
-	// счёт возможных отказов выполнения операций
-	//
-	// Это команды, аналогичные командам протокола memcached, но работающие
-	// по протоколу iproto. Их достоинства:
-	//     * скорость работы - за счёт отсутствия этапа разбора текста
-	//       команд и запуска отдельных нитей на каждое входящее соединение
-	//       даже для выполнения одной команды запроса данных;
-	//     * параллельная работа с любыми шардами по одному соединению
-	//     * автоматический роутинг команд модификации данных на лидер
-	//       шарда
-	//
-	service_register_iproto (_s, MEMCACHED_REQUEST_SET, memcached_setp, IPROTO_ON_MASTER);
-	service_register_iproto (_s, MEMCACHED_REQUEST_ADD, memcached_addp, IPROTO_ON_MASTER);
-	service_register_iproto (_s, MEMCACHED_REQUEST_REPLACE, memcached_replacep, IPROTO_ON_MASTER);
-	service_register_iproto (_s, MEMCACHED_REQUEST_CAS, memcached_casp, IPROTO_ON_MASTER);
-	service_register_iproto (_s, MEMCACHED_REQUEST_APPEND, memcached_appendp, IPROTO_ON_MASTER);
-	service_register_iproto (_s, MEMCACHED_REQUEST_PREPEND, memcached_prependp, IPROTO_ON_MASTER);
-	service_register_iproto (_s, MEMCACHED_REQUEST_INCR, memcached_incrp, IPROTO_ON_MASTER);
-	service_register_iproto (_s, MEMCACHED_REQUEST_DECR, memcached_decrp, IPROTO_ON_MASTER);
-	service_register_iproto (_s, MEMCACHED_REQUEST_TOUCH, memcached_touchp, IPROTO_ON_MASTER);
-	service_register_iproto (_s, MEMCACHED_REQUEST_DEL, memcached_delp, IPROTO_ON_MASTER);
-	service_register_iproto (_s, MEMCACHED_REQUEST_GETS, memcached_getsp, IPROTO_NONBLOCK);
-	service_register_iproto (_s, MEMCACHED_REQUEST_GATS, memcached_gatsp, IPROTO_ON_MASTER);
-	service_register_iproto (_s, MEMCACHED_REQUEST_FLUSH_ALL, memcached_flushAllp, IPROTO_ON_MASTER);
+	service_register_iproto (_s, MC_REQUEST_SET      , memcached_set_cb     , IPROTO_ON_MASTER);
+	service_register_iproto (_s, MC_REQUEST_ADD      , memcached_add_cb     , IPROTO_ON_MASTER);
+	service_register_iproto (_s, MC_REQUEST_REPLACE  , memcached_replace_cb , IPROTO_ON_MASTER);
+	service_register_iproto (_s, MC_REQUEST_CAS      , memcached_cas_cb     , IPROTO_ON_MASTER);
+	service_register_iproto (_s, MC_REQUEST_APPEND   , memcached_append_cb  , IPROTO_ON_MASTER);
+	service_register_iproto (_s, MC_REQUEST_INC      , memcached_inc_cb     , IPROTO_ON_MASTER);
+	service_register_iproto (_s, MC_REQUEST_TOUCH    , memcached_touch_cb   , IPROTO_ON_MASTER);
+	service_register_iproto (_s, MC_REQUEST_DEL      , memcached_del_cb     , IPROTO_ON_MASTER);
+	service_register_iproto (_s, MC_REQUEST_GET      , memcached_get_cb     , IPROTO_NONBLOCK );
+	service_register_iproto (_s, MC_REQUEST_GAT      , memcached_gat_cb     , IPROTO_ON_MASTER);
+	service_register_iproto (_s, MC_REQUEST_FLUSH_ALL, memcached_flushAll_cb, IPROTO_ON_MASTER);
+	service_register_iproto (_s, MC_REQUEST_STATS    , memcached_stats_cb   , IPROTO_NONBLOCK );
 
 	//
 	// На вторичном адресе запускаем акцептор запросов от клиентов по
@@ -3051,21 +3692,11 @@ memcached_init ()
 {
 	say_info ("%s: start memcached initialization ...", __func__);
 
-
 	//
-	// Запускаем модуль receiver, который обеспечивает загрузку и управление
+	// Запускаем модуль Recovery, который обеспечивает загрузку и управление
 	// локальными журналами и шардами
 	//
-	// Сейчас пока всегда запускаемся в режиме совместимости с версией 11,
-	// так как у нас только один порт для приёма запросов от клиентов по
-	// протоколу memcached и мы не можем развести их по разным шардам
-	//
-	// FIXME: в дальнейшем надо в конфигурации дать возможность распределять
-	//        мемкэши, работающие на разных адресах, по шардам - в идеале
-	//        придумать как можно привязывать порт к конфигурации, чтобы
-	//        можно было его задавать как параметр при создании шардов
-	//
-	rcvr_run ((void*)memcached_finalize, &g_memcached_service);
+	rcvr_run ((void*)memcached_finalize, &g_memcached_services);
 }
 
 /**

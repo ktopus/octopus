@@ -10,20 +10,19 @@ obj += $(obj-index)
 src/octopus.o src/net_io.o: XCFLAGS += -DOCT_OBJECT
 
 obj += mod/memcached/memcached.o
-obj += mod/memcached/memcached-proto.o
+obj += mod/memcached/memcached-parse.o
 
 mod/memcached/memcached.o: mod/memcached/memcached_version.h
 
 ifeq (1,$(HAVE_RAGEL))
-dist-clean += mod/memcached/memcached-proto.m
-dist += mod/memcached/memcached-proto.m
+dist-clean += mod/memcached/memcached-parse.m
+dist += mod/memcached/memcached-parse.m
 endif
 
 cfg_tmpl += cfg/log_io.cfg_tmpl
 cfg_tmpl += cfg/replication.cfg_tmpl
 cfg_tmpl += cfg/admin.cfg_tmpl
 cfg_tmpl += mod/memcached/memcached-cfg.cfg_tmpl
-
 
 test: test_memcached $(binary)
 
