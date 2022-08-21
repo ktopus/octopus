@@ -1967,16 +1967,16 @@ apply:(u16)_tag len:(u32)_len data:(const void*)_data
 
 				if ([self state] == SHARD_STATE_VALID)
 				{
-					say_debug ("%s, set valid state of Memcached", __func__);
+					say_debug ("%s, set valid state of memcached", __func__);
 					if (!m_expire)
 					{
-						if (!fiber_create ("Memcached/expire", memcached_expire, self))
-							panic ("%s: can't run Memcached/expire", __func__);
+						if (!fiber_create ("memcached/expire", memcached_expire, self))
+							panic ("%s: can't run memcached/expire", __func__);
 					}
 				}
 				else
 				{
-					say_debug ("%s, set state %"PRIi8" of Memcached", __func__, [self state]);
+					say_debug ("%s, set state %"PRIi8" of memcached", __func__, [self state]);
 					if (m_expire)
 						resume (m_expire, NULL);
 				}
@@ -2103,8 +2103,7 @@ free
  * @brief @ iproto обработчик команды SET
  *
  * Принимает следующие параметры в запросе:
- *     * u16 klen;
- *     * u8  key[klen] {key[klen - 1] == '\0'}
+ *     * {u16 klen, u8 key[klen]} (key[klen - 1] == '\0');
  *     * u32 flags;
  *     * u32 exptime { 0 - без устаревания };
  *     * u8  value[до конца запроса].
@@ -2233,8 +2232,7 @@ memcached_set (u16 _sid, struct MC_Params* _params, struct netmsg_head* _wbuf)
  * @brief @ iproto обработчик команды ADD
  *
  * Принимает следующие обязательные параметры в запросе:
- *     * u16 klen;
- *     * u8  key[klen] {key[klen - 1] == '\0'}
+ *     * {u16 klen, u8 key[klen]} (key[klen - 1] == '\0');
  *     * u32 flags;
  *     * u32 exptime { 0 - без устаревания };
  *     * u8  value[до конца буфера].
@@ -2363,8 +2361,7 @@ memcached_add (u16 _sid, struct MC_Params* _params, struct netmsg_head* _wbuf)
  * @brief @ iproto обработчик команды REPLACE
  *
  * Принимает следующие обязательные параметры в запросе:
- *     * u16 klen;
- *     * u8  key[klen] {key[klen - 1] == '\0'}
+ *     * {u16 klen, u8 key[klen]} (key[klen - 1] == '\0');
  *     * u32 flags;
  *     * u32 exptime { 0 - без устаревания };
  *     * u8  value[до конца буфера].
@@ -2493,8 +2490,7 @@ memcached_replace (u16 _sid, struct MC_Params* _params, struct netmsg_head* _wbu
  * @brief @ iproto обработчик команды CAS
  *
  * Принимает следующие обязательные параметры в запросе:
- *     * u16 klen;
- *     * u8  key[klen] {key[klen - 1] == '\0'}
+ *     * {u16 klen, u8 key[klen]} (key[klen - 1] == '\0');
  *     * u32 flags;
  *     * u32 exptime { 0 - без устаревания };
  *     * u64 version - версия для проверки;
@@ -2626,8 +2622,7 @@ memcached_cas (u16 _sid, struct MC_Params* _params, struct netmsg_head* _wbuf)
  * @brief @ iproto обработчик команды APPEND
  *
  * Принимает следующие обязательные параметры в запросе:
- *     * u16 klen;
- *     * u8  key[klen] {key[klen - 1] == '\0'}
+ *     * {u16 klen, u8 key[klen]} (key[klen - 1] == '\0');
  *     * u32 flags;
  *     * u32 exptime { 0 - без устаревания };
  *     * i8  back;
@@ -2759,8 +2754,7 @@ memcached_append (u16 _sid, struct MC_Params* _params, i8 _back, struct netmsg_h
  * @brief @ iproto обработчик команды INC
  *
  * Принимает следующие обязательные параметры в запросе:
- *     * u16 klen;
- *     * u8  key[klen] {key[klen - 1] == '\0'}
+ *     * {u16 klen, u8 key[klen]} (key[klen - 1] == '\0');
  *     * i8  sign;
  *     * u64 value - изменение значения.
  *
@@ -2888,10 +2882,7 @@ memcached_inc (u16 _sid, struct MC_Params* _params, i8 _sign, struct netmsg_head
  * @brief @ iproto обработчик команды TOUCH
  *
  * Принимает следующие обязательные параметры в запросе:
- *     * u16 klen;
- *     * u8  key[klen] {key[klen - 1] == '\0'}
- *     * ...
- *     * u16 0;
+ *     * {{u16 klen, u8 key[klen]} (key[klen - 1] == '\0'), ..., u16 (0)};
  *     * u32 exptime.
  */
 static void
@@ -3014,10 +3005,7 @@ memcached_touch (u16 _sid, struct MC_Params* _params, struct netmsg_head* _wbuf)
  * @brief @ iproto обработчик команды DELETE
  *
  * Принимает следующие обязательные параметры в запросе:
- *     * u16 klen;
- *     * u8  key[klen] {key[klen - 1] == '\0'}
- *     * ...
- *     * u16 0.
+ *     * {{u16 klen, u8 key[klen]} (key[klen - 1] == '\0'), ..., u16 (0)}.
  */
 static void
 memcached_del_cb (struct netmsg_head* _wbuf, struct iproto* _req)
@@ -3137,10 +3125,7 @@ memcached_del (u16 _sid, struct MC_Params* _params, struct netmsg_head* _wbuf)
  * @brief @ iproto обработчик команды GET/GETS
  *
  * Принимает следующие обязательные параметры в запросе:
- *     * u16 klen;
- *     * u8  key[klen] {key[klen - 1] == '\0'}
- *     * ...
- *     * u16 0;
+ *     * {{u16 klen, u8 key[klen]} (key[klen - 1] == '\0'), ..., u16 (0)};
  *     * i8 nover.
  */
 static void
@@ -3263,10 +3248,7 @@ memcached_get (u16 _sid, struct MC_Params* _params, i8 _nover, struct netmsg_hea
  * @brief @ iproto обработчик команды GAT/GATS
  *
  * Принимает следующие обязательные параметры в запросе:
- *     * u16 klen;
- *     * u8  key[klen] {key[klen - 1] == '\0'}
- *     * ...
- *     * u16 0;
+ *     * {{u16 klen, u8 key[klen]} (key[klen - 1] == '\0'), ..., u16 (0)};
  *     * u32 exptime;
  *     * i8 nover.
  */
@@ -3393,7 +3375,7 @@ memcached_gat (u16 _sid, struct MC_Params* _params, i8 _nover, struct netmsg_hea
  *
  * Принимает следующие обязательные параметры в запросе:
  *     * i32 delay - задержка в секундах до реального сброса exptime всех
- *                   объектов
+ *                   объектов.
  */
 static void
 memcached_flushAll_cb (struct netmsg_head* _wbuf, struct iproto* _req)
@@ -3828,7 +3810,7 @@ memcached_finalize (struct iproto_service* _s)
 	//
 	say_info ("%s: %s (%"PRIi32" workers)", __func__, g_module_name, MAX (1, cfg.wal_writer_inbox_size));
 	for (i32 i = 0; i < MAX (1, cfg.wal_writer_inbox_size); ++i)
-		fiber_create ("Memcached/worker", iproto_worker, _s);
+		fiber_create ("memcached/worker", iproto_worker, _s);
 
 	say_info ("%s, memcached fully initialized", __func__);
 }
