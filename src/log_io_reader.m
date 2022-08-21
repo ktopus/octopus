@@ -1704,7 +1704,7 @@ fetch
 				// Проверяем IProto-заголовок ответа
 				//
 				struct iproto_retcode* reply = read_bytes (&m_rbuf, sizeof (struct iproto_retcode));
-				if (reply->ret_code != 0)
+				if (reply->ret_code != ERR_CODE_OK)
 				{
 					say_error ("%s: error from remote %s", __func__, (const char*)reply->data);
 					reader_state_add (self, XLOG_READER_STATE_FAIL);

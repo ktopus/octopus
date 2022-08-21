@@ -1051,7 +1051,7 @@ print_row (struct tbuf* _out, const struct row_v14* _row, void (*_handler) (stru
 
 		//
 		// Тэги snap_data, wlog_data, tlv и tag >= user_tag обрабатываются здесь,
-		// так как только реализация знает, что там находится
+		// так как только модуль знает, что там находится
 		//
 		default:
 			_handler (_out, _row->tag, &row_data);
