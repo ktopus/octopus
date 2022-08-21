@@ -71,13 +71,13 @@ struct MC_Params
  * Используем макроопределение ради вычисления размера выводимой строки на этапе
  * компиляции (соответственно работает только для константных строк)
  */
-#define MC_ADD_IOV_LITERAL(_noreply, _msg, _wbuf) \
-	({ \
+#define MC_ADD_IOV_LIT(_noreply, _msg, _wbuf) \
+	{ \
 		if (!(_noreply)) \
 		{ \
 			net_add_iov ((_wbuf), (_msg), sizeof (_msg) - 1); \
 		} \
-	})
+	}
 
 /**
  * @brief Преобразование строки в беззнаковое 64-битовое целое
@@ -102,7 +102,7 @@ void memcached_statsAddRead (u64 _bytes);
 /**
  * @brief Добавить к статистике количество переданных байт
  */
-void memcached_statsAddWritted (u64 _bytes);
+void memcached_statsAddWritten (u64 _bytes);
 
 /**
  * @brief Реализация команды SET протокола memcached

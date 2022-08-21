@@ -301,7 +301,7 @@ memcached_dispatch (u16 _sid, int _fd, struct tbuf* _rbuf, struct netmsg_head* _
 			while ((tbuf_len (_rbuf) >= 2) && (memcmp (_rbuf->ptr, "\r\n", 2) == 0))
 				tbuf_ltrim (_rbuf, 2);
 
-			MC_ADD_IOV_LITERAL (params.noreply, "CLIENT_ERROR\r\n", _wbuf);
+			MC_ADD_IOV_LIT (params.noreply, "CLIENT_ERROR\r\n", _wbuf);
 			return 1;
 		}
 
