@@ -2097,7 +2097,7 @@ static void
 raft_log_commit_to (Raft* _self, u64 _ssn)
 {
 	//
-	// Нельзя подтверждать ранее уже подтверждённые записи, так
+	// Нельзя переподтверждать ранее уже подтверждённые записи, так
 	// как непонятен результат такой операции
 	//
 	assert (_self->m_commited->ssn < _ssn);
@@ -2355,12 +2355,8 @@ raft_append (Raft* _self, int _state, u64 _scn, u64 _prev_term, u64 _ssn, u64 _t
 		// Это можно делать только если мы смогли сохранить запись в логе, так
 		// как это собственно и есть сохранение коммита
 		//
-		// В режимах с кворумом равным единице (то есть POR) идём на небольшую
-		// хитрость и применяем запись к состоянию по факту её сохранения в
-		// журнале (то есть ровно так же, как это происходит на лидере)
-		//
 		if (result == 1)
-			raft_log_commit_to (_self, (raft_quorum (_self) == 1) ? le->scn : le->ssn);
+			raft_log_commit_to (_self, le->scn);
 	}
 	//
 	// Мы не нашли точку схождения, но серийный номер добавляемой записи
@@ -2388,7 +2384,6 @@ raft_append (Raft* _self, int _state, u64 _scn, u64 _prev_term, u64 _ssn, u64 _t
 		say_error ("%s: unrecoverable wlog error found for shard:%"PRIu16, __func__, _self->m_id);
 
 		result = SHARD_STATE_INVALID_WLOG_MISMATCH;
-
 		raft_apply (_self, 0, shard_state|TAG_SYS, sizeof (result), &result);
 	}
 
