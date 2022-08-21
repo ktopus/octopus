@@ -18,7 +18,7 @@ init_with_shard:(id<Shard>)_shard
 	[super init];
 
 	m_shard = _shard;
-	m_state = SHARD_STATE_VALID;
+	m_state = SHARD_STATE_INITIAL;
 
 	return self;
 }

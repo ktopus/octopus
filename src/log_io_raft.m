@@ -3851,12 +3851,7 @@ init_with_id:(u16)_id sop:(const struct shard_op*)_sop
 	// Создаём объект внутреннего состояния
 	//
 	m_executor = m->create (self);
-	//
-	// ... и сразу переводим шард в режим начальной загрузки данных,
-	// если мы находимся в валидном состоянии
-	//
-	if ([m_executor state] == SHARD_STATE_VALID)
-		raft_apply (self, 0, shard_state|TAG_SYS, sizeof (SHARD_STATE_INITIAL), &SHARD_STATE_INITIAL);
+	assert ([m_executor state] == SHARD_STATE_INITIAL);
 
 	return self;
 }
@@ -4661,6 +4656,11 @@ stop
 	// Закрываем все соединения без их переустановки
 	//
 	raft_reconnect_all (self, false);
+
+	//
+	// Переводим объект состояния в нечальное состояние
+	//
+	[m_executor apply:shard_state|TAG_SYS len:sizeof (SHARD_STATE_INITIAL) data:&SHARD_STATE_INITIAL];
 }
 
 -(void)
