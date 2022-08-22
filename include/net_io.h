@@ -98,7 +98,7 @@ struct netmsg_mark {
 };
 
 void netmsg_pool_ctx_init (struct netmsg_pool_ctx* _ctx, const char* _name, int _limit);
-void netmsg_pool_ctx_destroy (struct netmsg_pool_ctx* _ctx);
+void netmsg_pool_ctx_dealloc (struct netmsg_pool_ctx* _ctx);
 void netmsg_pool_ctx_gc (struct netmsg_pool_ctx* _ctx);
 
 void netmsg_head_init(struct netmsg_head *h, struct netmsg_pool_ctx *ctx);
@@ -106,16 +106,53 @@ void netmsg_head_dealloc(struct netmsg_head *h);
 
 struct netmsg *netmsg_concat(struct netmsg_head *dst, struct netmsg_head *src);
 void netmsg_rewind(struct netmsg_head *h, const struct netmsg_mark *mark);
-void netmsg_getmark(struct netmsg_head *h, struct netmsg_mark *mark);
+void netmsg_getmark (struct netmsg_head* _o, struct netmsg_mark* _mark);
 void netmsg_reset(struct netmsg_head *h);
 
-void net_add_iov(struct netmsg_head *o, const void *buf, size_t len);
-void *net_add_alloc(struct netmsg_head *o, size_t len);
+/**
+ * @brief Добавить заданную область памяти для передачи в составе буфера
+ *
+ * Вызывающий код должен гарантировать существование памяти до момента
+ * передачи буфера по назначению.
+ */
+void net_add_iov (struct netmsg_head* _o, const void* _buf, size_t _len);
 
-void net_add_iov_dup(struct netmsg_head *o, const void *buf, size_t len);
-#define net_add_dup(o, buf) net_add_iov_dup(o, (buf), sizeof(*(buf)))
-void net_add_ref_iov(struct netmsg_head *o, uintptr_t ref, const void *buf, size_t len);
-void net_add_obj_iov(struct netmsg_head *o, struct tnt_object *obj, const void *buf, size_t len);
+/**
+ * @brief Распределить блок памяти заданного размера в пуле
+ *        памяти, связанной с @a _o и добавить её в список
+ *        векторов
+ *
+ * @return указатель на распределённый блок памяти для заполнения.
+ */
+void* net_add_alloc (struct netmsg_head* _o, size_t _len);
+
+/**
+ * @brief Распределить блок памяти заданного размера в пуле
+ *        памяти, связанной с @a _o и добавить её в список
+ *        векторов с копированием туда заданного блока памяти
+ */
+void net_add_iov_dup (struct netmsg_head* _o, const void* _buf, size_t _len);
+
+/**
+ * @brief Упрощённый вызов net_add_iov_dup для объектов, размер которых
+ *        может быть вычислен на этапе компиляции
+ */
+#define net_add_dup (_o, _buf) net_add_iov_dup (_o, (_buf), sizeof (*(_buf)))
+
+/**
+ * @brief Добавить заданный блок памяти в буфер с запоминанием заданной ссылки
+ *        на объект
+ *
+ * При удалении буфера для данной ссылки будет вызван object_decr_ref.
+ */
+void net_add_ref_iov (struct netmsg_head* _o, uintptr_t _ref, const void* _buf, size_t _len);
+
+/**
+ * @brief Добавить заданный блок памяти в буфер с запоминанием заданной сслыки
+ *        на объект и автоматическим увеличением его счётчика ссылок
+ */
+void net_add_obj_iov (struct netmsg_head* _o, struct tnt_object* _obj, const void* _buf, size_t _len);
+
 void netmsg_verify_ownership(struct netmsg_head *h); /* debug method */
 
 ssize_t netmsg_writev(int fd, struct netmsg_head *head);

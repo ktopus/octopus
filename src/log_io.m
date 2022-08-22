@@ -1072,13 +1072,27 @@ int
 read_log (const char* _filename, void (*_handler)(struct tbuf* _out, u16 _tag, struct tbuf* _row))
 {
 	//
+	// Заголовок файла
+	//
+	u64 scns[MAX_SHARDS];
+
+	//
 	// Открываем заданный журнал для чтения
 	//
-	XLog* log = xlog_open_for_read (_filename, NULL, NULL);
+	XLog* log = xlog_open_for_read (_filename, NULL, scns);
 	if (!log)
 	{
 		say_syserror ("unable to open filename `%s'", _filename);
 		return -1;
+	}
+
+	//
+	// Выводим заголовок
+	//
+	for (u16 i = 0; i < MAX_SHARDS; ++i)
+	{
+		if (scns[i] > 0)
+			fprintf (stdout, "shard:%"PRIu16" scn:%"PRIu64"\n", i, scns[i]);
 	}
 
 	//

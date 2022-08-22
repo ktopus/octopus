@@ -93,7 +93,7 @@ netmsg_pool_ctx_init (struct netmsg_pool_ctx* _ctx, const char* _name, int _limi
 }
 
 void
-netmsg_pool_ctx_destroy (struct netmsg_pool_ctx* _ctx)
+netmsg_pool_ctx_dealloc (struct netmsg_pool_ctx* _ctx)
 {
 	if (_ctx->pool)
 	{
@@ -136,6 +136,14 @@ netmsg_free(struct netmsg *m)
 	slab_cache_free(&netmsg_cache, m);
 }
 
+/**
+ * @brief Специальный указатель, который блокирует простое увеличение
+ *        предыдущего вектора при добавлении нового элемента массива
+ *
+ * Необходимо для объектов, которые управляются подсчётом ссылок для
+ * того, чтобы указатель на каждый такой объект добавлялся как отдельный
+ * @a iovec, даже если они находятся в массиве указателей на объекты.
+ */
 static struct iovec dummy; /* dummy iovec not adjacent to anything else */
 
 void
@@ -155,35 +163,40 @@ netmsg_head_dealloc(struct netmsg_head *h)
 		netmsg_free(m);
 }
 
-
 static void
-netmsg_release(struct netmsg *m, int from, int count)
+netmsg_release (struct netmsg* _m, int _from, int _count)
 {
 	bool have_lua_refs = 0;
-	for (int i = from; i < count; i++) {
-		if (m->ref[i] == 0)
+
+	for (int i = _from; i < _count; ++i)
+	{
+		if (!_m->ref[i])
 			continue;
 
-		if (m->ref[i] & 1)
+		if (_m->ref[i] & 1)
+		{
 			have_lua_refs = 1;
-		else {
+		}
+		else
+		{
 #ifdef OCT_OBJECT
-			object_decr_ref((struct tnt_object *)m->ref[i]);
+			object_decr_ref ((struct tnt_object*)_m->ref[i]);
 #else
-			abort();
+			abort ();
 #endif
 		}
 	}
 
-	if (have_lua_refs) {
+	if (have_lua_refs)
+	{
 #if CFG_lua_path
-		lua_State *L = fiber->L;
-		lua_getglobal(L, "__netmsg_unref");
-		lua_pushlightuserdata(L, m);
-		lua_pushinteger(L, from);
-		lua_call(L, 2, 0);
+		lua_State* L = fiber->L;
+		lua_getglobal (L, "__netmsg_unref");
+		lua_pushlightuserdata (L, _m);
+		lua_pushinteger (L, _from);
+		lua_call (L, 2, 0);
 #else
-		abort();
+		abort ();
 #endif
 	}
 }
@@ -269,74 +282,128 @@ netmsg_rewind(struct netmsg_head *h, const struct netmsg_mark *mark)
 }
 
 void
-netmsg_getmark(struct netmsg_head *h, struct netmsg_mark *mark)
+netmsg_getmark (struct netmsg_head* _o, struct netmsg_mark* _mark)
 {
-	struct netmsg *m = netmsg_first(h);
-	mark->m = m;
-	mark->offset = m->count;
-	mark->iov = *(m->iov + m->count);
+	struct netmsg* m = netmsg_first (_o);
+	_mark->m = m;
+	_mark->offset = m->count;
+	_mark->iov = m->iov[m->count];
 }
 
-
 void
-net_add_iov(struct netmsg_head *h, const void *buf, size_t len)
+net_add_iov (struct netmsg_head* _o, const void* _buf, size_t _len)
 {
-	struct iovec *v = h->last_used_iov;
-	h->bytes += len;
+	//
+	// Увеличиваем общий размер буфера
+	//
+	_o->bytes += _len;
 
-	if (v->iov_base + v->iov_len == buf) {
-		v->iov_len += len;
-	} else {
-		struct netmsg *m = netmsg_first(h);
-		v = m->iov + m->count;
-		v->iov_base = (char *)buf;
-		v->iov_len = len;
-		h->last_used_iov = v;
-		m->count++;
-		/* *((*m)->ref + (*m)->count) is NULL here. see netmsg_unref() */
+	//
+	// Последний добавленный вектор
+	//
+	struct iovec* v = _o->last_used_iov;
+
+	//
+	// Если новый блок памяти является продолжением предыдущего
+	// ветора, то просто увеличиваем размер предыдущего вектора
+	//
+	// Если в _o->last_used_iov был запомнен указатель на dummy,
+	// то ни один добавляемый блок памяти не будет являться его
+	// продолжением, поэтому специальной проверки на v != &dummy
+	// не делаем
+	//
+	if ((v->iov_base + v->iov_len) == _buf)
+	{
+		v->iov_len += _len;
+	}
+	else
+	{
+		//
+		// Текущий блок векторов
+		//
+		struct netmsg* m = netmsg_first (_o);
+
+		//
+		// Указатель на следующий пустой слот в блоке
+		//
+		v = &m->iov[m->count++];
+
+		//
+		// Заполняем пустой слот
+		//
+		v->iov_base = (void*)_buf;
+		v->iov_len  = _len;
+
+		//
+		// Запоминаем добавленный вектор как последний
+		//
+		_o->last_used_iov = v;
 	}
 }
 
-void *
-net_add_alloc(struct netmsg_head *h, size_t len)
+void*
+net_add_alloc (struct netmsg_head* _o, size_t _len)
 {
-	struct netmsg *m = netmsg_first(h);
-	void *ptr = palloc(m->pool, len);
-	net_add_iov(h, ptr, len);
-	return ptr;
+	struct netmsg* m = netmsg_first (_o);
+	void* p = palloc (m->pool, _len);
+	net_add_iov (_o, p, _len);
+	return p;
 }
 
 void
-net_add_iov_dup(struct netmsg_head *h, const void *buf, size_t len)
+net_add_iov_dup (struct netmsg_head* _o, const void* _buf, size_t _len)
 {
-	struct netmsg *m = netmsg_first(h);
-	void *ptr = palloc(m->pool, len);
-	net_add_iov(h, ptr, len);
-	memcpy(ptr, buf, len);
+	memcpy (net_add_alloc (_o, _len), _buf, _len);
 }
 
 #ifdef OCT_OBJECT
-
 void
-net_add_ref_iov(struct netmsg_head *h, uintptr_t obj, const void *buf, size_t len)
+net_add_ref_iov (struct netmsg_head* _h, uintptr_t _obj, const void* _buf, size_t _len)
 {
-	struct netmsg *m = netmsg_first(h);
-	struct iovec *v = m->iov + m->count;
-	v->iov_base = (char *)buf;
-	v->iov_len = len;
-	h->last_used_iov = &dummy;
+	//
+	// Увеличиваем общий размер буфера
+	//
+	_h->bytes += _len;
 
-	h->bytes += len;
-	m->ref[m->count] = obj;
-	m->count++;
+	//
+	// Текущий блок векторов
+	//
+	struct netmsg *m = netmsg_first (_h);
+
+	//
+	// Указатель на следующий пустой слот в блоке
+	//
+	struct iovec* v = &m->iov[m->count];
+	//
+	// Заполняем пустой слот
+	//
+	v->iov_base = (void*)_buf;
+	v->iov_len = _len;
+
+	//
+	// ... и соответствующий ему слот ссылки на объект
+	//
+	m->ref[m->count] = _obj;
+
+	//
+	// Увеличиваем счётчик использованных слотов в блоке
+	//
+	++m->count;
+
+	//
+	// Для того, чтобы в случае массива объектов каждый блок
+	// памяти добавлялся в отдельный вектор
+	//
+	_h->last_used_iov = &dummy;
 }
 
 void
-net_add_obj_iov(struct netmsg_head *o, struct tnt_object *obj, const void *buf, size_t len)
+net_add_obj_iov (struct netmsg_head* _o, struct tnt_object* _obj, const void* _buf, size_t _len)
 {
-	assert(((uintptr_t)obj & 1) == 0); // will work because sizeof(gc_oct_object->refs) == 4
-	object_incr_ref(obj);
-	net_add_ref_iov(o, (uintptr_t)obj, buf, len);
+	//assert(((uintptr_t)_obj & 1) == 0); // will work because sizeof(gc_oct_object->refs) == 4
+
+	object_incr_ref (_obj);
+	net_add_ref_iov (_o, (uintptr_t)_obj, _buf, _len);
 }
 #endif
 
