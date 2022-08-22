@@ -502,7 +502,7 @@ local(struct iproto_ingress_svc *io, struct iproto *msg, struct iproto_handler *
 }
 
 /**
- * @brief Диспетчер IProto-команд
+ * @brief Диспетчер @a iproto запросов
  */
 static int
 classify (struct iproto_ingress_svc* _io, struct iproto* _msg)
@@ -612,9 +612,6 @@ classify (struct iproto_ingress_svc* _io, struct iproto* _msg)
 
 		//
 		// Запускаем локальную обработку команды
-		//
-		// FIXME: что делать, если требуется локальная обработка команды,
-		//        однако шарда нет?
 		//
 		return local (_io, msg, ih);
 	}
