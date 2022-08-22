@@ -87,7 +87,8 @@ enum MC_ObjectType
 	_(MC_REQUEST_DEL, 521) \
 	_(MC_REQUEST_GET, 522) \
 	_(MC_REQUEST_GAT, 523) \
-	_(MC_REQUEST_FLUSH_ALL, 524)
+	_(MC_REQUEST_FLUSH_ALL, 524) \
+	_(MC_REQUEST_STATS, 525)
 
 /**
  * @brief Генерация кодов сообщений
@@ -161,64 +162,19 @@ struct MC_Object
 } __attribute__((packed));
 
 /**
- * @brief In Memory хранилище ключ/объект
+ * @brief Структура для хранения статистики по шарду
  */
-@interface Memcached : DefaultExecutor
-	{
-		/**
-		 * @brief Индекс, в котором хранятся все данные
-		 */
-		CStringHash* m_index;
-
-		/**
-		 * @brief Нить для периодического обхода индекса и вычистки
-		 *        устаревших данных
-		 */
-		Fiber* m_expire;
-	}
-
-	-(Memcached*) init_with_shard:(id<Shard>) _shard;
-
-	/**
-	 * @name Реализация интерфейса Executor
-	 */
-	/** @{*/
-	-(const char*) module;
-	-(void) apply:(u16)_tag len:(u32)_len data:(const void*)_data;
-	-(void) print:(u16)_tag len:(u32)_len data:(const void*)_data into:(struct tbuf*)_buf;
-	-(int) snapshot;
-	-(id) free;
-	/** @}*/
-@end
-
-/**
- * @brief Структура и переменная для хранения статистики
- */
-static struct MC_Stats
+struct MC_Shard_Stats
 {
 	/**
-	 * @brief Текущее число обслуживаемых соединений
-	 *
-	 * Учитываются только соединения по протоколу Memcached.
+	 * @brief Число команд добавления/модификации объектов
 	 */
-	u32 curr_connections;
-
-	/**
-	 * @brief Текущее число обслуженных соединений
-	 *
-	 * Учитываются только соединения по протоколу Memcached.
-	 */
-	u32 total_connections;
+	u64 cmd_set;
 
 	/**
 	 * @brief Число команд получения объектов
 	 */
 	u64 cmd_get;
-
-	/**
-	 * @brief Число команд добавления/модификации объектов
-	 */
-	u64 cmd_set;
 
 	/**
 	 * @brief Число найденных ключей при выполнении команд
@@ -239,6 +195,27 @@ static struct MC_Stats
 	 * объектов по LRU.
 	 */
 	u64 evictions;
+};
+
+/**
+ * @brief Структура и переменная для хранения общей статистики
+ *        по инстансу
+ */
+static struct MC_Stats
+{
+	/**
+	 * @brief Текущее число обслуживаемых соединений
+	 *
+	 * Учитываются только соединения по протоколу Memcached.
+	 */
+	u32 curr_connections;
+
+	/**
+	 * @brief Текущее число обслуженных соединений
+	 *
+	 * Учитываются только соединения по протоколу Memcached.
+	 */
+	u32 total_connections;
 
 	/**
 	 * @brief Объём полученных данных
@@ -249,7 +226,43 @@ static struct MC_Stats
 	 * @brief Объём отправленных данных
 	 */
 	u64 bytes_written;
-} g_mc_stats = {0, 0, 0, 0, 0, 0, 0, 0, 0};
+} g_mc_stats = {0, 0, 0, 0};
+
+/**
+ * @brief In Memory хранилище ключ/объект
+ */
+@interface Memcached : DefaultExecutor
+	{
+		/**
+		 * @brief Индекс, в котором хранятся все данные
+		 */
+		CStringHash* m_index;
+
+		/**
+		 * @brief Нить для периодического обхода индекса и вычистки
+		 *        устаревших данных
+		 */
+		Fiber* m_expire;
+
+		/**
+		 * @brief Статистика по шарду
+		 */
+		struct MC_Shard_Stats m_stats;
+	}
+
+	-(Memcached*) init_with_shard:(id<Shard>) _shard;
+
+	/**
+	 * @name Реализация интерфейса Executor
+	 */
+	/** @{*/
+	-(const char*) module;
+	-(void) apply:(u16)_tag len:(u32)_len data:(const void*)_data;
+	-(void) print:(u16)_tag len:(u32)_len data:(const void*)_data into:(struct tbuf*)_buf;
+	-(int) snapshot;
+	-(id) free;
+	/** @}*/
+@end
 
 /**
  * @brief @a iproto сервисы, которые нужны для взаимодействия внутренних
@@ -268,7 +281,7 @@ static const char g_module_name[] = "Memcached";
 static const char g_NO_REPLY[] = "no reply";
 
 /**
- * @name Сообщения Memcached
+ * @name Ответы Memcached
  */
 /** @{*/
 static const char g_STORED[] = "STORED"CRLF;
@@ -994,7 +1007,7 @@ memcached_addOrReplace (Memcached* _self, struct tnt_object* _oos[], struct tnt_
 	//
 	// Подсчитываем только успешно выполненные команды модификации
 	//
-	++g_mc_stats.cmd_set;
+	++_self->m_stats.cmd_set;
 
 	//
 	// Число добавленных/модифицированных объектов
@@ -1563,9 +1576,9 @@ memcached_get_do (u16 _sid, const u8* _keys, i8 _nover, struct netmsg_head* _wbu
 	//
 	// Статистика
 	//
-	++g_mc_stats.cmd_get;
-	g_mc_stats.get_misses += misses;
-	g_mc_stats.get_hits   += hits;
+	++self->m_stats.cmd_get;
+	self->m_stats.get_misses += misses;
+	self->m_stats.get_hits   += hits;
 
 	//
 	// Финишную строку выводим всегда
@@ -1684,9 +1697,9 @@ memcached_gat_do (u16 _sid, const u8* _keys, u32 _exptime, i8 _nover, struct net
 	//
 	// Статистика
 	//
-	++g_mc_stats.cmd_get;
-	g_mc_stats.get_misses += misses;
-	g_mc_stats.get_hits   += hits;
+	++self->m_stats.cmd_get;
+	self->m_stats.get_misses += misses;
+	self->m_stats.get_hits   += hits;
 
 	//
 	// Финишную строку выводим всегда
@@ -1809,24 +1822,24 @@ memcached_stats_do (u16 _sid, struct netmsg_head* _wbuf)
 	tbuf_printf (&out, "STAT pid %"PRIu32 CRLF, (u32)getpid ());
 	tbuf_printf (&out, "STAT uptime %"PRIu32 CRLF, (u32)tnt_uptime ());
 	tbuf_printf (&out, "STAT time %"PRIu32 CRLF, (u32)ev_now ());
+	tbuf_printf (&out, "STAT threads 1"CRLF);
 	tbuf_printf (&out, "STAT version %s"CRLF, octopus_version ());
 	tbuf_printf (&out, "STAT pointer_size %zu"CRLF, sizeof (void*)*8/*bits*/);
 	tbuf_printf (&out, "STAT curr_items %"PRIu64 CRLF, items);
 	tbuf_printf (&out, "STAT bytes %"PRIu64 CRLF, bytes_used);
+	tbuf_printf (&out, "STAT limit_maxbytes %"PRIu64 CRLF, (u64)(cfg.slab_alloc_arena*(1 << 30)));
 	tbuf_printf (&out, "STAT curr_connections %"PRIu32 CRLF, g_mc_stats.curr_connections);
 	tbuf_printf (&out, "STAT total_connections %"PRIu32 CRLF, g_mc_stats.total_connections);
 	tbuf_printf (&out, "STAT connection_structures %"PRIu32 CRLF, g_mc_stats.curr_connections); /* lie a bit */
-	tbuf_printf (&out, "STAT cmd_set %"PRIu64 CRLF, g_mc_stats.cmd_set);
-	tbuf_printf (&out, "STAT cmd_get %"PRIu64 CRLF, g_mc_stats.cmd_get);
-	tbuf_printf (&out, "STAT get_hits %"PRIu64 CRLF, g_mc_stats.get_hits);
-	tbuf_printf (&out, "STAT get_misses %"PRIu64 CRLF, g_mc_stats.get_misses);
-	tbuf_printf (&out, "STAT evictions %"PRIu64 CRLF, g_mc_stats.evictions);
 	tbuf_printf (&out, "STAT bytes_read %"PRIu64 CRLF, g_mc_stats.bytes_read);
 	tbuf_printf (&out, "STAT bytes_written %"PRIu64 CRLF, g_mc_stats.bytes_written);
-	tbuf_printf (&out, "STAT limit_maxbytes %"PRIu64 CRLF, (u64)(cfg.slab_alloc_arena*(1 << 30)));
+	tbuf_printf (&out, "STAT cmd_set %"PRIu64 CRLF, self->m_stats.cmd_set);
+	tbuf_printf (&out, "STAT cmd_get %"PRIu64 CRLF, self->m_stats.cmd_get);
+	tbuf_printf (&out, "STAT get_hits %"PRIu64 CRLF, self->m_stats.get_hits);
+	tbuf_printf (&out, "STAT get_misses %"PRIu64 CRLF, self->m_stats.get_misses);
+	tbuf_printf (&out, "STAT evictions %"PRIu64 CRLF, self->m_stats.evictions);
 	tbuf_printf (&out, "STAT memcached_size %"PRIu32 CRLF, [self->m_index size]);
 	tbuf_printf (&out, "STAT memcached_slots %"PRIu32 CRLF, [self->m_index slots]);
-	tbuf_printf (&out, "STAT threads 1"CRLF);
 	tbuf_printf (&out, "%s", g_END);
 
 	net_add_iov (_wbuf, out.ptr, tbuf_len (&out));
@@ -1947,6 +1960,8 @@ init_with_shard:(id<Shard>)_shard
 
 	m_index       = [[CStringHash alloc] init:NULL dtor:NULL];
 	m_index->dtor = memcached_dtor;
+
+	memset (&m_stats, 0, sizeof (m_stats));
 
 	return self;
 }
@@ -2127,20 +2142,16 @@ memcached_set_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	//
 	struct iproto_retcode* reply = iproto_reply (_wbuf, _req, ERR_CODE_OK);
 
+	//
+	// Разбираем и выполняем запрос
+	//
 	@try
 	{
-		//
-		// Разбираем запрос
-		//
 		struct tbuf req = TBUF (_req->data, _req->data_len, NULL);
 		const char* key = read_bytes (&req, read_u16 (&req));
 		u32 flags   = read_u32 (&req);
 		u32 exptime = read_u32 (&req);
 
-		//
-		// Выполняем команду, которая добавит свой результат в
-		// выходной буфер
-		//
 		memcached_set_do (_req->shard_id, key, flags, exptime, tbuf_len (&req), req.ptr, false, _wbuf);
 	}
 	MC_CATCH_SAY_AND_RELEASE_ERROR (false, g_SERVER_ERROR, _wbuf)
@@ -2255,20 +2266,16 @@ memcached_add_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	//
 	struct iproto_retcode* reply = iproto_reply (_wbuf, _req, ERR_CODE_OK);
 
+	//
+	// Разбираем и выполняем запрос
+	//
 	@try
 	{
-		//
-		// Разбираем запрос
-		//
 		struct tbuf req = TBUF (_req->data, _req->data_len, NULL);
 		const char* key = read_bytes (&req, read_u16 (&req));
 		u32 flags   = read_u32 (&req);
 		u32 exptime = read_u32 (&req);
 
-		//
-		// Выполняем команду, которая добавит свой результат в
-		// выходной буфер
-		//
 		memcached_add_do (_req->shard_id, key, flags, exptime, tbuf_len (&req), req.ptr, false, _wbuf);
 	}
 	MC_CATCH_SAY_AND_RELEASE_ERROR (false, g_SERVER_ERROR, _wbuf)
@@ -2383,20 +2390,16 @@ memcached_replace_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	//
 	struct iproto_retcode* reply = iproto_reply (_wbuf, _req, ERR_CODE_OK);
 
+	//
+	// Разбираем и выполняем запрос
+	//
 	@try
 	{
-		//
-		// Разбираем запрос
-		//
 		struct tbuf req = TBUF (_req->data, _req->data_len, NULL);
 		const char* key = read_bytes (&req, read_u16 (&req));
 		u32 flags   = read_u32 (&req);
 		u32 exptime = read_u32 (&req);
 
-		//
-		// Выполняем команду, которая добавит свой результат в
-		// выходной буфер
-		//
 		memcached_replace_do (_req->shard_id, key, flags, exptime, tbuf_len (&req), req.ptr, false, _wbuf);
 	}
 	MC_CATCH_SAY_AND_RELEASE_ERROR (false, g_SERVER_ERROR, _wbuf)
@@ -2512,21 +2515,17 @@ memcached_cas_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	//
 	struct iproto_retcode* reply = iproto_reply (_wbuf, _req, ERR_CODE_OK);
 
+	//
+	// Разбираем и выполняем запрос
+	//
 	@try
 	{
-		//
-		// Разбираем запрос
-		//
 		struct tbuf req = TBUF (_req->data, _req->data_len, NULL);
 		const char* key = read_bytes (&req, read_u16 (&req));
 		u32 flags   = read_u32 (&req);
 		u32 exptime = read_u32 (&req);
 		u64 version = read_u64 (&req);
 
-		//
-		// Выполняем команду, которая добавит свой результат в
-		// выходной буфер
-		//
 		memcached_cas_do (_req->shard_id, key, flags, exptime, version, tbuf_len (&req), req.ptr, false, _wbuf);
 	}
 	MC_CATCH_SAY_AND_RELEASE_ERROR (false, g_SERVER_ERROR, _wbuf)
@@ -2643,21 +2642,17 @@ memcached_append_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	//
 	struct iproto_retcode* reply = iproto_reply (_wbuf, _req, ERR_CODE_OK);
 
+	//
+	// Разбираем и выполняем запрос
+	//
 	@try
 	{
-		//
-		// Разбираем запрос
-		//
 		struct tbuf req = TBUF (_req->data, _req->data_len, NULL);
 		const char* key = read_bytes (&req, read_u16 (&req));
 		u32 flags   = read_u32 (&req);
 		u32 exptime = read_u32 (&req);
 		i8  back    = read_i8  (&req);
 
-		//
-		// Выполняем команду, которая добавит свой результат в
-		// выходной буфер
-		//
 		memcached_append_do (_req->shard_id, key, flags, exptime, back, tbuf_len (&req), req.ptr, false, _wbuf);
 	}
 	MC_CATCH_SAY_AND_RELEASE_ERROR (false, g_SERVER_ERROR, _wbuf)
@@ -2774,20 +2769,16 @@ memcached_inc_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	//
 	struct iproto_retcode* reply = iproto_reply (_wbuf, _req, ERR_CODE_OK);
 
+	//
+	// Разбираем и выполняем запрос
+	//
 	@try
 	{
-		//
-		// Разбираем запрос
-		//
 		struct tbuf req = TBUF (_req->data, _req->data_len, NULL);
 		const char* key = read_bytes (&req, read_u16 (&req));
 		i8  sign  = read_i8  (&req);
 		u64 value = read_u32 (&req);
 
-		//
-		// Выполняем команду, которая добавит свой результат в
-		// выходной буфер
-		//
 		memcached_inc_do (_req->shard_id, key, sign, value, false, _wbuf);
 	}
 	MC_CATCH_SAY_AND_RELEASE_ERROR (false, g_SERVER_ERROR, _wbuf)
@@ -2898,19 +2889,15 @@ memcached_touch_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	//
 	struct iproto_retcode* reply = iproto_reply (_wbuf, _req, ERR_CODE_OK);
 
+	//
+	// Разбираем и выполняем запрос
+	//
 	@try
 	{
-		//
-		// Разбираем запрос
-		//
 		struct tbuf req = TBUF (_req->data, _req->data_len, NULL);
 		const u8* keys = memcached_read_keys (&req);
 		u32 exptime = read_u32 (&req);
 
-		//
-		// Выполняем команду, которая добавит свой результат в
-		// выходной буфер
-		//
 		memcached_touch_do (_req->shard_id, keys, exptime, false, _wbuf);
 	}
 	MC_CATCH_SAY_AND_RELEASE_ERROR (false, g_SERVER_ERROR, _wbuf)
@@ -3019,18 +3006,14 @@ memcached_del_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	//
 	struct iproto_retcode* reply = iproto_reply (_wbuf, _req, ERR_CODE_OK);
 
+	//
+	// Разбираем и выполняем запрос
+	//
 	@try
 	{
-		//
-		// Разбираем запрос
-		//
 		struct tbuf req = TBUF (_req->data, _req->data_len, NULL);
 		const u8* keys = memcached_read_keys (&req);
 
-		//
-		// Выполняем команду, которая добавит свой результат в
-		// выходной буфер
-		//
 		memcached_del_do (_req->shard_id, keys, false, _wbuf);
 	}
 	MC_CATCH_SAY_AND_RELEASE_ERROR (false, g_SERVER_ERROR, _wbuf)
@@ -3139,19 +3122,15 @@ memcached_get_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	//
 	struct iproto_retcode* reply = iproto_reply (_wbuf, _req, ERR_CODE_OK);
 
+	//
+	// Разбираем и выполняем запрос
+	//
 	@try
 	{
-		//
-		// Разбираем запрос
-		//
 		struct tbuf req = TBUF (_req->data, _req->data_len, NULL);
 		const u8* keys = memcached_read_keys (&req);
 		i8 nover = read_i8 (&req);
 
-		//
-		// Выполняем команду, которая добавит свой результат в
-		// выходной буфер
-		//
 		memcached_get_do (_req->shard_id, keys, nover, _wbuf);
 	}
 	MC_CATCH_SAY_AND_RELEASE_ERROR (false, g_SERVER_ERROR, _wbuf)
@@ -3262,20 +3241,16 @@ memcached_gat_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	//
 	struct iproto_retcode* reply = iproto_reply (_wbuf, _req, ERR_CODE_OK);
 
+	//
+	// Разбираем и выполняем запрос
+	//
 	@try
 	{
-		//
-		// Разбираем запрос
-		//
 		struct tbuf req = TBUF (_req->data, _req->data_len, NULL);
 		const u8* keys = memcached_read_keys (&req);
 		u32 exptime = read_u32 (&req);
 		i8  nover   = read_i8  (&req);
 
-		//
-		// Выполняем команду, которая добавит свой результат в
-		// выходной буфер
-		//
 		memcached_gat_do (_req->shard_id, keys, exptime, nover, _wbuf);
 	}
 	MC_CATCH_SAY_AND_RELEASE_ERROR (false, g_SERVER_ERROR, _wbuf)
@@ -3386,18 +3361,14 @@ memcached_flushAll_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	//
 	struct iproto_retcode* reply = iproto_reply (_wbuf, _req, ERR_CODE_OK);
 
+	//
+	// Разбираем и выполняем запрос
+	//
 	@try
 	{
-		//
-		// Разбираем запрос
-		//
 		struct tbuf req = TBUF (_req->data, _req->data_len, NULL);
 		i32 delay = read_i32 (&req);
 
-		//
-		// Выполняем команду, которая добавит свой результат в
-		// выходной буфер
-		//
 		memcached_flushAll_do (_req->shard_id, delay, false, _wbuf);
 	}
 	MC_CATCH_SAY_AND_RELEASE_ERROR (false, g_SERVER_ERROR, _wbuf)
@@ -3474,6 +3445,50 @@ memcached_flushAll (u16 _sid, struct MC_Params* _params, struct netmsg_head* _wb
 	MC_CATCH_SAY_AND_RELEASE_ERROR (_params->noreply, g_SERVER_ERROR, _wbuf)
 }
 
+/**
+ * @brief @ iproto обработчик команды STATS
+ *
+ * Никаких параметров не принимает. Данная команда как внутренняя
+ * не используется, однако она реализована для возможных средств
+ * контроля и сбора статистики о работе серверов.
+ */
+static void
+memcached_stats_cb (struct netmsg_head* _wbuf, struct iproto* _req)
+{
+	assert (_wbuf);
+	assert (_req);
+
+	//
+	// Статистика по полученным данным
+	//
+	memcached_statsAddRead (sizeof (*_req) + _req->data_len);
+
+	//
+	// Поскольку мы все исключения обрабатываем сами, то сразу
+	// добавляем в выходной буфер заголовок ответа
+	//
+	struct iproto_retcode* reply = iproto_reply (_wbuf, _req, ERR_CODE_OK);
+
+	//
+	// Разбираем и выполняем запрос
+	//
+	@try
+	{
+		memcached_stats_do (_req->shard_id, _wbuf);
+	}
+	MC_CATCH_SAY_AND_RELEASE_ERROR (false, g_SERVER_ERROR, _wbuf)
+
+	//
+	// Пересчитываем размер ответа
+	//
+	iproto_reply_fixup (_wbuf, reply);
+
+	//
+	// Статистика по отправленным данным
+	//
+	memcached_statsAddWritten (sizeof (*reply) + reply->data_len);
+}
+
 void
 memcached_stats (u16 _sid, struct MC_Params* _params, struct netmsg_head* _wbuf)
 {
@@ -3501,7 +3516,7 @@ memcached_stats (u16 _sid, struct MC_Params* _params, struct netmsg_head* _wbuf)
 		//
 		else
 		{
-			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "no shard:%"PRIu16, _sid);
+			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "no such shard:%"PRIu16, _sid);
 		}
 	}
 	MC_CATCH_SAY_AND_RELEASE_ERROR (false, g_SERVER_ERROR, _wbuf)
@@ -3704,6 +3719,7 @@ memcached_finalize (struct iproto_service* _s)
 	service_register_iproto (_s, MC_REQUEST_GET      , memcached_get_cb     , IPROTO_LOCAL|IPROTO_NONBLOCK);
 	service_register_iproto (_s, MC_REQUEST_GAT      , memcached_gat_cb     , IPROTO_LOCAL);
 	service_register_iproto (_s, MC_REQUEST_FLUSH_ALL, memcached_flushAll_cb, IPROTO_LOCAL);
+	service_register_iproto (_s, MC_REQUEST_STATS    , memcached_stats_cb   , IPROTO_LOCAL|IPROTO_NONBLOCK);
 
 	//
 	// На вторичном адресе запускаем акцептор запросов от клиентов по
