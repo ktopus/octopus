@@ -34,14 +34,14 @@
 #import "feeder_version.h"
 
 /**
- * @brief Обработчик для загрузки локальных данных
+ * @brief Обработчик для отправки локальных данных клиенту
  */
 @interface Sender : Unknown<RecoverRow>
 	{
 		/**
 		 * @brief Дескриптор соединения с клиентом
 		 *
-		 * Данный объект им не владеет и не управляет.
+		 * Данный объект им не владеет и не управляет а только использует.
 		 */
 		int m_fd;
 
@@ -51,7 +51,7 @@
 		u16 m_mcode;
 
 		/**
-		 * @brief Код запроса для связи ответа с исходным запросом
+		 * @brief Серийный номер запроса для связи ответа с исходным запросом
 		 */
 		u32 m_sync;
 	}
@@ -130,7 +130,7 @@ send_reply (int _fd, u16 _mcode, u32 _sync, u32 _code, u16 _shard_id, u32 _len, 
 }
 
 /**
- * @brief Отправить заданную строку клиенту
+ * @brief Отправить заданную запись клиенту
  */
 static inline bool
 send_row (int _fd, u16 _mcode, u32 _sync, const struct row_v14* _row)
@@ -228,6 +228,7 @@ handshake (int _fd, const struct iproto* _req)
 			say_syserror ("can't send data to client");
 
 		[e release];
+		return nil;
 	}
 	@catch (id e)
 	{
@@ -236,6 +237,7 @@ handshake (int _fd, const struct iproto* _req)
 			say_syserror ("can't send data to client");
 
 		[e free];
+		return nil;
 	}
 
 	//
@@ -269,13 +271,13 @@ feeder_hot_standby (va_list _ap)
 	assert (reader);
 
 	//
-	// Интерфейс отправки данных клиенту
+	// Отправитель данных клиенту
 	//
 	Sender* sender = va_arg (_ap, Sender*);
 	assert (sender);
 
 	//
-	// Вычисляем таймаут
+	// Вычисляем таймаут ожидания новых данных
 	//
 	ev_tstamp timeout = (cfg.wal_feeder_write_timeout > 0.0) ? cfg.wal_feeder_write_timeout/3.0 : 0;
 
@@ -402,7 +404,7 @@ static void
 recover_feed_slave (int _fd, const struct iproto* _req)
 {
 	//
-	// Сообщаем о параметрах клиента
+	// Сообщаем в лог о параметрах клиента
 	//
 	{
 		struct sockaddr_in addr;
@@ -442,8 +444,8 @@ recover_feed_slave (int _fd, const struct iproto* _req)
 		Sender* sender = [[Sender alloc] init_with_fd:_fd mcode:_req->msg_code sync:_req->sync];
 
 		//
-		// Запускаем нить отправки данных клиенту. После запуска данная нить будет
-		// владеть и загрузчиком и отправителем сообщений клиенту
+		// Запускаем нить отправки данных клиенту. После запуска данная нить
+		// будет владеть и загрузчиком и отправителем сообщений клиенту
 		//
 		fiber_create ("feeder/hot_standby", feeder_hot_standby, reader, sender);
 	}
