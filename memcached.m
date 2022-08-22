@@ -87,8 +87,7 @@ enum MC_ObjectType
 	_(MC_REQUEST_DEL, 521) \
 	_(MC_REQUEST_GET, 522) \
 	_(MC_REQUEST_GAT, 523) \
-	_(MC_REQUEST_FLUSH_ALL, 524) \
-	_(MC_REQUEST_STATS, 525)
+	_(MC_REQUEST_FLUSH_ALL, 524)
 
 /**
  * @brief Генерация кодов сообщений
@@ -2123,9 +2122,8 @@ memcached_set_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	memcached_statsAddRead (sizeof (*_req) + _req->data_len);
 
 	//
-	// Поскольку реализация не выбросывает исключение, а передаёт код
-	// выполнения операции в виде строки, то сразу создаём в выходном
-	// буфере ответ
+	// Поскольку мы все исключения обрабатываем сами, то сразу
+	// добавляем в выходной буфер заголовок ответа
 	//
 	struct iproto_retcode* reply = iproto_reply (_wbuf, _req, ERR_CODE_OK);
 
@@ -2225,7 +2223,7 @@ memcached_set (u16 _sid, struct MC_Params* _params, struct netmsg_head* _wbuf)
 		//
 		else
 		{
-			MC_ADD_IOV_LIT_NR (_params->noreply, g_SERVER_ERROR, _wbuf);
+			iproto_raise_fmt (ERR_CODE_LEADER_UNKNOW, "leader of shard:%"PRIu16" is unknown", _sid);
 		}
 	}
 	MC_CATCH_SAY_AND_RELEASE_ERROR (_params->noreply, g_SERVER_ERROR, _wbuf)
@@ -2252,9 +2250,8 @@ memcached_add_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	memcached_statsAddRead (sizeof (*_req) + _req->data_len);
 
 	//
-	// Поскольку реализация не выбросывает исключение, а передаёт код
-	// выполнения операции в виде строки, то сразу создаём в выходном
-	// буфере ответ
+	// Поскольку мы все исключения обрабатываем сами, то сразу
+	// добавляем в выходной буфер заголовок ответа
 	//
 	struct iproto_retcode* reply = iproto_reply (_wbuf, _req, ERR_CODE_OK);
 
@@ -2354,7 +2351,7 @@ memcached_add (u16 _sid, struct MC_Params* _params, struct netmsg_head* _wbuf)
 		//
 		else
 		{
-			MC_ADD_IOV_LIT_NR (_params->noreply, g_SERVER_ERROR, _wbuf);
+			iproto_raise_fmt (ERR_CODE_LEADER_UNKNOW, "leader of shard:%"PRIu16" is unknown", _sid);
 		}
 	}
 	MC_CATCH_SAY_AND_RELEASE_ERROR (_params->noreply, g_SERVER_ERROR, _wbuf)
@@ -2381,9 +2378,8 @@ memcached_replace_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	memcached_statsAddRead (sizeof (*_req) + _req->data_len);
 
 	//
-	// Поскольку реализация не выбросывает исключение, а передаёт код
-	// выполнения операции в виде строки, то сразу создаём в выходном
-	// буфере ответ
+	// Поскольку мы все исключения обрабатываем сами, то сразу
+	// добавляем в выходной буфер заголовок ответа
 	//
 	struct iproto_retcode* reply = iproto_reply (_wbuf, _req, ERR_CODE_OK);
 
@@ -2483,7 +2479,7 @@ memcached_replace (u16 _sid, struct MC_Params* _params, struct netmsg_head* _wbu
 		//
 		else
 		{
-			MC_ADD_IOV_LIT_NR (_params->noreply, g_SERVER_ERROR, _wbuf);
+			iproto_raise_fmt (ERR_CODE_LEADER_UNKNOW, "leader of shard:%"PRIu16" is unknown", _sid);
 		}
 	}
 	MC_CATCH_SAY_AND_RELEASE_ERROR (_params->noreply, g_SERVER_ERROR, _wbuf)
@@ -2511,9 +2507,8 @@ memcached_cas_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	memcached_statsAddRead (sizeof (*_req) + _req->data_len);
 
 	//
-	// Поскольку реализация не выбросывает исключение, а передаёт код
-	// выполнения операции в виде строки, то сразу создаём в выходном
-	// буфере ответ
+	// Поскольку мы все исключения обрабатываем сами, то сразу
+	// добавляем в выходной буфер заголовок ответа
 	//
 	struct iproto_retcode* reply = iproto_reply (_wbuf, _req, ERR_CODE_OK);
 
@@ -2615,7 +2610,7 @@ memcached_cas (u16 _sid, struct MC_Params* _params, struct netmsg_head* _wbuf)
 		//
 		else
 		{
-			MC_ADD_IOV_LIT_NR (_params->noreply, g_SERVER_ERROR, _wbuf);
+			iproto_raise_fmt (ERR_CODE_LEADER_UNKNOW, "leader of shard:%"PRIu16" is unknown", _sid);
 		}
 	}
 	MC_CATCH_SAY_AND_RELEASE_ERROR (_params->noreply, g_SERVER_ERROR, _wbuf)
@@ -2643,9 +2638,8 @@ memcached_append_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	memcached_statsAddRead (sizeof (*_req) + _req->data_len);
 
 	//
-	// Поскольку реализация не выбросывает исключение, а передаёт код
-	// выполнения операции в виде строки, то сразу создаём в выходном
-	// буфере ответ
+	// Поскольку мы все исключения обрабатываем сами, то сразу
+	// добавляем в выходной буфер заголовок ответа
 	//
 	struct iproto_retcode* reply = iproto_reply (_wbuf, _req, ERR_CODE_OK);
 
@@ -2747,7 +2741,7 @@ memcached_append (u16 _sid, struct MC_Params* _params, i8 _back, struct netmsg_h
 		//
 		else
 		{
-			MC_ADD_IOV_LIT_NR (_params->noreply, g_SERVER_ERROR, _wbuf);
+			iproto_raise_fmt (ERR_CODE_LEADER_UNKNOW, "leader of shard:%"PRIu16" is unknown", _sid);
 		}
 	}
 	MC_CATCH_SAY_AND_RELEASE_ERROR (_params->noreply, g_SERVER_ERROR, _wbuf)
@@ -2775,9 +2769,8 @@ memcached_inc_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	memcached_statsAddRead (sizeof (*_req) + _req->data_len);
 
 	//
-	// Поскольку реализация не выбросывает исключение, а передаёт код
-	// выполнения операции в виде строки, то сразу создаём в выходном
-	// буфере ответ
+	// Поскольку мы все исключения обрабатываем сами, то сразу
+	// добавляем в выходной буфер заголовок ответа
 	//
 	struct iproto_retcode* reply = iproto_reply (_wbuf, _req, ERR_CODE_OK);
 
@@ -2875,7 +2868,7 @@ memcached_inc (u16 _sid, struct MC_Params* _params, i8 _sign, struct netmsg_head
 		//
 		else
 		{
-			MC_ADD_IOV_LIT_NR (_params->noreply, g_SERVER_ERROR, _wbuf);
+			iproto_raise_fmt (ERR_CODE_LEADER_UNKNOW, "leader of shard:%"PRIu16" is unknown", _sid);
 		}
 	}
 	MC_CATCH_SAY_AND_RELEASE_ERROR (_params->noreply, g_SERVER_ERROR, _wbuf)
@@ -2900,9 +2893,8 @@ memcached_touch_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	memcached_statsAddRead (sizeof (*_req) + _req->data_len);
 
 	//
-	// Поскольку реализация не выбросывает исключение, а передаёт код
-	// выполнения операции в виде строки, то сразу создаём в выходном
-	// буфере ответ
+	// Поскольку мы все исключения обрабатываем сами, то сразу
+	// добавляем в выходной буфер заголовок ответа
 	//
 	struct iproto_retcode* reply = iproto_reply (_wbuf, _req, ERR_CODE_OK);
 
@@ -2998,7 +2990,7 @@ memcached_touch (u16 _sid, struct MC_Params* _params, struct netmsg_head* _wbuf)
 		//
 		else
 		{
-			MC_ADD_IOV_LIT_NR (_params->noreply, g_SERVER_ERROR, _wbuf);
+			iproto_raise_fmt (ERR_CODE_LEADER_UNKNOW, "leader of shard:%"PRIu16" is unknown", _sid);
 		}
 	}
 	MC_CATCH_SAY_AND_RELEASE_ERROR (_params->noreply, g_SERVER_ERROR, _wbuf)
@@ -3022,9 +3014,8 @@ memcached_del_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	memcached_statsAddRead (sizeof (*_req) + _req->data_len);
 
 	//
-	// Поскольку реализация не выбросывает исключение, а передаёт код
-	// выполнения операции в виде строки, то сразу создаём в выходном
-	// буфере ответ
+	// Поскольку мы все исключения обрабатываем сами, то сразу
+	// добавляем в выходной буфер заголовок ответа
 	//
 	struct iproto_retcode* reply = iproto_reply (_wbuf, _req, ERR_CODE_OK);
 
@@ -3118,7 +3109,7 @@ memcached_del (u16 _sid, struct MC_Params* _params, struct netmsg_head* _wbuf)
 		//
 		else
 		{
-			MC_ADD_IOV_LIT_NR (_params->noreply, g_SERVER_ERROR, _wbuf);
+			iproto_raise_fmt (ERR_CODE_LEADER_UNKNOW, "leader of shard:%"PRIu16" is unknown", _sid);
 		}
 	}
 	MC_CATCH_SAY_AND_RELEASE_ERROR (_params->noreply, g_SERVER_ERROR, _wbuf)
@@ -3143,9 +3134,8 @@ memcached_get_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	memcached_statsAddRead (sizeof (*_req) + _req->data_len);
 
 	//
-	// Поскольку реализация не выбросывает исключение, а передаёт код
-	// выполнения операции в виде строки, то сразу создаём в выходном
-	// буфере ответ
+	// Поскольку мы все исключения обрабатываем сами, то сразу
+	// добавляем в выходной буфер заголовок ответа
 	//
 	struct iproto_retcode* reply = iproto_reply (_wbuf, _req, ERR_CODE_OK);
 
@@ -3241,7 +3231,7 @@ memcached_get (u16 _sid, struct MC_Params* _params, i8 _nover, struct netmsg_hea
 		//
 		else
 		{
-			MC_ADD_IOV_LIT_NR (false, g_SERVER_ERROR, _wbuf);
+			iproto_raise_fmt (ERR_CODE_LEADER_UNKNOW, "leader of shard:%"PRIu16" is unknown", _sid);
 		}
 	}
 	MC_CATCH_SAY_AND_RELEASE_ERROR (false, g_SERVER_ERROR, _wbuf)
@@ -3267,9 +3257,8 @@ memcached_gat_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	memcached_statsAddRead (sizeof (*_req) + _req->data_len);
 
 	//
-	// Поскольку реализация не выбросывает исключение, а передаёт код
-	// выполнения операции в виде строки, то сразу создаём в выходном
-	// буфере ответ
+	// Поскольку мы все исключения обрабатываем сами, то сразу
+	// добавляем в выходной буфер заголовок ответа
 	//
 	struct iproto_retcode* reply = iproto_reply (_wbuf, _req, ERR_CODE_OK);
 
@@ -3367,7 +3356,7 @@ memcached_gat (u16 _sid, struct MC_Params* _params, i8 _nover, struct netmsg_hea
 		//
 		else
 		{
-			MC_ADD_IOV_LIT_NR (_params->noreply, g_SERVER_ERROR, _wbuf);
+			iproto_raise_fmt (ERR_CODE_LEADER_UNKNOW, "leader of shard:%"PRIu16" is unknown", _sid);
 		}
 	}
 	MC_CATCH_SAY_AND_RELEASE_ERROR (_params->noreply, g_SERVER_ERROR, _wbuf)
@@ -3392,9 +3381,8 @@ memcached_flushAll_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	memcached_statsAddRead (sizeof (*_req) + _req->data_len);
 
 	//
-	// Поскольку реализация не выбросывает исключение, а передаёт код
-	// выполнения операции в виде строки, то сразу создаём в выходном
-	// буфере ответ
+	// Поскольку мы все исключения обрабатываем сами, то сразу
+	// добавляем в выходной буфер заголовок ответа
 	//
 	struct iproto_retcode* reply = iproto_reply (_wbuf, _req, ERR_CODE_OK);
 
@@ -3480,54 +3468,10 @@ memcached_flushAll (u16 _sid, struct MC_Params* _params, struct netmsg_head* _wb
 		//
 		else
 		{
-			MC_ADD_IOV_LIT_NR (_params->noreply, g_SERVER_ERROR, _wbuf);
+			iproto_raise_fmt (ERR_CODE_LEADER_UNKNOW, "leader of shard:%"PRIu16" is unknown", _sid);
 		}
 	}
 	MC_CATCH_SAY_AND_RELEASE_ERROR (_params->noreply, g_SERVER_ERROR, _wbuf)
-}
-
-/**
- * @brief @ iproto обработчик команды STATS
- *
- * Команда не имеет параметров.
- */
-static void
-memcached_stats_cb (struct netmsg_head* _wbuf, struct iproto* _req)
-{
-	assert (_wbuf);
-	assert (_req);
-
-	//
-	// Статистика по полученным данным
-	//
-	memcached_statsAddRead (sizeof (*_req) + _req->data_len);
-
-	//
-	// Поскольку реализация не выбросывает исключение, а передаёт код
-	// выполнения операции в виде строки, то сразу создаём в выходном
-	// буфере ответ
-	//
-	struct iproto_retcode* reply = iproto_reply (_wbuf, _req, ERR_CODE_OK);
-
-	//
-	// Выполняем команду, которая добавит свой результат в
-	// выходной буфер
-	//
-	@try
-	{
-		memcached_stats_do (_req->shard_id, _wbuf);
-	}
-	MC_CATCH_SAY_AND_RELEASE_ERROR (false, g_SERVER_ERROR, _wbuf)
-
-	//
-	// Пересчитываем размер ответа
-	//
-	iproto_reply_fixup (_wbuf, reply);
-
-	//
-	// Статистика по отправленным данным
-	//
-	memcached_statsAddWritten (sizeof (*reply) + reply->data_len);
 }
 
 void
@@ -3543,46 +3487,21 @@ memcached_stats (u16 _sid, struct MC_Params* _params, struct netmsg_head* _wbuf)
 		// Локальный шард
 		//
 		id<Shard> shard = rcvr_shard (_sid);
-		//
-		// Соединение с лидером
-		//
-		struct iproto_egress* proxy = rcvr_proxy (_sid);
 
 		//
-		// Данную команду локально может выполнить любой шард
-		// вне зависимости от роли
+		// Статистика выдаётся для конкретного инстанса шарда.
+		// На лидер шарда команда не перенаправляется
 		//
 		if (shard)
 		{
 			memcached_stats_do (_sid, _wbuf);
 		}
 		//
-		// Если есть соединение с лидером
-		//
-		else if (proxy)
-		{
-			//
-			// Формируем @a iproto запрос
-			//
-			struct iproto msg = {MC_REQUEST_STATS, _sid, 0, 0};
-
-			//
-			// Отправляем запрос с ожиданием ответа
-			//
-			struct iproto_retcode* reply = (struct iproto_retcode*)iproto_sync_send (proxy, &msg, NULL, 0);
-			MC_IPROTO_REPLY_CHECK (reply);
-
-			//
-			// Отдаём клиенту результат, который прислал сервер
-			//
-			MC_ADD_IOV_FROM_REPLY (false, reply, _wbuf);
-		}
-		//
 		// Иначе выполнить команду невозможно
 		//
 		else
 		{
-			MC_ADD_IOV_LIT_NR (false, g_SERVER_ERROR, _wbuf);
+			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "no shard:%"PRIu16, _sid);
 		}
 	}
 	MC_CATCH_SAY_AND_RELEASE_ERROR (false, g_SERVER_ERROR, _wbuf)
@@ -3761,7 +3680,7 @@ memcached_finalize (struct iproto_service* _s)
 	_s->options = SERVICE_SHARDED;
 
 	//
-	// Регистрируем IProto-обработчики модуля Recovery
+	// Регистрируем @a iproto обработчики модуля Recovery
 	//
 	rcvr_services (_s);
 
@@ -3769,18 +3688,22 @@ memcached_finalize (struct iproto_service* _s)
 	// Регистрируем собственные @a iproto обработчики для команд
 	// сохранения/получения данных
 	//
-	service_register_iproto (_s, MC_REQUEST_SET      , memcached_set_cb     , IPROTO_ON_MASTER);
-	service_register_iproto (_s, MC_REQUEST_ADD      , memcached_add_cb     , IPROTO_ON_MASTER);
-	service_register_iproto (_s, MC_REQUEST_REPLACE  , memcached_replace_cb , IPROTO_ON_MASTER);
-	service_register_iproto (_s, MC_REQUEST_CAS      , memcached_cas_cb     , IPROTO_ON_MASTER);
-	service_register_iproto (_s, MC_REQUEST_APPEND   , memcached_append_cb  , IPROTO_ON_MASTER);
-	service_register_iproto (_s, MC_REQUEST_INC      , memcached_inc_cb     , IPROTO_ON_MASTER);
-	service_register_iproto (_s, MC_REQUEST_TOUCH    , memcached_touch_cb   , IPROTO_ON_MASTER);
-	service_register_iproto (_s, MC_REQUEST_DEL      , memcached_del_cb     , IPROTO_ON_MASTER);
-	service_register_iproto (_s, MC_REQUEST_GET      , memcached_get_cb     , IPROTO_NONBLOCK );
-	service_register_iproto (_s, MC_REQUEST_GAT      , memcached_gat_cb     , IPROTO_ON_MASTER);
-	service_register_iproto (_s, MC_REQUEST_FLUSH_ALL, memcached_flushAll_cb, IPROTO_ON_MASTER);
-	service_register_iproto (_s, MC_REQUEST_STATS    , memcached_stats_cb   , IPROTO_NONBLOCK );
+	// Поскольку протокол @a iproto используется нами как вспомогательное
+	// средство для самостоятельной переадресации запросов на лидер шарда,
+	// то регистрируем его обработчики только для локального выполнения
+	// без возможности повторной переадресации
+	//
+	service_register_iproto (_s, MC_REQUEST_SET      , memcached_set_cb     , IPROTO_LOCAL);
+	service_register_iproto (_s, MC_REQUEST_ADD      , memcached_add_cb     , IPROTO_LOCAL);
+	service_register_iproto (_s, MC_REQUEST_REPLACE  , memcached_replace_cb , IPROTO_LOCAL);
+	service_register_iproto (_s, MC_REQUEST_CAS      , memcached_cas_cb     , IPROTO_LOCAL);
+	service_register_iproto (_s, MC_REQUEST_APPEND   , memcached_append_cb  , IPROTO_LOCAL);
+	service_register_iproto (_s, MC_REQUEST_INC      , memcached_inc_cb     , IPROTO_LOCAL);
+	service_register_iproto (_s, MC_REQUEST_TOUCH    , memcached_touch_cb   , IPROTO_LOCAL);
+	service_register_iproto (_s, MC_REQUEST_DEL      , memcached_del_cb     , IPROTO_LOCAL);
+	service_register_iproto (_s, MC_REQUEST_GET      , memcached_get_cb     , IPROTO_LOCAL|IPROTO_NONBLOCK);
+	service_register_iproto (_s, MC_REQUEST_GAT      , memcached_gat_cb     , IPROTO_LOCAL);
+	service_register_iproto (_s, MC_REQUEST_FLUSH_ALL, memcached_flushAll_cb, IPROTO_LOCAL);
 
 	//
 	// На вторичном адресе запускаем акцептор запросов от клиентов по
