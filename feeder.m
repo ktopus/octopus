@@ -14,10 +14,6 @@
 #include <sys/ioctl.h>
 #include <sys/types.h>
 
-//#if CFG_lua_path
-//#import <src-lua/octopus_lua.h>
-//#endif
-
 #include <third_party/crc32.h>
 
 #import <objc.h>
@@ -415,12 +411,6 @@ recover_feed_slave (int _fd, const struct iproto* _req)
 		say_info ("connect peer:%s", peer_name);
 		title ("feeder_handler/%s", peer_name);
 	}
-
-//#if CFG_lua_path
-//	luaO_require_or_panic ("feeder", false, NULL);
-//	luaO_require_or_panic ("feeder_init", false, NULL);
-//	luaO_require_or_panic ("init", false, NULL);
-//#endif
 
 	//
 	// Настраиваем мониторинг соединения с клиентом
