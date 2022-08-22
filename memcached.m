@@ -333,21 +333,21 @@ static const char g_CRLF[] = CRLF;
 #define MC_CATCH_SAY_AND_RELEASE_ERROR(_noreply, _msg, _wbuf) \
 	@catch (IProtoError* e) \
 	{ \
-		say_warn ("%s, got: [%"PRIu16":%s] %s", __func__, e->code, errcode_desc (e->code), e->reason); \
+		say_error ("%s:[%"PRIu16":%s] %s", __func__, e->code, errcode_desc (e->code), e->reason); \
 		[e release]; \
 		\
 		MC_ADD_IOV_LIT_NR (_noreply, _msg, _wbuf); \
 	} \
 	@catch (Error* e) \
 	{ \
-		say_warn ("%s, got: %s", __func__, e->reason); \
+		say_error ("%s:%s", __func__, e->reason); \
 		[e release]; \
 		\
 		MC_ADD_IOV_LIT_NR (_noreply, _msg, _wbuf); \
 	} \
 	@catch (id e) \
 	{ \
-		say_warn ("%s, got: %s", __func__, "UNKNOWN"); \
+		say_error ("%s:%s", __func__, "unknown error"); \
 		[e free]; \
 		\
 		MC_ADD_IOV_LIT_NR (_noreply, _msg, _wbuf); \
