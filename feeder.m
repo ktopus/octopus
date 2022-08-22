@@ -52,7 +52,7 @@
 		u32 m_sync;
 	}
 
-	-(Sender*) init_with_fd:(int)_fd mcode:(u16)_mcode sync:(u32)_sync;
+	-(Sender*) init_with_fd:(int)_fd req:(const struct iproto*)_req;
 	-(int) fd;
 	-(u16) mcode;
 	-(u32) sync;
@@ -343,17 +343,16 @@ feeder_hot_standby (va_list _ap)
 
 @implementation Sender
 -(Sender*)
-init_with_fd:(int)_fd mcode:(u16)_mcode sync:(u32)_sync
+init_with_fd:(int)_fd req:(const struct iproto*)_req
 {
 	[super init];
 
 	assert (_fd > 0);
-	m_fd = _fd;
+	assert (_req->msg_code == MSG_REPLICA);
 
-	assert (_mcode == MSG_REPLICA);
-	m_mcode = _mcode;
-
-	m_sync = _sync;
+	m_fd    = _fd;
+	m_mcode = _req->msg_code;
+	m_sync  = _req->sync;
 
 	return self;
 }
@@ -431,7 +430,7 @@ recover_feed_slave (int _fd, const struct iproto* _req)
 		//
 		// Создаём отправителя локальных данных клиенту
 		//
-		Sender* sender = [[Sender alloc] init_with_fd:_fd mcode:_req->msg_code sync:_req->sync];
+		Sender* sender = [[Sender alloc] init_with_fd:_fd req:_req];
 
 		//
 		// Запускаем нить отправки данных клиенту. После запуска данная нить
