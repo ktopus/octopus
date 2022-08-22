@@ -63,10 +63,7 @@ enum MC_Tag
 /**
  * @brief Код объекта, заворачиваемого в структуру tnt_object
  */
-enum MC_ObjectType
-{
-	MC_OBJECT = 1
-};
+static const u8 MC_OBJECT = 1;
 
 /**
  * @brief Коды сообщений @a iproto для реализации протокола Memcached
@@ -239,15 +236,15 @@ static struct MC_Stats
 		CStringHash* m_index;
 
 		/**
+		 * @brief Статистика по шарду
+		 */
+		struct MC_Shard_Stats m_stats;
+
+		/**
 		 * @brief Нить для периодического обхода индекса и вычистки
 		 *        устаревших данных
 		 */
 		Fiber* m_expire;
-
-		/**
-		 * @brief Статистика по шарду
-		 */
-		struct MC_Shard_Stats m_stats;
 	}
 
 	-(Memcached*) init_with_shard:(id<Shard>) _shard;
@@ -1962,6 +1959,7 @@ init_with_shard:(id<Shard>)_shard
 	m_index->dtor = memcached_dtor;
 
 	memset (&m_stats, 0, sizeof (m_stats));
+	m_expire = nil;
 
 	return self;
 }
