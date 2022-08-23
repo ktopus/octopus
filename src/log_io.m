@@ -1104,42 +1104,60 @@ read_log (const char* _filename, void (*_handler)(struct tbuf* _out, u16 _tag, s
 	//
 	// Читаем все данные файла журнала
 	//
-	int row_count = 0;
-	const struct row_v14* row = NULL;
-	while ((row = xlog_fetch_row (log)))
+	@try
 	{
-		//
-		// Печатаем строку в заданный буфер
-		//
-		struct tbuf out = TBUF (NULL, 0, fiber->pool);
-		print_row (&out, row, _handler);
-
-		//
-		// Если есть что выводить
-		//
-		if (tbuf_len (&out) > 0)
+		int row_count = 0;
+		const struct row_v14* row = NULL;
+		while ((row = xlog_fetch_row (log)))
 		{
 			//
-			// Закрываем прерыдущую строку переводом строки
+			// Печатаем строку в заданный буфер
 			//
-			write_i8 (&out, '\n');
+			struct tbuf out = TBUF (NULL, 0, fiber->pool);
+			print_row (&out, row, _handler);
 
 			//
-			// Пишем строку на стандартный вывод
+			// Если есть что выводить
 			//
-			fwrite (out.ptr, 1, tbuf_len (&out), stdout);
-		}
+			if (tbuf_len (&out) > 0)
+			{
+				//
+				// Закрываем прерыдущую строку переводом строки
+				//
+				write_i8 (&out, '\n');
 
-		//
-		// Каждые 1024 строки сбрасываем накопленную память и заново
-		// регистрируем точку отсечки
-		//
-		if (row_count++ > 1024)
-		{
-			palloc_cutoff (fiber->pool);
-			palloc_register_cut_point (fiber->pool);
-			row_count = 0;
+				//
+				// Пишем строку на стандартный вывод
+				//
+				fwrite (out.ptr, 1, tbuf_len (&out), stdout);
+			}
+
+			//
+			// Каждые 1024 строки сбрасываем накопленную память и заново
+			// регистрируем точку отсечки
+			//
+			if (++row_count > 1024)
+			{
+				palloc_cutoff (fiber->pool);
+				palloc_register_cut_point (fiber->pool);
+				row_count = 0;
+			}
 		}
+	}
+	@catch (IProtoError* e)
+	{
+		say_error ("%s[%"PRIu16":%s]: %s", __func__, e->code, errcode_desc (e->code), e->reason);
+		[e release];
+	}
+	@catch (Error* e)
+	{
+		say_warn ("%s:%s", __func__, e->reason);
+		[e release];
+	}
+	@catch (id e)
+	{
+		say_warn ("%s:%s", __func__, "unknown error");
+		[e free];
 	}
 
 	//
