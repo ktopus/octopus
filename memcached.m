@@ -3323,7 +3323,7 @@ memcached_gat (u16 _sid, struct MC_Params* _params, i8 _nover, struct netmsg_hea
 			//
 			// Отдаём клиенту результат, который прислал сервер
 			//
-			MC_ADD_IOV_FROM_REPLY (_params->noreply, reply, _wbuf);
+			MC_ADD_IOV_FROM_REPLY (false, reply, _wbuf);
 		}
 		//
 		// Иначе выполнить команду невозможно
@@ -3333,7 +3333,7 @@ memcached_gat (u16 _sid, struct MC_Params* _params, i8 _nover, struct netmsg_hea
 			iproto_raise_fmt (ERR_CODE_LEADER_UNKNOW, "leader of shard:%"PRIu16" is unknown", _sid);
 		}
 	}
-	MC_CATCH_SAY_AND_RELEASE_ERROR (_params->noreply, g_SERVER_ERROR, _wbuf)
+	MC_CATCH_SAY_AND_RELEASE_ERROR (false, g_SERVER_ERROR, _wbuf)
 }
 
 /**
