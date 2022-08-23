@@ -288,8 +288,8 @@ memcached_dispatch (u16 _sid, int _fd, struct tbuf* _rbuf, struct netmsg_head* _
 		prepend   = "prepend"i store @read @done @{ memcached_append (_sid, &params, -1, _wbuf); };
 		incr      = "incr"i spc key spc value noreply spc? eol @done @{ memcached_inc (_sid, &params, 1, _wbuf); };
 		decr      = "decr"i spc key spc value noreply spc? eol @done @{ memcached_inc (_sid, &params, -1, _wbuf); };
-		touch     = "touch"i spc keys spc exptime noreply spc? eol @done @{ memcached_touch (_sid, &params, _wbuf); };
-		del       = "delete"i spc keys noreply spc? eol @done @{ memcached_del (_sid, &params, _wbuf); };
+		touch     = "touch"i spc key spc exptime noreply spc? eol @done @{ memcached_touch (_sid, &params, _wbuf); };
+		del       = "delete"i spc key noreply spc? eol @done @{ memcached_del (_sid, &params, _wbuf); };
 		get       = "get"i spc keys spc? eol @done @{ memcached_get (_sid, &params, 1, _wbuf); };
 		gets      = "gets"i spc keys spc? eol @done @{ memcached_get (_sid, &params, -1, _wbuf); };
 		gat       = "gat"i spc exptime spc keys spc? eol @done @{ memcached_gat (_sid, &params, 1, _wbuf); };

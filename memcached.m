@@ -53,7 +53,7 @@ enum MC_Tag
 	 * @brief Запись в журнале об удалении объектов
 	 *
 	 * В качестве параметра выступает список ключей объектов в формате:
-	 *     {u16 keylen, u8 key[keylen]} (key[keylen - 1] == '\0'), ..., (u16)0},
+	 *     * {{u16 keylen, u8 key[keylen]} (key[keylen - 1] == '\0'), ..., {(u16)0}}.
 	 * который позволяет контролировать выход за пределы буфера.
 	 *
 	 * Это новый вариант записи об удалении объектов.
@@ -601,7 +601,7 @@ memcached_is_numeric (const char* _value, u32 _vlen)
  * данную функцию к уже обработанному списку ключей нельзя.
  */
 static char*
-memcached_next_key (char** _keys)
+memcached_keynext (char** _keys)
 {
 	char* r = *_keys;
 	char* p;
@@ -611,18 +611,18 @@ memcached_next_key (char** _keys)
 		return NULL;
 
 	//
-	// Ищем первый пробельный символ
+	// От начала ключа ищем первый пробельный символ
 	//
 	for (p = r; (*p != ' ') && (*p != '\r') && (*p != '\n'); ++p)
 		;
 
 	//
-	// Начало анализируемой строки
+	// Конец ключа
 	//
 	s = p;
 
 	//
-	// Проматываем все пробелы
+	// Проматываем все пробелы после ключа
 	//
 	while (*p == ' ')
 		++p;
@@ -635,27 +635,29 @@ memcached_next_key (char** _keys)
 	else
 		*_keys = NULL;
 
+	//
+	// Отрезаем и возвращаем ключ
+	//
 	*s = '\0';
-
 	return r;
 }
 
 /**
- * @brief Разобрать ключи из строки в список
+ * @brief Разобрать ключи из строки в список с ограничением на количество
  *
- * Список ключей представляет собой:
- *     * {u16 keylen, u8 key[keylen]} (key[keylen - 1] == '\0'), ..., (u16)0}.
+ * @return список ключей в формате:
+ *     * {{u16 keylen, u8 key[keylen]} (key[keylen - 1] == '\0'), ..., {(u16)0}}.
  *
  * После выполнения данной функции @a _params->keys будет необратимо
  * разрушен и повторно разобран быть не может.
  */
 static const u8*
-memcached_parseKeys (struct MC_Params* _params)
+memcached_keysparse (struct MC_Params* _params, int _keyscount)
 {
 	struct tbuf b = TBUF (NULL, 0, fiber->pool);
 
 	const char* key = NULL;
-	while ((key = memcached_next_key (&_params->keys)))
+	for (int i = 0; ((_keyscount == 0) || (i < _keyscount)) && (key = memcached_keynext (&_params->keys)); ++i)
 	{
 		u16 keylen = strlen (key) + 1;
 
@@ -700,7 +702,7 @@ memcached_keyscount (const u8* _keys)
  *        и выхода за границы буфера
  */
 static const u8*
-memcached_readkeys (struct tbuf* _b)
+memcached_keysread (struct tbuf* _b)
 {
 	assert (_b);
 
@@ -768,7 +770,7 @@ memcached_print (struct tbuf* _out, u16 _tag, struct tbuf* _op)
 
 		case mc_erase|TAG_WLOG:
 			tbuf_append_lit (_out, "ERASE");
-			for (const u8* keys = memcached_readkeys (_op); *(const u16*)keys; keys += (sizeof (u16) + *(const u16*)keys))
+			for (const u8* keys = memcached_keysread (_op); *(const u16*)keys; keys += (sizeof (u16) + *(const u16*)keys))
 				tbuf_printf (_out, " key:'%s'", (const char*)(keys + sizeof (u16)));
 			break;
 
@@ -1032,8 +1034,8 @@ memcached_addOrReplace (Memcached* _self, struct tnt_object* _oos[], struct tnt_
 }
 
 /**
- * @brief Удалить объект из индекса с записью информации в журнал с блокировками
- *        объекта от параллельной модификации
+ * @brief Удалить объекты из индекса с записью информации в журнал с блокировками
+ *        объектов от параллельной модификации
  *
  * Объекты будут либо все удалены, либо ни один из них удалён не будет.
  */
@@ -1437,14 +1439,11 @@ memcached_inc_do (u16 _sid, const char* _key, i8 _sign, u64 _value, bool _norepl
 
 /**
  * @brief Общая реализация команды TOUCH
- *
- * @param[in] _strong показывает, надо ли возвращать ошибку, если какой-либо
- *                    объект не был найден в индексе
  */
 static void
-memcached_touch_do (u16 _sid, const u8* _keys, u32 _exptime, bool _noreply, struct netmsg_head* _wbuf)
+memcached_touch_do (u16 _sid, const char* _key, u32 _exptime, bool _noreply, struct netmsg_head* _wbuf)
 {
-	assert (_keys);
+	assert (_key);
 	assert (_wbuf);
 
 	//
@@ -1453,60 +1452,29 @@ memcached_touch_do (u16 _sid, const u8* _keys, u32 _exptime, bool _noreply, stru
 	Memcached* self = memcached_getSelfByID (_sid);
 
 	//
-	// Буфер для хранения указателей на предыдущие версии объектов. Сразу
-	// резервируем место под 10 указателей
+	// Предыдущая версия объекта
 	//
-	struct tbuf bold = TBUF (NULL, 0, fiber->pool);
-	tbuf_ensure (&bold, sizeof (struct tnt_object*)*10);
-
-	//
-	// Находим объекты для всех заданных ключей с учётом ограничения
-	// @a _strong
-	//
-	for (; *(const u16*)_keys; _keys += (sizeof (u16) + *(const u16*)_keys))
+	struct tnt_object* oo = [self->m_index find:_key];
+	if (mc_o_missed (oo))
 	{
-		struct tnt_object* oo = [self->m_index find:(const char*)(_keys + sizeof (u16))];
-		if (mc_o_missed (oo))
-		{
-			MC_ADD_IOV_LIT_NR (_noreply, g_NOT_FOUND, _wbuf);
-			return;
-		}
-
-		//
-		// Пишем в буфер указатель на найденный объект
-		//
-		tbuf_append (&bold, &oo, sizeof (oo));
+		MC_ADD_IOV_LIT_NR (_noreply, g_NOT_FOUND, _wbuf);
+		return;
 	}
 
 	//
-	// Буфер для хранения указателей на новые версии объектов. Сразу
-	// резервируем место под все указатели
+	// Получаем предыдущую версию
 	//
-	struct tbuf bnew = TBUF (NULL, 0, fiber->pool);
-	tbuf_ensure (&bnew, tbuf_len (&bold));
+	struct MC_Object* m = mc_o_get (oo);
 
 	//
-	// Заполняем буфер новыми версиями объектов (копиями старых с новым
-	// значением exptime)
+	// Новая версия объекта
 	//
-	@try
-	{
-		for (struct tnt_object** oo = bold.ptr; oo < (struct tnt_object**)bold.end; ++oo)
-		{
-			struct MC_Object*  m = mc_o_get (*oo);
-			struct tnt_object* o = mc_o_new (mc_o_key (m), m->flags, _exptime, m->version + 1, m->vlen, mc_o_val (m));
+	struct tnt_object* o = mc_o_new (_key, m->flags, _exptime, m->version + 1, m->vlen, mc_o_val (m));
 
-			tbuf_append (&bnew, &o, sizeof (o));
-		}
-	}
-	@catch (id e)
-	{
-		for (struct tnt_object** o = bnew.ptr; o < (struct tnt_object**)bnew.end; ++o)
-			object_decr_ref (*o);
-		@throw e;
-	}
-
-	memcached_addOrReplace (self, bold.ptr, bnew.ptr, tbuf_len (&bold)/sizeof (struct tnt_object*));
+	//
+	// Выполняем замену объекта
+	//
+	memcached_addOrReplace (self, &oo, &o, 1);
 	MC_ADD_IOV_LIT_NR (_noreply, g_TOUCHED, _wbuf);
 }
 
@@ -1514,9 +1482,9 @@ memcached_touch_do (u16 _sid, const u8* _keys, u32 _exptime, bool _noreply, stru
  * @brief Общая реализация команды DELETE
  */
 static void
-memcached_del_do (u16 _sid, const u8* _keys, bool _noreply, struct netmsg_head* _wbuf)
+memcached_del_do (u16 _sid, const char* _key, bool _noreply, struct netmsg_head* _wbuf)
 {
-	assert (_keys);
+	assert (_key);
 	assert (_wbuf);
 
 	//
@@ -1525,31 +1493,19 @@ memcached_del_do (u16 _sid, const u8* _keys, bool _noreply, struct netmsg_head* 
 	Memcached* self = memcached_getSelfByID (_sid);
 
 	//
-	// Буфер для хранения указателей на предыдущие версии объектов. Сразу
-	// резервируем место под 10 указателей
+	// Предыдущая версия объекта
 	//
-	struct tbuf bold = TBUF (NULL, 0, fiber->pool);
-	tbuf_ensure (&bold, sizeof (struct tnt_object*)*10);
-
-	//
-	// Находим объекты для всех заданных ключей
-	//
-	for (; *(const u16*)_keys; _keys += (sizeof (u16) + *(const u16*)_keys))
+	struct tnt_object* oo = [self->m_index find:_key];
+	if (mc_o_missed (oo))
 	{
-		struct tnt_object* oo = [self->m_index find:(const char*)(_keys + sizeof (u16))];
-		if (mc_o_missed (oo))
-		{
-			MC_ADD_IOV_LIT_NR (_noreply, g_NOT_FOUND, _wbuf);
-			return;
-		}
-
-		//
-		// Пишем в буфер указатель на найденный объект
-		//
-		tbuf_append (&bold, &oo, sizeof (oo));
+		MC_ADD_IOV_LIT_NR (_noreply, g_NOT_FOUND, _wbuf);
+		return;
 	}
 
-	memcached_erase (self, bold.ptr, tbuf_len (&bold)/sizeof (struct tnt_object*));
+	//
+	// Удаляем объект
+	//
+	memcached_erase (self, &oo, 1);
 	MC_ADD_IOV_LIT_NR (_noreply, g_DELETED, _wbuf);
 }
 
@@ -1609,8 +1565,9 @@ memcached_get_do (u16 _sid, const u8* _keys, i8 _nover, struct netmsg_head* _wbu
  * @brief Общая реализация команды GAT/GATS
  *
  * Здесь нельзя использовать пару memcached_touch_do/memcached_get_do,
- * так как в данной команде не требуется, чтобы обязательно присутствовали
- * объекты для всех заданных ключей, что может привести к следующей ситуации:
+ * даже если сделать memcahced_touch_do многоключевой, так как в GAT/GATS
+ * не требуется, чтобы обязательно присутствовали объекты для всех заданных
+ * ключей, что может привести к следующей ситуации:
  *     1) какой-то из ключей отсутствует в индексе;
  *     2) мы его пропускаем и повисаем на сабмите для других ключей;
  *     3) пока мы висели на сабмите завершилась предыдущая команда,
@@ -1702,7 +1659,7 @@ memcached_gat_do (u16 _sid, const u8* _keys, u32 _exptime, i8 _nover, struct net
 		}
 
 		//
-		// Выполняем замену версий
+		// Выполняем замену объектов
 		//
 		memcached_addOrReplace (self, bold.ptr, bnew.ptr, tbuf_len (&bold)/sizeof (struct tnt_object*));
 
@@ -2060,7 +2017,7 @@ apply:(u16)_tag len:(u32)_len data:(const void*)_data
 			case mc_erase|TAG_WLOG:
 			{
 				struct tbuf op = TBUF (_data, _len, NULL);
-				for (const u8* keys = memcached_readkeys (&op); *(const u16*)keys; keys += (sizeof (u16) + *(const u16*)keys))
+				for (const u8* keys = memcached_keysread (&op); *(const u16*)keys; keys += (sizeof (u16) + *(const u16*)keys))
 				{
 					say_debug ("%s: ERASE key:'%s'", __func__, (const char*)(keys + sizeof (u16)));
 					memcached_eraseOneOnly (self, (const char*)(keys + sizeof (u16)));
@@ -2162,7 +2119,7 @@ free
  * @brief @ iproto обработчик команды SET
  *
  * Принимает следующие параметры в запросе:
- *     * {u16 klen, u8 key[klen]} (key[klen - 1] == '\0');
+ *     * {u16 keylen, u8 key[keylen]} (key[keylen - 1] == '\0');
  *     * u32 flags;
  *     * u32 exptime { 0 - без устаревания };
  *     * u8  value[до конца запроса].
@@ -2220,7 +2177,7 @@ memcached_set (u16 _sid, struct MC_Params* _params, struct netmsg_head* _wbuf)
 		//
 		// Список ключей
 		//
-		const u8* keys = memcached_parseKeys (_params);
+		const u8* keys = memcached_keysparse (_params, 1);
 		if (memcached_keyscount (keys) != 1)
 			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "%s: wrong keys count:%i (must be 1)",
 							  __func__, memcached_keyscount (keys));
@@ -2286,7 +2243,7 @@ memcached_set (u16 _sid, struct MC_Params* _params, struct netmsg_head* _wbuf)
  * @brief @ iproto обработчик команды ADD
  *
  * Принимает следующие обязательные параметры в запросе:
- *     * {u16 klen, u8 key[klen]} (key[klen - 1] == '\0');
+ *     * {u16 keylen, u8 key[keylen]} (key[keylen - 1] == '\0');
  *     * u32 flags;
  *     * u32 exptime { 0 - без устаревания };
  *     * u8  value[до конца буфера].
@@ -2344,7 +2301,7 @@ memcached_add (u16 _sid, struct MC_Params* _params, struct netmsg_head* _wbuf)
 		//
 		// Список ключей
 		//
-		const u8* keys = memcached_parseKeys (_params);
+		const u8* keys = memcached_keysparse (_params, 1);
 		if (memcached_keyscount (keys) != 1)
 			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "%s: wrong keys count:%i (must be 1)",
 							  __func__, memcached_keyscount (keys));
@@ -2410,7 +2367,7 @@ memcached_add (u16 _sid, struct MC_Params* _params, struct netmsg_head* _wbuf)
  * @brief @ iproto обработчик команды REPLACE
  *
  * Принимает следующие обязательные параметры в запросе:
- *     * {u16 klen, u8 key[klen]} (key[klen - 1] == '\0');
+ *     * {u16 keylen, u8 key[keylen]} (key[keylen - 1] == '\0');
  *     * u32 flags;
  *     * u32 exptime { 0 - без устаревания };
  *     * u8  value[до конца буфера].
@@ -2468,7 +2425,7 @@ memcached_replace (u16 _sid, struct MC_Params* _params, struct netmsg_head* _wbu
 		//
 		// Список ключей
 		//
-		const u8* keys = memcached_parseKeys (_params);
+		const u8* keys = memcached_keysparse (_params, 1);
 		if (memcached_keyscount (keys) != 1)
 			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "%s: wrong keys count:%i (must be 1)",
 							  __func__, memcached_keyscount (keys));
@@ -2534,7 +2491,7 @@ memcached_replace (u16 _sid, struct MC_Params* _params, struct netmsg_head* _wbu
  * @brief @ iproto обработчик команды CAS
  *
  * Принимает следующие обязательные параметры в запросе:
- *     * {u16 klen, u8 key[klen]} (key[klen - 1] == '\0');
+ *     * {u16 keylen, u8 key[keylen]} (key[keylen - 1] == '\0');
  *     * u32 flags;
  *     * u32 exptime { 0 - без устаревания };
  *     * u64 version - версия для проверки;
@@ -2594,7 +2551,7 @@ memcached_cas (u16 _sid, struct MC_Params* _params, struct netmsg_head* _wbuf)
 		//
 		// Список ключей
 		//
-		const u8* keys = memcached_parseKeys (_params);
+		const u8* keys = memcached_keysparse (_params, 1);
 		if (memcached_keyscount (keys) != 1)
 			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "%s: wrong keys count:%i (must be 1)",
 							  __func__, memcached_keyscount (keys));
@@ -2661,7 +2618,7 @@ memcached_cas (u16 _sid, struct MC_Params* _params, struct netmsg_head* _wbuf)
  * @brief @ iproto обработчик команды APPEND
  *
  * Принимает следующие обязательные параметры в запросе:
- *     * {u16 klen, u8 key[klen]} (key[klen - 1] == '\0');
+ *     * {u16 keylen, u8 key[keylen]} (key[keylen - 1] == '\0');
  *     * u32 flags;
  *     * u32 exptime { 0 - без устаревания };
  *     * i8  back;
@@ -2721,7 +2678,7 @@ memcached_append (u16 _sid, struct MC_Params* _params, i8 _back, struct netmsg_h
 		//
 		// Список ключей
 		//
-		const u8* keys = memcached_parseKeys (_params);
+		const u8* keys = memcached_keysparse (_params, 1);
 		if (memcached_keyscount (keys) != 1)
 			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "%s: wrong keys count:%i (must be 1)",
 							  __func__, memcached_keyscount (keys));
@@ -2788,7 +2745,7 @@ memcached_append (u16 _sid, struct MC_Params* _params, i8 _back, struct netmsg_h
  * @brief @ iproto обработчик команды INC
  *
  * Принимает следующие обязательные параметры в запросе:
- *     * {u16 klen, u8 key[klen]} (key[klen - 1] == '\0');
+ *     * {u16 keylen, u8 key[keylen]} (key[keylen - 1] == '\0');
  *     * i8  sign;
  *     * u64 value - изменение значения.
  *
@@ -2847,7 +2804,7 @@ memcached_inc (u16 _sid, struct MC_Params* _params, i8 _sign, struct netmsg_head
 		//
 		// Список ключей
 		//
-		const u8* keys = memcached_parseKeys (_params);
+		const u8* keys = memcached_keysparse (_params, 1);
 		if (memcached_keyscount (keys) != 1)
 			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "%s: wrong keys count:%i (must be 1)",
 							  __func__, memcached_keyscount (keys));
@@ -2911,7 +2868,7 @@ memcached_inc (u16 _sid, struct MC_Params* _params, i8 _sign, struct netmsg_head
  * @brief @ iproto обработчик команды TOUCH
  *
  * Принимает следующие обязательные параметры в запросе:
- *     * {{u16 klen, u8 key[klen]} (key[klen - 1] == '\0'), ..., u16 (0)};
+ *     * {u16 keylen, u8 key[keylen]} (key[keylen - 1] == '\0');
  *     * u32 exptime.
  */
 static void
@@ -2937,10 +2894,10 @@ memcached_touch_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	@try
 	{
 		struct tbuf req = TBUF (_req->data, _req->data_len, NULL);
-		const u8* keys = memcached_readkeys (&req);
+		const char* key = read_bytes (&req, read_u16 (&req));
 		u32 exptime = read_u32 (&req);
 
-		memcached_touch_do (_req->shard_id, keys, exptime, false, _wbuf);
+		memcached_touch_do (_req->shard_id, key, exptime, false, _wbuf);
 	}
 	MC_CATCH_SAY_AND_RELEASE_ERROR (false, g_SERVER_ERROR, _wbuf)
 
@@ -2966,9 +2923,9 @@ memcached_touch (u16 _sid, struct MC_Params* _params, struct netmsg_head* _wbuf)
 		//
 		// Список ключей
 		//
-		const u8* keys = memcached_parseKeys (_params);
-		if (memcached_keyscount (keys) == 0)
-			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "%s: wrong keys count:%i (must be greater than 0)",
+		const u8* keys = memcached_keysparse (_params, 1);
+		if (memcached_keyscount (keys) != 1)
+			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "%s: wrong keys count:%i (must be 1)",
 							  __func__, memcached_keyscount (keys));
 
 		//
@@ -2986,7 +2943,7 @@ memcached_touch (u16 _sid, struct MC_Params* _params, struct netmsg_head* _wbuf)
 		//
 		if (shard && ([shard role] == SHARD_ROLE_LEADER))
 		{
-			memcached_touch_do (_sid, keys, _params->exptime, _params->noreply, _wbuf);
+			memcached_touch_do (_sid, (const char*)(keys + sizeof (u16)), _params->exptime, _params->noreply, _wbuf);
 		}
 		//
 		// Если есть соединение с лидером
@@ -2999,8 +2956,8 @@ memcached_touch (u16 _sid, struct MC_Params* _params, struct netmsg_head* _wbuf)
 			struct iproto msg = {MC_REQUEST_TOUCH, _sid, 0, 0};
 			struct iovec data[] =
 				{
-					{(void*)keys      , memcached_keyslen (keys) },
-					{&_params->exptime, sizeof (_params->exptime)}
+					{(void*)keys      , sizeof (u16) + *(const u16*)keys},
+					{&_params->exptime, sizeof (_params->exptime)       }
 				};
 
 			//
@@ -3029,7 +2986,7 @@ memcached_touch (u16 _sid, struct MC_Params* _params, struct netmsg_head* _wbuf)
  * @brief @ iproto обработчик команды DELETE
  *
  * Принимает следующие обязательные параметры в запросе:
- *     * {{u16 klen, u8 key[klen]} (key[klen - 1] == '\0'), ..., u16 (0)}.
+ *     * {u16 keylen, u8 key[keylen]} (key[keylen - 1] == '\0').
  */
 static void
 memcached_del_cb (struct netmsg_head* _wbuf, struct iproto* _req)
@@ -3054,9 +3011,9 @@ memcached_del_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	@try
 	{
 		struct tbuf req = TBUF (_req->data, _req->data_len, NULL);
-		const u8* keys = memcached_readkeys (&req);
+		const char* key = read_bytes (&req, read_u16 (&req));
 
-		memcached_del_do (_req->shard_id, keys, false, _wbuf);
+		memcached_del_do (_req->shard_id, key, false, _wbuf);
 	}
 	MC_CATCH_SAY_AND_RELEASE_ERROR (false, g_SERVER_ERROR, _wbuf)
 
@@ -3082,9 +3039,9 @@ memcached_del (u16 _sid, struct MC_Params* _params, struct netmsg_head* _wbuf)
 		//
 		// Список ключей
 		//
-		const u8* keys = memcached_parseKeys (_params);
-		if (memcached_keyscount (keys) == 0)
-			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "%s: wrong keys count:%i (must be greater than 0)",
+		const u8* keys = memcached_keysparse (_params, 1);
+		if (memcached_keyscount (keys) != 1)
+			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "%s: wrong keys count:%i (must be 1)",
 							  __func__, memcached_keyscount (keys));
 
 		//
@@ -3102,7 +3059,7 @@ memcached_del (u16 _sid, struct MC_Params* _params, struct netmsg_head* _wbuf)
 		//
 		if (shard && ([shard role] == SHARD_ROLE_LEADER))
 		{
-			memcached_del_do (_sid, keys, _params->noreply, _wbuf);
+			memcached_del_do (_sid, (const char*)(keys + sizeof (u16)), _params->noreply, _wbuf);
 		}
 		//
 		// Если есть соединение с лидером
@@ -3115,7 +3072,7 @@ memcached_del (u16 _sid, struct MC_Params* _params, struct netmsg_head* _wbuf)
 			struct iproto msg = {MC_REQUEST_DEL, _sid, 0, 0};
 			struct iovec data[] =
 				{
-					{(void*)keys, memcached_keyslen (keys)},
+					{(void*)keys, sizeof (u16) + *(const u16*)keys}
 				};
 
 			//
@@ -3144,7 +3101,7 @@ memcached_del (u16 _sid, struct MC_Params* _params, struct netmsg_head* _wbuf)
  * @brief @ iproto обработчик команды GET/GETS
  *
  * Принимает следующие обязательные параметры в запросе:
- *     * {{u16 klen, u8 key[klen]} (key[klen - 1] == '\0'), ..., u16 (0)};
+ *     * {{u16 keylen, u8 key[keylen]} (key[keylen - 1] == '\0'), ..., {(u16)0}}.
  *     * i8 nover.
  */
 static void
@@ -3170,7 +3127,7 @@ memcached_get_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	@try
 	{
 		struct tbuf req = TBUF (_req->data, _req->data_len, NULL);
-		const u8* keys = memcached_readkeys (&req);
+		const u8* keys = memcached_keysread (&req);
 		i8 nover = read_i8 (&req);
 
 		memcached_get_do (_req->shard_id, keys, nover, _wbuf);
@@ -3199,7 +3156,7 @@ memcached_get (u16 _sid, struct MC_Params* _params, i8 _nover, struct netmsg_hea
 		//
 		// Список ключей
 		//
-		const u8* keys = memcached_parseKeys (_params);
+		const u8* keys = memcached_keysparse (_params, 0);
 		if (memcached_keyscount (keys) == 0)
 			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "%s: wrong keys count:%i (must be greater than 0)",
 							  __func__, memcached_keyscount (keys));
@@ -3262,7 +3219,7 @@ memcached_get (u16 _sid, struct MC_Params* _params, i8 _nover, struct netmsg_hea
  * @brief @ iproto обработчик команды GAT/GATS
  *
  * Принимает следующие обязательные параметры в запросе:
- *     * {{u16 klen, u8 key[klen]} (key[klen - 1] == '\0'), ..., u16 (0)};
+ *     * {{u16 keylen, u8 key[keylen]} (key[keylen - 1] == '\0'), ..., {(u16)0}}.
  *     * u32 exptime;
  *     * i8 nover.
  */
@@ -3289,7 +3246,7 @@ memcached_gat_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	@try
 	{
 		struct tbuf req = TBUF (_req->data, _req->data_len, NULL);
-		const u8* keys = memcached_readkeys (&req);
+		const u8* keys = memcached_keysread (&req);
 		u32 exptime = read_u32 (&req);
 		i8  nover   = read_i8  (&req);
 
@@ -3319,7 +3276,7 @@ memcached_gat (u16 _sid, struct MC_Params* _params, i8 _nover, struct netmsg_hea
 		//
 		// Список ключей
 		//
-		const u8* keys = memcached_parseKeys (_params);
+		const u8* keys = memcached_keysparse (_params, 0);
 		if (memcached_keyscount (keys) == 0)
 			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "%s: wrong keys count:%i (must be greater than 0)",
 							  __func__, memcached_keyscount (keys));

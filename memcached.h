@@ -131,19 +131,11 @@ void memcached_inc (u16 _sid, struct MC_Params* _params, i8 _sign, struct netmsg
 
 /**
  * @brief Реализация команды TOUCH
- *
- * В отличии от оригинального протокола мы разрешаем указывать в команде touch
- * множество ключей. Операция установки заданного времени жизни будет выполнена
- * либо для всех объектов либо ни для одного из них.
  */
 void memcached_touch (u16 _sid, struct MC_Params* _params, struct netmsg_head* _wbuf);
 
 /**
  * @brief Реализация команды DELETE протокола memcached
- *
- * В отличии от стандартной реализации может принимать на вход несколько
- * ключей. Объекты будут удалены только все вместе, либо не будет удалён
- * ни один.
  */
 void memcached_del (u16 _sid, struct MC_Params* _params, struct netmsg_head* _wbuf);
 
