@@ -18,6 +18,44 @@
 #include "memcached.h"
 
 /**
+ * @name Ответы Memcached
+ */
+/** @{*/
+static const char g_ERROR[] = "ERROR"CRLF;
+static const char g_CLIENT_ERROR[] = "CLIENT_ERROR"CRLF;
+static const char g_CRLF[] = CRLF;
+/** @}*/
+
+/**
+ * @brief Конструктор набора параметров команды
+ */
+static void
+memcached_paramInit (struct MC_Params* _params)
+{
+	assert (_params);
+
+	_params->keys     = NULL;
+	_params->noreply  = false;
+	_params->value    = 0;
+	_params->flags    = 0;
+	_params->exptime  = 0;
+	_params->delay    = 0;
+	_params->bytes    = 0;
+	_params->data     = NULL;
+}
+
+/**
+ * @brief Передать клиенту сообщение об ошибке разбора команды
+ */
+static void
+memcached_parseError (struct MC_Params *_params, struct netmsg_head* _wbuf)
+{
+	say_warn ("%s: memcached parse error", __func__);
+
+	MC_ADD_IOV_LIT_NR (_params->noreply, g_ERROR, _wbuf);
+}
+
+/**
  * @brief Квотирование символов '\r', '\n' и непечатных символов
  *
  * Результат работы функции сохраняется во внутреннем буфере и возвращается
@@ -189,7 +227,7 @@ memcached_dispatch (u16 _sid, int _fd, struct tbuf* _rbuf, struct netmsg_head* _
 				int r = fiber_recv (_fd, _rbuf);
 				if (r <= 0)
 				{
-					say_debug ("%s, read returned %i, closing connection", __func__, r);
+					say_debug ("%s: read returned %i, closing connection", __func__, r);
 					return -1;
 				}
 			}
@@ -204,7 +242,7 @@ memcached_dispatch (u16 _sid, int _fd, struct tbuf* _rbuf, struct netmsg_head* _
 			//
 			// Если данные не завершаются \r\n, то завершаем обработку команды с ошибкой
 			//
-			if (strncmp ((char *)(p + params.bytes), "\r\n", 2) != 0)
+			if (strncmp ((char *)(p + params.bytes), g_CRLF, sizeof (g_CRLF) - 1) != 0)
 			{
 				memcached_parseError (&params, _wbuf);
 				return -1;
@@ -286,7 +324,7 @@ memcached_dispatch (u16 _sid, int _fd, struct tbuf* _rbuf, struct netmsg_head* _
 
 	if (!done)
 	{
-		say_debug ("%s, parse failed at: `%s'", __func__, memcached_quote (p, (int)(pe - p)));
+		say_debug ("%s: parse failed at: '%s'", __func__, memcached_quote (p, (int)(pe - p)));
 		if ((pe - p) > (1 << 20))
 		{
 			memcached_parseError (&params, _wbuf);
@@ -294,14 +332,14 @@ memcached_dispatch (u16 _sid, int _fd, struct tbuf* _rbuf, struct netmsg_head* _
 		}
 
 		char* r;
-		if ((r = (char*)memmem (p, pe - p, "\r\n", 2)) != NULL)
+		if ((r = (char*)memmem (p, pe - p, g_CRLF, sizeof (g_CRLF) - 1)) != NULL)
 		{
 			tbuf_ltrim (_rbuf, r + 2 - (char*)_rbuf->ptr);
 
-			while ((tbuf_len (_rbuf) >= 2) && (memcmp (_rbuf->ptr, "\r\n", 2) == 0))
+			while ((tbuf_len (_rbuf) >= 2) && (memcmp (_rbuf->ptr, g_CRLF, sizeof (g_CRLF) - 1) == 0))
 				tbuf_ltrim (_rbuf, 2);
 
-			MC_ADD_IOV_LIT_NR (params.noreply, "CLIENT_ERROR\r\n", _wbuf);
+			MC_ADD_IOV_LIT_NR (params.noreply, g_CLIENT_ERROR, _wbuf);
 			return 1;
 		}
 
@@ -311,4 +349,4 @@ memcached_dispatch (u16 _sid, int _fd, struct tbuf* _rbuf, struct netmsg_head* _
 	return 1;
 }
 
-register_source ();
+register_source ()

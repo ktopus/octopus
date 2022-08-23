@@ -1,6 +1,6 @@
 ﻿/**
  * @file
- * @brief Модуль реализации объекта состояния Memcached
+ * @brief Модуль реализации объекта состояния шарда Memcached
  * @author Yuriy Vostrikov
  * @author Sergey N. Yatskevich <syatskevich@gmail.com>
  *
@@ -18,6 +18,8 @@
 #include <pickle.h>
 #include <octopus.h>
 
+#import <log_io.h>
+#import <log_io_executor.h>
 #import <log_io_recovery.h>
 #import "memcached.h"
 
@@ -40,8 +42,23 @@ enum MC_Tag
 	 *
 	 * В качестве параметра выступает список ключей объектов, где каждый
 	 * ключ завершается символом '\0'.
+	 *
+	 * Это старый формат записи об удалении, он больше не используется, так
+	 * как не позволяет просто контролировать выход за пределы буфера при
+	 * вычислении длины ключа.
 	 */
-	mc_erase,
+	mc_erase_v00 = user_tag + 1,
+
+	/**
+	 * @brief Запись в журнале об удалении объектов
+	 *
+	 * В качестве параметра выступает список ключей объектов в формате:
+	 *     {u16 keylen, u8 key[keylen]} (key[keylen - 1] == '\0'), ..., (u16)0},
+	 * который позволяет контролировать выход за пределы буфера.
+	 *
+	 * Это новый вариант записи об удалении объектов.
+	 */
+	mc_erase = user_tag + 2,
 
 	/**
 	 * @brief Запись в журнале о сбросе exptime всех объектов в 1, что
@@ -57,7 +74,7 @@ enum MC_Tag
 	 * реализация приведёт к более-менее идентичным результатам на всех
 	 * инстансах.
 	 */
-	mc_flush_all
+	mc_flush_all = user_tag + 3
 };
 
 /**
@@ -136,7 +153,7 @@ struct MC_Object
 	 * Суффикс представляет собой преформатированную строку для вывода в
 	 * командах GET/GETS/GAT/GATS. Сделано для ускорения ответа сервера на
 	 * эти, наиболее часто используемые, команды. Суффикс не включает в себя
-	 * завершающие символы '\r''\n'.
+	 * завершающие символы '\r''\n' и символ '\0'.
 	 */
 	u16 slen;
 
@@ -286,7 +303,6 @@ static const char g_TOUCHED[] = "TOUCHED"CRLF;
 static const char g_DELETED[] = "DELETED"CRLF;
 static const char g_END[] = "END"CRLF;
 static const char g_OK[] = "OK"CRLF;
-static const char g_ERROR[] = "ERROR"CRLF;
 static const char g_SERVER_ERROR[] = "SERVER_ERROR"CRLF;
 static const char g_CLIENT_ERROR[] = "CLIENT_ERROR"CRLF;
 static const char g_NOT_STORED[] = "NOT_STORED"CRLF;
@@ -343,7 +359,7 @@ static const char g_CRLF[] = CRLF;
 #define MC_CATCH_SAY_AND_RELEASE_ERROR(_noreply, _msg, _wbuf) \
 	@catch (IProtoError* e) \
 	{ \
-		say_error ("%s:[%"PRIu16":%s] %s", __func__, e->code, errcode_desc (e->code), e->reason); \
+		say_error ("%s[%"PRIu16":%s]: %s", __func__, e->code, errcode_desc (e->code), e->reason); \
 		[e release]; \
 		\
 		MC_ADD_IOV_LIT_NR (_noreply, _msg, _wbuf); \
@@ -628,10 +644,7 @@ memcached_next_key (char** _keys)
  * @brief Разобрать ключи из строки в список
  *
  * Список ключей представляет собой:
- *     * u16 keylen;
- *     * u8 key[keylen] {key[keylen - 1] == '\0'};
- *     * ...
- *     * (u16)0.
+ *     * {u16 keylen, u8 key[keylen]} (key[keylen - 1] == '\0'), ..., (u16)0}.
  *
  * После выполнения данной функции @a _params->keys будет необратимо
  * разрушен и повторно разобран быть не может.
@@ -661,12 +674,12 @@ memcached_parseKeys (struct MC_Params* _params)
 static int
 memcached_keyslen (const u8* _keys)
 {
-	int klen = 0;
+	int keyslen = 0;
 	for (; *(const u16*)_keys; _keys += (sizeof (u16) + *(const u16*)_keys))
-		klen += (sizeof (u16) + *(const u16*)_keys);
+		keyslen += (sizeof (u16) + *(const u16*)_keys);
 
-	klen += sizeof (u16);
-	return klen;
+	keyslen += sizeof (u16);
+	return keyslen;
 }
 
 /**
@@ -683,20 +696,30 @@ memcached_keyscount (const u8* _keys)
 }
 
 /**
- * @brief Безопасно "прочитать" из буфера список ключей
+ * @brief Прочитать из буфера список ключей с проверкой соответствия формату
+ *        и выхода за границы буфера
  */
 static const u8*
-memcached_read_keys (struct tbuf* _b)
+memcached_readkeys (struct tbuf* _b)
 {
 	assert (_b);
 
 	const u8* keys = _b->ptr;
 	for (;;)
 	{
+		//
+		// Читаем размер ключа
+		//
 		u16 klen = read_u16 (_b);
 		if (klen == 0)
 			break;
-		read_bytes (_b, klen);
+
+		//
+		// Читаем и проверяем ключ
+		//
+		const char* key = read_bytes (_b, klen);
+		if (key[klen - 1] != '\0')
+			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "%s: key:'%.*s' is not '\\0' terminated", __func__, (int)klen - 1, key);
 	}
 
 	return keys;
@@ -708,6 +731,9 @@ memcached_read_keys (struct tbuf* _b)
 static void
 memcached_print (struct tbuf* _out, u16 _tag, struct tbuf* _op)
 {
+	assert (_out);
+	assert (_op);
+
 	switch (_tag)
 	{
 		case mc_add_or_replace|TAG_SNAP:
@@ -717,6 +743,8 @@ memcached_print (struct tbuf* _out, u16 _tag, struct tbuf* _op)
 			{
 				struct MC_Object* m = read_bytes (_op, sizeof (struct MC_Object));
 				const char* key = read_bytes (_op, m->klen);
+				if (key[m->klen - 1] != '\0')
+					iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "%s: key '%.*s' is not '\\0' terminated", __func__, (int)m->klen, key);
 				(void)read_bytes (_op, m->slen);
 				const char* v = read_bytes (_op, m->vlen);
 
@@ -724,10 +752,24 @@ memcached_print (struct tbuf* _out, u16 _tag, struct tbuf* _op)
 			}
 			break;
 
+		case mc_erase_v00|TAG_WLOG:
+			//
+			// Проверяем, что последний ключ завершается '\0' чтобы гарантировать, что
+			// дальнейший код не упадёт на strlen при выходе за границы буфера (это возможно,
+			// так как целостность записи контролируется CRC32, который может иметь коллизии)
+			//
+			if (((const char*)_op->ptr)[tbuf_len (_op) - 1] != '\0')
+				iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "%s: ERASE(v00) argument is not '\\0' terminated");
+
+			tbuf_append_lit (_out, "ERASE(v00)");
+			while (tbuf_len (_op) > 0)
+				tbuf_printf (_out, " key:'%s'", (const char*)read_bytes (_op, strlen (_op->ptr) + 1));
+			break;
+
 		case mc_erase|TAG_WLOG:
 			tbuf_append_lit (_out, "ERASE");
-			while (tbuf_len (_op) > 0)
-				tbuf_printf (_out, " [key:%s]", (const char*)read_bytes (_op, strlen (_op->ptr) + 1));
+			for (const u8* keys = memcached_readkeys (_op); *(const u16*)keys; keys += (sizeof (u16) + *(const u16*)keys))
+				tbuf_printf (_out, " key:'%s'", (const char*)(keys + sizeof (u16)));
 			break;
 
 		case mc_flush_all|TAG_WLOG:
@@ -759,29 +801,6 @@ memcached_natoq (const char* _start, const char* _end)
 	while (_start < _end)
 		num = num*10 + (*_start++ - '0');
 	return num;
-}
-
-void
-memcached_paramInit (struct MC_Params* _params)
-{
-	assert (_params);
-
-	_params->keys     = NULL;
-	_params->noreply  = false;
-	_params->value    = 0;
-	_params->flags    = 0;
-	_params->exptime  = 0;
-	_params->delay    = 0;
-	_params->bytes    = 0;
-	_params->data     = NULL;
-}
-
-void
-memcached_parseError (struct MC_Params *_params, struct netmsg_head* _wbuf)
-{
-	say_warn ("%s: memcached parse error", __func__);
-
-	MC_ADD_IOV_LIT_NR (_params->noreply, g_ERROR, _wbuf);
 }
 
 void
@@ -1053,8 +1072,11 @@ memcached_erase (Memcached* _self, struct tnt_object* _oos[], int _n)
 		for (int j = 0; j < i; ++j)
 		{
 			struct MC_Object* m = mc_o_get (_oos[j]);
+
+			write_u16 (&b, m->klen);
 			tbuf_append (&b, mc_o_key (m), m->klen);
 		}
+		write_u16 (&b, 0);
 
 		//
 		// Пишем запись об удалении объектов в журнал
@@ -2003,11 +2025,34 @@ apply:(u16)_tag len:(u32)_len data:(const void*)_data
 				struct tbuf op = TBUF (_data, _len, NULL);
 				while (tbuf_len (&op) > 0)
 				{
-					assert (tbuf_len (&op) > sizeof (struct MC_Object));
-					struct MC_Object* m = read_bytes (&op, mc_o_len (op.ptr));
-					say_debug ("%s: ADD_OR_REPLACE %s", __func__, mc_o_key (m));
+					struct MC_Object* m = read_bytes (&op, sizeof (struct MC_Object));
+					(void)read_bytes (&op, mc_o_len (m) - sizeof (*m));
+					if (mc_o_key (m)[m->klen - 1] != '\0')
+						iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "%s: key '%.*s' is not '\\0' terminated", __func__, (int)m->klen, mc_o_key (m));
 
+					say_debug ("%s: ADD_OR_REPLACE key:'%s'", __func__, mc_o_key (m));
 					memcached_addOrReplaceOneOnly (self, m);
+				}
+				break;
+			}
+
+			case mc_erase_v00|TAG_WLOG:
+			{
+				struct tbuf op = TBUF (_data, _len, NULL);
+				//
+				// Проверяем, что последний ключ завершается '\0' чтобы гарантировать, что
+				// дальнейший код не упадёт на strlen при выходе за границы буфера (это возможно,
+				// так как целостность записи контролируется CRC32, который может иметь коллизии)
+				//
+				if (((const char*)op.ptr)[tbuf_len (&op) - 1] != '\0')
+					iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "%s: ERASE(v00) argument is not '\\0' terminated");
+
+				while (tbuf_len (&op) > 0)
+				{
+					const char* key = read_bytes (&op, strlen (op.ptr) + 1);
+
+					say_debug ("%s: ERASE(v00) key:'%s'", __func__, key);
+					memcached_eraseOneOnly (self, key);
 				}
 				break;
 			}
@@ -2015,18 +2060,17 @@ apply:(u16)_tag len:(u32)_len data:(const void*)_data
 			case mc_erase|TAG_WLOG:
 			{
 				struct tbuf op = TBUF (_data, _len, NULL);
-				while (tbuf_len (&op) > 0)
+				for (const u8* keys = memcached_readkeys (&op); *(const u16*)keys; keys += (sizeof (u16) + *(const u16*)keys))
 				{
-					const char* key = read_bytes (&op, strlen (op.ptr) + 1);
-					say_debug ("%s, ERASE %s", __func__, key);
-
-					memcached_eraseOneOnly (self, key);
+					say_debug ("%s: ERASE key:'%s'", __func__, (const char*)(keys + sizeof (u16)));
+					memcached_eraseOneOnly (self, (const char*)(keys + sizeof (u16)));
 				}
 				break;
 			}
 
 			case mc_flush_all|TAG_WLOG:
-				assert (_len == sizeof (ev_tstamp));
+				if (_len != sizeof (ev_tstamp))
+					iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "%s: FLUSH_ALL argument is not ev_tstamp");
 				fiber_create ("memcached/exptime_reset", memcached_exptime_reset, self, *(ev_tstamp*)_data);
 				break;
 
@@ -2036,21 +2080,21 @@ apply:(u16)_tag len:(u32)_len data:(const void*)_data
 	}
 	@catch (IProtoError* e)
 	{
-		say_warn ("%s, got: [%"PRIu16":%s] %s", __func__, e->code, errcode_desc (e->code), e->reason);
+		say_error ("%s[%"PRIu16":%s]: %s", __func__, e->code, errcode_desc (e->code), e->reason);
 		[e release];
 
 		[self apply:shard_state|TAG_SYS len:sizeof (SHARD_STATE_INVALID) data:&SHARD_STATE_INVALID];
 	}
 	@catch (Error* e)
 	{
-		say_warn ("%s, got: %s", __func__, e->reason);
+		say_warn ("%s:%s", __func__, e->reason);
 		[e release];
 
 		[self apply:shard_state|TAG_SYS len:sizeof (SHARD_STATE_INVALID) data:&SHARD_STATE_INVALID];
 	}
 	@catch (id e)
 	{
-		say_warn ("%s, got: %s", __func__, "UNKNOWN");
+		say_warn ("%s:%s", __func__, "unknown error");
 		[e free];
 
 		[self apply:shard_state|TAG_SYS len:sizeof (SHARD_STATE_INVALID) data:&SHARD_STATE_INVALID];
@@ -2893,7 +2937,7 @@ memcached_touch_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	@try
 	{
 		struct tbuf req = TBUF (_req->data, _req->data_len, NULL);
-		const u8* keys = memcached_read_keys (&req);
+		const u8* keys = memcached_readkeys (&req);
 		u32 exptime = read_u32 (&req);
 
 		memcached_touch_do (_req->shard_id, keys, exptime, false, _wbuf);
@@ -3010,7 +3054,7 @@ memcached_del_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	@try
 	{
 		struct tbuf req = TBUF (_req->data, _req->data_len, NULL);
-		const u8* keys = memcached_read_keys (&req);
+		const u8* keys = memcached_readkeys (&req);
 
 		memcached_del_do (_req->shard_id, keys, false, _wbuf);
 	}
@@ -3126,7 +3170,7 @@ memcached_get_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	@try
 	{
 		struct tbuf req = TBUF (_req->data, _req->data_len, NULL);
-		const u8* keys = memcached_read_keys (&req);
+		const u8* keys = memcached_readkeys (&req);
 		i8 nover = read_i8 (&req);
 
 		memcached_get_do (_req->shard_id, keys, nover, _wbuf);
@@ -3245,7 +3289,7 @@ memcached_gat_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	@try
 	{
 		struct tbuf req = TBUF (_req->data, _req->data_len, NULL);
-		const u8* keys = memcached_read_keys (&req);
+		const u8* keys = memcached_readkeys (&req);
 		u32 exptime = read_u32 (&req);
 		i8  nover   = read_i8  (&req);
 
@@ -3551,7 +3595,13 @@ memcached_handler (va_list _ap)
 	++g_mc_stats.total_connections;
 	++g_mc_stats.curr_connections;
 
-	int fd  = va_arg (_ap, int);
+	//
+	// Соединение с клиентом
+	//
+	int fd = va_arg (_ap, int);
+	//
+	// Шард для выполнения команд
+	//
 	u16 sid = va_arg (_ap, int);
 
 	//
@@ -3627,7 +3677,7 @@ memcached_handler (va_list _ap)
 			// за раз команд то отправляем результат пользователю, а пока он отправляется
 			// даём поработать другим нитям инстанса
 			//
-			g_mc_stats.bytes_written += wbuf.bytes;
+			memcached_statsAddWritten (wbuf.bytes);
 			r = fiber_writev (fd, &wbuf);
 			if (r < 0)
 			{
@@ -3653,10 +3703,20 @@ memcached_handler (va_list _ap)
 			}
 		}
 	}
+	@catch (IProtoError* e)
+	{
+		say_error ("%s[%"PRIu16":%s]: %s", __func__, e->code, errcode_desc (e->code), e->reason);
+		[e release];
+	}
 	@catch (Error* e)
 	{
-		say_debug ("%s, got error %s", __func__, e->reason);
+		say_warn ("%s:%s", __func__, e->reason);
 		[e release];
+	}
+	@catch (id e)
+	{
+		say_warn ("%s:%s", __func__, "unknown error");
+		[e free];
 	}
 	@finally
 	{

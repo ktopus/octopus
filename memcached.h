@@ -16,8 +16,6 @@
 
 #import <net_io.h>
 #import <fiber.h>
-#import <log_io.h>
-#import <log_io_executor.h>
 
 /**
  * @brief Параметры команды
@@ -90,16 +88,6 @@ struct MC_Params
  * @brief Преобразование строки в беззнаковое 64-битовое целое
  */
 u64 memcached_natoq (const char* _start, const char* _end);
-
-/**
- * @brief Конструктор набора параметров команды
- */
-void memcached_paramInit (struct MC_Params* _params);
-
-/**
- * @brief Передать клиенту сообщение об ошибке разбора команды
- */
-void memcached_parseError (struct MC_Params* _params, struct netmsg_head* _wbuf);
 
 /**
  * @brief Добавить к статистике количество полученных байт
