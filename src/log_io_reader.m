@@ -235,7 +235,8 @@ reader_load (XLogReader* _self, id<RecoverRow> _recovr, ev_tstamp _timeout)
 	while (!row || (row->tag != (wlog_cut|TAG_SYS)))
 	{
 		//
-		// Каждый раз проверяем статус
+		// Каждый раз проверяем статус, так как он мог измениться в процессе
+		// загрузки и обработки записей
 		//
 		if (reader_state (_self) != 0)
 		{
@@ -259,9 +260,10 @@ reader_load (XLogReader* _self, id<RecoverRow> _recovr, ev_tstamp _timeout)
 		}
 
 		//
-		// Для всех загруженных в буфер записей
+		// Для всех загруженных в буфер записей пока не установлены флаги
+		// статуса
 		//
-		while ((row = [_self fetch]))
+		while ((row = [_self fetch]) && (reader_state (_self) == 0))
 		{
 			//
 			// Если пришло сообщение, что записей пока больше нет, то прерываем загрузку.
