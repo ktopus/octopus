@@ -105,14 +105,14 @@ writef (int _fd, const void* _b, size_t _len)
  * @brief Отправить клиенту ответ
  */
 static bool
-send_reply (int _fd, u16 _mcode, u32 _sync, u32 _code, u16 _shard_id, u32 _len, const void* _data)
+send_reply (int _fd, u16 _mcode, u32 _sync, u32 _code, u16 _sid, u32 _len, const void* _data)
 {
 	char buf[sizeof (iproto_retcode) + _len];
 	void* p = buf;
 
 	struct iproto_retcode* reply = p;
 	reply->msg_code = _mcode;
-	reply->shard_id = _shard_id;
+	reply->shard_id = _sid;
 	reply->data_len = sizeof (*reply) - sizeof (struct iproto) + _len;
 	reply->sync     = _sync;
 	reply->ret_code = _code;
@@ -206,15 +206,18 @@ handshake (int _fd, const struct iproto* _req)
 				break;
 		}
 
+		//
+		// Проверяем, что загрузчик корректно инициализировался
+		//
 		if ([reader state] != 0)
-			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "can't initialize reader with state:%"PRIu16, [reader state]);
+			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "can't initialize reader (state:%"PRIu16")", [reader state]);
 	}
 	@catch (IProtoError* e)
 	{
 		const char* reason     = [e reason];
 		u32         reason_len = strlen (reason) + 1;
 		if (!send_reply (_fd, _req->msg_code, _req->sync, e->code, _req->shard_id, reason_len, reason))
-			say_syserror ("can't send data to client");
+			say_syserror ("%s: can't send data to client", __func__);
 
 		if (reader)
 			[reader release];
@@ -226,7 +229,7 @@ handshake (int _fd, const struct iproto* _req)
 		const char* reason     = [e reason];
 		u32         reason_len = strlen (reason) + 1;
 		if (!send_reply (_fd, _req->msg_code, _req->sync, ERR_CODE_UNKNOWN_ERROR, _req->shard_id, reason_len, reason))
-			say_syserror ("can't send data to client");
+			say_syserror ("%s: can't send data to client", __func__);
 
 		if (reader)
 			[reader release];
@@ -237,7 +240,7 @@ handshake (int _fd, const struct iproto* _req)
 	{
 		static const char unknown[] = "unknown error";
 		if (!send_reply (_fd, _req->msg_code, _req->sync, ERR_CODE_UNKNOWN_ERROR, _req->shard_id, sizeof (unknown), unknown))
-			say_syserror ("can't send data to client");
+			say_syserror ("%s: can't send data to client", __func__);
 
 		if (reader)
 			[reader release];
@@ -251,7 +254,7 @@ handshake (int _fd, const struct iproto* _req)
 	//
 	if (!send_reply (_fd, _req->msg_code, _req->sync, ERR_CODE_OK, _req->shard_id, sizeof (g_version_14), &g_version_14))
 	{
-		say_syserror ("can't send data to client");
+		say_syserror ("%s: can't send data to client", __func__);
 		if (reader)
 			[reader release];
 		return nil;
@@ -266,6 +269,11 @@ handshake (int _fd, const struct iproto* _req)
 
 /**
  * @brief Основной цикл отправки записей
+ *
+ * Не используем стандарный цикл hot standby загрузчика, так как нам нужна
+ * специфическая обработка потока данных с включением keepalive сообщений
+ * при превышении таймаута загрузки локальных данных и собственная настройка
+ * таймаута.
  */
 static void
 feeder_hot_standby (va_list _ap)
@@ -288,32 +296,30 @@ feeder_hot_standby (va_list _ap)
 	ev_tstamp timeout = (cfg.wal_feeder_write_timeout > 0.0) ? cfg.wal_feeder_write_timeout/3.0 : 0;
 
 	//
-	// Время между попытками повторить загрузку данных
-	//
-	ev_tstamp retry_delay = 0.1;
-
-	//
 	// Уходим в бесконечный цикл, пока не будет закрыто соединение с клиентом
 	// или не возникнет неустранимая ошибка чтения или передачи данных
 	//
 	while (([reader state]&XLOG_READER_STATE_FAIL) == 0)
 	{
 		//
-		// Если в процессе загрузки записей нас прервали или возник таймаут
-		// или ошибка обработки записей
+		// Если в процессе загрузки записей возник таймаут или ошибка обработки
+		// записей
 		//
 		if ([reader load:sender timeout:timeout] == 0)
 		{
 			//
-			// Явного прерывания возникнуть не должно
+			// Явного прерывания загрузки возникнуть не должно, так же как
+			// и запроса на повторную загрузку через какое-то время (локальный
+			// загрузчик такое состояние никогда не выставляет)
 			//
-			assert (([reader state]&XLOG_READER_STATE_ABORT) == 0);
+			assert (([reader state]&(XLOG_READER_STATE_ABORT|XLOG_READER_STATE_RETRY_LATER)) == 0);
 
 			//
 			// Если вышел таймаут, то отправляем сообщение для поддержки связи с
 			// клиентом и снова идём на ожидание данных. Так и будем повторять,
 			// пока клиент не закроет связь, не возникнет ошибка или не появятся
-			// данные
+			// данные. Это особенно важно для клиентов, которые выставляют таймаут
+			// на приход новых данных
 			//
 			if ([reader state] == XLOG_READER_STATE_TIMEOUT)
 			{
@@ -323,35 +329,6 @@ feeder_hot_standby (va_list _ap)
 				fiber_gc ();
 				continue;
 			}
-
-			//
-			// Если ошибка, возможно, будет исправлена позже
-			//
-			// При чтении локальных данных такого быть не должно, но для общности кода
-			// реализуем обработку и такого состояния
-			//
-			if ([reader state] == XLOG_READER_STATE_RETRY_LATER)
-			{
-				//
-				// Встаём на задержку перед следующей попыткой загрузки данных.
-				// После ожидания заданное время увеличиваем время ожидания, пока
-				// оно не достигнет одной минуты если нас постоянно будут просить
-				// повторить попытку позже
-				//
-				say_warn ("%s: wait on RETRY_LATER reader state", __func__);
-				fiber_sleep (retry_delay);
-				if (retry_delay < 60)
-					retry_delay *= 1.15;
-
-				fiber_gc ();
-				continue;
-			}
-
-			//
-			// Это не запрос о повторении загрузки, сбрасываем задержку между
-			// повторениями
-			//
-			retry_delay = 0.1;
 
 			//
 			// Во всех остальных случаях завершаем работу загрузчика сообщением
@@ -365,11 +342,10 @@ feeder_hot_standby (va_list _ap)
 		}
 
 		//
-		// Иначе мы получили wlog_cut|TAG_SYS
+		// Если никакого состояние не выставлено, то мы получили wlog_cut|TAG_SYS
 		//
 		// Это не прерывает нашу работу, но просто сообщаем клиенту, что очередной
-		// пакет записей закончился и снова переходим к ожиданию и загрузке новых
-		// данных
+		// пакет записей закончился и снова переходим к ожиданию новых данных
 		//
 		if (![sender recover_row:control_row (SHARD_ID_UNDEFINED, wlog_cut|TAG_SYS, 0, NULL, fiber->pool) source:[reader source]])
 			break;
