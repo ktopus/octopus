@@ -267,6 +267,11 @@ static const int SHARD_ROW_REMOTE = 1;
 #define XLOG_READER_STATE_ABORT (1 << 2)
 
 /**
+ * @brief Ошибка, которая через какое-то время может исправиться
+ */
+#define XLOG_READER_STATE_RETRY_LATER (1 << 3)
+
+/**
  * @brief Протокол загрузчика данных из снапшотов/журналов
  */
 @protocol XLogReader<Unknown>
