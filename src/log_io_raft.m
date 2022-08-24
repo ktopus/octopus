@@ -3265,8 +3265,7 @@ raft_check_leader (va_list _ap)
 }
 
 /**
- * @brief Реальный запуск шарда выполняется в отдельной нити, чтобы
- *        не блокировать цикл обработки событий
+ * @brief Нить загрузки данных с другого инстанса
  */
 static void
 raft_load_from (va_list _ap)
@@ -3296,7 +3295,8 @@ raft_load_from (va_list _ap)
 	//
 	{
 		//
-		// Текущее состояние шарда
+		// Текущее состояние шарда не может быть невалидным. За это отвечает
+		// вызывающий код
 		//
 		i8 state = [self->m_executor state];
 		assert ((state != SHARD_STATE_INVALID) &&
@@ -3347,6 +3347,12 @@ raft_load_from (va_list _ap)
 			self->m_reader = [[XLogReaderRemote alloc] init_wlog_with_scn:[self scn] shard:[self id] peer:wal_feeder ver:3];
 
 		//
+		// Время между попытками повторить загрузку данных при
+		// переходе загрузчика в состояние RETRY_LATER
+		//
+		ev_tstamp retry_later_delay = 0.1;
+
+		//
 		// Грузим данные с лидера, пока не встретится wlog_cut|TAG_SYS
 		// или загрузка не будет прервана по таймауту или при обработке
 		// записей
@@ -3357,7 +3363,29 @@ raft_load_from (va_list _ap)
 		//
 		if ([self->m_reader load:self timeout:cfg.wal_feeder_write_timeout] == 0)
 		{
-			say_error ("shard[%"PRIu16"]: abort loading", self->m_id);
+			//
+			// Состояние RETRY_LATER обрабатываем отдельно, так как оно может быть
+			// связано с тем, что инстанс, с которого мы пытаемся загрузиться,
+			// временно не доступен или возникли какие-то временные проблемы с
+			// настройкой параметров сокетов
+			//
+			// Если ошибка, возможно, будет исправлена позже, то встаём на задержку
+			// перед следующей попыткой загрузки данных. Это не таймаут, а время на
+			// устранение проблемы. После ожидания заданное время увеличиваем время
+			// ожидания, чтобы в следующий раз при переходе в состояние READ_LATER
+			// подождать уже подольше пока время ожидания между попытками не достигнет
+			// одной минуты. В этом режиме мы и будем находится бесконечно, пока нас
+			// не остановят или проблема не разрешится
+			//
+			//
+			if ([self->m_reader state] == XLOG_READER_STATE_RETRY_LATER)
+			{
+				say_warn ("%s: wait on RETRY_LATER reader state", __func__);
+				fiber_sleep (retry_later_delay);
+				if (retry_later_delay < 60)
+					retry_later_delay *= 1.15;
+				continue;
+			}
 
 			//
 			// Переводим шард в невалидное состояние если он уже не находится
@@ -3367,6 +3395,7 @@ raft_load_from (va_list _ap)
 			// шарда (включая загрузчик и нить загрузчика), поэтому здесь больше
 			// ничего делать не надо
 			//
+			say_error ("shard[%"PRIu16"]: abort loading", self->m_id);
 			i8 state = [self->m_executor state];
 			if ((state != SHARD_STATE_INVALID) &&
 					(state != SHARD_STATE_INVALID_RUN_CRC) &&

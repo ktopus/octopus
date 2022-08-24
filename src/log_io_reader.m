@@ -203,17 +203,19 @@ reader_load (XLogReader* _self, id<RecoverRow> _recovr, ev_tstamp _timeout)
 	assert (_timeout >= 0);
 
 	//
-	// Если при работе загрузчика возникла неустранимая ошибка
+	// Если при инициализации/работе загрузчика возникла неустранимая ошибка,
+	// то ничего не делаем, просто выходим
 	//
 	if (reader_state (_self)&XLOG_READER_STATE_FAIL)
 	{
-		say_error ("%s: %s reader is not ready (state:%"PRIu16")", __func__, ([_self source] == SHARD_ROW_LOCAL) ? "local" : "remote", reader_state (_self));
+		say_error ("%s: %s reader is not ready (state:%"PRIu16")", __func__,
+				   ([_self source] == SHARD_ROW_LOCAL) ? "local" : "remote", reader_state (_self));
 		return 0;
 	}
 
 	//
-	// Сбрасываем все ранее установленные флаги, каждая загрузка начинается
-	// с "чистого листа"
+	// Сбрасываем все ранее установленные флаги (если это не файл ошибки), каждая
+	// загрузка начинается с "чистого листа"
 	//
 	reader_state_set (_self, 0);
 
@@ -245,10 +247,8 @@ reader_load (XLogReader* _self, id<RecoverRow> _recovr, ev_tstamp _timeout)
 		}
 
 		//
-		// Принимаем данные, пока не будет получена хотя бы одна полная запись
-		// или не будет полностью заполнен буфер для приёма данных или пока нас
-		// не прервут явно или по таймауту (если он задан). Если нас прервали,
-		// то мы должны выйти
+		// Загружаем очередную порцию данных пока нас не прервут явно или по
+		// таймауту (если он задан). Если нас прервали, то мы должны выйти
 		//
 		// Если _timeout равен 0, то прерывания по таймауту не будет, будем
 		// ждать, пока нас явно не прервут или не получим данные
@@ -260,10 +260,9 @@ reader_load (XLogReader* _self, id<RecoverRow> _recovr, ev_tstamp _timeout)
 		}
 
 		//
-		// Для всех загруженных в буфер записей пока не установлены флаги
-		// статуса
+		// Для всех загруженных в буфер данных пока всё в порядке
 		//
-		while ((row = [_self fetch]) && (reader_state (_self) == 0))
+		while ((reader_state (_self) == 0) && (row = [_self fetch]))
 		{
 			//
 			// Если пришло сообщение, что записей пока больше нет, то прерываем загрузку.
@@ -275,9 +274,10 @@ reader_load (XLogReader* _self, id<RecoverRow> _recovr, ev_tstamp _timeout)
 			// @warning Сам XLogReader при простой загрузке не рассылает сообщения
 			//          wlog_cut|TAG_SYS подключённому к нему @a _recovery, а просто
 			//          завершает загрузку с возвратом @a lsn последней прочитанной
-			//          записи, что даёт тому, кто запустил загрузку, отличить ошибку
-			//          загрузки от завершения по wlog_cut|TAG_SYS и реализовать
-			//          собственную стратегию рассылки управляющих сообщений
+			//          записи, что даёт возможность тому, кто запустил загрузку,
+			//          отличить ошибку загрузки от завершения по wlog_cut|TAG_SYS
+			//          и реализовать собственную стратегию рассылки управляющих
+			//          сообщений
 			//
 			if (row->tag == (wlog_cut|TAG_SYS))
 				break;
@@ -435,11 +435,6 @@ _reader_hot_standby (va_list _ap)
 	assert (timeout >= 0.0);
 
 	//
-	// Время между попытками повторить загрузку данных
-	//
-	ev_tstamp retry_delay = 0.1;
-
-	//
 	// Захватываем свою ссылку на загрузчик
 	//
 	[reader retain];
@@ -466,26 +461,32 @@ _reader_hot_standby (va_list _ap)
 	while ((reader_state (reader)&(XLOG_READER_STATE_FAIL|XLOG_READER_STATE_ABORT)) == 0)
 	{
 		//
+		// Время между попытками повторить загрузку данных при переходе загрузчика
+		// в состояние RETRY_LATER
+		//
+		ev_tstamp retry_later_delay = 0.1;
+
+		//
 		// Если в процессе загрузки записей нас прервали или возник таймаут
 		// или ошибка
 		//
 		if (reader_load (reader, recovr, timeout) == 0)
 		{
 			//
-			// Если ошибка, возможно, будет исправлена позже
+			// Если ошибка, возможно, будет исправлена позже, то встаём на задержку
+			// перед следующей попыткой загрузки данных. Это не таймаут, а время на
+			// устранение проблемы. После ожидания заданное время увеличиваем время
+			// ожидания, чтобы в следующий раз при переходе в состояние READ_LATER
+			// подождать уже подольше пока время ожидания между попытками не достигнет
+			// одной минуты. В этом режиме мы и будем находится бесконечно, пока нас
+			// не остановят или проблема не разрешится
 			//
 			if (reader_state (reader) == XLOG_READER_STATE_RETRY_LATER)
 			{
-				//
-				// Встаём на задержку перед следующей попыткой загрузки данных.
-				// После ожидания заданное время увеличиваем время ожидания, пока
-				// оно не достигнет одной минуты если нас постоянно будут просить
-				// повторить попытку позже
-				//
 				say_warn ("%s: wait on RETRY_LATER reader state", __func__);
-				fiber_sleep (retry_delay);
-				if (retry_delay < 60)
-					retry_delay *= 1.15;
+				fiber_sleep (retry_later_delay);
+				if (retry_later_delay < 60)
+					retry_later_delay *= 1.15;
 				continue;
 			}
 
@@ -497,21 +498,15 @@ _reader_hot_standby (va_list _ap)
 		}
 
 		//
-		// Данные загрузились, сбрасываем задержку между повторениями
+		// Если никакого состояния загрузчика не выставлено, то мы получили wlog_cut|TAG_SYS
 		//
-		retry_delay = 0.1;
-
+		// В режиме hot standby это не прерывает нашу работу, но просто сообщаем дальше, что
+		// очередной пакет записей закончился и снова переходим к ожиданию и загрузке новых
+		// данных
 		//
-		// Иначе мы получили wlog_cut|TAG_SYS
-		//
-		// В режиме hot standby это не прерывает нашу работу, но просто сообщаем
-		// дальше, что очередной пакет записей закончился и снова переходим к ожиданию
-		// и загрузке новых данных, если обработка предыдущего блока (вместе с
-		// wlog_cut|TAG_SYS) не привела к отмене hot standby режима
-		//
-		// То есть с точки зрения @a _recovr весь поток записей будет представлять
-		// собой непрерывный поток данных снапшота/журнала, изредко перемежаемый
-		// управляющими записями wlog_cut|TAG_SYS
+		// То есть с точки зрения @a _recovr весь поток записей будет представлять собой
+		// непрерывный поток данных снапшота/журнала, изредко перемежаемый управляющими
+		// записями wlog_cut|TAG_SYS
 		//
 		if (![recovr recover_row:control_row (SHARD_ID_UNDEFINED, wlog_cut|TAG_SYS, 0, NULL, fiber->pool) source:[reader source]])
 			break;
@@ -1440,7 +1435,7 @@ static ssize_t
 reader_remote_send (int _fd, struct iproto* _req, struct iovec* _iovec, int _n)
 {
 	//
-	// Расчитываем размер запроса
+	// Расчитываем и корректируем размер запроса
 	//
 	_req->data_len = 0;
 	for (int i = 0; i < _n; ++i)
@@ -1453,7 +1448,7 @@ reader_remote_send (int _fd, struct iproto* _req, struct iovec* _iovec, int _n)
 	void* p = buf;
 
 	//
-	// Конструируем полный запрос в буфере
+	// Пишем полный запрос в буфер
 	//
 	memcpy (p, _req, sizeof (*_req));
 	p += sizeof (*_req);
@@ -1531,7 +1526,7 @@ reader_remote_handshake (XLogReaderRemote* _self)
 				{
 					say_syserror ("%s: can't write initial handshake", __func__);
 
-					reader_state_add (_self, XLOG_READER_STATE_FAIL);
+					reader_state_add (_self, XLOG_READER_STATE_RETRY_LATER);
 					reader_remote_close (_self);
 					return -1;
 				}
@@ -1585,7 +1580,7 @@ reader_remote_handshake (XLogReaderRemote* _self)
 				{
 					say_syserror ("%s: can't write initial handshake", __func__);
 
-					reader_state_add (_self, XLOG_READER_STATE_FAIL);
+					reader_state_add (_self, XLOG_READER_STATE_RETRY_LATER);
 					reader_remote_close (_self);
 					return -1;
 				}
@@ -1639,7 +1634,7 @@ reader_remote_handshake (XLogReaderRemote* _self)
 				{
 					say_syserror ("%s: can't write initial handshake", __func__);
 
-					reader_state_add (_self, XLOG_READER_STATE_FAIL);
+					reader_state_add (_self, XLOG_READER_STATE_RETRY_LATER);
 					reader_remote_close (_self);
 					return -1;
 				}
@@ -1708,15 +1703,21 @@ reader_remote_connect (XLogReaderRemote* _self)
 			//
 			case tac_wait:
 				w = yield ();
+				//
+				// Прерывание работы загрузчика, состояние будет выставлено
+				// кодом, который вызвал прерывание загрузки
+				//
 				if (!w)
 					return -1;
 				break;
 
 			//
-			// Соединение за заданное время установить не удалось
+			// Соединение за заданное время установить не удалось или возникла
+			// ошибка настройки параметров сокета
 			//
 			case tac_error:
 				say_warn ("%s: can't connect, %s", __func__, strerror_o (errno));
+				reader_state_add (_self, XLOG_READER_STATE_RETRY_LATER);
 				return -1;
 
 			//
@@ -1744,22 +1745,43 @@ reader_remote_connect (XLogReaderRemote* _self)
 		//
 		int param = 256*1024;
 		if (setsockopt (state, SOL_SOCKET, SO_RCVBUF, &param, sizeof (param)) < 0)
+		{
 			say_syserror ("%s: setsockopt", __func__);
+			reader_state_add (_self, XLOG_READER_STATE_RETRY_LATER);
+			close (state);
+			return -1;
+		}
 
 		//
 		// Настраиваем сохранение соединения после обмена данными
 		//
 		param = 1;
 		if (setsockopt (state, SOL_SOCKET, SO_KEEPALIVE, &param, sizeof (param)) < 0)
+		{
 			say_syserror ("%s: setsockopt", __func__);
+			reader_state_add (_self, XLOG_READER_STATE_RETRY_LATER);
+			close (state);
+			return -1;
+		}
+
 #ifdef HAVE_TCP_KEEPIDLE
 		param = 20;
 		if (setsockopt (state, IPPROTO_TCP, TCP_KEEPIDLE, &param, sizeof (param)) < 0)
+		{
 			say_syserror ("%s: setsockopt", __func__);
+			reader_state_add (_self, XLOG_READER_STATE_RETRY_LATER);
+			close (state);
+			return -1;
+		}
 
 		param = 3;
 		if (setsockopt (state, IPPROTO_TCP, TCP_KEEPCNT, &param, sizeof (param)) < 0)
+		{
 			say_syserror ("%s: setsockopt", __func__);
+			reader_state_add (_self, XLOG_READER_STATE_RETRY_LATER);
+			close (state);
+			return -1;
+		}
 #endif
 	}
 
@@ -1920,10 +1942,7 @@ recv:(ev_tstamp)_timeout
 	//
 	int fd = reader_remote_connect (self);
 	if (fd < 0)
-	{
-		reader_state_add (self, XLOG_READER_STATE_RETRY_LATER);
 		return 0;
-	}
 
 	//
 	// Если для нас уже что-то есть, то это и возвращаем (здесь блокировки
