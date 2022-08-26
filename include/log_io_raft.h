@@ -245,6 +245,11 @@ struct log_entry;
 	-(id) free;
 
 	/**
+	 * @brief Долже ли данный шард находится локально на данном инстансе
+	 */
+	-(bool) is_local;
+
+	/**
 	 * @name Реализация методов протокола RecoveryRow
 	 */
 	/** @{*/
@@ -256,6 +261,7 @@ struct log_entry;
 	 */
 	/** @{*/
 	-(u16) id;
+	-(u8) type;
 	-(u64) lsn;
 	-(u64) scn;
 	-(u8) role;

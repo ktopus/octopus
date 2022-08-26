@@ -915,15 +915,21 @@ raft_wlog_remove (Raft* _self)
 		panic ("can't reset shard:%"PRIu16" scn in wlog", _self->m_id);
 
 	//
-	// Запрашиваем сброс снапшота, чтобы зафиксировать удаление шарда.
-	// там же будет выполнен и принудительный разрыв журнала, чтобы
+	// Запрашиваем немедленный сброс снапшота, чтобы зафиксировать удаление
+	// шарда. Там же будет выполнен и принудительный разрыв журнала, чтобы
 	// обеспечить корректную загрузку данных начиная с данного снапшота
 	// без интерференции с предыдущими командами, относящимися к шарду
 	// и имеющих дублирующие закоммиченные ssn (если этого не сделать,
-	// то шард встанет в состояние *INVALID из-за отката @a scn и
-	// @a ssn)
+	// то шард встанет в состояние *INVALID из-за отката по @a scn)
 	//
-	rcvr_snapshot_request ();
+	// FIXME: сброс снапшота - операция не мгновенная и не обязательно
+	//        успешная. Если она не удастся, то в последующем при загрузке
+	//        шард может встать в невалидное состояние
+	//
+	if (rcvr_snapshot_is_run ())
+		rcvr_snapshot_request ();
+	else
+		fiber_create ("raft/snapshot", (void*)rcvr_snapshot_run);
 }
 
 /**
@@ -1181,9 +1187,9 @@ raft_is_valid (Raft* _self)
 	}
 
 	//
-	// Конфигурация в порядке, можно работать
+	// Проверяем, что конфигурация соответствует нам
 	//
-	return true;
+	return [_self is_local];
 }
 
 /**
@@ -1424,38 +1430,42 @@ raft_apply (Raft* _self, u64 _ssn, u16 _tag, u32 _len, const void* _data)
 				//
 				const struct shard_op* sop = read_bytes (&sop_data, sizeof (struct shard_op));
 				//
-				// Должна иметь корректную версию
+				// ... должна иметь корректную версию
 				//
 				if (sop->ver != 1)
-					@throw [Error with_format:"bad version:%"PRIu8, sop->ver];
+					iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "bad version:%"PRIu8, sop->ver);
 				//
-				// Должна иметь корректный тип синхронизации
+				// ... должна иметь корректный тип шарда
+				//
+				if (sop->type != 0)
+					iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "bad shard type:%"PRIu8, sop->type);
+				//
+				// ... должна иметь корректный режим синхронизации
 				//
 				if ((sop->mode != SHARD_MODE_POR) && (sop->mode != SHARD_MODE_RAFT))
-					@throw [Error with_format:"bad replication mode:%"PRIu8, sop->mode];
+					iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "bad replication mode:%"PRIu8, sop->mode);
 				//
-				// Должна иметь соответствующую контрольную сумму
+				// ... должна иметь соответствующую контрольную сумму
 				//
 				if (sop->run_crc != _self->m_run_crc)
-					@throw [Error with_format:"bad sop run_crc %"PRIu32" != %"PRIu32,
-												sop->run_crc, _self->m_run_crc];
+					iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "bad sop run_crc %"PRIu32" != %"PRIu32, sop->run_crc, _self->m_run_crc);
 				//
-				// Должна быть в независимом формате
+				// ... должна быть в независимом формате
 				//
 				if (sop->peers_crc != 0)
-					@throw [Error with_format:"wrong sop peers_crc %"PRIu8" (must be 0)", sop->peers_crc];
+					iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "wrong sop peers_crc %"PRIu8" (must be 0)", sop->peers_crc);
 				//
-				// Должна быть создана на основе ранее закоммиченной записи
+				// ... должна быть создана на основе ранее закоммиченной записи
 				//
-				// FIXME: проверить согласованность с процедурами конвертации из
-				//        предыдущих версий
+				// Поскольку конфигурация всегда сабмитится в режиме IPROTO_WLOCK, то
+				// состояние всех инстансов должно быть идентичным
 				//
 				if ((sop->prev_term != _self->m_commited->prev_term) || (sop->scn != _self->m_commited->ssn) || (sop->term != _self->m_commited->term))
-					@throw [Error with_format:"incompatible "
-												"sop (prev_term:%"PRIu64" scn:%"PRIu64" term:%"PRIu64") and "
-												"log (prev_term:%"PRIu64" scn:%"PRIu64" term:%"PRIu64")",
-												sop->prev_term, sop->scn, sop->term,
-												_self->m_commited->prev_term, _self->m_commited->ssn, _self->m_commited->term];
+					iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "incompatible "
+																	"sop (prev_term:%"PRIu64" scn:%"PRIu64" term:%"PRIu64") and "
+																	"log (prev_term:%"PRIu64" scn:%"PRIu64" term:%"PRIu64")",
+										sop->prev_term, sop->scn, sop->term,
+										_self->m_commited->prev_term, _self->m_commited->ssn, _self->m_commited->term);
 
 				//
 				// Имя модуля должно завершаться на '\0' и соответствовать нашему
@@ -1464,8 +1474,8 @@ raft_apply (Raft* _self, u64 _ssn, u16 _tag, u32 _len, const void* _data)
 					u8          module_name_len = read_u8 (&sop_data);
 					const char* module_name     = read_bytes (&sop_data, module_name_len);
 					if ((module_name_len == 0) || (module_name[module_name_len - 1] != '\0') || (strcmp (module_name, [_self->m_executor module]) != 0))
-						@throw [Error with_format:"incompatible module names, got:'%.*s' must:'%s'",
-													(int)module_name_len, module_name, [_self->m_executor module]];
+						iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "incompatible module names, got:'%.*s' must:'%s'",
+										  (int)module_name_len, module_name, [_self->m_executor module]);
 				}
 
 				//
@@ -1486,21 +1496,35 @@ raft_apply (Raft* _self, u64 _ssn, u16 _tag, u32 _len, const void* _data)
 					u8          peer_name_len = read_u8 (&sop_data);
 					const char* peer_name     = read_bytes (&sop_data, peer_name_len);
 					if ((peer_name_len == 0) || (peer_name[peer_name_len - 1] != '\0'))
-						@throw [Error with_format:"wrong peer name '%.*s'", (int)peer_name_len, peer_name];
+						iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "wrong peer name '%.*s'", (int)peer_name_len, peer_name);
 
 					//
 					// Здесь не обязательно все инстансы будут соответствовать нашей
-					// конфигурации инстанса и корректно преобразовываться в идентификаторы.
-					// Это нормально, так как мы можем грузить устаревшие конфигурации
+					// локальной конфигурации и корректно преобразовываться в идентификаторы.
+					// Это нормально, так как мы можем грузить устаревшие конфигурации шарда
 					//
 					_self->m_peers[i] = cfg_peer_id (peer_name);
 				}
 			}
-			@catch (Error* e)
+			@catch (IProtoError* e)
 			{
-				say_error ("%s: can't apply sop to shard:%"PRIu16" with reason '%s'", __func__, _self->m_id, [e reason]);
+				say_error ("%s: sop invalid with reason[%"PRIu32": %s]: '%s'", __func__, e->code, errcode_desc (e->code), [e reason]);
 				raft_apply (_self, 0, shard_state|TAG_SYS, sizeof (SHARD_STATE_INVALID), &SHARD_STATE_INVALID);
 				[e release];
+				return;
+			}
+			@catch (Error* e)
+			{
+				say_error ("%s: sop invalid with reason: '%s'", __func__, [e reason]);
+				raft_apply (_self, 0, shard_state|TAG_SYS, sizeof (SHARD_STATE_INVALID), &SHARD_STATE_INVALID);
+				[e release];
+				return;
+			}
+			@catch (id e)
+			{
+				say_error ("%s: %s", __func__, "unknown error");
+				raft_apply (_self, 0, shard_state|TAG_SYS, sizeof (SHARD_STATE_INVALID), &SHARD_STATE_INVALID);
+				[e free];
 				return;
 			}
 
@@ -1523,18 +1547,15 @@ raft_apply (Raft* _self, u64 _ssn, u16 _tag, u32 _len, const void* _data)
 			switch (*(i8*)_data)
 			{
 				//
-				// При переводе шарда в начальное или невалидное состояние
-				// полностью останавливаем его работу. Если что, она будет
-				// восстановлена в соответствии с конфигурацией шарда при
-				// его переводе в нормальное состояние
+				// При переводе шарда в невалидное состояние полностью останавливаем
+				// его работу
 				//
-				case SHARD_STATE_INITIAL:
 				case SHARD_STATE_INVALID:
 				case SHARD_STATE_INVALID_RUN_CRC:
 				case SHARD_STATE_INVALID_WLOG_MISMATCH:
-					[_self->m_executor apply:_tag len:_len data:_data];
+					raft_as_follower (_self, _self->m_term);
 					[_self stop];
-					return;
+					break;
 
 				//
 				// При переводе шарда в состояние *VALID
@@ -1542,9 +1563,11 @@ raft_apply (Raft* _self, u64 _ssn, u16 _tag, u32 _len, const void* _data)
 				case SHARD_STATE_VALID:
 					//
 					// Если данный инстанс не присутствует в конфигурации шарда, то
-					// останавливаем шард и удаляем его из журнала и памяти
+					// останавливаем шард и удаляем его из журнала и памяти. Больше
+					// ничего не делаем, так как шард будет полностью вычищен с
+					// данного инстанса и нечего зря время терять
 					//
-					if (raft_peer_idx (_self, cfg_hostname_id ()) < 0)
+					if (![_self is_local])
 					{
 						[_self remove];
 						return;
@@ -1557,7 +1580,7 @@ raft_apply (Raft* _self, u64 _ssn, u16 _tag, u32 _len, const void* _data)
 					if ((rcvr_mode () == RCVR_MODE_NORMAL) && raft_is_valid (_self) && (_self->m_peers[0] == cfg_hostname_id ()))
 						raft_as_leader (_self, _self->m_term);
 					//
-					// Во всех остальных случаях запускаемся в текущем выборном цикле как фолловер
+					// Во всех остальных случаях запускаемся как фолловер
 					//
 					else
 						raft_as_follower (_self, _self->m_term);
@@ -3320,6 +3343,11 @@ raft_load_from (va_list _ap)
 	self->m_load_from = fiber;
 
 	//
+	// Запоминаем текущий @ scn шарда
+	//
+	u64 scn = [self scn];
+
+	//
 	// Начинаем загрузку с заданного инстанса и продолжаем пока он
 	// валиден и это не мы (с себя загружаться, очевидно, нет смысла)
 	//
@@ -3448,6 +3476,15 @@ raft_load_from (va_list _ap)
 		[self recover_row:control_row (SHARD_ID_UNDEFINED, wlog_cut|TAG_SYS, 0, NULL, fiber->pool) source:SHARD_ROW_REMOTE];
 		self->m_load_from = nil;
 	}
+
+	//
+	// Если сохранилась привязка шарда к данному инстансу и количество
+	// загруженных записей достаточно велико, то запрашиваем сброс снапшота
+	//
+	// FIXME: надо ли выносить данный параметр в конфигурацию?
+	//
+	if ([self is_local] && (([self scn] - scn) > 1000000))
+		rcvr_snapshot_request ();
 
 	//
 	// Освобождаем свою ссылку на шард
@@ -3755,6 +3792,8 @@ raft_pull_cb (struct netmsg_head* _wbuf, struct iproto* _msg)
 -(Raft*)
 init_with_id:(u16)_id sop:(const struct shard_op*)_sop
 {
+	assert (_sop->type == 0);
+
 	[super init];
 
 	//
@@ -3770,6 +3809,10 @@ init_with_id:(u16)_id sop:(const struct shard_op*)_sop
 	//
 	// Текущий режим синхронизации
 	//
+	// Начальное создание шарда возможно только в POR-режиме синхронизации
+	//
+	if ((_sop->scn == 0) && (_sop->mode != SHARD_MODE_POR))
+		panic ("%s: can't create RAFT shard in initial state in not POR mode", __func__);
 	m_mode = _sop->mode;
 
 	//
@@ -3808,9 +3851,9 @@ init_with_id:(u16)_id sop:(const struct shard_op*)_sop
 	//
 	memset (m_peers, 0, sizeof (m_peers));
 	{
-		struct tbuf peers = TBUF (_sop->data + 1 + _sop->data[0], 0, NULL);
+		m_peers_count = sop_peers_count (_sop);
 
-		m_peers_count = read_u8 (&peers);
+		struct tbuf peers = TBUF (sop_peers (_sop), 0, NULL);
 		for (u8 i = 0; i < m_peers_count; ++i)
 			m_peers[i] = (_sop->peers_crc == 0) ? cfg_peer_id (read_bytes (&peers, read_u8 (&peers))) : read_u8 (&peers);
 	}
@@ -3872,9 +3915,9 @@ init_with_id:(u16)_id sop:(const struct shard_op*)_sop
 	//
 	// Проверяем наличие модуля
 	//
-	struct tnt_module* m = module ((const char*)(_sop->data + 1));
+	struct tnt_module* m = module (sop_module (_sop));
 	if (!m || !m->create)
-		panic ("can't find module %s or module doesn't have create function", (const char*)(_sop->data + 1));
+		panic ("can't find module %s or module doesn't define create function", sop_module (_sop));
 
 	//
 	// Создаём объект внутреннего состояния
@@ -3949,6 +3992,18 @@ free
 	// Окончательно вычищаем себя из памяти
 	//
 	return [super free];
+}
+
+-(bool)
+is_local
+{
+	for (u8 i = 0; i < m_peers_count; ++i)
+	{
+		if (m_peers[i] == cfg_hostname_id ())
+			return true;
+	}
+
+	return false;
 }
 
 -(const struct row_v14*)
@@ -4318,6 +4373,12 @@ id
 	return m_id;
 }
 
+-(u8)
+type
+{
+	return 0;
+}
+
 -(u64)
 lsn
 {
@@ -4357,8 +4418,8 @@ sop:(u32)_peers_crc
 {
 	assert (m_commited);
 
-	return sop_alloc (m_mode, m_commited->prev_term, m_commited->ssn, m_commited->term, m_run_crc,
-						 _peers_crc, [m_executor module], m_peers_count, m_peers, fiber->pool);
+	return sop_alloc ([self type], m_mode, m_commited->prev_term, m_commited->ssn, m_commited->term,
+					  m_run_crc, _peers_crc, [m_executor module], m_peers_count, m_peers, fiber->pool);
 }
 
 -(u64)
@@ -4440,12 +4501,12 @@ submit_and_apply_sop:(struct shard_op*)_sop
 	u64 ssn_sop = 0;
 	u64 ssn_nop = 0;
 
-	u8 data[2] = {0};
+	u8 nop_data[2] = {0};
 
 	//
 	// Сабмитим новую конфигурацию
 	//
-	if ((ssn_sop = [self submit:shard_alter|TAG_WLOG len:sop_size (_sop) data:_sop]) > 0)
+	if ((ssn_sop = [self submit:shard_alter|TAG_WLOG len:sop_size (_sop) data:_sop]) != 0)
 	{
 		//
 		// Сабмитим NOP, чтобы новая конфигурация применилась на всех инстансах
@@ -4460,12 +4521,12 @@ submit_and_apply_sop:(struct shard_op*)_sop
 		//              у себя новую конфигурацию и понять, что он может данный
 		//              шард удалить
 		//
-		// SET_MASTER: предыдущий лидер должен зафиксировать конфигурацию как
+		// SET_LEADER: предыдущий лидер должен зафиксировать конфигурацию как
 		//             минимум на новом лидере, чтобы он начал работать, а лучше
 		//             на всех доступных инстансах, только тогда он может сложить
 		//             с себя полномочия окончательно
 		//
-		ssn_nop = [self submit:nop|TAG_WLOG len:sizeof (data) data:data];
+		ssn_nop = [self submit:nop|TAG_WLOG len:sizeof (nop_data) data:nop_data];
 	}
 
 	//
@@ -4474,11 +4535,10 @@ submit_and_apply_sop:(struct shard_op*)_sop
 	// NOP пришёл отлуп. Нам это необходимо сделать, так как submit этого не делает
 	//
 	// FIXME: В данном случае получается, что предыдущий лидер применит у себя новую
-	//        конфигурацию последним. Могут уже начать приходить сообщения от нового
-	//        лидера, их принимать не надо!!! Вообще проверить, как будет происходить
-	//        передача полномочий лидера с учётом, что смена конфигурации может
-	//        проходить в условиях submit'а записей, вставших в очередь после сабмита
-	//        новой конфигурации, что с ними будет?
+	//        конфигурацию последним, однако он не может поступить по другому, так
+	//        как пока не засабмичен nop он не должен слагать с себя полномочия,
+	//        однако если засабмичен sop, то он обязан сложить с себя полномочия,
+	//        даже если на последующий nop пришёл отлуп
 	//
 	if (ssn_sop > 0)
 		raft_apply (self, ssn_sop, shard_alter|TAG_WLOG, sop_size (_sop), _sop);
@@ -4489,14 +4549,7 @@ submit_and_apply_sop:(struct shard_op*)_sop
 	// submit этого не делает
 	//
 	if (ssn_nop > 0)
-		raft_apply (self, ssn_nop, nop|TAG_WLOG, sizeof (data), data);
-
-	//
-	// FIXME: если конфигурация успешно применена в режиме POR, то по идее для
-	//        случая принудительной смены лидера надо бы разослать всем инстансам
-	//        шарда запрос на синхронизацию с новым лидером, так как автоматом они
-	//        этого не сделают
-	//
+		raft_apply (self, ssn_nop, nop|TAG_WLOG, sizeof (nop_data), nop_data);
 
 	//
 	// Применяем обе записи, но возвращаем @a ssn NOP, как результат всей операции по

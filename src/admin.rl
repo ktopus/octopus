@@ -342,15 +342,21 @@ admin_dispatch(int fd, struct tbuf *rbuf)
 		}
 
 		action save_snapshot {
-			int ret = rcvr_snapshot_run ();
-
-			if (ret == 0)
-				ok(out);
-			else {
-				tbuf_printf(err, " can't save snapshot, errno %d (%s)",
-					    ret, strerror_o(ret));
-
-				fail(out, err);
+			if (rcvr_snapshot_is_run ())
+			{
+				tbuf_printf (err, " snapshot is run already");
+				fail (out, err);
+			}
+			else
+			{
+				int ret = rcvr_snapshot_run ();
+				if (ret == 0)
+					ok (out);
+				else
+				{
+					tbuf_printf (err, " can't save snapshot, errno %d (%s)", ret, strerror_o (ret));
+					fail (out, err);
+				}
 			}
 		}
 

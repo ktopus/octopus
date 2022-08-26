@@ -101,7 +101,7 @@ void rcvr_shard_info (struct tbuf* _out);
  * уже такой шард где-то в кластере или нет. Разработчики модулей,
  * десять раз подумайте, что вы делаете!
  */
-id<Shard> rcvr_shard_create (u16 _sid, const char *_module);
+id<Shard> rcvr_shard_create (u16 _sid, u8 _type, const char *_module);
 
 /**
  * @brief Журнал для сохранения записей
@@ -125,6 +125,11 @@ void rcvr_notify_force ();
  * использовать эту функцию.
  */
 void rcvr_snapshot_request ();
+
+/**
+ * @brief Снапшот уже запущен
+ */
+bool rcvr_snapshot_is_run ();
 
 /**
  * @brief Запустить сброс снапшота немедленно

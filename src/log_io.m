@@ -24,8 +24,9 @@
 #import <fiber.h>
 #import <palloc.h>
 #import <say.h>
-#import <pickle.h>
 #import <tbuf.h>
+#import <pickle.h>
+#import <iproto.h>
 
 #import <log_io.h>
 #import <log_io_recovery.h>
@@ -448,17 +449,17 @@ sop_size (const void* _sop)
 }
 
 struct shard_op*
-sop_alloc (u8 _mode, u64 _prev_term, u64 _scn, u64 _term, u32 _run_crc,
+sop_alloc (u8 _type, u8 _mode, u64 _prev_term, u64 _scn, u64 _term, u32 _run_crc,
 		   u32 _peers_crc, const char* _module, u8 _peers_count, const u8* _peers,
 		   struct palloc_pool* _pool)
 {
 	assert ((_peers_crc == 0) || (_peers_crc == cfg_peers_crc ()));
-	assert (strlen (_module) < 0xFF);
+	assert ((strlen (_module) > 0) && (strlen (_module) < 0xFF));
 
 	//
 	// Размер имени модуля
 	//
-	u8 module_len = (u8)strlen (_module) + 1;
+	u8 module_len = (u8)(strlen (_module) + 1);
 
 	//
 	// Начальное значение размера блока данных переменной длины
@@ -504,6 +505,7 @@ sop_alloc (u8 _mode, u64 _prev_term, u64 _scn, u64 _term, u32 _run_crc,
 	// Заполняем заголовок
 	//
 	sop->ver       = 1;
+	sop->type      = _type;
 	sop->mode      = _mode;
 	sop->prev_term = _prev_term;
 	sop->scn       = _scn;
@@ -603,11 +605,11 @@ sop_dup (const struct shard_op* _sop, u32 _peers_crc, struct palloc_pool* _pool)
 	// в список имён
 	//
 	if ((_sop->peers_crc != 0) && (_peers_crc == 0))
-		return sop_alloc (_sop->mode, _sop->prev_term, _sop->scn, _sop->term, _sop->run_crc, _peers_crc,
-							 /*имя модуля*/(const char*)(_sop->data + 1),
-							 /*длина списка инстансов*/_sop->data[1 + _sop->data[0]],
-							 /*список идентификаторов инстансов*/_sop->data + 1 + _sop->data[0] + 1,
-							 _pool);
+		return sop_alloc (_sop->type, _sop->mode, _sop->prev_term, _sop->scn, _sop->term, _sop->run_crc, _peers_crc,
+							/*имя модуля*/sop_module (_sop),
+							/*длина списка инстансов*/sop_peers_count (_sop),
+							/*список идентификаторов инстансов*/sop_peers (_sop),
+							_pool);
 
 	//
 	// Самый сложный случай преобразования из списка имён в список
@@ -618,15 +620,15 @@ sop_dup (const struct shard_op* _sop, u32 _peers_crc, struct palloc_pool* _pool)
 	//
 	// Список идентификаторов
 	//
-	u8 peers[_sop->data[1 + _sop->data[0]]];
+	u8 peers[sop_peers_count (_sop)];
 
 	//
 	// Заполняем список идентификаторов, если они есть
 	//
-	if (_sop->data[1 + _sop->data[0]] > 0)
+	if (sop_peers_count (_sop) > 0)
 	{
-		const u8* peer = _sop->data + 1 + _sop->data[0] + 1;
-		for (u8 i = 0; i < _sop->data[1 + _sop->data[0]]; ++i)
+		const u8* peer = sop_peers (_sop);
+		for (u8 i = 0; i < sop_peers_count (_sop); ++i)
 		{
 			peers[i] = cfg_peer_id ((const char*)(1 + peer));
 			assert (peers[i] != 0);
@@ -635,11 +637,11 @@ sop_dup (const struct shard_op* _sop, u32 _peers_crc, struct palloc_pool* _pool)
 		}
 	}
 
-	return sop_alloc (_sop->mode, _sop->prev_term, _sop->scn, _sop->term, _sop->run_crc, _peers_crc,
-						 /*имя модуля*/(const char*)(_sop->data + 1),
-						 /*длина списка инстансов*/_sop->data[1 + _sop->data[0]],
-						 /*список идентификаторов инстансов*/peers,
-						 _pool);
+	return sop_alloc (_sop->type, _sop->mode, _sop->prev_term, _sop->scn, _sop->term, _sop->run_crc, _peers_crc,
+						/*имя модуля*/sop_module (_sop),
+						/*длина списка инстансов*/sop_peers_count (_sop),
+						/*новый список идентификаторов инстансов*/peers,
+						_pool);
 }
 
 struct shard_op*
@@ -660,26 +662,32 @@ sop_validate (u32 _len, const void* _data)
 		// Валидируем размер дополнительных данных
 		//
 		if (sop->data_len != tbuf_len (&sop_data))
-			@throw [Error with_format:"expected aux len:%"PRIu32", got aux len:%i", sop->data_len, tbuf_len (&sop_data)];
+			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "expected aux len:%"PRIu32", got aux len:%i", sop->data_len, tbuf_len (&sop_data));
 
 		//
 		// Проверяем версию
 		//
 		if (sop->ver != 1)
-			@throw [Error with_format:"bad version:%"PRIu8, sop->ver];
+			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "bad sop version:%"PRIu8, sop->ver);
+
+		//
+		// Проверяем тип шарда
+		//
+		if (sop->type != 0)
+			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "bad shard type:%"PRIu8, sop->type);
 
 		//
 		// Проверяем тип синхронизации
 		//
 		if ((sop->mode != SHARD_MODE_POR) && (sop->mode != SHARD_MODE_RAFT))
-			@throw [Error with_format:"bad replication mode:%"PRIu8, sop->mode];
+			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "bad replication mode:%"PRIu8, sop->mode);
 
 		//
 		// Проверяем валидность контрольных сумм конфигураций инстансов
 		//
 		if ((sop->peers_crc != 0) && (sop->peers_crc != cfg_peers_crc ()))
-			@throw [Error with_format:"mismatch instance configuration, got:%"PRIu32", expect:%"PRIu32,
-										sop->peers_crc, cfg_peers_crc ()];
+			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "mismatch instance configuration, got:%"PRIu32", expect:%"PRIu32,
+							  sop->peers_crc, cfg_peers_crc ());
 
 		//
 		// Проверяем имя модуля
@@ -688,7 +696,7 @@ sop_validate (u32 _len, const void* _data)
 			u8          module_name_len = read_u8 (&sop_data);
 			const char* module_name     = read_bytes (&sop_data, module_name_len);
 			if (module_name[module_name_len - 1] != '\0')
-				@throw [Error with_format:"wrong module name '%.*s'", (int)module_name_len, module_name];
+				iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "wrong module name '%.*s'", (int)module_name_len, module_name);
 		}
 
 		//
@@ -705,15 +713,21 @@ sop_validate (u32 _len, const void* _data)
 				u8          peer_name_len = read_u8 (&sop_data);
 				const char* peer_name     = read_bytes (&sop_data, peer_name_len);
 				if ((peer_name_len == 0) || (peer_name[peer_name_len - 1] != '\0'))
-					@throw [Error with_format:"wrong peer name '%.*s'", (int)peer_name_len, peer_name];
+					iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "wrong peer name '%.*s'", (int)peer_name_len, peer_name);
 			}
 			else
 			{
 				u8 peer = read_u8 (&sop_data);
 				if (cfg_peer_name (peer))
-					@throw [Error with_format:"wrong peer id:"PRIu8, peer];
+					iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "wrong peer id:"PRIu8, peer);
 			}
 		}
+	}
+	@catch (IProtoError* e)
+	{
+		say_error ("%s: sop invalid with reason[%"PRIu32": %s]: '%s'", __func__, e->code, errcode_desc (e->code), [e reason]);
+		[e release];
+		return NULL;
 	}
 	@catch (Error* e)
 	{
@@ -721,36 +735,91 @@ sop_validate (u32 _len, const void* _data)
 		[e release];
 		return NULL;
 	}
+	@catch (id e)
+	{
+		say_error ("%s: %s", __func__, "unknown error");
+		[e free];
+		return NULL;
+	}
 
 	return sop;
+}
+
+u8
+sop_module_sz (const struct shard_op* _sop)
+{
+	assert (_sop);
+
+	return *_sop->data;
+}
+
+const char*
+sop_module (const struct shard_op* _sop)
+{
+	assert (_sop);
+
+	return (const char*)(_sop->data + 1);
+}
+
+u8
+sop_peers_count (const struct shard_op* _sop)
+{
+	assert (_sop);
+
+	return *((const u8*)(_sop->data + 1 + _sop->data[0]));
+}
+
+const u8*
+sop_peers (const struct shard_op* _sop)
+{
+	assert (_sop);
+
+	return (const u8*)(_sop->data + 1 + _sop->data[0] + 1);
 }
 
 int
 sop_peer_idx (const struct shard_op* _sop, u8 _peer)
 {
+	assert (_sop);
 	assert ((_sop->peers_crc != 0) && (_sop->peers_crc == cfg_peers_crc ()));
 
 	//
 	// Число идентификаторов имён инстансов, на которых размещён
 	// шард
 	//
-	const u8* peers_count = _sop->data + _sop->data[0] + 1;
+	const u8 peers_count = sop_peers_count (_sop);
 
 	//
 	// Начало списка идентификаторов
 	//
-	const u8* peers = peers_count + 1;
+	const u8* peers = sop_peers (_sop);
 
 	//
 	// Ищем заданный идентификатор в списке
 	//
-	for (u8 i = 0; i < *peers_count; ++i)
+	for (u8 i = 0; i < peers_count; ++i)
 	{
 		if (peers[i] == _peer)
 			return (int)i;
 	}
 
 	return -1;
+}
+
+u8
+sop_peer (const struct shard_op* _sop, int _idx)
+{
+	assert (_sop);
+	assert ((_sop->peers_crc != 0) && (_sop->peers_crc == cfg_peers_crc ()));
+
+	//
+	// Возвращаем первый идентификатор в списке инстансов, если
+	// число инстансов больше нуля
+	//
+	if ((sop_peers_count (_sop) > 0) && (_idx >= 0) && (_idx < sop_peers_count (_sop)))
+		return sop_peers (_sop)[_idx];
+
+	return 0;
 }
 
 void
@@ -783,36 +852,12 @@ sop_swap_peers (struct shard_op* _sop, int _i, int _j)
 }
 
 bool
-sop_our_shard (const struct shard_op* _sop)
+sop_is_local (const struct shard_op* _sop)
 {
+	assert (_sop);
 	assert ((_sop->peers_crc != 0) && (_sop->peers_crc == cfg_peers_crc ()));
 
-	return sop_peer_idx (_sop, cfg_hostname_id ()) != -1;
-}
-
-u8
-sop_leader (const struct shard_op* _sop)
-{
-	assert ((_sop->peers_crc != 0) && (_sop->peers_crc == cfg_peers_crc ()));
-
-	//
-	// Число идентификаторов имён инстансов, на которых размещён шард
-	//
-	const u8* peers_count = _sop->data + _sop->data[0] + 1;
-	if (*peers_count > 0)
-	{
-		//
-		// Начало списка идентификаторов
-		//
-		const u8* peers = peers_count + 1;
-
-		//
-		// Возвращаем первый идентификатор в списке инстансов
-		//
-		return peers[0];
-	}
-
-	return 0;
+	return (sop_peer_idx (_sop, cfg_hostname_id ()) > -1);
 }
 
 /**
@@ -985,7 +1030,7 @@ print_row (struct tbuf* _out, const struct row_v14* _row, void (*_handler) (stru
 				//
 				// Общие параметры конфигурации
 				//
-				tbuf_printf (_out, "sop:%"PRIu8, sop->ver);
+				tbuf_printf (_out, "sop:%"PRIu8" type:%"PRIu8, sop->ver, sop->type);
 				switch (sop->mode)
 				{
 					case SHARD_MODE_POR:

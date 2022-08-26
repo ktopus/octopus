@@ -360,6 +360,7 @@ convert_row_v12_to_v14 (struct tbuf* _b, u16 _type)
 
 		struct shard_op sop;
 		sop.ver       = 1;
+		sop.type      = 0;
 		sop.mode      = SHARD_MODE_POR;
 		sop.scn       = _row_v14 (&b)->scn;
 		sop.prev_term = 1;

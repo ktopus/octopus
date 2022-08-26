@@ -111,6 +111,11 @@ struct shard_op
 	u8 ver;
 
 	/**
+	 * @brief Тип шарда
+	 */
+	u8 type;
+
+	/**
 	 * Текущий режим синхронизации
 	 */
 	u8 mode;
@@ -455,6 +460,11 @@ static const i8 SHARD_STATE_RETRY_LATER = INT8_MIN;
 	 * @brief Идентификатор шарда
 	 */
 	-(u16) id;
+
+	/**
+	 * @brief Тип шарда
+	 */
+	-(u8) type;
 
 	/**
 	 * @brief Локальный серийный номер записи, которой соответствует текущее
@@ -828,7 +838,7 @@ size_t sop_size (const void *_sop);
  *                       этом случае списо имён заполняется в виде
  *                       идентификаторов имён для заданной конфигурации
  */
-struct shard_op* sop_alloc (u8 _mode, u64 _prev_term, u64 _scn, u64 _term, u32 _run_crc,
+struct shard_op* sop_alloc (u8 _type, u8 _mode, u64 _prev_term, u64 _scn, u64 _term, u32 _run_crc,
 							u32 _peers_crc, const char *_module, u8 _peers_count, const u8* _peers,
 							struct palloc_pool* _pool);
 
@@ -855,11 +865,38 @@ struct shard_op* sop_dup (const struct shard_op* _sop, u32 _peers_crc, struct pa
 struct shard_op* sop_validate (u32 _len, const void *_data);
 
 /**
+ * @brief Размер имени модуля в конфигурации вместе с завершающим '\0'
+ */
+u8 sop_module_sz (const struct shard_op *_sop);
+
+/**
+ * @brief Имя модуля в конфигурации
+ */
+const char* sop_module (const struct shard_op* _sop);
+
+/**
+ * @brief Число инстансов в конфигурации
+ */
+u8 sop_peers_count (const struct shard_op* _sop);
+
+/**
+ * @brief Список инстансов в конфигурации
+ */
+const u8* sop_peers (const struct shard_op* _sop);
+
+/**
  * @brief Индекс пира в данной конфигурации шарда
  *
  * Работает только с конфигурациями со списком идентификаторов.
  */
 int sop_peer_idx (const struct shard_op* _sop, u8 _peer);
+
+/**
+ * @brief Возвращаем идентификатор заданного инстанса шарда
+ *
+ * Работает только с конфигурациями со списком идентификаторов.
+ */
+u8 sop_peer (const struct shard_op* _sop, int _idx);
 
 /**
  * @brief Поменять местами два пира в заданной конфигурации
@@ -874,14 +911,7 @@ void sop_swap_peers (struct shard_op* _sop, int _i, int _j);
  *
  * Работает только с конфигурациями со списком идентификаторов.
  */
-bool sop_our_shard (const struct shard_op* _sop);
-
-/**
- * @brief Возвращаем идентификатор лидера шарда
- *
- * Работает только с конфигурациями со списком идентификаторов.
- */
-u8 sop_leader (const struct shard_op* _sop);
+bool sop_is_local (const struct shard_op* _sop);
 
 /**
  * @brief Вывод строки снапшота/журнала в заданный буфер с использованием @a _handler
