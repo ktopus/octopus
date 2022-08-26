@@ -144,10 +144,14 @@ memcached_dispatch (u16 _sid, int _fd, struct tbuf* _rbuf, struct netmsg_head* _
 	say_debug ("%s, %s'", __func__, memcached_quote (p, (int)(pe - p)));
 
 	%%{
+		#
+		# Одиночный ключ представляет собой любую последовательность символов,
+		# которые не являются ' ', '\r', '\n'
+		#
 		action kmark
 		{
 			//
-			// Маркировка начала ключа
+			// Запоминаем начало ключа
 			//
 			params.keys = p;
 
@@ -167,10 +171,14 @@ memcached_dispatch (u16 _sid, int _fd, struct tbuf* _rbuf, struct netmsg_head* _
 				p = params.keys;
 		}
 
+		#
+		# Список ключей представляет собой последовательность любых символов, кроме
+		# '\r' и '\n'
+		#
 		action ksmark
 		{
 			//
-			// Маркировка начала списка ключей, разделённых пробелами
+			// Запоминаем начало списка ключей, разделённых пробелами
 			//
 			params.keys = p;
 
