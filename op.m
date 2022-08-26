@@ -2307,10 +2307,7 @@ box_submit (struct box_txn* _tx)
 		//
 		// Записываем данные в журнал с кодом операции в качестве тэга
 		//
-		// FIXME: изменить на сохранение с тэгом wlog_data и записью кода операции
-		//        в начале блока данных в виде 16-ти битного числа
-		//
-		_tx->submit = [[_tx->box shard] submit:single->data len:single->data_len tag:(single->op<<5)|TAG_WLOG];
+		_tx->submit = ([[_tx->box shard] submit:single->data len:single->data_len tag:(single->op<<5)|TAG_WLOG] != 0);
 	}
 	else
 	{
@@ -2374,7 +2371,7 @@ box_submit (struct box_txn* _tx)
 		//
 		// Записываем данные из буфера в журнал с тэгом tlv
 		//
-		_tx->submit = [[_tx->box shard] submit:buf.ptr len:tbuf_len (&buf) tag:tlv|TAG_WLOG];
+		_tx->submit = ([[_tx->box shard] submit:buf.ptr len:tbuf_len (&buf) tag:tlv|TAG_WLOG] != 0);
 	}
 
 	//

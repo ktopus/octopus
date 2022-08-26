@@ -371,7 +371,7 @@ box_meta_truncate (int _id, int _n)
 		//
 		// Пишем буфер в журнал
 		//
-		if ([[box shard] submit:buf.ptr len:tbuf_len (&buf) tag:(TRUNCATE<<5)|TAG_WLOG] != 1)
+		if ([[box shard] submit:buf.ptr len:tbuf_len (&buf) tag:(TRUNCATE<<5)|TAG_WLOG] == 0)
 		{
 			box_stat_collect (SUBMIT_ERROR, 1);
 			return -7;
@@ -615,7 +615,7 @@ box_meta_cb (struct netmsg_head* _wbuf, struct iproto* _request)
 		//
 		// Записываем изменения в журнал
 		//
-		if ([[box shard] submit:_request->data len:_request->data_len tag:(_request->msg_code<<5)|TAG_WAL] != 1)
+		if ([[box shard] submit:_request->data len:_request->data_len tag:(_request->msg_code<<5)|TAG_WAL] == 0)
 		{
 			box_stat_collect (SUBMIT_ERROR, 1);
 			iproto_raise (ERR_CODE_UNKNOWN_ERROR, "unable write wal row");

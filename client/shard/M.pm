@@ -7,8 +7,6 @@ has 'space' => (is => 'ro', isa => 'Int');
 has 'indexes' => (is => 'ro', isa => 'ArrayRef');
 has 'debug' => (is => 'ro', isa => 'Int');
 
-
-
 sub _nodes_names {
     my ($self) = @_;
     my $return = {};
@@ -94,8 +92,8 @@ sub drop_indexes {
             system ($command) unless $self->debug;
         }
     }
-
 }
+
 sub create_shards {
     my $self = shift;
     my $s_per_node = int($self->shard_count / scalar (@{$self->nodes}));
@@ -123,7 +121,6 @@ sub create_shards {
         print "===================================";
     }
 }
-
 
 sub create_spaces {
     my $self = shift;
@@ -204,6 +201,7 @@ sub create_indexes {
 
 __PACKAGE__->meta->make_immutable();
 1;
+
 =begin 
 Shard create/alter:
 shardbox.pl -s=<HOST> shard <SID> create por [REPLICA1] [REPLICA2] [REPLICA3] [REPLICA4]

@@ -409,7 +409,7 @@ init_second_stage (va_list _ap __attribute__((unused)))
 	{
 		if (!rcvr_shard (0))
 		{
-			id<Shard> s0 = rcvr_shard_create (0, module_name);
+			id<Shard> s0 = rcvr_shard_create (0, 0, module_name);
 			if (!s0)
 				panic ("box: can't create initial shard");
 
@@ -1731,7 +1731,7 @@ snapshot_write_rows:(XLog*)_log
 				//
 				// FIXME: пример записи в лог
 				//
-				if ([[self shard] submit:(CREATE_INDEX<<5)|TAG_SNAP len:tbuf_len (&buf) data:buf.ptr] != 1)
+				if ([[self shard] submit:(CREATE_INDEX<<5)|TAG_SNAP len:tbuf_len (&buf) data:buf.ptr] == 0)
 					@throw [Error with_reason:"can't write index configuration into snapshot"];
 			}
 
