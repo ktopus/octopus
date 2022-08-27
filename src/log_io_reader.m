@@ -767,6 +767,15 @@ init_snap_with_lsn:(u64)_lsn shard:(u16)_sid ssn:(u64)_ssn
 		_lsn = xdir_greatest_lsn (g_snap_dir);
 
 	//
+	// Если снапшота нет, то ничего не открываем
+	//
+	if (_lsn == 0)
+	{
+		reader_state_add (self, XLOG_READER_STATE_FAIL);
+		return self;
+	}
+
+	//
 	// Если задана загрузка определённого снапшота с определённой
 	// позиции, то просто его открываем. Фильтровать будет reader_load
 	//
@@ -1069,6 +1078,7 @@ recv:(ev_tstamp)_timeout
 			reader_state_add (self, XLOG_READER_STATE_FAIL);
 			return 0;
 		}
+		say_debug ("%s: %s", __func__, xlog_filename (m_xlog));
 
 		//
 		// Хотя бы одна запись в файле журнала должна быть, так как он

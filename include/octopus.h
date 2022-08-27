@@ -132,16 +132,25 @@ struct tnt_module
 	 */
 	id<Executor> (*create) (id<Shard> _shard);
 };
-extern struct tnt_module *modules_head, *current_module;
-struct tnt_module *module(const char *);
-void module_init(struct tnt_module *);
-void register_module_(struct tnt_module *);
-#define register_module(name)				\
-	__attribute__((constructor)) static void	\
-	register_module##name(void) {			\
-		register_module_(&name);		\
+
+extern struct tnt_module* g_modules_head;
+extern struct tnt_module* g_current_module;
+
+struct tnt_module* module (const char* _name);
+
+void module_init (struct tnt_module* _mod);
+
+void register_module_ (struct tnt_module*);
+
+#define register_module(name) \
+	__attribute__((constructor)) \
+	static void \
+	register_module##name (void) \
+	{			\
+		register_module_ (&name); \
 	}
-#define foreach_module(m) for (struct tnt_module *m = modules_head; m != NULL; m = m->next)
+
+#define foreach_module(m) for (struct tnt_module* m = g_modules_head; m != NULL; m = m->next)
 
 extern struct octopus_cfg cfg;
 extern struct tbuf *cfg_out;

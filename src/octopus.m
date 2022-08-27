@@ -78,7 +78,9 @@
 #include <log_io_recovery.h>
 
 u64 seed[2];
-struct tnt_module *modules_head, *current_module;
+struct tnt_module* g_modules_head;
+struct tnt_module* g_current_module;
+
 #define DEFAULT_CFG_FILENAME "octopus.cfg"
 const char *cfg_filename = DEFAULT_CFG_FILENAME;
 char *cfg_filename_fullpath = NULL;
@@ -291,80 +293,85 @@ reload_cfg(void)
         return 0;
 }
 
-struct tnt_module *
-module(const char *name)
+struct tnt_module*
+module (const char* _name)
 {
-	if (name == NULL)
-		name = PRIMARY_MOD;
+	if (_name == NULL)
+		_name = PRIMARY_MOD;
 
-	foreach_module (m) {
+	foreach_module (m)
+	{
 		if (!m->name)
 			continue;
-		if (strcmp(name, m->name) == 0)
+
+		if (strcasecmp (_name, m->name) == 0)
 			return m;
 	}
-        return NULL;
+
+	return NULL;
 }
 
 void
-module_init(struct tnt_module *mod)
+module_init (struct tnt_module* _mod)
 {
+	assert (_mod);
+
 	int i;
-	if (mod->_state == TNT_MODULE_INITED)
+	if (_mod->_state == TNT_MODULE_INITED)
 		return;
 
-	if (mod->_state == TNT_MODULE_INPROGRESS) {
-		say_error("Circular module dependency detected on module %s", mod->name);
+	if (_mod->_state == TNT_MODULE_INPROGRESS) {
+		say_error("Circular module dependency detected on module %s", _mod->name);
 	}
 
-	mod->_state = TNT_MODULE_INPROGRESS;
+	_mod->_state = TNT_MODULE_INPROGRESS;
 
-	if (mod->name) {
+	if (_mod->name) {
 		foreach_module (m) {
 			if (!m->init_before)
 				continue;
 			for (i = 0; m->init_before[i]; i++) {
-				if (strcmp(m->init_before[i], mod->name) == 0) {
+				if (strcmp(m->init_before[i], _mod->name) == 0) {
 					module_init(m);
 				}
 			}
 		}
 	}
 
-	if (mod->depend_on) {
-		for (i = 0; mod->depend_on[i]; i++) {
+	if (_mod->depend_on) {
+		for (i = 0; _mod->depend_on[i]; i++) {
 			struct tnt_module *dep = NULL;
 			/* if dependency is "?module_name"
 			 * then "module_name" is not critical dependency */
-			if (mod->depend_on[i][0] == '?') {
-				dep = module(mod->depend_on[i] + 1);
+			if (_mod->depend_on[i][0] == '?') {
+				dep = module(_mod->depend_on[i] + 1);
 				if (!dep) {
 					say_warn("dependency module '%s' not registered",
-						 mod->depend_on[i]+1);
+						 _mod->depend_on[i]+1);
 					continue;
 				}
 			} else {
-				dep = module(mod->depend_on[i]);
+				dep = module(_mod->depend_on[i]);
 				if (!dep) {
 					panic("dependency module '%s' not registered",
-					      mod->depend_on[i]);
+						  _mod->depend_on[i]);
 				}
 			}
 			module_init(dep);
 		}
 	}
 
-	if (mod->init)
-		mod->init();
+	if (_mod->init)
+		_mod->init();
 
-	mod->_state = TNT_MODULE_INITED;
+	_mod->_state = TNT_MODULE_INITED;
 }
 
 void
 register_module_(struct tnt_module *m)
 {
-        m->next = modules_head;
-        modules_head = m;
+		m->next = g_modules_head;
+		g_modules_head = m;
 }
 
 const char *
@@ -688,7 +695,7 @@ octopus(int argc, char **argv)
 			// Инициализируем каталоги журналов и снапшотов
 			//
 			g_snap_dir = xdir_snap_new (cfg.snap_dir);
-			g_wlog_dir  = xdir_wlog_new  (cfg.wal_dir);
+			g_wlog_dir = xdir_wlog_new (cfg.wal_dir);
 
 			i64 stop_scn = atol(cat_filename);
 			if (!stop_scn) {
@@ -847,7 +854,7 @@ octopus(int argc, char **argv)
 init_storage:
 #endif
 	g_snap_dir = xdir_snap_new (cfg.snap_dir);
-	g_wlog_dir  = xdir_wlog_new  (cfg.wal_dir);
+	g_wlog_dir = xdir_wlog_new (cfg.wal_dir);
 
 //
 // Больше не обрабатываем инициализацию каталогов журналов, это
@@ -908,14 +915,16 @@ init_storage:
 #endif
 
 #if OCT_RECOVERY
-	if (module("feeder") && fold_scn == 0) {
+	if (module ("feeder") && (fold_scn == 0))
+	{
 		/* this either gets overriden it feeder don't fork
 		   or stays forever in the child */
-		current_module = module("feeder");
-		module_init(current_module);
+		g_current_module = module ("feeder");
+		module_init (g_current_module);
 	}
 #if CFG_wal_feeder_standalone
-	if (cfg.wal_feeder_standalone) {
+	if (cfg.wal_feeder_standalone)
+	{
 		goto run_loop;
 	}
 #endif
@@ -942,17 +951,21 @@ init_storage:
 #endif
 	stat_register_callback("slab", slab_stat_report_cb);
 
-	@try {
-		current_module = module(NULL); /* primary */
-		module_init(current_module);
-		foreach_module(m)
-			module_init(m);
+	@try
+	{
+		g_current_module = module (NULL); /* primary */
+		module_init (g_current_module);
+		foreach_module (m)
+			module_init (m);
 	}
-	@catch (id e) {
-		if ([e respondsTo:@selector(code)] && [e code] == ERR_CODE_MEMORY_ISSUE) {
-			say_error("Can't allocate memory. Is slab_arena too small?");
-			exit(EX_OSFILE);
+	@catch (id e)
+	{
+		if ([e respondsTo:@selector(code)] && [e code] == ERR_CODE_MEMORY_ISSUE)
+		{
+			say_error ("Can't allocate memory. Is slab_arena too small?");
+			exit (EX_OSFILE);
 		}
+
 		@throw;
 	}
 

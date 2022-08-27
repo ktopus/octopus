@@ -453,8 +453,8 @@ title(const char *fmt, ...)
 {
 	char buf[128] = { 0 };
 
-	if (current_module && current_module->name)
-		cat(buf, sizeof(buf), "", current_module->name);
+	if (g_current_module && g_current_module->name)
+		cat(buf, sizeof(buf), "", g_current_module->name);
 	else if (fiber->name)
 		cat(buf, sizeof(buf), "", fiber->name);
 	else if (module(NULL) && module(NULL)->name)

@@ -190,6 +190,11 @@ struct raft_msg_append
 	u16 tag;
 
 	/**
+	 * @brief Время создания записи
+	 */
+	double tm;
+
+	/**
 	 * @brief Размер данных записи
 	 */
 	u32 len;
@@ -343,6 +348,11 @@ struct log_entry
 	 * @brief Тэг записи
 	 */
 	u16 tag;
+
+	/**
+	 * @brief Время создания записи
+	 */
+	double tm;
 
 	/**
 	 * @brief Размер данных записи
@@ -508,6 +518,7 @@ raft_msg_append_init (Raft* _self, const struct log_entry* _le, struct raft_msg_
 	_msg->ssn       = _le->ssn;
 	_msg->term      = _le->term;
 	_msg->tag       = _le->tag;
+	_msg->tm        = _le->tm;
 	_msg->len       = _le->len;
 }
 
@@ -720,10 +731,72 @@ raft_peer_idx (Raft* _self, u8 _peer)
 }
 
 /**
+ * @brief Сохранить в журнале коммит для данного инстанса шарда
+ *
+ * Данные записи пишет только лидер шарда, чтобы сохранить информацию о
+ * записях, для которых он собрал кворум и которые были подтверждены
+ * пользователю как закоммиченные.
+ *
+ * @return Статус сохранения записи в журнале:
+ *             *  1 - запись успешно сохранена в журнале;
+ *             *  0 - запись не удалось сохранить в журнале;
+ *             * -1 - сохранение записи было прервано.
+ */
+static int
+raft_wlog_commit (Raft* _self, u64 _scn)
+{
+	assert (_self);
+	assert (rcvr_wlog ());
+
+	//
+	// Резервируем место в очереди на запись данных в журнал
+	//
+	struct wlog_pack pack;
+	[rcvr_wlog () pack_prepare:&pack];
+
+	//
+	// Инициализируем заголовок записи
+	//
+	struct row_v14 row;
+	memset (&row, 0, sizeof (row));
+	row.shard_id = _self->m_id;
+	row.scn      = _scn;
+	row.tag      = shard_commit|TAG_WLOG;
+	row.tm       = ev_now ();
+
+	//
+	// Размер собственного имени
+	//
+	assert (cfg.hostname && (strlen (cfg.hostname) < UINT8_MAX));
+	u8 peer_len = (u8)strlen (cfg.hostname) + 1;
+
+	//
+	// Присоединяем запись к пакету
+	//
+	[rcvr_wlog () pack_append:&pack row:&row];
+	//
+	// Присоединяем собственное имя
+	//
+	[rcvr_wlog () pack_append:&pack len:sizeof (peer_len) data:&peer_len];
+	[rcvr_wlog () pack_append:&pack len:peer_len data:cfg.hostname];
+
+	//
+	// Отправляем запись на сохранение и ждём ответа о результате
+	//
+	const struct wlog_reply* reply = [rcvr_wlog () pack_submit:&pack];
+	assert (!reply || (reply->ssn == 0));
+
+	//
+	// Возвращаем результат
+	//
+	return reply ? (int)reply->row_count : -1;
+}
+
+/**
  * @brief Сохранить в журнале результат голосования данного инстанса шарда
  *
  * @return Статус сохранения записи в журнале:
- *             *  1 - запись о голосовании успешно сохранена в журнале;
+ *             *  1 - запись успешно сохранена в журнале;
  *             *  0 - запись не удалось сохранить в журнале;
  *             * -1 - сохранение записи было прервано.
  */
@@ -756,6 +829,7 @@ raft_wlog_vote (Raft* _self, u8 _vote)
 	row.shard_id = _self->m_id;
 	row.scn      = _self->m_commited->ssn;
 	row.tag      = shard_vote|TAG_WLOG;
+	row.tm       = ev_now ();
 
 	//
 	// Размер собственного имени
@@ -792,7 +866,7 @@ raft_wlog_vote (Raft* _self, u8 _vote)
 	// Отправляем запись на сохранение и ждём ответа о результате
 	//
 	const struct wlog_reply* reply = [rcvr_wlog () pack_submit:&pack];
-	assert (!reply || (reply->ssn == row.ssn));
+	assert (!reply || (reply->ssn == 0));
 
 	//
 	// Возвращаем результат
@@ -831,6 +905,7 @@ raft_wlog_entry (Raft* _self, struct log_entry* _le)
 	row.scn      = _le->scn;
 	row.ssn      = _le->ssn;
 	row.tag      = _le->tag;
+	row.tm       = _le->tm;
 
 	//
 	// Присоединяем запись к пакету
@@ -861,7 +936,7 @@ raft_wlog_entry (Raft* _self, struct log_entry* _le)
 	// Отправляем запись на сохранение и ждём ответа о результате
 	//
 	const struct wlog_reply* reply = [rcvr_wlog () pack_submit:&pack];
-	assert (!reply || (reply->ssn == row.ssn));
+	assert (!reply || (reply->row_count == 0) || (reply->ssn == row.ssn));
 	//
 	// "Освобождаем" запись от ожидающей нити
 	//
@@ -1330,7 +1405,11 @@ raft_as_follower (Raft* _self, u64 _term)
 	// записей, то нам нужно будет скачивать их с него самостоятельно,
 	// поэтому загрузчик данных с лидера в режиме слежения
 	//
-	else
+	// Однако перед этим мы проверяем, что не сами являемся лидером,
+	// так как в ряде случаев мы можем переводить лидера в режим
+	// фолловера
+	//
+	else if (_self->m_peers[0] != cfg_hostname_id ())
 	{
 		//
 		// Соединение с feeder'ом лидера
@@ -1407,6 +1486,13 @@ raft_apply (Raft* _self, u64 _ssn, u16 _tag, u32 _len, const void* _data)
 					raft_apply (_self, 0, shard_state|TAG_SYS, sizeof (SHARD_STATE_INVALID_RUN_CRC), &SHARD_STATE_INVALID_RUN_CRC);
 			}
 			break;
+
+		//
+		// Команда создания шарда тоже входит как минимум в расчёт контрольной суммы
+		//
+		case shard_create|TAG_SNAP:
+		case shard_create|TAG_WLOG:
+			 break;
 
 		//
 		// Устанавливаем новую конфигурацию
@@ -1655,7 +1741,7 @@ raft_deadline_update (Raft* _self)
  * @brief Создать пустую запись в логе
  */
 static struct log_entry*
-raft_log_entry_alloc_dummy (Raft* _self, u64 _prev_term, u64 _ssn, u64 _term)
+raft_log_entry_alloc_dummy (Raft* _self, u64 _prev_term, u64 _scn, u64 _term)
 {
 	//
 	// При создании записи "пустышки" лог должен быть пуст
@@ -1671,11 +1757,12 @@ raft_log_entry_alloc_dummy (Raft* _self, u64 _prev_term, u64 _ssn, u64 _term)
 	struct log_entry* le = salloc (sizeof (struct log_entry));
 	le->waiter    = nil;
 	le->state     = LOG_ENTRY_PERSIST|LOG_ENTRY_DUMMY;
-	le->scn       = _ssn;
+	le->scn       = _scn;
 	le->prev_term = _prev_term;
-	le->ssn       = _ssn;
+	le->ssn       = _scn;
 	le->term      = _term;
 	le->tag       = 0;
+	le->tm        = 0.0;
 	le->len       = 0;
 
 	say_debug2 ("%s: create dummy log entry with prev term:%"PRIi64", scn/ssn:%"PRIi64", term:%"PRIi64,
@@ -1699,7 +1786,7 @@ raft_log_entry_alloc_dummy (Raft* _self, u64 _prev_term, u64 _ssn, u64 _term)
  * что они согласуются с имеющимися локальными данными.
  */
 static struct log_entry*
-raft_log_entry_alloc (Raft* _self, int _state, u64 _scn, u64 _prev_term, u64 _ssn, u64 _term, u16 _tag, u32 _len, const void* _data)
+raft_log_entry_alloc (Raft* _self, int _state, u64 _scn, u64 _prev_term, u64 _ssn, u64 _term, u16 _tag, double _tm, u32 _len, const void* _data)
 {
 	//
 	// Тип обязательно должен быть TAG_WLOG
@@ -1737,12 +1824,13 @@ raft_log_entry_alloc (Raft* _self, int _state, u64 _scn, u64 _prev_term, u64 _ss
 	le->ssn       = _ssn;
 	le->term      = _term;
 	le->tag       = _tag;
+	le->tm        = _tm;
 	le->len       = _len;
 	if (_len > 0)
 		memcpy (le->data, _data, _len);
 
-	say_debug2 ("%s: create log entry with scn:%"PRIi64", prev term:%"PRIi64", ssn:%"PRIi64", term:%"PRIi64,
-				__func__, le->scn, le->prev_term, le->ssn, le->term);
+	say_debug2 ("%s: create log entry[%"PRIu16"] with scn:%"PRIi64", prev term:%"PRIi64", ssn:%"PRIi64", term:%"PRIi64", tag:%s",
+				__func__, _self->m_id, le->scn, le->prev_term, le->ssn, le->term, xlog_tag_to_a (le->tag, NULL));
 
 	//
 	// Добавляем новую запись в лог
@@ -1880,7 +1968,7 @@ raft_log_truncate (Raft* _self, struct log_entry* _needle)
  * последняя запись в логе.
  */
 static struct log_entry*
-raft_log_entry_append (Raft* _self, struct log_entry* _prev_le, int _state, i64 _scn, i64 _prev_term, i64 _ssn, i64 _term, u16 _tag, int _len, const void* _data)
+raft_log_entry_append (Raft* _self, struct log_entry* _prev_le, int _state, i64 _scn, i64 _prev_term, i64 _ssn, i64 _term, u16 _tag, double _tm, u32 _len, const void* _data)
 {
 	assert (_prev_le);
 	assert (_prev_le->ssn == (_ssn - 1));
@@ -2013,7 +2101,7 @@ raft_log_entry_append (Raft* _self, struct log_entry* _prev_le, int _state, i64 
 	//
 	// Добавляем новую запись в конец лога, сразу после @a _prev_le
 	//
-	return raft_log_entry_alloc (_self, _state, _scn, _prev_term, _ssn, _term, _tag, _len, _data);
+	return raft_log_entry_alloc (_self, _state, _scn, _prev_term, _ssn, _term, _tag, _tm, _len, _data);
 }
 
 /**
@@ -2059,7 +2147,7 @@ raft_log_entry_persist (Raft* _self, struct log_entry* _le)
 		// @a ssn при добавлении записей не может иметь разрывы, но может
 		// иметь откаты (после усечения лога)
 		//
-		assert (_le->ssn <= (_self->m_last_wlog_ssn + 1));
+		assert ((_self->m_last_wlog_ssn == 0) || (_le->ssn <= (_self->m_last_wlog_ssn + 1)));
 
 		//
 		// Запоминаем параметры последней добавленной в журнал записи
@@ -2095,6 +2183,13 @@ static void
 raft_log_entry_mark_commited (Raft* _self, struct log_entry* _le)
 {
 	//
+	// Все записи должны подтверждаться строго последовательно и
+	// только один раз
+	//
+	assert (_self->m_commited->term == _le->prev_term);
+	assert ((_self->m_commited->ssn + 1) == _le->ssn);
+
+	//
 	// Если задано, то применяем запись к шарду (в этой точке
 	// окончательно и необратимо будет изменено состояние шарда
 	// в соответствии с командой) и пересчитана накопленная
@@ -2120,14 +2215,14 @@ static void
 raft_log_commit_to (Raft* _self, u64 _ssn)
 {
 	//
-	// Нельзя переподтверждать ранее уже подтверждённые записи, так
-	// как непонятен результат такой операции
-	//
-	assert (_self->m_commited->ssn < _ssn);
-
-	//
 	// Идём по всему списку записей, начиная от следующей за последней
 	// подтверждённой
+	//
+	// Здесь автоматически будут отфильтрованы @a _ssn, которые меньше или равны
+	// @ ssn ранее подтверждённых записей. Такое в принципе возможно при создании
+	// объекта шарда по сохранённой конфигурации и последующей загрузки в него
+	// записей начиная с команды собственно создания шарда. Игнорировать мы её не
+	// можем, чтобы не нарушить последовательность @a scn/ssn
 	//
 	for (struct log_entry* le = TAILQ_NEXT (_self->m_commited, link); le && (le->ssn <= _ssn); le = TAILQ_NEXT (le, link))
 	{
@@ -2137,13 +2232,6 @@ raft_log_commit_to (Raft* _self, u64 _ssn)
 		//
 		assert (le->state&LOG_ENTRY_PERSIST);
 		assert (!(le->state&LOG_ENTRY_DUMMY));
-
-		//
-		// Лог не должен иметь разрывов и предыдущая запись должна быть
-		// подтверждена
-		//
-		assert (le->ssn       == _self->m_commited->ssn + 1);
-		assert (le->prev_term == _self->m_commited->term);
 
 		//
 		// Текущая нить не может быть в ожидающих на подтверждаемой записи
@@ -2269,7 +2357,7 @@ raft_log_find (struct Raft* _self, i64 _ssn)
  * Данный метод вызывается только в режиме фолловера.
  */
 static i8
-raft_append (Raft* _self, int _state, u64 _scn, u64 _prev_term, u64 _ssn, u64 _term, u16 _tag, u32 _len, const void* _data)
+raft_append (Raft* _self, int _state, u64 _scn, u64 _prev_term, u64 _ssn, u64 _term, u16 _tag, double _tm, u32 _len, const void* _data)
 {
 	assert (_self->m_role == SHARD_ROLE_FOLLOWER);
 	assert (_prev_term > 0);
@@ -2306,7 +2394,7 @@ raft_append (Raft* _self, int _state, u64 _scn, u64 _prev_term, u64 _ssn, u64 _t
 		// RAFT-запрос о добавлении записи, либо из recover_row:source:.
 		//
 		struct log_entry* le = raft_log_entry_append (_self, prev_le, _state, _scn, _prev_term, _ssn, _term,
-													  _tag, _len, _data);
+													  _tag, _tm, _len, _data);
 
 		//
 		// Если запись не удалось добавить в лог по причине невосстановимой ошибки
@@ -2377,6 +2465,12 @@ raft_append (Raft* _self, int _state, u64 _scn, u64 _prev_term, u64 _ssn, u64 _t
 		//
 		// Это можно делать только если мы смогли сохранить запись в логе, так
 		// как это собственно и есть сохранение коммита
+		//
+		// В отличии от POR режима мы можем ориентироваться только на присылаемые
+		// нам лидером записи, в которе не входят записи коммитов лидера, поэтому
+		// в RAFT режиме коммит записей получается отложенным до прихода новых
+		// записей, созданных после того, как была подтверждена одна из предыдущих
+		// записей
 		//
 		if (result == 1)
 			raft_log_commit_to (_self, le->scn);
@@ -2977,6 +3071,17 @@ raft_log_entry_commit (Raft* _self, struct log_entry* _le)
 	if (votes >= q)
 	{
 		//
+		// Пишем в журнал специальную запись с подтверждением коммита. Если
+		// её сохранить не удалось, то переключаемся в режим фолловера, лидером
+		// мы больше быть не можем
+		//
+		if (raft_wlog_commit (_self, _le->ssn) != 1)
+		{
+			raft_as_follower (_self, _self->m_term);
+			return false;
+		}
+
+		//
 		// Подтверждаем все записи до текущей включительно
 		//
 		// Здесь будут вызваны все предыдущие записи, ожидающие кворума, с
@@ -3000,7 +3105,7 @@ raft_log_entry_commit (Raft* _self, struct log_entry* _le)
 	{
 		//
 		// Одна из следующих записей собрала кворум и соответственно, нас
-		// вызвала процедура подтверждения записей (raft_log_commit_to). В
+		// вызвала процедуру подтверждения записей (raft_log_commit_to). В
 		// этом случае себя мы тоже подтверждаем, так как все записи перед
 		// подтверждённой тоже должны быть подтверждены (пусть даже они сами
 		// ещё не собрали кворум - это уже не важно), а мы можем оставаться
@@ -3722,7 +3827,7 @@ raft_append_cb (struct netmsg_head* _wbuf, struct iproto* _msg)
 	//
 	state = raft_append (self, LOG_ENTRY_AUTO_APPLY, msg->scn,
 						 msg->prev_term, msg->ssn, msg->term,
-						 msg->tag, msg->len, msg->data);
+						 msg->tag, msg->tm, msg->len, msg->data);
 
 	//
 	// Возвращаем результат добавления записи в лог
@@ -3830,7 +3935,7 @@ init_with_id:(u16)_id sop:(const struct shard_op*)_sop
 	//
 	// @a ssn записи, сохранённой в журнале
 	//
-	m_last_wlog_ssn = _sop->scn;
+	m_last_wlog_ssn = 0; // FIXME: проверить логику
 
 	//
 	// @a ssn записи, до которой накоплена контрольная сумма
@@ -3853,7 +3958,7 @@ init_with_id:(u16)_id sop:(const struct shard_op*)_sop
 	{
 		m_peers_count = sop_peers_count (_sop);
 
-		struct tbuf peers = TBUF (sop_peers (_sop), 0, NULL);
+		struct tbuf peers = TBUF (sop_peers (_sop), sop_peers_sz (_sop), NULL);
 		for (u8 i = 0; i < m_peers_count; ++i)
 			m_peers[i] = (_sop->peers_crc == 0) ? cfg_peer_id (read_bytes (&peers, read_u8 (&peers))) : read_u8 (&peers);
 	}
@@ -3891,33 +3996,11 @@ init_with_id:(u16)_id sop:(const struct shard_op*)_sop
 	m_commited = raft_log_entry_alloc_dummy (self, _sop->prev_term, _sop->scn, _sop->term);
 
 	//
-	// Для шарда в неопределённом состоянии (@a _sop->scn == 0) должен
-	// быть создан шард с параметрами:
-	//     term == 0;
-	//
-	// Последняя "закоммиченная" запись для него:
-	//     scn       == 0;
-	//     prev_term == 0;
-	//     ssn       == 0;
-	//     term      == 0;
-	//
-	// Для пустого шарда (@a _sop->scn == 1) должен быть создан шард
-	// с параметрами:
-	//     term == 1;
-	//
-	// Последняя "закоммиченная" запись для него:
-	//     scn       == 1;
-	//     prev_term == 0;
-	//     ssn       == 1;
-	//     term      == 1;
-	//
-
-	//
 	// Проверяем наличие модуля
 	//
 	struct tnt_module* m = module (sop_module (_sop));
 	if (!m || !m->create)
-		panic ("can't find module %s or module doesn't define create function", sop_module (_sop));
+		panic ("can't find module '%s' or module doesn't define create function", sop_module (_sop));
 
 	//
 	// Создаём объект внутреннего состояния
@@ -4010,7 +4093,7 @@ is_local
 recover_row:(const struct row_v14*)_row source:(int)_source
 {
 	assert_row (_row);
-	assert ((_source = SHARD_ROW_LOCAL) || (_source == SHARD_ROW_REMOTE));
+	assert ((_source == SHARD_ROW_LOCAL) || (_source == SHARD_ROW_REMOTE));
 	assert ((_row->shard_id == m_id) || (_row->tag == (wlog_cut|TAG_SYS)));
 	assert (m_executor);
 
@@ -4152,13 +4235,6 @@ recover_row:(const struct row_v14*)_row source:(int)_source
 	}
 
 	//
-	// Это первая запись о создании шарда, ничего не делаем, всё, что надо, мы
-	// уже сделали ранее
-	//
-	if ((_row->tag&TAG_MASK) == shard_create)
-		return _row;
-
-	//
 	// Завершена загрузка шарда из снапшота
 	//
 	if (_row->tag == (shard_final|TAG_SNAP))
@@ -4255,11 +4331,6 @@ recover_row:(const struct row_v14*)_row source:(int)_source
 		}
 
 		//
-		// Здесь должна быть запись из журнала
-		//
-		assert ((_row->tag&TAG_TYPE_MASK) == TAG_WLOG);
-
-		//
 		// Для нормального режима работы мы должны обработать данные о голосовании
 		//
 		struct tbuf data = TBUF (_row->data, _row->len, NULL);
@@ -4278,8 +4349,8 @@ recover_row:(const struct row_v14*)_row source:(int)_source
 		u8 vote = cfg_peer_id (read_bytes (&data, read_u8 (&data)));
 
 		//
-		// Если какой-либо из инстансов отсутствует в конфигурации данного инстанса,
-		// то это значит, что голосование слишком старое и его просто пропускаем
+		// Если какой-либо из инстансов отсутствует в нашей конфигурации, то это
+		// значит, что голосование слишком старое и его просто пропускаем
 		//
 		if ((peer != 0) && (vote != 0))
 		{
@@ -4316,6 +4387,68 @@ recover_row:(const struct row_v14*)_row source:(int)_source
 	}
 
 	//
+	// Обрабатываем запись о коммите
+	//
+	if (_row->tag == (shard_commit|TAG_WLOG))
+	{
+		//
+		// Для всех режимов работы обрабатываем данные о коммите
+		//
+		struct tbuf data = TBUF (_row->data, _row->len, NULL);
+
+		//
+		// Кто записал коммит
+		//
+		u8 peer = cfg_peer_id (read_bytes (&data, read_u8 (&data)));
+
+		//
+		// Если мы грузим данные с другого инстанса и либо находимся в режиме hot standby
+		// (тогда нам надо сохранять себе локально все данные, чтобы сохранить последовательность
+		// @a lsn), либо это запись коммита лидера шарда (тогда нам нужны эти записи локально,
+		// чтобы затем так же загружаться и с локальных данных), то сохраняем себе эти записи
+		// "как есть"
+		//
+		// (void*) для _row в pack_append используется для отключения квалификатора
+		// const. В данном случае это допустимо, так как дополнительных данных к
+		// записи не добавляется, а следовательно запись не меняется
+		//
+		if ((_source == SHARD_ROW_REMOTE) && ((rcvr_mode () == RCVR_MODE_HOT_STANDBY) || ((peer != 0) && (m_peers_count > 0) && (peer == m_peers[0]))))
+		{
+			assert (rcvr_wlog ());
+
+			struct wlog_pack pack;
+			[rcvr_wlog () pack_prepare:&pack];
+			[rcvr_wlog () pack_append:&pack row:(void*)_row];
+			const struct wlog_reply* reply = [rcvr_wlog () pack_submit:&pack];
+
+			//
+			// В режиме remote hot standby мы должны получить ровно тот же результат,
+			// что был на инстансе, с которого получена запись
+			//
+			assert ((rcvr_mode () != RCVR_MODE_HOT_STANDBY) || !reply || (reply->lsn == _row->lsn));
+			assert ((rcvr_mode () != RCVR_MODE_HOT_STANDBY) || !reply || (reply->ssn == _row->ssn));
+
+			//
+			// Если возникла ошибка сохранения записи
+			//
+			if (!reply || (reply->row_count == 0))
+				return NULL;
+		}
+
+		//
+		// Если это запись текущего лидера шарда, то коммитим все записи лога
+		// до заданной (то есть повторяем в точности за лидером)
+		//
+		if ((peer != 0) && (m_peers_count > 0) && (peer == m_peers[0]))
+			raft_log_commit_to (self, _row->scn);
+
+		//
+		// Запись обработана и больше никуда не идёт
+		//
+		return _row;
+	}
+
+	//
 	// Здесь могут быть только записи журнала
 	//
 	assert ((_row->tag&TAG_TYPE_MASK) == TAG_WLOG);
@@ -4339,7 +4472,7 @@ recover_row:(const struct row_v14*)_row source:(int)_source
 	// @a ssn меньшим или равным, чем @a _row->scn
 	//
 	if (raft_append (self, ((_source == SHARD_ROW_LOCAL) ? LOG_ENTRY_PERSIST : 0)|LOG_ENTRY_AUTO_APPLY,
-					 _row->scn, prev_term, _row->ssn, term, _row->tag, tbuf_len (&data), data.ptr) != 1)
+					 _row->scn, prev_term, _row->ssn, term, _row->tag, _row->tm, tbuf_len (&data), data.ptr) != 1)
 	{
 		struct tbuf out = TBUF (NULL, 0, fiber->pool);
 		[m_executor print:_row->tag len:tbuf_len (&data) data:data.ptr into:&out];
@@ -4427,8 +4560,8 @@ submit:(u16)_tag len:(u32)_len data:(const void*)_data
 {
 	assert ((_tag&TAG_TYPE_MASK) != TAG_SYS);
 	assert ((((_tag&TAG_TYPE_MASK) == TAG_WLOG) && rcvr_wlog ()) || (((_tag&TAG_TYPE_MASK) == TAG_SNAP) && m_snap));
-	assert (m_role == SHARD_ROLE_LEADER);
 	assert (fiber->wake_link.tqe_prev == NULL);
+	assert (m_role == SHARD_ROLE_LEADER);
 
 	//
 	// Если это запись в журнале
@@ -4447,7 +4580,7 @@ submit:(u16)_tag len:(u32)_len data:(const void*)_data
 		// сам применит данную запись к состоянию шарда при её успешном добавлении
 		//
 		struct log_entry *le = raft_log_entry_alloc (self, 0, m_commited->ssn, last_le->term, last_le->ssn + 1,
-													 m_term, _tag, _len, _data);
+													 m_term, _tag, ev_now (), _len, _data);
 
 		//
 		// Результат подтверждения записи кворумом
@@ -4660,8 +4793,8 @@ snapshot:(XLog*)_snap ssn:(u64)_ssn;
 	//
 	// Пишем закрывающую запись шарда
 	//
-	static char nop[2] = {0};
-	if (!xlog_append (m_snap, m_id, scn, ++m_snap_ssn, shard_final|TAG_SNAP, sizeof (nop), nop))
+	static char nop_data[2] = {0};
+	if (!xlog_append (m_snap, m_id, scn, ++m_snap_ssn, shard_final|TAG_SNAP, sizeof (nop_data), nop_data))
 	{
 		say_error ("unable write shard[%"PRIu16"] final row", m_id);
 		m_snap     = nil;

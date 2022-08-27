@@ -1,13 +1,25 @@
 #######################################################################
 # IPROTO
 #
-# Primary port (where updates are accepted)
-primary_addr="", ro
-primary_port=33000, ro
 
-# Secondary port (where only selects are accepted)
-secondary_addr="", ro
-secondary_port=33001, ro
+#
+# Первичный порт (на котором обычно регистрируются все iproto обработчики)
+#
+primary_addr = NULL, ro
+primary_port = 33000, ro
 
-# warn about requests which take longer to process
-warn_cb_time=0.05, rw
+#
+# Вторичный порт, смысл которого определяется модулем
+#
+# Например для Box модуля на данном порту регистрируются обработчики, которые
+# делают только запросы чтения данных, а для модуля Memcached на этом порту
+# регистрируется приём запросов по протоколу Memcached к нулевому шарду
+#
+secondary_addr = NULL, ro
+secondary_port = 33001, ro
+
+#
+# Длительность работы обработчика, после превышения которой в лог будет
+# выведено предупреждение
+#
+warn_cb_time = 0.05, rw

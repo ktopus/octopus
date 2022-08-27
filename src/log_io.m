@@ -102,6 +102,39 @@ cmp_name (const void* _a, const void* _b)
 }
 
 /**
+ * @brief Преобразование имени в идентификатор без вызова функции инициализации
+ */
+static u8
+_cfg_peer_id (const char* _name)
+{
+	//
+	// Если не выполнена инициализация, то всегда возвращаем 0
+	//
+	if (!g_cfg_peers)
+		return 0;
+
+	//
+	// Неавалидное имя преобразуем в невалидный указатель
+	//
+	if (!_name || (_name[0] == '\0'))
+		return 0;
+
+	//
+	// Ищем в массиве заданное имя
+	//
+	const char** name = bsearch (&_name, g_cfg_peers, g_cfg_peers_count, sizeof (const char*), cmp_name);
+	if (!name)
+		return 0;
+
+	//
+	// Возвращаем идентификатор инстанса равный индексу имени инстанса в массиве
+	// плюс единица. Пользуемся тем, что bsearch возвращает указатель на указатель
+	// на имя в массиве, а не просто указатель на имя
+	//
+	return (u8)(name - g_cfg_peers) + 1;
+}
+
+/**
  * @brief Инициализация глобальных переменных для преобразования имён
  *        инстансов
  */
@@ -188,7 +221,7 @@ cfg_peers_init ()
 	//
 	if ((g_hostname_id == 0) && g_cfg_peers)
 	{
-		g_hostname_id = cfg_peer_id (cfg.hostname);
+		g_hostname_id = _cfg_peer_id (cfg.hostname);
 		if (g_hostname_id == 0)
 			panic ("can't resolve cfg.hostname '%s' into id with cfg.peer", cfg.hostname);
 	}
@@ -235,24 +268,9 @@ cfg_peer_id (const char* _name)
 	cfg_peers_init ();
 
 	//
-	// Неавалидное имя преобразуем в невалидный указатель
+	// Реальное преобразование имени в идентификатор
 	//
-	if (!_name || (_name[0] == '\0'))
-		return 0;
-
-	//
-	// Ищем в массиве заданное имя
-	//
-	const char** name = bsearch (_name, g_cfg_peers, g_cfg_peers_count, sizeof (const char*), cmp_name);
-	if (!name)
-		return 0;
-
-	//
-	// Возвращаем идентификатор инстанса равный индексу имени инстанса в массиве
-	// плюс единица. Пользуемся тем, что bsearch возвращает указатель на указатель
-	// на имя в массиве, а не просто указатель на имя
-	//
-	return (u8)((name - g_cfg_peers)/sizeof (const char*)) + 1;
+	return _cfg_peer_id (_name);
 }
 
 u8
@@ -391,8 +409,8 @@ xlog_tag_to_a (u16 _tag, char* _buf)
 			strcat (p, "shard_vote");
 			break;
 
-		case wlog_scn:
-			strcat (p, "wlog_scn");
+		case shard_commit:
+			strcat (p, "shard_commit");
 			break;
 
 		case shard_create:
@@ -409,6 +427,10 @@ xlog_tag_to_a (u16 _tag, char* _buf)
 
 		case tlv:
 			strcat (p, "tlv");
+			break;
+
+		case wlog_scn:
+			strcat (p, "wlog_scn");
 			break;
 
 		default:
@@ -683,6 +705,14 @@ sop_validate (u32 _len, const void* _data)
 			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "bad replication mode:%"PRIu8, sop->mode);
 
 		//
+		// Проверяем выборные периоды
+		//
+		if (sop->term < sop->prev_term)
+			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "term(%"PRIu64") less than prev_term(%"PRIu64")", sop->term, sop->prev_term);
+		if (sop->term == 0)
+			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "term(%"PRIu64") is undefined", sop->term);
+
+		//
 		// Проверяем валидность контрольных сумм конфигураций инстансов
 		//
 		if ((sop->peers_crc != 0) && (sop->peers_crc != cfg_peers_crc ()))
@@ -718,8 +748,8 @@ sop_validate (u32 _len, const void* _data)
 			else
 			{
 				u8 peer = read_u8 (&sop_data);
-				if (cfg_peer_name (peer))
-					iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "wrong peer id:"PRIu8, peer);
+				if (!cfg_peer_name (peer))
+					iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "wrong peer id:%"PRIu8, peer);
 			}
 		}
 	}
@@ -775,6 +805,12 @@ sop_peers (const struct shard_op* _sop)
 	assert (_sop);
 
 	return (const u8*)(_sop->data + 1 + _sop->data[0] + 1);
+}
+
+size_t
+sop_peers_sz (const struct shard_op* _sop)
+{
+	return (void*)_sop + sop_size (_sop) - (void*)sop_peers (_sop);
 }
 
 int
@@ -864,9 +900,12 @@ sop_is_local (const struct shard_op* _sop)
  * @brief Вывод данных записи в виде шестнадцатеричного дампа
  */
 static void
-hexdump (struct tbuf* _out, u16, struct tbuf* _row_data)
+hexdump (struct tbuf* _out, u16, struct tbuf* _data)
 {
-	tbuf_printf (_out, "[%s]", buf_to_hex (tbuf_len (_row_data), _row_data->ptr, NULL));
+	int       len  = tbuf_len (_data);
+	const u8* data = read_bytes (_data, len);
+
+	tbuf_printf (_out, "[%s]", buf_to_hex (len, data, NULL));
 }
 
 void
@@ -914,7 +953,7 @@ print_row (struct tbuf* _out, const struct row_v14* _row, void (*_handler) (stru
 	//
 	u64 prev_term = 0;
 	u64 term      = 0;
-	if ((tag_type == TAG_WLOG) && (tag != shard_vote))
+	if ((tag_type == TAG_WLOG) && (tag != shard_vote) && (tag != shard_commit))
 	{
 		prev_term = read_u64 (&row_data);
 		term      = read_u64 (&row_data);
@@ -943,7 +982,7 @@ print_row (struct tbuf* _out, const struct row_v14* _row, void (*_handler) (stru
 		//
 		// Поля @a prev_term и @ term относим к заголовку
 		//
-		if ((tag_type == TAG_WLOG) && (tag != shard_vote))
+		if ((tag_type == TAG_WLOG) && (tag != shard_vote) && (tag != shard_commit))
 		{
 			tbuf_append_lit (_out, " prev_term:");
 			tbuf_putul      (_out, prev_term);
@@ -1082,15 +1121,24 @@ print_row (struct tbuf* _out, const struct row_v14* _row, void (*_handler) (stru
 
 		case shard_final:
 		case nop:
+			hexdump (_out, _row->tag, &row_data);
 			break;
 
 		case shard_vote:
 		{
 			u64 term   = read_u64 (&row_data);
-			char* peer = read_bytes (&row_data, read_u8 (&row_data));
-			char* vote = read_bytes (&row_data, read_u8 (&row_data));
+			const char* peer = read_bytes (&row_data, read_u8 (&row_data));
+			const char* vote = read_bytes (&row_data, read_u8 (&row_data));
 
 			tbuf_printf (_out, "term:%"PRIu64", peer:%s, vote:%s", term, peer, vote);
+			break;
+		}
+
+		case shard_commit:
+		{
+			const char* peer = read_bytes (&row_data, read_u8 (&row_data));
+
+			tbuf_printf (_out, "peer:%s", peer);
 			break;
 		}
 
@@ -1134,11 +1182,13 @@ read_log (const char* _filename, void (*_handler)(struct tbuf* _out, u16 _tag, s
 	//
 	// Выводим заголовок
 	//
+	fprintf (stdout, "HEADER BEGIN (lsn:%"PRIu64")\n", xlog_lsn (log));
 	for (u16 i = 0; i < MAX_SHARDS; ++i)
 	{
 		if (scns[i] > 0)
 			fprintf (stdout, "shard:%"PRIu16" scn:%"PRIu64"\n", i, scns[i]);
 	}
+	fprintf (stdout, "HEADER END\n\n");
 
 	//
 	// Регистрируем точку, начиная с которой удалим всю распределённую память

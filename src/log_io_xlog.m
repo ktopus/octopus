@@ -861,7 +861,7 @@ head_read:(u64*)_scns
 		//
 		// Пытаемся распознать @a scn для нулевого шарда
 		//
-		if (sscanf (buf, "scn: %"PRIu64, &scn) == 1)
+		if (sscanf (buf, "SCN: %"PRIu64, &scn) == 1)
 		{
 			if (scn == 0)
 				say_error ("%s: skip invalid scn:%"PRIu64, __func__, scn);
@@ -942,7 +942,7 @@ xlog_init (XLog* _xlog, const char* _filename, const char* _filetype, FILE* _fd,
 	_xlog->m_dir        = _xdir;
 	_xlog->m_vbuf       = _vbuf;
 	_xlog->m_lsn        = _lsn;
-	_xlog->m_lsn_last   = (_mode == LOG_WRITE) ? _lsn : 0;
+	_xlog->m_lsn_last   = (_lsn > 0) ? _lsn - 1 : 0;
 	_xlog->m_mode       = _mode;
 	_xlog->m_inprogress = _inprogress;
 
@@ -972,6 +972,25 @@ xlog_open_for_read (const char* _filename, XDir* _xdir, u64* _scns)
 	//
 	char* fbuf = NULL;
 	FILE* fd   = NULL;
+
+	//
+	// Преобразуем имя файла в его @a lsn
+	//
+	u64 lsn = 0;
+	{
+		const char* s = strrchr (_filename, '/');
+		s = s ? (s + 1) : _filename;
+		lsn = strtoull (s, NULL, 10);
+	}
+
+	//
+	// Если @a lsn определить не удалось, то файл не открываем
+	//
+	if (lsn == 0)
+	{
+		say_error ("%s: can't determine lsn of file:%s", __func__, _filename);
+		return nil;
+	}
 
 	//
 	// Если файл открыть не удалось, то просто выходим, нет необходимости
@@ -1049,7 +1068,7 @@ xlog_open_for_read (const char* _filename, XDir* _xdir, u64* _scns)
 	//
 	// Инициализируем дескриптор и читаем заголовок
 	//
-	xlog_init (xlog, _filename, ftype_mark, fd, _xdir, fbuf, 0, LOG_READ, 0, false);
+	xlog_init (xlog, _filename, ftype_mark, fd, _xdir, fbuf, lsn, LOG_READ, 0, false);
 	if ([xlog head_read:_scns] < 0)
 	{
 		if (feof (xlog->m_fd))
@@ -1176,7 +1195,7 @@ xlog_lsn_next (XLog* _xlog)
 	// @a lsn журнала, так как он должен соответствовать @a lsn первой
 	// записи, которая в нём должна быть сохранена
 	//
-	return ((_xlog->m_lsn_last == _xlog->m_lsn) ? _xlog->m_lsn : (_xlog->m_lsn_last + 1)) + _xlog->m_wet_rows;
+	return _xlog->m_lsn_last + 1 + _xlog->m_wet_rows;
 }
 
 size_t
@@ -1313,10 +1332,20 @@ xlog_free (XLog* _xlog)
 			say_warn ("%s: no valid rows were read from %s", __func__, xlog_filename (_xlog));
 	}
 
+	//
+	// Если файл ещё не был закрыт
+	//
 	if (_xlog->m_fd)
 	{
+		//
+		// Для находившихся в режиме записи фалов пишем завершающий маркер
+		//
 		if (_xlog->m_mode == LOG_WRITE)
 			xlog_write_eof_mark (_xlog);
+
+		//
+		// Закрываем файл
+		//
 		xlog_close (_xlog);
 	}
 
@@ -1340,12 +1369,6 @@ xlog_write_eof_mark (XLog* _xlog)
 		say_syserror ("can't write eof mark");
 		return -1;
 	}
-
-	if (xlog_flush (_xlog) == -1)
-		return -1;
-
-	if (xlog_close (_xlog) == -1)
-		return -1;
 
 	return 0;
 }
@@ -1396,10 +1419,10 @@ xlog_inprogress_rename (XLog* _xlog)
 	//
 	// Отрезаем суффикс уже у имени файла, который лежит в описателе
 	// журнала (поскольку имена изначально представляют собой копии
-	// друг друга, то можно просто вычисли положение, а не искать
+	// друг друга, то можно просто вычислить положение, а не искать
 	// снова)
 	//
-	*(_xlog->m_filename + (filename - suffix)) = '\0';
+	*(_xlog->m_filename + (suffix - filename)) = '\0';
 
 	//
 	// Гарантируем, что изменённое имя файла сохранено на диске
@@ -1770,7 +1793,6 @@ xlog_append_row (XLog* _xlog, struct row_v14* _row, const void* _data)
 	assert (_xlog->m_mode == LOG_WRITE);
 
 	assert_row (_row);
-	assert (_row->ssn > 0);
 	assert ((_row->tag&TAG_TYPE_MASK) == xlog_filetype (_xlog));
 
 	return [_xlog append_row:_row data:_data];
@@ -2121,7 +2143,7 @@ read_row
 	//
 	// Считаем CRC32 заголовка
 	//
-	u32 head_crc = crc32c (0, b.ptr + sizeof (u32), sizeof (struct row_v12) - sizeof (u32));
+	u32 head_crc = crc32c (0, b.ptr + sizeof (u32), sizeof (struct row_v14) - sizeof (u32));
 	//
 	// ... и проверяем корректность заголовка
 	//
@@ -2186,7 +2208,7 @@ append_row:(struct row_v14*)_row data:(const void*)_data
 	// поэтому контрольную сумму заголовка считаем ПОСЛЕ контрольной суммы
 	// пользовательских данных)
 	//
-	_row->head_crc = crc32c (0, (unsigned char*)_row + sizeof (_row->head_crc), sizeof (*_row) - sizeof (_row->head_crc));
+	_row->head_crc = crc32c (0, (void*)_row + sizeof (_row->head_crc), sizeof (*_row) - sizeof (_row->head_crc));
 
 	//
 	// Пишем в файл маркер записи, заголовок записи и пользовательские данные
@@ -2695,7 +2717,7 @@ xdir_scan (XDir* _xdir, u64** _lsns)
 		// Проверяем, что это нужный файл (по расширению файлов в каталоге и
 		// без .inprogress)
 		//
-		if ((dent->d_name == psuffix) || (strncmp (psuffix, _xdir->m_suffix, strlen (_xdir->m_suffix)) != 0))
+		if ((dent->d_name == psuffix) || (strcmp (psuffix, _xdir->m_suffix) != 0))
 		{
 			say_warn ("can't parse `%s', skipping", dent->d_name);
 			continue;
@@ -2889,15 +2911,16 @@ xdir_find_with_scns (XDir* _xdir, const u64* _scns)
 		// шардов в заголовке меньше заданных. Для этого ищем хоть один
 		// @a scn в заголовке, который не удовлетворяет заданным условиям
 		//
-		u64 i = 0;
+		u16 i = 0;
 		for (; i < MAX_SHARDS; ++i)
 		{
 			//
-			// Если @a scn соответствующего шарда задан и он меньше или
-			// равен @a scn данного шарда из заголовка файла, то данный
-			// файл нам не подходит
+			// Если в текущем файле определён @a scn для заданого шарда и
+			// он больше или равен заданному @a scn, то это значит, что данный
+			// файл нам не подходит, так как более ранние могут содержать записи
+			// с таким же @a scn
 			//
-			if ((_scns[i] > 0) && (_scns[i] <= scns[i]))
+			if ((scns[i] > 0) && (_scns[i] <= scns[i]))
 				break;
 		}
 
