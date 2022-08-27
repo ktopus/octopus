@@ -253,7 +253,7 @@ memcached_dispatch (u16 _sid, int _fd, struct tbuf* _rbuf, struct netmsg_head* _
 			if (strncmp ((char *)(p + params.bytes), g_CRLF, sizeof (g_CRLF) - 1) != 0)
 			{
 				memcached_parseError (&params, _wbuf);
-				return -1;
+				return 0;
 			}
 
 			//
@@ -305,7 +305,7 @@ memcached_dispatch (u16 _sid, int _fd, struct tbuf* _rbuf, struct netmsg_head* _
 		flush_all = "flush_all"i (spc delay)? noreply spc? eol @done @{ memcached_flushAll (_sid, &params, _wbuf); };
 		stats     = "stats"i eol @done @{ memcached_stats (_sid, &params, _wbuf); };
 		version   = "version"i eol @done @{ memcached_version (_sid, &params, _wbuf); };
-		quit      = "quit"i eol @done @{ return 0; };
+		quit      = "quit"i eol @done @{ return -1; };
 
 		main := set       |
 				add       |
@@ -333,25 +333,8 @@ memcached_dispatch (u16 _sid, int _fd, struct tbuf* _rbuf, struct netmsg_head* _
 	if (!done)
 	{
 		say_debug ("%s: parse failed at: '%s'", __func__, memcached_quote (p, (int)(pe - p)));
-		if ((pe - p) > (1 << 20))
-		{
-			memcached_parseError (&params, _wbuf);
-			return -1;
-		}
-
-		char* r;
-		if ((r = (char*)memmem (p, pe - p, g_CRLF, sizeof (g_CRLF) - 1)) != NULL)
-		{
-			tbuf_ltrim (_rbuf, r + 2 - (char*)_rbuf->ptr);
-
-			while ((tbuf_len (_rbuf) >= 2) && (memcmp (_rbuf->ptr, g_CRLF, sizeof (g_CRLF) - 1) == 0))
-				tbuf_ltrim (_rbuf, 2);
-
-			MC_ADD_IOV_LIT_NR (params.noreply, g_CLIENT_ERROR, _wbuf);
-			return 1;
-		}
-
-		return 0;
+		MC_ADD_IOV_LIT_NR (params.noreply, g_CLIENT_ERROR, _wbuf);
+		return -1;
 	}
 
 	return 1;

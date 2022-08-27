@@ -1019,7 +1019,7 @@ memcached_addOrReplace (Memcached* _self, struct tnt_object* _oos[], struct tnt_
 		//
 		// Пробрасываем ошибку дальше
 		//
-		@throw e;
+		@throw;
 	}
 
 	//
@@ -1117,7 +1117,7 @@ memcached_erase (Memcached* _self, struct tnt_object* _oos[], int _n)
 		//
 		// Пробрасываем ошибку дальше
 		//
-		@throw e;
+		@throw;
 	}
 
 	//
@@ -1655,7 +1655,7 @@ memcached_gat_do (u16 _sid, const u8* _keys, u32 _exptime, i8 _nover, struct net
 		{
 			for (struct tnt_object** o = bnew.ptr; o < (struct tnt_object**)bnew.end; ++o)
 				object_decr_ref (*o);
-			@throw e;
+			@throw;
 		}
 
 		//
@@ -3559,7 +3559,7 @@ memcached_handler (va_list _ap)
 	//
 	// Шард для выполнения команд
 	//
-	u16 sid = va_arg (_ap, int);
+	u16 sid = (u16)va_arg (_ap, uintptr_t);
 
 	//
 	// Инициализируем контекст памяти, в котором будет работать
@@ -3601,11 +3601,6 @@ memcached_handler (va_list _ap)
 			// Разбираем и выполняем команды из буфера
 			//
 			p = memcached_dispatch (sid, fd, &rbuf, &wbuf);
-			if (p < 0)
-			{
-				say_debug ("%s, negative dispatch, closing connection", __func__);
-				break;
-			}
 
 			//
 			// Не удалось разобрать ни одной команды, переходим к ожиданию
@@ -3615,9 +3610,9 @@ memcached_handler (va_list _ap)
 				continue;
 
 			//
-			// Команда успешно разобрана и успешно или не успешно, но выполнена
+			// Команда разобрана и успешно или не успешно, но выполнена
 			//
-			if (p == 1)
+			if (p > 0)
 			{
 				++batch_count;
 
@@ -3639,6 +3634,15 @@ memcached_handler (va_list _ap)
 			if (r < 0)
 			{
 				say_debug ("%s, flush_output failed, closing connection", __func__);
+				break;
+			}
+
+			//
+			// Если команду разобрать не удалось
+			//
+			if (p < 0)
+			{
+				say_debug ("%s, negative dispatch, closing connection", __func__);
 				break;
 			}
 
@@ -3692,7 +3696,7 @@ memcached_handler (va_list _ap)
 static void
 memcached_accept (int _fd, void* _data, struct tcp_server_state*)
 {
-	fiber_create ("memcached/handler", memcached_handler, _fd, *(int*)_data);
+	fiber_create ("memcached/handler", memcached_handler, _fd, _data);
 }
 
 /**
@@ -3740,8 +3744,7 @@ memcached_finalize (struct iproto_service* _s)
 	// На вторичном адресе запускаем акцептор запросов от клиентов по
 	// протоколу memcached к нулевому шарду
 	//
-	int shard_id = 0;
-	if (!fiber_create ("memcached/acceptor", tcp_server, cfg.secondary_addr, memcached_accept, NULL, &shard_id))
+	if (!fiber_create ("memcached/acceptor", tcp_server, cfg.secondary_addr, memcached_accept, NULL, (uintptr_t)0))
 		panic ("%s, can't start tcp_server on `%s'", __func__, cfg.secondary_addr);
 
 	//
@@ -3750,13 +3753,13 @@ memcached_finalize (struct iproto_service* _s)
 	//
 	for (struct octopus_cfg_memcached** p = cfg.memcached; p && *p; ++p)
 	{
-		shard_id = (*p)->shard;
+		u16 sid = (*p)->shard;
 
-		if ((shard_id < 1) || (shard_id >= MAX_SHARDS))
-			panic ("%s: can't accept requests to shard:%i", __func__, shard_id);
+		if ((sid < 1) || (sid >= MAX_SHARDS))
+			panic ("%s: can't accept requests to shard:%i", __func__, sid);
 
-		if (!fiber_create ("memcached/acceptor", tcp_server, (*p)->addr, memcached_accept, NULL, &shard_id))
-			panic ("%s, can't start tcp_server on `%s'", __func__, (*p)->addr);
+		if (!fiber_create ("memcached/acceptor", tcp_server, (*p)->addr, memcached_accept, NULL, (uintptr_t)sid))
+			panic ("%s: can't start tcp_server on `%s'", __func__, (*p)->addr);
 	}
 
 	//
