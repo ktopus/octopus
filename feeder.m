@@ -107,7 +107,7 @@ writef (int _fd, const void* _b, size_t _len)
 static bool
 send_reply (int _fd, u16 _mcode, u32 _sync, u32 _code, u16 _sid, u32 _len, const void* _data)
 {
-	char buf[sizeof (iproto_retcode) + _len];
+	char buf[sizeof (struct iproto_retcode) + _len];
 	void* p = buf;
 
 	struct iproto_retcode* reply = p;
@@ -121,7 +121,7 @@ send_reply (int _fd, u16 _mcode, u32 _sync, u32 _code, u16 _sid, u32 _len, const
 	memcpy (p, _data, _len);
 	p += _len;
 
-	assert ((p - (void*)buf) == sizeof (buf));
+	assert (p == (buf + sizeof (buf)));
 	return writef (_fd, buf, sizeof (buf));
 }
 
