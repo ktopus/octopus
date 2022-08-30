@@ -2361,7 +2361,7 @@ raft_apply (Raft* _self, u8 _flags, u64 _ssn, u16 _tag, u32 _len, const void* _d
 					_self->m_peers[i] = cfg_peer_id (peer_name);
 				}
 			}
-			CATCH_SAY_AND_RELEASE_ERROR (_self, _flags)
+			CATCH_SAY_AND_RELEASE_ERROR (_self, _flags);
 
 			//
 			// Если мы не находимся в рабочем режиме, то откладываем смену
@@ -2395,7 +2395,7 @@ raft_apply (Raft* _self, u8 _flags, u64 _ssn, u16 _tag, u32 _len, const void* _d
 				//
 				raft_apply (_self, _flags, _ssn, tag, tbuf_len (&sdata), sdata.ptr);
 			}
-			CATCH_SAY_AND_RELEASE_ERROR (_self, _flags)
+			CATCH_SAY_AND_RELEASE_ERROR (_self, _flags);
 			break;
 		}
 
@@ -2460,7 +2460,7 @@ raft_apply (Raft* _self, u8 _flags, u64 _ssn, u16 _tag, u32 _len, const void* _d
 			{
 				[_self->m_executor apply:_tag len:_len data:_data];
 			}
-			CATCH_SAY_AND_RELEASE_ERROR (_self, _flags)
+			CATCH_SAY_AND_RELEASE_ERROR (_self, _flags);
 			break;
 		}
 
@@ -2481,7 +2481,7 @@ raft_apply (Raft* _self, u8 _flags, u64 _ssn, u16 _tag, u32 _len, const void* _d
 				//
 				raft_log_commit_to (_self, read_u64 (&data));
 			}
-			CATCH_SAY_AND_RELEASE_ERROR (_self, _flags)
+			CATCH_SAY_AND_RELEASE_ERROR (_self, _flags);
 			break;
 		}
 
@@ -2541,7 +2541,7 @@ raft_apply (Raft* _self, u8 _flags, u64 _ssn, u16 _tag, u32 _len, const void* _d
 					}
 				}
 			}
-			CATCH_SAY_AND_RELEASE_ERROR (_self, _flags)
+			CATCH_SAY_AND_RELEASE_ERROR (_self, _flags);
 
 			break;
 		}
@@ -2572,7 +2572,7 @@ raft_apply (Raft* _self, u8 _flags, u64 _ssn, u16 _tag, u32 _len, const void* _d
 					if (_self->m_run_crc_log.mismatch)
 						raft_apply (_self, _flags, 0, shard_state|TAG_SYS, sizeof (SHARD_STATE_INVALID_RUN_CRC), &SHARD_STATE_INVALID_RUN_CRC);
 				}
-				CATCH_SAY_AND_RELEASE_ERROR (_self, _flags)
+				CATCH_SAY_AND_RELEASE_ERROR (_self, _flags);
 			}
 			break;
 
@@ -2591,7 +2591,7 @@ raft_apply (Raft* _self, u8 _flags, u64 _ssn, u16 _tag, u32 _len, const void* _d
 			{
 				[_self->m_executor apply:_tag len:_len data:_data];
 			}
-			CATCH_SAY_AND_RELEASE_ERROR (_self, _flags)
+			CATCH_SAY_AND_RELEASE_ERROR (_self, _flags);
 			break;
 	}
 
