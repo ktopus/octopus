@@ -313,25 +313,30 @@ static const char g_CRLF[] = CRLF;
 /** @}*/
 
 /**
+ * @brief Глобальный контекст памяти для работы буферов ввода/вывода
+ */
+static struct netmsg_pool_ctx g_memcached_wbuf_ctx;
+
+/**
  * @brief Проверка ответа и генерация исключения из сообщения
  */
-#define MC_IPROTO_REPLY_CHECK(_reply) \
+#define MC_IPROTO_REPLY_CHECK(__reply) \
 	{ \
-		const struct iproto_retcode* __reply = (_reply); \
-		if (!__reply || (__reply->data_len < sizeof (__reply->ret_code)) || (__reply->ret_code != ERR_CODE_OK)) \
+		const struct iproto_retcode* _0_reply = (__reply); \
+		if (!_0_reply || (_0_reply->data_len < sizeof (_0_reply->ret_code)) || (_0_reply->ret_code != ERR_CODE_OK)) \
 		{ \
-			u32 __msg_code = ERR_CODE_BAD_CONNECTION; \
-			int __msg_len  = sizeof (g_NO_REPLY) - 1; \
-			const char* __msg = g_NO_REPLY; \
+			u32 _0_msg_code = ERR_CODE_BAD_CONNECTION; \
+			int _0_msg_len  = sizeof (g_NO_REPLY) - 1; \
+			const char* _0_msg = g_NO_REPLY; \
 			\
-			if (__reply && (__reply->data_len >= sizeof (__reply->ret_code))) \
+			if (_0_reply && (_0_reply->data_len >= sizeof (_0_reply->ret_code))) \
 			{ \
-				__msg_code = __reply->ret_code; \
-				__msg_len  = __reply->data_len - sizeof (__reply->ret_code); \
-				__msg      = (const char*)__reply->data; \
+				_0_msg_code = _0_reply->ret_code; \
+				_0_msg_len  = _0_reply->data_len - sizeof (_0_reply->ret_code); \
+				_0_msg      = (const char*)_0_reply->data; \
 			} \
 			\
-			iproto_raise_fmt (__msg_code, "%s: %.*s", __func__, __msg_len, __msg); \
+			iproto_raise_fmt (_0_msg_code, "%s: %.*s", __func__, _0_msg_len, _0_msg); \
 		} \
 	}
 
@@ -344,39 +349,39 @@ static const char g_CRLF[] = CRLF;
  * автоматически для памяти, распределённой в пулах нити или самого
  * буфера.
  */
-#define MC_ADD_IOV_FROM_REPLY(_noreply, _reply, _wbuf) \
+#define MC_ADD_IOV_FROM_REPLY(__noreply, __reply, __wbuf) \
 	{ \
-		if (!_noreply) \
+		if (!(__noreply)) \
 		{ \
-			const struct iproto_retcode* __reply = (_reply); \
-			net_add_iov ((_wbuf), __reply->data, __reply->data_len - sizeof (__reply->ret_code)); \
+			const struct iproto_retcode* _0_reply = (__reply); \
+			net_add_iov ((__wbuf), _0_reply->data, _0_reply->data_len - sizeof (_0_reply->ret_code)); \
 		} \
 	}
 
 /**
  * @brief Перехват исключения с сообщением и очисткой
  */
-#define MC_CATCH_SAY_AND_RELEASE_ERROR(_noreply, _msg, _wbuf) \
+#define MC_CATCH_SAY_AND_RELEASE_ERROR(__noreply, __msg, __wbuf) \
 	@catch (IProtoError* e) \
 	{ \
-		say_error ("%s[%"PRIu16":%s]: %s", __func__, e->code, errcode_desc (e->code), e->reason); \
+		say_error ("[%"PRIu16":%s]: %s", e->code, errcode_desc (e->code), e->reason); \
 		[e release]; \
 		\
-		MC_ADD_IOV_LIT_NR (_noreply, _msg, _wbuf); \
+		MC_ADD_IOV_LIT_NR ((__noreply), (__msg), (__wbuf)); \
 	} \
 	@catch (Error* e) \
 	{ \
-		say_error ("%s:%s", __func__, e->reason); \
+		say_error ("%s", e->reason); \
 		[e release]; \
 		\
-		MC_ADD_IOV_LIT_NR (_noreply, _msg, _wbuf); \
+		MC_ADD_IOV_LIT_NR ((__noreply), (__msg), (__wbuf)); \
 	} \
 	@catch (id e) \
 	{ \
-		say_error ("%s:%s", __func__, "unknown error"); \
+		say_error ("%s: %s", __func__, "unknown error"); \
 		[e free]; \
 		\
-		MC_ADD_IOV_LIT_NR (_noreply, _msg, _wbuf); \
+		MC_ADD_IOV_LIT_NR ((__noreply), (__msg), (__wbuf)); \
 	}
 
 /**
@@ -848,6 +853,75 @@ memcached_getSelfByID (u16 _sid)
 
 	return (Memcached*)self;
 }
+
+/**
+ * @brief Полный размер @a iproto
+ */
+static inline size_t
+iproto_size (const struct iproto* _req)
+{
+	return sizeof (*_req) + _req->data_len;
+}
+
+/**
+ * @brief Полный размер @a iproto_reply
+ */
+static inline size_t
+iproto_reply_size (const struct iproto_retcode* _reply)
+{
+	return sizeof (*_reply) + _reply->data_len - sizeof (_reply->ret_code);
+}
+
+/**
+ * @brief Ожидание ответа либо бе
+ */
+static struct iproto*
+memcached_mbox_wait (struct iproto_mbox* _mbox, ev_tstamp _timeout)
+{
+	ev_timer timeout = { .coro = 1 };
+	if (_timeout > 0)
+	{
+		ev_timer_init (&timeout, (void*)fiber, _timeout, 0);
+		ev_timer_start (&timeout);
+	}
+
+	struct mbox_consumer consumer = { .fiber = fiber };
+	LIST_INSERT_HEAD (&_mbox->consumer_list, &consumer, conslink);
+
+	struct iproto* msg = NULL;
+	for (;;)
+	{
+		void* w = yield ();
+		if (!w || (w == &timeout))
+			break;
+
+		msg = iproto_mbox_get (_mbox);
+		if (msg)
+			break;
+	}
+
+	LIST_REMOVE (&consumer, conslink);
+	if (_timeout > 0)
+		ev_timer_stop (&timeout);
+
+	return msg;
+}
+
+/**
+ * @brief Отправить @a iproto сообщение с ожиданием ответа
+ */
+static struct iproto*
+memcached_send (struct iproto_egress* _peer, const struct iproto* _msg, const struct iovec* _iov, int _iovcnt)
+{
+	struct iproto_mbox mbox = IPROTO_MBOX_INITIALIZER (mbox, fiber->pool);
+	if (iproto_mbox_send (&mbox, _peer, _msg, _iov, _iovcnt) == 0)
+		return NULL;
+
+	struct iproto* msg =  memcached_mbox_wait (&mbox, cfg.memcached_iproto_timeout);
+	iproto_mbox_release (&mbox);
+	return msg;
+}
+
 
 @implementation Memcached
 /**
@@ -2126,13 +2200,24 @@ memcached_set_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	//
 	// Статистика по полученным данным
 	//
-	memcached_statsAddRead (sizeof (*_req) + _req->data_len);
+	memcached_statsAddRead (iproto_size (_req));
 
 	//
-	// Поскольку мы все исключения обрабатываем сами, то сразу
-	// добавляем в выходной буфер заголовок ответа
+	// Инициализируем буфер, который будет использоваться для формирования
+	// ответа
 	//
-	struct iproto_retcode* reply = iproto_reply (_wbuf, _req, ERR_CODE_OK);
+	// Здесь нельзя использовать @a _wbuf, так как процедура set будет подвисать
+	// на ожидании записи в журнал и за это время всё, что мы поназаписывали в
+	// выходной буфер до этого (например заголовок ответа) будет похерено
+	// параллельно выполняющимися запросами по данному соединению
+	//
+	struct netmsg_head wbuf;
+	netmsg_head_init (&wbuf, _wbuf->ctx);
+
+	//
+	// Распределяем ответ в нашем локальном буфере
+	//
+	struct iproto_retcode* reply = iproto_reply (&wbuf, _req, ERR_CODE_OK);
 
 	//
 	// Разбираем и выполняем запрос
@@ -2144,19 +2229,30 @@ memcached_set_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 		u32 flags   = read_u32 (&req);
 		u32 exptime = read_u32 (&req);
 
-		memcached_set_do (_req->shard_id, key, flags, exptime, tbuf_len (&req), req.ptr, false, _wbuf);
+		memcached_set_do (_req->shard_id, key, flags, exptime, tbuf_len (&req), req.ptr, false, &wbuf);
 	}
-	MC_CATCH_SAY_AND_RELEASE_ERROR (false, g_SERVER_ERROR, _wbuf)
+	MC_CATCH_SAY_AND_RELEASE_ERROR (false, g_SERVER_ERROR, &wbuf);
 
 	//
-	// Пересчитываем размер ответа
+	// Корректируем размер ответа
 	//
-	iproto_reply_fixup (_wbuf, reply);
+	iproto_reply_fixup (&wbuf, reply);
+
+	//
+	// Переносим весь ответ в буфер вывода
+	//
+	// Здесь можно не чистить локальный буфер с помощью netmsg_head_dealloc,
+	// так как в результате переноса все данные из wbuf будут удалены
+	//
+	netmsg_concat (_wbuf, &wbuf);
 
 	//
 	// Статистика по отправленным данным
 	//
-	memcached_statsAddWritten (sizeof (*reply) + reply->data_len);
+	// Учитываем только собственный ответ без того, что ещё записано
+	// в буфер для передачи
+	//
+	memcached_statsAddWritten (iproto_reply_size (reply));
 }
 
 void
@@ -2213,7 +2309,7 @@ memcached_set (u16 _sid, struct MC_Params* _params, struct netmsg_head* _wbuf)
 			//
 			// Отправляем запрос с ожиданием ответа
 			//
-			struct iproto_retcode* reply = (struct iproto_retcode*)iproto_sync_send (proxy, &msg, data, nelem (data));
+			struct iproto_retcode* reply = (struct iproto_retcode*)memcached_send (proxy, &msg, data, nelem (data));
 			MC_IPROTO_REPLY_CHECK (reply);
 
 			//
@@ -2250,13 +2346,24 @@ memcached_add_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	//
 	// Статистика по полученным данным
 	//
-	memcached_statsAddRead (sizeof (*_req) + _req->data_len);
+	memcached_statsAddRead (iproto_size (_req));
 
 	//
-	// Поскольку мы все исключения обрабатываем сами, то сразу
-	// добавляем в выходной буфер заголовок ответа
+	// Инициализируем буфер, который будет использоваться для формирования
+	// ответа
 	//
-	struct iproto_retcode* reply = iproto_reply (_wbuf, _req, ERR_CODE_OK);
+	// Здесь нельзя использовать @a _wbuf, так как процедура set будет подвисать
+	// на ожидании записи в журнал и за это время всё, что мы поназаписывали в
+	// выходной буфер до этого (например заголовок ответа) будет похерено
+	// параллельно выполняющимися запросами по данному соединению
+	//
+	struct netmsg_head wbuf;
+	netmsg_head_init (&wbuf, _wbuf->ctx);
+
+	//
+	// Распределяем ответ в нашем локальном буфере
+	//
+	struct iproto_retcode* reply = iproto_reply (&wbuf, _req, ERR_CODE_OK);
 
 	//
 	// Разбираем и выполняем запрос
@@ -2268,19 +2375,30 @@ memcached_add_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 		u32 flags   = read_u32 (&req);
 		u32 exptime = read_u32 (&req);
 
-		memcached_add_do (_req->shard_id, key, flags, exptime, tbuf_len (&req), req.ptr, false, _wbuf);
+		memcached_add_do (_req->shard_id, key, flags, exptime, tbuf_len (&req), req.ptr, false, &wbuf);
 	}
-	MC_CATCH_SAY_AND_RELEASE_ERROR (false, g_SERVER_ERROR, _wbuf)
+	MC_CATCH_SAY_AND_RELEASE_ERROR (false, g_SERVER_ERROR, &wbuf);
 
 	//
-	// Пересчитываем размер ответа
+	// Корректируем размер ответа
 	//
-	iproto_reply_fixup (_wbuf, reply);
+	iproto_reply_fixup (&wbuf, reply);
+
+	//
+	// Переносим весь ответ в буфер вывода
+	//
+	// Здесь можно не чистить локальный буфер с помощью netmsg_head_dealloc,
+	// так как в результате переноса все данные из wbuf будут удалены
+	//
+	netmsg_concat (_wbuf, &wbuf);
 
 	//
 	// Статистика по отправленным данным
 	//
-	memcached_statsAddWritten (sizeof (*reply) + reply->data_len);
+	// Учитываем только собственный ответ без того, что ещё записано
+	// в буфер для передачи
+	//
+	memcached_statsAddWritten (iproto_reply_size (reply));
 }
 
 void
@@ -2337,7 +2455,7 @@ memcached_add (u16 _sid, struct MC_Params* _params, struct netmsg_head* _wbuf)
 			//
 			// Отправляем запрос с ожиданием ответа
 			//
-			struct iproto_retcode* reply = (struct iproto_retcode*)iproto_sync_send (proxy, &msg, data, nelem (data));
+			struct iproto_retcode* reply = (struct iproto_retcode*)memcached_send (proxy, &msg, data, nelem (data));
 			MC_IPROTO_REPLY_CHECK (reply);
 
 			//
@@ -2374,13 +2492,24 @@ memcached_replace_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	//
 	// Статистика по полученным данным
 	//
-	memcached_statsAddRead (sizeof (*_req) + _req->data_len);
+	memcached_statsAddRead (iproto_size (_req));
 
 	//
-	// Поскольку мы все исключения обрабатываем сами, то сразу
-	// добавляем в выходной буфер заголовок ответа
+	// Инициализируем буфер, который будет использоваться для формирования
+	// ответа
 	//
-	struct iproto_retcode* reply = iproto_reply (_wbuf, _req, ERR_CODE_OK);
+	// Здесь нельзя использовать @a _wbuf, так как процедура set будет подвисать
+	// на ожидании записи в журнал и за это время всё, что мы поназаписывали в
+	// выходной буфер до этого (например заголовок ответа) будет похерено
+	// параллельно выполняющимися запросами по данному соединению
+	//
+	struct netmsg_head wbuf;
+	netmsg_head_init (&wbuf, _wbuf->ctx);
+
+	//
+	// Распределяем ответ в нашем локальном буфере
+	//
+	struct iproto_retcode* reply = iproto_reply (&wbuf, _req, ERR_CODE_OK);
 
 	//
 	// Разбираем и выполняем запрос
@@ -2392,19 +2521,30 @@ memcached_replace_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 		u32 flags   = read_u32 (&req);
 		u32 exptime = read_u32 (&req);
 
-		memcached_replace_do (_req->shard_id, key, flags, exptime, tbuf_len (&req), req.ptr, false, _wbuf);
+		memcached_replace_do (_req->shard_id, key, flags, exptime, tbuf_len (&req), req.ptr, false, &wbuf);
 	}
-	MC_CATCH_SAY_AND_RELEASE_ERROR (false, g_SERVER_ERROR, _wbuf)
+	MC_CATCH_SAY_AND_RELEASE_ERROR (false, g_SERVER_ERROR, &wbuf);
 
 	//
-	// Пересчитываем размер ответа
+	// Корректируем размер ответа
 	//
-	iproto_reply_fixup (_wbuf, reply);
+	iproto_reply_fixup (&wbuf, reply);
+
+	//
+	// Переносим весь ответ в буфер вывода
+	//
+	// Здесь можно не чистить локальный буфер с помощью netmsg_head_dealloc,
+	// так как в результате переноса все данные из wbuf будут удалены
+	//
+	netmsg_concat (_wbuf, &wbuf);
 
 	//
 	// Статистика по отправленным данным
 	//
-	memcached_statsAddWritten (sizeof (*reply) + reply->data_len);
+	// Учитываем только собственный ответ без того, что ещё записано
+	// в буфер для передачи
+	//
+	memcached_statsAddWritten (iproto_reply_size (reply));
 }
 
 void
@@ -2461,7 +2601,7 @@ memcached_replace (u16 _sid, struct MC_Params* _params, struct netmsg_head* _wbu
 			//
 			// Отправляем запрос с ожиданием ответа
 			//
-			struct iproto_retcode* reply = (struct iproto_retcode*)iproto_sync_send (proxy, &msg, data, nelem (data));
+			struct iproto_retcode* reply = (struct iproto_retcode*)memcached_send (proxy, &msg, data, nelem (data));
 			MC_IPROTO_REPLY_CHECK (reply);
 
 			//
@@ -2499,13 +2639,24 @@ memcached_cas_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	//
 	// Статистика по полученным данным
 	//
-	memcached_statsAddRead (sizeof (*_req) + _req->data_len);
+	memcached_statsAddRead (iproto_size (_req));
 
 	//
-	// Поскольку мы все исключения обрабатываем сами, то сразу
-	// добавляем в выходной буфер заголовок ответа
+	// Инициализируем буфер, который будет использоваться для формирования
+	// ответа
 	//
-	struct iproto_retcode* reply = iproto_reply (_wbuf, _req, ERR_CODE_OK);
+	// Здесь нельзя использовать @a _wbuf, так как процедура set будет подвисать
+	// на ожидании записи в журнал и за это время всё, что мы поназаписывали в
+	// выходной буфер до этого (например заголовок ответа) будет похерено
+	// параллельно выполняющимися запросами по данному соединению
+	//
+	struct netmsg_head wbuf;
+	netmsg_head_init (&wbuf, _wbuf->ctx);
+
+	//
+	// Распределяем ответ в нашем локальном буфере
+	//
+	struct iproto_retcode* reply = iproto_reply (&wbuf, _req, ERR_CODE_OK);
 
 	//
 	// Разбираем и выполняем запрос
@@ -2518,19 +2669,30 @@ memcached_cas_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 		u32 exptime = read_u32 (&req);
 		u64 version = read_u64 (&req);
 
-		memcached_cas_do (_req->shard_id, key, flags, exptime, version, tbuf_len (&req), req.ptr, false, _wbuf);
+		memcached_cas_do (_req->shard_id, key, flags, exptime, version, tbuf_len (&req), req.ptr, false, &wbuf);
 	}
-	MC_CATCH_SAY_AND_RELEASE_ERROR (false, g_SERVER_ERROR, _wbuf)
+	MC_CATCH_SAY_AND_RELEASE_ERROR (false, g_SERVER_ERROR, &wbuf);
 
 	//
-	// Пересчитываем размер ответа
+	// Корректируем размер ответа
 	//
-	iproto_reply_fixup (_wbuf, reply);
+	iproto_reply_fixup (&wbuf, reply);
+
+	//
+	// Переносим весь ответ в буфер вывода
+	//
+	// Здесь можно не чистить локальный буфер с помощью netmsg_head_dealloc,
+	// так как в результате переноса все данные из wbuf будут удалены
+	//
+	netmsg_concat (_wbuf, &wbuf);
 
 	//
 	// Статистика по отправленным данным
 	//
-	memcached_statsAddWritten (sizeof (*reply) + reply->data_len);
+	// Учитываем только собственный ответ без того, что ещё записано
+	// в буфер для передачи
+	//
+	memcached_statsAddWritten (iproto_reply_size (reply));
 }
 
 void
@@ -2588,7 +2750,7 @@ memcached_cas (u16 _sid, struct MC_Params* _params, struct netmsg_head* _wbuf)
 			//
 			// Отправляем запрос с ожиданием ответа
 			//
-			struct iproto_retcode* reply = (struct iproto_retcode*)iproto_sync_send (proxy, &msg, data, nelem (data));
+			struct iproto_retcode* reply = (struct iproto_retcode*)memcached_send (proxy, &msg, data, nelem (data));
 			MC_IPROTO_REPLY_CHECK (reply);
 
 			//
@@ -2626,13 +2788,24 @@ memcached_append_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	//
 	// Статистика по полученным данным
 	//
-	memcached_statsAddRead (sizeof (*_req) + _req->data_len);
+	memcached_statsAddRead (iproto_size (_req));
 
 	//
-	// Поскольку мы все исключения обрабатываем сами, то сразу
-	// добавляем в выходной буфер заголовок ответа
+	// Инициализируем буфер, который будет использоваться для формирования
+	// ответа
 	//
-	struct iproto_retcode* reply = iproto_reply (_wbuf, _req, ERR_CODE_OK);
+	// Здесь нельзя использовать @a _wbuf, так как процедура set будет подвисать
+	// на ожидании записи в журнал и за это время всё, что мы поназаписывали в
+	// выходной буфер до этого (например заголовок ответа) будет похерено
+	// параллельно выполняющимися запросами по данному соединению
+	//
+	struct netmsg_head wbuf;
+	netmsg_head_init (&wbuf, _wbuf->ctx);
+
+	//
+	// Распределяем ответ в нашем локальном буфере
+	//
+	struct iproto_retcode* reply = iproto_reply (&wbuf, _req, ERR_CODE_OK);
 
 	//
 	// Разбираем и выполняем запрос
@@ -2645,19 +2818,30 @@ memcached_append_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 		u32 exptime = read_u32 (&req);
 		i8  back    = read_i8  (&req);
 
-		memcached_append_do (_req->shard_id, key, flags, exptime, back, tbuf_len (&req), req.ptr, false, _wbuf);
+		memcached_append_do (_req->shard_id, key, flags, exptime, back, tbuf_len (&req), req.ptr, false, &wbuf);
 	}
-	MC_CATCH_SAY_AND_RELEASE_ERROR (false, g_SERVER_ERROR, _wbuf)
+	MC_CATCH_SAY_AND_RELEASE_ERROR (false, g_SERVER_ERROR, &wbuf);
 
 	//
-	// Пересчитываем размер ответа
+	// Корректируем размер ответа
 	//
-	iproto_reply_fixup (_wbuf, reply);
+	iproto_reply_fixup (&wbuf, reply);
+
+	//
+	// Переносим весь ответ в буфер вывода
+	//
+	// Здесь можно не чистить локальный буфер с помощью netmsg_head_dealloc,
+	// так как в результате переноса все данные из wbuf будут удалены
+	//
+	netmsg_concat (_wbuf, &wbuf);
 
 	//
 	// Статистика по отправленным данным
 	//
-	memcached_statsAddWritten (sizeof (*reply) + reply->data_len);
+	// Учитываем только собственный ответ без того, что ещё записано
+	// в буфер для передачи
+	//
+	memcached_statsAddWritten (iproto_reply_size (reply));
 }
 
 void
@@ -2715,7 +2899,7 @@ memcached_append (u16 _sid, struct MC_Params* _params, i8 _back, struct netmsg_h
 			//
 			// Отправляем запрос с ожиданием ответа
 			//
-			struct iproto_retcode* reply = (struct iproto_retcode*)iproto_sync_send (proxy, &msg, data, nelem (data));
+			struct iproto_retcode* reply = (struct iproto_retcode*)memcached_send (proxy, &msg, data, nelem (data));
 			MC_IPROTO_REPLY_CHECK (reply);
 
 			//
@@ -2753,13 +2937,24 @@ memcached_inc_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	//
 	// Статистика по полученным данным
 	//
-	memcached_statsAddRead (sizeof (*_req) + _req->data_len);
+	memcached_statsAddRead (iproto_size (_req));
 
 	//
-	// Поскольку мы все исключения обрабатываем сами, то сразу
-	// добавляем в выходной буфер заголовок ответа
+	// Инициализируем буфер, который будет использоваться для формирования
+	// ответа
 	//
-	struct iproto_retcode* reply = iproto_reply (_wbuf, _req, ERR_CODE_OK);
+	// Здесь нельзя использовать @a _wbuf, так как процедура set будет подвисать
+	// на ожидании записи в журнал и за это время всё, что мы поназаписывали в
+	// выходной буфер до этого (например заголовок ответа) будет похерено
+	// параллельно выполняющимися запросами по данному соединению
+	//
+	struct netmsg_head wbuf;
+	netmsg_head_init (&wbuf, _wbuf->ctx);
+
+	//
+	// Распределяем ответ в нашем локальном буфере
+	//
+	struct iproto_retcode* reply = iproto_reply (&wbuf, _req, ERR_CODE_OK);
 
 	//
 	// Разбираем и выполняем запрос
@@ -2771,19 +2966,30 @@ memcached_inc_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 		i8  sign  = read_i8  (&req);
 		u64 value = read_u32 (&req);
 
-		memcached_inc_do (_req->shard_id, key, sign, value, false, _wbuf);
+		memcached_inc_do (_req->shard_id, key, sign, value, false, &wbuf);
 	}
-	MC_CATCH_SAY_AND_RELEASE_ERROR (false, g_SERVER_ERROR, _wbuf)
+	MC_CATCH_SAY_AND_RELEASE_ERROR (false, g_SERVER_ERROR, &wbuf);
 
 	//
-	// Пересчитываем размер ответа
+	// Корректируем размер ответа
 	//
-	iproto_reply_fixup (_wbuf, reply);
+	iproto_reply_fixup (&wbuf, reply);
+
+	//
+	// Переносим весь ответ в буфер вывода
+	//
+	// Здесь можно не чистить локальный буфер с помощью netmsg_head_dealloc,
+	// так как в результате переноса все данные из wbuf будут удалены
+	//
+	netmsg_concat (_wbuf, &wbuf);
 
 	//
 	// Статистика по отправленным данным
 	//
-	memcached_statsAddWritten (sizeof (*reply) + reply->data_len);
+	// Учитываем только собственный ответ без того, что ещё записано
+	// в буфер для передачи
+	//
+	memcached_statsAddWritten (iproto_reply_size (reply));
 }
 
 void
@@ -2838,7 +3044,7 @@ memcached_inc (u16 _sid, struct MC_Params* _params, i8 _sign, struct netmsg_head
 			//
 			// Отправляем запрос с ожиданием ответа
 			//
-			struct iproto_retcode* reply = (struct iproto_retcode*)iproto_sync_send (proxy, &msg, data, nelem (data));
+			struct iproto_retcode* reply = (struct iproto_retcode*)memcached_send (proxy, &msg, data, nelem (data));
 			MC_IPROTO_REPLY_CHECK (reply);
 
 			//
@@ -2873,13 +3079,24 @@ memcached_touch_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	//
 	// Статистика по полученным данным
 	//
-	memcached_statsAddRead (sizeof (*_req) + _req->data_len);
+	memcached_statsAddRead (iproto_size (_req));
 
 	//
-	// Поскольку мы все исключения обрабатываем сами, то сразу
-	// добавляем в выходной буфер заголовок ответа
+	// Инициализируем буфер, который будет использоваться для формирования
+	// ответа
 	//
-	struct iproto_retcode* reply = iproto_reply (_wbuf, _req, ERR_CODE_OK);
+	// Здесь нельзя использовать @a _wbuf, так как процедура set будет подвисать
+	// на ожидании записи в журнал и за это время всё, что мы поназаписывали в
+	// выходной буфер до этого (например заголовок ответа) будет похерено
+	// параллельно выполняющимися запросами по данному соединению
+	//
+	struct netmsg_head wbuf;
+	netmsg_head_init (&wbuf, _wbuf->ctx);
+
+	//
+	// Распределяем ответ в нашем локальном буфере
+	//
+	struct iproto_retcode* reply = iproto_reply (&wbuf, _req, ERR_CODE_OK);
 
 	//
 	// Разбираем и выполняем запрос
@@ -2890,19 +3107,30 @@ memcached_touch_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 		const char* key = read_cstring_u16 (&req);
 		u32 exptime = read_u32 (&req);
 
-		memcached_touch_do (_req->shard_id, key, exptime, false, _wbuf);
+		memcached_touch_do (_req->shard_id, key, exptime, false, &wbuf);
 	}
-	MC_CATCH_SAY_AND_RELEASE_ERROR (false, g_SERVER_ERROR, _wbuf)
+	MC_CATCH_SAY_AND_RELEASE_ERROR (false, g_SERVER_ERROR, &wbuf);
 
 	//
-	// Пересчитываем размер ответа
+	// Корректируем размер ответа
 	//
-	iproto_reply_fixup (_wbuf, reply);
+	iproto_reply_fixup (&wbuf, reply);
+
+	//
+	// Переносим весь ответ в буфер вывода
+	//
+	// Здесь можно не чистить локальный буфер с помощью netmsg_head_dealloc,
+	// так как в результате переноса все данные из wbuf будут удалены
+	//
+	netmsg_concat (_wbuf, &wbuf);
 
 	//
 	// Статистика по отправленным данным
 	//
-	memcached_statsAddWritten (sizeof (*reply) + reply->data_len);
+	// Учитываем только собственный ответ без того, что ещё записано
+	// в буфер для передачи
+	//
+	memcached_statsAddWritten (iproto_reply_size (reply));
 }
 
 void
@@ -2956,7 +3184,7 @@ memcached_touch (u16 _sid, struct MC_Params* _params, struct netmsg_head* _wbuf)
 			//
 			// Отправляем запрос с ожиданием ответа
 			//
-			struct iproto_retcode* reply = (struct iproto_retcode*)iproto_sync_send (proxy, &msg, data, nelem (data));
+			struct iproto_retcode* reply = (struct iproto_retcode*)memcached_send (proxy, &msg, data, nelem (data));
 			MC_IPROTO_REPLY_CHECK (reply);
 
 			//
@@ -2990,13 +3218,24 @@ memcached_del_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	//
 	// Статистика по полученным данным
 	//
-	memcached_statsAddRead (sizeof (*_req) + _req->data_len);
+	memcached_statsAddRead (iproto_size (_req));
 
 	//
-	// Поскольку мы все исключения обрабатываем сами, то сразу
-	// добавляем в выходной буфер заголовок ответа
+	// Инициализируем буфер, который будет использоваться для формирования
+	// ответа
 	//
-	struct iproto_retcode* reply = iproto_reply (_wbuf, _req, ERR_CODE_OK);
+	// Здесь нельзя использовать @a _wbuf, так как процедура set будет подвисать
+	// на ожидании записи в журнал и за это время всё, что мы поназаписывали в
+	// выходной буфер до этого (например заголовок ответа) будет похерено
+	// параллельно выполняющимися запросами по данному соединению
+	//
+	struct netmsg_head wbuf;
+	netmsg_head_init (&wbuf, _wbuf->ctx);
+
+	//
+	// Распределяем ответ в нашем локальном буфере
+	//
+	struct iproto_retcode* reply = iproto_reply (&wbuf, _req, ERR_CODE_OK);
 
 	//
 	// Разбираем и выполняем запрос
@@ -3006,19 +3245,30 @@ memcached_del_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 		struct tbuf req = TBUF (_req->data, _req->data_len, NULL);
 		const char* key = read_cstring_u16 (&req);
 
-		memcached_del_do (_req->shard_id, key, false, _wbuf);
+		memcached_del_do (_req->shard_id, key, false, &wbuf);
 	}
-	MC_CATCH_SAY_AND_RELEASE_ERROR (false, g_SERVER_ERROR, _wbuf)
+	MC_CATCH_SAY_AND_RELEASE_ERROR (false, g_SERVER_ERROR, &wbuf);
 
 	//
-	// Пересчитываем размер ответа
+	// Корректируем размер ответа
 	//
-	iproto_reply_fixup (_wbuf, reply);
+	iproto_reply_fixup (&wbuf, reply);
+
+	//
+	// Переносим весь ответ в буфер вывода
+	//
+	// Здесь можно не чистить локальный буфер с помощью netmsg_head_dealloc,
+	// так как в результате переноса все данные из wbuf будут удалены
+	//
+	netmsg_concat (_wbuf, &wbuf);
 
 	//
 	// Статистика по отправленным данным
 	//
-	memcached_statsAddWritten (sizeof (*reply) + reply->data_len);
+	// Учитываем только собственный ответ без того, что ещё записано
+	// в буфер для передачи
+	//
+	memcached_statsAddWritten (iproto_reply_size (reply));
 }
 
 void
@@ -3071,7 +3321,7 @@ memcached_del (u16 _sid, struct MC_Params* _params, struct netmsg_head* _wbuf)
 			//
 			// Отправляем запрос с ожиданием ответа
 			//
-			struct iproto_retcode* reply = (struct iproto_retcode*)iproto_sync_send (proxy, &msg, data, nelem (data));
+			struct iproto_retcode* reply = (struct iproto_retcode*)memcached_send (proxy, &msg, data, nelem (data));
 			MC_IPROTO_REPLY_CHECK (reply);
 
 			//
@@ -3106,11 +3356,12 @@ memcached_get_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	//
 	// Статистика по полученным данным
 	//
-	memcached_statsAddRead (sizeof (*_req) + _req->data_len);
+	memcached_statsAddRead (iproto_size (_req));
 
 	//
-	// Поскольку мы все исключения обрабатываем сами, то сразу
-	// добавляем в выходной буфер заголовок ответа
+	// Поскольку данная процедура нигде не подвисает на блокировках, то
+	// сразу распределяем ответ в выходном буфере без использования
+	// промежуточного
 	//
 	struct iproto_retcode* reply = iproto_reply (_wbuf, _req, ERR_CODE_OK);
 
@@ -3128,14 +3379,14 @@ memcached_get_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	MC_CATCH_SAY_AND_RELEASE_ERROR (false, g_SERVER_ERROR, _wbuf)
 
 	//
-	// Пересчитываем размер ответа
+	// Корректируем размер ответа
 	//
 	iproto_reply_fixup (_wbuf, reply);
 
 	//
 	// Статистика по отправленным данным
 	//
-	memcached_statsAddWritten (sizeof (*reply) + reply->data_len);
+	memcached_statsAddWritten (iproto_reply_size (reply));
 }
 
 void
@@ -3189,7 +3440,7 @@ memcached_get (u16 _sid, struct MC_Params* _params, i8 _nover, struct netmsg_hea
 			//
 			// Отправляем запрос с ожиданием ответа
 			//
-			struct iproto_retcode* reply = (struct iproto_retcode*)iproto_sync_send (proxy, &msg, data, nelem (data));
+			struct iproto_retcode* reply = (struct iproto_retcode*)memcached_send (proxy, &msg, data, nelem (data));
 			MC_IPROTO_REPLY_CHECK (reply);
 
 			//
@@ -3225,13 +3476,24 @@ memcached_gat_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	//
 	// Статистика по полученным данным
 	//
-	memcached_statsAddRead (sizeof (*_req) + _req->data_len);
+	memcached_statsAddRead (iproto_size (_req));
 
 	//
-	// Поскольку мы все исключения обрабатываем сами, то сразу
-	// добавляем в выходной буфер заголовок ответа
+	// Инициализируем буфер, который будет использоваться для формирования
+	// ответа
 	//
-	struct iproto_retcode* reply = iproto_reply (_wbuf, _req, ERR_CODE_OK);
+	// Здесь нельзя использовать @a _wbuf, так как процедура set будет подвисать
+	// на ожидании записи в журнал и за это время всё, что мы поназаписывали в
+	// выходной буфер до этого (например заголовок ответа) будет похерено
+	// параллельно выполняющимися запросами по данному соединению
+	//
+	struct netmsg_head wbuf;
+	netmsg_head_init (&wbuf, _wbuf->ctx);
+
+	//
+	// Распределяем ответ в нашем локальном буфере
+	//
+	struct iproto_retcode* reply = iproto_reply (&wbuf, _req, ERR_CODE_OK);
 
 	//
 	// Разбираем и выполняем запрос
@@ -3243,19 +3505,30 @@ memcached_gat_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 		u32 exptime = read_u32 (&req);
 		i8  nover   = read_i8  (&req);
 
-		memcached_gat_do (_req->shard_id, keys, exptime, nover, _wbuf);
+		memcached_gat_do (_req->shard_id, keys, exptime, nover, &wbuf);
 	}
-	MC_CATCH_SAY_AND_RELEASE_ERROR (false, g_SERVER_ERROR, _wbuf)
+	MC_CATCH_SAY_AND_RELEASE_ERROR (false, g_SERVER_ERROR, &wbuf);
 
 	//
-	// Пересчитываем размер ответа
+	// Корректируем размер ответа
 	//
-	iproto_reply_fixup (_wbuf, reply);
+	iproto_reply_fixup (&wbuf, reply);
+
+	//
+	// Переносим весь ответ в буфер вывода
+	//
+	// Здесь можно не чистить локальный буфер с помощью netmsg_head_dealloc,
+	// так как в результате переноса все данные из wbuf будут удалены
+	//
+	netmsg_concat (_wbuf, &wbuf);
 
 	//
 	// Статистика по отправленным данным
 	//
-	memcached_statsAddWritten (sizeof (*reply) + reply->data_len);
+	// Учитываем только собственный ответ без того, что ещё записано
+	// в буфер для передачи
+	//
+	memcached_statsAddWritten (iproto_reply_size (reply));
 }
 
 void
@@ -3310,7 +3583,7 @@ memcached_gat (u16 _sid, struct MC_Params* _params, i8 _nover, struct netmsg_hea
 			//
 			// Отправляем запрос с ожиданием ответа
 			//
-			struct iproto_retcode* reply = (struct iproto_retcode*)iproto_sync_send (proxy, &msg, data, nelem (data));
+			struct iproto_retcode* reply = (struct iproto_retcode*)memcached_send (proxy, &msg, data, nelem (data));
 			MC_IPROTO_REPLY_CHECK (reply);
 
 			//
@@ -3345,13 +3618,24 @@ memcached_flushAll_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	//
 	// Статистика по полученным данным
 	//
-	memcached_statsAddRead (sizeof (*_req) + _req->data_len);
+	memcached_statsAddRead (iproto_size (_req));
 
 	//
-	// Поскольку мы все исключения обрабатываем сами, то сразу
-	// добавляем в выходной буфер заголовок ответа
+	// Инициализируем буфер, который будет использоваться для формирования
+	// ответа
 	//
-	struct iproto_retcode* reply = iproto_reply (_wbuf, _req, ERR_CODE_OK);
+	// Здесь нельзя использовать @a _wbuf, так как процедура set будет подвисать
+	// на ожидании записи в журнал и за это время всё, что мы поназаписывали в
+	// выходной буфер до этого (например заголовок ответа) будет похерено
+	// параллельно выполняющимися запросами по данному соединению
+	//
+	struct netmsg_head wbuf;
+	netmsg_head_init (&wbuf, _wbuf->ctx);
+
+	//
+	// Распределяем ответ в нашем локальном буфере
+	//
+	struct iproto_retcode* reply = iproto_reply (&wbuf, _req, ERR_CODE_OK);
 
 	//
 	// Разбираем и выполняем запрос
@@ -3361,19 +3645,30 @@ memcached_flushAll_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 		struct tbuf req = TBUF (_req->data, _req->data_len, NULL);
 		i32 delay = read_i32 (&req);
 
-		memcached_flushAll_do (_req->shard_id, delay, false, _wbuf);
+		memcached_flushAll_do (_req->shard_id, delay, false, &wbuf);
 	}
-	MC_CATCH_SAY_AND_RELEASE_ERROR (false, g_SERVER_ERROR, _wbuf)
+	MC_CATCH_SAY_AND_RELEASE_ERROR (false, g_SERVER_ERROR, &wbuf);
 
 	//
-	// Пересчитываем размер ответа
+	// Корректируем размер ответа
 	//
-	iproto_reply_fixup (_wbuf, reply);
+	iproto_reply_fixup (&wbuf, reply);
+
+	//
+	// Переносим весь ответ в буфер вывода
+	//
+	// Здесь можно не чистить локальный буфер с помощью netmsg_head_dealloc,
+	// так как в результате переноса все данные из wbuf будут удалены
+	//
+	netmsg_concat (_wbuf, &wbuf);
 
 	//
 	// Статистика по отправленным данным
 	//
-	memcached_statsAddWritten (sizeof (*reply) + reply->data_len);
+	// Учитываем только собственный ответ без того, что ещё записано
+	// в буфер для передачи
+	//
+	memcached_statsAddWritten (iproto_reply_size (reply));
 }
 
 void
@@ -3418,7 +3713,7 @@ memcached_flushAll (u16 _sid, struct MC_Params* _params, struct netmsg_head* _wb
 			//
 			// Отправляем запрос с ожиданием ответа
 			//
-			struct iproto_retcode* reply = (struct iproto_retcode*)iproto_sync_send (proxy, &msg, data, nelem (data));
+			struct iproto_retcode* reply = (struct iproto_retcode*)memcached_send (proxy, &msg, data, nelem (data));
 			MC_IPROTO_REPLY_CHECK (reply);
 
 			//
@@ -3453,11 +3748,12 @@ memcached_stats_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	//
 	// Статистика по полученным данным
 	//
-	memcached_statsAddRead (sizeof (*_req) + _req->data_len);
+	memcached_statsAddRead (iproto_size (_req));
 
 	//
-	// Поскольку мы все исключения обрабатываем сами, то сразу
-	// добавляем в выходной буфер заголовок ответа
+	// Поскольку данная процедура нигде не подвисает на блокировках, то
+	// сразу распределяем ответ в выходном буфере без использования
+	// промежуточного
 	//
 	struct iproto_retcode* reply = iproto_reply (_wbuf, _req, ERR_CODE_OK);
 
@@ -3471,14 +3767,14 @@ memcached_stats_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	MC_CATCH_SAY_AND_RELEASE_ERROR (false, g_SERVER_ERROR, _wbuf)
 
 	//
-	// Пересчитываем размер ответа
+	// Корректируем размер ответа
 	//
 	iproto_reply_fixup (_wbuf, reply);
 
 	//
 	// Статистика по отправленным данным
 	//
-	memcached_statsAddWritten (sizeof (*reply) + reply->data_len);
+	memcached_statsAddWritten (iproto_reply_size (reply));
 }
 
 void
@@ -3555,18 +3851,11 @@ memcached_handler (va_list _ap)
 	u16 sid = (u16)va_arg (_ap, uintptr_t);
 
 	//
-	// Инициализируем контекст памяти, в котором будет работать
-	// буфер для формирования ответов
-	//
-	static struct netmsg_pool_ctx wbuf_ctx;
-	netmsg_pool_ctx_init (&wbuf_ctx, "memcached/wbuf_ctx", 1024*1024);
-
-	//
 	// Инициализируем буфер, который будет использоваться для формирования
 	// ответов
 	//
 	struct netmsg_head wbuf;
-	netmsg_head_init (&wbuf, &wbuf_ctx);
+	netmsg_head_init (&wbuf, &g_memcached_wbuf_ctx);
 
 	//
 	// Регистрируем функцию переноса необработанных данных буфера
@@ -3676,7 +3965,6 @@ memcached_handler (va_list _ap)
 	{
 		palloc_unregister_gc_root (fiber->pool, &rbuf);
 		netmsg_head_dealloc (&wbuf);
-		netmsg_pool_ctx_dealloc (&wbuf_ctx);
 		close (fd);
 
 		--g_mc_stats.curr_connections;
@@ -3737,8 +4025,11 @@ memcached_finalize (struct iproto_service* _s)
 	// На вторичном адресе запускаем акцептор запросов от клиентов по
 	// протоколу memcached к нулевому шарду
 	//
-	if (!fiber_create ("memcached/acceptor", tcp_server, cfg.secondary_addr, memcached_accept, NULL, (uintptr_t)0))
-		panic ("%s, can't start tcp_server on `%s'", __func__, cfg.secondary_addr);
+	if (cfg.secondary_addr)
+	{
+		if (!fiber_create ("memcached/acceptor", tcp_server, cfg.secondary_addr, memcached_accept, NULL, (uintptr_t)0))
+			panic ("%s, can't start tcp_server on `%s'", __func__, cfg.secondary_addr);
+	}
 
 	//
 	// Разбираем конфигурацию и запускаем акцепторы на конкретных портах
@@ -3777,6 +4068,12 @@ static void
 memcached_init ()
 {
 	say_info ("%s: start memcached initialization ...", __func__);
+
+	//
+	// Инициализируем контекст памяти, в котором будут распределяться
+	// буфера для формирования ответов
+	//
+	netmsg_pool_ctx_init (&g_memcached_wbuf_ctx, "memcached/wbuf_ctx", MAX_SHARDS*1024);
 
 	//
 	// Запускаем модуль Recovery, который обеспечивает начальную

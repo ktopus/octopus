@@ -70,17 +70,17 @@ struct MC_Params
  * на этапе компиляции (соответственно работает только для константных
  * строк)
  */
-#define MC_ADD_IOV_LIT(_msg, _wbuf) \
-	net_add_iov ((_wbuf), (_msg), sizeof (_msg) - 1)
+#define MC_ADD_IOV_LIT(__msg, __wbuf) \
+	net_add_iov ((__wbuf), (__msg), sizeof (__msg) - 1)
 
 /**
  * @brief Вывод сообщения в буфер с проверкой флага
  */
-#define MC_ADD_IOV_LIT_NR(_noreply, _msg, _wbuf) \
+#define MC_ADD_IOV_LIT_NR(__noreply, __msg, __wbuf) \
 	{ \
-		if (!(_noreply)) \
+		if (!(__noreply)) \
 		{ \
-			MC_ADD_IOV_LIT ((_msg), (_wbuf)); \
+			MC_ADD_IOV_LIT ((__msg), (__wbuf)); \
 		} \
 	}
 
