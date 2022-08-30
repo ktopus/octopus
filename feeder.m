@@ -76,32 +76,6 @@ eof_monitor (void)
 }
 
 /**
- * @brief Передать данные клиенту
- */
-static bool
-writef (int _fd, const void* _b, size_t _len)
-{
-	while (_len > 0)
-	{
-		ssize_t r = write (_fd, _b, _len);
-
-		if ((r < 0) && (errno == EINTR))
-		{
-			yield ();
-			continue;
-		}
-
-		if (r <= 0)
-			return false;
-
-		_b   += r;
-		_len -= r;
-	}
-
-	return true;
-}
-
-/**
  * @brief Отправить клиенту ответ
  */
 static bool
@@ -122,7 +96,7 @@ send_reply (int _fd, u16 _mcode, u32 _sync, u32 _code, u16 _sid, u32 _len, const
 	p += _len;
 
 	assert (p == (buf + sizeof (buf)));
-	return writef (_fd, buf, sizeof (buf));
+	return fiber_write (_fd, buf, sizeof (buf));
 }
 
 /**
@@ -279,86 +253,99 @@ static void
 feeder_hot_standby (va_list _ap)
 {
 	//
-	// Интерфейс загрузчика
+	// Сокет для обмена данными с клиентом
 	//
-	id<XLogReader> reader = va_arg (_ap, id<XLogReader>);
-	assert (reader);
+	int fd = va_arg (_ap, int);
 
 	//
-	// Отправитель данных клиенту
+	// Запрос от клиента
 	//
-	Sender* sender = va_arg (_ap, Sender*);
-	assert (sender);
+	const struct iproto* req = va_arg (_ap, const struct iproto*);
 
 	//
-	// Вычисляем таймаут ожидания новых данных
+	// Создаём загрузчик данных. Если загрузчик не создался, значит
+	// в процессе установления соединения возникла ошибка и она
+	// отправлена клиенту. Ничего кроме слежения за состоянием
+	// соедиения с клиентом не запускаем и ждём его закрытия
 	//
-	ev_tstamp timeout = (cfg.wal_feeder_write_timeout > 0.0) ? cfg.wal_feeder_write_timeout/3.0 : 0;
-
-	//
-	// Уходим в бесконечный цикл, пока не будет закрыто соединение с клиентом
-	// или не возникнет неустранимая ошибка чтения или передачи данных
-	//
-	while (([reader state]&XLOG_READER_STATE_FAIL) == 0)
+	id<XLogReader> reader = handshake (fd, req);
+	if (reader && ([reader state] == 0))
 	{
 		//
-		// Если в процессе загрузки записей возник таймаут или ошибка обработки
-		// записей
+		// Создаём отправителя локальных данных клиенту
 		//
-		if ([reader load:sender timeout:timeout] == 0)
+		Sender* sender = [[Sender alloc] init_with_fd:fd req:req];
+
+		//
+		// Вычисляем таймаут ожидания новых данных
+		//
+		ev_tstamp timeout = (cfg.wal_feeder_write_timeout > 0.0) ? cfg.wal_feeder_write_timeout/3.0 : 0;
+
+		//
+		// Уходим в бесконечный цикл, пока не будет закрыто соединение с клиентом
+		// или не возникнет неустранимая ошибка чтения или передачи данных
+		//
+		while (([reader state]&XLOG_READER_STATE_FAIL) == 0)
 		{
 			//
-			// Явного прерывания загрузки возникнуть не должно, так же как
-			// и запроса на повторную загрузку через какое-то время (локальный
-			// загрузчик такое состояние никогда не выставляет)
+			// Если в процессе загрузки записей возник таймаут или ошибка обработки
+			// записей
 			//
-			assert (([reader state]&(XLOG_READER_STATE_ABORT|XLOG_READER_STATE_RETRY_LATER)) == 0);
-
-			//
-			// Если вышел таймаут, то отправляем сообщение для поддержки связи с
-			// клиентом и снова идём на ожидание данных. Так и будем повторять,
-			// пока клиент не закроет связь, не возникнет ошибка или не появятся
-			// данные. Это особенно важно для клиентов, которые выставляют таймаут
-			// на приход новых данных
-			//
-			if ([reader state] == XLOG_READER_STATE_TIMEOUT)
+			if ([reader load:sender timeout:timeout] == 0)
 			{
-				if (![sender recover_row:control_row (SHARD_ID_UNDEFINED, nop|TAG_SYS, 0, NULL, fiber->pool) source:[reader source]])
-					break;
+				//
+				// Явного прерывания загрузки возникнуть не должно, так же как
+				// и запроса на повторную загрузку через какое-то время (локальный
+				// загрузчик такое состояние никогда не выставляет)
+				//
+				assert (([reader state]&(XLOG_READER_STATE_ABORT|XLOG_READER_STATE_RETRY_LATER)) == 0);
 
-				fiber_gc ();
-				continue;
+				//
+				// Если вышел таймаут, то отправляем сообщение для поддержки связи с
+				// клиентом и снова идём на ожидание данных. Так и будем повторять,
+				// пока клиент не закроет связь, не возникнет ошибка или не появятся
+				// данные. Это особенно важно для клиентов, которые выставляют таймаут
+				// на приход новых данных
+				//
+				if ([reader state] == XLOG_READER_STATE_TIMEOUT)
+				{
+					if (![sender recover_row:control_row (SHARD_ID_UNDEFINED, nop|TAG_SYS, 0, NULL, fiber->pool) source:[reader source]])
+						break;
+
+					fiber_gc ();
+					continue;
+				}
+
+				//
+				// Во всех остальных случаях завершаем работу загрузчика сообщением
+				// об ошибке и выходим. После того как данная нить завершится, feeder
+				// будет ждать закрытия соединения со стороны клиента
+				//
+				static const char msg_err[] = "can't read local wlog, please call admin";
+				if (!send_reply ([sender fd], [sender mcode], [sender sync], ERR_CODE_UNKNOWN_ERROR, SHARD_ID_UNDEFINED, sizeof (msg_err), msg_err))
+					say_syserror ("can't send data to client");
+				break;
 			}
 
 			//
-			// Во всех остальных случаях завершаем работу загрузчика сообщением
-			// об ошибке и выходим. После того как данная нить завершится, feeder
-			// будет ждать закрытия соединения со стороны клиента
+			// Если никакого состояние не выставлено, то мы получили wlog_cut|TAG_SYS
 			//
-			static const char msg_err[] = "can't read local wlog, please call admin";
-			if (!send_reply ([sender fd], [sender mcode], [sender sync], ERR_CODE_UNKNOWN_ERROR, SHARD_ID_UNDEFINED, sizeof (msg_err), msg_err))
-				say_syserror ("can't send data to client");
-			break;
+			// Это не прерывает нашу работу, но просто сообщаем клиенту, что очередной
+			// пакет записей закончился и снова переходим к ожиданию новых данных
+			//
+			if (![sender recover_row:control_row (SHARD_ID_UNDEFINED, wlog_cut|TAG_SYS, 0, NULL, fiber->pool) source:[reader source]])
+				break;
+
+			//
+			// Каждый цикл загрузки данных полностью подчищаем память нити
+			// от мусора
+			//
+			fiber_gc ();
 		}
 
-		//
-		// Если никакого состояние не выставлено, то мы получили wlog_cut|TAG_SYS
-		//
-		// Это не прерывает нашу работу, но просто сообщаем клиенту, что очередной
-		// пакет записей закончился и снова переходим к ожиданию новых данных
-		//
-		if (![sender recover_row:control_row (SHARD_ID_UNDEFINED, wlog_cut|TAG_SYS, 0, NULL, fiber->pool) source:[reader source]])
-			break;
-
-		//
-		// Каждый цикл загрузки данных полностью подчищаем память нити
-		// от мусора
-		//
-		fiber_gc ();
+		[sender release];
+		[reader release];
 	}
-
-	[sender release];
-	[reader release];
 }
 
 @implementation Sender
@@ -439,25 +426,9 @@ recover_feed_slave (int _fd, const struct iproto* _req)
 	ev_io_start (&io);
 
 	//
-	// Создаём загрузчик данных. Если загрузчик не создался, значит
-	// в процессе установления соединения возникла ошибка и она
-	// отправлена клиенту. Ничего кроме слежения за состоянием
-	// соедиения с клиентом не запускаем и ждём его закрытия
+	// Запускаем нить общения с клиентом
 	//
-	id<XLogReader> reader = handshake (_fd, _req);
-	if (reader && ([reader state] == 0))
-	{
-		//
-		// Создаём отправителя локальных данных клиенту
-		//
-		Sender* sender = [[Sender alloc] init_with_fd:_fd req:_req];
-
-		//
-		// Запускаем нить отправки данных клиенту. После запуска данная нить
-		// будет владеть и загрузчиком и отправителем сообщений клиенту
-		//
-		fiber_create ("feeder/hot_standby", feeder_hot_standby, reader, sender);
-	}
+	fiber_create ("feeder/hot_standby", feeder_hot_standby, _fd, _req);
 
 	//
 	// Запускаем отдельный цикл обработки событий и ждём до закрытия
