@@ -50,12 +50,28 @@
 		 * @brief Серийный номер запроса для связи ответа с исходным запросом
 		 */
 		u32 m_sync;
+
+		/**
+		 * @brief @a lsn последней отправленной записи
+		 */
+		u64 m_lsn;
+
+		/**
+		 * @brief Тэг последней отправленной записи
+		 */
+		u16 m_tag;
+
+		/**
+		 * @brief Время отправки последней записи клиенту
+		 */
+		ev_tstamp m_sended;
 	}
 
 	-(Sender*) init_with_fd:(int)_fd req:(const struct iproto*)_req;
 	-(int) fd;
 	-(u16) mcode;
 	-(u32) sync;
+	-(ev_tstamp) sended;
 
 	/**
 	 * @brief Реализация интерфейса RecoverRow
@@ -333,8 +349,22 @@ feeder_hot_standby (va_list _ap)
 			// Это не прерывает нашу работу, но просто сообщаем клиенту, что очередной
 			// пакет записей закончился и снова переходим к ожиданию новых данных
 			//
+			// Данное сообщение может не отправится, если с момента предыдущей отправки
+			// wlog_cut|TAG_SYS не было отправлено ни одной записи
+			//
 			if (![sender recover_row:control_row (SHARD_ID_UNDEFINED, wlog_cut|TAG_SYS, 0, NULL, fiber->pool) source:[reader source]])
 				break;
+
+			//
+			// Если с момента реальной отправки предыдущей записи прошло много времени,
+			// то отправляем nop|TAG_SYS для поддержания канала связи
+			//
+			ev_now_update ();
+			if ((timeout > 0) && ((ev_now () - [sender sended]) > timeout))
+			{
+				if (![sender recover_row:control_row (SHARD_ID_UNDEFINED, nop|TAG_SYS, 0, NULL, fiber->pool) source:[reader source]])
+					break;
+			}
 
 			//
 			// Каждый цикл загрузки данных полностью подчищаем память нити
@@ -357,9 +387,12 @@ init_with_fd:(int)_fd req:(const struct iproto*)_req
 	assert (_fd > 0);
 	assert (_req->msg_code == MSG_REPLICA);
 
-	m_fd    = _fd;
-	m_mcode = _req->msg_code;
-	m_sync  = _req->sync;
+	m_fd     = _fd;
+	m_mcode  = _req->msg_code;
+	m_sync   = _req->sync;
+	m_lsn    = 0;
+	m_tag    = TAG_INVALID;
+	m_sended = 0;
 
 	return self;
 }
@@ -382,6 +415,12 @@ sync
 	return m_sync;
 }
 
+-(ev_tstamp)
+sended
+{
+	return m_sended;
+}
+
 -(const struct row_v14*)
 recover_row:(const struct row_v14*)_row source:(int)_source
 {
@@ -389,10 +428,39 @@ recover_row:(const struct row_v14*)_row source:(int)_source
 	assert (_source == SHARD_ROW_LOCAL);
 	(void)_source;
 
-	if (!send_row (m_fd, m_mcode, m_sync, _row))
+	//
+	// Исключаем отправку дубликатов wlog_cut|TAG_SYS, поскольку при
+	// фильтрации данных по шарду на ожидании данных может по многу
+	// раз возникать ситуация, что мы снялись с ожидания, но при этом
+	// данные отфильтровались и ничего отправлено не было. Мы же при
+	// этом получаем как результат увеличение @a lsn и отправляем
+	// wlog_cut|TAG_SYS. Ничего сташного в этом нет, но не хочется
+	// гонять данные лишний раз туда/сюда
+	//
+	if ((m_lsn != _row->lsn) || (m_tag != _row->tag) || (_row->tag != (wlog_cut|TAG_SYS)))
 	{
-		say_syserror ("can't send data to client");
-		return NULL;
+		if (!send_row (m_fd, m_mcode, m_sync, _row))
+		{
+			say_syserror ("can't send data to client");
+			return NULL;
+		}
+
+		//
+		// nop|TAG_SYS не учитываем как отправленные данные, так как
+		// эти сообщения мы отправляем для поддержания канала связи,
+		// никакого отношения к работе с журналом они не имеют
+		//
+		if (_row->tag != (nop|TAG_SYS))
+		{
+			m_lsn = _row->lsn;
+			m_tag = _row->tag;
+		}
+
+		//
+		// При этом время отправки последнего сообщения мы меряем по
+		// каждому отправленному сообщению, включая nop|TAG_SYS
+		//
+		m_sended = ev_now ();
 	}
 
 	return _row;
