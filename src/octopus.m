@@ -178,16 +178,15 @@ reset_cfg_err()
 }
 
 static i32
-load_cfg(struct octopus_cfg *conf, i32 check_rdonly)
+load_cfg (struct octopus_cfg* _conf, i32 _check_rdonly)
 {
-	FILE *f;
-	i32 n_accepted, n_skipped, n_optional;
+	reset_cfg_err ();
 
-	reset_cfg_err();
-	if (cfg_filename_fullpath != NULL)
-		f = fopen(cfg_filename_fullpath, "r");
+	FILE *f;
+	if (cfg_filename_fullpath)
+		f = fopen (cfg_filename_fullpath, "r");
 	else
-		f = fopen(cfg_filename, "r");
+		f = fopen (cfg_filename, "r");
 
 	if (f == NULL) {
 		out_warning(0, "can't open config `%s'", cfg_filename);
@@ -195,20 +194,24 @@ load_cfg(struct octopus_cfg *conf, i32 check_rdonly)
 		return -1;
 	}
 
-	parse_cfg_file_octopus_cfg(conf, f, check_rdonly, &n_accepted, &n_skipped, &n_optional);
-	fclose(f);
+	i32 n_accepted = 0;
+	i32 n_skipped = 0;
+	i32 n_optional = 0;
+	parse_cfg_file_octopus_cfg (_conf, f, _check_rdonly, &n_accepted, &n_skipped, &n_optional);
+	fclose (f);
 
-	if (check_cfg_octopus_cfg(conf) != 0)
+	if (check_cfg_octopus_cfg (_conf) != 0)
 		return -1;
 
-	if (n_accepted == 0 || n_skipped != 0)
+	if ((n_accepted == 0) || (n_skipped != 0))
 		return -1;
 
-	foreach_module (m) {
-		if (m->check_config)
-			if (m->check_config(conf) < 0)
-				return -1;
+	foreach_module (m)
+	{
+		if (m->check_config && (m->check_config (_conf) < 0))
+			return -1;
 	}
+
 	return 0;
 }
 
@@ -739,11 +742,14 @@ octopus(int argc, char **argv)
 		strcat(cfg_filename_fullpath, cfg_filename);
 	}
 
-	if (fill_default_octopus_cfg(&cfg) != 0 || load_cfg(&cfg, 0) != 0) {
+	if ((fill_default_octopus_cfg (&cfg) != 0) || (load_cfg (&cfg, 0) != 0))
+	{
 		say_error("check_config FAILED%s", cfg_err);
 		return 1;
-	} else {
-		if (gopt(opt, 'k'))
+	}
+	else
+	{
+		if (gopt (opt, 'k'))
 			return 0;
 	}
 

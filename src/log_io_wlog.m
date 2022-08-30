@@ -793,9 +793,10 @@ _wlog_run (int _fd, int, void* _state, int _len)
 				//
 				struct row_v14* row = pack->rows[j];
 				//
-				// Управляющая запись должна быть одной в пакете
+				// Управляющие записи (TAG_SYS) могут находится только в конце пакета
+				// и после них не должно быть обычных записей
 				//
-				assert (!_wlog_is_sys (row) || (pack->row_count == 1));
+				assert ((j == 0) || ((pack->rows[j - 1]->tag&TAG_TYPE_MASK) != TAG_SYS) || ((row->tag&TAG_TYPE_MASK) == TAG_SYS));
 
 				//
 				// Записи, которые не относятся к управляющим, пытаемся сохранить в
@@ -837,18 +838,11 @@ _wlog_run (int _fd, int, void* _state, int _len)
 			++pack_count;
 
 			//
-			// Любая управляющая команда сразу обрывает обработку пакетов, чтобы можно
-			// было закрыть текущий файл журнала и затем сохранять записи уже в новом
-			// с новым состоянием. Разница лишь в том, что wlog_cut|TAG_SYS принудительно
-			// разорвёт файл журнала, а wlog_scn|TAG_SYS только если к данному моменту
-			// в нём накопилось достаточно записей
+			// Если последней записью пакета является управляющая запись, то останавливаем
+			// обработку пакетов. Нужно сохранить то, что набрали и выполнить команды
 			//
-			if (pack->reply.row_count > 0)
-			{
-				struct row_v14* row_last = pack->rows[pack->reply.row_count - 1];
-				if (_wlog_is_sys (row_last))
-					break;
-			}
+			if ((pack->reply.row_count > 0) && _wlog_is_sys (pack->rows[pack->reply.row_count - 1]))
+				break;
 		}
 
 		//
@@ -857,19 +851,6 @@ _wlog_run (int _fd, int, void* _state, int _len)
 		//
 		if (pack_count == 0)
 			continue;
-
-		//
-		// Управляющая запись должна быть одна и она должна быть последней в последнем
-		// пакете
-		//
-		// Для команды @a wlog_cut|TAG_SYS требуется, чтобы все записи до неё были
-		// сохранены в текущем файле журнала, а все после неё - в новом. Поэтому
-		// требуем, чтобы она была одна в пакете и она была последней в списке пакетов
-		// для сохранения. Ну а чтобы не путать разработчиков распространяем это
-		// требование на все управляющие записи
-		//
-		assert ((rows_appended_sys == 0) || ((rows_appended_sys == 1) &&
-											 _wlog_is_sys (packs[pack_count - 1].rows[packs[pack_count - 1].reply.row_count - 1])));
 
 		//
 		// Сбрасываем все записи, добавленные в журнал, на диск, если есть что
@@ -919,10 +900,9 @@ _wlog_run (int _fd, int, void* _state, int _len)
 			// некоторые параметры ответа
 			//
 			// Здесь же на общих основаниях будут выполнены команды. Причём, поскольку
-			// команда всегда одна на весь список пакетов и всегда в конце, то она
-			// будет выполнена только если успешно записаны на диск все предшествующие
-			// ей записи в пакетах. Если возникла ошибка записи, то команда выполнена
-			// не будет!
+			// команды всегда в конце последнего пакета списка, то она будет выполнена
+			// только если успешно записаны на диск все предшествующие ей записи в пакетах.
+			// Если возникла ошибка записи, то команда выполнена не будет!
 			//
 			// FIXME: правильно ли это или нет? И как обрабатывать ошибки выполнения
 			//        команд, ведь то, что она не выполнена, пусть даже и не по своей
@@ -970,6 +950,21 @@ exit:
 
 	return result;
 }
+
+/**
+ * @brief Проверка корректности добавления записи в пакет
+ */
+#define assert_pack_append_row(_pack, _row) \
+	{ \
+		struct wlog_pack* __pack = (_pack); \
+		struct row_v14*   __row  = (_row); \
+	\
+		assert_row (__row); \
+		assert (__pack && __pack->request && (__pack->row != __row)); \
+		assert (__pack->request->row_count < WLOG_PACK_MAX); \
+		assert (!__pack->row || ((__pack->row->tag&TAG_TYPE_MASK) != TAG_SYS) || ((__row->tag&TAG_TYPE_MASK) == TAG_SYS)); \
+		assert (__pack->fiber == fiber); \
+	}
 
 /**
  * @brief Реализация протокола WLog, которая просто подсчитывает количество
@@ -1065,17 +1060,8 @@ pack_prepare:(struct wlog_pack*)_pack
 -(u32)
 pack_append:(struct wlog_pack*)_pack row:(struct row_v14*)_row
 {
-	assert_row (_row);
-	assert (_pack->request->row_count < WLOG_PACK_MAX);
-	assert (_pack && _pack->request && (_pack->row != _row));
-	assert (!_pack->row || (_pack->row->shard_id == _row->shard_id));
-	assert (_pack->fiber == fiber);
+	assert_pack_append_row (_pack, _row);
 	assert (_pack->request == &m_request);
-	//
-	// Управляющая запись может быть в пакете единственной записью
-	//
-	assert (((_row->tag&TAG_TYPE_MASK) != TAG_SYS) || (_pack->request->row_count == 0));
-	assert (((_row->tag&TAG_TYPE_MASK) != TAG_SYS) && (!_pack->row || ((_pack->row->tag&TAG_TYPE_MASK) != TAG_SYS)));
 
 	_pack->request->packet_len += sizeof (*_row) + _row->len;
 	_pack->request->row_count  += 1;
@@ -1109,8 +1095,9 @@ pack_append:(struct wlog_pack*)_pack row:(struct row_v14*)_row
 -(void)
 pack_append:(struct wlog_pack*)_pack len:(size_t)_len data:(const void*)_data
 {
-	assert (_pack->fiber == fiber);
+	assert (_pack);
 	assert (_pack->request == &m_request);
+	assert (_pack->fiber == fiber);
 
 	(void)_data;
 
@@ -1120,8 +1107,10 @@ pack_append:(struct wlog_pack*)_pack len:(size_t)_len data:(const void*)_data
 -(const struct wlog_reply*)
 pack_submit:(struct wlog_pack*)_pack
 {
-	assert (_pack->fiber == fiber);
+	assert (_pack);
 	assert (_pack->request == &m_request);
+	assert (_pack->request->row_count > 0);
+	assert (_pack->fiber == fiber);
 
 	//
 	// Инициализируем ответ
@@ -1531,7 +1520,8 @@ pack_prepare:(struct wlog_pack*)_pack
 	TAILQ_INSERT_TAIL (&m_queue, _pack, link);
 
 	//
-	// Добавляем в выходной буфер заголовок запроса и инициализируем его
+	// Добавляем в буфер обмена данными с процессом сохранения записей на
+	// диске заголовок запроса и инициализируем его
 	//
 	_pack->request = net_add_alloc (&m_io->wbuf, sizeof (*_pack->request));
 	_pack->request->packet_len = sizeof (*_pack->request);
@@ -1551,15 +1541,7 @@ pack_prepare:(struct wlog_pack*)_pack
 -(u32)
 pack_append:(struct wlog_pack*)_pack row:(struct row_v14*)_row
 {
-	assert_row (_row);
-	assert (_pack->request->row_count < WLOG_PACK_MAX);
-	assert (_pack && _pack->request && (_pack->row != _row));
-	assert (!_pack->row || (_pack->row->shard_id == _row->shard_id));
-	assert (_pack->fiber == fiber);
-	//
-	// Управляющая запись может быть в пакете единственной записью
-	//
-	assert (((_row->tag&TAG_TYPE_MASK) != TAG_SYS) || (_pack->request->row_count == 0));
+	assert_pack_append_row (_pack, _row);
 
 	int len = sizeof (*_row) + _row->len;
 
@@ -1609,14 +1591,8 @@ pack_append:(struct wlog_pack*)_pack len:(size_t) _len data:(const void*) _data
 -(const struct wlog_reply*)
 pack_submit:(struct wlog_pack*)_pack
 {
-	assert (_pack && _pack->request && _pack->row);
-	assert ((_pack->row->tag != (wlog_scn|TAG_SYS)) ||
-			((_pack->request->row_count == 1) &&
-			 (_pack->row->scn == 0) &&
-			 (_pack->row->shard_id < MAX_SHARDS)));
-	assert ((_pack->row->tag != (wlog_cut|TAG_SYS)) ||
-			((_pack->request->row_count == 1) &&
-			 (_pack->row->shard_id == SHARD_ID_UNDEFINED)));
+	assert (_pack);
+	assert (_pack->request->row_count > 0);
 	assert (_pack->fiber == fiber);
 
 	//

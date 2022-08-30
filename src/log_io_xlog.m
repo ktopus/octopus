@@ -262,45 +262,29 @@ convert_row_v12_to_v14 (struct tbuf* _b, u16 _type)
 		v14->len = 0;
 
 		//
-		// Заполняем поля @a ssn и @a scn в зависимости от того, откуда
-		// взята запись
+		// FIXME: Непонятные телодвижения из предыдущей версии кода, пока впихнул туда,
+		//        где мне это показалось логичным
 		//
-		if (_type == TAG_SNAP)
+		// FIXME: в шаблоне конфига есть пояснение по этому параметру, надо разобраться
+		//
+		if (cfg.io12_hack && (v12->scn <= 0))
 		{
-			v14->scn = (v12->scn > 0) ? (u64)v12->scn : 0;
-			v14->ssn = 0;
+			assert (v12->lsn > 0);
+			v12->scn = v12->lsn;
 		}
-		else
-		{
-			//
-			// FIXME: Непонятные телодвижения из предыдущей версии кода,
-			//        пока впихнул туда, где мне это показалось логичным
-			//
-			// FIXME: в шаблоне конфига есть пояснение по этому параметру,
-			//        надо разобраться
-			//
-			if (cfg.io12_hack && (v12->scn <= 0))
-			{
-				assert (v14->lsn > 0);
 
-				v14->ssn = v14->lsn;
-				v14->scn = v14->ssn - 1;
-			}
-			//
-			// Вот так должно быть в большинстве случаев
-			//
-			else
-			{
-				//
-				// FIXME: проверить, что это корректно и scn в версии 12 не может
-				//        быть нулевым
-				//
-				assert (v12->scn > 0);
-
-				v14->ssn = (u64)v12->scn;
-				v14->scn = v14->ssn - 1;
-			}
-		}
+		//
+		// Заполняем поля @a ssn и @a scn
+		//
+		// Небольшая хитрость для того, чтобы не генерировать дополнительные записи
+		// shard_commit: поле @a scn делаем равным полю @a ssn, что означает, что
+		// данная запись подтверждает всё записи до неё и саму себя. Так как 12 версия
+		// поддерживала только POR тип синхронизации шарда и не сохраняла специальные
+		// "коммит" записи, то такой финт сильно упрощает загрузку данных предыдущей
+		// версии ничего не ломая и не требуя какой-то специальной обработки далее
+		//
+		assert (v12->scn > 0);
+		v14->scn = v14->ssn = (u64)v12->scn;
 	}
 
 	//
@@ -313,128 +297,141 @@ convert_row_v12_to_v14 (struct tbuf* _b, u16 _type)
 	//
 	// Добавляем @a prev_term и @a term в записи журнала
 	//
-	if (_type == TAG_WLOG)
+	switch (_row_v14 (&b)->tag)
 	{
-		write_u64 (&b, 1);
-		_row_v14 (&b)->len += sizeof (u64);
+		case shard_create|TAG_SNAP:
+		case shard_create|TAG_WLOG:
+			break;
 
-		write_u64 (&b, 1);
-		_row_v14 (&b)->len += sizeof (u64);
+		default:
+			if (_type == TAG_WLOG)
+			{
+				write_u64 (&b, 1);
+				_row_v14 (&b)->len += sizeof (u64);
+
+				write_u64 (&b, 1);
+				_row_v14 (&b)->len += sizeof (u64);
+			}
+			break;
 	}
 
 	//
-	// Для начальной записи снапшота данные исходной записи игнорируем
+	// Индивидуальное преобразование данных записей
 	//
-	if (_row_v14 (&b)->tag == (snap_initial|TAG_SNAP))
+	switch (_row_v14 (&b)->tag)
 	{
-		write_u8 (&b, 1);
-		_row_v14 (&b)->len += sizeof (u8);
+		//
+		// Для начальной записи снапшота данные исходной записи игнорируем
+		//
+		case snap_initial|TAG_SNAP:
+			write_u8 (&b, 1);
+			_row_v14 (&b)->len += sizeof (u8);
 
-		(void)read_bytes (_b, v12->len);
-	}
-	//
-	// Для финальной записи снапшота данные исходной записи игнорируем
-	//
-	else if (_row_v14 (&b)->tag == (snap_final|TAG_SNAP))
-	{
-		static const char end[] = "END";
-		tbuf_append (&b, end, sizeof (end));
-		_row_v14 (&b)->len += sizeof (end);
-
-		(void)read_bytes (_b, v12->len);
-	}
-	//
-	// FIXME: преобразование shard_op из версии 0 в версию 1 для тэгов
-	//        shard_alter/shard_create. А надо ли? Может пока все боевые
-	//        данные хранятся только в формате версии 11 и конверсия из
-	//        версии 12 вообще не нужна? Было же зачем-то в версии 12
-	//        реализовано сохранение данных в режиме версии 11 и работа
-	//        в таком режиме ...
-	//
-	else if ((_row_v14 (&b)->tag == (shard_create|TAG_SNAP)) ||
-			 (_row_v14 (&b)->tag == (shard_create|TAG_WLOG)) ||
-			 (_row_v14 (&b)->tag == (shard_alter|TAG_WLOG)))
-	{
-		struct shard_op_v12* sop_v12 = (struct shard_op_v12*)v12->data;
-		(void)sop_v12;
-
-		struct shard_op sop;
-		sop.ver       = 1;
-		sop.type      = 0;
-		sop.mode      = SHARD_MODE_POR;
-		sop.scn       = _row_v14 (&b)->scn;
-		sop.prev_term = 1;
-		sop.term      = 1;
-		sop.run_crc   = sop_v12->run_crc_log;
-		sop.peers_crc = 0;
+			//
+			// Для порядка пропускаем все данные в исходной записи до конца
+			//
+			(void)read_bytes (_b, v12->len);
+			break;
 
 		//
-		// Переменная часть конфигурации шарда
+		// Для финальной записи снапшота данные исходной записи игнорируем
 		//
-		struct tbuf bsopv = TBUF (NULL, 0, fiber->pool);
+		case snap_final|TAG_SNAP:
+			tbuf_append (&b, &NO_DATA, sizeof (NO_DATA));
+			_row_v14 (&b)->len += sizeof (NO_DATA);
+
+			//
+			// Для порядка пропускаем все данные в исходной записи до конца
+			//
+			(void)read_bytes (_b, v12->len);
+			break;
 
 		//
-		// Имя модуля
+		// Преобразование shard_op из версии 0 в версию 1 для тэгов
+		// shard_create/shard_alter
 		//
+		case shard_create|TAG_SNAP:
+		case shard_create|TAG_WLOG:
+		case shard_alter|TAG_WLOG:
 		{
-			u8 mod_name_len = strlen (sop_v12->mod_name) + 1;
-			write_u8 (&bsopv, mod_name_len);
-			tbuf_append (&bsopv, sop_v12->mod_name, mod_name_len);
+			struct shard_op_v12* sop_v12 = (struct shard_op_v12*)v12->data;
+
+			struct shard_op sop;
+			sop.ver       = 1;
+			sop.type      = 0;
+			sop.mode      = SHARD_MODE_POR;
+			sop.scn       = _row_v14 (&b)->scn;
+			sop.prev_term = 1;
+			sop.term      = 1;
+			sop.run_crc   = sop_v12->run_crc_log;
+			sop.peers_crc = 0;
+
+			//
+			// Переменная часть конфигурации шарда
+			//
+			struct tbuf bsopv = TBUF (NULL, 0, fiber->pool);
+
+			//
+			// Имя модуля
+			//
+			write_cstring_u8 (&bsopv, sop_v12->mod_name);
+
+			//
+			// Число инстансов в конфигурации шарда
+			//
+			u8 n = 0;
+			for (; (n < nelem (sop_v12->peer) && (*sop_v12->peer[n] != '\0')); ++n)
+				;
+			write_u8 (&bsopv, n);
+
+			//
+			// Имена инстансов
+			//
+			for (u8 i = 0; i < n; ++i)
+				write_cstring_u8 (&bsopv, sop_v12->peer[i]);
+
+			//
+			// Общая длина блока данных переменной длины
+			//
+			sop.data_len = tbuf_len (&bsopv);
+
+			//
+			// Пишем заголовок
+			//
+			tbuf_append (&b, &sop, sizeof (sop));
+			_row_v14 (&b)->len += sizeof (sop);
+
+			//
+			// Пишем данные переменной длины
+			//
+			tbuf_append (&b, bsopv.ptr, sop.data_len);
+			_row_v14 (&b)->len += sop.data_len;
+
+			//
+			// Для порядка пропускаем все данные в исходной записи до конца
+			//
+			(void)read_bytes (_b, v12->len);
+			break;
 		}
 
 		//
-		// Число инстансов в конфигурации шарда
+		// Для финальной записи шарда данные исходной записи игнорируем
 		//
-		u8 n = 0;
-		for (; (n < nelem (sop_v12->peer) && (*sop_v12->peer[n] != '\0')); ++n)
-			;
-		write_u8 (&bsopv, n);
+		case shard_final|TAG_SNAP:
+			tbuf_append (&b, &NO_DATA, sizeof (NO_DATA));
+			_row_v14 (&b)->len += sizeof (nop);
 
-		//
-		// Имена инстансов
-		//
-		for (u8 i = 0; i < n; ++i)
-		{
-			u8 peer_name_len = strlen (sop_v12->peer[i]) + 1;
-			write_u8 (&bsopv, peer_name_len);
-			tbuf_append (&bsopv, sop_v12->peer[i], peer_name_len);
-		}
+			//
+			// Для порядка пропускаем все данные в исходной записи до конца
+			//
+			(void)read_bytes (_b, v12->len);
+			break;
 
-		//
-		// Общая длина блока данных переменной длины
-		//
-		sop.data_len = tbuf_len (&bsopv);
-
-		//
-		// Пишем заголовок
-		//
-		tbuf_append (&b, &sop, sizeof (sop));
-		_row_v14 (&b)->len += sizeof (sop);
-
-		//
-		// Пишем данные переменной длины
-		//
-		tbuf_append (&b, bsopv.ptr, sop.data_len);
-		_row_v14 (&b)->len += sop.data_len;
-
-		(void)read_bytes (_b, v12->len);
-	}
-	//
-	// Для финальной записи шарда данные исходной записи игнорируем
-	//
-	else if (_row_v14 (&b)->tag == (shard_final|TAG_SNAP))
-	{
-		static const char nop[2] = {0};
-		tbuf_append (&b, nop, sizeof (nop));
-		_row_v14 (&b)->len += sizeof (nop);
-
-		(void)read_bytes (_b, v12->len);
-	}
-	else
-	{
-		assert (_b->ptr == v12->data);
-		tbuf_append (&b, read_bytes (_b, v12->len), v12->len);
-		_row_v14 (&b)->len += v12->len;
+		default:
+			assert (_b->ptr == v12->data);
+			tbuf_append (&b, read_bytes (_b, v12->len), v12->len);
+			_row_v14 (&b)->len += v12->len;
+			break;
 	}
 
 	//
@@ -1537,8 +1534,6 @@ xlog_fetch_row (XLog* _xlog)
 		//
 		if (row_mark_offt > 0)
 			fseeko (_xlog->m_fd, row_mark_offt + 1, SEEK_SET);
-
-		say_debug3 ("%s: start offt %08" PRIofft, __func__, ftello (_xlog->m_fd));
 
 		//
 		// Читаем блок файла размером с маркер начала записи. Если не удалось,

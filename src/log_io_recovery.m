@@ -188,7 +188,9 @@ rcvr_route_info (u16 _sid, struct tbuf* _buf)
 
 	tbuf_printf (_buf, "SHARD:%"PRIu16", STATE:", _sid);
 
-	if (_route->shard && ([[_route->shard executor] state] == SHARD_STATE_VALID))
+	if (_route->shard && ![_route->shard executor])
+		tbuf_printf (_buf, "DUMMY");
+	else if (_route->shard && ([[_route->shard executor] state] == SHARD_STATE_VALID))
 		tbuf_printf (_buf, "NORMAL WORKING");
 	else if (_route->shard && ([[_route->shard executor] state] == SHARD_STATE_INITIAL))
 		tbuf_printf (_buf, "INITIAL");
@@ -286,7 +288,7 @@ rcvr_snapshot_write (u64 _lsn)
 			// Снапшот не может быть сохранён пока хотя бы один шард находится в
 			// нерабочем состоянии (должно гарантироваться вызывающим кодом)
 			//
-			assert ([[shard executor] state] == SHARD_STATE_VALID);
+			assert ([shard executor] && ([[shard executor] state] == SHARD_STATE_VALID));
 
 			//
 			// Запоминаем текущий @a scn шарда
@@ -351,8 +353,7 @@ rcvr_snapshot_write (u64 _lsn)
 	//
 	// Пишем финальную запись снапшота
 	//
-	static const char end[] = "END";
-	if (!xlog_append (snap, SHARD_ID_UNDEFINED, 0, ++snap_ssn, snap_final|TAG_SNAP, sizeof (end), end))
+	if (!xlog_append (snap, SHARD_ID_UNDEFINED, 0, ++snap_ssn, snap_final|TAG_SNAP, sizeof (NO_DATA), &NO_DATA))
 	{
 		say_error ("unable write snapshot final row");
 		return -1;
@@ -527,7 +528,7 @@ rcvr_snapshot_run ()
 		for (u16 i = 0; i < MAX_SHARDS; ++i)
 		{
 			id<Shard> shard = g_shards[i].shard;
-			if (shard && ([[shard executor] state] != SHARD_STATE_VALID))
+			if (shard && [shard executor] && ([[shard executor] state] != SHARD_STATE_VALID))
 			{
 				rcvr_shard_log (i, "in non valid state ...");
 				++shard_in_non_valid_state;
@@ -739,35 +740,25 @@ rcvr_wlog ()
  * @brief Создать шард в памяти с регистрацией в глобальной таблице
  */
 static id<Shard>
-_rcvr_shard_create (u16 _sid, const struct shard_op* _sop)
+_rcvr_shard_create (u16 _sid, u8 _type)
 {
-	assert (_sop->ver == 1);
-	assert (_sop->type == 0);
+	assert (_type == 0);
 	assert (!g_shards[_sid].shard);
+	(void)_type;
 
 	//
 	// Создаём шард
 	//
-	// Разбираться с типом конфигурации шарда и с тем, насколько она соответствует
-	// текущей конфигурации инстанса необходимо в самом шарде, так как только он
-	// может решить, когда именно это надо делать (например шард может быть создан
-	// на базе устаревшей конфигурации, которая при загрузке последуюших данных
-	// будет перезаписана валидной версией - в этом случае решить можно создать
-	// такой шард или нет можно только в конце загрузки данных непосредственно
-	// перед переводом шарда в рабочий режим)
-	//
-	g_shards[_sid].shard = [[Raft alloc] init_with_id:_sid sop:_sop];
+	g_shards[_sid].shard = [[Raft alloc] init_with_id:_sid];
 
 	rcvr_shard_log (_sid, "shard_create");
 	return g_shards[_sid].shard;
 }
 
 /**
- * @brief Создать шард с заданным идентификатором в глобальной таблице
- *        с сохранением в журнале записи о создании шарда
- *
- * Конфигурация шарда должна быть в неопределённом состоянии, а запись
- * в журнале о его создании - первой записью
+ * @brief Создать шард с заданным идентификатором и заданной конфигурацией
+ *        в глобальной таблице с сохранением в журнале записи о создании
+ *        шарда
  */
 static Raft*
 rcvr_shard_create_wlog (u16 _sid, struct shard_op* _sop)
@@ -775,25 +766,15 @@ rcvr_shard_create_wlog (u16 _sid, struct shard_op* _sop)
 	//
 	// Проверяем конфигурацию на начальную корректность
 	//
-	assert ((_sop->scn == 0) && (_sop->prev_term == 0) && (_sop->term == 1) && (_sop->run_crc == 0));
+	assert (_sop);
 	assert ((_sop->type != 0) || (_sop->mode == SHARD_MODE_POR));
+	assert ((_sop->scn == 0) && (_sop->prev_term == 0) && (_sop->term == 1) && (_sop->run_crc == 0));
 	//
 	// Конфигурация шарда должна быть валидна с точки зрения структуры.
 	// Валидность с точки зрения текущей конфигурации должна быть проверена
 	// при вызове
 	//
 	assert (sop_validate (sop_size (_sop), _sop));
-
-	//
-	// Создаём шард заданного типа и с заданной конфигурацией
-	//
-	id<Shard> shard = _rcvr_shard_create (_sid, _sop);
-
-	//
-	// Здесь надо сразу запускать шард в работу, иначе невозможно будет
-	// писать через его в журнал
-	//
-	[shard run];
 
 	//
 	// Если конфигурация шарда задана в формате, зависящем от конфигурации
@@ -804,36 +785,59 @@ rcvr_shard_create_wlog (u16 _sid, struct shard_op* _sop)
 		_sop = sop_dup (_sop, 0, fiber->pool);
 
 	//
-	// Записываем в журнал команду создания шарда
+	// Создаём "болванку" шарда заданного типа. Шард будет настроен после
+	// передачи ему записи о создании с конфигурацией
 	//
-	// Поскольку шард создаётся в режиме синхронизации SHARD_MODE_POR, то
-	// создание шарда будет подтверждено фактом сохранения записи о его
-	// создании в журнале и никаких отказов при ожидании кворума от пока
-	// не сушествующих копий шардов на других инстансах не произойдёт
+	id<Shard> shard = _rcvr_shard_create (_sid, _sop->type);
+
 	//
-	if ([shard submit:shard_create|TAG_WLOG len:sop_size (_sop) data:_sop] == 0)
+	// Формируем запись о создании шарда в буфере
+	//
+	char buf[sizeof (struct row_v14) + sop_size (_sop)];
 	{
-		[shard release];
-		iproto_raise (ERR_CODE_UNKNOWN_ERROR, "can't create shard: unable to write create shard command to wlog");
+		struct row_v14* row = (void*)buf;
+		memset (row, 0, sizeof (*row));
+		row->ssn      = 1; // @a ssn только что созданного шарда всегда 1
+		row->shard_id = _sid;
+		row->tag      = shard_create|TAG_WLOG;
+		row->len      = sop_size (_sop);
+		row->tm       = ev_now ();
+
+		memcpy (row->data, _sop, sop_size (_sop));
 	}
 
 	//
-	// Записываем в журнал подтверждающую запись
+	// Загружаем запись о создании шарда в сам шард с указанием, что данную
+	// запись надо сохранить локально на диске
 	//
-//	{
-//		static const u8 nop_data[2] = {0, 0};
-//		if ([shard submit:nop|TAG_WLOG len:sizeof (nop_data) data:nop_data] == 0)
-//		{
-//			[shard remove];
-//			iproto_raise (ERR_CODE_UNKNOWN_ERROR, "can't create shard: unable to write commit nop command to wlog");
-//		}
-//	}
+	if (![shard recover_row:(struct row_v14*)buf source:SHARD_ROW_REMOTE])
+	{
+		[shard release];
+		iproto_raise (ERR_CODE_UNKNOWN_ERROR, "can't create shard: unable submit sop to shard");
+	}
 
 	//
-	// Максимально быстро пытаемся разослать UDP-сообщение о создании
-	// шарда
+	// Запускаем шард в работу без попыток откуда либо загрузить ещё
+	// данные, так как шард свежесозданный и данным взяться просто не
+	// от куда
 	//
-	rcvr_notify_force ();
+	[shard run:0];
+
+	//
+	// Запрашиваем создание снапшота, чтобы другие инстансы при загрузке
+	// шарда не получали данных о предыдущих шардах с данным идентификатором,
+	// если шард создан на инстансе, который ранее являлся фолловером данного
+	// шарда. При этом пока снапшот не будет сброшен инстансы могут циклически
+	// загружать данные предыдущего шарда, а затем его удалять при обработке
+	// команды удаления. Бороться с этим эффектом сложно и, на мой взгяд, не
+	// нужно, так как непоправимых проблем это не несёт, а создание и тем
+	// более пересоздание шардов - вещь крайне редкая
+	//
+	// По этой же причине не спешим разослать UDP сообщение о создании шарда,
+	// так как пока снапшот не сброшен его загружать на другие инстансы лучше
+	// не спешить
+	//
+	rcvr_snapshot_request ();
 
 	return shard;
 }
@@ -866,6 +870,22 @@ rcvr_notify_force ()
 	//
 	if (mbox_count (&g_notify_mbox) == 0)
 		mbox_put (&g_notify_mbox, &dummy_msg, link);
+}
+
+void
+rcvr_run_crc_write_force ()
+{
+	//
+	// Сообщение - "заглушка". Нужно только для того, чтобы использовать
+	// мультибокс в качестве сигнального объекта
+	//
+	static struct msg_void_ptr dummy_msg;
+
+	//
+	// Запускаем сброс накопленных контрольных сумм по шардам
+	//
+	if (mbox_count (&g_run_crc_mbox) == 0)
+		mbox_put (&g_run_crc_mbox, &dummy_msg, link);
 }
 
 /**
@@ -988,14 +1008,33 @@ rcvr_udp_notify ()
 			struct shard_op* sop = [shard sop:cfg_peers_crc ()];
 
 			//
+			// Число инстансов в конфигурации
+			//
+			u8 speers_count = sop_peers_count (sop);
+			//
+			// Инстансы конфигурации
+			//
+			const u8* speers = sop_peers (sop);
+
+			//
 			// Заголовок @a iproto сообщения
 			//
-			struct iproto header = {.msg_code = MSG_PING, .shard_id = [shard id], .data_len = sop_size (sop)};
+			struct iproto header = {.msg_code = MSG_PING, .shard_id = [shard id], .data_len = sizeof (sop->type) +
+																							  sizeof (sop->peers_crc) +
+																							  sizeof (speers_count) +
+																							  speers_count };
 
 			//
 			// Список блоков памяти, из которых будет собираться сообщение
 			//
-			struct iovec iov[] = {{&header, sizeof (header)}, {&sop, sop_size (sop)}};
+			struct iovec iov[] =
+				{
+					{&header        , sizeof (header)},
+					{&sop->type     , sizeof (sop->type)},
+					{&sop->peers_crc, sizeof (sop->peers_crc)},
+					{&speers_count  , sizeof (speers_count)},
+					{(void*)speers  , speers_count}
+				};
 
 			//
 			// Итоговое сообщение для отправки инстансам
@@ -1064,57 +1103,69 @@ rcvr_udp_notify_cb (void* _buf, ssize_t _len, void*)
 	}
 
 	//
-	// Проверяем корректность присланной конфигурации шарда
-	//
-	struct shard_op* sop = sop_validate (req->data_len, req->data);
-	if (!sop)
-	{
-		say_warn ("skip UDP sop message with invalid sop");
-		return;
-	}
-
-	//
-	// Присланная конфигурация должна быть во внутреннем формате
-	//
-	if (sop->peers_crc != cfg_peers_crc ())
-	{
-		say_warn ("skip UDP sop message with wrong format");
-		return;
-	}
-
-	//
-	// Идентификатор шарда, для которого пришло сообщение
-	//
-	u16 sid = req->shard_id;
-
-	//
 	// Запись в таблице шардов, к которой относится сообщение
 	//
-	struct Route* route = &g_shards[sid];
+	struct Route* route = &g_shards[req->shard_id];
 
 	//
-	// Идентификатор лидера конфигурации
+	// Разбираем и обрабатываем присланные данные
 	//
-	u8 leader = sop_peer (sop, 0);
-	if (leader > 0)
+	@try
 	{
+		//
+		// Буфер для разбора и контроля запроса
+		//
+		struct tbuf b = TBUF (req->data, req->data_len, NULL);
+
+		//
+		// Тип шарда
+		//
+		u8 type = read_u8 (&b);
+		if (type != 0)
+			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "unsupported type:%"PRIu8, type);
+
+		//
+		// Контрольная сумма конфигурации
+		//
+		u32 crc = read_u32 (&b);
+		if (crc != cfg_peers_crc ())
+			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "mismatch instance configuration:%"PRIu32, crc);
+
+		//
+		// Число инстансов в конфигурации шарда
+		//
+		u8 peers_count = read_u8 (&b);
+		if (peers_count == 0)
+			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "no peers of shard:%"PRIu16, req->shard_id);
+
+		//
+		// Инстансы в конфигурации шарда
+		//
+		const u8* peers = read_bytes (&b, peers_count);
+		for (u8 i = 0; i < peers_count; ++i)
+		{
+			if (!cfg_peer_name (peers[i]))
+				iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "unknown peer:%"PRIu8, peers[i]);
+		}
+
 		//
 		// Самому себе отправить сообщение нельзя
 		//
-		assert (leader != cfg_hostname_id ());
+		assert (peers[0] != cfg_hostname_id ());
 
 		//
 		// Новое соединение с лидером (если лидер не менялся, то соединение
 		// будет указывать на старое соединение, но с увеличенным числом
 		// ссылок)
 		//
-		struct iproto_egress* new_proxy = remote_add_peer_primary (peer_addr (cfg_peer_name (leader), PORT_PRIMARY));
+		struct iproto_egress* new_proxy = remote_add_peer_primary (peer_addr (cfg_peer_name (peers[0]), PORT_PRIMARY));
 
 		//
 		// Освобождаем старое соединение. Если оно не равно новому и более
 		// нигде не используется, то оно будет закрыто
 		//
-		iproto_remote_stop_reconnect (route->proxy);
+		if (route->proxy)
+			iproto_remote_stop_reconnect (route->proxy);
 
 		//
 		// Запоминаем новое соединение
@@ -1130,35 +1181,34 @@ rcvr_udp_notify_cb (void* _buf, ssize_t _len, void*)
 		// Если локально шарда нет, но он должен находиться на данном инстансе,
 		// то запускаем процедуру репликации шарда на данный инстанс
 		//
-		if (!route->shard && sop_is_local (sop))
+		if (!route->shard && sop_is_local_by_peers (peers_count, peers))
 		{
 			//
-			// Здесь нам нужно создать шард в неопределённом состоянии, чтобы он
-			// начал загрузку данных с лидера начиная с максиамльно свежего снапшота,
-			// поэтому очищаем привязку конфигурации к конкретному состоянию шарда
-			// на лидере
+			// Создаём шард с заданного типа
 			//
-			sop->scn       = 0;
-			sop->prev_term = 0;
-			sop->term      = 0;
-			sop->run_crc   = 0;
+			id<Shard> shard = _rcvr_shard_create (req->shard_id, type);
 
 			//
-			// Создаём шард с заданной конфигурацией
+			// Запускаем шард для самостоятельной работы с загрузкой данных начиная
+			// с заданного инстанса
 			//
-			// Запись в журнал не делаем, так как мы не знаем в каком состоянии
-			// мы загрузим его данные. Поэтому шард при загрузке из неопределённого
-			// состояния должен сам по окончании загрузки запустить сохранение
-			// снапшота, если посчитает нужным
-			//
-			id<Shard> shard = _rcvr_shard_create (sid, sop);
-
-			//
-			// Запускаем шард для самостоятельной работы, так как локальных данных
-			// для него нет
-			//
-			[shard run];
+			[shard run:peers[0]];
 		}
+	}
+	@catch (IProtoError* e)
+	{
+		say_error ("%s: UDP PING message invalid with reason[%"PRIu32": %s]: '%s'", __func__, e->code, errcode_desc (e->code), [e reason]);
+		[e release];
+	}
+	@catch (Error* e)
+	{
+		say_error ("%s: UDP PING message invalid with reason: '%s'", __func__, [e reason]);
+		[e release];
+	}
+	@catch (id e)
+	{
+		say_error ("%s: UDP PING message invalid with reason: '%s'", __func__, "unknown error");
+		[e free];
 	}
 }
 
@@ -1352,7 +1402,8 @@ rcvr_shard_create_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	u8          module_name_len = read_u8 (&req);
 	const char* module_name     = read_bytes (&req, module_name_len);
 	if (module_name[module_name_len - 1] != '\0')
-		iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "module name '%.*s' is not '\\0' terminated", (int)module_name_len, module_name);
+		iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "module name '%.*s' is not '\\0' terminated",
+						  (int)module_name_len, module_name);
 	if (!module (module_name))
 		iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "module name '%s' is unknown", module_name);
 
@@ -1380,7 +1431,8 @@ rcvr_shard_create_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 		u8          peer_name_len = read_u8 (&req);
 		const char* peer_name     = read_bytes (&req, peer_name_len);
 		if (peer_name[peer_name_len - 1] != '\0')
-			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "peer name '%.*s' is not '\\0' terminated", (int)peer_name_len, peer_name);
+			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "peer name '%.*s' is not '\\0' terminated",
+							  (int)peer_name_len, peer_name);
 
 		peers[i] = cfg_peer_id (peer_name);
 		if (peers[i] == 0)
@@ -1390,7 +1442,8 @@ rcvr_shard_create_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	//
 	// Создаём конфигурацию шарда
 	//
-	struct shard_op* sop = sop_alloc (stype, SHARD_MODE_POR, 0, 0, 1, 0, 0, module (module_name)->name, peers_count + 1, peers, fiber->pool);
+	struct shard_op* sop = sop_alloc (stype, SHARD_MODE_POR, 0, 0, 1, 0, 0, module (module_name)->name,
+									  peers_count + 1, peers, fiber->pool);
 
 	//
 	// Запускаем собственно создание шарда с записью в журнал
@@ -1701,6 +1754,12 @@ rcvr_shard_alter_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 		iproto_raise (ERR_CODE_UNKNOWN_ERROR, "can't submit new configuration");
 
 	//
+	// В случае успешного удаления шарда запрашиваем сброс снапшота
+	//
+	if (cmd == SHARD_CMD_DELETE_SHARD)
+		rcvr_snapshot_request ();
+
+	//
 	// Всё корректно выполнилось
 	//
 	iproto_reply_small (_wbuf, _req, ERR_CODE_OK);
@@ -1997,14 +2056,6 @@ rcvr_nop_hb_writer (va_list _ap)
 	ev_tstamp delay = va_arg (_ap, ev_tstamp);
 
 	//
-	// Данные команды NOP. Сейчас никак не используются, однако нам
-	// всё равно надо здесь что-то задать, чтобы не обломалась запись
-	// на диск в журнале (fwrite очень негативно относится к отсутствию
-	// данных, а мы их отсутсвие не проверяем, чтобы не усложнять логику)
-	//
-	char data[2] = {0};
-
-	//
 	// Инициализируем значения SCN шардов в начале работы
 	//
 	i64 scns[MAX_SHARDS];
@@ -2042,7 +2093,7 @@ rcvr_nop_hb_writer (va_list _ap)
 				// позже
 				//
 				if ((scns[i] == [shard scn]) && ([shard role] == SHARD_ROLE_LEADER))
-					[shard submit:nop|TAG_WLOG len:sizeof (data) data:data];
+					[shard submit:nop|TAG_WLOG len:sizeof (NO_DATA) data:&NO_DATA];
 
 				//
 				// Обновляем SCN (поскольку NOP тоже может поменять SCN шарда, то
@@ -2086,7 +2137,7 @@ rcvr_run_crc_writer (va_list _ap)
 		// Сбрасываем контрольные суммы для всех шардов, для которых
 		// данный инстанс является мастером
 		//
-		for (int i = 0; i < MAX_SHARDS; ++i)
+		for (u16 i = 0; i < MAX_SHARDS; ++i)
 		{
 			id<Shard> shard = rcvr_shard (i);
 
@@ -2587,87 +2638,78 @@ recover_row:(const struct row_v14*)_row source:(int)_source;
 	assert_row (_row);
 
 	//
-	// Это локальные данные из снапшотов и журналов, здесь не может
-	// быть команд
-	//
-	assert ((_row->tag&TAG_TYPE_MASK) != TAG_SYS);
-
-	//
-	// Начальная запись снапшота
-	//
-	if (_row->tag == (snap_initial|TAG_SNAP))
-	{
-		//
-		// Вся конвертация файлов предыдущих версий должна выполняться в
-		// log_io_xlog и здесь мы должны получать только корректные данные
-		//
-		assert ((_row->shard_id == SHARD_ID_UNDEFINED) && (_row->scn == 0) && (_row->ssn == 1));
-		assert ((_row->len == sizeof (u8)) && (*(u8*)_row->data == 1));
-
-		m_ssn_last = _row->ssn;
-
-		//
-		// Данную запись никто больше не обрабатывает
-		//
-		return _row;
-	}
-
-	//
-	// Контроль целостности снапшота
+	// Контроль целостности снапшота. Поскольку Recovery всегда грузит данные полностью
+	// без фильтрации, то такой контроль возможен
 	//
 	if ((_row->tag&TAG_TYPE_MASK) == TAG_SNAP)
 	{
-		if (_row->ssn != (m_ssn_last + 1))
+		if ((m_ssn_last + 1) != _row->ssn)
 			panic ("snapshot unrecoverable error found: row ssn == %"PRIu64" but must be %"PRIu64, _row->ssn, m_ssn_last + 1);
-	}
 
-	m_ssn_last = _row->ssn;
-
-	//
-	// Финальная запись снапшота
-	//
-	if (_row->tag == (snap_final|TAG_SNAP))
-	{
-		static const char END[] = "END";
-
-		//
-		// Вся конвертация файлов предыдущих версий должна выполняться в
-		// log_io_xlog и здесь мы должны получать только корректные данные
-		//
-		assert ((_row->shard_id == SHARD_ID_UNDEFINED) && (_row->scn == 0));
-		assert ((_row->len == sizeof (END)) && (_row->data[sizeof (END) - 1] == '\0') && (strcmp (END, (const char*)_row->data) == 0));
-
-		//
-		// Данную запись никто больше не обрабатывает
-		//
-		return _row;
+		m_ssn_last = _row->ssn;
 	}
 
 	//
-	// Если завершена загрузка журнала с другого инстанса или локального журнала
+	// Обработка не привязанных к шардам записей
 	//
-	if (_row->tag == (wlog_cut|TAG_WLOG))
+	 if (_row->shard_id == SHARD_ID_UNDEFINED)
 	{
-		//
-		// Если мы находимся в режиме local/remote hot standby, то рассылаем
-		// сообщение о завершении загрузки журнала всем созданным шардам
-		//
-		// В нормальном режиме команду о завершении загрузки журналов будут
-		// генерировать для себя сами шарды
-		//
-		if (g_hot_standby_reader)
+		switch (_row->tag)
 		{
-			assert ([g_hot_standby_reader source] == _source);
-			for (u16 i = 0; i < MAX_SHARDS; ++i)
-			{
-				if (g_shards[i].shard && ![g_shards[i].shard recover_row:_row source:_source])
-					panic ("%s: can't handle wlog_cut|TAG_SYS", __func__);
-			}
+			//
+			// Начальная запись снапшота
+			//
+			case snap_initial|TAG_SNAP:
+				//
+				// Вся конвертация файлов предыдущих версий должна выполняться в
+				// log_io_xlog и здесь мы должны получать только корректные данные
+				//
+				assert ((_row->scn == 0) && (_row->ssn == 1));
+				assert ((_row->len == sizeof (u8)) && (*(u8*)_row->data == 1));
+
+				m_ssn_last = _row->ssn;
+				break;
+
+			//
+			// Финальная запись снапшота
+			//
+			case snap_final|TAG_SNAP:
+				//
+				// Вся конвертация файлов предыдущих версий должна выполняться в
+				// log_io_xlog и здесь мы должны получать только корректные данные
+				//
+				assert (_row->scn == 0);
+				assert ((_row->len == sizeof (NO_DATA)) && (*(const u16*)_row->data) == NO_DATA);
+				break;
+
+			//
+			// Если завершена загрузка журнала с другого инстанса или локального журнала
+			//
+			case wlog_cut|TAG_SYS:
+				//
+				// Если мы находимся в режиме local/remote hot standby, то рассылаем
+				// сообщение о завершении загрузки журнала всем созданным шардам
+				//
+				// В нормальном режиме команду о завершении загрузки журналов будут
+				// генерировать для себя сами шарды тогда, когда сами сочтут нужным
+				//
+				if (rcvr_mode () != RCVR_MODE_NORMAL)
+				{
+					for (u16 i = 0; i < MAX_SHARDS; ++i)
+					{
+						if (g_shards[i].shard && ![g_shards[i].shard recover_row:_row source:_source])
+							panic ("%s: can't send wlog_cut|TAG_SYS to shard:%"PRIu16, __func__, i);
+					}
+				}
+				break;
+
+			default:
+				panic ("%s: unknown tag:%s", __func__, xlog_tag_to_a (_row->tag, NULL));
+				break;
 		}
 
 		//
-		// Все сообщения wlog_cut|TAG_SYS "проглатываем", чтобы не дёргать шарды
-		// лишний раз
+		// Не привязанные к шардам записи обработаны
 		//
 		return _row;
 	}
@@ -2680,7 +2722,7 @@ recover_row:(const struct row_v14*)_row source:(int)_source;
 	//
 	// Команда создания шарда в снапшоте или журнале
 	//
-	if ((_row->tag&TAG_MASK) == shard_create)
+	if ((_row->tag == (shard_create|TAG_SNAP)) || (_row->tag == (shard_create|TAG_WLOG)))
 	{
 		//
 		// Шарда здесь быть не может
@@ -2690,42 +2732,25 @@ recover_row:(const struct row_v14*)_row source:(int)_source;
 		//
 		// Проверяем, что запись имеет блок данных достаточного размера
 		//
-		assert ((((_row->tag&TAG_TYPE_MASK) == TAG_SNAP) &&
-				 (_row->len >= sizeof (struct shard_op)) &&
-				 (_row->len == sop_size (_row->data))) ||
-				(((_row->tag&TAG_TYPE_MASK) == TAG_WLOG) &&
-				 (_row->len >= (2*sizeof (u64) + sizeof (struct shard_op))) &&
-				 (_row->len == (2*sizeof (u64) + sop_size (_row->data + 2*sizeof (u64))))));
+		if ((_row->len < sizeof (struct shard_op)) || (_row->len != sop_size (_row->data)))
+		{
+			panic ("%s: row:%"PRIu64" with tag %s has wrong size:%"PRIu32" (must be:%"PRIu32"), row->data = [%s]", __func__, _row->lsn,
+				   xlog_tag_to_a (_row->tag, NULL), _row->len, (u32)sop_size (_row->data), buf_to_hex (_row->len, _row->data, NULL));
+		}
 
 		//
 		// Конфигурация шарда из записи
 		//
-		struct shard_op* sop = ((_row->tag&TAG_TYPE_MASK) == TAG_SNAP) ? (struct shard_op*)_row->data : (struct shard_op*)(_row->data + sizeof (u64)*2);
-
-		//
-		// Полную валидацию конфигурации шарда из записи не делаем, так как
-		// она может не соответствовать текущей конфигурации инстанса
-		//
+		struct shard_op* sop = (struct shard_op*)_row->data;
 		assert (sop->peers_crc == 0);
+		assert (sop_validate (sop_size (sop), sop));
 
 		//
-		// Создаём шард с заданной конфигурацией в таблице шардов
+		// Создаём "болванку" шарда с заданным идентификатором. Она будет
+		// настроена при обработке записи shard_create, переданной шарду
 		//
-		// Шард создаём всегда, так как даже если его конфигурация не соответствует
-		// текущей конфигурации инстанса дальнейшие shard_alter записи могут её
-		// скорректировать и нам нужно продолжить загрузку. Окончательно решить
-		// корректна конфигурация или нет можно только после полной загрузки всех
-		// имеющихся по шарду данных во всём кластере!
-		//
-		shard = _rcvr_shard_create (_row->shard_id, sop);
-
-		//
-		// Сама команда создания будет передана шарду для возможной
-		// дополнительной донастройки и смены состояния
-		//
+		shard = _rcvr_shard_create (_row->shard_id, sop->type);
 	}
-
-	say_debug ("%s: tag = %s", __func__, xlog_tag_to_a (_row->tag, NULL));
 
 	//
 	// Передаём шарду запись для обработки

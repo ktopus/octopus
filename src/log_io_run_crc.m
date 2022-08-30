@@ -33,7 +33,57 @@ run_crc_record (struct run_crc_log *_run_crc_log, struct run_crc_entry _entry)
 }
 
 void
-run_crc_verify (struct run_crc_log *_run_crc_log, u32 _len, const void *_data)
+run_crc_verify (struct run_crc_log* _run_crc_log, u64 _ssn, u32 _run_crc, u32)
+{
+	assert (_run_crc_log);
+	assert (_ssn > 0);
+
+	//
+	// Ищем в истории контрольных сумм сумму, соответствующую
+	// данному @a scn
+	//
+	struct run_crc_entry* h = NULL;
+	for (unsigned i = _run_crc_log->i, j = 0; j < nelem (_run_crc_log->hist); ++j, --i)
+	{
+		struct run_crc_entry* e = _run_crc_log->hist + (i%nelem (_run_crc_log->hist));
+		if (e->ssn == _ssn)
+		{
+			h = e;
+			break;
+		}
+	}
+
+	//
+	// Если соотсветствующая запись не найдена, то проверка
+	// невозможна
+	//
+	if (!h)
+	{
+		say_warn ("run_crc: crc history too short CRC_SCN:%"PRIi64, _ssn);
+		return;
+	}
+
+	//
+	// Проверяем контрольную сумму. Если она не совпала хотя бы один раз, то
+	// это значит что целостность журнала безвозвратно нарушена
+	//
+	_run_crc_log->mismatch = _run_crc_log->mismatch || (h->value != _run_crc);
+	//
+	// Время последней сверки контрольных сумм
+	//
+	_run_crc_log->verify_tstamp = ev_now ();
+
+	//
+	// Сообщаем результат сверки в лог
+	//
+	if (h->value != _run_crc)
+		say_error ("run_crc: error SCN:%"PRIu64" saved:0x%08x computed:0x%08x", _ssn, _run_crc, h->value);
+	else
+		say_info ("run_crc: ok SCN:%"PRIu64, h->ssn);
+}
+
+void
+run_crc_verify_by_data (struct run_crc_log *_run_crc_log, u32 _len, const void *_data)
 {
 	assert (_run_crc_log);
 
@@ -59,54 +109,16 @@ run_crc_verify (struct run_crc_log *_run_crc_log, u32 _len, const void *_data)
 	//
 	// Значение контрольной суммы из лога
 	//
-	u32 value = read_u32 (&b);
+	u32 run_crc = read_u32 (&b);
 	//
 	// Игнорируем run_crc_mod
 	//
-	read_u32 (&b);
+	u32 run_crc_mod = read_u32 (&b);
 
 	//
-	// Ищем в истории контрольных сумм сумму, соответствующую
-	// данному @a scn
+	// Выполняем сверку
 	//
-	struct run_crc_entry* h = NULL;
-	for (unsigned i = _run_crc_log->i, j = 0; j < nelem (_run_crc_log->hist); ++j, --i)
-	{
-		struct run_crc_entry* e = _run_crc_log->hist + (i%nelem (_run_crc_log->hist));
-		if (e->ssn == ssn)
-		{
-			h = e;
-			break;
-		}
-	}
-
-	//
-	// Если соотсветствующая запись не найдена, то проверка
-	// невозможна
-	//
-	if (!h)
-	{
-		say_warn ("run_crc: crc history too short CRC_SCN:%"PRIi64, ssn);
-		return;
-	}
-
-	//
-	// Проверяем контрольную сумму. Если она не совпала хотя бы один раз, то
-	// это значит что целостность журнала безвозвратно нарушена
-	//
-	_run_crc_log->mismatch = _run_crc_log->mismatch || (h->value != value);
-	//
-	// Время последней сверки контрольных сумм
-	//
-	_run_crc_log->verify_tstamp = ev_now ();
-
-	//
-	// Сообщаем результат сверки в лог
-	//
-	if (h->value != value)
-		say_error ("run_crc: error SCN:%"PRIi64" saved:0x%08x computed:0x%08x", ssn, value, h->value);
-	else
-		say_info ("run_crc: ok SCN:%"PRIi64, h->ssn);
+	run_crc_verify (_run_crc_log, ssn, run_crc, run_crc_mod);
 }
 
 ev_tstamp

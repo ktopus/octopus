@@ -1284,17 +1284,23 @@ sintoname(const struct sockaddr_in *addr)
 	static struct sockaddr_in sin;
 	if (cfg.peer == NULL)
 		return NULL;
-	for (struct octopus_cfg_peer **c = cfg.peer; *c; c++) {
-		if (atosin((*c)->addr, &sin) == -1)
+
+	for (struct octopus_cfg_peer** c = cfg.peer; *c; ++c)
+	{
+		if (atosin ((*c)->addr, &sin) == -1)
 			continue;
-		if (memcmp(addr, &sin, sizeof(sin)) == 0)
+
+		if (memcmp (addr, &sin, sizeof (sin)) == 0)
 			return (*c)->name;
-		if ((*c)->wal_feeder_port > 0) {
-			sin.sin_port = htons((*c)->wal_feeder_port);
-			if (memcmp(addr, &sin, sizeof(sin)) == 0)
+
+		if ((*c)->feeder_port > 0)
+		{
+			sin.sin_port = htons ((u16)(*c)->feeder_port);
+			if (memcmp (addr, &sin, sizeof (sin)) == 0)
 				return (*c)->name;
 		}
 	}
+
 	return NULL;
 }
 #endif
@@ -1336,34 +1342,39 @@ net_fd_name(int fd)
 int
 net_fixup_addr(char **addr, int port)
 {
-	if (*addr == NULL && port == 0)
+	if ((*addr == NULL) && (port == 0))
 		return 0;
 
-	if (*addr == NULL && port > 0) /* port override disabled addr */
+	if ((*addr == NULL) && (port > 0)) /* port override disabled addr */
 		*addr = "";
 
 	assert(*addr);
 
-	if (port) {
-		if (strlen(*addr) == 0) { /* special case for INADDR_ANY, compat with prev. versions */
-			char *tmp = malloc(6);
-			sprintf(tmp, "%i", port);
+	if (port > 0)
+	{
+		if (strlen (*addr) == 0)
+		{
+			/* special case for INADDR_ANY, compat with prev. versions */
+			char* tmp = malloc (6);
+			sprintf (tmp, "%i", port);
 			*addr = tmp;
 			return 1;
 		}
 
 		int ret = 1;
-		char *c = strchr(*addr, ':');
-		if (c)  {
-			if (atoi(c + 1) == port) /* already fixed */
+		char* c = strchr (*addr, ':');
+		if (c)
+		{
+			if (atoi (c + 1) == port) /* already fixed */
 				return 0;
 			*c = 0;
 			ret = -1;
 		}
 
 		char *end;
-		int aport = strtol(*addr, &end, 10);
-		if (*end == 0) {
+		int aport = strtol (*addr, &end, 10);
+		if (*end == 0)
+		{
 			if (aport == port) /* already fixed, INADDR_ANY special case */
 				return 0;
 			*addr = "";
@@ -1371,13 +1382,14 @@ net_fixup_addr(char **addr, int port)
 		}
 
 		/* len = addr + ':' + 5 digit max + \0 */
-		char *tmp = malloc(strlen(*addr) + 7);
-		sprintf(tmp, "%s:%i", *addr, port);
+		char* tmp = malloc (strlen(*addr) + 7);
+		sprintf (tmp, "%s:%i", *addr, port);
 		*addr = tmp;
 		return ret;
 	}
 
-	if (port == 0 && strlen(*addr) == 0) {
+	if ((port == 0) && (strlen (*addr) == 0))
+	{
 		*addr = NULL;
 		return 1;
 	}
@@ -1400,5 +1412,4 @@ init_slab_cache(void)
 	netmsg_cache.ctor = netmsg_ctor;
 }
 
-
-register_source();
+register_source()

@@ -49,26 +49,26 @@
 
 static const char help[] =
 	"available commands:" CRLF
-	" - help" CRLF
-	" - exit" CRLF
-	" - show info [net]" CRLF
-	" - show fiber" CRLF
-	" - show configuration" CRLF
-	" - show slab" CRLF
-	" - show palloc" CRLF
-	" - show stat" CRLF
-	" - show shard" CRLF
-	" - save coredump" CRLF
-	" - enable coredump" CRLF
-	" - save snapshot" CRLF
-	" - exec mod <command>" CRLF
-	" - exec lua <code>" CRLF
-	" - incr log_level" CRLF
-	" - decr log_level" CRLF
-	" - incr log_level source_name" CRLF
-	" - decr log_level source_name" CRLF
-	" - reload configuration" CRLF;
-
+	" - h[elp]" CRLF
+	" - e[xit]" CRLF
+	" - sh[ow] in[fo] [net]" CRLF
+	" - sh[ow] fi[ber]" CRLF
+	" - sh[ow] co[nfiguration]" CRLF
+	" - sh[ow] sl[ab]" CRLF
+	" - sh[ow] pa[lloc]" CRLF
+	" - sh[ow] st[at]" CRLF
+	" - sh[ow] sh[ard]" CRLF
+	" - en[able] co[redump]" CRLF
+	" - sa[ve] co[redump]" CRLF
+	" - sa[ve] sn[apshot]" CRLF
+	" - ex[ec] mo[d] <command>" CRLF
+	" - ex[ec] lu[a] <code>" CRLF
+	" - inc[r] log[_level]" CRLF
+	" - dec[r] log[_level]" CRLF
+	" - inc[r] log[_level] source_name" CRLF
+	" - dec[r] log[_level] source_name" CRLF
+	" - ch[eck] sl[ab]" CRLF
+	" - re[load] co[nfiguration]" CRLF;
 
 static const char unknown_command[] = "unknown command. try typing help." CRLF;
 
@@ -439,67 +439,63 @@ admin_dispatch(int fd, struct tbuf *rbuf)
 
 
 static void
-admin_handler(va_list ap)
+admin_handler (va_list _ap)
 {
-	int fd = va_arg(ap, int);
-	struct tbuf rbuf = TBUF(NULL, 0, fiber->pool);
+	int fd = va_arg (_ap, int);
 
-	palloc_register_gc_root(fiber->pool, &rbuf, tbuf_gc);
-	@try {
-		for (;;) {
-			if (admin_dispatch(fd, &rbuf) <= 0)
+	struct tbuf rbuf = TBUF (NULL, 0, fiber->pool);
+	palloc_register_gc_root (fiber->pool, &rbuf, tbuf_gc);
+	@try
+	{
+		for (;;)
+		{
+			if (admin_dispatch (fd, &rbuf) <= 0)
 				break;
-			fiber_gc();
+
+			fiber_gc ();
 		}
 	}
-	@finally {
-		palloc_unregister_gc_root(fiber->pool, &rbuf);
-		close(fd);
+	@finally
+	{
+		palloc_unregister_gc_root (fiber->pool, &rbuf);
+		close (fd);
 	}
 }
 
 static void
-admin_accept(int fd, void *data __attribute__((unused)))
+admin_accept (int _fd, void*)
 {
-	if (fiber_create("admin/handler", admin_handler, fd) == NULL) {
-		say_error("unable create fiber");
-		close(fd);
+	if (!fiber_create ("admin/handler", admin_handler, _fd))
+	{
+		say_error ("unable create fiber");
+		close (_fd);
 	}
 }
 
 static void
-admin_init(void)
+admin_init (void)
 {
 	if (!cfg.admin_addr)
 		return;
 
-	if (fiber_create("admin/acceptor", tcp_server,
-			 cfg.admin_addr, admin_accept, NULL, NULL) == NULL)
-	{
-		say_syserror("can't start tcp_server on :`%s'", cfg.admin_addr);
-	}
+	if (!fiber_create ("admin/acceptor", tcp_server, cfg.admin_addr, admin_accept, NULL, NULL))
+		say_syserror ("can't start tcp_server on :`%s'", cfg.admin_addr);
 }
 
 static int
 admin_fixup_addr(struct octopus_cfg *conf)
 {
 	extern void out_warning(int v, char *format, ...);
-	if (net_fixup_addr(&conf->admin_addr, conf->admin_port) < 0)
+	if (net_fixup_addr (&conf->admin_addr, conf->admin_port) < 0)
 		out_warning(0, "Option 'admin_addr' is overridden by 'admin_port'");
 
 	return 0;
 }
 
-static struct tnt_module admin_mod = {
-	.init = admin_init,
-	.check_config = admin_fixup_addr
-};
+static struct tnt_module admin_mod =
+	{
+		.init         = admin_init,
+		.check_config = admin_fixup_addr
+	};
 
-register_module(admin_mod);
-
-
-/*
- * Local Variables:
- * mode: objc
- * End:
- */
+register_module (admin_mod)

@@ -445,6 +445,12 @@ _reader_hot_standby (va_list _ap)
 	reader->m_hot_standby = fiber;
 
 	//
+	// Время между попытками повторить загрузку данных при переходе загрузчика
+	// в состояние RETRY_LATER
+	//
+	ev_tstamp retry_later_delay = 0.1;
+
+	//
 	// Грузим данные с текущего лидера, пока  нас не прервут или не возникнет
 	// неустранимая ошибка
 	//
@@ -460,12 +466,6 @@ _reader_hot_standby (va_list _ap)
 	//
 	while ((reader_state (reader)&(XLOG_READER_STATE_FAIL|XLOG_READER_STATE_ABORT)) == 0)
 	{
-		//
-		// Время между попытками повторить загрузку данных при переходе загрузчика
-		// в состояние RETRY_LATER
-		//
-		ev_tstamp retry_later_delay = 0.1;
-
 		//
 		// Если в процессе загрузки записей нас прервали или возник таймаут
 		// или ошибка
@@ -496,6 +496,11 @@ _reader_hot_standby (va_list _ap)
 			say_error ("%s: reader hot standby stopped due:%"PRIu16" state", __func__, reader_state (reader));
 			break;
 		}
+
+		//
+		// Восстанавливаем время между попытками на RETRY_LATER
+		//
+		retry_later_delay = 0.1;
 
 		//
 		// Если никакого состояния загрузчика не выставлено, то мы получили wlog_cut|TAG_SYS
@@ -1686,6 +1691,8 @@ reader_remote_connect (XLogReaderRemote* _self)
 	if (_self->m_fd >= 0)
 		return _self->m_fd;
 
+	say_debug ("%s: connect to %s", __func__, sintoa (&_self->m_peer));
+
 	//
 	// Состояние соединения
 	//
@@ -1718,7 +1725,10 @@ reader_remote_connect (XLogReaderRemote* _self)
 				// кодом, который вызвал прерывание загрузки
 				//
 				if (!w)
+				{
+					abort_tcp_async_connect (&s);
 					return -1;
+				}
 				break;
 
 			//
@@ -1964,64 +1974,102 @@ recv:(ev_tstamp)_timeout
 		return 0;
 
 	//
-	// Если для нас уже что-то есть, то это и возвращаем (здесь блокировки
-	// не будет, так как сокет открыт в неблокирующемся режиме)
+	// Максимальное время ожидания
 	//
-	ssize_t r = tbuf_recv (&m_rbuf, fd);
-	if (r > 0)
-		return (size_t)r;
+	ev_now_update ();
+	ev_tstamp deadline = ev_now () + _timeout;
 
-	//
-	// Настраиваемся на ожидание прихода данных
-	//
-	ev_io io = {.coro = 1};
-	ev_io_init (&io, (void*)fiber, fd, EV_READ);
-	ev_io_start (&io);
-
-	//
-	// Настраиваемся на ожидание, если задано. Время установки соединения не
-	// уменьшает время ожидания, у него свой таймаут
-	//
-	ev_timer timeout = {.coro = 1};
-	ev_timer_init (&timeout, (void*)fiber, _timeout, 0);
-	if (_timeout > 0)
-		ev_timer_start (&timeout);
-
-	//
-	// Ждём прихода данных, таймаута или прерывания
-	//
-	void* w = yield ();
-
-	//
-	// Останавливаем эвенторы
-	//
-	if (_timeout > 0)
-		ev_timer_stop (&timeout);
-	ev_io_stop (&io);
-
-	//
-	// Если это таймаут или прерывание, то завершаемся
-	//
-	if (!w || (w == &timeout))
+	ssize_t r = 0;
+	do
 	{
-		if (w == &timeout)
-			reader_state_add (self, XLOG_READER_STATE_TIMEOUT);
-		return 0;
-	}
+		//
+		// Перед каждым чтением гарантируем, что у нас в буфере есть 256 КБайт
+		// свободного места для приёма новых данных (если места не будет, то
+		// мы повиснем в бесконечном цикле, когда система нам говорит, что
+		// данные для приёма есть, но отдать нам она их не может, так как у
+		// нас нет для этого места)
+		//
+		tbuf_ensure (&m_rbuf, 256*1024);
 
-	//
-	// Иначе - пришли новые данные или на сокете возникла ошибка
-	//
-	assert (w == &io);
-	r = tbuf_recv (&m_rbuf, fd);
-	if (r <= 0)
-	{
-		say_syserror ("%s: can't read from socket", __func__);
+		//
+		// Загружаем данные (мы здесь не повиснем, так как сокет открыт
+		// в неблокирующем режиме, а сразу получим ответ)
+		//
+		r = tbuf_recv (&m_rbuf, fd);
 
-		reader_state_add (self, XLOG_READER_STATE_FAIL);
-		reader_remote_close (self);
-		return 0;
+		//
+		// Возникла ошибка
+		//
+		if (r < 0)
+		{
+			//
+			// Если это не запрос на повторение чтения позже
+			//
+			if ((errno != EAGAIN) && (errno != EWOULDBLOCK) && (errno != EINTR))
+			{
+				say_syserror ("%s: can't read from socket", __func__);
+
+				reader_state_add (self, XLOG_READER_STATE_FAIL);
+				reader_remote_close (self);
+				return 0;
+			}
+		}
+
+		//
+		// Если мы получили какие-то данные
+		//
+		if (r > 0)
+		{
+			say_debug ("%s: got data:%"PRIi64, __func__, r);
+			break;
+		}
+
+		//
+		// Настраиваемся на ожидание прихода данных
+		//
+		ev_io io = {.coro = 1};
+		ev_io_init (&io, (void*)fiber, fd, EV_READ);
+		ev_io_start (&io);
+
+		//
+		// Настраиваемся на ожидание оставшегося от таймаута время если задано
+		//
+		ev_timer timeout = {.coro = 1};
+		if (_timeout > 0)
+		{
+			ev_now_update ();
+			ev_timer_init (&timeout, (void*)fiber, deadline - ev_now (), 0);
+			ev_timer_start (&timeout);
+		}
+
+		//
+		// Ждём прихода данных, таймаута или прерывания
+		//
+		void* w = yield ();
+
+		//
+		// Останавливаем эвенторы
+		//
+		if (_timeout > 0)
+			ev_timer_stop (&timeout);
+		ev_io_stop (&io);
+
+		//
+		// Если это таймаут или прерывание, то завершаемся
+		//
+		if (!w || (w == &timeout))
+		{
+			if (w == &timeout)
+				reader_state_add (self, XLOG_READER_STATE_TIMEOUT);
+			return 0;
+		}
+
+		//
+		// Иначе - пришли новые данные или на сокете возникла ошибка
+		//
+		assert (w == &io);
 	}
+	while (r == 0);
 
 	return (size_t)r;
 }
@@ -2079,7 +2127,7 @@ fetch
 				//
 				// Считаем CRC32 заголовка записи
 				//
-				u32 head_crc = crc32c (0, m_rbuf.ptr + sizeof (u32), sizeof (struct row_v12) - sizeof (u32));
+				u32 head_crc = crc32c (0, m_rbuf.ptr + sizeof (u32), sizeof (struct row_v14) - sizeof (u32));
 				//
 				// ... и проверяем корректность заголовка
 				//

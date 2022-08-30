@@ -847,25 +847,25 @@ code
 static int
 iproto_fixup_addr(struct octopus_cfg *cfg)
 {
-	extern void out_warning(int v, char *format, ...);
-	if (cfg->primary_addr == NULL) {
-		out_warning(0, "Option 'primary_addr' can't be NULL");
-		return -1;
-	}
-#if CFG_primary_port && CFG_secondary_port
-	if (strchr(cfg->primary_addr, ':') == NULL &&
-	    strchr(cfg->primary_addr, '/') == NULL &&
-	    !cfg->primary_port)
+	extern void out_warning (int v, char *format, ...);
+	if (!cfg->primary_addr && (cfg->primary_port == 0))
 	{
-		out_warning(0, "Option 'primary_port' is not set");
+		out_warning (0, "'primary_addr' must be defined");
 		return -1;
 	}
 
-	if (net_fixup_addr(&cfg->primary_addr, cfg->primary_port) < 0)
-		out_warning(0, "Option 'primary_addr' is overridden by 'primary_port'");
+#if CFG_primary_port && CFG_secondary_port
+	if (cfg->primary_addr && (!strchr (cfg->primary_addr, ':') && !strchr (cfg->primary_addr, '/') && !cfg->primary_port))
+	{
+		out_warning (0, "Option 'primary_port' is not set");
+		return -1;
+	}
 
-	if (net_fixup_addr(&cfg->secondary_addr, cfg->secondary_port) < 0)
-		out_warning(0, "Option 'secondary_addr' is overridden by 'secondary_port'");
+	if (net_fixup_addr (&cfg->primary_addr, cfg->primary_port) < 0)
+		out_warning (0, "Option 'primary_addr' is overridden by 'primary_port'");
+
+	if (net_fixup_addr (&cfg->secondary_addr, cfg->secondary_port) < 0)
+		out_warning (0, "Option 'secondary_addr' is overridden by 'secondary_port'");
 #endif
 	return 0;
 }

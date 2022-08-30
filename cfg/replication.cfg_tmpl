@@ -33,6 +33,6 @@ peer = [
 		# wal_feeder_bin_addr/wal_feeder_bin_port, то его надо задать
 		# здесь
 		#
-		wal_feeder_port = -1
+		feeder_port = -1
 	}
 ], ro

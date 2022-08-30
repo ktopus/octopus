@@ -75,13 +75,18 @@ void run_crc_calc (u32* _crc, u32 _len, const void* _data);
 void run_crc_record (struct run_crc_log* _run_crc_log, struct run_crc_entry _entry);
 
 /**
+ * @brief Выполнить проверку заданной контрольной суммы
+ */
+void run_crc_verify (struct run_crc_log* _run_crc_log, u64 _ssn, u32 _run_crc, u32 _run_crc_mod);
+
+/**
  * @brief Выполнить проверку контрольной суммы, сохранённой в журнале по
  *        заданной истории расчёта/сверки
  *
  * @param[inout] _run_crc история расчёта/сверки контрольных сумм
- * @param[in] _buf запись о контрольной сумме их журнала
+ * @param[in] _buf запись о контрольной сумме из журнала
  */
-void run_crc_verify (struct run_crc_log* _run_crc_log, u32 _len, const void* _data);
+void run_crc_verify_by_data (struct run_crc_log* _run_crc_log, u32 _len, const void* _data);
 
 /**
  * @brief Время, прошедшее с момента последней сверки накопленной

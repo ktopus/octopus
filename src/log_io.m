@@ -684,7 +684,7 @@ sop_validate (u32 _len, const void* _data)
 		// Валидируем размер дополнительных данных
 		//
 		if (sop->data_len != tbuf_len (&sop_data))
-			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "expected aux len:%"PRIu32", got aux len:%i", sop->data_len, tbuf_len (&sop_data));
+			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "expected data len:%"PRIu32", got data len:%i", sop->data_len, tbuf_len (&sop_data));
 
 		//
 		// Проверяем версию
@@ -808,7 +808,7 @@ sop_peers (const struct shard_op* _sop)
 }
 
 size_t
-sop_peers_sz (const struct shard_op* _sop)
+sop_peers_size (const struct shard_op* _sop)
 {
 	return (void*)_sop + sop_size (_sop) - (void*)sop_peers (_sop);
 }
@@ -888,12 +888,79 @@ sop_swap_peers (struct shard_op* _sop, int _i, int _j)
 }
 
 bool
+sop_is_local_by_peers (u8 _count, const u8* _peers)
+{
+	if (_count == 0)
+		return false;
+
+	for (u8 i = 0; i < _count; ++i)
+	{
+		if (_peers[i] == cfg_hostname_id ())
+			return true;
+	}
+
+	return false;
+}
+
+bool
 sop_is_local (const struct shard_op* _sop)
 {
 	assert (_sop);
 	assert ((_sop->peers_crc != 0) && (_sop->peers_crc == cfg_peers_crc ()));
 
-	return (sop_peer_idx (_sop, cfg_hostname_id ()) > -1);
+	return sop_is_local_by_peers (sop_peers_count (_sop), sop_peers (_sop));
+}
+
+void
+write_cstring_u8 (struct tbuf* _b, const char* _s)
+{
+	int slen = _s ? (strlen (_s) + 1) : 0;
+	if ((slen + 1) > UINT8_MAX)
+		raise_fast ("can't pack string '%s' len into u16", _s);
+
+	write_u8 (_b, slen);
+	if (slen > 0)
+		tbuf_append (_b, _s, slen);
+}
+
+const char*
+read_cstring_u8 (struct tbuf* _b)
+{
+	u8 slen = read_u8 (_b);
+	if (slen == 0)
+		return NULL;
+
+	const char* s = read_bytes (_b, slen);
+	if (s[slen - 1] != '\0')
+		raise_fast ("string '%.*s' is not '\0' terminated", (int)slen, s);
+
+	return s;
+}
+
+void
+write_cstring_u16 (struct tbuf* _b, const char* _s)
+{
+	int slen = _s ? (strlen (_s) + 1) : 0;
+	if ((slen + 1) > UINT16_MAX)
+		raise_fast ("can't pack string '%s' len into u16", _s);
+
+	write_u16 (_b, slen);
+	if (slen > 0)
+		tbuf_append (_b, _s, slen);
+}
+
+const char*
+read_cstring_u16 (struct tbuf* _b)
+{
+	u16 slen = read_u16 (_b);
+	if (slen == 0)
+		return NULL;
+
+	const char* s = read_bytes (_b, slen);
+	if (s[slen - 1] != '\0')
+		raise_fast ("string '%.*s' is not '\0' terminated", (int)slen, s);
+
+	return s;
 }
 
 /**
@@ -906,6 +973,22 @@ hexdump (struct tbuf* _out, u16, struct tbuf* _data)
 	const u8* data = read_bytes (_data, len);
 
 	tbuf_printf (_out, "[%s]", buf_to_hex (len, data, NULL));
+}
+
+/**
+ * @brief Вывести значение заданного поля
+ */
+static void
+print_row_f (struct tbuf* _out, const char* _name, u64 _value)
+{
+	assert (_out);
+	assert (_name);
+
+	tbuf_append_lit (_out, _name);
+	if (_value == 0)
+		tbuf_append_lit (_out, "UN");
+	else
+		tbuf_putul (_out, _value);
 }
 
 void
@@ -933,9 +1016,8 @@ print_row (struct tbuf* _out, const struct row_v14* _row, void (*_handler) (stru
 		_handler = hexdump;
 
 	//
-	// Разделяем тип тэга и тэг
+	// Отделяем тип тэга
 	//
-	u16 tag      = _row->tag&TAG_MASK;
 	u16 tag_type = _row->tag&TAG_TYPE_MASK;
 
 	//
@@ -944,19 +1026,36 @@ print_row (struct tbuf* _out, const struct row_v14* _row, void (*_handler) (stru
 	struct tbuf row_data = TBUF (_row->data, _row->len, NULL);
 
 	//
-	// Если тип записи - TAG_WLOG и это не @a shard_vote, то в начале блока
-	// данных записи содержатся дополнительные поля @a (u64)prev_term и
-	// @a (u64)term
-	//
-	// Вне зависимости от того, печатается заголовок или нет их надо убрать
-	// из блока данных
+	// Читаем из начала блока дополнительные поля @a (u64)prev_term и
+	// @a (u64)term. Вне зависимости от того, печатается заголовок или
+	// нет их надо убрать из блока данных
 	//
 	u64 prev_term = 0;
 	u64 term      = 0;
-	if ((tag_type == TAG_WLOG) && (tag != shard_vote) && (tag != shard_commit))
+	//
+	// Поля @a prev_term и @a term могут содержаться только в записях
+	// журнала
+	//
+	if (tag_type == TAG_WLOG)
 	{
-		prev_term = read_u64 (&row_data);
-		term      = read_u64 (&row_data);
+		switch (_row->tag)
+		{
+			//
+			// Записи, которые не содержат @a prev_term и @a term даже если
+			// сохранены в журнале
+			//
+			case shard_create|TAG_WLOG:
+			case shard_final|TAG_WLOG:
+			case snap_data|TAG_WLOG:
+			case shard_vote|TAG_WLOG:
+			case shard_commit|TAG_WLOG:
+				break;
+
+			default:
+				prev_term = read_u64 (&row_data);
+				term      = read_u64 (&row_data);
+				break;
+		}
 	}
 
 	//
@@ -964,32 +1063,18 @@ print_row (struct tbuf* _out, const struct row_v14* _row, void (*_handler) (stru
 	//
 	if (print_header == 1)
 	{
-		tbuf_append_lit (_out, "lsn:");
-		tbuf_putul      (_out, _row->lsn);
-
-		tbuf_append_lit (_out, " scn:");
-		tbuf_putul      (_out, _row->scn);
-
-		tbuf_append_lit (_out, " ssn:");
-		tbuf_putul      (_out, _row->ssn);
+		print_row_f (_out, "lsn:", _row->lsn);
+		print_row_f (_out, " scn:", _row->scn);
+		print_row_f (_out, " ssn:", _row->ssn);
 
 		tbuf_append_lit (_out, " shard:");
 		if (_row->shard_id == SHARD_ID_UNDEFINED)
-			tbuf_append_lit (_out, "UNDEFINED");
+			tbuf_append_lit (_out, "UN");
 		else
 			tbuf_putu (_out, _row->shard_id);
 
-		//
-		// Поля @a prev_term и @ term относим к заголовку
-		//
-		if ((tag_type == TAG_WLOG) && (tag != shard_vote) && (tag != shard_commit))
-		{
-			tbuf_append_lit (_out, " prev_term:");
-			tbuf_putul      (_out, prev_term);
-
-			tbuf_append_lit (_out, " term:");
-			tbuf_putul      (_out, term);
-		}
+		print_row_f (_out, " prev_term:", prev_term);
+		print_row_f (_out, " term:", term);
 
 		tbuf_append_lit (_out, " tm:");
 		tbuf_putl       (_out, _row->tm);
@@ -1017,9 +1102,9 @@ print_row (struct tbuf* _out, const struct row_v14* _row, void (*_handler) (stru
 	// Выводим содержимое записи в системном журнале в зависимости
 	// от тэга
 	//
-	switch (tag)
+	switch (_row->tag)
 	{
-		case snap_initial:
+		case snap_initial|TAG_SNAP:
 			if (tbuf_len (&row_data) == sizeof (u8))
 				tbuf_printf (_out, "ver:%"PRIu8, read_u8 (&row_data));
 			else
@@ -1027,32 +1112,24 @@ print_row (struct tbuf* _out, const struct row_v14* _row, void (*_handler) (stru
 
 			break;
 
-		case snap_final:
-			if (tbuf_len (&row_data) == 4)
-				tbuf_printf (_out, "%.*s", (int)3, (const char*)read_bytes (&row_data, 4));
-			else
-				tbuf_printf (_out, "unknow format");
-			break;
-
-		case run_crc:
-		{
+		case run_crc|TAG_WLOG:
 			if (tbuf_len (&row_data) == (sizeof (u64) + 2*sizeof (u32)))
 			{
 				u64 ssn = read_u64 (&row_data);
 				u32 log = read_u32 (&row_data);
-				(void)read_u32 (&row_data); /* игнорируем run_crc_mod */
+				u32 mod = read_u32 (&row_data);
 
-				tbuf_printf (_out, "ssn:%"PRIu64" run_crc:0x%08"PRIx32, ssn, log);
+				tbuf_printf (_out, "ssn:%"PRIu64" run_crc:0x%08"PRIx32" run_crc_mod:0x%08"PRIx32, ssn, log, mod);
 			}
 			else
 			{
 				tbuf_append_lit (_out, "ssn:!!!INVALID!!! run_crc:!!!INVALID!!!");
 			}
 			break;
-		}
 
-		case shard_alter:
-		case shard_create:
+		case shard_create|TAG_SNAP:
+		case shard_create|TAG_WLOG:
+		case shard_alter|TAG_WLOG:
 		{
 			struct shard_op* sop = sop_validate (tbuf_len (&row_data), row_data.ptr);
 			if (!sop)
@@ -1084,9 +1161,10 @@ print_row (struct tbuf* _out, const struct row_v14* _row, void (*_handler) (stru
 						tbuf_printf (_out, " mode:UNKNOWN(%"PRIu8")", sop->mode);
 						break;
 				}
-				tbuf_printf (_out, " scn:%"PRIu64, sop->scn);
-				tbuf_printf (_out, " prev_term:%"PRIu64, sop->prev_term);
-				tbuf_printf (_out, " term:%"PRIu64, sop->term);
+
+				print_row_f (_out, " scn:", sop->scn);
+				print_row_f (_out, " prev_term:", sop->prev_term);
+				print_row_f (_out, " term:", sop->term);
 				tbuf_printf (_out, " run_crc:0x%08"PRIx32, sop->run_crc);
 				tbuf_printf (_out, " peers_crc:0x%08"PRIx32"%s", sop->peers_crc,
 							 ((sop->peers_crc != 0) && (sop->peers_crc != cfg_peers_crc ())  ? " (!!!INVALID!!!)" : ""));
@@ -1099,7 +1177,7 @@ print_row (struct tbuf* _out, const struct row_v14* _row, void (*_handler) (stru
 				//
 				// Модуль
 				//
-				tbuf_printf (_out, " module:%s", (const char*)read_bytes (&sop_data, read_u8 (&sop_data)));
+				tbuf_printf (_out, " module:%s", read_cstring_u8 (&sop_data));
 
 				//
 				// Список инстансов
@@ -1107,7 +1185,7 @@ print_row (struct tbuf* _out, const struct row_v14* _row, void (*_handler) (stru
 				u8 peers_count = read_u8 (&sop_data);
 				for (u8 i = 0; i < peers_count; ++i)
 				{
-					const char* peer = (sop->peers_crc == 0) ? read_bytes (&sop_data, read_u8 (&sop_data)) :  cfg_peer_name (read_u8 (&sop_data));
+					const char* peer = (sop->peers_crc == 0) ? read_cstring_u8 (&sop_data) :  cfg_peer_name (read_u8 (&sop_data));
 
 					if (i == 0)
 						tbuf_printf (_out, " lead:%s", peer ? peer : "!!!INVALID!!!");
@@ -1119,31 +1197,29 @@ print_row (struct tbuf* _out, const struct row_v14* _row, void (*_handler) (stru
 			break;
 		}
 
-		case shard_final:
-		case nop:
+		case snap_data|TAG_WLOG:
+			tbuf_append_lit (_out, "[");
+			_handler (_out, read_u16 (&row_data), &row_data);
+			tbuf_append_lit (_out, "]");
+			break;
+
+		case shard_vote|TAG_WLOG:
+			tbuf_printf (_out, "term:%"PRIu64", peer:%s, vote:%s", read_u64 (&row_data), read_cstring_u8 (&row_data), read_cstring_u8 (&row_data));
+			break;
+
+		case shard_commit|TAG_WLOG:
+			tbuf_printf (_out, "scn:%"PRIu64, read_u64 (&row_data));
+			break;
+
+		case snap_final|TAG_SNAP:
+		case shard_final|TAG_SNAP:
+		case shard_final|TAG_WLOG:
+		case nop|TAG_WLOG:
 			hexdump (_out, _row->tag, &row_data);
 			break;
 
-		case shard_vote:
-		{
-			u64 term   = read_u64 (&row_data);
-			const char* peer = read_bytes (&row_data, read_u8 (&row_data));
-			const char* vote = read_bytes (&row_data, read_u8 (&row_data));
-
-			tbuf_printf (_out, "term:%"PRIu64", peer:%s, vote:%s", term, peer, vote);
-			break;
-		}
-
-		case shard_commit:
-		{
-			const char* peer = read_bytes (&row_data, read_u8 (&row_data));
-
-			tbuf_printf (_out, "peer:%s", peer);
-			break;
-		}
-
 		//
-		// Тэги snap_data, wlog_data, tlv и tag >= user_tag обрабатываются здесь,
+		// Тэги snap_data|TAG_SNAP, wlog_data, tlv и tag >= user_tag обрабатываются здесь,
 		// так как только модуль знает, что там находится
 		//
 		default:
@@ -1373,34 +1449,34 @@ peer_addr (const char* _name, enum port_type _ptype)
 			//
 			// Если порт feeder'а для конкретного инстанса явно задан в конфигурации
 			//
-			if (c->wal_feeder_port > 0)
+			if (c->feeder_port > 0)
 			{
 				//
 				// Проверяем, что он не совпадает с портом для выполнения
 				// iproto-запросов
 				//
-				in_port_t wal_feeder_port = htons (c->wal_feeder_port);
-				if (sin.sin_port == wal_feeder_port)
-					panic ("%s: can't connect to feeder on iproto port %"PRIi32, __func__, c->wal_feeder_port);
+				in_port_t feeder_port = htons ((u16)c->feeder_port);
+				if (sin.sin_port == feeder_port)
+					panic ("%s: can't connect to feeder on iproto port %"PRIi32, __func__, c->feeder_port);
 
 				//
 				// Подменяем порт
 				//
-				sin.sin_port = wal_feeder_port;
+				sin.sin_port = feeder_port;
 				return &sin;
 			}
 
 			//
 			// Адрес, на котором забинден наш собственный feeder
 			//
-			const struct sockaddr_in* wal_feeder = feeder_bind_addr ();
+			const struct sockaddr_in* feeder = feeder_bind_addr ();
 			//
 			// Если он не отключён, то пытаемся подменить порт, с которым будем соединяться
 			// сами
 			//
-			if (wal_feeder)
+			if (feeder)
 			{
-				sin.sin_port = wal_feeder->sin_port;
+				sin.sin_port = feeder->sin_port;
 				return &sin;
 			}
 
