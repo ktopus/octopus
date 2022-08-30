@@ -368,34 +368,34 @@ struct log_entry
 /**
  * @brief Общая реализация перехвата исключений и их обработки
  */
-#define CATCH_SAY_AND_RELEASE_ERROR(_self, __flags) \
+#define CATCH_SAY_AND_RELEASE_ERROR(__self, __flags) \
 	@catch (IProtoError* e) \
 	{ \
-		Raft* __self  = (_self); \
-		u16   __flags = (_flags); \
+		Raft* _0_self  = (__self); \
+		u16   _0_flags = (__flags); \
 		\
 		say_error ("%s: sop invalid with reason[%"PRIu32": %s]: '%s'", __func__, e->code, errcode_desc (e->code), [e reason]); \
-		raft_apply (__self, __flags, 0, shard_state|TAG_SYS, sizeof (SHARD_STATE_INVALID), &SHARD_STATE_INVALID); \
+		raft_apply (_0_self, _0_flags, 0, shard_state|TAG_SYS, sizeof (SHARD_STATE_INVALID), &SHARD_STATE_INVALID); \
 		[e release]; \
 		return; \
 	} \
 	@catch (Error* e) \
 	{ \
-		Raft* __self  = (_self); \
-		u16   __flags = (_flags); \
+		Raft* _0_self  = (__self); \
+		u16   _0_flags = (__flags); \
 		\
 		say_error ("%s: sop invalid with reason: '%s'", __func__, [e reason]); \
-		raft_apply (__self, __flags, 0, shard_state|TAG_SYS, sizeof (SHARD_STATE_INVALID), &SHARD_STATE_INVALID); \
+		raft_apply (_0_self, _0_flags, 0, shard_state|TAG_SYS, sizeof (SHARD_STATE_INVALID), &SHARD_STATE_INVALID); \
 		[e release]; \
 		return; \
 	} \
 	@catch (id e) \
 	{ \
-		Raft* __self  = (_self); \
-		u16   __flags = (_flags); \
+		Raft* _0_self  = (__self); \
+		u16   _0_flags = (__flags); \
 		\
 		say_error ("%s: %s", __func__, "unknown error"); \
-		raft_apply (__self, __flags, 0, shard_state|TAG_SYS, sizeof (SHARD_STATE_INVALID), &SHARD_STATE_INVALID); \
+		raft_apply (_0_self, _0_flags, 0, shard_state|TAG_SYS, sizeof (SHARD_STATE_INVALID), &SHARD_STATE_INVALID); \
 		[e free]; \
 		return; \
 	} \

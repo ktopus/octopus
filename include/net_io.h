@@ -54,7 +54,7 @@ struct netmsg_pool_ctx {
 struct netmsg_head {
 	struct netmsg_tailq q;
 	struct netmsg_pool_ctx *ctx;
-	ssize_t bytes;
+	size_t bytes;
 	struct iovec *last_used_iov; /* cache for iovec joining */
 };
 
@@ -104,7 +104,13 @@ void netmsg_pool_ctx_gc (struct netmsg_pool_ctx* _ctx);
 void netmsg_head_init(struct netmsg_head *h, struct netmsg_pool_ctx *ctx);
 void netmsg_head_dealloc(struct netmsg_head *h);
 
-struct netmsg *netmsg_concat(struct netmsg_head *dst, struct netmsg_head *src);
+/**
+ * @brief Перенести весь контент из @a _src в @a _dst
+ *
+ * После данной операции @a _src будет полностью очищен.
+ */
+struct netmsg* netmsg_concat (struct netmsg_head* _dst, struct netmsg_head* _src);
+
 void netmsg_rewind(struct netmsg_head *h, const struct netmsg_mark *mark);
 void netmsg_getmark (struct netmsg_head* _o, struct netmsg_mark* _mark);
 void netmsg_reset(struct netmsg_head *h);

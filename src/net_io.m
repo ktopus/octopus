@@ -249,15 +249,26 @@ netmsg_reset(struct netmsg_head *h)
 		netmsg_dealloc(&h->q, m);
 }
 
-struct netmsg *
-netmsg_concat(struct netmsg_head *dst, struct netmsg_head *src)
+struct netmsg*
+netmsg_concat (struct netmsg_head* _dst, struct netmsg_head* _src)
 {
-	assert(dst->ctx == src->ctx);
-	TAILQ_CONCAT(&dst->q, &src->q, link);
-	dst->bytes += src->bytes;
-	src->bytes = 0;
-	TAILQ_INIT(&src->q);
-	return TAILQ_FIRST(&dst->q);
+	//
+	// Контекст памяти должен быть один и тот же
+	//
+	assert (_dst->ctx == _src->ctx);
+
+	//
+	// Собственно перенос всех данных
+	//
+	TAILQ_CONCAT (&_dst->q, &_src->q, link);
+
+	//
+	// Корректируем объёмы данных
+	//
+	_dst->bytes += _src->bytes;
+	_src->bytes = 0;
+
+	return TAILQ_FIRST (&_dst->q);
 }
 
 void

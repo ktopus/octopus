@@ -130,7 +130,7 @@ iproto_worker (va_list _ap)
 		memcpy (&warg, yield (), sizeof (warg));
 
 		//
-		// Копируруем себе в пул нити полученный запрос
+		// Копируем себе в пул нити полученный запрос
 		//
 		size_t req_size = sizeof (struct iproto) + warg.r->data_len;
 		warg.r = memcpy (palloc (fiber->pool, req_size), warg.r, req_size);

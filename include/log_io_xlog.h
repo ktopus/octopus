@@ -552,22 +552,22 @@ static inline struct row_v14* _row_v14 (const struct tbuf* _tbuf)
 /**
  * @brief Проверка соответствия строки общим требованиям
  */
-#define assert_row(_r) \
+#define assert_row(__r) \
 	{ \
-		const struct row_v14* __r = (_r); \
+		const struct row_v14* _0_r = (__r); \
 		\
-		assert (__r); \
-		assert ((__r->shard_id < MAX_SHARDS) || (((__r->tag == (snap_initial|TAG_SNAP)) || \
-												  (__r->tag == (snap_final|TAG_SNAP)) || \
-												  (__r->tag == (wlog_cut|TAG_SYS))) && \
-												 (__r->shard_id == SHARD_ID_UNDEFINED))); \
-		assert ((__r->ssn > 0) || (__r->tag == (shard_create|TAG_WLOG)) || \
-								  (((__r->tag == (shard_vote|TAG_WLOG)) || \
-									(__r->tag == (shard_commit|TAG_WLOG)) || \
-									(__r->tag == (snap_data|TAG_WLOG)) || \
-									(__r->tag == (shard_final|TAG_WLOG)) || \
-									((_r->tag&TAG_TYPE_MASK) == TAG_SYS)) && \
-								   (_r->ssn == 0))); \
+		assert (_0_r); \
+		assert ((_0_r->shard_id < MAX_SHARDS) || (((_0_r->tag == (snap_initial|TAG_SNAP)) || \
+												   (_0_r->tag == (snap_final|TAG_SNAP)) || \
+												   (_0_r->tag == (wlog_cut|TAG_SYS))) && \
+												  (_0_r->shard_id == SHARD_ID_UNDEFINED))); \
+		assert ((_0_r->ssn > 0) || (_0_r->tag == (shard_create|TAG_WLOG)) || \
+								  (((_0_r->tag == (shard_vote|TAG_WLOG)) || \
+									(_0_r->tag == (shard_commit|TAG_WLOG)) || \
+									(_0_r->tag == (snap_data|TAG_WLOG)) || \
+									(_0_r->tag == (shard_final|TAG_WLOG)) || \
+									((_0_r->tag&TAG_TYPE_MASK) == TAG_SYS)) && \
+								   (_0_r->ssn == 0))); \
 	}
 
 /**
