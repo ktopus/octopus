@@ -19,9 +19,10 @@ dist-clean += mod/memcached/memcached-parse.m
 dist += mod/memcached/memcached-parse.m
 endif
 
+cfg_tmpl += cfg/iproto.cfg_tmpl
+cfg_tmpl += cfg/admin.cfg_tmpl
 cfg_tmpl += cfg/log_io.cfg_tmpl
 cfg_tmpl += cfg/replication.cfg_tmpl
-cfg_tmpl += cfg/admin.cfg_tmpl
 cfg_tmpl += mod/memcached/memcached-cfg.cfg_tmpl
 
 test: test_memcached $(binary)

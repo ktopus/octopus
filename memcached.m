@@ -706,23 +706,16 @@ memcached_keysread (struct tbuf* _b)
 {
 	assert (_b);
 
+	//
+	// Начало списка ключей
+	//
 	const u8* keys = _b->ptr;
-	for (;;)
-	{
-		//
-		// Читаем размер ключа
-		//
-		u16 klen = read_u16 (_b);
-		if (klen == 0)
-			break;
 
-		//
-		// Читаем и проверяем ключ
-		//
-		const char* key = read_bytes (_b, klen);
-		if (key[klen - 1] != '\0')
-			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "%s: key:'%.*s' is not '\\0' terminated", __func__, (int)klen - 1, key);
-	}
+	//
+	// Проверяем список ключей и проматываем буфер
+	//
+	while (read_cstring_u16 (_b))
+		;
 
 	return keys;
 }
@@ -1888,7 +1881,6 @@ memcached_expire (va_list _ap)
 		// assert, а не сообщение об ошибке
 		//
 		assert (self == memcached_getSelfByID ([[self shard] id]));
-		say_debug ("%s, expire loop", __func__);
 
 		//
 		// Если мы обошли весь индекс, то снова начинаем с начала
@@ -2028,6 +2020,7 @@ apply:(u16)_tag len:(u32)_len data:(const void*)_data
 			case mc_flush_all|TAG_WLOG:
 				if (_len != sizeof (ev_tstamp))
 					iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "%s: FLUSH_ALL argument is not ev_tstamp");
+				say_debug ("%s: FLUSH ALL at:%f", __func__, *(ev_tstamp*)_data);
 				fiber_create ("memcached/exptime_reset", memcached_exptime_reset, self, *(ev_tstamp*)_data);
 				break;
 
@@ -2147,7 +2140,7 @@ memcached_set_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	@try
 	{
 		struct tbuf req = TBUF (_req->data, _req->data_len, NULL);
-		const char* key = read_bytes (&req, read_u16 (&req));
+		const char* key = read_cstring_u16 (&req);
 		u32 flags   = read_u32 (&req);
 		u32 exptime = read_u32 (&req);
 
@@ -2271,7 +2264,7 @@ memcached_add_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	@try
 	{
 		struct tbuf req = TBUF (_req->data, _req->data_len, NULL);
-		const char* key = read_bytes (&req, read_u16 (&req));
+		const char* key = read_cstring_u16 (&req);
 		u32 flags   = read_u32 (&req);
 		u32 exptime = read_u32 (&req);
 
@@ -2395,7 +2388,7 @@ memcached_replace_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	@try
 	{
 		struct tbuf req = TBUF (_req->data, _req->data_len, NULL);
-		const char* key = read_bytes (&req, read_u16 (&req));
+		const char* key = read_cstring_u16 (&req);
 		u32 flags   = read_u32 (&req);
 		u32 exptime = read_u32 (&req);
 
@@ -2520,7 +2513,7 @@ memcached_cas_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	@try
 	{
 		struct tbuf req = TBUF (_req->data, _req->data_len, NULL);
-		const char* key = read_bytes (&req, read_u16 (&req));
+		const char* key = read_cstring_u16 (&req);
 		u32 flags   = read_u32 (&req);
 		u32 exptime = read_u32 (&req);
 		u64 version = read_u64 (&req);
@@ -2647,7 +2640,7 @@ memcached_append_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	@try
 	{
 		struct tbuf req = TBUF (_req->data, _req->data_len, NULL);
-		const char* key = read_bytes (&req, read_u16 (&req));
+		const char* key = read_cstring_u16 (&req);
 		u32 flags   = read_u32 (&req);
 		u32 exptime = read_u32 (&req);
 		i8  back    = read_i8  (&req);
@@ -2774,7 +2767,7 @@ memcached_inc_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	@try
 	{
 		struct tbuf req = TBUF (_req->data, _req->data_len, NULL);
-		const char* key = read_bytes (&req, read_u16 (&req));
+		const char* key = read_cstring_u16 (&req);
 		i8  sign  = read_i8  (&req);
 		u64 value = read_u32 (&req);
 
@@ -2894,7 +2887,7 @@ memcached_touch_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	@try
 	{
 		struct tbuf req = TBUF (_req->data, _req->data_len, NULL);
-		const char* key = read_bytes (&req, read_u16 (&req));
+		const char* key = read_cstring_u16 (&req);
 		u32 exptime = read_u32 (&req);
 
 		memcached_touch_do (_req->shard_id, key, exptime, false, _wbuf);
@@ -3011,7 +3004,7 @@ memcached_del_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	@try
 	{
 		struct tbuf req = TBUF (_req->data, _req->data_len, NULL);
-		const char* key = read_bytes (&req, read_u16 (&req));
+		const char* key = read_cstring_u16 (&req);
 
 		memcached_del_do (_req->shard_id, key, false, _wbuf);
 	}
