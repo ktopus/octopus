@@ -227,12 +227,11 @@ recvfd (int _sock, int* _fd, struct iovec* _iov, int _iovlen)
 	// Ожидаем сообщение и распаковываем его
 	//
 	ssize_t r;
-	while ((r = recvmsg (_sock, &msg, 0)) < 0)
+	while ((r = recvmsg (_sock, &msg, 0)) <= 0)
 	{
 		if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)
 			continue;
 
-		say_syserror ("recvmsg");
 		return -1;
 	}
 
@@ -360,20 +359,17 @@ fork_spawner ()
 		ssize_t len = recvfd (fsock, &fd, iov, nelem (iov));
 
 		//
-		// Проверяем корректность получения запроса
+		// Проверяем ошибки получения запроса и взаимодействия с родительским
+		// процессом
 		//
 		if ((len == 0) || (len < 0) || (len == (sizeof (request) + sizeof (buf))))
 		{
 			//
-			// FIXME: что-то непонятное - man 2 kill первый параметр - это pid, второй - сигнал,
-			//        если pid - 0, то сигнал посылается всем процессам, за исключением системных,
-			//        входящих в группу процесса - отправителя. С другой стороны отправка сигнала
-			//        0 процессу с заданным pid на самом деле просто проверяет возможность отправки
-			//        сигналов этому процессу, то есть здесь это может быть просто проверка наличия
-			//        данного процесса и прав доступа к нему
+			// Если возникла ошибка чтения данных от родительского процесса и при
+			// этом он
 			//
-			if ((len < 0) && (kill (0, master_pid) != -1))
-				say_syserror ("recvmsg");
+			if (len < 0)
+				say_info ("%s: parent process gone, exiting", __func__);
 
 			//
 			// Если количество полученных данных в точности равно суммарному
@@ -381,7 +377,7 @@ fork_spawner ()
 			// переполнения
 			//
 			if (len == (sizeof (request) + sizeof (buf)))
-				say_error("spawner: request buffer overflow");
+				say_error ("%s: request buffer overflow, exiting", __func__);
 
 			_exit (0);
 		}
@@ -548,7 +544,7 @@ spawn_child (const char* _name, int (*_h) (int, int, void*, int), int _fd, const
 	}
 
 	//
-	// Буфера для получения ответа от процесса шаблона
+	// Буфер для получения ответа от процесса шаблона
 	//
 	// Дескриптор файла для обмена данными с процессом, порождённым процессом-шаблоном
 	//
