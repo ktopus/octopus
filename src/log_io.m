@@ -458,7 +458,7 @@ control_row (u16 _sid, u16 _tag, u32 _len, const void *_data, struct palloc_pool
 	if (_len > 0)
 		memcpy (r->data, _data, _len);
 
-	r->data_crc   = crc32c (0, r->data, _len);
+	r->data_crc = crc32c (0, r->data, _len);
 	r->head_crc = crc32c (0, (unsigned char*)r + sizeof (r->head_crc), sizeof (*r) - sizeof (r->head_crc));
 
 	return r;
@@ -1405,7 +1405,7 @@ peer_addr (const char* _name, enum port_type _ptype)
 	//
 	if (strcmp (_name, "[[cfg.wal_feeder_addr]]") == 0)
 	{
-		assert (_ptype == PORT_WAL_FEEDER);
+		assert (_ptype == PORT_FEEDER);
 
 		//
 		// Адрес не обязательно должен быть задан, в этом случае данный инстанс
@@ -1444,7 +1444,7 @@ peer_addr (const char* _name, enum port_type _ptype)
 		//
 		// Если задано соединение с feeder'ом
 		//
-		if (_ptype == PORT_WAL_FEEDER)
+		if (_ptype == PORT_FEEDER)
 		{
 			//
 			// Если порт feeder'а для конкретного инстанса явно задан в конфигурации

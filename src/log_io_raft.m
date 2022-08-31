@@ -42,9 +42,9 @@
  * @brief Коды сообщений @a iproto для реализации алгоритма RAFT
  */
 #define RAFT_CODE(_)       \
-	_(RAFT_REQUEST_VOTE,   0xffa1) \
-	_(RAFT_REQUEST_APPEND, 0xffa2) \
-	_(RAFT_REQUEST_PULL,   0xffa3)
+	_(RAFT_REQ_VOTE,   0xffa1) \
+	_(RAFT_REQ_APPEND, 0xffa2) \
+	_(RAFT_REQ_PULL,   0xffa3)
 
 enum raft_msg_code ENUM_INITIALIZER(RAFT_CODE);
 
@@ -493,7 +493,7 @@ raft_msg_vote_init (Raft* _self, struct raft_msg_vote* _msg)
 	//
 	// Инициализация заголовка @a iproto
 	//
-	_msg->header_iproto.msg_code = RAFT_REQUEST_VOTE;
+	_msg->header_iproto.msg_code = RAFT_REQ_VOTE;
 	_msg->header_iproto.shard_id = _self->m_id;
 	_msg->header_iproto.data_len = sizeof (*_msg) - sizeof (_msg->header_iproto);
 
@@ -536,7 +536,7 @@ raft_msg_append_init (Raft* _self, const struct log_entry* _le, struct raft_msg_
 	// сообщения будет скорректирован при отправке с учётом дополнительных
 	// данных
 	//
-	_msg->header_iproto.msg_code = RAFT_REQUEST_APPEND;
+	_msg->header_iproto.msg_code = RAFT_REQ_APPEND;
 	_msg->header_iproto.shard_id = _self->m_id;
 	_msg->header_iproto.data_len = sizeof (*_msg) - sizeof (_msg->header_iproto);
 
@@ -576,7 +576,7 @@ raft_msg_pull_init (Raft* _self, struct raft_msg_pull* _msg)
 	//
 	// Инициализация заголовка @a iproto
 	//
-	_msg->header_iproto.msg_code = RAFT_REQUEST_PULL;
+	_msg->header_iproto.msg_code = RAFT_REQ_PULL;
 	_msg->header_iproto.shard_id = _self->m_id;
 	_msg->header_iproto.data_len = sizeof (*_msg) - sizeof (_msg->header_iproto);
 
@@ -1505,7 +1505,7 @@ raft_as_follower (Raft* _self, u64 _term)
 		//
 		// Соединение с feeder'ом лидера
 		//
-		const struct sockaddr_in* wal_feeder = peer_addr (cfg_peer_name (_self->m_peers[0]), PORT_WAL_FEEDER);
+		const struct sockaddr_in* wal_feeder = peer_addr (cfg_peer_name (_self->m_peers[0]), PORT_FEEDER);
 		assert (wal_feeder);
 
 		//
@@ -3207,7 +3207,7 @@ raft_wait_for_quorum (Raft* _self, struct iproto_mbox* _mbox, u8 _quorum, u8 _to
 		// Если запрос был на добавление новой записи и от фолловера был получен
 		// ответ о необходимости отправить предыдущую запись из лога
 		//
-		if ((reply->header_iproto.msg_code == RAFT_REQUEST_APPEND) && (reply->result == 0))
+		if ((reply->header_iproto.msg_code == RAFT_REQ_APPEND) && (reply->result == 0))
 		{
 			//
 			// Если конфигурации лидера и фолловера не совпадают (их совпадение необходимо
@@ -3760,7 +3760,7 @@ raft_load_from (va_list _ap)
 		//
 		// Параметры соединения с feeder'ом инстанса
 		//
-		const struct sockaddr_in* wal_feeder = peer_addr (cfg_peer_name (peer), PORT_WAL_FEEDER);
+		const struct sockaddr_in* wal_feeder = peer_addr (cfg_peer_name (peer), PORT_FEEDER);
 		if (!wal_feeder)
 		{
 			say_error ("%s: can't resolve peer with id %"PRIu8" and name '%s'", __func__,
@@ -5314,7 +5314,31 @@ snapshot:(XLog*)_snap ssn:(u64)_ssn;
 -(void)
 info:(struct tbuf*)_buf
 {
-	tbuf_printf (_buf, "SCN:%"PRIu64", MODE:%s, MODULE:%s", m_commited ? m_commited->ssn : 0,
+	u64 scn = 0;
+	u64 ssn = 0;
+	//
+	// Если шард уже инициализирован
+	//
+	if (m_commited)
+	{
+		//
+		// Выдаём @a ssn для последней сохранённой записи, так как
+		// именно на него надо ориентироваться при выборе инстанса
+		// при принудительном переключении лидера
+		//
+		struct log_entry* le = NULL;
+		TAILQ_FOREACH_REVERSE (le, &m_log, log_tailq, link)
+		{
+			if ((le->flags&LOG_ENTRY_FLAG_PERSIST) != 0)
+				break;
+		}
+
+		assert (le);
+		scn = m_commited->ssn;
+		ssn = le->ssn;
+	}
+
+	tbuf_printf (_buf, "SCN:%"PRIu64", SSN:%"PRIu64", MODE:%s, MODULE:%s", scn, ssn,
 				 (m_mode == SHARD_MODE_RAFT) ? "RAFT" : "POR", m_executor ? [m_executor module] : "undefined");
 
 	tbuf_printf (_buf, ", PEERS:[");
@@ -5417,9 +5441,9 @@ raft_services (struct iproto_service* _s)
 	// На случай реализации горячей смены режима работы octopus с local/remote
 	// hot standby на *NORMAL всегда запускаем данные методы
 	//
-	service_register_iproto (_s, RAFT_REQUEST_VOTE  , raft_vote_cb  , IPROTO_LOCAL);
-	service_register_iproto (_s, RAFT_REQUEST_APPEND, raft_append_cb, IPROTO_LOCAL);
-	service_register_iproto (_s, RAFT_REQUEST_PULL  , raft_pull_cb  , IPROTO_LOCAL);
+	service_register_iproto (_s, RAFT_REQ_VOTE  , raft_vote_cb  , IPROTO_LOCAL);
+	service_register_iproto (_s, RAFT_REQ_APPEND, raft_append_cb, IPROTO_LOCAL);
+	service_register_iproto (_s, RAFT_REQ_PULL  , raft_pull_cb  , IPROTO_LOCAL);
 }
 
 register_source ()

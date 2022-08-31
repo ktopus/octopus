@@ -2420,9 +2420,9 @@ rcvr_run_final (va_list _ap)
 	// однозначно показывает, что мы являемся полной копией и не можем сами
 	// становится лидером ни одного шарда
 	//
-	else if (peer_addr ("[[cfg.wal_feeder_addr]]", PORT_WAL_FEEDER))
+	else if (peer_addr ("[[cfg.wal_feeder_addr]]", PORT_FEEDER))
 	{
-		const struct sockaddr_in* wal_feeder = peer_addr ("[[cfg.wal_feeder_addr]]", PORT_WAL_FEEDER);
+		const struct sockaddr_in* wal_feeder = peer_addr ("[[cfg.wal_feeder_addr]]", PORT_FEEDER);
 
 		//
 		// Захватываем каталоги для записи
