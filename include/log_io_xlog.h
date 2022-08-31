@@ -117,11 +117,16 @@ enum row_tag {
 	run_crc,
 
 	/**
-	 * @brief "Пустая" команда, записываемая в журнал, которая позволяет проверить
-	 *        связь реплики с мастером а так же принудительно увеличить @a scn шардов
-	 *        и @a lsn журналов на всех инстансах, на которых они расположены
+	 * @brief "Пустая" команда, записываемая в журнал
 	 *
-	 * Увеличение @a scn и @a lsn нужно для нормального сброса снапшота.
+	 * Данная команда, сохраняемая в журнале, решает следующие задачи:
+	 *     * автоматическое подтверждение доступности лидера в режиме RAFT (при
+	 *       записи в журнал в автоматическом режиме при отсутствии активности
+	 *       шарда);
+	 *     * увеличение @a lsn журнала, для того, чтобы гарантировать сброс
+	 *       снапшота;
+	 *     * гарантия увеличения @a scn всех шардов инстанса после выполнения
+	 *       команд wlog_scn/wlog_cut.
 	 */
 	nop,
 
@@ -557,17 +562,21 @@ static inline struct row_v14* _row_v14 (const struct tbuf* _tbuf)
 		const struct row_v14* _0_r = (__r); \
 		\
 		assert (_0_r); \
-		assert ((_0_r->shard_id < MAX_SHARDS) || (((_0_r->tag == (snap_initial|TAG_SNAP)) || \
-												   (_0_r->tag == (snap_final|TAG_SNAP)) || \
-												   (_0_r->tag == (wlog_cut|TAG_SYS))) && \
-												  (_0_r->shard_id == SHARD_ID_UNDEFINED))); \
-		assert ((_0_r->ssn > 0) || (_0_r->tag == (shard_create|TAG_WLOG)) || \
-								  (((_0_r->tag == (shard_vote|TAG_WLOG)) || \
-									(_0_r->tag == (shard_commit|TAG_WLOG)) || \
-									(_0_r->tag == (snap_data|TAG_WLOG)) || \
-									(_0_r->tag == (shard_final|TAG_WLOG)) || \
-									((_0_r->tag&TAG_TYPE_MASK) == TAG_SYS)) && \
-								   (_0_r->ssn == 0))); \
+		\
+		assert ((_0_r->shard_id < MAX_SHARDS) || (_0_r->shard_id == SHARD_ID_UNDEFINED)); \
+		\
+		assert (((_0_r->tag == (snap_initial|TAG_SNAP)) && (_0_r->shard_id == SHARD_ID_UNDEFINED)) || (_0_r->tag != (snap_initial|TAG_SNAP))); \
+		assert (((_0_r->tag == (snap_final|TAG_SNAP  )) && (_0_r->shard_id == SHARD_ID_UNDEFINED)) || (_0_r->tag != (snap_final|TAG_SNAP  ))); \
+		assert (((_0_r->tag == (wlog_cut|TAG_SYS     )) && (_0_r->shard_id == SHARD_ID_UNDEFINED)) || (_0_r->tag != (wlog_cut|TAG_SYS     ))); \
+		\
+		assert (((_0_r->tag == (shard_vote|TAG_WLOG  )) && (_0_r->ssn == 0)) || (_0_r->tag != (shard_vote|TAG_WLOG  ))); \
+		assert (((_0_r->tag == (shard_commit|TAG_WLOG)) && (_0_r->ssn == 0)) || (_0_r->tag != (shard_commit|TAG_WLOG))); \
+		assert (((_0_r->tag == (snap_data|TAG_WLOG   )) && (_0_r->ssn == 0)) || (_0_r->tag != (snap_data|TAG_WLOG   ))); \
+		assert (((_0_r->tag == (shard_final|TAG_WLOG )) && (_0_r->ssn == 0)) || (_0_r->tag != (shard_final|TAG_WLOG ))); \
+		\
+		assert (((((_0_r->tag&TAG_TYPE_MASK) == TAG_SNAP)) && (_0_r->ssn >  0)) || ((_0_r->tag&TAG_TYPE_MASK) != TAG_SNAP)); \
+		assert (((((_0_r->tag&TAG_TYPE_MASK) == TAG_SYS )) && (_0_r->ssn == 0)) || ((_0_r->tag&TAG_TYPE_MASK) != TAG_SYS )); \
+		assert (((((_0_r->tag&TAG_TYPE_MASK) == TAG_SYS )) && (_0_r->scn == 0)) || ((_0_r->tag&TAG_TYPE_MASK) != TAG_SYS )); \
 	}
 
 /**

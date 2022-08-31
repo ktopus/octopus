@@ -1064,38 +1064,46 @@ raft_wlog_entry (Raft* _self, struct log_entry* _le)
 
 /**
  * @brief Выполнить сохранение данных об удалении шарда из журнала на
- *        данном инстансе
- *
- * @return Статус удаления шарда из журнала:
- *             *  1 - шард успешно удалён из журнала;
- *             *  0 - шард не удалось удалить из журнала;
- *             * -1 - удаление шарда было прервано.
- *
- * Сброс снапшота не делаем, так как удаление шарда может происходить в том числе
- * и при загрузке данных из журнала. Так что на лидере снапшот сбрасывается при
- * обработке команды удаления шарда, а на фолловере пока не решил (FIXME:).
+ *        данном инстансе и запросить сброс снапшота
  */
 static void
 raft_wlog_remove (Raft* _self)
 {
 	assert (_self);
-	assert (rcvr_wlog ());
 
 	//
-	// Отсылаем журналу сообщение, что отслеживать состояние данного
-	// шарда и писать его в заголовки файлов журналов на данном
-	// инстансе больше не нужно
+	// Если работает журнал, то это значит, что мы получили команду удаления
+	// шарда либо от клиента либо от другого инстанса и нам надо сбросить
+	// @a scn шарда, разорвать журнал и запросить сохранение снапшота
 	//
-	struct wlog_pack pack;
-	[rcvr_wlog () pack_prepare:&pack];
-	[rcvr_wlog () pack_append:&pack row:control_row (_self->m_id, wlog_scn|TAG_SYS, 0, NULL, fiber->pool)];
-	const struct wlog_reply* reply = [rcvr_wlog () pack_submit:&pack];
-	//
-	// FIXME: если запись не успешна, то пока паникуем, так как я
-	//        не придумал, что здесь лучше сделать
-	//
-	if (!reply || (reply->row_count != 1))
-		panic ("can't reset shard:%"PRIu16" scn in wlog", _self->m_id);
+	if (rcvr_wlog ())
+	{
+		//
+		// Сбрасываем @a scn для данного снапшота в 0 и разрываем журнала
+		//
+		struct wlog_pack pack;
+		[rcvr_wlog () pack_prepare:&pack];
+		[rcvr_wlog () pack_append:&pack row:control_row (_self->m_id, wlog_scn|TAG_SYS, 0, NULL, fiber->pool)];
+		[rcvr_wlog () pack_append:&pack row:control_row (SHARD_ID_UNDEFINED, wlog_cut|TAG_SYS, 0, NULL, fiber->pool)];
+		const struct wlog_reply* reply = [rcvr_wlog () pack_submit:&pack];
+
+		//
+		// FIXME: если запись не успешна, то пока паникуем, так как я не
+		//        придумал, что здесь лучше сделать
+		//
+		if (!reply || (reply->row_count != 2))
+			panic ("can't reset shard:%"PRIu16" scn in wlog", _self->m_id);
+
+		//
+		// Если всё ок, то запрашиваем сохранение снапшота через 2*nop_hb_delay секунды
+		// с тем, чтобы за это время в новом файле журнала сохранились записи для всех
+		// активных шардов (как минимум nop|TAG_WLOG сгенерированные локально для тех
+		// шардов, для которых данный инстанс является лидером, либо полученные с лидеров
+		// шардов для тех шардов, для которых он лидером не является)
+		//
+		if (!rcvr_snapshot_request ())
+			say_warn ("%s: can't requrest snapshot, check shards state and request it again ...", __func__);
+	}
 }
 
 /**
@@ -2220,7 +2228,6 @@ raft_apply (Raft* _self, u8 _flags, u64 _ssn, u16 _tag, u32 _len, const void* _d
 				raft_init_with_sop (_self, sop);
 			}
 			CATCH_SAY_AND_RELEASE_ERROR (_self, _flags);
-
 			break;
 		}
 
@@ -2468,22 +2475,13 @@ raft_apply (Raft* _self, u8 _flags, u64 _ssn, u16 _tag, u32 _len, const void* _d
 		// Применяем все записи в логе до заданной
 		//
 		case shard_commit|TAG_WLOG:
-		{
-			@try
-			{
-				//
-				// Обрабатываем данные о коммите
-				//
-				struct tbuf data = TBUF (_data, _len, NULL);
+			assert (_len == sizeof (u64));
 
-				//
-				// Коммитим все данные до заданной в записи
-				//
-				raft_log_commit_to (_self, read_u64 (&data));
-			}
-			CATCH_SAY_AND_RELEASE_ERROR (_self, _flags);
+			//
+			// Коммитим все данные до заданной в записи
+			//
+			raft_log_commit_to (_self, *(u64*)_data);
 			break;
-		}
 
 		//
 		// Запись о голосовании
@@ -3741,11 +3739,6 @@ raft_load_from (va_list _ap)
 	self->m_load_from = fiber;
 
 	//
-	// Запоминаем текущий @ scn шарда
-	//
-	u64 scn = [self scn];
-
-	//
 	// Время между попытками повторить загрузку данных при
 	// переходе загрузчика в состояние RETRY_LATER
 	//
@@ -3878,15 +3871,6 @@ raft_load_from (va_list _ap)
 		[self recover_row:control_row (SHARD_ID_UNDEFINED, wlog_cut|TAG_SYS, 0, NULL, fiber->pool) source:SHARD_ROW_REMOTE];
 		self->m_load_from = nil;
 	}
-
-	//
-	// Если сохранилась привязка шарда к данному инстансу и количество
-	// загруженных записей достаточно велико, то запрашиваем сброс снапшота
-	//
-	// FIXME: надо ли выносить данный параметр в конфигурацию?
-	//
-	if ([self is_local] && (([self scn] - scn) > 1000000))
-		rcvr_snapshot_request ();
 
 	//
 	// Освобождаем свою ссылку на шард
@@ -4499,9 +4483,7 @@ recover_row:(const struct row_v14*)_row source:(int)_source
 			panic ("%s: shard:%"PRIu16" already inited", __func__, self->m_id);
 
 		//
-		// Ничего не делаем, даже состояние не меняем, так как дальше пойдёт
-		// загрузка данных и в соответствии с этим сменится состояние, а данную
-		// запись мы считаем обработанной
+		// Запись обработана
 		//
 		return _row;
 	}
@@ -4554,9 +4536,21 @@ recover_row:(const struct row_v14*)_row source:(int)_source
 		}
 
 		//
-		// Ничего не делаем, даже состояние не меняем, так как дальше пойдёт
-		// загрузка данных и в соответствии с этим сменится состояние, а данную
-		// запись мы считаем обработанной
+		// Если мы загружали снапшот с другого инстанса, то разрываем журнал
+		// и запрашиваем сброс снапшота. Сохранение снапшота в журнал гарантирует
+		// нам, что мы не останемся с некорректным журналом в случае сбоя программы,
+		// однако успешный сброс снапшота обеспечит более аккуратную и быструю
+		// загрузку
+		//
+		if (_source == SHARD_ROW_REMOTE)
+		{
+			rcvr_wlog_cut ();
+			if (!rcvr_snapshot_request ())
+				say_warn ("%s: can't requrest snapshot, check shards state and request it again ...", __func__);
+		}
+
+		//
+		// Запись обработана
 		//
 		return _row;
 	}
@@ -5314,12 +5308,11 @@ snapshot:(XLog*)_snap ssn:(u64)_ssn;
 -(void)
 info:(struct tbuf*)_buf
 {
-	u64 scn = 0;
-	u64 ssn = 0;
-	//
-	// Если шард уже инициализирован
-	//
-	if (m_commited)
+	u64 commited     = 0;
+	u16 commited_tag = 0;
+	u64 last         = 0;
+	u16 last_tag     = 0;
+	if (!TAILQ_EMPTY (&m_log))
 	{
 		//
 		// Выдаём @a ssn для последней сохранённой записи, так как
@@ -5333,12 +5326,20 @@ info:(struct tbuf*)_buf
 				break;
 		}
 
+		assert (m_commited);
+		commited     = m_commited->ssn;
+		commited_tag = m_commited->tag;
+
 		assert (le);
-		scn = m_commited->ssn;
-		ssn = le->ssn;
+		last     = le->ssn;
+		last_tag = le->tag;
 	}
 
-	tbuf_printf (_buf, "SCN:%"PRIu64", SSN:%"PRIu64", MODE:%s, MODULE:%s", scn, ssn,
+	char commited_tag_s[32];
+	char last_tag_s[32];
+	tbuf_printf (_buf, "commited[%"PRIu64"]:%s(%"PRIu16"), last[%"PRIu64"]:%s(%"PRIu16"), MODE:%s, MODULE:%s",
+				 commited, xlog_tag_to_a (commited_tag, commited_tag_s), commited_tag,
+				 last, xlog_tag_to_a (last_tag, last_tag_s), last_tag,
 				 (m_mode == SHARD_MODE_RAFT) ? "RAFT" : "POR", m_executor ? [m_executor module] : "undefined");
 
 	tbuf_printf (_buf, ", PEERS:[");

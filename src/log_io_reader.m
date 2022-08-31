@@ -1976,11 +1976,8 @@ recv:(ev_tstamp)_timeout
 	//
 	// Максимальное время ожидания
 	//
-	ev_now_update ();
 	ev_tstamp deadline = ev_now () + _timeout;
-
-	ssize_t r = 0;
-	do
+	for (;;)
 	{
 		//
 		// Перед каждым чтением гарантируем, что у нас в буфере есть 256 КБайт
@@ -1995,33 +1992,24 @@ recv:(ev_tstamp)_timeout
 		// Загружаем данные (мы здесь не повиснем, так как сокет открыт
 		// в неблокирующем режиме, а сразу получим ответ)
 		//
-		r = tbuf_recv (&m_rbuf, fd);
-
-		//
-		// Возникла ошибка
-		//
-		if (r < 0)
-		{
-			//
-			// Если это не запрос на повторение чтения позже
-			//
-			if ((errno != EAGAIN) && (errno != EWOULDBLOCK) && (errno != EINTR))
-			{
-				say_syserror ("%s: can't read from socket", __func__);
-
-				reader_state_add (self, XLOG_READER_STATE_FAIL);
-				reader_remote_close (self);
-				return 0;
-			}
-		}
+		ssize_t r = tbuf_recv (&m_rbuf, fd);
 
 		//
 		// Если мы получили какие-то данные
 		//
 		if (r > 0)
+			return (size_t)r;
+
+		//
+		// Если это не запрос на повторение чтения позже, а какая-то ошибка
+		//
+		if ((errno != EAGAIN) && (errno != EWOULDBLOCK) && (errno != EINTR))
 		{
-			say_debug ("%s: got data:%"PRIi64, __func__, r);
-			break;
+			say_syserror ("%s: can't read from socket", __func__);
+
+			reader_state_add (self, XLOG_READER_STATE_RETRY_LATER);
+			reader_remote_close (self);
+			return 0;
 		}
 
 		//
@@ -2037,13 +2025,12 @@ recv:(ev_tstamp)_timeout
 		ev_timer timeout = {.coro = 1};
 		if (_timeout > 0)
 		{
-			ev_now_update ();
 			ev_timer_init (&timeout, (void*)fiber, deadline - ev_now (), 0);
 			ev_timer_start (&timeout);
 		}
 
 		//
-		// Ждём прихода данных, таймаута или прерывания
+		// Ждём прихода данных, ошибки, таймаута или прерывания
 		//
 		void* w = yield ();
 
@@ -2069,9 +2056,6 @@ recv:(ev_tstamp)_timeout
 		//
 		assert (w == &io);
 	}
-	while (r == 0);
-
-	return (size_t)r;
 }
 
 -(const struct row_v14*)

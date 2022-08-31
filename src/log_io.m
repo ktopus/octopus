@@ -318,13 +318,21 @@ cfg_peer_by_name (const char* _name)
 	return NULL;
 }
 
-/**
- * @brief Преобразование тэга в строковое представление
- */
 const char*
 xlog_tag_to_a (u16 _tag, char* _buf)
 {
 	static char buf[32];
+
+	//
+	// Буфер для форматирования тэга
+	//
+	char* obuf = _buf ? _buf : buf;
+
+	//
+	// Если тэг не определён
+	//
+	if (_tag == 0)
+		return strncpy (obuf, "UN", 4);
 
 	//
 	// Разделяем тип тэга и тэг
@@ -333,22 +341,9 @@ xlog_tag_to_a (u16 _tag, char* _buf)
 	u16 tag_type = _tag&TAG_TYPE_MASK;
 
 	//
-	// Буфер для форматирования тэга
-	//
-	char* obuf = _buf ? _buf : buf;
-
-	//
-	// Если это пустой тэг (таким тэгом могут метиться всякие
-	// служебные сообщения)
-	//
-	if (tag == 0)
-		return strncpy (obuf, "nil", 4);
-
-	char* p = obuf;
-
-	//
 	// Декодируем тип тэга
 	//
+	char* p = obuf;
 	switch (tag_type)
 	{
 		case TAG_SNAP:
@@ -441,7 +436,7 @@ xlog_tag_to_a (u16 _tag, char* _buf)
 			break;
 	}
 
-	return buf;
+	return obuf;
 }
 
 struct row_v14*

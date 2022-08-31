@@ -416,7 +416,7 @@ rcvr_snapshot_write (u64 _lsn)
  *
  * @see _wlog_run в log_io_wlog.m
  */
-static bool
+bool
 rcvr_wlog_cut ()
 {
 	if (g_wlog)
@@ -438,58 +438,62 @@ rcvr_wlog_cut ()
 }
 
 /**
- * @brief Запуск сброса отложенного снапшота
+ * @brief Проверить, возможен ли сброс снапшота
  */
-static void
-rcvr_pending_snapshot_run (ev_timer* _w, int)
+static bool
+rcvr_ready4snapshot ()
 {
-	//
-	// Если снапшот уже сохраняется или с предыдущего снапшота не было сделано
-	// ни одной записи в журнал или ещё не сброшен начальный снапшот, то откладываем
-	// запуск сброса снапшота ещё на одну секунду
-	//
-	// Фактически мы здесь ждём пока завершится сохранение предыдущего снапшота
-	// и сменится @a lsn для записи нового, чтобы не получилось конфликта по именам
-	// файлов снапшотов
-	//
-	if (rcvr_snapshot_is_run () || (rcvr_lsn () == g_snapshot_lsn) || (rcvr_lsn () == 0))
+	u16 shard_in_non_valid_state = 0;
+	for (u16 i = 0; i < MAX_SHARDS; ++i)
 	{
-		ev_timer_set (_w, 1.0, 0.0);
-		ev_timer_start (_w);
-		return;
+		id<Shard> shard = g_shards[i].shard;
+		if (shard && (![shard executor] || ([[shard executor] state] != SHARD_STATE_VALID)))
+		{
+			rcvr_shard_log (i, "non valid state ...");
+			++shard_in_non_valid_state;
+		}
 	}
 
-	//
-	// Запускаем создание снапшота в отдельной нити, так как он "подвесит"
-	// запустившую его нить, а нам здесь нужно, чтобы сновной цикл обработки
-	// событий, который запустил данную функцию как можно быстрее продолжил
-	// дальнейшую работу
-	//
-	fiber_create ("rcvr/snapshot", (void*)rcvr_snapshot_run);
+	return shard_in_non_valid_state == 0;
 }
 
-void
-rcvr_snapshot_request ()
-{
-	//
-	// Задержка срабатывания снапшота в секундах
-	//
-	static ev_tstamp delay = 0.0;
-	if (delay == 0.0)
-		delay = getenv ("OCTOPUS_TEST") ? 0.1 : 15.0;
-
-	ev_timer_stop (&g_snapshot_timer);
-	ev_timer_set (&g_snapshot_timer, delay, 0.0);
-	ev_timer_start (&g_snapshot_timer);
-}
-
-bool
+/**
+ * @brief Снапшот уже запущен
+ */
+static bool
 rcvr_snapshot_is_run ()
 {
 	return g_snapshot_is_run;
 }
 
-int
+/**
+ * @brief Запустить сброс снапшота немедленно
+ *
+ * Сброс снапшота выполняется в отдельном процессе с подвешиванием
+ * запустившей его нити в неблокирующем ожидании для того, чтобы не
+ * останавливать работу других нитей процесса.
+ *
+ * Перед запуском проверяется полная готовность всех шардов. Если
+ * шарды не готовы, то вернётся -1. Выход всех шардов в рабочее состояние
+ * нужен для того, чтобы не получить несогласованный снапшот, поскольку
+ * после его сброса в нём уже невозможно разделить шарды в рабочем и
+ * нерабочем состоянии и можно просто потерять часть данных не только
+ * при собственной перезагрузке, но и при запуске пустых фолловеров
+ * для начальной инициализации, так как они будут грузить данные с
+ * последнего доступного снапшота.
+ *
+ * Если запустить сброс снапшота в отдельном процессе не удалось, то
+ * будет вернётся -1.
+ *
+ * Снапшот не выполняет принудительный разрыв журнала, так как это не
+ * имеет смысла, поскольку после загрузки данного снапшота будет открыт
+ * журнал, в начале которого записаны @a scn шардов, меньших, чем
+ * @a scn шардов, сохранённых в данном снапшоте. Поэтому разрыв журнала
+ * должен выполняться как минимум за 2*nop_hb_delay секунд до сброса
+ * снапшота для того, чтобы он после загрузки он гарантировано
+ * переключился на файл журнала после разрыва.
+ */
+static int
 rcvr_snapshot_run ()
 {
 	pid_t p;
@@ -523,35 +527,7 @@ rcvr_snapshot_run ()
 	// один шард ещё не загружен - бесполезно пытаться сохранить их состояние, оно
 	// будет неконсистентным)
 	//
-	{
-		u16 shard_in_non_valid_state = 0;
-		for (u16 i = 0; i < MAX_SHARDS; ++i)
-		{
-			id<Shard> shard = g_shards[i].shard;
-			if (shard && [shard executor] && ([[shard executor] state] != SHARD_STATE_VALID))
-			{
-				rcvr_shard_log (i, "in non valid state ...");
-				++shard_in_non_valid_state;
-			}
-		}
-
-		if (shard_in_non_valid_state > 0)
-			return -1;
-	}
-
-	//
-	// Запрашиваем принудительный разрыв журнала с тем, чтобы снапшоту соответствовал
-	// и новый файл журнала (если понадобится откат к состоянию на момент сброса снапшота,
-	// то достаточно будет удалить текущий снапшот и следующие за ним файлы журнала)
-	//
-	// Если разрыв выполнить не удалось, то откладываем сброс снапшота, что-то не так
-	// с журналом
-	//
-	// Если снапшот сохранить не удастся разрыв журнала останется. Это нормально, просто
-	// будет чуть больше количество файлов журнала, на работу это не повлияет, так что
-	// извращаться, чтобы откатить разрыв журнала не будем
-	//
-	if (!rcvr_wlog_cut ())
+	if (!rcvr_ready4snapshot ())
 		return -1;
 
 	//
@@ -662,6 +638,56 @@ rcvr_snapshot_run ()
 				g_snapshot_lsn = lsn;
 			return status;
 	}
+}
+
+/**
+ * @brief Запуск сброса отложенного снапшота
+ */
+static void
+rcvr_pending_snapshot_run ()
+{
+	//
+	// Если снапшот уже сохраняется или с предыдущего снапшота не было сделано
+	// ни одной записи в журнал или ещё не сброшен начальный снапшот, то откладываем
+	// запуск сброса снапшота ещё на 2*nop_hb_delay секунд
+	//
+	// Фактически мы здесь ждём пока завершится сохранение предыдущего снапшота
+	// и сменится @a lsn для записи нового, чтобы не получилось конфликта по именам
+	// файлов снапшотов
+	//
+	if (rcvr_snapshot_is_run () || (rcvr_lsn () == g_snapshot_lsn) || (rcvr_lsn () == 0))
+	{
+		if (!rcvr_snapshot_request ())
+			say_warn ("%s: can't requrest snapshot, check shards state and request it again ...", __func__);
+		return;
+	}
+
+	//
+	// Запускаем создание снапшота в отдельной нити, так как он "подвесит"
+	// запустившую его нить, а нам здесь нужно, чтобы сновной цикл обработки
+	// событий, который запустил данную функцию как можно быстрее продолжил
+	// дальнейшую работу
+	//
+	fiber_create ("rcvr/snapshot", (void*)rcvr_snapshot_run);
+}
+
+bool
+rcvr_snapshot_request ()
+{
+	if (!rcvr_ready4snapshot ())
+		return false;
+
+	//
+	// Задержка срабатывания снапшота в секундах
+	//
+	static ev_tstamp delay = 0.0;
+	if (delay == 0.0)
+		delay = getenv ("OCTOPUS_TEST") ? 0.1 : 2*cfg.nop_hb_delay;
+
+	ev_timer_stop (&g_snapshot_timer);
+	ev_timer_set (&g_snapshot_timer, delay, 0.0);
+	ev_timer_start (&g_snapshot_timer);
+	return true;
 }
 
 int
@@ -822,23 +848,6 @@ rcvr_shard_create_wlog (u16 _sid, struct shard_op* _sop)
 	// от куда
 	//
 	[shard run:0];
-
-	//
-	// Запрашиваем создание снапшота, чтобы другие инстансы при загрузке
-	// шарда не получали данных о предыдущих шардах с данным идентификатором,
-	// если шард создан на инстансе, который ранее являлся фолловером данного
-	// шарда. При этом пока снапшот не будет сброшен инстансы могут циклически
-	// загружать данные предыдущего шарда, а затем его удалять при обработке
-	// команды удаления. Бороться с этим эффектом сложно и, на мой взгяд, не
-	// нужно, так как непоправимых проблем это не несёт, а создание и тем
-	// более пересоздание шардов - вещь крайне редкая
-	//
-	// По этой же причине не спешим разослать UDP сообщение о создании шарда,
-	// так как пока снапшот не сброшен его загружать на другие инстансы лучше
-	// не спешить
-	//
-	rcvr_snapshot_request ();
-
 	return shard;
 }
 
@@ -1222,18 +1231,18 @@ rcvr_udp_check ()
 	// Инициализируем таймер, по которому нам будет передаваться управление
 	// с заданной периодичностью
 	//
-	ev_periodic timer = { .coro = 1 };
-	ev_periodic_init (&timer, (void*)fiber, 0, cfg.nop_hb_delay*2, 0);
+	ev_timer timer = { .coro = 1 };
+	ev_timer_init (&timer, (void*)fiber, cfg.nop_hb_delay*2, 0);
 
 	for (;;)
 	{
 		//
 		// Ждём заданное время
 		//
-		ev_periodic_start (&timer);
-		ev_periodic* s = yield ();
+		ev_timer_start (&timer);
+		void* s = yield ();
 		assert (s == &timer);
-		ev_periodic_stop (&timer);
+		ev_timer_stop (&timer);
 
 		//
 		// Если находимся в режимах local/remote hot standby, то ничего не
@@ -1752,12 +1761,6 @@ rcvr_shard_alter_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	assert (sop);
 	if ([shard submit_and_apply_sop:sop_dup (sop, 0, fiber->pool)] == 0)
 		iproto_raise (ERR_CODE_UNKNOWN_ERROR, "can't submit new configuration");
-
-	//
-	// В случае успешного удаления шарда запрашиваем сброс снапшота
-	//
-	if (cmd == SHARD_CMD_DELETE_SHARD)
-		rcvr_snapshot_request ();
 
 	//
 	// Всё корректно выполнилось
@@ -2606,7 +2609,7 @@ rcvr_run (void (*_finalize) (void*), void* _data)
 	//
 	mbox_init (&g_run_crc_mbox);
 	mbox_init (&g_notify_mbox);
-	ev_init (&g_snapshot_timer, rcvr_pending_snapshot_run);
+	ev_init (&g_snapshot_timer, (void*)rcvr_pending_snapshot_run);
 
 	//
 	// Остальную инициализацию делаем в отдельной нити, а эту отпускаем,
@@ -2753,9 +2756,22 @@ recover_row:(const struct row_v14*)_row source:(int)_source;
 	}
 
 	//
+	// Обнаружен "хвост" от удалённых шардов. Несмотря на все предосторожности такое
+	// всё же возможно, если в снапшоте сохранился щард, по которому давно не было
+	// активности и поэтому загрузка журнала после загрузки снапшота началась с файла,
+	// в котором есть записи от позднее удалённых шардов. Ничего страшного, такие
+	// записи просто пропускаем
+	//
+	if (!shard)
+	{
+		say_warn ("%s: found tail row for shard:%"PRIu16" with lsn:%"PRIu64", scn:%"PRIu64", ssn:%"PRIu64", tag = %s",
+				  __func__, _row->shard_id, _row->lsn, _row->scn, _row->ssn, xlog_tag_to_a (_row->tag, NULL));
+		return _row;
+	}
+
+	//
 	// Передаём шарду запись для обработки
 	//
-	assert (shard);
 	return [shard recover_row:_row source:_source];
 }
 @end

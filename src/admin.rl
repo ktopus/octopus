@@ -77,11 +77,17 @@ static const char unknown_command[] = "unknown command. try typing help." CRLF;
 	write data;
 }%%
 
+static void
+start (struct tbuf* _out)
+{
+	tbuf_printf (_out, "---" CRLF);
+}
 
 static void
-end(struct tbuf *out)
+end (struct tbuf* _out)
 {
-	tbuf_printf(out, "..." CRLF);
+	tbuf_printf (_out, "..." CRLF);
+
 	/* dirty hack to compile with clang */
 	(void)admin_error;
 	(void)admin_en_main;
@@ -89,25 +95,28 @@ end(struct tbuf *out)
 }
 
 static void
-start(struct tbuf *out)
+msg (struct tbuf* _out, const char* _code, const char* _msg)
 {
-	tbuf_printf(out, "---" CRLF);
+	assert (_out);
+	assert (_code);
+
+	start (_out);
+	tbuf_printf (_out, "%s%s%s" CRLF, _code, _msg ? ": " : "", _msg ? _msg : "");
+	end (_out);
 }
 
 static void
-ok(struct tbuf *out)
+ok (struct tbuf* _out, const char* _msg)
 {
-	start(out);
-	tbuf_printf(out, "ok" CRLF);
-	end(out);
+	msg (_out, "ok", _msg);
 }
 
 static void
-fail(struct tbuf *out, const struct tbuf *err)
+fail (struct tbuf* _out, const struct tbuf* _err)
 {
-	start(out);
-	tbuf_printf(out, "fail:%.*s" CRLF, (int)tbuf_len(err), (char *)err->ptr);
-	end(out);
+	start (_out);
+	tbuf_printf (_out, "fail:%.*s" CRLF, (int)tbuf_len(_err), (char*)_err->ptr);
+	end (_out);
 }
 
 #if CFG_lua_path
@@ -186,9 +195,9 @@ log_level(struct tbuf *out, const char *strstart, const char *strend, int diff)
 		memcpy(filename, strstart, len);
 		filename[len] = 0;
 		if (say_level_source(filename, diff))
-			ok(out);
+			ok (out, NULL);
 		else
-			fail(out, &TBUF(not_found, strlen(not_found), NULL));
+			fail (out, &TBUF (not_found, strlen (not_found), NULL));
 	}
 }
 
@@ -336,36 +345,34 @@ admin_dispatch(int fd, struct tbuf *rbuf)
 
 		action reload_configuration {
 			if (reload_cfg() < 0)
-				fail(out, &TBUF(cfg_err, cfg_err_len, NULL));
+				fail (out, &TBUF (cfg_err, cfg_err_len, NULL));
 			else
-				ok(out);
+				ok (out, NULL);
 		}
 
 		action save_snapshot {
-			if (rcvr_snapshot_is_run ())
-			{
-				tbuf_printf (err, " snapshot is run already");
-				fail (out, err);
-			}
+			//
+			// Принудительно разрываем журнал
+			//
+			rcvr_wlog_cut ();
+			//
+			// Запрашиваем сброс снапшота с задержкой в 2*nop_hb_delay
+			//
+			if (rcvr_snapshot_request ())
+				ok (out, "snapshot requested, wiil be run later ...");
 			else
-			{
-				int ret = rcvr_snapshot_run ();
-				if (ret == 0)
-					ok (out);
-				else
-				{
-					tbuf_printf (err, " can't save snapshot, errno %d (%s)", ret, strerror_o (ret));
-					fail (out, err);
-				}
-			}
+				msg (out, "fail", "snapshot request failed, check shard state with shard show command");
 		}
 
 		action save_core {
-			if (coredump(60) >= 0) {
-				ok(out);
-			} else {
-				tbuf_printf(err, "%s", strerror_o(errno));
-				fail(out,err);
+			if (coredump(60) >= 0)
+			{
+				ok (out, NULL);
+			}
+			else
+			{
+				tbuf_printf (err, "%s", strerror_o (errno));
+				fail (out,err);
 			}
 		}
 
@@ -407,7 +414,7 @@ admin_dispatch(int fd, struct tbuf *rbuf)
 			    show " "+ palloc		%{start(out); palloc_stat_info(out); end(out);}	|
 			    show " "+ stat		%show_stat					|
 			    show " "+ shard		%show_shard					|
-			    enable " "+ coredump        %{maximize_core_rlimit(); ok(out);}		|
+				enable " "+ coredump        %{maximize_core_rlimit(); ok (out, NULL);}		|
 			    save " "+ coredump		%save_core					|
 			    save " "+ snapshot		%save_snapshot					|
 			    incr " "+ log         	%{log_level(out, "ALL", NULL, 1); }		|
@@ -417,7 +424,7 @@ admin_dispatch(int fd, struct tbuf *rbuf)
 			    exec " "+ mod " "+ string	%mod_exec					|
 			    exec " "+ lua " "+ string	%lua_exec					|
 			    exec " " + lua		%lua_repl					|
-			    check " "+ slab		%{slab_validate(); ok(out);}			|
+				check " "+ slab		%{slab_validate(); ok (out, NULL);}			|
 			    reload " "+ configuration	%reload_configuration);
 
 	        main := space* commands <: space* eol;

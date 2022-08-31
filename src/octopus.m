@@ -430,7 +430,8 @@ tnt_uptime(void)
 static void
 save_snapshot (void* _ev __attribute__((unused)), int _events __attribute__((unused)))
 {
-	fiber_create ("snapshot", (void*)rcvr_snapshot_run);
+	if (!rcvr_snapshot_request ())
+		say_warn ("%s: can't requrest snapshot, check shards state and request it again ...", __func__);
 }
 #endif
 
