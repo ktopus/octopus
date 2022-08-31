@@ -82,12 +82,22 @@
 @end
 
 /**
+ * @brief Монитор закрытия соединения родительским процессом
+ */
+static void
+parent_eof_monitor (void)
+{
+	say_error ("%s: parent gone, exiting", __func__);
+	_exit (0);
+}
+
+/**
  * @brief Монитор закрытия соединения клиентом
  */
 static void
-eof_monitor (void)
+client_eof_monitor (void)
 {
-	say_info ("client gone, exiting");
+	say_info ("%s: client gone, exiting", __func__);
 	_exit (0);
 }
 
@@ -470,7 +480,7 @@ recover_row:(const struct row_v14*)_row source:(int)_source
  * @brief Обработка запроса
  */
 static void
-recover_feed_slave (int _fd, const struct iproto* _req)
+recover_feed_slave (int _pfd, int _fd, const struct iproto* _req)
 {
 	//
 	// Сообщаем в лог о параметрах клиента
@@ -486,11 +496,21 @@ recover_feed_slave (int _fd, const struct iproto* _req)
 	}
 
 	//
+	// Настраиваем мониторинг соединения с родительским процессом
+	//
+	ev_io pio = { .coro = 0 };
+	if (_pfd >= 0)
+	{
+		ev_io_init (&pio, (void*)parent_eof_monitor, _pfd, EV_READ);
+		ev_io_start (&pio);
+	}
+
+	//
 	// Настраиваем мониторинг соединения с клиентом
 	//
-	ev_io io = { .coro = 0 };
-	ev_io_init (&io, (void*)eof_monitor, _fd, EV_READ);
-	ev_io_start (&io);
+	ev_io cio = { .coro = 0 };
+	ev_io_init (&cio, (void*)client_eof_monitor, _fd, EV_READ);
+	ev_io_start (&cio);
 
 	//
 	// Запускаем нить общения с клиентом
@@ -515,13 +535,14 @@ recv_req (int fd)
 	// Буфер для накопления запроса от клиента
 	//
 	struct tbuf rbuf = TBUF (NULL, 0, fiber->pool);
-	//
-	// Сразу резервируем блок памяти в 4Кб
-	//
-	tbuf_ensure (&rbuf, 4096);
-
 	for (;;)
 	{
+		//
+		// Гарантируем, что у нас всегда есть 4Кб свободной памяти в
+		// буфере для приёма данных
+		//
+		tbuf_ensure (&rbuf, 4096);
+
 		//
 		// Ожидаем прихода данных от клиента
 		//
@@ -558,22 +579,34 @@ recv_req (int fd)
  * Запускается в отдельном пустом процессе.
  */
 static int
-feeder_worker (int _parent_fd, int _fd, void*, int)
+feeder_worker (int _pfd, int _fd, void*, int)
 {
-	//
-	// Закрываем свою сторону пары сокетов для взаимодействия с вызвавшим
-	// нас процессом
-	//
-	close (_parent_fd);
-
 	//
 	// Запускаем взаимодействие с клиентом либо передавая ему полный запрос
 	// который за нас приняла подсистема iproto, либо полученный от клиента
 	// напрямую через сокет
 	//
-	recover_feed_slave (_fd, recv_req (_fd));
+	recover_feed_slave (_pfd, _fd, recv_req (_fd));
 
 	return 0;
+}
+
+/**
+ * @brief Монитор закрытия соединения дочерним процессом
+ */
+static void
+feeder_eof_monitor (va_list _ap)
+{
+	int ffd = va_arg (_ap, int);
+
+	ev_io fio = { .coro = 1 };
+	ev_io_init (&fio, (void*)fiber, ffd, EV_READ);
+	ev_io_start (&fio);
+	yield ();
+	ev_io_stop (&fio);
+
+	say_info ("%s: feeder gone, closing", __func__);
+	close (ffd);
 }
 
 /**
@@ -622,18 +655,24 @@ feeder_spawn_worker (va_list _ap)
 	struct child child = spawn_child ("feeder/worker", feeder_worker, fd, NULL, 0);
 
 	//
-	// В любом случае закрываем свою копию дескриптора
+	// В любом случае закрываем свою копию дескриптора соединения с
+	// клиентом
 	//
 	close (fd);
 
 	//
-	// Если процесс-обработчик успешно запущен, то свою сторону переданной нам
-	// для взаимодействия с ним пары сокетов можно закрывать
+	// Если процесс-обработчик успешно запущен, то свою сторону переданной
+	// нам для взаимодействия с ним пары сокетов можно закрывать
 	//
 	if (child.pid > 0)
 	{
 		say_info ("WLOG feeder started successfully");
-		close (child.fd);
+
+		//
+		// Запускаем монитор фидера
+		//
+		if (!fiber_create ("feeder/monitor", feeder_eof_monitor, child.fd))
+			panic ("%s: can't start feeder eof monitor", __func__);
 	}
 }
 
@@ -642,7 +681,7 @@ feeder_accept (int _fd, void*, struct tcp_server_state*)
 {
 	if (cfg.wal_feeder_debug_no_fork)
 	{
-		recover_feed_slave (_fd, recv_req (_fd));
+		recover_feed_slave (-1, _fd, recv_req (_fd));
 		close (_fd);
 		return;
 	}
