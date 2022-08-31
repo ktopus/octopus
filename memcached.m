@@ -904,6 +904,9 @@ memcached_mbox_wait (struct iproto_mbox* _mbox, ev_tstamp _timeout)
 			msg = ((struct iproto_future*)w)->msg;
 	}
 
+	//
+	// Чистим ресурсы
+	//
 	LIST_REMOVE (&consumer, conslink);
 	if (_timeout > 0)
 		ev_timer_stop (&timeout);
@@ -925,7 +928,6 @@ memcached_send (struct iproto_egress* _peer, const struct iproto* _msg, const st
 	iproto_mbox_release (&mbox);
 	return msg;
 }
-
 
 @implementation Memcached
 /**
