@@ -90,18 +90,18 @@ static const u8 MC_OBJECT = 1;
  * копировать полученный результат пользователю без дополнительной обработки.
  */
 #define MEMCACHED_CODE(_) \
-	_(MC_REQUEST_SET, 514) \
-	_(MC_REQUEST_ADD, 515) \
-	_(MC_REQUEST_REPLACE, 516) \
-	_(MC_REQUEST_CAS, 517) \
-	_(MC_REQUEST_APPEND, 518) \
-	_(MC_REQUEST_INC, 519) \
-	_(MC_REQUEST_TOUCH, 520) \
-	_(MC_REQUEST_DEL, 521) \
-	_(MC_REQUEST_GET, 522) \
-	_(MC_REQUEST_GAT, 523) \
-	_(MC_REQUEST_FLUSH_ALL, 524) \
-	_(MC_REQUEST_STATS, 525)
+	_(MC_REQ_SET, 514) \
+	_(MC_REQ_ADD, 515) \
+	_(MC_REQ_REPLACE, 516) \
+	_(MC_REQ_CAS, 517) \
+	_(MC_REQ_APPEND, 518) \
+	_(MC_REQ_INC, 519) \
+	_(MC_REQ_TOUCH, 520) \
+	_(MC_REQ_DEL, 521) \
+	_(MC_REQ_GET, 522) \
+	_(MC_REQ_GAT, 523) \
+	_(MC_REQ_FLUSH_ALL, 524) \
+	_(MC_REQ_STATS, 525)
 
 /**
  * @brief Генерация кодов сообщений
@@ -877,6 +877,9 @@ iproto_reply_size (const struct iproto_retcode* _reply)
 static struct iproto*
 memcached_mbox_wait (struct iproto_mbox* _mbox, ev_tstamp _timeout)
 {
+	//
+	// Настраиваем таймаут
+	//
 	ev_timer timeout = { .coro = 1 };
 	if (_timeout > 0)
 	{
@@ -884,19 +887,21 @@ memcached_mbox_wait (struct iproto_mbox* _mbox, ev_tstamp _timeout)
 		ev_timer_start (&timeout);
 	}
 
+	//
+	// Добавляем себя в список ожидаюших прихода сообщений на
+	// заданном @a mbox
+	//
 	struct mbox_consumer consumer = { .fiber = fiber };
 	LIST_INSERT_HEAD (&_mbox->consumer_list, &consumer, conslink);
 
+	//
+	// Ждём прихода ответа, прерывания или таймаута
+	//
 	struct iproto* msg = NULL;
-	for (;;)
 	{
 		void* w = yield ();
-		if (!w || (w == &timeout))
-			break;
-
-		msg = iproto_mbox_get (_mbox);
-		if (msg)
-			break;
+		if (w && (w != &timeout))
+			msg = ((struct iproto_future*)w)->msg;
 	}
 
 	LIST_REMOVE (&consumer, conslink);
@@ -2307,7 +2312,7 @@ memcached_set (u16 _sid, struct MC_Params* _params, struct netmsg_head* _wbuf)
 			//
 			// Формируем @a iproto запрос
 			//
-			struct iproto msg = {MC_REQUEST_SET, _sid, 0, 0};
+			struct iproto msg = {MC_REQ_SET, _sid, 0, 0};
 			struct iovec data[] =
 				{
 					{(void*)keys      , sizeof (u16) + *(const u16*)keys},
@@ -2396,7 +2401,7 @@ memcached_add (u16 _sid, struct MC_Params* _params, struct netmsg_head* _wbuf)
 		}
 		else if (proxy)
 		{
-			struct iproto msg = {MC_REQUEST_ADD, _sid, 0, 0};
+			struct iproto msg = {MC_REQ_ADD, _sid, 0, 0};
 			struct iovec data[] =
 				{
 					{(void*)keys      , sizeof (u16) + *(const u16*)keys},
@@ -2475,7 +2480,7 @@ memcached_replace (u16 _sid, struct MC_Params* _params, struct netmsg_head* _wbu
 		}
 		else if (proxy)
 		{
-			struct iproto msg = {MC_REQUEST_REPLACE, _sid, 0, 0};
+			struct iproto msg = {MC_REQ_REPLACE, _sid, 0, 0};
 			struct iovec data[] =
 				{
 					{(void*)keys      , sizeof (u16) + *(const u16*)keys},
@@ -2556,7 +2561,7 @@ memcached_cas (u16 _sid, struct MC_Params* _params, struct netmsg_head* _wbuf)
 		}
 		else if (proxy)
 		{
-			struct iproto msg = {MC_REQUEST_CAS, _sid, 0, 0};
+			struct iproto msg = {MC_REQ_CAS, _sid, 0, 0};
 			struct iovec data[] =
 				{
 					{(void*)keys      , sizeof (u16) + *(const u16*)keys},
@@ -2638,7 +2643,7 @@ memcached_append (u16 _sid, struct MC_Params* _params, i8 _back, struct netmsg_h
 		}
 		else if (proxy)
 		{
-			struct iproto msg = {MC_REQUEST_APPEND, _sid, 0, 0};
+			struct iproto msg = {MC_REQ_APPEND, _sid, 0, 0};
 			struct iovec data[] =
 				{
 					{(void*)keys      , sizeof (u16) + *(const u16*)keys},
@@ -2718,7 +2723,7 @@ memcached_inc (u16 _sid, struct MC_Params* _params, i8 _sign, struct netmsg_head
 		}
 		else if (proxy)
 		{
-			struct iproto msg = {MC_REQUEST_INC, _sid, 0, 0};
+			struct iproto msg = {MC_REQ_INC, _sid, 0, 0};
 			struct iovec data[] =
 				{
 					{(void*)keys    , sizeof (u16) + *(const u16*)keys},
@@ -2792,7 +2797,7 @@ memcached_touch (u16 _sid, struct MC_Params* _params, struct netmsg_head* _wbuf)
 		}
 		else if (proxy)
 		{
-			struct iproto msg = {MC_REQUEST_TOUCH, _sid, 0, 0};
+			struct iproto msg = {MC_REQ_TOUCH, _sid, 0, 0};
 			struct iovec data[] =
 				{
 					{(void*)keys      , sizeof (u16) + *(const u16*)keys},
@@ -2863,7 +2868,7 @@ memcached_del (u16 _sid, struct MC_Params* _params, struct netmsg_head* _wbuf)
 		}
 		else if (proxy)
 		{
-			struct iproto msg = {MC_REQUEST_DEL, _sid, 0, 0};
+			struct iproto msg = {MC_REQ_DEL, _sid, 0, 0};
 			struct iovec data[] =
 				{
 					{(void*)keys, sizeof (u16) + *(const u16*)keys}
@@ -2944,7 +2949,7 @@ memcached_get (u16 _sid, struct MC_Params* _params, i8 _nover, struct netmsg_hea
 		}
 		else if (proxy)
 		{
-			struct iproto msg = {MC_REQUEST_GET, _sid, 0, 0};
+			struct iproto msg = {MC_REQ_GET, _sid, 0, 0};
 			struct iovec data[] =
 				{
 					{(void*)keys, memcached_keyslen (keys)},
@@ -3019,7 +3024,7 @@ memcached_gat (u16 _sid, struct MC_Params* _params, i8 _nover, struct netmsg_hea
 		}
 		else if (proxy)
 		{
-			struct iproto msg = {MC_REQUEST_GAT, _sid, 0, 0};
+			struct iproto msg = {MC_REQ_GAT, _sid, 0, 0};
 			struct iovec data[] =
 				{
 					{(void*)keys      , memcached_keyslen (keys) },
@@ -3087,7 +3092,7 @@ memcached_flushAll (u16 _sid, struct MC_Params* _params, struct netmsg_head* _wb
 		}
 		else if (proxy)
 		{
-			struct iproto msg = {MC_REQUEST_FLUSH_ALL, _sid, 0, 0};
+			struct iproto msg = {MC_REQ_FLUSH_ALL, _sid, 0, 0};
 			struct iovec data[] =
 				{
 					{&_params->delay, sizeof (_params->delay)}
@@ -3332,7 +3337,7 @@ memcached_finalize (struct iproto_service* _s)
 {
 	//
 	// На первичном адресе инициализируем службы приёма и диспетчеризации
-	// запросов по протоколу IProto
+	// запросов по протоколу @a iproto
 	//
 	iproto_service (_s, cfg.primary_addr);
 	_s->options = SERVICE_SHARDED;
@@ -3347,22 +3352,22 @@ memcached_finalize (struct iproto_service* _s)
 	// сохранения/получения данных
 	//
 	// Поскольку протокол @a iproto используется нами как вспомогательное
-	// средство для самостоятельной переадресации запросов на лидер шарда,
-	// то регистрируем его обработчики только для локального выполнения
-	// без возможности повторной переадресации
+	// средство для переадресации запросов на лидер шарда, то регистрируем
+	// его обработчики только для локального выполнения чтобы исключить
+	// не нужную здесь повторную переадресацию
 	//
-	service_register_iproto (_s, MC_REQUEST_SET      , memcached_set_cb     , IPROTO_LOCAL);
-	service_register_iproto (_s, MC_REQUEST_ADD      , memcached_add_cb     , IPROTO_LOCAL);
-	service_register_iproto (_s, MC_REQUEST_REPLACE  , memcached_replace_cb , IPROTO_LOCAL);
-	service_register_iproto (_s, MC_REQUEST_CAS      , memcached_cas_cb     , IPROTO_LOCAL);
-	service_register_iproto (_s, MC_REQUEST_APPEND   , memcached_append_cb  , IPROTO_LOCAL);
-	service_register_iproto (_s, MC_REQUEST_INC      , memcached_inc_cb     , IPROTO_LOCAL);
-	service_register_iproto (_s, MC_REQUEST_TOUCH    , memcached_touch_cb   , IPROTO_LOCAL);
-	service_register_iproto (_s, MC_REQUEST_DEL      , memcached_del_cb     , IPROTO_LOCAL);
-	service_register_iproto (_s, MC_REQUEST_GET      , memcached_get_cb     , IPROTO_LOCAL|IPROTO_NONBLOCK);
-	service_register_iproto (_s, MC_REQUEST_GAT      , memcached_gat_cb     , IPROTO_LOCAL);
-	service_register_iproto (_s, MC_REQUEST_FLUSH_ALL, memcached_flushAll_cb, IPROTO_LOCAL);
-	service_register_iproto (_s, MC_REQUEST_STATS    , memcached_stats_cb   , IPROTO_LOCAL|IPROTO_NONBLOCK);
+	service_register_iproto (_s, MC_REQ_SET      , memcached_set_cb     , IPROTO_LOCAL);
+	service_register_iproto (_s, MC_REQ_ADD      , memcached_add_cb     , IPROTO_LOCAL);
+	service_register_iproto (_s, MC_REQ_REPLACE  , memcached_replace_cb , IPROTO_LOCAL);
+	service_register_iproto (_s, MC_REQ_CAS      , memcached_cas_cb     , IPROTO_LOCAL);
+	service_register_iproto (_s, MC_REQ_APPEND   , memcached_append_cb  , IPROTO_LOCAL);
+	service_register_iproto (_s, MC_REQ_INC      , memcached_inc_cb     , IPROTO_LOCAL);
+	service_register_iproto (_s, MC_REQ_TOUCH    , memcached_touch_cb   , IPROTO_LOCAL);
+	service_register_iproto (_s, MC_REQ_DEL      , memcached_del_cb     , IPROTO_LOCAL);
+	service_register_iproto (_s, MC_REQ_GET      , memcached_get_cb     , IPROTO_LOCAL|IPROTO_NONBLOCK);
+	service_register_iproto (_s, MC_REQ_GAT      , memcached_gat_cb     , IPROTO_LOCAL);
+	service_register_iproto (_s, MC_REQ_FLUSH_ALL, memcached_flushAll_cb, IPROTO_LOCAL);
+	service_register_iproto (_s, MC_REQ_STATS    , memcached_stats_cb   , IPROTO_LOCAL|IPROTO_NONBLOCK);
 
 	//
 	// На вторичном адресе запускаем акцептор запросов от клиентов по
@@ -3375,13 +3380,12 @@ memcached_finalize (struct iproto_service* _s)
 	}
 
 	//
-	// Разбираем конфигурацию и запускаем акцепторы на конкретных портах
-	// к конкретным шардам
+	// Разбираем конфигурацию и запускаем акцепторы на заданных портах
+	// к другим шардам
 	//
 	for (struct octopus_cfg_memcached** p = cfg.memcached; p && *p; ++p)
 	{
 		u16 sid = (*p)->shard;
-
 		if ((sid < 1) || (sid >= MAX_SHARDS))
 			panic ("%s: can't accept requests to shard:%i", __func__, sid);
 
@@ -3390,22 +3394,23 @@ memcached_finalize (struct iproto_service* _s)
 	}
 
 	//
-	// Запускаем нити обработки IProto-запросов от клиентов (используем
-	// стандарный диспетчер запросов, предоставляемый iproto, он нас
+	// Запускаем нити обработки @ iproto запросов от клиентов (используем
+	// стандарный диспетчер запросов, предоставляемый @a iproto, он нас
 	// вполне устраивает). Эти нити будут обрабатывать все запросы от
 	// клиентов, включая служебные, регистрируемые в rcvr_services
+	//
+	// Запущенные нити сами регистрируются там, где необходимо. Здесь больше
+	// ничего кроме их запуска делать не нужно
 	//
 	say_info ("%s: %s (%"PRIi32" workers)", __func__, g_module_name, MAX (1, cfg.wal_writer_inbox_size));
 	for (i32 i = 0; i < MAX (1, cfg.wal_writer_inbox_size); ++i)
 		fiber_create ("memcached/worker", iproto_worker, _s);
 
-	say_info ("%s, memcached fully initialized", __func__);
+	say_info ("%s: memcached fully initialized", __func__);
 }
 
 /**
- * @brief Инициализация программы
- *
- * Выполняется, если memcached собирается первым модулем.
+ * @brief Инициализация модуля
  */
 static void
 memcached_init ()
@@ -3414,13 +3419,14 @@ memcached_init ()
 
 	//
 	// Инициализируем контекст памяти, в котором будут распределяться
-	// буфера для формирования ответов
+	// буфера для нитей взаимодействия с клиентами по протоколу Memcached
 	//
 	netmsg_pool_ctx_init (&g_memcached_wbuf_ctx, "memcached/wbuf_ctx", MAX_SHARDS*1024);
 
 	//
 	// Запускаем модуль Recovery, который обеспечивает начальную
-	// загрузку щардов и управление ими
+	// загрузку щардов и управление ими. Здесь же будут созданы
+	// объекты Memcached и в них будут загружены данные
 	//
 	// После загрузки локальных данных и запуска шардов в работу
 	// будет вызвана наша функция memcached_finalize с параметром
