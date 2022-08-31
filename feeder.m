@@ -87,7 +87,7 @@
 static void
 parent_eof_monitor (void)
 {
-	say_error ("%s: parent gone, exiting", __func__);
+	say_info ("%s: parent gone, exiting", __func__);
 	_exit (0);
 }
 
@@ -605,7 +605,7 @@ feeder_eof_monitor (va_list _ap)
 	yield ();
 	ev_io_stop (&fio);
 
-	say_info ("%s: feeder gone, closing", __func__);
+	say_info ("%s: feeder gone, closing it's socket", __func__);
 	close (ffd);
 }
 
