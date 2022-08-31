@@ -8,14 +8,11 @@
  *
  * @copyright Mail.RU
  */
-#ifndef __OCTOPUS_MEMCACHED_H
-#define __OCTOPUS_MEMCACHED_H
+#ifndef __MEMCACHED_H
+#define __MEMCACHED_H
 
-#include <util.h>
-#include <index.h>
-
+#import <util.h>
 #import <net_io.h>
-#import <fiber.h>
 
 /**
  * @brief Параметры команды
@@ -171,4 +168,4 @@ void memcached_version (u16 _sid, struct MC_Params* _params, struct netmsg_head*
  */
 int memcached_dispatch (u16 _sid, int _fd, struct tbuf* _rbuf, struct netmsg_head* _wbuf);
 
-#endif /* __OCTOPUS_MEMCACHED_H */
+#endif /* __MEMCACHED_H */

@@ -11,7 +11,6 @@
 #include <salloc.h>
 
 #include <iproto.h>
-#include <util.h>
 #include <fiber.h>
 #include <index.h>
 #include <say.h>
@@ -44,8 +43,8 @@ enum MC_Tag
 	 * ключ завершается символом '\0'.
 	 *
 	 * Это старый формат записи об удалении, он больше не используется, так
-	 * как не позволяет просто контролировать выход за пределы буфера при
-	 * вычислении длины ключа.
+	 * как не позволяет универсальным образом контролировать выход за пределы
+	 * буфера при вычислении длины ключа.
 	 */
 	mc_erase_v00 = user_tag + 1,
 
@@ -738,7 +737,7 @@ memcached_print (struct tbuf* _out, u16 _tag, struct tbuf* _op)
 	{
 		case mc_add_or_replace|TAG_SNAP:
 		case mc_add_or_replace|TAG_WLOG:
-			tbuf_append_lit (_out, "ADD_OR_REPLACE");
+			tbuf_append_lit (_out, "add_or_replace");
 			while (tbuf_len (_op) > 0)
 			{
 				struct MC_Object* m = read_bytes (_op, sizeof (struct MC_Object));
@@ -759,21 +758,21 @@ memcached_print (struct tbuf* _out, u16 _tag, struct tbuf* _op)
 			// так как целостность записи контролируется CRC32, который может иметь коллизии)
 			//
 			if (((const char*)_op->ptr)[tbuf_len (_op) - 1] != '\0')
-				iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "%s: ERASE(v00) argument is not '\\0' terminated");
+				iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "%s: erase(v00) argument is not '\\0' terminated");
 
-			tbuf_append_lit (_out, "ERASE(v00)");
+			tbuf_append_lit (_out, "erase(v00)");
 			while (tbuf_len (_op) > 0)
 				tbuf_printf (_out, " key:'%s'", (const char*)read_bytes (_op, strlen (_op->ptr) + 1));
 			break;
 
 		case mc_erase|TAG_WLOG:
-			tbuf_append_lit (_out, "ERASE");
+			tbuf_append_lit (_out, "erase");
 			for (const u8* keys = memcached_keysread (_op); *(const u16*)keys; keys += (sizeof (u16) + *(const u16*)keys))
 				tbuf_printf (_out, " key:'%s'", (const char*)(keys + sizeof (u16)));
 			break;
 
 		case mc_flush_all|TAG_WLOG:
-			tbuf_printf (_out, "FLUSH_ALL exptime:%f", *(ev_tstamp*)read_bytes (_op, sizeof (ev_tstamp)));
+			tbuf_printf (_out, "flush_all exptime:%f", *(ev_tstamp*)read_bytes (_op, sizeof (ev_tstamp)));
 			break;
 
 		default:
@@ -816,8 +815,8 @@ memcached_statsAddWritten (u64 _bytes)
 }
 
 /**
- * @brief Получение указателя на объект состояния по
- *        идентификатору шарда
+ * @brief Получение указателя на объект состояния по идентификатору
+ *        шарда
  */
 static Memcached*
 memcached_getSelfByID (u16 _sid)
@@ -873,7 +872,7 @@ iproto_reply_size (const struct iproto_retcode* _reply)
 }
 
 /**
- * @brief Ожидание ответа либо бе
+ * @brief Ожидание ответа либо прерывания либо таймаута
  */
 static struct iproto*
 memcached_mbox_wait (struct iproto_mbox* _mbox, ev_tstamp _timeout)
@@ -2203,13 +2202,17 @@ memcached_set_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	memcached_statsAddRead (iproto_size (_req));
 
 	//
-	// Инициализируем буфер, который будет использоваться для формирования
-	// ответа
+	// Инициализируем временный буфер, который будет использоваться для
+	// формирования ответа
 	//
 	// Здесь нельзя использовать @a _wbuf, так как процедура set будет подвисать
-	// на ожидании записи в журнал и за это время всё, что мы поназаписывали в
-	// выходной буфер до этого (например заголовок ответа) будет похерено
-	// параллельно выполняющимися запросами по данному соединению
+	// на ожидании записи в журнал и передавать управление другим нитям, которые
+	// могут работать с тем же самым буфером (в том числе и нитям отправки данных
+	// из этого буфера). То есть мало того, что может возникнуть интерференция
+	// с другими данными, так ещё и изначально в буфер записывается ответ с
+	// некорректной длиной (так как реальная длина ещё не известна) и если в
+	// этот момент данные отправить, то получатель будет ждать от нас то, чего
+	// нет
 	//
 	struct netmsg_head wbuf;
 	netmsg_head_init (&wbuf, _wbuf->ctx);
@@ -2217,10 +2220,13 @@ memcached_set_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	//
 	// Распределяем ответ в нашем локальном буфере
 	//
+	// Все данные в буфер должны помещаться последовательно в том порядке, в каком
+	// должны быть отправлены пользователю
+	//
 	struct iproto_retcode* reply = iproto_reply (&wbuf, _req, ERR_CODE_OK);
 
 	//
-	// Разбираем и выполняем запрос
+	// Разбираем и выполняем запрос с записью результата во временный буфер
 	//
 	@try
 	{
@@ -2236,12 +2242,16 @@ memcached_set_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	//
 	// Корректируем размер ответа
 	//
+	// Здесь будет выполнен пересчёт длины ответа и соответствующим образом
+	// исправлен заголовок. Только после этого данный ответ можно переносить
+	// в итоговый буфер для отправки
+	//
 	iproto_reply_fixup (&wbuf, reply);
 
 	//
-	// Переносим весь ответ в буфер вывода
+	// Переносим весь ответ в буфер для отправки
 	//
-	// Здесь можно не чистить локальный буфер с помощью netmsg_head_dealloc,
+	// Здесь можно не чистить временный буфер с помощью netmsg_head_dealloc,
 	// так как в результате переноса все данные из wbuf будут удалены
 	//
 	netmsg_concat (_wbuf, &wbuf);
@@ -2249,8 +2259,8 @@ memcached_set_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	//
 	// Статистика по отправленным данным
 	//
-	// Учитываем только собственный ответ без того, что ещё записано
-	// в буфер для передачи
+	// Учитываем только собственный ответ без того, что ещё находится
+	// в буфере для передачи
 	//
 	memcached_statsAddWritten (iproto_reply_size (reply));
 }
@@ -2264,7 +2274,7 @@ memcached_set (u16 _sid, struct MC_Params* _params, struct netmsg_head* _wbuf)
 	@try
 	{
 		//
-		// Список ключей
+		// Список ключей, который должен состоять из единственного ключа
 		//
 		const u8* keys = memcached_keysparse (_params, 1);
 		if (memcached_keyscount (keys) != 1)
@@ -2276,7 +2286,7 @@ memcached_set (u16 _sid, struct MC_Params* _params, struct netmsg_head* _wbuf)
 		//
 		id<Shard> shard = rcvr_shard (_sid);
 		//
-		// Соединение с лидером
+		// Соединение с лидером шарда
 		//
 		struct iproto_egress* proxy = rcvr_proxy (_sid);
 
@@ -2307,7 +2317,7 @@ memcached_set (u16 _sid, struct MC_Params* _params, struct netmsg_head* _wbuf)
 				};
 
 			//
-			// Отправляем запрос с ожиданием ответа
+			// Отправляем запрос с ожиданием ответа или таймаута соединения
 			//
 			struct iproto_retcode* reply = (struct iproto_retcode*)memcached_send (proxy, &msg, data, nelem (data));
 			MC_IPROTO_REPLY_CHECK (reply);
@@ -2343,31 +2353,11 @@ memcached_add_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	assert (_wbuf);
 	assert (_req);
 
-	//
-	// Статистика по полученным данным
-	//
 	memcached_statsAddRead (iproto_size (_req));
-
-	//
-	// Инициализируем буфер, который будет использоваться для формирования
-	// ответа
-	//
-	// Здесь нельзя использовать @a _wbuf, так как процедура set будет подвисать
-	// на ожидании записи в журнал и за это время всё, что мы поназаписывали в
-	// выходной буфер до этого (например заголовок ответа) будет похерено
-	// параллельно выполняющимися запросами по данному соединению
-	//
 	struct netmsg_head wbuf;
 	netmsg_head_init (&wbuf, _wbuf->ctx);
-
-	//
-	// Распределяем ответ в нашем локальном буфере
-	//
 	struct iproto_retcode* reply = iproto_reply (&wbuf, _req, ERR_CODE_OK);
 
-	//
-	// Разбираем и выполняем запрос
-	//
 	@try
 	{
 		struct tbuf req = TBUF (_req->data, _req->data_len, NULL);
@@ -2379,25 +2369,8 @@ memcached_add_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	}
 	MC_CATCH_SAY_AND_RELEASE_ERROR (false, g_SERVER_ERROR, &wbuf);
 
-	//
-	// Корректируем размер ответа
-	//
 	iproto_reply_fixup (&wbuf, reply);
-
-	//
-	// Переносим весь ответ в буфер вывода
-	//
-	// Здесь можно не чистить локальный буфер с помощью netmsg_head_dealloc,
-	// так как в результате переноса все данные из wbuf будут удалены
-	//
 	netmsg_concat (_wbuf, &wbuf);
-
-	//
-	// Статистика по отправленным данным
-	//
-	// Учитываем только собственный ответ без того, что ещё записано
-	// в буфер для передачи
-	//
 	memcached_statsAddWritten (iproto_reply_size (reply));
 }
 
@@ -2409,40 +2382,20 @@ memcached_add (u16 _sid, struct MC_Params* _params, struct netmsg_head* _wbuf)
 
 	@try
 	{
-		//
-		// Список ключей
-		//
 		const u8* keys = memcached_keysparse (_params, 1);
 		if (memcached_keyscount (keys) != 1)
 			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "%s: wrong keys count:%i (must be 1)",
 							  __func__, memcached_keyscount (keys));
 
-		//
-		// Локальный шард
-		//
 		id<Shard> shard = rcvr_shard (_sid);
-		//
-		// Соединение с лидером
-		//
 		struct iproto_egress* proxy = rcvr_proxy (_sid);
-
-		//
-		// Если данный инстанс является лидером шарда, то выполняем
-		// команду локально
-		//
 		if (shard && ([shard role] == SHARD_ROLE_LEADER))
 		{
 			memcached_add_do (_sid, (const char*)(keys + sizeof (u16)), _params->flags, _params->exptime,
 							  _params->bytes, _params->data, _params->noreply, _wbuf);
 		}
-		//
-		// Если есть соединение с лидером
-		//
 		else if (proxy)
 		{
-			//
-			// Формируем @a iproto запрос
-			//
 			struct iproto msg = {MC_REQUEST_ADD, _sid, 0, 0};
 			struct iovec data[] =
 				{
@@ -2452,20 +2405,10 @@ memcached_add (u16 _sid, struct MC_Params* _params, struct netmsg_head* _wbuf)
 					{_params->data    , _params->bytes                  }
 				};
 
-			//
-			// Отправляем запрос с ожиданием ответа
-			//
 			struct iproto_retcode* reply = (struct iproto_retcode*)memcached_send (proxy, &msg, data, nelem (data));
 			MC_IPROTO_REPLY_CHECK (reply);
-
-			//
-			// Отдаём клиенту результат, который прислал сервер
-			//
 			MC_ADD_IOV_FROM_REPLY (_params->noreply, reply, _wbuf);
 		}
-		//
-		// Иначе выполнить команду невозможно
-		//
 		else
 		{
 			iproto_raise_fmt (ERR_CODE_LEADER_UNKNOW, "leader of shard:%"PRIu16" is unknown", _sid);
@@ -2489,31 +2432,11 @@ memcached_replace_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	assert (_wbuf);
 	assert (_req);
 
-	//
-	// Статистика по полученным данным
-	//
 	memcached_statsAddRead (iproto_size (_req));
-
-	//
-	// Инициализируем буфер, который будет использоваться для формирования
-	// ответа
-	//
-	// Здесь нельзя использовать @a _wbuf, так как процедура set будет подвисать
-	// на ожидании записи в журнал и за это время всё, что мы поназаписывали в
-	// выходной буфер до этого (например заголовок ответа) будет похерено
-	// параллельно выполняющимися запросами по данному соединению
-	//
 	struct netmsg_head wbuf;
 	netmsg_head_init (&wbuf, _wbuf->ctx);
-
-	//
-	// Распределяем ответ в нашем локальном буфере
-	//
 	struct iproto_retcode* reply = iproto_reply (&wbuf, _req, ERR_CODE_OK);
 
-	//
-	// Разбираем и выполняем запрос
-	//
 	@try
 	{
 		struct tbuf req = TBUF (_req->data, _req->data_len, NULL);
@@ -2525,25 +2448,8 @@ memcached_replace_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	}
 	MC_CATCH_SAY_AND_RELEASE_ERROR (false, g_SERVER_ERROR, &wbuf);
 
-	//
-	// Корректируем размер ответа
-	//
 	iproto_reply_fixup (&wbuf, reply);
-
-	//
-	// Переносим весь ответ в буфер вывода
-	//
-	// Здесь можно не чистить локальный буфер с помощью netmsg_head_dealloc,
-	// так как в результате переноса все данные из wbuf будут удалены
-	//
 	netmsg_concat (_wbuf, &wbuf);
-
-	//
-	// Статистика по отправленным данным
-	//
-	// Учитываем только собственный ответ без того, что ещё записано
-	// в буфер для передачи
-	//
 	memcached_statsAddWritten (iproto_reply_size (reply));
 }
 
@@ -2555,40 +2461,20 @@ memcached_replace (u16 _sid, struct MC_Params* _params, struct netmsg_head* _wbu
 
 	@try
 	{
-		//
-		// Список ключей
-		//
 		const u8* keys = memcached_keysparse (_params, 1);
 		if (memcached_keyscount (keys) != 1)
 			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "%s: wrong keys count:%i (must be 1)",
 							  __func__, memcached_keyscount (keys));
 
-		//
-		// Локальный шард
-		//
 		id<Shard> shard = rcvr_shard (_sid);
-		//
-		// Соединение с лидером
-		//
 		struct iproto_egress* proxy = rcvr_proxy (_sid);
-
-		//
-		// Если данный инстанс является лидером шарда, то выполняем
-		// команду локально
-		//
 		if (shard && ([shard role] == SHARD_ROLE_LEADER))
 		{
 			memcached_replace_do (_sid, (const char*)(keys + sizeof (u16)), _params->flags, _params->exptime,
 								  _params->bytes, _params->data, _params->noreply, _wbuf);
 		}
-		//
-		// Если есть соединение с лидером
-		//
 		else if (proxy)
 		{
-			//
-			// Формируем @a iproto запрос
-			//
 			struct iproto msg = {MC_REQUEST_REPLACE, _sid, 0, 0};
 			struct iovec data[] =
 				{
@@ -2598,20 +2484,10 @@ memcached_replace (u16 _sid, struct MC_Params* _params, struct netmsg_head* _wbu
 					{_params->data    , _params->bytes                  }
 				};
 
-			//
-			// Отправляем запрос с ожиданием ответа
-			//
 			struct iproto_retcode* reply = (struct iproto_retcode*)memcached_send (proxy, &msg, data, nelem (data));
 			MC_IPROTO_REPLY_CHECK (reply);
-
-			//
-			// Отдаём клиенту результат, который прислал сервер
-			//
 			MC_ADD_IOV_FROM_REPLY (_params->noreply, reply, _wbuf);
 		}
-		//
-		// Иначе выполнить команду невозможно
-		//
 		else
 		{
 			iproto_raise_fmt (ERR_CODE_LEADER_UNKNOW, "leader of shard:%"PRIu16" is unknown", _sid);
@@ -2636,31 +2512,11 @@ memcached_cas_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	assert (_wbuf);
 	assert (_req);
 
-	//
-	// Статистика по полученным данным
-	//
 	memcached_statsAddRead (iproto_size (_req));
-
-	//
-	// Инициализируем буфер, который будет использоваться для формирования
-	// ответа
-	//
-	// Здесь нельзя использовать @a _wbuf, так как процедура set будет подвисать
-	// на ожидании записи в журнал и за это время всё, что мы поназаписывали в
-	// выходной буфер до этого (например заголовок ответа) будет похерено
-	// параллельно выполняющимися запросами по данному соединению
-	//
 	struct netmsg_head wbuf;
 	netmsg_head_init (&wbuf, _wbuf->ctx);
-
-	//
-	// Распределяем ответ в нашем локальном буфере
-	//
 	struct iproto_retcode* reply = iproto_reply (&wbuf, _req, ERR_CODE_OK);
 
-	//
-	// Разбираем и выполняем запрос
-	//
 	@try
 	{
 		struct tbuf req = TBUF (_req->data, _req->data_len, NULL);
@@ -2673,25 +2529,8 @@ memcached_cas_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	}
 	MC_CATCH_SAY_AND_RELEASE_ERROR (false, g_SERVER_ERROR, &wbuf);
 
-	//
-	// Корректируем размер ответа
-	//
 	iproto_reply_fixup (&wbuf, reply);
-
-	//
-	// Переносим весь ответ в буфер вывода
-	//
-	// Здесь можно не чистить локальный буфер с помощью netmsg_head_dealloc,
-	// так как в результате переноса все данные из wbuf будут удалены
-	//
 	netmsg_concat (_wbuf, &wbuf);
-
-	//
-	// Статистика по отправленным данным
-	//
-	// Учитываем только собственный ответ без того, что ещё записано
-	// в буфер для передачи
-	//
 	memcached_statsAddWritten (iproto_reply_size (reply));
 }
 
@@ -2703,40 +2542,20 @@ memcached_cas (u16 _sid, struct MC_Params* _params, struct netmsg_head* _wbuf)
 
 	@try
 	{
-		//
-		// Список ключей
-		//
 		const u8* keys = memcached_keysparse (_params, 1);
 		if (memcached_keyscount (keys) != 1)
 			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "%s: wrong keys count:%i (must be 1)",
 							  __func__, memcached_keyscount (keys));
 
-		//
-		// Локальный шард
-		//
 		id<Shard> shard = rcvr_shard (_sid);
-		//
-		// Соединение с лидером
-		//
 		struct iproto_egress* proxy = rcvr_proxy (_sid);
-
-		//
-		// Если данный инстанс является лидером шарда, то выполняем
-		// команду локально
-		//
 		if (shard && ([shard role] == SHARD_ROLE_LEADER))
 		{
 			memcached_cas_do (_sid, (const char*)(keys + sizeof (u16)), _params->flags, _params->exptime,
 							  _params->value, _params->bytes, _params->data, _params->noreply, _wbuf);
 		}
-		//
-		// Если есть соединение с лидером
-		//
 		else if (proxy)
 		{
-			//
-			// Формируем @a iproto запрос
-			//
 			struct iproto msg = {MC_REQUEST_CAS, _sid, 0, 0};
 			struct iovec data[] =
 				{
@@ -2747,20 +2566,10 @@ memcached_cas (u16 _sid, struct MC_Params* _params, struct netmsg_head* _wbuf)
 					{_params->data    , _params->bytes                  }
 				};
 
-			//
-			// Отправляем запрос с ожиданием ответа
-			//
 			struct iproto_retcode* reply = (struct iproto_retcode*)memcached_send (proxy, &msg, data, nelem (data));
 			MC_IPROTO_REPLY_CHECK (reply);
-
-			//
-			// Отдаём клиенту результат, который прислал сервер
-			//
 			MC_ADD_IOV_FROM_REPLY (_params->noreply, reply, _wbuf);
 		}
-		//
-		// Иначе выполнить команду невозможно
-		//
 		else
 		{
 			iproto_raise_fmt (ERR_CODE_LEADER_UNKNOW, "leader of shard:%"PRIu16" is unknown", _sid);
@@ -2785,31 +2594,11 @@ memcached_append_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	assert (_wbuf);
 	assert (_req);
 
-	//
-	// Статистика по полученным данным
-	//
 	memcached_statsAddRead (iproto_size (_req));
-
-	//
-	// Инициализируем буфер, который будет использоваться для формирования
-	// ответа
-	//
-	// Здесь нельзя использовать @a _wbuf, так как процедура set будет подвисать
-	// на ожидании записи в журнал и за это время всё, что мы поназаписывали в
-	// выходной буфер до этого (например заголовок ответа) будет похерено
-	// параллельно выполняющимися запросами по данному соединению
-	//
 	struct netmsg_head wbuf;
 	netmsg_head_init (&wbuf, _wbuf->ctx);
-
-	//
-	// Распределяем ответ в нашем локальном буфере
-	//
 	struct iproto_retcode* reply = iproto_reply (&wbuf, _req, ERR_CODE_OK);
 
-	//
-	// Разбираем и выполняем запрос
-	//
 	@try
 	{
 		struct tbuf req = TBUF (_req->data, _req->data_len, NULL);
@@ -2822,25 +2611,8 @@ memcached_append_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	}
 	MC_CATCH_SAY_AND_RELEASE_ERROR (false, g_SERVER_ERROR, &wbuf);
 
-	//
-	// Корректируем размер ответа
-	//
 	iproto_reply_fixup (&wbuf, reply);
-
-	//
-	// Переносим весь ответ в буфер вывода
-	//
-	// Здесь можно не чистить локальный буфер с помощью netmsg_head_dealloc,
-	// так как в результате переноса все данные из wbuf будут удалены
-	//
 	netmsg_concat (_wbuf, &wbuf);
-
-	//
-	// Статистика по отправленным данным
-	//
-	// Учитываем только собственный ответ без того, что ещё записано
-	// в буфер для передачи
-	//
 	memcached_statsAddWritten (iproto_reply_size (reply));
 }
 
@@ -2852,40 +2624,20 @@ memcached_append (u16 _sid, struct MC_Params* _params, i8 _back, struct netmsg_h
 
 	@try
 	{
-		//
-		// Список ключей
-		//
 		const u8* keys = memcached_keysparse (_params, 1);
 		if (memcached_keyscount (keys) != 1)
 			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "%s: wrong keys count:%i (must be 1)",
 							  __func__, memcached_keyscount (keys));
 
-		//
-		// Локальный шард
-		//
 		id<Shard> shard = rcvr_shard (_sid);
-		//
-		// Соединение с лидером
-		//
 		struct iproto_egress* proxy = rcvr_proxy (_sid);
-
-		//
-		// Если данный инстанс является лидером шарда, то выполняем
-		// команду локально
-		//
 		if (shard && ([shard role] == SHARD_ROLE_LEADER))
 		{
 			memcached_append_do (_sid, (const char*)(keys + sizeof (u16)), _params->flags, _params->exptime,
 								 _back, _params->bytes, _params->data, _params->noreply, _wbuf);
 		}
-		//
-		// Если есть соединение с лидером
-		//
 		else if (proxy)
 		{
-			//
-			// Формируем @a iproto запрос
-			//
 			struct iproto msg = {MC_REQUEST_APPEND, _sid, 0, 0};
 			struct iovec data[] =
 				{
@@ -2896,20 +2648,10 @@ memcached_append (u16 _sid, struct MC_Params* _params, i8 _back, struct netmsg_h
 					{_params->data    , _params->bytes                  }
 				};
 
-			//
-			// Отправляем запрос с ожиданием ответа
-			//
 			struct iproto_retcode* reply = (struct iproto_retcode*)memcached_send (proxy, &msg, data, nelem (data));
 			MC_IPROTO_REPLY_CHECK (reply);
-
-			//
-			// Отдаём клиенту результат, который прислал сервер
-			//
 			MC_ADD_IOV_FROM_REPLY (_params->noreply, reply, _wbuf);
 		}
-		//
-		// Иначе выполнить команду невозможно
-		//
 		else
 		{
 			iproto_raise_fmt (ERR_CODE_LEADER_UNKNOW, "leader of shard:%"PRIu16" is unknown", _sid);
@@ -2934,31 +2676,11 @@ memcached_inc_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	assert (_wbuf);
 	assert (_req);
 
-	//
-	// Статистика по полученным данным
-	//
 	memcached_statsAddRead (iproto_size (_req));
-
-	//
-	// Инициализируем буфер, который будет использоваться для формирования
-	// ответа
-	//
-	// Здесь нельзя использовать @a _wbuf, так как процедура set будет подвисать
-	// на ожидании записи в журнал и за это время всё, что мы поназаписывали в
-	// выходной буфер до этого (например заголовок ответа) будет похерено
-	// параллельно выполняющимися запросами по данному соединению
-	//
 	struct netmsg_head wbuf;
 	netmsg_head_init (&wbuf, _wbuf->ctx);
-
-	//
-	// Распределяем ответ в нашем локальном буфере
-	//
 	struct iproto_retcode* reply = iproto_reply (&wbuf, _req, ERR_CODE_OK);
 
-	//
-	// Разбираем и выполняем запрос
-	//
 	@try
 	{
 		struct tbuf req = TBUF (_req->data, _req->data_len, NULL);
@@ -2970,25 +2692,8 @@ memcached_inc_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	}
 	MC_CATCH_SAY_AND_RELEASE_ERROR (false, g_SERVER_ERROR, &wbuf);
 
-	//
-	// Корректируем размер ответа
-	//
 	iproto_reply_fixup (&wbuf, reply);
-
-	//
-	// Переносим весь ответ в буфер вывода
-	//
-	// Здесь можно не чистить локальный буфер с помощью netmsg_head_dealloc,
-	// так как в результате переноса все данные из wbuf будут удалены
-	//
 	netmsg_concat (_wbuf, &wbuf);
-
-	//
-	// Статистика по отправленным данным
-	//
-	// Учитываем только собственный ответ без того, что ещё записано
-	// в буфер для передачи
-	//
 	memcached_statsAddWritten (iproto_reply_size (reply));
 }
 
@@ -3000,39 +2705,19 @@ memcached_inc (u16 _sid, struct MC_Params* _params, i8 _sign, struct netmsg_head
 
 	@try
 	{
-		//
-		// Список ключей
-		//
 		const u8* keys = memcached_keysparse (_params, 1);
 		if (memcached_keyscount (keys) != 1)
 			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "%s: wrong keys count:%i (must be 1)",
 							  __func__, memcached_keyscount (keys));
 
-		//
-		// Локальный шард
-		//
 		id<Shard> shard = rcvr_shard (_sid);
-		//
-		// Соединение с лидером
-		//
 		struct iproto_egress* proxy = rcvr_proxy (_sid);
-
-		//
-		// Если данный инстанс является лидером шарда, то выполняем
-		// команду локально
-		//
 		if (shard && ([shard role] == SHARD_ROLE_LEADER))
 		{
 			memcached_inc_do (_sid, (const char*)(keys + sizeof (u16)), _sign, _params->value, _params->noreply, _wbuf);
 		}
-		//
-		// Если есть соединение с лидером
-		//
 		else if (proxy)
 		{
-			//
-			// Формируем @a iproto запрос
-			//
 			struct iproto msg = {MC_REQUEST_INC, _sid, 0, 0};
 			struct iovec data[] =
 				{
@@ -3041,20 +2726,10 @@ memcached_inc (u16 _sid, struct MC_Params* _params, i8 _sign, struct netmsg_head
 					{&_params->value, sizeof (_params->value)         }
 				};
 
-			//
-			// Отправляем запрос с ожиданием ответа
-			//
 			struct iproto_retcode* reply = (struct iproto_retcode*)memcached_send (proxy, &msg, data, nelem (data));
 			MC_IPROTO_REPLY_CHECK (reply);
-
-			//
-			// Отдаём клиенту результат, который прислал сервер
-			//
 			MC_ADD_IOV_FROM_REPLY (_params->noreply, reply, _wbuf);
 		}
-		//
-		// Иначе выполнить команду невозможно
-		//
 		else
 		{
 			iproto_raise_fmt (ERR_CODE_LEADER_UNKNOW, "leader of shard:%"PRIu16" is unknown", _sid);
@@ -3076,31 +2751,11 @@ memcached_touch_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	assert (_wbuf);
 	assert (_req);
 
-	//
-	// Статистика по полученным данным
-	//
 	memcached_statsAddRead (iproto_size (_req));
-
-	//
-	// Инициализируем буфер, который будет использоваться для формирования
-	// ответа
-	//
-	// Здесь нельзя использовать @a _wbuf, так как процедура set будет подвисать
-	// на ожидании записи в журнал и за это время всё, что мы поназаписывали в
-	// выходной буфер до этого (например заголовок ответа) будет похерено
-	// параллельно выполняющимися запросами по данному соединению
-	//
 	struct netmsg_head wbuf;
 	netmsg_head_init (&wbuf, _wbuf->ctx);
-
-	//
-	// Распределяем ответ в нашем локальном буфере
-	//
 	struct iproto_retcode* reply = iproto_reply (&wbuf, _req, ERR_CODE_OK);
 
-	//
-	// Разбираем и выполняем запрос
-	//
 	@try
 	{
 		struct tbuf req = TBUF (_req->data, _req->data_len, NULL);
@@ -3111,25 +2766,8 @@ memcached_touch_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	}
 	MC_CATCH_SAY_AND_RELEASE_ERROR (false, g_SERVER_ERROR, &wbuf);
 
-	//
-	// Корректируем размер ответа
-	//
 	iproto_reply_fixup (&wbuf, reply);
-
-	//
-	// Переносим весь ответ в буфер вывода
-	//
-	// Здесь можно не чистить локальный буфер с помощью netmsg_head_dealloc,
-	// так как в результате переноса все данные из wbuf будут удалены
-	//
 	netmsg_concat (_wbuf, &wbuf);
-
-	//
-	// Статистика по отправленным данным
-	//
-	// Учитываем только собственный ответ без того, что ещё записано
-	// в буфер для передачи
-	//
 	memcached_statsAddWritten (iproto_reply_size (reply));
 }
 
@@ -3141,39 +2779,19 @@ memcached_touch (u16 _sid, struct MC_Params* _params, struct netmsg_head* _wbuf)
 
 	@try
 	{
-		//
-		// Список ключей
-		//
 		const u8* keys = memcached_keysparse (_params, 1);
 		if (memcached_keyscount (keys) != 1)
 			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "%s: wrong keys count:%i (must be 1)",
 							  __func__, memcached_keyscount (keys));
 
-		//
-		// Локальный шард
-		//
 		id<Shard> shard = rcvr_shard (_sid);
-		//
-		// Соединение с лидером
-		//
 		struct iproto_egress* proxy = rcvr_proxy (_sid);
-
-		//
-		// Если данный инстанс является лидером шарда, то выполняем
-		// команду локально
-		//
 		if (shard && ([shard role] == SHARD_ROLE_LEADER))
 		{
 			memcached_touch_do (_sid, (const char*)(keys + sizeof (u16)), _params->exptime, _params->noreply, _wbuf);
 		}
-		//
-		// Если есть соединение с лидером
-		//
 		else if (proxy)
 		{
-			//
-			// Формируем @a iproto запрос
-			//
 			struct iproto msg = {MC_REQUEST_TOUCH, _sid, 0, 0};
 			struct iovec data[] =
 				{
@@ -3181,20 +2799,10 @@ memcached_touch (u16 _sid, struct MC_Params* _params, struct netmsg_head* _wbuf)
 					{&_params->exptime, sizeof (_params->exptime)       }
 				};
 
-			//
-			// Отправляем запрос с ожиданием ответа
-			//
 			struct iproto_retcode* reply = (struct iproto_retcode*)memcached_send (proxy, &msg, data, nelem (data));
 			MC_IPROTO_REPLY_CHECK (reply);
-
-			//
-			// Отдаём клиенту результат, который прислал сервер
-			//
 			MC_ADD_IOV_FROM_REPLY (_params->noreply, reply, _wbuf);
 		}
-		//
-		// Иначе выполнить команду невозможно
-		//
 		else
 		{
 			iproto_raise_fmt (ERR_CODE_LEADER_UNKNOW, "leader of shard:%"PRIu16" is unknown", _sid);
@@ -3215,31 +2823,11 @@ memcached_del_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	assert (_wbuf);
 	assert (_req);
 
-	//
-	// Статистика по полученным данным
-	//
 	memcached_statsAddRead (iproto_size (_req));
-
-	//
-	// Инициализируем буфер, который будет использоваться для формирования
-	// ответа
-	//
-	// Здесь нельзя использовать @a _wbuf, так как процедура set будет подвисать
-	// на ожидании записи в журнал и за это время всё, что мы поназаписывали в
-	// выходной буфер до этого (например заголовок ответа) будет похерено
-	// параллельно выполняющимися запросами по данному соединению
-	//
 	struct netmsg_head wbuf;
 	netmsg_head_init (&wbuf, _wbuf->ctx);
-
-	//
-	// Распределяем ответ в нашем локальном буфере
-	//
 	struct iproto_retcode* reply = iproto_reply (&wbuf, _req, ERR_CODE_OK);
 
-	//
-	// Разбираем и выполняем запрос
-	//
 	@try
 	{
 		struct tbuf req = TBUF (_req->data, _req->data_len, NULL);
@@ -3249,25 +2837,8 @@ memcached_del_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	}
 	MC_CATCH_SAY_AND_RELEASE_ERROR (false, g_SERVER_ERROR, &wbuf);
 
-	//
-	// Корректируем размер ответа
-	//
 	iproto_reply_fixup (&wbuf, reply);
-
-	//
-	// Переносим весь ответ в буфер вывода
-	//
-	// Здесь можно не чистить локальный буфер с помощью netmsg_head_dealloc,
-	// так как в результате переноса все данные из wbuf будут удалены
-	//
 	netmsg_concat (_wbuf, &wbuf);
-
-	//
-	// Статистика по отправленным данным
-	//
-	// Учитываем только собственный ответ без того, что ещё записано
-	// в буфер для передачи
-	//
 	memcached_statsAddWritten (iproto_reply_size (reply));
 }
 
@@ -3279,59 +2850,29 @@ memcached_del (u16 _sid, struct MC_Params* _params, struct netmsg_head* _wbuf)
 
 	@try
 	{
-		//
-		// Список ключей
-		//
 		const u8* keys = memcached_keysparse (_params, 1);
 		if (memcached_keyscount (keys) != 1)
 			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "%s: wrong keys count:%i (must be 1)",
 							  __func__, memcached_keyscount (keys));
 
-		//
-		// Локальный шард
-		//
 		id<Shard> shard = rcvr_shard (_sid);
-		//
-		// Соединение с лидером
-		//
 		struct iproto_egress* proxy = rcvr_proxy (_sid);
-
-		//
-		// Если данный инстанс является лидером шарда, то выполняем
-		// команду локально
-		//
 		if (shard && ([shard role] == SHARD_ROLE_LEADER))
 		{
 			memcached_del_do (_sid, (const char*)(keys + sizeof (u16)), _params->noreply, _wbuf);
 		}
-		//
-		// Если есть соединение с лидером
-		//
 		else if (proxy)
 		{
-			//
-			// Формируем @a iproto запрос
-			//
 			struct iproto msg = {MC_REQUEST_DEL, _sid, 0, 0};
 			struct iovec data[] =
 				{
 					{(void*)keys, sizeof (u16) + *(const u16*)keys}
 				};
 
-			//
-			// Отправляем запрос с ожиданием ответа
-			//
 			struct iproto_retcode* reply = (struct iproto_retcode*)memcached_send (proxy, &msg, data, nelem (data));
 			MC_IPROTO_REPLY_CHECK (reply);
-
-			//
-			// Отдаём клиенту результат, который прислал сервер
-			//
 			MC_ADD_IOV_FROM_REPLY (_params->noreply, reply, _wbuf);
 		}
-		//
-		// Иначе выполнить команду невозможно
-		//
 		else
 		{
 			iproto_raise_fmt (ERR_CODE_LEADER_UNKNOW, "leader of shard:%"PRIu16" is unknown", _sid);
@@ -3353,21 +2894,16 @@ memcached_get_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	assert (_wbuf);
 	assert (_req);
 
-	//
-	// Статистика по полученным данным
-	//
 	memcached_statsAddRead (iproto_size (_req));
 
 	//
 	// Поскольку данная процедура нигде не подвисает на блокировках, то
-	// сразу распределяем ответ в выходном буфере без использования
-	// промежуточного
+	// сразу пишем ответ в итоговый буфер. Пока мы сами не отдадим управление
+	// по завершению работы процедуры никакие другие нити не вклинятся и
+	// ничего не порушат и не отправят
 	//
 	struct iproto_retcode* reply = iproto_reply (_wbuf, _req, ERR_CODE_OK);
 
-	//
-	// Разбираем и выполняем запрос
-	//
 	@try
 	{
 		struct tbuf req = TBUF (_req->data, _req->data_len, NULL);
@@ -3378,14 +2914,7 @@ memcached_get_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	}
 	MC_CATCH_SAY_AND_RELEASE_ERROR (false, g_SERVER_ERROR, _wbuf)
 
-	//
-	// Корректируем размер ответа
-	//
 	iproto_reply_fixup (_wbuf, reply);
-
-	//
-	// Статистика по отправленным данным
-	//
 	memcached_statsAddWritten (iproto_reply_size (reply));
 }
 
@@ -3397,39 +2926,24 @@ memcached_get (u16 _sid, struct MC_Params* _params, i8 _nover, struct netmsg_hea
 
 	@try
 	{
-		//
-		// Список ключей
-		//
 		const u8* keys = memcached_keysparse (_params, 0);
 		if (memcached_keyscount (keys) == 0)
 			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "%s: wrong keys count:%i (must be greater than 0)",
 							  __func__, memcached_keyscount (keys));
 
-		//
-		// Локальный шард
-		//
 		id<Shard> shard = rcvr_shard (_sid);
-		//
-		// Соединение с лидером
-		//
 		struct iproto_egress* proxy = rcvr_proxy (_sid);
-
 		//
-		// Данную команду локально может выполнить любой шард
-		// вне зависимости от роли
+		// Команда будет отправлена лидеру шарда только в том случае, если
+		// локальных данных у нас по нему нет, так как данную команду может
+		// выполнить и фолловер
 		//
 		if (shard)
 		{
 			memcached_get_do (_sid, keys, _nover, _wbuf);
 		}
-		//
-		// Если есть соединение с лидером
-		//
 		else if (proxy)
 		{
-			//
-			// Формируем @a iproto запрос
-			//
 			struct iproto msg = {MC_REQUEST_GET, _sid, 0, 0};
 			struct iovec data[] =
 				{
@@ -3437,20 +2951,10 @@ memcached_get (u16 _sid, struct MC_Params* _params, i8 _nover, struct netmsg_hea
 					{&_nover    , sizeof (_nover)         }
 				};
 
-			//
-			// Отправляем запрос с ожиданием ответа
-			//
 			struct iproto_retcode* reply = (struct iproto_retcode*)memcached_send (proxy, &msg, data, nelem (data));
 			MC_IPROTO_REPLY_CHECK (reply);
-
-			//
-			// Отдаём клиенту результат, который прислал сервер
-			//
 			MC_ADD_IOV_FROM_REPLY (false, reply, _wbuf);
 		}
-		//
-		// Иначе выполнить команду невозможно
-		//
 		else
 		{
 			iproto_raise_fmt (ERR_CODE_LEADER_UNKNOW, "leader of shard:%"PRIu16" is unknown", _sid);
@@ -3473,31 +2977,11 @@ memcached_gat_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	assert (_wbuf);
 	assert (_req);
 
-	//
-	// Статистика по полученным данным
-	//
 	memcached_statsAddRead (iproto_size (_req));
-
-	//
-	// Инициализируем буфер, который будет использоваться для формирования
-	// ответа
-	//
-	// Здесь нельзя использовать @a _wbuf, так как процедура set будет подвисать
-	// на ожидании записи в журнал и за это время всё, что мы поназаписывали в
-	// выходной буфер до этого (например заголовок ответа) будет похерено
-	// параллельно выполняющимися запросами по данному соединению
-	//
 	struct netmsg_head wbuf;
 	netmsg_head_init (&wbuf, _wbuf->ctx);
-
-	//
-	// Распределяем ответ в нашем локальном буфере
-	//
 	struct iproto_retcode* reply = iproto_reply (&wbuf, _req, ERR_CODE_OK);
 
-	//
-	// Разбираем и выполняем запрос
-	//
 	@try
 	{
 		struct tbuf req = TBUF (_req->data, _req->data_len, NULL);
@@ -3509,25 +2993,8 @@ memcached_gat_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	}
 	MC_CATCH_SAY_AND_RELEASE_ERROR (false, g_SERVER_ERROR, &wbuf);
 
-	//
-	// Корректируем размер ответа
-	//
 	iproto_reply_fixup (&wbuf, reply);
-
-	//
-	// Переносим весь ответ в буфер вывода
-	//
-	// Здесь можно не чистить локальный буфер с помощью netmsg_head_dealloc,
-	// так как в результате переноса все данные из wbuf будут удалены
-	//
 	netmsg_concat (_wbuf, &wbuf);
-
-	//
-	// Статистика по отправленным данным
-	//
-	// Учитываем только собственный ответ без того, что ещё записано
-	// в буфер для передачи
-	//
 	memcached_statsAddWritten (iproto_reply_size (reply));
 }
 
@@ -3539,39 +3006,19 @@ memcached_gat (u16 _sid, struct MC_Params* _params, i8 _nover, struct netmsg_hea
 
 	@try
 	{
-		//
-		// Список ключей
-		//
 		const u8* keys = memcached_keysparse (_params, 0);
 		if (memcached_keyscount (keys) == 0)
 			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "%s: wrong keys count:%i (must be greater than 0)",
 							  __func__, memcached_keyscount (keys));
 
-		//
-		// Локальный шард
-		//
 		id<Shard> shard = rcvr_shard (_sid);
-		//
-		// Соединение с лидером
-		//
 		struct iproto_egress* proxy = rcvr_proxy (_sid);
-
-		//
-		// Если данный инстанс является лидером шарда, то выполняем
-		// команду локально
-		//
 		if (shard && ([shard role] == SHARD_ROLE_LEADER))
 		{
 			memcached_gat_do (_sid, keys, _params->exptime, _nover, _wbuf);
 		}
-		//
-		// Если есть соединение с лидером
-		//
 		else if (proxy)
 		{
-			//
-			// Формируем @a iproto запрос
-			//
 			struct iproto msg = {MC_REQUEST_GAT, _sid, 0, 0};
 			struct iovec data[] =
 				{
@@ -3580,20 +3027,10 @@ memcached_gat (u16 _sid, struct MC_Params* _params, i8 _nover, struct netmsg_hea
 					{&_nover          , sizeof (_nover)          }
 				};
 
-			//
-			// Отправляем запрос с ожиданием ответа
-			//
 			struct iproto_retcode* reply = (struct iproto_retcode*)memcached_send (proxy, &msg, data, nelem (data));
 			MC_IPROTO_REPLY_CHECK (reply);
-
-			//
-			// Отдаём клиенту результат, который прислал сервер
-			//
 			MC_ADD_IOV_FROM_REPLY (false, reply, _wbuf);
 		}
-		//
-		// Иначе выполнить команду невозможно
-		//
 		else
 		{
 			iproto_raise_fmt (ERR_CODE_LEADER_UNKNOW, "leader of shard:%"PRIu16" is unknown", _sid);
@@ -3615,31 +3052,11 @@ memcached_flushAll_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	assert (_wbuf);
 	assert (_req);
 
-	//
-	// Статистика по полученным данным
-	//
 	memcached_statsAddRead (iproto_size (_req));
-
-	//
-	// Инициализируем буфер, который будет использоваться для формирования
-	// ответа
-	//
-	// Здесь нельзя использовать @a _wbuf, так как процедура set будет подвисать
-	// на ожидании записи в журнал и за это время всё, что мы поназаписывали в
-	// выходной буфер до этого (например заголовок ответа) будет похерено
-	// параллельно выполняющимися запросами по данному соединению
-	//
 	struct netmsg_head wbuf;
 	netmsg_head_init (&wbuf, _wbuf->ctx);
-
-	//
-	// Распределяем ответ в нашем локальном буфере
-	//
 	struct iproto_retcode* reply = iproto_reply (&wbuf, _req, ERR_CODE_OK);
 
-	//
-	// Разбираем и выполняем запрос
-	//
 	@try
 	{
 		struct tbuf req = TBUF (_req->data, _req->data_len, NULL);
@@ -3649,25 +3066,8 @@ memcached_flushAll_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	}
 	MC_CATCH_SAY_AND_RELEASE_ERROR (false, g_SERVER_ERROR, &wbuf);
 
-	//
-	// Корректируем размер ответа
-	//
 	iproto_reply_fixup (&wbuf, reply);
-
-	//
-	// Переносим весь ответ в буфер вывода
-	//
-	// Здесь можно не чистить локальный буфер с помощью netmsg_head_dealloc,
-	// так как в результате переноса все данные из wbuf будут удалены
-	//
 	netmsg_concat (_wbuf, &wbuf);
-
-	//
-	// Статистика по отправленным данным
-	//
-	// Учитываем только собственный ответ без того, что ещё записано
-	// в буфер для передачи
-	//
 	memcached_statsAddWritten (iproto_reply_size (reply));
 }
 
@@ -3679,51 +3079,24 @@ memcached_flushAll (u16 _sid, struct MC_Params* _params, struct netmsg_head* _wb
 
 	@try
 	{
-		//
-		// Локальный шард
-		//
 		id<Shard> shard = rcvr_shard (_sid);
-		//
-		// Соединение с лидером
-		//
 		struct iproto_egress* proxy = rcvr_proxy (_sid);
-
-		//
-		// Если данный инстанс является лидером шарда, то выполняем
-		// команду локально
-		//
 		if (shard && ([shard role] == SHARD_ROLE_LEADER))
 		{
 			memcached_flushAll_do (_sid, _params->delay, _params->noreply, _wbuf);
 		}
-		//
-		// Если есть соединение с лидером
-		//
 		else if (proxy)
 		{
-			//
-			// Формируем @a iproto запрос
-			//
 			struct iproto msg = {MC_REQUEST_FLUSH_ALL, _sid, 0, 0};
 			struct iovec data[] =
 				{
 					{&_params->delay, sizeof (_params->delay)}
 				};
 
-			//
-			// Отправляем запрос с ожиданием ответа
-			//
 			struct iproto_retcode* reply = (struct iproto_retcode*)memcached_send (proxy, &msg, data, nelem (data));
 			MC_IPROTO_REPLY_CHECK (reply);
-
-			//
-			// Отдаём клиенту результат, который прислал сервер
-			//
 			MC_ADD_IOV_FROM_REPLY (_params->noreply, reply, _wbuf);
 		}
-		//
-		// Иначе выполнить команду невозможно
-		//
 		else
 		{
 			iproto_raise_fmt (ERR_CODE_LEADER_UNKNOW, "leader of shard:%"PRIu16" is unknown", _sid);
@@ -3745,35 +3118,16 @@ memcached_stats_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	assert (_wbuf);
 	assert (_req);
 
-	//
-	// Статистика по полученным данным
-	//
 	memcached_statsAddRead (iproto_size (_req));
-
-	//
-	// Поскольку данная процедура нигде не подвисает на блокировках, то
-	// сразу распределяем ответ в выходном буфере без использования
-	// промежуточного
-	//
 	struct iproto_retcode* reply = iproto_reply (_wbuf, _req, ERR_CODE_OK);
 
-	//
-	// Разбираем и выполняем запрос
-	//
 	@try
 	{
 		memcached_stats_do (_req->shard_id, _wbuf);
 	}
 	MC_CATCH_SAY_AND_RELEASE_ERROR (false, g_SERVER_ERROR, _wbuf)
 
-	//
-	// Корректируем размер ответа
-	//
 	iproto_reply_fixup (_wbuf, reply);
-
-	//
-	// Статистика по отправленным данным
-	//
 	memcached_statsAddWritten (iproto_reply_size (reply));
 }
 
@@ -3786,22 +3140,11 @@ memcached_stats (u16 _sid, struct MC_Params* _params, struct netmsg_head* _wbuf)
 
 	@try
 	{
-		//
-		// Локальный шард
-		//
 		id<Shard> shard = rcvr_shard (_sid);
-
-		//
-		// Статистика выдаётся для конкретного инстанса шарда.
-		// На лидер шарда команда не перенаправляется
-		//
 		if (shard)
 		{
 			memcached_stats_do (_sid, _wbuf);
 		}
-		//
-		// Иначе выполнить команду невозможно
-		//
 		else
 		{
 			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "no such shard:%"PRIu16, _sid);
