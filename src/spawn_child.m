@@ -269,7 +269,7 @@ flush_and_exit (void)
 }
 
 static int
-fork_spawner ()
+spawner ()
 {
 	int fsock;
 	pid_t pid;
@@ -607,7 +607,7 @@ spawn_child (const char* _name, int (*_h) (int, int, void*, int), int _fd, const
 static void
 spawner_mod_init ()
 {
-	if (fork_spawner () < 0)
+	if (spawner () < 0)
 		panic ("unable to fork spawner");
 }
 
