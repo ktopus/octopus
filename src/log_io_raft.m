@@ -5337,9 +5337,8 @@ info:(struct tbuf*)_buf
 
 	char commited_tag_s[32];
 	char last_tag_s[32];
-	tbuf_printf (_buf, "commited[%"PRIu64"]:%s(%"PRIu16"), last[%"PRIu64"]:%s(%"PRIu16"), MODE:%s, MODULE:%s",
-				 commited, xlog_tag_to_a (commited_tag, commited_tag_s), commited_tag,
-				 last, xlog_tag_to_a (last_tag, last_tag_s), last_tag,
+	tbuf_printf (_buf, "commited[%"PRIu64"]:%s, last[%"PRIu64"]:%s, MODE:%s, MODULE:%s",
+				 commited, xlog_tag_to_a (commited_tag, commited_tag_s), last, xlog_tag_to_a (last_tag, last_tag_s),
 				 (m_mode == SHARD_MODE_RAFT) ? "RAFT" : "POR", m_executor ? [m_executor module] : "undefined");
 
 	tbuf_printf (_buf, ", PEERS:[");
