@@ -464,6 +464,7 @@ raft_msg_header_is_valid (struct raft_msg_header* _h)
 static Raft* raft_init_with_sop (Raft* _self, const struct shard_op* _sop);
 static void raft_apply (Raft* _self, u8 _flags, u64 _ssn, u16 _tag, u32 _len, const void* _data);
 static void raft_check_leader (va_list _ap);
+static void raft_load_from (va_list _ap);
 
 /**
  * @brief Инициализация сообщения @a raft_msg_vote
@@ -635,15 +636,28 @@ raft_reply (Raft* _self, struct netmsg_head* _h, const struct iproto* _msg, i8 _
 #define MSG_CAST(_type, _msg) container_of ((_msg), _type, header_iproto)
 
 /**
+ * @brief Ожидание ответа либо прерывания либо таймаута
+ */
+static struct iproto*
+raft_mbox_timedwait (struct iproto_mbox* _mbox, ev_tstamp _timeout)
+{
+	struct iproto_future* msg = mbox_timedwait (_mbox, 1, _timeout);
+	return msg ? msg->msg : NULL;
+}
+
+/**
  * @brief Распаковать ответ из сообщения @a iproto
  */
 static struct raft_msg_reply*
 raft_msg_reply_get (struct iproto* _msg)
 {
+	if (_msg)
+		return NULL;
+
 	//
 	// Проверяем размер данных
 	//
-	if (!_msg || (_msg->data_len != (sizeof (struct raft_msg_reply) - sizeof (struct iproto))))
+	if (_msg->data_len != (sizeof (struct raft_msg_reply) - sizeof (struct iproto)))
 	{
 		say_error ("%s: got reply with wrong size %"PRIu32" instead %"PRIu64, __func__, _msg->data_len,
 				   (sizeof (struct raft_msg_reply) - sizeof (struct iproto)));
@@ -1313,11 +1327,6 @@ raft_workers_stop (Raft* _self)
 			break;
 
 		//
-		// Текущая нить не может быть в числе ждущих
-		//
-		assert (le->waiter != fiber);
-
-		//
 		// Прерываем ждущую нить. Если нить ждала сохранения записи на диск,
 		// то она сама удалит запись (в raft_append), поэтому прерываем нити
 		// с конца лога, чтобы удаление выполнялось в порядке, обратном
@@ -1326,7 +1335,7 @@ raft_workers_stop (Raft* _self)
 		// как она будет делать откат модификаций внутренних данных, которые
 		// не могут отменяться с середины
 		//
-		if (le->waiter)
+		if (le->waiter && (le->waiter != fiber))
 		{
 			say_debug ("%s: resume worker of ssn:%"PRIu64, __func__, le->ssn);
 			resume (le->waiter, NULL);
@@ -1459,7 +1468,7 @@ raft_as_candidate (Raft* _self, u64 _term)
  * работы или с невалидной конфигурацией
  */
 static void
-raft_as_follower (Raft* _self, u64 _term)
+raft_as_follower (Raft* _self, u64 _term, bool _reconnect)
 {
 	assert (_self->m_term <= _term);
 
@@ -1478,6 +1487,16 @@ raft_as_follower (Raft* _self, u64 _term)
 	raft_reader_stop (_self);
 
 	//
+	// Останавливаем нити синхронизации, если были запущены
+	//
+	raft_workers_stop (_self);
+
+	//
+	// Останавливаем нить слежения за лидером, если была запущены
+	//
+	raft_check_leader_stop (_self);
+
+	//
 	// Во всех режимах работы кроме нормального с валидной конфигурацией
 	// останавливаем все соединения
 	//
@@ -1490,15 +1509,8 @@ raft_as_follower (Raft* _self, u64 _term)
 	//
 	// Переустанавливаем соединения в соответствии с новой конфигурацией
 	//
-	raft_reconnect_all (_self, true);
+	raft_reconnect_all (_self, _reconnect);
 
-	//
-	// В режиме RAFT запускаем нить наблюдения за лидером
-	//
-	if (raft_quorum (_self) > 1)
-	{
-		fiber_create ("raft/check_leader", raft_check_leader, _self);
-	}
 	//
 	// Если лидер не будет нам сам присылать запросы о подтверждении
 	// записей, то нам нужно будет скачивать их с него самостоятельно,
@@ -1508,7 +1520,7 @@ raft_as_follower (Raft* _self, u64 _term)
 	// так как в ряде случаев мы можем переводить лидера в режим
 	// фолловера
 	//
-	else if (_self->m_peers[0] != cfg_hostname_id ())
+	if ((_self->m_peers[0] != cfg_hostname_id ()) && ((raft_quorum (_self) == 1)) && _reconnect)
 	{
 		//
 		// Соединение с feeder'ом лидера
@@ -1527,6 +1539,12 @@ raft_as_follower (Raft* _self, u64 _term)
 		_self->m_reader = [[XLogReaderRemote alloc] init_wlog_with_scn:[_self scn] shard:[_self id] peer:wal_feeder ver:3];
 		[_self->m_reader hot_standby:_self timeout:0];
 	}
+
+	//
+	// В режиме RAFT с кворумом больше 1 запускаем нить наблюдения за лидером
+	//
+	if (_reconnect && (raft_quorum (_self) > 1))
+		fiber_create ("raft/check_leader", raft_check_leader, _self);
 }
 
 /**
@@ -2449,7 +2467,7 @@ raft_apply (Raft* _self, u8 _flags, u64 _ssn, u16 _tag, u32 _len, const void* _d
 					// Во всех остальных случаях запускаемся как фолловер
 					//
 					else
-						raft_as_follower (_self, _self->m_term);
+						raft_as_follower (_self, _self->m_term, true);
 					break;
 
 				//
@@ -2832,24 +2850,36 @@ raft_request_pull (Raft* _self, int _peer_idx)
 	// Отправляем сообщение заданному фолловеру
 	//
 	iproto_mbox_send (&mbox, _self->m_cpeers[_peer_idx], &msg.header_iproto, NULL, 0);
-
-	//
-	// Ждём ответа от фолловера
-	//
-	mbox_timedwait (&mbox, 1, cfg.nop_hb_delay/3);
-	struct raft_msg_reply* reply = raft_msg_reply_get (iproto_mbox_get (&mbox));
-
-	//
-	// Если получен ответ от инстанса из будущего, то становимся фолловером и
-	// ждём запроса от лидера или начинаем загрузку с него данных
-	//
-	if (reply && (_self->m_term <= reply->header.term))
-		raft_as_follower (_self, reply->header.term);
-
-	//
-	// Вычищаем список ожидания ответов
-	//
+	struct raft_msg_reply* reply = raft_msg_reply_get (raft_mbox_timedwait (&mbox, cfg.nop_hb_delay/3));
 	iproto_mbox_release (&mbox);
+
+	//
+	// Если получен ответ от инстанса из будущего (маловероятно, так как ранее мы
+	// уже у него получали ответы, раз дошли до вызова данной процедуры, но всё
+	// равно данную ситуацию обрабатываем, мало ли что)
+	//
+	if (reply && (_self->m_term < reply->header.term))
+	{
+		//
+		// Проверяем совместимость конфигураций
+		//
+		if (reply->header.cfg_peers_crc == cfg_peers_crc ())
+		{
+			//
+			// Переходим в режим фолловера с остановкой всех подключений
+			//
+			raft_as_follower (_self, reply->header.term, false);
+
+			//
+			// Начинаем синхронизацию данных с тем инстансом, который прислал ответ (раз
+			// мы его запросили, значит он содержит более позднюю информацию о нашем шарде
+			// и нам надо её загрузить и уже по результатам менять состояние)
+			//
+			fiber_create ("raft/load_from", raft_load_from, _self, (int)reply->header.peer);
+		}
+
+		return SHARD_STATE_RETRY_LATER;
+	}
 
 	//
 	// Результат выполнения запроса
@@ -2893,25 +2923,36 @@ raft_log_entry_send (Raft* _self, int _peer_idx, struct log_entry* _le)
 	// Отправляем сообщение заданному фолловеру
 	//
 	iproto_mbox_send (&mbox, _self->m_cpeers[_peer_idx], &msg.header_iproto, &iov, 1);
+	struct raft_msg_reply* reply = raft_msg_reply_get (raft_mbox_timedwait (&mbox, cfg.nop_hb_delay/3));
+	iproto_mbox_release (&mbox);
 
 	//
-	// Ждём ответа от фолловера
-	//
-	mbox_timedwait (&mbox, 1, cfg.nop_hb_delay/3);
-	struct raft_msg_reply* reply = raft_msg_reply_get (iproto_mbox_get (&mbox));
-
-	//
-	// Если получен ответ от инстанса из будущего, то становимся фолловером
-	// в новом выборном цикле и переходим к ожиданию сообщений от лидера
-	// данного цикла
+	// Если получен ответ от инстанса из будущего (маловероятно, так как ранее мы
+	// уже у него получали ответы, раз дошли до вызова данной процедуры, но всё
+	// равно данную ситуацию обрабатываем, мало ли что)
 	//
 	if (reply && (_self->m_term < reply->header.term))
-		raft_as_follower (_self, reply->header.term);
+	{
+		//
+		// Проверяем совместимость конфигураций
+		//
+		if (reply->header.cfg_peers_crc == cfg_peers_crc ())
+		{
+			//
+			// Переходим в режим фолловера с остановкой всех подключений
+			//
+			raft_as_follower (_self, reply->header.term, false);
 
-	//
-	// Вычищаем список рассылки запроса
-	//
-	iproto_mbox_release (&mbox);
+			//
+			// Начинаем синхронизацию данных с тем инстансом, который прислал ответ (раз
+			// мы его запросили, значит он содержит более позднюю информацию о нашем шарде
+			// и нам надо её загрузить и уже по результатам менять состояние)
+			//
+			fiber_create ("raft/load_from", raft_load_from, _self, (int)reply->header.peer);
+		}
+
+		return SHARD_STATE_RETRY_LATER;
+	}
 
 	//
 	// Результат выполнения запроса
@@ -3182,17 +3223,40 @@ raft_wait_for_quorum (Raft* _self, struct iproto_mbox* _mbox, u8 _quorum, u8 _to
 			continue;
 
 		//
-		// Если получен ответ от нового лидера, то сбрасываем накопленное число ответов
-		// и завершаем их обработку, а сами переходим в режим фолловера
-		//
-		// Поскольку кворум не будет набран, то все ждущие submit'ы будут сброшены, что
-		// в общем-то и правильно при новом лидере
+		// Если получен ответ от нового лидера (такое возможно, если мы долго были
+		// не на связи, за это время выбрали нового лидера и мы к нему постучались
+		// с запросом на добавление записи)
 		//
 		if (_self->m_term < reply->header.term)
 		{
-			raft_as_follower (_self, reply->header.term);
-			votes = 0;
-			break;
+			//
+			// Если наши конфигурации совпадают
+			//
+			if (reply->header.cfg_peers_crc == cfg_peers_crc ())
+			{
+				//
+				// Переходим в режим фолловера с отказом по всем submit и без пересоединений
+				// по текущей конфигурации
+				//
+				raft_as_follower (_self, reply->header.term, false);
+
+				//
+				// Запускаем нить синхронизации для синхронизации с тем инстансом,
+				// который прислал ответ
+				//
+				fiber_create ("raft/load_from", raft_load_from, _self, (int)reply->header.peer);
+
+				//
+				// На текущий сбор кворума естественно возвращаем отказ
+				//
+				votes = 0;
+				break;
+			}
+
+			//
+			// Если конфигурации не совпадают, то продолжаем попытку собрать кворум
+			// по остальным инстансам, которым был отправлен запрос
+			//
 		}
 
 		//
@@ -3286,15 +3350,11 @@ raft_log_entry_commit (Raft* _self, struct log_entry* _le)
 		raft_log_entry_discard (_self, _le, LOG_ENTRY_TAIL);
 
 		//
-		// Меняем свой статус на фолловера в том же выборном цикле, так как
-		// без работающего журнала мы не можем быть лидером
+		// Меняем свой статус на фолловера в том же выборном цикле с остановкой
+		// всех соединений, так как без работающего журнала мы не можем быть ни
+		// лидером ни нормальным фолловером
 		//
-		// FIXME: интересно, как это сработает вместе с откатом от WLog, так как
-		//        raft_as_follower так же будет обрывать все ждущие нити. То есть
-		//        начнёт откат WLog, затем продолжит raft_as_follower, а затем WLog
-		//        продолжит откат того, что уже откатил raft_as_follower
-		//
-		raft_as_follower (_self, _self->m_term);
+		raft_as_follower (_self, _self->m_term, false);
 
 		//
 		// Статус шарда не меняем, может проблему с диском устранят
@@ -3363,12 +3423,14 @@ raft_log_entry_commit (Raft* _self, struct log_entry* _le)
 	{
 		//
 		// Пишем в журнал специальную запись с подтверждением коммита. Если
-		// её сохранить не удалось, то переключаемся в режим фолловера, лидером
-		// мы больше быть не можем, что-то не так с журналом
+		// её сохранить не удалось, то меняем свой статус на фолловера в том
+		// же выборном цикле с остановкой всех соединений, так как без
+		// работающего журнала мы не можем быть ни лидером ни нормальным фолловером
+		//
 		//
 		if (raft_wlog_commit (_self, _le->ssn) != 1)
 		{
-			raft_as_follower (_self, _self->m_term);
+			raft_as_follower (_self, _self->m_term, false);
 			return false;
 		}
 
@@ -3396,12 +3458,17 @@ raft_log_entry_commit (Raft* _self, struct log_entry* _le)
 	{
 		//
 		// Одна из следующих записей собрала кворум и соответственно, нас
-		// вызвала процедуру подтверждения записей (raft_log_commit_to). В
+		// вызвала процедура подтверждения записей (raft_log_commit_to). В
 		// этом случае себя мы тоже подтверждаем, так как все записи перед
 		// подтверждённой тоже должны быть подтверждены (пусть даже они сами
 		// ещё не собрали кворум - это уже не важно), а мы можем оставаться
 		// лидером, так как пусть и с периодическими проблемами, но кворум
 		// собираем
+		//
+		// Если нам пришёл отказ в кворуме из-за того, что сменился лидер,
+		// то здесь проверка безопасна, так как записи, сохранённые в журнале
+		// удаляются только в raft_log_truncate, а без сохранения записи в
+		// журнале запрос на сбор кворума не запускается
 		//
 		if (_le->ssn <= _self->m_commited->ssn)
 		{
@@ -3601,13 +3668,14 @@ raft_check_leader (va_list _ap)
 		}
 
 		//
-		// Если число голосов недостаточно, то становимся фолловером
+		// Если число голосов недостаточно, то становимся нормальным фолловером
+		// и ждём прихода сообщений от нового лидера
 		//
 		if (votes < q)
 		{
 			say_info ("%s: quorum for shard:%"PRIu16" is not reached v/q:%"PRIu8"/%"PRIu8", fallback into follower mode",
 					  __func__, self->m_id, votes, q);
-			raft_as_follower (self, self->m_term);
+			raft_as_follower (self, self->m_term, true);
 
 			//
 			// raft_as_follower останавливает данную и, возможно, запускает
@@ -3653,12 +3721,12 @@ raft_check_leader (va_list _ap)
 
 		//
 		// Если нашу конфигурацию не подтвердили, то переходим в режим
-		// фолловера и завершаемся, raft_as_follower запустит новую
-		// нить при необходимости
+		// нормального фолловера и завершаемся, raft_as_follower запустит
+		// новую нить при необходимости
 		//
 		say_info ("%s: can't distribute and apply new configuration on followers for shard:%"PRIu16", fallback into follower mode",
 				  __func__, self->m_id);
-		raft_as_follower (self, self->m_term);
+		raft_as_follower (self, self->m_term, true);
 		assert (self->m_check_leader != fiber);
 		break;
 	}
@@ -4011,31 +4079,22 @@ raft_vote_cb (struct netmsg_head* _wbuf, struct iproto* _msg)
 	if ((last_le->term < msg->last_term) || ((last_le->term == msg->last_term) && (last_le->ssn <= msg->last_ssn)))
 	{
 		//
-		// Отмечаем, то на данных перевыборах мы проголосовали не за себя и
-		// свой голос и роль больше менять не можем
+		// Если наш голос в журнал записать не удалось, то не голосуем за кандидата и
+		// становимся фолловером без подключений
 		//
-		// Учитываем, что в данном выборном цикле мы проголосовали даже в том
-		// случае, если ничего не смогли записать в журнал, поскольку в этом
-		// случае мы не можем голосовать ни за кого, так как не можем участвовать
-		// в кворуме из-за неработающего журнала.
-		//
-		// Таким образом решается проблема если кластер развалился на две части,
-		// в одной из которых на один инстанс больше, но при этом в большей части
-		// один из инстансов не может работать из-за проблем с диском. В этом случае
-		// ни в одной части ни один кандидат не соберёт большинство и, следовательно,
-		// перевыборы не состоятся ни в одной из частей, как и должно быть
-		//
-		raft_as_follower (self, msg->header.term);
-
-		//
-		// Если наш голос успешно записан в журнал, то голосуем за кандидата
-		//
-		if (raft_wlog_vote (self, msg->header.peer) == 1)
+		if (raft_wlog_vote (self, msg->header.peer) != 1)
 		{
-			self->m_voted_for = msg->header.peer;
-			raft_reply (self, _wbuf, _msg, 1);
+			raft_as_follower (self, msg->header.term, false);
+			raft_reply (self, _wbuf, _msg, 0);
 			return;
 		}
+
+		//
+		// Голосуем за кандидата, приславшего запрос
+		//
+		self->m_voted_for = msg->header.peer;
+		raft_as_follower (self, msg->header.term, true);
+		raft_reply (self, _wbuf, _msg, 1);
 	}
 
 	//
@@ -4090,7 +4149,7 @@ raft_append_cb (struct netmsg_head* _wbuf, struct iproto* _msg)
 	// более нового выборного цикла и мы становимся его фолловером
 	// в его выборном цикле
 	//
-	raft_as_follower (self, msg->header.term);
+	raft_as_follower (self, msg->header.term, true);
 
 	//
 	// Считаем, то мы получили сообщение от правильного лидера,
@@ -4145,18 +4204,18 @@ raft_pull_cb (struct netmsg_head* _wbuf, struct iproto* _msg)
 	//
 
 	//
-	// Считаем, что сообщение пришло от нового лидера того же или
-	// более нового выборного цикла и мы становимся его фолловером
-	// в его выборном цикле
-	//
-	raft_as_follower (self, msg->header.term);
-
-	//
 	// Считаем, то мы получили сообщение от правильного лидера,
 	// обновляем время ожидания подтверждения его полномочий в
 	// следующий раз
 	//
 	raft_deadline_update (self);
+
+	//
+	// Считаем, что сообщение пришло от нового лидера того же или
+	// более нового выборного цикла и мы становимся его фолловером
+	// в его выборном цикле
+	//
+	raft_as_follower (self, msg->header.term, false);
 
 	//
 	// Запускаем нить синхронизации для синхронизации с тем инстансом,
@@ -4429,6 +4488,7 @@ recover_row:(const struct row_v14*)_row source:(int)_source
 	assert_row (_row);
 	assert ((_source == SHARD_ROW_LOCAL) || (_source == SHARD_ROW_REMOTE));
 	assert ((_row->shard_id == m_id) || (_row->tag == (snap_initial|TAG_SNAP)) || (_row->tag == (snap_final|TAG_SNAP)) || (_row->tag == (wlog_cut|TAG_SYS)));
+	assert (m_role == SHARD_ROLE_FOLLOWER);
 
 	//
 	// Обновляем время ожидания подтверждения полномочий лидера
@@ -4944,6 +5004,25 @@ recover_row:(const struct row_v14*)_row source:(int)_source
 	u64 term      = read_u64 (&data);
 
 	//
+	// Проверяем выборный срок лидера
+	//
+	if (term < m_term)
+	{
+		say_warn ("%s: got row from previous term:%"PRIu64" (self:%"PRIu64")", __func__, term, m_term);
+		return NULL;
+	}
+	//
+	// Переходим в выборный срок лидера, raft_as_follower здесь не используем,
+	// так как нужно только сменить срок и сбросить выбор без дополнительных
+	// действий и переподключений
+	//
+	if (m_term < term)
+	{
+		m_term      = term;
+		m_voted_for = 0;
+	}
+
+	//
 	// Здесь мы вызываем raft_append с флагом @a LOG_ENRTY_PERSIST если запись получена
 	// из локального источника. В других случаях нам нужно сохранить запись в локальный
 	// журнал вне зависимости от режима. Так же добавляем флаг @a LOG_ENTRY_AUTO_APPLY,
@@ -5111,6 +5190,8 @@ submit:(u16)_tag len:(u32)_len data:(const void*)_data
 -(u64)
 submit_and_apply_sop:(struct shard_op*)_sop
 {
+	assert (m_executor);
+
 	//
 	// Сабмитить новую конфигурацию может только лидер
 	//
@@ -5128,6 +5209,13 @@ submit_and_apply_sop:(struct shard_op*)_sop
 	//
 	if ([self->m_executor state] == SHARD_STATE_VALID)
 	{
+		//
+		// На случае force изменений конфигурации увеличиваем текущий выборный
+		// срок, чтобы если предыдущий лидер вернётся, он не порушил текущую
+		// конфигурацию
+		//
+		++self->m_term;
+
 		//
 		// Сабмитим новую конфигурацию
 		//
@@ -5183,9 +5271,13 @@ submit_and_apply_sop:(struct shard_op*)_sop
 
 	//
 	// Если возникли проблемы с записью в журнал, то переходим в режим фолловера
+	// без подключений
 	//
 	if ((ssn_sop == 0) || (ssn_nop == 0))
-		raft_as_follower (self, m_term);
+	{
+		say_error ("%s: can't submit new configuration", __func__);
+		raft_as_follower (self, m_term, false);
+	}
 
 	//
 	// Применяем обе записи, но возвращаем @a ssn NOP, как результат всей операции по
@@ -5229,13 +5321,17 @@ submit_and_apply_run_crc
 
 	//
 	// Сохраняем запись в журнале. При возникновении проблем с записью
-	// переходим в режим фолловера. raft_apply не делаем, так как здесь
-	// нам просто нужен сброс имеющейся контрольной суммы и добавление
-	// к ней данный записи, если она подтверждена, а это делает сам submit
+	// переходим в режим фолловера без подключений. raft_apply не делаем,
+	// так как здесь нам просто нужен сброс имеющейся контрольной суммы и
+	// добавление к ней данный записи, если она подтверждена, а это делает
+	// сам submit
 	//
 	u64 ssn = [self submit:run_crc|TAG_WLOG len:tbuf_len (&buf) data:buf.ptr];
 	if (ssn == 0)
-		raft_as_follower (self, m_term);
+	{
+		say_error ("%s: can't submit run_crc", __func__);
+		raft_as_follower (self, m_term, false);
+	}
 	return ssn;
 }
 

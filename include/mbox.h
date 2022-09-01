@@ -92,41 +92,50 @@ struct name {								\
 	msg;								\
 })
 
-
-#define mbox_wait(mbox) ({						\
-	struct mbox_consumer consumer = { .fiber = fiber }; 		\
-	mbox_msgtype(mbox) msg = TAILQ_FIRST(&(mbox)->msg_list);	\
-	LIST_INSERT_HEAD(&(mbox)->consumer_list, &consumer, conslink);	\
-	while ((mbox)->msg_count == 0)					\
-		msg = yield();						\
-	LIST_REMOVE(&consumer, conslink);				\
-	msg;								\
+/**
+ * @brief Ждать прихода заданного количества сообщений на mbox, таймаута
+ *        или прерывания с помощью resume (..., NULL)
+ */
+#define mbox_timedwait(__mbox, __count, __delay) \
+({                                                                                \
+	typeof (__mbox) _0_mbox = (__mbox);                                           \
+	ev_tstamp _0_delay = (__delay);                                               \
+	int _0_count = (__count);                                                     \
+	struct mbox_consumer _0_consumer = { .fiber = fiber, .msg_count = _0_count }; \
+	ev_timer _0_w = { .coro = 1 };                                                \
+	if (_0_delay > 0)                                                             \
+	{                                                                             \
+		ev_timer_init (&_0_w, (void *)fiber, _0_delay, 0);                        \
+		ev_timer_start (&_0_w);                                                   \
+	}                                                                             \
+	mbox_msgtype (_0_mbox) _0_msg = TAILQ_FIRST (&_0_mbox->msg_list);             \
+	LIST_INSERT_HEAD (&_0_mbox->consumer_list, &_0_consumer, conslink);           \
+	while (_0_mbox->msg_count < _0_count)                                         \
+	{                                                                             \
+		_0_msg = yield ();                                                        \
+		if (!_0_msg) /* resume (..., NULL) */                                     \
+		{                                                                         \
+			fiber_cancel_wake (fiber);                                            \
+			break;                                                                \
+		}                                                                         \
+		if (_0_msg == (void *)&_0_w) /* timeout */                                \
+		{                                                                         \
+			fiber_cancel_wake (fiber);                                            \
+			_0_msg = NULL;                                                        \
+			break;                                                                \
+		}                                                                         \
+	}                                                                             \
+	LIST_REMOVE (&_0_consumer, conslink);                                         \
+	if (_0_delay > 0)                                                             \
+		ev_timer_stop (&_0_w);                                                    \
+	_0_msg;                                                                       \
 })
 
-#define mbox_timedwait(mbox, count, delay) ({				\
-	struct mbox_consumer consumer = { .fiber = fiber,		\
-					  .msg_count = count };		\
-	ev_timer w;							\
-	if (delay) {							\
-		w = (ev_timer){ .coro = 1 };				\
-		ev_timer_init(&w, (void *)fiber, delay, 0);		\
-		ev_timer_start(&w);					\
-	}								\
-	mbox_msgtype(mbox) msg = TAILQ_FIRST(&(mbox)->msg_list);	\
-	LIST_INSERT_HEAD(&(mbox)->consumer_list, &consumer, conslink);	\
-	while ((mbox)->msg_count < count) {				\
-		msg = yield();						\
-		if (msg == (void *)&w) { /* timeout */			\
-			fiber_cancel_wake(fiber);			\
-			msg = NULL;					\
-			break;						\
-		}							\
-	}								\
-	LIST_REMOVE(&consumer, conslink);				\
-	if (delay)							\
-		ev_timer_stop(&w);					\
-	msg;								\
-})
+/**
+ * @brief Ждать прихода сообщения на mbox или прерывания с помощью
+ *        resume (..., NULL)
+ */
+#define mbox_wait(__mbox) mbox_timedwait (__mbox, 1, 0)
 
 struct msg_void_ptr {
 	void *ptr;

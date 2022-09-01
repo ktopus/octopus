@@ -1328,10 +1328,10 @@ rcvr_udp_check ()
  * других изменений конфигурации не выполняется, поэтому удалять недоступый лидер
  * нужно отдельно командой REMOVE_PEER.
  *
- * RAFT-шарды в случае потери мастера должны сами перевыбрать мастера и выполнить
- * синхронизацию данных, поэтому для них данная команда не доступна.
+ * RAFT-шарды в случае потери лидера должны сами запустить процедуру перевыборов,
+ * поэтому для них данная команда не доступна.
  */
-#define SHARD_CMD_FORCE_LEADER 7
+#define SHARD_CMD_SET_LEADER_FORCE 7
 /**
  * @brief Удалить шард с фолловера и заново перезагрузить его с лидера по приходу
  *        UDP-сообщения
@@ -1831,22 +1831,12 @@ rcvr_shard_alter_force_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	u8 cmd = read_u8 (&req);
 	switch (cmd)
 	{
-		case SHARD_CMD_FORCE_LEADER:
+		case SHARD_CMD_SET_LEADER_FORCE:
 		{
-			//
-			// Имя инстанса, который должен стать лидером
-			//
-			u8          peer_name_len = read_u8 (&req);
-			const char* peer_name     = read_bytes (&req, peer_name_len);
-			if (peer_name[peer_name_len - 1] != '\0')
-				iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "peer '%.*s' is not '\\0' terminated", (int)peer_name_len, peer_name);
-
 			//
 			// Идентификатор инстанса, который должен стать лидером шарда
 			//
-			u8 peer = cfg_peer_id (peer_name);
-			if ((peer == 0) || !peer_addr (peer_name, PORT_PRIMARY))
-				iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "peer '%s' is unknown", peer_name);
+			u8 peer = cfg_hostname_id ();
 
 			//
 			// Получаем текущую конфигурацию шарда в локальном формате
@@ -1859,15 +1849,17 @@ rcvr_shard_alter_force_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 			//
 			int idx = sop_peer_idx (sop, peer);
 			//
-			// Если такого инстанса в конфигурации нет
+			// Если такого инстанса в конфигурации нет (невозможно, так как у нас не было
+			// бы данного шарда, но на всякий случай проверяем)
 			//
 			if (idx < 0)
-				iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "peer '%s' is not in shard configuration", peer_name);
+				iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "peer '%s' is not in shard configuration", cfg_peer_name (peer));
 			//
-			// Если заданный инстанс уже являтся лидером
+			// Если заданный инстанс уже являтся лидером (возможно, если мы фолловер по
+			// сбою в работе, а не по конфигурации)
 			//
 			if (idx == 0)
-				iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "peer '%s' is leader of the shard already", peer_name);
+				iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "peer '%s' is leader of the shard already", cfg_peer_name (peer));
 
 			//
 			// Делаем заданный инстанс лидером конфигурации
@@ -1879,6 +1871,10 @@ rcvr_shard_alter_force_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 			//
 			if ([shard submit_and_apply_sop:sop_dup (sop, 0, fiber->pool)] == 0)
 				iproto_raise (ERR_CODE_UNKNOWN_ERROR, "can't submit new configuration");
+
+			//
+			// FIXME: здесь надо пнуть всех фолловеров запросом RAFT_REQ_PULL
+			//
 			break;
 		}
 
@@ -1917,14 +1913,14 @@ rcvr_route_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	//
 	// Выводим версию структуры ответа
 	//
-	static char version = 1;
-	net_add_iov_dup (_wbuf, &version, sizeof (version));
+	static u8 version = 1;
+	net_add_iov (_wbuf, &version, sizeof (version));
 
 	//
-	// Информация по подключению к мастерам для всех шардов, известных
+	// Информация по подключению к лидерам для всех шардов, известных
 	// на данном инстансе
 	//
-	for (int i = 0; i < MAX_SHARDS; ++i)
+	for (u16 i = 0; i < MAX_SHARDS; ++i)
 	{
 		struct Route* route = &g_shards[i];
 
@@ -1933,20 +1929,23 @@ rcvr_route_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 			if ([route->shard role] == SHARD_ROLE_LEADER)
 				net_add_iov_dup (_wbuf, peer_addr (cfg.hostname, PORT_PRIMARY), sizeof (struct sockaddr_in));
 			else if (route->proxy)
-				net_add_iov_dup (_wbuf, &route->proxy->ts.daddr, sizeof (struct sockaddr_in));
+				net_add_iov (_wbuf, &route->proxy->ts.daddr, sizeof (struct sockaddr_in));
 			else
-				net_add_iov_dup (_wbuf, &none, sizeof (struct sockaddr_in));
+				net_add_iov (_wbuf, &none, sizeof (struct sockaddr_in));
 		}
 		else if (route->proxy)
 		{
-			net_add_iov_dup (_wbuf, &route->proxy->ts.daddr, sizeof (struct sockaddr_in));
+			net_add_iov (_wbuf, &route->proxy->ts.daddr, sizeof (struct sockaddr_in));
 		}
 		else
 		{
-			net_add_iov_dup (_wbuf, &none, sizeof (struct sockaddr_in));
+			net_add_iov (_wbuf, &none, sizeof (struct sockaddr_in));
 		}
 	}
 
+	//
+	// Корректируем размер ответа
+	//
 	iproto_reply_fixup (_wbuf, reply);
 }
 
@@ -1978,35 +1977,30 @@ rcvr_services (struct iproto_service* _s)
 	//
 	// Регистрируем процедуру обработки команды создания шардов
 	//
-	// Она отделена от команд модификации конфигурации шарда, так как
-	// она выполняется на локальной машине, а не на мастере и без
-	// блокировки шарда, которого ещё нет
+	// Она отделена от команд модификации конфигурации шарда, так как она
+	// выполняется на любой локальной машине, на которой нет заданного шарда
+	// ни в каком виде. Исключительная блокировка возможна, так как она
+	// выполняется по номеру шарда, а не по его наличию и нужно, чтобы пока
+	// нить висит на ожидании записи на диск никто больше не пытался создать
+	// шард с данным номером
 	//
-	service_register_iproto (_s, MSG_SHARD_CREATE, rcvr_shard_create_cb, IPROTO_LOCAL);
+	service_register_iproto (_s, MSG_SHARD_CREATE, rcvr_shard_create_cb, IPROTO_LOCAL|IPROTO_WLOCK);
 	//
 	// Регистрируем процедуру обработки команд управления существующими
-	// шардами для захвата исключительной блокировки шарда в режиме
-	// @a IPROTO_WLOCK (помимо @a IPROTO_ON_MASTER) для того, чтобы
-	// уменьшить количество отказов клиентам из-за изменения конфигурации.
-	// То есть на мастере, прежде чем начать модификацию конфигурации,
-	// шард будет заблокирован и пока изменения не завершаться другие
-	// клиенты, модифицирующие шард, будут ждать, пока модификация
-	// конфигурации не завершиться. Это позволяет обеспечить выполнение
-	// запросов клиентов на стабильной конфигурации. Сюда относятся
-	// команды: DELETE, SET_LEADER, SET_MODE, ADD_PEER, REMOVE_PEER
+	// шардами, которые выполняются всегда на лидере шарда с автоматическим
+	// проксированием: DELETE, SET_LEADER, SET_MODE, ADD_PEER, REMOVE_PEER
 	//
 	service_register_iproto (_s, MSG_SHARD_ALTER, rcvr_shard_alter_cb, IPROTO_ON_MASTER|IPROTO_WLOCK);
 	//
 	// В этот запрос вынесены команды, которые выполняются только локально
-	// и которые требуют исключительной блокировки шарда: FORCE_LEADER
-	// и RESET
+	// и только на фолловерах: SET_LEADER_FORCE и RESET
 	//
 	service_register_iproto (_s, MSG_SHARD_ALTER_FORCE, rcvr_shard_alter_force_cb, IPROTO_LOCAL|IPROTO_WLOCK);
 	//
 	// Регистрируем процедуру ответа на запрос о текущей конфигурации
 	// кластера
 	//
-	service_register_iproto (_s, MSG_SHARD_RT, rcvr_route_cb, IPROTO_LOCAL);
+	service_register_iproto (_s, MSG_SHARD_RT, rcvr_route_cb, IPROTO_LOCAL|IPROTO_NONBLOCK);
 
 	//
 	// Соединение с feeder'ом через IProto-запрос на основном порту всегда
