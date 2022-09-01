@@ -875,43 +875,10 @@ iproto_reply_size (const struct iproto_retcode* _reply)
  * @brief Ожидание ответа либо прерывания либо таймаута
  */
 static struct iproto*
-memcached_mbox_wait (struct iproto_mbox* _mbox, ev_tstamp _timeout)
+memcached_mbox_timedwait (struct iproto_mbox* _mbox, ev_tstamp _timeout)
 {
-	//
-	// Настраиваем таймаут
-	//
-	ev_timer timeout = { .coro = 1 };
-	if (_timeout > 0)
-	{
-		ev_timer_init (&timeout, (void*)fiber, _timeout, 0);
-		ev_timer_start (&timeout);
-	}
-
-	//
-	// Добавляем себя в список ожидаюших прихода сообщений на
-	// заданном @a mbox
-	//
-	struct mbox_consumer consumer = { .fiber = fiber };
-	LIST_INSERT_HEAD (&_mbox->consumer_list, &consumer, conslink);
-
-	//
-	// Ждём прихода ответа, прерывания или таймаута
-	//
-	struct iproto* msg = NULL;
-	{
-		void* w = yield ();
-		if (w && (w != &timeout))
-			msg = ((struct iproto_future*)w)->msg;
-	}
-
-	//
-	// Чистим ресурсы
-	//
-	LIST_REMOVE (&consumer, conslink);
-	if (_timeout > 0)
-		ev_timer_stop (&timeout);
-
-	return msg;
+	struct iproto_future* msg = mbox_timedwait (_mbox, 1, _timeout);
+	return msg ? msg->msg : NULL;
 }
 
 /**
@@ -924,7 +891,7 @@ memcached_send (struct iproto_egress* _peer, const struct iproto* _msg, const st
 	if (iproto_mbox_send (&mbox, _peer, _msg, _iov, _iovcnt) == 0)
 		return NULL;
 
-	struct iproto* msg =  memcached_mbox_wait (&mbox, cfg.memcached_iproto_timeout);
+	struct iproto* msg = memcached_mbox_timedwait (&mbox, cfg.memcached_iproto_timeout);
 	iproto_mbox_release (&mbox);
 	return msg;
 }
