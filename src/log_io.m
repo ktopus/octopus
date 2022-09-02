@@ -227,6 +227,20 @@ cfg_peers_init ()
 	}
 }
 
+void
+cfg_peers_reset ()
+{
+	if (g_cfg_peers)
+	{
+		free (g_cfg_peers);
+
+		g_cfg_peers       = NULL;
+		g_cfg_peers_count = 0;
+		g_cfg_peers_crc   = 0;
+		g_hostname_id     = 0;
+	}
+}
+
 u32
 cfg_peers_crc ()
 {

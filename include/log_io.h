@@ -531,6 +531,11 @@ static const i8 SHARD_STATE_RETRY_LATER = INT8_MIN;
 	-(u64) submit_and_apply_run_crc;
 
 	/**
+	 * @brief Запросить смену лидера шарда
+	 */
+	-(void) change_leader;
+
+	/**
 	 * @brief Сохранить текущее состояние шарда в заданном файле
 	 *
 	 * @param[in] _ssn @a ssn предыдущей записи снапшота
@@ -735,6 +740,12 @@ static const i8 SHARD_STATE_RETRY_LATER = INT8_MIN;
 	-(id) release;
 	/** @}*/
 @end
+
+/**
+ * @brief Сбросить текущую конфигурацию инстанса, чтобы она была
+ *        пересчитана заново
+ */
+void cfg_peers_reset ();
 
 /**
  * @brief Контрольная сумма конфигурации инстанса (cfg.peer)

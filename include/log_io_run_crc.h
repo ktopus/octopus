@@ -72,7 +72,7 @@ void run_crc_calc (u32* _crc, u32 _len, const void* _data);
  * @param[inout] _run_crc история расчёта/сверки контрольных сумм
  * @param[in] _entry новая запись, которую надо сохранить в истории
  */
-void run_crc_record (struct run_crc_log* _run_crc_log, struct run_crc_entry _entry);
+void run_crc_record (struct run_crc_log* _run_crc_log, struct run_crc_entry* _entry);
 
 /**
  * @brief Выполнить проверку заданной контрольной суммы

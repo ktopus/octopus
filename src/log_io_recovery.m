@@ -1832,51 +1832,18 @@ rcvr_shard_alter_force_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	switch (cmd)
 	{
 		case SHARD_CMD_SET_LEADER_FORCE:
-		{
 			//
-			// Идентификатор инстанса, который должен стать лидером шарда
+			// Просто запрашиваем нашу копию шарда выполнить смену лидера
 			//
-			u8 peer = cfg_hostname_id ();
-
+			// Для Raft шарда в режиме POR это приведёт к принудительному запуску процедуры
+			// перевыборов через [cfg.nop_hb_delay*(1 + 1/2), cfg.nop_hb_delay*2] относительно
+			// последней пришедшей с предыдущего лидера записи (то есть если записи не было
+			// достаточно давно, то перевыборы запустятся моментально). Для Raft шарда в режиме
+			// RAFT данный вызов будет проигнорирован, так как там перевыборы будут происходить
+			// в соответствии с протоколом
 			//
-			// Получаем текущую конфигурацию шарда в локальном формате
-			//
-			struct shard_op* sop = [shard sop:cfg_peers_crc ()];
-			assert (sop);
-
-			//
-			// Ищем заданный инстанс в конфигурации
-			//
-			int idx = sop_peer_idx (sop, peer);
-			//
-			// Если такого инстанса в конфигурации нет (невозможно, так как у нас не было
-			// бы данного шарда, но на всякий случай проверяем)
-			//
-			if (idx < 0)
-				iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "peer '%s' is not in shard configuration", cfg_peer_name (peer));
-			//
-			// Если заданный инстанс уже являтся лидером (возможно, если мы фолловер по
-			// сбою в работе, а не по конфигурации)
-			//
-			if (idx == 0)
-				iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "peer '%s' is leader of the shard already", cfg_peer_name (peer));
-
-			//
-			// Делаем заданный инстанс лидером конфигурации
-			//
-			sop_swap_peers (sop, 0, idx);
-
-			//
-			// Сабмитим новую конфигурацию
-			//
-			if ([shard submit_and_apply_sop:sop_dup (sop, 0, fiber->pool)] == 0)
-				iproto_raise (ERR_CODE_UNKNOWN_ERROR, "can't submit new configuration");
-
-			//
-			// FIXME: здесь надо пнуть всех фолловеров запросом RAFT_REQ_PULL
-			//
+			[shard change_leader];
 			break;
-		}
 
 		case SHARD_CMD_RESET:
 			//
@@ -2677,6 +2644,17 @@ recover_row:(const struct row_v14*)_row source:(int)_source;
 				//
 				assert (_row->scn == 0);
 				assert ((_row->len == sizeof (NO_DATA)) && (*(const u16*)_row->data) == NO_DATA);
+
+				//
+				// Рассылаем данный тэг по всем шардам, которые на данный момент
+				// существуют
+				//
+				for (u16 i = 0; i < MAX_SHARDS; ++i)
+				{
+					if (g_shards[i].shard && ![g_shards[i].shard recover_row:_row source:_source])
+						panic ("%s: shard:%"PRIu16"can't handle snap_final row", __func__, i);
+				}
+
 				break;
 
 			//

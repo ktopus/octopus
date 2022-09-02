@@ -17,6 +17,8 @@
 void
 run_crc_calc (u32* _crc, u32 _len, const void* _data)
 {
+	assert (_crc && (_len > 0) && _data);
+
 	//
 	// Тот, кто запускает данный расчёт должен сам отвечать за то, какие
 	// записи и данные должны в нём участвовать
@@ -25,11 +27,12 @@ run_crc_calc (u32* _crc, u32 _len, const void* _data)
 }
 
 void
-run_crc_record (struct run_crc_log *_run_crc_log, struct run_crc_entry _entry)
+run_crc_record (struct run_crc_log *_run_crc_log, struct run_crc_entry* _entry)
 {
-	say_debug ("save crc_hist SCN:%"PRIi64" CRC:0x%08x", _entry.ssn, _entry.value);
+	assert (_run_crc_log && _entry);
 
-	_run_crc_log->hist[++(_run_crc_log->i)%nelem (_run_crc_log->hist)] = _entry;
+	say_debug ("%s: save run_crc[%"PRIu64"] = 0x%08x into history", __func__, _entry->ssn, _entry->value);
+	_run_crc_log->hist[++(_run_crc_log->i)%nelem (_run_crc_log->hist)] = *_entry;
 }
 
 void
@@ -59,7 +62,7 @@ run_crc_verify (struct run_crc_log* _run_crc_log, u64 _ssn, u32 _run_crc, u32)
 	//
 	if (!h)
 	{
-		say_warn ("run_crc: crc history too short CRC_SCN:%"PRIi64, _ssn);
+		say_warn ("%s: crc history too short CRC_SCN:%"PRIu64, __func__, _ssn);
 		return;
 	}
 
@@ -77,9 +80,9 @@ run_crc_verify (struct run_crc_log* _run_crc_log, u64 _ssn, u32 _run_crc, u32)
 	// Сообщаем результат сверки в лог
 	//
 	if (h->value != _run_crc)
-		say_error ("run_crc: error SCN:%"PRIu64" saved:0x%08x computed:0x%08x", _ssn, _run_crc, h->value);
+		say_error ("%s: run_crc[%"PRIu64"] saved:0x%08x computed:0x%08x", __func__, _ssn, h->value, _run_crc);
 	else
-		say_info ("run_crc: ok SCN:%"PRIu64, h->ssn);
+		say_info ("%s: run_crc[%"PRIu64"] = 0x%08x is ok", __func__, h->ssn, h->value);
 }
 
 void
