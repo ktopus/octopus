@@ -197,6 +197,27 @@ handshake (int _fd, const struct iproto* _req)
 					break;
 				}
 
+				else if (strcmp (feeder_name, "wlog_scns") == 0)
+				{
+					if (_req->shard_id != SHARD_ID_UNDEFINED)
+						iproto_raise_fmt (ERR_CODE_WRONG_NUMBER, "shard id must be undefined (got:%"PRIu16")", _req->shard_id);
+
+					u16 scount = read_u16 (&req_data);
+					if (scount == MAX_SHARDS)
+					{
+						reader = [[XLogReaderLocal alloc] init_wlog_with_scns:(u64*)read_bytes (&req_data, sizeof (u64)*scount)];
+					}
+					else
+					{
+						u64 scns[MAX_SHARDS];
+						memset (scns, 0, sizeof (scns));
+						for (u16 i = 0; i < scount; ++i)
+							scns[read_u16 (&req_data)] = read_u64 (&req_data);
+
+						reader = [[XLogReaderLocal alloc] init_wlog_with_scns:scns];
+					}
+				}
+
 				iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "unknown feeder name:%s", feeder_name);
 				break;
 			}
