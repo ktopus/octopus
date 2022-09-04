@@ -1061,8 +1061,11 @@ print_row (struct tbuf* _out, const struct row_v14* _row, void (*_handler) (stru
 				break;
 
 			default:
-				prev_term = read_u64 (&row_data);
-				term      = read_u64 (&row_data);
+				if (_row->shard_id != SHARD_ID_UNDEFINED)
+				{
+					prev_term = read_u64 (&row_data);
+					term      = read_u64 (&row_data);
+				}
 				break;
 		}
 	}

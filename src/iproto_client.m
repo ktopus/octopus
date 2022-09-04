@@ -245,24 +245,27 @@ iproto_mbox_broadcast (struct iproto_mbox* _mbox, struct iproto_egress_list* _pe
 }
 
 int
-iproto_mbox_broadcast2 (struct iproto_mbox* _mbox, struct iproto_egress** _peers, i8 _peers_count,
+iproto_mbox_broadcast2 (struct iproto_mbox* _mbox, struct iproto_egress** _peers, int _peers_count,
 						const struct iproto* _msg, const struct iovec* _iov, int _iovcnt)
 {
 	say_debug2 ("%s: op:0x%x", __func__, _msg->msg_code);
 
-	int ret = 0;
-	for (i8 i = 0; i < _peers_count; ++i)
+	int count = 0;
+	for (int i = 0; i < _peers_count; ++i)
 	{
-		u32 sync = msg_send (_peers[i], _msg, _iov, _iovcnt);
-		if (sync)
+		if (_peers[i])
 		{
-			if (_mbox)
-				mbox_future (_peers[i], _mbox, sync);
-			++ret;
+			u32 sync = msg_send (_peers[i], _msg, _iov, _iovcnt);
+			if (sync > 0)
+			{
+				if (_mbox)
+					mbox_future (_peers[i], _mbox, sync);
+				++count;
+			}
 		}
 	}
 
-	return ret;
+	return count;
 }
 
 struct iproto *

@@ -1993,40 +1993,43 @@ rcvr_services (struct iproto_service* _s)
 
 /**
  * @brief Процедура периодической записи в журнал "пустых" команд
- *        для поддержки связи с репликами в случае отсутствия потока
+ *        для поддержки связи с фолловерами в случае отсутствия потока
  *        данных
  *
- * Данный механизм в принципе дублирует механизм рассылки NOP в Feeder
- * (один из этих механизмов можно отключить, одновременно оба они не
- * нужны). Однако если механизм Feeder решает только задачу поддержки
- * в рабочем состоянии соединения с репликами (чтобы избежать закрытия
- * соединения по таймауту), то данный механизм помимо решения такой же
- * задачи решает ещё и задачу гарантии сброса снапшотов в инстансах за
- * счёт принудительного увеличения LSN всех связанных с шардом инстансов
- * (иначе при отсутствии активности шарда ожидание сброса снапшота может
- * продлиться неопределённо долго).
+ * Нет смысла писать в журнал команды NOP если поток данных и так достаточен,
+ * поэтому пишем их только для шардов, которые неактивны в течении заданного
+ * времени. Активность шарда проверяем по изменению его @a snc. Если на инстансе
+ * нет ни одного рабочего шарда вообще, то пишем NOP не привязанную ни к одному
+ * шарду.
  *
- * В обоих случаях нет смысла писать в журнал команды NOP если поток данных
- * и так достаточен, поэтому пишем их только для шардов, которые неактивны
- * в течении заданного времени. Активность шарда проверяем по изменению его
- * SCN.
+ * В любом случае гарантируем, что @a lsn журнала будет меняться и в нём будут
+ * появляться файлы с заголовками, отражающими текущее состояние шардов на
+ * инстансе. Особенно это важно при сбросе @a scn одного из шардов в 0 и разрыве
+ * журнала при удалении шарда с инстанса. Или при разрыве журнала при принудительном
+ * сбросе снапшота с использованием сигнала или интерфейса администратора.
  */
 static void
 rcvr_nop_hb_writer (va_list _ap)
 {
 	//
-	// Период проверки потока данных и рассылки команд NOP
+	// Период проверки потока данных и генерации команд NOP
 	//
 	ev_tstamp delay = va_arg (_ap, ev_tstamp);
 
 	//
-	// Инициализируем значения SCN шардов в начале работы
+	// @a lsn журнала на момент запуска нити
 	//
-	i64 scns[MAX_SHARDS];
-	for (int i = 0; i < MAX_SHARDS; ++i)
+	u64 lsn = rcvr_lsn ();
+
+	//
+	// Инициализируем значения @a scn шардов на момент запуска нити
+	//
+	u64 scns[MAX_SHARDS];
+	memset (scns, 0, sizeof (scns));
+	for (u16 i = 0; i < MAX_SHARDS; ++i)
 	{
-		id<Shard> shard = rcvr_shard (i);
-		scns[i] = (shard && ([[shard executor] state] == SHARD_STATE_VALID)) ? [shard scn] : 0;
+		if (g_shards[i].shard && [g_shards[i].shard executor] && ([[g_shards[i].shard executor] state] == SHARD_STATE_VALID))
+			scns[i] = [g_shards[i].shard scn];
 	}
 
 	for (;;)
@@ -2037,36 +2040,74 @@ rcvr_nop_hb_writer (va_list _ap)
 		fiber_sleep (delay);
 
 		//
-		// Для всех шардов
+		// Для всех локальных шардов
 		//
-		for (int i = 0; i < MAX_SHARDS; ++i)
+		for (u16 i = 0; i < MAX_SHARDS; ++i)
 		{
-			id<Shard> shard = rcvr_shard (i);
-
 			//
 			// Если на данном инстансе есть шард и у него стабильное состояние
 			//
-			if (shard && ([[shard executor] state] == SHARD_STATE_VALID))
+			id<Shard> shard = g_shards[i].shard;
+			if (shard && [shard executor] && ([[shard executor] state] == SHARD_STATE_VALID))
 			{
 				//
-				// Если SCN шарда на мастере не изменился за заданное время,
-				// то пишем в журнал пустую команду
+				// Если @a scn шарда на лидере не изменился за заданное время, то пишем
+				// в журнал "пустую" команду. Это решает вопрос подтягивания @a scn шарда
+				// чтобы он не сильно отставал от других шардов, и потверждения доступности
+				// лидера
 				//
-				// В случае невозможности сохранить команду в шарде здесь
-				// просто не будут выполнены никакие изменения, попробуем
-				// позже
+				// В случае невозможности сохранить команду в шарде здесь просто не будут
+				// выполнены никакие изменения, попробуем позже
 				//
 				if ((scns[i] == [shard scn]) && ([shard role] == SHARD_ROLE_LEADER))
-					[shard submit:nop|TAG_WLOG len:sizeof (NO_DATA) data:&NO_DATA];
+				{
+					if ([shard submit:nop|TAG_WLOG len:sizeof (NO_DATA) data:&NO_DATA] == 0)
+						say_error ("%s: can't submit nop to shard:%"PRIu16, __func__, i);
+				}
 
 				//
-				// Обновляем SCN (поскольку NOP тоже может поменять SCN шарда, то
-				// нельзя до предыдущей проверки сохранить scn и затем использовать
+				// Обновляем @a scn (поскольку NOP тоже может поменять @a scn шарда, то
+				// нельзя до предыдущей проверки сохранить @a scn и затем использовать
 				// его здесь)
 				//
 				scns[i] = [shard scn];
 			}
 		}
+
+		//
+		// Если с момента предыдущего сброса NOP в журнал не было сохранено ни одной
+		// записи (на истансе нет ни одного рабочего шарда, иначе в журнал попали бы
+		// записи, сгенерированные либо локально, либо полученные с других инстансов),
+		// то сбрасываем в журнал NOP не привязанный ни к одному шарду. Это гарантирует,
+		// что появится файл журнала с заголовком, отражающим текущее состояние шардов
+		// на данном инстансе в случае закрытия предыдущего файла журнала при разрыве
+		// журнала
+		//
+		if (lsn == rcvr_lsn ())
+		{
+			struct row_v14 row;
+			memset (&row, 0, sizeof (row));
+			row.shard_id = SHARD_ID_UNDEFINED;
+			row.tag      = nop|TAG_WLOG;
+			row.tm       = ev_now ();
+
+			struct wlog_pack pack;
+			[rcvr_wlog () pack_prepare:&pack];
+			[rcvr_wlog () pack_append:&pack row:&row];
+			[rcvr_wlog () pack_append:&pack len:sizeof (NO_DATA) data:&NO_DATA];
+			const struct wlog_reply* reply = [rcvr_wlog () pack_submit:&pack];
+
+			//
+			// Если запись неуспешна, то сообщаем об ошибке
+			//
+			if (!reply || (reply->row_count != 1))
+				say_error ("%s: can't save nop to wlog", __func__);
+		}
+
+		//
+		// В любом случае запоминаем новое значение @a lsn
+		//
+		lsn = rcvr_lsn ();
 	}
 }
 
@@ -2099,18 +2140,17 @@ rcvr_run_crc_writer (va_list _ap)
 
 		//
 		// Сбрасываем контрольные суммы для всех шардов, для которых
-		// данный инстанс является мастером
+		// данный инстанс является лидером
 		//
 		for (u16 i = 0; i < MAX_SHARDS; ++i)
 		{
-			id<Shard> shard = rcvr_shard (i);
-
 			//
 			// Если шард существует, находится в полностью рабочем состоянии и является
 			// лидером шарда, то сохраняем текущую накопленную контрольную сумму записей
 			// журнала в самом журнале
 			//
-			if (shard && ([shard role] == SHARD_ROLE_LEADER) && ([[shard executor] state] == SHARD_STATE_VALID))
+			id<Shard> shard = g_shards[i].shard;
+			if (shard && ([shard role] == SHARD_ROLE_LEADER) && [shard executor] && ([[shard executor] state] == SHARD_STATE_VALID))
 				[shard submit_and_apply_run_crc];
 		}
 
@@ -2235,29 +2275,53 @@ rcvr_dirs_unlock ()
 }
 
 /**
+ * @brief Инициализация начального состояния журнала
+ */
+static void
+rcvr_wlog_state_init (struct wlog_state* _state, u64 _lsn)
+{
+	assert (_state);
+
+	_state->lsn = _lsn;
+	for (u16 i = 0; i < MAX_SHARDS; ++i)
+	{
+		_state->scns[i] = g_shards[i].shard ? [g_shards[i].shard scn] : 0;
+		if (_state->scns[i] > 0)
+			say_info ("configure shard:%"PRIu16" with scn:%"PRIu64, i, _state->scns[i]);
+	}
+}
+
+/**
+ * @brief Число шардов с ненулевым состоянием
+ */
+static int
+rcvr_wlog_state_scount (struct wlog_state* _state)
+{
+	assert (_state);
+
+	int scount = 0;
+	for (u16 i = 0; i < MAX_SHARDS; ++i)
+	{
+		if (_state->scns[i] > 0)
+			++scount;
+	}
+
+	return scount;
+}
+
+/**
  * @brief Запустить локальный журнал на запись
  */
 static void
-rcvr_run_wlog (u64 _lsn)
+rcvr_run_wlog (struct wlog_state* _state)
 {
 	assert (!g_wlog);
-	assert (_lsn > 0);
+	assert (_state);
 
 	//
 	// Инициализируем параметры для запуска журнала
 	//
-	say_info ("Configuring WLOG writer lsn:%"PRIu64, _lsn);
-	struct wlog_state state;
-	memset (&state, 0, sizeof (state));
-	state.lsn = _lsn;
-	for (u16 i = 0; i < MAX_SHARDS; ++i)
-	{
-		if (g_shards[i].shard)
-		{
-			state.scns[i] = [g_shards[i].shard scn];
-			say_info ("configure shard:%"PRIu16" with scn:%"PRIu64, i, state.scns[i]);
-		}
-	}
+	say_info ("Configuring WLOG writer lsn:%"PRIu64, _state->lsn);
 
 	//
 	// Если запись в локальные журналы заблокирована то создаём специальную
@@ -2265,12 +2329,12 @@ rcvr_run_wlog (u64 _lsn)
 	// эмулирует работу полноценного журнала
 	//
 	if (cfg.wal_writer_inbox_size == 0)
-		g_wlog = wlog_create_dummy (&state);
+		g_wlog = wlog_create_dummy (_state);
 	//
 	// Иначе запускаем полноценный журнал
 	//
 	else
-		g_wlog = wlog_create (&state);
+		g_wlog = wlog_create (_state);
 }
 
 /**
@@ -2394,35 +2458,27 @@ rcvr_run_final (va_list _ap)
 		rcvr_dirs_lock ();
 
 		//
-		// Запускаем для записи локальный журнал, в него должны дублироваться
-		// все(!!!) записи с другого инстанса, так как нам нужно сохранить
-		// @a lsn в синхроне с ним
+		// Запускаем локальный журнал для записи
 		//
-		rcvr_run_wlog (lsn);
+		struct wlog_state state;
+		rcvr_wlog_state_init (&state, lsn);
+		rcvr_run_wlog (&state);
 
 		//
 		// Создаём глобальные объекты для загрузки записей с инстанса по
-		// мере появления у него новых данных. Поскольку наш журнал полностью
-		// синхронизирован с журналом инстанса, с которого выполняется закачка,
-		// то используем наш локальный @a lsn для запроса новых данных
+		// мере появления у него новых данных начиная с заданного состояния
+		// шардов
 		//
-		// FIXME: при реализации feeder'а учесть, что для версии 3 нужно
-		//        отдавать все записи журнала, а для версий 1 и 2 - только
-		//        те, которые привели к изменению состояния шардов, так
-		//        как для RAFT режима репликации может оказаться, что
-		//        записи нельзя выстроить в монотонную последовательность
-		//        по @a ssn из-за откатов, а @a scn у нескольких записей
-		//        может быть одинаковым. Совместимость фидера с пердыдущими
-		//        версиями может потребоваться для downgrade системы
-		//
-		g_hot_standby_reader = [[XLogReaderRemote alloc] init_wlog_with_lsn:lsn shard:SHARD_ID_UNDEFINED
-																			peer:wal_feeder ver:cfg.wal_feeder_ver];
+		if (rcvr_wlog_state_scount (&state) == 0)
+			g_hot_standby_reader = [[XLogReaderRemote alloc] init_snap_with_lsn:0 shard:SHARD_ID_UNDEFINED ssn:0 peer:wal_feeder ver:cfg.wal_feeder_ver];
+		else
+			g_hot_standby_reader = [[XLogReaderRemote alloc] init_wlog_with_scns:state.scns peer:wal_feeder ver:cfg.wal_feeder_ver];
 		g_hot_standby_recovr = [[Recovery alloc] init];
 
 		//
 		// Запускаем наблюдение за данными с другого инстанса. Одновременно
 		// будут подгружены те данные с другого инстанса, которые в нём появились
-		// после заданного @a lsn_local_last
+		// после заданного состояния шардов
 		//
 		// В режиме hot_standby нам будут присылаться управляющие записи
 		// wlog_cut|TAG_SYS, так что можно на них ориентироваться, чтобы
@@ -2449,9 +2505,11 @@ rcvr_run_final (va_list _ap)
 		rcvr_dirs_lock ();
 
 		//
-		// Запускаем локальный журнал для сохранения данных
+		// Запускаем локальный журнал для записи
 		//
-		rcvr_run_wlog (lsn);
+		struct wlog_state state;
+		rcvr_wlog_state_init (&state, lsn);
+		rcvr_run_wlog (&state);
 
 		//
 		// Режим автоматической поддержки связи с фолловерами должен быть

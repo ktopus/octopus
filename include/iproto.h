@@ -326,8 +326,10 @@ int iproto_mbox_broadcast (struct iproto_mbox* _mbox, struct iproto_egress_list*
 /**
  * @brief Отправить сообщение списку инстансов, заданному в виде массива @a iproto_egress
  *        с заданным размером
+ *
+ * Допускается наличие NULL соединений в массиве.
  */
-int iproto_mbox_broadcast2 (struct iproto_mbox* _mbox, struct iproto_egress** _peers, i8 _peers_count,
+int iproto_mbox_broadcast2 (struct iproto_mbox* _mbox, struct iproto_egress** _peers, int _peers_count,
 							const struct iproto* _msg, const struct iovec* _iov, int _iovcnt);
 
 void iproto_mbox_wait_all(struct iproto_mbox *mbox, ev_tstamp timeout);
