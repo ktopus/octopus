@@ -281,7 +281,7 @@ struct log_entry;
 	-(u64) submit:(u16)_tag len:(u32)_len data:(const void*)_data;
 	-(u64) submit_and_apply_sop:(struct shard_op*)_sop;
 	-(u64) submit_and_apply_run_crc;
-	-(void) change_leader;
+	-(void) leader_force;
 	-(u64) snapshot:(XLog*)_snap ssn:(u64)_ssn;
 	-(void) info:(struct tbuf*)_buf;
 	-(void) run;

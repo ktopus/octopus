@@ -531,9 +531,9 @@ static const i8 SHARD_STATE_RETRY_LATER = INT8_MIN;
 	-(u64) submit_and_apply_run_crc;
 
 	/**
-	 * @brief Запросить смену лидера шарда
+	 * @brief Запросить принудительную смену лидера шарда
 	 */
-	-(void) change_leader;
+	-(void) leader_force;
 
 	/**
 	 * @brief Сохранить текущее состояние шарда в заданном файле

@@ -1842,7 +1842,7 @@ rcvr_shard_alter_force_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 			// RAFT данный вызов будет проигнорирован, так как там перевыборы будут происходить
 			// в соответствии с протоколом
 			//
-			[shard change_leader];
+			[shard leader_force];
 			break;
 
 		case SHARD_CMD_RESET:
