@@ -2733,8 +2733,9 @@ raft_log_find (struct Raft* _self, i64 _ssn)
 static i8
 raft_append (Raft* _self, u8 _flags, u64 _scn, u64 _prev_term, u64 _ssn, u64 _term, u16 _tag, double _tm, u32 _len, const void* _data)
 {
+	assert (_self);
 	assert (_self->m_role == SHARD_ROLE_FOLLOWER);
-	assert (_prev_term > 0);
+	assert (_self->m_commited && _self->m_executor && !TAILQ_EMPTY (&_self->m_log));
 	assert (_ssn > 0);
 	assert (_term > 0);
 
@@ -2873,7 +2874,7 @@ raft_append (Raft* _self, u8 _flags, u64 _scn, u64 _prev_term, u64 _ssn, u64 _te
 			// как это собственно и есть сохранение коммита
 			//
 			// В отличии от POR режима мы можем ориентироваться только на присылаемые
-			// нам лидером записи, в которе не входят записи коммитов лидера, поэтому
+			// нам лидером записи, в которые не входят записи коммитов лидера, поэтому
 			// в RAFT режиме коммит записей получается отложенным до прихода новых
 			// записей, созданных после того, как была подтверждена одна из предыдущих
 			// записей
