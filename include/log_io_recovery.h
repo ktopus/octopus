@@ -26,7 +26,7 @@
 //
 // FIXME: Для удаления
 //
-extern i64 fold_scn;
+extern u64 fold_scn;
 
 /**
  * @name Режимы работы инстанса

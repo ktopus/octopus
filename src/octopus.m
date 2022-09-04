@@ -701,10 +701,11 @@ octopus(int argc, char **argv)
 			g_snap_dir = xdir_snap_new (cfg.snap_dir);
 			g_wlog_dir = xdir_wlog_new (cfg.wal_dir);
 
-			i64 stop_scn = atol(cat_filename);
-			if (!stop_scn) {
-				say_error("invalid SCN: `%s'", cat_filename);
-				exit(EX_USAGE);
+			u64 stop_scn = atol (cat_filename);
+			if (!stop_scn)
+			{
+				say_error ("invalid SCN: '%s'", cat_filename);
+				exit (EX_USAGE);
 			}
 
 			if (cfg.work_dir != NULL && chdir(cfg.work_dir) == -1)

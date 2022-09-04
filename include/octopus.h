@@ -115,7 +115,7 @@ struct tnt_module
 	/**
 	 * @brief FIXME:???
 	 */
-	int (*cat_scn) (i64 _scn);
+	int (*cat_scn) (u64 _scn);
 
 	/**
 	 * @brif Функция вывода запрошенной информации по модулю

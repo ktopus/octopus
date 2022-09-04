@@ -159,7 +159,7 @@ static bool g_snapshot_is_run = false;
 /**
  * @brief @a lsn последнего сброшенного снапшота
  */
-static i64 g_snapshot_lsn = 0;
+static u64 g_snapshot_lsn = 0;
 
 /**
  * @brief Управление задачей рассылки UDP-уведомлений от лидеров шардов
@@ -176,7 +176,7 @@ static struct mbox_void_ptr g_run_crc_mbox;
 /**
  * @brief FIXME: Разобраться что это и зачем нужно
  */
-i64 fold_scn = 0;
+u64 fold_scn = 0;
 
 /**
  * @brief Вывести информацию о шарде в буфер
@@ -268,7 +268,7 @@ rcvr_snapshot_write (u64 _lsn)
 {
 	assert (_lsn > 0);
 
-	say_debug ("%s: lsn:%"PRIi64, __func__, _lsn);
+	say_debug ("%s: lsn:%"PRIu64, __func__, _lsn);
 
 	//
 	// Формируем таблицу состояний шардов для сохранения в заголовке

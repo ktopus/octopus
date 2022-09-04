@@ -93,9 +93,9 @@ run_crc_verify_by_data (struct run_crc_log *_run_crc_log, u32 _len, const void *
 	//
 	// Проверяем корректность записи контрольной суммы
 	//
-	if (_len != (sizeof (i64) + 2*sizeof (u32)))
+	if (_len != (sizeof (u64) + 2*sizeof (u32)))
 	{
-		say_error ("got wrong crc with size %d instead %d", _len, (int)(sizeof (i64) + 2*sizeof (u32)));
+		say_error ("got wrong crc with size %d instead %d", _len, (int)(sizeof (u64) + 2*sizeof (u32)));
 		return;
 	}
 
