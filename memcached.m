@@ -2002,10 +2002,7 @@ apply:(u16)_tag len:(u32)_len data:(const void*)_data
 				{
 					say_debug ("%s, set valid state of memcached", __func__);
 					if (!m_expire)
-					{
-						if (!fiber_create ("memcached/expire", memcached_expire, self))
-							panic ("%s: can't run memcached/expire", __func__);
-					}
+						fiber_create ("memcached/expire", memcached_expire, self);
 				}
 				else
 				{
@@ -3343,10 +3340,7 @@ memcached_finalize (struct iproto_service* _s)
 	// протоколу memcached к нулевому шарду
 	//
 	if (cfg.secondary_addr)
-	{
-		if (!fiber_create ("memcached/acceptor", tcp_server, cfg.secondary_addr, memcached_accept, NULL, (uintptr_t)0))
-			panic ("%s, can't start tcp_server on `%s'", __func__, cfg.secondary_addr);
-	}
+		fiber_create ("memcached/acceptor", tcp_server, cfg.secondary_addr, memcached_accept, NULL, (uintptr_t)0);
 
 	//
 	// Разбираем конфигурацию и запускаем акцепторы на заданных портах
@@ -3358,8 +3352,7 @@ memcached_finalize (struct iproto_service* _s)
 		if ((sid < 1) || (sid >= MAX_SHARDS))
 			panic ("%s: can't accept requests to shard:%i", __func__, sid);
 
-		if (!fiber_create ("memcached/acceptor", tcp_server, (*p)->addr, memcached_accept, NULL, (uintptr_t)sid))
-			panic ("%s: can't start tcp_server on `%s'", __func__, (*p)->addr);
+		fiber_create ("memcached/acceptor", tcp_server, (*p)->addr, memcached_accept, NULL, (uintptr_t)sid);
 	}
 
 	//
