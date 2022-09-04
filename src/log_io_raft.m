@@ -1648,7 +1648,7 @@ raft_log_entry_alloc_dummy (Raft* _self, u64 _prev_term, u64 _scn, u64 _term)
 	le->tm        = 0.0;
 	le->len       = 0;
 
-	say_debug2 ("%s: create dummy log entry with prev term:%"PRIi64", scn/ssn:%"PRIi64", term:%"PRIi64,
+	say_debug2 ("%s: create dummy log entry with prev term:%"PRIu64", scn/ssn:%"PRIu64", term:%"PRIu64,
 				__func__, le->prev_term, le->ssn, le->term);
 
 	//
@@ -1712,7 +1712,7 @@ raft_log_entry_alloc (Raft* _self, int _state, u64 _scn, u64 _prev_term, u64 _ss
 	if (_len > 0)
 		memcpy (le->data, _data, _len);
 
-	say_debug2 ("%s: create log entry[%"PRIu16"] with scn:%"PRIi64", prev term:%"PRIi64", ssn:%"PRIi64", term:%"PRIi64", tag:%s",
+	say_debug2 ("%s: create log entry[%"PRIu16"] with scn:%"PRIu64", prev term:%"PRIu64", ssn:%"PRIu64", term:%"PRIu64", tag:%s",
 				__func__, _self->m_id, le->scn, le->prev_term, le->ssn, le->term, xlog_tag_to_a (le->tag, NULL));
 
 	//
@@ -2158,7 +2158,7 @@ raft_log_commit_to (Raft* _self, u64 _ssn)
 		//
 		if (le->waiter)
 		{
-			say_debug ("%s: resume worker of ssn:%"PRIi64, __func__, le->ssn);
+			say_debug ("%s: resume worker of ssn:%"PRIu64, __func__, le->ssn);
 
 			//
 			// Здесь сначала будет передано управление ожидающей нити, а уже
@@ -2692,7 +2692,7 @@ raft_apply (Raft* _self, u8 _flags, u64 _ssn, u16 _tag, u32 _len, const void* _d
  * Это потенциальная точка схождения нашего лога и лога лидера.
  */
 static struct log_entry*
-raft_log_find (struct Raft* _self, i64 _ssn)
+raft_log_find (struct Raft* _self, u64 _ssn)
 {
 	//
 	// Начинаем с последней записи в нашем логе
