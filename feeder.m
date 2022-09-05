@@ -334,10 +334,10 @@ feeder_hot_standby (va_list _ap)
 		while (([reader state]&XLOG_READER_STATE_FAIL) == 0)
 		{
 			//
-			// Если в процессе загрузки записей возник таймаут или ошибка обработки
-			// записей
+			// Если в процессе загрузки данных с лидера, возникло прервание по таймауту,
+			// ощибке или запросу
 			//
-			if ([reader load:sender timeout:timeout] == 0)
+			if (![reader load:sender timeout:timeout])
 			{
 				//
 				// Явного прерывания загрузки возникнуть не должно, так же как
