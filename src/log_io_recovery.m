@@ -772,9 +772,6 @@ _rcvr_shard_create (u16 _sid, u8 _type)
 	assert (!g_shards[_sid].shard);
 	(void)_type;
 
-	//
-	// Создаём шард
-	//
 	g_shards[_sid].shard = [[Raft alloc] init_with_id:_sid];
 
 	rcvr_shard_log (_sid, "shard_create");
