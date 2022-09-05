@@ -57,7 +57,7 @@ enum raft_msg_code ENUM_INITIALIZER(RAFT_CODE);
  * Используется для контроля, что инстансы разговаривают на одном языке.
  * Пока - 0, так как данный код ещё никогда не использовался в продакшене
  */
-static const u16 g_proto_version = 0;
+static const u8 g_proto_version = 0;
 
 /**
  * @brief Общий заголовок RAFT-сообщений
@@ -67,7 +67,12 @@ struct raft_msg_header
 	/**
 	 * @brief Версия протокола
 	 */
-	u16 version;
+	u8 version;
+
+	/**
+	 * @brief Идентификатор инстанса, отправившего сообщение
+	 */
+	u8 peer;
 
 	/**
 	 * @brief Контрольная сумма конфигурации инстанса
@@ -77,11 +82,6 @@ struct raft_msg_header
 	 * в 255 инстансов, что, как мне кажется, пока более чем достаточно.
 	 */
 	u32 cfg_peers_crc;
-
-	/**
-	 * @brief Идентификатор инстанса, отправившего сообщение
-	 */
-	u8 peer;
 
 	/**
 	 * @brief Выборный цикл, в котором находится отправитель сообщения
@@ -180,8 +180,7 @@ struct raft_msg_append
 	 *
 	 * Может отличаться от @a header.term, так как во-первых лидер может пересылать
 	 * фолловерам записи, созданные в предыдущих выборных циклах, а во вторых -
-	 * может наступить новый выборный цикл и запись пришлёт новый лидер для
-	 * подтверждения в рамках начальной синхронизации.
+	 * может наступить новый выборный цикл и запись пришлёт новый лидер.
 	 */
 	u64 term;
 
@@ -307,7 +306,7 @@ struct log_entry
 	/**
 	 * @brief Серийный номер записи в локальном журнале
 	 *
-	 * Используется для контроля сохранения записей в некоторых случаях.
+	 * В некоторых случаях используется для контроля сохранения записей в журнал.
 	 *
 	 * (L)ocal (S)erial (N)umber
 	 */
@@ -407,9 +406,6 @@ struct log_entry
 static void
 raft_msg_header_init (struct raft_msg_header* _h, u64 _term)
 {
-	//
-	// Заполняем данные заголовка
-	//
 	_h->version       = g_proto_version;
 	_h->cfg_peers_crc = cfg_peers_crc ();
 	_h->peer          = cfg_hostname_id ();
@@ -429,8 +425,7 @@ raft_msg_header_is_valid (struct raft_msg_header* _h)
 	//
 	if (_h->version != g_proto_version)
 	{
-		say_warn ("%s: bad version %"PRIu16" instead %"PRIu16, __func__, _h->version, g_proto_version);
-
+		say_warn ("%s: bad version %"PRIu8" instead %"PRIu8, __func__, _h->version, g_proto_version);
 		return false;
 	}
 
@@ -442,8 +437,8 @@ raft_msg_header_is_valid (struct raft_msg_header* _h)
 	// может быть вполне обычным событием, когда администраторы по кругу
 	// меняют конфигурацию серверов добавляя или удаляя инстансы
 	//
-	// Так что проверку конфигурации делаем только там, где будет использоваться
-	// @a peer
+	// Так что жёсткую проверку конфигурации делаем только там, где будет
+	// использоваться @a peer
 	//
 	if (_h->cfg_peers_crc == cfg_peers_crc ())
 	{
@@ -480,7 +475,8 @@ raft_msg_vote_init (Raft* _self, struct raft_msg_vote* _msg)
 	assert (!TAILQ_EMPTY (&_self->m_log));
 
 	//
-	// Последняя запись в нашем логе
+	// Последняя запись в нашем логе должна быть обязательно сохранена на
+	// диске
 	//
 	struct log_entry* last_le = TAILQ_LAST (&_self->m_log, log_tailq);
 	assert (last_le && (last_le->ssn > 0) && ((last_le->flags&LOG_ENTRY_FLAG_PERSIST) != 0));
@@ -596,7 +592,7 @@ raft_reply (Raft* _self, struct netmsg_head* _wbuf, const struct iproto* _msg, i
 	// Распределяем память под ответ в пуле @a netmsg_head. Она будет
 	// потом удалена при освобождении связанной с ним памяти
 	//
-	struct raft_msg_reply* reply = p0alloc (_wbuf->ctx->pool, sizeof (struct raft_msg_reply));
+	struct raft_msg_reply* reply = net_add_alloc (_wbuf, sizeof (struct raft_msg_reply));
 
 	//
 	// Инициализация заголовка @a iproto
@@ -611,7 +607,7 @@ raft_reply (Raft* _self, struct netmsg_head* _wbuf, const struct iproto* _msg, i
 	//
 	// @a iproto_retcode заголовок сообщения
 	//
-	reply->header_iproto.ret_code = 0;
+	reply->header_iproto.ret_code = ERR_CODE_OK;
 
 	//
 	// Инициализация RAFT-заголовка
@@ -622,11 +618,6 @@ raft_reply (Raft* _self, struct netmsg_head* _wbuf, const struct iproto* _msg, i
 	// Собственно результат
 	//
 	reply->result = _result;
-
-	//
-	// Записываем ответ в буфер для передачи
-	//
-	net_add_iov (_wbuf, reply, sizeof (*reply));
 }
 
 /**
@@ -675,11 +666,10 @@ raft_msg_reply_get (struct iproto* _msg)
 	// не результат выполнения запрошенной по протоколу RAFT операции,
 	// который передаётся в поле @a msg_reply::result!
 	//
-	if (msg->ret_code != 0)
+	if (msg->ret_code != ERR_CODE_OK)
 	{
-		say_warn ("%s: error from peer: sync:%x 0x%x %.*s", __func__, msg->sync, msg->ret_code,
-				  msg->data_len - (u32)sizeof (u32), msg->data);
-
+		say_warn ("%s: error reply from peer[0x%x %s] %.*s", __func__, msg->ret_code,
+				  errcode_desc (msg->ret_code), msg->data_len - (u32)sizeof (u32), msg->data);
 		return NULL;
 	}
 
@@ -703,7 +693,7 @@ raft_quorum (Raft* _self)
 {
 	assert (_self);
 	assert ((_self->m_mode == SHARD_MODE_POR) || (_self->m_mode == SHARD_MODE_RAFT));
-	assert (_self->m_peers_count < UINT8_MAX);
+	assert ((0 <= _self->m_peers_count) && (_self->m_peers_count < UINT8_MAX));
 
 	//
 	// Если текущая конфигурация не имеет инстансов, то не с кем соединяться
@@ -1381,7 +1371,7 @@ raft_workers_stop (Raft* _self)
 		//
 		if (le->waiter && (le->waiter != fiber))
 		{
-			say_debug ("%s: resume worker of ssn:%"PRIu64, __func__, le->ssn);
+			say_debug ("%s: resume worker in shard:%"PRIu16" of ssn:%"PRIu64, __func__, _self->m_id, le->ssn);
 			resume (le->waiter, NULL);
 		}
 
@@ -1648,8 +1638,11 @@ raft_log_entry_alloc_dummy (Raft* _self, u64 _prev_term, u64 _scn, u64 _term)
 	le->tm        = 0.0;
 	le->len       = 0;
 
-	say_debug2 ("%s: create dummy log entry with prev term:%"PRIu64", scn/ssn:%"PRIu64", term:%"PRIu64,
-				__func__, le->prev_term, le->ssn, le->term);
+	//
+	// FIXME: отладочный вывод. Для удаления
+	//
+	say_debug ("%s: create dummy log entry [shard:%"PRIu16"] with prev term:%"PRIu64", scn/ssn:%"PRIu64", term:%"PRIu64,
+				__func__, _self->m_id, le->prev_term, le->ssn, le->term);
 
 	//
 	// Добавляем новую запись в лог
@@ -1712,7 +1705,10 @@ raft_log_entry_alloc (Raft* _self, int _state, u64 _scn, u64 _prev_term, u64 _ss
 	if (_len > 0)
 		memcpy (le->data, _data, _len);
 
-	say_debug2 ("%s: create log entry[%"PRIu16"] with scn:%"PRIu64", prev term:%"PRIu64", ssn:%"PRIu64", term:%"PRIu64", tag:%s",
+	//
+	// FIXME: отладочный вывод. Для удаления
+	//
+	say_debug ("%s: create log entry[shard: %"PRIu16"] with scn:%"PRIu64", prev term:%"PRIu64", ssn:%"PRIu64", term:%"PRIu64", tag:%s",
 				__func__, _self->m_id, le->scn, le->prev_term, le->ssn, le->term, xlog_tag_to_a (le->tag, NULL));
 
 	//
@@ -1762,6 +1758,11 @@ raft_log_truncate (Raft* _self, struct log_entry* _needle)
 {
 	assert (_self->m_role == SHARD_ROLE_FOLLOWER);
 
+	//
+	// FIXME: отдадочный вывод. Для удаления
+	//
+	say_debug ("%s: shard:%"PRIu16" ssn:%"PRIu64, __func__, _self->m_id, _needle->ssn);
+
 	struct log_entry* le;
 	struct log_entry* tmp;
 
@@ -1795,8 +1796,10 @@ raft_log_truncate (Raft* _self, struct log_entry* _needle)
 		//
 		if (le->waiter)
 		{
-			say_debug ("%s: resume worker of ssn:%"PRIu64, __func__, le->ssn);
-
+			//
+			// FIXME: отладочный вывод. Для удаления
+			//
+			say_debug ("%s: resume worker in shard:%"PRIu16" for ssn:%"PRIu64, __func__, _self->m_id, le->ssn);
 			resume (le->waiter, NULL);
 		}
 
@@ -1814,14 +1817,17 @@ raft_log_truncate (Raft* _self, struct log_entry* _needle)
 	//
 	TAILQ_FOREACH_REVERSE_SAFE (le, &_self->m_log, log_tailq, link, tmp)
 	{
-		say_warn ("%s: remove log entry with ssn:%"PRIu64, __func__, le->ssn);
+		//
+		// FIXME: отладочный вывод. Для удаления
+		//
+		say_warn ("%s: remove log entry from shard:%"PRIu16" with ssn:%"PRIu64, __func__, _self->m_id, le->ssn);
 
 		//
 		// Закоммиченные записи не могут быть отсечены
 		//
 		assert (_self->m_commited->ssn <  le->ssn);
 		//
-		// Запись ничего не должно "держать"
+		// Здесь запись ничего не должно "держать"
 		//
 		assert (!le->waiter);
 		//
@@ -1920,8 +1926,11 @@ raft_log_entry_append (Raft* _self, struct log_entry* _prev_le, u8 _flags, u64 _
 	assert (_prev_le->term == _prev_term);
 	assert (_prev_le->ssn >= _self->m_commited->ssn);
 
-	say_debug2 ("%s: append log entry with scn:%"PRIu64", prev term:%"PRIu64", "
-				"ssn:%"PRIu64", term:%"PRIu64", tag:%s and len:%i", __func__,
+	//
+	// FIXME: отладочный вывод. Для удаления
+	//
+	say_debug ("%s: append log entry to shard:%"PRIu16" with scn:%"PRIu64", prev term:%"PRIu64", "
+				"ssn:%"PRIu64", term:%"PRIu64", tag:%s and len:%i", __func__, _self->m_id,
 				_scn, _prev_term, _ssn, _term, xlog_tag_to_a (_tag, NULL), _len);
 
 	//
@@ -2158,7 +2167,10 @@ raft_log_commit_to (Raft* _self, u64 _ssn)
 		//
 		if (le->waiter)
 		{
-			say_debug ("%s: resume worker of ssn:%"PRIu64, __func__, le->ssn);
+			//
+			// FIXME: отладочный вывод. Для удаления
+			//
+			say_debug ("%s: resume worker in shard:%"PRIu16" for ssn:%"PRIu64, __func__, _self->m_id, le->ssn);
 
 			//
 			// Здесь сначала будет передано управление ожидающей нити, а уже
@@ -2354,59 +2366,14 @@ raft_apply (Raft* _self, u8 _flags, u64 _ssn, u16 _tag, u32 _len, const void* _d
 				if (sop->peers_crc != 0)
 					iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "wrong sop peers_crc %"PRIu8" (must be 0)", sop->peers_crc);
 				//
-				// ... должна быть создана на основе ранее закоммиченной записи
+				// Сохранённые в конфигурации @a prev_term и @a term не проверяем, так как к
+				// моменту её применения лог уже мог измениться и вычислять запись, на базе
+				// которой была создана конфигурация слишком сложно, да и бессмысленно,
+				// корректность лога в данном месте проверяется другими методами
 				//
-				// Поскольку конфигурация всегда сабмитится в режиме IPROTO_WLOCK, то
-				// состояние всех инстансов должно быть идентичным (кроме лидера в момент
-				// сабмита конфигурации)
-				//
-				{
-					//
-					// @a ssn текущей закоммиченной записи
-					//
-					u64 commited_ssn = _self->m_commited->ssn;
-					//
-					// В случае, если конфигурация применяется на лидере по результатам сабмита, то
-					// в ней должен быть записан @a ssn записи, на один или два меньше, чем @a ssn
-					// текущей закоммиченной записи в логе
-					//
-					// Это происходит потому, что при сабмите нет автоматического применения записей
-					// при коммите, операция коммита @a sop применяет записи после того, как успешно
-					// или неуспешно собрал кворум подтверждающий @a nop (поэтому или на два (успешно)
-					// или на один (не успешно))
-					//
-					if (_self->m_role == SHARD_ROLE_LEADER)
-					{
-						assert ((_flags&LOG_ENTRY_FLAG_AUTO_APPLY) == 0);
-
-						//
-						// @a nop успешно собрал подтверждающий кворум и был закоммичен на лидере
-						// вслед за @a shard_alter
-						//
-						if (_self->m_commited->tag == (nop|TAG_WLOG))
-						{
-							commited_ssn -= 2;
-						}
-						//
-						// @a nop не удалось собрать кворум, но при этом shard_alter кворум собрал
-						//
-						else
-						{
-							assert (_self->m_commited->tag == (shard_alter|TAG_WLOG));
-							commited_ssn -= 1;
-						}
-					}
-
-					if ((sop->prev_term != _self->m_commited->prev_term) || (sop->scn != commited_ssn) || (sop->term != _self->m_commited->term))
-						iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "incompatible "
-																		"sop (prev_term:%"PRIu64" scn:%"PRIu64" term:%"PRIu64") and "
-																		"log (prev_term:%"PRIu64" scn:%"PRIu64" term:%"PRIu64")",
-											sop->prev_term, sop->scn, sop->term,
-											_self->m_commited->prev_term, commited_ssn, _self->m_commited->term);
-				}
 
 				//
-				// Имя модуля должно завершаться на '\0' и соответствовать нашему
+				// Пропускаем и проверяем на корректность формата имя модуля
 				//
 				(void)read_cstring_u8 (&sop_data);
 
@@ -2638,6 +2605,9 @@ raft_apply (Raft* _self, u8 _flags, u64 _ssn, u16 _tag, u32 _len, const void* _d
 			{
 				@try
 				{
+					//
+					// FIXME: отладочный вывод. Для удаления
+					//
 					say_debug ("%s: check run crc", __func__);
 
 					//
@@ -4852,6 +4822,7 @@ recover_row:(const struct row_v14*)_row source:(int)_source
 		assert (((state == SHARD_STATE_LOCAL_SNAP) && (_source == SHARD_ROW_LOCAL)) ||
 				((state == SHARD_STATE_REMOTE_SNAP) && (_source == SHARD_ROW_REMOTE)));
 		assert (m_commited && (m_commited->flags&LOG_ENTRY_FLAG_DUMMY) && (m_commited->scn == _row->scn));
+		assert (m_executor && !TAILQ_EMPTY (&m_log));
 
 		//
 		// Если необходимо, то пытаемся сохранить запись локально
