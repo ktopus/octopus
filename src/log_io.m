@@ -1216,7 +1216,7 @@ print_row (struct tbuf* _out, const struct row_v14* _row, void (*_handler) (stru
 			break;
 
 		case shard_vote|TAG_WLOG:
-			tbuf_printf (_out, "term:%"PRIu64", peer:%s, vote:%s", read_u64 (&row_data), read_cstring_u8 (&row_data), read_cstring_u8 (&row_data));
+			tbuf_printf (_out, "term:%"PRIu64", vote:%s", read_u64 (&row_data), read_cstring_u8 (&row_data));
 			break;
 
 		case shard_commit|TAG_WLOG:

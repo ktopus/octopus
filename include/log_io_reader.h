@@ -184,7 +184,7 @@
 	-(u64) lsn;
 	-(u16) state;
 	-(int) source;
-	-(u64) load:(id<RecoverRow>)_recovr timeout:(ev_tstamp)_timeout;
+	-(bool) load:(id<RecoverRow>)_recovr timeout:(ev_tstamp)_timeout;
 	-(void) hot_standby:(id<RecoverRow>)_recovr timeout:(ev_tstamp)_timeout;
 	-(bool) is_hot_standby;
 	-(void) stop;

@@ -89,8 +89,6 @@ mbox_future(struct iproto_egress *dst, struct iproto_mbox *mbox, u32 sync)
 static void
 proxy_future(struct iproto_egress *dst, struct iproto_ingress *src, const struct iproto *msg, u32 sync)
 {
-	say_debug2 ("%s: fd out = %d, shard_id = %d, msg_code = %d, sync = %d", __func__, dst->fd, msg->shard_id, msg->msg_code, msg->sync);
-
 	struct iproto_future *future = slab_cache_alloc(&future_cache);
 	mh_i32_put(sync2future, sync, future, NULL);
 	TAILQ_INSERT_HEAD(&dst->future, future, link);
@@ -181,9 +179,6 @@ msg_send_wrap(struct iproto_egress *peer,
 	for (int i = 0; i < iovcnt; i++)
 		net_add_iov_dup(h, iov[i].iov_base, iov[i].iov_len);
 
-	say_debug3("|    peer:%s\tPROXY op:0x%x sync:%u len:%zu data_len:%i", net_fd_name(peer->fd),
-		   msg->msg_code, msg->sync, sizeof(*msg) + msg->data_len,
-		   msg->data_len);
 	return msg->sync;
 }
 
@@ -206,8 +201,6 @@ msg_send (struct iproto_egress* _peer, const struct iproto* _msg, const struct i
 		net_add_iov_dup (h, _iov[i].iov_base, _iov[i].iov_len);
 	}
 
-	say_debug3 ("%s: peer:%s\top:0x%x sync:%u len:%zu data_len:%i", __func__, net_fd_name (_peer->fd),
-				msg->msg_code, msg->sync, sizeof (*msg) + msg->data_len, msg->data_len);
 	return msg->sync;
 }
 
@@ -224,8 +217,6 @@ int
 iproto_mbox_broadcast (struct iproto_mbox* _mbox, struct iproto_egress_list* _peers,
 					   const struct iproto* _msg, const struct iovec* _iov, int _iovcnt)
 {
-	say_debug2 ("%s: op:0x%x", __func__, _msg->msg_code);
-
 	int ret = 0;
 	{
 		struct iproto_egress* peer;
@@ -248,8 +239,6 @@ int
 iproto_mbox_broadcast2 (struct iproto_mbox* _mbox, struct iproto_egress** _peers, int _peers_count,
 						const struct iproto* _msg, const struct iovec* _iov, int _iovcnt)
 {
-	say_debug2 ("%s: op:0x%x", __func__, _msg->msg_code);
-
 	int count = 0;
 	for (int i = 0; i < _peers_count; ++i)
 	{
@@ -326,8 +315,6 @@ u32
 iproto_proxy_send(struct iproto_egress *to, struct iproto_ingress *from, u32 wrap_code,
 		  const struct iproto *msg, const struct iovec *iov, int iovcnt)
 {
-	say_debug2("%s: shard:%i op:0x%x %s", __func__, msg->shard_id, msg->msg_code, wrap_code ? "WRAP" : "");
-
 	u32 sync = wrap_code ?
 		   msg_send_wrap(to, wrap_code, msg, iov, iovcnt) :
 		   msg_send(to, msg, iov, iovcnt);
@@ -425,8 +412,6 @@ iproto_future_resolve(struct iproto_egress *peer, struct iproto *msg)
 {
 	struct iproto_mbox *mbox;
 	struct iproto_future *future = NULL;
-
-	say_debug2("%s: peer:%s op:0x%x sync:%u", __func__, net_fd_name(peer->fd), msg->msg_code, msg->sync);
 
 	u32 k = mh_i32_get(sync2future, msg->sync);
 	if (k != mh_end(sync2future)) {
@@ -552,15 +537,12 @@ iproto_remote_add_peer (struct iproto_egress* _peer, const struct sockaddr_in* _
 	SLIST_INSERT_HEAD (&iproto_tac_list, ts, link);
 	fiber_wake (rendevouz_fiber, NULL);
 
-	say_debug2 ("%s: rc = %d", __func__, _peer->rc);
 	return _peer;
 }
 
 void
 iproto_remote_stop_reconnect (struct iproto_egress* _peer)
 {
-	say_debug2 ("%s: rc = %d", __func__, _peer->rc);
-
 	//
 	// Если число ссылок равно 1 (то есть это последняя ссылка на
 	// соединение и оно будет удалено)

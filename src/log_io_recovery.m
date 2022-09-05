@@ -1542,10 +1542,7 @@ rcvr_shard_alter_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 			//
 			// Имя инстанса, который должен стать лидером
 			//
-			u8          peer_name_len = read_u8 (&req);
-			const char* peer_name     = read_bytes (&req, peer_name_len);
-			if (peer_name[peer_name_len - 1] != '\0')
-				iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "peer '%.*s' is not '\\0' terminated", (int)peer_name_len, peer_name);
+			const char* peer_name = read_cstring_u8 (&req);
 
 			//
 			// Идентификатор инстанса, который должен стать лидером
@@ -1635,10 +1632,7 @@ rcvr_shard_alter_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 			//
 			// Имя инстанса, который добавляется в конфигурацию шарда
 			//
-			u8          peer_name_len = read_u8 (&req);
-			const char* peer_name     = read_bytes (&req, peer_name_len);
-			if (peer_name[peer_name_len - 1] != '\0')
-				iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "peer '%.*s' is not '\\0' terminated", (int)peer_name_len, peer_name);
+			const char* peer_name = read_cstring_u8 (&req);
 
 			//
 			// Идентификатор добавляемого инстанса
@@ -1694,10 +1688,7 @@ rcvr_shard_alter_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 			//
 			// Имя инстанса, который удаляется из конфигурации шарда
 			//
-			u8          peer_name_len = read_u8 (&req);
-			const char* peer_name     = read_bytes (&req, peer_name_len);
-			if (peer_name[peer_name_len - 1] != '\0')
-				iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "peer '%.*s' is not '\\0' terminated", (int)peer_name_len, peer_name);
+			const char* peer_name = read_cstring_u8 (&req);
 
 			//
 			// Идентификатор удаляемого инстанса
@@ -1756,7 +1747,7 @@ rcvr_shard_alter_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	// Сабмитим новую конфигурацию в независимом формате
 	//
 	assert (sop);
-	if ([shard submit_and_apply_sop:sop_dup (sop, 0, fiber->pool)] == 0)
+	if ([shard submit_sop:sop_dup (sop, 0, fiber->pool)] == 0)
 		iproto_raise (ERR_CODE_UNKNOWN_ERROR, "can't submit new configuration");
 
 	//
@@ -2148,7 +2139,7 @@ rcvr_run_crc_writer (va_list _ap)
 			//
 			id<Shard> shard = g_shards[i].shard;
 			if (shard && ([shard role] == SHARD_ROLE_LEADER) && [shard executor] && ([[shard executor] state] == SHARD_STATE_VALID))
-				[shard submit_and_apply_run_crc];
+				[shard submit_run_crc];
 		}
 
 		//
@@ -2167,12 +2158,13 @@ rcvr_load_local ()
 {
 	assert (rcvr_lsn () == 0);
 
-	u64 lsn = 0;
-
 	id<XLogReader> reader = [[XLogReaderLocal alloc] init_snap_with_lsn:0 shard:SHARD_ID_UNDEFINED ssn:0];
 	Recovery*      recovr = [[Recovery alloc] init];
 
-	lsn = [reader load:recovr timeout:0];
+	if(![reader load:recovr timeout:0])
+		return 0;
+
+	u64 lsn = [reader lsn];
 
 	[recovr release];
 	[reader release];

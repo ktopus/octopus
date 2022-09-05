@@ -195,7 +195,7 @@ reader_load_done (XLogReader* _self)
  * Данная функция может применяться к одному и тому же @a _reader любое
  * число раз, так как @a _reader помнит своё состояние.
  */
-static u64
+static bool
 reader_load (XLogReader* _self, id<RecoverRow> _recovr, ev_tstamp _timeout)
 {
 	assert (_self);
@@ -210,7 +210,7 @@ reader_load (XLogReader* _self, id<RecoverRow> _recovr, ev_tstamp _timeout)
 	{
 		say_error ("%s: %s reader is not ready (state:%"PRIu16")", __func__,
 				   ([_self source] == SHARD_ROW_LOCAL) ? "local" : "remote", reader_state (_self));
-		return 0;
+		return false;
 	}
 
 	//
@@ -243,7 +243,7 @@ reader_load (XLogReader* _self, id<RecoverRow> _recovr, ev_tstamp _timeout)
 		if (reader_state (_self) != 0)
 		{
 			reader_load_done (_self);
-			return 0;
+			return false;
 		}
 
 		//
@@ -256,7 +256,7 @@ reader_load (XLogReader* _self, id<RecoverRow> _recovr, ev_tstamp _timeout)
 		if ([_self recv:_timeout] == 0)
 		{
 			reader_load_done (_self);
-			return 0;
+			return false;
 		}
 
 		//
@@ -382,7 +382,7 @@ reader_load (XLogReader* _self, id<RecoverRow> _recovr, ev_tstamp _timeout)
 				{
 					reader_state_add (_self, XLOG_READER_STATE_FAIL);
 					reader_load_done (_self);
-					return 0;
+					return false;
 				}
 			}
 
@@ -409,11 +409,10 @@ reader_load (XLogReader* _self, id<RecoverRow> _recovr, ev_tstamp _timeout)
 	}
 
 	//
-	// @a lsn последней загруженной записи
+	// Завершился очередной блок данных
 	//
-	u64 lsn = reader_lsn (_self);
 	reader_load_done (_self);
-	return lsn;
+	return true;
 }
 
 /**
@@ -474,10 +473,10 @@ _reader_hot_standby (va_list _ap)
 	while ((reader_state (reader)&(XLOG_READER_STATE_FAIL|XLOG_READER_STATE_ABORT)) == 0)
 	{
 		//
-		// Если в процессе загрузки записей нас прервали или возник таймаут
-		// или ошибка
+		// Если в процессе загрузки данных, возникло прервание по таймауту, ощибке
+		// или запросу
 		//
-		if (reader_load (reader, recovr, timeout) == 0)
+		if (!reader_load (reader, recovr, timeout))
 		{
 			//
 			// Если ошибка, возможно, будет исправлена позже, то встаём на задержку
@@ -498,9 +497,10 @@ _reader_hot_standby (va_list _ap)
 			}
 
 			//
-			// В остальных случаях безусловно завершаем ожидание данных
+			// Во всех остальных случаях прерывания загрузки завершаем работу
+			// загрузчика
 			//
-			say_error ("%s: reader hot standby stopped due:%"PRIu16" state", __func__, reader_state (reader));
+			say_info ("%s: reader hot standby stopped due:%"PRIu16" state", __func__, reader_state (reader));
 			break;
 		}
 
@@ -626,7 +626,7 @@ source
 	return -1;
 }
 
--(u64)
+-(bool)
 load:(id<RecoverRow>)_recovr timeout:(ev_tstamp)_timeout
 {
 	return reader_load (self, _recovr, _timeout);

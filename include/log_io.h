@@ -309,10 +309,10 @@ static const int SHARD_ROW_REMOTE = 1;
 	 *                     будет продолжаться, пока процесс явно не будет
 	 *                     прерван
 	 *
-	 * @return 0 - при прерывании процесса загрузки или ошибке или @a lsn
-	 *         последней успешно обработанной записи
+	 * @return false - при прерывании процесса загрузки или ошибке или true
+	 *         при завершении блока данных
 	 */
-	-(u64) load:(id<RecoverRow>)_recovr timeout:(ev_tstamp)_timeout;
+	-(bool) load:(id<RecoverRow>)_recovr timeout:(ev_tstamp)_timeout;
 
 	/**
 	 * @brief Перейти в режим ожидания и обработки новых записей в отдельной
@@ -521,14 +521,14 @@ static const i8 SHARD_STATE_RETRY_LATER = INT8_MIN;
 	 * @note Здесь будет возвращён @a ssn фиксирующего NOP, а не записи о самой
 	 *       новой конфигурации.
 	 */
-	-(u64) submit_and_apply_sop:(struct shard_op*)_sop;
+	-(u64) submit_sop:(struct shard_op*)_sop;
 
 	/**
 	 * @brief Сохранить накопленную контрольную сумму шарда в журнале
 	 *
 	 * @return @a ssn новой записи в случае её подтверждения и 0 - в случае отказа.
 	 */
-	-(u64) submit_and_apply_run_crc;
+	-(u64) submit_run_crc;
 
 	/**
 	 * @brief Запросить принудительную смену лидера шарда

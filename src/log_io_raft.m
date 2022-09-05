@@ -965,12 +965,6 @@ raft_wlog_vote (Raft* _self, u8 _vote)
 	row.tm       = ev_now ();
 
 	//
-	// Размер собственного имени
-	//
-	assert (cfg.hostname && (strlen (cfg.hostname) < UINT8_MAX));
-	u8 peer_len = (u8)strlen (cfg.hostname) + 1;
-
-	//
 	// Размер имени инстанса, за который отдан наш голос
 	//
 	assert (vote && (strlen (vote) < UINT8_MAX));
@@ -984,11 +978,6 @@ raft_wlog_vote (Raft* _self, u8 _vote)
 	// Присоединяем к записи выборный период голосующего
 	//
 	[rcvr_wlog () pack_append:&pack len:sizeof (_self->m_term) data:&_self->m_term];
-	//
-	// Присоединяем собственное имя
-	//
-	[rcvr_wlog () pack_append:&pack len:sizeof (peer_len) data:&peer_len];
-	[rcvr_wlog () pack_append:&pack len:peer_len data:cfg.hostname];
 	//
 	// Присоединяем имя инстанса, за который отдан наш голос
 	//
@@ -2550,43 +2539,23 @@ raft_apply (Raft* _self, u8 _flags, u64 _ssn, u16 _tag, u32 _len, const void* _d
 				//
 				u64 term = read_u64 (&data);
 				//
-				// Кто проголосовал
-				//
-				u8 peer = cfg_peer_id (read_cstring_u8 (&data));
-				//
 				// За кого был отдан голос
 				//
 				u8 vote = cfg_peer_id (read_cstring_u8 (&data));
 
 				//
-				// Если какой-либо из инстансов отсутствует в нашей конфигурации, то это
-				// значит, что голосование слишком старое и его просто пропускаем
+				// Если инстанс отсутствует в нашей конфигурации, то это значит, что
+				// голосование слишком старое и его просто пропускаем
 				//
-				if ((peer != 0) && (vote != 0))
+				if (vote != 0)
 				{
 					//
-					// Если это наша запись (здесь мы можем получать голосовалки лидеров
-					// с других инстансов, поэтому проверяем)
+					// Восстанавливаем, за кого голосовали и выборный цикл голосования.
+					// При этом свою роль не меняем, остаёмся в режиме фолловера до
+					// конца загрузки, когда пойдёт финализация состояния
 					//
-					// Поскольку голосовалки других лидеров нам локально не нужны, а свои
-					// здесь мы можем получить только при начальной загрузке данных с диска,
-					// то в журнал ничего сохранять не надо
-					//
-					if (peer == cfg_hostname_id ())
-					{
-						//
-						// FIXME: может ли наша голосовалка придти с другого лидера, если
-						//        лидерство менялось по кругу?
-						//
-
-						//
-						// Восстанавливаем, за кого голосовали и выборный цикл голосования.
-						// При этом свою роль не меняем, остаёмся в режиме фолловера до
-						// конца загрузки, когда пойдёт финализация состояния
-						//
-						_self->m_term      = term;
-						_self->m_voted_for = vote;
-					}
+					_self->m_term      = term;
+					_self->m_voted_for = vote;
 				}
 			}
 			CATCH_SAY_AND_RELEASE_ERROR (_self, _flags);
@@ -2750,6 +2719,8 @@ raft_append (Raft* _self, u8 _flags, u64 _scn, u64 _prev_term, u64 _ssn, u64 _te
 		// Ищем в нашем логе запись с индексом, предшествующим добавляемой записи
 		//
 		struct log_entry* prev_le = raft_log_find (_self, _ssn - 1);
+		say_debug ("%s: prev_le:%p prev_le->term:%"PRIu64" _prev_term:%"PRIu64", prev_le->ssn:%"PRIu64", _ssn:%"PRIu64", _self->m_commited->ssn:%"PRIu64,
+				   __func__, prev_le, prev_le ? prev_le->term : 0, _prev_term, prev_le ? prev_le->ssn : 0, _ssn, _self->m_commited->ssn);
 
 		//
 		// Если такая запись найдена и её выборный цикл совпадает с тем, который указан
@@ -3783,7 +3754,7 @@ raft_check_leader (va_list _ap)
 		// @note Сабмитить конфигурацию надо в универсальном формате, поэтому перед
 		//       передачей в метод преобразуем внутренний формат в универсальный
 		//
-		if ([self submit_and_apply_sop:(sop_dup (sop, 0, fiber->pool))] > 0)
+		if ([self submit_sop:(sop_dup (sop, 0, fiber->pool))] > 0)
 		{
 			assert (self->m_check_leader != fiber);
 			break;
@@ -3909,29 +3880,16 @@ raft_load_from (va_list _ap)
 			self->m_reader = [[XLogReaderRemote alloc] init_wlog_with_scn:[self scn] shard:[self id] peer:wal_feeder ver:3];
 
 		//
-		// Грузим данные с лидера, пока не встретится wlog_cut|TAG_SYS
-		// или загрузка не будет прервана по таймауту или при обработке
-		// записей
+		// Если в процессе загрузки данных с лидера, возникло прервание по таймауту,
+		// ощибке или запросу
 		//
-		// Если возник таймаут или другое прерывание, то переходим в
-		// нерабочее состояние, так как не смогли до конца восстановить
-		// актуальное состояние шарда
-		//
-		if ([self->m_reader load:self timeout:cfg.wal_feeder_write_timeout] == 0)
+		if (![self->m_reader load:self timeout:cfg.wal_feeder_write_timeout])
 		{
 			//
 			// Состояние RETRY_LATER обрабатываем отдельно, так как оно может быть
 			// связано с тем, что инстанс, с которого мы пытаемся загрузиться,
 			// временно не доступен или возникли какие-то временные проблемы с
 			// настройкой параметров сокетов
-			//
-			// Если ошибка, возможно, будет исправлена позже, то встаём на задержку
-			// перед следующей попыткой загрузки данных. Это не таймаут, а время на
-			// устранение проблемы. После ожидания заданное время увеличиваем время
-			// ожидания, чтобы в следующий раз при переходе в состояние READ_LATER
-			// подождать уже подольше пока время ожидания между попытками не достигнет
-			// одной минуты. В этом режиме мы и будем находится бесконечно, пока нас
-			// не остановят или проблема не разрешится
 			//
 			if ([self->m_reader state] == XLOG_READER_STATE_RETRY_LATER)
 			{
@@ -3944,21 +3902,13 @@ raft_load_from (va_list _ap)
 
 			//
 			// Переводим шард в невалидное состояние если он уже не находится
-			// в одном из них и ждём вмешательства администратора
-			//
-			// При смене состояние будет выполнена и вся работа по остановке
-			// шарда (включая загрузчик и нить загрузчика), поэтому здесь больше
-			// ничего делать не надо
+			// в одном из них и завершаем загрузку данных
 			//
 			say_error ("shard[%"PRIu16"]: abort loading with state:%"PRIu16, self->m_id, [self->m_reader state]);
 			i8 state = [self->m_executor state];
-			if ((state != SHARD_STATE_INVALID) &&
-					(state != SHARD_STATE_INVALID_RUN_CRC) &&
-					(state != SHARD_STATE_INVALID_WLOG_MISMATCH))
-			{
+			if ((state != SHARD_STATE_INVALID) && (state != SHARD_STATE_INVALID_RUN_CRC) && (state != SHARD_STATE_INVALID_WLOG_MISMATCH))
 				raft_apply (self, 0, 0, shard_state|TAG_SYS, sizeof (SHARD_STATE_INVALID), &SHARD_STATE_INVALID);
-				break;
-			}
+			break;
 		}
 
 		//
@@ -4205,7 +4155,7 @@ raft_append_cb (struct netmsg_head* _wbuf, struct iproto* _msg)
 	// выборного цикла
 	//
 	assert ((self->m_term != msg->header.term) || (self->m_role != SHARD_ROLE_LEADER));
-	assert ((self->m_term != msg->header.term) || (self->m_peers[0] == msg->header.term));
+	assert ((self->m_term != msg->header.term) || (self->m_peers[0] == msg->header.peer));
 
 	//
 	// FIXME: отладочный вывод. Для удаления
@@ -4991,20 +4941,12 @@ recover_row:(const struct row_v14*)_row source:(int)_source
 	if (_row->tag == (shard_vote|TAG_WLOG))
 	{
 		//
-		// Если мы находимся в режиме работы remote hot standby, то сохраняем запись
-		// себе как есть, чтобы в дальнейшем корректно загрузиться с локальных данных
+		// Применяем запись о голосовании к шарду только для тех голосований,
+		// которые до этого были сохранены локально. Голосования, полученные
+		// с других инстансов полностью игнорируем
 		//
-		if ((rcvr_mode () == RCVR_MODE_HOT_STANDBY) && (_source == SHARD_ROW_REMOTE))
-		{
-			if (raft_wlog_row (self, _row, 0, NULL) != 1)
-				return NULL;
-			flags |= LOG_ENTRY_FLAG_PERSIST;
-		}
-
-		//
-		// Применяем запись о голосовании к шарду
-		//
-		raft_apply (self, flags, _row->ssn, _row->tag, _row->len, _row->data);
+		if (_source == SHARD_ROW_LOCAL)
+			raft_apply (self, flags, _row->ssn, _row->tag, _row->len, _row->data);
 
 		//
 		// Запись обработана
@@ -5018,37 +4960,12 @@ recover_row:(const struct row_v14*)_row source:(int)_source
 	if (_row->tag == (shard_commit|TAG_WLOG))
 	{
 		//
-		// Обрабатываем только те коммиты, которые коммитят ещё не закоммиченное
+		// Применяем запись о коммите к шарду только для тех коммитов, которые до
+		// этого были сохранены локально. Голосования, полученные с других инстансов
+		// полностью игнорируем
 		//
-		// Здесь могут возникать повторы, например при переключении с режима загрузки
-		// в raft_load_from на режим слежения за лидером в raft_as_follower, так как
-		// там выполняется полное переключение по scn и часть записей с текущим @a scn
-		// может придти повторно. Обычные записи мы будем фильтровать через лог, а вот
-		// записи с коммитами фильтруем здесь
-		//
-		// То, что мы здесь проверяем по @a _row->scn, а коммитим по @a scn, сохранённым
-		// во внутренних данных записи не страшно, так как они равны
-		//
-		if (m_commited->ssn < _row->scn)
-		{
-
-			//
-			// Если мы грузимся с другого инстанса, то нам нужны данные о коммитах локально,
-			// чтобы знать, какие записи можно сразу применять, а какие требуют подтверждения
-			// в случае, если мы станем лидером
-			//
-			if (_source == SHARD_ROW_REMOTE)
-			{
-				if (raft_wlog_row (self, _row, 0, NULL) != 1)
-					return NULL;
-				flags |= LOG_ENTRY_FLAG_PERSIST;
-			}
-
-			//
-			// Применяем запись о коммите к шарду
-			//
+		if (_source == SHARD_ROW_LOCAL)
 			raft_apply (self, flags, _row->ssn, _row->tag, _row->len, _row->data);
-		}
 
 		//
 		// Запись обработана
@@ -5202,7 +5119,7 @@ submit:(u16)_tag len:(u32)_len data:(const void*)_data
 			// Флаг автоматического подтверждения не ставим, так как вызывающий код
 			// сам применит данную запись к состоянию шарда при её успешном добавлении
 			//
-			struct log_entry *le = raft_log_entry_alloc (self, 0, m_commited->ssn, last_le->term, last_le->ssn + 1,
+			struct log_entry* le = raft_log_entry_alloc (self, 0, m_commited->ssn, last_le->term, last_le->ssn + 1,
 														 m_term, _tag, ev_now (), _len, _data);
 
 			//
@@ -5254,14 +5171,24 @@ submit:(u16)_tag len:(u32)_len data:(const void*)_data
 }
 
 -(u64)
-submit_and_apply_sop:(struct shard_op*)_sop
+submit_sop:(struct shard_op*)_sop
 {
-	assert (m_commited && m_executor && !TAILQ_EMPTY (&m_log));
+	assert (_sop && (_sop->peers_crc == 0));
 	assert (self->m_role == SHARD_ROLE_LEADER);
-	assert (_sop->peers_crc == 0);
+	assert (m_commited && m_executor && !TAILQ_EMPTY (&m_log));
 
 	u64 ssn_sop = 0;
 	u64 ssn_nop = 0;
+
+	//
+	// FIXME: никак не удаётся решить проблему со сменой лидера. Нам нужно, чтобы
+	//        данный инстанс перестал быть лидером после успешного сабмита конфигурации,
+	//        однако после этого некому получается подтвердить данную конфигурацию на
+	//        фолловерах, которые её загрузили, но применить не могут, поскольку нет
+	//        подтверждающей записи и некому её разослать. По идее это должен делать
+	//        новый лидер, однико он не знает, что конфигурация успешно разослана и
+	//        применена на прошлом лидере
+	//
 
 	//
 	// Сабмитим новую конфигурацию
@@ -5339,7 +5266,7 @@ submit_and_apply_sop:(struct shard_op*)_sop
 }
 
 -(u64)
-submit_and_apply_run_crc
+submit_run_crc
 {
 	assert (m_commited && m_executor && !TAILQ_EMPTY (&m_log));
 

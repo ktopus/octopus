@@ -589,8 +589,6 @@ netmsg_io_close(struct netmsg_io* _io)
 	if (_io->fd < 0)
 		return;
 
-	say_debug ("closing connection to %s [%i]", net_fd_name (_io->fd), _io->fd);
-
 	netmsg_io_shutdown (_io, SHUT_RDWR);
 	if (close (_io->fd) < 0)
 		say_syswarn ("close");
@@ -627,7 +625,7 @@ netmsg_io_write_cb(ev_io *ev, int events)
 }
 
 ssize_t
-netmsg_io_read_for_cb (ev_io* _ev, int _events __attribute__((unused)))
+netmsg_io_read_for_cb (ev_io* _ev, int)
 {
 	struct netmsg_io* io = container_of (_ev, struct netmsg_io, in);
 
@@ -644,8 +642,6 @@ netmsg_io_read_for_cb (ev_io* _ev, int _events __attribute__((unused)))
 	//
 	if (r == 0)
 	{
-		say_debug ("peer %s [%i] closed connection", net_fd_name (_ev->fd), _ev->fd);
-
 		[io close];
 		return r;
 	}
@@ -690,8 +686,6 @@ netmsg_io_init (struct netmsg_io* _io, struct netmsg_pool_ctx* _ctx, int _fd)
 		netmsg_io_setfd (_io, _fd);
 	else
 		_io->fd = -1;
-
-	say_debug2 ("%s: %p rc:%d fd:%i", __func__, _io, _io->rc, _io->fd);
 }
 
 void
@@ -722,8 +716,6 @@ release
 -(void)
 free
 {
-	say_debug2 ("%s: %p", __func__, self);
-
 	if (fd != -1)
 		[self close];
 	rbuf_reset (self);
@@ -1105,7 +1097,6 @@ tcp_server(va_list ap)
 		}
 
 		if (errno == EINVAL || errno == EBADF || errno == ENOTSOCK) {
-			say_debug("tcp_socket acceptor were closed on : %s", state.addr);
 			ev_io_stop(&state.io);
 			break;
 		}
