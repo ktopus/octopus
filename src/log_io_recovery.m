@@ -186,7 +186,7 @@ rcvr_route_info (u16 _sid, struct tbuf* _buf)
 {
 	const struct Route* _route = g_shards + _sid;
 
-	tbuf_printf (_buf, "SHARD:%"PRIu16", STATE:", _sid);
+	tbuf_printf (_buf, "shard:%"PRIu16", state:", _sid);
 
 	if (_route->shard && ![_route->shard executor])
 		tbuf_printf (_buf, "DUMMY");
@@ -1608,7 +1608,7 @@ rcvr_shard_alter_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 			// Новый режим синхронизации шарда
 			//
 			u8 mode = read_u8 (&req);
-			if ((mode != SHARD_MODE_POR) || (mode != SHARD_MODE_RAFT))
+			if ((mode != SHARD_MODE_POR) && (mode != SHARD_MODE_RAFT))
 				iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "unsupported mode:%"PRIu8, mode);
 
 			//
