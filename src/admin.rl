@@ -400,34 +400,37 @@ admin_dispatch(int fd, struct tbuf *rbuf)
 		snapshot = "sn"("a"("p"("s"("h"("o"("t")?)?)?)?)?)?;
 		stat = "st"("a"("t")?)?;
 		string = [^\r\n]+ >{strstart = p;}  %{strend = p;};
-                net = "n"("e"("t")?)? %{ info_net = 1;};
+		net = "n"("e"("t")?)? %{ info_net = 1;};
 
 		info_string = string %{ info_string = 1;};
 		info_option = (" "+ (net | info_string))?;
 
-		commands = (help			%help						|
-			    exit			%{return 0;}					|
-			    show " "+ info info_option 	%show_info					|
-			    show " "+ fiber		%{start(out); fiber_info(out); end(out);}	|
-			    show " "+ configuration 	%show_configuration				|
-			    show " "+ slab		%{start(out); slab_stat(out); end(out);}	|
-			    show " "+ palloc		%{start(out); palloc_stat_info(out); end(out);}	|
-			    show " "+ stat		%show_stat					|
-			    show " "+ shard		%show_shard					|
-				enable " "+ coredump        %{maximize_core_rlimit(); ok (out, NULL);}		|
-			    save " "+ coredump		%save_core					|
-			    save " "+ snapshot		%save_snapshot					|
-			    incr " "+ log         	%{log_level(out, "ALL", NULL, 1); }		|
-			    decr " "+ log         	%{log_level(out, "ALL", NULL, -1); }		|
-			    incr " "+ log " "+ string	%{log_level(out, strstart, strend, 1); }	|
-			    decr " "+ log " "+ string	%{log_level(out, strstart, strend, -1); }	|
-			    exec " "+ mod " "+ string	%mod_exec					|
-			    exec " "+ lua " "+ string	%lua_exec					|
-			    exec " " + lua		%lua_repl					|
-				check " "+ slab		%{slab_validate(); ok (out, NULL);}			|
-			    reload " "+ configuration	%reload_configuration);
+		commands = (
+			help                        %help                                             |
+			exit                        %{ return 0; }                                    |
+			show " " + info info_option %show_info                                        |
+			show " " + fiber            %{ start(out); fiber_info(out); end(out); }       |
+			show " " + configuration    %show_configuration                               |
+			show " " + slab             %{ start(out); slab_stat(out); end(out); }        |
+			show " " + palloc           %{ start(out); palloc_stat_info(out); end(out); } |
+			show " " + stat             %show_stat                                        |
+			show " " + shard            %show_shard                                       |
+			enable " " + coredump       %{ maximize_core_rlimit (); ok (out, NULL); }     |
+			save " " + coredump         %save_core                                        |
+			save " " + snapshot		    %save_snapshot                                    |
+			incr " " + log         	    %{log_level(out, "ALL", NULL, 1); }               |
+			decr " " + log         	    %{log_level(out, "ALL", NULL, -1); }              |
+			incr " " + log " " + string %{log_level(out, strstart, strend, 1); }          |
+			decr " " + log " " + string %{log_level(out, strstart, strend, -1); }         |
+			exec " " + mod " " + string %mod_exec                                         |
+			exec " " + lua " " + string %lua_exec                                         |
+			exec " " + lua              %lua_repl                                         |
+			check " " + slab            %{ slab_validate (); ok (out, NULL); }            |
+			reload " " + configuration  %reload_configuration
+		);
 
-	        main := space* commands <: space* eol;
+		main := space* commands <: space* eol;
+
 		write init;
 		write exec;
 	}%%

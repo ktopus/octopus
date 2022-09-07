@@ -972,6 +972,46 @@ read_cstring_u16 (struct tbuf* _b)
 	return s;
 }
 
+const char*
+shard_mode_a (u8 _mode)
+{
+	return (_mode == SHARD_MODE_RAFT) ? "RAFT" : "POR";
+}
+
+const char*
+shard_role_a (u8 _role)
+{
+	if (_role == SHARD_ROLE_LEADER)
+		return "LEADER";
+	if (_role == SHARD_ROLE_CANDIDATE)
+		return "CANDIDATE";
+	return "FOLLOWER";
+}
+
+const char*
+shard_state_a (i8 _state)
+{
+	if (_state == SHARD_STATE_VALID)
+		return "VALID";
+	if (_state == SHARD_STATE_INITIAL)
+		return "INITIAL";
+	if (_state == SHARD_STATE_LOCAL_SNAP)
+		return "LOADING LOCAL SNAP";
+	if (_state == SHARD_STATE_LOCAL_WLOG)
+		return "LOADING LOCAL WLOG";
+	if (_state == SHARD_STATE_REMOTE_SNAP)
+		return "LOADING REMOTE SNAP";
+	if (_state == SHARD_STATE_REMOTE_WLOG)
+		return "LOADING REMOTE WLOG";
+	if (_state == SHARD_STATE_INVALID_RUN_CRC)
+		return "INVALID (RUN CRC)";
+	if (_state == SHARD_STATE_INVALID_WLOG_MISMATCH)
+		return "INVALID (WLOG MISMATCH)";
+	if (_state == SHARD_STATE_INVALID)
+		return "INVALID";
+	return "UNKNOWN";
+}
+
 /**
  * @brief Вывод данных записи в виде шестнадцатеричного дампа
  */
@@ -1001,7 +1041,7 @@ print_row_f (struct tbuf* _out, const char* _name, u64 _value)
 }
 
 void
-print_row (struct tbuf* _out, const struct row_v14* _row, void (*_handler) (struct tbuf*, u16, struct tbuf*))
+print_row (struct tbuf* _out, const struct row_v14* _row, PrintRowData _handler)
 {
 	//
 	// Нужна ли печать заголовка
@@ -1195,15 +1235,15 @@ print_row (struct tbuf* _out, const struct row_v14* _row, void (*_handler) (stru
 				// Список инстансов
 				//
 				u8 peers_count = read_u8 (&sop_data);
+				tbuf_append_lit (_out, " peers:[");
 				for (u8 i = 0; i < peers_count; ++i)
 				{
 					const char* peer = (sop->peers_crc == 0) ? read_cstring_u8 (&sop_data) :  cfg_peer_name (read_u8 (&sop_data));
-
-					if (i == 0)
-						tbuf_printf (_out, " lead:%s", peer ? peer : "!!!INVALID!!!");
-					else
-						tbuf_printf (_out, " foll:%s", peer ? peer : "!!!INVALID!!!");
+					if (i != 0)
+						tbuf_append_lit (_out, ", ");
+					tbuf_printf (_out, "'%s'", peer ? peer : "!!!INVALID!!!");
 				}
+				tbuf_append_lit (_out, "]");
 			}
 
 			break;

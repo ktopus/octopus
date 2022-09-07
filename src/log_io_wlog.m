@@ -555,10 +555,10 @@ _wlog_commit_row (_WLog* _wlog, u64* _scn, struct wlog_reply* _reply, const stru
 	//
 	if (cfg.panic_on_scn_gap && (_row->scn != 0) && (_row->scn < *_scn))
 	{
-		struct tbuf buf = TBUF (NULL, 0, fiber->pool);
-		print_row (&buf, _row, NULL);
+		struct tbuf out = TBUF (NULL, 0, fiber->pool);
 
-		panic ("row->scn:%"PRIu64" shard->scn:%"PRIu64" row:%s", _row->scn, *_scn, (const char*)buf.ptr);
+		print_row (&out, _row, NULL);
+		panic ("row->scn:%"PRIu64" shard->scn:%"PRIu64" row:%.*s", _row->scn, *_scn, (int)tbuf_len (&out), (const char*)out.ptr);
 	}
 
 	//

@@ -736,28 +736,6 @@ raft_quorum (Raft* _self)
 }
 
 /**
- * @brief Текущий режим работы шарда в текстовом виде
- */
-static const char*
-raft_mode (Raft* _self)
-{
-	return (_self->m_mode == SHARD_MODE_RAFT) ? "RAFT" : "POR";
-}
-
-/**
- * @brief Текущая роль инстанса шарда в текстовом виде
- */
-static const char*
-raft_role (Raft* _self)
-{
-	if (_self->m_role == SHARD_ROLE_LEADER)
-		return "LEADER";
-	if (_self->m_role == SHARD_ROLE_CANDIDATE)
-		return "CANDIDATE";
-	return "FOLLOWER";
-}
-
-/**
  * @brief Индекс заданного инстанса в текущей конфигурации шарда
  */
 static int
@@ -2052,14 +2030,8 @@ raft_log_entry_persist (Raft* _self, struct log_entry* _le)
 		_self->m_last_wlog_lsn = _le->lsn;
 		_self->m_last_wlog_ssn = _le->ssn;
 
-		return result;
+		return 1;
 	}
-
-	//
-	// Здесь result может быть только либо 0, если возникла ошибка записи на диск,
-	// либо -1, если ожидание записи было прервано вызовом resume (..., NULL)
-	//
-	assert ((result == 0) || (result == -1));
 
 	//
 	// Сообщаем в лог о критических проблемах с диском
@@ -2079,6 +2051,7 @@ raft_log_entry_persist (Raft* _self, struct log_entry* _le)
 static void
 raft_log_entry_mark_commited (Raft* _self, struct log_entry* _le)
 {
+	assert (_self && _le);
 	//
 	// Все записи должны подтверждаться строго последовательно и
 	// только один раз
@@ -3344,7 +3317,6 @@ raft_wait_for_quorum (Raft* _self, struct iproto_mbox* _mbox, int _votes, int _q
 static bool
 raft_log_entry_submit (Raft* _self, struct log_entry* _le)
 {
-	assert (_self && _le);
 	assert (_self && _self->m_commited && !TAILQ_EMPTY (&_self->m_log));
 	assert (_le && ((_le->flags&LOG_ENTRY_FLAG_DUMMY) == 0));
 
@@ -4150,6 +4122,16 @@ raft_append_cb (struct netmsg_head* _wbuf, struct iproto* _msg)
 		state = raft_append (self, LOG_ENTRY_FLAG_AUTO_APPLY,
 							 msg->scn, msg->prev_term, msg->ssn, msg->term,
 							 msg->tag, msg->tm, msg->len, msg->data);
+
+		//
+		// Если запись успешно добавлена в лог, то считаем время последнего
+		// обновления данных и задержку
+		//
+		if (state > 0)
+		{
+			self->m_last_update = ev_now ();
+			self->m_lag         = self->m_last_update - msg->tm;
+		}
 	}
 
 	//
@@ -4318,7 +4300,7 @@ init_with_id:(u16)_id
 	//
 	// Ни одной записи ещё не было
 	//
-	m_last_update_tstamp = 0;
+	m_last_update = 0;
 
 	//
 	// Соответственно и не лагало
@@ -4477,6 +4459,14 @@ recover_row:(const struct row_v14*)_row source:(int)_source
 	// Обновляем время ожидания подтверждения полномочий лидера
 	//
 	raft_deadline_update (self);
+	//
+	// Обновляем время прихода записи и задержку
+	//
+	if (_source == SHARD_ROW_REMOTE)
+	{
+		m_last_update = ev_now ();
+		m_lag         = m_last_update - _row->tm;
+	}
 
 	//
 	// Тип тэга записи
@@ -4979,11 +4969,8 @@ recover_row:(const struct row_v14*)_row source:(int)_source
 	if (raft_append (self, flags, _row->scn, prev_term, _row->ssn, term, _row->tag, _row->tm, tbuf_len (&data), data.ptr) != 1)
 	{
 		struct tbuf out = TBUF (NULL, 0, fiber->pool);
-		[m_executor print:_row->tag len:tbuf_len (&data) data:data.ptr into:&out];
-
-		say_error ("failed row for shard:%"PRIu16" with lsn:%"PRIu64" scn:%"PRIu64" ssn:%"PRIu64" tag:%s and data: %.*s\n",
-				   _row->shard_id, _row->lsn, _row->scn, _row->ssn, xlog_tag_to_a (_row->tag, NULL),
-				   tbuf_len (&out), (char*)out.ptr);
+		print_row (&out, _row, [m_executor print]);
+		say_error ("failed row:%.*s\n", tbuf_len (&out), (char*)out.ptr);
 
 		//
 		// Здесь не надо переходить в невалидное состояние, это было сделано
@@ -5062,6 +5049,16 @@ submit:(u16)_tag len:(u32)_len data:(const void*)_data
 	// нельзя ни в журнал ни в снапшот
 	//
 	assert ([m_executor state] == SHARD_STATE_VALID);
+
+#ifndef NDEBUG
+	//
+	// Все незакоммиченные записи должны либо быть отмечены как автоподтверждаемые,
+	// либо иметь нити, которые ждут завершения операции (то есть должны подтверждаться
+	// теми, кто вызвал submit)
+	//
+	for (struct log_entry* le = TAILQ_NEXT (m_commited, link); le; le = TAILQ_NEXT (le, link))
+		assert (((le->flags&LOG_ENTRY_FLAG_AUTO_APPLY) != 0) || le->waiter);
+#endif
 
 	//
 	// Общий на все RAFT-шарды счётчик сохранённых в журнале записей
@@ -5160,24 +5157,6 @@ submit_sop:(struct shard_op*)_sop
 	assert ([self->m_executor state] == SHARD_STATE_VALID);
 
 	//
-	// Сабмит конфигурации можно делать только если весь предыдущий лог полностью
-	// подтверждён (то есть данный метод можно вызывать только при исключительной
-	// блокировке шарда, когда все предыдущие операции отработали успешно или были
-	// отменены)
-	//
-	// Ставим здесь не assert, а проверку, так как при нескольких сменах лидера
-	// подряд мы получаем, что запрос на следующую смену лидера придёт когда
-	// последний nop от предыдущей ещё не подтверждён ни одним коммитом. Это
-	// конечно крайне искусственная ситуация, но она возможна, поэтому такие
-	// попытки просто блокируем
-	//
-	if (m_commited != TAILQ_LAST (&m_log, log_tailq))
-	{
-		say_warn ("%s: disable new configuration submitting while not fully commited previous configuration submit", __func__);
-		return 0;
-	}
-
-	//
 	// Добавляем запись о конфигурации в "хвост" лога с установкой флага автоматического
 	// применения
 	//
@@ -5188,7 +5167,9 @@ submit_sop:(struct shard_op*)_sop
 	// удалось, то удаляем её из лога и остаёмся лидером (даже если здесь удалось
 	// распространить конфигурацию на часть инстансов, то она на них всё равно не
 	// примениться и будет удалена при подтверждении следующих записей). Если мы
-	// были кандидатом, то становимся обычным фолловером
+	// были кандидатом, то становимся обычным фолловером, так как если для обычного
+	// лидера невозможность засабмитить конфигурацию неприятна но не смертельна, то
+	// для кандидата это фатально
 	//
 	if (!raft_log_entry_submit (self, sop_le))
 	{
@@ -5443,7 +5424,7 @@ snapshot:(XLog*)_snap ssn:(u64)_ssn;
 }
 
 -(void)
-info:(struct tbuf*)_buf
+info:(struct tbuf*)_out
 {
 	u64 commited     = 0;
 	u16 commited_tag = 0;
@@ -5472,20 +5453,37 @@ info:(struct tbuf*)_buf
 		last_tag = le->tag;
 	}
 
+	//
+	// Общая информация по шарду
+	//
 	char commited_tag_s[32];
 	char last_tag_s[32];
-	tbuf_printf (_buf, "commited[%"PRIu64"]:%s, last[%"PRIu64"]:%s, mode:%s, role:%s, module:%s",
-				 commited, xlog_tag_to_a (commited_tag, commited_tag_s), last, xlog_tag_to_a (last_tag, last_tag_s),
-				 raft_mode (self), raft_role (self), m_executor ? [m_executor module] : "undefined");
+	tbuf_printf (_out, "module:%s, mode:%s, role:%s, commited[%"PRIu64"]:%s, last[%"PRIu64"]:%s",
+				 m_executor ? [m_executor module] : "undefined", shard_mode_a (m_mode), shard_role_a (m_role),
+				 commited, xlog_tag_to_a (commited_tag, commited_tag_s), last, xlog_tag_to_a (last_tag, last_tag_s));
 
-	tbuf_printf (_buf, ", PEERS:[");
+	//
+	// Вывод информации о задержках репликации и состоянии сверки
+	// контрольной суммы
+	//
+	if (m_role == SHARD_ROLE_FOLLOWER)
+	{
+		tbuf_printf (_out, ", lag:%.3f, last_update:%.3f", m_lag, m_last_update);
+		if (!cfg.ignore_run_crc)
+			tbuf_printf (_out, ", run_crc_status:%s", run_crc_status (&m_run_crc_log));
+	}
+
+	//
+	// Список инстансов шарда
+	//
+	tbuf_append_lit (_out, ", peers:[");
 	for (int i = 0; i < m_peers_count; ++i)
 	{
 		if (i != 0)
-			tbuf_printf (_buf, ", ");
-		tbuf_printf (_buf, "'%s'", cfg_peer_name (m_peers[i]));
+			tbuf_append_lit (_out, ", ");
+		tbuf_printf (_out, "'%s'", cfg_peer_name (m_peers[i]));
 	}
-	tbuf_printf (_buf, "]");
+	tbuf_append_lit (_out, "]");
 }
 
 -(void)

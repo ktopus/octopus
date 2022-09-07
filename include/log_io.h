@@ -549,7 +549,7 @@ static const i8 SHARD_STATE_RETRY_LATER = INT8_MIN;
 	 * @brief Вывести информацию о состоянии шарда в заданный буфер в текстовом
 	 *        виде
 	 */
-	-(void) info:(struct tbuf*)_buf;
+	-(void) info:(struct tbuf*)_out;
 
 	/**
 	 * @brief Запустить шард в работу с дозагрузкой данных с лидера текущей
@@ -591,6 +591,12 @@ static const i8 SHARD_STATE_RETRY_LATER = INT8_MIN;
 	 */
 	-(void) remove;
 @end
+
+/**
+ * @brief Тип функции для вывода данных записи в заданный буфер в текстовом
+ *        виде
+ */
+typedef void (*PrintRowData) (struct tbuf* _out, u16 _tag, struct tbuf* _data);
 
 /**
  * @brief Протокол объекта состояния шарда, который реализуется в дополнительных
@@ -669,12 +675,13 @@ static const i8 SHARD_STATE_RETRY_LATER = INT8_MIN;
 	-(void) apply:(u16)_tag len:(u32)_len data:(const void*)_data;
 
 	/**
-	 * @brief Вывести данные в текстовом представлении в заданный буфер
+	 * @brief Вернуть функцию, которая выводит данные записи в текстовом виде в
+	 *        заданный буфер
 	 *
 	 * Вызывается только для записей, созданных и засабмиченных в шард данным
 	 * модулем.
 	 */
-	-(void) print:(u16)_tag len:(u32)_len data:(const void*)_data into:(struct tbuf*)_buf;
+	-(PrintRowData) print;
 
 	/**
 	 * @brief Сохранить текущее состояние объекта состояния
@@ -991,10 +998,25 @@ void write_cstring_u16 (struct tbuf* _b, const char* _s);
 const char* read_cstring_u16 (struct tbuf* _b);
 
 /**
+ * @brief Режим работы шарда в текстовом виде
+ */
+const char* shard_mode_a (u8 _mode);
+
+/**
+ * @brief Роль инстанса в шарде
+ */
+const char* shard_role_a (u8 _role);
+
+/**
+ * @brief Состояние шарда в текстовом виде
+ */
+const char* shard_state_a (i8 _state);
+
+/**
  * @brief Вывод строки снапшота/журнала в заданный буфер с использованием
  *        @a _handler для расшифровки пользовательских данных
  */
-void print_row (struct tbuf* _out, const struct row_v14* _row, void (*_handler) (struct tbuf* _out, u16 _tag, struct tbuf* _row));
+void print_row (struct tbuf* _out, const struct row_v14* _row, PrintRowData _handler);
 
 /**
  * @brief Печать заданного снапшота/журнала на стандартный вывод

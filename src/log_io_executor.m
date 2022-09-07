@@ -49,15 +49,11 @@ apply:(u16)_tag len:(u32)_len data:(const void*)_data
 		m_state = *(const i8*)_data;
 }
 
--(void)
-print:(u16)_tag len:(u32)_len data:(const void*)_data into:(struct tbuf*)_buf
+-(PrintRowData)
+print
 {
-	(void)_tag;
-	(void)_len;
-	(void)_data;
-	(void)_buf;
-
 	panic ("%s: must be reimplemented in subclass", __func__);
+	return NULL;
 }
 
 -(int)

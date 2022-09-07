@@ -184,42 +184,22 @@ u64 fold_scn = 0;
 static void
 rcvr_route_info (u16 _sid, struct tbuf* _buf)
 {
-	const struct Route* _route = g_shards + _sid;
+	const struct Route* route = &g_shards[_sid];
 
 	tbuf_printf (_buf, "shard:%"PRIu16", state:", _sid);
-
-	if (_route->shard && ![_route->shard executor])
-		tbuf_printf (_buf, "DUMMY");
-	else if (_route->shard && ([[_route->shard executor] state] == SHARD_STATE_VALID))
-		tbuf_printf (_buf, "NORMAL WORKING");
-	else if (_route->shard && ([[_route->shard executor] state] == SHARD_STATE_INITIAL))
-		tbuf_printf (_buf, "INITIAL");
-	else if (_route->shard && ([[_route->shard executor] state] == SHARD_STATE_LOCAL_SNAP))
-		tbuf_printf (_buf, "LOADING LOCAL SNAP");
-	else if (_route->shard && ([[_route->shard executor] state] == SHARD_STATE_LOCAL_WLOG))
-		tbuf_printf (_buf, "LOADING LOCAL WLOG");
-	else if (_route->shard && ([[_route->shard executor] state] == SHARD_STATE_REMOTE_SNAP))
-		tbuf_printf (_buf, "LOADING REMOTE SNAP");
-	else if (_route->shard && ([[_route->shard executor] state] == SHARD_STATE_REMOTE_WLOG))
-		tbuf_printf (_buf, "LOADING REMOTE WLOG");
-	else if (_route->shard && ([[_route->shard executor] state] == SHARD_STATE_INVALID_RUN_CRC))
-		tbuf_printf (_buf, "INVALID (RUN CRC)");
-	else if (_route->shard && ([[_route->shard executor] state] == SHARD_STATE_INVALID_WLOG_MISMATCH))
-		tbuf_printf (_buf, "INVALID (WLOG MISMATCH)");
-	else if (_route->shard && ([[_route->shard executor] state] == SHARD_STATE_INVALID))
-		tbuf_printf (_buf, "INVALID");
-	else if (_route->shard)
-		tbuf_printf (_buf, "UNKNOWN %"PRIi8, [[_route->shard executor] state]);
-	else if (_route->proxy)
-		tbuf_printf (_buf, "PROXY ALL REQUESTS TO '%s'", net_sin_name (&_route->proxy->ts.daddr));
+	if (route->shard && ![route->shard executor])
+		tbuf_append_lit (_buf, "DUMMY");
+	else if (route->shard)
+		tbuf_append_lit (_buf, shard_state_a ([[route->shard executor] state]));
+	else if (route->proxy)
+		tbuf_printf (_buf, "PROXY ALL REQUESTS TO '%s'", net_sin_name (&route->proxy->ts.daddr));
 	else
-		tbuf_printf (_buf, "NO SHARD AVAILABLE");
+		tbuf_append_lit (_buf, "NO SHARD AVAILABLE");
 
-	if (_route->shard)
+	if (route->shard)
 	{
-		tbuf_printf (_buf, ", ");
-
-		[_route->shard info:_buf];
+		tbuf_append_lit (_buf, ", ");
+		[route->shard info:_buf];
 	}
 }
 

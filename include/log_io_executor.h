@@ -45,7 +45,7 @@
 	-(id<Shard>) shard;
 	-(i8) state;
 	-(void) apply:(u16)_tag len:(u32)_len data:(const void*)_data;
-	-(void) print:(u16)_tag len:(u32)_len data:(const void*)_data into:(struct tbuf*)_buf;
+	-(PrintRowData) print;
 	-(int) snapshot;
 	-(id) free;
 	/** @}*/
