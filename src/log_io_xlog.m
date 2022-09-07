@@ -1317,19 +1317,6 @@ xlog_free (XLog* _xlog)
 	ev_stat_stop (&_xlog->m_stat);
 
 	//
-	// Если файл открыт, то он должен быть прочитан
-	//
-	if ((_xlog->m_mode == LOG_READ) && (_xlog->m_rows == 0) && (access (_xlog->m_filename, F_OK) == 0))
-	{
-		//
-		// Снапшоты версий 12 и 14 должны содержать как минимум записи
-		// snap_initial/snap_final
-		//
-		if (_xlog_filetype (_xlog) == g_snap_mark)
-			say_warn ("%s: no valid rows were read from %s", __func__, xlog_filename (_xlog));
-	}
-
-	//
 	// Если файл ещё не был закрыт
 	//
 	if (_xlog->m_fd)
@@ -2703,6 +2690,12 @@ xdir_scan (XDir* _xdir, u64** _lsns)
 	while ((dent = readdir (dh)))
 	{
 		//
+		// Каталоги . и .. пропускаем
+		//
+		if ((strcmp (dent->d_name, ".") == 0) || (strcmp (dent->d_name, "..") == 0))
+			continue;
+
+		//
 		// Пытаемся выделить lsn из имени файла
 		//
 		char* psuffix = dent->d_name;
@@ -2843,7 +2836,7 @@ xdir_find_with_lsn (XDir* _xdir, u64 _lsn)
 XLog*
 xdir_find_with_scn (XDir* _xdir, u16 _sid, u64 _scn, u64 _lsn)
 {
-	assert (_xdir && (_xdir_filetype (_xdir) == g_xlog_mark));
+	assert (_xdir);
 	assert (_sid < MAX_SHARDS);
 
 	//
@@ -2926,7 +2919,7 @@ xdir_find_with_scn (XDir* _xdir, u16 _sid, u64 _scn, u64 _lsn)
 XLog*
 xdir_find_with_scns (XDir* _xdir, const u64* _scns, u64 _lsn)
 {
-	assert (_xdir && (_xdir_filetype (_xdir) == g_xlog_mark));
+	assert (_xdir);
 	assert (_scns);
 
 	//

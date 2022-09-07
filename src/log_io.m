@@ -17,6 +17,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <sysexits.h>
 
 #include <third_party/crc32.h>
 
@@ -82,6 +83,42 @@ release
 		return [self free];
 
 	return self;
+}
+@end
+
+@implementation WLogPrint
+-(WLogPrint*)
+init_with_scn:(u64)_scn print:(PrintRowData)_print reader:(id<XLogReader>)_reader
+{
+	[super init];
+
+	m_scn    = _scn;
+	m_print  = _print;
+	m_reader = _reader;
+
+	return self;
+}
+
+-(const struct row_v14*)
+recover_row:(const struct row_v14*)_row source:(int)_source
+{
+	assert ([m_reader source] == _source);
+	(void)_source;
+
+	if ((m_scn < _row->scn) && ((_row->tag&TAG_TYPE_MASK) == TAG_WLOG))
+	{
+		[m_reader stop];
+		return _row;
+	}
+
+	//
+	// Выводим запись в стандартный вывод
+	//
+	struct tbuf buf = TBUF (NULL, 0, fiber->pool);
+	print_row (&buf, _row, m_print);
+	puts (buf.ptr);
+
+	return _row;
 }
 @end
 

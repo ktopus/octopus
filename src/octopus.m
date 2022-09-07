@@ -680,41 +680,72 @@ octopus(int argc, char **argv)
 			panic("can't load config: %s", cfg_err);
 		config_loaded = true;
 #endif
-		if (strchr(cat_filename, '.') || strchr(cat_filename, '/')) {
-			if (access(cat_filename, R_OK) == -1) {
-				say_syserror("access(\"%s\")", cat_filename);
-				exit(EX_OSFILE);
-			}
-			/* TODO: sane module selection */
-			foreach_module (m)
-				if (m->cat != NULL)
-					return m->cat(cat_filename);
-		} else {
-			if (!config_loaded) {
-				if (load_cfg(&cfg, 0) != 0)
-					panic("can't load config: %s", cfg_err);
+		//
+		// Если имя представляет собой имя файла
+		//
+		if ((strchr (cat_filename, '.') != 0) || (strchr (cat_filename, '/') != 0))
+		{
+			if (access(cat_filename, R_OK) == -1)
+			{
+				say_syserror ("access(\"%s\")", cat_filename);
+				exit (EX_OSFILE);
 			}
 
 			//
-			// Инициализируем каталоги журналов и снапшотов
+			// Данные будет выводить первый модуль, который определил
+			// соответствующую функцию
+			//
+			/* TODO: sane module selection */
+			foreach_module (m)
+			{
+				if (m->cat != NULL)
+					return m->cat (cat_filename);
+			}
+		}
+		//
+		// Иначе считаем, что задан @a scn нулевого шарда
+		//
+		else
+		{
+			//
+			// Пытаемся преобразовать параметр в номер состояния
+			//
+			u64 scn = strtoull (cat_filename, NULL, 10);
+			if (scn == 0)
+			{
+				say_error ("invalid scn:'%s'", cat_filename);
+				exit (EX_USAGE);
+			}
+
+			//
+			// Загружаем конфигурацию, нам нужны каталоги журнала
+			//
+			if (!config_loaded)
+			{
+				if (load_cfg (&cfg, 0) != 0)
+					panic ("can't load config: %s", cfg_err);
+			}
+
+			//
+			// Инициализируем каталоги журнала
 			//
 			g_snap_dir = xdir_snap_new (cfg.snap_dir);
 			g_wlog_dir = xdir_wlog_new (cfg.wal_dir);
 
-			u64 stop_scn = atol (cat_filename);
-			if (!stop_scn)
-			{
-				say_error ("invalid SCN: '%s'", cat_filename);
-				exit (EX_USAGE);
-			}
+			if (cfg.work_dir && (chdir (cfg.work_dir) == -1))
+				say_syserror ("can't chdir to `%s'", cfg.work_dir);
 
-			if (cfg.work_dir != NULL && chdir(cfg.work_dir) == -1)
-				say_syserror("can't chdir to `%s'", cfg.work_dir);
-
+			//
+			// Данные будет выводить первый модуль, который определил
+			// соответствующую функцию
+			//
 			foreach_module (m)
-				if (m->cat_scn != NULL)
-					return m->cat_scn(stop_scn);
+			{
+				if (m->cat_scn)
+					return m->cat_scn (scn);
+			}
 		}
+
 		panic("no --cat action defined");
 	}
 #endif

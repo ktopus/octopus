@@ -82,7 +82,7 @@ enum port_type
  * быть зафиксирована пока она не подтверждена, а подтвердить её нельзя,
  * пока она не зафиксирована.
  */
-static const u8 SHARD_MODE_POR = 0;
+#define SHARD_MODE_POR (0)
 /**
  * @brief Режим синхронизации по протоколу RAFT
  *
@@ -94,7 +94,7 @@ static const u8 SHARD_MODE_POR = 0;
  *       на большинстве инстансов (лидере шарда и некотором количестве
  *       фолловеров), входяших в список инстансов шарда (собран кворум).
  */
-static const u8 SHARD_MODE_RAFT = 1;
+#define SHARD_MODE_RAFT (1)
 /** @}*/
 
 /**
@@ -229,11 +229,11 @@ struct shard_op
 /**
  * @brief Запись получена из локального источника
  */
-static const int SHARD_ROW_LOCAL = 0;
+#define SHARD_ROW_LOCAL (0)
 /**
  * @brief Запись получена с другого инстанса
  */
-static const int SHARD_ROW_REMOTE = 1;
+#define SHARD_ROW_REMOTE (1)
 /** @}*/
 
 /**
@@ -257,19 +257,22 @@ static const int SHARD_ROW_REMOTE = 1;
 @end
 
 /**
+ * @brief Флаги состояния загрузчика данных
+ */
+/** @{*/
+/**
  * @brief Обнаружена ошибка в потоке записей
  */
 #define XLOG_READER_STATE_FAIL (1 << 0)
-
 /**
  * @brief В течении заданного таймаута не были получены данные
  */
 #define XLOG_READER_STATE_TIMEOUT (1 << 1)
-
 /**
  * @brief Запрошено прерывание работы загрузчика
  */
 #define XLOG_READER_STATE_ABORT (1 << 2)
+/** @}*/
 
 /**
  * @brief Ошибка, которая через какое-то время может самоустраниться и
@@ -745,6 +748,41 @@ typedef void (*PrintRowData) (struct tbuf* _out, u16 _tag, struct tbuf* _data);
 	/** @{*/
 	-(id) retain;
 	-(id) release;
+	/** @}*/
+@end
+
+/**
+ * @brief Класс для печати записей из журнала на стандартный выход начиная
+ *        от ближайшего снапшота и до заданного состояния
+ */
+@interface WLogPrint : Unknown<RecoverRow>
+	{
+		/**
+		 * @brief Состояние, до которого читаются записи (включительно)
+		 */
+		u64 m_scn;
+
+		/**
+		 * @brief Функция печати строки
+		 */
+		PrintRowData m_print;
+
+		/**
+		 * @brief Загрузчик
+		 */
+		id<XLogReader> m_reader;
+	}
+
+	/**
+	 * @brief Инициализация объекта печати журнала
+	 */
+	-(WLogPrint*) init_with_scn:(u64)_scn print:(PrintRowData)_print reader:(id<XLogReader>)_reader;
+
+	/**
+	 * @name Реализация методов протокола RecoveryRow
+	 */
+	/** @{*/
+	-(const struct row_v14*) recover_row:(const struct row_v14*)_row source:(int)_source;
 	/** @}*/
 @end
 
