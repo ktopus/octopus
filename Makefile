@@ -2,10 +2,12 @@ XCFLAGS += -DOCT_CHILDREN -Wno-unused-const-variable
 
 obj += src/admin.o
 obj += $(obj-log-io)
+obj += $(obj-index)
 obj += src/tnt_obj.o
 obj += src/iproto.o
 obj += src/iproto_client.o
-obj += $(obj-index)
+obj += src/onlineconf.o
+obj += src-lua/onlineconf.o
 
 src/octopus.o src/net_io.o: XCFLAGS += -DOCT_OBJECT
 

@@ -18,8 +18,10 @@
 #include <octopus.h>
 
 #import <log_io.h>
+#import <log_io_reader.h>
 #import <log_io_executor.h>
 #import <log_io_recovery.h>
+
 #import "memcached.h"
 
 #include "memcached_version.h"
@@ -728,7 +730,7 @@ memcached_keysread (struct tbuf* _b)
  * @brief Вывод записи в буфер @a _out из буфера @a _op в текстовом виде
  */
 static void
-memcached_print (struct tbuf* _out, u16 _tag, struct tbuf* _op)
+memcached_print_row (struct tbuf* _out, u16 _tag, struct tbuf* _op)
 {
 	assert (_out);
 	assert (_op);
@@ -2113,7 +2115,7 @@ apply:(u16)_tag len:(u32)_len data:(const void*)_data
 -(PrintRowData)
 print
 {
-	return memcached_print;
+	return memcached_print_row;
 }
 
 -(int)
@@ -3477,7 +3479,32 @@ memcached_config_reload (struct octopus_cfg*/* _old*/, struct octopus_cfg*/* _ne
 static int
 memcached_cat (const char* _xlog)
 {
-	return read_log (_xlog, memcached_print);
+	return read_log (_xlog, memcached_print_row);
+}
+
+/**
+ * @brief Вывод записей журнала от ближайшего снапшота и до заданного
+ *        состояния
+ */
+static int
+memcached_cat_scn (u64 _scn)
+{
+	extern void out_warning (int _v, char* _format, ...);
+
+	XLogReaderLocal* reader  = [[XLogReaderLocal alloc] init_snap_with_scn:_scn shard:0];
+	WLogPrint*       printer = [[WLogPrint alloc] init_with_scn:_scn print:memcached_print_row reader:reader];
+
+	[reader load:printer timeout:0];
+	if ([reader state] == 0)
+		say_info ("%s: scn:%"PRIu64" not reached", __func__, _scn + 1);
+	else if (([reader state]&XLOG_READER_STATE_ABORT) != 0)
+		say_info ("%s: scn:%"PRIu64" reached", __func__, _scn + 1);
+	else
+		say_error ("%s: unable to load records for scn:%"PRIu64, __func__, _scn);
+
+	[printer release];
+	[reader release];
+	return 0;
 }
 
 /**
@@ -3505,7 +3532,7 @@ memcached_info (struct tbuf* _out, const char* _what)
 			tbuf_printf (_out, "    shard_id:%"PRIu16 CRLF, i);
 			tbuf_printf (_out, "      state: %s%s%s"CRLF, shard_state_a ([self state]),
 							cfg.custom_proc_title ? "@" : "", cfg.custom_proc_title ?: "");
-			tbuf_append_lit (_out, "      shard info: %s"CRLF);
+			tbuf_append_lit (_out, "      shard info: ");
 			[[self shard] info:_out];
 			tbuf_append_lit (_out, CRLF);
 		}
@@ -3528,17 +3555,20 @@ memcached_create (id<Shard> _shard)
 	return [[Memcached alloc] init_with_shard:_shard];
 }
 
-static struct tnt_module memcached =
+static const char* g_memcached_depend_on[] = {"onlineconf", NULL};
+static struct tnt_module g_memcached =
 {
 	.name          = g_module_name,
 	.version       = memcached_version_string,
+	.depend_on     = g_memcached_depend_on,
 	.init          = memcached_init,
 	.check_config  = memcached_config_check,
 	.reload_config = memcached_config_reload,
 	.cat           = memcached_cat,
+	.cat_scn       = memcached_cat_scn,
 	.info          = memcached_info,
 	.create        = memcached_create
 };
 
-register_module (memcached)
+register_module (g_memcached)
 register_source ()
