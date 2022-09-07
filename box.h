@@ -94,43 +94,44 @@ void snap_insert_row (struct object_space* _osp, size_t _cardinality, const void
 	/**
 	 * @brief Инициализация модуля
 	 */
-	-(id) init_with_shard:(id<Shard>)_shard;
+	-(Box*) init_with_shard:(id<Shard>)_shard;
 
 	/**
 	 * @brief Реализация интерфейса Executor
 	 */
 	 /** @{*/
-	//	-(void) set_shard:(id<Shard>)_shard;
-	-(void) apply:(struct tbuf*)_data tag:(u16)_tag;
-	-(void) print:(const struct row_v12*)_row into:(struct tbuf*)_buf;
-	-(void) snap_final_row;
-	-(void) wal_final_row;
-	-(void) status_changed;
-	-(u32) snapshot_estimate;
-	-(int) snapshot_write_rows:(XLog*)_log;
-	-(int) snapshot_fold;
+	-(const char*) module;
+	-(void) apply:(u16)_tag len:(u32)_len data:(const void*)_data;
+	-(PrintRowData) print;
+	-(int) snapshot;
+	-(id) free;
 	/** @}*/
 @end
 
 /**
- * @brief Модуль, для которого выполняется транзакция
+ * @brief Объект состояния для заданного шарда
+ */
+Box* box_getSelfByID (u16 _sid, bool _nothrow);
+
+/**
+ * @brief Объект состояния, для которого выполняется транзакция в текущей нити
  */
 Box* shard_box ();
 
 /**
- * @brief Идентификатор шарда для текущей транзакции
+ * @brief Идентификатор шарда для текущей транзакции нити
  */
 int shard_box_id ();
+
+/**
+ * @brief Идентификатор шарда для заданного объекта состояния
+ */
+int box_shard_id (Box* _box);
 
 /**
  * @brief Версия модуля
  */
 int box_version ();
-
-/**
- * @brief Идентификатор данного модуля
- */
-int box_shard_id (Box* _box);
 
 /**
  * @brief Таблица с заданным номером

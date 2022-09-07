@@ -302,9 +302,9 @@ box_meta_truncate_osp (struct object_space* _osp)
 }
 
 int
-box_meta_truncate (int _id, int _n)
+box_meta_truncate (u16 _sid, int _n)
 {
-	say_info ("TRUNCATE shard id:%i object_space n:%i", _id, _n);
+	say_info ("TRUNCATE shard id:%"PRIu16" object_space n:%i", _sid, _n);
 
 	//
 	// Удаление данных с помощью данной процедуры необходимо выполнять
@@ -322,27 +322,27 @@ box_meta_truncate (int _id, int _n)
 	//
 	// Проверяем корректность идентификатора шарда
 	//
-	if ((_id < 0) || (_id >= MAX_SHARDS))
+	if (_sid >= MAX_SHARDS)
 		return -2;
 
 	//
 	// Проверяем, что шард с заданным идентификатором существует
 	//
-	id<Shard> shard = [recovery shard:_id];
+	id<Shard> shard = rcvr_shard (_sid);
 	if (!shard)
 		return -3;
 
 	//
 	// Модуль управления состоянием для заданного шарда
 	//
-	Box* box = [shard executor];
-	if (box == NULL)
+	Box* box = box_getSelfByID (_sid, true);
+	if (!box)
 		return -4;
 
 	//
-	// Изменять состояние может только мастер
+	// Изменять состояние может только лидер
 	//
-	if (![[box shard] master])
+	if ([[box shard] role] != SHARD_ROLE_LEADER)
 		return -5;
 
 	//
@@ -371,7 +371,7 @@ box_meta_truncate (int _id, int _n)
 		//
 		// Пишем буфер в журнал
 		//
-		if ([[box shard] submit:buf.ptr len:tbuf_len (&buf) tag:(TRUNCATE<<5)|TAG_WLOG] == 0)
+		if ([[box shard] submit:(TRUNCATE<<5)|TAG_WLOG len:tbuf_len (&buf) data:buf.ptr] == 0)
 		{
 			box_stat_collect (SUBMIT_ERROR, 1);
 			return -7;
@@ -578,7 +578,7 @@ box_meta_cb (struct netmsg_head* _wbuf, struct iproto* _request)
 	//
 	// Модуль, для которого вызвана процедура изменения мета-информации
 	//
-	Box* box = [[recovery shard:_request->shard_id] executor];
+	Box* box = box_getSelfByID (_request->shard_id, false);
 
 	//
 	// Создаём мета-транзакцию
@@ -588,22 +588,8 @@ box_meta_cb (struct netmsg_head* _wbuf, struct iproto* _request)
 	//
 	// Для реплик изменение мета-информации не поддерживается
 	//
-	if (![[box shard] master])
+	if ([[box shard] role] != SHARD_ROLE_LEADER)
 		iproto_raise (ERR_CODE_NONMASTER, "replica is readonly");
-
-	//
-	// Блокируем изменение структуры данных в случае, если она была загружена
-	// из конфигурационного файла
-	//
-	if ([[box shard] is_dummy]  && (tx.op != TRUNCATE))
-		iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "metadata updates are forbidden because cfg.object_space is configured");
-
-	//
-	// Если структура данных задана в конфигурации, то её изменение не
-	// поддерживается (FIXME: дублирование предыдущей проверки?)
-	//
-	if (cfg.object_space  && (tx.op != TRUNCATE))
-		say_warn ("metadata updates with configured cfg.object_space");
 
 	@try
 	{
@@ -615,7 +601,7 @@ box_meta_cb (struct netmsg_head* _wbuf, struct iproto* _request)
 		//
 		// Записываем изменения в журнал
 		//
-		if ([[box shard] submit:_request->data len:_request->data_len tag:(_request->msg_code<<5)|TAG_WAL] == 0)
+		if ([[box shard] submit:(_request->msg_code<<5)|TAG_WLOG len:_request->data_len data:_request->data] == 0)
 		{
 			box_stat_collect (SUBMIT_ERROR, 1);
 			iproto_raise (ERR_CODE_UNKNOWN_ERROR, "unable write wal row");

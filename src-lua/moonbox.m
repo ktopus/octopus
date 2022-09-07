@@ -47,35 +47,40 @@
 
 const int object_space_max_idx = MAX_IDX;
 
-struct object_space *
-object_space_l(Box *box, int n)
+/**
+ * @brief Получить заданную таблицу с перехватом исключения
+ */
+struct object_space*
+object_space_l (Box* _box, int _n)
 {
-	@try {
-		return object_space(box, n);
+	@try
+	{
+		return object_space (_box, _n);
 	}
-	@catch (Error *e) {
+	@catch (Error* e)
+	{
 		return NULL;
 	}
 }
 
+/**
+ * @brief Следующий за заданным (по циклу) шард, для которого данный
+ *        инстанс является лидером
+ */
 int
 shard_box_next_primary_n (int _n)
 {
-	int i = MAX_SHARDS;
-
 	++_n;
-
 	if (_n < 0)
 		_n = 0;
 
-	for (; i > 0; ++_n, --i)
+	for (u16 i = MAX_SHARDS; i > 0; ++_n, --i)
 	{
 		if (_n >= MAX_SHARDS)
 			_n = 0;
 
-		id<Shard> shard = [recovery shard:_n];
-
-		if (shard && [shard executor] && [shard master])
+		id<Shard> shard = rcvr_shard (_n);
+		if (shard && [shard executor] && ([shard role] == SHARD_ROLE_LEADER))
 			return _n;
 	}
 
@@ -85,7 +90,7 @@ shard_box_next_primary_n (int _n)
 bool
 box_is_primary (Box* box)
 {
-	return [[box shard] master];
+	return [[box shard] role] == SHARD_ROLE_LEADER;
 }
 
 u32 *

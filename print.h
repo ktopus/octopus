@@ -52,9 +52,10 @@ void box_print_row (struct tbuf* out, u16 tag, struct tbuf* r);
 const char* box_row_to_a (u16 tag, struct tbuf* r);
 
 /**
- * @brief Распечатать журнал с заданным номером
+ * @brief Вывод записей журнала от ближайшего снапшота и до заданного
+ *        состояния
  */
-int box_cat_scn (i64 stop_scn);
+int box_cat_scn (u64 _scn);
 
 /**
  * @brief Распечатать заданный файл журнала

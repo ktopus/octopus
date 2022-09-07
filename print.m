@@ -31,7 +31,7 @@
 #import <say.h>
 
 #import <log_io.h>
-#import <log_io_recovery.h>
+#import <log_io_reader.h>
 
 #import <mod/box/common.h>
 #import <mod/box/op.h>
@@ -616,58 +616,22 @@ box_row_to_a (u16 _tag, struct tbuf* _data)
 	}
 }
 
-
-@interface BoxPrint : Box<RecoveryRow>
-{
-	i64 stop_scn;
-}
-
--(id) init_stop_scn:(i64)_stop_scn;
--(void) recover_row:(struct row_v12*)_r;
--(void) wal_final_row;
-@end
-
-@implementation BoxPrint
--(id)
-init_stop_scn:(i64)_stop_scn
-{
-	[super init];
-	stop_scn = _stop_scn;
-	return self;
-}
-
--(void)
-recover_row:(struct row_v12*)_r
-{
-	struct tbuf* buf = tbuf_alloc (fiber->pool);
-
-	[self print:_r into:buf];
-	puts (buf->ptr);
-
-	if ((_r->scn >= stop_scn) && ((_r->tag & ~TAG_MASK) == TAG_WLOG))
-		exit (0);
-}
-
--(void)
-wal_final_row
-{
-	say_error ("unable to find record with SCN:%"PRIi64, stop_scn);
-	exit (EX_OSFILE);
-}
-@end
-
 int
-box_cat_scn (i64 _stop_scn)
+box_cat_scn (u64 _scn)
 {
-	BoxPrint*   printer = [[BoxPrint alloc] init_stop_scn:_stop_scn];
-	XLogReader* reader  = [[XLogReader alloc] init_recovery:(id)printer];
+	XLogReaderLocal* reader  = [[XLogReaderLocal alloc] init_snap_with_scn:_scn shard:0];
+	WLogPrint*       printer = [[WLogPrint alloc] init_with_scn:_scn print:box_print_row reader:reader];
 
-	//
-	// FIXME: загрузка делается всегда для шарда с идентификатором 0
-	//
-	XLog* snap = xdir_find_with_scn (g_snap_dir, _stop_scn, 0);
+	[reader load:printer timeout:0];
+	if ([reader state] == 0)
+		say_info ("%s: scn:%"PRIu64" not reached", __func__, _scn + 1);
+	else if (([reader state]&XLOG_READER_STATE_ABORT) != 0)
+		say_info ("%s: scn:%"PRIu64" reached", __func__, _scn + 1);
+	else
+		say_error ("%s: unable to load records for scn:%"PRIu64, __func__, _scn);
 
-	[reader load_full:snap];
+	[printer release];
+	[reader release];
 	return 0;
 }
 
@@ -697,4 +661,4 @@ box_cat (const char* _fname)
 	return 0; /* игнорируем результат вызова read_log */
 }
 
-register_source ();
+register_source ()

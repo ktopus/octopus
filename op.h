@@ -246,11 +246,6 @@ struct box_op
 };
 
 /**
- * @brief Создание транзакции
- */
-struct box_txn* box_txn_alloc (int _shard_id, enum txn_mode _mode, const char* _name);
-
-/**
  * @brief Выполнение операции модификации данных
  */
 struct box_op* box_prepare (struct box_txn* _txn, int _op, const void* _data, u32 _len);

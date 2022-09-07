@@ -2307,7 +2307,7 @@ box_submit (struct box_txn* _tx)
 		//
 		// Записываем данные в журнал с кодом операции в качестве тэга
 		//
-		_tx->submit = ([[_tx->box shard] submit:single->data len:single->data_len tag:(single->op<<5)|TAG_WLOG] != 0);
+		_tx->submit = ([[_tx->box shard] submit:(single->op<<5)|TAG_WLOG len:single->data_len data:single->data] != 0);
 	}
 	else
 	{
@@ -2371,7 +2371,7 @@ box_submit (struct box_txn* _tx)
 		//
 		// Записываем данные из буфера в журнал с тэгом tlv
 		//
-		_tx->submit = ([[_tx->box shard] submit:buf.ptr len:tbuf_len (&buf) tag:tlv|TAG_WLOG] != 0);
+		_tx->submit = ([[_tx->box shard] submit:tlv|TAG_WLOG len:tbuf_len (&buf) data:buf.ptr] != 0);
 	}
 
 	//
@@ -2392,8 +2392,11 @@ box_submit (struct box_txn* _tx)
 	return _tx->submit ?: -1;
 }
 
-struct box_txn*
-box_txn_alloc (int _shard_id, enum txn_mode _mode, const char* _name)
+/**
+ * @brief Создание транзакции
+ */
+static struct box_txn*
+box_txn_alloc (u16 _shard_id, enum txn_mode _mode, const char* _name)
 {
 	/**
 	 * @brief Глобальный счётчик транзакций для генерации их идентификаторов
@@ -2409,7 +2412,7 @@ box_txn_alloc (int _shard_id, enum txn_mode _mode, const char* _name)
 	//
 	// Инициализируем данные транзакции
 	//
-	tx->box   = [[recovery shard:_shard_id] executor];
+	tx->box   = box_getSelfByID (_shard_id, false);
 	tx->id    = cnt++;
 	tx->mode  = _mode;
 	tx->state = UNDECIDED;
@@ -2499,10 +2502,10 @@ box_proc_cb (struct netmsg_head* _wbuf, struct iproto* _request)
 	}
 
 	//
-	// Начинаем транзакцию, если это не реплика, то разрешаем чтение и запись
+	// Начинаем транзакцию и если это лидер шарда, то разрешаем чтение и запись
 	//
 	struct box_txn* tx = box_txn_alloc (_request->shard_id, RO, txnname.ptr);
-	if (![[tx->box shard] is_replica])
+	if ([[tx->box shard] role] == SHARD_ROLE_LEADER)
 		tx->mode = RW;
 
 	@try
@@ -2583,7 +2586,7 @@ box_cb (struct netmsg_head* _wbuf, struct iproto* _request)
 		//
 		// Для реплики команды модификации не доступны, её можно только читать
 		//
-		if (![[tx->box shard] is_master])
+		if ([[tx->box shard] role] != SHARD_ROLE_LEADER)
 			iproto_raise (ERR_CODE_NONMASTER, "replica is readonly");
 
 		//
@@ -2660,7 +2663,7 @@ box_select_cb (struct netmsg_head* _wbuf, struct iproto* _request)
 	//
 	// Блок данных для выборки
 	//
-	Box* box = [[recovery shard:_request->shard_id] executor];
+	Box* box = box_getSelfByID (_request->shard_id, false);
 
 	//
 	// Запрос
