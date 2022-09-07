@@ -3363,7 +3363,7 @@ memcached_finalize (struct iproto_service* _s)
 	for (struct octopus_cfg_memcached** p = cfg.memcached; p && *p; ++p)
 	{
 		u16 sid = (*p)->shard;
-		if ((sid < 1) || (sid >= MAX_SHARDS))
+		if (sid >= MAX_SHARDS)
 			panic ("%s: can't accept requests to shard:%i", __func__, sid);
 
 		fiber_create ("memcached/acceptor", tcp_server, (*p)->addr, memcached_accept, NULL, (uintptr_t)sid);
@@ -3409,6 +3409,66 @@ memcached_init ()
 	// &g_memcached_services
 	//
 	rcvr_run ((void*)memcached_finalize, &g_memcached_services);
+}
+
+/**
+ * @brief Проверка конфигурации
+ */
+static int
+memcached_config_check (struct octopus_cfg* _new)
+{
+	extern void out_warning (int _v, char* _format, ...);
+
+	int memcached_count = 0;
+	int errors = 0;
+
+	//
+	// Если задан вторичный адрес, то на нём будет запущен акцептор запросов
+	// у нулевому шарду
+	//
+	if (_new->secondary_addr)
+		++memcached_count;
+
+	//
+	// Разбираем конфигурацию и проверяем возможность запуска акцепторов на
+	// заданных портах к другим шардам
+	//
+	for (struct octopus_cfg_memcached** p = _new->memcached; p && *p; ++p)
+	{
+		u16 sid = (*p)->shard;
+		if (sid >= MAX_SHARDS)
+		{
+			out_warning (0, "%s: can't accept requests to shard:%i", __func__, sid);
+			++errors;
+			continue;
+		}
+
+		++memcached_count;
+	}
+
+	return ((memcached_count == 0) || (errors > 0)) ? -1 : 0;
+}
+
+/**
+ * @brief Перезагрузка конфигурации
+ */
+static void
+memcached_config_reload (struct octopus_cfg*/* _old*/, struct octopus_cfg*/* _new*/)
+{
+	//
+	// Если данный модуль является первичным модулем инстанса, то он
+	// отвечает за запуск глобальной перезагрузки конфигурации
+	//
+	if (module (NULL) == module (g_module_name))
+	{
+		//
+		// FIXME: раньше здесь был вызов adjust_route для шарда. Надо проверить, нужно
+		//        ли что-либо перенастраивать сейчас
+		//
+		// По идее здесь надо вызывать cfg_peers_reset и переинициализировать внутреннюю
+		// конфигурацию всех щардов с пересчётом идентификаторов инстансов
+		//
+	}
 }
 
 /**
@@ -3470,12 +3530,14 @@ memcached_create (id<Shard> _shard)
 
 static struct tnt_module memcached =
 {
-	.name    = g_module_name,
-	.version = memcached_version_string,
-	.init    = memcached_init,
-	.cat     = memcached_cat,
-	.info    = memcached_info,
-	.create  = memcached_create
+	.name          = g_module_name,
+	.version       = memcached_version_string,
+	.init          = memcached_init,
+	.check_config  = memcached_config_check,
+	.reload_config = memcached_config_reload,
+	.cat           = memcached_cat,
+	.info          = memcached_info,
+	.create        = memcached_create
 };
 
 register_module (memcached)
