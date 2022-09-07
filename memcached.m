@@ -271,7 +271,7 @@ static struct MC_Stats
 	/** @{*/
 	-(const char*) module;
 	-(void) apply:(u16)_tag len:(u32)_len data:(const void*)_data;
-	-(void) print:(u16)_tag len:(u32)_len data:(const void*)_data into:(struct tbuf*)_buf;
+	-(PrintRowData) print;
 	-(int) snapshot;
 	-(id) free;
 	/** @}*/
@@ -819,15 +819,20 @@ memcached_statsAddWritten (u64 _bytes)
  *        шарда
  */
 static Memcached*
-memcached_getSelfByID (u16 _sid)
+memcached_getSelfByID (u16 _sid, bool _nothrow)
 {
 	//
 	// Проверяем наличие шарда
 	//
 	id<Shard> shard = rcvr_shard (_sid);
 	if (!shard)
+	{
+		if (_nothrow)
+			return nil;
+
 		iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "%s: no such shard:%"PRIu16,
 						  __func__, _sid);
+	}
 
 	//
 	// Получаем указатель на объект состояния
@@ -840,15 +845,25 @@ memcached_getSelfByID (u16 _sid)
 	// Для C++ легко меняется на dynamic_cast<Memcached*>, поэтому оставляем
 	//
 	if (!self || ([(id)self class] != [Memcached class]))
+	{
+		if (_nothrow)
+			return nil;
+
 		iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "%s: no memcached shard:%"PRIu16,
 						  __func__, _sid);
+	}
 
 	//
 	// Проверяем статус
 	//
 	if ([self state] != SHARD_STATE_VALID)
+	{
+		if (_nothrow)
+			return nil;
+
 		iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "%s: shard:%"PRIu16" in invalid state:%"PRIi8,
 						  __func__, _sid, [self state]);
+	}
 
 	return (Memcached*)self;
 }
@@ -1185,7 +1200,7 @@ memcached_set_do (u16 _sid, const char* _key, u32 _flags, u32 _exptime,
 	//
 	// Получаем указатель на Memcached, соответствующий заданному шарду
 	//
-	Memcached* self = memcached_getSelfByID (_sid);
+	Memcached* self = memcached_getSelfByID (_sid, false);
 
 	//
 	// Предыдущая и новая версии объекта
@@ -1219,7 +1234,7 @@ memcached_add_do (u16 _sid, const char* _key, u32 _flags, u32 _exptime,
 	//
 	// Получаем указатель на Memcached, соответствующий заданному шарду
 	//
-	Memcached* self = memcached_getSelfByID (_sid);
+	Memcached* self = memcached_getSelfByID (_sid, false);
 
 	//
 	// Предыдущая версия объекта
@@ -1262,7 +1277,7 @@ memcached_replace_do (u16 _sid, const char* _key, u32 _flags, u32 _exptime,
 	//
 	// Получаем указатель на Memcached, соответствующий заданному шарду
 	//
-	Memcached* self = memcached_getSelfByID (_sid);
+	Memcached* self = memcached_getSelfByID (_sid, false);
 
 	//
 	// Предыдущая версия объекта
@@ -1304,7 +1319,7 @@ memcached_cas_do (u16 _sid, const char* _key, u32 _flags, u32 _exptime, u64 _ver
 	//
 	// Получаем указатель на Memcached, соответствующий заданному шарду
 	//
-	Memcached* self = memcached_getSelfByID (_sid);
+	Memcached* self = memcached_getSelfByID (_sid, false);
 
 	//
 	// Предыдущая версия объекта
@@ -1346,7 +1361,7 @@ memcached_append_do (u16 _sid, const char* _key, u32 _flags, u32 _exptime, i8 _b
 	//
 	// Получаем указатель на Memcached, соответствующий заданному шарду
 	//
-	Memcached* self = memcached_getSelfByID (_sid);
+	Memcached* self = memcached_getSelfByID (_sid, false);
 
 	//
 	// Предыдущая версия объекта
@@ -1408,7 +1423,7 @@ memcached_inc_do (u16 _sid, const char* _key, i8 _sign, u64 _value, bool _norepl
 	//
 	// Получаем указатель на Memcached, соответствующий заданному шарду
 	//
-	Memcached* self = memcached_getSelfByID (_sid);
+	Memcached* self = memcached_getSelfByID (_sid, false);
 
 	//
 	// Предыдущая версия объекта
@@ -1489,7 +1504,7 @@ memcached_touch_do (u16 _sid, const char* _key, u32 _exptime, bool _noreply, str
 	//
 	// Получаем указатель на Memcached, соответствующий заданному шарду
 	//
-	Memcached* self = memcached_getSelfByID (_sid);
+	Memcached* self = memcached_getSelfByID (_sid, false);
 
 	//
 	// Предыдущая версия объекта
@@ -1530,7 +1545,7 @@ memcached_del_do (u16 _sid, const char* _key, bool _noreply, struct netmsg_head*
 	//
 	// Получаем указатель на Memcached, соответствующий заданному шарду
 	//
-	Memcached* self = memcached_getSelfByID (_sid);
+	Memcached* self = memcached_getSelfByID (_sid, false);
 
 	//
 	// Предыдущая версия объекта
@@ -1561,7 +1576,7 @@ memcached_get_do (u16 _sid, const u8* _keys, i8 _nover, struct netmsg_head* _wbu
 	//
 	// Получаем указатель на Memcached, соответствующий заданному шарду
 	//
-	Memcached* self = memcached_getSelfByID (_sid);
+	Memcached* self = memcached_getSelfByID (_sid, false);
 
 	//
 	// Число ненайденных объектов (для статистики)
@@ -1628,7 +1643,7 @@ memcached_gat_do (u16 _sid, const u8* _keys, u32 _exptime, i8 _nover, struct net
 	//
 	// Получаем указатель на Memcached, соответствующий заданному шарду
 	//
-	Memcached* self = memcached_getSelfByID (_sid);
+	Memcached* self = memcached_getSelfByID (_sid, false);
 
 	//
 	// Буфер для хранения указателей на предыдущие версии объектов. Сразу
@@ -1757,7 +1772,7 @@ memcached_exptime_reset (va_list _ap)
 	// выполнением действий надо убедиться, что шард ещё на месте и
 	// это наш шард
 	//
-	if (self == memcached_getSelfByID ([[self shard] id]))
+	if (self == memcached_getSelfByID ([[self shard] id], true))
 	{
 		//
 		// Для всех объектов устанавливаем exptime в 1
@@ -1783,7 +1798,7 @@ memcached_flushAll_do (u16 _sid, i32 _delay, bool _noreply, struct netmsg_head* 
 	//
 	// Получаем указатель на Memcached, соответствующий заданному шарду
 	//
-	Memcached* self = memcached_getSelfByID (_sid);
+	Memcached* self = memcached_getSelfByID (_sid, false);
 
 	//
 	// Проверяем параметр
@@ -1828,7 +1843,7 @@ memcached_stats_do (u16 _sid, struct netmsg_head* _wbuf)
 	//
 	// Получаем указатель на Memcached, соответствующий заданному шарду
 	//
-	Memcached* self = memcached_getSelfByID (_sid);
+	Memcached* self = memcached_getSelfByID (_sid, false);
 
 	u64 bytes_used, items;
 	slab_total_stat (&bytes_used, &items);
@@ -1927,7 +1942,7 @@ memcached_expire (va_list _ap)
 		// SHARD_STATE_INITIAL и данная нить должна быть остановлена, поэтому ставим
 		// assert, а не сообщение об ошибке
 		//
-		assert (self == memcached_getSelfByID ([[self shard] id]));
+		assert (self == memcached_getSelfByID ([[self shard] id], true));
 
 		//
 		// Если мы обошли весь индекс, то снова начинаем с начала
@@ -2095,11 +2110,10 @@ apply:(u16)_tag len:(u32)_len data:(const void*)_data
 	}
 }
 
--(void)
-print:(u16)_tag len:(u32)_len data:(const void*)_data into:(struct tbuf*)_out
+-(PrintRowData)
+print
 {
-	struct tbuf op = TBUF (_data, _len, NULL);
-	memcached_print (_out, _tag, &op);
+	return memcached_print;
 }
 
 -(int)
@@ -3419,6 +3433,28 @@ memcached_info (struct tbuf* _out, const char* _what)
 		tbuf_printf (_out, "  uptime: %i"CRLF, tnt_uptime ());
 		tbuf_printf (_out, "  pid: %i"CRLF, getpid ());
 		tbuf_printf (_out, "  config: \"%s\""CRLF, cfgFileName ());
+		tbuf_printf (_out, "  lsn: %"PRIu64 CRLF, rcvr_lsn ());
+
+		tbuf_printf (_out, "  shards:"CRLF);
+		for (u16 i = 0; i < MAX_SHARDS; ++i)
+		{
+			Memcached* self = memcached_getSelfByID (i, true);
+			if (!self)
+				continue;
+
+			tbuf_printf (_out, "    shard_id:%"PRIu16 CRLF, i);
+			tbuf_printf (_out, "      state: %s%s%s"CRLF, shard_state_a ([self state]),
+							cfg.custom_proc_title ? "@" : "", cfg.custom_proc_title ?: "");
+			tbuf_append_lit (_out, "      shard info: %s"CRLF);
+			[[self shard] info:_out];
+			tbuf_append_lit (_out, CRLF);
+		}
+	}
+
+	else if (strcmp (_what, "net") == 0)
+	{
+		if (g_memcached_services.name != NULL)
+			iproto_service_info (_out, &g_memcached_services);
 	}
 }
 
