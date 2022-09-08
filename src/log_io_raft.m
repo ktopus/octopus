@@ -455,6 +455,96 @@ raft_msg_header_is_valid (struct raft_msg_header* _h)
 	return true;
 }
 
+/**
+ * @brief Распаковать ответ из сообщения @a iproto
+ */
+static struct raft_msg_reply*
+raft_msg_reply_get (struct iproto* _msg)
+{
+	if (!_msg)
+		return NULL;
+
+	//
+	// Проверяем размер данных
+	//
+	if (_msg->data_len != (sizeof (struct raft_msg_reply) - sizeof (struct iproto)))
+	{
+		say_error ("%s: got reply with wrong size %"PRIu32" instead %"PRIu64, __func__, _msg->data_len,
+				   (sizeof (struct raft_msg_reply) - sizeof (struct iproto)));
+		return NULL;
+	}
+
+	struct iproto_retcode* msg = (struct iproto_retcode*)_msg;
+
+	//
+	// Проверяем, что получен ответ о выполнении запроса
+	//
+	// В случае ошибки в блоке данных возвращается её текстовое описание.
+	// В данном случае @a ret_code - это код ошибки протокола @a iproto, а
+	// не результат выполнения запрошенной по протоколу RAFT операции,
+	// который передаётся в поле @a msg_reply::result!
+	//
+	if (msg->ret_code != ERR_CODE_OK)
+	{
+		say_warn ("%s: error reply from peer[0x%x %s] %.*s", __func__, msg->ret_code,
+				  errcode_desc (msg->ret_code), msg->data_len - (u32)sizeof (u32), msg->data);
+		return NULL;
+	}
+
+	//
+	// Полученный ответ
+	//
+	struct raft_msg_reply* reply = container_of (msg, struct raft_msg_reply, header_iproto);
+
+	//
+	// Возвращаем с проверкой на валидность заголовка
+	//
+	return (reply && raft_msg_header_is_valid (&reply->header)) ? reply : NULL;
+}
+
+/**
+ * @brief Получение указателя на RAFT-шард из сообщения с проверкой
+ */
+static Raft*
+raft_getSelf (struct iproto* _msg)
+{
+	assert (_msg);
+
+	//
+	// Проверяем наличие шарда
+	//
+	id<Shard> shard = rcvr_shard (_msg->shard_id);
+	if (!shard)
+		iproto_raise_fmt (ERR_CODE_BAD_CONNECTION, "no such shard:%"PRIu16, _msg->shard_id);
+
+	//
+	// Проверяем, что это действительно RAFT-шард
+	//
+	// Для C++ легко меняется на dynamic_cast<Raft*>, поэтому оставляем
+	//
+	if ([(id)shard class] != [Raft class])
+		iproto_raise_fmt (ERR_CODE_BAD_CONNECTION, "not a RAFT shard:%"PRIu16, _msg->shard_id);
+
+	return (Raft*)shard;
+}
+
+/**
+ * @brief Преобразование сообщения к заданному типу
+ */
+#define MSG_CAST(_type, _msg) container_of ((_msg), _type, header_iproto)
+
+/**
+ * @brief Ожидание ответа либо прерывания либо таймаута
+ */
+static struct iproto*
+raft_mbox_timedwait (struct iproto_mbox* _mbox, ev_tstamp _timeout)
+{
+	assert (_mbox);
+
+	struct iproto_future* msg = mbox_timedwait (_mbox, 1, _timeout);
+	return msg ? msg->msg : NULL;
+}
+
 @implementation Raft
 //
 // Предварительные объявления некоторых функций
@@ -613,96 +703,6 @@ raft_reply (Raft* _self, struct netmsg_head* _wbuf, const struct iproto* _msg, i
 	// Собственно результат
 	//
 	reply->result = _result;
-}
-
-/**
- * @brief Преобразование сообщения к заданному типу
- */
-#define MSG_CAST(_type, _msg) container_of ((_msg), _type, header_iproto)
-
-/**
- * @brief Ожидание ответа либо прерывания либо таймаута
- */
-static struct iproto*
-raft_mbox_timedwait (struct iproto_mbox* _mbox, ev_tstamp _timeout)
-{
-	assert (_mbox);
-
-	struct iproto_future* msg = mbox_timedwait (_mbox, 1, _timeout);
-	return msg ? msg->msg : NULL;
-}
-
-/**
- * @brief Распаковать ответ из сообщения @a iproto
- */
-static struct raft_msg_reply*
-raft_msg_reply_get (struct iproto* _msg)
-{
-	if (!_msg)
-		return NULL;
-
-	//
-	// Проверяем размер данных
-	//
-	if (_msg->data_len != (sizeof (struct raft_msg_reply) - sizeof (struct iproto)))
-	{
-		say_error ("%s: got reply with wrong size %"PRIu32" instead %"PRIu64, __func__, _msg->data_len,
-				   (sizeof (struct raft_msg_reply) - sizeof (struct iproto)));
-		return NULL;
-	}
-
-	struct iproto_retcode* msg = (struct iproto_retcode*)_msg;
-
-	//
-	// Проверяем, что получен ответ о выполнении запроса
-	//
-	// В случае ошибки в блоке данных возвращается её текстовое описание.
-	// В данном случае @a ret_code - это код ошибки протокола @a iproto, а
-	// не результат выполнения запрошенной по протоколу RAFT операции,
-	// который передаётся в поле @a msg_reply::result!
-	//
-	if (msg->ret_code != ERR_CODE_OK)
-	{
-		say_warn ("%s: error reply from peer[0x%x %s] %.*s", __func__, msg->ret_code,
-				  errcode_desc (msg->ret_code), msg->data_len - (u32)sizeof (u32), msg->data);
-		return NULL;
-	}
-
-	//
-	// Полученный ответ
-	//
-	struct raft_msg_reply* reply = container_of (msg, struct raft_msg_reply, header_iproto);
-
-	//
-	// Возвращаем с проверкой на валидность заголовка
-	//
-	return (reply && raft_msg_header_is_valid (&reply->header)) ? reply : NULL;
-}
-
-/**
- * @brief Получение указателя на RAFT-шард из сообщения с проверкой
- */
-static Raft*
-raft_getSelf (struct iproto* _msg)
-{
-	assert (_msg);
-
-	//
-	// Проверяем наличие шарда
-	//
-	id<Shard> shard = rcvr_shard (_msg->shard_id);
-	if (!shard)
-		iproto_raise_fmt (ERR_CODE_BAD_CONNECTION, "no such shard:%"PRIu16, _msg->shard_id);
-
-	//
-	// Проверяем, что это действительно RAFT-шард
-	//
-	// Для C++ легко меняется на dynamic_cast<Raft*>, поэтому оставляем
-	//
-	if ([(id)shard class] != [Raft class])
-		iproto_raise_fmt (ERR_CODE_BAD_CONNECTION, "not a RAFT shard:%"PRIu16, _msg->shard_id);
-
-	return (Raft*)shard;
 }
 
 /**
@@ -3615,6 +3615,8 @@ raft_check_leader (va_list _ap)
 	assert (self->m_check_leader != fiber);
 	assert (self->m_role == SHARD_ROLE_FOLLOWER);
 
+	say_debug ("%s: shard:%"PRIu16" started", __func__, self->m_id);
+
 	//
 	// Захватываем собственную ссылку на шард, чтобы его не удалили
 	// пока нить не завершиться
@@ -3631,8 +3633,6 @@ raft_check_leader (va_list _ap)
 	//
 	for (;;)
 	{
-		say_debug ("%s: shard:%"PRIu16" started", __func__, self->m_id);
-
 		//
 		// Ждём пока не истечёт срок подтверждения полномочий лидера
 		//
@@ -3645,19 +3645,12 @@ raft_check_leader (va_list _ap)
 		//
 		if (ev_now () < self->m_deadline)
 		{
-			assert (fiber != sched);
-
-			ev_timer ws = { .coro = 1 };
-			ev_timer_init (&ws, (void*)fiber, self->m_deadline - ev_now (), 0.0);
-			ev_timer_start (&ws);
-			void* w = yield ();
-			assert (!w || (w == &ws));
-			ev_timer_stop (&ws);
-
 			//
-			// Если нас явно запросили о завершении
+			// Ждём пока не истечёт заданное время или ожидание не будет прервано явно
+			// с помощью resume (..., NULL). Если нас явно запросили о завершении, то
+			// прерываем цикл
 			//
-			if (!w || (self->m_check_leader != fiber))
+			if (!fiber_sleep (self->m_deadline - ev_now ()))
 				break;
 		}
 
@@ -3680,7 +3673,7 @@ raft_check_leader (va_list _ap)
 		//        в режим фолловера в новом цикле, однако при попытке закачать данные
 		//        выяснится, что он этого сделать не может, так как логи разошлись
 		//
-		say_info ("%s: I am candidate for shard:%"PRIu16, __func__, self->m_id);
+		say_info ("%s: now I am candidate to leader for shard:%"PRIu16, __func__, self->m_id);
 		raft_as_candidate (self, self->m_term + 1);
 
 		//

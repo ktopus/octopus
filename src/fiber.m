@@ -175,11 +175,11 @@ fiber_sleep (ev_tstamp _delay)
 	ev_timer_init  (&w, (void*)fiber, _delay, 0);
 	ev_timer_start (&w);
 
-	void* s = yield ();
-	assert(!s || (s == &w));
+	void* y = yield ();
+	assert(!y || (y == &w));
 
 	ev_timer_stop (&w);
-	return (s == &w);
+	return (y == &w);
 }
 
 
