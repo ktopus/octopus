@@ -183,7 +183,7 @@ rcvr_route_info (u16 _sid, struct tbuf* _buf)
 	if (route->proxy && !route->shard)
 		tbuf_printf (_buf, ", proxy['%s']:ALL", net_sin_name (&route->proxy->ts.daddr));
 	else if (route->proxy)
-		tbuf_printf (_buf, ", proxy['%s']:MODIFY", net_sin_name (&route->proxy->ts.daddr));
+		tbuf_printf (_buf, ", proxy['%s']:UPDATE", net_sin_name (&route->proxy->ts.daddr));
 	else
 		tbuf_append_lit (_buf, ", proxy:NO");
 
@@ -645,9 +645,6 @@ rcvr_pending_snapshot_run ()
 bool
 rcvr_snapshot_request ()
 {
-	if (!rcvr_ready4snapshot ())
-		return false;
-
 	//
 	// Задержка срабатывания снапшота в секундах
 	//
@@ -1376,11 +1373,7 @@ rcvr_shard_create_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	//
 	// Модуль, который реализует управление состоянием шарда
 	//
-	u8          module_name_len = read_u8 (&req);
-	const char* module_name     = read_bytes (&req, module_name_len);
-	if (module_name[module_name_len - 1] != '\0')
-		iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "module name '%.*s' is not '\\0' terminated",
-						  (int)module_name_len, module_name);
+	const char* module_name = read_cstring_u8 (&req);
 	if (!module (module_name))
 		iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "module name '%s' is unknown", module_name);
 
@@ -1405,15 +1398,19 @@ rcvr_shard_create_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	//
 	for (u8 i = 1; i < (peers_count + 1); ++i)
 	{
-		u8          peer_name_len = read_u8 (&req);
-		const char* peer_name     = read_bytes (&req, peer_name_len);
-		if (peer_name[peer_name_len - 1] != '\0')
-			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "peer name '%.*s' is not '\\0' terminated",
-							  (int)peer_name_len, peer_name);
-
+		const char* peer_name = read_cstring_u8 (&req);
 		peers[i] = cfg_peer_id (peer_name);
-		if (peers[i] == 0)
+		if ((peers[i] == 0) || !peer_addr (peer_name, PORT_PRIMARY))
 			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "peer name '%s' is unknown", peer_name);
+
+		//
+		// Проверяем дубликаты
+		//
+		for (int j = 0; j < i; ++j)
+		{
+			if (peers[j] == peers[i])
+				iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "duplicated peers '%s' found", peer_name);
+		}
 	}
 
 	//
@@ -1778,19 +1775,19 @@ rcvr_shard_alter_force_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 		iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "shard:%"PRIu16" must be a follower", sid);
 
 	//
-	// Если шард не находится в валидном состоянии, то никакие команды для него
-	// выполнить нельзя
-	//
-	if ([[shard executor] state] != SHARD_STATE_VALID)
-		iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "shard:%"PRIu16" is not in valid state (state:%"PRIi8")", sid, [[shard executor] state]);
-
-	//
 	// Субкоманда управления шардами
 	//
 	u8 cmd = read_u8 (&req);
 	switch (cmd)
 	{
 		case SHARD_CMD_SET_LEADER_FORCE:
+			//
+			// Если шард не находится в валидном состоянии, то его нельзя сделать
+			// лидером
+			//
+			if ([[shard executor] state] != SHARD_STATE_VALID)
+				iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "shard:%"PRIu16" is not in valid state (state:%"PRIi8")", sid, [[shard executor] state]);
+
 			//
 			// Просто запрашиваем нашу копию шарда выполнить смену лидера, если лидер
 			// не доступен
@@ -1811,8 +1808,9 @@ rcvr_shard_alter_force_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 
 		case SHARD_CMD_RESET:
 			//
-			// Удаляем шард локально, это вызовет немедленный сброс текущего снапшота,
-			// чтобы зафиксировать сброс @a scn
+			// Удаляем шард локально, это вызовет запрос на сброс текущего снапшота,
+			// чтобы зафиксировать сброс @a scn. Это можно сделать и для невалидного
+			// шарда, чтобы попробовать заново синхронизировать его с лидером
 			//
 			[shard remove];
 			break;

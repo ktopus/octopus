@@ -1152,8 +1152,7 @@ raft_reconnect_all (Raft* _self, bool _restart)
 	//
 	// Новый пустой список соединений
 	//
-	struct iproto_egress* cpeers[_self->m_peers_count];
-	memset (cpeers, 0, sizeof (cpeers));
+	struct iproto_egress* cpeers[nelem (_self->m_cpeers)] = {0};
 
 	//
 	// Если задан реконнект, а не просто отключение всех соединений и
@@ -1162,11 +1161,12 @@ raft_reconnect_all (Raft* _self, bool _restart)
 	//
 	if (_restart && ((_self->m_role == SHARD_ROLE_CANDIDATE) || ((_self->m_role == SHARD_ROLE_LEADER) && (_self->m_mode == SHARD_MODE_RAFT))))
 	{
+		//
+		// Проходим по заданному в конфигурации количеству соединений. Сами с собой
+		// не соединяемся, оставляем соответствующий указатель равным нулю
+		//
 		for (int i = 0; i < _self->m_peers_count; ++i)
 		{
-			//
-			// Сами с собой не соединяемся
-			//
 			if (_self->m_peers[i] != cfg_hostname_id ())
 				cpeers[i] = remote_add_peer_primary (peer_addr (cfg_peer_name (_self->m_peers[i]), PORT_PRIMARY));
 		}
@@ -1185,13 +1185,10 @@ raft_reconnect_all (Raft* _self, bool _restart)
 	// Проходим по всему списку соединений на случай, если изменилось число
 	// инстансов шарда
 	//
-	for (u8 i = 0; i < nelem (_self->m_cpeers); ++i)
+	for (int i = 0; i < nelem (_self->m_cpeers); ++i)
 	{
 		if (_self->m_cpeers[i])
-		{
 			iproto_remote_stop_reconnect (_self->m_cpeers[i]);
-			_self->m_cpeers[i] = nil;
-		}
 	}
 
 	//
@@ -1392,12 +1389,18 @@ raft_is_valid (Raft* _self)
 		return false;
 
 	//
-	// Проверяем валидность самих идентификаторов инстансов
+	// Проверяем валидность самих идентификаторов инстансов и дубликаты
 	//
 	for (int i = 0; i < _self->m_peers_count; ++i)
 	{
 		if (_self->m_peers[i] == 0)
 			return false;
+
+		for (int j = 0; j < i; ++j)
+		{
+			if (_self->m_peers[j] == _self->m_peers[i])
+				return false;
+		}
 	}
 
 	//
@@ -1570,7 +1573,7 @@ raft_as_follower (Raft* _self, u64 _term, int _restart)
 	// Во всех режимах работы кроме нормального с валидной конфигурацией
 	// останавливаем все соединения
 	//
-	if ((rcvr_mode () != RCVR_MODE_NORMAL) || !raft_is_valid (_self))
+	if ((rcvr_mode () != RCVR_MODE_NORMAL) || !raft_is_valid (_self) || (_restart == RAFT_AS_FOLLOWER_RESTART_NOTHING))
 	{
 		//
 		// Останавливаем загрузку данных с лидера, если была запущена
@@ -2387,24 +2390,21 @@ raft_apply (Raft* _self, u8 _flags, u64 _ssn, u16 _tag, u32 _len, const void* _d
 				}
 
 				//
-				// Применяем конфигурацию к шарду
+				// Загружаем конфигурацию в шард
 				//
 				_self->m_mode        = sop->mode;
 				_self->m_peers_count = read_u8 (&sop_data);
 				if (_self->m_peers_count > MAX_SHARD_PEERS)
 					_self->m_peers_count = MAX_SHARD_PEERS;
+
+				//
+				// Здесь не обязательно все инстансы будут соответствовать нашей
+				// локальной конфигурации и корректно преобразовываться в идентификаторы.
+				// Это нормально, так как мы можем грузить устаревшие конфигурации шарда
+				//
 				memset (_self->m_peers, 0, sizeof (_self->m_peers));
 				for (u8 i = 0; i < _self->m_peers_count; ++i)
-				{
-					const char* peer_name = read_cstring_u8 (&sop_data);
-
-					//
-					// Здесь не обязательно все инстансы будут соответствовать нашей
-					// локальной конфигурации и корректно преобразовываться в идентификаторы.
-					// Это нормально, так как мы можем грузить устаревшие конфигурации шарда
-					//
-					_self->m_peers[i] = cfg_peer_id (peer_name);
-				}
+					_self->m_peers[i] = cfg_peer_id (read_cstring_u8 (&sop_data));
 			}
 			CATCH_SAY_AND_RELEASE_ERROR (_self, _flags);
 
@@ -2459,8 +2459,7 @@ raft_apply (Raft* _self, u8 _flags, u64 _ssn, u16 _tag, u32 _len, const void* _d
 				case SHARD_STATE_INVALID:
 				case SHARD_STATE_INVALID_RUN_CRC:
 				case SHARD_STATE_INVALID_WLOG_MISMATCH:
-					_self->m_role = SHARD_ROLE_FOLLOWER;
-					[_self stop];
+					raft_as_follower (_self, _self->m_term, RAFT_AS_FOLLOWER_RESTART_NOTHING);
 					break;
 
 				//
@@ -2469,19 +2468,28 @@ raft_apply (Raft* _self, u8 _flags, u64 _ssn, u16 _tag, u32 _len, const void* _d
 				case SHARD_STATE_VALID:
 					//
 					// Если данный инстанс не присутствует в конфигурации шарда, то
-					// останавливаем шард и удаляем его из журнала и памяти.
+					// останавливаем шард и удаляем его из журнала и памяти
 					//
 					if (![_self is_local])
 					{
 						[_self remove];
-						break;
+						return;
 					}
 
 					//
-					// Если мы находиммся в нормальном режиме и в текущей валидной
-					// конфигурации мы являемся лидером, то становимся лидером шарда
+					// Если конфигурация невалидна, то полностью закукливаемся
 					//
-					if ((rcvr_mode () == RCVR_MODE_NORMAL) && raft_is_valid (_self) && (_self->m_peers[0] == cfg_hostname_id ()))
+					if (!raft_is_valid (_self))
+					{
+						raft_apply (_self, _flags, 0, shard_state|TAG_SYS, sizeof (SHARD_STATE_INVALID), &SHARD_STATE_INVALID);
+						return;
+					}
+
+					//
+					// Если мы находиммся в нормальном режиме и мы являемся лидером, то
+					// запускаемся как лидер шарда
+					//
+					if ((rcvr_mode () == RCVR_MODE_NORMAL) && (_self->m_peers[0] == cfg_hostname_id ()))
 						raft_as_leader (_self, _self->m_term);
 					//
 					// Во всех остальных случаях запускаемся как нормальный фолловер
@@ -3968,6 +3976,12 @@ raft_check_request (Raft* _self, struct raft_msg_header* _mhd)
 	assert (_self && _mhd);
 
 	//
+	// Проверяем отправителя запроса
+	//
+	if (_mhd->peer == cfg_hostname_id ())
+		return SHARD_STATE_RETRY_LATER;
+
+	//
 	// Если мы не находимся в рабочем состоянии, то передаём своё состояние
 	// запросившему, чтобы он мог на него отреагировать
 	//
@@ -4448,13 +4462,13 @@ free
 	// Шард должен быть полностью остановлен
 	//
 #ifndef NDEBUG
-	for (u8 i = 0; nelem (m_cpeers); ++i)
+	for (int i = 0; i < nelem (m_cpeers); ++i)
 		assert (!m_cpeers[i]);
 #endif
 	assert (!m_snap);
 	assert (!m_reader);
 #ifndef NDEBUG
-	for (u8 i = 0; nelem (m_catchup); ++i)
+	for (int i = 0; i < nelem (m_catchup); ++i)
 		assert (!m_catchup[i]);
 #endif
 	assert (!m_check_leader);
