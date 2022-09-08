@@ -9,8 +9,16 @@
 #ifndef LOG_IO_RAFT_H
 #define LOG_IO_RAFT_H
 
-#import <log_io.h>
-#import <log_io_run_crc.h>
+#include <config.h>
+
+#include <netinet/in.h>
+
+#include <octopus_ev.h>
+#include <fiber.h>
+#include <iproto.h>
+
+#include <log_io.h>
+#include <log_io_run_crc.h>
 
 //
 // Предобъявление внутренних структур

@@ -6,13 +6,16 @@
  *
  * @copyright Mail.RU
  */
-#import <util.h>
-#import <pickle.h>
-#import <say.h>
+#include <config.h>
 
+#include <stddef.h>
 #include <third_party/crc32.h>
 
-#import <log_io_run_crc.h>
+#include <util.h>
+#include <pickle.h>
+#include <say.h>
+
+#include "log_io_run_crc.h"
 
 void
 run_crc_calc (u32* _crc, u32 _len, const void* _data)

@@ -10,7 +10,8 @@
 #define LOG_IO_RUN_CRC_H
 
 #include <config.h>
-#include <iproto.h>
+
+#include <octopus_ev.h>
 
 /**
  * @brief Запись в истории расчёта контрольных сумм

@@ -11,19 +11,11 @@
 
 #include <config.h>
 
-#include <stdint.h>
-#include <stdio.h>
-#include <limits.h>
-
 #include <objc.h>
+#include <octopus_ev.h>
 #include <util.h>
-#include <net_io.h>
-#include <iproto.h>
 
-#import <spawn_child.h>
-#import <mbox.h>
-
-#import <log_io_xlog.h>
+#include <log_io_xlog.h>
 
 /**
  * @brief Типы портов для подключения к другому инстансу octopus

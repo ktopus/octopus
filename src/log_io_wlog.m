@@ -8,27 +8,18 @@
  */
 #include <config.h>
 
-#include <stdio.h>
 #include <sysexits.h>
-#include <sys/socket.h>
-#include <sys/uio.h>
-#include <limits.h>
-#include <sys/types.h>
-#include <sys/stat.h>
-#include <fcntl.h>
 
-#import <objc.h>
-#import <util.h>
-#import <fiber.h>
-#import <net_io.h>
-#import <palloc.h>
-#import <tbuf.h>
-#import <pickle.h>
-#import <say.h>
-#import <spawn_child.h>
+#include <net_io.h>
+#include <palloc.h>
+#include <tbuf.h>
+#include <pickle.h>
+#include <say.h>
+#include <spawn_child.h>
 
-#import <log_io.h>
-#import <log_io_wlog.h>
+#include <log_io.h>
+
+#include "log_io_wlog.h"
 
 /**
  * @brief Подсистема сохранения записей в файлах журнала с сохранением трека

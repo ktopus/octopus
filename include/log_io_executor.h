@@ -9,7 +9,9 @@
 #ifndef LOG_IO_EXECUTOR_H
 #define LOG_IO_EXECUTOR_H
 
-#import <log_io.h>
+#include <config.h>
+
+#include <log_io.h>
 
 /**
  * @brief Базовая реализация объекта состояния шарда

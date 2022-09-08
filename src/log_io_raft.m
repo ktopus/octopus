@@ -16,27 +16,21 @@
  */
 #include <config.h>
 
-#include <sys/socket.h>
-#include <netinet/in.h>
-#include <arpa/inet.h>
 #include <time.h>
 
-#include <third_party/crc32.h>
+#include <assoc.h>
+#include <salloc.h>
+#include <net_io.h>
+#include <palloc.h>
+#include <mbox.h>
+#include <say.h>
 
-#import <assoc.h>
-#import <salloc.h>
-#import <net_io.h>
-#import <palloc.h>
-#import <fiber.h>
-#import <mbox.h>
-#import <say.h>
+#include <log_io.h>
+#include <log_io_wlog.h>
+#include <log_io_reader.h>
+#include <log_io_recovery.h>
 
-#import <log_io.h>
-#import <log_io_wlog.h>
-#import <log_io_reader.h>
-#import <log_io_recovery.h>
-
-#import <log_io_raft.h>
+#include "log_io_raft.h"
 
 /**
  * @brief Определение кодов сообщений @a iproto для реализации алгоритма RAFT

@@ -14,13 +14,10 @@
 
 #include <config.h>
 
-#include <stdio.h>
-#include <limits.h>
+#include <assert.h>
 
-#include <objc.h>
+#include <octopus_ev.h>
 #include <util.h>
-#include <net_io.h>
-#include <iproto.h>
 
 /**
  * @brief Неопределённое значение идентификатора шарда

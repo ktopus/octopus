@@ -8,40 +8,26 @@
  */
 #include <config.h>
 
-#include <sys/resource.h>
-
-#include <stdint.h>
-#include <dirent.h>
-#include <errno.h>
+#include <sys/stat.h>
 #include <fcntl.h>
-#include <limits.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <sys/socket.h>
-#include <unistd.h>
-#include <sysexits.h>
+
+#include <sys/resource.h>
 #include <sched.h>
 
-#include <third_party/crc32.h>
+#include <util.h>
+#include <palloc.h>
+#include <say.h>
+#include <tbuf.h>
+#include <pickle.h>
 
-#import <util.h>
-#import <fiber.h>
-#import <palloc.h>
-#import <say.h>
-#import <tbuf.h>
-#import <pickle.h>
-#import <net_io.h>
-#import <assoc.h>
-#import <octopus.h>
+#include <cfg/defs.h>
 
-#import <cfg/defs.h>
+#include <log_io.h>
+#include <log_io_wlog.h>
+#include <log_io_reader.h>
+#include <log_io_raft.h>
 
-#import <log_io.h>
-#import <log_io_wlog.h>
-#import <log_io_reader.h>
-#import <log_io_raft.h>
-
-#import "log_io_recovery.h"
+#include "log_io_recovery.h"
 
 /**
  * @brief Запись в таблице шардов

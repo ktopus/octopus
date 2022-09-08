@@ -6,10 +6,12 @@
  *
  * @copyright Mail.RU
  */
-#import <util.h>
-#import <say.h>
+#include <config.h>
 
-#import <log_io_executor.h>
+#include <util.h>
+#include <say.h>
+
+#include "log_io_executor.h"
 
 @implementation DefaultExecutor
 -(DefaultExecutor*)

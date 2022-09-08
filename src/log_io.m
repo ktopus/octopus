@@ -21,16 +21,17 @@
 
 #include <third_party/crc32.h>
 
-#import <util.h>
-#import <fiber.h>
-#import <palloc.h>
-#import <say.h>
-#import <tbuf.h>
-#import <pickle.h>
-#import <iproto.h>
+#include <util.h>
+#include <fiber.h>
+#include <palloc.h>
+#include <say.h>
+#include <tbuf.h>
+#include <pickle.h>
+#include <iproto.h>
 
-#import <log_io.h>
-#import <log_io_recovery.h>
+#include <log_io_recovery.h>
+
+#include "log_io.h"
 
 /**
  * @brief Отсортированный массив имён из конфигурации для трансляции имён

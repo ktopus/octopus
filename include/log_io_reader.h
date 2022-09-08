@@ -12,15 +12,12 @@
 
 #include <config.h>
 
-#include <stdio.h>
-#include <limits.h>
+#include <netinet/in.h>
 
-#include <objc.h>
-#include <util.h>
-#include <net_io.h>
-#include <iproto.h>
+#include <octopus_ev.h>
+#include <fiber.h>
 
-#import <log_io.h>
+#include <log_io.h>
 
 /**
  * @brief Базовая реализация XLogReader

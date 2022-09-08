@@ -11,15 +11,11 @@
 
 #include <config.h>
 
-#include <stdio.h>
-#include <limits.h>
-
-#include <objc.h>
-#include <util.h>
-#include <net_io.h>
+#include <octopus_ev.h>
+#include <fiber.h>
 #include <iproto.h>
 
-#import <log_io.h>
+#include <log_io.h>
 
 @protocol WLog;
 

@@ -11,13 +11,8 @@
 
 #include <config.h>
 
-#include <stdio.h>
-#include <limits.h>
-
-#include <objc.h>
 #include <util.h>
-#include <net_io.h>
-#include <iproto.h>
+#include <fiber.h>
 
 #import <log_io_xlog.h>
 

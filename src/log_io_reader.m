@@ -7,17 +7,20 @@
  *
  * @copyright Mail.RU
  */
-#include <netinet/tcp.h>
+#include <config.h>
 
-#import <util.h>
-#import <palloc.h>
-#import <say.h>
-#import <fiber.h>
-#import <pickle.h>
+#include <netinet/in.h>
+#include <netinet/tcp.h>
 
 #include <third_party/crc32.h>
 
-#import <log_io_reader.h>
+#include <util.h>
+#include <palloc.h>
+#include <say.h>
+#include <pickle.h>
+#include <iproto.h>
+
+#include "log_io_reader.h"
 
 @implementation XLogReader
 /**
