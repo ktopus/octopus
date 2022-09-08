@@ -6,8 +6,8 @@
  *
  * @copyright Mail.RU
  */
-#include <stat.h>
-#include <sysexits.h>
+#include <config.h>
+
 #include <salloc.h>
 
 #include <iproto.h>
@@ -15,15 +15,13 @@
 #include <index.h>
 #include <say.h>
 #include <pickle.h>
-#include <octopus.h>
 
-#import <log_io.h>
-#import <log_io_reader.h>
-#import <log_io_executor.h>
-#import <log_io_recovery.h>
+#include <log_io.h>
+#include <log_io_reader.h>
+#include <log_io_executor.h>
+#include <log_io_recovery.h>
 
-#import "memcached.h"
-
+#include "memcached.h"
 #include "memcached_version.h"
 
 /**

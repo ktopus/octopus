@@ -11,8 +11,10 @@
 #ifndef __MEMCACHED_H
 #define __MEMCACHED_H
 
-#import <util.h>
-#import <net_io.h>
+#include <config.h>
+
+#include <util.h>
+#include <net_io.h>
 
 /**
  * @brief Параметры команды

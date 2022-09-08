@@ -6,14 +6,14 @@
  *
  * @copyright Mail.RU
  */
+#include <config.h>
+
+#include <octopus_ev.h>
+#include <fiber.h>
 #include <util.h>
-#include <index.h>
 #include <tbuf.h>
 #include <net_io.h>
 #include <say.h>
-#include <fiber.h>
-
-#include <string.h>
 
 #include "memcached.h"
 
