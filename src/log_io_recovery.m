@@ -191,10 +191,15 @@ rcvr_route_info (u16 _sid, struct tbuf* _buf)
 		tbuf_append_lit (_buf, "DUMMY");
 	else if (route->shard)
 		tbuf_append_lit (_buf, shard_state_a ([[route->shard executor] state]));
-	else if (route->proxy)
-		tbuf_printf (_buf, "PROXY ALL REQUESTS TO '%s'", net_sin_name (&route->proxy->ts.daddr));
 	else
-		tbuf_append_lit (_buf, "NO SHARD AVAILABLE");
+		tbuf_append_lit (_buf, "NO LOCAL SHARD");
+
+	if (route->proxy && !route->shard)
+		tbuf_printf (_buf, ", proxy['%s']:ALL", net_sin_name (&route->proxy->ts.daddr));
+	else if (route->proxy)
+		tbuf_printf (_buf, ", proxy['%s']:MODIFY", net_sin_name (&route->proxy->ts.daddr));
+	else
+		tbuf_append_lit (_buf, ", proxy:NO");
 
 	if (route->shard)
 	{
@@ -1784,14 +1789,14 @@ rcvr_shard_alter_force_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	// Инстанс должен быть обязательно фолловером шарда
 	//
 	if ([shard role] != SHARD_ROLE_FOLLOWER)
-		iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "shard %"PRIu16" must be a follower", sid);
+		iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "shard:%"PRIu16" must be a follower", sid);
 
 	//
 	// Если шард не находится в валидном состоянии, то никакие команды для него
 	// выполнить нельзя
 	//
 	if ([[shard executor] state] != SHARD_STATE_VALID)
-		iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "shard is not in valid state (state:%"PRIi8")", [[shard executor] state]);
+		iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "shard:%"PRIu16" is not in valid state (state:%"PRIi8")", sid, [[shard executor] state]);
 
 	//
 	// Субкоманда управления шардами
@@ -1801,7 +1806,12 @@ rcvr_shard_alter_force_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	{
 		case SHARD_CMD_SET_LEADER_FORCE:
 			//
-			// Просто запрашиваем нашу копию шарда выполнить смену лидера
+			// Просто запрашиваем нашу копию шарда выполнить смену лидера, если лидер
+			// не доступен
+			//
+			if (route->proxy)
+				iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "leader of shard:%"PRIu16" is alive", sid);
+
 			//
 			// Для Raft шарда в режиме POR это приведёт к принудительному запуску процедуры
 			// перевыборов через [cfg.nop_hb_delay*(1 + 1/2), cfg.nop_hb_delay*2] относительно

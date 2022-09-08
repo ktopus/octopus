@@ -166,17 +166,20 @@ fiber_cancel_wake(struct Fiber *f)
 	return 1;
 }
 
-void
-fiber_sleep(ev_tstamp delay)
+bool
+fiber_sleep (ev_tstamp _delay)
 {
-	assert(fiber != sched);
-	ev_timer *s, w = { .coro = 1 };
-	ev_timer_init(&w, (void *)fiber, delay, 0.);
-	ev_timer_start(&w);
-	s = yield();
-	assert(s == &w);
-	(void)s;
-	ev_timer_stop(&w);
+	assert (fiber != sched);
+
+	ev_timer w = { .coro = 1 };
+	ev_timer_init  (&w, (void*)fiber, _delay, 0);
+	ev_timer_start (&w);
+
+	void* s = yield ();
+	assert(!s || (s == &w));
+
+	ev_timer_stop (&w);
+	return (s == &w);
 }
 
 

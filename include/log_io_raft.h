@@ -185,6 +185,11 @@ struct log_entry;
 		u64 m_snap_ssn;
 
 		/**
+		 * @brief Параметры соединения загрузчика
+		 */
+		struct sockaddr_in m_reader_peer;
+
+		/**
 		 * @brief Загрузчик записей с лидера для работы без кворума и для
 		 *        загрузки данных в raft_load_from
 		 */

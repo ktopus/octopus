@@ -1061,8 +1061,7 @@ tcp_server(va_list ap)
 	if (atosaddr(state.addr, (struct sockaddr *)&state.saddr) < 0)
 		return;
 
-	if ((fd = server_socket(SOCK_STREAM, (struct sockaddr *)&state.saddr, 1,
-				state.on_bind, fiber_sleep)) < 0)
+	if ((fd = server_socket (SOCK_STREAM, (struct sockaddr *)&state.saddr, 1, state.on_bind, (void*)fiber_sleep)) < 0)
 		return;
 
 	state.io = (ev_io){ .coro = 1 };

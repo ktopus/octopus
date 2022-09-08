@@ -1210,15 +1210,32 @@ raft_reconnect_all (Raft* _self, bool _restart)
  * @brief Остановить загрузчик данных
  */
 static void
-raft_reader_stop (Raft* _self)
+raft_reader_restart (Raft* _self, const struct sockaddr_in* _feeder)
 {
 	assert (_self);
 
+	if (!_feeder || (memcmp (&_self->m_reader_peer, _feeder, sizeof (struct sockaddr_in)) != 0))
+	{
+		if (_self->m_reader)
+		{
+			[_self->m_reader stop];
+			[_self->m_reader release];
+
+			_self->m_reader = nil;
+			memset (&_self->m_reader_peer, 0, sizeof (struct sockaddr_in));
+		}
+	}
+
+	if (_feeder && !_self->m_reader)
+	{
+		_self->m_reader_peer = *_feeder;
+		_self->m_reader = [[XLogReaderRemote alloc] init_wlog_with_scn:[_self scn] shard:[_self id] peer:&_self->m_reader_peer ver:3];
+	}
+
 	if (_self->m_reader)
 	{
-		[_self->m_reader stop];
-		[_self->m_reader release];
-		_self->m_reader = nil;
+		if (![_self->m_reader is_hot_standby])
+			[_self->m_reader hot_standby:_self timeout:0];
 	}
 }
 
@@ -1257,7 +1274,7 @@ raft_load_from_stop (Raft* _self)
 	//
 	// Останавливаем работу загрузчика
 	//
-	raft_reader_stop (_self);
+	raft_reader_restart (_self, NULL);
 
 	//
 	// Устанавливаем @a m_load_from в nil, чтобы сообщить нити
@@ -1410,7 +1427,7 @@ raft_as_leader (Raft* _self, u64 _term)
 	//
 	// Останавливаем загрузчик данных
 	//
-	raft_reader_stop (_self);
+	raft_reader_restart (_self, NULL);
 	//
 	// Останавливаем нить наблюдения за лидером
 	//
@@ -1471,9 +1488,9 @@ raft_as_candidate (Raft* _self, u64 _term)
 	assert (_self && _self->m_commited && !TAILQ_EMPTY (&_self->m_log));
 	assert ((_self->m_term < _term));
 	assert (_self->m_role == SHARD_ROLE_FOLLOWER);
-	assert (_self->m_mode == RCVR_MODE_NORMAL);
 	assert (_self->m_check_leader == fiber);
 	assert (raft_is_valid (_self));
+	assert (rcvr_mode () == RCVR_MODE_NORMAL);
 
 #ifndef NDEBUG
 	//
@@ -1501,7 +1518,7 @@ raft_as_candidate (Raft* _self, u64 _term)
 	//
 	// Останавливаем загрузку данных с лидера, если была запущена
 	//
-	raft_reader_stop (_self);
+	raft_reader_restart (_self, NULL);
 
 	//
 	// Переустанавливаем соединения в соответствии с конфигурацией для
@@ -1536,6 +1553,8 @@ raft_as_follower (Raft* _self, u64 _term, int _restart)
 	assert (_self);
 	assert (_self->m_term <= _term);
 
+	say_debug ("%s: shard:%"PRIu16", _term:%"PRIu64", _restart:%i", __func__, _self->m_id, _term, _restart);
+
 	//
 	// В новом цикле мы ни за кого не голосовали
 	//
@@ -1549,26 +1568,27 @@ raft_as_follower (Raft* _self, u64 _term, int _restart)
 	_self->m_term = _term;
 
 	//
-	// Останавливаем загрузку данных с лидера, если была запущена
-	//
-	raft_reader_stop (_self);
-
-	//
 	// Останавливаем нити синхронизации, если были запущены
 	//
 	raft_workers_stop (_self);
 
 	//
-	// Останавливаем нить слежения за лидером, если была запущена
-	//
-	raft_check_leader_stop (_self);
-
-	//
 	// Во всех режимах работы кроме нормального с валидной конфигурацией
 	// останавливаем все соединения
 	//
-	if ((_self->m_mode != RCVR_MODE_NORMAL) || !raft_is_valid (_self))
+	if ((rcvr_mode () != RCVR_MODE_NORMAL) || !raft_is_valid (_self))
 	{
+		//
+		// Останавливаем загрузку данных с лидера, если была запущена
+		//
+		raft_reader_restart (_self, NULL);
+		//
+		// Останавливаем нить слежения за лидером, если была запущена
+		//
+		raft_check_leader_stop (_self);
+		//
+		// Останавливаем все соединения
+		//
 		raft_reconnect_all (_self, false);
 		return;
 	}
@@ -1588,25 +1608,11 @@ raft_as_follower (Raft* _self, u64 _term, int _restart)
 	// Если задан рестарт в режиме POR и не мы являемся лидером, то запускаем
 	// загрузчик данных с лидера в режиме постоянного слежения за его логом
 	//
-	if ((_restart&RAFT_AS_FOLLOWER_RESTART_CONNECTIONS) && (_self->m_mode == SHARD_MODE_POR) && (_self->m_peers[0] != cfg_hostname_id ()))
 	{
-		//
-		// Соединение с feeder'ом лидера
-		//
-		const struct sockaddr_in* wal_feeder = peer_addr (cfg_peer_name (_self->m_peers[0]), PORT_FEEDER);
-		assert (wal_feeder);
-
-		//
-		// Запускаем загрузчик в работу без таймаута, так как это работа
-		// в режиме слежения за новыми данными, появляющимися в журнале
-		// лидера, время появления которых не определено
-		//
-		// Здесь всегда загрузка идёт начиная с журнала. Загрузка снапшота
-		// должна была быть выполнена при старте шарда
-		//
-		_self->m_reader = [[XLogReaderRemote alloc] init_wlog_with_scn:[_self scn] shard:[_self id] peer:wal_feeder ver:3];
-		assert (_self->m_reader);
-		[_self->m_reader hot_standby:_self timeout:0];
+		const struct sockaddr_in* feeder = NULL;
+		if ((_self->m_mode == SHARD_MODE_POR) && (_self->m_peers[0] != cfg_hostname_id ()) && (_restart&RAFT_AS_FOLLOWER_RESTART_CONNECTIONS))
+			feeder = peer_addr (cfg_peer_name (_self->m_peers[0]), PORT_FEEDER);
+		raft_reader_restart (_self, feeder);
 	}
 
 	//
@@ -1629,7 +1635,9 @@ raft_as_follower (Raft* _self, u64 _term, int _restart)
 	// соединится он получит сообщение о новом лидере в новом сроке и перестроится на
 	// него с обрезкой незакоммиченного лога и получением данных с нового лидера
 	//
-	if ((_restart&RAFT_AS_FOLLOWER_RESTART_CHECK_LEADER) && (_self->m_mode == SHARD_MODE_RAFT))
+	if (((_restart&RAFT_AS_FOLLOWER_RESTART_CHECK_LEADER) == 0) || (_self->m_mode != SHARD_MODE_RAFT))
+		raft_check_leader_stop (_self);
+	else if (!_self->m_check_leader)
 		fiber_create ("raft/check_leader", raft_check_leader, _self);
 }
 
@@ -2006,6 +2014,12 @@ raft_log_entry_append (Raft* _self, struct log_entry* _prev_le, u8 _flags, u64 _
 	// последующих записей либо изначально не было, либо они были отрезаны
 	//
 	assert (_prev_le == TAILQ_LAST (&_self->m_log, log_tailq));
+
+	//
+	// Обновляем время прихода записи и задержку
+	//
+	_self->m_last_update = ev_now ();
+	_self->m_lag         = _self->m_last_update - _tm;
 
 	//
 	// Добавляем новую запись в конец лога, сразу после @a _prev_le
@@ -3081,6 +3095,12 @@ raft_catchup (va_list _ap)
 		// она будет перезапущена при следующей попытке добавить запись, если это
 		// будет необходимо
 		//
+		// FIXME: но только не при начальной синхронизации. Если при этом инстанс
+		//        находился в режиме POR и в режиме голосования отключил закачку с
+		//        лидера, то он повиснет в состоянии полной остановки (так как
+		//        нить перевыборов у него не запущена и данных никаких ни с кого
+		//        он не получает)
+		//
 		if ((r < 0) || (self->m_role != SHARD_ROLE_LEADER))
 		{
 			self->m_catchup[peer_idx] = nil;
@@ -3244,13 +3264,27 @@ raft_wait_for_quorum (Raft* _self, struct iproto_mbox* _mbox, int _votes, int _q
 			//
 			// Если конфигурации инстансов совпадают
 			//
+			// Здесь получается любопытно: если данный инстанс вылетал из работы на время,
+			// за которое начались перевыборы, но новый лидер не собрал кворум и в это
+			// время данный инстанс вернулся в работу, то после загрузки данных и попытки
+			// разослать новые данные он может получить ответ с новым выборным сроком,
+			// перейти в состояние фолловера, но, поскольку новый лидер не смог записать
+			// новую конфигурацию, то после загрузки с него данных данный инстанс снова
+			// станет лидером в соответствии со своей не изменившейся конфигурацией, но
+			// уже в новом выборном сроке и разослав новые данные подтвердит своё лидерство.
+			//
+			// Проще всего такую ситуацию поймать на шарде из двух инстансов, работающих
+			// в режиме синхронизации RAFT
+			//
 			else
 			{
 				//
 				// Переходим в режим фолловера с полной остановкой. Повторный рестарт как
-				// нормального фолловера будет сделан после получения новых данных
+				// нормального фолловера будет сделан после получения новых данных. На
+				// всякий случай стартуем нить перевыборов, чтобы если лидер отвалится в
+				// процессе закачки данных не повиснуть в полном останове
 				//
-				raft_as_follower (_self, reply->header.term, RAFT_AS_FOLLOWER_RESTART_NOTHING);
+				raft_as_follower (_self, reply->header.term, RAFT_AS_FOLLOWER_RESTART_CHECK_LEADER);
 
 				//
 				// Начинаем синхронизацию данных с тем инстансом, который прислал ответ (раз
@@ -3597,6 +3631,8 @@ raft_check_leader (va_list _ap)
 	//
 	for (;;)
 	{
+		say_debug ("%s: shard:%"PRIu16" started", __func__, self->m_id);
+
 		//
 		// Ждём пока не истечёт срок подтверждения полномочий лидера
 		//
@@ -3607,7 +3643,7 @@ raft_check_leader (va_list _ap)
 		// поскольку все остальные просто его поддержат (или не поддержат, но будут
 		// принуждены к смене лидера если данный инстанс поддержит большинство инстансов)
 		//
-		if (self->m_deadline < ev_now ())
+		if (ev_now () < self->m_deadline)
 		{
 			assert (fiber != sched);
 
@@ -3628,13 +3664,21 @@ raft_check_leader (va_list _ap)
 		//
 		// Если лидер подтвердил свои полномочия, то снова уходим на ожидание
 		//
-		if (self->m_deadline > ev_now ())
+		if (ev_now () < self->m_deadline)
 			continue;
 
 		//
 		// Если лидер не подтвердил свои полномочия в заданный срок, то
 		// переходим в режим кандидата в лидеры в следующем выборном
 		// цикле и переходим к перевыборам
+		//
+		// FIXME: что будет, если лидер вылетит, один из фолловеров станет кандидатом
+		//        и увеличит свой терм, но опросить все фолловеры не успеет, так как
+		//        стартанёт предыдущий лидер и разошлёт всем фолловерам новые записи с
+		//        подтверждением. После этого данный кандидат опять вернётся в режим
+		//        фолловера, но уже в новом цикле. Лидер к нему стукнется и перейдёт
+		//        в режим фолловера в новом цикле, однако при попытке закачать данные
+		//        выяснится, что он этого сделать не может, так как логи разошлись
 		//
 		say_info ("%s: I am candidate for shard:%"PRIu16, __func__, self->m_id);
 		raft_as_candidate (self, self->m_term + 1);
@@ -3741,6 +3785,8 @@ raft_check_leader (va_list _ap)
 	if (self->m_check_leader == fiber)
 		self->m_check_leader = nil;
 
+	say_debug ("%s: shard:%"PRIu16" done", __func__, self->m_id);
+
 	//
 	// Освобождаем свою ссылку
 	//
@@ -3810,15 +3856,16 @@ raft_load_from (va_list _ap)
 
 	//
 	// Начинаем загрузку с заданного инстанса и продолжаем пока он
-	// валиден и это не мы (с себя загружаться, очевидно, нет смысла)
+	// валиден и это не мы (с себя загружаться, очевидно, нет смысла) и
+	// пока нас не прервали
 	//
-	while (peer != cfg_hostname_id ())
+	while ((self->m_load_from == fiber) && (peer != cfg_hostname_id ()))
 	{
 		//
 		// Параметры соединения с feeder'ом инстанса
 		//
-		const struct sockaddr_in* wal_feeder = peer_addr (cfg_peer_name (peer), PORT_FEEDER);
-		if (!wal_feeder)
+		const struct sockaddr_in* feeder = peer_addr (cfg_peer_name (peer), PORT_FEEDER);
+		if (!feeder)
 		{
 			say_error ("%s: can't resolve peer with id %"PRIu8" and name '%s'", __func__,
 					   peer, cfg_peer_name (peer));
@@ -3830,10 +3877,14 @@ raft_load_from (va_list _ap)
 		// самого свежего снапшота, иначе - с последнего "закоммиченного"
 		// состояния
 		//
+		// Проверка на наличие запущенного фидера нужна, чтобы
+		//
+		assert (!self->m_reader);
+		self->m_reader_peer = *feeder;
 		if ([self scn] == 0)
-			self->m_reader = [[XLogReaderRemote alloc] init_snap_with_lsn:0 shard:[self id] ssn:0 peer:wal_feeder ver:3];
+			self->m_reader = [[XLogReaderRemote alloc] init_snap_with_lsn:0 shard:[self id] ssn:0 peer:feeder ver:3];
 		else
-			self->m_reader = [[XLogReaderRemote alloc] init_wlog_with_scn:[self scn] shard:[self id] peer:wal_feeder ver:3];
+			self->m_reader = [[XLogReaderRemote alloc] init_wlog_with_scn:[self scn] shard:[self id] peer:feeder ver:3];
 
 		//
 		// Если в процессе загрузки данных с лидера, возникло прервание по таймауту,
@@ -3878,7 +3929,7 @@ raft_load_from (va_list _ap)
 		// загрузчика ни на что не повлияет, а остальное - то, что
 		// здесь и нужно
 		//
-		raft_reader_stop (self);
+		raft_reader_restart (self, NULL);
 
 		//
 		// Если после загрузки лидером конфигурации оказался тот инстанс,
@@ -4068,20 +4119,19 @@ raft_vote_cb (struct netmsg_head* _wbuf, struct iproto* _msg)
 				//
 				if (raft_wlog_vote (self, msg->header.peer) == 1)
 				{
+					self->m_term      = msg->header.term;
 					self->m_voted_for = msg->header.peer;
 					state = 1;
 				}
 
 				//
-				// В любом случае становимся фолловером в новом выборном цикле, но без
-				// подключений и ждём от лидера новой конфигурации. Она обязательно должна
-				// придти, так как term меняется только в цикле перевыборо, где новый лидер
-				// пишет в журнал свою конфигурацию и рассылает её по всем фолловерам через
-				// append-запросы даже в режиме POR. Тем не менее на случай того, что кандидат
-				// не станет лидером или не сможет разослать свою конфигурацию нить слежения
-				// за лидером оставляем
+				// В любом случае мы становимся фолловером в новом (если всё ок) или
+				// прежнем (при сбое) выборном цикле без подключений но с нитью слежения
+				// за лидером. В режиме POR мы при этом останемся без связи, что в прочем
+				// нормально, так как со старого лидера мы данные уже не скачаем (его нет,
+				// иначе не запустилось бы голосование), а новый нам сам пришлёт данные
 				//
-				raft_as_follower (self, msg->header.term, RAFT_AS_FOLLOWER_RESTART_CHECK_LEADER);
+				raft_as_follower (self, self->m_term, RAFT_AS_FOLLOWER_RESTART_CHECK_LEADER);
 			}
 		}
 	}
@@ -4110,12 +4160,9 @@ raft_append_cb (struct netmsg_head* _wbuf, struct iproto* _msg)
 	struct raft_msg_append* msg  = MSG_CAST (struct raft_msg_append, _msg);
 
 	//
-	// Не должно быть двух лидеров в одном и том же выборном цикле и либо сообщение
-	// пришло от лидера текущей конфигурации, либо это должен быть лидер другого
-	// выборного цикла
+	// Не должно быть двух лидеров в одном и том же выборном цикле
 	//
 	assert ((self->m_term != msg->header.term) || (self->m_role != SHARD_ROLE_LEADER));
-	assert ((self->m_term != msg->header.term) || (self->m_peers[0] == msg->header.peer));
 
 	//
 	// FIXME: отладочный вывод. Для удаления
@@ -4135,19 +4182,6 @@ raft_append_cb (struct netmsg_head* _wbuf, struct iproto* _msg)
 		raft_deadline_update (self);
 
 		//
-		// Если сообщение пришло от нового лидера более нового выборного цикла,
-		// то становимся фолловером в новом выборном цикле, но без подключений.
-		// Ждём от лидера новой конфигурации. Она обязательно должна придти, так
-		// как term меняется только в цикле перевыборо, где новый лидер пишет
-		// в журнал свою конфигурацию и рассылает её по всем фолловерам через
-		// append-запросы даже в режиме POR. Но на случай, если лидер по каким-то
-		// причинам не сможет прислать свою конфигурацию нить слежения за лидером
-		// оставляем
-		//
-		if (self->m_term < msg->header.term)
-			raft_as_follower (self, msg->header.term, RAFT_AS_FOLLOWER_RESTART_CHECK_LEADER);
-
-		//
 		// Добавляем запись в лог, с установкой флага автоматического применения
 		// при получении подтверждающей записи
 		//
@@ -4161,8 +4195,17 @@ raft_append_cb (struct netmsg_head* _wbuf, struct iproto* _msg)
 		//
 		if (state > 0)
 		{
-			self->m_last_update = ev_now ();
-			self->m_lag         = self->m_last_update - msg->tm;
+			//
+			// Раз мы приняли запрос на добавление данных, то переходим в выборный
+			// строк лидера без соединений, но с запущенной нитью слежения за
+			// лидером, на случай, если он отвалится не успев прислать конфигурацию,
+			// которая позволит нам перейти в нормальный режим работы фолловера
+			//
+			// Конфигурация где-то обязательно должна быть, раз выборный срок
+			// сменился
+			//
+			if (self->m_term < msg->header.term)
+				raft_as_follower (self, msg->header.term, RAFT_AS_FOLLOWER_RESTART_CHECK_LEADER);
 		}
 	}
 
@@ -4205,11 +4248,16 @@ raft_pull_cb (struct netmsg_head* _wbuf, struct iproto* _msg)
 		raft_deadline_update (self);
 
 		//
-		// Переходим в режим фолловера с полной остановкой. Повторный рестарт как
-		// нормального фолловера будет сделан после получения новых данных
+		// Раз мы приняли запрос на загрузку данных, то переходим в выборный
+		// строк лидера без соединений, но с запущенной нитью слежения за
+		// лидером, на случай, если он отвалится не успев прислать конфигурацию,
+		// которая позволит нам перейти в нормальный режим работы фолловера
+		//
+		// Конфигурация где-то обязательно должна быть, раз выборный срок
+		// сменился
 		//
 		if (self->m_term < msg->header.term)
-			raft_as_follower (self, msg->header.term, RAFT_AS_FOLLOWER_RESTART_NOTHING);
+			raft_as_follower (self, msg->header.term, RAFT_AS_FOLLOWER_RESTART_CHECK_LEADER);
 
 		//
 		// Запускаем нить синхронизации для синхронизации с тем инстансом,
@@ -4389,6 +4437,7 @@ init_with_id:(u16)_id
 	//
 	// Изначально ничего ни с кого не качаем
 	//
+	memset (&m_reader_peer, 0, sizeof (m_reader_peer));
 	m_reader = nil;
 
 	//
@@ -4491,14 +4540,6 @@ recover_row:(const struct row_v14*)_row source:(int)_source
 	// Обновляем время ожидания подтверждения полномочий лидера
 	//
 	raft_deadline_update (self);
-	//
-	// Обновляем время прихода записи и задержку
-	//
-	if (_source == SHARD_ROW_REMOTE)
-	{
-		m_last_update = ev_now ();
-		m_lag         = m_last_update - _row->tm;
-	}
 
 	//
 	// Тип тэга записи
@@ -4869,11 +4910,24 @@ recover_row:(const struct row_v14*)_row source:(int)_source
 	// запись о создании шарда, поэтому состяние здесь должно быть вполне
 	// определённым)
 	//
-	if ((state != SHARD_STATE_VALID) && (state != SHARD_STATE_LOCAL_WLOG) && ((state != SHARD_STATE_REMOTE_WLOG) || (_source != SHARD_ROW_REMOTE)))
+	switch (state)
 	{
-		say_error ("%s: invalid state:%"PRIi8, __func__, state);
-		raft_apply (self, flags, 0, shard_state|TAG_SYS, sizeof (SHARD_STATE_INVALID), &SHARD_STATE_INVALID);
-		return NULL;
+		case SHARD_STATE_INITIAL:
+		case SHARD_STATE_VALID:
+		case SHARD_STATE_LOCAL_WLOG:
+			break;
+
+		case SHARD_STATE_REMOTE_WLOG:
+			assert (_source == SHARD_ROW_REMOTE);
+			break;
+
+		default:
+			//
+			// Невалидных состояний здесь быть не может, проверено выше
+			//
+			say_error ("%s: invalid state:%"PRIi8, __func__, state);
+			raft_apply (self, flags, 0, shard_state|TAG_SYS, sizeof (SHARD_STATE_INVALID), &SHARD_STATE_INVALID);
+			return NULL;
 	}
 
 	//
@@ -4970,25 +5024,6 @@ recover_row:(const struct row_v14*)_row source:(int)_source
 	u64 term      = read_u64 (&data);
 
 	//
-	// Проверяем выборный срок лидера
-	//
-	if (term < m_term)
-	{
-		say_warn ("%s: got row from previous term:%"PRIu64" (self:%"PRIu64")", __func__, term, m_term);
-		return NULL;
-	}
-	//
-	// Переходим в выборный срок лидера, raft_as_follower здесь не используем,
-	// так как нужно только сменить срок и сбросить выбор без дополнительных
-	// действий и переподключений
-	//
-	if (m_term < term)
-	{
-		m_term      = term;
-		m_voted_for = 0;
-	}
-
-	//
 	// Здесь мы вызываем raft_append с флагом @a LOG_ENRTY_PERSIST если запись получена
 	// из локального источника. В других случаях нам нужно сохранить запись в локальный
 	// журнал вне зависимости от режима. Так же добавляем флаг @a LOG_ENTRY_AUTO_APPLY,
@@ -5009,6 +5044,16 @@ recover_row:(const struct row_v14*)_row source:(int)_source
 		// в raft_append при обнаружении ошибки
 		//
 		return NULL;
+	}
+
+	//
+	// Если новая запись имеет больший выборный цикл, то переходим в выборный
+	// цикл записи
+	//
+	if (m_term < term)
+	{
+		m_term      = term;
+		m_voted_for = 0;
 	}
 
 	//
@@ -5192,8 +5237,10 @@ submit_sop:(struct shard_op*)_sop
 	// Добавляем запись о конфигурации в "хвост" лога с установкой флага автоматического
 	// применения
 	//
-	struct log_entry* sop_le = raft_log_entry_alloc (self, LOG_ENTRY_FLAG_AUTO_APPLY, m_commited->ssn, m_commited->term, m_commited->ssn + 1,
-													 m_term, shard_alter|TAG_WLOG, ev_now (), sop_size (_sop), _sop);
+	struct log_entry* last_le = TAILQ_LAST (&m_log, log_tailq);
+	struct log_entry* sop_le = raft_log_entry_alloc (self, LOG_ENTRY_FLAG_AUTO_APPLY, last_le->ssn, last_le->term,
+													 last_le->ssn + 1, m_term, shard_alter|TAG_WLOG, ev_now (),
+													 sop_size (_sop), _sop);
 	//
 	// Подтверждаем конфигурацию. Если получить подтверждение на конфигурацию не
 	// удалось, то удаляем её из лога и остаёмся лидером (даже если здесь удалось
@@ -5213,10 +5260,13 @@ submit_sop:(struct shard_op*)_sop
 	}
 
 	//
-	// Добавляем NOP запись в лог для применения записи о конфигурации на фолловерах
+	// Добавляем NOP запись в лог для гарантии применения записи о конфигурации
+	// на фолловерах
 	//
-	struct log_entry* nop_le = raft_log_entry_alloc (self, LOG_ENTRY_FLAG_AUTO_APPLY, sop_le->ssn, sop_le->term, sop_le->ssn + 1,
-													 m_term, nop|TAG_WLOG, ev_now (), sizeof (NO_DATA), &NO_DATA);
+	last_le = TAILQ_LAST (&m_log, log_tailq);
+	struct log_entry* nop_le = raft_log_entry_alloc (self, LOG_ENTRY_FLAG_AUTO_APPLY, last_le->ssn, last_le->term,
+													 last_le->ssn + 1, m_term, nop|TAG_WLOG, ev_now (),
+													 sizeof (NO_DATA), &NO_DATA);
 	//
 	// Подтверждаем NOP (здесь конфигурация будет применяться на фолловерах). Делаем
 	// это по текушей конфигурации, а не по новой!
@@ -5490,17 +5540,22 @@ info:(struct tbuf*)_out
 	//
 	char commited_tag_s[32];
 	char last_tag_s[32];
-	tbuf_printf (_out, "module:%s, mode:%s, role:%s, commited[%"PRIu64"]:%s, last[%"PRIu64"]:%s",
+	tbuf_printf (_out, "module:%s, mode:%s, role:%s, term:%"PRIu64", commited[%"PRIu64"]:%s, last[%"PRIu64"]:%s",
 				 m_executor ? [m_executor module] : "undefined", shard_mode_a (m_mode), shard_role_a (m_role),
-				 commited, xlog_tag_to_a (commited_tag, commited_tag_s), last, xlog_tag_to_a (last_tag, last_tag_s));
+				 m_term, commited, xlog_tag_to_a (commited_tag, commited_tag_s), last,
+				 xlog_tag_to_a (last_tag, last_tag_s));
 
 	//
-	// Вывод информации о задержках репликации и состоянии сверки
-	// контрольной суммы
+	// Вывод информации о текущем соединении и статусе чтения, задержках
+	// репликации и состоянии сверки контрольной суммы
 	//
 	if (m_role == SHARD_ROLE_FOLLOWER)
 	{
+		if (m_mode == SHARD_MODE_POR)
+			tbuf_printf (_out, ", reader[%s]:%s", net_sin_name (&m_reader_peer), (m_reader ? "running" : "stopped"));
+
 		tbuf_printf (_out, ", lag:%.3f, last_update:%.3f", m_lag, m_last_update);
+
 		if (!cfg.ignore_run_crc)
 			tbuf_printf (_out, ", run_crc_status:%s", run_crc_status (&m_run_crc_log));
 	}
@@ -5553,7 +5608,7 @@ stop
 	//
 	// Если мы получали данные с лидера, то останавливаем загрузку
 	//
-	raft_reader_stop (self);
+	raft_reader_restart (self, NULL);
 
 	//
 	// Останавливаем нить слежения за лидером

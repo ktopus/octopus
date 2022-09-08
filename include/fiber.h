@@ -131,7 +131,15 @@ int fiber_wake(struct Fiber *f, void *arg);
 int fiber_cancel_wake(struct Fiber *f);
 
 void fiber_gc(void);
-void fiber_sleep(double s);
+
+/**
+ * @brief Задержка выполнения нити заданной время
+ *
+ * @return true, если задержка полностью выдержана и false, если
+ *         ожидание прервали с помощью resume (..., NULL)
+ */
+bool fiber_sleep (double _delay);
+
 void fiber_info(struct tbuf *out);
 struct Fiber *fid2fiber(int fid);
 
