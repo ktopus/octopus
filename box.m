@@ -1001,9 +1001,9 @@ apply:(u16)_tag len:(u32)_len data:(const void*)_data
 	if (tag >= (CREATE_OBJECT_SPACE<<5))
 	{
 		struct tbuf data = TBUF (_data, _len, NULL);
-		struct box_meta_txn tx = {.op = _tag >> 5, .box = self};
+		struct box_meta_txn tx = {.op = tag >> 5, .box = self};
 
-		say_debug3 ("%s row:%s", __func__, box_row_to_a  (_tag, &data));
+		say_debug3 ("%s row:%s", __func__, box_row_to_a  (tag, &data));
 		@try
 		{
 			box_meta_prepare (&tx, &data);
@@ -1028,14 +1028,14 @@ apply:(u16)_tag len:(u32)_len data:(const void*)_data
 			struct tbuf data = TBUF (_data, _len, NULL);
 			struct box_txn tx = {.box = self, .mode = RW, .ops = TAILQ_HEAD_INITIALIZER (tx.ops)};
 
-			say_debug3 ("%s row:%s", __func__, box_row_to_a  (_tag, &data));
+			say_debug3 ("%s row:%s", __func__, box_row_to_a (tag, &data));
 			fiber->txn = &tx;
 			@try
 			{
 				//
 				// Одиночная операция
 				//
-				if (_tag == wlog_data)
+				if (tag == wlog_data)
 				{
 					//
 					// Код операции
@@ -1050,7 +1050,7 @@ apply:(u16)_tag len:(u32)_len data:(const void*)_data
 				//
 				// Tag Length Value запись
 				//
-				else if (_tag == tlv)
+				else if (tag == tlv)
 				{
 					//
 					// Пока буфер не пуст
@@ -1072,12 +1072,12 @@ apply:(u16)_tag len:(u32)_len data:(const void*)_data
 				//
 				// Пользовательские операции
 				//
-				else if (_tag >= user_tag)
+				else if (tag >= user_tag)
 				{
 					//
 					// Выполняем операцию, закодированную в тэге
 					//
-					box_prepare (&tx, _tag >> 5, data.ptr, tbuf_len (&data));
+					box_prepare (&tx, tag >> 5, data.ptr, tbuf_len (&data));
 				}
 				else
 				{
@@ -1106,7 +1106,7 @@ apply:(u16)_tag len:(u32)_len data:(const void*)_data
 			//
 			// Если это не данные снапшота
 			//
-			if (_tag != snap_data)
+			if (tag != snap_data)
 				return;
 
 			//

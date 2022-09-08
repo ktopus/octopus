@@ -422,7 +422,7 @@ box_meta_prepare (struct box_meta_txn* _tx, struct tbuf* _data)
 			break;
 
 		default:
-			raise_fmt ("unknown op");
+			raise_fmt ("unknown op:%"PRIu16, _tx->op);
 	}
 }
 
