@@ -1687,9 +1687,9 @@ box_info (struct tbuf* _out, const char* _what)
 			tbuf_printf (_out, "      scn:%"PRIu64 CRLF, [[self shard] scn]);
 			tbuf_printf (_out, "      state: %s%s%s"CRLF, shard_state_a ([self state]),
 							cfg.custom_proc_title ? "@" : "", cfg.custom_proc_title ?: "");
-			tbuf_append_lit (_out, "      shard info: ");
+			tbuf_append_lit (_out, "      shard info:{");
 			[[self shard] info:_out];
-			tbuf_append_lit (_out, CRLF);
+			tbuf_append_lit (_out, "}"CRLF);
 
 			tbuf_printf (_out, "      namespaces:" CRLF);
 			for (u32 n = 0; n < nelem (self->object_space_registry); ++n)
