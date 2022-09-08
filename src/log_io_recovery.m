@@ -160,9 +160,11 @@ static struct mbox_void_ptr g_notify_mbox;
 static struct mbox_void_ptr g_run_crc_mbox;
 
 /**
- * @brief FIXME: Разобраться что это и зачем нужно
+ * @name Глобальные переменные
  */
-u64 fold_scn = 0;
+/** @{*/
+bool g_rcvr_force_storage_initialization = false;
+/** @}*/
 
 /**
  * @brief Вывести информацию о шарде в буфер
@@ -2196,7 +2198,8 @@ rcvr_load_local ()
 
 	[reader load:recovr timeout:0];
 	if ([reader state] != 0)
-		panic ("%s: can't load local wlog with state:%"PRIu16, __func__, [reader state]);
+		say_warn ("%s: can't load local wlog with state:%"PRIu16, __func__, [reader state]);
+
 	u64 lsn = [reader lsn];
 
 	[recovr release];
@@ -2387,12 +2390,21 @@ rcvr_run_final (va_list _ap)
 	u64 lsn = 0;
 	while ((lsn = rcvr_load_local ()) == 0)
 	{
+		if (!g_rcvr_force_storage_initialization)
+		{
+			say_error ("%s: no local data found, run with --init-storage for initial snapshot", __func__);
+			exit (1);
+		}
+
 		//
 		// В режиме непрерывной загрузки локальных журналов мы ничего
 		// писать не можем, так что начальный снапшот должен быть
 		//
 		if (cfg.local_hot_standby)
-			panic ("no initial snapshot found in cfg.local_hot_standby mode");
+		{
+			say_error ("%s: no initial snapshot found in cfg.local_hot_standby mode", __func__);
+			exit (1);
+		}
 
 		//
 		// Ждём пока наш процесс не сможет захватить каталоги журналов
@@ -2415,11 +2427,11 @@ rcvr_run_final (va_list _ap)
 		//
 		if (rcvr_snapshot_write (1) == 0)
 		{
-			say_info ("initial snapshot is done, retry local data loading ...");
+			say_info ("%s: initial snapshot is done, retry local data loading ...", __func__);
 		}
 		else
 		{
-			say_warn ("unable to do initial snapshot, retry local data loading ...");
+			say_warn ("%s: unable to do initial snapshot, retry local data loading ...", __func__);
 			fiber_sleep (1);
 		}
 
@@ -2427,6 +2439,15 @@ rcvr_run_final (va_list _ap)
 		// Особождаем захват каталогов
 		//
 		rcvr_dirs_unlock ();
+	}
+
+	//
+	// Если запрошена инициализация журнала, то завершаем работу
+	//
+	if (g_rcvr_force_storage_initialization)
+	{
+		say_info ("%s: storage inited, exit", __func__);
+		exit (0);
 	}
 
 	//

@@ -623,13 +623,9 @@ octopus(int argc, char **argv)
 #if CFG_snap_dir
 			   gopt_option('C', GOPT_ARG, gopt_shorts(0), gopt_longs("cat"),
 				       "=FILE|SCN", "cat xlog to stdout in readable format and exit"),
-			   gopt_option('F', GOPT_ARG, gopt_shorts(0), gopt_longs("fold"),
-				       "=SCN", "calculate CRC32C of storage at given SCN and exit"),
-#if 0
 			   gopt_option('i', 0, gopt_shorts('i'),
-				       gopt_longs("init-storage"),
-				       NULL, "initialize storage (an empty snapshot file) and exit"),
-#endif
+					   gopt_longs("init-storage"),
+					   NULL, "initialize storage (an empty snapshot file) and exit"),
 #endif
 			   gopt_option('v', GOPT_ARG|GOPT_REPEAT, gopt_shorts('v'), gopt_longs("verbose"),
 				       "=LEVEL", "increase verbosity level of particular source or ALL; where LEVEL is n|ALL[=n]|filename[=n] , n = 1..6"),
@@ -751,9 +747,8 @@ octopus(int argc, char **argv)
 #endif
 
 #if OCT_RECOVERY
-	const char *opt_text;
-	if (gopt_arg(opt, 'F', &opt_text))
-		fold_scn = atol(opt_text);
+	if (gopt (opt, 'i'))
+		g_rcvr_force_storage_initialization = true;
 #endif
 
 	/* If config filename given in command line it will override the default */
@@ -859,13 +854,6 @@ octopus(int argc, char **argv)
 #endif
 	}
 
-#if OCT_RECOVERY
-	if (fold_scn) {
-		cfg.custom_proc_title = "fold";
-		goto init_storage;
-	}
-#endif
-
 	if (gopt(opt, 'D')) {
 		if (daemonize(1, 0) < 0)
 			panic("unable to daemonize");
@@ -889,35 +877,8 @@ octopus(int argc, char **argv)
 		say_warn("config warnings: %s", cfg_err);
 
 #if CFG_snap_dir
-#if OCT_RECOVERY
-init_storage:
-#endif
 	g_snap_dir = xdir_snap_new (cfg.snap_dir);
 	g_wlog_dir = xdir_wlog_new (cfg.wal_dir);
-
-//
-// Больше не обрабатываем инициализацию каталогов журналов, это
-// выполняется автоматически
-//
-// FIXME: Надо ли оставить ручную инициализацию, может это для чего-то
-//        нужно?
-//
-//
-#if 0
-	if (gopt(opt, 'i')) {
-		init_storage = true;
-		salloc_init(0, 0, 0);
-		fiber_init(NULL);
-#if CFG_wal_feeder_addr
-		if (cfg.wal_feeder_addr) {
-			say_warn("--init-storage is no op in replica");
-			exit(EX_USAGE);
-		}
-#endif
-		module_init(module(NULL));
-		exit([recovery write_initial_state]);
-	}
-#endif
 #endif
 
 	io_collect_zeroers = 0;
@@ -954,7 +915,7 @@ init_storage:
 #endif
 
 #if OCT_RECOVERY
-	if (module ("feeder") && (fold_scn == 0))
+	if (module ("feeder"))
 	{
 		/* this either gets overriden it feeder don't fork
 		   or stays forever in the child */
