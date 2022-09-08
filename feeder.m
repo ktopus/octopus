@@ -6,28 +6,22 @@
  *
  * @copyright Mail.RU
  */
-#include <string.h>
-#include <sys/types.h>
-#include <sys/socket.h>
-#include <netinet/in.h>
-#include <arpa/inet.h>
+#include <config.h>
+
 #include <sys/ioctl.h>
-#include <sys/types.h>
 
-#include <third_party/crc32.h>
+#include <iproto.h>
+#include <tbuf.h>
+#include <pickle.h>
+#include <say.h>
+#include <util.h>
+#include <fiber.h>
+#include <spawn_child.h>
 
-#import <objc.h>
-#import <iproto.h>
-#import <tbuf.h>
-#import <pickle.h>
-#import <say.h>
-#import <util.h>
-#import <fiber.h>
+#include <log_io.h>
+#include <log_io_reader.h>
 
-#import <log_io.h>
-#import <log_io_reader.h>
-
-#import "feeder_version.h"
+#include "feeder_version.h"
 
 /**
  * @brief Обработчик для отправки локальных данных клиенту
