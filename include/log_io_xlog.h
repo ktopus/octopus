@@ -15,6 +15,7 @@
 #include <config.h>
 
 #include <assert.h>
+#include <stdio.h>
 
 #include <octopus_ev.h>
 #include <util.h>
