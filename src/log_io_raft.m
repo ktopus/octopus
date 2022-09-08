@@ -3974,7 +3974,7 @@ static i8
 raft_check_request (Raft* _self, struct raft_msg_header* _mhd)
 {
 	assert (_self && _mhd);
-	assert (_mhd->peer == cfg_hostname_id ());
+	assert (_mhd->peer != cfg_hostname_id ());
 
 	//
 	// Если мы не находимся в рабочем состоянии, то передаём своё состояние

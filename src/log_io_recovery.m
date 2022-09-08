@@ -2194,9 +2194,9 @@ rcvr_load_local ()
 	id<XLogReader> reader = [[XLogReaderLocal alloc] init_snap_with_lsn:0 shard:SHARD_ID_UNDEFINED ssn:0];
 	Recovery*      recovr = [[Recovery alloc] init];
 
-	if(![reader load:recovr timeout:0])
-		return 0;
-
+	[reader load:recovr timeout:0];
+	if ([reader state] != 0)
+		panic ("%s: can't load local wlog with state:%"PRIu16, __func__, [reader state]);
 	u64 lsn = [reader lsn];
 
 	[recovr release];
