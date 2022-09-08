@@ -1829,12 +1829,31 @@ rcvr_shard_alter_force_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 }
 
 /**
- * @brief Отдать в ответ текущую таблицу маршрутизации шардов
+ * @brief Отдать список известных лидеров шардов
+ *
+ * Первым элементом ответа даётся общее количество элементов массива (u16). Если
+ * это число равно MAX_SHARDS, значит далее следует массив структур sockaddr_in
+ * соответствующего размера. Если это число меньше MAX_SHARDS, то далее идёт массив
+ * пар {(u16) sid, (struct sockaddr_in)lead}. Сервер выбирает тот или иной
+ * вариант ответа в зависимости от его размера. Следует учитывать, что в качестве
+ * результата может быть возвращён 0, то есть на данном инстансе ни один лидер не
+ * известен.
  */
 static void
 rcvr_route_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 {
 	static struct sockaddr_in none = { .sin_family = AF_UNSPEC };
+
+	//
+	// Адрес данного инстанса
+	//
+	struct sockaddr_in self = none;
+	{
+		const struct sockaddr_in* pself = peer_addr (cfg.hostname, PORT_PRIMARY);
+		if (!pself)
+			panic ("%s: unknown address of myself", __func__);
+		self = *pself;
+	}
 
 	//
 	// Выводим в буфер заголовок ответа
@@ -1848,29 +1867,69 @@ rcvr_route_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	net_add_iov (_wbuf, &version, sizeof (version));
 
 	//
-	// Информация по подключению к лидерам для всех шардов, известных
-	// на данном инстансе
+	// Подсчитываем общее число известных шардов
 	//
+	u16 scount = 0;
 	for (u16 i = 0; i < MAX_SHARDS; ++i)
 	{
-		struct Route* route = &g_shards[i];
+		if ((g_shards[i].shard && ([g_shards[i].shard role] == SHARD_ROLE_LEADER)) || g_shards[i].proxy)
+			++scount;
+	}
 
-		if (route->shard)
+	//
+	// Выбираем формат ответа в зависимости от того, какой вариант займёт
+	// меньший размер. Предпочтение отдаём более простому формату ответа
+	//
+	if ((MAX_SHARDS*sizeof (struct sockaddr_in)) <= (scount*(sizeof (u16) + sizeof (struct sockaddr_in))))
+		scount = MAX_SHARDS;
+
+	//
+	// Добавляем количество элементов ответа
+	//
+	net_add_iov (_wbuf, &scount, sizeof (scount));
+
+	//
+	// Чтобы лишний раз не бегать по массиву шардов проверяем известен ли
+	// хоть один лидер
+	//
+	if (scount > 0)
+	{
+		//
+		// Собираем информацию по подключению к лидерам для всех шардов, известных
+		// на данном инстансе
+		//
+		for (u16 i = 0; i < MAX_SHARDS; ++i)
 		{
-			if ([route->shard role] == SHARD_ROLE_LEADER)
-				net_add_iov_dup (_wbuf, peer_addr (cfg.hostname, PORT_PRIMARY), sizeof (struct sockaddr_in));
+			struct Route* route = &g_shards[i];
+
+			//
+			// Лидером шарда является данный инстанс
+			//
+			if (route->shard && ([route->shard role] == SHARD_ROLE_LEADER))
+			{
+				if (scount < MAX_SHARDS)
+					net_add_iov_dup (_wbuf, &i, sizeof (i));
+				net_add_iov_dup (_wbuf, &self, sizeof (self));
+			}
+			//
+			// Данный инстанс не является лидером шарда или копии шарда вовсе нет на
+			// данном инстансе, но тем не менее лидер известен, так как присылает
+			// UDP-сообщения
+			//
 			else if (route->proxy)
-				net_add_iov (_wbuf, &route->proxy->ts.daddr, sizeof (struct sockaddr_in));
-			else
-				net_add_iov (_wbuf, &none, sizeof (struct sockaddr_in));
-		}
-		else if (route->proxy)
-		{
-			net_add_iov (_wbuf, &route->proxy->ts.daddr, sizeof (struct sockaddr_in));
-		}
-		else
-		{
-			net_add_iov (_wbuf, &none, sizeof (struct sockaddr_in));
+			{
+				if (scount < MAX_SHARDS)
+					net_add_iov_dup (_wbuf, &i, sizeof (i));
+				net_add_iov (_wbuf, &route->proxy->ts.daddr, sizeof (route->proxy->ts.daddr));
+			}
+			//
+			// Лидер не известен, но выбран формат отправки в виде полного массива
+			// структур sockaddr_in
+			//
+			else if (scount == MAX_SHARDS)
+			{
+				net_add_iov (_wbuf, &none, sizeof (none));
+			}
 		}
 	}
 
