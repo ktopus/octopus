@@ -992,6 +992,9 @@ apply:(u16)_tag len:(u32)_len data:(const void*)_data
 			}
 		}
 
+		//
+		// На другие системные команды не реагируем
+		//
 		return;
 	}
 
