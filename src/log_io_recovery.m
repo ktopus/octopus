@@ -2186,27 +2186,34 @@ rcvr_run_crc_writer (va_list _ap)
 }
 
 /**
- * @brief Загрузить локальные данные
+ * @brief Загрузить локальные данные начиная с самого "свежего" снапшота
+ *
+ * @param[in] _test_only задаёт только проверку наличия локальных данных без
+ *                       их реальной загрузки, поэтому после вызова процедуры
+ *                       с этим параметром, установленным в true дальше продолжать
+ *                       работу нельзя, надо завершить работу приложения
  */
 static u64
-rcvr_load_local ()
+rcvr_load_local (bool _test_only)
 {
 	assert (rcvr_lsn () == 0);
 
 	id<XLogReader> reader = [[XLogReaderLocal alloc] init_snap_with_lsn:0 shard:SHARD_ID_UNDEFINED ssn:0];
-	Recovery*      recovr = [[Recovery alloc] init];
+	if (!_test_only)
+	{
+		//
+		// Загружаем локальные данные
+		//
+		Recovery* recovr = [[Recovery alloc] init];
+		if ([reader load:recovr timeout:0] == 0)
+			say_warn ("%s: can't load local wlog with state:%"PRIu16, __func__, [reader state]);
+		[recovr release];
+	}
 
-	[reader load:recovr timeout:0];
-	if ([reader state] != 0)
-		say_warn ("%s: can't load local wlog with state:%"PRIu16, __func__, [reader state]);
+	//	title (NULL);
 
 	u64 lsn = [reader lsn];
-
-	[recovr release];
 	[reader release];
-
-//	title (NULL);
-
 	return lsn;
 }
 
@@ -2388,7 +2395,7 @@ rcvr_run_final (va_list _ap)
 	// ретранслирована загруженным шардам в Recovery::recover_row:source:
 	//
 	u64 lsn = 0;
-	while ((lsn = rcvr_load_local ()) == 0)
+	while ((lsn = rcvr_load_local (g_rcvr_force_storage_initialization)) == 0)
 	{
 		if (!g_rcvr_force_storage_initialization)
 		{
@@ -2397,12 +2404,12 @@ rcvr_run_final (va_list _ap)
 		}
 
 		//
-		// В режиме непрерывной загрузки локальных журналов мы ничего
-		// писать не можем, так что начальный снапшот должен быть
+		// В режиме непрерывной загрузки локальных журналов мы ничего писать
+		// не можем, даже начальный снапшот, так что выходим с сообщением
 		//
 		if (cfg.local_hot_standby)
 		{
-			say_error ("%s: no initial snapshot found in cfg.local_hot_standby mode", __func__);
+			say_error ("%s: no local data found in cfg.local_hot_standby mode", __func__);
 			exit (1);
 		}
 
@@ -2442,7 +2449,10 @@ rcvr_run_final (va_list _ap)
 	}
 
 	//
-	// Если запрошена инициализация журнала, то завершаем работу
+	// Если была запрошена инициализация журнала и мы оказались здесь, значит
+	// журнал либо был, либо создан, так что завершаем работу, нормально запускаться
+	// надо без этого флага, так как с ним только тестировалось наличие локальных
+	// данных, но сами они не грузились и продолжать работу нельзя
 	//
 	if (g_rcvr_force_storage_initialization)
 	{
