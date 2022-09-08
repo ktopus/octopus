@@ -877,7 +877,8 @@ apply:(u16)_tag len:(u32)_len data:(const void*)_data
 				if (cfg.object_space && (rcvr_mode () == RCVR_MODE_NORMAL) && ([[self shard] id] == 0) && ([[self shard] role] == SHARD_ROLE_LEADER))
 				{
 					//
-					// Проверяем существование таблиц
+					// Проверяем существование таблиц, если хоть одна таблица задана, то
+					// ничего не делаем
 					//
 					int i = 0;
 					for (; i < nelem (object_space_registry); ++i)
