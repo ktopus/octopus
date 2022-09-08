@@ -3974,12 +3974,7 @@ static i8
 raft_check_request (Raft* _self, struct raft_msg_header* _mhd)
 {
 	assert (_self && _mhd);
-
-	//
-	// Проверяем отправителя запроса
-	//
-	if (_mhd->peer == cfg_hostname_id ())
-		return SHARD_STATE_RETRY_LATER;
+	assert (_mhd->peer == cfg_hostname_id ());
 
 	//
 	// Если мы не находимся в рабочем состоянии, то передаём своё состояние
