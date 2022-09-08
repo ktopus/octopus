@@ -3530,9 +3530,9 @@ memcached_info (struct tbuf* _out, const char* _what)
 			tbuf_printf (_out, "    shard_id:%"PRIu16 CRLF, i);
 			tbuf_printf (_out, "      state: %s%s%s"CRLF, shard_state_a ([self state]),
 							cfg.custom_proc_title ? "@" : "", cfg.custom_proc_title ?: "");
-			tbuf_append_lit (_out, "      shard info: ");
+			tbuf_append_lit (_out, "      shard info:{");
 			[[self shard] info:_out];
-			tbuf_append_lit (_out, CRLF);
+			tbuf_append_lit (_out, "}"CRLF);
 		}
 	}
 
