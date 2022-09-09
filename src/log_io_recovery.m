@@ -1091,7 +1091,7 @@ rcvr_udp_notify ()
  * размешены на данном инстансе, приезжают в процессе репликации журналов.
  */
 static void
-rcvr_udp_notify_cb (void* _buf, ssize_t _len, void*)
+rcvr_udp_notify_cb (void* _buf, ssize_t _len, void* UNP(_revents))
 {
 	//
 	// Игнорим сообщение в режиме local/remote hot standby
@@ -1987,7 +1987,7 @@ rcvr_route_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 }
 
 static void
-rcvr_iproto_feeder_cb (struct netmsg_head*, struct iproto*)
+rcvr_iproto_feeder_cb (struct netmsg_head*, struct iproto* UNP(_s))
 {
 	iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "MSG_REPLICA request on PRIMARY_PORT is disabled. Use direct connection instead");
 }
@@ -2435,7 +2435,7 @@ rcvr_run_final (va_list _ap)
 	// передачи управления и она по факту выполняется без необходимости
 	// блокировок, тем не менее блокировку введём для гарантии
 	//
-	static struct rwlock g_run_lock = {};
+	static struct rwlock g_run_lock = {0};
 	wlock (&g_run_lock);
 
 	//
