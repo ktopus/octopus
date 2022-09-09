@@ -269,7 +269,7 @@ static struct MC_Stats
 	 * @name Реализация интерфейса Executor
 	 */
 	/** @{*/
-	-(const char*) module;
+	-(const struct tnt_module*) module;
 	-(void) apply:(u16)_tag len:(u32)_len data:(const void*)_data;
 	-(void) info:(struct tbuf*)_out indent:(const char*)_indent;
 	-(int) snapshot;
@@ -904,6 +904,25 @@ memcached_send (struct iproto_egress* _peer, const struct iproto* _msg, const st
 	iproto_mbox_release (&mbox);
 	return msg;
 }
+
+static void memcached_init ();
+static int memcached_config_check (struct octopus_cfg* _new);
+static void memcached_config_reload (struct octopus_cfg* UNP(_old), struct octopus_cfg* UNP(_new));
+static void memcached_print_row (struct tbuf* _out, u16 _tag, struct tbuf* _op);
+static id<Executor> memcached_create (id<Shard> _shard);
+
+static const char* g_memcached_depend_on[] = {"onlineconf", NULL};
+static struct tnt_module g_memcached_module =
+{
+	.name          = g_module_name,
+	.version       = memcached_version_string,
+	.depend_on     = g_memcached_depend_on,
+	.init          = memcached_init,
+	.check_config  = memcached_config_check,
+	.reload_config = memcached_config_reload,
+	.print_row     = memcached_print_row,
+	.create        = memcached_create
+};
 
 @implementation Memcached
 /**
@@ -1976,10 +1995,10 @@ init_with_shard:(id<Shard>)_shard
 	return self;
 }
 
--(const char*)
+-(const struct tnt_module*)
 module
 {
-	return g_module_name;
+	return &g_memcached_module;
 }
 
 -(void)
@@ -3440,18 +3459,5 @@ memcached_create (id<Shard> _shard)
 	return [[Memcached alloc] init_with_shard:_shard];
 }
 
-static const char* g_memcached_depend_on[] = {"onlineconf", NULL};
-static struct tnt_module g_memcached =
-{
-	.name          = g_module_name,
-	.version       = memcached_version_string,
-	.depend_on     = g_memcached_depend_on,
-	.init          = memcached_init,
-	.check_config  = memcached_config_check,
-	.reload_config = memcached_config_reload,
-	.print_row     = memcached_print_row,
-	.create        = memcached_create
-};
-
-register_module (g_memcached)
+register_module (g_memcached_module)
 register_source ()
