@@ -723,13 +723,33 @@ feeder_init (void)
 	fiber_create ("feeder/acceptor", tcp_server, sintoa (wal_feeder), feeder_accept, NULL, NULL);
 }
 
+static int
+feeder_check_config (struct octopus_cfg* _cfg)
+{
+	extern void out_warning (int, const char*, ...);
+
+#if CFG_wal_feeder_bind_addr && CFG_wal_feeder_bind_port
+	if (_cfg->wal_feeder_bind_addr && (!strchr (_cfg->wal_feeder_bind_addr, ':') && !strchr (_cfg->wal_feeder_bind_addr, '/') && !_cfg->wal_feeder_bind_port))
+	{
+		out_warning (0, "Option 'wal_feeder_bind_port' is not set");
+		return -1;
+	}
+
+	if (net_fixup_addr (&_cfg->wal_feeder_bind_addr, _cfg->wal_feeder_bind_port) < 0)
+		out_warning (0, "Option 'wal_feeder_bind_addr' is overridden by 'wal_feeder_bind_port'");
+#endif
+
+	return 0;
+}
+
 static const char* g_feeder_depend_on[] = {"spawner", NULL};
 static struct tnt_module g_feeder_module =
 {
-	.name      = "Feeder",
-	.version   = feeder_version_string,
-	.depend_on = g_feeder_depend_on,
-	.init      = feeder_init
+	.name         = "Feeder",
+	.version      = feeder_version_string,
+	.depend_on    = g_feeder_depend_on,
+	.init         = feeder_init,
+	.check_config = feeder_check_config
 };
 
 register_module (g_feeder_module)
