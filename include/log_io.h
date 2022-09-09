@@ -17,6 +17,13 @@
 
 #include <log_io_xlog.h>
 
+//
+// Преобъявление для того, чтобы не тянуть сюда весь octopus.h
+//
+// FIXME: по хорошему работу с модулями вынести бы в отдельный *.h/m
+//
+struct tnt_module;
+
 /**
  * @brief Типы портов для подключения к другому инстансу octopus
  */
@@ -543,6 +550,9 @@ static const i8 SHARD_STATE_RETRY_LATER = INT8_MIN;
 	/**
 	 * @brief Вывести информацию о состоянии шарда в заданный буфер в текстовом
 	 *        виде
+	 *
+	 * Информация выводится в одну строку. Информацию по объекту состояния надо
+	 * запрашивать отдельно.
 	 */
 	-(void) info:(struct tbuf*)_out;
 
@@ -586,12 +596,6 @@ static const i8 SHARD_STATE_RETRY_LATER = INT8_MIN;
 	 */
 	-(void) remove;
 @end
-
-/**
- * @brief Тип функции для вывода данных записи в заданный буфер в текстовом
- *        виде
- */
-typedef void (*PrintRowData) (struct tbuf* _out, u16 _tag, struct tbuf* _data);
 
 /**
  * @brief Протокол объекта состояния шарда, который реализуется в дополнительных
@@ -670,13 +674,14 @@ typedef void (*PrintRowData) (struct tbuf* _out, u16 _tag, struct tbuf* _data);
 	-(void) apply:(u16)_tag len:(u32)_len data:(const void*)_data;
 
 	/**
-	 * @brief Вернуть функцию, которая выводит данные записи в текстовом виде в
-	 *        заданный буфер
+	 * @brief Вывести информацию о состоянии объекта в заданный буфер в текстовом
+	 *        виде
 	 *
-	 * Вызывается только для записей, созданных и засабмиченных в шард данным
-	 * модулем.
+	 * Поскольку информации может быть много, то она выводится с переводом строк,
+	 * поэтому её надо запрашивать отдельно, в составе информации по шарду она не
+	 * выводится.
 	 */
-	-(PrintRowData) print;
+	-(void) info:(struct tbuf*)_out indent:(const char*)_indent;
 
 	/**
 	 * @brief Сохранить текущее состояние объекта состояния
@@ -740,41 +745,6 @@ typedef void (*PrintRowData) (struct tbuf* _out, u16 _tag, struct tbuf* _data);
 	/** @{*/
 	-(id) retain;
 	-(id) release;
-	/** @}*/
-@end
-
-/**
- * @brief Класс для печати записей из журнала на стандартный выход начиная
- *        от ближайшего снапшота и до заданного состояния
- */
-@interface WLogPrint : Unknown<RecoverRow>
-	{
-		/**
-		 * @brief Состояние, до которого читаются записи (включительно)
-		 */
-		u64 m_scn;
-
-		/**
-		 * @brief Функция печати строки
-		 */
-		PrintRowData m_print;
-
-		/**
-		 * @brief Загрузчик
-		 */
-		id<XLogReader> m_reader;
-	}
-
-	/**
-	 * @brief Инициализация объекта печати журнала
-	 */
-	-(WLogPrint*) init_with_scn:(u64)_scn print:(PrintRowData)_print reader:(id<XLogReader>)_reader;
-
-	/**
-	 * @name Реализация методов протокола RecoveryRow
-	 */
-	/** @{*/
-	-(const struct row_v14*) recover_row:(const struct row_v14*)_row source:(int)_source;
 	/** @}*/
 @end
 
@@ -1043,18 +1013,36 @@ const char* shard_role_a (u8 _role);
 const char* shard_state_a (i8 _state);
 
 /**
- * @brief Вывод строки снапшота/журнала в заданный буфер с использованием
- *        @a _handler для расшифровки пользовательских данных
+ * @brief Вывод строки снапшота/журнала в заданный буфер
+ *
+ * @param[in] _module является указателем на указатель на модуль, который
+ *                    заполняется по результатам обработки записей
+ *                    shard_create, shard_alter и передаётся для печати
+ *                    соответствующих строк
  */
-void print_row (struct tbuf* _out, const struct row_v14* _row, PrintRowData _handler);
+void print_row (struct tbuf* _out, const struct row_v14* _row, struct tnt_module** _module);
 
 /**
  * @brief Печать заданного снапшота/журнала на стандартный вывод
  *
+ * Данная процедура по возможности выводит данные с использованием функции печати
+ * модулей, однако если это невозможно по причине отсутствия в журнале записей о
+ * создании шардов, то печать записей модулей будет выполнятся в виде шестнадцатеричных
+ * дампов.
+ *
  * @warning Данная процедура выполняется в синхронном режиме и блокирует работу
  *          всего octopus.
  */
-int read_log (const char* _filename, void (*_handler) (struct tbuf* _out, u16 _tag, struct tbuf* _row));
+int read_log (const char* _filename);
+
+/**
+ * @brief Печать журнала начиная со снапшота ближайшего к заданому @a lsn
+ *        и до заданного @a lsn
+ *
+ * @warning Данная процедура выполняется в синхронном режиме и блокирует работу
+ *          всего octopus.
+ */
+int read_log_to_lsn (u64 _lsn);
 
 /**
  * @brief Адрес, на котором ожидает запросы к feeder'у данный инстанс

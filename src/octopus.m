@@ -622,7 +622,7 @@ octopus(int argc, char **argv)
 				       "=FILE", "path to configuration file (default: " DEFAULT_CFG_FILENAME ")"),
 #if CFG_snap_dir
 			   gopt_option('C', GOPT_ARG, gopt_shorts(0), gopt_longs("cat"),
-				       "=FILE|SCN", "cat xlog to stdout in readable format and exit"),
+					   "=FILE|LSN", "cat xlog/wlog to stdout in readable format and exit"),
 			   gopt_option('i', 0, gopt_shorts('i'),
 					   gopt_longs("init-storage"),
 					   NULL, "initialize storage (an empty snapshot file) and exit"),
@@ -688,15 +688,10 @@ octopus(int argc, char **argv)
 			}
 
 			//
-			// Данные будет выводить первый модуль, который определил
-			// соответствующую функцию
+			// Здесь можно не грузить конфигурацию, так как подсистема
+			// модулей работает и без неё
 			//
-			/* TODO: sane module selection */
-			foreach_module (m)
-			{
-				if (m->cat != NULL)
-					return m->cat (cat_filename);
-			}
+			return read_log (cat_filename);
 		}
 		//
 		// Иначе считаем, что задан @a scn нулевого шарда
@@ -706,8 +701,8 @@ octopus(int argc, char **argv)
 			//
 			// Пытаемся преобразовать параметр в номер состояния
 			//
-			u64 scn = strtoull (cat_filename, NULL, 10);
-			if (scn == 0)
+			u64 lsn = strtoull (cat_filename, NULL, 10);
+			if (lsn == 0)
 			{
 				say_error ("invalid scn:'%s'", cat_filename);
 				exit (EX_USAGE);
@@ -732,14 +727,9 @@ octopus(int argc, char **argv)
 				say_syserror ("can't chdir to `%s'", cfg.work_dir);
 
 			//
-			// Данные будет выводить первый модуль, который определил
-			// соответствующую функцию
+			// Запускаем вывод записей журнала
 			//
-			foreach_module (m)
-			{
-				if (m->cat_scn)
-					return m->cat_scn (scn);
-			}
+			return read_log_to_lsn (lsn);
 		}
 
 		panic("no --cat action defined");

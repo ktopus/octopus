@@ -51,11 +51,13 @@ apply:(u16)_tag len:(u32)_len data:(const void*)_data
 		m_state = *(const i8*)_data;
 }
 
--(PrintRowData)
-print
+-(void)
+info:(struct tbuf*)_out indent:(const char*)_indent;
 {
+	(void)_out;
+	(void)_indent;
+
 	panic ("%s: must be reimplemented in subclass", __func__);
-	return NULL;
 }
 
 -(int)

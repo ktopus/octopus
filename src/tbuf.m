@@ -379,21 +379,26 @@ tbuf_recv(struct tbuf *buf, int fd)
 }
 
 /* for debug printing */
-char *
-tbuf_to_hex(const struct tbuf *x)
+char*
+tbuf_to_hex (const struct tbuf* _b, struct palloc_pool* _pool)
 {
-	const unsigned char *data = x->ptr;
-	size_t len = tbuf_len(x);
-	char *out = palloc(x->pool, len * 3 + 1);
-	char *p = out;
+	assert (_b && _pool);
 
-	for (int i = 0; i < len; i++, p+=3) {
+	const unsigned char* data = _b->ptr;
+	size_t len = tbuf_len (_b);
+
+	char* out = palloc (_pool, len*3 + 1);
+
+	char* p = out;
+	for (int i = 0; i < len; ++i, p += 3)
+	{
 		u8 c = *(data + i);
 		p[0] = hex[c>>4];
 		p[1] = hex[c&15];
 		p[2] = ' ';
 	}
-	p[0] = 0;
+
+	p[0] = '\0';
 
 	return out;
 }

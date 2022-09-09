@@ -2772,7 +2772,7 @@ xdir_greatest_lsn (XDir* _xdir)
 	return (count > 0) ? lsns[count - 1] : 0;
 }
 
-XLog*
+u64
 xdir_find_with_lsn (XDir* _xdir, u64 _lsn)
 {
 	assert (_xdir);
@@ -2788,7 +2788,7 @@ xdir_find_with_lsn (XDir* _xdir, u64 _lsn)
 	// Если файлов в каталоге нет
 	//
 	if (count == 0)
-		return nil;
+		return 0;
 
 	//
 	// Сразу проверяем крайний случай, когда заданный @a lsn меньше
@@ -2797,7 +2797,7 @@ xdir_find_with_lsn (XDir* _xdir, u64 _lsn)
 	if (_lsn < *lsns)
 	{
 		say_warn ("%s: requested lsn:%"PRIu64" is missing", __func__, _lsn);
-		return nil;
+		return 0;
 	}
 
 	//
@@ -2828,7 +2828,7 @@ xdir_find_with_lsn (XDir* _xdir, u64 _lsn)
 	// Нужный файл найден
 	//
 	assert (count > 0);
-	return xdir_open_for_read (_xdir, *lsns, NULL);
+	return *lsns;
 }
 
 XLog*

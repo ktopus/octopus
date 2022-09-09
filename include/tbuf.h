@@ -177,6 +177,6 @@ void tbuf_putul(struct tbuf *b, uint64_t u);
 void tbuf_putl(struct tbuf *b, int64_t i);
 
 ssize_t tbuf_recv(struct tbuf *b, int fd);
-char *tbuf_to_hex(const struct tbuf *x);
+char* tbuf_to_hex (const struct tbuf* _b, struct palloc_pool* _pool);
 
 #endif

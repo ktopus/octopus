@@ -5031,8 +5031,11 @@ recover_row:(const struct row_v14*)_row source:(int)_source
 	//
 	if (raft_append (self, flags, _row->scn, prev_term, _row->ssn, term, _row->tag, _row->tm, tbuf_len (&data), data.ptr) != 1)
 	{
+		struct tnt_module* m = module ([m_executor module]);
+		assert (m);
+
 		struct tbuf out = TBUF (NULL, 0, fiber->pool);
-		print_row (&out, _row, [m_executor print]);
+		print_row (&out, _row, &m);
 		say_error ("failed row:%.*s\n", tbuf_len (&out), (char*)out.ptr);
 
 		//

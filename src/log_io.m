@@ -28,7 +28,9 @@
 #include <tbuf.h>
 #include <pickle.h>
 #include <iproto.h>
+#include <octopus.h>
 
+#include <log_io_reader.h>
 #include <log_io_recovery.h>
 
 #include "log_io.h"
@@ -84,42 +86,6 @@ release
 		return [self free];
 
 	return self;
-}
-@end
-
-@implementation WLogPrint
--(WLogPrint*)
-init_with_scn:(u64)_scn print:(PrintRowData)_print reader:(id<XLogReader>)_reader
-{
-	[super init];
-
-	m_scn    = _scn;
-	m_print  = _print;
-	m_reader = _reader;
-
-	return self;
-}
-
--(const struct row_v14*)
-recover_row:(const struct row_v14*)_row source:(int)_source
-{
-	assert ([m_reader source] == _source);
-	(void)_source;
-
-	if ((m_scn < _row->scn) && ((_row->tag&TAG_TYPE_MASK) == TAG_WLOG))
-	{
-		[m_reader stop];
-		return _row;
-	}
-
-	//
-	// Выводим запись в стандартный вывод
-	//
-	struct tbuf buf = TBUF (NULL, 0, fiber->pool);
-	print_row (&buf, _row, m_print);
-	puts (buf.ptr);
-
-	return _row;
 }
 @end
 
@@ -1079,7 +1045,7 @@ print_row_f (struct tbuf* _out, const char* _name, u64 _value)
 }
 
 void
-print_row (struct tbuf* _out, const struct row_v14* _row, PrintRowData _handler)
+print_row (struct tbuf* _out, const struct row_v14* _row, struct tnt_module** _module)
 {
 	//
 	// Нужна ли печать заголовка
@@ -1094,13 +1060,6 @@ print_row (struct tbuf* _out, const struct row_v14* _row, PrintRowData _handler)
 		else
 			print_header = 1;
 	}
-
-	//
-	// Если не задана функция вывода блока данных записи, то выводим её в виде
-	// блока памяти в шестнадцатиричном виде
-	//
-	if (!_handler)
-		_handler = hexdump;
 
 	//
 	// Отделяем тип тэга
@@ -1267,7 +1226,10 @@ print_row (struct tbuf* _out, const struct row_v14* _row, PrintRowData _handler)
 				//
 				// Модуль
 				//
-				tbuf_printf (_out, " module:%s", read_cstring_u8 (&sop_data));
+				const char* module_name = read_cstring_u8 (&sop_data);
+				tbuf_printf (_out, " module:%s", module_name);
+				if (_module)
+					*_module = module (module_name);
 
 				//
 				// Список инстансов
@@ -1289,7 +1251,10 @@ print_row (struct tbuf* _out, const struct row_v14* _row, PrintRowData _handler)
 
 		case snap_data|TAG_WLOG:
 			tbuf_append_lit (_out, "[");
-			_handler (_out, read_u16 (&row_data), &row_data);
+			if (_module && *_module && (*_module)->print_row)
+				(*_module)->print_row (_out, _row->tag, &row_data);
+			else
+				hexdump (_out, _row->tag, &row_data);
 			tbuf_append_lit (_out, "]");
 			break;
 
@@ -1313,7 +1278,10 @@ print_row (struct tbuf* _out, const struct row_v14* _row, PrintRowData _handler)
 		// так как только модуль знает, что там находится
 		//
 		default:
-			_handler (_out, _row->tag, &row_data);
+			if (_module && *_module && (*_module)->print_row)
+				(*_module)->print_row (_out, _row->tag, &row_data);
+			else
+				hexdump (_out, _row->tag, &row_data);
 			break;
 	}
 
@@ -1322,18 +1290,24 @@ print_row (struct tbuf* _out, const struct row_v14* _row, PrintRowData _handler)
 	//
 	if (tbuf_len (&row_data) > 0)
 	{
+		assert (_module && *_module && (*_module)->print_row);
 		tbuf_append_lit (_out, " aux:");
 		hexdump (_out, _row->tag, &row_data);
 	}
 }
 
 int
-read_log (const char* _filename, void (*_handler)(struct tbuf* _out, u16 _tag, struct tbuf* _row))
+read_log (const char* _filename)
 {
 	//
 	// Заголовок файла
 	//
 	u64 scns[MAX_SHARDS];
+
+	//
+	// Список модулей для обработки записей шардов
+	//
+	struct tnt_module* modules[MAX_SHARDS] = {};
 
 	//
 	// Открываем заданный журнал для чтения
@@ -1375,7 +1349,7 @@ read_log (const char* _filename, void (*_handler)(struct tbuf* _out, u16 _tag, s
 			// Печатаем строку в заданный буфер
 			//
 			struct tbuf out = TBUF (NULL, 0, fiber->pool);
-			print_row (&out, row, _handler);
+			print_row (&out, row, &modules[row->shard_id]);
 
 			//
 			// Если есть что выводить
@@ -1436,6 +1410,96 @@ read_log (const char* _filename, void (*_handler)(struct tbuf* _out, u16 _tag, s
 		return -1;
 	}
 
+	return 0;
+}
+
+/**
+ * @brief Класс для печати записей из журнала на стандартный выход начиная
+ *        от ближайшего снапшота и до заданного состояния
+ */
+@interface WLogPrint : Unknown<RecoverRow>
+	{
+		/**
+		 * @brief @a lsn журнала, до которого читаются записи (включительно)
+		 */
+		u64 m_lsn;
+
+		/**
+		 * @brief Загрузчик
+		 */
+		id<XLogReader> m_reader;
+
+		/**
+		 * @brief Список модулей шардов
+		 */
+		struct tnt_module* m_modules[MAX_SHARDS];
+	}
+
+	/**
+	 * @brief Инициализация объекта печати журнала
+	 */
+	-(WLogPrint*) init_with_lsn:(u64)_lsn reader:(id<XLogReader>)_reader;
+
+	/**
+	 * @name Реализация методов протокола RecoveryRow
+	 */
+	/** @{*/
+	-(const struct row_v14*) recover_row:(const struct row_v14*)_row source:(int)_source;
+	/** @}*/
+@end
+
+@implementation WLogPrint
+-(WLogPrint*)
+init_with_lsn:(u64)_lsn reader:(id<XLogReader>)_reader
+{
+	[super init];
+
+	m_lsn    = _lsn;
+	m_reader = _reader;
+	memset (m_modules, 0, sizeof (m_modules));
+
+	return self;
+}
+
+-(const struct row_v14*)
+recover_row:(const struct row_v14*)_row source:(int)_source
+{
+	assert ([m_reader source] == _source);
+	(void)_source;
+
+	if ((m_lsn < _row->lsn) && ((_row->tag&TAG_TYPE_MASK) == TAG_WLOG))
+	{
+		[m_reader stop];
+		return _row;
+	}
+
+	//
+	// Выводим запись в стандартный вывод
+	//
+	struct tbuf buf = TBUF (NULL, 0, fiber->pool);
+	print_row (&buf, _row, &m_modules[_row->shard_id]);
+	puts (buf.ptr);
+
+	return _row;
+}
+@end
+
+int
+read_log_to_lsn (u64 _lsn)
+{
+	XLogReaderLocal* reader  = [[XLogReaderLocal alloc] init_snap_with_lsn:_lsn shard:SHARD_ID_UNDEFINED];
+	WLogPrint*       printer = [[WLogPrint alloc] init_with_lsn:_lsn reader:reader];
+
+	[reader load:printer timeout:0];
+	if ([reader state] == 0)
+		say_info ("%s: lsn:%"PRIu64" not reached", __func__, _lsn);
+	else if (([reader state]&XLOG_READER_STATE_ABORT) != 0)
+		say_info ("%s: lsn:%"PRIu64" reached", __func__, _lsn);
+	else
+		say_error ("%s: unable to load records up to lsn:%"PRIu64, __func__, _lsn);
+
+	[printer release];
+	[reader release];
 	return 0;
 }
 

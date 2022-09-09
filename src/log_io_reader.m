@@ -796,7 +796,7 @@ init_snap_with_lsn:(u64)_lsn shard:(u16)_sid ssn:(u64)_ssn
 	//
 	m_xlog = xdir_open_for_read (g_snap_dir, _lsn, NULL);
 	assert (!m_xlog || (xlog_filetype (m_xlog) == TAG_SNAP));
-	assert (!m_xlog || (xlog_lsn (m_xlog) == _lsn));
+	assert (!m_xlog || (xlog_lsn (m_xlog) <= _lsn));
 
 	//
 	// Если начальный файл открыть не удалось, то загрузчик работать
@@ -826,71 +826,12 @@ init_snap_with_lsn:(u64)_lsn shard:(u16)_sid ssn:(u64)_ssn
 }
 
 -(XLogReaderLocal*)
-init_snap_with_scn:(u64)_scn shard:(u16)_sid
+init_snap_with_lsn:(u64)_lsn shard:(u16)_sid
 {
-	assert ((_sid < MAX_SHARDS) || (_sid == SHARD_ID_UNDEFINED));
+	if (_lsn > 0)
+		_lsn = xdir_find_with_lsn (g_snap_dir, _lsn);
 
-	[super init];
-
-	m_xlog         = nil;
-	m_row_cache    = NULL;
-	m_wlog_cut_lsn = 0;
-
-	//
-	// Если задана загрузка начиная с наиболее свежего снапшота
-	// то находим его @a _lsn
-	//
-	u64 lsn = 0;
-	if (_scn == 0)
-	{
-		lsn = xdir_greatest_lsn (g_snap_dir);
-
-		//
-		// Если снапшота нет, то ничего не открываем
-		//
-		if (lsn == 0)
-		{
-			reader_state_add (self, XLOG_READER_STATE_FAIL);
-			return self;
-		}
-	}
-
-	//
-	// Если задана загрузка определённого снапшота с определённой
-	// позиции, то просто его открываем. Фильтровать будет reader_load
-	//
-	m_xlog = NULL;
-	if (_scn == 0)
-		m_xlog = xdir_open_for_read (g_snap_dir, lsn, NULL);
-	else
-		m_xlog = xdir_find_with_scn (g_snap_dir, _sid, _scn, 0);
-	assert (!m_xlog || (xlog_filetype (m_xlog) == TAG_SNAP));
-
-	//
-	// Если начальный файл открыть не удалось, то загрузчик работать
-	// не может
-	//
-	if (!m_xlog)
-	{
-		say_error ("%s: can't open snap for scn:%"PRIu64, __func__, _scn);
-		reader_state_add (self, XLOG_READER_STATE_FAIL);
-		return self;
-	}
-
-	//
-	// Устанавливаем параметры "виртуальной" последней прочитанной
-	// записи перед открытым файлом журнала c заданием, что грузим
-	// данные начиная с журнала (TAG_WLOG)
-	//
-	reader_set (self, xlog_lsn (m_xlog) - 1, 0, 0, TAG_WLOG, _sid);
-
-	//
-	// Задаём дополнительный фильтр только по @a _sid, всё остальное
-	// сделает задание @a _scn в предыдущем вызове
-	//
-	reader_fp_set (self, 0, 0, _sid);
-
-	return self;
+	return [self init_snap_with_lsn:_lsn shard:_sid ssn:0];
 }
 
 -(XLogReaderLocal*)
@@ -910,7 +851,7 @@ init_wlog_with_lsn:(u64)_lsn shard:(u16)_sid
 	// единицу больше заданного (то есть следующую за заданной запись).
 	// Данный код даст ошибку только если журналов вообще нет и читать нечего
 	//
-	m_xlog = xdir_find_with_lsn (g_wlog_dir, _lsn + 1);
+	m_xlog = xdir_open_for_read (g_wlog_dir, xdir_find_with_lsn (g_wlog_dir, _lsn + 1), NULL);
 	assert (!m_xlog || (xlog_filetype (m_xlog) == TAG_WLOG));
 
 	//

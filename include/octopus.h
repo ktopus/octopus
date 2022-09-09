@@ -80,7 +80,7 @@ struct tnt_module
 	/**
 	 * @brief Версия модуля
 	 */
-	const char *version;
+	const char* version;
 
 	/**
 	 * @brief Должен быть инициализирован до модуля с заданным именем
@@ -95,12 +95,12 @@ struct tnt_module
 	/**
 	 * @brief Функция инициализации модуля
 	 */
-	void (*init)(void);
+	void (*init) (void);
 
 	/**
 	 * @brief Функция проверки конфигурации модуля
 	 */
-	i32  (*check_config) (struct octopus_cfg *conf);
+	i32 (*check_config) (struct octopus_cfg *conf);
 
 	/**
 	 * @brief Функция перезагрузки конфигурации модуля
@@ -108,24 +108,14 @@ struct tnt_module
 	void (*reload_config) (struct octopus_cfg* _old, struct octopus_cfg* _new);
 
 	/**
-	 * @brief Функция вывода в текстовом виде заданного файла снапшота или журнала
-	 */
-	int (*cat) (const char* _filename);
-
-	/**
-	 * @brief FIXME:???
-	 */
-	int (*cat_scn) (u64 _scn);
-
-	/**
-	 * @brif Функция вывода запрошенной информации по модулю
-	 */
-	void (*info) (struct tbuf* _out, const char* _what);
-
-	/**
 	 * @brief FIXME:???
 	 */
 	void (*exec) (char* _s, int _len, struct tbuf* _out);
+
+	/**
+	 * @brief Функция печати строки в заданный буфер
+	 */
+	void (*print_row) (struct tbuf* _out, u16 _tag, struct tbuf* _data);
 
 	/**
 	 * @brief Функция создания объекта управления состоянием для заданного шарда

@@ -257,18 +257,21 @@ admin_dispatch(int fd, struct tbuf *rbuf)
 		}
 
 		action show_info {
-			struct tbuf *code;
 			const char* opt = NULL;
-			if (info_net) opt = "net";
-			else if (info_string) {
-				code = tbuf_alloc(fiber->pool);
-				tbuf_append(code, strstart, strend - strstart);
-				opt = code->ptr;
+			if (info_net)
+			{
+				opt = "net";
 			}
-			start(out);
-			if (module(NULL)->info != NULL)
-				module(NULL)->info(out, opt);
-			end(out);
+			else if (info_string)
+			{
+				struct tbuf opts = TBUF (NULL, 0, fiber->pool);
+				tbuf_append (&opts, strstart, strend - strstart);
+				opt = opts.ptr;
+			}
+
+			start (out);
+			rcvr_info (out, opt);
+			end (out);
 		}
 
 		action help {
@@ -303,16 +306,15 @@ admin_dispatch(int fd, struct tbuf *rbuf)
 			fiber_write(fd, out->ptr, tbuf_len(out));
 			tbuf_reset(out);
 
-			struct tbuf *code = tbuf_alloc(fiber->pool);
-
 			lua_State *oldL = fiber->L;
 			fiber->L = luaT_make_repl_env(fd);
 
-			while ((pe = rbuf_getline(fd, rbuf)) != NULL) {
+			while ((pe = rbuf_getline(fd, rbuf)) != NULL)
+			{
 				*pe++ = 0;
 				char *line = rbuf->ptr;
 				int len = pe - line;
-				tbuf_ltrim(rbuf, len);
+				tbuf_ltrim (rbuf, len);
 
 				if (strcmp(line, "###") == 0) {
 					end(out);
@@ -323,7 +325,6 @@ admin_dispatch(int fd, struct tbuf *rbuf)
 				fiber_write(fd, out->ptr, tbuf_len(out));
 				fiber_write(fd, "> ", 2);
 				tbuf_reset(out);
-				tbuf_reset(code);
 			}
 
 			fiber->L = oldL;
