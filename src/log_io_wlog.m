@@ -1192,7 +1192,7 @@ pack_submit:(struct wlog_pack*)_pack
  * ev_loop.
  */
 static void
-wlog_pipe_send (ev_prepare* _ev, int)
+wlog_pipe_send (ev_prepare* _ev, int UNP(_revents))
 {
 	WLog* self = container_of (_ev, WLog, m_prepare);
 
@@ -1240,7 +1240,7 @@ wlog_pipe_send (ev_prepare* _ev, int)
  * @brief Обработчик ответов от процесса сохранения записей в журнале
  */
 static void
-wlog_pipe_recv (ev_io* _ev, int)
+wlog_pipe_recv (ev_io* _ev, int UNP(_revents))
 {
 	//
 	// Ответ, который мы будем передавать нитям в случае сбоя в процессе
