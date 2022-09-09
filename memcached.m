@@ -3394,15 +3394,7 @@ memcached_config_check (struct octopus_cfg* _new)
 {
 	extern void out_warning (int _v, char* _format, ...);
 
-	int memcached_count = 0;
 	int errors = 0;
-
-	//
-	// Если задан вторичный адрес, то на нём будет запущен акцептор запросов
-	// у нулевому шарду
-	//
-	if (_new->secondary_addr)
-		++memcached_count;
 
 	//
 	// Разбираем конфигурацию и проверяем возможность запуска акцепторов на
@@ -3413,15 +3405,13 @@ memcached_config_check (struct octopus_cfg* _new)
 		u16 sid = (*p)->shard;
 		if (sid >= MAX_SHARDS)
 		{
-			out_warning (0, "%s: can't accept requests to shard:%i", __func__, sid);
+			out_warning (0, "%s: can't accept requests to shard:%i, it is out of range [0, %"PRIu16"]", __func__, sid, MAX_SHARDS - 1);
 			++errors;
 			continue;
 		}
-
-		++memcached_count;
 	}
 
-	return ((memcached_count == 0) || (errors > 0)) ? -1 : 0;
+	return (errors > 0) ? -1 : 0;
 }
 
 /**
@@ -3435,7 +3425,8 @@ memcached_config_reload (struct octopus_cfg* UNP(_old), struct octopus_cfg* UNP(
 	//        ли что-либо перенастраивать сейчас
 	//
 	// По идее здесь надо вызывать cfg_peers_reset и переинициализировать внутреннюю
-	// конфигурацию всех щардов с пересчётом идентификаторов инстансов
+	// конфигурацию всех щардов с пересчётом идентификаторов инстансов, но и возмжно
+	// перестартовать акцепторы соединений
 	//
 }
 
