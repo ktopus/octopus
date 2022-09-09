@@ -625,7 +625,7 @@ netmsg_io_write_cb(ev_io *ev, int events)
 }
 
 ssize_t
-netmsg_io_read_for_cb (ev_io* _ev, int)
+netmsg_io_read_for_cb (ev_io* _ev, int UNP(_revents))
 {
 	struct netmsg_io* io = container_of (_ev, struct netmsg_io, in);
 
