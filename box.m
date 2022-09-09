@@ -109,7 +109,7 @@ box_getSelfByID (u16 _sid, bool _nothrow)
 	//
 	// Проверяем статус
 	//
-	if ([self state] != SHARD_STATE_VALID)
+	if ([self state] != SHARD_STATE_VALID_D)
 	{
 		if (_nothrow)
 			return nil;
@@ -862,7 +862,7 @@ apply:(u16)_tag len:(u32)_len data:(const void*)_data
 		{
 			[super apply:_tag len:_len data:_data];
 
-			if ([self state] == SHARD_STATE_VALID)
+			if ([self state] == SHARD_STATE_VALID_D)
 			{
 				say_debug ("%s, set valid state of box", __func__);
 
@@ -1515,7 +1515,7 @@ box_init_secondary (struct iproto_service* _secondary)
  * @brief Вторая часть инициализации
  */
 static void
-box_init_finalize (struct iproto_service* _primary, struct iproto_service* _secondary, void*/* _data*/)
+box_init_finalize (struct iproto_service* _primary, struct iproto_service* _secondary, void* UNP(_data))
 {
 	box_init_primary (_primary);
 	box_init_secondary (_secondary);
@@ -1543,7 +1543,7 @@ box_init_finalize (struct iproto_service* _primary, struct iproto_service* _seco
  * @brief Статистика по использованию памяти
  */
 static void
-box_stat_mem_cb (int/* _base*/)
+box_stat_mem_cb (int UNP(_base))
 {
 	char cbuf[64];
 	struct tbuf buf = TBUF_BUF (cbuf);
@@ -1712,7 +1712,7 @@ box_config_check (struct octopus_cfg* _new)
  * @brief Перезагрузка конфигурации
  */
 static void
-box_config_reload (struct octopus_cfg*/* _old*/, struct octopus_cfg*/* _new*/)
+box_config_reload (struct octopus_cfg*/* _old*/, struct octopus_cfg* UNP(_new))
 {
 	//
 	// Если данный модуль является первичным модулем инстанса, то он
