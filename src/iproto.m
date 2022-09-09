@@ -822,47 +822,53 @@ code
 }
 @end
 
-#if CFG_primary_addr
 static int
-iproto_fixup_addr(struct octopus_cfg *cfg)
+iproto_fixup_addr (struct octopus_cfg* _cfg)
 {
-	extern void out_warning (int v, char *format, ...);
-	if (!cfg->primary_addr && (cfg->primary_port == 0))
+	extern void out_warning (int, const char*, ...);
+
+#if CFG_primary_addr
+	if (!_cfg->primary_addr && (_cfg->primary_port == 0))
 	{
 		out_warning (0, "'primary_addr' must be defined");
 		return -1;
 	}
 
 #if CFG_primary_port && CFG_secondary_port
-	if (cfg->primary_addr && (!strchr (cfg->primary_addr, ':') && !strchr (cfg->primary_addr, '/') && !cfg->primary_port))
+	if (_cfg->primary_addr && (!strchr (_cfg->primary_addr, ':') && !strchr (_cfg->primary_addr, '/') && !_cfg->primary_port))
 	{
 		out_warning (0, "Option 'primary_port' is not set");
 		return -1;
 	}
 
-	if (net_fixup_addr (&cfg->primary_addr, cfg->primary_port) < 0)
+	if (net_fixup_addr (&_cfg->primary_addr, _cfg->primary_port) < 0)
 		out_warning (0, "Option 'primary_addr' is overridden by 'primary_port'");
 
-	if (net_fixup_addr (&cfg->secondary_addr, cfg->secondary_port) < 0)
+	if (net_fixup_addr (&_cfg->secondary_addr, _cfg->secondary_port) < 0)
 		out_warning (0, "Option 'secondary_addr' is overridden by 'secondary_port'");
 #endif
+#endif
+
+#if CFG_wal_feeder_bind_addr && CFG_wal_feeder_bind_port
+	if (net_fixup_addr (&_cfg->wal_feeder_bind_addr, _cfg->wal_feeder_bind_port) < 0)
+		out_warning (0, "Option 'wal_feeder_bind_addr' is overridden by 'wal_feeder_bind_port'");
+#endif
+
 	return 0;
 }
 
-void iproto_init(void);
-static struct tnt_module iproto_mod = {
-	.init = iproto_init,
+static void
+iproto_init (void)
+{
+	stat_base    = stat_register (stat_ops, nelem (stat_ops));
+	stat_cb_base = stat_register_callback ("stat", report_ingress_cnt);
+}
+
+static struct tnt_module g_iproto_module =
+{
+	.init         = iproto_init,
 	.check_config = iproto_fixup_addr
 };
 
-register_module(iproto_mod);
-#endif
-
-void
-iproto_init(void)
-{
-	stat_base = stat_register(stat_ops, nelem(stat_ops));
-	stat_cb_base = stat_register_callback("stat", report_ingress_cnt);
-}
-
-register_source();
+register_module (g_iproto_module)
+register_source ()

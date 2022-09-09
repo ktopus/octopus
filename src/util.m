@@ -518,6 +518,9 @@ title (const char* _fmt, ...)
 #if CFG_secondary_addr
 		cat (buf, sizeof (buf), " sec:", cfg.secondary_addr, "");
 #endif
+#if CFG_wal_feeder_bind_addr
+		cat (buf, sizeof (buf), " feeder:", cfg.wal_feeder_bind_addr, "");
+#endif
 #if CFG_admin_addr
 		cat (buf, sizeof (buf), " adm:", cfg.admin_addr, "");
 #endif

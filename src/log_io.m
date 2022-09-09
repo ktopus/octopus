@@ -1518,27 +1518,6 @@ feeder_bind_addr ()
 			panic ("%s: can't parse cfg.wal_feeder_bind_addr '%s'", __func__, cfg.wal_feeder_bind_addr);
 	}
 
-	//
-	// Если задан порт для feeder'а инстанса, то он переопределяет тот,
-	// который задан для wal_feeder_bind_addr
-	//
-	if (cfg.wal_feeder_bind_port > 0)
-	{
-		if (cfg.wal_feeder_bind_port > UINT16_MAX)
-			panic ("%s: cfg.wal_feeder_bind_port must be less or equal %"PRIu16, __func__, UINT16_MAX);
-
-		//
-		// Если wal_feeder_bind_addr не задан, то биндимся на любой адрес
-		//
-		if (feeder.sin_family == AF_UNSPEC)
-		{
-			feeder.sin_family      = AF_INET;
-			feeder.sin_addr.s_addr = INADDR_ANY;
-		}
-
-		feeder.sin_port = htons (cfg.wal_feeder_bind_port);
-	}
-
 	return (feeder.sin_family != AF_UNSPEC) ? &feeder : NULL;
 }
 
