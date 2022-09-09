@@ -474,7 +474,7 @@ admin_handler (va_list _ap)
 }
 
 static void
-admin_accept (int _fd, void*)
+admin_accept (int _fd, void* __attribute__ ((unused)))
 {
 	if (!fiber_create ("admin/handler", admin_handler, _fd))
 	{
