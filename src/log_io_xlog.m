@@ -1218,7 +1218,7 @@ xlog_inprogress (XLog* _xlog)
 }
 
 void
-xlog_prealloc (XLog* _xlog, off_t _reserved)
+xlog_prealloc (XLog* UNP(_xlog), off_t UNP(_reserved))
 {
 #if HAVE_FALLOCATE && defined (FALLOC_FL_KEEP_SIZE)
 	assert (_xlog);
