@@ -376,7 +376,7 @@ static const u8 SHARD_ROLE_FOLLOWER = 2;
 /** @}*/
 
 /**
- * @brief Константы состояния шарда
+ * @name Константы состояния шарда
  *
  * Состояния кодируются значениями от 0 и меньше, чтобы можно было
  * их передавать в рамках протокола RAFT, где 1 - положительный ответ
@@ -392,7 +392,7 @@ static const u8 SHARD_ROLE_FOLLOWER = 2;
 /**
  * @brief Шард находится в полностью рабочем состоянии
  */
-static const i8 SHARD_STATE_VALID = 0;
+#define SHARD_STATE_VALID_D (0)
 /**
  * @brief Начало длительных операций с шардом
  *
@@ -405,40 +405,40 @@ static const i8 SHARD_STATE_VALID = 0;
  * в процессе загрузки может придти несколько, а применить надо только
  * последнюю.
  */
-static const i8 SHARD_STATE_INITIAL = -1;
+#define SHARD_STATE_INITIAL_D (-1)
 /**
  * @brief Шард находится в нерабочем состоянии и может быть переведён
  *        в рабочее только вмешательством администратора
  */
-static const i8 SHARD_STATE_INVALID = -2;
+#define SHARD_STATE_INVALID_D (-2)
 /**
  * @brief Шард находится в нерабочем состоянии из-за несовпадения
  *        накопленных контрольных сумм журнала и может быть переведён
  *        в рабочее только вмешательством администратора
  */
-static const i8 SHARD_STATE_INVALID_RUN_CRC = -3;
+#define SHARD_STATE_INVALID_RUN_CRC_D (-3)
 /**
  * @brief Шард находится в нерабочем состоянии из-за несовпадения
  *        журналов и может быть переведён в рабочее только вмешательством
  *        администратора
  */
-static const i8 SHARD_STATE_INVALID_WLOG_MISMATCH = -4;
+#define SHARD_STATE_INVALID_WLOG_MISMATCH_D (-4)
 /**
  * @brief Шард находится в процессе загрузки локального снапшота
  */
-static const i8 SHARD_STATE_LOCAL_SNAP = -5;
+#define SHARD_STATE_LOCAL_SNAP_D (-5)
 /**
  * @brief Шард находится в процессе загрузки локального журнала
  */
-static const i8 SHARD_STATE_LOCAL_WLOG = -6;
+#define SHARD_STATE_LOCAL_WLOG_D (-6)
 /**
  * @brief Шард находится в процессе загрузки снапшота с другого инстанса
  */
-static const i8 SHARD_STATE_REMOTE_SNAP = -7;
+#define SHARD_STATE_REMOTE_SNAP_D (-7)
 /**
  * @brief Шард находится в процессе загрузки журнала с другого инстанса
  */
-static const i8 SHARD_STATE_REMOTE_WLOG = -8;
+#define SHARD_STATE_REMOTE_WLOG_D (-8)
 /**
  * @brief Специальное состояние, не являющееся на самом деле состоянием,
  *        которое используется только в качестве ответа лидеру чтобы указать
@@ -446,7 +446,23 @@ static const i8 SHARD_STATE_REMOTE_WLOG = -8;
  *
  * При этом шард может быть в рабочем состоянии.
  */
-static const i8 SHARD_STATE_RETRY_LATER = INT8_MIN;
+#define SHARD_STATE_RETRY_LATER_D (INT8_MIN)
+/** @}*/
+
+/**
+ * @brief Константы состояния шарда для использования там, где нужны ссылки
+ *        на переменные
+ */
+/** @{*/
+static const i8 SHARD_STATE_VALID = SHARD_STATE_VALID_D;
+static const i8 SHARD_STATE_INITIAL = SHARD_STATE_INITIAL_D;
+static const i8 SHARD_STATE_INVALID = SHARD_STATE_INVALID_D;
+static const i8 SHARD_STATE_INVALID_RUN_CRC = SHARD_STATE_INVALID_RUN_CRC_D;
+static const i8 SHARD_STATE_INVALID_WLOG_MISMATCH = SHARD_STATE_INVALID_WLOG_MISMATCH_D;
+static const i8 SHARD_STATE_LOCAL_SNAP = SHARD_STATE_LOCAL_SNAP_D;
+static const i8 SHARD_STATE_LOCAL_WLOG = SHARD_STATE_LOCAL_WLOG_D;
+static const i8 SHARD_STATE_REMOTE_SNAP = SHARD_STATE_REMOTE_SNAP_D;
+static const i8 SHARD_STATE_REMOTE_WLOG = SHARD_STATE_REMOTE_WLOG_D;
 /** @}*/
 
 /**

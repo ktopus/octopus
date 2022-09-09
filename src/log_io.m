@@ -995,23 +995,23 @@ shard_role_a (u8 _role)
 const char*
 shard_state_a (i8 _state)
 {
-	if (_state == SHARD_STATE_VALID)
+	if (_state == SHARD_STATE_VALID_D)
 		return "VALID";
-	if (_state == SHARD_STATE_INITIAL)
+	if (_state == SHARD_STATE_INITIAL_D)
 		return "INITIAL";
-	if (_state == SHARD_STATE_LOCAL_SNAP)
+	if (_state == SHARD_STATE_LOCAL_SNAP_D)
 		return "LOADING LOCAL SNAP";
-	if (_state == SHARD_STATE_LOCAL_WLOG)
+	if (_state == SHARD_STATE_LOCAL_WLOG_D)
 		return "LOADING LOCAL WLOG";
-	if (_state == SHARD_STATE_REMOTE_SNAP)
+	if (_state == SHARD_STATE_REMOTE_SNAP_D)
 		return "LOADING REMOTE SNAP";
-	if (_state == SHARD_STATE_REMOTE_WLOG)
+	if (_state == SHARD_STATE_REMOTE_WLOG_D)
 		return "LOADING REMOTE WLOG";
-	if (_state == SHARD_STATE_INVALID_RUN_CRC)
+	if (_state == SHARD_STATE_INVALID_RUN_CRC_D)
 		return "INVALID (RUN CRC)";
-	if (_state == SHARD_STATE_INVALID_WLOG_MISMATCH)
+	if (_state == SHARD_STATE_INVALID_WLOG_MISMATCH_D)
 		return "INVALID (WLOG MISMATCH)";
-	if (_state == SHARD_STATE_INVALID)
+	if (_state == SHARD_STATE_INVALID_D)
 		return "INVALID";
 	return "UNKNOWN";
 }

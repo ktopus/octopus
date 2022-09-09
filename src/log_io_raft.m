@@ -2248,9 +2248,9 @@ raft_apply (Raft* _self, u8 _flags, u64 _ssn, u16 _tag, u32 _len, const void* _d
 	// Если шард оказался в невалидном состоянии, то данная функция вызываться
 	// не должна
 	//
-	assert ((state != SHARD_STATE_INVALID) &&
-			(state != SHARD_STATE_INVALID_WLOG_MISMATCH) &&
-			(state != SHARD_STATE_INVALID_RUN_CRC));
+	assert ((state != SHARD_STATE_INVALID_D) &&
+			(state != SHARD_STATE_INVALID_WLOG_MISMATCH_D) &&
+			(state != SHARD_STATE_INVALID_RUN_CRC_D));
 
 	switch (_tag)
 	{
@@ -2413,7 +2413,7 @@ raft_apply (Raft* _self, u8 _flags, u64 _ssn, u16 _tag, u32 _len, const void* _d
 			// состояния до момента завершения загрузки иначе сразу реагируем
 			// на изменение конфигурации
 			//
-			if (state == SHARD_STATE_VALID)
+			if (state == SHARD_STATE_VALID_D)
 				raft_apply (_self, _flags, 0, shard_state|TAG_SYS, sizeof (SHARD_STATE_VALID), &SHARD_STATE_VALID);
 			break;
 		}
@@ -2456,16 +2456,16 @@ raft_apply (Raft* _self, u8 _flags, u64 _ssn, u16 _tag, u32 _len, const void* _d
 				// При переводе шарда в невалидное состояние полностью останавливаем
 				// его работу
 				//
-				case SHARD_STATE_INVALID:
-				case SHARD_STATE_INVALID_RUN_CRC:
-				case SHARD_STATE_INVALID_WLOG_MISMATCH:
+				case SHARD_STATE_INVALID_D:
+				case SHARD_STATE_INVALID_RUN_CRC_D:
+				case SHARD_STATE_INVALID_WLOG_MISMATCH_D:
 					raft_as_follower (_self, _self->m_term, RAFT_AS_FOLLOWER_RESTART_NOTHING);
 					break;
 
 				//
 				// При переводе шарда в состояние *VALID
 				//
-				case SHARD_STATE_VALID:
+				case SHARD_STATE_VALID_D:
 					//
 					// Если данный инстанс не присутствует в конфигурации шарда, то
 					// останавливаем шард и удаляем его из журнала и памяти
@@ -2706,7 +2706,7 @@ raft_append (Raft* _self, u8 _flags, u64 _scn, u64 _prev_term, u64 _ssn, u64 _te
 		if (!raft_log_entry_equal_to (_self, _self->m_commited, _scn, _prev_term, _ssn, _term, _tag, _len, _data))
 		{
 			raft_apply (_self, _flags, 0, shard_state|TAG_SYS, sizeof (SHARD_STATE_INVALID_WLOG_MISMATCH), &SHARD_STATE_INVALID_WLOG_MISMATCH);
-			return SHARD_STATE_INVALID_WLOG_MISMATCH;
+			return SHARD_STATE_INVALID_WLOG_MISMATCH_D;
 		}
 
 		return 1;
@@ -2770,7 +2770,7 @@ raft_append (Raft* _self, u8 _flags, u64 _scn, u64 _prev_term, u64 _ssn, u64 _te
 			// на диске администраторам достаточно было его почистить,
 			// чтобы всё заработало
 			//
-			return SHARD_STATE_RETRY_LATER;
+			return SHARD_STATE_RETRY_LATER_D;
 		}
 
 		//
@@ -2804,7 +2804,7 @@ raft_append (Raft* _self, u8 _flags, u64 _scn, u64 _prev_term, u64 _ssn, u64 _te
 	//
 	say_error ("%s: unrecoverable wlog error found for shard:%"PRIu16, __func__, _self->m_id);
 	raft_apply (_self, _flags, 0, shard_state|TAG_SYS, sizeof (SHARD_STATE_INVALID_WLOG_MISMATCH), &SHARD_STATE_INVALID_WLOG_MISMATCH);
-	return SHARD_STATE_INVALID_WLOG_MISMATCH;
+	return SHARD_STATE_INVALID_WLOG_MISMATCH_D;
 }
 
 /**
@@ -2868,13 +2868,13 @@ raft_request_pull (Raft* _self, struct iproto_egress* _cpeer)
 			fiber_create ("raft/load_from", raft_load_from, _self, (int)reply->header.peer);
 		}
 
-		return SHARD_STATE_RETRY_LATER;
+		return SHARD_STATE_RETRY_LATER_D;
 	}
 
 	//
 	// Результат выполнения запроса
 	//
-	return reply ? reply->result : SHARD_STATE_RETRY_LATER;
+	return reply ? reply->result : SHARD_STATE_RETRY_LATER_D;
 }
 
 /**
@@ -2951,13 +2951,13 @@ raft_log_entry_send (Raft* _self, struct iproto_egress* _cpeer, struct log_entry
 			fiber_create ("raft/load_from", raft_load_from, _self, (int)reply->header.peer);
 		}
 
-		return SHARD_STATE_RETRY_LATER;
+		return SHARD_STATE_RETRY_LATER_D;
 	}
 
 	//
 	// Результат выполнения запроса
 	//
-	return reply ? reply->result : SHARD_STATE_RETRY_LATER;
+	return reply ? reply->result : SHARD_STATE_RETRY_LATER_D;
 }
 
 /**
@@ -3818,7 +3818,7 @@ raft_load_from (va_list _ap)
 		// вызывающий код
 		//
 		i8 state = [self->m_executor state];
-		if ((state == SHARD_STATE_INVALID) || (state == SHARD_STATE_INVALID_RUN_CRC) || (state == SHARD_STATE_INVALID_WLOG_MISMATCH))
+		if ((state == SHARD_STATE_INVALID_D) || (state == SHARD_STATE_INVALID_RUN_CRC_D) || (state == SHARD_STATE_INVALID_WLOG_MISMATCH_D))
 			return;
 
 		//
@@ -3828,7 +3828,7 @@ raft_load_from (va_list _ap)
 		// в режиме POR и предыдущую нить загрузки данных, если она была
 		// запущена
 		//
-		if (state == SHARD_STATE_VALID)
+		if (state == SHARD_STATE_VALID_D)
 			raft_apply (self, 0, 0, shard_state|TAG_SYS, sizeof (SHARD_STATE_INITIAL), &SHARD_STATE_INITIAL);
 	}
 
@@ -3908,7 +3908,7 @@ raft_load_from (va_list _ap)
 			//
 			say_error ("shard[%"PRIu16"]: abort loading with state:%"PRIu16, self->m_id, [self->m_reader state]);
 			i8 state = [self->m_executor state];
-			if ((state != SHARD_STATE_INVALID) && (state != SHARD_STATE_INVALID_RUN_CRC) && (state != SHARD_STATE_INVALID_WLOG_MISMATCH))
+			if ((state != SHARD_STATE_INVALID_D) && (state != SHARD_STATE_INVALID_RUN_CRC_D) && (state != SHARD_STATE_INVALID_WLOG_MISMATCH_D))
 				raft_apply (self, 0, 0, shard_state|TAG_SYS, sizeof (SHARD_STATE_INVALID), &SHARD_STATE_INVALID);
 			break;
 		}
@@ -3981,15 +3981,15 @@ raft_check_request (Raft* _self, struct raft_msg_header* _mhd)
 	// запросившему, чтобы он мог на него отреагировать
 	//
 	i8 state = [_self->m_executor state];
-	assert (state <= SHARD_STATE_VALID);
-	if (state != SHARD_STATE_VALID)
+	assert (state <= SHARD_STATE_VALID_D);
+	if (state != SHARD_STATE_VALID_D)
 		return state;
 
 	//
 	// Проверяем заголовок сообщения
 	//
 	if (!raft_msg_header_is_valid (_mhd))
-		return SHARD_STATE_RETRY_LATER;
+		return SHARD_STATE_RETRY_LATER_D;
 
 	//
 	// Если запрос пришёл от лидера из прошлого, то предлагаем ему
@@ -3997,7 +3997,7 @@ raft_check_request (Raft* _self, struct raft_msg_header* _mhd)
 	// находится
 	//
 	if (_mhd->term < _self->m_term)
-		return SHARD_STATE_RETRY_LATER;
+		return SHARD_STATE_RETRY_LATER_D;
 
 	//
 	// Если конфигурации лидера и наша не совпадают, то даём отлуп,
@@ -4006,7 +4006,7 @@ raft_check_request (Raft* _self, struct raft_msg_header* _mhd)
 	if (_mhd->cfg_peers_crc != cfg_peers_crc ())
 	{
 		say_warn ("%s: ignore request from leader with incompatible cfg.peer configuration", __func__);
-		return SHARD_STATE_RETRY_LATER;
+		return SHARD_STATE_RETRY_LATER_D;
 	}
 
 	//
@@ -4016,7 +4016,7 @@ raft_check_request (Raft* _self, struct raft_msg_header* _mhd)
 	if (rcvr_mode () != RCVR_MODE_NORMAL)
 	{
 		say_info ("%s: ignore request from leader in non normal mode", __func__);
-		return SHARD_STATE_RETRY_LATER;
+		return SHARD_STATE_RETRY_LATER_D;
 	}
 
 	//
@@ -4027,7 +4027,7 @@ raft_check_request (Raft* _self, struct raft_msg_header* _mhd)
 	// нашу синхронизацию со своим логом (например при принудительной
 	// смене лидера шарда, чтобы мы закачали с него новую конфигурацию)
 	//
-	return SHARD_STATE_VALID;
+	return SHARD_STATE_VALID_D;
 }
 
 /**
@@ -4052,7 +4052,7 @@ raft_vote_cb (struct netmsg_head* _wbuf, struct iproto* _msg)
 	// Проверяем запрос на соответствие нашему состоянию
 	//
 	i8 state = raft_check_request (self, &msg->header);
-	if (state == SHARD_STATE_VALID)
+	if (state == SHARD_STATE_VALID_D)
 	{
 		//
 		// Обновляем время до следующего выборного цикла, чтобы у нас не
@@ -4169,7 +4169,7 @@ raft_append_cb (struct netmsg_head* _wbuf, struct iproto* _msg)
 	// Проверяем запрос на соответствие нашему состоянию
 	//
 	i8 state = raft_check_request (self, &msg->header);
-	if (state == SHARD_STATE_VALID)
+	if (state == SHARD_STATE_VALID_D)
 	{
 		//
 		// В любом случае считаем, то мы получили сообщение от правильного лидера
@@ -4234,7 +4234,7 @@ raft_pull_cb (struct netmsg_head* _wbuf, struct iproto* _msg)
 	// Проверяем запрос на соответствие нашему состоянию
 	//
 	i8 state = raft_check_request (self, &msg->header);
-	if (state == SHARD_STATE_VALID)
+	if (state == SHARD_STATE_VALID_D)
 	{
 		//
 		// Считаем, то мы получили сообщение от правильного лидера,
@@ -4330,7 +4330,7 @@ raft_init_with_sop (Raft* _self, const struct shard_op* _sop)
 	// Создаём объект управления внутренним состоянием шарда
 	//
 	_self->m_executor = m->create (_self);
-	assert ([_self->m_executor state] == SHARD_STATE_INITIAL);
+	assert ([_self->m_executor state] == SHARD_STATE_INITIAL_D);
 
 	return _self;
 }
@@ -4613,16 +4613,16 @@ recover_row:(const struct row_v14*)_row source:(int)_source
 				// Если мы перешли ранее в невалидное состояние, то это уже до явного
 				// вмешательства админов
 				//
-				case SHARD_STATE_INVALID:
-				case SHARD_STATE_INVALID_RUN_CRC:
-				case SHARD_STATE_INVALID_WLOG_MISMATCH:
+				case SHARD_STATE_INVALID_D:
+				case SHARD_STATE_INVALID_RUN_CRC_D:
+				case SHARD_STATE_INVALID_WLOG_MISMATCH_D:
 					return NULL;
 
 				//
 				// Состояние ожидания данных из локального журнала (мы должны были
 				// ранее получить запись shard_final)
 				//
-				case SHARD_STATE_LOCAL_WLOG:
+				case SHARD_STATE_LOCAL_WLOG_D:
 					assert (_source == SHARD_ROW_LOCAL);
 					break;
 
@@ -4630,7 +4630,7 @@ recover_row:(const struct row_v14*)_row source:(int)_source
 				// Состояние ожидания данных из журнала другого инстанса (мы должны были
 				// ранее получить запись shard_final)
 				//
-				case SHARD_STATE_REMOTE_WLOG:
+				case SHARD_STATE_REMOTE_WLOG_D:
 					assert (_source == SHARD_ROW_REMOTE);
 					break;
 
@@ -4704,9 +4704,9 @@ recover_row:(const struct row_v14*)_row source:(int)_source
 			// Если мы перешли в невалидное состояние, то это уже до явного
 			// вмешательства админов
 			//
-			case SHARD_STATE_INVALID:
-			case SHARD_STATE_INVALID_RUN_CRC:
-			case SHARD_STATE_INVALID_WLOG_MISMATCH:
+			case SHARD_STATE_INVALID_D:
+			case SHARD_STATE_INVALID_RUN_CRC_D:
+			case SHARD_STATE_INVALID_WLOG_MISMATCH_D:
 				return NULL;
 
 			//
@@ -4773,9 +4773,9 @@ recover_row:(const struct row_v14*)_row source:(int)_source
 		// Если мы перешли ранее в невалидное состояние, то это уже до явного
 		// вмешательства админов
 		//
-		case SHARD_STATE_INVALID:
-		case SHARD_STATE_INVALID_RUN_CRC:
-		case SHARD_STATE_INVALID_WLOG_MISMATCH:
+		case SHARD_STATE_INVALID_D:
+		case SHARD_STATE_INVALID_RUN_CRC_D:
+		case SHARD_STATE_INVALID_WLOG_MISMATCH_D:
 			return NULL;
 
 		//
@@ -4790,8 +4790,8 @@ recover_row:(const struct row_v14*)_row source:(int)_source
 	//
 	if ((_row->tag == (shard_final|TAG_SNAP)) || (_row->tag == (shard_final|TAG_WLOG)))
 	{
-		assert (((state == SHARD_STATE_LOCAL_SNAP) && (_source == SHARD_ROW_LOCAL)) ||
-				((state == SHARD_STATE_REMOTE_SNAP) && (_source == SHARD_ROW_REMOTE)));
+		assert (((state == SHARD_STATE_LOCAL_SNAP_D) && (_source == SHARD_ROW_LOCAL)) ||
+				((state == SHARD_STATE_REMOTE_SNAP_D) && (_source == SHARD_ROW_REMOTE)));
 		assert (m_commited && (m_commited->flags&LOG_ENTRY_FLAG_DUMMY) && (m_commited->scn == _row->scn));
 		assert (m_executor && !TAILQ_EMPTY (&m_log));
 
@@ -4845,8 +4845,8 @@ recover_row:(const struct row_v14*)_row source:(int)_source
 	//
 	if ((tag_type == TAG_SNAP) || (_row->tag == (snap_data|TAG_WLOG)))
 	{
-		assert (((state == SHARD_STATE_LOCAL_SNAP) && (_source == SHARD_ROW_LOCAL)) ||
-				((state == SHARD_STATE_REMOTE_SNAP) && (_source == SHARD_ROW_REMOTE)));
+		assert (((state == SHARD_STATE_LOCAL_SNAP_D) && (_source == SHARD_ROW_LOCAL)) ||
+				((state == SHARD_STATE_REMOTE_SNAP_D) && (_source == SHARD_ROW_REMOTE)));
 
 		//
 		// Если необходимо, то пытаемся сохранить запись локально
@@ -4908,12 +4908,12 @@ recover_row:(const struct row_v14*)_row source:(int)_source
 	//
 	switch (state)
 	{
-		case SHARD_STATE_INITIAL:
-		case SHARD_STATE_VALID:
-		case SHARD_STATE_LOCAL_WLOG:
+		case SHARD_STATE_INITIAL_D:
+		case SHARD_STATE_VALID_D:
+		case SHARD_STATE_LOCAL_WLOG_D:
 			break;
 
-		case SHARD_STATE_REMOTE_WLOG:
+		case SHARD_STATE_REMOTE_WLOG_D:
 			assert (_source == SHARD_ROW_REMOTE);
 			break;
 
@@ -4945,7 +4945,7 @@ recover_row:(const struct row_v14*)_row source:(int)_source
 		// Чтобы не дёргать шард на каждый приход wlog_cut|TAG_SYS от журнала
 		// сообщаем только об изменении состояния
 		//
-		if (state != SHARD_STATE_VALID)
+		if (state != SHARD_STATE_VALID_D)
 			raft_apply (self, flags, 0, shard_state|TAG_SYS, sizeof (SHARD_STATE_VALID), &SHARD_STATE_VALID);
 
 		//
@@ -4966,7 +4966,7 @@ recover_row:(const struct row_v14*)_row source:(int)_source
 	// Если до этого грузились данные из локального журнала, а пришли данные
 	// из журнала с другого инстанса, то меняем состояние
 	//
-	if ((state == SHARD_STATE_LOCAL_WLOG) && (_source == SHARD_ROW_REMOTE))
+	if ((state == SHARD_STATE_LOCAL_WLOG_D) && (_source == SHARD_ROW_REMOTE))
 		raft_apply (self, flags, 0, shard_state|TAG_SYS, sizeof (SHARD_STATE_REMOTE_WLOG), &SHARD_STATE_REMOTE_WLOG);
 
 	//
@@ -5124,7 +5124,7 @@ submit:(u16)_tag len:(u32)_len data:(const void*)_data
 	// Если шард находится в нестабильном состоянии, то сабмитить в него
 	// нельзя ни в журнал ни в снапшот
 	//
-	assert ([m_executor state] == SHARD_STATE_VALID);
+	assert ([m_executor state] == SHARD_STATE_VALID_D);
 
 #ifndef NDEBUG
 	//
@@ -5230,7 +5230,7 @@ submit_sop:(struct shard_op*)_sop
 	//
 	// Если шард не находится в рабочем состоянии, то сабмитить конфигурацию нельзя
 	//
-	assert ([self->m_executor state] == SHARD_STATE_VALID);
+	assert ([self->m_executor state] == SHARD_STATE_VALID_D);
 
 	//
 	// Добавляем запись о конфигурации в "хвост" лога с установкой флага автоматического
@@ -5627,7 +5627,7 @@ stop
 	//
 	// Переводим объект состояния в начальное состояние
 	//
-	if (m_executor && ([m_executor state] == SHARD_STATE_VALID))
+	if (m_executor && ([m_executor state] == SHARD_STATE_VALID_D))
 		[m_executor apply:shard_state|TAG_SYS len:sizeof (SHARD_STATE_INITIAL) data:&SHARD_STATE_INITIAL];
 }
 

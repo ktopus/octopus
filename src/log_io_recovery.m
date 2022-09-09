@@ -269,7 +269,7 @@ rcvr_snapshot_write (u64 _lsn)
 			// Снапшот не может быть сохранён пока хотя бы один шард находится в
 			// нерабочем состоянии (должно гарантироваться вызывающим кодом)
 			//
-			assert ([shard executor] && ([[shard executor] state] == SHARD_STATE_VALID));
+			assert ([shard executor] && ([[shard executor] state] == SHARD_STATE_VALID_D));
 
 			//
 			// Запоминаем текущий @a scn шарда
@@ -428,7 +428,7 @@ rcvr_ready4snapshot ()
 	for (u16 i = 0; i < MAX_SHARDS; ++i)
 	{
 		id<Shard> shard = g_shards[i].shard;
-		if (shard && (![shard executor] || ([[shard executor] state] != SHARD_STATE_VALID)))
+		if (shard && (![shard executor] || ([[shard executor] state] != SHARD_STATE_VALID_D)))
 		{
 			rcvr_shard_log (i, "non valid state ...");
 			++shard_in_non_valid_state;
@@ -1008,7 +1008,7 @@ rcvr_udp_notify ()
 			//
 			// Пропускаем несуществующие локально шарды и шарды в нерабочем состоянии
 			//
-			if (!shard || ([[shard executor] state] != SHARD_STATE_VALID))
+			if (!shard || ([[shard executor] state] != SHARD_STATE_VALID_D))
 				continue;
 
 			//
@@ -1536,7 +1536,7 @@ rcvr_shard_alter_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	// Если шард не находится в валидном состоянии, то никакие команды для него
 	// выполнить нельзя
 	//
-	if ([[shard executor] state] != SHARD_STATE_VALID)
+	if ([[shard executor] state] != SHARD_STATE_VALID_D)
 		iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "shard is not in valid state (state:%"PRIi8")", [[shard executor] state]);
 
 	//
@@ -1834,7 +1834,7 @@ rcvr_shard_alter_force_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 			// Если шард не находится в валидном состоянии, то его нельзя сделать
 			// лидером
 			//
-			if ([[shard executor] state] != SHARD_STATE_VALID)
+			if ([[shard executor] state] != SHARD_STATE_VALID_D)
 				iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "shard:%"PRIu16" is not in valid state (state:%"PRIi8")", sid, [[shard executor] state]);
 
 			//
@@ -2101,7 +2101,7 @@ rcvr_nop_hb_writer (va_list _ap)
 	memset (scns, 0, sizeof (scns));
 	for (u16 i = 0; i < MAX_SHARDS; ++i)
 	{
-		if (g_shards[i].shard && [g_shards[i].shard executor] && ([[g_shards[i].shard executor] state] == SHARD_STATE_VALID))
+		if (g_shards[i].shard && [g_shards[i].shard executor] && ([[g_shards[i].shard executor] state] == SHARD_STATE_VALID_D))
 			scns[i] = [g_shards[i].shard scn];
 	}
 
@@ -2121,7 +2121,7 @@ rcvr_nop_hb_writer (va_list _ap)
 			// Если на данном инстансе есть шард и у него стабильное состояние
 			//
 			id<Shard> shard = g_shards[i].shard;
-			if (shard && [shard executor] && ([[shard executor] state] == SHARD_STATE_VALID))
+			if (shard && [shard executor] && ([[shard executor] state] == SHARD_STATE_VALID_D))
 			{
 				//
 				// Если @a scn шарда на лидере не изменился за заданное время, то пишем
@@ -2223,7 +2223,7 @@ rcvr_run_crc_writer (va_list _ap)
 			// журнала в самом журнале
 			//
 			id<Shard> shard = g_shards[i].shard;
-			if (shard && ([shard role] == SHARD_ROLE_LEADER) && [shard executor] && ([[shard executor] state] == SHARD_STATE_VALID))
+			if (shard && ([shard role] == SHARD_ROLE_LEADER) && [shard executor] && ([[shard executor] state] == SHARD_STATE_VALID_D))
 				[shard submit_run_crc];
 		}
 
