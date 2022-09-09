@@ -597,7 +597,7 @@ _wlog_commit_row (_WLog* _wlog, u64* _scn, struct wlog_reply* _reply, const stru
  *        процессе
  */
 static int
-_wlog_run (int _fd, int, void* _state, int _len)
+_wlog_run (int _parent_fd, int UNP(_fd), void* _state, int _len)
 {
 	//
 	// Запоминаем и проверяем начальное состояние журнала. Данное состояние будет
@@ -680,7 +680,7 @@ _wlog_run (int _fd, int, void* _state, int _len)
 		//
 		if (tbuf_len (&rbuf) == 0)
 		{
-			ssize_t r = tbuf_recv (&rbuf, _fd);
+			ssize_t r = tbuf_recv (&rbuf, _parent_fd);
 			if (r < 0 && (errno == EINTR))
 				continue;
 
@@ -920,7 +920,7 @@ _wlog_run (int _fd, int, void* _state, int _len)
 		// Отправляем ответы о сохранении записей родительскому процессу. Если
 		// родительский процесс завершился, то тоже молча завершаемся
 		//
-		if (_wlog_send (_fd, packs, pack_count) < 0)
+		if (_wlog_send (_parent_fd, packs, pack_count) < 0)
 		{
 			result = EX_OK;
 			goto exit;
