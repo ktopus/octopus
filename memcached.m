@@ -271,17 +271,11 @@ static struct MC_Stats
 	/** @{*/
 	-(const char*) module;
 	-(void) apply:(u16)_tag len:(u32)_len data:(const void*)_data;
-	-(PrintRowData) print;
+	-(void) info:(struct tbuf*)_out indent:(const char*)_indent;
 	-(int) snapshot;
 	-(id) free;
 	/** @}*/
 @end
-
-/**
- * @brief @a iproto сервисы, которые нужны для взаимодействия внутренних
- *        служб octopus и команд управления Memcached по данному протоколу
- */
-static struct iproto_service g_memcached_services;
 
 /**
  * @brief Имя данного модуля
@@ -1851,26 +1845,11 @@ memcached_stats_do (u16 _sid, struct netmsg_head* _wbuf)
 	struct tbuf out = TBUF (NULL, 0, fiber->pool);
 	tbuf_printf (&out, "STAT config %s"CRLF, cfgFileName ());
 	tbuf_printf (&out, "STAT pid %"PRIu32 CRLF, (u32)getpid ());
-	tbuf_printf (&out, "STAT uptime %"PRIu32 CRLF, (u32)tnt_uptime ());
 	tbuf_printf (&out, "STAT time %"PRIu32 CRLF, (u32)ev_now ());
-	tbuf_printf (&out, "STAT threads 1"CRLF);
-	tbuf_printf (&out, "STAT version %s"CRLF, octopus_version ());
+	tbuf_printf (&out, "STAT uptime %"PRIu32 CRLF, (u32)tnt_uptime ());
 	tbuf_printf (&out, "STAT pointer_size %zu"CRLF, sizeof (void*)*8/*bits*/);
-	tbuf_printf (&out, "STAT curr_items %"PRIu64 CRLF, items);
-	tbuf_printf (&out, "STAT bytes %"PRIu64 CRLF, bytes_used);
-	tbuf_printf (&out, "STAT limit_maxbytes %"PRIu64 CRLF, (u64)(cfg.slab_alloc_arena*(1 << 30)));
-	tbuf_printf (&out, "STAT curr_connections %"PRIu32 CRLF, g_mc_stats.curr_connections);
-	tbuf_printf (&out, "STAT total_connections %"PRIu32 CRLF, g_mc_stats.total_connections);
-	tbuf_printf (&out, "STAT connection_structures %"PRIu32 CRLF, g_mc_stats.curr_connections); /* lie a bit */
-	tbuf_printf (&out, "STAT bytes_read %"PRIu64 CRLF, g_mc_stats.bytes_read);
-	tbuf_printf (&out, "STAT bytes_written %"PRIu64 CRLF, g_mc_stats.bytes_written);
-	tbuf_printf (&out, "STAT cmd_set %"PRIu64 CRLF, self->m_stats.cmd_set);
-	tbuf_printf (&out, "STAT cmd_get %"PRIu64 CRLF, self->m_stats.cmd_get);
-	tbuf_printf (&out, "STAT get_hits %"PRIu64 CRLF, self->m_stats.get_hits);
-	tbuf_printf (&out, "STAT get_misses %"PRIu64 CRLF, self->m_stats.get_misses);
-	tbuf_printf (&out, "STAT evictions %"PRIu64 CRLF, self->m_stats.evictions);
-	tbuf_printf (&out, "STAT memcached_size %"PRIu32 CRLF, [self->m_index size]);
-	tbuf_printf (&out, "STAT memcached_slots %"PRIu32 CRLF, [self->m_index slots]);
+	tbuf_printf (&out, "STAT threads 1"CRLF);
+	[self info:&out indent:NULL];
 	tbuf_printf (&out, "%s", g_END);
 
 	net_add_iov (_wbuf, out.ptr, tbuf_len (&out));
@@ -2110,10 +2089,34 @@ apply:(u16)_tag len:(u32)_len data:(const void*)_data
 	}
 }
 
--(PrintRowData)
-print
+-(void)
+info:(struct tbuf*)_out indent:(const char*)_indent
 {
-	return memcached_print_row;
+//	tbuf_printf (_out, "info:"CRLF);
+//	tbuf_printf (_out, "  version: \"%s\""CRLF, octopus_version ());
+//	tbuf_printf (_out, "  uptime: %i"CRLF, tnt_uptime ());
+//	tbuf_printf (_out, "  pid: %i"CRLF, getpid ());
+//	tbuf_printf (_out, "  config: \"%s\""CRLF, cfgFileName ());
+//	tbuf_printf (_out, "  lsn: %"PRIu64 CRLF, rcvr_lsn ());
+//	tbuf_printf (&out, "%sSTAT time %"PRIu32 CRLF, (u32)ev_now ());
+//	tbuf_printf (&out, "%sSTAT pointer_size %zu"CRLF, sizeof (void*)*8/*bits*/);
+
+	if (!_indent)
+		_indent = "";
+
+	tbuf_printf (_out, "%sSTAT limit_maxbytes %"PRIu64 CRLF, _indent, (u64)(cfg.slab_alloc_arena*(1 << 30)));
+	tbuf_printf (_out, "%sSTAT curr_connections %"PRIu32 CRLF, _indent, g_mc_stats.curr_connections);
+	tbuf_printf (_out, "%sSTAT total_connections %"PRIu32 CRLF, _indent, g_mc_stats.total_connections);
+	tbuf_printf (_out, "%sSTAT connection_structures %"PRIu32 CRLF, _indent, g_mc_stats.curr_connections); /* lie a bit */
+	tbuf_printf (_out, "%sSTAT bytes_read %"PRIu64 CRLF, _indent, g_mc_stats.bytes_read);
+	tbuf_printf (_out, "%sSTAT bytes_written %"PRIu64 CRLF, _indent, g_mc_stats.bytes_written);
+	tbuf_printf (_out, "%sSTAT cmd_set %"PRIu64 CRLF, _indent, m_stats.cmd_set);
+	tbuf_printf (_out, "%sSTAT cmd_get %"PRIu64 CRLF, _indent, m_stats.cmd_get);
+	tbuf_printf (_out, "%sSTAT get_hits %"PRIu64 CRLF, _indent, m_stats.get_hits);
+	tbuf_printf (_out, "%sSTAT get_misses %"PRIu64 CRLF, _indent, m_stats.get_misses);
+	tbuf_printf (_out, "%sSTAT evictions %"PRIu64 CRLF, _indent, m_stats.evictions);
+	tbuf_printf (_out, "%sSTAT memcached_size %"PRIu32 CRLF, _indent, [m_index size]);
+	tbuf_printf (_out, "%sSTAT memcached_slots %"PRIu32 CRLF, _indent, [m_index slots]);
 }
 
 -(int)
@@ -3313,20 +3316,8 @@ memcached_accept (int _fd, void* _data, struct tcp_server_state*)
  *        данных
  */
 static void
-memcached_finalize (struct iproto_service* _s)
+memcached_init_finalize (struct iproto_service* _primary, struct iproto_service* _secondary, void*/* _data*/)
 {
-	//
-	// На первичном адресе инициализируем службы приёма и диспетчеризации
-	// запросов по протоколу @a iproto
-	//
-	iproto_service (_s, cfg.primary_addr);
-	_s->options = SERVICE_SHARDED;
-
-	//
-	// Регистрируем @a iproto обработчики модуля Recovery
-	//
-	rcvr_services (_s);
-
 	//
 	// Регистрируем собственные @a iproto обработчики для команд
 	// сохранения/получения данных
@@ -3336,25 +3327,27 @@ memcached_finalize (struct iproto_service* _s)
 	// его обработчики только для локального выполнения чтобы исключить
 	// не нужную здесь повторную переадресацию
 	//
-	service_register_iproto (_s, MC_REQ_SET      , memcached_set_cb     , IPROTO_LOCAL);
-	service_register_iproto (_s, MC_REQ_ADD      , memcached_add_cb     , IPROTO_LOCAL);
-	service_register_iproto (_s, MC_REQ_REPLACE  , memcached_replace_cb , IPROTO_LOCAL);
-	service_register_iproto (_s, MC_REQ_CAS      , memcached_cas_cb     , IPROTO_LOCAL);
-	service_register_iproto (_s, MC_REQ_APPEND   , memcached_append_cb  , IPROTO_LOCAL);
-	service_register_iproto (_s, MC_REQ_INC      , memcached_inc_cb     , IPROTO_LOCAL);
-	service_register_iproto (_s, MC_REQ_TOUCH    , memcached_touch_cb   , IPROTO_LOCAL);
-	service_register_iproto (_s, MC_REQ_DEL      , memcached_del_cb     , IPROTO_LOCAL);
-	service_register_iproto (_s, MC_REQ_GET      , memcached_get_cb     , IPROTO_LOCAL|IPROTO_NONBLOCK);
-	service_register_iproto (_s, MC_REQ_GAT      , memcached_gat_cb     , IPROTO_LOCAL);
-	service_register_iproto (_s, MC_REQ_FLUSH_ALL, memcached_flushAll_cb, IPROTO_LOCAL);
-	service_register_iproto (_s, MC_REQ_STATS    , memcached_stats_cb   , IPROTO_LOCAL|IPROTO_NONBLOCK);
+	service_register_iproto (_primary, MC_REQ_SET      , memcached_set_cb     , IPROTO_LOCAL);
+	service_register_iproto (_primary, MC_REQ_ADD      , memcached_add_cb     , IPROTO_LOCAL);
+	service_register_iproto (_primary, MC_REQ_REPLACE  , memcached_replace_cb , IPROTO_LOCAL);
+	service_register_iproto (_primary, MC_REQ_CAS      , memcached_cas_cb     , IPROTO_LOCAL);
+	service_register_iproto (_primary, MC_REQ_APPEND   , memcached_append_cb  , IPROTO_LOCAL);
+	service_register_iproto (_primary, MC_REQ_INC      , memcached_inc_cb     , IPROTO_LOCAL);
+	service_register_iproto (_primary, MC_REQ_TOUCH    , memcached_touch_cb   , IPROTO_LOCAL);
+	service_register_iproto (_primary, MC_REQ_DEL      , memcached_del_cb     , IPROTO_LOCAL);
+	service_register_iproto (_primary, MC_REQ_GET      , memcached_get_cb     , IPROTO_LOCAL|IPROTO_NONBLOCK);
+	service_register_iproto (_primary, MC_REQ_GAT      , memcached_gat_cb     , IPROTO_LOCAL);
+	service_register_iproto (_primary, MC_REQ_FLUSH_ALL, memcached_flushAll_cb, IPROTO_LOCAL);
+	service_register_iproto (_primary, MC_REQ_STATS    , memcached_stats_cb   , IPROTO_LOCAL|IPROTO_NONBLOCK);
 
 	//
-	// На вторичном адресе запускаем акцептор запросов от клиентов по
-	// протоколу memcached к нулевому шарду
+	// На вторичном порту регистрируем только обработчики get и stats
 	//
-	if (cfg.secondary_addr)
-		fiber_create ("memcached/acceptor", tcp_server, cfg.secondary_addr, memcached_accept, NULL, (uintptr_t)0);
+	if (_secondary)
+	{
+		service_register_iproto (_secondary, MC_REQ_GET  , memcached_get_cb  , IPROTO_LOCAL|IPROTO_NONBLOCK);
+		service_register_iproto (_secondary, MC_REQ_STATS, memcached_stats_cb, IPROTO_LOCAL|IPROTO_NONBLOCK);
+	}
 
 	//
 	// Разбираем конфигурацию и запускаем акцепторы на заданных портах
@@ -3369,20 +3362,7 @@ memcached_finalize (struct iproto_service* _s)
 		fiber_create ("memcached/acceptor", tcp_server, (*p)->addr, memcached_accept, NULL, (uintptr_t)sid);
 	}
 
-	//
-	// Запускаем нити обработки @ iproto запросов от клиентов (используем
-	// стандарный диспетчер запросов, предоставляемый @a iproto, он нас
-	// вполне устраивает). Эти нити будут обрабатывать все запросы от
-	// клиентов, включая служебные, регистрируемые в rcvr_services
-	//
-	// Запущенные нити сами регистрируются там, где необходимо. Здесь больше
-	// ничего кроме их запуска делать не нужно
-	//
-	say_info ("%s: %s (%"PRIi32" workers)", __func__, g_module_name, MAX (1, cfg.wal_writer_inbox_size));
-	for (i32 i = 0; i < MAX (1, cfg.wal_writer_inbox_size); ++i)
-		fiber_create ("memcached/worker", iproto_worker, _s);
-
-	say_info ("%s: memcached fully initialized", __func__);
+	say_info ("%s: %s fully initialized", __func__, g_module_name);
 }
 
 /**
@@ -3391,7 +3371,7 @@ memcached_finalize (struct iproto_service* _s)
 static void
 memcached_init ()
 {
-	say_info ("%s: start memcached initialization ...", __func__);
+	say_info ("%s: %s start initialization ...", __func__, g_module_name);
 
 	//
 	// Инициализируем контекст памяти, в котором будут распределяться
@@ -3400,15 +3380,10 @@ memcached_init ()
 	netmsg_pool_ctx_init (&g_memcached_wbuf_ctx, "memcached/wbuf_ctx", MAX_SHARDS*1024);
 
 	//
-	// Запускаем модуль Recovery, который обеспечивает начальную
-	// загрузку щардов и управление ими. Здесь же будут созданы
-	// объекты Memcached и в них будут загружены данные
+	// Запрашиваем модуль Recovery сделать начальный запуск и вызвать нас с
+	// заданной функцией после запуска в работу
 	//
-	// После загрузки локальных данных и запуска шардов в работу
-	// будет вызвана наша функция memcached_finalize с параметром
-	// &g_memcached_services
-	//
-	rcvr_run ((void*)memcached_finalize, &g_memcached_services);
+	rcvr_run (memcached_init_finalize, NULL);
 }
 
 /**
@@ -3472,78 +3447,6 @@ memcached_config_reload (struct octopus_cfg*/* _old*/, struct octopus_cfg*/* _ne
 }
 
 /**
- * @brief Вывод в текстовом виде заданного файла снапшота/журнала
- */
-static int
-memcached_cat (const char* _xlog)
-{
-	return read_log (_xlog, memcached_print_row);
-}
-
-/**
- * @brief Вывод записей журнала от ближайшего снапшота и до заданного
- *        состояния
- */
-static int
-memcached_cat_scn (u64 _scn)
-{
-	extern void out_warning (int _v, char* _format, ...);
-
-	XLogReaderLocal* reader  = [[XLogReaderLocal alloc] init_snap_with_scn:_scn shard:0];
-	WLogPrint*       printer = [[WLogPrint alloc] init_with_scn:_scn print:memcached_print_row reader:reader];
-
-	[reader load:printer timeout:0];
-	if ([reader state] == 0)
-		say_info ("%s: scn:%"PRIu64" not reached", __func__, _scn + 1);
-	else if (([reader state]&XLOG_READER_STATE_ABORT) != 0)
-		say_info ("%s: scn:%"PRIu64" reached", __func__, _scn + 1);
-	else
-		say_error ("%s: unable to load records for scn:%"PRIu64, __func__, _scn);
-
-	[printer release];
-	[reader release];
-	return 0;
-}
-
-/**
- * @brief Вывод информации о сервисе
- */
-static void
-memcached_info (struct tbuf* _out, const char* _what)
-{
-	if (!_what)
-	{
-		tbuf_printf (_out, "info:"CRLF);
-		tbuf_printf (_out, "  version: \"%s\""CRLF, octopus_version ());
-		tbuf_printf (_out, "  uptime: %i"CRLF, tnt_uptime ());
-		tbuf_printf (_out, "  pid: %i"CRLF, getpid ());
-		tbuf_printf (_out, "  config: \"%s\""CRLF, cfgFileName ());
-		tbuf_printf (_out, "  lsn: %"PRIu64 CRLF, rcvr_lsn ());
-
-		tbuf_printf (_out, "  shards:"CRLF);
-		for (u16 i = 0; i < MAX_SHARDS; ++i)
-		{
-			Memcached* self = memcached_getSelfByID (i, true);
-			if (!self)
-				continue;
-
-			tbuf_printf (_out, "    shard_id:%"PRIu16 CRLF, i);
-			tbuf_printf (_out, "      state: %s%s%s"CRLF, shard_state_a ([self state]),
-							cfg.custom_proc_title ? "@" : "", cfg.custom_proc_title ?: "");
-			tbuf_append_lit (_out, "      shard info:{");
-			[[self shard] info:_out];
-			tbuf_append_lit (_out, "}"CRLF);
-		}
-	}
-
-	else if (strcmp (_what, "net") == 0)
-	{
-		if (g_memcached_services.name != NULL)
-			iproto_service_info (_out, &g_memcached_services);
-	}
-}
-
-/**
  * @brief Создать блок управления состоянием для заданного
  *        шарда
  */
@@ -3562,9 +3465,7 @@ static struct tnt_module g_memcached =
 	.init          = memcached_init,
 	.check_config  = memcached_config_check,
 	.reload_config = memcached_config_reload,
-	.cat           = memcached_cat,
-	.cat_scn       = memcached_cat_scn,
-	.info          = memcached_info,
+	.print_row     = memcached_print_row,
 	.create        = memcached_create
 };
 
