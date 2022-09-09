@@ -454,16 +454,19 @@ title (const char* _fmt, ...)
 	char buf[128] = {0};
 
 	//
-	// Выводим список модулей, которые можно использовать для создания
-	// шардов
+	// Для главного процесса выводим список модулей, которые можно
+	// использовать для создания шардов
 	//
-	foreach_module (m)
+	if (master_pid == getpid ())
 	{
-		if (m->name && m->create)
+		foreach_module (m)
 		{
-			if (buf[0] != '\0')
-				cat (buf, sizeof(buf), "", ",");
-			cat (buf, sizeof (buf), "", m->name);
+			if (m->name && m->create)
+			{
+				if (buf[0] != '\0')
+					cat (buf, sizeof(buf), "", ",");
+				cat (buf, sizeof (buf), "", m->name);
+			}
 		}
 	}
 
