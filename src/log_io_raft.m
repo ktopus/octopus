@@ -2364,9 +2364,11 @@ raft_apply (Raft* _self, u8 _flags, u64 _ssn, u16 _tag, u32 _len, const void* _d
 				//
 
 				//
-				// Пропускаем и проверяем на корректность формата имя модуля
+				// Проверяем на корректность имя модуля
 				//
-				(void)read_cstring_u8 (&sop_data);
+				const char* module_name = read_cstring_u8 (&sop_data);
+				if (strcmp (module_name, [_self->m_executor module]->name) != 0)
+					iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "wrong module name %s", module_name);
 
 				//
 				// Сверка контрольных сумм
@@ -5266,6 +5268,7 @@ submit_sop:(struct shard_op*)_sop
 	// на фолловерах
 	//
 	last_le = TAILQ_LAST (&m_log, log_tailq);
+	assert (sop_le == last_le);
 	struct log_entry* nop_le = raft_log_entry_alloc (self, LOG_ENTRY_FLAG_AUTO_APPLY, last_le->ssn, last_le->term,
 													 last_le->ssn + 1, m_term, nop|TAG_WLOG, ev_now (),
 													 sizeof (NO_DATA), &NO_DATA);

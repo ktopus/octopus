@@ -1148,8 +1148,7 @@ print_row (struct tbuf* _out, const struct row_v14* _row, const struct tnt_modul
 	}
 
 	//
-	// Выводим содержимое записи в системном журнале в зависимости
-	// от тэга
+	// Выводим содержимое записи в журнале в зависимости от тэга
 	//
 	switch (_row->tag)
 	{
@@ -1215,8 +1214,9 @@ print_row (struct tbuf* _out, const struct row_v14* _row, const struct tnt_modul
 				print_row_f (_out, " prev_term:", sop->prev_term);
 				print_row_f (_out, " term:", sop->term);
 				tbuf_printf (_out, " run_crc:0x%08"PRIx32, sop->run_crc);
-				tbuf_printf (_out, " peers_crc:0x%08"PRIx32"%s", sop->peers_crc,
-							 ((sop->peers_crc != 0) && (sop->peers_crc != cfg_peers_crc ())  ? " (!!!INVALID!!!)" : ""));
+
+				assert (sop->peers_crc == 0);
+				tbuf_printf (_out, " peers_crc:0x%08"PRIx32, sop->peers_crc);
 
 				//
 				// Данные конфигурации переменной длины
@@ -1238,7 +1238,7 @@ print_row (struct tbuf* _out, const struct row_v14* _row, const struct tnt_modul
 				tbuf_append_lit (_out, " peers:[");
 				for (u8 i = 0; i < peers_count; ++i)
 				{
-					const char* peer = (sop->peers_crc == 0) ? read_cstring_u8 (&sop_data) :  cfg_peer_name (read_u8 (&sop_data));
+					const char* peer = read_cstring_u8 (&sop_data);
 					if (i != 0)
 						tbuf_append_lit (_out, ", ");
 					tbuf_printf (_out, "'%s'", peer ? peer : "!!!INVALID!!!");
