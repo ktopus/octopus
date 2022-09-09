@@ -453,6 +453,10 @@ title (const char* _fmt, ...)
 {
 	char buf[128] = {0};
 
+	//
+	// Выводим список модулей, которые можно использовать для создания
+	// шардов
+	//
 	foreach_module (m)
 	{
 		if (m->name && m->create)
@@ -463,6 +467,10 @@ title (const char* _fmt, ...)
 		}
 	}
 
+	//
+	// Если таких модулей нет, то выводим название текущей нити
+	// или unknown
+	//
 	if (buf[0] == '\0')
 	{
 		if (fiber->name)
@@ -471,6 +479,9 @@ title (const char* _fmt, ...)
 			cat (buf, sizeof (buf), "", "unknown");
 	}
 
+	//
+	// Если задана строка формата, то добавляем заданную строку
+	//
 	if (_fmt)
 	{
 		char tmp[64] = {0};
@@ -484,8 +495,14 @@ title (const char* _fmt, ...)
 			cat (buf, sizeof(buf), ":", tmp);
 	}
 
+	//
+	// Добавляем заголовок, заданный в конфигурации
+	//
 	cat (buf, sizeof (buf), "@", cfg.custom_proc_title);
 
+	//
+	// Для главного процесса добавляем параметры соединения с ним
+	//
 	if (master_pid == getpid ())
 	{
 #if CFG_primary_addr
