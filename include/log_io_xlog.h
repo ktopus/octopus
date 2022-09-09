@@ -250,7 +250,7 @@ static const u16 TAG_MASK = 0x3fff;
 /**
  * @brief Маска для выделения типа тэга
  */
-static const u16 TAG_TYPE_MASK = (~TAG_MASK);
+static const u16 TAG_TYPE_MASK = 0xc000;
 /**
  * @brief Размер тэга в битах
  */
