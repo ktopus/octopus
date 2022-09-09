@@ -1655,7 +1655,7 @@ box_init (void)
 static int
 box_config_check (struct octopus_cfg* _new)
 {
-	extern void out_warning (int _v, char* _format, ...);
+	extern void out_warning (int, const char*, ...);
 
 	int errors = 0;
 
