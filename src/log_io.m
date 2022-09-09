@@ -1195,7 +1195,7 @@ print_row (struct tbuf* _out, const struct row_v14* _row, const struct tnt_modul
 				//
 				// Общие параметры конфигурации
 				//
-				tbuf_printf (_out, "sop:%"PRIu8" type:%"PRIu8, sop->ver, sop->type);
+				tbuf_printf (_out, "ver:%"PRIu8" type:%"PRIu8, sop->ver, sop->type);
 				switch (sop->mode)
 				{
 					case SHARD_MODE_POR:
