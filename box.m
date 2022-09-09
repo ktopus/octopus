@@ -1712,7 +1712,7 @@ box_config_check (struct octopus_cfg* _new)
  * @brief Перезагрузка конфигурации
  */
 static void
-box_config_reload (struct octopus_cfg*/* _old*/, struct octopus_cfg* UNP(_new))
+box_config_reload (struct octopus_cfg* UNP(_old), struct octopus_cfg* UNP(_new))
 {
 	//
 	// Если данный модуль является первичным модулем инстанса, то он
