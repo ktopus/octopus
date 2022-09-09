@@ -755,7 +755,7 @@ reader_local_cache_size (XLogReaderLocal* _self)
  * завершения. По крайней мере так задумано :-).
  */
 static void
-reader_local_xlog_follow_cb (ev_stat* _stat, int)
+reader_local_xlog_follow_cb (ev_stat* _stat, int UNP(_revents))
 {
 	assert (_stat && _stat->data);
 
