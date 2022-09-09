@@ -442,14 +442,14 @@ xlog_print (struct tbuf* _out, u16 _op, struct tbuf* _b)
 			break;
 
 		default:
-			tbuf_printf (_out, "unknown wal op %" PRIi32, _op);
+			tbuf_printf (_out, "unknown wlog op %" PRIi32, _op);
 	}
 
 	//
 	// Если в буфере остались данные, то выводим их в шестнадцатеричном представлении
 	//
 	if (tbuf_len (_b) > 0)
-		tbuf_printf (_out, ", %i bytes unparsed %s", tbuf_len (_b), tbuf_to_hex (_b));
+		tbuf_printf (_out, ", %i bytes unparsed %s", tbuf_len (_b), tbuf_to_hex (_b, _out->pool));
 }
 
 /**
@@ -546,54 +546,54 @@ tlv_print (struct tbuf* _out, struct tlv* _tlv)
 }
 
 void
-box_print_row (struct tbuf* _out, u16 _tag, struct tbuf* _r)
+box_print_row (struct tbuf* _out, u16 _tag, struct tbuf* _data)
 {
-	int tag_type = _tag & ~TAG_MASK;
-	_tag &= TAG_MASK;
+	int tag_type = _tag&TAG_TYPE_MASK;
+	int tag      = _tag&TAG_MASK;
 
-	if (_tag == wlog_data)
+	if (tag == wlog_data)
 	{
-		u16 op = read_u16 (_r);
+		u16 op = read_u16 (_data);
 
-		xlog_print (_out, op, _r);
+		xlog_print (_out, op, _data);
 	}
 
-	else if (_tag == tlv)
+	else if (tag == tlv)
 	{
-		while (tbuf_len (_r) > 0)
+		while (tbuf_len (_data) > 0)
 		{
 			//
 			// Читаем из буфера заголовок tlv-структуры
 			//
-			struct tlv* tlv = read_bytes (_r, sizeof (*tlv));
+			struct tlv* tlv = read_bytes (_data, sizeof (*tlv));
 			//
 			// Переходим к данным tlv-структуры
 			//
-			tbuf_ltrim (_r, tlv->len);
+			tbuf_ltrim (_data, tlv->len);
 
-			assert (tbuf_len (_r) >= 0);
+			assert (tbuf_len (_data) >= 0);
 			tlv_print (_out, tlv);
 		}
 	}
 
 	else if (tag_type == TAG_WLOG)
 	{
-		u16 op = _tag >> 5;
+		u16 op = tag >> 5;
 
-		xlog_print (_out, op, _r);
+		xlog_print (_out, op, _data);
 	}
 
 	else if (tag_type == TAG_SNAP)
 	{
-		if (_tag == snap_data)
+		if (tag == snap_data)
 		{
-			snap_print (_out, _r);
+			snap_print (_out, _data);
 		}
 		else
 		{
-			u16 op = _tag >> 5;
+			u16 op = tag >> 5;
 
-			xlog_print (_out, op, _r);
+			xlog_print (_out, op, _data);
 		}
 	}
 }
@@ -612,53 +612,8 @@ box_row_to_a (u16 _tag, struct tbuf* _data)
 	}
 	@catch (id e)
 	{
-		return tbuf_to_hex (_data);
+		return tbuf_to_hex (_data, fiber->pool);
 	}
-}
-
-int
-box_cat_scn (u64 _scn)
-{
-	XLogReaderLocal* reader  = [[XLogReaderLocal alloc] init_snap_with_scn:_scn shard:0];
-	WLogPrint*       printer = [[WLogPrint alloc] init_with_scn:_scn print:box_print_row reader:reader];
-
-	[reader load:printer timeout:0];
-	if ([reader state] == 0)
-		say_info ("%s: scn:%"PRIu64" not reached", __func__, _scn + 1);
-	else if (([reader state]&XLOG_READER_STATE_ABORT) != 0)
-		say_info ("%s: scn:%"PRIu64" reached", __func__, _scn + 1);
-	else
-		say_error ("%s: unable to load records for scn:%"PRIu64, __func__, _scn);
-
-	[printer release];
-	[reader release];
-	return 0;
-}
-
-int
-box_cat (const char* _fname)
-{
-	//
-	// Формат вывода записей
-	//
-	{
-		const char* q = getenv ("BOX_CAT_FMT");
-		if (q)
-			fmt_ini = q;
-	}
-
-	//
-	// Таблица для вывода
-	//
-	{
-		const char* q = getenv ("BOX_CAT_SNAP_SPACE");
-		if (q)
-			snap_space = atoi (q);
-	}
-
-	read_log (_fname, box_print_row);
-
-	return 0; /* игнорируем результат вызова read_log */
 }
 
 register_source ()

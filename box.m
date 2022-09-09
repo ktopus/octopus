@@ -71,9 +71,6 @@
  */
 static const char g_module_name[] = "Box";
 
-static struct iproto_service g_box_primary;
-static struct iproto_service g_box_secondary;
-
 Box*
 box_getSelfByID (u16 _sid, bool _nothrow)
 {
@@ -1147,10 +1144,30 @@ apply:(u16)_tag len:(u32)_len data:(const void*)_data
 	}
 }
 
--(PrintRowData)
-print
+-(void)
+info:(struct tbuf*)_out indent:(const char*)_indent
 {
-	return box_print_row;
+	if (!_indent)
+		_indent = "";
+
+	tbuf_printf (_out, "%snamespaces:"CRLF, _indent);
+	for (u32 n = 0; n < nelem (self->object_space_registry); ++n)
+	{
+		if (self->object_space_registry[n] == NULL)
+			continue;
+
+		struct object_space* osp = self->object_space_registry[n];
+		tbuf_printf (_out, "%s  - n: %i"CRLF, _indent, n);
+		tbuf_printf (_out, "%s    objects: %i"CRLF, _indent, [osp->index[0] size]);
+		tbuf_printf (_out, "%s    obj_bytes: %zi"CRLF, _indent, osp->obj_bytes);
+		tbuf_printf (_out, "%s    slab_bytes: %zi"CRLF, _indent, osp->slab_bytes);
+		tbuf_printf (_out, "%s    indexes:"CRLF, _indent);
+
+		foreach_index (index, osp)
+		{
+			tbuf_printf (_out, "%s      - { index: %i, slots: %i, bytes: %zi }"CRLF, _indent, index->conf.n, [index slots], [index bytes]);
+		}
+	}
 }
 
 -(int)
@@ -1464,96 +1481,44 @@ box_service_ro (struct iproto_service* _s)
 }
 
 /**
- * @brief Инициализация базовых служб и потоков
+ * @brief Регистрация обработчиков первичного сервиса
  */
 static void
-initialize_primary_service ()
+box_init_primary (struct iproto_service* _primary)
 {
-	//
-	// Инициализация службы приёма и диспетчеризации запросов
-	//
-	iproto_service (&g_box_primary, cfg.primary_addr);
-	g_box_primary.options = SERVICE_SHARDED;
-
 	//
 	// Если мы находимся в нормальном режиме работы
 	//
 	if (rcvr_mode () == RCVR_MODE_NORMAL)
-	{
-		say_info ("%s %s (%i workers)", g_module_name, __func__, MAX (1, cfg.wal_writer_inbox_size));
-
-		//
-		// Настройка сервиса для обработки всех запросов к Box
-		//
-		box_service (&g_box_primary);
-
-		//
-		// Запускаем нити обработки запросов от клиентов (используем
-		// стандарный диспетчер запросов, предоставляемый iproto, он
-		// нас вполне устраивает)
-		//
-		for (int i = 0; i < MAX (1, cfg.wal_writer_inbox_size); ++i)
-			fiber_create ("box/worker", iproto_worker, &g_box_primary);
-	}
+		box_service (_primary);
 	//
 	// В остальных режимах работы
 	//
 	else
-	{
-		say_info ("%s %s (%i workers)", g_module_name, __func__, 1);
-
-		//
-		// Настройка сервиса обработки запросов для режима "только-чтение"
-		//
-		box_service_ro (&g_box_primary);
-
-		//
-		// В режиме "только-чтение" запускаем только одну нить обработки
-		// запросов (для LUA'шек)
-		//
-		fiber_create ("box/worker", iproto_worker, &g_box_primary);
-	}
-
-	//
-	// Дополнительные сервисы сами разберутся, что и в каком режиме
-	// регистрировать, главное - указать где
-	//
-	rcvr_services (&g_box_primary);
+		box_service_ro (_primary);
 }
 
 /**
- * @brief Инициализация дополнительных служб и сопроцедур
+ * @brief Регистрация обработчиков вторичного сервиса
  */
 static void
-initialize_secondary_service ()
+box_init_secondary (struct iproto_service* _secondary)
 {
 	//
-	// Если задан дополнительный адрес обработки запросов и он не совпадает с первичным
+	// Если задан вторичный сервис для обработки @a iproto-запросов
 	//
-	if ((cfg.secondary_addr != NULL) && (strcmp (cfg.secondary_addr, cfg.primary_addr) != 0))
-	{
-		say_info ("%s %s", g_module_name, __func__);
-
-		iproto_service (&g_box_secondary, cfg.secondary_addr);
-		g_box_secondary.options = SERVICE_SHARDED;
-		box_service_ro (&g_box_secondary);
-
-		//
-		// Для дополнительного сервиса обработки запросов запускаем только одну
-		// нить обработки запросов (для LUA'шек)
-		//
-		fiber_create ("Box/secondary_worker", iproto_worker, &g_box_secondary);
-	}
+	if (_secondary)
+		box_service_ro (_secondary);
 }
 
 /**
  * @brief Вторая часть инициализации
  */
 static void
-box_init_finalize (va_list/* _ap*/)
+box_init_finalize (struct iproto_service* _primary, struct iproto_service* _secondary, void*/* _data*/)
 {
-	initialize_primary_service ();
-	initialize_secondary_service ();
+	box_init_primary (_primary);
+	box_init_secondary (_secondary);
 
 #if CFG_lua_path
 	//
@@ -1570,6 +1535,8 @@ box_init_finalize (va_list/* _ap*/)
 	extern void oct_caml_plugins ();
 	oct_caml_plugins ();
 #endif
+
+	say_info ("%s: %s fully initialized", __func__, g_module_name);
 }
 
 /**
@@ -1640,7 +1607,7 @@ box_stat_mem_cb (int/* _base*/)
 static void
 box_init (void)
 {
-	title ("loading");
+	say_info ("%s: %s start initialization ...", __func__, g_module_name);
 
 	//
 	// Инициализация системы управления памятью для box_phi и box_phi_cell
@@ -1658,71 +1625,10 @@ box_init (void)
 	stat_register_callback ("box_mem", box_stat_mem_cb);
 
 	//
-	// Запускаем подсистему мультишардинга. После инициализации и
-	// загрузки локальных данных она вызовет переданную ей функцию
-	// для доинициализации
+	// Запрашиваем модуль Recovery сделать начальный запуск и вызвать нас с
+	// заданной функцией после запуска в работу
 	//
-	rcvr_run ((void*)box_init_finalize, NULL);
-}
-
-/**
- * @brief Вывод информации о сервисе
- */
-static void
-box_info (struct tbuf* _out, const char* _what)
-{
-	if (!_what)
-	{
-		tbuf_printf (_out, "info:" CRLF);
-		tbuf_printf (_out, "  version: \"%s\"" CRLF, octopus_version ());
-		tbuf_printf (_out, "  uptime: %i" CRLF, tnt_uptime ());
-		tbuf_printf (_out, "  pid: %i" CRLF, getpid ());
-		tbuf_printf (_out, "  config: \"%s\""CRLF, cfg_filename);
-		tbuf_printf (_out, "  lsn: %" PRIu64 CRLF, rcvr_lsn ());
-
-		tbuf_printf (_out, "  shards:" CRLF);
-		for (u16 i = 0; i < MAX_SHARDS; ++i)
-		{
-			Box* self = box_getSelfByID (i, true);
-			if (!self)
-				continue;
-
-			tbuf_printf (_out, "  - shard_id:%"PRIu16 CRLF, i);
-			tbuf_printf (_out, "      scn:%"PRIu64 CRLF, [[self shard] scn]);
-			tbuf_printf (_out, "      state: %s%s%s"CRLF, shard_state_a ([self state]),
-							cfg.custom_proc_title ? "@" : "", cfg.custom_proc_title ?: "");
-			tbuf_append_lit (_out, "      shard info:{");
-			[[self shard] info:_out];
-			tbuf_append_lit (_out, "}"CRLF);
-
-			tbuf_printf (_out, "      namespaces:" CRLF);
-			for (u32 n = 0; n < nelem (self->object_space_registry); ++n)
-			{
-				if (self->object_space_registry[n] == NULL)
-					continue;
-
-				struct object_space* osp = self->object_space_registry[n];
-				tbuf_printf (_out, "      - n: %i"CRLF, n);
-				tbuf_printf (_out, "        objects: %i"CRLF, [osp->index[0] size]);
-				tbuf_printf (_out, "        obj_bytes: %zi"CRLF, osp->obj_bytes);
-				tbuf_printf (_out, "        slab_bytes: %zi"CRLF, osp->slab_bytes);
-				tbuf_printf (_out, "        indexes:"CRLF);
-
-				foreach_index (index, osp)
-					tbuf_printf (_out, "          - { index: %i, slots: %i, bytes: %zi }"CRLF,
-									index->conf.n, [index slots], [index bytes]);
-			}
-		}
-	}
-
-	else if (strcmp (_what, "net") == 0)
-	{
-		if (g_box_primary.name != NULL)
-			iproto_service_info (_out, &g_box_primary);
-
-		if (g_box_secondary.name != NULL)
-			iproto_service_info (_out, &g_box_secondary);
-	}
+	rcvr_run (box_init_finalize, NULL);
 }
 
 /**
@@ -1843,9 +1749,7 @@ static struct tnt_module g_module_box =
 	.init          = box_init,
 	.check_config  = box_config_check,
 	.reload_config = box_config_reload,
-	.cat           = box_cat,
-	.cat_scn       = box_cat_scn,
-	.info          = box_info,
+	.print_row     = box_print_row,
 	.create        = box_create
 };
 

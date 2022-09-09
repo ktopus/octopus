@@ -102,7 +102,7 @@ void snap_insert_row (struct object_space* _osp, size_t _cardinality, const void
 	 /** @{*/
 	-(const char*) module;
 	-(void) apply:(u16)_tag len:(u32)_len data:(const void*)_data;
-	-(PrintRowData) print;
+	-(void) info:(struct tbuf*)_out indent:(const char*)_indent;
 	-(int) snapshot;
 	-(id) free;
 	/** @}*/

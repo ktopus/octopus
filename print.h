@@ -41,7 +41,7 @@ void tuple_print (struct tbuf* _b, u32 _c, void* _f);
 /**
  * @brief Печать в буфер записей журналов
  */
-void box_print_row (struct tbuf* out, u16 tag, struct tbuf* r);
+void box_print_row (struct tbuf* out, u16 tag, struct tbuf* _data);
 
 /**
  * @brief Преобразование записи журналов в текстовое представление
