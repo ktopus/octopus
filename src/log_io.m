@@ -1020,7 +1020,7 @@ shard_state_a (i8 _state)
  * @brief Вывод данных записи в виде шестнадцатеричного дампа
  */
 static void
-hexdump (struct tbuf* _out, u16, struct tbuf* _data)
+hexdump (struct tbuf* _out, u16 UNP(_tag), struct tbuf* _data)
 {
 	int       len  = tbuf_len (_data);
 	const u8* data = read_bytes (_data, len);
@@ -1655,7 +1655,7 @@ remote_add_peer_primary (const struct sockaddr_in* _daddr)
 	// должен существовать всё время, пока существуют соединения, так
 	// что его нельзя распределять на стеке
 	//
-	static struct netmsg_pool_ctx ctx = {};
+	static struct netmsg_pool_ctx ctx = { .pool = NULL };
 	if (!ctx.pool)
 		netmsg_pool_ctx_init (&ctx, "log_io_pool_ctx", 64*1024);
 
