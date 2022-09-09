@@ -1987,7 +1987,7 @@ rcvr_route_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 }
 
 static void
-rcvr_iproto_feeder_cb (struct netmsg_head*, struct iproto* UNP(_s))
+rcvr_iproto_feeder_cb (struct netmsg_head* UNP(_wbuf), struct iproto* UNP(_s))
 {
 	iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "MSG_REPLICA request on PRIMARY_PORT is disabled. Use direct connection instead");
 }
@@ -2435,7 +2435,7 @@ rcvr_run_final (va_list _ap)
 	// передачи управления и она по факту выполняется без необходимости
 	// блокировок, тем не менее блокировку введём для гарантии
 	//
-	static struct rwlock g_run_lock = {0};
+	static struct rwlock g_run_lock = { .locked = false};
 	wlock (&g_run_lock);
 
 	//
