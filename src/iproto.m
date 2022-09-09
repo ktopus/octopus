@@ -822,12 +822,12 @@ code
 }
 @end
 
+#if CFG_primary_addr
 static int
-iproto_fixup_addr (struct octopus_cfg* _cfg)
+iproto_check_config (struct octopus_cfg* _cfg)
 {
 	extern void out_warning (int, const char*, ...);
 
-#if CFG_primary_addr
 	if (!_cfg->primary_addr && (_cfg->primary_port == 0))
 	{
 		out_warning (0, "'primary_addr' must be defined");
@@ -847,13 +847,6 @@ iproto_fixup_addr (struct octopus_cfg* _cfg)
 	if (net_fixup_addr (&_cfg->secondary_addr, _cfg->secondary_port) < 0)
 		out_warning (0, "Option 'secondary_addr' is overridden by 'secondary_port'");
 #endif
-#endif
-
-#if CFG_wal_feeder_bind_addr && CFG_wal_feeder_bind_port
-	if (net_fixup_addr (&_cfg->wal_feeder_bind_addr, _cfg->wal_feeder_bind_port) < 0)
-		out_warning (0, "Option 'wal_feeder_bind_addr' is overridden by 'wal_feeder_bind_port'");
-#endif
-
 	return 0;
 }
 
@@ -867,8 +860,10 @@ iproto_init (void)
 static struct tnt_module g_iproto_module =
 {
 	.init         = iproto_init,
-	.check_config = iproto_fixup_addr
+	.check_config = iproto_check_config
 };
 
 register_module (g_iproto_module)
+#endif
+
 register_source ()
