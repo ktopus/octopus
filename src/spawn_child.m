@@ -611,11 +611,11 @@ spawner_init ()
 		panic ("unable to fork spawner");
 }
 
-static struct tnt_module g_spawner_mod =
+static struct tnt_module g_spawner_module =
 {
 	.name = "spawner",
 	.init = spawner_init,
 };
 
-register_module (g_spawner_mod)
+register_module (g_spawner_module)
 register_source ()
