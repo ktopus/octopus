@@ -659,9 +659,9 @@ static const i8 SHARD_STATE_REMOTE_WLOG = SHARD_STATE_REMOTE_WLOG_D;
  */
 @protocol Executor
 	/**
-	 * @brief Имя модуля для данного объекта состояния
+	 * @brief Модуль для данного объекта состояния
 	 */
-	-(const char*) module;
+	-(const struct tnt_module*) module;
 
 	/**
 	 * @brief Шард, с которым связан данный объект состояния
@@ -1036,7 +1036,7 @@ const char* shard_state_a (i8 _state);
  *                    shard_create, shard_alter и передаётся для печати
  *                    соответствующих строк
  */
-void print_row (struct tbuf* _out, const struct row_v14* _row, struct tnt_module** _module);
+void print_row (struct tbuf* _out, const struct row_v14* _row, const struct tnt_module** _module);
 
 /**
  * @brief Печать заданного снапшота/журнала на стандартный вывод

@@ -1045,7 +1045,7 @@ print_row_f (struct tbuf* _out, const char* _name, u64 _value)
 }
 
 void
-print_row (struct tbuf* _out, const struct row_v14* _row, struct tnt_module** _module)
+print_row (struct tbuf* _out, const struct row_v14* _row, const struct tnt_module** _module)
 {
 	//
 	// Нужна ли печать заголовка
@@ -1307,7 +1307,7 @@ read_log (const char* _filename)
 	//
 	// Список модулей для обработки записей шардов
 	//
-	struct tnt_module* modules[MAX_SHARDS] = {};
+	const struct tnt_module* modules[MAX_SHARDS] = {};
 
 	//
 	// Открываем заданный журнал для чтения
@@ -1432,7 +1432,7 @@ read_log (const char* _filename)
 		/**
 		 * @brief Список модулей шардов
 		 */
-		struct tnt_module* m_modules[MAX_SHARDS];
+		const struct tnt_module* m_modules[MAX_SHARDS];
 	}
 
 	/**

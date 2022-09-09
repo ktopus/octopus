@@ -5034,7 +5034,7 @@ recover_row:(const struct row_v14*)_row source:(int)_source
 	//
 	if (raft_append (self, flags, _row->scn, prev_term, _row->ssn, term, _row->tag, _row->tm, tbuf_len (&data), data.ptr) != 1)
 	{
-		struct tnt_module* m = module ([m_executor module]);
+		const struct tnt_module* m = [m_executor module];
 		assert (m);
 
 		struct tbuf out = TBUF (NULL, 0, fiber->pool);
@@ -5112,7 +5112,7 @@ sop:(u32)_peers_crc
 	assert (m_commited && m_executor && !TAILQ_EMPTY (&m_log));
 
 	return sop_alloc ([self type], m_mode, m_commited->prev_term, m_commited->ssn, m_commited->term,
-					  m_run_crc, _peers_crc, [m_executor module], m_peers_count, m_peers, fiber->pool);
+					  m_run_crc, _peers_crc, [m_executor module]->name, m_peers_count, m_peers, fiber->pool);
 }
 
 -(u64)
@@ -5543,7 +5543,7 @@ info:(struct tbuf*)_out
 	char commited_tag_s[32];
 	char last_tag_s[32];
 	tbuf_printf (_out, "module:%s, mode:%s, role:%s, term:%"PRIu64", commited[%"PRIu64"]:%s, last[%"PRIu64"]:%s",
-				 m_executor ? [m_executor module] : "undefined", shard_mode_a (m_mode), shard_role_a (m_role),
+				 m_executor ? [m_executor module]->name : "undefined", shard_mode_a (m_mode), shard_role_a (m_role),
 				 m_term, commited, xlog_tag_to_a (commited_tag, commited_tag_s), last,
 				 xlog_tag_to_a (last_tag, last_tag_s));
 

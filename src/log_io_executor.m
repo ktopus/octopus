@@ -25,7 +25,7 @@ init_with_shard:(id<Shard>)_shard
 	return self;
 }
 
--(const char*)
+-(const struct tnt_module*)
 module
 {
 	panic ("%s: must be reimplemented in subclass", __func__);

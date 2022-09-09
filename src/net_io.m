@@ -1054,7 +1054,8 @@ tcp_server_on_exit (int UNP(_status), void* _arg)
 void
 tcp_server (va_list _ap)
 {
-	struct tcp_server_state state = { .io.coro = 1 };
+	struct tcp_server_state state;
+	state.io.coro = 1;
 	state.addr = va_arg(_ap, const char *);
 	state.handler = va_arg(_ap, void (*)(int, void *, struct tcp_server_state *));
 	state.on_bind = va_arg(_ap, void (*)(int fd));
