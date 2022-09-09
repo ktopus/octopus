@@ -605,17 +605,17 @@ spawn_child (const char* _name, int (*_h) (int, int, void*, int), int _fd, const
  * @brief Запуск процесса шаблона для порождения процессов-обработчиков
  */
 static void
-spawner_mod_init ()
+spawner_init ()
 {
 	if (spawner () < 0)
 		panic ("unable to fork spawner");
 }
 
-static struct tnt_module spawner_mod =
+static struct tnt_module g_spawner_mod =
 {
 	.name = "spawner",
-	.init = spawner_mod_init,
+	.init = spawner_init,
 };
 
-register_module (spawner_mod)
+register_module (g_spawner_mod)
 register_source ()
