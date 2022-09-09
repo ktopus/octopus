@@ -830,6 +830,24 @@ verify_indexes (struct object_space* _osp, size_t _rows)
 	return 0;
 }
 
+static void box_init (void);
+static int box_config_check (struct octopus_cfg* _new);
+static void box_config_reload (struct octopus_cfg* UNP(_old), struct octopus_cfg* UNP(_new));
+static id<Executor> box_create (id<Shard> _shard);
+
+static const char* g_box_depend_on[] = {"onlineconf", NULL};
+static struct tnt_module g_module_box =
+{
+	.name          = g_module_name,
+	.version       = box_version_string,
+	.depend_on     = g_box_depend_on,
+	.init          = box_init,
+	.check_config  = box_config_check,
+	.reload_config = box_config_reload,
+	.print_row     = box_print_row,
+	.create        = box_create
+};
+
 @implementation Box
 -(Box*)
 init_with_shard:(id<Shard>)_shard
@@ -839,10 +857,10 @@ init_with_shard:(id<Shard>)_shard
 	return self;
 }
 
--(const char*)
+-(const struct tnt_module*)
 module
 {
-	return g_module_name;
+	return &g_module_box;
 }
 
 -(void)
@@ -1732,19 +1750,6 @@ box_create (id<Shard> _shard)
 {
 	return [[Box alloc] init_with_shard:_shard];
 }
-
-static const char* g_box_depend_on[] = {"onlineconf", NULL};
-static struct tnt_module g_module_box =
-{
-	.name          = g_module_name,
-	.version       = box_version_string,
-	.depend_on     = g_box_depend_on,
-	.init          = box_init,
-	.check_config  = box_config_check,
-	.reload_config = box_config_reload,
-	.print_row     = box_print_row,
-	.create        = box_create
-};
 
 register_module (g_module_box)
 register_source ()

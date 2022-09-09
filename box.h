@@ -100,7 +100,7 @@ void snap_insert_row (struct object_space* _osp, size_t _cardinality, const void
 	 * @brief Реализация интерфейса Executor
 	 */
 	 /** @{*/
-	-(const char*) module;
+	-(const struct tnt_module*) module;
 	-(void) apply:(u16)_tag len:(u32)_len data:(const void*)_data;
 	-(void) info:(struct tbuf*)_out indent:(const char*)_indent;
 	-(int) snapshot;
