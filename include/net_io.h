@@ -219,8 +219,8 @@ struct tcp_server_state {
 	struct sockaddr_storage saddr;
 	ev_io io;
 };
-void tcp_server(va_list ap);
-void tcp_server_stop(struct tcp_server_state *state);
+void tcp_server (va_list _ap);
+void tcp_server_stop (struct tcp_server_state* _state);
 void udp_server(va_list ap);
 int server_socket(int type, struct sockaddr *saddr, int nonblock,
 		  void (*on_bind)(int fd), void (*sleep)(ev_tstamp tm));

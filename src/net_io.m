@@ -983,7 +983,14 @@ retry_bind:
 				say_info("will retry binding after 0.1 seconds.");
 				warning_said = true;
 			}
-			sleep(0.1);
+
+			//
+			// При прерывании ожидания корректно выходим
+			//
+			// FIXME: было sleep, надо проверить, насколько это важно
+			//
+			if (!fiber_sleep (0.1))
+				goto error;
 
 #if OCT_CHILDREN
 			/* it is possible to main process die while we looping here
@@ -1025,17 +1032,17 @@ error:
 
 
 void
-tcp_server_stop(struct tcp_server_state *state)
+tcp_server_stop (struct tcp_server_state *_state)
 {
-	if (state->io.fd == -1)
+	if (_state->io.fd == -1)
 		return;
 
-	if (((struct sockaddr *)&state->saddr)->sa_family == AF_UNIX)
-		unlink(((struct sockaddr_un *)&state->saddr)->sun_path);
+	if (((struct sockaddr *)&_state->saddr)->sa_family == AF_UNIX)
+		unlink (((struct sockaddr_un *)&_state->saddr)->sun_path);
 
-	ev_io_stop(&state->io);
-	close(state->io.fd);
-	state->io.fd = -1;
+	ev_io_stop (&_state->io);
+	close (_state->io.fd);
+	_state->io.fd = -1;
 }
 
 static void
@@ -1045,20 +1052,25 @@ tcp_server_on_exit(int status __attribute__((unused)), void *arg)
 }
 
 void
-tcp_server(va_list ap)
+tcp_server (va_list _ap)
 {
 	struct tcp_server_state state;
-	state.addr = va_arg(ap, const char *);
-	state.handler = va_arg(ap, void (*)(int, void *, struct tcp_server_state *));
-	state.on_bind = va_arg(ap, void (*)(int fd));
-	state.data = va_arg(ap, void *);
+	state.addr = va_arg(_ap, const char *);
+	state.handler = va_arg(_ap, void (*)(int, void *, struct tcp_server_state *));
+	state.on_bind = va_arg(_ap, void (*)(int fd));
+	state.data = va_arg(_ap, void *);
 
-	int cfd, fd, one = 1, af_inet = 1;
+	int cfd;
+	int fd;
+	int one = 1;
+	int af_inet = 1;
 
+	//
+	// При выходе из процедуры до yield даже не создаёт нить
+	//
 	if (!state.addr)
-		return; /* exit before yield() will prevent fiber creation */
-
-	if (atosaddr(state.addr, (struct sockaddr *)&state.saddr) < 0)
+		return;
+	if (atosaddr (state.addr, (struct sockaddr *)&state.saddr) < 0)
 		return;
 
 	if ((fd = server_socket (SOCK_STREAM, (struct sockaddr *)&state.saddr, 1, state.on_bind, (void*)fiber_sleep)) < 0)
@@ -1068,52 +1080,76 @@ tcp_server(va_list ap)
 	ev_io_init(&state.io, (void *)fiber, fd, EV_READ);
 	ev_io_start(&state.io);
 
-	on_exit(tcp_server_on_exit, &state); /* close and delete socket on exit */
+	on_exit (tcp_server_on_exit, &state); /* close and delete socket on exit */
 	af_inet = ((struct sockaddr *)&state.saddr)->sa_family == AF_INET;
 
-	while (ev_is_active(&state.io)) {
-		yield();
-
-		while ((cfd = accept(fd, NULL, NULL)) > 0) {
-			if (ioctl(cfd, FIONBIO, &one) < 0) {
-				say_syserror("ioctl");
-				close(cfd);
-				continue;
-			}
-
-			if (af_inet) {
-				int rc = setsockopt(cfd, IPPROTO_TCP, TCP_NODELAY,
-						    &one, sizeof(one));
-				if (rc == -1)
-					say_syserror("setsockopt failed");
-					/* Do nothing, not a fatal error.  */
-			}
-
-			state.handler(cfd, state.data, &state);
-			if (!ev_is_active(&state.io)) {
-				return;
-			}
-		}
-
-		if (errno == EINVAL || errno == EBADF || errno == ENOTSOCK) {
-			ev_io_stop(&state.io);
+	while (ev_is_active (&state.io))
+	{
+		void* w = yield ();
+		assert (!w || (w == &state.io));
+		if (!w)
+		{
+			tcp_server_stop (&state);
 			break;
 		}
 
-		if (errno == EMFILE) {
-			say_error("can't accept, too many open files, throttling");
-			ev_io_stop(&state.io);
-			fiber_sleep(0.5);
-			ev_io_start(&state.io);
+		while ((cfd = accept(fd, NULL, NULL)) > 0)
+		{
+			if (ioctl(cfd, FIONBIO, &one) < 0)
+			{
+				say_syserror ("ioctl");
+				close (cfd);
+				continue;
+			}
+
+			if (af_inet)
+			{
+				//
+				// Ничего не делаем, ошибка не фатальная
+				//
+				if (setsockopt (cfd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof (one)) < 0)
+					say_syserror ("setsockopt failed");
+			}
+
+			state.handler (cfd, state.data, &state);
+			if (!ev_is_active (&state.io))
+			{
+				tcp_server_stop (&state);
+				break;
+			}
+		}
+
+		if ((errno == EINVAL) || (errno == EBADF) || (errno == ENOTSOCK))
+		{
+			tcp_server_stop (&state);
+			break;
+		}
+
+		if (errno == EMFILE)
+		{
+			say_error ("can't accept, too many open files, throttling");
+			ev_io_stop (&state.io);
+			if (!fiber_sleep (0.5))
+			{
+				tcp_server_stop (&state);
+				break;
+			}
+			ev_io_start (&state.io);
 			continue;
 		}
-		if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)
+
+		if ((errno == EAGAIN) || (errno == EWOULDBLOCK) || (errno == EINTR))
 			continue;
 
-		say_syserror("accept");
-		ev_io_stop(&state.io);
-		fiber_sleep(1);
-		ev_io_start(&state.io);
+		say_syserror ("accept");
+		ev_io_stop (&state.io);
+		if (!fiber_sleep(1))
+		{
+			tcp_server_stop (&state);
+			break;
+		}
+
+		ev_io_start (&state.io);
 	}
 }
 
