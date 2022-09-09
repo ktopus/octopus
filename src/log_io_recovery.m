@@ -1423,8 +1423,9 @@ rcvr_shard_create_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	// Модуль, который реализует управление состоянием шарда
 	//
 	const char* module_name = read_cstring_u8 (&req);
-	if (!module_name || !module (module_name))
-		iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "module name '%s' is unknown", module_name ? module_name : "empty");
+	if (!module_name || !module (module_name) || !module (module_name)->create)
+		iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "module name '%s' is unknown or doesn't define create function",
+						  module_name ? module_name : "empty");
 
 	//
 	// Количество фолловеров в конфигурации шарда (может быть нулевым)

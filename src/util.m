@@ -449,57 +449,57 @@ cat(char *dst, size_t n, const char *prefix, const char *src)
 }
 
 void
-title(const char *fmt, ...)
+title (const char* _fmt, ...)
 {
-	char buf[128] = { 0 };
+	char buf[128] = {0};
 
-	if (g_current_module && g_current_module->name)
-		cat(buf, sizeof(buf), "", g_current_module->name);
-	else if (fiber->name)
-		cat(buf, sizeof(buf), "", fiber->name);
-	else if (module(NULL) && module(NULL)->name)
-		cat(buf, sizeof(buf), "", module(NULL)->name);
-	else
-		cat(buf, sizeof(buf), "", "unknown");
-
-	if (fmt) {
-		va_list ap;
-		char tmp[64];
-		va_start(ap, fmt);
-		vsnprintf(tmp, sizeof(tmp), fmt, ap);
-		va_end(ap);
-		if (strlen(tmp) > 0)
-			cat(buf, sizeof(buf), ":", tmp);
+	foreach_module (m)
+	{
+		if (m->name && m->create)
+		{
+			if (buf[0] != '\0')
+				cat (buf, sizeof(buf), "", ",");
+			cat (buf, sizeof (buf), "", m->name);
+		}
 	}
-//	else {
-//		/* This block can be put under #ifdef too */
-//		@try {
-//			extern id recovery;
-//			if ([recovery respondsTo:@selector(status)]) {
-//				void *status = [recovery perform:@selector(status)];
-//				cat(buf, sizeof(buf), ":", status);
-//			}
-//		}
-//		@catch (id e) {
-//			/* oops, bad object */
-//			[e release];
-//		}
-//	}
 
-	cat(buf, sizeof(buf), "@", cfg.custom_proc_title);
+	if (buf[0] == '\0')
+	{
+		if (fiber->name)
+			cat (buf, sizeof (buf), "", fiber->name);
+		else
+			cat (buf, sizeof (buf), "", "unknown");
+	}
 
-	if (master_pid == getpid()) {
+	if (_fmt)
+	{
+		char tmp[64] = {0};
+
+		va_list ap;
+		va_start (ap, _fmt);
+		vsnprintf (tmp, sizeof (tmp), _fmt, ap);
+		va_end(ap);
+
+		if (tmp[0] != '\0')
+			cat (buf, sizeof(buf), ":", tmp);
+	}
+
+	cat (buf, sizeof (buf), "@", cfg.custom_proc_title);
+
+	if (master_pid == getpid ())
+	{
 #if CFG_primary_addr
-		cat(buf, sizeof(buf), " pri:", cfg.primary_addr);
+		cat (buf, sizeof (buf), " pri:", cfg.primary_addr);
 #endif
 #if CFG_secondary_addr
-		cat(buf, sizeof(buf), " sec:", cfg.secondary_addr);
+		cat (buf, sizeof (buf), " sec:", cfg.secondary_addr);
 #endif
 #if CFG_admin_addr
-		cat(buf, sizeof(buf), " adm:", cfg.admin_addr);
+		cat (buf, sizeof (buf), " adm:", cfg.admin_addr);
 #endif
 	}
-	set_proc_title("%s", buf);
+
+	set_proc_title ("%s", buf);
 }
 
 #ifdef THREADS

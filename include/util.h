@@ -228,7 +228,10 @@ void load_symbols(const char *name);
 	dst;						\
 })
 
-void title(const char *fmt, ...);
+/**
+ * @brief Назначить название процесса, видимое через ps
+ */
+void title (const char* _fmt, ...);
 
 #ifdef THREADS
 const char* strerror_o(int eno);

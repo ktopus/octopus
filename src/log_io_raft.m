@@ -4324,7 +4324,10 @@ raft_init_with_sop (Raft* _self, const struct shard_op* _sop)
 	//
 	struct tnt_module* m = module (sop_module (_sop));
 	if (!m || !m->create)
-		panic ("can't find module '%s' or module doesn't define create function", sop_module (_sop));
+	{
+		say_error ("%s: can't find module '%s' or module doesn't define create function", __func__, sop_module (_sop));
+		exit (0);
+	}
 
 	//
 	// Создаём объект управления внутренним состоянием шарда
