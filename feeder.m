@@ -705,7 +705,7 @@ feeder_accept (int _fd, void*, struct tcp_server_state*)
 }
 
 static void
-init (void)
+feeder_init (void)
 {
 	const struct sockaddr_in* wal_feeder = feeder_bind_addr ();
 	if (!wal_feeder)
@@ -723,12 +723,14 @@ init (void)
 	fiber_create ("feeder/acceptor", tcp_server, sintoa (wal_feeder), feeder_accept, NULL, NULL);
 }
 
-static struct tnt_module mod_feeder =
+static const char* g_feeder_depend_on[] = {"spawner", NULL};
+static struct tnt_module g_mod_feeder =
 {
-	.name = "Feeder",
-	.version = feeder_version_string,
-	.init = init
+	.name      = "Feeder",
+	.version   = feeder_version_string,
+	.depend_on = g_feeder_depend_on,
+	.init      = feeder_init
 };
 
-register_module (mod_feeder)
+register_module (g_mod_feeder)
 register_source ()
