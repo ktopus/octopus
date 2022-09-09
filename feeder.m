@@ -724,7 +724,7 @@ feeder_init (void)
 }
 
 static const char* g_feeder_depend_on[] = {"spawner", NULL};
-static struct tnt_module g_mod_feeder =
+static struct tnt_module g_feeder_module =
 {
 	.name      = "Feeder",
 	.version   = feeder_version_string,
@@ -732,5 +732,5 @@ static struct tnt_module g_mod_feeder =
 	.init      = feeder_init
 };
 
-register_module (g_mod_feeder)
+register_module (g_feeder_module)
 register_source ()
