@@ -439,13 +439,14 @@ xstrdup(const char* str)
 }
 
 static void
-cat(char *dst, size_t n, const char *prefix, const char *src)
+cat (char* _dst, size_t _n, const char* _prefix, const char* _src, const char* _suffix)
 {
-	if (!src || strlen(src) == 0 || n - strlen(dst) < strlen(src) + strlen(prefix))
+	if (!_src || (strlen (_src) == 0) || ((_n - strlen (_dst)) < (strlen (_src) + strlen (_prefix) + strlen (_suffix))))
 		return;
 
-	strcat(dst, prefix);
-	strcat(dst, src);
+	strcat (_dst, _prefix);
+	strcat (_dst, _src);
+	strcat (_dst, _suffix);
 }
 
 void
@@ -454,18 +455,26 @@ title (const char* _fmt, ...)
 	char buf[128] = {0};
 
 	//
+	// Добавляем заголовок, заданный в конфигурации
+	//
+	cat (buf, sizeof (buf), "[", cfg.custom_proc_title, "] ");
+
+	//
 	// Для главного процесса выводим список модулей, которые можно
 	// использовать для создания шардов
 	//
+	int modules_count = 0;
 	if (master_pid == getpid ())
 	{
 		foreach_module (m)
 		{
 			if (m->name && m->create)
 			{
-				if (buf[0] != '\0')
-					cat (buf, sizeof(buf), "", ",");
-				cat (buf, sizeof (buf), "", m->name);
+				if (modules_count > 0)
+					cat (buf, sizeof(buf), "", ",", "");
+				cat (buf, sizeof (buf), "", m->name, "");
+
+				++modules_count;
 			}
 		}
 	}
@@ -474,12 +483,12 @@ title (const char* _fmt, ...)
 	// Если таких модулей нет, то выводим название текущей нити
 	// или unknown
 	//
-	if (buf[0] == '\0')
+	if (modules_count == 0)
 	{
 		if (fiber->name)
-			cat (buf, sizeof (buf), "", fiber->name);
+			cat (buf, sizeof (buf), "", fiber->name, "");
 		else
-			cat (buf, sizeof (buf), "", "unknown");
+			cat (buf, sizeof (buf), "", "unknown", "");
 	}
 
 	//
@@ -495,13 +504,8 @@ title (const char* _fmt, ...)
 		va_end(ap);
 
 		if (tmp[0] != '\0')
-			cat (buf, sizeof(buf), ":", tmp);
+			cat (buf, sizeof(buf), ":", tmp, "");
 	}
-
-	//
-	// Добавляем заголовок, заданный в конфигурации
-	//
-	cat (buf, sizeof (buf), "@", cfg.custom_proc_title);
 
 	//
 	// Для главного процесса добавляем параметры соединения с ним
@@ -509,13 +513,13 @@ title (const char* _fmt, ...)
 	if (master_pid == getpid ())
 	{
 #if CFG_primary_addr
-		cat (buf, sizeof (buf), " pri:", cfg.primary_addr);
+		cat (buf, sizeof (buf), " pri:", cfg.primary_addr, "");
 #endif
 #if CFG_secondary_addr
-		cat (buf, sizeof (buf), " sec:", cfg.secondary_addr);
+		cat (buf, sizeof (buf), " sec:", cfg.secondary_addr, "");
 #endif
 #if CFG_admin_addr
-		cat (buf, sizeof (buf), " adm:", cfg.admin_addr);
+		cat (buf, sizeof (buf), " adm:", cfg.admin_addr, "");
 #endif
 	}
 
