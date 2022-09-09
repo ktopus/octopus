@@ -246,31 +246,31 @@ enum row_tag {
 /**
  * @brief Маска для разделения тэга и его типа
  */
-static const u16 TAG_MASK = 0x3fff;
+#define TAG_MASK (0x3fff)
 /**
  * @brief Маска для выделения типа тэга
  */
-static const u16 TAG_TYPE_MASK = 0xc000;
+#define TAG_TYPE_MASK (0xc000)
 /**
  * @brief Размер тэга в битах
  */
-static const u16 TAG_SIZE = 14;
+#define TAG_SIZE (14)
 /**
  * @brief Невалидный тэг
  */
-static const u16 TAG_INVALID = 0x0000;
+#define TAG_INVALID (0x0000)
 /**
  * @brief Запись снапшота
  */
-static const u16 TAG_SNAP = 0x4000;
+#define TAG_SNAP (0x4000)
 /**
  * @brief Запись журнала
  */
-static const u16 TAG_WLOG = 0x8000;
+#define TAG_WLOG (0x8000)
 /**
  * @brief Системная команда
  */
-static const u16 TAG_SYS = 0xc000;
+#define TAG_SYS (0xc000)
 /**@}*/
 
 /**
