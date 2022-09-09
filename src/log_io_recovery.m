@@ -2111,7 +2111,8 @@ rcvr_nop_hb_writer (va_list _ap)
 		//
 		// Ждём заданное время
 		//
-		fiber_sleep (delay);
+		if (!fiber_sleep (delay))
+			break;
 
 		//
 		// Для всех локальных шардов
@@ -2292,8 +2293,12 @@ rcvr_dirs_lock ()
 	//
 	while (xdir_lock (g_wlog_dir) < 0)
 	{
-		say_warn ("can't acquire exclusive lock on WLOG dir '%s', retry later ...", xdir_dirname (g_wlog_dir));
-		fiber_sleep (1);
+		say_warn ("%s: can't acquire exclusive lock on WLOG dir '%s', retry later ...", __func__, xdir_dirname (g_wlog_dir));
+		if (!fiber_sleep (1))
+		{
+			say_error ("%s: can't acquire exclusive lock on WLOG dir '%s' due sleep canceling, exit", __func__, xdir_dirname (g_wlog_dir));
+			exit (-1);
+		}
 	}
 
 	say_info ("WLOG dir '%s' exclusive lock acquired", xdir_dirname (g_wlog_dir));
@@ -2306,8 +2311,12 @@ rcvr_dirs_lock ()
 	{
 		while (xdir_lock (g_snap_dir) < 0)
 		{
-			say_warn ("can't acquire exclusive lock on SNAP dir '%s', retry later ...", xdir_dirname (g_wlog_dir));
-			fiber_sleep (1);
+			say_warn ("can't acquire exclusive lock on SNAP dir '%s', retry later ...", xdir_dirname (g_snap_dir));
+			if (!fiber_sleep (1))
+			{
+				say_error ("%s: can't acquire exclusive lock on SNAP dir '%s' due sleep canceling, exit", __func__, xdir_dirname (g_snap_dir));
+				exit (-1);
+			}
 		}
 
 		say_info ("SNAP dir '%s' exclusive lock acquired", xdir_dirname (g_snap_dir));
@@ -2332,8 +2341,12 @@ rcvr_dirs_unlock ()
 	{
 		while (xdir_unlock (g_snap_dir) < 0)
 		{
-			say_error ("can't release exclusive lock on SNAP dir '%s', retry later ...", xdir_dirname (g_wlog_dir));
-			fiber_sleep (1);
+			say_error ("%s: can't release exclusive lock on SNAP dir '%s', retry later ...", __func__, xdir_dirname (g_snap_dir));
+			if (!fiber_sleep (1))
+			{
+				say_error ("%s: can't release exclusive lock on SNAP dir '%s' due sleep cancelling, exit", __func__, xdir_dirname (g_snap_dir));
+				exit (-1);
+			}
 		}
 
 		say_info ("SNAP dir '%s' exclusive lock released", xdir_dirname (g_snap_dir));
@@ -2349,7 +2362,11 @@ rcvr_dirs_unlock ()
 	while (xdir_unlock (g_wlog_dir) < 0)
 	{
 		say_error ("can't release exclusive lock on WLOG dir '%s', retry later ...", xdir_dirname (g_wlog_dir));
-		fiber_sleep (1);
+		if (!fiber_sleep (1))
+		{
+			say_error ("%s: can't release exclusive lock on WLOG dir '%s' due sleep cancelling, exit", __func__, xdir_dirname (g_wlog_dir));
+			exit (-1);
+		}
 	}
 
 	say_info ("WLOG dir '%s' exclusive lock released", xdir_dirname (g_wlog_dir));
@@ -2472,7 +2489,7 @@ rcvr_run_final (va_list _ap)
 			if (!g_rcvr_force_storage_initialization)
 			{
 				say_error ("%s: no local data found, run with --init-storage for initial snapshot", __func__);
-				exit (1);
+				exit (-1);
 			}
 
 			//
@@ -2482,7 +2499,7 @@ rcvr_run_final (va_list _ap)
 			if (cfg.local_hot_standby)
 			{
 				say_error ("%s: no local data found in cfg.local_hot_standby mode", __func__);
-				exit (1);
+				exit (-1);
 			}
 
 			//
@@ -2511,7 +2528,11 @@ rcvr_run_final (va_list _ap)
 			else
 			{
 				say_warn ("%s: unable to do initial snapshot, retry local data loading ...", __func__);
-				fiber_sleep (1);
+				if (!fiber_sleep (1))
+				{
+					say_error ("%s: rcvr initialization cancelled, exit", __func__);
+					exit (-1);
+				}
 			}
 
 			//
@@ -2777,7 +2798,7 @@ rcvr_run (void (*_finalize)(struct iproto_service*, struct iproto_service*, void
 	if (!cfg.primary_addr)
 	{
 		say_error ("%s: you must define cfg.primary_addr or cfg.primary_port, exit", __func__);
-		exit (1);
+		exit (-1);
 	}
 
 	//
@@ -2786,7 +2807,7 @@ rcvr_run (void (*_finalize)(struct iproto_service*, struct iproto_service*, void
 	if (cfg_hostname_id () == 0)
 	{
 		say_error ("%s: can't initialize peer configuration, exit", __func__);
-		exit (1);
+		exit (-1);
 	}
 
 	//
@@ -2797,7 +2818,7 @@ rcvr_run (void (*_finalize)(struct iproto_service*, struct iproto_service*, void
 	if (!(cfg.local_hot_standby || cfg.wal_feeder_addr) && (cfg.nop_hb_delay <= 0))
 	{
 		say_error ("%s: cfg.nop_hb_delay must be > 0 in normal mode", __func__);
-		exit (1);
+		exit (-1);
 	}
 
 	//

@@ -1046,15 +1046,15 @@ tcp_server_stop (struct tcp_server_state *_state)
 }
 
 static void
-tcp_server_on_exit(int status __attribute__((unused)), void *arg)
+tcp_server_on_exit (int UNP(_status), void* _arg)
 {
-	tcp_server_stop(arg);
+	tcp_server_stop (_arg);
 }
 
 void
 tcp_server (va_list _ap)
 {
-	struct tcp_server_state state;
+	struct tcp_server_state state = { .io.coro = 1 };
 	state.addr = va_arg(_ap, const char *);
 	state.handler = va_arg(_ap, void (*)(int, void *, struct tcp_server_state *));
 	state.on_bind = va_arg(_ap, void (*)(int fd));
@@ -1076,9 +1076,8 @@ tcp_server (va_list _ap)
 	if ((fd = server_socket (SOCK_STREAM, (struct sockaddr *)&state.saddr, 1, state.on_bind, (void*)fiber_sleep)) < 0)
 		return;
 
-	state.io = (ev_io){ .coro = 1 };
-	ev_io_init(&state.io, (void *)fiber, fd, EV_READ);
-	ev_io_start(&state.io);
+	ev_io_init (&state.io, (void *)fiber, fd, EV_READ);
+	ev_io_start (&state.io);
 
 	on_exit (tcp_server_on_exit, &state); /* close and delete socket on exit */
 	af_inet = ((struct sockaddr *)&state.saddr)->sa_family == AF_INET;
@@ -1088,14 +1087,11 @@ tcp_server (va_list _ap)
 		void* w = yield ();
 		assert (!w || (w == &state.io));
 		if (!w)
-		{
-			tcp_server_stop (&state);
 			break;
-		}
 
-		while ((cfd = accept(fd, NULL, NULL)) > 0)
+		while ((cfd = accept (fd, NULL, NULL)) > 0)
 		{
-			if (ioctl(cfd, FIONBIO, &one) < 0)
+			if (ioctl (cfd, FIONBIO, &one) < 0)
 			{
 				say_syserror ("ioctl");
 				close (cfd);
@@ -1113,10 +1109,7 @@ tcp_server (va_list _ap)
 
 			state.handler (cfd, state.data, &state);
 			if (!ev_is_active (&state.io))
-			{
-				tcp_server_stop (&state);
 				break;
-			}
 		}
 
 		if ((errno == EINVAL) || (errno == EBADF) || (errno == ENOTSOCK))
@@ -1129,11 +1122,10 @@ tcp_server (va_list _ap)
 		{
 			say_error ("can't accept, too many open files, throttling");
 			ev_io_stop (&state.io);
+
 			if (!fiber_sleep (0.5))
-			{
-				tcp_server_stop (&state);
 				break;
-			}
+
 			ev_io_start (&state.io);
 			continue;
 		}
@@ -1143,84 +1135,96 @@ tcp_server (va_list _ap)
 
 		say_syserror ("accept");
 		ev_io_stop (&state.io);
-		if (!fiber_sleep(1))
-		{
-			tcp_server_stop (&state);
+
+		if (!fiber_sleep (1))
 			break;
-		}
 
 		ev_io_start (&state.io);
 	}
+
+	tcp_server_stop (&state);
 }
 
 void
-udp_server(va_list ap)
+udp_server (va_list _ap)
 {
-	const char *addr = va_arg(ap, const char *);
-	void (*handler)(const char *buf, ssize_t len, void *data) =
-		va_arg(ap, void (*)(const char *, ssize_t, void *));
-	void (*on_bind)(int fd) = va_arg(ap, void (*)(int fd));
-	void *data = va_arg(ap, void *);
-	int fd;
-	struct sockaddr_in saddr;
+	const char* addr = va_arg (_ap, const char*);
+	void (*handler) (const char*, ssize_t, void*) = va_arg (_ap, void (*)(const char*, ssize_t, void*));
+	void (*on_bind) (int) = va_arg (_ap, void (*)(int fd));
+	void* data = va_arg (_ap, void*);
 
+	//
+	// При выходе из процедуры до yield даже не создаёт нить
+	//
 	if (!addr)
-		return; /* exit before yield() will prevent fiber creation */
-
-	if (atosin(addr, &saddr) < 0)
 		return;
 
-	if ((fd = server_socket(SOCK_DGRAM, (struct sockaddr *)&saddr, 1,
-				on_bind, NULL)) < 0)
+	struct sockaddr_in saddr;
+	if (atosin (addr, &saddr) < 0)
 		return;
 
-	ssize_t sz;
+	int fd;
+	if ((fd = server_socket (SOCK_DGRAM, (struct sockaddr *)&saddr, 1, on_bind, NULL)) < 0)
+		return;
+
 	const unsigned MAXUDPPACKETLEN = 65527 + 1; /* +1 for \0 */
 
 #if HAVE_RECVMMSG
 #ifndef RECVMMSG_VEC
 #define RECVMMSG_VEC 128
 #endif
-	struct mmsghdr *msgvec;
-	struct iovec *iovec;
 
-	msgvec = xcalloc(RECVMMSG_VEC, sizeof(*msgvec));
-	iovec = xcalloc(RECVMMSG_VEC, sizeof(*iovec));
+	struct mmsghdr* msgvec = xcalloc (RECVMMSG_VEC, sizeof (struct mmsghdr));
+	struct iovec*  iovec   = xcalloc (RECVMMSG_VEC, sizeof (struct iovec));
 
-	char *buf = xmalloc(MAXUDPPACKETLEN * RECVMMSG_VEC);
+	char* buf = xmalloc (MAXUDPPACKETLEN*RECVMMSG_VEC);
+	for (int i = 0; i < RECVMMSG_VEC; ++i)
+	{
+		iovec[i].iov_base = buf + MAXUDPPACKETLEN*i;
+		iovec[i].iov_len  = MAXUDPPACKETLEN;
 
-	for (int i = 0; i < RECVMMSG_VEC; i++) {
-		iovec[i].iov_base = buf + MAXUDPPACKETLEN * i;
-		iovec[i].iov_len = MAXUDPPACKETLEN;
-		msgvec[i].msg_hdr.msg_iov = iovec + i;
+		msgvec[i].msg_hdr.msg_iov    = iovec + i;
 		msgvec[i].msg_hdr.msg_iovlen = 1;
 	}
 #else
-	char *buf = xmalloc(MAXUDPPACKETLEN);
+	char* buf = xmalloc (MAXUDPPACKETLEN);
 #endif
+
 	ev_io io = { .coro = 1};
-	ev_io_init(&io, (void *)fiber, fd, EV_READ);
+	ev_io_init (&io, (void*)fiber, fd, EV_READ);
 
-	ev_io_start(&io);
-	while (1) {
-		yield();
+	ev_io_start (&io);
+	for (;;)
+	{
+		void* w = yield ();
+		assert (!w || w == &io);
+		if (!w)
+			break;
 
+		ssize_t sz = 0;
 #if HAVE_RECVMMSG
-		while ((sz = recvmmsg(fd, msgvec, RECVMMSG_VEC, MSG_DONTWAIT, NULL)) > 0)
-			for (int i = 0; i < sz; i++)
-				handler(msgvec[i].msg_hdr.msg_iov->iov_base,
-					msgvec[i].msg_len,
-					data);
+		while ((sz = recvmmsg (fd, msgvec, RECVMMSG_VEC, MSG_DONTWAIT, NULL)) > 0)
+		{
+			for (int i = 0; i < sz; ++i)
+				handler (msgvec[i].msg_hdr.msg_iov->iov_base, msgvec[i].msg_len, data);
+		}
 #else
-		while ((sz = recv(fd, buf, MAXUDPPACKETLEN, MSG_DONTWAIT)) > 0)
-			handler(buf, sz, data);
+		while ((sz = recv (fd, buf, MAXUDPPACKETLEN, MSG_DONTWAIT)) > 0)
+			handler (buf, sz, data);
 #endif
 		if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)
 			continue;
 
-		say_syserror("recvfrom");
-		fiber_sleep(1);
+		say_syserror ("recvfrom");
+		if (!fiber_sleep (1))
+			break;
 	}
+
+	ev_io_stop (&io);
+	free (buf);
+	free (iovec);
+	free (msgvec);
+	close (fd);
 }
 
 int

@@ -324,28 +324,34 @@ iproto_proxy_send(struct iproto_egress *to, struct iproto_ingress *from, u32 wra
 }
 
 void
-iproto_pinger(va_list ap)
+iproto_pinger (va_list _ap)
 {
-	struct iproto_egress_list *list = va_arg(ap, struct iproto_egress_list *);
+	struct iproto_egress_list* list = va_arg (_ap, struct iproto_egress_list*);
 
-	for (;;) {
-		fiber_gc();
-		fiber_sleep(1);
-		ev_tstamp sent = ev_now();
+	for (;;)
+	{
+		fiber_gc ();
+		if (!fiber_sleep (1))
+			break;
+
 		int quorum = 0;
-		struct iproto_egress *p;
-		SLIST_FOREACH(p, list, link)
-			quorum++;
+		struct iproto_egress* p;
+		SLIST_FOREACH (p, list, link)
+			++quorum;
+
+		ev_tstamp sent = ev_now ();
 
 		struct iproto_mbox mbox = IPROTO_MBOX_INITIALIZER(mbox, fiber->pool);
 		struct iproto ping = { .msg_code = MSG_PING };
 		iproto_mbox_broadcast(&mbox, list, &ping, NULL, 0);
-		mbox_timedwait(&mbox, quorum, 2.0);
-		iproto_mbox_release(&mbox);
+		if (!mbox_timedwait (&mbox, quorum, 2.0))
+		{
+			iproto_mbox_release (&mbox);
+			break;
+		}
+		iproto_mbox_release (&mbox);
 
-		say_info("ping q/c:%i:%i %.4f%s",
-			 quorum, mbox.msg_count,
-			 ev_now() - sent, mbox.msg_count ? "" : " [TIMEOUT]");
+		say_info ("ping q/c:%i:%i %.4f%s", quorum, mbox.msg_count, ev_now () - sent, mbox.msg_count ? "" : " [TIMEOUT]");
 	}
 }
 

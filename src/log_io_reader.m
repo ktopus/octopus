@@ -493,7 +493,8 @@ _reader_hot_standby (va_list _ap)
 			if (reader_state (reader) == XLOG_READER_STATE_RETRY_LATER)
 			{
 				say_warn ("%s: wait on RETRY_LATER reader state", __func__);
-				fiber_sleep (retry_later_delay);
+				if (!fiber_sleep (retry_later_delay))
+					break;
 				if (retry_later_delay < 60)
 					retry_later_delay *= 1.15;
 				continue;

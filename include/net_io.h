@@ -221,7 +221,7 @@ struct tcp_server_state {
 };
 void tcp_server (va_list _ap);
 void tcp_server_stop (struct tcp_server_state* _state);
-void udp_server(va_list ap);
+void udp_server (va_list _ap);
 int server_socket(int type, struct sockaddr *saddr, int nonblock,
 		  void (*on_bind)(int fd), void (*sleep)(ev_tstamp tm));
 
