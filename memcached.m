@@ -779,7 +779,7 @@ memcached_print_row (struct tbuf* _out, u16 _tag, struct tbuf* _op)
  * @brief Конструирование узла индекса для объекта
  */
 static struct index_node*
-memcached_dtor (struct tnt_object* _o, struct index_node* _n, void*)
+memcached_dtor (struct tnt_object* _o, struct index_node* _n, void* UNP(_arg))
 {
 	_n->obj     = _o;
 	_n->key.ptr = mc_o_key (mc_o_get (_o));
@@ -850,7 +850,7 @@ memcached_getSelfByID (u16 _sid, bool _nothrow)
 	//
 	// Проверяем статус
 	//
-	if ([self state] != SHARD_STATE_VALID)
+	if ([self state] != SHARD_STATE_VALID_D)
 	{
 		if (_nothrow)
 			return nil;
@@ -3306,7 +3306,7 @@ memcached_handler (va_list _ap)
  * @brief Принять входящее соединение по протоколу memcached
  */
 static void
-memcached_accept (int _fd, void* _data, struct tcp_server_state*)
+memcached_accept (int _fd, void* _data, struct tcp_server_state* UNP(_state))
 {
 	fiber_create ("memcached/handler", memcached_handler, _fd, _data);
 }
@@ -3316,7 +3316,7 @@ memcached_accept (int _fd, void* _data, struct tcp_server_state*)
  *        данных
  */
 static void
-memcached_init_finalize (struct iproto_service* _primary, struct iproto_service* _secondary, void*/* _data*/)
+memcached_init_finalize (struct iproto_service* _primary, struct iproto_service* _secondary, void* UNP(_data))
 {
 	//
 	// Регистрируем собственные @a iproto обработчики для команд
@@ -3428,7 +3428,7 @@ memcached_config_check (struct octopus_cfg* _new)
  * @brief Перезагрузка конфигурации
  */
 static void
-memcached_config_reload (struct octopus_cfg*/* _old*/, struct octopus_cfg*/* _new*/)
+memcached_config_reload (struct octopus_cfg* UNP(_old), struct octopus_cfg* UNP(_new))
 {
 	//
 	// Если данный модуль является первичным модулем инстанса, то он
