@@ -3877,15 +3877,21 @@ raft_load_from (va_list _ap)
 		}
 
 		//
-		// Если данный шард ещё не имеет состояния вообще, то грузим начиная с самого
-		// свежего снапшота, иначе - с последнего "закоммиченного" состояния
+		// Если загрузчика нет, то создаём его, иначе мы пришли сюда после ожидания на
+		// RETRY_LATER
 		//
-		assert (!self->m_reader);
-		self->m_reader_peer = *feeder;
-		if ([self scn] == 0)
-			self->m_reader = [[XLogReaderRemote alloc] init_snap_with_lsn:0 shard:self->m_id ssn:0 peer:feeder ver:3];
-		else
-			self->m_reader = [[XLogReaderRemote alloc] init_wlog_with_scn:[self scn] shard:self->m_id peer:feeder ver:3];
+		if (!self->m_reader)
+		{
+			//
+			// Если данный шард ещё не имеет состояния вообще, то грузим начиная с самого
+			// свежего снапшота, иначе - с последнего "закоммиченного" состояния
+			//
+			self->m_reader_peer = *feeder;
+			if ([self scn] == 0)
+				self->m_reader = [[XLogReaderRemote alloc] init_snap_with_lsn:0 shard:self->m_id ssn:0 peer:feeder ver:3];
+			else
+				self->m_reader = [[XLogReaderRemote alloc] init_wlog_with_scn:[self scn] shard:self->m_id peer:feeder ver:3];
+		}
 
 		//
 		// Если в процессе загрузки данных с лидера возникло прервание по таймауту,
@@ -5248,7 +5254,7 @@ submit_sop:(struct shard_op*)_sop
 	// применения
 	//
 	struct log_entry* last_le = TAILQ_LAST (&m_log, log_tailq);
-	struct log_entry* sop_le = raft_log_entry_alloc (self, LOG_ENTRY_FLAG_AUTO_APPLY, last_le->ssn, last_le->term,
+	struct log_entry* sop_le = raft_log_entry_alloc (self, LOG_ENTRY_FLAG_AUTO_APPLY, m_commited->ssn, last_le->term,
 													 last_le->ssn + 1, m_term, shard_alter|TAG_WLOG, ev_now (),
 													 sop_size (_sop), _sop);
 	//
@@ -5274,7 +5280,7 @@ submit_sop:(struct shard_op*)_sop
 	// на фолловерах
 	//
 	last_le = TAILQ_LAST (&m_log, log_tailq);
-	assert (sop_le == last_le);
+	assert (last_le == sop_le);
 	struct log_entry* nop_le = raft_log_entry_alloc (self, LOG_ENTRY_FLAG_AUTO_APPLY, last_le->ssn, last_le->term,
 													 last_le->ssn + 1, m_term, nop|TAG_WLOG, ev_now (),
 													 sizeof (NO_DATA), &NO_DATA);
