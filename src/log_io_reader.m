@@ -2219,12 +2219,9 @@ load_done
 		reader_state_add (self, XLOG_READER_STATE_FAIL);
 
 	//
-	// Если мы не выбрали весь буфер или возникла ошибка, то чтобы
-	// корректно начать читать данные с последней успешно прочитанной
-	// позиции нам надо закрыть соединение с другим инстансом, чтобы
-	// при следующем вызове load произошло пересоединение
+	// Сбой в работе загрузчика принудительно закрывает соединение
 	//
-	if ((tbuf_len (&m_rbuf) > 0) || (reader_state (self)&XLOG_READER_STATE_FAIL))
+	if (reader_state (self)&XLOG_READER_STATE_FAIL)
 		reader_remote_close (self);
 
 	//
