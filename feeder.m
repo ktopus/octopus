@@ -65,7 +65,6 @@
 	-(int) fd;
 	-(u16) mcode;
 	-(u32) sync;
-	-(u16) tag;
 	-(ev_tstamp) sended;
 
 	/**
@@ -319,18 +318,9 @@ feeder_hot_standby (va_list _ap)
 
 		//
 		// Вычисляем таймаут ожидания новых данных. Если в течении этого таймаута
-		// нет данных, то отправляем wlog_cut|TAG_SYS. Все подряд идущие wlog_cut|TAG_SYS
-		// игнорируются кроме первого. nop|TAG_SYS эту последовательность не прерывают
+		// нет данных, то отправляем nop|TAG_SYS для поддержания канала связи
 		//
-		// Сейчас этот таймаут принудительно выставлен в 1 секунду
-		//
-		ev_tstamp timeout = 1;
-
-		//
-		// Счётчик записей типа TAG_WLOG для принудительной отправки
-		// wlog_cut|TAG_SYS
-		//
-		u32 count = 0;
+		ev_tstamp timeout = cfg.nop_hb_delay/2;
 
 		//
 		// Уходим в бесконечный цикл, пока не будет закрыто соединение с клиентом
@@ -352,28 +342,12 @@ feeder_hot_standby (va_list _ap)
 				assert (([reader state]&(XLOG_READER_STATE_ABORT|XLOG_READER_STATE_RETRY_LATER)) == 0);
 
 				//
-				// Вышел таймаут ожидания новых данных
+				// Вышел таймаут ожидания новых данных, отправляем nop|TAG_SYS
 				//
 				if ([reader state] == XLOG_READER_STATE_TIMEOUT)
 				{
-					//
-					// Отправляем wlog_cut|TAG_SYS, если перед этим wlog_cut|TAG_SYS уже отправлялся
-					// и больше не было отправлено никаких данных, то данная отправка игнорируется в
-					// [sender recover_row:source:]. nop|TAG_SYS при этом не учитываются
-					//
-					if (![sender recover_row:control_row (SHARD_ID_UNDEFINED, wlog_cut|TAG_SYS, 0, NULL, fiber->pool) source:[reader source]])
+					if (![sender recover_row:control_row (SHARD_ID_UNDEFINED, nop|TAG_SYS, 0, NULL, fiber->pool) source:[reader source]])
 						break;
-
-					//
-					// Если с момента реальной отправки каких-либо данных клиенту прошло больше чем
-					// половина от nop_hb_delay, то отправляем клиенту nop|TAG_SYS для поддержки
-					// связи
-					//
-					if (((ev_now () - [sender sended]) > cfg.nop_hb_delay/2))
-					{
-						if (![sender recover_row:control_row (SHARD_ID_UNDEFINED, nop|TAG_SYS, 0, NULL, fiber->pool) source:[reader source]])
-							break;
-					}
 
 					fiber_gc ();
 					continue;
@@ -387,32 +361,28 @@ feeder_hot_standby (va_list _ap)
 				static const char msg_err[] = "can't read local wlog, please call admin";
 				if (!send_reply ([sender fd], [sender mcode], [sender sync], ERR_CODE_UNKNOWN_ERROR, SHARD_ID_UNDEFINED, sizeof (msg_err), msg_err))
 					say_syserror ("can't send data to client");
+				say_error ("%s: %s", __func__, msg_err);
 				break;
 			}
 
 			//
-			// Если нам пришёл wlog_cut|TAG_SYS от локальной подсистемы чтения записей,
-			// то это не значит, что надо немедленно отправлять wlog_cut|TAG_SYS. Может
-			// так оказаться, что сразу как мы попробуем прочитать журнал там уже есть
-			// новая запись (например так происходит при сохранении в журнал подряд
-			// записи и её коммита). Поэтому wlog_cut|TAG_SYS отправляется только если
-			// в течении какого-то времени нет никаких записей
+			// Загрузчик сообщил, что у него больше нет данных для отправки. Отправляем
+			// wlog_cut|TAG_SYS клиенту. При этом из непрерывной последовательности
+			// wlog_cut|TAG_SYS реально отправится только первый. nop|TAG_SYS данную
+			// последовательность не прерывает
 			//
-			// FIXME: надо только придумать, что делать, если идёт активное сохранение
-			//        данных в журнал и мы таким образом wlog_cut|TAG_SYS вообще никогда
-			//        не отправим, а на этом завязано завершение начального чтения данных.
-			//        Надо что-то придумать, может через определённое количество записей
-			//        рассылать wlog_cut|TAG_SYS принудительно?
+			if (![sender recover_row:control_row (SHARD_ID_UNDEFINED, wlog_cut|TAG_SYS, 0, NULL, fiber->pool) source:[reader source]])
+				break;
+
 			//
-			// Учитываем только записи журнала, чтобы не отправить wlog_cut|TAG_SYS по
-			// середине снапшота
+			// Загрузчик может сбросится здесь не отправив ничего клиенту из-за фильтра
+			// на данные. wlog_cut|TAG_SYS мы тоже не отправляем, так как уже ранее его
+			// отправляли. Поэтому проверяем задержку отправки данных сами, чтобы поддержать
+			// канал связи
 			//
-			// FIXME: может вынести данный параметр в конфигурацию?
-			//
-			if ((([sender tag]&TAG_TYPE_MASK) == TAG_WLOG) && (++count == 10000))
+			if ((ev_now () - [sender sended]) > timeout)
 			{
-				count = 0;
-				if (![sender recover_row:control_row (SHARD_ID_UNDEFINED, wlog_cut|TAG_SYS, 0, NULL, fiber->pool) source:[reader source]])
+				if (![sender recover_row:control_row (SHARD_ID_UNDEFINED, nop|TAG_SYS, 0, NULL, fiber->pool) source:[reader source]])
 					break;
 			}
 
@@ -421,6 +391,16 @@ feeder_hot_standby (va_list _ap)
 			// от мусора
 			//
 			fiber_gc ();
+
+			//
+			// Ждём одну секунду, чтобы подкопились данные. Это решает проблему "биений",
+			// когда основной процесс сбрасывает записи пачками (например на лидере - запись +
+			// коммит). При этом фидер может отправить wlog_cut|TAG_SYS посередине пачки.
+			// Не смертельно, но не очень приятно с точки зрения логики
+			//
+			// FIXME: может вынести данный параметр в настройку?
+			//
+			fiber_sleep (1.0);
 		}
 
 		[sender release];
@@ -463,12 +443,6 @@ mcode
 sync
 {
 	return m_sync;
-}
-
--(u16)
-tag
-{
-	return m_tag;
 }
 
 -(ev_tstamp)
