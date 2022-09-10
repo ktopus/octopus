@@ -1252,7 +1252,7 @@ print_row (struct tbuf* _out, const struct row_v14* _row, const struct tnt_modul
 		case snap_data|TAG_WLOG:
 			tbuf_append_lit (_out, "[");
 			if (_module && *_module && (*_module)->print_row)
-				(*_module)->print_row (_out, _row->tag, &row_data);
+				(*_module)->print_row (_out, read_u16 (&row_data), &row_data);
 			else
 				hexdump (_out, _row->tag, &row_data);
 			tbuf_append_lit (_out, "]");
