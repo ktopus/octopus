@@ -2013,12 +2013,6 @@ raft_log_entry_append (Raft* _self, struct log_entry* _prev_le, u8 _flags, u64 _
 	assert (_prev_le == TAILQ_LAST (&_self->m_log, log_tailq));
 
 	//
-	// Обновляем время прихода записи и задержку
-	//
-	_self->m_last_update = ev_now ();
-	_self->m_lag         = _self->m_last_update - _tm;
-
-	//
 	// Добавляем новую запись в конец лога, сразу после @a _prev_le
 	//
 	return raft_log_entry_alloc (_self, _flags, _scn, _prev_term, _ssn, _term, _tag, _tm, _len, _data);
@@ -2103,6 +2097,15 @@ raft_log_entry_mark_commited (Raft* _self, struct log_entry* _le)
 	//
 	if ((_le->flags&LOG_ENTRY_FLAG_AUTO_APPLY) != 0)
 		raft_apply (_self, _le->flags, _le->ssn, _le->tag, _le->len, _le->data);
+
+	//
+	// Время последнего коммита
+	//
+	_self->m_last_commit_ts = ev_now ();
+	//
+	// Задержка между созданием записи и её применением к состоянию шарда
+	//
+	_self->m_lag = _self->m_last_commit_ts - _le->tm;
 
 	//
 	// Сдвигаем указатель закоммиченных записей лога. Делаем это
@@ -4377,9 +4380,9 @@ init_with_id:(u16)_id
 	m_term = 0;
 
 	//
-	// Ни одной записи ещё не было
+	// Ни одной записи ещё не было закоммичено
 	//
-	m_last_update = 0;
+	m_last_commit_ts = 0;
 
 	//
 	// Соответственно и не лагало
@@ -5555,6 +5558,11 @@ info:(struct tbuf*)_out
 				 xlog_tag_to_a (last_tag, last_tag_s));
 
 	//
+	// Временные показатели
+	//
+	tbuf_printf (_out, ", lag:%.3f, last_commit_ts:%.3f", m_lag, m_last_commit_ts);
+
+	//
 	// Вывод информации о текущем соединении и статусе чтения, задержках
 	// репликации и состоянии сверки контрольной суммы
 	//
@@ -5562,8 +5570,6 @@ info:(struct tbuf*)_out
 	{
 		if (m_mode == SHARD_MODE_POR)
 			tbuf_printf (_out, ", reader[%s]:%s", net_sin_name (&m_reader_peer), (m_reader ? "running" : "stopped"));
-
-		tbuf_printf (_out, ", lag:%.3f, last_update:%.3f", m_lag, m_last_update);
 
 		if (!cfg.ignore_run_crc)
 			tbuf_printf (_out, ", run_crc_status:%s", run_crc_status (&m_run_crc_log));

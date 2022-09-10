@@ -100,9 +100,9 @@ struct log_entry;
 		u64 m_term;
 
 		/**
-		 * @brief Время последнего обновления данных на фолловере
+		 * @brief Время последнего коммита
 		 */
-		ev_tstamp m_last_update;
+		ev_tstamp m_last_commit_ts;
 
 		/**
 		 * @brief Задержка между временем обновления данных на лидере и на фолловере
