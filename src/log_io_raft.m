@@ -2105,7 +2105,7 @@ raft_log_entry_mark_commited (Raft* _self, struct log_entry* _le)
 	//
 	// Задержка между созданием записи и её применением к состоянию шарда
 	//
-	_self->m_lag = _self->m_last_commit_ts - _le->tm;
+	_self->m_commit_lag = _self->m_last_commit_ts - _le->tm;
 
 	//
 	// Сдвигаем указатель закоммиченных записей лога. Делаем это
@@ -4386,7 +4386,7 @@ init_with_id:(u16)_id
 	//
 	// Соответственно и не лагало
 	//
-	m_lag = 0;
+	m_commit_lag = 0;
 
 	//
 	// Контрольные суммы шарда пустые
@@ -5559,7 +5559,7 @@ info:(struct tbuf*)_out
 	//
 	// Временные показатели
 	//
-	tbuf_printf (_out, ", lag:%.3f, last_commit_ts:%.3f", m_lag, m_last_commit_ts);
+	tbuf_printf (_out, ", commit_lag:%.3f, last_commit_ts:%.3f", m_commit_lag, m_last_commit_ts);
 
 	//
 	// Вывод информации о текущем соединении и статусе чтения, задержках
