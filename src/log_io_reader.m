@@ -2067,18 +2067,40 @@ reader_remote_connect (XLogReaderRemote* _self)
 	return reader_remote_handshake (_self);
 }
 
+/**
+ * @brief Общая функция инициализации
+ */
+static void
+reader_remote_init (XLogReaderRemote* _self, const struct sockaddr_in* _peer, u32 _ver)
+{
+	assert (_self && _peer);
+
+	_self->m_peer    = *_peer;
+	_self->m_ver     = _ver;
+	_self->m_fd      = -1;
+	_self->m_version = 0;
+
+	//
+	// Инициализируем пул памяти и буфер для загрузки данных
+	//
+	struct palloc_config config = { .name = "XLogRemote/rbuf_pool" };
+	_self->m_rbuf_pool = palloc_create_pool (config);
+	_self->m_rbuf = TBUF (NULL, 0, _self->m_rbuf_pool);
+
+	//
+	// Регистрируем функцию, которая будет переносить невычитаные
+	// из буфера данные в новый пул памяти при чистке памяти пула
+	//
+	palloc_register_gc_root (_self->m_rbuf_pool, &_self->m_rbuf, tbuf_gc);
+}
+
 -(XLogReaderRemote*)
 init_snap_with_lsn:(u64)_lsn shard:(u16)_sid ssn:(u64)_ssn peer:(const struct sockaddr_in*)_peer ver:(u32)_ver
 {
 	assert ((_sid < MAX_SHARDS) || (_sid == SHARD_ID_UNDEFINED));
-	assert (_peer);
 
 	[super init];
-
-	m_peer    = *_peer;
-	m_ver     = _ver;
-	m_fd      = -1;
-	m_version = 0;
+	reader_remote_init (self, _peer, _ver);
 
 	//
 	// Устанавливаем параметры "виртуальной" последней прочитанной
@@ -2100,14 +2122,9 @@ init_wlog_with_lsn:(u64)_lsn shard:(u16)_sid peer:(const struct sockaddr_in*)_pe
 {
 	assert (_lsn > 0);
 	assert ((_sid < MAX_SHARDS) || (_sid == SHARD_ID_UNDEFINED));
-	assert (_peer);
 
 	[super init];
-
-	m_peer    = *_peer;
-	m_ver     = _ver;
-	m_fd      = -1;
-	m_version = 0;
+	reader_remote_init (self, _peer, _ver);
 
 	//
 	// Устанавливаем параметры "виртуальной" последней прочитанной
@@ -2131,14 +2148,9 @@ init_wlog_with_scn:(u64)_scn shard:(u16)_sid peer:(const struct sockaddr_in*)_pe
 {
 	assert (_scn > 0);
 	assert (_sid < MAX_SHARDS);
-	assert (_peer);
 
 	[super init];
-
-	m_peer    = *_peer;
-	m_ver     = _ver;
-	m_fd      = -1;
-	m_version = 0;
+	reader_remote_init (self, _peer, _ver);
 
 	//
 	// Устанавливаем параметры "виртуальной" последней прочитанной
@@ -2160,14 +2172,9 @@ init_wlog_with_scn:(u64)_scn shard:(u16)_sid peer:(const struct sockaddr_in*)_pe
 init_wlog_with_scns:(u64*)_scns peer:(const struct sockaddr_in*)_peer ver:(u32)_ver
 {
 	assert (_scns);
-	assert (_peer);
 
 	[super init];
-
-	m_peer    = *_peer;
-	m_ver     = _ver;
-	m_fd      = -1;
-	m_version = 0;
+	reader_remote_init (self, _peer, _ver);
 
 	//
 	// Устанавливаем параметры "виртуальной" последней прочитанной
@@ -2189,22 +2196,17 @@ free
 {
 	reader_remote_close (self);
 
+	//
+	// Убираем функцию копирования данных буфера в новый пул
+	//
+	palloc_unregister_gc_root (m_rbuf_pool, &m_rbuf);
+
+	//
+	// Удаляем пул памяти, он больше не нужен
+	//
+	palloc_destroy_pool (m_rbuf_pool);
+
 	return [super free];
-}
-
--(void)
-load_begin
-{
-	//
-	// Инициализируем буфер приёма данных от другого инстанса
-	//
-	m_rbuf = TBUF (NULL, 0, fiber->pool);
-
-	//
-	// Регистрируем функцию, которая будет переносить невычитаные
-	// из буфера данные в новый пул памяти при чистке памяти нити
-	//
-	palloc_register_gc_root (fiber->pool, &m_rbuf, tbuf_gc);
 }
 
 -(void)
@@ -2225,13 +2227,10 @@ load_done
 		reader_remote_close (self);
 
 	//
-	// Убираем функцию копирования данных буфера в новый пул. После этого
-	// при очистке памяти нити вся память буфера будет снесена полностью,
-	// но нас это устраивает, так как в нём либо нет данных, либо соединение
-	// было закрыто и в следующий раз будет открыто заново и данные от него
-	// надо будет грузить в чистый буфер
+	// Чистим память, чтобы она не висела мёртвым грузом. Непрочитанные из буфера
+	// данные будут сохранены
 	//
-	palloc_unregister_gc_root (fiber->pool, &m_rbuf);
+	palloc_gc (m_rbuf_pool);
 }
 
 -(size_t)
@@ -2256,6 +2255,10 @@ recv:(ev_tstamp)_timeout
 		// мы повиснем в бесконечном цикле, когда система нам говорит, что
 		// данные для приёма есть, но отдать нам она их не может, так как у
 		// нас нет для этого места)
+		//
+		// Память пула будем чистить только в load_done, а до тех пор будем
+		// надеяться, что слишком сильно мы её не загадим, данные будут вычитываться
+		// быстрее
 		//
 		tbuf_ensure (&m_rbuf, 256*1024);
 
