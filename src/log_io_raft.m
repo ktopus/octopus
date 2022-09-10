@@ -5557,7 +5557,7 @@ info:(struct tbuf*)_out
 				 xlog_tag_to_a (last_tag, last_tag_s));
 
 	//
-	// Временные показатели
+	// ВременнЫе показатели
 	//
 	tbuf_printf (_out, ", commit_lag:%.3f, last_commit_ts:%.3f", m_commit_lag, m_last_commit_ts);
 
