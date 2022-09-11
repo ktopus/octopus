@@ -2089,7 +2089,7 @@ reader_remote_init (XLogReaderRemote* _self, const struct sockaddr_in* _peer, u3
 
 	//
 	// Регистрируем функцию, которая будет переносить невычитаные
-	// из буфера данные в новый пул памяти при чистке памяти пула
+	// из буфера данные в новое место при чистке пула
 	//
 	palloc_register_gc_root (_self->m_rbuf_pool, &_self->m_rbuf, tbuf_gc);
 }
@@ -2194,6 +2194,9 @@ init_wlog_with_scns:(u64*)_scns peer:(const struct sockaddr_in*)_peer ver:(u32)_
 -(id)
 free
 {
+	//
+	// Закрываем соединение, если открыто
+	//
 	reader_remote_close (self);
 
 	//
@@ -2217,11 +2220,11 @@ load_done
 	// загрузился, то мы не сможем продолжить загрузку заново с последней записи
 	// после пересоединения, поэтому выставлям флаг фатальной ошибки
 	//
-	if ((m_version == g_version_12) && ((reader_tag (self)&TAG_TYPE_MASK) == TAG_SNAP))
+	if ((m_version < g_version_14) && ((reader_tag (self)&TAG_TYPE_MASK) == TAG_SNAP))
 		reader_state_add (self, XLOG_READER_STATE_FAIL);
 
 	//
-	// Сбой в работе загрузчика принудительно закрывает соединение
+	// Любой сбой в работе загрузчика принудительно закрывает соединение
 	//
 	if (reader_state (self)&XLOG_READER_STATE_FAIL)
 		reader_remote_close (self);
@@ -2285,7 +2288,6 @@ recv:(ev_tstamp)_timeout
 			say_syserror ("%s: can't read from socket", __func__);
 
 			reader_state_add (self, XLOG_READER_STATE_RETRY_LATER);
-			reader_remote_close (self);
 			return 0;
 		}
 
