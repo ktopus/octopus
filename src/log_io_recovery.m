@@ -2270,16 +2270,16 @@ rcvr_load_local (bool _test_only)
 /**
  * @brief Проверка эквивалентности директорий
  */
-static int
-rcvr_xdir_cmp (XDir* _a, XDir* _b)
+static bool
+rcvr_xdir_equal (XDir* _a, XDir* _b)
 {
 	struct stat sta;
 	struct stat stb;
 
 	if ((xdir_stat (_a, &sta) == 0) && (xdir_stat (_b, &stb) == 0))
 		return sta.st_ino == stb.st_ino;
-	else
-		return strcmp (xdir_dirname (_a), xdir_dirname (_b)) == 0;
+
+	return strcmp (xdir_dirname (_a), xdir_dirname (_b)) == 0;
 }
 
 /**
@@ -2307,7 +2307,7 @@ rcvr_dirs_lock ()
 	// Если каталоги снапшотов и журналов не совпадают, то захватываем
 	// оба каталога
 	//
-	if (rcvr_xdir_cmp (g_wlog_dir, g_snap_dir) != 0)
+	if (!rcvr_xdir_equal (g_wlog_dir, g_snap_dir))
 	{
 		while (xdir_lock (g_snap_dir) < 0)
 		{
@@ -2337,7 +2337,7 @@ rcvr_dirs_unlock ()
 	// Если каталоги снапшотов и журналов не совпадают, то разблокируем
 	// оба каталога
 	//
-	if (!rcvr_xdir_cmp (g_wlog_dir, g_snap_dir))
+	if (!rcvr_xdir_equal (g_wlog_dir, g_snap_dir))
 	{
 		while (xdir_unlock (g_snap_dir) < 0)
 		{
