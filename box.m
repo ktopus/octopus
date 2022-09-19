@@ -835,7 +835,12 @@ static int box_config_check (struct octopus_cfg* _new);
 static void box_config_reload (struct octopus_cfg* UNP(_old), struct octopus_cfg* UNP(_new));
 static id<Executor> box_create (id<Shard> _shard);
 
-static const char* g_box_depend_on[] = {"onlineconf", NULL};
+//
+// Модуль "spawner" нужен для всех модулей, которые запускаются через
+// rcvr_run, так как там запускается журнал, который требует уже
+// инициализированного модуля "spawner"
+//
+static const char* g_box_depend_on[] = {"spawner", "onlineconf", NULL};
 static struct tnt_module g_module_box =
 {
 	.name          = g_module_name,
@@ -1163,27 +1168,28 @@ apply:(u16)_tag len:(u32)_len data:(const void*)_data
 }
 
 -(void)
-info:(struct tbuf*)_out indent:(const char*)_indent
+info:(struct tbuf*)_out pfx:(const char*)_pfx dlm:(const char*)_dlm sfx:(const char*)_sfx
 {
-	if (!_indent)
-		_indent = "";
+	assert (_out && _pfx && _dlm && _sfx);
 
-	tbuf_printf (_out, "%snamespaces:"CRLF, _indent);
+	tbuf_printf (_out, "%snamespaces%s%s", _pfx, _dlm, _sfx);
 	for (u32 n = 0; n < nelem (self->object_space_registry); ++n)
 	{
 		if (self->object_space_registry[n] == NULL)
 			continue;
 
 		struct object_space* osp = self->object_space_registry[n];
-		tbuf_printf (_out, "%s  - n: %i"CRLF, _indent, n);
-		tbuf_printf (_out, "%s    objects: %i"CRLF, _indent, [osp->index[0] size]);
-		tbuf_printf (_out, "%s    obj_bytes: %zi"CRLF, _indent, osp->obj_bytes);
-		tbuf_printf (_out, "%s    slab_bytes: %zi"CRLF, _indent, osp->slab_bytes);
-		tbuf_printf (_out, "%s    indexes:"CRLF, _indent);
+		tbuf_printf (_out, "%s  - n%s%i%s", _pfx, _dlm, n, _sfx);
+		tbuf_printf (_out, "%s    objects%s%i%s", _pfx, _dlm, [osp->index[0] size], _sfx);
+		tbuf_printf (_out, "%s    obj_bytes%s%zi%s", _pfx, _dlm, osp->obj_bytes, _sfx);
+		tbuf_printf (_out, "%s    slab_bytes%s%zi%s", _pfx, _dlm, osp->slab_bytes, _sfx);
+		tbuf_printf (_out, "%s    indexes%s%s", _pfx, _dlm, _sfx);
 
 		foreach_index (index, osp)
 		{
-			tbuf_printf (_out, "%s      - { index: %i, slots: %i, bytes: %zi }"CRLF, _indent, index->conf.n, [index slots], [index bytes]);
+			tbuf_printf (_out, "%s      - index%s%i%s", _pfx, _dlm, index->conf.n, _sfx);
+			tbuf_printf (_out, "%s        slots%s%i%s", _pfx, _dlm, [index slots], _sfx);
+			tbuf_printf (_out, "%s        bytes%s%zi%s", _pfx, _dlm, [index bytes], _sfx);
 		}
 	}
 }
