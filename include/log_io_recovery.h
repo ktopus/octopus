@@ -93,7 +93,7 @@ void rcvr_shard_log (u16 _sid, const char* _msg);
 void rcvr_shard_info (struct tbuf* _out);
 
 /**
- * @brief Вывести информацию по общему состоянию системы
+ * @brief Вывести информацию по общему состоянию системы в формате YAML
  */
 void rcvr_info (struct tbuf* _out, const char* _what);
 
