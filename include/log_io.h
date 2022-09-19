@@ -575,7 +575,7 @@ static const i8 SHARD_STATE_REMOTE_WLOG = SHARD_STATE_REMOTE_WLOG_D;
 	 * Информация выводится в одну строку. Информацию по объекту состояния надо
 	 * запрашивать отдельно.
 	 */
-	-(void) info:(struct tbuf*)_out;
+	-(void) info:(struct tbuf*)_out pfx:(const char*)_pfx dlm:(const char*)_dlm sfx:(const char*)_sfx;
 
 	/**
 	 * @brief Запустить шард в работу с дозагрузкой данных с лидера текущей
@@ -696,13 +696,13 @@ static const i8 SHARD_STATE_REMOTE_WLOG = SHARD_STATE_REMOTE_WLOG_D;
 
 	/**
 	 * @brief Вывести информацию о состоянии объекта в заданный буфер в текстовом
-	 *        виде
+	 *        виде с заданным префиксом перед каждой строкой
 	 *
 	 * Поскольку информации может быть много, то она выводится с переводом строк,
 	 * поэтому её надо запрашивать отдельно, в составе информации по шарду она не
 	 * выводится.
 	 */
-	-(void) info:(struct tbuf*)_out indent:(const char*)_indent;
+	-(void) info:(struct tbuf*)_out pfx:(const char*)_pfx dlm:(const char*)_dlm sfx:(const char*)_sfx;
 
 	/**
 	 * @brief Сохранить текущее состояние объекта состояния

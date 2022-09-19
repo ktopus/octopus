@@ -293,7 +293,7 @@ struct log_entry;
 	-(u64) submit_run_crc;
 	-(void) leader_force;
 	-(u64) snapshot:(XLog*)_snap ssn:(u64)_ssn;
-	-(void) info:(struct tbuf*)_out;
+	-(void) info:(struct tbuf*)_out pfx:(const char*)_pfx dlm:(const char*)_dlm sfx:(const char*)_sfx;
 	-(void) run;
 	-(void) run:(u8)_peer;
 	-(void) stop;

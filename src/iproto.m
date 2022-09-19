@@ -782,25 +782,24 @@ iproto_error_fmt(struct netmsg_head *h, const struct iproto *request, u32 ret_co
 }
 
 void
-iproto_service_info(struct tbuf *out, struct iproto_service *service)
+iproto_service_info (struct tbuf* _out, struct iproto_service* _service)
 {
-	struct iproto_ingress_svc *c;
-	struct netmsg *m;
+	tbuf_printf (_out, "%s:" CRLF, _service->name);
+	struct iproto_ingress_svc* c;
+	LIST_FOREACH (c, &_service->clients, link)
+	{
+		struct netmsg_io* io = c;
+		tbuf_printf (_out, "  - peer: %s" CRLF, net_fd_name (io->fd));
+		tbuf_printf (_out, "    fd: %i" CRLF, io->fd);
+		tbuf_printf (_out, "    state: %s%s" CRLF, ev_is_active (&io->in) ? "in" : "", ev_is_active (&io->out) ? "out" : "");
+		tbuf_printf (_out, "    rbuf: %i" CRLF, rbuf_len(io));
+		tbuf_printf (_out, "    pending_bytes: %zi" CRLF, io->wbuf.bytes);
+		if (!TAILQ_EMPTY (&io->wbuf.q))
+			tbuf_printf (_out, "    out_messages:" CRLF);
 
-	tbuf_printf(out, "%s:" CRLF, service->name);
-	LIST_FOREACH(c, &service->clients, link) {
-		struct netmsg_io *io = c;
-		tbuf_printf(out, "    - peer: %s" CRLF, net_fd_name(io->fd));
-		tbuf_printf(out, "      fd: %i" CRLF, io->fd);
-		tbuf_printf(out, "      state: %s%s" CRLF,
-			    ev_is_active(&io->in) ? "in" : "",
-			    ev_is_active(&io->out) ? "out" : "");
-		tbuf_printf(out, "      rbuf: %i" CRLF, rbuf_len(io));
-		tbuf_printf(out, "      pending_bytes: %zi" CRLF, io->wbuf.bytes);
-		if (!TAILQ_EMPTY(&io->wbuf.q))
-			tbuf_printf(out, "      out_messages:" CRLF);
-		TAILQ_FOREACH(m, &io->wbuf.q, link)
-			tbuf_printf(out, "      - { count: %i }" CRLF, m->count);
+		struct netmsg* m;
+		TAILQ_FOREACH (m, &io->wbuf.q, link)
+			tbuf_printf (_out, "      - { count: %i }" CRLF, m->count);
 	}
 }
 

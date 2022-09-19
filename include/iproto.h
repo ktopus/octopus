@@ -246,7 +246,7 @@ struct iproto_service {
 	const char *addr;
 };
 void iproto_service(struct iproto_service *service, const char *addr);
-void iproto_service_info(struct tbuf *out, struct iproto_service *service);
+void iproto_service_info (struct tbuf* _out, struct iproto_service* _service);
 void iproto_worker(va_list _ap);
 #define SERVICE_DEFAULT_CAPA 0x100
 void service_set_handler(struct iproto_service *s, struct iproto_handler h);

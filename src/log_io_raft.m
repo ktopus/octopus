@@ -5531,12 +5531,14 @@ snapshot:(XLog*)_snap ssn:(u64)_ssn;
 }
 
 -(void)
-info:(struct tbuf*)_out
+info:(struct tbuf*)_out pfx:(const char*)_pfx dlm:(const char*)_dlm sfx:(const char*)_sfx
 {
-	u64 commited     = 0;
-	u16 commited_tag = 0;
-	u64 last         = 0;
-	u16 last_tag     = 0;
+	assert (_out && _pfx && _dlm && _sfx);
+
+	u64 commit_ssn = 0;
+	u16 commit_tag = 0;
+	u64 last_ssn   = 0;
+	u16 last_tag   = 0;
 	if (!TAILQ_EMPTY (&m_log))
 	{
 		//
@@ -5552,28 +5554,35 @@ info:(struct tbuf*)_out
 		}
 
 		assert (m_commited);
-		commited     = m_commited->ssn;
-		commited_tag = m_commited->tag;
+		commit_ssn = m_commited->ssn;
+		commit_tag = m_commited->tag;
 
 		assert (le);
-		last     = le->ssn;
+		last_ssn = le->ssn;
 		last_tag = le->tag;
 	}
 
 	//
 	// Общая информация по шарду
 	//
-	char commited_tag_s[32];
-	char last_tag_s[32];
-	tbuf_printf (_out, "module:%s, mode:%s, role:%s, term:%"PRIu64", commited[%"PRIu64"]:%s, last[%"PRIu64"]:%s",
-				 m_executor ? [m_executor module]->name : "undefined", shard_mode_a (m_mode), shard_role_a (m_role),
-				 m_term, commited, xlog_tag_to_a (commited_tag, commited_tag_s), last,
-				 xlog_tag_to_a (last_tag, last_tag_s));
+	{
+		char commit_tag_s[32];
+		char last_tag_s[32];
+		tbuf_printf (_out, "%smodule%s%s%s", _pfx, _dlm, m_executor ? [m_executor module]->name : "undefined", _sfx);
+		tbuf_printf (_out, "%smode%s%s%s", _pfx, _dlm, shard_mode_a (m_mode), _sfx);
+		tbuf_printf (_out, "%srole%s%s%s", _pfx, _dlm, shard_role_a (m_role), _sfx);
+		tbuf_printf (_out, "%sterm%s%"PRIu64"%s", _pfx, _dlm, m_term, _sfx);
+		tbuf_printf (_out, "%scommit_ssn%s%"PRIu64"%s", _pfx, _dlm, commit_ssn, _sfx);
+		tbuf_printf (_out, "%scommit_tag%s%s%s", _pfx, _dlm, xlog_tag_to_a (commit_tag, commit_tag_s), _sfx);
+		tbuf_printf (_out, "%slast_ssn%s%"PRIu64"%s", _pfx, _dlm, last_ssn, _sfx);
+		tbuf_printf (_out, "%slast_tag%s%s%s", _pfx, _dlm, xlog_tag_to_a (last_tag, last_tag_s), _sfx);
+	}
 
 	//
 	// ВременнЫе показатели
 	//
-	tbuf_printf (_out, ", commit_lag:%.3f, last_commit_ts:%.3f", m_commit_lag, m_last_commit_ts);
+	tbuf_printf (_out, "%scommit_lag%s%.3f%s", _pfx, _dlm, m_commit_lag, _sfx);
+	tbuf_printf (_out, "%scommit_ts%s%.3f%s", _pfx, _dlm, m_last_commit_ts, _sfx);
 
 	//
 	// Вывод информации о текущем соединении и статусе чтения, задержках
@@ -5582,23 +5591,21 @@ info:(struct tbuf*)_out
 	if (m_role == SHARD_ROLE_FOLLOWER)
 	{
 		if (m_mode == SHARD_MODE_POR)
-			tbuf_printf (_out, ", reader[%s]:%s", net_sin_name (&m_reader_peer), (m_reader ? "running" : "stopped"));
+		{
+			tbuf_printf (_out, "%sfeed%s%s%s", _pfx, _dlm, (m_reader ? "running" : "stopped"), _sfx);
+			tbuf_printf (_out, "%sfeed_from%s'%s'%s", _pfx, _dlm, net_sin_name (&m_reader_peer), _sfx);
+		}
 
 		if (!cfg.ignore_run_crc)
-			tbuf_printf (_out, ", run_crc_status:%s", run_crc_status (&m_run_crc_log));
+			tbuf_printf (_out, "%srun_crc_status%s%s%s", _pfx, _dlm, run_crc_status (&m_run_crc_log), _sfx);
 	}
 
 	//
 	// Список инстансов шарда
 	//
-	tbuf_append_lit (_out, ", peers:[");
+	tbuf_printf (_out, "%speers%s%s", _pfx, _dlm, _sfx);
 	for (int i = 0; i < m_peers_count; ++i)
-	{
-		if (i != 0)
-			tbuf_append_lit (_out, ", ");
-		tbuf_printf (_out, "'%s'", cfg_peer_name (m_peers[i]));
-	}
-	tbuf_append_lit (_out, "]");
+		tbuf_printf (_out, "%s  - '%s'%s", _pfx, cfg_peer_name (m_peers[i]), _sfx);
 }
 
 -(void)

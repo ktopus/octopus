@@ -52,10 +52,12 @@ apply:(u16)_tag len:(u32)_len data:(const void*)_data
 }
 
 -(void)
-info:(struct tbuf*)_out indent:(const char*)_indent;
+info:(struct tbuf*)_out pfx:(const char*)_pfx dlm:(const char*)_dlm sfx:(const char*)_sfx;
 {
 	(void)_out;
-	(void)_indent;
+	(void)_pfx;
+	(void)_dlm;
+	(void)_sfx;
 
 	panic ("%s: must be reimplemented in subclass", __func__);
 }

@@ -175,33 +175,42 @@ bool g_rcvr_force_storage_initialization = false;
 /** @}*/
 
 /**
- * @brief Вывести информацию о шарде в буфер
+ * @brief Вывести информацию о шарде в формате YAML в буфер
  */
 static void
-rcvr_route_info (u16 _sid, struct tbuf* _buf)
+rcvr_route_info (struct tbuf* _out, u16 _sid, const char* _pfx, const char* _dlm, const char* _sfx)
 {
+	assert (_sid < MAX_SHARDS);
+	assert (_out && _pfx && _dlm && _sfx);
+
 	const struct Route* route = &g_shards[_sid];
 
-	tbuf_printf (_buf, "shard:%"PRIu16", state:", _sid);
+	tbuf_printf (_out, "%sstate%s", _pfx, _dlm);
 	if (route->shard && ![route->shard executor])
-		tbuf_append_lit (_buf, "DUMMY");
+		tbuf_append_lit (_out, "DUMMY");
 	else if (route->shard)
-		tbuf_append_lit (_buf, shard_state_a ([[route->shard executor] state]));
+		tbuf_append_lit (_out, shard_state_a ([[route->shard executor] state]));
 	else
-		tbuf_append_lit (_buf, "NO LOCAL SHARD");
+		tbuf_append_lit (_out, "NO LOCAL SHARD");
+	tbuf_append_lit (_out, _sfx);
 
 	if (route->proxy && !route->shard)
-		tbuf_printf (_buf, ", proxy['%s']:ALL", net_sin_name (&route->proxy->ts.daddr));
+	{
+		tbuf_printf (_out, "%sproxy%sALL%s", _pfx, _dlm, _sfx);
+		tbuf_printf (_out, "%sproxy_to%s'%s'%s", _pfx, _dlm, net_sin_name (&route->proxy->ts.daddr), _sfx);
+	}
 	else if (route->proxy)
-		tbuf_printf (_buf, ", proxy['%s']:UPDATE", net_sin_name (&route->proxy->ts.daddr));
+	{
+		tbuf_printf (_out, "%sproxy%sUPDATE%s", _pfx, _dlm, _sfx);
+		tbuf_printf (_out, "%sproxy_to%s'%s'%s", _pfx, _dlm, net_sin_name (&route->proxy->ts.daddr), _sfx);
+	}
 	else
-		tbuf_append_lit (_buf, ", proxy:NO");
+	{
+		tbuf_printf (_out, "%sproxy%sNOTHING%s", _pfx, _dlm, _sfx);
+	}
 
 	if (route->shard)
-	{
-		tbuf_append_lit (_buf, ", ");
-		[route->shard info:_buf];
-	}
+		[route->shard info:_out pfx:_pfx dlm:_dlm sfx:_sfx];
 }
 
 u64
@@ -713,23 +722,19 @@ rcvr_shard_log (u16 _sid, const char* _msg)
 {
 	assert (_sid < MAX_SHARDS);
 
-	struct tbuf out = TBUF (NULL, 0, fiber->pool);
-
-	rcvr_route_info (_sid, &out);
-	tbuf_printf (&out, " => %s", _msg);
-
-	say_info ("%.*s", tbuf_len (&out), (const char*)out.ptr);
+	say_info ("shard[%"PRIu16"] => %s", _sid, _msg);
 }
 
 void
 rcvr_shard_info (struct tbuf* _out)
 {
+	tbuf_printf (_out, "shards:" CRLF);
 	for (u16 i = 0; i < MAX_SHARDS; ++i)
 	{
 		if (g_shards[i].shard || g_shards[i].proxy)
 		{
-			rcvr_route_info (i, _out);
-			tbuf_printf (_out, CRLF);
+			tbuf_printf (_out, "  - shard: %"PRIu16 CRLF, i);
+			rcvr_route_info (_out, i, "    ", ": ", CRLF);
 		}
 	}
 }
@@ -737,6 +742,8 @@ rcvr_shard_info (struct tbuf* _out)
 void
 rcvr_info (struct tbuf* _out, const char* _what)
 {
+	assert (_out);
+
 	if (!_what)
 	{
 		tbuf_printf (_out, "info:" CRLF);
@@ -754,12 +761,11 @@ rcvr_info (struct tbuf* _out, const char* _what)
 			if (!g_shards[i].shard)
 				continue;
 
-			tbuf_append_lit (_out, "  - ");
-			rcvr_route_info (i, _out);
-			tbuf_append_lit (_out, CRLF);
+			tbuf_printf (_out, "    - shard: %"PRIu16 CRLF, i);
+			rcvr_route_info (_out, i, "      ", ": ", CRLF);
 
 			if ([g_shards[i].shard executor])
-				[[g_shards[i].shard executor] info:_out indent:"    "];
+				[[g_shards[i].shard executor] info:_out pfx:"      " dlm:": " sfx:CRLF];
 		}
 	}
 
