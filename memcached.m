@@ -271,7 +271,7 @@ static struct MC_Stats
 	/** @{*/
 	-(const struct tnt_module*) module;
 	-(void) apply:(u16)_tag len:(u32)_len data:(const void*)_data;
-	-(void) info:(struct tbuf*)_out indent:(const char*)_indent;
+	-(void) info:(struct tbuf*)_out pfx:(const char*)_pfx dlm:(const char*)_dlm sfx:(const char*)_sfx;
 	-(int) snapshot;
 	-(id) free;
 	/** @}*/
@@ -911,7 +911,12 @@ static void memcached_config_reload (struct octopus_cfg* UNP(_old), struct octop
 static void memcached_print_row (struct tbuf* _out, u16 _tag, struct tbuf* _op);
 static id<Executor> memcached_create (id<Shard> _shard);
 
-static const char* g_memcached_depend_on[] = {"onlineconf", NULL};
+//
+// Модуль "spawner" нужен для всех модулей, которые запускаются через
+// rcvr_run, так как там запускается журнал, который требует уже
+// инициализированного модуля "spawner"
+//
+static const char* g_memcached_depend_on[] = {"spawner", "onlineconf", NULL};
 static struct tnt_module g_memcached_module =
 {
 	.name          = g_module_name,
@@ -1868,7 +1873,7 @@ memcached_stats_do (u16 _sid, struct netmsg_head* _wbuf)
 	tbuf_printf (&out, "STAT uptime %"PRIu32 CRLF, (u32)tnt_uptime ());
 	tbuf_printf (&out, "STAT pointer_size %zu"CRLF, sizeof (void*)*8/*bits*/);
 	tbuf_printf (&out, "STAT threads 1"CRLF);
-	[self info:&out indent:NULL];
+	[self info:&out pfx:"STAT " dlm:" " sfx:CRLF];
 	tbuf_printf (&out, "%s", g_END);
 
 	net_add_iov (_wbuf, out.ptr, tbuf_len (&out));
@@ -2109,33 +2114,23 @@ apply:(u16)_tag len:(u32)_len data:(const void*)_data
 }
 
 -(void)
-info:(struct tbuf*)_out indent:(const char*)_indent
+info:(struct tbuf*)_out pfx:(const char*)_pfx dlm:(const char*)_dlm sfx:(const char*)_sfx
 {
-//	tbuf_printf (_out, "info:"CRLF);
-//	tbuf_printf (_out, "  version: \"%s\""CRLF, octopus_version ());
-//	tbuf_printf (_out, "  uptime: %i"CRLF, tnt_uptime ());
-//	tbuf_printf (_out, "  pid: %i"CRLF, getpid ());
-//	tbuf_printf (_out, "  config: \"%s\""CRLF, cfgFileName ());
-//	tbuf_printf (_out, "  lsn: %"PRIu64 CRLF, rcvr_lsn ());
-//	tbuf_printf (&out, "%sSTAT time %"PRIu32 CRLF, (u32)ev_now ());
-//	tbuf_printf (&out, "%sSTAT pointer_size %zu"CRLF, sizeof (void*)*8/*bits*/);
+	assert (_out && _pfx && _dlm && _sfx);
 
-	if (!_indent)
-		_indent = "";
-
-	tbuf_printf (_out, "%sSTAT limit_maxbytes %"PRIu64 CRLF, _indent, (u64)(cfg.slab_alloc_arena*(1 << 30)));
-	tbuf_printf (_out, "%sSTAT curr_connections %"PRIu32 CRLF, _indent, g_mc_stats.curr_connections);
-	tbuf_printf (_out, "%sSTAT total_connections %"PRIu32 CRLF, _indent, g_mc_stats.total_connections);
-	tbuf_printf (_out, "%sSTAT connection_structures %"PRIu32 CRLF, _indent, g_mc_stats.curr_connections); /* lie a bit */
-	tbuf_printf (_out, "%sSTAT bytes_read %"PRIu64 CRLF, _indent, g_mc_stats.bytes_read);
-	tbuf_printf (_out, "%sSTAT bytes_written %"PRIu64 CRLF, _indent, g_mc_stats.bytes_written);
-	tbuf_printf (_out, "%sSTAT cmd_set %"PRIu64 CRLF, _indent, m_stats.cmd_set);
-	tbuf_printf (_out, "%sSTAT cmd_get %"PRIu64 CRLF, _indent, m_stats.cmd_get);
-	tbuf_printf (_out, "%sSTAT get_hits %"PRIu64 CRLF, _indent, m_stats.get_hits);
-	tbuf_printf (_out, "%sSTAT get_misses %"PRIu64 CRLF, _indent, m_stats.get_misses);
-	tbuf_printf (_out, "%sSTAT evictions %"PRIu64 CRLF, _indent, m_stats.evictions);
-	tbuf_printf (_out, "%sSTAT memcached_size %"PRIu32 CRLF, _indent, [m_index size]);
-	tbuf_printf (_out, "%sSTAT memcached_slots %"PRIu32 CRLF, _indent, [m_index slots]);
+	tbuf_printf (_out, "%slimit_maxbytes%s%"PRIu64"%s", _pfx, _dlm, (u64)(cfg.slab_alloc_arena*(1 << 30)), _sfx);
+	tbuf_printf (_out, "%scurr_connections%s%"PRIu32"%s", _pfx, _dlm, g_mc_stats.curr_connections, _sfx);
+	tbuf_printf (_out, "%stotal_connections%s%"PRIu32"%s", _pfx, _dlm, g_mc_stats.total_connections, _sfx);
+	tbuf_printf (_out, "%sconnection_structures%s%"PRIu32"%s", _pfx, _dlm, g_mc_stats.curr_connections, _sfx); /* lie a bit */
+	tbuf_printf (_out, "%sbytes_read%s%"PRIu64"%s", _pfx, _dlm, g_mc_stats.bytes_read, _sfx);
+	tbuf_printf (_out, "%sbytes_written%s%"PRIu64"%s", _pfx, _dlm, g_mc_stats.bytes_written, _sfx);
+	tbuf_printf (_out, "%scmd_set%s%"PRIu64"%s", _pfx, _dlm, m_stats.cmd_set, _sfx);
+	tbuf_printf (_out, "%scmd_get%s%"PRIu64"%s", _pfx, _dlm, m_stats.cmd_get, _sfx);
+	tbuf_printf (_out, "%sget_hits%s%"PRIu64"%s", _pfx, _dlm, m_stats.get_hits, _sfx);
+	tbuf_printf (_out, "%sget_misses%s%"PRIu64"%s", _pfx, _dlm, m_stats.get_misses, _sfx);
+	tbuf_printf (_out, "%sevictions%s%"PRIu64"%s", _pfx, _dlm, m_stats.evictions, _sfx);
+	tbuf_printf (_out, "%smemcached_size%s%"PRIu32"%s", _pfx, _dlm, [m_index size], _sfx);
+	tbuf_printf (_out, "%smemcached_slots%s%"PRIu32"%s", _pfx, _dlm, [m_index slots], _sfx);
 }
 
 -(int)
@@ -3418,6 +3413,12 @@ memcached_config_check (struct octopus_cfg* _new)
 	//
 	// Разбираем конфигурацию и проверяем возможность запуска акцепторов на
 	// заданных портах к другим шардам
+	//
+	// Не блокируем запуск, если не определён ни один порт для акцепторов протокола
+	// Memcached, так как во-первых у нас остаётся возможность работы по служебному
+	// протоколу @a iptoto, а во-вторых модуль может быть вкопилирован, но не
+	// использоваться, а соответственно некорректно требовать от администраторов
+	// обязательно задавать конфигурацию неиспользуемого модуля
 	//
 	for (struct octopus_cfg_memcached** p = _new->memcached; p && *p; ++p)
 	{
