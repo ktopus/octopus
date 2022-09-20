@@ -1253,7 +1253,6 @@ raft_check_leader_stop (Raft* _self)
 	_self->m_check_leader = nil;
 }
 
-
 /**
  * @brief Остановить нить загрузки
  */
@@ -1422,6 +1421,11 @@ raft_as_leader (Raft* _self, u64 _term)
 	assert (raft_is_valid (_self));
 
 	//
+	// Сбрасываем счётчик неуспешных сабмитов
+	//
+	_self->m_last_unsuccess_submit_count = 0;
+
+	//
 	// Останавливаем загрузчик данных
 	//
 	raft_reader_restart (_self, NULL);
@@ -1553,6 +1557,11 @@ raft_as_follower (Raft* _self, u64 _term, int _restart)
 	say_debug ("%s: shard:%"PRIu16", _term:%"PRIu64", _restart:%i", __func__, _self->m_id, _term, _restart);
 
 	//
+	// Сбрасываем счётчик неуспешных сабмитов
+	//
+	_self->m_last_unsuccess_submit_count = 0;
+
+	//
 	// В новом цикле мы ни за кого не голосовали
 	//
 	if (_self->m_term < _term)
@@ -1565,7 +1574,9 @@ raft_as_follower (Raft* _self, u64 _term, int _restart)
 	_self->m_term = _term;
 
 	//
-	// Останавливаем нити синхронизации, если были запущены
+	// Останавливаем нити синхронизации, если были запущены (здесь же будет
+	// остановлена и нить m_run_crc_submit, так как она работает через общий
+	// submit шарда)
 	//
 	raft_workers_stop (_self);
 
@@ -2099,13 +2110,13 @@ raft_log_entry_mark_commited (Raft* _self, struct log_entry* _le)
 		raft_apply (_self, _le->flags, _le->ssn, _le->tag, _le->len, _le->data);
 
 	//
-	// Время последнего коммита
+	// ВременнЫе задержки считаем только для записей, отличных от nop|TAG_WLOG
 	//
-	_self->m_last_commit_ts = ev_now ();
-	//
-	// Задержка между созданием записи и её применением к состоянию шарда
-	//
-	_self->m_commit_lag = _self->m_last_commit_ts - _le->tm;
+	if (_le->tag != (nop|TAG_WLOG))
+	{
+		_self->m_commit_ts  = ev_now ();
+		_self->m_commit_lag = _self->m_commit_ts - _le->tm;
+	}
 
 	//
 	// Сдвигаем указатель закоммиченных записей лога. Делаем это
@@ -3613,6 +3624,69 @@ raft_request_votes (Raft* _self, int _votes, int _quorum)
 }
 
 /**
+ * @brief Нить сброса контрольной суммы в журнал
+ */
+static void
+raft_run_crc_submit (va_list _ap)
+{
+	Raft* self      = va_arg (_ap, Raft*);
+	u64 scn         = va_arg (_ap, u64);
+	u32 run_crc_val = va_arg (_ap, u32);
+	u32 run_crc_mod = va_arg (_ap, u32);
+
+	assert (self);
+	assert (self->m_role == SHARD_ROLE_LEADER);
+	assert (self->m_commited && self->m_executor && !TAILQ_EMPTY (&self->m_log));
+
+	say_debug ("%s: shard:%"PRIu16" started", __func__, self->m_id);
+
+	//
+	// Контрольная сумма сбрасывается не чаще заданного в конфигурации
+	// периода времени и заданного количества записей
+	//
+	if (cfg.run_crc_delay < (ev_now () - self->m_run_crc_submit_ts) && (cfg.run_crc_count < self->m_run_crc_submit_count))
+	{
+		//
+		// Буфер для создания записи о конрольной сумме в журнале
+		//
+		struct tbuf buf = TBUF (NULL, 0, fiber->pool);
+
+		//
+		// Сразу резервируем нужный объём памяти, чтобы лишний раз её
+		// не перераспределять
+		//
+		tbuf_ensure (&buf, sizeof (scn) + sizeof (run_crc_val) + sizeof (run_crc_mod));
+
+		//
+		// Добавляем в буфер текущий @a scn шарда (до него просчитана
+		// контрольная сумма)
+		//
+		tbuf_append (&buf, &scn, sizeof (scn));
+
+		//
+		// Добавляем в запись накопленную контрольную сумму
+		//
+		tbuf_append (&buf, &run_crc_val, sizeof (run_crc_val));
+
+		//
+		// Добавляем алгоритм расчёта контрольной суммы
+		//
+		tbuf_append (&buf, &run_crc_mod, sizeof (run_crc_mod));
+
+		//
+		// Сохраняем данные в шарде
+		//
+		u64 ssn = [self submit:run_crc|TAG_WLOG len:tbuf_len (&buf) data:buf.ptr];
+		if (ssn == 0)
+			say_error ("%s: can't submit run_crc to shard:%"PRIu16, __func__, self->m_id);
+
+		self->m_run_crc_submit_ts = ev_now ();
+	}
+
+	say_debug ("%s: shard:%"PRIu16" stopped", __func__, self->m_id);
+}
+
+/**
  * @brief Отдельная нить, реализующая наблюдение за активностью лидера и организующая
  *        перевыборы в случае её длительного отсутствия
  *
@@ -4387,7 +4461,7 @@ init_with_id:(u16)_id
 	//
 	// Ни одной записи ещё не было закоммичено
 	//
-	m_last_commit_ts = 0;
+	m_commit_ts = 0;
 
 	//
 	// Соответственно и не лагало
@@ -4399,6 +4473,8 @@ init_with_id:(u16)_id
 	//
 	m_run_crc = 0;
 	memset (&m_run_crc_log, 0, sizeof (m_run_crc_log));
+	m_run_crc_submit_ts = 0;
+	m_run_crc_submit_count = 0;
 
 	//
 	// Инициализируем наш текущий выбор в неопределённое значение
@@ -4424,6 +4500,12 @@ init_with_id:(u16)_id
 	// Ни одной записи в логе не было
 	//
 	m_last_crc_ssn = 0;
+
+	//
+	// Число неуспешных сабмитов после последнего успешного изначально
+	// всегда 0
+	//
+	m_last_unsuccess_submit_count = 0;
 
 	//
 	// Лог пустой
@@ -5129,6 +5211,74 @@ sop:(u32)_peers_crc
 					  m_run_crc, _peers_crc, [m_executor module]->name, m_peers_count, m_peers, fiber->pool);
 }
 
+-(int)
+availability
+{
+	//
+	// Последняя запись в логе
+	//
+	struct log_entry* last_le = TAILQ_LAST (&m_log, log_tailq);
+
+	//
+	// Если шард только что был загружен из снапшота, то его согласованность
+	// определить невозможно
+	//
+	if ((last_le->flags&LOG_ENTRY_FLAG_DUMMY) != 0)
+		return SHARD_AVAILABILITY_UDEFINED;
+
+	//
+	// Для лидера
+	//
+	if (m_role == SHARD_ROLE_LEADER)
+	{
+		//
+		// Если последние сабмиты были неудачными, то мы не можем определить,
+		// согласовано ли состояние лидера с большинством фолловеров или нет
+		//
+		if (m_last_unsuccess_submit_count > 0)
+			return SHARD_AVAILABILITY_UDEFINED;
+
+		//
+		// Если все записи лидера успешно распространены на большинство фолловеров
+		// и последней записью лидера является nop|TAG_WLOG, то состояние большинства
+		// фолловеров полностью соответствует состоянию лидера, иначе состояние
+		// фолловеров гарантировано отстаёт от состояния лидера
+		//
+		if ((m_commited->ssn == last_le->ssn) && ((last_le->scn + 1) == last_le->ssn))
+			return (last_le->tag == (nop|TAG_WLOG)) ? SHARD_AVAILABILITY_YES : SHARD_AVAILABILITY_NO;
+
+		//
+		// Если неуспешных сабмитов нет, но ещё не все сабмиты завершились, то мы
+		// не можем определить согласовано состояние лидера с большинством фолловеров
+		// или нет
+		//
+		return SHARD_AVAILABILITY_UDEFINED;
+	}
+
+	//
+	// Для фолловера
+	//
+	if (m_role == SHARD_ROLE_FOLLOWER)
+	{
+		//
+		// Если последней записью лога является nop|TAG_WLOG и все записи до неё
+		// закоммичены, то состояние фолловера согласовано с состоянием лидера
+		//
+		if ((m_commited->ssn == last_le->scn) && ((last_le->scn + 1) == last_le->ssn) && (last_le->tag == (nop|TAG_WLOG)))
+			return SHARD_AVAILABILITY_YES;
+
+		//
+		// Иначе фолловер гарантировано не согласован с лидером
+		//
+		return SHARD_AVAILABILITY_NO;
+	}
+
+	//
+	// Согласованность кандидата никогда неизвестна, это переходное состояние
+	//
+	return SHARD_AVAILABILITY_UDEFINED;
+}
+
 -(u64)
 submit:(u16)_tag len:(u32)_len data:(const void*)_data
 {
@@ -5152,11 +5302,6 @@ submit:(u16)_tag len:(u32)_len data:(const void*)_data
 	for (struct log_entry* le = TAILQ_NEXT (m_commited, link); le; le = TAILQ_NEXT (le, link))
 		assert (((le->flags&LOG_ENTRY_FLAG_AUTO_APPLY) != 0) || le->waiter);
 #endif
-
-	//
-	// Общий на все RAFT-шарды счётчик сохранённых в журнале записей
-	//
-	static u64 g_submit_count = 1;
 
 	//
 	// Если это запись в журнале
@@ -5201,7 +5346,10 @@ submit:(u16)_tag len:(u32)_len data:(const void*)_data
 		// записями лога и он останется в корректном для лидера состоянии
 		//
 		if (!raft_log_entry_commit (self, le))
+		{
+			++m_last_unsuccess_submit_count;
 			return 0;
+		}
 
 		//
 		// Пересчитываем контрольную сумму журнала. Здесь это необходимо, так
@@ -5213,9 +5361,16 @@ submit:(u16)_tag len:(u32)_len data:(const void*)_data
 		//        сразу?
 		//
 		raft_run_crc_update (self, le->ssn, _len, _data);
-		if (++g_submit_count%32 == 0)
-			rcvr_run_crc_write_force ();
+		if ((cfg.run_crc_count > 0) && (cfg.run_crc_delay > 0))
+		{
+			if (++m_run_crc_submit_count%cfg.run_crc_count == 0)
+			{
+				fiber_create ("raft/run_crc_submit", raft_run_crc_submit, self, le->ssn, m_run_crc, (u32)0);
+				m_run_crc_submit_count = 0;
+			}
+		}
 
+		m_last_unsuccess_submit_count = 0;
 		return le->ssn;
 	}
 
@@ -5272,8 +5427,11 @@ submit_sop:(struct shard_op*)_sop
 		raft_log_truncate_to (self, sop_le);
 		if (m_role == SHARD_ROLE_CANDIDATE)
 			raft_as_follower (self, m_term, RAFT_AS_FOLLOWER_RESTART_ALL);
+
+		++m_last_unsuccess_submit_count;
 		return 0;
 	}
+	m_last_unsuccess_submit_count = 0;
 
 	//
 	// Добавляем NOP запись в лог для гарантии применения записи о конфигурации
@@ -5315,8 +5473,11 @@ submit_sop:(struct shard_op*)_sop
 		say_error ("%s: can't apply new configuration to shard:%"PRIu16, __func__, m_id);
 		raft_log_truncate_to (self, sop_le);
 		raft_as_follower (self, m_term, RAFT_AS_FOLLOWER_RESTART_ALL);
+
+		++m_last_unsuccess_submit_count;
 		return 0;
 	}
+	m_last_unsuccess_submit_count = 0;
 
 	//
 	// Здесь конфигурация применена на большинстве инстансов шарда (при смене
@@ -5351,8 +5512,11 @@ submit_sop:(struct shard_op*)_sop
 		say_error ("%s: can't submit commit:%"PRIu64" to shard:%"PRIu16" wlog, fallback into follower",
 				   __func__, nop_le->ssn, m_id);
 		raft_as_follower (self, m_term, RAFT_AS_FOLLOWER_RESTART_ALL);
+
+		++m_last_unsuccess_submit_count;
 		return 0;
 	}
+	m_last_unsuccess_submit_count = 0;
 
 	//
 	// Всё удалось, подтверждаем у себя итоговый nop и возвращаем его
@@ -5360,55 +5524,6 @@ submit_sop:(struct shard_op*)_sop
 	//
 	raft_log_commit_to (self, nop_le->ssn);
 	return nop_le->ssn;
-}
-
--(u64)
-submit_run_crc
-{
-	assert (m_commited && m_executor && !TAILQ_EMPTY (&m_log));
-
-	//
-	// Буфер для создания записи о конрольной сумме в журнале
-	//
-	struct tbuf buf = TBUF (NULL, 0, fiber->pool);
-
-	//
-	// Сразу резервируем нужный объём памяти, чтобы лишний раз её
-	// не перераспределять
-	//
-	tbuf_ensure (&buf, sizeof (m_commited->ssn) + sizeof (m_run_crc) + sizeof (u32));
-
-	//
-	// Добавляем в буфер текущий @a scn шарда (до него просчитана
-	// контрольная сумма)
-	//
-	tbuf_append (&buf, &m_commited->ssn, sizeof (m_commited->ssn));
-
-	//
-	// Добавляем в запись накопленную контрольную сумму
-	//
-	tbuf_append (&buf, &m_run_crc, sizeof (m_run_crc));
-
-	//
-	// Добавляем пустышку в качестве алгоритма расчёта контрольной суммы.
-	// Это задел на будущее, если появятся разные алгоритмы контроля, пока
-	// нам хватает CRC32
-	//
-	u32 run_crc_mod = 0;
-	tbuf_append (&buf, &run_crc_mod, sizeof (run_crc_mod));
-
-	//
-	// Сохраняем данные в шарде
-	//
-	u64 ssn = [self submit:run_crc|TAG_WLOG len:tbuf_len (&buf) data:buf.ptr];
-	if (ssn == 0)
-		say_error ("%s: can't submit run_crc to shard:%"PRIu16, __func__, m_id);
-
-	//
-	// raft_apply не делаем, так как он будет пересчитывать накопленную контрольную
-	// сумму, а она уже пересчитана в submit
-	//
-	return ssn;
 }
 
 -(void)
@@ -5572,6 +5687,7 @@ info:(struct tbuf*)_out pfx:(const char*)_pfx dlm:(const char*)_dlm sfx:(const c
 		tbuf_printf (_out, "%smode%s%s%s", _pfx, _dlm, shard_mode_a (m_mode), _sfx);
 		tbuf_printf (_out, "%srole%s%s%s", _pfx, _dlm, shard_role_a (m_role), _sfx);
 		tbuf_printf (_out, "%sterm%s%"PRIu64"%s", _pfx, _dlm, m_term, _sfx);
+		tbuf_printf (_out, "%savailability%s%s%s", _pfx, _dlm, shard_availability_a ([self availability]), _sfx);
 		tbuf_printf (_out, "%scommit_ssn%s%"PRIu64"%s", _pfx, _dlm, commit_ssn, _sfx);
 		tbuf_printf (_out, "%scommit_tag%s%s%s", _pfx, _dlm, xlog_tag_to_a (commit_tag, commit_tag_s), _sfx);
 		tbuf_printf (_out, "%slast_ssn%s%"PRIu64"%s", _pfx, _dlm, last_ssn, _sfx);
@@ -5582,11 +5698,11 @@ info:(struct tbuf*)_out pfx:(const char*)_pfx dlm:(const char*)_dlm sfx:(const c
 	// ВременнЫе показатели
 	//
 	tbuf_printf (_out, "%scommit_lag%s%.3f%s", _pfx, _dlm, m_commit_lag, _sfx);
-	tbuf_printf (_out, "%scommit_ts%s%.3f%s", _pfx, _dlm, m_last_commit_ts, _sfx);
+	tbuf_printf (_out, "%scommit_ts%s%.3f%s", _pfx, _dlm, m_commit_ts, _sfx);
 
 	//
-	// Вывод информации о текущем соединении и статусе чтения, задержках
-	// репликации и состоянии сверки контрольной суммы
+	// Вывод информации о текущем соединении, статусе чтения и состоянии сверки
+	// контрольной суммы
 	//
 	if (m_role == SHARD_ROLE_FOLLOWER)
 	{
@@ -5603,9 +5719,14 @@ info:(struct tbuf*)_out pfx:(const char*)_pfx dlm:(const char*)_dlm sfx:(const c
 	//
 	// Список инстансов шарда
 	//
-	tbuf_printf (_out, "%speers%s%s", _pfx, _dlm, _sfx);
+	tbuf_printf (_out, "%speers%s[", _pfx, _dlm);
 	for (int i = 0; i < m_peers_count; ++i)
-		tbuf_printf (_out, "%s  - '%s'%s", _pfx, cfg_peer_name (m_peers[i]), _sfx);
+	{
+		if (i > 0)
+			tbuf_append_lit (_out, ", ");
+		tbuf_printf (_out, "'%s'", cfg_peer_name (m_peers[i]));
+	}
+	tbuf_printf (_out, "]%s", _sfx);
 }
 
 -(void)

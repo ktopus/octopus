@@ -1016,6 +1016,18 @@ shard_state_a (i8 _state)
 	return "UNKNOWN";
 }
 
+const char*
+shard_availability_a (int _available)
+{
+	if (_available == SHARD_AVAILABILITY_YES)
+		return "YES";
+
+	if (_available == SHARD_AVAILABILITY_NO)
+		return "NO";
+
+	return "UNDEFINED";
+}
+
 /**
  * @brief Вывод данных записи в виде шестнадцатеричного дампа
  */

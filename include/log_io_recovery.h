@@ -119,11 +119,6 @@ id<WLog> rcvr_wlog ();
 void rcvr_notify_force ();
 
 /**
- * @brief Запуск сброса накопленной контрольной суммы по шардам
- */
-void rcvr_run_crc_write_force ();
-
-/**
  * @brief Начать новый файл журнала
  */
 bool rcvr_wlog_cut ();

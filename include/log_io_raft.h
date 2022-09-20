@@ -102,7 +102,7 @@ struct log_entry;
 		/**
 		 * @brief Время последнего коммита
 		 */
-		ev_tstamp m_last_commit_ts;
+		ev_tstamp m_commit_ts;
 
 		/**
 		 * @brief Задержка между временем обновления данных на лидере и на фолловере
@@ -123,6 +123,16 @@ struct log_entry;
 		 *        журнала для сверки
 		 */
 		struct run_crc_log m_run_crc_log;
+
+		/**
+		 * @brief Время последнего сброса в журнал накопленной контрольной суммы
+		 */
+		ev_tstamp m_run_crc_submit_ts;
+
+		/**
+		 * @brief Счётчик записей между сбросами в журнал накопленной контрольной суммы
+		 */
+		u32 m_run_crc_submit_count;
 
 		/**
 		 * @brief Время, до которого лидер должен прислать сообщение и тем самым
@@ -157,6 +167,11 @@ struct log_entry;
 		 * добавления записей.
 		 */
 		u64 m_last_crc_ssn;
+
+		/**
+		 * @brief Число отказов при сабмитах после последнего успешного
+		 */
+		u32 m_last_unsuccess_submit_count;
 
 		/**
 		 * @brief Список записей журнала, находящихся в оперативной памяти
@@ -288,9 +303,9 @@ struct log_entry;
 	-(u8) mode;
 	-(id<Executor>) executor;
 	-(struct shard_op*) sop:(u32)_peers_crc;
+	-(int) availability;
 	-(u64) submit:(u16)_tag len:(u32)_len data:(const void*)_data;
 	-(u64) submit_sop:(struct shard_op*)_sop;
-	-(u64) submit_run_crc;
 	-(void) leader_force;
 	-(u64) snapshot:(XLog*)_snap ssn:(u64)_ssn;
 	-(void) info:(struct tbuf*)_out pfx:(const char*)_pfx dlm:(const char*)_dlm sfx:(const char*)_sfx;

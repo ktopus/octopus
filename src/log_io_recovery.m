@@ -16,6 +16,7 @@
 
 #include <util.h>
 #include <palloc.h>
+#include <salloc.h>
 #include <say.h>
 #include <tbuf.h>
 #include <pickle.h>
@@ -154,12 +155,6 @@ static u64 g_snapshot_lsn = 0;
 static struct mbox_void_ptr g_notify_mbox;
 
 /**
- * @brief Управление задачей сброса контрольных сумм по снапшотам в
- *        журналы
- */
-static struct mbox_void_ptr g_run_crc_mbox;
-
-/**
  * @name Сервисы для приёма @a iproto запросов
  */
 /** @{*/
@@ -175,42 +170,36 @@ bool g_rcvr_force_storage_initialization = false;
 /** @}*/
 
 /**
- * @brief Вывести информацию о шарде в формате YAML в буфер
+ * @brief Вывести информацию о записи в таблице шардов в заданный буфер
  */
 static void
-rcvr_route_info (struct tbuf* _out, u16 _sid, const char* _pfx, const char* _dlm, const char* _sfx)
+rcvr_route_info (struct tbuf* _out, const struct Route* _route, const char* _pfx, const char* _dlm, const char* _sfx)
 {
-	assert (_sid < MAX_SHARDS);
-	assert (_out && _pfx && _dlm && _sfx);
-
-	const struct Route* route = &g_shards[_sid];
+	assert (_out && _route && _pfx && _dlm && _sfx);
 
 	tbuf_printf (_out, "%sstate%s", _pfx, _dlm);
-	if (route->shard && ![route->shard executor])
+	if (_route->shard && ![_route->shard executor])
 		tbuf_append_lit (_out, "DUMMY");
-	else if (route->shard)
-		tbuf_append_lit (_out, shard_state_a ([[route->shard executor] state]));
+	else if (_route->shard)
+		tbuf_append_lit (_out, shard_state_a ([[_route->shard executor] state]));
 	else
 		tbuf_append_lit (_out, "NO LOCAL SHARD");
 	tbuf_append_lit (_out, _sfx);
 
-	if (route->proxy && !route->shard)
+	if (_route->proxy && !_route->shard)
 	{
 		tbuf_printf (_out, "%sproxy%sALL%s", _pfx, _dlm, _sfx);
-		tbuf_printf (_out, "%sproxy_to%s'%s'%s", _pfx, _dlm, net_sin_name (&route->proxy->ts.daddr), _sfx);
+		tbuf_printf (_out, "%sproxy_to%s'%s'%s", _pfx, _dlm, net_sin_name (&_route->proxy->ts.daddr), _sfx);
 	}
-	else if (route->proxy)
+	else if (_route->proxy)
 	{
 		tbuf_printf (_out, "%sproxy%sUPDATE%s", _pfx, _dlm, _sfx);
-		tbuf_printf (_out, "%sproxy_to%s'%s'%s", _pfx, _dlm, net_sin_name (&route->proxy->ts.daddr), _sfx);
+		tbuf_printf (_out, "%sproxy_to%s'%s'%s", _pfx, _dlm, net_sin_name (&_route->proxy->ts.daddr), _sfx);
 	}
 	else
 	{
 		tbuf_printf (_out, "%sproxy%sNOTHING%s", _pfx, _dlm, _sfx);
 	}
-
-	if (route->shard)
-		[route->shard info:_out pfx:_pfx dlm:_dlm sfx:_sfx];
 }
 
 u64
@@ -734,7 +723,7 @@ rcvr_shard_info (struct tbuf* _out)
 		if (g_shards[i].shard || g_shards[i].proxy)
 		{
 			tbuf_printf (_out, "  - shard: %"PRIu16 CRLF, i);
-			rcvr_route_info (_out, i, "    ", ": ", CRLF);
+			rcvr_route_info (_out, &g_shards[i], "    ", ": ", CRLF);
 		}
 	}
 }
@@ -746,26 +735,34 @@ rcvr_info (struct tbuf* _out, const char* _what)
 
 	if (!_what)
 	{
-		tbuf_printf (_out, "info:" CRLF);
-		tbuf_printf (_out, "  version: '%s'" CRLF, octopus_version ());
+		u64 slab_bytes_used;
+		u64 slab_items;
+		slab_total_stat (&slab_bytes_used, &slab_items);
+
+		tbuf_printf (_out, "info:"CRLF);
+		tbuf_printf (_out, "  version: '%s'"CRLF, octopus_version ());
 		tbuf_printf (_out, "  config: '%s'"CRLF, cfg_filename);
-		tbuf_printf (_out, "  pid: %i" CRLF, getpid ());
+		tbuf_printf (_out, "  pid: %i"CRLF, getpid ());
 		tbuf_printf (_out, "  time: %"PRIu32 CRLF, (u32)ev_now ());
-		tbuf_printf (_out, "  uptime: %i" CRLF, tnt_uptime ());
+		tbuf_printf (_out, "  uptime: %i"CRLF, tnt_uptime ());
 		tbuf_printf (_out, "  pointer_size: %zu"CRLF, sizeof (void*)*8/*bits*/);
-		tbuf_printf (_out, "  lsn: %" PRIu64 CRLF, rcvr_lsn ());
+		tbuf_printf (_out, "  hostname: '%s'"CRLF, cfg.hostname);
+		tbuf_printf (_out, "  slab_bytes_used: %"PRIu64 CRLF, slab_bytes_used);
+		tbuf_printf (_out, "  slab_items: %"PRIu64 CRLF, slab_items);
+		tbuf_printf (_out, "  lsn: %"PRIu64 CRLF, rcvr_lsn ());
 
 		tbuf_printf (_out, "  shards:" CRLF);
 		for (u16 i = 0; i < MAX_SHARDS; ++i)
 		{
-			if (!g_shards[i].shard)
-				continue;
+			if (g_shards[i].shard)
+			{
+				tbuf_printf (_out, "    - shard: %"PRIu16 CRLF, i);
+				rcvr_route_info (_out, &g_shards[i], "      ", ": ", CRLF);
 
-			tbuf_printf (_out, "    - shard: %"PRIu16 CRLF, i);
-			rcvr_route_info (_out, i, "      ", ": ", CRLF);
-
-			if ([g_shards[i].shard executor])
-				[[g_shards[i].shard executor] info:_out pfx:"      " dlm:": " sfx:CRLF];
+				[g_shards[i].shard info:_out pfx:"      " dlm:": " sfx:CRLF];
+				if ([g_shards[i].shard executor])
+					[[g_shards[i].shard executor] info:_out pfx:"      " dlm:": " sfx:CRLF];
+			}
 		}
 	}
 
@@ -899,22 +896,6 @@ rcvr_notify_force ()
 	//
 	if (mbox_count (&g_notify_mbox) == 0)
 		mbox_put (&g_notify_mbox, &dummy_msg, link);
-}
-
-void
-rcvr_run_crc_write_force ()
-{
-	//
-	// Сообщение - "заглушка". Нужно только для того, чтобы использовать
-	// мультибокс в качестве сигнального объекта
-	//
-	static struct msg_void_ptr dummy_msg;
-
-	//
-	// Запускаем сброс накопленных контрольных сумм по шардам
-	//
-	if (mbox_count (&g_run_crc_mbox) == 0)
-		mbox_put (&g_run_crc_mbox, &dummy_msg, link);
 }
 
 /**
@@ -2089,17 +2070,17 @@ rcvr_services (struct iproto_service* _s)
  * сбросе снапшота с использованием сигнала или интерфейса администратора.
  */
 static void
-rcvr_nop_hb_writer (va_list _ap)
+rcvr_nop_hb_writer (va_list UNP (_ap))
 {
-	//
-	// Период проверки потока данных и генерации команд NOP
-	//
-	ev_tstamp delay = va_arg (_ap, ev_tstamp);
-
 	//
 	// @a lsn журнала на момент запуска нити
 	//
 	u64 lsn = rcvr_lsn ();
+
+	//
+	// Время создания NOP-записи при отсутствии активности шарда
+	//
+	ev_tstamp deadline = ev_now () + cfg.nop_hb_delay;
 
 	//
 	// Инициализируем значения @a scn шардов на момент запуска нити
@@ -2117,7 +2098,7 @@ rcvr_nop_hb_writer (va_list _ap)
 		//
 		// Ждём заданное время
 		//
-		if (!fiber_sleep (delay))
+		if (!fiber_sleep (cfg.nop_submit_delay))
 			break;
 
 		//
@@ -2132,24 +2113,30 @@ rcvr_nop_hb_writer (va_list _ap)
 			if (shard && [shard executor] && ([[shard executor] state] == SHARD_STATE_VALID_D))
 			{
 				//
-				// Если @a scn шарда на лидере не изменился за заданное время, то пишем
-				// в журнал "пустую" команду. Это решает вопрос подтягивания @a scn шарда
-				// чтобы он не сильно отставал от других шардов, и потверждения доступности
-				// лидера
+				// nop генерируются только на лидере
 				//
-				// В случае невозможности сохранить команду в шарде здесь просто не будут
-				// выполнены никакие изменения, попробуем позже
-				//
-				if ((scns[i] == [shard scn]) && ([shard role] == SHARD_ROLE_LEADER))
+				if (([shard role] == SHARD_ROLE_LEADER))
 				{
-					if ([shard submit:nop|TAG_WLOG len:sizeof (NO_DATA) data:&NO_DATA] == 0)
-						say_error ("%s: can't submit nop to shard:%"PRIu16, __func__, i);
+					//
+					// Если шард на лидере требует генерации nop для согласования его
+					// состояния с состояниями фолловеров или истёк период генерации
+					// nop, подтверждающего доступность лидера при неактивности шарда,
+					// то генерируем nop и перевычисляем срок генерации следующего nop
+					//
+					if (([shard availability] == SHARD_AVAILABILITY_NO) || ((scns[i] == [shard scn]) && (deadline < ev_now ())))
+					{
+						if ([shard submit:nop|TAG_WLOG len:sizeof (NO_DATA) data:&NO_DATA] == 0)
+							say_error ("%s: can't submit nop to shard:%"PRIu16, __func__, i);
+
+						//
+						// Время следующей генерации nop|TAG_WLOG
+						//
+						deadline = ev_now () + cfg.nop_hb_delay;
+					}
 				}
 
 				//
-				// Обновляем @a scn (поскольку NOP тоже может поменять @a scn шарда, то
-				// нельзя до предыдущей проверки сохранить @a scn и затем использовать
-				// его здесь)
+				// Обновляем последний @a scn шарда
 				//
 				scns[i] = [shard scn];
 			}
@@ -2164,7 +2151,7 @@ rcvr_nop_hb_writer (va_list _ap)
 		// на данном инстансе в случае закрытия предыдущего файла журнала при разрыве
 		// журнала
 		//
-		if (lsn == rcvr_lsn ())
+		if ((lsn == rcvr_lsn ()) && (deadline < ev_now ()))
 		{
 			struct row_v14 row;
 			memset (&row, 0, sizeof (row));
@@ -2183,63 +2170,17 @@ rcvr_nop_hb_writer (va_list _ap)
 			//
 			if (!reply || (reply->row_count != 1))
 				say_error ("%s: can't save nop to wlog", __func__);
+
+			//
+			// Время следующей генерации nop|TAG_WLOG
+			//
+			deadline = ev_now () + cfg.nop_hb_delay;
 		}
 
 		//
 		// В любом случае запоминаем новое значение @a lsn
 		//
 		lsn = rcvr_lsn ();
-	}
-}
-
-/**
- * @brief Поток, выполняющий сброс по сигналу накопленных в run_crc_log
- *        контрольных сумм шардов в журнал
- */
-static void
-rcvr_run_crc_writer (va_list _ap)
-{
-	ev_tstamp submit_tstamp = ev_now ();
-	ev_tstamp delay = va_arg (_ap, ev_tstamp);
-
-	for (;;)
-	{
-		//
-		// Ждём, когда для какого-нибудь из шардов, для которых мастером является
-		// данный инстанс, не будет запрошен сброс в журнал накопленной контрольной
-		// суммы
-		//
-		mbox_wait (&g_run_crc_mbox);
-		mbox_clear (&g_run_crc_mbox);
-
-		//
-		// Контрольная сумма сбрасывается не чаще заданного в конфигурации
-		// периода времени
-		//
-		if ((ev_now () - submit_tstamp) < delay)
-			continue;
-
-		//
-		// Сбрасываем контрольные суммы для всех шардов, для которых
-		// данный инстанс является лидером
-		//
-		for (u16 i = 0; i < MAX_SHARDS; ++i)
-		{
-			//
-			// Если шард существует, находится в полностью рабочем состоянии и является
-			// лидером шарда, то сохраняем текущую накопленную контрольную сумму записей
-			// журнала в самом журнале
-			//
-			id<Shard> shard = g_shards[i].shard;
-			if (shard && ([shard role] == SHARD_ROLE_LEADER) && [shard executor] && ([[shard executor] state] == SHARD_STATE_VALID_D))
-				[shard submit_run_crc];
-		}
-
-		//
-		// Запоминаем новое время сброса контрольных сумм
-		//
-		submit_tstamp = ev_now ();
-		fiber_gc ();
 	}
 }
 
@@ -2676,14 +2617,7 @@ rcvr_run_final (va_list _ap)
 			// связь с данным инстансом для тех шардов, лидером которых он
 			// является
 			//
-			fiber_create ("rcvr/nop_hb", rcvr_nop_hb_writer, cfg.nop_hb_delay);
-
-			//
-			// Если задан режим сверки контрольных сумм, то запускаем нить
-			// сброса накопленных контрольных сумм для лидеров шардов в журнал
-			//
-			if (cfg.run_crc_delay > 0)
-				fiber_create ("rcvr/run_crc", rcvr_run_crc_writer, cfg.run_crc_delay);
+			fiber_create ("rcvr/nop_hb", rcvr_nop_hb_writer);
 		}
 
 		//
@@ -2832,14 +2766,13 @@ rcvr_run (void (*_finalize)(struct iproto_service*, struct iproto_service*, void
 	// Предупреждаем об отключении сброса накопленных контрольных сумм
 	// в журнал
 	//
-	if (cfg.run_crc_delay <= 0)
+	if ((cfg.run_crc_delay <= 0) || (cfg.run_crc_count <= 0))
 		say_warn ("run_crc is disabled! Check what do you mean. Use cfg.ignore_run_crc "
 				  "if you don't want to check run_crc");
 
 	//
 	// Инициализируем глобальные переменные
 	//
-	mbox_init (&g_run_crc_mbox);
 	mbox_init (&g_notify_mbox);
 	ev_init (&g_snapshot_timer, (void*)rcvr_pending_snapshot_run);
 
