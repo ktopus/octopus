@@ -5250,12 +5250,18 @@ availability
 
 		//
 		// Если все записи лидера успешно распространены на большинство фолловеров
-		// и последней записью лидера является nop|TAG_WLOG, то состояние большинства
-		// фолловеров полностью соответствует состоянию лидера, иначе состояние
+		// и последней записью лидера является nop|TAG_WLOG такое, что его @a scn
+		// на единицу меньше его же @a ssn, то состояние кворума фолловеров
+		// полностью соответствует состоянию лидера, иначе состояние кворума
 		// фолловеров гарантировано отстаёт от состояния лидера
 		//
-		if ((m_commited->ssn == last_le->ssn) && ((last_le->scn + 1) == last_le->ssn))
-			return (last_le->tag == (nop|TAG_WLOG)) ? SHARD_AVAILABILITY_YES : SHARD_AVAILABILITY_NO;
+		if (m_commited->ssn == last_le->ssn)
+		{
+			if ((last_le->tag == (nop|TAG_WLOG)) && ((last_le->scn + 1) == last_le->ssn))
+				return SHARD_AVAILABILITY_YES;
+
+			return SHARD_AVAILABILITY_NO;
+		}
 
 		//
 		// Если неуспешных сабмитов нет, но ещё не все сабмиты завершились, то мы
