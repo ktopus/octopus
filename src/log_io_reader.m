@@ -2341,234 +2341,217 @@ recv:(ev_tstamp)_timeout
 fetch
 {
 	struct row_v14* row = NULL;
-	while (!row && (reader_state (self) == 0))
+
+	@try
 	{
-		switch (m_version)
+		while (!row && (reader_state (self) == 0))
 		{
-			case 14:
+			switch (m_version)
 			{
-				//
-				// Если полный ответ ещё не загружен в буфер переходим к ожиданию
-				// дополнительных данных
-				//
-				if (!contains_full_reply (&m_rbuf))
-					return NULL;
-
-				//
-				// Проверяем IProto-заголовок
-				//
-				struct iproto_retcode* reply = read_bytes (&m_rbuf, sizeof (struct iproto_retcode));
-				if (reply->ret_code != ERR_CODE_OK)
+				case 14:
 				{
-					say_error ("%s: error from remote [%"PRIu32":%s] %s", __func__,
-							   reply->ret_code, errcode_desc (reply->ret_code), (const char*)reply->data);
-					reader_state_add (self, XLOG_READER_STATE_FAIL);
+					//
+					// Если полный ответ ещё не загружен в буфер переходим к ожиданию
+					// дополнительных данных
+					//
+					if (!contains_full_reply (&m_rbuf))
+						return NULL;
+
+					//
+					// Проверяем IProto-заголовок
+					//
+					struct iproto_retcode* reply = read_bytes (&m_rbuf, sizeof (struct iproto_retcode));
+					if (reply->ret_code != ERR_CODE_OK)
+						iproto_raise (reply->ret_code, (const char*)reply->data);
+
+					//
+					// Проверяем корректность ответа
+					//
+					if ((reply->msg_code != MSG_REPLICA) || (reply->sync != 0))
+						iproto_raise_fmt (ERR_CODE_UNKNOWN_ERROR, "wrong reply, msg_code:%"PRIu16" or sync:%"PRIu32,
+										  reply->msg_code, reply->sync);
+
+					//
+					// Проверяем, что пришла запись
+					//
+					if (!contains_full_row_v14 (reply))
+						iproto_raise_fmt (ERR_CODE_UNKNOWN_ERROR, "wrong reply size %"PRIu32, reply->data_len);
+
+					//
+					// Считаем CRC32 заголовка записи
+					//
+					u32 head_crc = crc32c (0, m_rbuf.ptr + sizeof (u32), sizeof (struct row_v14) - sizeof (u32));
+					//
+					// ... и проверяем корректность заголовка
+					//
+					if (_row_v14 (&m_rbuf)->head_crc != head_crc)
+						iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "header crc32c mismatch");
+
+					//
+					// Считаем CRC32 данных записи
+					//
+					u32 data_crc = crc32c (0, _row_v14 (&m_rbuf)->data, _row_v14 (&m_rbuf)->len);
+					//
+					// ... и проверяем корректность данных
+					//
+					if (_row_v14 (&m_rbuf)->data_crc != data_crc)
+						iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "data crc32c mismatch");
+
+					//
+					// Читаем запись из буфера
+					//
+					row = read_bytes (&m_rbuf, sizeof (struct row_v14) + _row_v14 (&m_rbuf)->len);
 					break;
 				}
 
-				//
-				// Проверяем корректность ответа
-				//
-				if ((reply->msg_code != MSG_REPLICA) || (reply->sync != 0))
+				case 12:
 				{
-					say_error ("%s: wrong reply, msg_code:%"PRIu16" or sync:%"PRIu32, __func__,
-							   reply->msg_code, reply->sync);
-					reader_state_add (self, XLOG_READER_STATE_FAIL);
+					//
+					// Если полная запись ещё не загружена в буфер, то переходим к ожиданию
+					// дополнительных данных
+					//
+					if (!contains_full_row_v12 (&m_rbuf))
+						return NULL;
+
+					//
+					// Считаем CRC32 заголовка
+					//
+					u32 head_crc = crc32c (0, m_rbuf.ptr + sizeof (u32), sizeof (struct row_v12) - sizeof (u32));
+					//
+					// ... и проверяем корректность заголовка
+					//
+					if (_row_v12 (&m_rbuf)->header_crc32c != head_crc)
+						iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "header crc32c mismatch");
+
+					//
+					// Считаем CRC32 данных записи
+					//
+					u32 data_crc = crc32c (0, _row_v12 (&m_rbuf)->data, _row_v12 (&m_rbuf)->len);
+					//
+					// ... и проверяем корректность данных
+					//
+					if (_row_v12 (&m_rbuf)->data_crc32c != data_crc)
+						iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "data crc32c mismatch");
+
+					//
+					// Если это известная служебная запись от feeder'а инстанса
+					//
+					if ((_row_v12 (&m_rbuf)->tag == (nop|TAG_SYS)) || (_row_v12 (&m_rbuf)->tag == (wlog_cut|TAG_SYS)))
+					{
+						//
+						// Выбрасываем запись из буфера
+						//
+						(void)read_bytes (&m_rbuf, sizeof (struct row_v12) + _row_v12 (&m_rbuf)->len);
+
+						//
+						// Генерируем аналогичную. Здесь нельзя вернуть NULL, так как
+						// в буфере ещё могут оставаться необработанные записи и возврат
+						// NULL переведёт загрузчик в режим ожидания новых записей без
+						// обработки ранее полученных до конца
+						//
+						row = control_row (SHARD_ID_UNDEFINED, _row_v12 (&m_rbuf)->tag, 0, NULL, fiber->pool);
+						break;
+					}
+
+					//
+					// Если была запрошена загрузка начиная со снапшота, то как
+					// минимум первая запись должна быть из снапшота (snap_initial)
+					//
+					if (reader_tag (self) == TAG_INVALID)
+						row = convert_row_v12_to_v14 (&m_rbuf, TAG_SNAP);
+					//
+					// Если предыдущей записью была snap_final, то это должна быть
+					// запись из журнала
+					//
+					else if (reader_tag (self) == (snap_final|TAG_SNAP))
+						row = convert_row_v12_to_v14 (&m_rbuf, TAG_WLOG);
+					//
+					// В остальных случаях если предудущей записью была запись из снапшота,
+					// то и это должна быть запись из снапшота, а если из журнала - то и
+					// эта из журнала
+					//
+					else
+						row = convert_row_v12_to_v14 (&m_rbuf, reader_tag (self)&TAG_TYPE_MASK);
+
+					//
+					// Коррекция @a ssn для записей снапшота
+					//
+					// Даже в случае фильтрации по шарду будет работать корректно так, как будто
+					// в снапшоте сохранён только один шард
+					//
+					// FIXME: однако при обрыве связь восстановлению уже не подлежит, её надо
+					//        начинать заново с повторной загрузкой данных. Это особенность
+					//        12-ой версии и тут никуда не денешься
+					//
+					if ((row->tag&TAG_TYPE_MASK) == TAG_SNAP)
+						row->ssn = reader_ssn (self) + 1;
+
 					break;
 				}
 
-				//
-				// Проверяем, что пришла запись
-				//
-				if (!contains_full_row_v14 (reply))
+				case 0:
 				{
-					say_error ("%s: wrong reply size %"PRIu32, __func__, reply->data_len);
-					reader_state_add (self, XLOG_READER_STATE_FAIL);
+					//
+					// Если полный ответ ещё не загружен в буфер переходим к ожиданию
+					// дополнительных данных
+					//
+					if (!contains_full_reply (&m_rbuf))
+						return NULL;
+
+					//
+					// Проверяем IProto-заголовок ответа
+					//
+					struct iproto_retcode* reply = read_bytes (&m_rbuf, sizeof (struct iproto_retcode));
+					if (reply->ret_code != ERR_CODE_OK)
+						iproto_raise (reply->ret_code, (const char*)reply->data);
+
+					//
+					// Проверяем корректность ответа
+					//
+					if ((reply->msg_code != MSG_REPLICA) || (reply->sync != 0))
+						iproto_raise_fmt (ERR_CODE_UNKNOWN_ERROR, "wrong reply, msg_code:%"PRIu16" or sync:%"PRIu32,
+										  reply->msg_code, reply->sync);
+
+					//
+					// Если это не версия инстанса
+					//
+					if (reply->data_len != (sizeof (*reply) - sizeof (struct iproto) + sizeof (u32)))
+						iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "wrong reply size %"PRIu32, reply->data_len);
+
+					//
+					// Читаем версию инстанса. Если нам версия неизвестна, то эта
+					// ошибка будет обнаружена и обработана на следующей итерации
+					//
+					m_version = read_u32 (&m_rbuf);
 					break;
 				}
 
-				//
-				// Считаем CRC32 заголовка записи
-				//
-				u32 head_crc = crc32c (0, m_rbuf.ptr + sizeof (u32), sizeof (struct row_v14) - sizeof (u32));
-				//
-				// ... и проверяем корректность заголовка
-				//
-				if (_row_v14 (&m_rbuf)->head_crc != head_crc)
-				{
-					say_error ("header crc32c mismatch");
-					reader_state_add (self, XLOG_READER_STATE_FAIL);
+				default:
+					iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "unsupported remote version of feeder:%"PRIu32, m_version);
 					break;
-				}
-
-				//
-				// Считаем CRC32 данных записи
-				//
-				u32 data_crc = crc32c (0, _row_v14 (&m_rbuf)->data, _row_v14 (&m_rbuf)->len);
-				//
-				// ... и проверяем корректность данных
-				//
-				if (_row_v14 (&m_rbuf)->data_crc != data_crc)
-				{
-					say_error ("data crc32c mismatch");
-					reader_state_add (self, XLOG_READER_STATE_FAIL);
-					break;
-				}
-
-				//
-				// Читаем запись из буфера
-				//
-				row = read_bytes (&m_rbuf, sizeof (struct row_v14) + _row_v14 (&m_rbuf)->len);
-				break;
 			}
-
-			case 12:
-			{
-				//
-				// Если полная запись ещё не загружена в буфер, то переходим к ожиданию
-				// дополнительных данных
-				//
-				if (!contains_full_row_v12 (&m_rbuf))
-					return NULL;
-
-				//
-				// Считаем CRC32 заголовка
-				//
-				u32 head_crc = crc32c (0, m_rbuf.ptr + sizeof (u32), sizeof (struct row_v12) - sizeof (u32));
-				//
-				// ... и проверяем корректность заголовка
-				//
-				if (_row_v12 (&m_rbuf)->header_crc32c != head_crc)
-				{
-					say_error ("header crc32c mismatch");
-					reader_state_add (self, XLOG_READER_STATE_FAIL);
-					break;
-				}
-
-				//
-				// Считаем CRC32 данных записи
-				//
-				u32 data_crc = crc32c (0, _row_v12 (&m_rbuf)->data, _row_v12 (&m_rbuf)->len);
-				//
-				// ... и проверяем корректность данных
-				//
-				if (_row_v12 (&m_rbuf)->data_crc32c != data_crc)
-				{
-					say_error ("data crc32c mismatch");
-					reader_state_add (self, XLOG_READER_STATE_FAIL);
-					break;
-				}
-
-				//
-				// Если это известная служебная запись от feeder'а инстанса
-				//
-				if ((_row_v12 (&m_rbuf)->tag == (nop|TAG_SYS)) || (_row_v12 (&m_rbuf)->tag == (wlog_cut|TAG_SYS)))
-				{
-					//
-					// Выбрасываем запись из буфера
-					//
-					(void)read_bytes (&m_rbuf, sizeof (struct row_v12) + _row_v12 (&m_rbuf)->len);
-
-					//
-					// Генерируем аналогичную. Здесь нельзя вернуть NULL, так как
-					// в буфере ещё могут оставаться необработанные записи и возврат
-					// NULL переведёт загрузчик в режим ожидания новых записей без
-					// обработки ранее полученных до конца
-					//
-					row = control_row (SHARD_ID_UNDEFINED, _row_v12 (&m_rbuf)->tag, 0, NULL, fiber->pool);
-					break;
-				}
-
-				//
-				// Если была запрошена загрузка начиная со снапшота, то как
-				// минимум первая запись должна быть из снапшота (snap_initial)
-				//
-				if (reader_tag (self) == TAG_INVALID)
-					row = convert_row_v12_to_v14 (&m_rbuf, TAG_SNAP);
-				//
-				// Если предыдущей записью была snap_final, то это должна быть
-				// запись из журнала
-				//
-				else if (reader_tag (self) == (snap_final|TAG_SNAP))
-					row = convert_row_v12_to_v14 (&m_rbuf, TAG_WLOG);
-				//
-				// В остальных случаях если предудущей записью была запись из снапшота,
-				// то и это должна быть запись из снапшота, а если из журнала - то и
-				// эта из журнала
-				//
-				else
-					row = convert_row_v12_to_v14 (&m_rbuf, reader_tag (self)&TAG_TYPE_MASK);
-
-				//
-				// Коррекция @a ssn для записей снапшота
-				//
-				// Даже в случае фильтрации по шарду будет работать корректно так, как будто
-				// в снапшоте сохранён только один шард
-				//
-				// FIXME: однако при обрыве связь восстановлению уже не подлежит, её надо
-				//        начинать заново с повторной загрузкой данных. Это особенность
-				//        12-ой версии и тут никуда не денешься
-				//
-				if ((row->tag&TAG_TYPE_MASK) == TAG_SNAP)
-					row->ssn = reader_ssn (self) + 1;
-
-				break;
-			}
-
-			case 0:
-			{
-				//
-				// Если полный ответ ещё не загружен в буфер переходим к ожиданию
-				// дополнительных данных
-				//
-				if (!contains_full_reply (&m_rbuf))
-					return NULL;
-
-				//
-				// Проверяем IProto-заголовок ответа
-				//
-				struct iproto_retcode* reply = read_bytes (&m_rbuf, sizeof (struct iproto_retcode));
-				if (reply->ret_code != ERR_CODE_OK)
-				{
-					say_error ("%s: error from remote %s", __func__, (const char*)reply->data);
-					reader_state_add (self, XLOG_READER_STATE_FAIL);
-					break;
-				}
-
-				//
-				// Проверяем корректность ответа
-				//
-				if ((reply->msg_code != MSG_REPLICA) || (reply->sync != 0))
-				{
-					say_error ("%s: wrong reply, msg_code:%"PRIu16" or sync:%"PRIu32, __func__,
-							   reply->msg_code, reply->sync);
-					reader_state_add (self, XLOG_READER_STATE_FAIL);
-					break;
-				}
-
-				//
-				// Если это не версия инстанса
-				//
-				if (reply->data_len != (sizeof (*reply) - sizeof (struct iproto) + sizeof (u32)))
-				{
-					say_error ("%s: wrong reply size %"PRIu32, __func__, reply->data_len);
-					reader_state_add (self, XLOG_READER_STATE_FAIL);
-					break;
-				}
-
-				//
-				// Читаем версию инстанса. Если нам версия неизвестна, то эта
-				// ошибка будет обнаружена и обработана на следующей итерации
-				//
-				m_version = read_u32 (&m_rbuf);
-				break;
-			}
-
-			default:
-				say_error ("%s: unsupported remote version of feeder:%"PRIu32, __func__, m_version);
-				reader_state_add (self, XLOG_READER_STATE_FAIL);
-				break;
 		}
+	}
+	@catch (IProtoError* e)
+	{
+		say_error ("%s[%"PRIu16":%s]: %s", __func__, e->code, errcode_desc (e->code), e->reason);
+		[e release];
+
+		reader_state_add (self, XLOG_READER_STATE_FAIL);
+	}
+	@catch (Error* e)
+	{
+		say_error ("%s:%s", __func__, e->reason);
+		[e release];
+
+		reader_state_add (self, XLOG_READER_STATE_FAIL);
+	}
+	@catch (id e)
+	{
+		say_error ("%s:%s", __func__, "unknown error");
+		[e free];
+
+		reader_state_add (self, XLOG_READER_STATE_FAIL);
 	}
 
 	if (row)
