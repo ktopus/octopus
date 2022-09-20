@@ -8,8 +8,6 @@
  */
 #include <config.h>
 
-#include <salloc.h>
-
 #include <iproto.h>
 #include <fiber.h>
 #include <index.h>
@@ -1863,9 +1861,6 @@ memcached_stats_do (u16 _sid, struct netmsg_head* _wbuf)
 	//
 	Memcached* self = memcached_getSelfByID (_sid, false);
 
-	u64 bytes_used, items;
-	slab_total_stat (&bytes_used, &items);
-
 	struct tbuf out = TBUF (NULL, 0, fiber->pool);
 	tbuf_printf (&out, "STAT config %s"CRLF, cfgFileName ());
 	tbuf_printf (&out, "STAT pid %"PRIu32 CRLF, (u32)getpid ());
@@ -1874,7 +1869,7 @@ memcached_stats_do (u16 _sid, struct netmsg_head* _wbuf)
 	tbuf_printf (&out, "STAT pointer_size %zu"CRLF, sizeof (void*)*8/*bits*/);
 	tbuf_printf (&out, "STAT threads 1"CRLF);
 	[self info:&out pfx:"STAT " dlm:" " sfx:CRLF];
-	tbuf_printf (&out, "%s", g_END);
+	tbuf_append_lit (&out, g_END);
 
 	net_add_iov (_wbuf, out.ptr, tbuf_len (&out));
 }
