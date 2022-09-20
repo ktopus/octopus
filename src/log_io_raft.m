@@ -5650,10 +5650,11 @@ info:(struct tbuf*)_out pfx:(const char*)_pfx dlm:(const char*)_dlm sfx:(const c
 {
 	assert (_out && _pfx && _dlm && _sfx);
 
-	u64 commit_ssn = 0;
-	u16 commit_tag = 0;
-	u64 last_ssn   = 0;
-	u16 last_tag   = 0;
+	u64 commit_ssn    = 0;
+	u16 commit_tag    = 0;
+	u64 last_ssn      = 0;
+	u16 last_tag      = 0;
+	ev_tstamp last_ts = 0;
 	if (!TAILQ_EMPTY (&m_log))
 	{
 		//
@@ -5675,6 +5676,7 @@ info:(struct tbuf*)_out pfx:(const char*)_pfx dlm:(const char*)_dlm sfx:(const c
 		assert (le);
 		last_ssn = le->ssn;
 		last_tag = le->tag;
+		last_ts  = le->tm;
 	}
 
 	//
@@ -5699,6 +5701,7 @@ info:(struct tbuf*)_out pfx:(const char*)_pfx dlm:(const char*)_dlm sfx:(const c
 	//
 	tbuf_printf (_out, "%scommit_lag%s%.3f%s", _pfx, _dlm, m_commit_lag, _sfx);
 	tbuf_printf (_out, "%scommit_ts%s%.3f%s", _pfx, _dlm, m_commit_ts, _sfx);
+	tbuf_printf (_out, "%slast_ts%s%.3f%s", _pfx, _dlm, last_ts, _sfx);
 
 	//
 	// Вывод информации о текущем соединении, статусе чтения и состоянии сверки
