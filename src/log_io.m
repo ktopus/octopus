@@ -1422,6 +1422,7 @@ read_log (const char* _filename)
 		return -1;
 	}
 
+	xlog_free (log);
 	return 0;
 }
 
