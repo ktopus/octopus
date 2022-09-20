@@ -459,12 +459,12 @@ raft_msg_reply_get (struct iproto* _msg)
 		return NULL;
 
 	//
-	// Проверяем размер данных
+	// Проверяем размер ответа
 	//
-	if (_msg->data_len != (sizeof (struct raft_msg_reply) - sizeof (struct iproto)))
+	if (_msg->data_len < (sizeof (struct iproto_retcode) - sizeof (struct iproto)))
 	{
-		say_error ("%s: got reply with wrong size %"PRIu32" instead %"PRIu64, __func__, _msg->data_len,
-				   (sizeof (struct raft_msg_reply) - sizeof (struct iproto)));
+		say_error ("%s: got reply with wrong size %"PRIu32" but must be greater or equal to %"PRIu32, __func__, _msg->data_len,
+				   (u32)(sizeof (struct iproto_retcode) - sizeof (struct iproto)));
 		return NULL;
 	}
 
@@ -482,6 +482,16 @@ raft_msg_reply_get (struct iproto* _msg)
 	{
 		say_warn ("%s: error reply from peer[0x%x %s] %.*s", __func__, msg->ret_code,
 				  errcode_desc (msg->ret_code), msg->data_len - (u32)sizeof (u32), msg->data);
+		return NULL;
+	}
+
+	//
+	// Проверяем размер ответа
+	//
+	if (_msg->data_len != (sizeof (struct raft_msg_reply) - sizeof (struct iproto)))
+	{
+		say_error ("%s: got reply with wrong size %"PRIu32" instead %"PRIu32, __func__, _msg->data_len,
+				   (u32)(sizeof (struct raft_msg_reply) - sizeof (struct iproto)));
 		return NULL;
 	}
 
@@ -3644,7 +3654,7 @@ raft_run_crc_submit (va_list _ap)
 	// Контрольная сумма сбрасывается не чаще заданного в конфигурации
 	// периода времени и заданного количества записей
 	//
-	if (cfg.run_crc_delay < (ev_now () - self->m_run_crc_submit_ts) && (cfg.run_crc_count < self->m_submit_count))
+	if (cfg.run_crc_delay <= (ev_now () - self->m_run_crc_submit_ts))
 	{
 		//
 		// Буфер для создания записи о конрольной сумме в журнале
