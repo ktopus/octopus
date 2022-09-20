@@ -3644,7 +3644,7 @@ raft_run_crc_submit (va_list _ap)
 	// Контрольная сумма сбрасывается не чаще заданного в конфигурации
 	// периода времени и заданного количества записей
 	//
-	if (cfg.run_crc_delay < (ev_now () - self->m_run_crc_submit_ts) && (cfg.run_crc_count < self->m_run_crc_submit_count))
+	if (cfg.run_crc_delay < (ev_now () - self->m_run_crc_submit_ts) && (cfg.run_crc_count < self->m_submit_count))
 	{
 		//
 		// Буфер для создания записи о конрольной сумме в журнале
@@ -4474,7 +4474,7 @@ init_with_id:(u16)_id
 	m_run_crc = 0;
 	memset (&m_run_crc_log, 0, sizeof (m_run_crc_log));
 	m_run_crc_submit_ts = 0;
-	m_run_crc_submit_count = 0;
+	m_submit_count = 0;
 
 	//
 	// Инициализируем наш текущий выбор в неопределённое значение
@@ -5363,10 +5363,10 @@ submit:(u16)_tag len:(u32)_len data:(const void*)_data
 		raft_run_crc_update (self, le->ssn, _len, _data);
 		if ((cfg.run_crc_count > 0) && (cfg.run_crc_delay > 0))
 		{
-			if (++m_run_crc_submit_count%cfg.run_crc_count == 0)
+			if (++m_submit_count%cfg.run_crc_count == 0)
 			{
 				fiber_create ("raft/run_crc_submit", raft_run_crc_submit, self, le->ssn, m_run_crc, (u32)0);
-				m_run_crc_submit_count = 0;
+				m_submit_count = 0;
 			}
 		}
 
