@@ -301,8 +301,9 @@ fiber_loop (void* UNP(data))
 	}
 }
 
-
-/* fiber never dies, just become zombie */
+//
+// Нить никогда не удаляется, только переводится в режим zombie
+//
 struct Fiber*
 fiber_create (const char* _name, void (*_f)(va_list va), ...)
 {
