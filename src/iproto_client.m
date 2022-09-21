@@ -624,6 +624,11 @@ iproto_remote_add_peer (struct iproto_egress* _peer, const struct sockaddr_in* _
 
 	ts->flags |= TAC_RECONNECT;
 	SLIST_INSERT_HEAD (&g_iproto_tac_list, ts, link);
+
+	//
+	// Пинаем нить установки соединения, чтобы она как можно скорее начала
+	// обработку нового соединения
+	//
 	fiber_wake (g_rendevouz_fiber, NULL);
 
 	return _peer;

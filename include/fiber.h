@@ -102,8 +102,8 @@ SLIST_HEAD(SFiber, Fiber);
 
 extern struct SFiber fibers, zombie_fibers;
 
-void fiber_init(const char *sched_name);
-struct Fiber *fiber_create(const char *name, void (*f)(va_list va), ...);
+void fiber_init (const char *sched_name);
+struct Fiber *fiber_create (const char *_name, void (*_f)(va_list va), ...);
 void fiber_destroy_all();
 int wait_for_child(pid_t pid);
 

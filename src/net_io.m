@@ -860,46 +860,103 @@ abort_tcp_async_connect(struct tac_state *s)
 }
 
 void
-rendevouz(va_list ap)
+rendevouz (va_list ap)
 {
-	struct sockaddr_in 	*self_addr = va_arg(ap, struct sockaddr_in *);
-	struct tac_list 	*list = va_arg(ap, struct tac_list *);
-	struct tac_state 	*ts, *tmp;
-	ev_watcher		*w = NULL;
-	ev_timer		timer = { .coro=1 };
+	struct sockaddr_in* self_addr = va_arg (ap, struct sockaddr_in*);
+	struct tac_list*    list      = va_arg (ap, struct tac_list*);
 
-	ev_timer_init(&timer, (void *)fiber, 0, 0.1);
-	ev_timer_start(&timer);
-loop:
-	w = yield();
+	//
+	// Таймер принудительного обхода списка на предмет новых соединений
+	//
+	ev_timer timer = { .coro = 1 };
+	ev_timer_init (&timer, (void*)fiber, 0, 0.1);
+	ev_timer_start (&timer);
 
-	SLIST_FOREACH_SAFE(ts, list, link, tmp) {
-		if (ts->io->fd >= 0 || ev_now() - ts->error_tstamp < 0.1)
-			continue;
-		int r = tcp_async_connect(ts, w, self_addr, 5);
-		switch (r) {
-		case tac_wait:
-		case tac_alien_event:
-			continue;
-		case tac_error:
-			if (!ts->error_printed)
-				say_syserror("connect to %s failed", net_sin_name(&ts->daddr));
-			ts->error_printed = true;
-			break;
-		default:
-			assert(ts->io->fd < 0);
-			say_info("connect(%i) to %s", r, net_sin_name(&ts->daddr));
-			netmsg_io_setfd(ts->io, r);
-			ev_io_start(&ts->io->in);
-			if (ts->io->wbuf.bytes > 0)
-				ev_io_start(&ts->io->out);
-			ts->error_printed = false;
-			break;
+	//
+	// Начинаем цикл обслуживания соединений
+	//
+	for (;;)
+	{
+		//
+		// Явное прерывание этой нити не предусмотрено, она запускается при создании
+		// первого соединения и работает всегда. NULL используется для того, чтобы
+		// явно пнуть данную нить при создании нового соединения, чтобы она начала
+		// его обработку как можно быстрее
+		//
+		ev_watcher* w = yield ();
+
+		//
+		// Проходим по всему списку соединений
+		//
+		struct tac_state *ts;
+		struct tac_state *tmp;
+		SLIST_FOREACH_SAFE (ts, list, link, tmp)
+		{
+			//
+			// Если соединение уже установлено или с предыдущей ошибки прошло
+			// слишком мало времени, то ничего не делаем
+			//
+			if ((ts->io->fd >= 0) || ((ev_now () - ts->error_tstamp) < 0.1))
+				continue;
+
+			//
+			// Выполняем очередную итерацию для соединения из списка
+			//
+			int r = tcp_async_connect (ts, w, self_addr, 5);
+			switch (r)
+			{
+				//
+				// Если соединение пока не установлено или полученное от yield событие
+				// вообще не относится к данному соединению, то продолжаем проход по
+				// списку
+				//
+				case tac_wait:
+				case tac_alien_event:
+					continue;
+
+				//
+				// Ошибка соединения, выводим сообщение только один раз иначе можем
+				// получить длинную простыню дубликатов сообщений в лог
+				//
+				// FIXME: может переделать на счётчик и выводит сообщение каждые N
+				//        итераций
+				//
+				case tac_error:
+					if (!ts->error_printed)
+						say_syserror ("connect to %s failed", net_sin_name(&ts->daddr));
+					ts->error_printed = true;
+					break;
+
+				//
+				// Соединение установлено, запускаем его в работу
+				//
+				// FIXME: Для особого случая, когда клиент и сервер должны быть запущены на
+				//        одной и той же машине, но при этом сервер не запущен то при случайном
+				//        выборе исходящего порта клиента он может попасть на порт сервера и
+				//        Linux (Ubuntu/22.04) соединит его сам с собой и сообщения по этому
+				//        соединению будут восприниматься как ответы. Отслеживать данную
+				//        проблему слишком сложно для такого специального случая
+				//
+				default:
+					assert (ts->io->fd < 0);
+					say_info ("connect(%i) to %s", r, net_sin_name (&ts->daddr));
+					netmsg_io_setfd (ts->io, r);
+					ev_io_start (&ts->io->in);
+					if (ts->io->wbuf.bytes > 0)
+						ev_io_start (&ts->io->out);
+					ts->error_printed = false;
+					break;
+			}
+
+			[ts->io tac_event:r];
 		}
-		[ts->io tac_event:r];
 	}
 
-	goto loop;
+	//
+	// Никогда не сработает, но для чистоты кода оставим. Может что-то в будущем
+	// изменится, чтобы не забыть
+	//
+	ev_timer_stop (&timer);
 }
 
 int

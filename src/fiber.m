@@ -69,7 +69,7 @@ __thread int coro_switch_cnt;
 struct Fiber *fiber = nil;
 int coro_switch_cnt;
 #endif
-static uint32_t last_used_fid;
+static uint32_t g_last_used_fid = 100;
 
 static ev_prepare wake_prep;
 static ev_check wake_check;
@@ -267,61 +267,86 @@ fiber_zombificate(struct Fiber *f)
 }
 
 static void
-fiber_loop(void *data __attribute__((unused)))
+fiber_loop (void* UNP(data))
 {
-	while (42) {
-		assert(fiber != NULL && fiber->f != NULL && fiber->fid != 0);
-		@try {
-			fiber->f(fiber->ap);
+	for (;;)
+	{
+		assert (fiber);
+		assert (fiber->f);
+		assert (fiber->fid != 0);
+
+		@try
+		{
+			fiber->f (fiber->ap);
 		}
-		@catch (Error *e) {
-			panic_exc(e);
+		@catch (Error *e)
+		{
+			panic_exc (e);
 		}
-		@catch (id e) {
-			panic("uncaught exception in fiber %s, exiting", fiber->name);
+		@catch (id e)
+		{
+			panic ("uncaught exception in fiber %s, exiting", fiber->name);
 		}
 
-		fiber_zombificate(fiber);
-		yield();	/* give control back to scheduler */
+		//
+		// Переводим нить в разряд зомби
+		//
+		fiber_zombificate (fiber);
+
+		//
+		// Отдаём управление диспетчеру, он нас запустит снова, как только
+		// переведёт нас в разряд рабочих нитей
+		//
+		yield ();
 	}
 }
 
 
 /* fiber never dies, just become zombie */
-struct Fiber *
-fiber_create(const char *name, void (*f)(va_list va), ...)
+struct Fiber*
+fiber_create (const char* _name, void (*_f)(va_list va), ...)
 {
-	Fiber *new = NULL;
+	Fiber* new = NULL;
 
-	if (!SLIST_EMPTY(&zombie_fibers)) {
-		new = SLIST_FIRST(&zombie_fibers);
-		SLIST_REMOVE_HEAD(&zombie_fibers, zombie_link);
-	} else {
+	if (!SLIST_EMPTY (&zombie_fibers))
+	{
+		new = SLIST_FIRST (&zombie_fibers);
+		SLIST_REMOVE_HEAD (&zombie_fibers, zombie_link);
+	}
+	else
+	{
 		new = [Fiber alloc];
-		if (octopus_coro_create(&new->coro, fiber_loop, NULL) == NULL)
-			panic_syserror("fiber_create");
+		if (octopus_coro_create (&new->coro, fiber_loop, NULL) == NULL)
+			panic_syserror ("fiber_create");
 
-		fiber_alloc(new);
-
-		SLIST_INSERT_HEAD(&fibers, new, link);
+		fiber_alloc (new);
+		SLIST_INSERT_HEAD (&fibers, new, link);
 	}
 
 	new->ushard = -1;
-	new->name = name;
-	palloc_name(new->pool, name);
-	/* fids from 0 to 100 are reserved */
-	do {
-		last_used_fid++;
-	} while (last_used_fid <= 100 || fid2fiber(last_used_fid) != NULL);
-	new->fid = last_used_fid;
-	register_fid(new);
+	new->name   = _name;
+	palloc_name (new->pool, _name);
 
-	new->f = f;
-	va_start(new->ap, f);
-	resume(new, NULL);
-	va_end(new->ap);
+	//
+	// fids from 0 to 100 are reserved
+	//
+	do
+		++g_last_used_fid;
+	while ((g_last_used_fid <= 100) || (fid2fiber (g_last_used_fid) != NULL));
 
-	if (new->fid == 0) /* f() exited without ever calling yield() */
+	new->fid = g_last_used_fid;
+	register_fid (new);
+
+	//
+	// Запускаем нить (здесь можно передавать NULL, так как первый вызов новой
+	// нити или перезапуск zombie игнорируется)
+	//
+	new->f = _f;
+	va_start (new->ap, _f);
+	resume (new, NULL);
+	va_end (new->ap);
+
+	if (new->fid == 0) /* f() exited without ever calling yield () */
 		return NULL;
 
 	return new;
@@ -519,7 +544,7 @@ fiber_init(const char *sched_name)
 	sched_ctx = &sched->coro.ctx;
 
 	fiber = sched;
-	last_used_fid = 100;
+	g_last_used_fid = 100;
 
 	ev_prepare_init(&wake_prep, (void *)fiber_wakeup_pending);
 	ev_set_priority(&wake_prep, -1);
