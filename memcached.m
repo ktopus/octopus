@@ -520,7 +520,7 @@ mc_o_write (struct tnt_object* _o, i8 _nover, struct netmsg_head* _wbuf)
 	else
 	{
 		struct tbuf b = TBUF (NULL, 0, fiber->pool);
-		tbuf_printf (&b, "%s%s%.*s %"PRIu64 CRLF, g_VALUE, key, m->slen, suffix, m->version);
+		tbuf_printf (&b, "%s%s%.*s %"PRIu64 CRLF, g_VALUE, key, (int)m->slen, suffix, m->version);
 		net_add_iov (_wbuf, b.ptr, tbuf_len (&b));
 	}
 
@@ -2094,14 +2094,14 @@ apply:(u16)_tag len:(u32)_len data:(const void*)_data
 	}
 	@catch (Error* e)
 	{
-		say_warn ("%s:%s", __func__, e->reason);
+		say_error ("%s:%s", __func__, e->reason);
 		[e release];
 
 		[self apply:shard_state|TAG_SYS len:sizeof (SHARD_STATE_INVALID) data:&SHARD_STATE_INVALID];
 	}
 	@catch (id e)
 	{
-		say_warn ("%s:%s", __func__, "unknown error");
+		say_error ("%s:%s", __func__, "unknown error");
 		[e free];
 
 		[self apply:shard_state|TAG_SYS len:sizeof (SHARD_STATE_INVALID) data:&SHARD_STATE_INVALID];
