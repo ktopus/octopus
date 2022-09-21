@@ -1570,8 +1570,8 @@ reader_remote_close (XLogReaderRemote* _self)
 	assert (_self);
 
 	int fd = _self->m_fd;
-	_self->m_fd = -1;
 
+	_self->m_fd = -1;
 	_self->m_version = 0;
 
 	return (fd < 0) ? 0 : close (fd);

@@ -233,20 +233,22 @@ netmsg_first(struct netmsg_head *h)
 
 /* WARNING: call only if tailq length > 2  */
 static void
-netmsg_dealloc(struct netmsg_tailq *q, struct netmsg *m)
+netmsg_dealloc (struct netmsg_tailq* _q, struct netmsg* _m)
 {
-	TAILQ_REMOVE(q, m, link);
-	netmsg_free(m);
+	TAILQ_REMOVE (_q, _m, link);
+	netmsg_free (_m);
 }
 
 void
-netmsg_reset(struct netmsg_head *h)
+netmsg_reset (struct netmsg_head* _h)
 {
-	h->last_used_iov = &dummy;
-	h->bytes = 0;
-	struct netmsg *m, *tvar;
-	TAILQ_FOREACH_SAFE(m, &h->q, link, tvar)
-		netmsg_dealloc(&h->q, m);
+	_h->last_used_iov = &dummy;
+	_h->bytes = 0;
+
+	struct netmsg* m;
+	struct netmsg* tvar;
+	TAILQ_FOREACH_SAFE (m, &_h->q, link, tvar)
+		netmsg_dealloc (&_h->q, m);
 }
 
 struct netmsg*
@@ -272,24 +274,26 @@ netmsg_concat (struct netmsg_head* _dst, struct netmsg_head* _src)
 }
 
 void
-netmsg_rewind(struct netmsg_head *h, const struct netmsg_mark *mark)
+netmsg_rewind (struct netmsg_head* _h, const struct netmsg_mark* _mark)
 {
-	struct netmsg *m, *tvar;
-	TAILQ_FOREACH_SAFE(m, &h->q, link, tvar) {
-		if (m == mark->m)
+	struct netmsg* m;
+	struct netmsg* tvar;
+	TAILQ_FOREACH_SAFE (m, &_h->q, link, tvar)
+	{
+		if (m == _mark->m)
 			break;
 
-		for (int i = 0; i < m->count; i++)
-			h->bytes -= m->iov[i].iov_len;
+		for (int i = 0; i < m->count; ++i)
+			_h->bytes -= m->iov[i].iov_len;
 
-		netmsg_dealloc(&h->q, m);
+		netmsg_dealloc (&_h->q, m);
 	}
-	assert(m == mark->m);
 
-	for (int i = mark->offset; i < mark->m->count; i++)
-		h->bytes -= mark->m->iov[i].iov_len;
-	netmsg_releaser(mark->m, mark->offset);
-	*(m->iov + m->count) = mark->iov;
+	assert (m == _mark->m);
+	for (int i = _mark->offset; i < _mark->m->count; ++i)
+		_h->bytes -= _mark->m->iov[i].iov_len;
+	netmsg_releaser (_mark->m, _mark->offset);
+	*(m->iov + m->count) = _mark->iov;
 }
 
 void
@@ -897,8 +901,6 @@ loop:
 
 	goto loop;
 }
-
-
 
 int
 tcp_connect(struct sockaddr_in *daddr, struct sockaddr_in *saddr, ev_tstamp timeout) {

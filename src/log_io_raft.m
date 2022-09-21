@@ -480,8 +480,8 @@ raft_msg_reply_get (struct iproto* _msg)
 	//
 	if (msg->ret_code != ERR_CODE_OK)
 	{
-		say_warn ("%s: error reply from peer[0x%x %s] %.*s", __func__, msg->ret_code,
-				  errcode_desc (msg->ret_code), msg->data_len - (u32)sizeof (u32), msg->data);
+		say_warn ("%s: error reply from peer[0x%x %s] %.*s", __func__, msg->ret_code, errcode_desc (msg->ret_code),
+				  (int)(msg->data_len - (u32)sizeof (msg->ret_code)), msg->data);
 		return NULL;
 	}
 
@@ -5224,6 +5224,12 @@ sop:(u32)_peers_crc
 -(int)
 availability
 {
+	//
+	// Пока нет никакого лога невозможно определить статус доступности
+	//
+	if (!m_commited || !m_executor || TAILQ_EMPTY (&m_log))
+		return SHARD_AVAILABILITY_UDEFINED;
+
 	//
 	// Последняя запись в логе
 	//

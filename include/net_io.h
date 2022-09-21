@@ -111,9 +111,9 @@ void netmsg_head_dealloc(struct netmsg_head *h);
  */
 struct netmsg* netmsg_concat (struct netmsg_head* _dst, struct netmsg_head* _src);
 
-void netmsg_rewind(struct netmsg_head *h, const struct netmsg_mark *mark);
+void netmsg_rewind (struct netmsg_head* _h, const struct netmsg_mark* _mark);
 void netmsg_getmark (struct netmsg_head* _o, struct netmsg_mark* _mark);
-void netmsg_reset(struct netmsg_head *h);
+void netmsg_reset (struct netmsg_head* _h);
 
 /**
  * @brief Добавить заданную область памяти для передачи в составе буфера

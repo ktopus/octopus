@@ -23,7 +23,6 @@
  * OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
  * SUCH DAMAGE.
  */
-
 #import <util.h>
 #import <palloc.h>
 #import <fiber.h>
@@ -44,93 +43,133 @@
 #include <sys/socket.h>
 #include <netinet/tcp.h>
 
-static struct slab_cache future_cache;
-static struct mh_i32_t *sync2future;
+static struct slab_cache g_future_cache;
+static struct mh_i32_t* g_sync2future;
 
-static void __attribute__((constructor))
-iproto_registry_init()
+struct iproto_mbox* g_blackhole_mbox = (void*)(uintptr_t)1;
+struct iproto_ingress* g_blackhole_ingress = (void*)(uintptr_t)1;
+
+/**
+ * @brief Сгенерировать уникальный в пределах инстанса идентификатор запроса
+ */
+static u32
+iproto_next_sync ()
 {
-	sync2future = mh_i32_init(xrealloc);
+	static u32 g_iproto_sync = 0;
+
+	do
+		++g_iproto_sync;
+	while ((g_iproto_sync == 0) || mh_i32_exist (g_sync2future, g_iproto_sync));
+
+	return g_iproto_sync;
 }
 
-u32
-iproto_next_sync()
-{
-	static u32 iproto_sync;
-
-	do iproto_sync++;
-	while (unlikely(iproto_sync == 0 || mh_i32_exist(sync2future, iproto_sync)));
-
-	return iproto_sync;
-}
-
-struct iproto_mbox *blackhole_mbox = (void *)(uintptr_t)1;
-struct iproto_ingress *blackhole_ingress = (void *)(uintptr_t)1;
-
+/**
+ * @brief Привязать запрос к заданному соединению и коллектору сообщений
+ */
 static void
-mbox_future(struct iproto_egress *dst, struct iproto_mbox *mbox, u32 sync)
+mbox_future (struct iproto_egress* _dst, struct iproto_mbox* _mbox, u32 _sync)
 {
-	struct iproto_future *future = slab_cache_alloc(&future_cache);
-	mh_i32_put(sync2future, sync, future, NULL);
-	TAILQ_INSERT_HEAD(&dst->future, future, link);
-	future->dst = dst;
-	future->sync = sync;
-	if (mbox != blackhole_mbox) {
+	struct iproto_future* future = slab_cache_alloc (&g_future_cache);
+	memset (future, 0, sizeof (*future));
+	future->dst  = _dst;
+	future->sync = _sync;
+
+	mh_i32_put (g_sync2future, _sync, future, NULL);
+	TAILQ_INSERT_HEAD (&_dst->future, future, link);
+
+	if (_mbox != g_blackhole_mbox)
+	{
 		future->type = IPROTO_FUTURE_MBOX;
-		future->mbox = mbox;
-		LIST_INSERT_HEAD(&mbox->waiting, future, waiting_link);
-		mbox->sent++;
-	} else {
+		future->mbox = _mbox;
+		LIST_INSERT_HEAD (&_mbox->waiting, future, waiting_link);
+		++_mbox->sent;
+	}
+	else
+	{
 		future->type = IPROTO_FUTURE_BLACKHOLE;
 		future->mbox = NULL;
 	}
 }
 
 static void
-proxy_future(struct iproto_egress *dst, struct iproto_ingress *src, const struct iproto *msg, u32 sync)
+proxy_future (struct iproto_egress* _dst, struct iproto_ingress* _src, const struct iproto* _msg, u32 _sync)
 {
-	struct iproto_future *future = slab_cache_alloc(&future_cache);
-	mh_i32_put(sync2future, sync, future, NULL);
-	TAILQ_INSERT_HEAD(&dst->future, future, link);
-	future->dst = dst;
-	future->sync = sync;
-	future->proxy_request = (struct iproto){ .shard_id = msg->shard_id,
-						 .msg_code = msg->msg_code,
-						 .sync = msg->sync };
-	if (src != blackhole_ingress && src->fd != -1) {
-		future->type = IPROTO_FUTURE_PROXY;
-		future->ingress = src;
-		LIST_INSERT_HEAD(&src->waiting, future, waiting_link);
-	} else {
-		future->type = IPROTO_FUTURE_BLACKHOLE;
+	struct iproto_future* future = slab_cache_alloc (&g_future_cache);
+	memset (future, 0, sizeof (*future));
+	future->dst  = _dst;
+	future->sync = _sync;
+	future->proxy_request.shard_id = _msg->shard_id;
+	future->proxy_request.msg_code = _msg->msg_code;
+	future->proxy_request.sync     = _msg->sync;
+
+	mh_i32_put (g_sync2future, _sync, future, NULL);
+	TAILQ_INSERT_HEAD (&_dst->future, future, link);
+
+	if ((_src != g_blackhole_ingress) && (_src->fd >= 0))
+	{
+		future->type    = IPROTO_FUTURE_PROXY;
+		future->ingress = _src;
+		LIST_INSERT_HEAD (&_src->waiting, future, waiting_link);
+	}
+	else
+	{
+		future->type    = IPROTO_FUTURE_BLACKHOLE;
 		future->ingress = NULL;
 	}
 }
 
 void
-iproto_mbox_release(struct iproto_mbox *mbox)
+iproto_mbox_release (struct iproto_mbox* _mbox)
 {
-	iproto_future_collect_orphans(&mbox->waiting);
-	struct iproto_future *future, *tmp;
-	TAILQ_FOREACH_SAFE(future, &mbox->msg_list, link, tmp)
-		slab_cache_free(&future_cache, future);
+	//
+	// Помечаем все отправленные запросы, ожидающие ответов как ORPHAN и
+	// отключаем их от mbox
+	//
+	iproto_future_collect_orphans (&_mbox->waiting);
 
-	mbox->sent = 0;
-	mbox_init(mbox);
+	//
+	// Очищаем список запросов, получивших ответы, но ещё не выбранных
+	// из mbox
+	//
+	struct iproto_future* future;
+	struct iproto_future* tmp;
+	TAILQ_FOREACH_SAFE (future, &_mbox->msg_list, link, tmp)
+	{
+		mbox_remove (_mbox, future);
+		slab_cache_free (&g_future_cache, future);
+	}
+
+	//
+	// Проверяем, что mbox не содержит данных и сбрасываем число отправленных
+	// запросов
+	//
+	assert (LIST_EMPTY (&_mbox->consumer_list));
+	assert (LIST_EMPTY (&_mbox->waiting));
+	assert (TAILQ_EMPTY (&_mbox->msg_list));
+	_mbox->sent = 0;
 }
 
-static void iproto_egress_future_err (struct iproto_egress* c);
+static void iproto_egress_future_err (struct iproto_egress* _c);
 
 static void
 prepare (struct iproto_egress* _peer)
 {
+	//
+	// Если соединение корректно установлено, то запускаем отправку
+	// данных
+	//
 	if (_peer->fd >= 0)
 	{
 		ev_io_start (&_peer->out);
 		return;
 	}
 
-	if (_peer->unsent_limit)
+	//
+	// Если соединение не установлено и задан лимит на неотправленные
+	// сообщения, то проверяем лимит. Если он не достигнут, то выходим
+	//
+	if (_peer->unsent_limit > 0)
 	{
 		int count = 0;
 		{
@@ -143,6 +182,11 @@ prepare (struct iproto_egress* _peer)
 			return;
 	}
 
+	//
+	// Если соединение не установлено и не задан лимит на неотправленные
+	// сообщения или он достигнут, то отменяем все запросы на соединении
+	// с уведомлением клиентов в зависимости от текущего типа запроса
+	//
 	iproto_egress_future_err (_peer);
 }
 
@@ -152,32 +196,28 @@ prepare (struct iproto_egress* _peer)
  *       и удалять их, как только время их сиротства превысит нужно кол-во минут?
  */
 static int
-msg_send_wrap(struct iproto_egress *peer,
-	 u32 wrap_code,
-	 const struct iproto *orig_msg,
-	 const struct iovec *iov, int iovcnt)
+msg_send_wrap (struct iproto_egress* _peer, u32 _wrap_code, const struct iproto* _orig_msg, const struct iovec* _iov, int _iovcnt)
 {
-	struct netmsg_head *h = &peer->wbuf;
-	prepare(peer);
-	if (peer->wbuf.bytes > cfg.output_high_watermark)
+	prepare (_peer);
+	if (_peer->wbuf.bytes > cfg.output_high_watermark)
 		return 0;
 
-	int msglen = sizeof(*orig_msg) + orig_msg->data_len;
-	struct iproto *wrap = net_add_alloc(h, msglen + sizeof(*wrap));
-	struct iproto *msg = wrap + 1;
+	int msglen = sizeof (*_orig_msg) + _orig_msg->data_len;
+	struct iproto* wrap = net_add_alloc (&_peer->wbuf, sizeof (struct iproto) + msglen);
+	struct iproto* msg = wrap + 1;
 
-	memcpy(msg, orig_msg, msglen);
-	msg->sync = iproto_next_sync();
-	for (int i = 0; i < iovcnt; i++)
-		msg->data_len += iov[i].iov_len;
+	memcpy (msg, _orig_msg, msglen);
+	msg->sync = iproto_next_sync ();
+	for (int i = 0; i < _iovcnt; ++i)
+		msg->data_len += _iov[i].iov_len;
 
-	wrap->msg_code = wrap_code;
+	wrap->msg_code = _wrap_code;
 	wrap->shard_id = msg->shard_id; // not used at reciever
-	wrap->sync = msg->sync;
-	wrap->data_len = msg->data_len + sizeof(*msg);
+	wrap->sync     = msg->sync;
+	wrap->data_len = msg->data_len + sizeof (*msg);
 
-	for (int i = 0; i < iovcnt; i++)
-		net_add_iov_dup(h, iov[i].iov_base, iov[i].iov_len);
+	for (int i = 0; i < _iovcnt; ++i)
+		net_add_iov_dup (&_peer->wbuf, _iov[i].iov_base, _iov[i].iov_len);
 
 	return msg->sync;
 }
@@ -185,31 +225,30 @@ msg_send_wrap(struct iproto_egress *peer,
 static int
 msg_send (struct iproto_egress* _peer, const struct iproto* _msg, const struct iovec* _iov, int _iovcnt)
 {
-	struct netmsg_head* h = &_peer->wbuf;
 	prepare (_peer);
 	if (_peer->wbuf.bytes > cfg.output_high_watermark)
 		return 0;
 
 	int msglen = sizeof (*_msg) + _msg->data_len;
 
-	struct iproto* msg = net_add_alloc (h, msglen);
+	struct iproto* msg = net_add_alloc (&_peer->wbuf, msglen);
 	memcpy (msg, _msg, msglen);
 	msg->sync = iproto_next_sync ();
 	for (int i = 0; i < _iovcnt; ++i)
 	{
 		msg->data_len += _iov[i].iov_len;
-		net_add_iov_dup (h, _iov[i].iov_base, _iov[i].iov_len);
+		net_add_iov_dup (&_peer->wbuf, _iov[i].iov_base, _iov[i].iov_len);
 	}
 
 	return msg->sync;
 }
 
-u32
-iproto_mbox_send (struct iproto_mbox* mbox, struct iproto_egress* peer, const struct iproto* msg, const struct iovec* iov, int iovcnt)
+int
+iproto_mbox_send (struct iproto_mbox* _mbox, struct iproto_egress* _peer, const struct iproto* _msg, const struct iovec* _iov, int _iovcnt)
 {
-	u32 sync = msg_send (peer, msg, iov, iovcnt);
-	if (sync)
-		mbox_future (peer, mbox, sync);
+	int sync = msg_send (_peer, _msg, _iov, _iovcnt);
+	if (sync > 0)
+		mbox_future (_peer, _mbox, sync);
 	return sync;
 }
 
@@ -217,26 +256,26 @@ int
 iproto_mbox_broadcast (struct iproto_mbox* _mbox, struct iproto_egress_list* _peers,
 					   const struct iproto* _msg, const struct iovec* _iov, int _iovcnt)
 {
-	int ret = 0;
+	int count = 0;
 	{
 		struct iproto_egress* peer;
-		SLIST_FOREACH(peer, _peers, link)
+		SLIST_FOREACH (peer, _peers, link)
 		{
-			u32 sync = msg_send (peer, _msg, _iov, _iovcnt);
-			if (sync)
+			int sync = msg_send (peer, _msg, _iov, _iovcnt);
+			if (sync > 0)
 			{
 				if (_mbox)
 					mbox_future (peer, _mbox, sync);
-				++ret;
+				++count;
 			}
 		}
 	}
 
-	return ret;
+	return count;
 }
 
 int
-iproto_mbox_broadcast2 (struct iproto_mbox* _mbox, struct iproto_egress** _peers, int _peers_count,
+iproto_mbox_broadcast2 (struct iproto_mbox* _mbox, struct iproto_egress* _peers[], int _peers_count,
 						const struct iproto* _msg, const struct iovec* _iov, int _iovcnt)
 {
 	int count = 0;
@@ -244,7 +283,7 @@ iproto_mbox_broadcast2 (struct iproto_mbox* _mbox, struct iproto_egress** _peers
 	{
 		if (_peers[i])
 		{
-			u32 sync = msg_send (_peers[i], _msg, _iov, _iovcnt);
+			int sync = msg_send (_peers[i], _msg, _iov, _iovcnt);
 			if (sync > 0)
 			{
 				if (_mbox)
@@ -257,69 +296,70 @@ iproto_mbox_broadcast2 (struct iproto_mbox* _mbox, struct iproto_egress** _peers
 	return count;
 }
 
-struct iproto *
-iproto_mbox_wait(struct iproto_mbox *mbox)
+static struct iproto*
+iproto_mbox_wait (struct iproto_mbox* _mbox)
 {
-	struct iproto_future *future = mbox_wait(mbox);
+	struct iproto_future* future = mbox_wait (_mbox);
+
 	return future ? future->msg : NULL;
 }
 
 void
-iproto_mbox_wait_all(struct iproto_mbox *mbox, ev_tstamp timeout)
+iproto_mbox_wait_all (struct iproto_mbox* _mbox, ev_tstamp _timeout)
 {
-	while (mbox->msg_count < mbox->sent)
-		mbox_timedwait(mbox, mbox->sent, timeout);
+	while (_mbox->msg_count < _mbox->sent)
+		mbox_timedwait (_mbox, _mbox->sent, _timeout);
 }
 
-
-struct iproto *
-iproto_mbox_get(struct iproto_mbox *mbox)
+struct iproto*
+iproto_mbox_get (struct iproto_mbox* _mbox)
 {
-	struct iproto_future *future = mbox_get(mbox, link);
-	struct iproto *ret = NULL;
-	if (future) {
-		ret = future->msg;
-		slab_cache_free(&future_cache, future);
+	struct iproto* msg = NULL;
+
+	struct iproto_future* future = mbox_get (_mbox, link);
+	if (future)
+	{
+		msg = future->msg;
+		slab_cache_free (&g_future_cache, future);
 	}
-	return ret;
+
+	return msg;
 }
 
-struct iproto *
-iproto_mbox_peek(struct iproto_mbox *mbox)
+struct iproto*
+iproto_mbox_peek (struct iproto_mbox* _mbox)
 {
-	struct iproto_future *future = mbox_peek(mbox);
+	struct iproto_future* future = mbox_peek (_mbox);
+
 	return future ? future->msg : NULL;
 }
 
 void
-iproto_mbox_put(struct iproto_mbox *mbox, struct iproto *msg)
+iproto_mbox_put (struct iproto_mbox* _mbox, struct iproto* _msg)
 {
-	struct iproto_future *future = slab_cache_alloc(&future_cache);
-	future->msg = msg;
-	mbox_put(mbox, future, link);
+	struct iproto_future *future = slab_cache_alloc (&g_future_cache);
+	future->msg = _msg;
+	mbox_put (_mbox, future, link);
 }
 
-struct iproto *
-iproto_sync_send(struct iproto_egress *peer,
-		 const struct iproto *msg, const struct iovec *iov, int iovcnt)
+struct iproto*
+iproto_sync_send (struct iproto_egress* _peer, const struct iproto* _msg, const struct iovec* _iov, int _iovcnt)
 {
-	struct iproto_mbox mbox = IPROTO_MBOX_INITIALIZER(mbox, fiber->pool);
-	if (iproto_mbox_send(&mbox, peer, msg, iov, iovcnt) == 0)
+	struct iproto_mbox mbox = IPROTO_MBOX_INITIALIZER (mbox, fiber->pool);
+	if (iproto_mbox_send (&mbox, _peer, _msg, _iov, _iovcnt) == 0)
 		return NULL;
-	struct iproto *future =  iproto_mbox_wait(&mbox);
-	iproto_mbox_release(&mbox);
+
+	struct iproto *future =  iproto_mbox_wait (&mbox);
+	iproto_mbox_release (&mbox);
 	return future;
 }
 
-u32
-iproto_proxy_send(struct iproto_egress *to, struct iproto_ingress *from, u32 wrap_code,
-		  const struct iproto *msg, const struct iovec *iov, int iovcnt)
+int
+iproto_proxy_send (struct iproto_egress* _to, struct iproto_ingress* _from, u32 _wrap_code, const struct iproto* _msg, const struct iovec* _iov, int _iovcnt)
 {
-	u32 sync = wrap_code ?
-		   msg_send_wrap(to, wrap_code, msg, iov, iovcnt) :
-		   msg_send(to, msg, iov, iovcnt);
-	if (sync && from)
-		proxy_future(to, from, msg, sync);
+	int sync = _wrap_code ? msg_send_wrap (_to, _wrap_code, _msg, _iov, _iovcnt) : msg_send (_to, _msg, _iov, _iovcnt);
+	if ((sync > 0) && _from)
+		proxy_future (_to, _from, _msg, sync);
 	return sync;
 }
 
@@ -341,9 +381,9 @@ iproto_pinger (va_list _ap)
 
 		ev_tstamp sent = ev_now ();
 
-		struct iproto_mbox mbox = IPROTO_MBOX_INITIALIZER(mbox, fiber->pool);
 		struct iproto ping = { .msg_code = MSG_PING };
-		iproto_mbox_broadcast(&mbox, list, &ping, NULL, 0);
+		struct iproto_mbox mbox = IPROTO_MBOX_INITIALIZER (mbox, fiber->pool);
+		iproto_mbox_broadcast (&mbox, list, &ping, NULL, 0);
 		if (!mbox_timedwait (&mbox, quorum, 2.0))
 		{
 			iproto_mbox_release (&mbox);
@@ -355,164 +395,207 @@ iproto_pinger (va_list _ap)
 	}
 }
 
-
 void
-iproto_future_collect_orphans(struct iproto_future_list *waiting)
+iproto_future_collect_orphans (struct iproto_future_list* _waiting)
 {
-	struct iproto_future *future, *tmp;
-	LIST_FOREACH_SAFE(future, waiting, waiting_link, tmp)
+	struct iproto_future* future;
+	struct iproto_future* tmp;
+	LIST_FOREACH_SAFE (future, _waiting, waiting_link, tmp)
+	{
 		future->type = IPROTO_FUTURE_ORPHAN;
-	LIST_INIT(waiting);
-}
-
-static void
-iproto_future_err(struct iproto_future *future)
-{
-	struct iproto_mbox *mbox;
-	struct netmsg_io *io;
-
-	mh_i32_remove(sync2future, future->sync, NULL);
-	switch (future->type) {
-	case IPROTO_FUTURE_MBOX:
-		LIST_REMOVE(future, waiting_link);
-		mbox = future->mbox;
-		future->msg = NULL;
-		mbox_put(mbox, future, link);
-		break;
-	case IPROTO_FUTURE_PROXY:
-		LIST_REMOVE(future, waiting_link);
-		io = future->ingress;
-		iproto_error(&io->wbuf, &future->proxy_request,
-			     ERR_CODE_BAD_CONNECTION, "proxy connection failed");
-		ev_io_start(&io->out);
-		slab_cache_free(&future_cache, future);
-		break;
-	case IPROTO_FUTURE_BLACKHOLE:
-	case IPROTO_FUTURE_ORPHAN:
-		slab_cache_free(&future_cache, future);
-		break;
+		LIST_REMOVE (future, waiting_link);
 	}
 }
 
 static void
-iproto_egress_future_err(struct iproto_egress *c)
+iproto_future_err (struct iproto_future* _future)
 {
-	struct iproto_future *future, *tmp;
+	mh_i32_remove (g_sync2future, _future->sync, NULL);
+	switch (_future->type)
+	{
+		case IPROTO_FUTURE_MBOX:
+			LIST_REMOVE (_future, waiting_link);
+			_future->msg = NULL;
+			mbox_put (_future->mbox, _future, link);
+			break;
 
-	if (c->wbuf.bytes) {
-		/* мы не знаем, остановилась ли запись ровно на пакете или нет.
-		   поэтому для того, чтобы ибежать ошибок с частичной записью пакета
-		   удалим все исходящие пакеты */
-		netmsg_reset(&c->wbuf);
-		c->wbuf.bytes = 0;
+		case IPROTO_FUTURE_PROXY:
+			LIST_REMOVE (_future, waiting_link);
+			iproto_error (&_future->ingress->wbuf, &_future->proxy_request, ERR_CODE_BAD_CONNECTION, "proxy connection failed");
+			slab_cache_free (&g_future_cache, _future);
+			ev_io_start (&_future->ingress->out);
+			break;
+
+		case IPROTO_FUTURE_ORPHAN:
+			say_debug ("%s: orphan request:%"PRIu32" cleanup for peer:'%s'", __func__, _future->sync,
+					   (_future->dst->fd < 0) ? "not connected" : net_fd_name (_future->dst->fd));
+		case IPROTO_FUTURE_BLACKHOLE:
+			slab_cache_free (&g_future_cache, _future);
+			break;
 	}
-
-	TAILQ_FOREACH_SAFE(future, &c->future, link, tmp)
-		iproto_future_err(future);
-	TAILQ_INIT(&c->future);
 }
 
+/**
+ * @brief Очистить очередь запросов данного соединения с уведомлением клиентов
+ *        при необходимости
+ */
+static void
+iproto_egress_future_err (struct iproto_egress* _c)
+{
+	//
+	// Мы не знаем, остановилась ли отправка пакетов ровно на границе запроса или нет,
+	// поэтому для того, чтобы ибежать ошибок с частичной отправкой пакетов удалим все
+	// исходящие пакеты
+	//
+	if (_c->wbuf.bytes > 0)
+		netmsg_reset (&_c->wbuf);
+
+	//
+	// Удаляем все запросы соединения. В зависимости от текущего типа запроса
+	// выполняется уведомление клиента или простое удаление запроса
+	//
+	struct iproto_future* future;
+	struct iproto_future* tmp;
+	TAILQ_FOREACH_SAFE (future, &_c->future, link, tmp)
+	{
+		TAILQ_REMOVE (&_c->future, future, link);
+		iproto_future_err (future);
+	}
+}
 
 void
-iproto_future_resolve(struct iproto_egress *peer, struct iproto *msg)
+iproto_future_resolve (struct iproto_egress* _peer, struct iproto* _msg)
 {
-	struct iproto_mbox *mbox;
-	struct iproto_future *future = NULL;
+	//
+	// Ищем в списке запрос, соответствующий ответу
+	//
+	u32 k = mh_i32_get (g_sync2future, _msg->sync);
 
-	u32 k = mh_i32_get(sync2future, msg->sync);
-	if (k != mh_end(sync2future)) {
-		future = mh_i32_value(sync2future, k);
-		mh_i32_del(sync2future, k);
-		TAILQ_REMOVE(&peer->future, future, link);
+	//
+	// Если запрос найден, то удаляем его из списков ожидающих ответа
+	// на соединении
+	//
+	struct iproto_future* future = NULL;
+	if (k != mh_end (g_sync2future))
+	{
+		future = mh_i32_value (g_sync2future, k);
+		TAILQ_REMOVE (&_peer->future, future, link);
+		mh_i32_del (g_sync2future, k);
 	}
 
-	if (unlikely(future == NULL || future->dst != peer)) {
-		say_warn("martian reply from peer:%s op:0x%x sync:%u", net_fd_name(peer->fd), msg->msg_code, msg->sync);
-		if (future)
-			iproto_future_err(future);
+	//
+	// Если запроса в списках нет
+	//
+	if (!future)
+	{
+		say_warn ("martian reply from peer:%s op:0x%x sync:%u", net_fd_name (_peer->fd), _msg->msg_code, _msg->sync);
 		return;
 	}
 
-	if (peer->reply_with_retcode) {
-		struct iproto_retcode *rmsg = (struct iproto_retcode *)msg;
-		if (rmsg->ret_code)
-			say_warn("error from peer:%s op:0x%x sync:%u 0x%x %.*s",
-				 net_fd_name(peer->fd), rmsg->msg_code, rmsg->sync,
-				 rmsg->ret_code, rmsg->data_len - 4, rmsg->data);
-	}
-
-	if (future->dst != peer) {
-		say_warn("unexpected reply from peer:%s, sync:%u is expected to come from peer:%s",
-			 net_fd_name(peer->fd), msg->sync, net_fd_name(future->dst->fd));
-		iproto_future_err(future);
+	//
+	// Если запрос не отправлялся по данному соединению
+	//
+	if (future->dst != _peer)
+	{
+		say_warn ("unexpected reply from peer:%s, sync:%u is expected to come from peer:%s",
+				  net_fd_name (_peer->fd), _msg->sync, net_fd_name (future->dst->fd));
+		iproto_future_err (future);
 		return;
 	}
 
-	switch (future->type) {
-	case IPROTO_FUTURE_MBOX:
-		LIST_REMOVE(future, waiting_link);
-		mbox = future->mbox;
-		future->msg = palloc(mbox->pool, sizeof(*msg) + msg->data_len);
-		memcpy(future->msg, msg, sizeof(*msg) + msg->data_len);
-		mbox_put(mbox, future, link);
-		break;
-	case IPROTO_FUTURE_PROXY:
-		LIST_REMOVE(future, waiting_link);
-		if (future->ingress) {
-			struct netmsg_io *io = future->ingress;
-			msg->sync = future->proxy_request.sync;
-			net_add_iov_dup(&io->wbuf, msg, sizeof(*msg) + msg->data_len);
-			ev_io_start(&io->out);
-		}
-		slab_cache_free(&future_cache, future);
-		break;
-	case IPROTO_FUTURE_ORPHAN:
-		say_debug3("orphan reply from peer:%s op:0x%x sync:%u", net_fd_name(peer->fd), msg->msg_code, msg->sync);
-	case IPROTO_FUTURE_BLACKHOLE:
-		slab_cache_free(&future_cache, future);
-		break;
+	//
+	// Если для соединения установлен флаг ответов с кодом
+	//
+	if (_peer->reply_with_retcode)
+	{
+		struct iproto_retcode* rmsg = (struct iproto_retcode*)_msg;
+		if (rmsg->ret_code != ERR_CODE_OK)
+			say_warn ("error from peer:%s op:0x%x sync:%u 0x%x %.*s",
+					  net_fd_name (_peer->fd), rmsg->msg_code, rmsg->sync,
+					  rmsg->ret_code, (int)rmsg->data_len - 4, rmsg->data);
+	}
+
+	//
+	// В зависимости от текущего состояния запроса
+	//
+	switch (future->type)
+	{
+		//
+		// Данный ответ ожидает клиент на mbox
+		//
+		case IPROTO_FUTURE_MBOX:
+			LIST_REMOVE (future, waiting_link);
+			future->msg = palloc (future->mbox->pool, sizeof (*_msg) + _msg->data_len);
+			memcpy (future->msg, _msg, sizeof (*_msg) + _msg->data_len);
+			mbox_put (future->mbox, future, link);
+			break;
+
+		//
+		// Данный ответ ожидает запрос, полученный от другого клиента
+		//
+		case IPROTO_FUTURE_PROXY:
+			LIST_REMOVE (future, waiting_link);
+			if (future->ingress)
+			{
+				_msg->sync = future->proxy_request.sync;
+				net_add_iov_dup (&future->ingress->wbuf, _msg, sizeof (*_msg) + _msg->data_len);
+				ev_io_start (&future->ingress->out);
+			}
+
+			slab_cache_free (&g_future_cache, future);
+			break;
+
+		//
+		// Данный ответ никто не ждёт
+		//
+		case IPROTO_FUTURE_ORPHAN:
+			say_debug ("orphan reply from peer:%s op:0x%x sync:%u", net_fd_name (_peer->fd), _msg->msg_code, _msg->sync);
+		case IPROTO_FUTURE_BLACKHOLE:
+			slab_cache_free (&g_future_cache, future);
+			break;
 	}
 }
 
 @implementation iproto_egress
-- (void)
+-(void)
 data_ready
 {
-	struct iproto *req;
-	while ((req = iproto_rbuf_req(self))) {
-		int req_size = sizeof(*req) + req->data_len;
-		rbuf_ltrim(self, req_size);
-		iproto_future_resolve(self, req);
+	struct iproto* msg;
+	while ((msg = iproto_rbuf_req (self)))
+	{
+		iproto_future_resolve (self, msg);
+		rbuf_ltrim (self, sizeof (*msg) + msg->data_len);
 	}
 }
-- (void)
+
+-(void)
 close
 {
-	iproto_egress_future_err(self);
+	iproto_egress_future_err (self);
 	[super close];
 }
 
-- (id)
+-(id)
 free
 {
-	iproto_egress_future_err(self); /* [free] may be called before fd gets connected (no [close] it this case) */
+	iproto_egress_future_err (self); /* [free] may be called before fd gets connected (no [close] it this case) */
 	return [super free];
 }
 @end
 
-static struct tac_list iproto_tac_list;
+static struct tac_list g_iproto_tac_list;
 
 struct iproto_egress*
 iproto_remote_add_peer (struct iproto_egress* _peer, const struct sockaddr_in* _daddr, struct netmsg_pool_ctx* _ctx)
 {
-	struct tac_state* ts;
-	static struct Fiber* rendevouz_fiber;
-	if (rendevouz_fiber == NULL)
-		rendevouz_fiber = fiber_create ("iproto_rendevouz", rendevouz, NULL, &iproto_tac_list);
+	static struct Fiber* g_rendevouz_fiber = NULL;
+	if (!g_rendevouz_fiber)
+		g_rendevouz_fiber = fiber_create ("iproto_rendevouz", rendevouz, NULL, &g_iproto_tac_list);
 
-	if (_peer == nil)
+	struct tac_state* ts;
+	if (!_peer)
 	{
-		SLIST_FOREACH(ts, &iproto_tac_list, link)
+		SLIST_FOREACH (ts, &g_iproto_tac_list, link)
 		{
 			_peer = container_of (ts, struct iproto_egress, ts);
 			if ((memcmp (&ts->daddr, _daddr, sizeof (ts->daddr)) == 0) && (_peer->ctx == _ctx))
@@ -540,8 +623,8 @@ iproto_remote_add_peer (struct iproto_egress* _peer, const struct sockaddr_in* _
 	memcpy (&ts->daddr, _daddr, sizeof (ts->daddr));
 
 	ts->flags |= TAC_RECONNECT;
-	SLIST_INSERT_HEAD (&iproto_tac_list, ts, link);
-	fiber_wake (rendevouz_fiber, NULL);
+	SLIST_INSERT_HEAD (&g_iproto_tac_list, ts, link);
+	fiber_wake (g_rendevouz_fiber, NULL);
 
 	return _peer;
 }
@@ -562,7 +645,7 @@ iproto_remote_stop_reconnect (struct iproto_egress* _peer)
 			ts->flags &= ~TAC_RECONNECT;
 		}
 
-		SLIST_REMOVE (&iproto_tac_list, ts, tac_state, link);
+		SLIST_REMOVE (&g_iproto_tac_list, ts, tac_state, link);
 	}
 
 	//
@@ -573,9 +656,10 @@ iproto_remote_stop_reconnect (struct iproto_egress* _peer)
 }
 
 static void __attribute__((constructor))
-init_iproto_client(void)
+init_iproto_client (void)
 {
-	slab_cache_init(&future_cache, sizeof(struct iproto_future), SLAB_GROW, "net_io/iproto_future");
+	slab_cache_init (&g_future_cache, sizeof (struct iproto_future), SLAB_GROW, "net_io/iproto_future");
+	g_sync2future = mh_i32_init (xrealloc);
 }
 
-register_source();
+register_source ()

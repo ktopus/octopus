@@ -101,9 +101,8 @@ struct netmsg_head;
 struct iproto_retcode * iproto_reply(struct netmsg_head *h, const struct iproto *request, u32 ret_code);
 void iproto_reply_fixup(struct netmsg_head *h, struct iproto_retcode *reply);
 struct iproto_retcode * iproto_reply_small(struct netmsg_head *h, const struct iproto *request, u32 ret_code);
-void iproto_error(struct netmsg_head *h, const struct iproto *request, u32 ret_code, const char *err);
-void iproto_error_fmt(struct netmsg_head *h, const struct iproto *request, u32 ret_code, const char *fmt, ...);
-
+void iproto_error (struct netmsg_head* _h, const struct iproto* _req, u32 _rcode, const char* _msg);
+void iproto_error_fmt (struct netmsg_head* _h, const struct iproto* _req, u32 _rcode, const char* _fmt, ...);
 
 LIST_HEAD(iproto_future_list, iproto_future);
 @interface iproto_ingress: netmsg_io {
@@ -139,7 +138,6 @@ SLIST_HEAD(iproto_egress_list, iproto_egress);
 
 void iproto_ping(struct netmsg_head *h, struct iproto *r);
 
-//@class Shard;
 @protocol Shard;
 
 /**
@@ -284,10 +282,17 @@ struct iproto_future {
 	enum iproto_future_type { IPROTO_FUTURE_MBOX, IPROTO_FUTURE_PROXY, IPROTO_FUTURE_ORPHAN, IPROTO_FUTURE_BLACKHOLE } type;
 };
 
+/**
+ * @brief Отвязать все запросы от заданного списка установив соответствующий
+ *        тип запроса
+ */
+void iproto_future_collect_orphans (struct iproto_future_list* _waiting);
 
-void iproto_future_collect_orphans(struct iproto_future_list *waiting);
-void iproto_future_resolve_err(struct iproto_egress *peer);
-void iproto_future_resolve(struct iproto_egress *peer, struct iproto *msg);
+/**
+ * @brief Диспетчеризация ответа, полученного по заданному соединению, в соответствии
+ *        с запросом ожидающему его клиенту
+ */
+void iproto_future_resolve (struct iproto_egress* _peer, struct iproto* _msg);
 
 struct iproto_mbox {
 	MBOX(, iproto_future);
@@ -299,23 +304,41 @@ struct iproto_mbox {
 #define IPROTO_MBOX_INITIALIZER(mbox, pool) \
 	{ MBOX_INITIALIZER(mbox), LIST_HEAD_INITIALIZER(&mbox->waiting), pool, 0}
 
-
 #define iproto_mbox_init(mbox, xpool) ({ mbox_init((mbox)); LIST_INIT(&(mbox)->waiting); (mbox)->sent = 0; (mbox)->pool = (xpool); })
-void iproto_mbox_release(struct iproto_mbox *mbox);
-struct iproto *iproto_mbox_get(struct iproto_mbox *mbox);
-struct iproto *iproto_mbox_peek(struct iproto_mbox *mbox);
-void iproto_mbox_put(struct iproto_mbox *mbox, struct iproto *msg);
 
-void iproto_pinger(va_list ap);
-struct iproto *iproto_rbuf_req(struct netmsg_io *io);
+/**
+ * @brief Очистить @a _mbox
+ *
+ * @warning Перед очисткой из @a _mbox должны быть удалены все консьюмеры.
+ */
+void iproto_mbox_release (struct iproto_mbox* _mbox);
 
-extern struct iproto_ingress *blackhole_ingress;
-extern struct iproto_mbox *blackhole_mbox;
+/**
+ * @brief Получить первый ответ из @a _mbox с его отвязкой от него
+ */
+struct iproto* iproto_mbox_get (struct iproto_mbox *_mbox);
+
+/**
+ * @brief Получить первый ответ из @a _mbox без отвязки от него
+ */
+struct iproto* iproto_mbox_peek (struct iproto_mbox* _mbox);
+
+/**
+ * @brief Поместить сообщение в @a _mbox с уведомлением клиентов
+ */
+void iproto_mbox_put (struct iproto_mbox* _mbox, struct iproto* _msg);
+
+void iproto_pinger (va_list ap);
+
+struct iproto* iproto_rbuf_req (struct netmsg_io* io);
+
+extern struct iproto_ingress* g_blackhole_ingress;
+extern struct iproto_mbox* g_blackhole_mbox;
 
 /**
  * @brief Отправить сообщение заданному инстансу
  */
-u32 iproto_mbox_send (struct iproto_mbox* _mbox, struct iproto_egress* _peer, const struct iproto* _msg, const struct iovec* _iov, int _iovcnt);
+int iproto_mbox_send (struct iproto_mbox* _mbox, struct iproto_egress* _peer, const struct iproto* _msg, const struct iovec* _iov, int _iovcnt);
 
 /**
  * @brief Отправить сообщение списку инстансов, заданному в виде @a iproto_egress_list
@@ -329,19 +352,41 @@ int iproto_mbox_broadcast (struct iproto_mbox* _mbox, struct iproto_egress_list*
  *
  * Допускается наличие NULL соединений в массиве.
  */
-int iproto_mbox_broadcast2 (struct iproto_mbox* _mbox, struct iproto_egress** _peers, int _peers_count,
+int iproto_mbox_broadcast2 (struct iproto_mbox* _mbox, struct iproto_egress* _peers[], int _peers_count,
 							const struct iproto* _msg, const struct iovec* _iov, int _iovcnt);
 
-void iproto_mbox_wait_all(struct iproto_mbox *mbox, ev_tstamp timeout);
+/**
+ * @brief Дождаться прихода ответов на все отправленные сообщения с заданным таймаутом
+ */
+void iproto_mbox_wait_all (struct iproto_mbox* _mbox, ev_tstamp _timeout);
 
-struct iproto *iproto_sync_send(struct iproto_egress *peer,
-				const struct iproto *msg, const struct iovec *iov, int iovcnt);
+/**
+ * @brief Отправить запрос по заданному соединению с ожиданием ответа
+ */
+struct iproto* iproto_sync_send (struct iproto_egress* _peer, const struct iproto* _msg, const struct iovec* _iov, int _iovcnt);
 
-u32 iproto_proxy_send(struct iproto_egress *to, struct iproto_ingress *from,
-		      u32 wrap_code, const struct iproto *msg, const struct iovec *iov, int iovcnt);
+/**
+ * @brief Перенаправить запрос от заданного входящего соединения к заданному входящему
+ *        с обёрткой в сообщение с заданным кодом
+ *
+ * Если @a _wrap_code равен нулю, то сообщение пересылается "как есть", без оборачивания.
+ */
+int iproto_proxy_send (struct iproto_egress* _to, struct iproto_ingress* _from, u32 _wrap_code, const struct iproto* _msg, const struct iovec* _iov, int _iovcnt);
 
+/**
+ * @brief Создать/инициализировать соединение с заданным клиентом в заданном контексте
+ *
+ * Соединение начинает автоматические попытки реального соединения с клиентом. Если соединение
+ * с заданным клиентом в заданном контексте уже есть, то новое не создаётся (если @a _peer равен
+ * NULL), а увеличивается счётчик ссылок уже имеющегося.
+ */
 struct iproto_egress* iproto_remote_add_peer (struct iproto_egress* _peer, const struct sockaddr_in* _daddr, struct netmsg_pool_ctx* _ctx);
 
+/**
+ * @brief Остановить соединение с клиентом
+ *
+ * Если это последняя ссылка на данное соединение, то оно будет удалено.
+ */
 void iproto_remote_stop_reconnect (struct iproto_egress* _peer);
 
 @interface IProtoError : Error {

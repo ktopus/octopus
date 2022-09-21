@@ -760,25 +760,25 @@ iproto_reply_fixup(struct netmsg_head *h, struct iproto_retcode *reply)
 
 
 void
-iproto_error(struct netmsg_head *h, const struct iproto *request, u32 ret_code, const char *err)
+iproto_error (struct netmsg_head* _h, const struct iproto* _req, u32 _rcode, const char* _msg)
 {
-	struct iproto_retcode *header = iproto_reply(h, request, ret_code);
-	if (err && strlen(err) > 0)
-		net_add_iov_dup(h, err, strlen(err));
-	iproto_reply_fixup(h, header);
+	struct iproto_retcode* header = iproto_reply (_h, _req, _rcode);
+	if (_msg && (strlen (_msg) > 0))
+		net_add_iov_dup (_h, _msg, strlen (_msg));
+	iproto_reply_fixup (_h, header);
 }
 
 void
-iproto_error_fmt(struct netmsg_head *h, const struct iproto *request, u32 ret_code, const char *fmt, ...)
+iproto_error_fmt (struct netmsg_head* _h, const struct iproto* _req, u32 _rcode, const char* _fmt, ...)
 {
-	static char buf[512];
+	static char msg[512];
+
 	va_list ap;
+	va_start (ap, _fmt);
+	vsnprintf (msg, sizeof(msg), _fmt, ap);
+	va_end (ap);
 
-	va_start(ap, fmt);
-	vsnprintf(buf, sizeof(buf), fmt, ap);
-	va_end(ap);
-
-	iproto_error(h, request, ret_code, buf);
+	iproto_error (_h, _req, _rcode, msg);
 }
 
 void

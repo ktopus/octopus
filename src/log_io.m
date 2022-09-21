@@ -1647,6 +1647,9 @@ remote_add_peer_primary (const struct sockaddr_in* _daddr)
 	// должен существовать всё время, пока существуют соединения, так
 	// что его нельзя распределять на стеке
 	//
+	// FIXME: кто и когда будет чистить пул памяти от уже ненужных
+	//        блоков памяти
+	//
 	static struct netmsg_pool_ctx ctx = { .pool = NULL };
 	if (!ctx.pool)
 		netmsg_pool_ctx_init (&ctx, "log_io_pool_ctx", 64*1024);
