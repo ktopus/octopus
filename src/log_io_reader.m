@@ -1834,9 +1834,7 @@ reader_remote_handshake (XLogReaderRemote* _self)
 				say_error ("%s: unknown handshake version:%"PRIu32, __func__, _self->m_ver);
 
 				reader_state_add (_self, XLOG_READER_STATE_FAIL);
-				reader_remote_close (_self);
 				return -1;
-				break;
 		}
 	}
 	//
@@ -1859,9 +1857,7 @@ reader_remote_handshake (XLogReaderRemote* _self)
 				say_error ("%s: unknown handshake version:%"PRIu32, __func__, _self->m_ver);
 
 				reader_state_add (_self, XLOG_READER_STATE_FAIL);
-				reader_remote_close (_self);
 				return -1;
-				break;
 		}
 	}
 	//
@@ -1889,9 +1885,7 @@ reader_remote_handshake (XLogReaderRemote* _self)
 					say_error ("%s: unknown handshake version:%"PRIu32, __func__, _self->m_ver);
 
 					reader_state_add (_self, XLOG_READER_STATE_FAIL);
-					reader_remote_close (_self);
 					return -1;
-					break;
 			}
 		}
 
@@ -1913,9 +1907,7 @@ reader_remote_handshake (XLogReaderRemote* _self)
 					say_error ("%s: unknown handshake version:%"PRIu32, __func__, _self->m_ver);
 
 					reader_state_add (_self, XLOG_READER_STATE_FAIL);
-					reader_remote_close (_self);
 					return -1;
-					break;
 			}
 		}
 	}
@@ -2224,9 +2216,10 @@ load_done
 		reader_state_add (self, XLOG_READER_STATE_FAIL);
 
 	//
-	// Любой сбой в работе загрузчика принудительно закрывает соединение
+	// Любой сбой в работе загрузчика принудительно закрывает соединение,
+	// просьба о повторении позже тоже принудительно закрывает соединение
 	//
-	if (reader_state (self)&XLOG_READER_STATE_FAIL)
+	if (reader_state (self)&(XLOG_READER_STATE_FAIL|XLOG_READER_STATE_RETRY_LATER))
 		reader_remote_close (self);
 
 	//
