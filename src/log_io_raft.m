@@ -3424,10 +3424,9 @@ raft_wait_for_quorum (Raft* _self, struct iproto_mbox* _mbox, int _votes, int _q
 	LIST_REMOVE (&consumer, conslink);
 
 	//
-	// Если изначально был задан таймаут, то завершаем работу таймера
+	// Завершаем работу таймера
 	//
-	if (_timeout > 0)
-		ev_timer_stop (&timeout);
+	ev_timer_stop (&timeout);
 
 	//
 	// Возвращаем общее число собранных положительных ответов на запрос
