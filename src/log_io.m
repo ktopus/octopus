@@ -1271,12 +1271,19 @@ print_row (struct tbuf* _out, const struct row_v14* _row, const struct tnt_modul
 			break;
 
 		case shard_vote|TAG_WLOG:
-			tbuf_printf (_out, "term:%"PRIu64", vote:%s", read_u64 (&row_data), read_cstring_u8 (&row_data));
+		{
+			u64         term = read_u64 (&row_data);
+			const char* vote = read_cstring_u8 (&row_data);
+			tbuf_printf (_out, "term:%"PRIu64", vote:%s", term, vote);
 			break;
+		}
 
 		case shard_commit|TAG_WLOG:
-			tbuf_printf (_out, "scn:%"PRIu64, read_u64 (&row_data));
+		{
+			u64 scn = read_u64 (&row_data);
+			tbuf_printf (_out, "scn:%"PRIu64, scn);
 			break;
+		}
 
 		case snap_final|TAG_SNAP:
 		case shard_final|TAG_SNAP:
@@ -1302,7 +1309,6 @@ print_row (struct tbuf* _out, const struct row_v14* _row, const struct tnt_modul
 	//
 	if (tbuf_len (&row_data) > 0)
 	{
-		assert (_module && *_module && (*_module)->print_row);
 		tbuf_append_lit (_out, " aux:");
 		hexdump (_out, _row->tag, &row_data);
 	}
