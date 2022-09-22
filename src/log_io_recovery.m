@@ -2129,11 +2129,6 @@ rcvr_nop_hb_writer (va_list UNP (_ap))
 					{
 						if ([shard submit:nop|TAG_WLOG len:sizeof (NO_DATA) data:&NO_DATA] == 0)
 							say_error ("%s: can't submit nop to shard:%"PRIu16, __func__, i);
-
-						//
-						// Время следующей генерации nop|TAG_WLOG
-						//
-						deadline = ev_now () + cfg.nop_hb_delay;
 					}
 				}
 
@@ -2172,12 +2167,15 @@ rcvr_nop_hb_writer (va_list UNP (_ap))
 			//
 			if (!reply || (reply->row_count != 1))
 				say_error ("%s: can't save nop to wlog", __func__);
-
-			//
-			// Время следующей генерации nop|TAG_WLOG
-			//
-			deadline = ev_now () + cfg.nop_hb_delay;
 		}
+
+		//
+		// Время следующей генерации nop|TAG_WLOG вычисляем обязательно в конце, так как
+		// на него завязано логика работы генерации nop для всех шардов и в процессе их
+		// обработки он меняться не должен
+		//
+		if (deadline < ev_now ())
+			deadline = ev_now () + cfg.nop_hb_delay;
 
 		//
 		// В любом случае запоминаем новое значение @a lsn
