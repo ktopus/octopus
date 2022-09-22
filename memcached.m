@@ -2268,6 +2268,13 @@ memcached_set (u16 _sid, struct MC_Params* _params, struct netmsg_head* _wbuf)
 	assert (_params);
 	assert (_wbuf);
 
+	//
+	// Выполняем данную секцию в режиме блокировки шарда только на чтение
+	// для согласования с остальными операциями над шардом. Обработчики
+	// протокола @a iproto так оборачивать не надо, это будет сделано
+	// автоматически диспетчером @a iproto запросов
+	//
+	rlock (rcvr_lock (_sid));
 	@try
 	{
 		//
@@ -2332,7 +2339,8 @@ memcached_set (u16 _sid, struct MC_Params* _params, struct netmsg_head* _wbuf)
 			iproto_raise_fmt (ERR_CODE_LEADER_UNKNOW, "leader of shard:%"PRIu16" is unknown", _sid);
 		}
 	}
-	MC_CATCH_SAY_AND_RELEASE_ERROR (_params->noreply, g_SERVER_ERROR, _wbuf)
+	MC_CATCH_SAY_AND_RELEASE_ERROR (_params->noreply, g_SERVER_ERROR, _wbuf);
+	runlock (rcvr_lock (_sid));
 }
 
 /**
@@ -2377,6 +2385,7 @@ memcached_add (u16 _sid, struct MC_Params* _params, struct netmsg_head* _wbuf)
 	assert (_params);
 	assert (_wbuf);
 
+	rlock (rcvr_lock (_sid));
 	@try
 	{
 		const u8* keys = memcached_keysparse (_params, 1);
@@ -2411,7 +2420,8 @@ memcached_add (u16 _sid, struct MC_Params* _params, struct netmsg_head* _wbuf)
 			iproto_raise_fmt (ERR_CODE_LEADER_UNKNOW, "leader of shard:%"PRIu16" is unknown", _sid);
 		}
 	}
-	MC_CATCH_SAY_AND_RELEASE_ERROR (_params->noreply, g_SERVER_ERROR, _wbuf)
+	MC_CATCH_SAY_AND_RELEASE_ERROR (_params->noreply, g_SERVER_ERROR, _wbuf);
+	runlock (rcvr_lock (_sid));
 }
 
 /**
@@ -2456,6 +2466,7 @@ memcached_replace (u16 _sid, struct MC_Params* _params, struct netmsg_head* _wbu
 	assert (_params);
 	assert (_wbuf);
 
+	rlock (rcvr_lock (_sid));
 	@try
 	{
 		const u8* keys = memcached_keysparse (_params, 1);
@@ -2490,7 +2501,8 @@ memcached_replace (u16 _sid, struct MC_Params* _params, struct netmsg_head* _wbu
 			iproto_raise_fmt (ERR_CODE_LEADER_UNKNOW, "leader of shard:%"PRIu16" is unknown", _sid);
 		}
 	}
-	MC_CATCH_SAY_AND_RELEASE_ERROR (_params->noreply, g_SERVER_ERROR, _wbuf)
+	MC_CATCH_SAY_AND_RELEASE_ERROR (_params->noreply, g_SERVER_ERROR, _wbuf);
+	runlock (rcvr_lock (_sid));
 }
 
 /**
@@ -2537,6 +2549,7 @@ memcached_cas (u16 _sid, struct MC_Params* _params, struct netmsg_head* _wbuf)
 	assert (_params);
 	assert (_wbuf);
 
+	rlock (rcvr_lock (_sid));
 	@try
 	{
 		const u8* keys = memcached_keysparse (_params, 1);
@@ -2572,7 +2585,8 @@ memcached_cas (u16 _sid, struct MC_Params* _params, struct netmsg_head* _wbuf)
 			iproto_raise_fmt (ERR_CODE_LEADER_UNKNOW, "leader of shard:%"PRIu16" is unknown", _sid);
 		}
 	}
-	MC_CATCH_SAY_AND_RELEASE_ERROR (_params->noreply, g_SERVER_ERROR, _wbuf)
+	MC_CATCH_SAY_AND_RELEASE_ERROR (_params->noreply, g_SERVER_ERROR, _wbuf);
+	runlock (rcvr_lock (_sid));
 }
 
 /**
@@ -2619,6 +2633,7 @@ memcached_append (u16 _sid, struct MC_Params* _params, i8 _back, struct netmsg_h
 	assert (_params);
 	assert (_wbuf);
 
+	rlock (rcvr_lock (_sid));
 	@try
 	{
 		const u8* keys = memcached_keysparse (_params, 1);
@@ -2654,7 +2669,8 @@ memcached_append (u16 _sid, struct MC_Params* _params, i8 _back, struct netmsg_h
 			iproto_raise_fmt (ERR_CODE_LEADER_UNKNOW, "leader of shard:%"PRIu16" is unknown", _sid);
 		}
 	}
-	MC_CATCH_SAY_AND_RELEASE_ERROR (_params->noreply, g_SERVER_ERROR, _wbuf)
+	MC_CATCH_SAY_AND_RELEASE_ERROR (_params->noreply, g_SERVER_ERROR, _wbuf);
+	runlock (rcvr_lock (_sid));
 }
 
 /**
@@ -2700,6 +2716,7 @@ memcached_inc (u16 _sid, struct MC_Params* _params, i8 _sign, struct netmsg_head
 	assert (_params);
 	assert (_wbuf);
 
+	rlock (rcvr_lock (_sid));
 	@try
 	{
 		const u8* keys = memcached_keysparse (_params, 1);
@@ -2732,7 +2749,8 @@ memcached_inc (u16 _sid, struct MC_Params* _params, i8 _sign, struct netmsg_head
 			iproto_raise_fmt (ERR_CODE_LEADER_UNKNOW, "leader of shard:%"PRIu16" is unknown", _sid);
 		}
 	}
-	MC_CATCH_SAY_AND_RELEASE_ERROR (_params->noreply, g_SERVER_ERROR, _wbuf)
+	MC_CATCH_SAY_AND_RELEASE_ERROR (_params->noreply, g_SERVER_ERROR, _wbuf);
+	runlock (rcvr_lock (_sid));
 }
 
 /**
@@ -2774,6 +2792,7 @@ memcached_touch (u16 _sid, struct MC_Params* _params, struct netmsg_head* _wbuf)
 	assert (_params);
 	assert (_wbuf);
 
+	rlock (rcvr_lock (_sid));
 	@try
 	{
 		const u8* keys = memcached_keysparse (_params, 1);
@@ -2805,7 +2824,8 @@ memcached_touch (u16 _sid, struct MC_Params* _params, struct netmsg_head* _wbuf)
 			iproto_raise_fmt (ERR_CODE_LEADER_UNKNOW, "leader of shard:%"PRIu16" is unknown", _sid);
 		}
 	}
-	MC_CATCH_SAY_AND_RELEASE_ERROR (_params->noreply, g_SERVER_ERROR, _wbuf)
+	MC_CATCH_SAY_AND_RELEASE_ERROR (_params->noreply, g_SERVER_ERROR, _wbuf);
+	runlock (rcvr_lock (_sid));
 }
 
 /**
@@ -2845,6 +2865,7 @@ memcached_del (u16 _sid, struct MC_Params* _params, struct netmsg_head* _wbuf)
 	assert (_params);
 	assert (_wbuf);
 
+	rlock (rcvr_lock (_sid));
 	@try
 	{
 		const u8* keys = memcached_keysparse (_params, 1);
@@ -2875,7 +2896,8 @@ memcached_del (u16 _sid, struct MC_Params* _params, struct netmsg_head* _wbuf)
 			iproto_raise_fmt (ERR_CODE_LEADER_UNKNOW, "leader of shard:%"PRIu16" is unknown", _sid);
 		}
 	}
-	MC_CATCH_SAY_AND_RELEASE_ERROR (_params->noreply, g_SERVER_ERROR, _wbuf)
+	MC_CATCH_SAY_AND_RELEASE_ERROR (_params->noreply, g_SERVER_ERROR, _wbuf);
+	runlock (rcvr_lock (_sid));
 }
 
 /**
@@ -2921,6 +2943,10 @@ memcached_get (u16 _sid, struct MC_Params* _params, i8 _nover, struct netmsg_hea
 	assert (_params);
 	assert (_wbuf);
 
+	//
+	// Поскольку команда get выполняется в режиме NONBLOCK, то для неё
+	// не нужно выполнять блокировку шарда
+	//
 	@try
 	{
 		const u8* keys = memcached_keysparse (_params, 0);
@@ -3001,6 +3027,7 @@ memcached_gat (u16 _sid, struct MC_Params* _params, i8 _nover, struct netmsg_hea
 	assert (_params);
 	assert (_wbuf);
 
+	rlock (rcvr_lock (_sid));
 	@try
 	{
 		const u8* keys = memcached_keysparse (_params, 0);
@@ -3033,7 +3060,8 @@ memcached_gat (u16 _sid, struct MC_Params* _params, i8 _nover, struct netmsg_hea
 			iproto_raise_fmt (ERR_CODE_LEADER_UNKNOW, "leader of shard:%"PRIu16" is unknown", _sid);
 		}
 	}
-	MC_CATCH_SAY_AND_RELEASE_ERROR (false, g_SERVER_ERROR, _wbuf)
+	MC_CATCH_SAY_AND_RELEASE_ERROR (false, g_SERVER_ERROR, _wbuf);
+	runlock (rcvr_lock (_sid));
 }
 
 /**
@@ -3074,6 +3102,7 @@ memcached_flushAll (u16 _sid, struct MC_Params* _params, struct netmsg_head* _wb
 	assert (_params);
 	assert (_wbuf);
 
+	rlock (rcvr_lock (_sid));
 	@try
 	{
 		id<Shard> shard = rcvr_shard (_sid);
@@ -3099,7 +3128,8 @@ memcached_flushAll (u16 _sid, struct MC_Params* _params, struct netmsg_head* _wb
 			iproto_raise_fmt (ERR_CODE_LEADER_UNKNOW, "leader of shard:%"PRIu16" is unknown", _sid);
 		}
 	}
-	MC_CATCH_SAY_AND_RELEASE_ERROR (_params->noreply, g_SERVER_ERROR, _wbuf)
+	MC_CATCH_SAY_AND_RELEASE_ERROR (_params->noreply, g_SERVER_ERROR, _wbuf);
+	runlock (rcvr_lock (_sid));
 }
 
 /**
