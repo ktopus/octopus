@@ -265,7 +265,7 @@ convert_row_v12_to_v14 (struct tbuf* _b, u16 _type)
 		//
 		// FIXME: в шаблоне конфига есть пояснение по этому параметру, надо разобраться
 		//
-		if (cfg.io12_hack && (v12->scn <= 0))
+		if (/*cfg.io12_hack && */(v12->scn <= 0))
 		{
 			assert (v12->lsn > 0);
 			v12->scn = v12->lsn;
@@ -322,6 +322,7 @@ convert_row_v12_to_v14 (struct tbuf* _b, u16 _type)
 		// Для начальной записи снапшота данные исходной записи игнорируем
 		//
 		case snap_initial|TAG_SNAP:
+			_row_v14 (&b)->scn = 0;
 			write_u8 (&b, 1);
 			_row_v14 (&b)->len += sizeof (u8);
 
@@ -335,6 +336,7 @@ convert_row_v12_to_v14 (struct tbuf* _b, u16 _type)
 		// Для финальной записи снапшота данные исходной записи игнорируем
 		//
 		case snap_final|TAG_SNAP:
+			_row_v14 (&b)->scn = 0;
 			tbuf_append (&b, &NO_DATA, sizeof (NO_DATA));
 			_row_v14 (&b)->len += sizeof (NO_DATA);
 
