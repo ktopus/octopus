@@ -1666,6 +1666,8 @@ rcvr_shard_alter_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 			// Новое количество инстансов в конфигурации
 			//
 			u8 peers_count = sop_peers_count (sop) + 1;
+			if (peers_count > MAX_SHARD_PEERS)
+				iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "max peers count %i of configuration exceeded", (int)MAX_SHARD_PEERS);
 
 			//
 			// Новый список инстансов
@@ -1718,7 +1720,7 @@ rcvr_shard_alter_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 			if (idx < 0)
 				iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "peer '%s' is not in shard configuration", peer_name);
 			//
-			// Лидера удалить нельзя
+			// Лидера удалить нельзя, только вместе со всем шардом другой командой
 			//
 			if (idx == 0)
 				iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "peer '%s' is a leader", peer_name);

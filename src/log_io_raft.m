@@ -1,6 +1,6 @@
 /**
  * @file
- * @brief Реализация протокола <Shard> для режимов снихронизации POR/RAFT
+ * @brief Реализация протокола Shard для режимов снихронизации POR/RAFT
  * @author Yuriy Vostrikov
  * @author Sergey N. Yatskevich <syatskevich@gmail.com>
  *
