@@ -3799,6 +3799,12 @@ raft_check_leader (va_list _ap)
 			continue;
 
 		//
+		// Данная секция критическая, её надо выполнять в режиме исключительной блокировки
+		// шарда от параллельных запросов иначе можем получить месиво в логе
+		//
+		wlock (rcvr_lock (self->m_id));
+
+		//
 		// Если лидер не подтвердил свои полномочия в заданный срок, то переходим в режим
 		// кандидата в лидеры в следующем выборном цикле и переходим к перевыборам
 		//
@@ -3829,6 +3835,7 @@ raft_check_leader (va_list _ap)
 		{
 			say_error ("%s: can't save data to wlog, fallback into follower mode", __func__);
 			raft_as_follower (self, self->m_term, RAFT_AS_FOLLOWER_RESTART_ALL);
+			wunlock (rcvr_lock (self->m_id));
 			break;
 		}
 
@@ -3854,7 +3861,10 @@ raft_check_leader (va_list _ap)
 			// ожидания данная нить должна завершиться безусловно ничего больше не меняя
 			//
 			if (self->m_check_leader != fiber)
+			{
+				wunlock (rcvr_lock (self->m_id));
 				break;
+			}
 		}
 
 		//
@@ -3867,11 +3877,92 @@ raft_check_leader (va_list _ap)
 			say_info ("%s: quorum for shard:%"PRIu16" is not reached v/q:%"PRIu8"/%"PRIu8", fallback into follower mode",
 					  __func__, self->m_id, votes, quorum);
 			raft_as_follower (self, self->m_term, RAFT_AS_FOLLOWER_RESTART_ALL);
+			wunlock (rcvr_lock (self->m_id));
 			break;
 		}
 
-		say_info ("%s: quorum for shard:%"PRIu16" reached v/q:%"PRIu8"/%"PRIu8", try to distribute new configuration",
-				  __func__, self->m_id, votes, quorum);
+		//
+		// За нас проголосовало большинство фолловеров шарда
+		//
+		say_info ("%s: vote quorum for shard:%"PRIu16" reached v/q:%"PRIu8"/%"PRIu8, __func__, self->m_id, votes, quorum);
+
+		//
+		// Здесь надо предварительно получить кворум и закоммитить те записи, что у нас
+		// остались в логе неподтверждёнными от предыдущего лидера, так как он их мог у
+		// себя уже подтвердить, только до нас это не дошло и он после рестарта не
+		// сможет корректно загрузить себе нашу конфигурацию и включиться в шард в
+		// режиме фолловера. Если же он не получил кворум на данные записи, то он их
+		// с нас загрузит и подтвердит на общих основаниях
+		//
+		for (struct log_entry* le = TAILQ_NEXT (self->m_commited, link); le; le = TAILQ_NEXT (le, link))
+		{
+			//
+			// Получаем кворум на данную запись в логе. Если кворум получить не удалось,
+			// то прерываем процедуру распространения лога и переходим в режим обычного
+			// фолловера
+			//
+			if (!raft_log_entry_submit (self, le))
+				break;
+
+			//
+			// Если кворум на запись получен, то пишем в журнал специальную запись с
+			// подтверждением коммита. Нам необходимо писать такую запись, так как на
+			// лидере коммит подтверждается кворумом и только лидер знает собрал он его
+			// или нет и нужно этот факт где-то записать, чтобы затем при рестарте
+			// корректно восстановить своё состояние
+			//
+			int r = raft_wlog_commit (self, le->ssn);
+
+			//
+			// Если возникла проблема записи на диск или нас прервали
+			//
+			if (r <= 0)
+			{
+				//
+				// Если возникла проблема с журналом, то переходим в режим нормального
+				// фолловера в том же выборном цикле. Будем постоянно ругаться в лог и
+				// отказывать всем и во всём пока проблему с диском не устранят
+				//
+				// Здесь лог можно не обрезать, так как в режиме фолловера он будет обрезан
+				// при приходе записи от нового лидера
+				//
+				if (r == 0)
+					say_error ("%s: can't save data to wlog, fallback into follower mode", __func__);
+
+				//
+				// При проблемах с журналом или если нас прервали, то запись в любом
+				// случае не подтверждаем
+				//
+				break;
+			}
+
+			//
+			// Подтверждаем все записи до текущей включительно
+			//
+			raft_log_commit_to (self, le->ssn);
+
+			//
+			// Всё должно быть закоммичено до текущей записи включительно
+			//
+			assert (le == self->m_commited);
+		}
+
+		//
+		// Если не все записи лога подтверждены, то переходим обратно в режим фолловера
+		//
+		if (self->m_commited != TAILQ_LAST (&self->m_log, log_tailq))
+		{
+			say_info ("%s: can't commit log for shard:%"PRIu16", fallback into follower mode", __func__, self->m_id);
+			raft_as_follower (self, self->m_term, RAFT_AS_FOLLOWER_RESTART_ALL);
+			wunlock (rcvr_lock (self->m_id));
+			break;
+		}
+
+		//
+		// Всё, наш лог согласован с большинством фолловеров и мы можем переходить
+		// к конструированию и рассылке новой конфигурации
+		//
+		say_info ("%s: log for shard:%"PRIu16" is commited, try to distribute new configuration", __func__, self->m_id);
 
 		//
 		// Текущая конфигурация шарда во внутреннем формате
@@ -3898,6 +3989,7 @@ raft_check_leader (va_list _ap)
 		//       передачей в метод преобразуем внутренний формат в универсальный
 		//
 		[self submit_sop:sop_dup (sop, 0, fiber->pool)];
+		wunlock (rcvr_lock (self->m_id));
 		break;
 	}
 
