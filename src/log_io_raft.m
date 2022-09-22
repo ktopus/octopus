@@ -933,7 +933,7 @@ raft_wlog_commit (Raft* _self, u64 _scn)
  *             * -1 - сохранение записи было прервано.
  */
 static int
-raft_wlog_vote (Raft* _self, u8 _vote)
+raft_wlog_vote (Raft* _self, u64 _term, u8 _vote)
 {
 	assert (_self);
 	assert (rcvr_wlog ());
@@ -956,6 +956,9 @@ raft_wlog_vote (Raft* _self, u8 _vote)
 	//
 	// Инициализируем заголовок записи
 	//
+	// @a scn в данном случае нужен, чтобы данная запись корректно фильтровалась
+	// загрузчиками журнала
+	//
 	struct row_v14 row;
 	memset (&row, 0, sizeof (row));
 	row.shard_id = _self->m_id;
@@ -976,7 +979,7 @@ raft_wlog_vote (Raft* _self, u8 _vote)
 	//
 	// Присоединяем к записи выборный период голосующего
 	//
-	[rcvr_wlog () pack_append:&pack len:sizeof (_self->m_term) data:&_self->m_term];
+	[rcvr_wlog () pack_append:&pack len:sizeof (_term) data:&_term];
 	//
 	// Присоединяем имя инстанса, за который отдан наш голос
 	//
@@ -3822,7 +3825,7 @@ raft_check_leader (va_list _ap)
 		// Будем постоянно ругаться в лог и отказывать всем и во всём пока проблему
 		// с диском не устранят. Работу данной нити завершаем
 		//
-		if (raft_wlog_vote (self, self->m_voted_for) != 1)
+		if (raft_wlog_vote (self, self->m_term, self->m_voted_for) != 1)
 		{
 			say_error ("%s: can't save data to wlog, fallback into follower mode", __func__);
 			raft_as_follower (self, self->m_term, RAFT_AS_FOLLOWER_RESTART_ALL);
@@ -4241,7 +4244,7 @@ raft_vote_cb (struct netmsg_head* _wbuf, struct iproto* _msg)
 				// Будем постоянно ругаться в лог и отказывать всем и во всём пока проблему
 				// с диском не устранят
 				//
-				if (raft_wlog_vote (self, msg->header.peer) == 1)
+				if (raft_wlog_vote (self, msg->header.term, msg->header.peer) == 1)
 				{
 					self->m_term      = msg->header.term;
 					self->m_voted_for = msg->header.peer;
