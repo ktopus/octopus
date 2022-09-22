@@ -225,14 +225,8 @@ rcvr_lsn ()
 		return [g_hot_standby_reader lsn];
 
 	//
-	// Если @a lsn определить невозможно, то ни одного шарда быть
-	// не может, так как им просто неоткуда взяться
+	// Если @a lsn определить невозможно, то возвращаем 0
 	//
-#ifndef NDEBUG
-	for (u16 i = 0; i < MAX_SHARDS; ++i)
-		assert (g_shards[i].shard == nil);
-#endif
-
 	return 0;
 }
 
