@@ -1272,6 +1272,11 @@ print_row (struct tbuf* _out, const struct row_v14* _row, const struct tnt_modul
 
 		case shard_vote|TAG_WLOG:
 		{
+			//
+			// При передаче параметров через ... порядок из вычисления не
+			// определён, поэтому сначала загружаем данные из буфера, а уже
+			// затем передаём их в printf
+			//
 			u64         term = read_u64 (&row_data);
 			const char* vote = read_cstring_u8 (&row_data);
 			tbuf_printf (_out, "term:%"PRIu64", vote:%s", term, vote);
