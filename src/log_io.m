@@ -1285,8 +1285,8 @@ print_row (struct tbuf* _out, const struct row_v14* _row, const struct tnt_modul
 
 		case shard_commit|TAG_WLOG:
 		{
-			u64 scn = read_u64 (&row_data);
-			tbuf_printf (_out, "scn:%"PRIu64, scn);
+			u64 ssn = read_u64 (&row_data);
+			tbuf_printf (_out, "ssn:%"PRIu64, ssn);
 			break;
 		}
 
