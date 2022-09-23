@@ -906,15 +906,19 @@ static int
 raft_wlog_commit (Raft* _self, struct log_entry* _le)
 {
 	assert (_self && _le);
+	assert ((_le->flags&LOG_ENTRY_FLAG_PERSIST) != 0);
 	assert (rcvr_wlog ());
 
 	//
 	// Инициализируем заголовок записи
 	//
+	// Поскольку мы фиксируем получение кворума на запись, то в качестве
+	// @a scn используем @a ssn этой записи!
+	//
 	struct row_v14 row;
 	memset (&row, 0, sizeof (row));
 	row.shard_id = _self->m_id;
-	row.scn      = _le->scn;
+	row.scn      = _le->ssn;
 	row.tag      = shard_commit|TAG_WLOG;
 	row.tm       = ev_now ();
 
@@ -928,7 +932,7 @@ raft_wlog_commit (Raft* _self, struct log_entry* _le)
 	//
 	// Сохраняем запись на диске
 	//
-	int r = raft_wlog_row (_self, &row, sizeof (_le->scn), &_le->scn);
+	int r = raft_wlog_row (_self, &row, sizeof (_le->ssn), &_le->ssn);
 	//
 	// "Освобождаем" запись от ожидающей нити
 	//
