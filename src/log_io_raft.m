@@ -903,10 +903,9 @@ raft_wlog_snap_data (Raft* _self, u64 _scn, u16 _tag, u32 _len, const void* _dat
  *             * -1 - сохранение записи было прервано.
  */
 static int
-raft_wlog_commit (Raft* _self, u64 _scn)
+raft_wlog_commit (Raft* _self, struct log_entry* _le)
 {
-	assert (_self);
-	assert (_scn > 0);
+	assert (_self && _le);
 	assert (rcvr_wlog ());
 
 	//
@@ -915,14 +914,27 @@ raft_wlog_commit (Raft* _self, u64 _scn)
 	struct row_v14 row;
 	memset (&row, 0, sizeof (row));
 	row.shard_id = _self->m_id;
-	row.scn      = _scn;
+	row.scn      = _le->scn;
 	row.tag      = shard_commit|TAG_WLOG;
 	row.tm       = ev_now ();
 
 	//
+	// Поскольку запись подтверждения коммита относится к конкретной записи
+	// лога, то отмечаем данную нить как ожидающую подтверждения сохранения
+	// данных на диске, чтобы корректно работал откат записей и проверка на
+	// assert в submit
+	//
+	_le->waiter = fiber;
+	//
 	// Сохраняем запись на диске
 	//
-	return raft_wlog_row (_self, &row, sizeof (_scn), &_scn);
+	int r = raft_wlog_row (_self, &row, sizeof (_le->scn), &_le->scn);
+	//
+	// "Освобождаем" запись от ожидающей нити
+	//
+	_le->waiter = nil;
+
+	return r;
 }
 
 /**
@@ -3552,7 +3564,7 @@ raft_log_entry_commit (Raft* _self, struct log_entry* _le)
 		// где-то записать, чтобы затем при рестарте корректно восстановить
 		// своё состояние
 		//
-		int r = raft_wlog_commit (_self, _le->ssn);
+		int r = raft_wlog_commit (_self, _le);
 
 		//
 		// Если всё успешно сохранилось
@@ -3914,7 +3926,7 @@ raft_check_leader (va_list _ap)
 			// или нет и нужно этот факт где-то записать, чтобы затем при рестарте
 			// корректно восстановить своё состояние
 			//
-			int r = raft_wlog_commit (self, le->ssn);
+			int r = raft_wlog_commit (self, le);
 
 			//
 			// Если возникла проблема записи на диск или нас прервали
@@ -5675,7 +5687,7 @@ submit_sop:(struct shard_op*)_sop
 	// как в случае обычного сабмита, так как операция подтверждения конфигурации
 	// должна запускаться с исключительной блокировкой шарда
 	//
-	if (raft_wlog_commit (self, nop_le->ssn) != 1)
+	if (raft_wlog_commit (self, nop_le) != 1)
 	{
 		say_error ("%s: can't submit commit:%"PRIu64" to shard:%"PRIu16" wlog, fallback into follower",
 				   __func__, nop_le->ssn, m_id);
