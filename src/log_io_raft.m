@@ -3600,13 +3600,8 @@ raft_log_entry_commit (Raft* _self, struct log_entry* _le)
 		{
 			say_error ("%s: can't save data to wlog, fallback into follower mode", __func__);
 			raft_as_follower (_self, _self->m_term, RAFT_AS_FOLLOWER_RESTART_ALL);
+			return false;
 		}
-
-		//
-		// При проблемах с журналом или если нас прервали, то запись в любом
-		// случае не подтверждаем
-		//
-		return false;
 	}
 
 	//
