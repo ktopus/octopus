@@ -912,13 +912,16 @@ raft_wlog_commit (Raft* _self, struct log_entry* _le)
 	//
 	// Инициализируем заголовок записи
 	//
-	// Поскольку мы фиксируем получение кворума на запись, то в качестве
-	// @a scn используем @a ssn этой записи!
+	// Для данной записи в качестве @a scn берём последнюю подтверждённую
+	// запись, так как при параллельном выполнении запроса с момента создания
+	// самой @a _le могло пройти подтверждение части записей. Установить в
+	// качестве @a scn @ _le->ssn мы тоже не можем, так как часть записей с
+	// предыдущими значениями @a scn ещё могут быть не подтверждены
 	//
 	struct row_v14 row;
 	memset (&row, 0, sizeof (row));
 	row.shard_id = _self->m_id;
-	row.scn      = _le->ssn;
+	row.scn      = _self->m_commited->ssn;
 	row.tag      = shard_commit|TAG_WLOG;
 	row.tm       = ev_now ();
 
@@ -930,7 +933,7 @@ raft_wlog_commit (Raft* _self, struct log_entry* _le)
 	//
 	_le->waiter = fiber;
 	//
-	// Сохраняем запись на диске
+	// Сохраняем запись о коммите записи на диске
 	//
 	int r = raft_wlog_row (_self, &row, sizeof (_le->ssn), &_le->ssn);
 	//
