@@ -232,10 +232,10 @@ memcached_dispatch (u16 _sid, int _fd, struct tbuf* _rbuf, struct netmsg_head* _
 				// Загружаем данные в буфер (здесь память буфера может быть при необходимости
 				// переаллоцирована)
 				//
-				int r = fiber_recv (_fd, _rbuf);
+				ssize_t r = fiber_recv (_fd, _rbuf);
 				if (r <= 0)
 				{
-					say_debug ("%s: read returned %i, closing connection", __func__, r);
+					say_debug ("%s: read returned %"PRIi64", closing connection", __func__, r);
 					return -1;
 				}
 			}
