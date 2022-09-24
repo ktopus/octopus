@@ -2171,7 +2171,8 @@ read_row
 		return NULL;
 	}
 
-	say_debug2 ("%s: lsn:%"PRIu64, __func__, _row_v14 (&b)->lsn);
+	say_debug2 ("%s: lsn:%"PRIu64" shard:%"PRIu16" scn:%"PRIu64" ssn:%"PRIu64" tag:%s", __func__, _row_v14 (&b)->lsn,
+				_row_v14 (&b)->shard_id, _row_v14 (&b)->scn, _row_v14 (&b)->ssn, xlog_tag_to_a (_row_v14 (&b)->tag, NULL));
 	return _row_v14 (&b);
 }
 

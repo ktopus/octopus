@@ -2549,8 +2549,8 @@ fetch
 
 	if (row)
 	{
-		say_debug ("%s: lsn:%"PRIu64" scn:%"PRIu64" ssn:%"PRIu64" tag:%s", __func__,
-				   row->lsn, row->scn, row->ssn, xlog_tag_to_a (row->tag, NULL));
+		say_debug ("%s: lsn:%"PRIu64" shard:%"PRIu16" scn:%"PRIu64" ssn:%"PRIu64" tag:%s", __func__,
+				   row->lsn, row->shard_id, row->scn, row->ssn, xlog_tag_to_a (row->tag, NULL));
 	}
 
 	return row;

@@ -102,8 +102,8 @@ SLIST_HEAD(SFiber, Fiber);
 
 extern struct SFiber fibers, zombie_fibers;
 
-void fiber_init (const char *sched_name);
-struct Fiber *fiber_create (const char *_name, void (*_f)(va_list va), ...);
+void fiber_init (const char* _sched_name);
+struct Fiber* fiber_create (const char *_name, void (*_f)(va_list va), ...);
 void fiber_destroy_all();
 int wait_for_child(pid_t pid);
 
@@ -151,12 +151,13 @@ void fiber_create_fake(const char* name);
 void fiber_destroy_fake();
 #endif
 
-/* "blocking" calls */
-ssize_t fiber_recv(int fd, struct tbuf *rbuf);
-ssize_t fiber_read(int fd, void *buf, size_t count);
-ssize_t fiber_write(int fd, const void *buf, size_t count);
 struct netmsg_head;
-ssize_t fiber_writev(int fd, struct netmsg_head *head);
+
+/* "blocking" calls */
+ssize_t fiber_recv (int _fd, struct tbuf* _rbuf);
+ssize_t fiber_read (int _fd, void* _buf, size_t _count);
+ssize_t fiber_write (int _fd, const void *_buf, size_t _count);
+ssize_t fiber_writev (int _fd, struct netmsg_head* _head);
 
 struct rwlock {
 	bool locked;

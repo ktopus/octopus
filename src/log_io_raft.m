@@ -2794,8 +2794,8 @@ raft_append (Raft* _self, u8 _flags, u64 _scn, u64 _prev_term, u64 _ssn, u64 _te
 	//
 	// FIXME: отладочный вывод. Для удаления
 	//
-	say_debug ("%s: tm:%f prev_le:%p prev_le->term:%"PRIu64" _prev_term:%"PRIu64", prev_le->ssn:%"PRIu64", _ssn:%"PRIu64", _self->m_commited->ssn:%"PRIu64,
-			   __func__, ev_now (), prev_le, prev_le ? prev_le->term : 0, _prev_term, prev_le ? prev_le->ssn : 0, _ssn, _self->m_commited->ssn);
+	say_debug ("%s: prev_le:%p prev_le->term:%"PRIu64" _prev_term:%"PRIu64", prev_le->ssn:%"PRIu64", _ssn:%"PRIu64", _self->m_commited->ssn:%"PRIu64,
+			   __func__, prev_le, prev_le ? prev_le->term : 0, _prev_term, prev_le ? prev_le->ssn : 0, _ssn, _self->m_commited->ssn);
 
 	//
 	// Если такая запись найдена и её выборный цикл совпадает с тем, который указан

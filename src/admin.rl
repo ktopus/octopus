@@ -206,13 +206,11 @@ static char *
 rbuf_getline(int fd, struct tbuf *rbuf)
 {
 	char *endline;
-	while ((endline = memchr(rbuf->ptr, '\n', tbuf_len(rbuf))) == NULL) {
-		if (tbuf_len(rbuf) > 0 && *(char*)(rbuf->ptr) == 0x04 /* Ctrl-D */)
+	while ((endline = memchr (rbuf->ptr, '\n', tbuf_len(rbuf))) == NULL)
+	{
+		if ((tbuf_len (rbuf) > 0) && (*(char*)(rbuf->ptr) == 0x04)/* Ctrl-D */)
 			return NULL;
-		ssize_t r = fiber_recv(fd, rbuf);
-		if (r < 0 && (errno == EAGAIN || errno == EWOULDBLOCK ||
-			      errno == EINTR))
-			continue;
+		ssize_t r = fiber_recv (fd, rbuf);
 		if (r <= 0)
 			return NULL;
 	}

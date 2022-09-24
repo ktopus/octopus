@@ -436,100 +436,149 @@ fiber_wakeup_pending(void)
 }
 
 ssize_t
-fiber_recv(int fd, struct tbuf *rbuf)
+fiber_recv (int _fd, struct tbuf* _rbuf)
 {
-	ev_io io = { .coro = 1 };
-	ev_io_init(&io, (void *)fiber, fd, EV_READ);
-	ev_io_start(&io);
-	yield();
-	ev_io_stop(&io);
-	tbuf_ensure(rbuf, 16 * 1024);
-	return tbuf_recv(rbuf, fd);
+	ssize_t r;
+	for (;;)
+	{
+		tbuf_ensure (_rbuf, 16*1024);
+		if ((r = tbuf_recv (_rbuf, _fd)) <= 0)
+		{
+			if (r < 0)
+			{
+				if ((errno == EAGAIN) || (errno == EWOULDBLOCK) || (errno == EINTR))
+				{
+					ev_io io = { .coro = 1 };
+					ev_io_init (&io, (void*)fiber, _fd, EV_READ);
+					ev_io_start (&io);
+					void* w = yield ();
+					ev_io_stop (&io);
+
+					if (!w)
+						break;
+					continue;
+				}
+
+				say_syserror ("%s: read", __func__);
+			}
+
+			else if (r == 0)
+				say_debug ("%s: fd:%i eof", __func__, _fd);
+		}
+
+		break;
+	}
+
+	return r;
 }
 
 ssize_t
-fiber_read(int fd, void *buf, size_t count)
+fiber_read (int _fd, void* _buf, size_t _count)
 {
-	ssize_t r, done = 0;
-	ev_io io = { .coro = 1 };
-	ev_io_init(&io, (void *)fiber, fd, EV_READ);
-	ev_io_start(&io);
+	ssize_t done = 0;
+	while (_count > done)
+	{
+		ssize_t r;
+		if ((r = read (_fd, _buf + done, _count - done)) <= 0)
+		{
+			if (r < 0)
+			{
+				if ((errno == EAGAIN) || (errno == EWOULDBLOCK) || (errno == EINTR))
+				{
+					ev_io io = { .coro = 1 };
+					ev_io_init (&io, (void*)fiber, _fd, EV_READ);
+					ev_io_start (&io);
+					void* w = yield ();
+					ev_io_stop (&io);
 
-	while (count > done) {
-		yield();
-		r = read(fd, buf + done, count - done);
-
-		if (unlikely(r <= 0)) {
-			if (r < 0) {
-				if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)
+					if (!w)
+						break;
 					continue;
-				say_syserror("%s: read", __func__);
-				break;
+				}
+
+				say_syserror ("%s: read", __func__);
 			}
-			if (r == 0) {
-				say_debug("%s: fd:%i eof", __func__, fd);
-				break;
-			}
+
+			else if (r == 0)
+				say_debug ("%s: fd:%i eof", __func__, _fd);
+
+			break;
 		}
+
 		done += r;
 	}
-	ev_io_stop(&io);
 
 	return done;
 }
 
 ssize_t
-fiber_write(int fd, const void *buf, size_t count)
+fiber_write (int _fd, const void* _buf, size_t _count)
 {
-	int r;
-	unsigned int done = 0;
-	ev_io io = { .coro = 1 };
-	ev_io_init(&io, (void *)fiber, fd, EV_WRITE);
-	ev_io_start(&io);
+	ssize_t done = 0;
+	do
+	{
+		ssize_t r;
+		if ((r = write (_fd, _buf + done, _count - done)) < 0)
+		{
+			if ((errno == EAGAIN) || (errno == EWOULDBLOCK) || (errno == EINTR))
+			{
+				ev_io io = { .coro = 1 };
+				ev_io_init (&io, (void*)fiber, _fd, EV_WRITE);
+				ev_io_start (&io);
+				void* w = yield ();
+				ev_io_stop (&io);
 
-	do {
-		yield();
-		if ((r = write(fd, buf + done, count - done)) < 0) {
-			if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)
+				if (!w)
+					break;
 				continue;
-			say_syserror("%s: write", __func__);
+			}
+
+			say_syserror ("%s: write", __func__);
 			break;
 		}
+
 		done += r;
-	} while (count != done);
-	ev_io_stop(&io);
+	}
+	while (_count != done);
 
 	return done;
 }
 
 ssize_t
-fiber_writev(int fd, struct netmsg_head *head)
+fiber_writev (int _fd, struct netmsg_head* _head)
 {
-	int r;
-	unsigned int done = 0;
-	ev_io io = { .coro = 1 };
-	ev_io_init(&io, (void *)fiber, fd, EV_WRITE);
-	ev_io_start(&io);
+	ssize_t done = 0;
+	do
+	{
+		ssize_t r;
+		if ((r = netmsg_writev (_fd, _head)) < 0)
+		{
+			if ((errno == EAGAIN) || (errno == EWOULDBLOCK) || (errno == EINTR))
+			{
+				ev_io io = { .coro = 1 };
+				ev_io_init (&io, (void*)fiber, _fd, EV_WRITE);
+				ev_io_start (&io);
+				void* w = yield ();
+				ev_io_stop (&io);
 
-	do {
-		yield();
-		if ((r = netmsg_writev(fd, head)) < 0) {
-			if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)
+				if (!w)
+					break;
 				continue;
-			say_syserror("%s: write", __func__);
+			}
+
+			say_syserror ("%s: write", __func__);
 			break;
 		}
+
 		done += r;
-	} while (head->bytes > 0);
-	ev_io_stop(&io);
+	}
+	while (_head->bytes > 0);
 
 	return done;
 }
-
-
 
 void
-fiber_init(const char *sched_name)
+fiber_init (const char* _sched_name)
 {
 	SLIST_INIT(&fibers);
 	SLIST_INIT(&zombie_fibers);
@@ -539,7 +588,7 @@ fiber_init(const char *sched_name)
 
 	sched = [Fiber alloc];
 	sched->fid = 1;
-	sched->name = sched_name ?: "sched";
+	sched->name = _sched_name ?: "sched";
 	sched->ushard = -1;
 	fiber_alloc(sched);
 	sched_ctx = &sched->coro.ctx;
