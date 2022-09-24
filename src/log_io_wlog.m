@@ -205,7 +205,7 @@ _wlog_confirm (_WLog* _wlog)
 		_wlog->m_state->lsn = lsn;
 
 		//
-		// Если сконфигурирована задержка сброса буферов на диск и она истекла
+		// Если задана задержка сброса буферов на диск и она истекла
 		//
 		if ((cfg.wal_fsync_delay >= 0) && ((ev_now () - last_flush) >= cfg.wal_fsync_delay))
 		{
@@ -669,7 +669,8 @@ _wlog_run (int _parent_fd, int UNP(_fd), void* _state, int _len)
 	for (;;)
 	{
 		//
-		// Увеличиваем размер буфера для приёма данных минимум до 16Кбайт
+		// Каждый раз перед приёмом данных гарантируем, что у нас не менее 16Кбайт
+		// свободной памяти для приёма данных
 		//
 		tbuf_ensure (&rbuf, 16*1024);
 
@@ -680,8 +681,11 @@ _wlog_run (int _parent_fd, int UNP(_fd), void* _state, int _len)
 		//
 		if (tbuf_len (&rbuf) == 0)
 		{
+			//
+			// Здесь повисаем в блокирующем режиме, пока не придут данные
+			//
 			ssize_t r = tbuf_recv (&rbuf, _parent_fd);
-			if (r < 0 && (errno == EINTR))
+			if ((r < 0) && (errno == EINTR))
 				continue;
 
 			//

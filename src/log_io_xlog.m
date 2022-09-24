@@ -1939,7 +1939,7 @@ xlog_confirm (XLog* _xlog)
 		//
 		else
 		{
-			tail             = _xlog->m_wet_rows_offset[_xlog->m_wet_rows - 1];
+			tail               = _xlog->m_wet_rows_offset[_xlog->m_wet_rows - 1];
 			_xlog->m_lsn_last += _xlog->m_wet_rows;
 			_xlog->m_rows     += _xlog->m_wet_rows;
 		}
@@ -1953,7 +1953,7 @@ xlog_confirm (XLog* _xlog)
 			//
 			sync_file_range (fileno (_xlog->m_fd), _xlog->m_sync_offset, 0, SYNC_FILE_RANGE_WRITE);
 			_xlog->m_sync_offset += _xlog->m_sync_bytes;
-			_xlog->m_sync_bytes = 0;
+			_xlog->m_sync_bytes   = 0;
 		}
 #endif
 
