@@ -384,6 +384,7 @@ feeder_hot_standby (va_list _ap)
 			// отправляли. Поэтому проверяем задержку отправки данных сами, чтобы поддержать
 			// канал связи
 			//
+			ev_now_update ();
 			if ((ev_now () - [sender sended]) > timeout)
 			{
 				if (![sender recover_row:control_row (SHARD_ID_UNDEFINED, nop|TAG_SYS, 0, NULL, fiber->pool) source:[reader source]])
@@ -395,17 +396,6 @@ feeder_hot_standby (va_list _ap)
 			// от мусора
 			//
 			fiber_gc ();
-
-			//
-			// Ждём, чтобы подкопились данные. Ждать надо не больше чем nop_submit_delay,
-			// так как нам нужно за заданное время распространить запись по фолловерам.
-			//
-			// Это решает проблему "биений", когда основной процесс сбрасывает записи
-			// пачками (например на лидере - запись + коммит). При этом фидер может отправить
-			// wlog_cut|TAG_SYS посередине пачки. Не смертельно, но не очень приятно с точки
-			// зрения логики
-			//
-			fiber_sleep (cfg.nop_submit_delay);
 		}
 
 		[sender release];
