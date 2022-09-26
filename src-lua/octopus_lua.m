@@ -289,3 +289,5 @@ luaO_require_or_panic(const char *modname, bool panic_on_missing, const char *er
 	}
 	panic(error_format, modname, lua_tostring(fiber->L, -1));
 }
+
+register_source();

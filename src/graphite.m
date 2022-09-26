@@ -210,4 +210,4 @@ static struct tnt_module graphite_mod = {
 };
 
 register_module(graphite_mod);
-
+register_source();
