@@ -471,9 +471,25 @@ admin_handler (va_list _ap)
 		for (;;)
 		{
 			if (admin_dispatch (fd, &rbuf) <= 0)
+			{
+				say_debug ("%s: negative dispatch, closing connection fd:%i", __func__, fd);
 				break;
+			}
 
 			fiber_gc ();
+
+			//
+			// Чтобы избежать блокировки работы сервера постоянными неблокирующимися
+			// запросами (типа show info) вводим принудительную передачу управления
+			// после обработки каждой команды
+			//
+			ev_io io = { .coro = 1 };
+			ev_io_init (&io, (void*)fiber, fd, EV_READ);
+			ev_io_start (&io);
+			void* w = yield ();
+			ev_io_stop (&io);
+			if (!w)
+				break;
 		}
 	}
 	@finally
