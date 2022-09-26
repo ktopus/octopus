@@ -116,7 +116,6 @@ send_reply (int _fd, u16 _mcode, u32 _sync, u32 _code, u16 _sid, u32 _len, const
 	p += _len;
 
 	assert (p == (buf + sizeof (buf)));
-
 	return fiber_write (_fd, buf, sizeof (buf));
 }
 
@@ -126,10 +125,7 @@ send_reply (int _fd, u16 _mcode, u32 _sync, u32 _code, u16 _sid, u32 _len, const
 static inline bool
 send_row (int _fd, u16 _mcode, u32 _sync, const struct row_v14* _row)
 {
-	bool r = send_reply (_fd, _mcode, _sync, ERR_CODE_OK, _row->shard_id, sizeof (*_row) + _row->len, _row);
-	say_debug ("%s: send row over network lsn:%"PRIu64" shard:%"PRIu16" scn:%"PRIu64" ssn:%"PRIu64" tag:%s", __func__, _row->lsn,
-			   _row->shard_id, _row->scn, _row->ssn, xlog_tag_to_a (_row->tag, NULL));
-	return r;
+	return send_reply (_fd, _mcode, _sync, ERR_CODE_OK, _row->shard_id, sizeof (*_row) + _row->len, _row);
 }
 
 /**
@@ -392,8 +388,7 @@ feeder_hot_standby (va_list _ap)
 			}
 
 			//
-			// Каждый цикл загрузки данных полностью подчищаем память нити
-			// от мусора
+			// Каждый цикл загрузки данных полностью подчищаем память нити от мусора
 			//
 			fiber_gc ();
 		}
