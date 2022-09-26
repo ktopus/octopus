@@ -1566,6 +1566,7 @@ reader_remote_close (XLogReaderRemote* _self)
 
 	_self->m_fd = -1;
 	_self->m_version = 0;
+	tbuf_reset (&_self->m_rbuf);
 
 	return (fd < 0) ? 0 : close (fd);
 }
@@ -2231,9 +2232,12 @@ recv:(ev_tstamp)_timeout
 	//
 	// Проверяем, не содержит ли буфер полный ответ, так как мы могли остановить
 	// предыдущую обработку данных по получению wlog_cut|TAG_SYS и у нас в буфере
-	// ещё могли остаться ранее полученные, но ещё не обработанные данные
+	// ещё могли остаться ранее полученные, но ещё не обработанные данные. Так что
+	// перед тем как повисать на ожидании новых данных надо обработать уже имеющиеся
 	//
-	if (((m_version == g_version_12) && contains_full_row_v12 (&m_rbuf)) || contains_full_reply (&m_rbuf))
+	if (((m_version == 0) || (m_version == g_version_14)) && contains_full_reply (&m_rbuf))
+		return (size_t)tbuf_len (&m_rbuf);
+	if ((m_version == g_version_12) && contains_full_row_v12 (&m_rbuf))
 		return (size_t)tbuf_len (&m_rbuf);
 
 	//

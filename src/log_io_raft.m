@@ -2014,8 +2014,8 @@ raft_log_entry_append (Raft* _self, struct log_entry* _prev_le, u8 _flags, u64 _
 	// FIXME: отладочный вывод. Для удаления
 	//
 	say_debug ("%s: append log entry to shard:%"PRIu16" with scn:%"PRIu64", prev term:%"PRIu64", "
-				"ssn:%"PRIu64", term:%"PRIu64", tag:%s and len:%i", __func__, _self->m_id,
-				_scn, _prev_term, _ssn, _term, xlog_tag_to_a (_tag, NULL), _len);
+				"ssn:%"PRIu64", term:%"PRIu64", tm:%f, tag:%s and len:%i", __func__, _self->m_id,
+				_scn, _prev_term, _ssn, _term, _tm, xlog_tag_to_a (_tag, NULL), _len);
 
 	//
 	// Следующая запись в нашем логе за найденной точкой схождения логов
@@ -2170,7 +2170,6 @@ raft_log_entry_mark_commited (Raft* _self, struct log_entry* _le)
 	//
 	if (_le->tag != (nop|TAG_WLOG))
 	{
-		ev_now_update ();
 		_self->m_commit_ts  = ev_now ();
 		_self->m_commit_lag = _self->m_commit_ts - _le->tm;
 	}
