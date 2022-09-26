@@ -380,7 +380,6 @@ feeder_hot_standby (va_list _ap)
 			// отправляли. Поэтому проверяем задержку отправки данных сами, чтобы поддержать
 			// канал связи
 			//
-			ev_now_update ();
 			if ((ev_now () - [sender sended]) > timeout)
 			{
 				if (![sender recover_row:control_row (SHARD_ID_UNDEFINED, nop|TAG_SYS, 0, NULL, fiber->pool) source:[reader source]])
@@ -447,6 +446,12 @@ recover_row:(const struct row_v14*)_row source:(int)_source
 	assert (_row);
 	assert (_source == SHARD_ROW_LOCAL);
 	(void)_source;
+
+	//
+	// Не отправляем shard_commit|TAG_WLOG, нечего ими забивать канал
+	//
+	if (_row->tag == (shard_commit|TAG_WLOG))
+		return _row;
 
 	//
 	// Исключаем отправку дубликатов wlog_cut|TAG_SYS, поскольку при
