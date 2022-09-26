@@ -4244,6 +4244,14 @@ raft_check_request (Raft* _self, struct raft_msg_header* _mhd)
 	assert (_mhd->peer != cfg_hostname_id ());
 
 	//
+	// Если данный шард ещё не обработал команду создания шарда и смену
+	// режима его работы, загрузив их через feeder, то ему бесполезно
+	// слать запросы через RAFT
+	//
+	if (!_self->m_commited || !_self->m_executor || TAILQ_EMPTY (&_self->m_log))
+		return SHARD_STATE_RETRY_LATER_D;
+
+	//
 	// Если мы не находимся в рабочем состоянии, то передаём своё состояние запросившему,
 	// чтобы он мог на него отреагировать
 	//

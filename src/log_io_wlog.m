@@ -214,7 +214,7 @@ _wlog_confirm (_WLog* _wlog)
 			//
 			if (xlog_flush (_wlog->m_xlog) < 0)
 			{
-				say_syserror ("can't flush %s", xlog_filename (_wlog->m_xlog));
+				say_syserror ("can't flush '%s'", xlog_filename (_wlog->m_xlog));
 			}
 			else
 			{
