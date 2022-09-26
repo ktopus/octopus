@@ -368,13 +368,15 @@ tbuf_putxs(struct tbuf *b, const char *s, size_t len)
 }
 
 ssize_t
-tbuf_recv(struct tbuf *buf, int fd)
+tbuf_recv (struct tbuf* _buf, int _fd)
 {
-	ssize_t r = recv(fd, buf->end, tbuf_free(buf), 0);
-	if (r > 0) {
-		buf->end += r;
-		buf->free -= r;
+	ssize_t r = recv (_fd, _buf->end, tbuf_free (_buf), 0);
+	if (r > 0)
+	{
+		_buf->end  += r;
+		_buf->free -= r;
 	}
+
 	return r;
 }
 

@@ -2229,6 +2229,14 @@ load_done
 recv:(ev_tstamp)_timeout
 {
 	//
+	// Проверяем, не содержит ли буфер полный ответ, так как мы могли остановить
+	// предыдущую обработку данных по получению wlog_cut|TAG_SYS и у нас в буфере
+	// ещё могли остаться ранее полученные, но ещё не обработанные данные
+	//
+	if (((m_version == g_version_12) && contains_full_row_v12 (&m_rbuf)) || contains_full_reply (&m_rbuf))
+		return (size_t)tbuf_len (&m_rbuf);
+
+	//
 	// Гарантируем наличие подключения
 	//
 	int fd = reader_remote_connect (self);
@@ -2261,10 +2269,10 @@ recv:(ev_tstamp)_timeout
 		ssize_t r = tbuf_recv (&m_rbuf, fd);
 
 		//
-		// Если мы получили какие-то данные
+		// Если мы получили какие-то новые данные
 		//
 		if (r > 0)
-			return (size_t)r;
+			return (size_t)tbuf_len (&m_rbuf);
 
 		//
 		// Если это не запрос на повторение чтения позже, а какая-то ошибка
