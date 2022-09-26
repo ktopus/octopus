@@ -104,8 +104,12 @@ extern struct SFiber fibers, zombie_fibers;
 
 void fiber_init (const char* _sched_name);
 struct Fiber* fiber_create (const char *_name, void (*_f)(va_list va), ...);
-void fiber_destroy_all();
-int wait_for_child(pid_t pid);
+void fiber_destroy_all ();
+
+/**
+ * @brief Ожидание завершения заданного дочернего процесса
+ */
+int wait_for_child (pid_t _pid);
 
 #ifdef FIBER_DEBUG
 void fiber_resume(struct Fiber *callee, void *w);
@@ -137,8 +141,20 @@ void fiber_gc(void);
  *
  * @return true, если задержка полностью выдержана и false, если
  *         ожидание прервали с помощью resume (..., NULL)
+ *
+ * Если @a _timeout равер 0, то нить будет ждать бесконечно, пока не будет
+ * явно прервана.
  */
-bool fiber_sleep (double _delay);
+bool fiber_sleep (double _timeout);
+
+/**
+ * @brief Ожидание явного прерывания, готовности сокета для заданных событий
+ *        или заданного таймаута
+ *
+ * Если @a _timeout равер 0, то нить будет ждать либо явного прерывания, пока
+ * либо готовности сокета для заданных событий.
+ */
+bool fiber_io_ready (int _fd, int _events, double _timeout);
 
 void fiber_info (struct tbuf* _out);
 

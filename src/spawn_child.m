@@ -469,26 +469,6 @@ spawner ()
 	}
 }
 
-static void
-io_ready (int event)
-{
-	//
-	// FIXME: что здесь проверяется?
-	//
-	// Скорее всего здесь проверяется, то не мы являемся нитью, которая уже
-	// вызвана в ответ на событие для заданного сокета, так как если это мы,
-	// то не имеет смысла ждать
-	//
-	if (fiber != sched)
-	{
-		ev_io io = { .coro = 1 };
-		ev_io_init (&io, (void*)fiber, spawner_fd, event);
-		ev_io_start (&io);
-		yield ();
-		ev_io_stop (&io);
-	}
-}
-
 struct child
 spawn_child (const char* _name, int (*_h) (int, int, void*, int), int _fd, const void* _data, int _len)
 {
@@ -531,7 +511,7 @@ spawn_child (const char* _name, int (*_h) (int, int, void*, int), int _fd, const
 	//
 	// Ждём готовности сокета для обмена данными с процессом-шаблоном на запись
 	//
-	io_ready (EV_WRITE);
+	fiber_io_ready (spawner_fd, EV_WRITE, 0);
 
 	//
 	// Оправляем запрос на создание процесса-обработчика процессу-шаблону вместе
@@ -558,7 +538,7 @@ spawn_child (const char* _name, int (*_h) (int, int, void*, int), int _fd, const
 	//
 	// Ждём в неблокирующем остальные нити режиме ответа от процесса-шаблона
 	//
-	io_ready (EV_READ);
+	fiber_io_ready (spawner_fd, EV_WRITE, 0);
 	//
 	// Как только данные поступили - читаем ответ
 	//

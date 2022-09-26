@@ -167,33 +167,64 @@ fiber_cancel_wake(struct Fiber *f)
 }
 
 bool
-fiber_sleep (ev_tstamp _delay)
+fiber_sleep (double _timeout)
 {
 	assert (fiber != sched);
 
-	ev_timer w = { .coro = 1 };
-	ev_timer_init  (&w, (void*)fiber, _delay, 0);
-	ev_timer_start (&w);
+	ev_timer timeout = { .coro = 1 };
+	if (_timeout > 0)
+	{
+		ev_timer_init  (&timeout, (void*)fiber, _timeout, 0);
+		ev_timer_start (&timeout);
+	}
 
-	void* y = yield ();
-	assert(!y || (y == &w));
+	void* w = yield ();
+	assert(!w || (w == &timeout));
 
-	ev_timer_stop (&w);
-	return (y == &w);
+	ev_timer_stop (&timeout);
+	return (w == &timeout);
 }
 
+bool
+fiber_io_ready (int _fd, int _events, double _timeout)
+{
+	assert (_fd >= 0);
+	assert (_events != 0);
+	assert (fiber != sched);
 
-/** Wait for a forked child to complete. */
+	ev_io io = { .coro = 1 };
+	ev_io_init (&io, (void*)fiber, _fd, _events);
+	ev_io_start (&io);
+
+	ev_timer timeout = {.coro = 1};
+	if (_timeout > 0)
+	{
+		ev_timer_init (&timeout, (void*)fiber, _timeout, 0);
+		ev_timer_start (&timeout);
+	}
+
+	void* w = yield ();
+	assert(!w || (w == &io) || (w == &timeout));
+
+	ev_timer_stop (&timeout);
+	ev_io_stop (&io);
+
+	if (!w || (w == &timeout))
+		return false;
+
+	return true;
+}
 
 int
-wait_for_child(pid_t pid)
+wait_for_child (pid_t _pid)
 {
 	ev_child w = { .coro = 1 };
-	ev_child_init(&w, (void *)fiber, pid, 0);
-	ev_child_start(&w);
-	yield();
-	ev_child_stop(&w);
-	return WEXITSTATUS(w.rstatus);
+	ev_child_init (&w, (void *)fiber, _pid, 0);
+	ev_child_start (&w);
+	yield ();
+	ev_child_stop (&w);
+
+	return WEXITSTATUS (w.rstatus);
 }
 
 struct Fiber*
@@ -449,13 +480,11 @@ fiber_recv (int _fd, struct tbuf* _rbuf)
 			{
 				if ((errno == EAGAIN) || (errno == EWOULDBLOCK) || (errno == EINTR))
 				{
-					ev_io io = { .coro = 1 };
-					ev_io_init (&io, (void*)fiber, _fd, EV_READ);
-					ev_io_start (&io);
-					void* w = yield ();
-					ev_io_stop (&io);
-
-					if (!w)
+					//
+					// Ждём появления данных на сокете, если нить была прервана, то
+					// завершаем приём данных с последним результатом
+					//
+					if (!fiber_io_ready (_fd, EV_READ, 0))
 						break;
 					continue;
 				}
@@ -486,13 +515,11 @@ fiber_read (int _fd, void* _buf, size_t _count)
 			{
 				if ((errno == EAGAIN) || (errno == EWOULDBLOCK) || (errno == EINTR))
 				{
-					ev_io io = { .coro = 1 };
-					ev_io_init (&io, (void*)fiber, _fd, EV_READ);
-					ev_io_start (&io);
-					void* w = yield ();
-					ev_io_stop (&io);
-
-					if (!w)
+					//
+					// Ждём появления данных на сокете, если нить была прервана, то
+					// завершаем приём данных с последним результатом
+					//
+					if (!fiber_io_ready (_fd, EV_READ, 0))
 						break;
 					continue;
 				}
@@ -523,13 +550,11 @@ fiber_write (int _fd, const void* _buf, size_t _count)
 		{
 			if ((errno == EAGAIN) || (errno == EWOULDBLOCK) || (errno == EINTR))
 			{
-				ev_io io = { .coro = 1 };
-				ev_io_init (&io, (void*)fiber, _fd, EV_WRITE);
-				ev_io_start (&io);
-				void* w = yield ();
-				ev_io_stop (&io);
-
-				if (!w)
+				//
+				// Ждём появления данных на сокете, если нить была прервана, то
+				// завершаем приём данных с последним результатом
+				//
+				if (!fiber_io_ready (_fd, EV_WRITE, 0))
 					break;
 				continue;
 			}
@@ -556,13 +581,11 @@ fiber_writev (int _fd, struct netmsg_head* _head)
 		{
 			if ((errno == EAGAIN) || (errno == EWOULDBLOCK) || (errno == EINTR))
 			{
-				ev_io io = { .coro = 1 };
-				ev_io_init (&io, (void*)fiber, _fd, EV_WRITE);
-				ev_io_start (&io);
-				void* w = yield ();
-				ev_io_stop (&io);
-
-				if (!w)
+				//
+				// Ждём появления данных на сокете, если нить была прервана, то
+				// завершаем приём данных с последним результатом
+				//
+				if (!fiber_io_ready (_fd, EV_WRITE, 0))
 					break;
 				continue;
 			}
