@@ -69,13 +69,13 @@ __thread int coro_switch_cnt;
 struct Fiber *fiber = nil;
 int coro_switch_cnt;
 #endif
-static uint32_t g_last_used_fid = 100;
+static uint32_t g_last_used_fid;
 
 static ev_prepare wake_prep;
 static ev_check wake_check;
 ev_async wake_async;
 
-static struct mh_i32_t *fibers_registry;
+static struct mh_i32_t* g_fibers_registry = NULL;
 
 TAILQ_HEAD(, Fiber) wake_list;
 
@@ -196,25 +196,25 @@ wait_for_child(pid_t pid)
 	return WEXITSTATUS(w.rstatus);
 }
 
-struct Fiber *
-fid2fiber(int fid)
+struct Fiber*
+fid2fiber (int _fid)
 {
-	u32 k = mh_i32_get(fibers_registry, fid);
-	if (k == mh_end(fibers_registry))
+	u32 k = mh_i32_get (g_fibers_registry, _fid);
+	if (k == mh_end (g_fibers_registry))
 		return NULL;
-	return mh_i32_value(fibers_registry, k);
+	return mh_i32_value (g_fibers_registry, k);
 }
 
 static void
-register_fid(struct Fiber *fiber)
+register_fid (struct Fiber* _fiber)
 {
-	mh_i32_put(fibers_registry, fiber->fid, fiber, NULL);
+	mh_i32_put(g_fibers_registry, _fiber->fid, _fiber, NULL);
 }
 
 static void
 unregister_fid(struct Fiber *fiber)
 {
-	mh_i32_remove(fibers_registry, fiber->fid, NULL);
+	mh_i32_remove(g_fibers_registry, fiber->fid, NULL);
 }
 
 
@@ -242,28 +242,28 @@ fiber_alloc(struct Fiber *fiber)
 }
 
 void
-fiber_gc()
+fiber_gc ()
 {
-	autorelease_top();
+	autorelease_top ();
 
-	if (palloc_allocated(fiber->pool) < 128 * 1024)
+	if (palloc_allocated (fiber->pool) < 128 * 1024)
 		return;
 
-	palloc_gc(fiber->pool);
+	palloc_gc (fiber->pool);
 }
 
 static void
-fiber_zombificate(struct Fiber *f)
+fiber_zombificate (struct Fiber* _f)
 {
-	autorelease_top();
-	palloc_name(f->pool, "zombi_fiber");
-	f->name = "zombi_fiber";
-	f->f = NULL;
-	unregister_fid(f);
-	f->fid = 0;
-	fiber_alloc(f);
+	autorelease_top ();
+	palloc_name (_f->pool, "zombi_fiber");
+	_f->name = "zombi_fiber";
+	_f->f = NULL;
+	unregister_fid (_f);
+	_f->fid = 0;
+	fiber_alloc (_f);
 
-	SLIST_INSERT_HEAD(&zombie_fibers, f, zombie_link);
+	SLIST_INSERT_HEAD (&zombie_fibers, _f, zombie_link);
 }
 
 static void
@@ -395,17 +395,18 @@ fiber_destroy_all()
 }
 
 void
-fiber_info(struct tbuf *out)
+fiber_info (struct tbuf* _out)
 {
-	Fiber *fiber;
+	tbuf_append_lit (_out, "fibers:"CRLF);
 
-	tbuf_printf(out, "fibers:" CRLF);
-	SLIST_FOREACH(fiber, &fibers, link) {
-		void *stack_top = fiber->coro.stack + fiber->coro.stack_size;
+	Fiber* fiber;
+	SLIST_FOREACH (fiber, &fibers, link)
+	{
+		void* stack_top = fiber->coro.stack + fiber->coro.stack_size;
 
-		tbuf_printf(out, "  - fid: %4i" CRLF, fiber->fid);
-		tbuf_printf(out, "    name: %s" CRLF, fiber->name);
-		tbuf_printf(out, "    stack: %p" CRLF, stack_top);
+		tbuf_printf (_out, "  - fid: %4i"CRLF, fiber->fid);
+		tbuf_printf (_out, "    name: %s"CRLF, fiber->name);
+		tbuf_printf (_out, "    stack: %p"CRLF, stack_top);
 	}
 }
 
@@ -584,7 +585,7 @@ fiber_init (const char* _sched_name)
 	SLIST_INIT(&zombie_fibers);
 	TAILQ_INIT(&wake_list);
 
-	fibers_registry = mh_i32_init(xrealloc);
+	g_fibers_registry = mh_i32_init(xrealloc);
 
 	sched = [Fiber alloc];
 	sched->fid = 1;

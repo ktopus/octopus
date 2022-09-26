@@ -32,20 +32,20 @@
 
 #include <third_party/luajit/src/lua.h>
 
-#import <util.h>
-#import <fiber.h>
-#import <palloc.h>
-#import <salloc.h>
-#import <say.h>
-#import <stat.h>
-#import <tbuf.h>
-#import <net_io.h>
-#import <pickle.h>
+#include <util.h>
+#include <fiber.h>
+#include <palloc.h>
+#include <salloc.h>
+#include <stat.h>
+#include <tbuf.h>
+#include <net_io.h>
+#include <pickle.h>
+#include <say.h>
 
-#import <log_io.h>
-#import <log_io_recovery.h>
+#include <log_io.h>
+#include <log_io_recovery.h>
 
-#import <octopus.h>
+#include <octopus.h>
 
 static const char help[] =
 	"available commands:" CRLF
@@ -201,57 +201,68 @@ log_level(struct tbuf *out, const char *strstart, const char *strend, int diff)
 	}
 }
 
-
-static char *
-rbuf_getline(int fd, struct tbuf *rbuf)
+static char*
+rbuf_getline (int _fd, struct tbuf* _rbuf)
 {
-	char *endline;
-	while ((endline = memchr (rbuf->ptr, '\n', tbuf_len(rbuf))) == NULL)
+	char* endline;
+	while ((endline = memchr (_rbuf->ptr, '\n', tbuf_len (_rbuf))) == NULL)
 	{
-		if ((tbuf_len (rbuf) > 0) && (*(char*)(rbuf->ptr) == 0x04)/* Ctrl-D */)
-			return NULL;
-		ssize_t r = fiber_recv (fd, rbuf);
+		ssize_t r = fiber_recv (_fd, _rbuf);
 		if (r <= 0)
 			return NULL;
+
+		if ((tbuf_len (_rbuf) > 0) && (*(char*)(_rbuf->ptr) == 0x04)/*Ctrl-D*/)
+		{
+			say_debug ("%s, got Ctrl-D, closing connection", __func__);
+			return NULL;
+		}
 	}
+
 	return endline;
 }
 
 static int
-admin_dispatch(int fd, struct tbuf *rbuf)
+admin_dispatch (int _fd, struct tbuf* _rbuf)
 {
-	struct tbuf *out = tbuf_alloc(fiber->pool);
-	struct tbuf *err = tbuf_alloc(fiber->pool);
+	struct tbuf out = TBUF (NULL, 0, fiber->pool);
+	struct tbuf err = TBUF (NULL, 0, fiber->pool);
 	int cs;
-	char *p, *pe;
-	char *strstart = NULL, *strend = NULL;
+	char* p;
+	char* pe;
+	char* strstart = NULL;
+	char* strend = NULL;
 	int info_net = 0;
 	int info_string = 0;
 
-	pe = rbuf_getline(fd, rbuf);
+	pe = rbuf_getline (_fd, _rbuf);
 	if (pe == NULL)
 		return 0;
 
-	pe++;
-	p = rbuf->ptr;
+	++pe;
+	p = _rbuf->ptr;
 
 	%%{
 		action show_configuration {
-			octopus_cfg_iterator_t *i;
-			char *key, *value;
+			start (&out);
+			tbuf_append_lit (&out, "configuration:"CRLF);
 
-			start(out);
-			tbuf_printf(out, "configuration:" CRLF);
-			i = octopus_cfg_iterator_init();
-			while ((key = octopus_cfg_iterator_next(i, &cfg, &value)) != NULL) {
-				if (value) {
-					tbuf_printf(out, "  %s: \"%s\"" CRLF, key, value);
-					free(value);
-				} else {
-					tbuf_printf(out, "  %s: (null)" CRLF, key);
+			char* key;
+			char* value;
+			octopus_cfg_iterator_t* i = octopus_cfg_iterator_init ();
+			while ((key = octopus_cfg_iterator_next (i, &cfg, &value)) != NULL)
+			{
+				if (value)
+				{
+					tbuf_printf (&out, "  %s: \"%s\""CRLF, key, value);
+					free (value);
+				}
+				else
+				{
+					tbuf_printf (&out, "  %s: (null)"CRLF, key);
 				}
 			}
-			end(out);
+
+			end (&out);
 		}
 
 		action show_info {
@@ -267,66 +278,67 @@ admin_dispatch(int fd, struct tbuf *rbuf)
 				opt = opts.ptr;
 			}
 
-			start (out);
-			rcvr_info (out, opt);
-			end (out);
+			start (&out);
+			rcvr_info (&out, opt);
+			end (&out);
 		}
 
 		action help {
-			start(out);
-			tbuf_append(out, help, sizeof(help) - 1);
-			end(out);
+			start (&out);
+			tbuf_append (&out, help, sizeof (help) - 1);
+			end (&out);
 		}
 
 		action show_stat {
-			start(out);
-			stat_print(out);
-			end(out);
+			start (&out);
+			stat_print (&out);
+			end (&out);
 		}
 
 		action show_shard {
-			start(out);
-			rcvr_shard_info (out);
-			end(out);
+			start (&out);
+			rcvr_shard_info (&out);
+			end (&out);
 		}
 		action lua_exec {
 #if CFG_lua_path
-			start(out);
-			exec_lua(strstart, strend - strstart, out);
-			end(out);
+			start (&out);
+			exec_lua (strstart, strend - strstart, &out);
+			end (&out);
 #endif
 		}
 		action lua_repl {
 #if CFG_lua_path
-			tbuf_ltrim(rbuf, pe - (char *)rbuf->ptr); // trim "exec lua"
-			start(out);
-			tbuf_append_lit(out, "-- lua repl, type ### to exit" CRLF "> ");
-			fiber_write(fd, out->ptr, tbuf_len(out));
-			tbuf_reset(out);
+			tbuf_ltrim (_rbuf, pe - (char*)_rbuf->ptr); // trim "exec lua"
+			start (&out);
+			tbuf_append_lit (&out, "-- lua repl, type ### to exit" CRLF "> ");
+			fiber_write (_fd, out.ptr, tbuf_len (&out));
+			tbuf_reset (&out);
 
-			lua_State *oldL = fiber->L;
-			fiber->L = luaT_make_repl_env(fd);
+			lua_State* oldL = fiber->L;
+			fiber->L = luaT_make_repl_env (_fd);
 
-			while ((pe = rbuf_getline(fd, rbuf)) != NULL)
+			while ((pe = rbuf_getline (_fd, _rbuf)) != NULL)
 			{
 				*pe++ = 0;
-				char *line = rbuf->ptr;
+				char* line = _rbuf->ptr;
 				int len = pe - line;
-				tbuf_ltrim (rbuf, len);
+				tbuf_ltrim (_rbuf, len);
 
-				if (strcmp(line, "###") == 0) {
-					end(out);
+				if (strcmp (line, "###") == 0)
+				{
+					end (&out);
 					break;
 				}
 
-				exec_lua(line, len - 1, out); /* without trailing \0 */
-				fiber_write(fd, out->ptr, tbuf_len(out));
-				fiber_write(fd, "> ", 2);
-				tbuf_reset(out);
+				exec_lua (line, len - 1, &out); /* without trailing \0 */
+				fiber_write (_fd, out.ptr, tbuf_len (&out));
+				fiber_write (_fd, "> ", 2);
+				tbuf_reset (&out);
 			}
 
 			fiber->L = oldL;
-			lua_pop(fiber->L, 1);
+			lua_pop (fiber->L, 1);
 			if (pe == NULL)
 				return 0;
 			p = pe - 1;
@@ -334,19 +346,19 @@ admin_dispatch(int fd, struct tbuf *rbuf)
 		}
 
 		action mod_exec {
-			start(out);
+			start (&out);
 			if (module(NULL)->exec != NULL)
-				module(NULL)->exec(strstart, strend - strstart, out);
+				module(NULL)->exec (strstart, strend - strstart, &out);
 			else
-				tbuf_printf(out, "unimplemented" CRLF);
-			end(out);
+				tbuf_printf (&out, "unimplemented" CRLF);
+			end (&out);
 		}
 
 		action reload_configuration {
 			if (reload_cfg() < 0)
-				fail (out, &TBUF (cfg_err, cfg_err_len, NULL));
+				fail (&out, &TBUF (cfg_err, cfg_err_len, NULL));
 			else
-				ok (out, NULL);
+				ok (&out, NULL);
 		}
 
 		action save_snapshot {
@@ -358,20 +370,20 @@ admin_dispatch(int fd, struct tbuf *rbuf)
 			// Запрашиваем сброс снапшота с задержкой в 2*nop_hb_delay
 			//
 			if (rcvr_snapshot_request ())
-				ok (out, "snapshot requested, wiil be run later ...");
+				ok (&out, "snapshot requested, wiil be run later ...");
 			else
-				msg (out, "fail", "snapshot request failed, check shard state with shard show command");
+				msg (&out, "fail", "snapshot request failed, check shard state with shard show command");
 		}
 
 		action save_core {
 			if (coredump(60) >= 0)
 			{
-				ok (out, NULL);
+				ok (&out, NULL);
 			}
 			else
 			{
-				tbuf_printf (err, "%s", strerror_o (errno));
-				fail (out,err);
+				tbuf_printf (&err, "%s", strerror_o (errno));
+				fail (&out, &err);
 			}
 		}
 
@@ -405,26 +417,26 @@ admin_dispatch(int fd, struct tbuf *rbuf)
 		info_option = (" "+ (net | info_string))?;
 
 		commands = (
-			help                        %help                                             |
-			exit                        %{ return 0; }                                    |
-			show " " + info info_option %show_info                                        |
-			show " " + fiber            %{ start(out); fiber_info(out); end(out); }       |
-			show " " + configuration    %show_configuration                               |
-			show " " + slab             %{ start(out); slab_stat(out); end(out); }        |
-			show " " + palloc           %{ start(out); palloc_stat_info(out); end(out); } |
-			show " " + stat             %show_stat                                        |
-			show " " + shard            %show_shard                                       |
-			enable " " + coredump       %{ maximize_core_rlimit (); ok (out, NULL); }     |
-			save " " + coredump         %save_core                                        |
-			save " " + snapshot		    %save_snapshot                                    |
-			incr " " + log         	    %{log_level(out, "ALL", NULL, 1); }               |
-			decr " " + log         	    %{log_level(out, "ALL", NULL, -1); }              |
-			incr " " + log " " + string %{log_level(out, strstart, strend, 1); }          |
-			decr " " + log " " + string %{log_level(out, strstart, strend, -1); }         |
-			exec " " + mod " " + string %mod_exec                                         |
-			exec " " + lua " " + string %lua_exec                                         |
-			exec " " + lua              %lua_repl                                         |
-			check " " + slab            %{ slab_validate (); ok (out, NULL); }            |
+			help                        %help                                                   |
+			exit                        %{ return 0; }                                          |
+			show " " + info info_option %show_info                                              |
+			show " " + fiber            %{ start(&out); fiber_info (&out); end (&out); }        |
+			show " " + configuration    %show_configuration                                     |
+			show " " + slab             %{ start (&out); slab_stat (&out); end (&out); }        |
+			show " " + palloc           %{ start (&out); palloc_stat_info (&out); end (&out); } |
+			show " " + stat             %show_stat                                              |
+			show " " + shard            %show_shard                                             |
+			enable " " + coredump       %{ maximize_core_rlimit (); ok (&out, NULL); }          |
+			save " " + coredump         %save_core                                              |
+			save " " + snapshot		    %save_snapshot                                          |
+			incr " " + log         	    %{log_level (&out, "ALL", NULL, 1); }                   |
+			decr " " + log         	    %{log_level (&out, "ALL", NULL, -1); }                  |
+			incr " " + log " " + string %{log_level (&out, strstart, strend, 1); }              |
+			decr " " + log " " + string %{log_level (&out, strstart, strend, -1); }             |
+			exec " " + mod " " + string %mod_exec                                               |
+			exec " " + lua " " + string %lua_exec                                               |
+			exec " " + lua              %lua_repl                                               |
+			check " " + slab            %{ slab_validate (); ok (&out, NULL); }                 |
 			reload " " + configuration  %reload_configuration
 		);
 
@@ -434,18 +446,18 @@ admin_dispatch(int fd, struct tbuf *rbuf)
 		write exec;
 	}%%
 
-	size_t parsed = (void *)pe - (void *)rbuf->ptr;
-	tbuf_ltrim(rbuf, parsed);
+	size_t parsed = (void *)pe - (void*)_rbuf->ptr;
+	tbuf_ltrim (_rbuf, parsed);
 
-	if (p != pe) {
-		start(out);
-		tbuf_append(out, unknown_command, sizeof(unknown_command) - 1);
-		end(out);
+	if (p != pe)
+	{
+		start (&out);
+		tbuf_append (&out, unknown_command, sizeof (unknown_command) - 1);
+		end (&out);
 	}
 
-	return fiber_write(fd, out->ptr, tbuf_len(out));
+	return fiber_write (_fd, out.ptr, tbuf_len (&out));
 }
-
 
 static void
 admin_handler (va_list _ap)
@@ -474,11 +486,12 @@ admin_handler (va_list _ap)
 static void
 admin_accept (int _fd, void* UNP(_data))
 {
-	if (!fiber_create ("admin/handler", admin_handler, _fd))
-	{
-		say_error ("unable create fiber");
-		close (_fd);
-	}
+	//
+	// Здесь создание нити не проверяем, так как она может выполнить работу
+	// за один проход и завершиться, что означает, что нить не была создана,
+	// но не означает, что работа не выполнена
+	//
+	fiber_create ("admin/handler", admin_handler, _fd);
 }
 
 static void
@@ -508,3 +521,4 @@ static struct tnt_module admin_mod =
 	};
 
 register_module (admin_mod)
+register_source ()

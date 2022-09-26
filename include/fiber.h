@@ -140,8 +140,9 @@ void fiber_gc(void);
  */
 bool fiber_sleep (double _delay);
 
-void fiber_info(struct tbuf *out);
-struct Fiber *fid2fiber(int fid);
+void fiber_info (struct tbuf* _out);
+
+struct Fiber* fid2fiber (int _fid);
 
 struct Fiber* current_fiber();
 int fiber_switch_cnt();
