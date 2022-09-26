@@ -991,16 +991,15 @@ sinany(struct sockaddr_in *sin, int port)
 }
 
 int
-server_socket(int type, struct sockaddr *saddr, int nonblock,
-	      void (*on_bind)(int fd), void (*sleep)(ev_tstamp tm))
+server_socket(int _type, struct sockaddr *_saddr, int _nonblock, void (*_on_bind)(int), void (*_sleep)(ev_tstamp))
 {
-	int fd;
 	bool warning_said = false;
 	int one = 1;
 	struct linger ling = { 0, 0 };
-	nonblock = !!nonblock;
+	_nonblock = !!_nonblock;
 
-	if ((fd = socket(saddr->sa_family, type, 0)) == -1) {
+	int fd;
+	if ((fd = socket(_saddr->sa_family, _type, 0)) == -1) {
 		say_syserror("socket");
 		return -1;
 	}
@@ -1013,13 +1012,13 @@ server_socket(int type, struct sockaddr *saddr, int nonblock,
 		goto error;
 	}
 
-	if (type == SOCK_STREAM && saddr->sa_family == AF_INET)
+	if (_type == SOCK_STREAM && _saddr->sa_family == AF_INET)
 		if (setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one)) == -1) {
 			say_syserror("setsockopt");
 			goto error;
 		}
 
-	if (ioctl(fd, FIONBIO, &nonblock) < 0) {
+	if (ioctl(fd, FIONBIO, &_nonblock) < 0) {
 		say_syserror("ioctl");
 		goto error;
 	}
@@ -1027,16 +1026,16 @@ server_socket(int type, struct sockaddr *saddr, int nonblock,
 #if OCT_CHILDREN
 	int keepalive_count = 0;
 #endif
-	const char *saddr_str = saddrtoa(saddr);
-	int saddr_size = saddr->sa_family == AF_INET ?
+	const char *saddr_str = saddrtoa(_saddr);
+	int saddr_size = _saddr->sa_family == AF_INET ?
 			 sizeof(struct sockaddr_in) :
 			 sizeof(struct sockaddr_un);
 retry_bind:
-	if (bind(fd, saddr, saddr_size) == -1) {
-		if (on_bind != NULL)
-			on_bind(-1);
+	if (bind(fd, _saddr, saddr_size) == -1) {
+		if (_on_bind != NULL)
+			_on_bind(-1);
 
-		if (errno == EADDRINUSE && sleep != NULL) {
+		if (errno == EADDRINUSE && _sleep != NULL) {
 			if (!warning_said) {
 				say_syserror("bind(%s)", saddr_str);
 				say_info("will retry binding after 0.1 seconds.");
@@ -1044,12 +1043,9 @@ retry_bind:
 			}
 
 			//
-			// При прерывании ожидания корректно выходим
+			// Ждём с помощью переданной функции
 			//
-			// FIXME: было sleep, надо проверить, насколько это важно
-			//
-			if (!fiber_sleep (0.1))
-				goto error;
+			_sleep (0.1);
 
 #if OCT_CHILDREN
 			/* it is possible to main process die while we looping here
@@ -1065,25 +1061,25 @@ retry_bind:
 		return -1;
 	}
 
-	if (on_bind != NULL)
-		on_bind(fd);
+	if (_on_bind != NULL)
+		_on_bind(fd);
 
-	if (type == SOCK_STREAM)
+	if (_type == SOCK_STREAM)
 		if (listen(fd, cfg.backlog) == -1) {
 			say_syserror("listen");
 			goto error;
 		}
 
-	if (saddr->sa_family == AF_UNIX)
+	if (_saddr->sa_family == AF_UNIX)
 		say_info("bound to UNIX/%s", saddr_str);
 	else
-		say_info("bound to %s/%s", type == SOCK_STREAM ? "TCP" : "UDP", saddr_str);
+		say_info("bound to %s/%s", _type == SOCK_STREAM ? "TCP" : "UDP", saddr_str);
 
 	return fd;
 error:
 	if (fd) {
-		if (saddr->sa_family == AF_UNIX)
-			unlink(((struct sockaddr_un *)saddr)->sun_path);
+		if (_saddr->sa_family == AF_UNIX)
+			unlink(((struct sockaddr_un *)_saddr)->sun_path);
 		close(fd);
 	}
 	return -1;
@@ -1144,6 +1140,9 @@ tcp_server (va_list _ap)
 
 	while (ev_is_active (&state.io))
 	{
+		//
+		// Ждём получения данных или прерывания
+		//
 		void* w = yield ();
 		assert (!w || (w == &state.io));
 		if (!w)
@@ -1183,7 +1182,7 @@ tcp_server (va_list _ap)
 			say_error ("can't accept, too many open files, throttling");
 			ev_io_stop (&state.io);
 
-			if (!fiber_sleep (0.5))
+			if (fiber_sleep (0.5) < 0)
 				break;
 
 			ev_io_start (&state.io);
@@ -1196,7 +1195,7 @@ tcp_server (va_list _ap)
 		say_syserror ("accept");
 		ev_io_stop (&state.io);
 
-		if (!fiber_sleep (1))
+		if (fiber_sleep (1) < 0)
 			break;
 
 		ev_io_start (&state.io);
@@ -1250,15 +1249,14 @@ udp_server (va_list _ap)
 	char* buf = xmalloc (MAXUDPPACKETLEN);
 #endif
 
-	ev_io io = { .coro = 1};
-	ev_io_init (&io, (void*)fiber, fd, EV_READ);
-
-	ev_io_start (&io);
 	for (;;)
 	{
-		void* w = yield ();
-		assert (!w || w == &io);
-		if (!w)
+		//
+		// Ждём получения данных или прерывания
+		//
+		int w = fiber_io_ready (fd, EV_READ, 0);
+		assert ((w < 0) || (w > 0));
+		if (w < 0)
 			break;
 
 		ssize_t sz = 0;
@@ -1276,11 +1274,10 @@ udp_server (va_list _ap)
 			continue;
 
 		say_syserror ("recvfrom");
-		if (!fiber_sleep (1))
+		if (fiber_sleep (1) < 0)
 			break;
 	}
 
-	ev_io_stop (&io);
 	free (buf);
 	free (iovec);
 	free (msgvec);

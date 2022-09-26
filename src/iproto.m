@@ -616,35 +616,61 @@ classify (struct iproto_ingress_svc* _io, struct iproto* _msg)
 }
 
 static void
-process_requests(struct iproto_service *service, struct iproto_ingress_svc *io)
+process_requests (struct iproto_service* _service, struct iproto_ingress_svc* _io)
 {
-	netmsg_io_retain(io);
-	io->batch = service->batch;
-	struct iproto *msg;
-	while ((msg = iproto_rbuf_req(io)) && io->batch > 0) {
-		size_t msg_size = sizeof(*msg) + msg->data_len;
-		if (classify(io, msg) == 0)
+	netmsg_io_retain (_io);
+
+	//
+	// Максимальное количество запросов, которые могут быть
+	// обработаны за один раз
+	//
+	_io->batch = _service->batch;
+
+	//
+	// Запускаем обработку всех запросов потока ввода/вывода
+	//
+	struct iproto* msg;
+	while ((msg = iproto_rbuf_req (_io)) && (_io->batch > 0))
+	{
+		if (classify (_io, msg) == 0)
 			break;
-		rbuf_ltrim(io, msg_size);
+		rbuf_ltrim (_io, sizeof (*msg) + msg->data_len);
 	}
 
-	if (unlikely(io->fd == -1)) /* handler may close connection */
-		goto out;
+	//
+	// Обработчик может закрыть соединение
+	//
+	if (_io->fd >= 0)
+	{
+		//
+		// Если в буфере нет полного запроса, то перезапускаем загрузку данных
+		//
+		if (!iproto_rbuf_req (_io))
+		{
+			//
+			// Удаляем данный поток ввода/вывода из списка рабочих, чтобы его
+			// зря не дёргали, пока доплнительные данные не получены это не
+			// имеет смысла
+			//
+			TAILQ_REMOVE (&_service->processing, _io, processing_link);
+			_io->processing_link.tqe_prev = NULL;
 
-	if (!iproto_rbuf_req(io)) {
-		TAILQ_REMOVE(&service->processing, io, processing_link);
-		io->processing_link.tqe_prev = NULL;
+			ev_io_start (&_io->in);
+		}
 
-		/* input buffer is empty or has partially read oversize request */
-		ev_io_start(&io->in);
-	} else if (io->batch < service->batch) {
-		/* avoid unfair scheduling in case of absense of stream requests
-		   and all workers being busy */
-		TAILQ_REMOVE(&service->processing, io, processing_link);
-		TAILQ_INSERT_TAIL(&service->processing, io, processing_link);
+		//
+		// Если хотя бы один запрос был обработан локально, то перемещаем данный
+		// поток ввода/вывода в конец очереди на обработку чтобы все потоки
+		// обрабатывались более-менее равномерно
+		//
+		else if (_io->batch < _service->batch)
+		{
+			TAILQ_REMOVE (&_service->processing, _io, processing_link);
+			TAILQ_INSERT_TAIL (&_service->processing, _io, processing_link);
+		}
 	}
-out:
-	netmsg_io_release(io);
+
+	netmsg_io_release (_io);
 }
 
 static void

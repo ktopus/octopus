@@ -139,26 +139,30 @@ void fiber_gc(void);
 /**
  * @brief Задержка выполнения нити заданной время
  *
- * @return true, если задержка полностью выдержана и false, если
- *         ожидание прервали с помощью resume (..., NULL)
+ * @return 0, если истёк заданный таймаут и -1, если ожидание прервали с
+ *         помощью resume (..., NULL)
  *
  * Если @a _timeout равер 0, то нить будет ждать бесконечно, пока не будет
  * явно прервана.
  */
-bool fiber_sleep (double _timeout);
+int fiber_sleep (double _timeout);
 
 /**
  * @brief Ожидание явного прерывания, готовности сокета для заданных событий
  *        или заданного таймаута
  *
+ * @return 1, если на сокете возникло заданное событие, 0, если истёк заданный
+ *         таймаут и -1, если ожидание прервали с помощью resume (..., NULL)
+ *
  * Если @a _timeout равер 0, то нить будет ждать либо явного прерывания, пока
  * либо готовности сокета для заданных событий.
  */
-bool fiber_io_ready (int _fd, int _events, double _timeout);
+int fiber_io_ready (int _fd, int _events, double _timeout);
 
+/**
+ * @brief Вывести информацию обо всех активных нитях в заданный буфер
+ */
 void fiber_info (struct tbuf* _out);
-
-struct Fiber* fid2fiber (int _fid);
 
 struct Fiber* current_fiber();
 int fiber_switch_cnt();

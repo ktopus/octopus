@@ -166,7 +166,7 @@ fiber_cancel_wake(struct Fiber *f)
 	return 1;
 }
 
-bool
+int
 fiber_sleep (double _timeout)
 {
 	assert (fiber != sched);
@@ -174,6 +174,7 @@ fiber_sleep (double _timeout)
 	ev_timer timeout = { .coro = 1 };
 	if (_timeout > 0)
 	{
+		ev_now_update ();
 		ev_timer_init  (&timeout, (void*)fiber, _timeout, 0);
 		ev_timer_start (&timeout);
 	}
@@ -182,10 +183,13 @@ fiber_sleep (double _timeout)
 	assert(!w || (w == &timeout));
 
 	ev_timer_stop (&timeout);
-	return (w == &timeout);
+
+	if (w == NULL)
+		return -1;
+	return 0;
 }
 
-bool
+int
 fiber_io_ready (int _fd, int _events, double _timeout)
 {
 	assert (_fd >= 0);
@@ -199,6 +203,7 @@ fiber_io_ready (int _fd, int _events, double _timeout)
 	ev_timer timeout = {.coro = 1};
 	if (_timeout > 0)
 	{
+		ev_now_update ();
 		ev_timer_init (&timeout, (void*)fiber, _timeout, 0);
 		ev_timer_start (&timeout);
 	}
@@ -209,10 +214,11 @@ fiber_io_ready (int _fd, int _events, double _timeout)
 	ev_timer_stop (&timeout);
 	ev_io_stop (&io);
 
-	if (!w || (w == &timeout))
-		return false;
-
-	return true;
+	if (w == NULL)
+		return -1;
+	if (w == &timeout)
+		return 0;
+	return 1;
 }
 
 int
@@ -227,7 +233,28 @@ wait_for_child (pid_t _pid)
 	return WEXITSTATUS (w.rstatus);
 }
 
-struct Fiber*
+/**
+ * @brief Зарегистрировать активную нить
+ */
+static void
+register_fid (struct Fiber* _fiber)
+{
+	mh_i32_put(g_fibers_registry, _fiber->fid, _fiber, NULL);
+}
+
+/**
+ * @brief Отменить регистрацию активной нити
+ */
+static void
+unregister_fid (struct Fiber* _fiber)
+{
+	mh_i32_remove(g_fibers_registry, _fiber->fid, NULL);
+}
+
+/**
+ * @brief Получить указатель на нить по её идентификатору
+ */
+static struct Fiber*
 fid2fiber (int _fid)
 {
 	u32 k = mh_i32_get (g_fibers_registry, _fid);
@@ -236,40 +263,35 @@ fid2fiber (int _fid)
 	return mh_i32_value (g_fibers_registry, k);
 }
 
+/**
+ * @brief Инициализация нити
+ *
+ * Данная инициализация должна выполняться как для заново созданных нитей, так и
+ * для нитей, извлечённых из пула zombie.
+ */
 static void
-register_fid (struct Fiber* _fiber)
+fiber_alloc (struct Fiber* _fiber)
 {
-	mh_i32_put(g_fibers_registry, _fiber->fid, _fiber, NULL);
-}
+	if (!_fiber->pool)
+		_fiber->pool = palloc_create_pool ((struct palloc_config){.name = _fiber->name});
 
-static void
-unregister_fid(struct Fiber *fiber)
-{
-	mh_i32_remove(g_fibers_registry, fiber->fid, NULL);
-}
-
-
-static void
-fiber_alloc(struct Fiber *fiber)
-{
-	if (fiber->pool == NULL)
-		fiber->pool = palloc_create_pool((struct palloc_config){.name = fiber->name});
-	if (fiber->autorelease.current == NULL) {
-		fiber->autorelease.current = &fiber->autorelease.top;
-		fiber->autorelease.top.prev = &fiber->autorelease.top;
+	if (!_fiber->autorelease.current)
+	{
+		_fiber->autorelease.current  = &_fiber->autorelease.top;
+		_fiber->autorelease.top.prev = &_fiber->autorelease.top;
 	}
 
 #if CFG_lua_path
-	extern void lua_fiber_init(struct Fiber *);
-	if (fiber->L == NULL)
-		lua_fiber_init(fiber);
+	extern void lua_fiber_init (struct Fiber*);
+	if (!_fiber->L)
+		lua_fiber_init (_fiber);
 #endif
 #if CFG_caml_path
 	if (fiber->ML.last_retaddr == 0)
 		fiber->ML.last_retaddr = 1;
 #endif
 
-	prelease(fiber->pool);
+	prelease (_fiber->pool);
 }
 
 void
@@ -320,7 +342,7 @@ fiber_loop (void* UNP(data))
 		}
 
 		//
-		// Переводим нить в разряд зомби
+		// Помещаем нить в пул zombie
 		//
 		fiber_zombificate (fiber);
 
@@ -333,7 +355,7 @@ fiber_loop (void* UNP(data))
 }
 
 //
-// Нить никогда не удаляется, только переводится в режим zombie
+// Нить никогда не удаляется, только переводится в пул zombie
 //
 struct Fiber*
 fiber_create (const char* _name, void (*_f)(va_list va), ...)
@@ -484,7 +506,7 @@ fiber_recv (int _fd, struct tbuf* _rbuf)
 					// Ждём появления данных на сокете, если нить была прервана, то
 					// завершаем приём данных с последним результатом
 					//
-					if (!fiber_io_ready (_fd, EV_READ, 0))
+					if (fiber_io_ready (_fd, EV_READ, 0) < 0)
 						break;
 					continue;
 				}
@@ -519,7 +541,7 @@ fiber_read (int _fd, void* _buf, size_t _count)
 					// Ждём появления данных на сокете, если нить была прервана, то
 					// завершаем приём данных с последним результатом
 					//
-					if (!fiber_io_ready (_fd, EV_READ, 0))
+					if (fiber_io_ready (_fd, EV_READ, 0) < 0)
 						break;
 					continue;
 				}
@@ -554,7 +576,7 @@ fiber_write (int _fd, const void* _buf, size_t _count)
 				// Ждём появления данных на сокете, если нить была прервана, то
 				// завершаем приём данных с последним результатом
 				//
-				if (!fiber_io_ready (_fd, EV_WRITE, 0))
+				if (fiber_io_ready (_fd, EV_WRITE, 0) < 0)
 					break;
 				continue;
 			}
@@ -585,7 +607,7 @@ fiber_writev (int _fd, struct netmsg_head* _head)
 				// Ждём появления данных на сокете, если нить была прервана, то
 				// завершаем приём данных с последним результатом
 				//
-				if (!fiber_io_ready (_fd, EV_WRITE, 0))
+				if (fiber_io_ready (_fd, EV_WRITE, 0) < 0)
 					break;
 				continue;
 			}

@@ -483,7 +483,7 @@ admin_handler (va_list _ap)
 			// запросами (типа show info) вводим принудительную передачу управления
 			// после обработки каждой команды до появления данных на сокете
 			//
-			if (!fiber_io_ready (fd, EV_READ, 0))
+			if (fiber_io_ready (fd, EV_READ, 0) < 0)
 				break;
 		}
 	}

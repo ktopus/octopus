@@ -1299,6 +1299,7 @@ recv:(ev_tstamp)_timeout
 			ev_timer timeout = { .coro = 1 };
 			if (_timeout > 0)
 			{
+				ev_now_update ();
 				ev_timer_init (&timeout, (void*)fiber, deadline - ev_now (), 0);
 				ev_timer_start (&timeout);
 			}
@@ -1437,18 +1438,10 @@ recv:(ev_tstamp)_timeout
 
 			//
 			// Повисаем на ожидании истечения таймаута между ресканированиями
-			// каталога файлов журнала
+			// каталога файлов журнала. Если нас принудительно прервали, то
+			// завершаемся
 			//
-			ev_timer step = { .coro = 1 };
-			ev_timer_init (&step, (void*)fiber, rescan_timeout, 0);
-			ev_timer_start (&step);
-			void* w = yield ();
-			ev_timer_stop (&step);
-
-			//
-			// Если нас принудительно прервали
-			//
-			if (!w)
+			if (fiber_sleep (rescan_timeout) < 0)
 				return 0;
 
 			//
@@ -2285,40 +2278,17 @@ recv:(ev_tstamp)_timeout
 		}
 
 		//
-		// Настраиваемся на ожидание прихода данных
+		// Ждём прихода данных, явного прерывания или истечение оставшегося
+		// времени от заданного таймаута
 		//
-		ev_io io = { .coro = 1 };
-		ev_io_init (&io, (void*)fiber, fd, EV_READ);
-		ev_io_start (&io);
-
-		//
-		// Настраиваемся на ожидание оставшегося от таймаута время если задано
-		//
-		ev_timer timeout = {.coro = 1};
-		if (_timeout > 0)
-		{
-			ev_timer_init (&timeout, (void*)fiber, deadline - ev_now (), 0);
-			ev_timer_start (&timeout);
-		}
-
-		//
-		// Ждём прихода данных, ошибки, таймаута или прерывания
-		//
-		void* w = yield ();
-
-		//
-		// Останавливаем эвенторы
-		//
-		if (_timeout > 0)
-			ev_timer_stop (&timeout);
-		ev_io_stop (&io);
+		int w = fiber_io_ready (fd, EV_READ, (_timeout > 0) ? (deadline - ev_now ()) : 0);
 
 		//
 		// Если это таймаут или прерывание, то завершаемся
 		//
-		if (!w || (w == &timeout))
+		if (w <= 0)
 		{
-			if (w == &timeout)
+			if (w == 0)
 				reader_state_add (self, XLOG_READER_STATE_TIMEOUT);
 			return 0;
 		}
@@ -2326,7 +2296,7 @@ recv:(ev_tstamp)_timeout
 		//
 		// Иначе - пришли новые данные или на сокете возникла ошибка
 		//
-		assert (w == &io);
+		assert (w == 1);
 	}
 }
 
@@ -2508,7 +2478,7 @@ fetch
 					//
 					// Если это не версия инстанса
 					//
-					if (reply->data_len != (sizeof (*reply) - sizeof (struct iproto) + sizeof (u32)))
+					if (reply->data_len != (sizeof (*reply) - sizeof (struct iproto) + sizeof (m_version)))
 						iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "wrong reply size %"PRIu32, reply->data_len);
 
 					//

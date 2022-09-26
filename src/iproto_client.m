@@ -371,7 +371,7 @@ iproto_pinger (va_list _ap)
 	for (;;)
 	{
 		fiber_gc ();
-		if (!fiber_sleep (1))
+		if (fiber_sleep (1) < 0)
 			break;
 
 		int quorum = 0;

@@ -222,8 +222,7 @@ struct tcp_server_state {
 void tcp_server (va_list _ap);
 void tcp_server_stop (struct tcp_server_state* _state);
 void udp_server (va_list _ap);
-int server_socket(int type, struct sockaddr *saddr, int nonblock,
-		  void (*on_bind)(int fd), void (*sleep)(ev_tstamp tm));
+int server_socket (int _type, struct sockaddr* _saddr, int _nonblock, void (*_on_bind)(int), void (*_sleep)(ev_tstamp));
 
 int atosin(const char *orig, struct sockaddr_in *addr);
 int atosun(const char *orig, struct sockaddr_un *addr);

@@ -2099,7 +2099,7 @@ rcvr_nop_hb_writer (va_list UNP (_ap))
 		//
 		// Ждём заданное время
 		//
-		if (!fiber_sleep (cfg.nop_submit_delay))
+		if (fiber_sleep (cfg.nop_submit_delay) < 0)
 			break;
 
 		//
@@ -2243,7 +2243,7 @@ rcvr_dirs_lock ()
 	while (xdir_lock (g_wlog_dir) < 0)
 	{
 		say_warn ("%s: can't acquire exclusive lock on WLOG dir '%s', retry later ...", __func__, xdir_dirname (g_wlog_dir));
-		if (!fiber_sleep (1))
+		if (fiber_sleep (1) < 0)
 		{
 			say_error ("%s: can't acquire exclusive lock on WLOG dir '%s' due sleep canceling, exit", __func__, xdir_dirname (g_wlog_dir));
 			exit (-1);
@@ -2261,7 +2261,7 @@ rcvr_dirs_lock ()
 		while (xdir_lock (g_snap_dir) < 0)
 		{
 			say_warn ("can't acquire exclusive lock on SNAP dir '%s', retry later ...", xdir_dirname (g_snap_dir));
-			if (!fiber_sleep (1))
+			if (fiber_sleep (1) < 0)
 			{
 				say_error ("%s: can't acquire exclusive lock on SNAP dir '%s' due sleep canceling, exit", __func__, xdir_dirname (g_snap_dir));
 				exit (-1);
@@ -2291,7 +2291,7 @@ rcvr_dirs_unlock ()
 		while (xdir_unlock (g_snap_dir) < 0)
 		{
 			say_error ("%s: can't release exclusive lock on SNAP dir '%s', retry later ...", __func__, xdir_dirname (g_snap_dir));
-			if (!fiber_sleep (1))
+			if (fiber_sleep (1) < 0)
 			{
 				say_error ("%s: can't release exclusive lock on SNAP dir '%s' due sleep cancelling, exit", __func__, xdir_dirname (g_snap_dir));
 				exit (-1);
@@ -2311,7 +2311,7 @@ rcvr_dirs_unlock ()
 	while (xdir_unlock (g_wlog_dir) < 0)
 	{
 		say_error ("can't release exclusive lock on WLOG dir '%s', retry later ...", xdir_dirname (g_wlog_dir));
-		if (!fiber_sleep (1))
+		if (fiber_sleep (1) < 0)
 		{
 			say_error ("%s: can't release exclusive lock on WLOG dir '%s' due sleep cancelling, exit", __func__, xdir_dirname (g_wlog_dir));
 			exit (-1);
@@ -2480,7 +2480,7 @@ rcvr_run_final (va_list _ap)
 			else
 			{
 				say_warn ("%s: unable to do initial snapshot, retry local data loading ...", __func__);
-				if (!fiber_sleep (1))
+				if (fiber_sleep (1) < 0)
 				{
 					say_error ("%s: rcvr initialization cancelled, exit", __func__);
 					exit (-1);

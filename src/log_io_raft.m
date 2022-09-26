@@ -2170,6 +2170,7 @@ raft_log_entry_mark_commited (Raft* _self, struct log_entry* _le)
 	//
 	if (_le->tag != (nop|TAG_WLOG))
 	{
+		ev_now_update ();
 		_self->m_commit_ts  = ev_now ();
 		_self->m_commit_lag = _self->m_commit_ts - _le->tm;
 	}
@@ -3826,7 +3827,7 @@ raft_check_leader (va_list _ap)
 			// с помощью resume (..., NULL). Если нас явно запросили о завершении, то
 			// прерываем цикл
 			//
-			if (!fiber_sleep (self->m_deadline - ev_now ()))
+			if (fiber_sleep (self->m_deadline - ev_now ()) < 0)
 				break;
 		}
 
@@ -5886,19 +5887,15 @@ info:(struct tbuf*)_out pfx:(const char*)_pfx dlm:(const char*)_dlm sfx:(const c
 	//
 	// Общая информация по шарду
 	//
-	{
-		char commit_tag_s[32];
-		char last_tag_s[32];
-		tbuf_printf (_out, "%smodule%s%s%s", _pfx, _dlm, m_executor ? [m_executor module]->name : "undefined", _sfx);
-		tbuf_printf (_out, "%smode%s%s%s", _pfx, _dlm, shard_mode_a (m_mode), _sfx);
-		tbuf_printf (_out, "%srole%s%s%s", _pfx, _dlm, shard_role_a (m_role), _sfx);
-		tbuf_printf (_out, "%sterm%s%"PRIu64"%s", _pfx, _dlm, m_term, _sfx);
-		tbuf_printf (_out, "%savailability%s%s%s", _pfx, _dlm, shard_availability_a ([self availability]), _sfx);
-		tbuf_printf (_out, "%scommit_ssn%s%"PRIu64"%s", _pfx, _dlm, commit_ssn, _sfx);
-		tbuf_printf (_out, "%scommit_tag%s%s%s", _pfx, _dlm, xlog_tag_to_a (commit_tag, commit_tag_s), _sfx);
-		tbuf_printf (_out, "%slast_ssn%s%"PRIu64"%s", _pfx, _dlm, last_ssn, _sfx);
-		tbuf_printf (_out, "%slast_tag%s%s%s", _pfx, _dlm, xlog_tag_to_a (last_tag, last_tag_s), _sfx);
-	}
+	tbuf_printf (_out, "%smodule%s%s%s", _pfx, _dlm, m_executor ? [m_executor module]->name : "undefined", _sfx);
+	tbuf_printf (_out, "%smode%s%s%s", _pfx, _dlm, shard_mode_a (m_mode), _sfx);
+	tbuf_printf (_out, "%srole%s%s%s", _pfx, _dlm, shard_role_a (m_role), _sfx);
+	tbuf_printf (_out, "%sterm%s%"PRIu64"%s", _pfx, _dlm, m_term, _sfx);
+	tbuf_printf (_out, "%savailability%s%s%s", _pfx, _dlm, shard_availability_a ([self availability]), _sfx);
+	tbuf_printf (_out, "%scommit_ssn%s%"PRIu64"%s", _pfx, _dlm, commit_ssn, _sfx);
+	tbuf_printf (_out, "%scommit_tag%s%s%s", _pfx, _dlm, xlog_tag_to_a (commit_tag, NULL), _sfx);
+	tbuf_printf (_out, "%slast_ssn%s%"PRIu64"%s", _pfx, _dlm, last_ssn, _sfx);
+	tbuf_printf (_out, "%slast_tag%s%s%s", _pfx, _dlm, xlog_tag_to_a (last_tag, NULL), _sfx);
 
 	//
 	// ВременнЫе показатели
