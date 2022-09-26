@@ -3248,6 +3248,15 @@ memcached_handler (va_list _ap)
 			if (fiber_recv (fd, &rbuf) <= 0)
 				break;
 
+			//
+			// Проверяем закрытие соединения по Ctrl-D
+			//
+			if ((tbuf_len (&rbuf) > 0) && (*(char*)(rbuf.ptr) == 0x04)/*Ctrl-D*/)
+			{
+				say_debug ("%s, got Ctrl-D, closing connection", __func__);
+				break;
+			}
+
 		dispatch:
 			//
 			// Разбираем и выполняем команды из буфера
@@ -3347,6 +3356,11 @@ memcached_handler (va_list _ap)
 static void
 memcached_accept (int _fd, void* _data, struct tcp_server_state* UNP(_state))
 {
+	//
+	// Здесь создание нити не проверяем, так как она может выполнить работу
+	// за один проход и завершиться, что означает, что нить не была создана,
+	// но не означает, что работа не выполнена
+	//
 	fiber_create ("memcached/handler", memcached_handler, _fd, _data);
 }
 
@@ -3398,7 +3412,11 @@ memcached_init_finalize (struct iproto_service* _primary, struct iproto_service*
 		if (sid >= MAX_SHARDS)
 			panic ("%s: can't accept requests to shard:%i", __func__, sid);
 
-		fiber_create ("memcached/acceptor", tcp_server, (*p)->addr, memcached_accept, NULL, (uintptr_t)sid);
+		if (!fiber_create ("memcached/acceptor", tcp_server, (*p)->addr, memcached_accept, NULL, (uintptr_t)sid))
+		{
+			say_error ("%s: can't create memcached/acceptor, exit", __func__);
+			exit (-1);
+		}
 	}
 
 	say_info ("%s: %s fully initialized", __func__, g_module_name);
