@@ -1285,7 +1285,7 @@ xlog_flush (XLog* _xlog)
 		return -1;
 	}
 #else
-	if (fsync (fileno (_xlog->fd)) < 0)
+	if (fsync (fileno (_xlog->m_fd)) < 0)
 	{
 		say_syserror ("fsync");
 		return -1;
