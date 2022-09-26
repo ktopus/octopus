@@ -3323,6 +3323,19 @@ memcached_handler (va_list _ap)
 				batch_count = 0;
 				goto dispatch;
 			}
+
+			//
+			// Чтобы избежать блокировки работы сервера постоянными неблокирующимися
+			// запросами (типа stat) вводим принудительную передачу управления после
+			// обработки пакета
+			//
+			ev_io io = { .coro = 1 };
+			ev_io_init (&io, (void*)fiber, fd, EV_READ);
+			ev_io_start (&io);
+			void* w = yield ();
+			ev_io_stop (&io);
+			if (!w)
+				break;
 		}
 	}
 	@catch (IProtoError* e)
