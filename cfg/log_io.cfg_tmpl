@@ -11,14 +11,22 @@ wal_dir=".", ro
 # do not write snapshot faster then snap_io_rate_limit MBytes/sec
 snap_io_rate_limit=0.0, ro
 
-# Write no more rows in WAL
-rows_per_wal=500000, ro
+#
+# Ограничение на количество сохранённых записей в один файл журнала
+#
+rows_per_wal = 500000, ro
 
-# fsync WAL delay, only issue fsync if last fsync was wal_fsync_delay seconds ago
-# -1 : no fsync
-# 0 : fsycn every record
-# WARNING: actually, several last requests may stall for much longer
-wal_fsync_delay=0.0, ro
+#
+# Задержка перед выполнением fsync для файла журнала:
+#     * -1 - fsync не делается;
+#     *  0 - fsync на каждый сброс записей в журнал;
+#     * >0 - fsync на сброс записей в журнал, пришедший после истечения
+#            заданного периода времени (поскольку fsync при меняется только
+#            при сбросе данных в журнал, то для некоторых записи, после
+#            которых долго не приходило новых записей могут оставаться не
+#            зафиксированными на диске гораздо большее время, чем заданное)
+#
+wal_fsync_delay = 0.1, ro
 
 #
 # Минимальный период герерации run_crc для шардов (для лидеров)
