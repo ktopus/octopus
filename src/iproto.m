@@ -169,11 +169,11 @@ iproto_worker (va_list _ap)
 		ev_tstamp start = ev_now ();
 #endif
 
+		//
+		// Запускаем обработчик запроса
+		//
 		@try
 		{
-			//
-			// Запускаем обработчик запроса
-			//
 			warg.ih->cb (&warg.io->wbuf, warg.r);
 		}
 		@catch (Error* e)

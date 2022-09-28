@@ -787,54 +787,125 @@ yield
 }
 @end
 
+/**
+ * @brief Поместить текущую нить в список ожидающих разблокировки
+ */
 static void
-rwcond_wait(struct rwlock *lock) {
-	SLIST_INSERT_HEAD(&lock->wait, fiber, worker_link);
-	yield();
+rwcond_wait (struct rwlock* _lock)
+{
+	//
+	// Добавляем себя в список нитей, ожидающих разблокировки
+	//
+	SLIST_INSERT_HEAD (&_lock->waiters, fiber, worker_link);
+
+	//
+	// Отдаём управление
+	//
+	yield ();
 }
 
+/**
+ * @brief Запустить все нити, которые ожидают данную блокировку
+ */
 static void
-rwbroadcast(struct rwlock *lock) {
-	struct Fiber *waiter = SLIST_FIRST(&lock->wait), *next;
-	SLIST_INIT(&lock->wait);
-	while (waiter) {
-		next = SLIST_NEXT(waiter, worker_link);
-		fiber_wake(waiter, NULL);
-		waiter = next;
+rwbroadcast (struct rwlock* _lock)
+{
+	//
+	// Сохраняем список ожидающих разблокировки в отдельной переменной
+	//
+	struct Fiber* waiters = SLIST_FIRST (&_lock->waiters);
+
+	//
+	// Полностью очищаем список нитей, ожидающих разблокировки. Кто
+	// не успеет захватить блокировку, тот снова добавит сам себя в
+	// данный список
+	//
+	SLIST_INIT (&_lock->waiters);
+
+	//
+	// Проходим по всем нитям списка и переносим их в список
+	// ожидающих запуска. Нити из этого списка будут безусловно
+	// запущены планировщиком
+	//
+	while (waiters)
+	{
+		struct Fiber* next = SLIST_NEXT (waiters, worker_link);
+		fiber_wake (waiters, NULL);
+		waiters = next;
 	}
 }
 
 void
-wlock(struct rwlock *lock)
+wlock (struct rwlock* _lock)
 {
-	while (lock->locked)
-		rwcond_wait(lock);
-	lock->locked = 1;
-	while (lock->readers)
-		rwcond_wait(lock);
+	//
+	// Пока захвачена исключительная блокировка продолжаем ждать
+	//
+	while (_lock->writer)
+		rwcond_wait (_lock);
+
+	//
+	// Захватываем исключительную блокировку
+	//
+	_lock->writer = true;
+
+	//
+	// Пока захвачена разделяемая блокировка ждём
+	//
+	while (_lock->readers > 0)
+		rwcond_wait (_lock);
 }
 
 void
-wunlock(struct rwlock *lock)
+wunlock (struct rwlock* _lock)
 {
-	lock->locked = 0;
-	rwbroadcast(lock);
+	assert (_lock->writer);
+
+	//
+	// Освобождаем исключительную блокировку
+	//
+	_lock->writer = false;
+
+	//
+	// Уведомляем ожидающие нити о возможности попробовать захватить
+	// блокировку
+	//
+	if (!SLIST_EMPTY (&_lock->waiters))
+		rwbroadcast (_lock);
 }
 
 void
-rlock(struct rwlock *lock)
+rlock (struct rwlock* _lock)
 {
-	while (lock->locked)
-		rwcond_wait(lock);
-	lock->readers++;
+	//
+	// Пока захвачена исключительная блокировка продолжаем ждать
+	//
+	while (_lock->writer)
+		rwcond_wait (_lock);
+
+	//
+	// Захватываем разделяемую блокировку
+	//
+	++_lock->readers;
 }
 
 void
-runlock(struct rwlock *lock)
+runlock (struct rwlock* _lock)
 {
-	lock->readers--;
-	if (lock->readers == 0 && !SLIST_EMPTY(&lock->wait))
-		rwbroadcast(lock);
+	assert (_lock->readers > 0);
+
+	//
+	// Освобождаем разделяемую блокировку
+	//
+	--_lock->readers;
+
+	//
+	// Если это последняя нить, которая освободила блокировку, то
+	// уведомляем ожидающие нити о возможности попробовать захватить
+	// блокировку
+	//
+	if ((_lock->readers == 0) && !SLIST_EMPTY (&_lock->waiters))
+		rwbroadcast (_lock);
 }
 
-register_source();
+register_source ()

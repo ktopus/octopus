@@ -2126,8 +2126,24 @@ rcvr_nop_hb_writer (va_list UNP (_ap))
 					//
 					if (([shard availability] == SHARD_AVAILABILITY_NO) || ((scns[i] == [shard scn]) && (deadline < ev_now ())))
 					{
+						//
+						// Захватываем разделяемую блокировку шарда для согласования с
+						// остальными операциями над шардом
+						//
+						rlock (&g_shards[i].lock);
+
+						//
+						// Пишем nop через шард, чтобы он разъехался по всем его копиям через
+						// стандарный механизм и сработал как подтверждение активности лидера
+						// и как коммит предыдущих записей
+						//
 						if ([shard submit:nop|TAG_WLOG len:sizeof (NO_DATA) data:&NO_DATA] == 0)
 							say_error ("%s: can't submit nop to shard:%"PRIu16, __func__, i);
+
+						//
+						// Освобождаем блокировку
+						//
+						runlock (&g_shards[i].lock);
 					}
 				}
 
@@ -2404,7 +2420,7 @@ rcvr_run_final (va_list _ap)
 	// передачи управления и она по факту выполняется без необходимости
 	// блокировок, тем не менее блокировку введём для гарантии на будущее
 	//
-	static struct rwlock g_run_lock = { .locked = false};
+	static struct rwlock g_run_lock = {};
 	wlock (&g_run_lock);
 
 	//

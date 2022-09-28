@@ -216,14 +216,48 @@ ssize_t fiber_write (int _fd, const void *_buf, size_t _count);
  */
 ssize_t fiber_writev (int _fd, struct netmsg_head* _head);
 
+/**
+ * @brief Исключительная/разделяемая блокировка
+ */
 struct rwlock {
-	bool locked;
-	SLIST_HEAD(, Fiber) wait;
+	/**
+	 * @brief Признак захвата исключительной блокировки
+	 *
+	 * Данную блокировку может захватить только одна нить.
+	 */
+	bool writer;
+
+	/**
+	 * @brief Счётчик нитей, захвативших разделяемую блокировку
+	 *
+	 * Данную блокировку может захватить множество нитей.
+	 */
 	int readers;
+
+	/**
+	 * @brief Список нитей, ожидающих разблокировки
+	 */
+	SLIST_HEAD(, Fiber) waiters;
 };
-void wlock(struct rwlock *lock);
-void wunlock(struct rwlock *lock);
-void rlock(struct rwlock *lock);
-void runlock(struct rwlock *lock);
+
+/**
+ * @brief Захватить исключительную блокировку
+ */
+void wlock (struct rwlock* _lock);
+
+/**
+ * @brief Освободить исключительную блокировку
+ */
+void wunlock (struct rwlock* _lock);
+
+/**
+ * @brief Захватить разделяемую блокировку
+ */
+void rlock (struct rwlock* _lock);
+
+/**
+ * @brief Освободить разделяемую блокировку
+ */
+void runlock (struct rwlock* _lock);
 
 #endif

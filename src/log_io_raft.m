@@ -1810,7 +1810,6 @@ raft_log_entry_alloc (Raft* _self, int _state, u64 _scn, u64 _prev_term, u64 _ss
 	// Добавляем новую запись в лог
 	//
 	TAILQ_INSERT_TAIL (&_self->m_log, le, link);
-
 	return le;
 }
 
@@ -3737,6 +3736,12 @@ raft_run_crc_submit (va_list _ap)
 	if (cfg.run_crc_delay <= (ev_now () - self->m_run_crc_submit_ts))
 	{
 		//
+		// Захватываем разделяемую блокировку шарда для согласования
+		// с остальными операциями над шардом
+		//
+		rlock (rcvr_lock (self->m_id));
+
+		//
 		// Буфер для создания записи о конрольной сумме в журнале
 		//
 		struct tbuf buf = TBUF (NULL, 0, fiber->pool);
@@ -3769,8 +3774,15 @@ raft_run_crc_submit (va_list _ap)
 		u64 ssn = [self submit:run_crc|TAG_WLOG len:tbuf_len (&buf) data:buf.ptr];
 		if (ssn == 0)
 			say_error ("%s: can't submit run_crc to shard:%"PRIu16, __func__, self->m_id);
-
+		//
+		// Запоминаем время сабмита контрольной суммы
+		//
 		self->m_run_crc_submit_ts = ev_now ();
+
+		//
+		// Освобождаем разделяемую блокировку
+		//
+		runlock (rcvr_lock (self->m_id));
 	}
 
 	say_debug ("%s: shard:%"PRIu16" stopped", __func__, self->m_id);
