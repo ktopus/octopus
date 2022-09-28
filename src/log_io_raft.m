@@ -1505,20 +1505,6 @@ raft_as_leader (Raft* _self, u64 _term)
 	raft_reconnect_all (_self, true);
 
 	//
-	// FIXME:
-	//
-	// Когда мы восстанавливаемся из журнала в логе может оказаться запись, которую
-	// мы не смогли закоммитить в прошлый раз и которая не учтена в состоянии шарда.
-	// Если в этот момент добавить новую запись, то данная запись может оказаться в
-	// итоге закоммиченной, даже если клиенту в своё время был дан на неё отлуп. Но
-	// и удалять её нельзя, так как если мы стали лидером при торговле, то это nop,
-	// который должен быть подтверждён на фолловерах (или нет, надо разобраться,
-	// что будет правильнее - торговаться только по закоммиченным и обрезать всё
-	// незакоммиченное - может это и правильно, так как клиенту на незакоммиченные
-	// записи по любому давался отлуп)
-	//
-
-	//
 	// Запускаем синхронизацию с фолловерами в любом режиме, чтобы все фолловеры
 	// переключились на нас при принудительной смене лидера шарда в режиме POR и
 	// гарантировать распространение лога в режиме RAFT
@@ -2939,7 +2925,8 @@ raft_request_pull (Raft* _self, struct iproto_egress* _cpeer)
 			// мы его запросили, значит он содержит более позднюю информацию о нашем шарде
 			// и нам надо её загрузить и уже по результатам менять состояние)
 			//
-			fiber_create ("raft/load_from", raft_load_from, _self, (int)reply->header.peer);
+			if (!_self->m_load_from)
+				fiber_create ("raft/load_from", raft_load_from, _self, (int)reply->header.peer);
 		}
 
 		return SHARD_STATE_RETRY_LATER_D;
@@ -2995,9 +2982,9 @@ raft_log_entry_send (Raft* _self, struct iproto_egress* _cpeer, struct log_entry
 	iproto_mbox_release (&mbox);
 
 	//
-	// Если получен ответ от инстанса из будущего (маловероятно, так как ранее мы
-	// уже у него получали ответы, раз дошли до вызова данной процедуры, но всё
-	// равно данную ситуацию обрабатываем, мало ли что)
+	// Если получен ответ от инстанса из будущего (это может произойти если данный
+	// инстанс вылетел и шард выбрал нового лидера, а этот инстанс перезапустили
+	// заново)
 	//
 	if (reply && (_self->m_term < reply->header.term))
 	{
@@ -3019,11 +3006,18 @@ raft_log_entry_send (Raft* _self, struct iproto_egress* _cpeer, struct log_entry
 			//
 			// Начинаем синхронизацию данных с тем инстансом, который прислал ответ (раз
 			// мы его запросили, значит он содержит более позднюю информацию о нашем шарде
-			// и нам надо её загрузить и уже по результатам менять состояние)
+			// и нам надо её загрузить и уже по результатам менять состояние). Поскольку
+			// нам всё равно с какого инстанса грузится, то запускаем синхронизацию только
+			// с одним инстансом, от которого первым получили ответ с большим выборным
+			// сроком
 			//
-			fiber_create ("raft/load_from", raft_load_from, _self, (int)reply->header.peer);
+			if (!_self->m_load_from)
+				fiber_create ("raft/load_from", raft_load_from, _self, (int)reply->header.peer);
 		}
 
+		//
+		// В любом случае процесс синхронизации прерываем
+		//
 		return SHARD_STATE_RETRY_LATER_D;
 	}
 
@@ -3406,7 +3400,8 @@ raft_wait_for_quorum (Raft* _self, struct iproto_mbox* _mbox, int _votes, int _q
 				// и нам надо её загрузить и уже по результатам решать кем мы являемся и что
 				// дальше делать)
 				//
-				fiber_create ("raft/load_from", raft_load_from, _self, (int)reply->header.peer);
+				if (!_self->m_load_from)
+					fiber_create ("raft/load_from", raft_load_from, _self, (int)reply->header.peer);
 
 				//
 				// На текущий сбор кворума естественно возвращаем отказ, так как лидером
@@ -4072,6 +4067,7 @@ raft_load_from (va_list _ap)
 {
 	Raft* self = va_arg (_ap, Raft*);
 	assert (self);
+	assert (!self->m_load_from);
 
 	//
 	// Инстанс, с которого надо начинать грузиться. Это можем быть и мы. В этом
@@ -4533,7 +4529,8 @@ raft_pull_cb (struct netmsg_head* _wbuf, struct iproto* _msg)
 		// Запускаем нить синхронизации для синхронизации с тем инстансом, который
 		// прислал запрос
 		//
-		fiber_create ("raft/load_from", raft_load_from, self, (int)msg->header.peer);
+		if (!self->m_load_from)
+			fiber_create ("raft/load_from", raft_load_from, self, (int)msg->header.peer);
 	}
 
 	//
@@ -5959,7 +5956,7 @@ run:(u8)_peer
 	// инстанса, то запускаем её в отдельной нити, она сама завершит загрузку сообщением
 	// wlog_cut|TAG_SYS
 	//
-	if ((rcvr_mode () == RCVR_MODE_NORMAL) && (_peer > 0))
+	if ((rcvr_mode () == RCVR_MODE_NORMAL) && (_peer > 0) && !m_load_from)
 		fiber_create ("raft/load_from", raft_load_from, self, (int)_peer);
 	//
 	// Во всех остальных случаях сразу завершаем загрузку сообщением wlog_cut|TAG_SYS,
