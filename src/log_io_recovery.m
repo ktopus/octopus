@@ -1374,12 +1374,6 @@ rcvr_shard_create_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 		iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "bad version %"PRIu8, version);
 
 	//
-	// Запись в таблице маршрутизации для шарда, к которому будет применена
-	// команда
-	//
-	struct Route* route = &g_shards[shard_id];
-
-	//
 	// Повторно создать уже существующий шард нельзя
 	//
 	// Если одновременно дать команду на создание одного и того же шарда двум
@@ -1388,7 +1382,7 @@ rcvr_shard_create_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	// командами управления шардами даже если возникнет, так что бороться с
 	// данной проблемой не будем, слишком сложно
 	//
-	if (route->shard || route->proxy)
+	if (g_shards[shard_id].shard || g_shards[shard_id].proxy)
 		iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "shard already exists anywere in cluster");
 
 	//
@@ -1498,15 +1492,9 @@ rcvr_shard_alter_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 		iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "bad version %"PRIu8, version);
 
 	//
-	// Запись в таблице маршрутизации для шарда, к которому будет применена
-	// команда
-	//
-	struct Route* route = &g_shards[sid];
-
-	//
 	// Локальный шард, для которого пришла команда, должен существовать
 	//
-	id<Shard> shard = route->shard;
+	id<Shard> shard = g_shards[sid].shard;
 	if (!shard)
 		iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "no such shard:"PRIu16" on this instance", sid);
 
@@ -1827,8 +1815,8 @@ rcvr_shard_alter_force_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 				iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "shard:%"PRIu16" is not in valid state (state:%"PRIi8")", sid, [[shard executor] state]);
 
 			//
-			// Просто запрашиваем нашу копию шарда выполнить смену лидера, если лидер
-			// не доступен
+			// Если лидер шарда доступен, то выполнить принудительную смену лидера
+			// нельзя
 			//
 			if (route->proxy)
 				iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "leader of shard:%"PRIu16" is alive", sid);
