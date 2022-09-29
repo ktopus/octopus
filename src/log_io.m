@@ -736,10 +736,8 @@ sop_validate (u32 _len, const void* _data)
 		// Проверяем имя модуля
 		//
 		{
-			u8          module_name_len = read_u8 (&sop_data);
-			const char* module_name     = read_bytes (&sop_data, module_name_len);
-			if (module_name[module_name_len - 1] != '\0')
-				iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "wrong module name '%.*s'", (int)module_name_len, module_name);
+			if (!read_cstring_u8 (&sop_data))
+				iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "empty module name");
 		}
 
 		//
@@ -753,13 +751,21 @@ sop_validate (u32 _len, const void* _data)
 		{
 			if (sop->peers_crc == 0)
 			{
-				u8          peer_name_len = read_u8 (&sop_data);
-				const char* peer_name     = read_bytes (&sop_data, peer_name_len);
-				if ((peer_name_len == 0) || (peer_name[peer_name_len - 1] != '\0'))
-					iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "wrong peer name '%.*s'", (int)peer_name_len, peer_name);
+				//
+				// Здесь проверяем только корректность сохранения имени инстанса в самой
+				// конфигурации, но не его валидность в пределах текущей конфигурации
+				// инстанса, так как конфигурация может быть устаревшей, но тем не менее
+				// валидной
+				//
+				if (!read_cstring_u8 (&sop_data))
+					iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "empty peer name");
 			}
 			else
 			{
+				//
+				// А вот если конфигурация задана во внутреннем формате, то она обязана
+				// соответствовать конфигурации инстанса
+				//
 				u8 peer = read_u8 (&sop_data);
 				if (!cfg_peer_name (peer))
 					iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "wrong peer id:%"PRIu8, peer);

@@ -1541,9 +1541,9 @@ raft_as_candidate (Raft* _self, u64 _term)
 #ifndef NDEBUG
 	//
 	// Проверяем, что нет висящих нитей на записях, так как переход
-	// в режим кандидата может быть выполнен только из на фолловере
-	// при длительном отсутствии данных от лидера. При таких условиях
-	// не понятно, откуда могут взяться висящие нити
+	// в режим кандидата может быть выполнен только на фолловере при
+	// длительном отсутствии данных от лидера. При таких условиях не
+	// понятно, откуда могут взяться висящие нити
 	//
 	struct log_entry* le;
 	TAILQ_FOREACH (le, &_self->m_log, link)
@@ -1577,10 +1577,22 @@ raft_as_candidate (Raft* _self, u64 _term)
  * @name Флаги перезапуска в режиме фолловера
  */
 /** @{*/
+/**
+ * @brief Перезапустить все соединения с другими инстансами
+ */
 #define RAFT_AS_FOLLOWER_RESTART_CONNECTIONS  (1 << 0)
+/**
+ * @brief Перезапустить нить слежения за активностью лидера
+ */
 #define RAFT_AS_FOLLOWER_RESTART_CHECK_LEADER (2 << 0)
 
+/**
+ * @brief Полная остановка всех соединений и нитей
+ */
 #define RAFT_AS_FOLLOWER_RESTART_NOTHING (0)
+/**
+ * @brief Полный перезапуск всех соединений и нитей
+ */
 #define RAFT_AS_FOLLOWER_RESTART_ALL (RAFT_AS_FOLLOWER_RESTART_CONNECTIONS|RAFT_AS_FOLLOWER_RESTART_CHECK_LEADER)
 /** @}*/
 
@@ -1671,16 +1683,16 @@ raft_as_follower (Raft* _self, u64 _term, int _restart)
 	//
 	// Если задан рестарт в режиме RAFT, то запускаем нить наблюдения за лидером
 	//
-	// Если при этом мы и являемся лидером и при этом единственным инстансом шарда,
-	// то через какое-то время сработает таймер отсутствия подтверждения данных от
-	// лидера и мы автоматически станем лидером данного шарда
+	// Если при этом мы и являемся лидером конфигурации и при этом единственным
+	// инстансом шарда, то через какое-то время сработает таймер отсутствия
+	// подтверждения данных от лидера и мы автоматически станем лидером данного шарда
 	//
 	// В режиме POR нельзя автоматически запускать данную нить, так как в этом режиме
 	// лог распространяет не сам лидер, а грузят фолловеры, соответственно лидер не
 	// может контролировать их доступность и вовремя остановить приём новых данных.
 	// Если получилось так, что в режиме POR лидер оказался отрезанным от большинства
 	// фолловеров, то при запущенной нити они сами выберут себе нового лидера и шард
-	// развалится на две части, с новым лидером и со старым, причём оба принимают
+	// развалится на две части, с новым лидером и со старым, причём оба будут принимать
 	// новые данные. В итоге они разъедутся как минимум на запись о конфигурациях и
 	// выборные срока. Соединить такой шард вместе будет уже затруднительно. В случае
 	// RAFT-конфигурации этого не происходит, поскольку лидер контролирует, что остался
@@ -1732,7 +1744,6 @@ raft_log_entry_alloc_dummy (Raft* _self, u64 _prev_term, u64 _scn, u64 _term)
 	// Добавляем новую запись в лог
 	//
 	TAILQ_INSERT_TAIL (&_self->m_log, le, link);
-
 	return le;
 }
 
@@ -1814,11 +1825,12 @@ raft_log_entry_alloc (Raft* _self, int _state, u64 _scn, u64 _prev_term, u64 _ss
 /**
  * @brief Удалить запись из головы или хвоста лога
  *
- * param[in] _head показывает из начала или из конца очереди будет
- *                 удаляться запись. Используется только для контроля
+ * param[in] _head показывает из начала или из конца лога будет удаляться
+ *                 запись. Используется только для контроля, поэтому для
+ *                 сборки без ассертов оборачиваем в макро UNP
  */
 static void
-raft_log_entry_discard (Raft *_self, struct log_entry *_le, bool _head)
+raft_log_entry_discard (Raft *_self, struct log_entry *_le, bool UNP (_head))
 {
 	//
 	// Проверяем, что позиция записи в списке соответствует ожиданиям
@@ -1852,6 +1864,10 @@ raft_log_truncate_to (Raft* _self, struct log_entry* _needle)
 	//
 	// Первый проход по списку записей с отменой нитей, ожидающих
 	// сохранения записей на диске или кворума
+	//
+	// При первом проходе удаление не делаем, так как прерванные нити
+	// могут сами удалять записи из лога в зависимости от локальных
+	// условий
 	//
 	TAILQ_FOREACH_REVERSE_SAFE (le, &_self->m_log, log_tailq, link, tmp)
 	{
@@ -1893,7 +1909,7 @@ raft_log_truncate_to (Raft* _self, struct log_entry* _needle)
 	// На лидере здесь мы должны получить "хвост" лога, состоящий из одной
 	// записи @a _needle. Однако на фолловере это может быть полноценный
 	// "хвост", так как там обрезка лога может выполняться при получении
-	// новой записи, уже после того, как все записи были успешно сохранены
+	// новой записи уже после того, как все записи были успешно сохранены
 	// и нити сохранения завершились
 	//
 	TAILQ_FOREACH_REVERSE_SAFE (le, &_self->m_log, log_tailq, link, tmp)
@@ -1913,8 +1929,8 @@ raft_log_truncate_to (Raft* _self, struct log_entry* _needle)
 		raft_log_entry_discard (_self, le, LOG_ENTRY_TAIL);
 
 		//
-		// Завершаем как только удалили все записи до заданной, включая
-		// её саму
+		// Завершаем проход по логу как только удалили все записи до заданной,
+		// включая её саму
 		//
 		if (le == _needle)
 			break;
@@ -1957,13 +1973,13 @@ raft_log_entry_equal_to (Raft* _self, struct log_entry* _le, u64 _scn, u64 _prev
 
 	if (_le->tag != _tag)
 	{
-		char tag_local[32];
-		xlog_tag_to_a (_le->tag, tag_local);
-		char tag_remote[32];
-		xlog_tag_to_a (_tag, tag_remote);
+		char tag_local_s[32];
+		xlog_tag_to_a (_le->tag, tag_local_s);
+		char tag_add_s[32];
+		xlog_tag_to_a (_tag, tag_add_s);
 
-		say_debug ("%s: shard:%"PRIu16" mismatch tag log:%s add:%s",
-				   __func__, _self->m_id, tag_local, tag_remote);
+		say_debug ("%s: shard:%"PRIu16" mismatch tag log:%s add:%s", __func__, _self->m_id,
+				   tag_local_s, tag_add_s);
 		return false;
 	}
 
@@ -2138,17 +2154,16 @@ raft_log_entry_mark_commited (Raft* _self, struct log_entry* _le)
 {
 	assert (_self && _le);
 	//
-	// Все записи должны подтверждаться строго последовательно и
-	// только один раз
+	// Все записи должны подтверждаться строго последовательно и только
+	// один раз
 	//
 	assert (_self->m_commited->term == _le->prev_term);
 	assert ((_self->m_commited->ssn + 1) == _le->ssn);
 
 	//
-	// Если задано, то применяем запись к шарду (в этой точке
-	// окончательно и необратимо будет изменено состояние шарда
-	// в соответствии с командой) и пересчитана накопленная
-	// контрольная сумма
+	// Если задано, то применяем запись к шарду (в этой точке окончательно
+	// и необратимо будет изменено состояние шарда в соответствии с командой)
+	// и пересчитана накопленная контрольная сумма
 	//
 	if ((_le->flags&LOG_ENTRY_FLAG_AUTO_APPLY) != 0)
 		raft_apply (_self, _le->flags, _le->ssn, _le->tag, _le->len, _le->data);
@@ -2163,11 +2178,7 @@ raft_log_entry_mark_commited (Raft* _self, struct log_entry* _le)
 	}
 
 	//
-	// Сдвигаем указатель закоммиченных записей лога. Делаем это
-	// после применения записи, так как, например, при применение
-	// новой конфигурации проверяется согласованность с логом,
-	// для чего должна быть доступна предыдущая закоммиченная
-	// запись
+	// Сдвигаем указатель закоммиченных записей лога
 	//
 	_self->m_commited = _le;
 }
@@ -2184,12 +2195,6 @@ raft_log_commit_to (Raft* _self, u64 _scn)
 	//
 	// Идём по всему списку записей, начиная от следующей за последней
 	// подтверждённой
-	//
-	// Здесь автоматически будут отфильтрованы @a _ssn, которые меньше или равны
-	// @ ssn ранее подтверждённых записей. Такое в принципе возможно при создании
-	// объекта шарда по сохранённой конфигурации и последующей загрузки в него
-	// записей начиная с команды собственно создания шарда. Игнорировать мы её не
-	// можем, чтобы не нарушить последовательность @a scn/ssn
 	//
 	for (struct log_entry* le = TAILQ_NEXT (_self->m_commited, link); le && (le->ssn <= _scn); le = TAILQ_NEXT (le, link))
 	{
@@ -2293,7 +2298,7 @@ static void
 raft_apply (Raft* _self, u8 _flags, u64 _ssn, u16 _tag, u32 _len, const void* _data)
 {
 	//
-	// Применять к шарду можно только ранее сохранённые записи
+	// Применять к шарду можно только ранее сохранённые или управляющие записи
 	//
 	assert ((((_tag&TAG_TYPE_MASK) == TAG_SYS) && ((_flags&LOG_ENTRY_FLAG_PERSIST) == 0)) || ((_flags&LOG_ENTRY_FLAG_PERSIST) != 0));
 
@@ -2324,48 +2329,21 @@ raft_apply (Raft* _self, u8 _flags, u64 _ssn, u16 _tag, u32 _len, const void* _d
 			@try
 			{
 				//
-				// Автоматически валидируем конфигурацию так как постоянно
-				// проверяется выход за границы буфера. Использовать функцию
-				// sop_validate здесь нельзя, так как конфигурация может быть
-				// не валидна с точки зрения конфигурации инстанса, однако
-				// её надо загрузить, так как, возможно, она будет переписана
-				// позже, при приходе очередной записи shard_alter|TAG_WLOG
+				// Проверяем валидность конфигурации
 				//
-				struct tbuf sop_data = TBUF (_data, _len, NULL);
-
+				struct shard_op* sop = sop_validate (_len, _data);
+				if (!sop)
+					iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "invalid sop");
 				//
-				// Новая конфигурация шарда
-				//
-				const struct shard_op* sop = read_bytes (&sop_data, sizeof (struct shard_op));
-				//
-				// ... должна иметь корректную версию
-				//
-				if (sop->ver != 1)
-					iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "bad version:%"PRIu8, sop->ver);
-				//
-				// ... должна иметь корректный тип шарда
-				//
-				if (sop->type != 0)
-					iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "bad shard type:%"PRIu8, sop->type);
-				//
-				// ... должна иметь корректный режим синхронизации
-				//
-				if ((sop->mode != SHARD_MODE_POR) && (sop->mode != SHARD_MODE_RAFT))
-					iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "bad replication mode:%"PRIu8, sop->mode);
-				//
-				// ... должна быть в независимом формате
+				// Конфигурация для команды создания шарда должна быть в независимом формате
 				//
 				if (sop->peers_crc != 0)
 					iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "wrong sop peers_crc %"PRIu8" (must be 0)", sop->peers_crc);
 
 				//
-				// Проверяем размер sop
-				//
-				(void)read_bytes (&sop_data, sop->data_len);
-
-				//
 				// Загружаем конфигурацию в шард, больше ничего не делаем, остальное
-				// будет сделано при получении wlog_cut|TAG_SYS сообщения
+				// будет сделано при получении wlog_cut|TAG_SYS сообщения и переводе
+				// шарда в соответствующий статус
 				//
 				raft_init_with_sop (_self, sop);
 			}
@@ -2381,36 +2359,14 @@ raft_apply (Raft* _self, u8 _flags, u64 _ssn, u16 _tag, u32 _len, const void* _d
 			@try
 			{
 				//
-				// Автоматически валидируем конфигурацию так как постоянно
-				// проверяется выход за границы буфера. Использовать функцию
-				// sop_validate здесь нельзя, так как конфигурация может быть
-				// не валидна с точки зрения конфигурации инстанса, однако
-				// её надо загрузить, так как, возможно, она будет переписана
-				// позже, при приходе очередной записи shard_alter|TAG_WLOG
+				// Проверяем валидность конфигурации
 				//
-				struct tbuf sop_data = TBUF (_data, _len, NULL);
-
+				struct shard_op* sop = sop_validate (_len, _data);
+				if (!sop)
+					iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "invalid sop");
 				//
-				// Новая конфигурация шарда
-				//
-				const struct shard_op* sop = read_bytes (&sop_data, sizeof (struct shard_op));
-				//
-				// ... должна иметь корректную версию
-				//
-				if (sop->ver != 1)
-					iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "bad version:%"PRIu8, sop->ver);
-				//
-				// ... должна иметь корректный тип шарда
-				//
-				if (sop->type != 0)
-					iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "bad shard type:%"PRIu8, sop->type);
-				//
-				// ... должна иметь корректный режим синхронизации
-				//
-				if ((sop->mode != SHARD_MODE_POR) && (sop->mode != SHARD_MODE_RAFT))
-					iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "bad replication mode:%"PRIu8, sop->mode);
-				//
-				// ... должна быть в независимом формате
+				// Конфигурация для команды модификации конфигурации шарда должна быть в
+				// независимом формате
 				//
 				if (sop->peers_crc != 0)
 					iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "wrong sop peers_crc %"PRIu8" (must be 0)", sop->peers_crc);
@@ -2424,9 +2380,8 @@ raft_apply (Raft* _self, u8 _flags, u64 _ssn, u16 _tag, u32 _len, const void* _d
 				//
 				// Проверяем на корректность имя модуля
 				//
-				const char* module_name = read_cstring_u8 (&sop_data);
-				if (strcmp (module_name, [_self->m_executor module]->name) != 0)
-					iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "wrong module name %s", module_name);
+				if (strcmp (sop_module (sop), [_self->m_executor module]->name) != 0)
+					iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "wrong module name %s", sop_module (sop));
 
 				//
 				// Сверка контрольных сумм
@@ -2453,7 +2408,7 @@ raft_apply (Raft* _self, u8 _flags, u64 _ssn, u16 _tag, u32 _len, const void* _d
 				// Загружаем конфигурацию в шард
 				//
 				_self->m_mode        = sop->mode;
-				_self->m_peers_count = read_u8 (&sop_data);
+				_self->m_peers_count = sop_peers_count (sop);
 				if (_self->m_peers_count > MAX_SHARD_PEERS)
 				{
 					say_error ("%s: peer count of sop:%i exceeded limit: %i", __func__, _self->m_peers_count, MAX_SHARD_PEERS);
@@ -2461,13 +2416,17 @@ raft_apply (Raft* _self, u8 _flags, u64 _ssn, u16 _tag, u32 _len, const void* _d
 				}
 
 				//
-				// Здесь не обязательно все инстансы будут соответствовать нашей
-				// локальной конфигурации и корректно преобразовываться в идентификаторы.
-				// Это нормально, так как мы можем грузить устаревшие конфигурации шарда
+				// Здесь не обязательно все инстансы будут соответствовать нашей локальной
+				// конфигурации и корректно преобразовываться в идентификаторы. Это нормально,
+				// так как мы можем грузить устаревшие конфигурации шарда. Итоговая проверка
+				// валидности конфигурации будет сделана позже, при переходе в новый статус
 				//
 				memset (_self->m_peers, 0, sizeof (_self->m_peers));
-				for (u8 i = 0; i < _self->m_peers_count; ++i)
-					_self->m_peers[i] = cfg_peer_id (read_cstring_u8 (&sop_data));
+				{
+					struct tbuf peers = TBUF (sop_peers (sop), sop_peers_size (sop), NULL);
+					for (int i = 0; i < _self->m_peers_count; ++i)
+						_self->m_peers[i] = cfg_peer_id (read_cstring_u8 (&peers));
+				}
 			}
 			CATCH_SAY_AND_RELEASE_ERROR (_self, _flags);
 
@@ -2499,7 +2458,7 @@ raft_apply (Raft* _self, u8 _flags, u64 _ssn, u16 _tag, u32 _len, const void* _d
 				u16 tag = read_u16 (&sdata);
 
 				//
-				// Запускаем применение извлечённых из записи данных
+				// Запускаем применение извлечённых из записи данных к состоянию шарда
 				//
 				raft_apply (_self, _flags, _ssn, tag, tbuf_len (&sdata), sdata.ptr);
 			}
@@ -2586,9 +2545,6 @@ raft_apply (Raft* _self, u8 _flags, u64 _ssn, u16 _tag, u32 _len, const void* _d
 		case shard_commit|TAG_WLOG:
 			assert (_len == sizeof (u64));
 
-			//
-			// Коммитим все данные до заданной в записи
-			//
 			raft_log_commit_to (_self, *(u64*)_data);
 			break;
 
@@ -2764,9 +2720,27 @@ raft_append (Raft* _self, u8 _flags, u64 _scn, u64 _prev_term, u64 _ssn, u64 _te
 	// мы не сможем найти и проверить предыдущую, хотя присланная запись может с нашей
 	// закоммиченной полностью совпадать
 	//
-	if ((_self->m_commited->ssn == _ssn) && (_self->m_commited->term == _term))
+	if (_self->m_commited->ssn == _ssn)
 	{
-		if (!raft_log_entry_equal_to (_self, _self->m_commited, _scn, _prev_term, _ssn, _term, _tag, _len, _data))
+		//
+		// Если наша закоммиченная запись является пустышкой, то проверяем то, что можем.
+		// Согласно алгоритма Raft совпадения данных полей достаточно для утверждения о
+		// совпадении логов
+		//
+		if ((_self->m_commited->flags&LOG_ENTRY_FLAG_DUMMY) != 0)
+		{
+			if ((_self->m_commited->term != _term) || (_self->m_commited->prev_term != _prev_term))
+			{
+				raft_apply (_self, _flags, 0, shard_state|TAG_SYS, sizeof (SHARD_STATE_INVALID_WLOG_MISMATCH), &SHARD_STATE_INVALID_WLOG_MISMATCH);
+				return SHARD_STATE_INVALID_WLOG_MISMATCH_D;
+			}
+		}
+
+		//
+		// Иначе выполняем полную проверку записи. Это больше для 100% гарантии, так как
+		// по идее достаточно проверить на совпадение только @a _term и @a _prev_term
+		//
+		else if (!raft_log_entry_equal_to (_self, _self->m_commited, _scn, _prev_term, _ssn, _term, _tag, _len, _data))
 		{
 			raft_apply (_self, _flags, 0, shard_state|TAG_SYS, sizeof (SHARD_STATE_INVALID_WLOG_MISMATCH), &SHARD_STATE_INVALID_WLOG_MISMATCH);
 			return SHARD_STATE_INVALID_WLOG_MISMATCH_D;
@@ -4570,6 +4544,12 @@ raft_init_with_sop (Raft* _self, const struct shard_op* _sop)
 		exit (0);
 	}
 
+	//
+	// Инициализируем список инстансов. Здесь не обязательно все инстансы будут
+	// соответствовать локальной конфигурации. Итоговая проверка на валидность
+	// конфигурации по конфигурации инстанса будет выполнена позже, при переводе
+	// шарда в финальное состояние
+	//
 	{
 		struct tbuf peers = TBUF (sop_peers (_sop), sop_peers_size (_sop), NULL);
 		for (int i = 0; i < _self->m_peers_count; ++i)
