@@ -1644,7 +1644,7 @@ rcvr_shard_alter_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 			//
 			int idx = sop_peer_idx (sop, peer);
 			//
-			// Если такой инстанса в конфигурации уже есть
+			// Если такой инстанс в конфигурации уже есть
 			//
 			if (idx >= 0)
 				iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "peer '%s' is in shard configuration already", peer_name);
