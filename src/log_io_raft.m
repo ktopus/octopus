@@ -1477,6 +1477,7 @@ raft_as_leader (Raft* _self, u64 _term)
 	assert (rcvr_mode () == RCVR_MODE_NORMAL);
 	assert (_self->m_term <= _term);
 	assert (raft_is_valid (_self));
+	assert (raft_peer_idx (_self, cfg_hostname_id ()) == 0);
 
 	//
 	// Сбрасываем счётчик неуспешных сабмитов
