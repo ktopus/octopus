@@ -5956,14 +5956,19 @@ run:(u8)_peer
 	// инстанса, то запускаем её в отдельной нити, она сама завершит загрузку сообщением
 	// wlog_cut|TAG_SYS
 	//
-	if ((rcvr_mode () == RCVR_MODE_NORMAL) && (_peer > 0) && !m_load_from)
-		fiber_create ("raft/load_from", raft_load_from, self, (int)_peer);
+	if ((rcvr_mode () == RCVR_MODE_NORMAL) && (_peer > 0))
+	{
+		if (!m_load_from)
+			fiber_create ("raft/load_from", raft_load_from, self, (int)_peer);
+	}
 	//
 	// Во всех остальных случаях сразу завершаем загрузку сообщением wlog_cut|TAG_SYS,
 	// чтобы инстанс перешёл в рабочий режим
 	//
 	else
+	{
 		[self recover_row:control_row (SHARD_ID_UNDEFINED, wlog_cut|TAG_SYS, 0, NULL, fiber->pool) source:SHARD_ROW_REMOTE];
+	}
 }
 
 -(void)
