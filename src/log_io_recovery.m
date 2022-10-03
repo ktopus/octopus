@@ -2621,7 +2621,7 @@ rcvr_run_final (va_list _ap)
 					// него
 					//
 					if (rcvr_wlog_state_scount (&state) == 0)
-						g_hot_standby_reader = [[XLogReaderRemote alloc] init_snap_with_lsn:0 shard:0 ssn:0 peer:wal_feeder ver:cfg.wal_feeder_ver];
+						g_hot_standby_reader = [[XLogReaderRemote alloc] init_snap_with_lsn:0 shard:0 ssn:0 peer:wal_feeder ver:2];
 					//
 					// Иначе мы грузим данные только для нулевого шарда. Мы не можем поступить
 					// по другому, так как данные снапшота мы пишем в журнал для последующей
@@ -2636,7 +2636,7 @@ rcvr_run_final (va_list _ap)
 					// мультишардинга в 12-ой версии
 					//
 					else
-						g_hot_standby_reader = [[XLogReaderRemote alloc] init_wlog_with_scn:[g_shards[0].shard scn] shard:0 peer:wal_feeder ver:cfg.wal_feeder_ver];
+						g_hot_standby_reader = [[XLogReaderRemote alloc] init_wlog_with_scn:[g_shards[0].shard scn] shard:0 peer:wal_feeder ver:2];
 					break;
 
 				//
