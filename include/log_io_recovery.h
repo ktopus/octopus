@@ -38,12 +38,12 @@ extern bool g_rcvr_force_storage_initialization;
 /**
  * @brief Инстанс работает в обычном режиме
  */
-static const int RCVR_MODE_NORMAL = 0;
+#define RCVR_MODE_NORMAL (0)
 /**
  * @brief Инстанс работает в режиме полной реплики с подгрузкой
  *        данных из другого источника
  */
-static const int RCVR_MODE_HOT_STANDBY = 1;
+#define RCVR_MODE_HOT_STANDBY (1)
 /** @}*/
 
 /**
