@@ -157,10 +157,9 @@ handshake (int _fd, const struct iproto* _req)
 		{
 			case 3:
 			{
-				u8          feeder_name_len = read_u8 (&req_data);
-				const char* feeder_name     = read_bytes (&req_data, feeder_name_len);
-				if (feeder_name[feeder_name_len - 1] != '\0')
-					iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "wrong feeder name:%.*s", (int)feeder_name_len, feeder_name);
+				const char* feeder_name = read_cstring_u8 (&req_data);
+				if (!feeder_name)
+					iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "wrong feeder name");
 
 				if (strcmp (feeder_name, "snap_lsn") == 0)
 				{
@@ -206,10 +205,16 @@ handshake (int _fd, const struct iproto* _req)
 						u64 scns[MAX_SHARDS];
 						memset (scns, 0, sizeof (scns));
 						for (u16 i = 0; i < scount; ++i)
-							scns[read_u16 (&req_data)] = read_u64 (&req_data);
+						{
+							u16 sid = read_u16 (&req_data);
+							u64 scn = read_u64 (&req_data);
+
+							scns[sid] = scn;
+						}
 
 						reader = [[XLogReaderLocal alloc] init_wlog_with_scns:scns];
 					}
+					break;
 				}
 
 				iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "unknown feeder name:%s", feeder_name);
