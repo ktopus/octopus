@@ -5465,6 +5465,34 @@ availability
 			return SHARD_AVAILABILITY_YES;
 
 		//
+		// В режиме local hot standby, если мы подключены непосредственно к лидеру,
+		// то проверяем доступность аналогично нему (специально режим не проверяем,
+		// так как нам достаточно совпадения ssn, чего для чистого фолловера быть
+		// не может). В режиме remote hot standby проверка выполняется по первому
+		// варианту
+		//
+		if (m_commited->ssn == last_le->ssn)
+		{
+			//
+			// Если последней записью лидера является nop|TAG_WLOG такой, что его @a scn
+			// на единицу меньше его же @a ssn, то состояние кворума фолловеров полностью
+			// соответствует состоянию лидера
+			//
+			// Это не означает, что состояние всех фолловеров соответствует состоянию лидера,
+			// это означает лишь, что лидер сделал всё возможное, чтобы соответствовало,
+			// остальное зависит от самих фолловеров (особенно в режиме синхронизации POR)
+			//
+			if ((last_le->tag == (nop|TAG_WLOG)) && ((last_le->scn + 1) == last_le->ssn))
+				return SHARD_AVAILABILITY_YES;
+
+			//
+			// Иначе состояние фолловеров гарантировано отстаёт от состояния лидера в любом
+			// режиме синхронизации и его необходимо подтянуть сгенерировав nop|TAG_WLOG
+			//
+			return SHARD_AVAILABILITY_NO;
+		}
+
+		//
 		// Иначе фолловер гарантировано не согласован с лидером
 		//
 		return SHARD_AVAILABILITY_NO;
@@ -5902,7 +5930,7 @@ info:(struct tbuf*)_out pfx:(const char*)_pfx dlm:(const char*)_dlm sfx:(const c
 	//
 	if (m_role == SHARD_ROLE_FOLLOWER)
 	{
-		if (m_mode == SHARD_MODE_POR)
+		if ((m_mode == SHARD_MODE_POR) && (rcvr_mode () == RCVR_MODE_NORMAL))
 		{
 			tbuf_printf (_out, "%sfeed%s%s%s", _pfx, _dlm, (m_reader ? "running" : "stopped"), _sfx);
 			tbuf_printf (_out, "%sfeed_from%s'%s'%s", _pfx, _dlm, net_sin_name (&m_reader_peer), _sfx);

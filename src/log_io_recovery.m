@@ -665,6 +665,24 @@ rcvr_snapshot_request ()
 	return true;
 }
 
+/**
+ * @brief Режим работы в текстовом представлении
+ */
+static const char*
+rcvr_mode_a (int _mode)
+{
+	switch (_mode)
+	{
+		case RCVR_MODE_HOT_STANDBY:
+			return "hot/standby";
+
+		case RCVR_MODE_NORMAL:
+			return "normal";
+	}
+
+	return "unknown";
+}
+
 int
 rcvr_mode ()
 {
@@ -748,6 +766,7 @@ rcvr_info (struct tbuf* _out, const char* _what)
 		tbuf_printf (_out, "  hostname: '%s'"CRLF, cfg.hostname);
 		tbuf_printf (_out, "  slab_bytes_used: %"PRIu64 CRLF, slab_bytes_used);
 		tbuf_printf (_out, "  slab_items: %"PRIu64 CRLF, slab_items);
+		tbuf_printf (_out, "  mode: %s"CRLF, rcvr_mode_a (rcvr_mode ()));
 		tbuf_printf (_out, "  lsn: %"PRIu64 CRLF, rcvr_lsn ());
 
 		tbuf_printf (_out, "  shards:" CRLF);

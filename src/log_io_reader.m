@@ -1937,7 +1937,8 @@ reader_remote_handshake_wlog_scns_v3 (XLogReaderRemote* _self)
 	else
 	{
 		char buf[(sizeof (u16) + sizeof (u64))*scount];
-		struct tbuf b = TBUF (buf, (sizeof (u16) + sizeof (u64))*scount, NULL);
+		struct tbuf b = TBUF (buf, 0, NULL);
+		b.free = sizeof (buf);
 		for (u16 i = 0; i < MAX_SHARDS; ++i)
 		{
 			if (reader_scns (_self)[i] > 0)
