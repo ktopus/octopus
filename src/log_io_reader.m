@@ -1517,6 +1517,83 @@ contains_full_row_v14 (const struct iproto_retcode* _reply)
 							 ((struct row_v14*)_reply->data)->len));
 }
 
+/**
+ * @brief Размер блока под имя фильтра
+ */
+#define REPLICATION_FILTER_NAME_LEN 32
+
+/**
+ * @name Типы фильтров
+ */
+/** @{*/
+/**
+ * @brief Фильтр не задан
+ */
+#define FILTER_TYPE_ID (0)
+/**
+ * @brief Фильтр реализован в виде LUA-процедуры и идентифицируется
+ *        именем процедуры
+ *
+ * Не используется.
+ */
+#define FILTER_TYPE_LUA (1)
+/**
+ * @brief Фильтр реализован в виде C-процедуры и идентифицируется именем
+ *        в таблице
+ *
+ * На текущий момент для версии протокола 2 реализован только одно имя
+ * shard.
+ */
+#define FILTER_TYPE_C (2)
+/** @}*/
+
+/**
+ * @brief Вторая версия протокола установления связи
+ */
+struct replication_handshake_v2
+{
+	/**
+	 * @brief Версия протокола (всегда 2)
+	 */
+	u32 ver;
+
+	/**
+	 * @brief @a lsn/scn для начала загрузки
+	 *
+	 * Если данное поле равно 0, то загрузка начнётся с наиболее свежего
+	 * снапшота, если > 0, если shard_id в аргументах фильтра равен -1,
+	 * то загрузка начнётся с заданного @a lsn журнала, равному значению
+	 * данного поля, если shard_id > 0, то загрузка начнётся с @a scn
+	 * для заданного шарда, равного значению данного поля.
+	 */
+	i64 scn;
+
+	/**
+	 * @brief Имя фильтра
+	 *
+	 * В настоящий момент используется только имя "shard" или пустое имя
+	 */
+	char filter[REPLICATION_FILTER_NAME_LEN];
+
+	/**
+	 * @brief Тип фильтра
+	 *
+	 * Для загрузки начиная со снапшота используется тип фильтра FILTER_TYPE_ID,
+	 * для загрузки начиная с @a scn шарда - тип фильтра FILTER_TYPE_C.
+	 */
+	u32 filter_type;
+
+	/**
+	 * @brief Размер параметров фильтра
+	 */
+	u32 filter_arglen;
+
+	/**
+	 * @brief Параметры фильтра в строковом представлении
+	 */
+	char filter_arg[];
+} __attribute__((packed));
+
 @implementation XLogReaderRemote
 /**
  * @brief Отправить запрос
@@ -1577,6 +1654,8 @@ reader_remote_close (XLogReaderRemote* _self)
 static int
 reader_remote_handshake_snap_lsn_v3 (XLogReaderRemote* _self)
 {
+	assert (_self);
+
 	//
 	// Feeder, к которому будет выполнятся запрос
 	//
@@ -1619,11 +1698,53 @@ reader_remote_handshake_snap_lsn_v3 (XLogReaderRemote* _self)
 }
 
 /**
+ * @brief Загрузка начиная с наиболее свежего снапшота
+ */
+static int
+reader_remote_handshake_snap_lsn_v2 (XLogReaderRemote* _self)
+{
+	assert (_self);
+	assert (reader_fp_sid (_self) < MAX_SHARDS);
+	assert (reader_lsn (_self) == 0);
+	assert (reader_ssn (_self) == 0);
+
+	//
+	// Настраиваем параметры запроса
+	//
+	struct replication_handshake_v2 h2;
+	memset (&h2, 0, sizeof (h2));
+	h2.ver         = 2;
+	h2.filter_type = FILTER_TYPE_ID;
+
+	//
+	// Настраиваем запрос
+	//
+	struct iproto req = {MSG_REPLICA, reader_fp_sid (_self), 0, 0};
+	struct iovec data[] = { {&h2, sizeof (h2) } };
+
+	//
+	// Отправляем запрос
+	//
+	if (reader_remote_send (_self->m_fd, &req, data, nelem (data)) != (sizeof (req) + req.data_len))
+	{
+		say_syserror ("%s: can't write initial handshake", __func__);
+
+		reader_state_add (_self, XLOG_READER_STATE_RETRY_LATER);
+		reader_remote_close (_self);
+		return -1;
+	}
+
+	return _self->m_fd;
+}
+
+/**
  * @brief Загрузка начиная с заданного @a lsn журнала
  */
 static int
 reader_remote_handshake_wlog_lsn_v3 (XLogReaderRemote* _self)
 {
+	assert (_self);
+
 	//
 	// Feeder, к которому будет выполнятся запрос
 	//
@@ -1664,6 +1785,7 @@ reader_remote_handshake_wlog_lsn_v3 (XLogReaderRemote* _self)
 static int
 reader_remote_handshake_wlog_scn_v3 (XLogReaderRemote* _self)
 {
+	assert (_self);
 	assert (reader_fp_sid (_self) < MAX_SHARDS);
 
 	//
@@ -1684,6 +1806,56 @@ reader_remote_handshake_wlog_scn_v3 (XLogReaderRemote* _self)
 			{(void*)feeder_name     , feeder_name_len         },
 			{&scn                   , sizeof (scn)            }
 		};
+
+	//
+	// Отправляем запрос
+	//
+	if (reader_remote_send (_self->m_fd, &req, data, nelem (data)) != (sizeof (req) + req.data_len))
+	{
+		say_syserror ("%s: can't write initial handshake", __func__);
+
+		reader_state_add (_self, XLOG_READER_STATE_RETRY_LATER);
+		reader_remote_close (_self);
+		return -1;
+	}
+
+	return _self->m_fd;
+}
+
+/**
+ * @brief Загрузка журнала для шарда начиная с заданного @a scn
+ */
+static int
+reader_remote_handshake_wlog_scn_v2 (XLogReaderRemote* _self)
+{
+	assert (_self);
+	assert (reader_fp_sid (_self) < MAX_SHARDS);
+
+	//
+	// Идентификатор шарда в строковом представлении, завершённый '\0'
+	//
+	char shard_id[8] = { '\0' };
+	snprintf (shard_id, sizeof (shard_id) - 1, "%"PRIu16, reader_fp_sid (_self));
+
+	//
+	// Настраиваем параметры запроса
+	//
+	struct replication_handshake_v2 h2;
+	memset (&h2, 0, sizeof (h2));
+	h2.ver         = 2;
+	h2.filter_type = FILTER_TYPE_C;
+	strcpy (h2.filter, "shard");
+	h2.filter_arglen = strlen (shard_id) + 1;
+
+	//
+	// Настраиваем запрос
+	//
+	struct iproto req = {MSG_REPLICA, reader_fp_sid (_self), 0, 0};
+	struct iovec data[] =
+	{
+		{&h2     , sizeof (h2)      },
+		{shard_id, h2.filter_arglen }
+	};
 
 	//
 	// Отправляем запрос
@@ -1810,6 +1982,8 @@ reader_remote_handshake_wlog_scns_v3 (XLogReaderRemote* _self)
 static int
 reader_remote_handshake (XLogReaderRemote* _self)
 {
+	assert (_self);
+
 	//
 	// Если загрузка данных начинается/продолжается со снапшота
 	//
@@ -1819,11 +1993,10 @@ reader_remote_handshake (XLogReaderRemote* _self)
 		{
 			case 3:
 				return reader_remote_handshake_snap_lsn_v3 (_self);
-				break;
 
-			//
-			// FIXME: работа со снапшотом версии 12
-			//
+			case 2:
+				return reader_remote_handshake_snap_lsn_v2 (_self);
+
 			default:
 				say_error ("%s: unknown handshake version:%"PRIu32, __func__, _self->m_ver);
 
@@ -1842,11 +2015,15 @@ reader_remote_handshake (XLogReaderRemote* _self)
 		{
 			case 3:
 				return reader_remote_handshake_wlog_lsn_v3 (_self);
-				break;
 
-			//
-			// FIXME: работа с журналом версии 12
-			//
+			case 2:
+				//
+				// Поскольку мы всегда грузим данные для конкретного шарда, то
+				// здесь нельзя использовать @a lsn, так как feeder 12-ой версии
+				// не позволяет сочетать фильтр по шарду с @a lsn, только с @a scn
+				//
+				return reader_remote_handshake_wlog_scn_v2 (_self);
+
 			default:
 				say_error ("%s: unknown handshake version:%"PRIu32, __func__, _self->m_ver);
 
@@ -1870,11 +2047,10 @@ reader_remote_handshake (XLogReaderRemote* _self)
 			{
 				case 3:
 					return reader_remote_handshake_wlog_scn_v3 (_self);
-					break;
 
-				//
-				// FIXME: работа с журналом версии 12
-				//
+				case 2:
+					return reader_remote_handshake_wlog_scn_v2 (_self);
+
 				default:
 					say_error ("%s: unknown handshake version:%"PRIu32, __func__, _self->m_ver);
 
@@ -1892,11 +2068,7 @@ reader_remote_handshake (XLogReaderRemote* _self)
 			{
 				case 3:
 					return reader_remote_handshake_wlog_scns_v3 (_self);
-					break;
 
-				//
-				// FIXME: работа с журналом версии 12
-				//
 				default:
 					say_error ("%s: unknown handshake version:%"PRIu32, __func__, _self->m_ver);
 
@@ -2202,7 +2374,7 @@ free
 load_done
 {
 	//
-	// Если мы работали с 12 версией сервера и грузили снапшот и он не полностью
+	// Если мы работали с 12 версией octopus и грузили снапшот и он не полностью
 	// загрузился, то мы не сможем продолжить загрузку заново с последней записи
 	// после пересоединения, поэтому выставлям флаг фатальной ошибки
 	//

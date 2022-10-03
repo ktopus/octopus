@@ -2567,15 +2567,72 @@ rcvr_run_final (va_list _ap)
 			rcvr_run_wlog (&state);
 
 			//
-			// Создаём глобальные объекты для загрузки записей с инстанса по
-			// мере появления у него новых данных начиная с заданного состояния
-			// шардов в зависимости от того, есть у нас локальные шарды или их
-			// ещё нет
+			// В зависимости от протокола
 			//
-			if (rcvr_wlog_state_scount (&state) == 0)
-				g_hot_standby_reader = [[XLogReaderRemote alloc] init_snap_with_lsn:0 shard:SHARD_ID_UNDEFINED ssn:0 peer:wal_feeder ver:cfg.wal_feeder_ver];
-			else
-				g_hot_standby_reader = [[XLogReaderRemote alloc] init_wlog_with_scns:state.scns peer:wal_feeder ver:cfg.wal_feeder_ver];
+			switch (cfg.wal_feeder_ver)
+			{
+				//
+				// Третья версия протокола (только для 14-ой версии octopus)
+				//
+				case 3:
+					//
+					// Если на данном инстансе ещё нет ни одного шарда, то запрашиваем загрузку
+					// с заданного инстанса начиная с самого свежего снапшота
+					//
+					if (rcvr_wlog_state_scount (&state) == 0)
+						g_hot_standby_reader = [[XLogReaderRemote alloc] init_snap_with_lsn:0 shard:SHARD_ID_UNDEFINED ssn:0 peer:wal_feeder ver:cfg.wal_feeder_ver];
+					//
+					// Если локально загрузился хотя бы один шард, то запрашиваем загрузку журнала
+					// начиная с заданных состояний всех загруженных шардов
+					//
+					else
+						g_hot_standby_reader = [[XLogReaderRemote alloc] init_wlog_with_scns:state.scns peer:wal_feeder ver:cfg.wal_feeder_ver];
+					break;
+
+				//
+				// Вторая версии протокола (только для 12-ой версии octopus)
+				//
+				case 2:
+					//
+					// Если на данном инстансе ещё нет ни одного шарда, то запрашиваем загрузку
+					// с заданного инстанса начиная с самого свежего снапшота
+					//
+					// Поскольку в дальнейшем мы сможем выполнять дозагрузку данных только для
+					// нулевого шарда, то не смущаем админов и сразу грузим данные только для
+					// него
+					//
+					if (rcvr_wlog_state_scount (&state) == 0)
+						g_hot_standby_reader = [[XLogReaderRemote alloc] init_snap_with_lsn:0 shard:0 ssn:0 peer:wal_feeder ver:cfg.wal_feeder_ver];
+					//
+					// Иначе мы грузим данные только для нулевого шарда. Мы не можем поступить
+					// по другому, так как данные снапшота мы пишем в журнал для последующей
+					// локальной загрузки без сброса снапшота, кроме того мы не можем произвольно
+					// назначать @a lsn нашего журнала при загрузке снапшота с другого инстанса,
+					// который мог уже далеко уйти вперёд по значению @a lsn. А поскольку у нас
+					// нет возможности для 12-ой версии запросить загрузку журнала для всех
+					// шардов по их @a scn, то приходится грузить только нулевой шард
+					//
+					// На самом деле это не является жёстким ограничением, поскольку сейчас в
+					// продакшене только нулевой шард и используется из-за проблем с реализацией
+					// мультишардинга в 12-ой версии
+					//
+					else
+						g_hot_standby_reader = [[XLogReaderRemote alloc] init_wlog_with_scn:[g_shards[0].shard scn] shard:0 peer:wal_feeder ver:cfg.wal_feeder_ver];
+					break;
+
+				//
+				// Другие версии протокола не поддерживаются
+				//
+				default:
+					say_error ("%s: unsupported version of feeder handshake:%"PRIi32, __func__, cfg.wal_feeder_ver);
+					exit (-1);
+					break;
+			}
+
+			//
+			// Создаём объект, который будет распределять получаемые данные по
+			// шардам
+			//
 			g_hot_standby_recovr = [[Recovery alloc] init];
 
 			//
