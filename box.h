@@ -86,7 +86,9 @@ void snap_insert_row (struct object_space* _osp, size_t _cardinality, const void
 		struct object_space* object_space_registry[OBJECT_SPACE_MAX];
 
 		/**
-		 * @brief Версия модуля
+		 * @brief Версия структуры данных
+		 *
+		 * Увеличивается каждый раз при выполнении мета-команд.
 		 */
 		int version;
 	}
