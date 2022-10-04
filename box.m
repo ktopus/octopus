@@ -1418,10 +1418,52 @@ snapshot
 free
 {
 	//
-	// FIXME: Очистка памяти от данных таблиц. При удалении шарда с
-	//        инстанса это важно!
+	// Проходим по всем таблицам
 	//
+	for (int n = 0; n < nelem (object_space_registry); ++n)
+	{
+		//
+		// Проходим по всем вторичным (!!!) индексам
+		//
+		for (int i = 1; i < MAX_IDX; ++i)
+		{
+			//
+			// Пропускаем не заданные индексы
+			//
+			if (object_space_registry[n]->index[i] == nil)
+				continue;
 
+			//
+			// Вторичный индекс просто удаляем, все данные привязаны
+			// к первичному индексу
+			//
+			[object_space_registry[n]->index[i] clear];
+			[object_space_registry[n]->index[i] free];
+		}
+
+		//
+		// Теперь идём по первичному индексу и удаляем все данные
+		//
+		struct tnt_object* o = NULL;
+		[object_space_registry[n]->index[0] iterator_init];
+		while ((o = [object_space_registry[n]->index[0] iterator_next]))
+			tuple_free (o);
+
+		//
+		// Удаляем сам первичный индекс
+		//
+		[object_space_registry[n]->index[0] clear];
+		[object_space_registry[n]->index[0] free];
+
+		//
+		// Удаляем таблицу
+		//
+		free (object_space_registry[n]);
+	}
+
+	//
+	// Окончательно удаляем объект состояния
+	//
 	return [super free];
 }
 @end
