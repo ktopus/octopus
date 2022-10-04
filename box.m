@@ -1422,6 +1422,9 @@ free
 	//
 	for (int n = 0; n < nelem (object_space_registry); ++n)
 	{
+		if (object_space_registry[n] == NULL)
+			continue;
+
 		//
 		// Проходим по всем вторичным (!!!) индексам
 		//
