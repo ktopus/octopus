@@ -2172,6 +2172,7 @@ free
 	//
 	// Удаляем сам индекс
 	//
+	[m_index clear];
 	[m_index free];
 
 	return [super free];
