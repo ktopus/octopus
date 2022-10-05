@@ -215,7 +215,7 @@ configure_index (int _i, int _j, Index* _pk)
 	//
 	if ((_j > 0) && !ic->unique)
 	{
-		assert (_pk != NULL);
+		assert (_pk);
 
 		index_conf_merge_unique (ic, &_pk->conf);
 	}
@@ -277,7 +277,7 @@ configure_pk (Box* _box)
 		//
 		// Пропускаем уже созданные таблицы
 		//
-		if (_box->object_space_registry[i] != NULL)
+		if (_box->object_space_registry[i])
 			continue;
 
 		//
@@ -428,7 +428,7 @@ build_secondary (struct object_space* _osp)
 		//
 		// Пропускаем не заданные индексы
 		//
-		if (_osp->index[i] == nil)
+		if (!_osp->index[i])
 			continue;
 
 		//
@@ -642,7 +642,7 @@ build_secondary (struct object_space* _osp)
 		}
 	}
 
-	if (dup_conf != NULL)
+	if (dup_conf)
 	{
 		free (dup_conf);
 		dup_conf = NULL;
@@ -666,7 +666,7 @@ configure_secondary (Box* _box)
 		// Таблица для конфигурирования
 		//
 		struct object_space* osp = _box->object_space_registry[i];
-		if (osp == NULL)
+		if (!osp)
 			continue;
 
 		say_info ("object space %i", i);
@@ -903,7 +903,7 @@ apply:(u16)_tag len:(u32)_len data:(const void*)_data
 					int i = 0;
 					for (; i < nelem (object_space_registry); ++i)
 					{
-						if (object_space_registry[i] != NULL)
+						if (object_space_registry[i])
 							break;
 					}
 
@@ -937,7 +937,7 @@ apply:(u16)_tag len:(u32)_len data:(const void*)_data
 						for (int j = 0; j < nelem (object_space_registry); ++j)
 						{
 							struct object_space* osp = object_space_registry[j];
-							if (osp == NULL)
+							if (!osp)
 								continue;
 
 							//
@@ -999,7 +999,7 @@ apply:(u16)_tag len:(u32)_len data:(const void*)_data
 				for (u32 n = 0; n < nelem (object_space_registry); ++n)
 				{
 					struct object_space* osp = object_space_registry[n];
-					if (osp == NULL)
+					if (!osp)
 						continue;
 
 					say_info ("Object space %i", n);
@@ -1143,7 +1143,7 @@ apply:(u16)_tag len:(u32)_len data:(const void*)_data
 			// Таблица, для которой восстанавливаются данные
 			//
 			struct object_space* osp = object_space_registry[snap_row->object_space];
-			if (osp == NULL)
+			if (!osp)
 				raise_fmt ("object_space %i is not configured", snap_row->object_space);
 
 			//
@@ -1155,7 +1155,7 @@ apply:(u16)_tag len:(u32)_len data:(const void*)_data
 			//
 			// Проверяем наличие у таблицы первичного индекса
 			//
-			assert (osp->index[0] != NULL);
+			assert (osp->index[0]);
 
 			//
 			// Добавляем запись в таблицу (данные добавляются только в первичный
@@ -1175,7 +1175,7 @@ info:(struct tbuf*)_out pfx:(const char*)_pfx dlm:(const char*)_dlm sfx:(const c
 	tbuf_printf (_out, "%snamespaces%s%s", _pfx, _dlm, _sfx);
 	for (u32 n = 0; n < nelem (self->object_space_registry); ++n)
 	{
-		if (self->object_space_registry[n] == NULL)
+		if (!self->object_space_registry[n])
 			continue;
 
 		struct object_space* osp = self->object_space_registry[n];
@@ -1197,8 +1197,8 @@ info:(struct tbuf*)_out pfx:(const char*)_pfx dlm:(const char*)_dlm sfx:(const c
 				for (int i = 0; i < index->conf.cardinality; ++i)
 				{
 						tbuf_printf (_out, "%s        - index%s%i%s", _pfx, _dlm, index->conf.field[i].index, _sfx);
-						tbuf_printf (_out, "%s          type%s%s%s", _pfx, _dlm, index_field_type(index->conf.field[i].type), _sfx);
-						tbuf_printf (_out, "%s          order%s%s%s", _pfx, _dlm, index_sort_order(index->conf.field[i].sort_order), _sfx);
+						tbuf_printf (_out, "%s          type%s%s%s", _pfx, _dlm, index_field_type (index->conf.field[i].type), _sfx);
+						tbuf_printf (_out, "%s          order%s%s%s", _pfx, _dlm, index_sort_order (index->conf.field[i].sort_order), _sfx);
 				}
 		}
 	}
@@ -1246,7 +1246,7 @@ snapshot
 			//
 			// Пропускаем несконфигурированные и не сохраняемые таблицы
 			//
-			if ((object_space_registry[n] == NULL) || !object_space_registry[n]->snap)
+			if (!object_space_registry[n] || !object_space_registry[n]->snap)
 				continue;
 
 			//
@@ -1425,7 +1425,7 @@ free
 		//
 		// Пропускаем не заданные таблицы
 		//
-		if (object_space_registry[n] == NULL)
+		if (!object_space_registry[n])
 			continue;
 
 		//
@@ -1436,7 +1436,7 @@ free
 			//
 			// Пропускаем не заданные индексы
 			//
-			if (object_space_registry[n]->index[i] == nil)
+			if (!object_space_registry[n]->index[i])
 				continue;
 
 			//
@@ -1697,7 +1697,7 @@ box_init (void)
 	phi_cache_init ();
 
 	//
-	// Инициализация сбора статистики
+	// Инициализация подсистемы статистики
 	//
 	box_stat_init ();
 
@@ -1733,7 +1733,7 @@ box_config_check (struct octopus_cfg* _new)
 			if (!CNF_STRUCT_DEFINED (_new->object_space[i]))
 				continue;
 
-			if (_new->object_space[i]->index == NULL)
+			if (!_new->object_space[i]->index)
 			{
 				out_warning (0, "(object_space = %"PRIu32") at least one index must be defined", i);
 				++errors;
@@ -1741,7 +1741,7 @@ box_config_check (struct octopus_cfg* _new)
 
 			for (int j = 0; j < MAX_IDX; ++j)
 			{
-				if (_new->object_space[i]->index[j] == NULL)
+				if (!_new->object_space[i]->index[j])
 					break;
 
 				if (!CNF_STRUCT_DEFINED (_new->object_space[i]->index[j]))
@@ -1764,7 +1764,7 @@ box_config_check (struct octopus_cfg* _new)
 				continue;
 
 			__typeof__ (_new->on_snapshot_duplicates[i]->index) indexes = _new->on_snapshot_duplicates[i]->index;
-			if (indexes == NULL)
+			if (!indexes)
 			{
 				out_warning (0, "no indexes for on_snapshot_duplicates[%d]", i);
 				++errors;
@@ -1796,9 +1796,6 @@ box_config_check (struct octopus_cfg* _new)
 static void
 box_config_reload (struct octopus_cfg* UNP(_old), struct octopus_cfg* UNP(_new))
 {
-	//
-	// FIXME: раньше здесь был вызов adjust_route для шарда. Надо проверить, нужно
-	//        ли что-либо перенастраивать сейчас
 	//
 	// По идее здесь надо вызывать cfg_peers_reset и переинициализировать внутреннюю
 	// конфигурацию всех щардов с пересчётом идентификаторов инстансов
