@@ -1496,34 +1496,31 @@ raft_as_leader (Raft* _self, u64 _term)
 	//
 	// Если ничего не меняется, то ничего не перенастраиваем
 	//
-	if ((_self->m_role != SHARD_ROLE_LEADER) || (_self->m_term != _term))
+	//
+	// В новом цикле мы ни за кого не голосовали
+	//
+	if (_self->m_term < _term)
+		_self->m_voted_for = 0;
+
+	_self->m_role = SHARD_ROLE_LEADER;
+	_self->m_term = _term;
+
+	//
+	// Переустанавливаем соединения с фолловерами
+	//
+	raft_reconnect_all (_self, true);
+
+	//
+	// Запускаем синхронизацию с фолловерами в любом режиме, чтобы все фолловеры
+	// переключились на нас при принудительной смене лидера шарда в режиме POR и
+	// гарантировать распространение лога в режиме RAFT
+	//
+	// Начинаем с 1, так как 0 - зарезервирован под соединение с самим лидером
+	//
+	for (int i = 1; i < _self->m_peers_count; ++i)
 	{
-		//
-		// В новом цикле мы ни за кого не голосовали
-		//
-		if (_self->m_term < _term)
-			_self->m_voted_for = 0;
-
-		_self->m_role = SHARD_ROLE_LEADER;
-		_self->m_term = _term;
-
-		//
-		// Переустанавливаем соединения с фолловерами
-		//
-		raft_reconnect_all (_self, true);
-
-		//
-		// Запускаем синхронизацию с фолловерами в любом режиме, чтобы все фолловеры
-		// переключились на нас при принудительной смене лидера шарда в режиме POR и
-		// гарантировать распространение лога в режиме RAFT
-		//
-		// Начинаем с 1, так как 0 - зарезервирован под соединение с самим лидером
-		//
-		for (int i = 1; i < _self->m_peers_count; ++i)
-		{
-			if (!_self->m_catchup[i])
-				fiber_create ("raft/catchup", raft_catchup, _self, i);
-		}
+		if (!_self->m_catchup[i])
+			fiber_create ("raft/catchup", raft_catchup, _self, i);
 	}
 }
 
@@ -1633,7 +1630,7 @@ raft_as_follower (Raft* _self, u64 _term, int _restart)
 	// или если конфигурация невалидна, так как не хотелось бы, чтобы обрывались
 	// нити, которые сейчас работают в нужном режиме
 	//
-	if ((_self->m_role != SHARD_ROLE_FOLLOWER) || !raft_is_valid (_self))
+	if ((_self->m_role != SHARD_ROLE_FOLLOWER) || (_self->m_term != _term) || !raft_is_valid (_self))
 		raft_workers_stop (_self);
 
 	//
