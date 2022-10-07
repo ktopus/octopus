@@ -1846,16 +1846,19 @@ raft_log_entry_discard (Raft *_self, struct log_entry *_le, bool UNP (_head))
 
 /**
  * @brief "Обрезать" хвост лога в памяти по заданную запись, включая её саму
+ *
+ * FIXME: учесть, что любые записи из лога могут быть удалены в процессе
+ *        прерывания нити.
  */
 static void
-raft_log_truncate_to (Raft* _self, struct log_entry* _needle)
+raft_log_truncate_to (Raft* _self, u64 _needle)
 {
-	assert (_self && _needle);
+	assert (_self && (_needle > 0));
 
 	//
 	// FIXME: отдадочный вывод. Для удаления
 	//
-	say_debug ("%s: shard:%"PRIu16" ssn:%"PRIu64, __func__, _self->m_id, _needle ? _needle->ssn : 0);
+	say_debug ("%s: shard:%"PRIu16" ssn:%"PRIu64, __func__, _self->m_id, _needle);
 
 	struct log_entry* le;
 	struct log_entry* tmp;
@@ -1871,9 +1874,15 @@ raft_log_truncate_to (Raft* _self, struct log_entry* _needle)
 	TAILQ_FOREACH_REVERSE_SAFE (le, &_self->m_log, log_tailq, link, tmp)
 	{
 		//
+		// Останавливаемся, как только ушли за удаляемую запись
+		//
+		if (le->ssn < _needle)
+			break;
+
+		//
 		// Закоммиченные записи не могут быть отсечены
 		//
-		assert (_self->m_commited->ssn <  le->ssn);
+		assert (_self->m_commited->ssn < le->ssn);
 		//
 		// Текущая нить не может быть в числе ждущих
 		//
@@ -1892,13 +1901,6 @@ raft_log_truncate_to (Raft* _self, struct log_entry* _needle)
 			say_debug ("%s: resume worker in shard:%"PRIu16" for ssn:%"PRIu64, __func__, _self->m_id, le->ssn);
 			resume (le->waiter, NULL);
 		}
-
-		//
-		// Прошли до заданной записи в логе (включая её саму) - завершаем
-		// проход по логу
-		//
-		if (le == _needle)
-			break;
 	}
 
 	//
@@ -1913,7 +1915,12 @@ raft_log_truncate_to (Raft* _self, struct log_entry* _needle)
 	//
 	TAILQ_FOREACH_REVERSE_SAFE (le, &_self->m_log, log_tailq, link, tmp)
 	{
-		assert (_self->m_commited->ssn < le->ssn);
+		//
+		// Останавливаемся, как только ушли за удаляемую запись
+		//
+		if (le->ssn < _needle)
+			break;
+
 		assert (!le->waiter);
 
 		//
@@ -1925,13 +1932,6 @@ raft_log_truncate_to (Raft* _self, struct log_entry* _needle)
 		// Удаляем запись из хвоста лога
 		//
 		raft_log_entry_discard (_self, le, LOG_ENTRY_TAIL);
-
-		//
-		// Завершаем проход по логу как только удалили все записи до заданной,
-		// включая её саму
-		//
-		if (le == _needle)
-			break;
 	}
 }
 
@@ -2072,7 +2072,7 @@ raft_log_entry_append (Raft* _self, struct log_entry* _prev_le, u8 _flags, u64 _
 		// чем имеющаяся у нас (и все последующие наши записи), поэтому отсекаем
 		// "хвост" лога до заданной записи (включая её)
 		//
-		raft_log_truncate_to (_self, next_le);
+		raft_log_truncate_to (_self, next_le->ssn);
 	}
 
 	//
@@ -3617,7 +3617,7 @@ raft_log_entry_commit (Raft* _self, struct log_entry* _le)
 	// были успешно применены к состоянию шарда, иначе получится месиво из
 	// записей, которые были и не были применены к состоянию шарда
 	//
-	raft_log_truncate_to (_self, _le);
+	raft_log_truncate_to (_self, _le->ssn);
 	return false;
 }
 
@@ -5623,7 +5623,7 @@ submit_sop:(struct shard_op*)_sop
 	if (!raft_log_entry_submit (self, sop_le))
 	{
 		say_error ("%s: can't submit new configuration to shard:%"PRIu16, __func__, m_id);
-		raft_log_truncate_to (self, sop_le);
+		raft_log_truncate_to (self, sop_le->ssn);
 		if (m_role == SHARD_ROLE_CANDIDATE)
 			raft_as_follower (self, m_term, RAFT_AS_FOLLOWER_RESTART_ALL);
 
@@ -5670,7 +5670,7 @@ submit_sop:(struct shard_op*)_sop
 	if (!raft_log_entry_submit (self, nop_le))
 	{
 		say_error ("%s: can't apply new configuration to shard:%"PRIu16, __func__, m_id);
-		raft_log_truncate_to (self, sop_le);
+		raft_log_truncate_to (self, sop_le->ssn);
 		raft_as_follower (self, m_term, RAFT_AS_FOLLOWER_RESTART_ALL);
 
 		++m_last_unsuccess_submit_count;
