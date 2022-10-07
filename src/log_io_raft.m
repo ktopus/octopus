@@ -3041,6 +3041,13 @@ raft_catchup (va_list _ap)
 	for (le = TAILQ_LAST (&self->m_log, log_tailq); le; le = TAILQ_PREV (le, log_tailq, link))
 	{
 		//
+		// Если мы дошли до "пустышки", то прерываемся, "пустышку" синхронизировать нет
+		// смысла
+		//
+		if ((le->flags&LOG_ENTRY_FLAG_DUMMY) != 0)
+			break;
+
+		//
 		// Отправляем запрос на добавление записи лога на фолловер
 		//
 		i8 r = raft_log_entry_send (self, cpeer, le);
