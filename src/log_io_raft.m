@@ -5493,8 +5493,7 @@ availability
 submit:(u16)_tag len:(u32)_len data:(const void*)_data
 {
 	assert ((_tag&TAG_TYPE_MASK) != TAG_SYS);
-	assert ((((_tag&TAG_TYPE_MASK) == TAG_WLOG) && rcvr_wlog ()) ||
-			(((_tag&TAG_TYPE_MASK) == TAG_SNAP) && m_snap));
+	assert ((((_tag&TAG_TYPE_MASK) == TAG_WLOG) && rcvr_wlog ()) || (((_tag&TAG_TYPE_MASK) == TAG_SNAP) && m_snap));
 	assert (m_commited && m_executor && !TAILQ_EMPTY (&m_log));
 
 	//
@@ -5502,16 +5501,6 @@ submit:(u16)_tag len:(u32)_len data:(const void*)_data
 	// нельзя ни в журнал ни в снапшот
 	//
 	assert ([m_executor state] == SHARD_STATE_VALID_D);
-
-#ifndef NDEBUG
-	//
-	// Все незакоммиченные записи должны либо быть отмечены как автоподтверждаемые,
-	// либо иметь нити, которые ждут завершения операции (то есть должны подтверждаться
-	// теми, кто вызвал submit)
-	//
-	for (struct log_entry* le = TAILQ_NEXT (m_commited, link); le; le = TAILQ_NEXT (le, link))
-		assert (((le->flags&LOG_ENTRY_FLAG_AUTO_APPLY) != 0) || le->waiter);
-#endif
 
 	//
 	// Если это запись в журнале
