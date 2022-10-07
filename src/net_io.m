@@ -1111,10 +1111,10 @@ tcp_server (va_list _ap)
 {
 	struct tcp_server_state state;
 	state.io.coro = 1;
-	state.addr = va_arg(_ap, const char *);
+	state.addr    = va_arg(_ap, const char *);
 	state.handler = va_arg(_ap, void (*)(int, void *, struct tcp_server_state *));
 	state.on_bind = va_arg(_ap, void (*)(int fd));
-	state.data = va_arg(_ap, void *);
+	state.data    = va_arg(_ap, void *);
 
 	int cfd;
 	int fd;

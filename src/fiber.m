@@ -179,12 +179,21 @@ fiber_sleep (double _timeout)
 		ev_timer_start (&timeout);
 	}
 
-	void* w = yield ();
-	assert(!w || (w == &timeout));
+	//
+	// FIXME: "чужие" события пока не сбивают ожидания. Однако по идее
+	//        их надо как-то обрабатывать. Например в tcp_server нам в
+	//        качестве параметра передают состояние, в котором находится
+	//        настроенный евентор для обработки ввоба/вывода на приёмном
+	//        сокете
+	//
+	void* w = NULL;
+	do
+		w = yield ();
+	while (w && (w != &timeout));
 
 	ev_timer_stop (&timeout);
 
-	if (w == NULL)
+	if (!w)
 		return -1;
 	return 0;
 }
@@ -208,13 +217,22 @@ fiber_io_ready (int _fd, int _events, double _timeout)
 		ev_timer_start (&timeout);
 	}
 
-	void* w = yield ();
-	assert(!w || (w == &io) || (w == &timeout));
+	//
+	// FIXME: "чужие" события пока не сбивают ожидания. Однако по идее
+	//        их надо как-то обрабатывать. Например в tcp_server нам в
+	//        качестве параметра передают состояние, в котором находится
+	//        настроенный евентор для обработки ввоба/вывода на приёмном
+	//        сокете
+	//
+	void* w = NULL;
+	do
+		w = yield ();
+	while (w && (w != &io) && (w != &timeout));
 
 	ev_timer_stop (&timeout);
 	ev_io_stop (&io);
 
-	if (w == NULL)
+	if (!w)
 		return -1;
 	if (w == &timeout)
 		return 0;
