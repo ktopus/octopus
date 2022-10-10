@@ -4220,8 +4220,8 @@ raft_check_request (Raft* _self, struct raft_msg_header* _mhd)
 		return SHARD_STATE_RETRY_LATER_D;
 
 	//
-	// Если мы не находимся в рабочем состоянии, то передаём своё состояние запросившему,
-	// чтобы он мог на него отреагировать
+	// Если мы не находимся в рабочем состоянии, то передаём своё состояние
+	// запросившему, чтобы он мог на него отреагировать
 	//
 	i8 state = [_self->m_executor state];
 	assert (state <= SHARD_STATE_VALID_D);
@@ -4232,6 +4232,12 @@ raft_check_request (Raft* _self, struct raft_msg_header* _mhd)
 	// Проверяем заголовок сообщения
 	//
 	if (!raft_msg_header_is_valid (_mhd))
+		return SHARD_STATE_RETRY_LATER_D;
+
+	//
+	// Не должно быть двух лидеров в одном и том же выборном цикле
+	//
+	if ((_self->m_term == _mhd->term) && (_self->m_role == SHARD_ROLE_LEADER))
 		return SHARD_STATE_RETRY_LATER_D;
 
 	//
@@ -4392,11 +4398,6 @@ raft_append_cb (struct netmsg_head* _wbuf, struct iproto* _msg)
 {
 	struct Raft*            self = raft_getSelf (_msg);
 	struct raft_msg_append* msg  = MSG_CAST (struct raft_msg_append, _msg);
-
-	//
-	// Не должно быть двух лидеров в одном и том же выборном цикле
-	//
-	assert ((self->m_term != msg->header.term) || (self->m_role != SHARD_ROLE_LEADER));
 
 	//
 	// FIXME: отладочный вывод. Для удаления
