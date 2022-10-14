@@ -592,8 +592,8 @@ raft_msg_vote_init (Raft* _self, struct raft_msg_vote* _msg)
 	// подтверждённой или нет. Если мы станем лидером, то подтвердим её
 	//
 	struct log_entry* last_le = TAILQ_LAST (&_self->m_log, log_tailq);
-	_msg->last_ssn  = last_le->ssn;
 	_msg->last_term = last_le->term;
+	_msg->last_ssn  = last_le->ssn;
 }
 
 /**
@@ -826,7 +826,7 @@ raft_wlog_row (Raft* _self, const struct row_v14* _row, u32 _len, const void* _d
 	// Отправляем запись на сохранение и ждём ответа о результате
 	//
 	const struct wlog_reply* reply = [rcvr_wlog () pack_submit:&pack];
-	assert (!reply || (reply->ssn == _row->ssn));
+	assert (!reply || (reply->row_count == 0) || (reply->ssn == _row->ssn));
 
 	//
 	// Возвращаем результат
@@ -882,7 +882,7 @@ raft_wlog_snap_data (Raft* _self, u64 _scn, u16 _tag, u32 _len, const void* _dat
 	// Отправляем запись на сохранение и ждём ответа о результате
 	//
 	const struct wlog_reply* reply = [rcvr_wlog () pack_submit:&pack];
-	assert (!reply || (reply->ssn == row.ssn));
+	assert (!reply || (reply->row_count == 0) || (reply->ssn == row.ssn));
 
 	//
 	// Возвращаем результат
@@ -1034,7 +1034,7 @@ raft_wlog_vote (Raft* _self, u64 _term, u8 _vote)
 	// Отправляем запись на сохранение и ждём ответа о результате
 	//
 	const struct wlog_reply* reply = [rcvr_wlog () pack_submit:&pack];
-	assert (!reply || (reply->ssn == 0));
+	assert (!reply || (reply->row_count == 0) || (reply->ssn == 0));
 
 	//
 	// Возвращаем результат
@@ -4235,21 +4235,22 @@ raft_check_request (Raft* _self, struct raft_msg_header* _mhd)
 		return SHARD_STATE_RETRY_LATER_D;
 
 	//
-	// Не должно быть двух лидеров в одном и том же выборном цикле
+	// Не должно быть двух лидеров в одном и том же выборном цикле (или
+	// лидера и кандидата)
 	//
 	if ((_self->m_term == _mhd->term) && (_self->m_role == SHARD_ROLE_LEADER))
 		return SHARD_STATE_RETRY_LATER_D;
 
 	//
-	// Если запрос пришёл от лидера из прошлого, то предлагаем ему подойти попозже, когда
-	// разберётся с тем, в каком времени он находится
+	// Если запрос пришёл от лидера из прошлого, то предлагаем ему подойти
+	// попозже, когда разберётся с тем, в каком времени он находится
 	//
 	if (_mhd->term < _self->m_term)
 		return SHARD_STATE_RETRY_LATER_D;
 
 	//
-	// Если конфигурации лидера и наша не совпадают, то даём отлуп, пока админы не поправят
-	// ситуацию
+	// Если конфигурации лидера и наша не совпадают, то даём отлуп, пока админы
+	// не поправят ситуацию
 	//
 	if (_mhd->cfg_peers_crc != cfg_peers_crc ())
 	{
@@ -4258,8 +4259,8 @@ raft_check_request (Raft* _self, struct raft_msg_header* _mhd)
 	}
 
 	//
-	// Мы получили RAFT-запрос, когда у нас режим работы вообще не предполагает соединение
-	// с кем-то в рамках шарда
+	// Мы получили RAFT-запрос, когда у нас режим работы вообще не предполагает
+	// соединение с кем-то в рамках шарда
 	//
 	if (rcvr_mode () != RCVR_MODE_NORMAL)
 	{
@@ -4270,9 +4271,10 @@ raft_check_request (Raft* _self, struct raft_msg_header* _mhd)
 	//
 	// Всё нормально, запрос можно принимать и работать
 	//
-	// Принимаем RAFT-запросы даже в режиме POR-синхронизации, так как POR-лидеру может
-	// потребоваться принудительно запросить нашу синхронизацию со своим логом (например
-	// при принудительной смене лидера шарда, чтобы мы закачали с него новую конфигурацию)
+	// Принимаем RAFT-запросы даже в режиме POR-синхронизации, так как POR-лидеру
+	// может потребоваться принудительно запросить нашу синхронизацию со своим
+	// логом (например при принудительной смене лидера шарда, чтобы мы закачали
+	// с него новую конфигурацию)
 	//
 	return SHARD_STATE_VALID_D;
 }
@@ -4309,41 +4311,40 @@ raft_vote_cb (struct netmsg_head* _wbuf, struct iproto* _msg)
 		raft_deadline_update (self);
 
 		//
-		// Если мы уже участвовали в данных выборах, то наш ответ кандидату не меняется
+		// Если это повторный запрос на голосование в том же выборном сроке и ранее мы
+		// уже проголосовали, то наш выбор не меняется
 		//
-		// Проверять голосовали ли мы на данных выборах не имеет смысла, так как если не
-		// голосовали, то наш выборный срок по определению должен быть меньше выборного
-		// срока кандидата, а если они равны, то мы тем или иным образом уже проголосовали.
-		// Так же не имеет смысла проверять наш статус (кандидат или фолловер), так как
-		// кандидат от фолловера в контексте ответа на запрос о голосе отличается только
-		// тем, что кандидат уже проголосовал сам за себя и больше ни за кого в данном
-		// выборном цикле голосовать не будет
-		//
-		if (self->m_term == msg->header.term)
+		if ((self->m_term == msg->header.term) && (self->m_voted_for == msg->header.peer))
 		{
-			//
-			// С учётом того, что state == SHARD_STATE_VALID == 0, то в случае, если
-			// мы уже проголосовали за другого, то мы за кандадита приславшего запрос
-			// не голосуем
-			//
-			if (self->m_voted_for == msg->header.peer)
-				state = 1;
+			state = 1;
 		}
-		else
+		//
+		// Если пришёл запрос на голосование от кандидата с тем же или большим выборным
+		// сроком
+		//
+		// С учётом того, что state == SHARD_STATE_VALID == 0, то в случае, если наш
+		// мы находимся в более позднем выборном цикле, то мы за кандадита не голосуем
+		//
+		else if (self->m_term <= msg->header.term)
 		{
-			assert (self->m_term < msg->header.term);
-
 			//
-			// Последняя запись в нашем логе
+			// Последняя запись в нашем логе (не важно, закоммиченная или нет)
 			//
 			struct log_entry* last_le = TAILQ_LAST (&self->m_log, log_tailq);
 
 			//
 			// Проверяем, что кандидат, запросивший голосование, является лучшим лидером
-			// чем данный инстанс
+			// чем мы сами
 			//
-			// <= при сравнении индексов логов потому, что из двух равных выигрывает тот,
-			// кто первый запросил голосование
+			// <citate page = 8>
+			// Raft determines which of two logs is more up-to-date by comparing the index
+			// and term of the last entries in the logs. If the logs have last entries with
+			// different terms, then the log with the later term is more up-to-date. If the
+			// logs end with the same term, then whichever log is longer is more up-to-date
+			// </citate>
+			//
+			// <= при сравнении потому, что из двух равных выигрывает тот, кто первый
+			// запросил голосование
 			//
 			// С учётом того, что state == SHARD_STATE_VALID == 0, то в случае, если наш
 			// лог старше, то мы за кандадита не голосуем
@@ -4424,6 +4425,8 @@ raft_append_cb (struct netmsg_head* _wbuf, struct iproto* _msg)
 		//
 		// Новая конфигурация где-то обязательно должна быть, раз выборный срок
 		// сменился
+		//
+		// FIXME: а что если придёт запрос от лидера с несовместимым логом?
 		//
 		if (self->m_term < msg->header.term)
 			raft_as_follower (self, msg->header.term, RAFT_AS_FOLLOWER_RESTART_CHECK_LEADER);
@@ -5295,7 +5298,7 @@ recover_row:(const struct row_v14*)_row source:(int)_source
 
 		struct tbuf out = TBUF (NULL, 0, fiber->pool);
 		print_row (&out, _row, &m);
-		say_error ("failed row:%.*s\n", tbuf_len (&out), (char*)out.ptr);
+		say_error ("failed row: %.*s\n", tbuf_len (&out), (char*)out.ptr);
 
 		//
 		// Здесь не надо переходить в невалидное состояние, это было сделано
@@ -5594,6 +5597,9 @@ submit_sop:(struct shard_op*)_sop
 
 	//
 	// Сабмитить конфигурацию может только лидер шарда или кандидат
+	//
+	// FIXME: здесь на одном из прогонов упало при вызове из raft_check_leader,
+	//        надо разобраться почему
 	//
 	assert (m_role != SHARD_ROLE_FOLLOWER);
 
