@@ -559,11 +559,6 @@ _wlog_commit_row (_WLog* _wlog, u64* _scn, struct wlog_reply* _reply, const stru
 	//
 	// Устанавливаем параметры ответа
 	//
-	// Это можно делать для всех пакетов одинаково, так как управляющие записи
-	// и записи, сохраняемые на диске, не смешиваются в пакетах, а, следовательно
-	// управляющие записи не сбросят установленные ранее параметры ответа для
-	// других записей
-	//
 	_reply->lsn = _row->lsn;
 	_reply->ssn = _row->ssn;
 
@@ -1245,12 +1240,6 @@ static void
 wlog_pipe_recv (ev_io* _ev, int UNP(_revents))
 {
 	//
-	// Ответ, который мы будем передавать нитям в случае сбоя в процессе
-	// сохранения записей
-	//
-	static struct wlog_reply err_reply = {0, 0, 0, 0, 0, 0};
-
-	//
 	// Буфер с принятыми ответами
 	//
 	struct netmsg_io* io = container_of (_ev, struct netmsg_io, in);
@@ -1261,40 +1250,33 @@ wlog_pipe_recv (ev_io* _ev, int UNP(_revents))
 	WLog* wlog = _ev->data;
 
 	//
-	// Ждём получения от процесса сохранения записей на диске хотя бы
-	// один полный ответ
+	// Вычитываем все данные, которые нам прислал процесс записи на
+	// диск
 	//
-	// Проверка на sizeof (u32) нужна чтобы не крашится на сегфолте, если
-	// в буфере нет даже полного размера ответа. Вообще говоря с учётом
-	// того, что у нас сейчас размер ответа фиксирован, то можно сразу
-	// проверять на размер ответа, но лучше так, так более универсально
-	// если понадобится опять сделать ответ с переменной длиной
-	//
+	ssize_t r;
 	do
+		r = rbuf_recv (io, 64*1024);
+	while (tbuf_free (&io->rbuf) == 0);
+
+	//
+	// Если нас дёрнула подсистема ввода/вывода по событию прихода данных, а
+	// данных нет, то это значит, что что-то пошло не так (например упал
+	// процесс записи данных на диск)
+	//
+	if (r == 0)
+		panic ("WLOG writer connection EOF");
+
+	//
+	// Анализируем ошибки получения данных
+	//
+	if (r < 0)
 	{
-		ssize_t r = rbuf_recv (io, 64*1024);
-
-		//
-		// Если нас дёрнула подсистема ввода/вывода по событию прихода данных, а
-		// данных нет, то это значит, что что-то пошло не так (например упал
-		// процесс записи данных на диск)
-		//
-		if (r == 0)
-			panic ("WLOG writer connection EOF");
-
-		//
-		// Анализируем ошибки получения данных
-		//
-		if (r < 0)
+		if ((errno != EAGAIN) && (errno != EWOULDBLOCK) && (errno != EINTR))
 		{
-			if ((errno != EAGAIN) && (errno != EWOULDBLOCK) && (errno != EINTR))
-			{
-				say_syserror ("%s: recv", __func__);
-				panic ("WLOG writer connection read error");
-			}
+			say_syserror ("%s: recv", __func__);
+			panic ("WLOG writer connection read error");
 		}
 	}
-	while ((rbuf_len (io) < sizeof (u32)) && (rbuf_len (io) < *(u32*)io->rbuf.ptr));
 
 	//
 	// Пока в буфер есть необработанные ответы
@@ -1331,7 +1313,7 @@ wlog_pipe_recv (ev_io* _ev, int UNP(_revents))
 		//
 		// Идентификатор пакета не совпадает с идентификатором ответа
 		//
-		else if (reply->seq != pack->seq)
+		else if (reply->seq < pack->seq)
 		{
 			say_warn ("skip reply[%"PRIu64"] with current queue head[%"PRIu64"]", reply->seq, pack->seq);
 		}
@@ -1340,6 +1322,13 @@ wlog_pipe_recv (ev_io* _ev, int UNP(_revents))
 		//
 		else
 		{
+			//
+			// Мы не можем получить ответ, номер которого больше первого пакета
+			// в очереди (не может быть пропуска пакетов в ответах от процесса
+			// сохранения записей на диске)
+			//
+			assert (reply->seq == pack->seq);
+
 			//
 			// Эпоха ответа не может быть меньше эпохи пакета
 			//
@@ -1358,7 +1347,7 @@ wlog_pipe_recv (ev_io* _ev, int UNP(_revents))
 			if (reply->row_count > 0)
 			{
 				//
-				// Корректируем собственный @a lsn по последней успешно сохранённой
+				// Корректируем собственный @a lsn по последней реально сохранённой
 				// записи
 				//
 				if (reply->lsn > 0)
@@ -1391,14 +1380,27 @@ wlog_pipe_recv (ev_io* _ev, int UNP(_revents))
 				// Откатываем все пакеты не глядя на эпохи, так как мы не знаем зависят
 				// они друг от друга или нет
 				//
+				struct wlog_pack* pack0;
 				struct wlog_pack* tmp;
-				TAILQ_FOREACH_REVERSE_SAFE (pack, &wlog->m_queue, wlog_pack_tailq, link, tmp)
+				TAILQ_FOREACH_REVERSE_SAFE (pack0, &wlog->m_queue, wlog_pack_tailq, link, tmp)
 				{
+					//
+					// Если число сохранённых записей больше нуля, то ответ должен был быть
+					// обработан раньше и удалён из очереди (не должно быть двойной обработки
+					// ответов)
+					//
+					assert ((pack0 != pack) || (reply->row_count == 0));
+
 					//
 					// Эпоха пакетов должна быть равна текущей эпохе объекта сохранения
 					// записей в журнале
 					//
-					assert (pack->epoch == wlog->m_epoch);
+					assert (pack0->epoch == wlog->m_epoch);
+
+					//
+					// Сообщение об ошибке
+					//
+					struct wlog_reply err_reply = {sizeof (struct wlog_reply), 0, pack0->seq, pack0->epoch, 0, 0};
 
 					//
 					// Запускаем нить пакета для обработки ответа с row_count == 0. Нити
@@ -1408,7 +1410,7 @@ wlog_pipe_recv (ev_io* _ev, int UNP(_revents))
 					// row_count. Подставить реальный пакет нельзя, так как мы его пока не
 					// получали, а откатить надо все пакеты
 					//
-					resume (pack->fiber, &err_reply);
+					resume (pack0->fiber, &err_reply);
 				}
 
 				//
@@ -1426,11 +1428,9 @@ wlog_pipe_recv (ev_io* _ev, int UNP(_revents))
 	}
 
 	//
-	// Чистим более ненужную память, если буфер полностью выбран, иначе
-	// нельзя, так как будет унесена и рабочая часть буфера
+	// Переключаем контекст на новый пул
 	//
-	if (rbuf_len (io) == 0)
-		netmsg_pool_ctx_gc (&wlog->m_ctx);
+	netmsg_pool_ctx_gc (&wlog->m_ctx);
 }
 
 -(WLog*)
@@ -1603,7 +1603,7 @@ pack_submit:(struct wlog_pack*)_pack
 	// Сообщаем об ошибке
 	//
 	if (!reply)
-		say_warn ("%s: WLOG writer canceled epoch:%"PRIu64" for req[%"PRIu16"]: scn:%"PRIu64", ssn:%"PRIu64, __func__,
+		say_warn ("%s: WLOG writer cancelled epoch:%"PRIu64" for req[%"PRIu16"]: scn:%"PRIu64", ssn:%"PRIu64, __func__,
 				  _pack->epoch, _pack->row->shard_id, _pack->row->scn, _pack->row->ssn);
 	else if (reply->row_count == 0)
 		say_warn ("%s: WLOG writer returned error status epoch:%"PRIu64"/%"PRIu64" for req[%"PRIu16"]: scn:%"PRIu64", ssn:%"PRIu64"/%"PRIu64" lsn:%"PRIu64,

@@ -808,6 +808,13 @@ raft_wlog_row (Raft* _self, const struct row_v14* _row, u32 _len, const void* _d
 	assert (rcvr_wlog ());
 
 	//
+	// Резервируем на стеке место под всю запись, так как если нам были переданы
+	// данные, то заголовок записи будет модифицироваться
+	//
+	u8 buf[sizeof (*_row) + _row->len];
+	memcpy (buf, _row, sizeof (buf));
+
+	//
 	// Резервируем место в очереди на запись данных в журнал
 	//
 	struct wlog_pack pack;
@@ -815,7 +822,7 @@ raft_wlog_row (Raft* _self, const struct row_v14* _row, u32 _len, const void* _d
 	//
 	// Присоединяем запись к пакету
 	//
-	[rcvr_wlog () pack_append:&pack row:(void*)_row];
+	[rcvr_wlog () pack_append:&pack row:(struct row_v14*)buf];
 	//
 	// Если задано, то присоединяем данные
 	//
@@ -826,7 +833,7 @@ raft_wlog_row (Raft* _self, const struct row_v14* _row, u32 _len, const void* _d
 	// Отправляем запись на сохранение и ждём ответа о результате
 	//
 	const struct wlog_reply* reply = [rcvr_wlog () pack_submit:&pack];
-	assert (!reply || (reply->row_count == 0) || (reply->ssn == _row->ssn));
+	assert (!reply || (reply->row_count == 0) || ((reply->row_count == 1) && (reply->ssn == _row->ssn)));
 
 	//
 	// Возвращаем результат
@@ -847,6 +854,7 @@ raft_wlog_snap_data (Raft* _self, u64 _scn, u16 _tag, u32 _len, const void* _dat
 {
 	assert (_self);
 	assert (_scn > 0);
+	assert ((_len > 0) && _data);
 	assert (rcvr_wlog ());
 
 	//
@@ -882,7 +890,7 @@ raft_wlog_snap_data (Raft* _self, u64 _scn, u16 _tag, u32 _len, const void* _dat
 	// Отправляем запись на сохранение и ждём ответа о результате
 	//
 	const struct wlog_reply* reply = [rcvr_wlog () pack_submit:&pack];
-	assert (!reply || (reply->row_count == 0) || (reply->ssn == row.ssn));
+	assert (!reply || (reply->row_count == 0) || ((reply->row_count == 1) && (reply->ssn == row.ssn)));
 
 	//
 	// Возвращаем результат
@@ -1034,7 +1042,7 @@ raft_wlog_vote (Raft* _self, u64 _term, u8 _vote)
 	// Отправляем запись на сохранение и ждём ответа о результате
 	//
 	const struct wlog_reply* reply = [rcvr_wlog () pack_submit:&pack];
-	assert (!reply || (reply->row_count == 0) || (reply->ssn == 0));
+	assert (!reply || (reply->row_count == 0) || ((reply->row_count == 1) && (reply->ssn == row.ssn)));
 
 	//
 	// Возвращаем результат
@@ -1105,7 +1113,7 @@ raft_wlog_entry (Raft* _self, struct log_entry* _le)
 	// Отправляем запись на сохранение и ждём ответа о результате
 	//
 	const struct wlog_reply* reply = [rcvr_wlog () pack_submit:&pack];
-	assert (!reply || (reply->row_count == 0) || (reply->ssn == row.ssn));
+	assert (!reply || (reply->row_count == 0) || ((reply->row_count == 1) && (reply->ssn == row.ssn)));
 	//
 	// "Освобождаем" запись от ожидающей нити
 	//
