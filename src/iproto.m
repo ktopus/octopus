@@ -124,16 +124,16 @@ iproto_worker (va_list _ap)
 		// Повисаем на ожидании передачи нам управления с заданными
 		// аргументами от нити приёма запросов от клиентов
 		//
-		// После получения управления копируем переданный нам
-		// аргумент в placeholder
-		//
-		memcpy (&warg, yield (), sizeof (warg));
+		struct worker_arg* w = yield ();
+		assert (w && w->ih && w->r && w->io);
 
 		//
-		// Копируем себе в пул нити полученный запрос
+		// Копируем себе аргументы локально на стек
 		//
-		size_t req_size = sizeof (struct iproto) + warg.r->data_len;
-		warg.r = memcpy (palloc (fiber->pool, req_size), warg.r, req_size);
+		size_t req_size = sizeof (struct iproto) + w->r->data_len;
+		warg.ih = w->ih;
+		warg.r  = memcpy (palloc (fiber->pool, req_size), w->r, req_size);
+		warg.io = w->io;
 
 		//
 		// Делаем текущим шардом нити шард, к которому отправлен запрос
@@ -460,38 +460,58 @@ service_register_iproto(struct iproto_service *s, u32 cmd, iproto_cb cb, int fla
 }
 
 static int
-local(struct iproto_ingress_svc *io, struct iproto *msg, struct iproto_handler *ih)
+local (struct iproto_ingress_svc* _io, struct iproto* _msg, struct iproto_handler* _ih)
 {
-	if (ih->flags & IPROTO_NONBLOCK) {
-		stat_collect(stat_base, IPROTO_STREAM_OP, 1);
+	//
+	// Если обработчик не передаёт управление другим нитям, то запускаем
+	// его простым вызовом, так быстрее
+	//
+	if (_ih->flags&IPROTO_NONBLOCK)
+	{
+		stat_collect (stat_base, IPROTO_STREAM_OP, 1);
 		struct netmsg_mark header_mark;
-		netmsg_getmark(&io->wbuf, &header_mark);
-		@try {
-			fiber->ushard = msg->shard_id;
-			ih->cb(&io->wbuf, msg);
+		netmsg_getmark (&_io->wbuf, &header_mark);
+		@try
+		{
+			fiber->ushard = _msg->shard_id;
+			_ih->cb (&_io->wbuf, _msg);
 		}
-		@catch (Error *e) {
-			netmsg_rewind(&io->wbuf, &header_mark);
-			iproto_error(&io->wbuf, msg, exc_rc(e), e->reason);
+		@catch (Error* e)
+		{
+			netmsg_rewind (&_io->wbuf, &header_mark);
+			iproto_error (&_io->wbuf, _msg, exc_rc (e), e->reason);
 			[e release];
 		}
-		@finally {
+		@finally
+		{
 			fiber->ushard = -1;
 		}
-	} else {
-		struct iproto_service *service = io->service;
-		struct Fiber *w = SLIST_FIRST(&service->workers);
-		if (!w) {
-			stat_collect(stat_base, IPROTO_WORKER_STARVATION, 1);
+	}
+	//
+	// Иначе запускаем обработку запроса в отдельной нити
+	//
+	else
+	{
+		struct Fiber* w = SLIST_FIRST (&_io->service->workers);
+		if (!w)
+		{
+			stat_collect (stat_base, IPROTO_WORKER_STARVATION, 1);
+
+			//
 			// FIXME: need state for this
+			//
 			return 0;
 		}
 
-		stat_collect(stat_base, IPROTO_BLOCK_OP, 1);
-		SLIST_REMOVE_HEAD(&service->workers, worker_link);
-		resume(w, (&(struct worker_arg){ih, msg, io}));
-		io->batch--;
+		stat_collect (stat_base, IPROTO_BLOCK_OP, 1);
+		SLIST_REMOVE_HEAD (&_io->service->workers, worker_link);
+
+		struct worker_arg wargs = {_ih, _msg, _io};
+		resume (w, &wargs);
+
+		--_io->batch;
 	}
+
 	return 1;
 }
 
