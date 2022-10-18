@@ -507,6 +507,7 @@ local (struct iproto_ingress_svc* _io, struct iproto* _msg, struct iproto_handle
 		SLIST_REMOVE_HEAD (&_io->service->workers, worker_link);
 
 		struct worker_arg wargs = {_ih, _msg, _io};
+		assert (wargs.ih && wargs.r && wargs.io);
 		resume (w, &wargs);
 
 		--_io->batch;
