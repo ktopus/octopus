@@ -2820,7 +2820,7 @@ raft_append (Raft* _self, u8 _flags, u64 _scn, u64 _prev_term, u64 _ssn, u64 _te
 		// записи к шарду проверяем статус
 		//
 		i8 state = [_self->m_executor state];
-		if (state < 0)
+		if ((state == SHARD_STATE_INVALID_D) || (state == SHARD_STATE_INVALID_WLOG_MISMATCH_D) || (state == SHARD_STATE_INVALID_RUN_CRC_D))
 			return state;
 
 		//
