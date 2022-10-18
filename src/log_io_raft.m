@@ -3484,11 +3484,26 @@ raft_log_entry_submit (Raft* _self, struct log_entry* _le)
 	// цикле. Будем постоянно ругаться в лог и отказывать всем и во всём пока
 	// проблему с диском не устранят
 	//
-	if (raft_log_entry_persist (_self, _le) != 1)
+	switch (raft_log_entry_persist (_self, _le))
 	{
-		say_error ("%s: can't submit data to shard:%"PRIu16" wlog, fallback into follower", __func__, _self->m_id);
-		raft_as_follower (_self, _self->m_term, RAFT_AS_FOLLOWER_RESTART_ALL);
-		return false;
+		//
+		// Ошибка записи на диск
+		//
+		case 0:
+			say_error ("%s: can't submit data to shard:%"PRIu16" wlog, fallback into follower", __func__, _self->m_id);
+			raft_as_follower (_self, _self->m_term, RAFT_AS_FOLLOWER_RESTART_ALL);
+
+		//
+		// Прерывание другой нитью
+		//
+		case -1:
+			return false;
+
+		//
+		// Запись успешно сохранена на диске
+		//
+		default:
+			break;
 	}
 
 	//
