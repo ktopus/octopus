@@ -128,11 +128,34 @@ void *fiber_yield(void);
 	yield_ret;						\
 	})
 #else
-void resume(struct Fiber *callee, void *w);
-void *yield(void);
+/**
+ * @brief Синхронная передача управления заданной нити с заданным
+ *        результатом
+ *
+ * После завершения нити, которой передано управление или вызове в ней
+ * yield управление вернётся обратно в точку вызова resume.
+ */
+void resume (struct Fiber* _callee, void* _w);
+
+/**
+ * @brief Отдать управление и ждать обратной передачи
+ */
+void* yield (void);
 #endif
-int fiber_wake(struct Fiber *f, void *arg);
-int fiber_cancel_wake(struct Fiber *f);
+
+/**
+ * @brief Поместить заданную нить в список ожидающих получения управления
+ *        с заданным результатом без передачи управления
+ */
+int fiber_wake (struct Fiber* _f, void* _arg);
+
+/**
+ * @brief Безусловно удалить нить из списка ожидающих получения управления
+ *
+ * Данная функция может безопасно вызываться и для нитей, не находящихся в
+ * этом списке.
+ */
+int fiber_cancel_wake (struct Fiber* _f);
 
 void fiber_gc(void);
 

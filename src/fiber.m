@@ -106,19 +106,19 @@ fiber_async_check(ev_check* ev _unused_, int events _unused_)
 
 void
 #ifdef FIBER_DEBUG
-fiber_resume(struct Fiber *callee, void *w)
+fiber_resume (struct Fiber* _callee, void* _w)
 #else
-resume(struct Fiber *callee, void *w)
+resume (struct Fiber* _callee, void* _w)
 #endif
 {
 #ifdef FIBER_DEBUG
-	assert(callee != sched && callee->caller == NULL);
+	assert ((_callee != sched) && (_callee->caller == NULL));
 #endif
-	Fiber *caller = fiber;
-	callee->caller = caller;
-	fiber = callee;
-	callee->coro.w = w;
-	oc_coro_transfer(&caller->coro.ctx, &callee->coro.ctx);
+	Fiber* caller = fiber;
+	_callee->caller = caller;
+	fiber = _callee;
+	_callee->coro.w = _w;
+	oc_coro_transfer (&caller->coro.ctx, &_callee->coro.ctx);
 }
 
 void *
@@ -139,30 +139,57 @@ yield(void)
 }
 
 int
-fiber_wake(struct Fiber *f, void *arg)
+fiber_wake (struct Fiber* _f, void* _arg)
 {
-	assert(f != sched);
-	/* tqe_prev points to prev elem or tailq head => not null if member */
-	if (f->wake_link.tqe_prev)
+	assert (_f != sched);
+
+	//
+	// Если заданная нить уже находится в списке ожидающих
+	// получения управления, то ничего не делаем
+	//
+	if (_f->wake_link.tqe_prev)
 		return 0;
+
 #ifdef FIBER_DEBUG
-	say_debug("%s: %i/%s arg:%p", __func__, f->fid, f->name, arg);
+	say_debug ("%s: %i/%s arg:%p", __func__, _f->fid, _f->name, _arg);
 #endif
-	f->wake = arg;
-	TAILQ_INSERT_TAIL(&wake_list, f, wake_link);
-	fiber_async_send();
+
+	//
+	// Запоминаем аргумент для передачи в заданную нить
+	//
+	_f->wake = _arg;
+
+	//
+	// Помещаем нить в список ожидающих получения управления
+	//
+	TAILQ_INSERT_TAIL (&wake_list, _f, wake_link);
+
+	//
+	// FIXME: разобраться что это и зачем
+	//
+	fiber_async_send ();
+
 	return 1;
 }
 
 int
-fiber_cancel_wake(struct Fiber *f)
+fiber_cancel_wake (struct Fiber* _f)
 {
-	assert(f != sched);
-	/* see fiber_wake() comment */
-	if (f->wake_link.tqe_prev == NULL)
+	assert (_f != sched);
+
+	//
+	// Если заданная нить не находится в списке ожидающих передачи управления,
+	// то ничего не делаем
+	//
+	if (_f->wake_link.tqe_prev == NULL)
 		return 0;
-	TAILQ_REMOVE(&wake_list, f, wake_link);
-	f->wake_link.tqe_prev = NULL;
+
+	//
+	// Иначе удаляем нить из списка ожидающих передачи управления
+	//
+	TAILQ_REMOVE (&wake_list, _f, wake_link);
+	_f->wake_link.tqe_prev = NULL;
+
 	return 1;
 }
 
@@ -481,30 +508,69 @@ fiber_info (struct tbuf* _out)
 	}
 }
 
-void
-fiber_wakeup_pending(void)
+/**
+ * @brief Запустить нити, ожидающие получения управления из очереди
+ *        с передачей результатов
+ */
+static void
+fiber_wakeup_pending (void)
 {
-	assert(fiber == sched);
-	Fiber *f;
+	assert (fiber == sched);
 
-	for(int i=10; i && !TAILQ_EMPTY(&wake_list); i--) {
-		TAILQ_INSERT_TAIL(&wake_list, sched, wake_link);
-		while (1) {
-			f = TAILQ_FIRST(&wake_list);
-			TAILQ_REMOVE(&wake_list, f, wake_link);
-			if (f == sched) break;
+	//
+	// Очередь обрабатывается не более 10 раз или пока не будет полностью
+	// обработана
+	//
+	for (int i = 10; (i > 0) && !TAILQ_EMPTY (&wake_list); --i)
+	{
+		//
+		// Помещаем текущую нить в конец очереди ожидающих получения
+		// управления. Она будет служить маркером завершения одной
+		// итерации обработки очереди, так как запускаемые нити могут
+		// сами помещать нити в неё и без этого маркера обработка может
+		// длиться бесконечно
+		//
+		TAILQ_INSERT_TAIL (&wake_list, sched, wake_link);
+
+		//
+		// Пока не будет обработана вся очередь до маркера
+		//
+		for (;;)
+		{
+			//
+			// Первая нить из списка ожидающих получения управления
+			//
+			Fiber* f = TAILQ_FIRST (&wake_list);
+			//
+			// Удаляем её из списка ожидающих
+			//
+			TAILQ_REMOVE (&wake_list, f, wake_link);
 			f->wake_link.tqe_prev = NULL;
+
+			//
+			// Если мы дошли до маркера, то прерываем итерацию обработки
+			// очереди
+			//
+			if (f == sched)
+				break;
+
 #ifdef FIBER_DEBUG
 			say_debug("%s: %i/%s arg:%p", __func__, f->fid, f->name, f->wake);
 #endif
-			resume(f, f->wake);
+
+			//
+			// Запускаем нить с передачей ей заданного результата
+			//
+			resume (f, f->wake);
 		}
 	}
 
+	//
+	// Если очередь не пуста, то ... FIXME: разобраться, что это и зачем
+	//
 	fiber_async_sent = 0;
-	if (!TAILQ_EMPTY(&wake_list)) {
-		fiber_async_send();
-	}
+	if (!TAILQ_EMPTY (&wake_list))
+		fiber_async_send ();
 }
 
 ssize_t
