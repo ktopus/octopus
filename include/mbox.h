@@ -116,12 +116,14 @@ struct name {								\
 		if (_0_msg == (void *)&_0_w) /* timeout */                                \
 			_0_msg = NULL;                                                        \
 		if (!_0_msg) /* resume (..., NULL) или timeout */                         \
+		{                                                                         \
+			fiber_cancel_wake (fiber);                                            \
 			break;                                                                \
+		}                                                                         \
 	}                                                                             \
 	LIST_REMOVE (&_0_consumer, conslink);                                         \
 	if (_0_delay > 0)                                                             \
 		ev_timer_stop (&_0_w);                                                    \
-	fiber_cancel_wake (fiber);                                                    \
 	_0_msg;                                                                       \
 })
 
