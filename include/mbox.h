@@ -113,15 +113,14 @@ struct name {								\
 	while (_0_mbox->msg_count < _0_count)                                         \
 	{                                                                             \
 		_0_msg = yield ();                                                        \
-		fiber_cancel_wake (fiber);                                                \
 		if (_0_msg == (void *)&_0_w) /* timeout */                                \
 			_0_msg = NULL;                                                        \
 		if (!_0_msg) /* resume (..., NULL) или timeout */                         \
 			break;                                                                \
 	}                                                                             \
 	LIST_REMOVE (&_0_consumer, conslink);                                         \
-	if (_0_delay > 0)                                                             \
-		ev_timer_stop (&_0_w);                                                    \
+	fiber_cancel_wake (fiber);                                                    \
+	ev_timer_stop (&_0_w);                                                        \
 	_0_msg;                                                                       \
 })
 
