@@ -1426,7 +1426,7 @@ raft_workers_stop (Raft* _self)
 		// как она будет делать откат модификаций внутренних данных, которые
 		// не могут отменяться с середины
 		//
-		if (le->waiter && (le->waiter != fiber))
+		if (le->waiter)
 		{
 			say_debug ("%s: resume worker in shard:%"PRIu16" of ssn:%"PRIu64, __func__, _self->m_id, le->ssn);
 			resume (le->waiter, NULL);
@@ -2237,7 +2237,6 @@ raft_log_commit_to (Raft* _self, u64 _scn)
 			// FIXME: отладочный вывод. Для удаления
 			//
 			say_debug ("%s: resume worker in shard:%"PRIu16" for ssn:%"PRIu64, __func__, _self->m_id, le->ssn);
-
 			resume (le->waiter, NULL);
 		}
 	}
