@@ -119,8 +119,9 @@ struct name {								\
 			break;                                                                \
 	}                                                                             \
 	LIST_REMOVE (&_0_consumer, conslink);                                         \
+	if (_0_delay > 0)                                                             \
+		ev_timer_stop (&_0_w);                                                    \
 	fiber_cancel_wake (fiber);                                                    \
-	ev_timer_stop (&_0_w);                                                        \
 	_0_msg;                                                                       \
 })
 
