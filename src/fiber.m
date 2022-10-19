@@ -121,20 +121,26 @@ resume (struct Fiber* _callee, void* _w)
 	oc_coro_transfer (&caller->coro.ctx, &_callee->coro.ctx);
 }
 
-void *
+void*
 #ifdef FIBER_DEBUG
-fiber_yield(void)
+fiber_yield (void)
 #else
-yield(void)
+yield (void)
 #endif
 {
-	Fiber *callee = fiber;
 #ifdef FIBER_DEBUG
-	assert(callee->caller != NULL);
+	assert (fiber->caller != NULL);
 #endif
+
+	//
+	// Возвращяем управление нити, которая нам передала
+	// управление
+	//
+	Fiber* callee = fiber;
 	fiber = callee->caller;
 	callee->caller = NULL;
-	oc_coro_transfer(&callee->coro.ctx, &fiber->coro.ctx);
+	oc_coro_transfer (&callee->coro.ctx, &fiber->coro.ctx);
+
 	return fiber->coro.w;
 }
 

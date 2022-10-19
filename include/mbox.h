@@ -96,7 +96,7 @@ struct name {								\
  * @brief Ждать прихода заданного количества сообщений на mbox, таймаута
  *        или прерывания с помощью resume (..., NULL)
  */
-#define mbox_timedwait(__mbox, __count, __delay) \
+#define mbox_timedwait(__mbox, __count, __delay)                                  \
 ({                                                                                \
 	typeof (__mbox) _0_mbox = (__mbox);                                           \
 	ev_tstamp _0_delay = (__delay);                                               \
@@ -116,14 +116,11 @@ struct name {								\
 		if (_0_msg == (void *)&_0_w) /* timeout */                                \
 			_0_msg = NULL;                                                        \
 		if (!_0_msg) /* resume (..., NULL) или timeout */                         \
-		{                                                                         \
-			fiber_cancel_wake (fiber);                                            \
 			break;                                                                \
-		}                                                                         \
 	}                                                                             \
 	LIST_REMOVE (&_0_consumer, conslink);                                         \
-	if (_0_delay > 0)                                                             \
-		ev_timer_stop (&_0_w);                                                    \
+	ev_timer_stop (&_0_w);                                                        \
+	fiber_cancel_wake (fiber);                                                    \
 	_0_msg;                                                                       \
 })
 
