@@ -384,6 +384,10 @@ iproto_pinger (va_list _ap)
 		struct iproto ping = { .msg_code = MSG_PING };
 		struct iproto_mbox mbox = IPROTO_MBOX_INITIALIZER (mbox, fiber->pool);
 		iproto_mbox_broadcast (&mbox, list, &ping, NULL, 0);
+		//
+		// FIXME: таймаут здесь так же вызовет завершение работы нити, так как
+		//        будет возвращён NULL
+		//
 		if (!mbox_timedwait (&mbox, quorum, 2.0))
 		{
 			iproto_mbox_release (&mbox);
