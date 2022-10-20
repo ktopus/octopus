@@ -23,24 +23,27 @@
  * OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
  * SUCH DAMAGE.
  */
-
 #ifndef	OCTOPUS_CORO_H
 #define OCTOPUS_CORO_H
 
 #include <stdlib.h>
-#include <third_party/libcoro/coro.h>
+#include <assert.h>
 #include <inttypes.h>
+
+#include <third_party/libcoro/coro.h>
 
 struct octopus_coro {
 	struct coro_context ctx;
-	void *stack, *mmap;
-	size_t stack_size, mmap_size;
-	void *w;
+	void* stack;
+	void* mmap;
+	size_t stack_size;
+	size_t mmap_size;
+	void* w;
 };
 
-struct octopus_coro *
-octopus_coro_create(struct octopus_coro *ctx, void (*f) (void *), void *data);
-void octopus_coro_destroy(struct octopus_coro *ctx);
+struct octopus_coro* octopus_coro_create (struct octopus_coro* _ctx, void (*_f)(void*), void* _data);
+
+void octopus_coro_destroy (struct octopus_coro* _coro);
 
 /* counter for context switches.
  * it has type `int` for fast retreiving from luajit.
@@ -51,11 +54,24 @@ extern __thread int coro_switch_cnt;
 extern int coro_switch_cnt;
 #endif
 static inline void
-oc_coro_transfer(coro_context *from, coro_context *to)
+oc_coro_transfer (coro_context* _from, coro_context* _to)
 {
-	/* do not rely on signed integer overflow. We believe, 30bit it is safe enough :) */
+	//
+	// Нельзя переключать поток в самого себя, это приведёт к падению
+	// программы
+	//
+	assert (_from != _to);
+
+	//
+	// Счётчик переключения контекстов. Не обращаем внимание на переполнение, так
+	// как от этого счётчика ничего не зависит
+	//
 	coro_switch_cnt = (int)((unsigned)coro_switch_cnt + 1);
-	coro_transfer(from, to);
+
+	//
+	// Реальное переключение контекста
+	//
+	coro_transfer (_from, _to);
 }
 
 #endif

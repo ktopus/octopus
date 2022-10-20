@@ -48,47 +48,47 @@
 #include <errno.h>
 
 void
-octopus_coro_destroy(struct octopus_coro *coro)
+octopus_coro_destroy (struct octopus_coro* _coro)
 {
-	if (coro->mmap != MAP_FAILED)
-		munmap(coro->mmap, coro->mmap_size);
+	if (_coro->mmap != MAP_FAILED)
+		munmap (_coro->mmap, _coro->mmap_size);
 }
 
-struct octopus_coro *
-octopus_coro_create(struct octopus_coro *coro, void (*f) (void *), void *data)
+struct octopus_coro*
+octopus_coro_create (struct octopus_coro *_ctx, void (*_f) (void *), void *_data)
 {
 	const int page = sysconf(_SC_PAGESIZE);
 
-	assert(coro != NULL);
-	memset(coro, 0, sizeof(*coro));
+	assert(_ctx != NULL);
+	memset(_ctx, 0, sizeof(*_ctx));
 
-	coro->mmap_size = page * 64;
-	coro->mmap = mmap(MMAP_HINT_ADDR, coro->mmap_size, PROT_READ | PROT_WRITE | PROT_EXEC,
+	_ctx->mmap_size = page * 64;
+	_ctx->mmap = mmap(MMAP_HINT_ADDR, _ctx->mmap_size, PROT_READ | PROT_WRITE | PROT_EXEC,
 			  MAP_ANONYMOUS | MAP_PRIVATE, -1, 0);
 
-	if (coro->mmap == MAP_FAILED)
+	if (_ctx->mmap == MAP_FAILED)
 		goto fail;
 
-	if (mprotect(coro->mmap, page * 16, PROT_NONE) < 0)
+	if (mprotect(_ctx->mmap, page * 16, PROT_NONE) < 0)
 		goto fail;
 
-	(void)VALGRIND_MAKE_MEM_NOACCESS(coro->mmap, page * 16);
+	(void)VALGRIND_MAKE_MEM_NOACCESS(_ctx->mmap, page * 16);
 
 	const int red_zone_size = sizeof(void *) * 4;
-	coro->stack = coro->mmap + 16 * page;
-	coro->stack_size = coro->mmap_size - 16 * page - red_zone_size;
-	void **red_zone = coro->stack + coro->stack_size;
+	_ctx->stack = _ctx->mmap + 16 * page;
+	_ctx->stack_size = _ctx->mmap_size - 16 * page - red_zone_size;
+	void **red_zone = _ctx->stack + _ctx->stack_size;
 	red_zone[0] = red_zone[1] = NULL;
 	red_zone[2] = red_zone[3] = (void *)(uintptr_t)0xDEADDEADDEADDEADULL;
 
-	(void)VALGRIND_STACK_REGISTER(coro->stack, coro->stack + coro->stack_size);
-	coro_create(&coro->ctx, f, data, coro->stack, coro->stack_size);
-	return coro;
+	(void)VALGRIND_STACK_REGISTER(_ctx->stack, _ctx->stack + _ctx->stack_size);
+	coro_create(&_ctx->ctx, _f, _data, _ctx->stack, _ctx->stack_size);
+	return _ctx;
 
 	int saved_errno;
 fail:
 	saved_errno = errno;
-	octopus_coro_destroy(coro);
+	octopus_coro_destroy(_ctx);
 	errno = saved_errno;
 	return NULL;
 }
