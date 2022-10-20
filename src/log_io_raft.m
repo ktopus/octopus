@@ -3185,7 +3185,8 @@ raft_catchup (va_list _ap)
  * @param[in] _count максимально возможное число ответов
  * @param[in] _timeout максимально время ожидания достаточного числа ответов
  *
- * @return число положительных ответов на запрос.
+ * @return число положительных ответов на запрос или -1, если получили ответ, который
+ *         требует перевода шарда в состояние фолловера.
  */
 static int
 raft_wait_for_quorum (Raft* _self, struct iproto_mbox* _mbox, int _votes, int _quorum, int _count, ev_tstamp _timeout)
