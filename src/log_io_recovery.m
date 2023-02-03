@@ -2800,7 +2800,7 @@ rcvr_run_final (va_list _ap)
 	// управления и она по факту выполняется без необходимости блокировок, тем
 	// не менее блокировку введём для гарантии на будущее
 	//
-	static struct rwlock g_run_lock = {};
+	static struct rwlock g_run_lock = {0};
 	wlock (&g_run_lock);
 
 	//
