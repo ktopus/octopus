@@ -1918,19 +1918,10 @@ memcached_expire (va_list _ap)
 			delay = 1.0;
 
 		//
-		// Ждём заданное время или прерывания
+		// Ждём заданное время или прерывания, если нас явно попросили о прерывании,
+		// то завершаем цикл
 		//
-		ev_timer ws = { .coro = 1 };
-		ev_timer_init (&ws, (void*)fiber, delay, 0.0);
-		ev_timer_start (&ws);
-		void* w = yield ();
-		assert (!w || (w == &ws));
-		ev_timer_stop (&ws);
-
-		//
-		// Если нас явно запросили о завершении
-		//
-		if (!w)
+		if (fiber_sleep (delay) < 0)
 			break;
 
 		//
@@ -3330,7 +3321,7 @@ memcached_handler (va_list _ap)
 			// запросами (типа show info) вводим принудительную передачу управления
 			// после обработки каждого блока команд до появления данных на сокете
 			//
-			if (!fiber_io_ready (fd, EV_READ, 0))
+			if (fiber_io_ready (fd, EV_READ, 0) < 0)
 				break;
 		}
 	}
