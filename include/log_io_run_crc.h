@@ -47,8 +47,7 @@ struct run_crc_log
 	int i;
 
 	/**
-	 * @brief Признак того, что при сверке контрольных сумм возникло
-	 *        расхождение
+	 * @brief Признак того, что при сверке контрольных сумм возникло расхождение
 	 */
 	bool mismatch;
 
@@ -90,14 +89,15 @@ void run_crc_verify (struct run_crc_log* _run_crc_log, u64 _ssn, u32 _run_crc, u
 void run_crc_verify_by_data (struct run_crc_log* _run_crc_log, u32 _len, const void* _data);
 
 /**
- * @brief Время, прошедшее с момента последней сверки накопленной
- *        контрольной суммы
+ * @brief Время, прошедшее с момента последней сверки накопленной контрольной
+ *        суммы
+ *
+ * FIXME: добавить в статистику по шарду?
  */
 ev_tstamp run_crc_lag (struct run_crc_log* _run_crc_log);
 
 /**
- * @brief Статус сверки накопленных контрольных сумм в текстовом
- *        представлении
+ * @brief Статус сверки накопленных контрольных сумм в текстовом представлении
  */
 const char* run_crc_status (struct run_crc_log* _run_crc_log);
 
