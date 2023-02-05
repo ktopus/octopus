@@ -2312,7 +2312,6 @@ raft_apply (Raft* _self, u8 _flags, u64 _ssn, u16 _tag, u32 _len, const void* _d
 			// иначе откладываем примерение конфигурации до перехода в валидный
 			// режим
 			//
-			say_debug ("%s: apply config with peers_count:%d", __func__, _self->m_peers_count);
 			if (state == SHARD_STATE_VALID_D)
 				raft_apply (_self, _flags, 0, shard_state|TAG_SYS, sizeof (SHARD_STATE_VALID), &SHARD_STATE_VALID);
 			break;
@@ -2350,7 +2349,6 @@ raft_apply (Raft* _self, u8 _flags, u64 _ssn, u16 _tag, u32 _len, const void* _d
 		case shard_state|TAG_SYS:
 		{
 			assert (_len == sizeof (i8));
-			say_debug ("%s: apply state:%"PRIi8, __func__, *(i8*)_data);
 			switch (*(i8*)_data)
 			{
 				//
@@ -2373,7 +2371,6 @@ raft_apply (Raft* _self, u8 _flags, u64 _ssn, u16 _tag, u32 _len, const void* _d
 					//
 					if (![_self is_local])
 					{
-						say_debug ("%s: remove shard:%"PRIu16, __func__, _self->m_id);
 						[_self remove];
 						return;
 					}
