@@ -867,7 +867,8 @@ raft_wlog_row (Raft* _self, const struct row_v14* _row, u32 _len, const void* _d
 	//
 	[rcvr_wlog () pack_append:&pack row:(struct row_v14*)buf];
 	//
-	// Если задано, то присоединяем данные
+	// Если задано, то присоединяем данные. При этом размер записи будет
+	// автоматически скорректирован
 	//
 	if (_len > 0)
 		[rcvr_wlog () pack_append:&pack len:_len data:_data];
