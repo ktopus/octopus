@@ -3952,22 +3952,25 @@ raft_check_leader (va_list _ap)
 		}
 
 		//
-		// Шард в невалидном состоянии. Бесполезно что-то пытаться сделать
-		//
-		if ([self->m_executor state] != SHARD_STATE_VALID_D)
-		{
-			say_error ("%s shard:%"PRIu16" is in non valid state:%"PRIi8, __func__,
-					   self->m_id, [self->m_executor state]);
-			continue;
-		}
-
-		//
 		// Из-за того, что выполняется синхронизация лога и запись конфигурации весь
 		// последующий код критический и его надо выполнять в режиме исключительной
 		// блокировки шарда от параллельных запросов иначе можем получить месиво в
 		// логе
 		//
 		wlock (rcvr_lock (self->m_id));
+
+		//
+		// Шард в невалидном состоянии. Бесполезно пытаться стать кандидатом
+		//
+		if ([self->m_executor state] != SHARD_STATE_VALID_D)
+		{
+			say_error ("%s shard:%"PRIu16" is in non valid state:%"PRIi8, __func__,
+					   self->m_id, [self->m_executor state]);
+			raft_as_follower (self, self->m_term, RAFT_AS_FOLLOWER_RESTART_ALL);
+			raft_deadline_update (self);
+			wunlock (rcvr_lock (self->m_id));
+			continue;
+		}
 
 		//
 		// Если лидер не подтвердил свои полномочия в заданный срок или нас
