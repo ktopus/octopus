@@ -1485,7 +1485,7 @@ rcvr_udp_check ()
  * сразу же после перевода одного из шардов в режим RAFT.
  */
 static void
-rcvr_nop_hb_writer_delay ()
+rcvr_nop_hb_delay ()
 {
 	g_nop_hb_deadline = ev_now () + cfg.nop_hb_delay/2;
 }
@@ -2032,9 +2032,10 @@ rcvr_shard_alter_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 				iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "mode:%"PRIu8" is not really changed", mode);
 
 			//
-			// Задерживаем генерацию NOP
+			// Задерживаем генерацию NOP чтобы он не был сгенерирован пока все
+			// инстансы не получат новую конфигурацию
 			//
-			rcvr_nop_hb_writer_delay ();
+			rcvr_nop_hb_delay ();
 
 			//
 			// Меняем режим синхронизации
