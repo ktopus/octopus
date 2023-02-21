@@ -3960,7 +3960,7 @@ raft_check_leader (va_list _ap)
 		wlock (rcvr_lock (self->m_id));
 
 		//
-		// Шард в невалидном состоянии. Бесполезно пытаться стать кандидатом
+		// Шард в невалидном состоянии. Бесполезно пытаться стать лидером
 		//
 		if ([self->m_executor state] != SHARD_STATE_VALID_D)
 		{
