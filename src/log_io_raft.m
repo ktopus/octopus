@@ -3600,6 +3600,11 @@ raft_submit (Raft* _self, int _state, u16 _tag, u32 _len, const void* _data)
 	struct log_entry* last_le = TAILQ_LAST (&_self->m_log, log_tailq);
 
 	//
+	// @a ssn новой записи всегда следует за @a ssn последней записи в логе
+	//
+	u64 ssn = last_le->ssn + 1;
+
+	//
 	// Для кворума, равного 1, требуется только локальное сохранение записей,
 	// поэтому генерируем самоподтверждаемые записи (это будет работать всегда
 	// для режима синхронизации POR и в случае одного инстанса в шарде для режима
@@ -3615,15 +3620,15 @@ raft_submit (Raft* _self, int _state, u16 _tag, u32 _len, const void* _data)
 	// большинстве фолловеров, тогда нам гарантируется, что она применена к
 	// состоянию шарда на лидере
 	//
-	u64 scn = (raft_quorum (_self) == 1) ? last_le->ssn + 1 : _self->m_commited->ssn;
+	u64 scn = (raft_quorum (_self) == 1) ? ssn : _self->m_commited->ssn;
 
 	//
 	// Создаём новую запись в логе как продолжение предыдущей с заданным набором
 	// состояний
 	//
 	struct log_entry* le = raft_log_entry_alloc (_self, _state, scn, last_le->term,
-												 last_le->ssn + 1, _self->m_term,
-												 _tag, ev_now (), _len, _data);
+												 ssn, _self->m_term, _tag, ev_now (),
+												 _len, _data);
 
 	//
 	// Отправляем запись на сохранение и подтверждение
@@ -3944,6 +3949,16 @@ raft_check_leader (va_list _ap)
 			// признак завершения, то это означает, что явно был запрошен запуск
 			// процедуры перевыборов
 			//
+		}
+
+		//
+		// Шард в невалидном состоянии. Бесполезно что-то пытаться сделать
+		//
+		if ([self->m_executor state] != SHARD_STATE_VALID_D)
+		{
+			say_error ("%s shard:%"PRIu16" is in non valid state:%"PRIi8, __func__,
+					   self->m_id, [self->m_executor state]);
+			continue;
 		}
 
 		//
