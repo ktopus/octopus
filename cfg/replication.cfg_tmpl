@@ -30,7 +30,7 @@ peer = [
 
 		#
 		# Если на инстансе feeder запущен на другом порту, нежели
-		# wal_feeder_bin_addr/wal_feeder_bin_port, то его надо задать
+		# wal_feeder_bind_addr/wal_feeder_bind_port, то его надо задать
 		# здесь
 		#
 		feeder_port = -1
