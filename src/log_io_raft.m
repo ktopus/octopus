@@ -3554,8 +3554,8 @@ raft_log_entry_commit (Raft* _self, struct log_entry* _le)
 	// всегда должны начинать операцию с полностью определённого состояния
 	//
 	_le->flags &= LOG_ENTRY_FLAG_AUTO_APPLY;
-	say_error ("%s: shard:%"PRIu16" can't got enought votes for record, fallback into follower mode",
-			   __func__, _self->m_id);
+	say_error ("%s: shard:%"PRIu16" can't got enought votes for record:%"PRIu64", fallback into follower mode",
+			   __func__, _self->m_id, _le->ssn);
 	raft_as_follower (_self, _self->m_term, RAFT_AS_FOLLOWER_RESTART_ALL);
 	return false;
 }
