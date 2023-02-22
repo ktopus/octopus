@@ -1484,7 +1484,8 @@ rcvr_udp_check ()
 }
 
 /**
- * @brief Отложить генерацию NOP на величину задержки подтверждения
+ * @brief Отложить генерацию HB-NOP так, чтобы сначала была сгенерирован
+ *        подтверждающий NOP
  *
  * Нужно для того, чтобы гарантировать, что NOP не будет сгенерирован
  * сразу же после перевода одного из шардов в режим RAFT, а сначала
@@ -1494,7 +1495,8 @@ rcvr_udp_check ()
 static void
 rcvr_nop_hb_delay ()
 {
-	g_nop_hb_deadline += cfg.nop_submit_delay;
+	while (g_nop_hb_deadline < (ev_now () + cfg.nop_submit_delay))
+		g_nop_hb_deadline += cfg.nop_submit_delay;
 }
 
 /**
