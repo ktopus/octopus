@@ -3128,6 +3128,13 @@ raft_wait_for_quorum (Raft* _self, struct iproto_mbox* _mbox, int _votes,
 				assert (count < _count);
 
 				//
+				// Если задержка меньше или равна нулю, то сразу после достижения
+				// кворума прерываем работу процедуры
+				//
+				if (cfg.all_replies_delay <= 0.0)
+					break;
+
+				//
 				// Здесь мы можем оказаться только если ещё не прошло максимальное
 				// время ожидания всех ответов
 				//
@@ -3142,24 +3149,33 @@ raft_wait_for_quorum (Raft* _self, struct iproto_mbox* _mbox, int _votes,
 			}
 
 			//
-			// Иначе кворум ещё не набран, поэтому вычисляем новое значение
-			// таймаута до истечения времени его ожидания
+			// Иначе кворум ещё не набран, то в зависимости от того задана
+			// задержка ожидания кворума будет выполняться прерывание работы
+			// процедуры по истечении времени или будет выполняться бессрочное
+			// ожидание
 			//
+			else
 			{
-				ev_tstamp new_timeout = deadline - ev_now ();
+				//
+				// Если задана максимальная задержка ожидания кворума
+				//
+				if (cfg.quorum_replies_delay > 0.0)
+				{
+					ev_tstamp new_timeout = deadline - ev_now ();
 
-				//
-				// Если ждать больше нечего, то прерываем цикл ожидания
-				//
-				if (new_timeout <= 0)
-					break;
+					//
+					// Если ждать больше нечего, то прерываем цикл ожидания
+					//
+					if (new_timeout <= 0)
+						break;
 
-				//
-				// Перенастраиваем таймер на новый таймаут
-				//
-				ev_timer_stop  (&timeout);
-				ev_timer_init  (&timeout, (void*)fiber, new_timeout, 0);
-				ev_timer_start (&timeout);
+					//
+					// Перенастраиваем таймер на новый таймаут
+					//
+					ev_timer_stop  (&timeout);
+					ev_timer_init  (&timeout, (void*)fiber, new_timeout, 0);
+					ev_timer_start (&timeout);
+				}
 			}
 
 			//
@@ -3181,6 +3197,11 @@ raft_wait_for_quorum (Raft* _self, struct iproto_mbox* _mbox, int _votes,
 			//
 			assert (!TAILQ_EMPTY (&_mbox->msg_list));
 		}
+
+		//
+		// Завершаем работу таймера
+		//
+		ev_timer_stop (&timeout);
 
 		//
 		// Общее число ответивших инстансов
@@ -3233,11 +3254,6 @@ raft_wait_for_quorum (Raft* _self, struct iproto_mbox* _mbox, int _votes,
 	// Убираем себя из списка нитей, ожидающих ответа на заданном @a _mbox
 	//
 	LIST_REMOVE (&consumer, conslink);
-
-	//
-	// Завершаем работу таймера
-	//
-	ev_timer_stop (&timeout);
 
 	//
 	// Возвращаем общее число собранных положительных ответов на запрос
