@@ -3202,7 +3202,8 @@ raft_wait_for_quorum (Raft* _self, struct iproto_mbox* _mbox, int _votes,
 		}
 
 		//
-		// Завершаем работу таймера ожидания ответов
+		// В любом случае завершаем работу таймера ожидания ответов. Его надо
+		// будет потом настраивать и запускать заново
 		//
 		ev_timer_stop (&timeout);
 
@@ -3236,6 +3237,11 @@ raft_wait_for_quorum (Raft* _self, struct iproto_mbox* _mbox, int _votes,
 		}
 	}
 	while (!TAILQ_EMPTY (&_mbox->msg_list) || (count < _count));
+
+	//
+	// Завершаем работу таймера
+	//
+	ev_timer_stop (&timeout);
 
 	//
 	// Убираем себя из списка нитей, ожидающих асинхронной передачи управления
