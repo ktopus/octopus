@@ -3579,8 +3579,8 @@ raft_log_entry_commit (Raft* _self, struct log_entry* _le)
 	//
 	if ((_le->flags&LOG_ENTRY_FLAG_PERSIST) == 0)
 	{
-		say_error ("%s: record with ssn:%"PRIu64" for shard:%"PRIu16" is not distributed to followers, truncate it",
-				   __func__, _le->ssn, _self->m_id);
+		say_error ("%s: record with ssn:%"PRIu64" for shard:%"PRIu16" is not distributed"
+				   " to followers, truncate it", __func__, _le->ssn, _self->m_id);
 		raft_log_truncate (_self, _le->ssn);
 		return false;
 	}
@@ -4042,7 +4042,7 @@ raft_check_leader (va_list _ap)
 		//
 		if ([self->m_executor state] != SHARD_STATE_VALID_D)
 		{
-			say_error ("%s shard:%"PRIu16" is in non valid state:%"PRIi8, __func__,
+			say_error ("%s shard:%"PRIu16" is not in valid state:%"PRIi8, __func__,
 					   self->m_id, [self->m_executor state]);
 			raft_as_follower (self, self->m_term, RAFT_AS_FOLLOWER_RESTART_ALL);
 			raft_deadline_update (self);
@@ -4661,6 +4661,12 @@ raft_check_request (Raft* _self, struct raft_msg_header* _mhd)
  * Разрешаем присылать данное сообщение любому лидеру, в том числе и работающему
  * в режиме POR для того, чтобы мы могли принудительно менять лидера в этом режиме
  * среди фолловеров.
+ *
+ * Данный запрос должен выполняться в режиме исключительной блокировки шарда
+ * IPROTO_WLOCK, так как в процессе его выполнения будет выполняться запись
+ * данных в журнал и нам нужно гарантировать, что пока она не завершиться
+ * параллельный запрос на голосование не будет выполняться. Иначе может
+ * получиться, что инстанс проголосует одновременно за нескольких кандидатов.
  */
 static void
 raft_vote_cb (struct netmsg_head* _wbuf, struct iproto* _msg)
@@ -4751,27 +4757,29 @@ raft_vote_cb (struct netmsg_head* _wbuf, struct iproto* _msg)
 			if ((last_le->term < msg->last_term) || ((last_le->term == msg->last_term) && (last_le->ssn <= msg->last_ssn)))
 			{
 				//
-				// Если удалось записать голос в журнал
+				// Отмечаем, что потенциальный лидер подтвердил свои полномочия.
+				// Это нужно чтобы в процессе перевыборов не запускались перевыборы
+				// на проголосовавших за кого либо инстансах
 				//
-				// FIXME: надо ли как-то реагировать на сбой записи? Мы здесь в
-				//        любом случае уже являемся фолловером (кандидатом или
-				//        лидером здесь мы быть не можем, так как в таком случае
-				//        мы уже проголосовали за себя)
+				raft_deadline_update (self);
+
+				//
+				// Если голос удалось записать в журнал, то запоминаем его и
+				// сообщаем положительный ответ кандидату
 				//
 				if (raft_wlog_vote (self, self->m_term, msg->header.peer) == 1)
 				{
-					//
-					// Отмечаем, что лидер подтвердил свои полномочия. Это нужно
-					// чтобы в процессе перевыборов не запускать перевыборы на
-					// уже проголосовавших инстансах
-					//
-					raft_deadline_update (self);
-
-					//
-					// Отдаём кандидату свой голос
-					//
 					self->m_voted_for = msg->header.peer;
 					state = 1;
+				}
+				//
+				// Иначе выводим в лог сообщение об ошибке и за кандидата не
+				// голосуем (с учётом того, что state == SHARD_STATE_VALID == 0)
+				//
+				else
+				{
+					say_error ("%s: can't save vote:%s for shard:%"PRIu16,
+							   __func__, cfg_peer_name (self->m_voted_for), self->m_id);
 				}
 			}
 		}
@@ -6442,7 +6450,7 @@ raft_services (struct iproto_service* _s)
 	// На случай реализации горячей смены режима работы octopus с local/remote
 	// hot standby на *NORMAL всегда запускаем данные методы
 	//
-	service_register_iproto (_s, RAFT_REQ_VOTE  , raft_vote_cb  , IPROTO_LOCAL);
+	service_register_iproto (_s, RAFT_REQ_VOTE  , raft_vote_cb  , IPROTO_LOCAL|IPROTO_WLOCK);
 	service_register_iproto (_s, RAFT_REQ_APPEND, raft_append_cb, IPROTO_LOCAL);
 	service_register_iproto (_s, RAFT_REQ_PULL  , raft_pull_cb  , IPROTO_LOCAL);
 }
