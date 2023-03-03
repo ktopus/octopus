@@ -404,6 +404,57 @@ struct log_entry
 	} \
 
 /**
+ * @brief Вывести запись в заданный буфер
+ */
+static void
+raft_print_row (struct tbuf* _out, const struct tnt_module* _m,
+				u32 _sid, u64 _scn, u64 _prev_term, u64 _ssn, u64 _term,
+				u16 _tag, double _tm, u32 _len, const void* _data)
+{
+	assert ((_tag&TAG_TYPE_MASK) == TAG_WLOG);
+
+	//
+	// Промежуточный буфер для формирования записи
+	//
+	struct tbuf brow = TBUF (NULL, 0, fiber->pool);
+
+	//
+	// Сразу распределям всю необходимую память
+	//
+	tbuf_ensure (&brow, sizeof (struct row_v14) + 2*sizeof (u64) + _len);
+
+	//
+	// Заголовок записи
+	//
+	tbuf_append (&brow, NULL, sizeof (struct row_v14));
+	struct row_v14* row = brow.ptr;
+	memset (row, 0, sizeof (*row));
+	row->shard_id = _sid;
+	row->scn      = _scn;
+	row->ssn      = _ssn;
+	row->tag      = _tag;
+	row->tm       = _tm;
+
+	//
+	// Дополнительные параметры записи в журнале
+	//
+	write_u64 (&brow, _prev_term);
+	row->len += sizeof (u64);
+	write_u64 (&brow, _term);
+	row->len += sizeof (u64);
+
+	//
+	// Собственно данные записи
+	//
+	tbuf_append (&brow, _data, _len);
+
+	//
+	// Выводим запись в текстовом виде в буфер
+	//
+	print_row (_out, brow.ptr, &_m);
+}
+
+/**
  * @brief Инициализация общего заголовка сообщения
  */
 static void
@@ -2744,17 +2795,24 @@ raft_log_entry_append (Raft* _self, struct log_entry* _after_le, u8 _flags,
 		if ((_term == replaced_le->term) && !raft_log_entry_equal_to (replaced_le, _scn, _prev_term,
 																	  _ssn, _term, _tag, _len, _data))
 		{
-			char tag_s[32];
-			xlog_tag_to_a (_tag, tag_s);
-			char replaced_tag_s[32];
-			xlog_tag_to_a (replaced_le->tag, replaced_tag_s);
+			const struct tnt_module* m = [_self->m_executor module];
+			assert (m);
 
-			say_error ("%s: local log entry of shard:%"PRIu16" [scn:%"PRIu64", prev term:%"PRIu64", "
-					   "ssn:%"PRIu64", term:%"PRIu64", tm:%f, tag:%s] is not the same as remote "
-					   "log entry [scn:%"PRIu64", prev_term:%"PRIu64", ssn:%"PRIu64", term:%"PRIu64", "
-					   "tm:%f, tag:%s], switch into invalid wlog state", __func__, _self->m_id,
-					   replaced_le->scn, replaced_le->prev_term, replaced_le->ssn, replaced_le->term,
-					   replaced_le->tm, replaced_tag_s, _scn, _prev_term, _ssn, _term, _tm, tag_s);
+			struct tbuf out_local = TBUF (NULL, 0, fiber->pool);
+			raft_print_row (&out_local, m, _self->m_id, replaced_le->scn,
+							replaced_le->prev_term, replaced_le->ssn,
+							replaced_le->term, replaced_le->tag, replaced_le->tm,
+							replaced_le->len, replaced_le->data);
+
+			struct tbuf out_remote = TBUF (NULL, 0, fiber->pool);
+			raft_print_row (&out_remote, m, _self->m_id, _scn, _prev_term, _ssn,
+							_term, _tag, _tm, _len, _data);
+
+			say_error ("%s: shard:%"PRIu16" local log entry [%.*s] is not the same"
+					   " as remote log entry [%.*s], switch into invalid wlog state",
+					   __func__, _self->m_id,
+					   tbuf_len (&out_local), (char*)out_local.ptr,
+					   tbuf_len (&out_remote), (char*)out_remote.ptr);
 
 			return NULL;
 		}
