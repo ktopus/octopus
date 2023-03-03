@@ -439,15 +439,15 @@ raft_print_row (struct tbuf* _out, const struct tnt_module* _m,
 	// Дополнительные параметры записи в журнале
 	//
 	write_u64 (&brow, _prev_term);
-	row->len += sizeof (u64);
+	_row_v14 (&brow)->len += sizeof (u64);
 	write_u64 (&brow, _term);
-	row->len += sizeof (u64);
+	_row_v14 (&brow)->len += sizeof (u64);
 
 	//
 	// Собственно данные записи
 	//
 	tbuf_append (&brow, _data, _len);
-	row->len += _len;
+	_row_v14 (&brow)->len += _len;
 
 	//
 	// Выводим запись в текстовом виде в буфер
