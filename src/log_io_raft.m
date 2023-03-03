@@ -447,6 +447,7 @@ raft_print_row (struct tbuf* _out, const struct tnt_module* _m,
 	// Собственно данные записи
 	//
 	tbuf_append (&brow, _data, _len);
+	row->len += _len;
 
 	//
 	// Выводим запись в текстовом виде в буфер
