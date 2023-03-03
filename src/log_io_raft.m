@@ -2857,7 +2857,7 @@ raft_append (Raft* _self, u8 _peer, u8 _flags, u64 _scn, u64 _prev_term, u64 _ss
 				  "ssn:%"PRIu64, __func__, _self->m_id, _ssn, _prev_term,
 				  _term, _self->m_commited->ssn);
 
-		return SHARD_STATE_RETRY_LATER_D;
+		return 0;
 	}
 
 	//
