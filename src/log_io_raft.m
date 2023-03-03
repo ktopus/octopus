@@ -424,7 +424,7 @@ raft_print_row (struct tbuf* _out, const struct tnt_module* _m,
 	tbuf_ensure (&brow, sizeof (struct row_v14) + 2*sizeof (u64) + _len);
 
 	//
-	// Заголовок записи
+	// Заполняем заголовок записи
 	//
 	tbuf_append (&brow, NULL, sizeof (struct row_v14));
 	struct row_v14* row = _row_v14 (&brow);
@@ -452,7 +452,7 @@ raft_print_row (struct tbuf* _out, const struct tnt_module* _m,
 	//
 	// Выводим запись в текстовом виде в буфер
 	//
-	print_row (_out, brow.ptr, &_m);
+	print_row (_out, _row_v14 (&brow), &_m);
 }
 
 /**
