@@ -427,7 +427,7 @@ raft_print_row (struct tbuf* _out, const struct tnt_module* _m,
 	// Заголовок записи
 	//
 	tbuf_append (&brow, NULL, sizeof (struct row_v14));
-	struct row_v14* row = brow.ptr;
+	struct row_v14* row = _row_v14 (&brow);
 	memset (row, 0, sizeof (*row));
 	row->shard_id = _sid;
 	row->scn      = _scn;
