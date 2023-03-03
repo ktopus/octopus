@@ -4784,8 +4784,8 @@ raft_vote_cb (struct netmsg_head* _wbuf, struct iproto* _msg)
 				//
 				else
 				{
-					say_error ("%s: can't save vote:%s for shard:%"PRIu16,
-							   __func__, cfg_peer_name (self->m_voted_for), self->m_id);
+					say_error ("%s: shard:%"PRIu16" can't save vote:%s to wlog",
+							   __func__, self->m_id, cfg_peer_name (self->m_voted_for));
 				}
 			}
 		}
