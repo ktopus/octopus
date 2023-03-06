@@ -5101,11 +5101,6 @@ init_with_id:(u16)_id
 	m_last_crc_ssn = 0;
 
 	//
-	// Ни одной записи в логе не было
-	//
-	m_last_crc_ssn = 0;
-
-	//
 	// Лог пустой
 	//
 	TAILQ_INIT (&m_log);
