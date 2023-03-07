@@ -6315,7 +6315,7 @@ snapshot:(XLog*)_snap ssn:(u64)_ssn;
 	//
 	if (!xlog_append (m_snap, m_id, scn, ++m_snap_ssn, shard_final|TAG_SNAP, sizeof (NO_DATA), &NO_DATA))
 	{
-		say_error ("%s: shard:%"PRIu16" unable write shard final row", m_id);
+		say_error ("%s: shard:%"PRIu16" unable write shard final row", __func__, m_id);
 		m_snap     = nil;
 		m_snap_ssn = 0;
 		return m_snap_ssn;
