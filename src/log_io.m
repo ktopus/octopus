@@ -1133,8 +1133,6 @@ print_row (struct tbuf* _out, const struct row_v14* _row, const struct tnt_modul
 	if (print_header == 1)
 	{
 		print_row_f (_out, "lsn:", _row->lsn);
-		print_row_f (_out, " scn:", _row->scn);
-		print_row_f (_out, " ssn:", _row->ssn);
 
 		tbuf_append_lit (_out, " shard:");
 		if (_row->shard_id == SHARD_ID_UNDEFINED)
@@ -1142,6 +1140,8 @@ print_row (struct tbuf* _out, const struct row_v14* _row, const struct tnt_modul
 		else
 			tbuf_putu (_out, _row->shard_id);
 
+		print_row_f (_out, " scn:", _row->scn);
+		print_row_f (_out, " ssn:", _row->ssn);
 		print_row_f (_out, " prev_term:", prev_term);
 		print_row_f (_out, " term:", term);
 
