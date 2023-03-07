@@ -1586,7 +1586,7 @@ rcvr_nop_hb_writer (va_list UNP (_ap))
 						// записей
 						//
 						if ([shard submit:nop|TAG_WLOG len:sizeof (NO_DATA) data:&NO_DATA] == 0)
-							say_error ("%s: can't submit nop to shard:%"PRIu16, __func__, i);
+							say_warn ("%s: shard:%"PRIu16" can't submit nop", __func__, i);
 
 						//
 						// Освобождаем блокировку
