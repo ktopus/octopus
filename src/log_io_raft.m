@@ -904,6 +904,21 @@ raft_peer_idx (Raft* _self, u8 _peer)
 }
 
 /**
+ * @brief Должен ли данный шард находится локально на данном инстансе
+ */
+static bool
+raft_is_local (Raft* _self)
+{
+	for (int i = 0; i < _self->m_peers_count; ++i)
+	{
+		if (_self->m_peers[i] == cfg_hostname_id ())
+			return true;
+	}
+
+	return false;
+}
+
+/**
  * @brief Обновить время начала перевыборов при отсутствии сообщений от лидера
  */
 static void
@@ -1643,7 +1658,7 @@ raft_is_valid (Raft* _self)
 	//
 	// Проверяем, что конфигурация соответствует данному инстансу
 	//
-	return [_self is_local];
+	return raft_is_local (_self);
 }
 
 /**
@@ -2501,7 +2516,7 @@ raft_apply (Raft* _self, u8 _flags, u64 _ssn, u16 _tag, u32 _len, const void* _d
 					// Если данный инстанс не присутствует в конфигурации шарда,
 					// то останавливаем шард и удаляем его из журнала и памяти
 					//
-					if (![_self is_local])
+					if (!raft_is_local (_self))
 					{
 						[_self remove];
 						return;
@@ -5221,18 +5236,6 @@ free
 	// Окончательно вычищаем себя из памяти
 	//
 	return [super free];
-}
-
--(bool)
-is_local
-{
-	for (int i = 0; i < m_peers_count; ++i)
-	{
-		if (m_peers[i] == cfg_hostname_id ())
-			return true;
-	}
-
-	return false;
 }
 
 -(const struct row_v14*)
