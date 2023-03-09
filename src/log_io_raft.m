@@ -905,21 +905,6 @@ raft_peer_idx (Raft* _self, u8 _peer)
 }
 
 /**
- * @brief Должен ли данный шард находится локально на данном инстансе
- */
-static bool
-raft_is_local (Raft* _self)
-{
-	for (int i = 0; i < _self->m_peers_count; ++i)
-	{
-		if (_self->m_peers[i] == cfg_hostname_id ())
-			return true;
-	}
-
-	return false;
-}
-
-/**
  * @brief Обновить время начала перевыборов при отсутствии сообщений от лидера
  */
 static void
@@ -1628,6 +1613,21 @@ raft_workers_stop (Raft* _self)
 }
 
 /**
+ * @brief Должен ли данный шард находится локально на данном инстансе
+ */
+static bool
+raft_is_local (Raft* _self)
+{
+	for (int i = 0; i < _self->m_peers_count; ++i)
+	{
+		if (_self->m_peers[i] == cfg_hostname_id ())
+			return true;
+	}
+
+	return false;
+}
+
+/**
  * @brief Проверить текущую конфигурацию шарда на валидность
  */
 static bool
@@ -1636,30 +1636,36 @@ raft_is_valid (Raft* _self)
 	assert (_self);
 
 	//
-	// Проверяем количество идентификаторов инстансов
+	// Проверяем что шард размещён на данном инстансе
 	//
-	if (_self->m_peers_count == 0)
-		return false;
-
-	//
-	// Проверяем валидность самих идентификаторов инстансов и дубликаты
-	//
-	for (int i = 0; i < _self->m_peers_count; ++i)
+	if (raft_is_local (_self))
 	{
-		if (_self->m_peers[i] == 0)
-			return false;
-
-		for (int j = 0; j < i; ++j)
+		//
+		// Проверяем валидность всех идентификаторов инстансов и отсутсвие
+		// дубликатов
+		//
+		for (int i = 0; i < _self->m_peers_count; ++i)
 		{
-			if (_self->m_peers[j] == _self->m_peers[i])
+			if (_self->m_peers[i] == 0)
 				return false;
+
+			for (int j = 0; j < i; ++j)
+			{
+				if (_self->m_peers[j] == _self->m_peers[i])
+					return false;
+			}
 		}
+
+		//
+		// Конфигурация корректна
+		//
+		return true;
 	}
 
 	//
-	// Проверяем, что конфигурация соответствует данному инстансу
+	// Если шард не размещён на данном инстансе, то конфигурация не корректна
 	//
-	return raft_is_local (_self);
+	return false;
 }
 
 /**
