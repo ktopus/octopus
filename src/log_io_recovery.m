@@ -958,7 +958,7 @@ rcvr_shard_create (u16 _sid, u8 _type, const char* _module)
 	assert (!g_shards[_sid].shard);
 
 	u8 peers[1] = {cfg_hostname_id ()};
-	struct shard_op* sop = sop_alloc (_type, SHARD_MODE_POR, 0, 0, 0, 0, 0, _module, 1, peers, fiber->pool);
+	struct shard_op* sop = sop_alloc (_type, SHARD_MODE_POR, 0, 0, 1, 0, 0, _module, 1, peers, fiber->pool);
 
 	return rcvr_shard_create_wlog (_sid, sop);
 }
@@ -1205,7 +1205,7 @@ rcvr_udp_notify_cb (void* _buf, ssize_t _len, void* UNP(_revents))
 	//
 	if ((_len < sizeof (*req)) || ((sizeof (*req) + req->data_len) != _len))
 	{
-		say_warn ("skip UDP message with wrong size");
+		say_warn ("%s: skip UDP message with wrong size", __func__);
 		return;
 	}
 
@@ -1214,7 +1214,7 @@ rcvr_udp_notify_cb (void* _buf, ssize_t _len, void* UNP(_revents))
 	//
 	if (req->msg_code != MSG_PING)
 	{
-		say_warn ("skip UDP message with wrong msg_code:%"PRIu16, req->msg_code);
+		say_warn ("%s: skip UDP message with wrong msg_code:%"PRIu16, __func__, req->msg_code);
 		return;
 	}
 
@@ -1222,6 +1222,16 @@ rcvr_udp_notify_cb (void* _buf, ssize_t _len, void* UNP(_revents))
 	// Запись в таблице шардов, к которой относится сообщение
 	//
 	struct Route* route = &g_shards[req->shard_id];
+
+	//
+	// Если локальный шард находится в невалидном состоянии, то пинги не
+	// обрабатываем
+	//
+	if (route->shard && (![route->shard executor] || ([[route->shard executor] state] != SHARD_STATE_VALID_D)))
+	{
+		say_warn ("%s: skip UDP message due non valid local shard state", __func__);
+		return;
+	}
 
 	//
 	// Разбираем и обрабатываем присланные данные
@@ -1268,7 +1278,8 @@ rcvr_udp_notify_cb (void* _buf, ssize_t _len, void* UNP(_revents))
 		// игнорируем
 		//
 		if (route->shard && (term == [route->shard term]) && ([route->shard role] != SHARD_ROLE_FOLLOWER))
-			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "I am leader or candidate and got PING from leader with the same term:%"PRIu64, term);
+			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "I am leader or candidate and got PING from leader "
+													   "with the same term:%"PRIu64, term);
 
 		//
 		// Контрольная сумма конфигурации

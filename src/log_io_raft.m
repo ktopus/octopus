@@ -2437,6 +2437,7 @@ raft_apply (Raft* _self, u8 _flags, u64 _ssn, u16 _tag, u32 _len, const void* _d
 				// Загружаем конфигурацию в шард
 				//
 				_self->m_mode        = sop->mode;
+				_self->m_sop_term    = sop->term;
 				_self->m_peers_count = sop_peers_count (sop);
 				if (_self->m_peers_count > MAX_SHARD_PEERS)
 				{
@@ -2539,10 +2540,26 @@ raft_apply (Raft* _self, u8 _flags, u64 _ssn, u16 _tag, u32 _len, const void* _d
 					}
 
 					//
-					// Если мы находимся в нормальном режиме и мы являемся лидером
-					// конфигурации, то запускаемся как лидер шарда
+					// Данный инстанс является лидером шарда, если:
+					//     1) работает в нормальном режиме;
+					//     2) выборный срок создания конфигурации равен текущему
+					//        выборному сроку инстанса (конфигурация не устарела)
+					//     3) данный инстанс либо ни за кого не голосовал (может
+					//        быть при загрузке инстанса из локальных данных при
+					//        старте) либо проголосовал сам за себя (в процессе
+					//        выборов)
+					//     4) данный инстанс является лидером конфигурации
 					//
-					if ((rcvr_mode () == RCVR_MODE_NORMAL) && (_self->m_peers[0] == cfg_hostname_id ()))
+					bool is_a_leader = (rcvr_mode () == RCVR_MODE_NORMAL) &&
+									   (_self->m_sop_term == _self->m_term) &&
+									   ((_self->m_voted_for == 0) || (_self->m_voted_for == cfg_hostname_id ())) &&
+									   (_self->m_peers[0] == cfg_hostname_id ());
+
+					//
+					// Запускаем инстанс либо в роли лидера либо в роли фолловера
+					// в текущем выборном цикле
+					//
+					if (is_a_leader)
 						raft_as_leader (_self, _self->m_term);
 					//
 					// Во всех остальных случаях запускаемся как обычный фолловер
@@ -5019,6 +5036,11 @@ raft_init_with_sop (Raft* _self, const struct shard_op* _sop)
 	_self->m_mode = _sop->mode;
 
 	//
+	// Выборный цикл, в котором создана применённая к шарду конфигурация
+	//
+	_self->m_sop_term = _sop->term;
+
+	//
 	// Список инстансов
 	//
 	_self->m_peers_count = sop_peers_count (_sop);
@@ -5043,8 +5065,7 @@ raft_init_with_sop (Raft* _self, const struct shard_op* _sop)
 
 	//
 	// Текущий выборный цикл шарда совпадает с выборным циклом, в котором была
-	// создана закоммиченная запись в момент создания снапшота, так как именно
-	// ей соответствует состояние шарда
+	// создана его конфигурация
 	//
 	_self->m_term = _sop->term;
 
@@ -5111,6 +5132,11 @@ init_with_id:(u16)_id
 	// Режим работы
 	//
 	m_mode = SHARD_MODE_POR;
+
+	//
+	// К шарду ещё не применена ни одна конфигурация
+	//
+	m_sop_term = 0;
 
 	//
 	// Конфигурации инстансов пуста
