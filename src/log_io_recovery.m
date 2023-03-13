@@ -958,7 +958,8 @@ rcvr_shard_create (u16 _sid, u8 _type, const char* _module)
 	assert (!g_shards[_sid].shard);
 
 	u8 peers[1] = {cfg_hostname_id ()};
-	struct shard_op* sop = sop_alloc (_type, SHARD_MODE_POR, 0, 0, 1, 0, 0, _module, 1, peers, fiber->pool);
+	struct shard_op* sop = sop_alloc (_type, SHARD_MODE_POR, 0, 0, 1, 1, 0, 0,
+									  _module, 1, peers, fiber->pool);
 
 	return rcvr_shard_create_wlog (_sid, sop);
 }
@@ -1832,8 +1833,9 @@ rcvr_shard_create_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	//
 	// Создаём конфигурацию шарда
 	//
-	struct shard_op* sop = sop_alloc (stype, SHARD_MODE_POR, 0, 0, 1, 0, 0, module (module_name)->name,
-									  peers_count, peers, fiber->pool);
+	struct shard_op* sop = sop_alloc (stype, SHARD_MODE_POR, 0, 0, 1, 1, 0, 0,
+									  module (module_name)->name, peers_count,
+									  peers, fiber->pool);
 
 	//
 	// Запускаем собственно создание шарда с записью в журнал
@@ -2022,8 +2024,9 @@ rcvr_shard_alter_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 			// На её основе создаём новую конфигурацию с пустым списком
 			// инстансов
 			//
-			sop = sop_alloc (sop->type, sop->mode, sop->prev_term, sop->scn, sop->term, sop->run_crc,
-							 0, sop_module (sop), 0, NULL, fiber->pool);
+			sop = sop_alloc (sop->type, sop->mode, sop->prev_term, sop->scn,
+							 sop->term, sop->sterm, sop->run_crc, 0,
+							 sop_module (sop), 0, NULL, fiber->pool);
 			break;
 		}
 
@@ -2120,8 +2123,9 @@ rcvr_shard_alter_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 			//
 			// Создаём новую конфигурацию с новым списком инстансов
 			//
-			sop = sop_alloc (sop->type, sop->mode, sop->prev_term, sop->scn, sop->term, sop->run_crc,
-							 0, sop_module (sop), peers_count, peers, fiber->pool);
+			sop = sop_alloc (sop->type, sop->mode, sop->prev_term, sop->scn,
+							 sop->term, sop->sterm, sop->run_crc, 0,
+							 sop_module (sop), peers_count, peers, fiber->pool);
 			break;
 		}
 
@@ -2175,8 +2179,10 @@ rcvr_shard_alter_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 			// Создаём новую конфигурацию с новым списком инстансов (отрезая
 			// последний из имеющихся)
 			//
-			sop = sop_alloc (sop->type, sop->mode, sop->prev_term, sop->scn, sop->term, sop->run_crc,
-							 0, sop_module (sop), peers_count, sop_peers (sop), fiber->pool);
+			sop = sop_alloc (sop->type, sop->mode, sop->prev_term, sop->scn,
+							 sop->term, sop->sterm, sop->run_crc, 0,
+							 sop_module (sop), peers_count, sop_peers (sop),
+							 fiber->pool);
 			break;
 		}
 

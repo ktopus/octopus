@@ -133,9 +133,16 @@ struct shard_op
 	u64 scn;
 
 	/**
-	 * @brief Выборный цикл, в котором находится данный шард
+	 * @brief Выборный цикл, в котором была создана запись, которая последней
+	 *        была применена к состоянию шарда
 	 */
 	u64 term;
+
+	/**
+	 * @brief Выборный цикл, в котором находился шард в момент создания данной
+	 *        конфигурации
+	 */
+	u64 sterm;
 
 	/**
 	 * @brief Накопленная контрольная сумма шарда, соответствующая записи с
@@ -936,9 +943,9 @@ size_t sop_size (const void *_sop);
  *                       случае список имён заполняется в виде идентификаторов
  *                       имён для заданной конфигурации
  */
-struct shard_op* sop_alloc (u8 _type, u8 _mode, u64 _prev_term, u64 _scn, u64 _term, u32 _run_crc,
-							u32 _peers_crc, const char *_module, u8 _peers_count, const u8* _peers,
-							struct palloc_pool* _pool);
+struct shard_op* sop_alloc (u8 _type, u8 _mode, u64 _prev_term, u64 _scn, u64 _term, u64 _sterm,
+							u32 _run_crc, u32 _peers_crc, const char *_module, u8 _peers_count,
+							const u8* _peers, struct palloc_pool* _pool);
 
 /**
  * @brief Создать копию с возможной заменой списка имён на список идентификаторов

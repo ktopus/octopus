@@ -2437,7 +2437,7 @@ raft_apply (Raft* _self, u8 _flags, u64 _ssn, u16 _tag, u32 _len, const void* _d
 				// Загружаем конфигурацию в шард
 				//
 				_self->m_mode        = sop->mode;
-				_self->m_sop_term    = sop->term;
+				_self->m_sterm       = sop->sterm;
 				_self->m_peers_count = sop_peers_count (sop);
 				if (_self->m_peers_count > MAX_SHARD_PEERS)
 				{
@@ -2551,7 +2551,7 @@ raft_apply (Raft* _self, u8 _flags, u64 _ssn, u16 _tag, u32 _len, const void* _d
 					//     4) данный инстанс является лидером конфигурации
 					//
 					bool is_a_leader = (rcvr_mode () == RCVR_MODE_NORMAL) &&
-									   (_self->m_sop_term == _self->m_term) &&
+									   (_self->m_sterm == _self->m_term) &&
 									   ((_self->m_voted_for == 0) || (_self->m_voted_for == cfg_hostname_id ())) &&
 									   (_self->m_peers[0] == cfg_hostname_id ());
 
@@ -5038,7 +5038,7 @@ raft_init_with_sop (Raft* _self, const struct shard_op* _sop)
 	//
 	// Выборный цикл, в котором создана применённая к шарду конфигурация
 	//
-	_self->m_sop_term = _sop->term;
+	_self->m_sterm = _sop->sterm;
 
 	//
 	// Список инстансов
@@ -5060,14 +5060,18 @@ raft_init_with_sop (Raft* _self, const struct shard_op* _sop)
 	{
 		struct tbuf peers = TBUF (sop_peers (_sop), sop_peers_size (_sop), NULL);
 		for (int i = 0; i < _self->m_peers_count; ++i)
-			_self->m_peers[i] = (_sop->peers_crc == 0) ? cfg_peer_id (read_cstring_u8 (&peers)) : read_u8 (&peers);
+		{
+			_self->m_peers[i] = (_sop->peers_crc == 0) ? cfg_peer_id (read_cstring_u8 (&peers)) :
+														 read_u8 (&peers);
+		}
 	}
 
 	//
-	// Текущий выборный цикл шарда совпадает с выборным циклом, в котором была
-	// создана его конфигурация
+	// Текущий выборный цикл шарда совпадает с максимальным выборным циклом из
+	// того, в котором была создана его конфигурация или последняя закоммиченная
+	// запись шарда
 	//
-	_self->m_term = _sop->term;
+	_self->m_term = MAX (_sop->sterm, _sop->term);
 
 	//
 	// Накопленная контрольная сумма шарда
@@ -5136,7 +5140,7 @@ init_with_id:(u16)_id
 	//
 	// К шарду ещё не применена ни одна конфигурация
 	//
-	m_sop_term = 0;
+	m_sterm = 0;
 
 	//
 	// Конфигурации инстансов пуста
@@ -5925,8 +5929,8 @@ sop:(u32)_peers_crc
 	assert (m_commited && m_executor && !TAILQ_EMPTY (&m_log));
 
 	return sop_alloc ([self type], m_mode, m_commited->prev_term, m_commited->ssn,
-					  m_commited->term, m_run_crc, _peers_crc, [m_executor module]->name,
-					  m_peers_count, m_peers, fiber->pool);
+					  m_commited->term, m_term, m_run_crc, _peers_crc,
+					  [m_executor module]->name, m_peers_count, m_peers, fiber->pool);
 }
 
 -(int)

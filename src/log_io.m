@@ -483,9 +483,9 @@ sop_size (const void* _sop)
 }
 
 struct shard_op*
-sop_alloc (u8 _type, u8 _mode, u64 _prev_term, u64 _scn, u64 _term, u32 _run_crc,
-		   u32 _peers_crc, const char* _module, u8 _peers_count, const u8* _peers,
-		   struct palloc_pool* _pool)
+sop_alloc (u8 _type, u8 _mode, u64 _prev_term, u64 _scn, u64 _term, u64 _sterm,
+		   u32 _run_crc, u32 _peers_crc, const char* _module, u8 _peers_count,
+		   const u8* _peers, struct palloc_pool* _pool)
 {
 	assert ((_peers_crc == 0) || (_peers_crc == cfg_peers_crc ()));
 	assert ((strlen (_module) > 0) && (strlen (_module) < 0xFF));
@@ -545,6 +545,7 @@ sop_alloc (u8 _type, u8 _mode, u64 _prev_term, u64 _scn, u64 _term, u32 _run_crc
 	sop->prev_term = _prev_term;
 	sop->scn       = _scn;
 	sop->term      = _term;
+	sop->sterm     = _sterm;
 	sop->run_crc   = _run_crc;
 	sop->peers_crc = _peers_crc;
 	sop->data_len  = data_len;
@@ -640,11 +641,12 @@ sop_dup (const struct shard_op* _sop, u32 _peers_crc, struct palloc_pool* _pool)
 	// в список имён
 	//
 	if ((_sop->peers_crc != 0) && (_peers_crc == 0))
-		return sop_alloc (_sop->type, _sop->mode, _sop->prev_term, _sop->scn, _sop->term, _sop->run_crc, _peers_crc,
-							/*имя модуля*/sop_module (_sop),
-							/*длина списка инстансов*/sop_peers_count (_sop),
-							/*список идентификаторов инстансов*/sop_peers (_sop),
-							_pool);
+		return sop_alloc (_sop->type, _sop->mode, _sop->prev_term, _sop->scn,
+						  _sop->term, _sop->sterm, _sop->run_crc, _peers_crc,
+						  /*имя модуля*/sop_module (_sop),
+						  /*длина списка инстансов*/sop_peers_count (_sop),
+						  /*список идентификаторов инстансов*/sop_peers (_sop),
+						  _pool);
 
 	//
 	// Самый сложный случай преобразования из списка имён в список
@@ -672,11 +674,12 @@ sop_dup (const struct shard_op* _sop, u32 _peers_crc, struct palloc_pool* _pool)
 		}
 	}
 
-	return sop_alloc (_sop->type, _sop->mode, _sop->prev_term, _sop->scn, _sop->term, _sop->run_crc, _peers_crc,
-						/*имя модуля*/sop_module (_sop),
-						/*длина списка инстансов*/sop_peers_count (_sop),
-						/*новый список идентификаторов инстансов*/peers,
-						_pool);
+	return sop_alloc (_sop->type, _sop->mode, _sop->prev_term, _sop->scn,
+					  _sop->term, _sop->sterm, _sop->run_crc, _peers_crc,
+					  /*имя модуля*/sop_module (_sop),
+					  /*длина списка инстансов*/sop_peers_count (_sop),
+					  /*новый список идентификаторов инстансов*/peers,
+					  _pool);
 }
 
 struct shard_op*
@@ -727,6 +730,8 @@ sop_validate (u32 _len, const void* _data)
 			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "term(%"PRIu64") less than prev_term(%"PRIu64")", sop->term, sop->prev_term);
 		if (sop->term == 0)
 			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "term(%"PRIu64") is undefined", sop->term);
+		if (sop->sterm < sop->term)
+			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "sterm(%"PRIu64") less than term(%"PRIu64")", sop->sterm, sop->term);
 
 		//
 		// Проверяем валидность контрольных сумм конфигураций инстансов
@@ -1233,6 +1238,7 @@ print_row (struct tbuf* _out, const struct row_v14* _row, const struct tnt_modul
 				print_row_f (_out, " scn:", sop->scn);
 				print_row_f (_out, " prev_term:", sop->prev_term);
 				print_row_f (_out, " term:", sop->term);
+				print_row_f (_out, " sterm:", sop->sterm);
 				tbuf_printf (_out, " run_crc:0x%08"PRIx32, sop->run_crc);
 
 				assert (sop->peers_crc == 0);
