@@ -2541,7 +2541,7 @@ raft_apply (Raft* _self, u8 _flags, u64 _ssn, u16 _tag, u32 _len, const void* _d
 
 					//
 					// Данный инстанс является лидером шарда, если:
-					//     1) работает в нормальном режиме;
+					//     1) инстанс работает в нормальном режиме;
 					//     2) выборный срок создания конфигурации равен текущему
 					//        выборному сроку инстанса (конфигурация не устарела)
 					//     3) данный инстанс либо ни за кого не голосовал (может
@@ -2561,9 +2561,6 @@ raft_apply (Raft* _self, u8 _flags, u64 _ssn, u16 _tag, u32 _len, const void* _d
 					//
 					if (is_a_leader)
 						raft_as_leader (_self, _self->m_term);
-					//
-					// Во всех остальных случаях запускаемся как обычный фолловер
-					//
 					else
 						raft_as_follower (_self, _self->m_term, RAFT_AS_FOLLOWER_RESTART_ALL);
 					break;
