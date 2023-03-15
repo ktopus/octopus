@@ -6387,6 +6387,7 @@ info:(struct tbuf*)_out pfx:(const char*)_pfx dlm:(const char*)_dlm sfx:(const c
 	tbuf_printf (_out, "%smodule%s%s%s", _pfx, _dlm, m_executor ? [m_executor module]->name : "undefined", _sfx);
 	tbuf_printf (_out, "%smode%s%s%s", _pfx, _dlm, shard_mode_a (m_mode), _sfx);
 	tbuf_printf (_out, "%srole%s%s%s", _pfx, _dlm, shard_role_a (m_role), _sfx);
+	tbuf_printf (_out, "%ssterm%s%"PRIu64"%s", _pfx, _dlm, m_sterm, _sfx);
 	tbuf_printf (_out, "%sterm%s%"PRIu64"%s", _pfx, _dlm, m_term, _sfx);
 	tbuf_printf (_out, "%savailability%s%s%s", _pfx, _dlm, shard_availability_a ([self availability]), _sfx);
 	tbuf_printf (_out, "%scommit_ssn%s%"PRIu64"%s", _pfx, _dlm, commit_ssn, _sfx);
