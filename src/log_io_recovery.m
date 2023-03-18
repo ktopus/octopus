@@ -1706,7 +1706,7 @@ rcvr_nop_hb_writer (va_list UNP (_ap))
 /**
  * @brief Изменить режим синхронизации шарда (POR->RAFT или RAFT->POR)
  */
-#define SHARD_CMD_CHANGE_SHARD_MODE 6
+#define SHARD_CMD_CHANGE_MODE 6
 /**
  * @brief Принудительно назначить фолловер, на котором выполнена команда, в
  *        качестве лидера шарда
@@ -2033,7 +2033,7 @@ rcvr_shard_alter_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 		//
 		// Изменение режима синхронизации шарда
 		//
-		case SHARD_CMD_CHANGE_SHARD_MODE:
+		case SHARD_CMD_CHANGE_MODE:
 		{
 			//
 			// Новый режим синхронизации шарда
@@ -2322,6 +2322,8 @@ rcvr_shard_alter_force_cb (struct netmsg_head* _wbuf, struct iproto* _req)
  * Сервер выбирает тот или иной вариант ответа для минимизации его размера.
  * Следует учитывать, что в качестве результата может быть возвращён 0 с пустым
  * списком, что означает, что на данном инстансе ни один лидер не известен.
+ *
+ * Для данного запроса не существенно, к какому шарду выполняется запрос.
  */
 static void
 rcvr_route_cb (struct netmsg_head* _wbuf, struct iproto* _req)
