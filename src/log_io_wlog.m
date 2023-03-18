@@ -1430,7 +1430,7 @@ wlog_pipe_recv (ev_io* _ev, int UNP(_revents))
 				// Переводим объект сохранения записей в журнале в ту же эпоху,
 				// что и процесс сохранения записей
 				//
-				wlog->m_epoch = epoch;
+				wlog->m_epoch = reply->epoch;
 			}
 		}
 
