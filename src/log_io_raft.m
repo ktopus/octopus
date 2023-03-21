@@ -458,7 +458,7 @@ raft_print_row (struct tbuf* _out, const struct tnt_module* _m,
 	//
 	// Выводим запись в текстовом виде в буфер
 	//
-	print_row (_out, _row_v14 (&brow), &_m, NULL);
+	print_row (_out, _row_v14 (&brow), NULL, _m);
 }
 
 /**
@@ -5831,7 +5831,7 @@ recover_row:(const struct row_v14*)_row source:(int)_source
 		assert (m);
 
 		struct tbuf out = TBUF (NULL, 0, fiber->pool);
-		print_row (&out, _row, &m, NULL);
+		print_row (&out, _row, NULL, m);
 		say_error ("%s: shard:%"PRIu16" failed row: %.*s", __func__, m_id,
 				   tbuf_len (&out), (char*)out.ptr);
 
