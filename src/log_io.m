@@ -1071,7 +1071,9 @@ print_row_f (struct tbuf* _out, const char* _name, u64 _value)
 }
 
 void
-print_row (struct tbuf* _out, const struct row_v14* _row, const struct tnt_module** _module)
+print_row (struct tbuf* _out, const struct row_v14* _row,
+		   const struct tnt_module** _module,
+		   const struct tnt_module* _default_module)
 {
 	//
 	// Нужна ли печать заголовка
@@ -1279,6 +1281,8 @@ print_row (struct tbuf* _out, const struct row_v14* _row, const struct tnt_modul
 			tbuf_append_lit (_out, "[");
 			if (_module && *_module && (*_module)->print_row)
 				(*_module)->print_row (_out, read_u16 (&row_data), &row_data);
+			else if (_default_module && _default_module->print_row)
+				_default_module->print_row (_out, read_u16 (&row_data), &row_data);
 			else
 				hexdump (_out, _row->tag, &row_data);
 			tbuf_append_lit (_out, "]");
@@ -1312,12 +1316,14 @@ print_row (struct tbuf* _out, const struct row_v14* _row, const struct tnt_modul
 			break;
 
 		//
-		// Тэги snap_data|TAG_SNAP, wlog_data, tlv и tag >= user_tag обрабатываются здесь,
-		// так как только модуль знает, что там находится
+		// Тэги snap_data|TAG_SNAP, wlog_data, tlv и tag >= user_tag обрабатываются
+		// здесь, так как только модуль знает, что там находится
 		//
 		default:
 			if (_module && *_module && (*_module)->print_row)
 				(*_module)->print_row (_out, _row->tag, &row_data);
+			else if (_default_module && _default_module->print_row)
+				_default_module->print_row (_out, _row->tag, &row_data);
 			else
 				hexdump (_out, _row->tag, &row_data);
 			break;
@@ -1334,7 +1340,7 @@ print_row (struct tbuf* _out, const struct row_v14* _row, const struct tnt_modul
 }
 
 int
-read_log (const char* _filename)
+read_log (const char* _filename, u16 _shard, const struct tnt_module* _default_module)
 {
 	//
 	// Заголовок файла
@@ -1362,7 +1368,7 @@ read_log (const char* _filename)
 	fprintf (stdout, "HEADER BEGIN (lsn:%"PRIu64")\n", xlog_lsn (log));
 	for (u16 i = 0; i < MAX_SHARDS; ++i)
 	{
-		if (scns[i] > 0)
+		if ((scns[i] > 0) && ((_shard == SHARD_ID_UNDEFINED) || (i == _shard)))
 			fprintf (stdout, "shard:%"PRIu16" scn:%"PRIu64"\n", i, scns[i]);
 	}
 	fprintf (stdout, "HEADER END\n\n");
@@ -1383,25 +1389,31 @@ read_log (const char* _filename)
 		while ((row = xlog_fetch_row (log)))
 		{
 			//
-			// Печатаем строку в заданный буфер
+			// Фильтруем записи по шарду, если задано
 			//
-			struct tbuf out = TBUF (NULL, 0, fiber->pool);
-			print_row (&out, row, &modules[row->shard_id]);
-
-			//
-			// Если есть что выводить
-			//
-			if (tbuf_len (&out) > 0)
+			if ((_shard == SHARD_ID_UNDEFINED) || (row->shard_id == _shard))
 			{
 				//
-				// Закрываем прерыдущую строку переводом строки
+				// Печатаем строку в заданный буфер
 				//
-				write_i8 (&out, '\n');
+				struct tbuf out = TBUF (NULL, 0, fiber->pool);
+				print_row (&out, row, &modules[row->shard_id], _default_module);
 
 				//
-				// Пишем строку на стандартный вывод
+				// Если есть что выводить
 				//
-				fwrite (out.ptr, 1, tbuf_len (&out), stdout);
+				if (tbuf_len (&out) > 0)
+				{
+					//
+					// Закрываем прерыдущую строку переводом строки
+					//
+					write_i8 (&out, '\n');
+
+					//
+					// Пишем строку на стандартный вывод
+					//
+					fwrite (out.ptr, 1, tbuf_len (&out), stdout);
+				}
 			}
 
 			//
@@ -1516,7 +1528,7 @@ recover_row:(const struct row_v14*)_row source:(int)_source
 	// Выводим запись в стандартный вывод
 	//
 	struct tbuf buf = TBUF (NULL, 0, fiber->pool);
-	print_row (&buf, _row, &m_modules[_row->shard_id]);
+	print_row (&buf, _row, &m_modules[_row->shard_id], NULL);
 	puts (buf.ptr);
 
 	return _row;
@@ -1524,9 +1536,9 @@ recover_row:(const struct row_v14*)_row source:(int)_source
 @end
 
 int
-read_log_to_lsn (u64 _lsn)
+read_log_to_lsn (u64 _lsn, u16 _shard)
 {
-	XLogReaderLocal* reader  = [[XLogReaderLocal alloc] init_snap_with_lsn:_lsn shard:SHARD_ID_UNDEFINED];
+	XLogReaderLocal* reader  = [[XLogReaderLocal alloc] init_snap_with_lsn:_lsn shard:_shard];
 	WLogPrint*       printer = [[WLogPrint alloc] init_with_lsn:_lsn reader:reader];
 
 	[reader load:printer timeout:0];

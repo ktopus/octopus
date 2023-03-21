@@ -622,7 +622,14 @@ octopus(int argc, char **argv)
 				       "=FILE", "path to configuration file (default: " DEFAULT_CFG_FILENAME ")"),
 #if CFG_snap_dir
 			   gopt_option('C', GOPT_ARG, gopt_shorts(0), gopt_longs("cat"),
-					   "=FILE|LSN", "cat xlog/wlog to stdout in readable format and exit"),
+					   "=FILE|LSN", "cat snap/wlog to stdout from givent FILE or "
+									"to givent LSN in readable format and exit"),
+			   gopt_option('S', GOPT_ARG, gopt_shorts(0), gopt_longs("shard"),
+					   "=SHARD", "when cat snap/wlog to stdout filter out all records "
+								 "except givent shard"),
+			   gopt_option('M', GOPT_ARG, gopt_shorts(0), gopt_longs("module"),
+					   "=MODULE", "when cat wlog FILE to stdout use given module as "
+								  "default module to decode records"),
 			   gopt_option('i', 0, gopt_shorts('i'),
 					   gopt_longs("init-storage"),
 					   NULL, "initialize storage (an empty snapshot file) and exit"),
@@ -677,6 +684,16 @@ octopus(int argc, char **argv)
 		config_loaded = true;
 #endif
 		//
+		// Декодируем шард
+		//
+		u16 shard = SHARD_ID_UNDEFINED;
+		{
+			const char* ashard = NULL;
+			if (gopt_arg (opt, 'S', &ashard))
+				shard = strtoul (ashard, NULL, 10);
+		}
+
+		//
 		// Если имя представляет собой имя файла
 		//
 		if ((strchr (cat_filename, '.') != 0) || (strchr (cat_filename, '/') != 0))
@@ -688,10 +705,20 @@ octopus(int argc, char **argv)
 			}
 
 			//
+			// Декодируем имя модуля
+			//
+			const struct tnt_module* default_module = NULL;
+			{
+				const char* module_name = NULL;
+				if (gopt_arg (opt, 'M', &module_name))
+					default_module = module (module_name);
+			}
+
+			//
 			// Здесь можно не грузить конфигурацию, так как подсистема
 			// модулей работает и без неё
 			//
-			return read_log (cat_filename);
+			return read_log (cat_filename, shard, default_module);
 		}
 		//
 		// Иначе считаем, что задан @a scn нулевого шарда
@@ -729,7 +756,7 @@ octopus(int argc, char **argv)
 			//
 			// Запускаем вывод записей журнала
 			//
-			return read_log_to_lsn (lsn);
+			return read_log_to_lsn (lsn, shard);
 		}
 
 		panic("no --cat action defined");
