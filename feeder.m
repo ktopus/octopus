@@ -705,7 +705,7 @@ feeder_accept (int _fd, void* UNP(_data), struct tcp_server_state* UNP(_state))
 static void
 feeder_init (void)
 {
-	const struct sockaddr_in* wal_feeder = feeder_bind_addr ();
+	const struct sockaddr_in* wal_feeder = feeder_bind_addr (&cfg, NULL);
 	if (!wal_feeder)
 	{
 		say_info ("WLOG feeder is disabled");
@@ -740,10 +740,10 @@ feeder_check_config (struct octopus_cfg* _cfg)
 	return 0;
 }
 
-static const char* g_feeder_depend_on[] = {"spawner", NULL};
+static const char* g_feeder_depend_on[] = {"spawner", "onlineconf", NULL};
 static struct tnt_module g_feeder_module =
 {
-	.name         = "Feeder",
+	.name         = "feeder",
 	.version      = feeder_version_string,
 	.depend_on    = g_feeder_depend_on,
 	.init         = feeder_init,
