@@ -430,6 +430,16 @@ tnt_uptime(void)
 static void
 save_snapshot (void* _ev __attribute__((unused)), int _events __attribute__((unused)))
 {
+	//
+	// Принудительно разрываем журнал. Делаем это путём запуска процедуры
+	// в отдельной нити, так как данная нить отправляет запрос в другой
+	// процесс и ждёт от него ответа
+	//
+	fiber_create ("save_snapshot/rcvr_wlog_cut", (void*)rcvr_wlog_cut);
+
+	//
+	// Запрашиваем сброс снапшота
+	//
 	if (!rcvr_snapshot_request ())
 		say_warn ("%s: can't requrest snapshot, check shards state and request it again ...", __func__);
 }

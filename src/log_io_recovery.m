@@ -227,7 +227,7 @@ rcvr_route_info (struct tbuf* _out, const struct Route* _route, const char* _pfx
 	else if (_route->shard)
 		tbuf_append_lit (_out, shard_state_a ([[_route->shard executor] state]));
 	else
-		tbuf_append_lit (_out, "NO LOCAL SHARD");
+		tbuf_append_lit (_out, "NOT LOCAL SHARD");
 	tbuf_append_lit (_out, _sfx);
 
 	if (_route->proxy && !_route->shard)
@@ -235,7 +235,7 @@ rcvr_route_info (struct tbuf* _out, const struct Route* _route, const char* _pfx
 		tbuf_printf (_out, "%sproxy%sALL%s", _pfx, _dlm, _sfx);
 		tbuf_printf (_out, "%sproxy_to%s'%s'%s", _pfx, _dlm, net_sin_name (&_route->proxy->ts.daddr), _sfx);
 	}
-	else if (_route->proxy)
+	else if (_route->proxy && _route->shard)
 	{
 		tbuf_printf (_out, "%sproxy%sUPDATE%s", _pfx, _dlm, _sfx);
 		tbuf_printf (_out, "%sproxy_to%s'%s'%s", _pfx, _dlm, net_sin_name (&_route->proxy->ts.daddr), _sfx);
@@ -433,16 +433,6 @@ rcvr_snapshot_write (u64 _lsn)
 	return 0;
 }
 
-/**
- * @brief Начать новый файл журнала
- *
- * Не смотря на то, что wlog_cut|TAG_SYS является командой, теоретически возможна
- * ситуация, когда журнал даст на неё отказ - когда перед данной командой будут
- * записи, сохраняемые на диске и по ним придёт отказ в сохранении. В этом случае
- * команда так же попадёт под откат.
- *
- * @see _wlog_run в log_io_wlog.m
- */
 bool
 rcvr_wlog_cut ()
 {
@@ -713,16 +703,10 @@ rcvr_pending_snapshot_run ()
 bool
 rcvr_snapshot_request ()
 {
-	//
-	// Задержка срабатывания снапшота в секундах
-	//
-	static ev_tstamp delay = 0.0;
-	if (delay == 0.0)
-		delay = getenv ("OCTOPUS_TEST") ? 0.1 : 2*cfg.nop_hb_delay;
-
 	ev_timer_stop (&g_snapshot_timer);
-	ev_timer_set (&g_snapshot_timer, delay, 0.0);
+	ev_timer_set (&g_snapshot_timer, 2*cfg.nop_hb_delay, 0.0);
 	ev_timer_start (&g_snapshot_timer);
+
 	return true;
 }
 
@@ -940,8 +924,9 @@ rcvr_shard_create_wlog (u16 _sid, struct shard_op* _sop)
 	//
 	if ([shard recover_row:(struct row_v14*)buf source:SHARD_ROW_REMOTE] == 0)
 	{
+		u16 sid = [shard id];
 		[shard release];
-		iproto_raise (ERR_CODE_UNKNOWN_ERROR, "can't create shard: unable submit sop to shard");
+		iproto_raise_fmt (ERR_CODE_UNKNOWN_ERROR, "can't create shard: unable submit sop to shard:%"PRIu16, sid);
 	}
 
 	//
@@ -2531,7 +2516,7 @@ rcvr_load_local (bool _test_only)
 		//
 		Recovery* recovr = [[Recovery alloc] init];
 		if (![reader load:recovr timeout:0])
-			say_warn ("%s: can't load local wlog with state:%"PRIu16, __func__, [reader state]);
+			panic ("%s: can't load local wlog with state:%"PRIu16, __func__, [reader state]);
 		[recovr release];
 	}
 
@@ -2556,93 +2541,182 @@ rcvr_xdir_equal (XDir* _a, XDir* _b)
 }
 
 /**
+ * @brief Блокировать каталог снапшотов
+ */
+#define RCVR_LOCK_SNAPS (1 << 0)
+
+/**
+ * @brief Блокировать каталог журналов
+ */
+#define RCVR_LOCK_WLOGS (1 << 1)
+
+/**
+ * @brief Блокировать оба каталога
+ */
+#define RCVR_LOCK_ALL (RCVR_LOCK_SNAPS|RCVR_LOCK_WLOGS)
+
+/**
  * @brief Захватить в исключительное владение каталоги журналов и снапшотов
  */
-static void
-rcvr_dirs_lock ()
+static bool
+rcvr_dirs_lock (int _flags)
 {
 	//
-	// Проверяем, что журналов не захвачен каким-либо другим процессом
+	// Если задана блокировка каталога файлов журнала
 	//
-	while (xdir_lock (g_wlog_dir) < 0)
+	if (_flags&RCVR_LOCK_WLOGS)
 	{
-		say_warn ("%s: can't acquire exclusive lock on WLOG dir '%s', retry later ...", __func__, xdir_dirname (g_wlog_dir));
-		if (fiber_sleep (1) < 0)
+		//
+		// Проверяем, что каталог журналов не захвачен каким-либо другим процессом
+		//
+		while (xdir_lock (g_wlog_dir) < 0)
 		{
-			say_error ("%s: can't acquire exclusive lock on WLOG dir '%s' due sleep canceling, exit", __func__, xdir_dirname (g_wlog_dir));
-			exit (-1);
-		}
-	}
+			//
+			// Если не задан режим local hot standby, то возвращаем ошибку блокировки
+			// каталога
+			//
+			if (!cfg.local_hot_standby)
+			{
+				say_error ("%s: can't acquire exclusive lock on WLOG dir '%s'",
+						   __func__, xdir_dirname (g_wlog_dir));
+				return false;
+			}
 
-	say_info ("WLOG dir '%s' exclusive lock acquired", xdir_dirname (g_wlog_dir));
-
-	//
-	// Если каталоги снапшотов и журналов не совпадают, то захватываем
-	// оба каталога
-	//
-	if (!rcvr_xdir_equal (g_wlog_dir, g_snap_dir))
-	{
-		while (xdir_lock (g_snap_dir) < 0)
-		{
-			say_warn ("can't acquire exclusive lock on SNAP dir '%s', retry later ...", xdir_dirname (g_snap_dir));
+			//
+			// В режиме local hot standby будем повторно пытаться захватить каталог
+			// через 1 секунду
+			//
 			if (fiber_sleep (1) < 0)
 			{
-				say_error ("%s: can't acquire exclusive lock on SNAP dir '%s' due sleep canceling, exit", __func__, xdir_dirname (g_snap_dir));
-				exit (-1);
+				say_warn ("%s: can't acquire exclusive lock on WLOG dir '%s' due sleep canceling",
+						  __func__, xdir_dirname (g_wlog_dir));
+				return false;
+			}
+		}
+
+		say_info ("WLOG dir '%s' exclusive lock acquired", xdir_dirname (g_wlog_dir));
+	}
+
+	//
+	// Если задан захват обоих каталогов и каталоги снапшотов и журналов
+	// совпадают, то завершаем захват
+	//
+	if ((_flags&RCVR_LOCK_SNAPS) && (_flags&RCVR_LOCK_WLOGS) && rcvr_xdir_equal (g_wlog_dir, g_snap_dir))
+	{
+		say_info ("SNAP dir '%s' equal to WLOG dir '%s'. No SNAP lock required",
+				  xdir_dirname (g_snap_dir), xdir_dirname (g_wlog_dir));
+
+		return true;
+	}
+
+	//
+	// Если задан захват каталога снапшотов
+	//
+	if (_flags&RCVR_LOCK_SNAPS)
+	{
+		//
+		// Проверяем, что снапшотов журналов не захвачен каким-либо другим процессом
+		//
+		while (xdir_lock (g_snap_dir) < 0)
+		{
+			//
+			// Если не задан режим local hot standby, то возвращаем ошибку
+			// блокировки каталога
+			//
+			if (!cfg.local_hot_standby)
+			{
+				say_error ("%s: can't acquire exclusive lock on SNAP dir '%s'",
+						   __func__, xdir_dirname (g_snap_dir));
+				if (_flags&RCVR_LOCK_WLOGS)
+					xdir_unlock (g_wlog_dir);
+				return false;
+			}
+
+			//
+			// В режиме local hot standby будем повторно пытаться захватить каталог
+			// через 1 секунду
+			//
+			if (fiber_sleep (1) < 0)
+			{
+				say_warn ("%s: can't acquire exclusive lock on SNAP dir '%s' due sleep canceling",
+						  __func__, xdir_dirname (g_snap_dir));
+				if (_flags&RCVR_LOCK_WLOGS)
+					xdir_unlock (g_wlog_dir);
+				return false;
 			}
 		}
 
 		say_info ("SNAP dir '%s' exclusive lock acquired", xdir_dirname (g_snap_dir));
 	}
-	else
-	{
-		say_info ("SNAP dir '%s' equal to WLOG dir '%s'. No SNAP lock required", xdir_dirname (g_snap_dir), xdir_dirname (g_wlog_dir));
-	}
+
+	return true;
 }
 
 /**
  * @brief Освободить каталоги журналов и снапшотов
  */
 static void
-rcvr_dirs_unlock ()
+rcvr_dirs_unlock (int _flags)
 {
 	//
-	// Если каталоги снапшотов и журналов не совпадают, то разблокируем
-	// оба каталога
+	// Если необходима разблокировка каталога снапшотов
 	//
-	if (!rcvr_xdir_equal (g_wlog_dir, g_snap_dir))
+	if (_flags&RCVR_LOCK_SNAPS)
 	{
-		while (xdir_unlock (g_snap_dir) < 0)
+		//
+		// Если каталог журналов не блокировался или блокировался, но при этом
+		// каталоги журналов и снапшотов не совпадают
+		//
+		if (!(_flags&RCVR_LOCK_WLOGS) || !rcvr_xdir_equal (g_wlog_dir, g_snap_dir))
 		{
-			say_error ("%s: can't release exclusive lock on SNAP dir '%s', retry later ...", __func__, xdir_dirname (g_snap_dir));
+			//
+			// Разблокируем каталог снапшотов
+			//
+			while (xdir_unlock (g_snap_dir) < 0)
+			{
+				say_error ("%s: can't release exclusive lock on SNAP dir '%s', retry later ...",
+						   __func__, xdir_dirname (g_snap_dir));
+
+				if (fiber_sleep (1) < 0)
+				{
+					say_error ("%s: can't release exclusive lock on SNAP dir '%s' due sleep cancelling, exit",
+							   __func__, xdir_dirname (g_snap_dir));
+					exit (-1);
+				}
+			}
+
+			say_info ("SNAP dir '%s' exclusive lock released", xdir_dirname (g_snap_dir));
+		}
+		else
+		{
+			say_info ("SNAP dir '%s' equal to WLOG dir '%s'. No SNAP lock released",
+					  xdir_dirname (g_snap_dir), xdir_dirname (g_wlog_dir));
+		}
+	}
+
+	//
+	// Если необходима разблокировка каталога журналов
+	//
+	if (_flags&RCVR_LOCK_WLOGS)
+	{
+		//
+		// Разблокируем каталог журналов
+		//
+		while (xdir_unlock (g_wlog_dir) < 0)
+		{
+			say_error ("can't release exclusive lock on WLOG dir '%s', retry later ...",
+					   xdir_dirname (g_wlog_dir));
+
 			if (fiber_sleep (1) < 0)
 			{
-				say_error ("%s: can't release exclusive lock on SNAP dir '%s' due sleep cancelling, exit", __func__, xdir_dirname (g_snap_dir));
+				say_error ("%s: can't release exclusive lock on WLOG dir '%s' due sleep cancelling, exit",
+						   __func__, xdir_dirname (g_wlog_dir));
 				exit (-1);
 			}
 		}
 
-		say_info ("SNAP dir '%s' exclusive lock released", xdir_dirname (g_snap_dir));
+		say_info ("WLOG dir '%s' exclusive lock released", xdir_dirname (g_wlog_dir));
 	}
-	else
-	{
-		say_info ("SNAP dir '%s' equal to WLOG dir '%s'. No SNAP lock released", xdir_dirname (g_snap_dir), xdir_dirname (g_wlog_dir));
-	}
-
-	//
-	// Разблокируем каталог
-	//
-	while (xdir_unlock (g_wlog_dir) < 0)
-	{
-		say_error ("can't release exclusive lock on WLOG dir '%s', retry later ...", xdir_dirname (g_wlog_dir));
-		if (fiber_sleep (1) < 0)
-		{
-			say_error ("%s: can't release exclusive lock on WLOG dir '%s' due sleep cancelling, exit", __func__, xdir_dirname (g_wlog_dir));
-			exit (-1);
-		}
-	}
-
-	say_info ("WLOG dir '%s' exclusive lock released", xdir_dirname (g_wlog_dir));
 }
 
 /**
@@ -2712,12 +2786,13 @@ rcvr_run_wlog (struct wlog_state* _state)
 static void
 rcvr_hot_standby (va_list _ap)
 {
+	assert (!g_hot_standby);
+
 	//
 	// Интерфейс загрузчика
 	//
 	XLogReader* reader = va_arg (_ap, XLogReader*);
 	assert (reader);
-	assert (!g_hot_standby);
 
 	//
 	// Интерфейс обработчика записей
@@ -2781,7 +2856,16 @@ rcvr_hot_standby (va_list _ap)
 			if ([reader state] == XLOG_READER_STATE_RETRY_LATER)
 			{
 				say_warn ("%s: wait on RETRY_LATER reader state", __func__);
-				fiber_sleep (retry_later_delay);
+				if (fiber_sleep (retry_later_delay) < 0)
+				{
+					say_info ("%s: reader hot standby stopped due cancel on RETRY_LATER waiting", __func__);
+					break;
+				}
+
+				//
+				// Если период ожидания ещё не превышает минуту, то увеличиваем
+				// его в 1.15 раза
+				//
 				if (retry_later_delay < 60)
 					retry_later_delay *= 1.15;
 				continue;
@@ -2791,7 +2875,8 @@ rcvr_hot_standby (va_list _ap)
 			// Во всех остальных случаях прерывания загрузки завершаем работу
 			// загрузчика
 			//
-			say_info ("%s: reader hot standby stopped due:%"PRIu16" state", __func__, [reader state]);
+			say_info ("%s: reader hot standby stopped due:%"PRIu16" state",
+					  __func__, [reader state]);
 			break;
 		}
 
@@ -2831,6 +2916,113 @@ rcvr_hot_standby (va_list _ap)
 	// Освобождаем свою ссылку на загрузчик
 	//
 	[reader release];
+}
+
+/**
+ * @brief Нить перехода из local hot standby режима в нормальный при захвате
+ *        каталогов снапшотов/журналов для записи
+ */
+static void
+rcvr_dirs_lock_wait (va_list UNP (_ap))
+{
+	//
+	// Данная нить может запускаться только в режиме local hot standby
+	//
+	assert (g_hot_standby_reader && ([g_hot_standby_reader source] == SHARD_ROW_LOCAL));
+	assert (g_hot_standby_recovr);
+	assert (g_hot_standby);
+
+	//
+	// Ждём возможности захватить каталоги для записи снапшотов/журналов
+	//
+	if (!rcvr_dirs_lock (RCVR_LOCK_ALL))
+		exit (-1);
+
+	//
+	// Здесь каталоги успешно захвачены, останавливаем нить загрузки данных
+	//
+	resume (g_hot_standby, NULL);
+	assert (!g_hot_standby);
+
+	//
+	// Здесь необходимо догрузить данные, так как между загрузкой данных в
+	// g_hot_standby и захватом каталогов инстанс, который писал в журнал до
+	// этого, мог записать ещё несколько записей (а мог и не записать, поэтому
+	// выставляем ограниченный таймаут, так как если данных нет, то ждать их
+	// бессмысленно, так как каталоги мы уже захватили и никто в них писать
+	// больше не может)
+	//
+	// FIXME: может добавить в реализацию XLogReaderLocal реакцию на
+	//        задание timeout < 0, чтобы в этом случае код ничего не
+	//        ждал, а просто выходил, если данных нет, без установки
+	//        каких-либо флагов?
+	//
+	if (![g_hot_standby_reader load:g_hot_standby_recovr timeout:0.001])
+	{
+		//
+		// Если чтение данных завершилось таймаутом, значит дополнительных
+		// данных нет, в остальных случаях ненулевого состояния выводим
+		// предупреждение
+		//
+		// FIXME: что здесь делать с ошибками работы загрузчика не понятно
+		//
+		if (([g_hot_standby_reader state]&XLOG_READER_STATE_TIMEOUT) == 0)
+			say_warn ("%s: can't load local wlog with state:%"PRIu16,
+					  __func__, [g_hot_standby_reader state]);
+	}
+
+	//
+	// Сообщаем всем шардам, что локальные данные полностью загружены
+	//
+	// FIXME: что здесь делать с ошибками?
+	//
+	[g_hot_standby_recovr recover_row:control_row (SHARD_ID_UNDEFINED, wlog_cut|TAG_SYS, 0, NULL, fiber->pool)
+						  source:[g_hot_standby_reader source]];
+
+	//
+	// Запоминаем @a lsn последней загруженной записи, с неё начнётся
+	// запись в журнал
+	//
+	u64 lsn = [g_hot_standby_reader lsn];
+
+	//
+	// Удаляем загрузчик, он больше не нужен
+	//
+	[g_hot_standby_reader release];
+	g_hot_standby_reader = nil;
+
+	//
+	// Удаляем обработчик загружаемых записей, он тоже больше не нужен,
+	// дальше шарды будут обрабатывать запросы модификации данных
+	// самостоятельно
+	//
+	[g_hot_standby_recovr release];
+	g_hot_standby_recovr = nil;
+
+	//
+	// Запускаем локальный журнал для записи
+	//
+	struct wlog_state state;
+	rcvr_wlog_state_init (&state, lsn);
+	rcvr_run_wlog (&state);
+
+	//
+	// Режим автоматической поддержки связи с фолловерами должен быть
+	// обязательно задан, иначе фолловеры будут постоянно терять
+	// связь с данным инстансом для тех шардов, лидером которых он
+	// является и в которых нет активности
+	//
+	fiber_create ("rcvr/nop_hb", rcvr_nop_hb_writer);
+
+	//
+	// Перезапускаем шарды, так как необходимо, чтобы они перешли в режим
+	// лидера на данном инстансе, иначе модификация данных будет невозможна
+	//
+	for (u16 i = 0; i < MAX_SHARDS; ++i)
+	{
+		if (g_shards[i].shard)
+			[g_shards[i].shard run];
+	}
 }
 
 /**
@@ -2900,20 +3092,11 @@ rcvr_run_final (va_list _ap)
 			}
 
 			//
-			// В режиме непрерывной загрузки локальных журналов мы ничего писать
-			// не можем, даже начальный снапшот, так что выходим с сообщением
+			// Ждём пока наш процесс не сможет захватить каталог снапшотов для
+			// записи начального снапшота
 			//
-			if (cfg.local_hot_standby)
-			{
-				say_error ("%s: no local data found in cfg.local_hot_standby mode", __func__);
+			if (!rcvr_dirs_lock (RCVR_LOCK_SNAPS))
 				exit (-1);
-			}
-
-			//
-			// Ждём пока наш процесс не сможет захватить каталоги журналов
-			// и снапшотов для записи начального снапшота
-			//
-			rcvr_dirs_lock ();
 
 			//
 			// Пишем начальный снапшот. Если не удалось (например кто-то захватил
@@ -2943,9 +3126,9 @@ rcvr_run_final (va_list _ap)
 			}
 
 			//
-			// Особождаем захват каталогов
+			// Особождаем захват каталога снапшотов
 			//
-			rcvr_dirs_unlock ();
+			rcvr_dirs_unlock (RCVR_LOCK_SNAPS);
 		}
 
 		//
@@ -2964,20 +3147,25 @@ rcvr_run_final (va_list _ap)
 		//
 		// Если мы запущены в режиме полного дубля для инстанса через его
 		// локальные данные:
-		//     * тестирование новой версии программы на предмет нормальной
-		//       работы с имеющимися данными;
+		//     * горячее резервирования сервера с тем, чтобы при его падении
+		//       можно было перключиться на копию без ожидания загрузки данных;
 		//     * увеличение пропускной способности системы за счёт утилизации
 		//       дополнительных процессорных ядер (у нас однопоточный сервер)
-		//       для обслуживания запросов на выборку
+		//       для обслуживания запросов на выборку;
+		//     * тестирование новой версии программы на предмет нормальной
+		//       работы с имеющимися данными.
 		//
 		// Недостатком такого режима является полный дубль данных в памяти
 		//
-		// FIXME: в предыдущей версии данный режим реализовывал следующую
-		//        логику: пока каталог журнала захвачен другим процессом
-		//        данный процесс читает появляющиеся в нём данные как и в
-		//        данном коде, однако как только каталог журнала освобождался
-		//        данный процесс захватывал его и переходил в режим нормальной
-		//        работы с возможностью записи данных в журнал
+		// FIXME: по хорошему надо бы реализовать перенаправление команд, которые
+		//        могут быть выполнены только на мастере на того, с кого мы сливаем
+		//        данные. Только у нас в cfg.wal_feeder_addr задан порт feeder'а
+		//        а не первичный адрес, на который можно отправлять iproto-запросы
+		//        и как вычислить первичный порт не понятно. Может добавить в
+		//        конфигурацию что-то вроде cfg.proxy_addr, на который будут
+		//        отправляться все запросы, которые должны выполняться на
+		//        мастере если не определён соответствующий прокси в таблице
+		//        маршрутизации шардов
 		//
 		if (cfg.local_hot_standby)
 		{
@@ -2995,28 +3183,48 @@ rcvr_run_final (va_list _ap)
 			// пока мы запускались
 			//
 			fiber_create ("rcvr/hot_standby", rcvr_hot_standby, g_hot_standby_reader, g_hot_standby_recovr, (ev_tstamp)0);
+
+			//
+			// Запускаем процедуру захвата локальных каталогов снапшотов/журналов
+			// на запись и перехода в нормальный режим работы
+			//
+			fiber_create ("rcvr/dirs_lock_wait", rcvr_dirs_lock_wait);
 		}
 		//
 		// Если мы запущены в режиме полного дубля для инстанса через его feeder:
+		//     * горячее резервирование;
 		//     * тестирование новой версии программы на предмет нормальной
 		//       работы с имеющимися данными (в том числе и с предыдущими
 		//       версиями журналов/снапшотов);
-		//     * начальное развёртывание новой версии сервера;
-		//     * горячее резервирование.
+		//     * начальное развёртывание новой версии сервера.
 		//
 		// Здесь не надо вводить дополнительный параметр конфигурации, достаточно
 		// задания настроек для соединения с feeder'ом другого инстанса. Это уже
 		// однозначно показывает, что мы являемся полной копией и не можем сами
 		// становится лидером ни одного шарда
 		//
+		// FIXME: необходимо предусмотреть реакцию на изменение данного параметра
+		//        конфигурации
+		//
+		// FIXME: по хорошему надо бы реализовать перенаправление команд, которые
+		//        могут быть выполнены только на мастере на того, с кого мы сливаем
+		//        данные. Только у нас в cfg.wal_feeder_addr задан порт feeder'а
+		//        а не первичный адрес, на который можно отправлять iproto-запросы
+		//        и как вычислить первичный порт не понятно. Может добавить в
+		//        конфигурацию что-то вроде cfg.proxy_addr, на который будут
+		//        отправляться все запросы, которые должны выполняться на
+		//        мастере если не определён соответствующий прокси в таблице
+		//        маршрутизации шардов
+		//
 		else if (peer_addr ("[[cfg.wal_feeder_addr]]", PORT_FEEDER))
 		{
 			const struct sockaddr_in* wal_feeder = peer_addr ("[[cfg.wal_feeder_addr]]", PORT_FEEDER);
 
 			//
-			// Захватываем каталоги для записи
+			// Захватываем каталоги снапшотов и журналов для записи
 			//
-			rcvr_dirs_lock ();
+			if (!rcvr_dirs_lock (RCVR_LOCK_ALL))
+				exit (-1);
 
 			//
 			// Запускаем локальный журнал для записи
@@ -3122,7 +3330,8 @@ rcvr_run_final (va_list _ap)
 			//        копия, поэтому в повторной перезагрузке данных нет ничего
 			//        криминального, кроме времени мы ничего не потеряем
 			//
-			fiber_create ("rcvr/hot_standby", rcvr_hot_standby, g_hot_standby_reader, g_hot_standby_recovr, (ev_tstamp)0);
+			fiber_create ("rcvr/hot_standby", rcvr_hot_standby, g_hot_standby_reader,
+						  g_hot_standby_recovr, (ev_tstamp)0);
 		}
 		//
 		// Иначе запускаемся для работы в нормальном режиме
@@ -3132,7 +3341,8 @@ rcvr_run_final (va_list _ap)
 			//
 			// Захватываем каталоги для записи
 			//
-			rcvr_dirs_lock ();
+			if (!rcvr_dirs_lock (RCVR_LOCK_ALL))
+				exit (-1);
 
 			//
 			// Запускаем локальный журнал для записи
@@ -3188,13 +3398,13 @@ rcvr_run_final (va_list _ap)
 		iproto_service (&g_rcvr_primary, cfg.primary_addr);
 		g_rcvr_primary.options = SERVICE_SHARDED;
 		//
-		// Если мы находимся в нормальном режиме работы, то запускаем нити
-		// обработки @a iproto запросов на первичном сервисе. При режимах
-		// работы, отличных от нормального запускаем только один worker, как
-		// и для secondary сервиса
+		// Запускаем заданное количество нитей для обработки входящих запросов
+		// на первичном адресе. Никаких различий для разных режимов запуска
+		// сервера не делаем, так как он может переходить из одного режима в
+		// другой в процессе работы
 		//
 		{
-			int wcount = (rcvr_mode () == RCVR_MODE_NORMAL) ? MAX (1, cfg.wal_writer_inbox_size) : 1;
+			int wcount = MAX (1, cfg.wal_writer_inbox_size);
 
 			say_info ("%s: (%i primary workers configured)", __func__, wcount);
 			for (int i = 0; i < wcount; ++i)
@@ -3257,15 +3467,6 @@ void
 rcvr_run (void (*_finalize)(struct iproto_service*, struct iproto_service*, void*), void* _data)
 {
 	//
-	// Проверяем наличие первичного адреса @a iproto, без него работать невозможно
-	//
-	if (!cfg.primary_addr)
-	{
-		say_error ("%s: you must define cfg.primary_addr or cfg.primary_port, exit", __func__);
-		exit (-1);
-	}
-
-	//
 	// Инициализация и проверка конфигурации cfg.peers и cfg.hostname
 	//
 	if (cfg_hostname_id () == 0)
@@ -3273,30 +3474,6 @@ rcvr_run (void (*_finalize)(struct iproto_service*, struct iproto_service*, void
 		say_error ("%s: can't initialize peer configuration, exit", __func__);
 		exit (-1);
 	}
-
-	//
-	// Период сброса NOP-команд в журнал для шардов должен быть определён
-	// обязательно если только нас не запустили в режиме local/remote hot
-	// standby и он должен быть больше одной секунды
-	//
-	if (!(cfg.local_hot_standby || cfg.wal_feeder_addr) && (cfg.nop_hb_delay < 1.0))
-	{
-		say_error ("%s: cfg.nop_hb_delay must be >= 1.0 second in normal mode", __func__);
-		exit (-1);
-	}
-
-	//
-	// Предупреждаем об отключении сброса накопленных контрольных сумм в журнал
-	//
-	if ((cfg.run_crc_delay <= 0) || (cfg.run_crc_count <= 0))
-		say_warn ("run_crc is disabled! Check what do you mean. Use cfg.ignore_run_crc "
-				  "if you don't want to check run_crc");
-
-	//
-	// Инициализируем глобальные переменные
-	//
-	mbox_init (&g_notify_mbox);
-	ev_init (&g_snapshot_timer, (void*)rcvr_pending_snapshot_run);
 
 	//
 	// Остальную инициализацию делаем в отдельной нити, а эту отпускаем,
@@ -3334,7 +3511,8 @@ recover_row:(const struct row_v14*)_row source:(int)_source;
 	if ((_row->tag&TAG_TYPE_MASK) == TAG_SNAP)
 	{
 		if ((m_ssn_last + 1) != _row->ssn)
-			panic ("snapshot unrecoverable error found: row ssn == %"PRIu64" but must be %"PRIu64, _row->ssn, m_ssn_last + 1);
+			panic ("snapshot unrecoverable error found: row ssn == %"PRIu64" but must be %"PRIu64,
+				   _row->ssn, m_ssn_last + 1);
 
 		m_ssn_last = _row->ssn;
 	}
@@ -3475,4 +3653,294 @@ recover_row:(const struct row_v14*)_row source:(int)_source;
 }
 @end
 
+/**
+ * @brief Инициализация модуля Recovery
+ */
+static void
+rcvr_init (void)
+{
+	//
+	// Инициализируем глобальные переменные
+	//
+	mbox_init (&g_notify_mbox);
+	ev_init (&g_snapshot_timer, (void*)rcvr_pending_snapshot_run);
+}
+
+/**
+ * @brief Проверка конфигурации
+ */
+static int
+rcvr_config_check (struct octopus_cfg* _new)
+{
+	int errors = 0;
+
+	//
+	// Проверяем наличие первичного адреса @a iproto, без него работать невозможно
+	//
+	if (!_new->primary_addr || (*_new->primary_addr == '\0'))
+	{
+		say_error ("%s: you must define primary_addr or primary_port", __func__);
+		++errors;
+	}
+
+	//
+	// Параметры конфигурации local_hot_standby и wal_feeder_addr не совместимы
+	// друг с другом
+	//
+	if (_new->local_hot_standby && _new->wal_feeder_addr && (*_new->wal_feeder_addr != '\0'))
+	{
+		say_error ("%s: local_hot_standby and wal_feeder_addr can't be set at"
+				   " the same time", __func__);
+		++errors;
+	}
+
+	//
+	// Проверяем версию протокола, который будет использоваться для загрузки
+	// данных с другого инстанса
+	//
+	switch (_new->wal_feeder_ver)
+	{
+		case 3:
+		case 2:
+			break;
+
+		default:
+			say_error ("%s: unsupported version of feeder handshake:%"PRIi32,
+					   __func__, _new->wal_feeder_ver);
+			++errors;
+			break;
+	}
+
+	//
+	// Период сброса NOP-команд в журнал для шардов должен быть определён
+	// обязательно
+	//
+	if (_new->nop_hb_delay < 0.5)
+	{
+		say_error ("%s: nop_hb_delay must be set to >= 0.5 second", __func__);
+		++errors;
+	}
+
+	//
+	// Предупреждаем об отключении сброса накопленных контрольных сумм в журнал
+	//
+	if ((_new->run_crc_delay <= 0) || (_new->run_crc_count <= 0))
+		say_warn ("run_crc is disabled! Check what do you mean. Use ignore_run_crc "
+				  "if you don't want to check run_crc");
+
+	return (errors > 0) ? -1 : 0;
+}
+
+/**
+ * @brief Перезагрузка конфигурации
+ */
+static void
+rcvr_config_reload (struct octopus_cfg* _old, struct octopus_cfg* _new)
+{
+	//
+	// Сбрасываем список пиров, так как их надо инициализировать заново,
+	// поскольку сменилась конфигурация. Делать это надо вне зависимости
+	// от параметров, так как мы храним во внутренней таблице трансляции
+	// имён и идентификаторов указатели на имена в конфигурации, а она
+	// в любом случае изменится
+	//
+	cfg_peers_reset ();
+	//
+	// FIXME: в идеале здесь надо заново загрузить списки пиров в шарды,
+	//        так как список приров мог измениться и их идентификаторы
+	//        тоже поползут. Однако пока данный параметр (peer) помечен
+	//        как read-only и меняться не может и с этим можно не
+	//        заморачиваться
+	//
+
+	//
+	// Реакция на смену параметра для режима remote hot standby
+	//
+	{
+		//
+		// Буфера для хранения адресов
+		//
+		struct sockaddr_in buf1;
+		struct sockaddr_in buf2;
+
+		//
+		// Получаем старый адрес
+		//
+		const struct sockaddr_in* old_wfa = wal_feeder_addr (_old, &buf1);
+		//
+		// ... и новый адрес
+		//
+		const struct sockaddr_in* new_wfa = wal_feeder_addr (_new, &buf2);
+
+		//
+		// Если произошла смена значения параметра wal_feeder_addr
+		//
+		if ((!old_wfa && new_wfa) || (old_wfa && !new_wfa) || (memcmp (old_wfa, new_wfa, sizeof (struct sockaddr_in)) != 0))
+		{
+			//
+			// Если ранее мы качали данные с другого инстанса, то останавливаем
+			// загрузку
+			//
+			if (old_wfa)
+			{
+				//
+				// Проверяем наличие режима remote hot standby
+				//
+				assert (g_hot_standby_reader && ([g_hot_standby_reader source] == SHARD_ROW_REMOTE));
+				assert (g_hot_standby_recovr);
+				assert (g_hot_standby);
+
+				//
+				// Останавливаем нить, которая выполняет загрузку данных
+				//
+				resume (g_hot_standby, NULL);
+				assert (!g_hot_standby);
+
+				//
+				// Удаляем загрузчик
+				//
+				[g_hot_standby_reader release];
+				g_hot_standby_reader = nil;
+
+				//
+				// Удаляем обработчик загружаемых записей, если его не надо будет
+				// потом создавать заново
+				//
+				if (!new_wfa)
+				{
+					[g_hot_standby_recovr release];
+					g_hot_standby_recovr = nil;
+				}
+			}
+
+			//
+			// Если надо будет качать данные с нового инстанса
+			//
+			if (new_wfa)
+			{
+				assert (!g_hot_standby_reader);
+
+				struct wlog_state state;
+				rcvr_wlog_state_init (&state, rcvr_lsn ());
+
+				//
+				// В зависимости от протокола
+				//
+				switch (_new->wal_feeder_ver)
+				{
+					//
+					// Третья версия протокола (только для 14-ой версии octopus)
+					//
+					case 3:
+						//
+						// Если на данном инстансе ещё нет ни одного шарда, то
+						// запрашиваем загрузку с заданного инстанса начиная с
+						// самого свежего снапшота
+						//
+						if (rcvr_wlog_state_scount (&state) == 0)
+							g_hot_standby_reader = [[XLogReaderRemote alloc] init_snap_with_lsn:0 shard:SHARD_ID_UNDEFINED ssn:0 peer:new_wfa ver:_new->wal_feeder_ver];
+						//
+						// Если локально загрузился хотя бы один шард, то
+						// запрашиваем загрузку журнала начиная с заданных состояний
+						// всех загруженных шардов
+						//
+						else
+							g_hot_standby_reader = [[XLogReaderRemote alloc] init_wlog_with_scns:state.scns peer:new_wfa ver:_new->wal_feeder_ver];
+						break;
+
+					//
+					// Вторая версии протокола (только для 12-ой версии octopus)
+					//
+					case 2:
+						//
+						// Если на данном инстансе ещё нет ни одного шарда, то
+						// запрашиваем загрузку с заданного инстанса начиная с
+						// самого свежего снапшота
+						//
+						// Поскольку в дальнейшем мы сможем выполнять дозагрузку
+						// данных только для нулевого шарда, то не смущаем админов
+						// и сразу грузим данные только для него
+						//
+						if (rcvr_wlog_state_scount (&state) == 0)
+							g_hot_standby_reader = [[XLogReaderRemote alloc] init_snap_with_lsn:0 shard:0 ssn:0 peer:new_wfa ver:2];
+						//
+						// Иначе мы грузим данные только для нулевого шарда. Мы не
+						// можем поступить по другому, так как данные снапшота мы
+						// пишем в журнал для последующей локальной загрузки без
+						// сброса снапшота, кроме того мы не можем произвольно
+						// назначать @a lsn нашего журнала при загрузке снапшота
+						// с другого инстанса, который мог уже далеко уйти вперёд
+						// по значению @a lsn. А поскольку у нас нет возможности
+						// для 12-ой версии запросить загрузку журнала для всех
+						// шардов по их @a scn, то приходится грузить только нулевой
+						// шард
+						//
+						// На самом деле это не является жёстким ограничением,
+						// поскольку сейчас в продакшене только нулевой шард и
+						// используется из-за проблем с реализацией мультишардинга
+						// в 12-ой версии
+						//
+						else
+							g_hot_standby_reader = [[XLogReaderRemote alloc] init_wlog_with_scn:[g_shards[0].shard scn] shard:0 peer:new_wfa ver:2];
+						break;
+
+					//
+					// Другие версии протокола не поддерживаются
+					//
+					default:
+						say_error ("%s: unsupported version of feeder handshake:%"PRIi32,
+								   __func__, _new->wal_feeder_ver);
+						exit (-1);
+						break;
+				}
+
+				//
+				// Если необходимо, то создаём объект, который будет распределять
+				// получаемые данные по шардам. Он работает универсально вне зависимости
+				// от того с какой версии и для каких шардов качаем данные, поэтому
+				// лишний раз его не удаляем
+				//
+				if (!g_hot_standby_recovr)
+					g_hot_standby_recovr = [[Recovery alloc] init];
+
+				//
+				// Запускаем наблюдение за данными с другого инстанса. Одновременно
+				// будут подгружены те данные с другого инстанса, которые в нём
+				// появились после заданного состояния шардов
+				//
+				fiber_create ("rcvr/hot_standby", rcvr_hot_standby, g_hot_standby_reader,
+							  g_hot_standby_recovr, (ev_tstamp)0);
+			}
+
+			//
+			// В любом случае перезапускаем шарды, так как необходимо, чтобы они
+			// перешли в режим лидера или фолловера на данном инстансе
+			//
+			for (u16 i = 0; i < MAX_SHARDS; ++i)
+			{
+				if (g_shards[i].shard)
+					[g_shards[i].shard run];
+			}
+		}
+	}
+}
+
+//
+// Определение модуля ради реализации реакции на изменение конфигурации
+//
+// Инициализация модуля spawner нужна для того, чтобы корректно был
+// запущен журнал
+//
+static const char  g_module_name[] = "Recovery";
+static const char* g_module_depend_on[] = {"onlineconf", "wlog", NULL};
+static struct tnt_module g_module_rcvr =
+{
+	.name          = g_module_name,
+	.depend_on     = g_module_depend_on,
+	.init          = rcvr_init,
+	.check_config  = rcvr_config_check,
+	.reload_config = rcvr_config_reload,
+};
+
+register_module (g_module_rcvr);
 register_source ()

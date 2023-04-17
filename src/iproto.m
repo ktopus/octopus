@@ -83,12 +83,15 @@ exc_rc(Error *e)
 	return ERR_CODE_UNKNOWN_ERROR;
 }
 
+/**
+ * @brief Вывод ошибки в сообщении для клиента
+ */
 static int
-error(struct iproto_ingress_svc *io, struct iproto *msg, int rc, const char *err)
+error (struct iproto_ingress_svc* _io, struct iproto* _msg, u32 _rc, const char* _err)
 {
-	struct iproto_handler *ih = service_find_code(io->service, msg->msg_code);
+	struct iproto_handler* ih = service_find_code (_io->service, _msg->msg_code);
 	if ((ih->flags & IPROTO_DROP_ERROR) == 0)
-		iproto_error(&io->wbuf, msg, rc, err);
+		iproto_error (&_io->wbuf, _msg, _rc, _err);
 	return 1;
 }
 
@@ -479,6 +482,7 @@ local (struct iproto_ingress_svc* _io, struct iproto* _msg, struct iproto_handle
 		stat_collect (stat_base, IPROTO_STREAM_OP, 1);
 		struct netmsg_mark header_mark;
 		netmsg_getmark (&_io->wbuf, &header_mark);
+
 		@try
 		{
 			fiber->ushard = _msg->shard_id;
@@ -486,6 +490,7 @@ local (struct iproto_ingress_svc* _io, struct iproto* _msg, struct iproto_handle
 		}
 		@catch (Error* e)
 		{
+			say_debug ("%s", __func__);
 			netmsg_rewind (&_io->wbuf, &header_mark);
 			iproto_error (&_io->wbuf, _msg, exc_rc (e), e->reason);
 			[e release];
@@ -552,16 +557,10 @@ classify (struct iproto_ingress_svc* _io, struct iproto* _msg)
 		fiber->ushard = msg->shard_id;
 
 		//
-		// Шард, для которого пришло сообщение
+		// Шард, для которого пришло сообщение. Состояние шарда не проверяем,
+		// это должны делать обработчики запросов
 		//
 		id<Shard> shard = rcvr_shard (msg->shard_id);
-
-		//
-		// Если шард не находится в стабильном состоянии, то блокируем локальную
-		// обработку команды а всех перенаправляем на лидер
-		//
-		if (shard && ([[shard executor] state] != SHARD_STATE_VALID))
-			shard = nil;
 
 		//
 		// Ищем обработчик команды
@@ -584,7 +583,7 @@ classify (struct iproto_ingress_svc* _io, struct iproto* _msg)
 				//
 				// Это может быть в случаях если данный инстанс не входит в
 				// число инстансов, на которых размещён шард или команда в
-				// принципе может быть выполнена только на мастере, которым
+				// принципе может быть выполнена только на лидере, которым
 				// данный инстанс не является
 				//
 				if (!shard || ((ih->flags&IPROTO_ON_MASTER) && ([shard role] != SHARD_ROLE_LEADER)))
@@ -612,27 +611,22 @@ classify (struct iproto_ingress_svc* _io, struct iproto* _msg)
 			else
 			{
 				//
-				// Проверяем, что данная команда может быть выполнена на данном инстансе
+				// Если команда не может быть выполнена на данном инстансе,
+				// то сообщаем об ошибке
 				//
 				if (!shard || ((ih->flags&IPROTO_ON_MASTER) && ([shard role] != SHARD_ROLE_LEADER)))
 					return error (_io, msg, ERR_CODE_NONMASTER, "route loop");
 			}
-
-			//
-			// Если команда может быть обработана только на мастере (и при этом данный
-			// инстанс octopus и является мастером, что гарантируется предыдущими
-			// проверками) и при этом заблокирована запись в журнал транзакций, то
-			// сообщаем, что команда не может быть выполнена, так как инстанс находится
-			// в режиме "только-чтение"
-			//
-			if (!rcvr_wlog ())
-				return error (_io, msg, ERR_CODE_NONMASTER, "leader is readonly");
 		}
 
 		//
 		// Запускаем локальную обработку команды
 		//
 		return local (_io, msg, ih);
+	}
+	@catch (Error* e)
+	{
+		return error (_io, _msg, ERR_CODE_UNKNOWN_ERROR, e->reason);
 	}
 	//
 	// При любом исходе обработки сбрасываем индекс текущего шарда для
@@ -642,6 +636,8 @@ classify (struct iproto_ingress_svc* _io, struct iproto* _msg)
 	{
 		fiber->ushard = -1;
 	}
+
+	return 0;
 }
 
 static void

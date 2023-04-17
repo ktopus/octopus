@@ -1554,22 +1554,76 @@ read_log_to_lsn (u64 _lsn, u16 _shard)
 	return 0;
 }
 
-/**
- * @brief Адрес, на котором ожидает запроса данный инстанс
- */
 const struct sockaddr_in*
-feeder_bind_addr ()
+feeder_bind_addr (struct octopus_cfg* _cfg, struct sockaddr_in* _buf)
 {
+	//
+	// Локальный буфер
+	//
 	static struct sockaddr_in feeder;
-	memset (&feeder, 0, sizeof (feeder));
 
-	if (cfg.wal_feeder_bind_addr && (*cfg.wal_feeder_bind_addr != '\0'))
+	//
+	// Куда будем распаковывать адрес - локально или в заданый буфер
+	//
+	struct sockaddr_in* buf = _buf ? _buf : &feeder;
+
+	if (_cfg->wal_feeder_bind_addr && (*_cfg->wal_feeder_bind_addr != '\0'))
 	{
-		if (atosin (cfg.wal_feeder_bind_addr, &feeder) != 0)
-			panic ("%s: can't parse cfg.wal_feeder_bind_addr '%s'", __func__, cfg.wal_feeder_bind_addr);
+		if (atosin (cfg.wal_feeder_bind_addr, buf) != 0)
+		{
+			say_error ("%s: can't parse cfg.wal_feeder_bind_addr '%s'",
+						__func__, _cfg->wal_feeder_bind_addr);
+
+			return NULL;
+		}
 	}
 
-	return (feeder.sin_family != AF_UNSPEC) ? &feeder : NULL;
+	return (buf->sin_family != AF_UNSPEC) ? buf : NULL;
+}
+
+const struct sockaddr_in*
+wal_feeder_addr (struct octopus_cfg* _cfg, struct sockaddr_in* _buf)
+{
+	//
+	// Локальный буфер
+	//
+	static struct sockaddr_in sin;
+
+	//
+	// Куда будем распаковывать адрес - локально или в заданый буфер
+	//
+	struct sockaddr_in* buf = _buf ? _buf : &sin;
+
+	//
+	// Адрес не обязательно должен быть задан, в этом случае данный инстанс
+	// будет запускаться в нормальном режиме с мультишардингом
+	//
+	if (!_cfg->wal_feeder_addr || (*_cfg->wal_feeder_addr == '\0'))
+		return NULL;
+
+	//
+	// Преобразуем адрес
+	//
+	if (atosin (_cfg->wal_feeder_addr, buf) != 0)
+	{
+		say_error ("%s: can't parse _cfg->wal_feeder_addr '%s'", __func__,
+				   _cfg->wal_feeder_addr);
+
+		return NULL;
+	}
+
+	//
+	// Должен быть задан конкретный порт и адрес
+	//
+	if ((buf->sin_addr.s_addr == INADDR_ANY) && (_buf->sin_port == 0))
+	{
+		say_error ("%s: _cfg->wal_feeder_addr '%s' must define address in full form",
+				   __func__, _cfg->wal_feeder_addr);
+
+		return NULL;
+	}
+
+	return buf;
 }
 
 const struct sockaddr_in*
@@ -1591,26 +1645,7 @@ peer_addr (const char* _name, enum port_type _ptype)
 	{
 		assert (_ptype == PORT_FEEDER);
 
-		//
-		// Адрес не обязательно должен быть задан, в этом случае данный инстанс
-		// будет запускаться в нормальном режиме с мультишардингом
-		//
-		if (!cfg.wal_feeder_addr || (*cfg.wal_feeder_addr == '\0'))
-			return NULL;
-
-		//
-		// Преобразуем адрес
-		//
-		if (atosin (cfg.wal_feeder_addr, &sin) != 0)
-			panic ("%s: can't parse cfg.wal_feeder_addr '%s'", __func__, cfg.wal_feeder_addr);
-
-		//
-		// Должен быть задан конкретный порт и адрес
-		//
-		if ((sin.sin_addr.s_addr == INADDR_ANY) && (sin.sin_port == 0))
-			panic ("%s: cfg.wal_feeder_addr '%s' must define address in full form", __func__, cfg.wal_feeder_addr);
-
-		return &sin;
+		return wal_feeder_addr (&cfg, &sin);
 	}
 
 	//
@@ -1653,7 +1688,7 @@ peer_addr (const char* _name, enum port_type _ptype)
 			//
 			// Адрес, на котором забинден наш собственный feeder
 			//
-			const struct sockaddr_in* feeder = feeder_bind_addr ();
+			const struct sockaddr_in* feeder = feeder_bind_addr (&cfg, NULL);
 			//
 			// Если он не отключён, то пытаемся подменить порт, с которым будем соединяться
 			// сами

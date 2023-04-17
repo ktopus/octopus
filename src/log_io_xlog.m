@@ -2533,7 +2533,14 @@ xdir_format_filename (XDir* _xdir, u64 _lsn)
 XLog*
 xdir_open_for_read (XDir* _xdir, u64 _lsn, u64* _scns)
 {
-	assert (_xdir && (_lsn > 0));
+	assert (_xdir);
+
+	//
+	// Если @a _lsn не определён, то ничего не открываем. Это может быть, если
+	// в каталоге ничего нет
+	//
+	if (_lsn == 0)
+		return nil;
 
 	return xlog_open_for_read (xdir_format_filename (_xdir, _lsn), _xdir, _scns);
 }

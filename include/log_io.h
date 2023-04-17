@@ -12,6 +12,7 @@
 #include <config.h>
 
 #include <objc.h>
+#include <octopus.h>
 #include <octopus_ev.h>
 #include <util.h>
 
@@ -1143,7 +1144,12 @@ int read_log_to_lsn (u64 _lsn, u16 _shard);
 /**
  * @brief Адрес, на котором ожидает запросы к feeder'у данный инстанс
  */
-const struct sockaddr_in* feeder_bind_addr ();
+const struct sockaddr_in* feeder_bind_addr (struct octopus_cfg* _cfg, struct sockaddr_in* _buf);
+
+/**
+ * @brief Адрес подключения к мастеру
+ */
+const struct sockaddr_in* wal_feeder_addr (struct octopus_cfg* _cfg, struct sockaddr_in* _buf);
 
 /**
  * @brief Преобразовать заданное имя инстанса в адрес

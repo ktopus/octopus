@@ -539,7 +539,7 @@ reader_local_gap (XLogReaderLocal* _self, struct row_v14* _row)
 				// Проверяем @a lsn только для последовательности записей в журнале.
 				// При переходе со снапшота на журнал @a lsn может иметь "откат"
 				//
-				if (((reader_tag (_self)&TAG_TYPE_MASK) == TAG_WLOG) && (_row->lsn != (lsn + 1)))
+				if (((reader_tag (_self)&TAG_TYPE_MASK) == TAG_WLOG) && (_row->lsn > (lsn + 1)))
 					panic ("%s: wlog gap in lsn found %"PRIu64" -> %"PRIu64, __func__, lsn, _row->lsn);
 			}
 
@@ -554,7 +554,7 @@ reader_local_gap (XLogReaderLocal* _self, struct row_v14* _row)
 						panic ("%s: snap gap in lsn found %"PRIu64" -> %"PRIu64, __func__, lsn, _row->lsn);
 
 					u64 ssn = reader_ssn (_self);
-					if ((ssn > 0) && (_row->ssn != (ssn + 1)))
+					if ((ssn > 0) && (_row->ssn > (ssn + 1)))
 						panic ("%s: snap gap in ssn found %"PRIu64" -> %"PRIu64, __func__, ssn, _row->ssn);
 				}
 			}
@@ -671,29 +671,20 @@ init_wlog_with_lsn:(u64)_lsn shard:(u16)_sid
 
 	//
 	// Открываем файл журнала который может содержать запись с @a lsn на
-	// единицу больше заданного (то есть следующую за заданной запись).
-	// Данный код даст ошибку только если журналов вообще нет и читать нечего
+	// единицу больше заданного (то есть следующую за заданной запись)
+	//
+	// Здесь файла журнала может не быть (например мы стартуем только с
+	// файла снапшота и файлов журнала ещё нет)
 	//
 	m_xlog = xdir_open_for_read (g_wlog_dir, xdir_find_with_lsn (g_wlog_dir, _lsn + 1), NULL);
 	assert (!m_xlog || (xlog_filetype (m_xlog) == TAG_WLOG));
-
-	//
-	// Если начальный файл открыть не удалось, то загрузчик работать
-	// не может
-	//
-	if (!m_xlog)
-	{
-		say_error ("%s: can't open xlog with lsn:%"PRIu64, __func__, _lsn);
-		reader_state_add (self, XLOG_READER_STATE_FAIL);
-		return self;
-	}
 
 	//
 	// Устанавливаем параметры "виртуальной" последней прочитанной записи перед
 	// открытым файлом журнала c заданием, что грузим данные начиная с журнала
 	// (TAG_WLOG)
 	//
-	reader_set (self, xlog_lsn (m_xlog) - 1, 0, 0, TAG_WLOG, SHARD_ID_UNDEFINED);
+	reader_set (self, _lsn, 0, 0, TAG_WLOG, SHARD_ID_UNDEFINED);
 
 	//
 	// Задаём дополнительный фильтр только по @a _lsn и по @a _sid, так как нам
@@ -960,7 +951,7 @@ recv:(ev_tstamp)_timeout
 		else
 		{
 			//
-			// Проверяем, загружены ли из снапшота шарды с @a scn отлинным от
+			// Проверяем, загружены ли из снапшота шарды с @a scn отличным от
 			// нуля
 			//
 			u16 i = 0;
@@ -1000,7 +991,7 @@ recv:(ev_tstamp)_timeout
 		m_row_cache = xlog_fetch_row (m_xlog);
 		if (!m_row_cache)
 		{
-			say_error ("%s: unrecoverable error in xlog '%s' found", __func__, xlog_filename (m_xlog));
+			say_error ("%s: unrecoverable error in xlog '%s' found. No rows in xlog file", __func__, xlog_filename (m_xlog));
 			reader_state_add (self, XLOG_READER_STATE_FAIL);
 			return 0;
 		}
@@ -1080,7 +1071,7 @@ recv:(ev_tstamp)_timeout
 		m_row_cache = xlog_fetch_row (m_xlog);
 		if (!m_row_cache)
 		{
-			say_error ("%s: unrecoverable error in xlog '%s' found", __func__, xlog_filename (m_xlog));
+			say_error ("%s: unrecoverable error in xlog '%s' found. No rows in xlog file", __func__, xlog_filename (m_xlog));
 			reader_state_add (self, XLOG_READER_STATE_FAIL);
 			return 0;
 		}
@@ -1236,7 +1227,7 @@ recv:(ev_tstamp)_timeout
 				m_row_cache = xlog_fetch_row (m_xlog);
 				if (!m_row_cache)
 				{
-					say_error ("%s: unrecoverable error in xlog '%s' found", __func__, xlog_filename (m_xlog));
+					say_error ("%s: unrecoverable error in xlog '%s' found. No rows in xlog file", __func__, xlog_filename (m_xlog));
 					reader_state_add (self, XLOG_READER_STATE_FAIL);
 					return 0;
 				}
@@ -2280,7 +2271,7 @@ recv:(ev_tstamp)_timeout
 		//
 		if ((errno != EAGAIN) && (errno != EWOULDBLOCK) && (errno != EINTR))
 		{
-			say_syserror ("%s: can't read from socket", __func__);
+			say_syswarn ("%s: can't read from socket", __func__);
 
 			reader_state_add (self, XLOG_READER_STATE_RETRY_LATER);
 			return 0;

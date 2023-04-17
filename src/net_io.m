@@ -1453,7 +1453,7 @@ net_fixup_addr(char **addr, int port)
 		if (strlen (*addr) == 0)
 		{
 			/* special case for INADDR_ANY, compat with prev. versions */
-			char* tmp = malloc (6);
+			char* tmp = malloc (16);
 			sprintf (tmp, "%i", port);
 			*addr = tmp;
 			return 1;

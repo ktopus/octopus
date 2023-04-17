@@ -37,45 +37,61 @@
 @end
 
 @implementation Index
-
-+ (id)
-new_conf:(const struct index_conf *)ic dtor:(const struct dtor_conf *)dc
++(id)
+new_conf:(const struct index_conf*)ic dtor:(const struct dtor_conf*)dc
 {
-	Index *i;
-	if (ic->cardinality == 1 && ic->type == NUMHASH) {
-		if (ic->unique == false)
+	Index* i = nil;
+	if ((ic->cardinality == 1) && (ic->type == NUMHASH))
+	{
+		if (!ic->unique)
 			index_raise("NUMHASH index must be unique");
 
-		switch (ic->field[0].type) {
-		case SNUM8:
-		case UNUM8:
-		case SNUM16:
-		case UNUM16:
-		case SNUM32:
-		case UNUM32:
-			i = [Int32Hash alloc];
-			break;
-		case SNUM64:
-		case UNUM64:
-			i = [Int64Hash alloc];
-			break;
-		default:
-			abort();
+		switch (ic->field[0].type)
+		{
+			case SNUM8:
+			case UNUM8:
+			case SNUM16:
+			case UNUM16:
+			case SNUM32:
+			case UNUM32:
+				i = [Int32Hash alloc];
+				break;
+
+			case SNUM64:
+			case UNUM64:
+				i = [Int64Hash alloc];
+				break;
+
+			default:
+				index_raise("field type of NUMHASH index must be one of the numeric type");
 		}
-	} else if (ic->type == HASH || ic->type == PHASH) {
-		if (ic->unique == false)
-			return nil;
-		i = ic->type == HASH ? [GenHash alloc] : [PHash alloc];
-	} else if (ic->type == SPTREE) {
+	}
+	else if ((ic->type == HASH) || (ic->type == PHASH))
+	{
+		if (!ic->unique)
+			index_raise("HASH index must be unique");
+
+		i = (ic->type == HASH) ? [GenHash alloc] : [PHash alloc];
+	}
+	else if (ic->type == SPTREE)
+	{
 		i = [SPTree alloc];
-	} else if (ic->type == FASTTREE) {
+	}
+	else if (ic->type == FASTTREE)
+	{
 		i = [TWLFastTree alloc];
-	} else if (ic->type == COMPACTTREE) {
+	}
+	else if (ic->type == COMPACTTREE)
+	{
 		i = [TWLCompactTree alloc];
-	} else if (ic->type == POSTREE) {
+	}
+	else if (ic->type == POSTREE)
+	{
 		i = [NIHCompactTree alloc];
-	} else {
-		abort();
+	}
+	else
+	{
+		index_raise("unknown index type");
 	}
 
 	return [i init:ic dtor:dc];
@@ -164,7 +180,7 @@ init:(const struct index_conf *)ic dtor:(const struct dtor_conf *)dc
 				offset += field_sizeof(union index_field, u64); break;
 			case STRING:
 				offset += field_sizeof(union index_field, str); break;
-			case UNDEF: abort();
+			case UNDEF: abort(); // FIXME: abort - это как-то очень жёстко
 			}
 		}
 		node_size = sizeof(struct tnt_object *) + offset;

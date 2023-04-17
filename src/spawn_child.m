@@ -36,7 +36,6 @@
 #import <palloc.h>
 #import <net_io.h>
 #import <octopus.h>
-#import <cfg/defs.h>
 
 #if CFG_snap_dir
 #import <log_io.h>

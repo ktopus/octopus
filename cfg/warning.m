@@ -15,7 +15,7 @@ out_warning(ConfettyError v __attribute__((unused)), char *format, ...)
 	if (cfg_err_len < 0)
 		return;
 
-	int r = snprintf(cfg_err + cfg_err_offt, cfg_err_len, "\r\n - ");
+	int r = snprintf(cfg_err + cfg_err_offt, cfg_err_len, "\n - ");
 	cfg_err_len -= r;
 	cfg_err_offt += r;
 
