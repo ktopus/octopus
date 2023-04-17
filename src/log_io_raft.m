@@ -4364,10 +4364,10 @@ raft_check_leader (va_list _ap)
 			RAFT_APPLY_STATE (self, 0, SHARD_STATE_VALID);
 
 			//
-			// Переходим в режим фолловера и возвращаемся к ожиданию нового цикла
-			// перевыборов
+			// Возвращаемся к ожиданию нового цикла перевыборов (переход в
+			// роль фолловера будет выполнена в самом submit_sop и здесь это
+			// делать не надо)
 			//
-			raft_as_follower (self, self->m_term, RAFT_AS_FOLLOWER_RESTART_ALL);
 			raft_deadline_update (self);
 			wunlock (rcvr_lock (self->m_id));
 			continue;
