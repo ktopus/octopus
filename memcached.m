@@ -910,16 +910,15 @@ static void memcached_print_row (struct tbuf* _out, u16 _tag, struct tbuf* _op);
 static id<Executor> memcached_create (id<Shard> _shard);
 
 //
-// Модуль "spawner" нужен для всех модулей, которые запускаются через
-// rcvr_run, так как там запускается журнал, который требует уже
-// инициализированного модуля "spawner"
+// Гарантируем инициализацию модулей конфигурации и Recovery до данного
+// модуля
 //
-static const char* g_memcached_depend_on[] = {"spawner", "onlineconf", NULL};
+static const char* g_module_depend_on[] = {"onlineconf", "recovery", NULL};
 static struct tnt_module g_memcached_module =
 {
 	.name          = g_module_name,
 	.version       = memcached_version_string,
-	.depend_on     = g_memcached_depend_on,
+	.depend_on     = g_module_depend_on,
 	.init          = memcached_init,
 	.check_config  = memcached_config_check,
 	.reload_config = memcached_config_reload,
@@ -1010,7 +1009,7 @@ memcached_addOrReplace (Memcached* _self, struct tnt_object* _oos[], struct tnt_
 		// В реплику ничего не добавляем
 		//
 		if ([[_self shard] role] != SHARD_ROLE_LEADER)
-			iproto_raise (ERR_CODE_NONMASTER, "not leader");
+			iproto_raise (ERR_CODE_NONMASTER, "is not a leader");
 
 		//
 		// Пытаемся захватить блокировки для всех старых объектов, включая
@@ -3449,8 +3448,6 @@ memcached_init ()
 static int
 memcached_config_check (struct octopus_cfg* _new)
 {
-	extern void out_warning (int, const char*, ...);
-
 	int errors = 0;
 
 	//
@@ -3468,7 +3465,7 @@ memcached_config_check (struct octopus_cfg* _new)
 		u16 sid = (*p)->shard;
 		if (sid >= MAX_SHARDS)
 		{
-			out_warning (0, "%s: can't accept requests to shard:%i, it is out of range [0, %"PRIu16"]", __func__, sid, MAX_SHARDS - 1);
+			say_error ("%s: can't accept requests to shard:%i, it is out of range [0, %"PRIu16"]", __func__, sid, MAX_SHARDS - 1);
 			++errors;
 			continue;
 		}
