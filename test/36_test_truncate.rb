@@ -1,36 +1,66 @@
 #!/usr/bin/ruby
+# coding: utf-8
 
 $: << File.dirname($0) + '/lib'
 require 'run_env'
 
-class Env < RunEnv
-  def config
-    super :hostname => "one", :object_space => false
-  end
+puts '!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!'
+puts '! Проверяем работу команды truncate !'
+puts '!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!'
+RunEnv.env_eval do
+	#
+	# Подключаемся к серверу
+	#
+	connect_eval do
+		#
+		# Проверяем наличие соединения с сервером
+		#
+		ping
 
-  def initialize
-    @hostname = "one"
-    super
-  end
+		#
+		# Создаём нулевой шард. При создании нулевого шарда в нём автоматически
+		# будут созданы все таблицы, определённые в конфигурационном файле
+		#
+		create_shard 0
 
-  def meta(arg)
-    puts "# #@hostname.meta(#{arg})"
-    puts `perl ../../client/shard/shardbox.pl -s=localhost:#{33013 + (@port_offset || 0)} #{arg}`
-    puts
-  end
+		#
+		# Вставляем пять записей
+		#
+		keys = []
+		5.times  do |i|
+			foo = "foo#{i}"
+			insert [foo]
+			keys << foo
+		end
 
-end
+		#
+		# Проверяем, что записи вставлены
+		#
+		select *keys
+		#
+		# Три раза выполняем truncate (несколько раз, чтобы проверить, что
+		# команда корректно выполняется и для пустой и для непустой таблицы)
+		#
+		3.times do truncate end
+		#
+		# Проверяем, что записей нет
+		#
+		select *keys
+	end
 
-Env.connect_eval do
-  create_shard 0, :POR
-  create_object_space 0, :shard => 0, :index => {:type => :FASTTREE, :unique => 1, :field_0 => { :type => :STRING, :index => 0 , :sort_order => :DESC }}
-  keys = []
-  5.times  do |i|
-    foo = "foo#{i}"
-    insert [foo]
-    keys << foo
-  end
-  select *keys
-  3.times do truncate end
-  select *keys
+	#
+	# Останавливаем работу сервера
+	#
+	stop
+
+	#
+	# Проверяем наличие команды truncate в журнале
+	#
+	puts `./octopus --cat 00000000000000000002.xlog | grep -i truncate | sed 's/tm:[^ ]* //'`
+	puts
+
+	#
+	# Выводим состояние каталога запуска сервера
+	#
+	footprint
 end

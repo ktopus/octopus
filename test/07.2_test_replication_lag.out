@@ -1,11 +1,64 @@
-# box.ping()
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+! Проверяем лаги при взаимодействии мастера и копии           !
+!                                                             !
+! Данный тест проверяет взаимодействие серверов, запущенных в !
+! нескольких окружениях                                       !
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+# master.ping()
 :pong
 
-# box.insert([1, 2, 3])
+# master.create_shard(0)
+:success
+
+# master.insert([1, 2, "abc", "def"])
 1
 
-# box.insert([1, 2, 3])
-2
+# master.select(1)
+[["\x01\x00\x00\x00", "\x02\x00\x00\x00", "abc", "def"]]
 
-recovery_lag: 0.0
-recovery_run_crc_status: ok
+# slave.ping()
+:pong
+
+# slave.select(1)
+[["\x01\x00\x00\x00", "\x02\x00\x00\x00", "abc", "def"]]
+
+slave['info']['shards'][0]['run_crc_status'] = ok
+slave['info']['shards'][0]['commit_lag'] < 0.01 = success
+slave['info']['shards'][0]['run_crc_lag'] < 3 = success
+
+!!!!!!!!!!!!!!!!!!!!!
+! Slave environment !
+!!!!!!!!!!!!!!!!!!!!!
+List of snaps
+=============
+00000000000000000001.snap
+
+List of xlogs
+=============
+00000000000000000002.xlog
+
+List of pids
+============
+
+Errors in octopus.log
+=====================
+
+
+!!!!!!!!!!!!!!!!!!!!!!
+! Master environment !
+!!!!!!!!!!!!!!!!!!!!!!
+List of snaps
+=============
+00000000000000000001.snap
+
+List of xlogs
+=============
+00000000000000000002.xlog
+
+List of pids
+============
+
+Errors in octopus.log
+=====================
+
+

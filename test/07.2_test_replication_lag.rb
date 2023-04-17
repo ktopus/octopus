@@ -1,65 +1,254 @@
 #!/usr/bin/ruby
 # coding: utf-8
 
+require 'yaml'
+
 $: << File.dirname($0) + '/lib'
 require 'run_env'
 
-require 'yaml'
+I01_ADMIN_PORT = 33015
+I02_ADMIN_PORT = 33025
+I03_ADMIN_PORT = 33035
 
+##
+# Инстанс, к которому могут выполняться запросы на изменение данных и
+# с которого они будут забираться другими инстансами в режиме полной
+# копии
+#
 class MasterEnv < RunEnv
-  def initialize
-    @test_root_suffix = "_master"
-    super
-  end
+	def initialize
+		#
+		# Определяем суффикс каталога запуска инстанса, чтобы он не пересекался
+		# с другими инстансами
+		#
+		@test_root_suffix = "_master"
 
-  def config
-    super + <<-EOD
-    nop_hb_delay=0.01
-    run_crc_delay=0.01
-    wal_feeder_bind_addr = "0:33034"
-    EOD
-  end
+		super
+	end
+
+	##
+	# Уменьшаем время генерации nop и время генерации записи о контрольной
+	# сумме, чтобы не слишком долго ждать завершения теста
+	#
+	def config
+		super(object_space: true, hostname: "p01") + <<~EOD
+			nop_hb_delay = 0.5
+			run_crc_delay = 0.5
+		EOD
+	end
 end
 
+##
+# Инстанс, который будет запущен в режиме полной копии мастера
+#
 class SlaveEnv < RunEnv
-  def initialize
-    @primary_port = 33023
-    @test_root_suffix = "_slave"
-    super
-  end
+	def initialize
+		#
+		# Определяем суффикс каталога запуска инстанса, чтобы он не пересекался
+		# с другими инстансами
+		#
+		@test_root_suffix = "_slave"
 
-  def config
-    super + <<-EOD
-    secondary_port = 0
-    admin_port = 22025
-    wal_feeder_addr = "127.0.0.1:33034"
-    EOD
-  end
+		#
+		# Определяем смещение для портов, чтобы два инстанса не конфликтовали
+		# между собой за порты при запуске на одной машине
+		#
+		@port_offset = 10
+
+		super
+	end
+
+	##
+	# Подключаем копию к мастеру
+	#
+	def config
+		super(object_space: true, hostname: "p01") + <<~EOD
+			wal_feeder_addr = "127.0.0.1:33016"
+		EOD
+	end
 end
 
+puts '!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!'
+puts '! Проверяем лаги при взаимодействии мастера и копии           !'
+puts '!                                                             !'
+puts '! Данный тест проверяет взаимодействие серверов, запущенных в !'
+puts '! нескольких окружениях                                       !'
+puts '!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!'
 
-master = MasterEnv.new.connect_eval do
-  ping
-  # force creation of first xlog
-  # otherwise [reader follow] will be polling wal_dir
-  # for new files once per second
-  self.insert [1,2,3]
-  self
+#
+# Создаём инстанс мастера и запускаем его
+#
+master = MasterEnv.new
+master.start
+#
+# Создаём инстанс копии и запускаем его
+#
+slave = SlaveEnv.new
+slave.start
+
+#
+# На мастере
+#
+master.connect_eval do
+	#
+	# Задаём имя соединения, чтобы сделать более читаемым лог
+	#
+	@connect_name = "master"
+
+	#
+	# Проверяем наличие соединения с сервером
+	#
+	ping
+
+	#
+	# Создаём нулевой шард. При создании нулевого шарда в нём автоматически
+	# будут созданы все таблицы, определённые в конфигурационном файле
+	#
+	create_shard 0
+
+	#
+	# В принципе кроме создания шарда больше ничего делать не нужно, так
+	# как nop'ы и контрольные суммы уже будут для него генериться, однако
+	# "для красоты" вставим запись в таблицу
+	#
+	insert [1, 2, "abc", "def"]
+
+	#
+	# И проверим, что она вставилась
+	#
+	select 1
 end
 
-SlaveEnv.new.env_eval do
-  start
-  master.insert [1,2,3]
-  wait_for { open('|./octopus --cat 000000000000000000*.xlog 2>/dev/null').each_line.grep(/scn:16/).length > 0 }
+#
+# На копии
+#
+slave.connect_eval do
+	#
+	# Задаём имя соединения, чтобы сделать более читаемым лог
+	#
+	@connect_name = "slave"
 
-  TCPSocket.open(0, 22025) do |s|
-    s.puts "sh in"
-    s.puts "quit"
-    r = YAML.load(s.read)
-    info = r["info"]["shards"][0]
+	#
+	# Проверяем наличие соединения с сервером
+	#
+	ping
 
-    %w/recovery_lag recovery_run_crc_status/.each do |p|
-      puts "#{p}: #{info[p]}"
-    end
-  end
+	#
+	# Здесь создавать шард не надо, всё будет загружено с мастера
+	#
+
+	#
+	# Ждём синхронизации данных копии и мастера
+	#
+	wait_for_sync 0, I01_ADMIN_PORT, 0, I02_ADMIN_PORT, 0
+
+	#
+	# Проверяем содержание записи
+	#
+	select 1
+end
+
+#
+# Теперь надо дождаться, когда на копию придёт 64+3 записи (первые три
+# записи - создание шарда, создание таблицы и вставка записи и затем в
+# перемешку nop'ы и контрольные суммы. Причём контрольные суммы будут
+# генерироваться каждые 32-е записи в шард). Поскольку мы не можем точно
+# рассчитать, когда на копии появится контрольная сумма, то ждём до
+# заданного количества записей, контрольная сумма там точно будет. Чтобы
+# ожидание не завершилось до появления нужного количества записей
+# увеличиваем таймаут
+#
+# @note В данном случае индекс шарда совпадает с его номером, поэтому
+#       обхода по всем шардам не делаем. Это упрощает код
+#
+wait_for "wait for slave.shards[0].commit_ssn >= 64+3", 10 do
+	TCPSocket.open(0, I02_ADMIN_PORT) do |s|
+		sleep 1.0
+
+		s.puts "sh in"
+		s.puts "quit"
+		info = YAML.load(s.read)
+
+		#
+		# Если появилась информация по шардам, то проверяем, что до
+		# копии доехало нужное количество записей
+		#
+		if info['info']['shards']
+			if info['info']['shards'][0]['commit_ssn'] >= (64 + 3)
+				info['info']['shards'][0]['commit_ssn']
+			end
+		end
+	end
+end
+
+#
+# Проверяем, что время последней cверки контрольной суммы не превышает
+# заданную величину, что статус сверки контрольных сумм корректен и что
+# задержка между применением записи к шарду на мастере и на копии не
+# превышает заданную величину
+#
+# @note В данном случае индекс шарда совпадает с его номером, поэтому
+#       обхода по всем шардам не делаем. Это упрощает код
+#
+TCPSocket.open(0, I02_ADMIN_PORT) do |s|
+	s.puts "sh in"
+	s.puts "quit"
+	info = YAML.load(s.read)
+
+	#
+	# Если появилась информация по шардам (проверяем на всякий случай)
+	#
+	if info['info']['shards']
+		#
+		# Проверяем задержку между применением записи к шарду на мастере
+		# и на копии. Она не должна превышать 0.01 секунды
+		#
+		if info['info']['shards'][0]['commit_lag'] < 0.01
+			commit_lag = "success"
+		else
+			commit_lag = "fail"
+		end
+
+		#
+		# Проверяем время последней сверки контрольной суммы. Оно не должно
+		# превышать 3 секунды
+		#
+		if info['info']['shards'][0]['run_crc_lag'] < 3
+			run_crc_lag = "success"
+		else
+			run_crc_lag = "fail"
+		end
+
+		puts "slave['info']['shards'][0]['run_crc_status'] = #{info['info']['shards'][0]['run_crc_status']}"
+		puts "slave['info']['shards'][0]['commit_lag'] < 0.01 = #{commit_lag}"
+		puts "slave['info']['shards'][0]['run_crc_lag'] < 3 = #{run_crc_lag}"
+		puts
+	end
+end
+
+#
+# Останавливаем копию и анализируем её окружение
+#
+slave.env_eval do
+	stop
+
+	puts '!!!!!!!!!!!!!!!!!!!!!'
+	puts '! Slave environment !'
+	puts '!!!!!!!!!!!!!!!!!!!!!'
+	footprint
+end
+
+#
+# Останавливаем мастер и анализируем его окружение
+#
+# Мастер останавливаем после копии, чтобы копия не плевалась в лог сообщениями
+# о недоступности мастера. Ни на что это не влияет, но просто некрасиво
+#
+master.env_eval do
+	stop
+
+	puts '!!!!!!!!!!!!!!!!!!!!!!'
+	puts '! Master environment !'
+	puts '!!!!!!!!!!!!!!!!!!!!!!'
+	footprint
 end

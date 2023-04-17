@@ -1,121 +1,106 @@
-# box.object_space=(0)
-0
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+! Проверяем различные варианты сортировки для разных типов данных !
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+# box.ping()
+:pong
 
-# box.insert(["a"])
+# box.create_shard(0)
+:success
+
+# box.insert(["a"], {:object_space=>0})
 1
 
-# box.insert(["b"])
+# box.insert(["b"], {:object_space=>0})
 1
 
-# box.insert(["c"])
+# box.insert(["c"], {:object_space=>0})
 1
 
-# box.insert(["d"])
+# box.insert(["d"], {:object_space=>0})
 1
 
-# box.object_space=(4)
-4
-
-# box.insert(["a"])
+# box.insert(["a"], {:object_space=>4})
 1
 
-# box.insert(["b"])
+# box.insert(["b"], {:object_space=>4})
 1
 
-# box.insert(["c"])
+# box.insert(["c"], {:object_space=>4})
 1
 
-# box.insert(["d"])
+# box.insert(["d"], {:object_space=>4})
 1
 
-# box.object_space=(1)
+# box.insert([1], {:object_space=>1})
 1
 
-# box.insert([1])
+# box.insert([2], {:object_space=>1})
 1
 
-# box.insert([2])
+# box.insert([3], {:object_space=>1})
 1
 
-# box.insert([3])
+# box.insert([4], {:object_space=>1})
 1
 
-# box.insert([4])
+# box.insert([1], {:object_space=>5})
 1
 
-# box.object_space=(5)
-5
-
-# box.insert([1])
+# box.insert([2], {:object_space=>5})
 1
 
-# box.insert([2])
+# box.insert([3], {:object_space=>5})
 1
 
-# box.insert([3])
+# box.insert([4], {:object_space=>5})
 1
 
-# box.insert([4])
+# box.insert(["\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0001"], {:object_space=>2})
 1
 
-# box.object_space=(2)
-2
-
-# box.insert(["\x00\x00\x00\x00\x00\x00\x00\x01"])
+# box.insert(["\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0002"], {:object_space=>2})
 1
 
-# box.insert(["\x00\x00\x00\x00\x00\x00\x00\x02"])
+# box.insert(["\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0003"], {:object_space=>2})
 1
 
-# box.insert(["\x00\x00\x00\x00\x00\x00\x00\x03"])
+# box.insert(["\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0004"], {:object_space=>2})
 1
 
-# box.insert(["\x00\x00\x00\x00\x00\x00\x00\x04"])
+# box.insert(["\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0001"], {:object_space=>6})
 1
 
-# box.object_space=(6)
-6
-
-# box.insert(["\x00\x00\x00\x00\x00\x00\x00\x01"])
+# box.insert(["\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0002"], {:object_space=>6})
 1
 
-# box.insert(["\x00\x00\x00\x00\x00\x00\x00\x02"])
+# box.insert(["\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0003"], {:object_space=>6})
 1
 
-# box.insert(["\x00\x00\x00\x00\x00\x00\x00\x03"])
+# box.insert(["\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0004"], {:object_space=>6})
 1
 
-# box.insert(["\x00\x00\x00\x00\x00\x00\x00\x04"])
+# box.insert(["a", 1], {:object_space=>3})
 1
 
-# box.object_space=(3)
-3
-
-# box.insert(["a", 1])
+# box.insert(["b", 2], {:object_space=>3})
 1
 
-# box.insert(["b", 2])
+# box.insert(["c", 3], {:object_space=>3})
 1
 
-# box.insert(["c", 3])
+# box.insert(["d", 4], {:object_space=>3})
 1
 
-# box.insert(["d", 4])
+# box.insert(["a", 1], {:object_space=>7})
 1
 
-# box.object_space=(7)
-7
-
-# box.insert(["a", 1])
+# box.insert(["b", 2], {:object_space=>7})
 1
 
-# box.insert(["b", 2])
+# box.insert(["c", 3], {:object_space=>7})
 1
 
-# box.insert(["c", 3])
-1
-
-# box.insert(["d", 4])
+# box.insert(["d", 4], {:object_space=>7})
 1
 
 # box.lua("user_proc.get_all_tuples", "0")
@@ -142,12 +127,48 @@
 # box.lua("user_proc.get_all_tuples", "7")
 [["d", "\x04\x00\x00\x00"], ["c", "\x03\x00\x00\x00"], ["b", "\x02\x00\x00\x00"], ["a", "\x01\x00\x00\x00"]]
 
-# box.object_space=(9)
-9
+# box.insert(["a", "a", "a"], {:object_space=>9})
+1
 
-# box.select("a", "b", {:index=>1})
+# box.insert(["b", "a", "b"], {:object_space=>9})
+1
+
+# box.insert(["c", "a", "c"], {:object_space=>9})
+1
+
+# box.insert(["d", "a", "d"], {:object_space=>9})
+1
+
+# box.insert(["e", "b", "a"], {:object_space=>9})
+1
+
+# box.insert(["f", "b", "b"], {:object_space=>9})
+1
+
+# box.insert(["g", "b", "c"], {:object_space=>9})
+1
+
+# box.insert(["h", "b", "d"], {:object_space=>9})
+1
+
+# box.select("a", "b", {:object_space=>9, :index=>1})
 [["a", "a", "a"], ["b", "a", "b"], ["c", "a", "c"], ["d", "a", "d"], ["e", "b", "a"], ["f", "b", "b"], ["g", "b", "c"], ["h", "b", "d"]]
 
-# box.select("a", "b", {:index=>2})
+# box.select("a", "b", {:object_space=>9, :index=>2})
 [["d", "a", "d"], ["c", "a", "c"], ["b", "a", "b"], ["a", "a", "a"], ["h", "b", "d"], ["g", "b", "c"], ["f", "b", "b"], ["e", "b", "a"]]
+
+List of snaps
+=============
+00000000000000000001.snap
+
+List of xlogs
+=============
+00000000000000000002.xlog
+
+List of pids
+============
+
+Errors in octopus.log
+=====================
+
 

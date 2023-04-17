@@ -1,46 +1,153 @@
 #!/usr/bin/ruby
+# coding: utf-8
 
 $: << File.dirname($0) + '/lib'
 require 'run_env'
 
+I01_ADMIN_PORT = 33015
+I02_ADMIN_PORT = 33025
+I03_ADMIN_PORT = 33035
+
+##
+# Инстанс, к которому могут выполняться запросы на изменение данных и
+# с которого они будут забираться другими инстансами в режиме полной
+# копии
+#
 class MasterEnv < RunEnv
-  def test_root
-    super << "_master"
-  end
+	def initialize
+		#
+		# Определяем суффикс каталога запуска инстанса, чтобы он не пересекался
+		# с другими инстансами
+		#
+		@test_root_suffix = "_master"
 
-  def config
-    super + <<EOD
-wal_feeder_bind_addr = ":33034"
-EOD
-  end
+		super
+	end
 end
 
+##
+# Инстанс, который будет запущен в режиме полной копии мастера
+#
 class SlaveEnv < RunEnv
-  def initialize
-    @primary_port = 33023
-    @test_root_suffix = "_slave"
-    super
-  end
+	def initialize
+		#
+		# Определяем суффикс каталога запуска инстанса, чтобы он не пересекался
+		# с другими инстансами
+		#
+		@test_root_suffix = "_slave"
 
-  def config
-    super + <<EOD
-wal_feeder_addr = "127.0.0.1:33034"
-local_hot_standby = 1
-EOD
-  end
+		#
+		# Определяем смещение для портов, чтобы два инстанса не конфликтовали
+		# между собой за порты при запуске на одной машине
+		#
+		@port_offset = 10
+
+		super
+	end
+
+	##
+	# Подключаем копию к мастеру
+	#
+	def config
+		super + <<~EOD
+			wal_feeder_addr = "127.0.0.1:33016"
+		EOD
+	end
 end
 
-master = MasterEnv.new.connect_eval do
-  ping
-  self
+puts '!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!'
+puts '! Проверяем простейший вариант репликации данных !'
+puts '!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!'
+
+#
+# Создаём инстанс мастера и запускаем его
+#
+master = MasterEnv.new
+master.start
+#
+# Создаём инстанс копии и запускаем его
+#
+slave = SlaveEnv.new
+slave.start
+
+#
+# Подключаемся к мастеру
+#
+master.connect_eval do
+	#
+	# Задаём имя соединения, чтобы сделать более читаемым лог
+	#
+	@connect_name = "master"
+
+	#
+	# Проверяем наличие соединения с сервером
+	#
+	ping
+
+	#
+	# Создаём нулевой шард. При создании нулевого шарда в нём автоматически
+	# будут созданы все таблицы, определённые в конфигурационном файле
+	#
+	create_shard 0
+
+	#
+	# Вставляем запись
+	#
+	insert ['0', 'a', 'b', 'c', 'd']
+
+	#
+	# Проверяем наличие записи
+	#
+	select '0'
 end
 
-SlaveEnv.connect_eval do
-  master.insert ['0', 'a', 'b', 'c', 'd']
-  wait_for { select_nolog(['0']).length > 0 }
+#
+# Подключаемся к копии
+#
+slave.connect_eval do
+	#
+	# Задаём имя соединения, чтобы сделать более читаемым лог
+	#
+	@connect_name = "slave"
 
+	#
+	# Ждём синхронизацию данных копии и мастера
+	#
+	wait_for_sync 0, I01_ADMIN_PORT, 0, I02_ADMIN_PORT, 0
 
-  master.select ['0']
-  select ['0']
+	#
+	# Проверяем, что запись успешно "доехала" до копии
+	#
+	select '0'
+
+	#
+	# Проверяем, что изменение данных на копии невозможно
+	#
+	log_if_raise { insert ['0', 'a', 'b', 'c', 'd'] }
 end
 
+#
+# Останавливаем копию и анализируем её окружение
+#
+slave.env_eval do
+	stop
+
+	puts '!!!!!!!!!!!!!!!!!!!!!'
+	puts '! Slave environment !'
+	puts '!!!!!!!!!!!!!!!!!!!!!'
+	footprint
+end
+#
+# Останавливаем мастер и анализируем его окружение
+#
+# Мастер останавливаем после копии, чтобы копия не плевалась в лог сообщениями
+# о недоступности мастера. Ни на что это не влияет, но просто некрасиво
+#
+master.env_eval do
+	stop
+
+	puts '!!!!!!!!!!!!!!!!!!!!!!'
+	puts '! Master environment !'
+	puts '!!!!!!!!!!!!!!!!!!!!!!'
+	footprint
+end

@@ -1,14 +1,32 @@
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+! Проверяем различные операции обновления полей !
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 # box.ping()
 :pong
+
+# box.create_shard(0)
+:success
 
 # box.insert([1, 2, "abc", "def"])
 1
 
-# box.update_fields(1, [1, :or, 255])
+# box.update_fields(1, [1, :xor, 255])
 1
 
 # box.select(1)
 [["\x01\x00\x00\x00", "\xFD\x00\x00\x00", "abc", "def"]]
+
+# box.update_fields(1, [1, :set, 240])
+1
+
+# box.select(1)
+[["\x01\x00\x00\x00", "\xF0\x00\x00\x00", "abc", "def"]]
+
+# box.update_fields(1, [1, :or, 15])
+1
+
+# box.select(1)
+[["\x01\x00\x00\x00", "\xFF\x00\x00\x00", "abc", "def"]]
 
 # box.update_fields(1, [1, :set, 127])
 1
@@ -50,9 +68,6 @@
 Failed with: {code: 0x202, message: 'update of field beyond tuple cardinality'}
 # box.select(1)
 [["\x01\x00\x00\x00"]]
-
-# box.insert([1])
-2
 
 # box.update_fields(1, [1, :insert, "aa"])
 1
@@ -98,3 +113,21 @@ Failed with: {code: 0x202, message: 'update of field beyond tuple cardinality'}
 
 # box.update_fields(4, [0, :set, 3])
 Failed with: {code: 0x3802, message: 'duplicate key value violates unique index 0:GenHash'}
+# box.select(2, 3, 4)
+[["\x03\x00\x00\x00", "bar"], ["\x04\x00\x00\x00", "foo"]]
+
+List of snaps
+=============
+00000000000000000001.snap
+
+List of xlogs
+=============
+00000000000000000002.xlog
+
+List of pids
+============
+
+Errors in octopus.log
+=====================
+
+

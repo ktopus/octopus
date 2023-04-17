@@ -275,6 +275,13 @@ configure_pk (Box* _box)
 			continue;
 
 		//
+		// Пропускаем таблицы, который указаны как не разрешённые или
+		// игнорируемые
+		//
+		if (!cfg.object_space[i]->enabled || cfg.object_space[i]->ignored)
+			continue;
+
+		//
 		// Пропускаем уже созданные таблицы
 		//
 		if (_box->object_space_registry[i])
@@ -836,16 +843,15 @@ static void box_config_reload (struct octopus_cfg* UNP(_old), struct octopus_cfg
 static id<Executor> box_create (id<Shard> _shard);
 
 //
-// Модуль "spawner" нужен для всех модулей, которые запускаются через
-// rcvr_run, так как там запускается журнал, который требует уже
-// инициализированного модуля "spawner"
+// Гарантируем инициализацию модулей конфигурации и Recovery до данного
+// модуля
 //
-static const char* g_box_depend_on[] = {"spawner", "onlineconf", NULL};
+static const char* g_module_depend_on[] = {"onlineconf", "recovery", NULL};
 static struct tnt_module g_module_box =
 {
 	.name          = g_module_name,
 	.version       = box_version_string,
-	.depend_on     = g_box_depend_on,
+	.depend_on     = g_module_depend_on,
 	.init          = box_init,
 	.check_config  = box_config_check,
 	.reload_config = box_config_reload,
@@ -1027,7 +1033,7 @@ apply:(u16)_tag len:(u32)_len data:(const void*)_data
 		struct tbuf data = TBUF (_data, _len, NULL);
 		struct box_meta_txn tx = {.op = tag >> 5, .box = self};
 
-		say_debug3 ("%s row:%s", __func__, box_row_to_a  (tag, &data));
+		say_debug3 ("%s row:%s", __func__, box_row_to_a (_tag, &data));
 		@try
 		{
 			box_meta_prepare (&tx, &data);
@@ -1052,7 +1058,7 @@ apply:(u16)_tag len:(u32)_len data:(const void*)_data
 			struct tbuf data = TBUF (_data, _len, NULL);
 			struct box_txn tx = {.box = self, .mode = RW, .ops = TAILQ_HEAD_INITIALIZER (tx.ops)};
 
-			say_debug3 ("%s row:%s", __func__, box_row_to_a (tag, &data));
+			say_debug3 ("%s row:%s", __func__, box_row_to_a (_tag, &data));
 			fiber->txn = &tx;
 			@try
 			{
@@ -1137,6 +1143,11 @@ apply:(u16)_tag len:(u32)_len data:(const void*)_data
 			// Восстанавливаемые данные
 			//
 			struct tbuf data = TBUF (_data, _len, NULL);
+			say_debug3 ("%s row:%s", __func__, box_row_to_a (_tag, &data));
+
+			//
+			// Заголовок записи снапшота
+			//
 			const struct box_snap_row* snap_row = box_snap_row (&data);
 
 			//
@@ -1145,12 +1156,6 @@ apply:(u16)_tag len:(u32)_len data:(const void*)_data
 			struct object_space* osp = object_space_registry[snap_row->object_space];
 			if (!osp)
 				raise_fmt ("object_space %i is not configured", snap_row->object_space);
-
-			//
-			// Данные для данной таблицы игноритуются
-			//
-			if (osp->ignored)
-				break;
 
 			//
 			// Проверяем наличие у таблицы первичного индекса
@@ -1474,14 +1479,25 @@ free
 }
 @end
 
+/**
+ * @brief Обработчик изменений БД для сервиса только-чтение
+ */
+static void
+box_roerr (struct netmsg_head* _h __attribute__((unused)), struct iproto* _request __attribute__((unused)))
+{
+	iproto_raise (ERR_CODE_NONMASTER, "updates are forbidden");
+}
+
 #define foreach_op(...) for (int* op = (int[]){__VA_ARGS__, 0}; *op; ++op)
 
 /**
- * @brief Инициализация обработчиков запросов
+ * @brief Регистрация обработчиков первичного сервиса
  */
 static void
-box_service (struct iproto_service* s)
+box_init_primary (struct iproto_service* _primary)
 {
+	assert (_primary);
+
 	//
 	// Регистрируем обработчики выборок
 	//
@@ -1490,7 +1506,7 @@ box_service (struct iproto_service* s)
 	// передачи их в нити "воркеры", поскольку это бессмыслено
 	//
 	foreach_op (NOP, SELECT, SELECT_LIMIT)
-		service_register_iproto (s, *op, box_select_cb, IPROTO_NONBLOCK);
+		service_register_iproto (_primary, *op, box_select_cb, IPROTO_NONBLOCK);
 
 	//
 	// Регистрируем обработчики команд модификации данных
@@ -1509,7 +1525,7 @@ box_service (struct iproto_service* s)
 	// флага IPROTO_WLOCK и выполнять запросы "параллельно"
 	//
 	foreach_op (INSERT, UPDATE_FIELDS, DELETE, DELETE_1_3)
-		service_register_iproto (s, *op, box_cb, IPROTO_ON_MASTER);
+		service_register_iproto (_primary, *op, box_cb, IPROTO_ON_MASTER);
 
 	//
 	// Регистрируем обработчики команд модификации структуры данных
@@ -1519,7 +1535,7 @@ box_service (struct iproto_service* s)
 	// на мастере, поэтому регистрируем их с флагами IPROTO_ON_MASTER и IPROTO_WLOCK
 	//
 	foreach_op (CREATE_OBJECT_SPACE, CREATE_INDEX, DROP_OBJECT_SPACE, DROP_INDEX, TRUNCATE)
-		service_register_iproto (s, *op, box_meta_cb, IPROTO_ON_MASTER|IPROTO_WLOCK);
+		service_register_iproto (_primary, *op, box_meta_cb, IPROTO_ON_MASTER|IPROTO_WLOCK);
 
 #if CFG_lua_path || CFG_caml_path
 	//
@@ -1528,56 +1544,8 @@ box_service (struct iproto_service* s)
 	// FIXME: что-то я пока не нашёл никаких блокировок и пока не понял, как
 	//        решается вопрос с параллелизацией выполнения данных процедур
 	//
-	service_register_iproto (s, EXEC_LUA, box_proc_cb, 0);
+	service_register_iproto (_primary, EXEC_LUA, box_proc_cb, 0);
 #endif
-}
-
-/**
- * @brief Обработчик изменений БД для сервиса только-чтение
- */
-static void
-box_roerr (struct netmsg_head* _h __attribute__((unused)), struct iproto* _request __attribute__((unused)))
-{
-	iproto_raise (ERR_CODE_NONMASTER, "updates are forbidden");
-}
-
-/**
- * @brief Инициализация обработчиков запросов для систем только-чтение
- */
-static void
-box_service_ro (struct iproto_service* _s)
-{
-	service_register_iproto (_s, SELECT, box_select_cb, IPROTO_NONBLOCK);
-	service_register_iproto (_s, SELECT_LIMIT, box_select_cb, IPROTO_NONBLOCK);
-
-	foreach_op (INSERT, UPDATE_FIELDS, DELETE, DELETE_1_3, CREATE_OBJECT_SPACE,
-				CREATE_INDEX, DROP_OBJECT_SPACE, DROP_INDEX, TRUNCATE)
-		service_register_iproto (_s, *op, box_roerr, IPROTO_NONBLOCK);
-
-#if CFG_lua_path || CFG_caml_path
-	//
-	// allow select only lua procedures updates are blocked by luaT_box_dispatch()
-	//
-	service_register_iproto (_s, EXEC_LUA, box_proc_cb, 0);
-#endif
-}
-
-/**
- * @brief Регистрация обработчиков первичного сервиса
- */
-static void
-box_init_primary (struct iproto_service* _primary)
-{
-	//
-	// Если мы находимся в нормальном режиме работы
-	//
-	if (rcvr_mode () == RCVR_MODE_NORMAL)
-		box_service (_primary);
-	//
-	// В остальных режимах работы
-	//
-	else
-		box_service_ro (_primary);
 }
 
 /**
@@ -1590,7 +1558,28 @@ box_init_secondary (struct iproto_service* _secondary)
 	// Если задан вторичный сервис для обработки @a iproto-запросов
 	//
 	if (_secondary)
-		box_service_ro (_secondary);
+	{
+		foreach_op (NOP, SELECT, SELECT_LIMIT)
+			service_register_iproto (_secondary, *op, box_select_cb, IPROTO_NONBLOCK);
+
+		foreach_op (INSERT,
+					UPDATE_FIELDS,
+					DELETE,
+					DELETE_1_3,
+					CREATE_OBJECT_SPACE,
+					CREATE_INDEX,
+					DROP_OBJECT_SPACE,
+					DROP_INDEX,
+					TRUNCATE)
+			service_register_iproto (_secondary, *op, box_roerr, IPROTO_NONBLOCK);
+
+#if CFG_lua_path || CFG_caml_path
+		//
+		// allow select only lua procedures updates are blocked by luaT_box_dispatch()
+		//
+		service_register_iproto (_secondary, EXEC_LUA, box_proc_cb, 0);
+#endif
+	}
 }
 
 /**
@@ -1719,8 +1708,6 @@ box_init (void)
 static int
 box_config_check (struct octopus_cfg* _new)
 {
-	extern void out_warning (int, const char*, ...);
-
 	int errors = 0;
 
 	if (_new->object_space != NULL)
@@ -1735,7 +1722,7 @@ box_config_check (struct octopus_cfg* _new)
 
 			if (!_new->object_space[i]->index)
 			{
-				out_warning (0, "(object_space = %"PRIu32") at least one index must be defined", i);
+				say_error ("%s: (object_space = %"PRIu32") at least one index must be defined", __func__, i);
 				++errors;
 			}
 
@@ -1766,7 +1753,7 @@ box_config_check (struct octopus_cfg* _new)
 			__typeof__ (_new->on_snapshot_duplicates[i]->index) indexes = _new->on_snapshot_duplicates[i]->index;
 			if (!indexes)
 			{
-				out_warning (0, "no indexes for on_snapshot_duplicates[%d]", i);
+				say_error ("%s: no indexes for on_snapshot_duplicates[%d]", __func__, i);
 				++errors;
 			}
 			else
@@ -1779,8 +1766,8 @@ box_config_check (struct octopus_cfg* _new)
 #define eq(t, s) (strcmp((t),(s)) == 0)
 					const char* action = indexes[j]->action;
 					if (!action || !(eq (action, "DELETE") || !eq (action, "IGNORE")))
-						out_warning (0, "on_snapshot_duplicates[%d].index[%d].action unknown (=\"%s\")",
-										i, j, action ?: "<null>");
+						say_warn ("%s: on_snapshot_duplicates[%d].index[%d].action unknown (=\"%s\")",
+									__func__, i, j, action ?: "<null>");
 #undef eq
 				}
 			}
@@ -1797,8 +1784,8 @@ static void
 box_config_reload (struct octopus_cfg* UNP(_old), struct octopus_cfg* UNP(_new))
 {
 	//
-	// По идее здесь надо вызывать cfg_peers_reset и переинициализировать внутреннюю
-	// конфигурацию всех щардов с пересчётом идентификаторов инстансов
+	// Пока здесь ничего не делаем, так как конфигурация модуля Box не
+	// меняется на лету
 	//
 }
 

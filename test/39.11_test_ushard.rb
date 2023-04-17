@@ -4,28 +4,280 @@
 $: << File.dirname($0)
 require '39_test_ushard'
 
-$one_env.meta 'shard 1 create por'
-$one_env.meta 'shard 1 obj_space 0 create tree unique string 0'
+puts '!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!'
+puts '! Проверяем параллельное удаление шарда для соединения с сервером и его !'
+puts '! повторное создание. Заодно проверяем, что нельзя удалить шард с       !'
+puts '! фолловерами                                                           !'
+puts '!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!'
 
+#
+# Выводим состояние шарда на инстансах
+#
+shard_info_show 0, P01_ADMIN_PORT, 1, "p01"
+shard_info_show 0, P02_ADMIN_PORT, 1, "p02"
+shard_info_show 0, P03_ADMIN_PORT, 1, "p03"
 
-$one.insert [0,"one"], :shard => 1
-$one.select [0], :shard => 1
+#
+# Подключаемся к первому серверу
+#
+$p01.connect_eval do
+	#
+	# Задаём имя соединения, чтобы сделать более читаемым лог
+	#
+	@connect_name = "p01"
 
+	#
+	# Проверяем наличие соединения с сервером
+	#
+	ping
+
+	#
+	# Создаём первый шард на всех инстансах
+	#
+	create_shard 1, "p02", "p03"
+
+	#
+	# Создаём в данном шарде таблицу (0)
+	#
+	create_object_space 0, :shard => 1, :index => DEFIDX
+
+	#
+	# Вставляем запись в таблицу
+	#
+	insert [0, "one"], :shard => 1
+
+	#
+	# Проверяем, что запись вставлена
+	#
+	select 0, :shard => 1
+end
+
+#
+# Ждём, чтобы шард доехал до всех инстансов
+#
+wait_for_sync 0, P01_ADMIN_PORT, 0, P02_ADMIN_PORT, 1
+wait_for_sync 0, P01_ADMIN_PORT, 0, P03_ADMIN_PORT, 1
+
+#
+# Выводим состояние шарда на инстансах
+#
+shard_info_show 0, P01_ADMIN_PORT, 1, "p01"
+shard_info_show 0, P02_ADMIN_PORT, 1, "p02"
+shard_info_show 0, P03_ADMIN_PORT, 1, "p03"
+
+#
+# Запускаем поток для параллельной работы с сервером
+#
 t = Thread.new {
-  connect = $one
-  connect.connect_name = "thread"
-  connect.lua 'user_proc.test10', :shard => 1
-  sleep 1
-  log_try { connect.select [0], :shard => 1 }
+	#
+	# Подключаемся к серверу
+	#
+	c01 = $p01.connect
+	c01.connect_name = "p01.thread[1]"
+
+	#
+	# Проверяем, что подключение установлено
+	#
+	c01.ping
+
+	#
+	# Изменяем запись с ключём 0 в таблице 1 с помощью lua-процедуры
+	#
+	c01.lua 'user_proc.test10', :shard => 1
+
+	#
+	# Проверяем, что запись изменилась
+	#
+	c01.select 0, :shard => 1
+
+	#
+	# Здесь задерживаем работу потока, чтобы основной поток удалил шард
+	#
+	sleep 3
+
+	#
+	# Проверяем, что шарда больше нет и выборка из него завершится
+	# с ошибкой
+	#
+	log_if_raise { c01.select 0, :shard => 1 }
+
+	#
+	# Тем не менее соединение всё ещё установлено
+	#
+	c01.ping
 }
 
-$one_env.meta 'shard 1 delete'
-$one_env.meta 'shard 1 create por'
-$one_env.meta 'shard 1 obj_space 0 create tree unique string 0'
+#
+# Вводим небольшую задержку, чтобы параллельный поток успел изменить и
+# проверить наличие записи
+#
+sleep 1
 
-$one = $one_env.connect
-$one.select [0], :shard => 1
-$one.insert [0,"one2"], :shard => 1
-$one.select [0], :shard => 1
+#
+# Снова подключаемся к серверу
+#
+$p01.connect_eval do
+	#
+	# Задаём имя соединения, чтобы сделать более читаемым лог
+	#
+	@connect_name = "p01"
 
+	#
+	# Проверяем наличие соединения с сервером
+	#
+	ping
+
+	#
+	# Проверяем, что шард с фолловерами удалить нельзя
+	#
+	log_if_raise{ delete_shard 1 }
+
+	#
+	# Удаляем фолловеров у шарда
+	#
+	remove_peer 1, "p02"
+	remove_peer 1, "p03"
+
+	#
+	# Удаляем сам шард
+	#
+	delete_shard 1
+end
+
+#
+# Ждём завершения параллельного потока
+#
 t.join
+
+#
+# Снова создаём параллельный поток
+#
+t =  Thread.new {
+	#
+	# Подключаемся к серверу
+	#
+	c01 = $p01.connect
+	c01.connect_name = "p01.thread[2]"
+
+	#
+	# Проверяем, что подключение установлено
+	#
+	c01.ping
+
+	#
+	# Проверяем, что шарда нет и записи тоже
+	#
+	log_if_raise{ c01.select 0, :shard => 1 }
+
+	#
+	# Здесь задерживаем работу потока, чтобы основной поток создал шард
+	# и добавил запись
+	#
+	sleep 3
+
+	#
+	# Проверяем, что шард существует и запись в нём есть
+	#
+	c01.select 0, :shard => 1
+}
+
+#
+# Снова ненадолго задерживаем выполнение основного потока, чтобы параллельная
+# нить успела проверить наличие записи в шарде
+#
+sleep 1
+
+#
+# Выводим состояние шарда на инстансах
+#
+shard_info_show 0, P01_ADMIN_PORT, 1, "p01"
+shard_info_show 0, P02_ADMIN_PORT, 1, "p02"
+shard_info_show 0, P03_ADMIN_PORT, 1, "p03"
+
+#
+# Подключаемся к первому серверу
+#
+$p01.connect_eval do
+	#
+	# Задаём имя соединения, чтобы сделать более читаемым лог
+	#
+	@connect_name = "p01"
+
+	#
+	# Проверяем наличие соединения с сервером
+	#
+	ping
+
+	#
+	# Создаём первый шард
+	#
+	create_shard 1
+
+	#
+	# Создаём в данном шарде таблицу (0)
+	#
+	create_object_space 0, :shard => 1, :index => DEFIDX
+
+	#
+	# Проверяем, что записи нет
+	#
+	select 0, :shard => 1
+
+	#
+	# Вставляем запись в таблицу
+	#
+	insert [0, "one2"], :shard => 1
+
+	#
+	# Проверяем, что запись вставлена
+	#
+	select 0, :shard => 1
+end
+
+#
+# Ждём завершения потока
+#
+t.join
+
+#
+# Выводим состояние шарда на инстансах
+#
+shard_info_show 0, P01_ADMIN_PORT, 1, "p01"
+shard_info_show 0, P02_ADMIN_PORT, 1, "p02"
+shard_info_show 0, P03_ADMIN_PORT, 1, "p03"
+
+#
+# Останавливаем третий инстанс и анализируем его окружение
+#
+$p03.env_eval do
+	stop
+
+	puts '!!!!!!!!!!!!!!!!!!!'
+	puts '! p03 environment !'
+	puts '!!!!!!!!!!!!!!!!!!!'
+	footprint
+end
+
+#
+# Останавливаем второй инстанс и анализируем его окружение
+#
+$p02.env_eval do
+	stop
+
+	puts '!!!!!!!!!!!!!!!!!!!'
+	puts '! p02 environment !'
+	puts '!!!!!!!!!!!!!!!!!!!'
+	footprint
+end
+
+#
+# Останавливаем первый инстанс и анализируем его окружение
+#
+$p01.env_eval do
+	stop
+
+	puts '!!!!!!!!!!!!!!!!!!!'
+	puts '! p01 environment !'
+	puts '!!!!!!!!!!!!!!!!!!!'
+	footprint
+end

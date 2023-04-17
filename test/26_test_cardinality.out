@@ -1,3 +1,13 @@
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+! Проверяем работу фиксированного значения количества полей в !
+! таблице                                                     !
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+# box.ping()
+:pong
+
+# box.create_shard(0)
+:success
+
 # box.insert(["a", "b"])
 1
 
@@ -10,9 +20,26 @@ Failed with: {code: 0x202, message: 'tuple cardinality must match object_space c
 
 # box.update_fields("a", [1, :delete])
 Failed with: {code: 0x202, message: 'tuple cardinality must match object_space cardinality'}
+# box.update_fields("a", [1, :insert, "!"])
+Failed with: {code: 0x202, message: 'tuple cardinality must match object_space cardinality'}
 # box.update_fields("a", [1, :delete], [1, :insert, "c"])
 1
 
 # box.select("a")
 [["a", "c"]]
+
+List of snaps
+=============
+00000000000000000001.snap
+
+List of xlogs
+=============
+00000000000000000002.xlog
+
+List of pids
+============
+
+Errors in octopus.log
+=====================
+
 

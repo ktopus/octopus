@@ -1,5 +1,11 @@
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+! Проверяем работу индексов !
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 # box.ping()
 :pong
+
+# box.create_shard(0)
+:success
 
 # box.insert(["1", "2", 3])
 1
@@ -10,31 +16,77 @@
 # box.select("2", {:index=>1})
 [["1", "2", "\x03\x00\x00\x00"]]
 
-# box.select(2, {:index=>1})
-[]
+# box.select("2", 3, {:index=>2})
+[["1", "2", "\x03\x00\x00\x00"]]
 
 # box.delete("1")
 1
 
-# box.select("1")
+# box.select("1", {:index=>0})
 []
 
-# box.object_space=(1)
-1
+# box.select("2", {:index=>1})
+[]
 
-# box.insert([0])
+# box.select("2", 3, {:index=>2})
+[]
+
+# box.insert([0], {:object_space=>1})
 Failed with: {code: 0x202, message: 'expected u64'}
-# box.insert(["00000000", "00000000", "1"])
+# box.select([0], {:object_space=>1})
+Failed with: {code: 0x202, message: 'key is not i64'}
+# box.insert(["00000000", "00000000", "1"], {:object_space=>1})
 1
 
-# box.insert(["00000001", "00000000", "2"])
+# box.insert(["00000001", "00000000", "2"], {:object_space=>1})
 1
 
-# box.select("00000000", {:index=>1})
+# box.select("00000000", {:object_space=>1, :index=>0})
+[["00000000", "00000000", "1"]]
+
+# box.select("00000001", {:object_space=>1, :index=>0})
+[["00000001", "00000000", "2"]]
+
+# box.select("00000000", {:object_space=>1, :index=>1})
 [["00000000", "00000000", "1"], ["00000001", "00000000", "2"]]
 
+# box.select("00000000", {:object_space=>1, :index=>2})
+[["00000000", "00000000", "1"], ["00000001", "00000000", "2"]]
+
+# box.insert(["00000003", "00000000", "2"], {:object_space=>1})
+Failed with: {code: 0x3802, message: 'duplicate key value violates unique index 2:TWLCompactTree'}
+# box.insert(["000", "00000000", 0, 0], {:object_space=>2})
+1
+
+# box.select("000", {:object_space=>2})
+[["000", "00000000", "\x00\x00\x00\x00", "\x00\x00\x00\x00"]]
+
+# box.select(0, {:object_space=>2, :index=>1})
+[["000", "00000000", "\x00\x00\x00\x00", "\x00\x00\x00\x00"]]
+
+List of snaps
+=============
+00000000000000000001.snap
+
+List of xlogs
+=============
+00000000000000000002.xlog
+
+List of pids
+============
+
+Errors in octopus.log
+=====================
+
+
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+! Проверка блокировки вставки записей с недостаточным числом полей !
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 # box.ping()
 :pong
+
+# box.create_shard(0)
+:success
 
 # box.insert([])
 Failed with: {code: 0x202, message: 'cardinality can't be equal to 0'}
@@ -42,6 +94,30 @@ Failed with: {code: 0x202, message: 'cardinality can't be equal to 0'}
 Failed with: {code: 0x202, message: 'cardinality too small'}
 # box.insert([1, 2])
 Failed with: {code: 0x202, message: 'cardinality too small'}
+List of snaps
+=============
+00000000000000000001.snap
+
+List of xlogs
+=============
+00000000000000000002.xlog
+
+List of pids
+============
+
+Errors in octopus.log
+=====================
+
+
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+! Проверяем разницу работы индексов с разными типами данных !
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+# box.ping()
+:pong
+
+# box.create_shard(0)
+:success
+
 # box.insert(["0", "0", 0])
 1
 
@@ -347,4 +423,22 @@ Failed with: {code: 0x202, message: 'cardinality too small'}
 
 # box.select(1)
 []
+
+# box.select("1")
+[["1", "1", "\x01\x00\x00\x00"]]
+
+List of snaps
+=============
+00000000000000000001.snap
+
+List of xlogs
+=============
+00000000000000000002.xlog
+
+List of pids
+============
+
+Errors in octopus.log
+=====================
+
 

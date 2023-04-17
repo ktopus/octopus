@@ -637,7 +637,8 @@ static void
 do_field_arith (u8 _op, struct tbuf* _field, const void* _arg, u32 _arg_size)
 {
 	if (tbuf_len (_field) != _arg_size)
-		iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "num op arg size (%d) not equal to field size (%d)", _arg_size, tbuf_len (_field));
+		iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "num op arg size (%d) not equal to field size (%d)",
+						  _arg_size, tbuf_len (_field));
 
 	switch (_arg_size)
 	{
@@ -1144,18 +1145,19 @@ prepare_update_fields (struct box_op* _bop, struct tbuf* _args)
 		//
 		u8 op = read_u8 (_args);
 		//
-		// Начало аргументов операции. После этого указатель _args переместится на
-		// начало следующей операции
+		// Начало аргументов операции. После этого указатель _args переместится
+		// на начало следующей операции
 		//
 		const u8* arg = read_field (_args);
 		//
-		// Размер аргументов операции. После этого указатель arg переместится собственно
-		// на начало аргументов
+		// Размер аргументов операции. После этого указатель arg переместится
+		// собственно на начало аргументов
 		//
 		i32 arg_size = LOAD_VARINT32 (arg);
 
 		//
-		// Проверяем, что модифицированное поле затрагивает данные первичного ключа
+		// Проверяем, что модифицированное поле затрагивает данные первичного
+		// ключа
 		//
 		pk_modified = idxModified (pk, field_no, pk_modified);
 
@@ -2392,10 +2394,7 @@ box_submit (struct box_txn* _tx)
 	return _tx->submit ?: -1;
 }
 
-/**
- * @brief Создание транзакции
- */
-static struct box_txn*
+struct box_txn*
 box_txn_alloc (u16 _shard_id, enum txn_mode _mode, const char* _name)
 {
 	/**
@@ -2660,6 +2659,8 @@ box_cb (struct netmsg_head* _wbuf, struct iproto* _request)
 void
 box_select_cb (struct netmsg_head* _wbuf, struct iproto* _request)
 {
+	say_debug ("%s: select from shard:%"PRIu16, __func__, _request->shard_id);
+
 	//
 	// Блок данных для выборки
 	//

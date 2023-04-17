@@ -41,13 +41,6 @@
 #include <sysexits.h>
 
 /**
- * @brief Таблица для печати записей
- *
- * По умолчанию выводятся все таблицы
- */
-static int snap_space = -1;
-
-/**
  * @brief Формат по умочанию
  */
 static const char* fmt_ini = "@";
@@ -248,7 +241,7 @@ static void
 tuple_data_print (struct tbuf* _b, u32 _c, void* _f)
 {
 	fmt = fmt_ini;
-	for (size_t i = 0; i < _c; ++i, _f = next_field (_f))
+	for (size_t i = 0; i < _c; _f = next_field (_f), ++i)
 		field_print (_b, _f, i > 0);
 }
 
@@ -446,10 +439,12 @@ xlog_print (struct tbuf* _out, u16 _op, struct tbuf* _b)
 	}
 
 	//
-	// Если в буфере остались данные, то выводим их в шестнадцатеричном представлении
+	// Если в буфере остались данные, то выводим их в шестнадцатеричном
+	// представлении
 	//
 	if (tbuf_len (_b) > 0)
-		tbuf_printf (_out, ", %i bytes unparsed %s", tbuf_len (_b), tbuf_to_hex (_b, _out->pool));
+		tbuf_printf (_out, ", %i bytes unparsed %s", tbuf_len (_b),
+					 tbuf_to_hex (_b, _out->pool));
 }
 
 /**
@@ -458,17 +453,30 @@ xlog_print (struct tbuf* _out, u16 _op, struct tbuf* _b)
 static void
 snap_print (struct tbuf* _out, struct tbuf* _row)
 {
+	//
+	// Заголовок записи снапшота
+	//
 	struct box_snap_row* snap = box_snap_row (_row);
 
-	if (snap_space == -1)
-	{
-		tbuf_printf (_out, "n:%i ", snap->object_space);
-		tuple_print (_out, snap->tuple_size, snap->data);
-	}
-	else if (snap_space == snap->object_space)
-	{
-		tuple_data_print (_out, snap->tuple_size, snap->data);
-	}
+	//
+	// Выводим данные записи снапшота
+	//
+	tbuf_printf (_out, "n:%i ", snap->object_space);
+	tuple_print (_out, snap->tuple_size, snap->data);
+
+	//
+	// Убираем из буфера данные записи, функции печати этого не делают
+	//
+	read_bytes (_row, sizeof (struct box_snap_row));
+	read_bytes (_row, snap->data_size);
+
+	//
+	// Если в буфере остались данные, то выводим их в шестнадцатеричном
+	// представлении
+	//
+	if (tbuf_len (_row) > 0)
+		tbuf_printf (_out, ", %i bytes unparsed %s", tbuf_len (_row),
+					 tbuf_to_hex (_row, _out->pool));
 }
 
 /**
@@ -603,12 +611,12 @@ box_row_to_a (u16 _tag, struct tbuf* _data)
 {
 	@try
 	{
-		struct tbuf* buf = tbuf_alloc (fiber->pool);
-		struct tbuf  tmp = *_data;
+		struct tbuf buf = TBUF (NULL, 0, fiber->pool);
+		struct tbuf tmp = *_data;
 
-		box_print_row (buf, _tag, &tmp);
+		box_print_row (&buf, _tag, &tmp);
 
-		return buf->ptr;
+		return buf.ptr;
 	}
 	@catch (id e)
 	{

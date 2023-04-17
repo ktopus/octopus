@@ -547,7 +547,8 @@ box_meta_rollback (struct box_meta_txn* _tx)
 		// Удаляем ранее распределённую память под таблицу
 		//
 		case CREATE_OBJECT_SPACE:
-			object_space_clear_stat_names (_tx->object_space);
+			if (_tx->object_space)
+				object_space_clear_stat_names (_tx->object_space);
 			free (_tx->object_space);
 			_tx->object_space = NULL;
 
@@ -558,7 +559,8 @@ box_meta_rollback (struct box_meta_txn* _tx)
 		// оператор break у предыдущего case отсутствует
 		//
 		case CREATE_INDEX:
-			[_tx->index free];
+			if (_tx->index)
+				[_tx->index free];
 			_tx->index = NULL;
 	}
 }
@@ -622,7 +624,6 @@ box_meta_cb (struct netmsg_head* _wbuf, struct iproto* _request)
 		// Подтверждаем выполнение команды
 		//
 		box_meta_commit (&tx);
-
 		iproto_reply_small (_wbuf, _request, ERR_CODE_OK);
 	}
 	@catch (Error* e)
@@ -635,4 +636,4 @@ box_meta_cb (struct netmsg_head* _wbuf, struct iproto* _request)
 	}
 }
 
-register_source ();
+register_source ()

@@ -1,6 +1,48 @@
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+! Проверяем работу итератора в lua-функции !
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+# box.ping()
+:pong
+
+# box.create_shard(0)
+:success
+
+# box.insert(["00"])
+1
+
+# box.insert(["aa"])
+1
+
+# box.insert(["abc"])
+1
+
+# box.insert(["abcd"])
+1
+
+# box.insert(["abce"])
+1
+
+# box.insert(["def"])
+1
+
 # box.lua("user_proc.iterator", "0", "", "6")
 [["00"], ["aa"], ["abc"], ["abcd"], ["abce"], ["def"]]
 
 # box.lua("user_proc.iterator", "0", "ab", "3")
 [["abc"], ["abcd"], ["abce"]]
+
+List of snaps
+=============
+00000000000000000001.snap
+
+List of xlogs
+=============
+00000000000000000002.xlog
+
+List of pids
+============
+
+Errors in octopus.log
+=====================
+
 

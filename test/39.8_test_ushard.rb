@@ -4,36 +4,170 @@
 $: << File.dirname($0)
 require '39_test_ushard'
 
-$one_env.meta 'shard 1 create por'
-$one_env.meta 'shard 1 obj_space 0 create tree unique string 0'
+puts '!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!'
+puts '! Проверяем, что новый инстанс, добавленный в шард, корректно !'
+puts '! загружается не с начального снашота                         !'
+puts '!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!'
 
-10.times {|i|
-  $one.insert_nolog [i, "one#{i}"], :shard => 1
-}
+#
+# Выводим состояние шарда на инстансах
+#
+shard_info_show 0, P01_ADMIN_PORT, 5, "p01"
+shard_info_show 0, P02_ADMIN_PORT, 5, "p02"
+shard_info_show 0, P03_ADMIN_PORT, 5, "p03"
 
-$one_env.env_eval do
-  snapshot
-  wait_for "readable 00000000000000000013.snap" do
-    FileTest.readable? '00000000000000000013.snap'
-  end
-  rm '00000000000000000001.snap'
-  restart
-  puts "restart\n"
-  $one.reconnect
-  $one.ping
+#
+# На первом сервере
+#
+$p01.env_eval do
+	#
+	# Подключаемся к серверу
+	#
+	connect_eval do
+		#
+		# Задаём имя соединения, чтобы сделать более читаемым лог
+		#
+		@connect_name = "p01"
+
+		#
+		# Проверяем наличие соединения с сервером
+		#
+		ping
+
+		#
+		# Создаём пятый шард (для разнообразия), который размещён только на
+		# p01
+		#
+		create_shard 5
+
+		#
+		# Создаём в данном шарде таблицу (0)
+		#
+		create_object_space 0, :shard => 5, :index => DEFIDX
+
+		#
+		# Вставляем 10 записей
+		#
+		10.times do |i|
+			insert [i, "one#{i}"], :shard => 5
+		end
+	end
+
+	#
+	# Сбрасываем снапшот
+	#
+	snapshot
+	wait_for "00000000000000000015.snap" do
+		File.open "00000000000000000015.snap"
+	end
+
+	#
+	# Подключаемся к серверу
+	#
+	connect_eval do
+		#
+		# Вставляем ещё 10 записей
+		#
+		10.times do |i|
+			insert [i + 10, "one#{i + 10}"], :shard => 5
+		end
+	end
+
+	#
+	# Удаляем начальный снапшот и журнал
+	#
+	rm "00000000000000000001.snap"
+	rm "00000000000000000002.xlog"
 end
 
-# join two into shard 1
-$two_env.meta 'shard 1 add_replica two'
-sleep 0.1
-$one.insert [42, "One"], :shard => 1
+#
+# Перезапускаем все сервера, чтобы убедиться, что их состояние корректно
+# восстанавливается. Перезапускаем так, чтобы не было сообщений о проблемах
+# с соединениями
+#
+$p03.stop
+$p02.stop
+$p01.stop
+$p01.start
+$p02.start
+$p03.start
 
-$two_env.env_eval do
-  wait_for "readable 00000000000000000002.snap" do
-    FileTest.readable? '00000000000000000002.snap'
-  end
+#
+# Ждём пока до всех инстансов доедет информация о шарде
+#
+sleep 3
 
-  stop
-  puts `./octopus --cat 00000000000000000002.snap`.gsub(/ tm:\d+(\.\d+)? /, ' ')
-  puts `./octopus --cat 00000000000000000002.xlog`.gsub(/ tm:\d+(\.\d+)? /, ' ')
+#
+# Выводим состояние шарда на инстансах
+#
+shard_info_show 0, P01_ADMIN_PORT, 5, "p01"
+shard_info_show 0, P02_ADMIN_PORT, 5, "p02"
+shard_info_show 0, P03_ADMIN_PORT, 5, "p03"
+
+#
+# Подключаемся ко второму серверу
+#
+$p02.connect_eval do
+	#
+	# Задаём имя соединения, чтобы сделать более читаемым лог
+	#
+	@connect_name = "p02"
+
+	#
+	# Проверяем наличие соединения с сервером
+	#
+	ping
+
+	#
+	# Добавляем данный инстанс к шарду
+	#
+	add_peer 5, "p02"
+
+	#
+	# Ждём, когда на данный инстанс приедут данные шарда с лидера
+	#
+	wait_for_sync 0, P01_ADMIN_PORT, 0, P02_ADMIN_PORT, 5
+end
+
+#
+# Выводим состояние шарда на инстансах
+#
+shard_info_show 0, P01_ADMIN_PORT, 5, "p01"
+shard_info_show 0, P02_ADMIN_PORT, 5, "p02"
+shard_info_show 0, P03_ADMIN_PORT, 5, "p03"
+
+#
+# Останавливаем третий инстанс и анализируем его окружение
+#
+$p03.env_eval do
+	stop
+
+	puts '!!!!!!!!!!!!!!!!!!!'
+	puts '! p03 environment !'
+	puts '!!!!!!!!!!!!!!!!!!!'
+	footprint
+end
+
+#
+# Останавливаем второй инстанс и анализируем его окружение
+#
+$p02.env_eval do
+	stop
+
+	puts '!!!!!!!!!!!!!!!!!!!'
+	puts '! p02 environment !'
+	puts '!!!!!!!!!!!!!!!!!!!'
+	footprint
+end
+
+#
+# Останавливаем первый инстанс и анализируем его окружение
+#
+$p01.env_eval do
+	stop
+
+	puts '!!!!!!!!!!!!!!!!!!!'
+	puts '! p01 environment !'
+	puts '!!!!!!!!!!!!!!!!!!!'
+	footprint
 end

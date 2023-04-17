@@ -4,73 +4,135 @@
 $: << File.dirname($0) + '/lib'
 require 'run_env'
 
-class ShardEnv < RunEnv
-  def initialize
-    @test_root_suffix = "_#@hostname"
-    super
-    @secondary_port = nil
-  end
+P01_ADMIN_PORT = 33015
+P02_ADMIN_PORT = 33025
+P03_ADMIN_PORT = 33035
 
-  def config
-    super(:hostname => @hostname, :object_space => false) + <<EOD
-run_crc_delay=-1
-nop_hb_delay=-1
-EOD
-  end
+#
+# Определяем параметры для создания индекса
+#
+DEFIDX = {:type => :FASTTREE, :unique => 1, :field_0 => { :type => :STRING, :index => 0 , :sort_order => :DESC }}
 
-  def meta(arg)
-    puts "# #@hostname.meta(#{arg})"
-    puts `perl client/shard/shardbox.pl -s=localhost:#{33013 + (@port_offset || 0)} #{arg}`
-    puts
-  end
+##
+# Определяем первый инстанс для тестирования работы шардов
+#
+class P01Env < RunEnv
+	def initialize
+		#
+		# Определяем суффикс каталога запуска инстанса, чтобы он не пересекался
+		# с другими инстансами
+		#
+		@test_root_suffix = "_p01"
+
+		super
+	end
+
+	def config
+		super(object_space: false, hostname: "p01")
+	end
 end
 
-class OneEnv < ShardEnv
-  def initialize
-    @hostname = "one"
-    super
-  end
+##
+# Определяем второй инстанс для тестирования работы шардов
+#
+class P02Env < RunEnv
+	def initialize
+		#
+		# Определяем суффикс каталога запуска инстанса, чтобы он не пересекался
+		# с другими инстансами
+		#
+		@test_root_suffix = "_p02"
+
+		#
+		# Определяем смещение для портов, чтобы инстансы не конфликтовали
+		# между собой за порты при запуске на одной машине
+		#
+		@port_offset = 10
+
+		super
+	end
+
+	def config
+		super(object_space: false, hostname: "p02")
+	end
 end
 
-class TwoEnv < ShardEnv
-  def initialize
-    @port_offset = 10
-    @hostname = "two"
-    super
-  end
+##
+# Определяем третий инстанс для тестирования работы шардов
+#
+class P03Env < RunEnv
+	def initialize
+		#
+		# Определяем суффикс каталога запуска инстанса, чтобы он не пересекался
+		# с другими инстансами
+		#
+		@test_root_suffix = "_p03"
+
+		#
+		# Определяем смещение для портов, чтобы два инстанса не конфликтовали
+		# между собой за порты при запуске на одной машине
+		#
+		@port_offset = 20
+
+		super
+	end
+
+	def config
+		super(object_space: false, hostname: "p03")
+	end
 end
 
-class ThreeEnv < ShardEnv
-  def initialize
-    @port_offset = 20
-    @hostname = "three"
-    @skip_init = true
-    super
-  end
+puts '!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!'
+puts '! Проверяем создание и запуск трёх инстансов кластера !'
+puts '!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!'
+
+#
+# Запускаем первый инстанс и проверяем, что он запущен
+#
+$p01 = P01Env.new
+$p01.start
+$p01.connect_eval do
+	#
+	# Задаём имя соединения, чтобы сделать более читаемым лог
+	#
+	@connect_name = "p01"
+
+	#
+	# Проверяем наличие соединения с сервером
+	#
+	ping
 end
 
-$one_env = OneEnv.new
-$one = $one_env.connect_eval do
-  self.connect_name = "one"
-  ping
-  self
+#
+# Запускаем второй инстанс и проверяем, что он запущен
+#
+$p02 = P02Env.new
+$p02.start
+$p02.connect_eval do
+	#
+	# Задаём имя соединения, чтобы сделать более читаемым лог
+	#
+	@connect_name = "p02"
+
+	#
+	# Проверяем наличие соединения с сервером
+	#
+	ping
 end
 
-$two_env = TwoEnv.new
-$two = $two_env.connect_eval do
-  self.connect_name = "two"
-  ping
-  self
+#
+# Запускаем третий инстанс и проверяем, что он запущен
+#
+$p03 = P03Env.new
+$p03.start
+$p03.connect_eval do
+	#
+	# Задаём имя соединения, чтобы сделать более читаемым лог
+	#
+	@connect_name = "p03"
+
+	#
+	# Проверяем наличие соединения с сервером
+	#
+	ping
 end
-
-# $three = ThreeEnv.new.connect_eval do
-#   ping
-#   self
-# end
-
-
-DEFIDX = {:type => :FASTTREE, :unique => 1,
-          :field_0 => { :type => :STRING, :index => 0 , :sort_order => :DESC }}
-
-
-# HOF нужен для тестирования переключения

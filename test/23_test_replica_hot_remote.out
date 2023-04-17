@@ -1,12 +1,56 @@
-# box.ping()
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+! Проверяем простейший вариант репликации данных !
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+# master.ping()
 :pong
 
-# box.insert(["0", "a", "b", "c", "d"])
+# master.create_shard(0)
+:success
+
+# master.insert(["0", "a", "b", "c", "d"])
 1
 
-# box.select(["0"])
+# master.select("0")
 [["0", "a", "b", "c", "d"]]
 
-# box.select(["0"])
+# slave.select("0")
 [["0", "a", "b", "c", "d"]]
+
+# slave.insert(["0", "a", "b", "c", "d"])
+Failed with: {code: 0x102, message: 'no leader found'}
+!!!!!!!!!!!!!!!!!!!!!
+! Slave environment !
+!!!!!!!!!!!!!!!!!!!!!
+List of snaps
+=============
+00000000000000000001.snap
+
+List of xlogs
+=============
+00000000000000000002.xlog
+
+List of pids
+============
+
+Errors in octopus.log
+=====================
+
+
+!!!!!!!!!!!!!!!!!!!!!!
+! Master environment !
+!!!!!!!!!!!!!!!!!!!!!!
+List of snaps
+=============
+00000000000000000001.snap
+
+List of xlogs
+=============
+00000000000000000002.xlog
+
+List of pids
+============
+
+Errors in octopus.log
+=====================
+
 

@@ -1,336 +1,780 @@
+##
+# @file
+# @brief Реализация запросов к серверу Octopus с модулем Box
+# @author Yuriy Vostrikov
+# @author Sergey N. Yatskevich <syatdkevich@gmail.com>
 #
-# Copyright (C) 2009, 2010, 2011, 2013 Mail.RU
-# Copyright (C) 2009, 2010, 2011, 2013 Yuriy Vostrikov
+# @copyright Mail.RU
 #
-# Redistribution and use in source and binary forms, with or without
-# modification, are permitted provided that the following conditions
-# are met:
-# 1. Redistributions of source code must retain the above copyright
-#    notice, this list of conditions and the following disclaimer.
-# 2. Redistributions in binary form must reproduce the above copyright
-#    notice, this list of conditions and the following disclaimer in the
-#    documentation and/or other materials provided with the distribution.
-#
-# THIS SOFTWARE IS PROVIDED BY AUTHOR AND CONTRIBUTORS ``AS IS'' AND
-# ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
-# IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
-# ARE DISCLAIMED.  IN NO EVENT SHALL AUTHOR OR CONTRIBUTORS BE LIABLE
-# FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
-# DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS
-# OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
-# HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
-# LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY
-# OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
-# SUCH DAMAGE.
-#
-
 require 'iproto'
+require 'octopus'
 
-# FIXME: ugly wrapper. Is there a better way?
+##
+# Для того, чтобы отличить 32-х разрядные целые от 64-х разрядных реализован
+# данный враппер. Принято следующее соглашение - если число представлено как
+# Integer, то оно упаковывается как 32-х разрядное целое, а если как данный
+# тип (Quad), то оно упаковывается как 64-х разрядное целое
+#
+# FIXME: есть ли лучший способ решения данной задачи?
+#
 class Quad
-  def initialize(i)
-    @__value = i
-  end
-  def to_i
-    @__value
-  end
+	def initialize(i)
+		@__value = i
+	end
+
+	def to_i
+		@__value
+	end
 end
 
+##
+# Функция для упрощения преобразования типа Integer в тип Quad
+#
 def q(i)
-  Quad.new(i)
+	Quad.new(i)
 end
 
-class SilverBox < IProtoRetCode
-  BOX_RETURN_TUPLE = 0x01
+##
+# Класс, реализующий запросы к модулю Box
+#
+class SilverBox < Octopus
+	##
+	# Флаг возврата записей в результате
+	#
+	BOX_RETURN_TUPLE = 0x01
 
-  def initialize(host = '0:33013', param = {})
-    @object_space = param[:object_space] || 0
-    super(host, param)
-  end
+	##
+	# Версия описания индекса
+	#
+	BOX_INDEX_VERSION = 0x10
 
-  attr_accessor :object_space
+	##
+	# Коды запросов для операций над данными
+	#
+	BOX_OP_INSERT              = 13
+	BOX_OP_SELECT              = 17
+	BOX_OP_UPDATE_FIELDS       = 19
+	BOX_OP_DELETE_1_3          = 20
+	BOX_OP_EXEC_LUA            = 22
+	BOX_OP_CREATE_OBJECT_SPACE = 240
+	BOX_OP_CREATE_INDEX        = 241
+	BOX_OP_DROP_OBJECT_SPACE   = 242
+	BOX_OP_DROP_INDEX          = 243
+	BOX_OP_TRUNCATE            = 244
 
-  def msg(message)
-    message[:code] |= message[:shard] << 16 if message[:shard]
-    super(message)
-  end
+	##
+	# Конструктор класса
+	#
+	def initialize(host = '0:33013', param = {})
+		@object_space = param[:object_space] || 0
+		super(host, param)
+	end
 
-  def pack_field(value)
-    case value
-    when Quad
-      [8, value.to_i].pack('wQ')
-    when Integer
-      [4, value].pack('wL')
-    when String
-      fail "string too long" if value.bytesize > 1024 * 1024
-      [value.bytesize, value].pack('wa*')
-    else
-      fail "unsupported field class #{value.class}"
-    end
-  end
+	##
+	# Создать шард с модулем Box в качестве объекта состояния
+	#
+	def create_shard(shard, *peers)
+		super(shard, :RAFT, "Box", *peers)
+	end
 
-  def pack_key(key)
-    if key.is_a? Array then
-      result = ""
-      result <<= [key.length].pack("L")
-      key.each do |subkey|
-        result <<= pack_field(subkey)
-      end
-      result
-    else
-      [1].pack("L") + pack_field(key)
-    end
-  end
+	##
+	# Таблица по умолчанию для выполнения запросов к данным
+	#
+	attr_accessor :object_space
 
-  # poor man emulation of perl's pack("w/a*")
-  def pack(values, pattern)
-    raw = []
-    pattern.split(/\s+/).each do |fmt|
-      fail "not enough values given" unless values[0]
+	##
+	# Вернуть заданное значение, упакованное для передачи в запросе в виде
+	# строки байт
+	#
+	def pack_field(value)
+		case value
+			when Quad
+				[8, value.to_i].pack('wQ')
+			when Integer
+				[4, value].pack('wL')
+			when String
+				fail "string too long" if value.bytesize > (1024*1024)
+				[value.bytesize, value].pack('wa*')
+			else
+				fail "unsupported field class #{value.class}"
+		end
+	end
 
-      case fmt
-      when 'l', 'L', 'a*', 'C'
-        raw << [values.shift].pack(fmt)
-      when /^(L|w)\/$/
-        raw << [values[0].length].pack($1)
-      when 'field'
-        raw << pack_field(values.shift)
-      when 'field*'
-        values.shift.each {|x| raw << pack_field(x) }
-      when 'key'
-        raw << pack_key(values.shift)
-      when 'key*'
-        values.shift.each { |x| raw << pack_key(x) }
-      else
-        fail "unknown pack format: '#{fmt}'"
-      end
-    end
-    raw.join ''
-  end
+	##
+	# Вернуть ключ или набор ключей, упакованный для передачи в запросе в
+	# виде строки байт
+	#
+	def pack_key(key)
+		if key.is_a? Array
+			result = ""
+			result << [key.length].pack("L")
+			key.each do |subkey|
+				result << pack_field(subkey)
+			end
+			result
+		else
+			[1].pack("L") + pack_field(key)
+		end
+	end
 
-  def unpack_field!(data)
-    # is there an efficient way to simulate perl's unpack("w/a") ?
-    byte_size = data.unpack('w')[0]
-    data.slice!(0 .. [byte_size].pack('w').bytesize - 1)
-    if byte_size > 0
-      return data.slice!(0 .. byte_size - 1)
-    else
-      return ''
-    end
-  end
+	##
+	# Упрощённая реализация perl'ового pack("w/a*")
+	#
+	def pack(values, pattern)
+		raw = []
+		pattern.split(/\s+/).each do |fmt|
+			fail "not enough values given" unless values[0]
 
-  def unpack_tuple!(data)
-    tuple = []
-    byte_size, cardinality = data.slice!(0 .. 7).unpack("LL")
-    tuple_data = data.slice!(0 .. byte_size - 1)
-    cardinality.times do
-      tuple << unpack_field!(tuple_data)
-    end
-    tuple
-  end
+			case fmt
+				when 'l', 'L', 'a*', 'C'
+					raw << [values.shift].pack(fmt)
+				when /^(L|w)\/$/
+					raw << [values[0].length].pack($1)
+				when 'field'
+					raw << pack_field(values.shift)
+				when 'field*'
+					values.shift.each {|x| raw << pack_field(x) }
+				when 'key'
+					raw << pack_key(values.shift)
+				when 'key*'
+					values.shift.each { |x| raw << pack_key(x) }
+				else
+					fail "unknown pack format: '#{fmt}'"
+			end
+		end
+		raw.join ''
+	end
 
-  def unpack_reply!(reply, param)
-    tuples_affected = reply.slice!(0 .. 3).unpack('L')[0]
-    if param[:return_tuple]
-      tuples = []
-      tuples_affected.times do
-        tuples << unpack_tuple!(reply)
-      end
-      tuples
-    else
-      tuples_affected
-    end
-  end
+	##
+	# Распаковать поле из последовательности байт с удалением его из исходной
+	# последовательности
+	#
+	# FIXME: есть ли лучший способ эмулировать perl'овый unpack("w/a") ?
+	#
+	def unpack_field!(data)
+		#
+		# Извлекаем размер поля данных, упакованный в формате BER
+		#
+		byte_size = data.unpack('w')[0]
+		#
+		# Удаляем из массива данных извлечённый размер (повторная упаковка
+		# нужна, чтобы вычислить размер удаляемого блока данных)
+		#
+		data.slice!(0 .. [byte_size].pack('w').bytesize - 1)
+		#
+		# Удаляем из данных извлечённое поле и возвращаем его значение
+		#
+		if byte_size > 0
+			return data.slice!(0 .. byte_size - 1)
+		else
+			return ''
+		end
+	end
 
-  private :pack_field, :pack_key, :pack
-  private :unpack_field!, :unpack_tuple!, :unpack_reply!
+	##
+	# Распаковать запись из последовательности байт в массив значений с
+	# удалением её из последовательности байт
+	#
+	def unpack_tuple!(data)
+		tuple = []
+		byte_size, cardinality = data.slice!(0 .. 7).unpack("LL")
+		tuple_data = data.slice!(0 .. byte_size - 1)
+		cardinality.times do
+			tuple << unpack_field!(tuple_data)
+		end
+		tuple
+	end
 
-  def insert(tuple, param = {})
-    object_space = param[:object_space] || @object_space
-    shard = param[:shard] || 0
-    flags = 0
-    flags |= BOX_RETURN_TUPLE if param[:return_tuple]
+	##
+	# Распаковать ответ в список записей
+	#
+	def unpack_reply!(reply, param)
+		#
+		# Число записей, затронутых запросом (возвращается в виде 32-х битного
+		# числа)
+		#
+		tuples_affected = reply.slice!(0 .. 3).unpack('L')[0]
 
-    tuple = [tuple] if tuple.is_a?(Integer)
-    reply = msg :code => 13, :shard => shard, :raw => pack([object_space, flags, tuple], 'L L L/ field*')
-    unpack_reply!(reply, param)
-  end
+		#
+		# Если это ответ, который возвращает записи (например на запрос select),
+		# то извлекаем их в массив записей и возвращаем его. Иначе возвращаем
+		# число записей, затронутых запросом
+		#
+		if param[:return_tuple]
+			tuples = []
+			tuples_affected.times do
+				tuples << unpack_tuple!(reply)
+			end
+			tuples
+		else
+			tuples_affected
+		end
+	end
 
-  def delete(key, param = {})
-    object_space = param[:object_space] || @object_space
-    shard = param[:shard] || 0
-    tuples_affected, = msg(:code => 20, :shard => shard, :raw => pack([object_space, key], 'L key')).unpack('L')
-    tuples_affected
-  end
+	#
+	# Скрываем от использования часть методов
+	#
+	private :pack_field, :pack_key, :pack
+	private :unpack_field!, :unpack_tuple!, :unpack_reply!
 
-  def select(*keys)
-    param = keys[-1].is_a?(Hash) ? keys.pop : {}
-    return [] if keys.length == 0
-    object_space = param[:object_space] || @object_space
-    shard = param[:shard] || 0
-    offset = param[:offset] || 0
-    limit = param[:limit] || 4294967295
-    index = param[:index] || 0
+	##
+	# Вставить запись в таблицу
+	#
+	def insert(tuple, param = {})
+		#
+		# Если таблица не задана, то используем таблицу по умолчанию
+		#
+		object_space = param[:object_space] || @object_space
+		#
+		# Если шард не задан, то используем нулевой шард
+		#
+		shard = param[:shard] || 0
 
-    reply = msg :code => 17, :shard => shard, :raw => pack([object_space, index, offset, limit, keys], 'L L L L L/ key*')
-    unpack_reply!(reply, :return_tuple => true)
-  end
+		#
+		# Набор флагов запроса
+		#
+		flags = 0
+		#
+		# Если задан возврат вставленных записей как результата операции, то
+		# устанавливаем соответствующий флаг запроса
+		#
+		flags |= BOX_RETURN_TUPLE if param[:return_tuple]
 
-  def update_fields(key, *ops)
-    return [] if ops.length == 0
-    param = ops[-1].is_a?(Hash) ? ops.pop : {}
-    object_space = param[:object_space] || @object_space
-    shard = param[:shard] || 0
-    flags = 0
-    flags |= BOX_RETURN_TUPLE if param[:return_tuple]
-    ops.map! do |op|
-      fail "op must be Array" unless op.is_a? Array
-      case op[1]
-      when :set, :add, :and, :or, :xor
-        ar = {:set => 0, :add => 1, :and => 2, :or => 3, :xor => 4}
-        op = [op[0], ar[op[1]], pack_field(op[2])].pack("LCa*")
-      when :splice
-        op = [op[0], 0x05, pack_field([4, op[2], 4, op[3], pack_field(op[4])].pack("wLwLa*"))].pack("LCa*")
-      when :delete
-        op = [op[0], 0x06, pack_field("")].pack("LCa*")
-      when :insert
-        op = [op[0], 0x07, pack_field(op[2])].pack("LCa*")
-      else
-        fail "unsupported op: '#{op[1]}'"
-      end
-    end
+		#
+		# Если исходная запись является целым числом, то преобразуем его в
+		# массив
+		#
+		tuple = [tuple] if tuple.is_a?(Integer)
 
-    reply = msg :code => 19, :shard => shard, :raw => pack([object_space, flags, key, ops.length, ops.join('')], 'L L key L a*')
-    unpack_reply!(reply, param)
-  end
+		#
+		# Упаковываем данные запроса
+		#
+		raw = pack([object_space, flags, tuple], 'L L L/ field*')
 
-  def lua(func_name, *args)
-    param = args[-1].is_a?(Hash) ? args.pop : {}
-    shard = param[:shard] || 0
-    reply = msg :code => 22, :shard => shard, :raw => pack([0, func_name, args], 'L field L/ field*')
-    unpack_reply!(reply, :return_tuple => true)
-  end
+		#
+		# Отправляем запрос на сервер и дожидаемся ответа
+		#
+		reply = msg :code => BOX_OP_INSERT, :shard => shard, :raw => raw
 
-  def leader
-    msg :code => 90, :raw => ''
-  end
+		#
+		# Распаковываем и возвращаем ответ
+		#
+		unpack_reply!(reply, param)
+	end
 
-  def pack_index_conf(conf)
-    cardinalty = 0
-    version = 0x10
-    field_descr = []
-    conf.select {|key| key.match /^field_\d+$/ } .sort.each do |key, field|
-      field_descr << case field[:index]
-                     when 0..255 then field[:index]
-                     else fail "invalid field :index (#{key})"
-                     end
-      field_descr << case field[:sort_order]
-                     when nil, :ASC then 1
-                     when :DESC then -1
-                     else fail "invalid field :sort_order (#{key})"
-                     end
-      field_descr << case field[:type]
-                     when :UNUM16 then 1
-                     when :SNUM16 then 2
-                     when :UNUM32 then 3
-                     when :SNUM32 then 4
-                     when :UNUM64 then 5
-                     when :SNUM64 then 6
-                     when :STRING then 7
-                     when :UNUM8 then 8
-                     when :SNUM8 then 9
-                     else fail "invalid field :type (#{key})"
-                     end
-    end
-    cardinalty = field_descr.length / 3
-    fail "cardinality invalid" if cardinalty < 1 or cardinalty > 8
-    descr = [version, cardinalty]
-    descr << case conf[:type]
-             when nil, :HASH then 1
-             when :NUMHASH then 2
-             when :SPTREE then 3
-             when :FASTTREE then 4
-             when :COMPACTTREE then 5
-             else fail ":type invalid"
-             end
-    descr << case conf[:unique]
-             when 0, false, nil then 0
-             when 1, true then 1
-             else fail ":unique invalid"
-             end
-    descr += field_descr
-  end
+	##
+	# Удалить запись из таблицы по значению ключа
+	#
+	def delete(key, param = {})
+		#
+		# Если таблица не задана, то используем таблицу по умолчанию
+		#
+		object_space = param[:object_space] || @object_space
+		#
+		# Если шард не задан, то используем нулевой шард
+		#
+		shard = param[:shard] || 0
 
-  def create_object_space(n, conf)
-    flags = 0
-    cardinalty = conf[:cardinalty] || 0
-    flags |= 1 unless conf[:no_snap]
-    flags |= 2 unless conf[:no_wal]
-    shard = conf[:shard] || 0
-    fail ":shard missing" unless conf[:shard]
-    fail ":index missing" unless conf[:index]
-    msg :code => 240, :shard => shard, :raw => [n, flags, cardinalty, *pack_index_conf(conf[:index])].pack("LLC*")
-    :success
-  end
+		#
+		# Упаковываем данные запроса
+		#
+		raw = pack([object_space, key], 'L key')
 
-  def create_index(i, index_conf)
-    flags = 0
-    shard = index_conf[:shard] || 0
-    msg :code => 241, :shard => shard, :raw => [@object_space, flags, i, *pack_index_conf(index_conf)].pack("LLCC*")
-    :success
-  end
+		#
+		# Отправляем запрос на сервер и дожидаемся ответа
+		#
+		reply = msg :code => BOX_OP_DELETE_1_3, :shard => shard, :raw => raw
 
-  def drop_object_space(n, param = {})
-    flags = 0
-    shard = param[:shard] || 0
-    msg :code => 242, :shard => shard, :raw => [n, flags].pack("LL")
-    :success
-  end
+		#
+		# Распаковываем и возвращаем число удалённых записей
+		#
+		reply.unpack('L')[0]
+	end
 
-  def drop_index(i, param = {})
-    flags = 0
-    shard = param[:shard] || 0
-    msg :code => 243, :raw => [@object_space, flags, i].pack("LLC")
-    :success
-  end
+	##
+	# Запросить записи с заданным набором ключей
+	#
+	def select(*keys)
+		#
+		# Если последним аргументом функции является хэш, то это список
+		# параметров запроса
+		#
+		param = keys[-1].is_a?(Hash) ? keys.pop : {}
+		#
+		# Если после удаления из списка аргументов параметров запроса не
+		# осталось ни одного ключа, то ничего не делаем
+		#
+		return [] if keys.length == 0
 
-  def truncate(param = {})
-    flags = 0
-    shard = param[:shard] || 0
-    msg :code => 244, :shard => shard, :raw => [@object_space, flags].pack("LL")
-    :success
-  end
+		#
+		# Если таблица не задана, то используем таблицу по умолчанию
+		#
+		object_space = param[:object_space] || @object_space
+		#
+		# Если шард не задан, то используем нулевой шард
+		#
+		shard = param[:shard] || 0
+		#
+		# Если смещение не задано
+		#
+		offset = param[:offset] || 0
+		#
+		# Если ограничение на число записей не задано, то задаём максимально
+		# возможное
+		#
+		limit = param[:limit] || 4294967295
+		#
+		# Если не задан используемый индекс, то используем первичный ключ
+		#
+		index = param[:index] || 0
 
+		#
+		# Упаковываем данные запроса
+		#
+		raw = pack([object_space, index, offset, limit, keys], 'L L L L L/ key*')
 
-  def create_shard(shard, type, *rep)
-    version = 1
-    subcode = 0 # create
-    type = {:POR => 0, :PAXOS =>1}[type]
-    4.times do |i| rep[i] ||= "" end
+		#
+		# Отправляем запрос на сервер и дожидаемся ответа
+		#
+		reply = msg :code => BOX_OP_SELECT, :shard => shard, :raw => raw
 
-    msg :code => 0xff02, :shard => shard,
-        :raw => [version, subcode, type, *rep].pack("CCC" + ("a16" * 4))
-    :success
-  end
+		#
+		# Распаковываем присланные записи в массив
+		#
+		unpack_reply!(reply, :return_tuple => true)
+	end
 
-  def shard_rt
-    msg :code => 0xff04, :raw => ""
-  end
+	##
+	# Выполнить заданный набор операций по обновлению полей записей
+	#
+	def update_fields(key, *ops)
+		#
+		# Если последним аргументом является хэш, то это список параметров
+		# запроса
+		#
+		param = ops[-1].is_a?(Hash) ? ops.pop : {}
 
-  def pks(*args)
-    param = args[-1].is_a?(Hash) ? args.pop : {}
-    object_space = param[:object_space] || @object_space
-    shard = param[:shard] || 0
-    func_name = 'user_proc.get_all_pkeys'
-    args.unshift object_space.to_s
-    reply = msg :code => 22, :shard => shard, :raw => pack([0, func_name, args], 'L field L/ field*')
+		#
+		# Если после удаления из списка аргументов параметров запроса не
+		# осталось ни одной операции, то ничего не делаем
+		#
+		return [] if ops.length == 0
 
-    pks = []
-    count = reply.slice!(0 .. 3).unpack('L')[0]
-    count.times do
-      pks << unpack_field!(reply)
-    end
-    pks
-  end
+		#
+		# Если таблица не задана, то используем таблицу по умолчанию
+		#
+		object_space = param[:object_space] || @object_space
+		#
+		# Если шард не задан, то используем нулевой шард
+		#
+		shard = param[:shard] || 0
+
+		#
+		# Набор флагов запроса
+		#
+		flags = 0
+		#
+		# Если задан возврат вставленных записей как результата операции, то
+		# устанавливаем соответствующий флаг запроса
+		#
+		flags |= BOX_RETURN_TUPLE if param[:return_tuple]
+
+		#
+		# Ассоциативный массив для преобразования типа операции из символьной
+		# константы в код операции
+		#
+		ar = {
+				:set    => 0,
+				:add    => 1,
+				:and    => 2,
+				:xor    => 3,
+				:or     => 4,
+				:splice => 5,
+				:delete => 6,
+				:insert => 7
+		}
+
+		#
+		# Упаковываем заданный набор операций во внутреннее представление
+		#
+		ops.map! do |op|
+			#
+			# Каждая операция в списке должна быть массивом из трёх полей:
+			#     0 - индекс поля записи к которому применяется операция;
+			#     1 - код операции
+			#     2..4 - дополнительные данные операции (например для операции
+			#         :set будет задан только элемент массива с индексом 2 и это
+			#         будет новое значение заданного поля)
+			#
+			fail "op must be Array" unless op.is_a? Array
+
+			#
+			# В зависимости от типа операции
+			#
+			case op[1]
+				when :set, :add, :and, :or, :xor
+					op = [op[0], ar[op[1]], pack_field(op[2])].pack("LCa*")
+
+				when :splice
+					op = [op[0], ar[op[1]], pack_field([4, op[2], 4, op[3], pack_field(op[4])].pack("wLwLa*"))].pack("LCa*")
+
+				when :delete
+					op = [op[0], ar[op[1]], pack_field("")].pack("LCa*")
+
+				when :insert
+					op = [op[0], ar[op[1]], pack_field(op[2])].pack("LCa*")
+
+				else
+					fail "unsupported op: '#{op[1]}'"
+			end
+		end
+
+		#
+		# Упаковываем данные запроса
+		#
+		raw = pack([object_space, flags, key, ops.length, ops.join('')], 'L L key L a*')
+
+		#
+		# Отправляем запрос на сервер и дожидаемся ответа
+		#
+		reply = msg :code => BOX_OP_UPDATE_FIELDS, :shard => shard, :raw => raw
+
+		#
+		# Распаковываем ответ в зависимости от заданных параметров
+		#
+		unpack_reply!(reply, param)
+	end
+
+	##
+	# Выполнить заданную функцию LUA на сервере
+	#
+	def lua(func_name, *args)
+		#
+		# Если последним аргументом является хэш, то это список параметров
+		# запроса
+		#
+		param = args[-1].is_a?(Hash) ? args.pop : {}
+		#
+		# Если шард не задан, то используем нулевой шард
+		#
+		shard = param[:shard] || 0
+
+		#
+		# Упаковываем данные запроса
+		#
+		raw = pack([0, func_name, args], 'L field L/ field*')
+
+		#
+		# Отправляем запрос на сервер и дожидаемся ответа
+		#
+		reply = msg :code => BOX_OP_EXEC_LUA, :shard => shard, :raw => raw
+
+		#
+		# Распаковываем ответ, который должен представлять собой набор записей
+		# в любом случае
+		#
+		unpack_reply!(reply, :return_tuple => true)
+	end
+
+	##
+	# Упаковка конфигурации индекса в последовательность байт
+	#
+	def pack_index_conf(conf)
+		#
+		# Выбираем из конфигурации описания полей индекса, упорядочиваем их
+		# по возрастанию индекса поля и преобразуем их в массив описания полей
+		#
+		field_descr = []
+		conf.select {|key| key.match /^field_\d+$/}.sort.each do |key, field|
+			field_descr <<
+				case field[:index]
+					when 0..255 then field[:index]
+					else fail "invalid field :index (#{key})"
+				end
+
+			field_descr <<
+				case field[:sort_order]
+					when nil, :ASC then 1
+					when :DESC then -1
+					else fail "invalid field :sort_order (#{key})"
+				end
+
+			field_descr <<
+				case field[:type]
+					when :UNUM16 then 1
+					when :SNUM16 then 2
+					when :UNUM32 then 3
+					when :SNUM32 then 4
+					when :UNUM64 then 5
+					when :SNUM64 then 6
+					when :STRING then 7
+					when :UNUM8 then 8
+					when :SNUM8 then 9
+					else fail "invalid field :type (#{key})"
+				end
+		end
+
+		cardinalty = field_descr.length/3
+		fail "cardinality invalid" if cardinalty < 1 or cardinalty > 8
+
+		descr = [BOX_INDEX_VERSION, cardinalty]
+		descr <<
+			case conf[:type]
+				when nil, :HASH then 0
+				when :NUMHASH then 1
+				when :SPTREE then 2
+				when :FASTTREE then 3
+				when :COMPACTTREE then 4
+				when :POSTREE then 5
+				when :PHASH then 6
+				else fail ":type invalid"
+			end
+		descr <<
+			case conf[:unique]
+				when 0, false, nil then 0
+				when 1, true then 1
+				else fail ":unique invalid"
+			end
+
+		descr += field_descr
+	end
+
+	##
+	# Создать таблицу с заданной конфигурацией
+	#
+	def create_object_space(n, conf)
+		#
+		# Конфигурация таблицы должна содержать описание первичного индекса
+		#
+		fail ":index missing" unless conf[:index]
+
+		#
+		# Количество полей таблицы
+		#
+		cardinalty = conf[:cardinalty] || 0
+
+		#
+		# Набор флагов запроса
+		#
+		flags = 0
+		flags |= 1 unless conf[:no_snap]
+		flags |= 2 unless conf[:no_wal]
+
+		#
+		# Если шард не задан, то используем нулевой шард
+		#
+		shard = conf[:shard] || 0
+
+		#
+		# Упаковываем данные запроса
+		#
+		raw = [n, flags, cardinalty, *pack_index_conf(conf[:index])].pack("LLC*")
+
+		#
+		# Отправляем запрос на сервер и дожидаемся ответа, который игнорируем
+		#
+		msg :code => BOX_OP_CREATE_OBJECT_SPACE, :shard => shard, :raw => raw
+
+		#
+		# Если в процессе выполнения запроса не возникло исключений, то
+		# команда выполнена успешно
+		#
+		:success
+	end
+
+	##
+	# Создать дополнительный индекс для заданной таблицы
+	#
+	def create_index(i, index_conf)
+		#
+		# Набор флагов запроса
+		#
+		flags = 0
+
+		#
+		# Если таблица не задана, то используем таблицу по умолчанию
+		#
+		object_space = index_conf[:object_space] || @object_space
+		#
+		# Если шард не задан, то используем нулевой шард
+		#
+		shard = index_conf[:shard] || 0
+
+		#
+		# Упаковываем данные запроса
+		#
+		raw = [object_space, flags, i, *pack_index_conf(index_conf)].pack("LLCC*")
+
+		#
+		# Отправляем запрос на сервер и дожидаемся ответа, который игнорируем
+		#
+		msg :code => BOX_OP_CREATE_INDEX, :shard => shard, :raw => raw
+
+		#
+		# Если в процессе выполнения запроса не возникло исключений, то
+		# команда выполнена успешно
+		#
+		:success
+	end
+
+	##
+	# Удалить заданную таблицу
+	#
+	def drop_object_space(n, param = {})
+		#
+		# Набор флагов запроса
+		#
+		flags = 0
+
+		#
+		# Если шард не задан, то используем нулевой шард
+		#
+		shard = param[:shard] || 0
+
+		#
+		# Упаковываем данные запроса
+		#
+		raw = [n, flags].pack("LL")
+
+		#
+		# Отправляем запрос на сервер и дожидаемся ответа, который игнорируем
+		#
+		msg :code => BOX_OP_DROP_OBJECT_SPACE, :shard => shard, :raw => raw
+
+		#
+		# Если в процессе выполнения запроса не возникло исключений, то
+		# команда выполнена успешно
+		#
+		:success
+	end
+
+	##
+	# Удалить заданный индекс
+	#
+	def drop_index(i, param = {})
+		#
+		# Набор флагов запроса
+		#
+		flags = 0
+
+		#
+		# Если таблица не задана, то используем таблицу по умолчанию
+		#
+		object_space = param[:object_space] || @object_space
+		#
+		# Если шард не задан, то используем нулевой шард
+		#
+		shard = param[:shard] || 0
+
+		#
+		# Упаковываем данные запроса
+		#
+		raw = [object_space, flags, i].pack("LLC")
+
+		#
+		# Отправляем запрос на сервер и дожидаемся ответа, который игнорируем
+		#
+		msg :code => BOX_OP_DROP_INDEX, :shard => shard, :raw => raw
+
+		#
+		# Если в процессе выполнения запроса не возникло исключений, то
+		# команда выполнена успешно
+		#
+		:success
+	end
+
+	##
+	# Удалить все данные из заданной таблицы
+	#
+	def truncate(param = {})
+		#
+		# Набор флагов запроса
+		#
+		flags = 0
+
+		#
+		# Если таблица не задана, то используем таблицу по умолчанию
+		#
+		object_space = param[:object_space] || @object_space
+		#
+		# Если шард не задан, то используем нулевой шард
+		#
+		shard = param[:shard] || 0
+
+		#
+		# Упаковываем данные запроса
+		#
+		raw = [object_space, flags].pack("LL")
+
+		#
+		# Отправляем запрос на сервер и дожидаемся ответа, который игнорируем
+		#
+		msg :code => BOX_OP_TRUNCATE, :shard => shard, :raw => raw
+
+		#
+		# Если в процессе выполнения запроса не возникло исключений, то
+		# команда выполнена успешно
+		#
+		:success
+	end
+
+	##
+	# Получить список всех первичных ключей заданной таблицы
+	#
+	def pks(*args)
+		#
+		# Если последним аргументом является хэш, то это список параметров
+		# запроса
+		#
+		param = args[-1].is_a?(Hash) ? args.pop : {}
+
+		#
+		# Если таблица не задана, то используем таблицу по умолчанию
+		#
+		object_space = param[:object_space] || @object_space
+		#
+		# Если шард не задан, то используем нулевой шард
+		#
+		shard = param[:shard] || 0
+
+		#
+		# Имя LUA-процедуры, которая выполняет сбор всех первичных ключей
+		# для заданной таблицы
+		#
+		func_name = 'user_proc.get_all_pkeys'
+
+		#
+		# Добавляем в начало списка аргументов функции номер таблицы в виде
+		# строки
+		#
+		args.unshift object_space.to_s
+
+		#
+		# Упаковываем данные запроса
+		#
+		raw = pack([0, func_name, args], 'L field L/ field*')
+
+		#
+		# Отправляем запрос на сервер и дожидаемся ответа
+		#
+		reply = msg :code => BOX_OP_EXEC_LUA, :shard => shard, :raw => raw
+
+		#
+		# Извлекаем из ответа число ключей
+		#
+		count = reply.slice!(0 .. 3).unpack('L')[0]
+
+		#
+		# Распаковываем список ключей в массив
+		#
+		pks = []
+		count.times do
+			pks << unpack_field!(reply)
+		end
+
+		#
+		# Возвращаем список ключей как результат работы метода
+		#
+		pks
+	end
 end
-

@@ -1,11 +1,44 @@
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+! Первый простейший тест                                                !
+!                                                                       !
+! По сути это скорее проверка работы тестового окружения, нежели самого !
+! octopus+box                                                           !
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 # box.ping()
 :pong
+
+# box.create_shard(0)
+:success
 
 # box.insert([1, 2, 3])
 1
 
+List of snaps
+=============
+00000000000000000001.snap
+00000000000000000006.snap
+
+List of xlogs
+=============
+00000000000000000002.xlog
+00000000000000000005.xlog
+
+List of pids
+============
+
+Errors in octopus.log
+=====================
+
+
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+! Проверяем простейшие операции с сервером - запуск, остановку, !
+! модификацию данных и перезапуск                               !
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 # box.ping()
 :pong
+
+# box.create_shard(0)
+:success
 
 # box.insert([0, 1, 2])
 1
@@ -3007,8 +3040,8 @@
 # box.insert([999, 1000, 1001])
 1
 
-# box.select(1, 500, 505, 999, 1001)
-[["\x01\x00\x00\x00", "\x02\x00\x00\x00", "\x03\x00\x00\x00"], ["\xF4\x01\x00\x00", "\xF5\x01\x00\x00", "\xF6\x01\x00\x00"], ["\xF9\x01\x00\x00", "\xFA\x01\x00\x00", "\xFB\x01\x00\x00"], ["\xE7\x03\x00\x00", "\xE8\x03\x00\x00", "\xE9\x03\x00\x00"]]
+# box.select(1, 2, 500, 505, 999, 1001)
+[["\x01\x00\x00\x00", "\x02\x00\x00\x00", "\x03\x00\x00\x00"], ["\x02\x00\x00\x00", "\x03\x00\x00\x00", "\x04\x00\x00\x00"], ["\xF4\x01\x00\x00", "\xF5\x01\x00\x00", "\xF6\x01\x00\x00"], ["\xF9\x01\x00\x00", "\xFA\x01\x00\x00", "\xFB\x01\x00\x00"], ["\xE7\x03\x00\x00", "\xE8\x03\x00\x00", "\xE9\x03\x00\x00"]]
 
 # box.insert([1])
 2
@@ -3016,138 +3049,158 @@
 # box.insert([2])
 2
 
-00000000000000000001.snap
-00000000000000001001.snap
-
-00000000000000000002.xlog
-00000000000000000100.xlog
-00000000000000000200.xlog
-00000000000000000300.xlog
-00000000000000000400.xlog
-00000000000000000500.xlog
-00000000000000000600.xlog
-00000000000000000700.xlog
-00000000000000000800.xlog
-00000000000000000900.xlog
-00000000000000001000.xlog
-00000000000000001002.xlog
-
-SNAP
-0.12
-Created-by: octopus
-SCN: 1001
-
-XLOG
-0.12
-Created-by: octopus
-SCN: 1002
-
-lsn:500 shard:0 scn:500 t:wal/usr13 INSERT n:0 flags:00000000 <498:"\xF2\x01\x00\x00", 499:"\xF3\x01\x00\x00", 500:"\xF4\x01\x00\x00">
-lsn:501 shard:0 scn:501 t:wal/usr13 INSERT n:0 flags:00000000 <499:"\xF3\x01\x00\x00", 500:"\xF4\x01\x00\x00", 501:"\xF5\x01\x00\x00">
-lsn:502 shard:0 scn:502 t:wal/usr13 INSERT n:0 flags:00000000 <500:"\xF4\x01\x00\x00", 501:"\xF5\x01\x00\x00", 502:"\xF6\x01\x00\x00">
-lsn:503 shard:0 scn:503 t:wal/usr13 INSERT n:0 flags:00000000 <501:"\xF5\x01\x00\x00", 502:"\xF6\x01\x00\x00", 503:"\xF7\x01\x00\x00">
-lsn:504 shard:0 scn:504 t:wal/usr13 INSERT n:0 flags:00000000 <502:"\xF6\x01\x00\x00", 503:"\xF7\x01\x00\x00", 504:"\xF8\x01\x00\x00">
-lsn:505 shard:0 scn:505 t:wal/usr13 INSERT n:0 flags:00000000 <503:"\xF7\x01\x00\x00", 504:"\xF8\x01\x00\x00", 505:"\xF9\x01\x00\x00">
-lsn:506 shard:0 scn:506 t:wal/usr13 INSERT n:0 flags:00000000 <504:"\xF8\x01\x00\x00", 505:"\xF9\x01\x00\x00", 506:"\xFA\x01\x00\x00">
-lsn:507 shard:0 scn:507 t:wal/usr13 INSERT n:0 flags:00000000 <505:"\xF9\x01\x00\x00", 506:"\xFA\x01\x00\x00", 507:"\xFB\x01\x00\x00">
-lsn:508 shard:0 scn:508 t:wal/usr13 INSERT n:0 flags:00000000 <506:"\xFA\x01\x00\x00", 507:"\xFB\x01\x00\x00", 508:"\xFC\x01\x00\x00">
-lsn:509 shard:0 scn:509 t:wal/usr13 INSERT n:0 flags:00000000 <507:"\xFB\x01\x00\x00", 508:"\xFC\x01\x00\x00", 509:"\xFD\x01\x00\x00">
-lsn:510 shard:0 scn:510 t:wal/usr13 INSERT n:0 flags:00000000 <508:"\xFC\x01\x00\x00", 509:"\xFD\x01\x00\x00", 510:"\xFE\x01\x00\x00">
-lsn:511 shard:0 scn:511 t:wal/usr13 INSERT n:0 flags:00000000 <509:"\xFD\x01\x00\x00", 510:"\xFE\x01\x00\x00", 511:"\xFF\x01\x00\x00">
-lsn:512 shard:0 scn:512 t:wal/usr13 INSERT n:0 flags:00000000 <510:"\xFE\x01\x00\x00", 511:"\xFF\x01\x00\x00", 512:"\x00\x02\x00\x00">
-lsn:513 shard:0 scn:513 t:wal/usr13 INSERT n:0 flags:00000000 <511:"\xFF\x01\x00\x00", 512:"\x00\x02\x00\x00", 513:"\x01\x02\x00\x00">
-lsn:514 shard:0 scn:514 t:wal/usr13 INSERT n:0 flags:00000000 <512:"\x00\x02\x00\x00", 513:"\x01\x02\x00\x00", 514:"\x02\x02\x00\x00">
-lsn:515 shard:0 scn:515 t:wal/usr13 INSERT n:0 flags:00000000 <513:"\x01\x02\x00\x00", 514:"\x02\x02\x00\x00", 515:"\x03\x02\x00\x00">
-lsn:516 shard:0 scn:516 t:wal/usr13 INSERT n:0 flags:00000000 <514:"\x02\x02\x00\x00", 515:"\x03\x02\x00\x00", 516:"\x04\x02\x00\x00">
-lsn:517 shard:0 scn:517 t:wal/usr13 INSERT n:0 flags:00000000 <515:"\x03\x02\x00\x00", 516:"\x04\x02\x00\x00", 517:"\x05\x02\x00\x00">
-lsn:518 shard:0 scn:518 t:wal/usr13 INSERT n:0 flags:00000000 <516:"\x04\x02\x00\x00", 517:"\x05\x02\x00\x00", 518:"\x06\x02\x00\x00">
-lsn:519 shard:0 scn:519 t:wal/usr13 INSERT n:0 flags:00000000 <517:"\x05\x02\x00\x00", 518:"\x06\x02\x00\x00", 519:"\x07\x02\x00\x00">
-lsn:520 shard:0 scn:520 t:wal/usr13 INSERT n:0 flags:00000000 <518:"\x06\x02\x00\x00", 519:"\x07\x02\x00\x00", 520:"\x08\x02\x00\x00">
-lsn:521 shard:0 scn:521 t:wal/usr13 INSERT n:0 flags:00000000 <519:"\x07\x02\x00\x00", 520:"\x08\x02\x00\x00", 521:"\x09\x02\x00\x00">
-lsn:522 shard:0 scn:522 t:wal/usr13 INSERT n:0 flags:00000000 <520:"\x08\x02\x00\x00", 521:"\x09\x02\x00\x00", 522:"\x0A\x02\x00\x00">
-lsn:523 shard:0 scn:523 t:wal/usr13 INSERT n:0 flags:00000000 <521:"\x09\x02\x00\x00", 522:"\x0A\x02\x00\x00", 523:"\x0B\x02\x00\x00">
-lsn:524 shard:0 scn:524 t:wal/usr13 INSERT n:0 flags:00000000 <522:"\x0A\x02\x00\x00", 523:"\x0B\x02\x00\x00", 524:"\x0C\x02\x00\x00">
-lsn:525 shard:0 scn:525 t:wal/usr13 INSERT n:0 flags:00000000 <523:"\x0B\x02\x00\x00", 524:"\x0C\x02\x00\x00", 525:"\x0D\x02\x00\x00">
-lsn:526 shard:0 scn:526 t:wal/usr13 INSERT n:0 flags:00000000 <524:"\x0C\x02\x00\x00", 525:"\x0D\x02\x00\x00", 526:"\x0E\x02\x00\x00">
-lsn:527 shard:0 scn:527 t:wal/usr13 INSERT n:0 flags:00000000 <525:"\x0D\x02\x00\x00", 526:"\x0E\x02\x00\x00", 527:"\x0F\x02\x00\x00">
-lsn:528 shard:0 scn:528 t:wal/usr13 INSERT n:0 flags:00000000 <526:"\x0E\x02\x00\x00", 527:"\x0F\x02\x00\x00", 528:"\x10\x02\x00\x00">
-lsn:529 shard:0 scn:529 t:wal/usr13 INSERT n:0 flags:00000000 <527:"\x0F\x02\x00\x00", 528:"\x10\x02\x00\x00", 529:"\x11\x02\x00\x00">
-lsn:530 shard:0 scn:530 t:wal/usr13 INSERT n:0 flags:00000000 <528:"\x10\x02\x00\x00", 529:"\x11\x02\x00\x00", 530:"\x12\x02\x00\x00">
-lsn:531 shard:0 scn:531 t:wal/usr13 INSERT n:0 flags:00000000 <529:"\x11\x02\x00\x00", 530:"\x12\x02\x00\x00", 531:"\x13\x02\x00\x00">
-lsn:532 shard:0 scn:532 t:wal/usr13 INSERT n:0 flags:00000000 <530:"\x12\x02\x00\x00", 531:"\x13\x02\x00\x00", 532:"\x14\x02\x00\x00">
-lsn:533 shard:0 scn:533 t:wal/usr13 INSERT n:0 flags:00000000 <531:"\x13\x02\x00\x00", 532:"\x14\x02\x00\x00", 533:"\x15\x02\x00\x00">
-lsn:534 shard:0 scn:534 t:wal/usr13 INSERT n:0 flags:00000000 <532:"\x14\x02\x00\x00", 533:"\x15\x02\x00\x00", 534:"\x16\x02\x00\x00">
-lsn:535 shard:0 scn:535 t:wal/usr13 INSERT n:0 flags:00000000 <533:"\x15\x02\x00\x00", 534:"\x16\x02\x00\x00", 535:"\x17\x02\x00\x00">
-lsn:536 shard:0 scn:536 t:wal/usr13 INSERT n:0 flags:00000000 <534:"\x16\x02\x00\x00", 535:"\x17\x02\x00\x00", 536:"\x18\x02\x00\x00">
-lsn:537 shard:0 scn:537 t:wal/usr13 INSERT n:0 flags:00000000 <535:"\x17\x02\x00\x00", 536:"\x18\x02\x00\x00", 537:"\x19\x02\x00\x00">
-lsn:538 shard:0 scn:538 t:wal/usr13 INSERT n:0 flags:00000000 <536:"\x18\x02\x00\x00", 537:"\x19\x02\x00\x00", 538:"\x1A\x02\x00\x00">
-lsn:539 shard:0 scn:539 t:wal/usr13 INSERT n:0 flags:00000000 <537:"\x19\x02\x00\x00", 538:"\x1A\x02\x00\x00", 539:"\x1B\x02\x00\x00">
-lsn:540 shard:0 scn:540 t:wal/usr13 INSERT n:0 flags:00000000 <538:"\x1A\x02\x00\x00", 539:"\x1B\x02\x00\x00", 540:"\x1C\x02\x00\x00">
-lsn:541 shard:0 scn:541 t:wal/usr13 INSERT n:0 flags:00000000 <539:"\x1B\x02\x00\x00", 540:"\x1C\x02\x00\x00", 541:"\x1D\x02\x00\x00">
-lsn:542 shard:0 scn:542 t:wal/usr13 INSERT n:0 flags:00000000 <540:"\x1C\x02\x00\x00", 541:"\x1D\x02\x00\x00", 542:"\x1E\x02\x00\x00">
-lsn:543 shard:0 scn:543 t:wal/usr13 INSERT n:0 flags:00000000 <541:"\x1D\x02\x00\x00", 542:"\x1E\x02\x00\x00", 543:"\x1F\x02\x00\x00">
-lsn:544 shard:0 scn:544 t:wal/usr13 INSERT n:0 flags:00000000 <542:"\x1E\x02\x00\x00", 543:"\x1F\x02\x00\x00", 544:" \x02\x00\x00">
-lsn:545 shard:0 scn:545 t:wal/usr13 INSERT n:0 flags:00000000 <543:"\x1F\x02\x00\x00", 544:" \x02\x00\x00", 545:"!\x02\x00\x00">
-lsn:546 shard:0 scn:546 t:wal/usr13 INSERT n:0 flags:00000000 <544:" \x02\x00\x00", 545:"!\x02\x00\x00", 546:"\x22\x02\x00\x00">
-lsn:547 shard:0 scn:547 t:wal/usr13 INSERT n:0 flags:00000000 <545:"!\x02\x00\x00", 546:"\x22\x02\x00\x00", 547:"#\x02\x00\x00">
-lsn:548 shard:0 scn:548 t:wal/usr13 INSERT n:0 flags:00000000 <546:"\x22\x02\x00\x00", 547:"#\x02\x00\x00", 548:"$\x02\x00\x00">
-lsn:549 shard:0 scn:549 t:wal/usr13 INSERT n:0 flags:00000000 <547:"#\x02\x00\x00", 548:"$\x02\x00\x00", 549:"%\x02\x00\x00">
-lsn:550 shard:0 scn:550 t:wal/usr13 INSERT n:0 flags:00000000 <548:"$\x02\x00\x00", 549:"%\x02\x00\x00", 550:"&\x02\x00\x00">
-lsn:551 shard:0 scn:551 t:wal/usr13 INSERT n:0 flags:00000000 <549:"%\x02\x00\x00", 550:"&\x02\x00\x00", 551:"'\x02\x00\x00">
-lsn:552 shard:0 scn:552 t:wal/usr13 INSERT n:0 flags:00000000 <550:"&\x02\x00\x00", 551:"'\x02\x00\x00", 552:"(\x02\x00\x00">
-lsn:553 shard:0 scn:553 t:wal/usr13 INSERT n:0 flags:00000000 <551:"'\x02\x00\x00", 552:"(\x02\x00\x00", 553:")\x02\x00\x00">
-lsn:554 shard:0 scn:554 t:wal/usr13 INSERT n:0 flags:00000000 <552:"(\x02\x00\x00", 553:")\x02\x00\x00", 554:"*\x02\x00\x00">
-lsn:555 shard:0 scn:555 t:wal/usr13 INSERT n:0 flags:00000000 <553:")\x02\x00\x00", 554:"*\x02\x00\x00", 555:"+\x02\x00\x00">
-lsn:556 shard:0 scn:556 t:wal/usr13 INSERT n:0 flags:00000000 <554:"*\x02\x00\x00", 555:"+\x02\x00\x00", 556:",\x02\x00\x00">
-lsn:557 shard:0 scn:557 t:wal/usr13 INSERT n:0 flags:00000000 <555:"+\x02\x00\x00", 556:",\x02\x00\x00", 557:"-\x02\x00\x00">
-lsn:558 shard:0 scn:558 t:wal/usr13 INSERT n:0 flags:00000000 <556:",\x02\x00\x00", 557:"-\x02\x00\x00", 558:".\x02\x00\x00">
-lsn:559 shard:0 scn:559 t:wal/usr13 INSERT n:0 flags:00000000 <557:"-\x02\x00\x00", 558:".\x02\x00\x00", 559:"/\x02\x00\x00">
-lsn:560 shard:0 scn:560 t:wal/usr13 INSERT n:0 flags:00000000 <558:".\x02\x00\x00", 559:"/\x02\x00\x00", 560:"0\x02\x00\x00">
-lsn:561 shard:0 scn:561 t:wal/usr13 INSERT n:0 flags:00000000 <559:"/\x02\x00\x00", 560:"0\x02\x00\x00", 561:"1\x02\x00\x00">
-lsn:562 shard:0 scn:562 t:wal/usr13 INSERT n:0 flags:00000000 <560:"0\x02\x00\x00", 561:"1\x02\x00\x00", 562:"2\x02\x00\x00">
-lsn:563 shard:0 scn:563 t:wal/usr13 INSERT n:0 flags:00000000 <561:"1\x02\x00\x00", 562:"2\x02\x00\x00", 563:"3\x02\x00\x00">
-lsn:564 shard:0 scn:564 t:wal/usr13 INSERT n:0 flags:00000000 <562:"2\x02\x00\x00", 563:"3\x02\x00\x00", 564:"4\x02\x00\x00">
-lsn:565 shard:0 scn:565 t:wal/usr13 INSERT n:0 flags:00000000 <563:"3\x02\x00\x00", 564:"4\x02\x00\x00", 565:"5\x02\x00\x00">
-lsn:566 shard:0 scn:566 t:wal/usr13 INSERT n:0 flags:00000000 <564:"4\x02\x00\x00", 565:"5\x02\x00\x00", 566:"6\x02\x00\x00">
-lsn:567 shard:0 scn:567 t:wal/usr13 INSERT n:0 flags:00000000 <565:"5\x02\x00\x00", 566:"6\x02\x00\x00", 567:"7\x02\x00\x00">
-lsn:568 shard:0 scn:568 t:wal/usr13 INSERT n:0 flags:00000000 <566:"6\x02\x00\x00", 567:"7\x02\x00\x00", 568:"8\x02\x00\x00">
-lsn:569 shard:0 scn:569 t:wal/usr13 INSERT n:0 flags:00000000 <567:"7\x02\x00\x00", 568:"8\x02\x00\x00", 569:"9\x02\x00\x00">
-lsn:570 shard:0 scn:570 t:wal/usr13 INSERT n:0 flags:00000000 <568:"8\x02\x00\x00", 569:"9\x02\x00\x00", 570:":\x02\x00\x00">
-lsn:571 shard:0 scn:571 t:wal/usr13 INSERT n:0 flags:00000000 <569:"9\x02\x00\x00", 570:":\x02\x00\x00", 571:";\x02\x00\x00">
-lsn:572 shard:0 scn:572 t:wal/usr13 INSERT n:0 flags:00000000 <570:":\x02\x00\x00", 571:";\x02\x00\x00", 572:"<\x02\x00\x00">
-lsn:573 shard:0 scn:573 t:wal/usr13 INSERT n:0 flags:00000000 <571:";\x02\x00\x00", 572:"<\x02\x00\x00", 573:"=\x02\x00\x00">
-lsn:574 shard:0 scn:574 t:wal/usr13 INSERT n:0 flags:00000000 <572:"<\x02\x00\x00", 573:"=\x02\x00\x00", 574:">\x02\x00\x00">
-lsn:575 shard:0 scn:575 t:wal/usr13 INSERT n:0 flags:00000000 <573:"=\x02\x00\x00", 574:">\x02\x00\x00", 575:"?\x02\x00\x00">
-lsn:576 shard:0 scn:576 t:wal/usr13 INSERT n:0 flags:00000000 <574:">\x02\x00\x00", 575:"?\x02\x00\x00", 576:"@\x02\x00\x00">
-lsn:577 shard:0 scn:577 t:wal/usr13 INSERT n:0 flags:00000000 <575:"?\x02\x00\x00", 576:"@\x02\x00\x00", 577:"A\x02\x00\x00">
-lsn:578 shard:0 scn:578 t:wal/usr13 INSERT n:0 flags:00000000 <576:"@\x02\x00\x00", 577:"A\x02\x00\x00", 578:"B\x02\x00\x00">
-lsn:579 shard:0 scn:579 t:wal/usr13 INSERT n:0 flags:00000000 <577:"A\x02\x00\x00", 578:"B\x02\x00\x00", 579:"C\x02\x00\x00">
-lsn:580 shard:0 scn:580 t:wal/usr13 INSERT n:0 flags:00000000 <578:"B\x02\x00\x00", 579:"C\x02\x00\x00", 580:"D\x02\x00\x00">
-lsn:581 shard:0 scn:581 t:wal/usr13 INSERT n:0 flags:00000000 <579:"C\x02\x00\x00", 580:"D\x02\x00\x00", 581:"E\x02\x00\x00">
-lsn:582 shard:0 scn:582 t:wal/usr13 INSERT n:0 flags:00000000 <580:"D\x02\x00\x00", 581:"E\x02\x00\x00", 582:"F\x02\x00\x00">
-lsn:583 shard:0 scn:583 t:wal/usr13 INSERT n:0 flags:00000000 <581:"E\x02\x00\x00", 582:"F\x02\x00\x00", 583:"G\x02\x00\x00">
-lsn:584 shard:0 scn:584 t:wal/usr13 INSERT n:0 flags:00000000 <582:"F\x02\x00\x00", 583:"G\x02\x00\x00", 584:"H\x02\x00\x00">
-lsn:585 shard:0 scn:585 t:wal/usr13 INSERT n:0 flags:00000000 <583:"G\x02\x00\x00", 584:"H\x02\x00\x00", 585:"I\x02\x00\x00">
-lsn:586 shard:0 scn:586 t:wal/usr13 INSERT n:0 flags:00000000 <584:"H\x02\x00\x00", 585:"I\x02\x00\x00", 586:"J\x02\x00\x00">
-lsn:587 shard:0 scn:587 t:wal/usr13 INSERT n:0 flags:00000000 <585:"I\x02\x00\x00", 586:"J\x02\x00\x00", 587:"K\x02\x00\x00">
-lsn:588 shard:0 scn:588 t:wal/usr13 INSERT n:0 flags:00000000 <586:"J\x02\x00\x00", 587:"K\x02\x00\x00", 588:"L\x02\x00\x00">
-lsn:589 shard:0 scn:589 t:wal/usr13 INSERT n:0 flags:00000000 <587:"K\x02\x00\x00", 588:"L\x02\x00\x00", 589:"M\x02\x00\x00">
-lsn:590 shard:0 scn:590 t:wal/usr13 INSERT n:0 flags:00000000 <588:"L\x02\x00\x00", 589:"M\x02\x00\x00", 590:"N\x02\x00\x00">
-lsn:591 shard:0 scn:591 t:wal/usr13 INSERT n:0 flags:00000000 <589:"M\x02\x00\x00", 590:"N\x02\x00\x00", 591:"O\x02\x00\x00">
-lsn:592 shard:0 scn:592 t:wal/usr13 INSERT n:0 flags:00000000 <590:"N\x02\x00\x00", 591:"O\x02\x00\x00", 592:"P\x02\x00\x00">
-lsn:593 shard:0 scn:593 t:wal/usr13 INSERT n:0 flags:00000000 <591:"O\x02\x00\x00", 592:"P\x02\x00\x00", 593:"Q\x02\x00\x00">
-lsn:594 shard:0 scn:594 t:wal/usr13 INSERT n:0 flags:00000000 <592:"P\x02\x00\x00", 593:"Q\x02\x00\x00", 594:"R\x02\x00\x00">
-lsn:595 shard:0 scn:595 t:wal/usr13 INSERT n:0 flags:00000000 <593:"Q\x02\x00\x00", 594:"R\x02\x00\x00", 595:"S\x02\x00\x00">
-lsn:596 shard:0 scn:596 t:wal/usr13 INSERT n:0 flags:00000000 <594:"R\x02\x00\x00", 595:"S\x02\x00\x00", 596:"T\x02\x00\x00">
-lsn:597 shard:0 scn:597 t:wal/usr13 INSERT n:0 flags:00000000 <595:"S\x02\x00\x00", 596:"T\x02\x00\x00", 597:"U\x02\x00\x00">
-lsn:598 shard:0 scn:598 t:wal/usr13 INSERT n:0 flags:00000000 <596:"T\x02\x00\x00", 597:"U\x02\x00\x00", 598:"V\x02\x00\x00">
-lsn:599 shard:0 scn:599 t:wal/usr13 INSERT n:0 flags:00000000 <597:"U\x02\x00\x00", 598:"V\x02\x00\x00", 599:"W\x02\x00\x00">
-
-lsn:1002 shard:0 scn:1002 t:wal/usr13 INSERT n:0 flags:00000000 <1:"\x01\x00\x00\x00">
-lsn:1003 shard:0 scn:1003 t:wal/usr13 INSERT n:0 flags:00000000 <2:"\x02\x00\x00\x00">
-
-
-
 # box.select(1, 2)
 [["\x01\x00\x00\x00"], ["\x02\x00\x00\x00"]]
+
+Contents of 00000000000000000502.xlog
+=====================================
+HEADER BEGIN (lsn:502)
+shard:0 scn:500
+HEADER END
+
+lsn:502 shard:0 scn:501 ssn:501 prev_term:1 term:1 tag:wlog/usr13 INSERT n:0 flags:00000000 <497:"\xF1\x01\x00\x00", 498:"\xF2\x01\x00\x00", 499:"\xF3\x01\x00\x00">
+lsn:503 shard:0 scn:502 ssn:502 prev_term:1 term:1 tag:wlog/usr13 INSERT n:0 flags:00000000 <498:"\xF2\x01\x00\x00", 499:"\xF3\x01\x00\x00", 500:"\xF4\x01\x00\x00">
+lsn:504 shard:0 scn:503 ssn:503 prev_term:1 term:1 tag:wlog/usr13 INSERT n:0 flags:00000000 <499:"\xF3\x01\x00\x00", 500:"\xF4\x01\x00\x00", 501:"\xF5\x01\x00\x00">
+lsn:505 shard:0 scn:504 ssn:504 prev_term:1 term:1 tag:wlog/usr13 INSERT n:0 flags:00000000 <500:"\xF4\x01\x00\x00", 501:"\xF5\x01\x00\x00", 502:"\xF6\x01\x00\x00">
+lsn:506 shard:0 scn:505 ssn:505 prev_term:1 term:1 tag:wlog/usr13 INSERT n:0 flags:00000000 <501:"\xF5\x01\x00\x00", 502:"\xF6\x01\x00\x00", 503:"\xF7\x01\x00\x00">
+lsn:507 shard:0 scn:506 ssn:506 prev_term:1 term:1 tag:wlog/usr13 INSERT n:0 flags:00000000 <502:"\xF6\x01\x00\x00", 503:"\xF7\x01\x00\x00", 504:"\xF8\x01\x00\x00">
+lsn:508 shard:0 scn:507 ssn:507 prev_term:1 term:1 tag:wlog/usr13 INSERT n:0 flags:00000000 <503:"\xF7\x01\x00\x00", 504:"\xF8\x01\x00\x00", 505:"\xF9\x01\x00\x00">
+lsn:509 shard:0 scn:508 ssn:508 prev_term:1 term:1 tag:wlog/usr13 INSERT n:0 flags:00000000 <504:"\xF8\x01\x00\x00", 505:"\xF9\x01\x00\x00", 506:"\xFA\x01\x00\x00">
+lsn:510 shard:0 scn:509 ssn:509 prev_term:1 term:1 tag:wlog/usr13 INSERT n:0 flags:00000000 <505:"\xF9\x01\x00\x00", 506:"\xFA\x01\x00\x00", 507:"\xFB\x01\x00\x00">
+lsn:511 shard:0 scn:510 ssn:510 prev_term:1 term:1 tag:wlog/usr13 INSERT n:0 flags:00000000 <506:"\xFA\x01\x00\x00", 507:"\xFB\x01\x00\x00", 508:"\xFC\x01\x00\x00">
+lsn:512 shard:0 scn:511 ssn:511 prev_term:1 term:1 tag:wlog/usr13 INSERT n:0 flags:00000000 <507:"\xFB\x01\x00\x00", 508:"\xFC\x01\x00\x00", 509:"\xFD\x01\x00\x00">
+lsn:513 shard:0 scn:512 ssn:512 prev_term:1 term:1 tag:wlog/usr13 INSERT n:0 flags:00000000 <508:"\xFC\x01\x00\x00", 509:"\xFD\x01\x00\x00", 510:"\xFE\x01\x00\x00">
+lsn:514 shard:0 scn:513 ssn:513 prev_term:1 term:1 tag:wlog/usr13 INSERT n:0 flags:00000000 <509:"\xFD\x01\x00\x00", 510:"\xFE\x01\x00\x00", 511:"\xFF\x01\x00\x00">
+lsn:515 shard:0 scn:514 ssn:514 prev_term:1 term:1 tag:wlog/usr13 INSERT n:0 flags:00000000 <510:"\xFE\x01\x00\x00", 511:"\xFF\x01\x00\x00", 512:"\x00\x02\x00\x00">
+lsn:516 shard:0 scn:515 ssn:515 prev_term:1 term:1 tag:wlog/usr13 INSERT n:0 flags:00000000 <511:"\xFF\x01\x00\x00", 512:"\x00\x02\x00\x00", 513:"\x01\x02\x00\x00">
+lsn:517 shard:0 scn:516 ssn:516 prev_term:1 term:1 tag:wlog/usr13 INSERT n:0 flags:00000000 <512:"\x00\x02\x00\x00", 513:"\x01\x02\x00\x00", 514:"\x02\x02\x00\x00">
+lsn:518 shard:0 scn:517 ssn:517 prev_term:1 term:1 tag:wlog/usr13 INSERT n:0 flags:00000000 <513:"\x01\x02\x00\x00", 514:"\x02\x02\x00\x00", 515:"\x03\x02\x00\x00">
+lsn:519 shard:0 scn:518 ssn:518 prev_term:1 term:1 tag:wlog/usr13 INSERT n:0 flags:00000000 <514:"\x02\x02\x00\x00", 515:"\x03\x02\x00\x00", 516:"\x04\x02\x00\x00">
+lsn:520 shard:0 scn:519 ssn:519 prev_term:1 term:1 tag:wlog/usr13 INSERT n:0 flags:00000000 <515:"\x03\x02\x00\x00", 516:"\x04\x02\x00\x00", 517:"\x05\x02\x00\x00">
+lsn:521 shard:0 scn:520 ssn:520 prev_term:1 term:1 tag:wlog/usr13 INSERT n:0 flags:00000000 <516:"\x04\x02\x00\x00", 517:"\x05\x02\x00\x00", 518:"\x06\x02\x00\x00">
+lsn:522 shard:0 scn:521 ssn:521 prev_term:1 term:1 tag:wlog/usr13 INSERT n:0 flags:00000000 <517:"\x05\x02\x00\x00", 518:"\x06\x02\x00\x00", 519:"\x07\x02\x00\x00">
+lsn:523 shard:0 scn:522 ssn:522 prev_term:1 term:1 tag:wlog/usr13 INSERT n:0 flags:00000000 <518:"\x06\x02\x00\x00", 519:"\x07\x02\x00\x00", 520:"\x08\x02\x00\x00">
+lsn:524 shard:0 scn:523 ssn:523 prev_term:1 term:1 tag:wlog/usr13 INSERT n:0 flags:00000000 <519:"\x07\x02\x00\x00", 520:"\x08\x02\x00\x00", 521:"\x09\x02\x00\x00">
+lsn:525 shard:0 scn:524 ssn:524 prev_term:1 term:1 tag:wlog/usr13 INSERT n:0 flags:00000000 <520:"\x08\x02\x00\x00", 521:"\x09\x02\x00\x00", 522:"\x0A\x02\x00\x00">
+lsn:526 shard:0 scn:525 ssn:525 prev_term:1 term:1 tag:wlog/usr13 INSERT n:0 flags:00000000 <521:"\x09\x02\x00\x00", 522:"\x0A\x02\x00\x00", 523:"\x0B\x02\x00\x00">
+lsn:527 shard:0 scn:526 ssn:526 prev_term:1 term:1 tag:wlog/usr13 INSERT n:0 flags:00000000 <522:"\x0A\x02\x00\x00", 523:"\x0B\x02\x00\x00", 524:"\x0C\x02\x00\x00">
+lsn:528 shard:0 scn:527 ssn:527 prev_term:1 term:1 tag:wlog/usr13 INSERT n:0 flags:00000000 <523:"\x0B\x02\x00\x00", 524:"\x0C\x02\x00\x00", 525:"\x0D\x02\x00\x00">
+lsn:529 shard:0 scn:528 ssn:528 prev_term:1 term:1 tag:wlog/usr13 INSERT n:0 flags:00000000 <524:"\x0C\x02\x00\x00", 525:"\x0D\x02\x00\x00", 526:"\x0E\x02\x00\x00">
+lsn:530 shard:0 scn:529 ssn:529 prev_term:1 term:1 tag:wlog/usr13 INSERT n:0 flags:00000000 <525:"\x0D\x02\x00\x00", 526:"\x0E\x02\x00\x00", 527:"\x0F\x02\x00\x00">
+lsn:531 shard:0 scn:530 ssn:530 prev_term:1 term:1 tag:wlog/usr13 INSERT n:0 flags:00000000 <526:"\x0E\x02\x00\x00", 527:"\x0F\x02\x00\x00", 528:"\x10\x02\x00\x00">
+lsn:532 shard:0 scn:531 ssn:531 prev_term:1 term:1 tag:wlog/usr13 INSERT n:0 flags:00000000 <527:"\x0F\x02\x00\x00", 528:"\x10\x02\x00\x00", 529:"\x11\x02\x00\x00">
+lsn:533 shard:0 scn:532 ssn:532 prev_term:1 term:1 tag:wlog/usr13 INSERT n:0 flags:00000000 <528:"\x10\x02\x00\x00", 529:"\x11\x02\x00\x00", 530:"\x12\x02\x00\x00">
+lsn:534 shard:0 scn:533 ssn:533 prev_term:1 term:1 tag:wlog/usr13 INSERT n:0 flags:00000000 <529:"\x11\x02\x00\x00", 530:"\x12\x02\x00\x00", 531:"\x13\x02\x00\x00">
+lsn:535 shard:0 scn:534 ssn:534 prev_term:1 term:1 tag:wlog/usr13 INSERT n:0 flags:00000000 <530:"\x12\x02\x00\x00", 531:"\x13\x02\x00\x00", 532:"\x14\x02\x00\x00">
+lsn:536 shard:0 scn:535 ssn:535 prev_term:1 term:1 tag:wlog/usr13 INSERT n:0 flags:00000000 <531:"\x13\x02\x00\x00", 532:"\x14\x02\x00\x00", 533:"\x15\x02\x00\x00">
+lsn:537 shard:0 scn:536 ssn:536 prev_term:1 term:1 tag:wlog/usr13 INSERT n:0 flags:00000000 <532:"\x14\x02\x00\x00", 533:"\x15\x02\x00\x00", 534:"\x16\x02\x00\x00">
+lsn:538 shard:0 scn:537 ssn:537 prev_term:1 term:1 tag:wlog/usr13 INSERT n:0 flags:00000000 <533:"\x15\x02\x00\x00", 534:"\x16\x02\x00\x00", 535:"\x17\x02\x00\x00">
+lsn:539 shard:0 scn:538 ssn:538 prev_term:1 term:1 tag:wlog/usr13 INSERT n:0 flags:00000000 <534:"\x16\x02\x00\x00", 535:"\x17\x02\x00\x00", 536:"\x18\x02\x00\x00">
+lsn:540 shard:0 scn:539 ssn:539 prev_term:1 term:1 tag:wlog/usr13 INSERT n:0 flags:00000000 <535:"\x17\x02\x00\x00", 536:"\x18\x02\x00\x00", 537:"\x19\x02\x00\x00">
+lsn:541 shard:0 scn:540 ssn:540 prev_term:1 term:1 tag:wlog/usr13 INSERT n:0 flags:00000000 <536:"\x18\x02\x00\x00", 537:"\x19\x02\x00\x00", 538:"\x1A\x02\x00\x00">
+lsn:542 shard:0 scn:541 ssn:541 prev_term:1 term:1 tag:wlog/usr13 INSERT n:0 flags:00000000 <537:"\x19\x02\x00\x00", 538:"\x1A\x02\x00\x00", 539:"\x1B\x02\x00\x00">
+lsn:543 shard:0 scn:542 ssn:542 prev_term:1 term:1 tag:wlog/usr13 INSERT n:0 flags:00000000 <538:"\x1A\x02\x00\x00", 539:"\x1B\x02\x00\x00", 540:"\x1C\x02\x00\x00">
+lsn:544 shard:0 scn:543 ssn:543 prev_term:1 term:1 tag:wlog/usr13 INSERT n:0 flags:00000000 <539:"\x1B\x02\x00\x00", 540:"\x1C\x02\x00\x00", 541:"\x1D\x02\x00\x00">
+lsn:545 shard:0 scn:544 ssn:544 prev_term:1 term:1 tag:wlog/usr13 INSERT n:0 flags:00000000 <540:"\x1C\x02\x00\x00", 541:"\x1D\x02\x00\x00", 542:"\x1E\x02\x00\x00">
+lsn:546 shard:0 scn:545 ssn:545 prev_term:1 term:1 tag:wlog/usr13 INSERT n:0 flags:00000000 <541:"\x1D\x02\x00\x00", 542:"\x1E\x02\x00\x00", 543:"\x1F\x02\x00\x00">
+lsn:547 shard:0 scn:546 ssn:546 prev_term:1 term:1 tag:wlog/usr13 INSERT n:0 flags:00000000 <542:"\x1E\x02\x00\x00", 543:"\x1F\x02\x00\x00", 544:" \x02\x00\x00">
+lsn:548 shard:0 scn:547 ssn:547 prev_term:1 term:1 tag:wlog/usr13 INSERT n:0 flags:00000000 <543:"\x1F\x02\x00\x00", 544:" \x02\x00\x00", 545:"!\x02\x00\x00">
+lsn:549 shard:0 scn:548 ssn:548 prev_term:1 term:1 tag:wlog/usr13 INSERT n:0 flags:00000000 <544:" \x02\x00\x00", 545:"!\x02\x00\x00", 546:"\x22\x02\x00\x00">
+lsn:550 shard:0 scn:549 ssn:549 prev_term:1 term:1 tag:wlog/usr13 INSERT n:0 flags:00000000 <545:"!\x02\x00\x00", 546:"\x22\x02\x00\x00", 547:"#\x02\x00\x00">
+lsn:551 shard:0 scn:550 ssn:550 prev_term:1 term:1 tag:wlog/usr13 INSERT n:0 flags:00000000 <546:"\x22\x02\x00\x00", 547:"#\x02\x00\x00", 548:"$\x02\x00\x00">
+lsn:552 shard:0 scn:551 ssn:551 prev_term:1 term:1 tag:wlog/usr13 INSERT n:0 flags:00000000 <547:"#\x02\x00\x00", 548:"$\x02\x00\x00", 549:"%\x02\x00\x00">
+lsn:553 shard:0 scn:552 ssn:552 prev_term:1 term:1 tag:wlog/usr13 INSERT n:0 flags:00000000 <548:"$\x02\x00\x00", 549:"%\x02\x00\x00", 550:"&\x02\x00\x00">
+lsn:554 shard:0 scn:553 ssn:553 prev_term:1 term:1 tag:wlog/usr13 INSERT n:0 flags:00000000 <549:"%\x02\x00\x00", 550:"&\x02\x00\x00", 551:"'\x02\x00\x00">
+lsn:555 shard:0 scn:554 ssn:554 prev_term:1 term:1 tag:wlog/usr13 INSERT n:0 flags:00000000 <550:"&\x02\x00\x00", 551:"'\x02\x00\x00", 552:"(\x02\x00\x00">
+lsn:556 shard:0 scn:555 ssn:555 prev_term:1 term:1 tag:wlog/usr13 INSERT n:0 flags:00000000 <551:"'\x02\x00\x00", 552:"(\x02\x00\x00", 553:")\x02\x00\x00">
+lsn:557 shard:0 scn:556 ssn:556 prev_term:1 term:1 tag:wlog/usr13 INSERT n:0 flags:00000000 <552:"(\x02\x00\x00", 553:")\x02\x00\x00", 554:"*\x02\x00\x00">
+lsn:558 shard:0 scn:557 ssn:557 prev_term:1 term:1 tag:wlog/usr13 INSERT n:0 flags:00000000 <553:")\x02\x00\x00", 554:"*\x02\x00\x00", 555:"+\x02\x00\x00">
+lsn:559 shard:0 scn:558 ssn:558 prev_term:1 term:1 tag:wlog/usr13 INSERT n:0 flags:00000000 <554:"*\x02\x00\x00", 555:"+\x02\x00\x00", 556:",\x02\x00\x00">
+lsn:560 shard:0 scn:559 ssn:559 prev_term:1 term:1 tag:wlog/usr13 INSERT n:0 flags:00000000 <555:"+\x02\x00\x00", 556:",\x02\x00\x00", 557:"-\x02\x00\x00">
+lsn:561 shard:0 scn:560 ssn:560 prev_term:1 term:1 tag:wlog/usr13 INSERT n:0 flags:00000000 <556:",\x02\x00\x00", 557:"-\x02\x00\x00", 558:".\x02\x00\x00">
+lsn:562 shard:0 scn:561 ssn:561 prev_term:1 term:1 tag:wlog/usr13 INSERT n:0 flags:00000000 <557:"-\x02\x00\x00", 558:".\x02\x00\x00", 559:"/\x02\x00\x00">
+lsn:563 shard:0 scn:562 ssn:562 prev_term:1 term:1 tag:wlog/usr13 INSERT n:0 flags:00000000 <558:".\x02\x00\x00", 559:"/\x02\x00\x00", 560:"0\x02\x00\x00">
+lsn:564 shard:0 scn:563 ssn:563 prev_term:1 term:1 tag:wlog/usr13 INSERT n:0 flags:00000000 <559:"/\x02\x00\x00", 560:"0\x02\x00\x00", 561:"1\x02\x00\x00">
+lsn:565 shard:0 scn:564 ssn:564 prev_term:1 term:1 tag:wlog/usr13 INSERT n:0 flags:00000000 <560:"0\x02\x00\x00", 561:"1\x02\x00\x00", 562:"2\x02\x00\x00">
+lsn:566 shard:0 scn:565 ssn:565 prev_term:1 term:1 tag:wlog/usr13 INSERT n:0 flags:00000000 <561:"1\x02\x00\x00", 562:"2\x02\x00\x00", 563:"3\x02\x00\x00">
+lsn:567 shard:0 scn:566 ssn:566 prev_term:1 term:1 tag:wlog/usr13 INSERT n:0 flags:00000000 <562:"2\x02\x00\x00", 563:"3\x02\x00\x00", 564:"4\x02\x00\x00">
+lsn:568 shard:0 scn:567 ssn:567 prev_term:1 term:1 tag:wlog/usr13 INSERT n:0 flags:00000000 <563:"3\x02\x00\x00", 564:"4\x02\x00\x00", 565:"5\x02\x00\x00">
+lsn:569 shard:0 scn:568 ssn:568 prev_term:1 term:1 tag:wlog/usr13 INSERT n:0 flags:00000000 <564:"4\x02\x00\x00", 565:"5\x02\x00\x00", 566:"6\x02\x00\x00">
+lsn:570 shard:0 scn:569 ssn:569 prev_term:1 term:1 tag:wlog/usr13 INSERT n:0 flags:00000000 <565:"5\x02\x00\x00", 566:"6\x02\x00\x00", 567:"7\x02\x00\x00">
+lsn:571 shard:0 scn:570 ssn:570 prev_term:1 term:1 tag:wlog/usr13 INSERT n:0 flags:00000000 <566:"6\x02\x00\x00", 567:"7\x02\x00\x00", 568:"8\x02\x00\x00">
+lsn:572 shard:0 scn:571 ssn:571 prev_term:1 term:1 tag:wlog/usr13 INSERT n:0 flags:00000000 <567:"7\x02\x00\x00", 568:"8\x02\x00\x00", 569:"9\x02\x00\x00">
+lsn:573 shard:0 scn:572 ssn:572 prev_term:1 term:1 tag:wlog/usr13 INSERT n:0 flags:00000000 <568:"8\x02\x00\x00", 569:"9\x02\x00\x00", 570:":\x02\x00\x00">
+lsn:574 shard:0 scn:573 ssn:573 prev_term:1 term:1 tag:wlog/usr13 INSERT n:0 flags:00000000 <569:"9\x02\x00\x00", 570:":\x02\x00\x00", 571:";\x02\x00\x00">
+lsn:575 shard:0 scn:574 ssn:574 prev_term:1 term:1 tag:wlog/usr13 INSERT n:0 flags:00000000 <570:":\x02\x00\x00", 571:";\x02\x00\x00", 572:"<\x02\x00\x00">
+lsn:576 shard:0 scn:575 ssn:575 prev_term:1 term:1 tag:wlog/usr13 INSERT n:0 flags:00000000 <571:";\x02\x00\x00", 572:"<\x02\x00\x00", 573:"=\x02\x00\x00">
+lsn:577 shard:0 scn:576 ssn:576 prev_term:1 term:1 tag:wlog/usr13 INSERT n:0 flags:00000000 <572:"<\x02\x00\x00", 573:"=\x02\x00\x00", 574:">\x02\x00\x00">
+lsn:578 shard:0 scn:577 ssn:577 prev_term:1 term:1 tag:wlog/usr13 INSERT n:0 flags:00000000 <573:"=\x02\x00\x00", 574:">\x02\x00\x00", 575:"?\x02\x00\x00">
+lsn:579 shard:0 scn:578 ssn:578 prev_term:1 term:1 tag:wlog/usr13 INSERT n:0 flags:00000000 <574:">\x02\x00\x00", 575:"?\x02\x00\x00", 576:"@\x02\x00\x00">
+lsn:580 shard:0 scn:579 ssn:579 prev_term:1 term:1 tag:wlog/usr13 INSERT n:0 flags:00000000 <575:"?\x02\x00\x00", 576:"@\x02\x00\x00", 577:"A\x02\x00\x00">
+lsn:581 shard:0 scn:580 ssn:580 prev_term:1 term:1 tag:wlog/usr13 INSERT n:0 flags:00000000 <576:"@\x02\x00\x00", 577:"A\x02\x00\x00", 578:"B\x02\x00\x00">
+lsn:582 shard:0 scn:581 ssn:581 prev_term:1 term:1 tag:wlog/usr13 INSERT n:0 flags:00000000 <577:"A\x02\x00\x00", 578:"B\x02\x00\x00", 579:"C\x02\x00\x00">
+lsn:583 shard:0 scn:582 ssn:582 prev_term:1 term:1 tag:wlog/usr13 INSERT n:0 flags:00000000 <578:"B\x02\x00\x00", 579:"C\x02\x00\x00", 580:"D\x02\x00\x00">
+lsn:584 shard:0 scn:583 ssn:583 prev_term:1 term:1 tag:wlog/usr13 INSERT n:0 flags:00000000 <579:"C\x02\x00\x00", 580:"D\x02\x00\x00", 581:"E\x02\x00\x00">
+lsn:585 shard:0 scn:584 ssn:584 prev_term:1 term:1 tag:wlog/usr13 INSERT n:0 flags:00000000 <580:"D\x02\x00\x00", 581:"E\x02\x00\x00", 582:"F\x02\x00\x00">
+lsn:586 shard:0 scn:585 ssn:585 prev_term:1 term:1 tag:wlog/usr13 INSERT n:0 flags:00000000 <581:"E\x02\x00\x00", 582:"F\x02\x00\x00", 583:"G\x02\x00\x00">
+lsn:587 shard:0 scn:586 ssn:586 prev_term:1 term:1 tag:wlog/usr13 INSERT n:0 flags:00000000 <582:"F\x02\x00\x00", 583:"G\x02\x00\x00", 584:"H\x02\x00\x00">
+lsn:588 shard:0 scn:587 ssn:587 prev_term:1 term:1 tag:wlog/usr13 INSERT n:0 flags:00000000 <583:"G\x02\x00\x00", 584:"H\x02\x00\x00", 585:"I\x02\x00\x00">
+lsn:589 shard:0 scn:588 ssn:588 prev_term:1 term:1 tag:wlog/usr13 INSERT n:0 flags:00000000 <584:"H\x02\x00\x00", 585:"I\x02\x00\x00", 586:"J\x02\x00\x00">
+lsn:590 shard:0 scn:589 ssn:589 prev_term:1 term:1 tag:wlog/usr13 INSERT n:0 flags:00000000 <585:"I\x02\x00\x00", 586:"J\x02\x00\x00", 587:"K\x02\x00\x00">
+lsn:591 shard:0 scn:590 ssn:590 prev_term:1 term:1 tag:wlog/usr13 INSERT n:0 flags:00000000 <586:"J\x02\x00\x00", 587:"K\x02\x00\x00", 588:"L\x02\x00\x00">
+lsn:592 shard:0 scn:591 ssn:591 prev_term:1 term:1 tag:wlog/usr13 INSERT n:0 flags:00000000 <587:"K\x02\x00\x00", 588:"L\x02\x00\x00", 589:"M\x02\x00\x00">
+lsn:593 shard:0 scn:592 ssn:592 prev_term:1 term:1 tag:wlog/usr13 INSERT n:0 flags:00000000 <588:"L\x02\x00\x00", 589:"M\x02\x00\x00", 590:"N\x02\x00\x00">
+lsn:594 shard:0 scn:593 ssn:593 prev_term:1 term:1 tag:wlog/usr13 INSERT n:0 flags:00000000 <589:"M\x02\x00\x00", 590:"N\x02\x00\x00", 591:"O\x02\x00\x00">
+lsn:595 shard:0 scn:594 ssn:594 prev_term:1 term:1 tag:wlog/usr13 INSERT n:0 flags:00000000 <590:"N\x02\x00\x00", 591:"O\x02\x00\x00", 592:"P\x02\x00\x00">
+lsn:596 shard:0 scn:595 ssn:595 prev_term:1 term:1 tag:wlog/usr13 INSERT n:0 flags:00000000 <591:"O\x02\x00\x00", 592:"P\x02\x00\x00", 593:"Q\x02\x00\x00">
+lsn:597 shard:0 scn:596 ssn:596 prev_term:1 term:1 tag:wlog/usr13 INSERT n:0 flags:00000000 <592:"P\x02\x00\x00", 593:"Q\x02\x00\x00", 594:"R\x02\x00\x00">
+lsn:598 shard:0 scn:597 ssn:597 prev_term:1 term:1 tag:wlog/usr13 INSERT n:0 flags:00000000 <593:"Q\x02\x00\x00", 594:"R\x02\x00\x00", 595:"S\x02\x00\x00">
+lsn:599 shard:0 scn:598 ssn:598 prev_term:1 term:1 tag:wlog/usr13 INSERT n:0 flags:00000000 <594:"R\x02\x00\x00", 595:"S\x02\x00\x00", 596:"T\x02\x00\x00">
+lsn:600 shard:0 scn:599 ssn:599 prev_term:1 term:1 tag:wlog/usr13 INSERT n:0 flags:00000000 <595:"S\x02\x00\x00", 596:"T\x02\x00\x00", 597:"U\x02\x00\x00">
+lsn:601 shard:0 scn:600 ssn:600 prev_term:1 term:1 tag:wlog/usr13 INSERT n:0 flags:00000000 <596:"T\x02\x00\x00", 597:"U\x02\x00\x00", 598:"V\x02\x00\x00">
+
+Contents of 00000000000000001005.xlog
+=====================================
+HEADER BEGIN (lsn:1005)
+shard:0 scn:1003
+HEADER END
+
+lsn:1005 shard:0 scn:1004 ssn:1004 prev_term:1 term:1 tag:wlog/nop [00,00]
+lsn:1006 shard:0 scn:1005 ssn:1005 prev_term:1 term:1 tag:wlog/nop [00,00]
+lsn:1007 shard:0 scn:1006 ssn:1006 prev_term:1 term:1 tag:wlog/usr13 INSERT n:0 flags:00000000 <1:"\x01\x00\x00\x00">
+lsn:1008 shard:0 scn:1007 ssn:1007 prev_term:1 term:1 tag:wlog/usr13 INSERT n:0 flags:00000000 <2:"\x02\x00\x00\x00">
+
+Filtered contents of 00000000000000001006.snap
+==============================================
+lsn:1006 shard:UN scn:UN ssn:1 prev_term:UN term:UN tag:snap/snap_initial ver:1
+lsn:1006 shard:0 scn:1005 ssn:2 prev_term:UN term:UN tag:snap/shard_create ver:1 type:0 mode:POR scn:1005 prev_term:1 term:1 sterm:1 run_crc:0x2196cebf peers_crc:0x00000000 module:Box peers:['p01']
+lsn:1006 shard:0 scn:1005 ssn:1004 prev_term:UN term:UN tag:snap/shard_final [00,00]
+lsn:1006 shard:UN scn:UN ssn:1005 prev_term:UN term:UN tag:snap/snap_final [00,00]
+
+List of snaps
+=============
+00000000000000000001.snap
+00000000000000001006.snap
+
+List of xlogs
+=============
+00000000000000000002.xlog
+00000000000000000102.xlog
+00000000000000000202.xlog
+00000000000000000302.xlog
+00000000000000000402.xlog
+00000000000000000502.xlog
+00000000000000000602.xlog
+00000000000000000702.xlog
+00000000000000000802.xlog
+00000000000000000902.xlog
+00000000000000001002.xlog
+00000000000000001005.xlog
+
+List of pids
+============
+
+Errors in octopus.log
+=====================
+
 

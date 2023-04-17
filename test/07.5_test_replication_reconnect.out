@@ -1,0 +1,107 @@
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+! На двух параллельно запущенных машинах проверяем простейшие варианты !
+! синхронизации плюс устойчивость системы к временной потере связи с   !
+! лидером                                                              !
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+# master.ping()
+:pong
+
+# master.create_shard(0)
+:success
+
+# master.insert([1, 2, "abc", "def"])
+1
+
+# master.select(1)
+[["\x01\x00\x00\x00", "\x02\x00\x00\x00", "abc", "def"]]
+
+# slave.ping()
+:pong
+
+# slave.select(1)
+[["\x01\x00\x00\x00", "\x02\x00\x00\x00", "abc", "def"]]
+
+master['info']['mode'] = normal
+master['info']['shards'][0]['state'] = VALID
+master['info']['shards'][0]['mode'] = POR
+master['info']['shards'][0]['role'] = LEADER
+master['info']['shards'][0]['term'] = 1
+master['info']['shards'][0]['sterm'] = 1
+master['info']['shards'][0]['peers'] = ["p01"]
+
+slave['info']['mode'] = hot/standby
+slave['info']['shards'][0]['state'] = VALID
+slave['info']['shards'][0]['mode'] = POR
+slave['info']['shards'][0]['role'] = FOLLOWER
+slave['info']['shards'][0]['term'] = 1
+slave['info']['shards'][0]['sterm'] = 1
+slave['info']['shards'][0]['peers'] = ["p01"]
+
+# master.ping()
+:pong
+
+# master.insert([2, 3, "abc", "def"])
+1
+
+# master.select(1, 2)
+[["\x01\x00\x00\x00", "\x02\x00\x00\x00", "abc", "def"], ["\x02\x00\x00\x00", "\x03\x00\x00\x00", "abc", "def"]]
+
+# slave.ping()
+:pong
+
+# slave.select(1, 2)
+[["\x01\x00\x00\x00", "\x02\x00\x00\x00", "abc", "def"], ["\x02\x00\x00\x00", "\x03\x00\x00\x00", "abc", "def"]]
+
+master['info']['mode'] = normal
+master['info']['shards'][0]['state'] = VALID
+master['info']['shards'][0]['mode'] = POR
+master['info']['shards'][0]['role'] = LEADER
+master['info']['shards'][0]['term'] = 1
+master['info']['shards'][0]['sterm'] = 1
+master['info']['shards'][0]['peers'] = ["p01"]
+
+slave['info']['mode'] = hot/standby
+slave['info']['shards'][0]['state'] = VALID
+slave['info']['shards'][0]['mode'] = POR
+slave['info']['shards'][0]['role'] = FOLLOWER
+slave['info']['shards'][0]['term'] = 1
+slave['info']['shards'][0]['sterm'] = 1
+slave['info']['shards'][0]['peers'] = ["p01"]
+
+!!!!!!!!!!!!!!!!!!!!!
+! Slave environment !
+!!!!!!!!!!!!!!!!!!!!!
+List of snaps
+=============
+00000000000000000001.snap
+
+List of xlogs
+=============
+00000000000000000002.xlog
+
+List of pids
+============
+
+Errors in octopus.log
+=====================
+
+
+!!!!!!!!!!!!!!!!!!!!!!
+! Master environment !
+!!!!!!!!!!!!!!!!!!!!!!
+List of snaps
+=============
+00000000000000000001.snap
+
+List of xlogs
+=============
+00000000000000000002.xlog
+00000000000000000005.xlog
+
+List of pids
+============
+
+Errors in octopus.log
+=====================
+
+

@@ -1,26 +1,78 @@
 #!/usr/bin/ruby
+# coding: utf-8
 
 $: << File.dirname($0) + '/lib'
 require 'run_env'
 
+##
+# Определяем собственный набор таблиц для тестирования
+#
 class Env < RunEnv
-  def config
-    super + <<EOD
-object_space[0].enabled = 1
-object_space[0].index[0].type = "TREE"
-object_space[0].index[0].unique = 1
-object_space[0].index[0].key_field[0].fieldno = 0
-object_space[0].index[0].key_field[0].type = "STR"
-
-EOD
-  end
+	def config
+		super(object_space: false) + <<~EOD
+			object_space[0].enabled = 1
+			object_space[0].index[0].type = "TREE"
+			object_space[0].index[0].unique = 1
+			object_space[0].index[0].key_field[0].fieldno = 0
+			object_space[0].index[0].key_field[0].type = "STR"
+		EOD
+	end
 end
 
-Env.connect_eval do
-  10.times do |i| insert [i.to_s] end
+puts '!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!'
+puts '! Проверяем работу lua-итераторов с различным направлением итерирования !'
+puts '! лимитами и начальными смещениями                                      !'
+puts '!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!'
+Env.env_eval do
+	#
+	# Подключаемся к серверу
+	#
+	connect_eval do
+		#
+		# Проверяем наличие соединения с сервером
+		#
+		ping
 
-  lua 'user_proc.iterator', '0', '5', '5'
-  lua 'user_proc.iterator', '0', '5', '5', 'backward'
-  lua 'user_proc.iterator', '0', '5', '5', 'forward', '3'
-  lua 'user_proc.iterator', '0', '5', '5', 'backward', '3'
+		#
+		# Создаём нулевой шард. При создании нулевого шарда в нём автоматически
+		# будут созданы все таблицы, определённые в конфигурационном файле
+		#
+		create_shard 0
+
+		#
+		# Вставляем 10 записей в таблицу
+		#
+		10.times do |i| insert [i.to_s] end
+
+		#
+		# Проходим 5 записей начиная от записи 5 по направлению возрастания
+		# значений
+		#
+		lua 'user_proc.iterator', '0', '5', '5'
+		#
+		# Проходим 5 записей начиная от записи 5 по направлению убывания
+		# значений
+		#
+		lua 'user_proc.iterator', '0', '5', '5', 'backward'
+		#
+		# Проходим 5 записей начиная от записи 5 по направлению возрастания
+		# значений с начальным смещением 3
+		#
+		lua 'user_proc.iterator', '0', '5', '5', 'forward', '3'
+		#
+		# Проходим 5 записей начиная от записи 5 по направлению убывания
+		# значений с начальным смещением 3
+		#
+		lua 'user_proc.iterator', '0', '5', '5', 'backward', '3'
+	end
+
+	#
+	# Останавливаем работу сервера
+	#
+	stop
+
+	#
+	# Выводим состояние каталога запуска сервера
+	#
+	footprint
 end

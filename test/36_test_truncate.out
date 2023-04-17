@@ -1,7 +1,10 @@
-# box.create_shard(0, :POR)
-:success
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+! Проверяем работу команды truncate !
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+# box.ping()
+:pong
 
-# box.create_object_space(0, {:shard=>0, :index=>{:type=>:FASTTREE, :unique=>1, :field_0=>{:type=>:STRING, :index=>0, :sort_order=>:DESC}}})
+# box.create_shard(0)
 :success
 
 # box.insert(["foo0"])
@@ -33,4 +36,23 @@
 
 # box.select("foo0", "foo1", "foo2", "foo3", "foo4")
 []
+
+lsn:9 shard:0 scn:8 ssn:8 prev_term:1 term:1 tag:wlog/usr244 TRUNCATE n:0 
+lsn:10 shard:0 scn:9 ssn:9 prev_term:1 term:1 tag:wlog/usr244 TRUNCATE n:0 
+lsn:11 shard:0 scn:10 ssn:10 prev_term:1 term:1 tag:wlog/usr244 TRUNCATE n:0 
+
+List of snaps
+=============
+00000000000000000001.snap
+
+List of xlogs
+=============
+00000000000000000002.xlog
+
+List of pids
+============
+
+Errors in octopus.log
+=====================
+
 

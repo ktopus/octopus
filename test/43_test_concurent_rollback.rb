@@ -1,31 +1,75 @@
 #!/usr/bin/ruby
-# encoding: ASCII
+# encoding: utf-8
 
 $: << File.dirname($0) + '/lib'
 require 'run_env'
 
-class Env < RunEnv
-  def config
-    super + <<EOD
-object_space[0].enabled = 1
-object_space[0].index[0].type = "HASH"
-object_space[0].index[0].unique = 1
-object_space[0].index[0].key_field[0].fieldno = 0
-object_space[0].index[0].key_field[0].type = "STR"
+puts '!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!'
+puts '! Проверяем параллельную работу соединений с откатом изменений !'
+puts '!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!'
+RunEnv.env_eval do |env|
+	#
+	# Создаём шард
+	#
+	connect_eval do
+		create_shard 0
+	end
 
-EOD
-  end
-end
+	#
+	# Запускаем параллельный поток, который вставляет единственную запись
+	#
+	t = Thread.new do
+		#
+		# Открываем соединение с сервером
+		#
+		c = env.connect
 
-Env.env_eval do |env|
-  env.start
-  t = Thread.new do
-    env.connect.insert ["2", "sleep"]
-  end
+		#
+		# Вставляем единственную запись
+		#
+		c.insert ["2", "sleep"]
 
-  sleep 0.2
-  conn = env.connect
-  log_try { conn.lua "user_proc.test11" }
-  t.join
-  conn.select "\0\0\0\0", "2"
+		#
+		# Ждём некоторое время не закрывая соединение
+		#
+		sleep 3
+	end
+
+	#
+	# Подключаемся к серверу
+	#
+	connect_eval do
+		#
+		# Ждём некоторое время, чтобы дальнейший тест продолжился после
+		# создания записи в параллельном соединении
+		#
+		sleep 1
+
+		#
+		# Добавляем запись с ключём 0 и полями 'dead', 'beaf', однако
+		# в той же транзации выбрасываем ошибку
+		#
+		log_if_raise{ lua "user_proc.test11" }
+
+		#
+		# Дожидаемся завершения работы параллельного потока
+		#
+		t.join
+
+		#
+		# Проверяем, что запись с ключём 2 есть, а запись с ключём 0
+		# отсутствует
+		#
+		select "\0\0\0\0", "2"
+	end
+
+	#
+	# Останавливаем работу сервера
+	#
+	stop
+
+	#
+	# Выводим состояние каталога запуска сервера
+	#
+	footprint
 end

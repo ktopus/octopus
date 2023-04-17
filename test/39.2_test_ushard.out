@@ -1,8 +1,78 @@
-# one.ping()
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+! Проверяем создание и запуск трёх инстансов кластера !
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+# p01.ping()
 :pong
 
-# two.ping()
+# p02.ping()
 :pong
 
-# one.select(1, {:shard=>33})
-Failed with: {code: 0x102, message: 'no such shard'}
+# p03.ping()
+:pong
+
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+! Проверяем обращение к несуществующему шарду !
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+p01 has no shard:0
+p02 has no shard:0
+p03 has no shard:0
+# p01.select(1, 2, 3, {:shard=>0})
+Failed with: {code: 0x102, message: 'no leader found'}
+# p02.select(1, 2, 3, {:shard=>0})
+Failed with: {code: 0x102, message: 'no leader found'}
+# p03.select(1, 2, 3, {:shard=>0})
+Failed with: {code: 0x102, message: 'no leader found'}
+p01 has no shard:0
+p02 has no shard:0
+p03 has no shard:0
+!!!!!!!!!!!!!!!!!!!
+! p03 environment !
+!!!!!!!!!!!!!!!!!!!
+List of snaps
+=============
+00000000000000000001.snap
+
+List of xlogs
+=============
+
+List of pids
+============
+
+Errors in octopus.log
+=====================
+
+
+!!!!!!!!!!!!!!!!!!!
+! p02 environment !
+!!!!!!!!!!!!!!!!!!!
+List of snaps
+=============
+00000000000000000001.snap
+
+List of xlogs
+=============
+
+List of pids
+============
+
+Errors in octopus.log
+=====================
+
+
+!!!!!!!!!!!!!!!!!!!
+! p01 environment !
+!!!!!!!!!!!!!!!!!!!
+List of snaps
+=============
+00000000000000000001.snap
+
+List of xlogs
+=============
+
+List of pids
+============
+
+Errors in octopus.log
+=====================
+
+

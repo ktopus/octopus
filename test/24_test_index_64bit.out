@@ -1,4 +1,13 @@
-# box.insert(["\x00\x00\x00\x00\x00\x00\x00\x00", "foo"])
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+! Проверяем вставку и выборку данных с 64-х битным ключём !
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+# box.ping()
+:pong
+
+# box.create_shard(0)
+:success
+
+# box.insert(["\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000", "foo"])
 1
 
 # box.insert(["\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF", "bar"])
@@ -6,4 +15,19 @@
 
 # box.lua("user_proc.select", "0")
 [["\x00\x00\x00\x00\x00\x00\x00\x00", "foo"], ["\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF", "bar"]]
+
+List of snaps
+=============
+00000000000000000001.snap
+
+List of xlogs
+=============
+00000000000000000002.xlog
+
+List of pids
+============
+
+Errors in octopus.log
+=====================
+
 

@@ -1,39 +1,191 @@
-# one.ping()
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+! Проверяем создание и запуск трёх инстансов кластера !
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+# p01.ping()
 :pong
 
-# two.ping()
+# p02.ping()
 :pong
 
-# one.meta(shard 1 create por)
-ok
-
-# one.meta(shard 1 obj_space 0 create tree unique string 0)
-ok
-
-restart
-# one.ping()
+# p03.ping()
 :pong
 
-# two.meta(shard 1 add_replica two)
-ok
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+! Проверяем, что новый инстанс, добавленный в шард, корректно !
+! загружается не с начального снашота                         !
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+p01 has no shard:5
+p02 has no shard:5
+p03 has no shard:5
+# p01.ping()
+:pong
 
-# one.insert([42, "One"], {:shard=>1})
+# p01.create_shard(5)
+:success
+
+# p01.create_object_space(0, {:shard=>5, :index=>{:type=>:FASTTREE, :unique=>1, :field_0=>{:type=>:STRING, :index=>0, :sort_order=>:DESC}}})
+:success
+
+# p01.insert([0, "one0"], {:shard=>5})
 1
 
-lsn:2 scn:-1 t:sys/snap_initial ver:0 count:11 flags:0x00000000
-lsn:2 shard:1 scn:14 t:sys/shard_create SHARD_CREATE shard_id:1 POR Box count:11 run_crc:0xacd18a2f master:one repl:two
-lsn:2 shard:1 scn:14 t:snap/usr240 CREATE_OBJECT_SPACE n:0 flags:00000003 cardinalty:0 PK: i:0 min_tuple_cardinality:0 cardinality:1 type:POSTREE unique:1 field0:{index:0 type:STRING sort:ASC}
-lsn:2 shard:1 scn:14 t:snap/snap_data n:0 <0:"\x00\x00\x00\x00", 811953775:"one0">
-lsn:2 shard:1 scn:14 t:snap/snap_data n:0 <1:"\x01\x00\x00\x00", 828730991:"one1">
-lsn:2 shard:1 scn:14 t:snap/snap_data n:0 <2:"\x02\x00\x00\x00", 845508207:"one2">
-lsn:2 shard:1 scn:14 t:snap/snap_data n:0 <3:"\x03\x00\x00\x00", 862285423:"one3">
-lsn:2 shard:1 scn:14 t:snap/snap_data n:0 <4:"\x04\x00\x00\x00", 879062639:"one4">
-lsn:2 shard:1 scn:14 t:snap/snap_data n:0 <5:"\x05\x00\x00\x00", 895839855:"one5">
-lsn:2 shard:1 scn:14 t:snap/snap_data n:0 <6:"\x06\x00\x00\x00", 912617071:"one6">
-lsn:2 shard:1 scn:14 t:snap/snap_data n:0 <7:"\x07\x00\x00\x00", 929394287:"one7">
-lsn:2 shard:1 scn:14 t:snap/snap_data n:0 <8:"\x08\x00\x00\x00", 946171503:"one8">
-lsn:2 shard:1 scn:14 t:snap/snap_data n:0 <9:"\x09\x00\x00\x00", 962948719:"one9">
-lsn:2 shard:1 scn:14 t:snap/snap_data n:0 <42:"*\x00\x00\x00", "One">
-lsn:2 shard:1 scn:14 t:sys/shard_final 
-lsn:2 scn:-1 t:sys/snap_final 
-lsn:2 shard:1 scn:14 t:wal/usr13 INSERT n:0 flags:00000000 <42:"*\x00\x00\x00", "One">
+# p01.insert([1, "one1"], {:shard=>5})
+1
+
+# p01.insert([2, "one2"], {:shard=>5})
+1
+
+# p01.insert([3, "one3"], {:shard=>5})
+1
+
+# p01.insert([4, "one4"], {:shard=>5})
+1
+
+# p01.insert([5, "one5"], {:shard=>5})
+1
+
+# p01.insert([6, "one6"], {:shard=>5})
+1
+
+# p01.insert([7, "one7"], {:shard=>5})
+1
+
+# p01.insert([8, "one8"], {:shard=>5})
+1
+
+# p01.insert([9, "one9"], {:shard=>5})
+1
+
+# box.insert([10, "one10"], {:shard=>5})
+1
+
+# box.insert([11, "one11"], {:shard=>5})
+1
+
+# box.insert([12, "one12"], {:shard=>5})
+1
+
+# box.insert([13, "one13"], {:shard=>5})
+1
+
+# box.insert([14, "one14"], {:shard=>5})
+1
+
+# box.insert([15, "one15"], {:shard=>5})
+1
+
+# box.insert([16, "one16"], {:shard=>5})
+1
+
+# box.insert([17, "one17"], {:shard=>5})
+1
+
+# box.insert([18, "one18"], {:shard=>5})
+1
+
+# box.insert([19, "one19"], {:shard=>5})
+1
+
+p01['info']['mode'] = normal
+p01['info']['shards'][5]['state'] = VALID
+p01['info']['shards'][5]['mode'] = POR
+p01['info']['shards'][5]['role'] = LEADER
+p01['info']['shards'][5]['term'] = 1
+p01['info']['shards'][5]['sterm'] = 1
+p01['info']['shards'][5]['peers'] = ["p01"]
+
+p02['info']['mode'] = normal
+p02['info']['shards'][5]['state'] = NOT LOCAL SHARD
+p02['info']['shards'][5]['proxy'] = ALL
+p02['info']['shards'][5]['proxy_to'] = p01/127.0.0.1:33013
+
+p03['info']['mode'] = normal
+p03['info']['shards'][5]['state'] = NOT LOCAL SHARD
+p03['info']['shards'][5]['proxy'] = ALL
+p03['info']['shards'][5]['proxy_to'] = p01/127.0.0.1:33013
+
+# p02.ping()
+:pong
+
+# p02.add_peer(5, "p02")
+:success
+
+p01['info']['mode'] = normal
+p01['info']['shards'][5]['state'] = VALID
+p01['info']['shards'][5]['mode'] = POR
+p01['info']['shards'][5]['role'] = LEADER
+p01['info']['shards'][5]['term'] = 1
+p01['info']['shards'][5]['sterm'] = 1
+p01['info']['shards'][5]['peers'] = ["p01", "p02"]
+
+p02['info']['mode'] = normal
+p02['info']['shards'][5]['state'] = VALID
+p02['info']['shards'][5]['proxy'] = UPDATE
+p02['info']['shards'][5]['proxy_to'] = p01/127.0.0.1:33013
+p02['info']['shards'][5]['mode'] = POR
+p02['info']['shards'][5]['role'] = FOLLOWER
+p02['info']['shards'][5]['term'] = 1
+p02['info']['shards'][5]['sterm'] = 1
+p02['info']['shards'][5]['peers'] = ["p01", "p02"]
+
+p03['info']['mode'] = normal
+p03['info']['shards'][5]['state'] = NOT LOCAL SHARD
+p03['info']['shards'][5]['proxy'] = ALL
+p03['info']['shards'][5]['proxy_to'] = p01/127.0.0.1:33013
+
+!!!!!!!!!!!!!!!!!!!
+! p03 environment !
+!!!!!!!!!!!!!!!!!!!
+List of snaps
+=============
+00000000000000000001.snap
+
+List of xlogs
+=============
+00000000000000000002.xlog
+
+List of pids
+============
+
+Errors in octopus.log
+=====================
+
+
+!!!!!!!!!!!!!!!!!!!
+! p02 environment !
+!!!!!!!!!!!!!!!!!!!
+List of snaps
+=============
+00000000000000000001.snap
+
+List of xlogs
+=============
+00000000000000000002.xlog
+00000000000000000004.xlog
+
+List of pids
+============
+
+Errors in octopus.log
+=====================
+
+
+!!!!!!!!!!!!!!!!!!!
+! p01 environment !
+!!!!!!!!!!!!!!!!!!!
+List of snaps
+=============
+00000000000000000015.snap
+
+List of xlogs
+=============
+00000000000000000014.xlog
+00000000000000000026.xlog
+
+List of pids
+============
+
+Errors in octopus.log
+=====================
+
+

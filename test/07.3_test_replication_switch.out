@@ -1,36 +1,440 @@
-# box.ping()
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+! На трёх параллельно запущенных серверах один из которых является   !
+! мастером, а остальные копиями по кругу проверяем остановку мастера !
+! переключение одной копии в мастера, а второй - на неё в качестве   !
+! копии на лету, с вычисткой журналов от предыдущего мастера и его   !
+! запуска в качестве копии нового мастера                            !
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+# i01.ping()
 :pong
 
-# box.ping()
+# i01.create_shard(0)
+:success
+
+# i01.insert([1, 2, "abc", "def"])
+1
+
+# i01.insert([2, 3, "abc", "def"])
+1
+
+# i01.insert([3, 4, "abc", "def"])
+1
+
+# i01.insert([4, 5, "abc", "def"])
+1
+
+# i01.insert([5, 6, "abc", "def"])
+1
+
+# i01.insert([6, 7, "abc", "def"])
+1
+
+# i01.insert([7, 8, "abc", "def"])
+1
+
+# i01.insert([8, 9, "abc", "def"])
+1
+
+# i01.insert([9, 10, "abc", "def"])
+1
+
+# i01.insert([10, 11, "abc", "def"])
+1
+
+# i01.select(1, 2, 3, 4, 5, 6, 7, 8, 9, 10)
+[["\x01\x00\x00\x00", "\x02\x00\x00\x00", "abc", "def"], ["\x02\x00\x00\x00", "\x03\x00\x00\x00", "abc", "def"], ["\x03\x00\x00\x00", "\x04\x00\x00\x00", "abc", "def"], ["\x04\x00\x00\x00", "\x05\x00\x00\x00", "abc", "def"], ["\x05\x00\x00\x00", "\x06\x00\x00\x00", "abc", "def"], ["\x06\x00\x00\x00", "\a\x00\x00\x00", "abc", "def"], ["\a\x00\x00\x00", "\b\x00\x00\x00", "abc", "def"], ["\b\x00\x00\x00", "\t\x00\x00\x00", "abc", "def"], ["\t\x00\x00\x00", "\n\x00\x00\x00", "abc", "def"], ["\n\x00\x00\x00", "\v\x00\x00\x00", "abc", "def"]]
+
+# i02.ping()
 :pong
 
-# box.insert([1, 1])
-1
+# i02.select(1, 2, 3, 4, 5, 6, 7, 8, 9, 10)
+[["\x01\x00\x00\x00", "\x02\x00\x00\x00", "abc", "def"], ["\x02\x00\x00\x00", "\x03\x00\x00\x00", "abc", "def"], ["\x03\x00\x00\x00", "\x04\x00\x00\x00", "abc", "def"], ["\x04\x00\x00\x00", "\x05\x00\x00\x00", "abc", "def"], ["\x05\x00\x00\x00", "\x06\x00\x00\x00", "abc", "def"], ["\x06\x00\x00\x00", "\a\x00\x00\x00", "abc", "def"], ["\a\x00\x00\x00", "\b\x00\x00\x00", "abc", "def"], ["\b\x00\x00\x00", "\t\x00\x00\x00", "abc", "def"], ["\t\x00\x00\x00", "\n\x00\x00\x00", "abc", "def"], ["\n\x00\x00\x00", "\v\x00\x00\x00", "abc", "def"]]
 
-# box.insert([1, 1])
-1
+# i02.insert([50, 51, "abc", "def"])
+Failed with: {code: 0x102, message: 'no leader found'}
+# i02.select(50)
+[]
 
-# box.insert([2, 2])
-1
+# i03.ping()
+:pong
 
-# box.insert([2, 2])
-1
+# i03.select(1, 2, 3, 4, 5, 6, 7, 8, 9, 10)
+[["\x01\x00\x00\x00", "\x02\x00\x00\x00", "abc", "def"], ["\x02\x00\x00\x00", "\x03\x00\x00\x00", "abc", "def"], ["\x03\x00\x00\x00", "\x04\x00\x00\x00", "abc", "def"], ["\x04\x00\x00\x00", "\x05\x00\x00\x00", "abc", "def"], ["\x05\x00\x00\x00", "\x06\x00\x00\x00", "abc", "def"], ["\x06\x00\x00\x00", "\a\x00\x00\x00", "abc", "def"], ["\a\x00\x00\x00", "\b\x00\x00\x00", "abc", "def"], ["\b\x00\x00\x00", "\t\x00\x00\x00", "abc", "def"], ["\t\x00\x00\x00", "\n\x00\x00\x00", "abc", "def"], ["\n\x00\x00\x00", "\v\x00\x00\x00", "abc", "def"]]
 
-# box.insert([3, 3])
-1
+# i03.insert([50, 51, "abc", "def"])
+Failed with: {code: 0x102, message: 'no leader found'}
+# i03.select(50)
+[]
 
-# box.insert([3, 3])
-1
+i01['info']['mode'] = normal
+i01['info']['shards'][0]['state'] = VALID
+i01['info']['shards'][0]['mode'] = POR
+i01['info']['shards'][0]['role'] = LEADER
+i01['info']['shards'][0]['term'] = 1
+i01['info']['shards'][0]['sterm'] = 1
+i01['info']['shards'][0]['peers'] = ["p01"]
 
-# box.insert([4, 42])
-1
+i02['info']['mode'] = hot/standby
+i02['info']['shards'][0]['state'] = VALID
+i02['info']['shards'][0]['mode'] = POR
+i02['info']['shards'][0]['role'] = FOLLOWER
+i02['info']['shards'][0]['term'] = 1
+i02['info']['shards'][0]['sterm'] = 1
+i02['info']['shards'][0]['peers'] = ["p01"]
 
-# box.select(1, 2, 3, 4)
-[["\x01\x00\x00\x00", "\x01\x00\x00\x00"], ["\x02\x00\x00\x00", "\x02\x00\x00\x00"], ["\x03\x00\x00\x00", "\x03\x00\x00\x00"]]
+i03['info']['mode'] = hot/standby
+i03['info']['shards'][0]['state'] = VALID
+i03['info']['shards'][0]['mode'] = POR
+i03['info']['shards'][0]['role'] = FOLLOWER
+i03['info']['shards'][0]['term'] = 1
+i03['info']['shards'][0]['sterm'] = 1
+i03['info']['shards'][0]['peers'] = ["p01"]
 
+i02 configuration reload
 ---
 ok
 ...
-# box.select(1, 2, 3, 4)
-[["\x01\x00\x00\x00", "\x01\x00\x00\x00"], ["\x02\x00\x00\x00", "\x02\x00\x00\x00"], ["\x03\x00\x00\x00", "\x03\x00\x00\x00"], ["\x04\x00\x00\x00", "*\x00\x00\x00"]]
+
+i03 configuration reload
+---
+ok
+...
+
+# i02.ping()
+:pong
+
+# i02.insert([11, 12, "abc", "def"])
+1
+
+# i02.insert([12, 13, "abc", "def"])
+1
+
+# i02.insert([13, 14, "abc", "def"])
+1
+
+# i02.insert([14, 15, "abc", "def"])
+1
+
+# i02.insert([15, 16, "abc", "def"])
+1
+
+# i02.insert([16, 17, "abc", "def"])
+1
+
+# i02.insert([17, 18, "abc", "def"])
+1
+
+# i02.insert([18, 19, "abc", "def"])
+1
+
+# i02.insert([19, 20, "abc", "def"])
+1
+
+# i02.insert([20, 21, "abc", "def"])
+1
+
+# i02.select(11, 12, 13, 14, 15, 16, 17, 18, 19, 20)
+[["\v\x00\x00\x00", "\f\x00\x00\x00", "abc", "def"], ["\f\x00\x00\x00", "\r\x00\x00\x00", "abc", "def"], ["\r\x00\x00\x00", "\x0E\x00\x00\x00", "abc", "def"], ["\x0E\x00\x00\x00", "\x0F\x00\x00\x00", "abc", "def"], ["\x0F\x00\x00\x00", "\x10\x00\x00\x00", "abc", "def"], ["\x10\x00\x00\x00", "\x11\x00\x00\x00", "abc", "def"], ["\x11\x00\x00\x00", "\x12\x00\x00\x00", "abc", "def"], ["\x12\x00\x00\x00", "\x13\x00\x00\x00", "abc", "def"], ["\x13\x00\x00\x00", "\x14\x00\x00\x00", "abc", "def"], ["\x14\x00\x00\x00", "\x15\x00\x00\x00", "abc", "def"]]
+
+# i03.ping()
+:pong
+
+# i03.select(11, 12, 13, 14, 15, 16, 17, 18, 19, 20)
+[["\v\x00\x00\x00", "\f\x00\x00\x00", "abc", "def"], ["\f\x00\x00\x00", "\r\x00\x00\x00", "abc", "def"], ["\r\x00\x00\x00", "\x0E\x00\x00\x00", "abc", "def"], ["\x0E\x00\x00\x00", "\x0F\x00\x00\x00", "abc", "def"], ["\x0F\x00\x00\x00", "\x10\x00\x00\x00", "abc", "def"], ["\x10\x00\x00\x00", "\x11\x00\x00\x00", "abc", "def"], ["\x11\x00\x00\x00", "\x12\x00\x00\x00", "abc", "def"], ["\x12\x00\x00\x00", "\x13\x00\x00\x00", "abc", "def"], ["\x13\x00\x00\x00", "\x14\x00\x00\x00", "abc", "def"], ["\x14\x00\x00\x00", "\x15\x00\x00\x00", "abc", "def"]]
+
+# i03.insert([50, 51, "abc", "def"])
+Failed with: {code: 0x102, message: 'no leader found'}
+# i03.select(50)
+[]
+
+# i01.ping()
+:pong
+
+# i01.select(11, 12, 13, 14, 15, 16, 17, 18, 19, 20)
+[["\v\x00\x00\x00", "\f\x00\x00\x00", "abc", "def"], ["\f\x00\x00\x00", "\r\x00\x00\x00", "abc", "def"], ["\r\x00\x00\x00", "\x0E\x00\x00\x00", "abc", "def"], ["\x0E\x00\x00\x00", "\x0F\x00\x00\x00", "abc", "def"], ["\x0F\x00\x00\x00", "\x10\x00\x00\x00", "abc", "def"], ["\x10\x00\x00\x00", "\x11\x00\x00\x00", "abc", "def"], ["\x11\x00\x00\x00", "\x12\x00\x00\x00", "abc", "def"], ["\x12\x00\x00\x00", "\x13\x00\x00\x00", "abc", "def"], ["\x13\x00\x00\x00", "\x14\x00\x00\x00", "abc", "def"], ["\x14\x00\x00\x00", "\x15\x00\x00\x00", "abc", "def"]]
+
+# i01.insert([50, 51, "abc", "def"])
+Failed with: {code: 0x102, message: 'no leader found'}
+# i01.select(50)
+[]
+
+i01['info']['mode'] = hot/standby
+i01['info']['shards'][0]['state'] = VALID
+i01['info']['shards'][0]['mode'] = POR
+i01['info']['shards'][0]['role'] = FOLLOWER
+i01['info']['shards'][0]['term'] = 1
+i01['info']['shards'][0]['sterm'] = 1
+i01['info']['shards'][0]['peers'] = ["p01"]
+
+i02['info']['mode'] = normal
+i02['info']['shards'][0]['state'] = VALID
+i02['info']['shards'][0]['mode'] = POR
+i02['info']['shards'][0]['role'] = LEADER
+i02['info']['shards'][0]['term'] = 1
+i02['info']['shards'][0]['sterm'] = 1
+i02['info']['shards'][0]['peers'] = ["p01"]
+
+i03['info']['mode'] = hot/standby
+i03['info']['shards'][0]['state'] = VALID
+i03['info']['shards'][0]['mode'] = POR
+i03['info']['shards'][0]['role'] = FOLLOWER
+i03['info']['shards'][0]['term'] = 1
+i03['info']['shards'][0]['sterm'] = 1
+i03['info']['shards'][0]['peers'] = ["p01"]
+
+i03 configuration reload
+---
+ok
+...
+
+i01 configuration reload
+---
+ok
+...
+
+# i03.ping()
+:pong
+
+# i03.insert([21, 22, "abc", "def"])
+1
+
+# i03.insert([22, 23, "abc", "def"])
+1
+
+# i03.insert([23, 24, "abc", "def"])
+1
+
+# i03.insert([24, 25, "abc", "def"])
+1
+
+# i03.insert([25, 26, "abc", "def"])
+1
+
+# i03.insert([26, 27, "abc", "def"])
+1
+
+# i03.insert([27, 28, "abc", "def"])
+1
+
+# i03.insert([28, 29, "abc", "def"])
+1
+
+# i03.insert([29, 30, "abc", "def"])
+1
+
+# i03.insert([30, 31, "abc", "def"])
+1
+
+# i03.select(21, 22, 23, 24, 25, 26, 27, 28, 29, 30)
+[["\x15\x00\x00\x00", "\x16\x00\x00\x00", "abc", "def"], ["\x16\x00\x00\x00", "\x17\x00\x00\x00", "abc", "def"], ["\x17\x00\x00\x00", "\x18\x00\x00\x00", "abc", "def"], ["\x18\x00\x00\x00", "\x19\x00\x00\x00", "abc", "def"], ["\x19\x00\x00\x00", "\x1A\x00\x00\x00", "abc", "def"], ["\x1A\x00\x00\x00", "\e\x00\x00\x00", "abc", "def"], ["\e\x00\x00\x00", "\x1C\x00\x00\x00", "abc", "def"], ["\x1C\x00\x00\x00", "\x1D\x00\x00\x00", "abc", "def"], ["\x1D\x00\x00\x00", "\x1E\x00\x00\x00", "abc", "def"], ["\x1E\x00\x00\x00", "\x1F\x00\x00\x00", "abc", "def"]]
+
+# i01.ping()
+:pong
+
+# i01.select(21, 22, 23, 24, 25, 26, 27, 28, 29, 30)
+[["\x15\x00\x00\x00", "\x16\x00\x00\x00", "abc", "def"], ["\x16\x00\x00\x00", "\x17\x00\x00\x00", "abc", "def"], ["\x17\x00\x00\x00", "\x18\x00\x00\x00", "abc", "def"], ["\x18\x00\x00\x00", "\x19\x00\x00\x00", "abc", "def"], ["\x19\x00\x00\x00", "\x1A\x00\x00\x00", "abc", "def"], ["\x1A\x00\x00\x00", "\e\x00\x00\x00", "abc", "def"], ["\e\x00\x00\x00", "\x1C\x00\x00\x00", "abc", "def"], ["\x1C\x00\x00\x00", "\x1D\x00\x00\x00", "abc", "def"], ["\x1D\x00\x00\x00", "\x1E\x00\x00\x00", "abc", "def"], ["\x1E\x00\x00\x00", "\x1F\x00\x00\x00", "abc", "def"]]
+
+# i01.insert([50, 51, "abc", "def"])
+Failed with: {code: 0x102, message: 'no leader found'}
+# i01.select(50)
+[]
+
+# i02.ping()
+:pong
+
+# i02.select(21, 22, 23, 24, 25, 26, 27, 28, 29, 30)
+[["\x15\x00\x00\x00", "\x16\x00\x00\x00", "abc", "def"], ["\x16\x00\x00\x00", "\x17\x00\x00\x00", "abc", "def"], ["\x17\x00\x00\x00", "\x18\x00\x00\x00", "abc", "def"], ["\x18\x00\x00\x00", "\x19\x00\x00\x00", "abc", "def"], ["\x19\x00\x00\x00", "\x1A\x00\x00\x00", "abc", "def"], ["\x1A\x00\x00\x00", "\e\x00\x00\x00", "abc", "def"], ["\e\x00\x00\x00", "\x1C\x00\x00\x00", "abc", "def"], ["\x1C\x00\x00\x00", "\x1D\x00\x00\x00", "abc", "def"], ["\x1D\x00\x00\x00", "\x1E\x00\x00\x00", "abc", "def"], ["\x1E\x00\x00\x00", "\x1F\x00\x00\x00", "abc", "def"]]
+
+# i02.insert([50, 51, "abc", "def"])
+Failed with: {code: 0x102, message: 'no leader found'}
+# i02.select(50)
+[]
+
+i01['info']['mode'] = hot/standby
+i01['info']['shards'][0]['state'] = VALID
+i01['info']['shards'][0]['mode'] = POR
+i01['info']['shards'][0]['role'] = FOLLOWER
+i01['info']['shards'][0]['term'] = 1
+i01['info']['shards'][0]['sterm'] = 1
+i01['info']['shards'][0]['peers'] = ["p01"]
+
+i02['info']['mode'] = hot/standby
+i02['info']['shards'][0]['state'] = VALID
+i02['info']['shards'][0]['mode'] = POR
+i02['info']['shards'][0]['role'] = FOLLOWER
+i02['info']['shards'][0]['term'] = 1
+i02['info']['shards'][0]['sterm'] = 1
+i02['info']['shards'][0]['peers'] = ["p01"]
+
+i03['info']['mode'] = normal
+i03['info']['shards'][0]['state'] = VALID
+i03['info']['shards'][0]['mode'] = POR
+i03['info']['shards'][0]['role'] = LEADER
+i03['info']['shards'][0]['term'] = 1
+i03['info']['shards'][0]['sterm'] = 1
+i03['info']['shards'][0]['peers'] = ["p01"]
+
+i01 configuration reload
+---
+ok
+...
+
+i02 configuration reload
+---
+ok
+...
+
+# i01.ping()
+:pong
+
+# i01.insert([31, 32, "abc", "def"])
+1
+
+# i01.insert([32, 33, "abc", "def"])
+1
+
+# i01.insert([33, 34, "abc", "def"])
+1
+
+# i01.insert([34, 35, "abc", "def"])
+1
+
+# i01.insert([35, 36, "abc", "def"])
+1
+
+# i01.insert([36, 37, "abc", "def"])
+1
+
+# i01.insert([37, 38, "abc", "def"])
+1
+
+# i01.insert([38, 39, "abc", "def"])
+1
+
+# i01.insert([39, 40, "abc", "def"])
+1
+
+# i01.insert([40, 41, "abc", "def"])
+1
+
+# i01.select(31, 32, 33, 34, 35, 36, 37, 38, 39, 40)
+[["\x1F\x00\x00\x00", " \x00\x00\x00", "abc", "def"], [" \x00\x00\x00", "!\x00\x00\x00", "abc", "def"], ["!\x00\x00\x00", "\"\x00\x00\x00", "abc", "def"], ["\"\x00\x00\x00", "#\x00\x00\x00", "abc", "def"], ["#\x00\x00\x00", "$\x00\x00\x00", "abc", "def"], ["$\x00\x00\x00", "%\x00\x00\x00", "abc", "def"], ["%\x00\x00\x00", "&\x00\x00\x00", "abc", "def"], ["&\x00\x00\x00", "'\x00\x00\x00", "abc", "def"], ["'\x00\x00\x00", "(\x00\x00\x00", "abc", "def"], ["(\x00\x00\x00", ")\x00\x00\x00", "abc", "def"]]
+
+# i02.ping()
+:pong
+
+# i02.select(31, 32, 33, 34, 35, 36, 37, 38, 39, 40)
+[["\x1F\x00\x00\x00", " \x00\x00\x00", "abc", "def"], [" \x00\x00\x00", "!\x00\x00\x00", "abc", "def"], ["!\x00\x00\x00", "\"\x00\x00\x00", "abc", "def"], ["\"\x00\x00\x00", "#\x00\x00\x00", "abc", "def"], ["#\x00\x00\x00", "$\x00\x00\x00", "abc", "def"], ["$\x00\x00\x00", "%\x00\x00\x00", "abc", "def"], ["%\x00\x00\x00", "&\x00\x00\x00", "abc", "def"], ["&\x00\x00\x00", "'\x00\x00\x00", "abc", "def"], ["'\x00\x00\x00", "(\x00\x00\x00", "abc", "def"], ["(\x00\x00\x00", ")\x00\x00\x00", "abc", "def"]]
+
+# i02.insert([50, 51, "abc", "def"])
+Failed with: {code: 0x102, message: 'no leader found'}
+# i02.select(50)
+[]
+
+# i03.ping()
+:pong
+
+# i03.select(31, 32, 33, 34, 35, 36, 37, 38, 39, 40)
+[["\x1F\x00\x00\x00", " \x00\x00\x00", "abc", "def"], [" \x00\x00\x00", "!\x00\x00\x00", "abc", "def"], ["!\x00\x00\x00", "\"\x00\x00\x00", "abc", "def"], ["\"\x00\x00\x00", "#\x00\x00\x00", "abc", "def"], ["#\x00\x00\x00", "$\x00\x00\x00", "abc", "def"], ["$\x00\x00\x00", "%\x00\x00\x00", "abc", "def"], ["%\x00\x00\x00", "&\x00\x00\x00", "abc", "def"], ["&\x00\x00\x00", "'\x00\x00\x00", "abc", "def"], ["'\x00\x00\x00", "(\x00\x00\x00", "abc", "def"], ["(\x00\x00\x00", ")\x00\x00\x00", "abc", "def"]]
+
+# i03.insert([50, 51, "abc", "def"])
+Failed with: {code: 0x102, message: 'no leader found'}
+# i03.select(50)
+[]
+
+i01['info']['mode'] = normal
+i01['info']['shards'][0]['state'] = VALID
+i01['info']['shards'][0]['mode'] = POR
+i01['info']['shards'][0]['role'] = LEADER
+i01['info']['shards'][0]['term'] = 1
+i01['info']['shards'][0]['sterm'] = 1
+i01['info']['shards'][0]['peers'] = ["p01"]
+
+i02['info']['mode'] = hot/standby
+i02['info']['shards'][0]['state'] = VALID
+i02['info']['shards'][0]['mode'] = POR
+i02['info']['shards'][0]['role'] = FOLLOWER
+i02['info']['shards'][0]['term'] = 1
+i02['info']['shards'][0]['sterm'] = 1
+i02['info']['shards'][0]['peers'] = ["p01"]
+
+i03['info']['mode'] = hot/standby
+i03['info']['shards'][0]['state'] = VALID
+i03['info']['shards'][0]['mode'] = POR
+i03['info']['shards'][0]['role'] = FOLLOWER
+i03['info']['shards'][0]['term'] = 1
+i03['info']['shards'][0]['sterm'] = 1
+i03['info']['shards'][0]['peers'] = ["p01"]
+
+# i01.ping()
+:pong
+
+# i01.select(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40)
+[["\x01\x00\x00\x00", "\x02\x00\x00\x00", "abc", "def"], ["\x02\x00\x00\x00", "\x03\x00\x00\x00", "abc", "def"], ["\x03\x00\x00\x00", "\x04\x00\x00\x00", "abc", "def"], ["\x04\x00\x00\x00", "\x05\x00\x00\x00", "abc", "def"], ["\x05\x00\x00\x00", "\x06\x00\x00\x00", "abc", "def"], ["\x06\x00\x00\x00", "\a\x00\x00\x00", "abc", "def"], ["\a\x00\x00\x00", "\b\x00\x00\x00", "abc", "def"], ["\b\x00\x00\x00", "\t\x00\x00\x00", "abc", "def"], ["\t\x00\x00\x00", "\n\x00\x00\x00", "abc", "def"], ["\n\x00\x00\x00", "\v\x00\x00\x00", "abc", "def"], ["\v\x00\x00\x00", "\f\x00\x00\x00", "abc", "def"], ["\f\x00\x00\x00", "\r\x00\x00\x00", "abc", "def"], ["\r\x00\x00\x00", "\x0E\x00\x00\x00", "abc", "def"], ["\x0E\x00\x00\x00", "\x0F\x00\x00\x00", "abc", "def"], ["\x0F\x00\x00\x00", "\x10\x00\x00\x00", "abc", "def"], ["\x10\x00\x00\x00", "\x11\x00\x00\x00", "abc", "def"], ["\x11\x00\x00\x00", "\x12\x00\x00\x00", "abc", "def"], ["\x12\x00\x00\x00", "\x13\x00\x00\x00", "abc", "def"], ["\x13\x00\x00\x00", "\x14\x00\x00\x00", "abc", "def"], ["\x14\x00\x00\x00", "\x15\x00\x00\x00", "abc", "def"], ["\x15\x00\x00\x00", "\x16\x00\x00\x00", "abc", "def"], ["\x16\x00\x00\x00", "\x17\x00\x00\x00", "abc", "def"], ["\x17\x00\x00\x00", "\x18\x00\x00\x00", "abc", "def"], ["\x18\x00\x00\x00", "\x19\x00\x00\x00", "abc", "def"], ["\x19\x00\x00\x00", "\x1A\x00\x00\x00", "abc", "def"], ["\x1A\x00\x00\x00", "\e\x00\x00\x00", "abc", "def"], ["\e\x00\x00\x00", "\x1C\x00\x00\x00", "abc", "def"], ["\x1C\x00\x00\x00", "\x1D\x00\x00\x00", "abc", "def"], ["\x1D\x00\x00\x00", "\x1E\x00\x00\x00", "abc", "def"], ["\x1E\x00\x00\x00", "\x1F\x00\x00\x00", "abc", "def"], ["\x1F\x00\x00\x00", " \x00\x00\x00", "abc", "def"], [" \x00\x00\x00", "!\x00\x00\x00", "abc", "def"], ["!\x00\x00\x00", "\"\x00\x00\x00", "abc", "def"], ["\"\x00\x00\x00", "#\x00\x00\x00", "abc", "def"], ["#\x00\x00\x00", "$\x00\x00\x00", "abc", "def"], ["$\x00\x00\x00", "%\x00\x00\x00", "abc", "def"], ["%\x00\x00\x00", "&\x00\x00\x00", "abc", "def"], ["&\x00\x00\x00", "'\x00\x00\x00", "abc", "def"], ["'\x00\x00\x00", "(\x00\x00\x00", "abc", "def"], ["(\x00\x00\x00", ")\x00\x00\x00", "abc", "def"]]
+
+# i02.ping()
+:pong
+
+# i02.select(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40)
+[["\x01\x00\x00\x00", "\x02\x00\x00\x00", "abc", "def"], ["\x02\x00\x00\x00", "\x03\x00\x00\x00", "abc", "def"], ["\x03\x00\x00\x00", "\x04\x00\x00\x00", "abc", "def"], ["\x04\x00\x00\x00", "\x05\x00\x00\x00", "abc", "def"], ["\x05\x00\x00\x00", "\x06\x00\x00\x00", "abc", "def"], ["\x06\x00\x00\x00", "\a\x00\x00\x00", "abc", "def"], ["\a\x00\x00\x00", "\b\x00\x00\x00", "abc", "def"], ["\b\x00\x00\x00", "\t\x00\x00\x00", "abc", "def"], ["\t\x00\x00\x00", "\n\x00\x00\x00", "abc", "def"], ["\n\x00\x00\x00", "\v\x00\x00\x00", "abc", "def"], ["\v\x00\x00\x00", "\f\x00\x00\x00", "abc", "def"], ["\f\x00\x00\x00", "\r\x00\x00\x00", "abc", "def"], ["\r\x00\x00\x00", "\x0E\x00\x00\x00", "abc", "def"], ["\x0E\x00\x00\x00", "\x0F\x00\x00\x00", "abc", "def"], ["\x0F\x00\x00\x00", "\x10\x00\x00\x00", "abc", "def"], ["\x10\x00\x00\x00", "\x11\x00\x00\x00", "abc", "def"], ["\x11\x00\x00\x00", "\x12\x00\x00\x00", "abc", "def"], ["\x12\x00\x00\x00", "\x13\x00\x00\x00", "abc", "def"], ["\x13\x00\x00\x00", "\x14\x00\x00\x00", "abc", "def"], ["\x14\x00\x00\x00", "\x15\x00\x00\x00", "abc", "def"], ["\x15\x00\x00\x00", "\x16\x00\x00\x00", "abc", "def"], ["\x16\x00\x00\x00", "\x17\x00\x00\x00", "abc", "def"], ["\x17\x00\x00\x00", "\x18\x00\x00\x00", "abc", "def"], ["\x18\x00\x00\x00", "\x19\x00\x00\x00", "abc", "def"], ["\x19\x00\x00\x00", "\x1A\x00\x00\x00", "abc", "def"], ["\x1A\x00\x00\x00", "\e\x00\x00\x00", "abc", "def"], ["\e\x00\x00\x00", "\x1C\x00\x00\x00", "abc", "def"], ["\x1C\x00\x00\x00", "\x1D\x00\x00\x00", "abc", "def"], ["\x1D\x00\x00\x00", "\x1E\x00\x00\x00", "abc", "def"], ["\x1E\x00\x00\x00", "\x1F\x00\x00\x00", "abc", "def"], ["\x1F\x00\x00\x00", " \x00\x00\x00", "abc", "def"], [" \x00\x00\x00", "!\x00\x00\x00", "abc", "def"], ["!\x00\x00\x00", "\"\x00\x00\x00", "abc", "def"], ["\"\x00\x00\x00", "#\x00\x00\x00", "abc", "def"], ["#\x00\x00\x00", "$\x00\x00\x00", "abc", "def"], ["$\x00\x00\x00", "%\x00\x00\x00", "abc", "def"], ["%\x00\x00\x00", "&\x00\x00\x00", "abc", "def"], ["&\x00\x00\x00", "'\x00\x00\x00", "abc", "def"], ["'\x00\x00\x00", "(\x00\x00\x00", "abc", "def"], ["(\x00\x00\x00", ")\x00\x00\x00", "abc", "def"]]
+
+# i03.ping()
+:pong
+
+# i03.select(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40)
+[["\x01\x00\x00\x00", "\x02\x00\x00\x00", "abc", "def"], ["\x02\x00\x00\x00", "\x03\x00\x00\x00", "abc", "def"], ["\x03\x00\x00\x00", "\x04\x00\x00\x00", "abc", "def"], ["\x04\x00\x00\x00", "\x05\x00\x00\x00", "abc", "def"], ["\x05\x00\x00\x00", "\x06\x00\x00\x00", "abc", "def"], ["\x06\x00\x00\x00", "\a\x00\x00\x00", "abc", "def"], ["\a\x00\x00\x00", "\b\x00\x00\x00", "abc", "def"], ["\b\x00\x00\x00", "\t\x00\x00\x00", "abc", "def"], ["\t\x00\x00\x00", "\n\x00\x00\x00", "abc", "def"], ["\n\x00\x00\x00", "\v\x00\x00\x00", "abc", "def"], ["\v\x00\x00\x00", "\f\x00\x00\x00", "abc", "def"], ["\f\x00\x00\x00", "\r\x00\x00\x00", "abc", "def"], ["\r\x00\x00\x00", "\x0E\x00\x00\x00", "abc", "def"], ["\x0E\x00\x00\x00", "\x0F\x00\x00\x00", "abc", "def"], ["\x0F\x00\x00\x00", "\x10\x00\x00\x00", "abc", "def"], ["\x10\x00\x00\x00", "\x11\x00\x00\x00", "abc", "def"], ["\x11\x00\x00\x00", "\x12\x00\x00\x00", "abc", "def"], ["\x12\x00\x00\x00", "\x13\x00\x00\x00", "abc", "def"], ["\x13\x00\x00\x00", "\x14\x00\x00\x00", "abc", "def"], ["\x14\x00\x00\x00", "\x15\x00\x00\x00", "abc", "def"], ["\x15\x00\x00\x00", "\x16\x00\x00\x00", "abc", "def"], ["\x16\x00\x00\x00", "\x17\x00\x00\x00", "abc", "def"], ["\x17\x00\x00\x00", "\x18\x00\x00\x00", "abc", "def"], ["\x18\x00\x00\x00", "\x19\x00\x00\x00", "abc", "def"], ["\x19\x00\x00\x00", "\x1A\x00\x00\x00", "abc", "def"], ["\x1A\x00\x00\x00", "\e\x00\x00\x00", "abc", "def"], ["\e\x00\x00\x00", "\x1C\x00\x00\x00", "abc", "def"], ["\x1C\x00\x00\x00", "\x1D\x00\x00\x00", "abc", "def"], ["\x1D\x00\x00\x00", "\x1E\x00\x00\x00", "abc", "def"], ["\x1E\x00\x00\x00", "\x1F\x00\x00\x00", "abc", "def"], ["\x1F\x00\x00\x00", " \x00\x00\x00", "abc", "def"], [" \x00\x00\x00", "!\x00\x00\x00", "abc", "def"], ["!\x00\x00\x00", "\"\x00\x00\x00", "abc", "def"], ["\"\x00\x00\x00", "#\x00\x00\x00", "abc", "def"], ["#\x00\x00\x00", "$\x00\x00\x00", "abc", "def"], ["$\x00\x00\x00", "%\x00\x00\x00", "abc", "def"], ["%\x00\x00\x00", "&\x00\x00\x00", "abc", "def"], ["&\x00\x00\x00", "'\x00\x00\x00", "abc", "def"], ["'\x00\x00\x00", "(\x00\x00\x00", "abc", "def"], ["(\x00\x00\x00", ")\x00\x00\x00", "abc", "def"]]
+
+!!!!!!!!!!!!!!!!!!!
+! i03 environment !
+!!!!!!!!!!!!!!!!!!!
+List of snaps
+=============
+00000000000000000001.snap
+
+List of xlogs
+=============
+00000000000000000002.xlog
+
+List of pids
+============
+
+Errors in octopus.log
+=====================
+
+
+!!!!!!!!!!!!!!!!!!!
+! i02 environment !
+!!!!!!!!!!!!!!!!!!!
+List of snaps
+=============
+00000000000000000001.snap
+
+List of xlogs
+=============
+00000000000000000002.xlog
+
+List of pids
+============
+
+Errors in octopus.log
+=====================
+
+
+!!!!!!!!!!!!!!!!!!!
+! i01 environment !
+!!!!!!!!!!!!!!!!!!!
+List of snaps
+=============
+00000000000000000001.snap
+
+List of xlogs
+=============
+00000000000000000002.xlog
+
+List of pids
+============
+
+Errors in octopus.log
+=====================
+
 

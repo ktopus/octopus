@@ -1,40 +1,84 @@
-# box.insert([3, "baz"])
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+! Проверяем, что select видит только закоммиченные записи !
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+# c1.ping()
+:pong
+
+# c2.ping()
+:pong
+
+# c3.ping()
+:pong
+
+# c1.create_shard(0)
+:success
+
+# c1.insert([3, "baz"])
 1
 
-# wal_writer stop
-# box.insert([1, "foo"])
-# box.insert([1, "foobar"])
-# box.select(1)
+# c3.select(3)
+[["\x03\x00\x00\x00", "baz"]]
+
+#
+# pause wlog_run
+#
+# c1.insert([1, "foo"])
+# c2.insert([1, "foobar"])
+# c3.select(1)
 []
 
-# wal_writer cont
-1
-
+#
+# continue wlog_run
+#
 2
 
-# box.select(1)
+1
+
+# c3.select(1)
 [["\x01\x00\x00\x00", "foobar"]]
 
-# box.delete(1)
+# c3.delete(1)
 1
 
-# box.select(1)
+# c3.select(1)
 []
 
-# box.insert([3, "bar"])
+# c1.insert([3, "bar"])
 2
 
-# wal_writer stop
-# box.update_fields(3, [0, :set, 1])
-# box.insert([1, "foo"])
-# box.select(1, 3)
+# c3.select(3)
 [["\x03\x00\x00\x00", "bar"]]
 
-# wal_writer cont
+#
+# pause wlog_run
+#
+# c1.update_fields(3, [0, :set, 1])
+# c2.insert([1, "foo"])
+# c3.select(1, 3)
+[["\x03\x00\x00\x00", "bar"]]
+
+#
+# continue wlog_run
+#
 2
 
 2
 
-# box.select(1)
+# c3.select(1, 3)
 [["\x01\x00\x00\x00", "foo"]]
+
+List of snaps
+=============
+00000000000000000001.snap
+
+List of xlogs
+=============
+00000000000000000002.xlog
+
+List of pids
+============
+
+Errors in octopus.log
+=====================
+
 

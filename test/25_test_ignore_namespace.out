@@ -1,30 +1,55 @@
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+! Проверяем работу параметров таблиц enabled и ignored                !
+!                                                                     !
+! Данные параметры полностью блокируют создание таблицы при создании  !
+! шарда и в отличии от предыдущей версии работают полностью идентично !
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+# box.ping()
+:pong
+
+# box.create_shard(0)
+:success
+
 # box.insert(["foo"])
 1
 
 # box.insert(["foo"], {:object_space=>1})
-1
-
+Failed with: {code: 0x202, message: 'object_space 1 is not enabled'}
+# box.insert(["foo"], {:object_space=>2})
+Failed with: {code: 0x202, message: 'object_space 2 is not enabled'}
 # box.insert(["bar"])
 1
 
 # box.insert(["bar"], {:object_space=>1})
-1
-
-# box.select("foo", "bar")
-[["foo"], ["bar"]]
-
-# box.select("foo", "bar", {:object_space=>1})
-[["foo"], ["bar"]]
-
+Failed with: {code: 0x202, message: 'object_space 1 is not enabled'}
+# box.insert(["bar"], {:object_space=>2})
+Failed with: {code: 0x202, message: 'object_space 2 is not enabled'}
 # box.insert(["baz"])
 1
 
 # box.insert(["baz"], {:object_space=>1})
-Failed with: {code: 0x202, message: 'ignored object space'}
-
+Failed with: {code: 0x202, message: 'object_space 1 is not enabled'}
+# box.insert(["baz"], {:object_space=>2})
+Failed with: {code: 0x202, message: 'object_space 2 is not enabled'}
 # box.select("foo", "bar", "bar")
 [["foo"], ["bar"], ["bar"]]
 
 # box.select("foo", "bar", "baz", {:object_space=>1})
-[]
+Failed with: {code: 0x202, message: 'object_space 1 is not enabled'}
+# box.select("foo", "bar", "baz", {:object_space=>2})
+Failed with: {code: 0x202, message: 'object_space 2 is not enabled'}
+List of snaps
+=============
+00000000000000000001.snap
+
+List of xlogs
+=============
+00000000000000000002.xlog
+
+List of pids
+============
+
+Errors in octopus.log
+=====================
+
 

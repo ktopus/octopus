@@ -1,52 +1,182 @@
 #!/usr/bin/ruby
+# coding: utf-8
 
 $: << File.dirname($0) + '/lib'
 require 'run_env'
 
+##
+# Переопределяем в конфигурации сервера тип первичного ключа нулевой
+# таблицы
+#
 class Env < RunEnv
-  def config
-    super + <<EOD
-object_space[0].index[0].key_field[0].type = "NUM"
-EOD
-  end
+	def config
+		super + <<~EOD
+			object_space[0].index[0].key_field[0].type = "NUM"
+		EOD
+	end
 end
 
+puts '!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!'
+puts '! Проверяем, что select видит только закоммиченные записи !'
+puts '!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!'
 Env.env_eval do
-  start
+	#
+	# Запускаем сервер
+	#
+	start
 
-  c1 = connect
-  c2 = connect
-  c4 = connect
+	#
+	# Вычисляем идентификатор процесса записи данных на диск. Это хак,
+	# но по другому сложнее
+	#
+	wal_writer_pid = pid + 3
 
-  wal_writer_pid = pid + 5 # hack!
-  c1.insert [3, "baz"]
-  puts "# wal_writer stop"
-  Process.kill "STOP", wal_writer_pid
-  t1 = Thread.new { log_try { c1.insert [1, "foo"] } }
-  t2 = Thread.new { sleep 0.1; log_try { c2.insert [1, "foobar"] } }
+	#
+	# Открываем три параллельных соединения к серверу, каждое со своим
+	# именем
+	#
+	c1 = connect
+	c1.connect_name = "c1"
+	c2 = connect
+	c2.connect_name = "c2"
+	c3 = connect
+	c3.connect_name = "c3"
 
-  sleep 0.5
-  c4.select 1
+	#
+	# Проверяем, что сервер доступен через все соединения
+	#
+	c1.ping
+	c2.ping
+	c3.ping
 
-  puts "# wal_writer cont"
-  Process.kill "CONT", wal_writer_pid
-  t1.join
-  t2.join
-  c4.select 1
-  c4.delete 1
-  c4.select 1
+	#
+	# Создаём нулевой шард. При создании нулевого шарда в нём автоматически
+	# будут созданы все таблицы, определённые в конфигурационном файле
+	#
+	c1.create_shard 0
 
+	#
+	# Вставляем запись в таблицу, проверяя, что всё нормально работает
+	#
+	c1.insert [3, "baz"]
+	c3.select 3
 
-  c1.insert [3, "bar"]
-  puts "# wal_writer stop"
-  Process.kill "STOP", wal_writer_pid
-  t2 = Thread.new { log_try { c2.update_fields 3, [0, :set, 1] } }
-  t1 = Thread.new { sleep 0.1; log_try { c1.insert [1, "foo"] } }
-  sleep 0.5
-  c4.select 1, 3
-  Process.kill "CONT", wal_writer_pid
-  puts "# wal_writer cont"
-  t1.join
-  t2.join
-  c4.select 1
+	#
+	# Останавливаем процесс сброса журнала на диск
+	#
+	puts "#"
+	puts "# pause wlog_run"
+	puts "#"
+	Process.kill "STOP", wal_writer_pid
+
+	#
+	# Запускаем два параллельных потока, каждый из которых вставляет в
+	# таблицу запись с одним и тем же ключом через параллельные соединения.
+	# Причём вторая запись вставляется с задержкой для того, чтобы гарантировать
+	# порядок постановки операций в очередь сохранения записей на диск
+	#
+	t1 = Thread.new { log_if_raise { c1.insert [1, "foo"] } }
+	t2 = Thread.new { sleep 0.1; log_if_raise { c2.insert [1, "foobar"] } }
+
+	#
+	# Ждём, пока записи точно будут сохранены в журнале
+	#
+	sleep 0.5
+
+	#
+	# Поскольку запись в журнал остановлена, то операции вставки записей в
+	# журнал будут висеть на ожидании. При этом операция чтения записей из
+	# журнала сработает, но ничего не увидит, так как вставка данных не
+	# подтверждена
+	#
+	c3.select 1
+
+	#
+	# Запускаем работу процесса сохранения данных в журнал
+	#
+	puts "#"
+	puts "# continue wlog_run"
+	puts "#"
+	Process.kill "CONT", wal_writer_pid
+
+	#
+	# Дожидаемся завершения операций вставки записей в таблицу
+	#
+	t1.join
+	t2.join
+
+	#
+	# Проверяем, что запись в таблицу вставлена и она является вторым
+	# вариантом записи
+	#
+	c3.select 1
+
+	#
+	# Удаляем запись из таблицы
+	#
+	c3.delete 1
+	#
+	# ... и проверяем, что она реально удалена
+	#
+	c3.select 1
+
+	#
+	# Обновляем ранее вставленную запись с ключом 3
+	#
+	c1.insert [3, "bar"]
+	c3.select 3
+
+	#
+	# Опять останавливаем процесс сброса журнала на диск
+	#
+	puts "#"
+	puts "# pause wlog_run"
+	puts "#"
+	Process.kill "STOP", wal_writer_pid
+
+	#
+	# Снова запускаем два потока изменения одной и той же записи через
+	# параллельные соединения
+	#
+	t1 = Thread.new { log_if_raise { c1.update_fields 3, [0, :set, 1] } }
+	t2 = Thread.new { sleep 0.1; log_if_raise { c2.insert [1, "foo"] } }
+
+	#
+	# Ждём, пока записи точно будут сохранены в журнале
+	#
+	sleep 0.5
+
+	#
+	# Проверяем, что записи не изменились
+	#
+	c3.select 1, 3
+
+	#
+	# Запускаем работу процесса сохранения данных в журнал
+	#
+	puts "#"
+	puts "# continue wlog_run"
+	puts "#"
+	Process.kill "CONT", wal_writer_pid
+
+	#
+	# Дожидаемся завершения операций изменения записи в таблице
+	#
+	t1.join
+	t2.join
+
+	#
+	# Проверяем, что запись изменилась
+	#
+	c3.select 1, 3
+
+	#
+	# Останавливаем сервер
+	#
+	stop
+
+	#
+	# Выводим состояние каталога запуска сервера
+	#
+	footprint
 end

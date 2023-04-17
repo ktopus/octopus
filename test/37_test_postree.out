@@ -1,5 +1,11 @@
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+! Проверяем работу индекса POSTREE !
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 # box.ping()
 :pong
+
+# box.create_shard(0)
+:success
 
 # box.insert([1])
 1
@@ -3816,4 +3822,19 @@
 
 # box.lua("user_proc.position", "1", "989")
 [["11"]]
+
+List of snaps
+=============
+00000000000000000001.snap
+
+List of xlogs
+=============
+00000000000000000002.xlog
+
+List of pids
+============
+
+Errors in octopus.log
+=====================
+
 

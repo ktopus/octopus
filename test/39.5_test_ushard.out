@@ -1,27 +1,206 @@
-# one.ping()
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+! Проверяем создание и запуск трёх инстансов кластера !
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+# p01.ping()
 :pong
 
-# two.ping()
+# p02.ping()
 :pong
 
-# one.meta(shard 1 create por)
-ok
+# p03.ping()
+:pong
 
-# one.meta(shard 1 type paxos)
-error: 0x202 bad peer count
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+! Проверяем создание шардов и проксирование запросов на лидер шарда !
+! с учётом изменения типа шарда и включения/невключения инстанса в  !
+! шард                                                              !
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+p01 has no shard:2
+p02 has no shard:2
+p03 has no shard:2
+# p01.ping()
+:pong
 
-# one.meta(shard 1 add_replica two)
-ok
+# p01.create_shard(2, "p02")
+:success
 
-# one.meta(shard 1 add_replica three)
-ok
+# p02.ping()
+:pong
 
-# one.meta(shard 1 type paxos)
-ok
+p01['info']['mode'] = normal
+p01['info']['shards'][2]['state'] = VALID
+p01['info']['shards'][2]['mode'] = POR
+p01['info']['shards'][2]['role'] = LEADER
+p01['info']['shards'][2]['term'] = 1
+p01['info']['shards'][2]['sterm'] = 1
+p01['info']['shards'][2]['peers'] = ["p01", "p02"]
 
-# one.meta(shard 1 obj_space 0 create tree unique string 0)
-ok
+p02['info']['mode'] = normal
+p02['info']['shards'][2]['state'] = VALID
+p02['info']['shards'][2]['proxy'] = UPDATE
+p02['info']['shards'][2]['proxy_to'] = p01/127.0.0.1:33013
+p02['info']['shards'][2]['mode'] = POR
+p02['info']['shards'][2]['role'] = FOLLOWER
+p02['info']['shards'][2]['term'] = 1
+p02['info']['shards'][2]['sterm'] = 1
+p02['info']['shards'][2]['peers'] = ["p01", "p02"]
 
-# one.insert(["aaa"], {:shard=>1})
+p03['info']['mode'] = normal
+p03['info']['shards'][2]['state'] = NOT LOCAL SHARD
+p03['info']['shards'][2]['proxy'] = ALL
+p03['info']['shards'][2]['proxy_to'] = p01/127.0.0.1:33013
+
+# p01.ping()
+:pong
+
+# p01.set_mode(2, :RAFT)
+:success
+
+# p02.ping()
+:pong
+
+# p01.ping()
+:pong
+
+# p01.create_object_space(0, {:shard=>2, :index=>{:type=>:FASTTREE, :unique=>1, :field_0=>{:type=>:STRING, :index=>0, :sort_order=>:DESC}}})
+:success
+
+# p01.insert([1, "one"], {:shard=>2})
 1
+
+# p01.select(1, 2, 3, {:shard=>2})
+[["\x01\x00\x00\x00", "one"]]
+
+# p02.ping()
+:pong
+
+# p02.insert([2, "two"], {:shard=>2})
+1
+
+# p02.select(1, 2, 3, {:shard=>2})
+[["\x01\x00\x00\x00", "one"], ["\x02\x00\x00\x00", "two"]]
+
+# p03.ping()
+:pong
+
+# p03.insert([3, "three"], {:shard=>2})
+1
+
+# p03.select(1, 2, 3, {:shard=>2})
+[["\x01\x00\x00\x00", "one"], ["\x02\x00\x00\x00", "two"], ["\x03\x00\x00\x00", "three"]]
+
+p01['info']['mode'] = normal
+p01['info']['shards'][2]['state'] = VALID
+p01['info']['shards'][2]['mode'] = RAFT
+p01['info']['shards'][2]['role'] = LEADER
+p01['info']['shards'][2]['term'] = 1
+p01['info']['shards'][2]['sterm'] = 1
+p01['info']['shards'][2]['peers'] = ["p01", "p02"]
+
+p02['info']['mode'] = normal
+p02['info']['shards'][2]['state'] = VALID
+p02['info']['shards'][2]['proxy'] = UPDATE
+p02['info']['shards'][2]['proxy_to'] = p01/127.0.0.1:33013
+p02['info']['shards'][2]['mode'] = RAFT
+p02['info']['shards'][2]['role'] = FOLLOWER
+p02['info']['shards'][2]['term'] = 1
+p02['info']['shards'][2]['sterm'] = 1
+p02['info']['shards'][2]['peers'] = ["p01", "p02"]
+
+p03['info']['mode'] = normal
+p03['info']['shards'][2]['state'] = NOT LOCAL SHARD
+p03['info']['shards'][2]['proxy'] = ALL
+p03['info']['shards'][2]['proxy_to'] = p01/127.0.0.1:33013
+
+# p01.ping()
+:pong
+
+# p01.set_mode(2, :POR)
+:success
+
+# p01.select(1, 2, 3, {:shard=>2})
+[["\x01\x00\x00\x00", "one"], ["\x02\x00\x00\x00", "two"], ["\x03\x00\x00\x00", "three"]]
+
+# p02.ping()
+:pong
+
+# p02.select(1, 2, 3, {:shard=>2})
+[["\x01\x00\x00\x00", "one"], ["\x02\x00\x00\x00", "two"], ["\x03\x00\x00\x00", "three"]]
+
+p01['info']['mode'] = normal
+p01['info']['shards'][2]['state'] = VALID
+p01['info']['shards'][2]['mode'] = POR
+p01['info']['shards'][2]['role'] = LEADER
+p01['info']['shards'][2]['term'] = 1
+p01['info']['shards'][2]['sterm'] = 1
+p01['info']['shards'][2]['peers'] = ["p01", "p02"]
+
+p02['info']['mode'] = normal
+p02['info']['shards'][2]['state'] = VALID
+p02['info']['shards'][2]['proxy'] = UPDATE
+p02['info']['shards'][2]['proxy_to'] = p01/127.0.0.1:33013
+p02['info']['shards'][2]['mode'] = POR
+p02['info']['shards'][2]['role'] = FOLLOWER
+p02['info']['shards'][2]['term'] = 1
+p02['info']['shards'][2]['sterm'] = 1
+p02['info']['shards'][2]['peers'] = ["p01", "p02"]
+
+p03['info']['mode'] = normal
+p03['info']['shards'][2]['state'] = NOT LOCAL SHARD
+p03['info']['shards'][2]['proxy'] = ALL
+p03['info']['shards'][2]['proxy_to'] = p01/127.0.0.1:33013
+
+!!!!!!!!!!!!!!!!!!!
+! p03 environment !
+!!!!!!!!!!!!!!!!!!!
+List of snaps
+=============
+00000000000000000001.snap
+
+List of xlogs
+=============
+00000000000000000002.xlog
+
+List of pids
+============
+
+Errors in octopus.log
+=====================
+
+
+!!!!!!!!!!!!!!!!!!!
+! p02 environment !
+!!!!!!!!!!!!!!!!!!!
+List of snaps
+=============
+00000000000000000001.snap
+
+List of xlogs
+=============
+00000000000000000002.xlog
+
+List of pids
+============
+
+Errors in octopus.log
+=====================
+
+
+!!!!!!!!!!!!!!!!!!!
+! p01 environment !
+!!!!!!!!!!!!!!!!!!!
+List of snaps
+=============
+00000000000000000001.snap
+
+List of xlogs
+=============
+00000000000000000002.xlog
+
+List of pids
+============
+
+Errors in octopus.log
+=====================
+
 

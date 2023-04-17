@@ -1,26 +1,70 @@
 #!/usr/bin/ruby
+# coding: utf-8
 
 $: << File.dirname($0) + '/lib'
 require 'run_env'
 
-class Env < RunEnv
-  def config
-    super + <<EOD
-run_crc_delay = 0.4
-EOD
-  end
+##
+# Уменьшаем время генерации контрольных сумм, чтобы тест не работал слишком
+# долго
+#
+class BoxEnv < RunEnv
+	def config
+		super + <<~EOD
+			run_crc_delay = 0.5
+		EOD
+	end
 end
 
+puts '!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!'
+puts '! Проверяем генерацию записей run_crc !'
+puts '!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!'
+BoxEnv.env_eval do
+	#
+	# Подключаемся к серверу
+	#
+	connect_eval do
+		#
+		# Проверяем наличие соединения с сервером
+		#
+		ping
 
-Env.connect_eval do |env|
-  ping
-  sleep 0.5 # run_crc_delay + 0.1 tolerance
-  33.times do |i|
-    insert [i, i + 1, i + 2]
-  end
+		#
+		# Создаём нулевой шард. При создании нулевого шарда в нём автоматически
+		# будут созданы все таблицы, определённые в конфигурационном файле
+		#
+		create_shard 0
 
-  wait_for { open('|./octopus --cat 00000000000000000002.xlog 2>/dev/null').each_line.grep(/run_crc/).length > 0 }
-  env.stop
+		#
+		# Вставляем 33 записи
+		#
+		33.times do |i|
+			insert [i, i + 1, i + 2]
+		end
 
-  puts `./octopus --cat 00000000000000000002.xlog 2>/dev/null | sed 's/tm:[^ ]* //' | grep run_crc` + "\n"
+		#
+		# Ждём чтобы в журнале появилась запись о контрольной сумме
+		#
+		wait_for "run_crc in wlog" do
+			open('|./octopus --module box --cat 00000000000000000002.xlog 2>/dev/null').each_line.grep(/tag:wlog\/run_crc/).length > 0
+		end
+	end
+
+	#
+	# Останавливаем инстанс и анализируем его окружение
+	#
+	stop
+
+	#
+	# Проверяем наличие записей о контрольных суммах в журнале
+	#
+	puts 'check run_crc in wlog'
+	puts '====================='
+	puts `./octopus --cat 00000000000000000002.xlog 2>/dev/null | sed 's/tm:[^ ]* //' | grep 'tag:wlog/run_crc'`
+	puts
+
+	#
+	# Выводим состояние каталога запуска сервера
+	#
+	footprint
 end

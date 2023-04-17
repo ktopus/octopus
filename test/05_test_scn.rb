@@ -1,23 +1,67 @@
 #!/usr/bin/ruby
+# coding: utf-8
 
 $: << File.dirname($0) + '/lib'
 require 'run_env'
 
-class Env < StrHashEnv
-  def config
-    super + <<EOD
-rows_per_wal=10
-EOD
-  end
+##
+# Переопределяем в конфигурации сервера число записей на журнал
+#
+class Env < RunEnv
+	def config
+		super + <<~EOD
+			rows_per_wal=10
+		EOD
+	end
 end
 
-Env.connect_eval do
-  ping
-  30.times do insert [1] end
+puts '!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!'
+puts '! Проверяем корректность изменения scn и ssn записей !'
+puts '!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!'
+Env.env_eval do
+	#
+	# Подключаемся к серверу
+	#
+	connect_eval do
+		#
+		# Проверяем, что сервер запущен
+		#
+		ping
 
-  puts File.open("00000000000000000010.xlog").each_line.take_while {|l| l != "\n" } + ["\n"]
-  puts `./octopus --cat 00000000000000000010.xlog | sed 's/tm:[^ ]* //'`
-  puts
-  puts File.open("00000000000000000020.xlog").each_line.take_while {|l| l != "\n" } + ["\n"]
-  puts `./octopus --cat 00000000000000000020.xlog | sed 's/tm:[^ ]* //'`
+		#
+		# Создаём нулевой шард. При создании нулевого шарда в нём автоматически
+		# будут созданы все таблицы, определённые в конфигурационном файле
+		#
+		create_shard 0
+
+		#
+		# Выполняем 30 раз вставку одной и той же записи
+		#
+		30.times do insert [1] end
+	end
+
+	#
+	# Останавливаем работу сервера
+	#
+	stop
+
+	#
+	# Выводим содержимое файла журнала
+	#
+	puts 'Contents of 00000000000000000012.xlog'
+	puts '====================================='
+	puts `./octopus --module box --cat 00000000000000000012.xlog | sed 's/tm:[^ ]* //'`
+	puts
+	#
+	# Выводим содержимое ещё одного файла журнала
+	#
+	puts 'Contents of 00000000000000000022.xlog'
+	puts '====================================='
+	puts `./octopus --module box --cat 00000000000000000022.xlog | sed 's/tm:[^ ]* //'`
+	puts
+
+	#
+	# Выводим состояние каталога запуска сервера
+	#
+	footprint
 end

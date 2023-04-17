@@ -1,31 +1,100 @@
 #!/usr/bin/ruby
+# coding: utf-8
 
 $: << File.dirname($0) + '/lib'
 require 'run_env'
 
-class Env < RunEnv
-  def config
-    super + <<EOD
-run_crc_delay = 0.1
-rows_per_wal = 1000000
-EOD
-  end
+##
+# Уменьшаем время генерации контрольных сумм и увеличиваем количество
+# записей на журнал, чтобы всё писалось в один файл
+#
+class BoxEnv < RunEnv
+	def config
+		super + <<~EOD
+			run_crc_delay = 0.5
+			rows_per_wal = 1000000
+		EOD
+	end
 end
 
-Env.env_eval do
-  start
+puts '!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!'
+puts '! Проверяем конкурентную вставку записей через параллельные соединения !'
+puts '! с генерацией контрольных сумм                                        !'
+puts '!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!'
+BoxEnv.env_eval do
+	#
+	# Подключаемся к серверу
+	#
+	connect_eval do
+		#
+		# Проверяем наличие соединения с сервером
+		#
+		ping
 
-  t = []
-  256.times do |x|
-    t << Thread.new do
-      s = connect
-      129.times do |i|
-        s.insert_nolog [x * 256 + i]
-      end
-    end
-  end
-  t.pop.join while t.length > 0
+		#
+		# Создаём нулевой шард. При создании нулевого шарда в нём автоматически
+		# будут созданы все таблицы, определённые в конфигурационном файле
+		#
+		create_shard 0
+	end
 
-  restart
-  puts File.open("octopus.log").each_line.grep(/mismatch/)
+	#
+	# Список потоков для параллельной вставки записей
+	#
+	t = []
+
+	#
+	# Вставляем 256*129=33024 записей в 256 потоков
+	#
+	256.times do |x|
+		#
+		# Запускаем поток и запоминаем его в списке
+		#
+		t << Thread.new do
+			#
+			# Подключаемся к серверу
+			#
+			s = connect
+			#
+			# Вставляем 129 записей
+			#
+			129.times do |i|
+				s.insert_nolog [x*256 + i]
+			end
+		end
+	end
+
+	#
+	# Ждём завершения всех потоков
+	#
+	t.pop.join while t.length > 0
+
+	#
+	# Останавливаем работу сервера
+	#
+	stop
+
+	#
+	# Подсчитываем количество записей о контрольных суммах в журнале и проверяем,
+	# что их больше нуля
+	#
+	run_crc_count = `./octopus --cat 00000000000000000002.xlog 2>/dev/null | grep 'tag:wlog/run_crc' | wc -l`
+	if run_crc_count.to_i > 0
+		run_crc_check = 'success'
+	else
+		run_crc_check = 'fail'
+	end
+
+	#
+	# Выводим результат проверки наличия записей о контрольных суммах
+	#
+	puts 'check run_crc in wlog'
+	puts '====================='
+	puts "tag:wlog/run_crc count > 0 = #{run_crc_check}"
+	puts
+
+	#
+	# Выводим состояние каталога запуска сервера
+	#
+	footprint
 end

@@ -1,321 +1,789 @@
+##
+# @file
+# @brief Определяем методы для запуска окружения для выполнения тестов
+# @author Yuriy Vostrikov
+# @author Sergey N. Yatskevich <syatdkevich@gmail.com>
+#
+# @copyright Mail.RU
+#
 require 'erb'
 require 'pathname'
+require 'yaml'
 
 require 'tinyrake'
 require 'silverbox-log'
 
+##
+# Доопределяем для класса Pathname оператор добавления нового
+# элемента
+#
 class Pathname
-  def <<(arg)
-    Pathname.new(self.to_s + arg)
-  end
+	def <<(arg)
+		Pathname.new(self.to_s + arg)
+	end
 end
 
+#
+# Корневой каталог запуска тестов
+#
 Root = (Pathname.new($0).dirname + '..').realpath
 
+#
+# Если опции не определены, то формируем пустой список опций
+#
 $options ||= {}
 
+##
+# Определяем метод вывода в лог
+#
+# Данный метод используется так же в реализации класс SilverBox с
+# логгированием
+#
 def log(*args)
-  print *args
+	print *args
 end
 
-def log_try(&block)
-  yield
+##
+# Выполнить заданный блок кода с выводом в лог в случае возникновения
+# исключения в нём
+#
+def log_if_raise(&block)
+	yield
+
 rescue => e
-  err = "Failed with: #{e}\n" #FIXME: e.inspect
-  err.gsub!('../','')
-  err += e.backtrace.reject{|l| l =~ /runtest\.rb/}.join("\n") if $options[:backtrace]
-  log err # + "\n"
+	err = "Failed with: #{e}\n" #FIXME: e.inspect
+	err.gsub!('../','')
+	err += e.backtrace.reject{|l| l =~ /runtest\.rb/}.join("\n") if $options[:backtrace]
+	log err # + "\n"
 end
 
+##
+# Мультипликатор для времени ожидания
+#
+# Данный мультипликатор можно менять, чтобы увеличивать или уменьшать все
+# ожидания при выполнении теста.
+#
 $timefactor = 5
+
+##
+# Выполнять заданный блок кода, пока не истечёт заданное время или код
+# не вернёт положительный результат. Если положительного результата нет
+# заданное время, то будет выброшено исключение с заданным текстом
+#
 def wait_for(reason = "deadline", deadline=3)
-  deadline *= $timefactor
-  deadline = Time.now + deadline
-  while deadline > Time.now do
-    begin
-      result = yield
-      return result if result
-    rescue
-    end
-    sleep 0.05
-  end
-  raise reason if reason
+	deadline *= $timefactor
+	deadline = Time.now + deadline
+	while deadline > Time.now do
+		begin
+			result = yield
+			return result if result
+		rescue
+			#
+			# Ошибки выполнения блока пропускаем
+			#
+		end
+
+		sleep 0.5
+	end
+
+	raise reason if reason
 end
 
+##
+# Вывод состояния шарда и роли заданного инстанса для заданного шарда
+#
+# Желательно без необходимости не включать сюда данные, которые могут
+# меняться со временем (commit_ssn или подобные), так как они могут
+# меняться при изменении задержек в тесте или при параллельной загрузке
+# тестировочной машины, что приводит к необоснованным фейлам тестов.
+#
+def shard_info_show(addr, adm_port, shard, instance)
+	TCPSocket.open(addr, adm_port) do |s|
+		s.puts "sh in"
+		s.puts "quit"
+		info = YAML.load(s.read)
+
+		#
+		# Если появилась информация по шардам
+		#
+		found = false
+		if info['info']['shards']
+			#
+			# Проходим по всему списку шардов
+			#
+			info['info']['shards'].each do |x|
+				#
+				# Если шард с заданным номером найдет, то выводим по нему
+				# информацию
+				#
+				if x['shard'] == shard
+					found = true
+					puts "#{instance}['info']['mode'] = #{info['info']['mode']}"
+					puts "#{instance}['info']['shards'][#{shard}]['state'] = #{x['state']}"
+					if x['proxy_to']
+						puts "#{instance}['info']['shards'][#{shard}]['proxy'] = #{x['proxy']}"
+						puts "#{instance}['info']['shards'][#{shard}]['proxy_to'] = #{x['proxy_to']}"
+					end
+					if x['role']
+						puts "#{instance}['info']['shards'][#{shard}]['mode'] = #{x['mode']}"
+						puts "#{instance}['info']['shards'][#{shard}]['role'] = #{x['role']}"
+						puts "#{instance}['info']['shards'][#{shard}]['term'] = #{x['term']}"
+						puts "#{instance}['info']['shards'][#{shard}]['sterm'] = #{x['sterm']}"
+						puts "#{instance}['info']['shards'][#{shard}]['peers'] = #{x['peers']}"
+					end
+					puts
+				end
+			end
+		end
+
+		#
+		# Если заданный шард не найден
+		#
+		if not found
+			puts "#{instance} has no shard:#{shard}"
+		end
+	end
+end
+
+##
+# Получить значение commit_ssn для заданного инстанса и шарда
+#
+def shard_commit_ssn(addr, adm_port, shard)
+	TCPSocket.open(addr, adm_port) do |s|
+		s.puts "sh in"
+		s.puts "quit"
+		info = YAML.load(s.read)
+
+		#
+		# Если появилась информация по шардам
+		#
+		if info['info']['shards']
+			info['info']['shards'].each do |x|
+				if x['shard'] == shard
+					if x['state'] == 'VALID'
+						return x['commit_ssn']
+					else
+						return 0
+					end
+				end
+			end
+		end
+
+		return 0
+	end
+end
+
+##
+# Подождать, пока копия saddr:sadm_port синхронизируется с мастером
+# maddr:madm_port по шарду номер shard
+#
+def wait_for_sync(maddr, madm_port, saddr, sadm_port, shard)
+	master_commit_ssn = shard_commit_ssn(maddr, madm_port, shard)
+	wait_for "slave commit_ssn >= #{master_commit_ssn}" do
+		if master_commit_ssn > 0
+			shard_commit_ssn(saddr, sadm_port, shard) >= master_commit_ssn
+		end
+	end
+end
+
+##
+# Перезагрузить конфигурацию на инстансе
+#
+def reload_config(addr, adm_port, instance)
+	TCPSocket.open(addr, adm_port) do |s|
+		s.puts "reload conf"
+		s.puts "quit"
+
+		puts "#{instance} configuration reload"
+		puts s.read
+		puts
+	end
+end
+
+##
+# Определяем класс, реализующий управление окружением для тестирования
+#
+# Каждое окружение соответствует одному процессу octopus с собственной
+# конфигурацией, рабочим каталогом. Каждое окружение позволяет выполнять
+# команды в рамках соединения с данным сервером, а так же его запуск и
+# остановку.
+#
 class RunEnv < TinyRakeEmbed
-  include Process
-  include FileTest
-  include FileUtils
+	include Process
+	include FileTest
+	include FileUtils
 
-  attr_reader :pid
+	##
+	# Доступ к pid'у процесса сервера octopus
+	#
+	attr_reader :pid
 
-  ConfigFile = "octopus.cfg"
-  PidFile = "octopus.pid"
-  LogFile = "octopus.log"
-  Binary = Root + "../../octopus"
+	ConfigFile = "octopus.cfg"
+	PidFile    = "octopus.pid"
+	LogFile    = "octopus.log"
+	Binary     = Root + "../../octopus"
 
-  def initialize
-    @primary_port ||= 33013
-    @secondary_port ||= 33014
-    @admin_port ||= 33015
-    if @port_offset then
-      @primary_port += @port_offset
-      @secondary_port += @port_offset
-      @admin_port += @port_offset
-    end
-    @test_root_suffix ||= ''
-    rm_rf test_root
-    mkdir_p test_root
-    @test_root ||= test_root.realpath
+	##
+	# Конструктор окружения
+	#
+	def initialize
+		#
+		# Параметры запуска сервера по умолчанию
+		#
+		@primary_port         ||= 33013
+		@secondary_port       ||= 33014
+		@admin_port           ||= 33015
+		@wal_feeder_bind_port ||= 33016
 
-    at_exit do self.stop end
-    super
-  end
+		#
+		# Определяем дополнительный суффикс для каталога запуска сервера
+		# если он не задан. Предполагается, что данная переменная будет
+		# определяться в классах, наследниках данного, для формирования
+		# отдельных окружений при необходимости параллельного запуска
+		# нескольких серверов
+		#
+		@test_root_suffix ||= ''
 
-  def connect_string
-    "0:#{@primary_port}"
-  end
+		#
+		# Путь к корневому каталогу в стандартном формате. Так же как и
+		# суффикс может быть задан в классе наследнике и тогда именно он
+		# будет использоваться как корневой каталог запуска сервера
+		#
+		@test_root ||= test_root
 
-  def config(object_space: true, hostname: nil)
-    cfg = ""
-    cfg << <<EOD
-pid_file = "octopus.pid"
-slab_alloc_arena = 0.1
-log_level = 7
-log_io_octopus_version = 0
-primary_port = #@primary_port
-admin_port = #@admin_port
-wal_fsync_delay = 0.1
-rows_per_wal = 5000
-coredump = 0.00017
-seed = "0b"
-EOD
+		#
+		# Если задана коррекция портов, то выполняем её
+		#
+		if @port_offset then
+			@primary_port         += @port_offset
+			@secondary_port       += @port_offset
+			@admin_port           += @port_offset
+			@wal_feeder_bind_port += @port_offset
+		end
 
-    if @secondary_port then
-      cfg << "secondary_port = #@secondary_port\n"
-    end
+		#
+		# Полная очистка каталога запуска сервера
+		#
+		rm_rf   @test_root
+		mkdir_p @test_root
 
-    if not $options[:valgrind] then
-      cfg << %Q{logger = "exec cat - >> octopus.log"\n}
-    end
+		#
+		# Проверяем наличие каталога
+		#
+		@test_root = @test_root.realpath
 
-    cfg << <<EOD  if object_space
-object_space[0].enabled = 1
-object_space[0].index[0].type = "HASH"
-object_space[0].index[0].unique = 1
-object_space[0].index[0].key_field[0].fieldno = 0
-object_space[0].index[0].key_field[0].type = "STR"
+		#
+		# Регистрируем принудительную остановку сервера при завершении
+		# программы
+		#
+		at_exit do self.stop end
 
-#######
+		#
+		# Конструктор базового класса
+		#
+		super
+	end
 
-EOD
-    cfg << <<EOD if hostname
-sync_scn_with_lsn = 0
-hostname = "#{hostname}"
-peer = [ { name = "one"
-           addr = "127.0.0.1:33013" },
-         { name  = "two"
-           addr = "127.0.0.1:33023" },
-         { name = "three"
-           addr = "127.0.0.1:33033" } ]
-EOD
-    cfg
-  end
+	##
+	# Каталог для запуска сервера
+	#
+	def test_root
+		Pathname.new("test/var#@test_root_suffix")
+	end
 
-  def test_root
-    Pathname.new("test/var#@test_root_suffix")
-  end
+	##
+	# Соединение с сервером
+	#
+	def connect_string
+		"0:#{@primary_port}"
+	end
 
-  def cd(&block)
-    FileUtils.cd @test_root, &block
-  end
+	##
+	# Определение конфигурации инстанса для тестирования
+	#
+	# Конфигурацию определяем в коде, а не в виде отдельных файлов для того,
+	# чтобы:
+	#    * все тесты полностью определялись только своим исходным кодом
+	#    * обеспечить возможность добавлять нужные параметры для каждого теста
+	#    * было проще каждый раз заново формировать среду выполнения теста
+	#
+	# Если необходимо добавить какие-то параметры конфигурации то следует
+	# переопределить данный метод и добавить к формируемой им строке нужные
+	# данные
+	#
+	def config(object_space: true, hostname: "p01")
+		cfg = ""
 
-  file ConfigFile do
-    File.open(ConfigFile, "w+") do |io|
-      io.write config
-    end
-  end
+		#
+		# Базовые параметры конфигурации
+		#
+		cfg << <<~EOD
+			pid_file = "#{PidFile}"
+			slab_alloc_arena = 0.1
+			log_level = 7
+			log_io_octopus_version = 0
+			primary_port = #@primary_port
+			secondary_port = #@secondary_port
+			admin_port = #@admin_port
+			wal_feeder_bind_port = #@wal_feeder_bind_port
+			wal_fsync_delay = 0
+			nop_hb_delay = 5
+			rows_per_wal = 5000
+			coredump = 0.00017
+			seed = "0b"
+		EOD
 
-  task :setup => ConfigFile do
-    ln_s Binary, "octopus"
-    ln_s Root + "../../.gdbinit", ".gdbinit"
-    ln_s Root + "../../.gdb_history", ".gdb_history"
+		#
+		# Если не задан запуск под valgrind, то выводим лог сервера в файл
+		#
+		cfg << <<~EOD if not $options[:valgrind]
+			logger = "exec cat - >> octopus.log"
+		EOD
 
-    if not @skip_init and not readable? "00000000000000000001.snap"
-      waitpid(octopus ['--init-storage'], :out => "/dev/null", :err => "/dev/null")
-    end
+		#
+		# Описание конфигурации кластера одинаково на всех инстансах
+		#
+		# Если тест не требует, то не обязательно запускать все
+		# инстансы, достаточно запустить один. Однако в любом случае
+		# должен быть задан hostname иначе инстанс не запустится,
+		# так как без этого не будет работать управление шардами
+		#
+		cfg << <<~EOD if hostname
+			hostname = "#{hostname}"
+			peer = [
+			{ name = "p01" addr = "127.0.0.1:33013" feeder_port = 33016 },
+			{ name = "p02" addr = "127.0.0.1:33023" feeder_port = 33026 },
+			{ name = "p03" addr = "127.0.0.1:33033" feeder_port = 33036 }]
+		EOD
 
-    if readable? LogFile
-      mv LogFile, LogFile + ".init"
-    end
-  end
+		#
+		# Конфигурация нулевой таблицы для упрощения тестирования базового
+		# функционала
+		#
+		cfg << <<~EOD  if object_space
+			object_space[0].enabled = 1
+			object_space[0].index[0].type   = "HASH"
+			object_space[0].index[0].unique = 1
+			object_space[0].index[0].key_field[0].fieldno = 0
+			object_space[0].index[0].key_field[0].type    = "STR"
+		EOD
 
-  def gdb_if_core
-    return unless $stdin.tty? && $stdout.tty?
+		#
+		# Выводим разделитель, чтобы отличить базовую конфигурацию от
+		# конфигурации, специфической для теста
+		#
+		cfg << <<~EOD
+			#
+			# Custom test configuration
+			#
+		EOD
 
-    if FileTest.readable? "core"
-      STDERR.puts "\nLast 20 lines from log\n-------\n"
-      system *%w[tail -n20 octopus.log]
-      STDERR.puts "\n-------\n"
-      STDERR.puts "\n\nCore found. starting gdb."
-      # spawn gdb in separate process: cleanup callbacks will be called at script exit
-      # e.g. kill master after slave coredump
-      system *%w[gdb --quiet octopus core]
-    end
-  end
+		cfg
+	end
 
-  def octopus(args, param = {})
-    pid = fork
-    if pid
-      return pid
-    else
-      Process.setpgid($$, 0)
-      ENV["OCTOPUS_TEST"] = "true"
-      argv = ['./octopus', '-c', ConfigFile, *args]
-      if $options[:valgrind]
-        $timefactor = 40
-        argv.unshift('valgrind', '-q',
-                     "--trace-children=yes",
-                     "--suppressions=#{Root + '../../scripts/valgrind.supp'}",
-                     "--suppressions=#{Root + '../../third_party/luajit/src/lj.supp'}")
-      end
-      exec *argv, param
-    end
-  end
+	##
+	# Переход в каталог запуска сервера и выполнение заданного блока
+	#
+	def cd(&block)
+		FileUtils.cd @test_root, &block
+	end
 
-  def rotate_logs
-    i = 0
-    while true do
-      if readable? "#{LogFile}.#{i}" then
-        i += 1
-        next
-      end
-      mv LogFile, "#{LogFile}.#{i}" if readable? LogFile
-      break
-    end
-  end
+	##
+	# Сохраняем в конфигурационном файле сформированную вызовом метода config
+	# конфигурацию
+	#
+	file ConfigFile do
+		File.open(ConfigFile, "w+") do |io|
+			io.write config
+		end
+	end
 
-  def start
-    cd do
-      invoke :start
-      rotate_logs
+	##
+	# Задача начальной настройки окружения запуска сервера. Выполняется если
+	# отсутствует конфигурационный файл
+	#
+	task :setup => ConfigFile do
+		ln_s Binary, "octopus"
+		ln_s Root + "../../.gdbinit", ".gdbinit"
+		ln_s Root + "../../.gdb_history", ".gdb_history"
 
-      pid = octopus []
+		#
+		# Если не задан пропуск начальной инициализации журнала, то выполняем
+		# её
+		#
+		if not @skip_init and not readable? "00000000000000000001.snap"
+			waitpid(octopus ['--init-storage'], :out => "/dev/null", :err => "/dev/null")
+		end
 
-      begin
-        wait_for "server start" do
-          File.read(LogFile).match(/entering event loop/)
-        end
-        @pid = pid
-      rescue
-        gdb_if_core
-        raise
-      end
-    end
-  end
-  alias :start_server :start
+		#
+		# Если сформировался файл лога инициализации, то сохраняем его в
+		# отдельном файле для упрощения последующего анализа
+		#
+		if readable? LogFile
+			mv LogFile, LogFile + ".init"
+		end
+	end
 
-  def stop
-    return unless @pid
+	##
+	# Запустить дебаггер с заданным core-файлом и набором команд
+	#
+	def gdb_if_core
+		return unless $stdin.tty? && $stdout.tty?
 
-    if not waitpid @pid, WNOHANG then
-      kill("INT", @pid)
+		#
+		# Если после запуска сервера остался core-файл
+		#
+		if FileTest.readable? "core"
+			STDERR.puts "\nLast 20 lines from log\n-------\n"
+			system *%w[tail -n20 octopus.log]
 
-      cd do
-        wait_for nil do
-          not readable? PidFile
-        end
+			STDERR.puts "\n-------\n"
+			STDERR.puts "\n\nCore found. starting gdb."
+			#
+			# Запускаем gdb в отдельном процессе с автоматическим запуском
+			# набора команд из .gdbinit с записью вывода в .gdbhistory
+			#
+			system *%w[gdb --quiet octopus core]
+		end
+	end
 
-        if readable? PidFile
-          STDERR.puts "killing hang server pid #@pid"
-          kill("KILL", @pid)
-        end
-      end
+	##
+	# Запуск сервера octopus в сформированном окружении
+	#
+	def octopus(args, param = {})
+		pid = fork
+		if pid
+			return pid
+		end
 
-      waitpid @pid
-    else
-      STDERR.puts "server prematurely exit"
-    end
+		#
+		# Устанавливаем группу запуска сервера
+		#
+		Process.setpgid($$, 0)
+		#
+		# Команда запуска сервера
+		#
+		argv = ['./octopus', '-c', ConfigFile, *args]
 
-    @pid = nil
-    cd do
-      gdb_if_core
-    end
-    if $?.signaled? and $?.termsig != Signal.list['INT'] then
-      raise "#{File.basename Binary} exited on uncaught signal #{$?.termsig}"
-    end
+		#
+		# Если задан запуск под valgrind
+		#
+		if $options[:valgrind]
+			#
+			# При запуске под valgrind увеличиваем время ожидания
+			#
+			$timefactor = 40
 
-  end
-  alias :stop_server :stop
+			#
+			# В начало строки запуска добавляем вызов программы valgrind с
+			# параметрами
+			#
+			argv.unshift('valgrind', '-q',
+							"--trace-children=yes",
+							"--suppressions=#{Root + '../../scripts/valgrind.supp'}",
+							"--suppressions=#{Root + '../../third_party/luajit/src/lj.supp'}")
+		end
 
-  def restart
-    stop
-    start
-  end
+		#
+		# Запускаем сервер
+		#
+		exec *argv, param
+	end
 
-  def snapshot
-    raise "no server running" unless @pid
-    sleep 0.1
-    Process.kill('USR1', @pid)
-  end
+	##
+	# Ротирование логов для того, чтобы каждый запуск сервера в прежнем
+	# окружении выполнялся с записью лога в новый файл для упрощения
+	# анализа результатов запуска
+	#
+	def rotate_logs
+		#
+		# Вычисляем свободный номер для переименования логов в возрастающем
+		# порядке
+		#
+		i = 0
+		while readable? "#{LogFile}.#{i}" do
+			i += 1
+		end
 
-  task :start => [:setup]
-  task :stop
+		#
+		# Перименовываем имеющийся лог файл под новым номером
+		#
+		mv LogFile, "#{LogFile}.#{i}" if readable? LogFile
+	end
 
-  def connect(*args)
-    wait_for "connect to server" do
-      SilverBox.new connect_string, *args
-    end
-  end
+	##
+	# Запуск сервера
+	#
+	def start
+		#
+		# Переходим в каталог запуска сервера и выполняем заданный набор
+		# команд
+		#
+		cd do
+			#
+			# Если необходимо, то выполняем начальную настройку каталога
+			# запуска сервера
+			#
+			invoke :start
+			#
+			# Если необходимо, то переименовываем последний лог запуска
+			# сервера
+			#
+			rotate_logs
 
-  def env_eval(&block)
-    cd do
-      return self.instance_eval &block
-    end
-  end
+			#
+			# Запускаем сервер
+			#
+			pid = octopus []
 
-  def self.env_eval(&block)
-    raise unless block_given?
-    env = new
-    env.instance_eval do
-      cd do
-        begin
-          return instance_exec env, &block
-        ensure
-          stop
-        end
-    end
-    end
-  end
+			#
+			# Дожидаемся запуска сервера
+			#
+			begin
+				#
+				# Ждём появления в логе фразы: 'entering event loop'
+				#
+				wait_for "server start" do
+					#
+					# Проверяем, что сервер всё ещё работает
+					#
+					return if waitpid pid, WNOHANG
 
-  def connect_eval(&block)
-    raise unless block_given?
-    start unless @pid
-    cd do
-      return connect.instance_eval &block
-    end
-  end
+					#
+					# Проверяем появление фразы о переходе к обработке
+					# событий в логе
+					#
+					File.read(LogFile).match(/entering event loop/)
+				end
 
-  def self.connect_eval(&block)
-    raise unless block_given?
-    env = new
-    env.instance_eval do
-      begin
-        start
-        cd do
-          return connect.instance_exec env, &block
-        end
-      ensure
-        stop
-      end
-    end
-  end
-end
+				#
+				# Запоминаем идентификатор процесса сервера
+				#
+				@pid = pid
 
+			#
+			# При ошибке пытаемся запустить дебаггер
+			#
+			rescue
+				gdb_if_core
+				raise
+			end
+		end
+	end
 
-class StrHashEnv < RunEnv
-  def config
-    super + <<EOD
-EOD
-  end
+	##
+	# Можно использовать как start, так и start_server
+	#
+	alias :start_server :start
+
+	##
+	# Остановка сервера
+	#
+	def stop
+		#
+		# Если сервер не запущен, то ничего не делаем
+		#
+		return unless @pid
+
+		#
+		# Если сервер ещё работает
+		#
+		if not waitpid @pid, WNOHANG
+			#
+			# Отправляем серверу сигнал о завершении
+			#
+			kill("INT", @pid)
+
+			#
+			# Переходим в каталог запуска сервера
+			#
+			cd do
+				#
+				# Ждём, пока не пропадёт pid-файл сервера, что означает, что
+				# сервер корректно остановился
+				#
+				wait_for nil do
+					not readable? PidFile
+				end
+
+				#
+				# Если pid-файл ещё доступен, то считаем, что сервер ещё не
+				# остановился. Пытаемся его просто прибить
+				#
+				if readable? PidFile
+					STDERR.puts "killing hang server pid #@pid"
+					kill("KILL", @pid)
+				end
+			end
+
+			waitpid @pid
+		else
+			STDERR.puts "server prematurely exit"
+		end
+
+		#
+		# Сбрасываем pid запущенного сервера
+		#
+		@pid = nil
+		#
+		# Запускаем дебаггер если обнаружен core-файл
+		#
+		cd do
+			gdb_if_core
+		end
+
+		if $?.signaled? and $?.termsig != Signal.list['INT'] then
+			raise "#{File.basename Binary} exited on uncaught signal #{$?.termsig}"
+		end
+	end
+
+	##
+	# Можно использовать как stop так и stop_server
+	#
+	alias :stop_server :stop
+
+	##
+	# Перезапуск сервера
+	#
+	def restart
+		stop
+		start
+	end
+
+	##
+	# Сброс снапшота
+	#
+	def snapshot
+		raise "no server running" unless @pid
+		sleep 0.5
+
+		Process.kill('USR1', @pid)
+	end
+
+	##
+	# Задача :start заключается в выполнении задачи :setup
+	#
+	task :start => [:setup]
+	##
+	# Задача :stop выполняется всегда
+	#
+	task :stop
+
+	##
+	# Выполнить соединение с запущенным сервером
+	#
+	def connect(*args)
+		wait_for "connect to server" do
+			SilverBox.new connect_string, *args
+		end
+	end
+
+	##
+	# Выполнить заданный блок в контексте уже ранее инициализированного
+	# окружения
+	#
+	def env_eval(&block)
+		cd do
+			return self.instance_exec self, &block
+		end
+	end
+
+	##
+	# Выполнить заданный блок в контексте заново инициализированного
+	# окружения. Данное окружение передаётся в блок в качестве параметра
+	#
+	def self.env_eval(&block)
+		raise unless block_given?
+
+		#
+		# Инициализируем новое окружение
+		#
+		env = new
+		#
+		# Запускаем выполнение блока в контексте нового окружения
+		#
+		env.instance_eval do
+			cd do
+				begin
+					return instance_exec env, &block
+				ensure
+					stop
+				end
+			end
+		end
+	end
+
+	##
+	# Выполнить заданный блок в контексте установленного с сервером
+	# соединения
+	#
+	def connect_eval(&block)
+		raise unless block_given?
+
+		#
+		# Если сервер ещё не запущен, то запускаем его
+		#
+		start unless @pid
+		#
+		# Выполняем соединение с ним и запускаем выполнение блока в
+		# контексте выполненного соединения
+		#
+		cd do
+			return connect.instance_exec self, &block
+		end
+	end
+
+	##
+	# Выполнить заданный блок в контексте установленного с сервером
+	# соединения с полной предварительной переинициализацией окружения
+	# запуска сервера. Данное окружение передаётся в блок в качестве
+	# параметра
+	#
+	def self.connect_eval(&block)
+		raise unless block_given?
+
+		env = new
+		env.instance_eval do
+			begin
+				start
+				cd do
+					return connect.instance_exec env, &block
+				end
+			ensure
+				stop
+			end
+		end
+	end
+
+	##
+	# Вывести текущее состояние каталога запуска сервера
+	#
+	def footprint
+		#
+		# Выводим отсортированный список файлов снапшотов
+		#
+		puts 'List of snaps'
+		puts '============='
+		puts Dir.glob("*.snap*").sort + ["\n"]
+		#
+		# Выводим отсортированный список файлов журналов
+		#
+		puts 'List of xlogs'
+		puts '============='
+		puts Dir.glob("*.xlog*").sort + ["\n"]
+		#
+		# Выводим отсортированный список pid-файлов
+		#
+		puts 'List of pids'
+		puts '============'
+		puts Dir.glob("*.pid*").sort + ["\n"]
+		#
+		# Выводим ошибки из лога сервера, если они есть с приведением их
+		# к максимально независимому от времени запуска виду
+		#
+		puts 'Errors in octopus.log'
+		puts '====================='
+		puts `grep '[EF]>' octopus.log | sed 's/^[^ ]\\+ [^ ]\\+ //;s/\\([^ ]\\+\\) \\([_.0-9a-zA-Z]\\+\\):[0-9]\\+ /\\1 \\2:--- /'`
+		puts
+	end
 end

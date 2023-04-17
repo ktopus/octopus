@@ -1,7 +1,39 @@
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+! Проверяем, что при недоступности журнала сервер корректно будет !
+! сообщать о невозможности выполнить операцию и логировать ошибки !
+! в журнал                                                        !
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 # box.ping()
 :pong
 
-# box.insert([1, 2, "abc", "def"])
-Failed with: {code: 0x2702, message: 'unable write wal row'}
-# box.insert([1, 2, "abc", "def"])
-Failed with: {code: 0x2702, message: 'unable write wal row'}
+# box.create_shard(0)
+Failed with: {code: 0x2702, message: 'can't create shard: unable submit sop to shard:0'}
+# box.create_shard(0)
+Failed with: {code: 0x2702, message: 'can't create shard: unable submit sop to shard:0'}
+# box.create_shard(0)
+Failed with: {code: 0x2702, message: 'can't create shard: unable submit sop to shard:0'}
+List of snaps
+=============
+00000000000000000001.snap
+
+List of xlogs
+=============
+
+List of pids
+============
+
+Errors in octopus.log
+=====================
+1/wlog_run log_io_xlog.m:--- E> fopen of //00000000000000000002.xlog.inprogress for writing failed: Permission denied
+1/wlog_run log_io_wlog.m:--- E> can't open xlog with lsn:2: Permission denied
+1/wlog_run log_io_wlog.m:--- E> append_row failed
+1/sched log_io_wlog.m:--- E> wlog_pipe_recv: write to WLOG error [request/reply epoch:1/2]
+1/wlog_run log_io_xlog.m:--- E> fopen of //00000000000000000002.xlog.inprogress for writing failed: Permission denied
+1/wlog_run log_io_wlog.m:--- E> can't open xlog with lsn:2: Permission denied
+1/wlog_run log_io_wlog.m:--- E> append_row failed
+1/sched log_io_wlog.m:--- E> wlog_pipe_recv: write to WLOG error [request/reply epoch:2/3]
+1/wlog_run log_io_xlog.m:--- E> fopen of //00000000000000000002.xlog.inprogress for writing failed: Permission denied
+1/wlog_run log_io_wlog.m:--- E> can't open xlog with lsn:2: Permission denied
+1/wlog_run log_io_wlog.m:--- E> append_row failed
+1/sched log_io_wlog.m:--- E> wlog_pipe_recv: write to WLOG error [request/reply epoch:3/4]
+

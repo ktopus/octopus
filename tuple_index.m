@@ -323,19 +323,15 @@ extern void out_warning (int _v, char* _format, ...);
  * Только для использования в функции cfg_box2index_conf, так как завязана на
  * имена передаваемых в неё параметров
  */
-#define exception(_fmt, ...)                                                       \
-	do                                                                             \
-	{                                                                              \
-		if (_do_panic)                                                             \
-		{                                                                          \
-			panic ("space %d index %d " _fmt, _sno, _ino, ##__VA_ARGS__);          \
-		}                                                                          \
-		else                                                                       \
-		{                                                                          \
-			out_warning (0, "space %d index %d " _fmt, _sno, _ino, ##__VA_ARGS__); \
-			return NULL;                                                           \
-		}                                                                          \
-	}                                                                              \
+#define exception(_fmt, ...)                                                   \
+	do                                                                         \
+	{                                                                          \
+		if (_do_panic)                                                         \
+			panic ("space %d index %d " _fmt, _sno, _ino, ##__VA_ARGS__);      \
+																			   \
+		out_warning (0, "space %d index %d " _fmt, _sno, _ino, ##__VA_ARGS__); \
+		return NULL;                                                           \
+	}                                                                          \
 	while (0)
 
 struct index_conf*
@@ -365,7 +361,7 @@ cfg_box2index_conf (struct octopus_cfg_object_space_index* _c, int _sno, int _in
 	else if (eq (_c->type, "HUGEHASH"))
 		d->type = PHASH;
 	else
-		exception ("unknown index type");
+		exception ("unknown index type \"%s\"", _c->type);
 
 	//
 	// Хэш индексы могут быть только уникальными
@@ -396,6 +392,9 @@ cfg_box2index_conf (struct octopus_cfg_object_space_index* _c, int _sno, int _in
 	if (d->cardinality == 0)
 		exception ("index cardinality is 0");
 
+	//
+	// Проходим по все полям индекса
+	//
 	for (int k = 0; k < d->cardinality; ++k)
 	{
 		__typeof__ (_c->key_field[0]) key_field = _c->key_field[k];
@@ -451,4 +450,4 @@ cfg_box2index_conf (struct octopus_cfg_object_space_index* _c, int _sno, int _in
 	return d;
 }
 
-register_source ();
+register_source ()

@@ -1,54 +1,144 @@
 #!/usr/bin/ruby
+# coding: utf-8
 
 $: << File.dirname($0) + '/lib'
 require 'run_env'
 
-RunEnv.connect_eval do
-  ping
-  insert [1, 2, "abc", "def"]
+puts '!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!'
+puts '! Проверяем различные операции обновления полей !'
+puts '!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!'
+RunEnv.env_eval do
+	#
+	# Подключаемся к серверу
+	#
+	connect_eval do
+		#
+		# Проверяем, что сервер запущен
+		#
+		ping
 
-  update_fields 1, [1, :or, 0xff]
-  select 1
+		#
+		# Создаём нулевой шард. При создании нулевого шарда в нём автоматически
+		# будут созданы все таблицы, определённые в конфигурационном файле
+		#
+		create_shard 0
 
-  update_fields 1, [1, :set, 127]
-  select 1
+		#
+		# Вставляем новую запись
+		#
+		insert [1, 2, "abc", "def"]
 
-  update_fields 1, [2, :splice, 2, 4, "aaaa"]
-  select 1
+		#
+		# Выполняем операцию XOR над вторым полем со значением поля и числом 255
+		#
+		update_fields 1, [1, :xor, 0xff]
+		select 1
 
-  update_fields 1, [2, :splice, 2, 4, ""]
-  select 1
+		#
+		# Устанавливаем значение второго поля в значение 0xF0
+		#
+		update_fields 1, [1, :set, 0xf0]
+		select 1
 
-  update_fields 1, [1, :insert, 11]
-  select 1
+		#
+		# Выполняем операцию OR над вторым полем со значением поля и числом 0xf
+		#
+		update_fields 1, [1, :or, 0x0f]
+		select 1
 
-  update_fields 1, [1, :delete, ""]
-  select 1
+		#
+		# Устанавливаем значение второго поля в число 127
+		#
+		update_fields 1, [1, :set, 0x7f]
+		select 1
 
-  update_fields 1, [1, :delete, ""], [1, :delete, ""], [1, :delete, ""]
-  select 1
+		#
+		# Заменяем символы третьего поля начиная с третьего символа на строку aaaa
+		#
+		update_fields 1, [2, :splice, 2, 4, "aaaa"]
+		select 1
 
-  log_try { update_fields 1, [1, :delete, ""] }
-  select 1
+		#
+		# Удаляем символы третьего поля начиная с третьего символа
+		#
+		update_fields 1, [2, :splice, 2, 4, ""]
+		select 1
 
-  insert [1]
-  update_fields 1, [1, :insert, "aa"]
-  select 1
+		#
+		# Вставляем в позицию второго поля число 11
+		#
+		update_fields 1, [1, :insert, 11]
+		select 1
 
-  insert [10, "foo"]
-  update_fields 10, [1, :splice, 0, 1, "b"]
-  select 10
+		#
+		# Удаляем второе поле
+		#
+		update_fields 1, [1, :delete, ""]
+		select 1
 
-  insert [10, "foo"]
-  update_fields 10, [1, :set, ""]
-  update_fields 10, [1, :set, ""]
-  select 10
+		#
+		# Удаляем три оставшихся поля кроме первичного ключа
+		#
+		update_fields 1, [1, :delete, ""], [1, :delete, ""], [1, :delete, ""]
+		select 1
 
-  # test update of PK
-  insert [2, "foo"]
-  insert [3, "bar"]
-  select 2, 3, 4
-  update_fields 2, [0, :set, 4]
-  select 2, 3, 4
-  log_try { update_fields 4, [0, :set, 3] }
+		#
+		# Пытаемся удалить из записи отсутствущее поле
+		#
+		log_if_raise { update_fields 1, [1, :delete, ""] }
+		select 1
+
+		#
+		# Добавляем второе поле в запись
+		#
+		update_fields 1, [1, :insert, "aa"]
+		select 1
+
+		#
+		# Вставляем новую запись и заменяеи во второи поле первую букву на букву 'b'
+		#
+		insert [10, "foo"]
+		update_fields 10, [1, :splice, 0, 1, "b"]
+		select 10
+
+		#
+		# Возвращаем обратно заначение второго поля. Два раза подряд устанавливаем
+		# значение второго поля в пустое значение
+		#
+		insert [10, "foo"]
+		update_fields 10, [1, :set, ""]
+		update_fields 10, [1, :set, ""]
+		select 10
+
+		#
+		# Вставляем две записи с ключами 2 и 3
+		#
+		insert [2, "foo"]
+		insert [3, "bar"]
+		select 2, 3, 4
+
+		#
+		# Меняем значение первичного ключа записи с ключем 2 на отсутствующее в
+		# таблице значение ключа 4
+		#
+		update_fields 2, [0, :set, 4]
+		select 2, 3, 4
+
+		#
+		# Меняем значение первичного ключа записи с ключем 4 на присутствующее в
+		# таблице значение ключа 3
+		#
+		log_if_raise { update_fields 4, [0, :set, 3] }
+		select 2, 3, 4
+	end
+
+	#
+	# Останавливаем работу сервера
+	#
+	stop
+
+	#
+	# Выводим состояние каталога запуска сервера
+	#
+	footprint
 end

@@ -1,5 +1,11 @@
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+! Проверяем генерацию записей run_crc !
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 # box.ping()
 :pong
+
+# box.create_shard(0)
+:success
 
 # box.insert([0, 1, 2])
 1
@@ -100,5 +106,22 @@
 # box.insert([32, 33, 34])
 1
 
-lsn:34 shard:0 scn:34 t:sys/run_crc SCN:32 log:0xc0240090
+check run_crc in wlog
+=====================
+lsn:35 shard:0 scn:34 ssn:34 prev_term:1 term:1 tag:wlog/run_crc ssn:33 run_crc:0x9376d8da run_crc_mod:0x00000000
+
+List of snaps
+=============
+00000000000000000001.snap
+
+List of xlogs
+=============
+00000000000000000002.xlog
+
+List of pids
+============
+
+Errors in octopus.log
+=====================
+
 

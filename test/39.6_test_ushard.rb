@@ -4,32 +4,153 @@
 $: << File.dirname($0)
 require '39_test_ushard'
 
-$one_env.meta 'shard 1 create por'
-$one_env.meta 'shard 1 obj_space 0 create tree unique string 0'
-$one.insert [1,"one"], :shard => 1
+puts '!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!'
+puts '! Проверка работы добавления/удаления инстансов в конфигурации шарда !'
+puts '!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!'
 
-# join two into shard 1
+#
+# Выводим состояние шарда на инстансах
+#
+shard_info_show 0, P01_ADMIN_PORT, 3, "p01"
+shard_info_show 0, P02_ADMIN_PORT, 3, "p02"
+shard_info_show 0, P03_ADMIN_PORT, 3, "p03"
 
-$two_env.meta 'shard 1 add_replica two'
-sleep 0.3
+#
+# Подключаемся к первому серверу
+#
+$p01.connect_eval do
+	#
+	# Задаём имя соединения, чтобы сделать более читаемым лог
+	#
+	@connect_name = "p01"
 
-$one.insert [1, "One"], :shard => 1
-$two_env.env_eval do
-  wait_for "readable 00000000000000000002.snap" do
-    FileTest.readable?("00000000000000000002.snap")
-  end
+	#
+	# Проверяем наличие соединения с сервером
+	#
+	ping
+
+	#
+	# Создаём третий шард (для разнообразия), который размещён только на
+	# p01
+	#
+	create_shard 3
 end
 
-$two.insert [1, "Two"], :shard => 1
-$two.insert [2, "Two"], :shard => 1
-wait_for { $two.select_nolog(2, :shard => 1).length > 0 }
+#
+# Ждём, пока все изменения распространятся по кластеру
+#
+sleep 3
 
+#
+# Выводим состояние шарда на инстансах
+#
+shard_info_show 0, P01_ADMIN_PORT, 3, "p01"
+shard_info_show 0, P02_ADMIN_PORT, 3, "p02"
+shard_info_show 0, P03_ADMIN_PORT, 3, "p03"
 
-$one.select 1, :shard => 1
-$two.select 1, :shard => 1
+#
+# Подключаемся ко второму серверу
+#
+$p02.connect_eval do
+	#
+	# Задаём имя соединения, чтобы сделать более читаемым лог
+	#
+	@connect_name = "p02"
 
-$two_env.env_eval do
-  stop
-  puts `./octopus --cat 00000000000000000002.snap`.gsub(/ tm:\d+(\.\d+)? /, ' ')
-  puts `./octopus --cat 00000000000000000002.xlog`.gsub(/ tm:\d+(\.\d+)? /, ' ')
+	#
+	# Проверяем наличие соединения с сервером
+	#
+	ping
+
+	#
+	# Добавляем к шарду инстанс p02. Команда должна проксироваться на
+	# первый сервер
+	#
+	add_peer 3, "p02"
+
+	#
+	# Ждём, когда на данный инстанс приедут данные шарда с лидера
+	#
+	wait_for_sync 0, P01_ADMIN_PORT, 0, P02_ADMIN_PORT, 3
+end
+
+#
+# Ждём пока до всех инстансов доедет информация о шарде
+#
+sleep 3
+
+#
+# Выводим состояние шарда на инстансах
+#
+shard_info_show 0, P01_ADMIN_PORT, 3, "p01"
+shard_info_show 0, P02_ADMIN_PORT, 3, "p02"
+shard_info_show 0, P03_ADMIN_PORT, 3, "p03"
+
+#
+# Подключаемся к третьему серверу
+#
+$p03.connect_eval do
+	#
+	# Задаём имя соединения, чтобы сделать более читаемым лог
+	#
+	@connect_name = "p03"
+
+	#
+	# Проверяем наличие соединения с сервером
+	#
+	ping
+
+	#
+	# Отключаем второй инстанс от шарда. Команда должна проксироваться
+	# на первый сервер
+	#
+	remove_peer 3, "p02"
+end
+
+#
+# Ждём, пока все изменения распространятся по кластеру
+#
+sleep 3
+
+#
+# Выводим состояние шарда на инстансах
+#
+shard_info_show 0, P01_ADMIN_PORT, 3, "p01"
+shard_info_show 0, P02_ADMIN_PORT, 3, "p02"
+shard_info_show 0, P03_ADMIN_PORT, 3, "p03"
+
+#
+# Останавливаем третий инстанс и анализируем его окружение
+#
+$p03.env_eval do
+	stop
+
+	puts '!!!!!!!!!!!!!!!!!!!'
+	puts '! p03 environment !'
+	puts '!!!!!!!!!!!!!!!!!!!'
+	footprint
+end
+
+#
+# Останавливаем второй инстанс и анализируем его окружение
+#
+$p02.env_eval do
+	stop
+
+	puts '!!!!!!!!!!!!!!!!!!!'
+	puts '! p02 environment !'
+	puts '!!!!!!!!!!!!!!!!!!!'
+	footprint
+end
+
+#
+# Останавливаем первый инстанс и анализируем его окружение
+#
+$p01.env_eval do
+	stop
+
+	puts '!!!!!!!!!!!!!!!!!!!'
+	puts '! p01 environment !'
+	puts '!!!!!!!!!!!!!!!!!!!'
+	footprint
 end

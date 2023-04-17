@@ -1,43 +1,96 @@
 #!/usr/bin/ruby
+# coding: utf-8
 
 $: << File.dirname($0) + '/lib'
 require 'run_env'
 
+##
+# Окружение запуска сервера с удалением параметра primary_port и добавлением
+# к конфигурации заданной строки
+#
 class Env < RunEnv
-  def config
-    super.gsub(/.*_port.*/, '') + "\n" + $x + "\n"
-  end
+	def initialize(addon)
+		@addon = addon
+		super()
+	end
+
+	def config
+		super.gsub(/.*primary_port.*/, '') + "\n" + @addon + "\n"
+	end
 end
 
-
-$x = "primary_port = 33013"
-Env.connect_eval do ping end
-
-$x = "primary_addr = 33013"
-Env.new.env_eval do
-  invoke :setup
-  puts `./octopus 2>&1`.match(/Option 'primary_port' is not set/)[0]
-  puts
+puts '!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!'
+puts '! Устанавливаем корректное значение primary_port и проверяем, что !'
+puts '! сервер успешно запускается                                      !'
+puts '!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!'
+Env.new('primary_port = 33013').connect_eval do
+	ping
 end
 
-$x = 'primary_addr = "127.0.0.1"'
-Env.new.env_eval do
-  invoke :setup
-  puts `./octopus 2>&1`.match(/Option 'primary_port' is not set/)
-  puts
+puts '!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!'
+puts '! Устаналиваем некорректное значение primary_addr (только порт) без     !'
+puts '! установки значения primary_port, проверяем, что сервер не запускается !'
+puts '! с сообщением об ошибке                                                !'
+puts '!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!'
+Env.new('primary_addr = 33013').env_eval do
+	#
+	# Поскольку запускаем сервер на стандартным методом, а прямым вызовом,
+	# то явно вызываем задачу настройки окружения
+	#
+	invoke :setup
+
+	puts `./octopus 2>&1`.match(/Option 'primary_port' is not set/)[0]
+	puts
 end
 
-$x = "primary_addr = \"127.0.0.1:33013\"\nprimary_port = 33013"
-Env.connect_eval do ping end
+puts '!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!'
+puts '! Устаналиваем некорректное значение primary_addr (только адрес) без    !'
+puts '! установки значения primary_port, проверяем, что сервер не запускается !'
+puts '! с сообщением об ошибке                                                !'
+puts '!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!'
+Env.new('primary_addr = "127.0.0.1"').env_eval do |env|
+	#
+	# Поскольку запускаем сервер на стандартным методом, а прямым вызовом,
+	# то явно вызываем задачу настройки окружения
+	#
+	invoke :setup
 
-$x = "primary_addr = \"127.0.0.1\"\nprimary_port = 33013"
-Env.connect_eval do ping end
+	puts `./octopus 2>&1`.match(/Option 'primary_port' is not set/)
+	puts
+end
 
-$x = 'primary_addr = "127.0.0.1:33013"'
-Env.connect_eval do ping end
+puts '!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!'
+puts '! Устанавливаем корректные значения для primary_port и primary_addr, !'
+puts '! проверяем, что сервер успешно запускается                          !'
+puts '!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!'
+Env.new('primary_addr = "127.0.0.1:33013"'+"\n"+'primary_port = 33013').connect_eval do
+	ping
+end
 
-$x = "primary_addr = \"127.0.0.1:13\"\nprimary_port = 33013"
-Env.connect_eval do
-  ping
-  puts File.new('octopus.log').read.match(/Option 'primary_addr' is overridden by 'primary_port'/)
+puts '!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!'
+puts '! Устанавливаем некорректное значение для primary_addr (только адрес) и !'
+puts '! корректное значение для primary_port, проверяем, что сервер корректно !'
+puts '! запускается                                                           !'
+puts '!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!'
+Env.new('primary_addr = "127.0.0.1"'+"\n"+'primary_port = 33013').connect_eval do |env|
+	ping
+end
+
+puts '!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!'
+puts '! Устанавливаем корректное значение для primary_addr и не устанавливаем !'
+puts '! значение для primary_port, проверяем, что сервер успешно запускается  !'
+puts '!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!'
+Env.new('primary_addr = "127.0.0.1:33013"').connect_eval do |env|
+	ping
+end
+
+puts '!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!'
+puts '! Проверяем, что при одновременной корректной установке primary_addr !'
+puts '! и primary_port сервер запустится и значение primary_port будет     !'
+puts '! использовано как приоритетное                                      !'
+puts '!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!'
+Env.new('primary_addr = "127.0.0.1:13"'+"\n"+'primary_port = 33013').connect_eval do
+	ping
+
+	puts File.read('octopus.log').match(/Option 'primary_addr' is overridden by 'primary_port'/)
 end

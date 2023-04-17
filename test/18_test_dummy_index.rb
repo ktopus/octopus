@@ -1,48 +1,126 @@
 #!/usr/bin/ruby
+# coding: utf-8
 
 $: << File.dirname($0) + '/lib'
 require 'run_env'
 
+##
+# Добавляем ещё один индекс к таблице (0)
+#
 class Env < RunEnv
-  def config
-    super + <<EOD
-rows_per_wal=100
-
-object_space[0].index[0].key_field[0].type = "NUM"
-
-object_space[0].index[1].type = "TREE"
-object_space[0].index[1].unique = 0
-object_space[0].index[1].key_field[0].fieldno = 0
-object_space[0].index[1].key_field[0].type = "NUM"
-
-EOD
-  end
+	def config
+		super + <<~EOD
+			object_space[0].index[1].type = "TREE"
+			object_space[0].index[1].unique = 0
+			object_space[0].index[1].key_field[0].fieldno = 0
+			object_space[0].index[1].key_field[0].type    = "NUM"
+		EOD
+	end
 end
 
-env = Env.new
+puts '!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!'
+puts '! Проверяем, что второй неуникальный индекс никак не вляет на работу !'
+puts '! первичного уникального индекса таблицы                             !'
+puts '!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!'
+Env.env_eval do
+	#
+	# Подключаемся к серверу
+	#
+	connect_eval do
+		#
+		# Проверяем наличие соединения с сервером
+		#
+		ping
 
-env.start
-env.connect_eval do
-  ping
-  insert [1,2]
-  insert [2,3]
+		#
+		# Создаём нулевой шард. При создании нулевого шарда в нём автоматически
+		# будут созданы все таблицы, определённые в конфигурационном файле
+		#
+		create_shard 0
 
-  env.snapshot
-  sleep 0.1
+		#
+		# Вставляем две записи в таблицу (0)
+		#
+		insert [1, 2]
+		insert [2, 3]
+
+		#
+		# Проверяем, что записи вставлены
+		#
+		select 1, 2
+	end
+
+	#
+	# Запрашиваем сброс снапшота и дожидаемся его появления
+	#
+	snapshot
+	wait_for "00000000000000000008.snap" do
+		FileTest.readable? '00000000000000000008.snap'
+	end
+
+	#
+	# Перезапускаем сервер
+	#
+	restart
+
+	#
+	# Снова подключаемся к серверу
+	#
+	connect_eval do
+		#
+		# Проверяем наличие соединения с сервером
+		#
+		ping
+
+		#
+		# Вставляем две записи в таблицу (0)
+		#
+		insert [1, 2]
+		insert [2, 3]
+
+		#
+		# Проверяем, что записи вставлены и второй индекс не влияет на
+		# работу (несмотря на то, что он не уникальный записи вставляются
+		# только один раз)
+		#
+		select 1, 2
+	end
+
+	#
+	# Перезапускаем сервер
+	#
+	restart
+
+	#
+	# Снова подключаемся к серверу
+	#
+	connect_eval do
+		#
+		# Проверяем наличие соединения с сервером
+		#
+		ping
+
+		#
+		# Вставляем две записи в таблицу (0)
+		#
+		insert [1, 2]
+		insert [2, 3]
+
+		#
+		# Проверяем, что записи вставлены и второй индекс не влияет на
+		# работу (несмотря на то, что он не уникальный записи вставляются
+		# только один раз)
+		#
+		select 1, 2
+	end
+
+	#
+	# Останавливаем работу сервера
+	#
+	stop
+
+	#
+	# Выводим состояние каталога запуска сервера
+	#
+	footprint
 end
-
-env.restart
-env.connect_eval do
-  ping
-  insert [1,2]
-  insert [2,3]
-end
-
-env.restart
-env.connect_eval do
-  ping
-  insert [1,2]
-  insert [2,3]
-end
-
-

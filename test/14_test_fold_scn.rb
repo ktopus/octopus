@@ -1,10 +1,8 @@
 #!/usr/bin/ruby
+# coding: utf-8
 
-$: << File.dirname($0) + '/lib'
-require 'run_env'
-
-RunEnv.connect_eval do
-  12.times {|i| insert [i,i]}
-
-  puts `./octopus --fold 2 -vALL=-2 2>/dev/null`
-end
+#
+# Данный тест проверял работу параметра командной строки octopus --fold. Данный
+# параметр больше не используется
+#
+puts 'ok'

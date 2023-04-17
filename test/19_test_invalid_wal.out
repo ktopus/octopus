@@ -1,8 +1,94 @@
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+! Проверяем, что файлы *.inprogress никак не влияют на работу сервера !
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 # box.ping()
 :pong
 
-raise at src/log_io_reader.m:218 not all WALs have been successfully read greatest_LSN:2 LSN:1 diff:1
-# box.insert([1, 2, 3])
+# box.create_shard(0)
+:success
+
+# box.insert([1, 2])
 1
 
-no valid rows were read
+# box.insert([2, 3])
+1
+
+# box.select(1, 2)
+[["\x01\x00\x00\x00", "\x02\x00\x00\x00"], ["\x02\x00\x00\x00", "\x03\x00\x00\x00"]]
+
+List of snaps
+=============
+00000000000000000001.snap
+
+List of xlogs
+=============
+00000000000000000002.xlog
+
+List of pids
+============
+
+Errors in octopus.log
+=====================
+
+
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+! Проверяем, что в случае испорченного файла журнала (пустой файл) !
+! сервер не стартует                                               !
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+List of snaps
+=============
+00000000000000000001.snap
+
+List of xlogs
+=============
+00000000000000000002.xlog
+
+List of pids
+============
+octopus.pid
+
+Errors in octopus.log
+=====================
+103/rcvr_run_final log_io_xlog.m:--- E> unexpected EOF reading ./00000000000000000002.xlog
+103/rcvr_run_final log_io_xlog.m:--- E> xdir_find_with_scns: can't open xlog with lsn:2 in '.'
+103/rcvr_run_final log_io_reader.m:--- E> -[XLogReaderLocal recv:]: xlog containing required scns not found
+103/rcvr_run_final log_io_recovery.m:--- F> rcvr_load_local: can't load local wlog with state:1
+103/rcvr_run_final F> backtrace:
+
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+! Проверяем, что в случае испорченного файла журнала (файл с заголовком !
+! но без записей) сервер не стартует                                    !
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+# box.ping()
+:pong
+
+# box.create_shard(0)
+:success
+
+# box.insert([1, 2])
+1
+
+# box.insert([2, 3])
+1
+
+# box.select(1, 2)
+[["\x01\x00\x00\x00", "\x02\x00\x00\x00"], ["\x02\x00\x00\x00", "\x03\x00\x00\x00"]]
+
+List of snaps
+=============
+00000000000000000001.snap
+
+List of xlogs
+=============
+00000000000000000002.xlog
+
+List of pids
+============
+octopus.pid
+
+Errors in octopus.log
+=====================
+103/rcvr_run_final log_io_reader.m:--- E> -[XLogReaderLocal recv:]: unrecoverable error in xlog './00000000000000000002.xlog' found. No rows in xlog file
+103/rcvr_run_final log_io_recovery.m:--- F> rcvr_load_local: can't load local wlog with state:1
+103/rcvr_run_final F> backtrace:
+

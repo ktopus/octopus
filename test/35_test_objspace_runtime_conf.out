@@ -1,49 +1,103 @@
-# box.insert(["foo"])
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+! Проверка динамического создания таблиц и индексов !
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+# box.ping()
+:pong
+
+# box.create_shard(0)
+:success
+
+# box.create_object_space(0, {:index=>{:type=>:HASH, :unique=>1, :field_0=>{:type=>:STRING, :index=>0}}})
+:success
+
+# box.insert(["foo0"])
 1
 
-# box.insert(["bar"])
+# box.insert(["bar0"])
 1
 
-# box.select("foo", "bar")
-[["foo"], ["bar"]]
+# box.select("foo0", "bar0", "baz0", "foo1", "bar1", "baz1")
+[["foo0"], ["bar0"]]
 
-exception: object_space 0 is not configured
+# box.select("foo0", "bar0", "baz0", "foo1", "bar1", "baz1", {:index=>1})
+Failed with: {code: 0x202, message: 'index is invalid'}
+# box.create_index(1, {:object_space=>0, :type=>:FASTTREE, :unique=>1, :field_0=>{:type=>:STRING, :index=>0, :sort_order=>:DESC}})
+:success
 
-# box.select("foo", "bar")
-[["foo"], ["bar"]]
+# box.select("foo0", "bar0", "baz0", "foo1", "bar1", "baz1", {:index=>1})
+[["foo0"], ["bar0"]]
 
-# box.insert(["baz"])
+# box.insert(["baz0"])
 1
 
-# box.create_index(1, {:type=>:FASTTREE, :unique=>1, :field_0=>{:type=>:STRING, :index=>0, :sort_order=>:DESC}})
-Failed with: {code: 0x202, message: 'metadata updates are forbidden because cfg.object_space is configured'}
-# one.meta(shard 0 undummy)
-ok
+# box.select("foo0", "bar0", "baz0", "foo1", "bar1", "baz1")
+[["foo0"], ["bar0"], ["baz0"]]
 
-# one.meta(shard 0 obj_space 0 index 1 create fasttree unique  string 0 desc)
-ok
+# box.select("foo0", "bar0", "baz0", "foo1", "bar1", "baz1", {:index=>1})
+[["foo0"], ["bar0"], ["baz0"]]
 
-# one.meta(shard 1 create por)
-ok
+# box.ping()
+:pong
 
-# one.meta(shard 1 obj_space 1 create fasttree unique string 0 desc)
-ok
+# box.create_shard(1)
+:success
 
-# box.insert(["baf"])
+# box.create_object_space(0, {:shard=>1, :index=>{:type=>:HASH, :unique=>1, :field_0=>{:type=>:STRING, :index=>0}}})
+:success
+
+# box.insert(["foo1"], {:shard=>1})
 1
 
-# box.select("foo", "bar", "baz", "baf")
-[["foo"], ["bar"], ["baz"], ["baf"]]
+# box.insert(["bar1"], {:shard=>1})
+1
 
-lsn:7 scn:-1 t:sys/snap_initial ver:0 count:3 flags:0x00000000
-lsn:7 shard:0 scn:5 t:sys/shard_create SHARD_CREATE shard_id:0 POR Box count:3 run_crc:0x41e3ceba master:one
-lsn:7 shard:0 scn:5 t:snap/usr240 CREATE_OBJECT_SPACE n:0 flags:00000003 cardinalty:-1 PK: i:0 min_tuple_cardinality:0 cardinality:1 type:HASH unique:1 field0:{index:0 type:STRING sort:ASC}
-lsn:7 shard:0 scn:5 t:snap/snap_data n:0 <"bar">
-lsn:7 shard:0 scn:5 t:snap/snap_data n:0 <"baz">
-lsn:7 shard:0 scn:5 t:snap/snap_data n:0 <"foo">
-lsn:7 shard:0 scn:5 t:snap/usr241 CREATE_INDEX n:0 flags:00000000 i:1 min_tuple_cardinality:0 cardinality:1 type:FASTTREE unique:1 field0:{index:0 type:STRING sort:DESC}
-lsn:7 shard:0 scn:5 t:sys/shard_final 
-lsn:7 shard:1 scn:2 t:sys/shard_create SHARD_CREATE shard_id:1 POR Box count:0 run_crc:0x30aaba35 master:one
-lsn:7 shard:1 scn:2 t:snap/usr240 CREATE_OBJECT_SPACE n:1 flags:00000003 cardinalty:0 PK: i:0 min_tuple_cardinality:0 cardinality:1 type:FASTTREE unique:1 field0:{index:0 type:STRING sort:DESC}
-lsn:7 shard:1 scn:2 t:sys/shard_final 
-lsn:7 scn:-1 t:sys/snap_final 
+# box.select("foo0", "bar0", "baz0", "foo1", "bar1", "baz1", {:shard=>1})
+[["foo1"], ["bar1"]]
+
+# box.select("foo0", "bar0", "baz0", "foo1", "bar1", "baz1", {:shard=>1, :index=>1})
+Failed with: {code: 0x202, message: 'index is invalid'}
+# box.create_index(1, {:shard=>1, :object_space=>0, :type=>:FASTTREE, :unique=>1, :field_0=>{:type=>:STRING, :index=>0, :sort_order=>:DESC}})
+:success
+
+# box.select("foo0", "bar0", "baz0", "foo1", "bar1", "baz1", {:shard=>1, :index=>1})
+[["foo1"], ["bar1"]]
+
+# box.insert(["baz1"], {:shard=>1})
+1
+
+# box.select("foo0", "bar0", "baz0", "foo1", "bar1", "baz1", {:shard=>1})
+[["foo1"], ["bar1"], ["baz1"]]
+
+# box.select("foo0", "bar0", "baz0", "foo1", "bar1", "baz1", {:shard=>1, :index=>1})
+[["foo1"], ["bar1"], ["baz1"]]
+
+# box.ping()
+:pong
+
+# box.select("foo0", "bar0", "baz0", "foo1", "bar1", "baz1")
+[["foo0"], ["bar0"], ["baz0"]]
+
+# box.select("foo0", "bar0", "baz0", "foo1", "bar1", "baz1", {:index=>1})
+[["foo0"], ["bar0"], ["baz0"]]
+
+# box.select("foo0", "bar0", "baz0", "foo1", "bar1", "baz1", {:shard=>1})
+[["foo1"], ["bar1"], ["baz1"]]
+
+# box.select("foo0", "bar0", "baz0", "foo1", "bar1", "baz1", {:shard=>1, :index=>1})
+[["foo1"], ["bar1"], ["baz1"]]
+
+List of snaps
+=============
+00000000000000000001.snap
+
+List of xlogs
+=============
+00000000000000000002.xlog
+
+List of pids
+============
+
+Errors in octopus.log
+=====================
+
+
