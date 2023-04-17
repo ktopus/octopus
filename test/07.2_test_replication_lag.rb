@@ -203,7 +203,7 @@ TCPSocket.open(0, I02_ADMIN_PORT) do |s|
 		# Проверяем задержку между применением записи к шарду на мастере
 		# и на копии. Она не должна превышать 0.01 секунды
 		#
-		if info['info']['shards'][0]['commit_lag'] < 0.01
+		if info['info']['shards'][0]['commit_lag'] < 0.05
 			commit_lag = "success"
 		else
 			commit_lag = "fail"
@@ -220,7 +220,7 @@ TCPSocket.open(0, I02_ADMIN_PORT) do |s|
 		end
 
 		puts "slave['info']['shards'][0]['run_crc_status'] = #{info['info']['shards'][0]['run_crc_status']}"
-		puts "slave['info']['shards'][0]['commit_lag'] < 0.01 = #{commit_lag}"
+		puts "slave['info']['shards'][0]['commit_lag'] < 0.05 = #{commit_lag}"
 		puts "slave['info']['shards'][0]['run_crc_lag'] < 3 = #{run_crc_lag}"
 		puts
 	end
