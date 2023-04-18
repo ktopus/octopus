@@ -141,8 +141,11 @@ wal_dir_rescan_delay = 1.0, ro
 # на заданном инстансе. Гарантируется только идентичность сотояний
 # инстансов
 #
-# FIXME: не раелизовано поведение предыдущей версии octopus: env var
-# SYNC_DUMP=1 will force replica do initial dump without forking.
+# FIXME: не реализовано поведение предыдущей версии octopus: env var
+#        SYNC_DUMP=1 will force replica do initial dump without forking.
+#        В текущей реализации в этом нет необходимости, так как снапшот,
+#        загружаемый с мастера, будет сохранён в виде специальных записей
+#        в журнале и при рестарте загрузится с локального диска
 #
 wal_feeder_addr = NULL, rw
 
