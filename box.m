@@ -947,9 +947,11 @@ apply:(u16)_tag len:(u32)_len data:(const void*)_data
 								continue;
 
 							//
-							// Если задано сохранение таблицы
+							// Сейчас нельзя задать в конфигурации таблицы, которые не
+							// сохранялись бы в журнале. Без этого не будет работать
+							// синхронизация данных
 							//
-							if (osp->snap || osp->wal)
+							assert (osp->snap || osp->wal);
 							{
 								Index<BasicIndex>* pk = osp->index[0];
 
