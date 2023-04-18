@@ -174,6 +174,34 @@ def shard_commit_ssn(addr, adm_port, shard)
 end
 
 ##
+# Получить значение роли для заданного шарда для заданного инстанса
+#
+def shard_role(addr, adm_port, shard)
+	TCPSocket.open(addr, adm_port) do |s|
+		s.puts "sh in"
+		s.puts "quit"
+		info = YAML.load(s.read)
+
+		#
+		# Если появилась информация по шардам
+		#
+		if info['info']['shards']
+			info['info']['shards'].each do |x|
+				if x['shard'] == shard
+					if x['state'] == 'VALID'
+						return x['role']
+					else
+						return ''
+					end
+				end
+			end
+		end
+
+		return ''
+	end
+end
+
+##
 # Подождать, пока копия saddr:sadm_port синхронизируется с мастером
 # maddr:madm_port по шарду номер shard
 #
@@ -756,9 +784,9 @@ class RunEnv < TinyRakeEmbed
 	end
 
 	##
-	# Вывести текущее состояние каталога запуска сервера
+	# Вывести текущее состояние каталога запуска сервера без списка ошибок
 	#
-	def footprint
+	def footprint0
 		#
 		# Выводим отсортированный список файлов снапшотов
 		#
@@ -777,6 +805,17 @@ class RunEnv < TinyRakeEmbed
 		puts 'List of pids'
 		puts '============'
 		puts Dir.glob("*.pid*").sort + ["\n"]
+	end
+
+	##
+	# Вывести текущее состояние каталога запуска сервера
+	#
+	def footprint
+		#
+		# Выводим состояние каталогов
+		#
+		footprint0
+
 		#
 		# Выводим ошибки из лога сервера, если они есть с приведением их
 		# к максимально независимому от времени запуска виду

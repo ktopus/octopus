@@ -67,6 +67,7 @@ class SilverBox < Octopus
 	#
 	def initialize(host = '0:33013', param = {})
 		@object_space = param[:object_space] || 0
+
 		super(host, param)
 	end
 

@@ -893,7 +893,7 @@ apply:(u16)_tag len:(u32)_len data:(const void*)_data
 
 			if ([self state] == SHARD_STATE_VALID_D)
 			{
-				say_debug ("%s, set valid state of box", __func__);
+				say_debug ("%s set valid state of box", __func__);
 
 				//
 				// Если инстанс запущен в нормальном режиме работы, это нулевой щард и данный
@@ -1015,7 +1015,7 @@ apply:(u16)_tag len:(u32)_len data:(const void*)_data
 			}
 			else
 			{
-				say_debug ("%s, set state %"PRIi8" of box", __func__, [self state]);
+				say_debug ("%s set state %"PRIi8" of box", __func__, [self state]);
 			}
 		}
 
