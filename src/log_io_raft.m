@@ -4197,7 +4197,7 @@ raft_check_leader (va_list _ap)
 		{
 			say_error ("%s shard:%"PRIu16" is not in valid state:%"PRIi8, __func__,
 					   self->m_id, [self->m_executor state]);
-			raft_as_follower (self, self->m_term, RAFT_AS_FOLLOWER_RESTART_ALL);
+
 			raft_deadline_update (self);
 			wunlock (rcvr_lock (self->m_id));
 			continue;
@@ -4254,6 +4254,7 @@ raft_check_leader (va_list _ap)
 		{
 			say_error ("%s: shard:%"PRIu16" can't save vote to wlog, fallback "
 					   "into follower role", __func__, self->m_id);
+
 			raft_as_follower (self, self->m_term, RAFT_AS_FOLLOWER_RESTART_ALL);
 			raft_deadline_update (self);
 			wunlock (rcvr_lock (self->m_id));
@@ -4316,6 +4317,7 @@ raft_check_leader (va_list _ap)
 				say_info ("%s: shard:%"PRIu16" quorum is not reached v/q:%"PRIu8"/%"PRIu8
 						  " or got new term:%"PRIu64", fallback into follower role",
 						  __func__, self->m_id, votes, quorum, max_term);
+
 				raft_as_follower (self, MAX (self->m_term, max_term), RAFT_AS_FOLLOWER_RESTART_ALL);
 				raft_deadline_update (self);
 				wunlock (rcvr_lock (self->m_id));
@@ -4392,25 +4394,22 @@ raft_check_leader (va_list _ap)
 		}
 
 		//
-		// Если не удалось закоммитить весь лог, то переходим обратно к роли
-		// фолловера и возвращаемся к ожиданию запросов от лидера или следующих
-		// перевыборов
+		// Если не удалось закоммитить весь лог
 		//
 		if (self->m_commited != TAILQ_LAST (&self->m_log, log_tailq))
 		{
 			say_warn ("%s: shard:%"PRIu16" can't commit log, fallback into "
-					  "follower role", __func__, self->m_id);
+					  "last applied role", __func__, self->m_id);
 
 			//
-			// Применяем обратно текущую конфигурацию к шарду
+			// Запускаемся в режиме последней подтверждённой конфигурации
 			//
 			RAFT_APPLY_STATE (self, 0, SHARD_STATE_VALID);
 
 			//
-			// Переходим в режим фолловера и возвращаемся к ожиданию нового цикла
-			// перевыборов
+			// Возвращаемся к ожиданию нового цикла перевыборов или завершаем
+			// работу процедуры в зависимости от конфигурации
 			//
-			raft_as_follower (self, self->m_term, RAFT_AS_FOLLOWER_RESTART_ALL);
 			raft_deadline_update (self);
 			wunlock (rcvr_lock (self->m_id));
 			continue;
@@ -4448,15 +4447,16 @@ raft_check_leader (va_list _ap)
 		if (raft_submit_sop (self, sop_dup (sop, 0, fiber->pool)) == 0)
 		{
 			say_info ("%s: shard:%"PRIu16" can't submit new sop, fallback into "
-					  "previous role", __func__, self->m_id);
+					  "last applied role", __func__, self->m_id);
 
 			//
-			// Применяем обратно текущую конфигурацию к шарду
+			// Запускаемся в режиме последней подтверждённой конфигурации
 			//
 			RAFT_APPLY_STATE (self, 0, SHARD_STATE_VALID);
 
 			//
-			// Возвращаемся к ожиданию нового цикла перевыборов
+			// Возвращаемся к ожиданию нового цикла перевыборов или завершаем
+			// работу процедуры в зависимости от конфигурации
 			//
 			raft_deadline_update (self);
 			wunlock (rcvr_lock (self->m_id));
