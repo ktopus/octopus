@@ -3388,7 +3388,7 @@ raft_wait_for_quorum (Raft* _self, struct iproto_mbox* _mbox, int _votes,
  * @note Данная функция вызывается только на лидере или кандидате.
  */
 static bool
-raft_log_entry_submit (Raft* _self, struct log_entry* _le)
+raft_log_entry_store (Raft* _self, struct log_entry* _le)
 {
 	assert (_self);
 	assert (_self->m_commited && !TAILQ_EMPTY (&_self->m_log));
@@ -3551,7 +3551,7 @@ raft_log_entry_approve (Raft* _self, struct log_entry* _le)
 	// Если запись удалось сохранить на заданном минимально необходимом числе
 	// инстансов шарда
 	//
-	if (raft_log_entry_submit (_self, _le))
+	if (raft_log_entry_store (_self, _le))
 	{
 		//
 		// Если запись является самоподтверждаемой, то ничего больше писать не
@@ -4345,7 +4345,7 @@ raft_check_leader (va_list _ap)
 			// Для режима POR здесь будет подтверждено локальное сохранение
 			// записи. Для данного режима этого достаточно
 			//
-			if (!raft_log_entry_submit (self, le))
+			if (!raft_log_entry_store (self, le))
 				break;
 
 			//
