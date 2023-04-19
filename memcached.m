@@ -3412,10 +3412,7 @@ memcached_init_finalize (struct iproto_service* _primary, struct iproto_service*
 			panic ("%s: can't accept requests to shard:%i", __func__, sid);
 
 		if (!fiber_create ("memcached/acceptor", tcp_server, (*p)->addr, memcached_accept, NULL, (uintptr_t)sid))
-		{
-			say_error ("%s: can't create memcached/acceptor, exit", __func__);
-			exit (-1);
-		}
+			panic ("%s: can't create memcached/acceptor, exit", __func__);
 	}
 
 	say_info ("%s: %s fully initialized", __func__, g_module_name);
