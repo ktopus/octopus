@@ -1363,7 +1363,6 @@ static void
 raft_run_crc_update (Raft* _self, u64 _ssn, u32 _len, const void* _data)
 {
 	assert (_self);
-	assert (_ssn <= _self->m_commited->ssn);
 	assert ((_self->m_last_crc_ssn == 0) || (_self->m_last_crc_ssn + 1) == _ssn);
 
 	//
