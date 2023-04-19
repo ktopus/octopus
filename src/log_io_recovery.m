@@ -2678,11 +2678,8 @@ rcvr_dirs_unlock (int _flags)
 						   __func__, xdir_dirname (g_snap_dir));
 
 				if (fiber_sleep (1) < 0)
-				{
-					say_error ("%s: can't release exclusive lock on SNAP dir '%s' due sleep cancelling, exit",
-							   __func__, xdir_dirname (g_snap_dir));
-					exit (-1);
-				}
+					panic ("%s: can't release exclusive lock on SNAP dir '%s' due sleep cancelling, exit",
+							__func__, xdir_dirname (g_snap_dir));
 			}
 
 			say_info ("SNAP dir '%s' exclusive lock released", xdir_dirname (g_snap_dir));
@@ -2708,11 +2705,8 @@ rcvr_dirs_unlock (int _flags)
 					   xdir_dirname (g_wlog_dir));
 
 			if (fiber_sleep (1) < 0)
-			{
-				say_error ("%s: can't release exclusive lock on WLOG dir '%s' due sleep cancelling, exit",
-						   __func__, xdir_dirname (g_wlog_dir));
-				exit (-1);
-			}
+				panic ("%s: can't release exclusive lock on WLOG dir '%s' due sleep cancelling, exit",
+						__func__, xdir_dirname (g_wlog_dir));
 		}
 
 		say_info ("WLOG dir '%s' exclusive lock released", xdir_dirname (g_wlog_dir));
@@ -3119,10 +3113,7 @@ rcvr_run_final (va_list _ap)
 			{
 				say_warn ("%s: unable to do initial snapshot, retry local data loading ...", __func__);
 				if (fiber_sleep (1) < 0)
-				{
-					say_error ("%s: rcvr initialization cancelled, exit", __func__);
-					exit (-1);
-				}
+					panic ("%s: rcvr initialization cancelled, exit", __func__);
 			}
 
 			//
@@ -3298,8 +3289,7 @@ rcvr_run_final (va_list _ap)
 				// Другие версии протокола не поддерживаются
 				//
 				default:
-					say_error ("%s: unsupported version of feeder handshake:%"PRIi32, __func__, cfg.wal_feeder_ver);
-					exit (-1);
+					panic ("%s: unsupported version of feeder handshake:%"PRIi32, __func__, cfg.wal_feeder_ver);
 					break;
 			}
 
@@ -3470,10 +3460,7 @@ rcvr_run (void (*_finalize)(struct iproto_service*, struct iproto_service*, void
 	// Инициализация и проверка конфигурации cfg.peers и cfg.hostname
 	//
 	if (cfg_hostname_id () == 0)
-	{
-		say_error ("%s: can't initialize peer configuration, exit", __func__);
-		exit (-1);
-	}
+		panic ("%s: can't initialize peer configuration, exit", __func__);
 
 	//
 	// Остальную инициализацию делаем в отдельной нити, а эту отпускаем,
@@ -3888,9 +3875,8 @@ rcvr_config_reload (struct octopus_cfg* _old, struct octopus_cfg* _new)
 					// Другие версии протокола не поддерживаются
 					//
 					default:
-						say_error ("%s: unsupported version of feeder handshake:%"PRIi32,
-								   __func__, _new->wal_feeder_ver);
-						exit (-1);
+						panic ("%s: unsupported version of feeder handshake:%"PRIi32,
+								__func__, _new->wal_feeder_ver);
 						break;
 				}
 

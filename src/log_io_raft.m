@@ -1539,7 +1539,7 @@ raft_workers_stop (Raft* _self)
 	//
 	// Параллельные нити у нас могут появится на инстансе в любой роли, как лидера,
 	// так и фолловера, так как при работе лидера в режиме RAFT он будет отправлять
-	// из/ своих воркеров запросы к фолловерам параллельно и на фолловерах эти
+	// из своих воркеров запросы к фолловерам параллельно и на фолловерах эти
 	// запросы так же будут обрабатываться параллельно
 	//
 	// При этом нити, пишушие в журнал, выстраиваются в жесткую последовательность
@@ -1642,12 +1642,12 @@ raft_is_valid (Raft* _self)
 	if (raft_is_local (_self))
 	{
 		//
-		// Проверяем валидность всех идентификаторов инстансов и отсутсвие
+		// Проверяем валидность всех идентификаторов инстансов и отсутствие
 		// дубликатов
 		//
 		for (int i = 0; i < _self->m_peers_count; ++i)
 		{
-			if (_self->m_peers[i] == 0)
+			if (!_self->m_peers[i])
 				return false;
 
 			for (int j = 0; j < i; ++j)
@@ -2028,12 +2028,12 @@ raft_log_entry_persist (Raft* _self, struct log_entry* _le)
 	//
 	// Запускаем сохранение записи в журнале с ожиданием результата
 	//
-	int result = raft_wlog_entry (_self, _le);
+	int r = raft_wlog_entry (_self, _le);
 
 	//
 	// Если запись успешно сохранена в журнале
 	//
-	if (result == 1)
+	if (r == 1)
 	{
 		//
 		// @a ssn при сохранении записей не может иметь разрывы, но может
@@ -2053,7 +2053,7 @@ raft_log_entry_persist (Raft* _self, struct log_entry* _le)
 	//
 	// Сообщаем в лог о критических проблемах с диском
 	//
-	if (result == 0)
+	if (r == 0)
 	{
 		say_error ("%s: shard:%"PRIu16" can't persist wlog entry with ssn:%"PRIu64,
 				   __func__, _self->m_id, _le->ssn);
@@ -2062,7 +2062,7 @@ raft_log_entry_persist (Raft* _self, struct log_entry* _le)
 	//
 	// Возвращаем результат сохранения записи в журнал
 	//
-	return result;
+	return r;
 }
 
 /**
@@ -2079,7 +2079,7 @@ raft_log_entry_persist (Raft* _self, struct log_entry* _le)
  *
  * param[in] _head показывает из начала или из хвоста лога будет удаляться
  *                 запись. Используется только для контроля, поэтому для
- *                 сборки без ассертов оборачиваем в макро UNP.
+ *                 сборки без ассертов оборачиваем в макро UNP
  */
 static void
 raft_log_entry_discard (Raft *_self, struct log_entry *_le, bool UNP (_head))
@@ -2309,23 +2309,21 @@ raft_log_commit_to (Raft* _self, u64 _ssn)
 }
 
 /**
- * @brief Применить данные записи к состоянию шарда
+ * @brief Применить запись к состоянию шарда
  *
- * @param[in] _ssn серийный номер записи для которой нужно пересчитать накопленную
- *                 контрольную сумму. Если данный параметр равен 0, то контрольная
- *                 сумма не пересчитывается
+ * @param[in] _ssn серийный номер записи. Если данный параметр равен 0, то
+ *                 запись не учитывается при расчёте контрольной суммы
  *
- * Для обнаружения завершения загрузки реагируем на смену состояния шарда, записи
- * wlog_cut|TAG_SYS сюда не доходят.
+ * Для обнаружения завершения загрузки реагируем на смену состояния шарда,
+ * записи wlog_cut|TAG_SYS сюда не доходят.
  */
 static void
 raft_apply (Raft* _self, u8 _flags, u64 _ssn, u16 _tag, u32 _len, const void* _data)
 {
 	//
-	// Применять к шарду можно только ранее сохранённые или управляющие записи
+	// Применять к шарду можно только управляющие или ранее сохранённые записи
 	//
-	assert ((((_tag&TAG_TYPE_MASK) == TAG_SYS) && ((_flags&LOG_ENTRY_FLAG_PERSIST) == 0)) ||
-			((_flags&LOG_ENTRY_FLAG_PERSIST) != 0));
+	assert (((_tag&TAG_TYPE_MASK) == TAG_SYS) || ((_flags&LOG_ENTRY_FLAG_PERSIST) != 0));
 
 	//
 	// Текущий статус состояния шарда
@@ -2333,8 +2331,7 @@ raft_apply (Raft* _self, u8 _flags, u64 _ssn, u16 _tag, u32 _len, const void* _d
 	i8 state = [_self->m_executor state];
 
 	//
-	// Если шард был в невалидном состоянии, то данная функция вызываться
-	// не должна
+	// Если шард в невалидном состоянии, то данная функция вызываться не должна
 	//
 	assert ((state != SHARD_STATE_INVALID_D) &&
 			(state != SHARD_STATE_INVALID_WLOG_MISMATCH_D) &&
@@ -2366,7 +2363,8 @@ raft_apply (Raft* _self, u8 _flags, u64 _ssn, u16 _tag, u32 _len, const void* _d
 				// формате
 				//
 				if (sop->peers_crc != 0)
-					iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "wrong sop peers_crc %"PRIu8" (must be 0)", sop->peers_crc);
+					iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "wrong sop peers_crc %"PRIu8" (must be 0)",
+									  sop->peers_crc);
 
 				//
 				// Загружаем конфигурацию в шард и больше ничего не делаем.
@@ -2441,11 +2439,8 @@ raft_apply (Raft* _self, u8 _flags, u64 _ssn, u16 _tag, u32 _len, const void* _d
 				_self->m_sterm       = sop->sterm;
 				_self->m_peers_count = sop_peers_count (sop);
 				if (_self->m_peers_count > MAX_SHARD_PEERS)
-				{
-					say_error ("%s: shard:%"PRIu16" peer count of sop:%i exceeded limit: %i",
-							   __func__, _self->m_id, _self->m_peers_count, MAX_SHARD_PEERS);
-					exit (0);
-				}
+					panic ("%s: shard:%"PRIu16" peer count of sop:%i exceeded limit: %i",
+							__func__, _self->m_id, _self->m_peers_count, MAX_SHARD_PEERS);
 
 				//
 				// Здесь не обязательно все инстансы будут соответствовать нашей
@@ -2491,7 +2486,8 @@ raft_apply (Raft* _self, u8 _flags, u64 _ssn, u16 _tag, u32 _len, const void* _d
 				u16 tag = read_u16 (&sdata);
 
 				//
-				// Запускаем применение извлечённых из записи данных к состоянию шарда
+				// Запускаем применение извлечённых из записи данных к состоянию
+				// шарда
 				//
 				raft_apply (_self, _flags, _ssn, tag, tbuf_len (&sdata), sdata.ptr);
 			}
@@ -5125,11 +5121,8 @@ raft_init_with_sop (Raft* _self, const struct shard_op* _sop)
 	//
 	_self->m_peers_count = sop_peers_count (_sop);
 	if (_self->m_peers_count > MAX_SHARD_PEERS)
-	{
-		say_error ("%s: shard:%"PRIu16" peer count of sop:%i exceeded limit: %i",
-				   __func__, _self->m_id, _self->m_peers_count, MAX_SHARD_PEERS);
-		exit (0);
-	}
+		panic ("%s: shard:%"PRIu16" peer count of sop:%i exceeded limit: %i",
+				__func__, _self->m_id, _self->m_peers_count, MAX_SHARD_PEERS);
 
 	//
 	// Инициализируем список инстансов. Здесь не обязательно все инстансы будут
@@ -5175,11 +5168,8 @@ raft_init_with_sop (Raft* _self, const struct shard_op* _sop)
 	//
 	struct tnt_module* m = module (sop_module (_sop));
 	if (!m || !m->create)
-	{
-		say_error ("%s: shard:%"PRIu16" can't find module '%s' or module doesn't "
-				   "define create function", __func__, _self->m_id, sop_module (_sop));
-		exit (0);
-	}
+		panic ("%s: shard:%"PRIu16" can't find module '%s' or module doesn't "
+				"define create function", __func__, _self->m_id, sop_module (_sop));
 
 	//
 	// Создаём объект управления внутренним состоянием шарда
