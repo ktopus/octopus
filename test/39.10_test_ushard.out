@@ -287,8 +287,6 @@ p03['info']['shards'][1]['proxy_to'] = p01/127.0.0.1:33013
 
 p01['info']['mode'] = normal
 p01['info']['shards'][2]['state'] = VALID
-p01['info']['shards'][2]['proxy'] = UPDATE
-p01['info']['shards'][2]['proxy_to'] = p02/127.0.0.1:33023
 p01['info']['shards'][2]['mode'] = POR
 p01['info']['shards'][2]['role'] = LEADER
 p01['info']['shards'][2]['term'] = 2
