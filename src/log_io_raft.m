@@ -3540,7 +3540,7 @@ raft_log_entry_submit (Raft* _self, struct log_entry* _le)
  *       для подтверждения новой конфигурации).
  */
 static bool
-raft_log_entry_commit (Raft* _self, struct log_entry* _le)
+raft_log_entry_approve (Raft* _self, struct log_entry* _le)
 {
 	assert (_self);
 	assert (_self->m_commited && !TAILQ_EMPTY (&_self->m_log));
@@ -3757,7 +3757,7 @@ raft_submit (Raft* _self, int _state, u16 _tag, u32 _len, const void* _data)
 	//
 	// Отправляем запись на сохранение и подтверждение
 	//
-	return raft_log_entry_commit (_self, le) ? le->ssn : 0;
+	return raft_log_entry_approve (_self, le) ? le->ssn : 0;
 }
 
 /**
