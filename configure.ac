@@ -2,7 +2,7 @@
 # Process this file with autoconf to produce a configure script.
 
 
-AC_PREREQ([2.63])
+AC_PREREQ([2.71])
 AC_INIT([octopus],[2.0],[mon@unformed.ru])
 AC_CONFIG_SRCDIR([src/octopus.m])
 AC_CONFIG_HEADERS([include/config.h])
@@ -96,7 +96,7 @@ Unable to locate Objective C runtime headers.
 You can probably fix that setting environment variable CPPFLAGS=-I/path/to/objc/runtime/headers dnl
 ])])
 
-AC_TRY_RUN([
+AC_RUN_IFELSE([AC_LANG_SOURCE([[
 #include <stdlib.h>
 #include <objc/Object.h>
 #if HAVE_OBJC_RUNTIME_H
@@ -142,7 +142,7 @@ int main(void)
         OneClass *o = [[OneClass alloc] init];
         return [o one] - 1;
 }
-], [], [AC_MSG_ERROR([$CC failed to produce working _AC_LANG executable.])])
+]])],[],[AC_MSG_ERROR([$CC failed to produce working _AC_LANG executable.])],[])
 
 AC_LANG_POP
 
@@ -203,8 +203,7 @@ AC_DEFUN([AC_CC_FLAG_CHECK], [
   CFLAGS="$CFLAGS_saved"
 ])
 
-ac_ext=m
-AC_PROG_CC_C99
+AC_PROG_CC
 
 AC_MSG_CHECKING([whether the compiler supports __builtin_expect])
 ac_cv__builtin_expect=no
