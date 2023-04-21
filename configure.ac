@@ -1,7 +1,6 @@
-#                                               -*- Autoconf -*-
-# Process this file with autoconf to produce a configure script.
-
-
+#
+# Process this file with autoconf to produce a configure script
+#
 AC_PREREQ([2.63])
 AC_INIT([octopus],[2.0],[mon@unformed.ru])
 AC_CONFIG_SRCDIR([src/octopus.m])
