@@ -291,7 +291,7 @@ reader_load (XLogReader* _self, id<RecoverRow> _recovr, ev_tstamp _timeout)
 			//
 			// Трэчить записи TAG_SYS не нужно, они идут помимо счётчиков
 			//
-			// @warning Сам XLogReader при простой загрузке не рассылает сообщения
+			// @warning Сам XLogReader при загрузке не рассылает сообщения
 			//          wlog_cut|TAG_SYS подключённому к нему @a _recovery, а просто
 			//          завершает загрузку с возвратом true или false, что даёт
 			//          возможность тому, кто запустил загрузку, отличить ошибку
