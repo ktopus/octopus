@@ -352,7 +352,7 @@ i02.env_eval do
 	puts '!!!!!!!!!!!!!!!!!!!'
 	puts '! i02 environment !'
 	puts '!!!!!!!!!!!!!!!!!!!'
-	footprint
+	footprint1
 end
 
 #
@@ -364,5 +364,5 @@ i01.env_eval do
 	puts '!!!!!!!!!!!!!!!!!!!'
 	puts '! i01 environment !'
 	puts '!!!!!!!!!!!!!!!!!!!'
-	footprint
+	footprint1
 end
