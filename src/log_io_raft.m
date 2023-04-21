@@ -4784,9 +4784,10 @@ raft_check_request (Raft* _self, struct raft_msg_header* _mhd)
 		return SHARD_STATE_RETRY_LATER_D;
 
 	//
-	// Не должно быть двух лидеров в одном и том же выборном цикле
+	// Лидер или кандидат не отвечают на запросы от лидера или кандидата
+	// в том же выборном цикле
 	//
-	if ((_self->m_term == _mhd->term) && (_self->m_role == SHARD_ROLE_LEADER))
+	if ((_self->m_term == _mhd->term) && (_self->m_role != SHARD_ROLE_FOLLOWER))
 		return SHARD_STATE_RETRY_LATER_D;
 
 	//
