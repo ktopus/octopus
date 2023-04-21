@@ -167,8 +167,21 @@ reader_load_begin (XLogReader* _self)
 {
 	assert (_self);
 
-	reader_state_set (_self, 0);
+	//
+	// Захватываем ссылку на загрузчик
+	//
 	[_self retain];
+
+	//
+	// Сбрасываем все ранее установленные флаги, каждая загрузка
+	// начинается с "чистого листа"
+	//
+	reader_state_set (_self, 0);
+
+	//
+	// Вызываем специфичную для загрузчика настройку начала чтения
+	// данных
+	//
 	[_self load_begin];
 }
 
@@ -183,7 +196,15 @@ reader_load_done (XLogReader* _self)
 {
 	assert (_self);
 
+	//
+	// Вызываем специфичную для загрузчика очистку ресурсов, захваченных
+	// при чтении данных
+	//
 	[_self load_done];
+
+	//
+	// Освобождаем ранее захваченную ссылку на загрузчик
+	//
 	[_self release];
 }
 
@@ -213,12 +234,6 @@ reader_load (XLogReader* _self, id<RecoverRow> _recovr, ev_tstamp _timeout)
 				   ([_self source] == SHARD_ROW_LOCAL) ? "local" : "remote", reader_state (_self));
 		return false;
 	}
-
-	//
-	// Сбрасываем все ранее установленные флаги (если это не флаг фатальной
-	// ошибки), каждая загрузка начинается с "чистого листа"
-	//
-	reader_state_set (_self, 0);
 
 	//
 	// Счётчик обработанных записей для периодического сброса использованной
