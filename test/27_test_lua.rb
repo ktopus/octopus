@@ -8,8 +8,8 @@ require 'run_env'
 # Переопределяем тестовые таблицы
 #
 class Env < RunEnv
-	def config(false)
-		super + <<~EOD
+	def config
+		super(false) + <<~EOD
 			object_space[0].enabled = 1
 			object_space[0].index[0].type = "HASH"
 			object_space[0].index[0].unique = 1
