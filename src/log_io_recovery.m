@@ -3173,7 +3173,8 @@ rcvr_run_final (va_list _ap)
 			// Здесь же будут загружены дополнительные данные, если они появились
 			// пока мы запускались
 			//
-			fiber_create ("rcvr/hot_standby", rcvr_hot_standby, g_hot_standby_reader, g_hot_standby_recovr, (ev_tstamp)0);
+			fiber_create ("rcvr/hot_standby", rcvr_hot_standby, g_hot_standby_reader,
+						  g_hot_standby_recovr, (ev_tstamp)0);
 
 			//
 			// Запускаем процедуру захвата локальных каталогов снапшотов/журналов
