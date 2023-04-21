@@ -302,9 +302,8 @@ reader_load (XLogReader* _self, id<RecoverRow> _recovr, ev_tstamp _timeout)
 				break;
 
 			//
-			// Если пришёл keepalive, то его просто пропускаем
-			//
-			// Трэчить записи TAG_SYS не нужно, они идут помимо счётчиков
+			// Если пришёл keepalive, то его просто пропускаем. Трэчить записи
+			// TAG_SYS не нужно, они идут помимо счётчиков
 			//
 			if (row->tag == (nop|TAG_SYS))
 				continue;
