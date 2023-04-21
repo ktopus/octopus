@@ -339,7 +339,7 @@ class RunEnv < TinyRakeEmbed
 	# переопределить данный метод и добавить к формируемой им строке нужные
 	# данные
 	#
-	def config(object_space: true, hostname: "p01")
+	def config(object_space = true, hostname = "p01")
 		cfg = ""
 
 		#
@@ -376,7 +376,7 @@ class RunEnv < TinyRakeEmbed
 		# должен быть задан hostname иначе инстанс не запустится,
 		# так как без этого не будет работать управление шардами
 		#
-		cfg << <<~EOD if hostname
+		cfg << <<~EOD
 			hostname = "#{hostname}"
 			peer = [
 			{ name = "p01" addr = "127.0.0.1:33013" feeder_port = 33016 },

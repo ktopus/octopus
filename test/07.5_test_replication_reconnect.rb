@@ -31,7 +31,7 @@ class MasterEnv < RunEnv
 	# сумме, чтобы не слишком долго ждать завершения теста
 	#
 	def config
-		super(object_space: true, hostname: "p01") + <<~EOD
+		super(true, "p01") + <<~EOD
 		EOD
 	end
 end
@@ -60,7 +60,7 @@ class SlaveEnv < RunEnv
 	# Подключаем копию к мастеру
 	#
 	def config
-		super(object_space: true, hostname: "p01") + <<~EOD
+		super(true, "p01") + <<~EOD
 			wal_feeder_addr = "127.0.0.1:33016"
 		EOD
 	end

@@ -14,7 +14,7 @@ require 'run_env'
 #
 class Env < RunEnv
 	def config
-		super(object_space: false) + <<~EOD
+		super(false) + <<~EOD
 			object_space[0].enabled = 1
 			#
 			# Первичным ключем является первое поле записи, интерпретируемое

@@ -9,7 +9,7 @@ require 'run_env'
 #
 class Env < RunEnv
 	def config
-		super(object_space: false)
+		super(false)
 	end
 end
 

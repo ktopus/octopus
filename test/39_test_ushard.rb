@@ -28,7 +28,7 @@ class P01Env < RunEnv
 	end
 
 	def config
-		super(object_space: false, hostname: "p01")
+		super(false, "p01")
 	end
 end
 
@@ -53,7 +53,7 @@ class P02Env < RunEnv
 	end
 
 	def config
-		super(object_space: false, hostname: "p02")
+		super(false, "p02")
 	end
 end
 
@@ -78,7 +78,7 @@ class P03Env < RunEnv
 	end
 
 	def config
-		super(object_space: false, hostname: "p03")
+		super(false, "p03")
 	end
 end
 

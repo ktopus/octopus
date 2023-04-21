@@ -10,7 +10,7 @@ require 'run_env'
 #
 class Env < RunEnv
 	def config
-		super(object_space: false) + <<~EOD
+		super(false) + <<~EOD
 			#
 			# Таблица для тестирования индексов с 32-битными целыми
 			#

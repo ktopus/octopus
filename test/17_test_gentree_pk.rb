@@ -9,7 +9,7 @@ require 'run_env'
 #
 class Env < RunEnv
 	def config
-		super(object_space:false) + <<~EOD
+		super(false) + <<~EOD
 			object_space[0].enabled = 1
 			object_space[0].index[0].type   = "TREE"
 			object_space[0].index[0].unique = 1

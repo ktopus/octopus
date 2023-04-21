@@ -28,7 +28,7 @@ class MasterEnv < RunEnv
 	# Доопределяем ещё одну таблицу (1) в дополнение к таблице (0)
 	#
 	def config
-		super(object_space: true, hostname: "p01") + <<~EOD
+		super(true, "p01") + <<~EOD
 			object_space[1].enabled = 1
 			object_space[1].index[0].type   = "HASH"
 			object_space[1].index[0].unique = 1
@@ -72,7 +72,7 @@ class SlaveEnv < RunEnv
 	#           на конфигурацию шардов
 	#
 	def config
-		super(object_space: true, hostname: "p01") + <<~EOD
+		super(true, "p01") + <<~EOD
 			wal_feeder_addr = "127.0.0.1:33016"
 		EOD
 	end

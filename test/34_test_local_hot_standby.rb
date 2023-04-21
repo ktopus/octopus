@@ -26,7 +26,7 @@ class I01Env < RunEnv
 	# Первый инстанс запускаем в режиме local hot standby
 	#
 	def config
-		super(object_space: true, hostname: "p01") + <<~EOD
+		super(true, "p01") + <<~EOD
 			local_hot_standby = 1
 		EOD
 	end
@@ -62,7 +62,7 @@ class I02Env < RunEnv
 	# standby
 	#
 	def config
-		super(object_space: true, hostname: "p01") + <<~EOD
+		super(true, "p01") + <<~EOD
 			snap_dir = "../var_i01"
 			wal_dir  = "../var_i01"
 

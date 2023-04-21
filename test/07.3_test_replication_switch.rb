@@ -26,7 +26,7 @@ class I01Env < RunEnv
 	# Первый инстанс изначально запускаем в режиме 'мастер'
 	#
 	def config
-		super(object_space: true, hostname: "p01") + <<~EOD
+		super(true, "p01") + <<~EOD
 			wal_feeder_addr = NULL
 		EOD
 	end
@@ -56,7 +56,7 @@ class I02Env < RunEnv
 	# Второй инстанс изначально запускаем в режиме копии первого инстанса
 	#
 	def config
-		super(object_space: true, hostname: "p01") + <<~EOD
+		super(true, "p01") + <<~EOD
 			wal_feeder_addr = "127.0.0.1:33016"
 		EOD
 	end
@@ -86,7 +86,7 @@ class I03Env < RunEnv
 	# Третий инстанс изначально запускаем в режиме копии первого инстанса
 	#
 	def config
-		super(object_space: true, hostname: "p01") + <<~EOD
+		super(true, "p01") + <<~EOD
 			wal_feeder_addr = "127.0.0.1:33016"
 		EOD
 	end
