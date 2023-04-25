@@ -4769,7 +4769,7 @@ raft_check_request (Raft* _self, struct raft_msg_header* _mhd)
 	//
 	if (_mhd->cfg_peers_crc != cfg_peers_crc ())
 	{
-		say_warn ("%s: shard:%"PRIu16" ignore request from leader with incompatible "
+		say_warn ("%s: shard:%"PRIu16" ignore request from leader/candidate with incompatible "
 				  "cfg.peer configuration", __func__, _self->m_id);
 		return SHARD_STATE_RETRY_LATER_D;
 	}
@@ -4780,7 +4780,7 @@ raft_check_request (Raft* _self, struct raft_msg_header* _mhd)
 	//
 	if (rcvr_mode () != RCVR_MODE_NORMAL)
 	{
-		say_warn ("%s: shard:%"PRIu16" ignore request from leader in non normal mode",
+		say_warn ("%s: shard:%"PRIu16" ignore request from leader/candidate in non normal mode",
 				  __func__, _self->m_id);
 		return SHARD_STATE_RETRY_LATER_D;
 	}
@@ -4791,7 +4791,11 @@ raft_check_request (Raft* _self, struct raft_msg_header* _mhd)
 	// через RAFT
 	//
 	if (!_self->m_commited || !_self->m_executor || TAILQ_EMPTY (&_self->m_log))
+	{
+		say_warn ("%s: shard:%"PRIu16" ignore request from leader/candidate in non inited state",
+				  __func__, _self->m_id);
 		return SHARD_STATE_RETRY_LATER_D;
+	}
 
 	//
 	// Если мы находимся в нерабочем состоянии, то передаём его запросившему,
@@ -4800,14 +4804,22 @@ raft_check_request (Raft* _self, struct raft_msg_header* _mhd)
 	i8 state = [_self->m_executor state];
 	assert (state <= SHARD_STATE_VALID_D);
 	if (state != SHARD_STATE_VALID_D)
+	{
+		say_warn ("%s: shard:%"PRIu16" ignore request from leader/candidate in invalid state:%"PRIi8,
+				  __func__, _self->m_id, state);
 		return state;
+	}
 
 	//
 	// Если запрос пришёл от лидера из прошлого, то предлагаем ему подойти
 	// попозже, когда разберётся с тем, в каком времени он находится
 	//
 	if (_mhd->term < _self->m_term)
+	{
+		say_warn ("%s: shard:%"PRIu16" ignore request from stale leader/candidate with term %"PRIu64,
+				  __func__, _self->m_id, _mhd->term);
 		return SHARD_STATE_RETRY_LATER_D;
+	}
 
 	//
 	// Лидер или кандидат не отвечают на запросы от лидера или кандидата
@@ -4821,7 +4833,11 @@ raft_check_request (Raft* _self, struct raft_msg_header* _mhd)
 	// проголосует против запросившего
 	//
 	if ((_self->m_term == _mhd->term) && (_self->m_role != SHARD_ROLE_FOLLOWER))
+	{
+		say_warn ("%s: shard:%"PRIu16" ignore request from leader/candidate with the same term %"PRIu64,
+				  __func__, _self->m_id, _mhd->term);
 		return SHARD_STATE_RETRY_LATER_D;
+	}
 
 	//
 	// Всё нормально, запрос можно принимать и работать
