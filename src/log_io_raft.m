@@ -1794,7 +1794,7 @@ raft_as_follower (Raft* _self, u64 _term, int _restart)
 	//
 	if (!raft_is_valid (_self))
 	{
-		RAFT_APPLY_STATE (_self, _flags, SHARD_STATE_INVALID);
+		RAFT_APPLY_STATE (_self, 0, SHARD_STATE_INVALID);
 		return;
 	}
 
