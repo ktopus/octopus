@@ -1657,5 +1657,5 @@ static struct tnt_module g_module_wlog =
 	.depend_on     = g_module_depend_on
 };
 
-register_module (g_module_wlog);
+register_module (g_module_wlog)
 register_source ()

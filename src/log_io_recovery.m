@@ -3953,5 +3953,5 @@ static struct tnt_module g_module_rcvr =
 	.reload_config = rcvr_config_reload,
 };
 
-register_module (g_module_rcvr);
+register_module (g_module_rcvr)
 register_source ()

@@ -209,5 +209,5 @@ static struct tnt_module graphite_mod = {
 	.reload_config = reload_graphite_addr,
 };
 
-register_module(graphite_mod);
-register_source();
+register_module(graphite_mod)
+register_source()

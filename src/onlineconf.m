@@ -506,6 +506,6 @@ static struct tnt_module onlineconf_mod = {
 	.check_config = check_config,
 	.reload_config = reload_config,
 };
-register_module(onlineconf_mod);
 
-register_source();
+register_module(onlineconf_mod)
+register_source()
