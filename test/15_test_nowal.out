@@ -98,3 +98,285 @@ Errors in octopus.log
 =====================
 
 
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+! Проверяем, что с отключённым журналом сервер может сохранять снапшоты !
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+# box.ping()
+:pong
+
+# box.create_shard(0)
+:success
+
+# box.insert([0, 0])
+1
+
+# box.insert([1, 1])
+1
+
+# box.insert([2, 2])
+1
+
+# box.insert([3, 3])
+1
+
+# box.insert([4, 4])
+1
+
+# box.insert([5, 5])
+1
+
+# box.insert([6, 6])
+1
+
+# box.insert([7, 7])
+1
+
+# box.insert([8, 8])
+1
+
+# box.insert([9, 9])
+1
+
+# box.insert([10, 10])
+1
+
+# box.insert([11, 11])
+1
+
+# box.select(0)
+[["\x00\x00\x00\x00", "\x00\x00\x00\x00"]]
+
+# box.select(1)
+[["\x01\x00\x00\x00", "\x01\x00\x00\x00"]]
+
+# box.select(2)
+[["\x02\x00\x00\x00", "\x02\x00\x00\x00"]]
+
+# box.select(3)
+[["\x03\x00\x00\x00", "\x03\x00\x00\x00"]]
+
+# box.select(4)
+[["\x04\x00\x00\x00", "\x04\x00\x00\x00"]]
+
+# box.select(5)
+[["\x05\x00\x00\x00", "\x05\x00\x00\x00"]]
+
+# box.select(6)
+[["\x06\x00\x00\x00", "\x06\x00\x00\x00"]]
+
+# box.select(7)
+[["\a\x00\x00\x00", "\a\x00\x00\x00"]]
+
+# box.select(8)
+[["\b\x00\x00\x00", "\b\x00\x00\x00"]]
+
+# box.select(9)
+[["\t\x00\x00\x00", "\t\x00\x00\x00"]]
+
+# box.select(10)
+[["\n\x00\x00\x00", "\n\x00\x00\x00"]]
+
+# box.select(11)
+[["\v\x00\x00\x00", "\v\x00\x00\x00"]]
+
+# box.ping()
+:pong
+
+# box.insert([12, 12])
+1
+
+# box.insert([13, 13])
+1
+
+# box.insert([14, 14])
+1
+
+# box.insert([15, 15])
+1
+
+# box.insert([16, 16])
+1
+
+# box.insert([17, 17])
+1
+
+# box.insert([18, 18])
+1
+
+# box.insert([19, 19])
+1
+
+# box.insert([20, 20])
+1
+
+# box.insert([21, 21])
+1
+
+# box.insert([22, 22])
+1
+
+# box.insert([23, 23])
+1
+
+# box.select(0)
+[["\x00\x00\x00\x00", "\x00\x00\x00\x00"]]
+
+# box.select(1)
+[["\x01\x00\x00\x00", "\x01\x00\x00\x00"]]
+
+# box.select(2)
+[["\x02\x00\x00\x00", "\x02\x00\x00\x00"]]
+
+# box.select(3)
+[["\x03\x00\x00\x00", "\x03\x00\x00\x00"]]
+
+# box.select(4)
+[["\x04\x00\x00\x00", "\x04\x00\x00\x00"]]
+
+# box.select(5)
+[["\x05\x00\x00\x00", "\x05\x00\x00\x00"]]
+
+# box.select(6)
+[["\x06\x00\x00\x00", "\x06\x00\x00\x00"]]
+
+# box.select(7)
+[["\a\x00\x00\x00", "\a\x00\x00\x00"]]
+
+# box.select(8)
+[["\b\x00\x00\x00", "\b\x00\x00\x00"]]
+
+# box.select(9)
+[["\t\x00\x00\x00", "\t\x00\x00\x00"]]
+
+# box.select(10)
+[["\n\x00\x00\x00", "\n\x00\x00\x00"]]
+
+# box.select(11)
+[["\v\x00\x00\x00", "\v\x00\x00\x00"]]
+
+# box.select(12)
+[["\f\x00\x00\x00", "\f\x00\x00\x00"]]
+
+# box.select(13)
+[["\r\x00\x00\x00", "\r\x00\x00\x00"]]
+
+# box.select(14)
+[["\x0E\x00\x00\x00", "\x0E\x00\x00\x00"]]
+
+# box.select(15)
+[["\x0F\x00\x00\x00", "\x0F\x00\x00\x00"]]
+
+# box.select(16)
+[["\x10\x00\x00\x00", "\x10\x00\x00\x00"]]
+
+# box.select(17)
+[["\x11\x00\x00\x00", "\x11\x00\x00\x00"]]
+
+# box.select(18)
+[["\x12\x00\x00\x00", "\x12\x00\x00\x00"]]
+
+# box.select(19)
+[["\x13\x00\x00\x00", "\x13\x00\x00\x00"]]
+
+# box.select(20)
+[["\x14\x00\x00\x00", "\x14\x00\x00\x00"]]
+
+# box.select(21)
+[["\x15\x00\x00\x00", "\x15\x00\x00\x00"]]
+
+# box.select(22)
+[["\x16\x00\x00\x00", "\x16\x00\x00\x00"]]
+
+# box.select(23)
+[["\x17\x00\x00\x00", "\x17\x00\x00\x00"]]
+
+# box.ping()
+:pong
+
+# box.select(0)
+[["\x00\x00\x00\x00", "\x00\x00\x00\x00"]]
+
+# box.select(1)
+[["\x01\x00\x00\x00", "\x01\x00\x00\x00"]]
+
+# box.select(2)
+[["\x02\x00\x00\x00", "\x02\x00\x00\x00"]]
+
+# box.select(3)
+[["\x03\x00\x00\x00", "\x03\x00\x00\x00"]]
+
+# box.select(4)
+[["\x04\x00\x00\x00", "\x04\x00\x00\x00"]]
+
+# box.select(5)
+[["\x05\x00\x00\x00", "\x05\x00\x00\x00"]]
+
+# box.select(6)
+[["\x06\x00\x00\x00", "\x06\x00\x00\x00"]]
+
+# box.select(7)
+[["\a\x00\x00\x00", "\a\x00\x00\x00"]]
+
+# box.select(8)
+[["\b\x00\x00\x00", "\b\x00\x00\x00"]]
+
+# box.select(9)
+[["\t\x00\x00\x00", "\t\x00\x00\x00"]]
+
+# box.select(10)
+[["\n\x00\x00\x00", "\n\x00\x00\x00"]]
+
+# box.select(11)
+[["\v\x00\x00\x00", "\v\x00\x00\x00"]]
+
+# box.select(12)
+[]
+
+# box.select(13)
+[]
+
+# box.select(14)
+[]
+
+# box.select(15)
+[]
+
+# box.select(16)
+[]
+
+# box.select(17)
+[]
+
+# box.select(18)
+[]
+
+# box.select(19)
+[]
+
+# box.select(20)
+[]
+
+# box.select(21)
+[]
+
+# box.select(22)
+[]
+
+# box.select(23)
+[]
+
+List of snaps
+=============
+00000000000000000001.snap
+00000000000000000017.snap
+
+List of xlogs
+=============
+
+List of pids
+============
+
+Errors in octopus.log
+=====================
+
+
