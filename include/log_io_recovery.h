@@ -104,7 +104,7 @@ void rcvr_info (struct tbuf* _out, const char* _what);
  * шард где-то в кластере или нет. Разработчики модулей, десять раз подумайте,
  * что вы делаете!
  */
-id<Shard> rcvr_shard_create (u16 _sid, u8 _type, const char *_module);
+id<Shard> rcvr_shard_create (u16 _sid, u8 _type, const char* _module);
 
 /**
  * @brief Журнал для сохранения записей
