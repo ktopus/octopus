@@ -76,12 +76,12 @@ Env.env_eval do
 	# порядок постановки операций в очередь сохранения записей на диск
 	#
 	t1 = Thread.new { log_if_raise { c1.insert [1, "foo"] } }
-	t2 = Thread.new { sleep 0.1; log_if_raise { c2.insert [1, "foobar"] } }
+	t2 = Thread.new { sleep 0.5; log_if_raise { c2.insert [1, "foobar"] } }
 
 	#
 	# Ждём, пока записи точно будут сохранены в журнале
 	#
-	sleep 0.5
+	sleep 1
 
 	#
 	# Поскольку запись в журнал остановлена, то операции вставки записей в
@@ -139,12 +139,12 @@ Env.env_eval do
 	# параллельные соединения
 	#
 	t1 = Thread.new { log_if_raise { c1.update_fields 3, [0, :set, 1] } }
-	t2 = Thread.new { sleep 0.1; log_if_raise { c2.insert [1, "foo"] } }
+	t2 = Thread.new { sleep 0.5; log_if_raise { c2.insert [1, "foo"] } }
 
 	#
 	# Ждём, пока записи точно будут сохранены в журнале
 	#
-	sleep 0.5
+	sleep 1
 
 	#
 	# Проверяем, что записи не изменились
