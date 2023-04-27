@@ -332,82 +332,42 @@ feeder_hot_standby (va_list _ap)
 		{
 			//
 			// Если в процессе загрузки данных с лидера, возникло прервание по
-			// таймауту, ощибке или запросу
+			// таймауту, ошибке или запросу
 			//
 			if (![reader load:sender timeout:((timeout < 0.0) ? 0.001 : timeout)])
 			{
 				//
-				// Явного прерывания загрузки возникнуть не должно, так же как
-				// и запроса на повторную загрузку через какое-то время (локальный
-				// загрузчик такое состояние никогда не выставляет)
+				// Если это не таймаут ожидания новых данных, то завершаем работу
+				// загрузчика сообщением об ошибке и выходим. После того как данная
+				// нить завершится, feeder будет ждать закрытия соединения со
+				// стороны клиента
 				//
-				assert (([reader state]&(XLOG_READER_STATE_ABORT|XLOG_READER_STATE_RETRY_LATER)) == 0);
-
+				// Если же ожидание завершилось таймаутом, то логика ровно такая
+				// же, как если бы были отправлены данные
 				//
-				// Вышел таймаут ожидания новых данных
-				//
-				if ([reader state] == XLOG_READER_STATE_TIMEOUT)
+				if ([reader state] != XLOG_READER_STATE_TIMEOUT)
 				{
-					//
-					// Первый раз при истечении таймаута отправляем wlog_cut|TAG_SYS
-					//
-					if (timeout < 0.0)
-					{
-						if (![sender recover_row:control_row (SHARD_ID_UNDEFINED, wlog_cut|TAG_SYS, 0, NULL, fiber->pool) source:[reader source]])
-							break;
-					}
-					//
-					// Иначе отправляем nop|TAG_SYS для поддержки канала связи
-					//
-					// FIXME: логика работы log_io_reader.m:reader_load такова,
-					//        что отправка nop|TAG_SYS сбрасывает загрузчик данных
-					//        с таймаута, но не прерывает ожидания данных. Таким
-					//        образом установленный на загрузчике таймаут никогда
-					//        не сработает, если работает фидер. То есть если в
-					//        фидере не будут появляться данные по шарду, то
-					//        ожидание на загрузчике никогда не завершаться.
-					//        Именно поэтому первый раз всегда отправляем
-					//        wlog_cut|TAG_SYS, чтобы загрузчик мог отреагировать
-					//        на отсутствие данных для загрузки
-					//
-					else
-					{
-						if (![sender recover_row:control_row (SHARD_ID_UNDEFINED, nop|TAG_SYS, 0, NULL, fiber->pool) source:[reader source]])
-							break;
-					}
-
-					//
-					// Все последующие таймауты равны половине периода рассылки
-					// HB-сообщения
-					//
-					timeout = cfg.nop_hb_delay/2;
-
-					//
-					// Чистим память нити и переходим к ожиданию новых данных
-					//
-					fiber_gc ();
-					continue;
+					static const char msg_err[] = "can't read local wlog, please call admin";
+					if (!send_reply ([sender fd], [sender mcode], [sender sync], ERR_CODE_UNKNOWN_ERROR, SHARD_ID_UNDEFINED, sizeof (msg_err), msg_err))
+						say_syserror ("can't send data to client");
+					say_error ("%s: %s", __func__, msg_err);
+					break;
 				}
-
-				//
-				// Во всех остальных случаях завершаем работу загрузчика сообщением
-				// об ошибке и выходим. После того как данная нить завершится, feeder
-				// будет ждать закрытия соединения со стороны клиента
-				//
-				static const char msg_err[] = "can't read local wlog, please call admin";
-				if (!send_reply ([sender fd], [sender mcode], [sender sync], ERR_CODE_UNKNOWN_ERROR, SHARD_ID_UNDEFINED, sizeof (msg_err), msg_err))
-					say_syserror ("can't send data to client");
-				say_error ("%s: %s", __func__, msg_err);
-				break;
 			}
 
 			//
-			// Загрузчик сообщил, что у него больше нет данных для отправки. Отправляем
-			// wlog_cut|TAG_SYS клиенту. При этом из непрерывной последовательности
-			// wlog_cut|TAG_SYS реально отправится только первый. nop|TAG_SYS данную
-			// последовательность не прерывает (то если был отправлен wlog_cut|TAG_SYS
-			// и после этого был отправлен nop|TAG_SYS, то повторно wlog_cut|TAG_SYS
-			// не отправляется)
+			// Все последующие таймауты равны половине периода рассылки
+			// HB-сообщения
+			//
+			timeout = cfg.nop_hb_delay/2;
+
+			//
+			// Загрузчик тем или иным образом сообщил, что у него больше нет данных
+			// для отправки. Отправляем wlog_cut|TAG_SYS клиенту. При этом из
+			// непрерывной последовательности wlog_cut|TAG_SYS реально отправится
+			// только первый. nop|TAG_SYS данную последовательность не прерывает (то
+			// если был отправлен wlog_cut|TAG_SYS и после этого был отправлен
+			// nop|TAG_SYS, то повторно wlog_cut|TAG_SYS не отправляется)
 			//
 			if (![sender recover_row:control_row (SHARD_ID_UNDEFINED, wlog_cut|TAG_SYS, 0, NULL, fiber->pool) source:[reader source]])
 				break;
@@ -423,12 +383,6 @@ feeder_hot_standby (va_list _ap)
 				if (![sender recover_row:control_row (SHARD_ID_UNDEFINED, nop|TAG_SYS, 0, NULL, fiber->pool) source:[reader source]])
 					break;
 			}
-
-			//
-			// Все последующие таймауты равны половине периода рассылки
-			// HB-сообщения
-			//
-			timeout = cfg.nop_hb_delay/2;
 
 			//
 			// Каждый цикл загрузки данных полностью подчищаем память нити от
