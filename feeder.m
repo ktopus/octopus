@@ -318,10 +318,11 @@ feeder_hot_standby (va_list _ap)
 		Sender* sender = [[Sender alloc] init_with_fd:fd req:req];
 
 		//
-		// Вычисляем таймаут ожидания новых данных. Если в течении этого таймаута
-		// нет данных, то отправляем nop|TAG_SYS для поддержания канала связи
+		// Первый раз таймаут ожидания данных равен минимальному времени,
+		// чтобы как можно быстрее оповестить клиента об отсутствии данных
+		// в журнале
 		//
-		ev_tstamp timeout = cfg.nop_hb_delay/2;
+		ev_tstamp timeout = -1.0;
 
 		//
 		// Уходим в бесконечный цикл, пока не будет закрыто соединение с клиентом
@@ -333,7 +334,7 @@ feeder_hot_standby (va_list _ap)
 			// Если в процессе загрузки данных с лидера, возникло прервание по
 			// таймауту, ощибке или запросу
 			//
-			if (![reader load:sender timeout:timeout])
+			if (![reader load:sender timeout:((timeout < 0.0) ? 0.001 : timeout)])
 			{
 				//
 				// Явного прерывания загрузки возникнуть не должно, так же как
@@ -343,13 +344,34 @@ feeder_hot_standby (va_list _ap)
 				assert (([reader state]&(XLOG_READER_STATE_ABORT|XLOG_READER_STATE_RETRY_LATER)) == 0);
 
 				//
-				// Вышел таймаут ожидания новых данных, отправляем nop|TAG_SYS
+				// Вышел таймаут ожидания новых данных
 				//
 				if ([reader state] == XLOG_READER_STATE_TIMEOUT)
 				{
+					//
+					// Первый раз при истечении таймаута отправляем wlog_cut|TAG_SYS
+					//
+					if (timeout < 0.0)
+					{
+						if (![sender recover_row:control_row (SHARD_ID_UNDEFINED, wlog_cut|TAG_SYS, 0, NULL, fiber->pool) source:[reader source]])
+							break;
+					}
+
+					//
+					// Всегда отправляем nop|TAG_SYS для поддержки канала связи
+					//
 					if (![sender recover_row:control_row (SHARD_ID_UNDEFINED, nop|TAG_SYS, 0, NULL, fiber->pool) source:[reader source]])
 						break;
 
+					//
+					// Все последующие таймауты равны половине периода рассылки
+					// HB-сообщения
+					//
+					timeout = cfg.nop_hb_delay/2;
+
+					//
+					// Чистим память нити и переходим к ожиданию новых данных
+					//
 					fiber_gc ();
 					continue;
 				}
@@ -388,6 +410,12 @@ feeder_hot_standby (va_list _ap)
 				if (![sender recover_row:control_row (SHARD_ID_UNDEFINED, nop|TAG_SYS, 0, NULL, fiber->pool) source:[reader source]])
 					break;
 			}
+
+			//
+			// Все последующие таймауты равны половине периода рассылки
+			// HB-сообщения
+			//
+			timeout = cfg.nop_hb_delay/2;
 
 			//
 			// Каждый цикл загрузки данных полностью подчищаем память нити от
