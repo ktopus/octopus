@@ -3028,7 +3028,7 @@ raft_append (Raft* _self, u8 _peer, u8 _flags, u64 _scn, u64 _prev_term, u64 _ss
 		if (after_le->ssn <= _self->m_commited->ssn)
 		{
 			say_error ("%s: shard:%"PRIu16" commited local log entry has not equal "
-					   "term:%"PRIu64"than remote prev_term:%"PRIu64" of log entry "
+					   "term:%"PRIu64" than remote prev_term:%"PRIu64" of log entry "
 					   "with ssn:%"PRIu64", switch into invalid wlog state", __func__,
 					   _self->m_id, after_le->term, _prev_term, _ssn);
 
