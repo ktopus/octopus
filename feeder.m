@@ -356,12 +356,25 @@ feeder_hot_standby (va_list _ap)
 						if (![sender recover_row:control_row (SHARD_ID_UNDEFINED, wlog_cut|TAG_SYS, 0, NULL, fiber->pool) source:[reader source]])
 							break;
 					}
-
 					//
-					// Всегда отправляем nop|TAG_SYS для поддержки канала связи
+					// Иначе отправляем nop|TAG_SYS для поддержки канала связи
 					//
-					if (![sender recover_row:control_row (SHARD_ID_UNDEFINED, nop|TAG_SYS, 0, NULL, fiber->pool) source:[reader source]])
-						break;
+					// FIXME: логика работы log_io_reader.m:reader_load такова,
+					//        что отправка nop|TAG_SYS сбрасывает загрузчик данных
+					//        с таймаута, но не прерывает ожидания данных. Таким
+					//        образом установленный на загрузчике таймаут никогда
+					//        не сработает, если работает фидер. То есть если в
+					//        фидере не будут появляться данные по шарду, то
+					//        ожидание на загрузчике никогда не завершаться.
+					//        Именно поэтому первый раз всегда отправляем
+					//        wlog_cut|TAG_SYS, чтобы загрузчик мог отреагировать
+					//        на отсутствие данных для загрузки
+					//
+					else
+					{
+						if (![sender recover_row:control_row (SHARD_ID_UNDEFINED, nop|TAG_SYS, 0, NULL, fiber->pool) source:[reader source]])
+							break;
+					}
 
 					//
 					// Все последующие таймауты равны половине периода рассылки
