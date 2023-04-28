@@ -80,7 +80,7 @@ enum tlv_tag
 //
 
 /**
- * @brief FIXME: ???
+ * @brief Коды операций
  */
 #define MESSAGES(_)             \
 	_(NOP, 1)                   \
