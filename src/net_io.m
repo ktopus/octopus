@@ -991,97 +991,112 @@ sinany(struct sockaddr_in *sin, int port)
 }
 
 int
-server_socket(int _type, struct sockaddr *_saddr, int _nonblock, void (*_on_bind)(int), void (*_sleep)(ev_tstamp))
+server_socket (int _type, struct sockaddr *_saddr, int _nonblock, void (*_on_bind)(int), int (*_sleep)(ev_tstamp))
 {
-	bool warning_said = false;
-	int one = 1;
-	struct linger ling = { 0, 0 };
 	_nonblock = !!_nonblock;
 
 	int fd;
-	if ((fd = socket(_saddr->sa_family, _type, 0)) == -1) {
-		say_syserror("socket");
+	if ((fd = socket (_saddr->sa_family, _type, 0)) < 0)
+	{
+		say_syserror ("socket");
 		return -1;
 	}
 
-	if (setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one)) == -1 ||
-	    setsockopt(fd, SOL_SOCKET, SO_KEEPALIVE, &one, sizeof(one)) == -1 ||
-	    setsockopt(fd, SOL_SOCKET, SO_LINGER, &ling, sizeof(ling)) == -1)
+	int one = 1;
+	struct linger ling = { 0, 0 };
+	if ((setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof (one)) < 0) ||
+		(setsockopt(fd, SOL_SOCKET, SO_KEEPALIVE, &one, sizeof (one)) < 0) ||
+		(setsockopt(fd, SOL_SOCKET, SO_LINGER, &ling, sizeof (ling))  < 0))
 	{
-		say_syserror("setsockopt");
+		say_syserror ("setsockopt");
 		goto error;
 	}
 
-	if (_type == SOCK_STREAM && _saddr->sa_family == AF_INET)
-		if (setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one)) == -1) {
-			say_syserror("setsockopt");
+	if ((_type == SOCK_STREAM) && (_saddr->sa_family == AF_INET))
+	{
+		if (setsockopt (fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof (one)) == -1)
+		{
+			say_syserror ("setsockopt");
 			goto error;
 		}
+	}
 
-	if (ioctl(fd, FIONBIO, &_nonblock) < 0) {
-		say_syserror("ioctl");
+	if (ioctl (fd, FIONBIO, &_nonblock) < 0)
+	{
+		say_syserror ("ioctl");
 		goto error;
 	}
 
 #if OCT_CHILDREN
 	int keepalive_count = 0;
 #endif
-	const char *saddr_str = saddrtoa(_saddr);
-	int saddr_size = _saddr->sa_family == AF_INET ?
-			 sizeof(struct sockaddr_in) :
-			 sizeof(struct sockaddr_un);
-retry_bind:
-	if (bind(fd, _saddr, saddr_size) == -1) {
-		if (_on_bind != NULL)
-			_on_bind(-1);
 
-		if (errno == EADDRINUSE && _sleep != NULL) {
-			if (!warning_said) {
-				say_syserror("bind(%s)", saddr_str);
-				say_info("will retry binding after 0.1 seconds.");
-				warning_said = true;
-			}
+	const char* saddr_str = saddrtoa (_saddr);
+	int saddr_size = (_saddr->sa_family == AF_INET) ? sizeof (struct sockaddr_in) : sizeof(struct sockaddr_un);
 
-			//
-			// Ждём с помощью переданной функции
-			//
-			_sleep (0.1);
+	if (_on_bind)
+		_on_bind (-1);
 
-#if OCT_CHILDREN
-			/* it is possible to main process die while we looping here
-			   so, ping it at least one time a second and die with him*/
-			if (master_pid != getpid() && keepalive_count++ > 10) {
-				keepalive_count = 0;
-				keepalive();
-			}
-#endif
-			goto retry_bind;
-		}
-		say_syserror("bind(%s)", saddr_str);
-		return -1;
-	}
-
-	if (_on_bind != NULL)
-		_on_bind(fd);
-
-	if (_type == SOCK_STREAM)
-		if (listen(fd, cfg.backlog) == -1) {
-			say_syserror("listen");
+	while (bind (fd, _saddr, saddr_size) < 0)
+	{
+		if ((errno != EADDRINUSE) || !_sleep)
+		{
+			say_syserror ("bind(%s)", saddr_str);
 			goto error;
 		}
 
+		say_syserror ("bind(%s)", saddr_str);
+		say_info ("will retry binding after 1 seconds.");
+
+		//
+		// Ждём с помощью переданной функции
+		//
+		if (_sleep (1) < 0)
+		{
+			say_warn ("%s: abort sleep on bind", __func__);
+			goto error;
+		}
+
+#if OCT_CHILDREN
+		//
+		// it is possible to main process die while we looping here
+		// so, ping it at least one time a second and die with him
+		//
+		if ((master_pid != getpid ()) && (keepalive_count++ > 10))
+		{
+			keepalive_count = 0;
+			keepalive ();
+		}
+#endif
+	}
+
+	if (_on_bind)
+		_on_bind (fd);
+
+	if (_type == SOCK_STREAM)
+	{
+		if (listen (fd, cfg.backlog) < 0)
+		{
+			say_syserror ("listen");
+			goto error;
+		}
+	}
+
 	if (_saddr->sa_family == AF_UNIX)
-		say_info("bound to UNIX/%s", saddr_str);
+		say_info ("bound to UNIX/%s", saddr_str);
 	else
-		say_info("bound to %s/%s", _type == SOCK_STREAM ? "TCP" : "UDP", saddr_str);
+		say_info ("bound to %s/%s", (_type == SOCK_STREAM) ? "TCP" : "UDP", saddr_str);
 
 	return fd;
+
 error:
-	if (fd) {
+	if (fd >= 0)
+	{
+		close (fd);
 		if (_saddr->sa_family == AF_UNIX)
-			unlink(((struct sockaddr_un *)_saddr)->sun_path);
-		close(fd);
+			unlink (((struct sockaddr_un*)_saddr)->sun_path);
 	}
+
 	return -1;
 }
 
@@ -1129,7 +1144,7 @@ tcp_server (va_list _ap)
 	if (atosaddr (state.addr, (struct sockaddr *)&state.saddr) < 0)
 		return;
 
-	if ((fd = server_socket (SOCK_STREAM, (struct sockaddr *)&state.saddr, 1, state.on_bind, (void*)fiber_sleep)) < 0)
+	if ((fd = server_socket (SOCK_STREAM, (struct sockaddr*)&state.saddr, 1, state.on_bind, fiber_sleep)) < 0)
 		return;
 
 	ev_io_init (&state.io, (void *)fiber, fd, EV_READ);
