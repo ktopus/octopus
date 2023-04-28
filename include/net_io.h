@@ -204,12 +204,35 @@ struct tac_state {
 };
 SLIST_HEAD(tac_list, tac_state);
 
-enum tac_result tcp_async_connect(struct tac_state *s, ev_watcher *w /* result of yield() */,
-				  struct sockaddr_in      *src,
-				  ev_tstamp               timeout);
-void abort_tcp_async_connect(struct tac_state *s);
-int tcp_connect(struct sockaddr_in *dst, struct sockaddr_in *src, ev_tstamp timeout);
-void rendevouz(va_list ap);
+/**
+ * @brief Асинхронная установка tcp соединени
+ *
+ * @param _s параметры соединения
+ * @param _w результат, возвращённый yield при ожидании установки соединения
+ * @param _src исходящий адрес
+ * @param _timeout ожидания установки соединения
+ */
+enum tac_result tcp_async_connect (struct tac_state* _s, ev_watcher* _w,
+									struct sockaddr_in* _src, ev_tstamp _timeout);
+
+/**
+ * @brief Прервать асинхронную установку соединения
+ */
+void abort_tcp_async_connect (struct tac_state* _s);
+
+/**
+ * @brief Выполнить tcp соединение с блокировкой нити и заданным таймаутом
+ */
+int tcp_connect (struct sockaddr_in* _daddr, struct sockaddr_in* _saddr, ev_tstamp _timeout);
+
+/**
+ * @brief Нить обслуживания списка соединений
+ *
+ * В качестве параметров передаются:
+ *     1) собственный адрес в виде указателя на struct sockaddr_in;
+ *     2) список соединений в виде указателя на struct tac_list.
+ */
+void rendevouz (va_list ap);
 
 struct tcp_server_state {
 	const char *addr;

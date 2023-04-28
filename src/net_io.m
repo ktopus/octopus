@@ -766,96 +766,137 @@ linger_close
 @end
 
 enum tac_result
-tcp_async_connect(struct tac_state *s, ev_watcher *w /* result of yield() */,
-		  struct sockaddr_in      *src,
-		  ev_tstamp               timeout)
+tcp_async_connect (struct tac_state* _s, ev_watcher* _w,
+					struct sockaddr_in* _src, ev_tstamp _timeout)
 {
-	int fd = s->ev.fd;
-	if (fd < 0) {
-		/* init */
-		int	optval = 1;
+	int	optval = 1;
 
-		fd = socket(AF_INET, SOCK_STREAM, 0);
-		if (fd < 0) {
-			say_syserror("socket");
-			goto error;
-		}
-		assert(fd > 0);
-
-		if (ioctl(fd, FIONBIO, &optval) < 0) {
-			say_syserror("ioctl");
+	int fd = _s->ev.fd;
+	if (fd < 0)
+	{
+		fd = socket (AF_INET, SOCK_STREAM, 0);
+		if (fd < 0)
+		{
+			say_syserror ("socket");
 			goto error;
 		}
 
-		if (setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &optval, sizeof(optval)) == -1 ||
-		    setsockopt(fd, SOL_SOCKET, SO_KEEPALIVE, &optval, sizeof(optval)) == -1) {
-			say_syserror("setsockopt");
+		if (ioctl (fd, FIONBIO, &optval) < 0)
+		{
+			say_syserror ("ioctl");
 			goto error;
 		}
 
-		if (src) {
-			if (bind(fd, (struct sockaddr *)src, sizeof(*src)) < 0) {
-				say_syserror("bind(%s)", sintoa(src));
+		if ((setsockopt (fd, SOL_SOCKET, SO_REUSEADDR, &optval, sizeof (optval)) < 0) ||
+			(setsockopt (fd, SOL_SOCKET, SO_KEEPALIVE, &optval, sizeof (optval)) < 0))
+		{
+			say_syserror ("setsockopt");
+			goto error;
+		}
+
+		if (_src)
+		{
+			if (bind (fd, (struct sockaddr *)_src, sizeof(*_src)) < 0)
+			{
+				say_syserror ("bind(%s)", sintoa (_src));
 				goto error;
 			}
 		}
 
-		if (connect(fd, (struct sockaddr *)&s->daddr, sizeof(s->daddr)) < 0) {
-			if (errno != EINPROGRESS) {
-				say_syserror("connect");
+		if (connect (fd, (struct sockaddr *)&_s->daddr, sizeof(_s->daddr)) < 0)
+		{
+			if (errno != EINPROGRESS)
+			{
+				say_syserror ("connect");
 				goto error;
 			}
 		}
 
-		s->error_tstamp = 0;
-		ev_io_init(&s->ev, (void *)fiber, fd, EV_WRITE);
-		ev_timer_init(&s->timer, (void *)fiber, timeout, 0.);
-		s->ev.coro = s->timer.coro = 1;
-		if (timeout > 0)
-			ev_timer_start(&s->timer);
-		ev_io_start(&s->ev);
+		_s->error_tstamp = 0;
+		ev_io_init (&_s->ev, (void *)fiber, fd, EV_WRITE);
+		ev_timer_init (&_s->timer, (void *)fiber, _timeout, 0.);
+		_s->ev.coro = _s->timer.coro = 1;
+		if (_timeout > 0)
+			ev_timer_start (&_s->timer);
+		ev_io_start (&_s->ev);
 
 		return tac_wait;
 	}
 
-	if (w != (ev_watcher *)&s->ev && w != (ev_watcher *)&s->timer)
+	if ((_w != (ev_watcher*)&_s->ev) && (_w != (ev_watcher*)&_s->timer))
 		return tac_alien_event;
 
-	ev_timer_stop(&s->timer);
-	ev_io_stop(&s->ev);
-	s->ev.fd = -1;
+	ev_timer_stop (&_s->timer);
+	ev_io_stop (&_s->ev);
+	_s->ev.fd = -1;
 
-	if (w == (ev_watcher *)&s->timer) {
+	if (_w == (ev_watcher*)&_s->timer)
+	{
 		errno = ETIMEDOUT;
+		say_syserror ("timeout");
 		goto error;
 	}
 
-	int		optval = 1;
-	socklen_t 	optlen = sizeof(optval);
-	if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &optval, &optlen) < 0)
+	socklen_t optlen = sizeof (optval);
+	if (getsockopt (fd, SOL_SOCKET, SO_ERROR, &optval, &optlen) < 0)
+	{
+		say_syserror ("getsockopt");
 		goto error;
+	}
 
-	if (optval != 0) {
+	if (optval != 0)
+	{
 		errno = optval;
 		goto error;
 	}
 
 	return fd;
+
 error:
-	s->error_tstamp = ev_now();
-	if (fd > 0)
-		close(fd);
+	_s->error_tstamp = ev_now ();
+	if (fd >= 0)
+		close (fd);
+
 	return tac_error;
 }
 
 void
-abort_tcp_async_connect(struct tac_state *s)
+abort_tcp_async_connect (struct tac_state* _s)
 {
-	ev_timer_stop(&s->timer);
-	ev_io_stop(&s->ev);
-	if (s->ev.fd >= 0) {
-		close(s->ev.fd);
-		s->ev.fd = -1;
+	ev_timer_stop (&_s->timer);
+	ev_io_stop (&_s->ev);
+
+	if (_s->ev.fd >= 0)
+	{
+		close (_s->ev.fd);
+		_s->ev.fd = -1;
+	}
+}
+
+int
+tcp_connect (struct sockaddr_in* _daddr, struct sockaddr_in* _saddr, ev_tstamp _timeout)
+{
+	struct tac_state s = { .daddr = *_daddr, .ev = {.fd = -1} };
+
+	ev_watcher *w = NULL;
+	for(;;)
+	{
+		int r = tcp_async_connect (&s, w, _saddr, _timeout);
+		switch (r)
+		{
+			case tac_wait:
+				w = yield ();
+				break;
+
+			case tac_error:
+				return -1;
+
+			case tac_alien_event:
+				abort ();
+
+			default:
+				return r;
+		}
 	}
 }
 
@@ -878,10 +919,10 @@ rendevouz (va_list ap)
 	for (;;)
 	{
 		//
-		// Явное прерывание этой нити не предусмотрено, она запускается при создании
-		// первого соединения и работает всегда. NULL используется для того, чтобы
-		// явно пнуть данную нить при создании нового соединения, чтобы она начала
-		// его обработку как можно быстрее
+		// Явное прерывание этой нити не предусмотрено, она запускается при
+		// создании первого соединения и работает всегда. NULL используется
+		// для того, чтобы явно пнуть данную нить при создании нового соединения,
+		// чтобы она начала его обработку как можно быстрее
 		//
 		ev_watcher* w = yield ();
 
@@ -906,20 +947,20 @@ rendevouz (va_list ap)
 			switch (r)
 			{
 				//
-				// Если соединение пока не установлено или полученное от yield событие
-				// вообще не относится к данному соединению, то продолжаем проход по
-				// списку
+				// Если соединение пока не установлено или полученное от yield
+				// событие вообще не относится к данному соединению, то продолжаем
+				// проход по списку
 				//
 				case tac_wait:
 				case tac_alien_event:
 					continue;
 
 				//
-				// Ошибка соединения, выводим сообщение только один раз иначе можем
-				// получить длинную простыню дубликатов сообщений в лог
+				// Ошибка соединения. Выводим сообщение только один раз иначе
+				// можем получить длинную простыню дубликатов сообщений в лог
 				//
-				// FIXME: может переделать на счётчик и выводит сообщение каждые N
-				//        итераций
+				// FIXME: может переделать на счётчик и выводит сообщение каждые
+				//        N итераций?
 				//
 				case tac_error:
 					if (!ts->error_printed)
@@ -930,12 +971,20 @@ rendevouz (va_list ap)
 				//
 				// Соединение установлено, запускаем его в работу
 				//
-				// FIXME: Для особого случая, когда клиент и сервер должны быть запущены на
-				//        одной и той же машине, но при этом сервер не запущен то при случайном
-				//        выборе исходящего порта клиента он может попасть на порт сервера и
-				//        Linux (Ubuntu/22.04) соединит его сам с собой и сообщения по этому
-				//        соединению будут восприниматься как ответы. Отслеживать данную
-				//        проблему слишком сложно для такого специального случая
+				// FIXME: Для особого случая, когда клиент и сервер должны быть
+				//        запущены на одной и той же машине, но при этом сервер
+				//        не запущен то при случайном выборе исходящего порта
+				//        клиента он может попасть на порт сервера и Linux
+				//        (Ubuntu/22.04) соединит его сам с собой и сообщения
+				//        по этому соединению будут восприниматься как ответы.
+				//        Отслеживать данную проблему слишком сложно для такого
+				//        специального случая
+				//
+				//        Чтобы гарантировать отсутствие данной проблемы нужно
+				//        выбирать порты для сервера из диапазона вне диапазона
+				//        портов для клиентских соединений:
+				//            $ sysctl net.ipv4.ip_local_port_range
+				//            net.ipv4.ip_local_port_range = 32768 60999
 				//
 				default:
 					assert (ts->io->fd < 0);
@@ -957,37 +1006,6 @@ rendevouz (va_list ap)
 	// изменится, чтобы не забыть
 	//
 	ev_timer_stop (&timer);
-}
-
-int
-tcp_connect(struct sockaddr_in *daddr, struct sockaddr_in *saddr, ev_tstamp timeout) {
-	struct tac_state s = { .daddr = *daddr, .ev = {.fd = -1} };
-	ev_watcher *w = NULL;
-
-	for(;;) {
-		int r = tcp_async_connect(&s, w, saddr, timeout);
-		switch (r) {
-		case tac_wait:
-			w = yield();
-			break;
-		case tac_error:
-			return -1;
-		case tac_alien_event:
-			abort();
-		default:
-			return r;
-		}
-	}
-}
-
-struct sockaddr_in *
-sinany(struct sockaddr_in *sin, int port)
-{
-	memset(sin, 0, sizeof(struct sockaddr_in));
-	sin->sin_family = AF_INET;
-	sin->sin_port = htons(port);
-	sin->sin_addr.s_addr = INADDR_ANY;
-	return sin;
 }
 
 int
@@ -1037,6 +1055,10 @@ server_socket (int _type, struct sockaddr *_saddr, int _nonblock, void (*_on_bin
 	if (_on_bind)
 		_on_bind (-1);
 
+	//
+	// Начинаем привязку сокета к адресу
+	//
+	u32 bind_count = 0;
 	while (bind (fd, _saddr, saddr_size) < 0)
 	{
 		if ((errno != EADDRINUSE) || !_sleep)
@@ -1045,13 +1067,21 @@ server_socket (int _type, struct sockaddr *_saddr, int _nonblock, void (*_on_bin
 			goto error;
 		}
 
-		say_syserror ("bind(%s)", saddr_str);
-		say_info ("will retry binding after 1 seconds.");
+		//
+		// Раз в 10 секунд выводим сообщение о попытках биндинга
+		//
+		if (((bind_count++)%100) == 0)
+		{
+			say_syserror ("bind(%s)", saddr_str);
+			say_info ("will retry binding after 1 seconds.");
+		}
 
 		//
-		// Ждём с помощью переданной функции
+		// Ждём с помощью переданной функции в течении десятой секунды. Здесь
+		// нельзя ставить большое время ожидания, чтобы порт мог быть захвачен
+		// как можно быстрее
 		//
-		if (_sleep (1) < 0)
+		if (_sleep (0.1) < 0)
 		{
 			say_warn ("%s: abort sleep on bind", __func__);
 			goto error;
