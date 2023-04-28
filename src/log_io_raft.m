@@ -1992,7 +1992,7 @@ raft_log_entry_alloc (Raft* _self, int _state, u64 _scn, u64 _prev_term, u64 _ss
 	//
 	// FIXME: отладочный вывод. Для удаления
 	//
-	say_debug ("%s: shard: %"PRIu16" create log entry with scn:%"PRIu64
+	say_debug ("%s: shard:%"PRIu16" create log entry with scn:%"PRIu64
 			   ", prev term:%"PRIu64", ssn:%"PRIu64", term:%"PRIu64", tag:%s",
 				__func__, _self->m_id, le->scn, le->prev_term, le->ssn, le->term,
 			   xlog_tag_to_a (le->tag, NULL));
