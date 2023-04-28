@@ -3470,7 +3470,7 @@ raft_log_entry_store (Raft* _self, struct log_entry* _le, u64* _max_term)
 			//
 			if (_self->m_term < max_term)
 			{
-				say_warn ("%s: shard:%"PRIu16" got a new term:%"PRIu64" (term:%"PRIu64"), "
+				say_warn ("%s: shard:%"PRIu16" got a new term:%"PRIu64" (current term:%"PRIu64"), "
 						  "record is not stored", __func__, _self->m_id, max_term, _self->m_term);
 
 				//
