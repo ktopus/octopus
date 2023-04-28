@@ -3345,7 +3345,7 @@ raft_wait_for_quorum (Raft* _self, struct iproto_mbox* _mbox, int _votes,
  * @note Данная функция вызывается только на лидере или кандидате.
  */
 static bool
-raft_log_entry_store (Raft* _self, struct log_entry* _le, u64* _max_term)
+raft_log_entry_store (Raft* _self, struct log_entry* _le, u64* _new_term)
 {
 	assert (_self);
 	assert (_self->m_commited && !TAILQ_EMPTY (&_self->m_log));
@@ -3476,8 +3476,8 @@ raft_log_entry_store (Raft* _self, struct log_entry* _le, u64* _max_term)
 				//
 				// Возвращаем новый выборный срок
 				//
-				if (_max_term)
-					*_max_term = max_term;
+				if (_new_term)
+					*_new_term = max_term;
 				votes = 0;
 			}
 		}
@@ -3501,7 +3501,7 @@ raft_log_entry_store (Raft* _self, struct log_entry* _le, u64* _max_term)
  *       для подтверждения новой конфигурации).
  */
 static bool
-raft_log_entry_approve (Raft* _self, struct log_entry* _le, u64* _max_term)
+raft_log_entry_approve (Raft* _self, struct log_entry* _le, u64* _new_term)
 {
 	assert (_self);
 	assert (_self->m_commited && !TAILQ_EMPTY (&_self->m_log));
@@ -3512,7 +3512,7 @@ raft_log_entry_approve (Raft* _self, struct log_entry* _le, u64* _max_term)
 	// Если запись удалось сохранить на заданном минимально необходимом числе
 	// инстансов шарда
 	//
-	if (raft_log_entry_store (_self, _le, _max_term))
+	if (raft_log_entry_store (_self, _le, _new_term))
 	{
 		//
 		// Если запись является самоподтверждаемой, то ничего больше писать не
@@ -3652,7 +3652,7 @@ raft_log_entry_approve (Raft* _self, struct log_entry* _le, u64* _max_term)
  * конфигурацию прежде чем стать лидером.
  */
 static u64
-raft_submit (Raft* _self, int _state, u16 _tag, u32 _len, const void* _data, u64* _max_term)
+raft_submit (Raft* _self, int _state, u16 _tag, u32 _len, const void* _data, u64* _new_term)
 {
 	assert (_self);
 	assert (_self->m_commited && _self->m_executor && !TAILQ_EMPTY (&_self->m_log));
@@ -3718,7 +3718,7 @@ raft_submit (Raft* _self, int _state, u16 _tag, u32 _len, const void* _data, u64
 	//
 	// Отправляем запись на сохранение и подтверждение
 	//
-	return raft_log_entry_approve (_self, le, _max_term) ? le->ssn : 0;
+	return raft_log_entry_approve (_self, le, _new_term) ? le->ssn : 0;
 }
 
 /**
@@ -3729,7 +3729,7 @@ raft_submit (Raft* _self, int _state, u16 _tag, u32 _len, const void* _data, u64
  * может быть удалён в процессе её выполнения.
  */
 static u64
-raft_submit_sop (Raft* _self, struct shard_op* _sop, u64* _max_term)
+raft_submit_sop (Raft* _self, struct shard_op* _sop, u64* _new_term)
 {
 	assert (_sop && (_sop->peers_crc == 0));
 	assert (_self->m_commited && _self->m_executor && !TAILQ_EMPTY (&_self->m_log));
@@ -3810,7 +3810,7 @@ raft_submit_sop (Raft* _self, struct shard_op* _sop, u64* _max_term)
 	// простоты оно наиболее оптимально. А с учётом того, что удаление шарда
 	// вещь вообще достаточно редкая, то не стоит и огород городить
 	//
-	return raft_submit (_self, LOG_ENTRY_FLAG_AUTO_APPLY, shard_alter|TAG_WLOG, sop_size (_sop), _sop, _max_term);
+	return raft_submit (_self, LOG_ENTRY_FLAG_AUTO_APPLY, shard_alter|TAG_WLOG, sop_size (_sop), _sop, _new_term);
 }
 
 /**
@@ -6148,8 +6148,8 @@ submit:(u16)_tag len:(u32)_len data:(const void*)_data
 		// положительном ответе о подтверждении сохранения записи на минимально
 		// необходимом числе инстансов шарда
 		//
-		u64 max_term = 0;
-		u64 ssn = raft_submit (self, 0, _tag, _len, _data, &max_term);
+		u64 new_term = 0;
+		u64 ssn = raft_submit (self, 0, _tag, _len, _data, &new_term);
 
 		//
 		// Если запись засабмитить не удалось, то переходим в режим фолловера
@@ -6160,7 +6160,7 @@ submit:(u16)_tag len:(u32)_len data:(const void*)_data
 			say_warn ("%s: shard:%"PRIu16" can't submit record, fallback into "
 					  "follower role", __func__, m_id);
 
-			raft_as_follower (self, (max_term > m_term) ? max_term : m_term, RAFT_AS_FOLLOWER_RESTART_ALL);
+			raft_as_follower (self, (new_term > m_term) ? new_term : m_term, RAFT_AS_FOLLOWER_RESTART_ALL);
 			return 0;
 		}
 
@@ -6206,14 +6206,14 @@ submit_sop:(struct shard_op*)_sop
 	//
 	[self retain];
 
-	u64 max_term = 0;
-	u64 ssn = raft_submit_sop (self, _sop, &max_term);
+	u64 new_term = 0;
+	u64 ssn = raft_submit_sop (self, _sop, &new_term);
 	if (ssn == 0)
 	{
 		say_warn ("%s: shard:%"PRIu16" can't submit new sop, fallback into "
 				  "follower role", __func__, m_id);
 
-		raft_as_follower (self, (max_term > m_term) ? max_term : m_term, RAFT_AS_FOLLOWER_RESTART_ALL);
+		raft_as_follower (self, (new_term > m_term) ? new_term : m_term, RAFT_AS_FOLLOWER_RESTART_ALL);
 	}
 
 	[self release];
