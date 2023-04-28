@@ -1130,9 +1130,8 @@ error:
 	return -1;
 }
 
-
 void
-tcp_server_stop (struct tcp_server_state *_state)
+tcp_server_stop (struct tcp_server_state* _state)
 {
 	if (_state->io.fd == -1)
 		return;
