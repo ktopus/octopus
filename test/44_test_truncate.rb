@@ -6,7 +6,7 @@ require 'socket'
 $: << File.dirname($0) + '/lib'
 require 'run_env'
 
-I01_ADMIN_PORT = 33015
+I01_ADMIN_PORT = 23015
 
 ##
 # Окружение с заблокированной возможностью запускать lua-функции через

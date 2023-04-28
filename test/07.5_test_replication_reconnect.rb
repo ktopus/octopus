@@ -6,9 +6,9 @@ require 'yaml'
 $: << File.dirname($0) + '/lib'
 require 'run_env'
 
-I01_ADMIN_PORT = 33015
-I02_ADMIN_PORT = 33025
-I03_ADMIN_PORT = 33035
+I01_ADMIN_PORT = 23015
+I02_ADMIN_PORT = 23025
+I03_ADMIN_PORT = 23035
 
 ##
 # Инстанс, к которому могут выполняться запросы на изменение данных и
@@ -61,7 +61,7 @@ class SlaveEnv < RunEnv
 	#
 	def config
 		super(true, "p01") + <<~EOD
-			wal_feeder_addr = "127.0.0.1:33016"
+			wal_feeder_addr = "127.0.0.1:23016"
 		EOD
 	end
 end

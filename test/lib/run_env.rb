@@ -258,10 +258,10 @@ class RunEnv < TinyRakeEmbed
 		#
 		# Параметры запуска сервера по умолчанию
 		#
-		@primary_port         ||= 33013
-		@secondary_port       ||= 33014
-		@admin_port           ||= 33015
-		@wal_feeder_bind_port ||= 33016
+		@primary_port         ||= 23013
+		@secondary_port       ||= 23014
+		@admin_port           ||= 23015
+		@wal_feeder_bind_port ||= 23016
 
 		#
 		# Определяем дополнительный суффикс для каталога запуска сервера
@@ -379,9 +379,9 @@ class RunEnv < TinyRakeEmbed
 		cfg << <<~EOD
 			hostname = "#{hostname}"
 			peer = [
-			{ name = "p01" addr = "127.0.0.1:33013" feeder_port = 33016 },
-			{ name = "p02" addr = "127.0.0.1:33023" feeder_port = 33026 },
-			{ name = "p03" addr = "127.0.0.1:33033" feeder_port = 33036 }]
+			{ name = "p01" addr = "127.0.0.1:23013" feeder_port = 23016 },
+			{ name = "p02" addr = "127.0.0.1:23023" feeder_port = 23026 },
+			{ name = "p03" addr = "127.0.0.1:23033" feeder_port = 23036 }]
 		EOD
 
 		#

@@ -33,12 +33,12 @@ p01['info']['shards'][4]['peers'] = ["p01"]
 p02['info']['mode'] = normal
 p02['info']['shards'][4]['state'] = NOT LOCAL SHARD
 p02['info']['shards'][4]['proxy'] = ALL
-p02['info']['shards'][4]['proxy_to'] = p01/127.0.0.1:33013
+p02['info']['shards'][4]['proxy_to'] = p01/127.0.0.1:23013
 
 p03['info']['mode'] = normal
 p03['info']['shards'][4]['state'] = NOT LOCAL SHARD
 p03['info']['shards'][4]['proxy'] = ALL
-p03['info']['shards'][4]['proxy_to'] = p01/127.0.0.1:33013
+p03['info']['shards'][4]['proxy_to'] = p01/127.0.0.1:23013
 
 # p02.ping()
 :pong
@@ -57,7 +57,7 @@ p01['info']['shards'][4]['peers'] = ["p01", "p02"]
 p02['info']['mode'] = normal
 p02['info']['shards'][4]['state'] = VALID
 p02['info']['shards'][4]['proxy'] = UPDATE
-p02['info']['shards'][4]['proxy_to'] = p01/127.0.0.1:33013
+p02['info']['shards'][4]['proxy_to'] = p01/127.0.0.1:23013
 p02['info']['shards'][4]['mode'] = POR
 p02['info']['shards'][4]['role'] = FOLLOWER
 p02['info']['shards'][4]['term'] = 1
@@ -67,7 +67,7 @@ p02['info']['shards'][4]['peers'] = ["p01", "p02"]
 p03['info']['mode'] = normal
 p03['info']['shards'][4]['state'] = NOT LOCAL SHARD
 p03['info']['shards'][4]['proxy'] = ALL
-p03['info']['shards'][4]['proxy_to'] = p01/127.0.0.1:33013
+p03['info']['shards'][4]['proxy_to'] = p01/127.0.0.1:23013
 
 # p03.ping()
 :pong
@@ -78,7 +78,7 @@ p03['info']['shards'][4]['proxy_to'] = p01/127.0.0.1:33013
 p01['info']['mode'] = normal
 p01['info']['shards'][4]['state'] = VALID
 p01['info']['shards'][4]['proxy'] = UPDATE
-p01['info']['shards'][4]['proxy_to'] = p02/127.0.0.1:33023
+p01['info']['shards'][4]['proxy_to'] = p02/127.0.0.1:23023
 p01['info']['shards'][4]['mode'] = POR
 p01['info']['shards'][4]['role'] = FOLLOWER
 p01['info']['shards'][4]['term'] = 2
@@ -96,12 +96,12 @@ p02['info']['shards'][4]['peers'] = ["p02", "p01"]
 p03['info']['mode'] = normal
 p03['info']['shards'][4]['state'] = NOT LOCAL SHARD
 p03['info']['shards'][4]['proxy'] = ALL
-p03['info']['shards'][4]['proxy_to'] = p02/127.0.0.1:33023
+p03['info']['shards'][4]['proxy_to'] = p02/127.0.0.1:23023
 
 p01['info']['mode'] = normal
 p01['info']['shards'][4]['state'] = VALID
 p01['info']['shards'][4]['proxy'] = UPDATE
-p01['info']['shards'][4]['proxy_to'] = p02/127.0.0.1:33023
+p01['info']['shards'][4]['proxy_to'] = p02/127.0.0.1:23023
 p01['info']['shards'][4]['mode'] = POR
 p01['info']['shards'][4]['role'] = FOLLOWER
 p01['info']['shards'][4]['term'] = 2
@@ -119,7 +119,7 @@ p02['info']['shards'][4]['peers'] = ["p02", "p01"]
 p03['info']['mode'] = normal
 p03['info']['shards'][4]['state'] = NOT LOCAL SHARD
 p03['info']['shards'][4]['proxy'] = ALL
-p03['info']['shards'][4]['proxy_to'] = p02/127.0.0.1:33023
+p03['info']['shards'][4]['proxy_to'] = p02/127.0.0.1:23023
 
 !!!!!!!!!!!!!!!!!!!
 ! p03 environment !

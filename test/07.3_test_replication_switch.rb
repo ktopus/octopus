@@ -4,9 +4,9 @@
 $: << File.dirname($0) + '/lib'
 require 'run_env'
 
-I01_ADMIN_PORT = 33015
-I02_ADMIN_PORT = 33025
-I03_ADMIN_PORT = 33035
+I01_ADMIN_PORT = 23015
+I02_ADMIN_PORT = 23025
+I03_ADMIN_PORT = 23035
 
 ##
 # Первый инстанс
@@ -57,7 +57,7 @@ class I02Env < RunEnv
 	#
 	def config
 		super(true, "p01") + <<~EOD
-			wal_feeder_addr = "127.0.0.1:33016"
+			wal_feeder_addr = "127.0.0.1:23016"
 		EOD
 	end
 end
@@ -87,7 +87,7 @@ class I03Env < RunEnv
 	#
 	def config
 		super(true, "p01") + <<~EOD
-			wal_feeder_addr = "127.0.0.1:33016"
+			wal_feeder_addr = "127.0.0.1:23016"
 		EOD
 	end
 end
@@ -257,7 +257,7 @@ end
 #
 i03.env_eval do
 	File.open(I03Env::ConfigFile, "a") do |io|
-		io.puts 'wal_feeder_addr = "127.0.0.1:33026"'
+		io.puts 'wal_feeder_addr = "127.0.0.1:23026"'
 	end
 
 	reload_config 0, I03_ADMIN_PORT, 'i03'
@@ -273,7 +273,7 @@ i01.env_eval do
 	rm_rf Dir.glob("*.xlog")
 
 	File.open(I01Env::ConfigFile, "a") do |io|
-		io.puts 'wal_feeder_addr = "127.0.0.1:33026"'
+		io.puts 'wal_feeder_addr = "127.0.0.1:23026"'
 	end
 end
 
@@ -408,7 +408,7 @@ end
 #
 i01.env_eval do
 	File.open(I01Env::ConfigFile, "a") do |io|
-		io.puts 'wal_feeder_addr = "127.0.0.1:33036"'
+		io.puts 'wal_feeder_addr = "127.0.0.1:23036"'
 	end
 
 	reload_config 0, I01_ADMIN_PORT, 'i01'
@@ -424,7 +424,7 @@ i02.env_eval do
 	rm_rf Dir.glob("*.xlog")
 
 	File.open(I02Env::ConfigFile, "a") do |io|
-		io.puts 'wal_feeder_addr = "127.0.0.1:33036"'
+		io.puts 'wal_feeder_addr = "127.0.0.1:23036"'
 	end
 end
 
@@ -558,7 +558,7 @@ end
 #
 i02.env_eval do
 	File.open(I02Env::ConfigFile, "a") do |io|
-		io.puts 'wal_feeder_addr = "127.0.0.1:33016"'
+		io.puts 'wal_feeder_addr = "127.0.0.1:23016"'
 	end
 
 	reload_config 0, I02_ADMIN_PORT, 'i02'
@@ -574,7 +574,7 @@ i03.env_eval do
 	rm_rf Dir.glob("*.xlog")
 
 	File.open(I03Env::ConfigFile, "a") do |io|
-		io.puts 'wal_feeder_addr = "127.0.0.1:33016"'
+		io.puts 'wal_feeder_addr = "127.0.0.1:23016"'
 	end
 end
 

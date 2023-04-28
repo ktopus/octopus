@@ -4,9 +4,9 @@
 $: << File.dirname($0) + '/lib'
 require 'run_env'
 
-I01_ADMIN_PORT = 33015
-I02_ADMIN_PORT = 33025
-I03_ADMIN_PORT = 33035
+I01_ADMIN_PORT = 23015
+I02_ADMIN_PORT = 23025
+I03_ADMIN_PORT = 23035
 
 ##
 # Первый инстанс, запускаемый в режиме local hot standby

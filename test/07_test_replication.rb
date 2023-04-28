@@ -73,7 +73,7 @@ class SlaveEnv < RunEnv
 	#
 	def config
 		super(true, "p01") + <<~EOD
-			wal_feeder_addr = "127.0.0.1:33016"
+			wal_feeder_addr = "127.0.0.1:23016"
 		EOD
 	end
 end
@@ -157,7 +157,7 @@ slave.connect_eval do
 	#
 	# Ждём синхронизацию данных копии и мастера
 	#
-	wait_for_sync 0, 33015, 0, 33025, 0
+	wait_for_sync 0, 23015, 0, 23025, 0
 
 	#
 	# Проверяем выборку записей из таблицы (0)
@@ -226,7 +226,7 @@ slave.connect_eval do
 	#
 	# Ждём синхронизацию данных копии и мастера
 	#
-	wait_for_sync 0, 33015, 0, 33025, 0
+	wait_for_sync 0, 23015, 0, 23025, 0
 
 	#
 	# Проверяем выборку записей из таблицы (0)
@@ -303,8 +303,8 @@ end
 #
 # Загружаем текущие параметры шардов с мастера и копии
 #
-shard_info_show 0, 33015, 0, 'master'
-shard_info_show 0, 33025, 0, 'slave'
+shard_info_show 0, 23015, 0, 'master'
+shard_info_show 0, 23025, 0, 'slave'
 
 #
 # Останавливаем копию и анализируем её окружение

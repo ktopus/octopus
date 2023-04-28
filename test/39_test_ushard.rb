@@ -4,9 +4,9 @@
 $: << File.dirname($0) + '/lib'
 require 'run_env'
 
-P01_ADMIN_PORT = 33015
-P02_ADMIN_PORT = 33025
-P03_ADMIN_PORT = 33035
+P01_ADMIN_PORT = 23015
+P02_ADMIN_PORT = 23025
+P03_ADMIN_PORT = 23035
 
 #
 # Определяем параметры для создания индекса

@@ -43,12 +43,12 @@ p01['info']['shards'][6]['peers'] = ["p01"]
 p02['info']['mode'] = normal
 p02['info']['shards'][6]['state'] = NOT LOCAL SHARD
 p02['info']['shards'][6]['proxy'] = ALL
-p02['info']['shards'][6]['proxy_to'] = p01/127.0.0.1:33013
+p02['info']['shards'][6]['proxy_to'] = p01/127.0.0.1:23013
 
 p03['info']['mode'] = normal
 p03['info']['shards'][6]['state'] = NOT LOCAL SHARD
 p03['info']['shards'][6]['proxy'] = ALL
-p03['info']['shards'][6]['proxy_to'] = p01/127.0.0.1:33013
+p03['info']['shards'][6]['proxy_to'] = p01/127.0.0.1:23013
 
 # p02.ping()
 :pong
@@ -71,7 +71,7 @@ p03['info']['shards'][6]['proxy_to'] = p01/127.0.0.1:33013
 p01['info']['mode'] = normal
 p01['info']['shards'][6]['state'] = NOT LOCAL SHARD
 p01['info']['shards'][6]['proxy'] = ALL
-p01['info']['shards'][6]['proxy_to'] = p02/127.0.0.1:33023
+p01['info']['shards'][6]['proxy_to'] = p02/127.0.0.1:23023
 
 p02['info']['mode'] = normal
 p02['info']['shards'][6]['state'] = VALID
@@ -84,7 +84,7 @@ p02['info']['shards'][6]['peers'] = ["p02"]
 p03['info']['mode'] = normal
 p03['info']['shards'][6]['state'] = NOT LOCAL SHARD
 p03['info']['shards'][6]['proxy'] = ALL
-p03['info']['shards'][6]['proxy_to'] = p02/127.0.0.1:33023
+p03['info']['shards'][6]['proxy_to'] = p02/127.0.0.1:23023
 
 # p03.ping()
 :pong
@@ -107,12 +107,12 @@ p03['info']['shards'][6]['proxy_to'] = p02/127.0.0.1:33023
 p01['info']['mode'] = normal
 p01['info']['shards'][6]['state'] = NOT LOCAL SHARD
 p01['info']['shards'][6]['proxy'] = ALL
-p01['info']['shards'][6]['proxy_to'] = p03/127.0.0.1:33033
+p01['info']['shards'][6]['proxy_to'] = p03/127.0.0.1:23033
 
 p02['info']['mode'] = normal
 p02['info']['shards'][6]['state'] = NOT LOCAL SHARD
 p02['info']['shards'][6]['proxy'] = ALL
-p02['info']['shards'][6]['proxy_to'] = p03/127.0.0.1:33033
+p02['info']['shards'][6]['proxy_to'] = p03/127.0.0.1:23033
 
 p03['info']['mode'] = normal
 p03['info']['shards'][6]['state'] = VALID
@@ -151,12 +151,12 @@ p01['info']['shards'][6]['peers'] = ["p01"]
 p02['info']['mode'] = normal
 p02['info']['shards'][6]['state'] = NOT LOCAL SHARD
 p02['info']['shards'][6]['proxy'] = ALL
-p02['info']['shards'][6]['proxy_to'] = p01/127.0.0.1:33013
+p02['info']['shards'][6]['proxy_to'] = p01/127.0.0.1:23013
 
 p03['info']['mode'] = normal
 p03['info']['shards'][6]['state'] = NOT LOCAL SHARD
 p03['info']['shards'][6]['proxy'] = ALL
-p03['info']['shards'][6]['proxy_to'] = p01/127.0.0.1:33013
+p03['info']['shards'][6]['proxy_to'] = p01/127.0.0.1:23013
 
 # p01.ping()
 :pong

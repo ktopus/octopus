@@ -4,9 +4,9 @@
 $: << File.dirname($0) + '/lib'
 require 'run_env'
 
-I01_ADMIN_PORT = 33015
-I02_ADMIN_PORT = 33025
-I03_ADMIN_PORT = 33035
+I01_ADMIN_PORT = 23015
+I02_ADMIN_PORT = 23025
+I03_ADMIN_PORT = 23035
 
 ##
 # Окружение для определения нескольких процедур lua
@@ -97,7 +97,7 @@ class SlaveEnv < RunEnvX
 	#
 	def config
 		super + <<~EOD
-			wal_feeder_addr = "127.0.0.1:33016"
+			wal_feeder_addr = "127.0.0.1:23016"
 		EOD
 	end
 end
@@ -158,7 +158,7 @@ slave.env_eval do
 	#
 	# Ждём синхронизацию данных копии и мастера
 	#
-	wait_for_sync 0, 33015, 0, 33025, 0
+	wait_for_sync 0, 23015, 0, 23025, 0
 
 	#
 	# Проверяем наличие записи на мастере и копии с помощью обычного select
