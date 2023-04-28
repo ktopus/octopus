@@ -1014,7 +1014,7 @@ server_socket (int _type, struct sockaddr *_saddr, int _nonblock, void (*_on_bin
 
 	if ((_type == SOCK_STREAM) && (_saddr->sa_family == AF_INET))
 	{
-		if (setsockopt (fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof (one)) == -1)
+		if (setsockopt (fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof (one)) < 0)
 		{
 			say_syserror ("setsockopt");
 			goto error;
