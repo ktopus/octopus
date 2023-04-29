@@ -1670,6 +1670,26 @@ raft_is_valid (Raft* _self)
 }
 
 /**
+ * @brief Перейти в новый выборный срок
+ *
+ * Данный метод может вызываться и с текущим выборным сроком. В этом случае
+ * ничего делать не надо.
+ */
+static void
+raft_set_term (Raft* _self, u64 _term)
+{
+	//
+	// Если задан новый выборный срок, то сбрасываем голос и переходим,
+	// иначе ничего не меняем
+	//
+	if (_self->m_term < _term)
+	{
+		_self->m_voted_for = 0;
+		_self->m_term      = _term;
+	}
+}
+
+/**
  * @brief Сменить свою роль на роль лидера заданного выборного цикла
  */
 static void
@@ -1694,16 +1714,14 @@ raft_as_leader (Raft* _self, u64 _term)
 	raft_check_leader_stop (_self);
 
 	//
-	// Если это новый выборный цикл, то в нём мы ни за кого не голосовали
+	// Переходим в новый выборный срок
 	//
-	if (_self->m_term < _term)
-		_self->m_voted_for = 0;
+	raft_set_term (_self, _term);
 
 	//
-	// Устанавливаем текущую роль и выборный срок
+	// Устанавливаем текущую роль
 	//
 	_self->m_role = SHARD_ROLE_LEADER;
-	_self->m_term = _term;
 
 	//
 	// Выполняем необходимые переподключения к другим инстансам шарда в
@@ -1744,16 +1762,14 @@ raft_as_candidate (Raft* _self, u64 _term)
 	raft_load_from_stop (_self);
 
 	//
-	// В новом цикле мы ни за кого не голосовали
+	// Переходим в новый выборный срок
 	//
-	if (_self->m_term < _term)
-		_self->m_voted_for = 0;
+	raft_set_term (_self, _term);
 
 	//
-	// Устанавливаем текущую роль и выборный срок
+	// Устанавливаем текущую роль
 	//
 	_self->m_role = SHARD_ROLE_CANDIDATE;
-	_self->m_term = _term;
 
 	//
 	// Переустанавливаем соединения с другими инстансами в соответствии с
@@ -1841,16 +1857,14 @@ raft_as_follower (Raft* _self, u64 _term, int _restart)
 		raft_check_leader_stop (_self);
 
 	//
-	// В новом цикле мы ни за кого не голосовали
+	// Переходим в новый выборный срок
 	//
-	if (_self->m_term < _term)
-		_self->m_voted_for = 0;
+	raft_set_term (_self, _term);
 
 	//
-	// Устанавливаем текущую роль и выборный срок
+	// Устанавливаем текущую роль
 	//
 	_self->m_role = SHARD_ROLE_FOLLOWER;
-	_self->m_term = _term;
 
 	//
 	// Запускаем загрузку данных с лидера если выполняются все условия:
@@ -4309,78 +4323,86 @@ raft_check_leader (va_list _ap)
 		// на полностью определённое состояние шарда. Это необходимо поскольку на
 		// фолловере не все записи в логе применены к состоянию шарда
 		//
-		for (struct log_entry* le = TAILQ_NEXT (self->m_commited, link); le; le = TAILQ_NEXT (le, link))
 		{
-			//
-			// Сохраняем запись в логе на минимально необходимом числе инстансов.
-			// Если этого сделать не удалось, то прерываем процедуру распространения
-			// лога
-			//
-			// Для режима POR здесь будет подтверждено локальное сохранение
-			// записи. Для данного режима этого достаточно
-			//
-			// FIXME: здесь не учитываем выборные срока ответивших инстансов, так
-			//        как негде применить максимальный выборный срок при ошибке.
-			//        Поэтому рассчитываем, что срок подтянется при последующих
-			//        запросах
-			//
-			if (!raft_log_entry_store (self, le, NULL))
-				break;
-
-			//
-			// Если запись удалось сохранить на минимально необходимом числе
-			// инстансов, то пишем в журнал специальную запись с подтверждением
-			// коммита (если запись не является самоподтверждаемой)
-			//
-			int r = (le->scn < le->ssn) ? raft_wlog_commit (self, le) : 1;
-
-			//
-			// Если возникла проблема записи на диск или нас прервали, то завершаем
-			// процедуру распространения лога
-			//
-			if (r <= 0)
+			u64 new_term = 0;
+			for (struct log_entry* le = TAILQ_NEXT (self->m_commited, link); le; le = TAILQ_NEXT (le, link))
 			{
 				//
-				// Если возникла проблема записи на диск, то выводим дополнительное
-				// сообщение
+				// Сохраняем запись в логе на минимально необходимом числе инстансов.
+				// Если этого сделать не удалось, то прерываем процедуру распространения
+				// лога
 				//
-				if (r == 0)
-					say_error ("%s: shard:%"PRIu16" can't persist commit record with ssn:%"PRIu64,
-							   __func__, self->m_id, le->ssn);
-				break;
+				// Для режима POR здесь будет подтверждено локальное сохранение
+				// записи. Для данного режима этого достаточно
+				//
+				// FIXME: здесь не учитываем выборные срока ответивших инстансов, так
+				//        как негде применить максимальный выборный срок при ошибке.
+				//        Поэтому рассчитываем, что срок подтянется при последующих
+				//        запросах
+				//
+				if (!raft_log_entry_store (self, le, &new_term))
+					break;
+
+				//
+				// Если запись удалось сохранить на минимально необходимом числе
+				// инстансов, то пишем в журнал специальную запись с подтверждением
+				// коммита (если запись не является самоподтверждаемой)
+				//
+				int r = (le->scn < le->ssn) ? raft_wlog_commit (self, le) : 1;
+
+				//
+				// Если возникла проблема записи на диск или нас прервали, то завершаем
+				// процедуру распространения лога
+				//
+				if (r <= 0)
+				{
+					//
+					// Если возникла проблема записи на диск, то выводим дополнительное
+					// сообщение
+					//
+					if (r == 0)
+						say_error ("%s: shard:%"PRIu16" can't persist commit record with ssn:%"PRIu64,
+								   __func__, self->m_id, le->ssn);
+					break;
+				}
+
+				//
+				// Подтверждаем все записи до текущей включительно
+				//
+				raft_log_commit_to (self, le->ssn);
+
+				//
+				// Всё должно быть закоммичено до текущей записи включительно
+				//
+				assert (le == self->m_commited);
 			}
 
 			//
-			// Подтверждаем все записи до текущей включительно
+			// Если не удалось закоммитить весь лог
 			//
-			raft_log_commit_to (self, le->ssn);
+			if (self->m_commited != TAILQ_LAST (&self->m_log, log_tailq))
+			{
+				say_warn ("%s: shard:%"PRIu16" can't commit log, fallback into "
+						  "last applied role", __func__, self->m_id);
 
-			//
-			// Всё должно быть закоммичено до текущей записи включительно
-			//
-			assert (le == self->m_commited);
-		}
+				//
+				// Если необходимо, то переходим в новый выборный срок
+				//
+				raft_set_term (self, new_term);
 
-		//
-		// Если не удалось закоммитить весь лог
-		//
-		if (self->m_commited != TAILQ_LAST (&self->m_log, log_tailq))
-		{
-			say_warn ("%s: shard:%"PRIu16" can't commit log, fallback into "
-					  "last applied role", __func__, self->m_id);
+				//
+				// Запускаемся в режиме последней подтверждённой конфигурации
+				//
+				RAFT_APPLY_STATE (self, 0, SHARD_STATE_VALID);
 
-			//
-			// Запускаемся в режиме последней подтверждённой конфигурации
-			//
-			RAFT_APPLY_STATE (self, 0, SHARD_STATE_VALID);
-
-			//
-			// Возвращаемся к ожиданию нового цикла перевыборов или завершаем
-			// работу процедуры в зависимости от конфигурации
-			//
-			raft_deadline_update (self);
-			wunlock (rcvr_lock (self->m_id));
-			continue;
+				//
+				// Возвращаемся к ожиданию нового цикла перевыборов или завершаем
+				// работу процедуры в зависимости от конфигурации
+				//
+				raft_deadline_update (self);
+				wunlock (rcvr_lock (self->m_id));
+				continue;
+			}
 		}
 
 		//
@@ -4412,23 +4434,31 @@ raft_check_leader (va_list _ap)
 		// @note Сабмитить конфигурацию надо в универсальном формате, поэтому перед
 		//       передачей в метод преобразуем внутренний формат в универсальный
 		//
-		if (raft_submit_sop (self, sop_dup (sop, 0, fiber->pool), NULL) == 0)
 		{
-			say_info ("%s: shard:%"PRIu16" can't submit new sop, fallback into "
-					  "last applied role", __func__, self->m_id);
+			u64 new_term = 0;
+			if (raft_submit_sop (self, sop_dup (sop, 0, fiber->pool), &new_term) == 0)
+			{
+				say_info ("%s: shard:%"PRIu16" can't submit new sop, fallback into "
+						  "last applied role", __func__, self->m_id);
 
-			//
-			// Запускаемся в режиме последней подтверждённой конфигурации
-			//
-			RAFT_APPLY_STATE (self, 0, SHARD_STATE_VALID);
+				//
+				// Если необходимо, то переходим в новый выборный срок
+				//
+				raft_set_term (self, new_term);
 
-			//
-			// Возвращаемся к ожиданию нового цикла перевыборов или завершаем
-			// работу процедуры в зависимости от конфигурации
-			//
-			raft_deadline_update (self);
-			wunlock (rcvr_lock (self->m_id));
-			continue;
+				//
+				// Запускаемся в режиме последней подтверждённой конфигурации
+				//
+				RAFT_APPLY_STATE (self, 0, SHARD_STATE_VALID);
+
+				//
+				// Возвращаемся к ожиданию нового цикла перевыборов или завершаем
+				// работу процедуры в зависимости от конфигурации
+				//
+				raft_deadline_update (self);
+				wunlock (rcvr_lock (self->m_id));
+				continue;
+			}
 		}
 
 		//
@@ -6169,7 +6199,7 @@ submit:(u16)_tag len:(u32)_len data:(const void*)_data
 			say_warn ("%s: shard:%"PRIu16" can't submit record, fallback into "
 					  "follower role", __func__, m_id);
 
-			raft_as_follower (self, (new_term > m_term) ? new_term : m_term, RAFT_AS_FOLLOWER_RESTART_ALL);
+			raft_as_follower (self, MAX (m_term, new_term), RAFT_AS_FOLLOWER_RESTART_ALL);
 			return 0;
 		}
 
@@ -6222,7 +6252,7 @@ submit_sop:(struct shard_op*)_sop
 		say_warn ("%s: shard:%"PRIu16" can't submit new sop, fallback into "
 				  "follower role", __func__, m_id);
 
-		raft_as_follower (self, (new_term > m_term) ? new_term : m_term, RAFT_AS_FOLLOWER_RESTART_ALL);
+		raft_as_follower (self, MAX (m_term, new_term), RAFT_AS_FOLLOWER_RESTART_ALL);
 	}
 
 	[self release];
