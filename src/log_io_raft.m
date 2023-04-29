@@ -3810,7 +3810,8 @@ raft_submit_sop (Raft* _self, struct shard_op* _sop, u64* _new_term)
 	// простоты оно наиболее оптимально. А с учётом того, что удаление шарда
 	// вещь вообще достаточно редкая, то не стоит и огород городить
 	//
-	return raft_submit (_self, LOG_ENTRY_FLAG_AUTO_APPLY, shard_alter|TAG_WLOG, sop_size (_sop), _sop, _new_term);
+	return raft_submit (_self, LOG_ENTRY_FLAG_AUTO_APPLY, shard_alter|TAG_WLOG,
+						sop_size (_sop), _sop, _new_term);
 }
 
 /**
@@ -3849,7 +3850,8 @@ raft_request_votes (Raft* _self, int _votes, int _quorum, u64* _max_term)
 	//
 	// Рассылаем запрос по всему списку инстансов шарда
 	//
-	int count = iproto_mbox_broadcast2 (&mbox, _self->m_cpeers, _self->m_peers_count, &msg.header_iproto, NULL, 0);
+	int count = iproto_mbox_broadcast2 (&mbox, _self->m_cpeers, _self->m_peers_count,
+										&msg.header_iproto, NULL, 0);
 
 	//
 	// Ждём дополнительные голоса, если конечно есть шанс их дождаться
@@ -3926,7 +3928,8 @@ raft_request_pull (Raft* _self)
 		//
 		// Рассылаем запрос по всему списку инстансов шарда
 		//
-		int count = iproto_mbox_broadcast2 (&mbox, cpeers, _self->m_peers_count, &msg.header_iproto, NULL, 0);
+		int count = iproto_mbox_broadcast2 (&mbox, cpeers, _self->m_peers_count,
+											&msg.header_iproto, NULL, 0);
 
 		//
 		// Ждём ответы от большинства инстансов. Здесь в принципе не особо важно
@@ -4274,8 +4277,9 @@ raft_check_leader (va_list _ap)
 			if ((votes < quorum) || (self->m_term < max_term))
 			{
 				say_info ("%s: shard:%"PRIu16" quorum is not reached v/q:%"PRIu8"/%"PRIu8
-						  " or got new term:%"PRIu64", fallback into follower role",
-						  __func__, self->m_id, votes, quorum, max_term);
+						  " or got new term:%"PRIu64" (current term:%"PRIu64"), fallback "
+						  "into follower role", __func__, self->m_id, votes, quorum,
+						  max_term, self->m_term);
 
 				raft_as_follower (self, MAX (self->m_term, max_term), RAFT_AS_FOLLOWER_RESTART_ALL);
 				raft_deadline_update (self);
@@ -4314,6 +4318,11 @@ raft_check_leader (va_list _ap)
 			//
 			// Для режима POR здесь будет подтверждено локальное сохранение
 			// записи. Для данного режима этого достаточно
+			//
+			// FIXME: здесь не учитываем выборные срока ответивших инстансов, так
+			//        как негде применить максимальный выборный срок при ошибке.
+			//        Поэтому рассчитываем, что срок подтянется при последующих
+			//        запросах
 			//
 			if (!raft_log_entry_store (self, le, NULL))
 				break;
