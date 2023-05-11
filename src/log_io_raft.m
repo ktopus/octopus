@@ -819,7 +819,6 @@ static void
 raft_reply (Raft* _self, struct netmsg_head* _wbuf, const struct iproto* _msg, i8 _result)
 {
 	assert (_self && _wbuf && _msg);
-	assert (_self->m_commited && _self->m_executor && !TAILQ_EMPTY (&_self->m_log));
 
 	//
 	// Распределяем память под ответ в пуле @a netmsg_head. Она будет потом
@@ -3151,13 +3150,6 @@ raft_wait_for_quorum (Raft* _self, struct iproto_mbox* _mbox, int _votes,
 	assert (_mbox);
 	assert (_votes < _quorum);
 	assert ((_quorum - _votes) <= _count);
-
-	//
-	// Устанавливаем максимальный выборный срок в неопределённое значение. Если
-	// ни один инстанс не ответит, то он так и останется неопределённым
-	//
-	if (_max_term)
-		*_max_term = 0;
 
 	//
 	// Время, до которого будем ждать прихода ответов от всех инстансов
