@@ -1533,7 +1533,7 @@ rcvr_nop_hb_writer (va_list UNP (_ap))
 	memset (scns, 0, sizeof (scns));
 	for (u16 i = 0; i < MAX_SHARDS; ++i)
 	{
-		if (g_shards[i].shard && [g_shards[i].shard executor] && ([[g_shards[i].shard executor] state] == SHARD_STATE_VALID_D))
+		if (g_shards[i].shard)
 			scns[i] = [g_shards[i].shard scn];
 	}
 
@@ -1596,7 +1596,7 @@ rcvr_nop_hb_writer (va_list UNP (_ap))
 						u64 nop_ssn = [shard submit:nop|TAG_WLOG len:sizeof (NO_DATA) data:&NO_DATA];
 
 						//
-						// Если NOP успешно записан, то он его @a ssn и является
+						// Если NOP успешно записан, то его @a ssn и является
 						// новым scn шарда
 						//
 						if (nop_ssn > 0)
