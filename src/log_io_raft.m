@@ -936,7 +936,11 @@ raft_deadline_update (Raft* _self)
 	// лидер то успевает прислать сообщения, то не успевает:
 	//     cfg.nop_hb_delay*(1 + 1/2) <= timeout <= cfg.nop_hb_delay*2
 	//
-	ev_tstamp timeout = cfg.nop_hb_delay*(1.5 + 0.5*drand48 ());
+	// FIXME: временно увеличиваем таймаут ожидания сообщения от лидера до
+	//        nop_hb_delay*(3 + 1.2), hop_hb_delay*4, чтобы проверить, что
+	//        nop'ы на лидере корректно генерятся
+	//
+	ev_tstamp timeout = cfg.nop_hb_delay*(3.5 + 0.5*drand48 ());
 
 	//
 	// Новая временнАя отсечка до которой лидер должен прислать сообщение
