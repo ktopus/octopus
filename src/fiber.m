@@ -205,9 +205,8 @@ fiber_sleep (double _timeout)
 	assert (fiber != sched);
 
 	ev_timer timeout = { .coro = 1 };
-	if (_timeout > 0)
+	if (_timeout > 0.0)
 	{
-		ev_now_update ();
 		ev_timer_init  (&timeout, (void*)fiber, _timeout, 0);
 		ev_timer_start (&timeout);
 	}
@@ -216,7 +215,7 @@ fiber_sleep (double _timeout)
 	// FIXME: "чужие" события пока не сбивают ожидания. Однако по идее
 	//        их надо как-то обрабатывать. Например в tcp_server нам в
 	//        качестве параметра передают состояние, в котором находится
-	//        настроенный евентор для обработки ввоба/вывода на приёмном
+	//        настроенный евентор для обработки ввода/вывода на приёмном
 	//        сокете
 	//
 	void* w = NULL;
@@ -224,7 +223,8 @@ fiber_sleep (double _timeout)
 		w = yield ();
 	while (w && (w != &timeout));
 
-	ev_timer_stop (&timeout);
+	if (_timeout > 0.0)
+		ev_timer_stop (&timeout);
 
 	if (!w)
 		return -1;
@@ -243,9 +243,8 @@ fiber_io_ready (int _fd, int _events, double _timeout)
 	ev_io_start (&io);
 
 	ev_timer timeout = {.coro = 1};
-	if (_timeout > 0)
+	if (_timeout > 0.0)
 	{
-		ev_now_update ();
 		ev_timer_init (&timeout, (void*)fiber, _timeout, 0);
 		ev_timer_start (&timeout);
 	}
@@ -262,7 +261,8 @@ fiber_io_ready (int _fd, int _events, double _timeout)
 		w = yield ();
 	while (w && (w != &io) && (w != &timeout));
 
-	ev_timer_stop (&timeout);
+	if (_timeout > 0.0)
+		ev_timer_stop (&timeout);
 	ev_io_stop (&io);
 
 	if (!w)

@@ -669,7 +669,7 @@ raft_log_entry_equal_to (struct log_entry* _le, u64 _scn, u64 _prev_term, u64 _s
 /**
  * @brief Перезапустить нить слежения за активностью лидера
  */
-#define RAFT_AS_FOLLOWER_RESTART_CHECK_LEADER (2 << 0)
+#define RAFT_AS_FOLLOWER_RESTART_CHECK_LEADER (1 << 1)
 
 /**
  * @brief Полная остановка всех соединений и нитей
@@ -914,9 +914,17 @@ raft_deadline_update (Raft* _self)
 	// Случайное число для инициализации генератора случайных чисел,
 	// вычисляемое при старте программы для всех шардов
 	//
-	static unsigned int seed = 0;
+	static unsigned long seed = 0;
 	if (seed == 0)
+	{
 		seed = getpid ()^time (NULL);
+		srand48 (seed);
+	}
+
+	//
+	// Обновляем текущее время, чтобы расчёт дедлайна был корректен
+	//
+	ev_now_update ();
 
 	//
 	// Задержка до начала перевыборов. В соответствии с алгоритмом RAFT вносим
@@ -924,9 +932,9 @@ raft_deadline_update (Raft* _self)
 	// время перекрывало максимальный период прихода nop сообщений от лидера
 	// хотя бы на одну вторую этого периода, чтобы избежать "биений", когда
 	// лидер то успевает прислать сообщения, то не успевает:
-	//     cfg.nop_hb_delay*(1 + 1/2) <= timeout < cfg.nop_hb_delay*2
+	//     cfg.nop_hb_delay*(1 + 1/2) <= timeout <= cfg.nop_hb_delay*2
 	//
-	ev_tstamp timeout = cfg.nop_hb_delay*(1.5 + (ev_tstamp)rand_r (&seed)/RAND_MAX);
+	ev_tstamp timeout = cfg.nop_hb_delay*(1.5 + 0.5*drand48 ());
 
 	//
 	// Новая временнАя отсечка до которой лидер должен прислать сообщение
@@ -1901,9 +1909,10 @@ raft_as_follower (Raft* _self, u64 _term, int _restart)
 	raft_reconnect_all (_self, _restart&RAFT_AS_FOLLOWER_RESTART_CONNECTIONS);
 
 	//
-	// Сообщаем о том, что мы являемся фолловером
+	// Сообщаем в лог о том, что мы являемся фолловером
 	//
-	say_info ("%s: shard:%"PRIu16" now I am a follower", __func__, _self->m_id);
+	say_info ("%s: shard:%"PRIu16" now I am a follower in term:%"PRIu64,
+			  __func__, _self->m_id, _self->m_term);
 }
 
 /**
@@ -4090,6 +4099,12 @@ raft_check_leader (va_list _ap)
 	// Запоминаем, что наблюдение за лидером запущено
 	//
 	self->m_check_leader = fiber;
+	//
+	// И пересчитываем время, в течении которого лидер должен
+	// подтвердить полномочия, чтобы не свалиться сразу в режим
+	// перевыборов, если это не задано явно
+	//
+	raft_deadline_update (self);
 
 	//
 	// Данная нить будет работать пока не будет явно отменена
@@ -4124,19 +4139,19 @@ raft_check_leader (va_list _ap)
 			int r = fiber_sleep (self->m_deadline - ev_now ());
 
 			//
+			// Если по завершении заданного периода времени лидер подтвердил
+			// свои полномочия, то снова уходим на ожидание
+			//
+			if ((r == 0) && (ev_now () < self->m_deadline))
+				continue;
+
+			//
 			// Если нас явно запросили о завершении, то прерываем работу
 			// процедуры (о запросе завершения процедуры сигнализирует сброс
 			// переменной m_check_leader)
 			//
 			if ((r < 0) && (self->m_check_leader != fiber))
 				break;
-
-			//
-			// Если по завершении заданного периода времени лидер подтвердил
-			// свои полномочия, то снова уходим на ожидание
-			//
-			if ((r == 0) && (ev_now () < self->m_deadline))
-				continue;
 
 			//
 			// Если ожидание было явно прервано и при этом не был установлен
@@ -4879,8 +4894,8 @@ raft_vote_cb (struct netmsg_head* _wbuf, struct iproto* _msg)
 	//
 	// FIXME: отладочный вывод. Для удаления
 	//
-	say_debug ("%s: shard:%"PRIu16" request from %s", __func__, self->m_id,
-			   cfg_peer_name (msg->header.peer));
+	say_debug ("%s: shard:%"PRIu16" request from %s with term:%"PRIu64" (local term:%"PRIu64")",
+			   __func__, self->m_id, cfg_peer_name (msg->header.peer), msg->header.term, self->m_term);
 
 	//
 	// Проверяем запрос на соответствие нашему состоянию
@@ -4924,7 +4939,16 @@ raft_vote_cb (struct netmsg_head* _wbuf, struct iproto* _msg)
 			// голосуем
 			//
 			if (self->m_voted_for == msg->header.peer)
+			{
+				//
+				// Отмечаем, что потенциальный лидер подтвердил свои полномочия.
+				// Это нужно чтобы в процессе перевыборов не запускались перевыборы
+				// на проголосовавших за кого либо инстансах
+				//
+				raft_deadline_update (self);
+
 				state = 1;
+			}
 		}
 		//
 		// Если мы ещё не голосовали, то голосуем
