@@ -877,7 +877,7 @@ module
 -(void)
 apply:(u16)_tag len:(u32)_len data:(const void*)_data
 {
-	say_debug2 ("%s tag:%s", __func__, xlog_tag_to_a (_tag, NULL));
+	say_debug2 ("%s shard:%"PRIu16" tag:%s", __func__, [[self shard] id], xlog_tag_to_a (_tag, NULL));
 
 	int tag_type = _tag&TAG_TYPE_MASK;
 	int tag      = _tag&TAG_MASK;
@@ -893,7 +893,7 @@ apply:(u16)_tag len:(u32)_len data:(const void*)_data
 
 			if ([self state] == SHARD_STATE_VALID_D)
 			{
-				say_debug ("%s set valid state of box", __func__);
+				say_debug ("%s shard:%"PRIu16" set valid state of box", __func__, [[self shard] id]);
 
 				//
 				// Если инстанс запущен в нормальном режиме работы, это нулевой щард и данный
