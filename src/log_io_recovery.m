@@ -1463,7 +1463,7 @@ rcvr_udp_check ()
 			//
 			// Пропускаем шарды, прокси для которых ещё не устарели
 			//
-			if (!route->proxy || (route->proxy_alive > (ev_now () - udp_hb_delay*2)))
+			if (!route->proxy || (route->proxy_alive > (ev_now () - udp_hb_delay*3)))
 				continue;
 
 			//
