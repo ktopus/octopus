@@ -3728,7 +3728,33 @@ rcvr_config_check (struct octopus_cfg* _new)
 	//
 	if (_new->nop_hb_delay < 0.5)
 	{
-		say_error ("%s: nop_hb_delay must be set to >= 0.5 second", __func__);
+		say_error ("%s: nop_hb_delay must be greater than >= 0.5 second", __func__);
+		++errors;
+	}
+
+	//
+	// Задержка отправки подтверждающего nop должет быть определён обязательно
+	//
+	if (_new->nop_submit_delay < 0.1)
+	{
+		say_error ("%s: nop_submit_delay must be greater than >= 0.1 second", __func__);
+		++errors;
+	}
+	//
+	// Задержка отправки подтверждающего nop должна быть меньше половины nop_hb_delay
+	//
+	if (_new->nop_hb_delay/2.0 < _new->nop_submit_delay)
+	{
+		say_error ("%s: nop_submit_delay must be less than nop_hb_delay/2", __func__);
+		++errors;
+	}
+
+	//
+	// Дополнительная задержка ожидания nop от лидера должна быть определена
+	//
+	if (_new->nop_hb_threshold < 0.1)
+	{
+		say_error ("%s: nop_hb_threshold must be greater than 0.1 second", __func__);
 		++errors;
 	}
 
