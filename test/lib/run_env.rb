@@ -786,25 +786,31 @@ class RunEnv < TinyRakeEmbed
 	##
 	# Вывести текущее состояние каталога запуска сервера
 	#
-	def footprint0
+	def footprint0(snaps = true, xlogs = true, pids = true)
 		#
 		# Выводим отсортированный список файлов снапшотов
 		#
-		puts 'List of snaps'
-		puts '============='
-		puts Dir.glob("*.snap*").sort + ["\n"]
+		if snaps
+			puts 'List of snaps'
+			puts '============='
+			puts Dir.glob("*.snap*").sort + ["\n"]
+		end
 		#
 		# Выводим отсортированный список файлов журналов
 		#
-		puts 'List of xlogs'
-		puts '============='
-		puts Dir.glob("*.xlog*").sort + ["\n"]
+		if xlogs
+			puts 'List of xlogs'
+			puts '============='
+			puts Dir.glob("*.xlog*").sort + ["\n"]
+		end
 		#
 		# Выводим отсортированный список pid-файлов
 		#
-		puts 'List of pids'
-		puts '============'
-		puts Dir.glob("*.pid*").sort + ["\n"]
+		if pids
+			puts 'List of pids'
+			puts '============'
+			puts Dir.glob("*.pid*").sort + ["\n"]
+		end
 	end
 
 	##
@@ -824,11 +830,11 @@ class RunEnv < TinyRakeEmbed
 	##
 	# Вывести полное текущее состояние каталога запуска сервера
 	#
-	def footprint
+	def footprint(snaps = true, xlogs = true, pids = true)
 		#
 		# Выводим состояние каталога
 		#
-		footprint0
+		footprint0(snaps, xlogs, pids)
 
 		#
 		# Выводим ошибки из лога

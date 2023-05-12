@@ -54,7 +54,7 @@ end
 # Ждём, чтобы гарантировать, что информация о создании шарда разошлась
 # по инстансам
 #
-sleep 4
+sleep 6
 
 #
 # Выводим состояние шарда на инстансах
@@ -131,7 +131,7 @@ $p03.env_eval do
 	puts '!!!!!!!!!!!!!!!!!!!'
 	puts '! p03 environment !'
 	puts '!!!!!!!!!!!!!!!!!!!'
-	footprint
+	footprint true, false, true
 end
 
 #
@@ -143,7 +143,7 @@ $p02.env_eval do
 	puts '!!!!!!!!!!!!!!!!!!!'
 	puts '! p02 environment !'
 	puts '!!!!!!!!!!!!!!!!!!!'
-	footprint
+	footprint true, false, true
 end
 
 #
@@ -155,5 +155,5 @@ $p01.env_eval do
 	puts '!!!!!!!!!!!!!!!!!!!'
 	puts '! p01 environment !'
 	puts '!!!!!!!!!!!!!!!!!!!'
-	footprint
+	footprint true, false, true
 end

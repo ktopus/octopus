@@ -131,6 +131,7 @@ List of snaps
 List of xlogs
 =============
 00000000000000000002.xlog
+00000000000000000005.xlog
 
 List of pids
 ============
@@ -149,7 +150,7 @@ List of snaps
 List of xlogs
 =============
 00000000000000000002.xlog
-00000000000000000010.xlog
+00000000000000000012.xlog
 
 List of pids
 ============
@@ -168,7 +169,7 @@ List of snaps
 List of xlogs
 =============
 00000000000000000002.xlog
-00000000000000000011.xlog
+00000000000000000012.xlog
 
 List of pids
 ============

@@ -142,6 +142,7 @@ p03['info']['shards'][1]['proxy_to'] = p01/127.0.0.1:23013
 List of snaps
 =============
 00000000000000000001.snap
+00000000000000000009.snap
 
 List of xlogs
 =============
@@ -161,6 +162,7 @@ Errors in octopus.log
 List of snaps
 =============
 00000000000000000001.snap
+00000000000000000008.snap
 
 List of xlogs
 =============
@@ -180,6 +182,7 @@ Errors in octopus.log
 List of snaps
 =============
 00000000000000000001.snap
+00000000000000000013.snap
 
 List of xlogs
 =============
