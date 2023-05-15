@@ -1974,9 +1974,12 @@ rcvr_shard_alter_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 		struct iproto_retcode* reply = (struct iproto_retcode*)rcvr_send (follower, &msg, data, nelem (data));
 		if (!reply || (reply->data_len < sizeof (reply->ret_code)) || (reply->ret_code != ERR_CODE_OK))
 		{
-			int msg_len = reply->data_len - sizeof (reply->ret_code);
+			static const char no_reply_msg[] = "no reply";
+
+			int msg_len = !reply ? sizeof (no_reply_msg) : (reply->data_len - sizeof (reply->ret_code));
+
 			char msg[msg_len];
-			memcpy (msg, (const char*)reply->data, msg_len);
+			memcpy (msg, (!reply ? no_reply_msg : (const char*)reply->data), msg_len);
 
 			iproto_remote_stop_reconnect (follower);
 			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "can't force leader to peer '%s' with error:%.*s",
