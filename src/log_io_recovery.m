@@ -1976,10 +1976,16 @@ rcvr_shard_alter_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 		{
 			static const char no_reply_msg[] = "no reply";
 
-			int msg_len = !reply ? sizeof (no_reply_msg) : (reply->data_len - sizeof (reply->ret_code));
+			//
+			// Условие, при котором генерируем константное сообщение об ошибке,
+			// так как реальное сообщение мы декодировать не можем
+			//
+			bool no_reply = !reply || (reply->data_len < sizeof (reply->ret_code));
+
+			int msg_len = no_reply ? sizeof (no_reply_msg) : (reply->data_len - sizeof (reply->ret_code));
 
 			char msg[msg_len];
-			memcpy (msg, (!reply ? no_reply_msg : (const char*)reply->data), msg_len);
+			memcpy (msg, (no_reply ? no_reply_msg : (const char*)reply->data), msg_len);
 
 			iproto_remote_stop_reconnect (follower);
 			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "can't force leader to peer '%s' with error:%.*s",
