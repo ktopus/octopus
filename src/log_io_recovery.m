@@ -1971,16 +1971,12 @@ rcvr_shard_alter_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 				{&subcmd , sizeof (subcmd) },
 				{&force  , sizeof (force)  }
 			};
+
 		struct iproto_retcode* reply = (struct iproto_retcode*)rcvr_send (follower, &msg, data, nelem (data));
-		if (!reply || (reply->data_len < sizeof (reply->ret_code)) || (reply->ret_code != ERR_CODE_OK))
+		bool no_reply = !reply || (reply->data_len < sizeof (reply->ret_code));
+		if (no_reply || (reply->ret_code != ERR_CODE_OK))
 		{
 			static const char no_reply_msg[] = "no reply";
-
-			//
-			// Условие, при котором генерируем константное сообщение об ошибке,
-			// так как реальный ответ мы декодировать не можем
-			//
-			bool no_reply = !reply || (reply->data_len < sizeof (reply->ret_code));
 
 			int msg_len = no_reply ? sizeof (no_reply_msg) : (reply->data_len - sizeof (reply->ret_code));
 
