@@ -1978,7 +1978,7 @@ rcvr_shard_alter_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 
 			//
 			// Условие, при котором генерируем константное сообщение об ошибке,
-			// так как реальное сообщение мы декодировать не можем
+			// так как реальный ответ мы декодировать не можем
 			//
 			bool no_reply = !reply || (reply->data_len < sizeof (reply->ret_code));
 
