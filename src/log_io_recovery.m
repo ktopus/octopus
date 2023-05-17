@@ -1977,15 +1977,11 @@ rcvr_shard_alter_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 		if (no_reply || (reply->ret_code != ERR_CODE_OK))
 		{
 			static const char no_reply_msg[] = "no reply";
-
 			int msg_len = no_reply ? sizeof (no_reply_msg) : (reply->data_len - sizeof (reply->ret_code));
-
-			char msg[msg_len];
-			memcpy (msg, (no_reply ? no_reply_msg : (const char*)reply->data), msg_len);
 
 			iproto_remote_stop_reconnect (follower);
 			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "can't force leader to peer '%s' with error:%.*s",
-							  peer_name, msg_len, msg);
+							  peer_name, msg_len, (no_reply ? no_reply_msg : (const char*)reply->data));
 		}
 
 		//
