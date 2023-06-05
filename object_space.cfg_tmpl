@@ -25,6 +25,12 @@ snap_dump_check_rows=0
 # timeout in milliseconds to pause verify indexes process
 snap_dump_check_sleep=10
 
+#
+# Максимальное число элементарных операций, которые может выполнить
+# объект Box до передачи управления другим нитям
+#
+long_op_batch_limit = 1000, ro
+
 on_snapshot_duplicates = [
   {
     index = [
