@@ -698,7 +698,7 @@ static void
 raft_msg_vote_init (Raft* _self, struct raft_msg_vote* _msg)
 {
 	assert (_self && _msg);
-	assert (_self->m_commited && _self->m_executor && !TAILQ_EMPTY (&_self->m_log));
+	assert (!TAILQ_EMPTY (&_self->m_log));
 
 	//
 	// Очищаем память, чтобы у нас всегда было известно начальное состояние
@@ -782,7 +782,6 @@ static void
 raft_msg_pull_init (Raft* _self, struct raft_msg_pull* _msg)
 {
 	assert (_self && _msg);
-	assert (_self->m_commited && _self->m_executor && !TAILQ_EMPTY (&_self->m_log));
 
 	//
 	// Очищаем память, чтобы у нас всегда было известно начальное состояние
@@ -863,14 +862,7 @@ raft_quorum (Raft* _self)
 {
 	assert (_self);
 	assert ((_self->m_mode == SHARD_MODE_POR) || (_self->m_mode == SHARD_MODE_RAFT));
-	assert ((0 <= _self->m_peers_count) && (_self->m_peers_count < UINT8_MAX));
-
-	//
-	// Если текущая конфигурация не имеет инстансов, то возвращаем невалидный
-	// кворум
-	//
-	if (_self->m_peers_count == 0)
-		return 0;
+	assert ((0 < _self->m_peers_count) && (_self->m_peers_count < MAX_SHARD_PEERS));
 
 	//
 	// В режиме POR нам достаточно сохранить запись у себя
@@ -912,6 +904,8 @@ raft_peer_idx (Raft* _self, u8 _peer)
 static void
 raft_deadline_update (Raft* _self)
 {
+	assert (_self);
+
 	//
 	// Случайное число для инициализации генератора случайных чисел,
 	// вычисляемое при старте программы для всех шардов
@@ -954,8 +948,7 @@ raft_deadline_update (Raft* _self)
 static int
 raft_wlog_row (Raft* _self, const struct row_v14* _row, u32 _len, const void* _data)
 {
-	assert (_self);
-	assert (_row);
+	assert (_self && _row);
 	assert ((_row->len > 0) || ((_len > 0) && _data));
 	assert (rcvr_wlog ());
 
@@ -1084,30 +1077,15 @@ static int
 raft_wlog_commit (Raft* _self, struct log_entry* _le)
 {
 	assert (_self && _le);
-	assert (_self->m_commited && _self->m_executor && !TAILQ_EMPTY (&_self->m_log));
+	assert (!TAILQ_EMPTY (&_self->m_log));
 	assert ((_le->flags&LOG_ENTRY_FLAG_PERSIST) != 0);
 	assert (rcvr_wlog ());
 
 	//
 	// Инициализируем заголовок записи
 	//
-	// Для данной записи в качестве @a scn берём текущую подтверждённую запись
-	// шарда, так как при параллельном выполнении запросов с момента создания
-	// самой @a _le могло уже пройти подтверждение части записей и её собственный
-	// @a scn уже может быть не актуален и появление такого @a scn будет
-	// воспринято процессом, пишущим записи в журнал, как ошибка
-	//
-	// Установить в качестве @a scn @ _le->ssn мы тоже не можем, так как часть
-	// записей с предыдущими значениями @a scn ещё могут быть не подтверждены,
-	// а этот @a scn увеличит @a scn шарда в процессе, который собственно пишет
-	// данные в журнал и появление меньших @a scn будет воспринято как ошибка
-	//
-	// Коммитить запись до сохранения данной подтверждающей записи в журнал мы
-	// тоже не можем, так как здесь могут возникать ошибки и принудительные
-	// прерывания
-	//
-	// При всём этом нарушать последовательность @a scn в журнале мы так же не
-	// можем, так как на неё завязана выборка данных и их применение к шардам
+	// @a scn в данном случае нужен, чтобы данная запись корректно фильтровалась
+	// загрузчиками журнала
 	//
 	// @a ssn данной записи не трогаем, оставляем его равным нулю, так как на
 	// этом завязан расчёт накопленной контрольной суммы журнала по шарду, а
@@ -1120,7 +1098,7 @@ raft_wlog_commit (Raft* _self, struct log_entry* _le)
 	struct row_v14 row;
 	memset (&row, 0, sizeof (row));
 	row.shard_id = _self->m_id;
-	row.scn      = _self->m_commited->ssn;
+	row.scn      = TAILQ_LAST (&_self->m_log, log_tailq)->scn;
 	row.tag      = shard_commit|TAG_WLOG;
 	row.tm       = ev_now ();
 
@@ -1155,7 +1133,7 @@ static int
 raft_wlog_vote (Raft* _self, u64 _term, u8 _vote)
 {
 	assert (_self);
-	assert (_self->m_commited && _self->m_executor && !TAILQ_EMPTY (&_self->m_log));
+	assert (!TAILQ_EMPTY (&_self->m_log));
 	assert (_term > 0);
 	assert (_vote > 0);
 	assert (rcvr_wlog ());
@@ -1177,7 +1155,7 @@ raft_wlog_vote (Raft* _self, u64 _term, u8 _vote)
 	struct row_v14 row;
 	memset (&row, 0, sizeof (row));
 	row.shard_id = _self->m_id;
-	row.scn      = _self->m_commited->ssn;
+	row.scn      = TAILQ_LAST (&_self->m_log, log_tailq)->scn;
 	row.tag      = shard_vote|TAG_WLOG;
 	row.tm       = ev_now ();
 
@@ -1230,8 +1208,7 @@ raft_wlog_vote (Raft* _self, u64 _term, u8 _vote)
 static int
 raft_wlog_entry (Raft* _self, struct log_entry* _le)
 {
-	assert (_self);
-	assert (_le);
+	assert (_self && _le);
 	assert ((_le->flags&LOG_ENTRY_FLAG_PERSIST) == 0);
 	assert ((_le->tag&TAG_TYPE_MASK) == TAG_WLOG);
 	assert (rcvr_wlog ());
@@ -1310,7 +1287,6 @@ static void
 raft_wlog_remove (Raft* _self)
 {
 	assert (_self);
-	assert (_self->m_commited && _self->m_executor && !TAILQ_EMPTY (&_self->m_log));
 
 	//
 	// Если работает журнал, то это значит, что мы получили команду удаления
@@ -1367,6 +1343,7 @@ static void
 raft_run_crc_update (Raft* _self, u64 _ssn, u32 _len, const void* _data)
 {
 	assert (_self);
+	assert ((_len > 0) && _data);
 	assert ((_self->m_last_crc_ssn == 0) || (_self->m_last_crc_ssn + 1) == _ssn);
 
 	//
@@ -1623,6 +1600,8 @@ raft_workers_stop (Raft* _self)
 static bool
 raft_is_local (Raft* _self)
 {
+	assert (_self);
+
 	for (int i = 0; i < _self->m_peers_count; ++i)
 	{
 		if (_self->m_peers[i] == cfg_hostname_id ())
@@ -1682,6 +1661,9 @@ raft_is_valid (Raft* _self)
 static void
 raft_set_term (Raft* _self, u64 _term)
 {
+	assert (_self);
+	assert (_term > 0);
+
 	//
 	// Если задан новый выборный срок, то сбрасываем голос и переходим,
 	// иначе ничего не меняем
@@ -1694,16 +1676,14 @@ raft_set_term (Raft* _self, u64 _term)
 }
 
 /**
- * @brief Сменить свою роль на роль лидера заданного выборного цикла
+ * @brief Сменить свою роль на роль лидера текущего выборного цикла
  */
 static void
-raft_as_leader (Raft* _self, u64 _term)
+raft_as_leader (Raft* _self)
 {
 	assert (_self);
-	assert (_self->m_commited && _self->m_executor && !TAILQ_EMPTY (&_self->m_log));
-	assert (rcvr_mode () == RCVR_MODE_NORMAL);
-	assert (_self->m_term <= _term);
 	assert (raft_is_valid (_self));
+	assert (rcvr_mode () == RCVR_MODE_NORMAL);
 	assert (raft_peer_idx (_self, cfg_hostname_id ()) == 0);
 
 	//
@@ -1716,11 +1696,6 @@ raft_as_leader (Raft* _self, u64 _term)
 	// Останавливаем нить наблюдения за лидером
 	//
 	raft_check_leader_stop (_self);
-
-	//
-	// Переходим в новый выборный срок
-	//
-	raft_set_term (_self, _term);
 
 	//
 	// Устанавливаем текущую роль
@@ -1748,12 +1723,11 @@ static void
 raft_as_candidate (Raft* _self, u64 _term)
 {
 	assert (_self);
-	assert (_self->m_commited && _self->m_executor && !TAILQ_EMPTY (&_self->m_log));
 	assert ((_self->m_term < _term));
 	assert (_self->m_role == SHARD_ROLE_FOLLOWER);
+	assert (_self->m_check_leader == fiber);
 	assert (raft_is_valid (_self));
 	assert (rcvr_mode () == RCVR_MODE_NORMAL);
-	assert (_self->m_check_leader == fiber);
 
 	//
 	// При переходе к роли кандидата останавливаем обработку входящих запросов
@@ -1917,9 +1891,7 @@ raft_as_follower (Raft* _self, u64 _term, int _restart)
 static struct log_entry*
 raft_log_entry_alloc_dummy (Raft* _self, u64 _prev_term, u64 _scn, u64 _term)
 {
-	//
-	// При создании записи "пустышки" лог должен быть пуст
-	//
+	assert (_self);
 	assert (TAILQ_EMPTY (&_self->m_log));
 
 	//
@@ -1951,6 +1923,8 @@ raft_log_entry_alloc_dummy (Raft* _self, u64 _prev_term, u64 _scn, u64 _term)
 	// закоммиченной обеспечивается вызывающим кодом
 	//
 	TAILQ_INSERT_TAIL (&_self->m_log, le, link);
+	++_self->m_log_size;
+
 	return le;
 }
 
@@ -1967,18 +1941,11 @@ static struct log_entry*
 raft_log_entry_alloc (Raft* _self, int _state, u64 _scn, u64 _prev_term, u64 _ssn,
 					  u64 _term, u16 _tag, double _tm, u32 _len, const void* _data)
 {
-	//
-	// При создании записи лог не должен быть пуст
-	//
+	assert (_self);
 	assert (!TAILQ_EMPTY (&_self->m_log));
-	//
-	// Тип обязательно должен быть TAG_WLOG
-	//
 	assert ((_tag&TAG_TYPE_MASK) == TAG_WLOG);
-	//
-	// И @a ssn и @a term должны быть назначены
-	//
 	assert ((_ssn > 0) && (_term > 0));
+	assert (_scn <= _ssn);
 
 	//
 	// Последняя запись в журнале (не важно, сохранённая на диске и подтверждённая
@@ -1989,6 +1956,7 @@ raft_log_entry_alloc (Raft* _self, int _state, u64 _scn, u64 _prev_term, u64 _ss
 	//
 	// Проверяем связность лога
 	//
+	assert (last_le->scn <= _scn);
 	assert (last_le->ssn == (_ssn - 1));
 	assert (last_le->term == _prev_term);
 
@@ -2020,6 +1988,8 @@ raft_log_entry_alloc (Raft* _self, int _state, u64 _scn, u64 _prev_term, u64 _ss
 	// Добавляем новую запись в лог
 	//
 	TAILQ_INSERT_TAIL (&_self->m_log, le, link);
+	++_self->m_log_size;
+
 	return le;
 }
 
@@ -2101,11 +2071,10 @@ raft_log_entry_persist (Raft* _self, struct log_entry* _le)
  *                 сборки без ассертов оборачиваем в макро UNP
  */
 static void
-raft_log_entry_discard (Raft *_self, struct log_entry *_le, bool UNP (_head))
+raft_log_entry_remove (Raft *_self, struct log_entry *_le, bool UNP (_head))
 {
-	//
-	// Проверяем, что позиция записи в списке соответствует ожиданиям
-	//
+	assert (_self);
+	assert (_self->m_log_size > 0);
 	assert (( _head && (_le == TAILQ_FIRST (&_self->m_log))) ||
 			(!_head && (_le == TAILQ_LAST  (&_self->m_log, log_tailq))));
 
@@ -2113,6 +2082,8 @@ raft_log_entry_discard (Raft *_self, struct log_entry *_le, bool UNP (_head))
 	// Собственно удаляем запись из лога и из памяти
 	//
 	TAILQ_REMOVE (&_self->m_log, _le, link);
+	--_self->m_log_size;
+
 	sfree (_le);
 }
 
@@ -2196,22 +2167,27 @@ raft_log_truncate (Raft* _self, u64 _needle)
 		//
 		// Удаляем запись из хвоста лога
 		//
-		raft_log_entry_discard (_self, le, LOG_ENTRY_TAIL);
+		raft_log_entry_remove (_self, le, LOG_ENTRY_TAIL);
 	}
 }
 
 /**
- * @brief Установить запись как закоммиченную
+ * @brief Применить запись к шарду
  */
 static void
-raft_log_entry_mark_commited (Raft* _self, struct log_entry* _le)
+raft_log_entry_apply (Raft* _self, struct log_entry* _le)
 {
 	assert (_self && _le);
 	//
-	// Все записи должны подтверждаться строго последовательно и только один раз
+	// Все записи должны применяться строго последовательно и только
+	// один раз
 	//
-	assert (_self->m_commited->term == _le->prev_term);
-	assert ((_self->m_commited->ssn + 1) == _le->ssn);
+	assert (_self->m_applied->term == _le->prev_term);
+	assert ((_self->m_applied->ssn + 1) == _le->ssn);
+	//
+	// Применяемая запись находится либо до либо совпадает с закоммиченной
+	//
+	assert (_le->ssn <= _self->m_commited->ssn);
 
 	//
 	// Если задано, то применяем запись к шарду (в этой точке окончательно
@@ -2220,6 +2196,128 @@ raft_log_entry_mark_commited (Raft* _self, struct log_entry* _le)
 	//
 	if ((_le->flags&LOG_ENTRY_FLAG_AUTO_APPLY) != 0)
 		raft_apply (_self, _le->flags, _le->ssn, _le->tag, _le->len, _le->data);
+
+	//
+	// ВременнЫе задержки считаем только для записей, отличных от
+	// nop|TAG_WLOG
+	//
+	// Применение записей на лидере идёт по отдельной логике, однако там
+	// создание новых записей по идее блокируется до завершения выполнения
+	// длительной операции. Поэтому в данном случае применение записей
+	// совпадает с их коммитом, что нас вполне устраивает
+	//
+	// FIXME: с другой стороны нет никаких ограничений на коммит записей на
+	//        лидере в процессе выполнения длительной операции. Решение о
+	//        такой возможности принимает разработчик модуля. В общем пока
+	//        этот вопрос отложен до первой реализации длительных операций
+	//        в модуле Box
+	//
+	if (_le->tag != (nop|TAG_WLOG))
+	{
+		_self->m_apply_ts  = ev_now ();
+		_self->m_apply_lag = _self->m_apply_ts - _le->tm;
+	}
+
+	//
+	// Сдвигаем указатель применённых записей лога
+	//
+	_self->m_applied = _le;
+}
+
+/**
+ * @brief Попытаться применить все записи до закоммиченной
+ *
+ * Записи будут применяться до тех пор, пока не будут применены все записи
+ * до заданного @a _ssn или не будет обнаружен запуск длительной операции.
+ * В в случае обнаружения запуска длительной операции процесс применения
+ * записей будет прерван и управление возвращено вызывающей процедуре.
+ */
+static void
+raft_log_apply_to (Raft* _self)
+{
+	assert (_self);
+	assert (_self->m_applied);
+	assert (_self->m_commited);
+
+	//
+	// Идём по всему списку записей, начиная от следующей за последней
+	// применённой и до закоммиченной включительно. Таким образом все
+	// записи мы применяем только один
+	//
+	// Если в процессе применения была запущена длительная операция, то
+	// процесс пприменения прерывается, так как сначала объект состояния
+	// должен завершить выполнения операции
+	//
+	for (struct log_entry* le = TAILQ_NEXT (_self->m_applied, link);
+		 le && (le->ssn <= _self->m_commited->ssn) && ([_self->m_executor opstate] == 0);
+		 le = TAILQ_NEXT (le, link))
+	{
+		//
+		// Все применяемые записи должны быть сохранены в журнале и не могут
+		// быть заглушкой (поскольку заглушка всегда "применена")
+		//
+		assert ((le->flags&LOG_ENTRY_FLAG_PERSIST) != 0);
+		assert ((le->flags&LOG_ENTRY_FLAG_DUMMY) == 0);
+
+		//
+		// Здесь у записи не должно быть ждущей нити
+		//
+		assert (!le->waiter);
+
+		//
+		// Применяем запись к шарду и сдвигаем указатель на последнюю
+		// применённую запись
+		//
+		raft_log_entry_apply (_self, le);
+	}
+
+	//
+	// Удаляем все применённые записи из памяти кроме последней, они
+	// больше не понадобятся
+	//
+	struct log_entry* le;
+	struct log_entry* tmp;
+	TAILQ_FOREACH_SAFE (le, &_self->m_log, link, tmp)
+	{
+		//
+		// Заканчиваем, как только добрались до последней применённой записи.
+		// Её саму оставляем в логе для того, чтобы с неё начинать следующую
+		// итерацию
+		//
+		if (le == _self->m_applied)
+			break;
+
+		//
+		// Удаляем только применённые записи
+		//
+		assert (le->ssn < _self->m_applied->ssn);
+
+		//
+		// Здесь у записи не должно быть ждущей нити
+		//
+		assert (!le->waiter);
+
+		//
+		// Удаляем запись с головы лога
+		//
+		raft_log_entry_remove (_self, le, LOG_ENTRY_HEAD);
+	}
+}
+
+/**
+ * @brief Установить запись как закоммиченную
+ */
+static void
+raft_log_entry_commit (Raft* _self, struct log_entry* _le)
+{
+	assert (_self && _le);
+	assert (_self->m_commited);
+	//
+	// Все записи должны подтверждаться строго последовательно и только
+	// один раз
+	//
+	assert (_self->m_commited->term == _le->prev_term);
+	assert ((_self->m_commited->ssn + 1) == _le->ssn);
 
 	//
 	// ВременнЫе задержки считаем только для записей, отличных от nop|TAG_WLOG
@@ -2238,6 +2336,17 @@ raft_log_entry_mark_commited (Raft* _self, struct log_entry* _le)
 
 /**
  * @brief Закоммитить все записи до заданного @a _ssn
+ *
+ * Записи будут коммититься до тех пор, пока не будут закоммичены все записи
+ * до заданного @a _ssn.
+ *
+ * Для всех закоммиченных записей, для которых обнаружены ожидающие нити, эти
+ * нити будут прерваны. Поскольку перед прерыванием запись подтверждается, то
+ * их эти нити могут обнаружить этот факт и соответствующим образом его
+ * обработать.
+ *
+ * После коммита записей будет выполнена попытка применить все закоммиченные
+ * записи к шарду, как новые, так и те, что остались в очереди не применёнными.
  */
 static void
 raft_log_commit_to (Raft* _self, u64 _ssn)
@@ -2247,10 +2356,12 @@ raft_log_commit_to (Raft* _self, u64 _ssn)
 
 	//
 	// Идём по всему списку записей, начиная от следующей за последней
-	// подтверждённой. Таким образом все записи мы подтверждаем только один
+	// закоммиченной. Таким образом все записи мы подтверждаем только один
 	// раз, даже если нам повторно приходит один и тот же @a _ssn
 	//
-	for (struct log_entry* le = TAILQ_NEXT (_self->m_commited, link); le && (le->ssn <= _ssn); le = TAILQ_NEXT (le, link))
+	for (struct log_entry* le = TAILQ_NEXT (_self->m_commited, link);
+		 le && (le->ssn <= _ssn);
+		 le = TAILQ_NEXT (le, link))
 	{
 		//
 		// Все подтверждаемые записи должны быть сохранены в журнале и не могут
@@ -2265,9 +2376,9 @@ raft_log_commit_to (Raft* _self, u64 _ssn)
 		assert (le->waiter != fiber);
 
 		//
-		// Маркируем запись лога как подтверждённую
+		// Маркируем запись лога как закоммиченную
 		//
-		raft_log_entry_mark_commited (_self, le);
+		raft_log_entry_commit (_self, le);
 
 		//
 		// Если запись находится в ожидании кворума в raft_log_entry_submit
@@ -2284,47 +2395,17 @@ raft_log_commit_to (Raft* _self, u64 _ssn)
 		//
 		if (le->waiter)
 		{
-			//
-			// FIXME: отладочный вывод. Для удаления
-			//
-			say_debug ("%s: shard:%"PRIu16" resume worker for ssn:%"PRIu64,
+			say_info ("%s: shard:%"PRIu16" resume worker for ssn:%"PRIu64,
 					   __func__, _self->m_id, le->ssn);
 			resume (le->waiter, NULL);
 		}
 	}
 
 	//
-	// Здесь у нас точно нет ни одной нити, которая могла бы ждать закоммиченные
-	// записи, поэтому их можно безопасно удалить из памяти, они в любом случае
-	// больше не понадобятся
+	// Всё, что задано закоммичено. Пытаемся применить закоммиченные записи
+	// к шарду и почистить лог
 	//
-	struct log_entry* le;
-	struct log_entry* tmp;
-	TAILQ_FOREACH_SAFE (le, &_self->m_log, link, tmp)
-	{
-		//
-		// Заканчиваем, как только добрались до последней закоммиченной записи.
-		// Её саму оставляем в логе для связывания с ней новых записей
-		//
-		if (le == _self->m_commited)
-			break;
-
-		//
-		// Удаляем только закоммиченные записи
-		//
-		assert (le->ssn < _self->m_commited->ssn);
-
-		//
-		// Здесь у записи не должно быть ждущей нити, она должна была так или
-		// иначе завершиться
-		//
-		assert (!le->waiter);
-
-		//
-		// Удаляем запись с головы лога
-		//
-		raft_log_entry_discard (_self, le, LOG_ENTRY_HEAD);
-	}
+	raft_log_apply_to (_self);
 }
 
 /**
@@ -2335,6 +2416,21 @@ raft_log_commit_to (Raft* _self, u64 _ssn)
  *
  * Для обнаружения завершения загрузки реагируем на смену состояния шарда,
  * записи wlog_cut|TAG_SYS сюда не доходят.
+ *
+ * Данный метод вызывается при коммите записи, а так же при загрузке записей
+ * с помощью метода recover_row (если это служебные записи) и при смене состояния
+ * шарда.
+ *
+ * При выполнении длительных операций коммиты записей и обработка записей через
+ * recover_row приостанавливаются на всё время выполнения операции, при этом
+ * в случае режима RAFT получение записей от лидера не блокируется и внутренний
+ * лог продолжает накапливать записи, что позволяет не выключать инстанс из
+ * работы в составе шарда.
+ *
+ * Однако изменения статуса шарда могут приходить и пареллельно выполнению
+ * длительных операций и объект состояния может на них реагировать в том числе
+ * и досрочным прерыванием длительной операции (например при переходе шарда в
+ * невалидное состояние).
  */
 static void
 raft_apply (Raft* _self, u8 _flags, u64 _ssn, u16 _tag, u32 _len, const void* _data)
@@ -2576,7 +2672,7 @@ raft_apply (Raft* _self, u8 _flags, u64 _ssn, u16 _tag, u32 _len, const void* _d
 					// в текущем выборном цикле
 					//
 					if (is_a_leader)
-						raft_as_leader (_self, _self->m_term);
+						raft_as_leader (_self);
 					else
 						raft_as_follower (_self, _self->m_term, RAFT_AS_FOLLOWER_RESTART_ALL);
 					break;
@@ -2954,11 +3050,13 @@ raft_append (Raft* _self, u8 _peer, u8 _flags, u64 _scn, u64 _prev_term, u64 _ss
 	// записи до закоммиченной из нашего лога уже были удалены и прочесть их
 	// обратно из журнала мы не можем
 	//
-	// Тем не менее поскольку такие записи всё же могут приходить с фолловера,
-	// на который до этого данный инстанс, как лидер, уже отправил эту запись
+	// Тем не менее такие записи всё же могут приходить с фолловеров, на которые
+	// до этого данный инстанс, как кандитат или лидер, уже отправил эту запись
 	// и закоммитил её у себя (не успев это сделать на фолловере с помощью
-	// дополнительного nop), который стал кандидатом и теперь прислал нам эту
-	// запись обратно при процедуре начальной синхронизации своего лога
+	// дополнительного nop или перейдя в режим фолловера из режима кандадата в
+	// результате запуска длительной операции), которые стали кандидатами и теперь
+	// прислали нам эту запись обратно при процедуре начальной синхронизации уже
+	// своих логов
 	//
 	// Чтобы не городить огород но и не обманывать фолловера не подтверждаем
 	// такие записи но и не уходим в ошибку шарда. Если логи не совпадают, то
@@ -3099,7 +3197,7 @@ raft_append (Raft* _self, u8 _peer, u8 _flags, u64 _scn, u64 _prev_term, u64 _ss
 		// прерываемые нити в порядке, обратном добавлению записей в лог.
 		// Поэтому вызываем не raft_log_trucate, а метод попроще
 		//
-		raft_log_entry_discard (_self, le, LOG_ENTRY_TAIL);
+		raft_log_entry_remove (_self, le, LOG_ENTRY_TAIL);
 
 		//
 		// Лидеру сообщаем, что он может попытаться повторить добавление
@@ -3516,9 +3614,9 @@ static bool
 raft_log_entry_approve (Raft* _self, struct log_entry* _le, u64* _new_term)
 {
 	assert (_self);
-	assert (_self->m_commited && !TAILQ_EMPTY (&_self->m_log));
 	assert ((_self->m_role == SHARD_ROLE_LEADER) || (_self->m_role == SHARD_ROLE_CANDIDATE));
 	assert (_le && ((_le->flags&LOG_ENTRY_FLAG_DUMMY) == 0));
+	assert (_self->m_commited);
 
 	//
 	// Если запись удалось сохранить на заданном минимально необходимом числе
@@ -3543,19 +3641,9 @@ raft_log_entry_approve (Raft* _self, struct log_entry* _le, u64* _new_term)
 		if (r > 0)
 		{
 			//
-			// Подтверждаем все записи до текущей включительно
-			//
-			// Здесь будут вызваны все предыдущие записи, ожидающие кворума, с их
-			// прерыванием (соответственно они пойдут по следующей ветке условия).
-			// При этом в raft_log_commit_to такие записи к моменту вызова ожидающих
-			// нитей будут помечены как закоммиченные
+			// Запускаем подтверждение всех записей до текущей включительно
 			//
 			raft_log_commit_to (_self, _le->ssn);
-
-			//
-			// Всё должно быть закоммичено до текущей записи включительно
-			//
-			assert (_le == _self->m_commited);
 
 			//
 			// Обновляем время подтверждения активности лидера на случай переключения
@@ -3667,7 +3755,7 @@ static u64
 raft_submit (Raft* _self, int _state, u16 _tag, u32 _len, const void* _data, u64* _new_term)
 {
 	assert (_self);
-	assert (_self->m_commited && _self->m_executor && !TAILQ_EMPTY (&_self->m_log));
+	assert (!TAILQ_EMPTY (&_self->m_log));
 	assert (((_tag&TAG_TYPE_MASK) == TAG_WLOG) && rcvr_wlog ());
 
 	//
@@ -3717,7 +3805,17 @@ raft_submit (Raft* _self, int _state, u16 _tag, u32 _len, const void* _data, u64
 	// большинстве фолловеров, тогда нам гарантируется, что она применена к
 	// состоянию шарда на лидере
 	//
-	u64 scn = (raft_quorum (_self) == 1) ? ssn : _self->m_commited->ssn;
+	u64 scn = 0;
+	switch (raft_quorum (_self))
+	{
+		case 1:
+			scn = ssn;
+			break;
+
+		default:
+			scn = _self->m_commited->ssn;
+			break;
+	}
 
 	//
 	// Создаём новую запись в логе как продолжение предыдущей с заданным набором
@@ -3744,12 +3842,6 @@ static u64
 raft_submit_sop (Raft* _self, struct shard_op* _sop, u64* _new_term)
 {
 	assert (_sop && (_sop->peers_crc == 0));
-	assert (_self->m_commited && _self->m_executor && !TAILQ_EMPTY (&_self->m_log));
-	//
-	// Сабмитить конфигурацию можно только если состояние шарда полностью
-	// определено и в логе нет отложенных операций
-	//
-	assert (_self->m_commited == TAILQ_LAST (&_self->m_log, log_tailq));
 	//
 	// Проверяем, что конфигурацию меняет либо лидер шарда, либо кандидат,
 	// но только если он собирается стать лидером
@@ -4054,6 +4146,25 @@ raft_run_crc_submit (va_list _ap)
 }
 
 /**
+ * @brief Проверить размер лога перед этим попытавщись применить закоммиченные
+ *        записи и почистить лог
+ */
+static i8
+raft_check_log_size (Raft* _self)
+{
+	//
+	// Пытаемся применить закоммиченные записи и почистить лог
+	//
+	raft_log_apply_to (_self);
+
+	//
+	// Возвращаем результат проверки размера лога
+	//
+	return ((cfg.log_size_limit <= 0) || (_self->m_log_size < cfg.log_size_limit)) ?
+			SHARD_STATE_VALID_D : SHARD_STATE_RETRY_LATER_D;
+}
+
+/**
  * @brief Отдельная нить, реализующая наблюдение за активностью лидера и
  *        организующая перевыборы в случае её длительного отсутствия
  *
@@ -4153,10 +4264,44 @@ raft_check_leader (va_list _ap)
 		}
 
 		//
-		// Из-за того, что выполняется синхронизация лога и запись конфигурации весь
-		// последующий код критический и его надо выполнять в режиме исключительной
-		// блокировки шарда от параллельных запросов иначе можем получить месиво в
-		// логе
+		// Проверяем размер лога (заодно здесь он может быть сокращён). Если
+		// он больше или равен лимиту, то данный инстанс стать лидером шарда
+		// не может, так как заранее известно, что он не смог получить с лидера
+		// все записи
+		//
+		if (raft_check_log_size (self) != SHARD_STATE_VALID_D)
+		{
+			say_warn ("%s shard:%"PRIu16" log size:%i is exceeded log size limit:%i, "
+					  "skip vote", __func__, self->m_id, self->m_log_size, cfg.log_size_limit);
+
+			raft_deadline_update (self);
+			continue;
+		}
+
+		//
+		// Проверяем завершена ли на данном инстансе длительная операция. Если
+		// нет, то данный инстанс не торгуется за лидерство, так как нормально
+		// обрабатывать запросы клиентов не сможет пока она не завершиться
+		//
+		// Длительная операция может быть уже запущена, хотя размер лога ещё
+		// не достиг лимита, или при применении лога может быть запущена новая
+		// длительная операция, поэтому данная проверка помещается после
+		// проверки размера лога
+		//
+		if ([self->m_executor opstate] != 0)
+		{
+			say_warn ("%s shard:%"PRIu16" is doing long operation, skip vote",
+					  __func__, self->m_id);
+
+			raft_deadline_update (self);
+			continue;
+		}
+
+		//
+		// Из-за того, что выполняется синхронизация лога и запись конфигурации
+		// весь последующий код критический и его надо выполнять в режиме
+		// исключительной блокировки шарда от параллельных запросов иначе
+		// можем получить месиво в логе
 		//
 		wlock (rcvr_lock (self->m_id));
 
@@ -4194,17 +4339,18 @@ raft_check_leader (va_list _ap)
 		//
 		// Сложные случаи и реакция на них:
 		//     * при вылете лидера, если один из фолловеров стал кандидатом и
-		//       увеличил свой терм, но опросить все фолловеры не успел, так как
-		//       предыдущий лидер снова стал доступен (например "мигнула" сеть)
-		//       и разослал большинству фолловеров новые записи. В этом случае
-		//       от этих фолловеров на запрос о голосовании придёт отказ по
-		//       причине того, что их логи длинее лога запросившего. В дальнейшем
-		//       при добавлении записей предыдущий лидер попытается добавить
-		//       запись на данный инстанс и получит ответ с большим выборным
-		//       сроком. После этого он автоматически перейдёт в режим фолловера
-		//       в новом выборном сроке и в дальнейшем будет выбран лидер с
-		//       максимальным логом (возможно и старый лидер) в новом выборном
-		//       сроке
+		//       увеличил свой терм, но опросить все фолловеры не успел, так
+		//       как предыдущий лидер снова стал доступен (например "мигнула"
+		//       сеть) и разослал большинству фолловеров новые записи. В этом
+		//       случае от этих фолловеров на запрос о голосовании придёт отказ
+		//       по причине того, что их логи длинее лога запросившего.
+		//
+		//       В дальнейшем при добавлении записей предыдущий лидер попытается
+		//       добавить запись на данный инстанс и получит ответ с большим
+		//       выборным сроком. После этого он автоматически перейдёт в режим
+		//       фолловера в новом выборном сроке и в дальнейшем будет выбран
+		//       лидер с максимальным логом (возможно и старый лидер) в новом
+		//       выборном сроке
 		//
 		//     * при развале системы на две и более части в одной или нескольких
 		//       частях будут происходить попытки выбора нового лидера с увеличением
@@ -4269,6 +4415,7 @@ raft_check_leader (va_list _ap)
 			// для голосования это всегда большинство инстансов шарда, поэтому
 			// метод raft_quorum здесь не используем
 			//
+			assert ((0 < self->m_peers_count) && (self->m_peers_count < MAX_SHARD_PEERS));
 			int quorum = self->m_peers_count/2 + 1;
 			//
 			// Для режима POR, когда процедура перевыборов запускается вручную,
@@ -4343,21 +4490,27 @@ raft_check_leader (va_list _ap)
 		// фолловере не все записи в логе применены к состоянию шарда
 		//
 		{
+			//
+			// Проходим по всем незакоммиченным записям. Это те записи, на которые
+			// не было получено кворума предыдущим лидером. Здесь инстансу
+			// нужно на них самостоятельно получить кворум и их закоммитить
+			//
+			// В процессе коммита и применения записей к шарду могла быть
+			// запущена длительная операция. При обнаружении этого распространение
+			// лога прерываем, данный инстанс пока не может быть лидером
+			//
 			u64 new_term = 0;
-			for (struct log_entry* le = TAILQ_NEXT (self->m_commited, link); le; le = TAILQ_NEXT (le, link))
+			for (struct log_entry* le = TAILQ_NEXT (self->m_commited, link);
+				 le && (self->m_applied == self->m_commited) && ([self->m_executor opstate] == 0);
+				 le = TAILQ_NEXT (le, link))
 			{
 				//
-				// Сохраняем запись в логе на минимально необходимом числе инстансов.
-				// Если этого сделать не удалось, то прерываем процедуру распространения
-				// лога
+				// Сохраняем запись в логе на минимально необходимом числе
+				// инстансов. Если этого сделать не удалось, то прерываем
+				// процедуру распространения лога
 				//
 				// Для режима POR здесь будет подтверждено локальное сохранение
 				// записи. Для данного режима этого достаточно
-				//
-				// FIXME: здесь не учитываем выборные срока ответивших инстансов, так
-				//        как негде применить максимальный выборный срок при ошибке.
-				//        Поэтому рассчитываем, что срок подтянется при последующих
-				//        запросах
 				//
 				if (!raft_log_entry_store (self, le, &new_term))
 					break;
@@ -4365,7 +4518,11 @@ raft_check_leader (va_list _ap)
 				//
 				// Если запись удалось сохранить на минимально необходимом числе
 				// инстансов, то пишем в журнал специальную запись с подтверждением
-				// коммита (если запись не является самоподтверждаемой)
+				// коммита (если запись не является самоподтверждаемой). Эта запись
+				// говорит о том, что все записи до заданной включительно должны
+				// быть применены к состоянию шарда, но при этом они не обязательно
+				// применены к нему, так как некоторые могут долго выполняться и
+				// применение всех последующих будет приостановлено
 				//
 				int r = (le->scn < le->ssn) ? raft_wlog_commit (self, le) : 1;
 
@@ -4386,23 +4543,30 @@ raft_check_leader (va_list _ap)
 				}
 
 				//
-				// Подтверждаем все записи до текущей включительно
+				// Коммитим и применяем записи до текущей включительно
 				//
 				raft_log_commit_to (self, le->ssn);
-
-				//
-				// Всё должно быть закоммичено до текущей записи включительно
-				//
-				assert (le == self->m_commited);
 			}
 
 			//
-			// Если не удалось закоммитить весь лог
+			// Если не удалось распространить на фолловеры весь лог или
+			// полностью закоммитить и применить его локально (например в
+			// результате запуска длительной операции) или на инстансе
+			// запущена длительная операция (при этом лог может быть полностью
+			// распространён, закоммичен и применён если длительная операция
+			// запустилась в результате коммита и применения последней записи
+			// лога), то данный инстанс не может стать лидером, так как не
+			// сможет немедленно применить к себе новую конфигурацию, стать
+			// лидером и начать принимать запросы и рассылать NOP'ы.
+			// Возвращаемся к роли, которая у него образовалась в результате
+			// последней применённой конфигурации
 			//
-			if (self->m_commited != TAILQ_LAST (&self->m_log, log_tailq))
+			if ((self->m_applied != self->m_commited) ||
+				(self->m_commited != TAILQ_LAST (&self->m_log, log_tailq)) ||
+				([self->m_executor opstate] != 0))
 			{
-				say_warn ("%s: shard:%"PRIu16" can't commit log, fallback into "
-						  "last applied role", __func__, self->m_id);
+				say_warn ("%s: shard:%"PRIu16" can't distribute or commit log, "
+						  "fallback into last applied role", __func__, self->m_id);
 
 				//
 				// Если необходимо, то переходим в новый выборный срок
@@ -4425,7 +4589,12 @@ raft_check_leader (va_list _ap)
 		}
 
 		//
-		// Всё, наш лог закоммичен, мы остались в роли кандидата и можем
+		// Здесь никаких длительных операций запущено быть не может
+		//
+		assert ([self->m_executor opstate] == 0);
+
+		//
+		// Всё, наш лог распространён, мы остались в роли кандидата и можем
 		// переходить к конструированию и записи новой конфигурации
 		//
 		say_info ("%s: shard:%"PRIu16" log is commited, generate new sop",
@@ -4859,7 +5028,19 @@ raft_check_request (Raft* _self, struct raft_msg_header* _mhd)
 	}
 
 	//
-	// Всё нормально, запрос можно принимать и работать
+	// Применяем закоммиченные записи и, если возможно, то сокращаем размер
+	// лога
+	//
+	if (raft_check_log_size (_self) != SHARD_STATE_VALID_D)
+	{
+		say_warn ("%s: shard:%"PRIu16" log size: %i is exceeded log size limit: %i",
+				   __func__, _self->m_id, _self->m_log_size, cfg.log_size_limit);
+		return SHARD_STATE_RETRY_LATER_D;
+	}
+
+	//
+	// Если всё нормально,
+	// запрос можно принимать и работать
 	//
 	// Принимаем RAFT-запросы даже в режиме POR-синхронизации, так как POR-лидеру
 	// может потребоваться принудительно запросить нашу синхронизацию со своим
@@ -5222,7 +5403,7 @@ raft_init_with_sop (Raft* _self, const struct shard_op* _sop)
 	_self->m_run_crc = _sop->run_crc;
 
 	//
-	// Создаём "закоммиченную" псевдо-запись в логе
+	// Создаём "закоммиченную" и "применённую" псевдо-запись в логе
 	//
 	// Это либо команда создания шарда из лога и тогда _sop->scn == 0, но сама
 	// команда создания имеет ssn == 1. Либо команда загрузки шарда из снапшота
@@ -5230,7 +5411,9 @@ raft_init_with_sop (Raft* _self, const struct shard_op* _sop)
 	//
 	// FIXME: проверить корректность условия ssn == _sop->scn
 	//
-	_self->m_commited = raft_log_entry_alloc_dummy (_self, _sop->prev_term, (_sop->scn > 0) ? _sop->scn : 1, _sop->term);
+	_self->m_applied = _self->m_commited =
+			raft_log_entry_alloc_dummy (_self, _sop->prev_term, ((_sop->scn > 0) ? _sop->scn : 1),
+										_sop->term);
 
 	//
 	// Проверяем наличие вкомпилированного модуля, который реализует управление
@@ -5295,6 +5478,16 @@ init_with_id:(u16)_id
 	m_term = 0;
 
 	//
+	// Ни одной записи ещё не было применено
+	//
+	m_apply_ts = 0;
+
+	//
+	// Соответственно и не лагало
+	//
+	m_apply_lag = 0;
+
+	//
 	// Ни одной записи ещё не было закоммичено
 	//
 	m_commit_ts = 0;
@@ -5336,6 +5529,12 @@ init_with_id:(u16)_id
 	// Лог пустой
 	//
 	TAILQ_INIT (&m_log);
+	m_log_size = 0;
+
+	//
+	// Никаких применённых записей нет, даже заглушки
+	//
+	m_applied = NULL;
 
 	//
 	// Никаких закоммиченных записей нет, даже заглушки
@@ -5401,7 +5600,7 @@ free
 		struct log_entry* le;
 		struct log_entry* tmp;
 		TAILQ_FOREACH_SAFE (le, &m_log, link, tmp)
-			raft_log_entry_discard (self, le, LOG_ENTRY_HEAD);
+			raft_log_entry_remove (self, le, LOG_ENTRY_HEAD);
 	}
 
 	//
@@ -5509,6 +5708,14 @@ recover_row:(const struct row_v14*)_row source:(int)_source
 		if (m_executor)
 		{
 			//
+			// К моменту получения данной команды все длительные операции
+			// уже должны быть завершены (так как если данные загружаются в
+			// шард в составе снапшота и запущена длительная операция, то
+			// загрузка данных будет приостановлена перед обработкой shard_final)
+			//
+			assert ([m_executor opstate] == 0);
+
+			//
 			// Проверяем текущее состояние шарда
 			//
 			switch ([m_executor state])
@@ -5609,7 +5816,7 @@ recover_row:(const struct row_v14*)_row source:(int)_source
 		//
 		// Загружаем конфигурацию в шард. В случае если это запись о начальном
 		// создании шарда, то она участвует в расчёте контрольной суммы, а если
-		// нет, то не участвует
+		// запись о создании шарда из снапшота, то не участвует
 		//
 		raft_apply (self, flags, (!_row->scn ? _row->ssn : 0), _row->tag, _row->len, _row->data);
 
@@ -5683,10 +5890,38 @@ recover_row:(const struct row_v14*)_row source:(int)_source
 	}
 
 	//
-	// Здесь у нас шард должен быть полностью инициализирован. Проверяем текущее
-	// состояние шарда
+	// Здесь у нас шард должен быть полностью инициализирован
 	//
 	assert (m_executor);
+
+	//
+	// Ждём, пока не будет завершено выполнение длительной операции. Тем самым
+	// мы ставим загрузку данных на паузу не блокируя выполнение параллельных
+	// нитей. Например при создании большого индекса обработка следующей записи
+	// через recover_row будет ждать завершения этой операции
+	//
+	// В принципе можно было бы грузить данные не обращая внимания на выполнение
+	// длительной операции, но это привело бы фактически к загрузке данных во
+	// внутренний лог, при которой он может переполниться. При этом никакого
+	// выигрыша от этого нет, так как никакие записи не будут применены к
+	// шарду пока длительная операция не заверишится.
+	//
+	while ([m_executor opstate] != 0)
+	{
+		//
+		// При явном прерывании нити загрузки возвращаем NULL
+		//
+		if (fiber_sleep (cfg.long_op_delay) < 0)
+		{
+			say_warn ("%s: shard:%"PRIu16" long operation delay cancelled", __func__, m_id);
+			[self release];
+			return NULL;
+		}
+	}
+
+	//
+	// Проверяем текущее состояние шарда
+	//
 	i8 state = [m_executor state];
 	switch (state)
 	{
@@ -5705,6 +5940,19 @@ recover_row:(const struct row_v14*)_row source:(int)_source
 		//
 		default:
 			break;
+	}
+
+	//
+	// Здесь лог не должен быть переполнен. На всякий случай проверяем его
+	// и если что-то пошло не так, то завершаемся с ошибкой
+	//
+	if (raft_check_log_size (self) != SHARD_STATE_VALID_D)
+	{
+		say_error ("%s: shard:%"PRIu16" log size: %i is exceeded log size limit: %i",
+				   __func__, m_id, m_log_size, cfg.log_size_limit);
+		RAFT_APPLY_STATE (self, flags, SHARD_STATE_INVALID);
+		[self release];
+		return NULL;
 	}
 
 	//
@@ -6085,6 +6333,13 @@ availability
 		return SHARD_AVAILABILITY_UDEFINED;
 
 	//
+	// Если объёкт состояния выполняет длительную операцию, то статус
+	// доступности определить невозможно
+	//
+	if ([m_executor opstate] != 0)
+		return SHARD_AVAILABILITY_UDEFINED;
+
+	//
 	// Последняя запись в логе
 	//
 	struct log_entry* last_le = TAILQ_LAST (&m_log, log_tailq);
@@ -6102,7 +6357,7 @@ availability
 	if (m_role == SHARD_ROLE_LEADER)
 	{
 		//
-		// Если все записи лидера успешно распространены на кворум фолловеров
+		// Если все записи лидера успешно закоммичены
 		//
 		if (m_commited->ssn == last_le->ssn)
 		{
@@ -6187,7 +6442,7 @@ submit:(u16)_tag len:(u32)_len data:(const void*)_data
 {
 	assert ((_tag&TAG_TYPE_MASK) != TAG_SYS);
 	assert ((((_tag&TAG_TYPE_MASK) == TAG_WLOG) && rcvr_wlog ()) || (((_tag&TAG_TYPE_MASK) == TAG_SNAP) && m_snap));
-	assert (m_commited && m_executor && !TAILQ_EMPTY (&m_log));
+	assert (m_executor);
 
 	//
 	// Если шард находится в нестабильном состоянии, то сабмитить в него
@@ -6388,6 +6643,8 @@ info:(struct tbuf*)_out pfx:(const char*)_pfx dlm:(const char*)_dlm sfx:(const c
 {
 	assert (_out && _pfx && _dlm && _sfx);
 
+	u64 apply_ssn     = 0;
+	u16 apply_tag     = 0;
 	u64 commit_ssn    = 0;
 	u16 commit_tag    = 0;
 	u64 last_ssn      = 0;
@@ -6396,8 +6653,8 @@ info:(struct tbuf*)_out pfx:(const char*)_pfx dlm:(const char*)_dlm sfx:(const c
 	if (!TAILQ_EMPTY (&m_log))
 	{
 		//
-		// Выдаём @a ssn для последней сохранённой записи, так как
-		// именно на него надо ориентироваться при выборе инстанса
+		// Выдаём @a ssn для последней сохранённой на диске записи, так
+		// как именно на него надо ориентироваться при выборе инстанса
 		// при принудительном переключении лидера
 		//
 		struct log_entry* le = NULL;
@@ -6406,6 +6663,10 @@ info:(struct tbuf*)_out pfx:(const char*)_pfx dlm:(const char*)_dlm sfx:(const c
 			if ((le->flags&LOG_ENTRY_FLAG_PERSIST) != 0)
 				break;
 		}
+
+		assert (m_applied);
+		apply_ssn = m_applied->ssn;
+		apply_tag = m_applied->tag;
 
 		assert (m_commited);
 		commit_ssn = m_commited->ssn;
@@ -6420,12 +6681,16 @@ info:(struct tbuf*)_out pfx:(const char*)_pfx dlm:(const char*)_dlm sfx:(const c
 	//
 	// Общая информация по шарду
 	//
-	tbuf_printf (_out, "%smodule%s%s%s", _pfx, _dlm, m_executor ? [m_executor module]->name : "undefined", _sfx);
+	tbuf_printf (_out, "%smodule%s%s%s", _pfx, _dlm, (m_executor ? [m_executor module]->name : "undefined"), _sfx);
 	tbuf_printf (_out, "%smode%s%s%s", _pfx, _dlm, shard_mode_a (m_mode), _sfx);
 	tbuf_printf (_out, "%srole%s%s%s", _pfx, _dlm, shard_role_a (m_role), _sfx);
 	tbuf_printf (_out, "%ssterm%s%"PRIu64"%s", _pfx, _dlm, m_sterm, _sfx);
 	tbuf_printf (_out, "%sterm%s%"PRIu64"%s", _pfx, _dlm, m_term, _sfx);
 	tbuf_printf (_out, "%savailability%s%s%s", _pfx, _dlm, shard_availability_a ([self availability]), _sfx);
+	tbuf_printf (_out, "%sopstate%s%"PRIu8"%s", _pfx, _dlm,  (m_executor ? [m_executor opstate] : 0), _sfx);
+	tbuf_printf (_out, "%slog_size%s%i%s", _pfx, _dlm, m_log_size, _sfx);
+	tbuf_printf (_out, "%sapply_ssn%s%"PRIu64"%s", _pfx, _dlm, apply_ssn, _sfx);
+	tbuf_printf (_out, "%sapply_tag%s%s%s", _pfx, _dlm, xlog_tag_to_a (apply_tag, NULL), _sfx);
 	tbuf_printf (_out, "%scommit_ssn%s%"PRIu64"%s", _pfx, _dlm, commit_ssn, _sfx);
 	tbuf_printf (_out, "%scommit_tag%s%s%s", _pfx, _dlm, xlog_tag_to_a (commit_tag, NULL), _sfx);
 	tbuf_printf (_out, "%slast_ssn%s%"PRIu64"%s", _pfx, _dlm, last_ssn, _sfx);
@@ -6434,6 +6699,8 @@ info:(struct tbuf*)_out pfx:(const char*)_pfx dlm:(const char*)_dlm sfx:(const c
 	//
 	// ВременнЫе показатели
 	//
+	tbuf_printf (_out, "%sapply_lag%s%.3f%s", _pfx, _dlm, m_apply_lag, _sfx);
+	tbuf_printf (_out, "%sapply_ts%s%.3f%s", _pfx, _dlm, m_apply_ts, _sfx);
 	tbuf_printf (_out, "%scommit_lag%s%.3f%s", _pfx, _dlm, m_commit_lag, _sfx);
 	tbuf_printf (_out, "%scommit_ts%s%.3f%s", _pfx, _dlm, m_commit_ts, _sfx);
 	tbuf_printf (_out, "%slast_ts%s%.3f%s", _pfx, _dlm, last_ts, _sfx);

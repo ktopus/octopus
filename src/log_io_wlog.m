@@ -555,12 +555,13 @@ _wlog_commit_row (_WLog* _wlog, u64* _scn, struct wlog_reply* _reply, const stru
 	// проверялось не только отсутствие "откатов", но и отсутствие "дырок". Но
 	// сейчас это уже не так, так как @a scn могут иметь "разрывы"
 	//
-	if (cfg.panic_on_scn_gap && (_row->scn != 0) && (_row->scn < *_scn))
+	if (cfg.panic_on_scn_gap && (_row->scn > 0) && (_row->scn < *_scn))
 	{
 		struct tbuf out = TBUF (NULL, 0, fiber->pool);
 
 		print_row (&out, _row, NULL, NULL);
-		panic ("row->scn:%"PRIu64" shard->scn:%"PRIu64" row:%.*s", _row->scn, *_scn,
+		panic ("%s host:%s row->scn:%"PRIu64" shard->scn:%"PRIu64" row:%.*s",
+			   __func__, cfg.hostname, _row->scn, *_scn,
 			   (int)tbuf_len (&out), (const char*)out.ptr);
 	}
 

@@ -3760,6 +3760,21 @@ rcvr_config_check (struct octopus_cfg* _new)
 	}
 
 	//
+	// Добавляем проверку соответствия некоторых доп.данных для корректной
+	// работы Raft
+	//
+	// Нужно, чтобы размер лога был либо не ограничен, либо был больше количества
+	// запросов, которые одновременно могут обрабатываться и записи которых
+	// могут находиться в логе
+	//
+	if ((_new->log_size_limit > 0) && (MAX (10, _new->wal_writer_inbox_size + 10) > _new->log_size_limit))
+	{
+		say_error ("%s: MAX(10, wal_writer_inbox_size + 10) must be less than "
+				   "log_size_limit", __func__);
+		++errors;
+	}
+
+	//
 	// Предупреждаем об отключении сброса накопленных контрольных сумм в журнал
 	//
 	if ((_new->run_crc_delay <= 0) || (_new->run_crc_count <= 0))
