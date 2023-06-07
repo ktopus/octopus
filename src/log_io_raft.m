@@ -2385,7 +2385,27 @@ raft_log_commit_to (Raft* _self, u64 _ssn)
 		//
 		// Довольно странный случай, когда более новая запись собрала кворум
 		// быстрее, чем более старая. Но Юра предполагал, что такое возможно,
-		// поэтому реализуем такую же логику
+		// поэтому реализуем такую же логику.
+		//
+		// Такое действительно оказалось возможным. При высокой нагрузке в логе
+		// периодически выводятся записи:
+		//     183/iproto[primary]/worker {0} W> -[WLog pack:submit:]: WLOG writer cancelled epoch:1 for req[0]: scn:7397643, ssn:0
+		//     183/iproto[primary]/worker {0} I> raft_log_entry_approve: shard:0 commit entry with ssn:7397688 by followed entry with ssn:7397688
+		//     117/iproto[primary]/worker {0} W> -[WLog pack:submit:]: WLOG writer cancelled epoch:1 for req[0]: scn:7397643, ssn:0
+		//     117/iproto[primary]/worker {0} I> raft_log_entry_approve: shard:0 commit entry with ssn:7397689 by followed entry with ssn:7397689
+		//     120/iproto[primary]/worker {0} W> -[WLog pack:submit:]: WLOG writer cancelled epoch:1 for req[0]: scn:7397643, ssn:0
+		//     120/iproto[primary]/worker {0} I> raft_log_entry_approve: shard:0 commit entry with ssn:7397690 by followed entry with ssn:7397690
+		//     1/sched W> skip reply[9052264] with no current queue head
+		//     1/sched W> skip reply[9052265] with no current queue head
+		//     1/sched W> skip reply[9052266] with no current queue head
+		//     1/sched W> skip reply[9052267] with no current queue head
+		//
+		// Здесь видно, что прерывается ожидание на записи коммита в журнал и
+		// запись подтверждается коммитом её самой. Это нормально, непонятно
+		// только каким образом какая-то запись сохраняется в логе раньше, чем
+		// сохраняется прерыдущая.
+		//
+		// FIXME: надо в этом разобраться
 		//
 		// Здесь сначала будет передано управление ожидающей нити, а уже затем
 		// вернётся сюда обратно, поэтому маркируем запись как закоммиченную
@@ -2395,8 +2415,8 @@ raft_log_commit_to (Raft* _self, u64 _ssn)
 		//
 		if (le->waiter)
 		{
-			say_info ("%s: shard:%"PRIu16" resume worker for ssn:%"PRIu64,
-					   __func__, _self->m_id, le->ssn);
+			say_info ("%s: shard:%"PRIu16" resume worker for ssn:%"PRIu64" by ssn:%"PRIu64,
+					   __func__, _self->m_id, le->ssn, _ssn);
 			resume (le->waiter, NULL);
 		}
 	}
