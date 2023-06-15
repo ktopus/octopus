@@ -76,8 +76,8 @@ prepare_create_object_space (struct box_meta_txn* _tx, int _n, struct tbuf* _dat
 	// Создаём первичный индекс таблицы
 	//
 	_tx->index = [Index new_conf:&ic dtor:box_tuple_dtor ()];
-	if (_tx->index == NULL)
-		iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "can't create index");
+	if (!_tx->index)
+		iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "can't create primary index");
 
 	//
 	// Создаём таблицу с привязкой к ней первичного индекса
@@ -206,6 +206,7 @@ prepare_create_index_fb (va_list _ap)
 		// Первичный индекс таблицы
 		//
 		Index<BasicIndex>* pk = tx->object_space->index[0];
+		assert (pk);
 
 		//
 		// Индексируем данные с заданным ожиданием при передаче управления
@@ -307,11 +308,22 @@ prepare_create_index (struct box_meta_txn* _tx, struct tbuf* _data, struct iprot
 	say_debug ("%s", __func__);
 
 	//
-	// Читаем конфигурацию индекса
+	// Читаем номер индекса
 	//
-	struct index_conf ic = {.n = read_i8(_data)};
-	index_conf_read (_data, &ic);
-	index_conf_validate (&ic);
+	struct index_conf ic = {.n = read_i8 (_data)};
+
+	//
+	// Номер индекса должен быть больше нуля
+	//
+	if (ic.n < 0)
+		iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "index number can't be negative");
+
+	//
+	// Здесь нельзя создать первичный индекс. Он создаётся как часть
+	// команды по созданию таблицы
+	//
+	if (ic.n == 0)
+		iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "can't create primary index");
 
 	//
 	// Проверяем существование индекса
@@ -320,10 +332,10 @@ prepare_create_index (struct box_meta_txn* _tx, struct tbuf* _data, struct iprot
 		iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "index already exists");
 
 	//
-	// Первичный индекс обязательно должен быть уникальным
+	// Читаем и проверяем конфигурацию индекса
 	//
-	if ((ic.n == 0) && !ic.unique)
-		iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "primary index must be unique");
+	index_conf_read (_data, &ic);
+	index_conf_validate (&ic);
 
 	//
 	// Запоминаем признак уникальности индекса, так как после последующей
@@ -334,11 +346,9 @@ prepare_create_index (struct box_meta_txn* _tx, struct tbuf* _data, struct iprot
 
 	//
 	// Для неуникальных индексов добавляем к списку индексируемых полей
-	// первичный ключ, чтобы преобразовать индекс в уникальный. После этого
-	// все индексы являются уникальными. Таким образом всегда можно проверить
-	// индексацию конкретного объекта
+	// первичный ключ, чтобы преобразовать индекс в уникальный
 	//
-	if ((ic.n > 0) && !ic.unique)
+	if (!ic.unique)
 		index_conf_merge_unique (&ic, &_tx->object_space->index[0]->conf);
 
 	//
@@ -349,32 +359,39 @@ prepare_create_index (struct box_meta_txn* _tx, struct tbuf* _data, struct iprot
 		iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "can't create index");
 
 	//
-	// Первичный индекс таблицы, который содержит полный список объектов. Если
-	// данных в таблице нет, то ничего делать не надо, индекс создан
+	// Первичный индекс таблицы, который содержит полный список объектов
 	//
 	Index<BasicIndex>* pk = _tx->object_space->index[0];
-	if (!pk || ([pk size] == 0))
-		return;
+	assert (pk);
+
+	//
+	// Количество объектов в таблице
+	//
+	u32 pk_size = [pk size];
 
 	//
 	// Если количество объектов в таблице больше, чем величина одного шага
 	// индексации, то запускаем параллельную нить построения индекса
 	//
-	if ((cfg.long_op_batch_limit > 0) && ([pk size] > cfg.long_op_batch_limit))
+	if ((cfg.long_op_batch_limit > 0) && (pk_size > cfg.long_op_batch_limit))
 	{
 		_tx->box->long_op = fiber_create ("box/create_index", prepare_create_index_fb, _tx, (int)unique, _request);
 		if (!_tx->box->long_op)
 			iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "can't run fiber to create index");
-
-		return;
 	}
-
 	//
-	// Иначе индексируем данные в нити обработки запроса
+	// Иначе если данные в таблице есть, то индексируем их непосредственно
+	// при обработке запроса
 	//
-	[pk iterator_init];
-	while (prepare_create_index_one_step (pk, _tx->index, unique, cfg.long_op_batch_limit))
-		;
+	else if (pk_size > 0)
+	{
+		[pk iterator_init];
+		while (prepare_create_index_one_step (pk, _tx->index, unique, cfg.long_op_batch_limit))
+			;
+	}
+	//
+	// Иначе данных нет и добавлять в индекс нечего
+	//
 
 	say_debug ("%s done", __func__);
 }
