@@ -73,6 +73,7 @@ struct object_space {
 struct Box;
 struct Box *shard_box();
 int    shard_box_id();
+int    box_opstate();
 int    box_version();
 struct object_space *object_space_l(struct Box *box, int n);
 bool   box_is_primary(struct Box *box);

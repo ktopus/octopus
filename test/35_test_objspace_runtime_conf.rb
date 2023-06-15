@@ -54,7 +54,7 @@ Env.env_eval do
 		#
 		# Проверяем, что выборка по индексу (1) не работает
 		#
-		log_if_raise{ select 'foo0', 'bar0', 'baz0', 'foo1', 'bar1', 'baz1', :index => 1 }
+		log_if_raise{ select 'foo0', 'bar0', 'baz0', 'foo1', 'bar1', 'baz1', :index => 1}
 
 		#
 		# Создаём индекс (1) в шарде (0)

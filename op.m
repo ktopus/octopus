@@ -2589,6 +2589,13 @@ box_cb (struct netmsg_head* _wbuf, struct iproto* _request)
 			iproto_raise (ERR_CODE_NONMASTER, "replica is readonly");
 
 		//
+		// Если запущена длительная операция, то сообщаем, что команда не может
+		// быть выполнена
+		//
+		if ([tx->box opstate]&BOX_OPSTATE_LONG_OPERATION)
+			iproto_raise (ERR_CODE_NODE_IS_RO, "long operation in progress");
+
+		//
 		// Выполняем операцию
 		//
 		bop = box_prepare (tx, _request->msg_code, _request->data, _request->data_len);
@@ -2665,6 +2672,12 @@ box_select_cb (struct netmsg_head* _wbuf, struct iproto* _request)
 	// Блок данных для выборки
 	//
 	Box* box = box_getSelfByID (_request->shard_id, false);
+
+	//
+	// Если установлен флаг блокировки в том числе и выборки данных
+	//
+	if ([box opstate]&BOX_OPSTATE_BLOCK_SELECT)
+		iproto_raise (ERR_CODE_NODE_IS_RO, "long operation in progress, no select allowed");
 
 	//
 	// Запрос
@@ -2776,4 +2789,4 @@ box_select_cb (struct netmsg_head* _wbuf, struct iproto* _request)
 	}
 }
 
-register_source ();
+register_source ()

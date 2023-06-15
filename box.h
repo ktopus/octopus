@@ -38,6 +38,48 @@
 #import <mod/box/common.h>
 #import <mod/box/tuple.h>
 
+@class Box;
+
+/**
+ * @brief Мета-транзакция
+ *
+ * Мета-транзакции выполняют изменения структуры данных. Мета-транзакции
+ * выполняются строго по одной. При выполнении мета-транзакции никакие другие
+ * команды модификации выполняться не могут. Это с одной стороны гарантируется
+ * соответствующей блокировкой шарда до вызова обработчика команды, как результат
+ * её регистрации с флагом @a IPROTO_WLOCK, а с другой стороны - корректной
+ * обработкой флага opstate в реакциях на запросы (пока выполняется длительная
+ * транзакция клиенту сообщается о том, что шард находится в режиме
+ * только-чтение).
+ */
+struct box_meta_txn
+{
+	/**
+	 * @brief Выполняемая операция
+	 */
+	u16 op;
+
+	/**
+	 * @brief Флаги выполняемой операции
+	 */
+	u32 flags;
+
+	/**
+	 * @brief Объект состояния, в котором выполняется мета-транзакция
+	 */
+	Box* box;
+
+	/**
+	 * @brief Таблица, для которой выполняется транзакция
+	 */
+	struct object_space* object_space;
+
+	/**
+	 * @brief Индекс, для которого выполняется транзакция
+	 */
+	Index<BasicIndex>* index;
+};
+
 /**
  * @brief Запись в журнале
  */
@@ -75,6 +117,24 @@ struct box_snap_row
 void snap_insert_row (struct object_space* _osp, size_t _cardinality, const void* _data, u32 _len);
 
 /**
+ * @name Флаги состояния выполнения операций
+ *
+ * Если не задан дополнительный флаг блокировки операции выборки данных, то
+ * блокируются только операции модификации данных.
+ */
+/** @{*/
+/**
+ * @brief Для объекта состояния запущена нить выполнения длительной операции
+ */
+#define BOX_OPSTATE_LONG_OPERATION (1 << 0)
+
+/**
+ * @brief Дополнительно блокировать операции выборки данных
+ */
+#define BOX_OPSTATE_BLOCK_SELECT (1 << 1)
+/** @}*/
+
+/**
  * @brief Реализация модуля нереляционной базы данных
  */
 @interface Box : DefaultExecutor
@@ -84,6 +144,21 @@ void snap_insert_row (struct object_space* _osp, size_t _cardinality, const void
 		 * @brief Список таблиц для данных
 		 */
 		struct object_space* object_space_registry[OBJECT_SPACE_MAX];
+
+		/**
+		 * @brief Резервируем место под мета-транзакцию
+		 */
+		struct box_meta_txn mtxn;
+
+		/**
+		 * @brief Флаги выполнения длительной операции
+		 */
+		u8 long_opstate;
+
+		/**
+		 * @brief Нить выполнения длительной операции
+		 */
+		Fiber* long_op;
 
 		/**
 		 * @brief Версия структуры данных
@@ -103,6 +178,7 @@ void snap_insert_row (struct object_space* _osp, size_t _cardinality, const void
 	 */
 	 /** @{*/
 	-(const struct tnt_module*) module;
+	-(u8) opstate;
 	-(void) apply:(u16)_tag len:(u32)_len data:(const void*)_data;
 	-(void) info:(struct tbuf*)_out pfx:(const char*)_pfx dlm:(const char*)_dlm sfx:(const char*)_sfx;
 	-(int) snapshot;
@@ -131,7 +207,12 @@ int shard_box_id ();
 int box_shard_id (Box* _box);
 
 /**
- * @brief Версия модуля
+ * @brief Статус выполнения длительной операции
+ */
+int box_opstate (Box* _box);
+
+/**
+ * @brief Версия текущей структуры данных
  */
 int box_version ();
 

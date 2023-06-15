@@ -129,7 +129,7 @@ struct box_txn
 	u32 obj_affected;
 
 	/**
-	 * @brief FIXME: ???
+	 * @brief Результат записи транзакции в журнал (0 или 1)
 	 */
 	u32 submit;
 
@@ -146,12 +146,12 @@ struct box_txn
 	struct Fiber* fiber;
 
 	/**
-	 * @brief FIXME: ???
+	 * @brief Имя транзакции
 	 */
 	const char* name;
 
 	/**
-	 * @brief Длина имени
+	 * @brief Длина имени транзакции
 	 */
 	size_t namelen;
 

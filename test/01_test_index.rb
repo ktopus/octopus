@@ -16,7 +16,7 @@ class Env < RunEnv
 			# Первичным ключем является первое поле записи, интерпретируемое
 			# как последовательность байт
 			#
-			object_space[0].index[0].type   = "HASH"
+			object_space[0].index[0].type   = "TREE"
 			object_space[0].index[0].unique = 1
 			object_space[0].index[0].key_field[0].fieldno = 0
 			object_space[0].index[0].key_field[0].type    = "STR"
@@ -24,7 +24,7 @@ class Env < RunEnv
 			# Второй индекс является уникальным индексом по второму полю,
 			# интерпретируемому как последовательность байт
 			#
-			object_space[0].index[1].type   = "TREE"
+			object_space[0].index[1].type   = "HASH"
 			object_space[0].index[1].unique = 1
 			object_space[0].index[1].key_field[0].fieldno = 1
 			object_space[0].index[1].key_field[0].type    = "STR"

@@ -397,4 +397,4 @@ phi_cache_init (void)
 	slab_cache_init (&g_phi_cache, sizeof (union box_phi_union), SLAB_GROW, "phi_cache");
 }
 
-register_source ();
+register_source ()

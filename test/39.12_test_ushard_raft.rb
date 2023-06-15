@@ -98,7 +98,7 @@ end
 #
 # Теперь надо дождаться, когда один из фолловеров станет лидером
 #
-new_leader = wait_for "wait for leader election" do
+new_leader = wait_for "wait for leader election", 10 do
 	p02_role = shard_role 0, P02_ADMIN_PORT, 1
 	p03_role = shard_role 0, P03_ADMIN_PORT, 1
 

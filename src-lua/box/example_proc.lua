@@ -91,7 +91,7 @@ user_proc.get_all_pkeys = function (out, request, n, batch_size)
 	--
 
 	local packs = {}
-	for restart, keys in next_chunk, object_space:index(1) do
+	for restart, keys in next_chunk, object_space:index(0) do
 		if #keys > 0 then
 			key_count = key_count + #keys
 			local pack = table.concat(keys)

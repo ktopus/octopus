@@ -202,6 +202,35 @@ def shard_role(addr, adm_port, shard)
 end
 
 ##
+# Получить значение статуса выполнения длительной операции для заданного
+# инстанса
+#
+def shard_opstate(addr, adm_port, shard)
+	TCPSocket.open(addr, adm_port) do |s|
+		s.puts "sh in"
+		s.puts "quit"
+		info = YAML.load(s.read)
+
+		#
+		# Если появилась информация по шардам
+		#
+		if info['info']['shards']
+			info['info']['shards'].each do |x|
+				if x['shard'] == shard
+					if x['state'] == 'VALID'
+						return x['opstate']
+					else
+						return -1
+					end
+				end
+			end
+		end
+
+		return -1
+	end
+end
+
+##
 # Подождать, пока копия saddr:sadm_port синхронизируется с мастером
 # maddr:madm_port по шарду номер shard
 #
@@ -210,6 +239,18 @@ def wait_for_sync(maddr, madm_port, saddr, sadm_port, shard)
 	wait_for "slave commit_ssn >= #{master_commit_ssn}" do
 		if master_commit_ssn > 0
 			shard_commit_ssn(saddr, sadm_port, shard) >= master_commit_ssn
+		end
+	end
+end
+
+##
+# Ожидание завершения длительной операции
+#
+def wait_for_opstate(addr, adm_port, shard, value)
+	wait_for "long operation done" do
+		opstate = shard_opstate(addr, adm_port, shard)
+		if opstate == value
+			opstate
 		end
 	end
 end

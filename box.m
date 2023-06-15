@@ -143,6 +143,15 @@ box_shard_id (Box* _box)
 }
 
 int
+box_opstate (Box* _box)
+{
+	if (!_box)
+		return -1;
+
+	return (int)[_box opstate];
+}
+
+int
 box_version ()
 {
 	return shard_box ()->version;
@@ -874,10 +883,18 @@ module
 	return &g_module_box;
 }
 
+-(u8)
+opstate
+{
+	return long_opstate;
+}
+
 -(void)
 apply:(u16)_tag len:(u32)_len data:(const void*)_data
 {
 	say_debug2 ("%s shard:%"PRIu16" tag:%s", __func__, [[self shard] id], xlog_tag_to_a (_tag, NULL));
+
+	assert ((_tag == (shard_state|TAG_SYS)) || (!long_op && (long_opstate == 0)));
 
 	int tag_type = _tag&TAG_TYPE_MASK;
 	int tag      = _tag&TAG_MASK;
@@ -1018,6 +1035,23 @@ apply:(u16)_tag len:(u32)_len data:(const void*)_data
 			else
 			{
 				say_debug ("%s set state %"PRIi8" of box", __func__, [self state]);
+
+				//
+				// При переводе шарда в невалидное состояние останавливаем
+				// длительную операцию
+				//
+				switch ([self state])
+				{
+					case SHARD_STATE_INVALID_D:
+					case SHARD_STATE_INVALID_RUN_CRC_D:
+					case SHARD_STATE_INVALID_WLOG_MISMATCH_D:
+						if (long_op)
+							resume (long_op, NULL);
+						break;
+
+					default:
+						break;
+				}
 			}
 		}
 
@@ -1032,18 +1066,23 @@ apply:(u16)_tag len:(u32)_len data:(const void*)_data
 	//
 	if (tag >= (CREATE_OBJECT_SPACE<<5))
 	{
-		struct tbuf data = TBUF (_data, _len, NULL);
-		struct box_meta_txn tx = {.op = tag >> 5, .box = self};
+		//
+		// Создаём мета-транзакцию
+		//
+		assert (mtxn.box == NULL);
+		mtxn.op  = (tag >> 5);
+		mtxn.box = self;
 
-		say_debug3 ("%s row:%s", __func__, box_row_to_a (_tag, &data));
+		say_debug3 ("%s row:%s", __func__, box_row_to_a (_tag, &TBUF (_data, _len, NULL)));
 		@try
 		{
-			box_meta_prepare (&tx, &data);
-			box_meta_commit  (&tx);
+			box_meta_prepare (&mtxn, &TBUF (_data, _len, NULL), NULL);
+			if ([self opstate] == 0)
+				box_meta_commit (&mtxn);
 		}
 		@catch (id e)
 		{
-			box_meta_rollback (&tx);
+			box_meta_rollback (&mtxn);
 			@throw;
 		}
 
@@ -1057,13 +1096,17 @@ apply:(u16)_tag len:(u32)_len data:(const void*)_data
 	{
 		case TAG_WLOG:
 		{
-			struct tbuf data = TBUF (_data, _len, NULL);
+			//
+			// Создаём транзакцию
+			//
 			struct box_txn tx = {.box = self, .mode = RW, .ops = TAILQ_HEAD_INITIALIZER (tx.ops)};
 
-			say_debug3 ("%s row:%s", __func__, box_row_to_a (_tag, &data));
+			say_debug3 ("%s row:%s", __func__, box_row_to_a (_tag, &TBUF (_data, _len, NULL)));
 			fiber->txn = &tx;
 			@try
 			{
+				struct tbuf data = TBUF (_data, _len, NULL);
+
 				//
 				// Одиночная операция
 				//
@@ -1144,12 +1187,12 @@ apply:(u16)_tag len:(u32)_len data:(const void*)_data
 			//
 			// Восстанавливаемые данные
 			//
-			struct tbuf data = TBUF (_data, _len, NULL);
-			say_debug3 ("%s row:%s", __func__, box_row_to_a (_tag, &data));
+			say_debug3 ("%s row:%s", __func__, box_row_to_a (_tag, &TBUF (_data, _len, NULL)));
 
 			//
 			// Заголовок записи снапшота
 			//
+			struct tbuf data = TBUF (_data, _len, NULL);
 			const struct box_snap_row* snap_row = box_snap_row (&data);
 
 			//
@@ -1696,6 +1739,11 @@ box_init (void)
 	// Регистрация процедуры сбора статистики использования памяти
 	//
 	stat_register_callback ("box_mem", box_stat_mem_cb);
+
+	//
+	// Инициализация подсистемы печати
+	//
+	box_print_init ();
 
 	//
 	// Запрашиваем модуль Recovery сделать начальный запуск и вызвать нас с

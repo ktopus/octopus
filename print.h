@@ -55,7 +55,7 @@ const char* box_row_to_a (u16 tag, struct tbuf* r);
  * @brief Вывод записей журнала от ближайшего снапшота и до заданного
  *        состояния
  */
-int box_cat_scn (u64 _scn);
+//int box_cat_scn (u64 _scn);
 
 /**
  * @brief Распечатать заданный файл журнала
@@ -64,6 +64,11 @@ int box_cat_scn (u64 _scn);
  *     * BOX_CAT_FMT        - строка формата печати записей;
  *     * BOX_CAT_SNAP_SPACE - таблица, для которой будет выполняться печать
  */
-int box_cat (const char* _fname);
+//int box_cat (const char* _fname);
+
+/**
+ * @brief Инициализация подсистемы вывода данных в читаемом виде
+ */
+void box_print_init ();
 
 #endif // __BOX_PRINT_H

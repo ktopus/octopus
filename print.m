@@ -43,12 +43,12 @@
 /**
  * @brief Формат по умочанию
  */
-static const char* fmt_ini = "@";
+static const char* g_fmt_ini = "@";
 
 /**
  * @brief Вспомогательная переменная для анализа формата
  */
-static const char* fmt;
+static const char* g_fmt;
 
 /**
  * @brief Проверка необходимости экранирования символа при печати
@@ -75,14 +75,14 @@ field_print (struct tbuf* _b, void* _f, bool _sep)
 	//
 	// Символ формата
 	//
-	char c = *fmt;
+	char c = *g_fmt;
 	//
 	// Если строка формата не полностью обработана, то сдвигаемся к
 	// следующему символу, иначе последний символ формата будет работать
 	// для всех выводимых далее полей
 	//
-	if (*(fmt + 1) != '\0')
-		++fmt;
+	if (*(g_fmt + 1) != '\0')
+		++g_fmt;
 
 	//
 	// Если в качестве формата печати поля задан пробел, то данное поле не выводим
@@ -240,7 +240,7 @@ field_print (struct tbuf* _b, void* _f, bool _sep)
 static void
 tuple_data_print (struct tbuf* _b, u32 _c, void* _f)
 {
-	fmt = fmt_ini;
+	g_fmt = g_fmt_ini;
 	for (size_t i = 0; i < _c; _f = next_field (_f), ++i)
 		field_print (_b, _f, i > 0);
 }
@@ -622,6 +622,17 @@ box_row_to_a (u16 _tag, struct tbuf* _data)
 	{
 		return tbuf_to_hex (_data, fiber->pool);
 	}
+}
+
+void
+box_print_init ()
+{
+	//
+	// Загружаем формат вывода записей
+	//
+	const char* fmt_ini = getenv ("BOX_CAT_FMT");
+	if (fmt_ini)
+		g_fmt_ini = fmt_ini;
 }
 
 register_source ()

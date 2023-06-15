@@ -12,7 +12,7 @@ Failed with: {code: 0x202, message: 'mod/box/src-lua/box/example_proc.lua:410: o
 stack traceback:
 	[C]: in function 'error'
 	mod/box/src-lua/box/example_proc.lua:410: in function 'proc'
-	mod/box/src-lua/box.lua:392: in function <mod/box/src-lua/box.lua:384>'}
+	mod/box/src-lua/box.lua:393: in function <mod/box/src-lua/box.lua:385>'}
 # box.select("\u0000\u0000\u0000\u0000", "2")
 [["2", "sleep"]]
 

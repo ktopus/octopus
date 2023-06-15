@@ -136,4 +136,4 @@ box_stat_init (void)
 	g_stat_named_base = stat_register_named ("box");
 }
 
-register_source ();
+register_source ()
