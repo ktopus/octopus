@@ -1444,7 +1444,7 @@ wlog_pipe_recv (ev_io* _ev, int UNP(_revents))
 	}
 
 	//
-	// Переключаем контекст на новый пул
+	// Чистим память
 	//
 	netmsg_pool_ctx_gc (&wlog->m_ctx);
 }
