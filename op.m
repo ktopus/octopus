@@ -2373,7 +2373,7 @@ box_submit (struct box_txn* _tx)
 		//
 		// Записываем данные из буфера в журнал с тэгом tlv
 		//
-		_tx->submit = ([[_tx->box shard] submit:tlv|TAG_WLOG len:tbuf_len (&buf) data:buf.ptr] != 0);
+		_tx->submit = !![[_tx->box shard] submit:tlv|TAG_WLOG len:tbuf_len (&buf) data:buf.ptr];
 	}
 
 	//

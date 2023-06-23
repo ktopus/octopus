@@ -1254,9 +1254,26 @@ info:(struct tbuf*)_out pfx:(const char*)_pfx dlm:(const char*)_dlm sfx:(const c
 	}
 }
 
--(int)
-snapshot
+-(u64)
+snapshot:(XLog*)_snap ssn:(u64)_ssn
 {
+	assert (_snap);
+	assert (_ssn > 0);
+
+	title ("dumper of pid %"PRIu32": dumping actions", getppid ());
+
+	//
+	// Идентификатор шарда
+	//
+	u16 sid = [[self shard] id];
+
+	//
+	// Номер состояния шарда
+	//
+	u64 scn = [[self shard] scn];
+	if (!scn)
+		return 0;
+
 	//
 	// Пул для управления памятью в процессе работы процедуры
 	//
@@ -1281,8 +1298,7 @@ snapshot
 	//
 	// Обработанное число записей на текущий момент
 	//
-	size_t all_rows = 0;
-
+	size_t rows = 0;
 	@try
 	{
 		//
@@ -1313,17 +1329,19 @@ snapshot
 			//
 			// Пишем в буфер конфигурацию таблицы и первичного индекса
 			//
-			int flags = (osp->snap ? 1 : 0) | (osp->wal ? 2 : 0);
 			tbuf_reset (&buf);
 			write_i32  (&buf, n);
-			write_i32  (&buf, flags);
+			write_i32  (&buf, (osp->snap ? 1 : 0) | (osp->wal ? 2 : 0));
 			write_i8   (&buf, osp->cardinality);
 			index_conf_write (&buf, &pk->conf);
 			//
 			// Пишем в журнал команду создания таблицы
 			//
-			if ([[self shard] submit:(CREATE_OBJECT_SPACE<<5)|TAG_SNAP len:tbuf_len (&buf) data:buf.ptr] == 0)
-				raise_fmt ("%s: can't write object space configuration [%i] into snapshot", __func__, osp->n);
+			if (!xlog_append (_snap, sid, scn, ++_ssn, (CREATE_OBJECT_SPACE<<5)|TAG_SNAP, tbuf_len (&buf), buf.ptr))
+			{
+				say_error ("%s: can't write object space configuration [%i] into snapshot", __func__, osp->n);
+				return 0;
+			}
 
 			//
 			// Проходим по всем записям таблицы
@@ -1344,8 +1362,8 @@ snapshot
 				//
 				if (!tuple_valid (obj))
 				{
-					errno = EINVAL;
-					raise_fmt ("%s: heap invariant violation: n:%i invalid tuple %p", __func__, n, obj);
+					say_error ("%s: heap invariant violation: n:%i invalid tuple %p", __func__, n, obj);
+					return 0;
 				}
 
 				//
@@ -1353,8 +1371,8 @@ snapshot
 				//
 				if ((obj->type == BOX_TUPLE) && (container_of (obj, struct gc_oct_object, obj)->refs <= 0))
 				{
-					errno = EINVAL;
-					raise_fmt ("%s: heap invariant violation: n:%i obj->refs == %i", __func__, n, container_of (obj, struct gc_oct_object, obj)->refs);
+					say_error ("%s: heap invariant violation: n:%i obj->refs == %i", __func__, n, container_of (obj, struct gc_oct_object, obj)->refs);
+					return 0;
 				}
 
 				//
@@ -1365,14 +1383,19 @@ snapshot
 				header.data_size    = tuple_bsize (obj);
 
 				//
-				// Пишем запись в буфер, который затем выводим в лог
+				// Пишем запись в буфер
 				//
 				tbuf_reset  (&buf);
 				tbuf_append (&buf, &header, sizeof (header));
 				tbuf_append (&buf, tuple_data (obj), header.data_size);
-
-				if ([[self shard] submit:snap_data|TAG_SNAP len:tbuf_len (&buf) data:buf.ptr] == 0)
-					raise_fmt ("%s: can't write tuple into WLOG", __func__);
+				//
+				// Пишем данные в снапшот
+				//
+				if (!xlog_append (_snap, sid, scn, ++_ssn, snap_data|TAG_SNAP, tbuf_len (&buf), buf.ptr))
+				{
+					say_error ("%s: can't write tuple into WLOG", __func__);
+					return 0;
+				}
 
 				//
 				// Общее количество записей в первичном ключе
@@ -1382,13 +1405,13 @@ snapshot
 				//
 				// Индикация прогресса записи данных
 				//
-				if (++all_rows%100000 == 0)
+				if (++rows%100000 == 0)
 				{
-					float pct = 100.0*all_rows/total_rows;
+					float pct = 100.0*rows/total_rows;
 
-					say_info ("%.1fM/%.2f%% rows written", all_rows/1000000.0, pct);
-
-					title ("snap_dump %.2f%%", pct);
+					say_info ("%.1fM/%.2f%% rows written", rows/1000000.0, pct);
+					title ("dumper of pid %"PRIu32": dumping actions (%.1fM/%.2f%% rows)",
+						   getppid (), rows/1000000.0, pct);
 				}
 			}
 
@@ -1414,10 +1437,13 @@ snapshot
 				write_i8   (&buf, index->conf.n);
 				index_conf_write (&buf, &index->conf);
 				//
-				// Пишем в журнал команду создания индекса
+				// Пишем в снапшот команду создания индекса
 				//
-				if ([[self shard] submit:(CREATE_INDEX<<5)|TAG_SNAP len:tbuf_len (&buf) data:buf.ptr] == 0)
-					raise_fmt ("%s: can't write index configuration into snapshot", __func__);
+				if (!xlog_append (_snap, sid, scn, ++_ssn, (CREATE_INDEX<<5)|TAG_SNAP, tbuf_len (&buf), buf.ptr))
+				{
+					say_error ("%s: can't write index configuration into snapshot", __func__);
+					return 0;
+				}
 			}
 
 			//
@@ -1437,31 +1463,31 @@ snapshot
 			// выдаём сообщение с предложением проверить, в чём дело.
 			//
 			if (verify_indexes (osp, osp_pk_rows) < 0)
-				say_error ("mismatch indexes: check for duplicates in unique HASH indexes");
+				say_warn ("mismatch indexes: check for duplicates in unique HASH indexes");
 		}
 	}
 	@catch (Error* e)
 	{
 		say_error ("%s: %s", __func__, [e reason]);
 		[e release];
-		return -1;
+		return 0;
 	}
 	@catch (id e)
 	{
 		say_error ("%s: unknown", __func__);
 		[e free];
-		return -1;
+		return 0;
 	}
 	@finally
 	{
 		//
 		// Удаляем всю память, распределённую в процессе работы процедуры
-		// и при успешном и при неуспешном её завершении
+		// при любом её завершении
 		//
 		palloc_destroy_pool (pool);
 	}
 
-	return 0;
+	return _ssn;
 }
 
 -(id)

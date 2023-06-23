@@ -228,7 +228,7 @@ prepare_create_index_fb (va_list _ap)
 			//
 			// При успехе индексации записываем изменения в журнал
 			//
-			if ([[tx->box shard] submit:(req->msg_code<<5)|TAG_WLOG len:req->data_len data:req->data] == 0)
+			if (![[tx->box shard] submit:(req->msg_code<<5)|TAG_WLOG len:req->data_len data:req->data])
 			{
 				box_stat_collect (SUBMIT_ERROR, 1);
 
@@ -561,7 +561,7 @@ box_meta_truncate (u16 _sid, int _n)
 		//
 		// Пишем буфер в журнал
 		//
-		if ([[box shard] submit:(TRUNCATE<<5)|TAG_WLOG len:tbuf_len (&buf) data:buf.ptr] == 0)
+		if (![[box shard] submit:(TRUNCATE<<5)|TAG_WLOG len:tbuf_len (&buf) data:buf.ptr])
 		{
 			box_stat_collect (SUBMIT_ERROR, 1);
 			return -7;
@@ -863,7 +863,7 @@ box_meta_cb (struct netmsg_head* _wbuf, struct iproto* _request)
 		//
 		// Иначе записываем изменения в журнал
 		//
-		if ([[box shard] submit:(_request->msg_code<<5)|TAG_WLOG len:_request->data_len data:_request->data] == 0)
+		if (![[box shard] submit:(_request->msg_code<<5)|TAG_WLOG len:_request->data_len data:_request->data])
 		{
 			box_stat_collect (SUBMIT_ERROR, 1);
 
