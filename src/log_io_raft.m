@@ -5570,12 +5570,6 @@ init_with_id:(u16)_id
 	m_commited = NULL;
 
 	//
-	// Никакого снапшота к шарду изначально не привязано
-	//
-	m_snap     = nil;
-	m_snap_ssn = 0;
-
-	//
 	// Для шарда никакие служебные нити не запущены
 	//
 	m_check_leader = nil;
@@ -5605,7 +5599,6 @@ free
 	for (int i = 0; i < nelem (m_cpeers); ++i)
 		assert (!m_cpeers[i]);
 #endif
-	assert (!m_snap);
 	assert (!m_check_leader);
 	assert (!m_load_from);
 
@@ -6468,9 +6461,10 @@ availability
 -(u64)
 submit:(u16)_tag len:(u32)_len data:(const void*)_data
 {
-	assert ((_tag&TAG_TYPE_MASK) != TAG_SYS);
-	assert ((((_tag&TAG_TYPE_MASK) == TAG_WLOG) && rcvr_wlog ()) || (((_tag&TAG_TYPE_MASK) == TAG_SNAP) && m_snap));
+	assert ((_tag&TAG_TYPE_MASK) == TAG_WLOG);
+	assert (m_role == SHARD_ROLE_LEADER);
 	assert (m_executor);
+	assert (rcvr_wlog ());
 
 	//
 	// Если шард находится в нестабильном состоянии, то сабмитить в него
@@ -6480,71 +6474,45 @@ submit:(u16)_tag len:(u32)_len data:(const void*)_data
 		return 0;
 
 	//
-	// Если это запись в журнале
+	// Выполняем реальный сабмит записи в журнал
 	//
-	if ((_tag&TAG_TYPE_MASK) == TAG_WLOG)
+	// Флаг автоматического подтверждения не ставим, так как вызывающий код
+	// сам отвечает за применение данной записи к состоянию шарда при
+	// положительном ответе о подтверждении сохранения записи на минимально
+	// необходимом числе инстансов шарда
+	//
+	u64 new_term = 0;
+	u64 ssn = raft_submit (self, 0, _tag, _len, _data, &new_term);
+	//
+	// Если запись засабмитить не удалось, то переходим в режим фолловера
+	// и завершаем работу метода
+	//
+	if (!ssn)
 	{
-		//
-		// Сабмитить записи в журнал с помощью данного метода может только
-		// лидер шарда
-		//
-		assert (m_role == SHARD_ROLE_LEADER);
+		say_warn ("%s: shard:%"PRIu16" can't submit record, fallback into "
+				  "follower role", __func__, m_id);
 
-		//
-		// Выполняем реальный сабмит записи в журнал
-		//
-		// Флаг автоматического подтверждения не ставим, так как вызывающий код
-		// сам отвечает за применение данной записи к состоянию шарда при
-		// положительном ответе о подтверждении сохранения записи на минимально
-		// необходимом числе инстансов шарда
-		//
-		u64 new_term = 0;
-		u64 ssn = raft_submit (self, 0, _tag, _len, _data, &new_term);
-
-		//
-		// Если запись засабмитить не удалось, то переходим в режим фолловера
-		// и завершаем работу метода
-		//
-		if (ssn == 0)
-		{
-			say_warn ("%s: shard:%"PRIu16" can't submit record, fallback into "
-					  "follower role", __func__, m_id);
-
-			raft_as_follower (self, MAX (m_term, new_term), RAFT_AS_FOLLOWER_RESTART_ALL);
-			return 0;
-		}
-
-		//
-		// Если сабмит удался, то пересчитываем контрольную сумму журнала. Здесь
-		// это необходимо, так как raft_apply при сабмите записей с помощью
-		// данного метода не вызывается, за применение записи к состоянию шарда
-		// отвечает вызывающий код
-		//
-		raft_run_crc_update (self, ssn, _len, _data);
-		if ((cfg.run_crc_count > 0) && (cfg.run_crc_delay > 0))
-		{
-			if (++m_submit_count%cfg.run_crc_count == 0)
-			{
-				fiber_create ("raft/run_crc_submit", raft_run_crc_submit, self, ssn, m_run_crc, (u32)0);
-				m_submit_count = 0;
-			}
-		}
-
-		return ssn;
+		raft_as_follower (self, MAX (m_term, new_term), RAFT_AS_FOLLOWER_RESTART_ALL);
+		return 0;
 	}
 
 	//
-	// Иначе сохраняем запись в снапшоте
+	// Если сабмит удался, то пересчитываем контрольную сумму журнала. Здесь
+	// это необходимо, так как raft_apply при сабмите записей с помощью
+	// данного метода не вызывается, за применение записи к состоянию шарда
+	// отвечает вызывающий код
 	//
-	// Это сохранение делаем в синхронном режиме, так как весь снапшот сохраняется
-	// в синхронном режиме
-	//
-	assert (m_snap);
-	assert (m_snap_ssn > 0);
-	if (xlog_append (m_snap, m_id, m_commited->ssn, ++m_snap_ssn, _tag, _len, _data))
-		return m_snap_ssn;
+	raft_run_crc_update (self, ssn, _len, _data);
+	if ((cfg.run_crc_count > 0) && (cfg.run_crc_delay > 0))
+	{
+		if (++m_submit_count%cfg.run_crc_count == 0)
+		{
+			fiber_create ("raft/run_crc_submit", raft_run_crc_submit, self, ssn, m_run_crc, (u32)0);
+			m_submit_count = 0;
+		}
+	}
 
-	return 0;
+	return ssn;
 }
 
 -(u64)
@@ -6556,9 +6524,16 @@ submit_sop:(struct shard_op*)_sop
 	//
 	[self retain];
 
+	//
+	// Выполняем сабмит конфигурации в журнал
+	//
 	u64 new_term = 0;
 	u64 ssn = raft_submit_sop (self, _sop, &new_term);
-	if (ssn == 0)
+	//
+	// Если запись засабмитить не удалось, то переходим в режим фолловера
+	// и завершаем работу метода
+	//
+	if (!ssn)
 	{
 		say_warn ("%s: shard:%"PRIu16" can't submit new sop, fallback into "
 				  "follower role", __func__, m_id);
@@ -6611,59 +6586,37 @@ snapshot:(XLog*)_snap ssn:(u64)_ssn;
 	// @a scn шарда
 	//
 	u64 scn = [self scn];
-	//
-	// Если шард "отсутствует", то ничего не сохраняем, но и ошибки не выдаём,
-	// он просто будет пропущен
-	//
-	if (scn == 0)
-		return _ssn;
-
-	//
-	// Снапшот, в который будем сохранять состояние шарда
-	//
-	m_snap = _snap;
-	//
-	// @a ssn последней сохранённой записи
-	//
-	m_snap_ssn = _ssn;
+	if (!scn)
+		return 0;
 
 	//
 	// Полная конфигурация шарда в независимом от текущей конфигурации инстанса
 	// формате
 	//
 	struct shard_op* sop = [self sop:0];
-	if (!xlog_append (m_snap, m_id, scn, ++m_snap_ssn, shard_create|TAG_SNAP, sop_size (sop), sop))
+	if (!xlog_append (_snap, m_id, scn, ++_ssn, shard_create|TAG_SNAP, sop_size (sop), sop))
 	{
 		say_error ("%s: shard:%"PRIu16" unable write shard initial row", __func__, m_id);
-		m_snap     = nil;
-		m_snap_ssn = 0;
-		return m_snap_ssn;
+		return 0;
 	}
 
 	//
-	// Сохраняем состояние шарда (сохраняется через использование submit записей
-	// с типом тэгов TAG_SNAP)
+	// Сохраняем состояние шарда
 	//
-	if ([m_executor snapshot] < 0)
-	{
-		m_snap     = nil;
-		m_snap_ssn = 0;
-		return m_snap_ssn;
-	}
+	_ssn = [m_executor snapshot:_snap ssn:_ssn];
+	if (!_ssn)
+		return 0;
 
 	//
 	// Пишем закрывающую запись шарда
 	//
-	if (!xlog_append (m_snap, m_id, scn, ++m_snap_ssn, shard_final|TAG_SNAP, sizeof (NO_DATA), &NO_DATA))
+	if (!xlog_append (_snap, m_id, scn, ++_ssn, shard_final|TAG_SNAP, sizeof (NO_DATA), &NO_DATA))
 	{
 		say_error ("%s: shard:%"PRIu16" unable write shard final row", __func__, m_id);
-		m_snap     = nil;
-		m_snap_ssn = 0;
-		return m_snap_ssn;
+		return 0;
 	}
 
-	m_snap = nil;
-	return m_snap_ssn;
+	return _ssn;
 }
 
 -(void)

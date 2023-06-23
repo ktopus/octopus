@@ -68,10 +68,14 @@ info:(struct tbuf*)_out pfx:(const char*)_pfx dlm:(const char*)_dlm sfx:(const c
 	panic ("%s: must be reimplemented in subclass", __func__);
 }
 
--(int)
-snapshot
+-(u64)
+snapshot:(XLog*)_snap ssn:(u64)_ssn
 {
+	(void)_snap;
+
 	panic ("%s: must be reimplemented in subclass", __func__);
+
+	return _ssn;
 }
 
 -(id)

@@ -922,7 +922,10 @@ rcvr_shard_create_wlog (u16 _sid, struct shard_op* _sop)
 	// данной записи из другого места нежели локальный журнал. Это заставит
 	// шард сохранить данную запись локально
 	//
-	if ([shard recover_row:(struct row_v14*)buf source:SHARD_ROW_REMOTE] == 0)
+	// FIXME: это конечно не очень чистый хак, но он позволяет использовать
+	//        уже написанный код не разрабатывая новый
+	//
+	if (![shard recover_row:(struct row_v14*)buf source:SHARD_ROW_REMOTE])
 	{
 		u16 sid = [shard id];
 		[shard release];
