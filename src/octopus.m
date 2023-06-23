@@ -731,7 +731,7 @@ octopus(int argc, char **argv)
 			return read_log (cat_filename, shard, default_module);
 		}
 		//
-		// Иначе считаем, что задан @a scn нулевого шарда
+		// Иначе считаем, что задан @a scn
 		//
 		else
 		{

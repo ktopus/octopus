@@ -464,9 +464,9 @@ rcvr_ready4snapshot ()
 	for (u16 i = 0; i < MAX_SHARDS; ++i)
 	{
 		id<Shard> shard = g_shards[i].shard;
-		if (shard && (![shard executor] || ([[shard executor] state] != SHARD_STATE_VALID_D)))
+		if (shard && (![shard executor] || ([[shard executor] state] != SHARD_STATE_VALID_D) || ([[shard executor] opstate] != 0)))
 		{
-			rcvr_shard_log (i, "in non valid state ...");
+			rcvr_shard_log (i, "in non valid state or run long operation ...");
 			++shards_in_non_valid_state;
 		}
 	}
@@ -1529,17 +1529,6 @@ rcvr_nop_hb_writer (va_list UNP (_ap))
 	//
 	g_nop_hb_deadline = ev_now () + cfg.nop_hb_delay;
 
-	//
-	// Инициализируем значения @a scn шардов на момент запуска нити
-	//
-	u64 scns[MAX_SHARDS];
-	memset (scns, 0, sizeof (scns));
-	for (u16 i = 0; i < MAX_SHARDS; ++i)
-	{
-		if (g_shards[i].shard)
-			scns[i] = [g_shards[i].shard scn];
-	}
-
 	for (;;)
 	{
 		//
@@ -1570,56 +1559,32 @@ rcvr_nop_hb_writer (va_list UNP (_ap))
 			if (shard && [shard executor] && ([[shard executor] state] == SHARD_STATE_VALID_D))
 			{
 				//
-				// Текущий @a scn шарда. Нам в любом случае надо обновить
-				// @a scn шарда, чтобы не пытаться генерировать NOP при сбое
-				// записи в шард чаще, чем задано
-				//
-				u64 scn = [shard scn];
-
-				//
 				// NOP для шарда генерируются только на лидере
 				//
 				if ([shard role] == SHARD_ROLE_LEADER)
 				{
 					//
 					// Если шард на лидере требует генерации NOP для согласования
-					// его состояния с состояниями фолловеров или истёк период
-					// генерации NOP, подтверждающего доступность лидера при
-					// неактивности шарда, то генерируем NOP и перевычисляем
-					// срок генерации следующего NOP
+					// его состояния с состояниями фолловеров или с момента генерации
+					// предыдущего NOP прошел заданный период времени, то генерируем
+					// новый NOP
 					//
-					if (([shard availability] == SHARD_AVAILABILITY_NO) || ((scns[i] == scn) && (g_nop_hb_deadline < ev_now ())))
+					if (([shard availability] == SHARD_AVAILABILITY_NO) || (g_nop_hb_deadline < ev_now ()))
 					{
 						//
 						// Пишем NOP через шард, чтобы он разъехался по всем его
-						// копиям через стандарный механизм и сработал как
-						// подтверждение активности лидера и как коммит предыдущих
-						// записей
+						// копиям через стандарный механизм и применил к состояниям
+						// шарда на фолловерах все сделанные изменения (для RAFT)
+						// и гарантировано подтвердил активность лидера
 						//
-						u64 nop_ssn = [shard submit:nop|TAG_WLOG len:sizeof (NO_DATA) data:&NO_DATA];
-
+						// Я отказался от попыток сэкономить на генерации NOP при
+						// активности шарда, так как получается сложно и неочевидно,
+						// а выигрыш копеечный, да и scn шарда всё равно надо поднимать
 						//
-						// Если NOP успешно записан, то его @a ssn и является
-						// новым scn шарда
-						//
-						if (nop_ssn > 0)
-							scn = nop_ssn;
-						//
-						// Иначе @a scn шарда не изменился. Несмотря на то, что
-						// при сбое записи в шард он перейдёт в роль фолловера с
-						// соответствующим сообщением в лог всё же выводим ещё
-						// одно сообщение, чтобы было понятно, при какой именно
-						// операции возник сбой записи
-						//
-						else
+						if (![shard submit:nop|TAG_WLOG len:sizeof (NO_DATA) data:&NO_DATA])
 							say_warn ("%s: shard:%"PRIu16" can't submit nop", __func__, i);
 					}
 				}
-
-				//
-				// Обновляем последний @a scn шарда
-				//
-				scns[i] = scn;
 			}
 
 			//

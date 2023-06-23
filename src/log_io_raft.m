@@ -5935,6 +5935,7 @@ recover_row:(const struct row_v14*)_row source:(int)_source
 		if (fiber_sleep (cfg.long_op_delay) < 0)
 		{
 			say_warn ("%s: shard:%"PRIu16" long operation delay cancelled", __func__, m_id);
+
 			[self release];
 			return NULL;
 		}
