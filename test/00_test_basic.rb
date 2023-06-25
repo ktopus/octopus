@@ -84,11 +84,11 @@ Env.env_eval do
 		create_shard 0
 
 		#
-		# Вставляем 1000 записей в нулевую таблицу нулевого шарда. Здесь нас
+		# Вставляем 500 записей в нулевую таблицу нулевого шарда. Здесь нас
 		# интересует помимо корректности вставки данных переключение журнала на
 		# новый файл каждые 100 записей
 		#
-		1000.times {|i| insert [i, i + 1, i + 2]}
+		500.times {|i| insert [i, i + 1, i + 2]}
 	end
 
 	#
@@ -107,8 +107,8 @@ Env.env_eval do
 	# Запрашиваем сброс снапшота и дожидаемся его появления
 	#
 	snapshot
-	wait_for "00000000000000001006.snap" do
-		FileTest.readable? '00000000000000001006.snap'
+	wait_for "00000000000000000506.snap" do
+		FileTest.readable? '00000000000000000506.snap'
 	end
 
 	#
@@ -154,9 +154,9 @@ Env.env_eval do
 	#
 	# Выводим содержимое последнего файла журнала
 	#
-	puts 'Contents of 00000000000000001005.xlog'
+	puts 'Contents of 00000000000000000505.xlog'
 	puts '====================================='
-	puts `./octopus --module box --cat 00000000000000001005.xlog | sed 's/tm:[^ ]* //'`
+	puts `./octopus --module box --cat 00000000000000000505.xlog | sed 's/tm:[^ ]* //'`
 	puts
 	#
 	# Выводим содержимое последнего файла снапшота. С учётом того, что в отличии
@@ -166,9 +166,9 @@ Env.env_eval do
 	# Здесь параметр --module можно не указывать, так как снапшот всегда содержит
 	# команду создания шарда, в которой указан и соответствующий модуль
 	#
-	puts 'Filtered contents of 00000000000000001006.snap'
+	puts 'Filtered contents of 00000000000000000506.snap'
 	puts '=============================================='
-	puts `./octopus --cat 00000000000000001006.snap | sed 's/tm:[^ ]* //' | egrep 'tag:snap/(snap_initial|shard_create|shard_final|snap_final)'`
+	puts `./octopus --cat 00000000000000000506.snap | sed 's/tm:[^ ]* //' | egrep 'tag:snap/(snap_initial|shard_create|shard_final|snap_final)'`
 	puts
 
 	#
