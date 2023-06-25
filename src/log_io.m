@@ -95,6 +95,183 @@ release
 }
 @end
 
+@implementation ShardLocker
+-(ShardLocker*)
+init_with:(id<Shard>)_self
+{
+	[super init];
+
+	m_self = _self;
+	if (m_self)
+		[m_self retain];
+
+	return self;
+}
+
+-(id)
+free
+{
+	if (m_self)
+		[m_self release];
+
+	return self;
+}
+
+-(const struct row_v14*)
+recover_row:(const struct row_v14*)_row source:(int)_source
+{
+	if (m_self)
+	{
+		rlock (rcvr_lock ([m_self id]));
+		_row = [m_self recover_row:_row source:_source];
+		runlock (rcvr_lock ([m_self id]));
+
+		return _row;
+	}
+
+	return NULL;
+}
+
+-(u16)
+id
+{
+	return m_self ? [m_self id] : MAX_SHARDS;
+}
+
+-(u8)
+type
+{
+	return m_self ? [m_self type] : UINT8_MAX;
+}
+
+-(u64)
+lsn
+{
+	return m_self ? [m_self lsn] : 0;
+}
+
+-(u64)
+scn
+{
+	return m_self ? [m_self scn] : 0;
+}
+
+-(u64)
+term
+{
+	return m_self ? [m_self term] : 0;
+}
+
+-(u8)
+role
+{
+	return m_self ? [m_self role] : UINT8_MAX;
+}
+
+-(u8)
+mode
+{
+	return m_self ? [m_self role] : UINT8_MAX;
+}
+
+-(u8)
+peer:(int)_idx
+{
+	  return m_self ? [m_self peer:_idx] : 0;
+}
+
+-(int)
+peers_count
+{
+	return m_self ? [m_self peers_count] : 0;
+}
+
+-(id<Executor>)
+executor
+{
+	return m_self ? [m_self executor] : nil;
+}
+
+-(struct shard_op*)
+sop:(u32)_peers_crc
+{
+	return m_self ? [m_self sop:_peers_crc] : NULL;
+}
+
+-(int)
+availability
+{
+	return m_self ? [m_self availability] : SHARD_AVAILABILITY_UDEFINED;
+}
+
+-(u64)
+submit:(u16)_tag len:(u32)_len data:(const void*)_data
+{
+	return m_self ? [m_self submit:_tag len:_len data:_data] : 0;
+}
+
+-(u64)
+submit_sop:(struct shard_op*)_sop
+{
+	return m_self ? [m_self submit_sop:_sop] : 0;
+}
+
+-(void)
+force_follower
+{
+	if (m_self)
+		[m_self force_follower];
+}
+
+-(void)
+force_leader
+{
+	if (m_self)
+		[m_self force_leader];
+}
+
+-(u64)
+snapshot:(XLog*)_snap ssn:(u64)_ssn
+{
+	return m_self ? [m_self snapshot:_snap ssn:_ssn] : 0;
+}
+
+-(void)
+info:(struct tbuf*)_out pfx:(const char*)_pfx dlm:(const char*)_dlm sfx:(const char*)_sfx
+{
+	if (m_self)
+		[m_self info:_out pfx:_pfx dlm:_dlm sfx:_sfx];
+}
+
+-(void)
+run
+{
+	if (m_self)
+		[m_self run];
+}
+
+-(void)
+run:(u8)_peer
+{
+	if (m_self)
+		[m_self run:_peer];
+}
+
+-(void)
+stop
+{
+	if (m_self)
+		[m_self stop];
+}
+
+-(void)
+remove
+{
+	if (m_self)
+		[m_self stop];
+}
+@end
+
 /**
  * @brief Сравнение двух указателей на имена для сортировки с использованием
  *        qsort и поиска с использованием bsearch
