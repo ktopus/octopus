@@ -922,6 +922,10 @@ static const i8 SHARD_STATE_REMOTE_WLOG = SHARD_STATE_REMOTE_WLOG_D;
 
 	/**
 	 * @name Реализация методов протокола RecoveryRow
+	 *
+	 * В данном методе перед вызовом метода recover_row шарда выполняется
+	 * блокировка шарда на чтение, чтобы синхронизировать загрузку данных
+	 * другими операциями с шардом.
 	 */
 	/** @{*/
 	-(const struct row_v14*) recover_row:(const struct row_v14*)_row source:(int)_source;

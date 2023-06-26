@@ -675,7 +675,7 @@ process_requests (struct iproto_service* _service, struct iproto_ingress_svc* _i
 		{
 			//
 			// Удаляем данный поток ввода/вывода из списка рабочих, чтобы его
-			// зря не дёргали, пока доплнительные данные не получены это не
+			// зря не дёргали, пока дополнительные данные не получены это не
 			// имеет смысла
 			//
 			TAILQ_REMOVE (&_service->processing, _io, processing_link);
