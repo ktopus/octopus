@@ -926,6 +926,99 @@ static struct tnt_module g_memcached_module =
 	.create        = memcached_create
 };
 
+/**
+ * @brief Нить освобождения памяти кэша
+ *
+ * Данная нить выполняет очиску памяти блоками в фоновом режиме. Это позволяет
+ * не блокировать инстанс на время выполнения очистки и максимально быстро
+ * удалить объект состояния и связанный с ним шард, чтобы его можно было
+ * использовать повторно.
+ *
+ * Того, что нить может не завершиться до завершения работы программы не
+ * опасаемся, так как при завершении программы память будет освобождена
+ * операционной системой и нам об этом беспокоиться уже не нужно. Однако
+ * явное прерывание нити считаем программной ошибкой, освобождение памяти
+ * не может быть прервано!
+ *
+ * Форк для выполнения снапшота с запущенной нитью не страшен, так как память
+ * будет освобождена вместе с памятью всего процесса. Единственная неприятность
+ * это сплит страниц памяти при её освобождении в основном процессе.
+ */
+static void
+memcached_free_idx (CStringHash* _index, u32 _blimit)
+{
+	assert (_index);
+
+	//
+	// Выводим параметры запуска
+	//
+	say_debug ("%s: start %s(%"PRIu32") for cache size %"PRIu32" ...", __func__,
+			   ((_blimit > 0) ? "async" : "sync"), _blimit, [_index size]);
+
+	//
+	// Удаляем объекты явно, так как они не будут удалены при удалении
+	// индекса
+	//
+	for (u32 count = 0; [_index size] > 0; ++count)
+	{
+		//
+		// Если задано асинхронное выполнение удаления, то каждые
+		// _blimit записей отдаём управление
+		//
+		if ((_blimit > 0) && (count%_blimit == 0))
+		{
+			//
+			// В случае прерывания операции паникуем, так как очистку
+			// памяти прерывать нельзя
+			//
+			if (fiber_sleep (cfg.long_op_delay) < 0)
+				panic ("%s: operation cancelled", __func__);
+		}
+
+		//
+		// Берём любой объект и удаляем его из индекса и из памяти. Это
+		// медленнее, чем сначала вычистить все объекты из памяти, а затем
+		// удалить индекс, однако так мы получаем полный контроль над
+		// асинхронностью очистки памяти, в том числе и индекса, для которого
+		// контроль над очисткой не предусмотрен
+		//
+		[_index iterator_init];
+		struct tnt_object* o = [_index iterator_next];
+		assert (o);
+		[_index remove:o];
+		object_decr_ref (o);
+	}
+
+	//
+	// Удаляем сам индекс. Здесь он уже должен быть пуст
+	//
+	assert ([_index size] == 0);
+	[_index free];
+
+	say_debug ("%s: done", __func__);
+}
+
+/**
+ * @brief Обёртка для вызова функции очистки кэша как нити
+ */
+static void
+memcached_free_idx_fb (va_list _ap)
+{
+	//
+	// Кэш для очистки
+	//
+	CStringHash* index = va_arg (_ap, CStringHash*);
+	//
+	// Размер пакета обработки данных
+	//
+	u32 blimit = va_arg (_ap, u32);
+
+	//
+	// Выполняем удаление индекса
+	//
+	memcached_free_idx (index, blimit);
+}
+
 @implementation Memcached
 /**
  * @brief Восстановление данных в индексе
@@ -1976,7 +2069,7 @@ init_with_shard:(id<Shard>)_shard
 {
 	[super init_with_shard:_shard];
 
-	m_index       = [[CStringHash alloc] init:NULL dtor:NULL];
+	m_index = [[CStringHash alloc] init:NULL dtor:NULL];
 	m_index->dtor = memcached_dtor;
 
 	memset (&m_stats, 0, sizeof (m_stats));
@@ -2003,13 +2096,13 @@ apply:(u16)_tag len:(u32)_len data:(const void*)_data
 
 				if ([self state] == SHARD_STATE_VALID)
 				{
-					say_debug ("%s, set valid state of memcached", __func__);
+					say_debug ("%s: set valid state of memcached", __func__);
 					if (!m_expire)
 						fiber_create ("memcached/expire", memcached_expire, self);
 				}
 				else
 				{
-					say_debug ("%s, set state %"PRIi8" of memcached", __func__, [self state]);
+					say_debug ("%s: set state %"PRIi8" of memcached", __func__, [self state]);
 					if (m_expire)
 						resume (m_expire, NULL);
 				}
@@ -2024,7 +2117,8 @@ apply:(u16)_tag len:(u32)_len data:(const void*)_data
 					struct MC_Object* m = read_bytes (&op, sizeof (struct MC_Object));
 					(void)read_bytes (&op, mc_o_len (m) - sizeof (*m));
 					if (mc_o_key (m)[m->klen - 1] != '\0')
-						iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "%s: key '%.*s' is not '\\0' terminated", __func__, (int)m->klen, mc_o_key (m));
+						iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "%s: key '%.*s' is not '\\0' terminated",
+										  __func__, (int)m->klen, mc_o_key (m));
 
 					say_debug ("%s: ADD_OR_REPLACE key:'%s'", __func__, mc_o_key (m));
 					memcached_addOrReplaceOneOnly (self, m);
@@ -2162,27 +2256,35 @@ snapshot:(XLog*)_snap ssn:(u64)_ssn
 -(id)
 free
 {
+	//
+	// Останавливаем нить чистки устаревших данных
+	//
 	if (m_expire)
 		resume (m_expire, NULL);
 
 	//
-	// Удаляем объекты, они не будут удалены при удалении индекса
+	// Если число записей в кэше больше лимита на выполнение длительной
+	// операции, то удаление кэша будем делать асинхронно, чтобы не
+	// блокировать работу инстанса
 	//
-	// FIXME: проверить, как будет работать при выполнении параллельных
-	//        запросов. По идее перед free шард должен быть остановлен,
-	//        а все открытые с ним соединения - закрыты
+	if ((cfg.long_op_batch_limit > 0) && ([m_index size] > (u32)cfg.long_op_batch_limit))
+	{
+		if (!fiber_create ("memcached/free", memcached_free_idx_fb, m_index, (u32)cfg.long_op_batch_limit))
+			panic ("%s: can't run memcached/free fiber", __func__);
+	}
 	//
-	struct tnt_object* o = NULL;
-	[m_index iterator_init];
-	while ((o = [m_index iterator_next]))
-		object_decr_ref (o);
+	// Иначе очиску делаем синхронно в той же нити, что и вызов метода free
+	// для Memcached
+	//
+	else
+	{
+		memcached_free_idx (m_index, 0);
+	}
 
 	//
-	// Удаляем сам индекс
+	// Очищаем память объекта состояния вне зависимости от того, очищен уже
+	// кэш или он передан для очистки в отдельную нить
 	//
-	[m_index clear];
-	[m_index free];
-
 	return [super free];
 }
 @end
