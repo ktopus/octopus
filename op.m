@@ -2596,6 +2596,13 @@ box_cb (struct netmsg_head* _wbuf, struct iproto* _request)
 			iproto_raise (ERR_CODE_NODE_IS_RO, "long operation in progress");
 
 		//
+		// Если запущена модификация структуры данных, то модифицировать сами
+		// данные нельзя
+		//
+		if (tx->box->mtxn.box)
+			iproto_raise (ERR_CODE_NODE_IS_RO, "meta operation in progress");
+
+		//
 		// Выполняем операцию
 		//
 		bop = box_prepare (tx, _request->msg_code, _request->data, _request->data_len);

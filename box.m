@@ -1494,54 +1494,15 @@ snapshot:(XLog*)_snap ssn:(u64)_ssn
 free
 {
 	//
-	// Проходим по всем таблицам
+	// Запускаем вычистку таблиц из памяти в отдельной нити
 	//
-	for (int n = 0; n < nelem (object_space_registry); ++n)
-	{
-		//
-		// Пропускаем не заданные таблицы
-		//
-		if (!object_space_registry[n])
-			continue;
-
-		//
-		// Проходим по всем вторичным (!!!) индексам
-		//
-		for (int i = 1; i < MAX_IDX; ++i)
-		{
-			//
-			// Пропускаем не заданные индексы
-			//
-			if (!object_space_registry[n]->index[i])
-				continue;
-
-			//
-			// Вторичный индекс просто удаляем, все данные привязаны
-			// к первичному индексу
-			//
-			[object_space_registry[n]->index[i] clear];
-			[object_space_registry[n]->index[i] free];
-		}
-
-		//
-		// Теперь идём по первичному индексу и удаляем все данные
-		//
-		struct tnt_object* o = NULL;
-		[object_space_registry[n]->index[0] iterator_init];
-		while ((o = [object_space_registry[n]->index[0] iterator_next]))
-			tuple_free (o);
-
-		//
-		// Удаляем сам первичный индекс
-		//
-		[object_space_registry[n]->index[0] clear];
-		[object_space_registry[n]->index[0] free];
-
-		//
-		// Удаляем таблицу
-		//
-		free (object_space_registry[n]);
-	}
+	// Проверку на запуск нити не делаем, так как при пустом шарде или если
+	// все таблицы шарда пусты нить может завершиться ни разу не вызвав yield,
+	// что приведёт к возврату здесь NULL
+	//
+	fiber_create ("box/free", box_meta_drop_osps_fb,
+				  object_space_registry, nelem (object_space_registry),
+				  (u32)cfg.long_op_batch_limit);
 
 	//
 	// Окончательно удаляем объект состояния

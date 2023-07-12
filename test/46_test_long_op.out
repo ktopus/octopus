@@ -3043,6 +3043,24 @@ long operation state
 # box.select("1", "2", "3", "4", "5", "6", {:index=>1})
 [["1", "1", "\x01\x00\x00\x00"], ["2", "2", "\x02\x00\x00\x00"], ["3", "3", "\x03\x00\x00\x00"], ["4", "4", "\x04\x00\x00\x00"], ["5", "5", "\x05\x00\x00\x00"], ["6", "6", "\x06\x00\x00\x00"]]
 
+# box.truncate()
+:success
+
+# box.truncate()
+:success
+
+# box.truncate()
+:success
+
+# box.pks()
+[]
+
+# box.select("1", "2", "3", "4", "5", "6")
+[]
+
+# box.select("1", "2", "3", "4", "5", "6", {:index=>1})
+[]
+
 List of snaps
 =============
 00000000000000000001.snap
@@ -3050,6 +3068,7 @@ List of snaps
 List of xlogs
 =============
 00000000000000000002.xlog
+00000000000000001007.xlog
 
 List of pids
 ============
