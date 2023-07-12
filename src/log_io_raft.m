@@ -5952,7 +5952,7 @@ recover_row:(const struct row_v14*)_row source:(int)_source
 		//
 		// При явном прерывании нити загрузки возвращаем NULL
 		//
-		if (fiber_sleep (cfg.long_op_delay) < 0)
+		if (fiber_sleep (cfg.long_op_wait) < 0)
 		{
 			say_warn ("%s: shard:%"PRIu16" cancelled on long operation waiting",
 					  __func__, m_id);
