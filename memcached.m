@@ -927,7 +927,7 @@ static struct tnt_module g_memcached_module =
 };
 
 /**
- * @brief Освобождения памяти кэша
+ * @brief Освобождение памяти кэша
  *
  * Данная функция выполняет очиску памяти блоками в фоновом режиме. Это
  * позволяет не блокировать инстанс на время выполнения очистки и максимально
@@ -1024,7 +1024,7 @@ memcached_free_idx_fb (va_list _ap)
 }
 
 /**
- * @brief Выполняем синхронное/асинхронное удаление кэша
+ * @brief Запускаем синхронное/асинхронное удаление кэша
  */
 static void
 memcached_free_idx_run (CStringHash* _index, int _blimit)
@@ -1039,7 +1039,7 @@ memcached_free_idx_run (CStringHash* _index, int _blimit)
 	if ((_blimit > 0) && ([_index size] > (u32)_blimit))
 	{
 		//
-		// Здесь обязательно должна быть создана нить, так как данных в индексе
+		// Здесь обязательно должна быть создана нить, так как данных в кэше
 		// больше, чем один блок освобождения памяти
 		//
 		if (!fiber_create ("memcached/free", memcached_free_idx_fb, _index, (u32)_blimit))
