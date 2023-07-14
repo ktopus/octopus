@@ -2301,7 +2301,7 @@ free
 		resume (m_expire, NULL);
 
 	//
-	// Запускаем освобождение памяти
+	// Запускаем освобождение памяти кэша
 	//
 	memcached_free_idx_run (m_index, cfg.long_op_batch_limit);
 
