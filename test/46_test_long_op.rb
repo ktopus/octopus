@@ -146,8 +146,8 @@ Env.env_eval do
 		# Ждём завершения нити удаления данных таблицы (по логу должно быть
 		# видно, что запросы выполняются параллельно с очисткой таблицы)
 		#
-		wait_for "wait for drop_osp_fb done" do
-			File.open('octopus.log').each_line.grep(/drop_osp_fb done/).count > 0
+		wait_for "wait for drop_osp done" do
+			File.open('octopus.log').each_line.grep(/drop_osp done/).count > 0
 		end
 	end
 
