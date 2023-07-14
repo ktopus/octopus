@@ -315,6 +315,11 @@ drop_osp (struct object_space* _osp, u32 _blimit)
 			// Вычищаем запись из всех индексов (включая первичный). Порядок
 			// обхода индексов здесь не важен
 			//
+			// FIXME: это делается в предположении, что по мере удаления данных
+			//        из индекса он будет сбрасывать пустые страницы и таким
+			//        образом мы память индекса будем освобождать не сразу, а
+			//        постепенно
+			//
 			foreach_index (idx, _osp)
 				[idx remove:o];
 
@@ -326,7 +331,8 @@ drop_osp (struct object_space* _osp, u32 _blimit)
 	}
 
 	//
-	// Проходим по всему массиву индексов таблицы и удаляем их
+	// Проходим по всему массиву индексов таблицы и удаляем их. Порядок здесь
+	// опять таки не важен
 	//
 	for (int i = 0; i < nelem (_osp->index); ++i)
 	{
@@ -372,7 +378,7 @@ drop_osp_fb (va_list _ap)
  * @brief Выполняем синхронное/асинхронное удаление таблицы
  */
 static void
-drop_osp_v (struct object_space *_osp, int _blimit)
+drop_osp_run (struct object_space *_osp, int _blimit)
 {
 	say_debug ("%s", __func__);
 
@@ -435,28 +441,31 @@ prepare_create_osp (struct box_meta_txn* _tx, int _n, struct tbuf* _data)
 	// Первичный индекс должен быть уникальным
 	//
 	if (!ic.unique)
-		iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "index must be unique");
+		iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "primary index must be unique");
 
 	//
 	// Создаём первичный индекс таблицы
 	//
-	_tx->index = [Index new_conf:&ic dtor:box_tuple_dtor ()];
-	if (!_tx->index)
+	Index<BasicIndex>* pk = [Index new_conf:&ic dtor:box_tuple_dtor ()];
+	if (!pk)
 		iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "can't create primary index");
 
 	//
-	// Создаём таблицу с привязкой к ней первичного индекса
+	// Создаём таблицу. Здесь если не хватит памяти, то программа просто
+	// упадёт
 	//
 	_tx->object_space              = xcalloc (1, sizeof (struct object_space));
 	_tx->object_space->n           = _n;
 	_tx->object_space->cardinality = cardinalty;
 	_tx->object_space->snap        = _tx->flags&1;
 	_tx->object_space->wal         = _tx->flags&2;
-	_tx->object_space->index[0]    = _tx->index;
+	_tx->object_space->statbase    = -1;
 
-	_tx->object_space->statbase = -1;
-	if (cfg.box_extended_stat)
-		object_space_fill_stat_names (_tx->object_space);
+	//
+	// Привязываем первичный индекс к таблице. Здесь связывать индексы в список
+	// с помощью link_index не нужно, так как он один и его не с кем связывать
+	//
+	_tx->object_space->index[0] = pk;
 
 	//
 	// Проверяем корректность созданной таблицы
@@ -601,6 +610,9 @@ prepare_truncate_osp (struct box_meta_txn* _tx, int _n)
 	// Создаём пустую копию очищаемой таблицы но без индексов, которые
 	// создадим отдельно
 	//
+	// Здесь будет скопировано и поле statbase, так что новая таблица
+	// будет связана с уже имеющейся статистикой
+	//
 	_tx->object_space = xcalloc (1, sizeof (*osp));
 	memcpy (_tx->object_space, osp, sizeof (*osp));
 	memset (_tx->object_space->index, 0, sizeof (_tx->object_space->index));
@@ -678,8 +690,9 @@ void
 box_meta_drop_osps (struct object_space** _osps, int _count, u32 _blimit)
 {
 	//
-	// Копируем массив таблиц в отдельную область памяти, так как он
-	// может быть удалён вместе с объектом состояния
+	// Копируем массив таблиц в отдельную область памяти, так как он может быть
+	// удалён вместе с объектом состояния до завершения освобождения памяти для
+	// всех таблиц
 	//
 	struct object_space** osps = palloc (fiber->pool, sizeof (struct object_space*)*_count);
 	memcpy (osps, _osps, sizeof (struct object_space*)*_count);
@@ -776,10 +789,16 @@ box_meta_commit (struct box_meta_txn* _tx)
 	switch (_tx->op)
 	{
 		case CREATE_OBJECT_SPACE:
-			say_info ("CREATE object_space n:%i 0:%s", _tx->object_space->n, [_tx->object_space->index[0] info]);
+			say_info ("CREATE object_space:%i 0:%s", _tx->object_space->n, [_tx->object_space->index[0] info]);
 
 			//
-			// Переносим созданную таблицу в основной массив
+			// Добавляем таблицу в статистику
+			//
+			if (cfg.box_extended_stat)
+				object_space_fill_stat_names (_tx->object_space);
+
+			//
+			// Переносим созданную таблицу в базу
 			//
 			_tx->box->object_space_registry[_tx->object_space->n] = _tx->object_space;
 			break;
@@ -788,9 +807,10 @@ box_meta_commit (struct box_meta_txn* _tx)
 			say_info ("CREATE index n:%i %i:%s", _tx->object_space->n, _tx->index->conf.n, [_tx->index info]);
 
 			//
-			// Переносим созданный индекс в основной массив
+			// Переносим созданный индекс в таблицу
 			//
 			_tx->object_space->index[(int)_tx->index->conf.n] = _tx->index;
+
 			//
 			// Перестраиваем список индексов
 			//
@@ -798,25 +818,26 @@ box_meta_commit (struct box_meta_txn* _tx)
 			break;
 
 		case DROP_OBJECT_SPACE:
-			say_info ("DROP object_space n:%i", _tx->object_space->n);
+			say_info ("DROP object_space:%i", _tx->object_space->n);
 
 			//
 			// Удаляем таблицу из списка таблиц шарда
 			//
 			_tx->box->object_space_registry[_tx->object_space->n] = NULL;
+
 			//
 			// Очищаем статистику по таблице
 			//
 			object_space_clear_stat_names (_tx->object_space);
 
 			//
-			// Запускаем удаление таблицы
+			// Запускаем освобождение памяти таблицы
 			//
-			drop_osp_v (_tx->object_space, cfg.long_op_batch_limit);
+			drop_osp_run (_tx->object_space, cfg.long_op_batch_limit);
 			break;
 
 		case TRUNCATE:
-			say_info ("TRUNCATE object_space n:%i", _tx->object_space->n);
+			say_info ("TRUNCATE object_space:%i", _tx->object_space->n);
 
 			//
 			// Таблицу с данными меняем на пустую таблицу
@@ -828,16 +849,23 @@ box_meta_commit (struct box_meta_txn* _tx)
 			}
 
 			//
-			// Запускаем удаление таблицы
+			// Очищаем статистику по таблице
 			//
-			drop_osp_v (_tx->object_space, cfg.long_op_batch_limit);
+			object_space_clear_stat_names (_tx->object_space);
+			if (cfg.box_extended_stat)
+				object_space_fill_stat_names (_tx->object_space);
+
+			//
+			// Запускаем освобождение памяти таблицы
+			//
+			drop_osp_run (_tx->object_space, cfg.long_op_batch_limit);
 			break;
 
 		case DROP_INDEX:
-			say_info ("DROP index n:%i %i", _tx->object_space->n, _tx->index->conf.n);
+			say_info ("DROP index:%i of object_space:%i", _tx->index->conf.n, _tx->object_space->n);
 
 			//
-			// Убираем индекс из основного массива
+			// Убираем индекс из таблицы
 			//
 			_tx->object_space->index[(int)_tx->index->conf.n] = NULL;
 			//
@@ -848,15 +876,14 @@ box_meta_commit (struct box_meta_txn* _tx)
 			//
 			// Удаляем индекс из памяти
 			//
-			// FIXME: это единственная оставшаяся синхронной операция. Её можно
-			//        реализовать так же как create_index в виде длительной
-			//        операции, однако пока не знаю, стоит ли это делать или
-			//        нет. Необходимость длительной операции здесь вызвана тем,
-			//        что нужно сначала вычистить данные их индекса, а затем
-			//        уже его удалять. Однако может так оказаться, что возня с
-			//        реализацией окажется неоправданной, так как удаление
-			//        индекса достаточно быстрая операция если не чистить
-			//        данные
+			// FIXME: это единственная оставшаяся синхронной операция с неопределённым
+			//        временем завершения. Её можно реализовать так же как create_index
+			//        в виде длительной операции, однако пока не знаю, стоит ли это
+			//        делать или нет. Необходимость длительной операции здесь вызвана
+			//        тем, что нужно сначала вычистить данные их индекса, а затем уже
+			//        его удалять. Однако может так оказаться, что возня с реализацией
+			//        окажется неоправданной, так как удаление индекса достаточно
+			//        быстрая операция даже если не чистить данные
 			//
 			[_tx->index free];
 			break;
@@ -892,21 +919,18 @@ box_meta_rollback (struct box_meta_txn* _tx)
 	switch (_tx->op)
 	{
 		//
-		// Удаляем ранее распределённую память под таблицу
+		// Удаляем таблицу. Первичный индекс будет удалён вместе с таблицей.
+		// Поскольку таблица гарантировано пуста, то с асинхронныи удалением
+		// не заморачиваемся
 		//
 		case CREATE_OBJECT_SPACE:
 			if (_tx->object_space)
-			{
-				object_space_clear_stat_names (_tx->object_space);
 				drop_osp (_tx->object_space, 0);
-			}
 			_tx->object_space = NULL;
+			break;
 
 		//
-		// Удаляем ранее распределённую память под индекс, работает
-		// как для команды создания индекса, так и для команды
-		// создания таблицы для удаления её первичного индекса, поэтому
-		// оператор break у предыдущего case отсутствует
+		// Удаляем индекс
 		//
 		case CREATE_INDEX:
 			if (_tx->index)
@@ -915,8 +939,9 @@ box_meta_rollback (struct box_meta_txn* _tx)
 			break;
 
 		//
-		// Удаляем таблицу, которая подготовлена для подмены таблицы с
-		// данными
+		// Удаляем таблицу, которая подготовлена для подмены таблицы с данными.
+		// Поскольку она гарантировано пустая, то с асинхронным удалением не
+		// заморачиваемся
 		//
 		case TRUNCATE:
 			if (_tx->object_space)
