@@ -943,6 +943,14 @@ box_meta_rollback (struct box_meta_txn* _tx)
 			break;
 
 		//
+		// При удалении таблицы в object_space транзакции запоминается удаляемая
+		// таблица. Очищаем её для контроля корректности отката транзакции
+		//
+		case DROP_OBJECT_SPACE:
+			_tx->object_space = NULL;
+			break;
+
+		//
 		// Удаляем таблицу, которая подготовлена для подмены таблицы с данными.
 		// Поскольку она гарантировано пустая, то с асинхронным удалением не
 		// заморачиваемся
@@ -952,6 +960,15 @@ box_meta_rollback (struct box_meta_txn* _tx)
 				drop_osp (_tx->object_space, 0);
 			_tx->object_space = NULL;
 			break;
+
+		//
+		// При удалении индекса в object_space и index транзакции запоминаются
+		// данные для удаления. Очищаем их для контроля корректности отката
+		// транзакции
+		//
+		case DROP_INDEX:
+			_tx->object_space = NULL;
+			_tx->index        = NULL;
 	}
 
 	assert (!_tx->object_space);
