@@ -969,6 +969,7 @@ box_meta_rollback (struct box_meta_txn* _tx)
 		case DROP_INDEX:
 			_tx->object_space = NULL;
 			_tx->index        = NULL;
+			break;
 	}
 
 	assert (!_tx->object_space);
