@@ -877,6 +877,7 @@ raft_quorum (Raft* _self)
 	return _self->m_peers_count/2 + 1;
 }
 
+#ifndef NDEBUG
 /**
  * @brief Индекс заданного инстанса в текущей конфигурации шарда
  *
@@ -897,6 +898,7 @@ raft_peer_idx (Raft* _self, u8 _peer)
 
 	return -1;
 }
+#endif
 
 /**
  * @brief Обновить время начала перевыборов при отсутствии сообщений от лидера
@@ -946,7 +948,7 @@ raft_deadline_update (Raft* _self)
  * свои собственные данные.
  */
 static int
-raft_wlog_row (Raft* _self, const struct row_v14* _row, u32 _len, const void* _data)
+raft_wlog_row (Raft* UNP(_self), const struct row_v14* _row, u32 _len, const void* _data)
 {
 	assert (_self && _row);
 	assert ((_row->len > 0) || ((_len > 0) && _data));
@@ -1951,6 +1953,7 @@ raft_log_entry_alloc (Raft* _self, int _state, u64 _scn, u64 _prev_term, u64 _ss
 	// Последняя запись в журнале (не важно, сохранённая на диске и подтверждённая
 	// кворумом или нет)
 	//
+#ifndef NDEBUG
 	struct log_entry* last_le = TAILQ_LAST (&_self->m_log, log_tailq);
 
 	//
@@ -1959,6 +1962,7 @@ raft_log_entry_alloc (Raft* _self, int _state, u64 _scn, u64 _prev_term, u64 _ss
 	assert (last_le->scn <= _scn);
 	assert (last_le->ssn == (_ssn - 1));
 	assert (last_le->term == _prev_term);
+#endif
 
 	//
 	// Создаём новую запись в свободной памяти, а не в пуле нити
@@ -3258,7 +3262,7 @@ raft_append (Raft* _self, u8 _peer, u8 _flags, u64 _scn, u64 _prev_term, u64 _ss
  * @return число положительно проголосовавших на запрос
  */
 static int
-raft_wait_for_quorum (Raft* _self, struct iproto_mbox* _mbox, int _votes,
+raft_wait_for_quorum (Raft* UNP(_self), struct iproto_mbox* _mbox, int _votes,
 					  int _quorum, int _count, u64* _max_term)
 {
 	assert (_self);

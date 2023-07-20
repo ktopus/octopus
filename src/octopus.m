@@ -527,7 +527,7 @@ remove_pid(void)
 
 #if OCT_CHILDREN
 void
-_keepalive_read(ev_io *e, int events __attribute__((unused)))
+_keepalive_read(ev_io *UNP(e), int events __attribute__((unused)))
 {
 	assert(e != NULL && e->fd == keepalive_pipe[0]);
 	keepalive_read();

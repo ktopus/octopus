@@ -817,7 +817,9 @@ index_type(enum index_type t)
 	case PHASH: return "PHASH";
 	case MAX_INDEX_TYPE: break;
 	}
-	assert(false);
+
+	panic ("%s: unknown index type:%i", __func__, t);
+	return NULL;
 }
 
 const char *
@@ -835,7 +837,9 @@ index_field_type(enum index_field_type t)
 	case SNUM8: return "SNUM8";
 	case UNDEF: break;
 	}
-	assert(false);
+
+	panic ("%s: unknown index field type:%i", __func__, t);
+	return NULL;
 }
 
 const char *
@@ -845,7 +849,9 @@ index_sort_order(enum index_sort_order t)
 	case ASC: return "ASC";
 	case DESC: return "DESC";
 	};
-	assert(false);
+
+	panic ("%s: unknown index sort order:%i", __func__, t);
+	return NULL;
 }
 void
 index_conf_print(struct tbuf *out, const struct index_conf *c)

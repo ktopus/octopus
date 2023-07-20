@@ -1445,8 +1445,11 @@ rcvr_udp_check ()
 		// Ждём заданное время
 		//
 		ev_timer_start (&timer);
+
 		void* s = yield ();
+		(void)s;
 		assert (s == &timer);
+
 		ev_timer_stop (&timer);
 
 		//

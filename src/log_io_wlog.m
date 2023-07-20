@@ -605,7 +605,7 @@ _wlog_commit_row (_WLog* _wlog, u64* _scn, struct wlog_reply* _reply, const stru
  *        процессе
  */
 static int
-_wlog_run (int _parent_fd, int UNP(_fd), void* _state, int _len)
+_wlog_run (int _parent_fd, int UNP(_fd), void* _state, int UNP(_len))
 {
 	//
 	// Запоминаем и проверяем начальное состояние журнала. Данное состояние будет
@@ -956,6 +956,7 @@ exit:
 /**
  * @brief Проверка корректности добавления записи в пакет
  */
+#ifndef NDEBUG
 #define assert_pack_append_row(_pack, _row) \
 	{ \
 		struct wlog_pack* __pack = (_pack); \
@@ -967,6 +968,13 @@ exit:
 		assert (!__pack->row || ((__pack->row->tag&TAG_TYPE_MASK) != TAG_SYS) || ((__row->tag&TAG_TYPE_MASK) == TAG_SYS)); \
 		assert (__pack->fiber == fiber); \
 	}
+#else
+#define assert_pack_append_row(_pack, _row) \
+	{ \
+		(void)_pack; \
+		(void)_row; \
+	}
+#endif
 
 /**
  * @brief Реализация протокола WLog, которая просто подсчитывает количество

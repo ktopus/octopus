@@ -361,7 +361,9 @@ init:(int)fd_ pool:(struct palloc_pool *)pool_
 {
 	(void)fd_;
 	(void)pool_;
-	assert(false);
+
+	panic ("%s: don't call me", __func__);
+	return self;
 }
 
 - (void)
@@ -470,6 +472,10 @@ service_register_iproto(struct iproto_service *s, u32 cmd, iproto_cb cb, int fla
 		});
 }
 
+/**
+ * @brief Выполнить запрос локально либо в нити обработки запроса, либо в
+ *        отдельной нити-"обработчике"
+ */
 static int
 local (struct iproto_ingress_svc* _io, struct iproto* _msg, struct iproto_handler* _ih)
 {
@@ -539,7 +545,7 @@ classify (struct iproto_ingress_svc* _io, struct iproto* _msg)
 	{
 		//
 		// Если команда была прислана другим инстансом octopus, то
-		// распаковываем пересланную команду
+		// распаковываем присланную команду
 		//
 		struct iproto* msg = _msg;
 		if (msg->msg_code == MSG_IPROXY)
@@ -767,16 +773,21 @@ iproto_wakeup_workers(ev_prepare *ev)
 }
 
 static void
-iproto_write_data(ev_prepare *ev) {
+iproto_write_data(ev_prepare *ev)
+{
 	struct iproto_service *service = container_of(ev, struct iproto_service, writeall);
 	struct iproto_ingress_svc *c, *tmp;
 	size_t allocated = palloc_allocated(fiber->pool);
-	LIST_FOREACH_SAFE(c, &service->prepare, prepare_link, tmp) {
+
+	LIST_FOREACH_SAFE(c, &service->prepare, prepare_link, tmp)
+	{
 		LIST_REMOVE(c, prepare_link);
 		c->prepare_link.le_prev = NULL;
 		service_prepare_io(c);
 	}
-	assert(palloc_allocated(fiber->pool) == allocated);
+
+	if (palloc_allocated (fiber->pool) != allocated)
+		panic ("%s: no palloc allowed at this point", __func__);
 }
 
 

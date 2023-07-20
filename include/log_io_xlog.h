@@ -516,6 +516,7 @@ static inline struct row_v14* _row_v14 (const struct tbuf* _tbuf)
 /**
  * @brief Проверка соответствия строки общим требованиям к записи
  */
+#ifndef NDEBUG
 #define assert_row(__r) \
 	{ \
 		const struct row_v14* _0_r = (__r); \
@@ -537,6 +538,12 @@ static inline struct row_v14* _row_v14 (const struct tbuf* _tbuf)
 		assert (((((_0_r->tag&TAG_TYPE_MASK) == TAG_SYS )) && (_0_r->ssn == 0)) || ((_0_r->tag&TAG_TYPE_MASK) != TAG_SYS )); \
 		assert (((((_0_r->tag&TAG_TYPE_MASK) == TAG_SYS )) && (_0_r->scn == 0)) || ((_0_r->tag&TAG_TYPE_MASK) != TAG_SYS )); \
 	}
+#else
+#define assert_row(__r) \
+	{ \
+		(void)__r; \
+	}
+#endif
 
 /**
  * @brief Преобразование записи в формате версии 12 в формат версии 14

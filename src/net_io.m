@@ -1409,14 +1409,20 @@ sintoa(const struct sockaddr_in *addr)
 	return buf;
 }
 
-const char *
-saddrtoa(const struct sockaddr *addr)
+const char*
+saddrtoa (const struct sockaddr* _addr)
 {
-	switch (addr->sa_family) {
-	case AF_INET: return sintoa((const struct sockaddr_in *)addr);
-	case AF_UNIX: return ((struct sockaddr_un *)addr)->sun_path;
-	default: assert(false);
+	switch (_addr->sa_family)
+	{
+		case AF_INET:
+			return sintoa ((const struct sockaddr_in *)_addr);
+
+		case AF_UNIX:
+			return ((struct sockaddr_un *)_addr)->sun_path;
 	}
+
+	panic ("%s: unknown socket type:%i", __func__, _addr->sa_family);
+	return NULL;
 }
 
 #if CFG_peer

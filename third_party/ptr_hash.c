@@ -286,19 +286,25 @@ ph_getpos2(hash_t *h, uint64_t hash, hshk hashik __attribute__((unused))) {
 
 static void __attribute__((unused))
 ph_check_table(hash_t *h, void *arg) {
+	(void)arg;
+
 	size_t bucket;
 	size_t size = 0;
 	for (bucket = 0; bucket < h->watermark; bucket++) {
 		bucket_t* b = &h->buckets[bucket];
 		int i;
 		for (i = 0; i < BUCKET_SIZE; i++) {
-			if (b->hsh[i] == 0) continue;
+			if (b->hsh[i] == 0)
+				continue;
 			size++;
+
+#ifndef NDEBUG
 			void* obj = TO_PTR(b->ptr[i]);
 			uint64_t hash = h->desc->hash(arg, obj);
 			uint64_t pos1 = ph_getpos1(h, hash);
 			uint64_t pos2 = ph_getpos2(h, hash, ph_hashikof(hash));
 			assert(pos1 == bucket || pos2 == bucket);
+#endif
 		}
 	}
 	for (bucket = h->capa-h->backoff; bucket < h->capa; bucket++) {
