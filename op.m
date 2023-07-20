@@ -2719,7 +2719,7 @@ box_select_cb (struct netmsg_head* _wbuf, struct iproto* _request)
 		if (indexn > MAX_IDX)
 			iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "index too big");
 
-                if (cfg.box_extended_stat && (osp->statbase > -1))
+		if (cfg.box_extended_stat && (osp->statbase > -1))
 			stat_sum_static (osp->statbase, BSS_SELECT_IDX0+indexn, 1);
 
 		//
@@ -2757,7 +2757,7 @@ box_select_cb (struct netmsg_head* _wbuf, struct iproto* _request)
 		//
 		u32 found = process_select (_wbuf, index, limit, offset, count, &data);
 		//
-		// Фиксируем ответ
+		// Корректируем размер ответа
 		//
 		iproto_reply_fixup (_wbuf, reply);
 

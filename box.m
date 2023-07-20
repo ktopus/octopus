@@ -72,7 +72,7 @@
 static const char g_module_name[] = "Box";
 
 Box*
-box_getSelfByID (u16 _sid, bool _nothrow)
+box_getSelfByID (u16 _sid, bool UNP(_nothrow))
 {
 	//
 	// Проверяем наличие шарда
