@@ -1713,7 +1713,8 @@ raft_as_leader (Raft* _self)
 	//
 	// Сообщаем о том, что мы являемся лидером
 	//
-	say_info ("%s: shard:%"PRIu16" now I am a leader", __func__, _self->m_id);
+	say_info ("%s: shard:%"PRIu16" now I am a leader in term:%"PRIu64,
+			  __func__, _self->m_id, _self->m_term);
 }
 
 /**
@@ -1760,8 +1761,8 @@ raft_as_candidate (Raft* _self, u64 _term)
 	//
 	// Сообщаем о том, что мы являемся кандидатом
 	//
-	say_info ("%s: shard:%"PRIu16" now I am a candidate to leader",
-			  __func__, _self->m_id);
+	say_info ("%s: shard:%"PRIu16" now I am a candidate to leader in term:%"PRIu64,
+			  __func__, _self->m_id, _self->m_term);
 }
 
 /**
@@ -2202,9 +2203,6 @@ raft_log_entry_apply (Raft* _self, struct log_entry* _le)
 		raft_apply (_self, _le->flags, _le->ssn, _le->tag, _le->len, _le->data);
 
 	//
-	// ВременнЫе задержки считаем только для записей, отличных от
-	// nop|TAG_WLOG
-	//
 	// Применение записей на лидере идёт по отдельной логике, однако там
 	// создание новых записей по идее блокируется до завершения выполнения
 	// длительной операции. Поэтому в данном случае применение записей
@@ -2216,11 +2214,8 @@ raft_log_entry_apply (Raft* _self, struct log_entry* _le)
 	//        этот вопрос отложен до первой реализации длительных операций
 	//        в модуле Box
 	//
-	if (_le->tag != (nop|TAG_WLOG))
-	{
-		_self->m_apply_ts  = ev_now ();
-		_self->m_apply_lag = _self->m_apply_ts - _le->tm;
-	}
+	_self->m_apply_ts  = ev_now ();
+	_self->m_apply_lag = _self->m_apply_ts - _le->tm;
 
 	//
 	// Сдвигаем указатель применённых записей лога
@@ -2324,13 +2319,10 @@ raft_log_entry_commit (Raft* _self, struct log_entry* _le)
 	assert ((_self->m_commited->ssn + 1) == _le->ssn);
 
 	//
-	// ВременнЫе задержки считаем только для записей, отличных от nop|TAG_WLOG
+	// Считаем временные задержки
 	//
-	if (_le->tag != (nop|TAG_WLOG))
-	{
-		_self->m_commit_ts  = ev_now ();
-		_self->m_commit_lag = _self->m_commit_ts - _le->tm;
-	}
+	_self->m_commit_ts  = ev_now ();
+	_self->m_commit_lag = _self->m_commit_ts - _le->tm;
 
 	//
 	// Сдвигаем указатель закоммиченных записей лога
@@ -4112,59 +4104,69 @@ raft_run_crc_submit (va_list _ap)
 	say_debug ("%s: shard:%"PRIu16" run crc submit started", __func__, self->m_id);
 
 	//
-	// Контрольная сумма сбрасывается не чаще заданного в конфигурации
-	// периода времени и заданного количества записей
+	// Запоминаем время сабмита контрольной суммы. Делаем это до записи
+	// контрольной суммы в журнал, чтобы не генерить контрольные суммы
+	// блоками
 	//
-	if (cfg.run_crc_delay <= (ev_now () - self->m_run_crc_submit_ts))
-	{
-		//
-		// Блокируем шард для согласования с остальными операциями над ним
-		//
-		rlock (rcvr_lock (self->m_id));
+	self->m_run_crc_submit_ts = ev_now ();
 
-		//
-		// Буфер для создания записи о конрольной сумме в журнале
-		//
-		struct tbuf buf = TBUF (NULL, 0, fiber->pool);
+	//
+	// Сбрасываем счётчик записей для запуска сброса контрольной суммы
+	//
+	self->m_run_crc_submit_count = 0;
 
-		//
-		// Сразу резервируем нужный объём памяти, чтобы лишний раз её
-		// не перераспределять
-		//
-		tbuf_ensure (&buf, sizeof (scn) + sizeof (run_crc_val) + sizeof (run_crc_mod));
+	//
+	// Запоминаем, что нить сброса контрольной суммы запущена
+	//
+	self->m_run_crc_submit = fiber;
 
-		//
-		// Добавляем в буфер заданный @a scn шарда (до него просчитана
-		// контрольная сумма)
-		//
-		tbuf_append (&buf, &scn, sizeof (scn));
+	//
+	// Блокируем шард для согласования с остальными операциями над ним
+	//
+	rlock (rcvr_lock (self->m_id));
 
-		//
-		// Добавляем в запись заданную контрольную сумму
-		//
-		tbuf_append (&buf, &run_crc_val, sizeof (run_crc_val));
+	//
+	// Буфер для создания записи о конрольной сумме в журнале
+	//
+	struct tbuf buf = TBUF (NULL, 0, fiber->pool);
 
-		//
-		// Добавляем алгоритм расчёта контрольной суммы
-		//
-		tbuf_append (&buf, &run_crc_mod, sizeof (run_crc_mod));
+	//
+	// Сразу резервируем нужный объём памяти, чтобы лишний раз её
+	// не перераспределять
+	//
+	tbuf_ensure (&buf, sizeof (scn) + sizeof (run_crc_val) + sizeof (run_crc_mod));
 
-		//
-		// Сохраняем данные в шарде
-		//
-		if ([self submit:run_crc|TAG_WLOG len:tbuf_len (&buf) data:buf.ptr] == 0)
-			say_warn ("%s: shard:%"PRIu16" can't submit run_crc", __func__, self->m_id);
+	//
+	// Добавляем в буфер заданный @a scn шарда (до него просчитана
+	// контрольная сумма)
+	//
+	tbuf_append (&buf, &scn, sizeof (scn));
 
-		//
-		// Запоминаем время сабмита контрольной суммы
-		//
-		self->m_run_crc_submit_ts = ev_now ();
+	//
+	// Добавляем в запись заданную контрольную сумму
+	//
+	tbuf_append (&buf, &run_crc_val, sizeof (run_crc_val));
 
-		//
-		// Разблокируем шард
-		//
-		runlock (rcvr_lock (self->m_id));
-	}
+	//
+	// Добавляем алгоритм расчёта контрольной суммы
+	//
+	tbuf_append (&buf, &run_crc_mod, sizeof (run_crc_mod));
+
+	//
+	// Сохраняем данные в шарде
+	//
+	if ([self submit:run_crc|TAG_WLOG len:tbuf_len (&buf) data:buf.ptr] == 0)
+		say_warn ("%s: shard:%"PRIu16" can't submit run_crc", __func__, self->m_id);
+
+	//
+	// Разблокируем шард
+	//
+	runlock (rcvr_lock (self->m_id));
+
+	//
+	// Запоминаем, что нить сброса контрольной суммы остановлена
+	//
+	self->m_run_crc_submit = nil;
 
 	say_debug ("%s: shard:%"PRIu16" run crc submit stopped", __func__, self->m_id);
 }
@@ -5546,7 +5548,8 @@ init_with_id:(u16)_id
 	m_run_crc = 0;
 	memset (&m_run_crc_log, 0, sizeof (m_run_crc_log));
 	m_run_crc_submit_ts = 0;
-	m_submit_count = 0;
+	m_run_crc_submit_count = 0;
+	m_run_crc_submit = nil;
 
 	//
 	// Инициализируем наш текущий выбор в неопределённое значение
@@ -6531,11 +6534,12 @@ submit:(u16)_tag len:(u32)_len data:(const void*)_data
 	raft_run_crc_update (self, ssn, _len, _data);
 	if ((cfg.run_crc_count > 0) && (cfg.run_crc_delay > 0))
 	{
-		if (++m_submit_count%cfg.run_crc_count == 0)
-		{
+		//
+		// Контрольная сумма сбрасывается не чаще заданного в конфигурации
+		// периода времени и заданного количества записей
+		//
+		if (!m_run_crc_submit && (++m_run_crc_submit_count >= cfg.run_crc_count) && (cfg.run_crc_delay <= (ev_now () - m_run_crc_submit_ts)))
 			fiber_create ("raft/run_crc_submit", raft_run_crc_submit, self, ssn, m_run_crc, (u32)0);
-			m_submit_count = 0;
-		}
 	}
 
 	return ssn;
