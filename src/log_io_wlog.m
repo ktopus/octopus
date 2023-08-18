@@ -1127,8 +1127,8 @@ pack_submit:(struct wlog_pack*)_pack
 	//
 	m_reply.row_count = _pack->request->row_count;
 
-	_pack->fiber = NULL;
-	_pack->row   = 0;
+	_pack->fiber = nil;
+	_pack->row   = NULL;
 	return &m_reply;
 }
 @end
@@ -1627,7 +1627,7 @@ pack_submit:(struct wlog_pack*)_pack
 	if (!reply)
 		say_warn ("%s: WLOG writer cancelled epoch:%"PRIu64" for req[%"PRIu16"]: scn:%"PRIu64", ssn:%"PRIu64,
 				  __func__, _pack->epoch, _pack->row->shard_id, _pack->row->scn, _pack->row->ssn);
-	else if (reply->row_count == 0)
+	else if (_pack->epoch != reply->epoch)
 		say_warn ("%s: WLOG writer returned error status epoch:%"PRIu64"/%"PRIu64" for req[%"PRIu16"]: scn:%"PRIu64", ssn:%"PRIu64"/%"PRIu64" lsn:%"PRIu64,
 				  __func__, _pack->epoch, reply->epoch, _pack->row->shard_id, _pack->row->scn, _pack->row->ssn, reply->ssn, reply->lsn);
 

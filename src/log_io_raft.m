@@ -261,9 +261,17 @@ struct raft_msg_reply
  */
 #define LOG_ENTRY_FLAG_DUMMY (1 << 0)
 /**
+ * @brief Запись находится в процессе сохранения в журнале
+ */
+#define LOG_ENTRY_FLAG_PERSIST_IN_PROGRESS (1 << 1)
+/**
  * @brief Запись сохранена в журнале
  */
-#define LOG_ENTRY_FLAG_PERSIST (1 << 1)
+#define LOG_ENTRY_FLAG_PERSIST (1 << 2)
+/**
+ * @brief Запись не удалось сохранить в журнале по причине сбоя записи
+ */
+#define LOG_ENTRY_FLAG_PERSIST_FAILED (1 << 3)
 /**
  * @brief Данную запись надо автоматически применить к состоянию шарда при
  *        коммите лога
@@ -272,7 +280,7 @@ struct raft_msg_reply
  * состоянию шарда внешним кодом. Например, после возврата соответствующего
  * результата из submit.
  */
-#define LOG_ENTRY_FLAG_AUTO_APPLY (1 << 2)
+#define LOG_ENTRY_FLAG_AUTO_APPLY (1 << 4)
 /** @}*/
 
 /**
@@ -283,6 +291,11 @@ struct raft_msg_reply
  */
 struct log_entry
 {
+	/**
+	 * @brief Все записи управляются с помощью подсчёта ссылок
+	 */
+	int32_t refs;
+
 	/**
 	 * @brief Все записи в логе связаны в двусвязный список
 	 */
@@ -404,7 +417,43 @@ struct log_entry
 		RAFT_APPLY_STATE (_0_self, _0_flags, SHARD_STATE_INVALID); \
 		[e free]; \
 		return; \
-	} \
+	}
+
+/**
+ * @brief Увеличить счётчик ссылок на запись в логе
+ */
+struct log_entry*
+log_entry_ref (struct log_entry* _o)
+{
+	assert (_o);
+	assert (_o->refs >= 0);
+
+	++_o->refs;
+
+	return _o;
+}
+
+/**
+ * @brief Уменьшить счётчик ссылок на запись в логе. Если ссылок больше нет,
+ *        то удалить запись
+ */
+struct log_entry*
+log_entry_unref (struct log_entry* _o)
+{
+	assert (_o);
+	assert (_o->refs > 0);
+
+	if (--_o->refs == 0)
+	{
+		say_debug ("%s (%p) free", __func__, _o);
+
+		sfree (_o);
+
+		return NULL;
+	}
+
+	return _o;
+}
 
 /**
  * @brief Вывести запись в заданный буфер
@@ -624,7 +673,7 @@ raft_getSelf (struct iproto* _msg)
  * максимально возможной скоростью.
  */
 static bool
-raft_log_entry_equal_to (struct log_entry* _le, u64 _scn, u64 _prev_term, u64 _ssn,
+log_entry_equal_to (struct log_entry* _le, u64 _scn, u64 _prev_term, u64 _ssn,
 						 u64 _term, u16 _tag, u32 _len, const void* _data)
 {
 	bool is_dummy = (_le->flags&LOG_ENTRY_FLAG_DUMMY);
@@ -1042,7 +1091,8 @@ raft_wlog_snap_data (Raft* _self, u64 _scn, u16 _tag, u32 _len, const void* _dat
 	//
 	[rcvr_wlog () pack_append:&pack row:&row];
 	//
-	// Присоединяем заданный тэг
+	// Присоединяем заданный тэг (FIXME: из-за этого неудобно использовать
+	// raft_wlog_row)
 	//
 	[rcvr_wlog () pack_append:&pack len:sizeof (_tag) data:&_tag];
 	//
@@ -1200,20 +1250,51 @@ raft_wlog_vote (Raft* _self, u64 _term, u8 _vote)
 }
 
 /**
- * @brief Сохранить в журнале запись из лога
+ * @brief Нить сохранения записи из лога в журнал
  *
- * @return Статус сохранения записи в журнале:
- *             *  1 - запись успешно сохранена в журнале;
- *             *  0 - запись не удалось сохранить в журнале;
- *             * -1 - сохранение записи было прервано.
+ * Нить либо создаётся заново, либо берётся из глобального пула свободных нитей.
+ * Нам собственно именно такой функционал и нужен, поэтому с отдельным списком
+ * воркеров не заморачиваемся, а каждый раз для работы "создаём" новую нить.
+ *
+ * Данные нити работают независимо от шардов и в любом случае отмечают результат
+ * сохранения записей даже если нить, которая запустила сохранение записи больше
+ * не отслеживает её результат.
+ *
+ * Разделение процедуры сохранения записи на диск на две часта потребовалось,
+ * чтобы гарантировать, что наш лог в памяти полностью синхронен с журналом
+ * вне зависимости от того, прерывались операции сохранения записей (при
+ * обработке запросов) или нет. Если журнал и лог не синхронизировать, то
+ * могут возникать ошибки отката scn журнала при голосовании.
+ *
+ * @note Следует учитывать, что в случае синхронной отработки данной нити (для
+ *       dummy журнала) нельзя устанавливать le->waiter, так как в случае вызова
+ *       resume для такой ситуации произойдёт segfault. Так что le->waiter можно
+ *       установить только если fiber_create вернул не NULL.
  */
-static int
-raft_wlog_entry (Raft* _self, struct log_entry* _le)
+static void
+_raft_wlog_entry (va_list _ap)
 {
-	assert (_self && _le);
-	assert ((_le->flags&LOG_ENTRY_FLAG_PERSIST) == 0);
-	assert ((_le->tag&TAG_TYPE_MASK) == TAG_WLOG);
 	assert (rcvr_wlog ());
+
+	u16 sid = (u16)va_arg (_ap, int);
+	assert (sid < MAX_SHARDS);
+
+	struct log_entry* le = va_arg (_ap, struct log_entry*);
+	assert (le);
+	assert ((le->flags&(LOG_ENTRY_FLAG_PERSIST_IN_PROGRESS|LOG_ENTRY_FLAG_PERSIST|LOG_ENTRY_FLAG_PERSIST_FAILED)) == 0);
+	assert ((le->tag&TAG_TYPE_MASK) == TAG_WLOG);
+
+	//
+	// Захватываем собственную ссылку на запись, чтобы гарантировать её
+	// существование вне зависимости от существования запросившего сохранение
+	// записи шарда
+	//
+	log_entry_ref (le);
+
+	//
+	// Отмечаем, что начался процесс сохранения записи на диск
+	//
+	le->flags |= LOG_ENTRY_FLAG_PERSIST_IN_PROGRESS;
 
 	//
 	// Резервируем место в очереди на запись данных в журнал
@@ -1226,11 +1307,11 @@ raft_wlog_entry (Raft* _self, struct log_entry* _le)
 	//
 	struct row_v14 row;
 	memset (&row, 0, sizeof (row));
-	row.shard_id = _self->m_id;
-	row.scn      = _le->scn;
-	row.ssn      = _le->ssn;
-	row.tag      = _le->tag;
-	row.tm       = _le->tm;
+	row.shard_id = sid;
+	row.scn      = le->scn;
+	row.ssn      = le->ssn;
+	row.tag      = le->tag;
+	row.tm       = le->tm;
 
 	//
 	// Присоединяем запись к пакету
@@ -1239,47 +1320,114 @@ raft_wlog_entry (Raft* _self, struct log_entry* _le)
 	//
 	// Выборный период мастера, который создал предыдущую запись
 	//
-	[rcvr_wlog () pack_append:&pack len:(sizeof (_le->prev_term)) data:&_le->prev_term];
+	[rcvr_wlog () pack_append:&pack len:(sizeof (le->prev_term)) data:&le->prev_term];
 	//
 	// Выборный период лидера, который создал данную запись
 	//
-	[rcvr_wlog () pack_append:&pack len:(sizeof (_le->term)) data:&_le->term];
+	[rcvr_wlog () pack_append:&pack len:(sizeof (le->term)) data:&le->term];
 	//
 	// Присоединяем пользовательские данные
 	//
-	[rcvr_wlog () pack_append:&pack len:_le->len data:_le->data];
+	[rcvr_wlog () pack_append:&pack len:le->len data:le->data];
 
 	//
-	// "Захватываем" данную запись на время сохранения её данных в журнале
-	//
-	// Это нужно для правильного усечения лога, где при удалении записи
-	// необходимо прервать нити, которые "держат" удаляемые записи
-	//
-	_le->waiter = fiber;
-	//
-	// Отправляем запись на сохранение и ждём ответа о результате
+	// Отправляем запись на сохранение и ждём ответа о результате. Тот или иной
+	// результат тут обязан быть, так как данная нить никогда не прерывается
+	// с помощью resume (..., NULL), а всегда дожидается ответа от подсистемы
+	// сохранения записей в журнале
 	//
 	const struct wlog_reply* reply = [rcvr_wlog () pack_submit:&pack];
-	assert (!reply || (reply->row_count == 0) || ((reply->row_count == 1) && (reply->ssn == row.ssn)));
+	assert (reply && ((reply->row_count == 0) || ((reply->row_count == 1) && (reply->lsn > 0) && (reply->ssn == row.ssn))));
+
 	//
-	// "Освобождаем" запись от ожидающей нити
+	// Отмечаем, что завершился процесс сохранения записи на диск
 	//
-	_le->waiter = nil;
+	le->flags &= ~LOG_ENTRY_FLAG_PERSIST_IN_PROGRESS;
+
+	//
+	// Отмечаем успех или неуспех сохранения записи в журнале
+	//
+	le->flags |= (reply->row_count > 0) ? LOG_ENTRY_FLAG_PERSIST : LOG_ENTRY_FLAG_PERSIST_FAILED;
 
 	//
 	// Запоминаем @a lsn, присвоенный записи в локальном журнале
 	//
-	_le->lsn = (reply && (reply->row_count == 1)) ? reply->lsn : 0;
+	le->lsn = (reply->row_count > 0) ? reply->lsn : 0;
 
 	//
-	// Отмечаем, что данная запись успешно сохранена в журнале
+	// Если сохранение записи кто-то ждёт, то "возвращаем" результат
 	//
-	_le->flags |= (reply && (reply->row_count == 1)) ? LOG_ENTRY_FLAG_PERSIST : 0;
+	if (le->waiter)
+		resume (le->waiter, (void*)reply);
 
 	//
-	// Возвращаем результат
+	// Освобождаем свою ссылку на запись
 	//
-	return reply ? (int)reply->row_count : -1;
+	log_entry_unref (le);
+}
+
+/**
+ * @brief Сохранить в журнале запись из лога
+ *
+ * @return Результат сохранения записи в журнале. Что было причиной сбоя
+ *         сохранения записи - прервание или проблемы с диском нужно различать
+ *         по флагам записи.
+ */
+static bool
+raft_wlog_entry (Raft* _self, struct log_entry* _le)
+{
+	assert (_self && _le);
+	assert (!_le->waiter);
+	assert ((_le->flags&(LOG_ENTRY_FLAG_PERSIST|LOG_ENTRY_FLAG_PERSIST_FAILED)) == 0);
+	assert ((_le->tag&TAG_TYPE_MASK) == TAG_WLOG);
+
+	//
+	// Если запись находится в процессе сохранения в журнале, то повисаем на
+	// ожидании уже ранее запущенного сохранения. Это конечно практически
+	// невероятная ситуация, но теоретически возможная, поэтому её учитываем
+	//
+	if (_le->flags&LOG_ENTRY_FLAG_PERSIST_IN_PROGRESS)
+		_le->waiter = fiber;
+
+	//
+	// Если сохранение записи ещё не запущено
+	//
+	if (!_le->waiter)
+	{
+		//
+		// Если нить создалась, то отмечаем себя для обратного вызова по
+		// завершении ожидания
+		//
+		// Если нить не создалась, то это значит, что всё отработало синхронно
+		// и можно сразу приступать к анализу результата ничего не ожидая (это
+		// dummy режим работы журнала)
+		//
+		// Случай невозможности создания нити по каким-либо системным причинам
+		// отсекается в самом коде fiber_create завершением приложения, так что
+		// его не учитываем
+		//
+		if (fiber_create ("raft/wlog_entry_fb", _raft_wlog_entry, (int)_self->m_id, _le))
+			_le->waiter = fiber;
+	}
+
+	//
+	// Если нить сохранения записи повисла на ожидании результата операции, то
+	// так же повисаем на ожидании
+	//
+	if (_le->waiter)
+		yield ();
+
+	//
+	// Отключаемся от ожидания завершения операции с записью
+	//
+	_le->waiter = nil;
+
+	//
+	// Возвращаем результат. Здесь нам не важно была ли нить прервана (yield
+	// вернул NULL) или возникла ошибка записи в журнал (yield вернул reply с
+	// ошибкой), поэтому анализируем только флаг успешности записи
+	//
+	return (bool)(_le->flags&LOG_ENTRY_FLAG_PERSIST);
 }
 
 /**
@@ -1588,11 +1736,6 @@ raft_workers_stop (Raft* _self)
 					   __func__, _self->m_id, le->ssn);
 			resume (le->waiter, NULL);
 		}
-
-		//
-		// Здесь мы обращаться к записи больше не можем, так как она может быть
-		// уже удалена из лога и из памяти
-		//
 	}
 }
 
@@ -1904,6 +2047,7 @@ raft_log_entry_alloc_dummy (Raft* _self, u64 _prev_term, u64 _scn, u64 _term)
 	// поэтому помимо флага LOG_ENTRY_DUMMY она имеет флаг LOG_ENTRY_PERSIST
 	//
 	struct log_entry* le = salloc (sizeof (struct log_entry));
+	le->refs      = 0;
 	le->waiter    = nil;
 	le->flags     = LOG_ENTRY_FLAG_PERSIST|LOG_ENTRY_FLAG_DUMMY;
 	le->scn       = _scn;
@@ -1928,7 +2072,7 @@ raft_log_entry_alloc_dummy (Raft* _self, u64 _prev_term, u64 _scn, u64 _term)
 	TAILQ_INSERT_TAIL (&_self->m_log, le, link);
 	++_self->m_log_size;
 
-	return le;
+	return log_entry_ref (le);
 }
 
 /**
@@ -1969,6 +2113,7 @@ raft_log_entry_alloc (Raft* _self, int _state, u64 _scn, u64 _prev_term, u64 _ss
 	// Создаём новую запись в свободной памяти, а не в пуле нити
 	//
 	struct log_entry* le = salloc (sizeof (struct log_entry) + _len);
+	le->refs      = 0;
 	le->waiter    = nil;
 	le->flags     = _state;
 	le->scn       = _scn;
@@ -1995,18 +2140,17 @@ raft_log_entry_alloc (Raft* _self, int _state, u64 _scn, u64 _prev_term, u64 _ss
 	TAILQ_INSERT_TAIL (&_self->m_log, le, link);
 	++_self->m_log_size;
 
-	return le;
+	return log_entry_ref (le);
 }
 
 /**
  * @brief Сохранить запись из лога в памяти на диск
  *
- * @return статус сохранения записи:
- *             *  1 - запись успешно сохранена;
- *             *  0 - запись не сохранена;
- *             * -1 - сохранение записи прервано другой нитью.
+ * @return Результат сохранения записи в журнале. Что было причиной сбоя
+ *         сохранения записи - прервание или проблемы с диском нужно различать
+ *         по флагам записи.
  */
-static int
+static bool
 raft_log_entry_persist (Raft* _self, struct log_entry* _le)
 {
 	assert (_self && _le);
@@ -2016,18 +2160,24 @@ raft_log_entry_persist (Raft* _self, struct log_entry* _le)
 	// Если запись ранее уже была сохранена (например получена из локального
 	// источника или это этап распространения лога кандидатом)
 	//
-	if ((_le->flags&LOG_ENTRY_FLAG_PERSIST) != 0)
-		return 1;
+	if (_le->flags&LOG_ENTRY_FLAG_PERSIST)
+		return true;
 
 	//
-	// Запускаем сохранение записи в журнале с ожиданием результата
+	// Если запись не была удачно сохранена, то сразу возвращаем false. Это
+	// возможно в крайне маловероятном случае, когда ошибка записи возникла
+	// уже после того, как мы начали распространять лог в режиме кандидата, но
+	// ещё до того, как мы дошли до данной записи и повисли на ожидании её
+	// сохранения. В этом случае кандидат должен отказаться от роли лидера,
+	// так как торговался на неверном логе
 	//
-	int r = raft_wlog_entry (_self, _le);
+	if (_le->flags&LOG_ENTRY_FLAG_PERSIST_FAILED)
+		return false;
 
 	//
 	// Если запись успешно сохранена в журнале
 	//
-	if (r == 1)
+	if (raft_wlog_entry (_self, _le))
 	{
 		//
 		// @a ssn при сохранении записей не может иметь разрывы, но может
@@ -2041,22 +2191,13 @@ raft_log_entry_persist (Raft* _self, struct log_entry* _le)
 		_self->m_last_wlog_lsn = _le->lsn;
 		_self->m_last_wlog_ssn = _le->ssn;
 
-		return 1;
+		return true;
 	}
 
 	//
-	// Сообщаем в лог о критических проблемах с диском
+	// Сбой/отмена сохранения записи
 	//
-	if (r == 0)
-	{
-		say_error ("%s: shard:%"PRIu16" can't persist wlog entry with ssn:%"PRIu64,
-				   __func__, _self->m_id, _le->ssn);
-	}
-
-	//
-	// Возвращаем результат сохранения записи в журнал
-	//
-	return r;
+	return false;
 }
 
 /**
@@ -2089,7 +2230,7 @@ raft_log_entry_remove (Raft *_self, struct log_entry *_le, bool UNP (_head))
 	TAILQ_REMOVE (&_self->m_log, _le, link);
 	--_self->m_log_size;
 
-	sfree (_le);
+	log_entry_unref (_le);
 }
 
 /**
@@ -2135,23 +2276,16 @@ raft_log_truncate (Raft* _self, u64 _needle)
 
 		//
 		// Прерываем нить, ждущую сохранения записи в журнал или получения
-		// кворума. Если нить ждала сохранения записи в журнал, то она её
-		// сама удалит из лога
+		// кворума
 		//
 		if (le->waiter)
-		{
-			//
-			// FIXME: отладочный вывод. Для удаления
-			//
-			say_debug ("%s: shard:%"PRIu16" resume worker for ssn:%"PRIu64,
-					   __func__, _self->m_id, le->ssn);
 			resume (le->waiter, NULL);
-		}
 	}
 
 	//
 	// Здесь записи начиная от заданной больше ничего не должно "держать",
-	// поэтому их можно удалять из лога
+	// поэтому их можно удалять из лога. Удаляем с конца, чтобы обеспечить
+	// контроль за порядком удаления
 	//
 	TAILQ_FOREACH_REVERSE_SAFE (le, &_self->m_log, log_tailq, link, tmp)
 	{
@@ -2161,10 +2295,13 @@ raft_log_truncate (Raft* _self, u64 _needle)
 		if (le->ssn < _needle)
 			break;
 
+		//
+		// Здесь запись не должна держать никакая ожидающая нить
+		//
 		assert (!le->waiter);
 
 		//
-		// FIXME: отладочный вывод. Для удаления
+		// Выводим сообщение об удалении в лог
 		//
 		say_warn ("%s: shard:%"PRIu16" remove log entry with ssn:%"PRIu64,
 				  __func__, _self->m_id, le->ssn);
@@ -2385,21 +2522,9 @@ raft_log_commit_to (Raft* _self, u64 _ssn)
 		//
 		// Такое действительно оказалось возможным. При высокой нагрузке в логе
 		// периодически выводятся записи:
-		//     183/iproto[primary]/worker {0} W> -[WLog pack:submit:]: WLOG writer cancelled epoch:1 for req[0]: scn:7397643, ssn:0
 		//     183/iproto[primary]/worker {0} I> raft_log_entry_approve: shard:0 commit entry with ssn:7397688 by followed entry with ssn:7397688
-		//     117/iproto[primary]/worker {0} W> -[WLog pack:submit:]: WLOG writer cancelled epoch:1 for req[0]: scn:7397643, ssn:0
 		//     117/iproto[primary]/worker {0} I> raft_log_entry_approve: shard:0 commit entry with ssn:7397689 by followed entry with ssn:7397689
-		//     120/iproto[primary]/worker {0} W> -[WLog pack:submit:]: WLOG writer cancelled epoch:1 for req[0]: scn:7397643, ssn:0
 		//     120/iproto[primary]/worker {0} I> raft_log_entry_approve: shard:0 commit entry with ssn:7397690 by followed entry with ssn:7397690
-		//     1/sched W> skip reply[9052264] with no current queue head
-		//     1/sched W> skip reply[9052265] with no current queue head
-		//     1/sched W> skip reply[9052266] with no current queue head
-		//     1/sched W> skip reply[9052267] with no current queue head
-		//
-		// Здесь видно, что прерывается ожидание на записи коммита в журнал и
-		// запись подтверждается коммитом её самой. Это нормально, непонятно
-		// только каким образом какая-то запись сохраняется в логе раньше, чем
-		// сохраняется прерыдущая.
 		//
 		// FIXME: надо в этом разобраться
 		//
@@ -2413,6 +2538,7 @@ raft_log_commit_to (Raft* _self, u64 _ssn)
 		{
 			say_info ("%s: shard:%"PRIu16" resume worker for ssn:%"PRIu64" by ssn:%"PRIu64,
 					   __func__, _self->m_id, le->ssn, _ssn);
+
 			resume (le->waiter, NULL);
 		}
 	}
@@ -2964,7 +3090,7 @@ raft_log_entry_append (Raft* _self, struct log_entry* _after_le, u8 _flags,
 		// цикле и при этом они разные, то это несхождение нашего лога и лога
 		// лидера
 		//
-		if ((replaced_le->term == _term) && !raft_log_entry_equal_to (replaced_le, _scn, _prev_term,
+		if ((replaced_le->term == _term) && !log_entry_equal_to (replaced_le, _scn, _prev_term,
 																	  _ssn, _term, _tag, _len, _data))
 		{
 			const struct tnt_module* m = [_self->m_executor module];
@@ -3101,7 +3227,7 @@ raft_append (Raft* _self, u8 _peer, u8 _flags, u64 _scn, u64 _prev_term, u64 _ss
 		// Если закоммиченная запись не совпадает с присланной, то наш лог
 		// восстановлению не подлежит, уходим в фатальную ошибку
 		//
-		if (!raft_log_entry_equal_to (_self->m_commited, _scn, _prev_term, _ssn,
+		if (!log_entry_equal_to (_self->m_commited, _scn, _prev_term, _ssn,
 									  _term, _tag, _len, _data))
 		{
 			char tag_s[32];
@@ -3203,17 +3329,19 @@ raft_append (Raft* _self, u8 _peer, u8 _flags, u64 _scn, u64 _prev_term, u64 _ss
 	// диске. Делаем это в рамках обработки запроса от лидера так как только
 	// в случае сохранения записи на диске мы можем отправить лидеру ok
 	//
-	if (raft_log_entry_persist (_self, le) != 1)
+	if (!raft_log_entry_persist (_self, le))
 	{
 		//
-		// Если запись сохранить не удалось, то удаляем её из лога
+		// Если запись сохранить не удалось в результате ошибки записи, то
+		// удаляем её из лога
 		//
-		// Мы можем это сделать даже в случае прерывания записи другой нитью,
-		// так как в этом случае прерывающий код отвечает за переключение на
-		// прерываемые нити в порядке, обратном добавлению записей в лог.
-		// Поэтому вызываем не raft_log_trucate, а метод попроще
-		//
-		raft_log_entry_remove (_self, le, LOG_ENTRY_TAIL);
+		if (le->flags&LOG_ENTRY_FLAG_PERSIST_FAILED)
+		{
+			say_warn ("%s: shard:%"PRIu16" record with ssn:%"PRIu64" is not persist, "
+					  "remove it", __func__, _self->m_id, le->ssn);
+
+			raft_log_entry_remove (_self, le, LOG_ENTRY_TAIL);
+		}
 
 		//
 		// Лидеру сообщаем, что он может попытаться повторить добавление
@@ -3482,38 +3610,11 @@ raft_log_entry_store (Raft* _self, struct log_entry* _le, u64* _new_term)
 	// Пытаемся сохранить запись в локальном журнале, если её там ещё нет. Если
 	// это не удалось, то и кворум собирать бессмысленно
 	//
-	// При сбое записи на диск меняем свой статус на нормального фолловера в том
-	// же выборном цикле и выходим с соответствующим статусом. Шард в невалидное
-	// состояние не переводим, так как это не фатальная проблема. Будем постоянно
-	// ругаться в лог и отказывать всем и во всём пока проблему с диском не
-	// устранят
-	//
-	// Если пришло прерывание записи, то остаёмся лидером, но выходим с отменой
-	// операции
-	//
-	switch (raft_log_entry_persist (_self, _le))
-	{
-		//
-		// Прерывание другой нитью
-		//
-		case -1:
-			return false;
-
-		//
-		// Ошибка записи на диск
-		//
-		case 0:
-			return false;
-
-		//
-		// Запись успешно сохранена на диске
-		//
-		default:
-			break;
-	}
+	if (!raft_log_entry_persist (_self, _le))
+		return false;
 
 	//
-	// Здесь запись обязательно должна быть в журнале
+	// Здесь запись обязательно должна быть успешно сохранена в журнале
 	//
 	assert ((_le->flags&LOG_ENTRY_FLAG_PERSIST) != 0);
 
@@ -3672,14 +3773,16 @@ raft_log_entry_approve (Raft* _self, struct log_entry* _le, u64* _new_term)
 	}
 
 	//
-	// Одна из следующих записей собрала кворум. В этом случае себя мы тоже
-	// подтверждаем, так как все записи перед подтверждённой тоже должны
-	// быть подтверждены (пусть даже они сами не собрали кворум - это уже не
-	// важно)
+	// Одна из следующих записей собрала кворум и прервала данную нить от ожидания
+	// кворума. В этом случае себя мы тоже подтверждаем, так как все записи перед
+	// подтверждённой тоже должны быть подтверждены (пусть даже они сами не собрали
+	// кворум - это уже не важно). Однако все подтверждаемые записи должны быть
+	// успешно сохранены на диске
 	//
 	if (_le->ssn <= _self->m_commited->ssn)
 	{
 		assert ((_le->flags&LOG_ENTRY_FLAG_PERSIST) != 0);
+
 		say_info ("%s: shard:%"PRIu16" commit entry with ssn:%"PRIu64" by "
 				  "followed entry with ssn:%"PRIu64, __func__, _self->m_id,
 				  _le->ssn, _self->m_commited->ssn);
@@ -3694,21 +3797,25 @@ raft_log_entry_approve (Raft* _self, struct log_entry* _le, u64* _new_term)
 	}
 
 	//
-	// Если запись не удалось сохранить на диске (возможно из-за отмены операции
-	// записи другой нитью), то это означает мы не приступали к её распространению
-	// на фолловеры ни в режиме RAFT ни в режиме POR и она не подтверждена и
-	// существует только в одном экземпляре у нас в памяти. Поэтому мы можем
-	// спокойно удалить её из лога вместе со всем последующим "хвостом" (так как
-	// его тоже на диске гарантированно нет поскольку все записи сохраняются
-	// только последовательно) и возврат false клиенту будет полностью
-	// соответствовать состоянию лога и шарда
+	// Если запись не удалось сохранить на диске, то это означает что мы не
+	// приступали к её распространению на фолловеры ни в режиме RAFT ни в
+	// режиме POR и она не подтверждена и существует только у нас в памяти.
+	// Поэтому мы можем (и должны) удалить её из лога и вернуть клиенту false.
+	// При этом используем remove, а не truncate, так как в случае сбоя записи
+	// нас будут вызывать нити сохранения записей на диске строго в обратном
+	// порядке (это гарантируется журналом)
 	//
-	if ((_le->flags&LOG_ENTRY_FLAG_PERSIST) == 0)
+	// Если данная нить была прервана при сохранении записи на диске, то мы
+	// её не удаляем, так как неизвестно, будет ли она в итоге сохранена или
+	// нет. Если она будет сохранена, то нам нужно будет учитывать её при
+	// торговле за лидерство
+	//
+	if (_le->flags&LOG_ENTRY_FLAG_PERSIST_FAILED)
 	{
 		say_warn ("%s: shard:%"PRIu16" record with ssn:%"PRIu64" is not persist, "
-				  "truncate it", __func__, _self->m_id, _le->ssn);
+				  "remove it", __func__, _self->m_id, _le->ssn);
 
-		raft_log_truncate (_self, _le->ssn);
+		raft_log_entry_remove (_self, _le, LOG_ENTRY_TAIL);
 		return false;
 	}
 
@@ -3718,12 +3825,12 @@ raft_log_entry_approve (Raft* _self, struct log_entry* _le, u64* _new_term)
 	// то мы не можем больше быть лидером, так как не можем гарантировать клиентам,
 	// что все последующие запросы будут выполнены на известном состоянии шарда
 	// (из-за того, что текущая запись то ли будет, то ли не будет применена к
-	// его состоянию). Поэтому возвращаем клиенту отказ. Лог при этом мы не
-	// обрезаем, так как всё равно эта запись могла уехать на часть фолловеров
-	// и будет участвовать в торговле за лидерство, поэтому сохраняем для данного
-	// инстанса шансы на выигрыш в выборах в автоматическом режиме (в режиме POR
-	// успешное сохранение записи на диск автоматически означает сбор кворума.
-	// Поэтому в режиме POR данный код никогда не сработает)
+	// его состоянию). Поэтому возвращаем клиенту отказ. Запись при этом мы не
+	// удаляем, так как она всё равно могла уехать на часть фолловеров и будет
+	// участвовать в торговле за лидерство, поэтому сохраняем для данного инстанса
+	// шансы на выигрыш в выборах в автоматическом режиме (в режиме POR успешное
+	// сохранение записи на диск автоматически означает сбор кворума. Поэтому в
+	// режиме POR данный код никогда не сработает)
 	//
 	// Помечаем данную запись признаком автоприменения, так как изменения,
 	// сделанные объектом состояния по запросу клиента будут откачены при
@@ -3743,7 +3850,7 @@ raft_log_entry_approve (Raft* _self, struct log_entry* _le, u64* _new_term)
 	// распространена на другие инстансы и применена к состоянию шарда). Мы же
 	// не можем себе этого позволить, так как, как уже указывалось ранее, запросы
 	// клиентов должны выполняться на однозначном состоянии шарда, которое не
-	// будет изменено задним числом
+	// может бытьизменено задним числом
 	//
 	// Все эти сложности возникают из-за того, что объект состояния прежде чем
 	// отправить сабмит должен проверить возможность применения операции к
@@ -4172,12 +4279,56 @@ raft_run_crc_submit (va_list _ap)
 }
 
 /**
- * @brief Проверить размер лога перед этим попытавщись применить закоммиченные
- *        записи и почистить лог
+ * @brief Проверить лог с попыткой привести его в валидное состояние
  */
 static i8
-raft_check_log_size (Raft* _self)
+raft_check_log (Raft* _self)
 {
+	//
+	// Сначала пытаемся очистить лог от записей, которые не удалось сохранить
+	// на диске. Все такие записи должны находиться в конце лога и не иметь
+	// ожидающих нитей. Такое может произойти, если у нас наложатся две ошибки:
+	// не собрался кворум (начнётся отмена всех нитей после засбоившей) и для
+	// части отменённых нитей записи не удастся сохранить на диске. В этом
+	// случае такие записи надо будет удалить как только появится необходимость
+	// обратиться к логу (при торговле за лидерство или обработке запроса)
+	//
+	// FIXME: надо ли здесь или где-то ещё проверять, что несохранённая запись
+	//        затесалась где-то в середине лога между сохранёнными. Так-то это
+	//        вроде нереальная ситуация, но возможно стоит проверять
+	//
+	{
+		struct log_entry* le;
+		struct log_entry* tmp;
+
+		TAILQ_FOREACH_REVERSE_SAFE (le, &_self->m_log, log_tailq, link, tmp)
+		{
+			//
+			// Останавливаемся, как только нашли первую запись, которая находится
+			// либо в режиме сохранения либо успешно сохранена
+			//
+			if ((le->flags&LOG_ENTRY_FLAG_PERSIST_FAILED) == 0)
+				break;
+
+			//
+			// Здесь запись, которую не удалось сохранить не может иметь
+			// ожидающей нити
+			//
+			assert (!le->waiter);
+
+			//
+			// Выводим сообщение об удалении в лог
+			//
+			say_warn ("%s: shard:%"PRIu16" remove log entry with ssn:%"PRIu64,
+					  __func__, _self->m_id, le->ssn);
+
+			//
+			// Удаляем запись из хвоста лога
+			//
+			raft_log_entry_remove (_self, le, LOG_ENTRY_TAIL);
+		}
+	}
+
 	//
 	// Пытаемся применить закоммиченные записи и почистить лог
 	//
@@ -4298,15 +4449,17 @@ raft_check_leader (va_list _ap)
 		wlock (rcvr_lock (self->m_id));
 
 		//
-		// Проверяем размер лога (заодно здесь он может быть сокращён). Если
-		// он больше или равен лимиту, то данный инстанс стать лидером шарда
-		// не может, так как заранее известно, что он не смог получить с лидера
+		// Проверяем размер лога (заодно здесь он может быть сокращён и почищен
+		// от записей, которые не удалось сохранить в журнале). Если он больше
+		// или равен лимиту, то данный инстанс стать лидером шарда не может, так
+		// как заранее известно, что он не смог получить с предыдущего лидера
 		// все записи
 		//
 		// Делаем данную проверку после wlock для того, чтобы отработали все
-		// присланные нам запросы
+		// присланные нам запросы и проверка происходила на логе, по которому
+		// больше не будет модификаций
 		//
-		if (raft_check_log_size (self) != SHARD_STATE_VALID_D)
+		if (raft_check_log (self) != SHARD_STATE_VALID_D)
 		{
 			say_warn ("%s shard:%"PRIu16" log size:%i is exceeded log size limit:%i, "
 					  "skip vote", __func__, self->m_id, self->m_log_size, cfg.log_size_limit);
@@ -4546,6 +4699,12 @@ raft_check_leader (va_list _ap)
 				// Для режима POR здесь будет подтверждено локальное сохранение
 				// записи. Для данного режима этого достаточно
 				//
+				// Здесь автоматически будут учтены случаи, когда ещё не все
+				// записи лога сохранены на диске (мы будем здесь ждать завершения
+				// сохранения) или когда произошёл сбой записи уже после предыдущей
+				// проверки лога, но ещё до того, как кандидат дошёл до этой
+				// записи (в этом случае мы перейдём в режим фолловера)
+				//
 				if (!raft_log_entry_store (self, le, &new_term))
 					break;
 
@@ -4571,8 +4730,8 @@ raft_check_leader (va_list _ap)
 					// сообщение
 					//
 					if (r == 0)
-						say_error ("%s: shard:%"PRIu16" can't persist commit record with ssn:%"PRIu64,
-								   __func__, self->m_id, le->ssn);
+						say_error ("%s: shard:%"PRIu16" can't persist commit record "
+								   "with ssn:%"PRIu64, __func__, self->m_id, le->ssn);
 					break;
 				}
 
@@ -4660,8 +4819,8 @@ raft_check_leader (va_list _ap)
 			u64 new_term = 0;
 			if (raft_submit_sop (self, sop_dup (sop, 0, fiber->pool), &new_term) == 0)
 			{
-				say_info ("%s: shard:%"PRIu16" can't submit new sop, fallback into "
-						  "last applied role", __func__, self->m_id);
+				say_error ("%s: shard:%"PRIu16" can't submit new sop, fallback into "
+						   "last applied role", __func__, self->m_id);
 
 				//
 				// Если необходимо, то переходим в новый выборный срок
@@ -5077,7 +5236,7 @@ raft_check_request (Raft* _self, struct raft_msg_header* _mhd)
 	// Применяем закоммиченные записи и, если возможно, то сокращаем размер
 	// лога
 	//
-	if (raft_check_log_size (_self) != SHARD_STATE_VALID_D)
+	if (raft_check_log (_self) != SHARD_STATE_VALID_D)
 	{
 		say_warn ("%s: shard:%"PRIu16" log size: %i is exceeded log size limit: %i",
 				   __func__, _self->m_id, _self->m_log_size, cfg.log_size_limit);
@@ -5633,7 +5792,13 @@ free
 	rcvr_shard_reset (m_id);
 
 	//
-	// Очищаем лог
+	// Очищаем лог. Поскольку у нас записи управляются ссылками, то удаление
+	// из лога не обязательно приводит к удалению записи. Она может держаться
+	// процессом сохранения записи на диск. В этом случае запись будет удалена
+	// из памяти как только сохранение записи на диск завершиться. Это позволяет
+	// сделать пул нитей сохранения записей на диск независимым от шардов и
+	// гарантировать, что в них не будет падений программы даже если шарда,
+	// запросившего сохранение записи уже нет в памяти
 	//
 	{
 		struct log_entry* le;
@@ -5993,19 +6158,6 @@ recover_row:(const struct row_v14*)_row source:(int)_source
 	}
 
 	//
-	// Здесь лог не должен быть переполнен. На всякий случай проверяем его
-	// и если что-то пошло не так, то завершаемся с ошибкой
-	//
-	if (raft_check_log_size (self) != SHARD_STATE_VALID_D)
-	{
-		say_error ("%s: shard:%"PRIu16" log size: %i is exceeded log size limit: %i",
-				   __func__, m_id, m_log_size, cfg.log_size_limit);
-		RAFT_APPLY_STATE (self, flags, SHARD_STATE_INVALID);
-		[self release];
-		return NULL;
-	}
-
-	//
 	// Если это запись о завершение снапшота шарда
 	//
 	if ((_row->tag == (shard_final|TAG_SNAP)) || (_row->tag == (shard_final|TAG_WLOG)))
@@ -6241,6 +6393,19 @@ recover_row:(const struct row_v14*)_row source:(int)_source
 		//
 		[self release];
 		return _row;
+	}
+
+	//
+	// Здесь лог не должен быть переполнен. На всякий случай проверяем его
+	// и если что-то пошло не так, то завершаемся с ошибкой
+	//
+	if (raft_check_log (self) != SHARD_STATE_VALID_D)
+	{
+		say_error ("%s: shard:%"PRIu16" log size: %i is exceeded log size limit: %i",
+				   __func__, m_id, m_log_size, cfg.log_size_limit);
+		RAFT_APPLY_STATE (self, flags, SHARD_STATE_INVALID);
+		[self release];
+		return NULL;
 	}
 
 	//
