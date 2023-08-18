@@ -2757,7 +2757,7 @@ literal "false"
  Несмотря на то, что запросы по протоколу iproto будут корректно обработаны
  объектом состояния и в случае, если это запросы клиента, крайне не рекомендуетс
 я использовать этот функционал в таком качестве, а выполнять запросы из
- клиентских проложений следует только по протоколу memcached.
+ клиентских проложений только по протоколу memcached.
 \end_layout
 
 \begin_layout Standard
@@ -2776,17 +2776,41 @@ status open
 
 \begin_layout Plain Layout
 
-memcached = [ { addr = :11211, shard = 0 },
+memcached = [ { addr = 
+\begin_inset Quotes rld
+\end_inset
+
+:11211
+\begin_inset Quotes rrd
+\end_inset
+
+, shard = 0 },
 \end_layout
 
 \begin_layout Plain Layout
 
-              { addr = :11212, shard = 1 },
+              { addr = 
+\begin_inset Quotes rld
+\end_inset
+
+:11212
+\begin_inset Quotes rrd
+\end_inset
+
+, shard = 1 },
 \end_layout
 
 \begin_layout Plain Layout
 
-              { addr = :11214, shard = 3 } ]
+              { addr = 
+\begin_inset Quotes rld
+\end_inset
+
+:11214
+\begin_inset Quotes rrd
+\end_inset
+
+, shard = 3 } ]
 \end_layout
 
 \end_inset
