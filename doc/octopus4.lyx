@@ -1,0 +1,2840 @@
+#LyX 2.3 created this file. For more info see http://www.lyx.org/
+\lyxformat 544
+\begin_document
+\begin_header
+\save_transient_properties true
+\origin unavailable
+\textclass article
+\use_default_options true
+\maintain_unincluded_children false
+\language russian
+\language_package default
+\inputencoding auto
+\fontencoding global
+\font_roman "default" "default"
+\font_sans "default" "default"
+\font_typewriter "default" "default"
+\font_math "auto" "auto"
+\font_default_family default
+\use_non_tex_fonts false
+\font_sc false
+\font_osf false
+\font_sf_scale 100 100
+\font_tt_scale 100 100
+\use_microtype false
+\use_dash_ligatures true
+\graphics default
+\default_output_format default
+\output_sync 0
+\bibtex_command default
+\index_command default
+\paperfontsize default
+\spacing single
+\use_hyperref false
+\papersize default
+\use_geometry false
+\use_package amsmath 1
+\use_package amssymb 1
+\use_package cancel 1
+\use_package esint 1
+\use_package mathdots 1
+\use_package mathtools 1
+\use_package mhchem 1
+\use_package stackrel 1
+\use_package stmaryrd 1
+\use_package undertilde 1
+\cite_engine basic
+\cite_engine_type default
+\biblio_style plain
+\use_bibtopic false
+\use_indices false
+\paperorientation portrait
+\suppress_date false
+\justification true
+\use_refstyle 1
+\use_minted 0
+\index Index
+\shortcut idx
+\color #008000
+\end_index
+\secnumdepth 3
+\tocdepth 3
+\paragraph_separation skip
+\defskip medskip
+\is_math_indent 0
+\math_numbering_side default
+\quotes_style russian
+\dynamic_quotes 0
+\papercolumns 1
+\papersides 1
+\paperpagestyle default
+\tracking_changes false
+\output_changes false
+\html_math_output 0
+\html_css_as_file 0
+\html_be_strict false
+\end_header
+
+\begin_body
+
+\begin_layout Title
+OCTOPUS4
+\end_layout
+
+\begin_layout Author
+Яцкевич Сергей <syatskevich@mail.ru>
+\end_layout
+
+\begin_layout Section
+Кластер
+\end_layout
+
+\begin_layout Standard
+Кластером в octopus4 называется набор инстансов, объединённых в единое целое
+ с помощью задания параметра конфигурации peer (смотри раздел 
+\begin_inset CommandInset ref
+LatexCommand ref
+reference "sec:Репликация-данных"
+plural "false"
+caps "false"
+noprefix "false"
+
+\end_inset
+
+).
+ Например задание параметра peer на трёх соответствующих инстансах:
+\end_layout
+
+\begin_layout Standard
+\begin_inset listings
+lstparams "basicstyle={\small},tabsize=4"
+inline false
+status open
+
+\begin_layout Plain Layout
+
+peer = [ { name = 
+\begin_inset Quotes eld
+\end_inset
+
+p01
+\begin_inset Quotes erd
+\end_inset
+
+, addr = 
+\begin_inset Quotes eld
+\end_inset
+
+191.1.1.2:23013
+\begin_inset Quotes erd
+\end_inset
+
+ },
+\end_layout
+
+\begin_layout Plain Layout
+
+	     { name = 
+\begin_inset Quotes eld
+\end_inset
+
+p01
+\begin_inset Quotes erd
+\end_inset
+
+, addr = 
+\begin_inset Quotes eld
+\end_inset
+
+192.1.1.3:23013
+\begin_inset Quotes erd
+\end_inset
+
+ },
+\end_layout
+
+\begin_layout Plain Layout
+
+	     { name = 
+\begin_inset Quotes eld
+\end_inset
+
+p01
+\begin_inset Quotes erd
+\end_inset
+
+, addr = 
+\begin_inset Quotes eld
+\end_inset
+
+192.1.1.4:23013
+\begin_inset Quotes erd
+\end_inset
+
+ } ]
+\end_layout
+
+\end_inset
+
+
+\end_layout
+
+\begin_layout Standard
+определяет кластер из этих трёх инстансов и привязку имён инстансов к адресам
+ и портам.
+\end_layout
+
+\begin_layout Standard
+В octopus4 кластер является базовым понятием и даже в случае отдельно стоящего
+ инстанса для него должна быть определён параметр конфигурации peer возможно
+ с единственным инстансом.
+ Определение данного параметра не означает, что все эти инстансы должны
+ быть запущены.
+ Можно определять данный параметр 
+\begin_inset Quotes rld
+\end_inset
+
+с запасом
+\begin_inset Quotes rrd
+\end_inset
+
+ на будущее расширение кластера и запускать новые инстансы по мере необходимости.
+ Так же возможно выводить инстансы из работы для обслуживания перераспределяя
+ размещённые на них шарды на другие инстансы и обратно запускать их в работу.
+\end_layout
+
+\begin_layout Standard
+При этом следует учитывать, что идентичность данной переменной по набору
+ имён инстансов контролируется в процессе работы и octopus4 не позволяет
+ взаимодействовать инстансам с разными наборами
+\begin_inset Foot
+status open
+
+\begin_layout Plain Layout
+При загрузке инстанса список всех имён инстансов сортируется и по нему вычисляет
+ся CRC32-сумма.
+ Конфигурации инстансов считаются идентичными, если эти суммы для них равны.
+ Эта сумма передаётся как часть любого внутреннего запроса между инстансами
+ и проверяется перед его обработкой.
+\end_layout
+
+\end_inset
+
+.
+ Это сделано потому, что внутри octopus4 имена преобразуются в целочисленные
+ идентификаторы и алгоритм этого преобразования завязан на конкретный набор
+ имён.
+\end_layout
+
+\begin_layout Standard
+Текущая версия octopus4 поддерживает до 255 инстансов включительно в рамках
+ одного кластера.
+ Имена инстансов при этом могут иметь длину до 255 символов включительно.
+\end_layout
+
+\begin_layout Section
+Шарды и объекты состояния
+\end_layout
+
+\begin_layout Standard
+octopus4 поддерживает до 4096 отдельных in-memory баз данных, которые называются
+ шардами (микро-шардами или μ-шардами), которые идентифицируются с помощью
+ целых чисел от 0 до 4095.
+ Все шарды полностью независимы друг от друга и создаются, управляются и
+ конфигурируются отдельно.
+ С точки зрения данных шард состоит из журнала записей модификации данных
+ и объекта состояния.
+ Для каждого шарда в его конфигурации определён лидер (первый инстанс, указанный
+ в конфигурации шарда), который позволяет модифицировать данные и набор
+ фолловеров, которых хранят реплики шарда и позволяют делать к ним немодифицирую
+щие запросы.
+ При этом запросы по протоколу iproto автоматически проксируются на соответствую
+щий инстанс вне зависимости от того, на какой инстанс кластера они пришли,
+ даже если на данном инстансе кластера шард полностью отсутствует
+\begin_inset Foot
+status collapsed
+
+\begin_layout Plain Layout
+Если объект состояния поддерживает какой-либо дополнительный протокол, то
+ проксирование таких запросов реализуется отдельно в рамках соответствующего
+ модуля.
+ Например так реализован модуль Memcached и его специализированный протокол.
+\end_layout
+
+\end_inset
+
+.
+\end_layout
+
+\begin_layout Standard
+Объект состояния реализует обработку пользовательских запросов на модификацию
+ и выборку данных (причём на каких инстансах и в каких случаях доступны
+ те или иные операции определяется реализацией объекта состояния) и хранит
+ текущий статус шарда.
+ При этом в процессе модификации данных объект состояния обращается к шарду,
+ с которым он связан, для фиксации информации об изменении данных в журнале.
+ Только в случае успешной модификации данных объекта состояния и фиксации
+ информации об этом изменении в журнале изменение считается выполненым и
+ клиенту возвращается положительный ответ.
+ Таким образом в octopus4 шард не определяет что именно представляет собой
+ его состояние — ни структуру хранимых данных, ни запросы, которые по этим
+ данным могут быть сделаны, ни даже протокол, по которому эти запросы делаются.
+ За всё это отвечает реализация объекта состояния, который создаётся и привязыва
+ется к шарду в момент его создания.
+ Именно реализация объекта состояния определяет какие данные и в каком формате
+ сохраняются в журнале.
+\end_layout
+
+\begin_layout Standard
+При этом именно шард обеспечивает репликацию журнала и применение реплицированны
+х записей в строго определённом порядке к объектам состояния на других инстансах
+ (фолловерах шарда), заданных в конфигурации шарда.
+ Таким образом объекты состояния на фолловерах приводятся в полное соответствие
+ с объектом состояния на лидере.
+ Помимо этого шард пишет в журнал дополнительные служебные записи, которые
+ определяют его конфигурацию, в частности — на каких именно инстансах кластера
+ будут размещаться копии данных шарда и какой инстанс является лидером,
+ обрабатывающим запросы на изменение данных.
+\end_layout
+
+\begin_layout Standard
+С шардом может быть связан только один объект состояния, однако с разными
+ шардами могут быть связаны объекты состояния разных типов.
+ Объекты состояния в octopus4 реализуются как отдельные модули.
+ Таким образом, например, с шардом 0 может быть связан объект состояния,
+ реализуемый модулем Box, с шардом 1 — объект состояния, реализуемый модулем
+ Memcached, а с шардом 1000 — опять объект состояния, реализуемый модулем
+ Box, но при этом никак не связанный кроме типа с объектом состояния шарда
+ 0.
+ Тип объекта состояния, привязанный к шарду фиксируется в момент его создания
+ и не может быть изменён.
+ Однако можно удалить шард и создать его заново с привязкой к нему объекта
+ состояния другого типа и утратой всех данных.
+ Какие типы объектов состояния доступны при создании шардов определяется
+ конкретной сборкой octopus4.
+\end_layout
+
+\begin_layout Section
+Локальные данные инстанса
+\end_layout
+
+\begin_layout Standard
+Данные инстанса для всех размещённых на нём шардов хранятся в одном локальном
+ журнале.
+ Журнал состоит из набора записей, разбитых на файлы (*.xlog).
+ Все записи журнала вне зависимости от их связи с конкретным шардом имеют
+ сквозную нумерацию 
+\emph on
+(L)ocal (S)erial (N)umber
+\emph default
+.
+ 
+\emph on
+LSN
+\emph default
+ нумерация записей на разных инстансах не обязана совпадать.
+ 
+\emph on
+LSN
+\emph default
+ нумерация записей никак не связана с нумерацией записей для конкретного
+ шарда.
+ Для того, чтобы не хранить все записи с момента начала работы инстанса
+ отдельно могут храниться снимки состояния шардов инстанса для конкретного
+ значения 
+\emph on
+LSN
+\emph default
+ (снапшот — *.snap).
+ Одному значению 
+\emph on
+LSN
+\emph default
+ может соответствовать только один снапшот.
+\end_layout
+
+\begin_layout Standard
+Журнал конкретного шарда представляет собой последовательность записей,
+ характеризуемую четырьмя номерами — 
+\emph on
+(S)hard (S)erial (N)umber
+\emph default
+, 
+\emph on
+(S)hard (C)ommit (N)umber
+\emph default
+, 
+\emph on
+(P)revious (T)erm
+\emph default
+ и 
+\emph on
+(C)urrent (T)erm
+\emph default
+.
+\end_layout
+
+\begin_layout Standard
+
+\emph on
+SCN
+\emph default
+ представляет собой 
+\emph on
+SSN
+\emph default
+ записи, до которой все записи применены к состоянию шарда на лидере.
+ Таким образом каждая запись шарда помимо собственно данных содержит ещё
+ и информацию о том, для каких записей лидер смог получить все необходимые
+ подтверждения.
+ 
+\emph on
+SCN
+\emph default
+ не может иметь откаты, то есть уже применённые к состоянию записи не могут
+ быть отменены, однако он может иметь разрывы, то есть его увеличение может
+ происходить скачками.
+ Это связано с тем, что в octopus4 мы используем оптимистическую модель
+ обработки запросов, когда считаем, что стабильная работа системы гораздо
+ более вероятна, чем отказы.
+ Поэтому лидер принимает новые параллельные запросы на модификацию данных
+ не дожидаясь окончательного подтверждения предыдущих.
+ Это приводит к тому, что при успешном завершении запросов происходит применение
+ к состоянию шарда сразу блока записей и соответственно скачкообразному
+ увеличению 
+\emph on
+SCN
+\emph default
+.
+ При отказе так же происходит отмена сразу блока запросов (начиная с того,
+ при обработке которого возникла ошибка).
+ Однако поскольку такие случаи мы предполагаем редкими, то в целом скорость
+ обработки запросов значительно возрастает относительно полностью последовательн
+ой обработки.
+ В снапшоте каждый шард сохраняет своё состояние, соответствующее определённому
+ 
+\emph on
+SCN
+\emph default
+.
+ При инициализации шарда на конкретном инстансе с лидера шарда сначала грузится
+ наиболее актуальный снапшот данного шарда, а затем все записи журнала,
+ которые нужны, чтобы довести состояние шарда на истансе до текущего состояния
+ шарда на лидере.
+ При этом все записи и снапшота и журнала сохраняются локально в журнале
+ инстанса, чтобы при его рестарте шард мог быть загружен из локальных данных.
+\end_layout
+
+\begin_layout Standard
+
+\emph on
+SSN
+\emph default
+ в журнале может иметь откаты, однако к состоянию шарда применяется только
+ одна запись из набора записей с одним и тем же 
+\emph on
+SSN
+\emph default
+, с максимальным значением 
+\emph on
+CT
+\emph default
+.
+ При создании записей они последовательно нумеруются увеличением 
+\emph on
+SSN
+\emph default
+ на единицу от значения 
+\emph on
+SSN
+\emph default
+ предыдущей записи.
+ Откаты 
+\emph on
+SSN
+\emph default
+ могут возникать при переходе в новый выборный срок (увеличение 
+\emph on
+CT
+\emph default
+) когда новый лидер присылает запись с меньшим значением 
+\emph on
+SSN
+\emph default
+, чем имеющаяся на фолловере.
+ При этом 
+\emph on
+SSN
+\emph default
+ применённых к состоянию шарда записей представляет собой строгую монотонно
+ возрастающую на единицу последовательность.
+ Это позволяет гарантировать идентичность состояний шарда на разных инстансах.
+\end_layout
+
+\begin_layout Standard
+
+\emph on
+CT
+\emph default
+ является номером выборного срока на лидере, в котором создана конкретная
+ запись.
+ 
+\emph on
+CT
+\emph default
+ так же как 
+\emph on
+SCN
+\emph default
+ не может иметь откаты, однако может иметь разрывы (когда инстансам не удаётся
+ договориться о том, кто из них будет лидером и перевыборы повторяются с
+ увеличением значения 
+\emph on
+CT
+\emph default
+).
+ Конкретному значению 
+\emph on
+CT
+\emph default
+ всегда соответствует ровно одна запись с конкретным значением 
+\emph on
+SSN
+\emph default
+.
+\end_layout
+
+\begin_layout Standard
+
+\emph on
+PT
+\emph default
+ представляет собой номер выборного срока, в котором создана запись с 
+\emph on
+SSN
+\emph default
+ на единицу меньшим чем 
+\emph on
+SSN
+\emph default
+ текущей записи.
+ 
+\emph on
+PT
+\emph default
+ служит для контроля идентичности журналов на лидере и фолловерах.
+ Доказательство того, что для гарантии идентичности журналов на лидере и
+ фолловерах достаточно этого набора данных является частью алгоритма
+\begin_inset CommandInset href
+LatexCommand href
+name "RAFT"
+target "https://raft.github.io/"
+literal "false"
+
+\end_inset
+
+.
+\end_layout
+
+\begin_layout Standard
+Для именования файлов *.snap и *.xlog используется 
+\emph on
+LSN
+\emph default
+.
+ Для файлов *.snap это 
+\emph on
+LSN
+\emph default
+ последней записи в журнале, созданной в момент запуска сохранения данных
+ в снапшоте.
+ Для файлов *.xlog это 
+\emph on
+LSN
+\emph default
+ первой записи, сохранённой в данном файле.
+ В заголовке каждого файла *.snap и *.xlog сохраняются текущие значения 
+\emph on
+SCN
+\emph default
+ шардов.
+ Данные значения записываются в текстовом формате и могут быть просмотрены
+ в простом редакторе.
+ От записей, сохраняемых в двоичном формате заголовки отделяются одной пустой
+ строкой.
+ Форматы заголовков обоих типов файлов полностью идентичны и различаются
+ только именем типа, записанным в первой строке заголовка файла.
+ Например:
+\end_layout
+
+\begin_layout Standard
+\begin_inset listings
+lstparams "basicstyle={\scriptsize}"
+inline false
+status open
+
+\begin_layout Plain Layout
+
+XLOG
+\end_layout
+
+\begin_layout Plain Layout
+
+0.14
+\end_layout
+
+\begin_layout Plain Layout
+
+Created-by: octopus
+\end_layout
+
+\begin_layout Plain Layout
+
+Octopus-version: bundle:NONE core:oc3-998-ga47cb033master-MMSYS-10072-raft
+ ...
+\end_layout
+
+\begin_layout Plain Layout
+
+SCN: 1005
+\end_layout
+
+\begin_layout Plain Layout
+
+SCN-1: 7
+\end_layout
+
+\end_inset
+
+
+\end_layout
+
+\begin_layout Standard
+В данном заголовке указано, что это файл журнала *.xlog формата версии 0.14,
+ созданный программой octopus указанной версии.
+ На момент создания файла журнала на инстансе существовало два шарда — нулевой
+ с 
+\emph on
+SCN
+\emph default
+, равным 1005 и первый с 
+\emph on
+SCN
+\emph default
+, равным 7.
+ Если бы это был файл снапшота, то в качестве первой строки было бы записано
+ SNAP.
+ Такие заголовки позволяют писать автоматические скрипты очистки и бэкапа
+ журналов и проверять корректность журнала 
+\begin_inset Quotes rld
+\end_inset
+
+вручную
+\begin_inset Quotes rrd
+\end_inset
+
+.
+\end_layout
+
+\begin_layout Subsection
+Начальная загрузка инстанса
+\end_layout
+
+\begin_layout Standard
+При старте инстанса вначале ищется файл снапшота с максимальным значением
+ 
+\emph on
+LSN
+\emph default
+, а затем для всех загруженных из него шардов ищется файл журнала, начиная
+ с которого можно довести все шарды до последнего сохранённого локально
+ состояния.
+ Начиная с такого файла грузятся все файлы журнала и все записи из них применяют
+ся к соответствующим шардам.
+ Если в файлах журналов для каких-то шардов имеются записи, 
+\emph on
+SCN
+\emph default
+ которых меньше или равен 
+\emph on
+SCN
+\emph default
+ шарда загруженный из снапшота, то такие записи пропускаются и не приводят
+ к каким-либо ошибкам.
+\end_layout
+
+\begin_layout Standard
+С учётом всего вышесказанного при очистке журнала от устаревших снапшотов
+ и файлов журнала надо иметь в виду, что записи шарда, позволяющие перевести
+ его из состояния, которое сохранено в снапшоте в новое состояние могут
+ храниться в журналах, которые имеют меньший 
+\emph on
+LSN
+\emph default
+, чем файл снапшота.
+ Для того, чтобы точно не разрушить журнал необходимо сначала просмотреть
+ значения SCN для всех шардов, сохранённых в последнем снапшоте, а затем
+ найти файл журнала, в котором значения 
+\emph on
+SCN
+\emph default
+ в заголовке будут меньше, чем значения 
+\emph on
+SCN
+\emph default
+ в снапшоте для соответствующих шардов.
+ Все файлы журнала с 
+\emph on
+LSN
+\emph default
+ меньше найденного можно удалять.
+ Поскольку даже при отсутствии активности для шарда всё равно будут генерировать
+ся NOP-записи, то такой файл журнала не должен иметь слишком отстающее от
+ снапшота значение 
+\emph on
+SCN
+\emph default
+.
+\end_layout
+
+\begin_layout Section
+\begin_inset CommandInset label
+LatexCommand label
+name "sec:Репликация-данных"
+
+\end_inset
+
+Репликация данных
+\end_layout
+
+\begin_layout Standard
+octopus4 поддерживает две схемы репликации RAFT и POR в рамках одного шарда
+ и позволяет переключаться между ними в процессе работы
+\begin_inset Foot
+status collapsed
+
+\begin_layout Plain Layout
+В octopus4 существует понятие тип шарда, который предназначен для поддержки
+ других реализаций шарда в рамках одного и того же octopus.
+ Например в дальнейшем может быть реализован тип шарда, поддерживающий только
+ один вариант репликации — POR, однако реализующий более быструю репликацию
+ данных на фолловеры.
+ Однако на текущий момент реализован только один тип шарда RAFT.
+\end_layout
+
+\end_inset
+
+.
+ При этом для каждого шарда может быть назначена собственная схема репликации
+ и собственный набор инстансов, на которых он расположен.
+ Все инстансы при сохранении и загрузке данных идентифицируются только именами,
+ поэтому возможно перенесение инстансов на другие машины без переконфигурировани
+я шардов.
+ Для работы репликации должны быть опеределены следующие параметры:
+\end_layout
+
+\begin_layout Itemize
+
+\emph on
+primary_addr
+\emph default
+ — адрес и порт, на котором данный инстанс принимает подключения для выполнения
+ запросов по протоколу iproto;
+\end_layout
+
+\begin_layout Itemize
+
+\emph on
+wal_feeder_bind_port
+\emph default
+ — порт, на котором инстанс слушает запросы на подключение для выгрузки
+ локальных данных по протоколу feeder;
+\end_layout
+
+\begin_layout Itemize
+
+\emph on
+hostname
+\emph default
+ — имя текущего инстанса;
+\end_layout
+
+\begin_layout Itemize
+
+\emph on
+peer
+\emph default
+ — список всех инстансов кластера с адресом подключения для выполнения запросов
+ по протоколу iproto и портом для подключения для выгрузки его локальных
+ данных по протоколу feeder.
+\end_layout
+
+\begin_layout Standard
+Например для инстансов, запущенных на одной и той же машине может использоваться
+ следующий набор конфигураций (с разведением инстансов по портам):
+\end_layout
+
+\begin_layout Standard
+\begin_inset listings
+lstparams "basicstyle={\small},tabsize=4"
+inline false
+status open
+
+\begin_layout Plain Layout
+
+hostname = 
+\begin_inset Quotes eld
+\end_inset
+
+p01
+\begin_inset Quotes erd
+\end_inset
+
+
+\end_layout
+
+\begin_layout Plain Layout
+
+primary_port = 23013
+\end_layout
+
+\begin_layout Plain Layout
+
+wal_feeder_bind_port = 23016
+\end_layout
+
+\begin_layout Plain Layout
+
+peer = [ { name = 
+\begin_inset Quotes eld
+\end_inset
+
+p01
+\begin_inset Quotes erd
+\end_inset
+
+, addr = 
+\begin_inset Quotes eld
+\end_inset
+
+127.0.0.1:23013
+\begin_inset Quotes erd
+\end_inset
+
+, feeder_port = 23016 },
+\end_layout
+
+\begin_layout Plain Layout
+
+         { name = 
+\begin_inset Quotes eld
+\end_inset
+
+p01
+\begin_inset Quotes erd
+\end_inset
+
+, addr = 
+\begin_inset Quotes eld
+\end_inset
+
+127.0.0.1:23023
+\begin_inset Quotes erd
+\end_inset
+
+, feeder_port = 23026 },
+\end_layout
+
+\begin_layout Plain Layout
+
+         { name = 
+\begin_inset Quotes eld
+\end_inset
+
+p01
+\begin_inset Quotes erd
+\end_inset
+
+, addr = 
+\begin_inset Quotes eld
+\end_inset
+
+127.0.0.1:23033
+\begin_inset Quotes erd
+\end_inset
+
+, feeder_port = 23036 } ]
+\end_layout
+
+\end_inset
+
+
+\end_layout
+
+\begin_layout Standard
+\begin_inset listings
+lstparams "basicstyle={\small},tabsize=4"
+inline false
+status open
+
+\begin_layout Plain Layout
+
+hostname = 
+\begin_inset Quotes eld
+\end_inset
+
+p02
+\begin_inset Quotes erd
+\end_inset
+
+
+\end_layout
+
+\begin_layout Plain Layout
+
+primary_port = 23023
+\end_layout
+
+\begin_layout Plain Layout
+
+wal_feeder_bind_port = 23026
+\end_layout
+
+\begin_layout Plain Layout
+
+peer = [ { name = 
+\begin_inset Quotes eld
+\end_inset
+
+p01
+\begin_inset Quotes erd
+\end_inset
+
+, addr = 
+\begin_inset Quotes eld
+\end_inset
+
+127.0.0.1:23013
+\begin_inset Quotes erd
+\end_inset
+
+, feeder_port = 23016 },
+\end_layout
+
+\begin_layout Plain Layout
+
+         { name = 
+\begin_inset Quotes eld
+\end_inset
+
+p01
+\begin_inset Quotes erd
+\end_inset
+
+, addr = 
+\begin_inset Quotes eld
+\end_inset
+
+127.0.0.1:23023
+\begin_inset Quotes erd
+\end_inset
+
+, feeder_port = 23026 },
+\end_layout
+
+\begin_layout Plain Layout
+
+         { name = 
+\begin_inset Quotes eld
+\end_inset
+
+p01
+\begin_inset Quotes erd
+\end_inset
+
+, addr = 
+\begin_inset Quotes eld
+\end_inset
+
+127.0.0.1:23033
+\begin_inset Quotes erd
+\end_inset
+
+, feeder_port = 23036 } ]
+\end_layout
+
+\end_inset
+
+
+\end_layout
+
+\begin_layout Standard
+\begin_inset listings
+lstparams "basicstyle={\small},tabsize=4"
+inline false
+status open
+
+\begin_layout Plain Layout
+
+hostname = 
+\begin_inset Quotes eld
+\end_inset
+
+p03
+\begin_inset Quotes erd
+\end_inset
+
+
+\end_layout
+
+\begin_layout Plain Layout
+
+primary_port = 23013
+\end_layout
+
+\begin_layout Plain Layout
+
+wal_feeder_bind_port = 23036
+\end_layout
+
+\begin_layout Plain Layout
+
+peer = [ { name = 
+\begin_inset Quotes eld
+\end_inset
+
+p01
+\begin_inset Quotes erd
+\end_inset
+
+, addr = 
+\begin_inset Quotes eld
+\end_inset
+
+127.0.0.1:23013
+\begin_inset Quotes erd
+\end_inset
+
+, feeder_port = 23016 },
+\end_layout
+
+\begin_layout Plain Layout
+
+	     { name = 
+\begin_inset Quotes eld
+\end_inset
+
+p01
+\begin_inset Quotes erd
+\end_inset
+
+, addr = 
+\begin_inset Quotes eld
+\end_inset
+
+127.0.0.1:23023
+\begin_inset Quotes erd
+\end_inset
+
+, feeder_port = 23026 },
+\end_layout
+
+\begin_layout Plain Layout
+
+	     { name = 
+\begin_inset Quotes eld
+\end_inset
+
+p01
+\begin_inset Quotes erd
+\end_inset
+
+, addr = 
+\begin_inset Quotes eld
+\end_inset
+
+127.0.0.1:23033
+\begin_inset Quotes erd
+\end_inset
+
+, feeder_port = 23036 } ]
+\end_layout
+
+\end_inset
+
+
+\end_layout
+
+\begin_layout Standard
+Для инстансов, запущенных на разных машинах можно воспользоваться умолчаниями
+ (подключение по протоколу feeder к другому инстансу по умолчанию происходит
+ на тот порт, который задан в параметре 
+\emph on
+wal_feeder_bind_port
+\emph default
+) и немного упростить конфигурацию (так как не требуется разведение инстансов
+ по портам и на всех инстансах можно использовать одни и те же значения):
+\end_layout
+
+\begin_layout Standard
+\begin_inset listings
+lstparams "basicstyle={\small},tabsize=4"
+inline false
+status open
+
+\begin_layout Plain Layout
+
+#
+\end_layout
+
+\begin_layout Plain Layout
+
+# 192.1.1.2
+\end_layout
+
+\begin_layout Plain Layout
+
+#
+\end_layout
+
+\begin_layout Plain Layout
+
+hostname = 
+\begin_inset Quotes eld
+\end_inset
+
+p01
+\begin_inset Quotes erd
+\end_inset
+
+
+\end_layout
+
+\begin_layout Plain Layout
+
+primary_port = 23013
+\end_layout
+
+\begin_layout Plain Layout
+
+wal_feeder_bind_port = 23016
+\end_layout
+
+\begin_layout Plain Layout
+
+peer = [ { name = 
+\begin_inset Quotes eld
+\end_inset
+
+p01
+\begin_inset Quotes erd
+\end_inset
+
+, addr = 
+\begin_inset Quotes eld
+\end_inset
+
+191.1.1.2:23013
+\begin_inset Quotes erd
+\end_inset
+
+ },
+\end_layout
+
+\begin_layout Plain Layout
+
+         { name = 
+\begin_inset Quotes eld
+\end_inset
+
+p01
+\begin_inset Quotes erd
+\end_inset
+
+, addr = 
+\begin_inset Quotes eld
+\end_inset
+
+192.1.1.3:23013
+\begin_inset Quotes erd
+\end_inset
+
+ },
+\end_layout
+
+\begin_layout Plain Layout
+
+         { name = 
+\begin_inset Quotes eld
+\end_inset
+
+p01
+\begin_inset Quotes erd
+\end_inset
+
+, addr = 
+\begin_inset Quotes eld
+\end_inset
+
+192.1.1.4:23013
+\begin_inset Quotes erd
+\end_inset
+
+ } ]
+\end_layout
+
+\end_inset
+
+
+\end_layout
+
+\begin_layout Standard
+\begin_inset listings
+lstparams "basicstyle={\small},tabsize=4"
+inline false
+status open
+
+\begin_layout Plain Layout
+
+#
+\end_layout
+
+\begin_layout Plain Layout
+
+# 192.1.1.3
+\end_layout
+
+\begin_layout Plain Layout
+
+#
+\end_layout
+
+\begin_layout Plain Layout
+
+hostname = 
+\begin_inset Quotes eld
+\end_inset
+
+p02
+\begin_inset Quotes erd
+\end_inset
+
+
+\end_layout
+
+\begin_layout Plain Layout
+
+primary_port = 23013
+\end_layout
+
+\begin_layout Plain Layout
+
+wal_feeder_bind_port = 23016
+\end_layout
+
+\begin_layout Plain Layout
+
+peer = [ { name = 
+\begin_inset Quotes eld
+\end_inset
+
+p01
+\begin_inset Quotes erd
+\end_inset
+
+, addr = 
+\begin_inset Quotes eld
+\end_inset
+
+191.1.1.2:23013
+\begin_inset Quotes erd
+\end_inset
+
+ },
+\end_layout
+
+\begin_layout Plain Layout
+
+         { name = 
+\begin_inset Quotes eld
+\end_inset
+
+p01
+\begin_inset Quotes erd
+\end_inset
+
+, addr = 
+\begin_inset Quotes eld
+\end_inset
+
+192.1.1.3:23013
+\begin_inset Quotes erd
+\end_inset
+
+ },
+\end_layout
+
+\begin_layout Plain Layout
+
+         { name = 
+\begin_inset Quotes eld
+\end_inset
+
+p01
+\begin_inset Quotes erd
+\end_inset
+
+, addr = 
+\begin_inset Quotes eld
+\end_inset
+
+192.1.1.4:23013
+\begin_inset Quotes erd
+\end_inset
+
+ } ]
+\end_layout
+
+\end_inset
+
+
+\end_layout
+
+\begin_layout Standard
+\begin_inset listings
+lstparams "basicstyle={\small},tabsize=4"
+inline false
+status open
+
+\begin_layout Plain Layout
+
+#
+\end_layout
+
+\begin_layout Plain Layout
+
+# 192.1.1.4
+\end_layout
+
+\begin_layout Plain Layout
+
+#
+\end_layout
+
+\begin_layout Plain Layout
+
+hostname = 
+\begin_inset Quotes eld
+\end_inset
+
+p03
+\begin_inset Quotes erd
+\end_inset
+
+
+\end_layout
+
+\begin_layout Plain Layout
+
+primary_port = 23013
+\end_layout
+
+\begin_layout Plain Layout
+
+wal_feeder_bind_port = 23016
+\end_layout
+
+\begin_layout Plain Layout
+
+peer = [ { name = 
+\begin_inset Quotes eld
+\end_inset
+
+p01
+\begin_inset Quotes erd
+\end_inset
+
+, addr = 
+\begin_inset Quotes eld
+\end_inset
+
+191.1.1.2:23013
+\begin_inset Quotes erd
+\end_inset
+
+ },
+\end_layout
+
+\begin_layout Plain Layout
+
+         { name = 
+\begin_inset Quotes eld
+\end_inset
+
+p01
+\begin_inset Quotes erd
+\end_inset
+
+, addr = 
+\begin_inset Quotes eld
+\end_inset
+
+192.1.1.3:23013
+\begin_inset Quotes erd
+\end_inset
+
+ },
+\end_layout
+
+\begin_layout Plain Layout
+
+         { name = 
+\begin_inset Quotes eld
+\end_inset
+
+p01
+\begin_inset Quotes erd
+\end_inset
+
+, addr = 
+\begin_inset Quotes eld
+\end_inset
+
+192.1.1.4:23013
+\begin_inset Quotes erd
+\end_inset
+
+ } ]
+\end_layout
+
+\end_inset
+
+
+\end_layout
+
+\begin_layout Subsection
+Схема репликации данных RAFT
+\end_layout
+
+\begin_layout Standard
+RAFT реализует синхронную репликацию данных, при которой необходимо сохранить
+ данные не только на лидере, но и на большинстве инстансов шарда.
+ Это позволяет достичь максимальной надёжности сохранения данных за счёт
+ снижения скорости работы клиентов, которым требуется дождаться ответов
+ не только от лидера, но и от большинства инстансов шарда.
+ Подробно механизм репликации RAFT описан в 
+\begin_inset CommandInset href
+LatexCommand href
+name "RAFT"
+target "https://raft.github.io/raft.pdf"
+literal "false"
+
+\end_inset
+
+.
+\end_layout
+
+\begin_layout Standard
+Относительно описанного алгоритма в нашем случае реализованы следующие отличия
+ и уточнения:
+\end_layout
+
+\begin_layout Enumerate
+при невозможности добавить запись на фолловер лидер не пытается откатываться
+ к предыдущим записям и пытаться добавить их.
+ Вместо этого фолловер сразу запускает процедуру синхронизации с лидером,
+ аналогичный режиму синхронизации POR.
+ Пока синхронизация запущена данный фолловер всегда возвращает лидеру отказ
+ на добавление записей.
+ Ожидается, что в какой-то момент фолловер догонит лидера и включится в
+ нормальную работу;
+\end_layout
+
+\begin_layout Enumerate
+отказ лидера клиенту на запрос модификации данных не обязательно означает
+ то, что запись не удалось сохранить в кластере.
+ Однако сбой в распространении записи для лидера у нас всегда означает его
+ переход в режим фолловера и запуск процедуры перевыборов и, соответственно,
+ отказ клиенту в модификации данных.
+\end_layout
+
+\begin_layout Standard
+При отслеживании состояния шарда на фолловере (смотри раздел 
+\begin_inset CommandInset ref
+LatexCommand ref
+reference "sec:Отслеживание-конфигурации-и-состояния"
+plural "false"
+caps "false"
+noprefix "false"
+
+\end_inset
+
+) необходимо иметь в виду, что в случае если на шарде долго нет никаких
+ активностей, то apply_lag/commit_lag будет приближаться к nop_hb_delay.
+ Это корректное поведение инстанса, так как при отсутствии активности генерируют
+ся только NOP-операции, каждая из которых подтверждается в режиме RAFT следующей
+ NOP-операцией, которая генерируется с задержкой nop_hb_delay.
+ При этом в случае модификации данных максимальный лаг распространения изменений
+ будет определяться значением параметра nop_submit_delay (по умолчанию 0.2
+ секунды).
+ В течении этого времени будет сгенерирован подтверждающий NOP, в случае
+ отсутствия в это время других модифицирующих операций.
+ Это позволяет администраторам управлять задержкой синхронизации состояний
+ фолловеров и лидера шарда.
+\end_layout
+
+\begin_layout Subsection
+Схема репликации данных POR
+\end_layout
+
+\begin_layout Standard
+POR реализует асинхронную репликацию для которой достаточно сохранить данные
+ в журнале только на лидере и не требовать распространения данных на другие
+ инстансы.
+ Это позволяет достичь максимальной скорости работы клиентов за счёт снижения
+ надёжности сохранения данных (клиент может получить положительный ответ
+ на запрос о сохранении данных в то время, как в итоге из-за сбоя лидера
+ или обрыва связи данные не будут сохранены в кластере и в дальнейшем будут
+ утрачены).
+ В octopus4 POR реализован на базе RAFT со следующими отличиями от него:
+\end_layout
+
+\begin_layout Enumerate
+для подтверждения записи на лидере достаточно успешного её сохранение в
+ локальном журнале.
+ Это позволяет установить 
+\emph on
+SCN
+\emph default
+ = 
+\emph on
+SSN
+\emph default
+ и тем самым обеспечить автоприменение записи к состоянию шарда на фолловерах.
+ Кроме этого если такая запись успешно сохранена, то это само по себе означает
+ её применение к объекту состояния и можно не сохранять об этом дополнительные
+ специальные записи.
+ Если запись не сохранена, то и её применения не будет;
+\end_layout
+
+\begin_layout Enumerate
+все фолловеры загружают данные с лидера самостоятельно с использованием
+ протокола feeder, лидер никак не участвует в данном процессе;
+\end_layout
+
+\begin_layout Enumerate
+автоматического назначения нового лидера в случае пропажи текущего не происходит
+, однако при ручном назначении лидера запускается стандартная процедура
+ перевыборов со сбором кворума.
+ Это гарантирует, что новый лидер будет назначен только если большинство
+ инстансов поддержит его назначение.
+ Это позволяет предотвратить случаи назначения в качестве лидера инстанса,
+ который не может быть лидером для большинства инстансов
+\begin_inset Foot
+status collapsed
+
+\begin_layout Plain Layout
+Из этой процедуры есть одно исключение для поддержки полной совместимости
+ с предыдущей версией octopus — в случае, если шард сконфигурирован так,
+ чтобы располагаться только на двух инстансах при переносе лидера на другой
+ шард достаточно только одного голоса, а не двух, как того требует стандартный
+ алгоритм.
+ Это может приводить к коллизиям, однако было решено, что это меньшее неудобство
+, нежели смена поведения в octopus4 и невозможность задать лидер в друх-инстансн
+ой конфигурации при сбое одного из инстансов.
+\end_layout
+
+\end_inset
+
+.
+\end_layout
+
+\begin_layout Standard
+Режим POR является базовым.
+ То есть новый шард всегда создаётся с режимом репликации POR.
+ Это связано с тем, что только в этом режиме лидеру для нормальной работы
+ не требуется полноценное функционирование других инстансов и можно нормально
+ выполнить распространение шарда на другие его инстансы.
+ После распространения уже можно переключить режим работы шарда в RAFT.
+ При этом новая конфигурация так же будет распространяться в режиме POR,
+ поэтому целесообразно не нагружать шард сразу же, а дождаться результатов
+ переключения, иначе может возникнуть ошибка распространения данных и лидер
+ автоматически перейдёт в роль фолловера и запустится процедура перевыборов,
+ в процессе которой данные всё равно не будут приниматься.
+\end_layout
+
+\begin_layout Section
+Standby режимы
+\end_layout
+
+\begin_layout Standard
+Для обоих standby режимов hostname реплики должен совпадать с hostname инстанса,
+ с которого копируются данные.
+ Это необходимо, чтобы корректно обрабатывалось распределение шардов по
+ инстансам.
+\end_layout
+
+\begin_layout Subsection
+\begin_inset CommandInset label
+LatexCommand label
+name "subsec:Режим-local-standby"
+
+\end_inset
+
+Режим local standby
+\end_layout
+
+\begin_layout Standard
+Для запуска инстанса в этом режиме необходимо установить переменную конфигурации
+ local_hot_standby в 1.
+ В этом случае при запуске при недоступности каталогов журнала для записи
+ инстанс переходит в режим постоянного слежения за появлением новых записей
+ в журнале и их подгрузки в память.
+ При этом инстанс периодически проверяет доступность журнала для записи
+ и если он становится доступным, то инстанс переключается в режим полноценной
+ работы.
+\end_layout
+
+\begin_layout Standard
+Параметры портов и адресов могут быть настроены как идентично основному
+ инстансу, в этом случае второй инстанс будет играть роль 
+\begin_inset Quotes rld
+\end_inset
+
+горячей
+\begin_inset Quotes rrd
+\end_inset
+
+ копии и в случае падения основного инстанса тут же его полностью подменит.
+ Однако в этом случае второй инстанс не может обрабатывать никаких запросов.
+ Или порты и адреса могут быть настроены так, чтобы второй инстанс помимо
+ дублирования данных мого отвечать на запросы.
+ При этом пока инстанс работает в режиме копии доступны только немодифицирующие
+ запросы.
+\end_layout
+
+\begin_layout Subsection
+\begin_inset CommandInset label
+LatexCommand label
+name "subsec:Режим-remote-standby"
+
+\end_inset
+
+Режим remote standby
+\end_layout
+
+\begin_layout Standard
+Для запуска инстанса в этом режиме необходимо установить переменную конфигурации
+ wal_feeder_addr в значение адреса, на котором настроен приём запросов на
+ копирование данных по протоколу feeder на ведущем инстансе.
+ В этом случае инстанс переходит в режим постоянного слежения за появлением
+ новых данных на заданном инстансе и копировании их локально.
+ В этом режиме инстанс может принимать и обрабатывать только немодифицирующие
+ запросы.
+\end_layout
+
+\begin_layout Standard
+Данная переменная может модифицироваться динамически в процессе работы инстанса
+ и перезагружаться в него по специальному сигналу (USR1) или с помощью специальн
+ой команды reload conf интерфейса администратора.
+ Таким образом можно без перезагрузки данных менять ведущий инстанс при
+ выходе из строя передыдущего и переключать на него копии, то есть полностью
+ имитировать функционал работы предыдущей версии octopus.
+\end_layout
+
+\begin_layout Standard
+Для подобной работы hostname всех инстансов должны совпадать, а шарды размещатьс
+я только на инстансе с данным именем.
+ Так же в этом случае следует использовать только режим репликации POR,
+ так как RAFT будет избыточен, хотя и будет нормально работать.
+\end_layout
+
+\begin_layout Section
+Длительные операции
+\end_layout
+
+\begin_layout Standard
+Схема репликации данных RAFT очень чувствительна к временным задержкам,
+ поскольку предполагает, что лидер так или иначе будет поддерживать регулярную
+ связь с фолловерами, причём независимо для каждого шарда.
+ Поскольку в octopus4 для распараллеливания работы используется кооперативная
+ многозадачность, то запуск непрерывной длительной операции (например индексации
+), может заблокировать обработку запросов и генерацию поддерживающих связь
+ сообщений на время большее, чем период генерации подтверждающего сообщения,
+ что приведёт к тому, что для всех шардов, для которых инстанс является
+ лидером, он не сможет подтвердить свои полномочия и другие инстансы перейдут
+ к процедуре перевыборов.
+ А поскольку подтверждение длительной операции выполняется только после
+ её завершения, то инстанс получит отказ на данную операцию и она будет
+ отменена.
+ Таким образом получается, что ни одна операция, длительность которой больше,
+ чем время подтверждения доступности лидера, в режиме RAFT не имеет шансов
+ выполниться даже теоретически.
+\end_layout
+
+\begin_layout Standard
+Это привело к необходимости выполнять длительные операции с периодической
+ передачей управления другим нитям для выполнения параллельных задач.
+ Сразу после запуска длительной операции в отдельной нити клиенту возвращается
+ ответ об успешности выполнения запроса.
+ Выполнение длительной операции и её результат должны отслеживаться отдельно
+ с помощью анализа состояния шарда (смотри раздел 
+\begin_inset CommandInset ref
+LatexCommand ref
+reference "sec:Отслеживание-конфигурации-и-состояния"
+plural "false"
+caps "false"
+noprefix "false"
+
+\end_inset
+
+).
+\end_layout
+
+\begin_layout Subsection
+Блокировка запросов при выполнении длительной операции
+\end_layout
+
+\begin_layout Standard
+Поскольку все операции должны применяться к состоянию шарда в строго определённо
+м порядке (чтобы гарантировать идентичность состояний на разных инстансах),
+ то при выполнении длительной операции шард переводится как минимум в состояние
+ 
+\begin_inset Quotes eld
+\end_inset
+
+read only
+\begin_inset Quotes erd
+\end_inset
+
+ (например при выполнении операции создания нового индекса для модуля Box,
+ поскольку неизвестен результат её завершения).
+\end_layout
+
+\begin_layout Standard
+При этом для некоторых операций, которые модифицируют непосредственно данные
+ таблиц, шард может полностью блокировать все другие операции, включая операции
+ чтения, так как в процессе выполнения операции невозможно гарантировать
+ целостность данных
+\begin_inset Foot
+status collapsed
+
+\begin_layout Plain Layout
+На текущий момент ни в одном модуле такая возможность не понадобилась.
+ Операции удаления данных, которые потенциально могли потребовать такого
+ функционала, удалось реализовать в виде операций с подменой на 
+\begin_inset Quotes rld
+\end_inset
+
+пустышку
+\begin_inset Quotes rrd
+\end_inset
+
+ и последующим фоновым реальным освобождением памяти.
+\end_layout
+
+\end_inset
+
+.
+\end_layout
+
+\begin_layout Standard
+Какие именно запросы запускают длительные операции определяется реализацией
+ объекта состояния.
+ На текущий момент только модулю Box необходима данная функциональность.
+ Модуль Memcached, который тоже реализует объект состояния, длительные операции
+ не запускает в силу отсутствия такой необходимости.
+\end_layout
+
+\begin_layout Subsection
+Порядок выполнения длительной операции
+\end_layout
+
+\begin_layout Standard
+Выполнение длительной операции вне зависимости от её реализации модулем
+ объекта состояния всегда происходит в два этапа:
+\end_layout
+
+\begin_layout Enumerate
+сначала длительная операция выполняется на лидере.
+ На этом этапе проверяется принципиальная возможность выполнения длительной
+ операции и, если она допустима и выполнена, то команда операции записывается
+ в журнал.
+ При этом в процессе выполнения длительной операции связь лидера с фолловерами
+ не нарушается, а фолловеры доступны для чтения данных в обычном режиме.
+ После выполнения длительной операции вне зависимости от её статуса на фолловера
+х лидер опять доступен для чтения и записи данных;
+\end_layout
+
+\begin_layout Enumerate
+команда операции в обычном порядке реплицируется на фолловеры и запускается
+ на них.
+ На этом этапе фолловеры так же доступны на чтение данных (если это позволяет
+ длительная операция), однако пока длительная операция не завершится состояние
+ фолловеров начинает отставать от лидера не смотря на то, что фолловеры
+ продолжают подтверждать лидеру получение и запись данных в локальные журналы
+ (для режима RAFT, в режиме POR загрузка данных с лидера приостанавливается
+ до завершения длительной операции).
+ Как только длительная операция завершается фолловеры догоняют лидера по
+ состоянию.
+\end_layout
+
+\begin_deeper
+\begin_layout Standard
+Если операция в режиме RAFT настолько длительная, что внутренний лог фолловеров
+ переполняется, то они уходят в отказ и новый лидер будет выбран только
+ после того, как на большинстве фолловеров выполнение длительной операции
+ будет завершено.
+ Поскольку в режиме POR загрузка данных с лидера на фолловеры будет приостановле
+на до тех пор, пока не будет завершена длительная операция, то кроме отставания
+ состояния шарда на фолловерах от лидера других последствий выполнения длительно
+й операции на фолловерах быть не может.
+ Поэтому при выполнении длительных операций рекомендуется переводить шард
+ из режима репликации RAFT в режим репликации POR.
+\end_layout
+
+\end_deeper
+\begin_layout Subsection
+Параметры конфигурации для управления длительными операциями
+\end_layout
+
+\begin_layout Description
+long_op_wait время в секундах между повторными проверками завершения длительной
+ операции.
+ Используется при загрузке данных с диска или другого инстанса.
+ Это позволяет не копить данные в памяти до завершения длительной операции
+ при загрузке или в режиме репликации POR.
+\end_layout
+
+\begin_layout Description
+long_op_delay время в секундах для передачи управления при выполнении длительной
+ операции после завершения обработки очередного блока элементарных операций.
+\end_layout
+
+\begin_layout Description
+long_op_batch_limit количество элементарных операций, которые составляют
+ один блок выполнения длительной операции.
+ Например в модуле Box при создании индекса это количество записей, добавляемых
+ в индекс за один раз до передачи управления (то есть с полной блокировкой
+ работы инстанса).
+\end_layout
+
+\begin_layout Description
+log_size_limit размер внутреннего лога по достижению которого фолловер перестане
+т принимать новые данные от лидера до его сокращения.
+\end_layout
+
+\begin_layout Standard
+При конфигурировании long_op_delay и long_op_batch_limit так же надо учитывать,
+ что время выполнения длительной операции будет равно: (block_delay + long_op_de
+lay)*N/long_op_batch_limit, где N — это общее количество элементарных операций
+ для выполнения, а block_delay — это среднее время выполнения одного блока
+ элементарных операций.
+\end_layout
+
+\begin_layout Section
+\begin_inset CommandInset label
+LatexCommand label
+name "sec:Отслеживание-конфигурации-и-состояния"
+
+\end_inset
+
+Отслеживание конфигурации кластера и состояния инстансов
+\end_layout
+
+\begin_layout Standard
+Для отслеживания конфигурации кластера и состояния инстансов предназначено
+ два запроса:
+\end_layout
+
+\begin_layout Enumerate
+первый запрос выполняется по протоколу iproto по адресу primary_addr к любому
+ инстансу кластера и позволяет определить список лидеров для всех известных
+ на инстансе шардов вне зависимости от того, входит данных инстанс в конфигураци
+ю шарда или нет и какую роль в конфигурации шарда он играет.
+ Код данного запроса 0xff04.
+ Запрос не имеет параметров и возвращает в качестве результата список структур
+ sockaddr_in.
+ Список состоит из следующего набора полей:
+\end_layout
+
+\begin_deeper
+\begin_layout Enumerate
+u8 version — версия списка, сейчас 1;
+\end_layout
+
+\begin_layout Enumerate
+u16 scount — число структур sockaddr_in в последующем массиве;
+\end_layout
+
+\begin_layout Enumerate
+в зависимости от значения scount этот массив может содержать:
+\end_layout
+
+\begin_deeper
+\begin_layout Enumerate
+если scount равен 4096, то массив содержит 4096 структур sockaddr_in.
+ При этом каждая структура содержит адрес лидера шарда под номером, соответствую
+щим индексу структуры в массиве.
+ Если шард не известен на данном инстансе, то он будет содержать структуру
+ sockaddr_in со всеми полями, равными 0;
+\end_layout
+
+\begin_layout Enumerate
+если scount меньше 4096, то следом идёт массив из scount блоков, каждый
+ из которых состоит из двух полей:
+\end_layout
+
+\begin_deeper
+\begin_layout Enumerate
+u16 snumber — номер шарда;
+\end_layout
+
+\begin_layout Enumerate
+структура sockaddr_in, содержащая адрес лидера данного шарда.
+\end_layout
+
+\end_deeper
+\end_deeper
+\end_deeper
+\begin_layout Enumerate
+второй запрос выполняется по текстовому протоколу по адресу admin_addr и
+ позволяет получить полное описание всех шардов, известных на инстансе.
+ В ответ на запрос (sh)ard (in)fo возвращается текстовое описание в формате
+ YAML следующего содержания:
+\end_layout
+
+\begin_deeper
+\begin_layout Standard
+\begin_inset listings
+lstparams "basicstyle={\small},showstringspaces=false,tabsize=4"
+inline false
+status open
+
+\begin_layout Plain Layout
+
+---
+\end_layout
+
+\begin_layout Plain Layout
+
+info:
+\end_layout
+
+\begin_layout Plain Layout
+
+  version: 'bundle:NONE core:...'
+\end_layout
+
+\begin_layout Plain Layout
+
+  config: 'octopus.cfg'
+\end_layout
+
+\begin_layout Plain Layout
+
+  pid: 31693
+\end_layout
+
+\begin_layout Plain Layout
+
+  time: 1688475554
+\end_layout
+
+\begin_layout Plain Layout
+
+  uptime: 1348
+\end_layout
+
+\begin_layout Plain Layout
+
+  pointer_size: 64
+\end_layout
+
+\begin_layout Plain Layout
+
+  hostname: 'p01'
+\end_layout
+
+\begin_layout Plain Layout
+
+  slab_bytes_used: 496
+\end_layout
+
+\begin_layout Plain Layout
+
+  slab_items: 4
+\end_layout
+
+\begin_layout Plain Layout
+
+  mode: normal
+\end_layout
+
+\begin_layout Plain Layout
+
+  lsn: 11
+\end_layout
+
+\begin_layout Plain Layout
+
+  shards:
+\end_layout
+
+\begin_layout Plain Layout
+
+    - shard: 1
+\end_layout
+
+\begin_layout Plain Layout
+
+      refs: 1
+\end_layout
+
+\begin_layout Plain Layout
+
+      state: VALID
+\end_layout
+
+\begin_layout Plain Layout
+
+      proxy: NOTHING
+\end_layout
+
+\begin_layout Plain Layout
+
+      module: Box
+\end_layout
+
+\begin_layout Plain Layout
+
+      mode: RAFT
+\end_layout
+
+\begin_layout Plain Layout
+
+      role: LEADER
+\end_layout
+
+\begin_layout Plain Layout
+
+      sterm: 1
+\end_layout
+
+\begin_layout Plain Layout
+
+      term: 1
+\end_layout
+
+\begin_layout Plain Layout
+
+      availability: YES
+\end_layout
+
+\begin_layout Plain Layout
+
+      opstate: 0
+\end_layout
+
+\begin_layout Plain Layout
+
+      log_size: 1
+\end_layout
+
+\begin_layout Plain Layout
+
+      apply_ssn: 6
+\end_layout
+
+\begin_layout Plain Layout
+
+      apply_tag: wlog/nop
+\end_layout
+
+\begin_layout Plain Layout
+
+      commit_ssn: 6
+\end_layout
+
+\begin_layout Plain Layout
+
+      commit_tag: wlog/nop
+\end_layout
+
+\begin_layout Plain Layout
+
+      last_ssn: 6
+\end_layout
+
+\begin_layout Plain Layout
+
+      last_tag: wlog/nop
+\end_layout
+
+\begin_layout Plain Layout
+
+      apply_lag: 0.025
+\end_layout
+
+\begin_layout Plain Layout
+
+      apply_ts: 1688475554.429
+\end_layout
+
+\begin_layout Plain Layout
+
+      commit_lag: 0.025
+\end_layout
+
+\begin_layout Plain Layout
+
+      commit_ts: 1688475554.429
+\end_layout
+
+\begin_layout Plain Layout
+
+      last_ts: 1688475554.626
+\end_layout
+
+\begin_layout Plain Layout
+
+      peers: ['p01', 'p02', 'p03']
+\end_layout
+
+\begin_layout Plain Layout
+
+      namespaces:
+\end_layout
+
+\begin_layout Plain Layout
+
+        - n: 0
+\end_layout
+
+\begin_layout Plain Layout
+
+          objects: 1
+\end_layout
+
+\begin_layout Plain Layout
+
+          obj_bytes: 12
+\end_layout
+
+\begin_layout Plain Layout
+
+          slab_bytes: 48
+\end_layout
+
+\begin_layout Plain Layout
+
+          indexes:
+\end_layout
+
+\begin_layout Plain Layout
+
+            - n: 0
+\end_layout
+
+\begin_layout Plain Layout
+
+              slots: 0
+\end_layout
+
+\begin_layout Plain Layout
+
+              bytes: 264
+\end_layout
+
+\begin_layout Plain Layout
+
+              type: FASTTREE
+\end_layout
+
+\begin_layout Plain Layout
+
+              unique: true
+\end_layout
+
+\begin_layout Plain Layout
+
+              cardinality: 1
+\end_layout
+
+\begin_layout Plain Layout
+
+              fields:
+\end_layout
+
+\begin_layout Plain Layout
+
+                - index: 0
+\end_layout
+
+\begin_layout Plain Layout
+
+                  type: STRING
+\end_layout
+
+\begin_layout Plain Layout
+
+                  order: DESC
+\end_layout
+
+\begin_layout Plain Layout
+
+...
+ 
+\end_layout
+
+\end_inset
+
+
+\end_layout
+
+\begin_layout Standard
+где:
+\end_layout
+
+\begin_layout Enumerate
+version — текстовое описание версий инстанса и его модулей;
+\end_layout
+
+\begin_layout Enumerate
+config — имя файла конфигурации;
+\end_layout
+
+\begin_layout Enumerate
+pid — идентификатор основного процесса инстанса;
+\end_layout
+
+\begin_layout Enumerate
+time — текущее время в формате Unix Time;
+\end_layout
+
+\begin_layout Enumerate
+uptime — длительность непрерывной работы инстанса после последнего запуска
+ в секундах;
+\end_layout
+
+\begin_layout Enumerate
+pointer_size — размер указателя в битах (по факту архитектура процессора
+ — 32 или 64 разрядная);
+\end_layout
+
+\begin_layout Enumerate
+hostname — значение параметра конфигурации hostname;
+\end_layout
+
+\begin_layout Enumerate
+slab_bytes_used — общий размер используемой свободной памяти под распределение
+ условно постоянных данных;
+\end_layout
+
+\begin_layout Enumerate
+slab_items — число условно постоянных блоков памяти;
+\end_layout
+
+\begin_layout Enumerate
+mode — текущий режим работы инстанса:
+\end_layout
+
+\begin_deeper
+\begin_layout Enumerate
+normal — инстанс работает в кластере в режиме раздельного управления шардами;
+\end_layout
+
+\begin_layout Enumerate
+hot/standby — инстанс работает вне кластера в режиме полной локальной или
+ удалённой копии другого инстанса;
+\end_layout
+
+\end_deeper
+\begin_layout Enumerate
+lsn — 
+\emph on
+LSN
+\emph default
+ номер последней записи в локальном журнале инстанса;
+\end_layout
+
+\begin_layout Enumerate
+shards — массив шардов, о которых известно данному инстансу:
+\end_layout
+
+\begin_deeper
+\begin_layout Enumerate
+shard — номер шарда;
+\end_layout
+
+\begin_layout Enumerate
+refs — число внутренних ссылок на шард (используется для отладки кода);
+\end_layout
+
+\begin_layout Enumerate
+state — текущее состояние шарда:
+\end_layout
+
+\begin_deeper
+\begin_layout Enumerate
+NOT LOCAL SHARD — шард не размещается на этом инстансе;
+\end_layout
+
+\begin_layout Enumerate
+DUMMY — шард не имеет связанного с ним объекта состояния и не будет обрабатывать
+ запросы до перехода в другое состояние;
+\end_layout
+
+\begin_layout Enumerate
+VALID — шард нормально работает и может принимать запросы;
+\end_layout
+
+\begin_layout Enumerate
+INITIAL — шард находится в начале загрузки блока данных из локального журнала
+ или с лидера;
+\end_layout
+
+\begin_layout Enumerate
+LOADING LOCAL SNAP — грузятся данные локального снапшота;
+\end_layout
+
+\begin_layout Enumerate
+LOADING LOCAL WLOG — грузятся данные локального журнала;
+\end_layout
+
+\begin_layout Enumerate
+LOADING REMOTE SNAP — грузятся данные снапшота с другого инстанса;
+\end_layout
+
+\begin_layout Enumerate
+LOADING REMOTE WLOG — грузятся данные журнала с другого инстанса;
+\end_layout
+
+\begin_layout Enumerate
+INVALID (RUN CRC) — нарушена контрольная сумма данных, шард работать не
+ может и запросы не принимает;
+\end_layout
+
+\begin_layout Enumerate
+INVALID (WLOG MISMATCH) – нарушена идентичность журналов лидера и инстанса,
+ шард работать не может и запросы не принимает;
+\end_layout
+
+\begin_layout Enumerate
+INVALID — прочие нарушения работы шарда, при котором он не может работать
+ и принимать запросы;
+\end_layout
+
+\begin_layout Enumerate
+UNKNOWN — неизвестное состояние.
+ Внутренняя ошибка, необходимо связаться с разработчиками;
+\end_layout
+
+\end_deeper
+\begin_layout Enumerate
+proxy — отражает состояние проксирования запросов и может иметь следующие
+ значения:
+\end_layout
+
+\begin_deeper
+\begin_layout Enumerate
+NOTHING — все запросы будут обрабатываться локально;
+\end_layout
+
+\begin_layout Enumerate
+ALL — все запросы будут перенаправлены на инстанс, адрес которого указан
+ в параметре proxy_to;
+\end_layout
+
+\begin_layout Enumerate
+UPDATE — немодифицирующие запросы будут выполняться локально, а запросы
+ на изменение данных будут отправляться на инстанс, адрес которого указан
+ в параметре proxy_to.
+ Какие именно запросы являются немодифицирующими, а какие — на изменение
+ опеределяется реализацией конкретного модуля;
+\end_layout
+
+\end_deeper
+\begin_layout Enumerate
+proxy_to — адрес инстанса для перенаправления запросов;
+\end_layout
+
+\begin_layout Enumerate
+module — имя модуля, реализующего объект состояния для данного шарда;
+\end_layout
+
+\begin_layout Enumerate
+mode — схема репликации шарда.
+ Может иметь два значения — POR или RAFT;
+\end_layout
+
+\begin_layout Enumerate
+role — роль данного инстанса в шарде.
+ Может иметь три значения:
+\end_layout
+
+\begin_deeper
+\begin_layout Enumerate
+LEADER — данный инстанс считает себя лидером шарда;
+\end_layout
+
+\begin_layout Enumerate
+CANDIDATE — данный инстанс пытается стать лидером шарда;
+\end_layout
+
+\begin_layout Enumerate
+FOLLOWER — данный инстанс является репликой шарда;
+\end_layout
+
+\end_deeper
+\begin_layout Enumerate
+sterm — номер выборного цикла, в котором создана конфигурация шарда, используема
+я инстансом в текущий момент;
+\end_layout
+
+\begin_layout Enumerate
+term — номер выборного цикла, в котором находится данный шард.
+ При нормальной работе term и sterm совпадают.
+ Их разделение связано с тем, что переход в новый выборный цикл и запись
+ соответствующей ему конфигурации являются отдельными операциями и инстанс
+ станет лидером шарда только тогда, когда он и выборы выиграет и сможет
+ распространить новую конфигурацию на большинство инстансов шарда (для режима
+ RAFT);
+\end_layout
+
+\begin_layout Enumerate
+availability — известная на данном инстансе актуальность данных шарда.
+ Может принимать три значения:
+\end_layout
+
+\begin_deeper
+\begin_layout Enumerate
+YES — данный инстанс считает, что актуальность данных шарда высокая.
+ Для режима POR на лидере никогда не выставляется так как лидеру в таком
+ режиме ничего не известно о доступности данных на фолловерах.
+ Для режима RAFT означает, что лидер смог отправить все актуальные данные
+ на фолловеры и применить их там командой NOP с соответствующим значением
+ 
+\emph on
+SCN
+\emph default
+;
+\end_layout
+
+\begin_layout Enumerate
+NO — данный инстанс считает, что актуальность данных шарда отсутствует.
+ Для режима POR опять таки никогда не выставляется на лидере, так как лидер
+ никак не управляет доступностью данных на фолловерах.
+ Для режима RAFT означает, что копии шарда на фолловерах гарантировано отстают
+ по состоянию от шарда на лидере;
+\end_layout
+
+\begin_layout Enumerate
+UNDEFINED — данный инстанс не может определить актуальность данных шарда;
+\end_layout
+
+\end_deeper
+\begin_layout Enumerate
+opstate — код состояния выполнения длительной операции.
+ 0 — означает, что длительная операция не выполняется, >0 — означает, что
+ выполняется длительная операция и конкретное значение указывает степень
+ доступности данных, однако при этом зависит от реализации объекта состояния;
+\end_layout
+
+\begin_layout Enumerate
+log_size — текущий размер внутреннего лога.
+ Данный параметр интересен в основном для отладки кода;
+\end_layout
+
+\begin_layout Enumerate
+apply_ssn — 
+\emph on
+SSN
+\emph default
+ последней применённой к состоянию шарда записи;
+\end_layout
+
+\begin_layout Enumerate
+apply_tag — тэг последней применённой к состоянию шарда записи;
+\end_layout
+
+\begin_layout Enumerate
+commit_ssn — 
+\emph on
+SSN
+\emph default
+ последней 
+\begin_inset Quotes eld
+\end_inset
+
+закоммиченной
+\begin_inset Quotes erd
+\end_inset
+
+ для данного шарда записи;
+\end_layout
+
+\begin_layout Enumerate
+commit_tag — тэг последней 
+\begin_inset Quotes eld
+\end_inset
+
+закоммиченной
+\begin_inset Quotes erd
+\end_inset
+
+ для данного шарда записи;
+\end_layout
+
+\begin_layout Enumerate
+last_ssn — 
+\emph on
+SSN
+\emph default
+ последней записи внутреннего лога для данного шарда;
+\end_layout
+
+\begin_layout Enumerate
+last_tag — тэг последней записи внутреннего лога для данного шарда;
+\end_layout
+
+\begin_layout Enumerate
+apply_lag — время между созданием записи и её применением к состоянию шарда
+ на данном инстансе;
+\end_layout
+
+\begin_layout Enumerate
+apply_ts — время применения записи к состоянию шарда на данном инстансе;
+\end_layout
+
+\begin_layout Enumerate
+commit_lag — время между созданием записи и её 
+\begin_inset Quotes eld
+\end_inset
+
+коммитом
+\begin_inset Quotes erd
+\end_inset
+
+ на данном инстансе;
+\end_layout
+
+\begin_layout Enumerate
+commit_ts — время 
+\begin_inset Quotes eld
+\end_inset
+
+коммита
+\begin_inset Quotes erd
+\end_inset
+
+ записи на данном инстансе;
+\end_layout
+
+\begin_layout Enumerate
+last_ts — время сохранения записи в логе на данном инстансе;
+\end_layout
+
+\begin_layout Enumerate
+peers — массив имён инстансов, на которых размещаются копии данного шарда.
+ Первым в списке указан лидер данного шарда.
+\end_layout
+
+\end_deeper
+\end_deeper
+\begin_layout Standard
+Остальные параметры описывают объект состояния и специфичны для каждой его
+ реализации.
+\end_layout
+
+\begin_layout Section
+Параметры командной строки для просмотра данных журнала
+\end_layout
+
+\begin_layout Standard
+octopus4 может запускаться с заданием разных параметров.
+ Одним из вариантов запуска является запуск для просмотра данных из локального
+ журнала.
+ В этом режиме octopus4 только выводит запрошенные данные и завершает работу.
+\end_layout
+
+\begin_layout Description
+–cat=FILE|LSN вывести на стандартный поток вывода в читабельном виде либо
+ конкретный файл снапшота/журнала либо весь файл журнала начиная с наиболее
+ актуального снапшота и до заданного (L)ocal (S)erial (N)umber и завершить
+ работу программы.
+ Для варианта просмотра с заданием 
+\emph on
+LSN
+\emph default
+ локального журнала необходимо так же задание конфигурационного файла, в
+ котором указано, где именно расположены файлы журнала.
+\end_layout
+
+\begin_layout Description
+–shard=SHARD для команды –cat дополнительно задаёт вывод записей, относящихся
+ только к заданному шарду.
+\end_layout
+
+\begin_layout Description
+–module=MODULE для команды –cat задаёт модуль, который будет использован
+ для интерпретации содержимого записей в случае, если невозможно автоматически
+ определить тип связанного с шардом объекта состояния.
+ Это возможно если запрошен вывод файла журнала, в котором отсутствует команда
+ создания шарда.
+ Без этого параметра при невозможности автоматически определить тип объекта
+ состояния данные будут выводиться в виде шестнадцатиричного дампа.
+ Если возможно автоматически определить тип объекта состояния для шарда
+ (например для файла снапшота это всегда так), то данный параметр игнорируется.
+\end_layout
+
+\begin_layout Section
+Совместимость с предыдущими версиями octopus
+\end_layout
+
+\begin_layout Standard
+octopus4 позволяет 
+\begin_inset Quotes rld
+\end_inset
+
+прозрачно
+\begin_inset Quotes rrd
+\end_inset
+
+ грузить локальные данные, сохранённые в формате версии 0.12 без каких-либо
+ ограничений (в том числе и в режиме local standby, смотри раздел 
+\begin_inset CommandInset ref
+LatexCommand ref
+reference "subsec:Режим-local-standby"
+plural "false"
+caps "false"
+noprefix "false"
+
+\end_inset
+
+), поэтому можно пробовать запускать новую версию octopus4 параллельно предыдуще
+й на других портах чтобы убедиться, что все данные корректно загружаются.
+ Следует при этом учитывать, что текущая версия octopus4 не пытается полностью
+ мимикрировать под старую и сохраняет данные только в новом формате 0.14,
+ поэтому после полного перехода со старой версии на octopus4 откатиться
+ с полным сохранением новых данных может оказаться проблематичным.
+\end_layout
+
+\begin_layout Standard
+При загрузке данных через протокол feeder поддерживаются только версии протокола
+ feeder 2 и 3.
+ При отдаче данных через протокол feeder поддерживается только версия 3.
+ Необходимо иметь в виду, что версия протокола 2 позволяет грузить данные
+ только для шарда с номером 0 в режиме remote standby (смотри раздел 
+\begin_inset CommandInset ref
+LatexCommand ref
+reference "subsec:Режим-remote-standby"
+plural "false"
+caps "false"
+noprefix "false"
+
+\end_inset
+
+).
+ Это связано с невозможностью для версии протокола 2 запросить данные для
+ шарда по его 
+\emph on
+SCN
+\emph default
+.
+ Для подключения текущей версии octopus4 к версии, поддерживающей протокол
+ feeder версии 2 необходимо указать данную версию в конфигурационном файле
+ в параметре wal_feeder_ver.
+ По умолчанию её значение равно 3.
+\end_layout
+
+\begin_layout Section
+Конфигурация octopus4
+\end_layout
+
+\begin_layout Standard
+При разработке octopus4 максимально сохранялись смысл и наименования параметров
+ конфигурации для упрощения жизни администраторов.
+ Однако при этом в octopus4 появились новые параметры конфигурации, которые
+ не имеют аналогов в предыдущих версиях.
+\end_layout
+
+\begin_layout Subsection
+Модуль Box
+\end_layout
+
+\begin_layout Standard
+Для модуля Box сохранена возможность определять конфигурацию таблиц (параметр
+ object_space) непосредственно в конфигурационном файле.
+ Однако работает эта возможность сейчас несколько отличным образом при полностью
+ сохранённом формате определения.
+\end_layout
+
+\begin_layout Standard
+В octopus4 все заданные в конфигурации таблицы будут автоматически созданы
+ при создании шарда с номером 0 если в нём не было определено ни одной таблицы.
+ При этом будет использована только конфигурация лидера шарда.
+ Конфигурации, заданные на фолловерах никак не учитываются (в них может
+ как отсутствовать задание параметра object_space, так и быть задано другое
+ его содержание).
+ При этом команды создания таблиц будут записаны в журнал так, как если
+ бы они создавались динамически и таким образом они будут корректно сохранены
+ в локальном журнале и реплицированы на фолловеры данного шарда стандартным
+ образом.
+ В дальнейшем данная конфигурация никак на шард не влияет если в нём будет
+ оставаться хотя бы одна таблица (не обязательно совпадающая с таблицами
+ в конфигурационном файле).
+ Однако после удаления всех таблиц нулевого шарда, если шард не был удалён
+ и инстанс был перезапущен, то создание таблиц из конфигурационного файла
+ будет повторено
+\begin_inset Foot
+status collapsed
+
+\begin_layout Plain Layout
+Как оказалось такой функционал как минимум очень удобен при тестировании,
+ когда достаточно описать таблицы в конфигурации и не создавать их каждый
+ раз командами динамически.
+\end_layout
+
+\end_inset
+
+.
+\end_layout
+
+\begin_layout Standard
+В остальном настройка модуля Box ничем не отличается от его настройки для
+ предыдущей версии octopus.
+ Протокол работы с модулем Box так же оставлен полностью неизменным и не
+ требует адаптации клиентов под octopus4.
+\end_layout
+
+\begin_layout Subsection
+Модуль Memcached
+\end_layout
+
+\begin_layout Standard
+Модуль Memcached в octopus4 был значительно переработан для того, чтобы
+ он мог функционировать как объект состояния шарда.
+ В связи с этим изменилось и его конфигурирование.
+ Следует обратить внимание, что в отличии от предыдущей версии в octopus4
+ primary_port 
+\emph on
+всегда
+\emph default
+ задаёт порт обработки запросов по протоколу iproto, а не порт обработки
+ запросов по протоколу memcached.
+ Порты для обработки запросов по протоколу memcached задаются отдельно!
+\end_layout
+
+\begin_layout Standard
+В дополнении к параметру memcached_no_expire появился параметр memcached_expire_
+force, который задаёт время устаревания для записей, для которых явно не
+ указано время жизни.
+ Данный параметр задаёт время жизни в днях и имеет по умолчанию значение
+ 30 дней.
+ Это связано с тем, что поскольку Memcached в составе octopus4 хранит и
+ восстанавливает своё состояние при перезагрузках, то записи с бесконечным
+ временем жизни никогда не будут удалены если это не сделать явно, что может
+ привести к замусориванию кэша и не только выходу из строя его самого, но
+ и всех имеющихся на данном инстансе шардов (поскольку octopus является
+ in-memory базой данных и не может хранить их неограниченный объём).
+\end_layout
+
+\begin_layout Standard
+Модуль Memcached реализует одновременно два протокола работы, один — стандартный
+ протокол 
+\begin_inset CommandInset href
+LatexCommand href
+name "memcached"
+target "https://github.com/memcached/memcached/blob/master/doc/protocol.txt"
+literal "false"
+
+\end_inset
+
+, а другой — внутренний протокол iproto.
+ Протокол iproto используется для перенаправления запросов от фолловера
+ или инстанса, на котором нет данного шарда, к его лидеру и возврата ответа.
+ Несмотря на то, что запросы по протоколу iproto будут корректно обработаны
+ объектом состояния и в случае, если это запросы клиента, крайне не рекомендуетс
+я использовать этот функционал в таком качестве, а выполнять запросы из
+ клиентских проложений следует только по протоколу memcached.
+\end_layout
+
+\begin_layout Standard
+Поскольку протокол memcached не предусматривает задание в качестве параметра
+ запроса номера шарда, для которого предназначена та или иная команда, в
+ конфигурации имеется специальный параметр memcached, который позволяет
+ задать отображение порта, на котором слушаются запросы по протоколу memcached
+ в номер шарда.
+ Например конфигурация:
+\end_layout
+
+\begin_layout Standard
+\begin_inset listings
+inline false
+status open
+
+\begin_layout Plain Layout
+
+memcached = [ { addr = :11211, shard = 0 },
+\end_layout
+
+\begin_layout Plain Layout
+
+              { addr = :11212, shard = 1 },
+\end_layout
+
+\begin_layout Plain Layout
+
+              { addr = :11214, shard = 3 } ]
+\end_layout
+
+\end_inset
+
+
+\end_layout
+
+\begin_layout Standard
+описывает три шарда, работающих по протоколу memcached на портах 11211 для
+ шарда 0, 11212 для шарда 1 и 11214 для шарда 3.
+ При этом следует учитывать, что данное описание не создаёт шарды и не указывает
+, что они обязательно должны быть типа Memcached, а только подключает на
+ соответствующие порты обработчики для перенаправления команд протокола
+ memcached к соответствующим шардам.
+ То, что эти шарды созданы и являются шардами типа Memcached должно быть
+ обеспечено администраторами кластера.
+\end_layout
+
+\begin_layout Standard
+При этом весь функционал шардов полностью поддерживается, включая сохранение
+ снапшотов и журналирование модификаций данных с восстановлением состояния
+ при перезагрузке, POR и RAFT репликацию, конфигурирование шардов и 
+\begin_inset Quotes rld
+\end_inset
+
+прозрачное
+\begin_inset Quotes rrd
+\end_inset
+
+ проксирование запросов memcached на соответствующие инстансы в рамках кластера.
+\end_layout
+
+\begin_layout Standard
+Следует обратить внимание, что параметр конфигурации memcached не имеет
+ умолчаний и если его не задать явно, то создание шардов с объектом состояния
+ типа Memcached будет бессмысленным, так как подключиться к таким шардам
+ по протоколу memcached будет невозможно.
+ То же самое относится и к созданию шардов с объектом состояния Memcached
+ с номерами, которые не указаны в данном параметре.
+\end_layout
+
+\begin_layout Standard
+Так же следует контролировать создание шардов, номера которых указаны в
+ данном параметре, с другими типами объектов состояния.
+ В принципе ничего катастрофического не произойдёт, так как обработчик запросов
+ по протоколу memcached контролирует тип объекта состояния соответствующего
+ шарда, однако не нужно плодить проблемы там, где их можно избежать заранее.
+\end_layout
+
+\end_body
+\end_document
