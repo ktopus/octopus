@@ -914,7 +914,7 @@ _wlog_run (int _parent_fd, int UNP(_fd), void* _state, int UNP(_len))
 			//
 			for (int j = 0; j < packs[i].reply.row_count; ++j)
 			{
-				if (packs[i].rows[j]->shard_id != SHARD_ID_UNDEFINED)
+				if ((cfg.log_level >= 6) && (packs[i].rows[j]->shard_id != SHARD_ID_UNDEFINED))
 				{
 					struct tbuf out = TBUF (NULL, 0, fiber->pool);
 					print_row (&out, packs[i].rows[j], NULL, NULL);
