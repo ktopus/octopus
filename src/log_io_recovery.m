@@ -2494,36 +2494,6 @@ rcvr_services (struct iproto_service* _s)
 }
 
 /**
- * @brief Загрузить локальные данные начиная с самого "свежего" снапшота
- *
- * @param[in] _test_only задаёт только проверку наличия локальных данных без
- *                       их реальной загрузки, поэтому после вызова процедуры
- *                       с этим параметром, установленным в true дальше продолжать
- *                       работу нельзя, надо завершить работу приложения
- */
-static u64
-rcvr_load_local (bool _test_only)
-{
-	assert (rcvr_lsn () == 0);
-
-	id<XLogReader> reader = [[XLogReaderLocal alloc] init_snap_with_lsn:0 shard:SHARD_ID_UNDEFINED ssn:0];
-	if (!_test_only)
-	{
-		//
-		// Загружаем локальные данные
-		//
-		Recovery* recovr = [[Recovery alloc] init];
-		if (![reader load:recovr timeout:0])
-			panic ("%s: can't load local wlog with state:%"PRIu16, __func__, [reader state]);
-		[recovr release];
-	}
-
-	u64 lsn = [reader lsn];
-	[reader release];
-	return lsn;
-}
-
-/**
  * @brief Проверка эквивалентности директорий
  */
 static bool
@@ -2715,16 +2685,19 @@ rcvr_dirs_unlock (int _flags)
  * @brief Инициализация начального состояния журнала
  */
 static void
-rcvr_wlog_state_init (struct wlog_state* _state, u64 _lsn)
+rcvr_wlog_state_init (id<XLogReader> _reader, struct wlog_state* _state)
 {
+	assert (_reader);
 	assert (_state);
 
-	_state->lsn = _lsn;
+	_state->lsn = [_reader lsn];
+	[_reader scns:_state->scns];
+
 	for (u16 i = 0; i < MAX_SHARDS; ++i)
 	{
-		_state->scns[i] = g_shards[i].shard ? [g_shards[i].shard scn] : 0;
+		say_info ("configured wlog with lsn:%"PRIu64, _state->lsn);
 		if (_state->scns[i] > 0)
-			say_info ("configure shard:%"PRIu16" with scn:%"PRIu64, i, _state->scns[i]);
+			say_info ("configure wlog shard:%"PRIu16" with scn:%"PRIu64, i, _state->scns[i]);
 	}
 }
 
@@ -2744,6 +2717,37 @@ rcvr_wlog_state_scount (struct wlog_state* _state)
 	}
 
 	return scount;
+}
+
+/**
+ * @brief Загрузить локальные данные начиная с самого "свежего" снапшота
+ *
+ * @param[in] _test_only задаёт только проверку наличия локальных данных без
+ *                       их реальной загрузки, поэтому после вызова процедуры
+ *                       с этим параметром, установленным в true дальше продолжать
+ *                       работу нельзя, надо завершить работу приложения
+ */
+static u64
+rcvr_load_local (struct wlog_state* _state, bool _test_only)
+{
+	assert (_state);
+	assert (rcvr_lsn () == 0);
+
+	id<XLogReader> reader = [[XLogReaderLocal alloc] init_snap_with_lsn:0 shard:SHARD_ID_UNDEFINED ssn:0];
+	if (!_test_only)
+	{
+		//
+		// Загружаем локальные данные
+		//
+		Recovery* recovr = [[Recovery alloc] init];
+		if (![reader load:recovr timeout:0])
+			panic ("%s: can't load local wlog with state:%"PRIu16, __func__, [reader state]);
+		[recovr release];
+	}
+
+	rcvr_wlog_state_init (reader, _state);
+	[reader release];
+	return _state->lsn;
 }
 
 /**
@@ -2972,10 +2976,12 @@ rcvr_dirs_lock_wait (va_list UNP (_ap))
 						  source:[g_hot_standby_reader source]];
 
 	//
-	// Запоминаем @a lsn последней загруженной записи, с неё начнётся
-	// запись в журнал
+	// Запускаем локальный журнал для записи "пришивая" его к ранее прочитанным
+	// данным
 	//
-	u64 lsn = [g_hot_standby_reader lsn];
+	struct wlog_state state;
+	rcvr_wlog_state_init (g_hot_standby_reader, &state);
+	rcvr_run_wlog (&state);
 
 	//
 	// Удаляем загрузчик, он больше не нужен
@@ -2990,13 +2996,6 @@ rcvr_dirs_lock_wait (va_list UNP (_ap))
 	//
 	[g_hot_standby_recovr release];
 	g_hot_standby_recovr = nil;
-
-	//
-	// Запускаем локальный журнал для записи
-	//
-	struct wlog_state state;
-	rcvr_wlog_state_init (&state, lsn);
-	rcvr_run_wlog (&state);
 
 	//
 	// Режим автоматической поддержки связи с фолловерами должен быть
@@ -3070,8 +3069,8 @@ rcvr_run_final (va_list _ap)
 		// прислана запись о завершении локального журнала, которая будет
 		// ретранслирована загруженным шардам в Recovery::recover_row:source:
 		//
-		u64 lsn = 0;
-		while ((lsn = rcvr_load_local (g_rcvr_force_storage_initialization)) == 0)
+		struct wlog_state state;
+		while (rcvr_load_local (&state, g_rcvr_force_storage_initialization) == 0)
 		{
 			//
 			// Если локальных данных нет и не задан режим принудительной инициализации,
@@ -3162,7 +3161,7 @@ rcvr_run_final (va_list _ap)
 			// Создаём глобальные объекты для загрузки записей из локального
 			// журнала по мере их появления
 			//
-			g_hot_standby_reader = [[XLogReaderLocal alloc] init_wlog_with_lsn:lsn shard:SHARD_ID_UNDEFINED];
+			g_hot_standby_reader = [[XLogReaderLocal alloc] init_wlog_with_lsn:state.lsn shard:SHARD_ID_UNDEFINED];
 			g_hot_standby_recovr = [[Recovery alloc] init];
 
 			//
@@ -3216,8 +3215,6 @@ rcvr_run_final (va_list _ap)
 			//
 			// Запускаем локальный журнал для записи
 			//
-			struct wlog_state state;
-			rcvr_wlog_state_init (&state, lsn);
 			rcvr_run_wlog (&state);
 
 			//
@@ -3278,7 +3275,7 @@ rcvr_run_final (va_list _ap)
 					// в 12-ой версии
 					//
 					else
-						g_hot_standby_reader = [[XLogReaderRemote alloc] init_wlog_with_scn:[g_shards[0].shard scn] shard:0 peer:wal_feeder ver:2];
+						g_hot_standby_reader = [[XLogReaderRemote alloc] init_wlog_with_scn:state.scns[0] shard:0 peer:wal_feeder ver:2];
 					break;
 
 				//
@@ -3333,8 +3330,6 @@ rcvr_run_final (va_list _ap)
 			//
 			// Запускаем локальный журнал для записи
 			//
-			struct wlog_state state;
-			rcvr_wlog_state_init (&state, lsn);
 			rcvr_run_wlog (&state);
 
 			//
@@ -3802,6 +3797,12 @@ rcvr_config_reload (struct octopus_cfg* _old, struct octopus_cfg* _new)
 		if ((!old_wfa && new_wfa) || (old_wfa && !new_wfa) || (memcmp (old_wfa, new_wfa, sizeof (struct sockaddr_in)) != 0))
 		{
 			//
+			// Текущее состояние журнала чтения данных для "сшивания" журнала
+			// при переключении между инстансами
+			//
+			struct wlog_state state;
+
+			//
 			// Если ранее мы качали данные с другого инстанса, то останавливаем
 			// загрузку
 			//
@@ -3819,6 +3820,11 @@ rcvr_config_reload (struct octopus_cfg* _old, struct octopus_cfg* _new)
 				//
 				resume (g_hot_standby, NULL);
 				assert (!g_hot_standby);
+
+				//
+				// Сохраняем текущее состояние журнала чтения данных
+				//
+				rcvr_wlog_state_init (g_hot_standby_reader, &state);
 
 				//
 				// Удаляем загрузчик
@@ -3844,9 +3850,6 @@ rcvr_config_reload (struct octopus_cfg* _old, struct octopus_cfg* _new)
 			{
 				assert (!g_hot_standby_reader);
 
-				struct wlog_state state;
-				rcvr_wlog_state_init (&state, rcvr_lsn ());
-
 				//
 				// В зависимости от протокола
 				//
@@ -3865,8 +3868,8 @@ rcvr_config_reload (struct octopus_cfg* _old, struct octopus_cfg* _new)
 							g_hot_standby_reader = [[XLogReaderRemote alloc] init_snap_with_lsn:0 shard:SHARD_ID_UNDEFINED ssn:0 peer:new_wfa ver:_new->wal_feeder_ver];
 						//
 						// Если локально загрузился хотя бы один шард, то
-						// запрашиваем загрузку журнала начиная с заданных состояний
-						// всех загруженных шардов
+						// запрашиваем загрузку журнала начиная с заданных
+						// состояний всех загруженных шардов
 						//
 						else
 							g_hot_standby_reader = [[XLogReaderRemote alloc] init_wlog_with_scns:state.scns peer:new_wfa ver:_new->wal_feeder_ver];
@@ -3905,7 +3908,7 @@ rcvr_config_reload (struct octopus_cfg* _old, struct octopus_cfg* _new)
 						// в 12-ой версии
 						//
 						else
-							g_hot_standby_reader = [[XLogReaderRemote alloc] init_wlog_with_scn:[g_shards[0].shard scn] shard:0 peer:new_wfa ver:2];
+							g_hot_standby_reader = [[XLogReaderRemote alloc] init_wlog_with_scn:state.scns[0] shard:0 peer:new_wfa ver:2];
 						break;
 
 					//

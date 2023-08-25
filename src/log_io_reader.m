@@ -127,6 +127,18 @@ reader_scns (XLogReader* _self)
 }
 
 /**
+ * @brief Скопировать текущие значения @a scn шардов в заданный массив
+ */
+static inline void
+reader_scns_copy (XLogReader* _self, u64* _scns)
+{
+	assert (_self);
+	assert (_scns);
+
+	memcpy (_scns, _self->m_scns, sizeof (_self->m_scns));
+}
+
+/**
  * @brief Текущее состояние загрузчика
  */
 static inline u16
@@ -503,6 +515,12 @@ fetch
 lsn
 {
 	return reader_lsn (self);
+}
+
+-(void)
+scns:(u64*)_scns
+{
+	reader_scns_copy (self, _scns);
 }
 
 -(u16)

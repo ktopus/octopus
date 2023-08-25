@@ -181,6 +181,7 @@
 	 */
 	/** @{*/
 	-(u64) lsn;
+	-(void) scns:(u64*)_scns;
 	-(u16) state;
 	-(int) source;
 	-(bool) load:(id<RecoverRow>)_recovr timeout:(ev_tstamp)_timeout;
