@@ -700,7 +700,14 @@ octopus(int argc, char **argv)
 		{
 			const char* ashard = NULL;
 			if (gopt_arg (opt, 'S', &ashard))
+			{
 				shard = strtoul (ashard, NULL, 10);
+				if (shard >= MAX_SHARDS)
+				{
+					say_error ("given shard number [%"PRIu16"] must be less than %i", shard, MAX_SHARDS);
+					exit (-1);
+				}
+			}
 		}
 
 		//

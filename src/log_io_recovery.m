@@ -1582,7 +1582,7 @@ rcvr_nop_hb_writer (va_list UNP (_ap))
 						//
 						// Я отказался от попыток сэкономить на генерации NOP при
 						// активности шарда, так как получается сложно и неочевидно,
-						// а выигрыш копеечный, да и scn шарда всё равно надо поднимать
+						// а выигрыш копеечный
 						//
 						if (![shard submit:nop|TAG_WLOG len:sizeof (NO_DATA) data:&NO_DATA])
 							say_warn ("%s: shard:%"PRIu16" can't submit nop", __func__, i);

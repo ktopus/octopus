@@ -555,7 +555,7 @@ _wlog_commit_row (_WLog* _wlog, u64* _scn, struct wlog_reply* _reply, const stru
 	// проверялось не только отсутствие "откатов", но и отсутствие "дырок". Но
 	// сейчас это уже не так, так как @a scn могут иметь "разрывы"
 	//
-	if (cfg.panic_on_scn_gap && (_row->scn > 0) && (_row->scn < *_scn))
+	if (cfg.panic_on_scn_gap && _scn && (_row->scn > 0) && (_row->scn < *_scn))
 	{
 		struct tbuf out = TBUF (NULL, 0, fiber->pool);
 
@@ -580,6 +580,7 @@ _wlog_commit_row (_WLog* _wlog, u64* _scn, struct wlog_reply* _reply, const stru
 		// Команда сброса значения @a scn шарда
 		//
 		case wlog_scn|TAG_SYS:
+			assert (_scn != NULL);
 			*_scn = _row->scn;
 			break;
 
@@ -587,6 +588,7 @@ _wlog_commit_row (_WLog* _wlog, u64* _scn, struct wlog_reply* _reply, const stru
 		// Команда принудительной обрезки журнала
 		//
 		case wlog_cut|TAG_SYS:
+			assert (_scn == NULL);
 			_wlog_cut (_wlog);
 			break;
 
@@ -595,7 +597,8 @@ _wlog_commit_row (_WLog* _wlog, u64* _scn, struct wlog_reply* _reply, const stru
 		//
 		default:
 			assert (!_wlog_is_sys (_row));
-			*_scn = _row->scn;
+			if (_scn)
+				*_scn = _row->scn;
 			break;
 	}
 }
@@ -910,7 +913,16 @@ _wlog_run (int _parent_fd, int UNP(_fd), void* _state, int UNP(_len))
 			//        вине - это ошибка и её надо обработать в вышестоящем коде!
 			//
 			for (int j = 0; j < packs[i].reply.row_count; ++j)
-				_wlog_commit_row (wlog, state->scns + packs[i].rows[j]->shard_id, &packs[i].reply, packs[i].rows[j]);
+			{
+				if (packs[i].rows[j]->shard_id != SHARD_ID_UNDEFINED)
+					say_debug3 ("%s: row->shard_id:%"PRIu16", row->scn:%"PRIu64", shard->scn:%"PRIu64,
+								__func__, packs[i].rows[j]->shard_id, packs[i].rows[j]->scn,
+								*(state->scns + packs[i].rows[j]->shard_id));
+
+				_wlog_commit_row (wlog, (packs[i].rows[j]->shard_id != SHARD_ID_UNDEFINED) ?
+											(state->scns + packs[i].rows[j]->shard_id) : NULL,
+									&packs[i].reply, packs[i].rows[j]);
+			}
 
 			//
 			// Уменьшаем число успешно сохранённых записей на число сохранённых
