@@ -2695,11 +2695,11 @@ rcvr_wlog_state_init (id<XLogReader> _reader, struct wlog_state* _state)
 
 	const char* source = ([_reader state] == SHARD_ROW_LOCAL) ? "local" : "remote";
 
-	say_info ("XLogReader/%s state lsn:%"PRIu64, source, _state->lsn);
+	say_info ("%s/%s state lsn:%"PRIu64, __func__, source, _state->lsn);
 	for (u16 i = 0; i < MAX_SHARDS; ++i)
 	{
 		if (_state->scns[i] > 0)
-			say_info ("XLogReader/%s state.scns[%"PRIu16"]:%"PRIu64, source, i, _state->scns[i]);
+			say_info ("%s/%s state.scns[%"PRIu16"]:%"PRIu64, __func__, source, i, _state->scns[i]);
 	}
 }
 
