@@ -653,11 +653,11 @@ _wlog_run (int _parent_fd, int UNP(_fd), void* _state, int UNP(_len))
 	//
 	// Небольшой отладочный вывод
 	//
-	say_debug ("%s: configured lsn:%"PRIu64, __func__, state->lsn);
+	say_debug ("%s: lsn:%"PRIu64, __func__, state->lsn);
 	for (u16 i = 0; i < MAX_SHARDS; i++)
 	{
 		if (state->scns[i] > 0)
-			say_debug ("shard:%"PRIu16" scn:%"PRIu64"", i, state->scns[i]);
+			say_debug ("%s: scns[%"PRIu16"]:%"PRIu64, __func__, i, state->scns[i]);
 	}
 
 	//
@@ -789,7 +789,8 @@ _wlog_run (int _parent_fd, int UNP(_fd), void* _state, int UNP(_len))
 			_wlog_pack_parse (pack, row_count, &rbuf);
 
 			//
-			// Для всех записей пакета пока не обнаружена смена эпохи (нет ошибки)
+			// Сбрасываем все записи пакета, которые не являются управляющими,
+			// в журнал. Если обнаружена ошибка, то останавливаем сброс записей
 			//
 			for (int j = 0; (j < row_count) && (pack->epoch == epoch); ++j)
 			{
@@ -830,12 +831,6 @@ _wlog_run (int _parent_fd, int UNP(_fd), void* _state, int UNP(_len))
 				//
 				if (_wlog_is_sys (row))
 					++rows_appended_sys;
-
-				//
-				// FIXME: отладочные данные по записи (для удаления)
-				//
-//				say_debug ("%s: row xlog:'%s' shard:%"PRIu16" lsn:%"PRIu64" scn:%"PRIu64" ssn:%"PRIu64" tag:%s len:%"PRIu32,
-//						   __func__, _wlog_filename (wlog), row->shard_id, row->lsn, row->scn, row->ssn, xlog_tag_to_a (row->tag, NULL), row->len);
 			}
 
 			//
@@ -934,13 +929,6 @@ _wlog_run (int _parent_fd, int UNP(_fd), void* _state, int UNP(_len))
 			// записей из данного пакета
 			//
 			rows_confirmed -= packs[i].reply.row_count;
-
-			//
-			// FIXME: отладочный вывод (для удаления)
-			//
-//			say_debug ("%s: reply[%"PRIu64"] in epoch:%"PRIu64" with rows:%"PRIu32" lsn:%"PRIu64" ssn:%"PRIu64, __func__,
-//					   packs[i].reply.seq, packs[i].reply.epoch, packs[i].reply.row_count,
-//					   packs[i].reply.lsn, packs[i].reply.ssn);
 		}
 
 		//
