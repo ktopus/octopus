@@ -2695,9 +2695,9 @@ rcvr_wlog_state_init (id<XLogReader> _reader, struct wlog_state* _state)
 
 	for (u16 i = 0; i < MAX_SHARDS; ++i)
 	{
-		say_info ("configured wlog with lsn:%"PRIu64, _state->lsn);
+		say_info ("WLOG state lsn:%"PRIu64, _state->lsn);
 		if (_state->scns[i] > 0)
-			say_info ("configure wlog shard:%"PRIu16" with scn:%"PRIu64, i, _state->scns[i]);
+			say_info ("WLOG state.scns[%"PRIu16"]:%"PRIu64, i, _state->scns[i]);
 	}
 }
 
