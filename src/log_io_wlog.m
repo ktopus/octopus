@@ -558,8 +558,8 @@ _wlog_commit_row (_WLog* _wlog, u64* _scn, struct wlog_reply* _reply, const stru
 	if (cfg.panic_on_scn_gap && _scn && (_row->scn > 0) && (_row->scn < *_scn))
 	{
 		struct tbuf out = TBUF (NULL, 0, fiber->pool);
-
 		print_row (&out, _row, NULL, NULL);
+
 		panic ("%s host:%s row->scn:%"PRIu64" shard->scn:%"PRIu64" row:%.*s",
 			   __func__, cfg.hostname, _row->scn, *_scn,
 			   (int)tbuf_len (&out), (const char*)out.ptr);
@@ -915,9 +915,15 @@ _wlog_run (int _parent_fd, int UNP(_fd), void* _state, int UNP(_len))
 			for (int j = 0; j < packs[i].reply.row_count; ++j)
 			{
 				if (packs[i].rows[j]->shard_id != SHARD_ID_UNDEFINED)
-					say_debug3 ("%s: row->shard_id:%"PRIu16", row->scn:%"PRIu64", shard->scn:%"PRIu64,
+				{
+					struct tbuf out = TBUF (NULL, 0, fiber->pool);
+					print_row (&out, packs[i].rows[j], NULL, NULL);
+
+					say_debug3 ("%s: row->shard_id:%"PRIu16", row->scn:%"PRIu64", shard->scn:%"PRIu64", row:%.*s",
 								__func__, packs[i].rows[j]->shard_id, packs[i].rows[j]->scn,
-								*(state->scns + packs[i].rows[j]->shard_id));
+								*(state->scns + packs[i].rows[j]->shard_id),
+								(int)tbuf_len (&out), (const char*)out.ptr);
+				}
 
 				_wlog_commit_row (wlog, (packs[i].rows[j]->shard_id != SHARD_ID_UNDEFINED) ?
 											(state->scns + packs[i].rows[j]->shard_id) : NULL,
