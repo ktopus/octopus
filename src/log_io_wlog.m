@@ -547,6 +547,19 @@ _wlog_commit_row (_WLog* _wlog, u64* _scn, struct wlog_reply* _reply, const stru
 	assert (_wlog);
 
 	//
+	// Оптимизированный отладочный вывод
+	//
+	if ((cfg.log_level >= 6) && _scn)
+	{
+		struct tbuf out = TBUF (NULL, 0, fiber->pool);
+		print_row (&out, _row, NULL, NULL);
+
+		say_debug3 ("%s: host:%s, state->scns[%"PRIu16"]:%"PRIu64", row:%.*s",
+					__func__, cfg.hostname, _row->shard_id, *_scn,
+					(int)tbuf_len (&out), (const char*)out.ptr);
+	}
+
+	//
 	// Если задано в конфигурации, то проверяем, чтобы не было "откатов" в
 	// последовательности @a scn. В общем случае @a scn должен представлять
 	// собой неубывающую последовательность, но не обязательно монотонную
@@ -908,17 +921,6 @@ _wlog_run (int _parent_fd, int UNP(_fd), void* _state, int UNP(_len))
 			//
 			for (int j = 0; j < packs[i].reply.row_count; ++j)
 			{
-				if ((cfg.log_level >= 6) && (packs[i].rows[j]->shard_id != SHARD_ID_UNDEFINED))
-				{
-					struct tbuf out = TBUF (NULL, 0, fiber->pool);
-					print_row (&out, packs[i].rows[j], NULL, NULL);
-
-					say_debug3 ("%s: state->scns[%"PRIu16"]:%"PRIu64", row:%.*s",
-								__func__, packs[i].rows[j]->shard_id,
-								*(state->scns + packs[i].rows[j]->shard_id),
-								(int)tbuf_len (&out), (const char*)out.ptr);
-				}
-
 				_wlog_commit_row (wlog, (packs[i].rows[j]->shard_id != SHARD_ID_UNDEFINED) ?
 											(state->scns + packs[i].rows[j]->shard_id) : NULL,
 									&packs[i].reply, packs[i].rows[j]);
