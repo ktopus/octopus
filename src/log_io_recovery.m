@@ -2693,11 +2693,13 @@ rcvr_wlog_state_init (id<XLogReader> _reader, struct wlog_state* _state)
 	_state->lsn = [_reader lsn];
 	[_reader scns:_state->scns];
 
-	say_info ("WLOG state lsn:%"PRIu64, _state->lsn);
+	const char* source = ([_reader state] == SHARD_ROW_LOCAL) ? "local" : "remote";
+
+	say_info ("XLogReader/%s state lsn:%"PRIu64, source, _state->lsn);
 	for (u16 i = 0; i < MAX_SHARDS; ++i)
 	{
 		if (_state->scns[i] > 0)
-			say_info ("WLOG state.scns[%"PRIu16"]:%"PRIu64, i, _state->scns[i]);
+			say_info ("XLogReader/%s state.scns[%"PRIu16"]:%"PRIu64, source, i, _state->scns[i]);
 	}
 }
 
@@ -2759,7 +2761,12 @@ rcvr_run_wlog (struct wlog_state* _state)
 	assert (!g_wlog);
 	assert (_state);
 
-	say_info ("Configuring WLOG writer lsn:%"PRIu64, _state->lsn);
+	say_info ("Run WLOG writer with state.lsn:%"PRIu64, _state->lsn);
+	for (u16 i = 0; i < MAX_SHARDS; ++i)
+	{
+		if (_state->scns[i] > 0)
+			say_info ("Run WLOG writer with state.scns[%"PRIu16"]:%"PRIu64, i, _state->scns[i]);
+	}
 
 	//
 	// Если запись в локальные журналы заблокирована то создаём специальную
