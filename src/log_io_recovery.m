@@ -266,7 +266,7 @@ rcvr_lsn ()
 	// и менее частый, чем предыдущий, поэтому проверяем его следующим
 	//
 	if (g_hot_standby_reader)
-		return [g_hot_standby_reader lsn];
+		return [g_hot_standby_reader wstate:NULL];
 
 	//
 	// Если @a lsn определить невозможно, то возвращаем 0
@@ -2690,8 +2690,7 @@ rcvr_wlog_state_init (id<XLogReader> _reader, struct wlog_state* _state)
 	assert (_reader);
 	assert (_state);
 
-	_state->lsn = [_reader lsn];
-	[_reader scns:_state->scns];
+	[_reader wstate:_state];
 
 	const char* source = ([_reader state] == SHARD_ROW_LOCAL) ? "local" : "remote";
 

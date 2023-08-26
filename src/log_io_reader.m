@@ -511,16 +511,11 @@ fetch
 	return NULL;
 }
 
--(u64)
-lsn
+-(int)
+source
 {
-	return reader_lsn (self);
-}
-
--(void)
-scns:(u64*)_scns
-{
-	reader_scns_copy (self, _scns);
+	panic ("must be reimplemented in subclass");
+	return -1;
 }
 
 -(u16)
@@ -529,11 +524,15 @@ state
 	return reader_state (self);
 }
 
--(int)
-source
+-(u64)
+wstate:(struct wlog_state*)_wstate
 {
-	panic ("must be reimplemented in subclass");
-	return -1;
+	if (!_wstate)
+		return reader_lsn (self);
+
+	_wstate->lsn = reader_lsn (self);
+	reader_scns_copy (self, _wstate->scns);
+	return _wstate->lsn;
 }
 
 -(bool)

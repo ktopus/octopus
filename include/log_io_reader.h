@@ -180,10 +180,9 @@
 	 * @name Реализация протокола XLogReader
 	 */
 	/** @{*/
-	-(u64) lsn;
-	-(void) scns:(u64*)_scns;
-	-(u16) state;
 	-(int) source;
+	-(u16) state;
+	-(u64) wstate:(struct wlog_state*)_wstate;
 	-(bool) load:(id<RecoverRow>)_recovr timeout:(ev_tstamp)_timeout;
 	/** @}*/
 @end
