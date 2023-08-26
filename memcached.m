@@ -3508,8 +3508,7 @@ memcached_accept (int _fd, void* _data, struct tcp_server_state* UNP(_state))
 }
 
 /**
- * @brief Завершение инициализации после загрузки локальных
- *        данных
+ * @brief Завершение инициализации после загрузки локальных данных
  */
 static void
 memcached_init_finalize (struct iproto_service* _primary, struct iproto_service* _secondary, void* UNP(_data))
@@ -3622,12 +3621,8 @@ static void
 memcached_config_reload (struct octopus_cfg* UNP(_old), struct octopus_cfg* UNP(_new))
 {
 	//
-	// FIXME: раньше здесь был вызов adjust_route для шарда. Надо проверить, нужно
-	//        ли что-либо перенастраивать сейчас
-	//
-	// По идее здесь надо вызывать cfg_peers_reset и переинициализировать внутреннюю
-	// конфигурацию всех шардов с пересчётом идентификаторов инстансов, но и возмжно
-	// перестартовать акцепторы соединений
+	// По идее здесь надо перестартовать акцепторы соединений, если
+	// изменилась переменная конфигурации memcached
 	//
 }
 
