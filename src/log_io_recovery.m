@@ -2682,6 +2682,15 @@ rcvr_dirs_unlock (int _flags)
 }
 
 /**
+ * @brief Источник записей в текстовом виде
+ */
+static inline const char*
+rcvr_reader_source (id<XLogReader> _reader)
+{
+	return ([_reader source] == SHARD_ROW_LOCAL) ? "local" : "remote";
+}
+
+/**
  * @brief Инициализация начального состояния журнала
  */
 static void
@@ -2692,13 +2701,12 @@ rcvr_wlog_state_init (id<XLogReader> _reader, struct wlog_state* _state)
 
 	[_reader wstate:_state];
 
-	const char* source = ([_reader state] == SHARD_ROW_LOCAL) ? "local" : "remote";
-
-	say_info ("%s/%s state lsn:%"PRIu64, __func__, source, _state->lsn);
+	say_info ("%s/%s state lsn:%"PRIu64, __func__, rcvr_reader_source (_reader), _state->lsn);
 	for (u16 i = 0; i < MAX_SHARDS; ++i)
 	{
 		if (_state->scns[i] > 0)
-			say_info ("%s/%s state.scns[%"PRIu16"]:%"PRIu64, __func__, source, i, _state->scns[i]);
+			say_info ("%s/%s state.scns[%"PRIu16"]:%"PRIu64, __func__,
+					  rcvr_reader_source (_reader), i, _state->scns[i]);
 	}
 }
 
