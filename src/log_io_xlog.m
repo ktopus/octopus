@@ -362,6 +362,7 @@ convert_row_v12_to_v14 (struct tbuf* _b, u16 _type)
 			sop.scn       = _row_v14 (&b)->scn;
 			sop.prev_term = 1;
 			sop.term      = 1;
+			sop.sterm     = 1;
 			sop.run_crc   = sop_v12->run_crc_log;
 			sop.peers_crc = 0;
 
