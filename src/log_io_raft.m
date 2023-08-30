@@ -456,7 +456,8 @@ log_entry_unref (struct log_entry* _o)
 }
 
 /**
- * @brief Вывести запись в заданный буфер
+ * @brief Вывести запись в заданный буфер в читабельном виде для выводы в
+ *        лог
  */
 static void
 raft_print_row (struct tbuf* _out, const struct tnt_module* _m,
