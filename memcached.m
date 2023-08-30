@@ -13,6 +13,7 @@
 #include <index.h>
 #include <say.h>
 #include <pickle.h>
+#include <salloc.h>
 
 #include <log_io.h>
 #include <log_io_reader.h>
@@ -386,11 +387,6 @@ static struct netmsg_pool_ctx g_memcached_wbuf_ctx;
 	}
 
 /**
- * @brief Признак использования подсчёта ссылок при управлении памятью
- */
-#define MC_USE_GC 1
-
-/**
  * @brief Имя загруженного файла конфигурации
  */
 static inline const char*
@@ -535,9 +531,8 @@ mc_o_write (struct tnt_object* _o, i8 _nover, struct netmsg_head* _wbuf)
 /**
  * @brief Упаковка параметров во вновь созданную структуру @a tnt_object{MC_Object}
  *
- * Объекты с распределением @a MC_USE_GC должны освобождаться только с использованием
- * object_decr_ref. При создании объекта он сразу получает счётчик ссылок, равный
- * единице.
+ * Объекты с распределением 0 должны освобождаться только с использованием
+ * sfree.
  *
  * Мы всегда устанавливаем @a exptime, чтобы не копить мусор так как не можем
  * реализовать стратегию LRU из-за того, что в этом случае можем получить
@@ -555,8 +550,7 @@ mc_o_new (const char* _key, u32 _flags, u32 _exptime, u64 _version, u32 _vlen, c
 	int klen = strlen (_key) + 1;
 	int slen = strlen (suffix);
 
-	struct tnt_object* o = object_alloc (MC_OBJECT, MC_USE_GC, sizeof (struct MC_Object) + klen + slen + _vlen);
-	object_incr_ref (o);
+	struct tnt_object* o = object_alloc (MC_OBJECT, 0, sizeof (struct MC_Object) + klen + slen + _vlen);
 
 	struct MC_Object* m = mc_o_get (o);
 	m->flags   = _flags;
@@ -986,7 +980,7 @@ memcached_free_idx (CStringHash* _index, u32 _blimit)
 		struct tnt_object* o = [_index iterator_next];
 		assert (o);
 		[_index remove:o];
-		object_decr_ref (o);
+		sfree (o);
 	}
 
 	//
@@ -1079,7 +1073,7 @@ memcached_addOrReplaceOneOnly (Memcached* _self, struct MC_Object* _m)
 	//
 	[_self->m_index replace:mc_o_new (mc_o_key (_m), _m->flags, _m->exptime, _m->version, _m->vlen, mc_o_val (_m))];
 	if (oo)
-		object_decr_ref (oo);
+		sfree (oo);
 }
 
 /**
@@ -1104,7 +1098,7 @@ memcached_eraseOneOnly (Memcached* _self, const char* _key)
 	if (oo)
 	{
 		[_self->m_index remove:oo];
-		object_decr_ref (oo);
+		sfree (oo);
 	}
 }
 
@@ -1193,7 +1187,7 @@ memcached_addOrReplace (Memcached* _self, struct tnt_object* _oos[], struct tnt_
 			if (_oos[j])
 			{
 				object_unlock (_oos[j]);
-				object_decr_ref (_oos[j]);
+				sfree (_oos[j]);
 			}
 		}
 	}
@@ -1215,7 +1209,7 @@ memcached_addOrReplace (Memcached* _self, struct tnt_object* _oos[], struct tnt_
 		// ... и удаляем все новые объекты
 		//
 		for (int j = 0; j < _n; ++j)
-			object_decr_ref (_os[j]);
+			sfree (_os[j]);
 
 		//
 		// Пробрасываем ошибку дальше
@@ -1301,7 +1295,7 @@ memcached_erase (Memcached* _self, struct tnt_object* _oos[], int _n)
 			// ... и из памяти
 			//
 			object_unlock (_oos[j]);
-			object_decr_ref (_oos[j]);
+			sfree (_oos[j]);
 		}
 	}
 	@catch (id e)
@@ -1855,7 +1849,7 @@ memcached_gat_do (u16 _sid, const u8* _keys, u32 _exptime, i8 _nover, struct net
 		@catch (id e)
 		{
 			for (struct tnt_object** o = bnew.ptr; o < (struct tnt_object**)bnew.end; ++o)
-				object_decr_ref (*o);
+				sfree (*o);
 			@throw;
 		}
 
