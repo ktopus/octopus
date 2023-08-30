@@ -87,7 +87,7 @@ run_crc_verify (struct run_crc_log* _run_crc_log, u64 _ssn, u32 _run_crc, u32 UN
 }
 
 void
-run_crc_verify_by_data (struct run_crc_log *_run_crc_log, u32 _len, const void *_data)
+run_crc_verify_by_data (struct run_crc_log* _run_crc_log, u32 _len, const void* _data)
 {
 	assert (_run_crc_log);
 
