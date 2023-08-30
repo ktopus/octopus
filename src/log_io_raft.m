@@ -1513,6 +1513,11 @@ raft_run_crc_update (Raft* _self, u64 _ssn, u16 _tag, u32 _len, const void* _dat
 	//
 	// Сохраняем контрольную сумму в циклическом буфере для сверки
 	//
+	// Причём сохраняем её и для nop|TAG_WLOG и для run_crc|TAG_WLOG, так
+	// как хотя эти команды и не участвуют в расчёте контрольной суммы, но
+	// для них тоже контрольные суммы могут сбрасываться в журнал и приходить
+	// с других инстансов, в том числе и предыдущих версий
+	//
 	struct run_crc_entry entry = {.ssn = _ssn, .value = _self->m_run_crc};
 	run_crc_record (&_self->m_run_crc_log, &entry);
 }
