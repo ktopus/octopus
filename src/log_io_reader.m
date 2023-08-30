@@ -2436,7 +2436,7 @@ fetch
 						iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "data crc32c mismatch");
 
 					//
-					// Если это известная служебная запись от feeder'а инстанса
+					// Если это сгенерированная запись от feeder'а инстанса (не из журнала)
 					//
 					if (_row_v12 (&m_rbuf)->lsn == 0)
 					{
