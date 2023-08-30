@@ -241,7 +241,7 @@ convert_row_v12_to_v14 (struct tbuf* _b, u16 _type)
 		// невалидное значение шарда, что, как мне кажется, более правильно, чем
 		// писать нулевой шард
 		//
-		if ((v14->tag == (snap_initial|TAG_SNAP)) || (v14->tag == (snap_final|TAG_SNAP)))
+		if ((v14->tag == (snap_initial|TAG_SNAP)) || (v14->tag == (snap_final|TAG_SNAP)) || (v14->tag == (wlog_cut|TAG_SYS)))
 			v14->shard_id = SHARD_ID_UNDEFINED;
 		else
 			v14->shard_id = v12->shard_id;

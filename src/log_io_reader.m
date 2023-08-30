@@ -2441,17 +2441,18 @@ fetch
 					if ((_row_v12 (&m_rbuf)->tag == (nop|TAG_SYS)) || (_row_v12 (&m_rbuf)->tag == (wlog_cut|TAG_SYS)))
 					{
 						//
+						// Читаем запись из буфера
+						//
+						struct row_v12* row_v12 = read_bytes (&m_rbuf, sizeof (struct row_v12) + _row_v12 (&m_rbuf)->len);
+						say_debug ("%s: read row v12 with tag:%s", __func__, xlog_tag_to_a (row_v12->tag, NULL));
+
+						//
 						// Генерируем аналогичную запись. Здесь нельзя вернуть NULL,
 						// так как в буфере ещё могут оставаться необработанные записи
 						// и возврат NULL переведёт загрузчик в режим ожидания новых
 						// записей без обработки ранее полученных до конца
 						//
-						row = control_row (SHARD_ID_UNDEFINED, _row_v12 (&m_rbuf)->tag, 0, NULL, fiber->pool);
-
-						//
-						// Выбрасываем запись из буфера
-						//
-						(void)read_bytes (&m_rbuf, sizeof (struct row_v12) + _row_v12 (&m_rbuf)->len);
+						row = control_row (SHARD_ID_UNDEFINED, row_v12->tag, 0, NULL, fiber->pool);
 						break;
 					}
 
