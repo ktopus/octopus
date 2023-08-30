@@ -1490,7 +1490,7 @@ raft_wlog_remove (Raft* _self)
  * записи последовательности).
  */
 static void
-raft_run_crc_update (Raft* _self, u64 _ssn, u32 _len, const void* _data)
+raft_run_crc_update (Raft* _self, u64 _ssn, u16 _tag, u32 _len, const void* _data)
 {
 	assert (_self);
 	assert ((_len > 0) && _data);
@@ -1504,7 +1504,11 @@ raft_run_crc_update (Raft* _self, u64 _ssn, u32 _len, const void* _data)
 	//
 	// Пересчитываем накопленную контрольную сумму с учётом новых данных
 	//
-	run_crc_calc (&_self->m_run_crc, _len, _data);
+	// Для совместимости с предыдущей версией octopus не учитываем при расчёте
+	// контрольной суммы команды nop и run_crc
+	//
+	if ((_tag != (nop|TAG_WLOG)) && (_tag != (run_crc|TAG_WLOG)))
+		run_crc_calc (&_self->m_run_crc, _len, _data);
 
 	//
 	// Сохраняем контрольную сумму в циклическом буфере для сверки
@@ -2957,7 +2961,7 @@ raft_apply (Raft* _self, u8 _flags, u64 _ssn, u16 _tag, u32 _len, const void* _d
 	// последовательность
 	//
 	if (((_tag&TAG_TYPE_MASK) == TAG_WLOG) && (_ssn > 0))
-		raft_run_crc_update (_self, _ssn, _len, _data);
+		raft_run_crc_update (_self, _ssn, _tag, _len, _data);
 }
 
 /**
@@ -6009,11 +6013,10 @@ recover_row:(const struct row_v14*)_row source:(int)_source
 		}
 
 		//
-		// Загружаем конфигурацию в шард. В случае если это запись о начальном
-		// создании шарда, то она участвует в расчёте контрольной суммы, а если
-		// запись о создании шарда из снапшота, то не участвует
+		// Загружаем конфигурацию в шард. В расчёте контрольной суммы
+		// эта запись не участвует
 		//
-		raft_apply (self, flags, (!_row->scn ? _row->ssn : 0), _row->tag, _row->len, _row->data);
+		raft_apply (self, flags, 0, _row->tag, _row->len, _row->data);
 
 		//
 		// Теперь мы можем проверить текущее состояние шарда
@@ -6260,8 +6263,8 @@ recover_row:(const struct row_v14*)_row source:(int)_source
 		}
 
 		//
-		// Данную запись применяем к шарду, при этом статус обхекта состояния
-		// не меняется
+		// Данную запись применяем к шарду, при этом статус объекта состояния
+		// не меняется и контрольная сумма не рассчитывается
 		//
 		raft_apply (self, flags, 0, _row->tag, _row->len, _row->data);
 
@@ -6354,10 +6357,11 @@ recover_row:(const struct row_v14*)_row source:(int)_source
 		//
 		// Применяем запись о голосовании к шарду только для тех голосований,
 		// которые до этого были сохранены локально. Голосования, полученные
-		// с других инстансов, полностью игнорируем
+		// с других инстансов, полностью игнорируем. В расчёте контрольной
+		// суммы данная запись не участвует
 		//
 		if (_source == SHARD_ROW_LOCAL)
-			raft_apply (self, flags, _row->ssn, _row->tag, _row->len, _row->data);
+			raft_apply (self, flags, 0, _row->tag, _row->len, _row->data);
 
 		//
 		// Запись обработана
@@ -6374,10 +6378,11 @@ recover_row:(const struct row_v14*)_row source:(int)_source
 		//
 		// Применяем запись о коммите к шарду только для тех коммитов, которые до
 		// этого были сохранены локально. Коммиты, полученные с других инстансов,
-		// полностью игнорируем
+		// полностью игнорируем. В расчёте контрольной суммы данная запись не
+		// участвует
 		//
 		if (_source == SHARD_ROW_LOCAL)
-			raft_apply (self, flags, _row->ssn, _row->tag, _row->len, _row->data);
+			raft_apply (self, flags, 0, _row->tag, _row->len, _row->data);
 
 		//
 		// Запись обработана
@@ -6687,7 +6692,7 @@ submit:(u16)_tag len:(u32)_len data:(const void*)_data
 	// данного метода не вызывается, за применение записи к состоянию шарда
 	// отвечает вызывающий код
 	//
-	raft_run_crc_update (self, ssn, _len, _data);
+	raft_run_crc_update (self, ssn, _tag, _len, _data);
 	if ((cfg.run_crc_count > 0) && (cfg.run_crc_delay > 0))
 	{
 		//
