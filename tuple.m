@@ -79,8 +79,7 @@ tuple_alloc (unsigned _cardinality, unsigned _size)
 	//
 	else
 	{
-		obj = object_alloc (BOX_TUPLE, 1, sizeof (struct box_tuple) + _size);
-		object_incr_ref (obj);
+		obj = object_alloc (BOX_TUPLE, 0, sizeof (struct box_tuple) + _size);
 
 		struct box_tuple* tuple = box_tuple (obj);
 		tuple->bsize       = _size;
@@ -103,7 +102,7 @@ tuple_free (struct tnt_object* _obj)
 			break;
 
 		case BOX_TUPLE:
-			object_decr_ref (_obj);
+			sfree (_obj);
 			break;
 
 		default:
