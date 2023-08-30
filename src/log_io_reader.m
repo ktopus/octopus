@@ -2438,13 +2438,14 @@ fetch
 					//
 					// Если это известная служебная запись от feeder'а инстанса
 					//
-					if ((_row_v12 (&m_rbuf)->tag == (nop|TAG_SYS)) || (_row_v12 (&m_rbuf)->tag == (wlog_cut|TAG_SYS)))
+					if (_row_v12 (&m_rbuf)->lsn == 0)
 					{
+						assert ((_row_v12 (&m_rbuf)->tag == (nop|TAG_SYS)) || (_row_v12 (&m_rbuf)->tag == (wlog_cut|TAG_SYS)));
+
 						//
 						// Читаем запись из буфера
 						//
 						struct row_v12* row_v12 = read_bytes (&m_rbuf, sizeof (struct row_v12) + _row_v12 (&m_rbuf)->len);
-						say_debug ("%s: read row v12 with tag:%s", __func__, xlog_tag_to_a (row_v12->tag, NULL));
 
 						//
 						// Генерируем аналогичную запись. Здесь нельзя вернуть NULL,
