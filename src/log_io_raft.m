@@ -2071,9 +2071,9 @@ raft_log_entry_alloc_dummy (Raft* _self, u64 _prev_term, u64 _scn, u64 _term)
 	//
 	// FIXME: отладочный вывод. Для удаления
 	//
-	say_debug ("%s: shard:%"PRIu16" create dummy log entry with prev "
-			   "term:%"PRIu64", scn/ssn:%"PRIu64", term:%"PRIu64, __func__,
-			   _self->m_id, le->prev_term, le->ssn, le->term);
+	say_debug3 ("%s: shard:%"PRIu16" create dummy log entry with prev "
+				"term:%"PRIu64", scn/ssn:%"PRIu64", term:%"PRIu64, __func__,
+				_self->m_id, le->prev_term, le->ssn, le->term);
 
 	//
 	// Добавляем новую запись в лог. Установка данной записи в качестве
@@ -2139,10 +2139,10 @@ raft_log_entry_alloc (Raft* _self, int _state, u64 _scn, u64 _prev_term, u64 _ss
 	//
 	// FIXME: отладочный вывод. Для удаления
 	//
-	say_debug ("%s: shard:%"PRIu16" create log entry with scn:%"PRIu64
-			   ", prev term:%"PRIu64", ssn:%"PRIu64", term:%"PRIu64", tag:%s",
+	say_debug3 ("%s: shard:%"PRIu16" create log entry with scn:%"PRIu64
+				", prev term:%"PRIu64", ssn:%"PRIu64", term:%"PRIu64", tag:%s",
 				__func__, _self->m_id, le->scn, le->prev_term, le->ssn, le->term,
-			   xlog_tag_to_a (le->tag, NULL));
+				xlog_tag_to_a (le->tag, NULL));
 
 	//
 	// Добавляем новую запись в лог
@@ -2255,7 +2255,7 @@ raft_log_truncate (Raft* _self, u64 _needle)
 	//
 	// FIXME: отдадочный вывод. Для удаления
 	//
-	say_debug ("%s: shard:%"PRIu16" ssn:%"PRIu64, __func__, _self->m_id, _needle);
+	say_debug3 ("%s: shard:%"PRIu16" ssn:%"PRIu64, __func__, _self->m_id, _needle);
 
 	struct log_entry* le;
 	struct log_entry* tmp;
@@ -2754,7 +2754,8 @@ raft_apply (Raft* _self, u8 _flags, u64 _ssn, u16 _tag, u32 _len, const void* _d
 
 				//
 				// Запускаем применение извлечённых из записи данных к состоянию
-				// шарда
+				// шарда. Эти данные в расчёте контрольной суммы участия не
+				// принимают, так как здесь @ _ssn равен 0
 				//
 				raft_apply (_self, _flags, _ssn, tag, tbuf_len (&sdata), sdata.ptr);
 			}
@@ -2837,8 +2838,8 @@ raft_apply (Raft* _self, u8 _flags, u64 _ssn, u16 _tag, u32 _len, const void* _d
 			}
 
 			//
-			// Передаём новое состояние объекту управления состоянием шарда в любом
-			// случае
+			// Передаём новое состояние объекту управления состоянием шарда в
+			// любом случае
 			//
 			@try
 			{
@@ -2919,11 +2920,6 @@ raft_apply (Raft* _self, u8 _flags, u64 _ssn, u16 _tag, u32 _len, const void* _d
 			{
 				@try
 				{
-					//
-					// FIXME: отладочный вывод. Для удаления
-					//
-					say_debug ("%s: check run crc", __func__);
-
 					//
 					// Сверяем контрольную сумму по данным, сохранённым в записи
 					//
@@ -3074,9 +3070,9 @@ raft_log_entry_append (Raft* _self, struct log_entry* _after_le, u8 _flags,
 	//
 	// FIXME: отладочный вывод. Для удаления
 	//
-	say_debug ("%s: shard:%"PRIu16" append log entry [scn:%"PRIu64", prev term:%"PRIu64", "
-			   "ssn:%"PRIu64", term:%"PRIu64", tm:%f, tag:%s and len:%i]", __func__, _self->m_id,
-			   _scn, _prev_term, _ssn, _term, _tm, xlog_tag_to_a (_tag, NULL), _len);
+	say_debug3 ("%s: shard:%"PRIu16" append log entry [scn:%"PRIu64", prev term:%"PRIu64", "
+				"ssn:%"PRIu64", term:%"PRIu64", tm:%f, tag:%s and len:%i]", __func__, _self->m_id,
+				_scn, _prev_term, _ssn, _term, _tm, xlog_tag_to_a (_tag, NULL), _len);
 
 	//
 	// Следующая за @a _after_le запись в нашем логе, которая вместе со всем
@@ -5293,8 +5289,9 @@ raft_vote_cb (struct netmsg_head* _wbuf, struct iproto* _msg)
 	//
 	// FIXME: отладочный вывод. Для удаления
 	//
-	say_debug ("%s: shard:%"PRIu16" request from %s with term:%"PRIu64" (local term:%"PRIu64")",
-			   __func__, self->m_id, cfg_peer_name (msg->header.peer), msg->header.term, self->m_term);
+	say_debug3 ("%s: shard:%"PRIu16" request from %s with term:%"PRIu64" "
+				"(local term:%"PRIu64")", __func__, self->m_id,
+				cfg_peer_name (msg->header.peer), msg->header.term, self->m_term);
 
 	//
 	// Проверяем запрос на соответствие нашему состоянию
@@ -5427,8 +5424,8 @@ raft_append_cb (struct netmsg_head* _wbuf, struct iproto* _msg)
 	//
 	// FIXME: отладочный вывод. Для удаления
 	//
-	say_debug ("%s: shard:%"PRIu16" request from %s", __func__, self->m_id,
-			   cfg_peer_name (msg->header.peer));
+	say_debug3 ("%s: shard:%"PRIu16" request from %s", __func__, self->m_id,
+				cfg_peer_name (msg->header.peer));
 
 	//
 	// Пока работает нить синхронизации мы не можем принимать запросы append,
@@ -5494,8 +5491,8 @@ raft_pull_cb (struct netmsg_head* _wbuf, struct iproto* _msg)
 	//
 	// FIXME: отладочный вывод. Для удаления
 	//
-	say_debug ("%s: shard:%"PRIu16" request from %s", __func__, self->m_id,
-			   cfg_peer_name (msg->header.peer));
+	say_debug3 ("%s: shard:%"PRIu16" request from %s", __func__, self->m_id,
+				cfg_peer_name (msg->header.peer));
 
 	//
 	// Проверяем запрос на соответствие нашему состоянию
