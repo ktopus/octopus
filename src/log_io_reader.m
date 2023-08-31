@@ -1563,6 +1563,7 @@ reader_remote_handshake_wlog_scn_v2 (XLogReaderRemote* _self)
 	struct replication_handshake_v2 h2;
 	memset (&h2, 0, sizeof (h2));
 	h2.ver         = 2;
+	h2.scn         = reader_scn (_self, reader_fp_sid (_self));
 	h2.filter_type = FILTER_TYPE_C;
 	strcpy (h2.filter, "shard");
 	h2.filter_arglen = strlen (shard_id) + 1;
@@ -1841,7 +1842,7 @@ reader_remote_handshake (XLogReaderRemote* _self)
 	//
 	// Если загрузка данных начинается/продолжается со снапшота
 	//
-	if (((reader_tag (_self)&TAG_TYPE_MASK) == TAG_INVALID) || ((reader_tag (_self)&TAG_TYPE_MASK) == TAG_SNAP))
+	if ((reader_tag (_self) == TAG_INVALID) || ((reader_tag (_self)&TAG_TYPE_MASK) == TAG_SNAP))
 	{
 		switch (_self->m_ver)
 		{
