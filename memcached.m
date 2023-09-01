@@ -207,6 +207,16 @@ struct MC_Shard_Stats
 	 * объектов по LRU.
 	 */
 	u64 evictions;
+
+	/**
+	 * @brief Размер всех объектов в кэше
+	 */
+	size_t obj_bytes;
+
+	/**
+	 * @brief Размер памяти, распределённой под все объекты кэша
+	 */
+	size_t slab_bytes;
 };
 
 /**
@@ -262,6 +272,9 @@ static struct MC_Stats
 		Fiber* m_expire;
 	}
 
+	/**
+	 * @brief Инициализация с привязкой к шарду
+	 */
 	-(Memcached*) init_with_shard:(id<Shard>) _shard;
 
 	/**
@@ -976,9 +989,12 @@ memcached_free_idx (CStringHash* _index, u32 _blimit)
 		// асинхронностью очистки памяти, в том числе и индекса, для которого
 		// контроль над очисткой не предусмотрен
 		//
+		// Здесь используется именно sfree, а не memcached_oFree, так как
+		// кэша к данному моменту уже нет и это просто отложенная чистка
+		// памяти
+		//
 		[_index iterator_init];
 		struct tnt_object* o = [_index iterator_next];
-		assert (o);
 		[_index remove:o];
 		sfree (o);
 	}
@@ -1053,6 +1069,50 @@ memcached_free_idx_run (CStringHash* _index, int _blimit)
 
 @implementation Memcached
 /**
+ * @brief Обновить объём используемой объектами оперативной памяти под данные
+ */
+static void
+memcached_bytesUsage (Memcached* _self, struct tnt_object* _obj, int _sign)
+{
+	switch (_obj->type)
+	{
+		case MC_OBJECT:
+			_self->m_stats.obj_bytes += _sign*(sizeof (struct tnt_object) +
+												sizeof (struct MC_Object) +
+												((struct MC_Object*)_obj->data)->klen +
+												((struct MC_Object*)_obj->data)->slen +
+												((struct MC_Object*)_obj->data)->vlen);
+			break;
+
+		default:
+			panic ("%s: unknown object type:%"PRIu8, __func__, _obj->type);
+			break;
+	}
+
+	_self->m_stats.slab_bytes += _sign*salloc_usable_size (_obj);
+}
+
+/**
+ * @brief Создать новую запись
+ */
+static struct tnt_object*
+memcached_oNew (Memcached* _self, const char* _key, u32 _flags, u32 _exptime,
+				u64 _version, u32 _vlen, const char* _value)
+{
+	struct tnt_object* o = mc_o_new (_key, _flags, _exptime, _version, _vlen, _value);
+
+	memcached_bytesUsage (_self, o, +1);
+	return o;
+}
+
+static void
+memcached_oFree (Memcached* _self, struct tnt_object* _o)
+{
+	memcached_bytesUsage (_self, _o, -1);
+	sfree (_o);
+}
+
+/**
  * @brief Восстановление данных в индексе
  */
 static void
@@ -1071,9 +1131,10 @@ memcached_addOrReplaceOneOnly (Memcached* _self, struct MC_Object* _m)
 	//
 	// Добавляем или заменяем объект в индексе
 	//
-	[_self->m_index replace:mc_o_new (mc_o_key (_m), _m->flags, _m->exptime, _m->version, _m->vlen, mc_o_val (_m))];
+	[_self->m_index replace:memcached_oNew (_self, mc_o_key (_m), _m->flags, _m->exptime,
+											_m->version, _m->vlen, mc_o_val (_m))];
 	if (oo)
-		sfree (oo);
+		memcached_oFree (_self, oo);
 }
 
 /**
@@ -1098,7 +1159,7 @@ memcached_eraseOneOnly (Memcached* _self, const char* _key)
 	if (oo)
 	{
 		[_self->m_index remove:oo];
-		sfree (oo);
+		memcached_oFree (_self, oo);
 	}
 }
 
@@ -1187,7 +1248,7 @@ memcached_addOrReplace (Memcached* _self, struct tnt_object* _oos[], struct tnt_
 			if (_oos[j])
 			{
 				object_unlock (_oos[j]);
-				sfree (_oos[j]);
+				memcached_oFree (_self, _oos[j]);
 			}
 		}
 	}
@@ -1209,7 +1270,7 @@ memcached_addOrReplace (Memcached* _self, struct tnt_object* _oos[], struct tnt_
 		// ... и удаляем все новые объекты
 		//
 		for (int j = 0; j < _n; ++j)
-			sfree (_os[j]);
+			memcached_oFree (_self, _os[j]);
 
 		//
 		// Пробрасываем ошибку дальше
@@ -1295,7 +1356,7 @@ memcached_erase (Memcached* _self, struct tnt_object* _oos[], int _n)
 			// ... и из памяти
 			//
 			object_unlock (_oos[j]);
-			sfree (_oos[j]);
+			memcached_oFree (_self, _oos[j]);
 		}
 	}
 	@catch (id e)
@@ -1346,7 +1407,7 @@ memcached_set_do (u16 _sid, const char* _key, u32 _flags, u32 _exptime,
 	// Предыдущая и новая версии объекта
 	//
 	struct tnt_object* oo = [self->m_index find:_key];
-	struct tnt_object* o  = mc_o_new (_key, _flags, _exptime, mc_o_version (oo) + 1, _vlen, _value);
+	struct tnt_object* o  = memcached_oNew (self, _key, _flags, _exptime, mc_o_version (oo) + 1, _vlen, _value);
 
 	//
 	// Выполняем замену объекта
@@ -1389,7 +1450,7 @@ memcached_add_do (u16 _sid, const char* _key, u32 _flags, u32 _exptime,
 	//
 	// Новая версия объекта
 	//
-	struct tnt_object* o = mc_o_new (_key, _flags, _exptime, mc_o_version (oo) + 1, _vlen, _value);
+	struct tnt_object* o = memcached_oNew (self, _key, _flags, _exptime, mc_o_version (oo) + 1, _vlen, _value);
 
 	//
 	// Выполняем замену объекта
@@ -1432,7 +1493,7 @@ memcached_replace_do (u16 _sid, const char* _key, u32 _flags, u32 _exptime,
 	//
 	// Новая версия объекта
 	//
-	struct tnt_object* o = mc_o_new (_key, _flags, _exptime, mc_o_version (oo) + 1, _vlen, _value);
+	struct tnt_object* o = memcached_oNew (self, _key, _flags, _exptime, mc_o_version (oo) + 1, _vlen, _value);
 
 	//
 	// Выполняем замену объекта
@@ -1479,7 +1540,7 @@ memcached_cas_do (u16 _sid, const char* _key, u32 _flags, u32 _exptime, u64 _ver
 	//
 	// Новая версия объекта
 	//
-	struct tnt_object* o = mc_o_new (_key, _flags, _exptime, _version + 1, _vlen, _value);
+	struct tnt_object* o = memcached_oNew (self, _key, _flags, _exptime, _version + 1, _vlen, _value);
 
 	//
 	// Выполняем замену объекта
@@ -1542,7 +1603,7 @@ memcached_append_do (u16 _sid, const char* _key, u32 _flags, u32 _exptime, i8 _b
 	//
 	// Новая версия объекта
 	//
-	struct tnt_object* o = mc_o_new (_key, _flags, _exptime, mc_o_version (oo) + 1, tbuf_len (&b), b.ptr);
+	struct tnt_object* o = memcached_oNew (self, _key, _flags, _exptime, mc_o_version (oo) + 1, tbuf_len (&b), b.ptr);
 
 	//
 	// Выполняем замену объекта
@@ -1616,7 +1677,7 @@ memcached_inc_do (u16 _sid, const char* _key, i8 _sign, u64 _value, bool _norepl
 	//
 	// Новая версия объекта
 	//
-	struct tnt_object* o = mc_o_new (_key, m->flags, m->exptime, mc_o_version (oo) + 1, tbuf_len (&b), b.ptr);
+	struct tnt_object* o = memcached_oNew (self, _key, m->flags, m->exptime, mc_o_version (oo) + 1, tbuf_len (&b), b.ptr);
 
 	//
 	// Выполняем замену объекта
@@ -1664,7 +1725,7 @@ memcached_touch_do (u16 _sid, const char* _key, u32 _exptime, bool _noreply, str
 	//
 	// Новая версия объекта
 	//
-	struct tnt_object* o = mc_o_new (_key, m->flags, _exptime, m->version + 1, m->vlen, mc_o_val (m));
+	struct tnt_object* o = memcached_oNew (self, _key, m->flags, _exptime, m->version + 1, m->vlen, mc_o_val (m));
 
 	//
 	// Выполняем замену объекта
@@ -1841,7 +1902,7 @@ memcached_gat_do (u16 _sid, const u8* _keys, u32 _exptime, i8 _nover, struct net
 			for (struct tnt_object** oo = bold.ptr; oo < (struct tnt_object**)bold.end; ++oo)
 			{
 				struct MC_Object*  m = mc_o_get (*oo);
-				struct tnt_object* o = mc_o_new (mc_o_key (m), m->flags, _exptime, m->version + 1, m->vlen, mc_o_val (m));
+				struct tnt_object* o = memcached_oNew (self, mc_o_key (m), m->flags, _exptime, m->version + 1, m->vlen, mc_o_val (m));
 
 				tbuf_append (&bnew, &o, sizeof (o));
 			}
@@ -1849,7 +1910,7 @@ memcached_gat_do (u16 _sid, const u8* _keys, u32 _exptime, i8 _nover, struct net
 		@catch (id e)
 		{
 			for (struct tnt_object** o = bnew.ptr; o < (struct tnt_object**)bnew.end; ++o)
-				sfree (*o);
+				memcached_oFree (self, *o);
 			@throw;
 		}
 
@@ -2240,8 +2301,11 @@ info:(struct tbuf*)_out pfx:(const char*)_pfx dlm:(const char*)_dlm sfx:(const c
 	tbuf_printf (_out, "%sget_hits%s%"PRIu64"%s", _pfx, _dlm, m_stats.get_hits, _sfx);
 	tbuf_printf (_out, "%sget_misses%s%"PRIu64"%s", _pfx, _dlm, m_stats.get_misses, _sfx);
 	tbuf_printf (_out, "%sevictions%s%"PRIu64"%s", _pfx, _dlm, m_stats.evictions, _sfx);
-	tbuf_printf (_out, "%smemcached_size%s%"PRIu32"%s", _pfx, _dlm, [m_index size], _sfx);
-	tbuf_printf (_out, "%smemcached_slots%s%"PRIu32"%s", _pfx, _dlm, [m_index slots], _sfx);
+	tbuf_printf (_out, "%smemcached_obj_bytes%s%"PRIu64"%s", _pfx, _dlm, m_stats.obj_bytes, _sfx);
+	tbuf_printf (_out, "%smemcached_slab_bytes%s%"PRIu64"%s", _pfx, _dlm, m_stats.slab_bytes, _sfx);
+	tbuf_printf (_out, "%smemcached_index_size%s%"PRIu32"%s", _pfx, _dlm, [m_index size], _sfx);
+	tbuf_printf (_out, "%smemcached_index_slots%s%"PRIu32"%s", _pfx, _dlm, [m_index slots], _sfx);
+	tbuf_printf (_out, "%smemcached_index_bytes%s%"PRIu64"%s", _pfx, _dlm, [m_index bytes], _sfx);
 }
 
 -(u64)
