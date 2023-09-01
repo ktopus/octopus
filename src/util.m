@@ -452,7 +452,7 @@ cat (char* _dst, size_t _n, const char* _prefix, const char* _src, const char* _
 void
 title (const char* _fmt, ...)
 {
-	char buf[128] = {0};
+	char buf[1024] = {0};
 
 	//
 	// Добавляем заголовок, заданный в конфигурации
@@ -460,12 +460,14 @@ title (const char* _fmt, ...)
 	cat (buf, sizeof (buf), "[", cfg.custom_proc_title, "] ");
 
 	//
-	// Для главного процесса выводим список модулей, которые можно
+	// Для главного процесса выводим имя хоста и список модулей, которые можно
 	// использовать для создания шардов
 	//
 	int modules_count = 0;
 	if (master_pid == getpid ())
 	{
+		cat (buf, sizeof (buf), "name:", cfg.hostname, " ");
+		cat (buf, sizeof (buf), "", "mods:", "");
 		foreach_module (m)
 		{
 			if (m->name && m->create)
@@ -519,7 +521,7 @@ title (const char* _fmt, ...)
 		cat (buf, sizeof (buf), " sec:", cfg.secondary_addr, "");
 #endif
 #if CFG_wal_feeder_bind_addr
-		cat (buf, sizeof (buf), " feeder:", cfg.wal_feeder_bind_addr, "");
+		cat (buf, sizeof (buf), " feed:", cfg.wal_feeder_bind_addr, "");
 #endif
 #if CFG_admin_addr
 		cat (buf, sizeof (buf), " adm:", cfg.admin_addr, "");
