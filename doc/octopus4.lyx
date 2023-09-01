@@ -2767,7 +2767,7 @@ status collapsed
 \end_layout
 
 \begin_layout Standard
-Для модуля Box при запросе информации о шардах выдаётся следующая информация:
+Для модуля Box при запросе информации о шардах выдаются следующие данные:
 \end_layout
 
 \begin_layout Standard
@@ -2858,10 +2858,6 @@ status open
 \begin_layout Plain Layout
 
                   order: DESC
-\end_layout
-
-\begin_layout Plain Layout
-
 \end_layout
 
 \end_inset
@@ -3122,6 +3118,193 @@ memcached = [ { addr =
  В принципе ничего катастрофического не произойдёт, так как обработчик запросов
  по протоколу memcached контролирует тип объекта состояния соответствующего
  шарда, однако не нужно плодить проблемы там, где их можно избежать заранее.
+\end_layout
+
+\begin_layout Subsubsection
+Параметры модуля
+\end_layout
+
+\begin_layout Standard
+Для модуля Memcached при запросе информации о шардах выдаются следующие
+ данные:
+\end_layout
+
+\begin_layout Standard
+\begin_inset listings
+inline false
+status open
+
+\begin_layout Plain Layout
+
+      limit_maxbytes: 10243452342
+\end_layout
+
+\begin_layout Plain Layout
+
+      curr_connections: 2
+\end_layout
+
+\begin_layout Plain Layout
+
+      total_connections: 2456
+\end_layout
+
+\begin_layout Plain Layout
+
+      connection_structures: 2
+\end_layout
+
+\begin_layout Plain Layout
+
+      bytes_read: 1242098
+\end_layout
+
+\begin_layout Plain Layout
+
+      bytes_written: 442212312
+\end_layout
+
+\begin_layout Plain Layout
+
+      cmd_set: 345
+\end_layout
+
+\begin_layout Plain Layout
+
+      cmd_get: 435
+\end_layout
+
+\begin_layout Plain Layout
+
+      get_hits: 365
+\end_layout
+
+\begin_layout Plain Layout
+
+      get_misses: 984
+\end_layout
+
+\begin_layout Plain Layout
+
+      evictions: 0
+\end_layout
+
+\begin_layout Plain Layout
+
+      memcached_obj_bytes: 12351123
+\end_layout
+
+\begin_layout Plain Layout
+
+      memcached_slab_bytes: 34563211
+\end_layout
+
+\begin_layout Plain Layout
+
+      memcached_index_size: 34562
+\end_layout
+
+\begin_layout Plain Layout
+
+      memcached_index_slots: 23453
+\end_layout
+
+\begin_layout Plain Layout
+
+      memcached_index_bytes: 43213
+\end_layout
+
+\end_inset
+
+
+\end_layout
+
+\begin_layout Standard
+где:
+\end_layout
+
+\begin_layout Enumerate
+limit_maxbytes — общий объём памяти, доступный для данных.
+ Следует иметь в виду, что это объём памяти, доступный для распределения;
+\end_layout
+
+\begin_layout Enumerate
+curr_connections — число открытых соединений;
+\end_layout
+
+\begin_layout Enumerate
+total_connections — общее число выполненых соединений;
+\end_layout
+
+\begin_layout Enumerate
+connection_structures — в нашей реализации равно curr_connections.
+ Выводится, так как описан в протоколе memcached;
+\end_layout
+
+\begin_layout Enumerate
+bytes_read — общий объём данных, переданных серверу;
+\end_layout
+
+\begin_layout Enumerate
+bytes_written — общий объём данных, отданный сервером;
+\end_layout
+
+\begin_layout Enumerate
+cmd_set — общее число выполненых команд изменения данных;
+\end_layout
+
+\begin_layout Enumerate
+cmd_get — общее число выполненых команд запроса данных;
+\end_layout
+
+\begin_layout Enumerate
+get_hits — общее число ключей, данные для которых нашлись в кэше;
+\end_layout
+
+\begin_layout Enumerate
+get_missed — общее число ключей, данных для которых не оказалось в кэше;
+\end_layout
+
+\begin_layout Enumerate
+evictions — число объектов, удалённых из кэша до истечения времени устаревания.
+ В нашей реализации всегда 0;
+\end_layout
+
+\begin_layout Enumerate
+memcached_obj_bytes — общий объём памяти, используемые объектами кэша;
+\end_layout
+
+\begin_layout Enumerate
+memcached_slab_bytes — общий объём памяти, распределённый для объектов кэша;
+\end_layout
+
+\begin_layout Enumerate
+memcached_index_size — число объектов в кэше;
+\end_layout
+
+\begin_layout Enumerate
+memcached_index_slots — число слотов индекса.
+ Интерпретация зависит от типа используемого индекса;
+\end_layout
+
+\begin_layout Enumerate
+memcached_index_bytes — размер памяти, используемой служебными записями
+ индекса.
+\end_layout
+
+\begin_layout Standard
+Переменные с префиксом memcached добавлены в рамках нашей реализации и не
+ описаны в стандартном протоколе 
+\begin_inset CommandInset href
+LatexCommand href
+name "memcached"
+target "https://github.com/memcached/memcached/blob/master/doc/protocol.txt"
+literal "false"
+
+\end_inset
+
+.
+ 
 \end_layout
 
 \end_body
