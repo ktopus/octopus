@@ -458,6 +458,7 @@ title (const char* _fmt, ...)
 	// Добавляем заголовок, заданный в конфигурации
 	//
 	cat (buf, sizeof (buf), "[", cfg.custom_proc_title, "] ");
+	cat (buf, sizeof (buf), "name:", cfg.hostname, " ");
 
 	//
 	// Для главного процесса выводим имя хоста и список модулей, которые можно
@@ -466,7 +467,6 @@ title (const char* _fmt, ...)
 	int modules_count = 0;
 	if (master_pid == getpid ())
 	{
-		cat (buf, sizeof (buf), "name:", cfg.hostname, " ");
 		cat (buf, sizeof (buf), "", "mods:", "");
 		foreach_module (m)
 		{
