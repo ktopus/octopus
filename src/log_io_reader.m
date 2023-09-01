@@ -1395,7 +1395,8 @@ contains_full_row_v14 (const struct iproto_retcode* _reply)
  * @brief Фильтр реализован в виде C-процедуры и идентифицируется именем в
  *        таблице
  *
- * На текущий момент для версии протокола 2 реализован только одно имя - shard.
+ * На текущий момент для версии протокола 2 используется только одно имя ---
+ * shard.
  */
 #define FILTER_TYPE_C (2)
 /** @}*/
@@ -1424,7 +1425,7 @@ struct replication_handshake_v2
 	/**
 	 * @brief Имя фильтра
 	 *
-	 * В настоящий момент используется только имя "shard" или пустое имя
+	 * В настоящий момент используется только имя "shard" или пустое имя.
 	 */
 	char filter[REPLICATION_FILTER_NAME_LEN];
 
@@ -1504,6 +1505,11 @@ reader_remote_close (XLogReaderRemote* _self)
 
 /**
  * @brief Загрузка начиная с наиболее свежего снапшота
+ *
+ * Теоретически можно было бы разрешить здесь запрашивать данные для всех
+ * шардов и это бы нормально прокатило. Однако в дальнейшем возможен запрос
+ * дозагрузки данных только для нулевого шарда, поэтому сразу блокируем
+ * возможность запросить загрузку для всех шардов.
  */
 static int
 reader_remote_handshake_snap_lsn_v2 (XLogReaderRemote* _self)
@@ -1544,6 +1550,9 @@ reader_remote_handshake_snap_lsn_v2 (XLogReaderRemote* _self)
 
 /**
  * @brief Загрузка журнала для шарда начиная с заданного @a scn
+ *
+ * Предыдущая версия octopus не поддерживает возможность запросить данные
+ * для списка шардов, начиная с заданных @a scn.
  */
 static int
 reader_remote_handshake_wlog_scn_v2 (XLogReaderRemote* _self)
@@ -1612,7 +1621,8 @@ reader_remote_handshake_snap_lsn_v3 (XLogReaderRemote* _self)
 	// фильтра по шарду
 	//
 	// Если это первый запрос, то параметры будут нулевыми и загрузка начнётся
-	// с самого свежего снапшота feeder'а или с заданного снапшота
+	// с самого свежего снапшота feeder'а, а если не первый, то не нулевыми и
+	// загрузка начнётся с заданного снапшота с заданной позиции
 	//
 	u64 lsn = reader_lsn (_self);
 	u64 ssn = reader_ssn (_self);
@@ -1656,7 +1666,8 @@ reader_remote_handshake_wlog_lsn_v3 (XLogReaderRemote* _self)
 	static const u8   feeder_name_len = sizeof (feeder_name);
 
 	//
-	// Формируем запрос с учётом фильтра по шарду
+	// Формируем запрос с учётом фильтра по шарду (здесь может быть задан
+	// SHARD_ID_UNDEFINED) и заданного @a lsn
 	//
 	u64 lsn = reader_lsn (_self);
 	struct iproto req = {MSG_REPLICA, reader_fp_sid (_self), 0, 0};
@@ -1699,7 +1710,9 @@ reader_remote_handshake_wlog_scn_v3 (XLogReaderRemote* _self)
 	static const u8   feeder_name_len = sizeof (feeder_name);
 
 	//
-	// Формируем запрос
+	// Формируем запрос с учётом фильтра по шарду (здесь фильтр по шарду
+	// обязательно задан иначе бессмысленно задание @a scn) и заданного
+	// @a scn
 	//
 	u64 scn = reader_scn (_self, reader_fp_sid (_self));
 	struct iproto req = {MSG_REPLICA, reader_fp_sid (_self), 0, 0};
@@ -1727,8 +1740,7 @@ reader_remote_handshake_wlog_scn_v3 (XLogReaderRemote* _self)
 }
 
 /**
- * @brief Загрузка журнала для всех шардов начиная с заданных для
- *        них @a scn
+ * @brief Загрузка журнала для всех шардов начиная с заданных для них @a scn
  */
 static int
 reader_remote_handshake_wlog_scns_v3 (XLogReaderRemote* _self)
@@ -2005,7 +2017,8 @@ reader_remote_connect (XLogReaderRemote* _self)
 				return -1;
 
 			//
-			// Непонятно почему нас разбудило не событие из tac_state (ev или timer)
+			// Нас разбудило не событие из tac_state (ev или timer). Считаем
+			// это программной ошибкой и падаем
 			//
 			case tac_alien_event:
 				panic ("%s: wrong tcp_async_connect event", __func__);
@@ -2257,13 +2270,32 @@ recv:(ev_tstamp)_timeout
 	//
 	// Проверяем, не содержит ли буфер полный ответ, так как мы могли остановить
 	// предыдущую обработку данных по получению wlog_cut|TAG_SYS и у нас в буфере
-	// ещё могли остаться ранее полученные, но ещё не обработанные данные. Так что
-	// перед тем как повисать на ожидании новых данных надо обработать уже имеющиеся
+	// ещё могли остаться ранее полученные, но ещё не обработанные данные. Так
+	// что перед тем как повисать на ожидании новых данных надо обработать уже
+	// имеющиеся
 	//
-	if (((m_version == 0) || (m_version == g_version_14)) && contains_full_iproto_reply (&m_rbuf))
-		return (size_t)tbuf_len (&m_rbuf);
-	if ((m_version == g_version_12) && contains_full_row_v12 (&m_rbuf))
-		return (size_t)tbuf_len (&m_rbuf);
+	switch (m_version)
+	{
+		case 14:
+			if (contains_full_iproto_reply (&m_rbuf))
+				return (size_t)tbuf_len (&m_rbuf);
+			break;
+
+		case 12:
+			if (contains_full_row_v12 (&m_rbuf))
+				return (size_t)tbuf_len (&m_rbuf);
+			break;
+
+		case 0:
+			if (contains_full_iproto_reply (&m_rbuf))
+				return (size_t)tbuf_len (&m_rbuf);
+			break;
+
+		default:
+			say_error ("%s: unsupported remote version of feeder:%"PRIu32, __func__, m_version);
+			reader_state_add (self, XLOG_READER_STATE_FAIL);
+			return 0;
+	}
 
 	//
 	// Гарантируем наличие подключения
@@ -2352,7 +2384,9 @@ fetch
 		// самом начале работы. Сначала после соединения нужно отправить
 		// параметры соединения, получить и обработать ответ а уже потом
 		// придёт запись. После установки соединения и настройки уже будут
-		// приходить только записи
+		// приходить только записи. while позволяет в одном fetch объединить
+		// обработку ответа о версии и первой записи (если в буфере лежат
+		// оба)
 		//
 		while (!row && (reader_state (self) == 0))
 		{
@@ -2408,7 +2442,7 @@ fetch
 						iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "data crc32c mismatch");
 
 					//
-					// Читаем запись из буфера
+					// Читаем запись из буфера (здесь конвертировать ничего не надо)
 					//
 					row = read_bytes (&m_rbuf, sizeof (struct row_v14) + _row_v14 (&m_rbuf)->len);
 					break;
@@ -2444,7 +2478,8 @@ fetch
 						iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "data crc32c mismatch");
 
 					//
-					// Если это сгенерированная запись от feeder'а инстанса (не из журнала)
+					// Если это сгенерированная запись от feeder'а инстанса (не
+					// из журнала)
 					//
 					if (_row_v12 (&m_rbuf)->lsn == 0)
 					{
@@ -2456,15 +2491,17 @@ fetch
 						struct row_v12* row_v12 = read_bytes (&m_rbuf, sizeof (struct row_v12) + _row_v12 (&m_rbuf)->len);
 
 						//
-						// Генерируем аналогичную запись. Здесь нельзя вернуть NULL,
-						// так как в буфере ещё могут оставаться необработанные записи
-						// и возврат NULL переведёт загрузчик в режим ожидания новых
-						// записей без обработки ранее полученных до конца
+						// Генерируем аналогичную запись для версии 14
 						//
 						row = control_row (SHARD_ID_UNDEFINED, row_v12->tag, 0, NULL, fiber->pool);
 						break;
 					}
 
+					//
+					// Дальше идёт логика переключения загрузки снапшот/журнал,
+					// так как для конвертации нам это необходимо знать заранее,
+					// а тэги типов данных в предыдущих версиях octopus не
+					// привязывались к их источнику, а означали немного другое
 					//
 					// Если была запрошена загрузка начиная со снапшота, то как
 					// минимум первая запись должна быть из снапшота (snap_initial)
@@ -2472,8 +2509,8 @@ fetch
 					if (reader_tag (self) == TAG_INVALID)
 						row = convert_row_v12_to_v14 (&m_rbuf, TAG_SNAP);
 					//
-					// Если предыдущей записью была snap_final, то это должна быть
-					// запись из журнала
+					// Если предыдущей записью была snap_final, то новая запись
+					// должна быть записью из журнала
 					//
 					else if (reader_tag (self) == (snap_final|TAG_SNAP))
 						row = convert_row_v12_to_v14 (&m_rbuf, TAG_WLOG);
@@ -2488,12 +2525,12 @@ fetch
 					//
 					// Коррекция @a ssn для записей снапшота
 					//
-					// Даже в случае фильтрации по шарду будет работать корректно
-					// так, как будто в снапшоте сохранён только один шард
+					// В случае фильтрации по шарду будет работать так, как будто
+					// в снапшоте сохранён только один шард
 					//
-					// FIXME: однако при обрыве связь восстановлению уже не подлежит,
-					//        её надо начинать заново с повторной загрузкой данных.
-					//        Это особенность 12-ой версии и тут никуда не денешься
+					// При обрыве связь восстановлению уже не подлежит, её надо
+					// начинать заново с повторной загрузкой данных. Это особенность
+					// 12-ой версии и тут никуда не денешься
 					//
 					if ((row->tag&TAG_TYPE_MASK) == TAG_SNAP)
 						row->ssn = reader_ssn (self) + 1;
@@ -2533,6 +2570,7 @@ fetch
 					//
 					// Читаем версию инстанса. Если нам версия неизвестна, то эта
 					// ошибка будет обнаружена и обработана на следующей итерации
+					// поэтому здесь не заморачиваемся
 					//
 					m_version = read_u32 (&m_rbuf);
 					break;
@@ -2568,8 +2606,8 @@ fetch
 
 	if (row)
 	{
-		say_debug ("%s: lsn:%"PRIu64" shard:%"PRIu16" scn:%"PRIu64" ssn:%"PRIu64" tag:%s", __func__,
-				   row->lsn, row->shard_id, row->scn, row->ssn, xlog_tag_to_a (row->tag, NULL));
+		say_debug3 ("%s: lsn:%"PRIu64" shard:%"PRIu16" scn:%"PRIu64" ssn:%"PRIu64" tag:%s", __func__,
+					row->lsn, row->shard_id, row->scn, row->ssn, xlog_tag_to_a (row->tag, NULL));
 	}
 
 	return row;

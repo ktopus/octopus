@@ -2147,17 +2147,12 @@ info:
 
 \begin_layout Plain Layout
 
-          objects: 1
+          obj_bytes: 15024
 \end_layout
 
 \begin_layout Plain Layout
 
-          obj_bytes: 12
-\end_layout
-
-\begin_layout Plain Layout
-
-          slab_bytes: 48
+          slab_bytes: 90144
 \end_layout
 
 \begin_layout Plain Layout
@@ -2172,22 +2167,32 @@ info:
 
 \begin_layout Plain Layout
 
-              slots: 0
+              objects: 1878
 \end_layout
 
 \begin_layout Plain Layout
 
-              bytes: 264
+              slots: 4096
 \end_layout
 
 \begin_layout Plain Layout
 
-              type: FASTTREE
+              bytes: 28736
+\end_layout
+
+\begin_layout Plain Layout
+
+              type: HASH
 \end_layout
 
 \begin_layout Plain Layout
 
               unique: true
+\end_layout
+
+\begin_layout Plain Layout
+
+              notnull: false
 \end_layout
 
 \begin_layout Plain Layout
@@ -2737,7 +2742,7 @@ SCN
  и инстанс был перезапущен, то создание таблиц из конфигурационного файла
  будет повторено
 \begin_inset Foot
-status open
+status collapsed
 
 \begin_layout Plain Layout
 Как оказалось такой функционал как минимум очень удобен при тестировании,
@@ -2757,6 +2762,214 @@ status open
  требует адаптации клиентов под octopus4.
 \end_layout
 
+\begin_layout Subsubsection
+Параметры модуля
+\end_layout
+
+\begin_layout Standard
+Для модуля Box при запросе информации о шардах выдаётся следующая информация:
+\end_layout
+
+\begin_layout Standard
+\begin_inset listings
+inline false
+status open
+
+\begin_layout Plain Layout
+
+      namespaces:
+\end_layout
+
+\begin_layout Plain Layout
+
+        - n: 0
+\end_layout
+
+\begin_layout Plain Layout
+
+          obj_bytes: 15024
+\end_layout
+
+\begin_layout Plain Layout
+
+          slab_bytes: 90144
+\end_layout
+
+\begin_layout Plain Layout
+
+          indexes:
+\end_layout
+
+\begin_layout Plain Layout
+
+            - n: 0
+\end_layout
+
+\begin_layout Plain Layout
+
+              type: HASH
+\end_layout
+
+\begin_layout Plain Layout
+
+              unique: true
+\end_layout
+
+\begin_layout Plain Layout
+
+              notnull: false
+\end_layout
+
+\begin_layout Plain Layout
+
+              cardinality: 1
+\end_layout
+
+\begin_layout Plain Layout
+
+              objects: 1878
+\end_layout
+
+\begin_layout Plain Layout
+
+              slots: 4096
+\end_layout
+
+\begin_layout Plain Layout
+
+              bytes: 28736
+\end_layout
+
+\begin_layout Plain Layout
+
+              fields:
+\end_layout
+
+\begin_layout Plain Layout
+
+                - index: 0
+\end_layout
+
+\begin_layout Plain Layout
+
+                  type: STRING
+\end_layout
+
+\begin_layout Plain Layout
+
+                  order: DESC
+\end_layout
+
+\begin_layout Plain Layout
+
+\end_layout
+
+\end_inset
+
+
+\end_layout
+
+\begin_layout Standard
+где:
+\end_layout
+
+\begin_layout Enumerate
+namespaces — массив имеющихся таблиц (аналог object_space в конфигурации):
+\end_layout
+
+\begin_deeper
+\begin_layout Enumerate
+n — номер таблицы;
+\end_layout
+
+\begin_layout Enumerate
+obj_bytes — общий размер всех объектов, помещённых в таблицу;
+\end_layout
+
+\begin_layout Enumerate
+slab_bytes — общий размер памяти, распределённой для всех объектов, помещённых
+ в таблицу.
+ Разница с параметром obj_bytes обусловлена тем, что obj_bytes рассчитывается
+ по памяти, используемой объектом, а slab_bytes — по памяти, распределённой
+ для объекта с учётом выравнивания размеров объектов для уменьшения фрагментации
+ памяти.
+ Чем меньше разница между этими параметрами, тем более эффективно используется
+ память таблицей.
+ Уменьшить разницу можно настройкой параметров конфигурации slab_alloc_minimal
+ (минимальный размер блока памяти) и slab_alloc_factor (коэффициент, который
+ определяет разницу между ближайшими размерами блоков);
+\end_layout
+
+\begin_layout Enumerate
+indexes — массив имеющихся индексов в таблице (для любой таблицы определён
+ как минимум индекс с номером 0):
+\end_layout
+
+\begin_deeper
+\begin_layout Enumerate
+n — номер индекса (0 — первичный индекс таблицы);
+\end_layout
+
+\begin_layout Enumerate
+type — тип индекса;
+\end_layout
+
+\begin_layout Enumerate
+unique — допускает ли индекс включение дубликатов объектов по индексируемым
+ полям;
+\end_layout
+
+\begin_layout Enumerate
+notnull — блокирует включение в индекс объектов с NULL-значениями индексируемых
+ полей;
+\end_layout
+
+\begin_layout Enumerate
+cardinaluty — количество индексируемых полей;
+\end_layout
+
+\begin_layout Enumerate
+objects — количество объектов в индексе.
+ Количество объектов в первичном индексе определяет общее количество объектов
+ в таблице.
+ Количество объектов в индексе может быть меньше количества объектов в таблице
+ из-за параметра notnull;
+\end_layout
+
+\begin_layout Enumerate
+slots — количество слотов индекса.
+ Конкретный смысл определяется типом индекса;
+\end_layout
+
+\begin_layout Enumerate
+bytes — размер памяти, используемой служебными записями индекса;
+\end_layout
+
+\begin_layout Enumerate
+fields — массив индексируемых полей.
+ Порядок полей в данном списке определяет порядок сортировки объектов в
+ данном индексе.
+ Порядок следования полей в индексе не обязан совпадать с порядком полей
+ объекта:
+\end_layout
+
+\begin_deeper
+\begin_layout Enumerate
+index — номер индексируемого поля в списке полей объекта;
+\end_layout
+
+\begin_layout Enumerate
+type — тип поля;
+\end_layout
+
+\begin_layout Enumerate
+order — порядок сортировки объектов (ASC — по возрастанию значений, DESC
+ — по убыванию значений).
+\end_layout
+
+\end_deeper
+\end_deeper
+\end_deeper
 \begin_layout Subsection
 Модуль Memcached
 \end_layout

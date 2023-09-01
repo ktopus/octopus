@@ -87,6 +87,29 @@ set_file_buf (FILE* _fd, size_t _size)
 }
 
 /**
+ * @brief Вспомогательная структура для конфигурации шарда в журнале
+ *        версии 12
+ */
+struct shard_op_v12_aux
+{
+	i64 current_scn;
+};
+
+/**
+ * @brief Конфигурация шарда в журнале версии 12
+ */
+struct shard_op_v12
+{
+	u8 ver;
+	u8 type;
+	u32 row_count;
+	u32 run_crc_log;
+	char mod_name[16];
+	char peer[5][16];
+	struct shard_op_v12_aux aux[0];
+} __attribute__((packed));
+
+/**
  * @brief Гарантировать, что тэг журнала/снапшота соответствует версии 14
  *
  * @param[in] _tag тэг записи из журнала/снапшота любой версии
@@ -100,13 +123,14 @@ fix_tag (u16 _tag, u16 _type)
 
 	//
 	// Очищаем значение тэга от типа, так как в предыдущих версиях тип тэга не
-	// нёс по сути никакой нагрузки. Сэйчас же тип указывает откуда именно
+	// соответствовал источнику записи. Сэйчас же тип указывает откуда именно
 	// получена запись
 	//
 	u16 tag = _tag&TAG_MASK;
 
 	//
-	// В зависимости от тэга и источника записи назначаем тип тэга
+	// В зависимости от тэга и источника записи проверяем тэг и назначаем его
+	// тип
 	//
 	switch (tag)
 	{
@@ -118,7 +142,7 @@ fix_tag (u16 _tag, u16 _type)
 		case snap_data:
 		case shard_final:
 			if (_type != TAG_SNAP)
-				panic ("%s: mismatch tag type %"PRIu16" and tag %"PRIu16, __func__, _type, tag);
+				panic ("%s: mismatch tag type 0x%"PRIx16" and tag %"PRIu16, __func__, _type, tag);
 			return tag|TAG_SNAP;
 
 		//
@@ -130,7 +154,7 @@ fix_tag (u16 _tag, u16 _type)
 		case shard_alter:
 		case shard_vote:
 			if (_type != TAG_WLOG)
-				panic ("%s: mismatch tag type %"PRIu16" and tag %"PRIu16, __func__, _type, tag);
+				panic ("%s: mismatch tag type 0x%"PRIx16" and tag %"PRIu16, __func__, _type, tag);
 			return tag|TAG_WLOG;
 
 		//
@@ -148,7 +172,7 @@ fix_tag (u16 _tag, u16 _type)
 		case tlv:
 		default:
 			if (_type == TAG_SYS)
-				panic ("%s: mismatch tag type %"PRIu16" and tag %"PRIu16, __func__, _type, tag);
+				panic ("%s: mismatch tag type 0x%"PRIx16" and tag %"PRIu16, __func__, _type, tag);
 			return tag|_type;
 	}
 
@@ -156,31 +180,15 @@ fix_tag (u16 _tag, u16 _type)
 	return 0;
 }
 
-struct shard_op_v12_aux
-{
-	i64 current_scn;
-};
-
-struct shard_op_v12
-{
-	u8 ver;
-	u8 type;
-	u32 row_count;
-	u32 run_crc_log;
-	char mod_name[16];
-	char peer[5][16];
-	struct shard_op_v12_aux aux[0];
-} __attribute__((packed));
-
 struct row_v14*
 convert_row_v12_to_v14 (struct tbuf* _b, u16 _type)
 {
 	assert ((_type == TAG_SNAP) || (_type == TAG_WLOG));
 
 	//
-	// Заголовок записи версии 12
+	// Читаем запись версии 12
 	//
-	struct row_v12* v12 = read_bytes (_b, sizeof (struct row_v12));
+	struct row_v12* v12 = read_bytes (_b, sizeof (struct row_v12) + _row_v12 (_b)->len);
 
 	//
 	// Буфер под новую версию записи
@@ -188,8 +196,8 @@ convert_row_v12_to_v14 (struct tbuf* _b, u16 _type)
 	struct tbuf b = TBUF (NULL, 0, _b->pool);
 
 	//
-	// Сразу резервируем место под данные, чтобы избежать перераспределения
-	// и перерасхода памяти в большинстве случаев
+	// Сразу резервируем место под сконвертированную запись, чтобы избежать
+	// перераспределения и перерасхода памяти в большинстве случаев
 	//
 	if (_type == TAG_SNAP)
 		tbuf_ensure (&b, sizeof (struct row_v14) + v12->len);
@@ -197,17 +205,16 @@ convert_row_v12_to_v14 (struct tbuf* _b, u16 _type)
 		tbuf_ensure (&b, sizeof (struct row_v14) + 2*sizeof (u64)/*prev_term, term*/ + v12->len);
 
 	//
-	// Перематываем указатель позиции записи в буфере за заголовок записи
-	// на поле данных
+	// Добавляем заголовок записи в буфер
 	//
 	tbuf_append (&b, NULL, sizeof (struct row_v14));
 	{
 		//
 		// Заголовок записи версии 14
 		//
-		// Поскольку мы сразу зарезервировали достаточно памяти, чтобы она не
-		// перераспределялась, то можем сохранить указатель и работать через
-		// него, а не кастовать его каждый раз после добавления новых данных
+		// Поскольку здесь мы корректируем только данные ранее добавленного
+		// заголовка, то можем сохранить указатель и работать через него, а
+		// не кастовать его каждый раз заново
 		//
 		struct row_v14* v14 = _row_v14 (&b);
 
@@ -216,9 +223,10 @@ convert_row_v12_to_v14 (struct tbuf* _b, u16 _type)
 		//
 		// В версии 12 были попытки реализовать PAXOS и RAFT алгоритмы синхронизации,
 		// которые предполагали хранение дополнительных данных в блоке данных,
-		// однако в бой они не пошли и там работает только старый вариант синхронизации,
-		// аналогичный версии 11, так что никаких дополнительных данных в блоке
-		// данных не хранится и мы эти неиспользуемые варианты не учитываем
+		// однако в бой эти версии не пошли и там работает только старый вариант
+		// синхронизации, аналогичный версии 11, так что никаких дополнительных
+		// данных в блоке данных не хранится и мы эти неиспользуемые варианты не
+		// учитываем
 		//
 		// Более того, практически все новые тэги удалось впихнуть вместо тэгов
 		// PAXOS и RAFT версии 12, так что попытка загрузить данные от этих
@@ -229,26 +237,38 @@ convert_row_v12_to_v14 (struct tbuf* _b, u16 _type)
 		v14->tag = fix_tag (v12->tag, _type);
 
 		//
-		// Немногое, что переезжает почти без изменений
+		// То немногое, что переезжает почти без изменений
 		//
 		assert (v12->lsn > 0);
 		v14->lsn = (u64)v12->lsn;
 		v14->tm  = v12->tm;
 
 		//
-		// Преобразуем идентификатор шарда, учитываем, что теперь в идентификатор
-		// шарда к записям, которые не относятся ни к каким шардам пишется
-		// невалидное значение шарда, что, как мне кажется, более правильно, чем
-		// писать нулевой шард
+		// Преобразуем идентификатор шарда
 		//
-		if ((v14->tag == (snap_initial|TAG_SNAP)) || (v14->tag == (snap_final|TAG_SNAP)) || (v14->tag == (wlog_cut|TAG_SYS)))
-			v14->shard_id = SHARD_ID_UNDEFINED;
-		else
-			v14->shard_id = v12->shard_id;
+		// Учитываем, что теперь в идентификатор шарда к записям, которые не
+		// относятся ни к каким шардам пишется невалидное значение шарда, что,
+		// как мне кажется, более правильно, чем писать нулевой шард
+		//
+		switch (v14->tag)
+		{
+			case snap_initial|TAG_SNAP:
+			case snap_final|TAG_SNAP:
+			case wlog_cut|TAG_SYS:
+				v14->shard_id = SHARD_ID_UNDEFINED;
+				break;
+
+			default:
+				v14->shard_id = v12->shard_id;
+				break;
+		}
 
 		//
-		// Длина изначально всегда 0, чтобы дать возможность записывать в выходной
-		// буфер данные, которые превышают его изначально выделенный размер
+		// Длина изначально всегда 0
+		//
+		// Длину скорректируем после добавления данных в буфер, так как заранее
+		// размер данных можно вычислить только приблизительно (из-за довольно
+		// сложного преобразования данных для команд create_shard, alter_shard)
 		//
 		v14->len = 0;
 
@@ -256,41 +276,45 @@ convert_row_v12_to_v14 (struct tbuf* _b, u16 _type)
 		// Назначаем @a scn и @a ssn записи
 		//
 		assert (v12->lsn > 0);
-		if ((v14->tag == (snap_initial|TAG_SNAP)) || (v14->tag == (snap_final|TAG_SNAP)))
+		switch (v14->tag)
 		{
-			v14->scn = v14->ssn = 0;
-		}
-		else
-		{
-			//
-			// FIXME: Непонятные телодвижения из предыдущей версии кода, пока
-			//        впихнул туда, где мне это показалось логичным
-			//
-			// FIXME: в шаблоне конфига есть пояснение по этому параметру, надо
-			//        разобраться
-			//
-			if (cfg.io12_hack && (v12->scn <= 0))
-				v12->scn = v12->lsn;
+			case snap_initial|TAG_SNAP:
+			case snap_final|TAG_SNAP:
+				v14->scn = v14->ssn = 0;
+				break;
 
-			//
-			// Заполняем поля @a ssn и @a scn
-			//
-			// Поскольку версия 12 поддерживала только режим синхронизации POR,
-			// то все записи делаем самоподтверждаемыми
-			//
-			// Для снапшота ssn будет в дальнейшем перенумерован, так что здесь
-			// с типами не заморачиваемся
-			//
-			assert (v12->scn >= 0);
-			v14->scn = v14->ssn = (u64)v12->scn;
+			default:
+				//
+				// FIXME: Непонятные телодвижения из предыдущей версии кода.
+				//        Пока впихнул туда, где мне это показалось логичным
+				//
+				// FIXME: в шаблоне конфига есть пояснение по этому параметру,
+				//        надо разобраться. Возможно данный код уже не актуален
+				//        и был нужен для совместимости версий 12 и 11
+				//
+				if (cfg.io12_hack && (v12->scn <= 0))
+					v12->scn = v12->lsn;
+
+				//
+				// Заполняем поля @a ssn и @a scn
+				//
+				// Поскольку версия 12 поддерживала только режим синхронизации POR,
+				// то все записи делаем самоподтверждаемыми
+				//
+				// Для снапшота ssn будет в дальнейшем перенумерован, так что здесь
+				// с типами не заморачиваемся
+				//
+				assert (v12->scn >= 0);
+				v14->scn = v14->ssn = (u64)v12->scn;
+				break;
 		}
 	}
 
 	//
-	// Далее нельзя использовать @a v14, так как память буфера может переехать
-	// при перераспределении в случае добавления данных, больших чем есть сейчас
-	// памяти (в ряде случаев можно, однако лучше этого не делать для общности
-	// кода, оверхэд небольшой)
+	// Далее нельзя использовать указатель на заголовок @a v14, так как память
+	// буфера может переехать при перераспределении в случае добавления данных,
+	// больших чем зарезервировано в буфере памяти (в ряде случаев можно, однако
+	// лучше этого не делать для общности кода, оверхэд небольшой)
 	//
 
 	//
@@ -305,11 +329,8 @@ convert_row_v12_to_v14 (struct tbuf* _b, u16 _type)
 		default:
 			if (_type == TAG_WLOG)
 			{
-				write_u64 (&b, 1);
-				_row_v14 (&b)->len += sizeof (u64);
-
-				write_u64 (&b, 1);
-				_row_v14 (&b)->len += sizeof (u64);
+				write_u64 (&b, 1); // prev_term = 1
+				write_u64 (&b, 1); // term = 1
 			}
 			break;
 	}
@@ -323,13 +344,7 @@ convert_row_v12_to_v14 (struct tbuf* _b, u16 _type)
 		// Для начальной записи снапшота данные исходной записи игнорируем
 		//
 		case snap_initial|TAG_SNAP:
-			write_u8 (&b, 1);
-			_row_v14 (&b)->len += sizeof (u8);
-
-			//
-			// Для порядка пропускаем все данные в исходной записи до конца
-			//
-			(void)read_bytes (_b, v12->len);
+			write_u8 (&b, 1); // version = 1
 			break;
 
 		//
@@ -337,12 +352,6 @@ convert_row_v12_to_v14 (struct tbuf* _b, u16 _type)
 		//
 		case snap_final|TAG_SNAP:
 			tbuf_append (&b, &NO_DATA, sizeof (NO_DATA));
-			_row_v14 (&b)->len += sizeof (NO_DATA);
-
-			//
-			// Для порядка пропускаем все данные в исходной записи до конца
-			//
-			(void)read_bytes (_b, v12->len);
 			break;
 
 		//
@@ -353,64 +362,52 @@ convert_row_v12_to_v14 (struct tbuf* _b, u16 _type)
 		case shard_create|TAG_WLOG:
 		case shard_alter|TAG_WLOG:
 		{
+			//
+			// Исходная конфигурация
+			//
 			struct shard_op_v12* sop_v12 = (struct shard_op_v12*)v12->data;
 
-			struct shard_op sop;
-			sop.ver       = 1;
-			sop.type      = 0;
-			sop.mode      = SHARD_MODE_POR;
-			sop.scn       = _row_v14 (&b)->scn;
-			sop.prev_term = 1;
-			sop.term      = 1;
-			sop.sterm     = 1;
-			sop.run_crc   = sop_v12->run_crc_log;
-			sop.peers_crc = 0;
-
 			//
-			// Переменная часть конфигурации шарда
+			// Пишем в буфер заголовок новой конфигурации и заполяем его
 			//
-			struct tbuf bsopv = TBUF (NULL, 0, fiber->pool);
+			tbuf_append (&b, NULL, sizeof (struct shard_op));
+			{
+				struct shard_op* sop = (struct shard_op*)_row_v14 (&b)->data;
+				sop->ver       = 1;
+				sop->type      = 0;
+				sop->mode      = SHARD_MODE_POR;
+				sop->scn       = _row_v14 (&b)->scn;
+				sop->prev_term = 1;
+				sop->term      = 1;
+				sop->sterm     = 1;
+				sop->run_crc   = sop_v12->run_crc_log;
+				sop->peers_crc = 0;
+			}
 
 			//
 			// Имя модуля
 			//
-			write_cstring_u8 (&bsopv, sop_v12->mod_name);
+			write_cstring_u8 (&b, sop_v12->mod_name);
 
 			//
 			// Число инстансов в конфигурации шарда
 			//
 			u8 n = 0;
-			for (; (n < nelem (sop_v12->peer) && (*sop_v12->peer[n] != '\0')); ++n)
+			for (; (n < nelem (sop_v12->peer)) && (*sop_v12->peer[n] != '\0'); ++n)
 				;
-			write_u8 (&bsopv, n);
+			write_u8 (&b, n);
 
 			//
 			// Имена инстансов
 			//
 			for (u8 i = 0; i < n; ++i)
-				write_cstring_u8 (&bsopv, sop_v12->peer[i]);
+				write_cstring_u8 (&b, sop_v12->peer[i]);
 
 			//
-			// Общая длина блока данных переменной длины
+			// Длина блока данных переменной длины в конфигурации
 			//
-			sop.data_len = tbuf_len (&bsopv);
-
-			//
-			// Пишем заголовок
-			//
-			tbuf_append (&b, &sop, sizeof (sop));
-			_row_v14 (&b)->len += sizeof (sop);
-
-			//
-			// Пишем данные переменной длины
-			//
-			tbuf_append (&b, bsopv.ptr, sop.data_len);
-			_row_v14 (&b)->len += sop.data_len;
-
-			//
-			// Для порядка пропускаем все данные в исходной записи до конца
-			//
-			(void)read_bytes (_b, v12->len);
+			((struct shard_op*)_row_v14 (&b)->data)->data_len =
+					tbuf_len (&b) - sizeof (struct row_v14) - sizeof (struct shard_op);
 			break;
 		}
 
@@ -419,20 +416,20 @@ convert_row_v12_to_v14 (struct tbuf* _b, u16 _type)
 		//
 		case shard_final|TAG_SNAP:
 			tbuf_append (&b, &NO_DATA, sizeof (NO_DATA));
-			_row_v14 (&b)->len += sizeof (nop);
-
-			//
-			// Для порядка пропускаем все данные в исходной записи до конца
-			//
-			(void)read_bytes (_b, v12->len);
 			break;
 
+		//
+		// В остальных случаях переписываем данные как есть
+		//
 		default:
-			assert (_b->ptr == v12->data);
-			tbuf_append (&b, read_bytes (_b, v12->len), v12->len);
-			_row_v14 (&b)->len += v12->len;
+			tbuf_append (&b, v12->data, v12->len);
 			break;
 	}
+
+	//
+	// Вычисляем размер записи по итоговому размеру буфера
+	//
+	_row_v14 (&b)->len = tbuf_len (&b) - sizeof (struct row_v14);
 
 	//
 	// Считаем контрольную сумму данных
