@@ -1663,9 +1663,8 @@ name "subsec:Режим-remote-standby"
  При этом клиенты обязаны иметь логику обнаружения сбоя ведущего инстанса
  и переключения на копии.
  К сожалению, в отличии от режима local standby, автоматического переключения
- одной из копий в режим нормальной работы не происходит и для переключения
- одной из копий в режим нормальной работы с возможностью модификации данных
- требуется вмешательство администраторов.
+ одной из копий в режим нормальной работы при падении ведущего инстанса
+ не происходит и для этого требуется вмешательство администраторов.
 \end_layout
 
 \begin_layout Standard
@@ -2168,21 +2167,6 @@ info:
 
 \begin_layout Plain Layout
 
-              objects: 1878
-\end_layout
-
-\begin_layout Plain Layout
-
-              slots: 4096
-\end_layout
-
-\begin_layout Plain Layout
-
-              bytes: 28736
-\end_layout
-
-\begin_layout Plain Layout
-
               type: HASH
 \end_layout
 
@@ -2199,6 +2183,21 @@ info:
 \begin_layout Plain Layout
 
               cardinality: 1
+\end_layout
+
+\begin_layout Plain Layout
+
+              objects: 1878
+\end_layout
+
+\begin_layout Plain Layout
+
+              slots: 4096
+\end_layout
+
+\begin_layout Plain Layout
+
+              bytes: 28736
 \end_layout
 
 \begin_layout Plain Layout
@@ -2639,7 +2638,7 @@ LSN
  Перед этим в конфигурации предыдущей версии octopus должен быть задан параметр
  hostname (без этого не может быть сгенерирована конфигурация шарда и перевода
  из logacy режима в режим шардирования не произойдёт) и данный параметр
- должен совпадать с соответствующим параметров в конфигурации octopus4,
+ должен совпадать с соответствующим параметром в конфигурации octopus4,
  в который будут грузиться данные.
  По идее перевод предыдущей версии octopus из legacy режима в режим шардирования
  абсолютно прозрачен и никак не влияет на работу сервера и клиентов.
@@ -2924,7 +2923,7 @@ notnull — блокирует включение в индекс объекто
 \end_layout
 
 \begin_layout Enumerate
-cardinaluty — количество индексируемых полей;
+cardinality — количество индексируемых полей;
 \end_layout
 
 \begin_layout Enumerate
@@ -3018,14 +3017,40 @@ literal "false"
  Несмотря на то, что запросы по протоколу iproto будут корректно обработаны
  объектом состояния и в случае, если это запросы клиента, крайне не рекомендуетс
 я использовать этот функционал в таком качестве, а выполнять запросы из
- клиентских проложений только по протоколу memcached.
+ клиентских проложений только по протоколу 
+\begin_inset CommandInset href
+LatexCommand href
+name "memcached"
+target "https://github.com/memcached/memcached/blob/master/doc/protocol.txt"
+literal "false"
+
+\end_inset
+
+.
 \end_layout
 
 \begin_layout Standard
-Поскольку протокол memcached не предусматривает задание в качестве параметра
- запроса номера шарда, для которого предназначена та или иная команда, в
- конфигурации имеется специальный параметр memcached, который позволяет
- задать отображение порта, на котором слушаются запросы по протоколу memcached
+Поскольку протокол 
+\begin_inset CommandInset href
+LatexCommand href
+name "memcached"
+target "https://github.com/memcached/memcached/blob/master/doc/protocol.txt"
+literal "false"
+
+\end_inset
+
+ не предусматривает задание в качестве параметра запроса номера шарда, для
+ которого предназначена та или иная команда, в конфигурации имеется специальный
+ параметр memcached, который позволяет задать отображение порта, на котором
+ принимаются запросы по протоколу 
+\begin_inset CommandInset href
+LatexCommand href
+name "memcached"
+target "https://github.com/memcached/memcached/blob/master/doc/protocol.txt"
+literal "false"
+
+\end_inset
+
  в номер шарда.
  Например конфигурация:
 \end_layout
@@ -3080,12 +3105,21 @@ memcached = [ { addr =
 \end_layout
 
 \begin_layout Standard
-описывает три шарда, работающих по протоколу memcached на портах 11211 для
- шарда 0, 11212 для шарда 1 и 11214 для шарда 3.
+описывает три шарда, принимающих запросы по протоколу memcached на портах
+ 11211 для шарда 0, 11212 для шарда 1 и 11214 для шарда 3.
  При этом следует учитывать, что данное описание не создаёт шарды и не указывает
 , что они обязательно должны быть типа Memcached, а только подключает на
  соответствующие порты обработчики для перенаправления команд протокола
- memcached к соответствующим шардам.
+ 
+\begin_inset CommandInset href
+LatexCommand href
+name "memcached"
+target "https://github.com/memcached/memcached/blob/master/doc/protocol.txt"
+literal "false"
+
+\end_inset
+
+ к соответствующим шардам.
  То, что эти шарды созданы и являются шардами типа Memcached должно быть
  обеспечено администраторами кластера.
 \end_layout
@@ -3101,14 +3135,32 @@ memcached = [ { addr =
 \begin_inset Quotes rrd
 \end_inset
 
- проксирование запросов memcached на соответствующие инстансы в рамках кластера.
+ проксирование запросов протокола 
+\begin_inset CommandInset href
+LatexCommand href
+name "memcached"
+target "https://github.com/memcached/memcached/blob/master/doc/protocol.txt"
+literal "false"
+
+\end_inset
+
+ на соответствующие инстансы в рамках кластера.
 \end_layout
 
 \begin_layout Standard
 Следует обратить внимание, что параметр конфигурации memcached не имеет
  умолчаний и если его не задать явно, то создание шардов с объектом состояния
  типа Memcached будет бессмысленным, так как подключиться к таким шардам
- по протоколу memcached будет невозможно.
+ по протоколу 
+\begin_inset CommandInset href
+LatexCommand href
+name "memcached"
+target "https://github.com/memcached/memcached/blob/master/doc/protocol.txt"
+literal "false"
+
+\end_inset
+
+ будет невозможно.
  То же самое относится и к созданию шардов с объектом состояния Memcached
  с номерами, которые не указаны в данном параметре.
 \end_layout
@@ -3230,11 +3282,12 @@ limit_maxbytes — общий объём памяти, доступный для
 \end_layout
 
 \begin_layout Enumerate
-curr_connections — число открытых соединений;
+curr_connections — число открытых на момент запроса информации соединений;
 \end_layout
 
 \begin_layout Enumerate
-total_connections — общее число выполненых соединений;
+total_connections — общее число принятых на момент запроса информации соединений
+;
 \end_layout
 
 \begin_layout Enumerate
@@ -3314,7 +3367,7 @@ literal "false"
 \end_inset
 
 .
- 
+ Вместе с тем многие из описанных там переменных в нашей реалиации недоступны.
 \end_layout
 
 \end_body
