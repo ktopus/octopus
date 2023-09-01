@@ -3238,7 +3238,16 @@ total_connections — общее число выполненых соедине�
 
 \begin_layout Enumerate
 connection_structures — в нашей реализации равно curr_connections.
- Выводится, так как описан в протоколе memcached;
+ Выводится, так как описан в протоколе 
+\begin_inset CommandInset href
+LatexCommand href
+name "memcached"
+target "https://github.com/memcached/memcached/blob/master/doc/protocol.txt"
+literal "false"
+
+\end_inset
+
+;
 \end_layout
 
 \begin_layout Enumerate
