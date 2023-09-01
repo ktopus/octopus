@@ -2219,13 +2219,24 @@ apply:(u16)_tag len:(u32)_len data:(const void*)_data
 				break;
 			}
 
+			//
+			// Предыдущая версия команды удаления, где ключи в списке разделены
+			// символом '\0', что приводит к невозможности определить длину
+			// ключа не попытавшись прочитать весь ключ до чтения ключа из
+			// буфера. Что может привести к падению программы из-за выхода за
+			// пределы буфера если список ключей сформирован некорректно
+			//
+			// Можно решить эту проблему посимвольным чтением, но это очень
+			// неудобно
+			//
 			case mc_erase_v00|TAG_WLOG:
 			{
 				struct tbuf op = TBUF (_data, _len, NULL);
 				//
-				// Проверяем, что последний ключ завершается '\0' чтобы гарантировать, что
-				// дальнейший код не упадёт на strlen при выходе за границы буфера (это возможно,
-				// так как целостность записи контролируется CRC32, который может иметь коллизии)
+				// Проверяем, что последний ключ завершается '\0' чтобы гарантировать,
+				// что дальнейший код не упадёт на strlen при выходе за границы буфера
+				// (это возможно, так как целостность записи контролируется CRC32,
+				// которая может иметь коллизии)
 				//
 				if (((const char*)op.ptr)[tbuf_len (&op) - 1] != '\0')
 					iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "%s: ERASE(v00) argument is not '\\0' terminated");
@@ -2234,18 +2245,28 @@ apply:(u16)_tag len:(u32)_len data:(const void*)_data
 				{
 					const char* key = read_bytes (&op, strlen (op.ptr) + 1);
 
-					say_debug ("%s: ERASE(v00) key:'%s'", __func__, key);
+					say_debug3 ("%s: ERASE(v00) key:'%s'", __func__, key);
 					memcached_eraseOneOnly (self, key);
 				}
 				break;
 			}
 
+			//
+			// Новая версия команды удаления, в которой ключи записаны как
+			// {u16 len, char data[len]}, data[len - 1] == '\0' с len == 0,
+			// как признаком конца списка
+			//
+			// Этот вариант позволяет гарантировать безопасность разбивки
+			// списка ключей на части с контролем их корректности
+			//
 			case mc_erase|TAG_WLOG:
 			{
 				struct tbuf op = TBUF (_data, _len, NULL);
 				for (const u8* keys = memcached_keysread (&op); *(const u16*)keys; keys += (sizeof (u16) + *(const u16*)keys))
 				{
-					say_debug ("%s: ERASE key:'%s'", __func__, (const char*)(keys + sizeof (u16)));
+					if (((const char*)(keys + sizeof (u16)))[*(const u16*)keys - 1] != '\0')
+						iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "ERASE key is not '\0' terminated");
+					say_debug3 ("%s: ERASE key:'%s'", __func__, (const char*)(keys + sizeof (u16)));
 					memcached_eraseOneOnly (self, (const char*)(keys + sizeof (u16)));
 				}
 				break;
@@ -2253,8 +2274,8 @@ apply:(u16)_tag len:(u32)_len data:(const void*)_data
 
 			case mc_flush_all|TAG_WLOG:
 				if (_len != sizeof (ev_tstamp))
-					iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "%s: FLUSH_ALL argument is not ev_tstamp");
-				say_debug ("%s: FLUSH ALL at:%f", __func__, *(ev_tstamp*)_data);
+					iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "FLUSH_ALL argument is not ev_tstamp");
+				say_debug3 ("%s: FLUSH ALL at:%f", __func__, *(ev_tstamp*)_data);
 				fiber_create ("memcached/exptime_reset", memcached_exptime_reset, self, *(ev_tstamp*)_data);
 				break;
 
