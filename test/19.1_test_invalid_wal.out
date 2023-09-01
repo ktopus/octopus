@@ -304,7 +304,7 @@ octopus.pid
 
 Errors in octopus.log
 =====================
-103/rcvr_run_final log_io_reader.m:--- E> -[XLogReaderLocal recv:]: xlog with lsn 12 is missed
+103/rcvr_run_final log_io_reader.m:--- E> -[XLogReaderLocal recv:]: xlog file with lsn 12 is missed
 103/rcvr_run_final log_io_recovery.m:--- F> rcvr_load_local: can't load local wlog with state:1
 103/rcvr_run_final F> backtrace:
 
@@ -773,7 +773,7 @@ octopus.pid
 
 Errors in octopus.log
 =====================
-103/rcvr_run_final log_io_reader.m:--- E> -[XLogReaderLocal recv:]: xlog with lsn 36 is missed
+103/rcvr_run_final log_io_reader.m:--- E> -[XLogReaderLocal recv:]: xlog file with lsn 36 is missed
 103/rcvr_run_final log_io_recovery.m:--- F> rcvr_load_local: can't load local wlog with state:1
 103/rcvr_run_final F> backtrace:
 
