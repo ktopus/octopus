@@ -1077,7 +1077,7 @@ recv:(ev_tstamp)_timeout
 		// по LSN
 		//
 		if (!xlog_eof (m_xlog))
-			say_warn ("%s: file '%s' is not correctly closed", __func__, xlog_filename (m_xlog));
+			say_warn ("%s: xlog file '%s' is not correctly closed", __func__, xlog_filename (m_xlog));
 
 		//
 		// Закрываем файл журнала
@@ -1097,7 +1097,7 @@ recv:(ev_tstamp)_timeout
 		m_xlog = xdir_open_for_read (g_wlog_dir, reader_lsn (self) + 1, NULL);
 		if (!m_xlog)
 		{
-			say_error ("%s: xlog with lsn %"PRIu64" is missed", __func__, reader_lsn (self) + 1);
+			say_error ("%s: xlog file with lsn %"PRIu64" is missed", __func__, reader_lsn (self) + 1);
 			reader_state_add (self, XLOG_READER_STATE_FAIL);
 			return 0;
 		}
