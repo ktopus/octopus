@@ -165,12 +165,12 @@ struct object_space
 	int statbase;
 
 	/**
-	 * @brief FIXME: ???
+	 * @brief Размер всех объектов таблицы
 	 */
 	size_t obj_bytes;
 
 	/**
-	 * @brief FIXME: ???
+	 * @brief Размер памяти, распределённой под все объекты таблицы
 	 */
 	size_t slab_bytes;
 
