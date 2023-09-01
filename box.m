@@ -1333,19 +1333,20 @@ info:(struct tbuf*)_out pfx:(const char*)_pfx dlm:(const char*)_dlm sfx:(const c
 
 		struct object_space* osp = self->object_space_registry[n];
 		tbuf_printf (_out, "%s  - n%s%i%s", _pfx, _dlm, n, _sfx);
-		tbuf_printf (_out, "%s    objects%s%i%s", _pfx, _dlm, [osp->index[0] size], _sfx);
-		tbuf_printf (_out, "%s    obj_bytes%s%zi%s", _pfx, _dlm, osp->obj_bytes, _sfx);
-		tbuf_printf (_out, "%s    slab_bytes%s%zi%s", _pfx, _dlm, osp->slab_bytes, _sfx);
+		tbuf_printf (_out, "%s    obj_bytes%s%"PRIu64"%s", _pfx, _dlm, osp->obj_bytes, _sfx);
+		tbuf_printf (_out, "%s    slab_bytes%s%"PRIu64"%s", _pfx, _dlm, osp->slab_bytes, _sfx);
 		tbuf_printf (_out, "%s    indexes%s%s", _pfx, _dlm, _sfx);
 
 		foreach_index (index, osp)
 		{
 				tbuf_printf (_out, "%s      - n%s%i%s", _pfx, _dlm, index->conf.n, _sfx);
-				tbuf_printf (_out, "%s        slots%s%i%s", _pfx, _dlm, [index slots], _sfx);
-				tbuf_printf (_out, "%s        bytes%s%zi%s", _pfx, _dlm, [index bytes], _sfx);
 				tbuf_printf (_out, "%s        type%s%s%s", _pfx, _dlm, index_type(index->conf.type), _sfx);
 				tbuf_printf (_out, "%s        unique%s%s%s", _pfx, _dlm, index->conf.unique ? "true" : "false", _sfx);
-				tbuf_printf (_out, "%s        cardinality%s%i%s", _pfx, _dlm, index->conf.cardinality, _sfx);
+				tbuf_printf (_out, "%s        notnull%s%s%s", _pfx, _dlm, index->conf.notnull ? "true" : "false", _sfx);
+				tbuf_printf (_out, "%s        cardinality%s%"PRIu32"%s", _pfx, _dlm, index->conf.cardinality, _sfx);
+				tbuf_printf (_out, "%s        objects%s%"PRIu32"%s", _pfx, _dlm, [index size], _sfx);
+				tbuf_printf (_out, "%s        slots%s%"PRIu32"%s", _pfx, _dlm, [index slots], _sfx);
+				tbuf_printf (_out, "%s        bytes%s%"PRIu64"%s", _pfx, _dlm, [index bytes], _sfx);
 				tbuf_printf (_out, "%s        fields%s%s", _pfx, _dlm, _sfx);
 				for (int i = 0; i < index->conf.cardinality; ++i)
 				{

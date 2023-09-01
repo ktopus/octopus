@@ -688,7 +688,7 @@ prepare_replace (struct box_op* _bop, size_t _cardinality, const void* _data, u3
 /**
  * @brief Полный размер заголовка для обычной записи объекта
  */
-#define tuple_overhead (sizeof (struct gc_oct_object) + sizeof (struct box_tuple))
+#define tuple_overhead (sizeof (struct tnt_object) + sizeof (struct box_tuple))
 
 /**
  * @brief Обновить объём используемой таблицей оперативной памяти под данные
@@ -698,16 +698,17 @@ bytes_usage (struct object_space* _osp, struct tnt_object* _obj, int _sign)
 {
 	switch (_obj->type)
 	{
-		case BOX_TUPLE:
-			_osp->obj_bytes += _sign*(tuple_bsize (_obj) + tuple_overhead);
-			break;
-
 		case BOX_SMALL_TUPLE:
 			_osp->obj_bytes += _sign*(tuple_bsize (_obj) + small_tuple_overhead);
 			break;
 
+		case BOX_TUPLE:
+			_osp->obj_bytes += _sign*(tuple_bsize (_obj) + tuple_overhead);
+			break;
+
 		default:
-			assert (false);
+			panic ("%s: unknown tuple type:%"PRIu8, __func__, _obj->type);
+			break;
 	}
 
 	_osp->slab_bytes += _sign*salloc_usable_size (_obj);
@@ -2177,16 +2178,16 @@ box_op_commit (struct box_op* _bop)
 		return;
 
 	//
-	// Если добавлена новая запись
-	//
-	if (_bop->obj)
-		bytes_usage (_bop->object_space, _bop->obj, +1);
-
-	//
-	// Если это изменение предыдущей записи
+	// Если это изменение предыдущей записи (удаление/обновление)
 	//
 	if (_bop->old_obj)
 		bytes_usage (_bop->object_space, _bop->old_obj, -1);
+
+	//
+	// Если добавлена новая запись (добавление/обновление)
+	//
+	if (_bop->obj)
+		bytes_usage (_bop->object_space, _bop->obj, +1);
 
 	TRACE_BOP_CELLS (_bop);
 
