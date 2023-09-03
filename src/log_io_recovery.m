@@ -86,6 +86,11 @@ struct Route
 @interface Recovery : Unknown<RecoverRow>
 	{
 		/**
+		 * @brief Синхронизатор работы с шардами
+		 */
+		ShardLocker* m_slocker;
+
+		/**
 		 * @brief @a ssn последней загруженной записи
 		 */
 		u64 m_ssn_last;
@@ -3469,6 +3474,7 @@ init
 {
 	[super init];
 
+	m_slocker = [[ShardLocker alloc] init_with_sid:SHARD_ID_UNDEFINED];
 	m_ssn_last = 0;
 
 	return self;
@@ -3477,6 +3483,8 @@ init
 -(id)
 free
 {
+	[m_slocker release];
+
 	return [super free];
 }
 
@@ -3534,10 +3542,15 @@ recover_row:(const struct row_v14*)_row source:(int)_source;
 				// Рассылаем данный тэг по всем шардам, которые на данный момент
 				// существуют. Они обязаны его обработать
 				//
+				// Прежде чем отправить запись шарду убеждаемся, что все операции
+				// с ним завершены
+				//
 				for (u16 i = 0; i < MAX_SHARDS; ++i)
 				{
-					if (g_shards[i].shard && ![g_shards[i].shard recover_row:_row source:_source])
+					wlock (rcvr_lock (i));
+					if (rcvr_shard (i) && ![rcvr_shard (i) recover_row:_row source:_source])
 						panic ("%s: shard:%"PRIu16"can't handle snap_final row", __func__, i);
+					wunlock (rcvr_lock (i));
 				}
 
 				break;
@@ -3554,12 +3567,17 @@ recover_row:(const struct row_v14*)_row source:(int)_source;
 				// В нормальном режиме команду о завершении загрузки журналов будут
 				// генерировать для себя сами шарды тогда, когда сами сочтут нужным
 				//
+				// Прежде чем отправить запись шарду убеждаемся, что все операции
+				// с ним завершены
+				//
 				if (rcvr_mode () != RCVR_MODE_NORMAL)
 				{
 					for (u16 i = 0; i < MAX_SHARDS; ++i)
 					{
-						if (g_shards[i].shard && ![g_shards[i].shard recover_row:_row source:_source])
+						wlock (rcvr_lock (i));
+						if (rcvr_shard (i) && ![rcvr_shard (i) recover_row:_row source:_source])
 							panic ("%s: can't send wlog_cut|TAG_SYS to shard:%"PRIu16, __func__, i);
+						wunlock (rcvr_lock (i));
 					}
 				}
 				break;
@@ -3631,9 +3649,9 @@ recover_row:(const struct row_v14*)_row source:(int)_source;
 	}
 
 	//
-	// Передаём шарду запись для обработки
+	// Передаём шарду запись для обработки через синхронизатор
 	//
-	return [shard recover_row:_row source:_source];
+	return [m_slocker recover_row:_row source:_source];
 }
 @end
 

@@ -4932,7 +4932,7 @@ raft_load_from (va_list _ap)
 	// в остальном будем работать напрямую с шардом, так как нам всё равно нужен
 	// доступ ко внутренним переменным класса, да и быстрее так будет
 	//
-	ShardLocker* locker = [[ShardLocker alloc] init_with:self];
+	ShardLocker* slocker = [[ShardLocker alloc] init_with_sid:self->m_id];
 
 	//
 	// Начинаем работу нити загрузки
@@ -4998,7 +4998,7 @@ raft_load_from (va_list _ap)
 		// Если в процессе загрузки данных с лидера возникло прервание по таймауту,
 		// ощибке или от другой нити
 		//
-		if (![reader load:locker timeout:cfg.wal_feeder_write_timeout])
+		if (![reader load:slocker timeout:cfg.wal_feeder_write_timeout])
 		{
 			//
 			// Состояние RETRY_LATER (если установлено только это состояние)
@@ -5081,11 +5081,15 @@ raft_load_from (va_list _ap)
 		// что очередной блок данных загружен и можно переходить в валидное
 		// состояние и нормально работать или удалять шард с инстанса
 		//
-		// Грузить данные через блокировщик здесь не обязательно, так как
-		// обработка wlog_cut выполняется без сохранения данных в журнале
+		// Из-за распараллеливания обработки записей нам здесь надо дождаться,
+		// чтобы все ранее запущенные записи были обработаны
 		//
 		if (([self->m_executor state] == SHARD_STATE_VALID_D) || (peer == new_peer) || !new_peer)
+		{
+			wlock (rcvr_lock (self->m_id));
 			[self recover_row:control_row (SHARD_ID_UNDEFINED, wlog_cut|TAG_SYS, 0, NULL, fiber->pool) source:SHARD_ROW_REMOTE];
+			wunlock (rcvr_lock (self->m_id));
+		}
 
 		//
 		// Если шард перешёл в валидное состояние и он не находится в режиме
@@ -5130,11 +5134,15 @@ raft_load_from (va_list _ap)
 	// Память нити здесь чистить не надо, она будет очищена автоматически при
 	// завершении нити
 	//
-	// Грузить данные через блокировщик здесь не обязательно, так как обработка
-	// wlog_cut выполняется без сохранения данных в журнале
+	// Из-за распараллеливания обработки записей нам здесь надо дождаться,
+	// чтобы все ранее запущенные записи были обработаны
 	//
 	if (self->m_load_from == fiber)
+	{
+		wlock (rcvr_lock (self->m_id));
 		[self recover_row:control_row (SHARD_ID_UNDEFINED, wlog_cut|TAG_SYS, 0, NULL, fiber->pool) source:SHARD_ROW_REMOTE];
+		wunlock (rcvr_lock (self->m_id));
+	}
 
 	//
 	// Отмечаем, что для данного шарда больше нет нитей загрузки (учитываем то,
@@ -5146,7 +5154,7 @@ raft_load_from (va_list _ap)
 	//
 	// Удаляем блокировщик и освобождаем свою ссылку на шард
 	//
-	[locker release];
+	[slocker release];
 }
 
 /**

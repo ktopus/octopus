@@ -865,8 +865,7 @@ static const i8 SHARD_STATE_REMOTE_WLOG = SHARD_STATE_REMOTE_WLOG_D;
 @end
 
 /**
- * @brief Блокировщик шарда для синхронизации операций загрузки данных через
- *        recover_row с другими операциями с шардом
+ * @brief Синхронизатор работы с шардами
  *
  * Мы не можем блокировать шард непосредственно в его методе recover_row, так
  * как он используется в том числе для начальной инициализации шарда при его
@@ -920,24 +919,25 @@ static const i8 SHARD_STATE_REMOTE_WLOG = SHARD_STATE_REMOTE_WLOG_D;
  *       загрузку данных с лидера. Правда здесь придётся учитывать переконвертацию
  *       данных, которую делает при загрузки записей с лидера recover_row шарда.
  */
-@interface ShardLocker : Unknown<Shard>
+@interface ShardLocker : Unknown<RecoverRow>
 	{
 		/**
-		 * @brief Запоминаем ссылку на шард
+		 * @brief Идентификатор шарда, с которым связан данный синхронизатор
 		 *
-		 * Пока блокировщик существует будет существовать и связанный с ним
-		 * шард, так как блокировщик держит на него ссылку.
+		 * Синхронизатор не обязательно связан с каким-то шардом. В этом случае
+		 * требуется, чтобы в записи был указан шард, для которого предназначена
+		 * эта запись.
 		 */
-		id<Shard> m_self;
+		u16 m_sid;
 	}
 
 	/**
-	 * @brief Создание блокировщика
+	 * @brief Создание синхронизатора
 	 */
-	-(ShardLocker*) init_with:(id<Shard>)_self;
+	-(ShardLocker*) init_with_sid:(u16)_sid;
 
 	/**
-	 * @brief Окончательное удаление блокировщика
+	 * @brief Окончательное удаление снхронизатора
 	 */
 	-(id) free;
 
@@ -950,39 +950,6 @@ static const i8 SHARD_STATE_REMOTE_WLOG = SHARD_STATE_REMOTE_WLOG_D;
 	 */
 	/** @{*/
 	-(const struct row_v14*) recover_row:(const struct row_v14*)_row source:(int)_source;
-	/** @}*/
-
-	/**
-	 * @name Реализация методов протокола Shard
-	 *
-	 * Реализация данных методов просто перенаправляет вызовы к связанному с
-	 * блокировщиком объекту шарда. Никаких дополнительных блокировок здесь не
-	 * выполняется. Данный интерфейс реализуется только для возможности
-	 * использовать блокировщика вместо собственно шарда.
-	 */
-	/** @{*/
-	-(u16) id;
-	-(u8) type;
-	-(u64) lsn;
-	-(u64) scn;
-	-(u64) term;
-	-(u8) role;
-	-(u8) mode;
-	-(u8) peer:(int)_idx;
-	-(int) peers_count;
-	-(id<Executor>) executor;
-	-(struct shard_op*) sop:(u32)_peers_crc;
-	-(int) availability;
-	-(u64) submit:(u16)_tag len:(u32)_len data:(const void*)_data;
-	-(u64) submit_sop:(struct shard_op*)_sop;
-	-(void) force_follower;
-	-(void) force_leader;
-	-(u64) snapshot:(XLog*)_snap ssn:(u64)_ssn;
-	-(void) info:(struct tbuf*)_out pfx:(const char*)_pfx dlm:(const char*)_dlm sfx:(const char*)_sfx;
-	-(void) run;
-	-(void) run:(u8)_peer;
-	-(void) stop;
-	-(void) remove;
 	/** @}*/
 @end
 
