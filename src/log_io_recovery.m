@@ -3492,8 +3492,8 @@ recover_row:(const struct row_v14*)_row source:(int)_source;
 	if ((_row->tag&TAG_TYPE_MASK) == TAG_SNAP)
 	{
 		if ((m_ssn_last + 1) != _row->ssn)
-			panic ("snapshot unrecoverable error found: row ssn == %"PRIu64" but must be %"PRIu64,
-				   _row->ssn, m_ssn_last + 1);
+			panic ("snapshot unrecoverable error found: row ssn == %"PRIu64" but "
+				   "must be %"PRIu64, _row->ssn, m_ssn_last + 1);
 
 		m_ssn_last = _row->ssn;
 	}
@@ -3595,8 +3595,10 @@ recover_row:(const struct row_v14*)_row source:(int)_source;
 		//
 		if ((_row->len < sizeof (struct shard_op)) || (_row->len != sop_size (_row->data)))
 		{
-			panic ("%s: row:%"PRIu64" with tag %s has wrong size:%"PRIu32" (must be:%"PRIu32"), row->data = [%s]", __func__, _row->lsn,
-				   xlog_tag_to_a (_row->tag, NULL), _row->len, (u32)sop_size (_row->data), buf_to_hex (_row->len, _row->data, NULL));
+			panic ("%s: row:%"PRIu64" with tag %s has wrong size:%"PRIu32" (must "
+				   "be:%"PRIu32"), row->data = [%s]", __func__, _row->lsn,
+				   xlog_tag_to_a (_row->tag, NULL), _row->len, (u32)sop_size (_row->data),
+				   buf_to_hex (_row->len, _row->data, NULL));
 		}
 
 		//
@@ -3622,8 +3624,9 @@ recover_row:(const struct row_v14*)_row source:(int)_source;
 	//
 	if (!shard)
 	{
-		say_warn ("%s: found tail row for shard:%"PRIu16" with lsn:%"PRIu64", scn:%"PRIu64", ssn:%"PRIu64", tag = %s",
-				  __func__, _row->shard_id, _row->lsn, _row->scn, _row->ssn, xlog_tag_to_a (_row->tag, NULL));
+		say_warn ("%s: found tail row for shard:%"PRIu16" with lsn:%"PRIu64", "
+				  "scn:%"PRIu64", ssn:%"PRIu64", tag = %s", __func__, _row->shard_id,
+				  _row->lsn, _row->scn, _row->ssn, xlog_tag_to_a (_row->tag, NULL));
 		return _row;
 	}
 
