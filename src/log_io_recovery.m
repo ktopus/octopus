@@ -26,6 +26,7 @@
 #include <log_io.h>
 #include <log_io_wlog.h>
 #include <log_io_reader.h>
+#include <log_io_slocker.h>
 #include <log_io_raft.h>
 
 #include "log_io_recovery.h"
@@ -1082,85 +1083,96 @@ rcvr_udp_notify ()
 			id<Shard> shard = rcvr_shard (i);
 
 			//
-			// Пропускаем несуществующие локально шарды и шарды в нерабочем состоянии
+			// Пропускаем несуществующие локально шарды
 			//
-			if (!shard || ([[shard executor] state] != SHARD_STATE_VALID_D))
+			if (!shard)
 				continue;
 
 			//
-			// Только лидер рассылает сообщения о конфигурации шарда
+			// Синхронизируем доступ к шарду
 			//
-			if ([shard role] != SHARD_ROLE_LEADER)
-				continue;
+			rlock (rcvr_lock (i));
 
 			//
-			// Конфигурация шарда в формате, соответствующем текущей конфигурации
-			// инстанса
+			// Рассылаем данные только для инициализированных и валидных
+			// шардов, для которых данный инстанс является лидером
 			//
-			// Здесь мы можем себе позволить рассылать максимально компактные
-			// сообщения, так как получающие их инстансы должны реагировать на
-			// них только если их конфигурации совпадают с конфигураций лидера
-			//
-			// Кроме этого эти сообщения рассылаются довольно часто, поэтому чем
-			// компактнее они будут, тем лучше
-			//
-			struct shard_op* sop = [shard sop:cfg_peers_crc ()];
-
-			//
-			// Число инстансов в конфигурации
-			//
-			u8 speers_count = sop_peers_count (sop);
-			//
-			// Инстансы конфигурации
-			//
-			const u8* speers = sop_peers (sop);
-
-			//
-			// Заголовок @a iproto сообщения
-			//
-			// Чтобы не вводить новые коды сообщений используем код PING. В
-			// основном коде он используется для реализации @a iproto запросов
-			// к серверу для подтверждения связи с ним, поэтому его использование
-			// для UDP-сообщений никак не будет этому мешать
-			//
-			struct iproto header = {.msg_code = MSG_PING, .shard_id = [shard id],
-									.data_len = sizeof (sop->type) +
-												sizeof (sop->mode) +
-												sizeof (sop->term) +
-												sizeof (sop->peers_crc) +
-												sizeof (speers_count) +
-												speers_count };
-
-			//
-			// Список блоков памяти, из которых будет собираться сообщение
-			//
-			struct iovec iov[] =
-				{
-					{&header        , sizeof (header)        },
-					{&sop->type     , sizeof (sop->type)     },
-					{&sop->mode     , sizeof (sop->mode)     },
-					{&sop->term     , sizeof (sop->term)     },
-					{&sop->peers_crc, sizeof (sop->peers_crc)},
-					{&speers_count  , sizeof (speers_count)  },
-					{(void*)speers  , speers_count           }
-				};
-
-			//
-			// Итоговое сообщение для отправки инстансам
-			//
-			struct msghdr msg = {.msg_namelen = sizeof (struct sockaddr_in),
-								 .msg_iov = iov, .msg_iovlen = nelem (iov)};
-
-			//
-			// Рассылаем сообщение о конфигурации шарда по всем инстансам кроме
-			// себя
-			//
-			for (u8 j = 0; j < peer_count; ++j)
+			if (([shard role] == SHARD_ROLE_LEADER) && [shard executor] && ([[shard executor] state] == SHARD_STATE_VALID_D))
 			{
-				msg.msg_name = &peers[j];
-				if (sendmsg (sock, &msg, 0) < 0)
-					say_syserror ("sendmsg");
+				//
+				// Конфигурация шарда в формате, соответствующем текущей конфигурации
+				// инстанса
+				//
+				// Здесь мы можем себе позволить рассылать максимально компактные
+				// сообщения, так как получающие их инстансы должны реагировать на
+				// них только если их конфигурации совпадают с конфигураций лидера
+				//
+				// Кроме этого эти сообщения рассылаются довольно часто, поэтому чем
+				// компактнее они будут, тем лучше
+				//
+				struct shard_op* sop = [shard sop:cfg_peers_crc ()];
+
+				//
+				// Число инстансов в конфигурации
+				//
+				u8 speers_count = sop_peers_count (sop);
+				//
+				// Инстансы конфигурации
+				//
+				const u8* speers = sop_peers (sop);
+
+				//
+				// Заголовок @a iproto сообщения
+				//
+				// Чтобы не вводить новые коды сообщений используем код PING. В
+				// основном коде он используется для реализации @a iproto запросов
+				// к серверу для подтверждения связи с ним, поэтому его использование
+				// для UDP-сообщений никак не будет этому мешать
+				//
+				struct iproto header = {.msg_code = MSG_PING, .shard_id = [shard id],
+										.data_len = sizeof (sop->type) +
+													sizeof (sop->mode) +
+													sizeof (sop->term) +
+													sizeof (sop->peers_crc) +
+													sizeof (speers_count) +
+													speers_count };
+
+				//
+				// Список блоков памяти, из которых будет собираться сообщение
+				//
+				struct iovec iov[] =
+					{
+						{&header        , sizeof (header)        },
+						{&sop->type     , sizeof (sop->type)     },
+						{&sop->mode     , sizeof (sop->mode)     },
+						{&sop->term     , sizeof (sop->term)     },
+						{&sop->peers_crc, sizeof (sop->peers_crc)},
+						{&speers_count  , sizeof (speers_count)  },
+						{(void*)speers  , speers_count           }
+					};
+
+				//
+				// Итоговое сообщение для отправки инстансам
+				//
+				struct msghdr msg = {.msg_namelen = sizeof (struct sockaddr_in),
+									 .msg_iov = iov, .msg_iovlen = nelem (iov)};
+
+				//
+				// Рассылаем сообщение о конфигурации шарда по всем инстансам кроме
+				// себя
+				//
+				for (u8 j = 0; j < peer_count; ++j)
+				{
+					msg.msg_name = &peers[j];
+					if (sendmsg (sock, &msg, 0) < 0)
+						say_syserror ("sendmsg");
+				}
 			}
+
+			//
+			// Синхронизируем доступ к шарду
+			//
+			runlock (rcvr_lock (i));
 		}
 
 		fiber_gc ();

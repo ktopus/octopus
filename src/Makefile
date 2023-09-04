@@ -26,6 +26,7 @@ obj-log-io += src/log_io_wlog.o
 obj-log-io += src/log_io_reader.o
 obj-log-io += src/log_io_executor.o
 obj-log-io += src/log_io_run_crc.o
+obj-log-io += src/log_io_slocker.o
 obj-log-io += src/log_io_raft.o
 obj-log-io += src/log_io_recovery.o
 

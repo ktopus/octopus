@@ -95,38 +95,6 @@ release
 }
 @end
 
-@implementation ShardLocker
--(ShardLocker*)
-init_with_sid:(u16)_sid
-{
-	[super init];
-
-	m_sid = _sid;
-
-	return self;
-}
-
--(id)
-free
-{
-	return [super free];
-}
-
--(const struct row_v14*)
-recover_row:(const struct row_v14*)_row source:(int)_source
-{
-	u16 sid = (m_sid < MAX_SHARDS) ? m_sid : _row->shard_id;
-	assert (sid < MAX_SHARDS);
-	assert (rcvr_shard (sid));
-
-	rlock (rcvr_lock (sid));
-	_row = [rcvr_shard (sid) recover_row:_row source:_source];
-	runlock (rcvr_lock (sid));
-
-	return _row;
-}
-@end
-
 /**
  * @brief Сравнение двух указателей на имена для сортировки с использованием
  *        qsort и поиска с использованием bsearch
