@@ -742,9 +742,8 @@ rcvr_mode ()
 id<Shard>
 rcvr_shard (u16 _sid)
 {
-	if (_sid < MAX_SHARDS)
-		return g_shards[_sid].shard;
-	return nil;
+	assert (_sid < MAX_SHARDS);
+	return g_shards[_sid].shard;
 }
 
 struct rwlock*
@@ -3500,8 +3499,12 @@ recover_row:(const struct row_v14*)_row source:(int)_source;
 	if ((_row->tag&TAG_TYPE_MASK) == TAG_SNAP)
 	{
 		if ((m_ssn_last + 1) != _row->ssn)
-			panic ("snapshot unrecoverable error found: row ssn == %"PRIu64" but "
-				   "must be %"PRIu64, _row->ssn, m_ssn_last + 1);
+		{
+			say_error ("%s: snapshot unrecoverable error found: row ssn == %"PRIu64" but "
+					   "must be %"PRIu64, __func__, _row->ssn, m_ssn_last + 1);
+
+			return NULL;
+		}
 
 		m_ssn_last = _row->ssn;
 	}
@@ -3543,7 +3546,8 @@ recover_row:(const struct row_v14*)_row source:(int)_source;
 				// существуют. Они обязаны его обработать
 				//
 				// Прежде чем отправить запись шарду убеждаемся, что все операции
-				// с ним завершены
+				// через синхронизатор с ним завершены. Для этого используем
+				// захват блокировки шарда на запись
 				//
 				for (u16 i = 0; i < MAX_SHARDS; ++i)
 				{
@@ -3568,7 +3572,8 @@ recover_row:(const struct row_v14*)_row source:(int)_source;
 				// генерировать для себя сами шарды тогда, когда сами сочтут нужным
 				//
 				// Прежде чем отправить запись шарду убеждаемся, что все операции
-				// с ним завершены
+				// через синхронизатор с ним завершены. Для этого используем
+				// захват блокировки шарда на запись
 				//
 				if (rcvr_mode () != RCVR_MODE_NORMAL)
 				{
@@ -3583,8 +3588,8 @@ recover_row:(const struct row_v14*)_row source:(int)_source;
 				break;
 
 			default:
-				panic ("%s: unknown tag:%s", __func__, xlog_tag_to_a (_row->tag, NULL));
-				break;
+				say_error ("%s: unknown tag:%s", __func__, xlog_tag_to_a (_row->tag, NULL));
+				return NULL;
 		}
 
 		//
@@ -3596,7 +3601,7 @@ recover_row:(const struct row_v14*)_row source:(int)_source;
 	//
 	// Шард, к которому будет применяться запись
 	//
-	id<Shard> shard = g_shards[_row->shard_id].shard;
+	id<Shard> shard = rcvr_shard (_row->shard_id);
 
 	//
 	// Команда создания шарда в снапшоте или журнале
@@ -3606,25 +3611,26 @@ recover_row:(const struct row_v14*)_row source:(int)_source;
 		//
 		// Шарда здесь быть не может
 		//
-		assert (!shard);
-
-		//
-		// Проверяем, что запись имеет блок данных достаточного размера
-		//
-		if ((_row->len < sizeof (struct shard_op)) || (_row->len != sop_size (_row->data)))
+		if (shard)
 		{
-			panic ("%s: row:%"PRIu64" with tag %s has wrong size:%"PRIu32" (must "
-				   "be:%"PRIu32"), row->data = [%s]", __func__, _row->lsn,
-				   xlog_tag_to_a (_row->tag, NULL), _row->len, (u32)sop_size (_row->data),
-				   buf_to_hex (_row->len, _row->data, NULL));
+			say_error ("%s: got row:%"PRIu64" with tag:%s but shard:%"PRIu16" allready exists",
+					   __func__, _row->lsn, xlog_tag_to_a (_row->tag, NULL), _row->shard_id);
+
+			return NULL;
 		}
 
 		//
-		// Конфигурация шарда из записи
+		// Проверяем конфигурацию шарда из записи
 		//
-		struct shard_op* sop = (struct shard_op*)_row->data;
-		assert (sop->peers_crc == 0);
-		assert (sop_validate (sop_size (sop), sop));
+		struct shard_op* sop = sop_validate (_row->len, _row->data);
+		if (!sop || (sop->peers_crc != 0))
+		{
+			say_error ("%s: row:%"PRIu64" with tag %s has invalid sop, row->data = [%s]",
+					   __func__, _row->lsn, xlog_tag_to_a (_row->tag, NULL),
+					   buf_to_hex (_row->len, _row->data, NULL));
+
+			return NULL;
+		}
 
 		//
 		// Создаём "болванку" шарда с заданным идентификатором. Она будет
@@ -3634,11 +3640,11 @@ recover_row:(const struct row_v14*)_row source:(int)_source;
 	}
 
 	//
-	// Обнаружен "хвост" от удалённых шардов. Несмотря на все предосторожности
-	// такое всё же возможно, если в снапшоте сохранился шард, по которому давно
-	// не было активности и поэтому загрузка журнала после загрузки снапшота
-	// началась с файла, в котором есть записи от позднее удалённых шардов.
-	// Ничего страшного, такие записи просто пропускаем
+	// Обнаружен "хвост" от несуществующих на инстансе шардов. Несмотря на все
+	// предосторожности такое всё же возможно, если в снапшоте сохранился шард,
+	// по которому давно не было активности и поэтому загрузка журнала после
+	// загрузки снапшота началась с файла, в котором есть записи от позднее
+	// удалённых шардов. Ничего страшного, такие записи просто пропускаем
 	//
 	if (!shard)
 	{
@@ -3649,7 +3655,9 @@ recover_row:(const struct row_v14*)_row source:(int)_source;
 	}
 
 	//
-	// Передаём шарду запись для обработки через синхронизатор
+	// Передаём шарду запись для обработки через синхронизатор. Нам это нужно,
+	// чтобы синхронизировать передачу шарду служебных записей в случае, если
+	// он реализует параллельную обработку записей
 	//
 	return [m_slocker recover_row:_row source:_source];
 }

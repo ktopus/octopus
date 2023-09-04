@@ -488,6 +488,14 @@ xlog_tag_to_a (u16 _tag, char* _buf)
 }
 
 struct row_v14*
+row_dup (const struct row_v14* _row)
+{
+	struct row_v14* row = palloc (fiber->pool, sizeof (*_row) + _row->len);
+	memcpy (row, _row, sizeof (*_row) + _row->len);
+	return row;
+}
+
+struct row_v14*
 control_row (u16 _sid, u16 _tag, u32 _len, const void* _data, struct palloc_pool* _pool)
 {
 	assert ((_tag&TAG_TYPE_MASK) == TAG_SYS);
@@ -717,9 +725,6 @@ sop_dup (const struct shard_op* _sop, u32 _peers_crc, struct palloc_pool* _pool)
 struct shard_op*
 sop_validate (u32 _len, const void* _data)
 {
-	assert (_len > 0);
-	assert (_data);
-
 	struct shard_op* sop = NULL;
 
 	@try

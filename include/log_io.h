@@ -1028,6 +1028,11 @@ struct octopus_cfg_peer* cfg_peer_by_name (const char* _name);
 const char* xlog_tag_to_a (u16 _tag, char* _buf);
 
 /**
+ * Скопировать запись в пул нити
+ */
+struct row_v14* row_dup (const struct row_v14* _row);
+
+/**
  * @brief Создать управляющую запись с заданными параметрами
  *
  * @param[in] _sid идентификатор шарда

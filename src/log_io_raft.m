@@ -6004,8 +6004,7 @@ recover_row:(const struct row_v14*)_row source:(int)_source
 			struct row_v14* row = (void*)_row;
 			if (_row->tag == (shard_create|TAG_SNAP))
 			{
-				row = palloc (fiber->pool, sizeof (*_row) + _row->len);
-				memcpy (row, _row, sizeof (*_row) + _row->len);
+				row = row_dup (_row);
 				row->tag = shard_create|TAG_WLOG;
 				row->ssn = 0;
 			}
@@ -6187,8 +6186,7 @@ recover_row:(const struct row_v14*)_row source:(int)_source
 			struct row_v14* row = (void*)_row;
 			if (_row->tag == (shard_final|TAG_SNAP))
 			{
-				row = palloc (fiber->pool, sizeof (*_row) + _row->len);
-				memcpy (row, _row, sizeof (*_row) + _row->len);
+				row = row_dup (_row);
 				row->tag = shard_final|TAG_WLOG;
 				row->ssn = 0;
 			}
