@@ -117,17 +117,13 @@ recover_row:(const struct row_v14*)_row source:(int)_source
 {
 	u16 sid = (m_sid < MAX_SHARDS) ? m_sid : _row->shard_id;
 	assert (sid < MAX_SHARDS);
+	assert (rcvr_shard (sid));
 
-	if (rcvr_shard (sid))
-	{
-		rlock (rcvr_lock (sid));
-		_row = [rcvr_shard (sid) recover_row:_row source:_source];
-		runlock (rcvr_lock (sid));
+	rlock (rcvr_lock (sid));
+	_row = [rcvr_shard (sid) recover_row:_row source:_source];
+	runlock (rcvr_lock (sid));
 
-		return _row;
-	}
-
-	return NULL;
+	return _row;
 }
 @end
 
