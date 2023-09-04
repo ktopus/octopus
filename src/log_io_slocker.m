@@ -8,7 +8,6 @@
 #include <config.h>
 
 #include <say.h>
-
 #include <log_io_recovery.h>
 
 #include "log_io_slocker.h"
@@ -323,12 +322,7 @@ slocker_get_worker ()
 			// нам об этом сигнал
 			//
 			yield ();
-
-			//
-			// На всякий случай удаляем себя из списка нитей, которые ждут
-			// прихода асинхронного сигнала на продолжение работы
-			//
-			fiber_cancel_wake (fiber);
+			assert (!fiber->wake_link.tqe_prev);
 		}
 	}
 
@@ -405,14 +399,14 @@ slocker_recover_row (u16 _sid, const struct row_v14* _row, int _source)
 	// Здесь всё OK и нам нужен свободный обработчик для параллелизации
 	// обработки записи
 	//
-	Fiber* f = slocker_get_worker ();
-	if (!f)
+	Fiber* worker = slocker_get_worker ();
+	if (!worker)
 		return NULL;
 
 	//
 	// Передаём обработчику данные для обработки
 	//
-	resume (f, &(struct SLWArgs){_sid, _row, _source});
+	resume (worker, &(struct SLWArgs){_sid, _row, _source});
 
 	//
 	// Здесь у нас получается отложенная реакция на остановку загрузки, так
