@@ -481,7 +481,7 @@ recover_row:(const struct row_v14*)_row source:(int)_source;
 			//
 			// Если ожидание прервано, то возвращаем признак остановки загрузки
 			//
-			if (fiber_sleep (cfg.long_op_wait) < 0)
+			if (fiber_idle () < 0)
 				return NULL;
 		}
 	}
