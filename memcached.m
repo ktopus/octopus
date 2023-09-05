@@ -978,7 +978,7 @@ memcached_free_idx (CStringHash* _index, u32 _blimit)
 			// В случае прерывания операции паникуем, так как очистку
 			// памяти прерывать нельзя
 			//
-			if (fiber_sleep (cfg.long_op_delay) < 0)
+			if (fiber_idle () < 0)
 				panic ("%s: operation cancelled", __func__);
 		}
 
