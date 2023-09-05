@@ -234,6 +234,15 @@ cfg_peers_init ()
 	}
 }
 
+int
+fiber_opdelay ()
+{
+	if (cfg.long_op_delay > 0.0)
+		return fiber_sleep (cfg.long_op_delay);
+
+	return fiber_idle ();
+}
+
 void
 cfg_peers_reset ()
 {
