@@ -3173,52 +3173,52 @@ status open
 
 \begin_layout Plain Layout
 
-      limit_maxbytes: 10243452342
+      limit_maxbytes: 536870912
 \end_layout
 
 \begin_layout Plain Layout
 
-      curr_connections: 2
+      curr_connections: 0
 \end_layout
 
 \begin_layout Plain Layout
 
-      total_connections: 2456
+      total_connections: 0
 \end_layout
 
 \begin_layout Plain Layout
 
-      connection_structures: 2
+      connection_structures: 0
 \end_layout
 
 \begin_layout Plain Layout
 
-      bytes_read: 1242098
+      bytes_read: 329571
 \end_layout
 
 \begin_layout Plain Layout
 
-      bytes_written: 442212312
+      bytes_written: 239688
 \end_layout
 
 \begin_layout Plain Layout
 
-      cmd_set: 345
+      cmd_set: 9987
 \end_layout
 
 \begin_layout Plain Layout
 
-      cmd_get: 435
+      cmd_get: 0
 \end_layout
 
 \begin_layout Plain Layout
 
-      get_hits: 365
+      get_hits: 0
 \end_layout
 
 \begin_layout Plain Layout
 
-      get_misses: 984
+      get_misses: 0
 \end_layout
 
 \begin_layout Plain Layout
@@ -3228,27 +3228,27 @@ status open
 
 \begin_layout Plain Layout
 
-      memcached_obj_bytes: 12351123
+      memcached_obj_bytes: 399480
 \end_layout
 
 \begin_layout Plain Layout
 
-      memcached_slab_bytes: 34563211
+      memcached_slab_bytes: 479376
 \end_layout
 
 \begin_layout Plain Layout
 
-      memcached_index_size: 34562
+      memcached_index_size: 9987
 \end_layout
 
 \begin_layout Plain Layout
 
-      memcached_index_slots: 23453
+      memcached_index_slots: 16384
 \end_layout
 
 \begin_layout Plain Layout
 
-      memcached_index_bytes: 43213
+      memcached_index_bytes: 266304 
 \end_layout
 
 \end_inset
