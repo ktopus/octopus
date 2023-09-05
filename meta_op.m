@@ -80,7 +80,7 @@ create_index_fill (Index<BasicIndex>* _from, Index<BasicIndex>* _to, bool _uniqu
 		//
 		if ((_blimit > 0) && (count%_blimit == 0))
 		{
-			if (fiber_idle () < 0)
+			if (fiber_opdelay () < 0)
 				iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "create index operation cancelled");
 		}
 
@@ -297,7 +297,7 @@ drop_osp (struct object_space* _osp, u32 _blimit)
 				// В случае прерывания операции паникуем, так как очистку
 				// памяти прерывать нельзя
 				//
-				if (fiber_idle () < 0)
+				if (fiber_opdelay () < 0)
 					panic ("%s: operation cancelled", __func__);
 			}
 
