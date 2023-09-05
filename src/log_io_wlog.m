@@ -549,7 +549,7 @@ _wlog_commit_row (_WLog* _wlog, u64* _scn, struct wlog_reply* _reply, const stru
 	//
 	// Оптимизированный отладочный вывод
 	//
-	if ((cfg.log_level >= 6) && _scn)
+	if ((cfg.log_level > 6) && _scn)
 	{
 		struct tbuf out = TBUF (NULL, 0, fiber->pool);
 		print_row (&out, _row, NULL, NULL);
