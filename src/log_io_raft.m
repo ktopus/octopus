@@ -5082,15 +5082,8 @@ raft_load_from (va_list _ap)
 		// что очередной блок данных загружен и можно переходить в валидное
 		// состояние и нормально работать или удалять шард с инстанса
 		//
-		// Из-за распараллеливания обработки записей нам здесь надо дождаться,
-		// чтобы все ранее запущенные записи были обработаны
-		//
 		if (([self->m_executor state] == SHARD_STATE_VALID_D) || (peer == new_peer) || !new_peer)
-		{
-			wlock (rcvr_lock (self->m_id));
-			[self recover_row:control_row (SHARD_ID_UNDEFINED, wlog_cut|TAG_SYS, 0, NULL, fiber->pool) source:SHARD_ROW_REMOTE];
-			wunlock (rcvr_lock (self->m_id));
-		}
+			[slocker recover_row:control_row (SHARD_ID_UNDEFINED, wlog_cut|TAG_SYS, 0, NULL, fiber->pool) source:SHARD_ROW_REMOTE];
 
 		//
 		// Если шард перешёл в валидное состояние и он не находится в режиме
@@ -5139,11 +5132,7 @@ raft_load_from (va_list _ap)
 	// чтобы все ранее запущенные записи были обработаны
 	//
 	if (self->m_load_from == fiber)
-	{
-		wlock (rcvr_lock (self->m_id));
-		[self recover_row:control_row (SHARD_ID_UNDEFINED, wlog_cut|TAG_SYS, 0, NULL, fiber->pool) source:SHARD_ROW_REMOTE];
-		wunlock (rcvr_lock (self->m_id));
-	}
+		[slocker recover_row:control_row (SHARD_ID_UNDEFINED, wlog_cut|TAG_SYS, 0, NULL, fiber->pool) source:SHARD_ROW_REMOTE];
 
 	//
 	// Отмечаем, что для данного шарда больше нет нитей загрузки (учитываем то,

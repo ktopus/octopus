@@ -3557,16 +3557,10 @@ recover_row:(const struct row_v14*)_row source:(int)_source;
 				// Рассылаем данный тэг по всем шардам, которые на данный момент
 				// существуют. Они обязаны его обработать
 				//
-				// Прежде чем отправить запись шарду убеждаемся, что все операции
-				// через синхронизатор с ним завершены. Для этого используем
-				// захват блокировки шарда на запись
-				//
 				for (u16 i = 0; i < MAX_SHARDS; ++i)
 				{
-					wlock (rcvr_lock (i));
-					if (rcvr_shard (i) && ![rcvr_shard (i) recover_row:_row source:_source])
+					if (rcvr_shard (i) && ![m_slocker recover_row:_row source:_source shard:i])
 						panic ("%s: shard:%"PRIu16"can't handle snap_final row", __func__, i);
-					wunlock (rcvr_lock (i));
 				}
 
 				break;
@@ -3583,18 +3577,12 @@ recover_row:(const struct row_v14*)_row source:(int)_source;
 				// В нормальном режиме команду о завершении загрузки журналов будут
 				// генерировать для себя сами шарды тогда, когда сами сочтут нужным
 				//
-				// Прежде чем отправить запись шарду убеждаемся, что все операции
-				// через синхронизатор с ним завершены. Для этого используем
-				// захват блокировки шарда на запись
-				//
 				if (rcvr_mode () != RCVR_MODE_NORMAL)
 				{
 					for (u16 i = 0; i < MAX_SHARDS; ++i)
 					{
-						wlock (rcvr_lock (i));
-						if (rcvr_shard (i) && ![rcvr_shard (i) recover_row:_row source:_source])
+						if (rcvr_shard (i) && ![m_slocker recover_row:_row source:_source shard:i])
 							panic ("%s: can't send wlog_cut|TAG_SYS to shard:%"PRIu16, __func__, i);
-						wunlock (rcvr_lock (i));
 					}
 				}
 				break;
