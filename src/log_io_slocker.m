@@ -89,10 +89,11 @@ struct SLWArgs
 	/**
 	 * @brief Источник записи
 	 *
-	 * Не смотря на то, что для записей, передаваемых обработчикам, всегда выставлен
-	 * источник @a SHARD_ROW_REMOTE всё равно передаём данный параметр. Это позволяет
-	 * сделать логику обработчика общей и сосредоточить условия разделения записей
-	 * на обрабатываемые синхронно и асинхронно в одном месте.
+	 * Не смотря на то, что для записей, передаваемых обработчикам, всегда
+	 * выставлен источник @a SHARD_ROW_REMOTE всё равно передаём данный
+	 * параметр. Это позволяет сделать логику обработчика общей и сосредоточить
+	 * условия разделения записей на обрабатываемые синхронно и асинхронно в
+	 * одном месте.
 	 */
 	int source;
 };
@@ -352,7 +353,9 @@ slocker_recover_row (u16 _sid, const struct row_v14* _row, int _source)
 {
 	assert (_sid < MAX_SHARDS);
 	assert (_row);
+	assert ((_row->shard_id == SHARD_ID_UNDEFINED) || (_row->shard_id == _sid));
 	assert ((_source == SHARD_ROW_LOCAL) || (_source == SHARD_ROW_REMOTE));
+	assert (rcvr_shard (_sid));
 
 	//
 	// Если пришла запись на обработку шарду, который выполняет длительную
@@ -449,8 +452,7 @@ slocker_recover_row (u16 _sid, const struct row_v14* _row, int _source)
 	// обработки записи
 	//
 	Fiber* worker = slocker_get_worker ();
-	if (!worker)
-		return NULL;
+	assert (worker);
 
 	//
 	// Передаём обработчику данные для обработки
@@ -492,8 +494,8 @@ recover_row:(const struct row_v14*)_row source:(int)_source shard:(u16)_sid
 {
 	assert (_row);
 	assert ((_source == SHARD_ROW_LOCAL) || (_source == SHARD_ROW_REMOTE));
-	assert (m_sid == SHARD_ID_UNDEFINED);
 	assert (_sid < MAX_SHARDS);
+	assert ((m_sid == SHARD_ID_UNDEFINED) || (m_sid == _sid));
 
 	//
 	// Передаём запись шарду на обработку
@@ -509,7 +511,6 @@ recover_row:(const struct row_v14*)_row source:(int)_source;
 
 	u16 sid = (m_sid < MAX_SHARDS) ? m_sid : _row->shard_id;
 	assert (sid < MAX_SHARDS);
-	assert (rcvr_shard (sid));
 
 	//
 	// Передаём запись шарду на обработку
