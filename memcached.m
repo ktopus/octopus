@@ -78,7 +78,7 @@ enum MC_Tag
 /**
  * @brief Код объекта, заворачиваемого в структуру tnt_object
  */
-static const u8 MC_OBJECT = 1;
+#define MC_OBJECT 1
 
 /**
  * @brief Коды сообщений @a iproto для реализации протокола Memcached
