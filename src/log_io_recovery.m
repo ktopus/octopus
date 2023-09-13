@@ -1094,10 +1094,16 @@ rcvr_udp_notify ()
 			rlock (rcvr_lock (i));
 
 			//
+			// Снова проверяем шард, который мог быть удалён, пока мы ждали
+			// блокировку
+			//
+			shard = rcvr_shard (i);
+
+			//
 			// Рассылаем данные только для инициализированных и валидных
 			// шардов, для которых данный инстанс является лидером
 			//
-			if (([shard role] == SHARD_ROLE_LEADER) && [shard executor] && ([[shard executor] state] == SHARD_STATE_VALID_D))
+			if (shard && ([shard role] == SHARD_ROLE_LEADER) && [shard executor] && ([[shard executor] state] == SHARD_STATE_VALID_D))
 			{
 				//
 				// Конфигурация шарда в формате, соответствующем текущей конфигурации
@@ -1448,25 +1454,13 @@ rcvr_udp_check ()
 	if (udp_hb_delay < 1.0/3)
 		udp_hb_delay = 1.0/3;
 
-	//
-	// Инициализируем таймер, по которому нам будет передаваться управление
-	// с заданной периодичностью
-	//
-	ev_timer timer = { .coro = 1 };
-	ev_timer_init (&timer, (void*)fiber, udp_hb_delay*2, 0);
-
 	for (;;)
 	{
 		//
 		// Ждём заданное время
 		//
-		ev_timer_start (&timer);
-
-		void* s = yield ();
-		(void)s;
-		assert (s == &timer);
-
-		ev_timer_stop (&timer);
+		if (fiber_sleep (udp_hb_delay*2) < 0)
+			break;
 
 		//
 		// Если находимся в режимах local/remote hot standby, то ничего не
@@ -1562,6 +1556,13 @@ rcvr_nop_hb_writer (va_list UNP (_ap))
 		//
 		for (u16 i = 0; i < MAX_SHARDS; ++i)
 		{
+			id<Shard> shard = rcvr_shard (i);
+			//
+			// Пропускаем несуществующие шарды
+			//
+			if (!shard)
+				continue;
+
 			//
 			// Захватываем разделяемую блокировку шарда для согласования с
 			// остальными операциями над шардом. Это надо делать именно ДО
@@ -1570,12 +1571,17 @@ rcvr_nop_hb_writer (va_list UNP (_ap))
 			// если данный инстанс перестанет быть лидером, так как rlock
 			// может передавать управление другим нитям по yield
 			//
-			rlock (&g_shards[i].lock);
+			rlock (rcvr_lock (i));
+
+			//
+			// После захвата блокировки снова проверяем есть ли шард (он
+			// мог быть удалён, пока мы ждали блокировку)
+			//
+			shard = rcvr_shard (i);
 
 			//
 			// Если на данном инстансе есть шард и у него стабильное состояние
 			//
-			id<Shard> shard = g_shards[i].shard;
 			if (shard && [shard executor] && ([[shard executor] state] == SHARD_STATE_VALID_D))
 			{
 				//
@@ -1610,7 +1616,7 @@ rcvr_nop_hb_writer (va_list UNP (_ap))
 			//
 			// Освобождаем блокировку
 			//
-			runlock (&g_shards[i].lock);
+			runlock (rcvr_lock (i));
 		}
 
 		//
