@@ -492,8 +492,6 @@ free
 -(const struct row_v14*)
 recover_row:(const struct row_v14*)_row source:(int)_source shard:(u16)_sid
 {
-	assert (_row);
-	assert ((_source == SHARD_ROW_LOCAL) || (_source == SHARD_ROW_REMOTE));
 	assert (_sid < MAX_SHARDS);
 	assert ((m_sid == SHARD_ID_UNDEFINED) || (m_sid == _sid));
 
@@ -506,11 +504,7 @@ recover_row:(const struct row_v14*)_row source:(int)_source shard:(u16)_sid
 -(const struct row_v14*)
 recover_row:(const struct row_v14*)_row source:(int)_source;
 {
-	assert (_row);
-	assert ((_source == SHARD_ROW_LOCAL) || (_source == SHARD_ROW_REMOTE));
-
 	u16 sid = (m_sid < MAX_SHARDS) ? m_sid : _row->shard_id;
-	assert (sid < MAX_SHARDS);
 
 	//
 	// Передаём запись шарду на обработку
