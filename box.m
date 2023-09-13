@@ -1750,50 +1750,46 @@ box_stat_mem_cb (int UNP(_base))
 	for (u16 i = 0; i < MAX_SHARDS; ++i)
 	{
 		Box* box = box_getSelfByID (i, true);
-		if (!box)
-			continue;
-
-		for (u32 n = 0; n < nelem (box->object_space_registry); ++n)
+		for (u32 n = 0; box && (n < nelem (box->object_space_registry)); ++n)
 		{
-			if (box->object_space_registry[n] == NULL)
-				continue;
-
 			struct object_space* osp = box->object_space_registry[n];
-
-			//
-			// Общая часть имён
-			//
-			tbuf_reset      (&buf);
-			tbuf_append_lit (&buf, "space_");
-			tbuf_putu       (&buf, n);
-			tbuf_putc       (&buf, '@');
-			tbuf_putu       (&buf, i);
-			size_t len = tbuf_len (&buf);
-
-			tbuf_append_lit (&buf, "_objects");
-			stat_report_gauge (buf.ptr, tbuf_len(&buf), [osp->index[0] size]);
-
-			tbuf_reset_to   (&buf, len);
-			tbuf_append_lit (&buf, "_obj_bytes");
-			stat_report_gauge (buf.ptr, tbuf_len(&buf), osp->obj_bytes);
-
-			tbuf_reset_to   (&buf, len);
-			tbuf_append_lit (&buf, "_slab_bytes");
-			stat_report_gauge(buf.ptr, tbuf_len(&buf), osp->slab_bytes);
-
-			//
-			// Общая часть имён для вывода индексов
-			//
-			tbuf_reset_to   (&buf, len);
-			tbuf_append_lit (&buf, "_ix_");
-			len = tbuf_len (&buf);
-
-			foreach_index (index, osp)
+			if (osp)
 			{
+				//
+				// Общая часть имён
+				//
+				tbuf_reset      (&buf);
+				tbuf_append_lit (&buf, "space_");
+				tbuf_putu       (&buf, n);
+				tbuf_putc       (&buf, '@');
+				tbuf_putu       (&buf, i);
+				size_t len = tbuf_len (&buf);
+
+				tbuf_append_lit (&buf, "_objects");
+				stat_report_gauge (buf.ptr, tbuf_len(&buf), [osp->index[0] size]);
+
 				tbuf_reset_to   (&buf, len);
-				tbuf_putu       (&buf, index->conf.n);
-				tbuf_append_lit (&buf, "_bytes");
-				stat_report_gauge (buf.ptr, tbuf_len(&buf), [index bytes]);
+				tbuf_append_lit (&buf, "_obj_bytes");
+				stat_report_gauge (buf.ptr, tbuf_len(&buf), osp->obj_bytes);
+
+				tbuf_reset_to   (&buf, len);
+				tbuf_append_lit (&buf, "_slab_bytes");
+				stat_report_gauge(buf.ptr, tbuf_len(&buf), osp->slab_bytes);
+
+				//
+				// Общая часть имён для вывода индексов
+				//
+				tbuf_reset_to   (&buf, len);
+				tbuf_append_lit (&buf, "_ix_");
+				len = tbuf_len (&buf);
+
+				foreach_index (index, osp)
+				{
+					tbuf_reset_to   (&buf, len);
+					tbuf_putu       (&buf, index->conf.n);
+					tbuf_append_lit (&buf, "_bytes");
+					stat_report_gauge (buf.ptr, tbuf_len(&buf), [index bytes]);
+				}
 			}
 		}
 	}
