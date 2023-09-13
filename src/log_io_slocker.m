@@ -152,7 +152,7 @@ slocker_worker (va_list UNP (_ap))
 	int row_count = 0;
 
 
-	// Обработчик работает пока не будет явно завершён
+	// Обработчик работает пока не будет завершён явно или по таймеру простоя
 	//
 	for (;;)
 	{
@@ -495,9 +495,6 @@ recover_row:(const struct row_v14*)_row source:(int)_source shard:(u16)_sid
 	assert (_sid < MAX_SHARDS);
 	assert ((m_sid == SHARD_ID_UNDEFINED) || (m_sid == _sid));
 
-	//
-	// Передаём запись шарду на обработку
-	//
 	return slocker_recover_row (_sid, _row, _source);
 }
 
@@ -506,9 +503,6 @@ recover_row:(const struct row_v14*)_row source:(int)_source;
 {
 	u16 sid = (m_sid < MAX_SHARDS) ? m_sid : _row->shard_id;
 
-	//
-	// Передаём запись шарду на обработку
-	//
 	return slocker_recover_row (sid, _row, _source);
 }
 @end
