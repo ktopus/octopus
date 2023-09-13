@@ -1296,12 +1296,13 @@ wlog_pipe_recv (ev_io* _ev, int UNP(_revents))
 	WLog* wlog = _ev->data;
 
 	//
-	// Вычитываем все данные, которые нам прислал процесс записи на диск
+	// Ждём, пока процесс записи на диск пришлёт нам хотя бы один полный
+	// ответ
 	//
 	ssize_t r;
 	do
 		r = rbuf_recv (io, 64*1024);
-	while (tbuf_free (&io->rbuf) == 0);
+	while ((rbuf_len (io) < sizeof (u32)) && (rbuf_len (io) < *(u32*)io->rbuf.ptr));
 
 	//
 	// Если нас дёрнула подсистема ввода/вывода по событию прихода данных, а
