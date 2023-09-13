@@ -1302,7 +1302,7 @@ wlog_pipe_recv (ev_io* _ev, int UNP(_revents))
 	ssize_t r;
 	do
 		r = rbuf_recv (io, 64*1024);
-	while ((rbuf_len (io) < sizeof (u32)) && (rbuf_len (io) < *(u32*)io->rbuf.ptr));
+	while ((rbuf_len (io) < sizeof (u32)) || (rbuf_len (io) < *(u32*)io->rbuf.ptr));
 
 	//
 	// Если нас дёрнула подсистема ввода/вывода по событию прихода данных, а
