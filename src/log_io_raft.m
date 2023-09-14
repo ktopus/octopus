@@ -3125,7 +3125,6 @@ raft_append_load_from (Raft* _self, u8 _peer, u8 _flags)
 	// подтверждённого состояния, то это фатальная логическая ошибка,
 	// переводим шард в невалидное состояние
 	//
-	assert (_peer > 0);
 	if (_peer == 0)
 	{
 		say_error ("%s: shard:%"PRIu16" recursive loading from leader requested, "
