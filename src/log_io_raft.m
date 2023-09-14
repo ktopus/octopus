@@ -1974,6 +1974,11 @@ raft_as_leader (Raft* _self)
 			  __func__, _self->m_id, _self->m_term);
 
 	//
+	// Закрываем прокси соединение с лидером, если оно было открыто
+	//
+	rcvr_proxy_close (_self->m_id);
+
+	//
 	// Запрашиваем быструю рассылку уведомлений о конфигурации
 	//
 	rcvr_notify_force ();

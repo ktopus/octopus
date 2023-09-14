@@ -762,6 +762,16 @@ rcvr_proxy (u16 _sid)
 }
 
 void
+rcvr_proxy_close (u16 _sid)
+{
+	assert (_sid < MAX_SHARDS);
+
+	if (g_shards[_sid].proxy)
+		iproto_remote_stop_reconnect (g_shards[_sid].proxy);
+	g_shards[_sid].proxy = nil;
+}
+
+void
 rcvr_shard_reset (u16 _sid)
 {
 	assert (_sid < MAX_SHARDS);

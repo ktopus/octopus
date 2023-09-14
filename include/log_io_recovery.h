@@ -75,6 +75,11 @@ struct rwlock* rcvr_lock (u16 _sid);
 struct iproto_egress* rcvr_proxy (u16 _sid);
 
 /**
+ * @brief Принудительное закрытие прокси соединения с лидером
+ */
+void rcvr_proxy_close (u16 _sid);
+
+/**
  * @brief Удалить шард с заданным идентификатором из таблицы марштуризации
  *
  * Сам шард при этом из памяти не удаляется.
