@@ -13,14 +13,6 @@
 #include "log_io_slocker.h"
 
 /**
- * @brief Признак инициализации подсистемы обработчиков
- *
- * Позволяет инициализировать внутренние переменные модуля неявно при приходе
- * первого запроса.
- */
-static bool g_slocker_inited = false;
-
-/**
  * @brief Глобальный список свободных обработчиков (LIFO)
  *
  * Список глобальный, так как общее число обработчиков для всех синхронизаторов
@@ -36,7 +28,7 @@ static bool g_slocker_inited = false;
  * так как неиспользуемые обработчики будут вытесняться в конец списка
  * и завершаться по таймеру простоя.
  */
-static SLIST_HEAD(, Fiber) g_slocker_workers;
+static SLIST_HEAD(, Fiber) g_slocker_workers = SLIST_HEAD_INITIALIZER (g_slocker_workers);
 
 /**
  * @brief Глобальное общее число запущенных обработчиков
@@ -46,23 +38,6 @@ static SLIST_HEAD(, Fiber) g_slocker_workers;
  * по тем же соображениям, что и список свободных обработчиков.
  */
 static int g_slocker_workers_count = 0;
-
-/**
- * @brief Список нитей, ожидающих появления свободного обработчика (FIFO)
- *
- * Здесь нам нужна именно очередь FIFO, чтобы первым обслуживался тот, кто
- * первым в неё попал иначе до некоторых нитей управление может долго не
- * доходить.
- *
- * Для связывания нитей в очереди используем поле wake_link пользуясь тем фактом,
- * что нить не может одновременно ждать появления свободного обработчика и ждать
- * асинхронной передачи управления.
- *
- * Используем TAILQ, а не STAILQ, поскольку в Fiber уже есть нужное нам поле
- * для помещения его в TAILQ (wake_link), а для STAILQ нет. Это позволяет не
- * раздувать размер структуры.
- */
-static TAILQ_HEAD(, Fiber) g_slocker_waiters;
 
 /**
  * @brief Параметры вызова обработчика
@@ -97,35 +72,6 @@ struct SLWArgs
 	 */
 	int source;
 };
-
-/**
- * @brief Запустить нить, которая ожидает появления свободного обработчика
- */
-static void
-slocker_wake ()
-{
-	//
-	// Первый из списка ожидающих
-	//
-	Fiber* waiter = TAILQ_FIRST (&g_slocker_waiters);
-
-	//
-	// Если такой есть
-	//
-	if (waiter)
-	{
-		//
-		// Удаляем его из списка ожидающих свободного обработчика
-		//
-		TAILQ_REMOVE (&g_slocker_waiters, waiter, wake_link);
-		waiter->wake_link.tqe_prev = NULL;
-
-		//
-		// ... и помещаем его в список на асинхронную передачу управления
-		//
-		fiber_wake (waiter, NULL);
-	}
-}
 
 /**
  * @brief Обработчик записей шарда
@@ -169,12 +115,6 @@ slocker_worker (va_list UNP (_ap))
 		// Добавляем себя в начало списка свободных обработчиков
 		//
 		SLIST_INSERT_HEAD (&g_slocker_workers, fiber, worker_link);
-
-		//
-		// Сообщаем первому в списке ожидающих свободного обработчика о том,
-		// что данный обработчик освободился
-		//
-		slocker_wake ();
 
 		//
 		// Ждём сигнала о прерывании, истечении времени простоя или задания на
@@ -282,19 +222,8 @@ slocker_worker (va_list UNP (_ap))
  * списке.
  */
 static Fiber*
-slocker_get_worker ()
+slocker_get_worker (const struct row_v14* UNP(_row))
 {
-	//
-	// Инициализация внутренних переменных модуля
-	//
-	if (!g_slocker_inited)
-	{
-		SLIST_INIT (&g_slocker_workers);
-		TAILQ_INIT (&g_slocker_waiters);
-
-		g_slocker_inited = true;
-	}
-
 	//
 	// Найденный обработчик
 	//
@@ -318,28 +247,15 @@ slocker_get_worker ()
 		// тоже
 		//
 		if (g_slocker_workers_count < MAX (1, cfg.wal_writer_inbox_size))
-		{
 			fiber_create ("slocker/worker", slocker_worker);
-		}
+
 		//
 		// Если свободных обработчиков нет и запущены все возможные, то
-		// придётся подождать пока кто-то освободится
+		// придётся подождать пока кто-то освободится. Проверку выполняем
+		// в конце каждого цикла обработки событий
 		//
 		else
-		{
-			//
-			// Добавляем себя в конец списка ожидающих свободного обработчика
-			//
-			assert (!fiber->wake_link.tqe_prev);
-			TAILQ_INSERT_TAIL (&g_slocker_waiters, fiber, wake_link);
-
-			//
-			// Повисаем на ожидании когда освободившийся обработчик пришлёт
-			// нам об этом сигнал
-			//
-			yield ();
-			assert (!fiber->wake_link.tqe_prev);
-		}
+			fiber_idle ();
 	}
 
 	return f;
@@ -451,7 +367,7 @@ slocker_recover_row (u16 _sid, const struct row_v14* _row, int _source)
 	// Здесь всё OK и нам нужен свободный обработчик для параллелизации
 	// обработки записи
 	//
-	Fiber* worker = slocker_get_worker ();
+	Fiber* worker = slocker_get_worker (_row);
 	assert (worker);
 
 	//

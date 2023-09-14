@@ -118,7 +118,7 @@ struct Route
 /**
  * @brief Глобальная таблица шардов
  */
-static struct Route g_shards[MAX_SHARDS] = {};
+static struct Route g_shards[MAX_SHARDS];
 
 /**
  * @brief Загрузчик данных в режиме слежения за журналом
@@ -3088,7 +3088,7 @@ rcvr_run_final (va_list _ap)
 	// управления и она по факту выполняется без необходимости блокировок, тем
 	// не менее блокировку введём для гарантии на будущее
 	//
-	static struct rwlock g_run_lock = {false, 0, {NULL}};
+	static struct rwlock g_run_lock = RWLOCK_INITIALISER(g_run_lock);
 	wlock (&g_run_lock);
 
 	//
@@ -3700,6 +3700,15 @@ rcvr_init (void)
 	//
 	mbox_init (&g_notify_mbox);
 	ev_init (&g_snapshot_timer, (void*)rcvr_pending_snapshot_run);
+
+	for (u16 i = 0; i < MAX_SHARDS; ++i)
+	{
+		struct Route* route = &g_shards[i];
+		route->shard = nil;
+		RWLOCK_INIT (&route->lock);
+		route->proxy = NULL;
+		route->proxy_alive = 0;
+	}
 }
 
 /**

@@ -61,7 +61,7 @@ static inline bool not_sched(struct Fiber* fib) { return fib != sched; }
 	uint32_t fid;
 
 	SLIST_ENTRY(Fiber) link, zombie_link, worker_link;
-	TAILQ_ENTRY(Fiber) wake_link;
+	TAILQ_ENTRY(Fiber) wake_link, rwlock_link;
 	void *wake;
 	enum {WAKE_VALUE=1, WAKE_ERROR} wake_flag;
 	int   ushard;
@@ -268,9 +268,32 @@ struct rwlock {
 
 	/**
 	 * @brief Список нитей, ожидающих разблокировки
+	 *
+	 * Для некоторых задач (например сохранения записей на диске) нам требуется,
+	 * чтобы разблокировка нитей шла в строго определённом порядке.
 	 */
-	SLIST_HEAD(, Fiber) waiters;
+	TAILQ_HEAD(, Fiber) waiters;
 };
+
+/**
+ * @brief Инициализация переменной при объявлении
+ */
+#define RWLOCK_INITIALISER(__rw_lock) {false, 0, TAILQ_HEAD_INITIALIZER(__rw_lock.waiters)}
+
+/**
+ * @brief Инициализация ранее объявленной переменной
+ */
+#define RWLOCK_INIT(__rw_lock)                    \
+	do                                            \
+	{                                             \
+		struct rwlock* __rw_lock_0 = (__rw_lock); \
+												  \
+		__rw_lock_0->writer = false;              \
+		__rw_lock_0->readers = 0;                 \
+		TAILQ_INIT (&__rw_lock_0->waiters);       \
+	}                                             \
+	while (0)
+
 
 /**
  * @brief Захватить исключительную блокировку
