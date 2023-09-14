@@ -7116,7 +7116,7 @@ raft_services (struct iproto_service* _s)
 	//
 	service_register_iproto (_s, RAFT_REQ_VOTE  , raft_vote_cb  , IPROTO_LOCAL|IPROTO_WLOCK);
 	service_register_iproto (_s, RAFT_REQ_APPEND, raft_append_cb, IPROTO_LOCAL);
-	service_register_iproto (_s, RAFT_REQ_PULL  , raft_pull_cb  , IPROTO_LOCAL);
+	service_register_iproto (_s, RAFT_REQ_PULL  , raft_pull_cb  , IPROTO_LOCAL|IPROTO_WLOCK);
 }
 
 register_source ()
