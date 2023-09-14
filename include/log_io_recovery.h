@@ -112,6 +112,12 @@ id<Shard> rcvr_shard_create (u16 _sid, u8 _type, const char* _module);
 id<WLog> rcvr_wlog ();
 
 /**
+ * @brief Запуск рассылки текущей конфигурации шардов для шардов, мастером
+ *        которых является данный инстанс
+ */
+void rcvr_notify_force ();
+
+/**
  * @brief Начать новый файл журнала
  *
  * Не смотря на то, что wlog_cut|TAG_SYS является командой, теоретически возможна
