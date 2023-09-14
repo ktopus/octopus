@@ -2660,8 +2660,8 @@ raft_log_commit_to (Raft* _self, u64 _ssn)
 		//
 		if (le->waiter)
 		{
-			say_info ("%s: shard:%"PRIu16" resume worker for ssn:%"PRIu64" by ssn:%"PRIu64,
-					   __func__, _self->m_id, le->ssn, _ssn);
+			say_debug ("%s: shard:%"PRIu16" resume worker for ssn:%"PRIu64" by ssn:%"PRIu64,
+						__func__, _self->m_id, le->ssn, _ssn);
 
 			resume (le->waiter, NULL);
 		}
@@ -3575,6 +3575,11 @@ raft_wait_for_quorum (Raft* UNP(_self), struct iproto_mbox* _mbox, int _votes,
 				if (cfg.quorum_replies_delay > 0.0)
 				{
 					//
+					// Обновляем текущее время
+					//
+					ev_now_update ();
+
+					//
 					// Если ждать больше нечего, то прерываем цикл обработки
 					// ответов
 					//
@@ -3605,6 +3610,11 @@ raft_wait_for_quorum (Raft* UNP(_self), struct iproto_mbox* _mbox, int _votes,
 			else
 			{
 				//
+				// Обновляем текущее время
+				//
+				ev_now_update ();
+
+				//
 				// Если ждать больше нечего, то прерываем цикл обработки
 				// ответов
 				//
@@ -3632,6 +3642,12 @@ raft_wait_for_quorum (Raft* UNP(_self), struct iproto_mbox* _mbox, int _votes,
 			void* w = yield ();
 
 			//
+			// В любом случае завершаем работу таймера ожидания ответов. Его надо
+			// будет потом настраивать и запускать заново
+			//
+			ev_timer_stop (&timeout);
+
+			//
 			// Если ожидание прервано или завершилось по таймауту, то прерываем
 			// работу процедуры, сколько голосов набралось, столько и набралось
 			//
@@ -3644,12 +3660,6 @@ raft_wait_for_quorum (Raft* UNP(_self), struct iproto_mbox* _mbox, int _votes,
 			//
 			assert (!TAILQ_EMPTY (&_mbox->msg_list));
 		}
-
-		//
-		// В любом случае завершаем работу таймера ожидания ответов. Его надо
-		// будет потом настраивать и запускать заново
-		//
-		ev_timer_stop (&timeout);
 
 		//
 		// Общее число ответивших инстансов
@@ -3681,11 +3691,6 @@ raft_wait_for_quorum (Raft* UNP(_self), struct iproto_mbox* _mbox, int _votes,
 		}
 	}
 	while (!TAILQ_EMPTY (&_mbox->msg_list) || (count < _count));
-
-	//
-	// Завершаем работу таймера
-	//
-	ev_timer_stop (&timeout);
 
 	//
 	// Убираем себя из списка нитей, ожидающих асинхронной передачи управления
@@ -3903,9 +3908,9 @@ raft_log_entry_approve (Raft* _self, struct log_entry* _le, u64* _new_term)
 	{
 		assert ((_le->flags&LOG_ENTRY_FLAG_PERSIST) != 0);
 
-		say_info ("%s: shard:%"PRIu16" commit entry with ssn:%"PRIu64" by "
-				  "followed entry with ssn:%"PRIu64, __func__, _self->m_id,
-				  _le->ssn, _self->m_commited->ssn);
+		say_debug ("%s: shard:%"PRIu16" commit entry with ssn:%"PRIu64" by "
+					"followed entry with ssn:%"PRIu64, __func__, _self->m_id,
+					_le->ssn, _self->m_commited->ssn);
 
 		//
 		// Обновляем время подтверждения активности лидера на случай переключения

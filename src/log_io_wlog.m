@@ -1352,15 +1352,15 @@ wlog_pipe_recv (ev_io* _ev, int UNP(_revents))
 		//
 		if (!pack)
 		{
-			say_warn ("skip reply[%"PRIu64"] with no current queue head", reply->seq);
+			say_debug ("skip reply[%"PRIu64"] with no current queue head", reply->seq);
 		}
 		//
 		// Идентификатор пакета не совпадает с идентификатором ответа
 		//
 		else if (reply->seq < pack->seq)
 		{
-			say_warn ("skip reply[%"PRIu64"] with current queue head[%"PRIu64"]",
-					  reply->seq, pack->seq);
+			say_debug ("skip reply[%"PRIu64"] with current queue head[%"PRIu64"]",
+						reply->seq, pack->seq);
 		}
 		//
 		// Ответ соответствует запросу, можно работать
@@ -1650,11 +1650,12 @@ pack_submit:(struct wlog_pack*)_pack
 	// Сообщаем об ошибке
 	//
 	if (!reply)
-		say_warn ("%s: WLOG writer cancelled epoch:%"PRIu64" for req[%"PRIu16"]: scn:%"PRIu64", ssn:%"PRIu64,
-				  __func__, _pack->epoch, _pack->row->shard_id, _pack->row->scn, _pack->row->ssn);
+		say_debug ("%s: WLOG writer cancelled epoch:%"PRIu64" for req[%"PRIu16"]: scn:%"PRIu64", ssn:%"PRIu64,
+					__func__, _pack->epoch, _pack->row->shard_id, _pack->row->scn, _pack->row->ssn);
 	else if (_pack->epoch != reply->epoch)
-		say_warn ("%s: WLOG writer returned error status epoch:%"PRIu64"/%"PRIu64" for req[%"PRIu16"]: scn:%"PRIu64", ssn:%"PRIu64"/%"PRIu64" lsn:%"PRIu64,
-				  __func__, _pack->epoch, reply->epoch, _pack->row->shard_id, _pack->row->scn, _pack->row->ssn, reply->ssn, reply->lsn);
+		say_debug ("%s: WLOG writer returned error status epoch:%"PRIu64"/%"PRIu64" for req[%"PRIu16"]: "
+				   "scn:%"PRIu64", ssn:%"PRIu64"/%"PRIu64" lsn:%"PRIu64, __func__, _pack->epoch,
+				   reply->epoch, _pack->row->shard_id, _pack->row->scn, _pack->row->ssn, reply->ssn, reply->lsn);
 
 	//
 	// Пакет полностью обработан, его можно удалить из очереди и очистить
