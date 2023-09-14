@@ -1251,9 +1251,89 @@ raft_wlog_vote (Raft* _self, u64 _term, u8 _vote)
 	return reply ? (int)reply->row_count : -1;
 }
 
-#if 1
 /**
- * @brief Нить сохранения записи из лога в журнал
+ * @brief Сохранение записи в журнал с ожиданием результата
+ */
+static bool
+raft_wlog_entry_pack_submit (u16 _sid, struct log_entry* _le)
+{
+	assert (rcvr_wlog ());
+	assert (_sid < MAX_SHARDS);
+	assert (_le);
+	assert ((_le->flags&(LOG_ENTRY_FLAG_PERSIST_IN_PROGRESS|LOG_ENTRY_FLAG_PERSIST|LOG_ENTRY_FLAG_PERSIST_FAILED)) == 0);
+	assert ((_le->tag&TAG_TYPE_MASK) == TAG_WLOG);
+
+	//
+	// Отмечаем, что начался процесс сохранения записи на диск
+	//
+	_le->flags |= LOG_ENTRY_FLAG_PERSIST_IN_PROGRESS;
+
+	//
+	// Резервируем место в очереди на запись данных в журнал
+	//
+	struct wlog_pack pack;
+	[rcvr_wlog () pack_prepare:&pack];
+
+	//
+	// Инициализируем заголовок записи
+	//
+	struct row_v14 row;
+	memset (&row, 0, sizeof (row));
+	row.shard_id = _sid;
+	row.scn      = _le->scn;
+	row.ssn      = _le->ssn;
+	row.tag      = _le->tag;
+	row.tm       = _le->tm;
+
+	//
+	// Присоединяем запись к пакету
+	//
+	[rcvr_wlog () pack_append:&pack row:&row];
+	//
+	// Выборный период мастера, который создал предыдущую запись
+	//
+	[rcvr_wlog () pack_append:&pack len:(sizeof (_le->prev_term)) data:&_le->prev_term];
+	//
+	// Выборный период лидера, который создал данную запись
+	//
+	[rcvr_wlog () pack_append:&pack len:(sizeof (_le->term)) data:&_le->term];
+	//
+	// Присоединяем пользовательские данные
+	//
+	[rcvr_wlog () pack_append:&pack len:_le->len data:_le->data];
+
+	//
+	// Отправляем запись на сохранение и ждём ответа о результате. Тот или иной
+	// результат тут обязан быть, так как данная нить никогда не прерывается
+	// с помощью resume (..., NULL), а всегда дожидается ответа от подсистемы
+	// сохранения записей в журнале
+	//
+	const struct wlog_reply* reply = [rcvr_wlog () pack_submit:&pack];
+	assert (reply && ((reply->row_count == 0) || ((reply->row_count == 1) && (reply->lsn > 0) && (reply->ssn == row.ssn))));
+
+	//
+	// Отмечаем, что завершился процесс сохранения записи на диск
+	//
+	_le->flags &= ~LOG_ENTRY_FLAG_PERSIST_IN_PROGRESS;
+
+	//
+	// Отмечаем успех или неуспех сохранения записи в журнале
+	//
+	_le->flags |= (reply->row_count > 0) ? LOG_ENTRY_FLAG_PERSIST : LOG_ENTRY_FLAG_PERSIST_FAILED;
+
+	//
+	// Запоминаем @a lsn, присвоенный записи в локальном журнале
+	//
+	_le->lsn = (reply->row_count > 0) ? reply->lsn : 0;
+
+	//
+	// Результат сохранения записи
+	//
+	return (bool)(_le->flags&LOG_ENTRY_FLAG_PERSIST);
+}
+
+/**
+ * @brief Вспомогательная нить сохранения записи из лога в журнал
  *
  * Нить либо создаётся заново, либо берётся из глобального пула свободных нитей.
  * Нам собственно именно такой функционал и нужен, поэтому с отдельным списком
@@ -1275,17 +1355,17 @@ raft_wlog_vote (Raft* _self, u64 _term, u8 _vote)
  *       установить только если fiber_create вернул не NULL.
  */
 static void
-_raft_wlog_entry (va_list _ap)
+_raft_wlog_entry_fb (va_list _ap)
 {
-	assert (rcvr_wlog ());
-
+	//
+	// Шард, к которому относится запись
+	//
 	u16 sid = (u16)va_arg (_ap, int);
-	assert (sid < MAX_SHARDS);
 
+	//
+	// Сохраняемая запись
+	//
 	struct log_entry* le = va_arg (_ap, struct log_entry*);
-	assert (le);
-	assert ((le->flags&(LOG_ENTRY_FLAG_PERSIST_IN_PROGRESS|LOG_ENTRY_FLAG_PERSIST|LOG_ENTRY_FLAG_PERSIST_FAILED)) == 0);
-	assert ((le->tag&TAG_TYPE_MASK) == TAG_WLOG);
 
 	//
 	// Захватываем собственную ссылку на запись, чтобы гарантировать её
@@ -1295,73 +1375,15 @@ _raft_wlog_entry (va_list _ap)
 	log_entry_ref (le);
 
 	//
-	// Отмечаем, что начался процесс сохранения записи на диск
+	// Непосредственно сохраняем запись в журнале
 	//
-	le->flags |= LOG_ENTRY_FLAG_PERSIST_IN_PROGRESS;
-
-	//
-	// Резервируем место в очереди на запись данных в журнал
-	//
-	struct wlog_pack pack;
-	[rcvr_wlog () pack_prepare:&pack];
-
-	//
-	// Инициализируем заголовок записи
-	//
-	struct row_v14 row;
-	memset (&row, 0, sizeof (row));
-	row.shard_id = sid;
-	row.scn      = le->scn;
-	row.ssn      = le->ssn;
-	row.tag      = le->tag;
-	row.tm       = le->tm;
-
-	//
-	// Присоединяем запись к пакету
-	//
-	[rcvr_wlog () pack_append:&pack row:&row];
-	//
-	// Выборный период мастера, который создал предыдущую запись
-	//
-	[rcvr_wlog () pack_append:&pack len:(sizeof (le->prev_term)) data:&le->prev_term];
-	//
-	// Выборный период лидера, который создал данную запись
-	//
-	[rcvr_wlog () pack_append:&pack len:(sizeof (le->term)) data:&le->term];
-	//
-	// Присоединяем пользовательские данные
-	//
-	[rcvr_wlog () pack_append:&pack len:le->len data:le->data];
-
-	//
-	// Отправляем запись на сохранение и ждём ответа о результате. Тот или иной
-	// результат тут обязан быть, так как данная нить никогда не прерывается
-	// с помощью resume (..., NULL), а всегда дожидается ответа от подсистемы
-	// сохранения записей в журнале
-	//
-	const struct wlog_reply* reply = [rcvr_wlog () pack_submit:&pack];
-	assert (reply && ((reply->row_count == 0) || ((reply->row_count == 1) && (reply->lsn > 0) && (reply->ssn == row.ssn))));
-
-	//
-	// Отмечаем, что завершился процесс сохранения записи на диск
-	//
-	le->flags &= ~LOG_ENTRY_FLAG_PERSIST_IN_PROGRESS;
-
-	//
-	// Отмечаем успех или неуспех сохранения записи в журнале
-	//
-	le->flags |= (reply->row_count > 0) ? LOG_ENTRY_FLAG_PERSIST : LOG_ENTRY_FLAG_PERSIST_FAILED;
-
-	//
-	// Запоминаем @a lsn, присвоенный записи в локальном журнале
-	//
-	le->lsn = (reply->row_count > 0) ? reply->lsn : 0;
+	bool r = raft_wlog_entry_pack_submit (sid, le);
 
 	//
 	// Если сохранение записи кто-то ждёт, то "возвращаем" результат
 	//
 	if (le->waiter)
-		resume (le->waiter, (void*)reply);
+		resume (le->waiter, (void*)r);
 
 	//
 	// Освобождаем свою ссылку на запись
@@ -1370,14 +1392,14 @@ _raft_wlog_entry (va_list _ap)
 }
 
 /**
- * @brief Сохранить в журнале запись из лога
+ * @brief Сохранить в журнале запись из лога через вспомогательную нить
  *
  * @return Результат сохранения записи в журнале. Что было причиной сбоя
  *         сохранения записи - прервание или проблемы с диском нужно различать
  *         по флагам записи.
  */
 static bool
-raft_wlog_entry (Raft* _self, struct log_entry* _le)
+raft_wlog_entry_fb (Raft* _self, struct log_entry* _le)
 {
 	assert (_self && _le);
 	assert (!_le->waiter);
@@ -1413,7 +1435,7 @@ raft_wlog_entry (Raft* _self, struct log_entry* _le)
 		// сохранения данных будет не больше, чем обработчиков запросов
 		// и со специальныи пулом нитей сохранения данных не заморачиваемся
 		//
-		if (fiber_create ("raft/wlog_entry_fb", _raft_wlog_entry, (int)_self->m_id, _le))
+		if (fiber_create ("raft/wlog_entry_fb", _raft_wlog_entry_fb, (int)_self->m_id, _le))
 			_le->waiter = fiber;
 	}
 
@@ -1431,28 +1453,28 @@ raft_wlog_entry (Raft* _self, struct log_entry* _le)
 
 	//
 	// Возвращаем результат. Здесь нам не важно была ли нить прервана (yield
-	// вернул NULL) или возникла ошибка записи в журнал (yield вернул reply с
-	// ошибкой), поэтому анализируем только флаг успешности записи
+	// вернул NULL) или возникла ошибка записи в журнал (yield вернул результат
+	// записи), поэтому анализируем только флаг успешности записи
 	//
 	return (bool)(_le->flags&LOG_ENTRY_FLAG_PERSIST);
 }
-#else
+
 /**
- * @brief Сохранить в журнале запись из лога
+ * @brief Относительно быстрый вариант прямого сохранения записи в журнале без
+ *        запуска дополнительной нити
  *
- * Данная реализация некорректно работает в случае прерывания обработки
- * запроса, так как scn в журнале может уйти вперёд по отношению к scn
- * шарда, поскольку отмена запроса не означает неудачу сохранения записи
- * в журнале.
- *
- * Данная реализация оставлена здесь для сопоставления производительности
- * с полностью корректной реализацией выше, которая однако запускает
- * дополнительную нить, на передаче управления которой и возврате результата
- * из неё и просаживается производительность.
+ * Данный вариант можно использовать только если гарантируется, что запись
+ * не будет прерываться извне (например в raft_workers_stop). Данное условие
+ * проверяем на assert (pack_submit никогда не возвращает NULL).
  */
 static bool
-raft_wlog_entry (Raft* _self, struct log_entry* _le)
+raft_wlog_entry_dr (Raft* _self, struct log_entry* _le)
 {
+	assert (_self && _le);
+	assert (!_le->waiter);
+	assert ((_le->flags&(LOG_ENTRY_FLAG_PERSIST_IN_PROGRESS|LOG_ENTRY_FLAG_PERSIST|LOG_ENTRY_FLAG_PERSIST_FAILED)) == 0);
+	assert ((_le->tag&TAG_TYPE_MASK) == TAG_WLOG);
+
 	//
 	// Захватываем собственную ссылку на запись, чтобы гарантировать её
 	// существование вне зависимости от существования запросившего сохранение
@@ -1461,76 +1483,55 @@ raft_wlog_entry (Raft* _self, struct log_entry* _le)
 	log_entry_ref (_le);
 
 	//
-	// Отмечаем, что начался процесс сохранения записи на диск
+	// Отмечаем, что данная нить ожидает сохранения записи на диск
 	//
-	_le->flags |= LOG_ENTRY_FLAG_PERSIST_IN_PROGRESS;
+	_le->waiter = fiber;
 
 	//
-	// Резервируем место в очереди на запись данных в журнал
+	// Непосредственно сохраняем запись
 	//
-	struct wlog_pack pack;
-	[rcvr_wlog () pack_prepare:&pack];
+	bool r = raft_wlog_entry_pack_submit (_self->m_id, _le);
 
 	//
-	// Инициализируем заголовок записи
+	// Отключаемся от ожидания завершения операции с записью
 	//
-	struct row_v14 row;
-	memset (&row, 0, sizeof (row));
-	row.shard_id = _self->m_id;
-	row.scn      = _le->scn;
-	row.ssn      = _le->ssn;
-	row.tag      = _le->tag;
-	row.tm       = _le->tm;
-
-	//
-	// Присоединяем запись к пакету
-	//
-	[rcvr_wlog () pack_append:&pack row:&row];
-	//
-	// Выборный период мастера, который создал предыдущую запись
-	//
-	[rcvr_wlog () pack_append:&pack len:(sizeof (_le->prev_term)) data:&_le->prev_term];
-	//
-	// Выборный период лидера, который создал данную запись
-	//
-	[rcvr_wlog () pack_append:&pack len:(sizeof (_le->term)) data:&_le->term];
-	//
-	// Присоединяем пользовательские данные
-	//
-	[rcvr_wlog () pack_append:&pack len:_le->len data:_le->data];
-
-	//
-	// Отправляем запись на сохранение и ждём ответа о результате. Тот или иной
-	// результат тут обязан быть, так как данная нить никогда не прерывается
-	// с помощью resume (..., NULL), а всегда дожидается ответа от подсистемы
-	// сохранения записей в журнале
-	//
-	const struct wlog_reply* reply = [rcvr_wlog () pack_submit:&pack];
-	assert (!reply || ((reply->row_count == 0) || ((reply->row_count == 1) && (reply->lsn > 0) && (reply->ssn == row.ssn))));
-
-	//
-	// Отмечаем, что завершился процесс сохранения записи на диск
-	//
-	_le->flags &= ~LOG_ENTRY_FLAG_PERSIST_IN_PROGRESS;
-
-	//
-	// Отмечаем успех или неуспех сохранения записи в журнале
-	//
-	_le->flags |= (reply && (reply->row_count > 0)) ? LOG_ENTRY_FLAG_PERSIST : LOG_ENTRY_FLAG_PERSIST_FAILED;
-
-	//
-	// Запоминаем @a lsn, присвоенный записи в локальном журнале
-	//
-	_le->lsn = (reply && (reply->row_count > 0)) ? reply->lsn : 0;
+	_le->waiter = nil;
 
 	//
 	// Освобождаем свою ссылку на запись
 	//
 	log_entry_unref (_le);
 
-	return (bool)(_le->flags&LOG_ENTRY_FLAG_PERSIST);
+	//
+	// Возвращаем результат сохранения записи на диск
+	//
+	return r;
 }
-#endif
+
+/**
+ * @brief Сохранить в журнале запись из лога
+ *
+ * Поскольку прерывание записи на диск не в результате сбоя самой записи
+ * может происходить только в режиме Raft на лидере/кандидате (одна из
+ * предыдущих записей не собрала кворум), а в режиме POR на лидере/кандидате
+ * или в любом режиме на фолловере такого никогда не должно быть, то реализуем
+ * два варианта записи: один быстрый --- для режима POR или для роли фолловера,
+ * а другой --- медленный через вспомогательную нить для режима Raft на
+ * лидере/кандидате.
+ */
+static bool
+raft_wlog_entry (Raft* _self, struct log_entry* _le)
+{
+	assert (_self && _le);
+	assert (!_le->waiter);
+	assert ((_le->flags&(LOG_ENTRY_FLAG_PERSIST|LOG_ENTRY_FLAG_PERSIST_FAILED)) == 0);
+	assert ((_le->tag&TAG_TYPE_MASK) == TAG_WLOG);
+
+	if ((_self->m_mode == SHARD_MODE_RAFT) && (_self->m_role != SHARD_ROLE_FOLLOWER))
+		return raft_wlog_entry_fb (_self, _le);
+
+	return raft_wlog_entry_dr (_self, _le);
+}
 
 /**
  * @brief Выполнить набор операций при удалении шарда с данного инстанса
