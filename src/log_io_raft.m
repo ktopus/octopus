@@ -1972,6 +1972,11 @@ raft_as_leader (Raft* _self)
 	//
 	say_info ("%s: shard:%"PRIu16" now I am a leader in term:%"PRIu64,
 			  __func__, _self->m_id, _self->m_term);
+
+	//
+	// Запрашиваем быструю рассылку уведомлений о конфигурации
+	//
+	rcvr_notify_force ();
 }
 
 /**

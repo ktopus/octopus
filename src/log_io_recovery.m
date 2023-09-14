@@ -1346,6 +1346,11 @@ rcvr_udp_notify_cb (void* _buf, ssize_t _len, void* UNP(_revents))
 		route->proxy_alive = ev_now ();
 
 		//
+		// Синхронизируем доступ к шарду. Далее исключений быть не должно
+		//
+		wlock (&route->lock);
+
+		//
 		// Если локально шарда нет, но он должен находиться на данном инстансе,
 		// то запускаем процедуру репликации шарда на данный инстанс
 		//
@@ -1422,6 +1427,11 @@ rcvr_udp_notify_cb (void* _buf, ssize_t _len, void* UNP(_revents))
 					[route->shard run:peers[0]];
 			}
 		}
+
+		//
+		// Освобождаем блокировку шарда
+		//
+		wunlock (&route->lock);
 	}
 	@catch (IProtoError* e)
 	{
