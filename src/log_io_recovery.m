@@ -1356,16 +1356,17 @@ rcvr_udp_notify_cb (void* _buf, ssize_t _len, void* UNP(_revents))
 		route->proxy_alive = ev_now ();
 
 		//
-		// Синхронизируем доступ к шарду. Далее исключений быть не должно
-		//
-		wlock (&route->lock);
-
-		//
 		// Если локально шарда нет, но он должен находиться на данном инстансе,
 		// то запускаем процедуру репликации шарда на данный инстанс
 		//
 		if (!route->shard && sop_is_local_by_peers (peers_count, peers))
 		{
+			//
+			// Синхронизируем доступ к шарду в каждой ветке отдельно, чтобы
+			// не мешать другим операциям, когда это не нужно
+			//
+			wlock (&route->lock);
+
 			//
 			// Создаём "болванку" шарда заданного типа. Он будет инициализирован
 			// при загрузке команды создания шарда с лидера из снапшота или
@@ -1378,6 +1379,11 @@ rcvr_udp_notify_cb (void* _buf, ssize_t _len, void* UNP(_revents))
 			// начиная с заданного инстанса
 			//
 			[shard run:peers[0]];
+
+			//
+			// Освобождаем блокировку шарда
+			//
+			wunlock (&route->lock);
 		}
 		//
 		// Иначе если шард на данном инстансе есть, но он не должен здесь
@@ -1389,7 +1395,9 @@ rcvr_udp_notify_cb (void* _buf, ssize_t _len, void* UNP(_revents))
 		//
 		else if (route->shard && !sop_is_local_by_peers (peers_count, peers))
 		{
+			wlock (&route->lock);
 			[route->shard remove];
+			wunlock (&route->lock);
 		}
 		//
 		// Иначе если шард есть на инстансе и данный инстанс включён в список
@@ -1410,7 +1418,11 @@ rcvr_udp_notify_cb (void* _buf, ssize_t _len, void* UNP(_revents))
 			if ((mode == SHARD_MODE_POR) && ([route->shard mode] == SHARD_MODE_RAFT))
 			{
 				if ([route->shard executor] && ([[route->shard executor] state] == SHARD_STATE_VALID_D))
+				{
+					wlock (&route->lock);
 					[route->shard run:peers[0]];
+					wunlock (&route->lock);
+				}
 			}
 
 			//
@@ -1434,14 +1446,13 @@ rcvr_udp_notify_cb (void* _buf, ssize_t _len, void* UNP(_revents))
 			else if ((mode == SHARD_MODE_POR) && ([route->shard mode] == SHARD_MODE_POR) && (peers[0] != [route->shard peer:0]))
 			{
 				if ([route->shard executor] && ([[route->shard executor] state] == SHARD_STATE_VALID_D))
+				{
+					wlock (&route->lock);
 					[route->shard run:peers[0]];
+					wunlock (&route->lock);
+				}
 			}
 		}
-
-		//
-		// Освобождаем блокировку шарда
-		//
-		wunlock (&route->lock);
 	}
 	@catch (IProtoError* e)
 	{
