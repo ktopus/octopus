@@ -124,10 +124,6 @@ p03['info']['shards'][4]['proxy_to'] = p02/127.0.0.1:23023
 !!!!!!!!!!!!!!!!!!!
 ! p03 environment !
 !!!!!!!!!!!!!!!!!!!
-List of snaps
-=============
-00000000000000000001.snap
-
 List of pids
 ============
 
@@ -138,10 +134,6 @@ Errors in octopus.log
 !!!!!!!!!!!!!!!!!!!
 ! p01 environment !
 !!!!!!!!!!!!!!!!!!!
-List of snaps
-=============
-00000000000000000001.snap
-
 List of pids
 ============
 
@@ -152,10 +144,6 @@ Errors in octopus.log
 !!!!!!!!!!!!!!!!!!!
 ! p02 environment !
 !!!!!!!!!!!!!!!!!!!
-List of snaps
-=============
-00000000000000000001.snap
-
 List of pids
 ============
 

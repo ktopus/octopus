@@ -58,7 +58,7 @@ $p03.env_eval do
 	puts '!!!!!!!!!!!!!!!!!!!'
 	puts '! p03 environment !'
 	puts '!!!!!!!!!!!!!!!!!!!'
-	footprint
+	footprint false, false, true
 end
 
 #
@@ -70,7 +70,7 @@ $p02.env_eval do
 	puts '!!!!!!!!!!!!!!!!!!!'
 	puts '! p02 environment !'
 	puts '!!!!!!!!!!!!!!!!!!!'
-	footprint
+	footprint false, false, true
 end
 
 #
@@ -82,5 +82,5 @@ $p01.env_eval do
 	puts '!!!!!!!!!!!!!!!!!!!'
 	puts '! p01 environment !'
 	puts '!!!!!!!!!!!!!!!!!!!'
-	footprint
+	footprint false, false, true
 end

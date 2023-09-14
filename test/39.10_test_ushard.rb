@@ -63,7 +63,7 @@ end
 #
 # Ждём, пока все изменения распространятся по кластеру
 #
-sleep 6
+sleep 10
 
 #
 # Выводим состояние шардов на инстансах
@@ -120,7 +120,7 @@ end
 #
 # Ждём, пока все изменения распространятся по кластеру
 #
-sleep 6
+sleep 10
 
 #
 # Выводим состояние шардов на инстансах
@@ -177,7 +177,7 @@ end
 #
 # Ждём, пока все изменения распространятся по кластеру
 #
-sleep 6
+sleep 10
 
 #
 # Выводим состояние шардов на инстансах
@@ -195,8 +195,7 @@ shard_info_show 0, P02_ADMIN_PORT, 3, "p02"
 shard_info_show 0, P03_ADMIN_PORT, 3, "p03"
 
 #
-# Прежде чем глушить сервера, чтобы в логах не было ошибок переключаем
-# все шарды на первый сервер в качестве лидера
+# Прежде чем глушить сервера, чтобы в логах не было ошибок дропаем шарды
 #
 $p01.connect_eval do
 	#
@@ -210,22 +209,24 @@ $p01.connect_eval do
 	ping
 
 	#
-	# Переключаем лидера для второго шарда
+	# Сначала удаляем все фолловеры из шардов
 	#
-	add_peer 2, "p01"
-	wait_for_sync 0, P02_ADMIN_PORT, 0, P01_ADMIN_PORT, 2
-	set_leader 2, "p01"
+	remove_peer 1, "p02"
+	remove_peer 2, "p03"
+	remove_peer 3, "p01"
 
 	#
-	# Переключаем лидера для третьего шарда
+	# Удаляем сами шарды
 	#
-	set_leader 3, "p01"
+	delete_shard 1
+	delete_shard 2
+	delete_shard 3
 end
 
 #
 # Ждём, пока все изменения распространятся по кластеру
 #
-sleep 6
+sleep 10
 
 #
 # Выводим состояние шардов на инстансах
@@ -251,7 +252,7 @@ $p03.env_eval do
 	puts '!!!!!!!!!!!!!!!!!!!'
 	puts '! p03 environment !'
 	puts '!!!!!!!!!!!!!!!!!!!'
-	footprint
+	footprint false, false, true
 end
 
 #
@@ -263,7 +264,7 @@ $p02.env_eval do
 	puts '!!!!!!!!!!!!!!!!!!!'
 	puts '! p02 environment !'
 	puts '!!!!!!!!!!!!!!!!!!!'
-	footprint
+	footprint false, false, true
 end
 
 #
@@ -275,5 +276,5 @@ $p01.env_eval do
 	puts '!!!!!!!!!!!!!!!!!!!'
 	puts '! p01 environment !'
 	puts '!!!!!!!!!!!!!!!!!!!'
-	footprint
+	footprint false, false, true
 end

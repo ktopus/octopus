@@ -32,7 +32,7 @@ RunEnv.env_eval do |env|
 		#
 		# Ждём некоторое время не закрывая соединение
 		#
-		sleep 6
+		sleep 10
 	end
 
 	#

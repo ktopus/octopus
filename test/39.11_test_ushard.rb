@@ -93,7 +93,7 @@ t = Thread.new {
 	#
 	# Здесь задерживаем работу потока, чтобы основной поток удалил шард
 	#
-	sleep 6
+	sleep 10
 
 	#
 	# Проверяем, что шарда больше нет и выборка из него завершится
@@ -173,7 +173,7 @@ t =  Thread.new {
 	# Здесь задерживаем работу потока, чтобы основной поток создал шард
 	# и добавил запись
 	#
-	sleep 6
+	sleep 10
 
 	#
 	# Проверяем, что шард существует и запись в нём есть
@@ -255,7 +255,7 @@ $p03.env_eval do
 	puts '!!!!!!!!!!!!!!!!!!!'
 	puts '! p03 environment !'
 	puts '!!!!!!!!!!!!!!!!!!!'
-	footprint
+	footprint false, false, true
 end
 
 #
@@ -267,7 +267,7 @@ $p02.env_eval do
 	puts '!!!!!!!!!!!!!!!!!!!'
 	puts '! p02 environment !'
 	puts '!!!!!!!!!!!!!!!!!!!'
-	footprint
+	footprint false, false, true
 end
 
 #
@@ -279,5 +279,5 @@ $p01.env_eval do
 	puts '!!!!!!!!!!!!!!!!!!!'
 	puts '! p01 environment !'
 	puts '!!!!!!!!!!!!!!!!!!!'
-	footprint
+	footprint false, false, true
 end

@@ -39,7 +39,7 @@ end
 #
 # Ждём, пока все изменения распространятся по кластеру
 #
-sleep 6
+sleep 10
 
 #
 # Выводим состояние шарда на инстансах
@@ -77,7 +77,7 @@ end
 #
 # Ждём, пока все изменения распространятся по кластеру
 #
-sleep 6
+sleep 10
 
 #
 # Выводим состояние шарда на инстансах
@@ -110,7 +110,7 @@ end
 #
 # Ждём, пока все изменения распространятся по кластеру
 #
-sleep 6
+sleep 10
 
 #
 # Выводим состояние шарда на инстансах
@@ -134,7 +134,7 @@ $p03.start
 #
 # Ждём пока до всех инстансов доедет информация о шарде
 #
-sleep 6
+sleep 10
 
 #
 # Выводим состояние шарда на инстансах
@@ -152,7 +152,7 @@ $p03.env_eval do
 	puts '!!!!!!!!!!!!!!!!!!!'
 	puts '! p03 environment !'
 	puts '!!!!!!!!!!!!!!!!!!!'
-	footprint true, false, true
+	footprint false, false, true
 end
 
 #
@@ -164,7 +164,7 @@ $p01.env_eval do
 	puts '!!!!!!!!!!!!!!!!!!!'
 	puts '! p01 environment !'
 	puts '!!!!!!!!!!!!!!!!!!!'
-	footprint true, false, true
+	footprint false, false, true
 end
 
 #
@@ -176,5 +176,5 @@ $p02.env_eval do
 	puts '!!!!!!!!!!!!!!!!!!!'
 	puts '! p02 environment !'
 	puts '!!!!!!!!!!!!!!!!!!!'
-	footprint true, false, true
+	footprint false, false, true
 end
