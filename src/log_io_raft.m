@@ -1801,6 +1801,15 @@ raft_workers_stop (Raft* _self)
 }
 
 /**
+ * @brief Проверить, что шард инициализирован
+ */
+static bool
+raft_is_inited (Raft* _self)
+{
+	return _self->m_executor && _self->m_commited && _self->m_applied && !TAILQ_EMPTY (&_self->m_log);
+}
+
+/**
  * @brief Должен ли данный шард находится локально на данном инстансе
  */
 static bool
@@ -2014,6 +2023,7 @@ raft_as_follower (Raft* _self, u64 _term, int _restart)
 		if (!raft_is_valid (_self))
 		{
 			RAFT_APPLY_STATE (_self, 0, SHARD_STATE_INVALID);
+			--_self->m_role_recursion;
 			return;
 		}
 
@@ -2681,11 +2691,18 @@ raft_apply (Raft* _self, u8 _flags, u64 _ssn, u16 _tag, u32 _len, const void* _d
 	// Применять к шарду можно только управляющие или ранее сохранённые записи
 	//
 	assert (((_tag&TAG_TYPE_MASK) == TAG_SYS) || ((_flags&LOG_ENTRY_FLAG_PERSIST) != 0));
+	//
+	// Для всех команд кроме команд инициализации шарда он должен быть уже
+	// инициализирован
+	//
+	assert (raft_is_inited (_self) || (_tag == (shard_create|TAG_SNAP)) || (_tag == (shard_create|TAG_WLOG)));
 
 	//
 	// Текущий статус состояния шарда
 	//
-	i8 state = [_self->m_executor state];
+	i8 state = SHARD_STATE_INITIAL;
+	if (_self->m_executor)
+		state = [_self->m_executor state];
 
 	//
 	// Если шард в невалидном состоянии, то данная функция вызываться не должна
@@ -4330,8 +4347,8 @@ raft_run_crc_submit (va_list _ap)
 	u32 run_crc_mod = va_arg (_ap, u32);
 
 	assert (self);
+	assert (raft_is_inited (self));
 	assert (self->m_role == SHARD_ROLE_LEADER);
-	assert (self->m_commited && self->m_executor && !TAILQ_EMPTY (&self->m_log));
 
 	say_debug ("%s: shard:%"PRIu16" run crc submit started", __func__, self->m_id);
 
@@ -4489,7 +4506,7 @@ raft_check_leader (va_list _ap)
 	assert (self->m_check_leader != fiber);
 	assert (self->m_role == SHARD_ROLE_FOLLOWER);
 
-	say_debug ("%s: shard:%"PRIu16" started", __func__, self->m_id);
+	say_debug ("%s: shard:%"PRIu16" started with force:%i", __func__, self->m_id, force);
 
 	//
 	// Захватываем собственную ссылку на шард, чтобы его не удалили пока нить
@@ -6847,7 +6864,7 @@ submit_sop:(struct shard_op*)_sop
 -(void)
 force_follower
 {
-	assert (m_commited && m_executor && !TAILQ_EMPTY (&m_log));
+	assert (raft_is_inited (self));
 	assert (m_role == SHARD_ROLE_LEADER);
 
 	raft_deadline_update (self);
@@ -6857,7 +6874,7 @@ force_follower
 -(void)
 force_leader
 {
-	assert (m_commited && m_executor && !TAILQ_EMPTY (&m_log));
+	assert (raft_is_inited (self));
 	assert (m_role == SHARD_ROLE_FOLLOWER);
 
 	//
@@ -7046,18 +7063,25 @@ run:(u8)_peer
 		if (!m_load_from)
 		{
 			//
-			// Переходим в режим фолловера без запуска каких-либо нитей
+			// Если шард уже инициализирован, то переводим его в нужное состояние,
+			// а если нет, то просто запускаем загрузку
 			//
-			raft_as_follower (self, m_term, RAFT_AS_FOLLOWER_RESTART_NOTHING);
+			if (raft_is_inited (self))
+			{
+				//
+				// Переходим в режим фолловера без запуска каких-либо нитей
+				//
+				raft_as_follower (self, m_term, RAFT_AS_FOLLOWER_RESTART_NOTHING);
 
-			//
-			// Проверка и настройка состояния шарда
-			//
-			// На случай, если данный инстанс сильно отстал от лидера переводим
-			// его в начальное состояние, чтобы дать возможность остальному коду
-			// отложить применение полученных данных до момента полной их загрузки
-			//
-			RAFT_APPLY_STATE (self, 0, SHARD_STATE_INITIAL);
+				//
+				// Проверка и настройка состояния шарда
+				//
+				// На случай, если данный инстанс сильно отстал от лидера переводим
+				// его в начальное состояние, чтобы дать возможность остальному коду
+				// отложить применение полученных данных до момента полной их загрузки
+				//
+				RAFT_APPLY_STATE (self, 0, SHARD_STATE_INITIAL);
+			}
 
 			//
 			// Запускаем загрузку данных с заданного инстанса
