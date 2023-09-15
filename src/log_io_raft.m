@@ -309,6 +309,11 @@ struct log_entry
 	struct Fiber* waiter;
 
 	/**
+	 * @brief Точка, в которой выполняется ожидание (FIXME: для отладки)
+	 */
+	const char* waitat;
+
+	/**
 	 * @brief Флаги состояния записи
 	 */
 	u8 flags;
@@ -427,7 +432,7 @@ struct log_entry*
 log_entry_ref (struct log_entry* _o)
 {
 	assert (_o);
-	assert (_o->refs >= 0);
+	assert (_o->refs > 0);
 
 	++_o->refs;
 
@@ -446,6 +451,8 @@ log_entry_unref (struct log_entry* _o)
 
 	if (--_o->refs == 0)
 	{
+		assert (!_o->waiter);
+
 		say_debug ("%s (%p) free", __func__, _o);
 
 		sfree (_o);
@@ -1132,6 +1139,7 @@ raft_wlog_commit (Raft* _self, struct log_entry* _le)
 {
 	assert (_self && _le);
 	assert (!TAILQ_EMPTY (&_self->m_log));
+	assert (!_le->waiter);
 	assert ((_le->flags&LOG_ENTRY_FLAG_PERSIST) != 0);
 	assert (rcvr_wlog ());
 
@@ -1163,6 +1171,7 @@ raft_wlog_commit (Raft* _self, struct log_entry* _le)
 	// assert в submit
 	//
 	_le->waiter = fiber;
+	_le->waitat = __func__;
 	//
 	// Сохраняем запись о коммите в журнале
 	//
@@ -1355,7 +1364,7 @@ raft_wlog_entry_pack_submit (u16 _sid, struct log_entry* _le)
  *       установить только если fiber_create вернул не NULL.
  */
 static void
-_raft_wlog_entry_fb (va_list _ap)
+raft_wlog_entry_fb (va_list _ap)
 {
 	//
 	// Шард, к которому относится запись
@@ -1397,9 +1406,14 @@ _raft_wlog_entry_fb (va_list _ap)
  * @return Результат сохранения записи в журнале. Что было причиной сбоя
  *         сохранения записи - прервание или проблемы с диском нужно различать
  *         по флагам записи.
+ *
+ * Всегда делаем сохранение записи через вспомогательную нить, так как даже
+ * в режиме загрузки записей через recover_row сохранение записи может быть
+ * отменено, но при этом отметки о сохранении записей должны быть поставлены,
+ * чтобы не возникло проблем с дальнейшей работой.
  */
 static bool
-raft_wlog_entry_fb (Raft* _self, struct log_entry* _le)
+raft_wlog_entry (Raft* _self, struct log_entry* _le)
 {
 	assert (_self && _le);
 	assert (!_le->waiter);
@@ -1412,7 +1426,10 @@ raft_wlog_entry_fb (Raft* _self, struct log_entry* _le)
 	// невероятная ситуация, но теоретически возможная, поэтому её учитываем
 	//
 	if (_le->flags&LOG_ENTRY_FLAG_PERSIST_IN_PROGRESS)
+	{
 		_le->waiter = fiber;
+		_le->waitat = __func__;
+	}
 
 	//
 	// Если сохранение записи ещё не запущено
@@ -1435,12 +1452,15 @@ raft_wlog_entry_fb (Raft* _self, struct log_entry* _le)
 		// сохранения данных будет не больше, чем обработчиков запросов
 		// и со специальныи пулом нитей сохранения данных не заморачиваемся
 		//
-		if (fiber_create ("raft/wlog_entry_fb", _raft_wlog_entry_fb, (int)_self->m_id, _le))
+		if (fiber_create ("raft/wlog_entry_fb", raft_wlog_entry_fb, (int)_self->m_id, _le))
+		{
 			_le->waiter = fiber;
+			_le->waitat = __func__;
+		}
 	}
 
 	//
-	// Если нить сохранения записи повисла на ожидании результата операции, то
+	// Если нить сохранения записи висит на ожидании результата операции, то
 	// так же повисаем на ожидании
 	//
 	if (_le->waiter)
@@ -1457,80 +1477,6 @@ raft_wlog_entry_fb (Raft* _self, struct log_entry* _le)
 	// записи), поэтому анализируем только флаг успешности записи
 	//
 	return (bool)(_le->flags&LOG_ENTRY_FLAG_PERSIST);
-}
-
-/**
- * @brief Относительно быстрый вариант прямого сохранения записи в журнале без
- *        запуска дополнительной нити
- *
- * Данный вариант можно использовать только если гарантируется, что запись
- * не будет прерываться извне (например в raft_workers_stop). Данное условие
- * проверяем на assert (pack_submit никогда не возвращает NULL).
- */
-static bool
-raft_wlog_entry_dr (Raft* _self, struct log_entry* _le)
-{
-	assert (_self && _le);
-	assert (!_le->waiter);
-	assert ((_le->flags&(LOG_ENTRY_FLAG_PERSIST_IN_PROGRESS|LOG_ENTRY_FLAG_PERSIST|LOG_ENTRY_FLAG_PERSIST_FAILED)) == 0);
-	assert ((_le->tag&TAG_TYPE_MASK) == TAG_WLOG);
-
-	//
-	// Захватываем собственную ссылку на запись, чтобы гарантировать её
-	// существование вне зависимости от существования запросившего сохранение
-	// записи шарда
-	//
-	log_entry_ref (_le);
-
-	//
-	// Отмечаем, что данная нить ожидает сохранения записи на диск
-	//
-	_le->waiter = fiber;
-
-	//
-	// Непосредственно сохраняем запись
-	//
-	bool r = raft_wlog_entry_pack_submit (_self->m_id, _le);
-
-	//
-	// Отключаемся от ожидания завершения операции с записью
-	//
-	_le->waiter = nil;
-
-	//
-	// Освобождаем свою ссылку на запись
-	//
-	log_entry_unref (_le);
-
-	//
-	// Возвращаем результат сохранения записи на диск
-	//
-	return r;
-}
-
-/**
- * @brief Сохранить в журнале запись из лога
- *
- * Поскольку прерывание записи на диск не в результате сбоя самой записи
- * может происходить только в режиме Raft на лидере/кандидате (одна из
- * предыдущих записей не собрала кворум), а в режиме POR на лидере/кандидате
- * или в любом режиме на фолловере такого никогда не должно быть, то реализуем
- * два варианта записи: один быстрый --- для режима POR или для роли фолловера,
- * а другой --- медленный через вспомогательную нить для режима Raft на
- * лидере/кандидате.
- */
-static bool
-raft_wlog_entry (Raft* _self, struct log_entry* _le)
-{
-	assert (_self && _le);
-	assert (!_le->waiter);
-	assert ((_le->flags&(LOG_ENTRY_FLAG_PERSIST|LOG_ENTRY_FLAG_PERSIST_FAILED)) == 0);
-	assert ((_le->tag&TAG_TYPE_MASK) == TAG_WLOG);
-
-	if ((_self->m_mode == SHARD_MODE_RAFT) && (_self->m_role != SHARD_ROLE_FOLLOWER))
-		return raft_wlog_entry_fb (_self, _le);
-
-	return raft_wlog_entry_dr (_self, _le);
 }
 
 /**
@@ -1846,8 +1792,9 @@ raft_workers_stop (Raft* _self)
 		//
 		if (le->waiter)
 		{
-			say_debug ("%s: shard:%"PRIu16" resume worker of ssn:%"PRIu64,
-					   __func__, _self->m_id, le->ssn);
+			say_debug ("%s: shard:%"PRIu16" resume '%s' at '%s' of ssn:%"PRIu64,
+					   __func__, _self->m_id, le->waiter->name, le->waitat, le->ssn);
+
 			resume (le->waiter, NULL);
 		}
 	}
@@ -1944,6 +1891,7 @@ raft_as_leader (Raft* _self)
 	assert (raft_is_valid (_self));
 	assert (rcvr_mode () == RCVR_MODE_NORMAL);
 	assert (raft_peer_idx (_self, cfg_hostname_id ()) == 0);
+	assert (_self->m_role_recursion == 0);
 
 	//
 	// Останавливаем загрузку данных с другого инстанса (переход из режима
@@ -1998,6 +1946,7 @@ raft_as_candidate (Raft* _self, u64 _term)
 	assert (_self->m_check_leader == fiber);
 	assert (raft_is_valid (_self));
 	assert (rcvr_mode () == RCVR_MODE_NORMAL);
+	assert (_self->m_role_recursion == 0);
 
 	//
 	// При переходе к роли кандидата останавливаем обработку входящих запросов
@@ -2039,7 +1988,7 @@ raft_as_candidate (Raft* _self, u64 _term)
  * работы или с невалидной конфигурацией. При это всё необходимое будет
  * корректно запущено.
  *
- * @note Данный метод может вызываться несколько раз подряд!
+ * @note Данный метод может вызываться несколько раз подряд и даже рекурсивно!
  *
  * FIXME: ещё раз проверить места вызовов на согласованность кода.
  */
@@ -2053,106 +2002,119 @@ raft_as_follower (Raft* _self, u64 _term, int _restart)
 			   _self->m_id, _term, _restart);
 
 	//
-	// Если конфигурация шарда невалидна, то полностью останавливаем его
-	// работу
+	// Если данный вызов первый, то запускаем реальную смену режима. Иначе
+	// ничего не делаем
 	//
-	if (!raft_is_valid (_self))
+	if (_self->m_role_recursion++ == 0)
 	{
-		RAFT_APPLY_STATE (_self, 0, SHARD_STATE_INVALID);
-		return;
+		//
+		// Если конфигурация шарда невалидна, то полностью останавливаем его
+		// работу
+		//
+		if (!raft_is_valid (_self))
+		{
+			RAFT_APPLY_STATE (_self, 0, SHARD_STATE_INVALID);
+			return;
+		}
+
+		//
+		// Если выполняется переход из роли лидера/кандидата, то останавливаем все
+		// worker'ы, так как для ролей лидера/кандидата и фолловера они выполняют
+		// разные функции (добавление данных через submit в роли лидера или добавление
+		// данных через raft_append_cb в роли фолловера для RAFT) и нам нужно откатить
+		// все изменения, внесённые worker'ами
+		//
+		if ((rcvr_mode () != RCVR_MODE_NORMAL) || (_self->m_role != SHARD_ROLE_FOLLOWER))
+			raft_workers_stop (_self);
+
+		//
+		// Останавливаем текущую загрузку данных с лидера, если:
+		//    * это явно задано при вызове;
+		//    * текущий режим работы инстанса не предполагает самостоятельной работы
+		//      шарда;
+		//    * режим работы шарда не является POR-режимом;
+		//    * данный инстанс является лидером конфигурации шарда;
+		//    * последний инстанс, с которого грузились данные не совпадает с текущим
+		//      лидером конфигурации
+		//
+		// Все эти усилия ради того чтобы при переходе от роли фолловера к роли
+		// фолловера не прерывалась загрузка данных, если лидер не меняется
+		//
+		if (((_restart&RAFT_AS_FOLLOWER_RESTART_CONNECTIONS) == 0) ||
+				(rcvr_mode () != RCVR_MODE_NORMAL) ||
+				(_self->m_mode != SHARD_MODE_POR) ||
+				(_self->m_peers[0] == cfg_hostname_id ()) ||
+				(_self->m_load_from_peer != _self->m_peers[0]))
+			raft_load_from_stop (_self);
+
+		//
+		// Останавливаем нить слежения за лидером, если:
+		//    * это явно задано при вызове;
+		//    * текущий режим работы инстанса не предполагает самостоятельной работы
+		//      шарда;
+		//    * режим работы шарда не является RAFT-режимом
+		//
+		if (((_restart&RAFT_AS_FOLLOWER_RESTART_CHECK_LEADER) == 0) ||
+				(rcvr_mode () != RCVR_MODE_NORMAL) ||
+				(_self->m_mode != SHARD_MODE_RAFT))
+			raft_check_leader_stop (_self);
+
+		//
+		// Переходим в новый выборный срок
+		//
+		if (_self->m_term < _term)
+			raft_set_term (_self, _term);
+
+		//
+		// Устанавливаем текущую роль
+		//
+		_self->m_role = SHARD_ROLE_FOLLOWER;
+
+		//
+		// Запускаем загрузку данных с лидера если выполняются все условия:
+		//     * при вызове явно задан запуск загрузки данных;
+		//     * инстанс находится в режиме самостоятельной работы шарда;
+		//     * шард работает в режиме POR;
+		//     * данный инстанс не является лидером шарда;
+		//     * процедура загрузки данных ещё не запущена
+		//
+		if (((_restart&RAFT_AS_FOLLOWER_RESTART_CONNECTIONS) != 0) &&
+				(rcvr_mode () == RCVR_MODE_NORMAL) &&
+				(_self->m_mode == SHARD_MODE_POR) &&
+				(_self->m_peers[0] != cfg_hostname_id ()) &&
+				!_self->m_load_from)
+			fiber_create ("raft/load_from", raft_load_from, _self, _self->m_peers[0]);
+
+		//
+		// Запускаем нить слежения за лидером если выполняются все условия:
+		//     * при вызове явно задан запуск нити слежения за лидером;
+		//     * инстанс находится в режиме самостоятельной работы шарда;
+		//     * шард работает в режиме RAFT;
+		//     * нить слежения за лидером ещё не запущена
+		//
+		if (((_restart&RAFT_AS_FOLLOWER_RESTART_CHECK_LEADER) != 0) &&
+				(rcvr_mode () == RCVR_MODE_NORMAL) &&
+				(_self->m_mode == SHARD_MODE_RAFT) &&
+				!_self->m_check_leader)
+			fiber_create ("raft/check_leader", raft_check_leader, _self, (int)0);
+
+		//
+		// Переустанавливаем соединения с фолловерами в соответствии с новой
+		// конфигурацией
+		//
+		raft_reconnect_all (_self, _restart&RAFT_AS_FOLLOWER_RESTART_CONNECTIONS);
+
+		//
+		// Сообщаем в лог о том, что мы являемся фолловером
+		//
+		say_info ("%s: shard:%"PRIu16" now I am a follower in term:%"PRIu64,
+				  __func__, _self->m_id, _self->m_term);
 	}
 
 	//
-	// Если выполняется переход из роли лидера/кандидата, то останавливаем все
-	// worker'ы, так как для ролей лидера/кандидата и фолловера они выполняют
-	// разные функции (добавление данных через submit в роли лидера или добавление
-	// данных через raft_append_cb в роли фолловера для RAFT) и нам нужно откатить
-	// все изменения, внесённые worker'ами
+	// Переход в режим фолловера завершён
 	//
-	if ((rcvr_mode () != RCVR_MODE_NORMAL) || (_self->m_role != SHARD_ROLE_FOLLOWER))
-		raft_workers_stop (_self);
-
-	//
-	// Останавливаем текущую загрузку данных с лидера, если:
-	//    * это явно задано при вызове;
-	//    * текущий режим работы инстанса не предполагает самостоятельной работы
-	//      шарда;
-	//    * режим работы шарда не является POR-режимом;
-	//    * данный инстанс является лидером конфигурации шарда;
-	//    * последний инстанс, с которого грузились данные не совпадает с текущим
-	//      лидером конфигурации
-	//
-	// Все эти усилия ради того чтобы при переходе от роли фолловера к роли
-	// фолловера не прерывалась загрузка данных, если лидер не меняется
-	//
-	if (((_restart&RAFT_AS_FOLLOWER_RESTART_CONNECTIONS) == 0) ||
-			(rcvr_mode () != RCVR_MODE_NORMAL) ||
-			(_self->m_mode != SHARD_MODE_POR) ||
-			(_self->m_peers[0] == cfg_hostname_id ()) ||
-			(_self->m_load_from_peer != _self->m_peers[0]))
-		raft_load_from_stop (_self);
-
-	//
-	// Останавливаем нить слежения за лидером, если:
-	//    * это явно задано при вызове;
-	//    * текущий режим работы инстанса не предполагает самостоятельной работы
-	//      шарда;
-	//    * режим работы шарда не является RAFT-режимом
-	//
-	if (((_restart&RAFT_AS_FOLLOWER_RESTART_CHECK_LEADER) == 0) ||
-			(rcvr_mode () != RCVR_MODE_NORMAL) ||
-			(_self->m_mode != SHARD_MODE_RAFT))
-		raft_check_leader_stop (_self);
-
-	//
-	// Переходим в новый выборный срок
-	//
-	raft_set_term (_self, _term);
-
-	//
-	// Устанавливаем текущую роль
-	//
-	_self->m_role = SHARD_ROLE_FOLLOWER;
-
-	//
-	// Запускаем загрузку данных с лидера если выполняются все условия:
-	//     * при вызове явно задан запуск загрузки данных;
-	//     * инстанс находится в режиме самостоятельной работы шарда;
-	//     * шард работает в режиме POR;
-	//     * данный инстанс не является лидером шарда;
-	//     * процедура загрузки данных ещё не запущена
-	//
-	if (((_restart&RAFT_AS_FOLLOWER_RESTART_CONNECTIONS) != 0) &&
-			(rcvr_mode () == RCVR_MODE_NORMAL) &&
-			(_self->m_mode == SHARD_MODE_POR) &&
-			(_self->m_peers[0] != cfg_hostname_id ()) &&
-			!_self->m_load_from)
-		fiber_create ("raft/load_from", raft_load_from, _self, _self->m_peers[0]);
-
-	//
-	// Запускаем нить слежения за лидером если выполняются все условия:
-	//     * при вызове явно задан запуск нити слежения за лидером;
-	//     * инстанс находится в режиме самостоятельной работы шарда;
-	//     * шард работает в режиме RAFT;
-	//     * нить слежения за лидером ещё не запущена
-	//
-	if (((_restart&RAFT_AS_FOLLOWER_RESTART_CHECK_LEADER) != 0) &&
-			(rcvr_mode () == RCVR_MODE_NORMAL) &&
-			(_self->m_mode == SHARD_MODE_RAFT) &&
-			!_self->m_check_leader)
-		fiber_create ("raft/check_leader", raft_check_leader, _self, (int)0);
-
-	//
-	// Переустанавливаем соединения с фолловерами в соответствии с новой
-	// конфигурацией
-	//
-	raft_reconnect_all (_self, _restart&RAFT_AS_FOLLOWER_RESTART_CONNECTIONS);
-
-	//
-	// Сообщаем в лог о том, что мы являемся фолловером
-	//
-	say_info ("%s: shard:%"PRIu16" now I am a follower in term:%"PRIu64,
-			  __func__, _self->m_id, _self->m_term);
+	--_self->m_role_recursion;
 }
 
 /**
@@ -2171,8 +2133,9 @@ raft_log_entry_alloc_dummy (Raft* _self, u64 _prev_term, u64 _scn, u64 _term)
 	// поэтому помимо флага LOG_ENTRY_DUMMY она имеет флаг LOG_ENTRY_PERSIST
 	//
 	struct log_entry* le = salloc (sizeof (struct log_entry));
-	le->refs      = 0;
+	le->refs      = 1;
 	le->waiter    = nil;
+	le->waitat    = NULL;
 	le->flags     = LOG_ENTRY_FLAG_PERSIST|LOG_ENTRY_FLAG_DUMMY;
 	le->scn       = _scn;
 	le->prev_term = _prev_term;
@@ -2196,7 +2159,7 @@ raft_log_entry_alloc_dummy (Raft* _self, u64 _prev_term, u64 _scn, u64 _term)
 	TAILQ_INSERT_TAIL (&_self->m_log, le, link);
 	++_self->m_log_size;
 
-	return log_entry_ref (le);
+	return le;
 }
 
 /**
@@ -2237,8 +2200,9 @@ raft_log_entry_alloc (Raft* _self, int _state, u64 _scn, u64 _prev_term, u64 _ss
 	// Создаём новую запись в свободной памяти, а не в пуле нити
 	//
 	struct log_entry* le = salloc (sizeof (struct log_entry) + _len);
-	le->refs      = 0;
+	le->refs      = 1;
 	le->waiter    = nil;
+	le->waitat    = NULL;
 	le->flags     = _state;
 	le->scn       = _scn;
 	le->prev_term = _prev_term;
@@ -2264,7 +2228,7 @@ raft_log_entry_alloc (Raft* _self, int _state, u64 _scn, u64 _prev_term, u64 _ss
 	TAILQ_INSERT_TAIL (&_self->m_log, le, link);
 	++_self->m_log_size;
 
-	return log_entry_ref (le);
+	return le;
 }
 
 /**
@@ -2403,7 +2367,17 @@ raft_log_truncate (Raft* _self, u64 _needle)
 		// кворума
 		//
 		if (le->waiter)
+		{
+			say_debug ("%s: shard:%"PRIu16" resume '%s' at '%s' of ssn:%"PRIu64,
+					   __func__, _self->m_id, le->waiter->name, le->waitat, le->ssn);
+
 			resume (le->waiter, NULL);
+		}
+
+		//
+		// Здесь запись уже никто не может держать
+		//
+		assert (!le->waiter);
 	}
 
 	//
@@ -2638,19 +2612,16 @@ raft_log_commit_to (Raft* _self, u64 _ssn)
 		raft_log_entry_commit (_self, le);
 
 		//
-		// Если запись находится в ожидании кворума в raft_log_entry_submit
+		// Если запись находится в ожидании завершения какой-либо операции
 		//
-		// Довольно странный случай, когда более новая запись собрала кворум
-		// быстрее, чем более старая. Но Юра предполагал, что такое возможно,
-		// поэтому реализуем такую же логику.
-		//
-		// Такое действительно оказалось возможным. При высокой нагрузке в логе
-		// периодически выводятся записи:
-		//     183/iproto[primary]/worker {0} I> raft_log_entry_approve: shard:0 commit entry with ssn:7397688 by followed entry with ssn:7397688
-		//     117/iproto[primary]/worker {0} I> raft_log_entry_approve: shard:0 commit entry with ssn:7397689 by followed entry with ssn:7397689
-		//     120/iproto[primary]/worker {0} I> raft_log_entry_approve: shard:0 commit entry with ssn:7397690 by followed entry with ssn:7397690
-		//
-		// FIXME: надо в этом разобраться
+		// Воможность для следующей записи собрать кворум раньше, чем для
+		// предыдущей записи есть, так как у нас кворум собирается с таймаутами
+		// и может оказаться так, что одна из последующих записей не была
+		// поставлена на ожидание прихода сообщений от фолловеров и в итоге
+		// получа подтверждение раньше, чем предыдущие записи, которые зависли
+		// на ожидании. Это подтверждается тем, что если выставить
+		// all_replies_delay в 0, чтобы отключить данную задержку, то такие
+		// прерывания пропадают
 		//
 		// Здесь сначала будет передано управление ожидающей нити, а уже затем
 		// вернётся сюда обратно, поэтому маркируем запись как закоммиченную
@@ -2660,11 +2631,16 @@ raft_log_commit_to (Raft* _self, u64 _ssn)
 		//
 		if (le->waiter)
 		{
-			say_debug ("%s: shard:%"PRIu16" resume worker for ssn:%"PRIu64" by ssn:%"PRIu64,
-						__func__, _self->m_id, le->ssn, _ssn);
+			say_debug2 ("%s: shard:%"PRIu16" resume '%s' at '%s' for ssn:%"PRIu64" by ssn:%"PRIu64,
+						__func__, _self->m_id, le->waiter->name, le->waitat, le->ssn, _ssn);
 
 			resume (le->waiter, NULL);
 		}
+
+		//
+		// Прерванная нить должна очистить поле le->waiter
+		//
+		assert (!le->waiter);
 	}
 
 	//
@@ -3488,6 +3464,15 @@ raft_append (Raft* _self, u8 _peer, u8 _flags, u64 _scn, u64 _prev_term, u64 _ss
 }
 
 /**
+ * @brief Минимальное время для таймера
+ *
+ * Прибито гвоздями, так как я пока не нашёл как получить доступ к
+ * loop->backend_mintime. Для epoll данный параметр равен 1e-3 и это
+ * максимальное значение для всех бакендов.
+ */
+#define BACKEND_MINTIME 1e-3
+
+/**
  * @brief Ждать кворум ответов об успешном выполнении запроса с заданным
  *        таймаутом
  *
@@ -3519,12 +3504,6 @@ raft_wait_for_quorum (Raft* UNP(_self), struct iproto_mbox* _mbox, int _votes,
 	// Время, до которого будем ждать набора кворума ответов
 	//
 	ev_tstamp qdeadline = ev_now () + cfg.quorum_replies_delay;
-
-	//
-	// Таймер для ожидания таймаута с переключением контекста на заданную нить,
-	// а не вызовом коллбэка
-	//
-	ev_timer timeout = {.coro = 1};
 
 	//
 	// Общее число полученных ответов
@@ -3562,6 +3541,12 @@ raft_wait_for_quorum (Raft* UNP(_self), struct iproto_mbox* _mbox, int _votes,
 		if (TAILQ_EMPTY (&_mbox->msg_list))
 		{
 			//
+			// Таймер для ожидания таймаута с переключением контекста на заданную
+			// нить, а не вызовом коллбэка
+			//
+			ev_timer timeout = {.coro = 1};
+
+			//
 			// Если кворум ещё не набран, то в зависимости от того задана
 			// задержка ожидания кворума или нет будет выполняться прерывание
 			// работы процедуры по истечении времени или будет выполняться
@@ -3575,27 +3560,25 @@ raft_wait_for_quorum (Raft* UNP(_self), struct iproto_mbox* _mbox, int _votes,
 				if (cfg.quorum_replies_delay > 0.0)
 				{
 					//
-					// Обновляем текущее время
-					//
-					ev_now_update ();
-
-					//
-					// Если ждать больше нечего, то прерываем цикл обработки
-					// ответов
-					//
-					if (qdeadline <= (ev_now () + __DBL_EPSILON__))
-						break;
-
-					//
 					// Вычисляем новую задержку ожидания прихода ответов от
 					// инстанстов
 					//
 					ev_tstamp new_timeout = qdeadline - ev_now ();
-					assert (new_timeout > __DBL_EPSILON__);
+
+					//
+					// Проверяем, что стоит взводить таймер
+					//
+					// Если задержка меньше данной величины, то при установке таймера
+					// в libev она будет увеличена до неё и по факту ожидание будет
+					// длиться дольше, чем необходимо
+					//
+					if (new_timeout < BACKEND_MINTIME)
+						break;
 
 					//
 					// Перенастраиваем таймер на новый таймаут и запускаем его
 					//
+					assert (new_timeout >= BACKEND_MINTIME);
 					ev_timer_init  (&timeout, (void*)fiber, new_timeout, 0);
 					ev_timer_start (&timeout);
 				}
@@ -3610,27 +3593,25 @@ raft_wait_for_quorum (Raft* UNP(_self), struct iproto_mbox* _mbox, int _votes,
 			else
 			{
 				//
-				// Обновляем текущее время
-				//
-				ev_now_update ();
-
-				//
-				// Если ждать больше нечего, то прерываем цикл обработки
-				// ответов
-				//
-				if (adeadline <= (ev_now () + __DBL_EPSILON__))
-					break;
-
-				//
 				// Вычисляем новую задержку ожидания прихода ответов от всех
 				// инстанстов
 				//
 				ev_tstamp new_timeout = adeadline - ev_now ();
-				assert (new_timeout > __DBL_EPSILON__);
+
+				//
+				// Проверяем, что стоит взводить таймер
+				//
+				// Если задержка меньше данной величины, то при установке таймера
+				// в libev она будет увеличена до неё и по факту ожидание будет
+				// длиться дольше, чем необходимо
+				//
+				if (new_timeout < BACKEND_MINTIME)
+					break;
 
 				//
 				// Перенастраиваем таймер на новый таймаут и запускаем его
 				//
+				assert (new_timeout >= BACKEND_MINTIME);
 				ev_timer_init  (&timeout, (void*)fiber, new_timeout, 0);
 				ev_timer_start (&timeout);
 			}
@@ -3648,11 +3629,34 @@ raft_wait_for_quorum (Raft* UNP(_self), struct iproto_mbox* _mbox, int _votes,
 			ev_timer_stop (&timeout);
 
 			//
+			// Убираем себя из списка нитей, ожидающих асинхронной передачи
+			// управления
+			//
+			// mbox передаёт управление консумерам с помощью fiber_wake, однако
+			// мы можем получить управление от таймера или от другой нити через
+			// resume (..., NULL) между постановкой в очередь на асинхронную
+			// передачу результата и собственно передачей управление. В этом
+			// случае нам нужно явно удалить себя из асинхронной очереди
+			//
+			fiber_cancel_wake (fiber);
+
+			//
 			// Если ожидание прервано или завершилось по таймауту, то прерываем
 			// работу процедуры, сколько голосов набралось, столько и набралось
 			//
 			if (!w || (w == &timeout))
+			{
+				//
+				// Если процедура была прервана, то сбрасываем число голосов,
+				// чтобы вызывающие процедуры не пытались писать коммит на диск
+				// даже если изначально кворум был собран и мы были прерваны
+				// когда дожидались всех ответов. Иначе программа упадёт на
+				// assert (!le->waiter) после команды прерывания нити
+				//
+				if (!w)
+					_votes = 0;
 				break;
+			}
 
 			//
 			// Здесь убеждаемся, что нас не разбудили напрасно и в списке есть
@@ -3691,20 +3695,6 @@ raft_wait_for_quorum (Raft* UNP(_self), struct iproto_mbox* _mbox, int _votes,
 		}
 	}
 	while (!TAILQ_EMPTY (&_mbox->msg_list) || (count < _count));
-
-	//
-	// Убираем себя из списка нитей, ожидающих асинхронной передачи управления
-	//
-	// mbox передаёт управление консумерам с помощью fiber_wake, однако мы можем
-	// получить управление от таймера или от другой нити через resume (..., NULL)
-	// между постановкой в очередь на асинхронную передачу результата и собственно
-	// передачей управление. В этом случае нам нужно явно удалить себя из очереди
-	// на передачу управления, так как результат уже не важен. Если явно себя из
-	// очереди не удалить, то эту нить (worker) могут разбудить когда она будет
-	// висеть на yield в iproto.m/iproto_worker, что приведёт к падению программы,
-	// так как переданный аргумент вовсе не будет ожидаемым там worker_arg
-	//
-	fiber_cancel_wake (fiber);
 
 	//
 	// Убираем себя из списка нитей, ожидающих ответа на заданном @a _mbox
@@ -3779,7 +3769,7 @@ raft_log_entry_store (Raft* _self, struct log_entry* _le, u64* _new_term)
 		//
 		// Рассылаем сообщение фолловерам (себе мы здесь его не отправим, так
 		// как с самим собой соединение не устанавливается, а неустановленные
-		// соединения данная функция ингнорирует)
+		// соединения данная функция игнорирует)
 		//
 		int count = iproto_mbox_broadcast2 (&mbox, _self->m_cpeers, _self->m_peers_count,
 											&msg.header_iproto, &iov, 1);
@@ -3799,6 +3789,7 @@ raft_log_entry_store (Raft* _self, struct log_entry* _le, u64* _new_term)
 			// Ждём ответы от фолловеров
 			//
 			_le->waiter = fiber;
+			_le->waitat = __func__;
 			votes = raft_wait_for_quorum (_self, &mbox, votes, quorum, count, &max_term);
 			_le->waiter = nil;
 
@@ -3875,7 +3866,16 @@ raft_log_entry_approve (Raft* _self, struct log_entry* _le, u64* _new_term)
 		// сохранить, чтобы затем при рестарте корректно восстановить состояние
 		// лидера
 		//
-		int r = (_le->scn < _le->ssn) ? raft_wlog_commit (_self, _le) : 1;
+		// FIXME: сохранение подтверждающей записи в дополнение к основной
+		//        сильно замедляет обрабоку запросов. Если здесь отключить
+		//        сохранение коммита, то скорость обработки запросов возрастает
+		//        с 15-20 kRPS до 123-163 kRPS на моём ноутбуке. Для сравнения
+		//        в POR режиме скорость выполнения запросов в той же конфигурации
+		//        составляет 175-187 kRPS
+		//
+		int r = 1;
+		if (_le->scn < _le->ssn)
+			r = raft_wlog_commit (_self, _le);
 
 		//
 		// Если подтверждение успешно сохранено
@@ -4842,7 +4842,13 @@ raft_check_leader (va_list _ap)
 				// применены к нему, так как некоторые могут долго выполняться и
 				// применение всех последующих будет приостановлено
 				//
-				int r = (le->scn < le->ssn) ? raft_wlog_commit (self, le) : 1;
+				// FIXME: сохранение подтверждающих записей в разы просаживает
+				//        производительность. Надо что-то думать, чтобы уменьшить
+				//        количество таких записей
+				//
+				int r = 1;
+				if (le->scn < le->ssn)
+					r = raft_wlog_commit (self, le);
 
 				//
 				// Если возникла проблема записи на диск или нас прервали, то завершаем
@@ -4889,7 +4895,8 @@ raft_check_leader (va_list _ap)
 				//
 				// Если необходимо, то переходим в новый выборный срок
 				//
-				raft_set_term (self, new_term);
+				if (self->m_term < new_term)
+					raft_set_term (self, new_term);
 
 				//
 				// Запускаемся в режиме последней подтверждённой конфигурации
@@ -4950,7 +4957,11 @@ raft_check_leader (va_list _ap)
 				//
 				// Если необходимо, то переходим в новый выборный срок
 				//
-				raft_set_term (self, new_term);
+				// Здесь могут быть другие причины отказа в подтверждении
+				// конфигурации и new_term может остаться нулевым
+				//
+				if (self->m_term < new_term)
+					raft_set_term (self, new_term);
 
 				//
 				// Запускаемся в режиме последней подтверждённой конфигурации
@@ -5783,6 +5794,11 @@ init_with_id:(u16)_id
 	// Новый шард всегда запускается в режиме фолловера
 	//
 	m_role = SHARD_ROLE_FOLLOWER;
+
+	//
+	// Изначально никакой смены роли не происходит
+	//
+	m_role_recursion = 0;
 
 	//
 	// Режим работы
