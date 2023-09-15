@@ -159,5 +159,5 @@ Env.env_eval do
 	#
 	# Выводим состояние каталога запуска сервера
 	#
-	footprint
+	footprint true, false, true
 end
