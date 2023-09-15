@@ -1806,6 +1806,8 @@ raft_workers_stop (Raft* _self)
 static bool
 raft_is_inited (Raft* _self)
 {
+	assert (_self);
+
 	return _self->m_executor && _self->m_commited && _self->m_applied && !TAILQ_EMPTY (&_self->m_log);
 }
 
@@ -7048,7 +7050,7 @@ run:(u8)_peer
 	// конкретного инстанса, то запускаем её в отдельной нити, она сама завершит
 	// загрузку сообщением wlog_cut|TAG_SYS
 	//
-	if ((rcvr_mode () == RCVR_MODE_NORMAL) && (_peer > 0))
+	if ((_peer > 0) && (rcvr_mode () == RCVR_MODE_NORMAL))
 	{
 		//
 		// Если задана загрузка с нового лидера и в настоящий момент идёт
@@ -7063,8 +7065,10 @@ run:(u8)_peer
 		if (!m_load_from)
 		{
 			//
-			// Если шард уже инициализирован, то переводим его в нужное состояние,
-			// а если нет, то просто запускаем загрузку
+			// Если шард уже инициализирован, то перед запуском загрузки
+			// переводим его в нужное состояние, а если нет, то просто
+			// запускаем загрузку в ожидании, что первой придёт запись о
+			// создании шарда с его конфигурацией
 			//
 			if (raft_is_inited (self))
 			{
@@ -7096,10 +7100,14 @@ run:(u8)_peer
 	}
 	//
 	// Во всех остальных случаях сразу завершаем загрузку сообщением
-	// wlog_cut|TAG_SYS, чтобы инстанс перешёл в рабочий режим
+	// wlog_cut|TAG_SYS, чтобы инстанс перешёл в рабочий режим. При этом
+	// он должен обязательно быть ранее инициализирован командой shard_create
+	// с конфигурацией
 	//
 	else
 	{
+		assert (raft_is_inited (self));
+
 		[self recover_row:control_row (SHARD_ID_UNDEFINED, wlog_cut|TAG_SYS, 0, NULL, fiber->pool) source:SHARD_ROW_REMOTE];
 	}
 }
