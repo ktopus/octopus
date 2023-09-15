@@ -72,7 +72,7 @@
 	 * @brief Реализация интерфейса RecoverRow
 	 */
 	/** @{*/
-	-(const struct row_v14*) recover_row:(const struct row_v14*)_row source:(int)_state;
+	-(const struct row_v14*) recover_row:(const struct row_v14*)_row source:(id<XLogReader>)_state;
 	/** @}*/
 @end
 
@@ -369,7 +369,7 @@ feeder_hot_standby (va_list _ap)
 			// если был отправлен wlog_cut|TAG_SYS и после этого был отправлен
 			// nop|TAG_SYS, то повторно wlog_cut|TAG_SYS не отправляется)
 			//
-			if (![sender recover_row:control_row (SHARD_ID_UNDEFINED, wlog_cut|TAG_SYS, 0, NULL, fiber->pool) source:[reader source]])
+			if (![sender recover_row:control_row (SHARD_ID_UNDEFINED, wlog_cut|TAG_SYS, 0, NULL, fiber->pool) source:reader])
 				break;
 
 			//
@@ -380,7 +380,7 @@ feeder_hot_standby (va_list _ap)
 			//
 			if ((ev_now () - [sender sended]) > timeout)
 			{
-				if (![sender recover_row:control_row (SHARD_ID_UNDEFINED, nop|TAG_SYS, 0, NULL, fiber->pool) source:[reader source]])
+				if (![sender recover_row:control_row (SHARD_ID_UNDEFINED, nop|TAG_SYS, 0, NULL, fiber->pool) source:reader])
 					break;
 			}
 
@@ -440,10 +440,11 @@ sended
 }
 
 -(const struct row_v14*)
-recover_row:(const struct row_v14*)_row source:(int)_source
+recover_row:(const struct row_v14*)_row source:(id<XLogReader>)_source
 {
 	assert (_row);
-	assert (_source == SHARD_ROW_LOCAL);
+	assert (_source);
+	assert ([_source source] == SHARD_ROW_LOCAL);
 	(void)_source;
 
 	//
