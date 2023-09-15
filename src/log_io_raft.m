@@ -3114,20 +3114,13 @@ static i8
 raft_append_load_from (Raft* _self, u8 _peer, u8 _flags)
 {
 	//
-	// Обнаружена необходимость закачки предыдущих записей при добавлении
-	// записи через recover_row:source:. Поскольку восстановление данных
-	// через recover_row:source: мы всегда начинаем от последнего локально
-	// подтверждённого состояния, то это фатальная логическая ошибка,
-	// переводим шард в невалидное состояние
+	// Для загрузки обязательно должен быть задан инстанс. Если его нет, значит
+	// обнаружена необходимость закачки предыдущих записей при добавлении
+	// записи через recover_row:source:. Это всегда означает ошибку в коде,
+	// так как recover_row:source всегда начинается от известного локально
+	// состояния шарда и продолжается непрерывно
 	//
-	if (_peer == 0)
-	{
-		say_error ("%s: shard:%"PRIu16" recursive loading from leader requested, "
-				   "switch into invalid state", __func__, _self->m_id);
-
-		RAFT_APPLY_STATE (_self, _flags, SHARD_STATE_INVALID);
-		return SHARD_STATE_INVALID_WLOG_MISMATCH_D;
-	}
+	assert (_peer > 0);
 
 	//
 	// С учётом того, что в raft_append_cb проверка наличия запущенной нити
@@ -5233,7 +5226,7 @@ raft_load_from (va_list _ap)
 		// состояние и нормально работать или удалять шард с инстанса
 		//
 		if (([self->m_executor state] == SHARD_STATE_VALID_D) || (peer == new_peer) || !new_peer)
-			[slocker recover_row:control_row (SHARD_ID_UNDEFINED, wlog_cut|TAG_SYS, 0, NULL, fiber->pool) source:SHARD_ROW_REMOTE];
+			[slocker recover_row:control_row (SHARD_ID_UNDEFINED, wlog_cut|TAG_SYS, 0, NULL, fiber->pool) source:nil];
 
 		//
 		// Если шард перешёл в валидное состояние и он не находится в режиме
@@ -5266,12 +5259,6 @@ raft_load_from (va_list _ap)
 	}
 
 	//
-	// Удаляем загрузчик, если он был создан
-	//
-	if (reader)
-		[reader release];
-
-	//
 	// В конце загрузки, если работа нити не была явно остановлена, всегда
 	// сигнализируем шарду, что данных больше нет. Это сработает и в том случае,
 	// если мы запустили нить загрузки на инстансе, который является для данного
@@ -5284,7 +5271,7 @@ raft_load_from (va_list _ap)
 	// чтобы все ранее запущенные записи были обработаны
 	//
 	if (self->m_load_from == fiber)
-		[slocker recover_row:control_row (SHARD_ID_UNDEFINED, wlog_cut|TAG_SYS, 0, NULL, fiber->pool) source:SHARD_ROW_REMOTE];
+		[slocker recover_row:control_row (SHARD_ID_UNDEFINED, wlog_cut|TAG_SYS, 0, NULL, fiber->pool) source:nil];
 
 	//
 	// Отмечаем, что для данного шарда больше нет нитей загрузки (учитываем то,
@@ -5292,6 +5279,12 @@ raft_load_from (va_list _ap)
 	//
 	if (self->m_load_from == fiber)
 		self->m_load_from = nil;
+
+	//
+	// Удаляем загрузчик, если он был создан
+	//
+	if (reader)
+		[reader release];
 
 	//
 	// Удаляем синхронизатор
@@ -5979,10 +5972,9 @@ free
 }
 
 -(const struct row_v14*)
-recover_row:(const struct row_v14*)_row source:(int)_source
+recover_row:(const struct row_v14*)_row source:(id<XLogReader>)_source
 {
 	assert (m_role == SHARD_ROLE_FOLLOWER);
-	assert ((_source == SHARD_ROW_LOCAL) || (_source == SHARD_ROW_REMOTE));
 	assert_row (_row);
 	assert ((_row->shard_id == m_id) ||
 			(_row->tag == (snap_initial|TAG_SNAP)) ||
@@ -5993,6 +5985,13 @@ recover_row:(const struct row_v14*)_row source:(int)_source
 	// Захватываем собственную ссылку на шард
 	//
 	[self retain];
+
+	//
+	// Определяем источник записей. В случае, если источник не задан считаем,
+	// что это другой инстанс. Такой приём используется для отправки шарду
+	// служебных записей непосредственно из кода
+	//
+	int source = _source ? [_source source] : SHARD_ROW_REMOTE;
 
 	//
 	// Обновляем время ожидания подтверждения полномочий лидера. Может оказаться
@@ -6022,7 +6021,7 @@ recover_row:(const struct row_v14*)_row source:(int)_source
 	// сохранять не надо, она уже сохранена в отличии от записи, полученной
 	// с другого инстанса
 	//
-	if (_source == SHARD_ROW_LOCAL)
+	if (source == SHARD_ROW_LOCAL)
 		flags |= LOG_ENTRY_FLAG_PERSIST;
 
 	//
@@ -6099,7 +6098,7 @@ recover_row:(const struct row_v14*)_row source:(int)_source
 				// были ранее получить запись shard_final)
 				//
 				case SHARD_STATE_LOCAL_WLOG_D:
-					assert (_source == SHARD_ROW_LOCAL);
+					assert (source == SHARD_ROW_LOCAL);
 					break;
 
 				//
@@ -6107,7 +6106,7 @@ recover_row:(const struct row_v14*)_row source:(int)_source
 				// должны были ранее получить запись shard_final)
 				//
 				case SHARD_STATE_REMOTE_WLOG_D:
-					assert (_source == SHARD_ROW_REMOTE);
+					assert (source == SHARD_ROW_REMOTE);
 					break;
 
 				//
@@ -6115,7 +6114,7 @@ recover_row:(const struct row_v14*)_row source:(int)_source
 				//
 				default:
 					say_error ("%s: shard:%"PRIu16" unexpected state:%"PRIu8" from source:%i",
-							   __func__, self->m_id, [m_executor state], _source);
+							   __func__, self->m_id, [m_executor state], source);
 					RAFT_APPLY_STATE (self, flags, SHARD_STATE_INVALID);
 					[self release];
 					return NULL;
@@ -6214,7 +6213,7 @@ recover_row:(const struct row_v14*)_row source:(int)_source
 			//
 			// Если грузим шард из локального журнала
 			//
-			if (_source == SHARD_ROW_LOCAL)
+			if (source == SHARD_ROW_LOCAL)
 				RAFT_APPLY_STATE (self, flags, SHARD_STATE_LOCAL_WLOG);
 			//
 			// Если грузим шард из журнала другого инстанса
@@ -6235,7 +6234,7 @@ recover_row:(const struct row_v14*)_row source:(int)_source
 			//
 			// Если грузим шард из локального снапшота
 			//
-			if (_source == SHARD_ROW_LOCAL)
+			if (source == SHARD_ROW_LOCAL)
 				RAFT_APPLY_STATE (self, flags, SHARD_STATE_LOCAL_SNAP);
 			//
 			// Если грузим шард из снапшота другого инстанса
@@ -6284,15 +6283,15 @@ recover_row:(const struct row_v14*)_row source:(int)_source
 	//
 	if ((_row->tag == (shard_final|TAG_SNAP)) || (_row->tag == (shard_final|TAG_WLOG)))
 	{
-		assert (((state == SHARD_STATE_LOCAL_SNAP_D) && (_source == SHARD_ROW_LOCAL)) ||
-				((state == SHARD_STATE_REMOTE_SNAP_D) && (_source == SHARD_ROW_REMOTE)));
+		assert (((state == SHARD_STATE_LOCAL_SNAP_D) && (source == SHARD_ROW_LOCAL)) ||
+				((state == SHARD_STATE_REMOTE_SNAP_D) && (source == SHARD_ROW_REMOTE)));
 		assert (m_commited && (m_commited->flags&LOG_ENTRY_FLAG_DUMMY) && (m_commited->scn == _row->scn));
 		assert (m_executor && !TAILQ_EMPTY (&m_log));
 
 		//
 		// Если необходимо, то пытаемся сохранить запись локально
 		//
-		if (_source == SHARD_ROW_REMOTE)
+		if (source == SHARD_ROW_REMOTE)
 		{
 			//
 			// Если это запись о завершении шарда из снапшота, то надо поменять
@@ -6325,7 +6324,7 @@ recover_row:(const struct row_v14*)_row source:(int)_source
 		//
 		// Данную запись к шарду не применяем, а просто меняем состояние
 		//
-		if (_source == SHARD_ROW_LOCAL)
+		if (source == SHARD_ROW_LOCAL)
 			RAFT_APPLY_STATE (self, flags, SHARD_STATE_LOCAL_WLOG);
 		else
 			RAFT_APPLY_STATE (self, flags, SHARD_STATE_REMOTE_WLOG);
@@ -6342,8 +6341,8 @@ recover_row:(const struct row_v14*)_row source:(int)_source
 	//
 	if ((tag_type == TAG_SNAP) || (_row->tag == (snap_data|TAG_WLOG)))
 	{
-		assert (((state == SHARD_STATE_LOCAL_SNAP_D) && (_source == SHARD_ROW_LOCAL)) ||
-				((state == SHARD_STATE_REMOTE_SNAP_D) && (_source == SHARD_ROW_REMOTE)));
+		assert (((state == SHARD_STATE_LOCAL_SNAP_D) && (source == SHARD_ROW_LOCAL)) ||
+				((state == SHARD_STATE_REMOTE_SNAP_D) && (source == SHARD_ROW_REMOTE)));
 
 		//
 		// Если необходимо, то пытаемся сохранить запись локально
@@ -6419,7 +6418,7 @@ recover_row:(const struct row_v14*)_row source:(int)_source
 			break;
 
 		case SHARD_STATE_REMOTE_WLOG_D:
-			assert (_source == SHARD_ROW_REMOTE);
+			assert (source == SHARD_ROW_REMOTE);
 			break;
 
 		default:
@@ -6473,7 +6472,7 @@ recover_row:(const struct row_v14*)_row source:(int)_source
 	// Если до этого грузились данные из локального журнала, а пришли данные
 	// из журнала с другого инстанса, то меняем состояние
 	//
-	if ((state == SHARD_STATE_LOCAL_WLOG_D) && (_source == SHARD_ROW_REMOTE))
+	if ((state == SHARD_STATE_LOCAL_WLOG_D) && (source == SHARD_ROW_REMOTE))
 		RAFT_APPLY_STATE (self, flags, SHARD_STATE_REMOTE_WLOG);
 
 	//
@@ -6487,7 +6486,7 @@ recover_row:(const struct row_v14*)_row source:(int)_source
 		// с других инстансов, полностью игнорируем. В расчёте контрольной
 		// суммы данная запись не участвует
 		//
-		if (_source == SHARD_ROW_LOCAL)
+		if (source == SHARD_ROW_LOCAL)
 			raft_apply (self, flags, 0, _row->tag, _row->len, _row->data);
 
 		//
@@ -6508,7 +6507,7 @@ recover_row:(const struct row_v14*)_row source:(int)_source
 		// полностью игнорируем. В расчёте контрольной суммы данная запись не
 		// участвует
 		//
-		if (_source == SHARD_ROW_LOCAL)
+		if (source == SHARD_ROW_LOCAL)
 			raft_apply (self, flags, 0, _row->tag, _row->len, _row->data);
 
 		//
@@ -7108,7 +7107,7 @@ run:(u8)_peer
 	{
 		assert (raft_is_inited (self));
 
-		[self recover_row:control_row (SHARD_ID_UNDEFINED, wlog_cut|TAG_SYS, 0, NULL, fiber->pool) source:SHARD_ROW_REMOTE];
+		[self recover_row:control_row (SHARD_ID_UNDEFINED, wlog_cut|TAG_SYS, 0, NULL, fiber->pool) source:nil];
 	}
 }
 

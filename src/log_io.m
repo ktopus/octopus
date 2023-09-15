@@ -1489,11 +1489,6 @@ read_log (const char* _filename, u16 _shard, const struct tnt_module* _default_m
 		u64 m_lsn;
 
 		/**
-		 * @brief Загрузчик
-		 */
-		id<XLogReader> m_reader;
-
-		/**
 		 * @brief Список модулей шардов
 		 */
 		const struct tnt_module* m_modules[MAX_SHARDS];
@@ -1502,33 +1497,31 @@ read_log (const char* _filename, u16 _shard, const struct tnt_module* _default_m
 	/**
 	 * @brief Инициализация объекта печати журнала
 	 */
-	-(WLogPrint*) init_with_lsn:(u64)_lsn reader:(id<XLogReader>)_reader;
+	-(WLogPrint*) init_with_lsn:(u64)_lsn;
 
 	/**
 	 * @name Реализация методов протокола RecoveryRow
 	 */
 	/** @{*/
-	-(const struct row_v14*) recover_row:(const struct row_v14*)_row source:(int)_source;
+	-(const struct row_v14*) recover_row:(const struct row_v14*)_row source:(id<XLogReader>)_source;
 	/** @}*/
 @end
 
 @implementation WLogPrint
 -(WLogPrint*)
-init_with_lsn:(u64)_lsn reader:(id<XLogReader>)_reader
+init_with_lsn:(u64)_lsn
 {
 	[super init];
 
-	m_lsn    = _lsn;
-	m_reader = _reader;
+	m_lsn = _lsn;
 	memset (m_modules, 0, sizeof (m_modules));
 
 	return self;
 }
 
 -(const struct row_v14*)
-recover_row:(const struct row_v14*)_row source:(int)_source
+recover_row:(const struct row_v14*)_row source:(id<XLogReader>)_source
 {
-	assert ([m_reader source] == _source);
 	(void)_source;
 
 	//
@@ -1553,7 +1546,7 @@ int
 read_log_to_lsn (u64 _lsn, u16 _shard)
 {
 	XLogReaderLocal* reader  = [[XLogReaderLocal alloc] init_snap_with_lsn:_lsn shard:_shard];
-	WLogPrint*       printer = [[WLogPrint alloc] init_with_lsn:_lsn reader:reader];
+	WLogPrint*       printer = [[WLogPrint alloc] init_with_lsn:_lsn];
 
 	[reader load:printer timeout:0];
 	if ([reader state] == 0)

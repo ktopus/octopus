@@ -152,23 +152,27 @@ reader_state (XLogReader* _self)
 /**
  * @brief Установить новое состояние загрузчика
  */
-static inline void
+static inline u16
 reader_state_set (XLogReader* _self, u16 _state)
 {
 	assert (_self);
 
+	u16 state = _self->m_state;
 	_self->m_state = _state;
+	return state;
 }
 
 /**
  * @brief Добавить заданный набор флагов к состоянию загрузчика
  */
-static inline void
+static inline u16
 reader_state_add (XLogReader* _self, u16 _add)
 {
 	assert (_self);
 
+	u16 state = _self->m_state;
 	_self->m_state |= _add;
+	return state;
 }
 
 /**
@@ -424,7 +428,7 @@ reader_load (XLogReader* _self, id<RecoverRow> _recovr, ev_tstamp _timeout)
 					(reader_fp_sid (_self) == SHARD_ID_UNDEFINED) ||
 					(row->shard_id == reader_fp_sid (_self)))
 			{
-				if (![_recovr recover_row:row source:[_self source]])
+				if (![_recovr recover_row:row source:_self])
 				{
 					reader_state_add (_self, XLOG_READER_STATE_ABORT);
 					reader_load_done (_self);
@@ -522,6 +526,12 @@ source
 state
 {
 	return reader_state (self);
+}
+
+-(u16)
+stateAdd:(u16)_f
+{
+	return reader_state_add (self, _f);
 }
 
 -(u64)

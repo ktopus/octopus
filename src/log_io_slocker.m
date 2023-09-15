@@ -63,14 +63,8 @@ struct SLWArgs
 
 	/**
 	 * @brief Источник записи
-	 *
-	 * Не смотря на то, что для записей, передаваемых обработчикам, всегда
-	 * выставлен источник @a SHARD_ROW_REMOTE всё равно передаём данный
-	 * параметр. Это позволяет сделать логику обработчика общей и сосредоточить
-	 * условия разделения записей на обрабатываемые синхронно и асинхронно в
-	 * одном месте.
 	 */
-	int source;
+	id<XLogReader> source;
 };
 
 /**
@@ -86,16 +80,11 @@ slocker_worker (va_list UNP (_ap))
 	++g_slocker_workers_count;
 
 	//
-	// Таймер простоя обработчика (2*cfg.nop_hb_delay секунд)
-	//
-	ev_timer timeout = {.coro = 1};
-
-	//
 	// Счётчик обработанных записей для периодического сброса использованной
 	// памяти, чтобы она полностью не забивалась, так как данных может быть
 	// очень много
 	//
-	int row_count = 0;
+	u64 row_count = 0;
 
 
 	// Обработчик работает пока не будет завершён явно или по таймеру простоя
@@ -103,11 +92,12 @@ slocker_worker (va_list UNP (_ap))
 	for (;;)
 	{
 		//
-		// Запускаем таймер простоя
+		// Запускаем таймер простоя обработчика
 		//
-		// Вызов ev_timer_init обязателен именно здесь, так как нам надо
+		// Инициализация таймера обязательна именно здесь, так как нам надо
 		// каждый раз заново переставлять точку таймаута
 		//
+		ev_timer timeout = {.coro = 1};
 		ev_timer_init  (&timeout, (void*)fiber, 2*cfg.nop_hb_delay, 0);
 		ev_timer_start (&timeout);
 
@@ -161,8 +151,14 @@ slocker_worker (va_list UNP (_ap))
 		//
 		// Источник записи
 		//
-		int source = ((struct SLWArgs*)w)->source;
-		assert (source == SHARD_ROW_REMOTE);
+		id<XLogReader> source = ((struct SLWArgs*)w)->source;
+		assert (source && ([source source] == SHARD_ROW_REMOTE));
+
+		//
+		// Захватываем дополнительную ссылку на загрузчик, чтобы гарантировать
+		// его существование пока работает данная нить
+		//
+		[source retain];
 
 		//
 		// Блокируем шард
@@ -178,14 +174,17 @@ slocker_worker (va_list UNP (_ap))
 		@try
 		{
 			//
-			// Если шард вернул признак остановки загрузки, то просто выводим
-			// сообщение для какой именно записи это произошло. Реальная
-			// остановка будет выполнена позже, когда перед передачей следующей
-			// записи обработчику будет выполнена проверка статуса шарда
+			// Если шард вернул признак остановки загрузки, то устанавливаем
+			// загрузчику соответствующий флаг и выводим сообщение для какой
+			// именно записи это произошло
 			//
 			if (![rcvr_shard (sid) recover_row:row source:source])
-				say_error ("%s: row:%"PRIu64" with tag:%s can't be handled by shard:%"PRIu16,
-						   __func__, row->lsn, xlog_tag_to_a (row->tag, NULL), sid);
+			{
+				say_warn ("%s: row:%"PRIu64" with tag:%s can't be handled by shard:%"PRIu16
+						  ". Set ABORT reader state", __func__, row->lsn, xlog_tag_to_a (row->tag, NULL), sid);
+
+				[source stateAdd:XLOG_READER_STATE_ABORT];
+			}
 		}
 		@catch (Error* e)
 		{
@@ -200,6 +199,11 @@ slocker_worker (va_list UNP (_ap))
 		// Разблокируем шард
 		//
 		runlock (rcvr_lock (sid));
+
+		//
+		// Освобождаем свою ссылку на загрузчик
+		//
+		[source release];
 
 		//
 		// Каждые 1k записей чистим использованную память нити
@@ -265,13 +269,19 @@ slocker_get_worker (const struct row_v14* UNP(_row))
  * @brief Передать запись для обработки заданному шарду
  */
 static const struct row_v14*
-slocker_recover_row (u16 _sid, const struct row_v14* _row, int _source)
+slocker_recover_row (u16 _sid, const struct row_v14* _row, id<XLogReader> _source)
 {
 	assert (_sid < MAX_SHARDS);
 	assert (_row);
 	assert ((_row->shard_id == SHARD_ID_UNDEFINED) || (_row->shard_id == _sid));
-	assert ((_source == SHARD_ROW_LOCAL) || (_source == SHARD_ROW_REMOTE));
 	assert (rcvr_shard (_sid));
+
+	//
+	// Если загрузчик не находится в рабочем состоянии, то завершаем обработку
+	// записи сразу
+	//
+	if (_source && ([_source state] != 0))
+		return NULL;
 
 	//
 	// Если пришла запись на обработку шарду, который выполняет длительную
@@ -334,7 +344,8 @@ slocker_recover_row (u16 _sid, const struct row_v14* _row, int _source)
 	// данных. Впрочем при нормальной работе таких записей большинство и именно
 	// их загрузку надо ускорять
 	//
-	if ((_source == SHARD_ROW_LOCAL) || ![rcvr_shard (_sid) executor] || (tag_type == TAG_SYS) ||
+	if ((!_source || ([_source source] == SHARD_ROW_LOCAL)) ||
+		![rcvr_shard (_sid) executor] || (tag_type == TAG_SYS) ||
 		((tag < user_tag) && (tag != run_crc) && (tag != snap_data) &&
 							 (tag != wlog_data) && (tag != tlv)))
 	{
@@ -346,11 +357,9 @@ slocker_recover_row (u16 _sid, const struct row_v14* _row, int _source)
 	}
 
 	//
-	// Если шард перешёл в невалидное состояние, то прерываем загрузку данных
-	//
-	// Это, собственно, и есть отложенная реакция на прерывание обработки записей,
-	// так как реагируем не на сбой конкретной записи, а на последствия этого
-	// сбоя
+	// Если шард находится в невалидном состоянии, то прерываем загрузку данных
+	// сразу. Проверка состояния вынесена сюда для того, чтобы сначала синхронно
+	// отработали записи инициализации шарда
 	//
 	switch ([[rcvr_shard (_sid) executor] state])
 	{
@@ -376,10 +385,8 @@ slocker_recover_row (u16 _sid, const struct row_v14* _row, int _source)
 	resume (worker, &(struct SLWArgs){_sid, _row, _source});
 
 	//
-	// Здесь у нас получается отложенная реакция на остановку загрузки, так
-	// как загрузка будет остановлена только при обработке следующих записей,
-	// если для шарда выставлен невалидный статус. Если невалидного статуса нет,
-	// то загрузка будет продолжена с выводом сообщений в лог
+	// Здесь у нас получается отложенная реакция на остановку загрузки установкой
+	// флага загрузчику
 	//
 	// Однако поскольку после явной остановки загрузки она больше не продолжается
 	// с той точки, на которой была остановлена ни в режиме remote hot standby ни
@@ -406,7 +413,7 @@ free
 }
 
 -(const struct row_v14*)
-recover_row:(const struct row_v14*)_row source:(int)_source shard:(u16)_sid
+recover_row:(const struct row_v14*)_row source:(id<XLogReader>)_source shard:(u16)_sid
 {
 	assert (_sid < MAX_SHARDS);
 	assert ((m_sid == SHARD_ID_UNDEFINED) || (m_sid == _sid));
@@ -415,7 +422,7 @@ recover_row:(const struct row_v14*)_row source:(int)_source shard:(u16)_sid
 }
 
 -(const struct row_v14*)
-recover_row:(const struct row_v14*)_row source:(int)_source;
+recover_row:(const struct row_v14*)_row source:(id<XLogReader>)_source;
 {
 	u16 sid = (m_sid < MAX_SHARDS) ? m_sid : _row->shard_id;
 

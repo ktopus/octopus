@@ -111,7 +111,7 @@ struct Route
 	 * @brief Реализация интерфейса RecoverRow
 	 */
 	/** @{*/
-	-(const struct row_v14*) recover_row:(const struct row_v14*)_row source:(int)_state;
+	-(const struct row_v14*) recover_row:(const struct row_v14*)_row source:(id<XLogReader>)_state;
 	/** @}*/
 @end
 
@@ -940,7 +940,7 @@ rcvr_shard_create_wlog (u16 _sid, struct shard_op* _sop)
 	// FIXME: это конечно не очень чистый хак, но он позволяет использовать
 	//        уже написанный код не разрабатывая новый
 	//
-	if (![shard recover_row:(struct row_v14*)buf source:SHARD_ROW_REMOTE])
+	if (![shard recover_row:(struct row_v14*)buf source:nil])
 	{
 		u16 sid = [shard id];
 		[shard release];
@@ -2961,7 +2961,7 @@ rcvr_hot_standby (va_list _ap)
 		// собой непрерывный поток данных снапшота/журнала, изредко перемежаемый
 		// управляющими записями wlog_cut|TAG_SYS
 		//
-		if (![recovr recover_row:control_row (SHARD_ID_UNDEFINED, wlog_cut|TAG_SYS, 0, NULL, fiber->pool) source:[reader source]])
+		if (![recovr recover_row:control_row (SHARD_ID_UNDEFINED, wlog_cut|TAG_SYS, 0, NULL, fiber->pool) source:reader])
 			break;
 
 		//
@@ -3038,10 +3038,14 @@ rcvr_dirs_lock_wait (va_list UNP (_ap))
 	//
 	// Сообщаем всем шардам, что локальные данные полностью загружены
 	//
+	// Здесь нельзя передавать g_hot_standby_reader, так как он остановлен по
+	// таймауту и запись не будет обработана в ShardLocker. Поэтому передаём nil
+	// как признак того, что данные полностью загружены и можно приступать к
+	// нормальной работе
+	//
 	// FIXME: что здесь делать с ошибками?
 	//
-	[g_hot_standby_recovr recover_row:control_row (SHARD_ID_UNDEFINED, wlog_cut|TAG_SYS, 0, NULL, fiber->pool)
-						  source:[g_hot_standby_reader source]];
+	[g_hot_standby_recovr recover_row:control_row (SHARD_ID_UNDEFINED, wlog_cut|TAG_SYS, 0, NULL, fiber->pool) source:nil];
 
 	//
 	// Запускаем локальный журнал для записи, "пришивая" его к ранее прочитанным
@@ -3537,7 +3541,7 @@ free
 }
 
 -(const struct row_v14*)
-recover_row:(const struct row_v14*)_row source:(int)_source;
+recover_row:(const struct row_v14*)_row source:(id<XLogReader>)_source;
 {
 	assert_row (_row);
 

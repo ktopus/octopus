@@ -63,7 +63,7 @@
 	 * При отправке записи следует учитывать, что шард в записи должен совпадать
 	 * с заданным @a _sid или должен быть равен @a SHARD_ID_UNDEFINED.
 	 */
-	-(const struct row_v14*) recover_row:(const struct row_v14*)_row source:(int)_source shard:(u16)_sid;
+	-(const struct row_v14*) recover_row:(const struct row_v14*)_row source:(id<XLogReader>)_source shard:(u16)_sid;
 
 	/**
 	 * @name Реализация методов протокола RecoveryRow
@@ -72,7 +72,7 @@
 	 * рекавери в метод load загрузчика данных.
 	 */
 	/** @{*/
-	-(const struct row_v14*) recover_row:(const struct row_v14*)_row source:(int)_source;
+	-(const struct row_v14*) recover_row:(const struct row_v14*)_row source:(id<XLogReader>)_source;
 	/** @}*/
 @end
 
