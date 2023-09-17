@@ -72,7 +72,7 @@
 	 * @brief Реализация интерфейса RecoverRow
 	 */
 	/** @{*/
-	-(const struct row_v14*) recover_row:(const struct row_v14*)_row source:(id<XLogReader>)_state;
+	-(const struct row_v14*) recover_row:(const struct row_v14*)_row source:(id<XLogReaderState>)_state;
 	/** @}*/
 @end
 
@@ -440,7 +440,7 @@ sended
 }
 
 -(const struct row_v14*)
-recover_row:(const struct row_v14*)_row source:(id<XLogReader>)_source
+recover_row:(const struct row_v14*)_row source:(id<XLogReaderState>)_source
 {
 	assert (_row);
 	assert (_source);
