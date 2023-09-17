@@ -64,7 +64,7 @@ struct SLWArgs
 	/**
 	 * @brief Источник записи
 	 */
-	id<XLogReader> source;
+	id<XLogReaderState> source;
 };
 
 /**
@@ -151,7 +151,7 @@ slocker_worker (va_list UNP (_ap))
 		//
 		// Источник записи
 		//
-		id<XLogReader> source = ((struct SLWArgs*)w)->source;
+		id<XLogReaderState> source = ((struct SLWArgs*)w)->source;
 		assert (source && ([source source] == SHARD_ROW_REMOTE));
 
 		//
@@ -162,6 +162,9 @@ slocker_worker (va_list UNP (_ap))
 
 		//
 		// Блокируем шард
+		//
+		// Реализация блокировки даёт гарантию, что нити, вставшие на блокировку
+		// будут разблокированы в том же порядке, что и встали на блокировку.
 		//
 		rlock (rcvr_lock (sid));
 
@@ -269,7 +272,7 @@ slocker_get_worker (const struct row_v14* UNP(_row))
  * @brief Передать запись для обработки заданному шарду
  */
 static const struct row_v14*
-slocker_recover_row (u16 _sid, const struct row_v14* _row, id<XLogReader> _source)
+slocker_recover_row (u16 _sid, const struct row_v14* _row, id<XLogReaderState> _source)
 {
 	assert (_sid < MAX_SHARDS);
 	assert (_row);
@@ -413,7 +416,7 @@ free
 }
 
 -(const struct row_v14*)
-recover_row:(const struct row_v14*)_row source:(id<XLogReader>)_source shard:(u16)_sid
+recover_row:(const struct row_v14*)_row source:(id<XLogReaderState>)_source shard:(u16)_sid
 {
 	assert (_sid < MAX_SHARDS);
 	assert ((m_sid == SHARD_ID_UNDEFINED) || (m_sid == _sid));
@@ -422,7 +425,7 @@ recover_row:(const struct row_v14*)_row source:(id<XLogReader>)_source shard:(u1
 }
 
 -(const struct row_v14*)
-recover_row:(const struct row_v14*)_row source:(id<XLogReader>)_source;
+recover_row:(const struct row_v14*)_row source:(id<XLogReaderState>)_source;
 {
 	u16 sid = (m_sid < MAX_SHARDS) ? m_sid : _row->shard_id;
 

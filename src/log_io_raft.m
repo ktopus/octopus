@@ -5972,7 +5972,7 @@ free
 }
 
 -(const struct row_v14*)
-recover_row:(const struct row_v14*)_row source:(id<XLogReader>)_source
+recover_row:(const struct row_v14*)_row source:(id<XLogReaderState>)_source
 {
 	assert (m_role == SHARD_ROLE_FOLLOWER);
 	assert_row (_row);

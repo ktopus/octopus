@@ -360,7 +360,7 @@ struct log_entry;
 	 * @name Реализация методов протокола RecoveryRow
 	 */
 	/** @{*/
-	-(const struct row_v14*) recover_row:(const struct row_v14*)_row source:(id<XLogReader>)_source;
+	-(const struct row_v14*) recover_row:(const struct row_v14*)_row source:(id<XLogReaderState>)_source;
 	/** @}*/
 
 	/**
