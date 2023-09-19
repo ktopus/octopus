@@ -152,7 +152,7 @@ slocker_worker (va_list UNP (_ap))
 		// Источник записи
 		//
 		id<XLogReaderState> source = ((struct SLWArgs*)w)->source;
-		assert (source && ([source source] == SHARD_ROW_REMOTE));
+		assert (source);
 
 		//
 		// Захватываем дополнительную ссылку на загрузчик, чтобы гарантировать
@@ -177,16 +177,33 @@ slocker_worker (va_list UNP (_ap))
 		@try
 		{
 			//
-			// Если шард вернул признак остановки загрузки, то устанавливаем
-			// загрузчику соответствующий флаг и выводим сообщение для какой
-			// именно записи это произошло
+			// Выводим информацию о причинах пропуска записи обработчиком. Это
+			// не ошибка, поэтому пишем с уровнем обычной информации
 			//
-			if (![rcvr_shard (sid) recover_row:row source:source])
-			{
-				say_warn ("%s: row:%"PRIu64" with tag:%s can't be handled by shard:%"PRIu16
-						  ". Set ABORT reader state", __func__, row->lsn, xlog_tag_to_a (row->tag, NULL), sid);
+			if ([source state] != 0)
+				say_info ("%s: reader state is:%i, row skipped", __func__, [source state]);
+			if (!rcvr_shard (sid))
+				say_info ("%s: shard:%"PRIu16" is removed, row skipped", __func__, sid);
 
-				[source stateAdd:XLOG_READER_STATE_ABORT];
+			//
+			// Перед передачей записи проверяем, что загрузчик находится в
+			// рабочем состоянии и проверяем, что шард не был удалён, пока
+			// обработчик висел на ожидании блокировки
+			//
+			if (([source state] == 0) && rcvr_shard (sid))
+			{
+				//
+				// Если шард вернул признак остановки загрузки, то устанавливаем
+				// загрузчику соответствующий флаг и выводим сообщение для какой
+				// именно записи это произошло
+				//
+				if (![rcvr_shard (sid) recover_row:row source:source])
+				{
+					say_warn ("%s: row:%"PRIu64" with tag:%s can't be handled by shard:%"PRIu16
+							  ". Set ABORT reader state", __func__, row->lsn, xlog_tag_to_a (row->tag, NULL), sid);
+
+					[source stateAdd:XLOG_READER_STATE_ABORT];
+				}
 			}
 		}
 		@catch (Error* e)
@@ -229,17 +246,20 @@ slocker_worker (va_list UNP (_ap))
  * списке.
  */
 static Fiber*
-slocker_get_worker (const struct row_v14* UNP(_row))
+slocker_get_worker (id<XLogReaderState> _source)
 {
+	assert (_source);
+
 	//
 	// Найденный обработчик
 	//
 	Fiber* f = NULL;
 
 	//
-	// Пока не найден свободный обработчик из начала списка
+	// Пока загрузчик находится в нормальном состоянии и не найден свободный
+	// обработчик из начала списка
 	//
-	while (!(f = SLIST_FIRST (&g_slocker_workers)))
+	while (([_source state] == 0) && !(f = SLIST_FIRST (&g_slocker_workers)))
 	{
 		//
 		// Если ещё не все разрешённые обработчики запущены, то запускаем
@@ -379,8 +399,13 @@ slocker_recover_row (u16 _sid, const struct row_v14* _row, id<XLogReaderState> _
 	// Здесь всё OK и нам нужен свободный обработчик для параллелизации
 	// обработки записи
 	//
-	Fiber* worker = slocker_get_worker (_row);
-	assert (worker);
+	Fiber* worker = slocker_get_worker (_source);
+
+	//
+	// Если обработчик не получен, значит обработать запись невозможно
+	//
+	if (!worker)
+		return NULL;
 
 	//
 	// Передаём обработчику данные для обработки

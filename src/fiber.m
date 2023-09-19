@@ -925,12 +925,12 @@ yield
 static void
 rwcond_wait (struct rwlock* _lock)
 {
-	assert (fiber->rwlock_link.tqe_prev == NULL);
+	assert (fiber->wake_link.tqe_prev == NULL);
 
 	//
 	// Добавляем себя в конец списка нитей, ожидающих разблокировку
 	//
-	TAILQ_INSERT_TAIL (&_lock->waiters, fiber, rwlock_link);
+	TAILQ_INSERT_TAIL (&_lock->waiters, fiber, wake_link);
 
 	//
 	// Отдаём управление
@@ -958,20 +958,21 @@ rwbroadcast (struct rwlock* _lock)
 	//
 	TAILQ_HEAD (, Fiber) waiters;
 	TAILQ_INIT (&waiters);
-	TAILQ_CONCAT (&waiters, &_lock->waiters, rwlock_link);
+	TAILQ_CONCAT (&waiters, &_lock->waiters, wake_link);
 
 	//
-	// Разблокируем все нити их списка. Кому нужно снова добавят себя туда
+	// Разблокируем все нити из списка. Кому нужно снова добавят себя туда
 	//
 	while (!TAILQ_EMPTY (&waiters))
 	{
 		Fiber* f = TAILQ_FIRST (&waiters);
 		assert (f);
 
-		TAILQ_REMOVE (&waiters, f, rwlock_link);
-		f->rwlock_link.tqe_prev = NULL;
+		TAILQ_REMOVE (&waiters, f, wake_link);
+		f->wake_link.tqe_prev = NULL;
 
-		fiber_wake (f, NULL);
+		if (!fiber_wake (f, NULL))
+			panic ("%s: can't add fiber %s into wake queue", __func__, f->name);
 	}
 }
 
@@ -1017,6 +1018,8 @@ wunlock (struct rwlock* _lock)
 void
 rlock (struct rwlock* _lock)
 {
+	assert (_lock->readers >= 0);
+
 	//
 	// Пока захвачена исключительная блокировка продолжаем ждать
 	//
@@ -1040,9 +1043,8 @@ runlock (struct rwlock* _lock)
 	--_lock->readers;
 
 	//
-	// Если это последняя нить, которая освободила блокировку, то
-	// уведомляем ожидающие нити о возможности попробовать захватить
-	// блокировку
+	// Если это последняя нить, которая освободила разделяемую блокировку, то
+	// уведомляем ожидающие нити о возможности попробовать захватить блокировку
 	//
 	if ((_lock->readers == 0) && !TAILQ_EMPTY (&_lock->waiters))
 		rwbroadcast (_lock);

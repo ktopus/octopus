@@ -61,7 +61,7 @@ static inline bool not_sched(struct Fiber* fib) { return fib != sched; }
 	uint32_t fid;
 
 	SLIST_ENTRY(Fiber) link, zombie_link, worker_link;
-	TAILQ_ENTRY(Fiber) wake_link, rwlock_link;
+	TAILQ_ENTRY(Fiber) wake_link;
 	void *wake;
 	enum {WAKE_VALUE=1, WAKE_ERROR} wake_flag;
 	int   ushard;
@@ -273,6 +273,9 @@ struct rwlock {
 	 * чтобы разблокировка нитей шла в строго определённом порядке, поэтому
 	 * используем TAILQ, а не SLIST и соответствующим образом реализовываем
 	 * работу с блокировкой.
+	 *
+	 * Fiber не может одновременно висеть на rwlock и на wake, поэтому для
+	 * включения в данный список используем поле wake_link из Fiber.
 	 */
 	TAILQ_HEAD(, Fiber) waiters;
 };
