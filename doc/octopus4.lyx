@@ -1655,6 +1655,683 @@ status collapsed
  данные на реплики до того, как отдаст клиенту ответ на запрос.
 \end_layout
 
+\begin_layout Subsection
+Сравнение производительности octopus3 и octopus4 для схем репликации POR
+ и RAFT
+\end_layout
+
+\begin_layout Standard
+Замеры производились на ноутбуке Lenovo YOGA 730-13IKB с процессором Intel®
+ Core™ i5-8250U × 8 и памятью 8Гб под управлением операционной системы Ubuntu
+ 23.04 x64.
+ Использовались следующие диски:
+\end_layout
+
+\begin_layout Enumerate
+внутренний Samsung SSD 970 EVO 1TB NVMe (2B2QEXE7);
+\end_layout
+
+\begin_layout Enumerate
+внешний TOSHIBA External USB 3.0 (5438);
+\end_layout
+
+\begin_layout Enumerate
+внешний TOSHIBA External USB 3.0 (5438).
+\end_layout
+
+\begin_layout Standard
+Замеры выполнялись запуском утилиты octobench в двух вариантах:
+\end_layout
+
+\begin_layout Enumerate
+-n 10000000 -w 10 -c 10 -t box_insert -i 0 -I 1000;
+\end_layout
+
+\begin_layout Enumerate
+-n 10000000 -w 10 -c 10 -t box_insert -i 0 -I 1000 -z 128 -Z 256.
+\end_layout
+
+\begin_layout Standard
+То есть во всех случаях выполнялась вставка 10 млн записей со случайным
+ ключом типа INT в диапазоне от 0 до 1000 в 10 параллельных соединений.
+ Во втором случае к записи добавлялись данные со случайным размером от 128
+ до 256 байт.
+ Для каждого варианта выполнялось три запуска с усреднением результата по
+ количеству RPS.
+ Результаты замеров сведены в таблицу 
+\begin_inset CommandInset ref
+LatexCommand ref
+reference "tab:Результаты-замеров-производительности"
+plural "false"
+caps "false"
+noprefix "false"
+
+\end_inset
+
+.
+\end_layout
+
+\begin_layout Standard
+\begin_inset Float table
+wide false
+sideways false
+status open
+
+\begin_layout Plain Layout
+\noindent
+\align center
+\begin_inset Tabular
+<lyxtabular version="3" rows="10" columns="5">
+<features tabularvalignment="middle">
+<column alignment="left" valignment="top" width="0pt">
+<column alignment="center" valignment="top">
+<column alignment="center" valignment="top">
+<column alignment="center" valignment="top">
+<column alignment="center" valignment="top">
+<row>
+<cell alignment="left" valignment="top" topline="true" bottomline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+Схема
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" bottomline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+Запрос
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" bottomline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+o3 (legacy)
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" bottomline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+o4 (POR)
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" bottomline="true" leftline="true" rightline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+o4 (RAFT)
+\end_layout
+
+\end_inset
+</cell>
+</row>
+<row>
+<cell alignment="left" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+L (1.SSD)
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+1
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+349336
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+274974
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" rightline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+-
+\end_layout
+
+\end_inset
+</cell>
+</row>
+<row>
+<cell alignment="left" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+L (2.USB)
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+1
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+126916
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+90604
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" rightline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+-
+\end_layout
+
+\end_inset
+</cell>
+</row>
+<row>
+<cell alignment="left" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+L (2.USB)
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+2
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+42131
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+37423
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" rightline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+-
+\end_layout
+
+\end_inset
+</cell>
+</row>
+<row>
+<cell alignment="left" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+L (1.SSD) + F (1.SSD)
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+1
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+274206
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+182205
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" rightline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+173132
+\end_layout
+
+\end_inset
+</cell>
+</row>
+<row>
+<cell alignment="left" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+L (2.USB) + F (2.USB)
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+1
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+58102
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+40548
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" rightline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+39142
+\end_layout
+
+\end_inset
+</cell>
+</row>
+<row>
+<cell alignment="left" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+L (2.USB) + F (3.USB)
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+1
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+140003
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+94193
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" rightline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+49704
+\end_layout
+
+\end_inset
+</cell>
+</row>
+<row>
+<cell alignment="left" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+L (2.USB) + F (3.USB)
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+2
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+41634
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+31349
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" rightline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+24003
+\end_layout
+
+\end_inset
+</cell>
+</row>
+<row>
+<cell alignment="left" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+L (1.SSD) + F (1.SSD) + F (1.SSD)
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+1
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+209298
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+128240
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" rightline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+170874
+\end_layout
+
+\end_inset
+</cell>
+</row>
+<row>
+<cell alignment="left" valignment="top" topline="true" bottomline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+L (1.USB) + F (1.USB) + F (1.USB)
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" bottomline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+1
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" bottomline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+35746
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" bottomline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+23330
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" bottomline="true" leftline="true" rightline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+24218
+\end_layout
+
+\end_inset
+</cell>
+</row>
+</lyxtabular>
+
+\end_inset
+
+
+\end_layout
+
+\begin_layout Plain Layout
+\begin_inset Caption Standard
+
+\begin_layout Plain Layout
+\begin_inset CommandInset label
+LatexCommand label
+name "tab:Результаты-замеров-производительности"
+
+\end_inset
+
+Результаты замеров производительности в RPS (L — Leader, F - Follower, o3
+ — octopus3, o4 — octopus4)
+\end_layout
+
+\end_inset
+
+
+\end_layout
+
+\end_inset
+
+
+\end_layout
+
+\begin_layout Standard
+В некоторых вариантах и для octopus3 и для octopus4 (POR) наблюдалось отставание
+ фолловера от лидера но приблизительно эквивалентное с учётом загрузки.
+ Перед повторными запусками утилиты octobench делалась пауза, чтобы все
+ данные доехали до фолловера.
+\end_layout
+
+\begin_layout Subsubsection
+Предварительные выводы
+\end_layout
+
+\begin_layout Standard
+К сделанным выводам нужно относиться с большой осторожностью, так как они
+ сделаны на основе 
+\begin_inset Quotes rld
+\end_inset
+
+наколеночного
+\begin_inset Quotes rrd
+\end_inset
+
+ относительно недлинного тестирования производительности на рабочем ноутбуке,
+ которое может дать только некоторое общее представление о данном вопросе.
+ Так что выводы лучше рассматривать как гипотезы для дальнейшей более углублённо
+й проверки с целью их подтверждения или опровержения.
+\end_layout
+
+\begin_layout Paragraph
+Производительность одиночного сервера на octopus4 хуже производительности
+ octopus3:
+\end_layout
+
+\begin_layout Itemize
+для SSD на 21%;
+\end_layout
+
+\begin_layout Itemize
+для USB на 28%;
+\end_layout
+
+\begin_layout Itemize
+для USB с дополнительными данными на 11%.
+\end_layout
+
+\begin_layout Standard
+То, что ухудшение производительности для SSD (21%) меньше, чем ухудшение
+ производительности для USB (28%) предположительно объясняется тем, что
+ octopus3 на SSD упирается в производительность процессора, а не дисковой
+ подсистемы, тогда как octopus4 — в производительность дисковой подсистемы,
+ а не процессора.
+\end_layout
+
+\begin_layout Standard
+При этом уменьшение разницы в производительности для USB с дополнительными
+ данными относительно USB без них предположительно объясняется тем, что
+ основную долю в ухудшение производительности octopus4 относительно octopus3
+ вносит не программный код, а разница в размере служебных данных (46 байт
+ для octopus3 и 64 байта для octopus4, что даёт преимущество octopus3 в
+ 28%), так как в варианте запроса 1 реальные данные занимают всего 4 байта
+ (значение ключа).
+\end_layout
+
+\begin_layout Standard
+Увеличив долю реальных данных, которые одинаковы для octopus3 и octopus4
+ мы получаем для octopus3 средний размер записи 46 + (128 + 256)/2 = 238
+ байт и для octopus4 — 64 + (128 + 256)/2 = 256.
+ Итого разница в размере данных составляет уже только 7% в пользу octopus3.
+ Дополнительная разница в результате в 4% и есть скорее всего то ухудшение
+ производительности, которое привносит более сложный программный код octopus4.
+\end_layout
+
+\begin_layout Paragraph
+Производительность octopus4 (RAFT) улучшается относительно производительности
+ octopus4 (POR) с увеличением числа копий шарда.
+\end_layout
+
+\begin_layout Standard
+Довольно неожиданным выглядит выигрыш аж на целых 24% по производительности
+ варианта octopus4(RAFT) у octopus4(POR) в конфигурации из трёх инстансов
+ на SSD.
+ Я предполагаю, что это обусловлено тем, что для варианта octopus4(RAFT)
+ процесс двойного чтения данных с диска на лидере не тормозит запись новых
+ данных.
+\end_layout
+
+\begin_layout Standard
+С учётом того, что в варианте POR число чтений с диска будет равно общему
+ числу фолловеров в конфигурации шардов, для которых данный инстанс является
+ лидером (причём данное число не зависит от числа инстансов в кластере),
+ при увеличении количества шардов и количества инстансов в их конфигурациях
+ производительность варианта RAFT может выигрывать для эквивалентных конфигураци
+й.
+ При этом избавится от такого чтения в варианте POR принципиально невозможно.
+\end_layout
+
+\begin_layout Standard
+Это подтверждается тем, что такое улучшение видно для обоих вариантов запуска
+ трёхинстансной конфигурации SSD/USB.
+ И хотя в варианте USB выигрыш далеко не так значителен, однако на фоне
+ проигрыша варианта octopus4(RAFT) относительно octopus4(POR) в двухинстансной
+ конфигурации и он выглядит неплохо.
+\end_layout
+
 \begin_layout Section
 Standby режимы
 \end_layout
