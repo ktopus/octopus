@@ -3285,7 +3285,7 @@ pid — идентификатор основного процесса инст�
 \end_layout
 
 \begin_layout Enumerate
-time — текущее время в формате Unix Time;
+time — текущее время инстанса в формате Unix Time;
 \end_layout
 
 \begin_layout Enumerate
