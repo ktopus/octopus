@@ -1722,14 +1722,24 @@ status open
 \noindent
 \align center
 \begin_inset Tabular
-<lyxtabular version="3" rows="10" columns="5">
+<lyxtabular version="3" rows="10" columns="6">
 <features tabularvalignment="middle">
+<column alignment="left" valignment="top" width="0pt">
 <column alignment="left" valignment="top" width="0pt">
 <column alignment="center" valignment="top">
 <column alignment="center" valignment="top">
 <column alignment="center" valignment="top">
 <column alignment="center" valignment="top">
 <row>
+<cell alignment="center" valignment="top" topline="true" bottomline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+№
+\end_layout
+
+\end_inset
+</cell>
 <cell alignment="left" valignment="top" topline="true" bottomline="true" leftline="true" usebox="none">
 \begin_inset Text
 
@@ -1743,7 +1753,7 @@ status open
 \begin_inset Text
 
 \begin_layout Plain Layout
-Запрос
+bench
 \end_layout
 
 \end_inset
@@ -1752,7 +1762,7 @@ status open
 \begin_inset Text
 
 \begin_layout Plain Layout
-o3 (legacy)
+o3/legacy
 \end_layout
 
 \end_inset
@@ -1761,7 +1771,7 @@ o3 (legacy)
 \begin_inset Text
 
 \begin_layout Plain Layout
-o4 (POR)
+o4/POR
 \end_layout
 
 \end_inset
@@ -1770,13 +1780,22 @@ o4 (POR)
 \begin_inset Text
 
 \begin_layout Plain Layout
-o4 (RAFT)
+o4/RAFT
 \end_layout
 
 \end_inset
 </cell>
 </row>
 <row>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+1
+\end_layout
+
+\end_inset
+</cell>
 <cell alignment="left" valignment="top" topline="true" leftline="true" usebox="none">
 \begin_inset Text
 
@@ -1824,6 +1843,15 @@ L (1.SSD)
 </cell>
 </row>
 <row>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+2
+\end_layout
+
+\end_inset
+</cell>
 <cell alignment="left" valignment="top" topline="true" leftline="true" usebox="none">
 \begin_inset Text
 
@@ -1871,6 +1899,15 @@ L (2.USB)
 </cell>
 </row>
 <row>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+3
+\end_layout
+
+\end_inset
+</cell>
 <cell alignment="left" valignment="top" topline="true" leftline="true" usebox="none">
 \begin_inset Text
 
@@ -1918,11 +1955,20 @@ L (2.USB)
 </cell>
 </row>
 <row>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+4
+\end_layout
+
+\end_inset
+</cell>
 <cell alignment="left" valignment="top" topline="true" leftline="true" usebox="none">
 \begin_inset Text
 
 \begin_layout Plain Layout
-L (1.SSD) + F (1.SSD)
+L (1.SSD)+F (1.SSD)
 \end_layout
 
 \end_inset
@@ -1965,11 +2011,20 @@ L (1.SSD) + F (1.SSD)
 </cell>
 </row>
 <row>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+5
+\end_layout
+
+\end_inset
+</cell>
 <cell alignment="left" valignment="top" topline="true" leftline="true" usebox="none">
 \begin_inset Text
 
 \begin_layout Plain Layout
-L (2.USB) + F (2.USB)
+L (2.USB)+F (2.USB)
 \end_layout
 
 \end_inset
@@ -2012,11 +2067,20 @@ L (2.USB) + F (2.USB)
 </cell>
 </row>
 <row>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+6
+\end_layout
+
+\end_inset
+</cell>
 <cell alignment="left" valignment="top" topline="true" leftline="true" usebox="none">
 \begin_inset Text
 
 \begin_layout Plain Layout
-L (2.USB) + F (3.USB)
+L (2.USB)+F (3.USB)
 \end_layout
 
 \end_inset
@@ -2059,11 +2123,20 @@ L (2.USB) + F (3.USB)
 </cell>
 </row>
 <row>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+7
+\end_layout
+
+\end_inset
+</cell>
 <cell alignment="left" valignment="top" topline="true" leftline="true" usebox="none">
 \begin_inset Text
 
 \begin_layout Plain Layout
-L (2.USB) + F (3.USB)
+L (2.USB)+F (3.USB)
 \end_layout
 
 \end_inset
@@ -2106,11 +2179,20 @@ L (2.USB) + F (3.USB)
 </cell>
 </row>
 <row>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+8
+\end_layout
+
+\end_inset
+</cell>
 <cell alignment="left" valignment="top" topline="true" leftline="true" usebox="none">
 \begin_inset Text
 
 \begin_layout Plain Layout
-L (1.SSD) + F (1.SSD) + F (1.SSD)
+L (1.SSD)+F (1.SSD)+F (1.SSD)
 \end_layout
 
 \end_inset
@@ -2153,11 +2235,20 @@ L (1.SSD) + F (1.SSD) + F (1.SSD)
 </cell>
 </row>
 <row>
+<cell alignment="center" valignment="top" topline="true" bottomline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+9
+\end_layout
+
+\end_inset
+</cell>
 <cell alignment="left" valignment="top" topline="true" bottomline="true" leftline="true" usebox="none">
 \begin_inset Text
 
 \begin_layout Plain Layout
-L (1.USB) + F (1.USB) + F (1.USB)
+L (1.USB)+F (1.USB)+F (1.USB)
 \end_layout
 
 \end_inset
@@ -2297,7 +2388,7 @@ name "tab:Результаты-замеров-производительност
 \begin_layout Standard
 Увеличив долю реальных данных, которые одинаковы для octopus3 и octopus4
  мы получаем для octopus3 средний размер записи 46 + (128 + 256)/2 = 238
- байт и для octopus4 — 64 + (128 + 256)/2 = 256.
+ байт, а для octopus4 — 64 + (128 + 256)/2 = 256 байт.
  Итого разница в размере данных составляет уже только 7% в пользу octopus3.
  Дополнительная разница в результате в 4% и есть скорее всего то ухудшение
  производительности, которое привносит более сложный программный код octopus4.
@@ -2314,7 +2405,35 @@ name "tab:Результаты-замеров-производительност
  на SSD.
  Я предполагаю, что это обусловлено тем, что для варианта octopus4(RAFT)
  процесс двойного чтения данных с диска на лидере не тормозит запись новых
- данных.
+ данных ни на лидере ни на фолловерах
+\begin_inset Foot
+status open
+
+\begin_layout Plain Layout
+Надо учитывать при этом, что все инстансы пишут данные на один и тот же
+ диск.
+ Как видно из таблицы 
+\begin_inset CommandInset ref
+LatexCommand ref
+reference "tab:Результаты-замеров-производительности"
+plural "false"
+caps "false"
+noprefix "false"
+
+\end_inset
+
+ (строки 5 и 6) схема репликации POR (аналогичная схеме репликации legacy
+ для octopus3) более чувствительна к размещению на разных дисках, чем схема
+ репликации RAFT.
+ Это в общем-то понятно, так как для схемы репликации POR количество дисковых
+ операций больше, чем для схемы репликации RAFT.
+ Так что если разнести данные инстансов по разным дискам, то картина может
+ поменяться.
+\end_layout
+
+\end_inset
+
+.
 \end_layout
 
 \begin_layout Standard
