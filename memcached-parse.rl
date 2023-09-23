@@ -1,7 +1,6 @@
 /**
  * @file
  * @brief Модуль разбора команд протокола Memcached
- * @author Yuriy Vostrikov
  * @author Sergey N. Yatskevich <syatskevich@gmail.com>
  *
  * @copyright Mail.RU

@@ -1,7 +1,6 @@
 /**
  * @file
  * @brief Модуль реализации объекта состояния Memcached
- * @author Yuriy Vostrikov
  * @author Sergey N. Yatskevich <syatskevich@gmail.com>
  *
  * @todo Реализация мета-команд протокола Memcached.

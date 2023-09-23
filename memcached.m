@@ -1,7 +1,6 @@
 ﻿/**
  * @file
  * @brief Модуль реализации объекта состояния шарда Memcached
- * @author Yuriy Vostrikov
  * @author Sergey N. Yatskevich <syatskevich@gmail.com>
  *
  * @copyright Mail.RU
