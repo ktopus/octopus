@@ -1,7 +1,6 @@
 /**
  * @file
  * @brief Реализация модуля отдачи локальных данных по запросу
- * @author Yuriy Vostrikov
  * @author Sergey N. Yatskevich <syatskevich@gmail.com>
  *
  * @copyright Mail.RU
