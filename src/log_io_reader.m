@@ -2,7 +2,6 @@
  * @file
  * @brief Реализация протокола <XLogReader> для локальной и удалённой загрузки
  *        снапшотов и журналов
- * @author Yuriy Vostrikov
  * @author Sergey N. Yatskevich <syatskevich@gmail.com>
  *
  * @copyright Mail.RU

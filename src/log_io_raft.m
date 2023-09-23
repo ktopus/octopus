@@ -1,7 +1,6 @@
 /**
  * @file
  * @brief Реализация протокола Shard для режимов снихронизации POR/RAFT
- * @author Yuriy Vostrikov
  * @author Sergey N. Yatskevich <syatskevich@gmail.com>
  *
  * @note Оставлю пока здесь. В связи с тем, что в Objective-C методы объёктов
