@@ -641,6 +641,8 @@ iproto_remote_add_peer (struct iproto_egress* _peer, const struct sockaddr_in* _
 void
 iproto_remote_stop_reconnect (struct iproto_egress* _peer)
 {
+	assert (_peer);
+
 	//
 	// Если число ссылок равно 1 (то есть это последняя ссылка на
 	// соединение и оно будет удалено)
