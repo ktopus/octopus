@@ -329,8 +329,6 @@ configure_pk (Box* _box)
 		// Создаём первичный индекс для таблицы
 		//
 		osp->index[0] = configure_index (i, 0, NULL);
-
-		say_info ("object space %i PK %i:%s ", i, osp->index[0]->conf.n, [[osp->index[0] class] name]);
 	}
 }
 
@@ -745,8 +743,6 @@ configure_secondary (Box* _box)
 		if (!osp)
 			continue;
 
-		say_info ("object space %i", i);
-
 		//
 		// Первичный индекс
 		//
@@ -781,8 +777,6 @@ configure_secondary (Box* _box)
 				//
 				pv->next = osp->index[j];
 				pv       = osp->index[j];
-
-				say_info ("  index %i: %s", j, [[osp->index[j] class] name]);
 			}
 		}
 
@@ -1118,21 +1112,22 @@ apply:(u16)_tag len:(u32)_len data:(const void*)_data
 								}
 							}
 						}
+
+						//
+						// Выводим информацию по текущей конфигурации в лог
+						//
+						say_info ("Object spaces from configuration:");
+						for (u32 n = 0; n < nelem (object_space_registry); ++n)
+						{
+							struct object_space* osp = object_space_registry[n];
+							if (!osp)
+								continue;
+
+							say_info ("  Object space %i", n);
+							foreach_index (index, osp)
+								say_info ("    index[%i]: %s", index->conf.n, [index info]);
+						}
 					}
-				}
-
-				//
-				// Выводим информацию по текущей конфигурации в лог
-				//
-				for (u32 n = 0; n < nelem (object_space_registry); ++n)
-				{
-					struct object_space* osp = object_space_registry[n];
-					if (!osp)
-						continue;
-
-					say_info ("Object space %i", n);
-					foreach_index (index, osp)
-						say_info ("    index[%i]: %s", index->conf.n, [index info]);
 				}
 			}
 			else
