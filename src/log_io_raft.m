@@ -508,7 +508,6 @@ static void
 raft_msg_header_init (struct raft_msg_header* _h, u64 _term)
 {
 	assert (_h);
-	assert (_term > 0);
 
 	_h->version       = g_proto_version;
 	_h->cfg_peers_crc = cfg_peers_crc ();
@@ -591,7 +590,7 @@ raft_msg_reply_get (struct iproto* _msg)
 	//
 	if (msg->ret_code != ERR_CODE_OK)
 	{
-		say_warn ("%s: error reply from peer[0x%x %s] %.*s", __func__,
+		say_warn ("%s: error reply from peer [0x%x %s] %.*s", __func__,
 				  msg->ret_code, errcode_desc (msg->ret_code),
 				  (int)(msg->data_len - (u32)sizeof (msg->ret_code)), msg->data);
 		return NULL;
