@@ -597,7 +597,7 @@ recv_req (int fd)
  * Запускается в отдельном пустом процессе.
  */
 static int
-feeder_worker (int _pfd, int _fd, void* UNP(_data), int UNP(_len))
+feeder_worker (int _pfd, int _fd, void* _data _unused_, int _len _unused_)
 {
 	//
 	// Запускаем взаимодействие с клиентом передавая ему полный запрос,
@@ -689,7 +689,7 @@ feeder_spawn_worker (va_list _ap)
 }
 
 static void
-feeder_accept (int _fd, void* UNP(_data), struct tcp_server_state* UNP(_state))
+feeder_accept (int _fd, void* _data _unused_, struct tcp_server_state* _state _unused_)
 {
 	if (cfg.wal_feeder_debug_no_fork)
 	{
