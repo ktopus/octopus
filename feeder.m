@@ -166,6 +166,7 @@ handshake (int _fd, const struct iproto* _req)
 					u64 lsn = read_u64 (&req_data);
 					u64 ssn = read_u64 (&req_data);
 
+					say_info ("%s: /%s?shard=%"PRIu16"&lsn=%"PRIu64"&ssn=%"PRIu64, __func__, feeder_name, _req->shard_id, lsn, ssn);
 					reader = [[XLogReaderLocal alloc] init_snap_with_lsn:lsn shard:_req->shard_id ssn:ssn];
 					break;
 				}
@@ -176,6 +177,7 @@ handshake (int _fd, const struct iproto* _req)
 					if (lsn == 0)
 						iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "lsn is undefined");
 
+					say_info ("%s: /%s?shard=%"PRIu16"&lsn=%"PRIu64, __func__, feeder_name, _req->shard_id, lsn);
 					reader = [[XLogReaderLocal alloc] init_wlog_with_lsn:lsn shard:_req->shard_id];
 					break;
 				}
@@ -186,6 +188,7 @@ handshake (int _fd, const struct iproto* _req)
 					if (_req->shard_id >= MAX_SHARDS)
 						iproto_raise_fmt (ERR_CODE_WRONG_NUMBER, "shard id:%"PRIu16" out of range [0, %"PRIu16"[", _req->shard_id, MAX_SHARDS);
 
+					say_info ("%s: /%s?shard=%"PRIu16"&scn=%"PRIu64, __func__, feeder_name, _req->shard_id, scn);
 					reader = [[XLogReaderLocal alloc] init_wlog_with_scn:scn shard:_req->shard_id];
 					break;
 				}
@@ -214,6 +217,7 @@ handshake (int _fd, const struct iproto* _req)
 
 						reader = [[XLogReaderLocal alloc] init_wlog_with_scns:scns];
 					}
+					say_info ("%s: /%s?shard=%"PRIu16"&scount=%"PRIu16, __func__, feeder_name, _req->shard_id, scount);
 					break;
 				}
 
