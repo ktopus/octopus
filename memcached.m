@@ -783,7 +783,7 @@ memcached_print_row (struct tbuf* _out, u16 _tag, struct tbuf* _op)
  * @brief Конструирование узла индекса для объекта
  */
 static struct index_node*
-memcached_dtor (struct tnt_object* _o, struct index_node* _n, void* UNP(_arg))
+memcached_dtor (struct tnt_object* _o, struct index_node* _n, void* _arg _unused_)
 {
 	_n->obj     = _o;
 	_n->key.ptr = mc_o_key (mc_o_get (_o));
@@ -911,7 +911,7 @@ memcached_send (struct iproto_egress* _peer, const struct iproto* _msg, const st
 
 static void memcached_init ();
 static int memcached_config_check (struct octopus_cfg* _new);
-static void memcached_config_reload (struct octopus_cfg* UNP(_old), struct octopus_cfg* UNP(_new));
+static void memcached_config_reload (struct octopus_cfg* _old, struct octopus_cfg* _new);
 static void memcached_print_row (struct tbuf* _out, u16 _tag, struct tbuf* _op);
 static id<Executor> memcached_create (id<Shard> _shard);
 
@@ -3575,7 +3575,7 @@ memcached_handler (va_list _ap)
  * @brief Принять входящее соединение по протоколу memcached
  */
 static void
-memcached_accept (int _fd, void* _data, struct tcp_server_state* UNP(_state))
+memcached_accept (int _fd, void* _data, struct tcp_server_state* _state _unused_)
 {
 	//
 	// Здесь создание нити не проверяем, так как она может выполнить работу
@@ -3589,7 +3589,7 @@ memcached_accept (int _fd, void* _data, struct tcp_server_state* UNP(_state))
  * @brief Завершение инициализации после загрузки локальных данных
  */
 static void
-memcached_init_finalize (struct iproto_service* _primary, struct iproto_service* _secondary, void* UNP(_data))
+memcached_init_finalize (struct iproto_service* _primary, struct iproto_service* _secondary, void* _data _unused_)
 {
 	//
 	// Регистрируем собственные @a iproto обработчики для команд
@@ -3696,7 +3696,7 @@ memcached_config_check (struct octopus_cfg* _new)
  * @brief Перезагрузка конфигурации
  */
 static void
-memcached_config_reload (struct octopus_cfg* UNP(_old), struct octopus_cfg* UNP(_new))
+memcached_config_reload (struct octopus_cfg* _old _unused_, struct octopus_cfg* _new _unused_)
 {
 	//
 	// По идее здесь надо перестартовать акцепторы соединений, если
