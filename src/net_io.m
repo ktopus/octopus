@@ -629,7 +629,7 @@ netmsg_io_write_cb(ev_io *ev, int events)
 }
 
 ssize_t
-netmsg_io_read_for_cb (ev_io* _ev, int UNP(_revents))
+netmsg_io_read_for_cb (ev_io* _ev, int _revents _unused_)
 {
 	struct netmsg_io* io = container_of (_ev, struct netmsg_io, in);
 
@@ -1145,7 +1145,7 @@ tcp_server_stop (struct tcp_server_state* _state)
 }
 
 static void
-tcp_server_on_exit (int UNP(_status), void* _arg)
+tcp_server_on_exit (int _status _unused_, void* _arg)
 {
 	tcp_server_stop (_arg);
 }

@@ -23,7 +23,6 @@
  * OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
  * SUCH DAMAGE.
  */
-
 #ifndef OCTOPUS_EV_H
 #define OCTOPUS_EV_H
 
@@ -33,6 +32,7 @@
 #endif
 #define EV_CONFIG_H "include/config.h"
 #include <coro.h>
+#include <fiber.h>
 
 #define EV_STRINGIFY2(x) #x
 #define EV_STRINGIFY(x) EV_STRINGIFY2(x)
@@ -40,23 +40,38 @@
 #define ev_set_cb(ev,cb_) (ev_cb_ (ev) = (cb_), memmove (&((ev_watcher *)(ev))->cb, &ev_cb_ (ev), sizeof (ev_cb_ (ev))), (ev)->cb_src = __FILE__ ":" EV_STRINGIFY(__LINE__))
 #define EV_CB_DECLARE(type) void (*cb)(struct type *w, int revents);
 
-#if defined(FIBER_DEBUG) || defined(FIBER_EV_DEBUG)
-extern void fiber_ev_cb(void *);
-#define EV_CB_LOG(arg) fiber_ev_cb((arg))
+#ifdef FIBER_EV_DEBUG
+#define EV_CB_LOG(_p, _to, _arg) fiber_ev_cb ((_p), (_to), (_arg))
 #else
-#define EV_CB_LOG(arg) (void)0
+#define EV_CB_LOG(_p, _to, _arg) (void)0
 #endif
 
-#define EV_CB_INVOKE(watcher, revents) ({			\
-if ((watcher)->coro) {						\
-	fiber = (Fiber *)(watcher)->cb;				\
-	fiber->coro.w = (watcher);				\
-	fiber->caller = sched;					\
-	EV_CB_LOG((watcher));					\
-	oc_coro_transfer(sched_ctx, &fiber->coro.ctx);		\
-} else								\
-	(watcher)->cb((watcher), (revents));			\
-})
+/**
+ * @brief Определяем передачу управления обработчику событий для libev
+ *
+ * В нашей модели управление может передаваться не только функции обратного
+ * вызова, но и нити, которая указана в качестве обратного вызова. За
+ * диспетчеризацию отвечает параметр _watcher->core, который должен
+ * устанавливать разработчик при настройке события.
+ */
+#define EV_CB_INVOKE(_watcher, _revents)                        \
+	({                                                          \
+		if ((_watcher)->coro)                                   \
+		{                                                       \
+			assert (!((Fiber*)(_watcher)->cb)->caller);         \
+			{                                                   \
+				fiber         = (Fiber*)(_watcher)->cb;         \
+				fiber->coro.w = (_watcher);                     \
+				fiber->caller = sched;                          \
+				EV_CB_LOG (__func__, fiber, _watcher);          \
+				oc_coro_transfer (sched_ctx, &fiber->coro.ctx); \
+			}                                                   \
+		}                                                       \
+		else                                                    \
+		{                                                       \
+			(_watcher)->cb ((_watcher), (_revents));            \
+		}                                                       \
+	})
 
 #include "third_party/libev/ev.h"
 

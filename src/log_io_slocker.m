@@ -71,7 +71,7 @@ struct SLWArgs
  * @brief Обработчик записей шарда
  */
 static void
-slocker_worker (va_list UNP (_ap))
+slocker_worker (va_list _ap _unused_)
 {
 	//
 	// Обработчик присоединяется к глобальному пулу обработчиков
@@ -107,11 +107,10 @@ slocker_worker (va_list UNP (_ap))
 		SLIST_INSERT_HEAD (&g_slocker_workers, fiber, worker_link);
 
 		//
-		// Ждём сигнала о прерывании, истечении времени простоя или задания на
-		// обработку
+		// Ждём сигнала об истечении времени простоя или задания на обработку
 		//
 		void* w = yield ();
-		assert (!w || (w == &timeout) || (fiber == SLIST_FIRST (&g_slocker_workers)));
+		assert (w && ((w == &timeout) || (fiber == SLIST_FIRST (&g_slocker_workers))));
 
 		//
 		// Удаляем себя из списка свободных обработчиков (из любого места в
@@ -130,10 +129,10 @@ slocker_worker (va_list UNP (_ap))
 		ev_timer_stop (&timeout);
 
 		//
-		// Если это явное прерывание работы обработчика или закончилось время
-		// простоя, то завершаем обработчик освобождая нить для других задач
+		// Если закончилось время простоя, то завершаем обработчик освобождая
+		// нить для других задач
 		//
-		if (!w || (w == &timeout))
+		if (w == &timeout)
 			break;
 
 		//
@@ -199,8 +198,8 @@ slocker_worker (va_list UNP (_ap))
 				//
 				if (![rcvr_shard (sid) recover_row:row source:source])
 				{
-					say_warn ("%s: row:%"PRIu64" with tag:%s can't be handled by shard:%"PRIu16
-							  ". Set ABORT reader state", __func__, row->lsn, xlog_tag_to_a (row->tag, NULL), sid);
+					say_warn ("%s: row with lsn:%"PRIu64", ssn:%"PRIu64" and tag:%s can't be handled by shard:%"PRIu16
+							  ". Set ABORT reader state", __func__, row->lsn, row->ssn, xlog_tag_to_a (row->tag, NULL), sid);
 
 					[source stateAdd:XLOG_READER_STATE_ABORT];
 				}
@@ -274,7 +273,17 @@ slocker_get_worker (id<XLogReaderState> _source)
 		// тоже
 		//
 		if (g_slocker_workers_count < MAX (1, cfg.wal_writer_inbox_size))
-			fiber_create ("slocker/worker", slocker_worker);
+		{
+			//
+			// Внутри будет вызвана функция resume для передачи управления
+			// вновь созданной нити. Это нормально, так как здесь мы должны
+			// дождаться её создания и передачи нам управления по yield. Пока
+			// нить не создана, нить загрузки гарантировано не завершится,
+			// так как здесь она будет заблокирована
+			//
+			if (!fiber_create ("slocker/worker", slocker_worker))
+				panic ("%s: can't run slocker/worker", __func__);
+		}
 
 		//
 		// Если свободных обработчиков нет и запущены все возможные, то
@@ -282,7 +291,10 @@ slocker_get_worker (id<XLogReaderState> _source)
 		// в конце каждого цикла обработки событий
 		//
 		else
-			fiber_idle ();
+		{
+			if (fiber_idle () < 0)
+				break;
+		}
 	}
 
 	return f;
@@ -410,17 +422,20 @@ slocker_recover_row (u16 _sid, const struct row_v14* _row, id<XLogReaderState> _
 	//
 	// Передаём обработчику данные для обработки
 	//
-	resume (worker, &(struct SLWArgs){_sid, _row, _source});
+	// Здесь нам вернут управление если обработчик повиснет на yield или
+	// если сразу возникнет ошибка обработки записи. Во втором случае будет
+	// выставлена ошибка и мы сразу завершим загрузку
+	//
+	{
+		struct SLWArgs slwargs = {_sid, _row, _source};
+		resume (worker, &slwargs);
+	}
 
 	//
-	// Здесь у нас получается отложенная реакция на остановку загрузки установкой
-	// флага загрузчику
+	// Если загрузчику уже установлен нерабочий статус, то возвращаем
+	// NULL, чтобы сразу прервать загрузку
 	//
-	// Однако поскольку после явной остановки загрузки она больше не продолжается
-	// с той точки, на которой была остановлена ни в режиме remote hot standby ни
-	// в raft_load_from, то для нас это не принципиально
-	//
-	return _row;
+	return ([_source state] == 0) ? _row : NULL;
 }
 
 @implementation ShardLocker

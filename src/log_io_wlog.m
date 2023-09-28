@@ -620,7 +620,7 @@ _wlog_commit_row (_WLog* _wlog, u64* _scn, struct wlog_reply* _reply, const stru
  *        процессе
  */
 static int
-_wlog_run (int _parent_fd, int UNP(_fd), void* _state, int UNP(_len))
+_wlog_run (int _parent_fd, int _fd _unused_, void* _state, int _len _unused_)
 {
 	//
 	// Запоминаем и проверяем начальное состояние журнала. Данное состояние будет
@@ -1234,7 +1234,7 @@ pack_submit:(struct wlog_pack*)_pack
  * Данная функция вызывается в начала каждого цикла обработки событий ev_loop.
  */
 static void
-wlog_pipe_send (ev_prepare* _ev, int UNP(_revents))
+wlog_pipe_send (ev_prepare* _ev, int _revents _unused_)
 {
 	WLog* self = container_of (_ev, WLog, m_prepare);
 
@@ -1283,7 +1283,7 @@ wlog_pipe_send (ev_prepare* _ev, int UNP(_revents))
  * @brief Обработчик ответов от процесса сохранения записей в журнале
  */
 static void
-wlog_pipe_recv (ev_io* _ev, int UNP(_revents))
+wlog_pipe_recv (ev_io* _ev, int _revents _unused_)
 {
 	//
 	// Буфер с принятыми ответами

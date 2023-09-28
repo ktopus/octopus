@@ -498,7 +498,7 @@ admin_handler (va_list _ap)
 }
 
 static void
-admin_accept (int _fd, void* UNP(_data))
+admin_accept (int _fd, void* _data _unused_)
 {
 	//
 	// Здесь создание нити не проверяем, так как она может выполнить работу

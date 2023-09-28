@@ -39,7 +39,7 @@ run_crc_record (struct run_crc_log *_run_crc_log, struct run_crc_entry* _entry)
 }
 
 void
-run_crc_verify (struct run_crc_log* _run_crc_log, u64 _ssn, u32 _run_crc, u32 UNP(_run_crc_mod))
+run_crc_verify (struct run_crc_log* _run_crc_log, u64 _ssn, u32 _run_crc, u32 _run_crc_mod _unused_)
 {
 	assert (_run_crc_log);
 	assert (_ssn > 0);

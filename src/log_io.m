@@ -1059,7 +1059,7 @@ shard_availability_a (int _available)
  * @brief Вывод данных записи в виде шестнадцатеричного дампа
  */
 static void
-hexdump (struct tbuf* _out, u16 UNP(_tag), struct tbuf* _data)
+hexdump (struct tbuf* _out, u16 _tag _unused_, struct tbuf* _data)
 {
 	int       len  = tbuf_len (_data);
 	const u8* data = read_bytes (_data, len);

@@ -58,32 +58,38 @@
 #include <unistd.h>
 #include <sysexits.h>
 
-struct SFiber fibers, zombie_fibers;
+SLIST_HEAD(SFiber, Fiber);
 
-struct Fiber* sched;
-coro_context *sched_ctx = NULL;
+static struct SFiber g_fibers;
+static struct SFiber g_fibers_zombie;
+
+struct Fiber* sched = nil;
+coro_context* sched_ctx = NULL;
 #ifdef THREADS
 __thread struct Fiber *fiber = nil;
 __thread int coro_switch_cnt;
 #else
-struct Fiber *fiber = nil;
+struct Fiber* fiber = nil;
 int coro_switch_cnt;
 #endif
 static uint32_t g_last_used_fid;
 
-static ev_prepare wake_prep;
-static ev_check wake_check;
+static ev_prepare g_wake_prep;
+static ev_check g_wake_check;
+
 ev_async wake_async;
 
 static struct mh_i32_t* g_fibers_registry = NULL;
 
-TAILQ_HEAD(, Fiber) wake_list;
+TAILQ_HEAD(, Fiber) g_wake_list;
 
-#if defined(FIBER_DEBUG) || defined(FIBER_EV_DEBUG)
+#ifdef FIBER_EV_DEBUG
 void
-fiber_ev_cb(void *arg)
+fiber_ev_cb (const char* _p, Fiber* _to, void* _arg)
 {
-	say_debug("%s: =<< arg:%p", __func__, arg);
+	const char* to = (_to && _to->name) ? _to->name : "NULL";
+
+	say_debug ("%s: %s =<< (%p)", _p, to, _arg);
 }
 #endif
 
@@ -111,13 +117,15 @@ fiber_resume (struct Fiber* _callee, void* _w)
 resume (struct Fiber* _callee, void* _w)
 #endif
 {
-#ifdef FIBER_DEBUG
-	assert ((_callee != sched) && (_callee->caller == NULL));
-#endif
+	assert (_callee != sched);
+	assert (_callee != fiber);
+	assert (!_callee->caller);
+
 	Fiber* caller = fiber;
 	_callee->caller = caller;
-	fiber = _callee;
 	_callee->coro.w = _w;
+	fiber = _callee;
+
 	oc_coro_transfer (&caller->coro.ctx, &_callee->coro.ctx);
 }
 
@@ -128,9 +136,8 @@ fiber_yield (void)
 yield (void)
 #endif
 {
-#ifdef FIBER_DEBUG
-	assert (fiber->caller != NULL);
-#endif
+	assert (fiber->caller);
+	assert ((fiber->caller == sched) || fiber->caller->f);
 
 	//
 	// Возвращяем управление нити, которая нам передала
@@ -139,9 +146,18 @@ yield (void)
 	Fiber* callee = fiber;
 	fiber = callee->caller;
 	callee->caller = NULL;
-	oc_coro_transfer (&callee->coro.ctx, &fiber->coro.ctx);
 
+	oc_coro_transfer (&callee->coro.ctx, &fiber->coro.ctx);
 	return fiber->coro.w;
+}
+
+bool
+on_yield (struct Fiber* _f)
+{
+	assert (_f);
+	assert (_f != sched);
+
+	return !_f->caller;
 }
 
 int
@@ -168,7 +184,7 @@ fiber_wake (struct Fiber* _f, void* _arg)
 	//
 	// Помещаем нить в список ожидающих получения управления
 	//
-	TAILQ_INSERT_TAIL (&wake_list, _f, wake_link);
+	TAILQ_INSERT_TAIL (&g_wake_list, _f, wake_link);
 
 	//
 	// FIXME: разобраться что это и зачем
@@ -193,7 +209,7 @@ fiber_cancel_wake (struct Fiber* _f)
 	//
 	// Иначе удаляем нить из списка ожидающих передачи управления
 	//
-	TAILQ_REMOVE (&wake_list, _f, wake_link);
+	TAILQ_REMOVE (&g_wake_list, _f, wake_link);
 	_f->wake_link.tqe_prev = NULL;
 
 	return 1;
@@ -211,24 +227,16 @@ fiber_sleep (double _timeout)
 		ev_timer_start (&timeout);
 	}
 
-	//
-	// FIXME: "чужие" события пока не сбивают ожидания. Однако по идее
-	//        их надо как-то обрабатывать. Например в tcp_server нам в
-	//        качестве параметра передают состояние, в котором находится
-	//        настроенный евентор для обработки ввода/вывода на приёмном
-	//        сокете
-	//
-	void* w = NULL;
-	do
-		w = yield ();
-	while (w && (w != &timeout));
+	void* w = yield ();
 
 	if (_timeout > 0.0)
 		ev_timer_stop (&timeout);
 
 	if (!w)
 		return -1;
-	return 0;
+	if (w == &timeout)
+		return 0;
+	return 1;
 }
 
 int
@@ -237,7 +245,7 @@ fiber_idle ()
 	assert (fiber != sched);
 
 	//
-	// Используем ev_check, чтобы гарантировать, что заданная нить всё же
+	// Используем ev_prepare, чтобы гарантировать, что заданная нить всё же
 	// получит управление хотя бы раз в один оборот цикла обработки событий.
 	// Если здесь использовать ev_idle, то нить не получает управления
 	// никогда, так как всегда есть кто-то более приоритетный
@@ -245,29 +253,21 @@ fiber_idle ()
 	// Можно было бы вместо fiber_idle сделать два варианта --- один для запуска
 	// продолжения обработки в начале цикла обработки событий (prepare), а
 	// другой --- в конце (check), однако я решил не париться и сделал один
-	// вариант для вызова в конце обработки событий
+	// вариант для вызова в начале обработки событий
 	//
-	ev_check idle = { .coro = 1 };
-	ev_check_init  (&idle, (void*)fiber);
-	ev_check_start (&idle);
+	ev_prepare idle = { .coro = 1 };
+	ev_prepare_init  (&idle, (void*)fiber);
+	ev_prepare_start (&idle);
 
-	//
-	// FIXME: "чужие" события пока не сбивают ожидания. Однако по идее
-	//        их надо как-то обрабатывать. Например в tcp_server нам в
-	//        качестве параметра передают состояние, в котором находится
-	//        настроенный евентор для обработки ввода/вывода на приёмном
-	//        сокете
-	//
-	void* w = NULL;
-	do
-		w = yield ();
-	while (w && (w != &idle));
+	void* w = yield ();
 
-	ev_check_stop (&idle);
+	ev_prepare_stop (&idle);
 
 	if (!w)
 		return -1;
-	return 0;
+	if (w == &idle)
+		return 0;
+	return 1;
 }
 
 int
@@ -288,17 +288,7 @@ fiber_io_ready (int _fd, int _events, double _timeout)
 		ev_timer_start (&timeout);
 	}
 
-	//
-	// FIXME: "чужие" события пока не сбивают ожидания. Однако по идее
-	//        их надо как-то обрабатывать. Например в tcp_server нам в
-	//        качестве параметра передают состояние, в котором находится
-	//        настроенный евентор для обработки ввоба/вывода на приёмном
-	//        сокете
-	//
-	void* w = NULL;
-	do
-		w = yield ();
-	while (w && (w != &io) && (w != &timeout));
+	void* w = yield ();
 
 	if (_timeout > 0.0)
 		ev_timer_stop (&timeout);
@@ -308,7 +298,9 @@ fiber_io_ready (int _fd, int _events, double _timeout)
 		return -1;
 	if (w == &timeout)
 		return 0;
-	return 1;
+	if (w == &io)
+		return 1;
+	return 2;
 }
 
 int
@@ -406,11 +398,11 @@ fiber_zombificate (struct Fiber* _f)
 	_f->fid = 0;
 	fiber_alloc (_f);
 
-	SLIST_INSERT_HEAD (&zombie_fibers, _f, zombie_link);
+	SLIST_INSERT_HEAD (&g_fibers_zombie, _f, zombie_link);
 }
 
 static void
-fiber_loop (void* UNP(data))
+fiber_loop (void* _data _unused_)
 {
 	for (;;)
 	{
@@ -452,19 +444,19 @@ fiber_create (const char* _name, void (*_f)(va_list va), ...)
 {
 	Fiber* new = NULL;
 
-	if (!SLIST_EMPTY (&zombie_fibers))
+	if (!SLIST_EMPTY (&g_fibers_zombie))
 	{
-		new = SLIST_FIRST (&zombie_fibers);
-		SLIST_REMOVE_HEAD (&zombie_fibers, zombie_link);
+		new = SLIST_FIRST (&g_fibers_zombie);
+		SLIST_REMOVE_HEAD (&g_fibers_zombie, zombie_link);
 	}
 	else
 	{
 		new = [Fiber alloc];
-		if (octopus_coro_create (&new->coro, fiber_loop, NULL) == NULL)
+		if (!octopus_coro_create (&new->coro, fiber_loop, NULL))
 			panic_syserror ("fiber_create");
 
 		fiber_alloc (new);
-		SLIST_INSERT_HEAD (&fibers, new, link);
+		SLIST_INSERT_HEAD (&g_fibers, new, link);
 	}
 
 	new->ushard = -1;
@@ -522,18 +514,37 @@ fiber_destroy_fake()
 #endif
 
 void
-fiber_destroy_all()
+fiber_destroy_all ()
 {
-	Fiber *f, *tmp;
-	SLIST_FOREACH_SAFE(f, &fibers, link, tmp) {
-		if (f == fiber) /* do not destroy running fiber */
-			continue;
-		if (f->name != NULL && strcmp(f->name, "sched") == 0)
+	Fiber* fb;
+	Fiber* tmp;
+	SLIST_FOREACH_SAFE (fb, &g_fibers, link, tmp)
+	{
+		//
+		// Не останавливаем нить, которая вызвала данную функцию
+		//
+		if (fb == fiber)
 			continue;
 
-		palloc_destroy_pool(f->pool);
-		octopus_coro_destroy(&f->coro);
-		[f free];
+		//
+		// Не останавливаем нити --- диспетчеры событий
+		//
+		// FIXME: вообще-то такие нити не добавляются в список нитей, так как
+		//        по сути являются представлением основного процесса. Так что
+		//        зачем нужна подобная проверка мне не понятно
+		//
+		// FIXME: раньше здесь была проверка на f->name && (strcmp (f->name, "sched") == 0),
+		//        но я не понял, нафига эта сложность нужна
+		//
+		if (fb == sched)
+			continue;
+
+		//
+		// Остальные нити останавливаем без передачи им управления
+		//
+		palloc_destroy_pool (fb->pool);
+		octopus_coro_destroy (&fb->coro);
+		[fb free];
 	}
 }
 
@@ -543,7 +554,7 @@ fiber_info (struct tbuf* _out)
 	tbuf_append_lit (_out, "fibers:"CRLF);
 
 	Fiber* fiber;
-	SLIST_FOREACH (fiber, &fibers, link)
+	SLIST_FOREACH (fiber, &g_fibers, link)
 	{
 		void* stack_top = fiber->coro.stack + fiber->coro.stack_size;
 
@@ -569,15 +580,16 @@ fiber_wakeup_pending (void)
 	// Очередь обрабатывается не более 10 раз или пока не будет полностью
 	// обработана
 	//
-	for (int i = 10; (i > 0) && !TAILQ_EMPTY (&wake_list); --i)
+	for (int i = 10; (i > 0) && !TAILQ_EMPTY (&g_wake_list); --i)
 	{
 		//
-		// Помещаем нить асинхронной передачи управления в конец очереди. Она
-		// будет служить маркером завершения одной итерации обработки очереди,
-		// так как запускаемые нити могут сами себя помещать обратно и без этого
-		// маркера мы будем несколько раз перезапускать одну и ту же нить
+		// Помещаем нить --- диспетчер событий в конец очереди. Так как она не
+		// может появится в этой очереди, то будет служить маркером завершения
+		// одной итерации обработки, так как запускаемые нити могут сами себя
+		// помещать обратно и без этого маркера мы можем несколько раз
+		// перезапускать одну и ту же нить
 		//
-		TAILQ_INSERT_TAIL (&wake_list, sched, wake_link);
+		TAILQ_INSERT_TAIL (&g_wake_list, sched, wake_link);
 
 		//
 		// Пока не будет обработана вся очередь до маркера
@@ -587,11 +599,11 @@ fiber_wakeup_pending (void)
 			//
 			// Первая нить из списка ожидающих получения управления
 			//
-			Fiber* f = TAILQ_FIRST (&wake_list);
+			Fiber* f = TAILQ_FIRST (&g_wake_list);
 			//
 			// Удаляем её из списка ожидающих
 			//
-			TAILQ_REMOVE (&wake_list, f, wake_link);
+			TAILQ_REMOVE (&g_wake_list, f, wake_link);
 			f->wake_link.tqe_prev = NULL;
 
 			//
@@ -617,7 +629,7 @@ fiber_wakeup_pending (void)
 	// очереди нитей, ожидающих асинхронной передачи управления
 	//
 	fiber_async_sent = 0;
-	if (!TAILQ_EMPTY (&wake_list))
+	if (!TAILQ_EMPTY (&g_wake_list))
 		fiber_async_send ();
 }
 
@@ -758,39 +770,41 @@ fiber_writev (int _fd, struct netmsg_head* _head)
 void
 fiber_init (const char* _sched_name)
 {
-	SLIST_INIT(&fibers);
-	SLIST_INIT(&zombie_fibers);
-	TAILQ_INIT(&wake_list);
+	SLIST_INIT (&g_fibers);
+	SLIST_INIT (&g_fibers_zombie);
+	TAILQ_INIT (&g_wake_list);
 
-	g_fibers_registry = mh_i32_init(xrealloc);
+	g_fibers_registry = mh_i32_init (xrealloc);
 
 	sched = [Fiber alloc];
 	sched->fid = 1;
 	sched->name = _sched_name ?: "sched";
 	sched->ushard = -1;
-	fiber_alloc(sched);
+	fiber_alloc (sched);
 	sched_ctx = &sched->coro.ctx;
 
 	fiber = sched;
 	g_last_used_fid = 100;
 
-	ev_prepare_init(&wake_prep, (void *)fiber_wakeup_pending);
-	ev_set_priority(&wake_prep, -1);
-	ev_prepare_start(&wake_prep);
-	ev_async_init(&wake_async, (void *)unzero_io_collect_interval);
-	ev_async_start(&wake_async);
-	ev_check_init(&wake_check, (void*)fiber_async_check);
-	ev_check_start(&wake_check);
+	ev_prepare_init (&g_wake_prep, (void*)fiber_wakeup_pending);
+	ev_set_priority (&g_wake_prep, -1);
+	ev_prepare_start (&g_wake_prep);
+	ev_async_init (&wake_async, (void*)unzero_io_collect_interval);
+	ev_async_start (&wake_async);
+	ev_check_init (&g_wake_check, (void*)fiber_async_check);
+	ev_check_start (&g_wake_check);
 
 #if CFG_lua_path
-	extern void luaO_init();
-	luaO_init();
+	extern void luaO_init ();
+	luaO_init ();
 #endif
+
 #if CFG_caml_path
-	extern void fiber_caml_init();
-	fiber_caml_init();
+	extern void fiber_caml_init ();
+	fiber_caml_init ();
 #endif
-	say_debug("fibers initialized");
+
+	say_debug ("fibers initialized");
 }
 
 struct Fiber*
@@ -820,16 +834,21 @@ autorelease(id obj)
 }
 
 static inline void
-object_release(id obj) {
+object_release (id _obj)
+{
 #ifdef OCT_OBJECT
-	uintptr_t ptr = (uintptr_t)obj;
-	if ((ptr & 1) != 0) {
+	uintptr_t ptr = (uintptr_t)_obj;
+	if ((ptr & 1) != 0)
+	{
 		ptr &= ~(uintptr_t)1;
-		struct tnt_object *tnt = (void*)ptr;
+		struct tnt_object* tnt = (void*)ptr;
 		object_decr_ref(tnt);
-	} else
+	}
+	else
 #endif
-		[obj release];
+	{
+		[_obj release];
+	}
 }
 
 void
@@ -920,6 +939,14 @@ yield
 @end
 
 /**
+ * @brief "Пустышка" для передачи и проверки через resume в rwlock
+ *
+ * Используем для того, чтобы гарантировать, что разблокировку могут вызывать
+ * только функции rwlock, а не "левые" сообщения.
+ */
+static const char* rwlock_dummy_msg = "rwlock dummy msg";
+
+/**
  * @brief Поместить текущую нить в список ожидающих разблокировки
  */
 static void
@@ -933,9 +960,12 @@ rwcond_wait (struct rwlock* _lock)
 	TAILQ_INSERT_TAIL (&_lock->waiters, fiber, wake_link);
 
 	//
-	// Отдаём управление
+	// Отдаём управление и проверяем, что нам его вернула действительно
+	// rwbroadcast
 	//
-	yield ();
+	void* w = yield ();
+	assert (w == (void*)rwlock_dummy_msg);
+	(void)w;
 }
 
 /**
@@ -971,7 +1001,7 @@ rwbroadcast (struct rwlock* _lock)
 		TAILQ_REMOVE (&waiters, f, wake_link);
 		f->wake_link.tqe_prev = NULL;
 
-		if (!fiber_wake (f, NULL))
+		if (!fiber_wake (f, (void*)rwlock_dummy_msg))
 			panic ("%s: can't add fiber %s into wake queue", __func__, f->name);
 	}
 }
@@ -988,7 +1018,7 @@ wlock (struct rwlock* _lock)
 	//
 	// Захватываем исключительную блокировку
 	//
-	_lock->writer = true;
+	_lock->writer = fiber;
 
 	//
 	// Пока захвачена разделяемая блокировка ждём
@@ -1005,7 +1035,7 @@ wunlock (struct rwlock* _lock)
 	//
 	// Освобождаем исключительную блокировку
 	//
-	_lock->writer = false;
+	_lock->writer = nil;
 
 	//
 	// Уведомляем ожидающие нити о возможности попробовать захватить

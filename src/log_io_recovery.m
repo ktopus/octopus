@@ -1224,7 +1224,7 @@ rcvr_udp_notify ()
  * или невозможно реализовать через журнал.
  */
 static void
-rcvr_udp_notify_cb (void* _buf, ssize_t _len, void* UNP(_revents))
+rcvr_udp_notify_cb (void* _buf, ssize_t _len, void* _revents _unused_)
 {
 	//
 	// Игнорим сообщение в режиме local/remote hot standby
@@ -1575,7 +1575,7 @@ rcvr_nop_hb_delay ()
  * с использованием сигнала или интерфейса администратора.
  */
 static void
-rcvr_nop_hb_writer (va_list UNP (_ap))
+rcvr_nop_hb_writer (va_list _ap _unused_)
 {
 	//
 	// @a lsn журнала на момент запуска нити
@@ -2490,7 +2490,7 @@ rcvr_route_cb (struct netmsg_head* _wbuf, struct iproto* _req)
  * запросов.
  */
 static void
-rcvr_iproto_feeder_cb (struct netmsg_head* UNP(_wbuf), struct iproto* UNP(_s))
+rcvr_iproto_feeder_cb (struct netmsg_head* _wbuf _unused_, struct iproto* _s _unused_)
 {
 	iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "MSG_REPLICA request on PRIMARY_PORT is disabled."
 										   " Use direct connection to FEEDER_PORT instead");
@@ -3007,7 +3007,7 @@ rcvr_hot_standby (va_list _ap)
  *        каталогов снапшотов/журналов для записи
  */
 static void
-rcvr_dirs_lock_wait (va_list UNP (_ap))
+rcvr_dirs_lock_wait (va_list _ap _unused_)
 {
 	//
 	// Данная нить может запускаться только в режиме local hot standby

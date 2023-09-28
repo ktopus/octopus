@@ -625,7 +625,7 @@ reader_local_cache_size (XLogReaderLocal* _self)
  * крайней мере так задумано :-).
  */
 static void
-reader_local_xlog_follow_cb (ev_stat* _stat, int UNP(_revents))
+reader_local_xlog_follow_cb (ev_stat* _stat, int _revents _unused_)
 {
 	assert (_stat && _stat->data);
 
@@ -943,7 +943,7 @@ recv:(ev_tstamp)_timeout
 	if (m_xlog && (xlog_filetype (m_xlog) == TAG_SNAP))
 	{
 		//
-		// Если записей в файле больше нет, но мы не дощли до маркера конца файла,
+		// Если записей в файле больше нет, но мы не дошли до маркера конца файла,
 		// то это значит, что файл снапшота порушен
 		//
 		if (!xlog_eof (m_xlog))
@@ -2361,7 +2361,8 @@ recv:(ev_tstamp)_timeout
 
 		//
 		// Если это таймаут или прерывание, то завершаемся с установкой
-		// соответствующего флага
+		// соответствующего флага. Если это какое-то неизвестное событие,
+		// то завершаемся с установкой флага FAIL
 		//
 		if (w <= 0)
 		{
@@ -2369,6 +2370,8 @@ recv:(ev_tstamp)_timeout
 				reader_state_add (self, XLOG_READER_STATE_ABORT);
 			else if (w == 0)
 				reader_state_add (self, XLOG_READER_STATE_TIMEOUT);
+			else if (w == 2)
+				reader_state_add (self, XLOG_READER_STATE_FAIL);
 			return 0;
 		}
 

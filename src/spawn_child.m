@@ -273,7 +273,10 @@ spawner ()
 	int fsock;
 	pid_t pid;
 
-	assert(fiber == sched);
+	//
+	// Текущая нить обязана быть нитью, в которой запущен ev_run
+	//
+	assert (fiber == sched);
 
 	//
 	// Запускаем процесс-шаблон

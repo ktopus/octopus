@@ -23,7 +23,6 @@
  * OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
  * SUCH DAMAGE.
  */
-
 #ifndef FIBER_H
 #define FIBER_H
 
@@ -42,16 +41,25 @@
 
 struct tbuf; /* forward declaration */
 
-extern coro_context *sched_ctx;
 #ifdef THREADS
-extern __thread struct Fiber *fiber;
+extern __thread struct Fiber* fiber;
 #else
 extern struct Fiber* fiber;
 #endif
-extern struct Fiber* sched; /* fiber running ev callbacks */
-static inline bool is_sched(struct Fiber* fib) { return fib == sched; }
-static inline bool not_sched(struct Fiber* fib) { return fib != sched; }
 
+/**
+ * @brief Нить, в рамках которой выполняется обработка событий
+ *
+ * На процесс может существовать только одна такая нить. Данная нить является
+ * псевдо-нитью, так как для неё не определена функция, которая в ней выполняется.
+ * Она определяет контекст, в котором работает основная программа.
+ */
+extern struct Fiber* sched;
+
+/**
+ * @brief Контекст псевдо-нити sched
+ */
+extern coro_context* sched_ctx;
 
 @interface Fiber : Object <Waiter> {
 @public
@@ -98,12 +106,20 @@ static inline bool not_sched(struct Fiber* fib) { return fib != sched; }
 - (id) yield;
 @end
 
-SLIST_HEAD(SFiber, Fiber);
-
-extern struct SFiber fibers, zombie_fibers;
-
+/**
+ * @brief Инициализация подсистемы управления нитями
+ */
 void fiber_init (const char* _sched_name);
+
+/**
+ * @brief Создать нить с заданной функцией и набором параметров
+ */
 struct Fiber* fiber_create (const char *_name, void (*_f)(va_list va), ...);
+
+/**
+ * @brief Принудительно прервать все нити, кроме той, которая вызвала данную
+ *        функцию и псевдо-нити диспетчеризации событий
+ */
 void fiber_destroy_all ();
 
 /**
@@ -111,68 +127,113 @@ void fiber_destroy_all ();
  */
 int wait_for_child (pid_t _pid);
 
+#ifdef FIBER_EV_DEBUG
+void fiber_ev_cb (const char* _p, struct Fiber* _to, void* _arg);
+#endif
+
 #ifdef FIBER_DEBUG
-void fiber_resume(struct Fiber *callee, void *w);
-void *fiber_yield(void);
-#define resume(callee, w) ({						\
-	say_debug("resume: %i/%s -> %i/%s arg:%p",			\
-		  fiber->fid, fiber->name, callee->fid, callee->name, w); \
-	fiber_resume(callee, w);					\
+void fiber_resume (struct Fiber* _callee, void* _w);
+void* fiber_yield (void);
+
+#define resume(_callee, _w)                                                             \
+	({                                                                                  \
+		Fiber* __0_callee = _callee;                                                    \
+		void*  __0_w      = _w;                                                         \
+		say_info ("resume: %i/%s -> %i/%s arg:%p",                                     \
+					fiber->fid, fiber->name, __0_callee->fid, __0_callee->name, __0_w); \
+		fiber_resume (__0_callee, __0_w);                                               \
 	})
-#define yield() ({						\
-	say_debug("yield: %i/%s -> %i/%s",			\
-		  fiber->fid, fiber->name,			\
-		  fiber->caller->fid, fiber->caller->name);	\
-	void *yield_ret = fiber_yield();			\
-	say_debug("yield: return arg:%p", yield_ret);	\
-	yield_ret;						\
+
+#define yield()                                               \
+	({                                                        \
+		say_debug ("yield: %i/%s -> %i/%s",                   \
+					fiber->fid, fiber->name,                  \
+					fiber->caller->fid, fiber->caller->name); \
+		void* yield_ret = fiber_yield ();                     \
+		say_info ("yield: return arg:%p", yield_ret);        \
+		yield_ret;                                            \
 	})
 #else
+
 /**
- * @brief Синхронная передача управления заданной нити с заданным
- *        результатом
+ * @brief Синхронная передача управления заданной нити с заданным параметром
  *
- * После завершения нити, которой передано управление или вызове в ней
+ * После завершения нити, которой передано управление или явном вызове в ней
  * yield управление вернётся обратно в точку вызова resume.
+ *
+ * Нитям нельзя передавать управление рекурсивно. То есть если нить получила
+ * управление с помощью resume или от нити --- диспетчера событий (sched) и
+ * затем передала управление другой нити с помощью resume, то такой нити нельзя
+ * опять передать управление с помощью resume. Необходимо, чтобы она сначала
+ * получила управление обратно в точке вызова resume с помощью yiled и сама
+ * вернула управление с помощью yield, то есть перешла в режим ожидания событий.
+ *
+ * Проверить в каком режиме ожидания находится заданная нить --- ожидания
+ * события или возврата управления по yield можно с помощью функции on_yield.
  */
 void resume (struct Fiber* _callee, void* _w);
 
 /**
- * @brief Отдать управление и ждать обратной передачи
+ * @brief Отдать управление и ждать обратной передачи от нити управления
+ *        событиями или с помощью resume
+ *
+ * В качестве результата будет возвращён либо указатель на событие, которое
+ * вызвало передачу управления либо параметр вызова из resume.
  */
 void* yield (void);
 #endif
 
 /**
- * @brief Поместить заданную нить в список ожидающих получения управления
- *        с заданным результатом без передачи управления
+ * @brief Проверить, находится ли заданная нить на ожидании события или нет
+ *
+ * Управление нитям передаётся из цикла обработки событий или с помощью resume.
+ * После передачи управления по resume управление должно вернуться к вызвавшей
+ * нити в эту же точку, поэтому снять нить с точки передачи управления по resume
+ * другим способом нельзя, только вернув ей управление по yield и перейдя в режим
+ * ожидания событий.
+ *
+ * Проверять данное состояние можно только для нитей, отличных от sched, так
+ * как для sched данное состояние не определено.
+ *
+ * Если нить проверяет сама себя с помощью данной функции, то она всегда даст
+ * false, так как нить находится в работе, а значит получила управление и точно
+ * не висит на ожидании событий.
+ */
+bool on_yield (struct Fiber* _f);
+
+/**
+ * @brief Поместить заданную нить в список ожидающих асинхронной передачи
+ *        управления с заданным параметром
  */
 int fiber_wake (struct Fiber* _f, void* _arg);
 
 /**
- * @brief Безусловно удалить нить из списка ожидающих получения управления
+ * @brief Удалить нить из списка ожидающих асинхронной передачи управления
  *
  * Данная функция может безопасно вызываться и для нитей, не находящихся в
  * этом списке.
  */
 int fiber_cancel_wake (struct Fiber* _f);
 
-void fiber_gc(void);
+/**
+ * @brief Очистить пул памяти нити
+ */
+void fiber_gc (void);
 
 /**
  * @brief Минимальное время для таймера
  *
  * Прибито гвоздями, так как я пока не нашёл как получить доступ к
  * loop->backend_mintime. Для epoll данный параметр равен 1e-3 и это
- * максимальное значение для всех бакендов.
+ * максимальное значение для всех бакендов, поэтому его и используем.
  */
 #define BACKEND_MINTIME 1e-3
 
 /**
  * @brief Задержка выполнения нити на заданное время
  *
- * @return 0, если надо продолжить работу нити и -1, если работа должна быть
- *         прервана.
+ * @return 0, если истёк таймаут, -1, если ожидание прервали с помощью
+ *         resume (..., NULL) и 1, если произошло "чужое" событие.
  *
  * Если @a _timeout равен 0, то нить будет ждать бесконечно, пока не будет
  * явно прервана.
@@ -183,8 +244,8 @@ int fiber_sleep (double _timeout);
  * @brief Приостановить выполнение нити до следующего цикла обработки событий
  *        и дать сработать другим обработчикам
  *
- * @return 0, если надо продолжить работу нити и -1, если работа должна быть
- *         прервана.
+ * @return 0, если завершилось ожидание простоя, -1, если ожидание прервали с
+ *         помощью resume (..., NULL) и 1, если произошло "чужое" событие.
  */
 int fiber_idle ();
 
@@ -192,11 +253,12 @@ int fiber_idle ();
  * @brief Ожидание явного прерывания, готовности сокета для заданных событий
  *        или заданного таймаута
  *
- * @return 1, если на сокете возникло заданное событие, 0, если истёк заданный
- *         таймаут и -1, если ожидание прервали с помощью resume (..., NULL)
+ * @return 1, если на сокете возникло заданное событие, 0, если истёк таймаут,
+ *         -1, если ожидание прервали с помощью resume (..., NULL) и 2, если
+ *         пришло "чужое" событие.
  *
- * Если @a _timeout равер 0, то нить будет ждать либо явного прерывания, пока
- * либо готовности сокета для заданных событий.
+ * Если @a _timeout равен 0, то нить будет ждать либо явного прерывания, либо
+ * готовности сокета для заданных событий.
  */
 int fiber_io_ready (int _fd, int _events, double _timeout);
 
@@ -262,11 +324,11 @@ ssize_t fiber_writev (int _fd, struct netmsg_head* _head);
  */
 struct rwlock {
 	/**
-	 * @brief Признак захвата исключительной блокировки
+	 * @brief Признак захвата исключительной блокировки заданной нитью
 	 *
 	 * Данную блокировку может захватить только одна нить.
 	 */
-	bool writer;
+	Fiber* writer;
 
 	/**
 	 * @brief Счётчик нитей, захвативших разделяемую блокировку
@@ -292,7 +354,7 @@ struct rwlock {
 /**
  * @brief Инициализация переменной при объявлении
  */
-#define RWLOCK_INITIALISER(__rw_lock) {false, 0, TAILQ_HEAD_INITIALIZER(__rw_lock.waiters)}
+#define RWLOCK_INITIALISER(__rw_lock) {nil, 0, TAILQ_HEAD_INITIALIZER(__rw_lock.waiters)}
 
 /**
  * @brief Инициализация ранее объявленной переменной
@@ -302,12 +364,11 @@ struct rwlock {
 	{                                             \
 		struct rwlock* __rw_lock_0 = (__rw_lock); \
 												  \
-		__rw_lock_0->writer = false;              \
+		__rw_lock_0->writer = nil;                \
 		__rw_lock_0->readers = 0;                 \
 		TAILQ_INIT (&__rw_lock_0->waiters);       \
 	}                                             \
 	while (0)
-
 
 /**
  * @brief Захватить исключительную блокировку

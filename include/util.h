@@ -150,13 +150,6 @@ const char* xstrdup(const char* str);
 #define CACHEALIGN(LEN)			TYPEALIGN(32, (LEN))
 #endif
 
-/**
- * @brief Неиспользуемый параметр функции
- *
- * На старых компиляторах gcc нельзя объявлять параметры без имён.
- */
-#define UNP(_p) (_p) __attribute__ ((unused))
-
 typedef uint8_t u8;
 typedef uint16_t u16;
 typedef uint32_t u32;
