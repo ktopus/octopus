@@ -621,15 +621,14 @@ reader_local_cache_size (XLogReaderLocal* _self)
 /**
  * @brief Обратный вызов при появлении данных в файле
  *
- * Просто передаёт управление заданной нити и выходит после её завершения. По
- * крайней мере так задумано :-).
+ * Просто настраивает асинхронную передачу управления заданной нити и выходит.
  */
 static void
 reader_local_xlog_follow_cb (ev_stat* _stat, int _revents _unused_)
 {
 	assert (_stat && _stat->data);
 
-	resume ((Fiber*)_stat->data, _stat);
+	fiber_wake ((Fiber*)_stat->data, _stat);
 }
 
 -(XLogReaderLocal*)
