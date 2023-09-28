@@ -69,7 +69,7 @@ create_index_fill (Index<BasicIndex>* _from, Index<BasicIndex>* _to, bool _uniqu
 	[_from iterator_init];
 
 	//
-	// Добавляем все объекты их исходного индекса в итоговый с периодической
+	// Добавляем все объекты из исходного индекса в итоговый с периодической
 	// отдачей управления, если задано
 	//
 	for (u32 count = 0;; ++count)
@@ -142,7 +142,7 @@ create_index_fill_fb (va_list _ap)
 	assert (tx->index != tx->object_space->index[0]);
 
 	//
-	// Надо ли проверять наличие дубликатов индексируемых данных
+	// Признак необходимости проверки дубликатов индексируемых данных
 	//
 	int unique = va_arg (_ap, int);
 
@@ -180,8 +180,7 @@ create_index_fill_fb (va_list _ap)
 		assert (pk);
 
 		//
-		// Индексируем строим новый индекс с периодической передачей
-		// управления
+		// Cтроим новый индекс с периодической передачей управления
 		//
 		create_index_fill (pk, tx->index, unique, cfg.long_op_batch_limit);
 
