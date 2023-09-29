@@ -120,7 +120,7 @@ struct name {								\
 	}                                                                             \
 	LIST_REMOVE (&_0_consumer, conslink);                                         \
 	ev_timer_stop (&_0_w);                                                        \
-	fiber_cancel_wake (fiber);                                                    \
+	fiber_wake_cancel (fiber);                                                    \
 	_0_msg;                                                                       \
 })
 

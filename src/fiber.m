@@ -74,14 +74,62 @@ int coro_switch_cnt;
 #endif
 static uint32_t g_last_used_fid;
 
-static ev_prepare g_wake_prep;
-static ev_check g_wake_check;
-
-ev_async wake_async;
-
+/**
+ * @brief Идентификаторы нитей
+ *
+ * Используется при назначении нити идентификатора для гарантии его
+ * уникальности.
+ */
 static struct mh_i32_t* g_fibers_registry = NULL;
 
+/**
+ * @brief Очередь на асинхронную передачу управления
+ */
 TAILQ_HEAD(, Fiber) g_wake_list;
+
+/**
+ * @brief Запуск процедуры асинхронной передачи управления нитям в начале
+ *        цикла обработки событий
+ */
+static ev_prepare g_wake_up;
+
+/**
+ * @brief Восстановление интервала накопления событий ввода/вывода
+ *
+ * Восстановление делаем через асинхронный вызов соответствующей функции.
+ * Данный вызов должен быть сделан обязательно на каждый вызов zero_io_collect_interval,
+ * так как там выполняется подсчёт пар вызовов zero/unzero.
+ */
+ev_async g_wake_unzero_io_collect_interval;
+
+/**
+ * @brief Флаг взведения запуска восстановления интервала накопления событий
+ *        ввода/вывода
+ */
+static int g_wake_unzero_io_collect_interval_sent = 1;
+
+/**
+ * @brief Установка флага в конце цикла обработки событий
+ */
+static ev_check g_wake_unzero_io_collect_interval_check;
+
+/**
+ * @brief Сообщение для контроля запуска нитей только через fiber_create
+ *
+ * Используем для того, чтобы гарантировать, что запустить новую нить может
+ * только fiber_create, а не "левые" сообщения. Нам здесь важен только
+ * уникальный адрес, конкретное содержание текста не существенно.
+ */
+static const char* g_fiber_create_dummy_msg = "fiber create dummy msg";
+
+/**
+ * @brief Сообщение для контроля разблокировки только через *unlock
+ *
+ * Используем для того, чтобы гарантировать, что разблокировку могут вызывать
+ * только функции rwlock, а не "левые" сообщения. Нам здесь важен только
+ * уникальный адрес, конкретное содержание текста не существенно.
+ */
+static const char* g_rwlock_dummy_msg = "rwlock dummy msg";
 
 #ifdef FIBER_EV_DEBUG
 void
@@ -92,23 +140,6 @@ fiber_ev_cb (const char* _p, Fiber* _to, void* _arg)
 	say_debug ("%s: %s =<< (%p)", _p, to, _arg);
 }
 #endif
-
-static int fiber_async_sent = 1;
-static void
-fiber_async_send()
-{
-	if (fiber_async_sent == 0) {
-		zero_io_collect_interval();
-		ev_async_send(&wake_async);
-		fiber_async_sent = 1;
-	}
-}
-
-static void
-fiber_async_check(ev_check* ev _unused_, int events _unused_)
-{
-	fiber_async_sent = 1;
-}
 
 void
 #ifdef FIBER_DEBUG
@@ -160,9 +191,127 @@ on_yield (struct Fiber* _f)
 	return !_f->caller;
 }
 
+/**
+ * @brief Сбросить интервал накопления событий ввода/вывода в 0
+ */
+static void
+fiber_wake_zero_io_collect_interval ()
+{
+	if (!g_wake_unzero_io_collect_interval_sent)
+	{
+		//
+		// Планируем запуск восстановления интервала накопления событий
+		// ввода/вывода
+		//
+		g_wake_unzero_io_collect_interval_sent = 1;
+		ev_async_send (&g_wake_unzero_io_collect_interval);
+
+		//
+		// Сбрасываем интервал накопления событий ввода/вывода в 0
+		//
+		zero_io_collect_interval ();
+	}
+}
+
+/**
+ * @brief Заблокировать запуск восстановления интервала накопления событий
+ *        ввода/вывода
+ *
+ * Данный флаг будет разблокирован в начале цикла обработки событий в
+ * fiber_wake_wakeup_pending.
+ *
+ * FIXME: что-то я не понимаю, зачем нужен это финт --- установка флага без
+ *        собственно планирования запуска. При следующем запуске wakeup_pending
+ *        в начале цикла обработки событий этот флаг по любому будет сброшен.
+ */
+static void
+fiber_wake_unzero_io_collect_interval_disable (ev_check* ev _unused_, int events _unused_)
+{
+	g_wake_unzero_io_collect_interval_sent = 1;
+}
+
+/**
+ * @brief Запустить нити, ожидающие асинхронной передачи управления
+ *
+ * Гарантируется, что нити будут вызываться в том же порядке, что и были
+ * помещены в эту очередь.
+ */
+static void
+fiber_wake_up (void)
+{
+	//
+	// Данная процедура может вызываться только из нити --- диспетчера событий
+	//
+	assert (fiber == sched);
+
+	//
+	// Очередь обрабатывается не более 10 раз или пока не будет полностью
+	// обработана
+	//
+	for (int i = 0; (i < 10) && !TAILQ_EMPTY (&g_wake_list); ++i)
+	{
+		//
+		// Помещаем нить --- диспетчер событий в конец очереди. Так как она
+		// не может появиться в этой очереди сама, то будет служить маркером
+		// завершения одной итерации обработки, поскольку запускаемые асинхронно
+		// нити могут сами себя помещать обратно и без этого маркера мы можем
+		// несколько раз перезапускать одну и ту же нить считая, что так ни
+		// разу очередь и не обработали (в худшем случае это может длиться
+		// бесконечно)
+		//
+		TAILQ_INSERT_TAIL (&g_wake_list, sched, wake_link);
+
+		//
+		// Пока не будет обработана вся очередь до маркера
+		//
+		for (;;)
+		{
+			//
+			// Первая нить из списка ожидающих получения управления
+			//
+			Fiber* f = TAILQ_FIRST (&g_wake_list);
+			//
+			// Удаляем её из списка ожидающих
+			//
+			TAILQ_REMOVE (&g_wake_list, f, wake_link);
+			f->wake_link.tqe_prev = NULL;
+
+			//
+			// Если мы дошли до маркера, то прерываем итерацию обработки
+			// очереди (сам маркер уже из очереди удалён)
+			//
+			if (f == sched)
+				break;
+
+#ifdef FIBER_DEBUG
+			say_debug("%s: %i/%s arg:%p", __func__, f->fid, f->name, f->wake);
+#endif
+
+			//
+			// Запускаем нить с передачей ей заданного результата
+			//
+			resume (f, f->wake);
+		}
+	}
+
+	//
+	// Разрешаем сброс интервала накопления событий ввода/вывода до 0
+	//
+	g_wake_unzero_io_collect_interval_sent = 0;
+	//
+	// Если очередь после всех итераций не пуста, то сами его и уменьшаем. Если
+	// очередь пуста, то он будет уменьшен первым же fiber_wake
+	//
+	if (!TAILQ_EMPTY (&g_wake_list))
+		fiber_wake_zero_io_collect_interval ();
+}
+
 int
 fiber_wake (struct Fiber* _f, void* _arg)
 {
+	//
+	// Нити --- диспетчеру событий нельзя передать управления асинхронно
+	//
 	assert (_f != sched);
 
 	//
@@ -187,15 +336,16 @@ fiber_wake (struct Fiber* _f, void* _arg)
 	TAILQ_INSERT_TAIL (&g_wake_list, _f, wake_link);
 
 	//
-	// FIXME: разобраться что это и зачем
+	// Уменьшаем интервал накопления событий ввода/вывода библиотекой libev
+	// для того, чтобы ускорить запуск асинхронной передачи управления
 	//
-	fiber_async_send ();
+	fiber_wake_zero_io_collect_interval ();
 
 	return 1;
 }
 
 int
-fiber_cancel_wake (struct Fiber* _f)
+fiber_wake_cancel (struct Fiber* _f)
 {
 	assert (_f != sched);
 
@@ -229,6 +379,7 @@ fiber_sleep (double _timeout)
 
 	void* w = yield ();
 
+	fiber_wake_cancel (fiber);
 	if (_timeout > 0.0)
 		ev_timer_stop (&timeout);
 
@@ -261,6 +412,7 @@ fiber_idle ()
 
 	void* w = yield ();
 
+	fiber_wake_cancel (fiber);
 	ev_prepare_stop (&idle);
 
 	if (!w)
@@ -290,6 +442,7 @@ fiber_io_ready (int _fd, int _events, double _timeout)
 
 	void* w = yield ();
 
+	fiber_wake_cancel (fiber);
 	if (_timeout > 0.0)
 		ev_timer_stop (&timeout);
 	ev_io_stop (&io);
@@ -306,13 +459,20 @@ fiber_io_ready (int _fd, int _events, double _timeout)
 int
 wait_for_child (pid_t _pid)
 {
-	ev_child w = { .coro = 1 };
-	ev_child_init (&w, (void *)fiber, _pid, 0);
-	ev_child_start (&w);
-	yield ();
-	ev_child_stop (&w);
+	ev_child child = { .coro = 1 };
+	ev_child_init (&child, (void*)fiber, _pid, 0);
+	ev_child_start (&child);
 
-	return WEXITSTATUS (w.rstatus);
+	void* w = yield ();
+
+	fiber_wake_cancel (fiber);
+	ev_child_stop (&child);
+
+	if (w == &child)
+		return WEXITSTATUS (child.rstatus);
+	if (!w)
+		return 0xff00;
+	return 0xff01;
 }
 
 /**
@@ -430,9 +590,12 @@ fiber_loop (void* _data _unused_)
 
 		//
 		// Отдаём управление диспетчеру, он нас запустит снова, как только
-		// переведёт нас в разряд рабочих нитей
+		// переведёт нас в разряд рабочих нитей. На assert гарантируем, что
+		// нас здесь может запустить только fiber_create
 		//
-		yield ();
+		void* w = yield ();
+		assert (w == g_fiber_create_dummy_msg);
+		(void)w;
 	}
 }
 
@@ -474,17 +637,24 @@ fiber_create (const char* _name, void (*_f)(va_list va), ...)
 	register_fid (new);
 
 	//
-	// Запускаем нить (здесь можно передавать NULL, так как первый вызов новой
-	// нити или перезапуск zombie игнорируется)
+	// Запускаем нить с передачей специального параметра для контроля
 	//
 	new->f = _f;
 	va_start (new->ap, _f);
-	resume (new, NULL);
+	resume (new, (void*)g_fiber_create_dummy_msg);
 	va_end (new->ap);
 
-	if (new->fid == 0) /* f() exited without ever calling yield () */
+	//
+	// Проверяем, что нам вернули управление переводом запущенной нити в статус
+	// zombie. То есть вызванная функция сама не вызвала yield и нить по сути не
+	// запустилась, хотя и отработала
+	//
+	if (new->fid == 0)
 		return NULL;
 
+	//
+	// Новая нить запустилась и повисла где-то на ожидании событий
+	//
 	return new;
 }
 
@@ -520,6 +690,8 @@ fiber_destroy_all ()
 	Fiber* tmp;
 	SLIST_FOREACH_SAFE (fb, &g_fibers, link, tmp)
 	{
+		assert (fb != sched);
+
 		//
 		// Не останавливаем нить, которая вызвала данную функцию
 		//
@@ -536,8 +708,8 @@ fiber_destroy_all ()
 		// FIXME: раньше здесь была проверка на f->name && (strcmp (f->name, "sched") == 0),
 		//        но я не понял, нафига эта сложность нужна
 		//
-		if (fb == sched)
-			continue;
+//		if (fb == sched)
+//			continue;
 
 		//
 		// Остальные нити останавливаем без передачи им управления
@@ -562,75 +734,6 @@ fiber_info (struct tbuf* _out)
 		tbuf_printf (_out, "    name: %s"CRLF, fiber->name);
 		tbuf_printf (_out, "    stack: %p"CRLF, stack_top);
 	}
-}
-
-/**
- * @brief Запустить нити, ожидающие получения управления из очереди
- *        с передачей результатов
- *
- * Гарантируется, что нити будут вызываться в том же порядке, что и были
- * помещены в эту очередь.
- */
-static void
-fiber_wakeup_pending (void)
-{
-	assert (fiber == sched);
-
-	//
-	// Очередь обрабатывается не более 10 раз или пока не будет полностью
-	// обработана
-	//
-	for (int i = 10; (i > 0) && !TAILQ_EMPTY (&g_wake_list); --i)
-	{
-		//
-		// Помещаем нить --- диспетчер событий в конец очереди. Так как она не
-		// может появится в этой очереди, то будет служить маркером завершения
-		// одной итерации обработки, так как запускаемые нити могут сами себя
-		// помещать обратно и без этого маркера мы можем несколько раз
-		// перезапускать одну и ту же нить
-		//
-		TAILQ_INSERT_TAIL (&g_wake_list, sched, wake_link);
-
-		//
-		// Пока не будет обработана вся очередь до маркера
-		//
-		for (;;)
-		{
-			//
-			// Первая нить из списка ожидающих получения управления
-			//
-			Fiber* f = TAILQ_FIRST (&g_wake_list);
-			//
-			// Удаляем её из списка ожидающих
-			//
-			TAILQ_REMOVE (&g_wake_list, f, wake_link);
-			f->wake_link.tqe_prev = NULL;
-
-			//
-			// Если мы дошли до маркера, то прерываем итерацию обработки
-			// очереди (сам маркер уже из очереди удалён)
-			//
-			if (f == sched)
-				break;
-
-#ifdef FIBER_DEBUG
-			say_debug("%s: %i/%s arg:%p", __func__, f->fid, f->name, f->wake);
-#endif
-
-			//
-			// Запускаем нить с передачей ей заданного результата
-			//
-			resume (f, f->wake);
-		}
-	}
-
-	//
-	// Если очередь не пуста, то запрашиваем следующую итерацию обработки
-	// очереди нитей, ожидающих асинхронной передачи управления
-	//
-	fiber_async_sent = 0;
-	if (!TAILQ_EMPTY (&g_wake_list))
-		fiber_async_send ();
 }
 
 ssize_t
@@ -786,13 +889,13 @@ fiber_init (const char* _sched_name)
 	fiber = sched;
 	g_last_used_fid = 100;
 
-	ev_prepare_init (&g_wake_prep, (void*)fiber_wakeup_pending);
-	ev_set_priority (&g_wake_prep, -1);
-	ev_prepare_start (&g_wake_prep);
-	ev_async_init (&wake_async, (void*)unzero_io_collect_interval);
-	ev_async_start (&wake_async);
-	ev_check_init (&g_wake_check, (void*)fiber_async_check);
-	ev_check_start (&g_wake_check);
+	ev_prepare_init (&g_wake_up, (void*)fiber_wake_up);
+	ev_set_priority (&g_wake_up, -1);
+	ev_prepare_start (&g_wake_up);
+	ev_async_init (&g_wake_unzero_io_collect_interval, (void*)unzero_io_collect_interval);
+	ev_async_start (&g_wake_unzero_io_collect_interval);
+	ev_check_init (&g_wake_unzero_io_collect_interval_check, (void*)fiber_wake_unzero_io_collect_interval_disable);
+	ev_check_start (&g_wake_unzero_io_collect_interval_check);
 
 #if CFG_lua_path
 	extern void luaO_init ();
@@ -921,7 +1024,7 @@ yield
 {
 	id res = nil;
 	if (wake_flag != 0) {
-		fiber_cancel_wake(self);
+		fiber_wake_cancel(self);
 		res = wake;
 	} else {
 		res = yield();
@@ -937,14 +1040,6 @@ yield
 	panic("unknown fiber wake flag %d", wake_flag);
 }
 @end
-
-/**
- * @brief "Пустышка" для передачи и проверки через resume в rwlock
- *
- * Используем для того, чтобы гарантировать, что разблокировку могут вызывать
- * только функции rwlock, а не "левые" сообщения.
- */
-static const char* rwlock_dummy_msg = "rwlock dummy msg";
 
 /**
  * @brief Поместить текущую нить в список ожидающих разблокировки
@@ -964,7 +1059,7 @@ rwcond_wait (struct rwlock* _lock)
 	// rwbroadcast
 	//
 	void* w = yield ();
-	assert (w == (void*)rwlock_dummy_msg);
+	assert (w == g_rwlock_dummy_msg);
 	(void)w;
 }
 
@@ -1001,7 +1096,7 @@ rwbroadcast (struct rwlock* _lock)
 		TAILQ_REMOVE (&waiters, f, wake_link);
 		f->wake_link.tqe_prev = NULL;
 
-		if (!fiber_wake (f, (void*)rwlock_dummy_msg))
+		if (!fiber_wake (f, (void*)g_rwlock_dummy_msg))
 			panic ("%s: can't add fiber %s into wake queue", __func__, f->name);
 	}
 }
