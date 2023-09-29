@@ -6458,6 +6458,7 @@ recover_row:(const struct row_v14*)_row source:(id<XLogReaderState>)_source
 		// Ошибка добавления записи
 		//
 		default:
+		{
 			const struct tnt_module* m = [m_executor module];
 			assert (m);
 
@@ -6471,6 +6472,7 @@ recover_row:(const struct row_v14*)_row source:(id<XLogReaderState>)_source
 			//
 			[self release];
 			return NULL;
+		}
 	}
 
 	//
