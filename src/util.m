@@ -457,7 +457,7 @@ title (const char* _fmt, ...)
 	//
 	// Добавляем заголовок, заданный в конфигурации
 	//
-#ifdef CFG_custom_proc_title
+#if CFG_custom_proc_title
 	if (cfg.custom_proc_title)
 		cat (buf, sizeof (buf), "[", cfg.custom_proc_title, "] ");
 #endif
@@ -466,7 +466,7 @@ title (const char* _fmt, ...)
 	// рамках данной конфигурации octopus чтобы можно было группировать
 	// их по имени хоста
 	//
-#ifdef CFG_hostname
+#if CFG_hostname
 	if (cfg.hostname)
 		cat (buf, sizeof (buf), "name:", cfg.hostname, " ");
 #endif
