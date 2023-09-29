@@ -457,13 +457,19 @@ title (const char* _fmt, ...)
 	//
 	// Добавляем заголовок, заданный в конфигурации
 	//
-	cat (buf, sizeof (buf), "[", cfg.custom_proc_title, "] ");
+#ifdef CFG_custom_proc_title
+	if (cfg.custom_proc_title)
+		cat (buf, sizeof (buf), "[", cfg.custom_proc_title, "] ");
+#endif
 	//
 	// Добавляем имя хоста, причём для всех процессов, запускаемых в
 	// рамках данной конфигурации octopus чтобы можно было группировать
 	// их по имени хоста
 	//
-	cat (buf, sizeof (buf), "name:", cfg.hostname, " ");
+#ifdef CFG_hostname
+	if (cfg.hostname)
+		cat (buf, sizeof (buf), "name:", cfg.hostname, " ");
+#endif
 
 	//
 	// Для главного процесса выводим имя хоста и список модулей, которые можно
