@@ -221,6 +221,7 @@ AC_CC_FLAG_CHECK([-Wno-address-of-packed-member], [WCFLAGS="-Wno-address-of-pack
 AC_CC_FLAG_CHECK([-Wno-enum-conversion], [WCFLAGS="-Wno-enum-conversion $WCFLAGS"])
 AC_CC_FLAG_CHECK([-Wno-overflow], [WCFLAGS="-Wno-overflow $WCFLAGS"])
 AC_CC_FLAG_CHECK([-Wno-array-bounds], [WCFLAGS="-Wno-array-bounds $WCFLAGS"])
+AC_CC_FLAG_CHECK([-Wno-dangling-pointer], [WCFLAGS="-Wno-dangling-pointer $WCFLAGS"])
 AC_CC_FLAG_CHECK([-Wextra], [WCFLAGS="-Wextra $WCFLAGS"])
 AC_SUBST(WCFLAGS)
 
