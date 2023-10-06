@@ -262,7 +262,7 @@ struct raft_msg_reply
  * нужно будет, чтобы нить сохранения записи в журнале сняла нас с этого
  * ожидания при завершении этой операции.
  */
-#define LOG_ENRTY_FLAG_PERSIST_WAIT (1 << 2)
+#define LOG_ENRTY_FLAG_PERSIST_WAIT_SUBMIT (1 << 2)
 /**
  * @brief Запись сохранена в журнале
  */
@@ -1620,7 +1620,7 @@ raft_wlog_entry_fb (va_list _ap)
 	//
 	// Если сохранение записи кто-то ждёт, то "возвращаем" результат
 	//
-	if ((le->flags&LOG_ENRTY_FLAG_PERSIST_WAIT) && le->waiter)
+	if ((le->flags&LOG_ENRTY_FLAG_PERSIST_WAIT_SUBMIT) && le->waiter)
 		resume (le->waiter, (void*)r);
 
 	//
@@ -1648,7 +1648,7 @@ raft_wlog_entry (Raft* _self, struct log_entry* _le, bool _wait)
 {
 	assert (_self && _le);
 	assert (!_le->waiter);
-	assert ((_le->flags&(LOG_ENTRY_FLAG_PERSIST|LOG_ENTRY_FLAG_PERSIST_FAILED)) == 0);
+	assert ((_le->flags&(LOG_ENTRY_FLAG_PERSIST|LOG_ENTRY_FLAG_PERSIST_FAILED|LOG_ENRTY_FLAG_PERSIST_WAIT_SUBMIT)) == 0);
 	assert ((_le->tag&TAG_TYPE_MASK) == TAG_WLOG);
 
 	//
@@ -1665,7 +1665,7 @@ raft_wlog_entry (Raft* _self, struct log_entry* _le, bool _wait)
 		if (!_wait)
 			return true;
 
-		_le->flags |= LOG_ENRTY_FLAG_PERSIST_WAIT;
+		_le->flags |= LOG_ENRTY_FLAG_PERSIST_WAIT_SUBMIT;
 		_le->waiter = fiber;
 		_le->waitat = __func__;
 	}
@@ -1693,7 +1693,7 @@ raft_wlog_entry (Raft* _self, struct log_entry* _le, bool _wait)
 		//
 		if (fiber_create ("raft/wlog_entry_fb", raft_wlog_entry_fb, (int)_self->m_id, _le) && _wait)
 		{
-			_le->flags |= LOG_ENRTY_FLAG_PERSIST_WAIT;
+			_le->flags |= LOG_ENRTY_FLAG_PERSIST_WAIT_SUBMIT;
 			_le->waiter = fiber;
 			_le->waitat = __func__;
 		}
@@ -1710,7 +1710,7 @@ raft_wlog_entry (Raft* _self, struct log_entry* _le, bool _wait)
 	//
 	// Отключаемся от ожидания завершения сохранения записи
 	//
-	_le->flags &= ~LOG_ENRTY_FLAG_PERSIST_WAIT;
+	_le->flags &= ~LOG_ENRTY_FLAG_PERSIST_WAIT_SUBMIT;
 	_le->waiter = nil;
 
 	//
@@ -1719,7 +1719,7 @@ raft_wlog_entry (Raft* _self, struct log_entry* _le, bool _wait)
 	// записи
 	//
 	return (!_wait && (_le->flags&LOG_ENTRY_FLAG_PERSIST_IN_PROGRESS)) ||
-		   (_le->flags&LOG_ENTRY_FLAG_PERSIST);
+			(_le->flags&LOG_ENTRY_FLAG_PERSIST);
 }
 
 /**
@@ -2538,9 +2538,8 @@ raft_log_entry_alloc (Raft* _self, int _state, u64 _scn, u64 _prev_term, u64 _ss
 /**
  * @brief Сохранить запись из лога в памяти на диск
  *
- * @return Признак успешности сохранения записи в журнале. При неуспехе
- *         причину сбоя сохранения записи - прервание или проблемы с диском
- *         нужно различать по флагам записи.
+ * @return Признак успешности сохранения записи в журнале или успешности
+ *         запуска сохранения записи в журнал.
  */
 static bool
 raft_log_entry_persist (Raft* _self, struct log_entry* _le, bool _wait)
@@ -2913,7 +2912,7 @@ raft_log_commit_to (Raft* _self, u64 _ssn)
 		//
 		if (le->waiter)
 		{
-			say_debug2 ("%s: shard:%"PRIu16" resume '%s' at '%s' for ssn:%"PRIu64" by ssn:%"PRIu64,
+			say_info ("%s: shard:%"PRIu16" resume '%s' at '%s' for ssn:%"PRIu64" by ssn:%"PRIu64,
 						__func__, _self->m_id, le->waiter->name, le->waitat, le->ssn, _ssn);
 
 			resume (le->waiter, NULL);
