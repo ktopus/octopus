@@ -4003,7 +4003,7 @@ raft_log_entry_approve (Raft* _self, struct log_entry* _le, u64* _new_term)
 		assert (_le->flags&LOG_ENTRY_FLAG_PERSIST);
 
 		say_debug3 ("%s: shard:%"PRIu16" commit entry with ssn:%"PRIu64" by followed entry",
-					__func__, _self->m_id, _le->ssn, _self->m_commited->ssn);
+					__func__, _self->m_id, _le->ssn);
 
 		//
 		// Здесь raft_deadline_update не вызываем, так как сюда мы попадаем,
