@@ -2912,7 +2912,7 @@ raft_log_commit_to (Raft* _self, u64 _ssn)
 		//
 		if (le->waiter)
 		{
-			say_info ("%s: shard:%"PRIu16" resume '%s' at '%s' for ssn:%"PRIu64" by ssn:%"PRIu64,
+			say_debug3 ("%s: shard:%"PRIu16" resume '%s' at '%s' for ssn:%"PRIu64" by ssn:%"PRIu64,
 						__func__, _self->m_id, le->waiter->name, le->waitat, le->ssn, _ssn);
 
 			resume (le->waiter, NULL);
@@ -3993,13 +3993,17 @@ raft_log_entry_approve (Raft* _self, struct log_entry* _le, u64* _new_term)
 	// подтверждены (пусть даже они сами ещё не собрали кворум - это уже не важно).
 	// Однако все подтверждаемые записи должны быть успешно сохранены на диске
 	//
+	// На самом деле здесь _le->ssn всегда будет равно закоммиченному @a ssn,
+	// так как функция коммита передаёт нам управление зразу же как только нас
+	// закоммитит, но ещё до того, как закоммитит тех, кто идёт после нас. Но
+	// для общности оставляем проверку на <= а не только на ==
+	//
 	if (_le->ssn <= _self->m_commited->ssn)
 	{
 		assert (_le->flags&LOG_ENTRY_FLAG_PERSIST);
 
-		say_info ("%s: shard:%"PRIu16" commit entry with ssn:%"PRIu64" by "
-					"followed entry with ssn:%"PRIu64, __func__, _self->m_id,
-					_le->ssn, _self->m_commited->ssn);
+		say_debug3 ("%s: shard:%"PRIu16" commit entry with ssn:%"PRIu64" by followed entry",
+					__func__, _self->m_id, _le->ssn, _self->m_commited->ssn);
 
 		//
 		// Здесь raft_deadline_update не вызываем, так как сюда мы попадаем,
