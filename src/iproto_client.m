@@ -431,7 +431,7 @@ iproto_future_err (struct iproto_future* _future)
 			break;
 
 		case IPROTO_FUTURE_ORPHAN:
-			say_info ("%s: orphan request:%"PRIu32" cleanup for peer:'%s'", __func__, _future->sync,
+			say_debug ("%s: orphan request:%"PRIu32" cleanup for peer:'%s'", __func__, _future->sync,
 					   (_future->dst->fd < 0) ? "not connected" : net_fd_name (_future->dst->fd));
 		case IPROTO_FUTURE_BLACKHOLE:
 			slab_cache_free (&g_future_cache, _future);
