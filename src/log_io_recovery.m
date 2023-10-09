@@ -1318,8 +1318,11 @@ rcvr_udp_notify_cb (void* _buf, ssize_t _len, void* _revents _unused_)
 		// игнорируем
 		//
 		if (route->shard && (term == [route->shard term]) && ([route->shard role] != SHARD_ROLE_FOLLOWER))
-			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "I am leader or candidate and got PING from leader "
-													   "with the same term:%"PRIu64, term);
+		{
+			say_warn ("%s: I am leader or candidate and got PING from leader "
+					  "with the same term:%"PRIu64, __func__, term);
+			return;
+		}
 
 		//
 		// Контрольная сумма конфигурации
