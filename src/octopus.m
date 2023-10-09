@@ -846,24 +846,29 @@ octopus(int argc, char **argv)
 		say_level_source(filename, 1);
 	}
 
-	if (gopt_arg(opt, 'g', &cfg_paramname)) {
-		octopus_cfg_iterator_t *i;
-		char *key, *value;
+	if (gopt_arg (opt, 'g', &cfg_paramname))
+	{
+		char* key   = NULL;
+		char* value = NULL;
 
-		i = octopus_cfg_iterator_init();
-		while ((key = octopus_cfg_iterator_next(i, &cfg, &value)) != NULL) {
-			if (strcmp(key, cfg_paramname) == 0) {
-				printf("%s\n", value);
-				free(value);
+		octopus_cfg_iterator_t *i = octopus_cfg_iterator_init ();
+		while ((key = octopus_cfg_iterator_next (i, &cfg, &value)) != NULL)
+		{
+			if (strcmp (key, cfg_paramname) == 0)
+			{
+				if (value)
+					printf ("%s\n", value);
 
+				free (value);
 				return 0;
 			}
 
-			free(value);
+			free (value);
 		}
 
 		return 1;
 	}
+
 	if (cfg.work_dir != NULL && chdir(cfg.work_dir) == -1)
 		say_syserror("can't chdir to `%s'", cfg.work_dir);
 
