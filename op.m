@@ -1717,7 +1717,7 @@ process_select (struct netmsg_head* _h, Index<BasicIndex>* _idx, u32 _limit, u32
 			//
 			// Запись не найдена, продолжнаем перебор запросов
 			//
-			if (obj == NULL)
+			if (!obj)
 				continue;
 
 			//
@@ -2852,7 +2852,7 @@ box_select_cb (struct netmsg_head* _wbuf, struct iproto* _request)
 		// Индекс для выборки
 		//
 		Index<BasicIndex>* index = osp->index[indexn];
-		if (index == NULL)
+		if (!index)
 			iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "index is invalid");
 
 		//
@@ -2871,10 +2871,10 @@ box_select_cb (struct netmsg_head* _wbuf, struct iproto* _request)
 
 			//
 			// Если число запросов для выборки больше одного или индекс не
-			// является хэшем
+			// является хэшем, то измеряем время выполнения запроса
 			//
 			bool is_hash = index_type_is_hash (index->conf.type);
-			if (!((count == 1) && is_hash))
+			if ((count > 1) || !is_hash)
 				start = ev_time ();
 		}
 
