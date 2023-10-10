@@ -856,9 +856,7 @@ octopus(int argc, char **argv)
 		{
 			if (strcmp (key, cfg_paramname) == 0)
 			{
-				if (value)
-					printf ("%s\n", value);
-
+				printf ("%s\n", value ? value : "");
 				free (value);
 				return 0;
 			}
