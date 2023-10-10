@@ -75,11 +75,15 @@ tuple_alloc (unsigned _cardinality, unsigned _size)
 		tuple->cardinality = _cardinality;
 	}
 	//
-	// Иначе создаём обычный объект
+	// Иначе создаём обычный объект. Обычный объект создаётся со счётчиком
+	// ссылок, так как при добавлении его в вывод мы не копируем его в буфер,
+	// а добавляем туда ссылку. Это позволяет ускорить обработку объектов,
+	// которые занимают много памяти
 	//
 	else
 	{
-		obj = object_alloc (BOX_TUPLE, 0, sizeof (struct box_tuple) + _size);
+		obj = object_alloc (BOX_TUPLE, 1, sizeof (struct box_tuple) + _size);
+		object_incr_ref (obj);
 
 		struct box_tuple* tuple = box_tuple (obj);
 		tuple->bsize       = _size;
@@ -102,7 +106,7 @@ tuple_free (struct tnt_object* _obj)
 			break;
 
 		case BOX_TUPLE:
-			sfree (_obj);
+			object_decr_ref (_obj);
 			break;
 
 		default:
