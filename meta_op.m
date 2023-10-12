@@ -855,7 +855,13 @@ box_meta_commit (struct box_meta_txn* _tx)
 			say_info ("TRUNCATE object_space:%i", _tx->object_space->n);
 
 			//
-			// Таблицу с данными меняем на пустую таблицу
+			// Настраиваем статистику по новой (пустой) таблице
+			//
+			if (cfg.box_extended_stat)
+				object_space_fill_stat_names (_tx->object_space);
+
+			//
+			// Таблицу с данными меняем на новую (пустую) таблицу
 			//
 			{
 				struct object_space* osp = _tx->box->object_space_registry[_tx->object_space->n];
@@ -864,11 +870,9 @@ box_meta_commit (struct box_meta_txn* _tx)
 			}
 
 			//
-			// Очищаем статистику по таблице
+			// Очищаем статистику по удаляемой таблице (с данными)
 			//
 			object_space_clear_stat_names (_tx->object_space);
-			if (cfg.box_extended_stat)
-				object_space_fill_stat_names (_tx->object_space);
 
 			//
 			// Запускаем освобождение памяти таблицы
