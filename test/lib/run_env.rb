@@ -270,6 +270,20 @@ def reload_config(addr, adm_port, instance)
 end
 
 ##
+# Вывести статистику
+#
+def show_stats(addr, adm_port, instance)
+	TCPSocket.open(addr, adm_port) do |s|
+		s.puts "show stat"
+		s.puts "quit"
+
+		puts "#{instance} show stat"
+		puts s.read
+		puts
+	end
+end
+
+##
 # Определяем класс, реализующий управление окружением для тестирования
 #
 # Каждое окружение соответствует одному процессу octopus с собственной
