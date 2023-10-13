@@ -317,7 +317,7 @@ configure_pk (Box* _box)
 
 		osp->statbase = -1;
 		if (cfg.box_extended_stat)
-			object_space_fill_stat_names (osp);
+			object_space_fill_stat_names ([[_box shard] id], osp);
 
 		//
 		// Если конфигурация индексов для таблицы не задана

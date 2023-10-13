@@ -2891,7 +2891,7 @@ box_select_cb (struct netmsg_head* _wbuf, struct iproto* _request)
 		// Статистика
 		//
 		box_stat_collect (SELECT_TUPLES, found);
-		if  (cfg.box_extended_stat && (osp->statbase > -1))
+		if (cfg.box_extended_stat && (osp->statbase > -1))
 			stat_sum_static (osp->statbase, BSS_SELECT_TUPLES_IDX0+indexn, found);
 	}
 	@catch (id e)

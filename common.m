@@ -46,7 +46,7 @@ box_op_name (u16 _op)
 }
 
 void
-object_space_fill_stat_names (struct object_space* _osp)
+object_space_fill_stat_names (u16 _sid, struct object_space* _osp)
 {
 	char buf[128];
 	char const** names;
@@ -59,34 +59,35 @@ object_space_fill_stat_names (struct object_space* _osp)
 	//
 	// Заполняем временную таблицу
 	//
-	sprintf (buf, "OP_INSERT:%d", _osp->n);
+	snprintf (buf, sizeof (buf) - 1, "OP_INSERT:%d", _osp->n);
 	names[BSS_INSERT] = xstrdup (buf);
 
-	sprintf (buf, "OP_UPDATE:%d", _osp->n);
+	snprintf (buf, sizeof (buf) - 1, "OP_UPDATE:%d", _osp->n);
 	names[BSS_UPDATE] = xstrdup (buf);
 
-	sprintf (buf, "OP_DELETE:%d", _osp->n);
+	snprintf (buf, sizeof (buf) - 1, "OP_DELETE:%d", _osp->n);
 	names[BSS_DELETE] = xstrdup (buf);
 
 	for (int i = 0; i < MAX_IDX; ++i)
 	{
-		sprintf (buf, "SELECT_%d_%d", _osp->n, i);
+		snprintf (buf, sizeof (buf) - 1, "SELECT_%d_%d", _osp->n, i);
 		names[BSS_SELECT_IDX0 + i] = xstrdup (buf);
 
-		sprintf (buf, "SELECT_TIME_%d_%d", _osp->n, i);
+		snprintf (buf, sizeof (buf) - 1, "SELECT_TIME_%d_%d", _osp->n, i);
 		names[BSS_SELECT_TIME_IDX0 + i] = xstrdup (buf);
 
-		sprintf (buf, "SELECT_KEYS_%d_%d", _osp->n, i);
+		snprintf (buf, sizeof (buf) - 1, "SELECT_KEYS_%d_%d", _osp->n, i);
 		names[BSS_SELECT_KEYS_IDX0 + i] = xstrdup (buf);
 
-		sprintf (buf, "SELECT_TUPLES_%d_%d", _osp->n, i);
+		snprintf (buf, sizeof (buf) - 1, "SELECT_TUPLES_%d_%d", _osp->n, i);
 		names[BSS_SELECT_TUPLES_IDX0 + i] = xstrdup (buf);
 	}
 
 	//
-	// Регистрируем имена в базе данных
+	// Регистрируем имена в базе данных раздельно по каждому шарду
 	//
-	_osp->statbase = stat_register_static ("box", names, BSS_MAX);
+	snprintf (buf, sizeof (buf) - 1, "box[%"PRIu16"]", _sid);
+	_osp->statbase = stat_register_static (buf, names, BSS_MAX);
 
 	//
 	// Освобождаем временные таблицы

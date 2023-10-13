@@ -207,7 +207,7 @@ const char* box_op_name (u16 _op);
 /**
  * @brief Заполнить внутреннюю базу данных пространства имён
  */
-void object_space_fill_stat_names (struct object_space* _osp);
+void object_space_fill_stat_names (u16 _sid, struct object_space* _osp);
 
 /**
  * @brief Очистить внутреннюю базу данных пространства имён

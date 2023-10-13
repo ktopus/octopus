@@ -811,7 +811,7 @@ box_meta_commit (struct box_meta_txn* _tx)
 			// Добавляем таблицу в статистику
 			//
 			if (cfg.box_extended_stat)
-				object_space_fill_stat_names (_tx->object_space);
+				object_space_fill_stat_names ([[_tx->box shard] id], _tx->object_space);
 
 			//
 			// Переносим созданную таблицу в базу
