@@ -625,8 +625,9 @@ prepare_truncate_osp (struct box_meta_txn* _tx, int _n)
 	// Создаём пустую копию очищаемой таблицы но без индексов, которые
 	// создадим отдельно
 	//
-	// Здесь будет скопировано и поле statbase, так что новая таблица
-	// будет связана с уже имеющейся статистикой
+	// Поле statbase тоже копируем, поэтому новая таблица оказывается привязана
+	// к той же статистике. Это надо учитывать при подмене и не пересоздавать
+	// статистику
 	//
 	_tx->object_space = xcalloc (1, sizeof (*osp));
 	memcpy (_tx->object_space, osp, sizeof (*osp));
@@ -855,12 +856,6 @@ box_meta_commit (struct box_meta_txn* _tx)
 			say_info ("TRUNCATE object_space:%i", _tx->object_space->n);
 
 			//
-			// Настраиваем статистику по новой (пустой) таблице
-			//
-			if (cfg.box_extended_stat)
-				object_space_fill_stat_names (_tx->object_space);
-
-			//
 			// Таблицу с данными меняем на новую (пустую) таблицу
 			//
 			{
@@ -868,11 +863,6 @@ box_meta_commit (struct box_meta_txn* _tx)
 				_tx->box->object_space_registry[_tx->object_space->n] = _tx->object_space;
 				_tx->object_space = osp;
 			}
-
-			//
-			// Очищаем статистику по удаляемой таблице (с данными)
-			//
-			object_space_clear_stat_names (_tx->object_space);
 
 			//
 			// Запускаем освобождение памяти таблицы

@@ -320,9 +320,9 @@ configure_pk (Box* _box)
 			object_space_fill_stat_names (osp);
 
 		//
-		// Если конфигурация индекса для таблицы не задана
+		// Если конфигурация индексов для таблицы не задана
 		//
-		if (cfg.object_space[i]->index == NULL)
+		if (!cfg.object_space[i]->index)
 			panic ("(object_space = %"PRIu32") at least one index must be defined", i);
 
 		//
