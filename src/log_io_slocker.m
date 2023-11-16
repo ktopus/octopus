@@ -146,7 +146,7 @@ slocker_worker (va_list _ap _unused_)
 		//
 		const struct row_v14* row = ((struct SLWArgs*)w)->row;
 		assert (row);
-		row = row_dup (row);
+		row = row_dup (row, fiber->pool);
 		//
 		// Источник записи
 		//

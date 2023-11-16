@@ -324,8 +324,6 @@ struct log_entry
 	/**
 	 * @brief Серийный номер записи в локальном журнале
 	 *
-	 * В некоторых случаях используется для контроля сохранения записей в журнал.
-	 *
 	 * (L)ocal (S)erial (N)umber
 	 */
 	u64 lsn;
@@ -349,7 +347,7 @@ struct log_entry
 	u64 prev_term;
 
 	/**
-	 * @brief Серийный номер добавляемой лидером записи в логе/журнале
+	 * @brief Серийный номер данной записи (присваивается лидером)
 	 *
 	 * По аналогии с сообщением @a msg_append_entries @a prev_ssn не храним, так
 	 * как он всегда равен @a ssn - 1.
@@ -1019,7 +1017,7 @@ raft_getSelf (struct iproto* _msg)
 //
 // Предварительные объявления некоторых функций
 //
-static Raft* raft_init_with_sop (Raft* _self, const struct shard_op* _sop);
+static Raft* raft_init_with_sop (Raft* _self, const struct ShardOp* _sop);
 static void raft_apply (Raft* _self, u8 _flags, u64 _ssn, u16 _tag, u32 _len, const void* _data);
 static void raft_as_follower (Raft* _self, u64 _term, int _restart);
 static void raft_check_leader (va_list _ap);
@@ -3019,7 +3017,7 @@ raft_apply (Raft* _self, u8 _flags, u64 _ssn, u16 _tag, u32 _len, const void* _d
 				//
 				// Проверяем валидность заданной конфигурации
 				//
-				struct shard_op* sop = sop_validate (_len, _data);
+				struct ShardOp* sop = sop_validate (_len, _data);
 				if (!sop)
 					iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "invalid sop");
 				//
@@ -3051,7 +3049,7 @@ raft_apply (Raft* _self, u8 _flags, u64 _ssn, u16 _tag, u32 _len, const void* _d
 				//
 				// Проверяем валидность заданной конфигурации
 				//
-				struct shard_op* sop = sop_validate (_len, _data);
+				struct ShardOp* sop = sop_validate (_len, _data);
 				if (!sop)
 					iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "invalid sop");
 				//
@@ -4191,7 +4189,7 @@ raft_submit (Raft* _self, int _state, u16 _tag, u32 _len, const void* _data, u64
  * может быть удалён в процессе её выполнения.
  */
 static u64
-raft_submit_sop (Raft* _self, struct shard_op* _sop, u64* _new_term)
+raft_submit_sop (Raft* _self, struct ShardOp* _sop, u64* _new_term)
 {
 	assert (_sop && (_sop->peers_crc == 0));
 	//
@@ -4971,7 +4969,7 @@ raft_check_leader (va_list _ap)
 		//
 		// Текущая конфигурация шарда во внутреннем формате
 		//
-		struct shard_op* sop = [self sop:cfg_peers_crc ()];
+		struct ShardOp* sop = [self sop:cfg_peers_crc ()];
 
 		//
 		// Ищем себя в конфигурации
@@ -5712,7 +5710,7 @@ raft_append_cb (struct netmsg_head* _wbuf, struct iproto* _msg)
  * @brief Инициализация шарда заданной конфигурацией
  */
 static Raft*
-raft_init_with_sop (Raft* _self, const struct shard_op* _sop)
+raft_init_with_sop (Raft* _self, const struct ShardOp* _sop)
 {
 	assert (_self);
 	assert (_self->m_commited == NULL);
@@ -5912,6 +5910,40 @@ init_with_id:(u16)_id
 	m_load_from_peer = 0;
 
 	return self;
+}
+
+-(void)
+stop
+{
+	//
+	// Останавливаем все рабочие нити
+	//
+	raft_waiters_stop (self);
+
+	//
+	// Останавливаем нить загрузки
+	//
+	raft_load_from_stop (self);
+
+	//
+	// Останавливаем нить слежения за лидером
+	//
+	raft_check_leader_stop (self);
+
+	//
+	// Закрываем все соединения без их переустановки
+	//
+	raft_reconnect_all (self, false);
+
+	//
+	// Останавливаем работу объекта состояния, если это необходимо
+	//
+	[m_executor apply:shard_state|TAG_SYS len:sizeof (SHARD_STATE_INITIAL) data:&SHARD_STATE_INITIAL];
+
+	//
+	// Остановленный шард всегда исполняет роль фолловера
+	//
+	m_role = SHARD_ROLE_FOLLOWER;
 }
 
 -(id)
@@ -6160,7 +6192,7 @@ recover_row:(const struct row_v14*)_row source:(id<XLogReaderState>)_source
 			struct row_v14* row = (void*)_row;
 			if (_row->tag == (shard_create|TAG_SNAP))
 			{
-				row = row_dup (_row);
+				row = row_dup (_row, fiber->pool);
 				row->tag = shard_create|TAG_WLOG;
 				row->ssn = 0;
 			}
@@ -6306,7 +6338,7 @@ recover_row:(const struct row_v14*)_row source:(id<XLogReaderState>)_source
 			struct row_v14* row = (void*)_row;
 			if (_row->tag == (shard_final|TAG_SNAP))
 			{
-				row = row_dup (_row);
+				row = row_dup (_row, fiber->pool);
 				row->tag = shard_final|TAG_WLOG;
 				row->ssn = 0;
 			}
@@ -6626,12 +6658,6 @@ type
 }
 
 -(u64)
-lsn
-{
-	return m_commited ? m_commited->lsn : 0;
-}
-
--(u64)
 scn
 {
 	return m_commited ? m_commited->ssn : 0;
@@ -6673,7 +6699,7 @@ executor
 	return m_executor;
 }
 
--(struct shard_op*)
+-(struct ShardOp*)
 sop:(u32)_peers_crc
 {
 	assert (raft_is_inited (self));
@@ -6897,7 +6923,7 @@ submit:(u16)_tag len:(u32)_len data:(const void*)_data
 }
 
 -(u64)
-submit_sop:(struct shard_op*)_sop
+submit_sop:(struct ShardOp*)_sop
 {
 	//
 	// Поскольку здесь может быть засабмичена конфигурация с удалением шарда, то
@@ -6976,7 +7002,7 @@ snapshot:(XLog*)_snap ssn:(u64)_ssn;
 	// Полная конфигурация шарда в независимом от текущей конфигурации инстанса
 	// формате
 	//
-	struct shard_op* sop = [self sop:0];
+	struct ShardOp* sop = [self sop:0];
 	if (!xlog_append (_snap, m_id, scn, ++_ssn, shard_create|TAG_SNAP, sop_size (sop), sop))
 	{
 		say_error ("%s: shard:%"PRIu16" unable write shard initial row", __func__, m_id);
@@ -7175,40 +7201,6 @@ run:(u8)_peer
 
 		[self recover_row:control_row (SHARD_ID_UNDEFINED, wlog_cut|TAG_SYS, 0, NULL, fiber->pool) source:nil];
 	}
-}
-
--(void)
-stop
-{
-	//
-	// Останавливаем все рабочие нити
-	//
-	raft_waiters_stop (self);
-
-	//
-	// Останавливаем нить загрузки
-	//
-	raft_load_from_stop (self);
-
-	//
-	// Останавливаем нить слежения за лидером
-	//
-	raft_check_leader_stop (self);
-
-	//
-	// Закрываем все соединения без их переустановки
-	//
-	raft_reconnect_all (self, false);
-
-	//
-	// Останавливаем работу объекта состояния, если это необходимо
-	//
-	[m_executor apply:shard_state|TAG_SYS len:sizeof (SHARD_STATE_INITIAL) data:&SHARD_STATE_INITIAL];
-
-	//
-	// Остановленный шард всегда исполняет роль фолловера
-	//
-	m_role = SHARD_ROLE_FOLLOWER;
 }
 
 -(void)

@@ -355,7 +355,7 @@ convert_row_v12_to_v14 (struct tbuf* _b, u16 _type)
 			break;
 
 		//
-		// Преобразование shard_op из версии 0 в версию 1 для тэгов
+		// Преобразование ShardOp из версии 0 в версию 1 для тэгов
 		// shard_create/shard_alter
 		//
 		case shard_create|TAG_SNAP:
@@ -370,9 +370,9 @@ convert_row_v12_to_v14 (struct tbuf* _b, u16 _type)
 			//
 			// Пишем в буфер заголовок новой конфигурации и заполяем его
 			//
-			tbuf_append (&b, NULL, sizeof (struct shard_op));
+			tbuf_append (&b, NULL, sizeof (struct ShardOp));
 			{
-				struct shard_op* sop = (struct shard_op*)_row_v14 (&b)->data;
+				struct ShardOp* sop = (struct ShardOp*)_row_v14 (&b)->data;
 				sop->ver       = 1;
 				sop->type      = 0;
 				sop->mode      = SHARD_MODE_POR;
@@ -406,8 +406,8 @@ convert_row_v12_to_v14 (struct tbuf* _b, u16 _type)
 			//
 			// Длина блока данных переменной длины в конфигурации
 			//
-			((struct shard_op*)_row_v14 (&b)->data)->data_len =
-					tbuf_len (&b) - sizeof (struct row_v14) - sizeof (struct shard_op);
+			((struct ShardOp*)_row_v14 (&b)->data)->data_len =
+					tbuf_len (&b) - sizeof (struct row_v14) - sizeof (struct ShardOp);
 			break;
 		}
 

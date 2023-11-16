@@ -1,6 +1,6 @@
 /**
  * @file
- * @brief Базовый файл управления шардами
+ * @brief Базовый модуль управления шардами
  * @author Sergey N. Yatskevich <syatskevich@gmail.com>
  *
  * @copyright Mail.RU
@@ -59,6 +59,21 @@ static u32 g_cfg_peers_crc = 0;
  */
 static u8 g_hostname_id = 0;
 
+/**
+ * @name Определение констант состояния в виде переменных
+ */
+/** @{*/
+const i8 SHARD_STATE_VALID = SHARD_STATE_VALID_D;
+const i8 SHARD_STATE_INITIAL = SHARD_STATE_INITIAL_D;
+const i8 SHARD_STATE_INVALID = SHARD_STATE_INVALID_D;
+const i8 SHARD_STATE_INVALID_RUN_CRC = SHARD_STATE_INVALID_RUN_CRC_D;
+const i8 SHARD_STATE_INVALID_WLOG_MISMATCH = SHARD_STATE_INVALID_WLOG_MISMATCH_D;
+const i8 SHARD_STATE_LOCAL_SNAP = SHARD_STATE_LOCAL_SNAP_D;
+const i8 SHARD_STATE_LOCAL_WLOG = SHARD_STATE_LOCAL_WLOG_D;
+const i8 SHARD_STATE_REMOTE_SNAP = SHARD_STATE_REMOTE_SNAP_D;
+const i8 SHARD_STATE_REMOTE_WLOG = SHARD_STATE_REMOTE_WLOG_D;
+/** @}*/
+
 @implementation Unknown
 -(id)
 init
@@ -104,6 +119,9 @@ cmp_name (const void* _a, const void* _b)
 	const char* a = *(const char**)_a;
 	const char* b = *(const char**)_b;
 
+	//
+	// Специальный случай само-сравнения имени
+	//
 	if (a == b)
 		return 0;
 
@@ -124,13 +142,13 @@ _cfg_peer_id (const char* _name)
 		return 0;
 
 	//
-	// Неавалидное имя преобразуем в невалидный идентификатор
+	// Невалидное имя преобразуем в невалидный идентификатор
 	//
 	if (!_name || (_name[0] == '\0'))
 		return 0;
 
 	//
-	// Ищем в массиве заданное имя. Если не нашли, то возврашаем невалидный
+	// Ищем в массиве заданное имя. Если не нашли, то возвращаем невалидный
 	// идентификатор
 	//
 	const char** name = bsearch (&_name, g_cfg_peers, g_cfg_peers_count, sizeof (const char*), cmp_name);
@@ -158,8 +176,14 @@ cfg_peers_init ()
 	if (!g_cfg_peers)
 	{
 		//
-		// FIXME: нужно определиться с режимами работы octopus и понять,
-		//        насколько необходимо такое жёсткое ограничение
+		// Проверяем задание необходимых переменных
+		//
+		// Такое жёсткое ограничение нужно потому, что octopus больше не может
+		// запускаться не в режиме шардирования, а для корректной работы шарда
+		// для него всегда должна быть задана конфигурация, а следовательно
+		// всегда должны быть определены имя текущего инстанса и список всех
+		// инстансов кластера даже в случае запуска единственного инстанса в
+		// рамках кластера
 		//
 		if (!cfg.hostname || !cfg.peer || !cfg.peer[0])
 			panic ("%s: cfg.hostname and cfg.peer must be defined", __func__);
@@ -464,9 +488,12 @@ xlog_tag_to_a (u16 _tag, char* _buf)
 }
 
 struct row_v14*
-row_dup (const struct row_v14* _row)
+row_dup (const struct row_v14* _row, struct palloc_pool* _pool)
 {
-	struct row_v14* row = palloc (fiber->pool, sizeof (*_row) + _row->len);
+	assert (_row);
+	assert (_pool);
+
+	struct row_v14* row = palloc (_pool, sizeof (*_row) + _row->len);
 	memcpy (row, _row, sizeof (*_row) + _row->len);
 	return row;
 }
@@ -495,10 +522,10 @@ control_row (u16 _sid, u16 _tag, u32 _len, const void* _data, struct palloc_pool
 size_t
 sop_size (const void* _sop)
 {
-	return sizeof (struct shard_op) + ((struct shard_op*)_sop)->data_len;
+	return sizeof (struct ShardOp) + ((struct ShardOp*)_sop)->data_len;
 }
 
-struct shard_op*
+struct ShardOp*
 sop_alloc (u8 _type, u8 _mode, u64 _prev_term, u64 _scn, u64 _term, u64 _sterm,
 		   u32 _run_crc, u32 _peers_crc, const char* _module, u8 _peers_count,
 		   const u8* _peers, struct palloc_pool* _pool)
@@ -550,7 +577,7 @@ sop_alloc (u8 _type, u8 _mode, u64 _prev_term, u64 _scn, u64 _term, u64 _sterm,
 	//
 	// Распределяем необходимый объём памяти
 	//
-	struct shard_op* sop = p0alloc (_pool, sizeof (struct shard_op) + data_len);
+	struct ShardOp* sop = p0alloc (_pool, sizeof (struct ShardOp) + data_len);
 
 	//
 	// Заполняем заголовок
@@ -620,8 +647,8 @@ sop_alloc (u8 _type, u8 _mode, u64 _prev_term, u64 _scn, u64 _term, u64 _sterm,
 	return sop;
 }
 
-struct shard_op*
-sop_dup (const struct shard_op* _sop, u32 _peers_crc, struct palloc_pool* _pool)
+struct ShardOp*
+sop_dup (const struct ShardOp* _sop, u32 _peers_crc, struct palloc_pool* _pool)
 {
 	//
 	// Исходная конфигурация либо должна быть либо со списком имён, либо
@@ -646,7 +673,7 @@ sop_dup (const struct shard_op* _sop, u32 _peers_crc, struct palloc_pool* _pool)
 	{
 		size_t sz = sop_size (_sop);
 
-		struct shard_op* sop = p0alloc (_pool, sz);
+		struct ShardOp* sop = p0alloc (_pool, sz);
 		memcpy (sop, _sop, sz);
 
 		return sop;
@@ -698,10 +725,10 @@ sop_dup (const struct shard_op* _sop, u32 _peers_crc, struct palloc_pool* _pool)
 					  _pool);
 }
 
-struct shard_op*
+struct ShardOp*
 sop_validate (u32 _len, const void* _data)
 {
-	struct shard_op* sop = NULL;
+	struct ShardOp* sop = NULL;
 
 	@try
 	{
@@ -710,7 +737,7 @@ sop_validate (u32 _len, const void* _data)
 		//
 		// Читаем заголовок конфигурации
 		//
-		sop = read_bytes (&sop_data, sizeof (struct shard_op));
+		sop = read_bytes (&sop_data, sizeof (struct ShardOp));
 
 		//
 		// Валидируем размер дополнительных данных
@@ -816,7 +843,7 @@ sop_validate (u32 _len, const void* _data)
 }
 
 u8
-sop_module_sz (const struct shard_op* _sop)
+sop_module_sz (const struct ShardOp* _sop)
 {
 	assert (_sop);
 
@@ -824,7 +851,7 @@ sop_module_sz (const struct shard_op* _sop)
 }
 
 const char*
-sop_module (const struct shard_op* _sop)
+sop_module (const struct ShardOp* _sop)
 {
 	assert (_sop);
 
@@ -832,7 +859,7 @@ sop_module (const struct shard_op* _sop)
 }
 
 u8
-sop_peers_count (const struct shard_op* _sop)
+sop_peers_count (const struct ShardOp* _sop)
 {
 	assert (_sop);
 
@@ -840,7 +867,7 @@ sop_peers_count (const struct shard_op* _sop)
 }
 
 const u8*
-sop_peers (const struct shard_op* _sop)
+sop_peers (const struct ShardOp* _sop)
 {
 	assert (_sop);
 
@@ -848,13 +875,13 @@ sop_peers (const struct shard_op* _sop)
 }
 
 size_t
-sop_peers_size (const struct shard_op* _sop)
+sop_peers_size (const struct ShardOp* _sop)
 {
 	return (void*)_sop + sop_size (_sop) - (void*)sop_peers (_sop);
 }
 
 int
-sop_peer_idx (const struct shard_op* _sop, u8 _peer)
+sop_peer_idx (const struct ShardOp* _sop, u8 _peer)
 {
 	assert (_sop);
 	assert ((_sop->peers_crc != 0) && (_sop->peers_crc == cfg_peers_crc ()));
@@ -883,7 +910,7 @@ sop_peer_idx (const struct shard_op* _sop, u8 _peer)
 }
 
 u8
-sop_peer (const struct shard_op* _sop, int _idx)
+sop_peer (const struct ShardOp* _sop, int _idx)
 {
 	assert (_sop);
 	assert ((_sop->peers_crc != 0) && (_sop->peers_crc == cfg_peers_crc ()));
@@ -899,7 +926,7 @@ sop_peer (const struct shard_op* _sop, int _idx)
 }
 
 void
-sop_swap_peers (struct shard_op* _sop, int _i, int _j)
+sop_swap_peers (struct ShardOp* _sop, int _i, int _j)
 {
 	assert ((_sop->peers_crc != 0) && (_sop->peers_crc == cfg_peers_crc ()));
 	assert ((_i > -1) && (_j > -1));
@@ -943,7 +970,7 @@ sop_is_local_by_peers (u8 _count, const u8* _peers)
 }
 
 bool
-sop_is_local (const struct shard_op* _sop)
+sop_is_local (const struct ShardOp* _sop)
 {
 	assert (_sop);
 	assert ((_sop->peers_crc != 0) && (_sop->peers_crc == cfg_peers_crc ()));
@@ -1219,7 +1246,7 @@ print_row (struct tbuf* _out, const struct row_v14* _row,
 		case shard_create|TAG_WLOG:
 		case shard_alter|TAG_WLOG:
 		{
-			struct shard_op* sop = sop_validate (tbuf_len (&row_data), row_data.ptr);
+			struct ShardOp* sop = sop_validate (tbuf_len (&row_data), row_data.ptr);
 			if (!sop)
 			{
 				tbuf_append_lit (_out, "sop:!!!INVALID!!!");
@@ -1633,7 +1660,7 @@ wal_feeder_addr (struct octopus_cfg* _cfg, struct sockaddr_in* _buf)
 }
 
 const struct sockaddr_in*
-peer_addr (const char* _name, enum port_type _ptype)
+peer_addr (const char* _name, enum PortType _ptype)
 {
 	static struct sockaddr_in sin;
 
@@ -1692,12 +1719,11 @@ peer_addr (const char* _name, enum port_type _ptype)
 			}
 
 			//
-			// Адрес, на котором забинден наш собственный feeder
+			// Иначе используем адрес, на котором забинден наш собственный feeder
 			//
 			const struct sockaddr_in* feeder = feeder_bind_addr (&cfg, NULL);
 			//
-			// Если он не отключён, то пытаемся подменить порт, с которым будем соединяться
-			// сами
+			// Если он определён, то используем его в качестве порта соединения
 			//
 			if (feeder)
 			{

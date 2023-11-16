@@ -341,6 +341,11 @@ struct log_entry;
 	-(Raft*) init_with_id:(u16)_id;
 
 	/**
+	 * @brief Остановить работу шарда
+	 */
+	-(void) stop;
+
+	/**
 	 * @brief Окончательное удаление объекта шарда
 	 */
 	-(id) free;
@@ -358,7 +363,6 @@ struct log_entry;
 	/** @{*/
 	-(u16) id;
 	-(u8) type;
-	-(u64) lsn;
 	-(u64) scn;
 	-(u64) term;
 	-(u8) role;
@@ -366,17 +370,16 @@ struct log_entry;
 	-(u8) peer:(int)_idx;
 	-(int) peers_count;
 	-(id<Executor>) executor;
-	-(struct shard_op*) sop:(u32)_peers_crc;
+	-(struct ShardOp*) sop:(u32)_peers_crc;
 	-(int) availability;
 	-(u64) submit:(u16)_tag len:(u32)_len data:(const void*)_data;
-	-(u64) submit_sop:(struct shard_op*)_sop;
+	-(u64) submit_sop:(struct ShardOp*)_sop;
 	-(void) force_follower;
 	-(void) force_leader;
 	-(u64) snapshot:(XLog*)_snap ssn:(u64)_ssn;
 	-(void) info:(struct tbuf*)_out pfx:(const char*)_pfx dlm:(const char*)_dlm sfx:(const char*)_sfx;
 	-(void) run;
 	-(void) run:(u8)_peer;
-	-(void) stop;
 	-(void) remove;
 	/** @}*/
 @end
