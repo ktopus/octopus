@@ -1,6 +1,6 @@
 /**
  * @file
- * @brief Реализация протокола Shard для режимов снихронизации POR/RAFT
+ * @brief Реализация протокола Shard для режимов репликации POR/RAFT
  * @author Sergey N. Yatskevich <syatskevich@gmail.com>
  *
  * @note Оставлю пока здесь. В связи с тем, что в Objective-C методы объёктов
@@ -6684,7 +6684,20 @@ mode
 -(u8)
 peer:(int)_idx
 {
-	return (m_peers_count > _idx) ? m_peers[_idx] : 0;
+	return (_idx < m_peers_count) ? m_peers[_idx] : 0;
+}
+
+-(u8)
+peer_swap:(int)_idx peer:(u8)_id
+{
+	if (_idx < m_peers_count)
+	{
+		u8 id = m_peers[_idx];
+		m_peers[_idx] = _id;
+		return id;
+	}
+
+	return 0;
 }
 
 -(int)

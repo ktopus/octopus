@@ -278,22 +278,24 @@ reload_cfg(void)
 	old_cfg = cfg;
 	cfg = new_cfg2;
 
-        if (core_reload_config(&old_cfg, &new_cfg2) ) {
-                cfg = old_cfg;
-                destroy_octopus_cfg(&new_cfg2);
-                return -1;
-        }
+	if (core_reload_config(&old_cfg, &new_cfg2) ) {
+		cfg = old_cfg;
+		destroy_octopus_cfg(&new_cfg2);
+		return -1;
+	}
 
 	foreach_module (m)
+	{
 		if (m->reload_config != NULL)
 			m->reload_config(&old_cfg, &new_cfg2);
+	}
 	destroy_octopus_cfg(&old_cfg);
 
 	if (cfg_err_offt)
 		say_warn("config warnings: %s", cfg_err);
 
-        say_info("reload config: OK");
-        return 0;
+	say_info("reload config: OK");
+	return 0;
 }
 
 struct tnt_module*
