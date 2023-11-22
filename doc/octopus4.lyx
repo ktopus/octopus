@@ -97,6 +97,12 @@ OCTOPUS4
 \end_layout
 
 \begin_layout Section
+\begin_inset CommandInset label
+LatexCommand label
+name "sec:Кластер"
+
+\end_inset
+
 Кластер
 \end_layout
 
@@ -112,7 +118,11 @@ noprefix "false"
 
 \end_inset
 
-).
+), 
+\emph on
+одинакового
+\emph default
+ на всех инстансах.
  Например задание параметра peer на трёх соответствующих инстансах:
 \end_layout
 
@@ -136,7 +146,7 @@ p01
 \begin_inset Quotes eld
 \end_inset
 
-191.1.1.2:23013
+191.168.1.1:23013
 \begin_inset Quotes erd
 \end_inset
 
@@ -149,7 +159,7 @@ p01
 \begin_inset Quotes eld
 \end_inset
 
-p01
+p02
 \begin_inset Quotes erd
 \end_inset
 
@@ -157,7 +167,7 @@ p01
 \begin_inset Quotes eld
 \end_inset
 
-192.1.1.3:23013
+192.168.1.2:23013
 \begin_inset Quotes erd
 \end_inset
 
@@ -170,7 +180,7 @@ p01
 \begin_inset Quotes eld
 \end_inset
 
-p01
+p03
 \begin_inset Quotes erd
 \end_inset
 
@@ -178,7 +188,7 @@ p01
 \begin_inset Quotes eld
 \end_inset
 
-192.1.1.4:23013
+192.168.1.3:23013
 \begin_inset Quotes erd
 \end_inset
 
@@ -272,7 +282,7 @@ octopus4 поддерживает до 4096 отдельных in-memory баз 
  и объекта состояния.
  Для каждого шарда в его конфигурации определён лидер (первый инстанс, указанный
  в конфигурации шарда), который позволяет модифицировать данные и набор
- фолловеров, которых хранят реплики шарда и позволяют делать к ним немодифицирую
+ фолловеров, которые хранят реплики шарда и позволяют делать к ним немодифицирую
 щие запросы.
  При этом запросы по протоколу iproto автоматически проксируются на соответствую
 щий инстанс вне зависимости от того, на какой инстанс кластера они пришли,
@@ -285,6 +295,9 @@ status collapsed
  проксирование таких запросов реализуется отдельно в рамках соответствующего
  модуля.
  Например так реализован модуль Memcached и его специализированный протокол.
+ То есть для клиента, подключившегося к инстансу, на котором отсутствует
+ шард Memcached выполнение к нему запросов будет выглядеть так, как будто
+ шард находится на данном инстансе.
 \end_layout
 
 \end_inset
@@ -778,8 +791,7 @@ status collapsed
  При этом для каждого шарда может быть назначена собственная схема репликации
  и собственный набор инстансов, на которых он расположен.
  Все инстансы при сохранении и загрузке данных идентифицируются только именами,
- поэтому возможно перенесение инстансов на другие машины без переконфигурировани
-я шардов.
+ поэтому возможно перенесение инстансов на другие машины.
  Для работы репликации должны быть опеределены следующие параметры:
 \end_layout
 
@@ -789,7 +801,9 @@ status collapsed
 primary_addr
 \emph default
  — адрес и порт, на котором данный инстанс принимает подключения для выполнения
- запросов по протоколу iproto;
+ запросов по протоколу iproto.
+ Данная переменная конфигурации не может быть изменена в процесса работы
+ инстанса;
 \end_layout
 
 \begin_layout Itemize
@@ -798,7 +812,9 @@ primary_addr
 wal_feeder_bind_port
 \emph default
  — порт, на котором инстанс слушает запросы на подключение для выгрузки
- локальных данных по протоколу feeder;
+ локальных данных по протоколу feeder.
+ Данная переменная конфигурации не может быть изменена в процесса работы
+ инстанса;
 \end_layout
 
 \begin_layout Itemize
@@ -806,7 +822,9 @@ wal_feeder_bind_port
 \emph on
 hostname
 \emph default
- — имя текущего инстанса;
+ — имя текущего инстанса.
+ Данная переменная конфигурации не может быть изменена в процесса работы
+ инстанса;
 \end_layout
 
 \begin_layout Itemize
@@ -814,9 +832,18 @@ hostname
 \emph on
 peer
 \emph default
- — список всех инстансов кластера с адресом подключения для выполнения запросов
- по протоколу iproto и портом для подключения для выгрузки его локальных
- данных по протоколу feeder.
+ — список 
+\emph on
+всех
+\emph default
+ инстансов кластера с адресами подключения для выполнения запросов по протоколу
+ iproto и портами подключения для выгрузки локальных данных по протоколу
+ feeder.
+ Данная переменная может быть изменена в процессе работы инстанса и перезагружен
+а в него без его перезапуска.
+ Следует учитывать, что изменение данной переменной необходимо делать одновремен
+но на всех инстансах кластера, так как на её идентичности завязано их взаимодейс
+твие.
 \end_layout
 
 \begin_layout Standard
@@ -880,7 +907,7 @@ p01
 \begin_inset Quotes eld
 \end_inset
 
-p01
+p02
 \begin_inset Quotes erd
 \end_inset
 
@@ -901,7 +928,7 @@ p01
 \begin_inset Quotes eld
 \end_inset
 
-p01
+p03
 \begin_inset Quotes erd
 \end_inset
 
@@ -977,7 +1004,7 @@ p01
 \begin_inset Quotes eld
 \end_inset
 
-p01
+p02
 \begin_inset Quotes erd
 \end_inset
 
@@ -998,7 +1025,7 @@ p01
 \begin_inset Quotes eld
 \end_inset
 
-p01
+p03
 \begin_inset Quotes erd
 \end_inset
 
@@ -1074,7 +1101,7 @@ p01
 \begin_inset Quotes eld
 \end_inset
 
-p01
+p02
 \begin_inset Quotes erd
 \end_inset
 
@@ -1095,7 +1122,7 @@ p01
 \begin_inset Quotes eld
 \end_inset
 
-p01
+p03
 \begin_inset Quotes erd
 \end_inset
 
@@ -1139,7 +1166,7 @@ status open
 
 \begin_layout Plain Layout
 
-# 192.1.1.2
+# 192.1.1.1
 \end_layout
 
 \begin_layout Plain Layout
@@ -1184,7 +1211,7 @@ p01
 \begin_inset Quotes eld
 \end_inset
 
-191.1.1.2:23013
+192.168.1.1:23013
 \begin_inset Quotes erd
 \end_inset
 
@@ -1197,7 +1224,7 @@ p01
 \begin_inset Quotes eld
 \end_inset
 
-p01
+p02
 \begin_inset Quotes erd
 \end_inset
 
@@ -1205,7 +1232,7 @@ p01
 \begin_inset Quotes eld
 \end_inset
 
-192.1.1.3:23013
+192.168.1.2:23013
 \begin_inset Quotes erd
 \end_inset
 
@@ -1218,7 +1245,7 @@ p01
 \begin_inset Quotes eld
 \end_inset
 
-p01
+p03
 \begin_inset Quotes erd
 \end_inset
 
@@ -1226,7 +1253,7 @@ p01
 \begin_inset Quotes eld
 \end_inset
 
-192.1.1.4:23013
+192.168.1.3:23013
 \begin_inset Quotes erd
 \end_inset
 
@@ -1251,7 +1278,7 @@ status open
 
 \begin_layout Plain Layout
 
-# 192.1.1.3
+# 192.1.1.2
 \end_layout
 
 \begin_layout Plain Layout
@@ -1296,7 +1323,7 @@ p01
 \begin_inset Quotes eld
 \end_inset
 
-191.1.1.2:23013
+192.168.1.1:23013
 \begin_inset Quotes erd
 \end_inset
 
@@ -1309,7 +1336,7 @@ p01
 \begin_inset Quotes eld
 \end_inset
 
-p01
+p02
 \begin_inset Quotes erd
 \end_inset
 
@@ -1317,7 +1344,7 @@ p01
 \begin_inset Quotes eld
 \end_inset
 
-192.1.1.3:23013
+192.168.1.2:23013
 \begin_inset Quotes erd
 \end_inset
 
@@ -1330,7 +1357,7 @@ p01
 \begin_inset Quotes eld
 \end_inset
 
-p01
+p03
 \begin_inset Quotes erd
 \end_inset
 
@@ -1338,7 +1365,7 @@ p01
 \begin_inset Quotes eld
 \end_inset
 
-192.1.1.4:23013
+192.168.1.3:23013
 \begin_inset Quotes erd
 \end_inset
 
@@ -1363,7 +1390,7 @@ status open
 
 \begin_layout Plain Layout
 
-# 192.1.1.4
+# 192.1.1.3
 \end_layout
 
 \begin_layout Plain Layout
@@ -1408,7 +1435,7 @@ p01
 \begin_inset Quotes eld
 \end_inset
 
-191.1.1.2:23013
+192.168.1.1:23013
 \begin_inset Quotes erd
 \end_inset
 
@@ -1421,7 +1448,7 @@ p01
 \begin_inset Quotes eld
 \end_inset
 
-p01
+p02
 \begin_inset Quotes erd
 \end_inset
 
@@ -1429,7 +1456,7 @@ p01
 \begin_inset Quotes eld
 \end_inset
 
-192.1.1.3:23013
+192.168.1.2:23013
 \begin_inset Quotes erd
 \end_inset
 
@@ -1442,7 +1469,7 @@ p01
 \begin_inset Quotes eld
 \end_inset
 
-p01
+p03
 \begin_inset Quotes erd
 \end_inset
 
@@ -1450,7 +1477,7 @@ p01
 \begin_inset Quotes eld
 \end_inset
 
-192.1.1.4:23013
+192.168.1.3:23013
 \begin_inset Quotes erd
 \end_inset
 
@@ -1739,7 +1766,7 @@ status collapsed
 \begin_layout Enumerate
 автоматический выбор нового лидера, что обеспечивает автовосстановление
  работоспособности шарда при сбое лидера (в схеме репликации POR для восстановле
-ния работоспособности шарда требуется вмешательство администраторов), что
+ния работоспособности шарда требуется вмешательство администратора), что
  по сути означает уменьшение времени простоя шарда, но требует от клиентов
  умения перенастраиваться с потерянного инстанса на другие инстансы шарда.
  С учётом проксирования запросов клиент может перенастраиваться на любой
@@ -1771,14 +1798,326 @@ status collapsed
 \end_layout
 
 \begin_layout Subsection
+Рекомендации по изменению схемы репликации и переменной конфигурации peer
+\end_layout
+
+\begin_layout Standard
+Рекомендуется переводить на схему репликации RAFT только шарды, в конфигурации
+ которых указано три или более рабочих инстанса.
+ Это связано с тем, что пока новый инстанс не загрузит данные с лидера он
+ не будет принимать от него запросы на синхронное добавление данных.
+ Например, если в конфигурации шарда указан только один инстанс и шард переведён
+ в режим репликации RAFT, то добавление в конфигурацию нового инстанса гарантиро
+вано приведёт к отказу лидера в приёме запросов на модификацию данных от
+ клиентов и его переводу в режим фолловера.
+ Пока новый инстанс не скачает с бывшего лидера все данные и шард не выберет
+ нового лидера шард не будет работоспособен.
+ В случае если в конфигурации шарда указано два инстанса и он переведён
+ в режим RAFT, то при добавлении нового инстанса в конфигурацию сбой второго
+ фолловера приведёт к временной неработоспособности шарда.
+ Так же не следует добавлять в конфигурацию шарда новый инстанс до тех пор,
+ пока не завершится загрузка данных на ранее добавленный и он не включится
+ в работу шарда.
+ Иначе можно вызвать сбой работы шарда если большинство инстансов его конфигурац
+ии с учётом добавляемых окажутся неработоспособными.
+\end_layout
+
+\begin_layout Standard
+При переводе шарда с одной схемы репликации на другую так же следует учитывать,
+ что перевод из RAFT в POR происходит безшовно и может выполняться под любой
+ нагрузкой, однако при переводе из POR в RAFT требуется предварительно снять
+ нагрузку с шарда иначе перевод произойдёт, однако сразу после перевода
+ лидер может получить отказ в сохранении данных от фолловеров и шард перейдёт
+ в режим перевыборов с отказом в выполнении запросов клиентов.
+ Это связано с тем, что распространение новой конфигурации происходит по
+ текущей схеме репликации, а добавление новых данных уже по новой и если
+ в случае перевода из RAFT в POR лидеру после изменения конфигурации уже
+ не нужно подтверждение от фолловеров, то в случае перевода из POR в RAFT
+ сразу после изменения конфигурации лидеру для сохранения новых данных уже
+ нужно подтверждение от фолловеров в то время, когда сама новая конфигурация
+ до них могла ещё не доехать.
+\end_layout
+
+\begin_layout Standard
+С учётом того, что при добавлении/удалении инстансов в/из кластера (добавление/у
+даление описателей инстансов в переменной конфигурации peer) инстансы до
+ полной перезагрузки конфигурации не могут полноценно взаимодействовать
+ в режиме RAFT, процедура добавления/удаления инстансов в/из состава кластера
+ становится достаточно нетривиальной, так как необходимо:
+\end_layout
+
+\begin_layout Enumerate
+перед удалением инстанса из переменной peer удалить его из конфигураций
+ всех шардов и убедиться, что она успешна распространена на все их копии
+ иначе перезагрузка конфигурации будет заблокирована на тех инстансах, на
+ которых находятся шарды, в конфигурацию которые входит удаляемый инстанс;
+\end_layout
+
+\begin_layout Enumerate
+затем снять нагрузку с тех шардов, которые находятся в режиме RAFT и перезагрузи
+ть новую конфигурацию в инстансы (снимать нагрузку нужно чтобы исключить
+ нарушение взаимодействия между инстансами из-за разницы конфигураций инстансов).
+ Снимать нагрузку с шардов в режиме POR не обязательно, так как там добавление
+ данных не завязано на взаимодействие инстансов;
+\end_layout
+
+\begin_layout Enumerate
+после загрузки новой конфигурации во все инстансы можно снова нагружать
+ шарды.
+\end_layout
+
+\begin_layout Standard
+Для уменьшения проблем с изменениями переменной конфигурации peer можно
+ посоветовать заранее определить кластер так, чтобы он содержал все потенциально
+ возможные инстансы, пусть даже часть из них никогда и не будет запущена.
+ Например можно полностью перекрыть весь диапазон возможных имён (смотри
+ раздел 
+\begin_inset CommandInset ref
+LatexCommand ref
+reference "sec:Кластер"
+plural "false"
+caps "false"
+noprefix "false"
+
+\end_inset
+
+):
+\end_layout
+
+\begin_layout Standard
+\begin_inset listings
+lstparams "basicstyle={\small},tabsize=4"
+inline false
+status open
+
+\begin_layout Plain Layout
+
+#
+\end_layout
+
+\begin_layout Plain Layout
+
+# 192.1.1.1
+\end_layout
+
+\begin_layout Plain Layout
+
+#
+\end_layout
+
+\begin_layout Plain Layout
+
+hostname = 
+\begin_inset Quotes eld
+\end_inset
+
+p001
+\begin_inset Quotes erd
+\end_inset
+
+
+\end_layout
+
+\begin_layout Plain Layout
+
+primary_port = 23013
+\end_layout
+
+\begin_layout Plain Layout
+
+wal_feeder_bind_port = 23016
+\end_layout
+
+\begin_layout Plain Layout
+
+peer = [ { name = 
+\begin_inset Quotes eld
+\end_inset
+
+p001
+\begin_inset Quotes erd
+\end_inset
+
+, addr = 
+\begin_inset Quotes eld
+\end_inset
+
+192.168.1.1:23013
+\begin_inset Quotes erd
+\end_inset
+
+ },
+\end_layout
+
+\begin_layout Plain Layout
+
+         { name = 
+\begin_inset Quotes eld
+\end_inset
+
+p002
+\begin_inset Quotes erd
+\end_inset
+
+, addr = 
+\begin_inset Quotes eld
+\end_inset
+
+192.168.1.2:23013
+\begin_inset Quotes erd
+\end_inset
+
+ },
+\end_layout
+
+\begin_layout Plain Layout
+
+         { name = 
+\begin_inset Quotes eld
+\end_inset
+
+p003
+\begin_inset Quotes erd
+\end_inset
+
+, addr = 
+\begin_inset Quotes eld
+\end_inset
+
+192.168.1.3:23013
+\begin_inset Quotes erd
+\end_inset
+
+ },
+\end_layout
+
+\begin_layout Plain Layout
+
+         ...
+\end_layout
+
+\begin_layout Plain Layout
+
+         { name = 
+\begin_inset Quotes rld
+\end_inset
+
+p254
+\begin_inset Quotes rrd
+\end_inset
+
+, addr = 
+\begin_inset Quotes rld
+\end_inset
+
+192.168.1.254:23013
+\begin_inset Quotes rrd
+\end_inset
+
+ },
+\end_layout
+
+\begin_layout Plain Layout
+
+         { name = 
+\begin_inset Quotes rld
+\end_inset
+
+p255
+\begin_inset Quotes rrd
+\end_inset
+
+, addr = 
+\begin_inset Quotes rld
+\end_inset
+
+192.168.1.255:23013
+\begin_inset Quotes rrd
+\end_inset
+
+ } ]
+\end_layout
+
+\end_inset
+
+
+\end_layout
+
+\begin_layout Standard
+Тогда добавление нового инстанса в кластер будет заключаться в настройке
+ его адреса и порта в переменной конфигурации peer всех рабочих инстансов
+ и перезагрузке в них новой конфигурации (если это необходимо).
+ Затем потребуется только запустить новый инстанс и после его запуска уже
+ можно менять конфигурацию шардов с включением нового инстанса в их состав.
+ Для удаления инстанса из состава кластера достаточно удалить его из конфигураци
+и шардов и остановить его работу.
+ Удалять его из переменной peer при этом не не следует.
+ Поскольку список имён инстансов при таких изменениях не меняется, то перезагруз
+ка новой конфигурации в работающие инстансы никак не должна повлиять на
+ текущее взаимодействие инстансов между собой в любом режиме репликации.
+\end_layout
+
+\begin_layout Standard
+Для упрощения задач мониторинга, как мне кажется, имеет смысл для тех имён
+ инстансов, которые в данный момент не используются указать IP-адрес машины,
+ которая находится в сети, но при этом не имеет запущенного сервиса octopus4
+ на заданном порту.
+ Тогда мониторинговые приложения, получив список peer с инстанса octopus4
+ могут с помощью команды iproto ping быстро определить доступен ли на данной
+ машине сервис octopus4 или нет
+\begin_inset Foot
+status collapsed
+
+\begin_layout Plain Layout
+Указывать несуществующую машину можно, но не оптимально, так как её отсутствие
+ можно выяснить только по истечении некоторого таймаута.
+ Тогда как при указании существующей машины быстро придёт ответ, что на
+ заданном порту нет нужного сервиса.
+\end_layout
+
+\end_inset
+
+.
+ При этом все такие имена могут быть связаны с одной и той же машиной.
+ При вводе новой машины в эксплуатацию достаточно взять свободное имя и
+ выполнить нужные настройки IP-адреса и порта с перезагрузкой новой конфигурации
+ во все запущенные инстансы.
+ Поскольку имена и их состав не меняются, то к сложностям и сбоям это привести
+ не должно.
+\end_layout
+
+\begin_layout Standard
+При выведении инстанса из работы для профилактики или замены машины, на
+ которой он запущен, вообще не стоит трогать конфигурацию инстансов и не
+ удалять изымаемый инстанс из конфигурации шардов.
+ Достаточно просто модифицировать конфигурацию шардов так, чтобы данный
+ инстанс не был лидером ни для одного из них.
+ После этого машину можно останавливать убедившись перед этим, что в конфигураци
+и шардов указано достаточное число инстансов, чтобы неработоспособность
+ одного из них не влияла на работоспособность шардов в случае неожиданного
+ выхода из строя некоторых из оставшихся инстансов.
+ После профилактики или замены машины достаточно снова включить её в сеть
+ и запустить на ней инстанс octopus4.
+ При этом не важно остались ли на нём какие-либо предыдущие данные или он
+ полностью пуст.
+ После запуска инстанс самостоятельно скачает отсутствующие данные и включится
+ в работу.
+ После этого по желанию можно снова сделать его лидером каких-либо из шардов.
+\end_layout
+
+\begin_layout Section
 Сравнение производительности octopus3 и octopus4 и схем репликации POR и
  RAFT для octopus4
 \end_layout
 
 \begin_layout Standard
-Замеры производились на ноутбуке Lenovo YOGA 730-13IKB с процессором Intel®
- Core™ i5-8250U × 8 и памятью 8Гб под управлением операционной системы Ubuntu
- 23.04 x64 в режиме сбалансированного энергопотребления
+Замеры производились на:
+\end_layout
+
+\begin_layout Enumerate
+ноутбуке Lenovo YOGA 730-13IKB с процессором Intel® Core™ i5-8250U × 8 и
+ памятью 8Гб под управлением операционной системы Ubuntu 23.04 x64 в режиме
+ сбалансированного энергопотребления
 \begin_inset Foot
 status collapsed
 
@@ -1798,6 +2137,7 @@ status collapsed
  Использовались следующие диски:
 \end_layout
 
+\begin_deeper
 \begin_layout Enumerate
 внутренний Samsung SSD 970 EVO 1TB NVMe (2B2QEXE7);
 \end_layout
@@ -1810,26 +2150,41 @@ status collapsed
 внешний TOSHIBA External USB 3.0 (5438).
 \end_layout
 
-\begin_layout Standard
-Замеры выполнялись запуском утилиты octobench в двух вариантах:
-\end_layout
-
+\end_deeper
 \begin_layout Enumerate
--n 10000000 -w 10 -c 10 -t box_insert -i 0 -I 1000;
-\end_layout
-
-\begin_layout Enumerate
--n 10000000 -w 10 -c 10 -t box_insert -i 0 -I 1000 -z 128 -Z 256.
+машинах разработки CDEV1, CDEV2, CDEV3 и CDEV4.
+ Конкретные параметры машин и дисков следует уточнять у администраторов.
+ При выполнении тестов специальных настроек для максимальной производительности
+ не выполнялось и фоновые процессы не останавливались.
 \end_layout
 
 \begin_layout Standard
-То есть во всех случаях выполнялась вставка 10 млн записей со случайным
- ключом типа INT в диапазоне от 0 до 1000 в 10 параллельных соединений.
- Во втором случае к записи добавлялись данные со случайным размером от 128
- до 256 байт.
- Для каждого варианта выполнялось три запуска с усреднением результата по
- количеству RPS.
- Результаты замеров сведены в таблицу 
+Замеры производительности выполнялись запуском утилиты octobench в пяти
+ вариантах:
+\end_layout
+
+\begin_layout Enumerate
+-n 10000000 -w 10 -c 10 -t ping;
+\end_layout
+
+\begin_layout Enumerate
+-n 10000000 -w 10 -c 10 -t box_insert -i 0 -I 1000 (и -t box_select после
+ наполнения базы данными);
+\end_layout
+
+\begin_layout Enumerate
+-n 10000000 -w 10 -c 10 -t box_insert -i 0 -I 1000 -z 128 -Z 256 (и -t box_selec
+t после наполнения базы данными).
+\end_layout
+
+\begin_layout Standard
+То есть для вариантов 2 и 3 выполнялось 10 млн запросов со случайным ключом
+ типа INT в диапазоне от 0 до 1000 в 10 параллельных соединений.
+ В варианте 3 к записи добавлялись данные со случайным размером от 128 до
+ 256 байт.
+ Для каждого варианта выполнялось несколько запусков теста с выбраковкой
+ аномалий и усреднением результата по количеству RPS по трём запускам.
+ Результаты замеров сведены в таблицы 
 \begin_inset CommandInset ref
 LatexCommand ref
 reference "tab:Результаты-замеров-производительности"
@@ -1839,7 +2194,34 @@ noprefix "false"
 
 \end_inset
 
+, 
+\begin_inset CommandInset ref
+LatexCommand ref
+reference "tab:Результаты-замеров-производительности-2"
+plural "false"
+caps "false"
+noprefix "false"
+
+\end_inset
+
+, 
+\begin_inset CommandInset ref
+LatexCommand ref
+reference "tab:Результаты-замеров-производительности-3"
+plural "false"
+caps "false"
+noprefix "false"
+
+\end_inset
+
 .
+\end_layout
+
+\begin_layout Standard
+Приведённые результаты нужно рассматривать как ориентировочные, так как
+ производительность периодически плавала от запуска к запуску для всех вариантов
+ конфигурации из-за того, что специальной настройки тестовых станций не
+ выполнялось.
 \end_layout
 
 \begin_layout Standard
@@ -1853,7 +2235,7 @@ status open
 \noindent
 \align center
 \begin_inset Tabular
-<lyxtabular version="3" rows="10" columns="6">
+<lyxtabular version="3" rows="18" columns="6">
 <features tabularvalignment="middle">
 <column alignment="left" valignment="top" width="0pt">
 <column alignment="left" valignment="top" width="0pt">
@@ -1931,7 +2313,7 @@ o4/RAFT
 \begin_inset Text
 
 \begin_layout Plain Layout
-L (1.SSD)
+L(1.SSD)
 \end_layout
 
 \end_inset
@@ -1949,7 +2331,7 @@ L (1.SSD)
 \begin_inset Text
 
 \begin_layout Plain Layout
-349336
+1278408
 \end_layout
 
 \end_inset
@@ -1958,7 +2340,7 @@ L (1.SSD)
 \begin_inset Text
 
 \begin_layout Plain Layout
-274974
+1283980
 \end_layout
 
 \end_inset
@@ -1983,11 +2365,11 @@ L (1.SSD)
 
 \end_inset
 </cell>
-<cell alignment="left" valignment="top" topline="true" leftline="true" usebox="none">
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
 \begin_inset Text
 
 \begin_layout Plain Layout
-L (2.USB)
+L(1.SSD)
 \end_layout
 
 \end_inset
@@ -1996,7 +2378,7 @@ L (2.USB)
 \begin_inset Text
 
 \begin_layout Plain Layout
-1
+2
 \end_layout
 
 \end_inset
@@ -2005,7 +2387,7 @@ L (2.USB)
 \begin_inset Text
 
 \begin_layout Plain Layout
-126916
+390346
 \end_layout
 
 \end_inset
@@ -2014,7 +2396,7 @@ L (2.USB)
 \begin_inset Text
 
 \begin_layout Plain Layout
-90604
+241319
 \end_layout
 
 \end_inset
@@ -2039,11 +2421,11 @@ L (2.USB)
 
 \end_inset
 </cell>
-<cell alignment="left" valignment="top" topline="true" leftline="true" usebox="none">
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
 \begin_inset Text
 
 \begin_layout Plain Layout
-L (2.USB)
+L(1.SSD)
 \end_layout
 
 \end_inset
@@ -2052,7 +2434,7 @@ L (2.USB)
 \begin_inset Text
 
 \begin_layout Plain Layout
-2
+2/s
 \end_layout
 
 \end_inset
@@ -2061,7 +2443,7 @@ L (2.USB)
 \begin_inset Text
 
 \begin_layout Plain Layout
-42131
+970137
 \end_layout
 
 \end_inset
@@ -2070,7 +2452,7 @@ L (2.USB)
 \begin_inset Text
 
 \begin_layout Plain Layout
-37423
+851770
 \end_layout
 
 \end_inset
@@ -2095,11 +2477,11 @@ L (2.USB)
 
 \end_inset
 </cell>
-<cell alignment="left" valignment="top" topline="true" leftline="true" usebox="none">
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
 \begin_inset Text
 
 \begin_layout Plain Layout
-L (1.SSD)+F (1.SSD)
+L(1.SSD)
 \end_layout
 
 \end_inset
@@ -2108,7 +2490,7 @@ L (1.SSD)+F (1.SSD)
 \begin_inset Text
 
 \begin_layout Plain Layout
-1
+3
 \end_layout
 
 \end_inset
@@ -2117,7 +2499,7 @@ L (1.SSD)+F (1.SSD)
 \begin_inset Text
 
 \begin_layout Plain Layout
-274206
+336893
 \end_layout
 
 \end_inset
@@ -2126,7 +2508,7 @@ L (1.SSD)+F (1.SSD)
 \begin_inset Text
 
 \begin_layout Plain Layout
-182205
+219680
 \end_layout
 
 \end_inset
@@ -2135,7 +2517,7 @@ L (1.SSD)+F (1.SSD)
 \begin_inset Text
 
 \begin_layout Plain Layout
-173132
+-
 \end_layout
 
 \end_inset
@@ -2151,11 +2533,11 @@ L (1.SSD)+F (1.SSD)
 
 \end_inset
 </cell>
-<cell alignment="left" valignment="top" topline="true" leftline="true" usebox="none">
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
 \begin_inset Text
 
 \begin_layout Plain Layout
-L (2.USB)+F (2.USB)
+L(1.SSD)
 \end_layout
 
 \end_inset
@@ -2164,7 +2546,7 @@ L (2.USB)+F (2.USB)
 \begin_inset Text
 
 \begin_layout Plain Layout
-1
+3/s
 \end_layout
 
 \end_inset
@@ -2173,7 +2555,7 @@ L (2.USB)+F (2.USB)
 \begin_inset Text
 
 \begin_layout Plain Layout
-58102
+916559
 \end_layout
 
 \end_inset
@@ -2182,7 +2564,7 @@ L (2.USB)+F (2.USB)
 \begin_inset Text
 
 \begin_layout Plain Layout
-40548
+808268
 \end_layout
 
 \end_inset
@@ -2191,7 +2573,7 @@ L (2.USB)+F (2.USB)
 \begin_inset Text
 
 \begin_layout Plain Layout
-39142
+-
 \end_layout
 
 \end_inset
@@ -2211,7 +2593,7 @@ L (2.USB)+F (2.USB)
 \begin_inset Text
 
 \begin_layout Plain Layout
-L (2.USB)+F (3.USB)
+L(2.USB)
 \end_layout
 
 \end_inset
@@ -2220,7 +2602,7 @@ L (2.USB)+F (3.USB)
 \begin_inset Text
 
 \begin_layout Plain Layout
-1
+2
 \end_layout
 
 \end_inset
@@ -2229,7 +2611,7 @@ L (2.USB)+F (3.USB)
 \begin_inset Text
 
 \begin_layout Plain Layout
-140003
+141595
 \end_layout
 
 \end_inset
@@ -2238,7 +2620,7 @@ L (2.USB)+F (3.USB)
 \begin_inset Text
 
 \begin_layout Plain Layout
-94193
+95827
 \end_layout
 
 \end_inset
@@ -2247,7 +2629,7 @@ L (2.USB)+F (3.USB)
 \begin_inset Text
 
 \begin_layout Plain Layout
-49704
+-
 \end_layout
 
 \end_inset
@@ -2267,7 +2649,7 @@ L (2.USB)+F (3.USB)
 \begin_inset Text
 
 \begin_layout Plain Layout
-L (2.USB)+F (3.USB)
+L(2.USB)
 \end_layout
 
 \end_inset
@@ -2276,7 +2658,7 @@ L (2.USB)+F (3.USB)
 \begin_inset Text
 
 \begin_layout Plain Layout
-2
+3
 \end_layout
 
 \end_inset
@@ -2285,7 +2667,7 @@ L (2.USB)+F (3.USB)
 \begin_inset Text
 
 \begin_layout Plain Layout
-41634
+57761
 \end_layout
 
 \end_inset
@@ -2294,7 +2676,7 @@ L (2.USB)+F (3.USB)
 \begin_inset Text
 
 \begin_layout Plain Layout
-31349
+45912
 \end_layout
 
 \end_inset
@@ -2303,7 +2685,7 @@ L (2.USB)+F (3.USB)
 \begin_inset Text
 
 \begin_layout Plain Layout
-24003
+-
 \end_layout
 
 \end_inset
@@ -2323,7 +2705,7 @@ L (2.USB)+F (3.USB)
 \begin_inset Text
 
 \begin_layout Plain Layout
-L (1.SSD)+F (1.SSD)+F (1.SSD)
+L(1.SSD)+F(1.SSD)
 \end_layout
 
 \end_inset
@@ -2332,7 +2714,7 @@ L (1.SSD)+F (1.SSD)+F (1.SSD)
 \begin_inset Text
 
 \begin_layout Plain Layout
-1
+2
 \end_layout
 
 \end_inset
@@ -2341,7 +2723,7 @@ L (1.SSD)+F (1.SSD)+F (1.SSD)
 \begin_inset Text
 
 \begin_layout Plain Layout
-209298
+318743
 \end_layout
 
 \end_inset
@@ -2350,7 +2732,7 @@ L (1.SSD)+F (1.SSD)+F (1.SSD)
 \begin_inset Text
 
 \begin_layout Plain Layout
-128240
+192410
 \end_layout
 
 \end_inset
@@ -2359,7 +2741,455 @@ L (1.SSD)+F (1.SSD)+F (1.SSD)
 \begin_inset Text
 
 \begin_layout Plain Layout
-170874
+172453
+\end_layout
+
+\end_inset
+</cell>
+</row>
+<row>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+9
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+L(1.SSD)+F(1.SSD)
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+3
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+260628
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+181450
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" rightline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+157389
+\end_layout
+
+\end_inset
+</cell>
+</row>
+<row>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+10
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="left" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+L(2.USB)+F(2.USB)
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+2
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+62044
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+37100
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" rightline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+35504
+\end_layout
+
+\end_inset
+</cell>
+</row>
+<row>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+11
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+L(2.USB)+F(2.USB)
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+3
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+19950
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+11489
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" rightline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+12809
+\end_layout
+
+\end_inset
+</cell>
+</row>
+<row>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+12
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="left" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+L(2.USB)+F(3.USB)
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+2
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+136415
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+96882
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" rightline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+52450
+\end_layout
+
+\end_inset
+</cell>
+</row>
+<row>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+13
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="left" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+L(2.USB)+F(3.USB)
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+3
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+49297
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+37405
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" rightline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+24469
+\end_layout
+
+\end_inset
+</cell>
+</row>
+<row>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+14
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="left" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+L(1.SSD)+F(1.SSD)+F(1.SSD)
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+2
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+248364
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+131506
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" rightline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+146130/142771
+\end_layout
+
+\end_inset
+</cell>
+</row>
+<row>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+15
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+L(1.SSD)+F(1.SSD)+F(1.SSD)
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+3
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+239294
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+143168
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" rightline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+130539/125434
+\end_layout
+
+\end_inset
+</cell>
+</row>
+<row>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+16
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+L(2.USB)+F(2.USB)+F(2.USB)
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+2
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+36074
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+24737
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" rightline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+27159/27984
 \end_layout
 
 \end_inset
@@ -2370,7 +3200,7 @@ L (1.SSD)+F (1.SSD)+F (1.SSD)
 \begin_inset Text
 
 \begin_layout Plain Layout
-9
+17
 \end_layout
 
 \end_inset
@@ -2379,7 +3209,7 @@ L (1.SSD)+F (1.SSD)+F (1.SSD)
 \begin_inset Text
 
 \begin_layout Plain Layout
-L (1.USB)+F (1.USB)+F (1.USB)
+L(2.USB)+F(2.USB)+F(2.USB)
 \end_layout
 
 \end_inset
@@ -2388,7 +3218,7 @@ L (1.USB)+F (1.USB)+F (1.USB)
 \begin_inset Text
 
 \begin_layout Plain Layout
-1
+3
 \end_layout
 
 \end_inset
@@ -2397,7 +3227,7 @@ L (1.USB)+F (1.USB)+F (1.USB)
 \begin_inset Text
 
 \begin_layout Plain Layout
-35746
+11050
 \end_layout
 
 \end_inset
@@ -2406,7 +3236,7 @@ L (1.USB)+F (1.USB)+F (1.USB)
 \begin_inset Text
 
 \begin_layout Plain Layout
-23330
+8428
 \end_layout
 
 \end_inset
@@ -2415,7 +3245,7 @@ L (1.USB)+F (1.USB)+F (1.USB)
 \begin_inset Text
 
 \begin_layout Plain Layout
-24218
+8648/7824
 \end_layout
 
 \end_inset
@@ -2439,7 +3269,10 @@ name "tab:Результаты-замеров-производительност
 \end_inset
 
 Результаты замеров производительности в RPS с усреднением за три запуска
- (L — Leader, F - Follower, o3 — octopus3, o4 — octopus4)
+ (L — Leader, F - Follower, o3 — octopus3, o4 — octopus4) на ноутбуке (1).
+ В трёх-инстансной конфигурации для RAFT приводится два результата — один
+ с отключённым режимом ожидания всех ответов (all_replies_delay = 0.0), а
+ другой — с включённым (all_replies_delay = 0.2)
 \end_layout
 
 \end_inset
@@ -2453,150 +3286,2016 @@ name "tab:Результаты-замеров-производительност
 \end_layout
 
 \begin_layout Standard
-В некоторых вариантах и для octopus3 и для octopus4/POR наблюдалось отставание
- фолловера от лидера но приблизительно эквивалентное с учётом загрузки
-\begin_inset Foot
-status collapsed
+\begin_inset Float table
+placement b
+wide false
+sideways false
+status open
 
 \begin_layout Plain Layout
-То есть отставание для octopus3 было больше чем для octopus4 но при большей
- скорости обработки запросов.
- Таким образом нельзя делать вывод о больше эффективности загрузки данных
- на фолловеры для octopus4.
-\end_layout
-
-\end_inset
-
-.
- Причём отставание могло начаться не с первого запуска, а со второго, а
- на третьем превысить отставание на втором.
- Поэтому перед повторными запусками утилиты octobench делалась пауза, чтобы
- все данные доехали до фолловера, но без очистки данных.
-\end_layout
-
-\begin_layout Subsubsection
-Предварительные выводы
-\end_layout
-
-\begin_layout Standard
-К данным выводам нужно относиться с большой осторожностью, так как они сделаны
- на основе 
-\begin_inset Quotes rld
-\end_inset
-
-наколеночного
-\begin_inset Quotes rrd
-\end_inset
-
- относительно недлинного тестирования производительности на рабочем ноутбуке,
- которое может дать только некоторое общее представление о вопросе производитель
-ности.
- Так что выводы лучше рассматривать как гипотезы для дальнейшей более углублённо
-й проверки с целью их подтверждения или опровержения.
-\end_layout
-
-\begin_layout Paragraph
-Производительность одиночного сервера на octopus4 хуже производительности
- octopus3:
-\end_layout
-
-\begin_layout Itemize
-для SSD на 21%;
-\end_layout
-
-\begin_layout Itemize
-для USB на 28%;
-\end_layout
-
-\begin_layout Itemize
-для USB с дополнительными данными на 11%.
-\end_layout
-
-\begin_layout Standard
-То, что ухудшение производительности для SSD (21%) меньше, чем ухудшение
- производительности для USB (28%) предположительно объясняется тем, что
- octopus3 на SSD упирается в производительность процессора, а не дисковой
- подсистемы, тогда как octopus4 — в производительность дисковой подсистемы,
- а не процессора.
-\end_layout
-
-\begin_layout Standard
-При этом уменьшение разницы в производительности для USB с дополнительными
- данными относительно USB без них предположительно объясняется тем, что
- основную долю в ухудшение производительности octopus4 относительно octopus3
- вносит не программный код, а разница в размере служебных данных (46 байт
- для octopus3 и 64 байта для octopus4, что даёт преимущество octopus3 в
- 28%), так как в варианте запроса 1 реальные данные занимают всего 4 байта
- (значение ключа).
-\end_layout
-
-\begin_layout Standard
-Увеличив долю реальных данных, которые одинаковы для octopus3 и octopus4
- мы получаем для octopus3 средний размер записи 46 + (128 + 256)/2 = 238
- байт, а для octopus4 — 64 + (128 + 256)/2 = 256 байт.
- Итого разница в размере данных составляет уже только 7% в пользу octopus3.
- Дополнительная разница в результате в 4% и есть скорее всего то ухудшение
- производительности, которое привносит более сложный программный код octopus4.
-\end_layout
-
-\begin_layout Paragraph
-Производительность octopus4/RAFT улучшается относительно производительности
- octopus4/POR с увеличением числа копий шарда.
-\end_layout
-
-\begin_layout Standard
-Довольно неожиданным выглядит выигрыш аж на целых 24% по производительности
- варианта octopus4/RAFT у octopus4/POR в конфигурации из трёх инстансов
- на SSD.
- Я предполагаю, что это обусловлено тем, что для варианта octopus4/RAFT
- процесс двойного чтения данных с диска на лидере не тормозит запись новых
- данных ни на лидере ни на фолловерах
-\begin_inset Foot
-status collapsed
+\noindent
+\align center
+\begin_inset Tabular
+<lyxtabular version="3" rows="14" columns="6">
+<features tabularvalignment="middle">
+<column alignment="left" valignment="top" width="0pt">
+<column alignment="left" valignment="top" width="0pt">
+<column alignment="center" valignment="top">
+<column alignment="center" valignment="top">
+<column alignment="center" valignment="top">
+<column alignment="center" valignment="top">
+<row>
+<cell alignment="center" valignment="top" topline="true" bottomline="true" leftline="true" usebox="none">
+\begin_inset Text
 
 \begin_layout Plain Layout
-Надо учитывать при этом, что все инстансы пишут данные на один и тот же
- диск.
- Как видно из таблицы 
-\begin_inset CommandInset ref
-LatexCommand ref
-reference "tab:Результаты-замеров-производительности"
-plural "false"
-caps "false"
-noprefix "false"
-
-\end_inset
-
- (строки 5 и 6) схема репликации POR (аналогичная схеме репликации legacy
- для octopus3) более чувствительна к размещению на разных дисках, чем схема
- репликации RAFT.
- Это в общем-то понятно, так как для схемы репликации POR количество дисковых
- операций больше, чем для схемы репликации RAFT.
- Так что если разнести данные инстансов по разным дискам, то картина может
- поменяться.
+№
 \end_layout
 
 \end_inset
+</cell>
+<cell alignment="left" valignment="top" topline="true" bottomline="true" leftline="true" usebox="none">
+\begin_inset Text
 
-.
+\begin_layout Plain Layout
+Схема
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" bottomline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+bench
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" bottomline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+o3/legacy
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" bottomline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+o4/POR
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" bottomline="true" leftline="true" rightline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+o4/RAFT
+\end_layout
+
+\end_inset
+</cell>
+</row>
+<row>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+1
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="left" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+L(1.HDD)
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+1
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+824342
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+808421
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" rightline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+-
+\end_layout
+
+\end_inset
+</cell>
+</row>
+<row>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+3
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+L(1.HDD)
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+2
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+183029
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+112099
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" rightline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+-
+\end_layout
+
+\end_inset
+</cell>
+</row>
+<row>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+2
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+L(1.HDD)
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+2+s
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+669562
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+627145
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" rightline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+-
+\end_layout
+
+\end_inset
+</cell>
+</row>
+<row>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+6
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="left" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+L(1.HDD)
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+3
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+51357
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+48303
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" rightline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+-
+\end_layout
+
+\end_inset
+</cell>
+</row>
+<row>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+2
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+L(1.HDD)
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+3+s
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+613611
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+557431
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" rightline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+-
+\end_layout
+
+\end_inset
+</cell>
+</row>
+<row>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+4
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+L(2.HDD)
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+2
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+222493
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+128521
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" rightline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+-
+\end_layout
+
+\end_inset
+</cell>
+</row>
+<row>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+7
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+L(2.HDD)
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+3
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+92773
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+82594
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" rightline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+-
+\end_layout
+
+\end_inset
+</cell>
+</row>
+<row>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+5
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+L(3.HDD)
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+2
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+141032
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+119114
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" rightline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+-
+\end_layout
+
+\end_inset
+</cell>
+</row>
+<row>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+8
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+L(3.HDD)
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+3
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+60542
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+77994
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" rightline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+-
+\end_layout
+
+\end_inset
+</cell>
+</row>
+<row>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+9
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="left" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+L(1.HDD)+F(2.HDD)
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+2
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+180485
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+113858
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" rightline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+81693/82002
+\end_layout
+
+\end_inset
+</cell>
+</row>
+<row>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+10
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="left" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+L(1.HDD)+F(2.HDD)
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+3
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+53013
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+48735
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" rightline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+45689/45814
+\end_layout
+
+\end_inset
+</cell>
+</row>
+<row>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+11
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="left" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+L(1.HDD)+F(2.HDD)+F(3.HDD)
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+2
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+181226
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+110544
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" rightline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+75036/68843
+\end_layout
+
+\end_inset
+</cell>
+</row>
+<row>
+<cell alignment="center" valignment="top" topline="true" bottomline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+12
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="left" valignment="top" topline="true" bottomline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+L(1.HDD)+F(2.HDD)+F(3.HDD)
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" bottomline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+3
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" bottomline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+53866
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" bottomline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+49745
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" bottomline="true" leftline="true" rightline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+47161/41946
+\end_layout
+
+\end_inset
+</cell>
+</row>
+</lyxtabular>
+
+\end_inset
+
+
+\end_layout
+
+\begin_layout Plain Layout
+\begin_inset Caption Standard
+
+\begin_layout Plain Layout
+\begin_inset CommandInset label
+LatexCommand label
+name "tab:Результаты-замеров-производительности-2"
+
+\end_inset
+
+Результаты замеров производительности в RPS с усреднением за три запуска
+ (L — Leader, F - Follower, o3 — octopus3, o4 — octopus4) на cdev4 при размещени
+и всех инстансов на отдельных дисках.
+ В трёх-инстансной конфигурации для RAFT приводится два результата — один
+ с отключённым режимом ожидания всех ответов (all_replies_delay = 0.0), а
+ другой — с включённым (all_replies_delay = 0.2)
+\end_layout
+
+\end_inset
+
+
+\end_layout
+
+\end_inset
+
+
 \end_layout
 
 \begin_layout Standard
-С учётом того, что в варианте POR число чтений с диска будет равно общему
- числу фолловеров в конфигурации шардов, для которых данный инстанс является
- лидером (причём данное число не зависит от числа инстансов в кластере),
- при увеличении количества шардов и количества инстансов в их конфигурациях
- производительность варианта RAFT может выигрывать для эквивалентных конфигураци
-й.
- При этом избавиться от такого чтения в варианте POR принципиально невозможно.
+\begin_inset Float table
+placement b
+wide false
+sideways false
+status open
+
+\begin_layout Plain Layout
+\noindent
+\align center
+\begin_inset Tabular
+<lyxtabular version="3" rows="20" columns="6">
+<features tabularvalignment="middle">
+<column alignment="left" valignment="top" width="0pt">
+<column alignment="left" valignment="top" width="0pt">
+<column alignment="center" valignment="top">
+<column alignment="center" valignment="top">
+<column alignment="center" valignment="top">
+<column alignment="center" valignment="top">
+<row>
+<cell alignment="center" valignment="top" topline="true" bottomline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+№
 \end_layout
 
-\begin_layout Standard
-Это подтверждается тем, что такое улучшение видно для обоих вариантов запуска
- трёх-инстансной конфигурации SSD/USB.
- И хотя в варианте USB выигрыш далеко не так значителен, однако на фоне
- проигрыша варианта octopus4/RAFT относительно octopus4/POR в двух-инстансной
- конфигурации и он выглядит неплохо.
+\end_inset
+</cell>
+<cell alignment="left" valignment="top" topline="true" bottomline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+Схема
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" bottomline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+bench
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" bottomline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+o3/legacy
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" bottomline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+o4/POR
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" bottomline="true" leftline="true" rightline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+o4/RAFT
+\end_layout
+
+\end_inset
+</cell>
+</row>
+<row>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+1
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+L(C1:1.HDD)
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+1
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+862346
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+834374
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" rightline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+-
+\end_layout
+
+\end_inset
+</cell>
+</row>
+<row>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+2
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+L(C1:1.HDD)
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+2
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+219990
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+173721
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" rightline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+-
+\end_layout
+
+\end_inset
+</cell>
+</row>
+<row>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+3
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+L(C1:1.HDD)
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+2/s
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+699198
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+650044
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" rightline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+-
+\end_layout
+
+\end_inset
+</cell>
+</row>
+<row>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+4
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+L(C1:1.HDD)
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+3
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+148826
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+132512
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" rightline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+-
+\end_layout
+
+\end_inset
+</cell>
+</row>
+<row>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+5
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+L(C1:1.HDD)
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+3/s
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+635364
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+604637
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" rightline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+-
+\end_layout
+
+\end_inset
+</cell>
+</row>
+<row>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+6
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+L(C2:1.HDD)
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+1
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+1050407
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+1033924
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" rightline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+-
+\end_layout
+
+\end_inset
+</cell>
+</row>
+<row>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+7
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+L(C2:1.HDD)
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+2
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+169689
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+130504
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" rightline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+-
+\end_layout
+
+\end_inset
+</cell>
+</row>
+<row>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+8
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+L(C2:1.HDD)
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+2/s
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+848428
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+819124
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" rightline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+-
+\end_layout
+
+\end_inset
+</cell>
+</row>
+<row>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+9
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+L(C2:1.HDD)
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+3
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+79181
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+68639
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" rightline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+-
+\end_layout
+
+\end_inset
+</cell>
+</row>
+<row>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+10
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+L(C2:1.HDD)
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+3/s
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+774226
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+750677
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" rightline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+-
+\end_layout
+
+\end_inset
+</cell>
+</row>
+<row>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+11
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="left" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+L(C3:1.HDD)
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+1
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+657242
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+669421
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" rightline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+-
+\end_layout
+
+\end_inset
+</cell>
+</row>
+<row>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+12
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+L(C3:1.HDD)
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+2
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+163729
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+125712
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" rightline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+-
+\end_layout
+
+\end_inset
+</cell>
+</row>
+<row>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+13
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+L(C3:1.HDD)
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+2/s
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+561987
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+527672
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" rightline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+-
+\end_layout
+
+\end_inset
+</cell>
+</row>
+<row>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+14
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+L(C3:1.HDD)
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+3
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+133882
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+110614
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" rightline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+-
+\end_layout
+
+\end_inset
+</cell>
+</row>
+<row>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+15
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+L(C3:1.HDD)
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+3/s
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+531313
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+511691
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" rightline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+-
+\end_layout
+
+\end_inset
+</cell>
+</row>
+<row>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+16
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+L(C3:1.HDD)+F(C1:1.HDD)
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+2
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+157532
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+121649
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" rightline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+49296
+\end_layout
+
+\end_inset
+</cell>
+</row>
+<row>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+17
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="left" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+L(C3:1.HDD)+F(C1:1.HDD)
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+3
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+127385
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+108382
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" rightline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+32572
+\end_layout
+
+\end_inset
+</cell>
+</row>
+<row>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+18
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="left" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+L(C3:1.HDD)+F(C1:1.HDD)+F(C2:1.HDD)
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+2
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+149805
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+120327
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" leftline="true" rightline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+55179/43533
+\end_layout
+
+\end_inset
+</cell>
+</row>
+<row>
+<cell alignment="center" valignment="top" topline="true" bottomline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+19
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="left" valignment="top" topline="true" bottomline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+L(C3:1.HDD)+F(C1:1.HDD)+F(C2:1.HDD)
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" bottomline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+3
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" bottomline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+124395
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" bottomline="true" leftline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+88581
+\end_layout
+
+\end_inset
+</cell>
+<cell alignment="center" valignment="top" topline="true" bottomline="true" leftline="true" rightline="true" usebox="none">
+\begin_inset Text
+
+\begin_layout Plain Layout
+34669/29326
+\end_layout
+
+\end_inset
+</cell>
+</row>
+</lyxtabular>
+
+\end_inset
+
+
+\end_layout
+
+\begin_layout Plain Layout
+\begin_inset Caption Standard
+
+\begin_layout Plain Layout
+\begin_inset CommandInset label
+LatexCommand label
+name "tab:Результаты-замеров-производительности-3"
+
+\end_inset
+
+Результаты замеров производительности в RPS с усреднением за три запуска
+ (L — Leader, F - Follower, o3 — octopus3, o4 — octopus4, C1 — cdev1, С2
+ — cdev2, С3 — cdev3) с запуском octobench на машине, на которой размещён
+ лидер.
+ В трёх-инстансной конфигурации для RAFT приводится два результата — один
+ с отключённым режимом ожидания всех ответов (all_replies_delay = 0.0), а
+ другой — с включённым (all_replies_delay = 0.2)
+\end_layout
+
+\end_inset
+
+
+\end_layout
+
+\end_inset
+
+
 \end_layout
 
 \begin_layout Section
@@ -2604,10 +5303,10 @@ Standby режимы
 \end_layout
 
 \begin_layout Standard
-Для обоих standby режимов hostname реплики должен совпадать с hostname инстанса,
+Для обоих standby режимов помимо идентичности переменной конфигурации peer
+ переменная hostname реплики должна совпадать с переменной hostname инстанса,
  с которого копируются данные.
- Это необходимо, чтобы корректно обрабатывалось распределение шардов по
- инстансам.
+ Это необходимо, чтобы корректно обрабатывалась привязка шардов к инстансу.
 \end_layout
 
 \begin_layout Subsection
@@ -2675,9 +5374,13 @@ name "subsec:Режим-remote-standby"
  Такой инстанс может принимать и обрабатывать только немодифицирующие запросы.
  При этом клиенты обязаны иметь логику обнаружения сбоя ведущего инстанса
  и переключения на копии.
- К сожалению, в отличии от режима local standby, автоматического переключения
+\end_layout
+
+\begin_layout Standard
+К сожалению, в отличии от режима local standby, автоматического переключения
  одной из копий в режим нормальной работы при падении ведущего инстанса
- не происходит и для этого требуется вмешательство администраторов.
+ не происходит и для этого требуется вмешательство администратора, который
+ изменит переменную конфигурации wal_feeder_addr на всех копиях.
 \end_layout
 
 \begin_layout Standard
@@ -2687,13 +5390,6 @@ name "subsec:Режим-remote-standby"
  Таким образом можно без перезагрузки данных менять ведущий инстанс при
  выходе из строя передыдущего и переключать на него копии, то есть полностью
  имитировать функционал работы octopus3.
-\end_layout
-
-\begin_layout Standard
-Для подобной работы hostname всех инстансов должны совпадать, а шарды размещатьс
-я только на инстансе с данным именем.
- Так же в этом случае следует использовать только режим репликации POR,
- так как RAFT будет избыточен, хотя и будет нормально работать.
 \end_layout
 
 \begin_layout Section
@@ -2858,6 +5554,8 @@ status collapsed
 Длительные операции выполняются блоками размером long_op_batch_limit элементарны
 х операций в конце каждого цикла обработки событий или по истечению задержки
  в long_op_delay.
+ Все переменные поддерживают перезагрузку конфигурации при их изменении
+ без перезапуска инстанса.
 \end_layout
 
 \begin_layout Description
@@ -2883,11 +5581,12 @@ log_size_limit размер внутреннего лога по достиже�
 \end_layout
 
 \begin_layout Standard
-При конфигурировании long_op_delay и long_op_batch_limit время выполнения
- длительной операции будет равно:
+При конфигурировании long_op_delay и long_op_batch_limit приблизительное
+ время выполнения длительной операции будет равно:
 \end_layout
 
 \begin_layout Verbatim
+
     (block_delay + long_op_delay)*N/long_op_batch_limit,
 \end_layout
 
@@ -2970,7 +5669,8 @@ u16 snumber — номер шарда;
 \end_deeper
 \begin_layout Enumerate
 второй запрос выполняется по текстовому протоколу по адресу admin_addr и
- позволяет получить полное описание всех шардов, известных на инстансе.
+ позволяет получить полное описание всех шардов, известных на инстансе (включая
+ те из них, которые на данном инстансе не расположены).
  В ответ на запрос (sh)ard (in)fo возвращается текстовое описание в формате
  YAML следующего содержания:
 \end_layout
@@ -3644,7 +6344,7 @@ peers — массив имён инстансов, на которых разм
 \begin_layout Standard
 octopus4 может запускаться с заданием разных параметров.
  Одним из вариантов запуска является запуск для просмотра данных из локального
- журнала.
+ журнала в текстовом виде.
  В этом режиме octopus4 только выводит запрошенные данные и завершает работу.
 \end_layout
 
@@ -3763,7 +6463,7 @@ SCN
  Если журнал не инициализирован, то при старте octopus4 выведет соответствующее
  предупреждение и завершит работу.
  Это сделано для того, чтобы случайно не запустить octopus4 на пустом журнале
- и не заметить, что на самом деле данных в журнале нет.
+ не заметив, что на самом деле данных в журнале нет.
  В прошлом такие случаи бывали и приводили к неприятным последствиям.
 \end_layout
 
@@ -3781,6 +6481,15 @@ SCN
  конфигурации для упрощения жизни администраторов.
  Однако при этом в octopus4 появились новые параметры конфигурации, которые
  не имеют аналогов в octopus3.
+\end_layout
+
+\begin_layout Standard
+Так же в отличии от octopus3 новый octopus4 может быть собран с включением
+ сразу нескольких модулей, реализующих объекты состояния.
+ Это позволяет делать относительно универсальные сборки, которые настраиваются
+ в процессе эксплуатации в зависимости от потребностей.
+ Например можно сделать сборку, которая будет работать и как Box и как Memcached
+ включив в неё модули box, memcached и feeder.
 \end_layout
 
 \begin_layout Subsection
@@ -3826,8 +6535,8 @@ status collapsed
 \end_layout
 
 \begin_layout Standard
-В остальном настройка модуля Box ничем не отличается от его настройки для
- octopus3.
+В остальном настройка модуля Box для octopus4 ничем не отличается от его
+ настройки для octopus3.
  Протокол работы с модулем Box так же оставлен полностью неизменным и не
  требует адаптации клиентов под octopus4.
 \end_layout
