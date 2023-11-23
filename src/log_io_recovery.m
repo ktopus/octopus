@@ -3770,10 +3770,13 @@ rcvr_config_check (struct octopus_cfg* _new)
 	//
 	// Проверяем наличие первичного адреса @a iproto, без него работать невозможно
 	//
-	if (!_new->primary_addr || (*_new->primary_addr == '\0'))
 	{
-		say_error ("%s: you must define primary_addr or primary_port", __func__);
-		++errors;
+		struct sockaddr_in paddr = {};
+		if (atosin (_new->primary_addr, &paddr) < 0)
+		{
+			say_error ("%s: you must define primary_addr or primary_port", __func__);
+			++errors;
+		}
 	}
 
 	//
@@ -3785,6 +3788,19 @@ rcvr_config_check (struct octopus_cfg* _new)
 		say_error ("%s: local_hot_standby and wal_feeder_addr can't be set at"
 				   " the same time", __func__);
 		++errors;
+	}
+
+	//
+	// Если задан wal_feeder_addr, то проверяем его корректность
+	//
+	if (_new->wal_feeder_addr)
+	{
+		struct sockaddr_in faddr = {};
+		if (atosin (_new->wal_feeder_addr, &faddr) < 0)
+		{
+			say_error ("%s: incorrect wal_feeder_addr '%s'", __func__, _new->wal_feeder_addr);
+			++errors;
+		}
 	}
 
 	//
@@ -3810,12 +3826,12 @@ rcvr_config_check (struct octopus_cfg* _new)
 	//
 	if (_new->nop_hb_delay < 0.5)
 	{
-		say_error ("%s: nop_hb_delay must be greater than >= 0.5 second", __func__);
+		say_error ("%s: nop_hb_delay must be greater than one half second", __func__);
 		++errors;
 	}
 
 	//
-	// Задержка отправки подтверждающего nop должет быть определён обязательно
+	// Задержка отправки подтверждающего nop должна быть определена обязательно
 	//
 	if (_new->nop_submit_delay < 0.1)
 	{
@@ -3844,7 +3860,7 @@ rcvr_config_check (struct octopus_cfg* _new)
 	// Добавляем проверку соответствия некоторых доп.данных для корректной
 	// работы Raft
 	//
-	// Нужно, чтобы размер лога был либо не ограничен, либо был больше количества
+	// Нужно, чтобы размер лога был либо не ограничен, либо больше количества
 	// запросов, которые одновременно могут обрабатываться и записи которых
 	// могут находиться в логе
 	//
@@ -3861,6 +3877,100 @@ rcvr_config_check (struct octopus_cfg* _new)
 	if ((_new->run_crc_delay <= 0) || (_new->run_crc_count <= 0))
 		say_warn ("%s: run_crc is disabled! Check what do you mean. Use ignore_run_crc "
 				  "if you don't want to check run_crc on this instance", __func__);
+
+	//
+	// Проверяем hostname
+	//
+	if (!_new->hostname || (*_new->hostname == '\0') || (strlen (_new->hostname) >= UINT8_MAX))
+	{
+		say_error ("%s: hostname must be defined and be less than %d chars long",
+				   __func__, UINT8_MAX);
+		++errors;
+	}
+
+	//
+	// Проверяем, что hostname присутствует в peer
+	//
+	if (!cfg_peer_by_name_of_cfg (_new, cfg.hostname))
+	{
+		say_error ("%s: hostname must also be defined in peer", __func__);
+		++errors;
+	}
+
+	//
+	// Проверяем корректность задания параметра peer с точки зрения количества,
+	// длин и уникальности имён
+	//
+	{
+		int peers_count = 0;
+		for (struct octopus_cfg_peer** p = _new->peer; p && *p; ++p)
+		{
+			//
+			// Если имя не задано или его длина больше 254, то это ошибка
+			//
+			if (!(*p)->name || (*(*p)->name == '\0') || (strlen ((*p)->name) >= UINT8_MAX))
+			{
+				say_error ("%s: '%s' must be defined and be less than %d chars long",
+						   __func__, ((*p)->name ? (*p)->name : "NULL"), UINT8_MAX);
+				++errors;
+			}
+			else
+			{
+				//
+				// Проверяем имя на дубликаты. Проверка более жёсткая чем реально
+				// необходимая для того, чтобы исключить ошибки с путаницей заглавных
+				// и прописных букв
+				//
+				for (struct octopus_cfg_peer** pp = (p + 1); pp && *pp; ++pp)
+				{
+					if ((*pp)->name && (strcasecmp ((*p)->name, (*pp)->name) == 0))
+					{
+						say_error ("%s: '%s' has a duplicate in peer", __func__, (*p)->name);
+						++errors;
+					}
+				}
+
+				//
+				// Проверяем, что мы можем нормально преобразовать имя в адрес
+				// для обоих типов портов
+				//
+				if (!peer_addr_of_cfg (_new, (*p)->name, PORT_PRIMARY))
+				{
+					say_error ("%s: can't translate '%s' into PRIMARY address", __func__, (*p)->name);
+					++errors;
+				}
+				if (!peer_addr_of_cfg (_new, (*p)->name, PORT_FEEDER))
+				{
+					say_error ("%s: can't translate '%s' into FEEDER address", __func__, (*p)->name);
+					++errors;
+				}
+			}
+
+			//
+			// Общее число инстансов в кластере
+			//
+			++peers_count;
+		}
+
+		//
+		// Параметр peer должен быть определён
+		//
+		if (peers_count == 0)
+		{
+			say_error ("%s: peer must be defined and can't be empty", __func__);
+			++errors;
+		}
+
+		//
+		// Общее число инстансов в кластере не может быть больше 255
+		//
+		if (peers_count > UINT8_MAX)
+		{
+			say_error ("%s: peer must be less or equal than %d peers long",
+					   __func__, UINT8_MAX);
+			++errors;
+		}
+	}
 
 	//
 	// Проверяем, что для всех работающих шардов указанные в их конфигурации
@@ -3896,31 +4006,14 @@ rcvr_config_check (struct octopus_cfg* _new)
 				if (peer_name)
 				{
 					//
-					// Проходим по всем именам новой конфигурации
+					// Проверяем что в новой конфигурации присутствует необходимое
+					// имя из предыдущей конфигурации
 					//
-					for (struct octopus_cfg_peer** p = _new->peer; p && *p; ++p)
+					if (!cfg_peer_by_name_of_cfg (_new, peer_name))
 					{
-						//
-						// Если имя из предыдущей конфигурации есть в новой,
-						// то в качестве признака этого факта сбрасываем имя
-						// в NULL и прерываем цикл
-						//
-						if (strcmp ((*p)->name, peer_name) == 0)
-						{
-							peer_name = NULL;
-							break;
-						}
-					}
-
-					//
-					// Если имя не сброшено, то это значит, что в новой
-					// конфигурации отсутствует необходимое имя из предыдущей
-					// конфигурации. Увеличиваем счётчик ошибок
-					//
-					if (peer_name)
-					{
-						say_error ("%s: peer '%s' is not found in new configuration",
-								   __func__, peer_name);
+						say_error ("%s: peer '%s' was not found in the new configuration"
+								   " but exists in the shard %"PRIu16" configuration",
+								   __func__, peer_name, sid);
 						++errors;
 					}
 				}
@@ -3952,7 +4045,9 @@ rcvr_config_reload (struct octopus_cfg* _old, struct octopus_cfg* _new)
 	//
 	// Используем простой массив, так как в качестве идентификаторов используются
 	// u8. Проходим по всем возможным идентификаторам и заполняем массив указателями
-	// на соответствующие им имена из старой конфигурации
+	// на соответствующие им имена из старой конфигурации. Резервируем место даже
+	// под 0-й идентификатор, хоть он и невалидный, чтобы не возиться с вычитанием
+	// единицы из значения идентификатора при обращении к массиву
 	//
 	const char* peers[UINT8_MAX + 1] = {NULL};
 	for (int id = 0; id < (UINT8_MAX + 1); ++id)
@@ -3974,13 +4069,16 @@ rcvr_config_reload (struct octopus_cfg* _old, struct octopus_cfg* _new)
 	// Обновляем идентификаторы инстансов в шардах. Здесь первый вызов функции
 	// cfg_peer_id приведёт к созданию новой таблицы трансляции имён в
 	// соответствии с новой конфигурацией, однако массив peers всё ещё будет
-	// содержать трансляцию идентификаторов в имена для старой конфигурации
+	// содержать трансляцию идентификаторов в имена для старой конфигурации.
+	// Учитываем, что метод peer шарда в данном случае возвращает старый
+	// идентификатор инстанса, который транслируем в новый идентификатор
+	// через получение значения старого имени по массиву peers
 	//
 	// Обновление необходимо, так как могли быть добавлены новые имена или
 	// удалены старые (не используемые) и идентификаторы изменились
 	//
 	// FIXME: к сожалению у нас сейчас нет доступа к именам инстансов из
-	//        конфигурации шарда, так что восстановить его работоспособность
+	//        конфигурации шардов, так что восстановить его работоспособность
 	//        просто добавив отсутствующее при загрузке в конфигурации имя
 	//        не получится, так как 0 всегда транслируется в 0 и конфигурация
 	//        шарда останется невалидной

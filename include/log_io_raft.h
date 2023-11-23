@@ -325,7 +325,7 @@ struct log_entry;
 		/**
 		 * @brief Инстанс, с которого последний раз грузила данные нить загрузки
 		 */
-		u8 m_load_from_peer;
+		struct sockaddr_in m_load_from_peer;
 	}
 
 	/**

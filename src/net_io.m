@@ -1435,7 +1435,7 @@ sintoname(const struct sockaddr_in *addr)
 
 	for (struct octopus_cfg_peer** c = cfg.peer; *c; ++c)
 	{
-		if (atosin ((*c)->addr, &sin) == -1)
+		if (atosin ((*c)->addr, &sin) < 0)
 			continue;
 
 		if (memcmp (addr, &sin, sizeof (sin)) == 0)

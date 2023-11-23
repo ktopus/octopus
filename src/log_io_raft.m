@@ -2351,20 +2351,17 @@ raft_as_follower (Raft* _self, u64 _term, int _restart)
 		//      добавление данных, а не частью режима. См. FIXME);
 		//    * данный инстанс является лидером конфигурации шарда;
 		//    * последний инстанс, с которого грузились данные не совпадает с
-		//      текущим лидером конфигурации
+		//      текущим лидером конфигурации (сравниваем по адресам, а не
+		//      идентификаторам, чтобы учесть возможное изменение конфигурации)
 		//
 		// Все эти усилия ради того чтобы при переходе от роли фолловера к роли
 		// фолловера не прерывалась загрузка данных, если лидер не меняется
-		//
-		// FIXME: а надо ли прерывать загрузку данных в режиме RAFT если она
-		//        уже запущена и лидер не поменялся? Ведь она сама прервётся
-		//        после полной закачки данных
 		//
 		if (((_restart&RAFT_AS_FOLLOWER_RESTART_CONNECTIONS) == 0) ||
 				(rcvr_mode () != RCVR_MODE_NORMAL) ||
 				(_self->m_mode != SHARD_MODE_POR) ||
 				(_self->m_peers[0] == cfg_hostname_id ()) ||
-				(_self->m_load_from_peer != _self->m_peers[0]))
+				!peer_addr_eq (&_self->m_load_from_peer, _self->m_peers[0], PORT_FEEDER))
 			raft_load_from_stop (_self);
 
 		//
@@ -5156,7 +5153,7 @@ raft_load_from (va_list _ap)
 		//        переводить шард в невалидное состояние, а попытаться заново
 		//        перезапустить загрузку данных?
 		//
-		if (reader && (self->m_load_from_peer != peer))
+		if (reader && !peer_addr_eq (&self->m_load_from_peer, peer, PORT_FEEDER))
 		{
 			[reader release];
 			reader = nil;
@@ -5168,11 +5165,6 @@ raft_load_from (va_list _ap)
 		if (!reader)
 		{
 			//
-			// Запоминаем инстанс, с которого грузим данные
-			//
-			self->m_load_from_peer = peer;
-
-			//
 			// Параметры соединения с feeder'ом инстанса
 			//
 			const struct sockaddr_in* feeder = peer_addr (cfg_peer_name (peer), PORT_FEEDER);
@@ -5182,6 +5174,11 @@ raft_load_from (va_list _ap)
 						   __func__, self->m_id, peer, cfg_peer_name (peer));
 				break;
 			}
+
+			//
+			// Запоминаем инстанс, с которого грузим данные
+			//
+			self->m_load_from_peer = *feeder;
 
 			//
 			// Если данный шард ещё не имеет состояния вообще, то грузим данные
@@ -5215,7 +5212,7 @@ raft_load_from (va_list _ap)
 			if ([reader state] == XLOG_READER_STATE_RETRY_LATER)
 			{
 				say_warn ("%s: shard:%"PRIu16" wait on RETRY_LATER reader state from:%s",
-						  __func__, self->m_id, cfg_peer_name (self->m_load_from_peer));
+						  __func__, self->m_id, sintoa (&self->m_load_from_peer));
 
 				//
 				// Ждём заданное время. При явном прерывании ожидания завершаем
@@ -5243,7 +5240,8 @@ raft_load_from (va_list _ap)
 			if ([reader state]&XLOG_READER_STATE_FAIL)
 			{
 				say_error ("shard[%"PRIu16"]: fail loading from:%s", self->m_id,
-						   cfg_peer_name (self->m_load_from_peer));
+						   sintoa (&self->m_load_from_peer));
+
 				i8 state = [self->m_executor state];
 				if ((state != SHARD_STATE_INVALID_D) &&
 						(state != SHARD_STATE_INVALID_RUN_CRC_D) &&
@@ -5907,7 +5905,7 @@ init_with_id:(u16)_id
 	//
 	m_check_leader = nil;
 	m_load_from = nil;
-	m_load_from_peer = 0;
+	memset (&m_load_from_peer, 0, sizeof (m_load_from_peer));
 
 	return self;
 }
@@ -7117,7 +7115,7 @@ info:(struct tbuf*)_out pfx:(const char*)_pfx dlm:(const char*)_dlm sfx:(const c
 		if ((m_mode == SHARD_MODE_POR) && (rcvr_mode () == RCVR_MODE_NORMAL))
 		{
 			tbuf_printf (_out, "%sfeed%s%s%s", _pfx, _dlm, (m_load_from ? "running" : "stopped"), _sfx);
-			tbuf_printf (_out, "%sfeed_from%s'%s'%s", _pfx, _dlm, cfg_peer_name (m_load_from_peer), _sfx);
+			tbuf_printf (_out, "%sfeed_from%s'%s'%s", _pfx, _dlm, sintoa (&m_load_from_peer), _sfx);
 		}
 
 		if (!cfg.ignore_run_crc)
@@ -7157,10 +7155,11 @@ run:(u8)_peer
 	if ((_peer > 0) && (rcvr_mode () == RCVR_MODE_NORMAL))
 	{
 		//
-		// Если задана загрузка с нового лидера и в настоящий момент идёт
-		// загрузка, то остановить её и перезапустить заново
+		// Если в настоящий момент идёт загрузка, то нужно её остановить, если
+		// она выполнялась с другого адреса. Здесь автоматически будет учтено
+		// изменение конфигурации включая изменение адресов инстансов в кластере
 		//
-		if (m_load_from && (m_load_from_peer != _peer))
+		if (m_load_from && !peer_addr_eq (&m_load_from_peer, _peer, PORT_FEEDER))
 			raft_load_from_stop (self);
 
 		//

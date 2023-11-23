@@ -173,39 +173,22 @@ cfg_peers_init ()
 	//
 	// Если внутренние переменные ещё не инициализированы
 	//
+	// Валидность параметров конфигурации проверяется в log_io_recovery.m:rcvr_config_check,
+	// здесь на всякий случай оставляем только assert'ы, чтобы гарантировать, что
+	// программа не будет сегфолтиться в непонятных местах
+	//
 	if (!g_cfg_peers)
 	{
-		//
-		// Проверяем задание необходимых переменных
-		//
-		// Такое жёсткое ограничение нужно потому, что octopus больше не может
-		// запускаться не в режиме шардирования, а для корректной работы шарда
-		// для него всегда должна быть задана конфигурация, а следовательно
-		// всегда должны быть определены имя текущего инстанса и список всех
-		// инстансов кластера даже в случае запуска единственного инстанса в
-		// рамках кластера
-		//
-		if (!cfg.hostname || !cfg.peer || !cfg.peer[0])
-			panic ("%s: cfg.hostname and cfg.peer must be defined", __func__);
+		assert (cfg.hostname && cfg.peer && cfg.peer[0]);
 
 		//
-		// Подсчитываем общее число инстансов в кластере для распределения блока
-		// памяти нужного размера
+		// Подсчитываем общее число инстансов в кластере для распределения
+		// блока памяти нужного размера
 		//
 		g_cfg_peers_count = 0;
 		for (struct octopus_cfg_peer** p = cfg.peer; p && *p; ++p)
-		{
 			++g_cfg_peers_count;
-
-			//
-			// Поскольку в качестве идентификатора мы используем 8-ми битное
-			// беззнаковое целое и при этом 0 зарезервирован под невалидное
-			// значение, то ограничиваем количество инстансов в конфигурации
-			// 254-мя. Пока этого достаточно. Будет необходимо - увеличим
-			//
-			if (g_cfg_peers_count >= UINT8_MAX)
-				panic ("cfg.peer must be less than %d", UINT8_MAX);
-		}
+		assert (g_cfg_peers_count <= UINT8_MAX);
 
 		//
 		// Распределяем нужный объем памяти под указатели на имена
@@ -218,14 +201,7 @@ cfg_peers_init ()
 		//
 		for (size_t i = 0; i < g_cfg_peers_count; ++i)
 		{
-			//
-			// Поскольку мы будем хранить длину имени в 8-ми битном беззнаковом
-			// целом, то ограничиваем длину 254 символами, не думаю, что кому-то
-			// этого не хватит
-			//
-			if (strlen (cfg.peer[i]->name) >= UINT8_MAX)
-				panic ("size of cfg.peer.name '%s' must be less than %d", cfg.peer[i]->name, UINT8_MAX);
-
+			assert (strlen (cfg.peer[i]->name) < UINT8_MAX);
 			g_cfg_peers[i] = cfg.peer[i]->name;
 		}
 
@@ -252,8 +228,7 @@ cfg_peers_init ()
 	if ((g_hostname_id == 0) && g_cfg_peers)
 	{
 		g_hostname_id = _cfg_peer_id (cfg.hostname);
-		if (g_hostname_id == 0)
-			panic ("can't resolve cfg.hostname '%s' into id with cfg.peer", cfg.hostname);
+		assert (g_hostname_id != 0);
 	}
 }
 
@@ -354,16 +329,25 @@ cfg_peer_name (u8 _id)
 	return g_cfg_peers[_id - 1];
 }
 
-struct octopus_cfg_peer*
-cfg_peer_by_name (const char* _name)
+const struct octopus_cfg_peer*
+cfg_peer_by_name_of_cfg (const struct octopus_cfg* _cfg, const char* _name)
 {
-	for (struct octopus_cfg_peer** c = cfg.peer; *c; ++c)
+	assert (_cfg);
+	assert (_name);
+
+	for (struct octopus_cfg_peer** c = _cfg->peer; c && *c; ++c)
 	{
 		if (strcmp (_name, (*c)->name) == 0)
 			return *c;
 	}
 
 	return NULL;
+}
+
+const struct octopus_cfg_peer*
+cfg_peer_by_name (const char* _name)
+{
+	return cfg_peer_by_name_of_cfg (&cfg, _name);
 }
 
 const char*
@@ -1588,7 +1572,7 @@ read_log_to_lsn (u64 _lsn, u16 _shard)
 }
 
 const struct sockaddr_in*
-feeder_bind_addr (struct octopus_cfg* _cfg, struct sockaddr_in* _buf)
+feeder_bind_addr (const struct octopus_cfg* _cfg, struct sockaddr_in* _buf)
 {
 	//
 	// Локальный буфер
@@ -1602,7 +1586,7 @@ feeder_bind_addr (struct octopus_cfg* _cfg, struct sockaddr_in* _buf)
 
 	if (_cfg->wal_feeder_bind_addr && (*_cfg->wal_feeder_bind_addr != '\0'))
 	{
-		if (atosin (cfg.wal_feeder_bind_addr, buf) != 0)
+		if (atosin (cfg.wal_feeder_bind_addr, buf) < 0)
 		{
 			say_error ("%s: can't parse cfg.wal_feeder_bind_addr '%s'",
 						__func__, _cfg->wal_feeder_bind_addr);
@@ -1615,7 +1599,7 @@ feeder_bind_addr (struct octopus_cfg* _cfg, struct sockaddr_in* _buf)
 }
 
 const struct sockaddr_in*
-wal_feeder_addr (struct octopus_cfg* _cfg, struct sockaddr_in* _buf)
+wal_feeder_addr (const struct octopus_cfg* _cfg, struct sockaddr_in* _buf)
 {
 	//
 	// Локальный буфер
@@ -1637,7 +1621,7 @@ wal_feeder_addr (struct octopus_cfg* _cfg, struct sockaddr_in* _buf)
 	//
 	// Преобразуем адрес
 	//
-	if (atosin (_cfg->wal_feeder_addr, buf) != 0)
+	if (atosin (_cfg->wal_feeder_addr, buf) < 0)
 	{
 		say_error ("%s: can't parse _cfg->wal_feeder_addr '%s'", __func__,
 				   _cfg->wal_feeder_addr);
@@ -1660,7 +1644,7 @@ wal_feeder_addr (struct octopus_cfg* _cfg, struct sockaddr_in* _buf)
 }
 
 const struct sockaddr_in*
-peer_addr (const char* _name, enum PortType _ptype)
+peer_addr_of_cfg (const struct octopus_cfg* _cfg, const char* _name, enum PortType _ptype)
 {
 	static struct sockaddr_in sin;
 
@@ -1677,21 +1661,23 @@ peer_addr (const char* _name, enum PortType _ptype)
 	if (strcmp (_name, "[[cfg.wal_feeder_addr]]") == 0)
 	{
 		assert (_ptype == PORT_FEEDER);
-
-		return wal_feeder_addr (&cfg, &sin);
+		return wal_feeder_addr (_cfg, &sin);
 	}
 
 	//
 	// Ищем конфигурацию заданного инстанса
 	//
-	struct octopus_cfg_peer* c = cfg_peer_by_name (_name);
+	const struct octopus_cfg_peer* c = cfg_peer_by_name_of_cfg (_cfg, _name);
 	if (c)
 	{
 		//
 		// Если не удалось преобразовать строковое представление в адрес
 		//
-		if (atosin (c->addr, &sin) != 0)
-			panic ("%s: can't parse peer primary address '%s'", __func__, c->addr);
+		if (atosin (c->addr, &sin) < 0)
+		{
+			say_error ("%s: can't parse address '%s' of '%s'", __func__, c->addr, _name);
+			return NULL;
+		}
 
 		//
 		// Если задано соединение с feeder'ом
@@ -1709,7 +1695,11 @@ peer_addr (const char* _name, enum PortType _ptype)
 				//
 				in_port_t feeder_port = htons ((u16)c->feeder_port);
 				if (sin.sin_port == feeder_port)
-					panic ("%s: can't connect to feeder on iproto port %"PRIi32, __func__, c->feeder_port);
+				{
+					say_error ("%s: FEEDER port can't be equal to PRIMARY port of '%s'",
+							   __func__, _name);
+					return NULL;
+				}
 
 				//
 				// Подменяем порт
@@ -1721,7 +1711,7 @@ peer_addr (const char* _name, enum PortType _ptype)
 			//
 			// Иначе используем адрес, на котором забинден наш собственный feeder
 			//
-			const struct sockaddr_in* feeder = feeder_bind_addr (&cfg, NULL);
+			const struct sockaddr_in* feeder = feeder_bind_addr (_cfg, NULL);
 			//
 			// Если он определён, то используем его в качестве порта соединения
 			//
@@ -1731,22 +1721,45 @@ peer_addr (const char* _name, enum PortType _ptype)
 				return &sin;
 			}
 
-			panic ("%s: configuration must define feeder address of other instance any way", __func__);
+			return NULL;
 		}
 
 		//
 		// Здесь должен быть задан конкретный порт и адрес
 		//
-		assert ((sin.sin_family != AF_UNSPEC) && (sin.sin_addr.s_addr != INADDR_ANY) && (sin.sin_port > 0));
-		return &sin;
+		if ((sin.sin_family != AF_UNSPEC) && (sin.sin_addr.s_addr != INADDR_ANY) && (sin.sin_port > 0))
+			return &sin;
 	}
 
 	return NULL;
 }
 
+const struct sockaddr_in*
+peer_addr (const char* _name, enum PortType _ptype)
+{
+	return peer_addr_of_cfg (&cfg, _name, _ptype);
+}
+
+bool
+peer_addr_eq (const struct sockaddr_in* _addr, u8 _peer, enum PortType _ptype)
+{
+	assert (_addr);
+	assert (_peer);
+
+	const struct sockaddr_in* new_addr = peer_addr (cfg_peer_name (_peer), _ptype);
+
+	return new_addr && (memcmp (_addr, new_addr, sizeof (*_addr)) == 0);
+}
+
 struct iproto_egress*
 remote_add_peer_primary (const struct sockaddr_in* _daddr)
 {
+	//
+	// Если адрес не задан, то и подключаться не к чему
+	//
+	if (!_daddr)
+		return NULL;
+
 	//
 	// Инициализируем статический контекст для управления памятью. Он
 	// должен существовать всё время, пока существуют соединения, так

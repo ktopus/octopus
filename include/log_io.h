@@ -941,9 +941,14 @@ u8 cfg_hostname_id ();
 const char* cfg_peer_name (u8 _id);
 
 /**
+ * @brief Получить конфигурацию нистанса по его имени для заданной конфигурации
+ */
+const struct octopus_cfg_peer* cfg_peer_by_name_of_cfg (const struct octopus_cfg* _cfg, const char* _name);
+
+/**
  * @brief Получить конфигурацию нистанса по его имени
  */
-struct octopus_cfg_peer* cfg_peer_by_name (const char* _name);
+const struct octopus_cfg_peer* cfg_peer_by_name (const char* _name);
 
 /**
  * @brief Преобразовать численное значение тэга в строковое представление
@@ -1192,34 +1197,44 @@ int read_log_to_lsn (u64 _lsn, u16 _shard);
 /**
  * @brief Адрес, на котором ожидает запросы к feeder'у данный инстанс
  */
-const struct sockaddr_in* feeder_bind_addr (struct octopus_cfg* _cfg, struct sockaddr_in* _buf);
+const struct sockaddr_in* feeder_bind_addr (const struct octopus_cfg* _cfg, struct sockaddr_in* _buf);
 
 /**
  * @brief Адрес подключения к фидеру источника записей для данного инстанса
  */
-const struct sockaddr_in* wal_feeder_addr (struct octopus_cfg* _cfg, struct sockaddr_in* _buf);
+const struct sockaddr_in* wal_feeder_addr (const struct octopus_cfg* _cfg, struct sockaddr_in* _buf);
 
 /**
- * @brief Преобразовать заданное имя инстанса в адрес
+ * @brief Преобразовать заданное имя инстанса в адрес для заданной конфигурации
  *
  * Имя инстанса должно соответствовать заданному в конфигурационном файле в
- * параметре @a cfg.peer. Если параметр @a _ptype равен @a PORT_FEEDER и параметр
- * конфигурации @a cfg.peer[_name].feeder_port больше нуля, то возвращается
- * соединение, настроенное на IP-адрес из параметра @a cfg.peer[_name].addr и на
- * порт из параметра @a cfg.peer[_name].feeder_port. Иначе если задан параметр
- * конфигурации cfg.wal_feeder_bind_port, то возвращается соединение, настроенное
- * на IP-адрес из параметра @a cfg.peer[_name].addr и на порт из параметра
- * @a cfg.wal_feeder_bind_port.
+ * параметре @a _cfg->peer. Если параметр @a _ptype равен @a PORT_FEEDER и параметр
+ * конфигурации @a _cfg->peer[_name].feeder_port больше нуля, то возвращается
+ * соединение, настроенное на IP-адрес из параметра @a _cfg->peer[_name].addr и на
+ * порт из параметра @a _cfg->peer[_name].feeder_port. Иначе если задан параметр
+ * конфигурации _cfg->wal_feeder_bind_port, то возвращается соединение, настроенное
+ * на IP-адрес из параметра @a _cfg->peer[_name].addr и на порт из параметра
+ * @a _cfg->wal_feeder_bind_port.
  *
- * Помимо имён из параметра @a cfg.peer можно использовать специальное имя
+ * Помимо имён из параметра @a _cfg->peer можно использовать специальное имя
  * "[[cfg.wal_feeder_addr]]", которое создаёт соединение, соответствующее
- * параметру @a cfg.wal_feeder_addr. Для данного имени тип порта не учитывается
- * и всегда используется порт из @a cfg.wal_feeder_addr.
+ * параметру @a _cfg->wal_feeder_addr. Для данного имени тип порта не учитывается
+ * и всегда используется порт из @a _cfg->wal_feeder_addr.
  *
  * Реальное соединение не выполняется, возвращается только указатель на внутреннюю
  * статическую переменную с подготовленной структурой.
  */
+const struct sockaddr_in* peer_addr_of_cfg (const struct octopus_cfg* _cfg, const char* _name, enum PortType _ptype);
+
+/**
+ * @brief Преобразование заданного имени в адрес для текущей конфигурации
+ */
 const struct sockaddr_in* peer_addr (const char* _name, enum PortType _ptype);
+
+/**
+ * @brief Проверить, что адрес инстанса не изменился
+ */
+bool peer_addr_eq (const struct sockaddr_in* _addr, u8 _peer, enum PortType _ptype);
 
 /**
  * @brief Открыть соединение с заданным инстансом
