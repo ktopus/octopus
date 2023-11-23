@@ -1744,7 +1744,7 @@ bool
 peer_addr_eq (const struct sockaddr_in* _addr, u8 _peer, enum PortType _ptype)
 {
 	assert (_addr);
-	assert (_peer);
+	assert (_peer > 0);
 
 	const struct sockaddr_in* new_addr = peer_addr (cfg_peer_name (_peer), _ptype);
 
