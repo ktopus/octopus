@@ -4050,7 +4050,7 @@ rcvr_config_reload (struct octopus_cfg* _old, struct octopus_cfg* _new)
 	// единицы из значения идентификатора при обращении к массиву
 	//
 	const char* peers[UINT8_MAX + 1] = {NULL};
-	for (int id = 0; id < (UINT8_MAX + 1); ++id)
+	for (int id = 0; id <= UINT8_MAX; ++id)
 		peers[id] = cfg_peer_name ((u8)id);
 
 	//
