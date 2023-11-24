@@ -144,7 +144,7 @@ _cfg_peer_id (const char* _name)
 	//
 	// Невалидное имя преобразуем в невалидный идентификатор
 	//
-	if (!_name || (_name[0] == '\0'))
+	if (!_name || (*_name == '\0'))
 		return 0;
 
 	//
@@ -179,7 +179,7 @@ cfg_peers_init ()
 	//
 	if (!g_cfg_peers)
 	{
-		assert (cfg.hostname && cfg.peer && cfg.peer[0]);
+		assert (cfg.hostname && cfg.peer && *cfg.peer);
 
 		//
 		// Подсчитываем общее число инстансов в кластере для распределения
@@ -201,7 +201,7 @@ cfg_peers_init ()
 		//
 		for (size_t i = 0; i < g_cfg_peers_count; ++i)
 		{
-			assert (strlen (cfg.peer[i]->name) < UINT8_MAX);
+			assert (cfg.peer[i]->name && *cfg.peer[i]->name && (strlen (cfg.peer[i]->name) < UINT8_MAX));
 			g_cfg_peers[i] = cfg.peer[i]->name;
 		}
 
