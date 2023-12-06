@@ -4113,8 +4113,9 @@ rcvr_config_reload (struct octopus_cfg* _old, struct octopus_cfg* _new)
 		const struct sockaddr_in* new_wfa = wal_feeder_addr (_new, &buf2);
 
 		//
-		// Если произошла смена значения параметра wal_feeder_addr. Если оба
-		// адреса NULL, то адрес не изменился и сравнение не выполняем
+		// Если произошла смена значения параметра wal_feeder_addr, то
+		// пересоединяемся. Если оба адреса NULL, то адрес не изменился
+		// и сравнение не выполняем
 		//
 		if ((!old_wfa && new_wfa) || (old_wfa && !new_wfa) || (old_wfa && new_wfa && (memcmp (old_wfa, new_wfa, sizeof (struct sockaddr_in)) != 0)))
 		{
