@@ -370,7 +370,7 @@ admin_dispatch (int _fd, struct tbuf* _rbuf)
 			// Запрашиваем сброс снапшота с задержкой в 2*nop_hb_delay
 			//
 			if (rcvr_snapshot_request ())
-				ok (&out, "snapshot requested, wiil be run later ...");
+				ok (&out, "snapshot requested, will be run later ...");
 			else
 				msg (&out, "fail", "snapshot request failed, check shard state with shard show command");
 		}
