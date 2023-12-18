@@ -118,11 +118,25 @@ struct dtor_conf {
 };
 
 #ifdef __amd64__
-struct ptr_for_index {
-	intptr_t ptr : 48;
+/**
+ * @brief Для архитектуры x86_64 определяем ключ записи как младшие 48 бит
+ *        указателя на объект
+ *
+ * В архитектуре x86_64 до настоящего времени процессоры используют адресацию
+ * с помощью только максимум 48-битных адресов и менее, так как и так объём
+ * адресуемой памяти получается более чем достаточным.
+ *
+ * Данный тип используется в TWLCompactTree для минимизации использования
+ * памяти индексом за счёт хранения в индексе только указателей на объекты
+ * с динамическим вычислением ключа индекса. Используя указанные выше сведения
+ * дополнительно экономим по два байта на объект.
+ */
+struct ptr_for_index
+{
+	intptr_t ptr:48;
 } __attribute__((packed));
 typedef struct ptr_for_index tnt_ptr;
-#define tnt_ptr2obj(p) ( (struct tnt_object*)(intptr_t)(p).ptr )
+#define tnt_ptr2obj(p) ((struct tnt_object*)(intptr_t)(p).ptr)
 #define tnt_obj2ptr(o) ((tnt_ptr){ .ptr = (intptr_t)o })
 #else
 typedef struct tnt_object* tnt_ptr;

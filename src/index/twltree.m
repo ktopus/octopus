@@ -351,7 +351,6 @@ set_sorted_nodes:(void *)nodes_ count:(size_t)count
 - (void)
 replace:(struct tnt_object *)obj
 {
-	dtor(obj, &node_a, dtor_arg);
 	tnt_ptr ptr = tnt_obj2ptr(obj);
 	twlerrcode_t r = twltree_insert(&tree, &ptr, true);
 	if (r != TWL_OK)
