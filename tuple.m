@@ -97,6 +97,8 @@ tuple_alloc (unsigned _cardinality, unsigned _size)
 void
 tuple_free (struct tnt_object* _obj)
 {
+	assert (_obj);
+
 	say_debug ("%s (%p) of type (%i)", __func__, _obj, _obj->type);
 
 	switch (_obj->type)
@@ -121,6 +123,8 @@ tuple_free (struct tnt_object* _obj)
 int
 tuple_valid (struct tnt_object* _obj)
 {
+	assert (_obj);
+
 	@try
 	{
 		//
@@ -130,15 +134,17 @@ tuple_valid (struct tnt_object* _obj)
 	}
 	@catch (Error* e)
 	{
-		say_error ("%s", e->reason);
+		say_error ("%s: %s", __func__, e->reason);
 		[e release];
 		return 0;
 	}
 }
 
 int
-tuple_bsize (const struct tnt_object* _obj)
+tuple_bsize (struct tnt_object* _obj)
 {
+	assert (_obj);
+
 	switch (_obj->type)
 	{
 		case BOX_TUPLE:
@@ -147,14 +153,19 @@ tuple_bsize (const struct tnt_object* _obj)
 		case BOX_SMALL_TUPLE:
 			return box_small_tuple (_obj)->bsize;
 
+		case BOX_PHI:
+			return tuple_bsize (phi_obj (_obj));
+
 		default:
 			bad_object_type ();
 	}
 }
 
 int
-tuple_cardinality (const struct tnt_object* _obj)
+tuple_cardinality (struct tnt_object* _obj)
 {
+	assert (_obj);
+
 	switch (_obj->type)
 	{
 		case BOX_TUPLE:
@@ -174,6 +185,8 @@ tuple_cardinality (const struct tnt_object* _obj)
 void*
 tuple_data (struct tnt_object* _obj)
 {
+	assert (_obj);
+
 	switch (_obj->type)
 	{
 		case BOX_TUPLE:
@@ -193,6 +206,8 @@ tuple_data (struct tnt_object* _obj)
 void*
 next_field (void* _f)
 {
+	assert (_f);
+
 	//
 	// Размер поля. Одновременно указатель _f смещается на начало
 	// данных поля
@@ -228,6 +243,8 @@ fields_bsize (u32 _cardinality, const void* _data, u32 _len)
 void*
 tuple_field (struct tnt_object* _obj, size_t _i)
 {
+	assert (_obj);
+
 	//
 	// Проверяем, что индекс поля меньше числа полей объекта
 	//
@@ -255,6 +272,9 @@ tuple_field (struct tnt_object* _obj, size_t _i)
 void
 net_tuple_add (struct netmsg_head* _h, struct tnt_object* _obj)
 {
+	assert (_h);
+	assert (_obj);
+
 	switch (_obj->type)
 	{
 		case BOX_SMALL_TUPLE:
@@ -305,41 +325,49 @@ net_tuple_add (struct netmsg_head* _h, struct tnt_object* _obj)
 }
 
 struct box_phi*
-phi_alloc (Index<BasicIndex>* _index, struct tnt_object* _obj, struct box_op* _bop)
+phi_alloc (Index<BasicIndex>* _idx, struct tnt_object* _obj, struct box_op* _bop)
 {
+	assert (_idx);
+	assert (!_obj || (_obj->type != BOX_PHI));
+	assert (_bop);
+
 	//
 	// Получаем блок памяти из фиксированного slab-кэша
 	//
 	struct box_phi* phi = slab_cache_alloc (&g_phi_cache);
 	//
-	// ... и инициализируем его
+	// ... и гарантируем его начальное состояние
 	//
-	bzero (phi, sizeof (struct box_phi));
+	bzero (phi, sizeof (*phi));
 
 	//
 	// Заполняем поля
 	//
 	phi->header.type = BOX_PHI;
-	phi->index       = _index;
+	phi->index       = _idx;
 	phi->obj         = _obj;
 	phi->bop         = _bop;
 	TAILQ_INIT (&phi->cells);
 
-	say_debug3 ("%s: %p index:%i obj:%p", __func__, phi, _index->conf.n, _obj);
+	say_debug3 ("%s: %p index:%i obj:%p", __func__, phi, _idx->conf.n, _obj);
 	return phi;
 }
 
 struct box_phi_cell*
 phi_cell_alloc (struct box_phi* _phi, struct tnt_object* _obj, struct box_op* _bop)
 {
+	assert (_phi);
+	assert (!_obj || (_obj->type != BOX_PHI));
+	assert (_bop);
+
 	//
 	// Получаем блок памяти из фиксированного slab-кэша
 	//
 	struct box_phi_cell* cell = slab_cache_alloc (&g_phi_cache);
 	//
-	// ... и инициализируем его
+	// ... и гарантируем его начальное состояние
 	//
-	bzero (cell, sizeof (struct box_phi_cell));
+	bzero (cell, sizeof (*cell));
 
 	//
 	// Заполняем поля
@@ -349,7 +377,7 @@ phi_cell_alloc (struct box_phi* _phi, struct tnt_object* _obj, struct box_op* _b
 	cell->bop = _bop;
 
 	//
-	// Добавляем запись об изменении в список изменений объекта в индексе
+	// Добавляем версию объекта в список версий объекта в индексе
 	//
 	TAILQ_INSERT_TAIL (&_phi->cells, cell, phi_link);
 
@@ -370,7 +398,7 @@ phi_cell_free (struct box_phi_cell* _cell)
 }
 
 struct tnt_object*
-phi_obj (const struct tnt_object* _obj)
+phi_obj (struct tnt_object* _obj)
 {
 	assert (_obj->type == BOX_PHI);
 
@@ -414,7 +442,8 @@ tuple_visible_right (struct tnt_object* _obj)
 bool
 tuple_match (struct index_conf *_ic, struct tnt_object *_obj)
 {
-	assert (_obj->type != BOX_PHI);
+	assert (_ic);
+	assert (_obj && (_obj->type != BOX_PHI));
 
 	bool result = true;
 	if (_ic->notnull)
@@ -443,8 +472,12 @@ tuple_match (struct index_conf *_ic, struct tnt_object *_obj)
 		}
 	}
 
-	say_debug3 ("%s: index:%d notnull:%d _obj:%p, dump(_obj):%s, result:%d",
-				__func__, _ic->n, _ic->notnull, _obj, dump (tuple_data (_obj), tuple_bsize (_obj)), result);
+	if (will_say (DEBUG3))
+	{
+		say_debug3 ("%s: index:%d notnull:%d _obj:%p, dump(_obj):%s, result:%d",
+					__func__, _ic->n, _ic->notnull, _obj, dump (tuple_data (_obj), tuple_bsize (_obj)), result);
+	}
+
 	return result;
 }
 

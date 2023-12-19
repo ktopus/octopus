@@ -1,27 +1,10 @@
-/*
- * Copyright (C) 2010, 2011, 2012, 2013, 2014, 2016 Mail.RU
- * Copyright (C) 2010, 2011, 2012, 2013, 2014, 2016 Yuriy Vostrikov
+/**
+ * @file
+ * @brief Реализация модуля
+ * @author Yuriy Vostrikov
+ * @author Sergey N. Yatskevich <syatskevich@mail.ru>
  *
- * Redistribution and use in source and binary forms, with or without
- * modification, are permitted provided that the following conditions
- * are met:
- * 1. Redistributions of source code must retain the above copyright
- *    notice, this list of conditions and the following disclaimer.
- * 2. Redistributions in binary form must reproduce the above copyright
- *    notice, this list of conditions and the following disclaimer in the
- *    documentation and/or other materials provided with the distribution.
- *
- * THIS SOFTWARE IS PROVIDED BY AUTHOR AND CONTRIBUTORS ``AS IS'' AND
- * ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
- * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
- * ARE DISCLAIMED.  IN NO EVENT SHALL AUTHOR OR CONTRIBUTORS BE LIABLE
- * FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
- * DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS
- * OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
- * HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
- * LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY
- * OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
- * SUCH DAMAGE.
+ * @copyright Mail.RU
  */
 #import <util.h>
 #import <fiber.h>
@@ -61,6 +44,23 @@
 #include <arpa/inet.h>
 #include <sysexits.h>
 #include <time.h>
+
+/**
+ * @brief Вывести в лог заданный список модификаций
+ */
+#define TRACE_PHI_CELLS(_phi) \
+{ \
+	if (will_say (DEBUG3)) \
+	{ \
+		struct box_phi_cell* xxx_cell; \
+		TAILQ_FOREACH (xxx_cell, &(_phi)->cells, phi_link) \
+		{ \
+			say_debug3 ("%s[phi cells]: idx:%d phi:%p cell:%p obj:%p", __func__, \
+						xxx_cell->phi->index->conf.n, xxx_cell->phi, xxx_cell, \
+						xxx_cell->obj); \
+		} \
+	} \
+}
 
 /**
  * @brief Имя модуля
@@ -793,8 +793,11 @@ configure_secondary (Box* _box)
  * @brief Распаковка команд и их выполнение
  */
 static void
-prepare_tlv (struct box_txn* _tx, const struct tlv* _tlv)
+prepare_tlv (struct box_txn* _txn, const struct tlv* _tlv)
 {
+	assert (_txn);
+	assert (_tlv);
+
 	switch (_tlv->tag)
 	{
 		//
@@ -826,7 +829,7 @@ prepare_tlv (struct box_txn* _tx, const struct tlv* _tlv)
 				//
 				// Рекурсивно вызываем сами себя для обработки вложенной tlv-структуры
 				//
-				prepare_tlv (_tx, nested);
+				prepare_tlv (_txn, nested);
 
 				//
 				// Переходим к следующей tlv-структуре
@@ -845,7 +848,7 @@ prepare_tlv (struct box_txn* _tx, const struct tlv* _tlv)
 			// Вызываем обработку операции с передачей ей кода операции (первые два байта
 			// блока данных) и данных операции (следующие за кодом операции данные блока)
 			//
-			box_prepare (_tx, *(u16*)_tlv->val, _tlv->val + sizeof (u16), _tlv->len - sizeof (u16));
+			box_prepare (_txn, *(u16*)_tlv->val, _tlv->val + sizeof (u16), _tlv->len - sizeof (u16));
 			break;
 
 		//
@@ -1197,10 +1200,10 @@ apply:(u16)_tag len:(u32)_len data:(const void*)_data
 			//
 			// Создаём транзакцию
 			//
-			struct box_txn tx = {.box = self, .mode = RW, .ops = TAILQ_HEAD_INITIALIZER (tx.ops)};
+			struct box_txn txn = {.box = self, .mode = RW, .ops = TAILQ_HEAD_INITIALIZER (txn.ops)};
 
 			say_debug3 ("%s row:%s", __func__, box_row_to_a (_tag, &TBUF (_data, _len, NULL)));
-			fiber->txn = &tx;
+			fiber->txn = &txn;
 			@try
 			{
 				struct tbuf data = TBUF (_data, _len, NULL);
@@ -1218,7 +1221,7 @@ apply:(u16)_tag len:(u32)_len data:(const void*)_data
 					//
 					// Выполнение операции
 					//
-					box_prepare (&tx, op, data.ptr, tbuf_len (&data));
+					box_prepare (&txn, op, data.ptr, tbuf_len (&data));
 				}
 				//
 				// Tag Length Value запись
@@ -1239,7 +1242,7 @@ apply:(u16)_tag len:(u32)_len data:(const void*)_data
 						//
 						// Загружаем данные в базу
 						//
-						prepare_tlv (&tx, tlv);
+						prepare_tlv (&txn, tlv);
 					}
 				}
 				//
@@ -1250,7 +1253,7 @@ apply:(u16)_tag len:(u32)_len data:(const void*)_data
 					//
 					// Выполняем операцию, закодированную в тэге
 					//
-					box_prepare (&tx, tag >> 5, data.ptr, tbuf_len (&data));
+					box_prepare (&txn, tag >> 5, data.ptr, tbuf_len (&data));
 				}
 				else
 				{
@@ -1260,14 +1263,14 @@ apply:(u16)_tag len:(u32)_len data:(const void*)_data
 				//
 				// Фиксируем выполнение операции
 				//
-				box_commit (&tx);
+				box_commit (&txn);
 			}
 			@catch (id e)
 			{
 				//
 				// В случае ошибки откатываем операцию
 				//
-				box_rollback (&tx);
+				box_rollback (&txn);
 				@throw;
 			}
 
@@ -1461,11 +1464,42 @@ snapshot:(XLog*)_snap ssn:(u64)_ssn
 			while ((obj = [pk iterator_next]))
 			{
 				//
-				// Запись для вывода в журнал
+				// Запоминаем исходный объект из индекса для вывода диагностики
+				//
+				struct tnt_object* origin = obj;
+				//
+				// Запись для вывода в журнал берём последнюю подверждённую
 				//
 				obj = tuple_visible_left (obj);
-				if (obj == NULL)
+				if (!obj)
 					continue;
+
+				//
+				// Проверяем тип объекта
+				//
+				switch (obj->type)
+				{
+					case BOX_SMALL_TUPLE:
+					case BOX_TUPLE:
+						break;
+
+					case BOX_PHI:
+						say_error ("%s: heap invariant violation: n:%i tuple %p "
+								   "is a PHI (PHI recursion found in %p)", __func__,
+								   n, obj, origin);
+						if (origin->type == BOX_PHI)
+							TRACE_PHI_CELLS (box_phi (origin));
+						TRACE_PHI_CELLS (box_phi (obj));
+						return 0;
+
+					default:
+						say_error ("%s: heap invariant violation: n:%i tuple %p "
+								   "with wrong type %i found in %p", __func__,
+								   n, obj, obj->type, origin);
+						if (origin->type == BOX_PHI)
+							TRACE_PHI_CELLS (box_phi (origin));
+						return 0;
+				}
 
 				//
 				// Проверяем валидность записи
@@ -1887,7 +1921,7 @@ box_config_check (struct octopus_cfg* _new)
 					if (!CNF_STRUCT_DEFINED (indexes[j]))
 						continue;
 
-#define eq(t, s) (strcmp((t),(s)) == 0)
+#define eq(t, s) (strcasecmp((t),(s)) == 0)
 					const char* action = indexes[j]->action;
 					if (!action || !(eq (action, "DELETE") || !eq (action, "IGNORE")))
 						say_warn ("%s: on_snapshot_duplicates[%d].index[%d].action unknown (=\"%s\")",

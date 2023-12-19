@@ -1,27 +1,10 @@
-/*
- * Copyright (C) 2010, 2011, 2012, 2013, 2014, 2016, 2017 Mail.RU
- * Copyright (C) 2010, 2011, 2012, 2013, 2014, 2016, 2017 Yuriy Vostrikov
+/**
+ * @file
+ * @brief Реализация выполнения операций над данными
+ * @author Yuriy Vostrikov
+ * @author Sergey N. Yatskevich <syatskevich@mail.ru>
  *
- * Redistribution and use in source and binary forms, with or without
- * modification, are permitted provided that the following conditions
- * are met:
- * 1. Redistributions of source code must retain the above copyright
- *    notice, this list of conditions and the following disclaimer.
- * 2. Redistributions in binary form must reproduce the above copyright
- *    notice, this list of conditions and the following disclaimer in the
- *    documentation and/or other materials provided with the distribution.
- *
- * THIS SOFTWARE IS PROVIDED BY AUTHOR AND CONTRIBUTORS ``AS IS'' AND
- * ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
- * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
- * ARE DISCLAIMED.  IN NO EVENT SHALL AUTHOR OR CONTRIBUTORS BE LIABLE
- * FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
- * DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS
- * OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
- * HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
- * LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY
- * OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
- * SUCH DAMAGE.
+ * @copyright Mail.RU
  */
 #import <util.h>
 #import <fiber.h>
@@ -59,6 +42,8 @@ enum txn_mode mode;
  * @brief Вывести в лог список модификаций, связанных с заданной операцией
  */
 #define TRACE_BOP_CELLS(_bop) \
+{ \
+	if (will_say (DEBUG3)) \
 	{ \
 		struct box_phi_cell* xxx_cell; \
 		TAILQ_FOREACH (xxx_cell, &(_bop)->cells, bop_link) \
@@ -66,64 +51,74 @@ enum txn_mode mode;
 			struct tnt_object* prev_obj = TAILQ_PREV (xxx_cell, phi_cells, phi_link) ? \
 					TAILQ_PREV (xxx_cell, phi_cells, phi_link)->obj : xxx_cell->phi->obj; \
 			say_debug3 ("%s[bop cells]: index:%d cell:%p phi:%p prev obj:%p obj:%p", \
-						__func__, xxx_cell->phi->index->conf.n, xxx_cell, xxx_cell->phi, prev_obj, xxx_cell->obj); \
+						__func__, xxx_cell->phi->index->conf.n, xxx_cell, xxx_cell->phi, \
+						prev_obj, xxx_cell->obj); \
 		} \
-	}
+	} \
+}
 
 /**
  * @brief Вставить запись об изменении объекта в индекс
  *
  * @param _bop текущая операция
  * @param _index индекс, в который вставляется объект
- * @param _index_obj указатель на замещаемый объект в индексе (может указывать
- *                   либо на собственно замещаемый объект либо на список версий
- *                   объекта)
+ * @param _idx_obj указатель на замещаемый объект в индексе (может указывать
+ *                 либо на собственно замещаемый объект либо на список версий
+ *                 объекта либо быть равным NULL)
  * @param _obj новая версия объекта для вставки в индекс
  */
 static void
-phi_insert (struct box_op* _bop, Index<BasicIndex>* _index, struct tnt_object* _index_obj, struct tnt_object* _obj)
+phi_insert (struct box_op* _bop, Index<BasicIndex>* _index, struct tnt_object* _idx_obj, struct tnt_object* _obj)
 {
-	say_debug3 ("%s: _bop:%p _index:%d _index_obj:%p _obj:%p", __func__, _bop, _index->conf.n, _index_obj, _obj);
+	assert (_bop && _index);
+	//
+	// Должен существовать либо замещаемый либо замещающий объект либо оба
+	//
+	assert (_idx_obj || _obj);
+	//
+	// Замещающий объект не может быть списком версий
+	//
+	assert (!_obj || (_obj->type != BOX_PHI));
 
-	assert ((_index_obj != NULL) || (_obj != NULL));
-	assert ((_obj == NULL) || (_obj->type != BOX_PHI));
+	say_debug3 ("%s: _bop:%p _idx:%d _idx_obj:%p _obj:%p", __func__, _bop, _index->conf.n, _idx_obj, _obj);
 
 	//
-	// Созданная запись об изменении
+	// Новая версия объекта
 	//
 	struct box_phi_cell* cell = NULL;
 
 	//
-	// В случае, если замещаемый объект представляет собой список
-	// версий объекта
+	// В случае, если замещаемый объект представляет собой список версий
+	// объекта
 	//
-	if (_index_obj && (_index_obj->type == BOX_PHI))
+	if (_idx_obj && (_idx_obj->type == BOX_PHI))
 	{
 		//
 		// Список версий объекта
 		//
-		struct box_phi* phi = box_phi (_index_obj);
+		struct box_phi* phi = box_phi (_idx_obj);
 
 		//
-		// Проверяем согласованность индекса и находящегося в нём списка версий
-		// объекта
+		// Индекс, к которому привязан список версий должен совпадать с
+		// заданным индексом
 		//
 		assert (phi->index == _index);
 
 		//
-		// Добавляем в индекс запись о новой версии объекта
+		// Добавляем в список версий новую версию объекта
 		//
 		cell = phi_cell_alloc (phi, _obj, _bop);
 	}
+	//
+	// Если замещаемый объект в индексе отсутствует либо представляет собой
+	// обычную запись
+	//
 	else
 	{
 		//
 		// Создаём список версий объекта
 		//
-		// Это первая операция над индексом в транзакции, поэтому в индексе
-		// пока находится обычный объект
-		//
-		struct box_phi* phi = phi_alloc (_index, _index_obj, _bop);
+		struct box_phi* phi = phi_alloc (_index, _idx_obj, _bop);
 
 		//
 		// Добавляем в него запись о новой версии объекта
@@ -146,8 +141,11 @@ phi_insert (struct box_op* _bop, Index<BasicIndex>* _index, struct tnt_object* _
 	}
 
 	//
-	// Добавляем информацию о новой версии объекта в список версий объекта
-	// для индексов, изменённых данной операцией
+	// Добавляем версию объекта в список изменений, выполненых заданной
+	// операцией
+	//
+	// Делаем это здесь, а не в phi_cell_alloc, чтобы корректно обработать
+	// ошибку добавления списка версий в индекс
 	//
 	TAILQ_INSERT_TAIL (&_bop->cells, cell, bop_link);
 }
@@ -158,6 +156,8 @@ phi_insert (struct box_op* _bop, Index<BasicIndex>* _index, struct tnt_object* _
 static void
 phi_commit (struct box_phi_cell* _cell)
 {
+	assert (_cell);
+
 	say_debug3 ("%s: index:%d phi:%p cell:%p obj:%p",
 				__func__, _cell->phi->index->conf.n, _cell->phi, _cell, _cell->obj);
 
@@ -167,17 +167,10 @@ phi_commit (struct box_phi_cell* _cell)
 	struct box_phi* phi = _cell->phi;
 
 	//
-	// Проверяем, что данная версия является самой первой в списке версий
-	//
-	// Коммитить версии из середины списка нельзя
+	// Проверяем, что данная версия является самой первой в списке версий.
+	// Подтверждать другие версии из списка нельзя
 	//
 	assert (_cell == TAILQ_FIRST (&phi->cells));
-	//
-	// Объект должен существовать либо до либо после либо и до и после операции
-	//
-	// Нельзя два раза подряд удалить один и тот же объект
-	//
-	assert ((phi->obj != NULL) || (_cell->obj != NULL));
 
 	//
 	// Если это последняя версия объекта в списке версий объекта в индексе
@@ -185,17 +178,23 @@ phi_commit (struct box_phi_cell* _cell)
 	if (_cell == TAILQ_LAST (&phi->cells, phi_cells))
 	{
 		//
+		// В результате операции объект должен либо быть удалён либо не
+		// являться списком версий
+		//
+		assert (!_cell->obj || (_cell->obj->type != BOX_PHI));
+
+		//
+		// Если последняя операция добавила новую версию объекта, то замещаем
+		// список версий в индексе финальной версией объекта
+		//
+		if (_cell->obj)
+			[phi->index replace:_cell->obj];
+		//
 		// Если операция удалила объект из индекса, то удаляем весь список
 		// версий из индекса
 		//
-		if (_cell->obj == NULL)
-			[phi->index remove:(struct tnt_object*)phi];
-		//
-		// Если операция добавила или обновила объект, то замещаем список
-		// версий в индексе финальной версией объекта
-		//
 		else
-			[phi->index replace:_cell->obj];
+			[phi->index remove:(struct tnt_object*)phi];
 
 		//
 		// Удаляем список версий объекта в индексе из памяти, он больше не нужен
@@ -213,24 +212,37 @@ phi_commit (struct box_phi_cell* _cell)
 	{
 		//
 		// Объект должен существовать либо после данной операции либо после
-		// последующей операции либо и после них обеих (нельзя два раза подряд
+		// последующей операции либо после них обеих (нельзя два раза подряд
 		// удалить один и тот же объект)
 		//
-		assert ((_cell->obj != NULL) || (TAILQ_NEXT (_cell, phi_link)->obj != NULL));
+		assert (_cell->obj || TAILQ_NEXT (_cell, phi_link)->obj);
 
 		//
-		// Фиксируем версию объекта как текущую актуальную для всей транзакции
-		// для данного индекса
-		//
-		// Саму версию объекта из памяти не удаляем, так как она принадлежит операции
-		// и будет удалена вместе с ней
+		// Фиксируем версию объекта как начальную для всей цепочки версий
 		//
 		phi->obj = _cell->obj;
 
 		//
 		// Удаляем версию объекта из списка версий объекта в индексе
 		//
+		// Саму версию объекта из памяти не удаляем, так как она принадлежит
+		// операции и будет удалена вместе с ней
+		//
+		// Удалять версию объекта из списка надо ДО!!! перезаписи объекта в
+		// индексе, иначе для операции удаления у нас получится phi->obj == NULL
+		// и obj первой версии в списке тоже NULL и программа упадёт при попытке
+		// определить параметры индексируемой версии объекта
+		//
 		TAILQ_REMOVE (&phi->cells, _cell, phi_link);
+
+		//
+		// Здесь нам надо перезагрузить объект в индекс, так как в некоторых
+		// случаях ключ индекса указывает внутрь версии объекта и если ничего
+		// не трогать, то ключ будет указывать внутрь версии объекта, которую
+		// мы удалим после коммита. Перезагрузка объекта в индекс гарантирует,
+		// что ключи индекса всегда будут валидны
+		//
+		[phi->index replace:(struct tnt_object*)phi];
 	}
 }
 
@@ -240,6 +252,8 @@ phi_commit (struct box_phi_cell* _cell)
 static void
 phi_rollback (struct box_phi_cell* _cell)
 {
+	assert (_cell);
+
 	say_debug3 ("%s: index:%d phi:%p cell:%p obj:%p",
 				__func__, _cell->phi->index->conf.n, _cell->phi, _cell, _cell->obj);
 
@@ -249,55 +263,34 @@ phi_rollback (struct box_phi_cell* _cell)
 	struct box_phi* phi = _cell->phi;
 
 	//
-	// Проверяем, что данная версия является самой последней в списке
-	//
-	// Отменять версии из середины списка нельзя
+	// Проверяем, что данная версия является самой последней в списке.
+	// Отменять другие версии из списка нельзя
 	//
 	assert (_cell == TAILQ_LAST (&phi->cells, phi_cells));
 
 	//
-	// Если это не первая версия объекта в списке (то есть в списке
-	// присутствуют ещё версии)
+	// Если это последняя версия объекта в списке версий объекта в индексе
 	//
-	if (_cell != TAILQ_FIRST (&phi->cells))
+	if (_cell == TAILQ_FIRST (&phi->cells))
 	{
 		//
-		// В списке присутствует удаление два раза подряд одного и того же объекта.
-		// Такого быть не должно, это ошибка кода, поэтому ассертимся
+		// До начала последней операции должен либо присутствовать объект,
+		// который не является списком версий либо объекта быть не должно
 		//
-		assert ((TAILQ_PREV (_cell, phi_cells, phi_link)->obj != NULL) || (_cell->obj != NULL));
+		assert (!phi->obj || (phi->obj->type != BOX_PHI));
 
-		//
-		// Просто удаляем версию объекта из списка делая актуальным предущее изменение.
-		// Саму версию из памяти не удаляем, так как она принадлежит операции и будет
-		// удалена вместе с ней
-		//
-		TAILQ_REMOVE (&phi->cells, _cell, phi_link);
-	}
-	//
-	// Если это последняя версия объекта в списке
-	//
-	else
-	{
-		//
-		// Последней версией объекта в списке присутствует операция удаления объекта
-		// которого не было до начала транзакции. Такого быть не должно, это ошибка
-		// кода, поэтому ассертимся
-		//
-		assert ((phi->obj != NULL) || (_cell->obj != NULL));
-
-		//
-		// Если до начала транзакции объекта не существовало, то просто удаляем список
-		// версий объекта из индекса
-		//
-		if (phi->obj == NULL)
-			[phi->index remove:(struct tnt_object*)phi];
 		//
 		// Если объект существовал до начала транзакции, то вставляем его изначальную
 		// версию в индекс вместо списка версий
 		//
-		else
+		if (phi->obj)
 			[phi->index replace:phi->obj];
+		//
+		// Если до начала транзакции объекта не существовало, то просто удаляем
+		// список версий объекта из индекса
+		//
+		else
+			[phi->index remove:(struct tnt_object*)phi];
 
 		//
 		// Удаляем список изменений из памяти, он больше не нужен
@@ -308,16 +301,44 @@ phi_rollback (struct box_phi_cell* _cell)
 		//
 		phi_free (phi);
 	}
+	//
+	// Если это не последняя версия объекта в индексе
+	//
+	else
+	{
+		//
+		// В списке присутствует удаление два раза подряд одного и того же
+		// объекта. Такого быть не должно, это ошибка кода, поэтому ассертимся
+		//
+		assert (_cell->obj || TAILQ_PREV (_cell, phi_cells, phi_link)->obj);
+
+		//
+		// Здесь ничего перезагружать в индекс не надо, так как объект, по
+		// которому строится индекс не удаляется (это либо phi->obj, либо
+		// первая версия записи в phi, см. phi_obj) и, следовательно, индекс
+		// остаётся валидным в любом случае
+		//
+
+		//
+		// Просто удаляем версию объекта из списка делая актуальным предущее
+		// изменение. Саму версию из памяти не удаляем, так как она принадлежит
+		// операции и будет удалена вместе с ней
+		//
+		TAILQ_REMOVE (&phi->cells, _cell, phi_link);
+	}
 }
 
 /**
  * @brief Удалить запись из таблицы
  */
 static void
-object_space_delete (struct box_op* _bop, struct tnt_object* _pk_obj, struct tnt_object* _obj)
+object_space_delete (struct box_op* _bop, struct tnt_object* _pk_obj, struct tnt_object* _old_obj)
 {
-	if (_obj == NULL)
-		return;
+	assert (_bop);
+	//
+	// Проверяем, что мы удаляем правильную версию объекта
+	//
+	assert (_pk_obj && _old_obj && (phi_right (_pk_obj) == _old_obj));
 
 	//
 	// Модифицируемая таблица
@@ -340,19 +361,19 @@ object_space_delete (struct box_op* _bop, struct tnt_object* _pk_obj, struct tnt
 		//
 		// Должен ли объект находиться в индексе
 		//
-		bool m = tuple_match (&index->conf, _obj);
+		bool m = tuple_match (&index->conf, _old_obj);
 
 		//
 		// Ищем объект в индексе (в случае частичного индекса объекта может в
 		// индексе и не быть)
 		//
-		struct tnt_object* index_obj = [index find_obj:_obj];
+		struct tnt_object* idx_obj = [index find_obj:_old_obj];
 
 		//
 		// Проверяем нахождение удаляемого объекта в индексе в зависимости
 		// от того, подходит ли он под условие включения в индекс или нет
 		//
-		assert ((m && (phi_right (index_obj) == _obj)) || (!m && (phi_right (index_obj) == NULL)));
+		assert ((m && (phi_right (idx_obj) == _old_obj)) || (!m && (phi_right (idx_obj) == NULL)));
 
 		//
 		// Если объект находится в индексе, то исключаем его оттуда
@@ -363,8 +384,8 @@ object_space_delete (struct box_op* _bop, struct tnt_object* _pk_obj, struct tnt
 		// индексе не должно быть двух операций исключения объекта из индекса
 		// подряд проверяется при подтверждении или откате тразнакции)
 		//
-		if (phi_right (index_obj))
-			phi_insert (_bop, index, index_obj, NULL);
+		if (phi_right (idx_obj))
+			phi_insert (_bop, index, idx_obj, NULL);
 	}
 
 	TRACE_BOP_CELLS (_bop);
@@ -380,11 +401,16 @@ object_space_delete (struct box_op* _bop, struct tnt_object* _pk_obj, struct tnt
 static void
 object_space_insert (struct box_op* _bop, struct tnt_object* _pk_obj, struct tnt_object* _obj)
 {
+	assert (_bop);
 	//
 	// Последняя версия объекта в первичном индексе должна быть пустой,
 	// однако цепочка версий может присутствовать
 	//
-	assert (phi_right (_pk_obj) == NULL);
+	assert (!phi_right (_pk_obj));
+	//
+	// Проверяем наличие и тип добавляемого в цепочку версий объёкта
+	//
+	assert (_obj && (_obj->type != BOX_PHI));
 
 	//
 	// Модифицируемая таблица
@@ -419,7 +445,7 @@ object_space_insert (struct box_op* _bop, struct tnt_object* _pk_obj, struct tnt
 		// в индексе конкретного объекта, а не всех объектов с таким сочетанием
 		// значений индексируемых полей
 		//
-		struct tnt_object* index_obj = [index find_obj:_obj];
+		struct tnt_object* idx_obj = [index find_obj:_obj];
 
 		//
 		// Поскольку при поиске объекта в неуникальном индексе учитываются поля
@@ -427,7 +453,7 @@ object_space_insert (struct box_op* _bop, struct tnt_object* _pk_obj, struct tnt
 		// актуального объекта с заданным набором значений полей в неуникальном
 		// индексе является программной ошибкой
 		//
-		assert (index->conf.unique || (phi_right (index_obj) == NULL));
+		assert (index->conf.unique || !phi_right (idx_obj));
 
 		//
 		// Если объект должен быть включён в индекс
@@ -443,14 +469,14 @@ object_space_insert (struct box_op* _bop, struct tnt_object* _pk_obj, struct tnt
 			// и фактически здесь мы проверяем уникальность объекта в пределах индекса,
 			// о нарушении которой необходимо сообщить пользователю
 			//
-			if (phi_right (index_obj) != NULL)
+			if (phi_right (idx_obj))
 			{
 				iproto_raise_fmt (ERR_CODE_INDEX_VIOLATION,
 									"duplicate key value violates unique index %i:%s",
 									index->conf.n, [[index class] name]);
 			}
 
-			phi_insert (_bop, index, index_obj, _obj);
+			phi_insert (_bop, index, idx_obj, _obj);
 		}
 	}
 
@@ -461,28 +487,28 @@ object_space_insert (struct box_op* _bop, struct tnt_object* _pk_obj, struct tnt
  * @brief Заменить объект в таблице
  *
  * @param[in] _bop операция, вызвавшая данное изменение
- * @parma[in] _pk_old_obj объект в первичном индексе, который соответствут предыдущей
- *                        версии объекта
+ * @parma[in] _pk_idx_old_obj объект в первичном индексе, который соответствует
+ *                            предыдущей версии объекта
  * @parma[in] _old_obj предыдущая версия объекта
  * @param[in] _obj новая версия объекта
  */
 static void
-object_space_replace (struct box_op* _bop, int _pk_modified, struct tnt_object* _pk_index_old_obj,
+object_space_replace (struct box_op* _bop, int _pk_modified, struct tnt_object* _pk_idx_old_obj,
 					  struct tnt_object* _old_obj, struct tnt_object* _obj)
 {
-	//
-	// Поскольку это операция замещения, то должны существовать обе
-	// версии объекта и старая и новая
-	//
-	assert (_pk_index_old_obj);
-	assert (_old_obj);
-	assert (_obj);
+	assert (_bop);
 
 	//
-	// Предыдущая версия объекта в первичном индексе должна совпадать
-	// с переданной предыдущей версией
+	// Поскольку это операция замещения, то старая версия объекта должна
+	// существовать
 	//
-	assert (phi_right (_pk_index_old_obj) == _old_obj);
+	assert (_pk_idx_old_obj && (phi_right (_pk_idx_old_obj) == _old_obj));
+
+	//
+	// Проверяем тип предыдущей и новой версий объекта
+	//
+	assert (_old_obj && (_old_obj->type != BOX_PHI));
+	assert (_obj && (_obj->type != BOX_PHI));
 
 	//
 	// Модифицируемая таблица
@@ -496,7 +522,7 @@ object_space_replace (struct box_op* _bop, int _pk_modified, struct tnt_object* 
 	//
 	if (!_pk_modified)
 	{
-		phi_insert (_bop, osp->index[0], _pk_index_old_obj, _obj);
+		phi_insert (_bop, osp->index[0], _pk_idx_old_obj, _obj);
 	}
 	else
 	{
@@ -508,14 +534,14 @@ object_space_replace (struct box_op* _bop, int _pk_modified, struct tnt_object* 
 		// не совпадают с полями первичного ключа старой версии объекта, то
 		// это гарантированно должен быть объект, отличный от старого
 		//
-		struct tnt_object* pk_index_obj = [osp->index[0] find_obj:_obj];
+		struct tnt_object* pk_idx_obj = [osp->index[0] find_obj:_obj];
 
 		//
 		// Если такой объект был найден и его последняя версия актуальна, то
 		// диагностируем ошбку - попытка добавить в таблицу объект с неуникальным
 		// первичным ключём
 		//
-		if (phi_right (pk_index_obj))
+		if (phi_right (pk_idx_obj))
 		{
 			iproto_raise_fmt (ERR_CODE_INDEX_VIOLATION,
 								"duplicate key value violates unique primary index %i:%s",
@@ -523,13 +549,13 @@ object_space_replace (struct box_op* _bop, int _pk_modified, struct tnt_object* 
 		}
 
 		//
-		// Удаляем из индекса предыдущую версию объекта
+		// Удаляем из первичного индекса предыдущую версию объекта
 		//
-		phi_insert (_bop, osp->index[0], _pk_index_old_obj, NULL);
+		phi_insert (_bop, osp->index[0], _pk_idx_old_obj, NULL);
 		//
-		// Добавляем в индекс новую версию объекта
+		// Добавляем в первичный индекс новую версию объекта
 		//
-		phi_insert (_bop, osp->index[0], pk_index_obj, _obj);
+		phi_insert (_bop, osp->index[0], pk_idx_obj, _obj);
 	}
 
 	//
@@ -545,7 +571,7 @@ object_space_replace (struct box_op* _bop, int _pk_modified, struct tnt_object* 
 		// неявно добавляются все поля первичного индекса, чтобы сделать его
 		// уникальным и контролировать наличие в индексе конкретного объекта
 		//
-		struct tnt_object* index_obj = [index find_obj:_obj];
+		struct tnt_object* idx_obj = [index find_obj:_obj];
 
 		//
 		// Если объект в индексе существует и содержит актуальную версию объекта,
@@ -557,7 +583,7 @@ object_space_replace (struct box_op* _bop, int _pk_modified, struct tnt_object* 
 		// (так как объекты с разными первичными ключами могут быть эквивалентны по
 		// индексируемым полям). Это проблема клиента, сообщаем ему об этом
 		//
-		if (phi_right (index_obj) && (phi_right (index_obj) != _old_obj))
+		if (phi_right (idx_obj) && (phi_right (idx_obj) != _old_obj))
 		{
 			iproto_raise_fmt (ERR_CODE_INDEX_VIOLATION,
 								"duplicate key value violates unique index %i:%s",
@@ -565,25 +591,26 @@ object_space_replace (struct box_op* _bop, int _pk_modified, struct tnt_object* 
 		}
 
 		//
-		// Если это тот же самый объект, то это означает, что его индексируемые поля
-		// для данного индекса не изменились, а следовательно не изменились и условия
-		// включения данного объекта в индекс, если он условный. Так что дополнительно
-		// можно ничего не проверять и просто добавить в индекс новую версию объекта
+		// Если это тот же самый объект, то это означает, что его индексируемые
+		// поля для данного индекса не изменились, а следовательно не изменились
+		// и условия включения данного объекта в индекс, если он условный. Так
+		// что дополнительно можно ничего не проверять и просто добавить в индекс
+		// новую версию объекта
 		//
-		if (phi_right (index_obj) == _old_obj)
+		if (phi_right (idx_obj) == _old_obj)
 		{
-			phi_insert (_bop, index, index_obj, _obj);
+			phi_insert (_bop, index, idx_obj, _obj);
 		}
 		//
-		// Если объекта с такими ключевыми полями в данном индексе нет (был из индекса
-		// удалён предыдущей операцией или его вовсе не было в индексе)
+		// Если объекта с такими ключевыми полями в данном индексе нет (был из
+		// индекса удалён предыдущей операцией или его вовсе не было в индексе)
 		//
 		else
 		{
 			//
 			// Ищем в индексе предыдущую версию объекта
 			//
-			struct tnt_object* index_old_obj = [index find_obj:_old_obj];
+			struct tnt_object* idx_old_obj = [index find_obj:_old_obj];
 
 			//
 			// Если такая версия есть и она актуальна (поскольку индекс может быть
@@ -593,15 +620,15 @@ object_space_replace (struct box_op* _bop, int _pk_modified, struct tnt_object* 
 			// делаем это не зависимо от того, попадает ли новая версия объекта в
 			// индекс или нет)
 			//
-			if (phi_right (index_old_obj))
-				phi_insert (_bop, index, index_old_obj, NULL);
+			if (phi_right (idx_old_obj))
+				phi_insert (_bop, index, idx_old_obj, NULL);
 
 			//
 			// Если новая версия объекта попадает под условие включения его в
 			// индекс, то добавляем её туда
 			//
 			if (tuple_match (&index->conf, _obj))
-				phi_insert (_bop, index, index_obj, _obj);
+				phi_insert (_bop, index, idx_obj, _obj);
 		}
 	}
 
@@ -626,9 +653,12 @@ prepare_replace (struct box_op* _bop, size_t _cardinality, const void* _data, u3
 		iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "tuple encoding error");
 
 	//
-	// Копируем данные новой версии объекта в операцию
+	// Создаём новую версию записи
 	//
 	_bop->obj = tuple_alloc (_cardinality, _len);
+	//
+	// ... и копируем в неё новые данные
+	//
 	memcpy (tuple_data (_bop->obj), _data, _len);
 
 	//
@@ -637,47 +667,53 @@ prepare_replace (struct box_op* _bop, size_t _cardinality, const void* _data, u3
 	Index<BasicIndex>* pk = _bop->object_space->index[0];
 
 	//
-	// Ищем объект в первичном индексе. Это может быть как сам объект, так
-	// и box_phi структура, которая содержит выполненные в данной транзакции
-	// операции над индексом
+	// Ищем объект в первичном индексе. Это может быть как сам объект,
+	// так и box_phi структура, которая содержит выполненные, но ещё не
+	// подтверждённые операции над индексом
 	//
-	struct tnt_object* index_obj = [pk find_obj:_bop->obj];
+	struct tnt_object* idx_obj = [pk find_obj:_bop->obj];
 
 	//
 	// Запоминаем в операции указатель на предыдущую версию объекта
 	//
-	_bop->old_obj = phi_right (index_obj);
+	_bop->old_obj = phi_right (idx_obj);
 
 	//
 	// Если это замена предыдущей версии объекта, то количество изменённых
 	// объектов равно 2 иначе - 1
 	//
-	_bop->obj_affected = (_bop->old_obj != NULL) ? 2 : 1;
+	_bop->obj_affected = (_bop->old_obj) ? 2 : 1;
 
 	//
-	// Если это должна быть операция добавления объекта и при этом
-	// найдена предыдущая версия, то это ошибка
+	// Если это должна быть операция добавления объекта и при этом найдена
+	// предыдущая версия, то это ошибка
 	//
-	if ((_bop->flags & BOX_ADD) && (_bop->old_obj != NULL))
+	// Удалять здесь новую версию записи не обязательно, так как она будет
+	// удалена в процессе отката транзакции
+	//
+	if ((_bop->flags & BOX_ADD) && _bop->old_obj)
 		iproto_raise (ERR_CODE_NODE_FOUND, "tuple found");
 
 	//
 	// Если это должна быть операция замены предыдущей версии объекта и при
 	// этом предыдущая версия объекта не найдена, то это ошибка
 	//
-	if ((_bop->flags & BOX_REPLACE) && (_bop->old_obj == NULL))
+	if ((_bop->flags & BOX_REPLACE) && !_bop->old_obj)
 		iproto_raise (ERR_CODE_NODE_NOT_FOUND, "tuple not found");
 
 	//
-	// Если предыдущая версия объекта отсутствует, то добавляем объект
+	// Если предыдущая версия объекта существует, то заменяем её на новую
 	//
-	if (_bop->old_obj == NULL)
-		object_space_insert (_bop, index_obj, _bop->obj);
+	// Здесь @a _pk_modified всегда 0, так как иначе мы бы не нашли в первичном
+	// индексе _bop->old_obj
 	//
-	// Иначе заменяем объект на его новую версию
+	if (_bop->old_obj)
+		object_space_replace (_bop, 0, idx_obj, _bop->old_obj, _bop->obj);
+	//
+	// Иначе добавляем в индекс новую версию объекта
 	//
 	else
-		object_space_replace (_bop, 0, index_obj, _bop->old_obj, _bop->obj);
+		object_space_insert (_bop, idx_obj, _bop->obj);
 }
 
 /**
@@ -738,10 +774,7 @@ snap_insert_row (struct object_space* _osp, size_t _cardinality, const void* _da
 	@try
 	{
 		//
-		// Повторно проверяем валидность записи
-		//
-		// Непонятно, зачем это делать, так как эта проверка была выполнена выше
-		// при проверке _len
+		// Проверяем валидность записи
 		//
 		if (!tuple_valid (obj))
 			raise_fmt ("tuple misformatted");
@@ -1091,32 +1124,10 @@ do_field_splice (struct tbuf* _buf, const void* _args, u32 _size)
 }
 
 /**
- * @brief Возвращает признак того, что индексируемые поля объекта изменятся
- *        при изменении заданного поля
- *
- * @param[in] _idx проверяемый индекс
- * @param[in] _field индекс проверяемого поля
- * @param[in] _modified предыдущее значение признака (для оптимизации)
- *
- * @return 1 если поле с заданым индексом входит в поле и 0 в противном случае
- */
-static int
-idxModified (Index<BasicIndex>* _idx, u32 _field, int _modified)
-{
-	for (int i = 0; (_modified == 0) && (i < _idx->conf.cardinality); ++i)
-	{
-		if (_idx->conf.field[i].index == _field)
-			_modified = 1;
-	}
-
-	return _modified;
-}
-
-/**
  * @brief Возвращает признак того, что индексируемые поля объекта будут
  *        сдвинуты при добавлении или удалении заданного поля
  *
- * @param _idx проверяемый индекс
+ * @param _index проверяемый индекс
  * @param _field индекс проверяемого поля
  *
  * @return 1 если индексы полей, входящих в первичный ключ, изменятся
@@ -1124,13 +1135,13 @@ idxModified (Index<BasicIndex>* _idx, u32 _field, int _modified)
  *         случае
  */
 static int
-idxAffected (Index<BasicIndex>* _idx, u32 _field)
+idxAffected (Index<BasicIndex>* _index, u32 _field)
 {
 	int affected = 0;
 
-	for (int i = 0; (affected == 0) && (i < _idx->conf.cardinality); ++i)
+	for (int i = 0; !affected && (i < _index->conf.cardinality); ++i)
 	{
-		if (_idx->conf.field[i].index >= _field)
+		if (_index->conf.field[i].index >= _field)
 			affected = 1;
 	}
 
@@ -1138,7 +1149,7 @@ idxAffected (Index<BasicIndex>* _idx, u32 _field)
 }
 
 /**
- * @brief Выполнение заданного списка операций
+ * @brief Выполнение заданного списка операций над записью
  */
 static void __attribute__((noinline))
 prepare_update_fields (struct box_op* _bop, struct tbuf* _args)
@@ -1160,13 +1171,12 @@ prepare_update_fields (struct box_op* _bop, struct tbuf* _args)
 	Index<BasicIndex>* pk = _bop->object_space->index[0];
 
 	//
-	// Ищем предыдущую версию записи по первичному ключу
+	// Ищем предыдущую версию записи по первичному ключу. Это либо обычная
+	// запись, либо список версий
 	//
 	struct tnt_object* index_old = [pk find_key:_args cardinalty:key_cardinality];
 	//
-	// Собственно предыдущая версия записи (она может быть как версией, зафиксированной
-	// предыдущим коммитом так и версией в рамках текущей транзакции, модифицированной
-	// предыдущими операциями)
+	// Получаем последнюю версию записи на момент начала операции
 	//
 	_bop->old_obj = phi_right (index_old);
 
@@ -1175,7 +1185,7 @@ prepare_update_fields (struct box_op* _bop, struct tbuf* _args)
 	// модифицировать нечего. При этом устанавливаем буфер аргументов в полностью
 	// прочитанное состояние, чтобы вызывающий код не зафиксировал ошибку
 	//
-	if (_bop->old_obj == NULL)
+	if (!_bop->old_obj)
 	{
 		tbuf_ltrim (_args, tbuf_len (_args));
 		return;
@@ -1190,13 +1200,13 @@ prepare_update_fields (struct box_op* _bop, struct tbuf* _args)
 
 	//
 	// Число изменённых в рамках операции записей. Поскольку ключ задаётся
-	// только один, то сколько бы операций не было задано измениться ровно
-	// одна запись
+	// только один, то сколько бы операций не было задано изменится ровно
+	// одна запись (или две, если будет изменено значение первичного ключа)
 	//
 	_bop->obj_affected = 1;
 
 	//
-	// Параметры модифицируемой записи: размер, число полей и данные
+	// Параметры модифицируемой записи: размер и число полей
 	//
 	size_t bsize       = tuple_bsize (_bop->old_obj);
 	int    cardinality = tuple_cardinality (_bop->old_obj);
@@ -1223,10 +1233,10 @@ prepare_update_fields (struct box_op* _bop, struct tbuf* _args)
 	// следующую информацию:
 	//     .ptr  - указатель на начало поля (на начало закодированной длины поля);
 	//     .end  - указатель на начало данных поля;
-	//     .free - размер данных поля.
+	//     .free - размер данных поля без длины поля.
 	//
 	{
-		const u8* p = (const u8*)tuple_data (_bop->old_obj);
+		void* p = tuple_data (_bop->old_obj);
 		for (int i = 0; i < cardinality; ++i)
 		{
 			//
@@ -1253,12 +1263,6 @@ prepare_update_fields (struct box_op* _bop, struct tbuf* _args)
 			p += len;
 		}
 	}
-
-	//
-	// Признак изменения параметров ключа записи. По умочанию считаем,
-	// что перевичный ключ не модифицируется
-	//
-	int pk_modified = 0;
 
 	//
 	// Проходим по всему списку операций
@@ -1290,12 +1294,6 @@ prepare_update_fields (struct box_op* _bop, struct tbuf* _args)
 		i32 arg_size = LOAD_VARINT32 (arg);
 
 		//
-		// Проверяем, что модифицированное поле затрагивает данные первичного
-		// ключа
-		//
-		pk_modified = idxModified (pk, field_no, pk_modified);
-
-		//
 		// Для всех операций, кроме добавления поля
 		//
 		if (op <= 6)
@@ -1320,12 +1318,18 @@ prepare_update_fields (struct box_op* _bop, struct tbuf* _args)
 		if (op < 6)
 		{
 			//
-			// Если заданное поле ещё не модифицировалось
+			// Если заданное поле ещё не модифицировалось, то заполняем буфер
+			// исходным значением поля
 			//
-			if (buf->pool == NULL)
+			if (!buf->pool)
 			{
 				//
-				// Указатель на начало данных поля
+				// Устанавливаем пул, в котором будет распреляться память
+				//
+				buf->pool = fiber->pool;
+
+				//
+				// Указатель на начало исходных данных поля
 				//
 				void* fdata = buf->end;
 				//
@@ -1342,7 +1346,7 @@ prepare_update_fields (struct box_op* _bop, struct tbuf* _args)
 				// Распределяем память под модифицированные данные. Если ожидаемый
 				// размер данных равен нулю, то распределяем 8 байт
 				//
-				buf->ptr = palloc (fiber->pool, expected_size ?: 8);
+				buf->ptr = palloc (buf->pool, expected_size ?: 8);
 				//
 				// Копируем исходные данные поля в буфер
 				//
@@ -1355,15 +1359,6 @@ prepare_update_fields (struct box_op* _bop, struct tbuf* _args)
 				// Устанавливаем размер свободной памяти в буфере
 				//
 				buf->free = expected_size - fsize;
-				//
-				// Устанавливаем пул, в котором распределена память
-				//
-				buf->pool = fiber->pool;
-
-				//
-				// После этого данный буфер является нормальным буфером,
-				// а не псевдо-буфером
-				//
 			}
 		}
 
@@ -1392,7 +1387,8 @@ prepare_update_fields (struct box_op* _bop, struct tbuf* _args)
 				break;
 
 			//
-			// Операции над полем
+			// Операции над полем. Поскольку операции могут выполняться только
+			// с полями равных размеров, то bsize остаётся неизменным
 			//
 			case 1 ... 4:
 				do_field_arith (op, buf, arg, arg_size);
@@ -1418,16 +1414,16 @@ prepare_update_fields (struct box_op* _bop, struct tbuf* _args)
 				//
 				// Поле, которое влияет на первичный ключ, удалять нельзя
 				//
-				if (idxAffected (pk, field_no) == 1)
+				if (idxAffected (pk, field_no))
 					iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "unable to delete field because PK is affected");
 
 				//
 				// Уменьшаем общий размер записи на размер удаляемого поля
 				//
-				if (buf->pool == NULL)
-					bsize -= tbuf_len (buf) + tbuf_free (buf);
-				else
+				if (buf->pool)
 					bsize -= field_len (buf);
+				else
+					bsize -= tbuf_len (buf) + tbuf_free (buf);
 
 				//
 				// Удаляем поле с заданным индексом из массива буферов
@@ -1448,7 +1444,7 @@ prepare_update_fields (struct box_op* _bop, struct tbuf* _args)
 				//
 				// Поле нельзя добавить, если это повлияет на первичный ключ
 				//
-				if (idxAffected (pk, field_no) == 1)
+				if (idxAffected (pk, field_no))
 					iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "unable to insert field because PK is affected");
 
 				//
@@ -1524,69 +1520,49 @@ prepare_update_fields (struct box_op* _bop, struct tbuf* _args)
 	//
 	{
 		//
-		// Указатель на свободную область памяти в записи
+		// Указатель на область памяти в новой записи
 		//
-		u8* p = tuple_data (_bop->obj);
+		void* p = tuple_data (_bop->obj);
 
 		//
 		// Проходим по всем заполненным буферам
 		//
-		for (int i = 0; i < cardinality;)
+		for (int i = 0; i < cardinality; ++i)
 		{
 			//
-			// Если буфер не модифицировался
+			// Если поле не изменялось, то копируем его в итоговую запись
+			// "как есть"
 			//
-			if (buffers[i].pool == NULL)
+			if (!buffers[i].pool)
 			{
 				//
-				// Реальные начало и конец области памяти для копирования
-				// в итоговую запись
+				// Начало и конец поля в исходной записи
 				//
 				void* ptr = buffers[i].ptr;
 				void* end = buffers[i].end + buffers[i].free;
-
 				//
-				// Пока следующие далее поля составляют непрерывную с текущим
-				// область памяти добавляем их к текущей области
-				//
-				for (++i; i < cardinality; ++i)
-				{
-					//
-					// Если начало области памяти следующего поля не совпадает
-					// с концом предыдущего, то прерываем расширение буфера
-					//
-					if (end != buffers[i].ptr)
-						break;
-
-					//
-					// Если конец области памяти предыдущего поля совпадает с
-					// началом текущего, то включаем поле в область для копирования
-					//
-					end = buffers[i].end + buffers[i].free;
-				}
-
-				//
-				// Копируем немодифицированную область памяти исходной записи
-				// в новую запись
+				// Копируем поле из буфера исходной записи в итоговую вместе
+				// с длиной
 				//
 				memcpy (p, ptr, end - ptr);
-
 				//
-				// Смещаем текущий указатель на свободную память в конец заполненной
+				// Смещаем указатель на свободную память за конец скопированной
+				// области
 				//
 				p += end - ptr;
 			}
 			//
-			// Если буфер модифицирован
+			// Иначе поле изменялось и нужно его упаковать
 			//
 			else
 			{
 				//
-				// Размер поля
+				// Размер поля равен размеру буфера
 				//
 				int len = tbuf_len (&buffers[i]);
 				//
-				// Упаковываем размер поля и смещаем указатель на свободную область памяти
+				// Записываем размер поля со сдвигом указателя на свободную
+				// память за область длины
 				//
 				p = save_varint32 (p, len);
 				//
@@ -1594,30 +1570,73 @@ prepare_update_fields (struct box_op* _bop, struct tbuf* _args)
 				//
 				memcpy (p, buffers[i].ptr, len);
 				//
-				// Смещаем указатель на свободную память в конец заполненной области
+				// Смещаем указатель на свободную память за конец заполненной
+				// области
 				//
 				p += len;
-
-				//
-				// Переходим к следующему полю
-				//
-				++i;
 			}
 		}
 	}
 
 	//
-	// Если изменился ключ объекта, то увеличиваем количество изменённых объектов
+	// Проверяем, изменился ли первичный ключ объекта. Это нужно делать
+	// проверкой эквивалентности объектов по первичному ключу, а не просто
+	// проверкой, что было задано изменение поля, входящего в ключ, так как
+	// мы могли в итоге всех операций поменять значение поля на такое же,
+	// что по факту означает, что ключ не поменялся, хотя и было задано
+	// изменение его полей
 	//
-	// FIXME: не понятно, почему используется функция, а не переменная pk_modified
+	int pk_modified = ![pk eq:_bop->old_obj :_bop->obj];
+
 	//
-	if (![pk eq:_bop->old_obj :_bop->obj])
+	// Если первичный ключ изменился, то изменение затрагивает по факту два
+	// объекта, а не один
+	//
+	if (pk_modified)
 		++_bop->obj_affected;
 
 	//
 	// Замещаем объект его новой версией
 	//
 	object_space_replace (_bop, pk_modified, index_old, _bop->old_obj, _bop->obj);
+}
+
+/**
+ * @brief Удалить запись из базы
+ */
+static void __attribute__((noinline))
+prepare_delete (struct box_op* _bop, struct tbuf* _key)
+{
+	//
+	// Число полей ключа
+	//
+	u32 c = read_u32 (_key);
+
+	//
+	// Запись для удаления
+	//
+	struct tnt_object* index_old = [_bop->object_space->index[0] find_key:_key cardinalty:c];
+
+	//
+	// Последняя версия удаляемой записи
+	//
+	_bop->old_obj = phi_right (index_old);
+
+	//
+	// Если есть, что удалять
+	//
+	if (_bop->old_obj)
+	{
+		//
+		// Число затронутых записей
+		//
+		_bop->obj_affected = 1;
+
+		//
+		// Заносим информацию об удалении в индекс
+		//
+		object_space_delete (_bop, index_old, _bop->old_obj);
+	}
 }
 
 /**
@@ -1710,7 +1729,9 @@ process_select (struct netmsg_head* _h, Index<BasicIndex>* _idx, u32 _limit, u32
 			//
 			// Ищем запись по индексу. Поскольку данные запакованы в буфер,
 			// то при их чтении буфер будет автоматически смещён к следующему
-			// запросу
+			// запросу. В результате мы получаем последнюю версию записи,
+			// актуальную на момент выполнения запроса с учётом и закоммиченных
+			// и незакоммиченных изменений (dirty read)
 			//
 			struct tnt_object* obj = tuple_visible_left ([_idx find_key:_data cardinalty:c]);
 
@@ -1791,7 +1812,9 @@ process_select (struct netmsg_head* _h, Index<BasicIndex>* _idx, u32 _limit, u32
 			while ((obj = [tree iterator_next_check:cmp]) != NULL)
 			{
 				//
-				// Найденная запись
+				// Найденная запись. В результате мы получаем последнюю версию записи,
+				// актуальную на момент выполнения запроса с учётом и закоммиченных
+				// и незакоммиченных изменений (dirty read)
 				//
 				obj = tuple_visible_left (obj);
 
@@ -1854,46 +1877,13 @@ process_select (struct netmsg_head* _h, Index<BasicIndex>* _idx, u32 _limit, u32
 }
 
 /**
- * @brief Удалить запись из базы
- *
- * @param _bop
- * @param _key
- */
-static void __attribute__((noinline))
-prepare_delete (struct box_op* _bop, struct tbuf* _key)
-{
-	//
-	// Число полей ключа
-	//
-	u32 c = read_u32 (_key);
-
-	//
-	// Запись для удаления
-	//
-	struct tnt_object* index_old = [_bop->object_space->index[0] find_key:_key cardinalty:c];
-
-	//
-	// Последняя версия удалённой записи
-	//
-	_bop->old_obj = phi_right (index_old);
-
-	//
-	// Число затронутых записей
-	//
-	_bop->obj_affected = (_bop->old_obj != NULL);
-
-	//
-	// Заносим информацию об удалении в индекс
-	//
-	object_space_delete (_bop, index_old, _bop->old_obj);
-}
-
-/**
  * @brief Создать операцию и добавить её в список операций транзакции
  */
 static struct box_op*
 box_op_alloc (struct box_txn* _txn, int _op, const void* _data, int _len)
 {
+	assert (_txn);
+
 	//
 	// Распределяем память под операцию в пуле текущей сопрограммы и инициализируем
 	// её нулями
@@ -1906,9 +1896,9 @@ box_op_alloc (struct box_txn* _txn, int _op, const void* _data, int _len)
 	bop->txn      = _txn;
 	bop->op       = _op & 0xffff;
 	bop->data_len = _len;
-	TAILQ_INIT (&bop->cells);
-
 	memcpy (bop->data, _data, _len);
+
+	TAILQ_INIT (&bop->cells);
 
 	//
 	// Добавляем операцию в список операций транзакции
@@ -1918,11 +1908,11 @@ box_op_alloc (struct box_txn* _txn, int _op, const void* _data, int _len)
 	return bop;
 }
 
-static void box_op_rollback (struct box_op* _bop);
-
 struct box_op *
 box_prepare (struct box_txn* _txn, int _op, const void* _data, u32 _len)
 {
+	assert (_txn);
+
 	say_debug ("%s op:%i/%s", __func__, _op, box_op_name (_op));
 
 	//
@@ -1940,161 +1930,149 @@ box_prepare (struct box_txn* _txn, int _op, const void* _data, u32 _len)
 	// Выполняемая операция
 	//
 	struct box_op* bop = box_op_alloc (_txn, _op, _data, _len);
-	@try
+
+	//
+	// Читаем код таблицы
+	//
+	i32 n = read_u32 (&buf);
+
+	//
+	// Таблица, для которой выполняется операция
+	//
+	bop->object_space = object_space (_txn->box, n);
+	if (bop->object_space->ignored)
 	{
 		//
-		// Читаем код таблицы
+		// bop->object_space == NULL означает, то данная операция будет
+		// проигнорирована
 		//
-		i32 n = read_u32 (&buf);
-
-		//
-		// Таблица, для которой выполняется операция
-		//
-		bop->object_space = object_space (_txn->box, n);
-		if (bop->object_space->ignored)
-		{
-			//
-			// bop->object_space == NULL означает, то данная транзакция будет проигнорирована
-			//
-			bop->object_space = NULL;
-			return bop;
-		}
-
-		//
-		// В зависимости от кода операции
-		//
-		switch (_op)
-		{
-			//
-			// Операция добавления/обновления записи
-			//
-			case INSERT:
-				//
-				// Флаги операции
-				//
-				bop->flags = read_u32 (&buf);
-				//
-				// Количество полей в записи
-				//
-				u32 cardinality = read_u32 (&buf);
-				//
-				// Размер данных записи
-				//
-				u32 tuple_blen = tbuf_len (&buf);
-				//
-				// Данные записи
-				//
-				const void* tuple_bytes = read_bytes (&buf, tuple_blen);
-
-				//
-				// Выполняем операцию вставки записи
-				//
-				prepare_replace (bop, cardinality, tuple_bytes, tuple_blen);
-
-				//
-				// Возвращаем добавленную запись
-				//
-				bop->ret_obj = bop->obj;
-				break;
-
-			//
-			// Операция удаления записи
-			//
-			case DELETE:
-				//
-				// Флаги операции DELETE (только для версии > 1.3)
-				//
-				bop->flags = read_u32 (&buf); /* RETURN_TUPLE */
-
-			//
-			// Для операции удаления v1.3 флаги операции не передаются
-			//
-			case DELETE_1_3:
-				//
-				// Выполняем операцию удаления записи
-				//
-				prepare_delete (bop, &buf);
-
-				//
-				// Возвращаем удалённую запись
-				//
-				bop->ret_obj = bop->old_obj;
-				break;
-
-			//
-			// Операция обновления данных записи
-			//
-			case UPDATE_FIELDS:
-				//
-				// Флаги операции
-				//
-				bop->flags = read_u32 (&buf);
-
-				//
-				// Обновляем данные записи
-				//
-				prepare_update_fields (bop, &buf);
-
-				//
-				// Возвращаем обновлённую запись
-				//
-				bop->ret_obj = bop->obj;
-				break;
-
-			//
-			// Операции NOP игнорируем
-			//
-			case NOP:
-				break;
-
-			//
-			// Всё остальные случаи ошибочны
-			//
-			default:
-				iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "unknown opcode:%"PRIi32, _op);
-		}
-
-		//
-		// Если в результате выполнения операции создана новая запись
-		//
-		if (bop->obj)
-		{
-			//
-			// Проверяем, что если задано количество полей таблицы, то оно равно количеству полей новой записи
-			//
-			if ((bop->object_space->cardinality > 0) && (bop->object_space->cardinality != tuple_cardinality (bop->obj)))
-				iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "tuple cardinality must match object_space cardinality");
-
-			//
-			// Проверяем валидность новой записи
-			//
-			if (!tuple_valid (bop->obj))
-				iproto_raise (ERR_CODE_UNKNOWN_ERROR, "internal error");
-		}
-
-		//
-		// Если не все данные запроса обработаны
-		//
-		if (tbuf_len (&buf) != 0)
-			iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "can't unpack request");
+		bop->object_space = NULL;
+		return bop;
 	}
-	@catch (id e)
+
+	//
+	// В зависимости от кода операции
+	//
+	switch (_op)
 	{
 		//
-		// В случае ошибки удаляем операцию из списка операций транзакции
+		// Операция добавления/обновления записи
 		//
-		TAILQ_REMOVE (&_txn->ops, bop, link);
+		case INSERT:
+			//
+			// Флаги операции
+			//
+			bop->flags = read_u32 (&buf);
+			//
+			// Количество полей в записи
+			//
+			u32 cardinality = read_u32 (&buf);
+			//
+			// Размер данных записи
+			//
+			u32 tuple_blen = tbuf_len (&buf);
+			//
+			// Данные записи
+			//
+			const void* tuple_bytes = read_bytes (&buf, tuple_blen);
+
+			//
+			// Выполняем операцию вставки записи
+			//
+			prepare_replace (bop, cardinality, tuple_bytes, tuple_blen);
+
+			//
+			// Возвращаем добавленную запись
+			//
+			bop->ret_obj = bop->obj;
+			break;
 
 		//
-		// Откатываем операцию
+		// Операция удаления записи
 		//
-		box_op_rollback (bop);
+		case DELETE:
+			//
+			// Флаги операции DELETE (только для версии > 1.3)
+			//
+			bop->flags = read_u32 (&buf); /* RETURN_TUPLE */
 
 		//
-		// Передаём ошибку выше по стеку
+		// Для операции удаления v1.3 флаги операции не передаются
 		//
-		@throw;
+		case DELETE_1_3:
+			//
+			// Выполняем операцию удаления записи
+			//
+			prepare_delete (bop, &buf);
+
+			//
+			// Возвращаем удалённую запись
+			//
+			bop->ret_obj = bop->old_obj;
+			break;
+
+		//
+		// Операция обновления данных записи
+		//
+		case UPDATE_FIELDS:
+			//
+			// Флаги операции
+			//
+			bop->flags = read_u32 (&buf);
+
+			//
+			// Обновляем данные записи
+			//
+			prepare_update_fields (bop, &buf);
+
+			//
+			// Возвращаем новую версию записи
+			//
+			bop->ret_obj = bop->obj;
+			break;
+
+		//
+		// Операции NOP игнорируем
+		//
+		case NOP:
+			break;
+
+		//
+		// Всё остальные случаи ошибочны
+		//
+		default:
+			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "unknown opcode:%"PRIi32, _op);
 	}
+
+	//
+	// Если в результате выполнения операции создана новая запись
+	//
+	if (bop->obj)
+	{
+		//
+		// Проверяем, что если задано количество полей таблицы, то оно равно количеству полей новой записи
+		//
+		if ((bop->object_space->cardinality > 0) && (bop->object_space->cardinality != tuple_cardinality (bop->obj)))
+			iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "tuple cardinality must match object_space cardinality");
+
+		//
+		// Проверяем валидность новой записи
+		//
+		if (!tuple_valid (bop->obj))
+			iproto_raise (ERR_CODE_UNKNOWN_ERROR, "internal error: invalid new tuple");
+
+		//
+		// Новая запись не может быть PHI-объектом
+		//
+		if (bop->obj->type == BOX_PHI)
+			iproto_raise (ERR_CODE_UNKNOWN_ERROR, "internal error: new tuple can't be PHI (PHI recursion found)");
+	}
+
+	//
+	// Если не все данные запроса обработаны
+	//
+	if (tbuf_len (&buf) != 0)
+		iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "can't unpack request");
 
 	return bop;
 }
@@ -2103,9 +2081,11 @@ box_prepare (struct box_txn* _txn, int _op, const void* _data, u32 _len)
  * @brief Сбор статистики по транзакции
  */
 static ev_tstamp
-txn_stat_cpu (struct box_txn* _tx)
+txn_stat_cpu (struct box_txn* _txn)
 {
-	if (cfg.box_extended_stat && _tx->name)
+	assert (_txn);
+
+	if (cfg.box_extended_stat && _txn->name)
 	{
 		struct tbuf name = TBUF (NULL, 0, fiber->pool);
 
@@ -2113,12 +2093,12 @@ txn_stat_cpu (struct box_txn* _tx)
 		// Вычисляем время выполенния транзакции
 		//
 		ev_tstamp now = ev_time ();
-		ev_tstamp diff = (now - _tx->start)*1000;
+		ev_tstamp diff = (now - _txn->start)*1000;
 
 		//
 		// Имя статистики
 		//
-		tbuf_append (&name, _tx->name, _tx->namelen);
+		tbuf_append (&name, _txn->name, _txn->namelen);
 		tbuf_append_lit (&name, ":cpu");
 
 		//
@@ -2137,31 +2117,24 @@ txn_stat_cpu (struct box_txn* _tx)
  * @brief Завершение транзакции и запись статистики
  */
 static void
-txn_cleanup (struct box_txn* _tx)
+txn_cleanup (struct box_txn* _txn)
 {
-	say_debug3 ("%s: txn:%i/%p", __func__, _tx->id, _tx);
+	assert (_txn);
+	assert (fiber->txn == _txn);
+
+	say_debug3 ("%s: txn:%i/%p", __func__, _txn->id, _txn);
 
 	//
-	// Проверяем, чтобы транзакция текущей сопрограммы была
-	// данной транзакцией
-	//
-	// При переключении на сопрограмму средствами Fiber указатель на
-	// сопрограмму, которая запущена на выполнение запоминается в
-	// глобальной переменной fiber
-	//
-	assert (fiber->txn == _tx);
-
-	//
-	// Отключаем транзакцию от сопрограммы
+	// Отключаем транзакцию от нити
 	//
 	fiber->txn = NULL;
 
 	//
 	// Пишем статистику
 	//
-	if (cfg.box_extended_stat && _tx->name)
+	if (cfg.box_extended_stat && _txn->name)
 	{
-		box_stat_sum_named (_tx->name, _tx->namelen, 1);
+		box_stat_sum_named (_txn->name, _txn->namelen, 1);
 		box_stat_sum_named ("TXN", 3, 1);
 	}
 }
@@ -2227,38 +2200,43 @@ box_op_commit (struct box_op* _bop)
 }
 
 void
-box_commit (struct box_txn* _tx)
+box_commit (struct box_txn* _txn)
 {
+	assert (_txn);
+
+	say_debug2 ("%s: txn:%i/%p state:%i", __func__, _txn->id, _txn, _txn->state);
+
 	@try
 	{
 		//
 		// Здесь транзакция может находиться только в неподтверждённом состоянии
 		//
-		assert (_tx->state == UNDECIDED);
+		assert (_txn->state == UNDECIDED);
 
 		//
 		// Переводим транзакцию в подтверждённое состояние
 		//
-		_tx->state = COMMIT;
+		_txn->state = COMMIT;
 
 		//
 		// Последовательно подтверждаем все операции транзакции
 		//
 		struct box_op* bop;
-		TAILQ_FOREACH (bop, &_tx->ops, link)
+		TAILQ_FOREACH (bop, &_txn->ops, link)
 			box_op_commit (bop);
 
 		//
 		// Завершаем транзакцию
 		//
-		txn_cleanup (_tx);
+		txn_cleanup (_txn);
 	}
 	@catch (Error* e)
 	{
-		panic_exc_fmt (e, "can't handle exception after WAL write: %s", e->reason);
+		panic_exc_fmt (e, "can't handle exception at commit time: %s", e->reason);
 	}
-	@catch (id e) {
-		panic_exc_fmt (e, "can't handle unknown exception after WAL write");
+	@catch (id e)
+	{
+		panic_exc_fmt (e, "can't handle unknown exception at commit time");
 	}
 }
 
@@ -2268,6 +2246,8 @@ box_commit (struct box_txn* _tx)
 static void
 box_op_rollback (struct box_op* _bop)
 {
+	assert (_bop);
+
 	say_debug3 ("%s:", __func__);
 
 	if (!_bop->object_space)
@@ -2302,61 +2282,71 @@ box_op_rollback (struct box_op* _bop)
 }
 
 void
-box_rollback (struct box_txn* _tx)
+box_rollback (struct box_txn* _txn)
 {
-	say_debug2 ("%s: txn:%i/%p state:%i", __func__, _tx->id, _tx, _tx->state);
+	assert (_txn);
 
-	//
-	// Здесь транзакция может находиться только в неподтверждённом состоянии
-	//
-	assert(_tx->state == UNDECIDED);
+	say_debug2 ("%s: txn:%i/%p state:%i", __func__, _txn->id, _txn, _txn->state);
 
-	//
-	// Переводим транзакцию в откаченное состояние
-	//
-	_tx->state = ROLLBACK;
-
-	//
-	// Откатываем все операции транзакции начиная с последней и до самой первой
-	//
-	struct box_op* bop;
-	TAILQ_FOREACH_REVERSE (bop, &_tx->ops, box_op_tailq, link)
-		box_op_rollback (bop);
-
-	//
-	// Статистика по загрузке
-	//
-	txn_stat_cpu (_tx);
-
-	//
-	// Завершаем транзакцию
-	//
-	txn_cleanup (_tx);
-
-	//
-	// Дополнительная статистика для именованных транзакций
-	//
-	if (cfg.box_extended_stat && _tx->name)
+	@try
 	{
-		struct tbuf buf = TBUF (NULL, 0, fiber->pool);
+		//
+		// Здесь транзакция может находиться только в неподтверждённом состоянии
+		//
+		assert(_txn->state == UNDECIDED);
 
-		tbuf_append (&buf, _tx->name, _tx->namelen);
-		tbuf_append_lit (&buf, ":rollback");
+		//
+		// Переводим транзакцию в откаченное состояние
+		//
+		_txn->state = ROLLBACK;
 
-		box_stat_sum_named (buf.ptr, tbuf_len (&buf), 1);
-		box_stat_sum_named ("TXN:rollback", 12, 1);
+		//
+		// Откатываем все операции транзакции начиная с последней и до самой первой
+		//
+		struct box_op* bop;
+		TAILQ_FOREACH_REVERSE (bop, &_txn->ops, box_ops, link)
+			box_op_rollback (bop);
+
+		//
+		// Статистика по загрузке
+		//
+		txn_stat_cpu (_txn);
+
+		//
+		// Дополнительная статистика для именованных транзакций по откатам
+		//
+		if (cfg.box_extended_stat && _txn->name)
+		{
+			struct tbuf buf = TBUF (NULL, 0, fiber->pool);
+
+			tbuf_append (&buf, _txn->name, _txn->namelen);
+			tbuf_append_lit (&buf, ":rollback");
+
+			box_stat_sum_named (buf.ptr, tbuf_len (&buf), 1);
+			box_stat_sum_named ("TXN:rollback", 12, 1);
+		}
+
+		//
+		// Завершаем транзакцию
+		//
+		txn_cleanup (_txn);
+	}
+	@catch (Error* e)
+	{
+		panic_exc_fmt (e, "can't handle exception at rollback time: %s", e->reason);
+	}
+	@catch (id e)
+	{
+		panic_exc_fmt (e, "can't handle unknown exception at rollback time");
 	}
 }
 
 int
-box_submit (struct box_txn* _tx)
+box_submit (struct box_txn* _txn)
 {
-	say_debug2 ("%s: txn:%i/%p state:%i", __func__, _tx->id, _tx, _tx->state);
+	assert (_txn);
 
-	//
-	// Общий размер данных всех выполненных операций
-	//
-	int len = 0;
+	say_debug2 ("%s: txn:%i/%p state:%i", __func__, _txn->id, _txn, _txn->state);
 
 	//
 	// Счётчик операций с данными
@@ -2364,56 +2354,45 @@ box_submit (struct box_txn* _tx)
 	int count = 0;
 
 	//
-	// Переменная цикла для прохода по всем операциям транзакции
-	//
-	struct box_op* bop;
-
-	//
-	// В случае единственной операции с модификацией данных в транзакции
-	// в данной переменной будет сохранён указатель на эту операцию
-	//
-	struct box_op* single = NULL;
-
-	//
 	// Момент запуска записи в журнал
 	//
-	ev_tstamp submit_start = txn_stat_cpu (_tx);
+	ev_tstamp submit_start = txn_stat_cpu (_txn);
 
 	//
 	// Для транзакций "только для чтения" проверяем, что список операций
 	// пуст. Если он не пуст, то это ошибка разработки, поэтому падаем с
 	// диагностикой и стеком
 	//
-	if (_tx->mode == RO)
+	if (_txn->mode == RO)
 	{
-		assert (TAILQ_FIRST (&_tx->ops) == NULL);
+		assert (TAILQ_FIRST (&_txn->ops) == NULL);
 		return 0;
 	}
 
 	//
-	// Проходим по всем операциям транзакции
+	// Последняя выполненная операция
 	//
-	TAILQ_FOREACH (bop, &_tx->ops, link)
+	struct box_op* bop_last = NULL;
+	//
+	// Проходим по всем операциям транзакции и подсчитываем число операций
+	// для записи в журнал
+	//
+	struct box_op* bop;
+	TAILQ_FOREACH (bop, &_txn->ops, link)
 	{
-		//
-		// Для операции обязательно должна быть задана таблица
-		//
-		assert (bop->object_space);
-
 		//
 		// Если к операции привязаны данные, то увеличиваем счётчики и запоминаем
 		// данную операцию на случай, если она окажется единственной с данными
 		//
-		if (bop->data_len > 0)
+		if (bop->object_space && (bop->data_len > 0))
 		{
-			single = bop;
-
-			len += bop->data_len;
+			bop_last = bop;
 			++count;
 		}
+#ifndef NDEBUG
 		//
-		// Иначе проверяем, что добавленные или обновлённые данные для этой операции
-		// во всех индексах отсутствуют
+		// Иначе проверяем, что данная операция ничего не изменяла или является
+		// операцией удаления объекта
 		//
 		else
 		{
@@ -2421,36 +2400,41 @@ box_submit (struct box_txn* _tx)
 			TAILQ_FOREACH (cell, &bop->cells, bop_link)
 				assert (cell->obj == NULL);
 		}
+#endif
 
 		//
 		// Увеличиваем общее количество изменённых в транзакции объектов
 		//
-		_tx->obj_affected += bop->obj_affected;
+		_txn->obj_affected += bop->obj_affected;
 	}
 
 	//
-	// Если никакие данные ни для одной операции не передавались, то выходим
+	// Если нет ни одной операции для записи в журнал
 	//
 	if (count == 0)
 	{
-		_tx->submit = 0;
+		_txn->submit = 0;
 		return 0;
 	}
 
 	//
-	// Если была обработана ровно одна операция с данными
+	// Если в журнал надо записать ровно одну операцию (указатель на которую
+	// запомнен в bop_last)
 	//
 	if (count == 1)
 	{
 		//
 		// Записываем данные в журнал с кодом операции в качестве тэга
 		//
-		_tx->submit = ([[_tx->box shard] submit:(single->op<<5)|TAG_WLOG len:single->data_len data:single->data] > 0) ? 1 : 0;
+		_txn->submit = ([[_txn->box shard] submit:(bop_last->op<<5)|TAG_WLOG len:bop_last->data_len data:bop_last->data] > 0) ? 1 : 0;
 	}
+	//
+	// Если в журнал надо записать несколько операций
+	//
 	else
 	{
 		//
-		// Буфер для записи данных обо всех выполненых операциях
+		// Буфер для записи данных об операциях
 		//
 		struct tbuf buf = TBUF (NULL, 0, fiber->pool);
 
@@ -2470,35 +2454,41 @@ box_submit (struct box_txn* _tx)
 		//
 		// Для каждой операции транзакции
 		//
-		TAILQ_FOREACH (bop, &_tx->ops, link)
+		TAILQ_FOREACH (bop, &_txn->ops, link)
 		{
 			//
-			// Проверяем, что в буфере хватит места под заголовок tlv-структуры,
-			// код операции и данные операции
+			// Операция должна выполнять модификацию данных
 			//
-			if (!tbuf_enough (&buf, sizeof (struct tlv) + sizeof (bop->op) + bop->data_len))
-				return -1;
+			if (bop->object_space && (bop->data_len > 0))
+			{
+				//
+				// Проверяем, что в буфере хватит места под заголовок tlv-структуры,
+				// код операции и данные операции
+				//
+				if (!tbuf_enough (&buf, sizeof (struct tlv) + sizeof (bop->op) + bop->data_len))
+					return -1;
 
-			//
-			// Добавляем в буфер заголовок tlv-структуры с тэгом
-			// одиночной операции
-			//
-			int off_op = tlv_add (&buf, BOX_OP);
+				//
+				// Добавляем в буфер заголовок tlv-структуры с тэгом
+				// одиночной операции
+				//
+				int off_op = tlv_add (&buf, BOX_OP);
 
-			//
-			// Добавляем в буфер код операции
-			//
-			tbuf_append (&buf, &bop->op, sizeof (bop->op));
+				//
+				// Добавляем в буфер код операции
+				//
+				tbuf_append (&buf, &bop->op, sizeof (bop->op));
 
-			//
-			// Добавляем в буфер данные операции
-			//
-			tbuf_append (&buf, bop->data, bop->data_len);
+				//
+				// Добавляем в буфер данные операции
+				//
+				tbuf_append (&buf, bop->data, bop->data_len);
 
-			//
-			// Фиксируем размер данных tlv-структуры
-			//
-			tlv_end (&buf, off_op);
+				//
+				// Фиксируем размер данных tlv-структуры
+				//
+				tlv_end (&buf, off_op);
+			}
 		}
 
 		//
@@ -2509,7 +2499,7 @@ box_submit (struct box_txn* _tx)
 		//
 		// Записываем данные из буфера в журнал с тэгом tlv
 		//
-		_tx->submit = ([[_tx->box shard] submit:tlv|TAG_WLOG len:tbuf_len (&buf) data:buf.ptr] > 0) ? 1 : 0;
+		_txn->submit = ([[_txn->box shard] submit:tlv|TAG_WLOG len:tbuf_len (&buf) data:buf.ptr] > 0) ? 1 : 0;
 	}
 
 	//
@@ -2521,13 +2511,13 @@ box_submit (struct box_txn* _tx)
 	//
 	// Если данные в журнал не были записаны
 	//
-	if (_tx->submit == 0)
+	if (_txn->submit == 0)
 		box_stat_collect (SUBMIT_ERROR, 1);
 
 	//
 	// Возвращаем количество записей в журнал или -1 если данные не были записаны
 	//
-	return _tx->submit ?: -1;
+	return _txn->submit ?: -1;
 }
 
 struct box_txn*
@@ -2542,17 +2532,17 @@ box_txn_alloc (u16 _shard_id, enum txn_mode _mode, const char* _name)
 	// Распределяем память под транзакцию в пуле сопрограммы и инициализируем
 	// её нулями
 	//
-	struct box_txn* tx = p0alloc (fiber->pool, sizeof (struct box_txn));
+	struct box_txn* txn = p0alloc (fiber->pool, sizeof (struct box_txn));
 
 	//
 	// Инициализируем данные транзакции
 	//
-	tx->box   = box_getSelfByID (_shard_id, false);
-	tx->id    = cnt++;
-	tx->mode  = _mode;
-	tx->state = UNDECIDED;
-	tx->fiber = fiber;
-	TAILQ_INIT (&tx->ops);
+	txn->box   = box_getSelfByID (_shard_id, false);
+	txn->id    = cnt++;
+	txn->mode  = _mode;
+	txn->state = UNDECIDED;
+	txn->fiber = fiber;
+	TAILQ_INIT (&txn->ops);
 
 	//
 	// Текущая исполняемая сопрограмма ещё не должна иметь ассоциированную транзакцию
@@ -2561,7 +2551,7 @@ box_txn_alloc (u16 _shard_id, enum txn_mode _mode, const char* _name)
 	//
 	// Привязываем транзакцию к сопрограмме
 	//
-	fiber->txn = tx;
+	fiber->txn = txn;
 
 	//
 	// Если задана расширенная статистика и это именованная транзакция
@@ -2571,29 +2561,32 @@ box_txn_alloc (u16 _shard_id, enum txn_mode _mode, const char* _name)
 		//
 		// Именуем транзакцию
 		//
-		tx->namelen = strlen (_name);
-		tx->name    = palloc (fiber->pool, tx->namelen);
-		memcpy ((void*)tx->name, _name, tx->namelen);
+		txn->namelen = strlen (_name);
+		txn->name    = palloc (fiber->pool, txn->namelen);
+		memcpy ((void*)txn->name, _name, txn->namelen);
 
 		//
 		// Фиксируем время запуска транзакции
 		//
-		tx->start = ev_time ();
+		txn->start = ev_time ();
 
-		say_debug2 ("%s: txn:%i/%p name:%*.s", __func__, tx->id, tx, (int)tx->namelen, tx->name);
+		say_debug2 ("%s: txn:%i/%p name:%*.s", __func__, txn->id, txn, (int)txn->namelen, txn->name);
 	}
 	else
 	{
-		say_debug2 ("%s: txn:%i/%p", __func__, tx->id, tx);
+		say_debug2 ("%s: txn:%i/%p", __func__, txn->id, txn);
 	}
 
-	return tx;
+	return txn;
 }
 
 #if CFG_lua_path || CFG_caml_path
 void
 box_proc_cb (struct netmsg_head* _wbuf, struct iproto* _request)
 {
+	assert (_wbuf);
+	assert (_request);
+
 	say_debug ("%s: op:0x%02x sync:%u", __func__, _request->msg_code, _request->sync);
 
 	//
@@ -2639,9 +2632,9 @@ box_proc_cb (struct netmsg_head* _wbuf, struct iproto* _request)
 	//
 	// Начинаем транзакцию и если это лидер шарда, то разрешаем чтение и запись
 	//
-	struct box_txn* tx = box_txn_alloc (_request->shard_id, RO, txnname.ptr);
-	if ([[tx->box shard] role] == SHARD_ROLE_LEADER)
-		tx->mode = RW;
+	struct box_txn* txn = box_txn_alloc (_request->shard_id, RO, txnname.ptr);
+	if ([[txn->box shard] role] == SHARD_ROLE_LEADER)
+		txn->mode = RW;
 
 	@try
 	{
@@ -2653,7 +2646,7 @@ box_proc_cb (struct netmsg_head* _wbuf, struct iproto* _request)
 		int ret = box_dispach_ocaml (_wbuf, _request);
 		if (ret == 0)
 		{
-			box_commit (tx);
+			box_commit (txn);
 			return;
 		}
 
@@ -2669,7 +2662,7 @@ box_proc_cb (struct netmsg_head* _wbuf, struct iproto* _request)
 		// её завершения
 		//
 		box_dispach_lua (_wbuf, _request);
-		box_commit (tx);
+		box_commit (txn);
 #endif
 	}
 	@catch (Error* e)
@@ -2678,11 +2671,12 @@ box_proc_cb (struct netmsg_head* _wbuf, struct iproto* _request)
 		// В случае ошибок откатываем транзакцию, печатаем сообщение и
 		// пробрасываем ошибку дальше
 		//
-		box_rollback (tx);
+		box_rollback (txn);
 
 		say_warn ("aborting proc request, [%s reason:\"%s\"] at %s:%d", [[e class] name], e->reason, e->file, e->line);
 		if (e->backtrace)
 			say_debug ("backtrace:\n%s", e->backtrace);
+
 		@throw;
 	}
 	@finally
@@ -2695,43 +2689,46 @@ box_proc_cb (struct netmsg_head* _wbuf, struct iproto* _request)
 void
 box_cb (struct netmsg_head* _wbuf, struct iproto* _request)
 {
+	assert (_wbuf);
+	assert (_request);
+
 	say_debug2 ("%s: c:%p op:0x%02x sync:%u", __func__, NULL, _request->msg_code, _request->sync);
 
 	//
 	// Создаём транзакцию для выполнения команд
 	//
-	struct box_txn* tx = box_txn_alloc (_request->shard_id, RW, box_op_name (_request->msg_code));
+	struct box_txn* txn = box_txn_alloc (_request->shard_id, RW, box_op_name (_request->msg_code));
 
 	//
-	// Выполнение команды
+	// Весь остальной блок выполняем в try, так как нужно корректно очистить
+	// транзакцию при любых вариантах событий
 	//
-	struct box_op* bop = NULL;
 	@try
 	{
 		//
 		// Для реплики команды модификации не доступны, её можно только читать
 		//
-		if ([[tx->box shard] role] != SHARD_ROLE_LEADER)
+		if ([[txn->box shard] role] != SHARD_ROLE_LEADER)
 			iproto_raise (ERR_CODE_NONMASTER, "replica is readonly");
 
 		//
 		// Если запущена длительная операция, то сообщаем, что команда не может
 		// быть выполнена
 		//
-		if ([tx->box opstate]&BOX_OPSTATE_LONG_OPERATION)
+		if ([txn->box opstate]&BOX_OPSTATE_LONG_OPERATION)
 			iproto_raise (ERR_CODE_NODE_IS_RO, "long operation in progress");
 
 		//
 		// Если запущена модификация структуры данных, то модифицировать сами
 		// данные нельзя
 		//
-		if (tx->box->mtxn.box)
+		if (txn->box->mtxn.box)
 			iproto_raise (ERR_CODE_NODE_IS_RO, "meta operation in progress");
 
 		//
 		// Выполняем операцию
 		//
-		bop = box_prepare (tx, _request->msg_code, _request->data, _request->data_len);
+		struct box_op* bop = box_prepare (txn, _request->msg_code, _request->data, _request->data_len);
 		if (!bop->object_space)
 			iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "ignored object space");
 
@@ -2739,7 +2736,7 @@ box_cb (struct netmsg_head* _wbuf, struct iproto* _request)
 		// Здесь все данные уже успешно изменены, поэтому пишем информацию об изменениях
 		// в журнал
 		//
-		if (box_submit (tx) == -1)
+		if (box_submit (txn) == -1)
 			iproto_raise (ERR_CODE_UNKNOWN_ERROR, "unable write wal row");
 
 		//
@@ -2750,7 +2747,7 @@ box_cb (struct netmsg_head* _wbuf, struct iproto* _request)
 		//
 		// Добавляем в ответ количество изменённых записей
 		//
-		net_add_iov_dup (_wbuf, &tx->obj_affected, sizeof (u32));
+		net_add_iov_dup (_wbuf, &txn->obj_affected, sizeof (txn->obj_affected));
 
 		//
 		// Если установлен флаг запроса записи как результата выполнения операции и есть
@@ -2767,7 +2764,7 @@ box_cb (struct netmsg_head* _wbuf, struct iproto* _request)
 		//
 		// Фиксируем транзакцию
 		//
-		box_commit (tx);
+		box_commit (txn);
 	}
 	@catch (Error* e)
 	{
@@ -2777,8 +2774,8 @@ box_cb (struct netmsg_head* _wbuf, struct iproto* _request)
 		if (e->file)
 		{
 			say_warn ("aborting txn, [%s reason:\"%s\"] at %s:%d peer:%s",
-				 [[e class] name], e->reason, e->file, e->line,
-				 net_fd_name (container_of (_wbuf, struct netmsg_io, wbuf)->fd));
+					  [[e class] name], e->reason, e->file, e->line,
+					  net_fd_name (container_of (_wbuf, struct netmsg_io, wbuf)->fd));
 
 			if (e->backtrace)
 				say_debug ("backtrace:\n%s", e->backtrace);
@@ -2787,7 +2784,7 @@ box_cb (struct netmsg_head* _wbuf, struct iproto* _request)
 		//
 		// Откатываем транзакцию
 		//
-		box_rollback (tx);
+		box_rollback (txn);
 
 		//
 		// Пробрасываем исключение выше по стеку
@@ -2799,6 +2796,9 @@ box_cb (struct netmsg_head* _wbuf, struct iproto* _request)
 void
 box_select_cb (struct netmsg_head* _wbuf, struct iproto* _request)
 {
+	assert (_wbuf);
+	assert (_request);
+
 	say_debug ("%s: select from shard:%"PRIu16, __func__, _request->shard_id);
 
 	//
@@ -2845,9 +2845,6 @@ box_select_cb (struct netmsg_head* _wbuf, struct iproto* _request)
 		if (indexn > MAX_IDX)
 			iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "index too big");
 
-		if (cfg.box_extended_stat && (osp->statbase > -1))
-			stat_sum_static (osp->statbase, BSS_SELECT_IDX0+indexn, 1);
-
 		//
 		// Индекс для выборки
 		//
@@ -2859,11 +2856,17 @@ box_select_cb (struct netmsg_head* _wbuf, struct iproto* _request)
 		// Статистика по количеству запрошенных ключей
 		//
 		box_stat_collect (SELECT_KEYS, count);
+
 		//
 		// Для расширенной статистики
 		//
 		if (cfg.box_extended_stat && (osp->statbase > -1))
 		{
+			//
+			// Статистика запросов по индексу
+			//
+			stat_sum_static (osp->statbase, BSS_SELECT_IDX0+indexn, 1);
+
 			//
 			// Статистика по использованию индекса
 			//
@@ -2888,7 +2891,7 @@ box_select_cb (struct netmsg_head* _wbuf, struct iproto* _request)
 		iproto_reply_fixup (_wbuf, reply);
 
 		//
-		// Статистика
+		// Статистика по попаданию в индекс
 		//
 		box_stat_collect (SELECT_TUPLES, found);
 		if (cfg.box_extended_stat && (osp->statbase > -1))

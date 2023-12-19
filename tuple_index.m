@@ -29,10 +29,10 @@
 #import <mod/box/tuple_index.h>
 
 /**
- * @brief Конструктор узла индекса по заданному полю записи типа 32х битное целое
+ * @brief Конструктор ключа индекса по 32х-битному полю записи
  *
  * @param _obj объект, который индексируется
- * @param _node конструируемый узел индекса
+ * @param _node конструируемый ключ индекса
  * @param _arg номер поля записи, по которому выполняется индексирование
  */
 static struct index_node*
@@ -47,7 +47,7 @@ box_tuple_u32_dtor (struct tnt_object* _obj, struct index_node* _node, void* _ar
 	// Получаем указатель на индексируемое поле и проверяем его валидность
 	//
 	u8* f = tuple_field (_obj, n);
-	if (f == NULL)
+	if (!f)
 		index_raise ("cardinality too small");
 	if (*f != sizeof (u32))
 		index_raise ("expected u32");
@@ -58,7 +58,7 @@ box_tuple_u32_dtor (struct tnt_object* _obj, struct index_node* _node, void* _ar
 	_node->obj = _obj;
 
 	//
-	// Устанавливаем данные индекса
+	// Устанавливаем значение ключа
 	//
 	_node->key.u32 = *(u32*)(f + 1);
 
@@ -66,10 +66,10 @@ box_tuple_u32_dtor (struct tnt_object* _obj, struct index_node* _node, void* _ar
 }
 
 /**
- * @brief Конструктор узла индекса по заданному полю записи типа 64х битное целое
+ * @brief Конструктор ключа индекса по 64х-битному полю записи
  *
  * @param _obj объект, который индексируется
- * @param _node конструируемый узел индекса
+ * @param _node конструируемый ключ индекса
  * @param _arg номер поля записи, по которому выполняется индексирование
  */
 static struct index_node*
@@ -84,7 +84,7 @@ box_tuple_u64_dtor (struct tnt_object* _obj, struct index_node* _node, void* _ar
 	// Получаем указатель на индексируемое поле и проверяем его валидность
 	//
 	u8* f = tuple_field (_obj, n);
-	if (f == NULL)
+	if (!f)
 		index_raise ("cardinality too small");
 	if (*f != sizeof (u64))
 		index_raise ("expected u64");
@@ -95,7 +95,7 @@ box_tuple_u64_dtor (struct tnt_object* _obj, struct index_node* _node, void* _ar
 	_node->obj = _obj;
 
 	//
-	// Устанавливаем данные индекса
+	// Устанавливаем значение ключа
 	//
 	_node->key.u64 = *(u64*)(f + 1);
 
@@ -103,11 +103,16 @@ box_tuple_u64_dtor (struct tnt_object* _obj, struct index_node* _node, void* _ar
 }
 
 /**
- * @brief Конструктор узла индекса по заданному полю записи типа строка
+ * @brief Конструктор ключа индекса по многобайтному полю записи
  *
  * @param _obj объект, который индексируется
- * @param _node конструируемый узел индекса
+ * @param _node конструируемый ключ индекса
  * @param _arg номер поля записи, по которому выполняется индексирование
+ *
+ * Для значений поля, размер которых больше 14 байт, следует учитывать, что
+ * ключ индекса хранит внутри себя только начальную 14-байтную часть значения
+ * поля. Для остальной части хранится указатель на область памяти непосредственно
+ * в записи.
  */
 static struct index_node*
 box_tuple_lstr_dtor (struct tnt_object* _obj, struct index_node* _node, void* _arg)
@@ -121,7 +126,7 @@ box_tuple_lstr_dtor (struct tnt_object* _obj, struct index_node* _node, void* _a
 	// Получаем указатель на индексируемое поле и проверяем его валидность
 	//
 	u8* f = tuple_field (_obj, n);
-	if (f == NULL)
+	if (!f)
 		index_raise ("cardinality too small");
 	size_t size = LOAD_VARINT32 (f);
 	if (size > 0xffff)
@@ -133,7 +138,7 @@ box_tuple_lstr_dtor (struct tnt_object* _obj, struct index_node* _node, void* _a
 	_node->obj = _obj;
 
 	//
-	// Устанавливаем данные индекса
+	// Устанавливаем значение ключа
 	//
 	set_lstr_field (&_node->key, size, f);
 
@@ -141,17 +146,17 @@ box_tuple_lstr_dtor (struct tnt_object* _obj, struct index_node* _node, void* _a
 }
 
 /**
- * @brief Конструктор узла индекса по общему описанию
+ * @brief Конструктор ключа индекса по его описанию
  *
  * @param _obj объект, который индексируется
- * @param _node конструируемый узел индекса
+ * @param _node конструируемый ключ индекса
  * @param _arg общее описание индекса
  */
 static struct index_node*
 box_tuple_gen_dtor (struct tnt_object* _obj, struct index_node* _node, void* _arg)
 {
 	//
-	// Общее описание индекса
+	// Описание индекса
 	//
 	struct index_conf* desc = (struct index_conf*)_arg;
 
@@ -161,7 +166,7 @@ box_tuple_gen_dtor (struct tnt_object* _obj, struct index_node* _node, void* _ar
 	_node->obj = _obj;
 
 	//
-	// Если проиндексировано одно поле
+	// Если запись индексируется по одному полю
 	//
 	if (desc->cardinality == 1)
 	{
@@ -169,7 +174,7 @@ box_tuple_gen_dtor (struct tnt_object* _obj, struct index_node* _node, void* _ar
 		// Получаем указатель на индексируемое поле и проверяем его валидность
 		//
 		u8* f = tuple_field (_obj, desc->field[0].index);
-		if (f == NULL)
+		if (!f)
 			index_raise ("cardinality too small");
 
 		//
@@ -178,7 +183,7 @@ box_tuple_gen_dtor (struct tnt_object* _obj, struct index_node* _node, void* _ar
 		u32 len = LOAD_VARINT32 (f);
 
 		//
-		// Устанавливаем данные индекса
+		// Устанавливаем значение ключа
 		//
 		gen_set_field (&_node->key, desc->field[0].type, len, f);
 
@@ -186,8 +191,7 @@ box_tuple_gen_dtor (struct tnt_object* _obj, struct index_node* _node, void* _ar
 	}
 
 	//
-	// Если количество полей записи меньше минимального количества
-	// полей записи для индексации
+	// Если количество полей записи меньше количества полей для индексации
 	//
 	if (tuple_cardinality (_obj) < desc->min_tuple_cardinality)
 		index_raise ("cardinality too small");
@@ -198,14 +202,12 @@ box_tuple_gen_dtor (struct tnt_object* _obj, struct index_node* _node, void* _ar
 	u8* data = tuple_data (_obj);
 
 	//
-	// Проходим по всем полям записи пока не будут записаны в узел все
-	// индексируемые поля
+	// Проходим по всем полям записи и конструируем значение ключа индекса
 	//
-	// Для построения сложного индекса используется специальный маппинг,
-	// который позволяет построить описание узла индекса при последовательном
-	// проходе полей записи. Это сделано для ускорения построения узла индекса,
-	// так как поля в индексе могут быть указаны не в том порядке, в котором
-	// они встречаются в записи
+	// Для построения сложного индекса используется специальный маппинг, который
+	// позволяет построить ключ индекса при последовательном проходе полей записи.
+	// Это сделано для ускорения построения ключа индекса, так как поля в индексе
+	// могут быть указаны не в том порядке, в котором они встречаются в записи
 	//
 	for (int i = 0, j = 0; (i < desc->cardinality) && (j < tuple_cardinality (_obj)); ++j)
 	{
@@ -220,18 +222,18 @@ box_tuple_gen_dtor (struct tnt_object* _obj, struct index_node* _node, void* _ar
 		struct index_field_desc* field = &desc->field[(int)desc->fill_order[i]];
 
 		//
-		// Если найдено поле, включённое в индекс
+		// Если данное запись индексируется по данному полю
 		//
 		//
 		if (j == field->index)
 		{
 			//
-			// Заполняем данные узла индекса
+			// Заполняем очередную часть ключа индекса
 			//
 			gen_set_field ((void*)&_node->key + field->offset, field->type, len, data);
 
 			//
-			// Переходим к описанию следующего индексируемого поля
+			// Переходим к следующему индексируемому поля
 			//
 			++i;
 		}
@@ -245,6 +247,9 @@ box_tuple_gen_dtor (struct tnt_object* _obj, struct index_node* _node, void* _ar
 	return (struct index_node*)_node;
 }
 
+/**
+ * @brief Конфигурация конструктора ключа индекса
+ */
 struct dtor_conf*
 box_tuple_dtor (void)
 {
@@ -260,7 +265,7 @@ box_tuple_dtor (void)
 }
 
 /**
- * @brief Описание типа состоящее из его кода и вариантов
+ * @brief Описание типа индексируемых данных, состоящее из его кода и вариантов
  *        текстового представления
  */
 typedef struct
@@ -294,7 +299,7 @@ static typenames* one_column_types = (typenames[])
 };
 
 /**
- * @brief Определение типов для многоколоночных индексов
+ * @brief Определение типов для составных индексов
  */
 static typenames* many_column_types = (typenames[])
 {
@@ -315,13 +320,13 @@ extern void out_warning (int _v, char* _format, ...);
 /**
  * @brief Проверка эквивалентности строк
  */
-#define eq(_s1, _s2) (strcmp ((_s1), (_s2)) == 0)
+#define eq(_s1, _s2) (strcasecmp ((_s1), (_s2)) == 0)
 
 /**
  * @brief Реакция на ошибку в зависимости от значения параметра @a _do_panic
  *
  * Только для использования в функции cfg_box2index_conf, так как завязана на
- * имена передаваемых в неё параметров
+ * имена передаваемых в неё параметров.
  */
 #define exception(_fmt, ...)                                                   \
 	do                                                                         \

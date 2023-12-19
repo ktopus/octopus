@@ -246,7 +246,7 @@ int tuple_valid (struct tnt_object* _obj);
  * Работает только для реальных объектов, для списков версий (box_phi) не
  * работает.
  */
-int tuple_bsize (const struct tnt_object* _obj);
+int tuple_bsize (struct tnt_object* _obj);
 
 /**
  * @brief Количество полей объекта
@@ -255,7 +255,7 @@ int tuple_bsize (const struct tnt_object* _obj);
  * либо объект от предыдущего коммита, либо первый добавленный объект, если объекта
  * на момент завершения предыдущего коммита не существовало).
  */
-int tuple_cardinality (const struct tnt_object* _obj);
+int tuple_cardinality (struct tnt_object* _obj);
 
 /**
  * @brief Данные объекта
@@ -295,8 +295,10 @@ void net_tuple_add (struct netmsg_head* _h, struct tnt_object* _obj);
 struct box_phi* phi_alloc (Index<BasicIndex>* _index, struct tnt_object* _obj, struct box_op* _bop);
 
 /**
- * @brief Создать структуру для фиксации новой версии объекта для заданного
- *        списка версий, версии объекта и операции
+ * @brief Создать новую версию объекта и включить её в список версий в индексе
+ *
+ * В список изменений, сделанных операцией данная версия не включается, это
+ * нужно делать отдельно.
  */
 struct box_phi_cell* phi_cell_alloc (struct box_phi* _phi, struct tnt_object* _obj, struct box_op* _bop);
 
@@ -314,14 +316,13 @@ void phi_free (struct box_phi* _phi);
 void phi_cell_free (struct box_phi_cell* _cell);
 
 /**
- * @brief Первый актуальный объект для данного объекта индекса
+ * @brief Первый актуальный объект для данного объекта в списке версий
  *
- * Возвращается либо объект до начала транзакции, либо первый актуальный
- * объект в рамках данной транзакции. Сколько бы изменений в дальнейшем не
- * вносилось бы в данный объект индекса в рамках данной транзакции всегда
- * будет возвращаться один и тот же объект.
+ * Возвращается либо объект до начала изменений, либо первый актуальный объект
+ * в рамках сделанных изменений. Нужно учитывать, что при частичном коммите
+ * списка изменений данный объект будет меняться.
  */
-struct tnt_object* phi_obj (const struct tnt_object* _obj);
+struct tnt_object* phi_obj (struct tnt_object* _obj);
 
 /**
  * @brief Первая версия объекта индекса в рамках данной транзакции

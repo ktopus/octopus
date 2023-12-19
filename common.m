@@ -1,27 +1,10 @@
-/*
- * Copyright (C) 2010, 2011, 2012, 2013, 2014, 2016, 2017 Mail.RU
- * Copyright (C) 2010, 2011, 2012, 2013, 2014, 2016, 2017 Yuriy Vostrikov
+/**
+ * @file
+ * @brief Общие функции
+ * @author Yuriy Vostrikov
+ * @author Sergey N. Yatskevich <syatskevich@mail.ru>
  *
- * Redistribution and use in source and binary forms, with or without
- * modification, are permitted provided that the following conditions
- * are met:
- * 1. Redistributions of source code must retain the above copyright
- *    notice, this list of conditions and the following disclaimer.
- * 2. Redistributions in binary form must reproduce the above copyright
- *    notice, this list of conditions and the following disclaimer in the
- *    documentation and/or other materials provided with the distribution.
- *
- * THIS SOFTWARE IS PROVIDED BY AUTHOR AND CONTRIBUTORS ``AS IS'' AND
- * ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
- * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
- * ARE DISCLAIMED.  IN NO EVENT SHALL AUTHOR OR CONTRIBUTORS BE LIABLE
- * FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
- * DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS
- * OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
- * HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
- * LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY
- * OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
- * SUCH DAMAGE.
+ * @copyright Mail.RU
  */
 #include <stdlib.h>
 #include <stdio.h>
@@ -59,13 +42,13 @@ object_space_fill_stat_names (u16 _sid, struct object_space* _osp)
 	//
 	// Заполняем временную таблицу
 	//
-	snprintf (buf, sizeof (buf) - 1, "OP_INSERT:%d", _osp->n);
+	snprintf (buf, sizeof (buf) - 1, "INSERT_%d", _osp->n);
 	names[BSS_INSERT] = xstrdup (buf);
 
-	snprintf (buf, sizeof (buf) - 1, "OP_UPDATE:%d", _osp->n);
+	snprintf (buf, sizeof (buf) - 1, "UPDATE_%d", _osp->n);
 	names[BSS_UPDATE] = xstrdup (buf);
 
-	snprintf (buf, sizeof (buf) - 1, "OP_DELETE:%d", _osp->n);
+	snprintf (buf, sizeof (buf) - 1, "DELETE_%d", _osp->n);
 	names[BSS_DELETE] = xstrdup (buf);
 
 	for (int i = 0; i < MAX_IDX; ++i)
@@ -86,7 +69,7 @@ object_space_fill_stat_names (u16 _sid, struct object_space* _osp)
 	//
 	// Регистрируем имена в базе данных раздельно по каждому шарду
 	//
-	snprintf (buf, sizeof (buf) - 1, "box[%"PRIu16"]", _sid);
+	snprintf (buf, sizeof (buf) - 1, "box_%"PRIu16, _sid);
 	_osp->statbase = stat_register_static (buf, names, BSS_MAX);
 
 	//

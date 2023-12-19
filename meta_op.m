@@ -1,27 +1,10 @@
-/*
- * Copyright (C) 2015, 2016 Mail.RU
- * Copyright (C) 2015, 2016 Yuriy Vostrikov
+/**
+ * @file
+ * @brief Реализация выполнения операций над структурой данных
+ * @author Yuriy Vostrikov
+ * @author Sergey N. Yatskevich <syatskevich@mail.ru>
  *
- * Redistribution and use in source and binary forms, with or without
- * modification, are permitted provided that the following conditions
- * are met:
- * 1. Redistributions of source code must retain the above copyright
- *    notice, this list of conditions and the following disclaimer.
- * 2. Redistributions in binary form must reproduce the above copyright
- *    notice, this list of conditions and the following disclaimer in the
- *    documentation and/or other materials provided with the distribution.
- *
- * THIS SOFTWARE IS PROVIDED BY AUTHOR AND CONTRIBUTORS ``AS IS'' AND
- * ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
- * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
- * ARE DISCLAIMED.  IN NO EVENT SHALL AUTHOR OR CONTRIBUTORS BE LIABLE
- * FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
- * DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS
- * OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
- * HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
- * LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY
- * OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
- * SUCH DAMAGE.
+ * @copyright Mail.RU
  */
 #include <stdint.h>
 
@@ -41,6 +24,8 @@
 static void
 link_index (struct object_space* _osp)
 {
+	assert (_osp);
+
 	Index* index = _osp->index[0];
 	for (int i = 1; i < nelem (_osp->index); ++i)
 	{
@@ -61,6 +46,9 @@ link_index (struct object_space* _osp)
 static void __attribute__((noinline))
 create_index_fill (Index<BasicIndex>* _from, Index<BasicIndex>* _to, bool _unique, u32 _blimit)
 {
+	assert (_from);
+	assert (_to);
+
 	say_debug ("%s", __func__);
 
 	//
@@ -133,13 +121,13 @@ create_index_fill_fb (va_list _ap)
 	//
 	// Транзакция построения индекса
 	//
-	struct box_meta_txn* tx = va_arg (_ap, struct box_meta_txn*);
-	assert (tx);
-	assert (tx->box);
-	assert (tx->object_space);
-	assert (tx->object_space->index[0]);
-	assert (tx->index);
-	assert (tx->index != tx->object_space->index[0]);
+	struct box_meta_txn* txn = va_arg (_ap, struct box_meta_txn*);
+	assert (txn);
+	assert (txn->box);
+	assert (txn->object_space);
+	assert (txn->object_space->index[0]);
+	assert (txn->index);
+	assert (txn->index != txn->object_space->index[0]);
 
 	//
 	// Признак необходимости проверки дубликатов индексируемых данных
@@ -169,20 +157,20 @@ create_index_fill_fb (va_list _ap)
 	// Индицируем запуск длительной операции без блокировки запросов на
 	// выборку данных
 	//
-	tx->box->long_opstate = BOX_OPSTATE_LONG_OPERATION;
+	txn->box->long_opstate = BOX_OPSTATE_LONG_OPERATION;
 
 	@try
 	{
 		//
 		// Первичный индекс таблицы
 		//
-		Index<BasicIndex>* pk = tx->object_space->index[0];
+		Index<BasicIndex>* pk = txn->object_space->index[0];
 		assert (pk);
 
 		//
 		// Cтроим новый индекс с периодической передачей управления
 		//
-		create_index_fill (pk, tx->index, unique, cfg.long_op_batch_limit);
+		create_index_fill (pk, txn->index, unique, cfg.long_op_batch_limit);
 
 		//
 		// Если индексация была вызвана запросом клиента, то записываем её данные
@@ -194,7 +182,7 @@ create_index_fill_fb (va_list _ap)
 			//
 			// При успехе индексации записываем изменения в журнал
 			//
-			if (![[tx->box shard] submit:(req->msg_code<<5)|TAG_WLOG len:req->data_len data:req->data])
+			if (![[txn->box shard] submit:(req->msg_code<<5)|TAG_WLOG len:req->data_len data:req->data])
 			{
 				box_stat_collect (SUBMIT_ERROR, 1);
 
@@ -210,7 +198,7 @@ create_index_fill_fb (va_list _ap)
 		//
 		// В случае ошибок на этапе индексации откатываем транзакцию
 		//
-		box_meta_rollback (tx);
+		box_meta_rollback (txn);
 
 		//
 		// FIXME: здесь надо где-то запомнить результат выполнения транзакции,
@@ -224,7 +212,7 @@ create_index_fill_fb (va_list _ap)
 		//
 		// В случае ошибок на этапе индексации откатываем транзакцию
 		//
-		box_meta_rollback (tx);
+		box_meta_rollback (txn);
 
 		//
 		// FIXME: здесь надо где-то запомнить результат выполнения транзакции,
@@ -241,11 +229,11 @@ create_index_fill_fb (va_list _ap)
 		// считаем фатальной ошибкой, так как они возникли уже после записи
 		// информации о команде в журнал
 		//
-		box_meta_commit (tx);
+		box_meta_commit (txn);
 
 		//
 		// FIXME: здесь надо где-то запомнить результат выполнения транзакции
-		//        чтобы клиенты могли сообщить об этом
+		//        чтобы клиенты могли узнать об нём
 		//
 	}
 	@catch (Error* e)
@@ -271,9 +259,9 @@ create_index_fill_fb (va_list _ap)
 static u32
 drop_osp (struct object_space* _osp, u32 _blimit)
 {
-	say_debug ("%s", __func__);
-
 	assert (_osp);
+
+	say_debug ("%s", __func__);
 
 	//
 	// Сначала удаляем все данные из таблицы с подсчётом числа удалённых
@@ -385,9 +373,9 @@ drop_osp_fb (va_list _ap)
 static void
 drop_osp_run (struct object_space *_osp, int _blimit)
 {
-	say_debug ("%s", __func__);
-
 	assert (_osp);
+
+	say_debug ("%s", __func__);
 
 	//
 	// Если число записей в таблице больше лимита на выполнение длительной
@@ -418,8 +406,10 @@ drop_osp_run (struct object_space *_osp, int _blimit)
  * @brief Создание таблицы
  */
 static void __attribute__((noinline))
-prepare_create_osp (struct box_meta_txn* _tx, int _n, struct tbuf* _data)
+prepare_create_osp (struct box_meta_txn* _txn, int _n, struct tbuf* _data)
 {
+	assert (_txn);
+
 	say_debug ("%s n:%i", __func__, _n);
 
 	//
@@ -437,13 +427,13 @@ prepare_create_osp (struct box_meta_txn* _tx, int _n, struct tbuf* _data)
 	//
 	// Проверяем корректность номера таблицы
 	//
-	if ((_n < 0) || (_n > nelem (_tx->box->object_space_registry) - 1))
+	if ((_n < 0) || (_n > nelem (_txn->box->object_space_registry) - 1))
 		iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "bad namespace number %i", _n);
 
 	//
 	// Проверяем существование таблицы с заданным номером
 	//
-	if (_tx->box->object_space_registry[(int)_n])
+	if (_txn->box->object_space_registry[(int)_n])
 		iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "object_space %i is exists", _n);
 
 	//
@@ -469,24 +459,24 @@ prepare_create_osp (struct box_meta_txn* _tx, int _n, struct tbuf* _data)
 	// Создаём таблицу. Здесь если не хватит памяти, то программа просто
 	// упадёт
 	//
-	_tx->object_space              = xcalloc (1, sizeof (struct object_space));
-	_tx->object_space->n           = _n;
-	_tx->object_space->cardinality = cardinalty;
-	_tx->object_space->snap        = _tx->flags&1;
-	_tx->object_space->wal         = _tx->flags&2;
-	_tx->object_space->statbase    = -1;
+	_txn->object_space              = xcalloc (1, sizeof (struct object_space));
+	_txn->object_space->n           = _n;
+	_txn->object_space->cardinality = cardinalty;
+	_txn->object_space->snap        = _txn->flags&1;
+	_txn->object_space->wal         = _txn->flags&2;
+	_txn->object_space->statbase    = -1;
 
 	//
 	// Привязываем первичный индекс к таблице. Здесь связывать индексы в список
 	// с помощью link_index не нужно, так как он один и его не с кем связывать
 	//
-	_tx->object_space->index[0] = pk;
+	_txn->object_space->index[0] = pk;
 
 	//
 	// Проверяем корректность созданной таблицы
 	//
-	assert (_tx->object_space->snap);
-	assert (_tx->object_space->wal);
+	assert (_txn->object_space->snap);
+	assert (_txn->object_space->wal);
 }
 
 /**
@@ -498,14 +488,16 @@ prepare_create_osp (struct box_meta_txn* _tx, int _n, struct tbuf* _data)
  *       требуется.
  */
 static void __attribute__((noinline))
-prepare_create_index (struct box_meta_txn* _tx, int _n, struct tbuf* _data, struct iproto* _request)
+prepare_create_index (struct box_meta_txn* _txn, int _n, struct tbuf* _data, struct iproto* _request)
 {
+	assert (_txn);
+
 	say_debug ("%s", __func__);
 
 	//
 	// Таблица, для которой создаётся индекс
 	//
-	_tx->object_space = object_space (_tx->box, _n);
+	_txn->object_space = object_space (_txn->box, _n);
 
 	//
 	// Читаем номер индекса
@@ -528,7 +520,7 @@ prepare_create_index (struct box_meta_txn* _tx, int _n, struct tbuf* _data, stru
 	//
 	// Проверяем существование индекса с заданным номером
 	//
-	if (_tx->object_space->index[(int)ic.n])
+	if (_txn->object_space->index[(int)ic.n])
 		iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "index already exists");
 
 	//
@@ -549,19 +541,19 @@ prepare_create_index (struct box_meta_txn* _tx, int _n, struct tbuf* _data, stru
 	// первичный ключ, чтобы преобразовать индекс в уникальный
 	//
 	if (!ic.unique)
-		index_conf_merge_unique (&ic, &_tx->object_space->index[0]->conf);
+		index_conf_merge_unique (&ic, &_txn->object_space->index[0]->conf);
 
 	//
 	// Создаём индекс таблицы
 	//
-	_tx->index = [Index new_conf:&ic dtor:box_tuple_dtor ()];
-	if (!_tx->index)
+	_txn->index = [Index new_conf:&ic dtor:box_tuple_dtor ()];
+	if (!_txn->index)
 		iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "can't create index");
 
 	//
 	// Первичный индекс таблицы, который содержит полный список объектов
 	//
-	Index<BasicIndex>* pk = _tx->object_space->index[0];
+	Index<BasicIndex>* pk = _txn->object_space->index[0];
 	assert (pk);
 
 	//
@@ -575,8 +567,8 @@ prepare_create_index (struct box_meta_txn* _tx, int _n, struct tbuf* _data, stru
 	//
 	if ((cfg.long_op_batch_limit > 0) && (pk_size > (u32)cfg.long_op_batch_limit))
 	{
-		_tx->box->long_op = fiber_create ("box/create_index", create_index_fill_fb, _tx, (int)unique, _request);
-		if (!_tx->box->long_op)
+		_txn->box->long_op = fiber_create ("box/create_index", create_index_fill_fb, _txn, (int)unique, _request);
+		if (!_txn->box->long_op)
 			iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "can't run fiber to create index");
 	}
 	//
@@ -585,7 +577,7 @@ prepare_create_index (struct box_meta_txn* _tx, int _n, struct tbuf* _data, stru
 	//
 	else if (pk_size > 0)
 	{
-		create_index_fill (pk, _tx->index, unique, 0);
+		create_index_fill (pk, _txn->index, unique, 0);
 	}
 	//
 	// Иначе данных нет и добавлять в индекс нечего
@@ -598,11 +590,13 @@ prepare_create_index (struct box_meta_txn* _tx, int _n, struct tbuf* _data, stru
  * @brief Подготовить таблицу для удаления
  */
 static void __attribute__((noinline))
-prepare_drop_osp (struct box_meta_txn* _tx, int _n)
+prepare_drop_osp (struct box_meta_txn* _txn, int _n)
 {
+	assert (_txn);
+
 	say_debug ("%s", __func__);
 
-	_tx->object_space = object_space (_tx->box, _n);
+	_txn->object_space = object_space (_txn->box, _n);
 
 	say_debug ("%s done", __func__);
 }
@@ -611,15 +605,17 @@ prepare_drop_osp (struct box_meta_txn* _tx, int _n)
  * @brief Подготовить таблицу для очистки
  */
 static void __attribute__((noinline))
-prepare_truncate_osp (struct box_meta_txn* _tx, int _n)
+prepare_truncate_osp (struct box_meta_txn* _txn, int _n)
 {
+	assert (_txn);
+
 	say_debug ("%s", __func__);
 
 	//
 	// Таблица для очистки (здесь проверяется валидность _n и наличие таблицы
 	// и может быть выброшено исключение)
 	//
-	struct object_space* osp = object_space (_tx->box, _n);
+	struct object_space* osp = object_space (_txn->box, _n);
 
 	//
 	// Создаём пустую копию очищаемой таблицы но без индексов, которые
@@ -629,9 +625,9 @@ prepare_truncate_osp (struct box_meta_txn* _tx, int _n)
 	// к той же статистике. Это надо учитывать при подмене и не пересоздавать
 	// статистику
 	//
-	_tx->object_space = xcalloc (1, sizeof (*osp));
-	memcpy (_tx->object_space, osp, sizeof (*osp));
-	memset (_tx->object_space->index, 0, sizeof (_tx->object_space->index));
+	_txn->object_space = xcalloc (1, sizeof (*osp));
+	memcpy (_txn->object_space, osp, sizeof (*osp));
+	memset (_txn->object_space->index, 0, sizeof (_txn->object_space->index));
 
 	//
 	// Создаём для новой таблицы пустые индексы по образцу индексов
@@ -642,20 +638,20 @@ prepare_truncate_osp (struct box_meta_txn* _tx, int _n)
 		//
 		// Создаём новый индекс с той же конфигурацией
 		//
-		_tx->object_space->index[(int)idx->conf.n] = [Index new_conf:&idx->conf dtor:box_tuple_dtor ()];
+		_txn->object_space->index[(int)idx->conf.n] = [Index new_conf:&idx->conf dtor:box_tuple_dtor ()];
 
 		//
 		// Здесь не может быть ошибок, так как если не хватает памяти, то
 		// программа просто упадёт, а конфигурации индексов гарантировано
 		// валидны
 		//
-		assert (_tx->object_space->index[(int)idx->conf.n]);
+		assert (_txn->object_space->index[(int)idx->conf.n]);
 	}
 
 	//
 	// Перестраиваем список индексов для новой таблицы
 	//
-	link_index (_tx->object_space);
+	link_index (_txn->object_space);
 
 	say_debug ("%s done", __func__);
 }
@@ -664,14 +660,16 @@ prepare_truncate_osp (struct box_meta_txn* _tx, int _n)
  * @brief Подготовить индекс для удаления
  */
 static void __attribute__((noinline))
-prepare_drop_index (struct box_meta_txn* _tx, int _n, struct tbuf* _data)
+prepare_drop_index (struct box_meta_txn* _txn, int _n, struct tbuf* _data)
 {
+	assert (_txn);
+
 	say_debug ("%s", __func__);
 
 	//
 	// Таблица, в которой удаляется индекс
 	//
-	_tx->object_space = object_space (_tx->box, _n);
+	_txn->object_space = object_space (_txn->box, _n);
 
 	//
 	// Номер удаляемого индекса
@@ -681,7 +679,7 @@ prepare_drop_index (struct box_meta_txn* _tx, int _n, struct tbuf* _data)
 	//
 	// Индекс должен попадать в диапазон
 	//
-	if ((i < 0) || (i > nelem (_tx->object_space->index)))
+	if ((i < 0) || (i > nelem (_txn->object_space->index)))
 		iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "bad index num");
 
 	//
@@ -693,12 +691,12 @@ prepare_drop_index (struct box_meta_txn* _tx, int _n, struct tbuf* _data)
 	//
 	// Индекс для удаления
 	//
-	_tx->index = _tx->object_space->index[i];
+	_txn->index = _txn->object_space->index[i];
 
 	//
 	// Проверяем наличие индекса для удаления
 	//
-	if (!_tx->index)
+	if (!_txn->index)
 		iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "attemp to drop non existent index");
 }
 
@@ -754,8 +752,10 @@ box_meta_drop_osps_fb (va_list _ap)
 }
 
 void
-box_meta_prepare (struct box_meta_txn* _tx, struct tbuf* _data, struct iproto* _request)
+box_meta_prepare (struct box_meta_txn* _txn, struct tbuf* _data, struct iproto* _request)
 {
+	assert (_txn);
+
 	//
 	// Таблица для модификации
 	//
@@ -764,123 +764,123 @@ box_meta_prepare (struct box_meta_txn* _tx, struct tbuf* _data, struct iproto* _
 	//
 	// Флаги операции
 	//
-	_tx->flags = read_u32 (_data);
+	_txn->flags = read_u32 (_data);
 
 	//
 	// В зависимости от кода операции
 	//
-	switch (_tx->op)
+	switch (_txn->op)
 	{
 		case CREATE_OBJECT_SPACE:
-			prepare_create_osp (_tx, n, _data);
+			prepare_create_osp (_txn, n, _data);
 			break;
 
 		case CREATE_INDEX:
-			prepare_create_index (_tx, n, _data, _request);
+			prepare_create_index (_txn, n, _data, _request);
 			break;
 
 		case DROP_OBJECT_SPACE:
-			prepare_drop_osp (_tx, n);
+			prepare_drop_osp (_txn, n);
 			break;
 
 		case TRUNCATE:
-			prepare_truncate_osp (_tx, n);
+			prepare_truncate_osp (_txn, n);
 			break;
 
 		case DROP_INDEX:
-			prepare_drop_index (_tx, n, _data);
+			prepare_drop_index (_txn, n, _data);
 			break;
 
 		default:
-			raise_fmt ("unknown op:%"PRIu16, _tx->op);
+			raise_fmt ("unknown op:%"PRIu16, _txn->op);
 	}
 }
 
 void
-box_meta_commit (struct box_meta_txn* _tx)
+box_meta_commit (struct box_meta_txn* _txn)
 {
-	assert (_tx);
-	assert (_tx->box);
+	assert (_txn);
+	assert (_txn->box);
 
-	switch (_tx->op)
+	switch (_txn->op)
 	{
 		case CREATE_OBJECT_SPACE:
-			say_info ("CREATE object_space:%i 0:%s", _tx->object_space->n, [_tx->object_space->index[0] info]);
+			say_info ("CREATE object_space:%i 0:%s", _txn->object_space->n, [_txn->object_space->index[0] info]);
 
 			//
 			// Добавляем таблицу в статистику
 			//
 			if (cfg.box_extended_stat)
-				object_space_fill_stat_names ([[_tx->box shard] id], _tx->object_space);
+				object_space_fill_stat_names ([[_txn->box shard] id], _txn->object_space);
 
 			//
 			// Переносим созданную таблицу в базу
 			//
-			_tx->box->object_space_registry[_tx->object_space->n] = _tx->object_space;
+			_txn->box->object_space_registry[_txn->object_space->n] = _txn->object_space;
 			break;
 
 		case CREATE_INDEX:
-			say_info ("CREATE index n:%i %i:%s", _tx->object_space->n, _tx->index->conf.n, [_tx->index info]);
+			say_info ("CREATE index n:%i %i:%s", _txn->object_space->n, _txn->index->conf.n, [_txn->index info]);
 
 			//
 			// Переносим созданный индекс в таблицу
 			//
-			_tx->object_space->index[(int)_tx->index->conf.n] = _tx->index;
+			_txn->object_space->index[(int)_txn->index->conf.n] = _txn->index;
 
 			//
 			// Перестраиваем список индексов
 			//
-			link_index (_tx->object_space);
+			link_index (_txn->object_space);
 			break;
 
 		case DROP_OBJECT_SPACE:
-			say_info ("DROP object_space:%i", _tx->object_space->n);
+			say_info ("DROP object_space:%i", _txn->object_space->n);
 
 			//
 			// Удаляем таблицу из списка таблиц шарда
 			//
-			_tx->box->object_space_registry[_tx->object_space->n] = NULL;
+			_txn->box->object_space_registry[_txn->object_space->n] = NULL;
 
 			//
 			// Очищаем статистику по таблице
 			//
-			object_space_clear_stat_names (_tx->object_space);
+			object_space_clear_stat_names (_txn->object_space);
 
 			//
 			// Запускаем освобождение памяти таблицы
 			//
-			drop_osp_run (_tx->object_space, cfg.long_op_batch_limit);
+			drop_osp_run (_txn->object_space, cfg.long_op_batch_limit);
 			break;
 
 		case TRUNCATE:
-			say_info ("TRUNCATE object_space:%i", _tx->object_space->n);
+			say_info ("TRUNCATE object_space:%i", _txn->object_space->n);
 
 			//
 			// Таблицу с данными меняем на новую (пустую) таблицу
 			//
 			{
-				struct object_space* osp = _tx->box->object_space_registry[_tx->object_space->n];
-				_tx->box->object_space_registry[_tx->object_space->n] = _tx->object_space;
-				_tx->object_space = osp;
+				struct object_space* osp = _txn->box->object_space_registry[_txn->object_space->n];
+				_txn->box->object_space_registry[_txn->object_space->n] = _txn->object_space;
+				_txn->object_space = osp;
 			}
 
 			//
 			// Запускаем освобождение памяти таблицы
 			//
-			drop_osp_run (_tx->object_space, cfg.long_op_batch_limit);
+			drop_osp_run (_txn->object_space, cfg.long_op_batch_limit);
 			break;
 
 		case DROP_INDEX:
-			say_info ("DROP index:%i of object_space:%i", _tx->index->conf.n, _tx->object_space->n);
+			say_info ("DROP index:%i of object_space:%i", _txn->index->conf.n, _txn->object_space->n);
 
 			//
 			// Убираем индекс из таблицы
 			//
-			_tx->object_space->index[(int)_tx->index->conf.n] = NULL;
+			_txn->object_space->index[(int)_txn->index->conf.n] = NULL;
 			//
 			// Перестраиваем список индексов
 			//
-			link_index (_tx->object_space);
+			link_index (_txn->object_space);
 
 			//
 			// Удаляем индекс из памяти
@@ -894,7 +894,7 @@ box_meta_commit (struct box_meta_txn* _tx)
 			//        окажется неоправданной, так как удаление индекса достаточно
 			//        быстрая операция даже если не чистить данные
 			//
-			[_tx->index free];
+			[_txn->index free];
 			break;
 
 		default:
@@ -904,28 +904,28 @@ box_meta_commit (struct box_meta_txn* _tx)
 	//
 	// Увеличиваем версию структуры объекта состояния
 	//
-	++_tx->box->version;
+	++_txn->box->version;
 
 	//
 	// Сбрасываем флаг выполнения длительной операции
 	//
-	_tx->box->long_opstate = 0;
-	_tx->box->long_op      = NULL;
+	_txn->box->long_opstate = 0;
+	_txn->box->long_op      = NULL;
 
 	//
 	// Очищаем память мета-транзакции. Это нужно, чтобы обеспечить
 	// контроль за соблюдением условия её единственности
 	//
-	memset (_tx, 0, sizeof (*_tx));
+	memset (_txn, 0, sizeof (*_txn));
 }
 
 void
-box_meta_rollback (struct box_meta_txn* _tx)
+box_meta_rollback (struct box_meta_txn* _txn)
 {
-	assert (_tx);
-	assert (_tx->box);
+	assert (_txn);
+	assert (_txn->box);
 
-	switch (_tx->op)
+	switch (_txn->op)
 	{
 		//
 		// Удаляем таблицу. Первичный индекс будет удалён вместе с таблицей.
@@ -933,18 +933,18 @@ box_meta_rollback (struct box_meta_txn* _tx)
 		// не заморачиваемся
 		//
 		case CREATE_OBJECT_SPACE:
-			if (_tx->object_space)
-				drop_osp (_tx->object_space, 0);
-			_tx->object_space = NULL;
+			if (_txn->object_space)
+				drop_osp (_txn->object_space, 0);
+			_txn->object_space = NULL;
 			break;
 
 		//
 		// Удаляем индекс
 		//
 		case CREATE_INDEX:
-			if (_tx->index)
-				[_tx->index free];
-			_tx->index = NULL;
+			if (_txn->index)
+				[_txn->index free];
+			_txn->index = NULL;
 			break;
 
 		//
@@ -952,7 +952,7 @@ box_meta_rollback (struct box_meta_txn* _tx)
 		// таблица. Очищаем её для контроля корректности отката транзакции
 		//
 		case DROP_OBJECT_SPACE:
-			_tx->object_space = NULL;
+			_txn->object_space = NULL;
 			break;
 
 		//
@@ -961,9 +961,9 @@ box_meta_rollback (struct box_meta_txn* _tx)
 		// заморачиваемся
 		//
 		case TRUNCATE:
-			if (_tx->object_space)
-				drop_osp (_tx->object_space, 0);
-			_tx->object_space = NULL;
+			if (_txn->object_space)
+				drop_osp (_txn->object_space, 0);
+			_txn->object_space = NULL;
 			break;
 
 		//
@@ -972,25 +972,25 @@ box_meta_rollback (struct box_meta_txn* _tx)
 		// транзакции
 		//
 		case DROP_INDEX:
-			_tx->object_space = NULL;
-			_tx->index        = NULL;
+			_txn->object_space = NULL;
+			_txn->index        = NULL;
 			break;
 	}
 
-	assert (!_tx->object_space);
-	assert (!_tx->index);
+	assert (!_txn->object_space);
+	assert (!_txn->index);
 
 	//
 	// Сбрасываем флаг выполнения длительной операции
 	//
-	_tx->box->long_opstate = 0;
-	_tx->box->long_op      = NULL;
+	_txn->box->long_opstate = 0;
+	_txn->box->long_op      = NULL;
 
 	//
 	// Очищаем память мета-транзакции. Это нужно, чтобы обеспечить
 	// контроль за соблюдением условия её единственности
 	//
-	memset (_tx, 0, sizeof (*_tx));
+	memset (_txn, 0, sizeof (*_txn));
 }
 
 void
