@@ -5211,7 +5211,7 @@ raft_load_from (va_list _ap)
 			//
 			if ([reader state] == XLOG_READER_STATE_RETRY_LATER)
 			{
-				say_warn ("%s: shard:%"PRIu16" wait on RETRY_LATER reader state from:%s",
+				say_warn ("%s: shard[%"PRIu16"]: wait on RETRY_LATER reader state from:%s",
 						  __func__, self->m_id, sintoa (&self->m_load_from_peer));
 
 				//
@@ -5222,13 +5222,14 @@ raft_load_from (va_list _ap)
 					break;
 
 				//
-				// Увеличиваем наймаут ожидания при повторном получении RETRY_LATER
+				// Увеличиваем таймаут ожидания при повторном получении RETRY_LATER
 				//
 				if (retry_later_delay < 60)
 					retry_later_delay *= 1.15;
 
 				//
-				// Переходим к новой попытке загрузить данные
+				// Переходим к новой попытке загрузить данные с переустановкой
+				// соединения
 				//
 				continue;
 			}
@@ -5246,14 +5247,9 @@ raft_load_from (va_list _ap)
 			//
 			if ([reader state]&XLOG_READER_STATE_TIMEOUT)
 			{
-				say_warn ("shard[%"PRIu16"]: data timeout (%f seconds, from:%s) expired, restart connection",
-						  self->m_id, 4.0*(cfg.nop_hb_delay + cfg.nop_hb_threshold), sintoa (&self->m_load_from_peer));
-
-				//
-				// Останавливаем загрузчик
-				//
-				[reader release];
-				reader = nil;
+				say_warn ("%s: shard[%"PRIu16"]: data timeout (%f seconds, from:%s) expired",
+						  __func__, self->m_id, 4.0*(cfg.nop_hb_delay + cfg.nop_hb_threshold),
+						  sintoa (&self->m_load_from_peer));
 
 				//
 				// Переходим к новой попытке загрузить данные с переустановкой

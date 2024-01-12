@@ -2249,6 +2249,15 @@ free
 	return [super free];
 }
 
+/**
+ * @brief Состояния загрузчика, при которых принудительно закрывается
+ *        соединение
+ */
+#define CLOSE_ON_STATE \
+	(XLOG_READER_STATE_FAIL| \
+	 XLOG_READER_STATE_RETRY_LATER| \
+	 XLOG_READER_STATE_TIMEOUT)
+
 -(void)
 load_done
 {
@@ -2261,10 +2270,10 @@ load_done
 		reader_state_add (self, XLOG_READER_STATE_FAIL);
 
 	//
-	// Любой сбой в работе загрузчика принудительно закрывает соединение, просьба
-	// о повторении позже тоже принудительно закрывает соединение
+	// При определённых состояниях принудительно закрываем соединение, чтобы
+	// при попытке повторной загрузке попробовать его открыть заново
 	//
-	if (reader_state (self)&(XLOG_READER_STATE_FAIL|XLOG_READER_STATE_RETRY_LATER))
+	if (reader_state (self)&CLOSE_ON_STATE)
 		reader_remote_close (self);
 
 	//
