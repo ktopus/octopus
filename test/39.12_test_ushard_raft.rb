@@ -36,18 +36,19 @@ $p01.connect_eval do
 	create_shard 1, "p02", "p03"
 
 	#
-	# Переключаем шард в режим RAFT
-	#
-	set_mode 1, :RAFT
-
-	#
-	# Ждём, пока данные доедут до копий
+	# Ждём, пока шард доедет до копий
 	#
 	wait_for_sync 0, P01_ADMIN_PORT, 0, P02_ADMIN_PORT, 1
 	wait_for_sync 0, P01_ADMIN_PORT, 0, P03_ADMIN_PORT, 1
 
 	#
-	# Создаём в данном шарде таблицу (0)
+	# Переключаем шард в режим RAFT
+	#
+	set_mode 1, :RAFT
+
+	#
+	# И сразу создаём в данном шарде таблицу (0). Здесь заодно проверяем
+	# бесшовность смены режима POR->RAFT
 	#
 	create_object_space 0, :shard => 1, :index => DEFIDX
 

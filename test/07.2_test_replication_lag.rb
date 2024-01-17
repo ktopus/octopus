@@ -32,6 +32,7 @@ class MasterEnv < RunEnv
 	#
 	def config
 		super(true, "p01") + <<~EOD
+			nop_submit_delay = 0.1
 			nop_hb_delay = 0.5
 			run_crc_delay = 0.5
 		EOD

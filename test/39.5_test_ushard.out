@@ -24,9 +24,6 @@ p03 has no shard:2
 # p01.create_shard(2, "p02")
 :success
 
-# p02.ping()
-:pong
-
 p01['info']['mode'] = normal
 p01['info']['shards'][2]['state'] = VALID
 p01['info']['shards'][2]['mode'] = POR
@@ -55,12 +52,6 @@ p03['info']['shards'][2]['proxy_to'] = p01/127.0.0.1:23013
 
 # p01.set_mode(2, :RAFT)
 :success
-
-# p02.ping()
-:pong
-
-# p01.ping()
-:pong
 
 # p01.create_object_space(0, {:shard=>2, :index=>{:type=>:FASTTREE, :unique=>1, :field_0=>{:type=>:STRING, :index=>0, :sort_order=>:DESC}}})
 :success
