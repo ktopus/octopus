@@ -1364,7 +1364,7 @@ print_row (struct tbuf* _out, const struct row_v14* _row,
 }
 
 int
-read_log (const char* _filename, u16 _shard, const struct tnt_module* _default_module)
+read_log (const char* _filename, u16 _sid, const struct tnt_module* _default_module)
 {
 	//
 	// Заголовок файла
@@ -1392,7 +1392,7 @@ read_log (const char* _filename, u16 _shard, const struct tnt_module* _default_m
 	fprintf (stdout, "HEADER BEGIN (lsn:%"PRIu64")\n", xlog_lsn (log));
 	for (u16 i = 0; i < MAX_SHARDS; ++i)
 	{
-		if ((scns[i] > 0) && ((_shard == SHARD_ID_UNDEFINED) || (i == _shard)))
+		if ((scns[i] > 0) && ((_sid == SHARD_ID_UNDEFINED) || (i == _sid)))
 			fprintf (stdout, "shard:%"PRIu16" scn:%"PRIu64"\n", i, scns[i]);
 	}
 	fprintf (stdout, "HEADER END\n\n");
@@ -1415,7 +1415,7 @@ read_log (const char* _filename, u16 _shard, const struct tnt_module* _default_m
 			//
 			// Фильтруем записи по шарду, если задано
 			//
-			if ((_shard == SHARD_ID_UNDEFINED) || (row->shard_id == _shard))
+			if ((_sid == SHARD_ID_UNDEFINED) || (row->shard_id == _sid))
 			{
 				//
 				// Печатаем строку в заданный буфер
@@ -1553,9 +1553,9 @@ recover_row:(const struct row_v14*)_row source:(id<XLogReader>)_source
 @end
 
 int
-read_log_to_lsn (u64 _lsn, u16 _shard)
+read_log_to_lsn (u64 _lsn, u16 _sid)
 {
-	XLogReaderLocal* reader  = [[XLogReaderLocal alloc] init_snap_with_lsn:_lsn shard:_shard];
+	XLogReaderLocal* reader  = [[XLogReaderLocal alloc] init_snap_with_lsn:_lsn shard:_sid];
 	WLogPrint*       printer = [[WLogPrint alloc] init_with_lsn:_lsn];
 
 	[reader load:printer timeout:0];

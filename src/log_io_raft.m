@@ -2211,8 +2211,8 @@ raft_as_leader (Raft* _self)
 		//
 		// Сообщаем о том, что мы являемся лидером
 		//
-		say_info ("%s: shard:%"PRIu16" now I am a leader in term:%"PRIu64,
-				  __func__, _self->m_id, _self->m_term);
+		say_info ("%s: shard:%"PRIu16" now I am a leader in term:%"PRIu64" with mode:%s",
+				  __func__, _self->m_id, _self->m_term, shard_mode_a (_self->m_mode));
 
 		//
 		// Закрываем прокси соединение с лидером, если оно было открыто
@@ -2284,8 +2284,8 @@ raft_as_candidate (Raft* _self, u64 _term)
 		//
 		// Сообщаем о том, что мы являемся кандидатом
 		//
-		say_info ("%s: shard:%"PRIu16" now I am a candidate to leader in term:%"PRIu64,
-				  __func__, _self->m_id, _self->m_term);
+		say_info ("%s: shard:%"PRIu16" now I am a candidate to leader in term:%"PRIu64" with mode:%s",
+				  __func__, _self->m_id, _self->m_term, shard_mode_a (_self->m_mode));
 	}
 
 	//
@@ -2427,8 +2427,8 @@ raft_as_follower (Raft* _self, u64 _term, int _restart)
 		//
 		// Сообщаем в лог о том, что мы являемся фолловером
 		//
-		say_info ("%s: shard:%"PRIu16" now I am a follower in term:%"PRIu64,
-				  __func__, _self->m_id, _self->m_term);
+		say_info ("%s: shard:%"PRIu16" now I am a follower in term:%"PRIu64" with mode:%s",
+				  __func__, _self->m_id, _self->m_term, shard_mode_a (_self->m_mode));
 	}
 
 	//
@@ -6757,6 +6757,15 @@ sop:(u32)_peers_crc
 					  [m_executor module]->name, m_peers_count, m_peers, fiber->pool);
 }
 
+-(u16)
+commited
+{
+	if (!raft_is_inited (self))
+		return 0;
+
+	return m_commited->tag;
+}
+
 -(int)
 availability
 {
@@ -6764,6 +6773,13 @@ availability
 	// Пока шард не инициализирован невозможно определить статус доступности
 	//
 	if (!raft_is_inited (self))
+		return SHARD_AVAILABILITY_UDEFINED;
+
+	//
+	// Если шард не находится в рабочем состоянии, то его доступность проверить
+	// невозможно
+	//
+	if ([m_executor state] != SHARD_STATE_VALID_D)
 		return SHARD_AVAILABILITY_UDEFINED;
 
 	//
@@ -6801,11 +6817,29 @@ availability
 			if (m_mode == SHARD_MODE_RAFT)
 			{
 				//
-				// Если последней записью лидера является самоподтверждаемая
-				// запись, то это значит, что она была создана либо в режиме POR
+				// Если последней записью лидера не является команда смены
+				// конфигурации и при этом запись является самоподтверждаемой,
+				// то это значит, что она была создана либо в режиме POR
 				// либо при кворуме 1 и ничего больше делать не надо
 				//
-				if (last_le->scn == last_le->ssn)
+				// Для команды изменения конфигурации необходимо подождать,
+				// пока запись распространится на все инстансы, поэтому
+				// команду изменения конфигурации подтверждаем с помощью nop
+				// через nop_submit_delay
+				//
+				// FIXME: здесь необходимо, чтобы фолловеры успели закачать новую
+				//        конфигурацию до того, как будет сделан подтверждающий
+				//        NOP уже в режиме RAFT, поэтому nop_submit_delay нужно
+				//        выбирать с таким расчётом, чтобы он был больше, чем
+				//        максимальный лаг даже в режиме POR. В случае перехода
+				//        из режима POR в режим RAFT NOP является проверкой, что
+				//        большинство инстансов переключилось в новый режим и
+				//        можно запускать клиентов. Так как само переключения
+				//        режима выполняется при загрузке фолловерами самой
+				//        команды изменения конфигурации, так как она пишется
+				//        ещё в режиме POR и является самоподтверждаемой
+				//
+				if ((last_le->tag != (shard_alter|TAG_WLOG)) && (last_le->scn == last_le->ssn))
 					return SHARD_AVAILABILITY_YES;
 
 				//
@@ -6815,7 +6849,12 @@ availability
 				//
 				// Это не означает, что состояние всех фолловеров соответствует
 				// состоянию лидера, это означает, что состояние большинства
-				// фолловеров соответствует состоянию лидера
+				// фолловеров соответствует состоянию лидера и лидер может нормально
+				// обрабатывать запросы (в частности это важно при переключении
+				// шарда из режима POR в режим RAFT, чтобы гарантировать, что при
+				// обработке запроса лидер не свалится в режим перевыборов из-за
+				// того, что ещё не все фолловеры скачали новую конфигурацию и
+				// перешли в режим RAFT)
 				//
 				if ((last_le->tag == (nop|TAG_WLOG)) && ((last_le->scn + 1) == last_le->ssn))
 					return SHARD_AVAILABILITY_YES;

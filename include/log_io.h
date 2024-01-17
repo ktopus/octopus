@@ -597,7 +597,13 @@ extern const i8 SHARD_STATE_REMOTE_WLOG;
 	-(struct ShardOp*) sop:(u32)_peers_crc;
 
 	/**
-	 * @brief Состояние согласованности шарда на данном инстансе
+	 * @brief Последняя закоммиченная команда
+	 */
+	-(u16) commited;
+
+	/**
+	 * @brief Состояние согласованности шарда между инстансами для данного
+	 *        инстанса
 	 */
 	-(int) availability;
 
@@ -1175,24 +1181,24 @@ void print_row (struct tbuf* _out, const struct row_v14* _row,
  * создании шардов и при этом не задан модуль по умолчанию, то печать записей
  * модулей будет выполнятся в виде шестнадцатеричных дампов.
  *
- * @param[in] _shard шард, для которого выполняется вывод записей
+ * @param[in] _sid шард, для которого выполняется вывод записей
  *
  * @warning Данная процедура выполняется в синхронном режиме и блокирует работу
  *          всего octopus.
  */
-int read_log (const char* _filename, u16 _shard, const struct tnt_module* _default_module);
+int read_log (const char* _filename, u16 _sid, const struct tnt_module* _default_module);
 
 /**
  * @brief Печать журнала начиная со снапшота ближайшего к заданому @a lsn и до
  *        заданного @a lsn
  *
- * @param[in] _shard если данный параметр отличен от SHARD_ID_UNDEFINED, то
- *                   выводятся записи только для заданного шарда
+ * @param[in] _sid если данный параметр отличен от SHARD_ID_UNDEFINED, то
+ *                 выводятся записи только для заданного шарда
  *
  * @warning Данная процедура выполняется в синхронном режиме и блокирует работу
  *          всего octopus.
  */
-int read_log_to_lsn (u64 _lsn, u16 _shard);
+int read_log_to_lsn (u64 _lsn, u16 _sid);
 
 /**
  * @brief Адрес, на котором ожидает запросы к feeder'у данный инстанс

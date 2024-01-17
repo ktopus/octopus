@@ -120,6 +120,17 @@ struct Route
 static struct Route g_shards[MAX_SHARDS];
 
 /**
+ * @brief Глобальная таблица трансляции идентификаторов шардов
+ *
+ * Таблица трансляции идентификаторов шардов при загрузке в режимах local/remote
+ * hot standby. Данный механизм в основном предназначен для переноса данных
+ * из кластера octopus3 (в котором шардирование сделано на уровне отдельных
+ * инстансов, каждый из которых хранит данные своего шарда в нулевом шарде) в
+ * шарды octopus4 (в соответствующий микро-шард).
+ */
+static u16 g_shards_translate[MAX_SHARDS];
+
+/**
  * @brief Загрузчик данных в режиме слежения за журналом
  */
 static id<XLogReader> g_hot_standby_reader = nil;
@@ -734,6 +745,17 @@ rcvr_mode_a (int _mode)
 	}
 
 	return "unknown";
+}
+
+/**
+ * @brief Трансляция идентификатора шарда
+ */
+static u16
+rcvr_shard_to (u16 _sid)
+{
+	assert (_sid < MAX_SHARDS);
+
+	return (g_shards_translate[_sid] != SHARD_ID_UNDEFINED) ? g_shards_translate[_sid] : _sid;
 }
 
 int
@@ -3688,14 +3710,24 @@ recover_row:(const struct row_v14*)_row source:(id<XLogReaderState>)_source;
 	}
 
 	//
+	// Если необходимо, то транслируем идентификатор шарда из исходного в заданный
+	//
+	struct row_v14* row = (void*)_row;
+	if (rcvr_shard_to (_row->shard_id) != _row->shard_id)
+	{
+		row = row_dup (row, fiber->pool);
+		row->shard_id = rcvr_shard_to (_row->shard_id);
+	}
+
+	//
 	// Шард, к которому будет применяться запись
 	//
-	id<Shard> shard = rcvr_shard (_row->shard_id);
+	id<Shard> shard = rcvr_shard (row->shard_id);
 
 	//
 	// Команда создания шарда в снапшоте или журнале
 	//
-	if ((_row->tag == (shard_create|TAG_SNAP)) || (_row->tag == (shard_create|TAG_WLOG)))
+	if ((row->tag == (shard_create|TAG_SNAP)) || (row->tag == (shard_create|TAG_WLOG)))
 	{
 		//
 		// Шарда здесь быть не может
@@ -3703,7 +3735,7 @@ recover_row:(const struct row_v14*)_row source:(id<XLogReaderState>)_source;
 		if (shard)
 		{
 			say_error ("%s: got row:%"PRIu64" with tag:%s but shard:%"PRIu16" allready exists",
-					   __func__, _row->lsn, xlog_tag_to_a (_row->tag, NULL), _row->shard_id);
+					   __func__, row->lsn, xlog_tag_to_a (row->tag, NULL), row->shard_id);
 
 			return NULL;
 		}
@@ -3711,12 +3743,12 @@ recover_row:(const struct row_v14*)_row source:(id<XLogReaderState>)_source;
 		//
 		// Проверяем конфигурацию шарда из записи
 		//
-		struct ShardOp* sop = sop_validate (_row->len, _row->data);
+		struct ShardOp* sop = sop_validate (row->len, row->data);
 		if (!sop || (sop->peers_crc != 0))
 		{
 			say_error ("%s: row:%"PRIu64" with tag %s has invalid sop, row->data = [%s]",
-					   __func__, _row->lsn, xlog_tag_to_a (_row->tag, NULL),
-					   buf_to_hex (_row->len, _row->data, NULL));
+					   __func__, row->lsn, xlog_tag_to_a (row->tag, NULL),
+					   buf_to_hex (row->len, row->data, NULL));
 
 			return NULL;
 		}
@@ -3725,7 +3757,7 @@ recover_row:(const struct row_v14*)_row source:(id<XLogReaderState>)_source;
 		// Создаём "болванку" шарда с заданным идентификатором. Она будет
 		// настроена при обработке записи shard_create, переданной шарду
 		//
-		shard = _rcvr_shard_create (_row->shard_id, sop->type);
+		shard = _rcvr_shard_create (row->shard_id, sop->type);
 	}
 
 	//
@@ -3738,9 +3770,9 @@ recover_row:(const struct row_v14*)_row source:(id<XLogReaderState>)_source;
 	if (!shard)
 	{
 		say_warn ("%s: found tail row for shard:%"PRIu16" with lsn:%"PRIu64", "
-				  "scn:%"PRIu64", ssn:%"PRIu64", tag = %s", __func__, _row->shard_id,
-				  _row->lsn, _row->scn, _row->ssn, xlog_tag_to_a (_row->tag, NULL));
-		return _row;
+				  "scn:%"PRIu64", ssn:%"PRIu64", tag = %s", __func__, row->shard_id,
+				  row->lsn, row->scn, row->ssn, xlog_tag_to_a (row->tag, NULL));
+		return row;
 	}
 
 	//
@@ -3748,9 +3780,28 @@ recover_row:(const struct row_v14*)_row source:(id<XLogReaderState>)_source;
 	// чтобы синхронизировать передачу шарду служебных записей в случае, если
 	// он реализует параллельную обработку записей
 	//
-	return [m_slocker recover_row:_row source:_source];
+	return [m_slocker recover_row:row source:_source];
 }
 @end
+
+/**
+ * @brief Инициализация таблицы трансляции идентификаторов шардов
+ */
+static void
+rcvr_shards_translate_init (struct octopus_cfg* _cfg)
+{
+	//
+	// Сбрасываем таблицу трансляции в начальное состояние
+	//
+	for (u16 i = 0; i < MAX_SHARDS; ++i)
+	g_shards_translate[i] = SHARD_ID_UNDEFINED;
+
+	//
+	// Инициализируем таблицу трансляции по конфигурации
+	//
+	for (struct octopus_cfg_shards_translate** p = _cfg->shards_translate; p && *p; ++p)
+		g_shards_translate[(*p)->from] = (*p)->to;
+}
 
 /**
  * @brief Инициализация модуля Recovery
@@ -3764,14 +3815,25 @@ rcvr_init (void)
 	mbox_init (&g_notify_mbox);
 	ev_init (&g_snapshot_timer, (void*)rcvr_pending_snapshot_run);
 
+	//
+	// Инициализация таблицы шардов
+	//
 	for (u16 i = 0; i < MAX_SHARDS; ++i)
 	{
+		//
+		// Инициализируем таблицу шардов
+		//
 		struct Route* route = &g_shards[i];
 		route->shard = nil;
 		RWLOCK_INIT (&route->lock);
 		route->proxy = NULL;
 		route->proxy_alive = 0;
 	}
+
+	//
+	// Инициализация и загрузка таблицы трансляции идентификаторов шардов
+	//
+	rcvr_shards_translate_init (&cfg);
 }
 
 /**
@@ -4036,6 +4098,49 @@ rcvr_config_check (struct octopus_cfg* _new)
 		}
 	}
 
+	//
+	// Проверяем корректность таблицы трансляции шардов
+	//
+	for (struct octopus_cfg_shards_translate** p = _new->shards_translate; p && *p; ++p)
+	{
+		u16 sid_from = (*p)->from;
+		u16 sid_to   = (*p)->to;
+
+		if (sid_from >= MAX_SHARDS)
+		{
+			say_error ("%s: from shard:%i, it is out of range [0, %"PRIu16"]", __func__, sid_from, MAX_SHARDS - 1);
+			++errors;
+			continue;
+		}
+
+		if (sid_to >= MAX_SHARDS)
+		{
+			say_error ("%s: to shard:%i, it is out of range [0, %"PRIu16"]", __func__, sid_from, MAX_SHARDS - 1);
+			++errors;
+			continue;
+		}
+
+		//
+		// Проверяем, что нет повторных вхождений идентификаторов шардов
+		//
+		for (struct octopus_cfg_shards_translate** pp = p + 1; pp && *pp; ++pp)
+		{
+			if (sid_from == (*pp)->from)
+			{
+				say_error ("%s: from shard:%i is duplicated", __func__, sid_from);
+				++errors;
+				break;
+			}
+
+			if (sid_to == (*pp)->to)
+			{
+				say_error ("%s: to shard:%i is duplicated", __func__, sid_to);
+				++errors;
+				break;
+			}
+		}
+	}
+
 	return (errors > 0) ? -1 : 0;
 }
 
@@ -4107,6 +4212,11 @@ rcvr_config_reload (struct octopus_cfg* _old, struct octopus_cfg* _new)
 				[shard peer_swap:i peer:cfg_peer_id (peers[[shard peer:i]])];
 		}
 	}
+
+	//
+	// Инициализация и загрузка таблицы трансляции идентификаторов шардов
+	//
+	rcvr_shards_translate_init (_new);
 
 	//
 	// Реакция на смену параметра для режима remote hot standby
