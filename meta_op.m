@@ -110,7 +110,7 @@ create_index_fill (Index<BasicIndex>* _from, Index<BasicIndex>* _to, bool _uniqu
 }
 
 /**
- * @brief Заполнение индекса в параллельнойая нить построения индекса
+ * @brief Заполнение индекса в параллельной нити построения индекса
  */
 static void
 create_index_fill_fb (va_list _ap)
@@ -929,7 +929,7 @@ box_meta_rollback (struct box_meta_txn* _txn)
 	{
 		//
 		// Удаляем таблицу. Первичный индекс будет удалён вместе с таблицей.
-		// Поскольку таблица гарантировано пуста, то с асинхронныи удалением
+		// Поскольку таблица гарантировано пуста, то с асинхронным удалением
 		// не заморачиваемся
 		//
 		case CREATE_OBJECT_SPACE:
@@ -944,7 +944,8 @@ box_meta_rollback (struct box_meta_txn* _txn)
 		case CREATE_INDEX:
 			if (_txn->index)
 				[_txn->index free];
-			_txn->index = NULL;
+			_txn->object_space = NULL;
+			_txn->index        = NULL;
 			break;
 
 		//
