@@ -164,6 +164,9 @@ iproto_wait4alter (u16 _sid, ev_tstamp _timeout, int _flags)
 		// Если шард доступен (YES) или находится в неопределённом состоянии
 		// (UNDEFINED), то ничего не ждём
 		//
+		// Проверять дополнительно на режим POR/RAFT нет смысла, так как такая
+		// проверка полностью перекрывается проверкой availability
+		//
 		if ([shard availability] != SHARD_AVAILABILITY_NO)
 			break;
 
@@ -175,9 +178,11 @@ iproto_wait4alter (u16 _sid, ev_tstamp _timeout, int _flags)
 			return 0;
 
 		//
-		// Ждём либо до истечения таймаута, либо в течении половины периода
+		// Ждём либо до истечения таймаута, либо в течении четверти периода
 		// генерации подтверждающего NOP. В принципе можно проверять и ещё
-		// чаще, но особого смысла в этом нет, только жечь процессорное время
+		// чаще, но особого смысла в этом нет, только жечь процессорное время.
+		// Можно проверять и реже (но не реже чем раз в nop_submit_delay),
+		// однако это увеличивает среднюю задержку в выполнении запроса клиента
 		//
 		// Перед fiber_sleep необходимо разблокировать шард, чтобы дать работать
 		// нитям, которые параллельно захватывают шард. Если этого не делать, то в
@@ -190,7 +195,7 @@ iproto_wait4alter (u16 _sid, ev_tstamp _timeout, int _flags)
 			wunlock (lock);
 		else
 			runlock (lock);
-		int r = fiber_sleep (MIN (cfg.nop_submit_delay/2.0, ((_timeout > 0) ? (deadline - ev_now ()) : cfg.nop_submit_delay/2.0)));
+		int r = fiber_sleep (MIN (cfg.nop_submit_delay/4, ((_timeout > 0) ? (deadline - ev_now ()) : cfg.nop_submit_delay/4)));
 		if (_flags&IPROTO_WLOCK)
 			wlock (lock);
 		else
@@ -317,8 +322,8 @@ iproto_worker (va_list _ap)
 			// Команду PING обрабатываем спец.образом, так как она не зависит от
 			// шарда, хотя и выполняется к шарду 0
 			//
-			if ((warg.r->msg_code != MSG_PING) && (iproto_wait4alter (warg.r->shard_id, 2.0*cfg.nop_submit_delay, warg.ih->flags) != 1))
-				raise_fast ("shard is not available");
+			if ((warg.r->msg_code != MSG_PING) && (iproto_wait4alter (warg.r->shard_id, 4*cfg.nop_submit_delay, warg.ih->flags) != 1))
+				iproto_raise (ERR_CODE_LEADER_UNKNOW, "shard is not available");
 
 			//
 			// Запускаем обработку запроса

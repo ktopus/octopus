@@ -5200,7 +5200,7 @@ raft_load_from (va_list _ap)
 		// Если в процессе загрузки данных с лидера возникло прервание по таймауту,
 		// ощибке или от другой нити
 		//
-		if (![reader load:slocker timeout:4.0*(cfg.nop_hb_delay + cfg.nop_hb_threshold)])
+		if (![reader load:slocker timeout:(4*cfg.nop_hb_delay + cfg.nop_hb_threshold)])
 		{
 			//
 			// Состояние RETRY_LATER (если установлено только это состояние)
@@ -5248,7 +5248,7 @@ raft_load_from (va_list _ap)
 			if ([reader state]&XLOG_READER_STATE_TIMEOUT)
 			{
 				say_warn ("%s: shard[%"PRIu16"]: data timeout (%f seconds, from:%s) expired",
-						  __func__, self->m_id, 4.0*(cfg.nop_hb_delay + cfg.nop_hb_threshold),
+						  __func__, self->m_id, (4*cfg.nop_hb_delay + cfg.nop_hb_threshold),
 						  sintoa (&self->m_load_from_peer));
 
 				//
