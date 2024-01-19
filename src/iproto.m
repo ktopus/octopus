@@ -323,7 +323,17 @@ iproto_worker (va_list _ap)
 			// шарда, хотя и выполняется к шарду 0
 			//
 			if ((warg.r->msg_code != MSG_PING) && (iproto_wait4alter (warg.r->shard_id, 4*cfg.nop_submit_delay, warg.ih->flags) != 1))
+			{
+				//
+				// Пишем сообщение в лог
+				//
+				say_warn ("%s: waiting of shard:%"PRIu16" availability timeout", __func__, warg.r->shard_id);
+
+				//
+				// И отказываем клиенту в обработке
+				//
 				iproto_raise (ERR_CODE_LEADER_UNKNOW, "shard is not available");
+			}
 
 			//
 			// Запускаем обработку запроса
