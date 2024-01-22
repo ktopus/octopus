@@ -37,6 +37,16 @@ on_snapshot_duplicates = [
   }, rw
 ], rw
 
+#
+# Шард, в котором будут созданы таблицы, определённые в параметре
+# object_space
+#
+object_space_shard = 0, rw
+
+#
+# Таблицы, которые будут созданы при создании шарда, заданного в
+# параметре object_space_shard
+#
 object_space = [
   {
     enabled = -1, required

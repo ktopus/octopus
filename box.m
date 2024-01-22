@@ -862,6 +862,9 @@ prepare_tlv (struct box_txn* _txn, const struct tlv* _tlv)
 
 /**
  * @brief Проверяем индексы на эквивалентность
+ *
+ * Может вызываться только из записи снапшота, так как блокирует весь процесс,
+ * а не одну нить.
  */
 static void
 verify_indexes (struct object_space* _osp)
@@ -1017,7 +1020,7 @@ apply:(u16)_tag len:(u32)_len data:(const void*)_data
 				// инстанс является его лидером, то запускаем для него постороение таблиц из
 				// конфигурации, если они там, конечно, заданы
 				//
-				if (cfg.object_space && (rcvr_mode () == RCVR_MODE_NORMAL) && ([[self shard] id] == 0) && ([[self shard] role] == SHARD_ROLE_LEADER))
+				if (cfg.object_space && (rcvr_mode () == RCVR_MODE_NORMAL) && ([[self shard] id] == cfg.object_space_shard) && ([[self shard] role] == SHARD_ROLE_LEADER))
 				{
 					//
 					// Проверяем существование таблиц, если хоть одна таблица задана, то

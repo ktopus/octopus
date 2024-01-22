@@ -2757,9 +2757,10 @@ box_cb (struct netmsg_head* _wbuf, struct iproto* _request)
 			net_tuple_add (_wbuf, bop->ret_obj);
 
 		//
-		// Закрываем ответ (фиксируем размер данных)
+		// Закрываем ответ (фиксируем размер данных вместе с идентификатором
+		// шарда если задано, так как это всегда ответ на внешний запрос)
 		//
-		iproto_reply_fixup (_wbuf, reply);
+		iproto_reply_fixup (_wbuf, reply, true);
 
 		//
 		// Фиксируем транзакцию
@@ -2886,9 +2887,10 @@ box_select_cb (struct netmsg_head* _wbuf, struct iproto* _request)
 		//
 		u32 found = process_select (_wbuf, index, limit, offset, count, &data);
 		//
-		// Корректируем размер ответа
+		// Корректируем размер ответа вместе с идентификатором шарда, если
+		// задано, так как это всегда ответ на внешний запрос
 		//
-		iproto_reply_fixup (_wbuf, reply);
+		iproto_reply_fixup (_wbuf, reply, true);
 
 		//
 		// Статистика по попаданию в индекс

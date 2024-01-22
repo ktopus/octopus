@@ -1046,7 +1046,7 @@ box_meta_cb (struct netmsg_head* _wbuf, struct iproto* _request)
 		//
 		if ([box opstate] != 0)
 		{
-			iproto_reply_small (_wbuf, _request, ERR_CODE_OK);
+			iproto_reply_small (_wbuf, _request, true, ERR_CODE_OK);
 			return;
 		}
 
@@ -1087,9 +1087,10 @@ box_meta_cb (struct netmsg_head* _wbuf, struct iproto* _request)
 		box_meta_commit (&box->mtxn);
 
 		//
-		// Отправляем клиенту ответ, что всё в порядке
+		// Отправляем клиенту ответ, что всё в порядке фиксируя идентификатор
+		// шарда, если задано, так как это всегда внешний запрос
 		//
-		iproto_reply_small (_wbuf, _request, ERR_CODE_OK);
+		iproto_reply_small (_wbuf, _request, true, ERR_CODE_OK);
 	}
 	@catch (Error* e)
 	{

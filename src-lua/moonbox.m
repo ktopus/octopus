@@ -309,8 +309,8 @@ box_dispach_lua (struct netmsg_head* _wbuf, struct iproto* _request)
 			}
 		}
 
-		iproto_reply_fixup (_wbuf, reply);
+		iproto_reply_fixup (_wbuf, reply, true);
 	}
 }
 
-register_source ();
+register_source ()

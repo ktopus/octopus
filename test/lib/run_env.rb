@@ -407,6 +407,7 @@ class RunEnv < TinyRakeEmbed
 			log_io_octopus_version = 0
 			primary_port = #@primary_port
 			secondary_port = #@secondary_port
+			enable_shard_0 = 1
 			admin_port = #@admin_port
 			wal_feeder_bind_port = #@wal_feeder_bind_port
 			wal_fsync_delay = 0
