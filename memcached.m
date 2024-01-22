@@ -2454,9 +2454,10 @@ memcached_set_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	//
 	// Здесь будет выполнен пересчёт длины ответа и соответствующим образом
 	// исправлен заголовок. Только после этого данный ответ можно переносить
-	// в итоговый буфер для отправки
+	// в итоговый буфер для отправки. Идентификатор шарда не исправляем, так
+	// как это внутренний протокол
 	//
-	iproto_reply_fixup (&wbuf, reply);
+	iproto_reply_fixup (&wbuf, reply, false);
 
 	//
 	// Переносим весь ответ в буфер для отправки
@@ -2587,7 +2588,7 @@ memcached_add_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	}
 	MC_CATCH_SAY_AND_RELEASE_ERROR (false, g_SERVER_ERROR, &wbuf);
 
-	iproto_reply_fixup (&wbuf, reply);
+	iproto_reply_fixup (&wbuf, reply, false);
 	netmsg_concat (_wbuf, &wbuf);
 	memcached_statsAddWritten (iproto_reply_size (reply));
 }
@@ -2668,7 +2669,7 @@ memcached_replace_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	}
 	MC_CATCH_SAY_AND_RELEASE_ERROR (false, g_SERVER_ERROR, &wbuf);
 
-	iproto_reply_fixup (&wbuf, reply);
+	iproto_reply_fixup (&wbuf, reply, false);
 	netmsg_concat (_wbuf, &wbuf);
 	memcached_statsAddWritten (iproto_reply_size (reply));
 }
@@ -2751,7 +2752,7 @@ memcached_cas_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	}
 	MC_CATCH_SAY_AND_RELEASE_ERROR (false, g_SERVER_ERROR, &wbuf);
 
-	iproto_reply_fixup (&wbuf, reply);
+	iproto_reply_fixup (&wbuf, reply, false);
 	netmsg_concat (_wbuf, &wbuf);
 	memcached_statsAddWritten (iproto_reply_size (reply));
 }
@@ -2835,7 +2836,7 @@ memcached_append_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	}
 	MC_CATCH_SAY_AND_RELEASE_ERROR (false, g_SERVER_ERROR, &wbuf);
 
-	iproto_reply_fixup (&wbuf, reply);
+	iproto_reply_fixup (&wbuf, reply, false);
 	netmsg_concat (_wbuf, &wbuf);
 	memcached_statsAddWritten (iproto_reply_size (reply));
 }
@@ -2918,7 +2919,7 @@ memcached_inc_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	}
 	MC_CATCH_SAY_AND_RELEASE_ERROR (false, g_SERVER_ERROR, &wbuf);
 
-	iproto_reply_fixup (&wbuf, reply);
+	iproto_reply_fixup (&wbuf, reply, false);
 	netmsg_concat (_wbuf, &wbuf);
 	memcached_statsAddWritten (iproto_reply_size (reply));
 }
@@ -2994,7 +2995,7 @@ memcached_touch_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	}
 	MC_CATCH_SAY_AND_RELEASE_ERROR (false, g_SERVER_ERROR, &wbuf);
 
-	iproto_reply_fixup (&wbuf, reply);
+	iproto_reply_fixup (&wbuf, reply, false);
 	netmsg_concat (_wbuf, &wbuf);
 	memcached_statsAddWritten (iproto_reply_size (reply));
 }
@@ -3067,7 +3068,7 @@ memcached_del_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	}
 	MC_CATCH_SAY_AND_RELEASE_ERROR (false, g_SERVER_ERROR, &wbuf);
 
-	iproto_reply_fixup (&wbuf, reply);
+	iproto_reply_fixup (&wbuf, reply, false);
 	netmsg_concat (_wbuf, &wbuf);
 	memcached_statsAddWritten (iproto_reply_size (reply));
 }
@@ -3146,7 +3147,7 @@ memcached_get_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	}
 	MC_CATCH_SAY_AND_RELEASE_ERROR (false, g_SERVER_ERROR, _wbuf)
 
-	iproto_reply_fixup (_wbuf, reply);
+	iproto_reply_fixup (_wbuf, reply, false);
 	memcached_statsAddWritten (iproto_reply_size (reply));
 }
 
@@ -3229,7 +3230,7 @@ memcached_gat_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	}
 	MC_CATCH_SAY_AND_RELEASE_ERROR (false, g_SERVER_ERROR, &wbuf);
 
-	iproto_reply_fixup (&wbuf, reply);
+	iproto_reply_fixup (&wbuf, reply, false);
 	netmsg_concat (_wbuf, &wbuf);
 	memcached_statsAddWritten (iproto_reply_size (reply));
 }
@@ -3304,7 +3305,7 @@ memcached_flushAll_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	}
 	MC_CATCH_SAY_AND_RELEASE_ERROR (false, g_SERVER_ERROR, &wbuf);
 
-	iproto_reply_fixup (&wbuf, reply);
+	iproto_reply_fixup (&wbuf, reply, false);
 	netmsg_concat (_wbuf, &wbuf);
 	memcached_statsAddWritten (iproto_reply_size (reply));
 }
@@ -3367,7 +3368,7 @@ memcached_stats_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	}
 	MC_CATCH_SAY_AND_RELEASE_ERROR (false, g_SERVER_ERROR, _wbuf)
 
-	iproto_reply_fixup (_wbuf, reply);
+	iproto_reply_fixup (_wbuf, reply, false);
 	memcached_statsAddWritten (iproto_reply_size (reply));
 }
 
@@ -3600,26 +3601,26 @@ memcached_init_finalize (struct iproto_service* _primary, struct iproto_service*
 	// его обработчики только для локального выполнения чтобы исключить
 	// не нужную здесь повторную переадресацию
 	//
-	service_register_iproto (_primary, MC_REQ_SET      , memcached_set_cb     , IPROTO_LOCAL);
-	service_register_iproto (_primary, MC_REQ_ADD      , memcached_add_cb     , IPROTO_LOCAL);
-	service_register_iproto (_primary, MC_REQ_REPLACE  , memcached_replace_cb , IPROTO_LOCAL);
-	service_register_iproto (_primary, MC_REQ_CAS      , memcached_cas_cb     , IPROTO_LOCAL);
-	service_register_iproto (_primary, MC_REQ_APPEND   , memcached_append_cb  , IPROTO_LOCAL);
-	service_register_iproto (_primary, MC_REQ_INC      , memcached_inc_cb     , IPROTO_LOCAL);
-	service_register_iproto (_primary, MC_REQ_TOUCH    , memcached_touch_cb   , IPROTO_LOCAL);
-	service_register_iproto (_primary, MC_REQ_DEL      , memcached_del_cb     , IPROTO_LOCAL);
-	service_register_iproto (_primary, MC_REQ_GET      , memcached_get_cb     , IPROTO_LOCAL|IPROTO_NONBLOCK);
-	service_register_iproto (_primary, MC_REQ_GAT      , memcached_gat_cb     , IPROTO_LOCAL);
-	service_register_iproto (_primary, MC_REQ_FLUSH_ALL, memcached_flushAll_cb, IPROTO_LOCAL);
-	service_register_iproto (_primary, MC_REQ_STATS    , memcached_stats_cb   , IPROTO_LOCAL|IPROTO_NONBLOCK);
+	service_register_iproto (_primary, MC_REQ_SET      , memcached_set_cb     , IPROTO_LOCAL|IPROTO_NO_ROUTE_SHARD_0);
+	service_register_iproto (_primary, MC_REQ_ADD      , memcached_add_cb     , IPROTO_LOCAL|IPROTO_NO_ROUTE_SHARD_0);
+	service_register_iproto (_primary, MC_REQ_REPLACE  , memcached_replace_cb , IPROTO_LOCAL|IPROTO_NO_ROUTE_SHARD_0);
+	service_register_iproto (_primary, MC_REQ_CAS      , memcached_cas_cb     , IPROTO_LOCAL|IPROTO_NO_ROUTE_SHARD_0);
+	service_register_iproto (_primary, MC_REQ_APPEND   , memcached_append_cb  , IPROTO_LOCAL|IPROTO_NO_ROUTE_SHARD_0);
+	service_register_iproto (_primary, MC_REQ_INC      , memcached_inc_cb     , IPROTO_LOCAL|IPROTO_NO_ROUTE_SHARD_0);
+	service_register_iproto (_primary, MC_REQ_TOUCH    , memcached_touch_cb   , IPROTO_LOCAL|IPROTO_NO_ROUTE_SHARD_0);
+	service_register_iproto (_primary, MC_REQ_DEL      , memcached_del_cb     , IPROTO_LOCAL|IPROTO_NO_ROUTE_SHARD_0);
+	service_register_iproto (_primary, MC_REQ_GET      , memcached_get_cb     , IPROTO_LOCAL|IPROTO_NO_ROUTE_SHARD_0|IPROTO_NONBLOCK);
+	service_register_iproto (_primary, MC_REQ_GAT      , memcached_gat_cb     , IPROTO_LOCAL|IPROTO_NO_ROUTE_SHARD_0);
+	service_register_iproto (_primary, MC_REQ_FLUSH_ALL, memcached_flushAll_cb, IPROTO_LOCAL|IPROTO_NO_ROUTE_SHARD_0);
+	service_register_iproto (_primary, MC_REQ_STATS    , memcached_stats_cb   , IPROTO_LOCAL|IPROTO_NO_ROUTE_SHARD_0|IPROTO_NONBLOCK);
 
 	//
 	// На вторичном порту регистрируем только обработчики get и stats
 	//
 	if (_secondary)
 	{
-		service_register_iproto (_secondary, MC_REQ_GET  , memcached_get_cb  , IPROTO_LOCAL|IPROTO_NONBLOCK);
-		service_register_iproto (_secondary, MC_REQ_STATS, memcached_stats_cb, IPROTO_LOCAL|IPROTO_NONBLOCK);
+		service_register_iproto (_secondary, MC_REQ_GET  , memcached_get_cb  , IPROTO_LOCAL|IPROTO_NO_ROUTE_SHARD_0|IPROTO_NONBLOCK);
+		service_register_iproto (_secondary, MC_REQ_STATS, memcached_stats_cb, IPROTO_LOCAL|IPROTO_NO_ROUTE_SHARD_0|IPROTO_NONBLOCK);
 	}
 
 	//
