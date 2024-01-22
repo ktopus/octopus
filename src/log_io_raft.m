@@ -1141,6 +1141,9 @@ raft_reply (Raft* _self, struct netmsg_head* _wbuf, const struct iproto* _msg, i
 	//
 	// Длину указываем с учётом того, что поле @a ret_code входит в эту длину
 	//
+	// Поскольку это внутренний протокол, то идентификатор шарда не транслируем
+	// даже если установлен cfg.route_shard_0_to
+	//
 	reply->header_iproto.msg_code = _msg->msg_code;
 	reply->header_iproto.shard_id = _msg->shard_id;
 	reply->header_iproto.data_len = sizeof (*reply) - sizeof (struct iproto);
@@ -7307,8 +7310,8 @@ raft_services (struct iproto_service* _s)
 	// На случай реализации горячей смены режима работы octopus с local/remote
 	// hot standby на *NORMAL всегда запускаем данные методы
 	//
-	service_register_iproto (_s, RAFT_REQ_VOTE  , raft_vote_cb  , IPROTO_LOCAL|IPROTO_WLOCK);
-	service_register_iproto (_s, RAFT_REQ_APPEND, raft_append_cb, IPROTO_LOCAL);
+	service_register_iproto (_s, RAFT_REQ_VOTE  , raft_vote_cb  , IPROTO_LOCAL|IPROTO_NO_ROUTE_SHARD_0|IPROTO_WLOCK);
+	service_register_iproto (_s, RAFT_REQ_APPEND, raft_append_cb, IPROTO_LOCAL|IPROTO_NO_ROUTE_SHARD_0);
 }
 
 register_source ()

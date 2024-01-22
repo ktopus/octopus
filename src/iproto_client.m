@@ -425,7 +425,7 @@ iproto_future_err (struct iproto_future* _future)
 
 		case IPROTO_FUTURE_PROXY:
 			LIST_REMOVE (_future, waiting_link);
-			iproto_error (&_future->ingress->wbuf, &_future->proxy_request, ERR_CODE_BAD_CONNECTION, "proxy connection failed");
+			iproto_error (&_future->ingress->wbuf, &_future->proxy_request, true, ERR_CODE_BAD_CONNECTION, "proxy connection failed");
 			slab_cache_free (&g_future_cache, _future);
 			ev_io_start (&_future->ingress->out);
 			break;
@@ -542,6 +542,8 @@ iproto_future_resolve (struct iproto_egress* _peer, struct iproto* _msg)
 			if (future->ingress)
 			{
 				_msg->sync = future->proxy_request.sync;
+				if ((cfg.route_shard_0_to > 0) && (cfg.route_shard_0_to == _msg->shard_id))
+					_msg->shard_id = 0;
 				net_add_iov_dup (&future->ingress->wbuf, _msg, sizeof (*_msg) + _msg->data_len);
 				ev_io_start (&future->ingress->out);
 			}

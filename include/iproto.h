@@ -98,11 +98,11 @@ iproto_retcode (const struct tbuf* _t)
 }
 
 struct netmsg_head;
-struct iproto_retcode * iproto_reply(struct netmsg_head *h, const struct iproto *request, u32 ret_code);
-void iproto_reply_fixup(struct netmsg_head *h, struct iproto_retcode *reply);
-struct iproto_retcode * iproto_reply_small(struct netmsg_head *h, const struct iproto *request, u32 ret_code);
-void iproto_error (struct netmsg_head* _h, const struct iproto* _req, u32 _rcode, const char* _msg);
-void iproto_error_fmt (struct netmsg_head* _h, const struct iproto* _req, u32 _rcode, const char* _fmt, ...);
+struct iproto_retcode* iproto_reply (struct netmsg_head* _h, const struct iproto* _request, u32 _rcode);
+struct iproto_retcode* iproto_reply_small (struct netmsg_head* _h, const struct iproto* _request, bool _rs0, u32 _rcode);
+void iproto_reply_fixup (struct netmsg_head* _h, struct iproto_retcode* _reply, bool _rs0);
+void iproto_error (struct netmsg_head* _h, const struct iproto* _req, bool _rs0, u32 _rcode, const char* _msg);
+void iproto_error_fmt (struct netmsg_head* _h, const struct iproto* _req, u32 _rcode, bool _rs0, const char* _fmt, ...);
 
 LIST_HEAD(iproto_future_list, iproto_future);
 @interface iproto_ingress: netmsg_io {
@@ -134,9 +134,6 @@ LIST_HEAD(iproto_future_list, iproto_future);
 }
 @end
 SLIST_HEAD(iproto_egress_list, iproto_egress);
-
-
-void iproto_ping(struct netmsg_head *h, struct iproto *r);
 
 @protocol Shard;
 
@@ -190,7 +187,21 @@ enum
 	 * Если данный флаг установлен, то перед запуском обработчика будет
 	 * захвачена исключительная блокировка шарда, если нет - разделяемая.
 	 */
-	IPROTO_WLOCK = 16
+	IPROTO_WLOCK = 16,
+
+	/**
+	 * @brief Если данный флаг установлен, то перед обработкой запроса не
+	 *        будет выполняться трансляция идентификатора нулевого шарда
+	 *        даже если задан параметр конфигурации route_shard_0_to
+	 *
+	 * Данный параметр предназначен для корректной работы внутренних протоколов
+	 * octopus.
+	 *
+	 * Обработчики, для которых установлен данный параметр обязаны формировать
+	 * ответы без подмены шарда. Кроме того при задании данного параметра
+	 * обязательно должен быть так же задан параметр IPROTO_LOCAL.
+	 */
+	IPROTO_NO_ROUTE_SHARD_0 = 32
 };
 
 /**
@@ -325,7 +336,7 @@ void iproto_mbox_put (struct iproto_mbox* _mbox, struct iproto* _msg);
 
 void iproto_pinger (va_list ap);
 
-struct iproto* iproto_rbuf_req (struct netmsg_io* io);
+struct iproto* iproto_rbuf_req (struct netmsg_io* _io);
 
 extern struct iproto_ingress* g_blackhole_ingress;
 extern struct iproto_mbox* g_blackhole_mbox;

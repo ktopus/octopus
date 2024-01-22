@@ -1915,6 +1915,12 @@ rcvr_shard_create_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 		iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "id %"PRIu16" is out of range [0, %"PRIu16"[", shard_id, (u16)MAX_SHARDS);
 
 	//
+	// Если задано, то блокируем создание нулевого шарда
+	//
+	if ((shard_id == 0) && (cfg.enable_shard_0 != 1))
+		iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "creation of shard:%"PRIu16" is disabled", shard_id);
+
+	//
 	// Инициализируем буфер для чтения данных запроса
 	//
 	struct tbuf req = TBUF (_req->data, _req->data_len, NULL);
@@ -2011,9 +2017,10 @@ rcvr_shard_create_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	rcvr_shard_create_wlog (shard_id, sop);
 
 	//
-	// Если всё ок, то отвечаем, что шард создан
+	// Если всё ок, то отвечаем, что шард создан (если задано, то транслируем
+	// идентификатор шарда, так как это ответ на внешнюю команду)
 	//
-	iproto_reply_small (_wbuf, _req, ERR_CODE_OK);
+	iproto_reply_small (_wbuf, _req, true, ERR_CODE_OK);
 }
 
 /**
@@ -2163,9 +2170,10 @@ rcvr_shard_alter_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 
 		//
 		// Данный инстанс конфигурацию не пишет, за это отвечает новый лидер
-		// шарда
+		// шарда (если задано, то транслируем идентификатор шарда, так как это
+		// ответ на внешнюю команду)
 		//
-		iproto_reply_small (_wbuf, _req, ERR_CODE_OK);
+		iproto_reply_small (_wbuf, _req, true, ERR_CODE_OK);
 		return;
 	}
 
@@ -2398,9 +2406,10 @@ rcvr_shard_alter_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	}
 
 	//
-	// Всё корректно выполнилось
+	// Всё корректно выполнилось (если задано, то транслируем идентификатор
+	// шарда, так как это ответ на внешнюю команду)
 	//
-	iproto_reply_small (_wbuf, _req, ERR_CODE_OK);
+	iproto_reply_small (_wbuf, _req, true, ERR_CODE_OK);
 }
 
 /**
@@ -2502,9 +2511,10 @@ rcvr_shard_alter_force_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	}
 
 	//
-	// Всё корректно выполнилось
+	// Всё корректно выполнилось (если задано, то транслируем идентификатор
+	// шарда, так как это ответ на внешнюю команду)
 	//
-	iproto_reply_small (_wbuf, _req, ERR_CODE_OK);
+	iproto_reply_small (_wbuf, _req, true, ERR_CODE_OK);
 }
 
 /**
@@ -2617,9 +2627,10 @@ rcvr_route_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	}
 
 	//
-	// Корректируем размер ответа
+	// Корректируем размер ответа (данная команда не транслирует идентификатор
+	// шарда)
 	//
-	iproto_reply_fixup (_wbuf, reply);
+	iproto_reply_fixup (_wbuf, reply, false);
 }
 
 /**
@@ -2683,7 +2694,7 @@ rcvr_services (struct iproto_service* _s)
 	// Регистрируем процедуру ответа на запрос о списке лидеров шардов, известных
 	// на данном инстансе
 	//
-	service_register_iproto (_s, MSG_SHARD_RT, rcvr_route_cb, IPROTO_LOCAL|IPROTO_NONBLOCK);
+	service_register_iproto (_s, MSG_SHARD_RT, rcvr_route_cb, IPROTO_LOCAL|IPROTO_NO_ROUTE_SHARD_0|IPROTO_NONBLOCK);
 
 	//
 	// Соединение с feeder'ом через @a iproto запрос на основном порту всегда
@@ -2699,7 +2710,7 @@ rcvr_services (struct iproto_service* _s)
 	// данных с лидера через feeder, реализованный в версии 12, всё равно выполнял
 	// соединение на отдельный порт
 	//
-	service_register_iproto (_s, MSG_REPLICA, rcvr_iproto_feeder_cb, IPROTO_LOCAL);
+	service_register_iproto (_s, MSG_REPLICA, rcvr_iproto_feeder_cb, IPROTO_LOCAL|IPROTO_NO_ROUTE_SHARD_0);
 
 	//
 	// Регистрируем дополнительные сервисы для работы RAFT-шардов
