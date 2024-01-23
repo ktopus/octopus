@@ -32,9 +32,9 @@ on_snapshot_duplicates = [
         # `action` could be:
         # "DELETE" or "IGNORE"
         action = "", required
-      }, rw
-    ], rw
-  }, rw
+	  }
+	]
+  }
 ], rw
 
 #
@@ -72,12 +72,12 @@ object_space = [
         notnull = 0
         key_field = [
           {
-            fieldno = -1, required
-            type = "", required
-            sort_order = "ASC"
-          }, ro,  required
-        ], required
-      }, ro
-    ], required
-  }, ro
+			fieldno = -1, required
+			type = "", required
+			sort_order = "ASC"
+		  }, required
+		], required
+	  }
+	], required
+  }
 ], rw
