@@ -43,6 +43,8 @@
 #include <sys/socket.h>
 #include <netinet/tcp.h>
 
+#include <log_io_recovery.h>
+
 static struct slab_cache g_future_cache;
 static struct mh_i32_t* g_sync2future;
 
@@ -99,9 +101,9 @@ proxy_future (struct iproto_egress* _dst, struct iproto_ingress* _src, const str
 	memset (future, 0, sizeof (*future));
 	future->dst  = _dst;
 	future->sync = _sync;
-	future->proxy_request.shard_id = _msg->shard_id;
-	future->proxy_request.msg_code = _msg->msg_code;
-	future->proxy_request.sync     = _msg->sync;
+	future->proxy_request.msg_code      = _msg->msg_code;
+	future->proxy_request.shard_id_full = _msg->shard_id_full;
+	future->proxy_request.sync          = _msg->sync;
 
 	mh_i32_put (g_sync2future, _sync, future, NULL);
 	TAILQ_INSERT_HEAD (&_dst->future, future, link);
@@ -192,7 +194,7 @@ prepare (struct iproto_egress* _peer)
 
 /*
  * TODO: что делать, если на коннекте будет толпа подвисших future в состоянии orphan?
- *       Если в них хранить таймстемп отправки, то можно переодиически ходить таймером
+ *       Если в них хранить таймстемп отправки, то можно переодически ходить таймером
  *       и удалять их, как только время их сиротства превысит нужно кол-во минут?
  */
 static int
@@ -202,20 +204,52 @@ msg_send_wrap (struct iproto_egress* _peer, u32 _wrap_code, const struct iproto*
 	if (_peer->wbuf.bytes > cfg.output_high_watermark)
 		return 0;
 
+	//
+	// Длина исходного сообщения без дополнительных данных
+	//
 	int msglen = sizeof (*_orig_msg) + _orig_msg->data_len;
+	//
+	// Распределяем в буфере для записи блок памяти под проксируемое сообщение
+	// и исходное сообщение без дополнительных данных
+	//
 	struct iproto* wrap = net_add_alloc (&_peer->wbuf, sizeof (struct iproto) + msglen);
+	//
+	// Память для копирования исходного сообщения
+	//
 	struct iproto* msg = wrap + 1;
 
+	//
+	// Копируем исходное сообщение в новую область
+	//
 	memcpy (msg, _orig_msg, msglen);
+	//
+	// Это сообщение выполняется всегда к оттранслированному идентификатору
+	// шарда без необходимости трансляции ответа. Ответ мы оттранслируем
+	// при передаче его клиенту
+	//
+	msg->shard_id_translated = 0;
+	//
+	// ... и имеет новый идентификатор синхронизации
+	//
 	msg->sync = iproto_next_sync ();
+	//
+	// Корректируем длину сообщения с учётом дополнительных данных
+	//
 	for (int i = 0; i < _iovcnt; ++i)
 		msg->data_len += _iov[i].iov_len;
 
-	wrap->msg_code = _wrap_code;
-	wrap->shard_id = msg->shard_id; // not used at reciever
-	wrap->sync     = msg->sync;
-	wrap->data_len = msg->data_len + sizeof (*msg);
+	//
+	// Заголовок проксируемого сообщения полностью идентичен исходному
+	// сообщению за исключением кода и размера данных
+	//
+	wrap->msg_code      = _wrap_code;
+	wrap->shard_id_full = msg->shard_id_full; // not used at reciever
+	wrap->sync          = msg->sync;
+	wrap->data_len      = msg->data_len + sizeof (*wrap);
 
+	//
+	// Копируем дополнительные данные в буфер для записи
+	//
 	for (int i = 0; i < _iovcnt; ++i)
 		net_add_iov_dup (&_peer->wbuf, _iov[i].iov_base, _iov[i].iov_len);
 
@@ -425,7 +459,7 @@ iproto_future_err (struct iproto_future* _future)
 
 		case IPROTO_FUTURE_PROXY:
 			LIST_REMOVE (_future, waiting_link);
-			iproto_error (&_future->ingress->wbuf, &_future->proxy_request, true, ERR_CODE_BAD_CONNECTION, "proxy connection failed");
+			iproto_error (&_future->ingress->wbuf, &_future->proxy_request, ERR_CODE_BAD_CONNECTION, "proxy connection failed");
 			slab_cache_free (&g_future_cache, _future);
 			ev_io_start (&_future->ingress->out);
 			break;
@@ -542,8 +576,11 @@ iproto_future_resolve (struct iproto_egress* _peer, struct iproto* _msg)
 			if (future->ingress)
 			{
 				_msg->sync = future->proxy_request.sync;
-				if ((cfg.route_shard_0_to > 0) && (cfg.route_shard_0_to == _msg->shard_id))
-					_msg->shard_id = 0;
+				if (future->proxy_request.shard_id_translated)
+				{
+					_msg->shard_id_translated = 0;
+					_msg->shard_id            = rcvr_shard_from (_msg->shard_id);
+				}
 				net_add_iov_dup (&future->ingress->wbuf, _msg, sizeof (*_msg) + _msg->data_len);
 				ev_io_start (&future->ingress->out);
 			}

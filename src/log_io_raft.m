@@ -966,6 +966,7 @@ static Raft*
 raft_getSelf (struct iproto* _msg)
 {
 	assert (_msg);
+	assert (!_msg->shard_id_translated);
 
 	//
 	// Проверяем наличие шарда с зданным идентификатором на инстансе
@@ -1141,8 +1142,9 @@ raft_reply (Raft* _self, struct netmsg_head* _wbuf, const struct iproto* _msg, i
 	//
 	// Длину указываем с учётом того, что поле @a ret_code входит в эту длину
 	//
-	// Поскольку это внутренний протокол, то идентификатор шарда не транслируем
-	// даже если установлен cfg.route_shard_0_to
+	// Поскольку это внутренний протокол, то идентификатор шарда никогда не
+	// транслируется даже если задан параметр shards_translate для данного
+	// шарда
 	//
 	reply->header_iproto.msg_code = _msg->msg_code;
 	reply->header_iproto.shard_id = _msg->shard_id;
@@ -7310,8 +7312,8 @@ raft_services (struct iproto_service* _s)
 	// На случай реализации горячей смены режима работы octopus с local/remote
 	// hot standby на *NORMAL всегда запускаем данные методы
 	//
-	service_register_iproto (_s, RAFT_REQ_VOTE  , raft_vote_cb  , IPROTO_LOCAL|IPROTO_NO_ROUTE_SHARD_0|IPROTO_WLOCK);
-	service_register_iproto (_s, RAFT_REQ_APPEND, raft_append_cb, IPROTO_LOCAL|IPROTO_NO_ROUTE_SHARD_0);
+	service_register_iproto (_s, RAFT_REQ_VOTE  , raft_vote_cb  , IPROTO_LOCAL|IPROTO_NO_SHARDS_TRANSLATE|IPROTO_WLOCK);
+	service_register_iproto (_s, RAFT_REQ_APPEND, raft_append_cb, IPROTO_LOCAL|IPROTO_NO_SHARDS_TRANSLATE);
 }
 
 register_source ()

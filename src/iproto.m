@@ -91,7 +91,7 @@ error (struct iproto_ingress_svc* _io, struct iproto* _msg, u32 _rc, const char*
 {
 	struct iproto_handler* ih = service_find_code (_io->service, _msg->msg_code);
 	if ((ih->flags&IPROTO_DROP_ERROR) == 0)
-		iproto_error (&_io->wbuf, _msg, ((ih->flags&IPROTO_NO_ROUTE_SHARD_0) == 0), _rc, _err);
+		iproto_error (&_io->wbuf, _msg, _rc, _err);
 	return 1;
 }
 
@@ -354,7 +354,7 @@ iproto_worker (va_list _ap)
 			// до того, как обработчик начнёт писать в буфер данные для передачи
 			// клиенту
 			//
-			iproto_error (&warg.io->wbuf, warg.r, ((warg.ih->flags&IPROTO_NO_ROUTE_SHARD_0) == 0), exc_rc (e), e->reason);
+			iproto_error (&warg.io->wbuf, warg.r, exc_rc (e), e->reason);
 			[e release];
 		}
 
@@ -585,8 +585,8 @@ iproto_service(struct iproto_service *service, const char *addr)
 
 	service_alloc_handlers(service, SERVICE_DEFAULT_CAPA);
 
-	service_register_iproto(service, -1, err, IPROTO_NONBLOCK|IPROTO_LOCAL|IPROTO_NO_ROUTE_SHARD_0);
-	service_register_iproto(service, MSG_PING, iproto_ping, IPROTO_NONBLOCK|IPROTO_LOCAL|IPROTO_NO_ROUTE_SHARD_0);
+	service_register_iproto(service, -1, err, IPROTO_NONBLOCK|IPROTO_LOCAL|IPROTO_NO_SHARDS_TRANSLATE);
+	service_register_iproto(service, MSG_PING, iproto_ping, IPROTO_NONBLOCK|IPROTO_LOCAL|IPROTO_NO_SHARDS_TRANSLATE);
 }
 
 void
@@ -624,7 +624,7 @@ service_register_iproto(struct iproto_service *s, u32 cmd, iproto_cb cb, int fla
 	//
 	// IPROTO_NO_ROUTE_SHARD_0 может быть установлен только вместе с IPROTO_LOCAL
 	//
-	assert (((flags&IPROTO_NO_ROUTE_SHARD_0) && (flags&IPROTO_LOCAL)) || !(flags&IPROTO_NO_ROUTE_SHARD_0));
+	assert (((flags&IPROTO_NO_SHARDS_TRANSLATE) && (flags&IPROTO_LOCAL)) || !(flags&IPROTO_NO_SHARDS_TRANSLATE));
 
 	service_set_handler (s, (struct iproto_handler){.code = cmd, .cb = cb, .flags = flags});
 }
@@ -655,7 +655,7 @@ local (struct iproto_ingress_svc* _io, struct iproto* _msg, struct iproto_handle
 		{
 			say_debug ("%s", __func__);
 			netmsg_rewind (&_io->wbuf, &header_mark);
-			iproto_error (&_io->wbuf, _msg, ((_ih->flags&IPROTO_NO_ROUTE_SHARD_0) == 0), exc_rc (e), e->reason);
+			iproto_error (&_io->wbuf, _msg, exc_rc (e), e->reason);
 			[e release];
 		}
 		@finally
@@ -709,20 +709,47 @@ classify (struct iproto_ingress_svc* _io, struct iproto* _msg)
 			++msg;
 
 		//
+		// Проверяем, чтобы для запросов не был установлен признак трансляции
+		// шарда, все запросы извне не должны влиять на решение транслировать
+		// или не транслировать идентификатор шарда в запросе и ответе. Это
+		// исключительно дело конкретного инстанса octopus, к которому пришёл
+		// запрос
+		//
+		if (_msg->shard_id_translated || msg->shard_id_translated)
+		{
+			if ((msg != _msg) && _msg->shard_id_translated)
+				say_error ("%s: got wrapped request with shard_id_translated bit set (%"PRIu16")", __func__,
+						   _msg->shard_id_full);
+			if (msg->shard_id_translated)
+				say_error ("%s: got request with shard_id_translated bit set (%"PRIu16")", __func__,
+						   msg->shard_id_full);
+
+			error (_io, msg, ERR_CODE_ILLEGAL_PARAMS, "shard_id_translated bit can't be set");
+		}
+
+		//
 		// Ищем обработчик команды
 		//
 		struct iproto_handler* ih = service_find_code (_io->service, msg->msg_code);
 
 		//
-		// Подмена номера нулевого шарда, если задано (для обеспечения работы
-		// "старых" клиентов, которые ничего не знают про шардирование)
+		// Если это прямой а не запроксированный запрос
 		//
-		// Подмену делаем только для незапроксированных команд к нулевому шарду
-		// если это не блокирует обработчик и корректно задан параметр конфигурации
-		//
-		if ((msg == _msg) && ((ih->flags&IPROTO_NO_ROUTE_SHARD_0) == 0) && (msg->shard_id == 0) &&
-				(cfg.route_shard_0_to > 0) && (cfg.route_shard_0_to < MAX_SHARDS))
-			msg->shard_id = cfg.route_shard_0_to;
+		if (msg == _msg)
+		{
+			//
+			// Если обработчик шарда допускает трансляцию идентификатора
+			// шарда и трансляция задана, то транслируем идентификатор шарда
+			// в запросе. Это автоматически приведёт к обратной трансляции
+			// идентификатора шарда в ответе
+			//
+			if (((ih->flags&IPROTO_NO_SHARDS_TRANSLATE) == 0) &&
+				(msg->shard_id != rcvr_shard_to (msg->shard_id)))
+			{
+				msg->shard_id_translated = 1;
+				msg->shard_id            = rcvr_shard_to (msg->shard_id);
+			}
+		}
 
 		//
 		// Проверяем идентификатор шарда
@@ -748,7 +775,7 @@ classify (struct iproto_ingress_svc* _io, struct iproto* _msg)
 		if ((ih->flags&IPROTO_LOCAL) == 0)
 		{
 			//
-			// Если команда не была проксирована на данный инстанс octopus
+			// Если это прямой а не запроксированный запрос
 			//
 			if (msg == _msg)
 			{
@@ -967,59 +994,65 @@ iproto_write_data(ev_prepare *ev)
 		panic ("%s: no palloc allowed at this point", __func__);
 }
 
+/**
+ * @brief Обратная трансляция идентификатора шарда в ответе
+ */
 static void
-iproto_reply_fixup_shard (struct netmsg_head* _h _unused_, struct iproto_retcode* _reply, bool _rs0)
+iproto_reply_shard_translate (struct iproto_retcode* _reply)
 {
-	if (_rs0 && (cfg.route_shard_0_to > 0) && (cfg.route_shard_0_to == _reply->shard_id))
-		_reply->shard_id = 0;
+	if (_reply->shard_id_translated)
+	{
+		_reply->shard_id_translated = 0;
+		_reply->shard_id            = rcvr_shard_from (_reply->shard_id);
+	}
 }
 
 struct iproto_retcode*
-iproto_reply (struct netmsg_head* _h, const struct iproto* _request, u32 _rcode)
+iproto_reply (struct netmsg_head* _h, const struct iproto* _req, u32 _rcode)
 {
-	struct iproto_retcode* header = net_add_alloc (_h, sizeof (*header));
-	header->msg_code = _request->msg_code;
-	header->shard_id = _request->shard_id;
-	header->data_len = _h->bytes;
-	header->sync     = _request->sync;
-	header->ret_code = _rcode;
+	struct iproto_retcode* reply = net_add_alloc (_h, sizeof (*reply));
+	reply->msg_code      = _req->msg_code;
+	reply->shard_id_full = _req->shard_id_full;
+	reply->data_len      = _h->bytes;
+	reply->sync          = _req->sync;
+	reply->ret_code      = _rcode;
 
-	return header;
+	return reply;
 }
 
 struct iproto_retcode*
-iproto_reply_small (struct netmsg_head* _h, const struct iproto* _request, bool _rs0, u32 _rcode)
+iproto_reply_small (struct netmsg_head* _h, const struct iproto* _req, u32 _rcode)
 {
-	struct iproto_retcode* header = net_add_alloc (_h, sizeof (*header));
-	header->msg_code = _request->msg_code;
-	header->shard_id = _request->shard_id;
-	header->data_len = sizeof (_rcode);
-	header->sync     = _request->sync;
-	header->ret_code = _rcode;
+	struct iproto_retcode* reply = net_add_alloc (_h, sizeof (*reply));
+	reply->msg_code      = _req->msg_code;
+	reply->shard_id_full = _req->shard_id_full;
+	reply->data_len      = sizeof (_rcode);
+	reply->sync          = _req->sync;
+	reply->ret_code      = _rcode;
 
-	iproto_reply_fixup_shard (_h, header, _rs0);
-	return header;
+	iproto_reply_shard_translate (reply);
+	return reply;
 }
 
 void
-iproto_reply_fixup (struct netmsg_head* _h, struct iproto_retcode* _reply, bool _rs0)
+iproto_reply_fixup (struct netmsg_head* _h, struct iproto_retcode* _reply)
 {
-	iproto_reply_fixup_shard (_h, _reply, _rs0);
+	iproto_reply_shard_translate (_reply);
 
 	_reply->data_len = _h->bytes - _reply->data_len + sizeof (_reply->ret_code);
 }
 
 void
-iproto_error (struct netmsg_head* _h, const struct iproto* _req, bool _rs0, u32 _rcode, const char* _msg)
+iproto_error (struct netmsg_head* _h, const struct iproto* _req, u32 _rcode, const char* _msg)
 {
-	struct iproto_retcode* header = iproto_reply (_h, _req, _rcode);
+	struct iproto_retcode* reply = iproto_reply (_h, _req, _rcode);
 	if (_msg && (strlen (_msg) > 0))
 		net_add_iov_dup (_h, _msg, strlen (_msg));
-	iproto_reply_fixup (_h, header, _rs0);
+	iproto_reply_fixup (_h, reply);
 }
 
 void
-iproto_error_fmt (struct netmsg_head* _h, const struct iproto* _req, u32 _rcode, bool _rs0, const char* _fmt, ...)
+iproto_error_fmt (struct netmsg_head* _h, const struct iproto* _req, u32 _rcode, const char* _fmt, ...)
 {
 	static char msg[512];
 
@@ -1028,7 +1061,7 @@ iproto_error_fmt (struct netmsg_head* _h, const struct iproto* _req, u32 _rcode,
 	vsnprintf (msg, sizeof(msg), _fmt, ap);
 	va_end (ap);
 
-	iproto_error (_h, _req, _rs0, _rcode, msg);
+	iproto_error (_h, _req, _rcode, msg);
 }
 
 void
@@ -1102,6 +1135,9 @@ iproto_check_config (struct octopus_cfg* _cfg)
 static void
 iproto_init (void)
 {
+	assert (MAX_SHARDS < 0x7FFF);
+	assert (sizeof (struct iproto) == 12);
+
 	stat_base    = stat_register (stat_ops, nelem (stat_ops));
 	stat_cb_base = stat_register_callback ("stat", report_ingress_cnt);
 }

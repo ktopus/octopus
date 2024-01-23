@@ -78,6 +78,11 @@ struct Route
 	 * Используется для контроля актуальности @a proxy.
 	 */
 	ev_tstamp proxy_alive;
+
+	/**
+	 * @brief Признак блокировки создания данного шарда
+	 */
+	bool disabled;
 };
 
 /**
@@ -117,18 +122,17 @@ struct Route
 /**
  * @brief Глобальная таблица шардов
  */
-static struct Route g_shards[MAX_SHARDS];
+static struct Route g_shards[MAX_SHARDS] = {};
 
 /**
  * @brief Глобальная таблица трансляции идентификаторов шардов
- *
- * Таблица трансляции идентификаторов шардов при загрузке в режимах local/remote
- * hot standby. Данный механизм в основном предназначен для переноса данных
- * из кластера octopus3 (в котором шардирование сделано на уровне отдельных
- * инстансов, каждый из которых хранит данные своего шарда в нулевом шарде) в
- * шарды octopus4 (в соответствующий микро-шард).
  */
-static u16 g_shards_translate[MAX_SHARDS];
+static u16 g_shards_translate_to[MAX_SHARDS];
+
+/**
+ * @brief Глобальная обратная таблица трансляции идентификаторов шардов
+ */
+static u16 g_shards_translate_from[MAX_SHARDS];
 
 /**
  * @brief Загрузчик данных в режиме слежения за журналом
@@ -759,15 +763,20 @@ rcvr_mode_a (int _mode)
 	return "unknown";
 }
 
-/**
- * @brief Трансляция идентификатора шарда
- */
-static u16
+u16
 rcvr_shard_to (u16 _sid)
 {
 	assert (_sid < MAX_SHARDS);
 
-	return (g_shards_translate[_sid] != SHARD_ID_UNDEFINED) ? g_shards_translate[_sid] : _sid;
+	return g_shards_translate_to[_sid];
+}
+
+u16
+rcvr_shard_from (u16 _sid)
+{
+	assert (_sid < MAX_SHARDS);
+
+	return g_shards_translate_from[_sid];
 }
 
 int
@@ -1917,7 +1926,7 @@ rcvr_shard_create_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	//
 	// Если задано, то блокируем создание нулевого шарда
 	//
-	if ((shard_id == 0) && (cfg.enable_shard_0 != 1))
+	if (g_shards[shard_id].disabled)
 		iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "creation of shard:%"PRIu16" is disabled", shard_id);
 
 	//
@@ -2017,10 +2026,9 @@ rcvr_shard_create_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	rcvr_shard_create_wlog (shard_id, sop);
 
 	//
-	// Если всё ок, то отвечаем, что шард создан (если задано, то транслируем
-	// идентификатор шарда, так как это ответ на внешнюю команду)
+	// Если всё ок, то отвечаем, что шард создан
 	//
-	iproto_reply_small (_wbuf, _req, true, ERR_CODE_OK);
+	iproto_reply_small (_wbuf, _req, ERR_CODE_OK);
 }
 
 /**
@@ -2125,7 +2133,7 @@ rcvr_shard_alter_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 		// Отправляем фолловеру запрос на смену его роли на роль лидера с
 		// признаком не обращать внимание на наличие лидера
 		//
-		struct iproto msg = {MSG_SHARD_ALTER_FORCE, sid, 0, 0};
+		struct iproto msg = {MSG_SHARD_ALTER_FORCE, {sid}, 0, 0};
 		u8 version = 2;
 		u8 subcmd  = SHARD_CMD_SET_LEADER_FORCE;
 		u8 force   = 1;
@@ -2170,10 +2178,9 @@ rcvr_shard_alter_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 
 		//
 		// Данный инстанс конфигурацию не пишет, за это отвечает новый лидер
-		// шарда (если задано, то транслируем идентификатор шарда, так как это
-		// ответ на внешнюю команду)
+		// шарда
 		//
-		iproto_reply_small (_wbuf, _req, true, ERR_CODE_OK);
+		iproto_reply_small (_wbuf, _req, ERR_CODE_OK);
 		return;
 	}
 
@@ -2406,10 +2413,9 @@ rcvr_shard_alter_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	}
 
 	//
-	// Всё корректно выполнилось (если задано, то транслируем идентификатор
-	// шарда, так как это ответ на внешнюю команду)
+	// Всё корректно выполнилось
 	//
-	iproto_reply_small (_wbuf, _req, true, ERR_CODE_OK);
+	iproto_reply_small (_wbuf, _req, ERR_CODE_OK);
 }
 
 /**
@@ -2511,10 +2517,9 @@ rcvr_shard_alter_force_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	}
 
 	//
-	// Всё корректно выполнилось (если задано, то транслируем идентификатор
-	// шарда, так как это ответ на внешнюю команду)
+	// Всё корректно выполнилось
 	//
-	iproto_reply_small (_wbuf, _req, true, ERR_CODE_OK);
+	iproto_reply_small (_wbuf, _req, ERR_CODE_OK);
 }
 
 /**
@@ -2627,10 +2632,9 @@ rcvr_route_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	}
 
 	//
-	// Корректируем размер ответа (данная команда не транслирует идентификатор
-	// шарда)
+	// Корректируем параметры ответа
 	//
-	iproto_reply_fixup (_wbuf, reply, false);
+	iproto_reply_fixup (_wbuf, reply);
 }
 
 /**
@@ -2694,7 +2698,7 @@ rcvr_services (struct iproto_service* _s)
 	// Регистрируем процедуру ответа на запрос о списке лидеров шардов, известных
 	// на данном инстансе
 	//
-	service_register_iproto (_s, MSG_SHARD_RT, rcvr_route_cb, IPROTO_LOCAL|IPROTO_NO_ROUTE_SHARD_0|IPROTO_NONBLOCK);
+	service_register_iproto (_s, MSG_SHARD_RT, rcvr_route_cb, IPROTO_LOCAL|IPROTO_NO_SHARDS_TRANSLATE|IPROTO_NONBLOCK);
 
 	//
 	// Соединение с feeder'ом через @a iproto запрос на основном порту всегда
@@ -2710,7 +2714,7 @@ rcvr_services (struct iproto_service* _s)
 	// данных с лидера через feeder, реализованный в версии 12, всё равно выполнял
 	// соединение на отдельный порт
 	//
-	service_register_iproto (_s, MSG_REPLICA, rcvr_iproto_feeder_cb, IPROTO_LOCAL|IPROTO_NO_ROUTE_SHARD_0);
+	service_register_iproto (_s, MSG_REPLICA, rcvr_iproto_feeder_cb, IPROTO_LOCAL|IPROTO_NO_SHARDS_TRANSLATE);
 
 	//
 	// Регистрируем дополнительные сервисы для работы RAFT-шардов
@@ -3898,22 +3902,43 @@ recover_row:(const struct row_v14*)_row source:(id<XLogReaderState>)_source;
 @end
 
 /**
+ * @brief Настройка таблицы маршрутизации шардов по конфигурационному
+ *        файлу
+ *
+ * Влияет только на признак возможности создания шарда с помощью iproto-команды
+ * MSG_SHARD_CREATE. На ранее созданные шарды, загрузку шардов из снапшота или
+ * журнала и на управление созданными шардами не влияет.
+ */
+static void
+rcvr_shards_route_init (struct octopus_cfg* _cfg)
+{
+	for (struct octopus_cfg_shards_create** p = _cfg->shards_create; p && *p; ++p)
+		g_shards[(*p)->shard].disabled = ((*p)->enabled <= 0);
+}
+
+/**
  * @brief Инициализация таблицы трансляции идентификаторов шардов
  */
 static void
 rcvr_shards_translate_init (struct octopus_cfg* _cfg)
 {
 	//
-	// Сбрасываем таблицу трансляции в начальное состояние
+	// Сбрасываем таблицы трансляции в начальное состояние
 	//
 	for (u16 i = 0; i < MAX_SHARDS; ++i)
-	g_shards_translate[i] = SHARD_ID_UNDEFINED;
+	{
+		g_shards_translate_to[i]   = i;
+		g_shards_translate_from[i] = i;
+	}
 
 	//
-	// Инициализируем таблицу трансляции по конфигурации
+	// Инициализируем таблицы трансляции по конфигурации
 	//
 	for (struct octopus_cfg_shards_translate** p = _cfg->shards_translate; p && *p; ++p)
-		g_shards_translate[(*p)->from] = (*p)->to;
+	{
+		g_shards_translate_to  [(*p)->from] = (*p)->to;
+		g_shards_translate_from[(*p)->to  ] = (*p)->from;
+	}
 }
 
 /**
@@ -3942,6 +3967,11 @@ rcvr_init (void)
 		route->proxy = NULL;
 		route->proxy_alive = 0;
 	}
+
+	//
+	// Инициализация и загрузка таблицы шардов
+	//
+	rcvr_shards_route_init (&cfg);
 
 	//
 	// Инициализация и загрузка таблицы трансляции идентификаторов шардов
@@ -4223,23 +4253,35 @@ rcvr_config_check (struct octopus_cfg* _new)
 	}
 
 	//
+	// Проверяем корректность таблицы блокировки команды создания шарда
+	//
+	for (struct octopus_cfg_shards_create** p = _new->shards_create; p && *p; ++p)
+	{
+		if (((*p)->shard < 0) || ((*p)->shard >= MAX_SHARDS))
+		{
+			say_error ("%s: shards_creation shard:%i, it is out of range [0, %"PRIu16"]", __func__, (*p)->shard, MAX_SHARDS - 1);
+			++errors;
+		}
+	}
+
+	//
 	// Проверяем корректность таблицы трансляции шардов
 	//
 	for (struct octopus_cfg_shards_translate** p = _new->shards_translate; p && *p; ++p)
 	{
-		u16 sid_from = (*p)->from;
-		u16 sid_to   = (*p)->to;
+		i32 sid_from = (*p)->from;
+		i32 sid_to   = (*p)->to;
 
-		if (sid_from >= MAX_SHARDS)
+		if ((sid_from < 0) || (sid_from >= MAX_SHARDS))
 		{
-			say_error ("%s: from shard:%i, it is out of range [0, %"PRIu16"]", __func__, sid_from, MAX_SHARDS - 1);
+			say_error ("%s: shards_translate from shard:%i, it is out of range [0, %"PRIu16"]", __func__, sid_from, MAX_SHARDS - 1);
 			++errors;
 			continue;
 		}
 
-		if (sid_to >= MAX_SHARDS)
+		if ((sid_to < 0) || (sid_to >= MAX_SHARDS))
 		{
-			say_error ("%s: to shard:%i, it is out of range [0, %"PRIu16"]", __func__, sid_from, MAX_SHARDS - 1);
+			say_error ("%s: shards_translate to shard:%i, it is out of range [0, %"PRIu16"]", __func__, sid_from, MAX_SHARDS - 1);
 			++errors;
 			continue;
 		}
@@ -4251,14 +4293,14 @@ rcvr_config_check (struct octopus_cfg* _new)
 		{
 			if (sid_from == (*pp)->from)
 			{
-				say_error ("%s: from shard:%i is duplicated", __func__, sid_from);
+				say_error ("%s: shards_translate from shard:%i is duplicated", __func__, sid_from);
 				++errors;
 				break;
 			}
 
 			if (sid_to == (*pp)->to)
 			{
-				say_error ("%s: to shard:%i is duplicated", __func__, sid_to);
+				say_error ("%s: shards_translate to shard:%i is duplicated", __func__, sid_to);
 				++errors;
 				break;
 			}
@@ -4336,6 +4378,11 @@ rcvr_config_reload (struct octopus_cfg* _old, struct octopus_cfg* _new)
 				[shard peer_swap:i peer:cfg_peer_id (peers[[shard peer:i]])];
 		}
 	}
+
+	//
+	// Загрузка таблицы блокировки команды создания шарда
+	//
+	rcvr_shards_route_init (_new);
 
 	//
 	// Инициализация и загрузка таблицы трансляции идентификаторов шардов

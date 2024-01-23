@@ -1543,7 +1543,7 @@ reader_remote_handshake_snap_lsn_v2 (XLogReaderRemote* _self)
 	//
 	// Настраиваем запрос
 	//
-	struct iproto req = {MSG_REPLICA, reader_fp_sid (_self), 0, 0};
+	struct iproto req = {MSG_REPLICA, {reader_fp_sid (_self)}, 0, 0};
 	struct iovec data[] = { {&h2, sizeof (h2) } };
 
 	//
@@ -1593,7 +1593,7 @@ reader_remote_handshake_wlog_scn_v2 (XLogReaderRemote* _self)
 	//
 	// Настраиваем запрос
 	//
-	struct iproto req = {MSG_REPLICA, reader_fp_sid (_self), 0, 0};
+	struct iproto req = {MSG_REPLICA, {reader_fp_sid (_self)}, 0, 0};
 	struct iovec data[] =
 	{
 		{&h2     , sizeof (h2)      },
@@ -1639,7 +1639,7 @@ reader_remote_handshake_snap_lsn_v3 (XLogReaderRemote* _self)
 	//
 	u64 lsn = reader_lsn (_self);
 	u64 ssn = reader_ssn (_self);
-	struct iproto req = {MSG_REPLICA, reader_fp_sid (_self), 0, 0};
+	struct iproto req = {MSG_REPLICA, {reader_fp_sid (_self)}, 0, 0};
 	struct iovec data[] =
 		{
 			{&_self->m_ver          , sizeof (_self->m_ver)   },
@@ -1683,7 +1683,7 @@ reader_remote_handshake_wlog_lsn_v3 (XLogReaderRemote* _self)
 	// SHARD_ID_UNDEFINED) и заданного @a lsn
 	//
 	u64 lsn = reader_lsn (_self);
-	struct iproto req = {MSG_REPLICA, reader_fp_sid (_self), 0, 0};
+	struct iproto req = {MSG_REPLICA, {reader_fp_sid (_self)}, 0, 0};
 	struct iovec data[] =
 		{
 			{&_self->m_ver          , sizeof (_self->m_ver)   },
@@ -1728,7 +1728,7 @@ reader_remote_handshake_wlog_scn_v3 (XLogReaderRemote* _self)
 	// @a scn
 	//
 	u64 scn = reader_scn (_self, reader_fp_sid (_self));
-	struct iproto req = {MSG_REPLICA, reader_fp_sid (_self), 0, 0};
+	struct iproto req = {MSG_REPLICA, {reader_fp_sid (_self)}, 0, 0};
 	struct iovec data[] =
 		{
 			{&_self->m_ver          , sizeof (_self->m_ver)   },
@@ -1788,7 +1788,7 @@ reader_remote_handshake_wlog_scns_v3 (XLogReaderRemote* _self)
 		//
 		// Формируем запрос
 		//
-		struct iproto req = {MSG_REPLICA, SHARD_ID_UNDEFINED, 0, 0};
+		struct iproto req = {MSG_REPLICA, {SHARD_ID_UNDEFINED}, 0, 0};
 		struct iovec data[] =
 			{
 				{&_self->m_ver          , sizeof (_self->m_ver)   },
@@ -1830,7 +1830,7 @@ reader_remote_handshake_wlog_scns_v3 (XLogReaderRemote* _self)
 		//
 		// Формируем запрос
 		//
-		struct iproto req = {MSG_REPLICA, SHARD_ID_UNDEFINED, 0, 0};
+		struct iproto req = {MSG_REPLICA, {SHARD_ID_UNDEFINED}, 0, 0};
 		struct iovec data[] =
 			{
 				{&_self->m_ver          , sizeof (_self->m_ver)   },

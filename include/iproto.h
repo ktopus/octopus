@@ -98,11 +98,11 @@ iproto_retcode (const struct tbuf* _t)
 }
 
 struct netmsg_head;
-struct iproto_retcode* iproto_reply (struct netmsg_head* _h, const struct iproto* _request, u32 _rcode);
-struct iproto_retcode* iproto_reply_small (struct netmsg_head* _h, const struct iproto* _request, bool _rs0, u32 _rcode);
-void iproto_reply_fixup (struct netmsg_head* _h, struct iproto_retcode* _reply, bool _rs0);
-void iproto_error (struct netmsg_head* _h, const struct iproto* _req, bool _rs0, u32 _rcode, const char* _msg);
-void iproto_error_fmt (struct netmsg_head* _h, const struct iproto* _req, u32 _rcode, bool _rs0, const char* _fmt, ...);
+struct iproto_retcode* iproto_reply (struct netmsg_head* _h, const struct iproto* _req, u32 _rcode);
+struct iproto_retcode* iproto_reply_small (struct netmsg_head* _h, const struct iproto* _req, u32 _rcode);
+void iproto_reply_fixup (struct netmsg_head* _h, struct iproto_retcode* _reply);
+void iproto_error (struct netmsg_head* _h, const struct iproto* _req, u32 _rcode, const char* _msg);
+void iproto_error_fmt (struct netmsg_head* _h, const struct iproto* _req, u32 _rcode, const char* _fmt, ...);
 
 LIST_HEAD(iproto_future_list, iproto_future);
 @interface iproto_ingress: netmsg_io {
@@ -190,18 +190,18 @@ enum
 	IPROTO_WLOCK = 16,
 
 	/**
-	 * @brief Если данный флаг установлен, то перед обработкой запроса не
-	 *        будет выполняться трансляция идентификатора нулевого шарда
-	 *        даже если задан параметр конфигурации route_shard_0_to
+	 * @brief Если данный флаг установлен, то перед обработкой запроса НЕ
+	 *        будет выполняться трансляция идентификатора шарда даже если
+	 *        это задано параметром конфигурации shards_translate
 	 *
 	 * Данный параметр предназначен для корректной работы внутренних протоколов
 	 * octopus.
 	 *
 	 * Обработчики, для которых установлен данный параметр обязаны формировать
-	 * ответы без подмены шарда. Кроме того при задании данного параметра
-	 * обязательно должен быть так же задан параметр IPROTO_LOCAL.
+	 * ответы без обратной трансляции шарда. Кроме того при задании данного
+	 * параметра обязательно должен быть так же задан параметр IPROTO_LOCAL.
 	 */
-	IPROTO_NO_ROUTE_SHARD_0 = 32
+	IPROTO_NO_SHARDS_TRANSLATE = 32
 };
 
 /**

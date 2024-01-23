@@ -35,5 +35,5 @@ peer = [
 		# здесь
 		#
 		feeder_port = -1
-	}
+	}, required
 ], rw

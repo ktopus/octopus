@@ -360,7 +360,7 @@ void*
 net_add_alloc (struct netmsg_head* _o, size_t _len)
 {
 	struct netmsg* m = netmsg_first (_o);
-	void* p = palloc (m->pool, _len);
+	void* p = p0alloc (m->pool, _len);
 	net_add_iov (_o, p, _len);
 	return p;
 }

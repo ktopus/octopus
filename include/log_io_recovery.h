@@ -53,6 +53,15 @@ extern bool g_rcvr_force_storage_initialization;
 u64 rcvr_lsn ();
 
 /**
+ * @brief Трансляция идентификатора шарда
+ */
+u16 rcvr_shard_to (u16 _sid);
+/**
+ * @brief Обратная трансляция идентификатора шарда
+ */
+u16 rcvr_shard_from (u16 _sid);
+
+/**
  * @brief Текущий режим работы инстанса
  */
 int rcvr_mode ();
