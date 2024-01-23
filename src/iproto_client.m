@@ -198,7 +198,7 @@ prepare (struct iproto_egress* _peer)
  *       и удалять их, как только время их сиротства превысит нужно кол-во минут?
  */
 static int
-msg_send_wrap (struct iproto_egress* _peer, u32 _wrap_code, const struct iproto* _orig_msg, const struct iovec* _iov, int _iovcnt)
+msg_send_wrap (struct iproto_egress* _peer, u32 _wrap_code, const struct iproto* _msg, const struct iovec* _iov, int _iovcnt)
 {
 	prepare (_peer);
 	if (_peer->wbuf.bytes > cfg.output_high_watermark)
@@ -207,12 +207,12 @@ msg_send_wrap (struct iproto_egress* _peer, u32 _wrap_code, const struct iproto*
 	//
 	// Длина исходного сообщения без дополнительных данных
 	//
-	int msglen = sizeof (*_orig_msg) + _orig_msg->data_len;
+	int mlen = sizeof (*_msg) + _msg->data_len;
 	//
 	// Распределяем в буфере для записи блок памяти под проксируемое сообщение
 	// и исходное сообщение без дополнительных данных
 	//
-	struct iproto* wrap = net_add_alloc (&_peer->wbuf, sizeof (struct iproto) + msglen);
+	struct iproto* wrap = net_add_alloc (&_peer->wbuf, sizeof (struct iproto) + mlen);
 	//
 	// Память для копирования исходного сообщения
 	//
@@ -221,7 +221,7 @@ msg_send_wrap (struct iproto_egress* _peer, u32 _wrap_code, const struct iproto*
 	//
 	// Копируем исходное сообщение в новую область
 	//
-	memcpy (msg, _orig_msg, msglen);
+	memcpy (msg, _msg, mlen);
 	//
 	// Это сообщение выполняется всегда к оттранслированному идентификатору
 	// шарда без необходимости трансляции ответа. Ответ мы оттранслируем
@@ -259,6 +259,8 @@ msg_send_wrap (struct iproto_egress* _peer, u32 _wrap_code, const struct iproto*
 static int
 msg_send (struct iproto_egress* _peer, const struct iproto* _msg, const struct iovec* _iov, int _iovcnt)
 {
+	assert (_msg && !_msg->shard_id_translated);
+
 	prepare (_peer);
 	if (_peer->wbuf.bytes > cfg.output_high_watermark)
 		return 0;
