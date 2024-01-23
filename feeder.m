@@ -3,6 +3,11 @@
  * @brief Реализация модуля отдачи локальных данных по запросу
  * @author Sergey N. Yatskevich <syatskevich@gmail.com>
  *
+ * @note Поскольку запросы к фидеру могут быть только прямые и без трансляции,
+ *       то всегда работаем с shard_id_full запроса, заодно отбраковывая запросы
+ *       с установленным битом трансляции идентификаторов шардов и с неверным
+ *       идентификтором шарда.
+ *
  * @copyright Mail.RU
  */
 #include <config.h>
@@ -105,11 +110,11 @@ send_reply (int _fd, u16 _mcode, u32 _sync, u32 _code, u16 _sid, u32 _len, const
 	void* p = buf;
 
 	struct iproto_retcode* reply = p;
-	reply->msg_code = _mcode;
-	reply->shard_id = _sid;
-	reply->data_len = sizeof (*reply) - sizeof (struct iproto) + _len;
-	reply->sync     = _sync;
-	reply->ret_code = _code;
+	reply->msg_code      = _mcode;
+	reply->shard_id_full = _sid;
+	reply->data_len      = sizeof (*reply) - sizeof (struct iproto) + _len;
+	reply->sync          = _sync;
+	reply->ret_code      = _code;
 	p += sizeof (*reply);
 
 	memcpy (p, _data, _len);
@@ -166,8 +171,8 @@ handshake (int _fd, const struct iproto* _req)
 					u64 lsn = read_u64 (&req_data);
 					u64 ssn = read_u64 (&req_data);
 
-					say_info ("%s: /%s?shard=%"PRIu16"&lsn=%"PRIu64"&ssn=%"PRIu64, __func__, feeder_name, _req->shard_id, lsn, ssn);
-					reader = [[XLogReaderLocal alloc] init_snap_with_lsn:lsn shard:_req->shard_id ssn:ssn];
+					say_info ("%s: /%s?shard=%"PRIu16"&lsn=%"PRIu64"&ssn=%"PRIu64, __func__, feeder_name, _req->shard_id_full, lsn, ssn);
+					reader = [[XLogReaderLocal alloc] init_snap_with_lsn:lsn shard:_req->shard_id_full ssn:ssn];
 					break;
 				}
 
@@ -177,26 +182,26 @@ handshake (int _fd, const struct iproto* _req)
 					if (lsn == 0)
 						iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "lsn is undefined");
 
-					say_info ("%s: /%s?shard=%"PRIu16"&lsn=%"PRIu64, __func__, feeder_name, _req->shard_id, lsn);
-					reader = [[XLogReaderLocal alloc] init_wlog_with_lsn:lsn shard:_req->shard_id];
+					say_info ("%s: /%s?shard=%"PRIu16"&lsn=%"PRIu64, __func__, feeder_name, _req->shard_id_full, lsn);
+					reader = [[XLogReaderLocal alloc] init_wlog_with_lsn:lsn shard:_req->shard_id_full];
 					break;
 				}
 
 				else if (strcmp (feeder_name, "wlog_scn") == 0)
 				{
 					u64 scn = read_u64 (&req_data);
-					if (_req->shard_id >= MAX_SHARDS)
-						iproto_raise_fmt (ERR_CODE_WRONG_NUMBER, "shard id:%"PRIu16" out of range [0, %"PRIu16"[", _req->shard_id, MAX_SHARDS);
+					if (_req->shard_id_full >= MAX_SHARDS)
+						iproto_raise_fmt (ERR_CODE_WRONG_NUMBER, "shard id:%"PRIu16" out of range [0, %"PRIu16"[", _req->shard_id_full, MAX_SHARDS);
 
-					say_info ("%s: /%s?shard=%"PRIu16"&scn=%"PRIu64, __func__, feeder_name, _req->shard_id, scn);
-					reader = [[XLogReaderLocal alloc] init_wlog_with_scn:scn shard:_req->shard_id];
+					say_info ("%s: /%s?shard=%"PRIu16"&scn=%"PRIu64, __func__, feeder_name, _req->shard_id_full, scn);
+					reader = [[XLogReaderLocal alloc] init_wlog_with_scn:scn shard:_req->shard_id_full];
 					break;
 				}
 
 				else if (strcmp (feeder_name, "wlog_scns") == 0)
 				{
-					if (_req->shard_id != SHARD_ID_UNDEFINED)
-						iproto_raise_fmt (ERR_CODE_WRONG_NUMBER, "shard id must be undefined (got:%"PRIu16")", _req->shard_id);
+					if (_req->shard_id_full != SHARD_ID_UNDEFINED)
+						iproto_raise_fmt (ERR_CODE_WRONG_NUMBER, "shard id must be undefined (got:%"PRIu16")", _req->shard_id_full);
 
 					u16 scount = read_u16 (&req_data);
 					if (scount == MAX_SHARDS)
@@ -217,7 +222,7 @@ handshake (int _fd, const struct iproto* _req)
 
 						reader = [[XLogReaderLocal alloc] init_wlog_with_scns:scns];
 					}
-					say_info ("%s: /%s?shard=%"PRIu16"&scount=%"PRIu16, __func__, feeder_name, _req->shard_id, scount);
+					say_info ("%s: /%s?shard=%"PRIu16"&scount=%"PRIu16, __func__, feeder_name, _req->shard_id_full, scount);
 					break;
 				}
 
@@ -240,7 +245,7 @@ handshake (int _fd, const struct iproto* _req)
 	{
 		const char* reason     = [e reason];
 		u32         reason_len = strlen (reason) + 1;
-		if (!send_reply (_fd, _req->msg_code, _req->sync, e->code, _req->shard_id, reason_len, reason))
+		if (!send_reply (_fd, _req->msg_code, _req->sync, e->code, _req->shard_id_full, reason_len, reason))
 			say_syserror ("%s: can't send data to client", __func__);
 
 		if (reader)
@@ -252,7 +257,7 @@ handshake (int _fd, const struct iproto* _req)
 	{
 		const char* reason     = [e reason];
 		u32         reason_len = strlen (reason) + 1;
-		if (!send_reply (_fd, _req->msg_code, _req->sync, ERR_CODE_UNKNOWN_ERROR, _req->shard_id, reason_len, reason))
+		if (!send_reply (_fd, _req->msg_code, _req->sync, ERR_CODE_UNKNOWN_ERROR, _req->shard_id_full, reason_len, reason))
 			say_syserror ("%s: can't send data to client", __func__);
 
 		if (reader)
@@ -263,7 +268,7 @@ handshake (int _fd, const struct iproto* _req)
 	@catch (id e)
 	{
 		static const char unknown[] = "unknown error";
-		if (!send_reply (_fd, _req->msg_code, _req->sync, ERR_CODE_UNKNOWN_ERROR, _req->shard_id, sizeof (unknown), unknown))
+		if (!send_reply (_fd, _req->msg_code, _req->sync, ERR_CODE_UNKNOWN_ERROR, _req->shard_id_full, sizeof (unknown), unknown))
 			say_syserror ("%s: can't send data to client", __func__);
 
 		if (reader)
@@ -275,7 +280,7 @@ handshake (int _fd, const struct iproto* _req)
 	//
 	// Формируем ответ на запрос
 	//
-	if (!send_reply (_fd, _req->msg_code, _req->sync, ERR_CODE_OK, _req->shard_id, sizeof (g_version_14), &g_version_14))
+	if (!send_reply (_fd, _req->msg_code, _req->sync, ERR_CODE_OK, _req->shard_id_full, sizeof (g_version_14), &g_version_14))
 	{
 		say_syserror ("%s: can't send data to client", __func__);
 		if (reader)
