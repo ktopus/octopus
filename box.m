@@ -175,26 +175,6 @@ object_space (Box* _box, int _n)
 	return _box->object_space_registry[_n];
 }
 
-void
-box_idx_print_dups (void* _varg, struct index_node* _a, struct index_node* _b, uint32_t _pos)
-{
-	struct print_dups_arg* arg = _varg;
-
-	struct tbuf out = TBUF (NULL, 0, fiber->pool);
-	tbuf_printf (&out, "Duplicate values space %d index %d : ", arg->space, arg->index);
-	tuple_print (&out, tuple_cardinality (_a->obj), tuple_data (_a->obj));
-	tbuf_printf (&out, " ");
-	tuple_print (&out, tuple_cardinality (_b->obj), tuple_data (_b->obj));
-
-	say_error ("%.*s", (int)tbuf_len (&out), (char*)out.ptr);
-
-	//
-	// Выводим позицию найденного дубликата в буфер
-	//
-	if (arg->positions)
-		write_i32 (arg->positions, _pos);
-}
-
 /**
  * @brief Создание индекса для заданного в конфигурации object_space
  */
@@ -330,91 +310,49 @@ configure_pk (Box* _box)
 	}
 }
 
-enum dup_action
+/**
+ * @brief Аргументы операции вывода дубликатов
+ */
+struct PrintDupArgs
 {
-	DUP_PANIC,
-	DUP_IGNORE,
-	DUP_DELETE
+	/**
+	 * @brief Номер таблицы
+	 */
+	int space;
+
+	/**
+	 * @brief Номер индекса в таблице
+	 */
+	int index;
 };
 
-struct dup_conf
-{
-	int spaceno;
-	int indexno;
-
-	enum dup_action action;
-} *dup_conf = NULL;
-
 /**
- * @brief Определить необходимое действие для заданной таблицы и индекса
+ * @brief Функция вывода информации о найденных дубликатах в лог
  */
-static enum dup_action
-on_duplicate_action (int _spaceno, int _indexno)
+static void
+box_idx_print_dups_obj (void* _vargs, struct tnt_object* _a, struct tnt_object* _b)
 {
-	if (dup_conf != NULL)
-	{
-		for (int i = 0; dup_conf[i].spaceno >= 0; ++i)
-		{
-			if ((dup_conf[i].spaceno == _spaceno) && (dup_conf[i].indexno == _indexno))
-				return dup_conf[i].action;
-		}
-	}
+	struct PrintDupArgs* args = _vargs;
 
-	return cfg.no_panic_on_snapshot_duplicates ? DUP_IGNORE : DUP_PANIC;
+	struct tbuf out = TBUF (NULL, 0, fiber->pool);
+
+	tbuf_printf (&out, "duplicate values space %d index %d : ", args->space, args->index);
+	tuple_print (&out, tuple_cardinality (_a), tuple_data (_a));
+	tbuf_printf (&out, " ");
+	tuple_print (&out, tuple_cardinality (_b), tuple_data (_b));
+
+	say_error ("%.*s", (int)tbuf_len (&out), (char*)out.ptr);
 }
 
 /**
- * @brief Удаление из таблицы найденных дубликатов
+ * @brief Функция вывода информации о найденных дубликатах в лог
  *
- * @warning _dups[_count] должен быть равен общему числу записей в массиве
- *          _nodes
- *
+ * Вариант для функции предварительной сортировки узлов.
  */
 static void
-delete_duplicates (struct object_space* _osp, size_t _node_size, uint32_t* _dups,
-				   uint32_t _count, void* _nodes)
+box_idx_print_dups_nodes (void* _vargs, struct index_node* _a, struct index_node* _b, uint32_t _pos _unused_)
 {
-	//
-	// Проходим по всем найденным дубликатам и удаляем их из индексов
-	//
-	struct tbuf out = TBUF (NULL, 0, fiber->pool);
-	for (int i = 0; i < _count; ++i)
-	{
-		struct index_node* node = _nodes + _node_size*_dups[i];
-
-		tuple_print (&out, tuple_cardinality (node->obj), tuple_data (node->obj));
-		say_warn ("space %d delete duplicate %.*s", _osp->n, (int)tbuf_len (&out), (char*)out.ptr);
-		tbuf_reset (&out);
-
-		foreach_index (index, _osp)
-			[index remove: node->obj];
-	}
-
-	//
-	// Проходим по всем найденным дубликатам и перемещаем их в конец списка
-	// узлов
-	//
-	for (int i = 0; i < _count; ++i)
-	{
-		//
-		// Позиция узла, следующего за дубликатом
-		//
-		uint32_t olda = _dups[i] + 1;
-		//
-		// Позиция следующего дубликата или общее число узлов в массиве _nodes
-		//
-		uint32_t oldb = _dups[i + 1];
-		//
-		// Позиция, следующая за последним перемещённым недубликатом
-		//
-		uint32_t newa = _dups[i] - i;
-
-		//
-		// Смещаем следующий недубликат в позицию, следующую за последним
-		// недубликатом
-		//
-		memmove (_nodes + newa*_node_size, _nodes + olda*_node_size, (oldb - olda)*_node_size);
-	}
+	box_idx_print_dups_obj (_vargs, _a->obj, _b->obj);
 }
 
 /**
@@ -460,8 +398,8 @@ build_secondary (struct object_space* _osp)
 
 	//
 	// Разделяем все вторичные индексы на древовидные и остальные, поскольку
-	// для древовидных индексов можно использовать более широкий функционал
-	// (исключение дубликатов с предварительной сортировкой узлов)
+	// для древовидных индексов можно использовать более быстрый способ
+	// построения индекса с предварительной сортировкой узлов
 	//
 	for (int i = 1; i < MAX_IDX; ++i)
 	{
@@ -480,57 +418,9 @@ build_secondary (struct object_space* _osp)
 	if ((trees_count == 0) && (others_count == 0))
 		return;
 
-	say_info ("Building secondary indexes of object space %i", _osp->n);
-
-	//
-	// Заполняем конфигурацию dup_conf, которая является глобальной для всех
-	// древовидных индексов таблицы и используется затем в функции on_duplicate_action
-	// при определении действия, выполняемого для найденных дубликатов
-	//
-	if (cfg.on_snapshot_duplicates)
-	{
-		assert (dup_conf == NULL);
-
-		int cnt = 0;
-		for (int i = 0; cfg.on_snapshot_duplicates[i]; ++i)
-		{
-			if (CNF_STRUCT_DEFINED (cfg.on_snapshot_duplicates[i]))
-				++cnt;
-		}
-
-		dup_conf = xcalloc (cnt + 1, sizeof (struct dup_conf));
-		dup_conf[cnt].spaceno = -1;
-
-		for (int k = 0, i = 0; cfg.on_snapshot_duplicates[i]; ++i)
-		{
-			if (!CNF_STRUCT_DEFINED (cfg.on_snapshot_duplicates[i]))
-				continue;
-
-			__typeof__ (cfg.on_snapshot_duplicates[i]->index) indexes = cfg.on_snapshot_duplicates[i]->index;
-			for (int j = 0; indexes[j]; ++j)
-			{
-				if (!CNF_STRUCT_DEFINED (indexes[j]))
-					continue;
-
-				dup_conf[k].spaceno = i;
-				dup_conf[k].indexno = j;
-
-				if (strcmp (indexes[j]->action, "IGNORE") == 0)
-					dup_conf[k].action = DUP_IGNORE;
-				else if (strcmp (indexes[j]->action, "DELETE") == 0)
-					dup_conf[k].action = DUP_DELETE;
-				else
-					abort ();
-
-				say_debug2 ("dup_conf[%d]={.spaceno=%d, .indexno=%d, .action=%d}", k, i, j, dup_conf[k].action);
-
-				++k;
-			}
-		}
-	}
-
-	say_info ("Building secondary indexes of object space %i", _osp->n);
 	title ("building_indexes/object_space: %i", _osp->n);
+
+	say_info ("Building secondary indexes of object space %i", _osp->n);
 
 	//
 	// Запоминаем изначальные размеры индексов
@@ -543,7 +433,7 @@ build_secondary (struct object_space* _osp)
 		others_sizes[i] = [others[i] size];
 
 	//
-	// Перестраиваем древовидные индексы с возможным удалением дубликатов
+	// Перестраиваем древовидные индексы
 	//
 	for (int i = 0; i < trees_count; ++i)
 	{
@@ -599,76 +489,18 @@ build_secondary (struct object_space* _osp)
 			//
 			// Арументы операции сортировки
 			//
-			struct print_dups_arg arg = {.space = _osp->n, .index = trees[i]->conf.n, NULL};
-			//
-			// Действие при нахождении дубликатов для индексов, которые отмечены
-			// как уникальные
-			//
-			enum dup_action action = on_duplicate_action (arg.space, arg.index);
-			//
-			// Если задано удаление дубликатов, то создаём буфер для записи
-			// индексов дубликатов для удаления
-			//
-			if (action == DUP_DELETE)
-				arg.positions = tbuf_alloc (fiber->pool);
+			struct PrintDupArgs args = {.space = _osp->n, .index = trees[i]->conf.n};
 
 			//
-			// Сортируем массив узлов индекса по возрастанию. При этом если индекс
-			// сконфигурирован как уникальный, то для всех найденных дубликатов
-			// будет вызываться функция box_idx_print_dups и если дубликаты были
-			// найдены, то будет возвращён признак false
+			// Сортируем массив узлов индекса по возрастанию. При нахождении
+			// дубликатов выводим их в лог и завершаем работу программы
 			//
-			if (![trees[i] sort_nodes:nodes count:ntuples onduplicate:box_idx_print_dups arg:(void*)&arg])
-			{
-				say_debug ("space %d index %d FOUND DUPS!!! action is %s",
-							arg.space, arg.index,
-							((action == DUP_PANIC) ?
-								"PANIC" : (action == DUP_IGNORE) ?
-									"IGNORE" : "DELETE"));
+			if (![trees[i] sort_nodes:nodes count:ntuples onduplicate:box_idx_print_dups_nodes arg:(void*)&args])
+				panic ("duplicate tuples found, see logs for details");
 
-				if (action != DUP_IGNORE)
-					say_error ("if you want to ignore this duplicates, add " \
-								"on_snapshot_duplicates[%d].index[%d].action=\"IGNORE\"",
-									arg.space, arg.index);
-
-				if (action != DUP_DELETE)
-					say_error ("if you want to delete duplicates rows, add " \
-								"on_snapshot_duplicates[%d].index[%d].action=\"DELETE\"",
-									arg.space, arg.index);
-
-				if (action == DUP_PANIC)
-					panic ("duplicate tuples");
-
-				//
-				// В случае если задано удаление дубликатов
-				//
-				if (action == DUP_DELETE)
-				{
-					//
-					// Общее число позиций узлов в массиве дубликатов (используем
-					// тот факт, что все 32x битные целые выводятся в буфер как
-					// есть)
-					//
-					uint32_t npos = tbuf_len (arg.positions)/sizeof (int32_t);
-
-					//
-					// Пишем в конец общее количество инициализированных узлов
-					// в массиве nodes
-					//
-					write_u32 (arg.positions, t);
-
-					//
-					// Удаляем дубликаты из массива узлов индекса
-					//
-					delete_duplicates (_osp, trees[i]->node_size, arg.positions->ptr, npos, nodes);
-
-					//
-					// Уменьшаем общее число узлов на количество удалённых дубликатов
-					//
-					t -= npos;
-				}
-			}
-
+			//
+			// Строим индексы по массиву предварительно отсортированных узлов
+			//
 			[trees[i] set_sorted_nodes:nodes count:t];
 		}
 	}
@@ -700,24 +532,44 @@ build_secondary (struct object_space* _osp)
 					{
 						@try
 						{
+							//
+							// Ищем дубликат, который полностью соответствует
+							// объекту, добавляемому в индекс
+							//
+							// При восстановлении данных из снапшота или журнала
+							// индекс не может содержать разные объекты, которые
+							// дублируют друг друга
+							//
+							struct tnt_object* obj0 = [others[i] find_obj:obj];
+							if (obj0)
+							{
+								//
+								// Выводим данные о дубликатах в лог
+								//
+								struct PrintDupArgs args = {.space = _osp->n, .index = others[i]->conf.n};
+								box_idx_print_dups_obj (&args, obj0, obj);
+
+								raise_fmt ("duplicate tuples found for osp:%i index:%i",
+										   _osp->n, others[i]->conf.n);
+							}
+
+							//
+							// Добавляем объект в индекс
+							//
 							[others[i] replace:obj];
+						}
+						@catch (Error* e)
+						{
+							panic ("%s: can't load data with error %s", __func__, e->reason);
 						}
 						@catch (id e)
 						{
-							say_error ("can't insert object into osp:%i index:%i, "
-									   "try to replace this index with non unique "
-									   "TREE index", _osp->n, others[i]->conf.n);
+							panic ("%s: can't load data with unknown error", __func__);
 						}
 					}
 				}
 			}
 		}
-	}
-
-	if (dup_conf)
-	{
-		free (dup_conf);
-		dup_conf = NULL;
 	}
 
 	title (NULL);
@@ -1895,37 +1747,6 @@ box_config_check (struct octopus_cfg* _new)
 					++errors;
 				else
 					free (ic);
-			}
-		}
-	}
-
-	if (_new->on_snapshot_duplicates)
-	{
-		for (int i = 0; _new->on_snapshot_duplicates[i]; ++i)
-		{
-			if (!CNF_STRUCT_DEFINED (_new->on_snapshot_duplicates[i]))
-				continue;
-
-			__typeof__ (_new->on_snapshot_duplicates[i]->index) indexes = _new->on_snapshot_duplicates[i]->index;
-			if (!indexes)
-			{
-				say_error ("%s: no indexes for on_snapshot_duplicates[%d]", __func__, i);
-				++errors;
-			}
-			else
-			{
-				for (int j = 0; indexes[j]; ++j)
-				{
-					if (!CNF_STRUCT_DEFINED (indexes[j]))
-						continue;
-
-#define eq(t, s) (strcasecmp((t),(s)) == 0)
-					const char* action = indexes[j]->action;
-					if (!action || !(eq (action, "DELETE") || !eq (action, "IGNORE")))
-						say_warn ("%s: on_snapshot_duplicates[%d].index[%d].action unknown (=\"%s\")",
-									__func__, i, j, action ?: "<null>");
-#undef eq
-				}
 			}
 		}
 	}

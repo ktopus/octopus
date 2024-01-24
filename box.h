@@ -204,24 +204,4 @@ int box_version ();
  */
 struct object_space* object_space (Box* _box, int n);
 
-/**
- * @brief Аргументы операции вывода дубликатов
- */
-struct print_dups_arg
-{
-	int space;
-	int index;
-	struct tbuf* positions;
-};
-
-/**
- * @brief Функция реагирования на найденный дубликат
- *
- * @param[in] _varg аргументы сортировки
- * @param[in] _a предыдущий дубликат
- * @param[in] _b найденный дубликат
- * @param[in] _pos позиция дубликата в массиве узлов
- */
-void box_idx_print_dups (void* _varg, struct index_node* _a, struct index_node* _b, uint32_t _pos);
-
 #endif // __BOX_H
