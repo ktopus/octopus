@@ -1523,7 +1523,7 @@ box_init_primary (struct iproto_service* _primary)
 	// передано другим нитям обработки запросов. Для этого регистрируем данные
 	// обработчики без IPROTO_NONBLOCK. Поскольку это команды модификации данных,
 	// то они могут быть запущены только на мастере. Для этого регистрируем их
-	// с флагом IPROTO_ON_MASTER. Поскольку у нас реализованы транзакции, то
+	// с флагом IPROTO_ON_LEADER. Поскольку у нас реализованы транзакции, то
 	// данные обработчики могут выполняться "параллельно" добавляя новые
 	// модификации после предыдущих. При этом модификации никогда не смешиваются,
 	// а выстраиваются в очередь. Если возникнет сбой в одном из запросов, то
@@ -1532,17 +1532,17 @@ box_init_primary (struct iproto_service* _primary)
 	// флага IPROTO_WLOCK и выполнять запросы "параллельно"
 	//
 	foreach_op (INSERT, UPDATE_FIELDS, DELETE, DELETE_1_3)
-		service_register_iproto (_primary, *op, box_cb, IPROTO_ON_MASTER);
+		service_register_iproto (_primary, *op, box_cb, IPROTO_ON_LEADER);
 
 	//
 	// Регистрируем обработчики команд модификации структуры данных
 	//
 	// Данные обработчики хотя и выполняются в рамках транзакций однако требуют
 	// работы в режиме исключительного доступа к шарду и могут выполняться только
-	// на мастере, поэтому регистрируем их с флагами IPROTO_ON_MASTER и IPROTO_WLOCK
+	// на мастере, поэтому регистрируем их с флагами IPROTO_ON_LEADER и IPROTO_WLOCK
 	//
 	foreach_op (CREATE_OBJECT_SPACE, CREATE_INDEX, DROP_OBJECT_SPACE, DROP_INDEX, TRUNCATE)
-		service_register_iproto (_primary, *op, box_meta_cb, IPROTO_ON_MASTER|IPROTO_WLOCK);
+		service_register_iproto (_primary, *op, box_meta_cb, IPROTO_ON_LEADER|IPROTO_WLOCK);
 
 #if CFG_lua_path || CFG_caml_path
 	//
