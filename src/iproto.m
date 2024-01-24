@@ -724,7 +724,7 @@ classify (struct iproto_ingress_svc* _io, struct iproto* _msg)
 				say_error ("%s: got request with shard_id_translated bit set (%"PRIu16")", __func__,
 						   msg->shard_id_full);
 
-			error (_io, msg, ERR_CODE_ILLEGAL_PARAMS, "shard_id_translated bit can't be set");
+			return error (_io, msg, ERR_CODE_ILLEGAL_PARAMS, "shard_id_translated bit can't be set");
 		}
 
 		//
