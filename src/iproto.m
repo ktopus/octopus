@@ -763,8 +763,7 @@ classify (struct iproto_ingress_svc* _io, struct iproto* _msg)
 		fiber->ushard = msg->shard_id;
 
 		//
-		// Шард, для которого пришло сообщение. Состояние шарда не проверяем,
-		// это должны делать обработчики запросов
+		// Шард, для которого пришло сообщение
 		//
 		id<Shard> shard = rcvr_shard (msg->shard_id);
 
@@ -775,16 +774,17 @@ classify (struct iproto_ingress_svc* _io, struct iproto* _msg)
 		if ((ih->flags&IPROTO_LOCAL) == 0)
 		{
 			//
-			// Определяем, должна ли команда переадресовываться лидеру
+			// Определяем, должна ли команда переадресовываться на другой
+			// инстанс
 			//
-			// Это должно быть в случаях если данный инстанс не входит в число
+			// Это необходимо в случаях если данный инстанс не входит в число
 			// инстансов, на которых размещён шард или этот шард ещё или уже
 			// не может обрабатывать запросы или команда в принципе может быть
 			// выполнена только на лидере, которым данный инстанс не является
 			//
-			bool on_leader_only = !shard || ![shard executor] ||
-								  ([[shard executor] state] != SHARD_STATE_VALID_D) ||
-								  ((ih->flags&IPROTO_ON_LEADER) && ([shard role] != SHARD_ROLE_LEADER));
+			bool on_remote = !shard || ![shard executor] ||
+							 ([[shard executor] state] != SHARD_STATE_VALID_D) ||
+							 ((ih->flags&IPROTO_ON_LEADER) && ([shard role] != SHARD_ROLE_LEADER));
 
 			//
 			// Если это прямой а не запроксированный запрос
@@ -792,16 +792,16 @@ classify (struct iproto_ingress_svc* _io, struct iproto* _msg)
 			if (msg == _msg)
 			{
 				//
-				// Если команда может быть обратана только лидером
+				// Если команда может быть обработана только другим инстасом
 				//
-				if (on_leader_only)
+				if (on_remote)
 				{
 					//
 					// Проверяем наличие соединения с лидером
 					//
 					struct iproto_egress* proxy = rcvr_proxy (msg->shard_id);
 					if (!proxy)
-						return error (_io, msg, ERR_CODE_NONMASTER, "no leader found");
+						return error (_io, msg, ERR_CODE_NONMASTER, "no leader ready yet");
 
 					//
 					// Проксируем команду на лидер
@@ -818,7 +818,7 @@ classify (struct iproto_ingress_svc* _io, struct iproto* _msg)
 				// Если команда не может быть выполнена на данном инстансе,
 				// то сообщаем об ошибке
 				//
-				if (on_leader_only)
+				if (on_remote)
 					return error (_io, msg, ERR_CODE_NONMASTER, "route loop");
 			}
 		}

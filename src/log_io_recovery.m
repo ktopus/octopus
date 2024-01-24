@@ -1178,7 +1178,8 @@ rcvr_udp_notify ()
 			// Рассылаем данные только для инициализированных и валидных
 			// шардов, для которых данный инстанс является лидером
 			//
-			if (shard && ([shard role] == SHARD_ROLE_LEADER) && [shard executor] && ([[shard executor] state] == SHARD_STATE_VALID_D))
+			if (shard && [shard executor] && ([[shard executor] state] == SHARD_STATE_VALID_D) &&
+				([shard role] == SHARD_ROLE_LEADER))
 			{
 				//
 				// Конфигурация шарда в формате, соответствующем текущей конфигурации
