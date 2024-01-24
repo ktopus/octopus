@@ -758,7 +758,7 @@ classify (struct iproto_ingress_svc* _io, struct iproto* _msg)
 			return error (_io, msg, ERR_CODE_NONMASTER, "no such shard");
 
 		//
-		// Устанавливаем индекс обрабатываемого шарда для нити
+		// Устанавливаем идентификатор обрабатываемого шарда для нити
 		//
 		fiber->ushard = msg->shard_id;
 
