@@ -250,17 +250,18 @@ configure_index (int _i, int _j, Index* _pk)
 
 	//
 	// Если индекс поддерживает резервирование, то резервируем место для
-	// данных либо по предположительному количеству записей, либо по размеру
-	// первичного индекса
+	// данных либо по предположительному количеству записей из конфигурации
+	// (для первичного ключа), либо по максимальному из приблизительного
+	// количества записей и размеру первичного ключа
 	//
-	// FIXME: only reasonable for HASH indexes
+	// FIXME: пока актуально только для HASH индексов
 	//
 	if ([index respondsTo:@selector(resize:)])
 	{
-		if (!_pk)
-			[(id)index resize:cfg.object_space[_i]->estimated_rows];
+		if (_pk)
+			[(id)index resize:MAX (cfg.object_space[_i]->estimated_rows, [_pk size])];
 		else
-			[(id)index resize:[_pk size]];
+			[(id)index resize:cfg.object_space[_i]->estimated_rows];
 	}
 
 	return index;
@@ -293,7 +294,7 @@ configure_pk (Box* _box)
 		// Пропускаем таблицы, который указаны как не разрешённые или
 		// игнорируемые
 		//
-		if (!cfg.object_space[i]->enabled || cfg.object_space[i]->ignored)
+		if (cfg.object_space[i]->enabled == 0)
 			continue;
 
 		//
@@ -310,9 +311,6 @@ configure_pk (Box* _box)
 		// Копируем конфигурацию
 		//
 		osp->n           = i;
-		osp->ignored     = !!cfg.object_space[i]->ignored;
-		osp->snap        = !!cfg.object_space[i]->snap;
-		osp->wal         = osp->snap && !!cfg.object_space[i]->wal;
 		osp->cardinality = cfg.object_space[i]->cardinality;
 
 		osp->statbase = -1;
@@ -1071,51 +1069,48 @@ apply:(u16)_tag len:(u32)_len data:(const void*)_data
 							// сохранялись бы в снапшоте и журнале. Без этого не будет
 							// работать синхронизация данных
 							//
-							assert (osp->snap && osp->wal);
+							Index<BasicIndex>* pk = osp->index[0];
+
+							//
+							// Пишем в буфер конфигурацию таблицы и её первичного индекса
+							//
+							int flags = 1/*snap*/|2/*wal*/;
+							tbuf_reset (&buf);
+							write_i32  (&buf, j);
+							write_i32  (&buf, flags);
+							write_i8   (&buf, osp->cardinality);
+							index_conf_write (&buf, &pk->conf);
+							//
+							// Пишем в журнал команду создания таблицы
+							//
+							if ([[self shard] submit:(CREATE_OBJECT_SPACE<<5)|TAG_WLOG len:tbuf_len (&buf) data:buf.ptr] == 0)
+								raise_fmt ("%s: can't write object space [%i] configuration into wlog", __func__, j);
+
+							//
+							// Пишем в журнал команды создания вторичных индексов
+							//
+							foreach_index (index, osp)
 							{
-								Index<BasicIndex>* pk = osp->index[0];
+								//
+								// Пропускаем первичный индекс таблицы так как он уже
+								// был сохранён ранее как часть описания таблицы
+								//
+								if (index->conf.n == 0)
+									continue;
 
 								//
-								// Пишем в буфер конфигурацию таблицы и её первичного индекса
+								// Пишем в буфер конфигурацию вторичного индекса
 								//
-								int flags = (osp->snap ? 1 : 0) | (osp->wal ? 2 : 0);
 								tbuf_reset (&buf);
 								write_i32  (&buf, j);
-								write_i32  (&buf, flags);
-								write_i8   (&buf, osp->cardinality);
-								index_conf_write (&buf, &pk->conf);
+								write_i32  (&buf, 0); // flags
+								write_i8   (&buf, index->conf.n);
+								index_conf_write (&buf, &index->conf);
 								//
-								// Пишем в журнал команду создания таблицы
+								// Пишем в журнал команду создания индекса
 								//
-								if ([[self shard] submit:(CREATE_OBJECT_SPACE<<5)|TAG_WLOG len:tbuf_len (&buf) data:buf.ptr] == 0)
-									raise_fmt ("%s: can't write object space [%i] configuration into wlog", __func__, j);
-
-								//
-								// Пишем в журнал команды создания вторичных индексов
-								//
-								foreach_index (index, osp)
-								{
-									//
-									// Пропускаем первичный индекс таблицы так как он уже
-									// был сохранён ранее как часть описания таблицы
-									//
-									if (index->conf.n == 0)
-										continue;
-
-									//
-									// Пишем в буфер конфигурацию вторичного индекса
-									//
-									tbuf_reset (&buf);
-									write_i32  (&buf, j);
-									write_i32  (&buf, 0); // flags
-									write_i8   (&buf, index->conf.n);
-									index_conf_write (&buf, &index->conf);
-									//
-									// Пишем в журнал команду создания индекса
-									//
-									if ([[self shard] submit:(CREATE_INDEX<<5)|TAG_WLOG len:tbuf_len (&buf) data:buf.ptr] == 0)
-										raise_fmt ("%s: can't write index [%i/%i] configuration into wlog", __func__, j, index->conf.n);
-								}
+								if ([[self shard] submit:(CREATE_INDEX<<5)|TAG_WLOG len:tbuf_len (&buf) data:buf.ptr] == 0)
+									raise_fmt ("%s: can't write index [%i/%i] configuration into wlog", __func__, j, index->conf.n);
 							}
 						}
 
@@ -1396,7 +1391,7 @@ snapshot:(XLog*)_snap ssn:(u64)_ssn
 	size_t total_rows = 0;
 	for (int n = 0; n < nelem (object_space_registry); ++n)
 	{
-		if (object_space_registry[n] && object_space_registry[n]->snap)
+		if (object_space_registry[n])
 			total_rows += [object_space_registry[n]->index[0] size];
 	}
 
@@ -1415,9 +1410,9 @@ snapshot:(XLog*)_snap ssn:(u64)_ssn
 			struct tnt_object* obj = NULL;
 
 			//
-			// Пропускаем несконфигурированные и не сохраняемые таблицы
+			// Пропускаем отсутствующие таблицы
 			//
-			if (!object_space_registry[n] || !object_space_registry[n]->snap)
+			if (!object_space_registry[n])
 				continue;
 
 			//
@@ -1447,7 +1442,7 @@ snapshot:(XLog*)_snap ssn:(u64)_ssn
 			//
 			tbuf_reset (&buf);
 			write_i32  (&buf, n);
-			write_i32  (&buf, (osp->snap ? 1 : 0) | (osp->wal ? 2 : 0));
+			write_i32  (&buf, 1/*snap*/|2/*wal*/);
 			write_i8   (&buf, osp->cardinality);
 			index_conf_write (&buf, &pk->conf);
 			//

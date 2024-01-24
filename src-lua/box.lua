@@ -61,9 +61,6 @@ user_proc = {}
 ffi.cdef[[
 struct object_space {
 	int n;
-	bool ignored;
-	bool snap;
-	bool wal;
 	int cardinality;
 	int statbase;
 	size_t obj_bytes;
@@ -160,7 +157,7 @@ local ushard_mt = {
                 return self.__spaces[n]
             end
             local ptr = ffi.C.object_space_l(self.__ptr, n)
-            if not ptr or ptr.ignored then
+			if not ptr then
                 error(string.format("no such object_space: %s", tostring(n)))
             end
 

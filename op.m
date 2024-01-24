@@ -1940,15 +1940,6 @@ box_prepare (struct box_txn* _txn, int _op, const void* _data, u32 _len)
 	// Таблица, для которой выполняется операция
 	//
 	bop->object_space = object_space (_txn->box, n);
-	if (bop->object_space->ignored)
-	{
-		//
-		// bop->object_space == NULL означает, то данная операция будет
-		// проигнорирована
-		//
-		bop->object_space = NULL;
-		return bop;
-	}
 
 	//
 	// В зависимости от кода операции
@@ -2730,7 +2721,7 @@ box_cb (struct netmsg_head* _wbuf, struct iproto* _request)
 		//
 		struct box_op* bop = box_prepare (txn, _request->msg_code, _request->data, _request->data_len);
 		if (!bop->object_space)
-			iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "ignored object space");
+			iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "object space is not exist");
 
 		//
 		// Здесь все данные уже успешно изменены, поэтому пишем информацию об изменениях

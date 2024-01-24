@@ -11,15 +11,13 @@ require 'run_env'
 class Env < RunEnv
 	def config
 		super + <<~EOD
-			object_space[1].enabled = 1
-			object_space[1].ignored = 1
+			object_space[1].enabled = 0
 			object_space[1].index[0].type = "HASH"
 			object_space[1].index[0].unique = 1
 			object_space[1].index[0].key_field[0].fieldno = 0
 			object_space[1].index[0].key_field[0].type = "STR"
 
 			object_space[2].enabled = 0
-			object_space[2].ignored = 0
 			object_space[2].index[0].type = "HASH"
 			object_space[2].index[0].unique = 1
 			object_space[2].index[0].key_field[0].fieldno = 0
@@ -29,10 +27,10 @@ class Env < RunEnv
 end
 
 puts '!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!'
-puts '! Проверяем работу параметров таблиц enabled и ignored                !'
+puts '! Проверяем работу параметра таблиц enabled                           !'
 puts '!                                                                     !'
-puts '! Данные параметры полностью блокируют создание таблицы при создании  !'
-puts '! шарда и в отличии от предыдущей версии работают полностью идентично !'
+puts '! Данный параметр полностью блокирует создание таблицы при создании   !'
+puts '! шарда                                                               !'
 puts '!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!'
 Env.env_eval do
 	#

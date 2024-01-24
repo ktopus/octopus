@@ -114,6 +114,9 @@ enum BOX_SPACE_STAT
 
 /**
  * @brief Таблица объектов
+ *
+ * @warning При модификации данной структуры необходимо так же корректировать
+ *          соответствующее определение в box.lua.
  */
 struct object_space
 {
@@ -123,27 +126,12 @@ struct object_space
 	int n;
 
 	/**
-	 * @brief Таблица игнорируется при загрузке данных из снапшота
-	 */
-	bool ignored;
-
-	/**
-	 * @brief Сохранять ли данные таблицы в снапшоте
-	 */
-	bool snap;
-
-	/**
-	 * @brief FIXME: ???
-	 */
-	bool wal;
-
-	/**
 	 * @brief Количество полей в записях таблицы
 	 */
 	int cardinality;
 
 	/**
-	 * @brief FIXME: ???
+	 * @brief Идентификатор расширенной статистики для таблицы
 	 */
 	int statbase;
 

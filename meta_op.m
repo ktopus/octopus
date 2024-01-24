@@ -462,8 +462,6 @@ prepare_create_osp (struct box_meta_txn* _txn, int _n, struct tbuf* _data)
 	_txn->object_space              = xcalloc (1, sizeof (struct object_space));
 	_txn->object_space->n           = _n;
 	_txn->object_space->cardinality = cardinalty;
-	_txn->object_space->snap        = _txn->flags&1;
-	_txn->object_space->wal         = _txn->flags&2;
 	_txn->object_space->statbase    = -1;
 
 	//
@@ -471,12 +469,6 @@ prepare_create_osp (struct box_meta_txn* _txn, int _n, struct tbuf* _data)
 	// с помощью link_index не нужно, так как он один и его не с кем связывать
 	//
 	_txn->object_space->index[0] = pk;
-
-	//
-	// Проверяем корректность созданной таблицы
-	//
-	assert (_txn->object_space->snap);
-	assert (_txn->object_space->wal);
 }
 
 /**
