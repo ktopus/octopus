@@ -763,16 +763,16 @@ classify (struct iproto_ingress_svc* _io, struct iproto* _msg)
 		fiber->ushard = msg->shard_id;
 
 		//
-		// Шард, для которого пришло сообщение
-		//
-		id<Shard> shard = rcvr_shard (msg->shard_id);
-
-		//
 		// Если для данной команды не установлен флаг только локальной её
 		// обработки (то есть команду можно проксировать на лидер)
 		//
 		if ((ih->flags&IPROTO_LOCAL) == 0)
 		{
+			//
+			// Шард, для которого пришло сообщение
+			//
+			id<Shard> shard = rcvr_shard (msg->shard_id);
+
 			//
 			// Определяем, должна ли команда переадресовываться на другой
 			// инстанс
