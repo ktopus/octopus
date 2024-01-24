@@ -775,28 +775,31 @@ classify (struct iproto_ingress_svc* _io, struct iproto* _msg)
 		if ((ih->flags&IPROTO_LOCAL) == 0)
 		{
 			//
+			// Определяем, должна ли команда переадресовываться лидеру
+			//
+			// Это должно быть в случаях если данный инстанс не входит в число
+			// инстансов, на которых размещён шард или этот шард ещё или уже
+			// не может обрабатывать запросы или команда в принципе может быть
+			// выполнена только на лидере, которым данный инстанс не является
+			//
+			bool on_leader_only = !shard || ![shard executor] ||
+								  ([[shard executor] state] != SHARD_STATE_VALID_D) ||
+								  ((ih->flags&IPROTO_ON_LEADER) && ([shard role] != SHARD_ROLE_LEADER));
+
+			//
 			// Если это прямой а не запроксированный запрос
 			//
 			if (msg == _msg)
 			{
 				//
-				// Если команду может обработать только лидер шарда
+				// Если команда может быть обратана только лидером
 				//
-				// Это может быть в случаях если данный инстанс не входит в
-				// число инстансов, на которых размещён шард или команда в
-				// принципе может быть выполнена только на лидере, которым
-				// данный инстанс не является
-				//
-				if (!shard || ((ih->flags&IPROTO_ON_MASTER) && ([shard role] != SHARD_ROLE_LEADER)))
+				if (on_leader_only)
 				{
 					//
-					// Лидер шарда, который зарегистрирован в таблице шардов
+					// Проверяем наличие соединения с лидером
 					//
 					struct iproto_egress* proxy = rcvr_proxy (msg->shard_id);
-
-					//
-					// Проверяем подключение данного инстанса к лидеру
-					//
 					if (!proxy)
 						return error (_io, msg, ERR_CODE_NONMASTER, "no leader found");
 
@@ -815,7 +818,7 @@ classify (struct iproto_ingress_svc* _io, struct iproto* _msg)
 				// Если команда не может быть выполнена на данном инстансе,
 				// то сообщаем об ошибке
 				//
-				if (!shard || ((ih->flags&IPROTO_ON_MASTER) && ([shard role] != SHARD_ROLE_LEADER)))
+				if (on_leader_only)
 					return error (_io, msg, ERR_CODE_NONMASTER, "route loop");
 			}
 		}

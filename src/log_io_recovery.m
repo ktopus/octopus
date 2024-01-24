@@ -2688,7 +2688,7 @@ rcvr_services (struct iproto_service* _s)
 	// шардами, которые выполняются всегда на лидере шарда с автоматическим
 	// проксированием: DELETE, SET_LEADER, SET_MODE, ADD_PEER, REMOVE_PEER
 	//
-	service_register_iproto (_s, MSG_SHARD_ALTER, rcvr_shard_alter_cb, IPROTO_ON_MASTER|IPROTO_WLOCK);
+	service_register_iproto (_s, MSG_SHARD_ALTER, rcvr_shard_alter_cb, IPROTO_ON_LEADER|IPROTO_WLOCK);
 	//
 	// В этот запрос вынесены команды, которые выполняются только локально и
 	// только на фолловерах: SET_LEADER_FORCE и RESET
