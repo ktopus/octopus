@@ -17,7 +17,7 @@ local netmsg_t = ffi.typeof('struct netmsg *')
 iproto_ptr = ffi.typeof('struct iproto *')
 local iproto_ptr_t = ffi.typeof('struct iproto *')
 local iproto_t = ffi.typeof('struct iproto')
-local iproto_retcode_t = ffi.typeof('struct iproto_retcode')
+local iproto_retcode0_t = ffi.typeof('struct iproto_retcode_0')
 
 local ref -- forward decl
 
@@ -34,8 +34,8 @@ end
 function netmsg_op:add_iov_iproto_header(request)
    assert(request ~= nil)
    local request = ffi.new(iproto_ptr_t, request)
-   local header = ffi.new(iproto_retcode_t, request.msg_code, request.shard_id, 4, request.sync)
-   self:add_iov_ref(header, ffi.sizeof(iproto_retcode_t))
+   local header = ffi.new(iproto_retcode0_t, request.msg_code, request.shard_id, 4, request.sync)
+   self:add_iov_ref(header, ffi.sizeof(iproto_retcode0_t))
    return header
 end
 
