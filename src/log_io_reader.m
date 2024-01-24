@@ -1576,8 +1576,8 @@ reader_remote_handshake_wlog_scn_v2 (XLogReaderRemote* _self)
 	//
 	// Идентификатор шарда в строковом представлении, завершённый '\0'
 	//
-	char shard_id[8] = { '\0' };
-	snprintf (shard_id, sizeof (shard_id) - 1, "%"PRIu16, reader_fp_sid (_self));
+	char shard_id_s[8] = { '\0' };
+	snprintf (shard_id_s, sizeof (shard_id_s) - 1, "%"PRIu16, reader_fp_sid (_self));
 
 	//
 	// Настраиваем параметры запроса
@@ -1588,7 +1588,7 @@ reader_remote_handshake_wlog_scn_v2 (XLogReaderRemote* _self)
 	h2.scn         = reader_scn (_self, reader_fp_sid (_self));
 	h2.filter_type = FILTER_TYPE_C;
 	strcpy (h2.filter, "shard");
-	h2.filter_arglen = strlen (shard_id) + 1;
+	h2.filter_arglen = strlen (shard_id_s) + 1;
 
 	//
 	// Настраиваем запрос
@@ -1596,8 +1596,8 @@ reader_remote_handshake_wlog_scn_v2 (XLogReaderRemote* _self)
 	struct iproto req = {MSG_REPLICA, {reader_fp_sid (_self)}, 0, 0};
 	struct iovec data[] =
 	{
-		{&h2     , sizeof (h2)      },
-		{shard_id, h2.filter_arglen }
+		{&h2       , sizeof (h2)      },
+		{shard_id_s, h2.filter_arglen }
 	};
 
 	//

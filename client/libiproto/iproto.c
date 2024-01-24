@@ -705,7 +705,7 @@ li_req_ushard_init(struct iproto_connection_t* c, u_int16_t msg_code, u_int16_t 
 	r->headerSend.data_len = size;
 	r->headerSend.sync = ++c->mirrorCnt;
 	r->headerSend.msg_code = msg_code;
-	r->headerSend.shard_id = ushard_id;
+	r->headerSend.shard_id_full = ushard_id;
 	r->dataSend = data;
 	r->assocData = NULL;
 

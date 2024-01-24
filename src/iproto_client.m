@@ -200,6 +200,9 @@ prepare (struct iproto_egress* _peer)
 static int
 msg_send_wrap (struct iproto_egress* _peer, u32 _wrap_code, const struct iproto* _msg, const struct iovec* _iov, int _iovcnt)
 {
+	assert (_peer);
+	assert (_msg);
+
 	prepare (_peer);
 	if (_peer->wbuf.bytes > cfg.output_high_watermark)
 		return 0;
@@ -259,6 +262,7 @@ msg_send_wrap (struct iproto_egress* _peer, u32 _wrap_code, const struct iproto*
 static int
 msg_send (struct iproto_egress* _peer, const struct iproto* _msg, const struct iovec* _iov, int _iovcnt)
 {
+	assert (_peer);
 	assert (_msg && !_msg->shard_id_translated);
 
 	prepare (_peer);
@@ -282,6 +286,10 @@ msg_send (struct iproto_egress* _peer, const struct iproto* _msg, const struct i
 int
 iproto_mbox_send (struct iproto_mbox* _mbox, struct iproto_egress* _peer, const struct iproto* _msg, const struct iovec* _iov, int _iovcnt)
 {
+	assert (_mbox);
+	assert (_peer);
+	assert (_msg);
+
 	int sync = msg_send (_peer, _msg, _iov, _iovcnt);
 	if (sync > 0)
 		mbox_future (_peer, _mbox, sync);
@@ -292,6 +300,10 @@ int
 iproto_mbox_broadcast (struct iproto_mbox* _mbox, struct iproto_egress_list* _peers,
 					   const struct iproto* _msg, const struct iovec* _iov, int _iovcnt)
 {
+	assert (_mbox);
+	assert (_peers);
+	assert (_msg);
+
 	int count = 0;
 	{
 		struct iproto_egress* peer;
@@ -314,6 +326,10 @@ int
 iproto_mbox_broadcast2 (struct iproto_mbox* _mbox, struct iproto_egress* _peers[], int _peers_count,
 						const struct iproto* _msg, const struct iovec* _iov, int _iovcnt)
 {
+	assert (_mbox);
+	assert (_peers);
+	assert (_msg);
+
 	int count = 0;
 	for (int i = 0; i < _peers_count; ++i)
 	{
@@ -335,6 +351,8 @@ iproto_mbox_broadcast2 (struct iproto_mbox* _mbox, struct iproto_egress* _peers[
 static struct iproto*
 iproto_mbox_wait (struct iproto_mbox* _mbox)
 {
+	assert (_mbox);
+
 	struct iproto_future* future = mbox_wait (_mbox);
 
 	return future ? future->msg : NULL;
@@ -343,6 +361,8 @@ iproto_mbox_wait (struct iproto_mbox* _mbox)
 void
 iproto_mbox_wait_all (struct iproto_mbox* _mbox, ev_tstamp _timeout)
 {
+	assert (_mbox);
+
 	while (_mbox->msg_count < _mbox->sent)
 		mbox_timedwait (_mbox, _mbox->sent, _timeout);
 }
@@ -350,6 +370,8 @@ iproto_mbox_wait_all (struct iproto_mbox* _mbox, ev_tstamp _timeout)
 struct iproto*
 iproto_mbox_get (struct iproto_mbox* _mbox)
 {
+	assert (_mbox);
+
 	struct iproto* msg = NULL;
 
 	struct iproto_future* future = mbox_get (_mbox, link);
@@ -365,6 +387,8 @@ iproto_mbox_get (struct iproto_mbox* _mbox)
 struct iproto*
 iproto_mbox_peek (struct iproto_mbox* _mbox)
 {
+	assert (_mbox);
+
 	struct iproto_future* future = mbox_peek (_mbox);
 
 	return future ? future->msg : NULL;
@@ -373,6 +397,9 @@ iproto_mbox_peek (struct iproto_mbox* _mbox)
 void
 iproto_mbox_put (struct iproto_mbox* _mbox, struct iproto* _msg)
 {
+	assert (_mbox);
+	assert (_msg);
+
 	struct iproto_future *future = slab_cache_alloc (&g_future_cache);
 	future->msg = _msg;
 	mbox_put (_mbox, future, link);
@@ -381,6 +408,9 @@ iproto_mbox_put (struct iproto_mbox* _mbox, struct iproto* _msg)
 struct iproto*
 iproto_sync_send (struct iproto_egress* _peer, const struct iproto* _msg, const struct iovec* _iov, int _iovcnt)
 {
+	assert (_peer);
+	assert (_msg);
+
 	struct iproto_mbox mbox = IPROTO_MBOX_INITIALIZER (mbox, fiber->pool);
 	if (iproto_mbox_send (&mbox, _peer, _msg, _iov, _iovcnt) == 0)
 		return NULL;
@@ -393,6 +423,10 @@ iproto_sync_send (struct iproto_egress* _peer, const struct iproto* _msg, const 
 int
 iproto_proxy_send (struct iproto_egress* _to, struct iproto_ingress* _from, u32 _wrap_code, const struct iproto* _msg, const struct iovec* _iov, int _iovcnt)
 {
+	assert (_to);
+	assert (_from);
+	assert (_msg);
+
 	int sync = _wrap_code ? msg_send_wrap (_to, _wrap_code, _msg, _iov, _iovcnt) : msg_send (_to, _msg, _iov, _iovcnt);
 	if ((sync > 0) && _from)
 		proxy_future (_to, _from, _msg, sync);
@@ -482,6 +516,8 @@ iproto_future_err (struct iproto_future* _future)
 static void
 iproto_egress_future_err (struct iproto_egress* _c)
 {
+	assert (_c);
+
 	//
 	// Мы не знаем, остановилась ли отправка пакетов ровно на границе запроса или нет,
 	// поэтому для того, чтобы ибежать ошибок с частичной отправкой пакетов удалим все
@@ -506,6 +542,9 @@ iproto_egress_future_err (struct iproto_egress* _c)
 void
 iproto_future_resolve (struct iproto_egress* _peer, struct iproto* _msg)
 {
+	assert (_peer);
+	assert (_msg);
+
 	//
 	// Ищем в списке запрос, соответствующий ответу
 	//
@@ -633,6 +672,8 @@ static struct tac_list g_iproto_tac_list;
 struct iproto_egress*
 iproto_remote_add_peer (struct iproto_egress* _peer, const struct sockaddr_in* _daddr, struct netmsg_pool_ctx* _ctx)
 {
+	assert (_daddr);
+
 	static struct Fiber* g_rendevouz_fiber = NULL;
 	if (!g_rendevouz_fiber)
 		g_rendevouz_fiber = fiber_create ("iproto_rendevouz", rendevouz, NULL, &g_iproto_tac_list);
