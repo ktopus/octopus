@@ -646,9 +646,10 @@ local (struct iproto_ingress_svc* _io, struct iproto* _msg, struct iproto_handle
 		struct netmsg_mark header_mark;
 		netmsg_getmark (&_io->wbuf, &header_mark);
 
+		fiber->ushard = _msg->shard_id;
+
 		@try
 		{
-			fiber->ushard = _msg->shard_id;
 			_ih->cb (&_io->wbuf, _msg);
 		}
 		@catch (Error* e)
@@ -758,11 +759,6 @@ classify (struct iproto_ingress_svc* _io, struct iproto* _msg)
 			return error (_io, msg, ERR_CODE_NONMASTER, "no such shard");
 
 		//
-		// Устанавливаем идентификатор обрабатываемого шарда для нити
-		//
-		fiber->ushard = msg->shard_id;
-
-		//
 		// Если для данной команды не установлен флаг только локальной её
 		// обработки (то есть команду можно или нужно перебросить на лидер)
 		//
@@ -801,7 +797,7 @@ classify (struct iproto_ingress_svc* _io, struct iproto* _msg)
 					//
 					struct iproto_egress* proxy = rcvr_proxy (msg->shard_id);
 					if (!proxy)
-						return error (_io, msg, ERR_CODE_NONMASTER, "no leader ready yet");
+						return error (_io, msg, ERR_CODE_NONMASTER, "no leader found");
 
 					//
 					// Проксируем команду на лидер
@@ -833,14 +829,6 @@ classify (struct iproto_ingress_svc* _io, struct iproto* _msg)
 	@catch (Error* e)
 	{
 		return error (_io, _msg, ERR_CODE_UNKNOWN_ERROR, e->reason);
-	}
-	//
-	// При любом исходе обработки сбрасываем индекс текущего шарда для
-	// нити в неопределённое значение
-	//
-	@finally
-	{
-		fiber->ushard = -1;
 	}
 
 	return 0;
