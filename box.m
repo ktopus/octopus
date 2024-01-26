@@ -799,6 +799,58 @@ verify_indexes (struct object_space* _osp)
 	}
 }
 
+/**
+ * @brief Добавить запись из снапшота в заданную таблицу
+ */
+static void
+snap_insert_row (struct object_space* _osp, size_t _cardinality, const void* _data, u32 _len)
+{
+	//
+	// Число полей в записи должно быть больше нуля
+	//
+	if (_cardinality == 0)
+		iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "cardinality can't be equal to 0");
+
+	//
+	// Проверяем валидность переданных данных
+	//
+	if ((_len == 0) || (fields_bsize (_cardinality, _data, _len) != _len))
+		iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "tuple encoding error");
+
+	//
+	// Создаём запись в памяти и копируем туда данные
+	//
+	struct tnt_object* obj = tuple_alloc (_cardinality, _len);
+	memcpy (tuple_data (obj), _data, _len);
+
+	@try
+	{
+		//
+		// Проверяем валидность записи
+		//
+		if (!tuple_valid (obj))
+			raise_fmt ("tuple misformatted");
+
+		//
+		// Добавляем запись в первичный индекс
+		//
+		// Добавление объекта в другие индексы будет сделано при их перестроении
+		// после полной загрузки данных
+		//
+		[_osp->index[0] replace: obj];
+
+		//
+		// Увеличиваем объём данных
+		//
+		bytes_usage (_osp, obj, +1);
+	}
+	@catch (id e)
+	{
+		tuple_free (obj);
+		@throw;
+	}
+}
+
 static void box_init (void);
 static int box_config_check (struct octopus_cfg* _new);
 static void box_config_reload (struct octopus_cfg* _old, struct octopus_cfg* _new);

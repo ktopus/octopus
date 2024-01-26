@@ -70,6 +70,30 @@ Errors in octopus.log
 # box.create_shard(0)
 :success
 
+# box.insert([1, "abc"])
+1
+
+# box.select(1, 2, 3)
+[["\x01\x00\x00\x00", "abc"]]
+
+# box.lua("user_proc.truncate", "0")
+[]
+
+# box.select(1, 2, 3)
+[]
+
+# box.insert([2, "klm"])
+1
+
+# box.select(1, 2, 3)
+[["\x02\x00\x00\x00", "klm"]]
+
+# box.truncate()
+:success
+
+# box.select(1, 2, 3)
+[]
+
 # box.insert([3, "xyz"])
 1
 
@@ -78,6 +102,31 @@ Errors in octopus.log
 
 run truncate over admin telnet interface
 ---
+error: shard 25000 is out of range
+...
+# box.select(1, 2, 3)
+[["\x03\x00\x00\x00", "xyz"]]
+
+---
+error: shard 1 is not exist
+...
+# box.select(1, 2, 3)
+[["\x03\x00\x00\x00", "xyz"]]
+
+---
+error: object space -1 is out of range
+...
+# box.select(1, 2, 3)
+[["\x03\x00\x00\x00", "xyz"]]
+
+---
+error: object space 1 in shard 0 is not exist
+...
+# box.select(1, 2, 3)
+[["\x03\x00\x00\x00", "xyz"]]
+
+---
+ok
 ...
 # box.select(1, 2, 3)
 []

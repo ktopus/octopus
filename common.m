@@ -9,10 +9,12 @@
 #include <stdlib.h>
 #include <stdio.h>
 
+#import <salloc.h>
 #import <stat.h>
 #import <say.h>
 
 #import <mod/box/common.h>
+#import <mod/box/tuple.h>
 
 static int g_stat_base;
 static int g_stat_named_base;
@@ -118,6 +120,27 @@ box_stat_init (void)
 {
 	g_stat_base       = stat_register (g_box_ops, nelem (g_box_ops));
 	g_stat_named_base = stat_register_named ("box");
+}
+
+void
+bytes_usage (struct object_space* _osp, struct tnt_object* _obj, int _sign)
+{
+	switch (_obj->type)
+	{
+		case BOX_SMALL_TUPLE:
+			_osp->obj_bytes += _sign*(tuple_bsize (_obj) + box_small_tuple_overhead);
+			break;
+
+		case BOX_TUPLE:
+			_osp->obj_bytes += _sign*(tuple_bsize (_obj) + box_tuple_overhead);
+			break;
+
+		default:
+			panic ("%s: unknown tuple type:%"PRIu8, __func__, _obj->type);
+			break;
+	}
+
+	_osp->slab_bytes += _sign*salloc_usable_size (_obj);
 }
 
 const char*

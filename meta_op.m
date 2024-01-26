@@ -797,7 +797,8 @@ box_meta_commit (struct box_meta_txn* _txn)
 	switch (_txn->op)
 	{
 		case CREATE_OBJECT_SPACE:
-			say_info ("CREATE object_space:%i 0:%s", _txn->object_space->n, [_txn->object_space->index[0] info]);
+			say_info ("CREATE shard:%"PRIu16" object_space:%i 0:%s", [[_txn->box shard] id],
+					  _txn->object_space->n, [_txn->object_space->index[0] info]);
 
 			//
 			// Добавляем таблицу в статистику
@@ -812,7 +813,8 @@ box_meta_commit (struct box_meta_txn* _txn)
 			break;
 
 		case CREATE_INDEX:
-			say_info ("CREATE index n:%i %i:%s", _txn->object_space->n, _txn->index->conf.n, [_txn->index info]);
+			say_info ("CREATE shard:%"PRIu16" index n:%i %i:%s", [[_txn->box shard] id],
+					  _txn->object_space->n, _txn->index->conf.n, [_txn->index info]);
 
 			//
 			// Переносим созданный индекс в таблицу
@@ -826,7 +828,8 @@ box_meta_commit (struct box_meta_txn* _txn)
 			break;
 
 		case DROP_OBJECT_SPACE:
-			say_info ("DROP object_space:%i", _txn->object_space->n);
+			say_info ("DROP shard:%"PRIu16" object_space:%i", [[_txn->box shard] id],
+					  _txn->object_space->n);
 
 			//
 			// Удаляем таблицу из списка таблиц шарда
@@ -845,7 +848,8 @@ box_meta_commit (struct box_meta_txn* _txn)
 			break;
 
 		case TRUNCATE:
-			say_info ("TRUNCATE object_space:%i", _txn->object_space->n);
+			say_info ("TRUNCATE shard:%"PRIu16" object_space:%i", [[_txn->box shard] id],
+					  _txn->object_space->n);
 
 			//
 			// Таблицу с данными меняем на новую (пустую) таблицу
@@ -863,7 +867,8 @@ box_meta_commit (struct box_meta_txn* _txn)
 			break;
 
 		case DROP_INDEX:
-			say_info ("DROP index:%i of object_space:%i", _txn->index->conf.n, _txn->object_space->n);
+			say_info ("DROP shard:%"PRIu16" index:%i of object_space:%i", [[_txn->box shard] id],
+					  _txn->index->conf.n, _txn->object_space->n);
 
 			//
 			// Убираем индекс из таблицы
@@ -1093,47 +1098,41 @@ box_meta_cb (struct netmsg_head* _wbuf, struct iproto* _request)
 	}
 }
 
-int
-box_meta_truncate (u16 _sid, int _n)
+/**
+ * @brief Основное тело процедуры truncate, вызываемой через интерфейс
+ *        администратора для упрощения логики блокировки/разблокировки
+ *        шарда
+ */
+static int
+box_meta_truncate0 (u16 _sid, int _n)
 {
-	say_info ("TRUNCATE shard id:%"PRIu16" object_space n:%i", _sid, _n);
-
-	//
-	// Удаление данных с помощью данной процедуры нельзя выполнить, если уже
-	// запущена транзакция модификации данных и они ещё не подтверждены
-	//
-	// FIXME: нихрена не понимаю. Вроде при запуске LUA-процедуры из запроса
-	//        всегда создаётся транзакция, то есть данный кусок должен
-	//        блокировать запуск данной процедуры через LUA-интерфейс.
-	//        Однако этого почему-то не происходит и всё успешно отрабатывает.
-	//
-	if (fiber->txn)
-		return -1;
-
-	//
-	// Проверяем корректность идентификатора шарда
-	//
-	if (_sid >= MAX_SHARDS)
-		return -2;
-
 	//
 	// Проверяем, что шард с заданным идентификатором существует
 	//
+	// Проверка должна выполняться после блокировки шарда, чтобы между
+	// проверкой и блокировкой он не был создан параллельной командой
+	//
 	if (!rcvr_shard (_sid))
-		return -3;
+		return -4;
 
 	//
 	// Модуль управления состоянием для заданного шарда
 	//
 	Box* box = box_getSelfByID (_sid, true);
 	if (!box)
-		return -4;
+		return -5;
+
+	//
+	// Проверяем существование таблицы
+	//
+	if (!box->object_space_registry[_n])
+		return -6;
 
 	//
 	// Изменять состояние может только лидер
 	//
 	if ([[box shard] role] != SHARD_ROLE_LEADER)
-		return -5;
+		return -7;
 
 	//
 	// Пакуем параметры команды в буфер
@@ -1191,7 +1190,7 @@ box_meta_truncate (u16 _sid, int _n)
 		//
 		// Возвращаем ошибку выполнения команды
 		//
-		return -6;
+		return -8;
 	}
 	@catch (id e)
 	{
@@ -1209,7 +1208,7 @@ box_meta_truncate (u16 _sid, int _n)
 		//
 		// Возвращаем ошибку выполнения команды
 		//
-		return -6;
+		return -8;
 	}
 
 	@try
@@ -1231,9 +1230,47 @@ box_meta_truncate (u16 _sid, int _n)
 	}
 
 	//
-	// Отправляем клиенту ответ, что всё в порядке
+	// Всё в порядке
 	//
 	return 0;
+}
+
+int
+box_meta_truncate (u16 _sid, int _n)
+{
+	say_info ("TRUNCATE shard id:%"PRIu16" object_space n:%i", _sid, _n);
+
+	//
+	// Удаление данных с помощью данной процедуры нельзя выполнить при её
+	// запуске через iproto-протокол, то есть параллельно с операциями
+	// модификации данных, так как в этом случае шард уже заблокирован в
+	// RLOCK режиме, а данная процедура требует WLOCK уровня блокировки.
+	// Поэтому данную процедуру можно вызвать только через интерфейс
+	// администратора
+	//
+	if (fiber->ushard >= 0)
+		return -1;
+
+	//
+	// Проверяем корректность идентификатора шарда
+	//
+	if (_sid >= MAX_SHARDS)
+		return -2;
+
+	//
+	// Проверяем корректность идентификатора таблицы
+	//
+	if ((_n < 0) || (_n >= OBJECT_SPACE_MAX))
+		return -3;
+
+	//
+	// Удаление данных выполняем в режиме исключительной блокировки, так как
+	// это по факту изменение структуры шарда
+	//
+	wlock (rcvr_lock (_sid));
+	int r = box_meta_truncate0 (_sid, _n);
+	wunlock (rcvr_lock (_sid));
+	return r;
 }
 
 register_source ()

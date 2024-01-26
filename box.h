@@ -90,16 +90,6 @@ struct box_snap_row
 } __attribute((packed));
 
 /**
- * @brief Получение записи журнала из буфера
- */
-#define box_snap_row(_t) ((struct box_snap_row*)(_t)->ptr)
-
-/**
- * @brief Загрузака данных из снапшота в память
- */
-void snap_insert_row (struct object_space* _osp, size_t _cardinality, const void* _data, u32 _len);
-
-/**
  * @name Флаги состояния выполнения операций
  *
  * Если не задан дополнительный флаг блокировки операции выборки данных, то

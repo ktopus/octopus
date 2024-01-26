@@ -81,14 +81,12 @@ NormalEnv.env_eval do
 		#
 		insert [3, "xyz"]
 		select 1, 2, 3
-
 		puts 'run truncate over admin telnet interface'
 		TCPSocket.open(0, I01_ADMIN_PORT) do |s|
-			s.puts 'exec lua user_proc.meta_truncate (0, 0)'
+			s.puts 'exec lua return user_proc.meta_truncate (0, 0)'
 			s.puts 'quit'
 			puts s.read
 		end
-
 		#
 		# Проверяем, что данные не удалились
 		#
@@ -127,19 +125,90 @@ AdminEnv.env_eval do
 		create_shard 0
 
 		#
+		# Проверяем работу LUA-функции полного удаления данных
+		#
+		# Данная функция работает только в рамках транзакции изменения
+		# данных, которая автоматически запускается при выполнении LUA-функций
+		# с использованием BOX/IProto-интерфейса
+		#
+		insert [1, "abc"]
+		select 1, 2, 3
+		lua "user_proc.truncate", "0"
+		select 1, 2, 3
+
+		#
+		# Проверяем работу специальной команды полного удаления данных,
+		# которая относится к классу BOX/IProto-команд модификации
+		# мета-информации
+		#
+		insert [2, "klm"]
+		select 1, 2, 3
+		truncate
+		select 1, 2, 3
+
+		#
 		# Проверяем работу LUA-процедуры полного удаления данных через админский
 		# интерфейс. В данном случае процедура должна сработать
 		#
 		insert [3, "xyz"]
 		select 1, 2, 3
-
 		puts 'run truncate over admin telnet interface'
+		#
+		# Выполняем запуск команды для некорректного идентификатора шарда
+		#
 		TCPSocket.open(0, I01_ADMIN_PORT) do |s|
-			s.puts 'exec lua user_proc.meta_truncate (0, 0)'
+			s.puts 'exec lua return user_proc.meta_truncate (25000, 0)'
 			s.puts 'quit'
 			puts s.read
 		end
-
+		#
+		# Проверяем, что данные не удалены
+		#
+		select 1, 2, 3
+		#
+		# Выполняем запуск команды для несуществующего шарда
+		#
+		TCPSocket.open(0, I01_ADMIN_PORT) do |s|
+			s.puts 'exec lua return user_proc.meta_truncate (1, 0)'
+			s.puts 'quit'
+			puts s.read
+		end
+		#
+		# Проверяем, что данные не удалены
+		#
+		select 1, 2, 3
+		#
+		# Выполняем запуск команды для некорректного идетификатора таблицы
+		#
+		TCPSocket.open(0, I01_ADMIN_PORT) do |s|
+			s.puts 'exec lua return user_proc.meta_truncate (0, -1)'
+			s.puts 'quit'
+			puts s.read
+		end
+		#
+		# Проверяем, что данные не удалены
+		#
+		select 1, 2, 3
+		#
+		# Выполняем запуск команды для несуществующей таблицы
+		#
+		TCPSocket.open(0, I01_ADMIN_PORT) do |s|
+			s.puts 'exec lua return user_proc.meta_truncate (0, 1)'
+			s.puts 'quit'
+			puts s.read
+		end
+		#
+		# Проверяем, что данные не удалены
+		#
+		select 1, 2, 3
+		#
+		# Выполняем запуск команды с корректными параметрами
+		#
+		TCPSocket.open(0, I01_ADMIN_PORT) do |s|
+			s.puts 'exec lua return user_proc.meta_truncate (0, 0)'
+			s.puts 'quit'
+			puts s.read
+		end
 		#
 		# Проверяем, что данные удалены
 		#

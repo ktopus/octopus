@@ -91,6 +91,11 @@ struct box_small_tuple
 #define box_small_tuple(_obj) ((struct box_small_tuple*)((_obj) + 1))
 
 /**
+ * @brief Полный размер заголовка для компактной записи объекта
+ */
+#define box_small_tuple_overhead (sizeof (struct tnt_object) + sizeof (struct box_small_tuple))
+
+/**
  * @brief Объект, размер данных которого больше 255 байт
  */
 struct box_tuple
@@ -117,6 +122,11 @@ struct box_tuple
  * @param[in] obj указатель на tnt_object
  */
 #define box_tuple(_obj) ((struct box_tuple*)((_obj) + 1))
+
+/**
+ * @brief Полный размер заголовка для обычной записи объекта
+ */
+#define box_tuple_overhead (sizeof (struct tnt_object) + sizeof (struct box_tuple))
 
 /**
  * @brief Объявляем список (phi_cells), который предназначен для

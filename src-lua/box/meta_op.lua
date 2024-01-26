@@ -19,13 +19,11 @@ ffi.cdef [[
 -- @param[in] _id числовой идентификатор шарда
 -- @param[in] _n числовой идентификатор таблицы
 --
--- @return -1 - команда запущена из LUA-процедуры внутри транзакции;
---         -2 - идентификатор шарда вне диапазона;
---         -3 - шарда с заданным идентификатором не существует;
---         -4 - с заданным шардом не связан никакой модуль;
---         -5 - шард является репликой;
---         -6 - команду выполнить не удалось (смотри лог);
---          0 - очистка таблицы выполнена успешно.
+-- Запускать через интерфейс администатора нужно в виде:
+--     * для вывода результата непосредственно в консоли администатора:
+--           exec lua return user_proc.meta_truncate(.., ..)
+--     * для вывода результата в лог инстанса:
+--           exec lua =user_proc.meta_truncate(.., ..)
 --
 function meta_truncate (_id, _n)
 	print ("truncate from " .. _id .. "/" .. _n)
@@ -40,7 +38,28 @@ function meta_truncate (_id, _n)
 		return -9
 	end
 
-	return ffi.C.box_meta_truncate (_id, _n)
+	local r = ffi.C.box_meta_truncate (_id, _n)
+	if r == 0 then
+		return "ok"
+	elseif r == -1 then
+		return "error: can't run meta_truncate inside transaction"
+	elseif r == -2 then
+		return "error: shard " .. _id .. " is out of range"
+	elseif r == -3 then
+		return "error: object space " .. _n .. " is out of range"
+	elseif r == -4 then
+		return "error: shard " .. _id .. " is not exist"
+	elseif r == -5 then
+		return "error: shard " .. _id .. " is not a Box"
+	elseif r == -6 then
+		return "error: object space " .. _n .. " in shard " .. _id .. " is not exist"
+	elseif r == -7 then
+		return "error: can't run meta_truncate on shard " .. _id .. " in follower mode"
+	elseif r == -8 then
+		return "error: shard " .. _id .. " object space " .. _n .. " run meta_truncate faild (see log for detail)"
+	else
+		return "error: shard " .. _id .. " object space " .. _n .. " run meta_truncate faild (unknown result, call for developers)"
+	end
 end
 
 --

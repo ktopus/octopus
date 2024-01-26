@@ -9,6 +9,7 @@
 #ifndef __BOX_COMMON_H
 #define __BOX_COMMON_H
 
+#import <tbuf.h>
 #import <util.h>
 #import <index.h>
 
@@ -24,6 +25,11 @@
  * @brief Максимально возможное число таблиц
  */
 #define OBJECT_SPACE_MAX 1024
+
+/**
+ * @brief Получение записи журнала из буфера
+ */
+#define box_snap_row(_t) ((struct box_snap_row*)(_t)->ptr)
 
 /**
  * @brief Тэги операций
@@ -199,6 +205,11 @@ void box_stat_aggregate_named (char const* _name, int _n, double _v);
  * @brief Инициализация подсистемы сбора статистики
  */
 void box_stat_init (void);
+
+/**
+ * @brief Обновить объём используемой таблицей оперативной памяти под данные
+ */
+void bytes_usage (struct object_space* _osp, struct tnt_object* _obj, int _sign);
 
 /**
  * @brief Отформатировать заданную область памяти во внутренний буфер в виде
