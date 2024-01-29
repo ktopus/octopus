@@ -156,7 +156,7 @@ luaT_box_dispatch (struct lua_State* _L)
 		//
 		// Выполняем операцию
 		//
-		struct box_op *bop = box_prepare (fiber->txn, op, req, len);
+		struct box_op* bop = box_prepare (fiber->txn, op, req, len);
 
 		//
 		// Результат выполнения операции
