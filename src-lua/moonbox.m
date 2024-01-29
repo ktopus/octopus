@@ -135,8 +135,9 @@ push_obj(struct lua_State *L, struct tnt_object *obj)
 static inline const char*
 luaT_checkdata (struct lua_State* _L, int _idx, size_t* _len)
 {
+	char* const* p = lua_topointer (_L, _idx);
 	*_len = luaL_checkinteger (_L, _idx + 1);
-	return *(char* const*)lua_topointer (_L, _idx);
+	return *p;
 }
 
 static int
