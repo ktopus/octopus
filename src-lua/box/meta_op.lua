@@ -26,8 +26,6 @@ ffi.cdef [[
 --           exec lua =user_proc.meta_truncate(.., ..)
 --
 function meta_truncate (_id, _n)
-	print ("truncate from " .. _id .. "/" .. _n)
-
 	_id = tonumber (_id)
 	if _id == nil then
 		return -8
@@ -42,7 +40,7 @@ function meta_truncate (_id, _n)
 	if r == 0 then
 		return "ok"
 	elseif r == -1 then
-		return "error: can't run meta_truncate inside transaction"
+		return "error: can't run meta_truncate inside iproto handler, use admin interface or TRUNCATE iproto command"
 	elseif r == -2 then
 		return "error: shard " .. _id .. " is out of range"
 	elseif r == -3 then

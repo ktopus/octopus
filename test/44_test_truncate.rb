@@ -60,6 +60,8 @@ NormalEnv.env_eval do
 		# с использованием BOX/IProto-интерфейса
 		#
 		insert [1, "abc"]
+		insert [2, "klm"]
+		insert [3, "xyz"]
 		select 1, 2, 3
 		lua "user_proc.truncate", "0"
 		select 1, 2, 3
@@ -69,7 +71,9 @@ NormalEnv.env_eval do
 		# которая относится к классу BOX/IProto-команд модификации
 		# мета-информации
 		#
+		insert [1, "abc"]
 		insert [2, "klm"]
+		insert [3, "xyz"]
 		select 1, 2, 3
 		truncate
 		select 1, 2, 3
@@ -79,6 +83,8 @@ NormalEnv.env_eval do
 		# интерфейс. В данном случае процедура сработать не должна, так как
 		# запуск LUA-скриптов заблокирован
 		#
+		insert [1, "abc"]
+		insert [2, "klm"]
 		insert [3, "xyz"]
 		select 1, 2, 3
 		puts 'run truncate over admin telnet interface'
@@ -127,11 +133,13 @@ AdminEnv.env_eval do
 		#
 		# Проверяем работу LUA-функции полного удаления данных
 		#
-		# Данная функция работает только в рамках транзакции изменения
-		# данных, которая автоматически запускается при выполнении LUA-функций
-		# с использованием BOX/IProto-интерфейса
+		# Данная функция работает только в рамках транзакции изменения данных,
+		# которая автоматически запускается при выполнении LUA-функций через
+		# iproto
 		#
 		insert [1, "abc"]
+		insert [2, "klm"]
+		insert [3, "xyz"]
 		select 1, 2, 3
 		lua "user_proc.truncate", "0"
 		select 1, 2, 3
@@ -141,7 +149,9 @@ AdminEnv.env_eval do
 		# которая относится к классу BOX/IProto-команд модификации
 		# мета-информации
 		#
+		insert [1, "abc"]
 		insert [2, "klm"]
+		insert [3, "xyz"]
 		select 1, 2, 3
 		truncate
 		select 1, 2, 3
@@ -150,6 +160,8 @@ AdminEnv.env_eval do
 		# Проверяем работу LUA-процедуры полного удаления данных через админский
 		# интерфейс. В данном случае процедура должна сработать
 		#
+		insert [1, "abc"]
+		insert [2, "klm"]
 		insert [3, "xyz"]
 		select 1, 2, 3
 		puts 'run truncate over admin telnet interface'
@@ -197,6 +209,14 @@ AdminEnv.env_eval do
 			s.puts 'quit'
 			puts s.read
 		end
+		#
+		# Проверяем, что данные не удалены
+		#
+		select 1, 2, 3
+		#
+		# Проверяем блокировку косвенного запуска meta_truncate через LUA-скрипт
+		#
+		log_if_raise { lua "user_proc.test12", "0" }
 		#
 		# Проверяем, что данные не удалены
 		#

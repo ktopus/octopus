@@ -2209,7 +2209,8 @@ box_rollback (struct box_txn* _txn)
 		_txn->state = ROLLBACK;
 
 		//
-		// Откатываем все операции транзакции начиная с последней и до самой первой
+		// Откатываем все операции транзакции начиная с последней и до самой
+		// первой
 		//
 		struct box_op* bop;
 		TAILQ_FOREACH_REVERSE (bop, &_txn->ops, box_ops, link)
@@ -2589,6 +2590,9 @@ box_proc_cb (struct netmsg_head* _wbuf, struct iproto* _request)
 	}
 	@finally
 	{
+		//
+		// Статистика выполненных LUA-процедур
+		//
 		box_stat_collect (EXEC_LUA, 1);
 	}
 }

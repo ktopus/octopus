@@ -132,43 +132,59 @@ push_obj(struct lua_State *L, struct tnt_object *obj)
 	abort();
 }
 
-static int
-luaT_box_dispatch(struct lua_State *L)
+static inline const char*
+luaT_checkdata (struct lua_State* _L, int _idx, size_t* _len)
 {
+	*_len = luaL_checkinteger (_L, _idx + 1);
+	return *(char* const*)lua_topointer (_L, _idx);
+}
+
+static int
+luaT_box_dispatch (struct lua_State* _L)
+{
+	int op = luaL_checkinteger (_L, 1);
+
+	const char* req;
 	size_t len;
-	const char *req;
-	int op = luaL_checkinteger(L, 1);
+	if (lua_type (_L, 2) == ~LJ_TCDATA)
+		req = luaT_checkdata (_L, 2, &len);
+	else
+		req = luaL_checklstring (_L, 2, &len);
 
-	if (lua_type(L, 2) == ~LJ_TCDATA) {
-		char * const *p = lua_topointer(L, 2);
-		req = *p;
-		len = luaL_checkinteger(L, 3);
-	} else {
-		req = luaL_checklstring(L, 2, &len);
-	}
-	@try {
-		struct box_op *bop = box_prepare(fiber->txn, op, req, len);
-		if ((bop->flags & BOX_RETURN_TUPLE) == 0)
+	@try
+	{
+		//
+		// Выполняем операцию
+		//
+		struct box_op *bop = box_prepare (fiber->txn, op, req, len);
+
+		//
+		// Результат выполнения операции
+		//
+		if ((bop->flags&BOX_RETURN_TUPLE) == 0)
 			return 0;
-
 		if (bop->ret_obj != NULL)
-			return push_obj(L, bop->ret_obj);
+			return push_obj (_L, bop->ret_obj);
 	}
-	@catch (Error *e) {
-		if ([e respondsTo:@selector(code)])
-			lua_pushfstring(L, "code:%d reason:%s", [(id)e code], e->reason);
+	@catch (Error* e)
+	{
+		if ([e respondsTo:@selector (code)])
+			lua_pushfstring (_L, "code:%d reason:%s", [(id)e code], e->reason);
 		else
-			lua_pushstring(L, e->reason);
+			lua_pushstring (_L, e->reason);
+
 		[e release];
-		lua_error(L);
+		lua_error (_L);
 	}
+
 	return 0;
 }
 
-static const struct luaL_Reg boxlib [] = {
-	{"_dispatch", luaT_box_dispatch},
-	{NULL, NULL}
-};
+static const struct luaL_Reg boxlib [] =
+	{
+		{"_dispatch", luaT_box_dispatch},
+		{NULL, NULL}
+	};
 
 
 void

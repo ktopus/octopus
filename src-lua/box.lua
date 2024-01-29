@@ -69,6 +69,7 @@ struct object_space {
 };
 struct Box;
 struct Box *shard_box();
+int    box_shard_id (struct Box* _box);
 int    shard_box_id();
 int    box_opstate();
 int    box_version();
@@ -173,6 +174,9 @@ local ushard_mt = {
         end,
         is_primary = function(self)
             return ffi.C.box_is_primary(self.__ptr)
+        end,
+        id = function(self)
+            return ffi.C.box_shard_id(self.__ptr)
         end,
         __tostring = function(self)
             return tostring(self.__ptr)

@@ -692,7 +692,10 @@ prepare_drop_index (struct box_meta_txn* _txn, int _n, struct tbuf* _data)
 		iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "attemp to drop non existent index");
 }
 
-void
+/**
+ * @brief Удалить заданный список таблиц
+ */
+static void
 box_meta_drop_osps (struct object_space** _osps, int _count, u32 _blimit)
 {
 	//
@@ -1100,8 +1103,10 @@ box_meta_cb (struct netmsg_head* _wbuf, struct iproto* _request)
 
 /**
  * @brief Основное тело процедуры truncate, вызываемой через интерфейс
- *        администратора для упрощения логики блокировки/разблокировки
- *        шарда
+ *        администратора
+ *
+ * Выделено в отдельную функцию для упрощения логики блокировки/разблокировки
+ * шарда.
  */
 static int
 box_meta_truncate0 (u16 _sid, int _n)
@@ -1238,38 +1243,58 @@ box_meta_truncate0 (u16 _sid, int _n)
 int
 box_meta_truncate (u16 _sid, int _n)
 {
-	say_info ("TRUNCATE shard id:%"PRIu16" object_space n:%i", _sid, _n);
+	say_info ("%s: TRUNCATE shard id:%"PRIu16" object_space n:%i ...",
+			  __func__, _sid, _n);
+
+	//
+	// Результат выполнения операции
+	//
+	int r = 0;
 
 	//
 	// Удаление данных с помощью данной процедуры нельзя выполнить при её
-	// запуске через iproto-протокол, то есть параллельно с операциями
-	// модификации данных, так как в этом случае шард уже заблокирован в
-	// RLOCK режиме, а данная процедура требует WLOCK уровня блокировки.
-	// Поэтому данную процедуру можно вызвать только через интерфейс
-	// администратора
+	// запуске через iproto-протокол ни прямо ни косвенно, так как в этом
+	// случае шард уже заблокирован в RLOCK режиме, а данная процедура
+	// требует WLOCK уровня блокировки
 	//
-	if (fiber->ushard >= 0)
-		return -1;
+	// Проверять можно как fiber->txt, так и fiber->ushard. В данном случае
+	// это эквивалентно. Проверка через ushard более общая, так как эта
+	// переменная устанавливается на уровне core-части octopus при любых
+	// вызовах через протокол iproto, а переменная fiber->txn только для
+	// модуля Box. В реальности это означает, что при вызове данной функции
+	// через iproto для любого типа модуля при использовании ushard будет
+	// выдана данная ошибка. А если использовать fiber->txn, то для модуля
+	// Box всё останется так же, а вот для не Box модуля будет выдана
+	// ошибка (-5)
+	//
+	if (fiber->ushard >= 0/*fiber->txn*/)
+		r = -1;
 
 	//
 	// Проверяем корректность идентификатора шарда
 	//
-	if (_sid >= MAX_SHARDS)
-		return -2;
+	else if (_sid >= MAX_SHARDS)
+		r = -2;
 
 	//
 	// Проверяем корректность идентификатора таблицы
 	//
-	if ((_n < 0) || (_n >= OBJECT_SPACE_MAX))
-		return -3;
+	else if ((_n < 0) || (_n >= OBJECT_SPACE_MAX))
+		r = -3;
 
 	//
 	// Удаление данных выполняем в режиме исключительной блокировки, так как
 	// это по факту изменение структуры шарда
 	//
-	wlock (rcvr_lock (_sid));
-	int r = box_meta_truncate0 (_sid, _n);
-	wunlock (rcvr_lock (_sid));
+	else
+	{
+		wlock (rcvr_lock (_sid));
+		r = box_meta_truncate0 (_sid, _n);
+		wunlock (rcvr_lock (_sid));
+	}
+
+	say_info ("%s: TRUNCATE shard id:%"PRIu16" object_space n:%i done with result:%i",
+			  __func__, _sid, _n, r);
 	return r;
 }
 

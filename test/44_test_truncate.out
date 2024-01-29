@@ -11,8 +11,14 @@
 # box.insert([1, "abc"])
 1
 
+# box.insert([2, "klm"])
+1
+
+# box.insert([3, "xyz"])
+1
+
 # box.select(1, 2, 3)
-[["\x01\x00\x00\x00", "abc"]]
+[["\x01\x00\x00\x00", "abc"], ["\x02\x00\x00\x00", "klm"], ["\x03\x00\x00\x00", "xyz"]]
 
 # box.lua("user_proc.truncate", "0")
 []
@@ -20,11 +26,17 @@
 # box.select(1, 2, 3)
 []
 
+# box.insert([1, "abc"])
+1
+
 # box.insert([2, "klm"])
 1
 
+# box.insert([3, "xyz"])
+1
+
 # box.select(1, 2, 3)
-[["\x02\x00\x00\x00", "klm"]]
+[["\x01\x00\x00\x00", "abc"], ["\x02\x00\x00\x00", "klm"], ["\x03\x00\x00\x00", "xyz"]]
 
 # box.truncate()
 :success
@@ -32,18 +44,24 @@
 # box.select(1, 2, 3)
 []
 
+# box.insert([1, "abc"])
+1
+
+# box.insert([2, "klm"])
+1
+
 # box.insert([3, "xyz"])
 1
 
 # box.select(1, 2, 3)
-[["\x03\x00\x00\x00", "xyz"]]
+[["\x01\x00\x00\x00", "abc"], ["\x02\x00\x00\x00", "klm"], ["\x03\x00\x00\x00", "xyz"]]
 
 run truncate over admin telnet interface
 ---
 error: command is disabled
 ...
 # box.select(1, 2, 3)
-[["\x03\x00\x00\x00", "xyz"]]
+[["\x01\x00\x00\x00", "abc"], ["\x02\x00\x00\x00", "klm"], ["\x03\x00\x00\x00", "xyz"]]
 
 List of snaps
 =============
@@ -73,8 +91,14 @@ Errors in octopus.log
 # box.insert([1, "abc"])
 1
 
+# box.insert([2, "klm"])
+1
+
+# box.insert([3, "xyz"])
+1
+
 # box.select(1, 2, 3)
-[["\x01\x00\x00\x00", "abc"]]
+[["\x01\x00\x00\x00", "abc"], ["\x02\x00\x00\x00", "klm"], ["\x03\x00\x00\x00", "xyz"]]
 
 # box.lua("user_proc.truncate", "0")
 []
@@ -82,11 +106,17 @@ Errors in octopus.log
 # box.select(1, 2, 3)
 []
 
+# box.insert([1, "abc"])
+1
+
 # box.insert([2, "klm"])
 1
 
+# box.insert([3, "xyz"])
+1
+
 # box.select(1, 2, 3)
-[["\x02\x00\x00\x00", "klm"]]
+[["\x01\x00\x00\x00", "abc"], ["\x02\x00\x00\x00", "klm"], ["\x03\x00\x00\x00", "xyz"]]
 
 # box.truncate()
 :success
@@ -94,36 +124,51 @@ Errors in octopus.log
 # box.select(1, 2, 3)
 []
 
+# box.insert([1, "abc"])
+1
+
+# box.insert([2, "klm"])
+1
+
 # box.insert([3, "xyz"])
 1
 
 # box.select(1, 2, 3)
-[["\x03\x00\x00\x00", "xyz"]]
+[["\x01\x00\x00\x00", "abc"], ["\x02\x00\x00\x00", "klm"], ["\x03\x00\x00\x00", "xyz"]]
 
 run truncate over admin telnet interface
 ---
 error: shard 25000 is out of range
 ...
 # box.select(1, 2, 3)
-[["\x03\x00\x00\x00", "xyz"]]
+[["\x01\x00\x00\x00", "abc"], ["\x02\x00\x00\x00", "klm"], ["\x03\x00\x00\x00", "xyz"]]
 
 ---
 error: shard 1 is not exist
 ...
 # box.select(1, 2, 3)
-[["\x03\x00\x00\x00", "xyz"]]
+[["\x01\x00\x00\x00", "abc"], ["\x02\x00\x00\x00", "klm"], ["\x03\x00\x00\x00", "xyz"]]
 
 ---
 error: object space -1 is out of range
 ...
 # box.select(1, 2, 3)
-[["\x03\x00\x00\x00", "xyz"]]
+[["\x01\x00\x00\x00", "abc"], ["\x02\x00\x00\x00", "klm"], ["\x03\x00\x00\x00", "xyz"]]
 
 ---
 error: object space 1 in shard 0 is not exist
 ...
 # box.select(1, 2, 3)
-[["\x03\x00\x00\x00", "xyz"]]
+[["\x01\x00\x00\x00", "abc"], ["\x02\x00\x00\x00", "klm"], ["\x03\x00\x00\x00", "xyz"]]
+
+# box.lua("user_proc.test12", "0", "0")
+Failed with: {code: 0x202, message: 'mod/box/src-lua/box/example_proc.lua:597: error: can't run meta_truncate inside iproto handler, use admin interface or TRUNCATE iproto command
+stack traceback:
+	[C]: in function 'error'
+	mod/box/src-lua/box/example_proc.lua:597: in function 'proc'
+	mod/box/src-lua/box.lua:394: in function <mod/box/src-lua/box.lua:386>'}
+# box.select(1, 2, 3)
+[["\x01\x00\x00\x00", "abc"], ["\x02\x00\x00\x00", "klm"], ["\x03\x00\x00\x00", "xyz"]]
 
 ---
 ok

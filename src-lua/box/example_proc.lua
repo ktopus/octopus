@@ -16,102 +16,240 @@ local user_proc = user_proc
 module(...)
 
 --
--- simple definition via box.defproc
+-- Выдача всех записей заданной таблицы, которые находятся в её заданном
+-- индексе (это не обязательно должен быть первичный ключ) и в заданном
+-- индексом порядке
 --
 user_proc.get_all_tuples = box.wrap(function (ushard, n, i)
-	local result = {}
-	local object_space = ushard:object_space(n)
-	local function next_chunk(index, start)
-		local count, batch_size = 0, 3000
-		for tuple in index:iter(start) do
-			if (count == batch_size) then
-				--
-				-- return last tuple not putting it into result
-				-- outer iteration will use is as a restart point
-				--
-				return tuple
-			end
-
-			table.insert(result, tuple)
-			count = count + 1
-		end
-
-		return nil
+	--
+	-- Таблица, из которой надо получить записи
+	--
+	local object_space = ushard:object_space (n)
+	if not object_space then
+		error ("no such object_space: " .. n .. " in shard: " .. ushard:id ())
 	end
 
+	--
+	-- Индекс, по которому будем выполнять итерирование
+	--
 	if i == nil then
 		i = 0
 	end
 
-	-- iterate over all chunks
-	for restart in next_chunk, object_space:index(i) do
-		fiber.sleep(0.001)
-	end
+	--
+	-- Ссылки на записи, которые будут выданы в качестве результата
+	--
+	local result = {}
 
-	local retcode = 0
-	return retcode, result
-end)
+	--
+	-- Запись в таблицу result очередного блока записей
+	--
+	local function next_chunk (index, restart)
+		local count, batch_size = 50
 
---
--- raw access to internals
---
-user_proc.get_all_pkeys = function (out, request, n, batch_size)
-	local object_space = box.ushard(0):object_space(n)
-
-	if not object_space then
-		error(string.format("no such object_space: %s", n))
-	end
-
-	local key_count = 0
-	if batch_size == nil or batch_size <= 42 then
-		batch_size = 42
-	end
-
-	local function next_chunk(index, start)
-		local count, keys = 0, {}
-
-		for tuple in index:iter(start) do
+		--
+		-- Начиная с заданной точки рестарта итерирования
+		--
+		for tuple in index:iter (restart) do
+			--
+			-- Если размер блока исчерпан, то возвращаем необработанную запись
+			-- в качестве точки рестарта
+			--
 			if (count == batch_size) then
-				return tuple, keys
+				return tuple
 			end
 
-			table.insert(keys, string.tofield(tuple[0]))
+			--
+			-- Для записей в таблицу вставляется ссылка на неё а не сама
+			-- запись
+			--
+			table.insert (result, tuple)
+
+			--
+			-- Число обработанных записей в блоке
+			--
 			count = count + 1
 		end
 
 		--
-		-- the loop is done, indicate that returning false and the residual
+		-- В качестве признака завершения итерирования возвращаем nil
+		--
+		return nil
+	end
+
+	--
+	-- Выполняем итерацию по всем записям таблицы блоками с периодической
+	-- передачей управления другим нитям octopus
+	--
+	-- Осторожно, здесь обрабатываемая таблица может измениться между
+	-- итерациями и в результате мы получим смесь данных из разных транзакций,
+	-- но если этого не делать, то мы можем заблокировать работу octopus во
+	-- всех шардах
+	--
+	for restart in next_chunk, object_space:index(i) do
+		fiber.sleep (0.001)
+	end
+
+	--
+	-- При обработке ответа во враппере в буфер будут помещены ссылки на
+	-- записи, а не их копии
+	--
+	return 0, result
+end)
+
+--
+-- Получить список всех первичных ключей объектов для заданной таблицы
+--
+-- Не используем обёртку box.wrap, так как нам нужно самостоятельно сформировать
+-- ответ в буфере, чтобы ускорить работу и сэкономить память за счёт помещения в
+-- буфер не самих набранных блоков ключей, а ссылок на них
+--
+-- В данной функции предполагается, что первичным ключём всегда является
+-- первое поле записи таблицы
+--
+user_proc.get_all_pkeys = function (out, request, n, batch_size)
+	--
+	-- Таблица, из которой надо извлечь первичные ключи
+	--
+	local object_space = box.ushard():object_space(n)
+	if not object_space then
+		error ("no such object_space: " .. n .. " in shard: " .. box.ushard():id())
+	end
+
+	--
+	-- Размер блока записей в таблице, обрабатываемый за один раз
+	--
+	-- Нужно учитывать, что с одной стороны нам необходимо передавать
+	-- управление другим нитям, чтобы отработали служебные нити, а с другой
+	-- мы можем потенциально передать управление нитям, которые внесут
+	-- изменения в таблицу и получится что разные блоки мы будем набирать
+	-- по разному состоянию таблицы
+	--
+	if batch_size == nil or batch_size < 50 then
+		batch_size = 50
+	end
+
+	--
+	-- Общее число набранных ключей
+	--
+	local key_count = 0
+
+	--
+	-- Внутренняя функция набора одного блока первичных ключей размером
+	-- batch_size записей
+	--
+	local function next_chunk (index, start)
+		local count, keys = 0, {}
+
+		--
+		-- Проходим по заданному индексу начиная с заданной записи
+		--
+		for tuple in index:iter (start) do
+			--
+			-- Если набор блока первичных ключей закончен, то возвращаем в
+			-- качестве точки перезапуска запись, ключ которой не был добавлен
+			-- в блок и список первичных ключей
+			--
+			if (count == batch_size) then
+				return tuple, keys
+			end
+
+			--
+			-- Вставляем первичный ключ (первое поле записи) в список ключей
+			--
+			table.insert (keys, string.tofield (tuple[0]))
+
+			--
+			-- Подсчёт обработанных записей
+			--
+			count = count + 1
+		end
+
+		--
+		-- В качестве признака того, что записей больше нет возвращаем false
+		-- а не nil в качестве точки перезапуска, иначе мы не сможем обработать
+		-- последний блок (for обрабатывает false как продолжение итерации, так
+		-- как это валидный объект, а мы уже сами прерываем цикл)
 		--
 		return false, keys
 	end
 
 	--
-	-- note, this iterator signals end of iteration by returning false, not nil
-	-- this is done because otherwise the residual from last iteration is lost
+	-- Набор блоков
 	--
-
 	local packs = {}
-	for restart, keys in next_chunk, object_space:index(0) do
+
+	--
+	-- Проходим по всему первичному ключу таблицы и собираем массив блоков
+	-- первичных ключей
+	--
+	for restart, keys in next_chunk, object_space:index (0) do
+		--
+		-- Если очередной блок содержит ключи
+		--
 		if #keys > 0 then
+			--
+			-- Общее число ключей во всех блоках
+			--
 			key_count = key_count + #keys
-			local pack = table.concat(keys)
-			table.insert(packs, pack)
+
+			--
+			-- Собираем блок в единое целое
+			--
+			local pack = table.concat (keys)
+
+			--
+			-- И добавляем его в список блоков
+			--
+			table.insert (packs, pack)
 		end
 
+		--
+		-- Если в качестве точки перезапуска вернулось false, то явно
+		-- прерываем цикл
+		--
 		if restart == false then
 			break
 		end
 
-		fiber.sleep(0.001)
+		--
+		-- Даём поработать другим нитям
+		--
+		fiber.sleep (0.001)
 	end
 
-	local header = out:add_iov_iproto_header(request)
+	--
+	-- Формируем в буфере заголовок ответа
+	--
+	-- ВНИМАНИЕ: результат должен формироваться в буфере без передачи
+	--           управления другим нитям, иначе в буфере может образоваться
+	--           мешанина из ответов
+	--
+	local header = out:add_iov_iproto_header (request)
+	--
+	-- Текущий размер буфера, равен размеру добавленного заголовка
+	--
 	local bytes = out.bytes
-	out:add_iov_string(string.tou32(key_count))
-	for _, pack in ipairs(packs) do
-		out:add_iov_ref(pack, #pack)
+	--
+	-- Добавляем в буфер общее число ключей в виде 32-х битного числа
+	--
+	out:add_iov_string (string.tou32 (key_count))
+	--
+	-- Добавляем в буфер ссылки на блоки, в которые собраны первичные ключи
+	--
+	for _, pack in ipairs (packs) do
+		out:add_iov_ref (pack, #pack)
 	end
+	--
+	-- Размер добавленных после заголовка данных
+	--
 	bytes = out.bytes - bytes
+	--
+	-- Общий размер ответа равен размеру до добавления данных плюс размер
+	-- добавленных данных (такие сложности нужны потому, что автоматически
+	-- размер ответа не корректируется, а поле out.bytes всегда содержит
+	-- текущий размер буфера)
+	--
 	header.data_len = header.data_len + bytes
 end
 
@@ -201,20 +339,59 @@ user_proc.sum_u64_v2 = box.wrap(function (ushard, n, pk)
 	return 0, {box.tuple(tostring(sum))}
 end)
 
+--
+-- Полная очистка заданной таблицы с использованием стандартной операции
+-- удаления записи
+--
+-- Использовать с осторожностью, так как для больших таблиц может занимать
+-- много времени. Предпочтительнее использовать iproto-команду TRUNCATE,
+-- которая работает гораздо быстрее, является атомарной и использует минимум
+-- места в памяти и в журнале
+--
+-- В данной функции предполагается, что первичным ключём таблицы является
+-- первое поле записи
+--
+-- FIXME: если удаление данных будет длиться дольше, чем период ожидания
+--        подтверждающего NOP от лидера шарда, то по завершении данной
+--        функции в сохранении транзакции будет отказано. С другой стороны
+--        в LUA-скриптах модификации данных нельзя вызывать fiber.sleep и
+--        fiber.yield, так как это может привести к перемешиванию транзакций
+--        и падении на assert при попытках подтвердить или откатить данные.
+--        Более того, откат параллельной транзакции в то время, когда ещё висит
+--        незавершённый скрипт LUA, который вносил изменения и тоже должен
+--        быть откачен, приведёт к непредсказуемым последствиям
+--
+-- FIXME: единственный более-менее реальный вариант борьбы с предыдущей
+--        проблемой --- это блокировать переключение контекста через yield
+--        для LUA-функций которые уже сделали какое-либо изменение в Box.
+--        Здесь проблема только в том, что блокировать надо в модуле Box,
+--        а срабатывать блокировка должна в core-функциях, в которых о
+--        внутренностях модулей ничего не известно. Можно ввести какой-нибудь
+--        режим Fiber, при котором запрещается переключать контекст и вызов
+--        функции переключения контекста выбрасывает исключение. Что-то
+--        вроде NONBLOCK_MODE (по аналогии с соответствующим функционалом
+--        iproto). Ну или просто об этих особенностях octopus написать в
+--        документации
+--
 user_proc.truncate = box.wrap(function (ushard, n)
 	local object_space = ushard:object_space(n)
+	if not object_space then
+		error ("no such object_space: " .. n .. "in shard: " .. ushard:id())
+	end
+
 	local pk = object_space:index(0)
 	local c = 0;
-	print("truncating object_space[".. n .. "]")
-	for tuple in pk:iter() do
-		object_space:delete(tuple[0])
+
+	print ("truncating object_space[".. n .. "] in shard:" .. ushard:id())
+	for tuple in pk:iter () do
+		object_space:delete (tuple[0])
 		c = c + 1
 		if c % 1000000 == 0 then
-			print(" " .. c / 1000000 .. "M tuples")
+			print (" " .. c / 1000000 .. "M tuples")
 		end
 	end
 
-	print("truncated " .. c .. " tuples")
+	print ("truncated " .. c .. " tuples")
 	return 0, 0
 end)
 
@@ -401,7 +578,6 @@ local function test9(ushard)
 end
 
 local function test10(ushard)
-	--fiber.sleep(1)
 	return 0, {ushard:replace(0, "\0\0\0\0", "dead", "beef")}
 end
 
@@ -410,7 +586,21 @@ local function test11(ushard)
 	error("oops")
 end
 
-for i, f in ipairs({test0, test1, test2, test3, test4, test5, test6, test7, test8, test9, test10, test11}) do
+--
+-- Функция для проверки блокировки косвенного вызова функции meta_truncate,
+-- предназначенной для вызова только через интерфейс администратора, через
+-- протокол iproto с использованием LUA-обёртки
+--
+user_proc.test12 = box.wrap(function(ushard, n)
+	local r = user_proc.meta_truncate (ushard:id (), tonumber (n))
+	if r ~= "ok" then
+		error (r)
+	end
+
+	return 0, nil
+end)
+
+for i, f in ipairs({test0, test1, test2, test3, test4, test5, test6, test7, test8, test9, test10, test11, test12}) do
 	user_proc["test" .. tostring(i - 1)] = box.wrap(f)
 end
 
