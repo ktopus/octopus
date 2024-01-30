@@ -2559,7 +2559,8 @@ box_proc_cb (struct netmsg_head* _wbuf, struct iproto* _request)
 	//
 	struct box_txn* txn = box_txn_alloc (_request->shard_id, RO, txnname.ptr);
 	if (!txn)
-		iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "shard:%"PRIu16" is not a Box or can't start transaction", _request->shard_id);
+		iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "shard:%"PRIu16" is not a Box "
+							"or can't start transaction", _request->shard_id);
 
 	//
 	// Если транзакция запущена на лидере, то разрешаем модификацию данных
@@ -2569,6 +2570,20 @@ box_proc_cb (struct netmsg_head* _wbuf, struct iproto* _request)
 
 	@try
 	{
+		//
+		// Если объект состояния не валиден, то выполнить изменения данных
+		// нельзя
+		//
+		if ([txn->box state] != SHARD_STATE_VALID_D)
+			raise_fmt ("shard:%"PRIu16" is not in valid state", [[txn->box shard] id]);
+
+		//
+		// Если установлен флаг блокировки в том числе и выборки данных,
+		// то скрипты через LUA-запросы запускать нельзя
+		//
+		if ([txn->box opstate]&BOX_OPSTATE_BLOCK_SELECT)
+			iproto_raise (ERR_CODE_NODE_IS_RO, "long operation in progress, no select allowed");
+
 #if CFG_caml_path
 		//
 		// Запускаем Ocaml-процедуру, если она завершилась успешно, то
@@ -2604,7 +2619,8 @@ box_proc_cb (struct netmsg_head* _wbuf, struct iproto* _request)
 		//
 		box_rollback (txn);
 
-		say_warn ("aborting proc request, [%s reason:\"%s\"] at %s:%d", [[e class] name], e->reason, e->file, e->line);
+		say_warn ("aborting proc request, [%s reason:\"%s\"] at %s:%d",
+				  [[e class] name], e->reason, e->file, e->line);
 		if (e->backtrace)
 			say_debug ("backtrace:\n%s", e->backtrace);
 
@@ -2643,6 +2659,9 @@ box_cb (struct netmsg_head* _wbuf, struct iproto* _request)
 	{
 		//
 		// Для реплики команды модификации не доступны, её можно только читать
+		//
+		// Дополнительно проверять состояние шарда на валидность не нужно, так
+		// как невалидный шард не может быть лидером
 		//
 		if ([[txn->box shard] role] != SHARD_ROLE_LEADER)
 			iproto_raise (ERR_CODE_NONMASTER, "replica is readonly");
@@ -2741,6 +2760,14 @@ box_select_cb (struct netmsg_head* _wbuf, struct iproto* _request)
 	// Блок данных для выборки
 	//
 	Box* box = box_getSelfByID (_request->shard_id, false);
+
+	//
+	// Если объект состояния не валиден, то выполнить даже выборку данных
+	// нельзя
+	//
+	if ([box state] != SHARD_STATE_VALID_D)
+		iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "shard:%"PRIu16" is not in valid state",
+							_request->shard_id);
 
 	//
 	// Если установлен флаг блокировки в том числе и выборки данных

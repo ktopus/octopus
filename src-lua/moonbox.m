@@ -86,10 +86,11 @@ shard_box_next_primary_n (int _n)
 		_n = 0;
 
 	//
-	// Проходим по всем шардам, пока не найдём следующий подходящий (включая
-	// тот, который был нам передан, если он единственный шард в списке)
+	// Проходим по всем шардам (за это отвечает переменная цикла i), пока не
+	// найдём следующий подходящий (включая тот, который был нам передан, если
+	// он единственный шард в списке)
 	//
-	for (u16 i = 0; i < MAX_SHARDS; ++_n, ++i)
+	for (u16 i = 0; i < MAX_SHARDS; ++i, ++_n)
 	{
 		//
 		// Замыкаем список шардов в кольцо
@@ -102,10 +103,13 @@ shard_box_next_primary_n (int _n)
 		//
 		id<Shard> shard = rcvr_shard (_n);
 		if (shard && [shard executor] && ([(id)([shard executor]) class] == [Box class]) &&
-				([shard role] == SHARD_ROLE_LEADER))
+				([[shard executor] state] == SHARD_STATE_VALID_D) && ([shard role] == SHARD_ROLE_LEADER))
 			return _n;
 	}
 
+	//
+	// Ни одного подходящего шарда в списке не осталось
+	//
 	return -1;
 }
 
@@ -178,7 +182,7 @@ luaT_checkdata (struct lua_State* _L, int _idx, size_t* _len)
 }
 
 /**
- * @brief Точка входа для LUA-функций изменения данных
+ * @brief Точка входа для изменения данных из LUA-скриптов
  *
  * Добавляет заданную операцию в транзакцию, связанную с данной нитью
  * обработки LUA-скрипта. Требуется, чтобы операции одной транзакции
@@ -199,8 +203,8 @@ luaT_box_dispatch (struct lua_State* _L)
 
 	int op = luaL_checkinteger (_L, 1);
 
-	const char* req;
-	size_t len;
+	const char* req = NULL;
+	size_t len = 0;
 	if (lua_type (_L, 2) == ~LJ_TCDATA)
 		req = luaT_checkdata (_L, 2, &len);
 	else
@@ -208,6 +212,27 @@ luaT_box_dispatch (struct lua_State* _L)
 
 	@try
 	{
+		//
+		// Объект состояния, который связан с нитью (см. комментарии к
+		// box.m:shard_box)
+		//
+		Box* box = ((struct box_txn*)fiber->txn)->box;
+		assert (box);
+
+		//
+		// Если объект состояния не валиден, то выполнить изменения данных
+		// нельзя
+		//
+		if ([box state] != SHARD_STATE_VALID_D)
+			raise_fmt ("shard:%"PRIu16" is not in valid state", [[box shard] id]);
+
+		//
+		// Если запущена длительная операция, то сообщаем, что команда не может
+		// быть выполнена
+		//
+		if ([box opstate]&BOX_OPSTATE_LONG_OPERATION)
+			raise_fast ("long operation in progress");
+
 		//
 		// Выполняем операцию
 		//
