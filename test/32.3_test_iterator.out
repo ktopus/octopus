@@ -32,7 +32,7 @@ stack traceback:
 	[C]: in function 'error'
 	src-lua/index.lua:203: in function '(for generator)'
 	mod/box/src-lua/box/example_proc.lua:456: in function 'proc'
-	mod/box/src-lua/box.lua:394: in function <mod/box/src-lua/box.lua:386>'}
+	mod/box/src-lua/box.lua:398: in function <mod/box/src-lua/box.lua:390>'}
 List of snaps
 =============
 00000000000000000001.snap

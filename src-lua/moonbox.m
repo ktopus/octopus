@@ -53,6 +53,14 @@ const int object_space_max_idx = MAX_IDX;
 struct object_space*
 object_space_l (Box* _box, int _n)
 {
+	//
+	// Проверяем класс переданного объекта, чтобы гарантировать, что это
+	// именно Box. На тип можно не обращать внимание, так без проверки
+	// это просто указатель на некий класс Objective-C
+	//
+	if ((id)([_box class]) != [Box class])
+		return NULL;
+
 	@try
 	{
 		return object_space (_box, _n);
@@ -64,23 +72,37 @@ object_space_l (Box* _box, int _n)
 }
 
 /**
- * @brief Следующий за заданным (по циклу) шард, для которого данный
+ * @brief Следующий за заданным (по циклу) шард типа Box, для которого данный
  *        инстанс является лидером
  */
 int
 shard_box_next_primary_n (int _n)
 {
-	++_n;
-	if (_n < 0)
+	//
+	// Если _n < 0, то начинаем поиск шарда с нулевого индекса, иначе начинаем
+	// поиск со следующего за заданным
+	//
+	if (++_n < 0)
 		_n = 0;
 
-	for (u16 i = MAX_SHARDS; i > 0; ++_n, --i)
+	//
+	// Проходим по всем шардам, пока не найдём следующий подходящий (включая
+	// тот, который был нам передан, если он единственный шард в списке)
+	//
+	for (u16 i = 0; i < MAX_SHARDS; ++_n, ++i)
 	{
+		//
+		// Замыкаем список шардов в кольцо
+		//
 		if (_n >= MAX_SHARDS)
 			_n = 0;
 
+		//
+		// Если подходящий шард найден, то возвращаем его идентификатор
+		//
 		id<Shard> shard = rcvr_shard (_n);
-		if (shard && [shard executor] && ([shard role] == SHARD_ROLE_LEADER))
+		if (shard && [shard executor] && ([(id)([shard executor]) class] == [Box class]) &&
+				([shard role] == SHARD_ROLE_LEADER))
 			return _n;
 	}
 
@@ -107,31 +129,46 @@ box_tuple_cache_update(int cardinality, const unsigned char *data)
 	return cache;
 }
 
-struct tnt_object *
-box_small_tuple_palloc_clone(struct tnt_object *obj)
+/**
+ * @brief Создать копию объекта в пуле памяти нити
+ */
+struct tnt_object*
+box_small_tuple_palloc_clone (struct tnt_object* _obj)
 {
-	assert(obj->type == BOX_SMALL_TUPLE);
-	int obj_size = sizeof(struct tnt_object) + sizeof(struct box_small_tuple) + tuple_bsize(obj);
-	struct tnt_object *copy = palloc(fiber->pool, obj_size);
-	return memcpy(copy, obj, obj_size);
+	assert (_obj->type == BOX_SMALL_TUPLE);
+
+	int osize = sizeof (struct tnt_object) + sizeof (struct box_small_tuple) + tuple_bsize (_obj);
+	struct tnt_object *copy = palloc (fiber->pool, osize);
+	return memcpy (copy, _obj, osize);
 }
 
+/**
+ * @brief Разместить копию объекта на стеке LUA
+ */
 static int
-push_obj(struct lua_State *L, struct tnt_object *obj)
+push_obj (struct lua_State* _L, struct tnt_object* _obj)
 {
-	switch (obj->type) {
-	case BOX_TUPLE:
-		object_incr_ref_autorelease(obj);
-		lua_pushlightuserdata(L, obj);
-		return 1;
-	case BOX_SMALL_TUPLE:
-		obj = box_small_tuple_palloc_clone(obj);
-		lua_pushlightuserdata(L, obj);
-		return 1;
+	assert ((_obj->type == BOX_TUPLE) || (_obj->type == BOX_SMALL_TUPLE));
+
+	switch (_obj->type)
+	{
+		case BOX_TUPLE:
+			object_incr_ref_autorelease (_obj);
+			lua_pushlightuserdata (_L, _obj);
+			return 1;
+
+		case BOX_SMALL_TUPLE:
+			_obj = box_small_tuple_palloc_clone (_obj);
+			lua_pushlightuserdata (_L, _obj);
+			return 1;
 	}
-	abort();
+
+	return 0;
 }
 
+/**
+ * @brief Извлечь из стека указатель на данные и их размер
+ */
 static inline const char*
 luaT_checkdata (struct lua_State* _L, int _idx, size_t* _len)
 {
@@ -140,9 +177,26 @@ luaT_checkdata (struct lua_State* _L, int _idx, size_t* _len)
 	return *p;
 }
 
+/**
+ * @brief Точка входа для LUA-функций изменения данных
+ *
+ * Добавляет заданную операцию в транзакцию, связанную с данной нитью
+ * обработки LUA-скрипта. Требуется, чтобы операции одной транзакции
+ * шли последовательно и не перемешивались с операциями других транзакций.
+ */
 static int
 luaT_box_dispatch (struct lua_State* _L)
 {
+	//
+	// Модификации доступны только в рамках транзакции
+	//
+	if (!fiber->txn)
+	{
+		lua_pushstring (_L, "lua has not associated transaction");
+		lua_error (_L);
+		return 0;
+	}
+
 	int op = luaL_checkinteger (_L, 1);
 
 	const char* req;

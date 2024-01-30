@@ -72,7 +72,7 @@
 static const char g_module_name[] = "Box";
 
 Box*
-box_getSelfByID (u16 _sid, bool _nothrow _unused_)
+box_getSelfByID (u16 _sid, bool _nothrow)
 {
 	//
 	// Проверяем наличие шарда
@@ -124,13 +124,29 @@ box_getSelfByID (u16 _sid, bool _nothrow _unused_)
 Box*
 shard_box ()
 {
+	//
+	// Если нить не имеет ассоциированной транзакции, то невозможно
+	// определить связанный с нитью шард
+	//
+	if (!fiber->txn)
+		return NULL;
+
+	//
+	// FIXME: работает только в данный момент, поскольку только модуль
+	//        Box устанавливает указатель на транзакцию. Если какой-либо
+	//        ещё модуль будет использовать данный указатель и данные
+	//        модули будут работать параллельно, то данная конструкция
+	//        работать перестанет, если только внешним кодом не будет
+	//        гарантировано, что вызов будет исключительно для модуля
+	//        Box
+	//
 	return ((struct box_txn*)fiber->txn)->box;
 }
 
 int
 shard_box_id ()
 {
-	return [[shard_box () shard] id];
+	return box_shard_id (shard_box ());
 }
 
 int

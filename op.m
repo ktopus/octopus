@@ -2438,6 +2438,23 @@ box_txn_alloc (u16 _shard_id, enum txn_mode _mode, const char* _name)
 	static int cnt = 0;
 
 	//
+	// Проверяем, что заданный шард существует и связан с модулем Box
+	//
+	Box* box = box_getSelfByID (_shard_id, true);
+	if (!box)
+		return NULL;
+
+	//
+	// Проверяем, что текущая нить ещё не имеет ассоциированной транзакции
+	//
+	// Такая проверка необходима, так как транзакции могут создаваться и из
+	// LUA-скриптов и в них могут быть ошибки, которые не должны приводить к
+	// падению программы
+	//
+	if (fiber->txn)
+		return NULL;
+
+	//
 	// Распределяем память под транзакцию в пуле сопрограммы и инициализируем
 	// её нулями
 	//
@@ -2446,17 +2463,13 @@ box_txn_alloc (u16 _shard_id, enum txn_mode _mode, const char* _name)
 	//
 	// Инициализируем данные транзакции
 	//
-	txn->box   = box_getSelfByID (_shard_id, false);
+	txn->box   = box;
 	txn->id    = cnt++;
 	txn->mode  = _mode;
 	txn->state = UNDECIDED;
 	txn->fiber = fiber;
 	TAILQ_INIT (&txn->ops);
 
-	//
-	// Текущая исполняемая сопрограмма ещё не должна иметь ассоциированную транзакцию
-	//
-	assert (fiber->txn == NULL);
 	//
 	// Привязываем транзакцию к сопрограмме
 	//
@@ -2539,9 +2552,18 @@ box_proc_cb (struct netmsg_head* _wbuf, struct iproto* _request)
 	}
 
 	//
-	// Начинаем транзакцию и если это лидер шарда, то разрешаем чтение и запись
+	// Транзакция, ассоциированная с данным скриптом
+	//
+	// Если транзакцию создать не удалось, то будет выброшено исключение,
+	// которое обрабатывается внешним обработчиком iproto-запроса
 	//
 	struct box_txn* txn = box_txn_alloc (_request->shard_id, RO, txnname.ptr);
+	if (!txn)
+		iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "shard:%"PRIu16" is not a Box or can't start transaction", _request->shard_id);
+
+	//
+	// Если транзакция запущена на лидере, то разрешаем модификацию данных
+	//
 	if ([[txn->box shard] role] == SHARD_ROLE_LEADER)
 		txn->mode = RW;
 
@@ -2610,6 +2632,8 @@ box_cb (struct netmsg_head* _wbuf, struct iproto* _request)
 	// Создаём транзакцию для выполнения команд
 	//
 	struct box_txn* txn = box_txn_alloc (_request->shard_id, RW, box_op_name (_request->msg_code));
+	if (!txn)
+		iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "shard:%"PRIu16" is not a Box or can't start transaction", _request->shard_id);
 
 	//
 	// Весь остальной блок выполняем в try, так как нужно корректно очистить

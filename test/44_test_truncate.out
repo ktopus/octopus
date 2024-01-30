@@ -166,7 +166,7 @@ Failed with: {code: 0x202, message: 'mod/box/src-lua/box/example_proc.lua:597: e
 stack traceback:
 	[C]: in function 'error'
 	mod/box/src-lua/box/example_proc.lua:597: in function 'proc'
-	mod/box/src-lua/box.lua:394: in function <mod/box/src-lua/box.lua:386>'}
+	mod/box/src-lua/box.lua:398: in function <mod/box/src-lua/box.lua:390>'}
 # box.select(1, 2, 3)
 [["\x01\x00\x00\x00", "abc"], ["\x02\x00\x00\x00", "klm"], ["\x03\x00\x00\x00", "xyz"]]
 

@@ -201,6 +201,10 @@ ushard_mt.__index.delete  = ushard_mt.__index.delete_ret
 local ushards = {}
 local function ushard()
     local i = ffi.C.shard_box_id()
+    if i < 0 then
+        return nil
+    end
+
     local version = ffi.C.box_version()
     local cached = ushards[i]
     if cached == nil or cached.__version ~= version then
@@ -221,14 +225,14 @@ end
 function with_named_txn(shard_id, name, cb, ...)
     local txn = ffi.C.box_txn_alloc(shard_id, 1, name)
     if txn == nil then
-        return nil, "no such shard"
+        return nil, "no such shard or can't start transaction"
     end
     local ret = {xpcall(cb, traceback, ushard(), ...)}
     local ok = ret[1]
     if ok then
         if ffi.C.box_submit(txn) == -1 then
             ffi.C.box_rollback(txn)
-            return nil, "txn commit failed"
+            return nil, "txn submit failed"
         else
             ffi.C.box_commit(txn)
         end

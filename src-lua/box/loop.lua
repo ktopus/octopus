@@ -32,6 +32,11 @@ local loops_stat = stat.new_with_graphite('loops')
 
 module(...)
 
+--
+-- FIXME: дать возможность ограничивать работу loop только с одним шардом,
+--        но при этом оставить возможность работать со всеми шардами инстанса,
+--        для которых он является лидером
+--
 local function loop(state, conf)
     local end_sleep = _M.testing and 0.03 or 1
     local first = box.next_primary_ushard_n(-1)
