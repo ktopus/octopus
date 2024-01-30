@@ -2571,18 +2571,11 @@ box_proc_cb (struct netmsg_head* _wbuf, struct iproto* _request)
 	@try
 	{
 		//
-		// Если объект состояния не валиден, то выполнить изменения данных
-		// нельзя
-		//
-		if ([txn->box state] != SHARD_STATE_VALID_D)
-			raise_fmt ("shard:%"PRIu16" is not in valid state", [[txn->box shard] id]);
-
-		//
 		// Если установлен флаг блокировки в том числе и выборки данных,
 		// то скрипты через LUA-запросы запускать нельзя
 		//
 		if ([txn->box opstate]&BOX_OPSTATE_BLOCK_SELECT)
-			iproto_raise (ERR_CODE_NODE_IS_RO, "long operation in progress, no select allowed");
+			iproto_raise (ERR_CODE_NODE_IS_RO, "long operation in progress, no LUA allowed");
 
 #if CFG_caml_path
 		//
@@ -2659,9 +2652,6 @@ box_cb (struct netmsg_head* _wbuf, struct iproto* _request)
 	{
 		//
 		// Для реплики команды модификации не доступны, её можно только читать
-		//
-		// Дополнительно проверять состояние шарда на валидность не нужно, так
-		// как невалидный шард не может быть лидером
 		//
 		if ([[txn->box shard] role] != SHARD_ROLE_LEADER)
 			iproto_raise (ERR_CODE_NONMASTER, "replica is readonly");
@@ -2760,14 +2750,6 @@ box_select_cb (struct netmsg_head* _wbuf, struct iproto* _request)
 	// Блок данных для выборки
 	//
 	Box* box = box_getSelfByID (_request->shard_id, false);
-
-	//
-	// Если объект состояния не валиден, то выполнить даже выборку данных
-	// нельзя
-	//
-	if ([box state] != SHARD_STATE_VALID_D)
-		iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "shard:%"PRIu16" is not in valid state",
-							_request->shard_id);
 
 	//
 	// Если установлен флаг блокировки в том числе и выборки данных
