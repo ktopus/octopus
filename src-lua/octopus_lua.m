@@ -36,158 +36,267 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+/**
+ * @brief Основная виртуальная LUA-машина
+ */
 lua_State *root_L = NULL;
-struct lua_src *lua_src;
 
+struct lua_src* lua_src;
+
+/**
+ * @brief Вывод всего стека виртуальной LUA-машины в лог
+ */
 static int
-luaO_print(struct lua_State *L)
+luaO_print (struct lua_State* _L)
 {
-	int n = lua_gettop(L);
-	for (int i = 1; i <= n; i++)
-		say_info("%s", lua_tostring(L, i));
+	int n = lua_gettop (_L);
+	for (int i = 1; i <= n; ++i)
+		say_info ("%s", lua_tostring (_L, i));
 	return 0;
 }
 
+/**
+ * @brief Ошибка в виде остановки программы
+ */
 static int
-luaO_panic(struct lua_State *L)
+luaO_panic (struct lua_State* _L)
 {
-	const char *err = "unknown error";
-	if (lua_isstring(L, -1))
-		err = lua_tostring(L, -1);
-	panic("lua failed with: %s", err);
+	const char* err = "unknown error";
+	if (lua_isstring (_L, -1))
+		err = lua_tostring (_L, -1);
+	panic ("lua failed with: %s", err);
 }
 
-
+/**
+ * @brief Ошибка в виде исключения
+ */
 static int
-luaO_error(struct lua_State *L)
+luaO_error (struct lua_State* _L)
 {
-	const char *err = "unknown lua error";
-	if (lua_isstring(L, -1))
-		err = lua_tostring(L, -1);
-
-	/* FIXME: use native exceptions ? */
+	const char* err = "unknown lua error";
+	if (lua_isstring (_L, -1))
+		err = lua_tostring (_L, -1);
 	@throw [Error with_reason:err];
 }
 
-
-static int /* FIXME: FFFI! */
-luaO_os_ctime(lua_State *L)
+/**
+ * @brief Время создания для заданного файла
+ */
+static int/* FIXME: FFFI! */
+luaO_os_ctime (lua_State* _L)
 {
-	const char *filename = luaL_checkstring(L, 1);
+	const char* filename = luaL_checkstring (_L, 1);
+
 	struct stat buf;
-
-	if (stat(filename, &buf) < 0)
-		luaL_error(L, "stat(`%s'): %s", filename, strerror_o(errno));
-	lua_pushnumber(L, buf.st_ctime + (lua_Number)buf.st_ctim.tv_nsec / 1.0e9);
+	if (stat (filename, &buf) < 0)
+		luaL_error (_L, "stat(`%s'): %s", filename, strerror_o (errno));
+	lua_pushnumber(_L, buf.st_ctime + (lua_Number)buf.st_ctim.tv_nsec/1.0e9);
 	return 1;
 }
 
+/**
+ * @brief Вывод трассировки для виртуальной LUA-машины
+ */
 int
-luaO_traceback(lua_State *L)
+luaO_traceback (lua_State* _L)
 {
-	if (!lua_isstring(L, 1)) { /* Non-string error object? Try metamethod. */
-		if (lua_isnoneornil(L, 1) ||
-				!luaL_callmeta(L, 1, "__tostring") ||
-				!lua_isstring(L, -1)) {
-			lua_settop(L, 1);
-			lua_getglobal(L, "tostring");
-			lua_pushvalue(L, -2);
-			lua_call(L, 1, 0);
+	//
+	// Если на стеке не LUA-строка
+	//
+	if (!lua_isstring(_L, 1))
+	{
+		//
+		// Если объект не задан или представляет собой NIL-значение или не
+		// удалось вызвать метаметод __tostring для объекта или после его
+		// вызова результат всё ещё не является строкой, то вызываем глобальную
+		// функцию tostring
+		//
+		if (lua_isnoneornil (_L, 1) || !luaL_callmeta (_L, 1, "__tostring") || !lua_isstring (_L, -1))
+		{
+			lua_settop (_L, 1);
+			lua_getglobal (_L, "tostring");
+			lua_pushvalue (_L, -2);
+			lua_call (_L, 1, 0);
 		}
-		lua_remove(L, 1);  /* Replace object by result of __tostring metamethod. */
+
+		//
+		// Замещаем объект результатом вызова его метода __tostring
+		//
+		lua_remove (_L, 1);
 	}
-	luaL_traceback(L, L, lua_tostring(L, 1), 1);
+
+	//
+	// Печатаем LUA-строку
+	//
+	luaL_traceback (_L, _L, lua_tostring (_L, 1), 1);
 	return 1;
 }
 
+/**
+ * @brief Идентификатор LUA-функции трассировки
+ */
 static int luaO_traceback_i = 0;
+
 void
-luaO_pushtraceback(lua_State *L)
+luaO_pushtraceback (lua_State* _L)
 {
-	lua_rawgeti(L, LUA_REGISTRYINDEX, luaO_traceback_i);
+	lua_rawgeti (_L, LUA_REGISTRYINDEX, luaO_traceback_i);
 }
 
-
+/**
+ * @brief Враппер для запуска LUA-функции в качестве нити
+ */
 static void
-luaO_fiber_trampoline(va_list ap)
+luaO_fiber_trampoline (va_list _ap)
 {
-	struct lua_State *pL = va_arg(ap, struct lua_State *),
-			  *L = fiber->L;
+	struct lua_State* pL = va_arg (_ap, struct lua_State*);
+	struct lua_State* L  = fiber->L;
 
-	lua_pushcfunction(L, luaO_traceback);
-	lua_xmove(pL, L, 1);
-	if (lua_pcall(L, 0, 0, -2) != 0) {
-		say_error("lua_pcall(): %s", lua_tostring(L, -1));
-		lua_pop(L, 1);
-	}
-	lua_pop(L, 1);
-}
-
-static int
-luaO_fiber_create(struct lua_State *L)
-{
-	if (!lua_isfunction(L, 1)) {
-		lua_pushliteral(L, "fiber.create: arg is not a function");
-		lua_error(L);
+	lua_pushcfunction (L, luaO_traceback);
+	lua_xmove (pL, L, 1);
+	if (lua_pcall (L, 0, 0, -2))
+	{
+		say_error ("lua_pcall(): %s", lua_tostring (L, -1));
+		lua_pop (L, 1);
 	}
 
-	fiber_create("lua", luaO_fiber_trampoline, L);
-	return 0;
+	lua_pop (L, 1);
 }
 
+/**
+ * @brief LUA fiber.create
+ */
 static int
-luaO_fiber_sleep(struct lua_State *L)
+luaO_fiber_create (struct lua_State* _L)
 {
-	lua_Number delay = luaL_checknumber(L, 1);
-	fiber_sleep(delay);
+	//
+	// В качестве первого параметра должна быть задана LUA-функция
+	//
+	if (!lua_isfunction (_L, 1))
+	{
+		lua_pushliteral (_L, "fiber.create: arg is not a function");
+		lua_error (_L);
+	}
+
+	fiber_create ("lua", luaO_fiber_trampoline, _L);
 	return 0;
 }
 
+/**
+ * @brief LUA fiber.yield
+ */
 static int
-luaO_fiber_gc(struct lua_State *L _unused_)
+luaO_fiber_yield (struct lua_State* _L)
 {
-	fiber_gc();
+	//
+	// Если данный участок LUA-скрипта в данной нити выполняется в рамках
+	// транзакции, то передавать управление другим нитям нельзя!!!
+	//
+	if (fiber->txn)
+	{
+		if (cfg.lua_yield_exception)
+		{
+			lua_pushliteral (_L, "fiber.yield: can't yield control to other fibers inside transation");
+			lua_error (_L);
+		}
+		else
+		{
+			say_warn ("%s: fiber.yield are called inside transaction, ignore it", __func__);
+			return 0;
+		}
+	}
+
+	yield ();
 	return 0;
 }
 
+/**
+ * @brief LUA fiber.sleep (таймаут в секундах)
+ */
 static int
-luaO_fiber_yield(struct lua_State *L _unused_)
+luaO_fiber_sleep (struct lua_State* _L)
 {
-	yield();
+	//
+	// Если данный участок LUA-скрипта в данной нити выполняется в рамках
+	// транзакции, то передавать управление другим нитям нельзя!!!
+	//
+	if (fiber->txn)
+	{
+		if (cfg.lua_yield_exception)
+		{
+			lua_pushliteral (_L, "fiber.sleep: can't yield control to other fibers inside transation");
+			lua_error (_L);
+		}
+		else
+		{
+			say_warn ("%s: fiber.sleep are called inside transaction, ignore it", __func__);
+			return 0;
+		}
+	}
+
+	lua_Number delay = luaL_checknumber (_L, 1);
+	fiber_sleep (delay);
 	return 0;
 }
 
-
-static const struct luaL_Reg fiberlib [] = {
-	{"create", luaO_fiber_create},
-	{"sleep", luaO_fiber_sleep},
-	{"gc", luaO_fiber_gc},
-	{"yield", luaO_fiber_yield},
-	{NULL, NULL}
-};
+/**
+ * @brief LUA fiber.gc
+ */
+static int
+luaO_fiber_gc (struct lua_State* _L _unused_)
+{
+	fiber_gc ();
+	return 0;
+}
 
 int
-luaO_openfiber(struct lua_State *L)
+luaO_openfiber (struct lua_State* _L)
 {
-	luaL_register(L, "fiber", fiberlib);
-	lua_pop(L, 1);
+	//
+	// Функции LUA-модуля fiber
+	//
+	static const struct luaL_Reg fiberlib [] =
+		{
+			{"create", luaO_fiber_create},
+			{"yield" , luaO_fiber_yield},
+			{"sleep" , luaO_fiber_sleep},
+			{"gc"    , luaO_fiber_gc},
+			{NULL, NULL}
+		};
+
+	luaL_register (_L, "fiber", fiberlib);
+	lua_pop (_L, 1);
 	return 0;
 }
 
 void
-lua_fiber_init(struct Fiber *fiber)
+lua_fiber_init (struct Fiber* _fiber)
 {
-	if (root_L == NULL) {
-		root_L = luaL_newstate();
-		lua_atpanic(root_L, luaO_error);
-		assert(root_L != NULL);
+	//
+	// Создаём основную виртуальную LUA-машину, если её ещё нет
+	//
+	if (!root_L)
+	{
+		root_L = luaL_newstate ();
+		lua_atpanic (root_L, luaO_error);
+		assert (root_L != NULL);
 	}
 
-	static int lua_reg_cnt;
+	//
+	// В качестве виртуальных LUA-машин для отдельных нитей используем
+	// потоки в основной LUA-машине
+	//
+	_fiber->L = lua_newthread (root_L);
+
+	//
+	// Имя виртуальной LUA-машины, связанной с нитью
+	//
 	char lua_reg_name[16];
-	sprintf(lua_reg_name, "_fiber:%i", lua_reg_cnt++);
-	fiber->L = lua_newthread(root_L);
-	lua_setfield(root_L, LUA_REGISTRYINDEX, lua_reg_name);
+	{
+		static int lua_reg_cnt = 0;
+		sprintf (lua_reg_name, "_fiber:%i", lua_reg_cnt++);
+	}
+	lua_setfield (root_L, LUA_REGISTRYINDEX, lua_reg_name);
 }
 
 void
@@ -290,4 +399,4 @@ luaO_require_or_panic(const char *modname, bool panic_on_missing, const char *er
 	panic(error_format, modname, lua_tostring(fiber->L, -1));
 }
 
-register_source();
+register_source ()

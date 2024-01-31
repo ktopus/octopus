@@ -3914,7 +3914,12 @@ static void
 rcvr_shards_route_init (struct octopus_cfg* _cfg)
 {
 	for (struct octopus_cfg_shards_create** p = _cfg->shards_create; p && *p; ++p)
-		g_shards[(*p)->shard].disabled = ((*p)->enabled <= 0);
+	{
+		if (!CNF_STRUCT_DEFINED (*p))
+			continue;
+
+		g_shards[(*p)->sid].disabled = ((*p)->enabled <= 0);
+	}
 }
 
 /**
@@ -3937,6 +3942,9 @@ rcvr_shards_translate_init (struct octopus_cfg* _cfg)
 	//
 	for (struct octopus_cfg_shards_translate** p = _cfg->shards_translate; p && *p; ++p)
 	{
+		if (!CNF_STRUCT_DEFINED (*p))
+			continue;
+
 		g_shards_translate_to  [(*p)->from] = (*p)->to;
 		g_shards_translate_from[(*p)->to  ] = (*p)->from;
 	}
@@ -4137,6 +4145,9 @@ rcvr_config_check (struct octopus_cfg* _new)
 		int peers_count = 0;
 		for (struct octopus_cfg_peer** p = _new->peer; p && *p; ++p)
 		{
+			if (!CNF_STRUCT_DEFINED (*p))
+				continue;
+
 			//
 			// Если имя не задано или его длина больше 254, то это ошибка
 			//
@@ -4155,6 +4166,9 @@ rcvr_config_check (struct octopus_cfg* _new)
 				//
 				for (struct octopus_cfg_peer** pp = (p + 1); pp && *pp; ++pp)
 				{
+					if (!CNF_STRUCT_DEFINED (*pp))
+						continue;
+
 					if ((*pp)->name && (strcasecmp ((*p)->name, (*pp)->name) == 0))
 					{
 						say_error ("%s: '%s' has a duplicate in peer", __func__, (*p)->name);
@@ -4258,9 +4272,10 @@ rcvr_config_check (struct octopus_cfg* _new)
 	//
 	for (struct octopus_cfg_shards_create** p = _new->shards_create; p && *p; ++p)
 	{
-		if (((*p)->shard < 0) || ((*p)->shard >= MAX_SHARDS))
+		if (CNF_STRUCT_DEFINED (*p) && (((*p)->sid < 0) || ((*p)->sid >= MAX_SHARDS)))
 		{
-			say_error ("%s: shards_creation shard:%i, it is out of range [0, %"PRIu16"]", __func__, (*p)->shard, MAX_SHARDS - 1);
+			say_error ("%s: shards_creation shard:%i, it is out of range [0, %"PRIu16"]",
+					   __func__, (*p)->sid, MAX_SHARDS - 1);
 			++errors;
 		}
 	}
@@ -4270,19 +4285,24 @@ rcvr_config_check (struct octopus_cfg* _new)
 	//
 	for (struct octopus_cfg_shards_translate** p = _new->shards_translate; p && *p; ++p)
 	{
+		if (!CNF_STRUCT_DEFINED (*p))
+			continue;
+
 		i32 sid_from = (*p)->from;
 		i32 sid_to   = (*p)->to;
 
 		if ((sid_from < 0) || (sid_from >= MAX_SHARDS))
 		{
-			say_error ("%s: shards_translate from shard:%i, it is out of range [0, %"PRIu16"]", __func__, sid_from, MAX_SHARDS - 1);
+			say_error ("%s: shards_translate from shard:%i, it is out of range [0, %"PRIu16"]",
+					   __func__, sid_from, MAX_SHARDS - 1);
 			++errors;
 			continue;
 		}
 
 		if ((sid_to < 0) || (sid_to >= MAX_SHARDS))
 		{
-			say_error ("%s: shards_translate to shard:%i, it is out of range [0, %"PRIu16"]", __func__, sid_from, MAX_SHARDS - 1);
+			say_error ("%s: shards_translate to shard:%i, it is out of range [0, %"PRIu16"]",
+					   __func__, sid_from, MAX_SHARDS - 1);
 			++errors;
 			continue;
 		}
@@ -4292,6 +4312,9 @@ rcvr_config_check (struct octopus_cfg* _new)
 		//
 		for (struct octopus_cfg_shards_translate** pp = p + 1; pp && *pp; ++pp)
 		{
+			if (!CNF_STRUCT_DEFINED (*pp))
+				continue;
+
 			if (sid_from == (*pp)->from)
 			{
 				say_error ("%s: shards_translate from shard:%i is duplicated", __func__, sid_from);
