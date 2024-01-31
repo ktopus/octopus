@@ -20,7 +20,15 @@ module(...)
 -- индексе (это не обязательно должен быть первичный ключ) и в заданном
 -- индексом порядке
 --
+-- Выдача ограничена 10 тысячами записей, так как всё равно размер буфера
+-- ограничен
+--
 user_proc.get_all_tuples = box.wrap(function (ushard, n, i)
+	--
+	-- Максимальное количество данных в результате. 0 - отключает контроль
+	--
+	local MAX_RESULT_SIZE = 10000
+
 	--
 	-- Таблица, из которой надо получить записи
 	--
@@ -42,52 +50,22 @@ user_proc.get_all_tuples = box.wrap(function (ushard, n, i)
 	local result = {}
 
 	--
-	-- Запись в таблицу result очередного блока записей
+	-- Проходим по всему заданному индексу
 	--
-	local function next_chunk (index, restart)
-		local count, batch_size = 50
-
+	for t in object_space:index(i):iter () do
 		--
-		-- Начиная с заданной точки рестарта итерирования
+		-- Если размер блока исчерпан, то возвращаем необработанную запись
+		-- в качестве точки рестарта
 		--
-		for tuple in index:iter (restart) do
-			--
-			-- Если размер блока исчерпан, то возвращаем необработанную запись
-			-- в качестве точки рестарта
-			--
-			if (count == batch_size) then
-				return tuple
-			end
-
-			--
-			-- Для записей в таблицу вставляется ссылка на неё а не сама
-			-- запись
-			--
-			table.insert (result, tuple)
-
-			--
-			-- Число обработанных записей в блоке
-			--
-			count = count + 1
+		if (#result >= MAX_RESULT_SIZE) then
+			break
 		end
 
 		--
-		-- В качестве признака завершения итерирования возвращаем nil
+		-- Для записей в таблицу вставляется ссылка на неё а не сама
+		-- запись
 		--
-		return nil
-	end
-
-	--
-	-- Выполняем итерацию по всем записям таблицы блоками с периодической
-	-- передачей управления другим нитям octopus
-	--
-	-- Осторожно, здесь обрабатываемая таблица может измениться между
-	-- итерациями и в результате мы получим смесь данных из разных транзакций,
-	-- но если этого не делать, то мы можем заблокировать работу octopus во
-	-- всех шардах
-	--
-	for restart in next_chunk, object_space:index(i) do
-		fiber.sleep (0.001)
+		table.insert (result, t)
 	end
 
 	--
@@ -117,13 +95,7 @@ user_proc.get_all_pkeys = function (out, request, n, batch_size)
 	end
 
 	--
-	-- Размер блока записей в таблице, обрабатываемый за один раз
-	--
-	-- Нужно учитывать, что с одной стороны нам необходимо передавать
-	-- управление другим нитям, чтобы отработали служебные нити, а с другой
-	-- мы можем потенциально передать управление нитям, которые внесут
-	-- изменения в таблицу и получится что разные блоки мы будем набирать
-	-- по разному состоянию таблицы
+	-- Размер блока записей в таблице, помещаемых в один пакет
 	--
 	if batch_size == nil or batch_size < 50 then
 		batch_size = 50
@@ -138,26 +110,26 @@ user_proc.get_all_pkeys = function (out, request, n, batch_size)
 	-- Внутренняя функция набора одного блока первичных ключей размером
 	-- batch_size записей
 	--
-	local function next_chunk (index, start)
+	local function chunk (_index, _restart)
 		local count, keys = 0, {}
 
 		--
 		-- Проходим по заданному индексу начиная с заданной записи
 		--
-		for tuple in index:iter (start) do
+		for t in _index:iter (_restart) do
 			--
 			-- Если набор блока первичных ключей закончен, то возвращаем в
 			-- качестве точки перезапуска запись, ключ которой не был добавлен
 			-- в блок и список первичных ключей
 			--
-			if (count == batch_size) then
-				return tuple, keys
+			if (count >= batch_size) then
+				return t, keys
 			end
 
 			--
 			-- Вставляем первичный ключ (первое поле записи) в список ключей
 			--
-			table.insert (keys, string.tofield (tuple[0]))
+			table.insert (keys, string.tofield (t[0]))
 
 			--
 			-- Подсчёт обработанных записей
@@ -183,7 +155,7 @@ user_proc.get_all_pkeys = function (out, request, n, batch_size)
 	-- Проходим по всему первичному ключу таблицы и собираем массив блоков
 	-- первичных ключей
 	--
-	for restart, keys in next_chunk, object_space:index (0) do
+	for restart, keys in chunk, object_space:index (0) do
 		--
 		-- Если очередной блок содержит ключи
 		--
@@ -211,19 +183,10 @@ user_proc.get_all_pkeys = function (out, request, n, batch_size)
 		if restart == false then
 			break
 		end
-
-		--
-		-- Даём поработать другим нитям
-		--
-		fiber.sleep (0.001)
 	end
 
 	--
 	-- Формируем в буфере заголовок ответа
-	--
-	-- ВНИМАНИЕ: результат должен формироваться в буфере без передачи
-	--           управления другим нитям, иначе в буфере может образоваться
-	--           мешанина из ответов
 	--
 	local header = out:add_iov_iproto_header (request)
 	--
@@ -254,27 +217,86 @@ user_proc.get_all_pkeys = function (out, request, n, batch_size)
 end
 
 --
--- periodic processing
+-- Пример реализации периодической обработки данных и использования fiber.sleep
 --
-user_proc.drop_first_tuple = box.wrap(function (ushard)
-	local function drop_first_tuple()
-		fiber.sleep(1)
-		local object_space = ushard:object_space(0)
-		local pk = object_space:index(0)
+-- ВНИМАНИЕ!!! fiber.sleep можно использовать, так как это делается в отдельной
+--             нити, для которой нет открытой транзакции. Работу с данными
+--             выполняем в отдельной функции, для вызова которой явно открываем
+--             транзакцию
+--
+user_proc.drop_first_tuple = box.wrap (function (ushard)
+	--
+	-- Функция работы с данными, выполняемая в отдельной транзакции
+	--
+	-- Удаляет первую запись из заданной таблицы. Если такая запись есть,
+	-- то возвращает признак продолжения итераций, если нет, то возвращает
+	-- признак остановки итераций и сообщение для вывода в лог
+	--
+	local function drop_first_tuple_0 (_ushard)
+		local object_space = _ushard:object_space (0)
+		local pk           = object_space:index (0)
+
+		print ("looking for a tuple ...")
+		for t in pk:iter () do
+			print ("found, killing it")
+			_ushard:delete (0, t[0])
+			return 0
+		end
+
+		return 1, "no tuple found in shard:" .. _ushard:id () .. " osp:0"
+	end
+
+	--
+	-- Отдельная нить, запускаемая из обработчика запроса, в которой нет
+	-- неявно открытых транзакций
+	--
+	local function drop_first_tuple_fb (_sid)
+		--
+		-- Начальное ожидание
+		--
+		fiber.sleep (5)
+
+		--
+		-- Нить будет работать пока вызываемая функция не вернёт результат
+		-- отличный от нуля
+		--
 		while true do
-			print("lookin for a tuple")
-			for tuple in pk:iter() do
-				print("found, killin it")
-				ushard:delete(0, tuple[0])
+			--
+			-- Здесь будет открыта транзакция в привязке к конкретному шарду,
+			-- запущена заданная функция (которой будет передан соответствующий
+			-- шард) и выполнено подтверждение сделанных изменений данных
+			--
+			local ok, msg = box.with_named_txn (_sid, "call drop_first_tuple_0", drop_first_tuple_0)
+
+			--
+			-- Если вызываемая функция вернула ненулевой результат, то печатаем
+			-- сообщение в лог и завершаем работу нити
+			--
+			if ok ~= 0 then
+				print ("drop_first_tuple: " .. msg)
 				break
 			end
 
-			print("sleepin")
-			fiber.sleep(5)
+			--
+			-- Подчищаем память нити
+			--
+			fiber.gc ()
+
+			--
+			-- Уходим на повторное ожидание
+			--
+			print ("sleeping")
+			fiber.sleep (5)
 		end
 	end
 
-	fiber.create(drop_first_tuple)
+	--
+	-- Сам обработчик запроса запускается в рамках транзакции, однако ничего
+	-- не делает, а только запускает нить периодической обработки данных,
+	-- привязанную к шарду, к которому был выполнен запрос, которая уже
+	-- выполняется без неявно открытых транзакций
+	--
+	fiber.create (drop_first_tuple_fb, ushard:id ())
 	return 0
 end)
 
@@ -341,37 +363,20 @@ end)
 
 --
 -- Полная очистка заданной таблицы с использованием стандартной операции
--- удаления записи
+-- удаления записей
 --
 -- Использовать с осторожностью, так как для больших таблиц может занимать
 -- много времени. Предпочтительнее использовать iproto-команду TRUNCATE,
--- которая работает гораздо быстрее, является атомарной и использует минимум
--- места в памяти и в журнале
+-- которая работает гораздо быстрее, так же является атомарной и использует
+-- минимум места в памяти и в журнале
 --
 -- В данной функции предполагается, что первичным ключём таблицы является
 -- первое поле записи
 --
 -- FIXME: если удаление данных будет длиться дольше, чем период ожидания
---        подтверждающего NOP от лидера шарда, то по завершении данной
---        функции в сохранении транзакции будет отказано. С другой стороны
---        в LUA-скриптах модификации данных нельзя вызывать fiber.sleep и
---        fiber.yield, так как это может привести к перемешиванию транзакций
---        и падении на assert при попытках подтвердить или откатить данные.
---        Более того, откат параллельной транзакции в то время, когда ещё висит
---        незавершённый скрипт LUA, который вносил изменения и тоже должен
---        быть откачен, приведёт к непредсказуемым последствиям
---
--- FIXME: единственный более-менее реальный вариант борьбы с предыдущей
---        проблемой --- это блокировать переключение контекста через yield
---        для LUA-функций которые уже сделали какое-либо изменение в Box.
---        Здесь проблема только в том, что блокировать надо в модуле Box,
---        а срабатывать блокировка должна в core-функциях, в которых о
---        внутренностях модулей ничего не известно. Можно ввести какой-нибудь
---        режим Fiber, при котором запрещается переключать контекст и вызов
---        функции переключения контекста выбрасывает исключение. Что-то
---        вроде NONBLOCK_MODE (по аналогии с соответствующим функционалом
---        iproto). Ну или просто об этих особенностях octopus написать в
---        документации
+--        подтверждающего NOP от лидера шарда, то при условии работы шарда
+--        в RAFT режиме, по завершении данной функции в сохранении транзакции
+--        может быть отказано, так как фолловеры могут уйти на перевыборы
 --
 user_proc.truncate = box.wrap(function (ushard, n)
 	local object_space = ushard:object_space(n)
@@ -449,15 +454,22 @@ user_proc.iterator2r = box.wrap(function (ushard, n, key)
 	return 0, result
 end)
 
+--
+-- Раньше данная функция выполняла проверку того, что в процессе итерирования
+-- по таблице управление не будет передано другим нитям. Однако сейчас переключение
+-- контекста всегда блокируется в рамках открытой транзакции и ошибка будет обнаружена
+-- до того, как управление дойдёт до сравнения счётчиков переключения контекста
+-- в итераторе
+--
 user_proc.iterator3 = box.wrap(function (ushard)
 	local os = ushard:object_space(0)
 	local pk = os:index(0)
 
 	for tuple in pk:iter() do
-		fiber.sleep(0.000001)
+		fiber.sleep (0.000001)
 	end
 
-	return 0, nil
+	return 0
 end)
 
 local function test0()
@@ -528,14 +540,15 @@ end
 
 local function test5(ushard)
 	local os = ushard:object_space(1)
-	local ret = {}
 
-	table.insert(ret, os:index(0):find(0))
-	table.insert(ret, os:index(1):find(0))
-	table.insert(ret, os:index(2):find(0))
-	table.insert(ret, os:index(3):find(0))
+	local result = {}
 
-	return 0, ret
+	table.insert(result, os:index(0):find(0))
+	table.insert(result, os:index(1):find(0))
+	table.insert(result, os:index(2):find(0))
+	table.insert(result, os:index(3):find(0))
+
+	return 0, result
 end
 
 local function test6(ushard)
@@ -543,38 +556,38 @@ local function test6(ushard)
 end
 
 local function test7(ushard)
-	local ret = {}
+	local result = {}
 
-	table.insert(ret, ushard:object_space(0):index(0):find("99"))
-	table.insert(ret, ushard:update(0, "99", {2,"set","9999"}))
-	table.insert(ret, ushard:delete(0, "99"))
-	table.insert(ret, box.tuple{ tostring(ushard:object_space(0):index(0):find("99")) })
+	table.insert(result, ushard:object_space(0):index(0):find("99"))
+	table.insert(result, ushard:update(0, "99", {2,"set","9999"}))
+	table.insert(result, ushard:delete(0, "99"))
+	table.insert(result, box.tuple{ tostring(ushard:object_space(0):index(0):find("99")) })
 
-	return 0, ret
+	return 0, result
 end
 
 local function test8(ushard)
-	local ret = {}
+	local result = {}
 
-	table.insert(ret, ushard:object_space(2):index(0):find(0, 0))
-	table.insert(ret, ushard:update(2, {"\0\0\0\0","\0\0\0\0"}, {2,"set","9999"}))
-	table.insert(ret, ushard:delete(2, {"\0\0\0\0","\0\0\0\0"}))
-	table.insert(ret, box.tuple{ tostring(ushard:object_space(2):index(0):find(0, 0)) })
+	table.insert(result, ushard:object_space(2):index(0):find(0, 0))
+	table.insert(result, ushard:update(2, {"\0\0\0\0","\0\0\0\0"}, {2,"set","9999"}))
+	table.insert(result, ushard:delete(2, {"\0\0\0\0","\0\0\0\0"}))
+	table.insert(result, box.tuple{ tostring(ushard:object_space(2):index(0):find(0, 0)) })
 
-	return 0, ret
+	return 0, result
 end
 
 local function test9(ushard)
 	local os = ushard:object_space(2)
-	local ret = {}
 
-	table.insert(ret, os:replace("\0\0\0\0", "\0\0\0\0", "","",""))
-	table.insert(ret, os:index(0):find(0, 0))
-	table.insert(ret, os:update({"\0\0\0\0","\0\0\0\0"}, {2,"set16",0}, {3,"set32", 0}, {4,"set64", 0}))
-	table.insert(ret, os:update({"\0\0\0\0","\0\0\0\0"}, {2,"add16", 0}, {3, "or32", 14}, {4, "xor64", 99}))
-	table.insert(ret, os:index(0):find(0, 0))
+	local result = {}
+	table.insert(result, os:replace("\0\0\0\0", "\0\0\0\0", "","",""))
+	table.insert(result, os:index(0):find(0, 0))
+	table.insert(result, os:update({"\0\0\0\0","\0\0\0\0"}, {2,"set16",0}, {3,"set32", 0}, {4,"set64", 0}))
+	table.insert(result, os:update({"\0\0\0\0","\0\0\0\0"}, {2,"add16", 0}, {3, "or32", 14}, {4, "xor64", 99}))
+	table.insert(result, os:index(0):find(0, 0))
 
-	return 0, ret
+	return 0, result
 end
 
 local function test10(ushard)
@@ -591,16 +604,39 @@ end
 -- предназначенной для вызова только через интерфейс администратора, через
 -- протокол iproto с использованием LUA-обёртки
 --
-user_proc.test12 = box.wrap(function(ushard, n)
+local function test12(ushard, n)
 	local r = user_proc.meta_truncate (ushard:id (), tonumber (n))
 	if r ~= "ok" then
 		error (r)
 	end
 
-	return 0, nil
-end)
+	--
+	-- Возвращаем только код ответа, так можно, если результат не нужен
+	--
+	return 0
+end
 
-for i, f in ipairs({test0, test1, test2, test3, test4, test5, test6, test7, test8, test9, test10, test11, test12}) do
+--
+-- Проверяем, что попытки передать управление при открытой транзакции
+-- выбрасывают исключения
+--
+-- То, что данные функции работают нормально вне транзакций проверяется
+-- при проверке работы модуля expire.lua, в котором используется модуль
+-- fiber_loop, который и использует fiber.sleep
+--
+local function test13(ushard)
+	fiber.yield ()
+	return 0
+end
+local function test14(ushard)
+	fiber.sleep (1)
+	return 0
+end
+
+--
+-- Для всех функций тестирования указываем, что они вызываются через враппер
+--
+for i, f in ipairs({test0, test1, test2, test3, test4, test5, test6, test7, test8, test9, test10, test11, test12, test13, test14}) do
 	user_proc["test" .. tostring(i - 1)] = box.wrap(f)
 end
 

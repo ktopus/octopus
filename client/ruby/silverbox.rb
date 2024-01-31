@@ -197,18 +197,27 @@ class SilverBox < Octopus
 		tuples_affected = reply.slice!(0 .. 3).unpack('L')[0]
 
 		#
-		# Если это ответ, который возвращает записи (например на запрос select),
-		# то извлекаем их в массив записей и возвращаем его. Иначе возвращаем
-		# число записей, затронутых запросом
+		# Если это ответ, который возвращает записи (например на запрос select)
+		# и задана их распаковка, то извлекаем их в массив записей и возвращаем
+		# его
 		#
-		if param[:return_tuple]
+		if tuples_affected && param[:return_tuple]
 			tuples = []
 			tuples_affected.times do
 				tuples << unpack_tuple!(reply)
 			end
 			tuples
-		else
+		#
+		# Иначе если это ответа, возвращающий записи, но распаковка не задана,
+		# то просто печатаем число записей в ответе
+		#
+		elsif tuples_affected
 			tuples_affected
+		#
+		# Иначе просто печатаем, что записей в ответе нет
+		#
+		else
+			:none
 		end
 	end
 
@@ -459,6 +468,10 @@ class SilverBox < Octopus
 		# Если шард не задан, то используем нулевой шард
 		#
 		shard = param[:shard] || 0
+		#
+		# Должна ли функция возвращать записи (по умолчанию --- да)
+		#
+		return_tuple = if param.has_key?(:return_tuple) then param[:return_tuple] else true end
 
 		#
 		# Упаковываем данные запроса
@@ -474,7 +487,7 @@ class SilverBox < Octopus
 		# Распаковываем ответ, который должен представлять собой набор записей
 		# в любом случае
 		#
-		unpack_reply!(reply, :return_tuple => true)
+		unpack_reply!(reply, :return_tuple => return_tuple)
 	end
 
 	##

@@ -68,23 +68,23 @@ struct object_space {
 	const struct BasicIndex *index[10];
 };
 struct Box;
-struct Box *shard_box();
+struct Box* shard_box ();
 int    box_shard_id (struct Box* _box);
-int    shard_box_id();
-int    box_opstate();
-int    box_version();
-struct object_space *object_space_l(struct Box *box, int n);
-bool   box_is_primary(struct Box *box);
-int    shard_box_next_primary_n(int n);
+int    shard_box_id ();
+int    box_opstate ();
+int    box_version ();
+struct object_space* object_space_l (struct Box* _box, int n);
+bool   box_is_primary (struct Box *box);
+int    shard_box_next_primary_n (int n);
 
-struct box_txn *box_txn_alloc(int, int, const char*);
-int    box_submit(struct box_txn *);
-void   box_commit(struct box_txn *);
-void   box_rollback(struct box_txn *);
+struct box_txn* box_txn_alloc (int _sid, int _mode, const char* _name, bool _rlock);
+int    box_submit (struct box_txn* _txn);
+void   box_commit (struct box_txn* _txn);
+void   box_rollback (struct box_txn* _txn);
 
 extern const int object_space_max_idx;
-struct tnt_object *tuple_visible_left(struct tnt_object *);
-struct tnt_object *tuple_visible_right(struct tnt_object *);
+struct tnt_object* tuple_visible_left (struct tnt_object*);
+struct tnt_object* tuple_visible_right (struct tnt_object*);
 ]]
 
 local _dispatch = _dispatch
@@ -222,28 +222,56 @@ function _M.next_primary_ushard_n(n)
     return ffi.C.shard_box_next_primary_n(n)
 end
 
-function with_named_txn(shard_id, name, cb, ...)
-    local txn = ffi.C.box_txn_alloc(shard_id, 1, name)
-    if txn == nil then
-        return nil, "no such shard or can't start transaction"
-    end
-    local ret = {xpcall(cb, traceback, ushard(), ...)}
-    local ok = ret[1]
-    if ok then
-        if ffi.C.box_submit(txn) == -1 then
-            ffi.C.box_rollback(txn)
-            return nil, "txn submit failed"
-        else
-            ffi.C.box_commit(txn)
-        end
-    else
-        ffi.C.box_rollback(txn)
-    end
-    return unpack(ret)
+--
+-- Выполнить заданную функцию с заданными параметрами в рамках именованной
+-- транзакции
+--
+function with_named_txn (_sid, _name, _cb, ...)
+	--
+	-- Открываем транзакцию с блокировкой шарда (при завершении транзакции
+	-- шард будет разблокирован). При этом гарантируется, что вложенных
+	-- транзакций не возникнет
+	--
+	local txn = ffi.C.box_txn_alloc (_sid, 1, _name, true)
+	if txn == nil then
+		return nil, "no such shard or can't start transaction"
+	end
+
+	--
+	-- Запускаем заданную функцию (предполагается, что все исключения будут
+	-- перехвачены внутри данного вызова, иначе транзакция зависнет)
+	--
+	local ret = {xpcall (_cb, traceback, ushard(), ...)}
+	local ok  = ret[1]
+	--
+	-- Пишем транзакцию в журнал и подтверждаем или откатываем её в зависимости
+	-- от результата выполнения функции и записи в журнал. В данном блоке
+	-- транзакция будет обязательно подтверждена или откачена, а шард
+	-- разблокирован
+	--
+	if ok then
+		if ffi.C.box_submit (txn) == -1 then
+			ffi.C.box_rollback (txn)
+			return nil, "txn submit failed"
+		else
+			ffi.C.box_commit (txn)
+		end
+	else
+		ffi.C.box_rollback(txn)
+	end
+
+	--
+	-- Возвращаем то, что вернула вызываемая функция
+	--
+	return unpack (ret)
 end
 
-function with_txn(shard_id, cb, ...)
-    return with_named_txn(shard_id, "lua.unnamed", cb, ...)
+--
+-- Обёртка для выполнения функции с параметрами в рамках транзакции если
+-- её имя не существенно
+--
+function with_txn (_sid, _cb, ...)
+	return with_named_txn (_sid, "lua.unnamed", _cb, ...)
 end
 
 do
@@ -407,5 +435,3 @@ function entry(name, wbuf, request, ...)
     proc(netmsg_ptr(wbuf), request, ...)
     add_stat_exec_lua_ok(name)
 end
-
-

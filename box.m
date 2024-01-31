@@ -264,21 +264,21 @@ configure_index (int _i, int _j, Index* _pk)
 }
 
 /**
- * @brief Создание таблиц из конфигурации
+ * @brief Создание таблиц из конфигурации для заданного шарда
  */
 static void
-configure_pk (Box* _box)
+configure_pk (Box* _box, u16 _sid)
 {
 	//
-	// Для всех возможных таблиц
+	// Для всех возможных таблиц и их определений в конфигурации
 	//
-	for (int i = 0; i < nelem (_box->object_space_registry); ++i)
+	for (int i = 0; (i < nelem (_box->object_space_registry)) && cfg.object_space && cfg.object_space[i]; ++i)
 	{
 		//
-		// Если конфигурация таблицы не задана, то завершаем
+		// Пропускаем уже созданные таблицы
 		//
-		if (!cfg.object_space[i])
-			break;
+		if (_box->object_space_registry[i])
+			continue;
 
 		//
 		// Пропускаем не определённые конфигурации
@@ -294,10 +294,25 @@ configure_pk (Box* _box)
 			continue;
 
 		//
-		// Пропускаем уже созданные таблицы
+		// Если для таблицы задан список шардов, то проверяем, что она
+		// соответствует данному шарду. Если список не задан, то её
+		// разрешено создавать в любом шарде
 		//
-		if (_box->object_space_registry[i])
-			continue;
+		if (cfg.object_space[i]->shards && *cfg.object_space[i]->shards)
+		{
+			struct octopus_cfg_object_space_shards** p = cfg.object_space[i]->shards;
+			for (; p && *p; ++p)
+			{
+				if (!CNF_STRUCT_DEFINED (*p))
+					continue;
+
+				if ((*p)->sid == _sid)
+					break;
+			}
+
+			if (!p || !*p)
+				continue;
+		}
 
 		//
 		// Создаём таблицу
@@ -938,7 +953,7 @@ apply:(u16)_tag len:(u32)_len data:(const void*)_data
 				// инстанс является его лидером, то запускаем для него постороение таблиц из
 				// конфигурации, если они там, конечно, заданы
 				//
-				if (cfg.object_space && (rcvr_mode () == RCVR_MODE_NORMAL) && ([[self shard] id] == cfg.object_space_shard) && ([[self shard] role] == SHARD_ROLE_LEADER))
+				if (cfg.object_space && (rcvr_mode () == RCVR_MODE_NORMAL) && ([[self shard] role] == SHARD_ROLE_LEADER))
 				{
 					//
 					// Проверяем существование таблиц, если хоть одна таблица задана, то
@@ -972,7 +987,7 @@ apply:(u16)_tag len:(u32)_len data:(const void*)_data
 						// затем уже создавались и перестраивались вторичные индексы. Сейчас это
 						// уже не актуально, но переделывать я не стал
 						//
-						configure_pk (self);
+						configure_pk (self, [[self shard] id]);
 						configure_secondary (self);
 
 						//
@@ -1795,6 +1810,22 @@ box_config_check (struct octopus_cfg* _new)
 
 			if (!CNF_STRUCT_DEFINED (_new->object_space[i]))
 				continue;
+
+			if (_new->object_space[i]->shards)
+			{
+				for (struct octopus_cfg_object_space_shards** p = _new->object_space[i]->shards; p && *p; ++p)
+				{
+					if (!CNF_STRUCT_DEFINED (*p))
+						continue;
+
+					if (((*p)->sid < 0) || ((*p)->sid >= MAX_SHARDS))
+					{
+							say_error ("%s: object_space:%i sid:%i, it is out of range [0, %"PRIu16"]",
+									   __func__, i, (*p)->sid, MAX_SHARDS - 1);
+							++errors;
+					}
+				}
+			}
 
 			if (!_new->object_space[i]->index)
 			{

@@ -20,7 +20,7 @@ ffi.cdef [[
 -- @param[in] _n числовой идентификатор таблицы
 --
 -- Запускать через интерфейс администатора нужно в виде:
---     * для вывода результата непосредственно в консоли администатора:
+--     * для вывода результата непосредственно в консоли администратора:
 --           exec lua return user_proc.meta_truncate(.., ..)
 --     * для вывода результата в лог инстанса:
 --           exec lua =user_proc.meta_truncate(.., ..)
@@ -28,12 +28,12 @@ ffi.cdef [[
 function meta_truncate (_id, _n)
 	_id = tonumber (_id)
 	if _id == nil then
-		return -8
+		return "error: shard number is not defined"
 	end
 
 	_n = tonumber (_n)
 	if _n == nil then
-		return -9
+		return "error: object space number is not defined"
 	end
 
 	local r = ffi.C.box_meta_truncate (_id, _n)

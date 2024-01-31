@@ -2033,6 +2033,12 @@ txn_cleanup (struct box_txn* _txn)
 	say_debug3 ("%s: txn:%i/%p", __func__, _txn->id, _txn);
 
 	//
+	// Если задано, то разблокируем шард
+	//
+	if (_txn->rlock)
+		runlock (rcvr_lock (_txn->sid));
+
+	//
 	// Отключаем транзакцию от нити
 	//
 	fiber->txn = NULL;
@@ -2430,7 +2436,7 @@ box_submit (struct box_txn* _txn)
 }
 
 struct box_txn*
-box_txn_alloc (u16 _shard_id, enum txn_mode _mode, const char* _name)
+box_txn_alloc (u16 _sid, enum txn_mode _mode, const char* _name, bool _rlock)
 {
 	/**
 	 * @brief Глобальный счётчик транзакций для генерации их идентификаторов
@@ -2440,7 +2446,7 @@ box_txn_alloc (u16 _shard_id, enum txn_mode _mode, const char* _name)
 	//
 	// Проверяем, что заданный шард существует и связан с модулем Box
 	//
-	Box* box = box_getSelfByID (_shard_id, true);
+	Box* box = box_getSelfByID (_sid, true);
 	if (!box)
 		return NULL;
 
@@ -2468,10 +2474,12 @@ box_txn_alloc (u16 _shard_id, enum txn_mode _mode, const char* _name)
 	txn->mode  = _mode;
 	txn->state = UNDECIDED;
 	txn->fiber = fiber;
+	txn->sid   = _sid;
+	txn->rlock = _rlock;
 	TAILQ_INIT (&txn->ops);
 
 	//
-	// Привязываем транзакцию к сопрограмме
+	// Привязываем транзакцию к нити
 	//
 	fiber->txn = txn;
 
@@ -2498,6 +2506,12 @@ box_txn_alloc (u16 _shard_id, enum txn_mode _mode, const char* _name)
 	{
 		say_debug2 ("%s: txn:%i/%p", __func__, txn->id, txn);
 	}
+
+	//
+	// Если задано, то блокируем шард на чтение
+	//
+	if (txn->rlock)
+		rlock (rcvr_lock (txn->sid));
 
 	return txn;
 }
@@ -2557,7 +2571,7 @@ box_proc_cb (struct netmsg_head* _wbuf, struct iproto* _request)
 	// Если транзакцию создать не удалось, то будет выброшено исключение,
 	// которое обрабатывается внешним обработчиком iproto-запроса
 	//
-	struct box_txn* txn = box_txn_alloc (_request->shard_id, RO, txnname.ptr);
+	struct box_txn* txn = box_txn_alloc (_request->shard_id, RO, txnname.ptr, false);
 	if (!txn)
 		iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "shard:%"PRIu16" is not a Box "
 							"or can't start transaction", _request->shard_id);
@@ -2640,7 +2654,7 @@ box_cb (struct netmsg_head* _wbuf, struct iproto* _request)
 	//
 	// Создаём транзакцию для выполнения команд
 	//
-	struct box_txn* txn = box_txn_alloc (_request->shard_id, RW, box_op_name (_request->msg_code));
+	struct box_txn* txn = box_txn_alloc (_request->shard_id, RW, box_op_name (_request->msg_code), false);
 	if (!txn)
 		iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "shard:%"PRIu16" is not a Box or can't start transaction", _request->shard_id);
 

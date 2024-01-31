@@ -23,10 +23,28 @@
  * OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
  * SUCH DAMAGE.
  */
+#ifndef __MOONBOX_H
+#define __MOONBOX_H
 
 struct lua_State;
 struct box_txn;
 struct tbuf;
 
-void luaT_openbox(struct lua_State *L);
-void box_dispach_lua(struct netmsg_head *wbuf, struct iproto *request);
+/**
+ * @brief Инициализация виртуальной LUA-машины
+ */
+void luaT_openbox (struct lua_State* _L);
+
+/**
+ * @brief Функция запуска LUA-скрипта из iproto-запроса
+ *
+ * LUA-скрипт запускается через функцию-обёртку box.entry, которая обеспечивает
+ * вызов скрипта с передачей правильных параметров (шард + заданные параметры,
+ * заданные параметры) и упаковкой результата работы функции в выходной буфер
+ * с помощью функции box.append (либо без упаковки если это фукции не надо).
+ *
+ * Подробности смотри в box.lua.
+ */
+void box_dispach_lua (struct netmsg_head* _wbuf, struct iproto* _request);
+
+#endif

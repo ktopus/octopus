@@ -37,8 +37,9 @@
 #include <stdbool.h>
 #include <errno.h>
 
-#import <src-lua/octopus_lua.h>
 #include <third_party/luajit/src/lj_obj.h> /* for LJ_TCDATA */
+
+#import <src-lua/octopus_lua.h>
 #import <mod/box/op.h>
 #import <mod/box/box.h>
 #import <mod/box/src-lua/moonbox.h>
@@ -72,8 +73,8 @@ object_space_l (Box* _box, int _n)
 }
 
 /**
- * @brief Следующий за заданным (по циклу) шард типа Box, для которого данный
- *        инстанс является лидером
+ * @brief Следующий за заданным (по увеличению значения идентификатора) шард
+ *        типа Box, для которого данный инстанс является лидером
  */
 int
 shard_box_next_primary_n (int _n)
@@ -108,28 +109,47 @@ shard_box_next_primary_n (int _n)
 	}
 
 	//
-	// Ни одного подходящего шарда в списке не осталось
+	// Ни одного подходящего шарда в списке нет (список пуст)
 	//
 	return -1;
 }
 
+/**
+ * @brief Проверить, находится ли заданный объект состояния на лидере шарда
+ */
 bool
-box_is_primary (Box* box)
+box_is_primary (Box* _box)
 {
-	return [[box shard] role] == SHARD_ROLE_LEADER;
+	//
+	// Проверяем класс переданного объекта, чтобы гарантировать, что это
+	// именно Box. На тип можно не обращать внимание, так без проверки
+	// это просто указатель на некий класс Objective-C
+	//
+	if ((id)([_box class]) != [Box class])
+		return false;
+
+	return [[_box shard] role] == SHARD_ROLE_LEADER;
 }
 
-u32 *
-box_tuple_cache_update(int cardinality, const unsigned char *data)
+/**
+ * @brief Закешировать длины и позиции полей записи в памяти нити
+ */
+u32*
+box_tuple_cache_update (int _cardinality, const unsigned char* _data)
 {
-	u32 *cache = palloc(fiber->pool, 2 * cardinality * sizeof(u32));
-	const unsigned char *field = data;
-	for (int i = 0; i < cardinality; i++) {
-		u32 len = LOAD_VARINT32(field);
-		cache[i * 2] = len;
-		cache[i * 2 + 1] = field - data;
+	u32* cache = palloc (fiber->pool, 2*_cardinality*sizeof (u32));
+
+	const unsigned char* field = _data;
+	for (int i = 0; i < _cardinality; ++i)
+	{
+		u32 len = LOAD_VARINT32 (field);
+
+		cache[i*2]     = len;
+		cache[i*2 + 1] = field - _data;
+
 		field = field + len;
 	}
+
 	return cache;
 }
 
@@ -171,7 +191,7 @@ push_obj (struct lua_State* _L, struct tnt_object* _obj)
 }
 
 /**
- * @brief Извлечь из стека указатель на данные и их размер
+ * @brief Извлечь из стека LUA указатель на данные и их размер
  */
 static inline const char*
 luaT_checkdata (struct lua_State* _L, int _idx, size_t* _len)
@@ -185,8 +205,12 @@ luaT_checkdata (struct lua_State* _L, int _idx, size_t* _len)
  * @brief Точка входа для изменения данных из LUA-скриптов
  *
  * Добавляет заданную операцию в транзакцию, связанную с данной нитью
- * обработки LUA-скрипта. Требуется, чтобы операции одной транзакции
- * шли последовательно и не перемешивались с операциями других транзакций.
+ * обработки LUA-скрипта.
+ *
+ * Требуется, чтобы операции одной транзакции шли последовательно и не
+ * перемешивались с операциями других транзакций. Это гарантируется
+ * реализацией функций передачи управления fiber.yield и fiber.sleep,
+ * которые доступны в LUA-скриптах. См. octopus_lua.m.
  */
 static int
 luaT_box_dispatch (struct lua_State* _L)
@@ -196,13 +220,19 @@ luaT_box_dispatch (struct lua_State* _L)
 	//
 	if (!fiber->txn)
 	{
-		lua_pushstring (_L, "lua has not associated transaction");
+		lua_pushstring (_L, "LUA has no associated transaction");
 		lua_error (_L);
 		return 0;
 	}
 
+	//
+	// Код операции размещён в первом параметре функции
+	//
 	int op = luaL_checkinteger (_L, 1);
 
+	//
+	// В следующих одном или двух параметрах размещены данные операции
+	//
 	const char* req = NULL;
 	size_t len = 0;
 	if (lua_type (_L, 2) == ~LJ_TCDATA)
@@ -220,26 +250,24 @@ luaT_box_dispatch (struct lua_State* _L)
 		assert (box);
 
 		//
-		// Если запущена длительная операция, то сообщаем, что изменение
-		// данных не может быть выполнено. Проверяем здесь, так как на этапе
-		// вызова LUA-скрипта нельзя понять будет ли он только читать данные
-		// или будет их ещё и менять, поэтому там данная проверка невозможна
+		// Если для объекта состояния запущена длительная операция, то сообщаем,
+		// что изменение данных не может быть выполнено. Проверяем здесь, так
+		// как на этапе вызова LUA-скрипта нельзя понять будет ли он только
+		// читать данные или будет их ещё и менять, поэтому там данная проверка
+		// невозможна
 		//
 		if ([box opstate]&BOX_OPSTATE_LONG_OPERATION)
-			raise_fast ("long operation in progress");
+			raise_fast ("long operation in progress, data is read only");
 
 		//
-		// Выполняем операцию
+		// Выполняем операцию без фиксации тразакции
 		//
 		struct box_op* bop = box_prepare (fiber->txn, op, req, len);
 
 		//
 		// Результат выполнения операции
 		//
-		if ((bop->flags&BOX_RETURN_TUPLE) == 0)
-			return 0;
-		if (bop->ret_obj != NULL)
-			return push_obj (_L, bop->ret_obj);
+		return (bop->flags&BOX_RETURN_TUPLE) ? push_obj (_L, bop->ret_obj) : 0;
 	}
 	@catch (Error* e)
 	{
@@ -263,53 +291,85 @@ static const struct luaL_Reg boxlib [] =
 
 
 void
-luaT_openbox(struct lua_State *L)
+luaT_openbox (struct lua_State* _L)
 {
-        lua_getglobal(L, "package");
-        lua_getfield(L, -1, "path");
-        lua_pushliteral(L, ";mod/box/src-lua/?.lua");
-        lua_concat(L, 2);
-        lua_setfield(L, -2, "path");
-        lua_pop(L, 1);
+	lua_getglobal (_L, "package");
+	lua_getfield (_L, -1, "path");
+	lua_pushliteral (_L, ";mod/box/src-lua/?.lua");
+	lua_concat (_L, 2);
+	lua_setfield (_L, -2, "path");
+	lua_pop (_L, 1);
 
-	luaL_findtable(L, LUA_GLOBALSINDEX, "box", 0);
-	luaL_register(L, NULL, boxlib);
-	lua_pop(L, 1);
+	luaL_findtable (_L, LUA_GLOBALSINDEX, "box", 0);
+	luaL_register (_L, NULL, boxlib);
+	lua_pop (_L, 1);
 
-	luaO_pushtraceback(L);
-	lua_getglobal(L, "require");
-        lua_pushliteral(L, "box_prelude");
-	if (lua_pcall(L, 1, 0, -3) != 0)
-		panic("moonbox: %s", lua_tostring(L, -1));
-	lua_pop(L, 1);
+	luaO_pushtraceback (_L);
+	lua_getglobal (_L, "require");
+	lua_pushliteral (_L, "box_prelude");
+	if (lua_pcall (_L, 1, 0, -3) != 0)
+		panic ("moonbox: %s", lua_tostring(_L, -1));
+	lua_pop (_L, 1);
 }
 
-static void restore_top(int *top) {
-	lua_settop(fiber->L, *top-1);
-}
-
+/**
+ * @brief Восстановление стека виртуальной LUA-машины, связанной с данной
+ *        нитью, в заданное значение
+ */
 static void
-read_push_field(lua_State *L, struct tbuf *buf)
+restore_top (int* _top)
 {
-	void *p = buf->ptr;
-	u32 data_len = read_varint32(buf);
+	lua_settop (fiber->L, *_top - 1);
+}
 
-	if (unlikely(buf->ptr + data_len > buf->end)) {
-		buf->ptr = p;
-		tbuf_too_short();
-	} else {
-		lua_pushlstring(L, buf->ptr, data_len);
-		buf->ptr += data_len;
+/**
+ * @brief Разместить на стеке виртуальной LUA-машины следующий аргумент
+ *        LUA-скрипта, прочитанный из буфера
+ */
+static void
+read_push_field (lua_State* _L, struct tbuf* _buf)
+{
+	//
+	// Запоминаем начальное положение указателя на данные в буфере для
+	// восстановления в случае ошибки
+	//
+	void* p = _buf->ptr;
+	@try
+	{
+		//
+		// Читаем размер поля
+		//
+		u32 data_len = read_varint32 (_buf);
+
+		//
+		// Помещаем указатель на данные поля на стек виртуальной LUA-машины
+		//
+		lua_pushlstring (_L, read_bytes (_buf, data_len), data_len);
+	}
+	@catch (id)
+	{
+		//
+		// Возвращаем буфер в начальное состояние
+		//
+		_buf->ptr = p;
+
+		//
+		// ... и пробрасываем исключение дальше
+		//
+		@throw;
 	}
 }
 
+/**
+ * @brief Кэшируем идентификатор функции запуска LUA-скриптов для
+ *        ускорения последующих вызовов
+ */
 static int box_entry_i = 0;
+
 void
 box_dispach_lua (struct netmsg_head* _wbuf, struct iproto* _request)
 {
 	WITH_AUTORELEASE;
-
-	lua_State* L = fiber->L;
 
 	struct tbuf data = TBUF (_request->data, _request->data_len, fiber->pool);
 
@@ -331,36 +391,77 @@ box_dispach_lua (struct netmsg_head* _wbuf, struct iproto* _request)
 	//
 	u32 nargs = read_u32 (&data);
 
+	//
+	// Виртуальная машина LUA, связанная с данной нитью
+	//
+	lua_State* L = fiber->L;
 	luaO_pushtraceback (L);
+	//
+	// Запоминаем текущее положение стека виртуальной LUA-машины
+	//
+	// С помощью специального атрибута устанавливаем функцию восстановления
+	// стека виртуальной LUA-машины в запомненное значение при любом выходе
+	// из функции
+	//
 	int __attribute__((cleanup(restore_top))) top = lua_gettop (L);
 
+	//
+	// При первом вызове кэшируем идентификатор функции запуска LUA-скриптов
+	//
 	if (box_entry_i == 0)
 	{
 		lua_getglobal (L, "box");
 		lua_getfield (L, -1, "entry");
 		lua_remove (L, -2);
+
 		box_entry_i = luaL_ref (L, LUA_REGISTRYINDEX);
 	}
-	lua_rawgeti (L, LUA_REGISTRYINDEX, box_entry_i);
 
+	//
+	// Настраиваем вызов функции запуска LUA-скриптов с передачей ей в качестве
+	// параметров имени запускаемого LUA-скрипта и параметров запроса и буфера
+	// для формирования ответа
+	//
+	lua_rawgeti (L, LUA_REGISTRYINDEX, box_entry_i);
 	lua_pushlstring (L, fname, flen);
 	lua_pushlightuserdata (L, _wbuf);
 	lua_pushlightuserdata (L, _request);
 
+	//
+	// Проверяем возможность размещения на стеке переданного в запросе числа
+	// аргументов LUA-скрипта
+	//
 	if (!lua_checkstack (L, nargs))
 		iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "too many args to exec_lua");
-
+	//
+	// Размещаем аргументы LUA-скрипта на стеке виртуальной машины
+	//
 	for (int i = 0; i < nargs; ++i)
 		read_push_field (L, &data);
 
 	//
-	// FIXME: switch to native exceptions ?
+	// Запускаем LUA-скрипт через обёртку, если произошла ошибка, то на
+	// стеке будет размещего её текстовое описание
+	//
+	// FIXME: switch to native exceptions?
 	//
 	if (lua_pcall (L, 3 + nargs, LUA_MULTRET, top))
 	{
-		const char* reason = lua_tostring (L, -1);
+		//
+		// Если описание ошибки не содержит кода, то по умолчанию используем
+		// код неверных параметров
+		//
 		int code = ERR_CODE_ILLEGAL_PARAMS;
 
+		//
+		// Извлекаем со стека описание ошибки
+		//
+		const char* reason = lua_tostring (L, -1);
+
+		//
+		// Если описание ошибки содержит её код и описание, то извлекаем их
+		// из строки
+		//
 		if (strncmp (reason, "code:", 5) == 0)
 		{
 			char* r = strchr (reason, 'r');
@@ -371,35 +472,89 @@ box_dispach_lua (struct netmsg_head* _wbuf, struct iproto* _request)
 			}
 		}
 
+		//
+		// Преобразуем ошибку в исключение
+		//
 		iproto_raise (code, reason);
 	}
 
-	if (box_submit (fiber->txn) == -1)
+	//
+	// Пытаемся сохранить изменения, сделанные скриптом
+	//
+	if (fiber->txn && (box_submit (fiber->txn) == -1))
 		iproto_raise (ERR_CODE_UNKNOWN_ERROR, "unable write wal row");
 
-	int newtop = lua_gettop(L);
+	//
+	// Новое положение стека
+	//
+	int newtop = lua_gettop (L);
+	//
+	// Если положение стека изменилось, значит были возвращены какие-то данные,
+	// которые надо передать клиенту иначе ответ уже полностью сформирован в
+	// буфере и больше ничего делать не надо
+	//
 	if (newtop != top)
 	{
+		//
+		// Вернуть можно либо три параметра (имя функции записи результата в
+		// выходной буфер (1), код ответа (2) и собственно результат (3)), либо
+		// два параметра (имя функции записи результата в выходной буфер (1),
+		// код ответа (2) и пустой результат). Во втором случае ничего делать
+		// не надо кроме формирования заголовка ответа с соответствующим кодом
+		//
 		if ((newtop != (top + 3)) && (newtop != (top + 2)))
 			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "illegal return from wrapped function %s", fname);
 
+		//
+		// Запоминаем текущую позицию в буфере, чтобы его состояние можно было
+		// откатить при ошибке упаковки результата в буфер
+		//
 		struct netmsg_mark mark;
 		netmsg_getmark (_wbuf, &mark);
 
-		struct iproto_retcode* reply = iproto_reply(_wbuf, _request, lua_tointeger (L, top + 2));
+		//
+		// Формируем ответ клиенту с кодом ответа, который вернул LUA-скрипт
+		//
+		struct iproto_retcode* reply = iproto_reply (_wbuf, _request, lua_tointeger (L, top + 2));
+		//
+		// Если в качестве результата была возвращена функция записи результата
+		// в буфер и результаты вызова LUA-скрипта (иначе результаты не нужны,
+		// достаточно кода ответа)
+		//
 		if ((newtop == (top + 3)) && !lua_isnil (L, top + 3))
 		{
+			//
+			// Удаляем со стека код ответа, он уже использован, а функция
+			// записи результата в буфер ожидает только самого результата
+			// как первого параметра и второго --- указателя на буфер, в
+			// который нужно записать результат
+			//
 			lua_remove (L, top + 2);
+			//
+			// Добавляем на стек указатель на буфер
+			//
 			lua_pushlightuserdata (L, _wbuf);
 
+			//
+			// Вызываем функцию записи результата в буфер
+			//
 			if (lua_pcall (L, 2, 0, top))
 			{
+				//
+				// При ошибке отматываем буфер в начальное состояние полностью
+				// вабрасывая ранее сформированный ответ
+				//
 				netmsg_rewind (_wbuf, &mark);
-
+				//
+				// Выбрасываем исключение с указанным сообщением
+				//
 				iproto_raise (ERR_CODE_ILLEGAL_PARAMS, lua_tostring (L, -1));
 			}
 		}
 
+		//
+		// Пересчитываем параметры ответа
+		//
 		iproto_reply_fixup (_wbuf, reply);
 	}
 }

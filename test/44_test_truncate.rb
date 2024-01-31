@@ -158,13 +158,39 @@ AdminEnv.env_eval do
 
 		#
 		# Проверяем работу LUA-процедуры полного удаления данных через админский
-		# интерфейс. В данном случае процедура должна сработать
+		# интерфейс. В данном случае процедура должна в итоге сработать, но
+		# сначала проверяем сообщения об ошибках при её вызове и то, что в
+		# случае ошибок данные не удаляются
 		#
 		insert [1, "abc"]
 		insert [2, "klm"]
 		insert [3, "xyz"]
 		select 1, 2, 3
 		puts 'run truncate over admin telnet interface'
+		#
+		# Выполняем запуск команды для незаданного шарда
+		#
+		TCPSocket.open(0, I01_ADMIN_PORT) do |s|
+			s.puts 'exec lua return user_proc.meta_truncate ()'
+			s.puts 'quit'
+			puts s.read
+		end
+		#
+		# Проверяем, что данные не удалены
+		#
+		select 1, 2, 3
+		#
+		# Выполняем запуск команды для незаданной таблицы
+		#
+		TCPSocket.open(0, I01_ADMIN_PORT) do |s|
+			s.puts 'exec lua return user_proc.meta_truncate (0)'
+			s.puts 'quit'
+			puts s.read
+		end
+		#
+		# Проверяем, что данные не удалены
+		#
+		select 1, 2, 3
 		#
 		# Выполняем запуск команды для некорректного идентификатора шарда
 		#
@@ -216,7 +242,7 @@ AdminEnv.env_eval do
 		#
 		# Проверяем блокировку косвенного запуска meta_truncate через LUA-скрипт
 		#
-		log_if_raise { lua "user_proc.test12", "0" }
+		log_if_raise { lua "user_proc.test12", "0", :return_tuple => false }
 		#
 		# Проверяем, что данные не удалены
 		#

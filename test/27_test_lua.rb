@@ -97,6 +97,13 @@ Env.env_eval do
 		(1..9).each do |i|
 			lua "user_proc.test#{i}"
 		end
+
+		#
+		# Запускаем тестовые процедуры на блокировку передачи управления
+		# в рамках транзакции
+		#
+		log_if_raise { lua "user_proc.test13" }
+		log_if_raise { lua "user_proc.test14" }
 	end
 
 	#

@@ -407,9 +407,6 @@ class RunEnv < TinyRakeEmbed
 			log_io_octopus_version = 0
 			primary_port = #@primary_port
 			secondary_port = #@secondary_port
-			#shards_create = [{shard = 0, enabled = 0}]
-			#shards_translate = [{from = 0, to = 1024}]
-			#object_space_shard = 1024
 			admin_port = #@admin_port
 			wal_feeder_bind_port = #@wal_feeder_bind_port
 			wal_fsync_delay = 0
@@ -443,8 +440,8 @@ class RunEnv < TinyRakeEmbed
 		EOD
 
 		#
-		# Конфигурация нулевой таблицы для упрощения тестирования базового
-		# функционала
+		# Конфигурация нулевой таблицы нулевого шарда для упрощения
+		# тестирования базового функционала
 		#
 		cfg << <<~EOD  if object_space
 			object_space[0].enabled = 1

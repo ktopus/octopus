@@ -340,6 +340,18 @@
 # box.lua("user_proc.test9")
 [["\x00\x00\x00\x00", "\x00\x00\x00\x00", "", "", ""], ["\x00\x00\x00\x00", "\x00\x00\x00\x00", "", "", ""], ["\x00\x00\x00\x00", "\x00\x00\x00\x00", "\x00\x00", "\x00\x00\x00\x00", "\x00\x00\x00\x00\x00\x00\x00\x00"], ["\x00\x00\x00\x00", "\x00\x00\x00\x00", "\x00\x00", "\x0E\x00\x00\x00", "c\x00\x00\x00\x00\x00\x00\x00"], ["\x00\x00\x00\x00", "\x00\x00\x00\x00", "\x00\x00", "\x0E\x00\x00\x00", "c\x00\x00\x00\x00\x00\x00\x00"]]
 
+# box.lua("user_proc.test13")
+Failed with: {code: 0x202, message: 'fiber.yield: can't yield control to other fibers inside transation
+stack traceback:
+	[C]: in function 'yield'
+	mod/box/src-lua/box/example_proc.lua:628: in function 'proc'
+	mod/box/src-lua/box.lua:426: in function <mod/box/src-lua/box.lua:418>'}
+# box.lua("user_proc.test14")
+Failed with: {code: 0x202, message: 'fiber.sleep: can't yield control to other fibers inside transation
+stack traceback:
+	[C]: in function 'sleep'
+	mod/box/src-lua/box/example_proc.lua:632: in function 'proc'
+	mod/box/src-lua/box.lua:426: in function <mod/box/src-lua/box.lua:418>'}
 List of snaps
 =============
 00000000000000000001.snap
