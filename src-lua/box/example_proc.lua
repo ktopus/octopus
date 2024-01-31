@@ -34,7 +34,7 @@ user_proc.get_all_tuples = box.wrap(function (ushard, n, i)
 	--
 	local object_space = ushard:object_space (n)
 	if not object_space then
-		error ("no such object_space: " .. n .. " in shard: " .. ushard:id ())
+		error ("no such object_space:" .. n .. " in shard:" .. ushard:id ())
 	end
 
 	--
@@ -91,7 +91,7 @@ user_proc.get_all_pkeys = function (out, request, n, batch_size)
 	--
 	local object_space = box.ushard():object_space(n)
 	if not object_space then
-		error ("no such object_space: " .. n .. " in shard: " .. box.ushard():id())
+		error ("no such object_space:" .. n .. " in shard:" .. box.ushard():id())
 	end
 
 	--
@@ -219,84 +219,125 @@ end
 --
 -- Пример реализации периодической обработки данных и использования fiber.sleep
 --
--- ВНИМАНИЕ!!! fiber.sleep можно использовать, так как это делается в отдельной
---             нити, для которой нет открытой транзакции. Работу с данными
---             выполняем в отдельной функции, для вызова которой явно открываем
---             транзакцию
---
-user_proc.drop_first_tuple = box.wrap (function (ushard)
+user_proc.drop_first_tuple = box.wrap (function (_ushard, _n, _bs)
 	--
-	-- Функция работы с данными, выполняемая в отдельной транзакции
+	-- Функция обработки данных, выполняемая в отдельной транзакции
 	--
-	-- Удаляет первую запись из заданной таблицы. Если такая запись есть,
-	-- то возвращает признак продолжения итераций, если нет, то возвращает
-	-- признак остановки итераций и сообщение для вывода в лог
+	-- Удаляет блок заданного размера начальных записей из заданной таблицы.
+	-- Если записи были удалены, то возвращает признак продолжения итераций
+	-- (false), если нет, то возвращает признак остановки итераций (true) и
+	-- сообщение для вывода в лог
 	--
-	local function drop_first_tuple_0 (_ushard)
-		local object_space = _ushard:object_space (0)
+	local function drop_first_tuple_0 (_ushard, _n, _bs)
+		assert ((_n ~= nil) and (_n >= 0))
+		assert ((_bs ~= nil) and (_bs > 0))
+
+		local object_space = _ushard:object_space (_n)
 		local pk           = object_space:index (0)
 
-		print ("looking for a tuple ...")
+		local count = 0
 		for t in pk:iter () do
-			print ("found, killing it")
+			if count >= _bs then
+				return false
+			end
+
+			print ("drop first tuple (0): step=" .. count .. " delete key=" .. t[0] .. " sid=" .. _ushard:id () .. " osp=" .. _n)
 			_ushard:delete (0, t[0])
-			return 0
+			count = count + 1
 		end
 
-		return 1, "no tuple found in shard:" .. _ushard:id () .. " osp:0"
+		return true, "no tuple in sid=" .. _ushard:id () .. " osp=" .. _n
 	end
 
 	--
 	-- Отдельная нить, запускаемая из обработчика запроса, в которой нет
 	-- неявно открытых транзакций
 	--
-	local function drop_first_tuple_fb (_sid)
-		--
-		-- Начальное ожидание
-		--
-		fiber.sleep (5)
+	-- ВНИМАНИЕ!!! fiber.sleep можно использовать, так как это делается в
+	--             отдельной нити, для которой нет открытой транзакции.
+	--             Работу с данными выполняем в отдельной функции, для
+	--             вызова которой явно открываем транзакцию
+	--
+	local function drop_first_tuple_fb (_sid, _n, _bs)
+		assert ((_n ~= nil) and (_n >= 0))
+		assert ((_bs ~= nil) and (_bs > 0))
 
 		--
 		-- Нить будет работать пока вызываемая функция не вернёт результат
-		-- отличный от нуля
+		-- отличный от нуля или не возникнет ошибка транзакции
 		--
 		while true do
 			--
-			-- Здесь будет открыта транзакция в привязке к конкретному шарду,
-			-- запущена заданная функция (которой будет передан соответствующий
-			-- шард) и выполнено подтверждение сделанных изменений данных
+			-- Ожидаем некоторое время
 			--
-			local ok, msg = box.with_named_txn (_sid, "call drop_first_tuple_0", drop_first_tuple_0)
+			print ("drop first tuple (fb): sleeping")
+			fiber.sleep (0.1)
 
 			--
-			-- Если вызываемая функция вернула ненулевой результат, то печатаем
-			-- сообщение в лог и завершаем работу нити
+			-- Здесь будет открыта транзакция в привязке к конкретному шарду,
+			-- запущена заданная функция (которой будет передан соответствующий
+			-- шард и параметры) и выполнено подтверждение сделанных изменений
+			-- данных
 			--
-			if ok ~= 0 then
-				print ("drop_first_tuple: " .. msg)
+			-- Первым результатом возвращается булевский признак успешного
+			-- завершения транзакции, а в остальных --- результаты, которые
+			-- возвращает вызываемая функция
+			--
+			-- В случае проблем с обработкой транзакции или если вызываемая
+			-- функция выбросит исключение, то вернётся ok равное false, а
+			-- в done_or_err будет содержаться её расшифровка
+			--
+			local ok, done_or_err, msg = box.with_named_txn (_sid, "drop_first_tuple_0", drop_first_tuple_0, _n, _bs)
+
+			--
+			-- Если транзакция закончилась неуспешно, то выводим сообщение в
+			-- лог и завершаем работу нити
+			--
+			if not ok then
+				print ("drop first tuple (fb): transaction failed with " .. done_or_err)
+				break
+			--
+			-- Иначе если вызываемая функция вернула признак завершения цикла,
+			-- то печатаем её сообщение в лог и завершаем работу нити
+			--
+			elseif done_or_err then
+				print ("drop first tuple (fb) done with " .. msg)
 				break
 			end
 
 			--
-			-- Подчищаем память нити
+			-- Подчищаем память нити и уходим на повторное ожидание
 			--
 			fiber.gc ()
-
-			--
-			-- Уходим на повторное ожидание
-			--
-			print ("sleeping")
-			fiber.sleep (5)
 		end
 	end
 
 	--
-	-- Сам обработчик запроса запускается в рамках транзакции, однако ничего
-	-- не делает, а только запускает нить периодической обработки данных,
-	-- привязанную к шарду, к которому был выполнен запрос, которая уже
-	-- выполняется без неявно открытых транзакций
+	-- Преобразуем номер таблицы для удаления данных из строки в число
+	-- с проверкой на NIL
 	--
-	fiber.create (drop_first_tuple_fb, ushard:id ())
+	_n = tonumber (_n) or 0
+	--
+	-- Преобразуем размер блока для удаления данных из строки в число
+	-- с проверкой на nil
+	--
+	_bs = tonumber (_bs) or 10
+	--
+	-- Корректируем размер блока
+	--
+	if (_bs <= 0) or (_bs > 10) then
+		_bs = 10
+	end
+
+	--
+	-- Сам обработчик запроса запускается в рамках транзакции, однако ничего
+	-- с данными не делает, а только запускает нить периодической обработки
+	-- данных, привязанную к заданному шарду и таблице
+	--
+	-- ВНИМАНИЕ: нить оформляется как функция без параметров. Необходимые
+	--           параметры передаются при определении тела функции
+	--
+	fiber.create (function () drop_first_tuple_fb (_ushard:id (), _n, _bs) end)
 	return 0
 end)
 

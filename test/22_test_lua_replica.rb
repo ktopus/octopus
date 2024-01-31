@@ -18,38 +18,45 @@ class RunEnvX < RunEnv
 	task :setup => "box_init.lua"
 
 	#
-	# Файл lua, который будет автоматически загружаться сервером и определять
-	# кастомную функцию выборки, которая всегда выбирает запись с предопределённым
-	# значением ключа, функцию обновления, которая обновляет запись с тем же
-	# значением ключа, удаляя поле с заданным номером и функцию, которая всегда
-	# выбрасывает исключение с заданным сообщением
+	# Файл lua, который будет автоматически загружаться сервером
 	#
 	file "box_init.lua" do
 		File.open("box_init.lua", "w") do |io|
 			io.write <<~EOD
 				local box = require 'box'
 
-				user_proc.select = box.wrap(function (shard, n)
-					local object_space = shard:object_space(n)
-					local pk = object_space:index(0)
+				--
+				-- Выборка записи с предопределённым значением ключа из заданной
+				-- таблицы
+				--
+				user_proc.select = box.wrap (function (shard, n)
+					local object_space = shard:object_space (n)
+					local pk = object_space:index (0)
 
-					return 0, {pk:find('0')}
+					return 0, { pk:find ('0') }
 				end)
 
-				user_proc.update = box.wrap(function (shard, n, i)
+				--
+				-- Модификация записи с предопределённым значением ключа в
+				-- заданной таблицы путём удаления заданного поля
+				--
+				user_proc.update = box.wrap (function (shard, n, i)
 					i = tonumber(i)
-					local object_space = shard:object_space(n)
-					local pk = object_space:index(0)
+					local object_space = shard:object_space (n)
+					local pk = object_space:index (0)
 
-					object_space:update('0', { i, 'delete' } )
-					return 0, {pk:find('0')}
+					object_space:update ('0', { i, 'delete' } )
+					return 0, { pk:find ('0') }
 				end)
 
-				user_proc.error = box.wrap(function (shard, n)
-					error('fooo')
+				--
+				-- Функция, всегда инициирующая ошибку
+				--
+				user_proc.error = box.wrap (function (shard, n)
+					error ('fooo')
 				end)
 
-				print('box_init.lua loadded')
+				print ('box_init.lua loadded')
 			EOD
 		end
 	end
@@ -118,88 +125,89 @@ slave = SlaveEnv.new
 slave.start
 
 #
-# Открываем соединение к мастеру
+# Открываем соединение к мастеру, именуем и проверяем его
 #
 cmaster = master.connect
 cmaster.connect_name = "master"
+cmaster.ping
 
 #
-# Открываем соединение к копии
+# Открываем соединение к копии, именуем и проверяем его
 #
 cslave = slave.connect
 cslave.connect_name = "slave"
+cslave.ping
 
 #
-# На мастере создаём шард и вставляем начальную запись с ключём '0', модификацию
-# которой с помощью lua-функций будем проверять
+# Создаём нулевой шард. При создании нулевого шарда в нём автоматически
+# будут созданы все таблицы, определённые в конфигурационном файле
 #
-master.env_eval do
-	#
-	# Проверяем наличие соединения с сервером
-	#
-	cmaster.ping
-
-	#
-	# Создаём нулевой шард. При создании нулевого шарда в нём автоматически
-	# будут созданы все таблицы, определённые в конфигурационном файле
-	#
-	cmaster.create_shard 0
-
-	#
-	# Вставяем тестовую запись
-	#
-	cmaster.insert ['0', 'a', 'b', 'c', 'd']
-end
+cmaster.create_shard 0
 
 #
-# Для копии
+# Вставяем тестовую запись
+#
+cmaster.insert ['0', 'a', 'b', 'c', 'd']
+
+#
+# Ждём синхронизацию данных копии с мастером
+#
+wait_for_sync 0, I01_ADMIN_PORT, 0, I02_ADMIN_PORT, 0
+
+#
+# Проверяем наличие записи на мастере и копии
+#
+cmaster.select '0'
+cslave.select '0'
+
+#
+# Проверяем выборку записи с помощью lua-функции на мастере и копии
+#
+cmaster.lua 'user_proc.select', '0'
+cslave.lua 'user_proc.select', '0'
+
+#
+# Удаляем поле 'b' из записи на мастере
+#
+cmaster.lua 'user_proc.update', '0', '2'
+
+#
+# Ждём синхронизации данных копии и мастера
+#
+wait_for_sync 0, I01_ADMIN_PORT, 0, I02_ADMIN_PORT, 0
+
+#
+# Проверяем выборку записи с помощью lua-функции на мастере и копии,
+# в них должно отсутствовать поле 'b'
+#
+cmaster.lua 'user_proc.select', '0'
+cslave.lua 'user_proc.select', '0'
+
+#
+# Проверяем, что модификация записи на копии невозможна
+#
+log_if_raise { cslave.lua 'user_proc.update', '0', '3' }
+
+#
+# Проверяем, что функция, возвращающая ошибку, одинаково срабатывает на
+# мастере и копии
+#
+log_if_raise { cmaster.lua 'user_proc.error', '0' }
+log_if_raise { cslave.lua 'user_proc.error', '0' }
+
+#
+# Запускаем фоновую процедуру, которая должна удалить записи из
+# таблицы 0 на реплике. Функция должна обломаться
+#
+cslave.lua "user_proc.drop_first_tuple", "0", "5", :return_tuple => false
+
+#
+# Ждём появления сообщения об ошибке
 #
 slave.env_eval do
-	#
-	# Ждём синхронизацию данных копии и мастера
-	#
-	wait_for_sync 0, 23015, 0, 23025, 0
-
-	#
-	# Проверяем наличие записи на мастере и копии с помощью обычного select
-	#
-	cmaster.select '0'
-	cslave.select '0'
-
-	#
-	# Проверяем выборку записи на мастере и копии с помощью lua-функции
-	#
-	cmaster.lua 'user_proc.select', '0'
-	cslave.lua 'user_proc.select', '0'
-
-	#
-	# Удаляем поле 'b' из записи на мастере
-	#
-	cmaster.lua 'user_proc.update', '0', '2'
-
-	#
-	# Ждём синхронизации данных копии и мастера
-	#
-	wait_for_sync 0, I01_ADMIN_PORT, 0, I02_ADMIN_PORT, 0
-
-	#
-	# Проверяем выборку записи на мастере и копии с помощью lua-функции,
-	# в них должно отсутствовать поле 'b'
-	#
-	cmaster.lua 'user_proc.select', '0'
-	cslave.lua 'user_proc.select', '0'
-
-	#
-	# Проверяем, что модификация записи на копии невозможна
-	#
-	log_if_raise { cslave.lua 'user_proc.update', '0', '3' }
-
-	#
-	# Проверяем, что функция возвращающая ошибку одинаково срабатывает на
-	# мастере и копии
-	#
-	log_if_raise { cmaster.lua 'user_proc.error', '0' }
-	log_if_raise { cslave.lua 'user_proc.error', '0' }
+	wait_for("drop_first_tuple error") do
+		File.read("octopus.log").match(/transaction failed with/)
+	end
 end
 
 #
@@ -216,6 +224,14 @@ slave.env_eval do
 	puts '! Slave environment !'
 	puts '!!!!!!!!!!!!!!!!!!!!!'
 	footprint
+
+	#
+	# Выводим все сообщения о фоновом удалении записей
+	#
+	puts 'grep "drop first tuple" in octopus.log'
+	puts '==============================='
+	puts `grep 'drop first tuple' octopus.log | sed 's/^[^ ]\\+ [^ ]\\+ //;s/\\([^ ]\\+\\) \\([_.0-9a-zA-Z]\\+\\):[0-9]\\+ /\\1 \\2:--- /'`
+	puts
 end
 
 #

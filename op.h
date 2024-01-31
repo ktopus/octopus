@@ -255,7 +255,7 @@ struct box_op
  * была выполнена ранее и true, если требуется заблокировать шард при создании
  * транзакции и разблокировать при её завершении.
  */
-struct box_txn* box_txn_alloc (u16 _sid, enum txn_mode _mode, const char* _name, bool _rlock);
+struct box_txn* box_txn_alloc (u16 _sid, const char* _name, bool _rlock);
 
 /**
  * @brief Выполнение операции модификации данных

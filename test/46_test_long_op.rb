@@ -64,12 +64,12 @@ Env.env_eval do
 		create_index 1, :object_space => 0, :type => :FASTTREE, :unique => 1, :field_0 => { :type => :STRING, :index => 0 , :sort_order => :DESC }
 		#
 		# Сразу же пытаемся создать второй такой же индекс, он не должен
-		# создаваться с ошибкой "long operation in progress"
+		# создаваться с ошибкой "TXN is readonly"
 		#
 		log_if_raise{ create_index 2, :object_space => 0, :type => :FASTTREE, :unique => 1, :field_0 => { :type => :STRING, :index => 0 , :sort_order => :DESC } }
 		#
-		# Пытаемся добавить запись в таблицу. Должна возникать ошибка "long
-		# operation in progress"
+		# Пытаемся добавить запись в таблицу. Должна возникать ошибка
+		# "TXN is readonly"
 		#
 		log_if_raise{ insert ['2000', '2000', 2000] }
 		#

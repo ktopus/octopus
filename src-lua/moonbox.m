@@ -184,15 +184,15 @@ luaT_checkdata (struct lua_State* _L, int _idx, size_t* _len)
 }
 
 /**
- * @brief Точка входа для изменения данных из LUA-скриптов
+ * @brief Точка входа из LUA-скриптов для изменения данных
  *
  * Добавляет заданную операцию в транзакцию, связанную с данной нитью
  * обработки LUA-скрипта.
  *
  * Требуется, чтобы операции одной транзакции шли последовательно и не
  * перемешивались с операциями других транзакций. Это гарантируется
- * реализацией функций передачи управления fiber.yield и fiber.sleep,
- * которые доступны в LUA-скриптах. См. octopus_lua.m.
+ * реализацией функций передачи управления из LUA-скриптов fiber.yield
+ * и fiber.sleep (см. octopus_lua.m).
  */
 static int
 luaT_box_dispatch (struct lua_State* _L)
@@ -225,26 +225,22 @@ luaT_box_dispatch (struct lua_State* _L)
 	@try
 	{
 		//
-		// Объект состояния, который связан с нитью (см. комментарии к
+		// Транзакция, связанная с данной нитью (см. комментарии к
 		// box.m:shard_box)
 		//
-		Box* box = ((struct box_txn*)fiber->txn)->box;
-		assert (box);
+		struct box_txn* txn = fiber->txn;
 
 		//
-		// Если для объекта состояния запущена длительная операция, то сообщаем,
-		// что изменение данных не может быть выполнено. Проверяем здесь, так
-		// как на этапе вызова LUA-скрипта нельзя понять будет ли он только
-		// читать данные или будет их ещё и менять, поэтому там данная проверка
-		// невозможна
+		// Модификация данных доступна только если транзакция запущена в
+		// режиме RW
 		//
-		if ([box opstate]&BOX_OPSTATE_LONG_OPERATION)
-			raise_fast ("long operation in progress, data is read only");
+		if (txn->mode != RW)
+			iproto_raise (ERR_CODE_NODE_IS_RO, "TXN is readonly");
 
 		//
 		// Выполняем операцию без фиксации тразакции
 		//
-		struct box_op* bop = box_prepare (fiber->txn, op, req, len);
+		struct box_op* bop = box_prepare (txn, op, req, len);
 
 		//
 		// Результат выполнения операции

@@ -11,7 +11,7 @@ class Env < RunEnv
 	def config
 		super(false) + <<~EOD
 			object_space[0].enabled = 1
-			object_space[0].index[0].type = "HASH"
+			object_space[0].index[0].type = "TREE"
 			object_space[0].index[0].unique = 1
 			object_space[0].index[0].key_field[0].fieldno = 0
 			object_space[0].index[0].key_field[0].type = "STR"
@@ -104,6 +104,29 @@ Env.env_eval do
 		#
 		log_if_raise { lua "user_proc.test13" }
 		log_if_raise { lua "user_proc.test14" }
+
+		#
+		# Очищаем таблицу 0 шарда 0
+		#
+		truncate
+
+		#
+		# Вставляем 100 записей в таблицу (0)
+		#
+		100.times {|i| insert [i.to_s, i, i.to_s] }
+
+		#
+		# Запускаем фоновую процедуру, которая должна удалить записи из
+		# таблицы 0
+		#
+		lua "user_proc.drop_first_tuple", "0", "5", :return_tuple => false
+
+		#
+		# Ждём завершения удаления данных
+		#
+		wait_for("drop_first_tuple done") do
+			File.read("octopus.log").match(/no tuple in sid=0 osp=0/)
+		end
 	end
 
 	#
@@ -115,4 +138,12 @@ Env.env_eval do
 	# Выводим состояние каталога запуска сервера
 	#
 	footprint
+
+	#
+	# Выводим все сообщения о фоновом удалении записей
+	#
+	puts 'grep "drop first tuple" in octopus.log'
+	puts '==============================='
+	puts `grep 'drop first tuple' octopus.log | sed 's/^[^ ]\\+ [^ ]\\+ //;s/\\([^ ]\\+\\) \\([_.0-9a-zA-Z]\\+\\):[0-9]\\+ /\\1 \\2:--- /'`
+	puts
 end

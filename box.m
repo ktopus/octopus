@@ -1130,12 +1130,15 @@ apply:(u16)_tag len:(u32)_len data:(const void*)_data
 	{
 		case TAG_WLOG:
 		{
+			say_debug3 ("%s row:%s", __func__, box_row_to_a (_tag, &TBUF (_data, _len, NULL)));
+
 			//
-			// Создаём транзакцию
+			// Создаём статическую транзакцию с возможностью модификации
+			// данных. Модификация объекта состояния из журнала работает
+			// на фолловерах как в режиме начальной загрузки, так и при
+			// репликации данных с лидера
 			//
 			struct box_txn txn = {.box = self, .mode = RW, .ops = TAILQ_HEAD_INITIALIZER (txn.ops)};
-
-			say_debug3 ("%s row:%s", __func__, box_row_to_a (_tag, &TBUF (_data, _len, NULL)));
 			fiber->txn = &txn;
 			@try
 			{

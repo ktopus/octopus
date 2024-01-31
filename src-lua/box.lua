@@ -77,7 +77,7 @@ struct object_space* object_space_l (struct Box* _box, int n);
 bool   box_is_primary (struct Box *box);
 int    shard_box_next_primary_n (int n);
 
-struct box_txn* box_txn_alloc (int _sid, int _mode, const char* _name, bool _rlock);
+struct box_txn* box_txn_alloc (int _sid, const char* _name, bool _rlock);
 int    box_submit (struct box_txn* _txn);
 void   box_commit (struct box_txn* _txn);
 void   box_rollback (struct box_txn* _txn);
@@ -223,18 +223,30 @@ function _M.next_primary_ushard_n(n)
 end
 
 --
--- Выполнить заданную функцию с заданными параметрами в рамках именованной
+-- Выполнить заданную функцию с заданными аргументами в рамках именованной
 -- транзакции
+--
+-- Все функции, которые работают с данными (как только читающие данные, так и
+-- читающие и изменяющие их) должны работать только в рамках транзакций. Это
+-- позволяет контролировать корректность потока управления (блокировки шардов,
+-- длительные операции и передачу управления с помощью функций fiber.yield и
+-- fiber.sleep)
+--
+-- Для LUA-скриптов, которые запущены в рамках обработки iproto-запроса,
+-- транзакции открываются автоматически и явно этого делать не нужно.
+-- Для простого примера использования данной функции, см.
+-- example_proc.m:drop_first_tuple
 --
 function with_named_txn (_sid, _name, _cb, ...)
 	--
-	-- Открываем транзакцию с блокировкой шарда (при завершении транзакции
-	-- шард будет разблокирован). При этом гарантируется, что вложенных
-	-- транзакций не возникнет
+	-- Открываем транзакцию с блокировкой шарда (при завершении транзакции шард
+	-- будет автоматически разблокирован). При этом гарантируется, что вложенных
+	-- транзакций не возникнет и будут проверены условия работы и соответствующим
+	-- образом выставлен режим работы транзакции
 	--
-	local txn = ffi.C.box_txn_alloc (_sid, 1, _name, true)
+	local txn = ffi.C.box_txn_alloc (_sid, _name, true)
 	if txn == nil then
-		return nil, "no such shard or can't start transaction"
+		return false, "no such shard or can't start transaction '" .. _name .. "'"
 	end
 
 	--
@@ -252,12 +264,12 @@ function with_named_txn (_sid, _name, _cb, ...)
 	if ok then
 		if ffi.C.box_submit (txn) == -1 then
 			ffi.C.box_rollback (txn)
-			return nil, "txn submit failed"
+			return false, "can't submit trasaction '" .. _name .. "'"
 		else
 			ffi.C.box_commit (txn)
 		end
 	else
-		ffi.C.box_rollback(txn)
+		ffi.C.box_rollback (txn)
 	end
 
 	--
@@ -267,8 +279,8 @@ function with_named_txn (_sid, _name, _cb, ...)
 end
 
 --
--- Обёртка для выполнения функции с параметрами в рамках транзакции если
--- её имя не существенно
+-- Обёртка для выполнения функции с аргументами в рамках транзакции если
+-- её имя не существено
 --
 function with_txn (_sid, _cb, ...)
 	return with_named_txn (_sid, "lua.unnamed", _cb, ...)

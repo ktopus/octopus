@@ -1835,7 +1835,7 @@ box_prepare (struct box_txn* _txn, int _op, const void* _data, u32 _len)
 	//
 	// Изменение данных в режиме "только чтение" заблокировано
 	//
-	if (_txn->mode == RO)
+	if (_txn->mode != RW)
 		iproto_raise (ERR_CODE_NONMASTER, "txn is readonly");
 
 	//
@@ -2278,7 +2278,7 @@ box_submit (struct box_txn* _txn)
 	// пуст. Если он не пуст, то это ошибка разработки, поэтому падаем с
 	// диагностикой и стеком
 	//
-	if (_txn->mode == RO)
+	if (_txn->mode != RW)
 	{
 		assert (TAILQ_FIRST (&_txn->ops) == NULL);
 		return 0;
@@ -2436,12 +2436,22 @@ box_submit (struct box_txn* _txn)
 }
 
 struct box_txn*
-box_txn_alloc (u16 _sid, enum txn_mode _mode, const char* _name, bool _rlock)
+box_txn_alloc (u16 _sid, const char* _name, bool _rlock)
 {
 	/**
 	 * @brief Глобальный счётчик транзакций для генерации их идентификаторов
 	 */
 	static int cnt = 0;
+
+	//
+	// Проверяем, что текущая нить ещё не имеет ассоциированной транзакции
+	//
+	// Такая проверка необходима, так как транзакции могут создаваться и из
+	// LUA-скриптов и в них могут быть ошибки, которые не должны приводить к
+	// падению программы из-за создания вложенных транзакций
+	//
+	if (fiber->txn)
+		return NULL;
 
 	//
 	// Проверяем, что заданный шард существует и связан с модулем Box
@@ -2451,13 +2461,13 @@ box_txn_alloc (u16 _sid, enum txn_mode _mode, const char* _name, bool _rlock)
 		return NULL;
 
 	//
-	// Проверяем, что текущая нить ещё не имеет ассоциированной транзакции
+	// Проверяем, что выборка данных не заблокирована из-за длительной операции
 	//
-	// Такая проверка необходима, так как транзакции могут создаваться и из
-	// LUA-скриптов и в них могут быть ошибки, которые не должны приводить к
-	// падению программы
+	// Проверять здесь и BOX_OPSTATE_LONG_OPERATION нельзя, так как транзакции
+	// могут открываться из LUA-скриптов и нельзя сказать, будут ли они только
+	// выбирать данные или и модифицировать их тоже
 	//
-	if (fiber->txn)
+	if (box->long_opstate&BOX_OPSTATE_BLOCK_SELECT)
 		return NULL;
 
 	//
@@ -2471,12 +2481,21 @@ box_txn_alloc (u16 _sid, enum txn_mode _mode, const char* _name, bool _rlock)
 	//
 	txn->box   = box;
 	txn->id    = cnt++;
-	txn->mode  = _mode;
+	txn->mode  = RO;
 	txn->state = UNDECIDED;
 	txn->fiber = fiber;
+	txn->start = ev_time ();
 	txn->sid   = _sid;
 	txn->rlock = _rlock;
 	TAILQ_INIT (&txn->ops);
+
+	//
+	// Если НЕ выполняется длительная операция и данный инстанс является
+	// лидером шарда, то открываем транзакцию, которая допускает изменение
+	// данных
+	//
+	if (((box->long_opstate&BOX_OPSTATE_LONG_OPERATION) == 0) && ([[box shard] role] == SHARD_ROLE_LEADER))
+		txn->mode = RW;
 
 	//
 	// Привязываем транзакцию к нити
@@ -2489,18 +2508,13 @@ box_txn_alloc (u16 _sid, enum txn_mode _mode, const char* _name, bool _rlock)
 	if (cfg.box_extended_stat && _name && (_name[0] != '\0'))
 	{
 		//
-		// Именуем транзакцию
+		// Запоминаем имя тразнакции
 		//
 		txn->namelen = strlen (_name);
 		txn->name    = palloc (fiber->pool, txn->namelen);
 		memcpy ((void*)txn->name, _name, txn->namelen);
 
-		//
-		// Фиксируем время запуска транзакции
-		//
-		txn->start = ev_time ();
-
-		say_debug2 ("%s: txn:%i/%p name:%*.s", __func__, txn->id, txn, (int)txn->namelen, txn->name);
+		say_debug2 ("%s: txn:%i/%p name:%.*s", __func__, txn->id, txn, (int)txn->namelen, txn->name);
 	}
 	else
 	{
@@ -2566,31 +2580,23 @@ box_proc_cb (struct netmsg_head* _wbuf, struct iproto* _request)
 	}
 
 	//
-	// Транзакция, ассоциированная с данным скриптом
+	// Транзакция, ассоциированная с данным LUA-скриптом
 	//
 	// Если транзакцию создать не удалось, то будет выброшено исключение,
 	// которое обрабатывается внешним обработчиком iproto-запроса
 	//
-	struct box_txn* txn = box_txn_alloc (_request->shard_id, RO, txnname.ptr, false);
+	// Требуется, чтобы операции одной транзакции шли последовательно и не
+	// перемешивались с операциями других транзакций даже в случае выборки
+	// данных. Это гарантируется реализацией функций передачи управления из
+	// LUA-скриптов fiber.yield и fiber.sleep (см. octopus_lua.m).
+	//
+	struct box_txn* txn = box_txn_alloc (_request->shard_id, txnname.ptr, false);
 	if (!txn)
 		iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "shard:%"PRIu16" is not a Box "
 							"or can't start transaction", _request->shard_id);
 
-	//
-	// Если транзакция запущена на лидере, то разрешаем модификацию данных
-	//
-	if ([[txn->box shard] role] == SHARD_ROLE_LEADER)
-		txn->mode = RW;
-
 	@try
 	{
-		//
-		// Если установлен флаг блокировки в том числе и выборки данных,
-		// то скрипты через LUA-запросы запускать нельзя
-		//
-		if ([txn->box opstate]&BOX_OPSTATE_BLOCK_SELECT)
-			iproto_raise (ERR_CODE_NODE_IS_RO, "long operation in progress, no LUA allowed");
-
 #if CFG_caml_path
 		//
 		// Запускаем Ocaml-процедуру, если она завершилась успешно, то
@@ -2654,9 +2660,10 @@ box_cb (struct netmsg_head* _wbuf, struct iproto* _request)
 	//
 	// Создаём транзакцию для выполнения команд
 	//
-	struct box_txn* txn = box_txn_alloc (_request->shard_id, RW, box_op_name (_request->msg_code), false);
+	struct box_txn* txn = box_txn_alloc (_request->shard_id, box_op_name (_request->msg_code), false);
 	if (!txn)
-		iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "shard:%"PRIu16" is not a Box or can't start transaction", _request->shard_id);
+		iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "shard:%"PRIu16" is not a Box "
+							"or can't start transaction", _request->shard_id);
 
 	//
 	// Весь остальной блок выполняем в try, так как нужно корректно очистить
@@ -2665,17 +2672,11 @@ box_cb (struct netmsg_head* _wbuf, struct iproto* _request)
 	@try
 	{
 		//
-		// Для реплики команды модификации не доступны, её можно только читать
+		// Если транзакция не открыта в режиме для записи, то команды
+		// модификации данных не доступны, их можно только читать
 		//
-		if ([[txn->box shard] role] != SHARD_ROLE_LEADER)
-			iproto_raise (ERR_CODE_NONMASTER, "replica is readonly");
-
-		//
-		// Если запущена длительная операция, то сообщаем, что команда не может
-		// быть выполнена
-		//
-		if ([txn->box opstate]&BOX_OPSTATE_LONG_OPERATION)
-			iproto_raise (ERR_CODE_NODE_IS_RO, "long operation in progress");
+		if (txn->mode != RW)
+			iproto_raise (ERR_CODE_NODE_IS_RO, "TXN is readonly");
 
 		//
 		// Если запущена модификация структуры данных, то модифицировать сами
