@@ -3692,6 +3692,9 @@ memcached_config_check (struct octopus_cfg* _new)
 	//
 	for (struct octopus_cfg_memcached** p = _new->memcached; p && *p; ++p)
 	{
+		if (!CNF_STRUCT_DEFINED (*p))
+			continue;
+
 		u16 sid = (*p)->shard;
 		if (sid >= MAX_SHARDS)
 		{
@@ -3712,7 +3715,8 @@ memcached_config_reload (struct octopus_cfg* _old _unused_, struct octopus_cfg* 
 {
 	//
 	// По идее здесь надо перестартовать акцепторы соединений, если
-	// изменилась переменная конфигурации memcached
+	// изменилась переменная конфигурации memcached, но пока данная
+	// переменная конфигурации помечена как read only
 	//
 }
 
