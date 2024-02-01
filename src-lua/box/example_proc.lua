@@ -221,6 +221,21 @@ end
 --
 user_proc.drop_first_tuple = box.wrap (function (_ushard, _n, _bs)
 	--
+	-- Функция извлечения из записи значений индексируемых полей в порядке,
+	-- определяемом индексом. Если в качестве индекса задан первичный индекс,
+	-- то будет извлечён первичный ключ записи
+	--
+	local function ixvalue (_idx, _tuple)
+		tkey = {}
+
+		for i, pos in ipairs (_idx.__field_indexes) do
+			tkey[i] = _tuple:strfield (pos)
+		end
+
+		return tkey
+	end
+
+	--
 	-- Функция обработки данных, выполняемая в отдельной транзакции
 	--
 	-- Удаляет блок заданного размера начальных записей из заданной таблицы.
@@ -241,8 +256,9 @@ user_proc.drop_first_tuple = box.wrap (function (_ushard, _n, _bs)
 				return false
 			end
 
-			print ("drop first tuple (0): step=" .. count .. " delete key=" .. t[0] .. " sid=" .. _ushard:id () .. " osp=" .. _n)
-			_ushard:delete (0, t[0])
+			local tkey = ixvalue (pkey, t)
+			print ("drop first tuple (0): step=" .. count .. " delete key={" .. table.concat (tkey, ", ") .. "} sid=" .. _ushard:id () .. " osp=" .. _n)
+			_ushard:delete (_n, tkey)
 			count = count + 1
 		end
 

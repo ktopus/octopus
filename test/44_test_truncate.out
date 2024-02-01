@@ -174,10 +174,10 @@ error: object space 1 in shard 0 is not exist
 [["\x01\x00\x00\x00", "abc"], ["\x02\x00\x00\x00", "klm"], ["\x03\x00\x00\x00", "xyz"]]
 
 # box.lua("user_proc.test12", "0")
-Failed with: {code: 0x202, message: 'mod/box/src-lua/box/example_proc.lua:672: error: can't run meta_truncate inside iproto handler, use admin interface or TRUNCATE iproto command
+Failed with: {code: 0x202, message: 'mod/box/src-lua/box/example_proc.lua:688: error: can't run meta_truncate inside iproto handler, use admin interface or TRUNCATE iproto command
 stack traceback:
 	[C]: in function 'error'
-	mod/box/src-lua/box/example_proc.lua:672: in function 'proc'
+	mod/box/src-lua/box/example_proc.lua:688: in function 'proc'
 	mod/box/src-lua/box.lua:442: in function <mod/box/src-lua/box.lua:434>'}
 # box.select(1, 2, 3)
 [["\x01\x00\x00\x00", "abc"], ["\x02\x00\x00\x00", "klm"], ["\x03\x00\x00\x00", "xyz"]]

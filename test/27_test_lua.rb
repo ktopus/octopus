@@ -116,8 +116,13 @@ Env.env_eval do
 		100.times {|i| insert [i.to_s, i, i.to_s] }
 
 		#
+		# Проверяем наличие записей
+		#
+		lua "user_proc.get_all_tuples", "0"
+
+		#
 		# Запускаем фоновую процедуру, которая должна удалить записи из
-		# таблицы 0
+		# таблицы 0 блоками по 5 записей
 		#
 		lua "user_proc.drop_first_tuple", "0", "5"
 
@@ -127,6 +132,11 @@ Env.env_eval do
 		wait_for("drop_first_tuple done") do
 			File.read("octopus.log").match(/no tuple in sid=0 osp=0/)
 		end
+
+		#
+		# Проверяем, что все записи удалены
+		#
+		lua "user_proc.get_all_tuples", "0"
 	end
 
 	#

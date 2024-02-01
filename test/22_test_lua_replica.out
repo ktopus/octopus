@@ -77,7 +77,7 @@ Errors in octopus.log
 grep "drop first tuple" in octopus.log
 ===============================
 250/lua I> drop first tuple (fb): sleeping
-250/lua I> drop first tuple (0): step=0 delete key=0 sid=0 osp=0
+250/lua I> drop first tuple (0): step=0 delete key={0} sid=0 osp=0
 250/lua I> drop first tuple (fb): transaction failed with code:--- reason:TXN is readonly
 
 !!!!!!!!!!!!!!!!!!!!!!

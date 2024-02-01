@@ -30,7 +30,7 @@
 Failed with: {code: 0x202, message: 'fiber.sleep: can't yield control to other fibers inside transation
 stack traceback:
 	[C]: in function 'sleep'
-	mod/box/src-lua/box/example_proc.lua:531: in function 'proc'
+	mod/box/src-lua/box/example_proc.lua:547: in function 'proc'
 	mod/box/src-lua/box.lua:442: in function <mod/box/src-lua/box.lua:434>'}
 List of snaps
 =============
@@ -80,11 +80,11 @@ Errors in octopus.log
 :pong
 
 # box.lua("user_proc.iterator3")
-Failed with: {code: 0x202, message: 'mod/box/src-lua/box/example_proc.lua:530: context switch during index iteration
+Failed with: {code: 0x202, message: 'mod/box/src-lua/box/example_proc.lua:546: context switch during index iteration
 stack traceback:
 	[C]: in function 'error'
 	src-lua/index.lua:203: in function '(for generator)'
-	mod/box/src-lua/box/example_proc.lua:530: in function 'proc'
+	mod/box/src-lua/box/example_proc.lua:546: in function 'proc'
 	mod/box/src-lua/box.lua:442: in function <mod/box/src-lua/box.lua:434>'}
 List of snaps
 =============
