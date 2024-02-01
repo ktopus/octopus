@@ -1,6 +1,6 @@
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-! Проверяем, что при переключении контекста выполнения lua-процедуры !
-! в процессе итерирования работа lua-процедура завершается с ошибкой !
+! Проверяем, что при переключении контекста в LUA-скрипте в процессе !
+! итерирования его работа завершается с ошибкой                      !
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 # box.ping()
 :pong
@@ -30,8 +30,62 @@
 Failed with: {code: 0x202, message: 'fiber.sleep: can't yield control to other fibers inside transation
 stack traceback:
 	[C]: in function 'sleep'
-	mod/box/src-lua/box/example_proc.lua:510: in function 'proc'
-	mod/box/src-lua/box.lua:438: in function <mod/box/src-lua/box.lua:430>'}
+	mod/box/src-lua/box/example_proc.lua:531: in function 'proc'
+	mod/box/src-lua/box.lua:442: in function <mod/box/src-lua/box.lua:434>'}
+List of snaps
+=============
+00000000000000000001.snap
+
+List of xlogs
+=============
+00000000000000000002.xlog
+
+List of pids
+============
+
+Errors in octopus.log
+=====================
+
+
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+! Проверяем работу итераторов без переключения контекста в рамках !
+! транзакций                                                      !
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+# box.ping()
+:pong
+
+# box.lua("user_proc.iterator3")
+:none
+
+List of snaps
+=============
+00000000000000000001.snap
+
+List of xlogs
+=============
+00000000000000000002.xlog
+
+List of pids
+============
+
+Errors in octopus.log
+=====================
+
+
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+! Проверяем работу итераторов в предыдущем варианте переключения !
+! контекстов с контролем на уровне LUA-скрипта                   !
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+# box.ping()
+:pong
+
+# box.lua("user_proc.iterator3")
+Failed with: {code: 0x202, message: 'mod/box/src-lua/box/example_proc.lua:530: context switch during index iteration
+stack traceback:
+	[C]: in function 'error'
+	src-lua/index.lua:203: in function '(for generator)'
+	mod/box/src-lua/box/example_proc.lua:530: in function 'proc'
+	mod/box/src-lua/box.lua:442: in function <mod/box/src-lua/box.lua:434>'}
 List of snaps
 =============
 00000000000000000001.snap

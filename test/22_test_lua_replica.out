@@ -40,20 +40,20 @@ stack traceback:
 	[C]: in function '_dispatch'
 	mod/box/src-lua/box.lua:92: in function 'update'
 	box_init.lua:23: in function 'proc'
-	mod/box/src-lua/box.lua:438: in function <mod/box/src-lua/box.lua:430>'}
+	mod/box/src-lua/box.lua:442: in function <mod/box/src-lua/box.lua:434>'}
 # master.lua("user_proc.error", "0")
 Failed with: {code: 0x202, message: 'box_init.lua:31: fooo
 stack traceback:
 	[C]: in function 'error'
 	box_init.lua:31: in function 'proc'
-	mod/box/src-lua/box.lua:438: in function <mod/box/src-lua/box.lua:430>'}
+	mod/box/src-lua/box.lua:442: in function <mod/box/src-lua/box.lua:434>'}
 # slave.lua("user_proc.error", "0")
 Failed with: {code: 0x202, message: 'box_init.lua:31: fooo
 stack traceback:
 	[C]: in function 'error'
 	box_init.lua:31: in function 'proc'
-	mod/box/src-lua/box.lua:438: in function <mod/box/src-lua/box.lua:430>'}
-# slave.lua("user_proc.drop_first_tuple", "0", "5", {:return_tuple=>false})
+	mod/box/src-lua/box.lua:442: in function <mod/box/src-lua/box.lua:434>'}
+# slave.lua("user_proc.drop_first_tuple", "0", "5")
 :none
 
 !!!!!!!!!!!!!!!!!!!!!
@@ -76,9 +76,9 @@ Errors in octopus.log
 
 grep "drop first tuple" in octopus.log
 ===============================
-251/lua I> drop first tuple (fb): sleeping
-251/lua I> drop first tuple (0): step=0 delete key=0 sid=0 osp=0
-251/lua I> drop first tuple (fb): transaction failed with code:--- reason:TXN is readonly
+250/lua I> drop first tuple (fb): sleeping
+250/lua I> drop first tuple (0): step=0 delete key=0 sid=0 osp=0
+250/lua I> drop first tuple (fb): transaction failed with code:--- reason:TXN is readonly
 
 !!!!!!!!!!!!!!!!!!!!!!
 ! Master environment !

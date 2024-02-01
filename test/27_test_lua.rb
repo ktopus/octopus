@@ -119,7 +119,7 @@ Env.env_eval do
 		# Запускаем фоновую процедуру, которая должна удалить записи из
 		# таблицы 0
 		#
-		lua "user_proc.drop_first_tuple", "0", "5", :return_tuple => false
+		lua "user_proc.drop_first_tuple", "0", "5"
 
 		#
 		# Ждём завершения удаления данных

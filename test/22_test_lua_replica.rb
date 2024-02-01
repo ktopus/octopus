@@ -199,7 +199,7 @@ log_if_raise { cslave.lua 'user_proc.error', '0' }
 # Запускаем фоновую процедуру, которая должна удалить записи из
 # таблицы 0 на реплике. Функция должна обломаться
 #
-cslave.lua "user_proc.drop_first_tuple", "0", "5", :return_tuple => false
+cslave.lua "user_proc.drop_first_tuple", "0", "5"
 
 #
 # Ждём появления сообщения об ошибке

@@ -242,7 +242,7 @@ AdminEnv.env_eval do
 		#
 		# Проверяем блокировку косвенного запуска meta_truncate через LUA-скрипт
 		#
-		log_if_raise { lua "user_proc.test12", "0", :return_tuple => false }
+		log_if_raise { lua "user_proc.test12", "0" }
 		#
 		# Проверяем, что данные не удалены
 		#
