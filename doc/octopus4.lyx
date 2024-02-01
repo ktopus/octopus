@@ -5660,7 +5660,6 @@ log_size_limit размер внутреннего лога по достиже�
 \end_layout
 
 \begin_layout Verbatim
-
     (block_delay + long_op_delay)*N/long_op_batch_limit,
 \end_layout
 
@@ -6683,6 +6682,9 @@ status collapsed
 \end_inset
 
 .
+ Для того, чтобы вернуть поведение, которое было реализовано в octopus3
+ (когда контроль за переключением контекста возлагался на сами LUA-скрипты),
+ следует установить параметр конфигурации lua_yield_new_behavior в ноль.
 \end_layout
 
 \begin_layout Standard

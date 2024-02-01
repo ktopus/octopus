@@ -174,7 +174,7 @@ luaO_fiber_yield (struct lua_State* _L)
 	// Если данный участок LUA-скрипта в данной нити выполняется в рамках
 	// транзакции, то передавать управление другим нитям нельзя!!!
 	//
-	if (fiber->txn)
+	if (cfg.lua_yield_new_behavior && fiber->txn)
 	{
 		if (cfg.lua_yield_exception)
 		{
@@ -202,7 +202,7 @@ luaO_fiber_sleep (struct lua_State* _L)
 	// Если данный участок LUA-скрипта в данной нити выполняется в рамках
 	// транзакции, то передавать управление другим нитям нельзя!!!
 	//
-	if (fiber->txn)
+	if (cfg.lua_yield_new_behavior && fiber->txn)
 	{
 		if (cfg.lua_yield_exception)
 		{
