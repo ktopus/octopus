@@ -2477,13 +2477,12 @@ box_txn_alloc (u16 _sid, const char* _name, bool _rlock)
 	struct box_txn* txn = p0alloc (fiber->pool, sizeof (struct box_txn));
 
 	//
-	// Инициализируем данные транзакции
+	// Инициализируем транзакцию
 	//
 	txn->box   = box;
 	txn->id    = cnt++;
 	txn->mode  = RO;
 	txn->state = UNDECIDED;
-	txn->fiber = fiber;
 	txn->start = ev_time ();
 	txn->sid   = _sid;
 	txn->rlock = _rlock;
@@ -2498,9 +2497,10 @@ box_txn_alloc (u16 _sid, const char* _name, bool _rlock)
 		txn->mode = RW;
 
 	//
-	// Привязываем транзакцию к нити
+	// Привязываем транзакцию к нити, а нить к транзакции
 	//
 	fiber->txn = txn;
+	txn->fiber = fiber;
 
 	//
 	// Если задана расширенная статистика и это именованная транзакция
