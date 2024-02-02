@@ -129,7 +129,7 @@ local object_space_mt = {
 for _, v in pairs{'add', 'replace', 'delete', 'update'} do
     local pack = box_op.pack[v]
     object_space_mt.__index[v .. '_ret'] = function (object_space, ...)
-        return dispatch(pack(1, object_space.n, ...))
+        return dispatch(pack(1 --[[ flags = BOX_RETURN_TUPLE ]], object_space.n, ...))
     end
     object_space_mt.__index[v .. '_noret'] = function (object_space, ...)
         _dispatch(pack(0, object_space.n, ...))

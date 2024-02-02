@@ -226,13 +226,13 @@ user_proc.drop_first_tuple = box.wrap (function (_ushard, _n, _bs)
 	-- то будет извлечён первичный ключ записи
 	--
 	local function ixvalue (_idx, _tuple)
-		tkey = {}
+		ixv = {}
 
-		for i, pos in ipairs (_idx.__field_indexes) do
-			tkey[i] = _tuple:strfield (pos)
+		for i, ti in ipairs (_idx.__field_indexes) do
+			ixv[i] = _tuple:strfield (ti)
 		end
 
-		return tkey
+		return ixv
 	end
 
 	--
@@ -258,7 +258,7 @@ user_proc.drop_first_tuple = box.wrap (function (_ushard, _n, _bs)
 
 			local tkey = ixvalue (pkey, t)
 			print ("drop first tuple (0): step=" .. count .. " delete key={" .. table.concat (tkey, ", ") .. "} sid=" .. _ushard:id () .. " osp=" .. _n)
-			_ushard:delete (_n, tkey)
+			_ushard:delete_noret (_n, tkey)
 			count = count + 1
 		end
 
@@ -292,9 +292,8 @@ user_proc.drop_first_tuple = box.wrap (function (_ushard, _n, _bs)
 
 			--
 			-- Здесь будет открыта транзакция в привязке к конкретному шарду,
-			-- запущена заданная функция (которой будет передан соответствующий
-			-- шард и параметры) и выполнено подтверждение сделанных изменений
-			-- данных
+			-- выполнена заданная функция (которой будет передан соответствующий
+			-- шард и параметры) и сделано подтверждение изменений данных
 			--
 			-- Первым результатом возвращается булевский признак успешного
 			-- завершения транзакции, а в остальных --- результаты, которые
@@ -353,7 +352,7 @@ user_proc.drop_first_tuple = box.wrap (function (_ushard, _n, _bs)
 	--
 	-- Сам обработчик запроса запускается в рамках транзакции, однако ничего
 	-- с данными не делает, а только запускает нить периодической обработки
-	-- данных, привязанную к заданному шарду и таблице
+	-- данных, передавая идентификатор шарда и размер блока
 	--
 	-- ВНИМАНИЕ: нить всегда оформляется как функция без параметров. Все
 	--           параметры передаются в теле функции
