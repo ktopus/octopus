@@ -1836,7 +1836,7 @@ box_prepare (struct box_txn* _txn, int _op, const void* _data, u32 _len)
 	// Изменение данных в режиме "только чтение" заблокировано
 	//
 	if (_txn->mode != RW)
-		iproto_raise (ERR_CODE_NONMASTER, "txn is readonly");
+		iproto_raise (ERR_CODE_NODE_IS_RO, "TXN is readonly");
 
 	//
 	// Буфер для распаковки данных стандартными процедурами
@@ -2671,13 +2671,6 @@ box_cb (struct netmsg_head* _wbuf, struct iproto* _request)
 	//
 	@try
 	{
-		//
-		// Если транзакция не открыта в режиме для записи, то команды
-		// модификации данных не доступны, их можно только читать
-		//
-		if (txn->mode != RW)
-			iproto_raise (ERR_CODE_NODE_IS_RO, "TXN is readonly");
-
 		//
 		// Если запущена модификация структуры данных, то модифицировать сами
 		// данные нельзя

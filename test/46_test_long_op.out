@@ -3021,7 +3021,7 @@ Failed with: {code: 0x202, message: 'index is invalid'}
 # box.create_index(2, {:object_space=>0, :type=>:FASTTREE, :unique=>1, :field_0=>{:type=>:STRING, :index=>0, :sort_order=>:DESC}})
 Failed with: {code: 0x401, message: 'TXN is readonly'}
 # box.insert(["2000", "2000", 2000])
-Failed with: {code: 0x401, message: 'TXN is readonly'}
+Failed with: {code: 0x401, message: 'meta operation in progress'}
 # box.select("1", "2", "3", "4", "5", "6")
 [["1", "1", "\x01\x00\x00\x00"], ["2", "2", "\x02\x00\x00\x00"], ["3", "3", "\x03\x00\x00\x00"], ["4", "4", "\x04\x00\x00\x00"], ["5", "5", "\x05\x00\x00\x00"], ["6", "6", "\x06\x00\x00\x00"]]
 

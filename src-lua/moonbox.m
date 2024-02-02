@@ -225,25 +225,13 @@ luaT_box_dispatch (struct lua_State* _L)
 	@try
 	{
 		//
-		// Транзакция, связанная с данной нитью (см. комментарии к
-		// box.m:shard_box)
-		//
-		struct box_txn* txn = fiber->txn;
-
-		//
-		// Модификация данных доступна только если транзакция запущена в
-		// режиме RW
-		//
-		if (txn->mode != RW)
-			iproto_raise (ERR_CODE_NODE_IS_RO, "TXN is readonly");
-
-		//
 		// Выполняем операцию без фиксации тразакции
 		//
-		struct box_op* bop = box_prepare (txn, op, req, len);
+		struct box_op* bop = box_prepare (fiber->txn, op, req, len);
 
 		//
-		// Результат выполнения операции
+		// Результат выполнения операции в зависимости от запроса на возврат
+		// данных от вызывающего LUA-скрипта
 		//
 		return (bop->flags&BOX_RETURN_TUPLE) ? push_obj (_L, bop->ret_obj) : 0;
 	}

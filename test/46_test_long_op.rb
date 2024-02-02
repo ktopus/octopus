@@ -69,7 +69,7 @@ Env.env_eval do
 		log_if_raise{ create_index 2, :object_space => 0, :type => :FASTTREE, :unique => 1, :field_0 => { :type => :STRING, :index => 0 , :sort_order => :DESC } }
 		#
 		# Пытаемся добавить запись в таблицу. Должна возникать ошибка
-		# "TXN is readonly"
+		# "meta operation in progress"
 		#
 		log_if_raise{ insert ['2000', '2000', 2000] }
 		#

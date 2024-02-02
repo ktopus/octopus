@@ -1015,7 +1015,7 @@ box_meta_cb (struct netmsg_head* _wbuf, struct iproto* _request)
 	// Для реплик изменение мета-информации не поддерживается
 	//
 	if ([[box shard] role] != SHARD_ROLE_LEADER)
-		iproto_raise (ERR_CODE_NONMASTER, "TXN is readonly");
+		iproto_raise (ERR_CODE_NODE_IS_RO, "TXN is readonly");
 
 	//
 	// Если запущена длительная операция, то сообщаем, что команда не может
