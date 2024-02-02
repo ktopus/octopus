@@ -127,6 +127,8 @@ luaO_pushtraceback (lua_State* _L)
 
 /**
  * @brief Враппер для запуска LUA-функции в качестве нити
+ *
+ * При вызове LUA-функции её не передаётся никаких параметров.
  */
 static void
 luaO_fiber_trampoline (va_list _ap)
@@ -138,7 +140,7 @@ luaO_fiber_trampoline (va_list _ap)
 	lua_xmove (pL, L, 1);
 	if (lua_pcall (L, 0, 0, -2))
 	{
-		say_error ("lua_pcall(): %s", lua_tostring (L, -1));
+		say_error ("lua_pcall: %s", lua_tostring (L, -1));
 		lua_pop (L, 1);
 	}
 
