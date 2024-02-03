@@ -547,7 +547,8 @@ _wlog_commit_row (_WLog* _wlog, u64* _scn, struct wlog_reply* _reply, const stru
 	assert (_wlog);
 
 	//
-	// Оптимизированный отладочный вывод
+	// Обёртываем через will_say, чтобы не вычислять параметры для вывода
+	// в лог, если в лог всё равно ничего не будет выведено
 	//
 	if (will_say (DEBUG3) && _scn)
 	{
