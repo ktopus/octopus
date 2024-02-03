@@ -472,6 +472,10 @@ tuple_match (struct index_conf *_ic, struct tnt_object *_obj)
 		}
 	}
 
+	//
+	// Обёртываем через will_say, чтобы не вычислять параметры для вывода
+	// в лог, если в лог всё равно ничего не будет выведено
+	//
 	if (will_say (DEBUG3))
 	{
 		say_debug3 ("%s: index:%d notnull:%d _obj:%p, dump(_obj):%s, result:%d",
