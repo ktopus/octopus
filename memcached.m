@@ -3723,7 +3723,7 @@ memcached_init_finalize (struct iproto_service* _primary, struct iproto_service*
 	//
 	for (struct octopus_cfg_memcached** p = cfg.memcached; p && *p; ++p)
 	{
-		u16 sid = (*p)->shard;
+		u16 sid = (*p)->sid;
 		if (sid >= MAX_SHARDS)
 			panic ("%s: can't accept requests to shard:%i", __func__, sid);
 
@@ -3778,10 +3778,10 @@ memcached_config_check (struct octopus_cfg* _new)
 		if (!CNF_STRUCT_DEFINED (*p))
 			continue;
 
-		u16 sid = (*p)->shard;
+		u16 sid = (*p)->sid;
 		if (sid >= MAX_SHARDS)
 		{
-			say_error ("%s: can't accept requests to shard:%i, it is out of range [0, %"PRIu16"]", __func__, sid, MAX_SHARDS - 1);
+			say_error ("%s: can't accept requests to sid:%i, it is out of range [0, %"PRIu16"]", __func__, sid, MAX_SHARDS - 1);
 			++errors;
 			continue;
 		}
