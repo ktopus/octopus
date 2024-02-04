@@ -7016,7 +7016,7 @@ memcached = [ { addr =
 \begin_inset Quotes rrd
 \end_inset
 
-, shard = 0 },
+, sid = 1 },
 \end_layout
 
 \begin_layout Plain Layout
@@ -7029,7 +7029,7 @@ memcached = [ { addr =
 \begin_inset Quotes rrd
 \end_inset
 
-, shard = 1 },
+, sid = 2 },
 \end_layout
 
 \begin_layout Plain Layout
@@ -7042,7 +7042,7 @@ memcached = [ { addr =
 \begin_inset Quotes rrd
 \end_inset
 
-, shard = 3 } ]
+, sid = 4 } ]
 \end_layout
 
 \end_inset
@@ -7052,7 +7052,7 @@ memcached = [ { addr =
 
 \begin_layout Standard
 описывает три шарда, принимающих запросы по протоколу memcached на портах
- 11211 для шарда 0, 11212 для шарда 1 и 11214 для шарда 3.
+ 11211 для шарда 1, 11212 для шарда 2 и 11214 для шарда 4.
  При этом следует учитывать, что данное описание не создаёт шарды и не указывает
 , что они обязательно должны быть типа Memcached, а только подключает на
  соответствующие порты обработчики для перенаправления команд протокола
