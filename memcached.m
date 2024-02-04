@@ -94,7 +94,8 @@ _(MC_REQ_SET, 514) \
 	_(MC_REQ_GET, 522) \
 	_(MC_REQ_GAT, 523) \
 	_(MC_REQ_FLUSH_ALL, 524) \
-	_(MC_REQ_STATS, 525)
+	_(MC_REQ_STATS, 525) \
+	_(MC_REQ_REPLICA, 600)
 
 /**
  * @brief Генерация кодов сообщений
@@ -1595,11 +1596,20 @@ memcached_cas_do (u16 _sid, const char* _key, u32 _flags, u32 _exptime, u64 _ver
 	// Предыдущая версия объекта
 	//
 	struct tnt_object* oo = [self->m_index find:_key];
+	//
+	// Если такого объекта нет, то это ошибка, так как проверить версию
+	// объекта невозможно
+	//
 	if (mc_o_missed (oo))
 	{
 		MC_ADD_IOV_LIT_NR (_noreply, g_NOT_FOUND, _wbuf);
 		return;
 	}
+	//
+	// Если версия, указанная для команды CAS не совпадает с версией объекта,
+	// то это значит, что между его получением клиентом и попыткой его изменить
+	// он был изменён другим клиентом. Это ошибка
+	//
 	if (mc_o_version (oo) != _version)
 	{
 		MC_ADD_IOV_LIT_NR (_noreply, g_EXISTS, _wbuf);
@@ -2129,6 +2139,65 @@ memcached_stats_do (u16 _sid, struct netmsg_head* _wbuf)
 }
 
 /**
+ * @brief Команда для поддержки репликации записей между шардами
+ *
+ * По реализации это аналог команды CAS за исключением:
+ *     * версия нового объекта берётся не из предыдущего запроса, а из данных
+ *       того инстанса, который передаёт данную реплику;
+ *     * добавление записи происходит в любом случае, даже если запись в данном
+ *       шарде на данном инстансе отсутствовала;
+ *     * изменение записи происходит только если локальная версия объекта
+ *       строго меньше присланной версии.
+ */
+static void
+memcached_replica_do (u16 _sid, const char* _key, u32 _flags, u32 _exptime, u64 _version,
+					  u32 _vlen, const char* _value, bool _noreply, struct netmsg_head* _wbuf)
+{
+	assert (_key);
+	assert (_wbuf);
+
+	//
+	// Проверяем размер значения
+	//
+	CHECK_VLEN (_vlen);
+
+	//
+	// Получаем указатель на Memcached, соответствующий заданному шарду
+	//
+	Memcached* self = memcached_getSelfByID (_sid, false);
+
+	//
+	// Предыдущая версия объекта. Если объект отсутствует, то его версия
+	// считается равной нулю
+	//
+	u64 version = 0;
+	struct tnt_object* oo = [self->m_index find:_key];
+	if (!mc_o_missed (oo))
+		version = mc_o_version (oo);
+
+	//
+	// Если локальная версия объекта больше или равна присланной, то замена
+	// не выполняется
+	//
+	if (version >= _version)
+	{
+		MC_ADD_IOV_LIT_NR (_noreply, g_NOT_STORED, _wbuf);
+		return;
+	}
+
+	//
+	// Новая версия объекта
+	//
+	struct tnt_object* o = memcached_oNew (self, _key, _flags, _exptime, _version, _vlen, _value);
+
+	//
+	// Выполняем замену объекта
+	//
+	memcached_addOrReplace (self, &oo, &o, 1);
+	MC_ADD_IOV_LIT_NR (_noreply, g_STORED, _wbuf);
+}
+
+/**
  * @brief Нить обхода индекса для удаления устаревших записей
  *
  * Данная функция запускается при переходе объекта состояния в *VALID и
@@ -2475,7 +2544,7 @@ free
 @end
 
 /**
- * @brief @ iproto обработчик команды SET
+ * @brief @a iproto обработчик команды SET
  *
  * Принимает следующие параметры в запросе:
  *     * {u16 keylen, u8 key[keylen]} (key[keylen - 1] == '\0');
@@ -2641,7 +2710,7 @@ memcached_set (u16 _sid, struct MC_Params* _params, struct netmsg_head* _wbuf)
 }
 
 /**
- * @brief @ iproto обработчик команды ADD
+ * @brief @a iproto обработчик команды ADD
  *
  * Принимает следующие обязательные параметры в запросе:
  *     * {u16 keylen, u8 key[keylen]} (key[keylen - 1] == '\0');
@@ -2723,7 +2792,7 @@ memcached_add (u16 _sid, struct MC_Params* _params, struct netmsg_head* _wbuf)
 }
 
 /**
- * @brief @ iproto обработчик команды REPLACE
+ * @brief @a iproto обработчик команды REPLACE
  *
  * Принимает следующие обязательные параметры в запросе:
  *     * {u16 keylen, u8 key[keylen]} (key[keylen - 1] == '\0');
@@ -2805,7 +2874,7 @@ memcached_replace (u16 _sid, struct MC_Params* _params, struct netmsg_head* _wbu
 }
 
 /**
- * @brief @ iproto обработчик команды CAS
+ * @brief @a iproto обработчик команды CAS
  *
  * Принимает следующие обязательные параметры в запросе:
  *     * {u16 keylen, u8 key[keylen]} (key[keylen - 1] == '\0');
@@ -2890,7 +2959,7 @@ memcached_cas (u16 _sid, struct MC_Params* _params, struct netmsg_head* _wbuf)
 }
 
 /**
- * @brief @ iproto обработчик команды APPEND
+ * @brief @a iproto обработчик команды APPEND
  *
  * Принимает следующие обязательные параметры в запросе:
  *     * {u16 keylen, u8 key[keylen]} (key[keylen - 1] == '\0');
@@ -2975,7 +3044,7 @@ memcached_append (u16 _sid, struct MC_Params* _params, i8 _back, struct netmsg_h
 }
 
 /**
- * @brief @ iproto обработчик команды INC
+ * @brief @a iproto обработчик команды INC
  *
  * Принимает следующие обязательные параметры в запросе:
  *     * {u16 keylen, u8 key[keylen]} (key[keylen - 1] == '\0');
@@ -3056,7 +3125,7 @@ memcached_inc (u16 _sid, struct MC_Params* _params, i8 _sign, struct netmsg_head
 }
 
 /**
- * @brief @ iproto обработчик команды TOUCH
+ * @brief @a iproto обработчик команды TOUCH
  *
  * Принимает следующие обязательные параметры в запросе:
  *     * {u16 keylen, u8 key[keylen]} (key[keylen - 1] == '\0');
@@ -3132,7 +3201,7 @@ memcached_touch (u16 _sid, struct MC_Params* _params, struct netmsg_head* _wbuf)
 }
 
 /**
- * @brief @ iproto обработчик команды DELETE
+ * @brief @a iproto обработчик команды DELETE
  *
  * Принимает следующие обязательные параметры в запросе:
  *     * {u16 keylen, u8 key[keylen]} (key[keylen - 1] == '\0').
@@ -3205,7 +3274,7 @@ memcached_del (u16 _sid, struct MC_Params* _params, struct netmsg_head* _wbuf)
 }
 
 /**
- * @brief @ iproto обработчик команды GET/GETS
+ * @brief @a iproto обработчик команды GET/GETS
  *
  * Принимает следующие обязательные параметры в запросе:
  *     * {{u16 keylen, u8 key[keylen]} (key[keylen - 1] == '\0'), ..., {(u16)0}}.
@@ -3292,7 +3361,7 @@ memcached_get (u16 _sid, struct MC_Params* _params, i8 _nover, struct netmsg_hea
 }
 
 /**
- * @brief @ iproto обработчик команды GAT/GATS
+ * @brief @a iproto обработчик команды GAT/GATS
  *
  * Принимает следующие обязательные параметры в запросе:
  *     * {{u16 keylen, u8 key[keylen]} (key[keylen - 1] == '\0'), ..., {(u16)0}}.
@@ -3371,7 +3440,7 @@ memcached_gat (u16 _sid, struct MC_Params* _params, i8 _nover, struct netmsg_hea
 }
 
 /**
- * @brief @ iproto обработчик команды FLUSH_ALL
+ * @brief @a iproto обработчик команды FLUSH_ALL
  *
  * Принимает следующие обязательные параметры в запросе:
  *     * i32 delay - задержка в секундах до реального сброса exptime всех
@@ -3440,7 +3509,7 @@ memcached_flushAll (u16 _sid, struct MC_Params* _params, struct netmsg_head* _wb
 }
 
 /**
- * @brief @ iproto обработчик команды STATS
+ * @brief @a iproto обработчик команды STATS
  *
  * Никаких параметров не принимает. Данная команда как внутренняя
  * не используется, однако она реализована для возможных средств
@@ -3503,6 +3572,47 @@ memcached_version (u16 _sid, struct MC_Params* _params, struct netmsg_head* _wbu
 	tbuf_printf (&out, "VERSION %s"CRLF, octopus_version ());
 
 	net_add_iov (_wbuf, out.ptr, tbuf_len (&out));
+}
+
+/**
+ * @brief @a iproto обработчик команды репликации
+ *
+ * Принимает следующие обязательные параметры в запросе:
+ *     * {u16 keylen, u8 key[keylen]} (key[keylen - 1] == '\0');
+ *     * u32 flags;
+ *     * u32 exptime { 0 - без устаревания };
+ *     * u64 version - версия для проверки;
+ *     * u8  value[до конца буфера].
+ *
+ * Для данной команды существует только @a iproto версия.
+ */
+static void
+memcached_replica_cb (struct netmsg_head* _wbuf, struct iproto* _req)
+{
+	assert (_wbuf);
+	assert (_req);
+	assert (!_req->shard_id_translated);
+
+	memcached_statsAddRead (iproto_size (_req));
+	struct netmsg_head wbuf;
+	netmsg_head_init (&wbuf, _wbuf->ctx);
+	struct iproto_retcode* reply = iproto_reply (&wbuf, _req, ERR_CODE_OK);
+
+	@try
+	{
+		struct tbuf req = TBUF (_req->data, _req->data_len, NULL);
+		const char* key = read_cstring_u16 (&req);
+		u32 flags   = read_u32 (&req);
+		u32 exptime = read_u32 (&req);
+		u64 version = read_u64 (&req);
+
+		memcached_replica_do (_req->shard_id, key, flags, exptime, version, tbuf_len (&req), req.ptr, false, &wbuf);
+	}
+	MC_CATCH_SAY_AND_RELEASE_ERROR (false, g_SERVER_ERROR, &wbuf);
+
+	iproto_reply_fixup (&wbuf, reply);
+	netmsg_concat (_wbuf, &wbuf);
+	memcached_statsAddWritten (iproto_reply_size (reply));
 }
 
 /**
@@ -3707,6 +3817,7 @@ memcached_init_finalize (struct iproto_service* _primary, struct iproto_service*
 	service_register_iproto (_primary, MC_REQ_GAT      , memcached_gat_cb     , IPROTO_LOCAL|IPROTO_NO_SHARDS_TRANSLATE);
 	service_register_iproto (_primary, MC_REQ_FLUSH_ALL, memcached_flushAll_cb, IPROTO_LOCAL|IPROTO_NO_SHARDS_TRANSLATE);
 	service_register_iproto (_primary, MC_REQ_STATS    , memcached_stats_cb   , IPROTO_LOCAL|IPROTO_NO_SHARDS_TRANSLATE|IPROTO_NONBLOCK);
+	service_register_iproto (_primary, MC_REQ_REPLICA  , memcached_replica_cb , IPROTO_LOCAL|IPROTO_NO_SHARDS_TRANSLATE);
 
 	//
 	// На вторичном порту регистрируем только обработчики get и stats
