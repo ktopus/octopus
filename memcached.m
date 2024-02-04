@@ -83,7 +83,7 @@ enum MC_Tag
  * копировать полученный результат пользователю без дополнительной обработки.
  */
 #define MEMCACHED_CODE(_) \
-_(MC_REQ_SET, 514) \
+	_(MC_REQ_SET, 514) \
 	_(MC_REQ_ADD, 515) \
 	_(MC_REQ_REPLACE, 516) \
 	_(MC_REQ_CAS, 517) \
@@ -95,7 +95,7 @@ _(MC_REQ_SET, 514) \
 	_(MC_REQ_GAT, 523) \
 	_(MC_REQ_FLUSH_ALL, 524) \
 	_(MC_REQ_STATS, 525) \
-	_(MC_REQ_REPLICA, 600)
+	_(MC_REQ_REPLICA, 550)
 
 /**
  * @brief Генерация кодов сообщений
