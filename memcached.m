@@ -544,7 +544,7 @@ mc_o_write (struct tnt_object* _o, i8 _nover, struct netmsg_head* _wbuf)
  * @brief Упаковка параметров во вновь созданную структуру @a tnt_object{MC_Object}
  *
  * Объекты с распределением 0 должны освобождаться только с использованием
- * sfree.
+ * mc_o_free.
  *
  * Мы всегда устанавливаем @a exptime, чтобы не копить мусор так как не можем
  * реализовать стратегию LRU из-за того, что в этом случае можем получить
@@ -577,6 +577,18 @@ mc_o_new (const char* _key, u32 _flags, u32 _exptime, u64 _version, u32 _vlen, c
 	memcpy (m->data + klen + slen, _value, _vlen);
 
 	return o;
+}
+
+/**
+ * @brief Функция, обратная mc_o_new для удаления объекта
+ *
+ * Данная функция введена для того, чтобы обеспечить единую точку удаления
+ * созданных объектов.
+ */
+static void
+mc_o_free (struct tnt_object* _o)
+{
+	sfree (_o);
 }
 
 /**
@@ -988,14 +1000,13 @@ memcached_free_idx (CStringHash* _index, u32 _blimit)
 		// асинхронностью очистки памяти, в том числе и индекса, для которого
 		// контроль над очисткой не предусмотрен
 		//
-		// Здесь используется именно sfree, а не memcached_oFree, так как
-		// кэша к данному моменту уже нет и это просто отложенная чистка
-		// памяти
+		// Здесь используется именно mc_o_free, а не memcached_oFree, так как
+		// кэша к данному моменту уже нет и это просто отложенная чистка памяти
 		//
 		[_index iterator_init];
 		struct tnt_object* o = [_index iterator_next];
 		[_index remove:o];
-		sfree (o);
+		mc_o_free (o);
 	}
 
 	//
@@ -1092,7 +1103,7 @@ memcached_bytesUsage (Memcached* _self, struct tnt_object* _obj, int _sign)
 }
 
 /**
- * @brief Создать новую запись
+ * @brief Создать новую запись в заданном кэше
  */
 static struct tnt_object*
 memcached_oNew (Memcached* _self, const char* _key, u32 _flags, u32 _exptime,
@@ -1104,11 +1115,14 @@ memcached_oNew (Memcached* _self, const char* _key, u32 _flags, u32 _exptime,
 	return o;
 }
 
+/**
+ * @brief Удалить запись из заданного кэша
+ */
 static void
 memcached_oFree (Memcached* _self, struct tnt_object* _o)
 {
 	memcached_bytesUsage (_self, _o, -1);
-	sfree (_o);
+	mc_o_free (_o);
 }
 
 /**
