@@ -95,7 +95,7 @@ enum MC_Tag
 	_(MC_REQ_GAT, 523) \
 	_(MC_REQ_FLUSH_ALL, 524) \
 	_(MC_REQ_STATS, 525) \
-	_(MC_REQ_REPLICA, 550)
+	_(MC_REQ_STORE, 550)
 
 /**
  * @brief Генерация кодов сообщений
@@ -2150,8 +2150,8 @@ memcached_stats_do (u16 _sid, struct netmsg_head* _wbuf)
  *       строго меньше присланной версии.
  */
 static void
-memcached_replica_do (u16 _sid, const char* _key, u32 _flags, u32 _exptime, u64 _version,
-					  u32 _vlen, const char* _value, bool _noreply, struct netmsg_head* _wbuf)
+memcached_store_do (u16 _sid, const char* _key, u32 _flags, u32 _exptime, u64 _version,
+					u32 _vlen, const char* _value, bool _noreply, struct netmsg_head* _wbuf)
 {
 	assert (_key);
 	assert (_wbuf);
@@ -3575,7 +3575,7 @@ memcached_version (u16 _sid, struct MC_Params* _params, struct netmsg_head* _wbu
 }
 
 /**
- * @brief @a iproto обработчик команды репликации
+ * @brief @a iproto обработчик команды принудительного сохранения данных
  *
  * Принимает следующие обязательные параметры в запросе:
  *     * {u16 keylen, u8 key[keylen]} (key[keylen - 1] == '\0');
@@ -3587,7 +3587,7 @@ memcached_version (u16 _sid, struct MC_Params* _params, struct netmsg_head* _wbu
  * Для данной команды существует только @a iproto версия.
  */
 static void
-memcached_replica_cb (struct netmsg_head* _wbuf, struct iproto* _req)
+memcached_store_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 {
 	assert (_wbuf);
 	assert (_req);
@@ -3606,7 +3606,7 @@ memcached_replica_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 		u32 exptime = read_u32 (&req);
 		u64 version = read_u64 (&req);
 
-		memcached_replica_do (_req->shard_id, key, flags, exptime, version, tbuf_len (&req), req.ptr, false, &wbuf);
+		memcached_store_do (_req->shard_id, key, flags, exptime, version, tbuf_len (&req), req.ptr, false, &wbuf);
 	}
 	MC_CATCH_SAY_AND_RELEASE_ERROR (false, g_SERVER_ERROR, &wbuf);
 
@@ -3817,7 +3817,7 @@ memcached_init_finalize (struct iproto_service* _primary, struct iproto_service*
 	service_register_iproto (_primary, MC_REQ_GAT      , memcached_gat_cb     , IPROTO_LOCAL|IPROTO_NO_SHARDS_TRANSLATE);
 	service_register_iproto (_primary, MC_REQ_FLUSH_ALL, memcached_flushAll_cb, IPROTO_LOCAL|IPROTO_NO_SHARDS_TRANSLATE);
 	service_register_iproto (_primary, MC_REQ_STATS    , memcached_stats_cb   , IPROTO_LOCAL|IPROTO_NO_SHARDS_TRANSLATE|IPROTO_NONBLOCK);
-	service_register_iproto (_primary, MC_REQ_REPLICA  , memcached_replica_cb , IPROTO_LOCAL|IPROTO_NO_SHARDS_TRANSLATE);
+	service_register_iproto (_primary, MC_REQ_STORE    , memcached_store_cb   , IPROTO_LOCAL|IPROTO_NO_SHARDS_TRANSLATE);
 
 	//
 	// На вторичном порту регистрируем только обработчики get и stats
