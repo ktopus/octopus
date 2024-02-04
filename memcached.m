@@ -75,6 +75,33 @@ enum MC_Tag
 };
 
 /**
+ * @brief Коды сообщений @a iproto для реализации протокола Memcached
+ *
+ * @a iproto запросы играют вспомогательную роль для реализации проксирования
+ * запросов к Memcached на лидер шарда. Поэтому они возвращают ровно такой же
+ * результат, как и соответствующие команды Memcached. Это позволяет просто
+ * копировать полученный результат пользователю без дополнительной обработки.
+ */
+#define MEMCACHED_CODE(_) \
+_(MC_REQ_SET, 514) \
+	_(MC_REQ_ADD, 515) \
+	_(MC_REQ_REPLACE, 516) \
+	_(MC_REQ_CAS, 517) \
+	_(MC_REQ_APPEND, 518) \
+	_(MC_REQ_INC, 519) \
+	_(MC_REQ_TOUCH, 520) \
+	_(MC_REQ_DEL, 521) \
+	_(MC_REQ_GET, 522) \
+	_(MC_REQ_GAT, 523) \
+	_(MC_REQ_FLUSH_ALL, 524) \
+	_(MC_REQ_STATS, 525)
+
+/**
+ * @brief Генерация кодов сообщений
+ */
+enum memcached_msg_code ENUM_INITIALIZER(MEMCACHED_CODE);
+
+/**
  * @brief Типы объектов, хранимых в индексе
  */
 enum MC_ObjectType
@@ -101,33 +128,6 @@ enum MC_ObjectType
 	 */
 	MC_PHI = 2
 };
-
-/**
- * @brief Коды сообщений @a iproto для реализации протокола Memcached
- *
- * @a iproto запросы играют вспомогательную роль для реализации проксирования
- * запросов к Memcached на лидер шарда. Поэтому они возвращают ровно такой же
- * результат, как и соответствующие команды Memcached. Это позволяет просто
- * копировать полученный результат пользователю без дополнительной обработки.
- */
-#define MEMCACHED_CODE(_) \
-	_(MC_REQ_SET, 514) \
-	_(MC_REQ_ADD, 515) \
-	_(MC_REQ_REPLACE, 516) \
-	_(MC_REQ_CAS, 517) \
-	_(MC_REQ_APPEND, 518) \
-	_(MC_REQ_INC, 519) \
-	_(MC_REQ_TOUCH, 520) \
-	_(MC_REQ_DEL, 521) \
-	_(MC_REQ_GET, 522) \
-	_(MC_REQ_GAT, 523) \
-	_(MC_REQ_FLUSH_ALL, 524) \
-	_(MC_REQ_STATS, 525)
-
-/**
- * @brief Генерация кодов сообщений
- */
-enum memcached_msg_code ENUM_INITIALIZER(MEMCACHED_CODE);
 
 /**
  * @brief Ключ/значение с дополнительными параметрами для хранения в memcached
@@ -528,7 +528,7 @@ mc_o_version (struct tnt_object* _oo)
 }
 
 /**
- * @brief Вывести объект для передачи ответа
+ * @brief Записать объект в буфер для передачи ответа
  */
 static void
 mc_o_write (struct tnt_object* _o, i8 _nover, struct netmsg_head* _wbuf)
@@ -556,10 +556,24 @@ mc_o_write (struct tnt_object* _o, i8 _nover, struct netmsg_head* _wbuf)
 	}
 
 	//
-	// Здесь будет захвачена ссылка на объект, которая будет отпущена,
-	// когда вывод данных будет завершён
+	// Пишем в выходной буфер значение объекта с проверкой типа и захватом
+	// ссылки на объект (ссылка будет освобождена в коде передачи данных
+	// клиенту после отправки заданного блока данных)
 	//
-	net_add_obj_iov (_wbuf, _o, value, m->vlen);
+	switch (_o->type)
+	{
+		case MC_OBJECT:
+			net_add_obj_iov (_wbuf, _o, value, m->vlen);
+			break;
+
+		default:
+			panic ("%s: unknown tuple type:%"PRIu8, __func__, _o->type);
+			break;
+	}
+
+	//
+	// Пишем финальную строку
+	//
 	MC_ADD_IOV_LIT (g_CRLF, _wbuf);
 }
 
@@ -585,7 +599,13 @@ mc_o_new (const char* _key, u32 _flags, u32 _exptime, u64 _version, u32 _vlen, c
 	int klen = strlen (_key) + 1;
 	int slen = strlen (suffix);
 
-	struct tnt_object* o = object_alloc (MC_OBJECT, 0, sizeof (struct MC_Object) + klen + slen + _vlen);
+	//
+	// При сохранении объекта в выходном буфере с помощью mc_o_write всегда
+	// используется вариант с подсчётом ссылок, поэтому всегда создаём объект
+	// с поддержкой такого поведения (1)
+	//
+	struct tnt_object* o = object_alloc (MC_OBJECT, 1/*USE REF CNT*/, sizeof (struct MC_Object) + klen + slen + _vlen);
+	object_incr_ref (o);
 
 	struct MC_Object* m = mc_o_get (o);
 	m->flags   = _flags;
@@ -606,12 +626,22 @@ mc_o_new (const char* _key, u32 _flags, u32 _exptime, u64 _version, u32 _vlen, c
  * @brief Функция, обратная mc_o_new для удаления объекта
  *
  * Данная функция введена для того, чтобы обеспечить единую точку удаления
- * созданных объектов.
+ * созданных объектов и иметь возможность быстро и без ошибок менять стратегию
+ * создания/удаления объектов.
  */
 static void
 mc_o_free (struct tnt_object* _o)
 {
-	sfree (_o);
+	switch (_o->type)
+	{
+		case MC_OBJECT:
+			object_decr_ref (_o);
+			break;
+
+		default:
+			panic ("%s: unknown tuple type:%"PRIu8, __func__, _o->type);
+			break;
+	}
 }
 
 /**
