@@ -502,17 +502,6 @@ o_mc_get (struct MC_Object* _o)
 }
 
 /**
- * @brief Версия объекта
- */
-static inline u64
-mc_o_version (struct MC_Object* _m)
-{
-	assert (_m);
-
-	return _m->version;
-}
-
-/**
  * @brief Общая длина версии объекта @a MC_Object вместе со всеми данными
  *
  * Это именно длина объекта @a MC_Object без учёта данных для @a tnt_object.
@@ -1337,38 +1326,34 @@ memcached_eraseOneOnly (Memcached* _self, const char* _key)
 		panic ("%s: can't find object with key %s or it is locked", __func__, _key);
 
 	//
-	// Если объект найден
+	// Найденный объект
+	//
+	struct MC_Object* m = (oo) ? mc_o_get (oo) : NULL;
+	u32 exptime = (m) ? m->exptime : 0;
+	u16 uflags  = (m) ? m->uflags  : 0;
+	u16 mflags  = MC_OBJECT_MFLAGS_DELETED;
+	u64 version = (m) ? m->version : 0;
+
+	//
+	// Новая версия объекта
+	//
+	struct tnt_object* no = mc_o_new (mc_o_key (m), uflags, mflags,
+									  exptime, version + 1, 0, NULL);
+
+	//
+	// Заменяем объект в индексе на новую версию с указанием, что объект
+	// удалён
+	//
+	[_self->m_index replace:no];
+	memcached_bytesUsage (_self, no, +1);
+
+	//
+	// Удаляем из памяти предыдущую версию объекта, если она была
 	//
 	if (oo)
 	{
-		//
-		// Найденный объект
-		//
-		struct MC_Object* m = mc_o_get (oo);
-		//
-		// Если объект ещё не удалён
-		//
-		if ((m->mflags&MC_OBJECT_MFLAGS_DELETED) == 0)
-		{
-			//
-			// Новая версия объекта
-			//
-			struct tnt_object* no = mc_o_new (mc_o_key (m), 0, MC_OBJECT_MFLAGS_DELETED,
-											  0, m->version + 1, 0, NULL);
-
-			//
-			// Заменяем объект в индексе на новую версию с указанием, что объект
-			// удалён
-			//
-			[_self->m_index replace:no];
-			memcached_bytesUsage (_self, no, +1);
-
-			//
-			// Удаляем из памяти предыдущую версию объекта
-			//
-			memcached_bytesUsage (_self, oo, -1);
-			mc_o_free (oo);
-		}
+		memcached_bytesUsage (_self, oo, -1);
+		mc_o_free (oo);
 	}
 }
 
@@ -1901,14 +1886,12 @@ memcached_store_local (u16 _sid, u16 _count, struct MC_Object** _nos, u8* _resul
 	Memcached* self = memcached_getSelfByID (_sid, false);
 
 	//
-	// Находим предыдущие версии для всех новых версий объектов
-	//
-	// Нам нужно, чтобы они расположились под теми же индексами, что и новые
-	// версии, поэтому не используем memcached_gets_local
+	// Находим предыдущие версии для всех новых версий объектов пропуская
+	// те позиции, для которых нет новых версий
 	//
 	struct tnt_object* oos[_count] = {};
 	for (u16 i = 0; i < _count; ++i)
-		oos[i] = [self->m_index find:mc_o_key (_nos[i])];
+		oos[i] = _nos[i] ? [self->m_index find:mc_o_key (_nos[i])] : NULL;
 
 	//
 	// Создаём локальные версии объектов из объектов запроса
@@ -1946,7 +1929,7 @@ memcached_store_local (u16 _sid, u16 _count, struct MC_Object** _nos, u8* _resul
 			// FIXME: может выдать предупреждение или всё же ошибку, а не просто
 			//        молча пропустить?
 			//
-			if (mc_o_version (oo) > mc_o_version (_nos[i]))
+			if (oo->version > _nos[i]->version)
 				continue;
 
 			//
@@ -1958,7 +1941,7 @@ memcached_store_local (u16 _sid, u16 _count, struct MC_Object** _nos, u8* _resul
 			// появляться и нужно дать возможность администраторам разрулить их
 			// в ручном режиме
 			//
-			if (mc_o_version (oo) == mc_o_version (_nos[i]))
+			if (oo->version == _nos[i]->version)
 			{
 				//
 				// Сравниваем размеры версий
@@ -1967,7 +1950,7 @@ memcached_store_local (u16 _sid, u16 _count, struct MC_Object** _nos, u8* _resul
 					iproto_raise_fmt (ERR_CODE_BAD_INTEGRITY, "shard:%"PRIu16" object with"
 															  " key:%s and version:%"PRIu64
 															  " has different size",
-									  [[self shard] id], mc_o_key (_nos[i]), mc_o_version (_nos[i]));
+								  [[self shard] id], mc_o_key (_nos[i]), _nos[i]->version);
 
 				//
 				// Сравниваем содержимое версий
@@ -1976,7 +1959,7 @@ memcached_store_local (u16 _sid, u16 _count, struct MC_Object** _nos, u8* _resul
 					iproto_raise_fmt (ERR_CODE_BAD_INTEGRITY, "shard:%"PRIu16" object with"
 															  " key:%s and version:%"PRIu64
 															  " has different content",
-									  [[self shard] id], mc_o_key (_nos[i]), mc_o_version (_nos[i]));
+									  [[self shard] id], mc_o_key (_nos[i]), _nos[i]->version);
 
 				//
 				// Если версии полностью совпадают, то что-либо менять нет смысла
