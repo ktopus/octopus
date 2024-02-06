@@ -29,16 +29,16 @@ static const char g_CRLF[] = CRLF;
  * @brief Конструктор набора параметров команды
  */
 static void
-memcached_paramInit (struct MC_Params* _params)
+memcached_paramInit (struct MC_Param* _params)
 {
 	assert (_params);
 
 	_params->keys     = NULL;
 	_params->noreply  = false;
 	_params->value    = 0;
-	_params->flags    = 0;
+	_params->uflags   = 0;
 	_params->exptime  = 0;
-	_params->delay    = 0;
+	_params->sid      = 0;
 	_params->bytes    = 0;
 	_params->data     = NULL;
 }
@@ -47,7 +47,7 @@ memcached_paramInit (struct MC_Params* _params)
  * @brief Передать клиенту сообщение об ошибке разбора команды
  */
 static void
-memcached_parseError (struct MC_Params *_params, struct netmsg_head* _wbuf)
+memcached_parseError (struct MC_Param *_params, struct netmsg_head* _wbuf)
 {
 	say_warn ("%s: memcached parse error", __func__);
 
@@ -137,7 +137,7 @@ memcached_dispatch (u16 _sid, int _fd, struct tbuf* _rbuf, struct netmsg_head* _
 	//
 	// Параметры выполняемой команды
 	//
-	struct MC_Params params;
+	struct MC_Param params;
 	memcached_paramInit (&params);
 
 	say_debug ("%s, %s'", __func__, memcached_quote (p, (int)(pe - p)));
@@ -278,19 +278,19 @@ memcached_dispatch (u16 _sid, int _fd, struct tbuf* _rbuf, struct netmsg_head* _
 		key       = printable >kmark;
 		keys      = printable >ksmark;
 		exptime   = digit+ >{ mark = p; } %exptime;
-		flags     = digit+ >{ mark = p; } %{ params.flags = memcached_natoq (mark, p); };
+		uflags    = digit+ >{ mark = p; } %{ params.uflags = memcached_natoq (mark, p); };
 		bytes     = digit+ >{ mark = p; } %{ params.bytes = memcached_natoq (mark, p); };
 		value     = digit+ >{ mark = p; } %{ params.value = memcached_natoq (mark, p); };
-		delay     = digit+ >{ mark = p; } %{ params.delay = memcached_natoq (mark, p); };
+		sid       = digit+ >{ mark = p; } %{ params.sid = memcached_natoq (mark, p); };
 		eol       = "\r\n" @{ ++p; };
 		spc       = " "+;
 		noreply   = (spc "noreply"i %{ params.noreply = true; })?;
-		store     = spc key spc flags spc exptime spc bytes noreply eol;
+		store     = spc key spc uflags spc exptime spc bytes noreply eol;
 
 		set       = "set"i store @read @done @{ memcached_set (_sid, &params, _wbuf); };
 		add       = "add"i store @read @done @{ memcached_add (_sid, &params, _wbuf); };
 		replace   = "replace"i store @read @done @{ memcached_replace (_sid, &params, _wbuf); };
-		cas       = "cas"i spc key spc flags spc exptime spc bytes spc value noreply spc? eol @read @done @{ memcached_cas (_sid, &params, _wbuf); };
+		cas       = "cas"i spc key spc uflags spc exptime spc bytes spc value noreply spc? eol @read @done @{ memcached_cas (_sid, &params, _wbuf); };
 		append    = "append"i store @read @done @{ memcached_append (_sid, &params, 1, _wbuf); };
 		prepend   = "prepend"i store @read @done @{ memcached_append (_sid, &params, -1, _wbuf); };
 		incr      = "incr"i spc key spc value noreply spc? eol @done @{ memcached_inc (_sid, &params, 1, _wbuf); };
@@ -301,8 +301,8 @@ memcached_dispatch (u16 _sid, int _fd, struct tbuf* _rbuf, struct netmsg_head* _
 		gets      = "gets"i spc keys spc? eol @done @{ memcached_get (_sid, &params, -1, _wbuf); };
 		gat       = "gat"i spc exptime spc keys spc? eol @done @{ memcached_gat (_sid, &params, 1, _wbuf); };
 		gats      = "gats"i spc exptime spc keys spc? eol @done @{ memcached_gat (_sid, &params, -1, _wbuf); };
-		flush_all = "flush_all"i (spc delay)? noreply spc? eol @done @{ memcached_flushAll (_sid, &params, _wbuf); };
-		stats     = "stats"i eol @done @{ memcached_stats (_sid, &params, _wbuf); };
+		flush_all = "flush_all"i spc sid noreply spc? eol @done @{ memcached_flushAll (_sid, &params, _wbuf); };
+		stats     = "stats"i spc sid eol @done @{ memcached_stats (_sid, &params, _wbuf); };
 		version   = "version"i eol @done @{ memcached_version (_sid, &params, _wbuf); };
 		quit      = "quit"i eol @done @{ return -1; };
 
