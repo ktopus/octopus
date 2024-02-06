@@ -153,9 +153,23 @@ enum MC_ObjectType
  */
 /** @{*/
 /**
- * @brief Объект удалён
+ * @brief Данная версия объекта отмечает его удаление
+ *
+ * Объект с данным флагом может удалить из кэша только тот шард, на котором
+ * он в итоге должен находится. Остальные шарды должны его туда переместить,
+ * чтобы заменить им возможно имеющуюся там версию и проставить флаг MOVED.
+ * Удаление такой версии объекта не тем шардом может привести к тому, что
+ * где-то останется более старая версия, которая не была удалена и она станет
+ * вновь актуальной.
  */
 #define MC_OBJECT_MFLAGS_DELETED (1 << 0)
+/**
+ * @brief Для данной версии объекта есть копия на другом шарде
+ *
+ * Объект с данным флагом можно удалить из кэша шарда, так как где-то точно
+ * есть его актуальная копия.
+ */
+#define MC_OBJECT_MFLAGS_MOVED (1 << 1)
 /** @}*/
 
 /**
@@ -482,6 +496,8 @@ mc_o_get (struct tnt_object* _o)
 static inline struct tnt_object*
 o_mc_get (struct MC_Object* _o)
 {
+	assert (_o);
+
 	return container_of ((void*)_o, struct tnt_object, data);
 }
 
@@ -489,9 +505,11 @@ o_mc_get (struct MC_Object* _o)
  * @brief Версия объекта
  */
 static inline u64
-mc_o_version (struct tnt_object* _o)
+mc_o_version (struct MC_Object* _m)
 {
-	return _o ? mc_o_get (_o)->version : 0;
+	assert (_m);
+
+	return _m->version;
 }
 
 /**
@@ -502,7 +520,9 @@ mc_o_version (struct tnt_object* _o)
 static inline int
 mc_o_len (const struct MC_Object* _m)
 {
-	return (_m) ? (sizeof (*_m) + _m->klen + _m->slen + _m->vlen) : 0;
+	assert (_m);
+
+	return sizeof (*_m) + _m->klen + _m->slen + _m->vlen;
 }
 
 /**
@@ -512,7 +532,9 @@ mc_o_len (const struct MC_Object* _m)
 static inline const char*
 mc_o_key (const struct MC_Object* _m)
 {
-	return (_m) ? _m->data : NULL;
+	assert (_m);
+
+	return _m->data;
 }
 
 /**
@@ -521,7 +543,9 @@ mc_o_key (const struct MC_Object* _m)
 static inline const char*
 mc_o_sfx (const struct MC_Object* _m)
 {
-	return (_m) ? (_m->data + _m->klen) : NULL;
+	assert (_m);
+
+	return _m->data + _m->klen;
 }
 
 /**
@@ -530,16 +554,48 @@ mc_o_sfx (const struct MC_Object* _m)
 static inline const char*
 mc_o_val (const struct MC_Object* _m)
 {
-	return (_m) ? (_m->data + _m->klen + _m->slen) : NULL;
+	assert (_m);
+
+	return _m->data + _m->klen + _m->slen;
 }
 
 /**
- * @brief Является ли данная версия объекта актуальной
+ * @brief Удалена ли данная версия объекта
+ */
+static inline bool
+mc_o_deleted (struct MC_Object* _m)
+{
+	assert (_m);
+
+	return _m->mflags&MC_OBJECT_MFLAGS_DELETED;
+}
+
+/**
+ * @brief Имеется ли для данной версии объекта копия на другом шарде
+ */
+static inline bool
+mc_o_moved (struct MC_Object* _m)
+{
+	assert (_m);
+
+	return _m->mflags&MC_OBJECT_MFLAGS_MOVED;
+}
+
+/**
+ * @brief Истёкло ли время жизни данной версии объекта
+ *
+ * Такие объекты могут быть удалены из кэша только шардами, которым на которых
+ * они в итоге должны быть размещены, по аналогии с флагом *_DELETED. Так как
+ * возможно где-то есть более старая версия данного объекта, но с большим
+ * временем жизни и удаление такого объекта может привести к тому, что та
+ * версия вновь станет актуальной.
  */
 static inline bool
 mc_o_expired (struct MC_Object* _m)
 {
-	return (_m && ((_m->mflags&MC_OBJECT_MFLAGS_DELETED) || (!cfg.memcached_no_expire && (_m->exptime != 0) && (_m->exptime < ev_now ()))));
+	assert (_m);
+
+	return !cfg.memcached_no_expire && (_m->exptime != 0) && (_m->exptime < ev_now ());
 }
 
 /**
@@ -558,7 +614,7 @@ mc_o_expired (struct MC_Object* _m)
 static void
 mc_o_write (struct MC_Object* _o, i8 _nover, struct netmsg_head* _wbuf)
 {
-	assert (_o);
+	assert (_o && !mc_o_deleted (_o) && !mc_o_moved (_o) && !mc_o_expired (_o));
 	assert (_wbuf);
 
 	const char* key     = mc_o_key (_o);
@@ -601,19 +657,18 @@ mc_o_write (struct MC_Object* _o, i8 _nover, struct netmsg_head* _wbuf)
  *        заданном буфере
  */
 static struct MC_Object*
-mc_o_construct (struct tbuf* _out,
-				const char* _key, u16 _uflags, u16 _mflags, u32 _exptime, u64 _version,
-				u32 _vlen, const char* _value)
+mc_o_construct (struct tbuf* _out, const char* _key, u16 _uflags, u16 _mflags,
+				u32 _exptime, u64 _version, u32 _vlen, const char* _value)
 {
 	assert (_out);
 	assert (_key);
 	assert ((_mflags == MC_OBJECT_MFLAGS_DELETED) || (_vlen > 0));
 
 	//
-	// Вычисляем время устаревания версии объекта
+	// Корректируем время устаревания версии объекта
 	//
-	if ((_mflags != MC_OBJECT_MFLAGS_DELETED) && (_exptime == 0))
-		_exptime = (cfg.memcached_expire_force > 0) ? cfg.memcached_expire_force*24*60*60 + ev_now () : 0;
+	if ((_exptime == 0) && (cfg.memcached_expire_force > 0))
+		_exptime = ev_now () + cfg.memcached_expire_force*24*60*60;
 
 	//
 	// Формируем суффикс объекта
@@ -626,7 +681,7 @@ mc_o_construct (struct tbuf* _out,
 	//
 	int klen = strlen (_key) + 1/*завершающий '\0'*/;
 	int slen = strlen (suffix);
-	int vlen = (((_mflags&MC_OBJECT_MFLAGS_DELETED) == 0) && (_vlen > 0) && _value) ? _vlen : 0;
+	int vlen = ((_vlen > 0) && _value) ? _vlen : 0;
 
 	//
 	// Теперь можно зарезервировать достаточно памяти под версию объекта
@@ -1522,7 +1577,13 @@ memcached_gets_local (u16 _sid, const u8* _keys, struct MC_Object** _oos)
 		// Находим объект по ключу из списка
 		//
 		struct tnt_object* o = [self->m_index find:key];
-		_oos[i] = (o) ? mc_o_get (o) : NULL;
+		//
+		// Если найденная версия объекта не имеет копий на других шардах, то
+		// возвращаем её
+		//
+		struct MC_Object* m = (o) ? mc_o_get (o) : NULL;
+		if (m && !mc_o_moved (m))
+			_oos[i] = m;
 
 		//
 		// Подсчитываем число найденных и не найденных объектов
@@ -1542,6 +1603,66 @@ memcached_gets_local (u16 _sid, const u8* _keys, struct MC_Object** _oos)
 	// Возвращаем число обработанных ключей
 	//
 	return i;
+}
+
+/**
+ * @brief @a iproto обработчик команды получения объектов для заданного
+ *        списка ключей
+ *
+ * Список ключей должен быть в формате, возвращаемом функцией memcached_keysparse.
+ *
+ * Возвращает:
+ *     * u16 count, который должен быть равен count запроса;
+ *     * [count]{u8 found; если (found) то дополнительно возвращается MC_Object}.
+ */
+static void
+memcached_gets_cb (struct netmsg_head* _wbuf, struct iproto* _req)
+{
+	assert (_wbuf);
+	assert (_req);
+	assert (!_req->shard_id_translated);
+
+	//
+	// Ключи из запроса
+	//
+	// FIXME: необходимо как-то проверять выход за границы памяти запроса
+	//
+	const u8* keys = _req->data;
+
+	//
+	// Выполняем локальный поиск данных
+	//
+	// Локальная функция гарантировано возвращает указатели на объекты, память
+	// которых управляется с помощью подсчёта ссылок. Поэтому далее можно
+	// использовать вывод в буфер с помощью net_add_obj_iov
+	//
+	u16 kcount = memcached_keyscount (keys);
+	struct MC_Object* oos[kcount] = {};
+	u16 count = memcached_gets_local (_req->shard_id, keys, oos);
+	assert (count == kcount);
+
+	//
+	// Формируем ответ клиенту
+	//
+	struct iproto_retcode* reply = iproto_reply (_wbuf, _req, ERR_CODE_OK);
+	net_add_iov_dup (_wbuf, &count, sizeof (count));
+	for (u16 i = 0; i < count; ++i)
+	{
+		if (oos[i])
+		{
+			static const u8 found = 1;
+
+			net_add_iov (_wbuf, &found, sizeof (found));
+			net_add_obj_iov (_wbuf, o_mc_get (oos[i]), oos[i], mc_o_len (oos[i]));
+		}
+		else
+		{
+			static const u8 found = 0;
+
+			net_add_iov (_wbuf, &found, sizeof (found));
+		}
+	}
+	iproto_reply_fixup (_wbuf, reply);
 }
 
 /**
@@ -1643,6 +1764,58 @@ memcached_gets_op_local (u16 _sid, const u8* _keys, struct MC_OP* _ops)
 	}
 
 	return count;
+}
+
+/**
+ * @brief @a iproto обработчик команды получения параметров объектов для
+ *        заданного списка ключей
+ *
+ * Список ключей должен быть в формате, возвращаемом функцией memcached_keysparse.
+ *
+ * Возвращает:
+ *     * u16 count, который должен быть равен count запроса;
+ *     * [count]{found, если (found), то дополнительно передаются остальные
+ *               данные из MC_OP в заданном там порядке}.
+ */
+static void
+memcached_gets_op_cb (struct netmsg_head* _wbuf, struct iproto* _req)
+{
+	assert (_wbuf);
+	assert (_req);
+	assert (!_req->shard_id_translated);
+
+	//
+	// Ключи из запроса
+	//
+	// FIXME: необходимо как-то проверять выход за границы памяти запроса
+	//
+	const u8* keys = _req->data;
+
+	//
+	// Выполняем локальный поиск данных
+	//
+	u16 kcount = memcached_keyscount (keys);
+	struct MC_OP ops[kcount] = {};
+	u16 count = memcached_gets_op_local (_req->shard_id, keys, ops);
+	assert (kcount == count);
+
+	//
+	// Формируем ответ клиенту
+	//
+	struct iproto_retcode* reply = iproto_reply (_wbuf, _req, ERR_CODE_OK);
+	net_add_iov_dup (_wbuf, &count, sizeof (count));
+	for (u16 i = 0; i < count; ++i)
+	{
+		net_add_iov_dup (_wbuf, &ops[i].found, sizeof (ops[i].found));
+		if (ops[i].found)
+		{
+			net_add_iov_dup (_wbuf, &ops[i].exptime, sizeof (ops[i].exptime));
+			net_add_iov_dup (_wbuf, &ops[i].uflags , sizeof (ops[i].uflags));
+			net_add_iov_dup (_wbuf, &ops[i].mflags , sizeof (ops[i].mflags));
+			net_add_iov_dup (_wbuf, &ops[i].version, sizeof (ops[i].version));
+		}
+	}
+	iproto_reply_fixup (_wbuf, reply);
 }
 
 /**
@@ -1750,49 +1923,66 @@ memcached_store_local (u16 _sid, u16 _count, struct MC_Object** _nos, u8* _resul
 			continue;
 
 		//
-		// Если предыдущая версия старше новой, то её пропускаем
+		// Если объект найден и для него нет копии в другом шарде, то нужно
+		// проверить условия
 		//
-		// Здесь нельзя проверять, что новая версия имеет номер на единицу
-		// больше предыдущей, так как в мультишардинговой распределённой
-		// конфигурации нет гарантии, что предыдущая версия находится на
-		// мастер-шарде (она могла уже уехать на другой шард)
+		// Разрешаем замену перемещённых версий, так как они не участвуют в
+		// формировании цепочки версий и это может быть объект, который в итоге
+		// был удалён и соответственно его версионирование началось заново
 		//
-		if (mc_o_version (oos[i]) > _nos[i]->version)
-			continue;
-
-		//
-		// Отдельная проверка для случая совпадения версий объектов
-		//
-		// Объекты с равными ключами и версиями должны полностью совпадать.
-		// Одако на случай несовпадения не падаем на assert, а выбрасываем
-		// исключение, так как пока не доказано, что такие ситуации не могут
-		// появляться и нужно дать возможность администраторам разрулить их
-		// в ручном режиме
-		//
-		if (oos[i] && (mc_o_get (oos[i])->version == _nos[i]->version))
+		if (oos[i] && !mc_o_moved (mc_o_get (oos[i])))
 		{
-			//
-			// Сравниваем размеры версий
-			//
-			if (mc_o_len (mc_o_get (oos[i])) != mc_o_len (_nos[i]))
-				iproto_raise_fmt (ERR_CODE_BAD_INTEGRITY, "shard:%"PRIu16" object with"
-														  " key:%s and version:%"PRIu64
-														  " has different size",
-								  [[self shard] id], mc_o_key (_nos[i]), _nos[i]->version);
+			struct MC_Object* oo = mc_o_get (oos[i]);
 
 			//
-			// Сравниваем содержимое версий
+			// Если имеющаяся версия старше присланной, то ничего менять
+			// нельзя
 			//
-			if (memcmp (mc_o_get (oos[i]), _nos[i], mc_o_len (_nos[i])) != 0)
-				iproto_raise_fmt (ERR_CODE_BAD_INTEGRITY, "shard:%"PRIu16" object with"
-														  " key:%s and version:%"PRIu64
-														  " has different content",
-								  [[self shard] id], mc_o_key (_nos[i]), _nos[i]->version);
+			// Здесь нельзя проверять, что новая версия имеет номер на единицу
+			// больше предыдущей, так как в мультишардинговой распределённой
+			// конфигурации нет гарантии, что предыдущая версия находится на
+			// мастер-шарде (она могла уже уехать на другой шард)
+			//
+			// FIXME: может выдать предупреждение или всё же ошибку, а не просто
+			//        молча пропустить?
+			//
+			if (mc_o_version (oo) > mc_o_version (_nos[i]))
+				continue;
 
 			//
-			// Если версии полностью совпадают, то что-либо менять нет смысла
+			// Если у объектов совпадают версии, то они должны быть равны
 			//
-			continue;
+			// Объекты с равными ключами и версиями должны полностью совпадать,
+			// одако на случай несовпадения не падаем на assert, а выбрасываем
+			// исключение, так как пока не доказано, что такие ситуации не могут
+			// появляться и нужно дать возможность администраторам разрулить их
+			// в ручном режиме
+			//
+			if (mc_o_version (oo) == mc_o_version (_nos[i]))
+			{
+				//
+				// Сравниваем размеры версий
+				//
+				if (mc_o_len (oo) != mc_o_len (_nos[i]))
+					iproto_raise_fmt (ERR_CODE_BAD_INTEGRITY, "shard:%"PRIu16" object with"
+															  " key:%s and version:%"PRIu64
+															  " has different size",
+									  [[self shard] id], mc_o_key (_nos[i]), mc_o_version (_nos[i]));
+
+				//
+				// Сравниваем содержимое версий
+				//
+				if (memcmp (oo, _nos[i], mc_o_len (_nos[i])) != 0)
+					iproto_raise_fmt (ERR_CODE_BAD_INTEGRITY, "shard:%"PRIu16" object with"
+															  " key:%s and version:%"PRIu64
+															  " has different content",
+									  [[self shard] id], mc_o_key (_nos[i]), mc_o_version (_nos[i]));
+
+				//
+				// Если версии полностью совпадают, то что-либо менять нет смысла
+				//
+				continue;
+			}
 		}
 
 		//
@@ -1804,12 +1994,12 @@ memcached_store_local (u16 _sid, u16 _count, struct MC_Object** _nos, u8* _resul
 	}
 
 	//
-	// Выполняем замену версий объектов одной транзакцией
+	// Выполняем замену версий объектов одной транзакцией с записью в журнал
 	//
 	memcached_addOrReplace (self, oos, nos, _count);
 
 	//
-	// Увеличиваем число выполненых команд
+	// Увеличиваем число выполненых транзакций
 	//
 	++self->m_stats.cmd_set;
 
@@ -1823,6 +2013,76 @@ memcached_store_local (u16 _sid, u16 _count, struct MC_Object** _nos, u8* _resul
 	// Размер сохранённых результатов _result
 	//
 	return _count;
+}
+
+/**
+ * @brief @a iproto обработчик команды сохранения новый версий объектов
+ *
+ * Принимает следующие обязательные параметры в запросе:
+ *     * u16 count;
+ *     * список из count записей в начале которой идёт признак u8 found,
+ *       а далее, если (found != 0), то идут данные MC_Object.
+ *
+ * Возвращаемый ответ:
+ *     * ERR_CODE_OK:
+ *         * u16 count, который должен быть равен count запроса;
+ *         * u8[count](0 - объект не сохранён, 1 - добавлен, 2 - заменён).
+ */
+static void
+memcached_store_cb (struct netmsg_head* _wbuf, struct iproto* _req)
+{
+	assert (_wbuf);
+	assert (_req);
+	assert (!_req->shard_id_translated);
+
+	//
+	// Буфер для чтения запроса
+	//
+	struct tbuf req = TBUF (_req->data, _req->data_len, NULL);
+
+	//
+	// Число объектов в запросе
+	//
+	u16 count = read_u16 (&req);
+	if (count > 0)
+	{
+		//
+		// Размечаем объекты в запросе
+		//
+		struct MC_Object* ros[count] = {};
+		for (u16 i = 0; i < count; ++i)
+		{
+			u8 found = read_u8 (&req);
+			if (found)
+			{
+				if (tbuf_len (&req) < sizeof (struct MC_Object))
+				tbuf_too_short ();
+				ros[i] = read_bytes (&req, mc_o_len ((struct MC_Object*)req.ptr));
+			}
+		}
+
+		//
+		// Сохраняем полученные объекты локально
+		//
+		u8 result[count] = {};
+		memcached_store_local (_req->shard_id, count, ros, result);
+
+		//
+		// Формируем ответ клиенту
+		//
+		struct iproto_retcode* reply = iproto_reply (_wbuf, _req, ERR_CODE_OK);
+		net_add_iov_dup (_wbuf, &count, sizeof (count));
+		net_add_iov_dup (_wbuf, result, count);
+		iproto_reply_fixup (_wbuf, reply);
+		return;
+	}
+
+	//
+	// Если данных нет, то возвращаем нулевой результат
+	//
+	struct iproto_retcode* reply = iproto_reply (_wbuf, _req, ERR_CODE_OK);
+	net_add_iov_dup (_wbuf, &count, sizeof (count));
+	iproto_reply_fixup (_wbuf, reply);
 }
 
 /**
@@ -2119,25 +2379,27 @@ memcached_balancer (va_list _ap)
 			// }
 
 			//
-			// Далее следует часть, которая работает на всех инстансах шарда
+			// Если объект заблокирован для модификации или его кто-то
+			// ждёт, то пропускаем его, попробуем удалить в следующий
+			// раз
 			//
-			// Удалять можно только объекты с признаком DELETED только если
-			// они должны размещаться на даном шарде
+			if (o->flags&(LOCKED|YIELD))
+				continue;
+
+			//
+			// Далее следует часть, которая работает на всех инстансах шарда
 			//
 			// FIXME: возможно так же нужно помещать удаляемые записи в пакет
 			//        для обработки, чтобы в дальнейшем их обработать после
 			//        отправки пакета для переноса, но до начала обработки
 			//        ответа (ещё большая параллелизация)
 			//
-			if (!o || !mc_o_expired (mc_o_get (o)))
-				continue;
 
 			//
-			// Если объект заблокирован для модификации или его кто-то
-			// ждёт, то пропускаем его, попробуем удалить в следующий
-			// раз. Объекты "привидения" (GHOST) тоже удаляем
+			// Если объект не имеет копий на других шардах и у него ещё не
+			// истёк срок жизни, то его удалять из кэша не надо
 			//
-			if (o->flags&(LOCKED|YIELD))
+			if (!mc_o_moved (mc_o_get (o)) && !mc_o_expired (mc_o_get (o)))
 				continue;
 
 			//
@@ -2383,66 +2645,6 @@ free
 @end
 
 /**
- * @brief @a iproto обработчик команды получения объектов для заданного
- *        списка ключей
- *
- * Список ключей должен быть в формате, возвращаемом функцией memcached_keysparse.
- *
- * Возвращает:
- *     * u16 count, который должен быть равен count запроса;
- *     * [count]{u8 found; если (found) то дополнительно возвращается MC_Object}.
- */
-static void
-memcached_gets_cb (struct netmsg_head* _wbuf, struct iproto* _req)
-{
-	assert (_wbuf);
-	assert (_req);
-	assert (!_req->shard_id_translated);
-
-	//
-	// Ключи из запроса
-	//
-	// FIXME: необходимо как-то проверять выход за границы памяти запроса
-	//
-	const u8* keys = _req->data;
-
-	//
-	// Выполняем локальный поиск данных
-	//
-	// Локальная функция гарантировано возвращает указатели на объекты, память
-	// которых управляется с помощью подсчёта ссылок. Поэтому далее можно
-	// использовать вывод в буфер с помощью net_add_obj_iov
-	//
-	u16 kcount = memcached_keyscount (keys);
-	struct MC_Object* oos[kcount] = {};
-	u16 count = memcached_gets_local (_req->shard_id, keys, oos);
-	assert (count == kcount);
-
-	//
-	// Формируем ответ клиенту
-	//
-	struct iproto_retcode* reply = iproto_reply (_wbuf, _req, ERR_CODE_OK);
-	net_add_iov_dup (_wbuf, &count, sizeof (count));
-	for (u16 i = 0; i < count; ++i)
-	{
-		if (oos[i])
-		{
-			static const u8 found = 1;
-
-			net_add_iov (_wbuf, &found, sizeof (found));
-			net_add_obj_iov (_wbuf, o_mc_get (oos[i]), oos[i], mc_o_len (oos[i]));
-		}
-		else
-		{
-			static const u8 found = 0;
-
-			net_add_iov (_wbuf, &found, sizeof (found));
-		}
-	}
-	iproto_reply_fixup (_wbuf, reply);
-}
-
-/**
  * @brief Выполнить запрос объектов по заданному списку ключей в заданном
  *        шарде
  *
@@ -2490,58 +2692,6 @@ memcached_gets (u16 _sid, const u8* _keys, struct MC_Object** _oos)
 }
 
 /**
- * @brief @a iproto обработчик команды получения параметров объектов для
- *        заданного списка ключей
- *
- * Список ключей должен быть в формате, возвращаемом функцией memcached_keysparse.
- *
- * Возвращает:
- *     * u16 count, который должен быть равен count запроса;
- *     * [count]{found, если (found), то дополнительно передаются остальные
- *               данные из MC_OP в заданном там порядке}.
- */
-static void
-memcached_gets_op_cb (struct netmsg_head* _wbuf, struct iproto* _req)
-{
-	assert (_wbuf);
-	assert (_req);
-	assert (!_req->shard_id_translated);
-
-	//
-	// Ключи из запроса
-	//
-	// FIXME: необходимо как-то проверять выход за границы памяти запроса
-	//
-	const u8* keys = _req->data;
-
-	//
-	// Выполняем локальный поиск данных
-	//
-	u16 kcount = memcached_keyscount (keys);
-	struct MC_OP ops[kcount] = {};
-	u16 count = memcached_gets_op_local (_req->shard_id, keys, ops);
-	assert (kcount == count);
-
-	//
-	// Формируем ответ клиенту
-	//
-	struct iproto_retcode* reply = iproto_reply (_wbuf, _req, ERR_CODE_OK);
-	net_add_iov_dup (_wbuf, &count, sizeof (count));
-	for (u16 i = 0; i < count; ++i)
-	{
-		net_add_iov_dup (_wbuf, &ops[i].found, sizeof (ops[i].found));
-		if (ops[i].found)
-		{
-			net_add_iov_dup (_wbuf, &ops[i].exptime, sizeof (ops[i].exptime));
-			net_add_iov_dup (_wbuf, &ops[i].uflags , sizeof (ops[i].uflags));
-			net_add_iov_dup (_wbuf, &ops[i].mflags , sizeof (ops[i].mflags));
-			net_add_iov_dup (_wbuf, &ops[i].version, sizeof (ops[i].version));
-		}
-	}
-	iproto_reply_fixup (_wbuf, reply);
-}
-
-/**
  * @brief Выполнить запрос параметров объектов по заданному списку ключей в
  *        заданном шарде
  *
@@ -2571,76 +2721,6 @@ memcached_gets_op (u16 _sid, const u8* _keys, struct MC_OP* _ops)
 	// Иначе пытаемся запросить лидера шарда
 	//
 	return memcached_gets_op_remote (_sid, _keys, _ops);
-}
-
-/**
- * @brief @a iproto обработчик команды сохранения новый версий объектов
- *
- * Принимает следующие обязательные параметры в запросе:
- *     * u16 count;
- *     * список из count записей в начале которой идёт признак u8 found,
- *       а далее, если (found != 0), то идут данные MC_Object.
- *
- * Возвращаемый ответ:
- *     * ERR_CODE_OK:
- *         * u16 count, который должен быть равен count запроса;
- *         * u8[count](0 - объект не сохранён, 1 - добавлен, 2 - заменён).
- */
-static void
-memcached_store_cb (struct netmsg_head* _wbuf, struct iproto* _req)
-{
-	assert (_wbuf);
-	assert (_req);
-	assert (!_req->shard_id_translated);
-
-	//
-	// Буфер для чтения запроса
-	//
-	struct tbuf req = TBUF (_req->data, _req->data_len, NULL);
-
-	//
-	// Число объектов в запросе
-	//
-	u16 count = read_u16 (&req);
-	if (count > 0)
-	{
-		//
-		// Размечаем объекты в запросе
-		//
-		struct MC_Object* ros[count] = {};
-		for (u16 i = 0; i < count; ++i)
-		{
-			u8 found = read_u8 (&req);
-			if (found)
-			{
-				if (tbuf_len (&req) < sizeof (struct MC_Object))
-					tbuf_too_short ();
-				ros[i] = read_bytes (&req, mc_o_len ((struct MC_Object*)req.ptr));
-			}
-		}
-
-		//
-		// Сохраняем полученные объекты локально
-		//
-		u8 result[count] = {};
-		memcached_store_local (_req->shard_id, count, ros, result);
-
-		//
-		// Формируем ответ клиенту
-		//
-		struct iproto_retcode* reply = iproto_reply (_wbuf, _req, ERR_CODE_OK);
-		net_add_iov_dup (_wbuf, &count, sizeof (count));
-		net_add_iov_dup (_wbuf, result, count);
-		iproto_reply_fixup (_wbuf, reply);
-		return;
-	}
-
-	//
-	// Если данных нет, то возвращаем нулевой результат
-	//
-	struct iproto_retcode* reply = iproto_reply (_wbuf, _req, ERR_CODE_OK);
-	net_add_iov_dup (_wbuf, &count, sizeof (count));
-	iproto_reply_fixup (_wbuf, reply);
 }
 
 /**
@@ -3334,7 +3414,7 @@ memcached_get (u16 _sid, struct MC_Param* _param, i8 _nover, struct netmsg_head*
 			//
 			// Объект должен быть актуален
 			//
-			if (!mc_o_expired (oos[i]))
+			if (oos[i] && !mc_o_deleted (oos[i]) && !mc_o_expired (oos[i]))
 				mc_o_write (oos[i], _nover, _wbuf);
 		}
 
@@ -3384,7 +3464,7 @@ memcached_gat (u16 _sid, struct MC_Param* _param, i8 _nover, struct netmsg_head*
 			//
 			// Новые версии создаются только для актуальных объектов
 			//
-			if (!mc_o_expired (oos[i]))
+			if (oos[i] && !mc_o_deleted (oos[i]) && !mc_o_expired (oos[i]))
 			{
 				struct tbuf bno = TBUF (NULL, 0, fiber->pool);
 				nos[i] = mc_o_construct (&bno, mc_o_key (oos[i]), oos[i]->uflags, 0,
