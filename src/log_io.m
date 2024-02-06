@@ -967,7 +967,7 @@ write_cstring_u8 (struct tbuf* _b, const char* _s)
 {
 	int slen = _s ? (strlen (_s) + 1) : 0;
 	if ((slen + 1) > UINT8_MAX)
-		raise_fast ("can't pack string '%s' len into u16", _s);
+		raise_fmt ("can't pack string '%s' len into u16", _s);
 
 	write_u8 (_b, slen);
 	if (slen > 0)
@@ -983,7 +983,7 @@ read_cstring_u8 (struct tbuf* _b)
 
 	const char* s = read_bytes (_b, slen);
 	if (s[slen - 1] != '\0')
-		raise_fast ("string '%.*s' is not '\0' terminated", (int)slen, s);
+		raise_fmt ("string '%.*s' is not '\\0' terminated", (int)slen, s);
 
 	return s;
 }
@@ -993,7 +993,7 @@ write_cstring_u16 (struct tbuf* _b, const char* _s)
 {
 	int slen = _s ? (strlen (_s) + 1) : 0;
 	if ((slen + 1) > UINT16_MAX)
-		raise_fast ("can't pack string '%s' len into u16", _s);
+		raise_fmt ("can't pack string '%s' len into u16", _s);
 
 	write_u16 (_b, slen);
 	if (slen > 0)
@@ -1009,7 +1009,7 @@ read_cstring_u16 (struct tbuf* _b)
 
 	const char* s = read_bytes (_b, slen);
 	if (s[slen - 1] != '\0')
-		raise_fast ("string '%.*s' is not '\0' terminated", (int)slen, s);
+		raise_fmt ("string '%.*s' is not '\\0' terminated", (int)slen, s);
 
 	return s;
 }
