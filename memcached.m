@@ -2190,6 +2190,23 @@ memcached_flushAll_local (u16 _sid)
 }
 
 /**
+ * @brief @a iproto обработчик команды FLUSH_ALL
+ *
+ * Данный обработчик всегда выполняется для того шарда, к которому пришёл
+ * запрос.
+ */
+static void
+memcached_flushAll_cb (struct netmsg_head* _wbuf, struct iproto* _req)
+{
+	assert (_wbuf);
+	assert (_req);
+	assert (!_req->shard_id_translated);
+
+	memcached_flushAll_local (_req->shard_id);
+	iproto_reply_small (_wbuf, _req, ERR_CODE_OK);
+}
+
+/**
  * @brief Запрос на выполнение команды FLUSH ALL на лидере заданного шарда
  */
 static int
@@ -2230,6 +2247,28 @@ memcached_stats_local (u16 _sid, struct tbuf* _out)
 	tbuf_append_lit (_out, g_END);
 
 	return 0;
+}
+
+/**
+ * @brief @a iproto обработчик команды STATS
+ *
+ * Никаких параметров не принимает. Данная команда как внутренняя
+ * не используется, однако она реализована для возможных средств
+ * контроля и сбора статистики о работе серверов.
+ */
+static void
+memcached_stats_cb (struct netmsg_head* _wbuf, struct iproto* _req)
+{
+	assert (_wbuf);
+	assert (_req);
+	assert (!_req->shard_id_translated);
+
+	struct tbuf out = TBUF (NULL, 0, fiber->pool);
+	memcached_stats_local (_req->shard_id, &out);
+
+	struct iproto_retcode* reply = iproto_reply (_wbuf, _req, ERR_CODE_OK);
+	net_add_iov (_wbuf, out.ptr, tbuf_len (&out));
+	iproto_reply_fixup (_wbuf, reply);
 }
 
 /**
@@ -3482,23 +3521,6 @@ memcached_gat (u16 _sid, struct MC_Param* _param, i8 _nover, struct netmsg_head*
 	MC_CATCH_SAY_AND_RELEASE_ERROR (false, g_SERVER_ERROR, _wbuf);
 }
 
-/**
- * @brief @a iproto обработчик команды FLUSH_ALL
- *
- * Данный обработчик всегда выполняется для того шарда, к которому пришёл
- * запрос.
- */
-static void
-memcached_flushAll_cb (struct netmsg_head* _wbuf, struct iproto* _req)
-{
-	assert (_wbuf);
-	assert (_req);
-	assert (!_req->shard_id_translated);
-
-	memcached_flushAll_local (_req->shard_id);
-	iproto_reply_small (_wbuf, _req, ERR_CODE_OK);
-}
-
 //
 // Вместо @a _sid для мультишардинговой конфигурации здесь должна быть
 // конфигурация отдельного мемкэша из конфигурации. Хотя она здесь и
@@ -3539,28 +3561,6 @@ memcached_flushAll (u16 _sid _unused_, struct MC_Param* _param, struct netmsg_he
 		MC_ADD_IOV_LIT_NR (_param->noreply, g_OK, _wbuf);
 	}
 	MC_CATCH_SAY_AND_RELEASE_ERROR (_param->noreply, g_SERVER_ERROR, _wbuf);
-}
-
-/**
- * @brief @a iproto обработчик команды STATS
- *
- * Никаких параметров не принимает. Данная команда как внутренняя
- * не используется, однако она реализована для возможных средств
- * контроля и сбора статистики о работе серверов.
- */
-static void
-memcached_stats_cb (struct netmsg_head* _wbuf, struct iproto* _req)
-{
-	assert (_wbuf);
-	assert (_req);
-	assert (!_req->shard_id_translated);
-
-	struct tbuf out = TBUF (NULL, 0, fiber->pool);
-	memcached_stats_local (_req->shard_id, &out);
-
-	struct iproto_retcode* reply = iproto_reply (_wbuf, _req, ERR_CODE_OK);
-	net_add_iov (_wbuf, out.ptr, tbuf_len (&out));
-	iproto_reply_fixup (_wbuf, reply);
 }
 
 //
