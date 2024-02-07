@@ -1,6 +1,6 @@
 /**
  * @file
- * @brief Модуль реализации объекта состояния Memcached
+ * @brief Модуль реализации Memcached
  * @author Sergey N. Yatskevich <syatskevich@gmail.com>
  *
  * @todo Реализация мета-команд протокола Memcached.
@@ -75,12 +75,12 @@ struct MC_Param
  * @brief Вывод сообщения в буфер с проверкой флага
  */
 #define MC_ADD_IOV_LIT_NR(__noreply, __msg, __wbuf) \
-	{ \
+	({ \
 		if (!(__noreply)) \
 		{ \
 			MC_ADD_IOV_LIT ((__msg), (__wbuf)); \
 		} \
-	}
+	})
 
 /**
  * @brief Преобразование строки в беззнаковое 64-битовое целое
