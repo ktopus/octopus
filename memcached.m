@@ -1890,11 +1890,12 @@ memcached_gets_local (u16 _sid, const u8* _keys, struct MC_Object* _oos[])
 		// Находим версию объекта по ключу из списка
 		//
 		struct tnt_object* o = [self->m_index find:key];
+		struct MC_Object*  m = (o) ? mc_o_get (o) : NULL;
+
 		//
 		// Если найденная версия объекта не имеет копий на других шардах, то
 		// возвращаем её
 		//
-		struct MC_Object* m = (o) ? mc_o_get (o) : NULL;
 		_oos[i] = (m && !mc_o_moved (m)) ? m : NULL;
 
 		//
