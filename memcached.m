@@ -999,11 +999,11 @@ memcached_config_init (struct MC_Config* _c, enum MC_Config_Algo _algo, int _rea
 	_c->read_only = !!_read_only;
 
 	_c->scount = _scount;
-	_c->sids   = xcalloc (_c->scount, sizeof (u16));
+	_c->sids = xcalloc (_c->scount, sizeof (u16));
 	memcpy (_c->sids, _sids, _c->scount*sizeof (u16));
 
 	_c->scount_all = _scount_all;
-	_c->sids_all   = xcalloc (_c->scount_all, sizeof (u16));
+	_c->sids_all = xcalloc (_c->scount_all, sizeof (u16));
 	memcpy (_c->sids_all, _sids_all, _c->scount_all*sizeof (u16));
 
 	//
