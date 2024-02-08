@@ -91,7 +91,7 @@ struct MC_OP
 	/**
 	 * @brief Признак наличия информации об объекте
 	 */
-	u8 found;
+	u8 exists;
 
 	/**
 	 * @brief Время жизни версии объекта
@@ -704,6 +704,7 @@ mc_op_print (struct tbuf* _out, struct MC_OP* _op)
 {
 	assert (_out);
 	assert (_op);
+	assert (_op->exists);
 
 	tbuf_printf (_out, " [exptime:%"PRIu32" uflags:0x%"PRIx16
 					   " mflags:0x%"PRIx16" version:%"PRIu64"]",
@@ -813,6 +814,8 @@ mc_o_new (const char* _key, u16 _uflags, u16 _mflags, u32 _exptime, u64 _version
 static void
 mc_o_free (struct tnt_object* _o)
 {
+	assert (_o);
+
 	switch (_o->type)
 	{
 		case MC_OBJECT:
@@ -904,12 +907,12 @@ memcached_keynext (char** _keys)
  * разобран быть не может.
  */
 static const u8*
-memcached_keysparse (struct MC_Param* _params, int _klimit)
+memcached_keysparse (struct MC_Param* _params, u16 _klimit)
 {
 	struct tbuf b = TBUF (NULL, 0, fiber->pool);
 
 	const char* key = NULL;
-	for (int i = 0; ((_klimit == 0) || (i < _klimit)) && (key = memcached_keynext (&_params->keys)); ++i)
+	for (u16 i = 0; ((_klimit == 0) || (i < _klimit)) && (key = memcached_keynext (&_params->keys)); ++i)
 	{
 		u16 keylen = strlen (key) + 1;
 
@@ -927,10 +930,10 @@ memcached_keysparse (struct MC_Param* _params, int _klimit)
  * Параметр @a _keys должен быть в формате, возвращаемом функцией
  * memcached_keysparse.
  */
-static int
+static u16
 memcached_keyslen (const u8* _keys)
 {
-	int keyslen = 0;
+	u16 keyslen = 0;
 	for (; *(const u16*)_keys; _keys += (sizeof (u16) + *(const u16*)_keys))
 		keyslen += (sizeof (u16) + *(const u16*)_keys);
 
@@ -944,10 +947,10 @@ memcached_keyslen (const u8* _keys)
  * Параметр @a _keys должен быть в формате, возвращаемом функцией
  * memcached_keysparse.
  */
-static int
+static u16
 memcached_keyscount (const u8* _keys)
 {
-	int kcount = 0;
+	u16 kcount = 0;
 	for (; *(const u16*)_keys; _keys += (sizeof (u16) + *(const u16*)_keys))
 		++kcount;
 
@@ -971,11 +974,10 @@ memcached_print_row (struct tbuf* _out, u16 _tag, struct tbuf* _op)
 			while (tbuf_len (_op) > 0)
 			{
 				struct MC_Object* m = read_bytes (_op, sizeof (struct MC_Object));
-				const char* key = read_bytes (_op, m->klen);
-				if (key[m->klen - 1] != '\0')
+				(void)read_bytes (_op, mc_o_len (m) - sizeof (*m));
+				if (mc_o_key (m)[m->klen - 1] != '\0')
 					iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "key '%.*s' is not "
-									  "'\\0' terminated", (int)m->klen, key);
-				(void)read_bytes (_op, m->slen + m->vlen);
+									  "'\\0' terminated", (int)m->klen, mc_o_key (m));
 
 				mc_o_print (_out, m);
 			}
@@ -1126,7 +1128,7 @@ memcached_send (struct iproto_egress* _peer, const struct iproto* _msg,
  *
  * @param[in] _mbox коллектор отправленных запросов для получения и разбора
  *                  ответов
- * @param[in] _sn число идентификаторов шардов в списке
+ * @param[in] _scount число идентификаторов шардов в списке
  * @param[in] _sids список идентификаторов шардов, к лидерам которых должен быть
  *                  выполнен запрос
  * @param[in] _msgh шаблон заголовка запроса. По этому шаблону будет создаваться
@@ -1136,8 +1138,8 @@ memcached_send (struct iproto_egress* _peer, const struct iproto* _msg,
  *
  * @return число отправленных запросов.
  */
-static int
-memcached_broadcast (struct iproto_mbox* _mbox, int _sn, u16 _sids[],
+static u16
+memcached_broadcast (struct iproto_mbox* _mbox, u16 _scount, u16 _sids[],
 					 const struct iproto* _msgh, const struct iovec* _iov,
 					 int _iovcnt)
 {
@@ -1145,7 +1147,7 @@ memcached_broadcast (struct iproto_mbox* _mbox, int _sn, u16 _sids[],
 	assert (_sids);
 	assert (_msgh && (_msgh->data_len == 0));
 
-	for (int i = 0; i < _sn; ++i)
+	for (u16 i = 0; i < _scount; ++i)
 	{
 		id<Shard> shard = rcvr_shard (_sids[i]);
 		if (!shard || ([shard role] != SHARD_ROLE_LEADER))
@@ -1190,7 +1192,7 @@ memcached_broadcast (struct iproto_mbox* _mbox, int _sn, u16 _sids[],
 		}
 	}
 
-	return _mbox->sent;
+	return (u16)_mbox->sent;
 }
 
 /**
@@ -1274,10 +1276,10 @@ memcached_wait4reply (ev_tstamp _deadline)
  * @brief Объединить два списка объектов из которых @a _oos0 содержит один из
  *        исходных списков и результат объединения
  */
-static int
-memcached_gets_merge (u16 _count, struct MC_Object** _oos0, struct MC_Object** _oos)
+static u16
+memcached_gets_merge (u16 _ocount, struct MC_Object** _oos0, struct MC_Object** _oos)
 {
-	for (u16 i = 0; _count; ++i)
+	for (u16 i = 0; i < _ocount; ++i)
 	{
 		//
 		// Если во втором списке нет версии объекта, то оставляем то, что есть
@@ -1364,7 +1366,7 @@ memcached_gets_merge (u16 _count, struct MC_Object** _oos0, struct MC_Object** _
 		_oos0[i] = _oos[i];
 	}
 
-	return _count;
+	return _ocount;
 }
 
 /**
@@ -1374,15 +1376,15 @@ memcached_gets_merge (u16 _count, struct MC_Object** _oos0, struct MC_Object** _
  * Алгоритм полностью аналогичен алгоритму из memcached_gets_merge. Все
  * пояснения смотри там.
  */
-static int
-memcached_gets_op_merge (u16 _count, struct MC_OP* _ops0, struct MC_OP* _ops)
+static u16
+memcached_gets_op_merge (u16 _ocount, struct MC_OP* _ops0, struct MC_OP* _ops)
 {
-	for (u16 i = 0; _count; ++i)
+	for (u16 i = 0; i < _ocount; ++i)
 	{
-		if (!_ops[i].found)
+		if (!_ops[i].exists)
 			continue;
 
-		if (_ops0[i].found)
+		if (_ops0[i].exists)
 		{
 			if (_ops0[i].version > _ops[i].version)
 				continue;
@@ -1415,7 +1417,7 @@ memcached_gets_op_merge (u16 _count, struct MC_OP* _ops0, struct MC_OP* _ops)
 		_ops0[i] = _ops[i];
 	}
 
-	return _count;
+	return _ocount;
 }
 
 static void memcached_init ();
@@ -1718,7 +1720,7 @@ memcached_flushAllOnly (Memcached* _self)
 /**
  * @brief Заменить предыдущие версии объектов на новые с записью в журнал
  *
- * @param[in] _n число указателей в массивах @a _oos и @a _nos
+ * @param[in] _ocount число указателей в массивах @a _oos и @a _nos
  * @param[in] _oos массив указателей на предыдущие версии объектов. Если предыдущей
  *                 версии нет, то соответствующий указатель должен быть равен NULL
  * @param[in] _nos массив указателей на новые версии объектов. Если новой версии
@@ -1732,10 +1734,10 @@ memcached_flushAllOnly (Memcached* _self)
  * будет очищено в данной функции есть ошибка или её нет.
  */
 static void
-memcached_addOrReplace (Memcached* _self, int _n, struct tnt_object* _oos[], struct tnt_object* _nos[])
+memcached_addOrReplace (Memcached* _self, u16 _ocount, struct tnt_object* _oos[], struct tnt_object* _nos[])
 {
 	assert (_self);
-	assert (_n > 0);
+	assert (_ocount > 0);
 	assert (_oos);
 	assert (_nos);
 
@@ -1759,7 +1761,7 @@ memcached_addOrReplace (Memcached* _self, int _n, struct tnt_object* _oos[], str
 		// для которых есть новые версии, так как замена версий должна работать
 		// и для них тоже, иначе они будут потеряны после их замены в индексе
 		//
-		for (; i < _n; ++i)
+		for (; i < _ocount; ++i)
 		{
 			if (_oos[i] && _nos[i])
 				object_lock (_oos[i]);
@@ -1835,8 +1837,11 @@ memcached_addOrReplace (Memcached* _self, int _n, struct tnt_object* _oos[], str
 		//
 		// ... и удаляем все новые версии объектов
 		//
-		for (int j = 0; j < _n; ++j)
-			mc_o_free (_nos[j]);
+		for (int j = 0; j < _ocount; ++j)
+		{
+			if (_nos[j])
+				mc_o_free (_nos[j]);
+		}
 
 		//
 		// Пробрасываем ошибку дальше
@@ -1864,6 +1869,13 @@ static u16
 memcached_gets_local (u16 _sid, const u8* _keys, struct MC_Object* _oos[])
 {
 	//
+	// Число ключей в запросе
+	//
+	u16 kcount = memcached_keyscount (_keys);
+	if (kcount == 0)
+		return 0;
+
+	//
 	// Получаем указатель на Memcached, соответствующий заданному шарду
 	//
 	Memcached* self = memcached_getSelfByID (_sid, false);
@@ -1877,14 +1889,12 @@ memcached_gets_local (u16 _sid, const u8* _keys, struct MC_Object* _oos[])
 	// Находим все локальные версии объектов
 	//
 	u16 i = 0;
-	for (;; ++i)
+	for (; i < kcount; ++i)
 	{
 		//
 		// Пока ключи не закончились читаем следующий ключ из буфера
 		//
 		const char* key = read_cstring_u16 (&bkeys);
-		if (!key)
-			break;
 
 		//
 		// Находим версию объекта по ключу из списка
@@ -1950,30 +1960,29 @@ memcached_gets_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	// использовать вывод в буфер с помощью net_add_obj_iov
 	//
 	u16 kcount = memcached_keyscount (keys);
+	if (kcount == 0)
+	{
+		struct iproto_retcode* reply = iproto_reply (_wbuf, _req, ERR_CODE_OK);
+		net_add_iov_dup (_wbuf, &kcount, sizeof (kcount));
+		iproto_reply_fixup (_wbuf, reply);
+		return;
+	}
+
 	struct MC_Object* oos[kcount] = {};
-	u16 count = memcached_gets_local (_req->shard_id, keys, oos);
-	assert (count == kcount);
+	u16 ocount = memcached_gets_local (_req->shard_id, keys, oos);
+	assert (ocount == kcount);
 
 	//
 	// Формируем ответ клиенту
 	//
 	struct iproto_retcode* reply = iproto_reply (_wbuf, _req, ERR_CODE_OK);
-	net_add_iov_dup (_wbuf, &count, sizeof (count));
-	for (u16 i = 0; i < count; ++i)
+	net_add_iov_dup (_wbuf, &ocount, sizeof (ocount));
+	for (u16 i = 0; i < ocount; ++i)
 	{
-		if (oos[i])
-		{
-			static const u8 found = 1;
-
-			net_add_iov (_wbuf, &found, sizeof (found));
+		u8 exists = (oos[i]) ? 1 : 0;
+		net_add_iov (_wbuf, &exists, sizeof (exists));
+		if (exists)
 			net_add_obj_iov (_wbuf, o_mc_get (oos[i]), oos[i], mc_o_len (oos[i]));
-		}
-		else
-		{
-			static const u8 found = 0;
-
-			net_add_iov (_wbuf, &found, sizeof (found));
-		}
 	}
 	iproto_reply_fixup (_wbuf, reply);
 }
@@ -1994,12 +2003,18 @@ memcached_gets_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 static u16
 memcached_gets_op_local (u16 _sid, const u8* _keys, struct MC_OP _ops[])
 {
-	struct MC_Object* oos[memcached_keyscount (_keys)] = {};
-	u16 count = memcached_gets_local (_sid, _keys, oos);
-	for (u16 i = 0; i < count; ++i)
+	u16 kcount = memcached_keyscount (_keys);
+	if (kcount == 0)
+		return 0;
+
+	struct MC_Object* oos[kcount] = {};
+	u16 ocount = memcached_gets_local (_sid, _keys, oos);
+	assert (ocount == kcount);
+
+	for (u16 i = 0; i < ocount; ++i)
 	{
-		_ops[i].found = oos[i] ? 1 : 0;
-		if (_ops[i].found)
+		_ops[i].exists = oos[i] ? 1 : 0;
+		if (_ops[i].exists)
 		{
 			_ops[i].exptime = oos[i]->exptime;
 			_ops[i].uflags  = oos[i]->uflags;
@@ -2008,7 +2023,7 @@ memcached_gets_op_local (u16 _sid, const u8* _keys, struct MC_OP _ops[])
 		}
 	}
 
-	return count;
+	return ocount;
 }
 
 /**
@@ -2040,19 +2055,27 @@ memcached_gets_op_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	// Выполняем локальный поиск данных
 	//
 	u16 kcount = memcached_keyscount (keys);
+	if (kcount == 0)
+	{
+		struct iproto_retcode* reply = iproto_reply (_wbuf, _req, ERR_CODE_OK);
+		net_add_iov_dup (_wbuf, &kcount, sizeof (kcount));
+		iproto_reply_fixup (_wbuf, reply);
+		return;
+	}
+
 	struct MC_OP ops[kcount] = {};
-	u16 count = memcached_gets_op_local (_req->shard_id, keys, ops);
-	assert (kcount == count);
+	u16 ocount = memcached_gets_op_local (_req->shard_id, keys, ops);
+	assert (ocount == kcount);
 
 	//
 	// Формируем ответ клиенту
 	//
 	struct iproto_retcode* reply = iproto_reply (_wbuf, _req, ERR_CODE_OK);
-	net_add_iov_dup (_wbuf, &count, sizeof (count));
-	for (u16 i = 0; i < count; ++i)
+	net_add_iov_dup (_wbuf, &ocount, sizeof (ocount));
+	for (u16 i = 0; i < ocount; ++i)
 	{
-		net_add_iov_dup (_wbuf, &ops[i].found, sizeof (ops[i].found));
-		if (ops[i].found)
+		net_add_iov_dup (_wbuf, &ops[i].exists, sizeof (ops[i].exists));
+		if (ops[i].exists)
 		{
 			net_add_iov_dup (_wbuf, &ops[i].exptime, sizeof (ops[i].exptime));
 			net_add_iov_dup (_wbuf, &ops[i].uflags , sizeof (ops[i].uflags));
@@ -2066,14 +2089,16 @@ memcached_gets_op_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 /**
  * @brief Сохранить локально заданный список новых версий объектов
  *
- * @param[out] _result u8[_count](0 - объект не сохранён, 1 - добавлен, 2 - заменён).
+ * @param[out] _results u8[_count](0 - объект не сохранён, 1 - добавлен, 2 - заменён).
  */
 static u16
-memcached_store_local (u16 _sid, u16 _n, struct MC_Object* _nos[], u8 _result[])
+memcached_store_local (u16 _sid, u16 _ocount, struct MC_Object* _nos[], u8 _results[])
 {
-	assert (_n > 0);
 	assert (_nos);
-	assert (_result);
+	assert (_results);
+
+	if (_ocount == 0)
+		return 0;
 
 	//
 	// Получаем указатель на Memcached, соответствующий заданному шарду
@@ -2084,15 +2109,15 @@ memcached_store_local (u16 _sid, u16 _n, struct MC_Object* _nos[], u8 _result[])
 	// Находим предыдущие версии для всех новых версий объектов пропуская
 	// те позиции, для которых нет новых версий
 	//
-	struct tnt_object* oos[_n] = {};
-	for (u16 i = 0; i < _n; ++i)
+	struct tnt_object* oos[_ocount] = {};
+	for (u16 i = 0; i < _ocount; ++i)
 		oos[i] = _nos[i] ? [self->m_index find:mc_o_key (_nos[i])] : NULL;
 
 	//
 	// Создаём локальные версии объектов из объектов запроса
 	//
-	struct tnt_object* nos[_n] = {};
-	for (u16 i = 0; i < _n; ++i)
+	struct tnt_object* nos[_ocount] = {};
+	for (u16 i = 0; i < _ocount; ++i)
 	{
 		//
 		// Пропускаем позиции, для которых нет новых версий
@@ -2200,7 +2225,7 @@ memcached_store_local (u16 _sid, u16 _n, struct MC_Object* _nos[], u8 _result[])
 	// Выполняем замену версий объектов одной транзакцией с записью
 	// в журнал
 	//
-	memcached_addOrReplace (self, _n, oos, nos);
+	memcached_addOrReplace (self, _ocount, oos, nos);
 
 	//
 	// Увеличиваем число выполненых транзакций
@@ -2210,26 +2235,26 @@ memcached_store_local (u16 _sid, u16 _n, struct MC_Object* _nos[], u8 _result[])
 	//
 	// Формируем ответ
 	//
-	for (u16 i = 0; i < _n; ++i)
-		_result[i] = nos[i] ? (oos[i] ? 2 : 1) : 0;
+	for (u16 i = 0; i < _ocount; ++i)
+		_results[i] = nos[i] ? (oos[i] ? 2 : 1) : 0;
 
 	//
 	// Размер сохранённых результатов _result
 	//
-	return _n;
+	return _ocount;
 }
 
 /**
  * @brief @a iproto обработчик команды сохранения новый версий объектов
  *
  * Принимает следующие обязательные параметры в запросе:
- *     * u16 count;
- *     * список из count записей в начале которой идёт признак u8 found,
+ *     * u16 ocount;
+ *     * список из ocount записей в начале которой идёт признак u8 found,
  *       а далее, если (found != 0), то идут данные MC_Object.
  *
  * Возвращаемый ответ:
  *     * ERR_CODE_OK:
- *         * u16 count, который должен быть равен count запроса;
+ *         * u16 ocount, который должен быть равен ocount запроса;
  *         * u8[count](0 - объект не сохранён, 1 - добавлен, 2 - заменён).
  */
 static void
@@ -2247,45 +2272,44 @@ memcached_store_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	//
 	// Число объектов в запросе
 	//
-	u16 count = read_u16 (&req);
-	if (count > 0)
+	u16 ocount = read_u16 (&req);
+	if (ocount == 0)
 	{
-		//
-		// Размечаем объекты в запросе
-		//
-		struct MC_Object* ros[count] = {};
-		for (u16 i = 0; i < count; ++i)
-		{
-			u8 found = read_u8 (&req);
-			if (found)
-			{
-				if (tbuf_len (&req) < sizeof (struct MC_Object))
-				tbuf_too_short ();
-				ros[i] = read_bytes (&req, mc_o_len ((struct MC_Object*)req.ptr));
-			}
-		}
-
-		//
-		// Сохраняем полученные объекты локально
-		//
-		u8 result[count] = {};
-		memcached_store_local (_req->shard_id, count, ros, result);
-
-		//
-		// Формируем ответ клиенту
-		//
 		struct iproto_retcode* reply = iproto_reply (_wbuf, _req, ERR_CODE_OK);
-		net_add_iov_dup (_wbuf, &count, sizeof (count));
-		net_add_iov_dup (_wbuf, result, count);
+		net_add_iov_dup (_wbuf, &ocount, sizeof (ocount));
 		iproto_reply_fixup (_wbuf, reply);
 		return;
 	}
 
 	//
-	// Если данных нет, то возвращаем нулевой результат
+	// Размечаем объекты в запросе
+	//
+	struct MC_Object* nos[ocount] = {};
+	for (u16 i = 0; i < ocount; ++i)
+	{
+		u8 exists = read_u8 (&req);
+		if (exists)
+		{
+			struct MC_Object* m = read_bytes (&req, sizeof (struct MC_Object));
+			(void)read_bytes (&req, mc_o_len (m) - sizeof (*m));
+
+			nos[i] = m;
+		}
+	}
+
+	//
+	// Сохраняем полученные объекты локально
+	//
+	u8 results[ocount] = {};
+	u16 rcount = memcached_store_local (_req->shard_id, ocount, nos, results);
+	assert (rcount == ocount);
+
+	//
+	// Формируем ответ клиенту
 	//
 	struct iproto_retcode* reply = iproto_reply (_wbuf, _req, ERR_CODE_OK);
-	net_add_iov_dup (_wbuf, &count, sizeof (count));
+	net_add_iov_dup (_wbuf, &rcount, sizeof (rcount));
+	net_add_iov_dup (_wbuf, results, rcount);
 	iproto_reply_fixup (_wbuf, reply);
 }
 
@@ -2295,11 +2319,13 @@ memcached_store_cb (struct netmsg_head* _wbuf, struct iproto* _req)
  * Результат полностью аналогичен функции memcached_store_local.
  */
 static u16
-memcached_store_remote (u16 _sid, u16 _n, struct MC_Object* _nos[], u8 _result[])
+memcached_store_remote (u16 _sid, u16 _ocount, struct MC_Object* _nos[], u8 _results[])
 {
-	assert (_n > 0);
 	assert (_nos);
-	assert (_result);
+	assert (_results);
+
+	if (_ocount == 0)
+		return 0;
 
 	//
 	// Соединение с лидером шарда
@@ -2317,7 +2343,7 @@ memcached_store_remote (u16 _sid, u16 _n, struct MC_Object* _nos[], u8 _result[]
 	//
 	{
 		u16 blen = 0;
-		for (u16 i = 0; i < _n; ++i)
+		for (u16 i = 0; i < _ocount; ++i)
 			blen += 1 + mc_o_len (_nos[i]);
 		tbuf_ensure (&b, blen);
 	}
@@ -2325,21 +2351,12 @@ memcached_store_remote (u16 _sid, u16 _n, struct MC_Object* _nos[], u8 _result[]
 	//
 	// Пакуем новые версии объектов в буфер
 	//
-	for (u16 i = 0; i < _n; ++i)
+	for (u16 i = 0; i < _ocount; ++i)
 	{
-		if (_nos[i])
-		{
-			static u8 found = 1;
-
-			tbuf_append (&b, &found, sizeof (found));
+		u8 exists = (_nos[i]) ? 1 : 0;
+		tbuf_append (&b, &exists, sizeof (exists));
+		if (exists)
 			tbuf_append (&b, _nos[i], mc_o_len (_nos[i]));
-		}
-		else
-		{
-			static u8 found = 0;
-
-			tbuf_append (&b, &found, sizeof (found));
-		}
 	}
 
 	//
@@ -2348,14 +2365,12 @@ memcached_store_remote (u16 _sid, u16 _n, struct MC_Object* _nos[], u8 _result[]
 	struct iproto msg = {MC_REQ_STORE, {_sid}, 0, 0};
 	struct iovec data[] =
 		{
-			{&_n  , sizeof (_n)  },
-			{b.ptr, tbuf_len (&b)},
+			{&_ocount, sizeof (_ocount)},
+			{b.ptr   , tbuf_len (&b)   },
 		};
 
 	//
 	// Отправляем запрос с ожиданием ответа или таймаута соединения
-	//
-	// ВНИМАНИЕ!!! Память ответа распределена в локальном пуле нити
 	//
 	struct iproto_retcode* reply = memcached_send (proxy, &msg, data, nelem (data));
 
@@ -2364,21 +2379,16 @@ memcached_store_remote (u16 _sid, u16 _n, struct MC_Object* _nos[], u8 _result[]
 	//
 	struct tbuf rbuf = TBUF (reply->data, reply->data_len - sizeof (reply->ret_code), NULL);
 	//
-	// Читаем количество записей
+	// Читаем количество записей и копируем результат
 	//
-	u16 count = read_u16 (&rbuf);
-	if (_n != count)
-		iproto_raise_fmt (ERR_CODE_WRONG_FIELD, "count:%"PRIu16" is not equal count:%"PRIu16, _n, count);
-	//
-	// Копируем результат в выходной массив с предварительной проверкой
-	// достаточности данных
-	//
-	memcpy (_result, read_bytes (&rbuf, count), count);
+	u16 rcount = read_u16 (&rbuf);
+	assert (_ocount == rcount);
+	memcpy (_results, read_bytes (&rbuf, rcount), rcount);
 
 	//
 	// Размер сохранённых результатов _result
 	//
-	return count;
+	return rcount;
 }
 
 /**
@@ -2918,16 +2928,23 @@ free
  * распределены в пуле памяти текущей нити. Более того, в результате могут
  * смешиваться разные способы распределения памяти под версии.
  *
- * FIXME: вместо @a _sn и @a _sids для мультишардинговой конфигурации здесь
+ * FIXME: вместо @a _scount и @a _sids для мультишардинговой конфигурации здесь
  *        может быть конфигурация отдельного мемкэша из конфигурации.
  */
-static int
-memcached_gets (int _sn, u16 _sids[], const u8* _keys, struct MC_Object* _oos[])
+static u16
+memcached_gets (u16 _scount, u16 _sids[], const u8* _keys, struct MC_Object* _oos[])
 {
+	assert (_scount > 0);
+	assert (_sids);
+	assert (_keys);
+	assert (_oos);
+
 	//
 	// Число ключей == количество объектов в результате
 	//
-	int kcount = memcached_keyscount (_keys);
+	u16 kcount = memcached_keyscount (_keys);
+	if (kcount == 0)
+		return 0;
 
 	//
 	// Сбрасываем место под результат в известное начальное состояние
@@ -2960,7 +2977,7 @@ memcached_gets (int _sn, u16 _sids[], const u8* _keys, struct MC_Object* _oos[])
 		// В ответ будет возвращено число отправленных запросов, ответы на которые
 		// надо будет подождать
 		//
-		int count = memcached_broadcast (&mbox, _sn, _sids, &msgh, data, nelem (data));
+		u16 count = memcached_broadcast (&mbox, _scount, _sids, &msgh, data, nelem (data));
 
 		//
 		// Поскольку запросы выше были отправлены только шардам, для которых данный
@@ -2975,18 +2992,21 @@ memcached_gets (int _sn, u16 _sids[], const u8* _keys, struct MC_Object* _oos[])
 		// (пока не пройдут перевыборы или не вмешаются администраторы), то в
 		// memcached_broadcast для него будет выброшено исключение
 		//
-		for (u16 i = 0; i < _sn; ++i)
+		for (u16 i = 0; i < _scount; ++i)
 		{
 			id<Shard> shard = rcvr_shard (_sids[i]);
 			if (shard && ([shard role] == SHARD_ROLE_LEADER))
 			{
 				struct MC_Object* oos[kcount] = {};
-				memcached_gets_local (_sids[i], _keys, oos);
+				u16 ocount = memcached_gets_local (_sids[i], _keys, oos);
+				assert (ocount == kcount);
 
 				//
 				// Присоединяем ответ к итогу
 				//
-				memcached_gets_merge (kcount, _oos, oos);
+				u16 rcount = memcached_gets_merge (ocount, _oos, oos);
+				assert (rcount == ocount);
+				(void)rcount;
 			}
 		}
 
@@ -3001,7 +3021,7 @@ memcached_gets (int _sn, u16 _sids[], const u8* _keys, struct MC_Object* _oos[])
 		//
 		// Ждём и обрабатываем ответы
 		//
-		int i = 0;
+		u16 i = 0;
 		for (; i < count; ++i)
 		{
 			//
@@ -3032,20 +3052,20 @@ memcached_gets (int _sn, u16 _sids[], const u8* _keys, struct MC_Object* _oos[])
 			//
 			// Читаем количество записей в ответе
 			//
-			u16 rcount = read_u16 (&rbuf);
-			assert (rcount == kcount);
+			u16 ocount = read_u16 (&rbuf);
+			assert (ocount == kcount);
 
 			//
 			// Разбираем ответ на объекты
 			//
-			struct MC_Object* oos[rcount] = {};
-			for (u16 i = 0; i < rcount; ++i)
+			struct MC_Object* oos[ocount] = {};
+			for (u16 i = 0; i < ocount; ++i)
 			{
-				u8 found = read_u8 (&rbuf);
-				if (found)
+				u8 exists = read_u8 (&rbuf);
+				if (exists)
 				{
 					struct MC_Object* m = read_bytes (&rbuf, sizeof (struct MC_Object));
-					(void)read_bytes (&rbuf, m->klen + m->slen + m->vlen);
+					(void)read_bytes (&rbuf, mc_o_len (m) - sizeof (*m));
 
 					oos[i] = m;
 				}
@@ -3054,7 +3074,9 @@ memcached_gets (int _sn, u16 _sids[], const u8* _keys, struct MC_Object* _oos[])
 			//
 			// Присоединяем ответ к итогу
 			//
-			memcached_gets_merge (rcount, _oos, oos);
+			u16 rcount = memcached_gets_merge (ocount, _oos, oos);
+			assert (rcount == ocount);
+			(void)rcount;
 		}
 
 		//
@@ -3062,8 +3084,8 @@ memcached_gets (int _sn, u16 _sids[], const u8* _keys, struct MC_Object* _oos[])
 		// данных. Здесь нам нужны все (!) ответы
 		//
 		if (i != count)
-			iproto_raise_fmt (ERR_CODE_BAD_INTEGRITY, "can't get all replies (%i/%i)",
-							  i, count);
+			iproto_raise_fmt (ERR_CODE_BAD_INTEGRITY, "can't get all shards data (%"PRIu16"/%"PRIu16"/%"PRIu16")",
+							  i, count, _scount);
 	}
 	@finally
 	{
@@ -3085,13 +3107,20 @@ memcached_gets (int _sn, u16 _sids[], const u8* _keys, struct MC_Object* _oos[])
  *
  * Алгоритм полностью аналогичен memcached_gets. Все пояснения смотри там.
  *
- * FIXME: вместо @a _sn и @a _sids для мультишардинговой конфигурации здесь
+ * FIXME: вместо @a _scount и @a _sids для мультишардинговой конфигурации здесь
  *        может быть конфигурация отдельного мемкэша из конфигурации.
  */
-static int
-memcached_gets_op (int _sn, u16 _sids[], const u8* _keys, struct MC_OP _ops[])
+static u16
+memcached_gets_op (u16 _scount, u16 _sids[], const u8* _keys, struct MC_OP _ops[])
 {
-	int kcount = memcached_keyscount (_keys);
+	assert (_scount > 0);
+	assert (_sids);
+	assert (_keys);
+	assert (_ops);
+
+	u16 kcount = memcached_keyscount (_keys);
+	if (kcount == 0)
+		return 0;
 	memset (_ops, 0, kcount*sizeof (_ops[0]));
 
 	struct iproto_mbox mbox = IPROTO_MBOX_INITIALIZER (mbox, fiber->pool);
@@ -3103,16 +3132,19 @@ memcached_gets_op (int _sn, u16 _sids[], const u8* _keys, struct MC_OP _ops[])
 				{(void*)_keys, memcached_keyslen (_keys)},
 			};
 
-		int count = memcached_broadcast (&mbox, _sn, _sids, &msgh, data, nelem (data));
+		u16 count = memcached_broadcast (&mbox, _scount, _sids, &msgh, data, nelem (data));
 
-		for (u16 i = 0; i < _sn; ++i)
+		for (u16 i = 0; i < _scount; ++i)
 		{
 			id<Shard> shard = rcvr_shard (_sids[i]);
 			if (shard && ([shard role] == SHARD_ROLE_LEADER))
 			{
 				struct MC_OP ops[kcount] = {};
-				memcached_gets_op_local (_sids[i], _keys, ops);
-				memcached_gets_op_merge (kcount, _ops, ops);
+				u16 ocount = memcached_gets_op_local (_sids[i], _keys, ops);
+				assert (ocount == kcount);
+				u16 rcount = memcached_gets_op_merge (ocount, _ops, ops);
+				assert (rcount == ocount);
+				(void )rcount;
 			}
 		}
 
@@ -3120,7 +3152,7 @@ memcached_gets_op (int _sn, u16 _sids[], const u8* _keys, struct MC_OP _ops[])
 		if (cfg.memcached_iproto_timeout > 0.0)
 			deadline = ev_now () + cfg.memcached_iproto_timeout;
 
-		int i = 0;
+		u16 i = 0;
 		for (; i < count; ++i)
 		{
 			if (TAILQ_EMPTY (&mbox.msg_list))
@@ -3133,14 +3165,14 @@ memcached_gets_op (int _sn, u16 _sids[], const u8* _keys, struct MC_OP _ops[])
 			MC_IPROTO_REPLY_CHECK (reply);
 
 			struct tbuf rbuf = TBUF (reply->data, reply->data_len - sizeof (reply->ret_code), NULL);
-			u16 rcount = read_u16 (&rbuf);
-			assert (rcount == kcount);
+			u16 ocount = read_u16 (&rbuf);
+			assert (ocount == kcount);
 
-			struct MC_OP ops[rcount] = {};
-			for (u16 i = 0; i < rcount; ++i)
+			struct MC_OP ops[ocount] = {};
+			for (u16 i = 0; i < ocount; ++i)
 			{
-				ops[i].found = read_u8 (&rbuf);
-				if (ops[i].found)
+				ops[i].exists = read_u8 (&rbuf);
+				if (ops[i].exists)
 				{
 					ops[i].exptime = read_u32 (&rbuf);
 					ops[i].uflags  = read_u16 (&rbuf);
@@ -3149,12 +3181,14 @@ memcached_gets_op (int _sn, u16 _sids[], const u8* _keys, struct MC_OP _ops[])
 				}
 			}
 
-			memcached_gets_op_merge (rcount, _ops, ops);
+			u16 rcount = memcached_gets_op_merge (ocount, _ops, ops);
+			assert (rcount == ocount);
+			(void)rcount;
 		}
 
 		if (i != count)
-			iproto_raise_fmt (ERR_CODE_BAD_INTEGRITY, "can't get all replies (%i/%i)",
-							  i, count);
+			iproto_raise_fmt (ERR_CODE_BAD_INTEGRITY, "can't get all shards data (%"PRIu16"/%"PRIu16"/%"PRIu16")",
+							  i, count, _scount);
 	}
 	@finally
 	{
@@ -3170,17 +3204,19 @@ memcached_gets_op (int _sn, u16 _sids[], const u8* _keys, struct MC_OP _ops[])
  * Данная функция должна вызываться только из обработчиков протокола Memcached,
  * так как она самостоятельно блокирует/разблокирует локальный шард.
  *
- * @param[out] _result u8[_count](0 - объект не сохранён, 1 - добавлен, 2 - заменён).
+ * @param[out] _results u8[_count](0 - объект не сохранён, 1 - добавлен, 2 - заменён).
  *
  * FIXME: вместо @a _sid для мультишардинговой конфигурации здесь может быть
  *        конфигурация отдельного мемкэша из конфигурации.
  */
 static u16
-memcached_store (u16 _sid, u16 _n, struct MC_Object* _nos[], u8 _result[])
+memcached_store (u16 _sid, u16 _ocount, struct MC_Object* _nos[], u8 _results[])
 {
-	assert (_n > 0);
 	assert (_nos);
-	assert (_result);
+	assert (_results);
+
+	if (_ocount == 0)
+		return 0;
 
 	//
 	// Если мастер-шард расположен на данном инстансе и данный инстанс является
@@ -3196,7 +3232,7 @@ memcached_store (u16 _sid, u16 _n, struct MC_Object* _nos[], u8 _result[])
 		rlock (rcvr_lock (_sid));
 		@try
 		{
-			return memcached_store_local (_sid, _n, _nos, _result);
+			return memcached_store_local (_sid, _ocount, _nos, _results);
 		}
 		@finally
 		{
@@ -3207,7 +3243,7 @@ memcached_store (u16 _sid, u16 _n, struct MC_Object* _nos[], u8 _result[])
 	//
 	// Пытаемся сохранить данные на лидере мастер-шарда
 	//
-	return memcached_store_remote (_sid, _n, _nos, _result);
+	return memcached_store_remote (_sid, _ocount, _nos, _results);
 }
 
 //
@@ -3231,16 +3267,17 @@ memcached_set (u16 _sid, struct MC_Param* _param, struct netmsg_head* _wbuf)
 		// Список ключей, который должен состоять из единственного ключа
 		//
 		const u8* keys = memcached_keysparse (_param, 1);
-		int kcount = memcached_keyscount (keys);
+		u16 kcount = memcached_keyscount (keys);
 		if (kcount != 1)
-			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "wrong keys count:%i (must be 1)",
+			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "wrong keys count:%"PRIu16" (must be 1)",
 							  kcount);
 
 		//
 		// Запрашиваем параметры имеющейся версии объекта
 		//
-		struct MC_OP op;
-		memcached_gets_op (1, &_sid, keys, &op);
+		struct MC_OP ops[kcount] = {};
+		u16 ocount = memcached_gets_op (1, &_sid, keys, ops);
+		assert (ocount == kcount);
 
 		//
 		// Текущая версия объекта (даже если объект помечен как удалённый
@@ -3249,8 +3286,8 @@ memcached_set (u16 _sid, struct MC_Param* _param, struct netmsg_head* _wbuf)
 		// имеющуюся)
 		//
 		u64 version = 0;
-		if (op.found)
-			version = op.version;
+		if (ops[0].exists)
+			version = ops[0].version;
 
 		//
 		// Конструируем новую версию объекта в заданном буфере. От предыдущей
@@ -3269,13 +3306,15 @@ memcached_set (u16 _sid, struct MC_Param* _param, struct netmsg_head* _wbuf)
 		//
 		// Сохраняем новую версию объекта
 		//
-		u8 result = 0;
-		memcached_store (_sid, 1, &no, &result);
+		u8 results[ocount] = {};
+		u16 rcount = memcached_store (_sid, ocount, &no, results);
+		assert (rcount == ocount);
+		(void)rcount;
 
 		//
 		// Формируем ответ клиенту
 		//
-		if (result > 0)
+		if (results[0] > 0)
 			MC_ADD_IOV_LIT_NR (_param->noreply, g_STORED, _wbuf);
 		else
 			MC_ADD_IOV_LIT_NR (_param->noreply, g_NOT_STORED, _wbuf);
@@ -3304,21 +3343,22 @@ memcached_add (u16 _sid, struct MC_Param* _param, struct netmsg_head* _wbuf)
 		// Список ключей, который должен состоять из единственного ключа
 		//
 		const u8* keys = memcached_keysparse (_param, 1);
-		int kcount = memcached_keyscount (keys);
+		u16 kcount = memcached_keyscount (keys);
 		if (kcount != 1)
-			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "wrong keys count:%i (must be 1)",
+			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "wrong keys count:%"PRIu16" (must be 1)",
 							  kcount);
 
 		//
 		// Запрашиваем параметры имеющейся версии объекта
 		//
-		struct MC_OP op;
-		memcached_gets_op (1, &_sid, keys, &op);
+		struct MC_OP ops[kcount] = {};
+		u16 ocount = memcached_gets_op (1, &_sid, keys, ops);
+		assert (ocount == kcount);
 
 		//
 		// Если имеющаяся версия объекта актуальна
 		//
-		if (op.found && !mc_op_deleted (&op) && !mc_op_expired (&op))
+		if (ops[0].exists && !mc_op_deleted (&ops[0]) && !mc_op_expired (&ops[0]))
 		{
 			MC_ADD_IOV_LIT_NR (_param->noreply, g_NOT_STORED, _wbuf);
 			return;
@@ -3329,8 +3369,8 @@ memcached_add (u16 _sid, struct MC_Param* _param, struct netmsg_head* _wbuf)
 		// или у него истекло время жизни)
 		//
 		u64 version = 0;
-		if (op.found)
-			version = op.version;
+		if (ops[0].exists)
+			version = ops[0].version;
 
 		//
 		// Конструируем новую версию объекта в заданном буфере
@@ -3343,13 +3383,15 @@ memcached_add (u16 _sid, struct MC_Param* _param, struct netmsg_head* _wbuf)
 		//
 		// Сохраняем новую версию объекта
 		//
-		u8 result = 0;
-		memcached_store (_sid, 1, &no, &result);
+		u8 results[ocount] = {};
+		u16 rcount = memcached_store (_sid, ocount, &no, results);
+		assert (rcount == ocount);
+		(void)rcount;
 
 		//
 		// Формируем ответ клиенту
 		//
-		if (result > 0)
+		if (results[0] > 0)
 			MC_ADD_IOV_LIT_NR (_param->noreply, g_STORED, _wbuf);
 		else
 			MC_ADD_IOV_LIT_NR (_param->noreply, g_NOT_STORED, _wbuf);
@@ -3378,21 +3420,22 @@ memcached_replace (u16 _sid, struct MC_Param* _param, struct netmsg_head* _wbuf)
 		// Список ключей, который должен состоять из единственного ключа
 		//
 		const u8* keys = memcached_keysparse (_param, 1);
-		int kcount = memcached_keyscount (keys);
+		u16 kcount = memcached_keyscount (keys);
 		if (kcount != 1)
-			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "wrong keys count:%i (must be 1)",
+			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "wrong keys count:%"PRIu16" (must be 1)",
 							  kcount);
 
 		//
 		// Запрашиваем параметры имеющейся версии объекта
 		//
-		struct MC_OP op;
-		memcached_gets_op (1, &_sid, keys, &op);
+		struct MC_OP ops[kcount] = {};
+		u16 ocount = memcached_gets_op (1, &_sid, keys, ops);
+		assert (ocount == kcount);
 
 		//
 		// Если актуальная версия объекта отсутствует
 		//
-		if (!op.found || mc_op_deleted (&op) || mc_op_expired (&op))
+		if (!ops[0].exists || mc_op_deleted (&ops[0]) || mc_op_expired (&ops[0]))
 		{
 			MC_ADD_IOV_LIT_NR (_param->noreply, g_NOT_STORED, _wbuf);
 			return;
@@ -3404,18 +3447,20 @@ memcached_replace (u16 _sid, struct MC_Param* _param, struct netmsg_head* _wbuf)
 		struct tbuf bno = TBUF (NULL, 0, fiber->pool);
 		struct MC_Object* no = mc_o_construct (&bno, (const char*)(keys + sizeof (u16)),
 											   _param->uflags, 0, _param->exptime,
-											   op.version + 1, _param->bytes, _param->data);
+											   ops[0].version + 1, _param->bytes, _param->data);
 
 		//
 		// Сохраняем новую версию объекта
 		//
-		u8 result = 0;
-		memcached_store (_sid, 1, &no, &result);
+		u8 results[ocount] = {};
+		u16 rcount = memcached_store (_sid, ocount, &no, results);
+		assert (rcount == ocount);
+		(void)rcount;
 
 		//
 		// Формируем ответ клиенту
 		//
-		if (result > 0)
+		if (results[0] > 0)
 			MC_ADD_IOV_LIT_NR (_param->noreply, g_STORED, _wbuf);
 		else
 			MC_ADD_IOV_LIT_NR (_param->noreply, g_NOT_STORED, _wbuf);
@@ -3444,21 +3489,22 @@ memcached_cas (u16 _sid, struct MC_Param* _param, struct netmsg_head* _wbuf)
 		// Список ключей, который должен состоять из единственного ключа
 		//
 		const u8* keys = memcached_keysparse (_param, 1);
-		int kcount = memcached_keyscount (keys);
+		u16 kcount = memcached_keyscount (keys);
 		if (kcount != 1)
-			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "wrong keys count:%i (must be 1)",
+			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "wrong keys count:%"PRIu16" (must be 1)",
 							  kcount);
 
 		//
 		// Запрашиваем параметры имеющейся версии объекта
 		//
-		struct MC_OP op;
-		memcached_gets_op (1, &_sid, keys, &op);
+		struct MC_OP ops[kcount] = {};
+		u16 ocount = memcached_gets_op (1, &_sid, keys, ops);
+		assert (ocount == kcount);
 
 		//
 		// Если актуальная версия объекта отсутствует
 		//
-		if (!op.found || mc_op_deleted (&op) || mc_op_expired (&op))
+		if (!ops[0].exists || mc_op_deleted (&ops[0]) || mc_op_expired (&ops[0]))
 		{
 			MC_ADD_IOV_LIT_NR (_param->noreply, g_NOT_FOUND, _wbuf);
 			return;
@@ -3467,7 +3513,7 @@ memcached_cas (u16 _sid, struct MC_Param* _param, struct netmsg_head* _wbuf)
 		//
 		// Если текущая версия объекта не соответствует ожиданиям клиента
 		//
-		if (op.version != _param->value)
+		if (ops[0].version != _param->value)
 		{
 			MC_ADD_IOV_LIT_NR (_param->noreply, g_EXISTS, _wbuf);
 			return;
@@ -3479,18 +3525,20 @@ memcached_cas (u16 _sid, struct MC_Param* _param, struct netmsg_head* _wbuf)
 		struct tbuf bno = TBUF (NULL, 0, fiber->pool);
 		struct MC_Object* no = mc_o_construct (&bno, (const char*)(keys + sizeof (u16)),
 											   _param->uflags, 0, _param->exptime,
-											   op.version + 1, _param->bytes, _param->data);
+											   ops[0].version + 1, _param->bytes, _param->data);
 
 		//
 		// Сохраняем новую версию объекта
 		//
-		u8 result = 0;
-		memcached_store (_sid, 1, &no, &result);
+		u8 results[ocount] = {};
+		u16 rcount = memcached_store (_sid, ocount, &no, results);
+		assert (rcount == ocount);
+		(void)rcount;
 
 		//
 		// Формируем ответ клиенту
 		//
-		if (result > 0)
+		if (results[0] > 0)
 			MC_ADD_IOV_LIT_NR (_param->noreply, g_STORED, _wbuf);
 		else
 			MC_ADD_IOV_LIT_NR (_param->noreply, g_NOT_STORED, _wbuf);
@@ -3519,21 +3567,22 @@ memcached_append (u16 _sid, struct MC_Param* _param, i8 _back, struct netmsg_hea
 		// Список ключей, который должен состоять из единственного ключа
 		//
 		const u8* keys = memcached_keysparse (_param, 1);
-		int kcount = memcached_keyscount (keys);
+		u16 kcount = memcached_keyscount (keys);
 		if (kcount != 1)
-			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "wrong keys count:%i (must be 1)",
+			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "wrong keys count:%"PRIu16" (must be 1)",
 							  kcount);
 
 		//
 		// Запрашиваем имеющуюся версию объекта
 		//
-		struct MC_Object* oo;
-		memcached_gets (1, &_sid, keys, &oo);
+		struct MC_Object* oos[kcount] = {};
+		u16 ocount = memcached_gets (1, &_sid, keys, oos);
+		assert (ocount == kcount);
 
 		//
 		// Если актуальная версия объекта отсутствует
 		//
-		if (!oo || mc_o_deleted (oo) || mc_o_expired (oo))
+		if (!oos[0] || mc_o_deleted (oos[0]) || mc_o_expired (oos[0]))
 		{
 			MC_ADD_IOV_LIT_NR (_param->noreply, g_NOT_STORED, _wbuf);
 			return;
@@ -3542,42 +3591,44 @@ memcached_append (u16 _sid, struct MC_Param* _param, i8 _back, struct netmsg_hea
 		//
 		// Проверяем суммарный размер нового значения
 		//
-		CHECK_VLEN (oo->vlen + _param->bytes);
+		CHECK_VLEN (oos[0]->vlen + _param->bytes);
 
 		//
 		// Компонуем новое значение в зависимости от флага @ _back
 		//
 		struct tbuf b = TBUF (NULL, 0, fiber->pool);
-		tbuf_ensure (&b, oo->vlen + _param->bytes);
+		tbuf_ensure (&b, oos[0]->vlen + _param->bytes);
 		if (_back > 0)
 		{
-			tbuf_append (&b, mc_o_val (oo), oo->vlen);
+			tbuf_append (&b, mc_o_val (oos[0]), oos[0]->vlen);
 			tbuf_append (&b, _param->data, _param->bytes);
 		}
 		else
 		{
 			tbuf_append (&b, _param->data, _param->bytes);
-			tbuf_append (&b, mc_o_val (oo), oo->vlen);
+			tbuf_append (&b, mc_o_val (oos[0]), oos[0]->vlen);
 		}
 
 		//
 		// Конструируем новую версию объекта в заданном буфере
 		//
 		struct tbuf bno = TBUF (NULL, 0, fiber->pool);
-		struct MC_Object* no = mc_o_construct (&bno, mc_o_key (oo), _param->uflags,
-											   0, _param->exptime, oo->version + 1,
+		struct MC_Object* no = mc_o_construct (&bno, mc_o_key (oos[0]), _param->uflags,
+											   0, _param->exptime, oos[0]->version + 1,
 											   tbuf_len (&b), b.ptr);
 
 		//
 		// Сохраняем новую версию объекта
 		//
-		u8 result = 0;
-		memcached_store (_sid, 1, &no, &result);
+		u8 results[ocount] = {};
+		u16 rcount = memcached_store (_sid, ocount, &no, results);
+		assert (rcount == ocount);
+		(void)rcount;
 
 		//
 		// Формируем ответ клиенту
 		//
-		if (result > 0)
+		if (results[0] > 0)
 			MC_ADD_IOV_LIT_NR (_param->noreply, g_STORED, _wbuf);
 		else
 			MC_ADD_IOV_LIT_NR (_param->noreply, g_NOT_STORED, _wbuf);
@@ -3601,21 +3652,22 @@ memcached_inc (u16 _sid, struct MC_Param* _param, i8 _sign, struct netmsg_head* 
 		// Список ключей, который должен состоять из единственного ключа
 		//
 		const u8* keys = memcached_keysparse (_param, 1);
-		int kcount = memcached_keyscount (keys);
+		u16 kcount = memcached_keyscount (keys);
 		if (kcount != 1)
-			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "wrong keys count:%i (must be 1)",
+			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "wrong keys count:%"PRIu16" (must be 1)",
 							  kcount);
 
 		//
 		// Запрашиваем имеющуюся версию объекта
 		//
-		struct MC_Object* oo;
-		memcached_gets (1, &_sid, keys, &oo);
+		struct MC_Object* oos[kcount] = {};
+		u16 ocount = memcached_gets (1, &_sid, keys, oos);
+		assert (ocount == kcount);
 
 		//
 		// Если актуальная версия объекта отсутствует
 		//
-		if (!oo || mc_o_deleted (oo) || mc_o_expired (oo))
+		if (!oos[0] || mc_o_deleted (oos[0]) || mc_o_expired (oos[0]))
 		{
 			MC_ADD_IOV_LIT_NR (_param->noreply, g_NOT_FOUND, _wbuf);
 			return;
@@ -3624,7 +3676,7 @@ memcached_inc (u16 _sid, struct MC_Param* _param, i8 _sign, struct netmsg_head* 
 		//
 		// Проверяем, является ли значение объекта числом
 		//
-		if (!memcached_is_numeric (mc_o_val (oo), oo->vlen))
+		if (!memcached_is_numeric (mc_o_val (oos[0]), oos[0]->vlen))
 		{
 			MC_ADD_IOV_LIT_NR (_param->noreply, g_CLIENT_ERROR, _wbuf);
 			return;
@@ -3633,7 +3685,7 @@ memcached_inc (u16 _sid, struct MC_Param* _param, i8 _sign, struct netmsg_head* 
 		//
 		// Преобразуем строку из объекта в значение
 		//
-		u64 value = memcached_natoq (mc_o_val (oo), mc_o_val (oo) + oo->vlen);
+		u64 value = memcached_natoq (mc_o_val (oos[0]), mc_o_val (oos[0]) + oos[0]->vlen);
 
 		//
 		// Меняем значение в соответствии с параметрами
@@ -3660,20 +3712,22 @@ memcached_inc (u16 _sid, struct MC_Param* _param, i8 _sign, struct netmsg_head* 
 		// Конструируем новую версию объекта в заданном буфере
 		//
 		struct tbuf bno = TBUF (NULL, 0, fiber->pool);
-		struct MC_Object* no = mc_o_construct (&bno, mc_o_key (oo), oo->uflags,
-											   0, oo->exptime, oo->version + 1,
+		struct MC_Object* no = mc_o_construct (&bno, mc_o_key (oos[0]), oos[0]->uflags,
+											   0, oos[0]->exptime, oos[0]->version + 1,
 											   tbuf_len (&b), b.ptr);
 
 		//
 		// Сохраняем новую версию объекта
 		//
-		u8 result = 0;
-		memcached_store (_sid, 1, &no, &result);
+		u8 results[ocount] = {};
+		u16 rcount = memcached_store (_sid, ocount, &no, results);
+		assert (rcount == ocount);
+		(void)rcount;
 
 		//
 		// Формируем ответ клиенту
 		//
-		if (result > 0)
+		if (results[0] > 0)
 		{
 			//
 			// При положительном результате возвращаем новое значение
@@ -3708,21 +3762,22 @@ memcached_touch (u16 _sid, struct MC_Param* _param, struct netmsg_head* _wbuf)
 		// Список ключей, который должен состоять из единственного ключа
 		//
 		const u8* keys = memcached_keysparse (_param, 1);
-		int kcount = memcached_keyscount (keys);
+		u16 kcount = memcached_keyscount (keys);
 		if (kcount != 1)
-			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "wrong keys count:%i (must be 1)",
+			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "wrong keys count:%"PRIu16" (must be 1)",
 							  kcount);
 
 		//
 		// Запрашиваем имеющуюся версию объекта
 		//
-		struct MC_Object* oo;
-		memcached_gets (1, &_sid, keys, &oo);
+		struct MC_Object* oos[kcount] = {};
+		u16 ocount = memcached_gets (1, &_sid, keys, oos);
+		assert (ocount == kcount);
 
 		//
 		// Если актуальная версия объекта отсутствует
 		//
-		if (!oo || mc_o_deleted (oo) || mc_o_expired (oo))
+		if (!oos[0] || mc_o_deleted (oos[0]) || mc_o_expired (oos[0]))
 		{
 			MC_ADD_IOV_LIT_NR (_param->noreply, g_NOT_FOUND, _wbuf);
 			return;
@@ -3732,20 +3787,25 @@ memcached_touch (u16 _sid, struct MC_Param* _param, struct netmsg_head* _wbuf)
 		// Конструируем новую версию объекта в заданном буфере
 		//
 		struct tbuf bno = TBUF (NULL, 0, fiber->pool);
-		struct MC_Object* no = mc_o_construct (&bno, mc_o_key (oo), oo->uflags,
-											   0, _param->exptime, oo->version + 1,
-											   oo->vlen, mc_o_val (oo));
+		struct MC_Object* no = mc_o_construct (&bno, mc_o_key (oos[0]), oos[0]->uflags,
+											   0, _param->exptime, oos[0]->version + 1,
+											   oos[0]->vlen, mc_o_val (oos[0]));
 
 		//
 		// Сохраняем новую версию объекта
 		//
-		u8 result = 0;
-		memcached_store (_sid, 1, &no, &result);
+		u8 results[ocount] = {};
+		u16 rcount = memcached_store (_sid, ocount, &no, results);
+		assert (rcount == ocount);
+		(void)rcount;
 
 		//
 		// Формируем ответ клиенту
 		//
-		MC_ADD_IOV_LIT_NR (_param->noreply, g_TOUCHED, _wbuf);
+		if (results[0] > 0)
+			MC_ADD_IOV_LIT_NR (_param->noreply, g_TOUCHED, _wbuf);
+		else
+			MC_ADD_IOV_LIT_NR (_param->noreply, g_NOT_STORED, _wbuf);
 	}
 	MC_CATCH_SAY_AND_RELEASE_ERROR (_param->noreply, g_SERVER_ERROR, _wbuf);
 }
@@ -3766,21 +3826,22 @@ memcached_del (u16 _sid, struct MC_Param* _param, struct netmsg_head* _wbuf)
 		// Список ключей, который должен состоять из единственного ключа
 		//
 		const u8* keys = memcached_keysparse (_param, 1);
-		int kcount = memcached_keyscount (keys);
+		u16 kcount = memcached_keyscount (keys);
 		if (kcount != 1)
-			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "wrong keys count:%i (must be 1)",
+			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "wrong keys count:%"PRIu16" (must be 1)",
 							  kcount);
 
 		//
 		// Запрашиваем параметры имеющейся версии объекта
 		//
-		struct MC_OP op;
-		memcached_gets_op (1, &_sid, keys, &op);
+		struct MC_OP ops[kcount] = {};
+		u16 ocount = memcached_gets_op (1, &_sid, keys, ops);
+		assert (ocount == kcount);
 
 		//
 		// Если актуальная версия объекта отсутствует
 		//
-		if (!op.found || mc_op_deleted (&op) || mc_op_expired (&op))
+		if (!ops[0].exists || mc_op_deleted (&ops[0]) || mc_op_expired (&ops[0]))
 		{
 			MC_ADD_IOV_LIT_NR (_param->noreply, g_NOT_FOUND, _wbuf);
 			return;
@@ -3791,19 +3852,24 @@ memcached_del (u16 _sid, struct MC_Param* _param, struct netmsg_head* _wbuf)
 		//
 		struct tbuf bno = TBUF (NULL, 0, fiber->pool);
 		struct MC_Object* no = mc_o_construct (&bno, (const char*)(keys + sizeof (u16)),
-											   op.uflags, MC_OBJECT_MFLAGS_DELETED,
-											   op.exptime, op.version + 1, 0, NULL);
+											   ops[0].uflags, MC_OBJECT_MFLAGS_DELETED,
+											   ops[0].exptime, ops[0].version + 1, 0, NULL);
 
 		//
 		// Сохраняем новую версию объекта
 		//
-		u8 result = 0;
-		memcached_store (_sid, 1, &no, &result);
+		u8 results[ocount] = {};
+		u16 rcount = memcached_store (_sid, ocount, &no, results);
+		assert (rcount == ocount);
+		(void)rcount;
 
 		//
 		// Формируем ответ клиенту
 		//
-		MC_ADD_IOV_LIT_NR (_param->noreply, g_DELETED, _wbuf);
+		if (results[0] > 0)
+			MC_ADD_IOV_LIT_NR (_param->noreply, g_DELETED, _wbuf);
+		else
+			MC_ADD_IOV_LIT_NR (_param->noreply, g_NOT_STORED, _wbuf);
 	}
 	MC_CATCH_SAY_AND_RELEASE_ERROR (_param->noreply, g_SERVER_ERROR, _wbuf);
 }
@@ -3826,20 +3892,20 @@ memcached_get (u16 _sid, struct MC_Param* _param, i8 _nover, struct netmsg_head*
 		const u8* keys = memcached_keysparse (_param, 0);
 		u16 kcount = memcached_keyscount (keys);
 		if (kcount == 0)
-			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "wrong keys count:%i (must be greater than 0)",
+			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "wrong keys count:%"PRIu16" (must be greater than 0)",
 							  kcount);
 
 		//
 		// Запрашиваем данные об объектах
 		//
 		struct MC_Object* oos[kcount] = {};
-		u16 count = memcached_gets (1, &_sid, keys, oos);
-		assert (count == kcount);
+		u16 ocount = memcached_gets (1, &_sid, keys, oos);
+		assert (ocount == kcount);
 
 		//
 		// Отправляем найденные актуальные (!) объекты клиенту
 		//
-		for (u16 i = 0; i < count; ++i)
+		for (u16 i = 0; i < ocount; ++i)
 		{
 			if (oos[i] && !mc_o_deleted (oos[i]) && !mc_o_expired (oos[i]))
 				mc_o_write (oos[i], _nover, _wbuf);
@@ -3871,22 +3937,22 @@ memcached_gat (u16 _sid, struct MC_Param* _param, i8 _nover, struct netmsg_head*
 		const u8* keys = memcached_keysparse (_param, 0);
 		u16 kcount = memcached_keyscount (keys);
 		if (kcount == 0)
-			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "wrong keys count:%i (must be greater than 0)",
+			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "wrong keys count:%"PRIu16" (must be greater than 0)",
 							  kcount);
 
 		//
 		// Запрашиваем данные об объектах
 		//
 		struct MC_Object* oos[kcount] = {};
-		u16 count = memcached_gets (1, &_sid, keys, oos);
-		assert (count == kcount);
+		u16 ocount = memcached_gets (1, &_sid, keys, oos);
+		assert (ocount == kcount);
 
 		//
 		// На базе найденных актуальных (!) версий объектов создаём их новые
 		// версии с новым временем жизни
 		//
-		struct MC_Object* nos[count] = {};
-		for (u16 i = 0; i < count; ++i)
+		struct MC_Object* nos[ocount] = {};
+		for (u16 i = 0; i < ocount; ++i)
 		{
 			if (oos[i] && !mc_o_deleted (oos[i]) && !mc_o_expired (oos[i]))
 			{
@@ -3900,8 +3966,9 @@ memcached_gat (u16 _sid, struct MC_Param* _param, i8 _nover, struct netmsg_head*
 		//
 		// Сохраняем новые версии объектов
 		//
-		u8 result[count] = {};
-		memcached_store (_sid, count, nos, result);
+		u8 results[ocount] = {};
+		u16 rcount = memcached_store (_sid, ocount, nos, results);
+		assert (rcount == ocount);
 
 		//
 		// Отправляем клиенту новые (!) версии объектов, которые были успешно
@@ -3910,9 +3977,9 @@ memcached_gat (u16 _sid, struct MC_Param* _param, i8 _nover, struct netmsg_head*
 		// Отправлять нужно именно новые версии объектов, так как клиент может
 		// в дальнейшем использовать полученные данные (version) в команде cas
 		//
-		for (u16 i = 0; i < count; ++i)
+		for (u16 i = 0; i < ocount; ++i)
 		{
-			if (nos[i] && (result[i] > 0))
+			if (nos[i] && (results[i] > 0))
 				mc_o_write (nos[i], _nover, _wbuf);
 		}
 
