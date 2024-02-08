@@ -756,7 +756,7 @@ classify (struct iproto_ingress_svc* _io, struct iproto* _msg)
 		// Проверяем идентификатор шарда
 		//
 		if (msg->shard_id >= MAX_SHARDS)
-			return error (_io, msg, ERR_CODE_NONMASTER, "no such shard");
+			return error (_io, msg, ERR_CODE_ILLEGAL_PARAMS, "no such shard");
 
 		//
 		// Если для данной команды не установлен флаг только локальной её
@@ -797,7 +797,7 @@ classify (struct iproto_ingress_svc* _io, struct iproto* _msg)
 					//
 					struct iproto_egress* proxy = rcvr_proxy (msg->shard_id);
 					if (!proxy)
-						return error (_io, msg, ERR_CODE_NONMASTER, "no leader found");
+						return error (_io, msg, ERR_CODE_LEADER_UNKNOW, "no leader found");
 
 					//
 					// Проксируем команду на лидер
@@ -815,7 +815,7 @@ classify (struct iproto_ingress_svc* _io, struct iproto* _msg)
 				// то сообщаем об ошибке
 				//
 				if (on_remote)
-					return error (_io, msg, ERR_CODE_NONMASTER, "route loop");
+					return error (_io, msg, ERR_CODE_LEADER_UNKNOW, "route loop");
 			}
 		}
 
