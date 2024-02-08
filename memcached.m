@@ -3270,6 +3270,25 @@ memcached_gets (u16 _scount, u16 _sids[], const u8* _keys, struct MC_Object* _oo
 		// надо будет подождать
 		//
 		u16 sent = memcached_broadcast (&mbox, _scount, _sids, &msgh, data, nelem (data));
+		//
+		// Временно отдаём управление, чтобы нити ввода/вывода реально отправили
+		// запросы хотя бы частично. Без этого кода запросы будут ждать отправки
+		// до тех пор, пока мы не загрузим локальные данные и не перейдём к коду
+		// ожидания ответов и максимального распараллеливания работы не получится
+		//
+		// Однако и ждать, чтобы все запросы были точно отправлены здесь тоже
+		// нельзя, так как соединения используются параллельно для множества
+		// задач. Поэтому принимаем компромиссное решение, что успело отправится,
+		// то успело, а что нет, то нет, но шанс был
+		//
+		// FIXME: надо убедиться, что данные здесь действительно будут отправлены,
+		//        что есть что для соединений с лидерами будут вызваны методы
+		//        netmsg_io_write_cb до того, как продолжится работа данной
+		//        процедуры
+		//
+		if ((sent > 0) && (fiber_idle () < 0))
+			iproto_raise_fmt (ERR_CODE_BAD_INTEGRITY, "can't get all shards data (0/%"PRIu16"/%"PRIu16")",
+							  sent, _scount);
 
 		//
 		// Поскольку запросы выше были отправлены только шардам, для которых данный
@@ -3296,9 +3315,9 @@ memcached_gets (u16 _scount, u16 _sids[], const u8* _keys, struct MC_Object* _oo
 				//
 				// Присоединяем ответ к итогу
 				//
-				u16 rcount = memcached_gets_merge (ocount, _oos, oos);
-				assert (rcount == ocount);
-				(void)rcount;
+				u16 mcount = memcached_gets_merge (ocount, _oos, oos);
+				assert (mcount == ocount);
+				(void)mcount;
 			}
 		}
 
@@ -3366,9 +3385,9 @@ memcached_gets (u16 _scount, u16 _sids[], const u8* _keys, struct MC_Object* _oo
 			//
 			// Присоединяем ответ к итогу
 			//
-			u16 rcount = memcached_gets_merge (ocount, _oos, oos);
-			assert (rcount == ocount);
-			(void)rcount;
+			u16 mcount = memcached_gets_merge (ocount, _oos, oos);
+			assert (mcount == ocount);
+			(void)mcount;
 		}
 
 		//
@@ -3425,6 +3444,9 @@ memcached_gets_op (u16 _scount, u16 _sids[], const u8* _keys, struct MC_OP _ops[
 			};
 
 		u16 sent = memcached_broadcast (&mbox, _scount, _sids, &msgh, data, nelem (data));
+		if ((sent > 0) && (fiber_idle () < 0))
+			iproto_raise_fmt (ERR_CODE_BAD_INTEGRITY, "can't get all shards data (0/%"PRIu16"/%"PRIu16")",
+							  sent, _scount);
 
 		for (u16 i = 0; i < _scount; ++i)
 		{
@@ -3434,9 +3456,9 @@ memcached_gets_op (u16 _scount, u16 _sids[], const u8* _keys, struct MC_OP _ops[
 				struct MC_OP ops[kcount] = {};
 				u16 ocount = memcached_gets_op_local (_sids[i], _keys, ops);
 				assert (ocount == kcount);
-				u16 rcount = memcached_gets_op_merge (ocount, _ops, ops);
-				assert (rcount == ocount);
-				(void )rcount;
+				u16 mcount = memcached_gets_op_merge (ocount, _ops, ops);
+				assert (mcount == ocount);
+				(void )mcount;
 			}
 		}
 
@@ -3473,9 +3495,9 @@ memcached_gets_op (u16 _scount, u16 _sids[], const u8* _keys, struct MC_OP _ops[
 				}
 			}
 
-			u16 rcount = memcached_gets_op_merge (ocount, _ops, ops);
-			assert (rcount == ocount);
-			(void)rcount;
+			u16 mcount = memcached_gets_op_merge (ocount, _ops, ops);
+			assert (mcount == ocount);
+			(void)mcount;
 		}
 
 		if (i != sent)
