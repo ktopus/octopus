@@ -1750,7 +1750,8 @@ memcached_addOrReplace (Memcached* _self, int _n, struct tnt_object* _oos[], str
 		// только на лидере шарда
 		//
 		if ([[_self shard] role] != SHARD_ROLE_LEADER)
-			iproto_raise (ERR_CODE_NONMASTER, "is not a leader");
+			iproto_raise_fmt (ERR_CODE_NONMASTER, "host:'%s' is not a leader of shard:%"PRIu16,
+							  cfg.hostname, [[_self shard] id]);
 
 		//
 		// Пытаемся захватить блокировки для всех предыдущих версий объектов,
@@ -2395,7 +2396,8 @@ memcached_flushAll_local (u16 _sid)
 	// В реплику ничего не добавляем и не меняем
 	//
 	if ([[self shard] role] != SHARD_ROLE_LEADER)
-		iproto_raise (ERR_CODE_NONMASTER, "is not a leader");
+		iproto_raise_fmt (ERR_CODE_NONMASTER, "host:'%s' is not a leader of shard:%"PRIu16,
+						  cfg.hostname, [[self shard] id]);
 
 	//
 	// Пишем команду сброса exptime для всех объектов с указанием абсолютного
