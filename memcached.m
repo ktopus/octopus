@@ -422,7 +422,7 @@ static struct netmsg_pool_ctx g_memcached_wbuf_ctx;
 				_0_msg      = (const char*)_0_reply->data; \
 			} \
 			\
-			iproto_raise_fmt (_0_msg_code, "%s: %.*s", __func__, _0_msg_len, _0_msg); \
+			iproto_raise_fmt (_0_msg_code, "%.*s", _0_msg_len, _0_msg); \
 		} \
 	}
 
@@ -459,7 +459,7 @@ static struct netmsg_pool_ctx g_memcached_wbuf_ctx;
 	{ \
 		u32 vlen = (_vlen); \
 		if (vlen > 1*1024*1024) \
-			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "%s: value too large:%"PRIu32, __func__, vlen); \
+			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "value too large:%"PRIu32, vlen); \
 	}
 
 /**
@@ -973,8 +973,8 @@ memcached_print_row (struct tbuf* _out, u16 _tag, struct tbuf* _op)
 				struct MC_Object* m = read_bytes (_op, sizeof (struct MC_Object));
 				const char* key = read_bytes (_op, m->klen);
 				if (key[m->klen - 1] != '\0')
-					iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "%s: key '%.*s' is not "
-									  "'\\0' terminated", __func__, (int)m->klen, key);
+					iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "key '%.*s' is not "
+									  "'\\0' terminated", (int)m->klen, key);
 				(void)read_bytes (_op, m->slen + m->vlen);
 
 				mc_o_print (_out, m);
@@ -987,7 +987,7 @@ memcached_print_row (struct tbuf* _out, u16 _tag, struct tbuf* _op)
 			// что дальнейший код не упадёт на strlen при выходе за границы буфера
 			//
 			if (((const char*)_op->ptr)[tbuf_len (_op) - 1] != '\0')
-				iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "%s: erase(v00) argument is not '\\0' terminated");
+				iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "erase(v00) argument is not '\\0' terminated");
 
 			tbuf_append_lit (_out, "erase(v00)");
 			while (tbuf_len (_op) > 0)
@@ -1055,8 +1055,7 @@ memcached_getSelfByID (u16 _sid, bool _nothrow)
 		if (_nothrow)
 			return nil;
 
-		iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "%s: no such shard:%"PRIu16,
-						  __func__, _sid);
+		iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "no such shard:%"PRIu16, _sid);
 	}
 
 	//
@@ -1074,8 +1073,7 @@ memcached_getSelfByID (u16 _sid, bool _nothrow)
 		if (_nothrow)
 			return nil;
 
-		iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "%s: no memcached shard:%"PRIu16,
-						  __func__, _sid);
+		iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "no memcached shard:%"PRIu16, _sid);
 	}
 
 	//
@@ -1086,8 +1084,8 @@ memcached_getSelfByID (u16 _sid, bool _nothrow)
 		if (_nothrow)
 			return nil;
 
-		iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "%s: shard:%"PRIu16" in invalid state:%"PRIi8,
-						  __func__, _sid, [self state]);
+		iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "shard:%"PRIu16" in invalid state:%"PRIi8,
+						  _sid, [self state]);
 	}
 
 	return (Memcached*)self;
@@ -1163,9 +1161,8 @@ memcached_broadcast (struct iproto_mbox* _mbox, int _sn, u16 _sids[],
 			//
 			struct iproto_egress* peer = rcvr_proxy (_sids[i]);
 			if (!peer)
-				iproto_raise_fmt (ERR_CODE_LEADER_UNKNOW, "%s: leader of shard:%"PRIu16
-														  " is not available",
-								  __func__, _sids[i]);
+				iproto_raise_fmt (ERR_CODE_LEADER_UNKNOW, "leader of shard:%"PRIu16
+														  " is not available", _sids[i]);
 
 			//
 			// На основе заданного заголовка запроса формируем запрос к нужному
@@ -1188,9 +1185,8 @@ memcached_broadcast (struct iproto_mbox* _mbox, int _sn, u16 _sids[],
 			//
 			int sync = iproto_mbox_send (_mbox, peer, &msg, _iov, _iovcnt);
 			if (sync <= 0)
-				iproto_raise_fmt (ERR_CODE_LEADER_UNKNOW, "%s: can't seng request to leader "
-														  "of shard:%"PRIu16,
-								  __func__, _sids[i]);
+				iproto_raise_fmt (ERR_CODE_LEADER_UNKNOW, "can't send request to leader "
+														  "of shard:%"PRIu16, _sids[i]);
 		}
 	}
 
@@ -1447,7 +1443,7 @@ static struct tnt_module g_memcached_module =
 /**
  * @brief Освобождение памяти внутреннего индекса вместе с объектами
  *
- * Данная функция выполняет очиску памяти блоками в фоновом режиме. Это
+ * Данная функция выполняет очистку памяти блоками в фоновом режиме. Это
  * позволяет не блокировать инстанс на время выполнения очистки и максимально
  * быстро удалить объект состояния и связанный с ним шард, чтобы его можно
  * было использовать повторно или почистить кэш командой flush all.
@@ -1459,9 +1455,7 @@ static struct tnt_module g_memcached_module =
  * не может быть прервано!
  *
  * Форк для выполнения снапшота с запущенной функцией не страшен, так как
- * память будет освобождена вместе с памятью всего процесса. Единственная
- * неприятность это сплит страниц памяти при её освобождении в основном
- * процессе.
+ * память будет освобождена вместе с памятью всего процесса.
  */
 static void
 memcached_free_idx (CStringHash* _index, u32 _blimit)
@@ -1561,12 +1555,11 @@ memcached_free_idx_run (CStringHash* _index, int _blimit)
 		// Здесь обязательно должна быть создана нить, так как данных в кэше
 		// больше, чем один блок освобождения памяти
 		//
-		if (!fiber_create ("memcached/free", memcached_free_idx_fb, _index, (u32)_blimit))
-			panic ("%s: can't run memcached/free fiber", __func__);
+		if (!fiber_create ("memcached/free_idx", memcached_free_idx_fb, _index, (u32)_blimit))
+			panic ("%s: can't run memcached/free_idx fiber", __func__);
 	}
 	//
-	// Иначе очиску делаем синхронно в той же нити, что и вызов метода free
-	// для Memcached
+	// Иначе очистку делаем синхронно в этой же нити
 	//
 	else
 	{
@@ -1578,8 +1571,7 @@ memcached_free_idx_run (CStringHash* _index, int _blimit)
 
 @implementation Memcached
 /**
- * @brief Обновить объём используемой объектами оперативной памяти и их
- *        общее число
+ * @brief Обновить объём используемой объектами оперативной памяти
  */
 static void
 memcached_bytesUsage (Memcached* _self, struct tnt_object* _obj, int _sign)
@@ -1603,7 +1595,7 @@ memcached_bytesUsage (Memcached* _self, struct tnt_object* _obj, int _sign)
 }
 
 /**
- * @brief Восстановление данных в индексе
+ * @brief Восстановление данных в индексе из журнала
  */
 static void
 memcached_addOrReplaceOneOnly (Memcached* _self, struct MC_Object* _m)
@@ -1642,7 +1634,7 @@ memcached_addOrReplaceOneOnly (Memcached* _self, struct MC_Object* _m)
 }
 
 /**
- * @brief Удаление данных из индекса
+ * @brief Удаление данных из индекса при восстановление из журнала
  *
  * Используется только при загрузке из журнала старых версий команды удаления.
  * В новых журналах используется только команда add_or_replace с использованием
@@ -1693,6 +1685,9 @@ memcached_eraseOneOnly (Memcached* _self, const char* _key)
 	}
 }
 
+/**
+ * @brief Выполнить команду очистки кэша в заданном шарде
+ */
 static void
 memcached_flushAllOnly (Memcached* _self)
 {
@@ -1721,13 +1716,15 @@ memcached_flushAllOnly (Memcached* _self)
 }
 
 /**
- * @brief Заменить предыдущие версии объектов на новые
+ * @brief Заменить предыдущие версии объектов на новые с записью в журнал
  *
  * @param[in] _n число указателей в массивах @a _oos и @a _nos
  * @param[in] _oos массив указателей на предыдущие версии объектов. Если предыдущей
  *                 версии нет, то соответствующий указатель должен быть равен NULL
  * @param[in] _nos массив указателей на новые версии объектов. Если новой версии
- *                 нет, то соответствующий указатель должен быть равен NULL
+ *                 нет, то соответствующий указатель должен быть равен NULL. В
+ *                 этом случае для данного объекта никаких операций не
+ *                 выполняется
  *
  * Версии будут либо все успешно заменены либо операция целиком не состоится.
  * При вызове данной функции принимается, что ей передаётся владение объектами
@@ -1738,9 +1735,9 @@ static void
 memcached_addOrReplace (Memcached* _self, int _n, struct tnt_object* _oos[], struct tnt_object* _nos[])
 {
 	assert (_self);
+	assert (_n > 0);
 	assert (_oos);
 	assert (_nos);
-	assert (_n > 0);
 
 	//
 	// Число обработанных объектов в массивах
@@ -1753,13 +1750,13 @@ memcached_addOrReplace (Memcached* _self, int _n, struct tnt_object* _oos[], str
 		// только на лидере шарда
 		//
 		if ([[_self shard] role] != SHARD_ROLE_LEADER)
-			iproto_raise_fmt (ERR_CODE_NONMASTER, "%s: is not a leader", __func__);
+			iproto_raise (ERR_CODE_NONMASTER, "is not a leader");
 
 		//
 		// Пытаемся захватить блокировки для всех предыдущих версий объектов,
-		// включая GHOST и с истёкшим временем жизни, для которых есть новые
-		// версии, так как замена версий должна работать и для них тоже, иначе
-		// они будут потеряны после удаления из индекса
+		// включая GHOST, перемещённые, удалённые и с истёкшим временем жизни,
+		// для которых есть новые версии, так как замена версий должна работать
+		// и для них тоже, иначе они будут потеряны после их замены в индексе
 		//
 		for (; i < _n; ++i)
 		{
@@ -1774,9 +1771,6 @@ memcached_addOrReplace (Memcached* _self, int _n, struct tnt_object* _oos[], str
 		struct tbuf b = TBUF (NULL, 0, fiber->pool);
 		for (int j = 0; j < i; ++j)
 		{
-			//
-			// Если есть новая версия объекта
-			//
 			if (_nos[j])
 			{
 				struct MC_Object* m = mc_o_get (_nos[j]);
@@ -1791,24 +1785,21 @@ memcached_addOrReplace (Memcached* _self, int _n, struct tnt_object* _oos[], str
 		// Пишем данные о новых версиях объектов в журнал
 		//
 		if ((tbuf_len (&b) > 0) && ![[_self shard] submit:mc_add_or_replace|TAG_WLOG len:tbuf_len (&b) data:b.ptr])
-			iproto_raise_fmt (ERR_CODE_UNKNOWN_ERROR, "%s: can't submit to WLOG", __func__);
+			iproto_raise (ERR_CODE_UNKNOWN_ERROR, "can't submit to WLOG");
 
 		//
 		// Для всех предыдущих и новых версий объектов
 		//
 		for (int j = 0; j < i; ++j)
 		{
-			//
-			// Если есть новая версия объекта
-			//
 			if (_nos[j])
 			{
 				//
 				// Добавляем новую версию объекта в индекс (блокировать его нет
 				// необходимости, так как далее по коду он не используется и
-				// другие соединения могут его модифицировать после добавления
-				// как угодно). Это автоматически заменит в индексе предыдущую
-				// версию объекта
+				// другие соединения могут его модифицировать сразу после
+				// добавления как угодно). Это автоматически заменит в индексе
+				// предыдущую версию объекта, если она есть
 				//
 				[_self->m_index replace:_nos[j]];
 				memcached_bytesUsage (_self, _nos[j], +1);
@@ -2404,14 +2395,14 @@ memcached_flushAll_local (u16 _sid)
 	// В реплику ничего не добавляем и не меняем
 	//
 	if ([[self shard] role] != SHARD_ROLE_LEADER)
-		iproto_raise (ERR_CODE_NONMASTER, "not leader");
+		iproto_raise (ERR_CODE_NONMASTER, "is not a leader");
 
 	//
 	// Пишем команду сброса exptime для всех объектов с указанием абсолютного
 	// времени относительно получения команды
 	//
 	if (![[self shard] submit:mc_flush_all|TAG_WLOG len:sizeof (NO_DATA) data:&NO_DATA])
-		iproto_raise_fmt (ERR_CODE_UNKNOWN_ERROR, "%s: can't submit to WLOG", __func__);
+		iproto_raise (ERR_CODE_UNKNOWN_ERROR, "can't submit to WLOG");
 
 	//
 	// Выполняем очистку кэша
@@ -2749,8 +2740,8 @@ apply:(u16)_tag len:(u32)_len data:(const void*)_data
 					struct MC_Object* m = read_bytes (&op, sizeof (struct MC_Object));
 					(void)read_bytes (&op, mc_o_len (m) - sizeof (*m));
 					if (mc_o_key (m)[m->klen - 1] != '\0')
-						iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "%s: key '%.*s' is not '\\0' terminated",
-										  __func__, (int)m->klen, mc_o_key (m));
+						iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "key '%.*s' is not '\\0' terminated",
+										  (int)m->klen, mc_o_key (m));
 
 					say_debug ("%s: ADD_OR_REPLACE key:'%s'", __func__, mc_o_key (m));
 					memcached_addOrReplaceOneOnly (self, m);
@@ -2781,7 +2772,7 @@ apply:(u16)_tag len:(u32)_len data:(const void*)_data
 				// которая может иметь коллизии)
 				//
 				if (((const char*)op.ptr)[tbuf_len (&op) - 1] != '\0')
-					iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "%s: ERASE(v00) argument is not '\\0' terminated");
+					iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "ERASE(v00) argument is not '\\0' terminated");
 
 				while (tbuf_len (&op) > 0)
 				{
@@ -3069,8 +3060,8 @@ memcached_gets (int _sn, u16 _sids[], const u8* _keys, struct MC_Object* _oos[])
 		// данных. Здесь нам нужны все (!) ответы
 		//
 		if (i != count)
-			iproto_raise_fmt (ERR_CODE_BAD_INTEGRITY, "%s: can't get all replies (%i/%i)",
-							  __func__, i, count);
+			iproto_raise_fmt (ERR_CODE_BAD_INTEGRITY, "can't get all replies (%i/%i)",
+							  i, count);
 	}
 	@finally
 	{
@@ -3160,8 +3151,8 @@ memcached_gets_op (int _sn, u16 _sids[], const u8* _keys, struct MC_OP _ops[])
 		}
 
 		if (i != count)
-			iproto_raise_fmt (ERR_CODE_BAD_INTEGRITY, "%s: can't get all replies (%i/%i)",
-							  __func__, i, count);
+			iproto_raise_fmt (ERR_CODE_BAD_INTEGRITY, "can't get all replies (%i/%i)",
+							  i, count);
 	}
 	@finally
 	{
@@ -3238,9 +3229,10 @@ memcached_set (u16 _sid, struct MC_Param* _param, struct netmsg_head* _wbuf)
 		// Список ключей, который должен состоять из единственного ключа
 		//
 		const u8* keys = memcached_keysparse (_param, 1);
-		if (memcached_keyscount (keys) != 1)
-			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "%s: wrong keys count:%i (must be 1)",
-							  __func__, memcached_keyscount (keys));
+		int kcount = memcached_keyscount (keys);
+		if (kcount != 1)
+			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "wrong keys count:%i (must be 1)",
+							  kcount);
 
 		//
 		// Запрашиваем параметры имеющейся версии объекта
@@ -3310,9 +3302,10 @@ memcached_add (u16 _sid, struct MC_Param* _param, struct netmsg_head* _wbuf)
 		// Список ключей, который должен состоять из единственного ключа
 		//
 		const u8* keys = memcached_keysparse (_param, 1);
-		if (memcached_keyscount (keys) != 1)
-			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "%s: wrong keys count:%i (must be 1)",
-							  __func__, memcached_keyscount (keys));
+		int kcount = memcached_keyscount (keys);
+		if (kcount != 1)
+			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "wrong keys count:%i (must be 1)",
+							  kcount);
 
 		//
 		// Запрашиваем параметры имеющейся версии объекта
@@ -3383,9 +3376,10 @@ memcached_replace (u16 _sid, struct MC_Param* _param, struct netmsg_head* _wbuf)
 		// Список ключей, который должен состоять из единственного ключа
 		//
 		const u8* keys = memcached_keysparse (_param, 1);
-		if (memcached_keyscount (keys) != 1)
-			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "%s: wrong keys count:%i (must be 1)",
-							  __func__, memcached_keyscount (keys));
+		int kcount = memcached_keyscount (keys);
+		if (kcount != 1)
+			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "wrong keys count:%i (must be 1)",
+							  kcount);
 
 		//
 		// Запрашиваем параметры имеющейся версии объекта
@@ -3448,9 +3442,10 @@ memcached_cas (u16 _sid, struct MC_Param* _param, struct netmsg_head* _wbuf)
 		// Список ключей, который должен состоять из единственного ключа
 		//
 		const u8* keys = memcached_keysparse (_param, 1);
-		if (memcached_keyscount (keys) != 1)
-			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "%s: wrong keys count:%i (must be 1)",
-							  __func__, memcached_keyscount (keys));
+		int kcount = memcached_keyscount (keys);
+		if (kcount != 1)
+			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "wrong keys count:%i (must be 1)",
+							  kcount);
 
 		//
 		// Запрашиваем параметры имеющейся версии объекта
@@ -3522,9 +3517,10 @@ memcached_append (u16 _sid, struct MC_Param* _param, i8 _back, struct netmsg_hea
 		// Список ключей, который должен состоять из единственного ключа
 		//
 		const u8* keys = memcached_keysparse (_param, 1);
-		if (memcached_keyscount (keys) != 1)
-			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "%s: wrong keys count:%i (must be 1)",
-							  __func__, memcached_keyscount (keys));
+		int kcount = memcached_keyscount (keys);
+		if (kcount != 1)
+			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "wrong keys count:%i (must be 1)",
+							  kcount);
 
 		//
 		// Запрашиваем имеющуюся версию объекта
@@ -3603,9 +3599,10 @@ memcached_inc (u16 _sid, struct MC_Param* _param, i8 _sign, struct netmsg_head* 
 		// Список ключей, который должен состоять из единственного ключа
 		//
 		const u8* keys = memcached_keysparse (_param, 1);
-		if (memcached_keyscount (keys) != 1)
-			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "%s: wrong keys count:%i (must be 1)",
-							  __func__, memcached_keyscount (keys));
+		int kcount = memcached_keyscount (keys);
+		if (kcount != 1)
+			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "wrong keys count:%i (must be 1)",
+							  kcount);
 
 		//
 		// Запрашиваем имеющуюся версию объекта
@@ -3709,9 +3706,10 @@ memcached_touch (u16 _sid, struct MC_Param* _param, struct netmsg_head* _wbuf)
 		// Список ключей, который должен состоять из единственного ключа
 		//
 		const u8* keys = memcached_keysparse (_param, 1);
-		if (memcached_keyscount (keys) != 1)
-			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "%s: wrong keys count:%i (must be 1)",
-							  __func__, memcached_keyscount (keys));
+		int kcount = memcached_keyscount (keys);
+		if (kcount != 1)
+			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "wrong keys count:%i (must be 1)",
+							  kcount);
 
 		//
 		// Запрашиваем имеющуюся версию объекта
@@ -3766,9 +3764,10 @@ memcached_del (u16 _sid, struct MC_Param* _param, struct netmsg_head* _wbuf)
 		// Список ключей, который должен состоять из единственного ключа
 		//
 		const u8* keys = memcached_keysparse (_param, 1);
-		if (memcached_keyscount (keys) != 1)
-			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "%s: wrong keys count:%i (must be 1)",
-							  __func__, memcached_keyscount (keys));
+		int kcount = memcached_keyscount (keys);
+		if (kcount != 1)
+			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "wrong keys count:%i (must be 1)",
+							  kcount);
 
 		//
 		// Запрашиваем параметры имеющейся версии объекта
@@ -3825,8 +3824,8 @@ memcached_get (u16 _sid, struct MC_Param* _param, i8 _nover, struct netmsg_head*
 		const u8* keys = memcached_keysparse (_param, 0);
 		u16 kcount = memcached_keyscount (keys);
 		if (kcount == 0)
-			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "%s: wrong keys count:%i (must be greater than 0)",
-							  __func__, memcached_keyscount (keys));
+			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "wrong keys count:%i (must be greater than 0)",
+							  kcount);
 
 		//
 		// Запрашиваем данные об объектах
@@ -3870,8 +3869,8 @@ memcached_gat (u16 _sid, struct MC_Param* _param, i8 _nover, struct netmsg_head*
 		const u8* keys = memcached_keysparse (_param, 0);
 		u16 kcount = memcached_keyscount (keys);
 		if (kcount == 0)
-			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "%s: wrong keys count:%i (must be greater than 0)",
-							  __func__, kcount);
+			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "wrong keys count:%i (must be greater than 0)",
+							  kcount);
 
 		//
 		// Запрашиваем данные об объектах
