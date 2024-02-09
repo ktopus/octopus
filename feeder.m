@@ -191,7 +191,8 @@ handshake (int _fd, const struct iproto* _req)
 				{
 					u64 scn = read_u64 (&req_data);
 					if (_req->shard_id_full >= MAX_SHARDS)
-						iproto_raise_fmt (ERR_CODE_WRONG_NUMBER, "shard id:%"PRIu16" out of range [0, %"PRIu16"[", _req->shard_id_full, MAX_SHARDS);
+						iproto_raise_fmt (ERR_CODE_WRONG_NUMBER, "shard id:%"PRIu16" is out of range [0, %"PRIu16"[",
+										  _req->shard_id_full, MAX_SHARDS);
 
 					say_info ("%s: /%s?shard=%"PRIu16"&scn=%"PRIu64, __func__, feeder_name, _req->shard_id_full, scn);
 					reader = [[XLogReaderLocal alloc] init_wlog_with_scn:scn shard:_req->shard_id_full];
@@ -231,7 +232,7 @@ handshake (int _fd, const struct iproto* _req)
 			}
 
 			default:
-				iproto_raise_fmt (ERR_CODE_WRONG_VERSION, "%s: bad request version:%"PRIu32, __func__, req_ver);
+				iproto_raise_fmt (ERR_CODE_WRONG_VERSION, "bad request version:%"PRIu32, req_ver);
 				break;
 		}
 
