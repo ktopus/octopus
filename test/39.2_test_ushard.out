@@ -17,11 +17,11 @@ p01 has no shard:0
 p02 has no shard:0
 p03 has no shard:0
 # p01.select(1, 2, 3, {:shard=>0})
-Failed with: {code: 0x102, message: 'no leader found'}
+Failed with: {code: 0x4202, message: 'no leader found'}
 # p02.select(1, 2, 3, {:shard=>0})
-Failed with: {code: 0x102, message: 'no leader found'}
+Failed with: {code: 0x4202, message: 'no leader found'}
 # p03.select(1, 2, 3, {:shard=>0})
-Failed with: {code: 0x102, message: 'no leader found'}
+Failed with: {code: 0x4202, message: 'no leader found'}
 p01 has no shard:0
 p02 has no shard:0
 p03 has no shard:0
