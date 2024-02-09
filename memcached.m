@@ -4688,7 +4688,7 @@ memcached_config_check (struct octopus_cfg* _new)
 		u16 sid = (*p)->sid;
 		if (sid >= MAX_SHARDS)
 		{
-			say_error ("%s: can't accept requests to sid:%i, it is out of range [0, %"PRIu16"]",
+			say_error ("%s: can't accept requests to sid:%i, it is out of range [0, %i]",
 					   __func__, sid, MAX_SHARDS - 1);
 			++errors;
 			continue;
