@@ -154,6 +154,6 @@ Env.env_eval do
 	#
 	puts 'grep "drop first tuple" in octopus.log'
 	puts '==============================='
-	puts `grep 'drop first tuple' octopus.log | sed 's/^[^ ]\\+ [^ ]\\+ //;s/\\([^ ]\\+\\) \\([_.0-9a-zA-Z]\\+\\):[0-9]\\+ /\\1 \\2:--- /'`
+	puts `grep 'drop first tuple' octopus.log | sed 's/^[^ ]\\+ [^ ]\\+ //;s/\\([^ ]\\+\\) \\([_.0-9a-zA-Z]\\+\\):[0-9]\\+ /\\1 \\2:--- /;s/[0-9]\\+\\//---\\//'`
 	puts
 end

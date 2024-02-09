@@ -83,8 +83,7 @@ box_getSelfByID (u16 _sid, bool _nothrow)
 		if (_nothrow)
 			return nil;
 
-		iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "%s: no such shard:%"PRIu16,
-						  __func__, _sid);
+		iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "no such shard:%"PRIu16, _sid);
 	}
 
 	//
@@ -102,8 +101,7 @@ box_getSelfByID (u16 _sid, bool _nothrow)
 		if (_nothrow)
 			return nil;
 
-		iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "%s: no box shard:%"PRIu16,
-						  __func__, _sid);
+		iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "no box shard:%"PRIu16, _sid);
 	}
 
 	//
@@ -114,8 +112,8 @@ box_getSelfByID (u16 _sid, bool _nothrow)
 		if (_nothrow)
 			return nil;
 
-		iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "%s: shard:%"PRIu16" in invalid state:%"PRIi8,
-						  __func__, _sid, [self state]);
+		iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "shard:%"PRIu16" in invalid state:%"PRIi8,
+						  _sid, [self state]);
 	}
 
 	return (Box*)self;
@@ -1019,7 +1017,7 @@ apply:(u16)_tag len:(u32)_len data:(const void*)_data
 							// Пишем в журнал команду создания таблицы
 							//
 							if ([[self shard] submit:(CREATE_OBJECT_SPACE<<5)|TAG_WLOG len:tbuf_len (&buf) data:buf.ptr] == 0)
-								raise_fmt ("%s: can't write object space [%i] configuration into wlog", __func__, j);
+								raise_fmt ("can't write object space [%i] configuration into wlog", j);
 
 							//
 							// Пишем в журнал команды создания вторичных индексов
@@ -1045,7 +1043,7 @@ apply:(u16)_tag len:(u32)_len data:(const void*)_data
 								// Пишем в журнал команду создания индекса
 								//
 								if ([[self shard] submit:(CREATE_INDEX<<5)|TAG_WLOG len:tbuf_len (&buf) data:buf.ptr] == 0)
-									raise_fmt ("%s: can't write index [%i/%i] configuration into wlog", __func__, j, index->conf.n);
+									raise_fmt ("can't write index [%i/%i] configuration into wlog", j, index->conf.n);
 							}
 						}
 
@@ -1578,7 +1576,7 @@ free
 static void
 box_roerr (struct netmsg_head* _h __attribute__((unused)), struct iproto* _request __attribute__((unused)))
 {
-	iproto_raise (ERR_CODE_NONMASTER, "updates are forbidden");
+	iproto_raise (ERR_CODE_NODE_IS_RO, "updates are forbidden");
 }
 
 #define foreach_op(...) for (int* op = (int[]){__VA_ARGS__, 0}; *op; ++op)
