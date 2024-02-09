@@ -335,7 +335,7 @@ iproto_worker (va_list _ap)
 				//
 				// И отказываем клиенту в обработке
 				//
-				iproto_raise (ERR_CODE_LEADER_UNKNOW, "shard is not available");
+				iproto_raise_fmt (ERR_CODE_LEADER_UNKNOW, "shard:%"PRIu16" is not available", warg.r->shard_id);
 			}
 
 			//
