@@ -1567,7 +1567,7 @@ memcached_gets_merge (u16 _ocount, struct MC_Object** _oos0, struct MC_Object** 
 			continue;
 
 		//
-		// Если в обоих списка есть объекты
+		// Если в обоих списка есть версии объекта
 		//
 		if (_oos0[i])
 		{
@@ -1579,14 +1579,22 @@ memcached_gets_merge (u16 _ocount, struct MC_Object** _oos0, struct MC_Object** 
 				continue;
 
 			//
-			// Если версии объектов равны, но они различаются, то выводим
-			// предупреждение. Это на всякий случай, вдруг такие ситуации
-			// будут
+			// Если версии объектов равны, но их содержимое различается,то
+			// выводим предупреждение. Это на всякий случай, вдруг такие
+			// ситуации будут
+			//
+			// Здесь обламывать клиентов нельзя, так как это внутренняя
+			// проблема мемкэша, которая может заблокировать всю работу
+			// клиентов. В принципе самое страшное, что здесь может
+			// произойти --- это потеряются данные от одной из версий
+			// в командах append/prepend/inc/dec, что не очень страшно
+			// по сравнению с полной блокировкой работы
 			//
 			if (_oos0[i]->version == _oos[i]->version)
 			{
 				//
-				// Сравниваем размеры версий
+				// Сравниваем размеры версий и если они различаются, то
+				// выводим предупреждение
 				//
 				if (mc_o_len (_oos0[i]) != mc_o_len (_oos[i]))
 				{
@@ -1602,11 +1610,11 @@ memcached_gets_merge (u16 _ocount, struct MC_Object** _oos0, struct MC_Object** 
 							  tbuf_len (&bno), (const char*)bno.ptr,
 							  _oos0[i]->version);
 				}
-
 				//
-				// Сравниваем содержимое версий
+				// Если длины равны, то сравниваем содержимое версий и если
+				// версии не эквивалентны, то выводим предупреждение
 				//
-				if (memcmp (_oos0[i], _oos[i], mc_o_len (_oos[i])) != 0)
+				else if (memcmp (_oos0[i], _oos[i], mc_o_len (_oos[i])) != 0)
 				{
 					struct tbuf boo = TBUF (NULL, 0, fiber->pool);
 					struct tbuf bno = TBUF (NULL, 0, fiber->pool);
@@ -1625,13 +1633,6 @@ memcached_gets_merge (u16 _ocount, struct MC_Object** _oos0, struct MC_Object** 
 				// Если версии объектов в обоих списках равны, но в первом списке
 				// версия объекта живёт дольше или так же, то её и оставляем,
 				// иначе заменяем на версию из второго списка
-				//
-				// Здесь обламывать клиентов нельзя, так как это внутренняя
-				// проблема мемкэша, которая может заблокировать всю работу
-				// клиентов. В принципе самое страшное, что здесь может
-				// произойти --- это потеряются данные от одной из версий
-				// в командах append/prepend/inc/dec, что не очень страшно
-				// по сравнению с полной блокировкой работы
 				//
 				if (_oos0[i]->exptime >= _oos[i]->exptime)
 					continue;
@@ -1669,6 +1670,9 @@ memcached_gets_op_merge (u16 _ocount, struct MC_OP* _ops0, struct MC_OP* _ops)
 
 			if (_ops0[i].version == _ops[i].version)
 			{
+				//
+				// Здесь длины не проверяем, так как они равны по определению
+				//
 				if (memcmp (&_ops0[i], &_ops[i], sizeof (_ops[i])) != 0)
 				{
 					struct tbuf boo = TBUF (NULL, 0, fiber->pool);
@@ -1689,9 +1693,6 @@ memcached_gets_op_merge (u16 _ocount, struct MC_OP* _ops0, struct MC_OP* _ops)
 			}
 		}
 
-		//
-		// Заменяем версию в первом списке на новую версию
-		//
 		_ops0[i] = _ops[i];
 	}
 
@@ -2416,20 +2417,31 @@ memcached_store_local (u16 _sid, u16 _ocount, struct MC_Object* _nos[], u8 _resu
 			struct MC_Object* oo = mc_o_get (oos[i]);
 
 			//
-			// Если имеющаяся версия старше присланной, то ничего менять
-			// нельзя
+			// Если имеющаяся версия старше присланной, то ничего менять нельзя
 			//
 			// Здесь нельзя проверять, что новая версия имеет номер на единицу
 			// больше предыдущей, так как в мультишардинговой конфигурации нет
-			// гарантии, что предыдущая версия находится на данном шарде (она
+			// гарантии, что предыдущая версия находится на мастер-шарде (она
 			// могла уже уехать на другой шард)
 			//
-			// FIXME: может выдавать предупреждение или ошибку, а не просто
-			//        молча пропускать? Вообще надо подумать, при каких
-			//        сценариях возможна такая ситуация
+			// FIXME: может выдавать исключение, а не просто предупреждение в
+			//        лог? Вообще надо подумать, при каких сценариях возможна
+			//        такая ситуация
 			//
 			if (oo->version > _nos[i]->version)
+			{
+				struct tbuf boo = TBUF (NULL, 0, fiber->pool);
+				struct tbuf bno = TBUF (NULL, 0, fiber->pool);
+
+				mc_o_print (&boo, oo);
+				mc_o_print (&bno, _nos[i]);
+
+				say_warn ("%s: shard:%"PRIu16" cached version%.*s are newer than "
+						  "new version%.*s, new version are skipped", __func__,
+						  [[self shard] id], tbuf_len (&boo), (const char*)boo.ptr,
+											 tbuf_len (&bno), (const char*)bno.ptr);
 				continue;
+			}
 
 			//
 			// Если у версий объектов совпадают номера, то версии должны быть
@@ -2460,16 +2472,17 @@ memcached_store_local (u16 _sid, u16 _ocount, struct MC_Object* _nos[], u8 _resu
 					mc_o_print (&boo, oo);
 					mc_o_print (&bno, _nos[i]);
 
-					iproto_raise_fmt (ERR_CODE_BAD_INTEGRITY, "shard:%"PRIu16" object%.*s and%.*s have "
-															  "equal version %"PRIu64", but different size",
-									  [[self shard] id], tbuf_len (&boo), boo.ptr, tbuf_len (&bno), bno.ptr,
-									  oo->version);
+					iproto_raise_fmt (ERR_CODE_BAD_INTEGRITY, "shard:%"PRIu16" cached version%.*s "
+															  "and new version%.*s have equal "
+															  "version number, but different size",
+									  [[self shard] id], tbuf_len (&boo), (const char*)boo.ptr,
+														 tbuf_len (&bno), (const char*)bno.ptr);
 				}
 
 				//
-				// Сравниваем содержимое версий
+				// Сравниваем полное содержимое версий
 				//
-				if (memcmp (oo, _nos[i], mc_o_len (_nos[i])) != 0)
+				if (memcmp (oo, _nos[i], mc_o_len (oo)) != 0)
 				{
 					struct tbuf boo = TBUF (NULL, 0, fiber->pool);
 					struct tbuf bno = TBUF (NULL, 0, fiber->pool);
@@ -2477,10 +2490,11 @@ memcached_store_local (u16 _sid, u16 _ocount, struct MC_Object* _nos[], u8 _resu
 					mc_o_print (&boo, oo);
 					mc_o_print (&bno, _nos[i]);
 
-					iproto_raise_fmt (ERR_CODE_BAD_INTEGRITY, "shard:%"PRIu16" object%.*s and%.*s have "
-															  "equal version %"PRIu64", but different content",
-									  [[self shard] id], tbuf_len (&boo), boo.ptr, tbuf_len (&bno), bno.ptr,
-									  oo->version);
+					iproto_raise_fmt (ERR_CODE_BAD_INTEGRITY, "shard:%"PRIu16" cached version%.*s "
+															  "and new version%.*s have equal "
+															  "version number, but different content",
+									  [[self shard] id], tbuf_len (&boo), (const char*)boo.ptr,
+														 tbuf_len (&bno), (const char*)bno.ptr);
 				}
 
 				//
@@ -3219,7 +3233,8 @@ free
  * смешиваться разные способы распределения памяти под версии.
  *
  * FIXME: вместо @a _scount и @a _sids для мультишардинговой конфигурации здесь
- *        может быть конфигурация отдельного мемкэша из конфигурации.
+ *        может быть конфигурация отдельного мемкэша из конфигурации. Запрос
+ *        делать по scount_all/sids_all.
  */
 static u16
 memcached_gets (u16 _scount, u16 _sids[], const u8* _keys, struct MC_Object* _oos[])
@@ -3287,7 +3302,8 @@ memcached_gets (u16 _scount, u16 _sids[], const u8* _keys, struct MC_Object* _oo
 		//        процедуры
 		//
 		if ((sent > 0) && (fiber_idle () < 0))
-			iproto_raise_fmt (ERR_CODE_BAD_INTEGRITY, "can't get all shards data (0/%"PRIu16"/%"PRIu16")",
+			iproto_raise_fmt (ERR_CODE_BAD_INTEGRITY, "can't get all shards data "
+													  "(0/%"PRIu16"/%"PRIu16")",
 							  sent, _scount);
 
 		//
@@ -3344,7 +3360,8 @@ memcached_gets (u16 _scount, u16 _sids[], const u8* _keys, struct MC_Object* _oo
 				// Если всех ответов не дождались, то это ошибка
 				//
 				if (!memcached_wait4reply (deadline))
-					iproto_raise_fmt (ERR_CODE_BAD_INTEGRITY, "can't get all shards data (%"PRIu16"/%"PRIu16"/%"PRIu16")",
+					iproto_raise_fmt (ERR_CODE_BAD_INTEGRITY, "can't get all shards data "
+															  "(%"PRIu16"/%"PRIu16"/%"PRIu16")",
 									  i, sent, _scount);
 			}
 
@@ -3414,7 +3431,8 @@ memcached_gets (u16 _scount, u16 _sids[], const u8* _keys, struct MC_Object* _oo
  * Алгоритм полностью аналогичен memcached_gets. Все пояснения смотри там.
  *
  * FIXME: вместо @a _scount и @a _sids для мультишардинговой конфигурации здесь
- *        может быть конфигурация отдельного мемкэша из конфигурации.
+ *        может быть конфигурация отдельного мемкэша из конфигурации. Запрос
+ *        делать по scount_all/sids_all.
  */
 static u16
 memcached_gets_op (u16 _scount, u16 _sids[], const u8* _keys, struct MC_OP _ops[])
@@ -3440,7 +3458,8 @@ memcached_gets_op (u16 _scount, u16 _sids[], const u8* _keys, struct MC_OP _ops[
 
 		u16 sent = memcached_broadcast (&mbox, _scount, _sids, &msgh, data, nelem (data));
 		if ((sent > 0) && (fiber_idle () < 0))
-			iproto_raise_fmt (ERR_CODE_BAD_INTEGRITY, "can't get all shards data (0/%"PRIu16"/%"PRIu16")",
+			iproto_raise_fmt (ERR_CODE_BAD_INTEGRITY, "can't get all shards data "
+													  "(0/%"PRIu16"/%"PRIu16")",
 							  sent, _scount);
 
 		for (u16 i = 0; i < _scount; ++i)
@@ -3466,7 +3485,8 @@ memcached_gets_op (u16 _scount, u16 _sids[], const u8* _keys, struct MC_OP _ops[
 			if (TAILQ_EMPTY (&mbox.msg_list))
 			{
 				if (!memcached_wait4reply (deadline))
-					iproto_raise_fmt (ERR_CODE_BAD_INTEGRITY, "can't get all shards data (%"PRIu16"/%"PRIu16"/%"PRIu16")",
+					iproto_raise_fmt (ERR_CODE_BAD_INTEGRITY, "can't get all shards data "
+															  "(%"PRIu16"/%"PRIu16"/%"PRIu16")",
 									  i, sent, _scount);
 			}
 
@@ -3588,7 +3608,7 @@ memcached_set (u16 _sid, struct MC_Param* _param, struct netmsg_head* _wbuf)
 		// Текущая версия объекта (даже если объект помечен как удалённый
 		// или имеет истёкший срок жизни всё равно нам нужно использовать
 		// его версию, чтобы гарантировать, что новая версия заменит
-		// имеющуюся)
+		// имеющуюся откуда бы она не была получена)
 		//
 		u64 version = 0;
 		if (ops[0].exists)
@@ -3601,7 +3621,7 @@ memcached_set (u16 _sid, struct MC_Param* _param, struct netmsg_head* _wbuf)
 		//
 		// Здесь нет смысла использовать mc_o_new, так как не известно будет
 		// ли версия объекта сохраняться локально или отправляться на другой
-		// инстанс
+		// инстанс, а mc_o_new требует аккуратного освобождения памяти
 		//
 		struct tbuf bno = TBUF (NULL, 0, fiber->pool);
 		struct MC_Object* no = mc_o_construct (&bno, (const char*)(keys + sizeof (u16)),
