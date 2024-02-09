@@ -2212,10 +2212,14 @@ memcached_gets_local (u16 _sid, const u8* _keys, struct MC_Object* _oos[])
  *        списка ключей
  *
  * Список ключей должен быть в формате, возвращаемом функцией memcached_keysparse.
+ * По сути результат эквивалентен результату, возвращаемому memcached_gets_local,
+ * за исключением того, что возвращаются не указатели, а заполненный данными
+ * буфер.
  *
  * Возвращает:
- *     * u16 count, который должен быть равен count запроса;
- *     * [count]{u8 found; если (found) то дополнительно возвращается MC_Object}.
+ *     * u16 count, который должен быть равен числу ключей в запросе;
+ *     * [count]{u8 found; если (found == 1) то дополнительно возвращается
+ *       MC_Object}.
  */
 static void
 memcached_gets_cb (struct netmsg_head* _wbuf, struct iproto* _req)
@@ -2232,11 +2236,8 @@ memcached_gets_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	const u8* keys = _req->data;
 
 	//
-	// Выполняем локальный поиск данных
-	//
-	// Локальная функция гарантировано возвращает указатели на объекты, память
-	// которых управляется с помощью подсчёта ссылок. Поэтому далее можно
-	// использовать вывод в буфер с помощью net_add_obj_iov
+	// Нужно подсчитать число ключей, чтобы зарезервировать нужный объем памяти
+	// под результаты
 	//
 	u16 kcount = memcached_keyscount (keys);
 	if (kcount == 0)
@@ -2247,6 +2248,13 @@ memcached_gets_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 		return;
 	}
 
+	//
+	// Выполняем локальный поиск данных
+	//
+	// Локальная функция гарантировано возвращает указатели на объекты, память
+	// которых управляется с помощью подсчёта ссылок. Поэтому далее можно
+	// использовать вывод в буфер с помощью net_add_obj_iov
+	//
 	struct MC_Object* oos[kcount] = {};
 	u16 ocount = memcached_gets_local (_req->shard_id, keys, oos);
 	assert (ocount == kcount);
@@ -2259,7 +2267,7 @@ memcached_gets_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	for (u16 i = 0; i < ocount; ++i)
 	{
 		u8 exists = (oos[i]) ? 1 : 0;
-		net_add_iov (_wbuf, &exists, sizeof (exists));
+		net_add_iov_dup (_wbuf, &exists, sizeof (exists));
 		if (exists)
 			net_add_obj_iov (_wbuf, o_mc_get (oos[i]), oos[i], mc_o_len (oos[i]));
 	}
@@ -2331,7 +2339,8 @@ memcached_gets_op_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	const u8* keys = _req->data;
 
 	//
-	// Выполняем локальный поиск данных
+	// Нужно подсчитать число ключей, чтобы зарезервировать нужный объем памяти
+	// под результаты
 	//
 	u16 kcount = memcached_keyscount (keys);
 	if (kcount == 0)
@@ -2342,6 +2351,9 @@ memcached_gets_op_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 		return;
 	}
 
+	//
+	// Выполняем локальный поиск данных
+	//
 	struct MC_OP ops[kcount] = {};
 	u16 ocount = memcached_gets_op_local (_req->shard_id, keys, ops);
 	assert (ocount == kcount);
@@ -2385,8 +2397,8 @@ memcached_store_local (u16 _sid, u16 _ocount, struct MC_Object* _nos[], u8 _resu
 	Memcached* self = memcached_getSelfByID (_sid, false);
 
 	//
-	// Находим предыдущие версии для всех новых версий объектов пропуская
-	// те позиции, для которых нет новых версий
+	// Находим предыдущие версии для всех новых версий объектов не заполняя
+	// те позиции, для которых не заданы новые версии
 	//
 	struct tnt_object* oos[_ocount] = {};
 	for (u16 i = 0; i < _ocount; ++i)
@@ -2417,7 +2429,7 @@ memcached_store_local (u16 _sid, u16 _ocount, struct MC_Object* _nos[], u8 _resu
 			struct MC_Object* oo = mc_o_get (oos[i]);
 
 			//
-			// Если имеющаяся версия старше присланной, то ничего менять нельзя
+			// Если предыдущая версия старше присланной, то ничего менять нельзя
 			//
 			// Здесь нельзя проверять, что новая версия имеет номер на единицу
 			// больше предыдущей, так как в мультишардинговой конфигурации нет
@@ -2636,7 +2648,11 @@ memcached_store_remote (u16 _sid, u16 _ocount, struct MC_Object* _nos[], u8 _res
 	{
 		u16 blen = 0;
 		for (u16 i = 0; i < _ocount; ++i)
-			blen += 1 + mc_o_len (_nos[i]);
+			blen += 1 + ((_nos[i]) ? mc_o_len (_nos[i]) : 0);
+
+		if (!tbuf_enough (&b, blen))
+			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "can't allocate buffer with "
+													   "%"PRIu16" bytes long", blen);
 		tbuf_ensure (&b, blen);
 	}
 
@@ -2874,10 +2890,9 @@ memcached_balancer (va_list _ap)
 			break;
 
 		//
-		// Ищем, к какой конфигурации принадлежит данный шард чтобы параметризовать
-		// балансир. Делаем это на каждом проходе, так как конфигурация может
-		// быть перезагружена. Если такой конфигурации нет, то идём на повторное
-		// ожидание
+		// Ищем, к какой конфигурации принадлежит данный шард. Делаем это на
+		// каждом проходе, так как конфигурация может быть перезагружена. Если
+		// такой конфигурации нет, то идём на повторное ожидание
 		//
 //		const struct MC_Config* c = memcached_config_find ([[self shard] id]);
 //		if (!c)
@@ -3003,7 +3018,7 @@ init_with_shard:(id<Shard>)_shard
 	m_balancer = nil;
 
 	//
-	// Инициализация пустого кэша
+	// Инициализация пустого кэша делается так же, как и его очистка
 	//
 	memcached_flushAllOnly (self);
 
@@ -3201,7 +3216,7 @@ snapshot:(XLog*)_snap ssn:(u64)_ssn
 free
 {
 	//
-	// Останавливаем нить чистки устаревших данных
+	// Останавливаем нить балансировки данных
 	//
 	if (m_balancer)
 		resume (m_balancer, NULL);
@@ -3226,7 +3241,7 @@ free
  * Параметр @a _keys должен быть в формате, возвращаемом функцией
  * memcached_keysparse.
  *
- * Результат аналогичен результату функции memcached_gets_local за. Необходимо
+ * Результат аналогичен результату функции memcached_gets_local. Необходимо
  * учитывать, что возвращённые указатели на версии объектов в @a _oos[] не
  * обязательно указывают на структуры gc_oct_object/tnt_object и могут быть
  * распределены в пуле памяти текущей нити. Более того, в результате могут
