@@ -3282,7 +3282,7 @@ memcached_gets (u16 _scount, u16 _sids[], const u8* _keys, struct MC_Object* _oo
 		// то успело, а что нет, то нет, но шанс был
 		//
 		// FIXME: надо убедиться, что данные здесь действительно будут отправлены,
-		//        что есть что для соединений с лидерами будут вызваны методы
+		//        то есть что для соединений с лидерами будут вызваны методы
 		//        netmsg_io_write_cb до того, как продолжится работа данной
 		//        процедуры
 		//
@@ -3332,8 +3332,7 @@ memcached_gets (u16 _scount, u16 _sids[], const u8* _keys, struct MC_Object* _oo
 		//
 		// Ждём и обрабатываем ответы
 		//
-		u16 i = 0;
-		for (; i < sent; ++i)
+		for (u16 i = 0; i < sent; ++i)
 		{
 			//
 			// Если ответов ещё нет, то надо подождать дав поработать другим
@@ -3341,8 +3340,12 @@ memcached_gets (u16 _scount, u16 _sids[], const u8* _keys, struct MC_Object* _oo
 			//
 			if (TAILQ_EMPTY (&mbox.msg_list))
 			{
+				//
+				// Если всех ответов не дождались, то это ошибка
+				//
 				if (!memcached_wait4reply (deadline))
-					break;
+					iproto_raise_fmt (ERR_CODE_BAD_INTEGRITY, "can't get all shards data (%"PRIu16"/%"PRIu16"/%"PRIu16")",
+									  i, sent, _scount);
 			}
 
 			//
@@ -3389,14 +3392,6 @@ memcached_gets (u16 _scount, u16 _sids[], const u8* _keys, struct MC_Object* _oo
 			assert (mcount == ocount);
 			(void)mcount;
 		}
-
-		//
-		// Если не все ответы получены, то это ошибка гарантии целостности
-		// данных. Здесь нам нужны ответы от всех (!) шардов
-		//
-		if (i != sent)
-			iproto_raise_fmt (ERR_CODE_BAD_INTEGRITY, "can't get all shards data (%"PRIu16"/%"PRIu16"/%"PRIu16")",
-							  i, sent, _scount);
 	}
 	@finally
 	{
@@ -3466,13 +3461,13 @@ memcached_gets_op (u16 _scount, u16 _sids[], const u8* _keys, struct MC_OP _ops[
 		if (cfg.memcached_iproto_timeout > 0.0)
 			deadline = ev_now () + cfg.memcached_iproto_timeout;
 
-		u16 i = 0;
-		for (; i < sent; ++i)
+		for (u16 i = 0; i < sent; ++i)
 		{
 			if (TAILQ_EMPTY (&mbox.msg_list))
 			{
 				if (!memcached_wait4reply (deadline))
-					break;
+					iproto_raise_fmt (ERR_CODE_BAD_INTEGRITY, "can't get all shards data (%"PRIu16"/%"PRIu16"/%"PRIu16")",
+									  i, sent, _scount);
 			}
 
 			struct iproto_retcode* reply = (void*)iproto_mbox_get (&mbox);
@@ -3499,10 +3494,6 @@ memcached_gets_op (u16 _scount, u16 _sids[], const u8* _keys, struct MC_OP _ops[
 			assert (mcount == ocount);
 			(void)mcount;
 		}
-
-		if (i != sent)
-			iproto_raise_fmt (ERR_CODE_BAD_INTEGRITY, "can't get all shards data (%"PRIu16"/%"PRIu16"/%"PRIu16")",
-							  i, sent, _scount);
 	}
 	@finally
 	{
