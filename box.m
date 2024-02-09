@@ -1805,7 +1805,7 @@ box_config_check (struct octopus_cfg* _new)
 
 	if (_new->object_space != NULL)
 	{
-		for (u32 i = 0; i < OBJECT_SPACE_MAX; ++i)
+		for (u16 i = 0; i < OBJECT_SPACE_MAX; ++i)
 		{
 			if (_new->object_space[i] == NULL)
 				break;
@@ -1822,8 +1822,8 @@ box_config_check (struct octopus_cfg* _new)
 
 					if (((*p)->sid < 0) || ((*p)->sid >= MAX_SHARDS))
 					{
-							say_error ("%s: object_space:%i sid:%i, it is out of range [0, %"PRIu16"]",
-									   __func__, i, (*p)->sid, MAX_SHARDS - 1);
+							say_error ("%s: sid:%"PRIi32" of object_space:%"PRIu16" is out of range [0, %i]",
+									   __func__, (*p)->sid, i, MAX_SHARDS - 1);
 							++errors;
 					}
 				}
