@@ -857,7 +857,7 @@ head_read:(u64*)_scns
 		else if (sscanf (buf, "SCN-%hu: %"PRIu64, &sid, &scn) == 2)
 		{
 			if (sid >= MAX_SHARDS)
-				say_error ("%s: skip out of range shard:%"PRIu16, __func__, sid);
+				say_error ("%s: skip out of range shard id:%"PRIu16" [0, %i]", __func__, sid, MAX_SHARDS - 1);
 			else if (scn == 0)
 				say_error ("%s: skip invalid scn:%"PRIu64, __func__, scn);
 			else if (_scns)

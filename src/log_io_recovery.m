@@ -1920,15 +1920,16 @@ rcvr_shard_create_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	//
 	// Проверяем идентификатор шарда
 	//
-	u16 shard_id = _req->shard_id;
-	if (shard_id >= MAX_SHARDS)
-		iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "id %"PRIu16" is out of range [0, %"PRIu16"[", shard_id, (u16)MAX_SHARDS);
+	u16 sid = _req->shard_id;
+	if (sid >= MAX_SHARDS)
+		iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "shard id:%"PRIu16" is out of range [0, %i]",
+						  sid, MAX_SHARDS - 1);
 
 	//
 	// Если задано, то блокируем создание нулевого шарда
 	//
-	if (g_shards[shard_id].disabled)
-		iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "creation of shard:%"PRIu16" is disabled", shard_id);
+	if (g_shards[sid].disabled)
+		iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "creation of shard:%"PRIu16" is disabled", sid);
 
 	//
 	// Инициализируем буфер для чтения данных запроса
@@ -1951,7 +1952,7 @@ rcvr_shard_create_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	// командами управления шардами даже если возникнет, так что бороться с
 	// данной проблемой не будем, слишком сложно
 	//
-	if (g_shards[shard_id].shard || g_shards[shard_id].proxy)
+	if (g_shards[sid].shard || g_shards[sid].proxy)
 		iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "shard already exists anywere in cluster");
 
 	//
@@ -2024,7 +2025,7 @@ rcvr_shard_create_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	//
 	// Запускаем собственно создание шарда с записью в журнал
 	//
-	rcvr_shard_create_wlog (shard_id, sop);
+	rcvr_shard_create_wlog (sid, sop);
 
 	//
 	// Если всё ок, то отвечаем, что шард создан
@@ -2050,7 +2051,8 @@ rcvr_shard_alter_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	//
 	u16 sid = _req->shard_id;
 	if (sid >= MAX_SHARDS)
-		iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "shard id is out of range [0, %"PRIu16"[", (u16)MAX_SHARDS);
+		iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "shard id:%"PRIu16" is out of range [0, %i]",
+						  sid, MAX_SHARDS - 1);
 
 	//
 	// Инициализируем буфер для чтения данных запроса
@@ -2436,7 +2438,8 @@ rcvr_shard_alter_force_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	//
 	u16 sid = _req->shard_id;
 	if (sid >= MAX_SHARDS)
-		iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "shard id is out of range [0, %"PRIu16"[", (u16)MAX_SHARDS);
+		iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "shard id:%"PRIu16" is out of range [0, %i]",
+						  sid, MAX_SHARDS - 1);
 
 	//
 	// Инициализируем буфер для чтения данных запроса
@@ -2537,6 +2540,15 @@ rcvr_shard_alter_force_cb (struct netmsg_head* _wbuf, struct iproto* _req)
  * списком, что означает, что на данном инстансе ни один лидер не известен.
  *
  * Для данного запроса не существенно, к какому шарду выполняется запрос.
+ *
+ * Данный запрос реализован для поддержки клиентов, которым очень важно, чтобы
+ * получать только самые актуальные данные, так как стандартная маршрутизация
+ * запросов реализована так, чтобы максимально распределить нагрузку и поэтому
+ * запросы на чтение могут выполняться и к репликам. В случае RAFT репликации
+ * это практически эквивалентно запросу к лидеру, однако в случае POR репликации
+ * это может оказаться не так.
+ *
+ * @todo Дать возможность клиентам задавать список интересующих их шардов.
  */
 static void
 rcvr_route_cb (struct netmsg_head* _wbuf, struct iproto* _req)
@@ -2548,32 +2560,77 @@ rcvr_route_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	//
 	struct sockaddr_in self = none;
 	{
+		if (!cfg.hostname)
+			iproto_raise (ERR_CODE_UNKNOWN_ERROR, "hostname is undefined");
+
 		const struct sockaddr_in* pself = peer_addr (cfg.hostname, PORT_PRIMARY);
 		if (!pself)
-			panic ("%s: unknown address of myself", __func__);
+			iproto_raise_fmt (ERR_CODE_UNKNOWN_ERROR, "address of myself['%s'] is unknown",
+							  cfg.hostname);
+
 		self = *pself;
+	}
+
+	//
+	// Формируем список шардов, для которых запрошен результат
+	//
+	u8 req_shard_ids[MAX_SHARDS] = {};
+	struct tbuf req = TBUF (_req->data, _req->data_len, NULL);
+	//
+	// Если был передан список интересующих шардов
+	//
+	if (tbuf_len (&req) > 0)
+	{
+		//
+		// Читаем шарды из запроса, пока он не будет исчерпан
+		//
+		while (tbuf_len (&req) >= sizeof (u16))
+		{
+			u16 sid = read_u16 (&req);
+			if (sid >= MAX_SHARDS)
+				iproto_raise_fmt (ERR_CODE_UNKNOWN_ERROR, "shard id:%"PRIu16" is out of range [0, %i]",
+								  sid, MAX_SHARDS - 1);
+
+			req_shard_ids[sid] = true;
+		}
+	}
+	//
+	// Если пришёл пустой запрос (данная ветка в том числе обеспечивает
+	// обратную совместимость)
+	//
+	else
+	{
+		//
+		// Считаем, что запросили данные по всем возможным шардам
+		//
+		for (u16 i = 0; i < MAX_SHARDS; ++i)
+			req_shard_ids[i] = true;
+	}
+
+	//
+	// Подсчитываем общее число известных шардов из запрошенных
+	//
+	u16 scount = 0;
+	for (u16 i = 0; i < MAX_SHARDS; ++i)
+	{
+		if (req_shard_ids[i])
+		{
+			struct Route* route = &g_shards[i];
+			if ((route->shard && ([route->shard role] == SHARD_ROLE_LEADER)) || route->proxy)
+				++scount;
+		}
 	}
 
 	//
 	// Выводим в буфер заголовок ответа
 	//
-	struct iproto_retcode* reply = iproto_reply (_wbuf, _req, 0);
+	struct iproto_retcode* reply = iproto_reply (_wbuf, _req, ERR_CODE_OK);
 
 	//
 	// Выводим версию структуры ответа
 	//
 	static u8 version = 1;
 	net_add_iov (_wbuf, &version, sizeof (version));
-
-	//
-	// Подсчитываем общее число известных шардов
-	//
-	u16 scount = 0;
-	for (u16 i = 0; i < MAX_SHARDS; ++i)
-	{
-		if ((g_shards[i].shard && ([g_shards[i].shard role] == SHARD_ROLE_LEADER)) || g_shards[i].proxy)
-			++scount;
-	}
 
 	//
 	// Выбираем формат ответа в зависимости от того, какой вариант займёт
@@ -2585,11 +2642,11 @@ rcvr_route_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	//
 	// Добавляем количество элементов ответа
 	//
-	net_add_iov (_wbuf, &scount, sizeof (scount));
+	net_add_iov_dup (_wbuf, &scount, sizeof (scount));
 
 	//
 	// Чтобы лишний раз не бегать по массиву шардов проверяем известен ли
-	// хоть один лидер
+	// хоть один лидер из запрошенных шардов
 	//
 	if (scount > 0)
 	{
@@ -2599,35 +2656,41 @@ rcvr_route_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 		//
 		for (u16 i = 0; i < MAX_SHARDS; ++i)
 		{
-			struct Route* route = &g_shards[i];
+			//
+			// Если шард находится в списке запрошенных
+			//
+			if (req_shard_ids[i])
+			{
+				struct Route* route = &g_shards[i];
 
-			//
-			// Лидером шарда является данный инстанс
-			//
-			if (route->shard && ([route->shard role] == SHARD_ROLE_LEADER))
-			{
-				if (scount < MAX_SHARDS)
-					net_add_iov_dup (_wbuf, &i, sizeof (i));
-				net_add_iov_dup (_wbuf, &self, sizeof (self));
-			}
-			//
-			// Данный инстанс не является лидером шарда или копии шарда вовсе нет
-			// на данном инстансе, но тем не менее лидер известен, так как присылает
-			// UDP-сообщения
-			//
-			else if (route->proxy)
-			{
-				if (scount < MAX_SHARDS)
-					net_add_iov_dup (_wbuf, &i, sizeof (i));
-				net_add_iov (_wbuf, &route->proxy->ts.daddr, sizeof (route->proxy->ts.daddr));
-			}
-			//
-			// Лидер не известен, но выбран формат отправки в виде полного массива
-			// структур sockaddr_in
-			//
-			else if (scount == MAX_SHARDS)
-			{
-				net_add_iov (_wbuf, &none, sizeof (none));
+				//
+				// Лидером шарда является данный инстанс
+				//
+				if (route->shard && ([route->shard role] == SHARD_ROLE_LEADER))
+				{
+					if (scount < MAX_SHARDS)
+						net_add_iov_dup (_wbuf, &i, sizeof (i));
+					net_add_iov_dup (_wbuf, &self, sizeof (self));
+				}
+				//
+				// Данный инстанс не является лидером шарда или копии шарда вовсе
+				// нет на данном инстансе, но тем не менее лидер шарда известен,
+				// так как присылает UDP-сообщения
+				//
+				else if (route->proxy)
+				{
+					if (scount < MAX_SHARDS)
+						net_add_iov_dup (_wbuf, &i, sizeof (i));
+					net_add_iov_dup (_wbuf, &route->proxy->ts.daddr, sizeof (route->proxy->ts.daddr));
+				}
+				//
+				// Лидер не известен, но выбран формат отправки в виде полного массива
+				// структур sockaddr_in
+				//
+				else if (scount == MAX_SHARDS)
+				{
+					net_add_iov (_wbuf, &none, sizeof (none));
+				}
 			}
 		}
 	}
@@ -4274,7 +4337,7 @@ rcvr_config_check (struct octopus_cfg* _new)
 	{
 		if (CNF_STRUCT_DEFINED (*p) && (((*p)->sid < 0) || ((*p)->sid >= MAX_SHARDS)))
 		{
-			say_error ("%s: shards_creation shard:%i, it is out of range [0, %"PRIu16"]",
+			say_error ("%s: shards_creation sid:%i, it is out of range [0, %"PRIu16"]",
 					   __func__, (*p)->sid, MAX_SHARDS - 1);
 			++errors;
 		}
@@ -4293,7 +4356,7 @@ rcvr_config_check (struct octopus_cfg* _new)
 
 		if ((sid_from < 0) || (sid_from >= MAX_SHARDS))
 		{
-			say_error ("%s: shards_translate from shard:%i, it is out of range [0, %"PRIu16"]",
+			say_error ("%s: shards_translate from:%i, it is out of range [0, %i]",
 					   __func__, sid_from, MAX_SHARDS - 1);
 			++errors;
 			continue;
@@ -4301,7 +4364,7 @@ rcvr_config_check (struct octopus_cfg* _new)
 
 		if ((sid_to < 0) || (sid_to >= MAX_SHARDS))
 		{
-			say_error ("%s: shards_translate to shard:%i, it is out of range [0, %"PRIu16"]",
+			say_error ("%s: shards_translate to:%i, it is out of range [0, %i]",
 					   __func__, sid_from, MAX_SHARDS - 1);
 			++errors;
 			continue;
