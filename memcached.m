@@ -73,6 +73,24 @@ enum MC_Tag
 
 /**
  * @brief Коды сообщений @a iproto для внутреннего взаимодействия шардов
+ *
+ * Внутренние команды оптимизированы для упрощения работы внутренних процедур
+ * объединения данных, полученных от разных шардов. Как то:
+ *     * команды GETS и GETS_OP позволяют получить от разных шардов при одном
+ *       и том же составе ключей ответы с одинаковым количеством объетов. Где
+ *       каждой позиции ключа в запросе соответствует либо объект с этим ключём
+ *       в шарде, либо NULL. Это позволяет максимально упростить и ускорить
+ *       процедуру объединения результатов запроса из разных шардов. К тому
+ *       же выделение отдельно запроса GETS_OP, в результате которого шард
+ *       возвращает не весь объект, а только некоторые мета-данные по нему
+ *       позволяет для многих команд сильно сократить трафик между инстансами;
+ *
+ *     * команда STORE так же возвращает массив результатов где в позиции для
+ *       каждого объекта расположен статус сохранения данного объекта в шарде:
+ *       0 - версия объекта не была сохранена, 1 - версия объека была добавлена,
+ *       2 - версия объекта была заменена на новую. К тому же команда STORE
+ *       допускает в качестве версии объекта задавать NULL, который просто
+ *       пропускается, но для которого возвращается статус 0.
  */
 #define MEMCACHED_CODE(_) \
 	_(MC_REQ_FLUSH_ALL, 520) \
@@ -260,34 +278,33 @@ struct MC_Object
 struct MC_Shard_Stats
 {
 	/**
-	 * @brief Число команд добавления/модификации объектов
+	 * @brief Число транзакций добавления/модификации объектов
+	 *
+	 * В данный счётчик попадают все транзакции изменения данных вне
+	 * зависимости от того, пришла ли команда от клиента или это запрос
+	 * на внутреннее перемещение данных.
 	 */
 	u64 cmd_set;
 
 	/**
-	 * @brief Число команд получения объектов
+	 * @brief Число запросов на получения объектов
+	 *
+	 * Сюда входят все запросы на получение объектов, даже те, которые
+	 * выполняются в рамках транзакций на модификацию данных.
 	 */
 	u64 cmd_get;
 
 	/**
-	 * @brief Число найденных ключей при выполнении команд
-	 *        GET/GETS/GAT/GATS
+	 * @brief Число найденных ключей при выполнении запросов на получение
+	 *        данных
 	 */
 	u64 get_hits;
 
 	/**
-	 * @brief Число не найденных ключей при выполнении команд
-	 *        GET/GETS/GAT/GATS
+	 * @brief Число НЕ найденных ключей при выполнении запросов на получение
+	 *        данных
 	 */
 	u64 get_misses;
-
-	/**
-	 * @brief Число объектов, удалённых до истечения времени жизни
-	 *
-	 * На данный момент всегда 0, так как у нас пока нет удаления
-	 * объектов по LRU.
-	 */
-	u64 evictions;
 
 	/**
 	 * @brief Размер всех объектов в кэше
@@ -2532,11 +2549,6 @@ memcached_store_local (u16 _sid, u16 _ocount, struct MC_Object* _nos[], u8 _resu
 	memcached_addOrReplace (self, _ocount, oos, nos);
 
 	//
-	// Увеличиваем число выполненых транзакций
-	//
-	++self->m_stats.cmd_set;
-
-	//
 	// Формируем ответ
 	//
 	for (u16 i = 0; i < _ocount; ++i)
@@ -2788,6 +2800,8 @@ memcached_stats_local (u16 _sid, struct tbuf* _out)
 	tbuf_printf (_out, "STAT uptime %"PRIu32 CRLF, (u32)tnt_uptime ());
 	tbuf_printf (_out, "STAT pointer_size %zu"CRLF, sizeof (void*)*8/*bits*/);
 	tbuf_printf (_out, "STAT threads 1"CRLF);
+	tbuf_printf (_out, "STAT hostname %s"CRLF, (cfg.hostname ? cfg.hostname : ""));
+	tbuf_printf (_out, "STAT shard %"PRIu16 CRLF, _sid);
 	[self info:_out pfx:"STAT " dlm:" " sfx:CRLF];
 	tbuf_append_lit (_out, g_END);
 
@@ -2868,7 +2882,7 @@ memcached_balancer (va_list _ap)
 	[[self shard] retain];
 	self->m_balancer = fiber;
 
-	say_info ("%s, memcached %"PRIu16" balancer started", __func__, [[self shard] id]);
+	say_info ("%s: memcached balancer of shard:%"PRIu16" started", __func__, [[self shard] id]);
 	for (u32 i = 0;;)
 	{
 		assert (fiber != sched);
@@ -3003,7 +3017,7 @@ memcached_balancer (va_list _ap)
 		fiber_gc ();
 	}
 
-	say_info ("%s, memcached %"PRIu16" balancer stopped", __func__, [[self shard] id]);
+	say_info ("%s: memcached balancer of shard:%"PRIu16" stopped", __func__, [[self shard] id]);
 
 	self->m_balancer = nil;
 	[[self shard] release];
@@ -3162,7 +3176,6 @@ info:(struct tbuf*)_out pfx:(const char*)_pfx dlm:(const char*)_dlm sfx:(const c
 	tbuf_printf (_out, "%scmd_get%s%"PRIu64"%s", _pfx, _dlm, m_stats.cmd_get, _sfx);
 	tbuf_printf (_out, "%sget_hits%s%"PRIu64"%s", _pfx, _dlm, m_stats.get_hits, _sfx);
 	tbuf_printf (_out, "%sget_misses%s%"PRIu64"%s", _pfx, _dlm, m_stats.get_misses, _sfx);
-	tbuf_printf (_out, "%sevictions%s%"PRIu64"%s", _pfx, _dlm, m_stats.evictions, _sfx);
 	tbuf_printf (_out, "%smemcached_state%s%s%s", _pfx, _dlm, shard_state_a ([self state]), _sfx);
 	tbuf_printf (_out, "%smemcached_obj_bytes%s%"PRIu64"%s", _pfx, _dlm, m_stats.obj_bytes, _sfx);
 	tbuf_printf (_out, "%smemcached_slab_bytes%s%"PRIu64"%s", _pfx, _dlm, m_stats.slab_bytes, _sfx);
