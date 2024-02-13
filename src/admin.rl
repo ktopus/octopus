@@ -347,7 +347,7 @@ admin_dispatch (int _fd, struct tbuf* _rbuf)
 
 		action mod_exec {
 			start (&out);
-			if (module(NULL)->exec != NULL)
+			if (module(NULL)->exec)
 				module(NULL)->exec (strstart, strend - strstart, &out);
 			else
 				tbuf_printf (&out, "unimplemented" CRLF);

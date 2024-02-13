@@ -108,7 +108,11 @@ struct tnt_module
 	void (*reload_config) (struct octopus_cfg* _old, struct octopus_cfg* _new);
 
 	/**
-	 * @brief FIXME:???
+	 * @brief Используется в интерфейсе администратора для запуска заданной
+	 *        здесь функции модуля по умолчанию
+	 *
+	 * В некоторых модулях используется для выполнения специфических для них
+	 * команд, которые не вынесены в парсер интерфейса.
 	 */
 	void (*exec) (char* _s, int _len, struct tbuf* _out);
 
