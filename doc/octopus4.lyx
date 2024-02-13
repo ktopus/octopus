@@ -7150,82 +7150,77 @@ status open
 
 \begin_layout Plain Layout
 
-      limit_maxbytes: 536870912
+limit_maxbytes: 536870912
 \end_layout
 
 \begin_layout Plain Layout
 
-      curr_connections: 0
+curr_connections: 0
 \end_layout
 
 \begin_layout Plain Layout
 
-      total_connections: 0
+total_connections: 0
 \end_layout
 
 \begin_layout Plain Layout
 
-      connection_structures: 0
+connection_structures: 0
 \end_layout
 
 \begin_layout Plain Layout
 
-      bytes_read: 329571
+bytes_read: 329571
 \end_layout
 
 \begin_layout Plain Layout
 
-      bytes_written: 239688
+bytes_written: 239688
 \end_layout
 
 \begin_layout Plain Layout
 
-      cmd_set: 9987
+cmd_set: 9987
 \end_layout
 
 \begin_layout Plain Layout
 
-      cmd_get: 0
+cmd_get: 0
 \end_layout
 
 \begin_layout Plain Layout
 
-      get_hits: 0
+get_hits: 0
 \end_layout
 
 \begin_layout Plain Layout
 
-      get_misses: 0
+get_misses: 0
 \end_layout
 
 \begin_layout Plain Layout
 
-      evictions: 0
+memcached_obj_bytes: 399480
 \end_layout
 
 \begin_layout Plain Layout
 
-      memcached_obj_bytes: 399480
+memcached_slab_bytes: 479376
 \end_layout
 
 \begin_layout Plain Layout
 
-      memcached_slab_bytes: 479376
+memcached_index_size: 9987
 \end_layout
 
 \begin_layout Plain Layout
 
-      memcached_index_size: 9987
+memcached_index_slots: 16384
 \end_layout
 
 \begin_layout Plain Layout
 
-      memcached_index_slots: 16384
-\end_layout
-
-\begin_layout Plain Layout
-
-      memcached_index_bytes: 266304 
+memcached_index_bytes: 266304 
 \end_layout
 
 \end_inset
@@ -7287,11 +7282,6 @@ get_hits — общее число ключей, данные для котор�
 
 \begin_layout Enumerate
 get_missed — общее число ключей, данных для которых не оказалось в кэше;
-\end_layout
-
-\begin_layout Enumerate
-evictions — число объектов, удалённых из кэша до истечения времени устаревания.
- В нашей реализации всегда 0;
 \end_layout
 
 \begin_layout Enumerate
