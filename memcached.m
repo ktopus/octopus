@@ -463,14 +463,14 @@ static struct netmsg_pool_ctx g_memcached_wbuf_ctx;
 #define MC_CATCH_SAY_AND_RELEASE_ERROR(__noreply, __msg, __wbuf) \
 	@catch (IProtoError* e) \
 	{ \
-		say_error ("[%"PRIu16":%s]: %s", e->code, errcode_desc (e->code), e->reason); \
+		say_error ("%s: [%"PRIu16":%s]: %s", __func__, e->code, errcode_desc (e->code), e->reason); \
 		[e release]; \
 		\
 		MC_ADD_IOV_LIT_NR ((__noreply), (__msg), (__wbuf)); \
 	} \
 	@catch (Error* e) \
 	{ \
-		say_error ("%s", e->reason); \
+		say_error ("%s: %s", __func__, e->reason); \
 		[e release]; \
 		\
 		MC_ADD_IOV_LIT_NR ((__noreply), (__msg), (__wbuf)); \
@@ -936,7 +936,8 @@ memcached_config_sids_all (const struct MC_Config* _config)
  * которая загружает конфигурацию. Поэтому копируем данные в отдельную память
  */
 static struct MC_Config*
-memcached_config_new (int _algo, int _read_only, u16 _scount, u16* _sids,
+memcached_config_new (int _algo, int _read_only, int _leader_only,
+					  u16 _scount, u16* _sids,
 					  u16 _scount_all, u16* _sids_all)
 {
 	assert (_scount_all >= _scount);
@@ -959,8 +960,9 @@ memcached_config_new (int _algo, int _read_only, u16 _scount, u16* _sids,
 	// Заполняем параметры конфигурации
 	//
 	struct MC_Config* config = (struct MC_Config*)o->data;
-	config->algo      = _algo;
-	config->read_only = !!_read_only;
+	config->algo        = _algo;
+	config->read_only   = !!_read_only;
+	config->leader_only = !!_leader_only;
 
 	config->scount = _scount;
 	memcpy (&config->data[0], _sids, config->scount*sizeof (u16));
@@ -1387,10 +1389,22 @@ memcached_send (struct iproto_egress* _peer, const struct iproto* _msg,
 }
 
 /**
- * @brief Разослать @iproto запрос по лидерам заданного списка шардов без ожидания
+ * @brief Нужно ли посылать GET-запрос для данного шарда к другому инстансу
+ *        или можно обойтись локальной копией
+ */
+static inline bool
+memcached_remote_only (id<Shard> _s, bool _leader_only)
+{
+	return !_s || (_leader_only && ([_s role] != SHARD_ROLE_LEADER)) ||
+			![_s executor] || ([[_s executor] state] != SHARD_STATE_VALID_D);
+}
+
+/**
+ * @brief Разослать @iproto запрос по заданному списку шардов без ожидания
  *        ответов с пропуском шардов, для которых данный инстанс сам является
- *        лидером
+ *        лидером или которые расположены локально
  *
+ * @param[in] _leader_only запрашивать данные только у лидеров шардов
  * @param[in] _mbox коллектор отправленных запросов для получения и разбора
  *                  ответов
  * @param[in] _scount число идентификаторов шардов в списке
@@ -1404,9 +1418,9 @@ memcached_send (struct iproto_egress* _peer, const struct iproto* _msg,
  * @return число отправленных запросов.
  */
 static u16
-memcached_broadcast (struct iproto_mbox* _mbox, u16 _scount, const u16 _sids[],
-					 const struct iproto* _msgh, const struct iovec* _iov,
-					 int _iovcnt)
+memcached_broadcast (bool _leader_only, struct iproto_mbox* _mbox,
+					 u16 _scount, const u16 _sids[], const struct iproto* _msgh,
+					 const struct iovec* _iov, int _iovcnt)
 {
 	assert (_mbox);
 	assert (_sids);
@@ -1415,7 +1429,7 @@ memcached_broadcast (struct iproto_mbox* _mbox, u16 _scount, const u16 _sids[],
 	for (u16 i = 0; i < _scount; ++i)
 	{
 		id<Shard> shard = rcvr_shard (_sids[i]);
-		if (!shard || ([shard role] != SHARD_ROLE_LEADER))
+		if (memcached_remote_only (shard, _leader_only))
 		{
 			//
 			// Лидер заданного шарда. Если лидера нет, то это ошибка. Нужно,
@@ -3242,12 +3256,13 @@ memcached_balancer (va_list _ap)
 				}
 				@catch (IProtoError* e)
 				{
-						say_error ("[%"PRIu16":%s]: %s", e->code, errcode_desc (e->code), e->reason);
+						say_error ("%s: [%"PRIu16":%s]: %s", __func__, e->code,
+									errcode_desc (e->code), e->reason);
 						[e release];
 				}
 				@catch (Error* e)
 				{
-					say_error ("%s", e->reason);
+					say_error ("%s: %s", __func__, e->reason);
 					[e release];
 				}
 				@catch (id e)
@@ -3269,6 +3284,12 @@ memcached_balancer (va_list _ap)
 		//
 		for (u16 j = 0; j < config->scount; ++j)
 		{
+			//
+			// Если буфер пуст, то ничего делать не нужно
+			//
+			if (sbufs_count[j] == 0)
+				continue;
+
 			//
 			// Собранные для данного шарда объекты
 			//
@@ -3589,34 +3610,15 @@ memcached_gets (const struct MC_Config* _config, const u8* _keys, struct MC_Obje
 		// В ответ будет возвращено число отправленных запросов, ответы на которые
 		// надо будет подождать
 		//
-		u16 sent = memcached_broadcast (&mbox, _config->scount_all, memcached_config_sids_all (_config),
+		u16 sent = memcached_broadcast (_config->leader_only, &mbox, _config->scount_all,
+										memcached_config_sids_all (_config),
 										&msgh, data, nelem (data));
-		//
-		// Временно отдаём управление, чтобы нити ввода/вывода реально отправили
-		// запросы хотя бы частично. Без этого кода запросы будут ждать отправки
-		// до тех пор, пока мы не загрузим локальные данные и не перейдём к коду
-		// ожидания ответов и максимального распараллеливания работы не получится
-		//
-		// Однако и ждать, чтобы все запросы были точно отправлены здесь тоже
-		// нельзя, так как соединения используются параллельно для множества
-		// задач. Поэтому принимаем компромиссное решение, что успело отправится,
-		// то успело, а что нет, то нет, но шанс был
-		//
-		// FIXME: надо убедиться, что данные здесь действительно будут отправлены,
-		//        то есть что для соединений с лидерами будут вызваны методы
-		//        netmsg_io_write_cb до того, как продолжится работа данной
-		//        процедуры
-		//
-		if ((sent > 0) && (fiber_idle () < 0))
-			iproto_raise_fmt (ERR_CODE_BAD_INTEGRITY, "can't get all shards data "
-													  "(0/%"PRIu16"/%"PRIu16")",
-								sent, _config->scount_all);
 
 		//
 		// Поскольку запросы выше были отправлены только шардам, для которых данный
-		// инстанс не является лидером, то пока они формируют ответы и присылают
-		// их нам надо обработать данные от локальных шардов, для которых данный
-		// инстанс является лидером
+		// инстанс не является лидером (или для которых не локальных копий), то
+		// пока они формируют ответы и присылают их нам надо обработать данные
+		// от локальных шардов
 		//
 		// Гарантией того, что все заданные шарды будут обработаны, является логика
 		// разделения шардов на локальные и нелокальные. Если шард находится в
@@ -3628,7 +3630,7 @@ memcached_gets (const struct MC_Config* _config, const u8* _keys, struct MC_Obje
 		for (u16 i = 0; i < _config->scount_all; ++i)
 		{
 			id<Shard> shard = rcvr_shard (memcached_config_sids_all (_config)[i]);
-			if (shard && ([shard role] == SHARD_ROLE_LEADER))
+			if (!memcached_remote_only (shard, _config->leader_only))
 			{
 				struct MC_Object* oos[kcount] = {};
 				u16 ocount = memcached_gets_local (memcached_config_sids_all (_config)[i], _keys, oos);
@@ -3757,7 +3759,8 @@ memcached_gets_op (const struct MC_Config* _config, const u8* _keys, struct MC_O
 				{(void*)_keys, memcached_keyslen (_keys)},
 			};
 
-		u16 sent = memcached_broadcast (&mbox, _config->scount_all, memcached_config_sids_all (_config),
+		u16 sent = memcached_broadcast (_config->leader_only, &mbox, _config->scount_all,
+										memcached_config_sids_all (_config),
 										&msgh, data, nelem (data));
 		if ((sent > 0) && (fiber_idle () < 0))
 			iproto_raise_fmt (ERR_CODE_BAD_INTEGRITY, "can't get all shards data "
@@ -3767,7 +3770,7 @@ memcached_gets_op (const struct MC_Config* _config, const u8* _keys, struct MC_O
 		for (u16 i = 0; i < _config->scount_all; ++i)
 		{
 			id<Shard> shard = rcvr_shard (memcached_config_sids_all (_config)[i]);
-			if (shard && ([shard role] == SHARD_ROLE_LEADER))
+			if (!memcached_remote_only (shard, _config->leader_only))
 			{
 				struct MC_OP ops[kcount] = {};
 				u16 ocount = memcached_gets_op_local (memcached_config_sids_all (_config)[i], _keys, ops);
@@ -5112,7 +5115,7 @@ memcached_config_reload (struct octopus_cfg* _old _unused_, struct octopus_cfg* 
 			//
 			// Инициализируем конфигурацию
 			//
-			g_mc_config[i] = memcached_config_new ((*p)->algo, (*p)->read_only,
+			g_mc_config[i] = memcached_config_new ((*p)->algo, (*p)->read_only, (*p)->leader_only,
 													tbuf_len (&sids)/sizeof (u16), (u16*)sids.ptr,
 													tbuf_len (&sids_all)/sizeof (u16), (u16*)sids_all.ptr);
 
