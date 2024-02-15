@@ -631,7 +631,7 @@ mc_op_deleted (const struct MC_OP* _op)
 static inline bool
 mc_expired (u32 _exptime)
 {
-	return !cfg.memcached_no_expire && (_exptime != 0) && (_exptime < ev_now ());
+	return !cfg.memcached_no_expire && (_exptime > 0) && (_exptime < ev_now ());
 }
 
 /**
