@@ -753,7 +753,7 @@ fiber_recv (int _fd, struct tbuf* _rbuf)
 					// Ждём появления данных на сокете, если нить была прервана, то
 					// завершаем приём данных с последним результатом
 					//
-					if (fiber_io_ready (_fd, EV_READ, 0) < 0)
+					if ((r = fiber_io_ready (_fd, EV_READ, 0)) < 0)
 						break;
 					continue;
 				}
@@ -762,7 +762,9 @@ fiber_recv (int _fd, struct tbuf* _rbuf)
 			}
 
 			else if (r == 0)
+			{
 				say_debug ("%s: fd:%i eof", __func__, _fd);
+			}
 		}
 
 		break;
