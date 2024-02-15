@@ -107,7 +107,8 @@ memcached_quote (const char* _p, int _len)
 %%write data;
 
 int
-memcached_dispatch (u16 _sid, int _fd, struct tbuf* _rbuf, struct netmsg_head* _wbuf)
+memcached_dispatch (const struct MC_Config* _config, int _fd, struct tbuf* _rbuf,
+					struct netmsg_head* _wbuf)
 {
 	//
 	// Переменная состояния для конечного автомата, сгенерированного Ragel
@@ -287,23 +288,23 @@ memcached_dispatch (u16 _sid, int _fd, struct tbuf* _rbuf, struct netmsg_head* _
 		noreply   = (spc "noreply"i %{ params.noreply = true; })?;
 		store     = spc key spc uflags spc exptime spc bytes noreply eol;
 
-		set       = "set"i store @read @done @{ memcached_set (_sid, &params, _wbuf); };
-		add       = "add"i store @read @done @{ memcached_add (_sid, &params, _wbuf); };
-		replace   = "replace"i store @read @done @{ memcached_replace (_sid, &params, _wbuf); };
-		cas       = "cas"i spc key spc uflags spc exptime spc bytes spc value noreply spc? eol @read @done @{ memcached_cas (_sid, &params, _wbuf); };
-		append    = "append"i store @read @done @{ memcached_append (_sid, &params, 1, _wbuf); };
-		prepend   = "prepend"i store @read @done @{ memcached_append (_sid, &params, -1, _wbuf); };
-		incr      = "incr"i spc key spc value noreply spc? eol @done @{ memcached_inc (_sid, &params, 1, _wbuf); };
-		decr      = "decr"i spc key spc value noreply spc? eol @done @{ memcached_inc (_sid, &params, -1, _wbuf); };
-		touch     = "touch"i spc key spc exptime noreply spc? eol @done @{ memcached_touch (_sid, &params, _wbuf); };
-		del       = "delete"i spc key noreply spc? eol @done @{ memcached_del (_sid, &params, _wbuf); };
-		get       = "get"i spc keys spc? eol @done @{ memcached_get (_sid, &params, 1, _wbuf); };
-		gets      = "gets"i spc keys spc? eol @done @{ memcached_get (_sid, &params, -1, _wbuf); };
-		gat       = "gat"i spc exptime spc keys spc? eol @done @{ memcached_gat (_sid, &params, 1, _wbuf); };
-		gats      = "gats"i spc exptime spc keys spc? eol @done @{ memcached_gat (_sid, &params, -1, _wbuf); };
-		flush_all = "flush_all"i spc sid noreply spc? eol @done @{ memcached_flushAll (_sid, &params, _wbuf); };
-		stats     = "stats"i spc sid eol @done @{ memcached_stats (_sid, &params, _wbuf); };
-		version   = "version"i eol @done @{ memcached_version (_sid, &params, _wbuf); };
+		set       = "set"i store @read @done @{ memcached_set (_config, &params, _wbuf); };
+		add       = "add"i store @read @done @{ memcached_add (_config, &params, _wbuf); };
+		replace   = "replace"i store @read @done @{ memcached_replace (_config, &params, _wbuf); };
+		cas       = "cas"i spc key spc uflags spc exptime spc bytes spc value noreply spc? eol @read @done @{ memcached_cas (_config, &params, _wbuf); };
+		append    = "append"i store @read @done @{ memcached_append (_config, &params, 1, _wbuf); };
+		prepend   = "prepend"i store @read @done @{ memcached_append (_config, &params, -1, _wbuf); };
+		incr      = "incr"i spc key spc value noreply spc? eol @done @{ memcached_inc (_config, &params, 1, _wbuf); };
+		decr      = "decr"i spc key spc value noreply spc? eol @done @{ memcached_inc (_config, &params, -1, _wbuf); };
+		touch     = "touch"i spc key spc exptime noreply spc? eol @done @{ memcached_touch (_config, &params, _wbuf); };
+		del       = "delete"i spc key noreply spc? eol @done @{ memcached_del (_config, &params, _wbuf); };
+		get       = "get"i spc keys spc? eol @done @{ memcached_get (_config, &params, 1, _wbuf); };
+		gets      = "gets"i spc keys spc? eol @done @{ memcached_get (_config, &params, -1, _wbuf); };
+		gat       = "gat"i spc exptime spc keys spc? eol @done @{ memcached_gat (_config, &params, 1, _wbuf); };
+		gats      = "gats"i spc exptime spc keys spc? eol @done @{ memcached_gat (_config, &params, -1, _wbuf); };
+		flush_all = "flush_all"i spc sid noreply spc? eol @done @{ memcached_flushAll (_config, &params, _wbuf); };
+		stats     = "stats"i spc sid eol @done @{ memcached_stats (_config, &params, _wbuf); };
+		version   = "version"i eol @done @{ memcached_version (_config, &params, _wbuf); };
 		quit      = "quit"i eol @done @{ return -1; };
 
 		main := set       |

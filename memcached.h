@@ -16,6 +16,118 @@
 #include <net_io.h>
 
 /**
+ * @brief Конфигурация одного распределённого мемкэша
+ *
+ * Шарды в пределах списков @a sids[scount] и @a sids_all[scount_all] не должны
+ * повторяться. Так же разные конфигурации не должны пересекаться по спискам
+ * шардов. Эта проверка выполняется при загрузке конфигурации. Если нужно
+ * перенести шард из конфигурации одного мемкэша в конфигурацию другого сначала
+ * нужно шард исключить из активных, дождаться, когда данные с него переедут на
+ * другие шарды мемкэша (контролируя состояние шарда), затем удалить его из
+ * конфигурации мемкэша на всех инстансах кластера и уже затем добавить его в
+ * конфигурацию другого мемкэша так же на всех инстансах. При добавлении шарда
+ * в конфигурацию мемкэша достаточно добавить его в соответствующий список на
+ * всех инстансах. Сразу после перезагрузки конфигурации в инстансы на шард
+ * начнётся переезд данных. Аналогично "на лету" можно менять и алгоритм.
+ *
+ * Для нормальной работы данная конфигурация должна быть одинаковой на всех
+ * инстансах кластера. Однако не требуется, чтобы данное условие выполнялось
+ * всё время. В момент изменения конфигурации они могут расходиться на разных
+ * инстансах. Это приведёт к тому, что версии объектов могут какое-то время
+ * циркулировать между шардами. Однако как только конфигурация станет идентичной
+ * на всех инстансах миграция версий прекратится и их распределение по шардам
+ * стабилизируется. При этом даже миграция версий не приведёт к некорректной
+ * работе мемкэша и даже не замедлит эту работу, а данные не потеряются.
+ */
+struct MC_Config
+{
+	/**
+	 * @brief Нить приёма входящих запросов на порт
+	 */
+	struct Fiber* acceptor;
+
+	/**
+	 * @brief Алгоритм отнесения объекта к шарду
+	 *
+	 * На текущий момент поддерживается два алгоритма:
+	 *     * 0 - данные для хранения размещаются на всех шардах, включая
+	 *           мастер-шард.
+	 *
+	 *       При данном алгоритме мастер-шард отвечает как за транзакции, так и
+	 *       за хранение активного набора данных + своей части данных хранения.
+	 *       Рекомендуется использовать когда активный набор данных не очень
+	 *       большой;
+	 *
+	 *     * 1 - данные для хранения размещаются на всех шардах, за исключением
+	 *           мастер-шарда.
+	 *
+	 *       При данном алгоритме мастер-шард отвечает только за транзакции и
+	 *       хранение активного набора данных. Данные затем постепенно переносятся
+	 *       с него на шарды хранения. Рекомендуется использовать когда активный
+	 *       набор данных настолько большой, что вместе с частью данных хранения,
+	 *       за которые мог бы отвечать мастер-шард, не влезают в оперативную
+	 *       память инстанса.
+	 *
+	 *       Данный алгоритм можно использовать только если в списке шардов
+	 *       мемкэша больше одного шарда.
+	 */
+	int algo;
+
+	/**
+	 * @brief Данный мемкэш на данном инстансе работает в режиме "только-чтение"
+	 */
+	bool read_only;
+
+	/**
+	 * @brief Число активных шардов в конфигурации мемкэша
+	 */
+	u16 scount;
+
+	/**
+	 * @brief Общее число шардов в конфигурации мемкэша
+	 */
+	u16 scount_all;
+
+	/**
+	 * @brief Список идентификаторов шардов
+	 *
+	 * Данный список состоит из двух частей:
+	 *     * u16 sids[scount]:
+	 *
+	 *       sids[0] всегда содержит идентификатор мастер-шарда. Остальные
+	 *       идентификаторы отсортированы в порядке увеличения значения
+	 *       идентификатора. Сортировка нужна для того, чтобы гарантировать
+	 *       одинаковую работу алгоритма отнесения объекта к шарду на всех
+	 *       инстансах.
+	 *
+	 *       Этот список используется алгоритмом отнесения объекта к тому
+	 *       или иному шарду;
+	 *
+	 *     * u16 sids_all[scount_all]:
+	 *
+	 *       В этом массиве идентификаторы отсортированы в порядке увеличения
+	 *       значения идентификатора для быстрого поиска. Этот список используется
+	 *       в функции балансировки для поиска конфигурации, к которой принадлежит
+	 *       шард, на котором она запущена. Такой подход нужен, чтобы можно было
+	 *       исключать шарды из конфигурации с автоматическим переносом имеющихся
+	 *       на них данных на другие шарды.
+	 *
+	 *       Так же данный массив используется для работы функций запроса данных
+	 *       по шардам, так как пока данные с неактивных шардов не перенесены
+	 *       полностью на активные шарды все шарды должны участвовать в работе
+	 *       мемкэшей иначе клиент части данных не увидит и целостность данных
+	 *       будет нарушена.
+	 *
+	 *       Данный список должен включать в себя все идентификаторы из списка
+	 *       @a sids[scount]. Это условие обеспечивается автоматически алгоритмом
+	 *       создания данных списков из конфигурации, когда мы все идентификаторы
+	 *       включаем в список @a sids_all[scount_all], а те из них, для которых
+	 *       не установлен параметр enabled == 0 включаем и в список @a sids[scount].
+	 */
+	u16 data[0];
+};
+
+/**
  * @brief Параметры команды
  */
 struct MC_Param
@@ -100,52 +212,52 @@ void memcached_statsAddWritten (u64 _bytes);
 /**
  * @brief Реализация команды SET протокола memcached
  */
-void memcached_set (u16 _sid, struct MC_Param* _param, struct netmsg_head* _wbuf);
+void memcached_set (const struct MC_Config* _config, struct MC_Param* _param, struct netmsg_head* _wbuf);
 
 /**
  * @brief Реализация команды ADD протокола memcached
  */
-void memcached_add (u16 _sid, struct MC_Param* _param, struct netmsg_head* _wbuf);
+void memcached_add (const struct MC_Config* _config, struct MC_Param* _param, struct netmsg_head* _wbuf);
 
 /**
  * @brief Реализация команды REPLACE протокола memcached
  */
-void memcached_replace (u16 _sid, struct MC_Param* _param, struct netmsg_head* _wbuf);
+void memcached_replace (const struct MC_Config* _config, struct MC_Param* _param, struct netmsg_head* _wbuf);
 
 /**
  * @brief Реализация команды (C)heck (A)nd (S)et протокола memcached
  */
-void memcached_cas (u16 _sid, struct MC_Param* _param, struct netmsg_head* _wbuf);
+void memcached_cas (const struct MC_Config* _config, struct MC_Param* _param, struct netmsg_head* _wbuf);
 
 /**
  * @brief Реализация команд APPEND и PREPEND протокола memcached
  */
-void memcached_append (u16 _sid, struct MC_Param* _param, i8 _back, struct netmsg_head* _wbuf);
+void memcached_append (const struct MC_Config* _config, struct MC_Param* _param, i8 _back, struct netmsg_head* _wbuf);
 
 /**
  * @brief Реализация команд INCR и DECR протокола memcached
  */
-void memcached_inc (u16 _sid, struct MC_Param* _param, i8 _sign, struct netmsg_head* _wbuf);
+void memcached_inc (const struct MC_Config* _config, struct MC_Param* _param, i8 _sign, struct netmsg_head* _wbuf);
 
 /**
  * @brief Реализация команды TOUCH
  */
-void memcached_touch (u16 _sid, struct MC_Param* _param, struct netmsg_head* _wbuf);
+void memcached_touch (const struct MC_Config* _config, struct MC_Param* _param, struct netmsg_head* _wbuf);
 
 /**
  * @brief Реализация команды DELETE протокола memcached
  */
-void memcached_del (u16 _sid, struct MC_Param* _param, struct netmsg_head* _wbuf);
+void memcached_del (const struct MC_Config* _config, struct MC_Param* _param, struct netmsg_head* _wbuf);
 
 /**
  * @brief Реализация команд GET/GETS протокола memcached
  */
-void memcached_get (u16 _sid, struct MC_Param* _param, i8 _nover, struct netmsg_head* _wbuf);
+void memcached_get (const struct MC_Config* _config, struct MC_Param* _param, i8 _nover, struct netmsg_head* _wbuf);
 
 /**
  * @brief Реализация команд GAT/GATS ((G)et (A)nd (T)ouch) протокола memcached
  */
-void memcached_gat (u16 _sid, struct MC_Param* _param, i8 _nover, struct netmsg_head* _wbuf);
+void memcached_gat (const struct MC_Config* _config, struct MC_Param* _param, i8 _nover, struct netmsg_head* _wbuf);
 
 /**
  * @brief Реализация команды FLUSH_ALL протокола memcached
@@ -153,17 +265,17 @@ void memcached_gat (u16 _sid, struct MC_Param* _param, i8 _nover, struct netmsg_
  * Данная команда работает только для отдельного шарда, который задаётся в
  * @a _param.
  */
-void memcached_flushAll (u16 _sid, struct MC_Param* _param, struct netmsg_head* _wbuf);
+void memcached_flushAll (const struct MC_Config* _config, struct MC_Param* _param, struct netmsg_head* _wbuf);
 
 /**
  * @brief Реализация команды STATS протокола memcached
  */
-void memcached_stats (u16 _sid, struct MC_Param* _param, struct netmsg_head* _wbuf);
+void memcached_stats (const struct MC_Config* _config, struct MC_Param* _param, struct netmsg_head* _wbuf);
 
 /**
  * @brief Реализация команды VERSION протокола memcached
  */
-void memcached_version (u16 _sid, struct MC_Param* _param, struct netmsg_head* _wbuf);
+void memcached_version (const struct MC_Config* _config, struct MC_Param* _param, struct netmsg_head* _wbuf);
 
 /**
  * @brief Парсер и диспетчер команд
@@ -173,6 +285,6 @@ void memcached_version (u16 _sid, struct MC_Param* _param, struct netmsg_head* _
  * В мультишардинговой конфигурации в эту функцию должна передаваться полная
  * конфигурация отдельного мемкеша.
  */
-int memcached_dispatch (u16 _sid, int _fd, struct tbuf* _rbuf, struct netmsg_head* _wbuf);
+int memcached_dispatch (const struct MC_Config* _config, int _fd, struct tbuf* _rbuf, struct netmsg_head* _wbuf);
 
 #endif /* __MEMCACHED_H */

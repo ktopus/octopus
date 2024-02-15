@@ -349,130 +349,14 @@ static struct MC_Stats
 } g_mc_stats = {0, 0, 0, 0};
 
 /**
- * @brief Варианты алгоритмов отнесения объекта к шарду
- */
-enum MC_Config_Algo
-{
-	/**
-	 * @brief Данные для хранения размещаются на всех шардах, включая
-	 *        мастер-шард
-	 *
-	 * Мастер-шард отвечает как за транзакции, так и за хранение активного
-	 * сета данных + своей части данных хранения. Рекомендуется использовать
-	 * когда активный сет данных не очень большой.
-	 */
-	MC_CRC32_0 = 0,
-
-	/**
-	 * @brief Данные для хранения размещаются на всех шардах, за исключением
-	 *        мастер-шарда
-	 *
-	 * Мастер-шард отвечает только за транзакции и хранение активного сета
-	 * данных. Данные затем постепенно переносятся с него на шарды хранения.
-	 * Рекомендуется использовать когда активный сет данных настолько большой,
-	 * что вместе с частью данных хранения, за которые мог бы отвечать
-	 * мастер-шард, не влезают в оперативную память инстанса.
-	 *
-	 * Данный алгоритм можно использовать только если в списке шардов мемкэша
-	 * больше одного шарда.
-	 */
-	MC_CRC32_1 = 1
-};
-
-/**
- * @brief Конфигурация одного распределённого мемкэша
- *
- * Шарды в пределах списков @a sids и @a sids_all не должны повторяться. Так же
- * разные конфигурации не должны пересекаться по спискам шардов. Эта проверка
- * выполняется при загрузке конфигурации. Если нужно перенести шард из
- * конфигурации одного мемкэша в конфигурацию другого сначало нужно шард
- * исключить из активных, дождаться, когда данные с него переедут на другие
- * шарды мемкэша, затем удалить его из конфигурации мемкэша на всех инстансах
- * кластера и уже затем добавить его в конфигурацию другого мемкэша так же на
- * всех инстансах. При добавлении шарда в конфигурацию мемкэша достаточно
- * добавить его в соответствующий список на всех инстансах. Сразу после
- * перезагрузки конфигурации в инстансы на шард начнётся переезд данных.
- * Аналогично "на лету" можно менять и алгоритм.
- *
- * Для нормальной работы данная конфигурация должна быть одинаковой на всех
- * инстансах кластера. Однако не требуется, чтобы данное условие выполнялось
- * всё время. В момент изменения конфигурации они могут расходится на разных
- * инстансах. Это приведёт к тому, что версии объектов могут какое-то время
- * циркулировать между шардами. Однако как только конфигурация станет идентичной
- * на всех инстансах миграция версий прекратится и их распределение по шардам
- * стабилизируется. При этом даже миграция версий не приведёт к некорректной
- * работе мемкэша и даже не замедлит эту работу, а данные не потеряются.
- */
-struct MC_Config
-{
-	/**
-	 * @brief Алгоритм отнесения объекта к шарду
-	 */
-	enum MC_Config_Algo algo;
-
-	/**
-	 * @brief Данный мемкэш на данном инстансе работает в режиме "только-чтение"
-	 */
-	bool read_only;
-
-	/**
-	 * @brief Число активных шардов в конфигурации мемкэша
-	 */
-	u16 scount;
-
-	/**
-	 * @brief Список идентификаторов активных шардов, на которых должен быть
-	 *        размещён данный мемкэш
-	 *
-	 * sids[0] всегда содержит идентификатор мастер-шарда. Остальные идентификаторы
-	 * отсортированы в порядке увеличения значения идентификатора. Сортировка
-	 * нужна для того, чтобы гарантировать одинаковую работу алгоритма отнесения
-	 * объекта к шарду на всех инстансах.
-	 *
-	 * Этот список используется алгоритмом отнесения объекта к тому или иному
-	 * шарду.
-	 */
-	u16* sids;
-
-	/**
-	 * @brief Общее число шардов в конфигурации мемкэша
-	 */
-	u16 scount_all;
-
-	/**
-	 * @brief Список идентификаторов всех шардов, которые заданы для данного
-	 *        мемкэша, включая неактивные
-	 *
-	 * В этом массиве идентификаторы отсортированы в порядке увеличения
-	 * значения идентификатора для быстрого поиска. Этот список используется
-	 * в функции балансировки для поиска конфигурации, к которой принадлежит
-	 * шард, на котором она запущена. Такой подход нужен, чтобы можно было
-	 * исключать шарды из конфигурации с автоматическим переносом имеющихся
-	 * на них данных на другие шарды.
-	 *
-	 * Так же данный массив используется для работы функций запроса данных по
-	 * шардам, так как пока данные с неактивных шардов не перенесены полностью
-	 * на активные шарды все шарды должны участвовать в работе мемкэшей иначе
-	 * клиент части данных не увидит и целостность данных будет нарушена.
-	 *
-	 * Данный список должен включать в себя все идентификаторы из списка
-	 * @a sids. Это условие обеспечивается автоматически алгоритмом создания
-	 * данных спиской из конфигурации, когда мы все идентификаторы включаем
-	 * в список sids_all, а те из них, для которых не установлен параметр
-	 * enabled == 0 включаем и в список sids.
-	 */
-	u16* sids_all;
-};
-
-/**
  * @brief Массив конфигураций
  */
-struct MC_Config* g_mc_config = NULL;
+static struct MC_Config** g_mc_config = NULL;
 
 /**
  * @brief Количество конфигураций в массиве
  */
-u16 g_mc_config_size = 0;
+static u16 g_mc_config_count = 0;
 
 /**
  * @brief In Memory хранилище ключ/объект
@@ -956,10 +840,30 @@ mc_o_new (const char* _key, u16 _uflags, u16 _mflags, u32 _exptime, u64 _version
 }
 
 /**
+ * @brief Захватить дополнительную ссылку на объект
+ */
+static void
+mc_o_ref (struct tnt_object* _o)
+{
+	assert (_o);
+
+	switch (_o->type)
+	{
+		case MC_OBJECT:
+			object_incr_ref (_o);
+			break;
+
+		default:
+			panic ("%s: unknown tuple type:%"PRIu8, __func__, _o->type);
+			break;
+	}
+}
+
+/**
  * @brief Функция, обратная mc_o_new для удаления версии объекта
  */
 static void
-mc_o_free (struct tnt_object* _o)
+mc_o_unref (struct tnt_object* _o)
 {
 	assert (_o);
 
@@ -993,35 +897,76 @@ cmp_sids (const void* _a, const void* _b)
 }
 
 /**
+ * @brief Указатель на обёртку tnt_object для конфигурации
+ */
+static inline struct tnt_object*
+memcached_config_o (struct MC_Config* _config)
+{
+	assert (_config);
+
+	return container_of ((void*)_config, struct tnt_object, data);
+}
+
+/**
+ * @brief Указатель на список активных шардов
+ */
+static inline const u16*
+memcached_config_sids (const struct MC_Config* _config)
+{
+	assert (_config);
+
+	return &_config->data[0];
+}
+
+/**
+ * @brief Указатель на полный список шардов
+ */
+static inline const u16*
+memcached_config_sids_all (const struct MC_Config* _config)
+{
+	assert (_config);
+
+	return &_config->data[_config->scount];
+}
+
+/**
  * @brief Инициализация параметров конфигурации мемкэша
  *
  * Память под массивы может быть распределена в буферах в пуле памяти нити,
  * которая загружает конфигурацию. Поэтому копируем данные в отдельную память
  */
-/*static*/ void
-memcached_config_init (struct MC_Config* _c, enum MC_Config_Algo _algo, int _read_only,
-					   u16 _scount, u16* _sids, u16 _scount_all, u16* _sids_all)
+static struct MC_Config*
+memcached_config_new (int _algo, int _read_only, u16 _scount, u16* _sids,
+					  u16 _scount_all, u16* _sids_all)
 {
-	assert (_c);
 	assert (_scount_all >= _scount);
-	assert (((_algo == MC_CRC32_0) && (_scount > 0)) ||
-			((_algo == MC_CRC32_1) && (_scount > 1)));
+	assert (((_algo == 0) && (_scount > 0)) || ((_algo == 1) && (_scount > 1)));
 	assert (_sids);
 	assert (_sids_all);
 
-	assert (!_c->sids);
-	assert (!_c->sids_all);
+	//
+	// Общий размер памяти под конфигурацию
+	//
+	size_t config_size = sizeof (struct MC_Config) + (_scount + _scount_all)*sizeof (u16);
 
-	_c->algo      = _algo;
-	_c->read_only = !!_read_only;
+	//
+	// Распределяем новую конфигурацию
+	//
+	struct tnt_object* o = object_alloc (MC_OBJECT, 1/*USE REF CNT*/, config_size);
+	object_incr_ref (o);
 
-	_c->scount = _scount;
-	_c->sids = xcalloc (_c->scount, sizeof (u16));
-	memcpy (_c->sids, _sids, _c->scount*sizeof (u16));
+	//
+	// Заполняем параметры конфигурации
+	//
+	struct MC_Config* config = (struct MC_Config*)o->data;
+	config->algo      = _algo;
+	config->read_only = !!_read_only;
 
-	_c->scount_all = _scount_all;
-	_c->sids_all = xcalloc (_c->scount_all, sizeof (u16));
-	memcpy (_c->sids_all, _sids_all, _c->scount_all*sizeof (u16));
+	config->scount = _scount;
+	memcpy (&config->data[0], _sids, config->scount*sizeof (u16));
+
+	config->scount_all = _scount_all;
+	memcpy (&config->data[config->scount], _sids_all, config->scount_all*sizeof (u16));
 
 	//
 	// Сортировать идентификаторы активных шардов имеет смысл только если в
@@ -1029,50 +974,76 @@ memcached_config_init (struct MC_Config* _c, enum MC_Config_Algo _algo, int _rea
 	// мастер-шарда, который не сортируется, а остальной список сортируется
 	// только если в нём больше одного идентификатора)
 	//
-	if (_c->scount > 2)
-		qsort (_c->sids + 1, _c->scount  - 1, sizeof (u16), cmp_sids);
+	if (config->scount > 2)
+		qsort (&config->data[1], config->scount - 1, sizeof (u16), cmp_sids);
 
 	//
 	// Сортировать идентификаторы полного списка шардов имеет смысл только если
 	// в нём больше одного элемента. Здесь идентификатор мастер-шарда сортируется
 	// на общих основаниях
 	//
-	if (_c->scount_all > 1)
-		qsort (_c->sids_all, _c->scount_all, sizeof (u16), cmp_sids);
+	if (config->scount_all > 1)
+		qsort (&config->data[config->scount], config->scount_all, sizeof (u16), cmp_sids);
+
+	return config;
 }
 
 /**
  * @brief Очистить массив конфигураций
  */
-/*static*/ void
+static void
 memcached_config_free ()
 {
-	if (g_mc_config && (g_mc_config_size > 0))
+	if (g_mc_config && (g_mc_config_count > 0))
 	{
-		for (u16 i = 0; i < g_mc_config_size; ++i)
+		for (u16 i = 0; i < g_mc_config_count; ++i)
 		{
-			free (g_mc_config[i].sids);
-			free (g_mc_config[i].sids_all);
+			if (g_mc_config[i])
+			{
+				//
+				// Останавливаем нить приёма запросов
+				//
+				if (g_mc_config[i]->acceptor)
+					resume (g_mc_config[i]->acceptor, NULL);
+				//
+				// Переводим конфигурацию в режим только-чтение для того, чтобы
+				// имеющиеся соединения с клиентами не могли сохранять данные в
+				// кэш с устаревшей конфигурацией и клиенты переоткрыли их заново
+				//
+				g_mc_config[i]->read_only = true;
+				//
+				// Освобождаем глобальную ссылку на конфигурацию
+				//
+				object_decr_ref (memcached_config_o (g_mc_config[i]));
+			}
 		}
 
-		free (g_mc_config);
+		//
+		// Очищаем конфигурации
+		//
+		sfree (g_mc_config);
 		g_mc_config      = NULL;
-		g_mc_config_size = 0;
+		g_mc_config_count = 0;
 	}
 }
 
 /**
  * @brief Найти конфигурацию, в которую входит шард с заданным идентификатором
+ *
+ * Поскольку изначально идентификаторы во всех конфигурациях проверяются на
+ * глобальную уникальность, то конфигурация с заданным шардом может быть только
+ * одна.
  */
-/*static*/ const struct MC_Config*
+static struct MC_Config*
 memcached_config_find (u16 _sid)
 {
-	for (u16 i = 0; g_mc_config && (i < g_mc_config_size); ++i)
+	for (u16 i = 0; g_mc_config && (i < g_mc_config_count); ++i)
 	{
-		if (g_mc_config[i].sids_all && (g_mc_config[i].scount_all > 0))
+		if (g_mc_config[i] && (g_mc_config[i]->scount_all > 0))
 		{
-			if (bsearch (&_sid, g_mc_config[i].sids_all, g_mc_config[i].scount_all, sizeof (u16), cmp_sids))
-				return &g_mc_config[i];
+			if (bsearch (&_sid, memcached_config_sids_all (g_mc_config[i]),
+						 g_mc_config[i]->scount_all, sizeof (u16), cmp_sids))
+				return g_mc_config[i];
 		}
 	}
 
@@ -1080,30 +1051,30 @@ memcached_config_find (u16 _sid)
 }
 
 /**
- * @brief Вычисление идентификатора шарда, на котором должна размещаться версия
- *        объекта с заданным ключом
+ * @brief Вычисление индекса идентификатора шарда в списке @a sids[scount]
+ *        конфигурации, на котором должна размещаться версия объекта с заданным
+ *        ключем
  */
-/*static*/ u16
-memcached_config_sid (const struct MC_Config* _c, const struct MC_Object* _m)
+static u16
+memcached_config_sidx (const struct MC_Config* _config, const struct MC_Object* _m)
 {
-	assert (_c);
-	assert (_c->sids);
-	assert (((_c->algo == MC_CRC32_0) && (_c->scount > 0)) ||
-			((_c->algo == MC_CRC32_1) && (_c->scount > 1)));
+	assert (_config);
+	assert (((_config->algo == 0) && (_config->scount > 0)) ||
+			((_config->algo == 1) && (_config->scount > 1)));
 	assert (_m);
 
 	u32 crc32 = crc32c (0, (void*)mc_o_key (_m), _m->klen);
-	switch (_c->algo)
+	switch (_config->algo)
 	{
-		case MC_CRC32_0:
-			return _c->sids[crc32%_c->scount];
+		case 0:
+			return crc32%_config->scount;
 
-		case MC_CRC32_1:
-			return _c->sids[crc32%(_c->scount - 1) + 1];
+		case 1:
+			return crc32%(_config->scount - 1) + 1;
 	}
 
 	assert (false);
-	return 0;
+	return UINT16_MAX;
 }
 
 /**
@@ -1113,14 +1084,13 @@ memcached_config_sid (const struct MC_Config* _c, const struct MC_Object* _m)
  * списке активных шардов, на которых располагаются данные мемкэша (активный
  * сет + данные хранения).
  */
-/*static inline*/ u16
-memcached_config_master_sid (const struct MC_Config* _c)
+static inline u16
+memcached_config_master_sid (const struct MC_Config* _config)
 {
-	assert (_c);
-	assert (_c->sids);
-	assert (_c->scount > 0);
+	assert (_config);
+	assert (_config->scount > 0);
 
-	return _c->sids[0];
+	return memcached_config_sids (_config)[0];
 }
 
 /**
@@ -1434,7 +1404,7 @@ memcached_send (struct iproto_egress* _peer, const struct iproto* _msg,
  * @return число отправленных запросов.
  */
 static u16
-memcached_broadcast (struct iproto_mbox* _mbox, u16 _scount, u16 _sids[],
+memcached_broadcast (struct iproto_mbox* _mbox, u16 _scount, const u16 _sids[],
 					 const struct iproto* _msgh, const struct iovec* _iov,
 					 int _iovcnt)
 {
@@ -1796,7 +1766,7 @@ memcached_free_idx (CStringHash* _index, u32 _blimit)
 		[_index iterator_init];
 		struct tnt_object* o = [_index iterator_next];
 		[_index remove:o];
-		mc_o_free (o);
+		mc_o_unref (o);
 	}
 
 	//
@@ -1927,7 +1897,7 @@ memcached_addOrReplaceOneOnly (Memcached* _self, struct MC_Object* _m)
 	if (oo)
 	{
 		memcached_bytesUsage (_self, oo, -1);
-		mc_o_free (oo);
+		mc_o_unref (oo);
 	}
 }
 
@@ -1979,7 +1949,7 @@ memcached_eraseOneOnly (Memcached* _self, const char* _key)
 	if (oo)
 	{
 		memcached_bytesUsage (_self, oo, -1);
-		mc_o_free (oo);
+		mc_o_unref (oo);
 	}
 }
 
@@ -2111,7 +2081,7 @@ memcached_addOrReplace (Memcached* _self, u16 _ocount, struct tnt_object* _oos[]
 				{
 					object_unlock (_oos[j]);
 					memcached_bytesUsage (_self, _oos[j], -1);
-					mc_o_free (_oos[j]);
+					mc_o_unref (_oos[j]);
 				}
 			}
 		}
@@ -2136,7 +2106,7 @@ memcached_addOrReplace (Memcached* _self, u16 _ocount, struct tnt_object* _oos[]
 		for (int j = 0; j < _ocount; ++j)
 		{
 			if (_nos[j])
-				mc_o_free (_nos[j]);
+				mc_o_unref (_nos[j]);
 		}
 
 		//
@@ -2414,7 +2384,7 @@ memcached_store_local (u16 _sid, u16 _ocount, struct MC_Object* _nos[], u8 _resu
 	Memcached* self = memcached_getSelfByID (_sid, false);
 
 	//
-	// Находим предыдущие версии для всех новых версий объектов не заполняя
+	// Находим версии из кэша для всех новых версий объектов не заполняя
 	// те позиции, для которых не заданы новые версии
 	//
 	struct tnt_object* oos[_ocount] = {};
@@ -2434,23 +2404,53 @@ memcached_store_local (u16 _sid, u16 _ocount, struct MC_Object* _nos[], u8 _resu
 			continue;
 
 		//
-		// Если найдена предыдущая версия объекта и она не перемещена на другой
-		// шард, то нужно проверить дополнительные условия
+		// Если новая версия объекта является записью о перемещении
+		//
+		if (mc_o_moved (_nos[i]))
+		{
+			//
+			// В кэше должна существовать версия для данного объекта и она
+			// не должна быть перемещённой версией, так как флаг MOVED
+			// устанавливается только локально функцией балансировки
+			//
+			struct MC_Object* oo = mc_o_get (oos[i]);
+			assert (!mc_o_moved (oo));
+
+			//
+			// Если версия о перемещении имеет меньший номер, чем версия из
+			// кэша, то значит кто-то успел поменять данные пока мы копировали
+			// версию на другой шард. В этом случае ничего делать не надо,
+			// просто пропускаем
+			//
+			if (oo->version > _nos[i]->version)
+				continue;
+
+			//
+			// В остальных случаях версии обязаны быть равны, причём это
+			// не ошибка времени выполнения, а программная, поэтому ставим
+			// assert
+			//
+			assert (oo->version == _nos[i]->version);
+		}
+
+		//
+		// Иначе если в кэше найдена версия объекта и она не перемещена на
+		// другой шард, то нужно проверить дополнительные условия
 		//
 		// Разрешаем замену перемещённых версий, так как они не участвуют в
 		// формировании цепочки версий и это может быть объект, который в итоге
 		// был удалён и соответственно его версионирование началось заново
 		//
-		if (oos[i] && !mc_o_moved (mc_o_get (oos[i])))
+		else if (oos[i] && !mc_o_moved (mc_o_get (oos[i])))
 		{
 			struct MC_Object* oo = mc_o_get (oos[i]);
 
 			//
-			// Если предыдущая версия старше присланной, то ничего менять нельзя
+			// Если версия в кэше старше присланной, то ничего менять нельзя
 			//
 			// Здесь нельзя проверять, что новая версия имеет номер на единицу
-			// больше предыдущей, так как в мультишардинговой конфигурации нет
-			// гарантии, что предыдущая версия находится на мастер-шарде (она
+			// больше чем версия в кэше, так как в мультишардинговой конфигурации
+			// нет гарантии, что предыдущая версия находится на мастер-шарде (она
 			// могла уже уехать на другой шард)
 			//
 			// FIXME: может выдавать исключение, а не просто предупреждение в
@@ -2712,6 +2712,52 @@ memcached_store_remote (u16 _sid, u16 _ocount, struct MC_Object* _nos[], u8 _res
 }
 
 /**
+ * @brief Сохранить заданный список новых версий объектов на лидере заданого
+ *        шарда
+ *
+ * Данная функция не должна вызываться из обработчиков @a iproto, так как она
+ * самостоятельно блокирует/разблокирует локальный шард.
+ *
+ * @param[out] _results u8[_count](0 - объект не сохранён, 1 - добавлен, 2 - заменён).
+ */
+static u16
+memcached_store_on (u16 _sid, u16 _ocount, struct MC_Object* _nos[], u8 _results[])
+{
+	assert (_nos);
+	assert (_results);
+
+	if (_ocount == 0)
+		return 0;
+
+	//
+	// Если шарда расположен на данном инстансе и данный инстанс является
+	// его лидером, то сохраняем данные локально
+	//
+	id<Shard> shard = rcvr_shard (_sid);
+	if (shard && ([shard role] == SHARD_ROLE_LEADER))
+	{
+		//
+		// Выполняем данную секцию в режиме разделяемой блокировки шарда
+		// для согласования с остальными операциями над шардом
+		//
+		rlock (rcvr_lock (_sid));
+		@try
+		{
+			return memcached_store_local (_sid, _ocount, _nos, _results);
+		}
+		@finally
+		{
+			runlock (rcvr_lock (_sid));
+		}
+	}
+
+	//
+	// Иначе пытаемся сохранить данные на лидере шарда
+	//
+	return memcached_store_remote (_sid, _ocount, _nos, _results);
+}
+
+/**
  * @brief Локальная реализация команды FLUSH_ALL
  */
 static int
@@ -2861,7 +2907,7 @@ memcached_stats_remote (u16 _sid, struct tbuf* _out)
  * *VALID и останавливается при переходе в любые другие состояния. Она
  * обрабатывает не более чем cfg.memcached_balancer_per_loop объектов за
  * раз пытаясь равномерно ходить по всему индексу и сделать один проход по
- * нему не более чем за cfg.memcached_balancer_full_sweep секунд.
+ * нему приблизительно за cfg.memcached_balancer_full_sweep секунд.
  *
  * Данная нить запускается и на лидерах и на фолловерах и решает две задачи:
  *    1. чистит индекс от версий объектов, которые более не нужны;
@@ -2904,15 +2950,6 @@ memcached_balancer (va_list _ap)
 			break;
 
 		//
-		// Ищем, к какой конфигурации принадлежит данный шард. Делаем это на
-		// каждом проходе, так как конфигурация может быть перезагружена. Если
-		// такой конфигурации нет, то идём на повторное ожидание
-		//
-//		const struct MC_Config* c = memcached_config_find ([[self shard] id]);
-//		if (!c)
-//			continue;
-
-		//
 		// Проверяем, что шард не поменялся. Из-за наличия ожидания мы обязаны
 		// это сделать, чтобы предотвратить работу функции с удалённым шардом.
 		// Вообще-то такого случиться не должно, так как шард должен перевести
@@ -2922,23 +2959,51 @@ memcached_balancer (va_list _ap)
 		assert (self == memcached_getSelfByID ([[self shard] id], true));
 
 		//
+		// Ищем, к какой конфигурации принадлежит данный шард. Делаем это на
+		// каждом проходе, так как конфигурация может быть перезагружена. Если
+		// нужной конфигурации нет, то идём на повторное ожидание
+		//
+		struct MC_Config* config = memcached_config_find ([[self shard] id]);
+		if (!config || config->read_only)
+			continue;
+		//
+		// Захватываем ссылку на конфигурацию. Это нужно сделать, так как
+		// конфигурация может быть перезагружена пока данная функция будет
+		// работать
+		//
+		object_incr_ref (memcached_config_o (config));
+
+		//
 		// Если мы обошли весь индекс, то снова начинаем с начала
 		//
 		if (i >= [self->m_index slots])
 			i = 0;
 
 		//
-		// Здесь надо зарезервировать место для накопления пакетов объектов
-		// по числу шардов в списке шадов для мемкэша, которому принадлежит
-		// данный шард и по максимальному числу обрабатываемых за раз объектов
+		// Резервируем список буферов для распределения объектов по шардам
 		//
-		// Те объекты, которые удалось перенести на другой шард, автоматом
-		// удаляются из данного шарда, если они не заблокированы (с записью
-		// в журнал шарда)
+		struct tbuf sbufs[config->scount] = {};
+		for (u16 i = 0; i < config->scount; ++i)
+			sbufs[i] = TBUF (NULL, 0, fiber->pool);
 		//
+		// Счётчики актуальных версий объектов в буферах. Данные счётчики нужны,
+		// так как некоторые указатели на версии объектов после прохождения
+		// каких-то этапов могут стать равными NULL без исключения данных
+		// указателей из буферов
+		//
+		int sbufs_count[config->scount] = {};
 
 		//
-		// Обрабатываем очередной участок индекса
+		// Собственный идентификатор шарда
+		//
+		u16 self_id = [[self shard] id];
+		//
+		// Является ли данный инстанс его лидером
+		//
+		bool self_is_leader = ([[self shard] role] == SHARD_ROLE_LEADER);
+
+		//
+		// Разбираем объекты очередного участка индекса по шардам
 		//
 		// Индекс может меняться между итерациями, но нам это не важно, всё
 		// равно бесконечно ходим блоками по всему индексу и так или иначе,
@@ -2958,62 +3023,278 @@ memcached_balancer (va_list _ap)
 			//
 			// Объект для обработки
 			//
-			struct MC_Object* oo = mc_o_get (o);
+			struct MC_Object* m = mc_o_get (o);
 
 			//
-			// Часть, которая работает только для лидера шарда
+			// Индекс идентификатора шарда, на котором должна располагаться
+			// данная версия объекта
 			//
-			// Здесь необходимо добавлять объекты в пакеты, распределённые
-			// по шардам в соответствии с функцией шардирования. После этого
-			// данные пакеты должны параллельно заливаться на мастера
-			// соответствующих шардов с удалением с данного
-			//
-			// if ([[self shard] role] == SHARD_ROLE_LEADER)
-			// {
-			//     //
-			//     // Если данный объект должен переехать на другой шард
-			//     //
-			//     if (sid != [[self shard] id])
-			//     {
-			//         Добавляем запись в пакет для переноса
-			//     }
-			// }
+			u16 sidx = memcached_config_sidx (config, m);
 
 			//
-			// Далее следует часть, которая работает на всех инстансах шарда
+			// Запихиваем локальную ссылку на версию объекта в буфер по
+			// соответствующему индексу шарда если объект был перемещён или
+			// данный инстанс является лидером данного шарда или если объект
+			// должен располагаться на данном шарде (только в этих случаях
+			// данный инстанс должен данный объект как-то обрабатывать на
+			// следующих этапах)
 			//
-			// FIXME: возможно так же нужно помещать удаляемые записи в пакет
-			//        для обработки, чтобы в дальнейшем их обработать после
-			//        отправки пакета для переноса, но до начала обработки
-			//        ответа (ещё большая параллелизация)
-			//
-
-			//
-			// Если версия объекта имеет копию на другом шарде или она помечена
-			// как удалённая или у неё истёк срок жизни, то её можно убирать
-			// из кэша
-			//
-			// FIXME: для мультишардинговой конфигурации объекты, помеченные как
-			//        удалённые и с истёкшим сроком жизни, можно удалять только
-			//        если они находятся на итоговом шарде. Иначе их нужно
-			//        перемещать на нужный шард и только затем удалять. А за их
-			//        итоговое удаление будет отвечать уже другой шард
-			//
-			//        Во время изменения конфигурации версия объекта может
-			//        некоторое время циркулировать между шардами, однако она
-			//        никогда не пропадёт и будет появляться в выдаче клиентам.
-			//        Как только конфигурация "устаканится" версия объекта
-			//        приедет на нужный шард и уже там и останется, а с
-			//        остальных шардов --- постепенно исчезнет
-			//
-			if (mc_o_moved (oo) || mc_o_deleted (oo) || mc_o_expired (oo))
+			if (mc_o_moved (m) || self_is_leader || (self_id == memcached_config_sids (config)[sidx]))
 			{
-				[self->m_index remove:o];
-				memcached_bytesUsage (self, o, -1);
-				mc_o_free (o);
+				mc_o_ref (o_mc_get (m));
+				tbuf_append (&sbufs[sidx], &m, sizeof (m));
+				++sbufs_count[sidx];
 			}
 		}
 
+		//
+		// Первым этапом очищаем кэш шарда от всех уже ненужных версий объектов
+		//
+		// Перемещённые объекты будут приезжать на фолловеры через репликацию,
+		// поэтому для них тоже нужна очистка
+		//
+		for (u16 j = 0; j < config->scount; ++j)
+		{
+			//
+			// Если буфер пуст, то ничего делать не нужно
+			//
+			if (sbufs_count[j] == 0)
+				continue;
+
+			//
+			// Идентификатор шарда, для которого собраны объекты
+			//
+			u16 sid = memcached_config_sids (config)[j];
+
+			//
+			// Собранные для данного шарда объекты
+			//
+			struct MC_Object** oos = (struct MC_Object**)sbufs[j].ptr;
+			//
+			// ... и количество указателей на них
+			//
+			int ocount = tbuf_len (&sbufs[j])/sizeof (struct MC_Object*);
+
+			//
+			// Чистим список версий от всех уже ненужных объектов с удалением
+			// их из кэша пока они не закончатся
+			//
+			for (u16 k = 0; (sbufs_count[j] > 0) && (k < ocount); ++k)
+			{
+				//
+				// Указатель на очередной объект
+				//
+				struct MC_Object* m = oos[k];
+				//
+				// На этом этапе он обязан быть не NULL
+				//
+				assert (m);
+
+				//
+				// Проверяем необходимость удаления объекта из кэша (эта логика
+				// работает вне зависимости от роли инстанса)
+				//
+				// Если объект был перемещён, то мы можем его смело удалять вне
+				// зависимости от того, на каком шарде он должен находится. Где-то
+				// есть его актуальная копия
+				//
+				// Или если данный шард является тем шардом, на котором в итоге
+				// должна находиться данная версия объекта и объект удалён или
+				// его время жизни истекло, то его так же нужно удалить
+				//
+				if (mc_o_moved (m) || ((self_id == sid) && (mc_o_deleted (m) || mc_o_expired (m))))
+				{
+					struct tnt_object* o = o_mc_get (m);
+
+					//
+					// Удаляем версию объекта из кэша
+					//
+					[self->m_index remove:o];
+					memcached_bytesUsage (self, o, -1);
+					mc_o_unref (o);
+
+					//
+					// Освобождаем локальную ссылку на версию
+					//
+					mc_o_unref (o);
+					//
+					// ... и удаляем её из буфера
+					//
+					--sbufs_count[j];
+					oos[k] = NULL;
+				}
+			}
+		}
+
+		//
+		// Перемещение версий объектов должен выполнять только лидер данного
+		// шарда
+		//
+		if (self_is_leader)
+		{
+			//
+			// Во первых нужно синхронизироваться с командой flush all
+			//
+			rlock (rcvr_lock (self_id));
+
+			//
+			// Опять идём по всем буферам
+			//
+			for (u16 j = 0; j < config->scount; ++j)
+			{
+				//
+				// Если буфер пуст, то ничего делать не нужно
+				//
+				if (sbufs_count[j] == 0)
+					continue;
+
+				//
+				// Идентификатор шарда, на который должны быть перемещены
+				// собранные версии объектов
+				//
+				u16 sid = memcached_config_sids (config)[j];
+				//
+				// Для объектов, которые должны храниться на данном шарде больше
+				// ничего делать не нужно (только освободить локальные ссылки
+				// на последнем этапе, поэтому здесь эта проверка и нужна)
+				//
+				if (self_id == sid)
+					continue;
+
+				//
+				// Если данный инстанс потерял лидерство пока шёл обмен данными,
+				// то завершаем цикл
+				//
+				if ([[self shard] role] != SHARD_ROLE_LEADER)
+					break;
+
+				//
+				// Собранные для данного шарда объекты
+				//
+				struct MC_Object** oos = (struct MC_Object**)sbufs[j].ptr;
+				//
+				// ... и их количество (включая NULL)
+				//
+				int ocount = tbuf_len (&sbufs[j])/sizeof (struct MC_Object*);
+
+				//
+				// Здесь нам нужно перехватить ошибку и вывести её в лог. На
+				// обработку остальных шардов эта ошибка не влияет
+				//
+				@try
+				{
+					//
+					// Сохраняем копии версий объектов на лидере другого шарда
+					//
+					{
+						u8 results[ocount] = {};
+						u16 rcount = memcached_store_on (sid, ocount, oos, results);
+						assert (rcount == ocount);
+						(void)rcount;
+						(void)results;
+					}
+
+					//
+					// Здесь версии объектов другой шард как-то обработал.
+					// Осталось сохранить факт копирования в журнале данного
+					// шарда (это приведёт и к передаче этих записей на его
+					// фолловеры) и в кэше, что приведёт к замене версий
+					//
+					// Сначала создаём новые версии объектов (без данных, только
+					// с добавленным флагом MOVED). Новые версии будут размещены
+					// в локальном пуле памяти нити. При этом номера этих версий
+					// равны номерам версий старых объектов, так как это по сути
+					// просто установка флага, хотя и таким вот сложным путём.
+					// Такой путь нужен, так как пока мы висели на предыдущих
+					// шардах кто-то что-то мог поменять уже локально и наши
+					// данные стали неактуальны. За правильную обработку такой
+					// ситуации отвечает функция memcached_store_local
+					//
+					struct MC_Object* nos[ocount] = {};
+					for (u16 k = 0; k < ocount; ++k)
+					{
+						if (oos[k])
+						{
+							struct tbuf bno = TBUF (NULL, 0, fiber->pool);
+							nos[k] = mc_o_construct (&bno, mc_o_key (oos[k]), oos[k]->uflags,
+													 oos[k]->mflags|MC_OBJECT_MFLAGS_MOVED,
+													 oos[k]->exptime, oos[k]->version,
+													 0, NULL);
+						}
+					}
+					//
+					// Сохраняем версии с флагом MOVED локально
+					//
+					// Если по каким-то причинам этого сделать не получится, то
+					// ничего страшного, будет две актуальные копии объекта на
+					// двух шардах, не более
+					//
+					// Получившиеся перемещённые версии объектов из кэша на данном
+					// шаге не чистим, это будет сделано на следующем проходе
+					//
+					{
+						u8 results[ocount] = {};
+						u16 rcount = memcached_store_local (self_id, ocount, nos, results);
+						assert (rcount == ocount);
+						(void)rcount;
+						(void)results;
+					}
+				}
+				@catch (IProtoError* e)
+				{
+						say_error ("[%"PRIu16":%s]: %s", e->code, errcode_desc (e->code), e->reason);
+						[e release];
+				}
+				@catch (Error* e)
+				{
+					say_error ("%s", e->reason);
+					[e release];
+				}
+				@catch (id e)
+				{
+					say_error ("%s: %s", __func__, "unknown error");
+					[e free];
+				}
+			}
+
+			//
+			// Всё завершилось, разблокируем шард
+			//
+			runlock (rcvr_lock (self_id));
+		}
+
+		//
+		// Всё, что можно с данными сделали, можно освобождать захваченные
+		// версии объектов
+		//
+		for (u16 j = 0; j < config->scount; ++j)
+		{
+			//
+			// Собранные для данного шарда объекты
+			//
+			struct MC_Object** oos = (struct MC_Object**)sbufs[j].ptr;
+			//
+			// ... и их количество (включая NULL)
+			//
+			int ocount = tbuf_len (&sbufs[j])/sizeof (struct MC_Object*);
+
+			//
+			// Освобождаем локальные ссылки, если они ещё не освобождены
+			//
+			for (u16 k = 0; k < ocount; ++k)
+			{
+				if (oos[k])
+					mc_o_unref (o_mc_get (oos[k]));
+			}
+		}
+
+		//
+		// Освобождаем ссылку на конфигурацию
+		//
+		object_decr_ref (memcached_config_o (config));
+		//
+		// Чистим использованную память
+		//
 		fiber_gc ();
 	}
 
@@ -3259,16 +3540,11 @@ free
  * обязательно указывают на структуры gc_oct_object/tnt_object и могут быть
  * распределены в пуле памяти текущей нити. Более того, в результате могут
  * смешиваться разные способы распределения памяти под версии.
- *
- * FIXME: вместо @a _scount и @a _sids для мультишардинговой конфигурации здесь
- *        может быть конфигурация отдельного мемкэша из конфигурации. Запрос
- *        делать по scount_all/sids_all.
  */
 static u16
-memcached_gets (u16 _scount, u16 _sids[], const u8* _keys, struct MC_Object* _oos[])
+memcached_gets (const struct MC_Config* _config, const u8* _keys, struct MC_Object* _oos[])
 {
-	assert (_scount > 0);
-	assert (_sids);
+	assert (_config);
 	assert (_keys);
 	assert (_oos);
 
@@ -3307,12 +3583,14 @@ memcached_gets (u16 _scount, u16 _sids[], const u8* _keys, struct MC_Object* _oo
 			};
 
 		//
-		// Отправляем запрос к лидерам всех шардов без ожидания ответа
+		// Отправляем запрос к лидерам всех шардов (в том числе и заблокированных)
+		// без ожидания ответа
 		//
 		// В ответ будет возвращено число отправленных запросов, ответы на которые
 		// надо будет подождать
 		//
-		u16 sent = memcached_broadcast (&mbox, _scount, _sids, &msgh, data, nelem (data));
+		u16 sent = memcached_broadcast (&mbox, _config->scount_all, memcached_config_sids_all (_config),
+										&msgh, data, nelem (data));
 		//
 		// Временно отдаём управление, чтобы нити ввода/вывода реально отправили
 		// запросы хотя бы частично. Без этого кода запросы будут ждать отправки
@@ -3332,7 +3610,7 @@ memcached_gets (u16 _scount, u16 _sids[], const u8* _keys, struct MC_Object* _oo
 		if ((sent > 0) && (fiber_idle () < 0))
 			iproto_raise_fmt (ERR_CODE_BAD_INTEGRITY, "can't get all shards data "
 													  "(0/%"PRIu16"/%"PRIu16")",
-							  sent, _scount);
+								sent, _config->scount_all);
 
 		//
 		// Поскольку запросы выше были отправлены только шардам, для которых данный
@@ -3347,13 +3625,13 @@ memcached_gets (u16 _scount, u16 _sids[], const u8* _keys, struct MC_Object* _oo
 		// (пока не пройдут перевыборы или не вмешаются администраторы), то в
 		// memcached_broadcast для него будет выброшено исключение
 		//
-		for (u16 i = 0; i < _scount; ++i)
+		for (u16 i = 0; i < _config->scount_all; ++i)
 		{
-			id<Shard> shard = rcvr_shard (_sids[i]);
+			id<Shard> shard = rcvr_shard (memcached_config_sids_all (_config)[i]);
 			if (shard && ([shard role] == SHARD_ROLE_LEADER))
 			{
 				struct MC_Object* oos[kcount] = {};
-				u16 ocount = memcached_gets_local (_sids[i], _keys, oos);
+				u16 ocount = memcached_gets_local (memcached_config_sids_all (_config)[i], _keys, oos);
 				assert (ocount == kcount);
 
 				//
@@ -3390,7 +3668,7 @@ memcached_gets (u16 _scount, u16 _sids[], const u8* _keys, struct MC_Object* _oo
 				if (!memcached_wait4reply (deadline))
 					iproto_raise_fmt (ERR_CODE_BAD_INTEGRITY, "can't get all shards data "
 															  "(%"PRIu16"/%"PRIu16"/%"PRIu16")",
-									  i, sent, _scount);
+										i, sent, _config->scount_all);
 			}
 
 			//
@@ -3457,16 +3735,11 @@ memcached_gets (u16 _scount, u16 _sids[], const u8* _keys, struct MC_Object* _oo
  * memcached_keysparse.
  *
  * Алгоритм полностью аналогичен memcached_gets. Все пояснения смотри там.
- *
- * FIXME: вместо @a _scount и @a _sids для мультишардинговой конфигурации здесь
- *        может быть конфигурация отдельного мемкэша из конфигурации. Запрос
- *        делать по scount_all/sids_all.
  */
 static u16
-memcached_gets_op (u16 _scount, u16 _sids[], const u8* _keys, struct MC_OP _ops[])
+memcached_gets_op (const struct MC_Config* _config, const u8* _keys, struct MC_OP _ops[])
 {
-	assert (_scount > 0);
-	assert (_sids);
+	assert (_config);
 	assert (_keys);
 	assert (_ops);
 
@@ -3484,19 +3757,20 @@ memcached_gets_op (u16 _scount, u16 _sids[], const u8* _keys, struct MC_OP _ops[
 				{(void*)_keys, memcached_keyslen (_keys)},
 			};
 
-		u16 sent = memcached_broadcast (&mbox, _scount, _sids, &msgh, data, nelem (data));
+		u16 sent = memcached_broadcast (&mbox, _config->scount_all, memcached_config_sids_all (_config),
+										&msgh, data, nelem (data));
 		if ((sent > 0) && (fiber_idle () < 0))
 			iproto_raise_fmt (ERR_CODE_BAD_INTEGRITY, "can't get all shards data "
 													  "(0/%"PRIu16"/%"PRIu16")",
-							  sent, _scount);
+								sent, _config->scount_all);
 
-		for (u16 i = 0; i < _scount; ++i)
+		for (u16 i = 0; i < _config->scount_all; ++i)
 		{
-			id<Shard> shard = rcvr_shard (_sids[i]);
+			id<Shard> shard = rcvr_shard (memcached_config_sids_all (_config)[i]);
 			if (shard && ([shard role] == SHARD_ROLE_LEADER))
 			{
 				struct MC_OP ops[kcount] = {};
-				u16 ocount = memcached_gets_op_local (_sids[i], _keys, ops);
+				u16 ocount = memcached_gets_op_local (memcached_config_sids_all (_config)[i], _keys, ops);
 				assert (ocount == kcount);
 				u16 mcount = memcached_gets_op_merge (ocount, _ops, ops);
 				assert (mcount == ocount);
@@ -3515,7 +3789,7 @@ memcached_gets_op (u16 _scount, u16 _sids[], const u8* _keys, struct MC_OP _ops[
 				if (!memcached_wait4reply (deadline))
 					iproto_raise_fmt (ERR_CODE_BAD_INTEGRITY, "can't get all shards data "
 															  "(%"PRIu16"/%"PRIu16"/%"PRIu16")",
-									  i, sent, _scount);
+										i, sent, _config->scount_all);
 			}
 
 			struct iproto_retcode* reply = (void*)iproto_mbox_get (&mbox);
@@ -3558,54 +3832,32 @@ memcached_gets_op (u16 _scount, u16 _sids[], const u8* _keys, struct MC_OP _ops[
  * так как она самостоятельно блокирует/разблокирует локальный шард.
  *
  * @param[out] _results u8[_count](0 - объект не сохранён, 1 - добавлен, 2 - заменён).
- *
- * FIXME: вместо @a _sid для мультишардинговой конфигурации здесь может быть
- *        конфигурация отдельного мемкэша из конфигурации.
  */
 static u16
-memcached_store (u16 _sid, u16 _ocount, struct MC_Object* _nos[], u8 _results[])
+memcached_store (const struct MC_Config* _config, u16 _ocount, struct MC_Object* _nos[], u8 _results[])
 {
+	assert (_config);
 	assert (_nos);
 	assert (_results);
 
-	if (_ocount == 0)
-		return 0;
+	if (_config->read_only)
+		iproto_raise (ERR_CODE_NODE_IS_RO, "memcached configuration is read only");
 
 	//
-	// Если мастер-шард расположен на данном инстансе и данный инстанс является
-	// его лидером, то сохраняем данные локально
+	// Идентификатор мастер-шарда
 	//
-	id<Shard> shard = rcvr_shard (_sid);
-	if (shard && ([shard role] == SHARD_ROLE_LEADER))
-	{
-		//
-		// Выполняем данную секцию в режиме разделяемой блокировки шарда
-		// для согласования с остальными операциями над шардом
-		//
-		rlock (rcvr_lock (_sid));
-		@try
-		{
-			return memcached_store_local (_sid, _ocount, _nos, _results);
-		}
-		@finally
-		{
-			runlock (rcvr_lock (_sid));
-		}
-	}
+	u16 sid = memcached_config_master_sid (_config);
 
 	//
-	// Пытаемся сохранить данные на лидере мастер-шарда
+	// Сохраняем данные на лидере мастер-шарда
 	//
-	return memcached_store_remote (_sid, _ocount, _nos, _results);
+	return memcached_store_on (sid, _ocount, _nos, _results);
 }
 
-//
-// FIXME: вместо @a _sid для мультишардинговой конфигурации здесь должна быть
-//        конфигурация отдельного мемкэша из конфигурации
-//
 void
-memcached_set (u16 _sid, struct MC_Param* _param, struct netmsg_head* _wbuf)
+memcached_set (const struct MC_Config* _config, struct MC_Param* _param, struct netmsg_head* _wbuf)
 {
+	assert (_config);
 	assert (_param);
 	assert (_wbuf);
 
@@ -3629,7 +3881,7 @@ memcached_set (u16 _sid, struct MC_Param* _param, struct netmsg_head* _wbuf)
 		// Запрашиваем параметры имеющейся версии объекта
 		//
 		struct MC_OP ops[kcount] = {};
-		u16 ocount = memcached_gets_op (1, &_sid, keys, ops);
+		u16 ocount = memcached_gets_op (_config, keys, ops);
 		assert (ocount == kcount);
 
 		//
@@ -3660,7 +3912,7 @@ memcached_set (u16 _sid, struct MC_Param* _param, struct netmsg_head* _wbuf)
 		// Сохраняем новую версию объекта
 		//
 		u8 results[ocount] = {};
-		u16 rcount = memcached_store (_sid, ocount, &no, results);
+		u16 rcount = memcached_store (_config, ocount, &no, results);
 		assert (rcount == ocount);
 		(void)rcount;
 
@@ -3675,13 +3927,10 @@ memcached_set (u16 _sid, struct MC_Param* _param, struct netmsg_head* _wbuf)
 	MC_CATCH_SAY_AND_RELEASE_ERROR (_param->noreply, g_SERVER_ERROR, _wbuf);
 }
 
-//
-// FIXME: вместо @a _sid для мультишардинговой конфигурации здесь должна быть
-//        конфигурация отдельного мемкэша из конфигурации
-//
 void
-memcached_add (u16 _sid, struct MC_Param* _param, struct netmsg_head* _wbuf)
+memcached_add (const struct MC_Config* _config, struct MC_Param* _param, struct netmsg_head* _wbuf)
 {
+	assert (_config);
 	assert (_param);
 	assert (_wbuf);
 
@@ -3705,7 +3954,7 @@ memcached_add (u16 _sid, struct MC_Param* _param, struct netmsg_head* _wbuf)
 		// Запрашиваем параметры имеющейся версии объекта
 		//
 		struct MC_OP ops[kcount] = {};
-		u16 ocount = memcached_gets_op (1, &_sid, keys, ops);
+		u16 ocount = memcached_gets_op (_config, keys, ops);
 		assert (ocount == kcount);
 
 		//
@@ -3737,7 +3986,7 @@ memcached_add (u16 _sid, struct MC_Param* _param, struct netmsg_head* _wbuf)
 		// Сохраняем новую версию объекта
 		//
 		u8 results[ocount] = {};
-		u16 rcount = memcached_store (_sid, ocount, &no, results);
+		u16 rcount = memcached_store (_config, ocount, &no, results);
 		assert (rcount == ocount);
 		(void)rcount;
 
@@ -3752,13 +4001,10 @@ memcached_add (u16 _sid, struct MC_Param* _param, struct netmsg_head* _wbuf)
 	MC_CATCH_SAY_AND_RELEASE_ERROR (_param->noreply, g_SERVER_ERROR, _wbuf);
 }
 
-//
-// FIXME: вместо @a _sid для мультишардинговой конфигурации здесь должна быть
-//        конфигурация отдельного мемкэша из конфигурации
-//
 void
-memcached_replace (u16 _sid, struct MC_Param* _param, struct netmsg_head* _wbuf)
+memcached_replace (const struct MC_Config* _config, struct MC_Param* _param, struct netmsg_head* _wbuf)
 {
+	assert (_config);
 	assert (_param);
 	assert (_wbuf);
 
@@ -3782,7 +4028,7 @@ memcached_replace (u16 _sid, struct MC_Param* _param, struct netmsg_head* _wbuf)
 		// Запрашиваем параметры имеющейся версии объекта
 		//
 		struct MC_OP ops[kcount] = {};
-		u16 ocount = memcached_gets_op (1, &_sid, keys, ops);
+		u16 ocount = memcached_gets_op (_config, keys, ops);
 		assert (ocount == kcount);
 
 		//
@@ -3806,7 +4052,7 @@ memcached_replace (u16 _sid, struct MC_Param* _param, struct netmsg_head* _wbuf)
 		// Сохраняем новую версию объекта
 		//
 		u8 results[ocount] = {};
-		u16 rcount = memcached_store (_sid, ocount, &no, results);
+		u16 rcount = memcached_store (_config, ocount, &no, results);
 		assert (rcount == ocount);
 		(void)rcount;
 
@@ -3821,13 +4067,10 @@ memcached_replace (u16 _sid, struct MC_Param* _param, struct netmsg_head* _wbuf)
 	MC_CATCH_SAY_AND_RELEASE_ERROR (_param->noreply, g_SERVER_ERROR, _wbuf);
 }
 
-//
-// FIXME: вместо @a _sid для мультишардинговой конфигурации здесь должна быть
-//        конфигурация отдельного мемкэша из конфигурации
-//
 void
-memcached_cas (u16 _sid, struct MC_Param* _param, struct netmsg_head* _wbuf)
+memcached_cas (const struct MC_Config* _config, struct MC_Param* _param, struct netmsg_head* _wbuf)
 {
+	assert (_config);
 	assert (_param);
 	assert (_wbuf);
 
@@ -3851,7 +4094,7 @@ memcached_cas (u16 _sid, struct MC_Param* _param, struct netmsg_head* _wbuf)
 		// Запрашиваем параметры имеющейся версии объекта
 		//
 		struct MC_OP ops[kcount] = {};
-		u16 ocount = memcached_gets_op (1, &_sid, keys, ops);
+		u16 ocount = memcached_gets_op (_config, keys, ops);
 		assert (ocount == kcount);
 
 		//
@@ -3884,7 +4127,7 @@ memcached_cas (u16 _sid, struct MC_Param* _param, struct netmsg_head* _wbuf)
 		// Сохраняем новую версию объекта
 		//
 		u8 results[ocount] = {};
-		u16 rcount = memcached_store (_sid, ocount, &no, results);
+		u16 rcount = memcached_store (_config, ocount, &no, results);
 		assert (rcount == ocount);
 		(void)rcount;
 
@@ -3899,13 +4142,10 @@ memcached_cas (u16 _sid, struct MC_Param* _param, struct netmsg_head* _wbuf)
 	MC_CATCH_SAY_AND_RELEASE_ERROR (_param->noreply, g_SERVER_ERROR, _wbuf);
 }
 
-//
-// FIXME: вместо @a _sid для мультишардинговой конфигурации здесь должна быть
-//        конфигурация отдельного мемкэша из конфигурации
-//
 void
-memcached_append (u16 _sid, struct MC_Param* _param, i8 _back, struct netmsg_head* _wbuf)
+memcached_append (const struct MC_Config* _config, struct MC_Param* _param, i8 _back, struct netmsg_head* _wbuf)
 {
+	assert (_config);
 	assert (_param);
 	assert (_wbuf);
 
@@ -3929,7 +4169,7 @@ memcached_append (u16 _sid, struct MC_Param* _param, i8 _back, struct netmsg_hea
 		// Запрашиваем имеющуюся версию объекта
 		//
 		struct MC_Object* oos[kcount] = {};
-		u16 ocount = memcached_gets (1, &_sid, keys, oos);
+		u16 ocount = memcached_gets (_config, keys, oos);
 		assert (ocount == kcount);
 
 		//
@@ -3974,7 +4214,7 @@ memcached_append (u16 _sid, struct MC_Param* _param, i8 _back, struct netmsg_hea
 		// Сохраняем новую версию объекта
 		//
 		u8 results[ocount] = {};
-		u16 rcount = memcached_store (_sid, ocount, &no, results);
+		u16 rcount = memcached_store (_config, ocount, &no, results);
 		assert (rcount == ocount);
 		(void)rcount;
 
@@ -3989,13 +4229,10 @@ memcached_append (u16 _sid, struct MC_Param* _param, i8 _back, struct netmsg_hea
 	MC_CATCH_SAY_AND_RELEASE_ERROR (_param->noreply, g_SERVER_ERROR, _wbuf);
 }
 
-//
-// FIXME: вместо @a _sid для мультишардинговой конфигурации здесь должна быть
-//        конфигурация отдельного мемкэша из конфигурации
-//
 void
-memcached_inc (u16 _sid, struct MC_Param* _param, i8 _sign, struct netmsg_head* _wbuf)
+memcached_inc (const struct MC_Config* _config, struct MC_Param* _param, i8 _sign, struct netmsg_head* _wbuf)
 {
+	assert (_config);
 	assert (_param);
 	assert (_wbuf);
 
@@ -4014,7 +4251,7 @@ memcached_inc (u16 _sid, struct MC_Param* _param, i8 _sign, struct netmsg_head* 
 		// Запрашиваем имеющуюся версию объекта
 		//
 		struct MC_Object* oos[kcount] = {};
-		u16 ocount = memcached_gets (1, &_sid, keys, oos);
+		u16 ocount = memcached_gets (_config, keys, oos);
 		assert (ocount == kcount);
 
 		//
@@ -4073,7 +4310,7 @@ memcached_inc (u16 _sid, struct MC_Param* _param, i8 _sign, struct netmsg_head* 
 		// Сохраняем новую версию объекта
 		//
 		u8 results[ocount] = {};
-		u16 rcount = memcached_store (_sid, ocount, &no, results);
+		u16 rcount = memcached_store (_config, ocount, &no, results);
 		assert (rcount == ocount);
 		(void)rcount;
 
@@ -4099,13 +4336,10 @@ memcached_inc (u16 _sid, struct MC_Param* _param, i8 _sign, struct netmsg_head* 
 	MC_CATCH_SAY_AND_RELEASE_ERROR (_param->noreply, g_SERVER_ERROR, _wbuf);
 }
 
-//
-// FIXME: вместо @a _sid для мультишардинговой конфигурации здесь должна быть
-//        конфигурация отдельного мемкэша из конфигурации
-//
 void
-memcached_touch (u16 _sid, struct MC_Param* _param, struct netmsg_head* _wbuf)
+memcached_touch (const struct MC_Config* _config, struct MC_Param* _param, struct netmsg_head* _wbuf)
 {
+	assert (_config);
 	assert (_param);
 	assert (_wbuf);
 
@@ -4124,7 +4358,7 @@ memcached_touch (u16 _sid, struct MC_Param* _param, struct netmsg_head* _wbuf)
 		// Запрашиваем имеющуюся версию объекта
 		//
 		struct MC_Object* oos[kcount] = {};
-		u16 ocount = memcached_gets (1, &_sid, keys, oos);
+		u16 ocount = memcached_gets (_config, keys, oos);
 		assert (ocount == kcount);
 
 		//
@@ -4148,7 +4382,7 @@ memcached_touch (u16 _sid, struct MC_Param* _param, struct netmsg_head* _wbuf)
 		// Сохраняем новую версию объекта
 		//
 		u8 results[ocount] = {};
-		u16 rcount = memcached_store (_sid, ocount, &no, results);
+		u16 rcount = memcached_store (_config, ocount, &no, results);
 		assert (rcount == ocount);
 		(void)rcount;
 
@@ -4163,13 +4397,10 @@ memcached_touch (u16 _sid, struct MC_Param* _param, struct netmsg_head* _wbuf)
 	MC_CATCH_SAY_AND_RELEASE_ERROR (_param->noreply, g_SERVER_ERROR, _wbuf);
 }
 
-//
-// FIXME: вместо @a _sid для мультишардинговой конфигурации здесь должна быть
-//        конфигурация отдельного мемкэша из конфигурации
-//
 void
-memcached_del (u16 _sid, struct MC_Param* _param, struct netmsg_head* _wbuf)
+memcached_del (const struct MC_Config* _config, struct MC_Param* _param, struct netmsg_head* _wbuf)
 {
+	assert (_config);
 	assert (_param);
 	assert (_wbuf);
 
@@ -4188,7 +4419,7 @@ memcached_del (u16 _sid, struct MC_Param* _param, struct netmsg_head* _wbuf)
 		// Запрашиваем параметры имеющейся версии объекта
 		//
 		struct MC_OP ops[kcount] = {};
-		u16 ocount = memcached_gets_op (1, &_sid, keys, ops);
+		u16 ocount = memcached_gets_op (_config, keys, ops);
 		assert (ocount == kcount);
 
 		//
@@ -4212,7 +4443,7 @@ memcached_del (u16 _sid, struct MC_Param* _param, struct netmsg_head* _wbuf)
 		// Сохраняем новую версию объекта
 		//
 		u8 results[ocount] = {};
-		u16 rcount = memcached_store (_sid, ocount, &no, results);
+		u16 rcount = memcached_store (_config, ocount, &no, results);
 		assert (rcount == ocount);
 		(void)rcount;
 
@@ -4227,13 +4458,10 @@ memcached_del (u16 _sid, struct MC_Param* _param, struct netmsg_head* _wbuf)
 	MC_CATCH_SAY_AND_RELEASE_ERROR (_param->noreply, g_SERVER_ERROR, _wbuf);
 }
 
-//
-// FIXME: вместо @a _sid для мультишардинговой конфигурации здесь должна быть
-//        конфигурация отдельного мемкэша из конфигурации
-//
 void
-memcached_get (u16 _sid, struct MC_Param* _param, i8 _nover, struct netmsg_head* _wbuf)
+memcached_get (const struct MC_Config* _config, struct MC_Param* _param, i8 _nover, struct netmsg_head* _wbuf)
 {
+	assert (_config);
 	assert (_param);
 	assert (_wbuf);
 
@@ -4252,7 +4480,7 @@ memcached_get (u16 _sid, struct MC_Param* _param, i8 _nover, struct netmsg_head*
 		// Запрашиваем данные об объектах
 		//
 		struct MC_Object* oos[kcount] = {};
-		u16 ocount = memcached_gets (1, &_sid, keys, oos);
+		u16 ocount = memcached_gets (_config, keys, oos);
 		assert (ocount == kcount);
 
 		//
@@ -4272,13 +4500,10 @@ memcached_get (u16 _sid, struct MC_Param* _param, i8 _nover, struct netmsg_head*
 	MC_CATCH_SAY_AND_RELEASE_ERROR (false, g_SERVER_ERROR, _wbuf);
 }
 
-//
-// FIXME: вместо @a _sid для мультишардинговой конфигурации здесь должна быть
-//        конфигурация отдельного мемкэша из конфигурации
-//
 void
-memcached_gat (u16 _sid, struct MC_Param* _param, i8 _nover, struct netmsg_head* _wbuf)
+memcached_gat (const struct MC_Config* _config, struct MC_Param* _param, i8 _nover, struct netmsg_head* _wbuf)
 {
+	assert (_config);
 	assert (_param);
 	assert (_wbuf);
 
@@ -4297,7 +4522,7 @@ memcached_gat (u16 _sid, struct MC_Param* _param, i8 _nover, struct netmsg_head*
 		// Запрашиваем данные об объектах
 		//
 		struct MC_Object* oos[kcount] = {};
-		u16 ocount = memcached_gets (1, &_sid, keys, oos);
+		u16 ocount = memcached_gets (_config, keys, oos);
 		assert (ocount == kcount);
 
 		//
@@ -4320,7 +4545,7 @@ memcached_gat (u16 _sid, struct MC_Param* _param, i8 _nover, struct netmsg_head*
 		// Сохраняем новые версии объектов
 		//
 		u8 results[ocount] = {};
-		u16 rcount = memcached_store (_sid, ocount, nos, results);
+		u16 rcount = memcached_store (_config, ocount, nos, results);
 		assert (rcount == ocount);
 
 		//
@@ -4344,14 +4569,10 @@ memcached_gat (u16 _sid, struct MC_Param* _param, i8 _nover, struct netmsg_head*
 	MC_CATCH_SAY_AND_RELEASE_ERROR (false, g_SERVER_ERROR, _wbuf);
 }
 
-//
-// FIXME: вместо @a _sid для мультишардинговой конфигурации здесь должна быть
-//        конфигурация отдельного мемкэша из конфигурации. Хотя она здесь и
-//        не будет использоваться
-//
 void
-memcached_flushAll (u16 _sid _unused_, struct MC_Param* _param, struct netmsg_head* _wbuf)
+memcached_flushAll (const struct MC_Config* _config _unused_, struct MC_Param* _param, struct netmsg_head* _wbuf)
 {
+	assert (_config);
 	assert (_param);
 	assert (_wbuf);
 
@@ -4393,14 +4614,10 @@ memcached_flushAll (u16 _sid _unused_, struct MC_Param* _param, struct netmsg_he
 	MC_CATCH_SAY_AND_RELEASE_ERROR (_param->noreply, g_SERVER_ERROR, _wbuf);
 }
 
-//
-// FIXME: вместо @a _sid для мультишардинговой конфигурации здесь должна быть
-//        конфигурация отдельного мемкэша из конфигурации. Хотя она здесь и
-//        не будет использоваться
-//
 void
-memcached_stats (u16 _sid _unused_, struct MC_Param* _param, struct netmsg_head* _wbuf)
+memcached_stats (const struct MC_Config* _config _unused_, struct MC_Param* _param, struct netmsg_head* _wbuf)
 {
+	assert (_config);
 	assert (_param);
 	assert (_wbuf);
 
@@ -4422,14 +4639,10 @@ memcached_stats (u16 _sid _unused_, struct MC_Param* _param, struct netmsg_head*
 	MC_CATCH_SAY_AND_RELEASE_ERROR (false, g_SERVER_ERROR, _wbuf);
 }
 
-//
-// FIXME: вместо @a _sid для мультишардинговой конфигурации здесь должна быть
-//        конфигурация отдельного мемкэша из конфигурации. Хотя она здесь и
-//        не будет использоваться
-//
 void
-memcached_version (u16 _sid _unused_, struct MC_Param* _param _unused_, struct netmsg_head* _wbuf)
+memcached_version (const struct MC_Config* _config _unused_, struct MC_Param* _param _unused_, struct netmsg_head* _wbuf)
 {
+	assert (_config);
 	assert (_wbuf);
 
 	//
@@ -4462,9 +4675,14 @@ memcached_handler (va_list _ap)
 	//
 	int fd = va_arg (_ap, int);
 	//
-	// Шард для выполнения команд
+	// Конфигурация мемкэша для выполнения команд
 	//
-	u16 sid = (u16)va_arg (_ap, uintptr_t);
+	struct MC_Config* config = (struct MC_Config*)va_arg (_ap, struct MC_Config*);
+	//
+	// Захватываем собственную ссылку на конфигурацию, так как конфигурация
+	// может быть перезагружена без сброса соединения
+	//
+	object_incr_ref (memcached_config_o (config));
 
 	//
 	// Инициализируем буфер, который будет использоваться для формирования
@@ -4507,7 +4725,7 @@ memcached_handler (va_list _ap)
 			//
 			// Разбираем и выполняем команды из буфера
 			//
-			p = memcached_dispatch (sid, fd, &rbuf, &wbuf);
+			p = memcached_dispatch (config, fd, &rbuf, &wbuf);
 
 			//
 			// Не удалось разобрать ни одной команды, переходим к ожиданию
@@ -4600,6 +4818,7 @@ memcached_handler (va_list _ap)
 		netmsg_head_dealloc (&wbuf);
 		close (fd);
 
+		object_decr_ref (memcached_config_o (config));
 		--g_mc_stats.curr_connections;
 	}
 }
@@ -4616,6 +4835,298 @@ memcached_accept (int _fd, void* _data, struct tcp_server_state* _state _unused_
 	// но не означает, что работа не выполнена
 	//
 	fiber_create ("memcached/handler", memcached_handler, _fd, _data);
+}
+
+/**
+ * @brief Проверка конфигурации
+ */
+static int
+memcached_config_check (struct octopus_cfg* _new)
+{
+	assert (_new);
+
+	//
+	// Общий счётчик ошибок
+	//
+	int errors = 0;
+
+	//
+	// Пул памяти для разбора конфигурации
+	//
+	struct palloc_config config = { .name = __func__ };
+	struct palloc_pool* config_pool = palloc_create_pool (config);
+
+	//
+	// Общий список шардов всех конфигураций мемкэшей для проверки глобальной
+	// уникальности идентификаторов
+	//
+	struct tbuf sids = TBUF (NULL, 0, config_pool);
+
+	//
+	// Разбираем конфигурацию и проверяем возможность запуска акцепторов на
+	// заданных портах к другим шардам
+	//
+	// Не блокируем запуск, если не определён ни один порт для акцепторов протокола
+	// Memcached, так как во-первых у нас остаётся возможность работы по служебному
+	// протоколу @a iptoto, а во-вторых модуль может быть вкопилирован, но не
+	// использоваться, а соответственно некорректно требовать от администраторов
+	// обязательно задавать конфигурацию неиспользуемого модуля
+	//
+	for (struct octopus_cfg_memcached** p = _new->memcached; p && *p; ++p)
+	{
+		if (!CNF_STRUCT_DEFINED (*p))
+			continue;
+
+		//
+		// Проверяем адрес
+		//
+		{
+			struct sockaddr_in addr = {};
+			if (atosin ((*p)->addr, &addr) < 0)
+			{
+				say_error ("%s: you must define valid address of memcache '%s'", __func__,
+						   (((*p)->addr) ? (*p)->addr : "NULL"));
+				++errors;
+				continue;
+			}
+		}
+
+		//
+		// Число активных шардов, отмеченных как мастер-шард, для заданной
+		// конфигурации мемкэша
+		//
+		int shards_master = 0;
+
+		//
+		// Общее число активных шардов
+		//
+		int shards_active = 0;
+
+		//
+		// Проходим по всем идентификаторам шардов и проверяем сразу все условия
+		// не пропуская какие-либо из них из-за предыдущих ошибок
+		//
+		for (struct octopus_cfg_memcached_shards** sp = (*p)->shards; sp && *sp; ++sp)
+		{
+			if (!CNF_STRUCT_DEFINED (*sp))
+				continue;
+
+			//
+			// Проверяем само значение конфигурации
+			//
+			u16 sid = (*sp)->sid;
+			if (sid >= MAX_SHARDS)
+			{
+				say_error ("%s: sid:%i of memcache '%s' is out of range [0, %i]",
+						   __func__, sid, (*p)->addr, MAX_SHARDS - 1);
+				++errors;
+			}
+
+			//
+			// Проверяем, что заданный идентификатор шарда уникален в пределах
+			// всех сконфигурированных мемкэшей
+			//
+			if (sids.ptr)
+			{
+				if (bsearch (&sid, sids.ptr, tbuf_len (&sids)/sizeof (sid), sizeof (sid), cmp_sids))
+				{
+					say_error ("%s: sid:%i of memcache '%s' allready in use",
+							   __func__, sid, (*p)->addr);
+					++errors;
+				}
+			}
+
+			//
+			// Добавляем идентификатор шарда в общий список и досортируем его
+			// для быстрого поиска
+			//
+			tbuf_append (&sids, &sid, sizeof (sid));
+			if ((tbuf_len (&sids)/sizeof (sid)) > 1)
+				qsort (sids.ptr, tbuf_len (&sids)/sizeof (sid), sizeof (sid), cmp_sids);
+
+			//
+			// Подсчитываем число активных шардов
+			//
+			if ((*sp)->enabled != 0)
+			{
+				++shards_active;
+
+				//
+				// Подсчитываем число активных мастер-шардов
+				//
+				if ((*sp)->master == 1)
+					++shards_master;
+			}
+		}
+
+		//
+		// Число мастер-шардов должно быть равно 1
+		//
+		if (shards_master != 1)
+		{
+			say_error ("%s: only one enabled master-shard must be defined for memcache '%s' (got %i)",
+					   __func__, (*p)->addr, shards_master);
+			++errors;
+		}
+
+		//
+		// Проверяем число активных шардов в зависимости от алгоритма и сам
+		// алгоритм
+		//
+		switch ((*p)->algo)
+		{
+			case 0:
+				if (shards_active < 1)
+				{
+					say_error ("%s: enabled shards %i of algorithm:%i of memcache '%s' must be more than 0",
+							   __func__, shards_active, (*p)->algo, (*p)->addr);
+					++errors;
+				}
+				break;
+
+			case 1:
+				if (shards_active < 2)
+				{
+					say_error ("%s: enabled shards %i of algorithm:%i of memcache '%s' must be more than 1",
+							   __func__, shards_active, (*p)->algo, (*p)->addr);
+					++errors;
+				}
+				break;
+
+			default:
+				say_error ("%s: algorithm:%i is out of range [0, 1] of memcache '%s'",
+						   __func__, (*p)->algo, (*p)->addr);
+				++errors;
+				break;
+		}
+	}
+
+	palloc_destroy_pool (config_pool);
+	return (errors > 0) ? -1 : 0;
+}
+
+/**
+ * @brief Перезагрузка конфигурации
+ *
+ * Предполагается, что конфигурация предварительно проверена и гарантировано
+ * не содержит ошибок
+ */
+static void
+memcached_config_reload (struct octopus_cfg* _old _unused_, struct octopus_cfg* _new)
+{
+	assert (_new);
+
+	//
+	// Останавливаем акцепторы и очищаем предыдущую конфигурацию, если нужно
+	//
+	memcached_config_free ();
+
+	//
+	// Подсчитываем общее число конфигураций
+	//
+	g_mc_config_count = 0;
+	for (struct octopus_cfg_memcached** p = _new->memcached; p && *p; ++p)
+	{
+		if (CNF_STRUCT_DEFINED (*p))
+			++g_mc_config_count;
+	}
+
+	//
+	// Если определена хоть одна конфигурация
+	//
+	if (g_mc_config_count > 0)
+	{
+		//
+		// Распределяем память под указатели на конфигурации
+		//
+		g_mc_config = salloc (sizeof (struct MC_Config*)*g_mc_config_count);
+
+		//
+		// Пул памяти для временных буферов под идентификаторы шардов
+		//
+		struct palloc_config config = { .name = __func__ };
+		struct palloc_pool* config_pool = palloc_create_pool (config);
+
+		//
+		// Для всех конфигураций используем одни и те же буфера, чтобы не
+		// занимать много памяти и меньше её перераспределять
+		//
+		struct tbuf sids     = TBUF (NULL, 0, config_pool);
+		struct tbuf sids_all = TBUF (NULL, 0, config_pool);
+
+		//
+		// Снова идём по всем конфигурациям
+		//
+		int i = 0;
+		for (struct octopus_cfg_memcached** p = _new->memcached; p && *p; ++i, ++p)
+		{
+			if (!CNF_STRUCT_DEFINED (*p))
+				continue;
+
+			//
+			// Очищаем буфера
+			//
+			tbuf_reset (&sids);
+			tbuf_reset (&sids_all);
+
+			//
+			// Снова заполняем списки шардов
+			//
+			for (struct octopus_cfg_memcached_shards** sp = (*p)->shards; sp && *sp; ++sp)
+			{
+				if (!CNF_STRUCT_DEFINED (*sp))
+					continue;
+
+				//
+				// Очередной идентификатор шарда
+				//
+				u16 sid = (*sp)->sid;
+
+				//
+				// В любом случае добавляем его в общий список шардов
+				//
+				tbuf_append (&sids_all, &sid, sizeof (sid));
+
+				//
+				// Если шард не заблокирован
+				//
+				if ((*sp)->enabled != 0)
+				{
+					//
+					// Добавляем идентификатор в список активных шардов
+					//
+					tbuf_append (&sids, &sid, sizeof (sid));
+
+					//
+					// Если это ещё и мастер-шард, то при необходимости перемещаем
+					// этот идентификатор в начальную позицию
+					//
+					if (((*sp)->master == 1) && ((tbuf_len (&sids)/sizeof (sid)) > 1))
+					{
+						((u16*)sids.ptr)[(tbuf_len (&sids)/sizeof (sid)) - 1] = ((u16*)sids.ptr)[0];
+						((u16*)sids.ptr)[0] = sid;
+					}
+				}
+			}
+
+			//
+			// Инициализируем конфигурацию
+			//
+			g_mc_config[i] = memcached_config_new ((*p)->algo, (*p)->read_only,
+													tbuf_len (&sids)/sizeof (u16), (u16*)sids.ptr,
+													tbuf_len (&sids_all)/sizeof (u16), (u16*)sids_all.ptr);
+
+			//
+			// Запускаем нить приёма входящих соединений
+			//
+			g_mc_config[i]->acceptor = fiber_create ("memcached/acceptor", tcp_server, (*p)->addr,
+														memcached_accept, NULL, &g_mc_config[i]);
+			if (!g_mc_config[i]->acceptor)
+				panic ("%s: can't create memcached/acceptor of %s, exit", __func__, (*p)->addr);
+		}
+
+		palloc_destroy_pool (config_pool);
+	}
 }
 
 /**
@@ -4653,18 +5164,10 @@ memcached_init_finalize (struct iproto_service* _primary, struct iproto_service*
 	}
 
 	//
-	// Разбираем конфигурацию и запускаем акцепторы на заданных портах
-	// к другим шардам
+	// Разбираем конфигурацию и запускаем акцепторы на заданных портах в
+	// привязке к конфигурации
 	//
-	for (struct octopus_cfg_memcached** p = cfg.memcached; p && *p; ++p)
-	{
-		u16 sid = (*p)->sid;
-		if (sid >= MAX_SHARDS)
-			panic ("%s: can't accept requests to shard:%i", __func__, sid);
-
-		if (!fiber_create ("memcached/acceptor", tcp_server, (*p)->addr, memcached_accept, NULL, (uintptr_t)sid))
-			panic ("%s: can't create memcached/acceptor, exit", __func__);
-	}
+	memcached_config_reload (NULL, &cfg);
 
 	say_info ("%s: %s fully initialized", __func__, g_module_name);
 }
@@ -4688,55 +5191,6 @@ memcached_init ()
 	// заданной функцией после запуска в работу
 	//
 	rcvr_run (memcached_init_finalize, NULL);
-}
-
-/**
- * @brief Проверка конфигурации
- */
-static int
-memcached_config_check (struct octopus_cfg* _new)
-{
-	int errors = 0;
-
-	//
-	// Разбираем конфигурацию и проверяем возможность запуска акцепторов на
-	// заданных портах к другим шардам
-	//
-	// Не блокируем запуск, если не определён ни один порт для акцепторов протокола
-	// Memcached, так как во-первых у нас остаётся возможность работы по служебному
-	// протоколу @a iptoto, а во-вторых модуль может быть вкопилирован, но не
-	// использоваться, а соответственно некорректно требовать от администраторов
-	// обязательно задавать конфигурацию неиспользуемого модуля
-	//
-	for (struct octopus_cfg_memcached** p = _new->memcached; p && *p; ++p)
-	{
-		if (!CNF_STRUCT_DEFINED (*p))
-			continue;
-
-		u16 sid = (*p)->sid;
-		if (sid >= MAX_SHARDS)
-		{
-			say_error ("%s: can't accept requests to sid:%i, it is out of range [0, %i]",
-					   __func__, sid, MAX_SHARDS - 1);
-			++errors;
-			continue;
-		}
-	}
-
-	return (errors > 0) ? -1 : 0;
-}
-
-/**
- * @brief Перезагрузка конфигурации
- */
-static void
-memcached_config_reload (struct octopus_cfg* _old _unused_, struct octopus_cfg* _new _unused_)
-{
-	//
-	// По идее здесь надо перестартовать акцепторы соединений, если
-	// изменилась переменная конфигурации memcached, но пока данная
-	// переменная конфигурации помечена как read only
-	//
 }
 
 /**
