@@ -1,10 +1,9 @@
 #!/usr/bin/ruby
 # encoding: utf-8
 
-require 'socket'
-
 $: << File.dirname($0) + '/lib'
 require 'run_env'
+require 'silverbox-log'
 
 I01_ADMIN_PORT = 23015
 

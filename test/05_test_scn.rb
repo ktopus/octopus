@@ -3,6 +3,7 @@
 
 $: << File.dirname($0) + '/lib'
 require 'run_env'
+require 'silverbox-log'
 
 ##
 # Переопределяем в конфигурации сервера число записей на журнал

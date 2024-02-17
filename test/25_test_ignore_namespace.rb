@@ -3,6 +3,7 @@
 
 $: << File.dirname($0) + '/lib'
 require 'run_env'
+require 'silverbox-log'
 
 ##
 # Определяем в конфигурации две таблицы, которые не создаются в процессе

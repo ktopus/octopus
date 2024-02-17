@@ -3,6 +3,7 @@
 
 $: << File.dirname($0) + '/lib'
 require 'run_env'
+require 'silverbox-log'
 
 ##
 # Уменьшаем время генерации контрольных сумм и увеличиваем количество

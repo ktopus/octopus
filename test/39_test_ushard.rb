@@ -3,6 +3,7 @@
 
 $: << File.dirname($0) + '/lib'
 require 'run_env'
+require 'silverbox-log'
 
 P01_ADMIN_PORT = 23015
 P02_ADMIN_PORT = 23025

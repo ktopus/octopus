@@ -3,6 +3,7 @@
 
 $: << File.dirname($0) + '/lib'
 require 'run_env'
+require 'silverbox-log'
 
 ##
 # Определяем в качестве каталога журнала каталог, куда нельзя ничего

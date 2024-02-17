@@ -3,6 +3,7 @@
 
 $: << File.dirname($0) + '/lib'
 require 'run_env'
+require 'silverbox-log'
 
 ##
 # Отключаем определение таблиц в конфигурационном файле и уменьшаем размер

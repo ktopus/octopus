@@ -3,6 +3,7 @@
 
 $: << File.dirname($0) + '/lib'
 require 'run_env'
+require 'silverbox-log'
 
 ##
 # Меняем тип индекса на 64-х битное целое и добавляем определение lua-функции

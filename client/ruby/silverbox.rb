@@ -6,6 +6,7 @@
 #
 # @copyright Mail.RU
 #
+$:.push('../../client/ruby')
 require 'iproto'
 require 'octopus'
 
