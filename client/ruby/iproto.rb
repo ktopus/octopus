@@ -1,1 +1,1 @@
-/home/snc/Workplace/01-Business/01-SWDev/Mail.Ru/GIT/octopus.git/client/ruby/iproto.rb
+../../../../client/ruby/iproto.rb

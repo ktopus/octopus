@@ -1,1 +1,1 @@
-/home/snc/Workplace/01-Business/01-SWDev/Mail.Ru/GIT/octopus.git/client/ruby/test/tinyrake.rb
+../../../../client/ruby/test/tinyrake.rb

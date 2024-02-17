@@ -1,1 +1,1 @@
-/home/snc/Workplace/01-Business/01-SWDev/Mail.Ru/GIT/octopus.git/client/ruby/test/options.rb
+../../../../client/ruby/test/options.rb
