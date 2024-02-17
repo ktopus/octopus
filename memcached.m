@@ -581,11 +581,20 @@ mc_o_val (const struct MC_Object* _m)
  * @brief Имеется ли для данной версии объекта копия на другом шарде
  */
 static inline bool
+mc_moved (u16 _mflags)
+{
+	return _mflags&MC_OBJECT_MFLAGS_MOVED;
+}
+
+/**
+ * @brief Имеется ли для данной версии объекта копия на другом шарде
+ */
+static inline bool
 mc_o_moved (struct MC_Object* _m)
 {
 	assert (_m);
 
-	return _m->mflags&MC_OBJECT_MFLAGS_MOVED;
+	return mc_moved (_m->mflags);
 }
 
 /**
@@ -667,40 +676,20 @@ mc_op_expired (const struct MC_OP* _op)
 static void
 mc_o_write (struct MC_Object* _o, i8 _nover, struct netmsg_head* _wbuf)
 {
-	assert (_o && !mc_o_deleted (_o) && !mc_o_moved (_o) && !mc_o_expired (_o));
+	assert (_o && !mc_o_moved (_o) && !mc_o_deleted (_o) && !mc_o_expired (_o));
 	assert (_wbuf);
 
-	const char* key     = mc_o_key (_o);
-	const char* suffix  = mc_o_sfx (_o);
-	const char* value   = mc_o_val (_o);
-
-	if (_nover > 0)
-	{
-		MC_ADD_IOV_LIT (g_VALUE, _wbuf);
-		net_add_iov (_wbuf, key, _o->klen - 1);
-		net_add_iov (_wbuf, suffix, _o->slen);
-		MC_ADD_IOV_LIT (g_CRLF, _wbuf);
-	}
-	else
+	MC_ADD_IOV_LIT (g_VALUE, _wbuf);
+	net_add_iov (_wbuf, mc_o_key (_o), _o->klen - 1);
+	net_add_iov (_wbuf, mc_o_sfx (_o), _o->slen);
+	if (_nover < 0)
 	{
 		struct tbuf b = TBUF (NULL, 0, fiber->pool);
-		tbuf_printf (&b, "%s%s%.*s %"PRIu64 CRLF, g_VALUE, key, (int)_o->slen, suffix, _o->version);
-
-		//
-		// Здесь можно использовать net_add_iov, так как память под значение
-		// гарантировано размещена в пуле нити
-		//
+		tbuf_printf (&b, " %"PRIu64, _o->version);
 		net_add_iov (_wbuf, b.ptr, tbuf_len (&b));
 	}
-
-	//
-	// Добавляем в выходной буфер данные объекта как есть
-	//
-	net_add_iov (_wbuf, value, _o->vlen);
-
-	//
-	// Пишем финальную строку
-	//
+	MC_ADD_IOV_LIT (g_CRLF, _wbuf);
+	net_add_iov (_wbuf, mc_o_val (_o), _o->vlen);
 	MC_ADD_IOV_LIT (g_CRLF, _wbuf);
 }
 
@@ -754,10 +743,14 @@ mc_o_construct (struct tbuf* _out, const char* _key, u16 _uflags, u16 _mflags,
 		_exptime = ev_now () + cfg.memcached_expire_force*24*60*60;
 
 	//
-	// Формируем суффикс объекта
+	// Формируем суффикс объекта для выдачи в командах get/gets
+	//
+	// Поскольку перемещённые объекты никуда из кэша не отдаются, то для
+	// них (для экономии памяти) суффикс не вычисляем
 	//
 	char suffix[43] = {0};
-	snprintf (suffix, sizeof (suffix) - 1, " %"PRIu16" %"PRIu32, _uflags, _vlen);
+	if (!mc_moved (_mflags))
+		snprintf (suffix, sizeof (suffix) - 1, " %"PRIu16" %"PRIu32, _uflags, _vlen);
 
 	//
 	// Вычисляем длины данных переменного размера
@@ -2952,10 +2945,13 @@ memcached_stats_remote (u16 _sid, struct tbuf* _out)
  * нему приблизительно за cfg.memcached_balancer_full_sweep секунд.
  *
  * Данная нить запускается и на лидерах и на фолловерах и решает две задачи:
- *    1. чистит индекс от версий объектов, которые более не нужны;
+ *    1. чистит кэш от версий объектов, которые более не нужны;
  *
  *    2. переносит версии объектов на другие шарды в соответствии с функцией
- *       шардирования (только для лидера шарда).
+ *       шардирования (только для лидера шарда). Не смотря на то, что обычно
+ *       распределением данных по шардам занимается лидер мастер-шарда, в момент
+ *       изменения списка шардов в конфигурации, переносить данные на другие
+ *       шарды могут лидеры любых шардов.
  */
 static void
 memcached_balancer (va_list _ap)
@@ -2971,7 +2967,7 @@ memcached_balancer (va_list _ap)
 	self->m_balancer = fiber;
 
 	say_info ("%s: memcached balancer of shard:%"PRIu16" started", __func__, [[self shard] id]);
-	for (u32 i = 0;;)
+	for (u32 i = 0; ([self state] == SHARD_STATE_VALID_D);)
 	{
 		assert (fiber != sched);
 
@@ -3017,10 +3013,13 @@ memcached_balancer (va_list _ap)
 		object_incr_ref (memcached_config_o (config));
 
 		//
-		// Если мы обошли весь индекс, то снова начинаем с начала
+		// Собственный идентификатор шарда
 		//
-		if (i >= [self->m_index slots])
-			i = 0;
+		u16 self_id = [[self shard] id];
+		//
+		// Является ли данный инстанс его лидером
+		//
+		bool self_is_leader = ([[self shard] role] == SHARD_ROLE_LEADER);
 
 		//
 		// Резервируем список буферов для распределения объектов по шардам
@@ -3032,19 +3031,17 @@ memcached_balancer (va_list _ap)
 		// Счётчики актуальных версий объектов в буферах. Данные счётчики нужны,
 		// так как некоторые указатели на версии объектов после прохождения
 		// каких-то этапов могут стать равными NULL без исключения данных
-		// указателей из буферов и в итоге так могут быть исключены все
-		// объекты и буфер обрабатывать больше не нужно
+		// указателей из буферов и в итоге так могут быть исключены все объекты
+		// и такой буфер обрабатывать больше не нужно не смотря на то, что он
+		// не пуст
 		//
 		int sbufs_count[config->scount] = {};
 
 		//
-		// Собственный идентификатор шарда
+		// Если мы обошли весь индекс, то снова начинаем с начала
 		//
-		u16 self_id = [[self shard] id];
-		//
-		// Является ли данный инстанс его лидером
-		//
-		bool self_is_leader = ([[self shard] role] == SHARD_ROLE_LEADER);
+		if (i >= [self->m_index slots])
+			i = 0;
 
 		//
 		// Разбираем версии объектов очередного участка индекса по шардам,
@@ -3119,10 +3116,10 @@ memcached_balancer (va_list _ap)
 			int ocount = tbuf_len (&sbufs[j])/sizeof (struct MC_Object*);
 
 			//
-			// Чистим список версий от всех уже ненужных объектов с удалением
-			// их из кэша пока они не закончатся
+			// Чистим список от всех уже ненужных версий объектов с удалением
+			// их из кэша
 			//
-			for (u16 k = 0; (sbufs_count[j] > 0) && (k < ocount); ++k)
+			for (u16 k = 0; k < ocount; ++k)
 			{
 				//
 				// Указатель на очередной объект
@@ -3176,13 +3173,13 @@ memcached_balancer (va_list _ap)
 		}
 
 		//
-		// Перемещение версий объектов должен выполнять только лидер данного
-		// шарда
+		// Перемещение версий объектов должен выполнять только лидер шарда
 		//
 		if (self_is_leader)
 		{
 			//
-			// Во первых нужно синхронизироваться с командой flush all
+			// Во первых нужно синхронизироваться с другими командами и
+			// обработчиками
 			//
 			rlock (rcvr_lock (self_id));
 
@@ -3200,17 +3197,16 @@ memcached_balancer (va_list _ap)
 				//
 				// Для объектов, которые должны храниться на данном шарде больше
 				// ничего делать не нужно (только освободить локальные ссылки
-				// на последнем этапе, поэтому здесь эта проверка и нужна)
+				// на последнем этапе)
+				//
+				// Заодно данная проверка гарантирует, что мы не попытаемся
+				// дважды захватить лок на чтение (в memcached_store_on) для
+				// данного шарда и в случае, если на локе в ожидании висит ещё
+				// и нить, ожидающая исключительной блокировки, не повиснем
+				// намертво
 				//
 				if (self_id == config->sids[j])
 					continue;
-
-				//
-				// Если данный инстанс потерял лидерство пока шёл обмен данными,
-				// то завершаем цикл
-				//
-				if ([[self shard] role] != SHARD_ROLE_LEADER)
-					break;
 
 				//
 				// Собранные для данного шарда объекты
@@ -3222,27 +3218,73 @@ memcached_balancer (va_list _ap)
 				int ocount = tbuf_len (&sbufs[j])/sizeof (struct MC_Object*);
 
 				//
-				// Здесь нам нужно перехватить ошибку и вывести её в лог. На
-				// обработку остальных шардов эта ошибка не влияет
+				// Пытаемся сохранить копии версий объектов на лидере другого
+				// шарда
+				//
+				// Здесь нам нужно перехватить ошибку и вывести сообщение в лог.
+				// Поскольку это проблемы с конкретным шардом, то после вывода
+				// сообщения в лог идём на обработку данных следующего шарда, а
+				// данные для этого шарда останутся пока в кэше до следующей
+				// попытки их перемещения
+				//
+				// Проблемы с шардами могут возникать из-за сбоев или недоступности
+				// их лидеров, однако они должны со временем устраняться либо
+				// автоматически либо администраторами и это не повод останавливать
+				// перенос данных на другие шарды
 				//
 				@try
 				{
-					//
-					// Сохраняем копии версий объектов на лидере другого шарда
-					//
-					{
-						u8 results[ocount] = {};
-						u16 rcount = memcached_store_on (config->sids[j], ocount, oos, results);
-						assert (rcount == ocount);
-						(void)rcount;
-						(void)results;
-					}
+					u8 results[ocount] = {};
+					u16 rcount = memcached_store_on (config->sids[j], ocount, oos, results);
+					assert (rcount == ocount);
+					(void)rcount;
+					(void)results;
+				}
+				@catch (IProtoError* e)
+				{
+					say_warn ("%s: store on shard:%"PRIu16" [%"PRIu16":%s]: '%s', retry later",
+							  __func__, config->sids[j], e->code, errcode_desc (e->code),
+							  e->reason);
+					[e release];
+					continue;
+				}
+				@catch (Error* e)
+				{
+					say_warn ("%s: store on shard:%"PRIu16" '%s', retry later", __func__,
+							  config->sids[j], e->reason);
+					[e release];
+					continue;
+				}
+				@catch (id e)
+				{
+					say_warn ("%s: store on shard:%"PRIu16" '%s', retry later", __func__,
+							  config->sids[j], "unknown error");
+					[e free];
+					continue;
+				}
 
-					//
-					// Здесь версии объектов другой шард как-то обработал.
-					// Осталось сохранить факт копирования в журнале данного
-					// шарда (это приведёт и к передаче этих записей на его
-					// фолловеры) и в кэше, что приведёт к замене версий
+				//
+				// Здесь версии объектов другой шард как-то обработал. Осталось
+				// сохранить факт копирования в журнале данного шарда (это
+				// приведёт и к передаче этих записей на его фолловеры) и в
+				// кэше, что приведёт к удалению текущих версий из кэша
+				//
+				// Однако в отличии от сохранения данных на других шардах,
+				// ошибка локального сохранения данных скорее всего влияет
+				// на всю последующую обработку (возможно изменился статус
+				// шарда и было запрошено прерывание нити балансировки). Так
+				// что прерываем работу и идём на проверку статуса и если статус
+				// нормален --- на ожидание либо истечения таймаута либо
+				// прерывания для остановке нити. А все необработанные версии
+				// объектов останутся в нашем кэше до следующего раза
+				//
+				// Единственным исключением является захват локальной блокировки
+				// версии объекта при её изменении другой нитью (командой). В
+				// этом случае мы так же прервёмся, но в итоге подождав пойдём
+				// на следующий цикл обработки. В общем ничего страшного
+				//
+				@try
+				{
 					//
 					// Сначала создаём новые версии объектов (без данных, только
 					// с добавленным флагом MOVED). Новые версии будут размещены
@@ -3270,47 +3312,53 @@ memcached_balancer (va_list _ap)
 					// Сохраняем версии с флагом MOVED локально
 					//
 					// Если по каким-то причинам этого сделать не получится, то
-					// ничего страшного, будет две актуальные копии объекта на
-					// двух шардах, не более
+					// ничего страшного, будет две копии версии объекта на двух
+					// шардах, не более. Такие коллизии устраняются в
+					// memcached_gets при объединении результатов
 					//
-					// Получившиеся перемещённые версии объектов из кэша на данном
-					// шаге не чистим, это будет сделано на следующем проходе
+					// Получившиеся перемещённые версии объектов из кэша на
+					// данном шаге не чистим, это будет сделано на следующем
+					// проходе
 					//
-					{
-						u8 results[ocount] = {};
-						u16 rcount = memcached_store_local (self_id, ocount, nos, results);
-						assert (rcount == ocount);
-						(void)rcount;
-						(void)results;
-					}
+					u8 results[ocount] = {};
+					u16 rcount = memcached_store_local (self_id, ocount, nos, results);
+					assert (rcount == ocount);
+					(void)rcount;
+					(void)results;
 				}
 				@catch (IProtoError* e)
 				{
-						say_error ("%s: [%"PRIu16":%s]: %s", __func__, e->code,
-									errcode_desc (e->code), e->reason);
-						[e release];
+					say_error ("%s: local store on shard:%"PRIu16" [%"PRIu16":%s]: '%s', abort",
+							   __func__, self_id, e->code, errcode_desc (e->code), e->reason);
+					[e release];
+					break;
 				}
 				@catch (Error* e)
 				{
-					say_error ("%s: %s", __func__, e->reason);
+					say_error ("%s: local store on shard:%"PRIu16" '%s', abort", __func__,
+							   self_id, e->reason);
 					[e release];
+					break;
 				}
 				@catch (id e)
 				{
-					say_error ("%s: %s", __func__, "unknown error");
+					say_error ("%s: local store on shard:%"PRIu16" '%s', abort", __func__,
+							   self_id, "unknown error");
 					[e free];
+					break;
 				}
 			}
 
 			//
-			// Всё завершилось, разблокируем шард
+			// Всё так или иначе завершилось, разблокируем шард
 			//
 			runlock (rcvr_lock (self_id));
 		}
 
 		//
-		// Всё, что можно с данными сделали, можно освобождать захваченные
-		// версии объектов
+		// Всё, что получилось, с данными сделали, можно освобождать захваченные
+		// версии объектов. Если они были заменены в кэше, то это приведёт к их
+		// окончательному удалению, а если нет, то они просто останутся в кэше
 		//
 		for (u16 j = 0; j < config->scount; ++j)
 		{
@@ -3330,7 +3378,7 @@ memcached_balancer (va_list _ap)
 			int ocount = tbuf_len (&sbufs[j])/sizeof (struct MC_Object*);
 
 			//
-			// Освобождаем локальные ссылки, если они ещё не освобождены
+			// Освобождаем локальные ссылки на версии объектов
 			//
 			for (u16 k = 0; k < ocount; ++k)
 			{
@@ -3949,6 +3997,9 @@ memcached_set (const struct MC_Config* _config, struct MC_Param* _param, struct 
 		// Список ключей, который по протоколу должен состоять из единственного
 		// ключа
 		//
+		// Не смотря на то, что ключ по протоколу может быть только один всё
+		// равно функцию делаем универсальной, так как это ничего не стоит
+		//
 		const u8* keys = memcached_keysparse (_param);
 		u16 kcount = memcached_keyscount (keys);
 		if (kcount != 1)
@@ -3956,7 +4007,8 @@ memcached_set (const struct MC_Config* _config, struct MC_Param* _param, struct 
 							  kcount);
 
 		//
-		// Запрашиваем параметры имеющихся версий объекта
+		// Запрашиваем параметры имеющихся версий объектов. Ни ключи ни суффиксы
+		// ни значения нам не нужны, поэтому сокращаем объём трафика
 		//
 		struct MC_OP ops[kcount] = {};
 		u16 ocount = memcached_gets_op (_config, keys, ops);
@@ -3976,16 +4028,11 @@ memcached_set (const struct MC_Config* _config, struct MC_Param* _param, struct 
 		}
 
 		//
-		// Ключи запроса для формирования новых версий объектов
-		//
-		// Не смотря на то, что ключ по протоколу может быть только один
-		// всё равно функцию делаем универсальной, так как это ничего не
-		// стоит
+		// Ключи из запроса для формирования новых версий объектов
 		//
 		const char* akeys[ocount] = {};
 		u16 akcount = memcached_keys (keys, akeys);
 		assert (akcount == ocount);
-		(void)akcount;
 
 		//
 		// Конструируем новые версии объектов. От предыдущих версий объектов
@@ -3996,8 +4043,8 @@ memcached_set (const struct MC_Config* _config, struct MC_Param* _param, struct 
 		// ли версии объектов сохраняться локально или отправляться на другой
 		// инстанс, а mc_o_new требует аккуратного освобождения памяти
 		//
-		struct MC_Object* nos[ocount] = {};
-		for (u16 i = 0; i < ocount; ++i)
+		struct MC_Object* nos[akcount] = {};
+		for (u16 i = 0; i < akcount; ++i)
 		{
 			struct tbuf bno = TBUF (NULL, 0, fiber->pool);
 			nos[i] = mc_o_construct (&bno, akeys[i], _param->uflags, 0, _param->exptime,
@@ -4007,15 +4054,14 @@ memcached_set (const struct MC_Config* _config, struct MC_Param* _param, struct 
 		//
 		// Сохраняем новые версии объектов
 		//
-		u8 results[ocount] = {};
-		u16 rcount = memcached_store (_config, ocount, nos, results);
-		assert (rcount == ocount);
-		(void)rcount;
+		u8 results[akcount] = {};
+		u16 rcount = memcached_store (_config, akcount, nos, results);
+		assert (rcount == akcount);
 
 		//
 		// Формируем ответ клиенту
 		//
-		for (u16 i = 0; i < ocount; ++i)
+		for (u16 i = 0; i < rcount; ++i)
 		{
 			if (results[i] > 0)
 				MC_ADD_IOV_LIT_NR (_param->noreply, g_STORED, _wbuf);
@@ -4063,22 +4109,20 @@ memcached_add (const struct MC_Config* _config, struct MC_Param* _param, struct 
 		const char* akeys[ocount] = {};
 		u16 akcount = memcached_keys (keys, akeys);
 		assert (akcount == ocount);
-		(void)akcount;
 
-		struct MC_Object* nos[ocount] = {};
-		for (u16 i = 0; i < ocount; ++i)
+		struct MC_Object* nos[akcount] = {};
+		for (u16 i = 0; i < akcount; ++i)
 		{
 			struct tbuf bno = TBUF (NULL, 0, fiber->pool);
 			nos[i] = mc_o_construct (&bno, akeys[i], _param->uflags, 0, _param->exptime,
 									 versions[i] + 1, _param->bytes, _param->data);
 		}
 
-		u8 results[ocount] = {};
-		u16 rcount = memcached_store (_config, ocount, nos, results);
-		assert (rcount == ocount);
-		(void)rcount;
+		u8 results[akcount] = {};
+		u16 rcount = memcached_store (_config, akcount, nos, results);
+		assert (rcount == akcount);
 
-		for (u16 i = 0; i < ocount; ++i)
+		for (u16 i = 0; i < rcount; ++i)
 		{
 			if (results[i] > 0)
 				MC_ADD_IOV_LIT_NR (_param->noreply, g_STORED, _wbuf);
@@ -4122,22 +4166,20 @@ memcached_replace (const struct MC_Config* _config, struct MC_Param* _param, str
 		const char* akeys[ocount] = {};
 		u16 akcount = memcached_keys (keys, akeys);
 		assert (akcount == ocount);
-		(void)akcount;
 
-		struct MC_Object* nos[ocount] = {};
-		for (u16 i = 0; i < ocount; ++i)
+		struct MC_Object* nos[akcount] = {};
+		for (u16 i = 0; i < akcount; ++i)
 		{
 			struct tbuf bno = TBUF (NULL, 0, fiber->pool);
 			nos[i] = mc_o_construct (&bno, akeys[i], _param->uflags, 0, _param->exptime,
 									 ops[i].version + 1, _param->bytes, _param->data);
 		}
 
-		u8 results[ocount] = {};
-		u16 rcount = memcached_store (_config, ocount, nos, results);
-		assert (rcount == ocount);
-		(void)rcount;
+		u8 results[akcount] = {};
+		u16 rcount = memcached_store (_config, akcount, nos, results);
+		assert (rcount == akcount);
 
-		for (u16 i = 0; i < ocount; ++i)
+		for (u16 i = 0; i < rcount; ++i)
 		{
 			if (results[i] > 0)
 				MC_ADD_IOV_LIT_NR (_param->noreply, g_STORED, _wbuf);
@@ -4187,22 +4229,20 @@ memcached_cas (const struct MC_Config* _config, struct MC_Param* _param, struct 
 		const char* akeys[ocount] = {};
 		u16 akcount = memcached_keys (keys, akeys);
 		assert (akcount == ocount);
-		(void)akcount;
 
-		struct MC_Object* nos[ocount] = {};
-		for (u16 i = 0; i < ocount; ++i)
+		struct MC_Object* nos[akcount] = {};
+		for (u16 i = 0; i < akcount; ++i)
 		{
 			struct tbuf bno = TBUF (NULL, 0, fiber->pool);
 			nos[i] = mc_o_construct (&bno, akeys[i], _param->uflags, 0, _param->exptime,
 									 ops[i].version + 1, _param->bytes, _param->data);
 		}
 
-		u8 results[ocount] = {};
-		u16 rcount = memcached_store (_config, ocount, nos, results);
-		assert (rcount == ocount);
-		(void)rcount;
+		u8 results[akcount] = {};
+		u16 rcount = memcached_store (_config, akcount, nos, results);
+		assert (rcount == akcount);
 
-		for (u16 i = 0; i < ocount; ++i)
+		for (u16 i = 0; i < rcount; ++i)
 		{
 			if (results[i] > 0)
 				MC_ADD_IOV_LIT_NR (_param->noreply, g_STORED, _wbuf);
@@ -4274,9 +4314,8 @@ memcached_append (const struct MC_Config* _config, struct MC_Param* _param, i8 _
 		u8 results[ocount] = {};
 		u16 rcount = memcached_store (_config, ocount, nos, results);
 		assert (rcount == ocount);
-		(void)rcount;
 
-		for (u16 i = 0; i < ocount; ++i)
+		for (u16 i = 0; i < rcount; ++i)
 		{
 			if (results[i] > 0)
 				MC_ADD_IOV_LIT_NR (_param->noreply, g_STORED, _wbuf);
@@ -4353,9 +4392,8 @@ memcached_inc (const struct MC_Config* _config, struct MC_Param* _param, i8 _sig
 		u8 results[ocount] = {};
 		u16 rcount = memcached_store (_config, ocount, nos, results);
 		assert (rcount == ocount);
-		(void)rcount;
 
-		for (u16 i = 0; i < ocount; ++i)
+		for (u16 i = 0; i < rcount; ++i)
 		{
 			if (results[i] > 0)
 			{
@@ -4411,9 +4449,8 @@ memcached_touch (const struct MC_Config* _config, struct MC_Param* _param, struc
 		u8 results[ocount] = {};
 		u16 rcount = memcached_store (_config, ocount, nos, results);
 		assert (rcount == ocount);
-		(void)rcount;
 
-		for (u16 i = 0; i < ocount; ++i)
+		for (u16 i = 0; i < rcount; ++i)
 		{
 			if (results[i] > 0)
 				MC_ADD_IOV_LIT_NR (_param->noreply, g_TOUCHED, _wbuf);
@@ -4455,22 +4492,20 @@ memcached_del (const struct MC_Config* _config, struct MC_Param* _param, struct 
 		const char* akeys[ocount] = {};
 		u16 akcount = memcached_keys (keys, akeys);
 		assert (akcount == ocount);
-		(void)akcount;
 
-		struct MC_Object* nos[ocount] = {};
-		for (u16 i = 0; i < ocount; ++i)
+		struct MC_Object* nos[akcount] = {};
+		for (u16 i = 0; i < akcount; ++i)
 		{
 			struct tbuf bno = TBUF (NULL, 0, fiber->pool);
 			nos[i] = mc_o_construct (&bno, akeys[i], ops[i].uflags, MC_OBJECT_MFLAGS_DELETED,
 									 ops[i].exptime, ops[i].version + 1, 0, NULL);
 		}
 
-		u8 results[ocount] = {};
-		u16 rcount = memcached_store (_config, ocount, nos, results);
-		assert (rcount == ocount);
-		(void)rcount;
+		u8 results[akcount] = {};
+		u16 rcount = memcached_store (_config, akcount, nos, results);
+		assert (rcount == akcount);
 
-		for (u16 i = 0; i < ocount; ++i)
+		for (u16 i = 0; i < rcount; ++i)
 		{
 			if (results[i] > 0)
 				MC_ADD_IOV_LIT_NR (_param->noreply, g_DELETED, _wbuf);
@@ -4538,7 +4573,7 @@ memcached_gat (const struct MC_Config* _config, struct MC_Param* _param, i8 _nov
 				struct tbuf bno = TBUF (NULL, 0, fiber->pool);
 				nos[i] = mc_o_construct (&bno, mc_o_key (oos[i]), oos[i]->uflags, 0,
 										 _param->exptime, oos[i]->version + 1,
-										  oos[i]->vlen, mc_o_val (oos[i]));
+										 oos[i]->vlen, mc_o_val (oos[i]));
 			}
 		}
 
@@ -4546,7 +4581,7 @@ memcached_gat (const struct MC_Config* _config, struct MC_Param* _param, i8 _nov
 		u16 rcount = memcached_store (_config, ocount, nos, results);
 		assert (rcount == ocount);
 
-		for (u16 i = 0; i < ocount; ++i)
+		for (u16 i = 0; i < rcount; ++i)
 		{
 			if (nos[i] && (results[i] > 0))
 				mc_o_write (nos[i], _nover, _wbuf);
