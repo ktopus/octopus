@@ -123,10 +123,19 @@ static ev_check g_wake_unzero_io_collect_interval_check;
 static const char* g_fiber_create_dummy_msg = "fiber create dummy msg";
 
 /**
+ * @brief Специальное значение переменной wake, чтобы точно отличать когда
+ *        данная переменная установлена извне
+ *
+ * Нам здесь важен только уникальный адрес, конкретное содержание текста
+ * не существенно.
+ */
+static const char* g_fiber_wake_nil = "fiber->wake is nil";
+
+/**
  * @brief Сообщение для контроля разблокировки только через *unlock
  *
- * Используем для того, чтобы гарантировать, что разблокировку могут вызывать
- * только функции rwlock, а не "левые" сообщения. Нам здесь важен только
+ * Используем для того, чтобы отличать, когда нить разблокировала функция
+ * rwbroadcast, а когда какие-то другие события. Нам здесь важен только
  * уникальный адрес, конкретное содержание текста не существенно.
  */
 static const char* g_rwlock_dummy_msg = "rwlock dummy msg";
@@ -191,6 +200,37 @@ on_yield (struct Fiber* _f)
 	return !_f->caller;
 }
 
+void
+fiber_cancel (struct Fiber** _f)
+{
+	assert (_f);
+
+	//
+	// Если нить запущена
+	//
+	if (*_f)
+	{
+		//
+		// Запоминаем текущее значение
+		//
+		Fiber* f = *_f;
+
+		//
+		// Устанавливаем признак необходимости завершиться для нити
+		//
+		*_f = nil;
+
+		//
+		// Если нить не находится в цепочке передачи управления для данной
+		// нити, то прерываем её с помощью resume (..., NULL), иначе она
+		// должна отреагировать на установку *_f в nil, когда ей управление
+		// вернётся обратно
+		//
+		if (on_yield (f))
+			resume (f, NULL);
+	}
+}
+
 /**
  * @brief Сбросить интервал накопления событий ввода/вывода в 0
  */
@@ -218,10 +258,10 @@ fiber_wake_zero_io_collect_interval ()
  *        ввода/вывода
  *
  * Данный флаг будет разблокирован в начале цикла обработки событий в
- * fiber_wake_wakeup_pending.
+ * fiber_wake_up.
  *
  * FIXME: что-то я не понимаю, зачем нужен это финт --- установка флага без
- *        собственно планирования запуска. При следующем запуске wakeup_pending
+ *        собственно планирования запуска. При следующем запуске fiber_wake_up
  *        в начале цикла обработки событий этот флаг по любому будет сброшен.
  */
 static void
@@ -288,9 +328,21 @@ fiber_wake_up (void)
 #endif
 
 			//
-			// Запускаем нить с передачей ей заданного результата
+			// Агрумент для передачи нити должен быть установлен в отличное
+			// от g_fiber_wake_nil значение
+			//
+			assert (f->wake != g_fiber_wake_nil);
+
+			//
+			// Запускаем нить с передачей ей заданного аргумента
 			//
 			resume (f, f->wake);
+
+			//
+			// Асинхронная передача управления состоялась, устанавливаем
+			// аргумент для передачи в начальное значение
+			//
+			f->wake = (void*)g_fiber_wake_nil;
 		}
 	}
 
@@ -299,8 +351,8 @@ fiber_wake_up (void)
 	//
 	g_wake_unzero_io_collect_interval_sent = 0;
 	//
-	// Если очередь после всех итераций не пуста, то сами его и уменьшаем. Если
-	// очередь пуста, то он будет уменьшен первым же fiber_wake
+	// Если очередь после всех итераций не пуста, то сами его и уменьшаем.
+	// Если очередь пуста, то он будет уменьшен первым же fiber_wake
 	//
 	if (!TAILQ_EMPTY (&g_wake_list))
 		fiber_wake_zero_io_collect_interval ();
@@ -315,10 +367,10 @@ fiber_wake (struct Fiber* _f, void* _arg)
 	assert (_f != sched);
 
 	//
-	// Если заданная нить уже находится в списке ожидающих
-	// получения управления, то ничего не делаем
+	// Если заданная нить уже находится в списке ожидающих асинхронной
+	// передачи управления, то ничего не делаем
 	//
-	if (_f->wake_link.tqe_prev)
+	if (_f->wake != g_fiber_wake_nil)
 		return 0;
 
 #ifdef FIBER_DEBUG
@@ -326,12 +378,19 @@ fiber_wake (struct Fiber* _f, void* _arg)
 #endif
 
 	//
+	// Чтобы быть помещённой в список ожидающих асинхронной передачи управления
+	// нить не может находится в списке, связанном через wake_link (например
+	// находится в списке ожидающих освобождения блокировки)
+	//
+	assert (!_f->wake_link.tqe_prev);
+
+	//
 	// Запоминаем аргумент для передачи в заданную нить
 	//
 	_f->wake = _arg;
 
 	//
-	// Помещаем нить в список ожидающих получения управления
+	// Помещаем нить в список ожидающих асинхронной передачи управления
 	//
 	TAILQ_INSERT_TAIL (&g_wake_list, _f, wake_link);
 
@@ -350,16 +409,23 @@ fiber_wake_cancel (struct Fiber* _f)
 	assert (_f != sched);
 
 	//
-	// Если заданная нить не находится в списке ожидающих передачи управления,
-	// то ничего не делаем
+	// Если заданная нить не находится в списке ожидающих асинхронной
+	// передачи управления, то ничего не делаем
 	//
-	if (_f->wake_link.tqe_prev == NULL)
+	// Если нить помещена в список для асинхронной передачи управления,
+	// то ей обязательно будет передан агрумент, который никогда не будет
+	// равен g_fiber_wake_nil
+	//
+	if (_f->wake == g_fiber_wake_nil)
 		return 0;
 
 	//
-	// Иначе удаляем нить из списка ожидающих передачи управления
+	// Иначе нить ожидает асинхронной передачи управления через очередь
+	// fiber_wake, удаляем её оттуда
 	//
+	assert (_f->wake_link.tqe_prev);
 	TAILQ_REMOVE (&g_wake_list, _f, wake_link);
+	_f->wake = (void*)g_fiber_wake_nil;
 	_f->wake_link.tqe_prev = NULL;
 
 	return 1;
@@ -641,6 +707,7 @@ fiber_create (const char* _name, void (*_f)(va_list va), ...)
 		SLIST_INSERT_HEAD (&g_fibers, new, link);
 	}
 
+	new->wake   = (void*)g_fiber_wake_nil;
 	new->ushard = -1;
 	new->name   = _name;
 	palloc_name (new->pool, _name);
@@ -772,7 +839,7 @@ fiber_recv (int _fd, struct tbuf* _rbuf)
 					// Ждём появления данных на сокете, если нить была прервана, то
 					// завершаем приём данных с последним результатом
 					//
-					if ((r = fiber_io_ready (_fd, EV_READ, 0)) < 0)
+					if (fiber_io_ready (_fd, EV_READ, 0) < 0)
 						break;
 					continue;
 				}
@@ -932,25 +999,28 @@ fiber_init (const char* _sched_name)
 }
 
 struct Fiber*
-current_fiber()
+current_fiber ()
 {
 	return fiber;
 }
 
 int
-fiber_switch_cnt()
+fiber_switch_cnt ()
 {
 	return coro_switch_cnt;
 }
 
-/* ObjectiveC autorelease functions */
+//
+// ObjectiveC autorelease functions
+//
 id
-autorelease(id obj)
+autorelease (id obj)
 {
-	struct autorelease_chain *chain = fiber->autorelease.current;
+	struct autorelease_chain* chain = fiber->autorelease.current;
 	chain->objs[chain->cnt++] = obj;
-	if (chain->cnt == AUTORELEASE_CHAIN_CAPA) {
-		chain = xcalloc(1, sizeof(*chain));
+	if (chain->cnt == AUTORELEASE_CHAIN_CAPA)
+	{
+		chain = xcalloc (1, sizeof(*chain));
 		chain->prev = fiber->autorelease.current;
 		fiber->autorelease.current = chain;
 	}
@@ -966,7 +1036,7 @@ object_release (id _obj)
 	{
 		ptr &= ~(uintptr_t)1;
 		struct tnt_object* tnt = (void*)ptr;
-		object_decr_ref(tnt);
+		object_decr_ref (tnt);
 	}
 	else
 #endif
@@ -976,89 +1046,116 @@ object_release (id _obj)
 }
 
 void
-autorelease_pop(struct autorelease_pool *pool)
+autorelease_pop (struct autorelease_pool* _pool)
 {
-	struct autorelease_chain *prev, *current = fiber->autorelease.current;
+	struct autorelease_chain* prev;
+	struct autorelease_chain* current = fiber->autorelease.current;
+
 	u32 i;
-	while (current != pool->chain) {
+	while (current != _pool->chain)
+	{
 		i = current->cnt;
-		while(i) {
-			i--;
-			@try {
-				object_release(current->objs[i]);
-			} @catch(Error* e) {
-				panic_exc(e);
-			} @catch(id e) {
-				panic("exception during autorelease");
+		while(i)
+		{
+			--i;
+			@try
+			{
+				object_release (current->objs[i]);
+			}
+			@catch(Error* e)
+			{
+				panic_exc (e);
+			}
+			@catch(id)
+			{
+				panic ("exception during autorelease");
 			}
 		}
+
 		fiber->autorelease.current = prev = current->prev;
-		assert(current != &fiber->autorelease.top);
-		free(current);
+		assert (current != &fiber->autorelease.top);
+		free (current);
 		current = prev;
 	}
+
 	i = current->cnt;
-	while(i > pool->pos) {
-		i--;
-		@try {
-			object_release(current->objs[i]);
-		} @catch(Error* e) {
-			panic_exc(e);
-		} @catch(id e) {
+	while(i > _pool->pos)
+	{
+		--i;
+		@try
+		{
+			object_release (current->objs[i]);
+		}
+		@catch (Error* e)
+		{
+			panic_exc (e);
+		}
+		@catch (id)
+		{
 			panic("exception during autorelease");
 		}
 	}
+
 	current->cnt = i;
 }
 
 void
-autorelease_pop_and_cut(struct autorelease_pool *pool)
+autorelease_pop_and_cut (struct autorelease_pool* _pool)
 {
-	autorelease_pop(pool);
-	palloc_cutoff(fiber->pool);
+	autorelease_pop (_pool);
+	palloc_cutoff (fiber->pool);
 }
 
 void
-autorelease_top()
+autorelease_top ()
 {
 	struct autorelease_pool top = {.chain = &fiber->autorelease.top, .pos = 0};
-	autorelease_pop(&top);
+	autorelease_pop (&top);
 }
 
 @implementation Fiber
 -(void)
-setValue: (id)val
+setValue:(id)_val
 {
 	wake_flag = WAKE_VALUE;
-	fiber_wake(self, [val retain]);
+	fiber_wake (self, [_val retain]);
 }
 
 -(void)
-setError: (id)err
+setError:(id)_err
 {
 	wake_flag = WAKE_ERROR;
-	fiber_wake(self, [err retain]);
+	fiber_wake (self, [_err retain]);
 }
 
 -(id)
 yield
 {
 	id res = nil;
-	if (wake_flag != 0) {
-		fiber_wake_cancel(self);
+
+	if (wake_flag != 0)
+	{
+		fiber_wake_cancel (self);
 		res = wake;
-	} else {
-		res = yield();
 	}
-	if (wake_flag == WAKE_VALUE) {
+	else
+	{
+		res = yield ();
+	}
+
+	if (wake_flag == WAKE_VALUE)
+	{
 		wake_flag = 0;
 		return [res autorelease];
 	}
-	if (wake_flag == WAKE_ERROR) {
+
+	if (wake_flag == WAKE_ERROR)
+	{
 		wake_flag = 0;
 		@throw res;
 	}
-	panic("unknown fiber wake flag %d", wake_flag);
+
+	panic ("unknown fiber wake flag %d", wake_flag);
 }
 @end
 
@@ -1068,7 +1165,11 @@ yield
 static void
 rwcond_wait (struct rwlock* _lock)
 {
-	assert (fiber->wake_link.tqe_prev == NULL);
+	//
+	// Нить не должна быть в списка ожидающих разблокировки или асинхронной
+	// передачи управления
+	//
+	assert (!fiber->wake_link.tqe_prev);
 
 	//
 	// Добавляем себя в конец списка нитей, ожидающих разблокировку
@@ -1076,27 +1177,57 @@ rwcond_wait (struct rwlock* _lock)
 	TAILQ_INSERT_TAIL (&_lock->waiters, fiber, wake_link);
 
 	//
-	// Отдаём управление и проверяем, что нам его вернула действительно
-	// rwbroadcast
+	// Здесь нас может прервать не только rwbroadcast, но и неопределённое
+	// количество других событий
 	//
 	void* w = yield ();
-	assert (w == g_rwlock_dummy_msg);
-	(void)w;
+
+	//
+	// Если это не сигнал от rwbroadcast, то выбрасываем исключение, чтобы
+	// ожидающая блокировки функция могла среагировать на данную ситуацию
+	//
+	if (w != g_rwlock_dummy_msg)
+	{
+		//
+		// Данная нить должна находиться либо в списке ожидающих разблокировки
+		// либо в списке ожидающих асинхронной передачи управления
+		//
+		assert (fiber->wake_link.tqe_prev);
+
+		//
+		// Сначала вычищаем себя из списка асинхронной передачи управления.
+		// Если в этом списке данной нити нет, то значит она находится в
+		// списке нитей, ожидающих разблокировки
+		//
+		if (!fiber_wake_cancel (fiber))
+		{
+			TAILQ_REMOVE (&_lock->waiters, fiber, wake_link);
+			fiber->wake_link.tqe_prev = NULL;
+		}
+
+		//
+		// Выбрасываем исключение с передачей в качестве параметра того,
+		// что вернул yield. В данном случае это не указатель на объект,
+		// а просто некий указатель, который вызывающая функция может
+		// как-то интерпретировать
+		//
+		@throw (id)w;
+	}
 }
 
 /**
- * @brief Запустить все нити, которые ожидают данную блокировку
+ * @brief Запустить все нити, которые ожидают разблокировку
  *
  * Гарантируется, что нити будут разблокированы в том же порядке, что и
- * захватывали блокировку. Это обеспечивается порядком вызова fiber_wake
- * и последующей обработкой очереди в fiber_wakeup_pending.
+ * вставали на разблокировку. Это обеспечивается порядком вызова fiber_wake
+ * и последующей обработкой очереди в fiber_wake_up.
  */
 static void
 rwbroadcast (struct rwlock* _lock)
 {
 	//
-	// Переносим список во временный, так как нити могут снова добавлять себя
-	// в список ожидающих разблокировки
+	// Переносим список во временный, так как нити могут снова добавлять
+	// себя в список ожидающих разблокировки
 	//
 	// На самом деле это не обязательно, так как передача управления нитям
 	// будет выполняться асинхронно, но для гарантии делаем, поскольку это
@@ -1189,8 +1320,9 @@ runlock (struct rwlock* _lock)
 	--_lock->readers;
 
 	//
-	// Если это последняя нить, которая освободила разделяемую блокировку, то
-	// уведомляем ожидающие нити о возможности попробовать захватить блокировку
+	// Если это последняя нить, которая освободила разделяемую блокировку,
+	// то уведомляем ожидающие нити о возможности попробовать захватить
+	// блокировку
 	//
 	if ((_lock->readers == 0) && !TAILQ_EMPTY (&_lock->waiters))
 		rwbroadcast (_lock);

@@ -193,16 +193,27 @@ iproto_wait4alter (u16 _sid, ev_tstamp _timeout, int _flags)
 		// на запись, то все нити подвиснут до истечения таймаута на подтверждение
 		// конфигурации
 		//
-		struct rwlock* lock = rcvr_lock (_sid);
-		if (_flags&IPROTO_WLOCK)
-			wunlock (lock);
-		else
-			runlock (lock);
-		int r = fiber_sleep (MIN (cfg.nop_submit_delay/4, ((_timeout > 0) ? (deadline - ev_now ()) : cfg.nop_submit_delay/4)));
-		if (_flags&IPROTO_WLOCK)
-			wlock (lock);
-		else
-			rlock (lock);
+		// Учитываем, что прерывание нити может случиться и при ожидании
+		// блокировки а не только на fiber_sleep
+		//
+		int r = 0;
+		@try
+		{
+			struct rwlock* lock = rcvr_lock (_sid);
+			if (_flags&IPROTO_WLOCK)
+				wunlock (lock);
+			else
+				runlock (lock);
+			r = fiber_sleep (MIN (cfg.nop_submit_delay/4, ((_timeout > 0) ? (deadline - ev_now ()) : cfg.nop_submit_delay/4)));
+			if (_flags&IPROTO_WLOCK)
+				wlock (lock);
+			else
+				rlock (lock);
+		}
+		@catch (id)
+		{
+			r = -1;
+		}
 
 		//
 		// Проверяем результат ожидания
@@ -292,6 +303,9 @@ iproto_worker (va_list _ap)
 		// Синхронизируемся с другими нитями, которые работают с данным
 		// шардом в зависимости от флагов обработчика либо в исключительном
 		// режиме, либо в режиме разделения доступа
+		//
+		// Здесь данный воркер на ожидании блокировки прерван быть не может,
+		// поэтому исключение при захвате не обрабатываем
 		//
 		struct rwlock* lock = rcvr_lock (warg.r->shard_id);
 		if (warg.ih->flags&IPROTO_WLOCK)
