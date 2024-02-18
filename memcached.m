@@ -3184,9 +3184,13 @@ memcached_balancer (va_list _ap)
 			rlock (rcvr_lock (self_id));
 
 			//
-			// Опять идём по всем буферам
+			// Опять идём по всем буферам пока данный инстанс не потерял роль
+			// лидера (например это может произойти на захвате лока или
+			// параллельно сохранению данных в других шардах или при сохранении
+			// данных локально, поэтому данное условие нужно проверять после
+			// каждого шага)
 			//
-			for (u16 j = 0; j < config->scount; ++j)
+			for (u16 j = 0; (j < config->scount) && ([[self shard] role] == SHARD_ROLE_LEADER); ++j)
 			{
 				//
 				// Если буфер пуст, то ничего делать не нужно
@@ -3195,9 +3199,9 @@ memcached_balancer (va_list _ap)
 					continue;
 
 				//
-				// Для объектов, которые должны храниться на данном шарде больше
-				// ничего делать не нужно (только освободить локальные ссылки
-				// на последнем этапе)
+				// Версии объектов, которые должны храниться на данном шарде,
+				// никуда перемещать не нужно (только освободить локальные
+				// ссылки на последнем этапе)
 				//
 				// Заодно данная проверка гарантирует, что мы не попытаемся
 				// дважды захватить лок на чтение (в memcached_store_on) для
@@ -3242,23 +3246,23 @@ memcached_balancer (va_list _ap)
 				}
 				@catch (IProtoError* e)
 				{
-					say_warn ("%s: store on shard:%"PRIu16" [%"PRIu16":%s]: '%s', retry later",
-							  __func__, config->sids[j], e->code, errcode_desc (e->code),
+					say_warn ("%s: shard:%"PRIu16" store on shard:%"PRIu16" [%"PRIu16":%s]: '%s', retry later",
+							  __func__, self_id, config->sids[j], e->code, errcode_desc (e->code),
 							  e->reason);
 					[e release];
 					continue;
 				}
 				@catch (Error* e)
 				{
-					say_warn ("%s: store on shard:%"PRIu16" '%s', retry later", __func__,
-							  config->sids[j], e->reason);
+					say_warn ("%s: shard:%"PRIu16" store on shard:%"PRIu16" '%s', retry later",
+							  __func__, self_id, config->sids[j], e->reason);
 					[e release];
 					continue;
 				}
 				@catch (id e)
 				{
-					say_warn ("%s: store on shard:%"PRIu16" '%s', retry later", __func__,
-							  config->sids[j], "unknown error");
+					say_warn ("%s: shard:%"PRIu16" store on shard:%"PRIu16" 'unknown error', retry later",
+							  __func__, self_id, config->sids[j]);
 					[e free];
 					continue;
 				}
@@ -3269,19 +3273,20 @@ memcached_balancer (va_list _ap)
 				// приведёт и к передаче этих записей на его фолловеры) и в
 				// кэше, что приведёт к удалению текущих версий из кэша
 				//
-				// Однако в отличии от сохранения данных на других шардах,
-				// ошибка локального сохранения данных скорее всего влияет
-				// на всю последующую обработку (возможно изменился статус
-				// шарда и было запрошено прерывание нити балансировки). Так
-				// что прерываем работу и идём на проверку статуса и если статус
-				// нормален --- на ожидание либо истечения таймаута либо
-				// прерывания для остановке нити. А все необработанные версии
-				// объектов останутся в нашем кэше до следующего раза
-				//
-				// Единственным исключением является захват локальной блокировки
-				// версии объекта при её изменении другой нитью (командой). В
-				// этом случае мы так же прервёмся, но в итоге подождав пойдём
-				// на следующий цикл обработки. В общем ничего страшного
+				// Здесь так же как и в предыдущем случае может произойти сбой
+				// сохранения, поэтому перехватываем ошибку и выводим сообщение
+				// в лог. Ошибка может относится к шарду, на который данные
+				// перемещаются, когда какая-то версия объекта оказалась
+				// заблокирована выполнением другой команды или относится к
+				// шарду, для которого запущен балансировщик. В первом случае
+				// роль лидера шарда не теряется и можно продолжать обработку
+				// шардов дальше, во втором случае роль лидера может быть
+				// потеряна и надо прервать обработку. Поскольку новая роль
+				// устанавливается для шарда до того, как будут останавливаться
+				// нити сохранения данных, то можно не прерывать цикл, а идти
+				// на попытку сохранить данные для следующего шарда. Если роль
+				// лидера была потеряна, то цикл автоматически прервётся при
+				// проверке условия сохранения лидерства над шардом
 				//
 				@try
 				{
@@ -3318,7 +3323,8 @@ memcached_balancer (va_list _ap)
 					//
 					// Получившиеся перемещённые версии объектов из кэша на
 					// данном шаге не чистим, это будет сделано на следующем
-					// проходе
+					// проходе, если до этого они не будут замещены новыми
+					// версиями
 					//
 					u8 results[ocount] = {};
 					u16 rcount = memcached_store_local (self_id, ocount, nos, results);
@@ -3328,24 +3334,24 @@ memcached_balancer (va_list _ap)
 				}
 				@catch (IProtoError* e)
 				{
-					say_error ("%s: local store on shard:%"PRIu16" [%"PRIu16":%s]: '%s', abort",
-							   __func__, self_id, e->code, errcode_desc (e->code), e->reason);
+					say_error ("%s: local store on shard:%"PRIu16" for shard:%"PRIu16" [%"PRIu16":%s]: '%s', retry later",
+							   __func__, self_id, config->sids[j], e->code, errcode_desc (e->code), e->reason);
 					[e release];
-					break;
+					continue;
 				}
 				@catch (Error* e)
 				{
-					say_error ("%s: local store on shard:%"PRIu16" '%s', abort", __func__,
-							   self_id, e->reason);
+					say_error ("%s: local store on shard:%"PRIu16" for shard:%"PRIu16" '%s', retry later",
+							   __func__, self_id, config->sids[j], e->reason);
 					[e release];
-					break;
+					continue;
 				}
 				@catch (id e)
 				{
-					say_error ("%s: local store on shard:%"PRIu16" '%s', abort", __func__,
-							   self_id, "unknown error");
+					say_error ("%s: local store on shard:%"PRIu16" for shard:%"PRIu16" 'unknown error', retry later",
+							   __func__, self_id, config->sids[j]);
 					[e free];
-					break;
+					continue;
 				}
 			}
 
