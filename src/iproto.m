@@ -213,10 +213,8 @@ iproto_wait4alter (u16 _sid, ev_tstamp _timeout, int _flags)
 		}
 		@catch (id w)
 		{
-			assert (!w);
-			(void)w;
-
-			r = -1;
+			if (!w)
+				r = -1;
 		}
 
 		//
