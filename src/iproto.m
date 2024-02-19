@@ -120,9 +120,8 @@ iproto_rbuf_req (struct netmsg_io* _io)
  * или запись и в параметре @a _flags должны быть переданы флаги обработчика
  * запроса.
  *
- * @return -1, если ожидание явно прервано, 0, если истёк таймаут, 1, если
- *         дождались необходимого состояния шарда или 2, если пришло "чужое"
- *         событие.
+ * @return -2 или -1, если ожидание прервано, 0, если истёк таймаут и 1,
+ *         если дождались необходимого состояния шарда
  */
 static int
 iproto_wait4alter (u16 _sid, ev_tstamp _timeout, int _flags)
@@ -177,7 +176,7 @@ iproto_wait4alter (u16 _sid, ev_tstamp _timeout, int _flags)
 		// Если задан таймаут, то проверяем его истечение и если он истёк, то
 		// возвращаем соответствующий результат
 		//
-		if ((_timeout > 0) && (ev_now () >= deadline))
+		if ((_timeout > 0) && (ev_now () >= (deadline - BACKEND_MINTIME)))
 			return 0;
 
 		//
@@ -194,9 +193,11 @@ iproto_wait4alter (u16 _sid, ev_tstamp _timeout, int _flags)
 		// конфигурации
 		//
 		// Учитываем, что прерывание нити может случиться и при ожидании
-		// блокировки а не только на fiber_sleep
+		// блокировки а не только на fiber_sleep. -2 в данном случае считаем
+		// приходом события, которое не является прерыванием с помощью
+		// resume (..., NULL)
 		//
-		int r = 0;
+		int r = -2;
 		@try
 		{
 			struct rwlock* lock = rcvr_lock (_sid);
@@ -210,35 +211,24 @@ iproto_wait4alter (u16 _sid, ev_tstamp _timeout, int _flags)
 			else
 				rlock (lock);
 		}
-		@catch (id)
+		@catch (id w)
 		{
+			assert (!w);
+			(void)w;
+
 			r = -1;
 		}
 
 		//
-		// Проверяем результат ожидания
+		// Ожидание так или иначе прервано
 		//
-		switch (r)
-		{
-			//
-			// Ожидание явно прервано
-			//
-			case -1:
-				return -1;
+		if (r < 0)
+			return r;
 
-			//
-			// Пришло "чужое" событие
-			//
-			case 1:
-				return 2;
-
-			//
-			// Истёк таймаут ожидания повторной проверки и надо перепроверить
-			// доступность шарда
-			//
-			default:
-				break;
-		}
+		//
+		// Истёк таймаут ожидания повторной проверки и надо перепроверить
+		// доступность шарда
+		//
 	}
 
 	//
@@ -328,28 +318,50 @@ iproto_worker (va_list _ap)
 		@try
 		{
 			//
-			// Дожидаемся распространения конфигурации шарда на необходимое для
-			// корректной работы количество инстансов (нужно, чтобы обеспечить
-			// бесшовный переход из POR в RAFT, но и при остальных изменениях
-			// конфигурации не помешает)
+			// Если не установлен флаг IPROTO_NOSHARD, то необходимо гарантировать,
+			// что шард полностью сконфигурирован
 			//
-			// Ждём удвоенный период ожидания подтверждения записи в режиме RAFT.
-			// Дольше ждать нет смысла
-			//
-			// Команду PING обрабатываем спец.образом, так как она не зависит от
-			// шарда, хотя и выполняется к шарду 0
-			//
-			if ((warg.r->msg_code != MSG_PING) && (iproto_wait4alter (warg.r->shard_id, 4*cfg.nop_submit_delay, warg.ih->flags) != 1))
+			if ((warg.ih->flags&IPROTO_NOSHARD) == 0)
 			{
 				//
-				// Пишем сообщение в лог
+				// Дожидаемся распространения конфигурации шарда на необходимое для
+				// корректной работы количество инстансов (нужно, чтобы обеспечить
+				// бесшовный переход из POR в RAFT, но и при остальных изменениях
+				// конфигурации не помешает)
 				//
-				say_warn ("%s: waiting of shard:%"PRIu16" availability timeout", __func__, warg.r->shard_id);
+				// Ждём удвоенный период ожидания подтверждения записи в режиме RAFT.
+				// Дольше ждать нет смысла
+				//
+				int r = iproto_wait4alter (warg.r->shard_id, 4*cfg.nop_submit_delay, warg.ih->flags);
+				if (r != 1)
+				{
+					//
+					// Пишем сообщение в лог
+					//
+					switch (r)
+					{
+						case 0:
+							say_warn ("%s: waiting of shard:%"PRIu16" availability timeout",
+									  __func__, warg.r->shard_id);
+							break;
 
-				//
-				// И отказываем клиенту в обработке
-				//
-				iproto_raise_fmt (ERR_CODE_LEADER_UNKNOW, "shard:%"PRIu16" is not available", warg.r->shard_id);
+						case -1:
+							say_warn ("%s: waiting of shard:%"PRIu16" availability abort",
+									  __func__, warg.r->shard_id);
+							break;
+
+						default:
+							say_warn ("%s: waiting of shard:%"PRIu16" availability unknown event",
+									  __func__, warg.r->shard_id);
+							break;
+					}
+
+					//
+					// ... и в любом случае отказываем клиенту в обработке
+					//
+					iproto_raise_fmt (ERR_CODE_LEADER_UNKNOW, "shard:%"PRIu16" is not available",
+									  warg.r->shard_id);
+				}
 			}
 
 			//
