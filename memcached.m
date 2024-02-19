@@ -4898,7 +4898,7 @@ memcached_handler (va_list _ap)
 				// блоком try, так как там для исключений типа id предусмотрено
 				// использование free, что для событий не подходит
 				//
-				say_warn ("%s: unknown event %p", __func__, w);
+				say_warn ("%s: unknown event %p on fiber_io_ready", __func__, w);
 				break;
 			}
 		}
