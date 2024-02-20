@@ -3101,7 +3101,7 @@ memcached_balancer (va_list _ap)
 			// данный инстанс должен данный объект как-то обрабатывать на
 			// следующих этапах)
 			//
-			if (mc_o_moved (m) || self_is_leader || (self_id == config->sids[sidx]))
+			if (mc_o_moved (m) || self_is_leader || (config->sids[sidx] == self_id))
 			{
 				mc_o_ref (o_mc_get (m));
 				tbuf_append (&sbufs[sidx], &m, sizeof (m));
@@ -3166,7 +3166,7 @@ memcached_balancer (va_list _ap)
 				// то на фолловер приедет запись о перемещении и версия объекта
 				// будет удалёна и с фолловера тоже
 				//
-				if (mc_o_moved (m) || ((self_id == config->sids[j]) && (mc_o_deleted (m) || mc_o_expired (m))))
+				if (mc_o_moved (m) || ((config->sids[j] == self_id) && (mc_o_deleted (m) || mc_o_expired (m))))
 				{
 					struct tnt_object* o = o_mc_get (m);
 
@@ -3235,7 +3235,7 @@ memcached_balancer (va_list _ap)
 					// и нить, ожидающая исключительной блокировки, не повиснем
 					// намертво
 					//
-					if (self_id == config->sids[j])
+					if (config->sids[j] == self_id)
 						continue;
 
 					//
