@@ -151,11 +151,6 @@ struct Fiber* fiber_create (const char *_name, void (*_f)(va_list va), ...);
  */
 void fiber_destroy_all ();
 
-/**
- * @brief Ожидание завершения заданного дочернего процесса
- */
-int wait_for_child (pid_t _pid);
-
 #ifdef FIBER_EV_DEBUG
 void fiber_ev_cb (const char* _p, struct Fiber* _to, void* _arg);
 #endif
@@ -349,6 +344,15 @@ int fiber_idle ();
  * событие.
  */
 int fiber_io_ready (int _fd, int _events, double _timeout);
+
+/**
+ * @brief Ожидание завершения заданного дочернего процесса
+ *
+ * В случае завершения процесс будет возвращён код, который он вернул. В случае
+ * прерывания ожидания в любом случае будет выброшено исключение с передачей
+ * в качестве параметра того, что вернула функция yield.
+ */
+int wait_for_child (pid_t _pid);
 
 /**
  * @brief Вывести информацию обо всех активных нитях в заданный буфер

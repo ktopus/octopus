@@ -548,7 +548,7 @@ int
 wait_for_child (pid_t _pid)
 {
 	ev_child child = { .coro = 1 };
-	ev_child_init (&child, (void*)fiber, _pid, 0);
+	ev_child_init  (&child, (void*)fiber, _pid, 0);
 	ev_child_start (&child);
 
 	void* w = yield ();
@@ -556,11 +556,10 @@ wait_for_child (pid_t _pid)
 	fiber_wake_cancel (fiber);
 	ev_child_stop (&child);
 
-	if (w == &child)
-		return WEXITSTATUS (child.rstatus);
-	if (!w)
-		return 0xff00;
-	return 0xff01;
+	if (w != &child)
+		@throw (id)w;
+
+	return WEXITSTATUS (child.rstatus);
 }
 
 /**

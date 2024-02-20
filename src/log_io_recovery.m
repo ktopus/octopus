@@ -693,10 +693,22 @@ rcvr_snapshot_run ()
 			// процесса)
 			//
 			g_snapshot_is_run = true;
-			status = wait_for_child (p);
-			g_snapshot_is_run = false;
-			if (status == 0)
-				g_snapshot_lsn = lsn;
+			@try
+			{
+				status = wait_for_child (p);
+				if (status == 0)
+					g_snapshot_lsn = lsn;
+			}
+			@catch (id w)
+			{
+				say_warn ("%s: wait_for_child aborted from %s", __func__,
+						  ((ev_watcher*)w)->cb_src);
+				status = -1;
+			}
+			@finally
+			{
+				g_snapshot_is_run = false;
+			}
 			return status;
 	}
 }
