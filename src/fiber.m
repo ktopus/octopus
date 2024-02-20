@@ -179,8 +179,7 @@ yield (void)
 	assert ((fiber->caller == sched) || fiber->caller->f);
 
 	//
-	// Возвращяем управление нити, которая нам передала
-	// управление
+	// Возвращяем обратно управление нити, которая нам передала управление
 	//
 	Fiber* callee = fiber;
 	fiber = callee->caller;
@@ -659,6 +658,13 @@ fiber_loop (void* _data _unused_)
 		assert (fiber->f);
 		assert (fiber->fid != 0);
 
+		//
+		// Запускаем заданную нить. Нить должна сама перехватывать все
+		// возможные исключения. Здесь мы не можем определить фатально
+		// ли исключение или нет, поэтому перехватив исключение программу
+		// завершаем. Ведение журналов гарантирует, что даже упав данные
+		// не потеряем
+		//
 		@try
 		{
 			fiber->f (fiber->ap);
@@ -667,7 +673,7 @@ fiber_loop (void* _data _unused_)
 		{
 			panic_exc (e);
 		}
-		@catch (id e)
+		@catch (id)
 		{
 			panic ("uncaught exception in fiber %s, exiting", fiber->name);
 		}
@@ -865,13 +871,13 @@ fiber_recv (int _fd, struct tbuf* _rbuf)
 }
 
 ssize_t
-fiber_read (int _fd, void* _buf, size_t _count)
+fiber_read (int _fd, void* _buf, size_t _size)
 {
 	ssize_t done = 0;
-	while (_count > done)
+	while (done  < _size)
 	{
 		ssize_t r;
-		if ((r = read (_fd, _buf + done, _count - done)) <= 0)
+		if ((r = read (_fd, _buf + done, _size - done)) <= 0)
 		{
 			if (r < 0)
 			{
@@ -891,7 +897,9 @@ fiber_read (int _fd, void* _buf, size_t _count)
 			}
 
 			else if (r == 0)
+			{
 				say_debug ("%s: fd:%i eof", __func__, _fd);
+			}
 
 			break;
 		}
@@ -903,13 +911,13 @@ fiber_read (int _fd, void* _buf, size_t _count)
 }
 
 ssize_t
-fiber_write (int _fd, const void* _buf, size_t _count)
+fiber_write (int _fd, const void* _buf, size_t _size)
 {
 	ssize_t done = 0;
-	do
+	while (done < _size)
 	{
 		ssize_t r;
-		if ((r = write (_fd, _buf + done, _count - done)) < 0)
+		if ((r = write (_fd, _buf + done, _size - done)) < 0)
 		{
 			if ((errno == EAGAIN) || (errno == EWOULDBLOCK) || (errno == EINTR))
 			{
@@ -929,19 +937,18 @@ fiber_write (int _fd, const void* _buf, size_t _count)
 
 		done += r;
 	}
-	while (_count != done);
 
 	return done;
 }
 
 ssize_t
-fiber_writev (int _fd, struct netmsg_head* _head)
+fiber_writev (int _fd, struct netmsg_head* _wbuf)
 {
 	ssize_t done = 0;
-	do
+	while (_wbuf->bytes > 0)
 	{
 		ssize_t r;
-		if ((r = netmsg_writev (_fd, _head)) < 0)
+		if ((r = netmsg_writev (_fd, _wbuf)) < 0)
 		{
 			if ((errno == EAGAIN) || (errno == EWOULDBLOCK) || (errno == EINTR))
 			{
@@ -961,7 +968,6 @@ fiber_writev (int _fd, struct netmsg_head* _head)
 
 		done += r;
 	}
-	while (_head->bytes > 0);
 
 	return done;
 }
@@ -1208,6 +1214,10 @@ rwcond_wait (struct rwlock* _lock)
 		// Сначала вычищаем себя из списка асинхронной передачи управления.
 		// Если в этом списке данной нити нет, то значит она находится в
 		// списке нитей, ожидающих разблокировки
+		//
+		// У очереди асинхронной передачи управления есть свой способ
+		// определения нахождения нити в очереди не зависящий от wake_link,
+		// поэтому данную проверку используем первой
 		//
 		if (!fiber_wake_cancel (fiber))
 		{
