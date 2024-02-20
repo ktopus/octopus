@@ -69,7 +69,6 @@ __thread struct Fiber *fiber = nil;
 __thread int coro_switch_cnt;
 #else
 struct Fiber* fiber = nil;
-int coro_switch_cnt;
 #endif
 static uint32_t g_last_used_fid;
 
@@ -823,7 +822,7 @@ fiber_info (struct tbuf* _out)
 	Fiber* fiber;
 	SLIST_FOREACH (fiber, &g_fibers, link)
 	{
-		void* stack_top = fiber->coro.stack + fiber->coro.stack_size;
+		void* stack_top = fiber->coro.stack.sptr + fiber->coro.stack.ssze;
 
 		tbuf_printf (_out, "  - fid: %4i"CRLF, fiber->fid);
 		tbuf_printf (_out, "    name: %s"CRLF, fiber->name);
@@ -1014,12 +1013,6 @@ struct Fiber*
 current_fiber ()
 {
 	return fiber;
-}
-
-int
-fiber_switch_cnt ()
-{
-	return coro_switch_cnt;
 }
 
 //

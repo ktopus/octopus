@@ -32,48 +32,36 @@
 
 #include <third_party/libcoro/coro.h>
 
+/**
+ * @brief Контекст выполнения нити
+ */
 struct octopus_coro {
+	struct coro_stack stack;
 	struct coro_context ctx;
-	void* stack;
-	void* mmap;
-	size_t stack_size;
-	size_t mmap_size;
 	void* w;
 };
 
+/**
+ * @brief Инициализировать контекст выполнения нити
+ */
 struct octopus_coro* octopus_coro_create (struct octopus_coro* _ctx, void (*_f)(void*), void* _data);
 
+/**
+ * @brief Освободить ресурсы, распределённые для контекста нити
+ */
 void octopus_coro_destroy (struct octopus_coro* _coro);
 
-/* counter for context switches.
- * it has type `int` for fast retreiving from luajit.
- * located in fiber.m for performance issue. */
-#ifdef THREADS
-extern __thread int coro_switch_cnt;
-#else
-extern int coro_switch_cnt;
-#endif
-static inline void
-oc_coro_transfer (coro_context* _from, coro_context* _to)
-{
-	//
-	// Нельзя переключать поток в самого себя, это приведёт к падению
-	// программы
-	//
-	assert (_from != _to);
+/**
+ * @brief Переключить контекст из @a _from а @a _to
+ */
+void oc_coro_transfer (coro_context* _from, coro_context* _to);
 
-	//
-	// Счётчик переключения контекстов. Не обращаем внимание на переполнение,
-	// так как его конкретное значение не важно и он нужен только для обнаружения
-	// переключения между нитями там, где этого быть не должно (для примера
-	// смотри index.lua)
-	//
-	coro_switch_cnt = (int)((unsigned)coro_switch_cnt + 1);
-
-	//
-	// Реальное переключение контекста
-	//
-	coro_transfer (_from, _to);
-}
+/**
+ * @brief Текущий счётчик переключения контекста между нитями
+ *
+ * Может использоваться для контроля, что в процессе выполнения какого-то
+ * кода не было переключения на другие нити.
+ */
+int fiber_switch_cnt ();
 
 #endif

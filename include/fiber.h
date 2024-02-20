@@ -364,14 +364,6 @@ void fiber_info (struct tbuf* _out);
  */
 struct Fiber* current_fiber ();
 
-/**
- * @brief Текущий счётчик переключения контекста между нитями
- *
- * Может использоваться для контроля, что в процессе выполнения какого-то
- * кода не было переключения на другие нити.
- */
-int fiber_switch_cnt ();
-
 #ifdef THREADS
 /* create and destroy fake fiber for working threads */
 void fiber_create_fake(const char* name);

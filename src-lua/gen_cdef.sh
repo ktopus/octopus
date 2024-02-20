@@ -28,7 +28,7 @@ $CPP $srcdir/include/objc.h | $SED -n '/^\(struct autorelease.*\|void\|id\) auto
 $CPP $srcdir/include/fiber.h | $SED -n '/fiber_wake\|fid2fiber\|fiber_write/p'
 $CPP $srcdir/include/tbuf.h | $SED -n '/^struct tbuf \+{/,/^}/{s/end/stop/;s/void/u8/;p}'
 $CPP $srcdir/include/tbuf.h | $SED -n '/^void tbuf_\(willneed\|append\|printf\).*/{s/void \*/u8 */;s/).*/);/;p}'
-$CPP $srcdir/include/fiber.h | $SED -n '/^struct \(octopus_coro\|coro_context\) \+{/,/^}/p'
+$CPP $srcdir/include/fiber.h | $SED -n '/^struct \(octopus_coro\|coro_stack\|coro_context\) \+{/,/^}/p'
 $CPP $srcdir/include/fiber.h | $SED -n '/^typedef.*value/p'
 $CPP $srcdir/include/fiber.h | $SED -n '/^@interface Fiber/,/^}/p' | $SED '{s/@interface Fiber.*/typedef struct Fiber { void *isa;/ ; /^@public/ d}'
 echo " Fiber;"

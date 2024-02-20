@@ -329,7 +329,7 @@ void __attribute__((format(FORMAT_PRINTF, 3, 4), noreturn))
 _panic_syserror(const char *file, unsigned line, const char *format, ...)
 {
 	va_list ap;
-	const char *err = strerror_o(errno);
+	const char *err = strerror_o (errno);
 	va_start(ap, format);
 	vpanic(EXIT_FAILURE, file, line, err, tnt_backtrace(), format, ap);
 }

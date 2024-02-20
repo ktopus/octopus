@@ -223,33 +223,35 @@ extern _Unwind_Reason_Code _Unwind_Backtrace (_Unwind_Trace_Fn, void *);
 extern _Unwind_Ptr _Unwind_GetIP (struct _Unwind_Context *);
 extern void * _Unwind_FindEnclosingFunction (void *pc);
 
-static char backtrace_buf[4096 * 4];
-struct print_state {
+static char g_backtrace_buf[4096 * 4];
+struct print_state
+{
 	char *p;
 	size_t len;
 };
-static _Unwind_Reason_Code
-print_frame(struct _Unwind_Context *ctx,
-	    void *arg)
-{
-	struct print_state *s = arg;
-	void *pc = (void *)_Unwind_GetIP(ctx);
-	void *fn = _Unwind_FindEnclosingFunction(pc);
-	size_t r;
 
-	if (pc == NULL || fn == NULL)
+static _Unwind_Reason_Code
+print_frame (struct _Unwind_Context* _ctx, void* _arg)
+{
+	struct print_state* s = _arg;
+
+	void* pc = (void*)_Unwind_GetIP (_ctx);
+	void* fn = _Unwind_FindEnclosingFunction (pc);
+
+	if (!pc || !fn)
 		return _URC_NO_REASON;
 
-	r = snprintf(s->p, s->len, "        - { pc: %p", fn);
+	size_t r = snprintf (s->p, s->len, "        - { pc: %p", fn);
 	if (r >= s->len)
 		r = s->len;
 	s->p += r;
 	s->len -= r;
 
 #ifdef HAVE_LIBELF
-	struct symbol *sym = addr2symbol(fn);
-	if (sym != NULL) {
-		r = snprintf(s->p, s->len, ", sym: '%s+%zu'", sym->name, pc - fn);
+	struct symbol* sym = addr2symbol (fn);
+	if (sym)
+	{
+		r = snprintf (s->p, s->len, ", sym: '%s+%zu'", sym->name, pc - fn);
 		if (r >= s->len)
 			r = s->len;
 		s->p += r;
@@ -257,7 +259,7 @@ print_frame(struct _Unwind_Context *ctx,
 
 	}
 #endif
-	r = snprintf(s->p, s->len, " }\r\n");
+	r = snprintf (s->p, s->len, " }\r\n");
 	if (r >= s->len)
 		r = s->len;
 
@@ -266,13 +268,14 @@ print_frame(struct _Unwind_Context *ctx,
 	return _URC_NO_REASON;
 }
 
-const char *
-tnt_backtrace(void)
+const char*
+tnt_backtrace (void)
 {
-	struct print_state s = { backtrace_buf, sizeof(backtrace_buf) };
-	_Unwind_Backtrace(print_frame, &s);
+	struct print_state s = { g_backtrace_buf, sizeof (g_backtrace_buf) };
+	_Unwind_Backtrace (print_frame, &s);
 	*(s.p) = 0;
-        return backtrace_buf;
+
+	return g_backtrace_buf;
 }
 
 void __attribute__ ((noreturn))

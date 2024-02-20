@@ -23,72 +23,69 @@
  * OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
  * SUCH DAMAGE.
  */
-
-#import <util.h>
-#import <coro.h>
-#import <palloc.h>
-
+#include <string.h>
 #include <third_party/libcoro/coro.h>
 
-#if HAVE_VALGRIND_VALGRIND_H && !defined(NVALGRIND)
-# include <valgrind/valgrind.h>
-# include <valgrind/memcheck.h>
-#else
-# define VALGRIND_MAKE_MEM_DEFINED(_qzz_addr, _qzz_len) (void)0
-# define VALGRIND_MAKE_MEM_UNDEFINED(_qzz_addr, _qzz_len) (void)0
-# define VALGRIND_MALLOCLIKE_BLOCK(addr, sizeB, rzB, is_zeroed) (void)0
-# define VALGRIND_FREELIKE_BLOCK(addr, rzB) (void)0
-# define VALGRIND_MAKE_MEM_NOACCESS(_qzz_addr,_qzz_len) (void)0
-# define VALGRIND_STACK_REGISTER(_qzz_addr,_qzz_len) (void)0
-#endif
+#import <coro.h>
 
-#include <unistd.h>
-#include <string.h>
-#include <sys/mman.h>
-#include <errno.h>
+/**
+ * @brief Счётчик переключений контекста
+ */
+#ifdef THREADS
+__thread
+#endif
+static int g_coro_switch_cnt;
+
+struct octopus_coro*
+octopus_coro_create (struct octopus_coro* _ctx, void (*_f) (void *), void *_data)
+{
+	assert (_ctx != NULL);
+	memset (_ctx, 0, sizeof (*_ctx));
+
+	//
+	// Создаём стек с размером по умолчанию
+	//
+	if (!coro_stack_alloc (&_ctx->stack, 0))
+		return NULL;
+
+	//
+	// Инициализируем контекст
+	//
+	coro_create (&_ctx->ctx, _f, _data, _ctx->stack.sptr, _ctx->stack.ssze);
+	return _ctx;
+}
 
 void
 octopus_coro_destroy (struct octopus_coro* _coro)
 {
-	if (_coro->mmap != MAP_FAILED)
-		munmap (_coro->mmap, _coro->mmap_size);
+	coro_stack_free (&_coro->stack);
 }
 
-struct octopus_coro*
-octopus_coro_create (struct octopus_coro *_ctx, void (*_f) (void *), void *_data)
+void
+oc_coro_transfer (coro_context* _from, coro_context* _to)
 {
-	const int page = sysconf(_SC_PAGESIZE);
+	//
+	// Нельзя переключать поток в самого себя, это приведёт к падению
+	// программы
+	//
+	assert (_from && _to && (_from != _to));
 
-	assert(_ctx != NULL);
-	memset(_ctx, 0, sizeof(*_ctx));
+	//
+	// Счётчик переключения контекстов. Не обращаем внимание на переполнение,
+	// так как его конкретное значение не важно и он нужен только для обнаружения
+	// переключения между нитями там, где этого быть не должно (для примера
+	// смотри index.lua)
+	//
+	g_coro_switch_cnt = (int)((unsigned)g_coro_switch_cnt + 1);
 
-	_ctx->mmap_size = page * 64;
-	_ctx->mmap = mmap(MMAP_HINT_ADDR, _ctx->mmap_size, PROT_READ | PROT_WRITE | PROT_EXEC,
-			  MAP_ANONYMOUS | MAP_PRIVATE, -1, 0);
+	//
+	// Реальное переключение контекста
+	//
+	coro_transfer (_from, _to);
+}
 
-	if (_ctx->mmap == MAP_FAILED)
-		goto fail;
-
-	if (mprotect(_ctx->mmap, page * 16, PROT_NONE) < 0)
-		goto fail;
-
-	(void)VALGRIND_MAKE_MEM_NOACCESS(_ctx->mmap, page * 16);
-
-	const int red_zone_size = sizeof(void *) * 4;
-	_ctx->stack = _ctx->mmap + 16 * page;
-	_ctx->stack_size = _ctx->mmap_size - 16 * page - red_zone_size;
-	void **red_zone = _ctx->stack + _ctx->stack_size;
-	red_zone[0] = red_zone[1] = NULL;
-	red_zone[2] = red_zone[3] = (void *)(uintptr_t)0xDEADDEADDEADDEADULL;
-
-	(void)VALGRIND_STACK_REGISTER(_ctx->stack, _ctx->stack + _ctx->stack_size);
-	coro_create(&_ctx->ctx, _f, _data, _ctx->stack, _ctx->stack_size);
-	return _ctx;
-
-	int saved_errno;
-fail:
-	saved_errno = errno;
-	octopus_coro_destroy(_ctx);
-	errno = saved_errno;
-	return NULL;
+int
+fiber_switch_cnt ()
+{
+	return g_coro_switch_cnt;
 }
