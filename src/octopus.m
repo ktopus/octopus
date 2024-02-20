@@ -561,23 +561,31 @@ ev_panic(const char *msg)
 }
 
 void
-octopus_ev_init()
+octopus_ev_init ()
 {
-	ev_set_syserr_cb(ev_panic);
-	ev_default_loop(ev_recommended_backends() | EVFLAG_SIGNALFD);
-	char *evb = NULL;
-	switch(ev_backend()) {
-		case    EVBACKEND_SELECT:   evb = "select"; break;
-		case    EVBACKEND_POLL:     evb = "poll"; break;
-		case    EVBACKEND_EPOLL:    evb = "epoll"; break;
-		case    EVBACKEND_KQUEUE:   evb = "kqueue"; break;
-		case    EVBACKEND_DEVPOLL:  evb = "dev/poll"; break;
-		case    EVBACKEND_PORT:     evb = "port"; break;
-		default:                    evb = "unknown";
+	unsigned int backends = ev_embeddable_backends ()&ev_recommended_backends ();
+	if (!backends)
+		panic ("can't select any ev_loop backend");
+
+	ev_set_syserr_cb (ev_panic);
+	ev_default_loop (backends|EVFLAG_SIGNALFD);
+
+	const char* evb = NULL;
+	switch (ev_backend ())
+	{
+		case EVBACKEND_SELECT  : evb = "select"   ; break;
+		case EVBACKEND_POLL    : evb = "poll"     ; break;
+		case EVBACKEND_EPOLL   : evb = "epoll"    ; break;
+		case EVBACKEND_KQUEUE  : evb = "kqueue"   ; break;
+		case EVBACKEND_DEVPOLL : evb = "dev/poll" ; break;
+		case EVBACKEND_PORT    : evb = "port"     ; break;
+		case EVBACKEND_LINUXAIO: evb = "linux/aio"; break;
+		case EVBACKEND_IOURING : evb = "io/uring" ; break;
+		default:                 evb = "unknown"  ; break;
 	}
 
-	say_info("ev_loop initialized using '%s' backend, libev version is %d.%d",
-		 evb, ev_version_major(), ev_version_minor());
+	say_info ("ev_loop initialized using '%s' backend, libev version is %d.%d",
+				evb, ev_version_major (), ev_version_minor ());
 }
 
 static void
