@@ -52,7 +52,7 @@ struct octopus_coro* octopus_coro_create (struct octopus_coro* _ctx, void (*_f)(
 void octopus_coro_destroy (struct octopus_coro* _coro);
 
 /**
- * @brief Переключить контекст из @a _from а @a _to
+ * @brief Переключить контекст из @a _from в @a _to
  */
 void oc_coro_transfer (coro_context* _from, coro_context* _to);
 
