@@ -15,9 +15,11 @@
  * @code
  * void timeout_cb (ev_watcher* _w, inr _revents)
  * {
- *     say_info ("timer called");
+ *     say_info ("timer %p elapsed", _w);
  *     ev_timer_stop ((struct ev_timer*)_w);
  * }
+ *
+ * ...
  *
  * ev_timer timeout = { .coro = 0 };
  * ev_timer_init  (&timeout, timeout_cb, 1.0, 0);
@@ -25,13 +27,17 @@
  * @endcode
  *
  * а для переключения через одну секунду обратно на текущую нить следующий
- * код (используется глобальный указатель @a fiber на текущую нить):
+ * код (используется глобальный указатель @a fiber):
  * @code
  * ev_timer timeout = { .coro = 1 };
  * ev_timer_init  (&timeout, (void*)fiber, 1.0, 0);
  * ev_timer_start (&timeout);
+ *
  * void* w = yield ();
- * assert (w != &timeout);
+ * assert (w == &timeout);
+ *
+ * say_info ("timer %p elapsed", w);
+ * ev_timer_stop (&timeout);
  * @endcode
  *
  * Во втором случае нить будет остановлена на вызове yield до тех пор, пока не
