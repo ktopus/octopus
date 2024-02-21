@@ -872,7 +872,7 @@ ssize_t
 fiber_read (int _fd, void* _buf, size_t _size)
 {
 	ssize_t done = 0;
-	while (done  < _size)
+	while (done < _size)
 	{
 		ssize_t r;
 		if ((r = read (_fd, _buf + done, _size - done)) <= 0)
