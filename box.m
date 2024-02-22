@@ -589,9 +589,9 @@ build_secondary (struct object_space* _osp)
 						}
 						@catch (Error* e)
 						{
-							panic ("%s: can't load data with error %s", __func__, e->reason);
+							panic ("%s: can't load data with error %s", __func__, [e reason]);
 						}
-						@catch (id e)
+						@catch (id)
 						{
 							panic ("%s: can't load data with unknown error", __func__);
 						}
@@ -873,7 +873,7 @@ snap_insert_row (struct object_space* _osp, size_t _cardinality, const void* _da
 		//
 		bytes_usage (_osp, obj, +1);
 	}
-	@catch (id e)
+	@catch (id)
 	{
 		tuple_free (obj);
 		@throw;
@@ -1112,7 +1112,7 @@ apply:(u16)_tag len:(u32)_len data:(const void*)_data
 			if ([self opstate] == 0)
 				box_meta_commit (&mtxn);
 		}
-		@catch (id e)
+		@catch (id)
 		{
 			box_meta_rollback (&mtxn);
 			@throw;
@@ -1199,7 +1199,7 @@ apply:(u16)_tag len:(u32)_len data:(const void*)_data
 				//
 				box_commit (&txn);
 			}
-			@catch (id e)
+			@catch (id)
 			{
 				//
 				// В случае ошибки откатываем операцию
@@ -1531,10 +1531,9 @@ snapshot:(XLog*)_snap ssn:(u64)_ssn
 		[e release];
 		return 0;
 	}
-	@catch (id e)
+	@catch (id)
 	{
 		say_error ("%s: unknown", __func__);
-		[e free];
 		return 0;
 	}
 	@finally

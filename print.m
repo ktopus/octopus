@@ -618,7 +618,7 @@ box_row_to_a (u16 _tag, struct tbuf* _data)
 
 		return buf.ptr;
 	}
-	@catch (id e)
+	@catch (id)
 	{
 		return tbuf_to_hex (_data, fiber->pool);
 	}

@@ -1,4 +1,4 @@
-XCFLAGS += -DOCT_CHILDREN=1
+XCFLAGS += -DOCT_OBJECT -DOCT_CHILDREN=1
 
 obj += src/admin.o
 obj += $(obj-log-io)
@@ -8,9 +8,6 @@ obj += src/iproto.o
 obj += src/iproto_client.o
 obj += src/onlineconf.o
 obj += src-lua/onlineconf.o
-
-src/octopus.o src/net_io.o src/fiber.o: XCFLAGS += -DOCT_OBJECT
-
 obj += mod/box/common.o
 obj += mod/box/tuple.o
 obj += mod/box/box.o

@@ -132,7 +132,7 @@ phi_insert (struct box_op* _bop, Index<BasicIndex>* _index, struct tnt_object* _
 		{
 			[_index replace:(struct tnt_object*)phi];
 		}
-		@catch (id e)
+		@catch (id)
 		{
 			phi_cell_free (cell);
 			phi_free (phi);
@@ -2148,9 +2148,9 @@ box_commit (struct box_txn* _txn)
 	{
 		panic_exc_fmt (e, "can't handle exception at commit time: %s", e->reason);
 	}
-	@catch (id e)
+	@catch (id)
 	{
-		panic_exc_fmt (e, "can't handle unknown exception at commit time");
+		panic ("can't handle unknown exception at commit time");
 	}
 }
 
@@ -2250,9 +2250,9 @@ box_rollback (struct box_txn* _txn)
 	{
 		panic_exc_fmt (e, "can't handle exception at rollback time: %s", e->reason);
 	}
-	@catch (id e)
+	@catch (id)
 	{
-		panic_exc_fmt (e, "can't handle unknown exception at rollback time");
+		panic ("can't handle unknown exception at rollback time");
 	}
 }
 
@@ -2850,7 +2850,7 @@ box_select_cb (struct netmsg_head* _wbuf, struct iproto* _request)
 		if (cfg.box_extended_stat && (osp->statbase > -1))
 			stat_sum_static (osp->statbase, BSS_SELECT_TUPLES_IDX0+indexn, found);
 	}
-	@catch (id e)
+	@catch (id)
 	{
 		char statname[] = "SELECT_ERR_000\0";
 		int len = sprintf (statname, "SELECT_ERR_%d", n);

@@ -196,29 +196,30 @@ create_index_fill_fb (va_list _ap)
 	@catch (Error* e)
 	{
 		//
-		// В случае ошибок на этапе индексации откатываем транзакцию
-		//
-		box_meta_rollback (txn);
-
-		//
 		// FIXME: здесь надо где-то запомнить результат выполнения транзакции,
 		//        чтобы клиенты могли сообщить об этом
 		//
-		say_error ("%s: create index failed with error: %s", __func__, e->reason);
+		say_error ("%s: create index failed with error: '%s'", __func__, e->reason);
+		[e release];
+
+		//
+		// В случае ошибок на этапе индексации откатываем транзакцию
+		//
+		box_meta_rollback (txn);
 		return;
 	}
-	@catch (id e)
+	@catch (id)
 	{
-		//
-		// В случае ошибок на этапе индексации откатываем транзакцию
-		//
-		box_meta_rollback (txn);
-
 		//
 		// FIXME: здесь надо где-то запомнить результат выполнения транзакции,
 		//        чтобы клиенты могли сообщить об этом
 		//
-		say_error ("%s: create index failed with error: %s", __func__, "UNKNOWN");
+		say_error ("%s: create index failed with error: 'UNKNOWN'", __func__);
+
+		//
+		// В случае ошибок на этапе индексации откатываем транзакцию
+		//
+		box_meta_rollback (txn);
 		return;
 	}
 
@@ -240,9 +241,9 @@ create_index_fill_fb (va_list _ap)
 	{
 		panic_exc_fmt (e, "can't handle exception after WAL write: %s", e->reason);
 	}
-	@catch (id e)
+	@catch (id)
 	{
-		panic_exc_fmt (e, "can't handle unknown exception after WAL write");
+		panic ("can't handle unknown exception after WAL write");
 	}
 
 	say_debug ("%s done", __func__);
@@ -1063,7 +1064,7 @@ box_meta_cb (struct netmsg_head* _wbuf, struct iproto* _request)
 			iproto_raise (ERR_CODE_UNKNOWN_ERROR, "unable write wal row");
 		}
 	}
-	@catch (id e)
+	@catch (id)
 	{
 		//
 		// В случае ошибок на этапе подготовки выполнения мета-команды
@@ -1095,9 +1096,9 @@ box_meta_cb (struct netmsg_head* _wbuf, struct iproto* _request)
 	{
 		panic_exc_fmt (e, "can't handle exception after WAL write: %s", e->reason);
 	}
-	@catch (id e)
+	@catch (id)
 	{
-		panic_exc_fmt (e, "can't handle unknown exception after WAL write");
+		panic ("can't handle unknown exception after WAL write");
 	}
 }
 
@@ -1185,6 +1186,7 @@ box_meta_truncate0 (u16 _sid, int _n)
 		// Выводим ошибку в лог
 		//
 		say_error ("%s: error %s", __func__, [e reason]);
+		[e release];
 
 		//
 		// В случае ошибок на этапе подготовки выполнения мета-команды
@@ -1197,7 +1199,7 @@ box_meta_truncate0 (u16 _sid, int _n)
 		//
 		return -8;
 	}
-	@catch (id e)
+	@catch (id)
 	{
 		//
 		// Выводим ошибку в лог
@@ -1229,9 +1231,9 @@ box_meta_truncate0 (u16 _sid, int _n)
 	{
 		panic_exc_fmt (e, "can't handle exception after WAL write: %s", e->reason);
 	}
-	@catch (id e)
+	@catch (id)
 	{
-		panic_exc_fmt (e, "can't handle unknown exception after WAL write");
+		panic ("can't handle unknown exception after WAL write");
 	}
 
 	//
