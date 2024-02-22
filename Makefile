@@ -1,4 +1,4 @@
-XCFLAGS += -DOCT_CHILDREN -Wno-unused-const-variable
+XCFLAGS += -DOCT_OBJECT -DOCT_CHILDREN -Wno-unused-const-variable
 
 obj += src/admin.o
 obj += $(obj-log-io)
@@ -8,9 +8,6 @@ obj += src/iproto.o
 obj += src/iproto_client.o
 obj += src/onlineconf.o
 obj += src-lua/onlineconf.o
-
-src/octopus.o src/net_io.o: XCFLAGS += -DOCT_OBJECT
-
 obj += mod/memcached/memcached.o
 obj += mod/memcached/memcached-parse.o
 

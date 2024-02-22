@@ -113,23 +113,6 @@ enum MC_ObjectType
 	 * @brief Версия объекта ключ/данные
 	 */
 	MC_OBJECT = 1,
-
-	/**
-	 * @brief Список версий объекта с одним и тем же ключём
-	 *
-	 * Данный тип используется при обработке транзакций. Идею взять из
-	 * модуля Box. Главной задачей является параллелизация выполнения
-	 * запросов на чтение/изменение данных в предположении, что вероятность
-	 * сбоя существенно ниже, чем вероятность корректной работы. Каждый
-	 * следующий запрос может не дожидаться сохранения в журнале предыдущего,
-	 * а выполнять свою работу, основываясь на той версии объекта, которая
-	 * образовалась при работе предыдущей операции.
-	 *
-	 * FIXME: при реализации транзакций в рамках модуля Memcached попробовать
-	 *        выделить общие с Box куски кода, чтобы вынести их в отдельную
-	 *        библиотеку.
-	 */
-	MC_PHI = 2
 };
 
 /**
@@ -475,10 +458,9 @@ static struct netmsg_pool_ctx g_memcached_wbuf_ctx;
 		\
 		MC_ADD_IOV_LIT_NR ((__noreply), (__msg), (__wbuf)); \
 	} \
-	@catch (id e) \
+	@catch (id) \
 	{ \
 		say_error ("%s: %s", __func__, "unknown error"); \
-		[e free]; \
 		\
 		MC_ADD_IOV_LIT_NR ((__noreply), (__msg), (__wbuf)); \
 	}
@@ -808,6 +790,9 @@ mc_o_copy (struct tbuf* _out, const struct MC_Object* _m)
  *
  * Рекомендуется всегда явно или неявно устанавливать @a exptime, чтобы не
  * копить мусор.
+ *
+ * Данная функция всегда создаёт объект в списке автоосвобождения нити. Так
+ * что если нужно хранить ссылку дольше, то нужно её захватить дополнительно.
  */
 static struct tnt_object*
 mc_o_new (const char* _key, u16 _uflags, u16 _mflags, u32 _exptime, u64 _version,
@@ -828,52 +813,12 @@ mc_o_new (const char* _key, u16 _uflags, u16 _mflags, u32 _exptime, u64 _version
 	//
 	struct tnt_object* o = object_alloc (MC_OBJECT, 1/*USE REF CNT*/, tbuf_len (&b));
 	memcpy (o->data, b.ptr, tbuf_len (&b));
-	object_incr_ref (o);
+	object_incr_ref_autorelease (o);
 
 	//
 	// Созданная версия объекта
 	//
 	return o;
-}
-
-/**
- * @brief Захватить дополнительную ссылку на объект
- */
-static void
-mc_o_ref (struct tnt_object* _o)
-{
-	assert (_o);
-
-	switch (_o->type)
-	{
-		case MC_OBJECT:
-			object_incr_ref (_o);
-			break;
-
-		default:
-			panic ("%s: unknown tuple type:%"PRIu8, __func__, _o->type);
-			break;
-	}
-}
-
-/**
- * @brief Функция, обратная mc_o_new для удаления версии объекта
- */
-static void
-mc_o_unref (struct tnt_object* _o)
-{
-	assert (_o);
-
-	switch (_o->type)
-	{
-		case MC_OBJECT:
-			object_decr_ref (_o);
-			break;
-
-		default:
-			panic ("%s: unknown tuple type:%"PRIu8, __func__, _o->type);
-			break;
-	}
 }
 
 /**
@@ -1804,7 +1749,7 @@ memcached_free_idx (CStringHash* _index, u32 _blimit)
 		[_index iterator_init];
 		struct tnt_object* o = [_index iterator_next];
 		[_index remove:o];
-		mc_o_unref (o);
+		object_decr_ref (o);
 	}
 
 	//
@@ -1901,7 +1846,7 @@ memcached_bytesUsage (Memcached* _self, struct tnt_object* _obj, int _sign)
 }
 
 /**
- * @brief Восстановление данных в индексе из журнала
+ * @brief Восстановление данных в кэше из журнала
  */
 static void
 memcached_addOrReplaceOneOnly (Memcached* _self, struct MC_Object* _m)
@@ -1914,7 +1859,7 @@ memcached_addOrReplaceOneOnly (Memcached* _self, struct MC_Object* _m)
 	//
 	struct tnt_object* oo = [_self->m_index find:mc_o_key (_m)];
 	if (oo && (oo->flags&(LOCKED|YIELD)))
-		panic ("%s: object with key %s is locked", __func__, mc_o_key (_m));
+		panic ("%s: object with key '%s' is locked", __func__, mc_o_key (_m));
 
 	//
 	// Новая версия объекта
@@ -1926,6 +1871,7 @@ memcached_addOrReplaceOneOnly (Memcached* _self, struct MC_Object* _m)
 	//
 	// Добавляем или заменяем объект в индексе
 	//
+	object_incr_ref (no);
 	[_self->m_index replace:no];
 	memcached_bytesUsage (_self, no, +1);
 
@@ -1935,12 +1881,12 @@ memcached_addOrReplaceOneOnly (Memcached* _self, struct MC_Object* _m)
 	if (oo)
 	{
 		memcached_bytesUsage (_self, oo, -1);
-		mc_o_unref (oo);
+		object_decr_ref (oo);
 	}
 }
 
 /**
- * @brief Удаление данных из индекса при восстановление из журнала
+ * @brief Удаление данных из кэша при восстановление из журнала
  *
  * Используется только при загрузке из журнала старых версий команды удаления.
  * В новых журналах используется только команда add_or_replace с использованием
@@ -1978,16 +1924,17 @@ memcached_eraseOneOnly (Memcached* _self, const char* _key)
 	// Заменяем объект в индексе на новую версию с указанием, что объект
 	// удалён
 	//
+	object_incr_ref (no);
 	[_self->m_index replace:no];
 	memcached_bytesUsage (_self, no, +1);
 
 	//
-	// Удаляем из памяти предыдущую версию объекта, если она была
+	// Удаляем предыдущую версию объекта, если она была
 	//
 	if (oo)
 	{
 		memcached_bytesUsage (_self, oo, -1);
-		mc_o_unref (oo);
+		object_decr_ref (oo);
 	}
 }
 
@@ -2030,12 +1977,14 @@ memcached_flushAllOnly (Memcached* _self)
  * @param[in] _nos массив указателей на новые версии объектов. Если новой версии
  *                 нет, то соответствующий указатель должен быть равен NULL. В
  *                 этом случае для данного объекта никаких операций не
- *                 выполняется
+ *                 выполняется, а соответствующая предыдущая версия объекта из
+ *                 кэша не удаляется (даже блокировка на предыдущую версию
+ *                 объекта в этом случае не захватывается).
  *
  * Версии будут либо все успешно заменены либо операция целиком не состоится.
- * При вызове данной функции принимается, что ей передаётся владение объектами
- * @a _nos, так что вызывающая функция никакие ссылки чистить не должна, всё
- * будет очищено в данной функции есть ошибка или её нет.
+ * При успехе данная функция захватит ссылки для всех версий из @a _nos и
+ * освободит ссылки для всех версий из @a _oos после их удаления из кэша.
+ * Так же будет скорректирован объём используемой кэшем памяти.
  */
 static void
 memcached_addOrReplace (Memcached* _self, u16 _ocount, struct tnt_object* _oos[], struct tnt_object* _nos[])
@@ -2089,7 +2038,7 @@ memcached_addOrReplace (Memcached* _self, u16 _ocount, struct tnt_object* _oos[]
 		}
 
 		//
-		// Пишем данные о новых версиях объектов в журнал
+		// Пишем данные о новых версиях объектов в журнал одной записью
 		//
 		if ((tbuf_len (&b) > 0) && ![[_self shard] submit:mc_add_or_replace|TAG_WLOG len:tbuf_len (&b) data:b.ptr])
 			iproto_raise (ERR_CODE_UNKNOWN_ERROR, "can't submit to WLOG");
@@ -2102,29 +2051,30 @@ memcached_addOrReplace (Memcached* _self, u16 _ocount, struct tnt_object* _oos[]
 			if (_nos[j])
 			{
 				//
-				// Добавляем новую версию объекта в индекс (блокировать её нет
+				// Добавляем новую версию объекта в кэш (блокировать её нет
 				// необходимости, так как далее по коду она не используется и
 				// другие соединения могут её модифицировать сразу после
 				// добавления как угодно). Предыдущая версия объекта будет
-				// удалена из индекса автоматически, если она есть
+				// удалена из кэша автоматически, если она есть
 				//
+				object_incr_ref (_nos[j]);
 				[_self->m_index replace:_nos[j]];
 				memcached_bytesUsage (_self, _nos[j], +1);
 
 				//
-				// Если в индексе была предыдущая версия объекта, то разблокируем
-				// её и удаляем из памяти, она больше не нужна
+				// Если в кэше была предыдущая версия объекта, то разблокируем
+				// её и удаляем из кэша, она больше не нужна
 				//
 				if (_oos[j])
 				{
 					object_unlock (_oos[j]);
 					memcached_bytesUsage (_self, _oos[j], -1);
-					mc_o_unref (_oos[j]);
+					object_decr_ref (_oos[j]);
 				}
 			}
 		}
 	}
-	@catch (id e)
+	@catch (id)
 	{
 		//
 		// При ошибке разблокируем все предыдущие версии объектов, которые были
@@ -2132,19 +2082,14 @@ memcached_addOrReplace (Memcached* _self, u16 _ocount, struct tnt_object* _oos[]
 		// сработает и при выбросе исключения при блокировке объектов, будут
 		// разблокированы только успешно заблокированные объекты)
 		//
+		// Память от новых объектов не чистим, они будут удалены автоматически
+		// при сборке мусора, так как в кэш они не добавлены и ссылки на них не
+		// захвачены
+		//
 		for (int j = 0; j < i; ++j)
 		{
 			if (_oos[j] && _nos[j])
 				object_unlock (_oos[j]);
-		}
-
-		//
-		// ... и удаляем все новые версии объектов
-		//
-		for (int j = 0; j < _ocount; ++j)
-		{
-			if (_nos[j])
-				mc_o_unref (_nos[j]);
 		}
 
 		//
@@ -3020,11 +2965,11 @@ memcached_balancer (va_list _ap)
 		if (!config || config->read_only)
 			continue;
 		//
-		// Захватываем ссылку на конфигурацию. Это нужно сделать, так как
-		// конфигурация может быть перезагружена пока данная функция будет
-		// работать
+		// Захватываем ссылку на конфигурацию с последующим автоосвобождением
+		// при сборке мусора. Это нужно сделать, так как конфигурация может
+		// быть перезагружена пока данная функция будет работать
 		//
-		object_incr_ref (memcached_config_o (config));
+		object_incr_ref_autorelease (memcached_config_o (config));
 
 		//
 		// Собственный идентификатор шарда
@@ -3094,16 +3039,23 @@ memcached_balancer (va_list _ap)
 			u16 sidx = memcached_config_sidx (config, m);
 
 			//
-			// Запихиваем локальную ссылку на версию объекта в буфер по
-			// соответствующему индексу шарда если объект был перемещён или
-			// данный инстанс является лидером данного шарда или если объект
-			// должен располагаться на данном шарде (только в этих случаях
-			// данный инстанс должен данный объект как-то обрабатывать на
-			// следующих этапах)
+			// Если объект был перемещён или данный инстанс является лидером
+			// данного шарда или если объект должен располагаться на данном
+			// шарде (только в этих случаях данный инстанс должен данный объект
+			// как-то обрабатывать на следующих этапах)
 			//
 			if (mc_o_moved (m) || self_is_leader || (config->sids[sidx] == self_id))
 			{
-				mc_o_ref (o_mc_get (m));
+				//
+				// Захватываем ссылку на объект с последующим автоматическим
+				// освобождением при сборке мусора в fiber_gc
+				//
+				object_incr_ref_autorelease (o_mc_get (m));
+
+				//
+				// Запихиваем указатель на версию объекта в буфер, соответствующий
+				// шарду, на котором должна храниться версия объекта
+				//
 				tbuf_append (&sbufs[sidx], &m, sizeof (m));
 				++sbufs_count[sidx];
 			}
@@ -3175,14 +3127,11 @@ memcached_balancer (va_list _ap)
 					//
 					[self->m_index remove:o];
 					memcached_bytesUsage (self, o, -1);
-					mc_o_unref (o);
+					object_decr_ref (o);
 
 					//
-					// Освобождаем локальную ссылку на версию
-					//
-					mc_o_unref (o);
-					//
-					// ... и удаляем её из буфера
+					// ... и удаляем её из буфера (из памяти вычистится при
+					// сборке мусора)
 					//
 					--sbufs_count[j];
 					oos[k] = NULL;
@@ -3285,11 +3234,10 @@ memcached_balancer (va_list _ap)
 						[e release];
 						continue;
 					}
-					@catch (id e)
+					@catch (id)
 					{
 						say_warn ("%s: shard:%"PRIu16" store on shard:%"PRIu16" 'unknown error', retry later",
 								  __func__, self_id, config->sids[j]);
-						[e free];
 						continue;
 					}
 
@@ -3373,11 +3321,10 @@ memcached_balancer (va_list _ap)
 						[e release];
 						continue;
 					}
-					@catch (id e)
+					@catch (id)
 					{
 						say_error ("%s: local store on shard:%"PRIu16" for shard:%"PRIu16" 'unknown error', retry later",
 								   __func__, self_id, config->sids[j]);
-						[e free];
 						continue;
 					}
 				}
@@ -3400,43 +3347,9 @@ memcached_balancer (va_list _ap)
 		}
 
 		//
-		// Всё, что получилось, с данными сделали, можно освобождать захваченные
-		// версии объектов. Если они были заменены в кэше, то это приведёт к их
-		// окончательному удалению, а если нет, то они просто останутся в кэше
-		//
-		for (u16 j = 0; j < config->scount; ++j)
-		{
-			//
-			// Если буфер пуст, то ничего делать не нужно
-			//
-			if (sbufs_count[j] == 0)
-				continue;
-
-			//
-			// Собранные для данного шарда объекты
-			//
-			struct MC_Object** oos = (struct MC_Object**)sbufs[j].ptr;
-			//
-			// ... и их количество (включая NULL)
-			//
-			int ocount = tbuf_len (&sbufs[j])/sizeof (struct MC_Object*);
-
-			//
-			// Освобождаем локальные ссылки на версии объектов
-			//
-			for (u16 k = 0; k < ocount; ++k)
-			{
-				if (oos[k])
-					mc_o_unref (o_mc_get (oos[k]));
-			}
-		}
-
-		//
-		// Освобождаем ссылку на конфигурацию
-		//
-		object_decr_ref (memcached_config_o (config));
-		//
-		// Чистим использованную память
+		// Освобождаем захваченные ссылки и чистим использованную память. Если
+		// версии объектов были заменены в кэше на новые или удалены из кэша,
+		// то это приведёт к автоматическому удалению объектов из памяти
 		//
 		fiber_gc ();
 	}
@@ -3590,10 +3503,9 @@ apply:(u16)_tag len:(u32)_len data:(const void*)_data
 
 		[self apply:shard_state|TAG_SYS len:sizeof (SHARD_STATE_INVALID) data:&SHARD_STATE_INVALID];
 	}
-	@catch (id e)
+	@catch (id)
 	{
 		say_error ("%s:%s", __func__, "unknown error");
-		[e free];
 
 		[self apply:shard_state|TAG_SYS len:sizeof (SHARD_STATE_INVALID) data:&SHARD_STATE_INVALID];
 	}
@@ -4754,6 +4666,10 @@ memcached_handler (va_list _ap)
 	// может быть перезагружена без сброса соединения с клиентом и ссылка
 	// нужна, чтобы инстанс не упал когда конфигурация будет изменена
 	//
+	// Захват с помощью autorelease не делаем, так как нужно, чтобы данная
+	// ссылка существовала вне завимимости от сборки мусора. Это конечно
+	// потеря памяти при использовании fiber_destroy_all, но незначительная
+	//
 	object_incr_ref (memcached_config_o (config));
 
 	//
@@ -4913,10 +4829,9 @@ memcached_handler (va_list _ap)
 		say_warn ("%s:%s", __func__, e->reason);
 		[e release];
 	}
-	@catch (id e)
+	@catch (id)
 	{
 		say_warn ("%s:%s", __func__, "unknown error");
-		[e free];
 	}
 	@finally
 	{
