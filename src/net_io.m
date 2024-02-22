@@ -173,13 +173,17 @@ netmsg_release (struct netmsg* _m, int _from, int _count)
 		if (!_m->ref[i])
 			continue;
 
+		//
+		// Ссылки на объекты LUA пропускаем, их почистим отдельно с помощью
+		// LUA-функции
+		//
 		if (_m->ref[i] & 1)
 		{
 			have_lua_refs = 1;
 		}
 		else
 		{
-#ifdef OCT_OBJECT
+#if OCT_OBJECT
 			object_decr_ref ((struct tnt_object*)_m->ref[i]);
 #else
 			abort ();
@@ -187,6 +191,10 @@ netmsg_release (struct netmsg* _m, int _from, int _count)
 		}
 	}
 
+	//
+	// Если в списке были найдены LUA-объекты, то их надо почистить с
+	// вызовом LUA-функции
+	//
 	if (have_lua_refs)
 	{
 #if CFG_lua_path
@@ -415,7 +423,17 @@ net_add_ref_iov (struct netmsg_head* _h, uintptr_t _obj, const void* _buf, size_
 void
 net_add_obj_iov (struct netmsg_head* _o, struct tnt_object* _obj, const void* _buf, size_t _len)
 {
-	//assert(((uintptr_t)_obj & 1) == 0); // will work because sizeof(gc_oct_object->refs) == 4
+	//
+	// Проверяем, что объект задан и это не ссылка на объект, захваченная в
+	// LUA-скрипте (у таких ссылок всегда установлен младший бит)
+	//
+	// FIXME: комментарий от Юры: will work because sizeof(gc_oct_object->refs) == 4
+	//        Я так понимаю что-то с выравниванием в памяти, которое гарантирует,
+	//        что для объектов, для которых первое поле 4 байта начальный адрес
+	//        всегда будет кратен sizeof (gc_oct_object->refs) == 4 и поэтому
+	//        для них младший бит адреса всегда будет равен 0
+	//
+	assert (_obj && (((uintptr_t)_obj & 1) == 0));
 
 	object_incr_ref (_obj);
 	net_add_ref_iov (_o, (uintptr_t)_obj, _buf, _len);
@@ -423,16 +441,19 @@ net_add_obj_iov (struct netmsg_head* _o, struct tnt_object* _obj, const void* _b
 #endif
 
 void
-netmsg_verify_ownership(struct netmsg_head *h)
+netmsg_verify_ownership (struct netmsg_head* _h)
 {
-	struct netmsg *m;
-
-	TAILQ_FOREACH(m, &h->q, link)
-		for (int i = 0; i < m->count; i++)
-			if (m->ref[i] != 0)
-				assert(!palloc_owner(m->pool, m->iov[i].iov_base));
+	struct netmsg* m;
+	TAILQ_FOREACH (m, &_h->q, link)
+	{
+		for (int i = 0; i < m->count; ++i)
+		{
+			if (m->ref[i])
+				assert (!palloc_owner (m->pool, m->iov[i].iov_base));
 			else
-				assert(palloc_owner(m->pool, m->iov[i].iov_base));
+				assert (palloc_owner (m->pool, m->iov[i].iov_base));
+		}
+	}
 }
 
 int

@@ -39,6 +39,10 @@
 #include <third_party/luajit/src/lualib.h>
 #include <third_party/luajit/src/lauxlib.h>
 
+#if !OCT_OBJECT
+#error "This module can be build only with OCT_OBJECT macro defined to 1"
+#endif
+
 struct tnt_object *
 object_alloc (u8 _type, int _gc, size_t _size)
 {
@@ -94,12 +98,19 @@ object_incr_ref (struct tnt_object* _obj)
 void
 object_incr_ref_autorelease (struct tnt_object* _obj)
 {
+	//
+	// Объект должен быть размещён по адресу, выровненному по двум байтам
+	//
 	struct gc_oct_object* gco = container_of (_obj, struct gc_oct_object, obj);
-
+	assert (((uintptr_t)gco & 1) == 0);
 	assert ((gco->refs + 1) > 0);
-
 	++gco->refs;
 
+	//
+	// Чтобы указать, что для заданного объекта при освобождении нужно
+	// использовать object_decr_ref (o), а не [o release] устанавливаем
+	// младший бит адреса
+	//
 	autorelease ((id)((uintptr_t)_obj | 1));
 }
 
@@ -175,6 +186,5 @@ object_unlock(struct tnt_object *obj)
 		}
 	}
 }
-
 
 register_source()

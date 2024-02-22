@@ -146,8 +146,17 @@ void fiber_init (const char* _sched_name);
 struct Fiber* fiber_create (const char *_name, void (*_f)(va_list va), ...);
 
 /**
- * @brief Принудительно прервать все нити, кроме той, которая вызвала данную
- *        функцию и псевдо-нити диспетчеризации событий
+ * @brief Принудительно "прервать" все нити, кроме той, которая вызвала данную
+ *        функцию и псевдо-нити диспетчера событий
+ *
+ * Прерывание очень "грязное", освобождаются только ресурсы, о которых "знает"
+ * подсистема управления нитями. Не освобождается память, распределённая внутри
+ * нитей помимо fiber->pool и fiber->autorelease, не останавливаются события
+ * (хотя сами события могут быть удалены вместе со стеком). Поэтому после вызова
+ * данной функции нельзя возвращать управление в основной цикл обработки событий
+ * (то есть нельзя использовать yield, fiber_sleep и аналогичные), так как это
+ * приведёт к падению программы. Завершаться процедура, вызвавшая данную функцию,
+ * должна только через вызов _exit.
  */
 void fiber_destroy_all ();
 
@@ -163,7 +172,7 @@ void* fiber_yield (void);
 	({                                                                                  \
 		Fiber* __0_callee = _callee;                                                    \
 		void*  __0_w      = _w;                                                         \
-		say_info ("resume: %i/%s -> %i/%s arg:%p",                                     \
+		say_info ("resume: %i/%s -> %i/%s arg:%p",                                      \
 					fiber->fid, fiber->name, __0_callee->fid, __0_callee->name, __0_w); \
 		fiber_resume (__0_callee, __0_w);                                               \
 	})
@@ -174,7 +183,7 @@ void* fiber_yield (void);
 					fiber->fid, fiber->name,                  \
 					fiber->caller->fid, fiber->caller->name); \
 		void* yield_ret = fiber_yield ();                     \
-		say_info ("yield: return arg:%p", yield_ret);        \
+		say_info ("yield: return arg:%p", yield_ret);         \
 		yield_ret;                                            \
 	})
 #else

@@ -23,7 +23,6 @@
  * OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
  * SUCH DAMAGE.
  */
-
 #ifndef OCTOPUS_H
 #define OCTOPUS_H
 
@@ -32,6 +31,13 @@
 #include <stdbool.h>
 
 #include <cfg/octopus.h>
+
+#ifdef OCT_OBJECT
+enum tnt_object_flags {
+	LOCKED = 0x1,
+	GHOST = 0x2,
+	YIELD = 0x4
+};
 
 struct tnt_object {
 	uint8_t type: 4;
@@ -43,6 +49,33 @@ struct gc_oct_object {
 	int32_t refs;
 	struct tnt_object obj;
 };
+
+struct tnt_object *object_alloc(u8 type, int gc, size_t size);
+void object_ref(struct tnt_object *obj, int count);
+void object_incr_ref(struct tnt_object *obj);
+void object_incr_ref_autorelease(struct tnt_object *obj);
+void object_decr_ref(struct tnt_object *obj);
+void object_lock(struct tnt_object *obj);
+void object_yield(struct tnt_object *obj);
+void object_unlock(struct tnt_object *obj);
+
+#ifndef OBJECT_FUN_INLINE
+# if __GNUC__ && !__GNUC_STDC_INLINE__
+#  define OBJECT_FUN_INLINE extern inline
+# else
+#  define OBJECT_FUN_INLINE inline
+# endif
+#endif
+OBJECT_FUN_INLINE bool object_ghost(const struct tnt_object *obj)
+{
+	return obj->flags & GHOST;
+}
+OBJECT_FUN_INLINE int object_type(const struct tnt_object *obj)
+{
+	return obj->type;
+}
+
+#endif
 
 /**
  * @brief Состояния инициализации модуля
@@ -164,37 +197,6 @@ unsigned tnt_uptime(void);
 
 char **init_set_proc_title(int argc, char **argv);
 void set_proc_title(const char *format, ...);
-
-struct tnt_object *object_alloc(u8 type, int gc, size_t size);
-void object_ref(struct tnt_object *obj, int count);
-void object_incr_ref(struct tnt_object *obj);
-void object_incr_ref_autorelease(struct tnt_object *obj);
-void object_decr_ref(struct tnt_object *obj);
-void object_lock(struct tnt_object *obj);
-void object_yield(struct tnt_object *obj);
-void object_unlock(struct tnt_object *obj);
-
-enum tnt_object_flags {
-	LOCKED = 0x1,
-	GHOST = 0x2,
-	YIELD = 0x4
-};
-
-#ifndef OBJECT_FUN_INLINE
-# if __GNUC__ && !__GNUC_STDC_INLINE__
-#  define OBJECT_FUN_INLINE extern inline
-# else
-#  define OBJECT_FUN_INLINE inline
-# endif
-#endif
-OBJECT_FUN_INLINE bool object_ghost(const struct tnt_object *obj)
-{
-	return obj->flags & GHOST;
-}
-OBJECT_FUN_INLINE int object_type(const struct tnt_object *obj)
-{
-	return obj->type;
-}
 
 void zero_io_collect_interval();
 void unzero_io_collect_interval();

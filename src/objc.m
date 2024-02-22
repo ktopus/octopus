@@ -272,7 +272,13 @@ release
 - (id)
 autorelease
 {
-	autorelease(self);
+	//
+	// Гарантируем, что объект размещён по адресу, выровненному по двум
+	// байтам
+	//
+	assert (((uintptr_t)self & 1) == 0);
+
+	autorelease (self);
 	return self;
 }
 

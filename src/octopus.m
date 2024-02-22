@@ -111,6 +111,8 @@ zero_io_collect_interval()
 void
 unzero_io_collect_interval()
 {
+	assert (fiber == sched);
+
 	if (--io_collect_zeroers == 0)
 		ev_set_io_collect_interval(cfg.io_collect_interval);
 }

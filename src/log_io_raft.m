@@ -417,7 +417,7 @@ struct log_entry
 		[e release]; \
 		return; \
 	} \
-	@catch (id e) \
+	@catch (id) \
 	{ \
 		Raft* _0_self  = (__self); \
 		u16   _0_flags = (__flags); \
@@ -425,7 +425,6 @@ struct log_entry
 		say_error ("%s: shard:%"PRIu16" invalid with reason: '%s'", __func__, _0_self->m_id, \
 				   "unknown error"); \
 		RAFT_APPLY_STATE (_0_self, _0_flags, SHARD_STATE_INVALID); \
-		[e free]; \
 		return; \
 	}
 

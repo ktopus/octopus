@@ -257,23 +257,32 @@ void
 lua_fiber_init (struct Fiber* _fiber)
 {
 	//
-	// Создаём основную виртуальную LUA-машину, если её ещё нет
+	// Если отсутствует, то инициализируем корневую LUA-машину
 	//
 	if (!root_L)
 	{
+		//
+		// Создаём корневую LUA-машину
+		//
 		root_L = luaL_newstate ();
-		lua_atpanic (root_L, luaO_error);
-		assert (root_L != NULL);
+		assert (root_L);
+
+		//
+		// В процессе начальной инициализации LUA все ошибки считаем фатальными
+		//
+		lua_atpanic (root_L, luaO_panic);
 	}
 
 	//
 	// В качестве виртуальных LUA-машин для отдельных нитей используем
-	// потоки в основной LUA-машине
+	// "потоки" в основной LUA-машине. Это позволяет разделять глобальные
+	// функции и данные между нитями
 	//
 	_fiber->L = lua_newthread (root_L);
 
 	//
-	// Имя виртуальной LUA-машины, связанной с нитью
+	// Имя виртуальной LUA-машины, связанной с данной нитью регистрируем в
+	// глобальной виртуальной машине
 	//
 	char lua_reg_name[16];
 	{
@@ -284,39 +293,59 @@ lua_fiber_init (struct Fiber* _fiber)
 }
 
 void
-luaO_init()
+luaO_init ()
 {
-	struct lua_State *L = root_L;
+	assert (root_L);
+	assert (sched && fiber && (sched == fiber));
 
-	/* any lua error during initial load is fatal */
-	lua_atpanic(L, luaO_panic);
+	//
+	// Инициализация базовых LUA-библиотек
+	//
+	luaL_openlibs (root_L);
 
-	luaL_openlibs(L);
-	lua_register(L, "print", luaO_print);
+	//
+	// Глобальная функция печати в лог
+	//
+	lua_register (root_L, "print", luaO_print);
 
-	luaO_openfiber(L);
+	//
+	// Регистрируем функции управления потоками
+	//
+	luaO_openfiber (root_L);
 
-	if (cfg.lua_path != NULL) {
-		lua_getglobal(L, "package");
-		lua_pushstring(L, cfg.lua_path);
-		lua_setfield(L, -2, "path");
-		lua_pop(L, 1);
+	//
+	// Если в конфигурации заданы пути поиска LUA-скриптов, то настраиваем их
+	//
+	if (cfg.lua_path)
+	{
+		lua_getglobal (root_L, "package");
+		lua_pushstring (root_L, cfg.lua_path);
+		lua_setfield (root_L, -2, "path");
+		lua_pop (root_L, 1);
 	}
 
-	lua_getglobal(L, "os");
-	lua_pushcfunction(L, luaO_os_ctime);
-	lua_setfield(L, -2, "ctime");
-	lua_pop(L, 1);
+	lua_getglobal (root_L, "os");
+	lua_pushcfunction (root_L, luaO_os_ctime);
+	lua_setfield (root_L, -2, "ctime");
+	lua_pop (root_L, 1);
 
-	lua_pushcfunction(L, luaO_traceback);
-	lua_getglobal(L, "require");
-	lua_pushliteral(L, "prelude");
-	if (lua_pcall(L, 1, 0, -3))
-		panic("lua_pcall() failed: %s", lua_tostring(L, -1));
+	//
+	// Запускаем LUA-скрипт src-lua/prelude.lua
+	//
+	lua_pushcfunction (root_L, luaO_traceback);
+	lua_getglobal (root_L, "require");
+	lua_pushliteral (root_L, "prelude");
+	if (lua_pcall (root_L, 1, 0, -3))
+		panic ("lua_pcall failed: %s", lua_tostring (root_L, -1));
 
-	luaO_traceback_i = luaL_ref(L, LUA_REGISTRYINDEX);
+	luaO_traceback_i = luaL_ref (root_L, LUA_REGISTRYINDEX);
 
-	lua_atpanic(L, luaO_error);
+	//
+	// После загрузки базового функционала можно настроить в качестве
+	// реакции на ошибку выброс исключения, которая не останавливает
+	// работу инстанса
+	//
+	lua_atpanic (root_L, luaO_error);
 }
 
 int

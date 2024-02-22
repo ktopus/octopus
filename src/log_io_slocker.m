@@ -210,7 +210,7 @@ slocker_worker (va_list _ap _unused_)
 		{
 			panic ("%s: unexpected exception: %s", __func__, [e reason]);
 		}
-		@catch (id e)
+		@catch (id)
 		{
 			panic ("%s: unexpected exception: %s", __func__, "unknown");
 		}

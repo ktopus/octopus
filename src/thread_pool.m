@@ -458,9 +458,8 @@ thread_loop: (thread_pool_waiter*) waiter
 		@try {
 			[self perform_request: request->req.arg];
 		}
-		@catch (id e) {
+		@catch (id) {
 			say_error("thread loop catched an error");
-			[e release];
 		}
 		fiber_gc();
 	}

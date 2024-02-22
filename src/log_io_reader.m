@@ -2237,11 +2237,6 @@ free
 	reader_remote_close (self);
 
 	//
-	// Убираем функцию копирования данных буфера в новый пул
-	//
-	palloc_unregister_gc_root (m_rbuf_pool, &m_rbuf);
-
-	//
 	// Удаляем пул памяти, он больше не нужен
 	//
 	palloc_destroy_pool (m_rbuf_pool);
@@ -2638,10 +2633,9 @@ fetch
 
 		reader_state_add (self, XLOG_READER_STATE_FAIL);
 	}
-	@catch (id e)
+	@catch (id)
 	{
 		say_error ("%s:%s", __func__, "unknown error");
-		[e free];
 
 		reader_state_add (self, XLOG_READER_STATE_FAIL);
 	}

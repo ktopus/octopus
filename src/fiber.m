@@ -60,7 +60,19 @@
 
 SLIST_HEAD(SFiber, Fiber);
 
+/**
+ * @brief Полный список нитей, запущенных в рамках потока
+ */
 static struct SFiber g_fibers;
+
+/**
+ * @brief Список свободных для использования нитей
+ *
+ * @todo Даже неиспользуемые нити занимают память под стек, поэтому стоит,
+ *       наверное, периодически чистить данный список при превышении ими
+ *       некоторого количества. Это нельзя делать из самих этих нитей, а
+ *       только извне, например из функции, запускаемой по таймеру.
+ */
 static struct SFiber g_fibers_zombie;
 
 struct Fiber* sched = nil;
@@ -264,6 +276,8 @@ fiber_wake_zero_io_collect_interval ()
 static void
 fiber_wake_unzero_io_collect_interval_disable (ev_check* ev _unused_, int events _unused_)
 {
+	assert (fiber == sched);
+
 	g_wake_unzero_io_collect_interval_sent = 1;
 }
 
@@ -567,7 +581,7 @@ wait_for_child (pid_t _pid)
 static void
 register_fid (struct Fiber* _fiber)
 {
-	mh_i32_put(g_fibers_registry, _fiber->fid, _fiber, NULL);
+	mh_i32_put (g_fibers_registry, _fiber->fid, _fiber, NULL);
 }
 
 /**
@@ -576,14 +590,14 @@ register_fid (struct Fiber* _fiber)
 static void
 unregister_fid (struct Fiber* _fiber)
 {
-	mh_i32_remove(g_fibers_registry, _fiber->fid, NULL);
+	mh_i32_remove (g_fibers_registry, _fiber->fid, NULL);
 }
 
 /**
  * @brief Получить указатель на нить по её идентификатору
  */
 static struct Fiber*
-fid2fiber (int _fid)
+fid2fiber (uint32_t _fid)
 {
 	u32 k = mh_i32_get (g_fibers_registry, _fid);
 	if (k == mh_end (g_fibers_registry))
@@ -592,58 +606,197 @@ fid2fiber (int _fid)
 }
 
 /**
- * @brief Инициализация нити
- *
- * Данная инициализация должна выполняться как для заново созданных нитей, так и
- * для нитей, извлечённых из пула zombie.
+ * @brief Выполнить автоматическое освобождение заданного объекта в зависимости
+ *        от способа его регистрации
  */
 static void
-fiber_alloc (struct Fiber* _fiber)
+autorelease_object (id _o)
 {
-	if (!_fiber->pool)
-		_fiber->pool = palloc_create_pool ((struct palloc_config){.name = _fiber->name});
+	assert (_o);
 
-	if (!_fiber->autorelease.current)
+#if OCT_OBJECT
+	//
+	// Если установлен младший бит адреса, то нужно его убрать и использовать
+	// функцию освобождения для gc_oct_object, так как это не объект Objective-C
+	//
+	uintptr_t p = (uintptr_t)_o;
+	if (p & 1)
 	{
-		_fiber->autorelease.current  = &_fiber->autorelease.top;
-		_fiber->autorelease.top.prev = &_fiber->autorelease.top;
+		p &= ~(uintptr_t)1;
+		struct tnt_object* o = (void*)p;
+
+		object_decr_ref (o);
+	}
+	else
+#endif
+	{
+		[_o release];
+	}
+}
+
+/**
+ * @brief Освободить объекты в заданном блоке до заданной позиции включительно
+ */
+static void
+autorelease_chain_to (struct autorelease_chain* _c, u32 _pos)
+{
+	assert (_c);
+	assert (_c->cnt <= nelem (_c->objs));
+	assert (_c->cnt >= _pos);
+
+	while (_c->cnt > _pos)
+	{
+		@try
+		{
+			autorelease_object (_c->objs[--_c->cnt]);
+		}
+		@catch (Error* e)
+		{
+			panic_exc_fmt (e, "%s: exception '%s' during autorelease", __func__, [e reason]);
+		}
+		@catch (id)
+		{
+			panic ("%s: unknown exception during autorelease", __func__);
+		}
+	}
+}
+
+/**
+ * @brief Выполнить освобождение объектов из списка автоосвобождения нити до
+ *        заданной точки
+ */
+static void
+autorelease_for (struct Fiber* _f, struct autorelease_pool* _pool)
+{
+	assert (_f);
+	assert (_pool);
+
+	//
+	// Сначала полностью освобождаем все блоки, которые были созданы после
+	// заданной точки
+	//
+	for (struct autorelease_chain* c = _f->autorelease.current; c != _pool->chain; c = _f->autorelease.current)
+	{
+		//
+		// Здесь проверяем, что мы не упёрлись в начало списка блоков так и
+		// не найдя заданной в @a _pool отметки. Это значит, что отметка была
+		// сделана не для заданной нити
+		//
+		// Для того, чтобы эта проверка гарантировала, что отметка @a _pool
+		// задана для данной нити нужно, чтобы autorelease.top.prev указывала
+		// на autorelease.top (см. fiber_reset)
+		//
+		assert (c != &_f->autorelease.top);
+
+		//
+		// Исключаем блок из списка блоков нити
+		//
+		_f->autorelease.current = c->prev;
+
+		//
+		// Освобождаем все объекты из блока
+		//
+		autorelease_chain_to (c, 0);
+
+		//
+		// Удаляем сам блок
+		//
+		free (c);
 	}
 
+	//
+	// Освобождаем объекты в текущем блоке нити, которые были созданы после
+	// заданной точки в нём
+	//
+	autorelease_chain_to (_f->autorelease.current, _pool->pos);
+}
+
+/**
+ * @brief Установить нить в начальное состояние
+ *
+ * Выполняет начальную инициализацию и сброс памяти для нити. Используется
+ * и при создании новых нитей и при переводе нитей в режим "зомби".
+ */
+static void
+fiber_reset (struct Fiber* _f)
+{
+	//
+	// Инициализация пула памяти нити
+	//
+	if (!_f->pool)
+	{
+		struct palloc_config pool_cfg = {.name = _f->name};
+		_f->pool = palloc_create_pool (pool_cfg);
+	}
+
+	//
+	// Инициализация списка автоосвобождения объектов
+	//
+	if (!_f->autorelease.current)
+	{
+		_f->autorelease.top.prev = &_f->autorelease.top;
+		_f->autorelease.current  = &_f->autorelease.top;
+	}
+
+	//
+	// Инициализация интерпретаторов для нити
+	//
 #if CFG_lua_path
 	extern void lua_fiber_init (struct Fiber*);
-	if (!_fiber->L)
-		lua_fiber_init (_fiber);
+	if (!_f->L)
+		lua_fiber_init (_f);
 #endif
 #if CFG_caml_path
 	if (fiber->ML.last_retaddr == 0)
 		fiber->ML.last_retaddr = 1;
 #endif
 
-	prelease (_fiber->pool);
+	//
+	// Полностью чистим память нити
+	//
+	struct autorelease_pool top = {.chain = &_f->autorelease.top, .pos = 0};
+	autorelease_for (_f, &top);
+	prelease (_f->pool);
 }
 
 void
 fiber_gc ()
 {
-	autorelease_top ();
-
-	if (palloc_allocated (fiber->pool) < 128 * 1024)
-		return;
-
-	palloc_gc (fiber->pool);
+	struct autorelease_pool top = {.chain = &fiber->autorelease.top, .pos = 0};
+	autorelease_for (fiber, &top);
+	if (palloc_allocated (fiber->pool) > 128*1024)
+		palloc_gc (fiber->pool);
 }
 
+/**
+ * @brief Перевести нить в режим "зомби"
+ */
 static void
 fiber_zombificate (struct Fiber* _f)
 {
-	autorelease_top ();
+	assert (_f && _f->f && (_f->fid > 100));
+
+	//
+	// Полностью чистим ресурсы для заданной нити
+	//
+	fiber_reset (_f);
+
+	//
+	// Сбрасываем в начальные значения параметры запуска нити
+	//
 	palloc_name (_f->pool, "zombi_fiber");
 	_f->name = "zombi_fiber";
 	_f->f = NULL;
+
+	//
+	// Освобождаем идентификатор
+	//
 	unregister_fid (_f);
 	_f->fid = 0;
-	fiber_alloc (_f);
 
+	//
+	// Помещаем нить в список "зомби"
+	//
 	SLIST_INSERT_HEAD (&g_fibers_zombie, _f, zombie_link);
 }
 
@@ -652,9 +805,10 @@ fiber_loop (void* _data _unused_)
 {
 	for (;;)
 	{
-		assert (fiber);
-		assert (fiber->f);
-		assert (fiber->fid != 0);
+		//
+		// Изначально нить не должна быть "зомби"
+		//
+		assert (fiber && fiber->f && (fiber->fid > 100));
 
 		//
 		// Запускаем заданную нить. Нить должна сама перехватывать все
@@ -677,14 +831,13 @@ fiber_loop (void* _data _unused_)
 		}
 
 		//
-		// Помещаем нить в пул zombie
+		// Помещаем нить в список "зомби"
 		//
 		fiber_zombificate (fiber);
 
 		//
-		// Отдаём управление диспетчеру, он нас запустит снова, как только
-		// переведёт нас в разряд рабочих нитей. На assert гарантируем, что
-		// нас здесь может запустить только fiber_create
+		// Отдаём управление обратно. Продолжить выполнение данной нити может
+		// только fiber_create
 		//
 		void* w = yield ();
 		assert (w == g_fiber_create_dummy_msg);
@@ -708,10 +861,10 @@ fiber_create (const char* _name, void (*_f)(va_list va), ...)
 	else
 	{
 		new = [Fiber alloc];
-		if (!octopus_coro_create (&new->coro, fiber_loop, NULL))
+		if (!oc_coro_create (&new->coro, fiber_loop, NULL))
 			panic_syserror ("fiber_create");
 
-		fiber_alloc (new);
+		fiber_reset (new);
 		SLIST_INSERT_HEAD (&g_fibers, new, link);
 	}
 
@@ -721,12 +874,25 @@ fiber_create (const char* _name, void (*_f)(va_list va), ...)
 	palloc_name (new->pool, _name);
 
 	//
-	// fids from 0 to 100 are reserved
+	// Назначаем идентификатор нити
 	//
 	do
-		++g_last_used_fid;
-	while ((g_last_used_fid <= 100) || (fid2fiber (g_last_used_fid) != NULL));
+	{
+		//
+		// Идентификаторы от 0 до 100 зарезервированы
+		//
+		// Проверять нужно на каждом шаге, так как число идентификаторов
+		// хоть и велико, но конечно и возможен переход на 0
+		//
+		if (g_last_used_fid < 100)
+			g_last_used_fid = 100;
 
+		//
+		// Следующий идентификатор
+		//
+		++g_last_used_fid;
+	}
+	while (fid2fiber (g_last_used_fid) != NULL);
 	new->fid = g_last_used_fid;
 	register_fid (new);
 
@@ -739,15 +905,15 @@ fiber_create (const char* _name, void (*_f)(va_list va), ...)
 	va_end (new->ap);
 
 	//
-	// Проверяем, что нам вернули управление переводом запущенной нити в статус
-	// zombie. То есть вызванная функция сама не вызвала yield и нить по сути не
-	// запустилась, хотя и отработала
+	// Если функция, переданная нити, завершилась ни разу не отдав управление
+	// остановкой на yield (прямо или косвенно), то с точки зрения fiber_create
+	// нить не создалась
 	//
 	if (new->fid == 0)
 		return NULL;
 
 	//
-	// Новая нить запустилась и повисла где-то на ожидании событий
+	// Функция, переданная нити, где-то повисла на ожидании событий
 	//
 	return new;
 }
@@ -780,10 +946,16 @@ fiber_destroy_fake()
 void
 fiber_destroy_all ()
 {
+	//
+	// Переводим в режим "зомби" все активные нити, кроме вызвавшей данную
+	// функцию, чтобы максимально освободить ресурсы
+	//
 	Fiber* fb;
-	Fiber* tmp;
-	SLIST_FOREACH_SAFE (fb, &g_fibers, link, tmp)
+	SLIST_FOREACH (fb, &g_fibers, link)
 	{
+		//
+		// Нить-диспетчер не останавливается, так как её нет в списке g_fibers
+		//
 		assert (fb != sched);
 
 		//
@@ -793,24 +965,30 @@ fiber_destroy_all ()
 			continue;
 
 		//
-		// Не останавливаем нити --- диспетчеры событий
+		// Если нить активна, то переводим её в состояние "зомби". Это почистит
+		// память нити и поместит её в список "зомби"
 		//
-		// FIXME: вообще-то такие нити не добавляются в список нитей, так как
-		//        по сути являются представлением основного процесса. Так что
-		//        зачем нужна подобная проверка мне не понятно
+		if (fb->fid > 0)
+			fiber_zombificate (fb);
+	}
+
+	//
+	// Для всех "зомби"
+	//
+	while (!SLIST_EMPTY (&g_fibers_zombie))
+	{
 		//
-		// FIXME: раньше здесь была проверка на f->name && (strcmp (f->name, "sched") == 0),
-		//        но я не понял, нафига эта сложность нужна
+		// Извлекаем из списка "зомби" очередную нить
 		//
-//		if (fb == sched)
-//			continue;
+		Fiber* zmb = SLIST_FIRST (&g_fibers_zombie);
+		SLIST_REMOVE_HEAD (&g_fibers_zombie, zombie_link);
 
 		//
-		// Остальные нити останавливаем без передачи им управления
+		// Освобождаем все оставшиеся у нити ресурсы ресурсы
 		//
-		palloc_destroy_pool (fb->pool);
-		octopus_coro_destroy (&fb->coro);
-		[fb free];
+		palloc_destroy_pool (zmb->pool);
+		oc_coro_destroy (&zmb->coro);
+		[zmb free];
 	}
 }
 
@@ -973,21 +1151,46 @@ fiber_writev (int _fd, struct netmsg_head* _wbuf)
 void
 fiber_init (const char* _sched_name)
 {
+	say_debug ("%s: started", __func__);
+
 	SLIST_INIT (&g_fibers);
 	SLIST_INIT (&g_fibers_zombie);
 	TAILQ_INIT (&g_wake_list);
 
+	//
+	// Хэш для связи идентификаторов нитей с нитями
+	//
 	g_fibers_registry = mh_i32_init (xrealloc);
 
-	sched = [Fiber alloc];
-	sched->fid = 1;
-	sched->name = _sched_name ?: "sched";
+	//
+	// Создаём псевдо-нить, которая будет представлять основной поток, в
+	// котором будет работать диспетчер событий. Стеком данной нити является
+	// текущий стек потока, распределённый ему операционкой. Назначаем данную
+	// нить текущей
+	//
+	// В рамках инициализации базовой нити будет выполнена инициализация
+	// базовой инфраструктуры выполнения скриптов
+	//
+	// Идентификатор данной нити не регистрируется в g_fibers_registry, так
+	// как всё равно идентификаторы от 0 до 100 не используются и их не надо
+	// проверять
+	//
+	// fid == 0 индицирует "зомби" нить
+	//
+	fiber = sched = [Fiber alloc];
+	sched->fid    = 1;
+	sched->name   = _sched_name ?: "sched";
 	sched->ushard = -1;
-	fiber_alloc (sched);
+	fiber_reset (sched);
 
-	fiber = sched;
+	//
+	// Идентификаторы остальных нитей начинаются с 101
+	//
 	g_last_used_fid = 100;
 
+	//
+	// Настраиваем запуск функций обслуживания подсистемы
+	//
 	ev_prepare_init (&g_wake_up, (void*)fiber_wake_up);
 	ev_set_priority (&g_wake_up, -1);
 	ev_prepare_start (&g_wake_up);
@@ -996,6 +1199,11 @@ fiber_init (const char* _sched_name)
 	ev_check_init (&g_wake_unzero_io_collect_interval_check, (void*)fiber_wake_unzero_io_collect_interval_disable);
 	ev_check_start (&g_wake_unzero_io_collect_interval_check);
 
+	//
+	// Инициализация интерпретаторов выполняется в самом конце, так как там
+	// могут использоваться функции, которые требуют уже инициализированной
+	// подсистемы управления нитями
+	//
 #if CFG_lua_path
 	extern void luaO_init ();
 	luaO_init ();
@@ -1006,7 +1214,7 @@ fiber_init (const char* _sched_name)
 	fiber_caml_init ();
 #endif
 
-	say_debug ("fibers initialized");
+	say_debug ("%s: done", __func__);
 }
 
 struct Fiber*
@@ -1016,92 +1224,44 @@ current_fiber ()
 }
 
 //
-// ObjectiveC autorelease functions
+// Регистрация объекта для его автоосвобождения
 //
 id
 autorelease (id obj)
 {
-	struct autorelease_chain* chain = fiber->autorelease.current;
-	chain->objs[chain->cnt++] = obj;
-	if (chain->cnt == AUTORELEASE_CHAIN_CAPA)
-	{
-		chain = xcalloc (1, sizeof(*chain));
-		chain->prev = fiber->autorelease.current;
-		fiber->autorelease.current = chain;
-	}
-	return obj;
-}
+	//
+	// Объект не может быть распределён в памяти fiber->pool, так как это
+	// два взаимоисключающих механизма управления памятью
+	//
+	assert (!palloc_owner (fiber->pool, obj));
 
-static inline void
-object_release (id _obj)
-{
-#ifdef OCT_OBJECT
-	uintptr_t ptr = (uintptr_t)_obj;
-	if ((ptr & 1) != 0)
+	//
+	// Текущий блок в списке автоосвобождения объектов
+	//
+	struct autorelease_chain* current = fiber->autorelease.current;
+	assert (current->cnt <= nelem (current->objs));
+
+	//
+	// Если текущий блок полностью заполнен, то создаём новый и добавляем
+	// в начало списка (полную очистку нового блока гарантирует xcalloc)
+	//
+	if (current->cnt == nelem (current->objs))
 	{
-		ptr &= ~(uintptr_t)1;
-		struct tnt_object* tnt = (void*)ptr;
-		object_decr_ref (tnt);
+		struct autorelease_chain* c = xcalloc (1, sizeof (struct autorelease_chain));
+		c->prev = current;
+		current = c;
 	}
-	else
-#endif
-	{
-		[_obj release];
-	}
+
+	//
+	// Добавляем объект в следующую свободную позицию блока
+	//
+	return current->objs[current->cnt++] = obj;
 }
 
 void
 autorelease_pop (struct autorelease_pool* _pool)
 {
-	struct autorelease_chain* prev;
-	struct autorelease_chain* current = fiber->autorelease.current;
-
-	u32 i;
-	while (current != _pool->chain)
-	{
-		i = current->cnt;
-		while(i)
-		{
-			--i;
-			@try
-			{
-				object_release (current->objs[i]);
-			}
-			@catch(Error* e)
-			{
-				panic_exc (e);
-			}
-			@catch(id)
-			{
-				panic ("exception during autorelease");
-			}
-		}
-
-		fiber->autorelease.current = prev = current->prev;
-		assert (current != &fiber->autorelease.top);
-		free (current);
-		current = prev;
-	}
-
-	i = current->cnt;
-	while(i > _pool->pos)
-	{
-		--i;
-		@try
-		{
-			object_release (current->objs[i]);
-		}
-		@catch (Error* e)
-		{
-			panic_exc (e);
-		}
-		@catch (id)
-		{
-			panic("exception during autorelease");
-		}
-	}
-
-	current->cnt = i;
+	autorelease_for (fiber, _pool);
 }
 
 void
@@ -1136,31 +1296,24 @@ setError:(id)_err
 -(id)
 yield
 {
-	id res = nil;
-
-	if (wake_flag != 0)
-	{
-		fiber_wake_cancel (self);
-		res = wake;
-	}
-	else
-	{
+	id res = (wake != g_fiber_wake_nil) ? wake : nil;
+	if (!res)
 		res = yield ();
-	}
 
-	if (wake_flag == WAKE_VALUE)
+	fiber_wake_cancel (self);
+	switch (wake_flag)
 	{
-		wake_flag = 0;
-		return [res autorelease];
-	}
+		case WAKE_VALUE:
+			wake_flag = 0;
+			return [res autorelease];
 
-	if (wake_flag == WAKE_ERROR)
-	{
-		wake_flag = 0;
-		@throw res;
-	}
+		case WAKE_ERROR:
+			wake_flag = 0;
+			@throw res;
 
-	panic ("unknown fiber wake flag %d", wake_flag);
+		default:
+			panic ("%s: unknown wake flag %d", __func__, wake_flag);
+	}
 }
 @end
 

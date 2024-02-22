@@ -816,10 +816,9 @@ sop_validate (u32 _len, const void* _data)
 		[e release];
 		return NULL;
 	}
-	@catch (id e)
+	@catch (id)
 	{
 		say_error ("%s: %s", __func__, "unknown error");
-		[e free];
 		return NULL;
 	}
 
@@ -1462,10 +1461,9 @@ read_log (const char* _filename, u16 _sid, const struct tnt_module* _default_mod
 		say_warn ("%s:%s", __func__, e->reason);
 		[e release];
 	}
-	@catch (id e)
+	@catch (id)
 	{
 		say_warn ("%s:%s", __func__, "unknown error");
-		[e free];
 	}
 
 	//

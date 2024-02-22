@@ -617,12 +617,14 @@ rcvr_snapshot_run ()
 			g_current_module = NULL;
 			fiber->name = "dumper";
 			title ("(%"PRIu32")", getppid ());
+
+			//
+			// Максимально, хотя и очень грубо, освобождаем ресурсы. После
+			// этого нельзя отдавать управление циклу обработки событий
+			// обратно. Процедура должна завершаться только через _exit
+			//
 			fiber_destroy_all ();
 			palloc_unmap_unused ();
-			//
-			// Закрываем все дескрипторы текущего процесса кроме логов и
-			// каталога снапшотов
-			//
 			close_all_xcpt (3, stderrfd, sayfd, xdir_fd (g_snap_dir));
 
 			int fd = open ("/proc/self/oom_score_adj", O_WRONLY);
@@ -673,13 +675,16 @@ rcvr_snapshot_run ()
 			}
 
 			//
-			// Выполняем сброс снапшота на диск в синхронном режиме
+			// Выполняем сброс снапшота на диск в синхронном (!!!) режиме
 			//
 			int r = rcvr_snapshot_write (lsn);
 
 #ifdef COVERAGE
 			__gcov_flush ();
 #endif
+			//
+			// Завершаем дочений процесс
+			//
 			_exit (r != 0 ? errno : 0);
 
 		//
@@ -1547,10 +1552,9 @@ rcvr_udp_notify_cb (void* _buf, ssize_t _len, void* _revents _unused_)
 		say_error ("%s: UDP PING message invalid with reason: '%s'", __func__, [e reason]);
 		[e release];
 	}
-	@catch (id e)
+	@catch (id)
 	{
 		say_error ("%s: UDP PING message invalid with reason: '%s'", __func__, "unknown error");
-		[e free];
 	}
 }
 

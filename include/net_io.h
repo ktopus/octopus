@@ -145,6 +145,7 @@ void net_add_iov_dup (struct netmsg_head* _o, const void* _buf, size_t _len);
  */
 #define net_add_dup (_o, _buf) net_add_iov_dup (_o, (_buf), sizeof (*(_buf)))
 
+#if OCT_OBJECT
 /**
  * @brief Добавить заданный блок памяти в буфер с запоминанием заданной ссылки
  *        на объект
@@ -158,6 +159,7 @@ void net_add_ref_iov (struct netmsg_head* _o, uintptr_t _ref, const void* _buf, 
  *        на объект и автоматическим увеличением его счётчика ссылок
  */
 void net_add_obj_iov (struct netmsg_head* _o, struct tnt_object* _obj, const void* _buf, size_t _len);
+#endif
 
 void netmsg_verify_ownership(struct netmsg_head *h); /* debug method */
 
