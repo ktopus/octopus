@@ -260,13 +260,13 @@ handshake (int _fd, const struct iproto* _req)
 		u32         reason_len = strlen (reason) + 1;
 		if (!send_reply (_fd, _req->msg_code, _req->sync, ERR_CODE_UNKNOWN_ERROR, _req->shard_id_full, reason_len, reason))
 			say_syserror ("%s: can't send data to client", __func__);
+		[e release];
 
 		if (reader)
 			[reader release];
-		[e release];
 		return nil;
 	}
-	@catch (id e)
+	@catch (id)
 	{
 		static const char unknown[] = "unknown error";
 		if (!send_reply (_fd, _req->msg_code, _req->sync, ERR_CODE_UNKNOWN_ERROR, _req->shard_id_full, sizeof (unknown), unknown))
@@ -274,7 +274,6 @@ handshake (int _fd, const struct iproto* _req)
 
 		if (reader)
 			[reader release];
-		[e free];
 		return nil;
 	}
 
