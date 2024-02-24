@@ -2203,7 +2203,7 @@ append_row:(struct row_v14*)_row data:(const void*)_data
 	// Добавляем строку в файл снапшота
 	//
 	const struct row_v14* row = [super append_row:_row data:_data];
-	if (row == NULL)
+	if (!row)
 		return NULL;
 
 	//
@@ -2550,8 +2550,8 @@ xdir_open_for_write (XDir* _xdir, u64 _lsn, const u64* _scns)
 	const char* filename = xdir_format_filename (_xdir, _lsn);
 
 	//
-	// Если запись файлов журналов не разрешена и при этом файл уже существует,
-	// то выходим по ошибке
+	// Если перезапись файлов журналов не разрешена и при этом файл уже
+	// существует, то выходим по ошибке
 	//
 	if (!g_allow_snap_overwrite && (access (filename, F_OK) == 0))
 	{
