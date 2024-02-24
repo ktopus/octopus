@@ -923,7 +923,7 @@ memcached_config_free ()
 				// Останавливаем нить приёма запросов для данной конфигурации
 				//
 				if (config->acceptor)
-					resume (config->acceptor, NULL);
+					fiber_cancel (config->acceptor);
 				//
 				// Переводим конфигурацию в режим только-чтение для того, чтобы
 				// имеющиеся соединения с клиентами не могли сохранять данные в
@@ -2915,6 +2915,9 @@ memcached_balancer (va_list _ap)
 	// Мемкеш, для которого запущен балансир
 	//
 	Memcached* self = va_arg (_ap, Memcached*);
+	//
+	// Нельзя параллельно запустить несколько балансиров
+	//
 	assert (!self->m_balancer);
 
 	//
@@ -2929,7 +2932,7 @@ memcached_balancer (va_list _ap)
 	//
 	// Продолжаем итерации пока данная нить не остановлена извне
 	//
-	for (u32 i = 0; (self->m_balancer == fiber);)
+	for (u32 i = 0; !fiber_is_cancelled (self->m_balancer);)
 	{
 		//
 		// Вычисляем временнУю задержку между итерациями
@@ -3359,8 +3362,7 @@ memcached_balancer (va_list _ap)
 
 	say_info ("%s: memcached balancer of shard:%"PRIu16" stopped", __func__, [[self shard] id]);
 
-	if (self->m_balancer == fiber)
-		self->m_balancer = nil;
+	self->m_balancer = nil;
 	[[self shard] release];
 }
 
@@ -3418,7 +3420,8 @@ apply:(u16)_tag len:(u32)_len data:(const void*)_data
 					// Во всех остальных режимах останавливаем балансир
 					//
 					default:
-						fiber_cancel (&m_balancer);
+						if (m_balancer)
+							fiber_cancel (m_balancer);
 						break;
 				}
 				break;
@@ -3582,10 +3585,9 @@ snapshot:(XLog*)_snap ssn:(u64)_ssn
 free
 {
 	//
-	// Останавливаем нить балансировки данных
+	// Нить балансировки данных должна быть остановлена
 	//
-	if (m_balancer)
-		resume (m_balancer, NULL);
+	assert (!m_balancer);
 
 	//
 	// Запускаем освобождение памяти кэша
