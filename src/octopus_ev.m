@@ -28,7 +28,7 @@ octopus_ev_cb_invoke (void* _w, int _revents)
 	if (((ev_watcher*)_w)->coro)
 	{
 		assert (!((Fiber*)((ev_watcher*)_w)->cb)->caller);
-		assert (((Fiber*)((ev_watcher*)_w)->cb)->fid > 100);
+		assert (!fiber_is_zombie ((Fiber*)((ev_watcher*)_w)->cb));
 
 		fiber         = (Fiber*)((ev_watcher*)_w)->cb;
 		fiber->caller = sched;

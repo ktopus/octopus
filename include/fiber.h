@@ -1,43 +1,26 @@
-/*
- * Copyright (C) 2010, 2011, 2012, 2013, 2016 Mail.RU
- * Copyright (C) 2010, 2011, 2012, 2013, 2016 Yuriy Vostrikov
+/**
+ * @file
+ * @brief Управление нитями (сопроцедурами)
+ * @author Yuriy Vostrikov
+ * @author Sergey N. Yatskevich <syatskevich@gmail.com>
  *
- * Redistribution and use in source and binary forms, with or without
- * modification, are permitted provided that the following conditions
- * are met:
- * 1. Redistributions of source code must retain the above copyright
- *    notice, this list of conditions and the following disclaimer.
- * 2. Redistributions in binary form must reproduce the above copyright
- *    notice, this list of conditions and the following disclaimer in the
- *    documentation and/or other materials provided with the distribution.
- *
- * THIS SOFTWARE IS PROVIDED BY AUTHOR AND CONTRIBUTORS ``AS IS'' AND
- * ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
- * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
- * ARE DISCLAIMED.  IN NO EVENT SHALL AUTHOR OR CONTRIBUTORS BE LIABLE
- * FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
- * DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS
- * OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
- * HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
- * LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY
- * OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
- * SUCH DAMAGE.
+ * @copyright Mail.RU
  */
 #ifndef FIBER_H
 #define FIBER_H
-
-#include <util.h>
-#include <coro.h>
-#include <objc.h>
-#include <cfg/defs.h>
-
-#include <third_party/queue.h>
 
 #include <stdint.h>
 #include <stdbool.h>
 #include <unistd.h>
 #include <sys/uio.h>
 #include <stdarg.h>
+
+#include <third_party/queue.h>
+
+#include <util.h>
+#include <coro.h>
+#include <objc.h>
+#include <cfg/defs.h>
 
 //
 // Forward declarations
@@ -69,13 +52,13 @@ extern struct Fiber* sched;
  */
 /** @{*/
 /**
- * @brief Если данный флаг установлен, то метод yield для протокола Waiter
- *        должен вернуть значение
+ * @brief Для нити запрошено завершение
  *
- * Если данный флаг не установлен, то метод yield для протокола Waiter будет
- * прерван выбросом исключения.
+ * При установке данного флага управление передаётся нити, которая должна
+ * максимально быстро, но тем не менее корректно, завершиться освободив
+ * все ресурсы.
  */
-#define FIBER_FLAGS_VALUE_D (1 << 0)
+#define FIBER_IS_CANCELLED (1 << 0)
 
 /**
  * @brief Если данный флаг установлен, то функция fiber_destroy_all будет ждать
@@ -89,6 +72,16 @@ extern struct Fiber* sched;
  * Критические секции не могут быть вложенными.
  */
 #define FIBER_FLAGS_CRITICAL_D (1 << 1)
+
+/**
+ * @brief Если данный флаг установлен, то метод yield для протокола Waiter
+ *        должен вернуть значение
+ *
+ * Если данный флаг не установлен, то метод yield для протокола Waiter будет
+ * прерван выбросом исключения с передачей заданного в wake значения в качестве
+ * параметра.
+ */
+#define FIBER_FLAGS_VALUE_D (1 << 2)
 /** @}*/
 
 /**
@@ -116,13 +109,32 @@ extern struct Fiber* sched;
  * отличается от других нитей. fiber_wake по сути является способом запланировать
  * "вызов" нити позже из sched, так что с точки зрения "вызовов" он так же не
  * представляет собой ничего исключительного.
+ *
+ * FIXME: насколько вообще востребован интерфейс Waiter? Может стоит от него
+ *        избавиться?
  */
 @interface Fiber : Object <Waiter> {
 @public
+	/**
+	 * @brief Coro-контекст для нити
+	 */
 	struct octopus_coro coro;
-	struct Fiber*       caller;
-	struct palloc_pool* pool;
-	uint32_t            fid;
+
+	/**
+	 * @brief При переключении контекста на нить содержит нить, из которой
+	 *        было выполнено переключение контекста и в которую будет
+	 *        возвращено управление при вызове yield
+	 */
+	struct Fiber* caller;
+
+	/**
+	 * @brief Идентификатор нити
+	 *
+	 * Для sched данный идентификатор всегда равен 1. Для рабочих нитей
+	 * находится в диапазоне от 101 до максимального значения uint32_t
+	 * включительно. Для "зомби" нитей данный идентификатор всегда равен 0.
+	 */
+	uint32_t fid;
 
 	/**
 	 * @brief Поле для включения нити в общий список нитей
@@ -142,10 +154,79 @@ extern struct Fiber* sched;
 	 */
 	TAILQ_ENTRY(Fiber) wake_link;
 
+	/**
+	 * @brief Набор флагов нити
+	 */
+	u32 flags;
+
+	/**
+	 * @brief Шард, с которым связан текущий участок кода нити
+	 */
+	int ushard;
+
+	/**
+	 * @brief Содержит параметр для передачи данной нити при передаче
+	 *        ей управления асинхронно
+	 */
 	void* wake;
-	u32   flags;
-	int   ushard;
+
+	/**
+	 * @brief Транзакция, запущенная для текущего участка кода нити
+	 */
 	void* txn;
+
+	/**
+	 * @name Управление памятью
+	 */
+	/** @{*/
+	/**
+	 * @brief Пул для распределения врЕменной памяти
+	 *
+	 * Данный пул позволяет распределять память, которая явно никогда не
+	 * удаляется, а удаляется целиком только при вызове fiber_gc. Это позволяет
+	 * дать определённые гарантии существования блоков памяти в процессе работы
+	 * и упростить управление ею.
+	 */
+	struct palloc_pool* pool;
+
+	/**
+	 * @brief Список для хранения врЕменных ссылок на объекты
+	 *
+	 * Данный список позволяет хранить ссылки на объекты, которые управляются
+	 * подсчётом ссылок. В данном списке можно хранить ссылки на два типа
+	 * объектов:
+	 *     * объекты Objective-C, поддерживающие метод [release]. Добавляются
+	 *       в данный список вызовом [autorelease], без автоматического увеличения
+	 *       счётчика ссылок;
+	 *     * объекты типа struct gc_oct_object, которые освобождаются вызовом
+	 *       object_decr_ref (&o.obj). Добавляются в данный список вызовом
+	 *       object_incr_ref_autorelease (&o.obj), с автоматическим увеличением
+	 *       счётчика ссылок.
+	 */
+	struct
+	{
+		struct autorelease_chain* current;
+		struct autorelease_chain top;
+	} autorelease;
+	/** @}*/
+
+	/**
+	 * @brief Имя, присвоенное данной нити при создании
+	 *
+	 * Имя не копируется и память под него должна существовать всё время
+	 * работы данной нити.
+	 */
+	const char* name;
+
+	/**
+	 * @brief Функция, которая будет запущена при запуске нити
+	 */
+	void (*f) (va_list ap);
+
+	/**
+	 * @brief Аргументы для функции нити
+	 */
+	va_list ap;
 
 #if CFG_lua_path
 	struct lua_State* L;
@@ -164,14 +245,6 @@ extern struct Fiber* sched;
 		intptr_t backtrace_last_exn;     /* Saved backtrace_last_exn (root) */
 	} ML;
 #endif
-	struct {
-		struct autorelease_chain* current;
-		struct autorelease_chain top;
-	} autorelease;
-
-	const char* name;
-	void (*f)(va_list ap);
-	va_list ap;
 }
 
 /**
@@ -296,7 +369,8 @@ void* fiber_yield (void);
  * вернула управление на yield, то есть перешла в режим ожидания событий.
  *
  * Проверить в каком режиме ожидания находится заданная нить --- ожидания
- * события или возврата управления по yield можно с помощью функции on_yield.
+ * события на yield или возврата управления на resume или в процессе работы
+ * можно с помощью функции on_yield.
  */
 void resume (struct Fiber* _f, void* _w);
 
@@ -331,38 +405,26 @@ void* yield (void);
 bool on_yield (struct Fiber* _f);
 
 /**
- * @brief Прервать нить, указатель на которую находится в заданной переменной,
- *        со сбросом данной переменной в nil
+ * @brief Запросить завершение заданной нити
  *
- * Общим способом прерывания нити принята передача ей управления с помощью
- * resume (..., NULL) (или fiber_wake (..., NULL)) с одновременной установкой
- * переменной, в которой запомнен указатель на неё, в nil. Нить должна корректно
- * реагировать на оба способа прерывания, так как в случае прерывания нити из
- * цепочки передачи управления с помощью resume вызывать resume для нити, уже
- * находящейся в данной цепочке, нельзя (см. комментарии к on_yield).
- *
- * Какой из вариантов передачи управления использовать, resume или fiber_wake,
- * решать программисту в конкретной ситуации. Я придерживаюсь правила, что в
- * основном использую resume, так как это позволяет задать жёсткий порядок
- * остановки нитей и, главное, гарантировать, что после завершения вызовов
- * все прерываемые нити так или иначе отработали и можно продолжать работу
- * процедуры с учётом этого факта не организуя отдельный процесс ожидания
- * остановки. fiber_wake остаётся для случаев, когда не нужно или неудобно
- * дожидаться отработки вызываемых нитей (хорошим примером будет освобождение
- * захваченной блокировки rwlock, когда нить, освобождающая блокировку помещает
- * нити, ожидающие её разблокировки в асинхронную очередь, освобождает блокировку
- * и переходит к другой работе. А нити, ожидающие разблокировку будут вызваны
- * позже и смогут решить между собой кто продолжит работу, а кто перейдёт к
- * повторному ожиданию разблокировки).
- *
- * @warning В некоторых случаях прерывание нити с помощью resume (..., NULL)
- *          (или fiber_wake (..., NULL)) используется для выполнения какого-то
- *          действия вне очереди. Например такой приём используется для
- *          принудительного запуска процедуры перевыборов в RAFT-модуле.
- *          Для различения прерывания и принудительного запуска как раз
- *          используется сброс указателя на нить в nil.
+ * Если нить находилась на ожидании события, то после установки признака
+ * завершения ей будет явно передано управление с передачей в качестве
+ * параметра NULL. Вызывающая нить повиснет здесь на ожидании возврата
+ * (в том числе и при её завершении) из данной нити. Признаком завершения
+ * нити будет являться её переход в состояние "зомби", что можно проверить
+ * с помощью соответствующей функции.
  */
-void fiber_cancel (struct Fiber** _f);
+void fiber_cancel (struct Fiber* _f);
+
+/**
+ * @brief Проверить, что запрошено явное завершение нити
+ */
+bool fiber_is_cancelled (struct Fiber* _f);
+
+/**
+ * @brief Проверить, что заданная нить является "зомби"
+ */
+bool fiber_is_zombie (struct Fiber* _f);
 
 /**
  * @brief Асинхронная передача управления заданной нити с заданным параметром
@@ -426,9 +488,8 @@ int fiber_sleep (double _timeout);
  *
  * Данная функция реализована так, чтобы гарантировать возврат управления через
  * несколько циклов обработки событий вне зависимости от их потока. В случае
- * возникновения любого другого события кроме таймаута и NULL будет выброшено
- * исключение с передачей в качестве параметра указателя на прервавшее ожидание
- * событие.
+ * возникновения любого другого события кроме NULL будет выброшено исключение
+ * с передачей в качестве параметра указателя на прервавшее ожидание событие.
  */
 int fiber_idle ();
 

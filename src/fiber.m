@@ -1,29 +1,11 @@
-/*
- * Copyright (C) 2010, 2011, 2012, 2013, 2014, 2016 Mail.RU
- * Copyright (C) 2010, 2011, 2012, 2013, 2014, 2016 Yuriy Vostrikov
+/**
+ * @file
+ * @brief Управление нитями (сопроцедурами)
+ * @author Yuriy Vostrikov
+ * @author Sergey N. Yatskevich <syatskevich@gmail.com>
  *
- * Redistribution and use in source and binary forms, with or without
- * modification, are permitted provided that the following conditions
- * are met:
- * 1. Redistributions of source code must retain the above copyright
- *    notice, this list of conditions and the following disclaimer.
- * 2. Redistributions in binary form must reproduce the above copyright
- *    notice, this list of conditions and the following disclaimer in the
- *    documentation and/or other materials provided with the distribution.
- *
- * THIS SOFTWARE IS PROVIDED BY AUTHOR AND CONTRIBUTORS ``AS IS'' AND
- * ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
- * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
- * ARE DISCLAIMED.  IN NO EVENT SHALL AUTHOR OR CONTRIBUTORS BE LIABLE
- * FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
- * DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS
- * OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
- * HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
- * LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY
- * OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
- * SUCH DAMAGE.
+ * @copyright Mail.RU
  */
-
 #import <util.h>
 #import <palloc.h>
 #import <salloc.h>
@@ -169,8 +151,8 @@ resume (struct Fiber* _f, void* _w)
 {
 	assert (_f != sched);
 	assert (_f != fiber);
+	assert (_f && !fiber_is_zombie (_f));
 	assert (!_f->caller);
-	assert (_f && (_f->fid > 0));
 
 	Fiber* caller = fiber;
 	fiber         = _f;
@@ -188,7 +170,7 @@ yield (void)
 #endif
 {
 	assert (fiber->caller);
-	assert ((fiber->caller == sched) || fiber->caller->f);
+	assert (!fiber_is_zombie (fiber->caller));
 
 	//
 	// Возвращяем обратно управление нити, которая нам передала управление
@@ -204,43 +186,65 @@ yield (void)
 bool
 on_yield (struct Fiber* _f)
 {
-	assert (_f != sched);
-	assert (_f && (_f->fid > 0));
+	assert (_f && !fiber_is_zombie (_f));
 
-	return (_f != fiber) && !_f->caller;
+	return (_f != sched) && (_f != fiber) && !_f->caller;
 }
 
 void
-fiber_cancel (struct Fiber** _f)
+fiber_cancel (struct Fiber* _f)
+{
+	assert (_f && !fiber_is_zombie (_f));
+
+	//
+	// Устанавливаем признак запроса завершения нити
+	//
+	fiber_flags_add (_f, FIBER_IS_CANCELLED);
+
+	//
+	// Нить находится на ожидании событий и ей можно синхронно передать
+	// управление
+	//
+	bool ony = on_yield (_f);
+
+	//
+	// Если нить не находится в цепочке передачи управления, то передаём
+	// ей управление, чтобы она максимально быстро могла отреагировать на
+	// запрос о её завершении. В качестве параметра передаём NULL, что
+	// может для нити являться дополнительным признаком запроса остановки
+	//
+	if (ony)
+		resume (_f, NULL);
+
+	//
+	// Проверяем, что нить, которой синхронно передали управление,
+	// завершилась
+	//
+	assert (!ony || fiber_is_zombie (_f));
+}
+
+bool
+fiber_is_cancelled (struct Fiber* _f)
+{
+	assert (_f && !fiber_is_zombie (_f));
+
+	return !!(_f->flags&FIBER_IS_CANCELLED);
+}
+
+bool
+fiber_is_zombie (struct Fiber* _f)
 {
 	assert (_f);
 
 	//
-	// Если нить запущена
+	// Признаком "зомби" является нулевое значение идентификатора нити.
+	// "Зомби" нить не может иметь рабочей функции или должна являться
+	// нитью диспетчером событий
 	//
-	if (*_f)
-	{
-		assert ((*_f)->fid > 0);
+	bool is_zombie = (_f->fid == 0);
+	assert ((is_zombie && ((_f != sched) || !_f->f)) || !is_zombie);
 
-		//
-		// Запоминаем текущее значение
-		//
-		Fiber* f = *_f;
-
-		//
-		// Устанавливаем признак необходимости завершиться для нити
-		//
-		*_f = nil;
-
-		//
-		// Если нить не находится в цепочке передачи управления для данной
-		// нити, то прерываем её с помощью resume (..., NULL), иначе она
-		// должна отреагировать на установку *_f в nil, когда ей управление
-		// вернётся обратно
-		//
-		if (on_yield (f))
-			resume (f, NULL);
-	}
+	return is_zombie;
 }
 
 /**
@@ -294,22 +298,24 @@ static void
 fiber_wake_up (void)
 {
 	//
-	// Данная процедура может вызываться только из нити --- диспетчера событий
+	// Данная функция может вызываться только из нити --- диспетчера событий
 	//
 	assert (fiber == sched);
 
 	//
-	// Очередь обрабатывается не более 10 раз или пока не будет полностью
-	// обработана
+	// Очередь обрабатывается не более 10 раз (полностью) или пока не будут
+	// отправлены все асинхронные сообщения. Это ограничение очень важно, так
+	// как если его не будет, то вся обработка событий может здесь надолго
+	// (если не на всегда) подвиснуть
 	//
 	for (int i = 0; (i < 10) && !TAILQ_EMPTY (&g_wake_list); ++i)
 	{
 		//
 		// Помещаем нить --- диспетчер событий в конец очереди. Так как она
 		// не может появиться в этой очереди сама, то будет служить маркером
-		// завершения одной итерации обработки, поскольку запускаемые асинхронно
-		// нити могут сами себя помещать обратно и без этого маркера мы не
-		// сможем точно разграничить итерации обработки очереди
+		// завершения одной итерации, поскольку запускаемые асинхронно нити
+		// могут сами себя помещать обратно и без этого маркера мы не сможем
+		// точно разграничить итерации обработки очереди
 		//
 		assert (!sched->wake_link.tqe_prev);
 		TAILQ_INSERT_TAIL (&g_wake_list, sched, wake_link);
@@ -323,7 +329,7 @@ fiber_wake_up (void)
 			// Первая нить из списка ожидающих получения управления
 			//
 			Fiber* f = TAILQ_FIRST (&g_wake_list);
-			assert (f && (f->fid > 0));
+			assert (f && ((f == sched) || on_yield (f)));
 
 			//
 			// Удаляем её из списка ожидающих
@@ -358,7 +364,8 @@ fiber_wake_up (void)
 			f->wake = (void*)g_fiber_wake_nil;
 
 			//
-			// Запускаем нить с передачей ей заданного аргумента
+			// Синхронно передаём управление нити с передачей ей заданного
+			// аргумента
 			//
 			resume (f, wake);
 		}
@@ -383,7 +390,7 @@ fiber_wake (struct Fiber* _f, void* _arg)
 	// Нити --- диспетчеру событий нельзя передать управление асинхронно
 	//
 	assert (_f != sched);
-	assert (_f && (_f->fid > 0));
+	assert (_f && !fiber_is_zombie (_f) && !fiber_is_cancelled (_f));
 
 	//
 	// Если заданная нить уже находится в списке ожидающих асинхронной
@@ -426,7 +433,7 @@ int
 fiber_wake_cancel (struct Fiber* _f)
 {
 	assert (_f != sched);
-	assert (_f && (_f->fid > 0));
+	assert (_f && !fiber_is_zombie (_f));
 
 	//
 	// Если заданная нить не находится в списке ожидающих асинхронной
@@ -455,19 +462,17 @@ int
 fiber_sleep (double _timeout)
 {
 	assert (fiber != sched);
+	assert (fiber && !fiber_is_zombie (fiber) && !fiber_is_cancelled (fiber));
 
 	ev_timer timeout = { .coro = 1 };
+	ev_timer_init (&timeout, (void*)fiber, _timeout, 0);
 	if (_timeout > 0.0)
-	{
-		ev_timer_init  (&timeout, (void*)fiber, _timeout, 0);
 		ev_timer_start (&timeout);
-	}
 
 	void* w = yield ();
 
 	fiber_wake_cancel (fiber);
-	if (_timeout > 0.0)
-		ev_timer_stop (&timeout);
+	ev_timer_stop (&timeout);
 
 	if (!w)
 		return -1;
@@ -481,6 +486,7 @@ int
 fiber_idle ()
 {
 	assert (fiber != sched);
+	assert (fiber && !fiber_is_zombie (fiber) && !fiber_is_cancelled (fiber));
 
 	//
 	// Используем ev_prepare. Попытка использовать ev_idle привела к тому,
@@ -535,23 +541,21 @@ fiber_io_ready (int _fd, int _events, double _timeout)
 	assert (_fd >= 0);
 	assert (_events != 0);
 	assert (fiber != sched);
+	assert (fiber && !fiber_is_zombie (fiber) && !fiber_is_cancelled (fiber));
 
 	ev_io io = { .coro = 1 };
 	ev_io_init (&io, (void*)fiber, _fd, _events);
 	ev_io_start (&io);
 
 	ev_timer timeout = {.coro = 1};
+	ev_timer_init (&timeout, (void*)fiber, _timeout, 0);
 	if (_timeout > 0.0)
-	{
-		ev_timer_init (&timeout, (void*)fiber, _timeout, 0);
 		ev_timer_start (&timeout);
-	}
 
 	void* w = yield ();
 
 	fiber_wake_cancel (fiber);
-	if (_timeout > 0.0)
-		ev_timer_stop (&timeout);
+	ev_timer_stop (&timeout);
 	ev_io_stop (&io);
 
 	if (!w)
@@ -567,6 +571,9 @@ fiber_io_ready (int _fd, int _events, double _timeout)
 int
 wait_for_child (pid_t _pid)
 {
+	assert (fiber != sched);
+	assert (fiber && !fiber_is_zombie (fiber) && !fiber_is_cancelled (fiber));
+
 	ev_child child = { .coro = 1 };
 	ev_child_init  (&child, (void*)fiber, _pid, 0);
 	ev_child_start (&child);
@@ -728,6 +735,8 @@ autorelease_for (struct Fiber* _f, struct autorelease_pool* _pool)
 static void
 fiber_reset (struct Fiber* _f)
 {
+	assert (_f);
+
 	//
 	// Инициализация пула памяти нити
 	//
@@ -797,7 +806,8 @@ fiber_gc ()
 static void
 fiber_zombificate (struct Fiber* _f)
 {
-	assert (_f && _f->f && (_f->fid > 100));
+	assert (_f != sched);
+	assert (_f && !fiber_is_zombie (_f));
 
 	//
 	// Убираем нить из списка ожидания асинхронной передачи упавления
@@ -822,17 +832,18 @@ fiber_zombificate (struct Fiber* _f)
 	//
 	palloc_name (_f->pool, "zombi_fiber");
 	_f->name = "zombi_fiber";
-	_f->f = NULL;
 
 	//
-	// Освобождаем идентификатор
+	// Освобождаем идентификатор и устанавливаем признак "зомби"
 	//
 	unregister_fid (_f);
 	_f->fid = 0;
+	_f->f   = NULL;
 
 	//
 	// Помещаем нить в список "зомби"
 	//
+	assert (!_f->zombie_link.sle_next);
 	SLIST_INSERT_HEAD (&g_fibers_zombie, _f, zombie_link);
 }
 
@@ -842,9 +853,10 @@ fiber_loop (void* _data _unused_)
 	for (;;)
 	{
 		//
-		// Здесь нить не должна быть "зомби"
+		// Здесь нить не должна быть "зомби" и не должна быть нитью диспетчером
+		// событий
 		//
-		assert (fiber && fiber->f && (fiber->fid > 100));
+		assert (fiber && (fiber != sched) && !fiber_is_zombie (fiber));
 
 		//
 		// Запускаем заданную нить. Нить должна сама перехватывать все
@@ -882,9 +894,6 @@ fiber_loop (void* _data _unused_)
 	}
 }
 
-//
-// Нить никогда не удаляется, только переводится в пул zombie
-//
 struct Fiber*
 fiber_create (const char* _name, void (*_f)(va_list va), ...)
 {
@@ -893,6 +902,7 @@ fiber_create (const char* _name, void (*_f)(va_list va), ...)
 	{
 		new = SLIST_FIRST (&g_fibers_zombie);
 		SLIST_REMOVE_HEAD (&g_fibers_zombie, zombie_link);
+		new->zombie_link.sle_next = NULL;
 	}
 	else
 	{
@@ -942,11 +952,12 @@ fiber_create (const char* _name, void (*_f)(va_list va), ...)
 	// остановкой на yield (прямо или косвенно), то с точки зрения fiber_create
 	// нить не создалась
 	//
-	if (new->fid == 0)
+	if (fiber_is_zombie (new))
 		return NULL;
 
 	//
-	// Функция, переданная нити, где-то повисла на ожидании событий
+	// Функция, переданная нити, где-то повисла на ожидании событий, можно
+	// использовать указатель на неё
 	//
 	return new;
 }
@@ -1013,7 +1024,7 @@ fiber_destroy_all ()
 		//
 		// Если нить всё ещё активна, то переводим её в состояние "зомби"
 		//
-		if (fb->fid > 0)
+		if (!fiber_is_zombie (fb))
 			fiber_zombificate (fb);
 	}
 
@@ -1045,7 +1056,7 @@ fiber_destroy_all ()
 void
 fiber_flags_add (struct Fiber* _f, u32 _flags)
 {
-	assert (_f);
+	assert (_f && !fiber_is_zombie (_f));
 	assert ((_f->flags&_flags) == 0);
 
 	_f->flags |= _flags;
@@ -1068,11 +1079,15 @@ fiber_info (struct tbuf* _out)
 	Fiber* fiber;
 	SLIST_FOREACH (fiber, &g_fibers, fiber_link)
 	{
+		void* stack_bot = fiber->coro.stack.sptr;
 		void* stack_top = fiber->coro.stack.sptr + fiber->coro.stack.ssze;
+		void* stack_cur = *fiber->coro.ctx.sp;
 
 		tbuf_printf (_out, "  - fid: %4i"CRLF, fiber->fid);
 		tbuf_printf (_out, "    name: %s"CRLF, fiber->name);
-		tbuf_printf (_out, "    stack: %p"CRLF, stack_top);
+		tbuf_printf (_out, "    stack_bottom: %p"CRLF, stack_bot);
+		tbuf_printf (_out, "    stack_top: %p"CRLF, stack_top);
+		tbuf_printf (_out, "    stack_current: %p"CRLF, stack_cur);
 	}
 }
 
@@ -1104,7 +1119,7 @@ fiber_recv (int _fd, struct tbuf* _rbuf)
 
 			else if (r == 0)
 			{
-				say_debug ("%s: fd:%i eof", __func__, _fd);
+				say_warn ("%s: fd:%i eof", __func__, _fd);
 			}
 		}
 
@@ -1142,7 +1157,7 @@ fiber_read (int _fd, void* _buf, size_t _size)
 
 			else if (r == 0)
 			{
-				say_debug ("%s: fd:%i eof", __func__, _fd);
+				say_warn ("%s: fd:%i eof", __func__, _fd);
 			}
 
 			break;
@@ -1296,6 +1311,8 @@ current_fiber ()
 id
 autorelease (id obj)
 {
+	assert (fiber && !fiber_is_zombie (fiber));
+
 	//
 	// Объект не может быть распределён в памяти fiber->pool, так как это
 	// два взаимоисключающих механизма управления памятью
@@ -1404,7 +1421,7 @@ rwcond_wait (struct rwlock* _lock)
 	// количество других событий
 	//
 	void* w = yield ();
-	assert (fiber && (fiber->fid > 0));
+	assert (fiber && !fiber_is_zombie (fiber));
 
 	//
 	// Если это не сигнал от rwbroadcast, то выбрасываем исключение, чтобы

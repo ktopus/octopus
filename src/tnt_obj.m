@@ -75,7 +75,6 @@ void
 object_ref (struct tnt_object* _obj, int _count)
 {
 	struct gc_oct_object* gco = container_of (_obj, struct gc_oct_object, obj);
-
 	assert ((gco->refs + _count) >= 0);
 
 	gco->refs += _count;
@@ -86,10 +85,7 @@ object_ref (struct tnt_object* _obj, int _count)
 void
 object_incr_ref (struct tnt_object* _obj)
 {
-	assert (_obj->type == 1);
-
 	struct gc_oct_object* gco = container_of (_obj, struct gc_oct_object, obj);
-
 	assert ((gco->refs + 1) > 0);
 
 	++gco->refs;

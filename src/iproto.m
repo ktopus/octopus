@@ -120,8 +120,8 @@ iproto_rbuf_req (struct netmsg_io* _io)
  * или запись и в параметре @a _flags должны быть переданы флаги обработчика
  * запроса.
  *
- * @return -2 или -1, если ожидание прервано, 0, если истёк таймаут и 1,
- *         если дождались необходимого состояния шарда
+ * @return 0, если истёк таймаут и 1, если дождались необходимого состояния
+ *         шарда.
  */
 static int
 iproto_wait4alter (u16 _sid, ev_tstamp _timeout, int _flags)
@@ -192,41 +192,26 @@ iproto_wait4alter (u16 _sid, ev_tstamp _timeout, int _flags)
 		// на запись, то все нити подвиснут до истечения таймаута на подтверждение
 		// конфигурации
 		//
-		// Учитываем, что прерывание нити может случиться и при ожидании
-		// блокировки а не только на fiber_sleep. -2 в данном случае считаем
-		// приходом события, которое не является прерыванием с помощью
-		// resume (..., NULL)
-		//
-		int r = -2;
-		@try
-		{
-			struct rwlock* lock = rcvr_lock (_sid);
-			if (_flags&IPROTO_WLOCK)
-				wunlock (lock);
-			else
-				runlock (lock);
-			r = fiber_sleep (MIN (cfg.nop_submit_delay/4, ((_timeout > 0) ? (deadline - ev_now ()) : cfg.nop_submit_delay/4)));
-			if (_flags&IPROTO_WLOCK)
-				wlock (lock);
-			else
-				rlock (lock);
-		}
-		@catch (id w)
-		{
-			if (!w)
-				r = -1;
-		}
+		struct rwlock* lock = rcvr_lock (_sid);
+		if (_flags&IPROTO_WLOCK)
+			wunlock (lock);
+		else
+			runlock (lock);
 
 		//
-		// Ожидание так или иначе прервано
+		// Никаких других событий кроме завершения таймаута здесь не ожидаем
 		//
-		if (r < 0)
-			return r;
+		int r = fiber_sleep (MIN (cfg.nop_submit_delay/4, ((_timeout > 0) ? (deadline - ev_now ()) : cfg.nop_submit_delay/4)));
+		assert (r == 0);
+		(void)r;
 
 		//
-		// Истёк таймаут ожидания повторной проверки и надо перепроверить
-		// доступность шарда
+		// Снова блокируем шард
 		//
+		if (_flags&IPROTO_WLOCK)
+			wlock (lock);
+		else
+			rlock (lock);
 	}
 
 	//
@@ -242,15 +227,16 @@ iproto_worker (va_list _ap)
 	struct iproto_service* service = va_arg (_ap, struct iproto_service*);
 
 	//
-	// Placeholder для хранения текущих аргументов для воркера
+	// Placeholder для хранения текущих аргументов обработчика
 	//
 	struct worker_arg warg;
 	for (;;)
 	{
 		//
-		// Добавляем себя в список свободных воркеров для обслуживания
+		// Добавляем себя в список свободных обработчиков для обслуживания
 		// запросов
 		//
+		assert (!fiber->worker_link.sle_next);
 		SLIST_INSERT_HEAD (&service->workers, fiber, worker_link);
 
 		//
@@ -266,10 +252,18 @@ iproto_worker (va_list _ap)
 		// ситуации
 		//
 		struct worker_arg* w = yield ();
+		assert (!fiber_is_zombie (fiber) && !fiber_is_cancelled (fiber));
 		assert (w && w->ih && w->r && w->io);
 
 		//
-		// Копируем себе аргументы локально на стек
+		// Удаляем себя из списка обработчиков сервиса
+		//
+		SLIST_REMOVE_HEAD (&service->workers, worker_link);
+		fiber->worker_link.sle_next = NULL;
+
+		//
+		// Копируем себе аргументы локально на стек, так как после возврата
+		// управления вызывающая процедура удалит свою копию данных о запросе
 		//
 		size_t req_size = sizeof (struct iproto) + w->r->data_len;
 		warg.ih = w->ih;
@@ -327,32 +321,13 @@ iproto_worker (va_list _ap)
 				// бесшовный переход из POR в RAFT, но и при остальных изменениях
 				// конфигурации не помешает)
 				//
-				// Ждём удвоенный период ожидания подтверждения записи в режиме RAFT.
-				// Дольше ждать нет смысла
+				// Ждём удвоенный период ожидания подтверждения записи в режиме
+				// RAFT. Дольше ждать нет смысла
 				//
-				int r = iproto_wait4alter (warg.r->shard_id, 4*cfg.nop_submit_delay, warg.ih->flags);
-				if (r != 1)
+				if (iproto_wait4alter (warg.r->shard_id, 2*cfg.nop_submit_delay, warg.ih->flags) <= 0)
 				{
-					//
-					// Пишем сообщение в лог
-					//
-					switch (r)
-					{
-						case 0:
-							say_warn ("%s: waiting of shard:%"PRIu16" availability timeout",
-									  __func__, warg.r->shard_id);
-							break;
-
-						case -1:
-							say_warn ("%s: waiting of shard:%"PRIu16" availability abort",
-									  __func__, warg.r->shard_id);
-							break;
-
-						default:
-							say_warn ("%s: waiting of shard:%"PRIu16" availability unknown event",
-									  __func__, warg.r->shard_id);
-							break;
-					}
+					say_warn ("%s: waiting of shard:%"PRIu16" availability timeout",
+							  __func__, warg.r->shard_id);
 
 					//
 					// ... и в любом случае отказываем клиенту в обработке
@@ -397,10 +372,10 @@ iproto_worker (va_list _ap)
 #endif
 
 		//
-		// Если открыт сокет соединения с клиетом, то переводим ввод/вывод для
+		// Если открыт сокет соединения с клиетом, то запускаем ввод/вывод для
 		// передачи данных, накопленных в args.io->wbuf, клиенту
 		//
-		if ((warg.io->fd >= 0) && (warg.io->prepare_link.le_prev == NULL))
+		if ((warg.io->fd >= 0) && !warg.io->prepare_link.le_prev)
 		{
 			LIST_INSERT_HEAD (&service->prepare, warg.io, prepare_link);
 			ev_io_start (&warg.io->out);
@@ -430,7 +405,6 @@ iproto_worker (va_list _ap)
 		fiber_gc ();
 	}
 }
-
 
 static void
 err (struct netmsg_head* _h __attribute__((unused)), struct iproto* _r)
@@ -693,20 +667,24 @@ local (struct iproto_ingress_svc* _io, struct iproto* _msg, struct iproto_handle
 	//
 	else
 	{
+		//
+		// Берём первый обработчик
+		//
 		struct Fiber* w = SLIST_FIRST (&_io->service->workers);
+		//
+		// Если обработчиков нет, то указываем, что запрос должен быть обработан
+		// позже
+		//
 		if (!w)
 		{
 			stat_collect (stat_base, IPROTO_WORKER_STARVATION, 1);
-
-			//
-			// FIXME: need state for this
-			//
 			return 0;
 		}
 
+		//
+		// Запускаем запрос на обработку в отдельном обработчике
+		//
 		stat_collect (stat_base, IPROTO_BLOCK_OP, 1);
-		SLIST_REMOVE_HEAD (&_io->service->workers, worker_link);
-
 		struct worker_arg wargs = {_ih, _msg, _io};
 		assert (wargs.ih && wargs.r && wargs.io);
 		resume (w, &wargs);
@@ -878,7 +856,8 @@ process_requests (struct iproto_service* _service, struct iproto_ingress_svc* _i
 	while ((msg = iproto_rbuf_req (_io)) && (_io->batch > 0))
 	{
 		//
-		// Запускаем обработку запроса
+		// Запускаем обработку запроса, если не хватает обработчиков, то
+		// прерываем цикл. Попробуем обработать запрос позже
 		//
 		if (classify (_io, msg) == 0)
 			break;

@@ -1165,12 +1165,6 @@ tcp_server_stop (struct tcp_server_state* _state)
 	_state->io.fd = -1;
 }
 
-static void
-tcp_server_on_exit (int _status _unused_, void* _arg)
-{
-	tcp_server_stop (_arg);
-}
-
 void
 tcp_server (va_list _ap)
 {
@@ -1181,92 +1175,151 @@ tcp_server (va_list _ap)
 	state.on_bind = va_arg(_ap, void (*)(int fd));
 	state.data    = va_arg(_ap, void *);
 
-	int cfd;
-	int fd;
-	int one = 1;
-	int af_inet = 1;
-
 	//
-	// При выходе из процедуры до yield даже не создаёт нить
+	// Проверяем корректность задания адреса
 	//
 	if (!state.addr)
 		return;
 	if (atosaddr (state.addr, (struct sockaddr *)&state.saddr) < 0)
 		return;
 
+	//
+	// Открываем сокет, на котором будем слушать входящие соединения
+	//
+	int fd;
 	if ((fd = server_socket (SOCK_STREAM, (struct sockaddr*)&state.saddr, 1, state.on_bind, fiber_sleep)) < 0)
 		return;
+	//
+	// Тип сокета
+	//
+	int af_inet = ((struct sockaddr *)&state.saddr)->sa_family == AF_INET;
 
-	ev_io_init (&state.io, (void *)fiber, fd, EV_READ);
-	ev_io_start (&state.io);
-
-	on_exit (tcp_server_on_exit, &state); /* close and delete socket on exit */
-	af_inet = ((struct sockaddr *)&state.saddr)->sa_family == AF_INET;
-
-	while (ev_is_active (&state.io))
+	@try
 	{
 		//
-		// Ждём получения данных или прерывания
+		// Запускаем обработку событий на сокете входящих соединений
 		//
-		void* w = yield ();
-		assert (!w || (w == &state.io));
-		if (!w)
-			break;
+		ev_io_init (&state.io, (void *)fiber, fd, EV_READ);
+		ev_io_start (&state.io);
 
-		while ((cfd = accept (fd, NULL, NULL)) > 0)
+		//
+		// Цикл приёма входящих соединений
+		//
+		for (;;)
 		{
-			if (ioctl (cfd, FIONBIO, &one) < 0)
+			//
+			// Ждём входящее соединение или прерывание
+			//
+			void* w = yield ();
+			assert (!w || (w == &state.io));
+			if (!w)
 			{
-				say_syserror ("ioctl");
-				close (cfd);
+				assert (fiber_is_cancelled (fiber));
+				return;
+			}
+
+			//
+			// Принимаем входящее соединение
+			//
+			int cfd;
+			while ((cfd = accept (fd, NULL, NULL)) > 0)
+			{
+				//
+				// Параметр для передачи в вызовы настройки сокета
+				//
+				static const int one = 1;
+
+				//
+				// Не удалось установить для сокета отсутствие блокировки при
+				// ожидании данных. Обрабатывать такие сокеты нельзя, так как
+				// это полностью заблокирует работу инстанса. Но и останавливать
+				// обработку нет смысла, возможно это временные проблемы
+				//
+				if (ioctl (cfd, FIONBIO, &one) < 0)
+				{
+					say_syserror ("ioctl");
+					close (cfd);
+					continue;
+				}
+
+				//
+				// Для сетевых соединений
+				//
+				if (af_inet)
+				{
+					//
+					// Ничего не делаем, ошибка не фатальная
+					//
+					if (setsockopt (cfd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof (one)) < 0)
+						say_syserror ("setsockopt failed");
+				}
+
+				//
+				// Запускаем обработку входящего соединения
+				//
+				state.handler (cfd, state.data, &state);
+
+				//
+				// Если обработчик запросил явную остановку обработки соединений
+				// (это ещё один способ прервать обработку входящих запросов)
+				//
+				if (!ev_is_active (&state.io))
+					return;
+			}
+
+			//
+			// "Жёсткие" проблемы инстанса, останавливаем работу
+			//
+			if ((errno == EINVAL) || (errno == EBADF) || (errno == ENOTSOCK))
+				return;
+
+			//
+			// Слишком много входящих запросов, попробуем снова через полсекунды
+			//
+			if (errno == EMFILE)
+			{
+				say_error ("can't accept, too many open files, throttling");
+
+				//
+				// Отключаем приём входящих соединений на время периода ожидания
+				//
+				ev_io_stop (&state.io);
+				if (fiber_sleep (0.5) < 0)
+				{
+					assert (fiber_is_cancelled (fiber));
+					return;
+				}
+				ev_io_start (&state.io);
 				continue;
 			}
 
-			if (af_inet)
-			{
-				//
-				// Ничего не делаем, ошибка не фатальная
-				//
-				if (setsockopt (cfd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof (one)) < 0)
-					say_syserror ("setsockopt failed");
-			}
+			//
+			// Если нас попросили повторить позже, то переходим на ожидание
+			// входящих запросов
+			//
+			if ((errno == EAGAIN) || (errno == EWOULDBLOCK) || (errno == EINTR))
+				continue;
 
-			state.handler (cfd, state.data, &state);
-			if (!ev_is_active (&state.io))
-				break;
-		}
-
-		if ((errno == EINVAL) || (errno == EBADF) || (errno == ENOTSOCK))
-		{
-			tcp_server_stop (&state);
-			break;
-		}
-
-		if (errno == EMFILE)
-		{
-			say_error ("can't accept, too many open files, throttling");
+			//
+			// В случае всех прочих ошибок попробуем снова через секунду
+			//
+			say_syserror ("accept");
+			//
+			// Отключаем приём входящих соединений на время периода ожидания
+			//
 			ev_io_stop (&state.io);
-
-			if (fiber_sleep (0.5) < 0)
-				break;
-
+			if (fiber_sleep (1.0) < 0)
+			{
+				assert (fiber_is_cancelled (fiber));
+				return;
+			}
 			ev_io_start (&state.io);
-			continue;
 		}
-
-		if ((errno == EAGAIN) || (errno == EWOULDBLOCK) || (errno == EINTR))
-			continue;
-
-		say_syserror ("accept");
-		ev_io_stop (&state.io);
-
-		if (fiber_sleep (1) < 0)
-			break;
-
-		ev_io_start (&state.io);
 	}
-
-	tcp_server_stop (&state);
+	@finally
+	{
+		tcp_server_stop (&state);
+	}
 }
 
 void
@@ -1278,19 +1331,24 @@ udp_server (va_list _ap)
 	void* data = va_arg (_ap, void*);
 
 	//
-	// При выходе из процедуры до yield даже не создаёт нить
+	// Проверяем корректность адреса входящих сообщений
 	//
 	if (!addr)
 		return;
-
 	struct sockaddr_in saddr;
 	if (atosin (addr, &saddr) < 0)
 		return;
 
+	//
+	// Сокет приёма входящих сообщений
+	//
 	int fd;
 	if ((fd = server_socket (SOCK_DGRAM, (struct sockaddr *)&saddr, 1, on_bind, NULL)) < 0)
 		return;
 
+	//
+	// Максимальный размер UDP-пакета
+	//
 	const unsigned MAXUDPPACKETLEN = 65527 + 1; /* +1 for \0 */
 
 #if HAVE_RECVMMSG
@@ -1314,40 +1372,52 @@ udp_server (va_list _ap)
 	char* buf = xmalloc (MAXUDPPACKETLEN);
 #endif
 
-	for (;;)
+	@try
 	{
 		//
-		// Бесконечно ждём получения данных или прерывания с помощью
-		// resume (..., NULL)
+		// Запускаем приём входящих сообщений
 		//
-		int w = fiber_io_ready (fd, EV_READ, 0);
-		assert ((w < 0) || (w > 0));
-		if (w < 0)
-			break;
-
-		ssize_t sz = 0;
-#if HAVE_RECVMMSG
-		while ((sz = recvmmsg (fd, msgvec, RECVMMSG_VEC, MSG_DONTWAIT, NULL)) > 0)
+		for (;;)
 		{
-			for (int i = 0; i < sz; ++i)
-				handler (msgvec[i].msg_hdr.msg_iov->iov_base, msgvec[i].msg_len, data);
-		}
+			//
+			// Бесконечно ждём получения данных или остановки нити
+			//
+			int w = fiber_io_ready (fd, EV_READ, 0);
+			if (w < 0)
+			{
+				assert (fiber_is_cancelled (fiber));
+				break;
+			}
+
+			ssize_t sz = 0;
+#if HAVE_RECVMMSG
+			while ((sz = recvmmsg (fd, msgvec, RECVMMSG_VEC, MSG_DONTWAIT, NULL)) > 0)
+			{
+				for (int i = 0; i < sz; ++i)
+					handler (msgvec[i].msg_hdr.msg_iov->iov_base, msgvec[i].msg_len, data);
+			}
 #else
-		while ((sz = recv (fd, buf, MAXUDPPACKETLEN, MSG_DONTWAIT)) > 0)
-			handler (buf, sz, data);
+			while ((sz = recv (fd, buf, MAXUDPPACKETLEN, MSG_DONTWAIT)) > 0)
+				handler (buf, sz, data);
 #endif
-		if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)
-			continue;
+			if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)
+				continue;
 
-		say_syserror ("recvfrom");
-		if (fiber_sleep (1) < 0)
-			break;
+			say_syserror ("recvfrom");
+			if (fiber_sleep (1) < 0)
+			{
+				assert (fiber_is_cancelled (fiber));
+				break;
+			}
+		}
 	}
-
-	free (buf);
-	free (iovec);
-	free (msgvec);
-	close (fd);
+	@finally
+	{
+		free (buf);
+		free (iovec);
+		free (msgvec);
+		close (fd);
+	}
 }
 
 int
