@@ -24,6 +24,7 @@
 #include <palloc.h>
 #include <mbox.h>
 #include <say.h>
+#include <stat.h>
 
 #include <log_io.h>
 #include <log_io_wlog.h>
