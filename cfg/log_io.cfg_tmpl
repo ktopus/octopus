@@ -347,3 +347,8 @@ snap_fadvise_dont_need = 1, rw
 # которая сгенерировала данные
 #
 log_io_octopus_version = 1, ro
+
+#
+# Собирать дополнительную статистику
+#
+log_io_extended_stat = 1

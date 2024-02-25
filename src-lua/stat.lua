@@ -8,15 +8,14 @@ function stat._report(base)
     for k,v in pairs(cur) do
         k = tostring(k)
         if type(v) == 'number' then
-            ffi.C.stat_report_sum(k, #k, v)
+            ffi.C.stat_report_sum(base, k, #k, v)
         elseif type(v) == 'table' then
             if v.gauge then
-                ffi.C.stat_report_gauge(k, #k, v.exact)
+                ffi.C.stat_report_gauge(base, k, #k, v.exact)
             elseif v[0] and v[1] and v[2] and v[2] then
-                ffi.C.stat_report_aggregate(k, #k, v[0], v[1], v[2], v[3])
+                ffi.C.stat_report_aggregate(base, k, #k, v[0], v[1], v[2], v[3])
             elseif v.sum or v.cnt or v.min or v.max then
-                ffi.C.stat_report_aggregate(k, #k,
-                    v.sum or 0, v.cnt or 0, v.min or 1e300, v.max or -1e300)
+                ffi.C.stat_report_aggregate(base, k, #k, v.sum or 0, v.cnt or 0, v.min or 1e300, v.max or -1e300)
             end
         end
     end
@@ -25,7 +24,6 @@ end
 stat.klass = {__index={}}
 local meths = stat.klass.__index
 local _ev_now = os.ev_now
-
 
 local function is_callable(v)
     return v and
@@ -47,7 +45,7 @@ function stat.klass:new(name, get_current)
     }, self)
     stat.collectors[name] = recs
     if get_current then
-        recs.base = ffi.C.stat_register_callback(name, ffi.C.stat_lua_callback)
+        recs.base = ffi.C.stat_register_callback(name, ffi.C.stat_lua_callback, NULL)
     else
         recs.base = ffi.C.stat_register_named(name)
     end

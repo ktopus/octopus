@@ -453,9 +453,9 @@ close
 
 static int ingress_cnt = 0;
 static void
-report_ingress_cnt(int base _unused_)
+report_ingress_cnt (int _base, void* _data _unused_)
 {
-	stat_report_gauge("IPROTO_CLIENTS", sizeof("IPROTO_CLIENTS"), ingress_cnt);
+	stat_report_gauge (_base, "IPROTO_CLIENTS", sizeof ("IPROTO_CLIENTS"), ingress_cnt);
 }
 
 @implementation iproto_ingress_svc
@@ -1135,7 +1135,7 @@ iproto_init (void)
 	assert (sizeof (struct iproto) == 12);
 
 	stat_base    = stat_register (stat_ops, nelem (stat_ops));
-	stat_cb_base = stat_register_callback ("stat", report_ingress_cnt);
+	stat_cb_base = stat_register_callback ("stat", report_ingress_cnt, NULL);
 }
 
 static struct tnt_module g_iproto_module =

@@ -1005,7 +1005,7 @@ octopus(int argc, char **argv)
 #ifdef CFG_graphite_addr
 	graphite_init();
 #endif
-	stat_register_callback("slab", slab_stat_report_cb);
+	stat_register_callback("slab", slab_stat_report_cb, NULL);
 
 	@try
 	{

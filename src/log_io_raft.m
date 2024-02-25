@@ -35,6 +35,23 @@
 #include "log_io_raft.h"
 
 /**
+ * @brief Определение кодов имён для дополнительной статистики
+ */
+#define RAFT_STAT(_) \
+	_(RAFT_STAT_APPLY_LAG , 1) \
+	_(RAFT_STAT_COMMIT_LAG, 2)
+
+/**
+ * @brief Символические имена для кодов статистических переменных
+ */
+enum raft_stat ENUM_INITIALIZER(RAFT_STAT);
+
+/**
+ * @brief Массив имён для статистических переменных
+ */
+static const char* const raft_stat_ops[] = ENUM_STR_INITIALIZER(RAFT_STAT);
+
+/**
  * @brief Определение кодов сообщений @a iproto для реализации алгоритма RAFT
  */
 #define RAFT_CODE(_)           \
@@ -1027,6 +1044,19 @@ static void raft_apply (Raft* _self, u8 _flags, u64 _ssn, u16 _tag, u32 _len, co
 static void raft_as_follower (Raft* _self, u64 _term, int _restart);
 static void raft_check_leader (va_list _ap);
 static void raft_load_from (va_list _ap);
+
+/**
+ * @brief Пользовательская функция для сбора статистики
+ */
+static void
+raft_stat_cb (int _base, void* _data)
+{
+	Raft* self = _data;
+	assert (self && (self->m_statbase_cb == _base));
+
+	static const char* g_name = "run_crc_lag";
+	stat_report_gauge (_base, g_name, sizeof (g_name) - 1, run_crc_lag (&self->m_run_crc_log));
+}
 
 /**
  * @brief Инициализация сообщения @a raft_msg_vote
@@ -2731,19 +2761,16 @@ raft_log_entry_apply (Raft* _self, struct log_entry* _le)
 		raft_apply (_self, _le->flags, _le->ssn, _le->tag, _le->len, _le->data);
 
 	//
-	// Применение записей на лидере идёт по отдельной логике, однако там
-	// создание новых записей по идее блокируется до завершения выполнения
-	// длительной операции. Поэтому в данном случае применение записей
-	// совпадает с их коммитом, что нас вполне устраивает
-	//
-	// FIXME: с другой стороны нет никаких ограничений на коммит записей на
-	//        лидере в процессе выполнения длительной операции. Решение о
-	//        такой возможности принимает разработчик модуля. В общем пока
-	//        этот вопрос отложен до первой реализации длительных операций
-	//        в модуле Box
+	// Считаем временные задержки
 	//
 	_self->m_apply_ts  = ev_now ();
 	_self->m_apply_lag = _self->m_apply_ts - _le->tm;
+
+	//
+	// Статистика
+	//
+	if (_self->m_statbase > -1)
+		stat_aggregate_static (_self->m_statbase, RAFT_STAT_APPLY_LAG, _self->m_apply_lag);
 
 	//
 	// Сдвигаем указатель применённых записей лога
@@ -2851,6 +2878,12 @@ raft_log_entry_commit (Raft* _self, struct log_entry* _le)
 	//
 	_self->m_commit_ts  = ev_now ();
 	_self->m_commit_lag = _self->m_commit_ts - _le->tm;
+
+	//
+	// Статистика
+	//
+	if (_self->m_statbase > -1)
+		stat_aggregate_static (_self->m_statbase, RAFT_STAT_COMMIT_LAG, _self->m_commit_lag);
 
 	//
 	// Сдвигаем указатель закоммиченных записей лога
@@ -5919,6 +5952,19 @@ init_with_id:(u16)_id
 	m_term = 0;
 
 	//
+	// Инициализируем сбор статистики для шарда
+	//
+	m_statbase    = -1;
+	m_statbase_cb = -1;
+	if (cfg.log_io_extended_stat != 0)
+	{
+		char buf[128];
+		snprintf (buf, sizeof (buf) - 1, "shard_%"PRIu16, _id);
+		m_statbase    = stat_register_static (buf, raft_stat_ops, nelem (raft_stat_ops));
+		m_statbase_cb = stat_register_callback (buf, raft_stat_cb, self);
+	}
+
+	//
 	// Ни одной записи ещё не было применено
 	//
 	m_apply_ts = 0;
@@ -6027,6 +6073,14 @@ stop
 -(id)
 free
 {
+	//
+	// Удаляем блок статистики для шарда
+	//
+	if (m_statbase > -1)
+		stat_unregister (m_statbase);
+	if (m_statbase_cb > -1)
+		stat_unregister (m_statbase_cb);
+
 	//
 	// Шард должен быть зарегистрирован в глобальной таблице
 	//
