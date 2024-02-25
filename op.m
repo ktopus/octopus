@@ -2012,8 +2012,8 @@ txn_stat_cpu (struct box_txn* _txn)
 		//
 		// Собираем статистику
 		//
-		box_stat_aggregate_named (name.ptr, tbuf_len (&name), diff);
-		box_stat_aggregate_named ("TXN:cpu", 7, diff);
+		box_stat_aggregate_named (_txn->box, name.ptr, tbuf_len (&name), diff);
+		box_stat_aggregate_named (_txn->box, "TXN:cpu", 7, diff);
 
 		return now;
 	}
@@ -2048,8 +2048,8 @@ txn_cleanup (struct box_txn* _txn)
 	//
 	if (cfg.box_extended_stat && _txn->name)
 	{
-		box_stat_sum_named (_txn->name, _txn->namelen, 1);
-		box_stat_sum_named ("TXN", 3, 1);
+		box_stat_sum_named (_txn->box, _txn->name, _txn->namelen, 1);
+		box_stat_sum_named (_txn->box, "TXN", 3, 1);
 	}
 }
 
@@ -2110,7 +2110,7 @@ box_op_commit (struct box_op* _bop)
 	//
 	if (cfg.box_extended_stat && (_bop->op != NOP) && (_bop->object_space->statbase > -1))
 		stat_sum_static (_bop->object_space->statbase, message_to_boxstat (_bop->op), 1);
-	box_stat_collect (_bop->op, 1);
+	box_stat_collect (_bop->txn->box, _bop->op, 1);
 }
 
 void
@@ -2237,8 +2237,8 @@ box_rollback (struct box_txn* _txn)
 			tbuf_append (&buf, _txn->name, _txn->namelen);
 			tbuf_append_lit (&buf, ":rollback");
 
-			box_stat_sum_named (buf.ptr, tbuf_len (&buf), 1);
-			box_stat_sum_named ("TXN:rollback", 12, 1);
+			box_stat_sum_named (_txn->box, buf.ptr, tbuf_len (&buf), 1);
+			box_stat_sum_named (_txn->box, "TXN:rollback", 12, 1);
 		}
 
 		//
@@ -2421,13 +2421,13 @@ box_submit (struct box_txn* _txn)
 	// Расширенная статистика по времени записи в журнал данных транзакций
 	//
 	if (cfg.box_extended_stat && (submit_start != 0))
-		box_stat_aggregate_named ("TXN:submit", 10, (ev_time () - submit_start)*1000);
+		box_stat_aggregate_named (_txn->box, "TXN:submit", 10, (ev_time () - submit_start)*1000);
 
 	//
 	// Если данные в журнал не были записаны
 	//
 	if (_txn->submit == 0)
-		box_stat_collect (SUBMIT_ERROR, 1);
+		box_stat_collect (_txn->box, SUBMIT_ERROR, 1);
 
 	//
 	// Возвращаем количество записей в журнал или -1 если данные не были записаны
@@ -2644,7 +2644,7 @@ box_proc_cb (struct netmsg_head* _wbuf, struct iproto* _request)
 		//
 		// Статистика выполненных LUA-процедур
 		//
-		box_stat_collect (EXEC_LUA, 1);
+		box_stat_collect (txn->box, EXEC_LUA, 1);
 	}
 }
 #endif
@@ -2808,7 +2808,7 @@ box_select_cb (struct netmsg_head* _wbuf, struct iproto* _request)
 		//
 		// Статистика по количеству запрошенных ключей
 		//
-		box_stat_collect (SELECT_KEYS, count);
+		box_stat_collect (box, SELECT_KEYS, count);
 
 		//
 		// Для расширенной статистики
@@ -2846,7 +2846,7 @@ box_select_cb (struct netmsg_head* _wbuf, struct iproto* _request)
 		//
 		// Статистика по попаданию в индекс
 		//
-		box_stat_collect (SELECT_TUPLES, found);
+		box_stat_collect (box, SELECT_TUPLES, found);
 		if (cfg.box_extended_stat && (osp->statbase > -1))
 			stat_sum_static (osp->statbase, BSS_SELECT_TUPLES_IDX0+indexn, found);
 	}
@@ -2854,7 +2854,7 @@ box_select_cb (struct netmsg_head* _wbuf, struct iproto* _request)
 	{
 		char statname[] = "SELECT_ERR_000\0";
 		int len = sprintf (statname, "SELECT_ERR_%d", n);
-		box_stat_sum_named (statname, len, 1);
+		box_stat_sum_named (box, statname, len, 1);
 
 		@throw;
 	}
@@ -2868,13 +2868,13 @@ box_select_cb (struct netmsg_head* _wbuf, struct iproto* _request)
 			double diff = (ev_time () - start)*1000;
 			if (cfg.box_extended_stat && (osp->statbase > -1))
 				stat_aggregate_static (osp->statbase, BSS_SELECT_TIME_IDX0 + indexn, diff);
-			box_stat_collect_double (SELECT_TIME, diff);
+			box_stat_collect_double (box, SELECT_TIME, diff);
 		}
 
 		//
 		// Статистика по кодам запросов
 		//
-		box_stat_collect (_request->msg_code&0xffff, 1);
+		box_stat_collect (box, _request->msg_code&0xffff, 1);
 	}
 }
 

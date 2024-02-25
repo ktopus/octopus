@@ -15,14 +15,43 @@
 
 #import <mod/box/common.h>
 #import <mod/box/tuple.h>
-
-static int g_stat_base;
-static int g_stat_named_base;
+#import <mod/box/box.h>
 
 /**
  * @brief Список символических имён для операций
  */
 static char const* const g_box_ops[] = ENUM_STR_INITIALIZER(MESSAGES);
+
+/**
+ * @brief Дополнительная статистка по таблице (использование памяти)
+ */
+static void
+object_space_stat_cb (int _base, void* _osp)
+{
+	struct object_space* osp = _osp;
+	assert (osp && (osp->statbase_cb == _base));
+
+	char buf[128];
+	int len;
+
+	len = snprintf (buf, sizeof (buf) - 1, "space_%d_objects", osp->n);
+	stat_report_gauge (_base, buf, len, [osp->index[0] size]);
+
+	len = snprintf (buf, sizeof (buf) - 1, "space_%d_objects_bytes", osp->n);
+	stat_report_gauge (_base, buf, len, osp->obj_bytes);
+
+	len = snprintf (buf, sizeof (buf) - 1, "space_%d_slab_bytes", osp->n);
+	stat_report_gauge (_base, buf, len, osp->slab_bytes);
+
+	foreach_index (idx, osp)
+	{
+		len = snprintf (buf, sizeof (buf) - 1, "space_%d_ix_%d_size", osp->n, idx->conf.n);
+		stat_report_gauge (_base, buf, len, [idx size]);
+
+		len = snprintf (buf, sizeof (buf) - 1, "space_%d_ix_%d_bytes", osp->n, idx->conf.n);
+		stat_report_gauge (_base, buf, len, [idx bytes]);
+	}
+}
 
 const char*
 box_op_name (u16 _op)
@@ -31,95 +60,130 @@ box_op_name (u16 _op)
 }
 
 void
-object_space_fill_stat_names (u16 _sid, struct object_space* _osp)
+object_space_stat_init (u16 _sid, struct object_space* _osp)
 {
-	char buf[128];
-	char const** names;
+	assert (_osp);
+	assert ((_osp->statbase < 0) && (_osp->statbase_cb < 0));
 
 	//
-	// Создаём временную таблицу имён
+	// Набор буферов под имена переменных. Используем статическую память,
+	// так как функции не параллелятся и можно не насиловать стек
 	//
-	names = xcalloc (BSS_MAX, sizeof (char const*));
+	static char bufs[BSS_MAX][128] = {};
 
 	//
-	// Заполняем временную таблицу
+	// Полный набор статистических переменных для таблицы, собранных в
+	// непрерывный массив. В массиве bufs указатели bufs[i] идут не подряд,
+	// что связано с внутренней построчной организацией массива
 	//
-	snprintf (buf, sizeof (buf) - 1, "INSERT_%d", _osp->n);
-	names[BSS_INSERT] = xstrdup (buf);
-
-	snprintf (buf, sizeof (buf) - 1, "UPDATE_%d", _osp->n);
-	names[BSS_UPDATE] = xstrdup (buf);
-
-	snprintf (buf, sizeof (buf) - 1, "DELETE_%d", _osp->n);
-	names[BSS_DELETE] = xstrdup (buf);
-
-	for (int i = 0; i < MAX_IDX; ++i)
+	// Массив инициализируем только один раз при первом вызове функции
+	//
+	static const char* names[BSS_MAX] = {};
+	if (!names[0])
 	{
-		snprintf (buf, sizeof (buf) - 1, "SELECT_%d_%d", _osp->n, i);
-		names[BSS_SELECT_IDX0 + i] = xstrdup (buf);
-
-		snprintf (buf, sizeof (buf) - 1, "SELECT_TIME_%d_%d", _osp->n, i);
-		names[BSS_SELECT_TIME_IDX0 + i] = xstrdup (buf);
-
-		snprintf (buf, sizeof (buf) - 1, "SELECT_KEYS_%d_%d", _osp->n, i);
-		names[BSS_SELECT_KEYS_IDX0 + i] = xstrdup (buf);
-
-		snprintf (buf, sizeof (buf) - 1, "SELECT_TUPLES_%d_%d", _osp->n, i);
-		names[BSS_SELECT_TUPLES_IDX0 + i] = xstrdup (buf);
+		for (int i = 0; i < nelem (names); ++i)
+			names[i] = bufs[i];
 	}
 
 	//
-	// Регистрируем имена в базе данных раздельно по каждому шарду
+	// Заполняем имена статистических переменных для таблицы
 	//
-	snprintf (buf, sizeof (buf) - 1, "box_%"PRIu16, _sid);
-	_osp->statbase = stat_register_static (buf, names, BSS_MAX);
+	snprintf (bufs[BSS_INSERT], sizeof (bufs[BSS_INSERT]) - 1, "space_%d_INSERT", _osp->n);
+	snprintf (bufs[BSS_UPDATE], sizeof (bufs[BSS_UPDATE]) - 1, "space_%d_UPDATE", _osp->n);
+	snprintf (bufs[BSS_DELETE], sizeof (bufs[BSS_DELETE]) - 1, "space_%d_DELETE", _osp->n);
 
 	//
-	// Освобождаем временные таблицы
+	// Заполняем имена статистических переменных для индексов таблицы
 	//
-	for (int i = 0; i < BSS_MAX; ++i)
-		free ((void*)names[i]);
-	free (names);
+	for (int i = 0; i < MAX_IDX; ++i)
+	{
+		snprintf (bufs[BSS_SELECT_IDX0 + i], sizeof (bufs[BSS_SELECT_IDX0 + i]) - 1,
+				  "space_%d_ix_%d_SELECT", _osp->n, i);
+		snprintf (bufs[BSS_SELECT_TIME_IDX0 + i], sizeof (bufs[BSS_SELECT_TIME_IDX0 + i]) - 1,
+				  "space_%d_ix_%d_SELECT_TIME", _osp->n, i);
+		snprintf (bufs[BSS_SELECT_KEYS_IDX0 + i], sizeof (bufs[BSS_SELECT_KEYS_IDX0 + i]) - 1,
+				  "space_%d_ix_%d_SELECT_KEYS", _osp->n, i);
+		snprintf (bufs[BSS_SELECT_TUPLES_IDX0 + i], sizeof (bufs[BSS_SELECT_TUPLES_IDX0 + i]) - 1,
+				  "space_%d_ix_%d_SELECT_TUPLES", _osp->n, i);
+	}
+
+	//
+	// Регистрируем блоки статистики для таблицы с привязкой к шарду
+	//
+	char buf[128];
+	snprintf (buf, sizeof (buf) - 1, "box_%"PRIu16, _sid);
+	_osp->statbase    = stat_register_static (buf, names, BSS_MAX);
+	_osp->statbase_cb = stat_register_callback (buf, object_space_stat_cb, _osp);
 }
 
 void
-object_space_clear_stat_names (struct object_space* _osp)
+object_space_stat_free (struct object_space* _osp)
 {
 	if (_osp->statbase > -1)
 		stat_unregister (_osp->statbase);
-
 	_osp->statbase = -1;
+
+	if (_osp->statbase_cb > -1)
+		stat_unregister (_osp->statbase_cb);
+	_osp->statbase_cb = -1;
 }
 
 void
-box_stat_collect (int _name, i64 _v)
+box_stat_collect (struct Box* _self, int _name, i64 _v)
 {
-	stat_collect (g_stat_base, _name, _v);
+	assert (_self);
+
+	stat_collect (_self->statbase, _name, _v);
 }
 
 void
-box_stat_collect_double (int _name, double _v)
+box_stat_collect_double (struct Box* _self, int _name, double _v)
 {
-	stat_collect_double (g_stat_base, _name, _v);
+	assert (_self);
+
+	stat_collect_double (_self->statbase, _name, _v);
 }
 
 void
-box_stat_sum_named (const char* _name, int _n, double _v)
+box_stat_sum_named (struct Box* _self, const char* _name, int _n, double _v)
 {
-	stat_sum_named (g_stat_named_base, _name, _n, _v);
+	assert (_self);
+
+	stat_sum_named (_self->statbase_named, _name, _n, _v);
 }
 
 void
-box_stat_aggregate_named (const char* _name, int _n, double _v)
+box_stat_aggregate_named (struct Box* _self, const char* _name, int _n, double _v)
 {
-	stat_aggregate_named (g_stat_named_base, _name, _n, _v);
+	assert (_self);
+
+	stat_aggregate_named (_self->statbase_named, _name, _n, _v);
 }
 
 void
-box_stat_init (void)
+box_stat_init (struct Box* _self)
 {
-	g_stat_base       = stat_register (g_box_ops, nelem (g_box_ops));
-	g_stat_named_base = stat_register_named ("box");
+	assert (_self);
+
+	char buf[128];
+	snprintf (buf, sizeof (buf) - 1, "box_%"PRIu16, [[_self shard] id]);
+
+	_self->statbase       = stat_register_static (buf, g_box_ops, nelem (g_box_ops));
+	_self->statbase_named = stat_register_named  (buf);
+}
+
+void
+box_stat_free (struct Box* _self)
+{
+	assert (_self);
+
+	if (_self->statbase > -1)
+		stat_unregister (_self->statbase);
+	_self->statbase = -1;
+
+	if (_self->statbase_named > -1)
+		stat_unregister (_self->statbase_named);
+	_self->statbase_named = -1;
 }
 
 void

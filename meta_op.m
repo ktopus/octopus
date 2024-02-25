@@ -184,7 +184,7 @@ create_index_fill_fb (va_list _ap)
 			//
 			if (![[txn->box shard] submit:(req->msg_code<<5)|TAG_WLOG len:req->data_len data:req->data])
 			{
-				box_stat_collect (SUBMIT_ERROR, 1);
+				box_stat_collect (txn->box, SUBMIT_ERROR, 1);
 
 				//
 				// Сохранить запись в журнале не удалось
@@ -467,6 +467,7 @@ prepare_create_osp (struct box_meta_txn* _txn, int _n, struct tbuf* _data)
 	_txn->object_space->n           = _n;
 	_txn->object_space->cardinality = cardinalty;
 	_txn->object_space->statbase    = -1;
+	_txn->object_space->statbase_cb = -1;
 
 	//
 	// Привязываем первичный индекс к таблице. Здесь связывать индексы в список
@@ -614,16 +615,17 @@ prepare_truncate_osp (struct box_meta_txn* _txn, int _n)
 	struct object_space* osp = object_space (_txn->box, _n);
 
 	//
-	// Создаём пустую копию очищаемой таблицы но без индексов, которые
-	// создадим отдельно
-	//
-	// Поле statbase тоже копируем, поэтому новая таблица оказывается привязана
-	// к той же статистике. Это надо учитывать при подмене и не пересоздавать
-	// статистику
+	// Создаём копию заголовка очищаемой таблицы
 	//
 	_txn->object_space = xcalloc (1, sizeof (*osp));
 	memcpy (_txn->object_space, osp, sizeof (*osp));
+
+	//
+	// У новой таблицы нет индексов и к ней не привязана статистика
+	//
 	memset (_txn->object_space->index, 0, sizeof (_txn->object_space->index));
+	_txn->object_space->statbase    = -1;
+	_txn->object_space->statbase_cb = -1;
 
 	//
 	// Создаём для новой таблицы пустые индексы по образцу индексов
@@ -722,6 +724,11 @@ box_meta_drop_osps (struct object_space** _osps, int _count, u32 _blimit)
 			continue;
 
 		//
+		// Отключаем статистику для таблицы
+		//
+		object_space_stat_free (osps[n]);
+
+		//
 		// Удаляем таблицу из памяти
 		//
 		drop_osp (osps[n], _blimit);
@@ -814,10 +821,10 @@ box_meta_commit (struct box_meta_txn* _txn)
 					  _txn->object_space->n, [_txn->object_space->index[0] info]);
 
 			//
-			// Добавляем таблицу в статистику
+			// Регистрируем статистику для таблицы
 			//
-			if (cfg.box_extended_stat)
-				object_space_fill_stat_names ([[_txn->box shard] id], _txn->object_space);
+			if (cfg.box_extended_stat != 0)
+				object_space_stat_init ([[_txn->box shard] id], _txn->object_space);
 
 			//
 			// Переносим созданную таблицу в базу
@@ -852,7 +859,7 @@ box_meta_commit (struct box_meta_txn* _txn)
 			//
 			// Очищаем статистику по таблице
 			//
-			object_space_clear_stat_names (_txn->object_space);
+			object_space_stat_free (_txn->object_space);
 
 			//
 			// Запускаем освобождение памяти таблицы
@@ -865,12 +872,28 @@ box_meta_commit (struct box_meta_txn* _txn)
 					  _txn->object_space->n);
 
 			//
-			// Таблицу с данными меняем на новую (пустую) таблицу
+			// Таблицу с данными меняем на новую (пустую) таблицу с перерегистрацией
+			// функций статистики (это необходимо, так как коллбэк использует
+			// указатель на статистику)
 			//
 			{
+				//
+				// Регистрируем статистику для новой таблицы
+				//
+				if (cfg.box_extended_stat != 0)
+					object_space_stat_init ([[_txn->box shard] id], _txn->object_space);
+
+				//
+				// Меняем предыдущую таблицу на новую
+				//
 				struct object_space* osp = _txn->box->object_space_registry[_txn->object_space->n];
 				_txn->box->object_space_registry[_txn->object_space->n] = _txn->object_space;
 				_txn->object_space = osp;
+
+				//
+				// Отключаем статистику для предыдущей таблицы
+				//
+				object_space_stat_free (_txn->object_space);
 			}
 
 			//
@@ -1065,7 +1088,7 @@ box_meta_cb (struct netmsg_head* _wbuf, struct iproto* _request)
 		//
 		if (![[box shard] submit:(_request->msg_code<<5)|TAG_WLOG len:_request->data_len data:_request->data])
 		{
-			box_stat_collect (SUBMIT_ERROR, 1);
+			box_stat_collect (box, SUBMIT_ERROR, 1);
 
 			//
 			// Сохранить запись в журнале не удалось, сообщаем клиенту
@@ -1181,7 +1204,7 @@ box_meta_truncate0 (u16 _sid, int _n)
 		//
 		if (![[box shard] submit:(box->mtxn.op<<5)|TAG_WLOG len:tbuf_len (&buf) data:buf.ptr])
 		{
-			box_stat_collect (SUBMIT_ERROR, 1);
+			box_stat_collect (box, SUBMIT_ERROR, 1);
 
 			//
 			// Сохранить запись в журнале не удалось

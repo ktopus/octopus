@@ -22,6 +22,7 @@
 #import <log_io.h>
 #import <log_io_recovery.h>
 
+#import <mod/box/common.h>
 #import <mod/box/op.h>
 #import <mod/box/meta_op.h>
 #import <mod/box/box.h>
@@ -322,9 +323,10 @@ configure_pk (Box* _box, u16 _sid)
 		osp->n           = i;
 		osp->cardinality = cfg.object_space[i]->cardinality;
 
-		osp->statbase = -1;
+		osp->statbase    = -1;
+		osp->statbase_cb = -1;
 		if (cfg.box_extended_stat)
-			object_space_fill_stat_names ([[_box shard] id], osp);
+			object_space_stat_init ([[_box shard] id], osp);
 
 		//
 		// Если конфигурация индексов для таблицы не задана
@@ -907,6 +909,11 @@ static struct tnt_module g_module_box =
 init_with_shard:(id<Shard>)_shard
 {
 	[super init_with_shard:_shard];
+
+	//
+	// Инициализация подсистемы статистики
+	//
+	box_stat_init (self);
 
 	return self;
 }
@@ -1563,6 +1570,11 @@ free
 				  (u32)cfg.long_op_batch_limit);
 
 	//
+	// Убираем статистику
+	//
+	box_stat_free (self);
+
+	//
 	// Окончательно удаляем объект состояния
 	//
 	return [super free];
@@ -1702,63 +1714,6 @@ box_init_finalize (struct iproto_service* _primary, struct iproto_service* _seco
 }
 
 /**
- * @brief Статистика по использованию памяти
- */
-static void
-box_stat_mem_cb (int _base _unused_)
-{
-	char cbuf[64];
-	struct tbuf buf = TBUF_BUF (cbuf);
-
-	for (u16 i = 0; i < MAX_SHARDS; ++i)
-	{
-		Box* box = box_getSelfByID (i, true);
-		for (u32 n = 0; box && (n < nelem (box->object_space_registry)); ++n)
-		{
-			struct object_space* osp = box->object_space_registry[n];
-			if (osp)
-			{
-				//
-				// Общая часть имён
-				//
-				tbuf_reset      (&buf);
-				tbuf_append_lit (&buf, "space_");
-				tbuf_putu       (&buf, n);
-				tbuf_putc       (&buf, '@');
-				tbuf_putu       (&buf, i);
-				size_t len = tbuf_len (&buf);
-
-				tbuf_append_lit (&buf, "_objects");
-				stat_report_gauge (buf.ptr, tbuf_len(&buf), [osp->index[0] size]);
-
-				tbuf_reset_to   (&buf, len);
-				tbuf_append_lit (&buf, "_obj_bytes");
-				stat_report_gauge (buf.ptr, tbuf_len(&buf), osp->obj_bytes);
-
-				tbuf_reset_to   (&buf, len);
-				tbuf_append_lit (&buf, "_slab_bytes");
-				stat_report_gauge(buf.ptr, tbuf_len(&buf), osp->slab_bytes);
-
-				//
-				// Общая часть имён для вывода индексов
-				//
-				tbuf_reset_to   (&buf, len);
-				tbuf_append_lit (&buf, "_ix_");
-				len = tbuf_len (&buf);
-
-				foreach_index (index, osp)
-				{
-					tbuf_reset_to   (&buf, len);
-					tbuf_putu       (&buf, index->conf.n);
-					tbuf_append_lit (&buf, "_bytes");
-					stat_report_gauge (buf.ptr, tbuf_len(&buf), [index bytes]);
-				}
-			}
-		}
-	}
-}
-
-/**
  * @brief Первая часть инициализации, которая непосредственно
  *        вызывается для инициализации модуля
  */
@@ -1771,16 +1726,6 @@ box_init (void)
 	// Инициализация системы управления памятью для box_phi и box_phi_cell
 	//
 	phi_cache_init ();
-
-	//
-	// Инициализация подсистемы статистики
-	//
-	box_stat_init ();
-
-	//
-	// Регистрация процедуры сбора статистики использования памяти
-	//
-	stat_register_callback ("box_mem", box_stat_mem_cb);
 
 	//
 	// Инициализация подсистемы печати

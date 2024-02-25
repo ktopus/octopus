@@ -114,6 +114,14 @@ struct box_snap_row
 	{
 	@public
 		/**
+		 * @name Общая статистика по операциям
+		 */
+		/** @{*/
+		int statbase;
+		int statbase_named;
+		/** @}*/
+
+		/**
 		 * @brief Список таблиц для данных
 		 */
 		struct object_space* object_space_registry[OBJECT_SPACE_MAX];

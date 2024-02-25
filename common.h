@@ -13,6 +13,11 @@
 #import <util.h>
 #import <index.h>
 
+//
+// Предобъявление для определения функций
+//
+struct Box;
+
 /**
  * @brief Максимальное число индексов для таблицы
  *
@@ -142,6 +147,11 @@ struct object_space
 	int statbase;
 
 	/**
+	 * @brief Идентификатор статистики по использованию памяти для таблицы
+	 */
+	int statbase_cb;
+
+	/**
 	 * @brief Размер всех объектов таблицы
 	 */
 	size_t obj_bytes;
@@ -184,27 +194,32 @@ const char* box_op_name (u16 _op);
 /**
  * @brief Заполнить внутреннюю базу данных пространства имён
  */
-void object_space_fill_stat_names (u16 _sid, struct object_space* _osp);
+void object_space_stat_init (u16 _sid, struct object_space* _osp);
 
 /**
  * @brief Очистить внутреннюю базу данных пространства имён
  */
-void object_space_clear_stat_names (struct object_space* _osp);
+void object_space_stat_free (struct object_space* _osp);
 
 /**
  * @name Врапперы для соответствующих функций сбора статистики
  */
 /** {*/
-void box_stat_collect (int _name, i64 _v);
-void box_stat_collect_double (int _name, double _v);
-void box_stat_sum_named (char const* _name, int _n, double _v);
-void box_stat_aggregate_named (char const* _name, int _n, double _v);
+void box_stat_collect (struct Box* _self, int _name, i64 _v);
+void box_stat_collect_double (struct Box* _self, int _name, double _v);
+void box_stat_sum_named (struct Box* _self, char const* _name, int _n, double _v);
+void box_stat_aggregate_named (struct Box* _self, char const* _name, int _n, double _v);
 /** @}*/
 
 /**
  * @brief Инициализация подсистемы сбора статистики
  */
-void box_stat_init (void);
+void box_stat_init (struct Box* _self);
+
+/**
+ * @brief Очистка подсистемы сбора статистики
+ */
+void box_stat_free (struct Box* _self);
 
 /**
  * @brief Обновить объём используемой таблицей оперативной памяти под данные
