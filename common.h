@@ -147,11 +147,6 @@ struct object_space
 	int statbase;
 
 	/**
-	 * @brief Идентификатор статистики по использованию памяти для таблицы
-	 */
-	int statbase_cb;
-
-	/**
 	 * @brief Размер всех объектов таблицы
 	 */
 	size_t obj_bytes;

@@ -323,8 +323,7 @@ configure_pk (Box* _box, u16 _sid)
 		osp->n           = i;
 		osp->cardinality = cfg.object_space[i]->cardinality;
 
-		osp->statbase    = -1;
-		osp->statbase_cb = -1;
+		osp->statbase = -1;
 		if (cfg.box_extended_stat)
 			object_space_stat_init ([[_box shard] id], osp);
 

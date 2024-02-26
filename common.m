@@ -24,12 +24,15 @@ static char const* const g_box_ops[] = ENUM_STR_INITIALIZER(MESSAGES);
 
 /**
  * @brief Дополнительная статистка по таблице (использование памяти)
+ *
+ * Используем динамические переменные, чтобы не возиться с доопределением
+ * статических переменных.
  */
 static void
 object_space_stat_cb (int _base, void* _osp)
 {
 	struct object_space* osp = _osp;
-	assert (osp && (osp->statbase_cb == _base));
+	assert (osp && (osp->statbase == _base));
 
 	char buf[128];
 	int len;
@@ -63,7 +66,7 @@ void
 object_space_stat_init (u16 _sid, struct object_space* _osp)
 {
 	assert (_osp);
-	assert ((_osp->statbase < 0) && (_osp->statbase_cb < 0));
+	assert (_osp->statbase < 0);
 
 	//
 	// Набор буферов под имена переменных. Используем статическую память,
@@ -112,8 +115,7 @@ object_space_stat_init (u16 _sid, struct object_space* _osp)
 	//
 	char buf[128];
 	snprintf (buf, sizeof (buf) - 1, "box_%"PRIu16, _sid);
-	_osp->statbase    = stat_register_static (buf, names, BSS_MAX);
-	_osp->statbase_cb = stat_register_callback (buf, object_space_stat_cb, _osp);
+	_osp->statbase = stat_register_any (buf, object_space_stat_cb, _osp, names, BSS_MAX);
 }
 
 void
@@ -122,10 +124,6 @@ object_space_stat_free (struct object_space* _osp)
 	if (_osp->statbase > -1)
 		stat_unregister (_osp->statbase);
 	_osp->statbase = -1;
-
-	if (_osp->statbase_cb > -1)
-		stat_unregister (_osp->statbase_cb);
-	_osp->statbase_cb = -1;
 }
 
 void
@@ -149,7 +147,7 @@ box_stat_sum_named (struct Box* _self, const char* _name, int _n, double _v)
 {
 	assert (_self);
 
-	stat_sum_named (_self->statbase_named, _name, _n, _v);
+	stat_sum_named (_self->statbase, _name, _n, _v);
 }
 
 void
@@ -157,7 +155,7 @@ box_stat_aggregate_named (struct Box* _self, const char* _name, int _n, double _
 {
 	assert (_self);
 
-	stat_aggregate_named (_self->statbase_named, _name, _n, _v);
+	stat_aggregate_named (_self->statbase, _name, _n, _v);
 }
 
 void
@@ -168,8 +166,7 @@ box_stat_init (struct Box* _self)
 	char buf[128];
 	snprintf (buf, sizeof (buf) - 1, "box_%"PRIu16, [[_self shard] id]);
 
-	_self->statbase       = stat_register_static (buf, g_box_ops, nelem (g_box_ops));
-	_self->statbase_named = stat_register_named  (buf);
+	_self->statbase = stat_register_static (buf, g_box_ops, nelem (g_box_ops));
 }
 
 void
@@ -180,10 +177,6 @@ box_stat_free (struct Box* _self)
 	if (_self->statbase > -1)
 		stat_unregister (_self->statbase);
 	_self->statbase = -1;
-
-	if (_self->statbase_named > -1)
-		stat_unregister (_self->statbase_named);
-	_self->statbase_named = -1;
 }
 
 void

@@ -467,7 +467,6 @@ prepare_create_osp (struct box_meta_txn* _txn, int _n, struct tbuf* _data)
 	_txn->object_space->n           = _n;
 	_txn->object_space->cardinality = cardinalty;
 	_txn->object_space->statbase    = -1;
-	_txn->object_space->statbase_cb = -1;
 
 	//
 	// Привязываем первичный индекс к таблице. Здесь связывать индексы в список
@@ -624,8 +623,7 @@ prepare_truncate_osp (struct box_meta_txn* _txn, int _n)
 	// У новой таблицы нет индексов и к ней не привязана статистика
 	//
 	memset (_txn->object_space->index, 0, sizeof (_txn->object_space->index));
-	_txn->object_space->statbase    = -1;
-	_txn->object_space->statbase_cb = -1;
+	_txn->object_space->statbase = -1;
 
 	//
 	// Создаём для новой таблицы пустые индексы по образцу индексов

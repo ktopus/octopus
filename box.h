@@ -114,12 +114,9 @@ struct box_snap_row
 	{
 	@public
 		/**
-		 * @name Общая статистика по операциям
+		 * @brief Общая статистика по операциям
 		 */
-		/** @{*/
 		int statbase;
-		int statbase_named;
-		/** @}*/
 
 		/**
 		 * @brief Список таблиц для данных
