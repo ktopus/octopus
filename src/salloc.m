@@ -1,8 +1,8 @@
+#include <stat.h>
+
+size_t CFG_SLAB_SIZE = 1 << 22;
 #define SLAB_SIZE CFG_SLAB_SIZE
 #include <third_party/salloc/salloc.c>
-size_t CFG_SLAB_SIZE = 1 << 22;
-
-#include <stat.h>
 
 static int g_slab_stat_report_base = -1;
 

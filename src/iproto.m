@@ -51,21 +51,22 @@
 
 #import <iproto.h>
 
-#define STAT(_) \
-        _(IPROTO_WORKER_STARVATION, 1)			\
-	_(IPROTO_STREAM_OP, 2)				\
-	_(IPROTO_BLOCK_OP, 3)                           \
-	_(IPROTO_CONNECTED, 4)                          \
-	_(IPROTO_DISCONNECTED, 5)                       \
-	_(IPROTO_WRITTEN, 6)                            \
-	_(IPROTO_READ, 7)
+#define STAT(_)                    \
+	_(IPROTO_WORKER_STARVATION, 0) \
+	_(IPROTO_STREAM_OP        , 1) \
+	_(IPROTO_BLOCK_OP         , 2) \
+	_(IPROTO_CONNECTED        , 3) \
+	_(IPROTO_DISCONNECTED     , 4) \
+	_(IPROTO_WRITTEN          , 5) \
+	_(IPROTO_READ             , 6) \
+	_(IPROTO_CLIENTS          , 7)
 
 enum iproto_stat ENUM_INITIALIZER(STAT);
-static char const * const stat_ops[] = ENUM_STR_INITIALIZER(STAT);
-static int stat_base;
-static int stat_cb_base;
+static char const * const g_stat_ops[] = ENUM_STR_INITIALIZER(STAT);
+static int g_statbase;
 
-struct worker_arg {
+struct worker_arg
+{
 	struct iproto_handler *ih;
 	struct iproto *r;
 	struct iproto_ingress_svc *io;
@@ -451,11 +452,12 @@ close
 }
 @end
 
-static int ingress_cnt = 0;
+static int g_ingress_cnt = 0;
+
 static void
 report_ingress_cnt (int _base, void* _data _unused_)
 {
-	stat_report_gauge (_base, "IPROTO_CLIENTS", sizeof ("IPROTO_CLIENTS"), ingress_cnt);
+	stat_gauge_static (_base, IPROTO_CLIENTS, g_ingress_cnt);
 }
 
 @implementation iproto_ingress_svc
@@ -470,8 +472,8 @@ data_ready
 - (void)
 close
 {
-	ingress_cnt--;
-	stat_sum_static(stat_base, IPROTO_DISCONNECTED, 1);
+	g_ingress_cnt--;
+	stat_sum_static(g_statbase, IPROTO_DISCONNECTED, 1);
 	if (processing_link.tqe_prev != NULL) {
 		TAILQ_REMOVE(&service->processing, self, processing_link);
 		processing_link.tqe_prev = NULL;
@@ -490,7 +492,7 @@ iproto_service_svc_read_cb(ev_io *ev, int events)
 {
 	ssize_t r = netmsg_io_read_for_cb(ev, events);
 	if (r > 0)
-		stat_sum_static(stat_base, IPROTO_READ, r);
+		stat_sum_static(g_statbase, IPROTO_READ, r);
 }
 
 static void
@@ -501,7 +503,7 @@ iproto_service_svc_write_cb(ev_io *ev, int events)
 	netmsg_io_retain(io);
 	ssize_t r = netmsg_io_write_for_cb(ev, events);
 	if (r > 0)
-		stat_sum_static(stat_base, IPROTO_WRITTEN, r);
+		stat_sum_static(g_statbase, IPROTO_WRITTEN, r);
 
 	if (io->fd >= 0 &&
             ((rbuf_len(io) < cfg.input_low_watermark) || !iproto_rbuf_req(io) ) &&
@@ -523,8 +525,8 @@ init:(int)fd_ pool:(struct palloc_pool *)pool_
 - (void)
 init:(int)fd_ service:(struct iproto_service *)service_
 {
-	ingress_cnt++;
-	stat_sum_static(stat_base, IPROTO_CONNECTED, 1);
+	g_ingress_cnt++;
+	stat_sum_static(g_statbase, IPROTO_CONNECTED, 1);
 	service = service_;
 	netmsg_io_init(self, &service->ctx, fd_);
 	ev_init(&self->in, iproto_service_svc_read_cb);
@@ -640,7 +642,7 @@ local (struct iproto_ingress_svc* _io, struct iproto* _msg, struct iproto_handle
 	//
 	if (_ih->flags&IPROTO_NONBLOCK)
 	{
-		stat_collect (stat_base, IPROTO_STREAM_OP, 1);
+		stat_collect (g_statbase, IPROTO_STREAM_OP, 1);
 		struct netmsg_mark header_mark;
 		netmsg_getmark (&_io->wbuf, &header_mark);
 
@@ -677,14 +679,14 @@ local (struct iproto_ingress_svc* _io, struct iproto* _msg, struct iproto_handle
 		//
 		if (!w)
 		{
-			stat_collect (stat_base, IPROTO_WORKER_STARVATION, 1);
+			stat_collect (g_statbase, IPROTO_WORKER_STARVATION, 1);
 			return 0;
 		}
 
 		//
 		// Запускаем запрос на обработку в отдельном обработчике
 		//
-		stat_collect (stat_base, IPROTO_BLOCK_OP, 1);
+		stat_collect (g_statbase, IPROTO_BLOCK_OP, 1);
 		struct worker_arg wargs = {_ih, _msg, _io};
 		assert (wargs.ih && wargs.r && wargs.io);
 		resume (w, &wargs);
@@ -929,7 +931,7 @@ service_prepare_io(struct iproto_ingress_svc *io)
 			[io close];
 			return;
 		} else {
-			stat_sum_static(stat_base, IPROTO_WRITTEN, r);
+			stat_sum_static(g_statbase, IPROTO_WRITTEN, r);
 		}
 	}
 #endif
@@ -1134,8 +1136,7 @@ iproto_init (void)
 	assert (MAX_SHARDS < 0x7FFF);
 	assert (sizeof (struct iproto) == 12);
 
-	stat_base    = stat_register (stat_ops, nelem (stat_ops));
-	stat_cb_base = stat_register_callback ("stat", report_ingress_cnt, NULL);
+	g_statbase = stat_register_any ("stat", report_ingress_cnt, NULL, g_stat_ops, nelem (g_stat_ops));
 }
 
 static struct tnt_module g_iproto_module =

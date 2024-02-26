@@ -37,9 +37,10 @@
 /**
  * @brief Определение кодов имён для дополнительной статистики
  */
-#define RAFT_STAT(_) \
-	_(RAFT_STAT_APPLY_LAG , 1) \
-	_(RAFT_STAT_COMMIT_LAG, 2)
+#define RAFT_STAT(_)           \
+	_(lag_apply  , 0) \
+	_(lag_commit , 1) \
+	_(lag_run_crc, 2)
 
 /**
  * @brief Символические имена для кодов статистических переменных
@@ -48,8 +49,10 @@ enum raft_stat ENUM_INITIALIZER(RAFT_STAT);
 
 /**
  * @brief Массив имён для статистических переменных
+ *
+ * Имя будет совпадать с именем соответствующей константы.
  */
-static const char* const raft_stat_ops[] = ENUM_STR_INITIALIZER(RAFT_STAT);
+static const char* const g_raft_stat_ops[] = ENUM_STR_INITIALIZER(RAFT_STAT);
 
 /**
  * @brief Определение кодов сообщений @a iproto для реализации алгоритма RAFT
@@ -1052,10 +1055,10 @@ static void
 raft_stat_cb (int _base, void* _data)
 {
 	Raft* self = _data;
-	assert (self && (self->m_statbase_cb == _base));
+	assert (self && (self->m_statbase == _base));
 
-	static const char* g_name = "run_crc_lag";
-	stat_report_gauge (_base, g_name, sizeof (g_name) - 1, run_crc_lag (&self->m_run_crc_log));
+	if (!cfg.ignore_run_crc && ([self role] == SHARD_ROLE_FOLLOWER))
+		stat_gauge_static (_base, lag_run_crc, run_crc_lag (&self->m_run_crc_log));
 }
 
 /**
@@ -2770,7 +2773,7 @@ raft_log_entry_apply (Raft* _self, struct log_entry* _le)
 	// Статистика
 	//
 	if (_self->m_statbase > -1)
-		stat_aggregate_static (_self->m_statbase, RAFT_STAT_APPLY_LAG, _self->m_apply_lag);
+		stat_aggregate_static (_self->m_statbase, lag_apply, _self->m_apply_lag);
 
 	//
 	// Сдвигаем указатель применённых записей лога
@@ -2883,7 +2886,7 @@ raft_log_entry_commit (Raft* _self, struct log_entry* _le)
 	// Статистика
 	//
 	if (_self->m_statbase > -1)
-		stat_aggregate_static (_self->m_statbase, RAFT_STAT_COMMIT_LAG, _self->m_commit_lag);
+		stat_aggregate_static (_self->m_statbase, lag_commit, _self->m_commit_lag);
 
 	//
 	// Сдвигаем указатель закоммиченных записей лога
@@ -5954,14 +5957,12 @@ init_with_id:(u16)_id
 	//
 	// Инициализируем сбор статистики для шарда
 	//
-	m_statbase    = -1;
-	m_statbase_cb = -1;
+	m_statbase = -1;
 	if (cfg.log_io_extended_stat != 0)
 	{
 		char buf[128];
 		snprintf (buf, sizeof (buf) - 1, "shard_%"PRIu16, _id);
-		m_statbase    = stat_register_static (buf, raft_stat_ops, nelem (raft_stat_ops));
-		m_statbase_cb = stat_register_callback (buf, raft_stat_cb, self);
+		m_statbase = stat_register_any (buf, raft_stat_cb, self, g_raft_stat_ops, nelem (g_raft_stat_ops));
 	}
 
 	//
@@ -6078,8 +6079,6 @@ free
 	//
 	if (m_statbase > -1)
 		stat_unregister (m_statbase);
-	if (m_statbase_cb > -1)
-		stat_unregister (m_statbase_cb);
 
 	//
 	// Шард должен быть зарегистрирован в глобальной таблице

@@ -12,8 +12,8 @@ module (...)
 ffi.cdef [[
 struct palloc_pool;
 struct tnt_object {
-       char opaque;
-       char data[0];
+	char opaque;
+	char data[0];
 };
 EOF
 # $CPP -DOCT_OBJECT=1 $srcdir/include/octopus.h | $SED -n '/^\(struct tnt_object\) \+{/,/^}/p'

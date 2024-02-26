@@ -45,7 +45,8 @@ SLIST_HEAD(SFiber, Fiber);
 /**
  * @brief Полный список нитей, запущенных в рамках потока
  */
-static struct SFiber g_fibers;
+static struct SFiber g_fibers = SLIST_HEAD_INITIALIZER (g_fibers);
+static size_t g_fibers_count  = 0;
 
 /**
  * @brief Список свободных для использования нитей
@@ -55,7 +56,8 @@ static struct SFiber g_fibers;
  *       некоторого количества. Это нельзя делать из самих этих нитей, а
  *       только извне, например из функции, запускаемой по таймеру.
  */
-static struct SFiber g_fibers_zombie;
+static struct SFiber g_fibers_zombie = SLIST_HEAD_INITIALIZER (g_fibers_zombie);
+static size_t g_fibers_zombie_count  = 0;
 
 struct Fiber* sched = nil;
 #ifdef THREADS
@@ -77,7 +79,8 @@ static struct mh_i32_t* g_fibers_registry = NULL;
 /**
  * @brief Очередь на асинхронную передачу управления
  */
-TAILQ_HEAD(, Fiber) g_wake_list;
+TAILQ_HEAD(, Fiber) g_wake_list = TAILQ_HEAD_INITIALIZER (g_wake_list);
+static size_t g_wake_list_count = 0;
 
 /**
  * @brief Запуск процедуры асинхронной передачи управления нитям в начале
@@ -344,6 +347,13 @@ fiber_wake_up (void)
 			if (f == sched)
 				break;
 
+			//
+			// Уменьшаем число нитей в очереди после проверки на маркер,
+			// так как при помещении маркера в очередь число нитей в
+			// очереди не увеличивается
+			//
+			--g_wake_list_count;
+
 #ifdef FIBER_DEBUG
 			say_debug("%s: %i/%s arg:%p", __func__, f->fid, f->name, f->wake);
 #endif
@@ -419,6 +429,7 @@ fiber_wake (struct Fiber* _f, void* _arg)
 	// Помещаем нить в список ожидающих асинхронной передачи управления
 	//
 	TAILQ_INSERT_TAIL (&g_wake_list, _f, wake_link);
+	++g_wake_list_count;
 
 	//
 	// Уменьшаем интервал накопления событий ввода/вывода библиотекой libev
@@ -452,6 +463,8 @@ fiber_wake_cancel (struct Fiber* _f)
 	//
 	assert (_f->wake_link.tqe_prev);
 	TAILQ_REMOVE (&g_wake_list, _f, wake_link);
+	--g_wake_list_count;
+
 	_f->wake = (void*)g_fiber_wake_nil;
 	_f->wake_link.tqe_prev = NULL;
 
@@ -845,6 +858,8 @@ fiber_zombificate (struct Fiber* _f)
 	//
 	assert (!_f->zombie_link.sle_next);
 	SLIST_INSERT_HEAD (&g_fibers_zombie, _f, zombie_link);
+
+	++g_fibers_zombie_count;
 }
 
 static void
@@ -903,6 +918,8 @@ fiber_create (const char* _name, void (*_f)(va_list va), ...)
 		new = SLIST_FIRST (&g_fibers_zombie);
 		SLIST_REMOVE_HEAD (&g_fibers_zombie, zombie_link);
 		new->zombie_link.sle_next = NULL;
+
+		--g_fibers_zombie_count;
 	}
 	else
 	{
@@ -911,6 +928,8 @@ fiber_create (const char* _name, void (*_f)(va_list va), ...)
 			panic_syserror ("fiber_create");
 		fiber_reset (new);
 		SLIST_INSERT_HEAD (&g_fibers, new, fiber_link);
+
+		++g_fibers_count;
 	}
 
 	new->name = _name;
@@ -1226,14 +1245,27 @@ fiber_writev (int _fd, struct netmsg_head* _wbuf)
 	return done;
 }
 
+/**
+ * @brief Статистика по подсистеме управления нитями
+ */
+static void
+fiber_stat_cb (int _base, void* _data _unused_)
+{
+	static char* g_name_total  = "total";
+	static char* g_name_active = "active";
+	static char* g_name_zombie = "zombie";
+	static char* g_name_wake   = "wake";
+
+	stat_gauge_named (_base, g_name_total , sizeof (g_name_total)  - 1, g_fibers_count);
+	stat_gauge_named (_base, g_name_active, sizeof (g_name_active) - 1, g_fibers_count - g_fibers_zombie_count);
+	stat_gauge_named (_base, g_name_zombie, sizeof (g_name_active) - 1, g_fibers_zombie_count);
+	stat_gauge_named (_base, g_name_wake  , sizeof (g_name_wake)   - 1, g_wake_list_count);
+}
+
 void
 fiber_init (const char* _sched_name)
 {
 	say_debug ("%s: started", __func__);
-
-	SLIST_INIT (&g_fibers);
-	SLIST_INIT (&g_fibers_zombie);
-	TAILQ_INIT (&g_wake_list);
 
 	//
 	// Хэш для связи идентификаторов нитей с нитями
@@ -1290,6 +1322,11 @@ fiber_init (const char* _sched_name)
 	extern void fiber_caml_init ();
 	fiber_caml_init ();
 #endif
+
+	//
+	// Регистрируем статистику по нитям
+	//
+	stat_register_callback ("fibers", fiber_stat_cb, NULL);
 
 	say_debug ("%s: done", __func__);
 }

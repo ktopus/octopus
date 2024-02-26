@@ -23,17 +23,37 @@
  * OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
  * SUCH DAMAGE.
  */
-
 #ifndef GRAPHITE_H
 #define GRAPHITE_H
 
-void graphite_init();
-extern int graphite_sock;
-void graphite_send1(char const *name, double value);
-/* will send key "${base}.${name}" */
-void graphite_send2(char const *base, char const *name, double value);
-/* will send key "${base}.${name}.${suffix}" */
-void graphite_send3(char const *base, char const *name, char const *suffix, double value);
+void graphite_init ();
 
-void graphite_flush_now();
+/**
+ * @brief Переменная, в которой хранится сокет для связи с графитом
+ *
+ * Скрипт gen_cdef.sh требует, чтобы данное объявление находилось строго после
+ * объявления graphite_init.
+ */
+extern int graphite_sock;
+
+/**
+ * @brief Отправит в графит значение с ключём "${name}"
+ */
+void graphite_send1 (char const* _name, double _value);
+
+/**
+ * @brief Отправит в графит значение с ключём "${base}.${name}"
+ */
+void graphite_send2 (char const* _base, char const* _name, double _value);
+
+/**
+ * @brief Отправит в графит значение с ключём "${base}.${name}.${suffix}"
+ */
+void graphite_send3 (char const* _base, char const* _name, char const* _suffix, double _value);
+
+/**
+ * @brief Отправка собранных в буфере данных в графит
+ */
+void graphite_flush_now ();
+
 #endif

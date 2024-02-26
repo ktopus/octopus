@@ -23,7 +23,6 @@
  * OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
  * SUCH DAMAGE.
  */
-
 #include <cfg/defs.h>
 #import <util.h>
 #import <fiber.h>
@@ -43,171 +42,195 @@
 #endif
 
 #define mtu (1400)
-static char graphite_head[256];
-static int graphite_head_len = 0;
-static struct sockaddr_in graphite_addr;
+static char g_graphite_head[256];
+static int g_graphite_head_len = 0;
+
+static struct sockaddr_in g_graphite_addr;
 int graphite_sock = -1;
-static char graphite_buffer[2048];
-static int graphite_buflen;
 
-static void reload_graphite_addr(struct octopus_cfg *old _unused_, struct octopus_cfg *new);
+static char g_graphite_buffer[2048];
+static int g_graphite_buflen;
 
-static ev_prepare graphite_flush_prepare;
-static ev_periodic graphite_send_version_periodic;
-static void graphite_flush_cb(ev_prepare *w _unused_, int revents _unused_);
-static void graphite_send_version(ev_periodic *w _unused_, int revents _unused_);
-
-void
-graphite_init()
-{
-	char buf[65] = "unknown";
-	int i;
-	gethostname(buf, sizeof(buf));
-	buf[64] = 0;
-	char *addr = NULL;
-#if CFG_primary_addr
-	addr = cfg.primary_addr;
-#endif
-	graphite_head_len = snprintf(graphite_head, sizeof(graphite_head)-1,
-			"my.octopus.%s%s%s%s",
-			buf, addr?":":"", addr?:"",
-			cfg.custom_proc_title?:"");
-	if (graphite_head_len > sizeof(graphite_head)-1)
-		graphite_head_len = sizeof(graphite_head)-1;
-	/* between  s/[. ()]/_/ */
-	for (i=strlen("my.octopus."); i<graphite_head_len; i++) {
-		if (graphite_head[i] == '.' || graphite_head[i] == ' ' ||
-			graphite_head[i] == '(' || graphite_head[i] == ')') {
-			graphite_head[i] = '_';
-		}
-	}
-	graphite_head[graphite_head_len] = 0;
-
-	reload_graphite_addr(NULL, &cfg);
-	ev_prepare_init(&graphite_flush_prepare, graphite_flush_cb);
-	ev_periodic_init(&graphite_send_version_periodic, graphite_send_version, 59.999, 60, 0);
-	ev_periodic_start(&graphite_send_version_periodic);
-#if CFG_lua_path
-	luaO_require_or_panic("graphite", true, NULL);
-#endif
-}
+static ev_prepare  g_graphite_flush_prepare;
+static ev_periodic g_graphite_send_version_periodic;
 
 static void
-reload_graphite_addr(struct octopus_cfg *old _unused_, struct octopus_cfg *new)
+reload_graphite_addr (struct octopus_cfg* _old _unused_, struct octopus_cfg* _new)
 {
-	const char *ga = new->graphite_addr;
+	const char* ga = _new->graphite_addr;
 	bool valid = false;
+
 #ifdef GRAPHITE_ADDR
 #define _str(x) #x
 #define str(x) _str(x)
-#define graddr str(GRAPHITE_ADDR)
-	if (!ga || ga[0] == 0) {
-		ga = graddr;
-	}
+#define graddr str (GRAPHITE_ADDR)
+	if (!ga || (ga[0] == 0))
+			ga = graddr;
 #endif
-	if (ga && ga[0] != 0) {
-		int rc = atosin(ga, &graphite_addr);
-		valid = !rc;
-		if (!valid) {
-			say_warn("graphite_addr: %s invalid", ga);
-		}
-	} else {
-		say_warn("graphite_addr not given");
+
+	if (ga && (ga[0] != 0))
+	{
+		valid = !atosin (ga, &g_graphite_addr);
+		if (!valid)
+			say_warn ("graphite_addr: %s invalid", ga);
 	}
-	if (valid && graphite_sock == -1) {
-		graphite_sock = socket(PF_INET, SOCK_DGRAM, 0);
+	else
+	{
+		say_warn ("graphite_addr not given");
+	}
+
+	if (valid && (graphite_sock == -1))
+	{
+		graphite_sock = socket (PF_INET, SOCK_DGRAM, 0);
 		if (graphite_sock == -1)
-			say_syserror("graphite socket");
-	} else if (!valid && graphite_sock != -1) {
-		close(graphite_sock);
+			say_syserror ("graphite socket");
+	}
+	else if (!valid && (graphite_sock != -1))
+	{
+		close (graphite_sock);
 		graphite_sock = -1;
 	}
 }
 
 static void
-graphite_flush(int addlen)
+graphite_flush (int _addlen)
 {
-	if (graphite_sock == -1 || (graphite_buflen == 0 && addlen == 0))
+	if ((graphite_sock == -1) || ((g_graphite_buflen == 0) && (_addlen == 0)))
 		return;
-	if (addlen > 0 && graphite_buflen + addlen < mtu) {
-		graphite_buflen += addlen;
-		ev_prepare_start(&graphite_flush_prepare);
+
+	if ((_addlen > 0) && ((g_graphite_buflen + _addlen) < mtu))
+	{
+		g_graphite_buflen += _addlen;
+		ev_prepare_start (&g_graphite_flush_prepare);
 		return;
 	}
-	int r = sendto(graphite_sock, graphite_buffer, graphite_buflen, MSG_DONTWAIT,
-			(struct sockaddr*)&graphite_addr, sizeof(graphite_addr));
-	(void)r;
-	if (addlen > 0 && graphite_buflen + addlen < sizeof(graphite_buffer)) {
-		memmove(graphite_buffer, graphite_buffer + graphite_buflen, addlen);
-		graphite_buflen = addlen;
-	} else {
-		graphite_buflen = 0;
-		ev_prepare_stop(&graphite_flush_prepare);
+
+	sendto (graphite_sock, g_graphite_buffer, g_graphite_buflen, MSG_DONTWAIT,
+			(struct sockaddr*)&g_graphite_addr, sizeof (g_graphite_addr));
+
+	if ((_addlen > 0) && ((g_graphite_buflen + _addlen) < sizeof (g_graphite_buffer)))
+	{
+		memmove (g_graphite_buffer, g_graphite_buffer + g_graphite_buflen, _addlen);
+		g_graphite_buflen = _addlen;
 	}
+	else
+	{
+		g_graphite_buflen = 0;
+		ev_prepare_stop (&g_graphite_flush_prepare);
+	}
+}
+
+void
+graphite_flush_now ()
+{
+	graphite_flush (0);
 }
 
 static void
-graphite_flush_cb(ev_prepare *w _unused_, int revents _unused_)
+graphite_flush_cb (ev_prepare* _w _unused_, int _revents _unused_)
 {
-	graphite_flush(0);
-}
-
-void
-graphite_flush_now()
-{
-	graphite_flush(0);
+	graphite_flush (0);
 }
 
 static void
-graphite_send_version(ev_periodic *w _unused_, int revents _unused_) {
-	static u64 vers = -1;
-	if (vers == -1) {
-		extern const char octopus_bundle_string[];
-		vers = atoll(octopus_bundle_string);
+graphite_send_version (ev_periodic* _w _unused_, int _revents _unused_)
+{
+	static u64 g_vers = -1;
+
+	if (g_vers == -1)
+	{
+			extern const char octopus_bundle_string[];
+			g_vers = atoll (octopus_bundle_string);
 	}
-	if (vers > 0)
-		graphite_send2("version", "version", vers);
+
+	if (g_vers > 0)
+		graphite_send2 ("version", "version", g_vers);
 }
 
 void
-graphite_send1(char const *name, double value)
+graphite_send1 (char const* _name, double _value)
 {
 	if (graphite_sock == -1)
 		return;
-	int oldlen = graphite_buflen;
-	int addlen = snprintf(graphite_buffer+oldlen, sizeof(graphite_buffer)-oldlen,
-			"%.*s.%s %.3f %d\n", graphite_head_len, graphite_head,
-			name, value, (u32)ev_now());
-	graphite_flush(addlen);
+
+	int oldlen = g_graphite_buflen;
+	int addlen = snprintf (g_graphite_buffer + oldlen, sizeof( g_graphite_buffer) - oldlen,
+						   "%.*s.%s %.3f %d\n", g_graphite_head_len, g_graphite_head,
+						   _name, _value, (u32)ev_now ());
+
+	graphite_flush (addlen);
 }
 
 void
-graphite_send2(char const *base, char const *name, double value)
+graphite_send2 (char const* _base, char const* _name, double _value)
 {
 	if (graphite_sock == -1)
 		return;
-	int oldlen = graphite_buflen;
-	int addlen = snprintf(graphite_buffer+oldlen, sizeof(graphite_buffer)-oldlen,
-			"%.*s.%s.%s %.3f %d\n", graphite_head_len, graphite_head,
-			base, name, value, (u32)ev_now());
-	graphite_flush(addlen);
+
+	int oldlen = g_graphite_buflen;
+	int addlen = snprintf (g_graphite_buffer + oldlen, sizeof (g_graphite_buffer) - oldlen,
+						   "%.*s.%s.%s %.3f %d\n", g_graphite_head_len, g_graphite_head,
+						   _base, _name, _value, (u32)ev_now());
+
+	graphite_flush (addlen);
 }
 
 void
-graphite_send3(char const *base, char const *name, char const *suffix, double value)
+graphite_send3 (char const *_base, char const *_name, char const *_suffix, double _value)
 {
 	if (graphite_sock == -1)
 		return;
-	int oldlen = graphite_buflen;
-	int addlen = snprintf(graphite_buffer+oldlen, sizeof(graphite_buffer)-oldlen,
-			"%.*s.%s.%s.%s %.3f %d\n", graphite_head_len, graphite_head,
-			base, name, suffix, value, (u32)ev_now());
-	graphite_flush(addlen);
+
+	int oldlen = g_graphite_buflen;
+	int addlen = snprintf (g_graphite_buffer + oldlen, sizeof (g_graphite_buffer) - oldlen,
+						   "%.*s.%s.%s.%s %.3f %d\n", g_graphite_head_len, g_graphite_head,
+						   _base, _name, _suffix, _value, (u32)ev_now());
+
+	graphite_flush (addlen);
 }
 
-static struct tnt_module graphite_mod = {
+static struct tnt_module g_graphite_mod =
+{
 	.reload_config = reload_graphite_addr,
 };
 
-register_module(graphite_mod)
-register_source()
+void
+graphite_init ()
+{
+	char buf[65] = {};
+	if (gethostname (buf, sizeof (buf)) != 0)
+		strcpy (buf,  "unknown");
+
+	char *addr = NULL;
+#if CFG_primary_addr
+	addr = cfg.primary_addr;
+#endif
+
+	g_graphite_head_len = snprintf (g_graphite_head, sizeof (g_graphite_head) - 1,
+									"my.octopus.%s%s%s%s", buf, addr ? ":" : "",
+									addr ?: "", cfg.custom_proc_title ?: "");
+	if (g_graphite_head_len > sizeof (g_graphite_head) - 1)
+		g_graphite_head_len = sizeof (g_graphite_head) - 1;
+
+	/* between s/[. ()]/_/ */
+	for (int i = 11/*strlen ("my.octopus.")*/; i < g_graphite_head_len; ++i)
+	{
+		if ((g_graphite_head[i] == '.') || (g_graphite_head[i] == ' ') ||
+			(g_graphite_head[i] == '(') || (g_graphite_head[i] == ')'))
+		{
+			g_graphite_head[i] = '_';
+		}
+	}
+	g_graphite_head[g_graphite_head_len] = 0;
+
+	reload_graphite_addr (NULL, &cfg);
+	ev_prepare_init (&g_graphite_flush_prepare, graphite_flush_cb);
+	ev_periodic_init (&g_graphite_send_version_periodic, graphite_send_version, 59.999, 60, 0);
+	ev_periodic_start (&g_graphite_send_version_periodic);
+#if CFG_lua_path
+	luaO_require_or_panic ("graphite", true, NULL);
+#endif
+}
+
+register_module (g_graphite_mod)
+register_source ()
