@@ -8,14 +8,14 @@ function stat._report(base)
     for k,v in pairs(cur) do
         k = tostring(k)
         if type(v) == 'number' then
-            ffi.C.stat_report_sum(base, k, #k, v)
+            ffi.C.stat_report_sum(base, k, #k, 1, v)
         elseif type(v) == 'table' then
             if v.gauge then
                 ffi.C.stat_report_gauge(base, k, #k, v.exact)
-            elseif v[0] and v[1] and v[2] and v[2] then
-                ffi.C.stat_report_aggregate(base, k, #k, v[0], v[1], v[2], v[3])
-            elseif v.sum or v.cnt or v.min or v.max then
-                ffi.C.stat_report_aggregate(base, k, #k, v.sum or 0, v.cnt or 0, v.min or 1e300, v.max or -1e300)
+            elseif v[0] and v[1] and v[2] and v[3] and v[4] and (v[0] > 0) then
+                ffi.C.stat_report_aggregate(base, k, #k, v[0], v[1], v[2], v[3], v[4])
+            elseif v.cnt and v.sum and v.sum2 and v.min and v.max and (v.cnt > 0) then
+                ffi.C.stat_report_aggregate(base, k, #k, v.cnt, v.sum, v.sum2, v.min, v.max)
             end
         end
     end

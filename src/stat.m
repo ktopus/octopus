@@ -9,33 +9,25 @@
 #include <sys/time.h>
 #include <sys/resource.h>
 #include <time.h>
+#include <math.h>
+
+#include <cfg/defs.h>
 #import <util.h>
 #import <fiber.h>
 #import <octopus_ev.h>
 #import <tbuf.h>
 #import <say.h>
-#include <cfg/defs.h>
-#import <stat.h>
-#include <assoc.h>
+#import <assoc.h>
 
 #if CFG_lua_path
 #import <src-lua/octopus_lua.h>
 #endif
 
-typedef u64 au64 __attribute__((__aligned__(1)));
-typedef u32 au32 __attribute__((__aligned__(1)));
+#import <stat.h>
 
 /**
- * @brief Типы статистических переменных
+ * @brief Имя переменной с рассчитанным для неё хэш-значением
  */
-enum stat_accum_type
-{
-	SACC_UNDEFINED = 0,
-	SACC_ACCUM     = 1,
-	SACC_DOUBLE    = 2,
-	SACC_GAUGE     = 3
-};
-
 struct stat_name
 {
 	u64 hsh;
@@ -43,24 +35,295 @@ struct stat_name
 	char str[0];
 };
 
+#define MULT1 0x6956abd6ed268a3bULL
+#define MULT2 0xacd5ad43274593b1ULL
+
+/**
+ * @brief Расчёт хэш-значения для заданной строки
+ */
+static u64
+hash_name (const char* _str, int _len)
+{
+	u64 a = 0;
+	u64 b = 0;
+
+	if (_len > 0)
+	{
+		if (_len < 4)
+		{
+			const u8* bs = (const u8*)_str;
+			u64 v = bs[0]|(bs[_len/2] << 8)|(bs[_len-1] << 24);
+			a = v;
+			b = v;
+		}
+		else if (_len <= 8)
+		{
+			u64 v1 = *(u32*)_str;
+			u64 v2 = *(u32*)(_str + _len - 4);
+			a = (v1 << 32)|v2;
+			b = (v2 << 32)|v1;
+		}
+		else
+		{
+			u64 v;
+			while (_len > 8)
+			{
+				v = *(u64*)_str;
+
+				a ^= v;
+				a = (a << 32)|(a >> 32);
+				a *= MULT1;
+
+				b = (b << 32)|(b >> 32);
+				b ^= v;
+				b *= MULT2;
+
+				_str += 8;
+				_len -= 8;
+			}
+
+			v = *(u64*)(_str + _len - 8);
+
+			a ^= v;
+			a = (a << 32)|(a >> 32);
+
+			b = (b << 32)|(b >> 32);
+			b ^= v;
+		}
+	}
+
+	a ^= (a >> 33)|((u64)_len << 32);
+	a *= MULT1;
+	a ^= a >> 32;
+	a *= MULT1;
+
+	b ^= b >> 33;
+	b *= MULT2;
+	b ^= b >> 32;
+	b *= MULT2;
+
+	return a^b^(a >> 32)^(b >> 33);
+}
+
+/**
+ * @brief Типы переменных
+ */
+enum stat_accum_type
+{
+	/**
+	 * @brief Тип переменной не задан
+	 */
+	SACC_UNDEFINED = 0,
+
+	/**
+	 * @brief Переменная является суммой значений параметра
+	 */
+	SACC_ACCUM = 1,
+
+	/**
+	 * @brief Переменная является накопителем для множества значений параметра
+	 *        с нормальным распределением
+	 */
+	SACC_AGGREGATE = 2,
+
+	/**
+	 * @brief Переменная представляет собой однократное значение параметра
+	 */
+	SACC_GAUGE = 3
+};
+
+/**
+ * @brief Переменная
+ */
 struct accum
 {
 	/**
-	 * @brief Хэш-значение имени
+	 * @brief Хэш-значение имени переменной
 	 *
 	 * Дублирует хэш-значение из name->hsh, однако может использоваться так же
-	 * при быстром поиске только по хэш-значению без предварительного создания
-	 * имени.
+	 * при быстром поиске в хэш таблице только по хэш-значению.
 	 */
 	u64 hsh;
+
+	/**
+	 * @brief Имя переменной
+	 */
 	const struct stat_name* name;
+
+	/**
+	 * @brief Тип переменной
+	 */
 	enum stat_accum_type type;
-	i64 cnt;
+
+	/**
+	 * @brief Число значений параметра
+	 */
+	u32 cnt;
+
+	/**
+	 * @brief Сумма значений параметра
+	 */
 	double sum;
+
+	/**
+	 * @brief Сумма квадратов значений параметра
+	 */
+	double sum2;
+
+	/**
+	 * @brief Минимальное значение параметра
+	 */
 	double min;
+
+	/**
+	 * @brief Максимальное значение параметра
+	 */
 	double max;
-	au32* hist;
 };
+
+/**
+ * @name Неопределённые значения для минимума и максимума
+ */
+/** @{*/
+#define ACC_MIN_UNDEFINED (1e300)
+#define ACC_MAX_UNDEFINED (-1e300)
+/** @}*/
+
+/**
+ * @brief Сбросить переменную в начальное состояние
+ */
+static void
+accum_reset (struct accum* _ac)
+{
+	assert (_ac);
+
+	_ac->type = SACC_UNDEFINED;
+	_ac->cnt  = 0;
+	_ac->sum  = 0.0;
+	_ac->sum2 = 0.0;
+	_ac->min  = ACC_MIN_UNDEFINED;
+	_ac->max  = ACC_MAX_UNDEFINED;
+}
+
+/**
+ * @brief Добавить значение в переменную типа SACC_ACCUM
+ */
+static void
+accum_sum (struct accum* _ac, double _v)
+{
+	assert (_ac && ((_ac->type == SACC_UNDEFINED) || (_ac->type == SACC_ACCUM)));
+
+	_ac->type = SACC_ACCUM;
+	_ac->cnt++;
+	_ac->sum += _v;
+	_ac->sum2 = 0.0;
+	_ac->min  = ACC_MIN_UNDEFINED;
+	_ac->max  = ACC_MAX_UNDEFINED;
+}
+
+/**
+ * @brief Добавить значение в переменную типа SACC_AGGREGATE
+ */
+static void
+accum_aggregate (struct accum* _ac, double _v)
+{
+	assert (_ac && ((_ac->type == SACC_UNDEFINED) || (_ac->type == SACC_AGGREGATE)));
+
+	_ac->type = SACC_AGGREGATE;
+	_ac->cnt++;
+	_ac->sum  += _v;
+	_ac->sum2 += _v*_v;
+	if (_ac->max < _v)
+		_ac->max = _v;
+	if (_ac->min > _v)
+		_ac->min = _v;
+}
+
+/**
+ * @brief Добавить значение в переменную типа SACC_GAUGE
+ */
+static void
+accum_gauge (struct accum* _ac, double _v)
+{
+	assert (_ac && ((_ac->type == SACC_UNDEFINED) || (_ac->type == SACC_GAUGE)));
+
+	_ac->type = SACC_GAUGE;
+	_ac->cnt  = 1;
+	_ac->sum  = _v;
+	_ac->sum2 = 0.0;
+	_ac->min  = ACC_MIN_UNDEFINED;
+	_ac->max  = ACC_MAX_UNDEFINED;
+}
+
+/**
+ * @brief Сложить переменные @a _ac и @a _av и поместить результат в @a _ac
+ *
+ * Переменные должны иметь одно и тоже имя и либо @a _ac не должна быть ещё
+ * определена либо типы переменных должны совпадать. При этом @a _av обязана
+ * быть определённой.
+ */
+static void
+accum_add (struct accum* _to, const struct accum* _from)
+{
+	assert (_from && (_from->type != SACC_UNDEFINED) && (_from->cnt > 0));
+	assert (_to && ((_to->type == SACC_UNDEFINED) || (_to->type == _from->type)));
+
+	switch (_to->type)
+	{
+		case SACC_ACCUM:
+		case SACC_AGGREGATE:
+			_to->cnt  += _from->cnt;
+			_to->sum  += _from->sum;
+			_to->sum2 += _from->sum2;
+			if (_to->min > _from->min)
+				_to->min = _from->min;
+			if (_to->max < _from->max)
+				_to->max = _from->max;
+			break;
+
+		default:
+			_to->type = _from->type;
+			_to->cnt  = _from->cnt;
+			_to->sum  = _from->sum;
+			_to->sum2 = _from->sum2;
+			_to->min  = _from->min;
+			_to->max  = _from->max;
+			break;
+	}
+}
+
+/**
+ * @brief Расчёт показателей нормального распределения для заданной переменной
+ *        типа SACC_AGGREGATE
+ */
+static inline void
+accum_aggregate_gauss (struct accum* _ac, double* _avg, double* _stddev,
+					   double* _p68, double* _p95, double* _p99)
+{
+	assert (_ac && (_ac->type == SACC_AGGREGATE));
+	assert (_avg && _stddev && _p68 && _p95 && _p99);
+
+	//
+	// Среднее значение случайной величины
+	//
+	*_avg = _ac->sum/_ac->cnt;
+	//
+	// Стандартное отклонение случайной величины
+	//
+	*_stddev = sqrt (fabs (_ac->sum2/_ac->cnt - (*_avg)*(*_avg)));
+	//
+	// 68%-й процентиль (ограничение сверху по абсолютной величине)
+	//
+	*_p68 = *_avg + copysign (*_stddev, *_avg);
+	//
+	// 95%-й процентиль (ограничение сверху по абсолютной величине)
+	//
+	*_p95 = *_avg + copysign (2*(*_stddev), *_avg);
+	//
+	// 99.7%-й процентиль (ограничение сверху по абсолютной величине)
+	//
+	*_p99 = *_avg + copysign (3*(*_stddev), *_avg);
+}
 
 #define MH_STATIC 1
 #undef load_factor
@@ -78,25 +341,200 @@ struct accum
 #include <mhash.h>
 
 /**
- * @brief Хэш-массив статистических переменных
+ * @brief Динамический список переменных
  */
 struct stat_accum
 {
 	/**
-	 * @brief Хэш переменных
+	 * @brief Переменные хранятся в хэш-массиве
 	 */
 	struct mh_accum_t values;
 
 	/**
-	 * @brief Пул памяти, в котором распределена память под имена переменных
+	 * @brief Пул памяти, в котором распределены имена переменных
+	 *
+	 * В данном пуле распределены только имена, память под хэш-массив
+	 * распределяется отдельно, кроме нескольких специальных случаев,
+	 * требующих особой настройки.
 	 */
 	struct palloc_pool* name_pool;
 };
 
+/**
+ * @brief Конфигурация пула памяти для динамических списков переменных
+ */
+static struct palloc_config g_stat_pool_cfg = {.name = "stat_names_pool"};
+
+/**
+ * @brief Инициализация динамического списка переменных
+ */
+static void
+stat_accum_init (struct stat_accum* _sa)
+{
+	assert (_sa);
+
+	_sa->name_pool = palloc_create_pool (g_stat_pool_cfg);
+
+	mh_accum_initialize (&_sa->values);
+}
+
+/**
+ * @brief Очистка динамического списка переменных
+ */
+static void
+stat_accum_reset (struct stat_accum* _sa)
+{
+	assert (_sa);
+
+	mh_accum_clear (&_sa->values);
+
+	prelease (_sa->name_pool);
+}
+
+/**
+ * @brief Полное разрушение динамического списка переменных
+ *
+ * После вызова данной функции список можно удалять. Повторное использование
+ * возможно только после вызова stat_accum_init.
+ */
+static void
+stat_accum_destruct (struct stat_accum* _sa)
+{
+	assert (_sa);
+
+	mh_accum_destruct (&_sa->values);
+	memset (&_sa->values, 0, sizeof (_sa->values));
+
+	palloc_destroy_pool (_sa->name_pool);
+	_sa->name_pool = NULL;
+}
+
+/**
+ * @brief Создать имя для переменной в данном списке
+ */
+static struct stat_name*
+stat_accum_alloc_name (struct stat_accum* _sa, u64 _hsh, char const* _name, int _len)
+{
+	assert (_sa && (_hsh > 0) && _name && (_len > 0));
+
+	struct stat_name* nm = palloc (_sa->name_pool, sizeof (struct stat_name) + _len + 1);
+
+	nm->hsh = _hsh;
+	nm->len = _len;
+	memcpy (nm->str, _name, _len);
+	nm->str[_len] = 0;
+
+	return nm;
+}
+
+/**
+ * @brief Получить переменную с заданным именем из списка
+ *
+ * Если такой переменной в данном списке нет, то она будет создана и
+ * инициализирована в неопределённое значение.
+ */
+static struct accum*
+stat_accum_get_accum (struct stat_accum* _sa, u64 _hsh, char const* _name, int _len)
+{
+	assert (_sa && (_hsh > 0) && _name && (_len > 0));
+
+	u32 k = mh_accum_get (&_sa->values, _hsh);
+	if (k == mh_end (&_sa->values))
+	{
+		struct accum tmp = {.hsh = _hsh};
+		tmp.name = stat_accum_alloc_name (_sa, tmp.hsh, _name, _len);
+		accum_reset (&tmp);
+		mh_accum_sput (&_sa->values, &tmp, NULL);
+
+		k = mh_accum_get (&_sa->values, _hsh);
+		assert (k != mh_end (&_sa->values));
+	}
+
+	/* rely on MH_INCREMENTAL_RESIZE == 0 */
+	return mh_accum_slot (&_sa->values, k);
+}
+
+/**
+ * @brief Занести копию переменной в список
+ *
+ * Переменной в данном списке не должно существовать.
+ */
+static void
+stat_accum_dup_accum (struct stat_accum* _sa, const struct accum* _v)
+{
+	assert (_sa);
+	assert (_v && (_v->hsh > 0) && _v->name && (_v->hsh == _v->name->hsh));
+	assert ((_v->type != SACC_UNDEFINED) && (_v->cnt > 0));
+	assert (mh_accum_get (&_sa->values, _v->hsh) == mh_end (&_sa->values));
+
+	struct accum cpy = *_v;
+	cpy.name = stat_accum_alloc_name (_sa, cpy.name->hsh, cpy.name->str, cpy.name->len);
+
+	mh_accum_sput (&_sa->values, &cpy, NULL);
+}
+
+/**
+ * @brief Добавить заданную переменную в список
+ */
+static void
+stat_accum_add_accum (struct stat_accum* _sa, const struct accum* _v)
+{
+	assert (_sa);
+	assert (_v && _v->name && (_v->hsh > 0) && (_v->hsh == _v->name->hsh));
+	assert ((_v->type != SACC_UNDEFINED) && (_v->cnt > 0));
+
+	//
+	// Ищем соответствующую переменную в @a _sa
+	//
+	uint32_t k = mh_accum_get (&_sa->values, _v->hsh);
+	//
+	// Если такой переменной нет, то просто дублируем переменную @a _v
+	// в @a _sa
+	//
+	if (k == mh_end (&_sa->values))
+	{
+		stat_accum_dup_accum (_sa, _v);
+	}
+	else
+	{
+		/* we rely on MH_INCREMENTAL_RESIZE == 0 here */
+		//
+		// Переменная из @a _sa
+		//
+		struct accum* ac = mh_accum_slot (&_sa->values, k);
+
+		//
+		// Если типы переменных не совпадают, то выводим предупреждение
+		// и предыдущие данные не затираем
+		//
+		if (ac->type != _v->type)
+		{
+			say_warn ("%s: accum types doesn't match for %.*s : %d != %d", __func__,
+					  _v->name->len, _v->name->str, ac->type, _v->type);
+			return;
+		}
+
+		//
+		// Добавляем данные из _v в ac
+		//
+		accum_add (ac, _v);
+	}
+}
+
+/**
+ * @brief Добавить срез данных @a _from в единый срез данных @a _to
+ */
+static void
+stat_accum_merge (struct stat_accum* _to, struct stat_accum* _from)
+{
+	mh_foreach (_accum, &_from->values, k)
+		stat_accum_add_accum (_to, mh_accum_slot (&_from->values, k));
+}
+
 #define NUM_RECORDS 5
 
 /**
- * @brief Блок для сбора статистики
+ * @brief Блок переменных
  */
 struct stat_base
 {
@@ -106,53 +544,41 @@ struct stat_base
 	const char* name;
 
 	/**
-	 * @brief Пользовательская функция для периодического заполнения блока
-	 *        данными
+	 * @brief Пользовательская функция
 	 */
 	stat_get_current_callback cb;
 
 	/**
-	 * @brief Дополнительные данные для вызова пользовательской функции
+	 * @brief Пользовательские данные для вызова пользовательской функции
 	 */
 	void* cb_data;
 
 	/**
-	 * @brief Текущий срез статистических переменных
-	 *
-	 * Не union, поскольку в одном блоке могут смешиваться и статические и
-	 * динамические статистические переменные.
+	 * @brief Статический список переменных
 	 */
 	struct
 	{
 		/**
-		 * @brief Массив статических переменных
+		 * @brief Указатель на предварительно созданный массив переменных
 		 */
-		struct
-		{
-			/**
-			 * @brief Указатель на предварительно созданный массив
-			 *        статистических переменных
-			 */
-			struct accum *v;
-
-			/**
-			 * @brief Число статистических переменных в массиве
-			 */
-			int n;
-		} static_names;
+		struct accum *v;
 
 		/**
-		 * @brief Хэш-массив динамических статистических переменных
+		 * @brief Число переменных в массиве
 		 */
-		struct stat_accum dynamic_names;
-	} current;
+		int n;
+	} static_names;
 
 	/**
-	 * @brief Хэш-массив для хранения предыдущих срезов статистических
-	 *        переменных
+	 * @brief Динамический список переменных
+	 */
+	struct stat_accum dynamic_names;
+
+	/**
+	 * @brief Массив для хранения предыдущих срезов переменных блока
 	 *
-	 * Здесь в общий список объединены и статические и динамические переменные
-	 * среза.
+	 * Перед занесением в данный массив списки динамических и статических
+	 * переменных объединяются в единый динамический список.
 	 */
 	struct stat_accum records[NUM_RECORDS];
 
@@ -169,108 +595,26 @@ struct stat_base
 	int next_free;
 
 #ifdef CFG_graphite_addr
+	/**
+	 * @brief Объединённый список переменных для отправки в Графит
+	 *
+	 * Данный список очищается каждый раз после истечения периода накопления
+	 * переменных для передачи в Графит.
+	 */
 	struct stat_accum periodic;
+
+	/**
+	 * @brief Начало текущего периода сбора данных для отправки в Графит
+	 */
 	ev_tstamp period_start;
+
+	/**
+	 * @brief Время текущего периода сбора данных, до которого были собраны
+	 *        данные для отправки в Графит
+	 */
 	ev_tstamp period_stop;
 #endif
 };
-
-#define HIST_MIN (-10)
-#define HIST_MAX (20)
-#define HIST_STEP (0.5)
-#define HIST_CNT (1 + (int)((HIST_MAX - HIST_MIN)*2))
-
-const u64 half_log2 = ((u64)0x15f61<<32)|(u64)0x9980c433ul; /* exact */
-const u64 quot_log2 = (u64)0x518 << 40; /* approximate */
-
-static inline int
-hist_pos (double _v)
-{
-	int p = 0;
-	if (_v > 0)
-	{
-#if defined(__amd64__) || defined(__i386__)
-		union
-		{
-			double fl;
-			u64 i;
-		} v = {.fl = _v};
-
-		/* approximate round (log2(v)*2) */
-		p = (int)((v.i + quot_log2) >> 51) - 2046;
-#else
-		p = (int)round (log (_v)/M_LN2*2);
-#endif
-
-		p -= HIST_MIN*2 - 1;
-		if (p < 0)
-			p = 0;
-		else if (p >= HIST_CNT)
-			p = HIST_CNT - 1;
-	}
-	return p;
-}
-
-static inline double
-hist_val (int _p)
-{
-	if (_p == 0)
-		return 0;
-
-	_p += HIST_MIN*2 - 1;
-
-#if defined(__amd64__) || defined(__i386__)
-	union
-	{
-		double fl;
-		u64 i;
-	} v;
-	v.i = ((u64)(_p + 2046) << 51) - (u64)(_p&1)*half_log2;
-	return v.fl;
-#else
-	return pow ((double)_p/2, 2);
-#endif
-}
-
-struct stat_percent
-{
-	double p50;
-	double p90;
-	double p99;
-};
-
-static struct stat_percent
-hist_percent (uint32_t* _hist, uint32_t _cnt)
-{
-	uint32_t sum = 0;
-	uint32_t c1  = _cnt/100;
-	uint32_t c10 = _cnt/10;
-	uint32_t c50 = _cnt/2;
-	struct stat_percent p = { -1, -1, -1};
-
-	for (int i = HIST_CNT - 1; i >= 0; --i)
-	{
-		if (_hist[i] == 0)
-			continue;
-
-		sum += _hist[i];
-		if ((p.p99 < 0) && (sum >= c1))
-			p.p99 = hist_val (i);
-
-		if ((p.p90 < 0) && (sum >= c10))
-			p.p90 = hist_val (i);
-
-		if (sum >= c50)
-		{
-			p.p50 = hist_val (i);
-			break;
-		}
-	}
-
-	return p;
-}
-
-struct palloc_config stat_pool_cfg = {.name = "stat_names_pool"};
 
 /**
  * @brief Указатель на массив блоков для сбора статистики
@@ -300,244 +644,133 @@ static int g_stat_free = -1;
 #if CFG_graphite_addr
 #import <graphite.h>
 
-static void
-stat_accum_reset (struct stat_accum* _sa)
-{
-	mh_accum_clear (&_sa->values);
-	prelease (_sa->name_pool);
-}
-
+/**
+ * @brief Отправить накопленные в блоке переменные (periodic) в Графит
+ */
 static void
 stat_base_print_to_graphite (struct stat_base* _bs)
 {
-	double diff_time = _bs->period_stop - _bs->period_start;
-	if (diff_time < 0.8)
+	//
+	// Если этот блок не актуален, то вообще ничего не делаем
+	//
+	if (!_bs->name || (_bs->next_free != -2))
 		return;
 
+	//
+	// Величина периода измерений не должна быть меньше 0.8 секунды
+	//
+	// Если меньше, то сразу выходим без очистки накопленных данных и переходу
+	// к следующему периоду наблюдений, пусть данные копятся дальше в текущем
+	// периоде
+	//
+	double dtime = _bs->period_stop - _bs->period_start;
+	if (dtime < 0.8)
+		return;
+
+	//
+	// Если нет соединения с Графитом, то ничего не отправляем, но идём на
+	// очистку данных блока и переходу к следующему периоду наблюдений
+	//
 	if (graphite_sock < 0)
 		goto end;
 
-	if (!_bs->name || (_bs->next_free != -2))
-		goto end;
-
+	//
+	// Для всех накопленных в блоке переменных
+	//
 	mh_foreach (_accum, &_bs->periodic.values, k)
 	{
 		struct accum* ac = mh_accum_slot (&_bs->periodic.values, k);
-		if (ac->type == SACC_ACCUM)
+		if (ac->cnt > 0)
 		{
-			graphite_send2 (_bs->name, ac->name->str, ac->sum/diff_time);
-		}
-		else if (ac->type == SACC_DOUBLE)
-		{
-			if (ac->cnt != 0)
+			if (ac->type == SACC_ACCUM)
 			{
-				double avg = ac->sum/ac->cnt;
-				double cnt = ac->cnt/diff_time;
-
-				graphite_send3 (_bs->name, ac->name->str, "avg", avg);
-				graphite_send3 (_bs->name, ac->name->str, "cnt_rps", cnt);
-				graphite_send3 (_bs->name, ac->name->str, "cnt", ac->cnt);
+				double sumps = ac->sum/dtime;
+				graphite_send2 (_bs->name, ac->name->str, sumps);
 			}
-
-			if (ac->min != 1e300)
+			else if (ac->type == SACC_AGGREGATE)
 			{
-				struct stat_percent pcnt = hist_percent (ac->hist, ac->cnt);
+				//
+				// Рассчитываем характеристики распределения случайной величины
+				//
+				double avg, stddev, p68, p95, p99;
+				accum_aggregate_gauss (ac, &avg, &stddev, &p68, &p95, &p99);
 
-				graphite_send3 (_bs->name, ac->name->str, "min", ac->min);
-				graphite_send3 (_bs->name, ac->name->str, "max", ac->max);
-				graphite_send3 (_bs->name, ac->name->str, "p50", pcnt.p50);
-				graphite_send3 (_bs->name, ac->name->str, "p90", pcnt.p90);
-				graphite_send3 (_bs->name, ac->name->str, "p99", pcnt.p99);
+				//
+				// Среднее количество измерений случайной величины за секунду
+				//
+				double cntps = ac->cnt/dtime;
+				//
+				// Средняя сумма значений случайной величины за секунду
+				//
+				double sumps = ac->sum/dtime;
+
+				//
+				// Отправляем базовые параметры случайной величины
+				//
+				graphite_send3 (_bs->name, ac->name->str, "cnt"    , ac->cnt);
+				graphite_send3 (_bs->name, ac->name->str, "sum"    , ac->sum);
+				graphite_send3 (_bs->name, ac->name->str, "sum2"   , ac->sum2);
+				graphite_send3 (_bs->name, ac->name->str, "avg"    , avg);
+				graphite_send3 (_bs->name, ac->name->str, "stddev" , stddev);
+				graphite_send3 (_bs->name, ac->name->str, "min"    , ac->min);
+				graphite_send3 (_bs->name, ac->name->str, "max"    , ac->max);
+				graphite_send3 (_bs->name, ac->name->str, "cnt_rps", cntps);
+				graphite_send3 (_bs->name, ac->name->str, "sum_rps", sumps);
+
+				//
+				// В качестве процентилей отправляем несколько завышенные
+				// значения для нормального распределения, но хуже точно
+				// не будет. Вычисление перцентелей в предыдущей версии
+				// на основе гистограммы тоже было далеко от точности
+				//
+				graphite_send3 (_bs->name, ac->name->str, "p50", p68);
+				graphite_send3 (_bs->name, ac->name->str, "p90", p95);
+				graphite_send3 (_bs->name, ac->name->str, "p99", p99);
 			}
-
-			if ((ac->sum != 0.0) || (ac->cnt != 0))
+			else if (ac->type == SACC_GAUGE)
 			{
-				double sum = ac->sum/diff_time;
-
-				graphite_send3 (_bs->name, ac->name->str, "sum", ac->sum);
-				graphite_send3 (_bs->name, ac->name->str, "sum_rps", sum);
+				graphite_send2 (_bs->name, ac->name->str, ac->sum);
 			}
-		}
-		else if (ac->type == SACC_GAUGE)
-		{
-			graphite_send2 (_bs->name, ac->name->str, ac->sum);
 		}
 	}
 
 end:
+	//
+	// В любом случае сбрасываем накопленные данные
+	//
 	stat_accum_reset (&_bs->periodic);
+
+	//
+	// Регистрируем новое начало периода измерений
+	//
 	_bs->period_start = _bs->period_stop;
 }
 
+/**
+ * @brief Отправить всю накопленную статистику в Графит
+ */
 static void
 stat_send_to_graphite ()
 {
-	static ev_tstamp last = 0;
+	static ev_tstamp last = 0.0;
+	ev_tstamp now = floor (ev_now ()/60.0);
 
-	ev_tstamp now = floor (ev_now ()/60);
-	if (now == last)
-		return;
-
-	if (last == 0)
+	if ((last > 0.0) && (last < now))
 	{
-		last = now;
-		return;
+		for (int i = 0; i < g_stat_basen; ++i)
+			stat_base_print_to_graphite (&g_stat_bases[i]);
+
+		graphite_flush_now ();
 	}
 
 	last = now;
-
-	for (int i = 0; i < g_stat_basen; ++i)
-		stat_base_print_to_graphite (&g_stat_bases[i]);
-
-	graphite_flush_now ();
 }
 #endif
 
-static void
-stat_accum_init (struct stat_accum* _sa)
-{
-	_sa->name_pool = palloc_create_pool (stat_pool_cfg);
-
-	mh_accum_initialize (&_sa->values);
-}
-
-static void
-stat_accum_destruct (struct stat_accum* _sa)
-{
-	mh_accum_destruct (&_sa->values);
-	memset (&_sa->values, 0, sizeof (_sa->values));
-
-	palloc_destroy_pool (_sa->name_pool);
-	_sa->name_pool = NULL;
-}
-
-static struct stat_name*
-stat_accum_alloc_name (struct stat_accum* _sa, u64 _hsh, char const* _name, int _len)
-{
-	struct stat_name* nm = palloc (_sa->name_pool, sizeof (struct stat_name) + _len + 1);
-
-	nm->hsh = _hsh;
-	nm->len = _len;
-	memcpy (nm->str, _name, _len);
-	nm->str[_len] = 0;
-
-	return nm;
-}
-
-static struct accum*
-stat_accum_get_accum (struct stat_accum* _sa, u64 _hsh, char const* _name, int _len)
-{
-	u32 k = mh_accum_get (&_sa->values, _hsh);
-	if (k == mh_end (&_sa->values))
-	{
-		struct accum tmp = {.hsh = _hsh};
-		tmp.name = stat_accum_alloc_name (_sa, tmp.hsh, _name, _len);
-		tmp.type = SACC_UNDEFINED;
-		tmp.cnt  = 0;
-		tmp.sum  = 0;
-		tmp.min  = 1e300;
-		tmp.max  = -1e300;
-		mh_accum_sput (&_sa->values, &tmp, NULL);
-
-		k = mh_accum_get (&_sa->values, _hsh);
- 		assert (k != mh_end (&_sa->values));
-	}
-
-	/* rely on MH_INCREMENTAL_RESIZE == 0 */
-	return mh_accum_slot (&_sa->values, k);
-}
-
 /**
- * @brief Скопировать переменную в хэш
+ * @brief Список констант для определения статического списка переменных
+ *        для сбора статистики по использованию системных ресурсов
  */
-static void
-stat_accum_dup_accum (struct stat_accum* _sa, const struct accum* _v)
-{
-	assert (mh_accum_get (&_sa->values, _v->hsh) == mh_end (&_sa->values));
-
-	struct accum cpy = *_v;
-	cpy.name = stat_accum_alloc_name (_sa, cpy.name->hsh, cpy.name->str, cpy.name->len);
-	if (cpy.hist)
-	{
-		u32* hist = palloc (_sa->name_pool, HIST_CNT*sizeof (u32));
-		memcpy (hist, cpy.hist, HIST_CNT*sizeof (u32));
-		cpy.hist = hist;
-	}
-
-	mh_accum_sput (&_sa->values, &cpy, NULL);
-}
-
-/**
- * @brief Добавить заданную статистическую переменную
- */
-static void
-stat_accum_add_accum (const char* _basename, struct stat_accum* _sa, const struct accum* _v)
-{
-	assert (_sa);
-	assert (_v);
-
-	//
-	// Ищем соответствующую переменную в @a _sa
-	//
-	uint32_t k = mh_accum_get (&_sa->values, _v->hsh);
-	//
-	// Если такой переменной нет, то просто дублируем данные из @a _v
-	// в @a _sa
-	//
-	if (k == mh_end (&_sa->values))
-	{
-		stat_accum_dup_accum (_sa, _v);
-	}
-	else
-	{
-		/* we rely on MH_INCREMENTAL_RESIZE == 0 here */
-		//
-		// Значение переменной из @a _sa
-		//
-		struct accum* sav = mh_accum_slot (&_sa->values, k);
-
-		//
-		// Если типы переменных не совпадают, то выводим предупреждение
-		// и предыдущие данне не затираем
-		//
-		if (sav->type != _v->type)
-		{
-			say_warn ("%s: stat types doesn't match for %s.%.*s : %d != %d",
-					  __func__, _basename, _v->name->len, _v->name->str,
-					  _v->type, sav->type);
-			return;
-		}
-
-		//
-		// Добавляем данные из @a _v в @a _sa[vname]
-		//
-		if (_v->type == SACC_ACCUM)
-		{
-			sav->sum += _v->sum;
-		}
-		else if (_v->type == SACC_DOUBLE)
-		{
-			sav->cnt += _v->cnt;
-			sav->sum += _v->sum;
-			if (sav->max < _v->max)
-				sav->max = _v->max;
-			if (sav->min > _v->min)
-				sav->min = _v->min;
-			for (int i = 0; i < HIST_CNT; ++i)
-				sav->hist[i] += _v->hist[i];
-		}
-		else if (_v->type == SACC_GAUGE)
-		{
-			sav->sum = _v->sum;
-		}
-		else
-		{
-			say_warn ("%s: unknown stat type for %s.%.*s: %d", __func__,
-					  _basename, _v->name->len, _v->name->str, _v->type);
-		}
-	}
-}
-
 #define CPUSTAT(_)       \
 	_(CPU_USER      , 0) \
 	_(CPU_SYS       , 1) \
@@ -550,8 +783,16 @@ stat_accum_add_accum (const char* _basename, struct stat_accum* _sa, const struc
 	_(VM_RSS        , 8) \
 	_(VM_SWAP       , 9)
 
+/**
+ * @brief Определяем числовые значения констант
+ */
 enum cpu_stat ENUM_INITIALIZER(CPUSTAT);
+
+/**
+ * @brief Определение имён переменных
+ */
 static const char* const g_cpu_stat_names[] = ENUM_STR_INITIALIZER(CPUSTAT);
+
 static double g_prevtime = 0;
 static double g_prevuser = 0;
 static double g_prevsys = 0;
@@ -570,6 +811,13 @@ static ssize_t g_vm_swap = 0;
 #endif
 
 static int g_use_clock = USE_CLOCK;
+
+/**
+ * @brief Инициализация типа используемых часов
+ *
+ * Из-за атрибута constructor запускается автоматически и явного вызова не
+ * требует.
+ */
 static void __attribute__((constructor))
 init_use_clock ()
 {
@@ -591,6 +839,9 @@ get_current_time ()
 #define get_current_time() ev_time()
 #endif
 
+/**
+ * @brief Преобразование времени из timeval в секунды
+ */
 static double
 timeval2double (struct timeval* _tv)
 {
@@ -658,254 +909,8 @@ stat_read_rss ()
 	return g_vm_size != 0;
 }
 
-#define MULT1 0x6956abd6ed268a3bULL
-#define MULT2 0xacd5ad43274593b1ULL
-
-static u64
-hash_name (const char* _str, int _len)
-{
-	u64 a = 0;
-	u64 b = 0;
-
-	if (_len == 0)
-	{
-	}
-	else if (_len < 4)
-	{
-		const u8* bs = (const u8*)_str;
-		u64 v = bs[0]|(bs[_len/2] << 8)|(bs[_len-1] << 24);
-		a = v;
-		b = v;
-	}
-	else if (_len <= 8)
-	{
-		u64 v1 = *(au32*)_str;
-		u64 v2 = *(au32*)(_str + _len - 4);
-		a = (v1 << 32)|v2;
-		b = (v2 << 32)|v1;
-	}
-	else
-	{
-		u64 v;
-		while (_len > 8)
-		{
-			v = *(au64*)_str;
-
-			a ^= v;
-			a = (a << 32)|(a >> 32);
-			a *= MULT1;
-
-			b = (b << 32)|(b >> 32);
-			b ^= v;
-			b *= MULT2;
-
-			_str += 8;
-			_len -= 8;
-		}
-
-		v = *(au64*)(_str + _len - 8);
-
-		a ^= v;
-		a = (a << 32)|(a >> 32);
-
-		b = (b << 32)|(b >> 32);
-		b ^= v;
-	}
-
-	a ^= (a >> 33) | ((u64)_len << 32);
-	a *= MULT1;
-	a ^= a >> 32;
-	a *= MULT1;
-
-	b ^= b >> 33;
-	b *= MULT2;
-	b ^= b >> 32;
-	b *= MULT2;
-
-	return a^b^(a >> 32)^(b >> 33);
-}
-
-int
-stat_register_any (char const* _base_name, stat_get_current_callback _cb,
-				   void* _cb_data, char const* const* _opnames, size_t _count)
-{
-	assert (_base_name);
-
-	//
-	// Если свободных блоков нет, то добавляем новые
-	//
-	if (g_stat_free == -1)
-	{
-		//
-		// Текущее количество блоков
-		//
-		int basen = g_stat_basen;
-		//
-		// Новое количество блоков равно удвоенному имеющемуся количеству
-		// блоков. Изначальное число блоков равно 8
-		//
-		g_stat_basen = g_stat_basen*2 ?: 8;
-
-		//
-		// Перераспределяем память под новое количество блоков
-		//
-		g_stat_bases = xrealloc (g_stat_bases, sizeof (struct stat_base)*g_stat_basen);
-
-		//
-		// Обнуляем новые блоки
-		//
-		memset (g_stat_bases + basen, 0, sizeof (struct stat_base)*(g_stat_basen - basen));
-		//
-		// Связываем новые блоки в список свободных
-		//
-		for (int i = basen; i < g_stat_basen - 1; ++i)
-			g_stat_bases[i].next_free = i + 1;
-		//
-		// Последний блок не указывает на новый
-		//
-		g_stat_bases[g_stat_basen - 1].next_free = -1;
-		//
-		// Начало списка свободных блоков равно первому из добавленых
-		//
-		g_stat_free = basen;
-	}
-
-	//
-	// Извлекаем свободный блок из списка свободных блоков статистики
-	//
-	int bn = g_stat_free;
-	struct stat_base* bs = g_stat_bases + bn;
-	g_stat_free = bs->next_free;
-
-	//
-	// Заполняем блок данными для сбора статистики
-	//
-	bs->next_free = -2;
-	bs->cb        = _cb;
-	bs->cb_data   = _cb_data;
-	bs->name      = xstrdup (_base_name);
-
-	//
-	// Инициализируем место под хранение динамических переменных
-	//
-	stat_accum_init (&bs->current.dynamic_names);
-
-	//
-	// Для статических переменных создаём специальный массив, который
-	// максимально ускорит сбор статистики
-	//
-	bs->current.static_names.v = NULL;
-	bs->current.static_names.n = 0;
-	if (_count > 0)
-	{
-		bs->current.static_names.v = xcalloc (_count, sizeof (struct accum));
-		bs->current.static_names.n = _count;
-		for (int i = 0; i < _count; ++i)
-		{
-			//
-			// Список имён может иметь пропуски
-			//
-			if (!_opnames[i])
-				continue;
-
-			//
-			// Инициализируем статическую переменную
-			//
-			struct accum* v = &bs->current.static_names.v[i];
-			v->name = stat_malloc_name (_opnames[i], strlen (_opnames[i]));
-			v->hsh  = v->name->hsh;
-			v->type = SACC_UNDEFINED;
-			v->cnt  = 0;
-			v->sum  = 0;
-			v->max  = -1e300;
-			v->min  = 1e300;
-		}
-	}
-
-#ifdef CFG_graphite_addr
-	stat_accum_init (&bs->periodic);
-	bs->period_start = ev_now ();
-	bs->period_stop  = ev_now ();
-#endif
-	for (int i = 0; i < nelem (bs->records); ++i)
-		stat_accum_init (&bs->records[i]);
-	bs->recordsn = 0;
-
-	return bn;
-}
-
-void
-stat_unregister (int _base)
-{
-	//
-	// Индекс блока статистики должен быть в пределах распределённой
-	// под блоки памяти
-	//
-	assert ((_base > -1) && (_base < g_stat_basen));
-
-	//
-	// Указатель на область памяти блока
-	//
-	struct stat_base* bs = &g_stat_bases[_base];
-	//
-	// Проверяем валидность памяти блока
-	//
-	assert (bs->name && (bs->next_free == -2));
-
-	//
-	// Помещаем заданный блок статистики в начало списка свободных блоков
-	//
-	bs->next_free = g_stat_free;
-	g_stat_free = _base;
-
-	//
-	// Удаляем имя блока из памяти и помечаем блок как неиспользуемый для
-	// операций со статистикой. Это альтернативный способ заданию
-	// next_free != -2, используется в stat_print (хотя это конечно дурной
-	// тон использовать два варианта для одного и того же, но так сложилось
-	// исторически)
-	//
-	free ((void*)bs->name);
-	bs->name = NULL;
-
-	//
-	// Очищаем память динамических блоков
-	//
-	stat_accum_destruct (&bs->current.dynamic_names);
-	for (int i = 0; i < nelem (bs->records); ++i)
-		stat_accum_destruct (&bs->records[i]);
-
-	//
-	// Очищаем память, распределённую под статические блоки
-	//
-	for (int i = 0; i < bs->current.static_names.n; ++i)
-	{
-		struct accum* v = &bs->current.static_names.v[i];
-		if (v->hist)
-			free (v[i].hist);
-
-		free ((void*)v->name);
-	}
-	free (bs->current.static_names.v);
-	bs->current.static_names.v = NULL;
-	bs->current.static_names.n = 0;
-}
-
 /**
- * @brief Добавить срез данных @a _from в единый срез данных @a _to
- */
-static void
-merge_stat (const char* _basename, struct stat_accum* _from, struct stat_accum* _to)
-{
-	//
-	// Переносим все значения из @a _from в @a _to с объединением значений
-	//
-	mh_foreach (_accum, &_from->values, k)
-		stat_accum_add_accum (_basename, _to, mh_accum_slot (&_from->values, k));
-}
-
-/**
- * @brief Периодическая функция для сбора статистики
+ * @brief Функция для выполнения нарезки статистических данных на периоды
  */
 static void
 stat_shift_all (ev_periodic* _w _unused_, int _revents _unused_)
@@ -913,13 +918,13 @@ stat_shift_all (ev_periodic* _w _unused_, int _revents _unused_)
 #ifdef CFG_graphite_addr
 	//
 	// Сначала отправляем в графит статистику, накопленную за прошедший период
-	// в periodic переменных для всех разделов
+	// в periodic переменных для всех блоков
 	//
 	stat_send_to_graphite ();
 #endif
 
 	//
-	// Для всех блоков статистики
+	// Для всех блоков
 	//
 	for (int base = 0; base < g_stat_basen; ++base)
 	{
@@ -946,24 +951,24 @@ stat_shift_all (ev_periodic* _w _unused_, int _revents _unused_)
 		//
 		// Перемещаем на стек динамические переменные
 		//
-		struct stat_accum sa = bs->current.dynamic_names;
+		struct stat_accum sa = bs->dynamic_names;
 		//
 		// Сбрасываем исходные динамические переменные в блоке. Здесь нельзя
 		// использовать stat_accum_destruct, так как нужно, чтобы переменные
 		// не были удалены, а переехали в sa
 		//
-		memset (&bs->current.dynamic_names, 0, sizeof (bs->current.dynamic_names));
-		stat_accum_init (&bs->current.dynamic_names);
+		memset (&bs->dynamic_names, 0, sizeof (bs->dynamic_names));
+		stat_accum_init (&bs->dynamic_names);
 
 		//
 		// Добавляем все статические переменные в динамический список на стеке
 		//
-		for (int i = 0; i < bs->current.static_names.n; ++i)
+		for (int i = 0; i < bs->static_names.n; ++i)
 		{
 			//
 			// Статическая переменная
 			//
-			struct accum* v = &bs->current.static_names.v[i];
+			struct accum* v = &bs->static_names.v[i];
 			//
 			// Если статическая переменная не определена или ей ни разу не
 			// присваивалось значение, то пропускаем её
@@ -974,26 +979,19 @@ stat_shift_all (ev_periodic* _w _unused_, int _revents _unused_)
 			//
 			// Добавляем статическую переменную в динамический список
 			//
-			stat_accum_add_accum (bs->name, &sa, v);
+			stat_accum_add_accum (&sa, v);
 
 			//
 			// Сбрасываем значение исходной переменной в блоке
 			//
-			v->type = SACC_UNDEFINED;
-			v->cnt  = 0;
-			v->sum  = 0;
-			v->max  = -1e300;
-			v->min  = 1e300;
-			if (v->hist)
-			{
-				for (int j = 0; j < HIST_CNT; ++j)
-					v->hist[j] = 0;
-			}
+			accum_reset (v);
 		}
 
 		//
 		// Удаляем последний срез статистических данных из истории и сдвигаем
 		// историю вправо
+		//
+		// Нормально работает и для ещё неинициализированных списков переменных
 		//
 		stat_accum_destruct (&bs->records[nelem (bs->records) - 1]);
 		for (int i = nelem (bs->records) - 1; i > 0; --i)
@@ -1012,7 +1010,7 @@ stat_shift_all (ev_periodic* _w _unused_, int _revents _unused_)
 		// среза статистических данных с накопленными, чтобы не заниматься
 		// этим при отправке данных
 		//
-		merge_stat (bs->name, &sa, &bs->periodic);
+		stat_accum_merge (&bs->periodic, &sa);
 		bs->period_stop = ev_now ();
 #endif
 	}
@@ -1020,6 +1018,9 @@ stat_shift_all (ev_periodic* _w _unused_, int _revents _unused_)
 
 /**
  * @brief Сравнить две переменные по именам
+ *
+ * Сравниваем по самим именам, так как нам нужно не просто понять совпадают
+ * они или нет, а упорядочить в лексикографическом порядке.
  */
 static int
 stat_compare_accums (const void* _a, const void* _b)
@@ -1053,11 +1054,11 @@ stat_admin_out (struct stat_accum* _sa, struct tbuf* _b)
 	struct accum* accums = p0alloc (fiber->pool, acount*sizeof (struct accum));
 
 	//
-	// Разбираем переменные из хэша в массив
+	// Разбираем переменные из списка в массив
 	//
-	struct accum* p = accums;
+	struct accum* ac = accums;
 	mh_foreach (_accum, &_sa->values, k)
-		*(p++) = *mh_accum_slot (&_sa->values, k);
+		*(ac++) = *mh_accum_slot (&_sa->values, k);
 
 	//
 	// Упорядочиваем переменные по именам
@@ -1071,55 +1072,63 @@ stat_admin_out (struct stat_accum* _sa, struct tbuf* _b)
 	// памяти
 	//
 	struct tbuf name = TBUF (NULL, 0, fiber->pool);
-	for (p = accums; p < (accums + acount); ++p)
+	for (ac = accums; ac < (accums + acount); ++ac)
 	{
-		tbuf_printf (&name, "%.*s:", p->name->len, p->name->str);
+		tbuf_printf (&name, "%.*s:", ac->name->len, ac->name->str);
 
-		if (p->type == SACC_ACCUM)
+		if (ac->type == SACC_ACCUM)
 		{
-			double rps = p->sum/NUM_RECORDS;
-
-			tbuf_printf (_b, "  %-25.*s { rps: %-8.3f }\r\n", tbuf_len (&name), (char*)name.ptr, rps);
+			double sumps = (double)ac->sum/NUM_RECORDS;
+			tbuf_printf (_b, "  %-25.*s { rps: %-8.3f }\r\n", tbuf_len (&name), (char*)name.ptr, sumps);
 		}
-		else if (p->type == SACC_DOUBLE)
+		else if (ac->type == SACC_AGGREGATE)
 		{
-			bool first = true;
-
 			tbuf_printf(_b, "  %-25.*s {", tbuf_len(&name), (char*)name.ptr);
-
-			if (p->cnt != 0)
+			if (ac->cnt > 0)
 			{
-				tbuf_printf(_b, "%savg: %-8.3f", COMMA (first), p->sum/p->cnt);
+				//
+				// Рассчитываем характеристики распределения случайной величины
+				//
+				double avg, stddev, p68, p95, p99;
+				accum_aggregate_gauss (ac, &avg, &stddev, &p68, &p95, &p99);
+
+				//
+				// Среднее количество измерений случайной величины за один
+				// срез истории (в самом начале даёт заниженный результат из-за
+				// того, что история не заполнена). С учётом того, что один
+				// срез истории делается раз в секунду можно считать, что это
+				// среднее количество измерений случайной величины за секунду
+				//
+				double cntps = (double)ac->cnt/NUM_RECORDS;
+				//
+				// Средняя сумма значений случайной величины за одни срез
+				// истории (в самом начале даёт заниженный результат из-за
+				// того, что история не заполнена). С учётом того, что один
+				// срез истории делается раз в секунду можно считать, что это
+				// средняя сумма значений случайной величины за секунду
+				//
+				double sumps = ac->sum/NUM_RECORDS;
+
+				bool first = true;
+				tbuf_printf (_b, "%scnt: %-8.3"PRIu32  , COMMA (first), ac->cnt);
+				tbuf_printf (_b, "%ssum: %-8.3f"       , COMMA (first), ac->sum);
+				tbuf_printf (_b, "%ssum2: %-8.3f"      , COMMA (first), ac->sum2);
+				tbuf_printf (_b, "%savg: %-8.3f"       , COMMA (first), avg);
+				tbuf_printf (_b, "%sstddev: %-8.3f"    , COMMA (first), stddev);
+				tbuf_printf (_b, "%smin: %-8.3f"       , COMMA (first), ac->min);
+				tbuf_printf (_b, "%smax: %-8.3f"       , COMMA (first), ac->max);
+				tbuf_printf (_b, "%sp68: %-8.3f"       , COMMA (first), p68);
+				tbuf_printf (_b, "%sp95: %-8.3f"       , COMMA (first), p95);
+				tbuf_printf (_b, "%sp99: %-8.3f"       , COMMA (first), p99);
+				tbuf_printf (_b, "%scnt_rps: %-8f"     , COMMA (first), cntps);
+				tbuf_printf (_b, "%ssum_rps: %-8.3f"   , COMMA (first), sumps);
 			}
-
-			if (p->min != 1e300)
-			{
-				struct stat_percent pcnt = hist_percent (p->hist, p->cnt);
-
-				tbuf_printf (_b, "%smin: %-8.3f", COMMA (first), p->min);
-				tbuf_printf (_b, "%smax: %-8.3f", COMMA (first), p->max);
-				tbuf_printf (_b, "%sp50: %-8.3f", COMMA (first), pcnt.p50);
-				tbuf_printf (_b, "%sp90: %-8.3f", COMMA (first), pcnt.p90);
-				tbuf_printf (_b, "%sp99: %-8.3f", COMMA (first), pcnt.p99);
-			}
-
-			if (p->cnt != 0)
-				tbuf_printf (_b, "%scnt: %-8"PRIi64, COMMA (first), p->cnt);
-
-			if ((p->cnt != 0) || (p->sum != 0))
-				tbuf_printf (_b, "%ssum: %-8.3f", COMMA (first), p->sum);
-
-			if (p->cnt != 0)
-				tbuf_printf(_b, "%scnt_rps: %-8"PRIi64, COMMA (first), p->cnt/NUM_RECORDS);
-
-			if (p->sum != 0)
-				tbuf_printf(_b, "%ssum_rps: %-8.3f", COMMA (first), p->sum/NUM_RECORDS);
 
 			tbuf_printf (_b, " }\r\n");
 		}
-		else if (p->type == SACC_GAUGE)
+		else if (ac->type == SACC_GAUGE)
 		{
-			tbuf_printf (_b, "  %-25.*s %-8.3f\r\n", tbuf_len (&name), (char*)name.ptr, p->sum);
+			tbuf_printf (_b, "  %-25.*s %-8.3f\r\n", tbuf_len (&name), (char*)name.ptr, ac->sum);
 		}
 
 		tbuf_reset (&name);
@@ -1127,7 +1136,7 @@ stat_admin_out (struct stat_accum* _sa, struct tbuf* _b)
 }
 
 /**
- * @brief Изменить размер памяти @a _p под новый размер @a _nsize
+ * @brief Изменить размер памяти @a _op под новый размер @a _ns
  *
  * Размер памяти под данные может как увеличиваться, так и уменьшаться.
  */
@@ -1199,7 +1208,7 @@ stat_print (struct tbuf* _buf)
 			sa = (struct stat_accum*)mh_cstr_value (&stats, k);
 
 		//
-		// Если для блока с заданным именем ещё нет модуля для объединения
+		// Если для блока с заданным именем ещё нет блока для объединения
 		// переменных, то распределяем его в пуле памяти нити
 		//
 		if (!sa)
@@ -1212,11 +1221,11 @@ stat_print (struct tbuf* _buf)
 		}
 
 		//
-		// Объединяем переменные с конца, чтобы для SACC_GAUGE в качестве
-		// результата осталось самое последнее значение
+		// Объединяем историю в один список переменных начиная с конца, чтобы
+		// для SACC_GAUGE в качестве результата осталось самое новое значение
 		//
 		for (int j = bs->recordsn - 1; j >= 0; --j)
-			merge_stat (bs->name, &bs->records[j], sa);
+			stat_accum_merge (sa, &bs->records[j]);
 	}
 
 	//
@@ -1232,6 +1241,170 @@ stat_print (struct tbuf* _buf)
 			tbuf_printf(_buf, "statistics@%s:\r\n", name);
 		stat_admin_out (sa, _buf);
 	}
+}
+
+int
+stat_register_any (char const* _base_name, stat_get_current_callback _cb,
+				   void* _cb_data, char const* const* _vnames, size_t _vcount)
+{
+	assert (_base_name);
+
+	//
+	// Если свободных блоков нет, то надо добавить новые
+	//
+	if (g_stat_free == -1)
+	{
+		//
+		// Текущее количество блоков
+		//
+		int basen = g_stat_basen;
+		//
+		// Новое количество блоков равно удвоенному имеющемуся количеству
+		// блоков. Изначальное число блоков равно 8
+		//
+		g_stat_basen = g_stat_basen*2 ?: 8;
+
+		//
+		// Перераспределяем память под новое количество блоков
+		//
+		g_stat_bases = xrealloc (g_stat_bases, sizeof (struct stat_base)*g_stat_basen);
+
+		//
+		// Обнуляем новые блоки
+		//
+		memset (g_stat_bases + basen, 0, sizeof (struct stat_base)*(g_stat_basen - basen));
+		//
+		// Связываем новые блоки в список свободных
+		//
+		for (int i = basen; i < g_stat_basen - 1; ++i)
+		g_stat_bases[i].next_free = i + 1;
+		//
+		// Последний блок не указывает на новый
+		//
+		g_stat_bases[g_stat_basen - 1].next_free = -1;
+		//
+		// Начало списка свободных блоков равно первому из добавленых
+		//
+		g_stat_free = basen;
+	}
+
+	//
+	// Извлекаем свободный блок из списка свободных блоков
+	//
+	int n = g_stat_free;
+	struct stat_base* bs = &g_stat_bases[n];
+	g_stat_free = bs->next_free;
+
+	//
+	// Помечаем блок как используемый
+	//
+	bs->next_free = -2;
+
+	//
+	// Имя и пользовательская функция
+	//
+	bs->name    = xstrdup (_base_name);
+	bs->cb      = _cb;
+	bs->cb_data = _cb_data;
+
+	//
+	// Инициализируем место под хранение динамических переменных
+	//
+	stat_accum_init (&bs->dynamic_names);
+
+	//
+	// Для статических переменных создаём специальный массив, который
+	// максимально ускорит сбор статистики
+	//
+	bs->static_names.v = NULL;
+	bs->static_names.n = 0;
+	if (_vcount > 0)
+	{
+		bs->static_names.v = xcalloc (_vcount, sizeof (struct accum));
+		bs->static_names.n = _vcount;
+		for (int i = 0; i < _vcount; ++i)
+		{
+			//
+			// Список имён может иметь пропуски
+			//
+			if (!_vnames[i])
+				continue;
+
+			//
+			// Инициализируем статическую переменную
+			//
+			struct accum* v = &bs->static_names.v[i];
+			v->name = stat_malloc_name (_vnames[i], strlen (_vnames[i]));
+			v->hsh  = v->name->hsh;
+			accum_reset (v);
+		}
+	}
+
+#ifdef CFG_graphite_addr
+	stat_accum_init (&bs->periodic);
+	bs->period_start = ev_now ();
+	bs->period_stop  = ev_now ();
+#endif
+	for (int i = 0; i < nelem (bs->records); ++i)
+		stat_accum_init (&bs->records[i]);
+	bs->recordsn = 0;
+
+	return n;
+}
+
+void
+stat_unregister (int _base)
+{
+	//
+	// Индекс блока статистики должен быть в пределах распределённой
+	// под блоки памяти
+	//
+	assert ((_base > -1) && (_base < g_stat_basen));
+
+	//
+	// Указатель на область памяти блока
+	//
+	struct stat_base* bs = &g_stat_bases[_base];
+	//
+	// Проверяем валидность памяти блока
+	//
+	assert (bs->name && (bs->next_free == -2));
+
+	//
+	// Удаляем имя блока из памяти
+	//
+	free ((void*)bs->name);
+	bs->name = NULL;
+
+	//
+	// Очищаем данные для вызова пользовательской функции
+	//
+	bs->cb      = NULL;
+	bs->cb_data = NULL;
+	//
+	// Очищаем динамические переменные
+	//
+	stat_accum_destruct (&bs->dynamic_names);
+	//
+	// Очищаем статические переменные
+	//
+	for (int i = 0; i < bs->static_names.n; ++i)
+		free ((void*)bs->static_names.v[i].name);
+	free (bs->static_names.v);
+	bs->static_names.v = NULL;
+	bs->static_names.n = 0;
+	//
+	// Очищаем историю
+	//
+	for (int i = 0; i < nelem (bs->records); ++i)
+		stat_accum_destruct (&bs->records[i]);
+
+	//
+	// Помещаем заданный блок статистики в начало списка свободных
+	// блоков. Это автоматически пометит блок как неиспользуемый
+	//
+	bs->next_free = g_stat_free;
+	g_stat_free   = _base;
 }
 
 int
@@ -1252,39 +1425,6 @@ stat_register_static (const char* _base_name, const char* const* _opnames, size_
 	return stat_register_any (_base_name, NULL, NULL, _opnames, _count);
 }
 
-int
-stat_register (const char* const* _opnames, size_t _count)
-{
-	return stat_register_static ("stat", _opnames, _count);
-}
-
-static void
-acc_sum (struct accum* _ac, double _value)
-{
-	_ac->type = SACC_ACCUM;
-	_ac->sum += _value;
-}
-
-static void
-acc_gauge (struct accum* _ac, double value)
-{
-	_ac->type = SACC_GAUGE;
-	_ac->sum  = value;
-}
-
-static void
-acc_aggregate (struct accum* _ac, double value)
-{
-	_ac->type = SACC_DOUBLE;
-	_ac->cnt++;
-	_ac->sum += value;
-	if (_ac->max < value)
-		_ac->max = value;
-	if (_ac->min > value)
-		_ac->min = value;
-	_ac->hist[hist_pos (value)]++;
-}
-
 void
 stat_sum_named (int _base, const char* _name, int _len, double _value)
 {
@@ -1295,8 +1435,8 @@ stat_sum_named (int _base, const char* _name, int _len, double _value)
 	assert (bs->name && (bs->next_free == -2));
 
 	u64 hsh = hash_name (_name, _len);
-	struct accum* ac = stat_accum_get_accum (&bs->current.dynamic_names, hsh, _name, _len);
-	acc_sum (ac, _value);
+	struct accum* ac = stat_accum_get_accum (&bs->dynamic_names, hsh, _name, _len);
+	accum_sum (ac, _value);
 }
 
 void
@@ -1309,8 +1449,8 @@ stat_gauge_named (int _base, char const * _name, int _len, double _value)
 	assert (bs->name && (bs->next_free == -2));
 
 	u64 hsh = hash_name (_name, _len);
-	struct accum* ac = stat_accum_get_accum (&bs->current.dynamic_names, hsh, _name, _len);
-	acc_gauge (ac, _value);
+	struct accum* ac = stat_accum_get_accum (&bs->dynamic_names, hsh, _name, _len);
+	accum_gauge (ac, _value);
 }
 
 void
@@ -1323,10 +1463,8 @@ stat_aggregate_named (int _base, const char* _name, int _len, double _value)
 	assert (bs->name && (bs->next_free == -2));
 
 	u64 hsh = hash_name (_name, _len);
-	struct accum* ac = stat_accum_get_accum (&bs->current.dynamic_names, hsh, _name, _len);
-	if (!ac->hist)
-		ac->hist = p0alloc (bs->current.dynamic_names.name_pool, HIST_CNT*sizeof (uint32_t));
-	acc_aggregate (ac, _value);
+	struct accum* ac = stat_accum_get_accum (&bs->dynamic_names, hsh, _name, _len);
+	accum_aggregate (ac, _value);
 }
 
 void
@@ -1338,9 +1476,9 @@ stat_sum_fastnamed (int _base, const struct stat_name* _name, double _value)
 	struct stat_base* bs = &g_stat_bases[_base];
 	assert (bs->name && (bs->next_free == -2));
 
-	struct accum* ac = stat_accum_get_accum (&bs->current.dynamic_names,
-											 _name->hsh, _name->str, _name->len);
-	acc_sum (ac, _value);
+	struct accum* ac = stat_accum_get_accum (&bs->dynamic_names, _name->hsh,
+											 _name->str, _name->len);
+	accum_sum (ac, _value);
 }
 
 void
@@ -1352,9 +1490,9 @@ stat_gauge_fastnamed (int _base, const struct stat_name* _name, double _value)
 	struct stat_base* bs = &g_stat_bases[_base];
 	assert (bs->name && (bs->next_free == -2));
 
-	struct accum* ac = stat_accum_get_accum (&bs->current.dynamic_names,
-											 _name->hsh, _name->str, _name->len);
-	acc_gauge (ac, _value);
+	struct accum* ac = stat_accum_get_accum (&bs->dynamic_names, _name->hsh,
+											 _name->str, _name->len);
+	accum_gauge (ac, _value);
 }
 
 void
@@ -1366,12 +1504,9 @@ stat_aggregate_fastnamed (int _base, const struct stat_name* _name, double _valu
 	struct stat_base* bs = &g_stat_bases[_base];
 	assert (bs->name && (bs->next_free == -2));
 
-	struct accum* ac = stat_accum_get_accum (&bs->current.dynamic_names,
-											 _name->hsh, _name->str, _name->len);
-
-	if (!ac->hist)
-		ac->hist = p0alloc (bs->current.dynamic_names.name_pool, HIST_CNT*sizeof (uint32_t));
-	acc_aggregate (ac, _value);
+	struct accum* ac = stat_accum_get_accum (&bs->dynamic_names, _name->hsh,
+											 _name->str, _name->len);
+	accum_aggregate (ac, _value);
 }
 
 void
@@ -1381,9 +1516,9 @@ stat_sum_static (int _base, int _name, double _value)
 
 	struct stat_base* bs = &g_stat_bases[_base];
 	assert (bs->name && (bs->next_free == -2));
-	assert ((_name > -1) && (_name < bs->current.static_names.n));
+	assert ((_name > -1) && (_name < bs->static_names.n));
 
-	acc_sum (&bs->current.static_names.v[_name], _value);
+	accum_sum (&bs->static_names.v[_name], _value);
 }
 
 void
@@ -1393,9 +1528,9 @@ stat_gauge_static (int _base, int _name, double _value)
 
 	struct stat_base* bs = &g_stat_bases[_base];
 	assert (bs->name && (bs->next_free == -2));
-	assert ((_name > -1) && (_name < bs->current.static_names.n));
+	assert ((_name > -1) && (_name < bs->static_names.n));
 
-	acc_gauge (&bs->current.static_names.v[_name], _value);
+	accum_gauge (&bs->static_names.v[_name], _value);
 }
 
 void
@@ -1405,26 +1540,29 @@ stat_aggregate_static (int _base, int _name, double _value)
 
 	struct stat_base* bs = &g_stat_bases[_base];
 	assert (bs->name && (bs->next_free == -2));
-	assert ((_name > -1) && (_name < bs->current.static_names.n));
+	assert ((_name > -1) && (_name < bs->static_names.n));
 
-	struct accum* ac = &bs->current.static_names.v[_name];
-	if (!ac->hist)
-		ac->hist = xcalloc (HIST_CNT, sizeof (uint32_t));
-	acc_aggregate (ac, _value);
+	struct accum* ac = &bs->static_names.v[_name];
+	accum_aggregate (ac, _value);
 }
 
 void
-stat_report_sum (int _base, const char* _name, int _len, double _value)
+stat_report_sum (int _base, const char* _name, int _len, u32 _cnt, double _sum)
 {
 	assert ((_base > -1) && (_base < g_stat_basen));
+	assert (_cnt > 0);
 
 	struct stat_base* bs = &g_stat_bases[_base];
 	assert (bs->name && (bs->next_free == -2));
 
 	u64 hsh = hash_name (_name, _len);
-	struct accum* ac = stat_accum_get_accum (&bs->current.dynamic_names, hsh, _name, _len);
+	struct accum* ac = stat_accum_get_accum (&bs->dynamic_names, hsh, _name, _len);
 	ac->type = SACC_ACCUM;
-	ac->sum = _value;
+	ac->cnt  = _cnt;
+	ac->sum  = _sum;
+	ac->sum2 = 0.0;
+	ac->min  = ACC_MIN_UNDEFINED;
+	ac->max  = ACC_MAX_UNDEFINED;
 }
 
 void
@@ -1436,26 +1574,94 @@ stat_report_gauge (int _base, const char* _name, int _len, double _value)
 	assert (bs->name && (bs->next_free == -2));
 
 	u64 hsh = hash_name (_name, _len);
-	struct accum* ac = stat_accum_get_accum (&bs->current.dynamic_names, hsh, _name, _len);
+	struct accum* ac = stat_accum_get_accum (&bs->dynamic_names, hsh, _name, _len);
 	ac->type = SACC_GAUGE;
-	ac->sum = _value;
+	ac->cnt  = 1;
+	ac->sum  = _value;
+	ac->sum2 = 0.0;
+	ac->min  = ACC_MIN_UNDEFINED;
+	ac->max  = ACC_MAX_UNDEFINED;
 }
 
 void
-stat_report_aggregate (int _base, const char* _name, int _len, double _sum, i64 _cnt, double _min, double _max)
+stat_report_aggregate (int _base, const char* _name, int _len, u32 _cnt, double _sum, double _sum2, double _min, double _max)
 {
 	assert ((_base > -1) && (_base < g_stat_basen));
+	assert (_cnt > 0);
 
 	struct stat_base* bs = &g_stat_bases[_base];
 	assert (bs->name && (bs->next_free == -2));
 
 	u64 hsh = hash_name (_name, _len);
-	struct accum* ac = stat_accum_get_accum (&bs->current.dynamic_names, hsh, _name, _len);
-	ac->type = SACC_DOUBLE;
-	ac->sum = _sum;
-	ac->cnt = _cnt;
-	ac->min = _min;
-	ac->max = _max;
+	struct accum* ac = stat_accum_get_accum (&bs->dynamic_names, hsh, _name, _len);
+	ac->type = SACC_AGGREGATE;
+	ac->cnt  = _cnt;
+	ac->sum  = _sum;
+	ac->sum2 = _sum2;
+	ac->min  = _min;
+	ac->max  = _max;
+}
+
+void
+stat_report_sum_static (int _base, int _name, u32 _cnt, double _sum)
+{
+	assert ((_base > -1) && (_base < g_stat_basen));
+	assert (_cnt > 0);
+
+	struct stat_base* bs = &g_stat_bases[_base];
+	assert (bs->name && (bs->next_free == -2));
+	assert ((_name > -1) && (_name < bs->static_names.n));
+
+	struct accum* ac = &bs->static_names.v[_name];
+	ac->type = SACC_ACCUM;
+	ac->sum  = _cnt;
+	ac->sum  = _sum;
+	ac->sum2 = 0.0;
+	ac->min  = ACC_MIN_UNDEFINED;
+	ac->max  = ACC_MAX_UNDEFINED;
+}
+
+void
+stat_report_gauge_static (int _base, int _name, double _value)
+{
+	assert ((_base > -1) && (_base < g_stat_basen));
+
+	struct stat_base* bs = &g_stat_bases[_base];
+	assert (bs->name && (bs->next_free == -2));
+	assert ((_name > -1) && (_name < bs->static_names.n));
+
+	struct accum* ac = &bs->static_names.v[_name];
+	ac->type = SACC_GAUGE;
+	ac->cnt  = 1;
+	ac->sum  = _value;
+	ac->sum2 = 0.0;
+	ac->min  = ACC_MIN_UNDEFINED;
+	ac->max  = ACC_MAX_UNDEFINED;
+}
+
+void
+stat_report_aggregate_static (int _base, int _name, u32 _cnt, double _sum, double _sum2, double _min, double _max)
+{
+	assert ((_base > -1) && (_base < g_stat_basen));
+	assert (_cnt > 0);
+
+	struct stat_base* bs = &g_stat_bases[_base];
+	assert (bs->name && (bs->next_free == -2));
+	assert ((_name > -1) && (_name < bs->static_names.n));
+
+	struct accum* ac = &bs->static_names.v[_name];
+	ac->type = SACC_AGGREGATE;
+	ac->cnt  = _cnt;
+	ac->sum  = _sum;
+	ac->sum2 = _sum2;
+	ac->min  = _min;
+	ac->max  = _max;
+}
+
+int
+stat_register (const char* const* _vnames, size_t _vcount)
+{
+	return stat_register_static ("stat", _vnames, _vcount);
 }
 
 void
@@ -1486,7 +1692,7 @@ stat_cpu_usage_cb (int _base, void* _data _unused_)
 	if (stat_read_rss ())
 	{
 		stat_gauge_static (_base, VM_SIZE, g_vm_size);
-		stat_gauge_static (_base, VM_RSS, g_vm_rss);
+		stat_gauge_static (_base, VM_RSS , g_vm_rss);
 		stat_gauge_static (_base, VM_SWAP, g_vm_swap);
 	}
 
@@ -1506,12 +1712,12 @@ stat_cpu_usage_cb (int _base, void* _data _unused_)
 		double sysusage  = 100*(cursys - g_prevsys)/dlttime;
 		double cpuusage  = userusage + sysusage;
 
-		stat_aggregate_static (_base, CPU_USER, userusage);
-		stat_aggregate_static (_base, CPU_SYS, sysusage);
-		stat_aggregate_static (_base, CPU, cpuusage);
-		stat_aggregate_static (_base, MINOR_FAULT, curusage.ru_minflt - g_prevusage.ru_minflt);
-		stat_aggregate_static (_base, MAJOR_FAULT, curusage.ru_majflt - g_prevusage.ru_majflt);
-		stat_aggregate_static (_base, CTXSW_VOLUNT, curusage.ru_nvcsw - g_prevusage.ru_nvcsw);
+		stat_aggregate_static (_base, CPU_USER      , userusage);
+		stat_aggregate_static (_base, CPU_SYS       , sysusage);
+		stat_aggregate_static (_base, CPU           , cpuusage);
+		stat_aggregate_static (_base, MINOR_FAULT   , curusage.ru_minflt - g_prevusage.ru_minflt);
+		stat_aggregate_static (_base, MAJOR_FAULT   , curusage.ru_majflt - g_prevusage.ru_majflt);
+		stat_aggregate_static (_base, CTXSW_VOLUNT  , curusage.ru_nvcsw - g_prevusage.ru_nvcsw);
 		stat_aggregate_static (_base, CTXSW_INVOLUNT, curusage.ru_nivcsw - g_prevusage.ru_nivcsw);
 	}
 

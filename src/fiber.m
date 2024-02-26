@@ -1245,21 +1245,47 @@ fiber_writev (int _fd, struct netmsg_head* _wbuf)
 	return done;
 }
 
+
+/**
+ * @brief Определение кодов имён для статистики
+ */
+#define FIBER_STAT(_)    \
+	_(FIBER_TOTAL , 0) \
+	_(FIBER_ACTIVE, 1) \
+	_(FIBER_ZOMBIE, 2) \
+	_(FIBER_WAKE  , 3)
+
+/**
+ * @brief Символические имена для кодов статистических переменных
+ */
+enum raft_stat ENUM_INITIALIZER(FIBER_STAT);
+
+/**
+ * @brief Массив имён для статистических переменных
+ *
+ * Из-за того, что хочется дать статистическим переменным имена, отличные от
+ * наименований констант, определяем массив имён вручную без использования
+ * ENUM_STR_INITIALIZER. Надо следить за соответствием констант из FIBER_STAT
+ * позициям имён в этом массиве.
+ */
+static const char* const g_fiber_stat_ops[] =
+	{
+		"total",
+		"active",
+		"zombie",
+		"wake"
+	};
+
 /**
  * @brief Статистика по подсистеме управления нитями
  */
 static void
 fiber_stat_cb (int _base, void* _data _unused_)
 {
-	static char* g_name_total  = "total";
-	static char* g_name_active = "active";
-	static char* g_name_zombie = "zombie";
-	static char* g_name_wake   = "wake";
-
-	stat_gauge_named (_base, g_name_total , sizeof (g_name_total)  - 1, g_fibers_count);
-	stat_gauge_named (_base, g_name_active, sizeof (g_name_active) - 1, g_fibers_count - g_fibers_zombie_count);
-	stat_gauge_named (_base, g_name_zombie, sizeof (g_name_active) - 1, g_fibers_zombie_count);
-	stat_gauge_named (_base, g_name_wake  , sizeof (g_name_wake)   - 1, g_wake_list_count);
+	stat_gauge_static (_base, FIBER_TOTAL , g_fibers_count);
+	stat_gauge_static (_base, FIBER_ACTIVE, g_fibers_count - g_fibers_zombie_count);
+	stat_gauge_static (_base, FIBER_ZOMBIE, g_fibers_zombie_count);
+	stat_gauge_static (_base, FIBER_WAKE  , g_wake_list_count);
 }
 
 void
@@ -1326,7 +1352,7 @@ fiber_init (const char* _sched_name)
 	//
 	// Регистрируем статистику по нитям
 	//
-	stat_register_callback ("fibers", fiber_stat_cb, NULL);
+	stat_register_any ("fiber", fiber_stat_cb, NULL, g_fiber_stat_ops, nelem (g_fiber_stat_ops));
 
 	say_debug ("%s: done", __func__);
 }

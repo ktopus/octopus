@@ -176,7 +176,7 @@ graphite_send2 (char const* _base, char const* _name, double _value)
 }
 
 void
-graphite_send3 (char const *_base, char const *_name, char const *_suffix, double _value)
+graphite_send3 (char const* _base, char const* _name, char const* _suffix, double _value)
 {
 	if (graphite_sock == -1)
 		return;

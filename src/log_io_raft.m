@@ -35,15 +35,12 @@
 #include "log_io_raft.h"
 
 /**
- * @brief Определение кодов имён для дополнительной статистики
- *
- * Из-за функции run_crc_lag нельзя определить соответствующую константу.
- * Поэтому определяем константы с префиксом lag_, а не с суффиксом _lag.
+ * @brief Определение кодов имён для статистики
  */
 #define RAFT_STAT(_)           \
-	_(lag_apply  , 0) \
-	_(lag_commit , 1) \
-	_(lag_run_crc, 2)
+	_(RAFT_APPLY_LAG  , 0) \
+	_(RAFT_COMMIT_LAG , 1) \
+	_(RAFT_RUN_CRC_LAG, 2)
 
 /**
  * @brief Символические имена для кодов статистических переменных
@@ -53,9 +50,10 @@ enum raft_stat ENUM_INITIALIZER(RAFT_STAT);
 /**
  * @brief Массив имён для статистических переменных
  *
- * Из-за того, что хочется дать статистическим переменным имена с суффиксом
- * _lag определяем массив вручную без использования ENUM_STR_INITIALIZER. Надо
- * следить за соответствием констант из RAFT_STAT позициям имён в этом массиве.
+ * Из-за того, что хочется дать статистическим переменным имена, отличные от
+ * наименований констант определяем массив имён вручную без использования
+ * ENUM_STR_INITIALIZER. Надо следить за соответствием констант из RAFT_STAT
+ * позициям имён в этом массиве.
  */
 static const char* const g_raft_stat_ops[] =
 	{
@@ -1068,7 +1066,7 @@ raft_stat_cb (int _base, void* _data)
 	assert (self && (self->m_statbase == _base));
 
 	if (!cfg.ignore_run_crc && ([self role] == SHARD_ROLE_FOLLOWER))
-		stat_gauge_static (_base, lag_run_crc, run_crc_lag (&self->m_run_crc_log));
+		stat_gauge_static (_base, RAFT_RUN_CRC_LAG, run_crc_lag (&self->m_run_crc_log));
 }
 
 /**
@@ -2783,7 +2781,7 @@ raft_log_entry_apply (Raft* _self, struct log_entry* _le)
 	// Статистика
 	//
 	if (_self->m_statbase > -1)
-		stat_aggregate_static (_self->m_statbase, lag_apply, _self->m_apply_lag);
+		stat_aggregate_static (_self->m_statbase, RAFT_APPLY_LAG, _self->m_apply_lag);
 
 	//
 	// Сдвигаем указатель применённых записей лога
@@ -2896,7 +2894,7 @@ raft_log_entry_commit (Raft* _self, struct log_entry* _le)
 	// Статистика
 	//
 	if (_self->m_statbase > -1)
-		stat_aggregate_static (_self->m_statbase, lag_commit, _self->m_commit_lag);
+		stat_aggregate_static (_self->m_statbase, RAFT_COMMIT_LAG, _self->m_commit_lag);
 
 	//
 	// Сдвигаем указатель закоммиченных записей лога
@@ -5968,7 +5966,6 @@ init_with_id:(u16)_id
 	// Инициализируем сбор статистики для шарда
 	//
 	m_statbase = -1;
-	if (cfg.log_io_extended_stat != 0)
 	{
 		char buf[128];
 		snprintf (buf, sizeof (buf) - 1, "shard_%"PRIu16, _id);
