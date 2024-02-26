@@ -680,57 +680,66 @@ stat_base_print_to_graphite (struct stat_base* _bs)
 	mh_foreach (_accum, &_bs->periodic.values, k)
 	{
 		struct accum* ac = mh_accum_slot (&_bs->periodic.values, k);
-		if (ac->cnt > 0)
+		assert ((ac->type != SACC_UNDEFINED) && (ac->cnt > 0));
+
+		if (ac->type == SACC_ACCUM)
 		{
-			if (ac->type == SACC_ACCUM)
-			{
-				double sumps = ac->sum/dtime;
-				graphite_send2 (_bs->name, ac->name->str, sumps);
-			}
-			else if (ac->type == SACC_AGGREGATE)
-			{
-				//
-				// Рассчитываем характеристики распределения случайной величины
-				//
-				double avg, stddev, p68, p95, p99;
-				accum_aggregate_gauss (ac, &avg, &stddev, &p68, &p95, &p99);
+			//
+			// Средняя сумма значений в секунду
+			//
+			double sumps = ac->sum/dtime;
 
-				//
-				// Среднее количество измерений случайной величины за секунду
-				//
-				double cntps = ac->cnt/dtime;
-				//
-				// Средняя сумма значений случайной величины за секунду
-				//
-				double sumps = ac->sum/dtime;
+			//
+			// Оправляем единственный параметр, так как с учётом того, что
+			// данные в Графит отправляются раз в секунду, то sumps приблизительно
+			// равна sum. Ну а число измерений в секунду не слишком полезный
+			// параметр, так что только трафик забивать
+			//
+			graphite_send2 (_bs->name, ac->name->str, sumps);
+		}
+		else if (ac->type == SACC_AGGREGATE)
+		{
+			//
+			// Рассчитываем характеристики распределения случайной величины
+			//
+			double avg, stddev, p68, p95, p99;
+			accum_aggregate_gauss (ac, &avg, &stddev, &p68, &p95, &p99);
 
-				//
-				// Отправляем базовые параметры случайной величины
-				//
-				graphite_send3 (_bs->name, ac->name->str, "cnt"    , ac->cnt);
-				graphite_send3 (_bs->name, ac->name->str, "sum"    , ac->sum);
-				graphite_send3 (_bs->name, ac->name->str, "sum2"   , ac->sum2);
-				graphite_send3 (_bs->name, ac->name->str, "avg"    , avg);
-				graphite_send3 (_bs->name, ac->name->str, "stddev" , stddev);
-				graphite_send3 (_bs->name, ac->name->str, "min"    , ac->min);
-				graphite_send3 (_bs->name, ac->name->str, "max"    , ac->max);
-				graphite_send3 (_bs->name, ac->name->str, "cnt_rps", cntps);
-				graphite_send3 (_bs->name, ac->name->str, "sum_rps", sumps);
+			//
+			// Среднее количество измерений случайной величины за секунду
+			//
+			double cntps = ac->cnt/dtime;
+			//
+			// Средняя сумма значений случайной величины за секунду
+			//
+			double sumps = ac->sum/dtime;
 
-				//
-				// В качестве процентилей отправляем несколько завышенные
-				// значения для нормального распределения, но хуже точно
-				// не будет. Вычисление перцентелей в предыдущей версии
-				// на основе гистограммы тоже было далеко от точности
-				//
-				graphite_send3 (_bs->name, ac->name->str, "p50", p68);
-				graphite_send3 (_bs->name, ac->name->str, "p90", p95);
-				graphite_send3 (_bs->name, ac->name->str, "p99", p99);
-			}
-			else if (ac->type == SACC_GAUGE)
-			{
-				graphite_send2 (_bs->name, ac->name->str, ac->sum);
-			}
+			//
+			// Отправляем базовые параметры случайной величины
+			//
+			graphite_send3 (_bs->name, ac->name->str, "cnt"    , ac->cnt);
+			graphite_send3 (_bs->name, ac->name->str, "sum"    , ac->sum);
+			graphite_send3 (_bs->name, ac->name->str, "sum2"   , ac->sum2);
+			graphite_send3 (_bs->name, ac->name->str, "avg"    , avg);
+			graphite_send3 (_bs->name, ac->name->str, "dev"    , stddev);
+			graphite_send3 (_bs->name, ac->name->str, "min"    , ac->min);
+			graphite_send3 (_bs->name, ac->name->str, "max"    , ac->max);
+			graphite_send3 (_bs->name, ac->name->str, "cnt_rps", cntps);
+			graphite_send3 (_bs->name, ac->name->str, "sum_rps", sumps);
+
+			//
+			// В качестве процентилей отправляем несколько завышенные
+			// значения для нормального распределения, но хуже точно
+			// не будет. Вычисление перцентелей в предыдущей версии
+			// на основе гистограммы тоже было далеко от точности
+			//
+			graphite_send3 (_bs->name, ac->name->str, "p50", p68);
+			graphite_send3 (_bs->name, ac->name->str, "p90", p95);
+			graphite_send3 (_bs->name, ac->name->str, "p99", p99);
+		}
+		else if (ac->type == SACC_GAUGE)
+		{
+			graphite_send2 (_bs->name, ac->name->str, ac->sum);
 		}
 	}
 
@@ -1023,10 +1032,10 @@ stat_shift_all (ev_periodic* _w _unused_, int _revents _unused_)
  * они или нет, а упорядочить в лексикографическом порядке.
  */
 static int
-stat_compare_accums (const void* _a, const void* _b)
+qsort_accum_compare (const void* _a, const void* _b)
 {
-	const struct accum* a = _a;
-	const struct accum* b = _b;
+	const struct accum* a = *(struct accum**)_a;
+	const struct accum* b = *(struct accum**)_b;
 
 	return strcmp (a->name->str, b->name->str);
 }
@@ -1051,19 +1060,19 @@ stat_admin_out (struct stat_accum* _sa, struct tbuf* _b)
 	//
 	// Массив указателей на собранные переменные
 	//
-	struct accum* accums = p0alloc (fiber->pool, acount*sizeof (struct accum));
+	struct accum** accums = p0alloc (fiber->pool, acount*sizeof (struct accum*));
 
 	//
 	// Разбираем переменные из списка в массив
 	//
-	struct accum* ac = accums;
+	struct accum** pac = accums;
 	mh_foreach (_accum, &_sa->values, k)
-		*(ac++) = *mh_accum_slot (&_sa->values, k);
+		*(pac++) = mh_accum_slot (&_sa->values, k);
 
 	//
-	// Упорядочиваем переменные по именам
+	// Упорядочиваем переменные по именам в лексикографическом порядке
 	//
-	qsort (accums, acount, sizeof (*accums), stat_compare_accums);
+	qsort (accums, acount, sizeof (struct accums*), qsort_accum_compare);
 
 	//
 	// Выводим отсортированные переменные в буфер
@@ -1072,63 +1081,80 @@ stat_admin_out (struct stat_accum* _sa, struct tbuf* _b)
 	// памяти
 	//
 	struct tbuf name = TBUF (NULL, 0, fiber->pool);
-	for (ac = accums; ac < (accums + acount); ++ac)
+	for (pac = accums; pac < (accums + acount); ++pac)
 	{
+		struct accum* ac = *pac;
+		assert ((ac->type != SACC_UNDEFINED) && (ac->cnt > 0));
+
 		tbuf_printf (&name, "%.*s:", ac->name->len, ac->name->str);
 
 		if (ac->type == SACC_ACCUM)
 		{
+			//
+			// Среднее количество измерений в секунду
+			//
+			double cntps = (double)ac->cnt/NUM_RECORDS;
+			//
+			// Средняя сумма значений в секунду
+			//
 			double sumps = (double)ac->sum/NUM_RECORDS;
-			tbuf_printf (_b, "  %-25.*s { rps: %-8.3f }\r\n", tbuf_len (&name), (char*)name.ptr, sumps);
+
+			tbuf_printf(_b, "  %-25.*s {", tbuf_len (&name), (char*)name.ptr);
+
+			bool first = true;
+			tbuf_printf (_b, "%scnt: %"PRIu32, COMMA (first), ac->cnt);
+			tbuf_printf (_b, "%ssum: %.3f"   , COMMA (first), ac->sum);
+			tbuf_printf (_b, "%scntps: %.3f" , COMMA (first), cntps);
+			tbuf_printf (_b, "%ssumps: %.3f" , COMMA (first), sumps);
+
+			tbuf_printf (_b, " }\r\n");
 		}
 		else if (ac->type == SACC_AGGREGATE)
 		{
-			tbuf_printf(_b, "  %-25.*s {", tbuf_len(&name), (char*)name.ptr);
-			if (ac->cnt > 0)
-			{
-				//
-				// Рассчитываем характеристики распределения случайной величины
-				//
-				double avg, stddev, p68, p95, p99;
-				accum_aggregate_gauss (ac, &avg, &stddev, &p68, &p95, &p99);
+			//
+			// Рассчитываем характеристики распределения случайной величины
+			//
+			double avg, stddev, p68, p95, p99;
+			accum_aggregate_gauss (ac, &avg, &stddev, &p68, &p95, &p99);
 
-				//
-				// Среднее количество измерений случайной величины за один
-				// срез истории (в самом начале даёт заниженный результат из-за
-				// того, что история не заполнена). С учётом того, что один
-				// срез истории делается раз в секунду можно считать, что это
-				// среднее количество измерений случайной величины за секунду
-				//
-				double cntps = (double)ac->cnt/NUM_RECORDS;
-				//
-				// Средняя сумма значений случайной величины за одни срез
-				// истории (в самом начале даёт заниженный результат из-за
-				// того, что история не заполнена). С учётом того, что один
-				// срез истории делается раз в секунду можно считать, что это
-				// средняя сумма значений случайной величины за секунду
-				//
-				double sumps = ac->sum/NUM_RECORDS;
+			//
+			// Среднее количество измерений случайной величины за один
+			// срез истории (в самом начале даёт заниженный результат из-за
+			// того, что история не заполнена). С учётом того, что один
+			// срез истории делается раз в секунду можно считать, что это
+			// среднее количество измерений случайной величины за секунду
+			//
+			double cntps = (double)ac->cnt/NUM_RECORDS;
+			//
+			// Средняя сумма значений случайной величины за одни срез
+			// истории (в самом начале даёт заниженный результат из-за
+			// того, что история не заполнена). С учётом того, что один
+			// срез истории делается раз в секунду можно считать, что это
+			// средняя сумма значений случайной величины за секунду
+			//
+			double sumps = ac->sum/NUM_RECORDS;
 
-				bool first = true;
-				tbuf_printf (_b, "%scnt: %-8.3"PRIu32  , COMMA (first), ac->cnt);
-				tbuf_printf (_b, "%ssum: %-8.3f"       , COMMA (first), ac->sum);
-				tbuf_printf (_b, "%ssum2: %-8.3f"      , COMMA (first), ac->sum2);
-				tbuf_printf (_b, "%savg: %-8.3f"       , COMMA (first), avg);
-				tbuf_printf (_b, "%sstddev: %-8.3f"    , COMMA (first), stddev);
-				tbuf_printf (_b, "%smin: %-8.3f"       , COMMA (first), ac->min);
-				tbuf_printf (_b, "%smax: %-8.3f"       , COMMA (first), ac->max);
-				tbuf_printf (_b, "%sp68: %-8.3f"       , COMMA (first), p68);
-				tbuf_printf (_b, "%sp95: %-8.3f"       , COMMA (first), p95);
-				tbuf_printf (_b, "%sp99: %-8.3f"       , COMMA (first), p99);
-				tbuf_printf (_b, "%scnt_rps: %-8f"     , COMMA (first), cntps);
-				tbuf_printf (_b, "%ssum_rps: %-8.3f"   , COMMA (first), sumps);
-			}
+			tbuf_printf (_b, "  %-25.*s {", tbuf_len(&name), (char*)name.ptr);
+
+			bool first = true;
+			tbuf_printf (_b, "%scnt: %"PRIu32, COMMA (first), ac->cnt);
+			tbuf_printf (_b, "%ssum: %.3f"   , COMMA (first), ac->sum);
+			tbuf_printf (_b, "%ssum2: %.3f"  , COMMA (first), ac->sum2);
+			tbuf_printf (_b, "%savg: %.3f"   , COMMA (first), avg);
+			tbuf_printf (_b, "%sdev: %.3f"   , COMMA (first), stddev);
+			tbuf_printf (_b, "%smin: %.3f"   , COMMA (first), ac->min);
+			tbuf_printf (_b, "%smax: %.3f"   , COMMA (first), ac->max);
+			tbuf_printf (_b, "%sp68: %.3f"   , COMMA (first), p68);
+			tbuf_printf (_b, "%sp95: %.3f"   , COMMA (first), p95);
+			tbuf_printf (_b, "%sp99: %.3f"   , COMMA (first), p99);
+			tbuf_printf (_b, "%scntps: %.3f" , COMMA (first), cntps);
+			tbuf_printf (_b, "%ssumps: %.3f" , COMMA (first), sumps);
 
 			tbuf_printf (_b, " }\r\n");
 		}
 		else if (ac->type == SACC_GAUGE)
 		{
-			tbuf_printf (_b, "  %-25.*s %-8.3f\r\n", tbuf_len (&name), (char*)name.ptr, ac->sum);
+			tbuf_printf (_b, "  %-25.*s %.3f\r\n", tbuf_len (&name), (char*)name.ptr, ac->sum);
 		}
 
 		tbuf_reset (&name);
