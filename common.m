@@ -114,7 +114,7 @@ object_space_stat_init (u16 _sid, struct object_space* _osp)
 	// Регистрируем блоки статистики для таблицы с привязкой к шарду
 	//
 	char buf[128];
-	snprintf (buf, sizeof (buf) - 1, "box_%"PRIu16, _sid);
+	snprintf (buf, sizeof (buf) - 1, "shard_%"PRIu16"_box", _sid);
 	_osp->statbase = stat_register_any (buf, object_space_stat_cb, _osp, names, BSS_MAX);
 }
 
@@ -164,7 +164,7 @@ box_stat_init (struct Box* _self)
 	assert (_self);
 
 	char buf[128];
-	snprintf (buf, sizeof (buf) - 1, "box_%"PRIu16, [[_self shard] id]);
+	snprintf (buf, sizeof (buf) - 1, "shard_%"PRIu16"_box", [[_self shard] id]);
 
 	_self->statbase = stat_register_static (buf, g_box_ops, nelem (g_box_ops));
 }
