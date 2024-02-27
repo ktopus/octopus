@@ -184,7 +184,7 @@ create_index_fill_fb (va_list _ap)
 			//
 			if (![[txn->box shard] submit:(req->msg_code<<5)|TAG_WLOG len:req->data_len data:req->data])
 			{
-				box_stat_collect (txn->box, SUBMIT_ERROR, 1);
+				box_stat_sum (txn->box, SUBMIT_ERROR, 1);
 
 				//
 				// Сохранить запись в журнале не удалось
@@ -1086,7 +1086,7 @@ box_meta_cb (struct netmsg_head* _wbuf, struct iproto* _request)
 		//
 		if (![[box shard] submit:(_request->msg_code<<5)|TAG_WLOG len:_request->data_len data:_request->data])
 		{
-			box_stat_collect (box, SUBMIT_ERROR, 1);
+			box_stat_sum (box, SUBMIT_ERROR, 1);
 
 			//
 			// Сохранить запись в журнале не удалось, сообщаем клиенту
@@ -1202,7 +1202,7 @@ box_meta_truncate0 (u16 _sid, int _n)
 		//
 		if (![[box shard] submit:(box->mtxn.op<<5)|TAG_WLOG len:tbuf_len (&buf) data:buf.ptr])
 		{
-			box_stat_collect (box, SUBMIT_ERROR, 1);
+			box_stat_sum (box, SUBMIT_ERROR, 1);
 
 			//
 			// Сохранить запись в журнале не удалось

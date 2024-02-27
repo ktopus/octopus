@@ -54,8 +54,7 @@ user_proc.get_all_tuples = box.wrap(function (ushard, n, i)
 	--
 	for t in object_space:index(i):iter () do
 		--
-		-- Если размер блока исчерпан, то возвращаем необработанную запись
-		-- в качестве точки рестарта
+		-- Если размер блока исчерпан, то завершаем цикл
 		--
 		if (#result >= MAX_RESULT_SIZE) then
 			break

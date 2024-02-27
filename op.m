@@ -1622,7 +1622,7 @@ process_select (struct netmsg_head* _h, Index<BasicIndex>* _idx, u32 _limit, u32
 	*found = 0;
 
 	//
-	// Для всех заданных запросов
+	// Для всех заданных в запросе ключей
 	//
 	for (u32 i = 0; i < _count; ++i)
 	{
@@ -1986,14 +1986,18 @@ box_prepare (struct box_txn* _txn, int _op, const void* _data, u32 _len)
 }
 
 /**
- * @brief Сбор статистики по транзакции
+ * @brief Сбор статистики по времени выполнения операций до записи в журнал
+ *
+ * То есть это чисто процессорное время, затраченное на выполнение операции,
+ * причём только для операций, которые выполняют запись в журнал. Операции
+ * выборки данных измеряются отдельно.
  */
 static ev_tstamp
 txn_stat_cpu (struct box_txn* _txn)
 {
 	assert (_txn);
 
-	if (cfg.box_extended_stat && _txn->name)
+	if ((cfg.box_extended_stat != 0) && _txn->name)
 	{
 		struct tbuf name = TBUF (NULL, 0, fiber->pool);
 
@@ -2046,7 +2050,7 @@ txn_cleanup (struct box_txn* _txn)
 	//
 	// Пишем статистику
 	//
-	if (cfg.box_extended_stat && _txn->name)
+	if ((cfg.box_extended_stat != 0) && _txn->name)
 	{
 		box_stat_sum_named (_txn->box, _txn->name, _txn->namelen, 1);
 		box_stat_sum_named (_txn->box, "TXN", 3, 1);
@@ -2108,9 +2112,8 @@ box_op_commit (struct box_op* _bop)
 	//
 	// Статистика выполнения операций
 	//
-	if (cfg.box_extended_stat && (_bop->op != NOP) && (_bop->object_space->statbase > -1))
-		stat_sum_static (_bop->object_space->statbase, message_to_boxstat (_bop->op), 1);
-	box_stat_collect (_bop->txn->box, _bop->op, 1);
+	if (_bop->op != NOP)
+		box_osp_stat_sum (_bop->object_space, message_to_boxstat (_bop->op), 1);
 }
 
 void
@@ -2223,14 +2226,9 @@ box_rollback (struct box_txn* _txn)
 			box_op_rollback (bop);
 
 		//
-		// Статистика по загрузке
-		//
-		txn_stat_cpu (_txn);
-
-		//
 		// Дополнительная статистика для именованных транзакций по откатам
 		//
-		if (cfg.box_extended_stat && _txn->name)
+		if ((cfg.box_extended_stat != 0) && _txn->name)
 		{
 			struct tbuf buf = TBUF (NULL, 0, fiber->pool);
 
@@ -2242,7 +2240,7 @@ box_rollback (struct box_txn* _txn)
 		}
 
 		//
-		// Завершаем транзакцию
+		// Завершаем транзакцию с записью общей статистики
 		//
 		txn_cleanup (_txn);
 	}
@@ -2269,7 +2267,8 @@ box_submit (struct box_txn* _txn)
 	int count = 0;
 
 	//
-	// Момент запуска записи в журнал
+	// В момент запуска записи в журнал фиксируем статистику по времени
+	// выполнения операции без включения времени записи данных в журнал
 	//
 	ev_tstamp submit_start = txn_stat_cpu (_txn);
 
@@ -2420,14 +2419,14 @@ box_submit (struct box_txn* _txn)
 	//
 	// Расширенная статистика по времени записи в журнал данных транзакций
 	//
-	if (cfg.box_extended_stat && (submit_start != 0))
+	if ((cfg.box_extended_stat != 0) && (submit_start != 0.0))
 		box_stat_aggregate_named (_txn->box, "TXN:submit", 10, (ev_time () - submit_start)*1000);
 
 	//
 	// Если данные в журнал не были записаны
 	//
 	if (_txn->submit == 0)
-		box_stat_collect (_txn->box, SUBMIT_ERROR, 1);
+		box_stat_sum (_txn->box, SUBMIT_ERROR, 1);
 
 	//
 	// Возвращаем количество записей в журнал или -1 если данные не были записаны
@@ -2505,7 +2504,7 @@ box_txn_alloc (u16 _sid, const char* _name, bool _rlock)
 	//
 	// Если задана расширенная статистика и это именованная транзакция
 	//
-	if (cfg.box_extended_stat && _name && (_name[0] != '\0'))
+	if ((cfg.box_extended_stat != 0) && _name && (_name[0] != '\0'))
 	{
 		//
 		// Запоминаем имя тразнакции
@@ -2563,7 +2562,7 @@ box_proc_cb (struct netmsg_head* _wbuf, struct iproto* _request)
 	// Имя транзакции для расширенной статистики
 	//
 	struct tbuf txnname = TBUF (NULL, 0, fiber->pool);
-	if (cfg.box_extended_stat)
+	if (cfg.box_extended_stat != 0)
 	{
 		//
 		// Имя статистической переменной
@@ -2644,7 +2643,7 @@ box_proc_cb (struct netmsg_head* _wbuf, struct iproto* _request)
 		//
 		// Статистика выполненных LUA-процедур
 		//
-		box_stat_collect (txn->box, EXEC_LUA, 1);
+		box_stat_sum (txn->box, EXEC_LUA, 1);
 	}
 }
 #endif
@@ -2776,7 +2775,7 @@ box_select_cb (struct netmsg_head* _wbuf, struct iproto* _request)
 
 	//
 	// Параметры запроса: номер таблицы для выборки, номер индекса для выборки
-	// смещение окна данных, размер окна данных, общее число запросов
+	// смещение окна данных, размер окна данных, общее число ключей в запросе
 	//
 	i32 n      = read_u32 (&data);
 	u32 indexn = read_u32 (&data);
@@ -2789,7 +2788,7 @@ box_select_cb (struct netmsg_head* _wbuf, struct iproto* _request)
 	//
 	struct object_space* osp = object_space (box, n);
 
-	ev_tstamp start = 0;
+	ev_tstamp start = 0.0;
 	@try
 	{
 		//
@@ -2806,33 +2805,31 @@ box_select_cb (struct netmsg_head* _wbuf, struct iproto* _request)
 			iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "index is invalid");
 
 		//
-		// Статистика по количеству запрошенных ключей
+		// Статистика по общему количеству запрошенных ключей
 		//
-		box_stat_collect (box, SELECT_KEYS, count);
+		box_stat_sum (box, SELECT_KEYS, count);
 
 		//
-		// Для расширенной статистики
+		// Статистика количества запросов по индексу
 		//
-		if (cfg.box_extended_stat && (osp->statbase > -1))
-		{
-			//
-			// Статистика запросов по индексу
-			//
-			stat_sum_static (osp->statbase, BSS_SELECT_IDX0+indexn, 1);
+		box_osp_stat_sum (osp, BSS_SELECT_IDX0 + indexn, 1);
 
-			//
-			// Статистика по использованию индекса
-			//
-			stat_sum_static (osp->statbase, BSS_SELECT_KEYS_IDX0+indexn, count);
+		//
+		// Статистика по общему числу запрошенных ключей для индекса
+		//
+		box_osp_stat_sum (osp, BSS_SELECT_KEYS_IDX0 + indexn, count);
 
-			//
-			// Если число запросов для выборки больше одного или индекс не
-			// является хэшем, то измеряем время выполнения запроса
-			//
-			bool is_hash = index_type_is_hash (index->conf.type);
-			if ((count > 1) || !is_hash)
-				start = ev_time ();
-		}
+		//
+		// Если индекс является хэш-таблицей, то время вычисления запроса
+		// не очень интересно, так как является константой. Однако если
+		// число запрошенных ключей больше одного, то всё же время замеряем
+		//
+		// Для древовидных индексов время замеряем всегда, так как оно
+		// меняется в зависимости от количества данных в индексе
+		//
+		bool is_hash = index_type_is_hash (index->conf.type);
+		if ((count > 1) || !is_hash)
+			start = ev_time ();
 
 		//
 		// Выполняем запрос
@@ -2844,14 +2841,16 @@ box_select_cb (struct netmsg_head* _wbuf, struct iproto* _request)
 		iproto_reply_fixup (_wbuf, reply);
 
 		//
-		// Статистика по попаданию в индекс
+		// Общее количество отправленных клиенту по запросу записей
 		//
-		box_stat_collect (box, SELECT_TUPLES, found);
-		if (cfg.box_extended_stat && (osp->statbase > -1))
-			stat_sum_static (osp->statbase, BSS_SELECT_TUPLES_IDX0+indexn, found);
+		box_osp_stat_sum (osp, BSS_SELECT_TUPLES_IDX0 + indexn, found);
+		box_stat_sum (box, SELECT_TUPLES, found);
 	}
 	@catch (id)
 	{
+		//
+		// Общее количество ошибок для таблицы
+		//
 		char statname[] = "SELECT_ERR_000\0";
 		int len = sprintf (statname, "SELECT_ERR_%d", n);
 		box_stat_sum_named (box, statname, len, 1);
@@ -2861,20 +2860,26 @@ box_select_cb (struct netmsg_head* _wbuf, struct iproto* _request)
 	@finally
 	{
 		//
-		// Если была задана статистика по времени выполнения запросов
+		// Если был начат замер времени выполнения запроса
 		//
-		if (start != 0)
+		if (start > 0.0)
 		{
+			//
+			// Поскольку запросы выполняются очень быстро, то умножаем время
+			// выполнения на 1000, то есть выдаём количество миллисекунд, за
+			// которые выполняется запрос, иначе за нулями ничего видно не
+			// будет, особенно при выдаче статистики в интерфейсе администратора,
+			// где данные округляются до трёх знаков после запятой
+			//
 			double diff = (ev_time () - start)*1000;
-			if (cfg.box_extended_stat && (osp->statbase > -1))
-				stat_aggregate_static (osp->statbase, BSS_SELECT_TIME_IDX0 + indexn, diff);
-			box_stat_collect_double (box, SELECT_TIME, diff);
+			box_osp_stat_aggregate (osp, BSS_SELECT_TIME_IDX0 + indexn, diff);
+			box_stat_aggregate (box, SELECT_TIME, diff);
 		}
 
 		//
 		// Статистика по кодам запросов
 		//
-		box_stat_collect (box, _request->msg_code&0xffff, 1);
+		box_stat_sum (box, _request->msg_code, 1);
 	}
 }
 

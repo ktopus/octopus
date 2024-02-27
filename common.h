@@ -200,10 +200,12 @@ void object_space_stat_free (struct object_space* _osp);
  * @name Врапперы для соответствующих функций сбора статистики
  */
 /** {*/
-void box_stat_collect (struct Box* _self, int _name, i64 _v);
-void box_stat_collect_double (struct Box* _self, int _name, double _v);
+void box_stat_sum (struct Box* _self, int _name, double _v);
+void box_stat_aggregate (struct Box* _self, int _name, double _v);
 void box_stat_sum_named (struct Box* _self, char const* _name, int _n, double _v);
 void box_stat_aggregate_named (struct Box* _self, char const* _name, int _n, double _v);
+void box_osp_stat_sum (struct object_space* _osp, int _name, double _v);
+void box_osp_stat_aggregate (struct object_space* _osp, int _name, double _v);
 /** @}*/
 
 /**

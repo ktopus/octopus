@@ -127,25 +127,25 @@ object_space_stat_free (struct object_space* _osp)
 }
 
 void
-box_stat_collect (struct Box* _self, int _name, i64 _v)
+box_stat_sum (struct Box* _self, int _name, double _v)
 {
-	assert (_self);
+	assert (_self && (_self->statbase > -1));
 
-	stat_collect (_self->statbase, _name, _v);
+	stat_sum_static (_self->statbase, _name, _v);
 }
 
 void
-box_stat_collect_double (struct Box* _self, int _name, double _v)
+box_stat_aggregate (struct Box* _self, int _name, double _v)
 {
-	assert (_self);
+	assert (_self && (_self->statbase > -1));
 
-	stat_collect_double (_self->statbase, _name, _v);
+	stat_aggregate_static (_self->statbase, _name, _v);
 }
 
 void
 box_stat_sum_named (struct Box* _self, const char* _name, int _n, double _v)
 {
-	assert (_self);
+	assert (_self && (_self->statbase > -1));
 
 	stat_sum_named (_self->statbase, _name, _n, _v);
 }
@@ -153,9 +153,27 @@ box_stat_sum_named (struct Box* _self, const char* _name, int _n, double _v)
 void
 box_stat_aggregate_named (struct Box* _self, const char* _name, int _n, double _v)
 {
-	assert (_self);
+	assert (_self && (_self->statbase > -1));
 
 	stat_aggregate_named (_self->statbase, _name, _n, _v);
+}
+
+void
+box_osp_stat_sum (struct object_space* _osp, int _name, double _v)
+{
+	assert (_osp);
+
+	if (_osp->statbase > -1)
+		stat_sum_static (_osp->statbase, _name, _v);
+}
+
+void
+box_osp_stat_aggregate (struct object_space* _osp, int _name, double _v)
+{
+	assert (_osp);
+
+	if (_osp->statbase > -1)
+		stat_aggregate_static (_osp->statbase, _name, _v);
 }
 
 void
