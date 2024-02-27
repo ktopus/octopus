@@ -62,7 +62,7 @@
 	_(IPROTO_CLIENTS          , 7)
 
 enum iproto_stat ENUM_INITIALIZER(STAT);
-static char const * const g_stat_ops[] = ENUM_STR_INITIALIZER(STAT);
+static const char* const g_stat_ops[] = ENUM_STR_INITIALIZER(STAT);
 static int g_statbase;
 
 struct worker_arg
@@ -472,7 +472,7 @@ data_ready
 - (void)
 close
 {
-	g_ingress_cnt--;
+	--g_ingress_cnt;
 	stat_sum_static(g_statbase, IPROTO_DISCONNECTED, 1);
 	if (processing_link.tqe_prev != NULL) {
 		TAILQ_REMOVE(&service->processing, self, processing_link);
@@ -525,7 +525,7 @@ init:(int)fd_ pool:(struct palloc_pool *)pool_
 - (void)
 init:(int)fd_ service:(struct iproto_service *)service_
 {
-	g_ingress_cnt++;
+	++g_ingress_cnt;
 	stat_sum_static(g_statbase, IPROTO_CONNECTED, 1);
 	service = service_;
 	netmsg_io_init(self, &service->ctx, fd_);
@@ -642,7 +642,7 @@ local (struct iproto_ingress_svc* _io, struct iproto* _msg, struct iproto_handle
 	//
 	if (_ih->flags&IPROTO_NONBLOCK)
 	{
-		stat_collect (g_statbase, IPROTO_STREAM_OP, 1);
+		stat_sum_static (g_statbase, IPROTO_STREAM_OP, 1);
 		struct netmsg_mark header_mark;
 		netmsg_getmark (&_io->wbuf, &header_mark);
 
@@ -679,14 +679,14 @@ local (struct iproto_ingress_svc* _io, struct iproto* _msg, struct iproto_handle
 		//
 		if (!w)
 		{
-			stat_collect (g_statbase, IPROTO_WORKER_STARVATION, 1);
+			stat_sum_static (g_statbase, IPROTO_WORKER_STARVATION, 1);
 			return 0;
 		}
 
 		//
 		// Запускаем запрос на обработку в отдельном обработчике
 		//
-		stat_collect (g_statbase, IPROTO_BLOCK_OP, 1);
+		stat_sum_static (g_statbase, IPROTO_BLOCK_OP, 1);
 		struct worker_arg wargs = {_ih, _msg, _io};
 		assert (wargs.ih && wargs.r && wargs.io);
 		resume (w, &wargs);
@@ -1133,6 +1133,9 @@ iproto_check_config (struct octopus_cfg* _cfg)
 static void
 iproto_init (void)
 {
+	//
+	// Старший бит нужен для работы механизма трансляции шардов
+	//
 	assert (MAX_SHARDS < 0x7FFF);
 	assert (sizeof (struct iproto) == 12);
 

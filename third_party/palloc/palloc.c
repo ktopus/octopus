@@ -125,9 +125,9 @@ void __asan_unpoison_memory_region(void const volatile *addr, size_t size);
 #ifdef PALLOC_STAT
 #include <stat.h>
 #include <util.h>
-#define STAT(_)					\
-	_(PALLOC_CALL, 1)			\
-	_(PALLOC_BYTES, 2)
+#define STAT(_)        \
+	_(PALLOC_CALL , 0) \
+	_(PALLOC_BYTES, 1)
 
 enum stat_op ENUM_INITIALIZER(STAT);
 static char * const stat_op[] = ENUM_STR_INITIALIZER(STAT);
@@ -227,7 +227,7 @@ palloc_init(void)
 		return;
 
 #ifdef PALLOC_STAT
-	stat_base = stat_register(stat_op, nelem(stat_op));
+	stat_base = stat_register_static ("palloc", stat_op, nelem(stat_op));
 #endif
 
 	for (uint32_t i = 0; i < nelem(classes); i++)
@@ -377,8 +377,8 @@ palloc(struct palloc_pool *pool, size_t size)
 	struct chunk *chunk = TAILQ_FIRST(&pool->chunks);
 
 #ifdef PALLOC_STAT
-	stat_collect(stat_base, PALLOC_CALL, 1);
-	stat_collect(stat_base, PALLOC_BYTES, size);
+	stat_sum_static (stat_base, PALLOC_CALL , 1);
+	stat_sum_static (stat_base, PALLOC_BYTES, size);
 #endif
 
 	if (likely(chunk != NULL && chunk->free >= size + RZMAX))
@@ -412,8 +412,8 @@ prealloc(struct palloc_pool *pool, void *oldptr, size_t oldsize, size_t size)
 		void *oldbrk = chunk->brk;
 
 #ifdef PALLOC_STAT
-		stat_collect(stat_base, PALLOC_CALL, 1);
-		stat_collect(stat_base, PALLOC_BYTES, diff_size);
+		stat_sum_static (stat_base, PALLOC_CALL , 1);
+		stat_sum_static (stat_base, PALLOC_BYTES, diff_size);
 #endif
 		chunk->brk = PALLOC_ALIGN(oldptr + size + PALLOC_REDZONE);
 		chunk->free -= chunk->brk - oldbrk;
