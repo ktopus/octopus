@@ -91,7 +91,7 @@ enum graphite_stat ENUM_INITIALIZER (GRAPHITE_STAT);
 static const char* const g_graphite_statnames[] = ENUM_STR_INITIALIZER (GRAPHITE_STAT);
 
 /**
- * @brief Идентификатор блока переменных
+ * @brief Идентификатор блока статистики
  */
 static int g_graphite_statbase = -1;
 
