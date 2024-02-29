@@ -231,13 +231,10 @@ vsay(int level, const char *filename, unsigned line,
 
 	ev_now_update();
 
-	if (fiber != nil) {
+	if (fiber != nil)
 		p += snprintf(buf + p, len - p, "%.3f %i %i/%s", ev_now(), getpid(), fiber->fid, fiber->name);
-		if (fiber->ushard != -1)
-			p += snprintf(buf + p, len - p, " {%i}", fiber->ushard);
-	} else {
+	else
 		p += snprintf(buf + p, len - p, "%.3f %i", ev_now(), getpid());
-	}
 
 	if ((level <= ERROR || level >= DEBUG) && filename != NULL) {
 		for (f = filename, cur = __FILE__; *f && *f == *cur; f++, cur++)

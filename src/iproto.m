@@ -272,11 +272,6 @@ iproto_worker (va_list _ap)
 		warg.io = w->io;
 
 		//
-		// Делаем текущим шардом нити шард, к которому отправлен запрос
-		//
-		fiber->ushard = warg.r->shard_id;
-
-		//
 		// Захватываем себе ввод/вывод, чтобы его не удалили в процессе
 		// обработки запроса
 		//
@@ -394,11 +389,6 @@ iproto_worker (va_list _ap)
 		// Освобождаем захваченную ссылку на ввод/вывод
 		//
 		netmsg_io_release (warg.io);
-
-		//
-		// Сбрасываем идентификатор текущего шарда
-		//
-		fiber->ushard = -1;
 
 		//
 		// Чистим память нити обработки запроса
@@ -646,8 +636,6 @@ local (struct iproto_ingress_svc* _io, struct iproto* _msg, struct iproto_handle
 		struct netmsg_mark header_mark;
 		netmsg_getmark (&_io->wbuf, &header_mark);
 
-		fiber->ushard = _msg->shard_id;
-
 		@try
 		{
 			_ih->cb (&_io->wbuf, _msg);
@@ -658,10 +646,6 @@ local (struct iproto_ingress_svc* _io, struct iproto* _msg, struct iproto_handle
 			netmsg_rewind (&_io->wbuf, &header_mark);
 			iproto_error (&_io->wbuf, _msg, exc_rc (e), e->reason);
 			[e release];
-		}
-		@finally
-		{
-			fiber->ushard = -1;
 		}
 	}
 	//

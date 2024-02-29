@@ -36,7 +36,7 @@ local traceback, cut_traceback = debug.traceback, cut_traceback
 local ffi = require 'ffi'
 
 fiber.loops = {}
-local loops_stat = stat.new_with_graphite('loops')
+local loops_stat = stat.new('loops')
 
 local Loop = {}
 local loop_mt = { __index = Loop }

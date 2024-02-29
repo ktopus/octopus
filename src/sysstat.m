@@ -1,0 +1,137 @@
+/**
+ * @file
+ * @brief Реализация подсистемы сбора статистики
+ * @author Yuriy Vostrikov
+ * @author Sergey N. Yatskevich <syatskevich@mail.ru>
+ *
+ * @copyright Mail.RU
+ */
+#include <sys/resource.h>
+#include <stdio.h>
+
+#include <say.h>
+#include <octopus_ev.h>
+#include <stat.h>
+
+/**
+ * @brief Список констант для определения статического списка переменных
+ *        для сбора статистики по использованию системных ресурсов
+ */
+#define SYSSTAT(_)        \
+	_(CPU_USER      , 0) \
+	_(CPU_SYS       , 1) \
+	_(CPU           , 2) \
+	_(MINOR_FAULT   , 3) \
+	_(MAJOR_FAULT   , 4) \
+	_(CTXSW_VOLUNT  , 5) \
+	_(CTXSW_INVOLUNT, 6) \
+	_(VM_SIZE       , 7) \
+	_(VM_RSS        , 8) \
+	_(VM_SWAP       , 9)
+
+/**
+ * @brief Определяем числовые значения констант
+ */
+enum sys_stat ENUM_INITIALIZER (SYSSTAT);
+
+/**
+ * @brief Определение имён переменных
+ */
+static const char* const g_sys_statnames[] = ENUM_STR_INITIALIZER (SYSSTAT);
+
+/**
+ * @brief Предыдущий срез использования системых ресурсов, которые считаются
+ *        нарастающим итогом
+ */
+static struct rusage g_usage = {};
+
+/**
+ * @brief Преобразование времени из timeval в секунды
+ */
+static inline ev_tstamp
+tv2ts (struct timeval* _tv)
+{
+	return (ev_tstamp)_tv->tv_sec + (ev_tstamp)_tv->tv_usec*1e-6;
+}
+
+/**
+ * @brief Прочитать и разобрать данные из файла состояния процесса
+ */
+static bool
+sysstat_status (size_t* _vmsize, size_t* _vmrss, size_t* _vmswap)
+{
+	FILE* f = fopen ("/proc/self/status", "r");
+	if (f)
+	{
+		char buf[4096];
+		while ((_vmsize || _vmrss || _vmswap) && fgets (buf, sizeof (buf), f))
+		{
+			if (_vmsize && (sscanf (buf, "VmSize: %"SCNu64, _vmsize) > 0))
+				_vmsize = NULL;
+
+			else if (_vmrss && (sscanf (buf, "VmRSS: %"SCNu64, _vmrss) > 0))
+				_vmrss = NULL;
+
+			else if (_vmswap && (sscanf (buf, "VmSwap: %"SCNu64, _vmswap) > 0))
+				_vmswap = NULL;
+		}
+
+		fclose (f);
+		return true;
+	}
+
+	return false;
+}
+
+/**
+ * @brief Функция сбора статистики по использованию системных ресурсов
+ */
+static void
+sysstat_cb (int _base, void* _data _unused_)
+{
+	//
+	// Данные в системе показаны в килобайтах
+	//
+	size_t vmsize = 0;
+	size_t vmrss  = 0;
+	size_t vmswap = 0;
+	if (sysstat_status (&vmsize, &vmrss, &vmswap))
+	{
+		stat_gauge_static (_base, VM_SIZE, 1024*vmsize);
+		stat_gauge_static (_base, VM_RSS , 1024*vmrss);
+		stat_gauge_static (_base, VM_SWAP, 1024*vmswap);
+	}
+
+	struct rusage usage;
+	if (getrusage (RUSAGE_SELF, &usage) == 0)
+	{
+		ev_tstamp dutime = tv2ts (&usage.ru_utime) - tv2ts (&g_usage.ru_utime);
+		ev_tstamp dstime = tv2ts (&usage.ru_stime) - tv2ts (&g_usage.ru_stime);
+		ev_tstamp atime  = dutime + dstime;
+
+		stat_sum_static (_base, CPU_USER      , dutime);
+		stat_sum_static (_base, CPU_SYS       , dstime );
+		stat_sum_static (_base, CPU           , atime );
+		stat_sum_static (_base, MINOR_FAULT   , usage.ru_minflt - g_usage.ru_minflt);
+		stat_sum_static (_base, MAJOR_FAULT   , usage.ru_majflt - g_usage.ru_majflt);
+		stat_sum_static (_base, CTXSW_VOLUNT  , usage.ru_nvcsw  - g_usage.ru_nvcsw );
+		stat_sum_static (_base, CTXSW_INVOLUNT, usage.ru_nivcsw - g_usage.ru_nivcsw);
+
+		g_usage = usage;
+	}
+}
+
+static void
+sysstat_init ()
+{
+	stat_register_any ("sys", sysstat_cb, NULL, g_sys_statnames, nelem (g_sys_statnames));
+}
+
+static struct tnt_module g_sysstat_module =
+	{
+		.name = "sysstat",
+		.init = sysstat_init,
+	};
+
+register_module (g_sysstat_module)
+register_source ()

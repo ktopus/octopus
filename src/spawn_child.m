@@ -318,7 +318,6 @@ spawner ()
 	// процессом-шаблоном
 	//
 	fiber = sched = [Fiber alloc];
-	fiber->ushard = -1;
 	sched->name = "spawner";
 	title ("");
 	say_info ("spawner started");

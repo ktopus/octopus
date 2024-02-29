@@ -21,6 +21,16 @@
  */
 void stat_init (void);
 
+//
+// Предобъявление типа
+//
+struct stat_name;
+
+/**
+ * @brief Создать имя в свободной памяти
+ */
+const struct stat_name* stat_malloc_name (const char* _name, int _len);
+
 /**
  * @brief Пользовательская функция занесения статистических данных в заданный
  *        блок
@@ -186,8 +196,6 @@ void stat_aggregate_named (int _base, const char* _name, int _len, double _value
  * динамически, но могут быть сохранены для последующего повторного использования.
  */
 /** @{*/
-struct stat_name;
-const struct stat_name* stat_malloc_name (const char* _name, int _len);
 void stat_sum_fastnamed (int _base, const struct stat_name* _name, double _value);
 void stat_gauge_fastnamed (int _base, const struct stat_name* _name, double _value);
 void stat_aggregate_fastnamed (int _base, const struct stat_name* _name, double _value);

@@ -48,7 +48,6 @@ obj += src-lua/ddump.o
 obj += src-lua/objc.o
 obj += src-lua/index.o
 obj += src-lua/stat.o
-obj += src-lua/graphite.o
 obj += src-lua/net.o
 obj += src-lua/cdef.o
 obj += src-lua/cdef_base.o

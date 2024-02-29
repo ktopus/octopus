@@ -10,6 +10,7 @@ obj += src/pickle.o
 obj += src/salloc.o
 obj += src/say.o
 obj += src/stat.o
+obj += src/sysstat.o
 
 obj += src/graphite.o
 

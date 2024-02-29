@@ -787,11 +787,6 @@ fiber_reset (struct Fiber* _f)
 	_f->wake = (void*)g_fiber_wake_nil;
 
 	//
-	// Сбрасываем привязку к шарду
-	//
-	_f->ushard = -1;
-
-	//
 	// Сбрасываем все установленные флаги
 	//
 	_f->flags = 0;
@@ -802,15 +797,6 @@ fiber_reset (struct Fiber* _f)
 	struct autorelease_pool top = {.chain = &_f->autorelease.top, .pos = 0};
 	autorelease_for (_f, &top);
 	prelease (_f->pool);
-}
-
-void
-fiber_gc ()
-{
-	struct autorelease_pool top = {.chain = &fiber->autorelease.top, .pos = 0};
-	autorelease_for (fiber, &top);
-	if (palloc_allocated (fiber->pool) > 128*1024)
-		palloc_gc (fiber->pool);
 }
 
 /**
@@ -1005,6 +991,53 @@ fiber_destroy_fake()
 	fiber = NULL;
 }
 #endif
+
+void*
+fiber_realloc (void* _op, size_t _ns)
+{
+	//
+	// Задание в качестве нового размера памяти нуля означает удаление
+	// имеющегося блока. Поскольку он размещён в пуле памяти нити, то
+	// ничего не удаляем, а просто возвращаем NULL
+	//
+	if (_ns == 0)
+		return NULL;
+
+	//
+	// Указатель на размер области данных для предыдущего блока памяти
+	//
+	size_t* op = _op ? (_op - sizeof (size_t)) : NULL;
+
+	//
+	// Новый блок памяти заданного размера вместе с местом под хранение
+	// размера области данных
+	//
+	size_t* np = palloc (fiber->pool, _ns + sizeof (size_t));
+	//
+	// Сохраняем размер области данных в начале блока
+	//
+	*np = _ns;
+
+	//
+	// Копируем данные из предыдущего блока в новый
+	//
+	if (op)
+		memcpy ((void*)(np + 1), (void*)(op + 1), MIN (*op, *np));
+
+	//
+	// Возвращаем указатель на данные в новом блоке
+	//
+	return (void*)(np + 1);
+}
+
+void
+fiber_gc ()
+{
+	struct autorelease_pool top = {.chain = &fiber->autorelease.top, .pos = 0};
+	autorelease_for (fiber, &top);
+	if (palloc_allocated (fiber->pool) > 128*1024)
+		palloc_gc (fiber->pool);
+}
 
 void
 fiber_destroy_all ()

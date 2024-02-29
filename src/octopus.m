@@ -92,10 +92,8 @@ char cfg_err_buf[1024], *cfg_err;
 int cfg_err_len, cfg_err_offt;
 struct octopus_cfg cfg;
 
-static ev_timer coredump_timer = { .coro = 0 };
 #if OCT_CHILDREN
 int keepalive_pipe[2] = {-1, -1};
-static ev_io keepalive_ev = { .coro = 0 };
 #endif
 extern int daemonize(int nochdir, int noclose);
 void out_warning(int v, char *format, ...);
@@ -556,65 +554,20 @@ keepalive_pipe_init()
 #endif
 
 static void
-ev_panic(const char *msg)
+octopus_ev_backgroud_tasks ()
 {
-	/* panic is a macro */
-	panic("%s", msg);
-}
-
-void
-octopus_ev_init ()
-{
-	unsigned int backends = ev_embeddable_backends ()&ev_recommended_backends ();
-	if (!backends)
-		panic ("can't select any ev_loop backend");
-
-	ev_set_syserr_cb (ev_panic);
-	ev_default_loop (backends|EVFLAG_SIGNALFD);
-
-	const char* evb = NULL;
-	switch (ev_backend ())
+	if (cfg.coredump > 0)
 	{
-		case EVBACKEND_SELECT  : evb = "select"   ; break;
-		case EVBACKEND_POLL    : evb = "poll"     ; break;
-		case EVBACKEND_EPOLL   : evb = "epoll"    ; break;
-		case EVBACKEND_KQUEUE  : evb = "kqueue"   ; break;
-		case EVBACKEND_DEVPOLL : evb = "dev/poll" ; break;
-		case EVBACKEND_PORT    : evb = "port"     ; break;
-		case EVBACKEND_LINUXAIO: evb = "linux/aio"; break;
-		case EVBACKEND_IOURING : evb = "io/uring" ; break;
-		default:                 evb = "unknown"  ; break;
+		static ev_timer g_coredump_timer = { .coro = 0 };
+		ev_timer_init  (&g_coredump_timer, maximize_core_rlimit, cfg.coredump*60, 0);
+		ev_timer_start (&g_coredump_timer);
 	}
 
-	say_info ("ev_loop initialized using '%s' backend, libev version is %d.%d",
-				evb, ev_version_major (), ev_version_minor ());
-}
-
-static void
-octopus_ev_backgroud_tasks()
-{
-	if (cfg.coredump > 0) {
-		ev_timer_init(&coredump_timer, maximize_core_rlimit,
-			      cfg.coredump * 60, 0);
-		ev_timer_start(&coredump_timer);
-	}
 #if OCT_CHILDREN
-	ev_io_init(&keepalive_ev, _keepalive_read, keepalive_pipe[0], EV_READ);
-	ev_io_start(&keepalive_ev);
+	static ev_io g_keepalive_ev = { .coro = 0 };
+	ev_io_init  (&g_keepalive_ev, _keepalive_read, keepalive_pipe[0], EV_READ);
+	ev_io_start (&g_keepalive_ev);
 #endif
-}
-
-static void
-octopus_ev_invoke_pending()
-{
-	struct timeval a, b;
-	gettimeofday(&a, NULL);
-	ev_invoke_pending();
-	gettimeofday(&b, NULL);
-	double d = b.tv_sec + b.tv_usec * 1e-6 -
-		   a.tv_sec - a.tv_usec * 1e-6;
-	if (d > cfg.warn_loop_time)
-		say_warn("too long loop %.3f sec", d);
 }
 
 char **octopus_argv;
@@ -1001,11 +954,8 @@ octopus(int argc, char **argv)
 	}
 	salloc_init(fixed_arena, cfg.slab_alloc_minimal, cfg.slab_alloc_factor);
 
-	stat_init();
-#ifdef CFG_graphite_addr
-	graphite_init();
-#endif
-	stat_register_callback("slab", slab_stat_report_cb, NULL);
+	stat_init ();
+	stat_register_callback ("slab", slab_stat_report_cb, NULL);
 
 	@try
 	{
@@ -1071,7 +1021,6 @@ run_loop:
                 }
         }
 
-	ev_set_invoke_pending_cb(octopus_ev_invoke_pending);
 	ev_run(0);
 	ev_loop_destroy();
 	say_debug("exiting loop");

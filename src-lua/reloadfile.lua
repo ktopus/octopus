@@ -1,4 +1,5 @@
-local jit = require 'jit'
+local jit = require ('jit')
+local fiber_loop = require ('fiber_loop')
 local reload_files = {}
 local reload_modules = {}
 

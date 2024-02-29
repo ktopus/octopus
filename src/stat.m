@@ -102,6 +102,19 @@ hash_name (const char* _str, int _len)
 	return a^b^(a >> 32)^(b >> 33);
 }
 
+const struct stat_name*
+stat_malloc_name (const char* _name, int _len)
+{
+	struct stat_name* nm = malloc (sizeof (struct stat_name) + _len + 1);
+
+	nm->hsh = hash_name (_name, _len);
+	nm->len = _len;
+	memcpy (nm->str, _name, _len);
+	nm->str[_len] = 0;
+
+	return nm;
+}
+
 /**
  * @brief Типы переменных
  */
@@ -337,11 +350,11 @@ accum_aggregate_gauss (struct accum* _ac, double* _avg, double* _stddev,
 	//
 	// 95%-й процентиль (ограничение сверху по абсолютной величине)
 	//
-	*_p95 = *_avg + copysign (2*(*_stddev), *_avg);
+	*_p95 = *_avg + copysign (2.0*(*_stddev), *_avg);
 	//
 	// 99.7%-й процентиль (ограничение сверху по абсолютной величине)
 	//
-	*_p99 = *_avg + copysign (3*(*_stddev), *_avg);
+	*_p99 = *_avg + copysign (3.0*(*_stddev), *_avg);
 }
 
 //
@@ -410,6 +423,26 @@ struct stat_accum
 static struct palloc_config g_stat_pool_cfg = {.name = "stat_names_pool"};
 
 /**
+ * @brief Инициализация динамического списка переменных в привязке к текущей
+ *        нити
+ *
+ * Инициализирует список переменных так, чтобы вся память распределялась в пуле
+ * памяти текущей нити. Парного stat_accum_destruct_fiber не имеет, так как
+ * память будет очищаться вызовом fiber_gc. Использовать stat_accum_destruct
+ * для таких списков нельзя!
+ */
+static void
+stat_accum_init_fiber (struct stat_accum* _sa)
+{
+	assert (fiber);
+	assert (_sa && !_sa->name_pool);
+
+	_sa->name_pool = fiber->pool;
+	_sa->values.realloc = fiber_realloc;
+	mh_accum_initialize (&_sa->values);
+}
+
+/**
  * @brief Инициализация динамического списка переменных
  */
 static void
@@ -432,7 +465,7 @@ stat_accum_init (struct stat_accum* _sa)
 static void
 stat_accum_destruct (struct stat_accum* _sa)
 {
-	assert (_sa && _sa->name_pool);
+	assert (_sa && _sa->name_pool && (_sa->name_pool != fiber->pool));
 
 	mh_accum_destruct (&_sa->values);
 	memset (&_sa->values, 0, sizeof (_sa->values));
@@ -534,19 +567,12 @@ stat_accum_add_accum (struct stat_accum* _sa, const struct accum* _av)
 }
 
 /**
- * @brief Аналог оператора @a _sa += @a _sv
+ * @brief Глубина истории в количестве срезов
+ *
+ * Поскольку срез делается раз в секунду, то по сути является глубиной
+ * истории в секундах.
  */
-static void
-stat_accum_add (struct stat_accum* _sa, struct stat_accum* _sv)
-{
-	mh_foreach (_accum, &_sv->values, ix)
-		stat_accum_add_accum (_sa, mh_accum_slot (&_sv->values, ix));
-}
-
-/**
- * @brief Глубина истории
- */
-#define NUM_RECORDS 5
+#define NUM_RECORDS 10
 
 /**
  * @brief Блок переменных для сбора статистики
@@ -644,61 +670,57 @@ static int g_stat_basen = 0;
  */
 static int g_stat_free = -1;
 
-#if CFG_graphite_addr
-#import <graphite.h>
-
 /**
- * @brief Отправить свежий срез из истории блока в Графит
- *
- * Поскольку мы не отправляем в Графит период времени, за который были собраны
- * данные, то во избежании всплесков на графиках отправляем всегда данные,
- * которые были накоплены за период выполнения одного среза (1 секунда). Это
- * гарантирует относительную плавность изменения всех величин на графиках,
- * включая накопительные суммы даже в случае пропадания связи с Графитом и
- * его восстановления. Просто на графиках будут пропуски за то время, пока
- * связи не было.
+ * @brief Собрать в заданный список переменные из истории
  */
 static void
-stat_base_send_to_graphite (struct stat_base* _sb)
+stat_base_collect (struct stat_accum* _sa, struct stat_base* _sb)
 {
-	assert (_sb && _sb->name && (_sb->next_free == -2) && (_sb->recordsn > 0));
+	assert (_sa);
+	assert (_sb && _sb->name && (_sb->next_free == -2));
 
 	//
-	// Если нет соединения с Графитом, то ничего не делаем
+	// Объединяем историю в один список переменных. Объединение делаем с конца
+	// истории, чтобы для GAUGE переменных остались только самые "свежие"
+	// значения. При этом если GAUGE переменная начиная с какого-то момента
+	// больше не регистрируется, то она будет отображаться, пока не выйдет за
+	// пределы истории
 	//
-	if (graphite_sock < 0)
-		return;
-
+	// Для остальных типов переменных без разницы как их объединять
 	//
-	// Период сбора данных для свежего среза истории
-	//
-	ev_tstamp dtime = _sb->recordt[0] - _sb->recordt[1];
-	//
-	// Если прошло слишком мало времени, то ничего не отправляем
-	//
-	// Такое возможно для свежесозданных блоков, срез для которых собирался
-	// слишком мало времени. Такие срезы в Графит не отправляем
-	//
-	if (dtime < 0.8)
-		return;
-
-	//
-	// Для свежего среза истории
-	//
-	mh_foreach (_accum, &_sb->records[0].values, ix)
+	for (int i = _sb->recordsn - 1; i >= 0; --i)
 	{
-		struct accum* av = mh_accum_slot (&_sb->records[0].values, ix);
+ 		mh_foreach (_accum, &_sb->records[i].values, ix)
+			stat_accum_add_accum (_sa, mh_accum_slot (&_sb->records[i].values, ix));
+	}
+}
+
+#if CFG_graphite_addr
+#include <graphite.h>
+
+/**
+ * @brief Отправить список переменных в Графит с заданным префиксом
+ */
+static void
+stat_accum_gsend (const char* _base, ev_tstamp _dtime, struct stat_accum* _sa)
+{
+	assert (_base);
+	assert (_sa);
+
+	//
+	// Для заданного списка переменных
+	//
+	mh_foreach (_accum, &_sa->values, ix)
+	{
+		struct accum* av = mh_accum_slot (&_sa->values, ix);
 		assert (av->name && (av->type != SACC_UNDEFINED) && (av->cnt > 0));
 
 		if (av->type == SACC_ACCUM)
 		{
 			//
-			// Оправляем единственный параметр, так как с учётом того, что
-			// в Графит отправляются данные, собранные в течении секунды, то
-			// sum показывает сумму в секунду. Ну а число измерений в секунду
-			// не слишком полезный параметр, так что не забиваем трафик
+			// Отправляем среднюю сумму параметра в секунду
 			//
-			graphite_send2 (_sb->name, av->name->str, av->sum);
+			graphite_send2 (_base, av->name->str, av->sum/_dtime);
 		}
 		else if (av->type == SACC_AGGREGATE)
 		{
@@ -709,30 +731,31 @@ stat_base_send_to_graphite (struct stat_base* _sb)
 			accum_aggregate_gauss (av, &avg, &stddev, &p68, &p95, &p99);
 
 			//
-			// Отправляем базовые параметры случайной величины
+			// Отправляем полные данные, на основе которых делается расчёт
+			// Нужно учитывать, что это данные за NUM_RECORDS секундное
+			// окно, которое сдвигается на секунду за раз. То есть расчёт
+			// идёт по перекрывающимся окнам данных, поэтому эти данные
+			// нужны больше для контроля самого расчёте, нежели для контроля
+			// параметра
 			//
-			// cnt_rps и sum_rps отправляются для совместимости. Поскольку
-			// мы отправляем данные, собранные за секунду, то они равны cnt
-			// и sum соответственно
-			//
-			graphite_send3 (_sb->name, av->name->str, "cnt"    , av->cnt);
-			graphite_send3 (_sb->name, av->name->str, "sum"    , av->sum);
-			graphite_send3 (_sb->name, av->name->str, "min"    , av->min);
-			graphite_send3 (_sb->name, av->name->str, "max"    , av->max);
-			graphite_send3 (_sb->name, av->name->str, "cnt_rps", av->cnt);
-			graphite_send3 (_sb->name, av->name->str, "sum_rps", av->sum);
-			graphite_send3 (_sb->name, av->name->str, "avg"    , avg);
-			graphite_send3 (_sb->name, av->name->str, "dev"    , stddev);
+			graphite_send3 (_base, av->name->str, "cnt" , av->cnt);
+			graphite_send3 (_base, av->name->str, "sum" , av->sum);
+			graphite_send3 (_base, av->name->str, "sum2", av->sum2);
+			graphite_send3 (_base, av->name->str, "min" , av->min);
+			graphite_send3 (_base, av->name->str, "max" , av->max);
 
 			//
-			// В качестве процентилей отправляем несколько завышенные
-			// значения для нормального распределения, но хуже точно
-			// не будет. Вычисление перцентелей в предыдущей версии
-			// на основе гистограммы тоже было далеко от точности
+			// Отправляем основные характеристики, которые описывают данный
+			// параметр. На основе этих и последующих данных должен выполняться
+			// контроль параметра администраторами
 			//
-			graphite_send3 (_sb->name, av->name->str, "p50", p68);
-			graphite_send3 (_sb->name, av->name->str, "p90", p95);
-			graphite_send3 (_sb->name, av->name->str, "p99", p99);
+			graphite_send3 (_base, av->name->str, "cntps", av->cnt/_dtime);
+			graphite_send3 (_base, av->name->str, "sumps", av->sum/_dtime);
+			graphite_send3 (_base, av->name->str, "avg"  , avg);
+			graphite_send3 (_base, av->name->str, "dev"  , stddev);
+			graphite_send3 (_base, av->name->str, "p68"  , p68);
+			graphite_send3 (_base, av->name->str, "p95"  , p95);
+			graphite_send3 (_base, av->name->str, "p99"  , p99);
 		}
 		else if (av->type == SACC_GAUGE)
 		{
@@ -740,14 +763,60 @@ stat_base_send_to_graphite (struct stat_base* _sb)
 			// Для GAUGE cnt всегда равен 1, так что отправляем единственный
 			// существенный параметр
 			//
-			graphite_send2 (_sb->name, av->name->str, av->sum);
+			graphite_send2 (_base, av->name->str, av->sum);
 		}
 	}
+}
+
+/**
+ * @brief Отправить в Графит статистику, собранную в блоке
+ *
+ * Данная функция запускается в рамках нити обработки событий (sched), которая
+ * имеет собственный пул памяти и который чистится каждый раз после завершения
+ * очередного цикла обработки событий, так что можно пользоваться fiber->pool
+ * так же, как и для любой другой нити.
+ */
+static void
+stat_base_gsend (struct stat_base* _sb)
+{
+	assert (_sb && _sb->name && (_sb->next_free == -2) && (_sb->recordsn > 0));
+
+	//
+	// Если нет соединения с Графитом, то ничего не делаем
+	//
+	if (!graphite_is_active ())
+		return;
+
+	//
+	// Если история ещё не заполнена, то ничего не отправляем, так как расчёт
+	// параметров типа AGGREGATE с измерениями раз в секунду не имеет смысла
+	// если не накоплена история
+	//
+	if (_sb->recordsn < nelem (_sb->records))
+		return;
+
+	//
+	// Период сбора статистики в блоке
+	//
+	ev_tstamp dtime = _sb->recordt[0] - _sb->recordt[_sb->recordsn];
+
+	//
+	// Собираем переменные из истории в один список
+	//
+	struct stat_accum sa = { .name_pool = NULL };
+	stat_accum_init_fiber (&sa);
+	stat_base_collect (&sa, _sb);
+
+	//
+	// Отправляем переменные блока в Графит
+	//
+	stat_accum_gsend (_sb->name, dtime, &sa);
 }
 #endif
 
 /**
- * @brief Функция нарезки статистических данных на периоды
+ * @brief Функция нарезки статистических данных на периоды и заполнения
+ *        истории
  */
 static void
 stat_shift_all (ev_periodic* _w _unused_, int _revents _unused_)
@@ -758,19 +827,15 @@ stat_shift_all (ev_periodic* _w _unused_, int _revents _unused_)
 	for (int base = 0; base < g_stat_basen; ++base)
 	{
 		//
-		// Текущий блок
+		// Отбираем только активные блоки
 		//
 		struct stat_base* sb = &g_stat_bases[base];
-
-		//
-		// Пропускаем все свободные блоки
-		//
 		if (!sb->name || (sb->next_free != -2))
 			continue;
 
 		//
 		// Перед выполнением среза вызываем пользовательскую функцию для
-		// переноса данных
+		// занесения данных
 		//
 		if (sb->cb)
 			sb->cb (base, sb->cbdata);
@@ -805,32 +870,28 @@ stat_shift_all (ev_periodic* _w _unused_, int _revents _unused_)
 		//
 		sb->records[0] = sb->dynamic_names;
 		sb->recordt[0] = ev_now ();
-		sb->recordsn   = MIN (sb->recordsn + 1, nelem (sb->records));
+		//
+		// Текущая глубина истории для блока
+		//
+		sb->recordsn = MIN (sb->recordsn + 1, nelem (sb->records));
 
 		//
 		// Очищаем динамический список переменных блока
 		//
-		// Без использования stat_accum_destruct, так как данные из этого
-		// списка переехали в историю
+		// Без использования stat_accum_destruct, так как данные из этого списка
+		// переехали в историю и будут очищены, когда выйдут за пределы глубины
+		// истории
 		//
 		memset (&sb->dynamic_names, 0, sizeof (sb->dynamic_names));
 		stat_accum_init (&sb->dynamic_names);
 
 #ifdef CFG_graphite_addr
 		//
-		// Отправляем свежий срез данных блока в Графит
+		// Отправляем статистику в Графит
 		//
-		stat_base_send_to_graphite (sb);
+		stat_base_gsend (sb);
 #endif
 	}
-
-#ifdef CFG_graphite_addr
-	//
-	// Отправляем накопленные в буфере, но ещё не отправленные данные в
-	// Графит
-	//
-	graphite_flush_now ();
-#endif
 }
 
 /**
@@ -839,6 +900,8 @@ stat_shift_all (ev_periodic* _w _unused_, int _revents _unused_)
 static int
 qsort_stat_base_compare (const void* _a, const void* _b)
 {
+	assert (_a && _b);
+
 	const struct stat_base* a = *(const struct stat_base**)_a;
 	const struct stat_base* b = *(const struct stat_base**)_b;
 
@@ -856,9 +919,13 @@ qsort_stat_base_compare (const void* _a, const void* _b)
 static int
 qsort_accum_compare (const void* _a, const void* _b)
 {
+	assert (_a && _b);
+
 	const struct accum* a = *(struct accum**)_a;
 	const struct accum* b = *(struct accum**)_b;
 
+	assert (a && a->name && (a->name->len > 0));
+	assert (b && b->name && (b->name->len > 0));
 	return strcmp (a->name->str, b->name->str);
 }
 
@@ -872,8 +939,11 @@ qsort_accum_compare (const void* _a, const void* _b)
  * @brief Вывод списка переменных в заданный буфер
  */
 static void
-stat_accum_print (struct stat_accum* _sa, ev_tstamp _dtime, struct tbuf* _out)
+stat_accum_print (ev_tstamp _dtime, struct stat_accum* _sa, struct tbuf* _out)
 {
+	assert (_sa);
+	assert (_out);
+
 	//
 	// Количество переменных
 	//
@@ -882,7 +952,7 @@ stat_accum_print (struct stat_accum* _sa, ev_tstamp _dtime, struct tbuf* _out)
 	//
 	// Массив указателей на собранные переменные
 	//
-	struct accum** accums = p0alloc (fiber->pool, accumn*sizeof (struct accum*));
+	struct accum** accums = palloc (fiber->pool, accumn*sizeof (struct accum*));
 
 	//
 	// Разбираем переменные из списка в массив
@@ -916,22 +986,13 @@ stat_accum_print (struct stat_accum* _sa, ev_tstamp _dtime, struct tbuf* _out)
 
 		if (av->type == SACC_ACCUM)
 		{
-			//
-			// Среднее количество измерений в секунду
-			//
-			double cntps = (double)av->cnt/_dtime;
-			//
-			// Средняя сумма значений в секунду
-			//
-			double sumps = (double)av->sum/_dtime;
-
 			tbuf_printf(_out, "  %-25.*s {", tbuf_len (&name), (char*)name.ptr);
 
 			bool first = true;
 			tbuf_printf (_out, "%scnt: %"PRIu32, COMMA (first), av->cnt);
 			tbuf_printf (_out, "%ssum: %.3f"   , COMMA (first), av->sum);
-			tbuf_printf (_out, "%scntps: %.3f" , COMMA (first), cntps);
-			tbuf_printf (_out, "%ssumps: %.3f" , COMMA (first), sumps);
+			tbuf_printf (_out, "%scntps: %.3f" , COMMA (first), av->cnt/_dtime);
+			tbuf_printf (_out, "%ssumps: %.3f" , COMMA (first), av->sum/_dtime);
 
 			tbuf_printf (_out, " }\r\n");
 		}
@@ -943,20 +1004,12 @@ stat_accum_print (struct stat_accum* _sa, ev_tstamp _dtime, struct tbuf* _out)
 			double avg, stddev, p68, p95, p99;
 			accum_aggregate_gauss (av, &avg, &stddev, &p68, &p95, &p99);
 
-			//
-			// Среднее количество измерений в секунду
-			//
-			double cntps = (double)av->cnt/_dtime;
-			//
-			// Средняя сумма значений в секунду
-			//
-			double sumps = av->sum/_dtime;
-
 			tbuf_printf (_out, "  %-25.*s {", tbuf_len(&name), (char*)name.ptr);
 
 			bool first = true;
 			tbuf_printf (_out, "%scnt: %"PRIu32, COMMA (first), av->cnt);
 			tbuf_printf (_out, "%ssum: %.3f"   , COMMA (first), av->sum);
+			tbuf_printf (_out, "%ssum2: %.3f"  , COMMA (first), av->sum2);
 			tbuf_printf (_out, "%smin: %.3f"   , COMMA (first), av->min);
 			tbuf_printf (_out, "%smax: %.3f"   , COMMA (first), av->max);
 			tbuf_printf (_out, "%savg: %.3f"   , COMMA (first), avg);
@@ -964,8 +1017,8 @@ stat_accum_print (struct stat_accum* _sa, ev_tstamp _dtime, struct tbuf* _out)
 			tbuf_printf (_out, "%sp68: %.3f"   , COMMA (first), p68);
 			tbuf_printf (_out, "%sp95: %.3f"   , COMMA (first), p95);
 			tbuf_printf (_out, "%sp99: %.3f"   , COMMA (first), p99);
-			tbuf_printf (_out, "%scntps: %.3f" , COMMA (first), cntps);
-			tbuf_printf (_out, "%ssumps: %.3f" , COMMA (first), sumps);
+			tbuf_printf (_out, "%scntps: %.3f" , COMMA (first), av->cnt/_dtime);
+			tbuf_printf (_out, "%ssumps: %.3f" , COMMA (first), av->sum/_dtime);
 
 			tbuf_printf (_out, " }\r\n");
 		}
@@ -976,49 +1029,6 @@ stat_accum_print (struct stat_accum* _sa, ev_tstamp _dtime, struct tbuf* _out)
 
 		tbuf_reset (&name);
 	}
-}
-
-/**
- * @brief Изменить размер памяти @a _op под новый размер @a _ns
- *
- * Размер памяти под данные может как увеличиваться, так и уменьшаться.
- */
-static void*
-fiber_realloc (void* _op, size_t _ns)
-{
-	//
-	// Задание в качестве нового размера памяти нуля означает удаление
-	// имеющегося блока. Поскольку он размещён в пуле памяти нити, то
-	// ничего не удаляем, а просто возвращаем NULL
-	//
-	if (_ns == 0)
-		return NULL;
-
-	//
-	// Указатель на размер области данных для предыдущего блока памяти
-	//
-	size_t* op = _op ? (_op - sizeof (size_t)) : NULL;
-
-	//
-	// Новый блок памяти заданного размера вместе с местом под хранение
-	// размера области данных
-	//
-	size_t* np = palloc (fiber->pool, _ns + sizeof (size_t));
-	//
-	// Сохраняем размер области данных в начале блока
-	//
-	*np = _ns;
-
-	//
-	// Копируем данные из предыдущего блока в новый
-	//
-	if (op)
-		memcpy ((void*)(np + 1), (void*)(op + 1), MIN (*op, *np));
-
-	//
-	// Возвращаем указатель на данные в новом блоке
-	//
-	return (void*)(np + 1);
 }
 
 void
@@ -1056,27 +1066,24 @@ stat_print (struct tbuf* _out)
 		struct stat_base* sb = bases[i];
 
 		//
+		// Если история ещё не заполнена, то ничего не выводим, так как расчёт
+		// параметров типа AGGREGATE с измерениями раз в секунду не имеет смысла
+		// если не накоплена история
+		//
+		if (sb->recordsn < nelem (sb->records))
+			return;
+
+		//
 		// Период сбора статистики в блоке
 		//
 		ev_tstamp dtime = sb->recordt[0] - sb->recordt[sb->recordsn];
 
 		//
-		// Список, в который будем собирать переменные за всю имеющуюся в
-		// блоке историю. Чистить его потом не надо, так как вся память
-		// распредяется в пуле памяти нити и будет освобождена в fiber_gc
+		// Собираем переменные из истории в один список
 		//
-		struct stat_accum sa;
-		sa.name_pool = fiber->pool;
-		sa.values.realloc = fiber_realloc;
-		mh_accum_initialize (&sa.values);
-
-		//
-		// Объединяем историю в один список переменных начиная с конца, чтобы
-		// для SACC_GAUGE в качестве результата осталось самое новое значение.
-		// Для других типов переменных порядок объединения не существеннен
-		//
-		for (int j = sb->recordsn - 1; j >= 0; --j)
-			stat_accum_add (&sa, &sb->records[j]);
+		struct stat_accum sa = { .name_pool = NULL };
+		stat_accum_init_fiber (&sa);
+		stat_base_collect (&sa, sb);
 
 		//
 		// Выводим заголовок блока, если он не совпадает с выведенным ранее
@@ -1095,7 +1102,7 @@ stat_print (struct tbuf* _out)
 		//
 		// Выводим переменные блока
 		//
-		stat_accum_print (&sa, dtime, _out);
+		stat_accum_print (dtime, &sa, _out);
 
 		//
 		// Запоминаем имя выведенного блока
@@ -1120,10 +1127,11 @@ stat_register_any (char const* _bname, stat_get_current_callback _cb, void* _cbd
 		//
 		int basen = g_stat_basen;
 		//
-		// Новое количество блоков равно удвоенному имеющемуся количеству
-		// блоков. Изначальное число блоков равно 8
+		// Блоки статистики это не слишком активно распределяемый ресурс,
+		// поэтому используем менее агрессивную арифметическую прогрессию
+		// каждый раз добавляя место под 16 новых блоков
 		//
-		g_stat_basen = g_stat_basen*2 ?: 8;
+		g_stat_basen += 16;
 
 		//
 		// Перераспределяем память под новое количество блоков
@@ -1537,216 +1545,6 @@ stat_collect_double (int _base, int _name, double _value)
 	stat_aggregate_static (_base, _name, _value);
 }
 
-/**
- * @brief Список констант для определения статического списка переменных
- *        для сбора статистики по использованию системных ресурсов
- */
-#define CPUSTAT(_)       \
-	_(CPU_USER      , 0) \
-	_(CPU_SYS       , 1) \
-	_(CPU           , 2) \
-	_(MINOR_FAULT   , 3) \
-	_(MAJOR_FAULT   , 4) \
-	_(CTXSW_VOLUNT  , 5) \
-	_(CTXSW_INVOLUNT, 6) \
-	_(VM_SIZE       , 7) \
-	_(VM_RSS        , 8) \
-	_(VM_SWAP       , 9)
-
-/**
- * @brief Определяем числовые значения констант
- */
-enum cpu_stat ENUM_INITIALIZER(CPUSTAT);
-
-/**
- * @brief Определение имён переменных
- */
-static const char* const g_cpu_stat_names[] = ENUM_STR_INITIALIZER(CPUSTAT);
-
-static double g_prevtime = 0;
-static double g_prevuser = 0;
-static double g_prevsys = 0;
-static struct rusage g_prevusage;
-static ssize_t g_vm_size = 0;
-static ssize_t g_vm_rss = 0;
-static ssize_t g_vm_swap = 0;
-
-#if HAVE_CLOCK_GETTIME
-#if defined(CLOCK_MONOTONIC_RAW)
-#define USE_CLOCK CLOCK_MONOTONIC_RAW
-#elif defined(CLOCK_MONOTONIC)
-#define USE_CLOCK CLOCK_MONOTONIC
-#else
-#define USE_CLOCK CLOCK_REALTIME
-#endif
-
-static int g_use_clock = USE_CLOCK;
-
-/**
- * @brief Инициализация типа используемых часов
- *
- * Из-за атрибута constructor запускается автоматически и явного вызова не
- * требует.
- */
-static void __attribute__((constructor))
-init_use_clock ()
-{
-	struct timespec ts;
-	if (clock_gettime (g_use_clock, &ts))
-		g_use_clock = CLOCK_REALTIME;
-}
-
-static double
-get_current_time ()
-{
-	struct timespec ts;
-	if (clock_gettime (g_use_clock, &ts))
-		return 0;
-
-	return (double)ts.tv_sec + (double)ts.tv_nsec*1e-9;
-}
-#else
-#define get_current_time() ev_time()
-#endif
-
-/**
- * @brief Преобразование времени из timeval в секунды
- */
-static double
-timeval2double (struct timeval* _tv)
-{
-	return (double)_tv->tv_sec + (double)_tv->tv_usec*1e-6;
-}
-
-static int
-stat_read_rss ()
-{
-	static ev_tstamp last = 0;
-
-	ev_tstamp cur = floor (ev_now ()/60);
-	if (cur == last)
-		return g_vm_size != 0;
-
-	cur = last;
-	FILE* f = fopen ("/proc/self/status", "r");
-	if (!f)
-		return g_vm_size != 0;
-
-	char*  line = NULL;
-	size_t cap  = 0;
-	size_t sz   = 0;
-	int    cnt  = 3;
-
-	while ((cnt > 0) && ((sz = getline (&line, &cap, f)) > 0))
-	{
-		if (strncmp (line, "VmSize:", 7) == 0)
-		{
-			char* l = line + 7;
-			while ((*l > 0) && ((*l < '0') || (*l > '9')))
-				++l;
-			if (*l > 0)
-				g_vm_size = (size_t)atol (l)*1024;
-			--cnt;
-		}
-		else if (strncmp (line, "VmRSS:", 6) == 0)
-		{
-			char* l = line + 6;
-			while ((*l > 0) && ((*l < '0') || (*l > '9')))
-				++l;
-			if (*l > 0)
-				g_vm_rss = (size_t)atol (l)*1024;
-			--cnt;
-		}
-		else if (strncmp (line, "VmSwap:", 7) == 0)
-		{
-			char* l = line + 7;
-			while ((*l > 0) && ((*l < '0') || (*l > '9')))
-				++l;
-			if (*l > 0)
-				g_vm_swap = (size_t)atol (l)*1024;
-			--cnt;
-		}
-		else if (strncmp (line, "volunt", 6) == 0)
-		{
-			break;
-		}
-	}
-
-	fclose (f);
-	if (line)
-		free (line);
-
-	return g_vm_size != 0;
-}
-
-/**
- * @brief Функция сбора статистики по использованию CPU
- */
-static void
-stat_cpu_usage_cb (int _base, void* _data _unused_)
-{
-	assert ((_base > -1) && (_base < g_stat_basen));
-
-	double curtime = 0;
-	double curuser = 0;
-	double cursys  = 0;
-
-	struct rusage curusage;
-	if (stat_read_rss ())
-	{
-		stat_gauge_static (_base, VM_SIZE, g_vm_size);
-		stat_gauge_static (_base, VM_RSS , g_vm_rss);
-		stat_gauge_static (_base, VM_SWAP, g_vm_swap);
-	}
-
-	curtime = get_current_time ();
-	if (curtime == 0)
-		return;
-
-	if (getrusage (RUSAGE_SELF, &curusage) != 0)
-		return;
-
-	curuser = timeval2double (&curusage.ru_utime);
-	cursys  = timeval2double (&curusage.ru_stime);
-	if (g_prevtime != 0)
-	{
-		double dlttime   = curtime - g_prevtime;
-		double userusage = 100*(curuser - g_prevuser)/dlttime;
-		double sysusage  = 100*(cursys - g_prevsys)/dlttime;
-		double cpuusage  = userusage + sysusage;
-
-		stat_aggregate_static (_base, CPU_USER      , userusage);
-		stat_aggregate_static (_base, CPU_SYS       , sysusage);
-		stat_aggregate_static (_base, CPU           , cpuusage);
-		stat_aggregate_static (_base, MINOR_FAULT   , curusage.ru_minflt - g_prevusage.ru_minflt);
-		stat_aggregate_static (_base, MAJOR_FAULT   , curusage.ru_majflt - g_prevusage.ru_majflt);
-		stat_aggregate_static (_base, CTXSW_VOLUNT  , curusage.ru_nvcsw - g_prevusage.ru_nvcsw);
-		stat_aggregate_static (_base, CTXSW_INVOLUNT, curusage.ru_nivcsw - g_prevusage.ru_nivcsw);
-	}
-
-	g_prevtime  = curtime;
-	g_prevuser  = curuser;
-	g_prevsys   = cursys;
-	g_prevusage = curusage;
-}
-
-static void
-stat_cpu_usage_init ()
-{
-	double curtime = get_current_time ();
-	if (curtime == 0)
-		return;
-
-	if (getrusage (RUSAGE_SELF, &g_prevusage) != 0)
-		return;
-
-	g_prevtime = curtime;
-	g_prevuser = timeval2double (&g_prevusage.ru_utime);
-	g_prevsys  = timeval2double (&g_prevusage.ru_stime);
-
-	stat_register_any ("sys", stat_cpu_usage_cb, NULL, g_cpu_stat_names, nelem (g_cpu_stat_names));
-}
-
 #if CFG_lua_path
 void
 stat_lua_callback (int _base, void* _data _unused_)
@@ -1759,7 +1557,7 @@ stat_lua_callback (int _base, void* _data _unused_)
 	int top = lua_gettop (L);
 	luaO_pushtraceback (L);
 	lua_getglobal (L, "stat");
-	lua_getfield (L, -1, "_report");
+	lua_getfield (L, -1, "__get_current__");
 	lua_pushinteger (L, _base);
 	if (lua_pcall (L, 1, 0, top + 1))
 	{
@@ -1788,30 +1586,12 @@ stat_init ()
 	ev_periodic_init (&g_stat_shift_all_periodic, stat_shift_all, 0.999, 1.0, 0);
 	ev_periodic_start (&g_stat_shift_all_periodic);
 
-	//
-	// Запускаем сбор данных об использовании системы
-	//
-	stat_cpu_usage_init ();
-
 #if CFG_lua_path
 	//
-	// Загружаем в LUA-модуль статистики (src-lua/stat.lua)
+	// Загружаем в LUA-машину модуль статистики (src-lua/stat.lua)
 	//
 	luaO_require_or_panic ("stat", true, NULL);
 #endif
-}
-
-const struct stat_name*
-stat_malloc_name (const char* _name, int _len)
-{
-	struct stat_name* nm = malloc (sizeof (struct stat_name) + _len + 1);
-
-	nm->hsh = hash_name (_name, _len);
-	nm->len = _len;
-	memcpy (nm->str, _name, _len);
-	nm->str[_len] = 0;
-
-	return nm;
 }
 
 register_source ()

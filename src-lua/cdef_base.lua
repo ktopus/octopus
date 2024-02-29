@@ -167,9 +167,10 @@ extern uint16_t htons(uint16_t hostshort);
 
 
 ffi.cdef[[
-extern void *malloc(size_t);
-extern time_t time(time_t *t);
+extern void* malloc(size_t);
+extern time_t time(time_t*);
 double ev_time();
 extern double ev_rt_now;
-extern int64_t atoll(const char *);
+extern int64_t atoll(const char*);
+extern uint64_t strtoull(const char*, char**, int);
 ]]

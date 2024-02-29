@@ -6,17 +6,151 @@
  *
  * @copyright Mail.RU
  */
+#include <sys/time.h>
+
 #include <coro.h>
 #include <fiber.h>
+#include <say.h>
+#include <stat.h>
 
 #include <octopus_ev.h>
-#include <third_party/libev/ev.c>
+
+/**
+ * @brief Список констант для определения статического списка переменных
+ *        для сбора статистики по обработке событий
+ */
+#define OCTOPUS_EV_STAT(_) \
+	_(QEV_PROCESS_TIME, 0)
+
+/**
+ * @brief Определяем числовые значения имён статистических переменных
+ */
+enum octopus_ev_stat ENUM_INITIALIZER (OCTOPUS_EV_STAT);
+
+/**
+ * @brief Определение имён переменных
+ */
+static const char* const g_octopus_ev_statnames[] = ENUM_STR_INITIALIZER (OCTOPUS_EV_STAT);
+
+/**
+ * @brief Идентификатор блока переменных
+ */
+static int g_octopus_ev_statbase = -1;
 
 #ifdef FIBER_EV_DEBUG
 #define EV_CB_LOG(_p, _to, _arg) fiber_ev_cb ((_p), (_to), (_arg))
 #else
 #define EV_CB_LOG(_p, _to, _arg) (void)0
 #endif
+
+/**
+ * @brief Текущее реальное время
+ */
+static inline ev_tstamp
+octopus_ev_gettime ()
+{
+	struct timeval tm;
+	gettimeofday (&tm, NULL);
+
+	return tm.tv_sec + tm.tv_usec*1e-6;
+}
+
+/**
+ * @brief Специализированная функция обработки всех собранных за цикл событий
+ */
+static void
+octopus_ev_invoke_pending ()
+{
+	//
+	// Засекаем время начала обработки очереди событий после её сбора. То есть
+	// это не время одного цикла ev_run, а время обработки собранной очереди
+	// событий в одном цикле ev_run
+	//
+	ev_tstamp a = octopus_ev_gettime ();
+
+	//
+	// Вызываем стандартный обработчик собранной очереди событий
+	//
+	ev_invoke_pending ();
+
+	//
+	// Чистим память нити обработчика событий (sched) после завершения
+	// очередного цикла
+	//
+	assert (fiber == sched);
+	fiber_gc ();
+
+	//
+	// Засекаем время завершения обработки очереди событий
+	//
+	ev_tstamp b = octopus_ev_gettime ();
+
+	//
+	// Время обработки очереди событий
+	//
+	double dtime = b - a;
+
+#if CFG_warn_loop_time
+	if (cfg.warn_loop_time < dtime)
+		say_warn ("%s: too long loop %.3f sec", __func__, dtime);
+#endif
+
+	//
+	// Статистика, дающая приблизительное представление о времени, затраченном
+	// на обработку очереди событий в микросекундах. Не очень точная
+	// величина из-за того, что в разных циклах может обрабатываться самый
+	// разный набор событий, однако интересная для общего контроля
+	//
+	stat_aggregate_static (g_octopus_ev_statbase, QEV_PROCESS_TIME, dtime*1000000.0);
+}
+
+/**
+ * @brief panic является макросом, поэтому определяем функцию
+ */
+static void
+octopus_ev_panic (const char* _msg)
+{
+	panic ("%s: %s", __func__, _msg);
+}
+
+void
+octopus_ev_init ()
+{
+	unsigned int backends = ev_embeddable_backends ()&ev_recommended_backends ();
+	if (!backends)
+		octopus_ev_panic ("can't select any ev_loop backend");
+
+	ev_set_syserr_cb (octopus_ev_panic);
+	ev_default_loop (backends|EVFLAG_SIGNALFD);
+
+	const char* evb = NULL;
+	switch (ev_backend ())
+	{
+		case EVBACKEND_SELECT  : evb = "select"   ; break;
+		case EVBACKEND_POLL    : evb = "poll"     ; break;
+		case EVBACKEND_EPOLL   : evb = "epoll"    ; break;
+		case EVBACKEND_KQUEUE  : evb = "kqueue"   ; break;
+		case EVBACKEND_DEVPOLL : evb = "dev/poll" ; break;
+		case EVBACKEND_PORT    : evb = "port"     ; break;
+		case EVBACKEND_LINUXAIO: evb = "linux/aio"; break;
+		case EVBACKEND_IOURING : evb = "io/uring" ; break;
+		default:                 evb = "unknown"  ; break;
+	}
+
+	//
+	// Устанавливаем враппер для запуска обработчика событий с дополнительным
+	// функционалом
+	//
+	ev_set_invoke_pending_cb (octopus_ev_invoke_pending);
+
+	//
+	// Регистрируем блок переменных для сбора статистики
+	//
+	g_octopus_ev_statbase = stat_register_static ("octopus_ev", g_octopus_ev_statnames, nelem (g_octopus_ev_statnames));
+
+	say_info ("ev_loop initialized using '%s' backend, libev version is %d.%d",
+			  evb, ev_version_major (), ev_version_minor ());
+}
 
 void
 octopus_ev_cb_invoke (void* _w, int _revents)
@@ -49,3 +183,5 @@ octopus_ev_cb_invoke (void* _w, int _revents)
 	//             отношения!
 	//
 }
+
+#include <third_party/libev/ev.c>

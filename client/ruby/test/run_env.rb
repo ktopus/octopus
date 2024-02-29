@@ -877,7 +877,7 @@ class RunEnv < TinyRakeEmbed
 		#
 		puts 'Errors in octopus.log'
 		puts '====================='
-		puts `grep '[EF]>' octopus.log | sed 's/^[^ ]\\+ [^ ]\\+ //;s/\\([^ ]\\+\\) \\([_.0-9a-zA-Z]\\+\\):[0-9]\\+ /\\1 \\2:--- /'`
+		puts `grep '[EF]>' octopus.log | sed 's/^[^ ]\\+ [^ ]\\+ [0-9]\\+/---/;s/\\([^ ]\\+\\) \\([_.0-9a-zA-Z]\\+\\):[0-9]\\+ /\\1 \\2:--- /'`
 		puts
 	end
 

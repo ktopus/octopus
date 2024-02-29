@@ -1,59 +1,41 @@
-/*
- * Copyright (C) 2016 Mail.RU
- * Copyright (C) 2016 Yura Sokolov
+/**
+ * @file
+ * @brief Реализация подсистемы отправки данных в Графит
+ * @author Yuriy Vostrikov
+ * @author Sergey N. Yatskevich <syatskevich@mail.ru>
  *
- * Redistribution and use in source and binary forms, with or without
- * modification, are permitted provided that the following conditions
- * are met:
- * 1. Redistributions of source code must retain the above copyright
- *    notice, this list of conditions and the following disclaimer.
- * 2. Redistributions in binary form must reproduce the above copyright
- *    notice, this list of conditions and the following disclaimer in the
- *    documentation and/or other materials provided with the distribution.
+ * Все функции в данном модуле реализованы как неблокирующиеся, поэтому их
+ * можно вызывать непосредственно из цикла обработки событий не запуская
+ * отдельные нити.
  *
- * THIS SOFTWARE IS PROVIDED BY AUTHOR AND CONTRIBUTORS ``AS IS'' AND
- * ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
- * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
- * ARE DISCLAIMED.  IN NO EVENT SHALL AUTHOR OR CONTRIBUTORS BE LIABLE
- * FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
- * DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS
- * OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
- * HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
- * LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY
- * OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
- * SUCH DAMAGE.
+ * @copyright Mail.RU
  */
 #ifndef GRAPHITE_H
 #define GRAPHITE_H
 
-void graphite_init ();
-
 /**
- * @brief Переменная, в которой хранится сокет для связи с графитом
+ * @brief Будут ли оправляться данные в Графит
  *
- * Скрипт gen_cdef.sh требует, чтобы данное объявление находилось строго после
- * объявления graphite_init.
+ * Эта функция позволяет несколько оптимизировать процесс. Вызов функций
+ * graphite_send* даже в случае невозможности отправить данные в Графит ни
+ * к каким отрицательным последствиям не приведёт. Просто будет тратиться
+ * процессорное время на форматирование данных.
  */
-extern int graphite_sock;
+bool graphite_is_active ();
 
 /**
- * @brief Отправит в графит значение с ключём "${name}"
+ * @brief Отправить в Графит значение с ключём "${_name}"
  */
 void graphite_send1 (char const* _name, double _value);
 
 /**
- * @brief Отправит в графит значение с ключём "${base}.${name}"
+ * @brief Отправить в Графит значение с ключём "${_base}.${_name}"
  */
 void graphite_send2 (char const* _base, char const* _name, double _value);
 
 /**
- * @brief Отправит в графит значение с ключём "${base}.${name}.${suffix}"
+ * @brief Отправить в Графит значение с ключём "${_base}.${_name}.${_sfx}"
  */
-void graphite_send3 (char const* _base, char const* _name, char const* _suffix, double _value);
-
-/**
- * @brief Отправка собранных в буфере данных в графит
- */
-void graphite_flush_now ();
+void graphite_send3 (char const* _base, char const* _name, char const* _sfx, double _value);
 
 #endif
