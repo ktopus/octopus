@@ -409,7 +409,7 @@ box_dispach_lua (struct netmsg_head* _wbuf, struct iproto* _request)
 
 	//
 	// Запускаем LUA-скрипт через обёртку, если произошла ошибка, то на
-	// стеке будет размещего её текстовое описание
+	// стеке будет размещено её текстовое описание
 	//
 	// FIXME: switch to native exceptions?
 	//

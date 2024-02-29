@@ -58,9 +58,9 @@ class Env < RunEnv
 			object_space[1].index[1].type   = "TREE"
 			object_space[1].index[1].unique = 0
 			object_space[1].index[1].key_field[0].fieldno = 1
-			object_space[1].index[1].key_field[0].type    = "NUM64"
-			object_space[1].index[1].key_field[1].fieldno = 2
-			object_space[1].index[1].key_field[1].type    = "STR"
+			object_space[1].index[1].key_field[0].type    = "STR"
+			object_space[1].index[1].key_field[1].fieldno = 0
+			object_space[1].index[1].key_field[1].type    = "NUM64"
 			#
 			# Третий индекс аналогичен второму с той разницей, что он
 			# уникальный
@@ -87,7 +87,7 @@ class Env < RunEnv
 			#
 			object_space[2].index[1].type   = "TREE"
 			object_space[2].index[1].unique = 1
-			object_space[2].index[1].key_field[0].fieldno = 3
+			object_space[2].index[1].key_field[0].fieldno = 2
 			object_space[2].index[1].key_field[0].type    = "NUM"
 			object_space[2].index[1].key_field[1].fieldno = 1
 			object_space[2].index[1].key_field[1].type    = "NUM64"

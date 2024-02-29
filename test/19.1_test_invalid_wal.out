@@ -149,9 +149,9 @@ octopus.pid
 
 Errors in octopus.log
 =====================
-103/rcvr_run_final log_io_reader.m:--- E> -[XLogReaderLocal recv:]: xlog containing required scns not found
-103/rcvr_run_final log_io_recovery.m:--- F> rcvr_load_local: can't load local wlog with state:1
-103/rcvr_run_final F> backtrace:
+---/rcvr_run_final log_io_reader.m:--- E> -[XLogReaderLocal recv:]: xlog containing required scns not found
+---/rcvr_run_final log_io_recovery.m:--- F> rcvr_load_local: can't load local wlog with state:1
+---/rcvr_run_final F> backtrace:
 
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 ! Проверяем обнаружение разрушения журнала при удалении промежуточного !
@@ -304,9 +304,9 @@ octopus.pid
 
 Errors in octopus.log
 =====================
-103/rcvr_run_final log_io_reader.m:--- E> -[XLogReaderLocal recv:]: xlog file with lsn 12 is missed
-103/rcvr_run_final log_io_recovery.m:--- F> rcvr_load_local: can't load local wlog with state:1
-103/rcvr_run_final F> backtrace:
+---/rcvr_run_final log_io_reader.m:--- E> -[XLogReaderLocal recv:]: xlog file with lsn 12 is missed
+---/rcvr_run_final log_io_recovery.m:--- F> rcvr_load_local: can't load local wlog with state:1
+---/rcvr_run_final F> backtrace:
 
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 ! Проверяем что при удалении файлов журнала до снапшота всё корректно !
@@ -616,9 +616,9 @@ octopus.pid
 
 Errors in octopus.log
 =====================
-103/rcvr_run_final log_io_reader.m:--- E> -[XLogReaderLocal recv:]: xlog containing required scns not found
-103/rcvr_run_final log_io_recovery.m:--- F> rcvr_load_local: can't load local wlog with state:1
-103/rcvr_run_final F> backtrace:
+---/rcvr_run_final log_io_reader.m:--- E> -[XLogReaderLocal recv:]: xlog containing required scns not found
+---/rcvr_run_final log_io_recovery.m:--- F> rcvr_load_local: can't load local wlog with state:1
+---/rcvr_run_final F> backtrace:
 
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 ! Проверяем обнаружение разрушения журнала при удалении промежуточного !
@@ -773,7 +773,7 @@ octopus.pid
 
 Errors in octopus.log
 =====================
-103/rcvr_run_final log_io_reader.m:--- E> -[XLogReaderLocal recv:]: xlog file with lsn 36 is missed
-103/rcvr_run_final log_io_recovery.m:--- F> rcvr_load_local: can't load local wlog with state:1
-103/rcvr_run_final F> backtrace:
+---/rcvr_run_final log_io_reader.m:--- E> -[XLogReaderLocal recv:]: xlog file with lsn 36 is missed
+---/rcvr_run_final log_io_recovery.m:--- F> rcvr_load_local: can't load local wlog with state:1
+---/rcvr_run_final F> backtrace:
 

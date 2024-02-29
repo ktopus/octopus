@@ -31,7 +31,7 @@ List of pids
 
 Errors in octopus.log
 =====================
-103/rcvr_run_final log_io_recovery.m:--- E> rcvr_dirs_lock: can't acquire exclusive lock on SNAP dir '../var_i01'
+---/rcvr_run_final log_io_recovery.m:--- E> rcvr_dirs_lock: can't acquire exclusive lock on SNAP dir '../var_i01'
 
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 ! Проверка на то, что невозможно запустить дубликат сервера пока !
@@ -52,7 +52,7 @@ List of pids
 
 Errors in octopus.log
 =====================
-103/rcvr_run_final log_io_recovery.m:--- E> rcvr_dirs_lock: can't acquire exclusive lock on WLOG dir '../var_i01'
+---/rcvr_run_final log_io_recovery.m:--- E> rcvr_dirs_lock: can't acquire exclusive lock on WLOG dir '../var_i01'
 
 !!!!!!!!!!!!!!!!!!!
 ! i01 environment !

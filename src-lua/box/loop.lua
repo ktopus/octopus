@@ -5,7 +5,7 @@ local say_error = say_error
 local pairs, type = pairs, type
 local ev_now = os.ev_now
 local tostring = tostring
-local loops_stat = stat.new_with_graphite('loops')
+local loops_stat = stat.new('loops')
 
 -- exmaple
 --

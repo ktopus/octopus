@@ -49,7 +49,8 @@ box_tuple_u32_dtor (struct tnt_object* _obj, struct index_node* _node, void* _ar
 	u8* f = tuple_field (_obj, n);
 	if (!f)
 		index_raise ("cardinality too small");
-	if (*f != sizeof (u32))
+	size_t size = LOAD_VARINT32 (f);
+	if (size != sizeof (u32))
 		index_raise ("expected u32");
 
 	//
@@ -60,7 +61,7 @@ box_tuple_u32_dtor (struct tnt_object* _obj, struct index_node* _node, void* _ar
 	//
 	// Устанавливаем значение ключа
 	//
-	_node->key.u32 = *(u32*)(f + 1);
+	_node->key.u32 = *(u32*)f;
 
 	return _node;
 }
@@ -86,7 +87,14 @@ box_tuple_u64_dtor (struct tnt_object* _obj, struct index_node* _node, void* _ar
 	u8* f = tuple_field (_obj, n);
 	if (!f)
 		index_raise ("cardinality too small");
-	if (*f != sizeof (u64))
+	//
+	// Проверяем размер поля. Несмотря на то, что кажется, что можно проверить
+	// только первый байт (поле же 64-х битное и оно берётся из таблицы, где
+	// все данные проверены) так всё же делать не надо, путь проверка будет
+	// полной, много процессорного времени это не отнимет
+	//
+	size_t size = LOAD_VARINT32 (f);
+	if (size != sizeof (u64))
 		index_raise ("expected u64");
 
 	//
@@ -97,13 +105,13 @@ box_tuple_u64_dtor (struct tnt_object* _obj, struct index_node* _node, void* _ar
 	//
 	// Устанавливаем значение ключа
 	//
-	_node->key.u64 = *(u64*)(f + 1);
+	_node->key.u64 = *(u64*)f;
 
 	return _node;
 }
 
 /**
- * @brief Конструктор ключа индекса по многобайтному полю записи
+ * @brief Конструктор ключа индекса по полю записи произвольного размера
  *
  * @param _obj объект, который индексируется
  * @param _node конструируемый ключ индекса
@@ -180,12 +188,12 @@ box_tuple_gen_dtor (struct tnt_object* _obj, struct index_node* _node, void* _ar
 		//
 		// Получаем размер индексируемого поля и переходим к данным поля
 		//
-		u32 len = LOAD_VARINT32 (f);
+		u32 size = LOAD_VARINT32 (f);
 
 		//
 		// Устанавливаем значение ключа
 		//
-		gen_set_field (&_node->key, desc->field[0].type, len, f);
+		gen_set_field (&_node->key, desc->field[0].type, size, f);
 
 		return _node;
 	}
@@ -214,7 +222,7 @@ box_tuple_gen_dtor (struct tnt_object* _obj, struct index_node* _node, void* _ar
 		//
 		// Получаем размер поля и переходим к началу собственно данных поля
 		//
-		u32 len = LOAD_VARINT32 (data);
+		u32 size = LOAD_VARINT32 (data);
 
 		//
 		// Описание индексируемого поля
@@ -222,7 +230,7 @@ box_tuple_gen_dtor (struct tnt_object* _obj, struct index_node* _node, void* _ar
 		struct index_field_desc* field = &desc->field[(int)desc->fill_order[i]];
 
 		//
-		// Если данное запись индексируется по данному полю
+		// Если данная запись индексируется по данному полю
 		//
 		//
 		if (j == field->index)
@@ -230,7 +238,7 @@ box_tuple_gen_dtor (struct tnt_object* _obj, struct index_node* _node, void* _ar
 			//
 			// Заполняем очередную часть ключа индекса
 			//
-			gen_set_field ((void*)&_node->key + field->offset, field->type, len, data);
+			gen_set_field ((void*)&_node->key + field->offset, field->type, size, data);
 
 			//
 			// Переходим к следующему индексируемому поля
@@ -241,7 +249,7 @@ box_tuple_gen_dtor (struct tnt_object* _obj, struct index_node* _node, void* _ar
 		//
 		// Переходим к следующему полю записи
 		//
-		data += len;
+		data += size;
 	}
 
 	return (struct index_node*)_node;
