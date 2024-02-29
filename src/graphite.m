@@ -81,7 +81,7 @@ extern const char octopus_bundle_string[];
 	_(SEND_BLOCK_VARS, 1)
 
 /**
- * @brief Определяем числовые значения имён статистических переменных
+ * @brief Определяем константы для статических переменных
  */
 enum graphite_stat ENUM_INITIALIZER (GRAPHITE_STAT);
 

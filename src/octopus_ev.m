@@ -23,7 +23,7 @@
 	_(QEV_PROCESS_TIME, 0)
 
 /**
- * @brief Определяем числовые значения имён статистических переменных
+ * @brief Определяем константы для статических переменных
  */
 enum octopus_ev_stat ENUM_INITIALIZER (OCTOPUS_EV_STAT);
 
