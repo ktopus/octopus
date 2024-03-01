@@ -44,18 +44,6 @@ static int g_octopus_ev_statbase = -1;
 #endif
 
 /**
- * @brief Текущее реальное время
- */
-static inline ev_tstamp
-octopus_ev_gettime ()
-{
-	struct timeval tm;
-	gettimeofday (&tm, NULL);
-
-	return tm.tv_sec + tm.tv_usec*1e-6;
-}
-
-/**
  * @brief Специализированная функция обработки всех собранных за цикл событий
  */
 static void
@@ -66,7 +54,7 @@ octopus_ev_invoke_pending ()
 	// это не время одного цикла ev_run, а время обработки собранной очереди
 	// событий в одном цикле ev_run
 	//
-	ev_tstamp a = octopus_ev_gettime ();
+	ev_tstamp a = ev_time ();
 
 	//
 	// Вызываем стандартный обработчик собранной очереди событий
@@ -83,7 +71,7 @@ octopus_ev_invoke_pending ()
 	//
 	// Засекаем время завершения обработки очереди событий
 	//
-	ev_tstamp b = octopus_ev_gettime ();
+	ev_tstamp b = ev_time ();
 
 	//
 	// Время обработки очереди событий

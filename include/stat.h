@@ -15,6 +15,7 @@
 
 #include <cfg/defs.h>
 #include <tbuf.h>
+#include <octopus_ev.h>
 
 /**
  * @brief Инициализация подсистемы сбора статистики
@@ -246,6 +247,29 @@ void stat_report_aggregate (int _base, const char* _name, int _len, u32 _cnt, do
 void stat_report_sum_static (int _base, int _name, u32 _cnt, double _sum);
 void stat_report_gauge_static (int _base, int _name, double _value);
 void stat_report_aggregate_static (int _base, int _name, u32 _cnt, double _sum, double _sum2, double _min, double _max);
+/** @}*/
+
+/**
+ * @brief Макросы замера времени выполнения участка кода и сбора статистики
+ *
+ * @param[in] __condition это дополнительное условие, в случае которого нужно
+ *                        начать замер времени выполнения. Если замер времени
+ *                        не начнётся, то в STAT_STOP регистрации замера не
+ *                        произойдёт
+ */
+/** @{*/
+#define STAT_START(__statbase, __condition)   \
+	ev_tstamp __0_a__ = 0.0;                  \
+	if (((__statbase) > -1) && (__condition)) \
+	{                                         \
+		__0_a__ = ev_time ();                 \
+	}
+
+#define STAT_STOP(__statbase, __sname)                                         \
+	if (((__statbase) > -1) && (__0_a__ > 0.0))                                \
+	{                                                                          \
+		stat_aggregate_static ((__statbase), (__sname), ev_time () - __0_a__); \
+	}
 /** @}*/
 
 /**

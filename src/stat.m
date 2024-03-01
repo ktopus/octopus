@@ -360,12 +360,12 @@ accum_aggregate_gauss (struct accum* _ac, double* _avg, double* _stddev,
 //
 // Определяем хэш-таблицу для хранения переменных
 //
-// Хэш таблица должна располагаться в непрерывной области памяти, для
-// быстрого доступа к её элементам через mh_accum_slot, поэтому устанавливаем
-// MH_INCREMENTAL_RESIZE в 0! В этом случае при необходимости добавить новые
-// слоты в таблицу память будет перераспределяться с помощью функции, заданной
-// в mh_accum_t::realloc, а не будет строится список из нескольких хэш-таблиц,
-// основной и вспомогательных (shadow).
+// Хэш таблица должна располагаться в непрерывной области памяти, для быстрого
+// доступа к её элементам через mh_accum_slot (в основном с циклах), поэтому
+// устанавливаем MH_INCREMENTAL_RESIZE в 0! В этом случае при необходимости
+// добавить новые слоты в таблицу память будет перераспределяться с помощью
+// функции, заданной в mh_accum_t::realloc, а не будет строится список из
+// нескольких хэш-таблиц, основной и вспомогательных (shadow).
 //
 #define MH_STATIC 1
 #define load_factor 0.55
@@ -958,8 +958,8 @@ stat_accum_print (ev_tstamp _dtime, struct stat_accum* _sa, struct tbuf* _out)
 	// Разбираем переменные из списка в массив
 	//
 	struct accum** avp = accums;
-	mh_foreach (_accum, &_sa->values, k)
-		*(avp++) = mh_accum_slot (&_sa->values, k);
+	mh_foreach (_accum, &_sa->values, ix)
+		*(avp++) = mh_accum_slot (&_sa->values, ix);
 
 	//
 	// Упорядочиваем переменные по именам
@@ -1411,8 +1411,7 @@ stat_aggregate_static (int _base, int _name, double _value)
 	assert (sb->name && (sb->next_free == -2));
 	assert ((_name > -1) && (_name < sb->static_names.n));
 
-	struct accum* ac = &sb->static_names.v[_name];
-	accum_aggregate (ac, _value);
+	accum_aggregate (&sb->static_names.v[_name], _value);
 }
 
 void
