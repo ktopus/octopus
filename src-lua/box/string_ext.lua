@@ -13,7 +13,7 @@ string.tou16 = function(i) ptg.u16 = tonumber(i); return ffi.string(ptg.ch, 2) e
 string.tou32 = function(i) ptg.u32 = tonumber(i); return ffi.string(ptg.ch, 4) end
 string.tou64 = function(i)
     if type(i) == 'string' then
-        ptg.u64 = ffi.C.atoll(i)
+        ptg.u64 = ffi.C.strtoull(i, NULL, 10)
     else
         ptg.u64 = i
     end

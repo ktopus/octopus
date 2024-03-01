@@ -1618,8 +1618,8 @@ process_select (struct netmsg_head* _h, Index<BasicIndex>* _idx, u32 _limit, u32
 	// и запоминаем указатель на него, чтобы можно было его корректировать
 	// в процессе поиска
 	//
-	uint32_t* found = net_add_alloc (_h, sizeof (uint32_t));
-	*found = 0;
+	uint32_t* tcount = net_add_alloc (_h, sizeof (uint32_t));
+	*tcount = 0;
 
 	//
 	// Для всех заданных в запросе ключей
@@ -1682,7 +1682,7 @@ process_select (struct netmsg_head* _h, Index<BasicIndex>* _idx, u32 _limit, u32
 			//
 			// Увеличиваем число найденных записей
 			//
-			++(*found);
+			++(*tcount);
 
 			//
 			// Добавляем запись в результат
@@ -1755,7 +1755,7 @@ process_select (struct netmsg_head* _h, Index<BasicIndex>* _idx, u32 _limit, u32
 				//
 				// Увеличиваем число найденных записей
 				//
-				++(*found);
+				++(*tcount);
 
 				//
 				// Добавляем запись в результат
@@ -1790,7 +1790,7 @@ process_select (struct netmsg_head* _h, Index<BasicIndex>* _idx, u32 _limit, u32
 	//
 	// Возвращаем число найденных записей
 	//
-	return *found;
+	return *tcount;
 }
 
 /**
@@ -2781,14 +2781,13 @@ box_select_cb (struct netmsg_head* _wbuf, struct iproto* _request)
 	u32 indexn = read_u32 (&data);
 	u32 offset = read_u32 (&data);
 	u32 limit  = read_u32 (&data);
-	u32 count  = read_u32 (&data);
+	u32 kcount = read_u32 (&data);
 
 	//
 	// Таблица для выборки
 	//
 	struct object_space* osp = object_space (box, n);
 
-	ev_tstamp start = 0.0;
 	@try
 	{
 		//
@@ -2805,60 +2804,41 @@ box_select_cb (struct netmsg_head* _wbuf, struct iproto* _request)
 			iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "index is invalid");
 
 		//
-		// Статистика по общему количеству запрошенных ключей
-		//
-		box_stat_sum (box, SELECT_KEYS, count);
-
-		//
-		// Статистика количества запросов по индексу
-		//
-		box_osp_stat_sum (osp, BSS_SELECT_IDX0 + indexn, 1);
-
-		//
-		// Статистика по общему числу запрошенных ключей для индекса
-		//
-		box_osp_stat_sum (osp, BSS_SELECT_KEYS_IDX0 + indexn, count);
-
-		//
 		// Если индекс является хэш-таблицей, то время вычисления запроса
 		// не очень интересно, так как является константой. Однако если
-		// число запрошенных ключей больше одного, то всё же время замеряем
+		// число ключей в запросе больше одного, то всё же время замеряем,
+		// так как оно становится более интересным для анализа взаимодействия
+		// сервера и приложения
 		//
 		// Для древовидных индексов время замеряем всегда, так как оно
 		// меняется в зависимости от количества данных в индексе
 		//
 		bool is_hash = index_type_is_hash (index->conf.type);
-		if ((count > 1) || !is_hash)
+		ev_tstamp start = 0.0;
+		if ((kcount > 1) || !is_hash)
 			start = ev_time ();
 
 		//
 		// Выполняем запрос
 		//
-		u32 found = process_select (_wbuf, index, limit, offset, count, &data);
+		u32 tcount = process_select (_wbuf, index, limit, offset, kcount, &data);
 		//
 		// Корректируем размер ответа
 		//
 		iproto_reply_fixup (_wbuf, reply);
 
 		//
-		// Общее количество отправленных клиенту по запросу записей
+		// Статистика в целом по шарду
 		//
-		box_osp_stat_sum (osp, BSS_SELECT_TUPLES_IDX0 + indexn, found);
-		box_stat_sum (box, SELECT_TUPLES, found);
-	}
-	@catch (id)
-	{
+		box_stat_sum       (box, _request->msg_code, 1     );
+		box_stat_aggregate (box, SELECT_KEYS       , kcount);
+		box_stat_aggregate (box, SELECT_TUPLES     , tcount);
 		//
-		// Общее количество ошибок для таблицы
+		// Статистика по индексу таблицы
 		//
-		char statname[] = "SELECT_ERR_000\0";
-		int len = sprintf (statname, "SELECT_ERR_%d", n);
-		box_stat_sum_named (box, statname, len, 1);
-
-		@throw;
-	}
-	@finally
-	{
+		box_osp_stat_sum       (osp, BSS_SELECT_IDX0        + indexn, 1     );
+		box_osp_stat_aggregate (osp, BSS_SELECT_KEYS_IDX0   + indexn, kcount);
+		box_osp_stat_aggregate (osp, BSS_SELECT_TUPLES_IDX0 + indexn, tcount);
 		//
 		// Если был начат замер времени выполнения запроса
 		//
@@ -2871,15 +2851,21 @@ box_select_cb (struct netmsg_head* _wbuf, struct iproto* _request)
 			// будет, особенно при выдаче статистики в интерфейсе администратора,
 			// где данные округляются до трёх знаков после запятой
 			//
-			double diff = (ev_time () - start)*1000;
-			box_osp_stat_aggregate (osp, BSS_SELECT_TIME_IDX0 + indexn, diff);
-			box_stat_aggregate (box, SELECT_TIME, diff);
+			double dtime = 1000.0*(ev_time () - start);
+			box_osp_stat_aggregate (osp, BSS_SELECT_TIME_IDX0 + indexn, dtime);
+			box_stat_aggregate     (box, SELECT_TIME, dtime);
 		}
+	}
+	@catch (id)
+	{
+		//
+		// Общее количество ошибок для таблицы
+		//
+		char statname[] = "SELECT_ERR_000\0";
+		int len = sprintf (statname, "SELECT_ERR_%d", n);
+		box_stat_sum_named (box, statname, len, 1);
 
-		//
-		// Статистика по кодам запросов
-		//
-		box_stat_sum (box, _request->msg_code, 1);
+		@throw;
 	}
 }
 
