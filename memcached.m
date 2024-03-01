@@ -15,6 +15,8 @@
 #include <say.h>
 #include <pickle.h>
 #include <salloc.h>
+#include <stat.h>
+#include <octopus_ev.h>
 
 #include <third_party/crc32.h>
 
@@ -103,6 +105,95 @@ enum MC_Tag
  * @brief Генерация кодов сообщений
  */
 enum memcached_msg_code ENUM_INITIALIZER(MEMCACHED_CODE);
+
+/**
+ * @brief Коды статистики для операций, связанных с шардом мемкэша
+ */
+#define MEMCACHED_STAT_SHARD(_)          \
+	_(STAT_SHARD_OBJECTS           , 0 ) \
+	_(STAT_SHARD_OBJECTS_BYTES     , 1 ) \
+	_(STAT_SHARD_OBJECTS_SLAB_BYTES, 2 ) \
+	_(STAT_SHARD_OBJECTS_IDX_BYTES , 3 ) \
+	_(STAT_SHARD_GETS_TIME         , 4 ) \
+	_(STAT_SHARD_GETS_HITS         , 5 ) \
+	_(STAT_SHARD_GETS_MISSES       , 6 ) \
+	_(STAT_SHARD_GETS_KEYS         , 7 ) \
+	_(STAT_SHARD_STORE_TIME        , 8 ) \
+	_(STAT_SHARD_STORE_HITS        , 9 ) \
+	_(STAT_SHARD_STORE_MISSES      , 10)
+
+/**
+ * @brief Коды статистики для операций, связанных с мемкэшом в целом
+ */
+#define MEMCACHED_STAT(_)      \
+	_(STAT_SET_TIME      , 0 ) \
+	_(STAT_SET_HITS      , 1 ) \
+	_(STAT_SET_MISSES    , 2 ) \
+	_(STAT_ADD_TIME      , 3 ) \
+	_(STAT_ADD_HITS      , 4 ) \
+	_(STAT_ADD_MISSES    , 5 ) \
+	_(STAT_REPLACE_TIME  , 6 ) \
+	_(STAT_REPLACE_HITS  , 7 ) \
+	_(STAT_REPLACE_MISSES, 8 ) \
+	_(STAT_CAS_TIME      , 9 ) \
+	_(STAT_CAS_HITS      , 10) \
+	_(STAT_CAS_MISSES    , 11) \
+	_(STAT_APPEND_TIME   , 12) \
+	_(STAT_APPEND_HITS   , 13) \
+	_(STAT_APPEND_MISSES , 14) \
+	_(STAT_INC_TIME      , 15) \
+	_(STAT_INC_HITS      , 16) \
+	_(STAT_INC_MISSES    , 17) \
+	_(STAT_TOUCH_TIME    , 18) \
+	_(STAT_TOUCH_HITS    , 19) \
+	_(STAT_TOUCH_MISSES  , 20) \
+	_(STAT_DEL_TIME      , 21) \
+	_(STAT_DEL_HITS      , 22) \
+	_(STAT_DEL_MISSES    , 23) \
+	_(STAT_GET_TIME      , 24) \
+	_(STAT_GET_HITS      , 25) \
+	_(STAT_GET_MISSES    , 26) \
+	_(STAT_GET_KEYS      , 27) \
+	_(STAT_GAT_TIME      , 28) \
+	_(STAT_GAT_HITS      , 29) \
+	_(STAT_GAT_MISSES    , 30) \
+	_(STAT_GAT_KEYS      , 31)
+
+/**
+ * @name Определяем константы для статических переменных
+ */
+/** @{*/
+enum memcached_stat_shard ENUM_INITIALIZER (MEMCACHED_STAT_SHARD);
+enum memcached_stat       ENUM_INITIALIZER (MEMCACHED_STAT);
+/** @}*/
+
+/**
+ * @brief Статистика для троек переменных _name_TIME, _name_HITS и _name_MISSES
+ *        по времени выполнения и количеству объектов
+ */
+#define MEMCACHED_STAT_STOP(_statbase, _name, _hits, _misses)                   \
+	{                                                                           \
+		int __0_name_time   = _name##_TIME;                                     \
+		int __0_name_hits   = _name##_HITS;                                     \
+		int __0_name_misses = _name##_MISSES;                                   \
+		STAT_STOP (_statbase, __0_name_time);                                   \
+		{                                                                       \
+			u32 __0_hits = (_hits);                                             \
+			if (__0_hits > 0)                                                   \
+				stat_aggregate_static (_statbase, __0_name_hits, __0_hits);     \
+			u32 __0_misses = (_misses);                                         \
+			if (__0_misses > 0)                                                 \
+				stat_aggregate_static (_statbase, __0_name_misses, __0_misses); \
+		}                                                                       \
+	}
+
+/**
+ * @name Определение имён переменных
+ */
+/** @{*/
+static const char* const g_memcached_shard_statnames[] = ENUM_STR_INITIALIZER (MEMCACHED_STAT_SHARD);
+static const char* const g_memcached_statnames[]       = ENUM_STR_INITIALIZER (MEMCACHED_STAT);
+/** @}*/
 
 /**
  * @brief Типы объектов, хранимых в индексе
@@ -352,9 +443,14 @@ static u16 g_mc_config_count = 0;
 		CStringHash* m_index;
 
 		/**
-		 * @brief Статистика по шарду
+		 * @brief Внутренняя статистика по шарду
 		 */
 		struct MC_Shard_Stats m_stats;
+
+		/**
+		 * @brief Внешняя статистика по шарду
+		 */
+		int m_statbase;
 
 		/**
 		 * @brief Нить для периодического обхода индекса и перебалансировки
@@ -874,6 +970,7 @@ memcached_config_new (int _algo, int _read_only, int _leader_only, u16 _scount,
 	// Заполняем параметры конфигурации
 	//
 	struct MC_Config* config = (struct MC_Config*)o->data;
+	config->statbase    = -1;
 	config->algo        = _algo;
 	config->read_only   = !!_read_only;
 	config->leader_only = !!_leader_only;
@@ -924,6 +1021,13 @@ memcached_config_free ()
 				//
 				if (config->acceptor)
 					fiber_cancel (config->acceptor);
+				//
+				// Отключаем статистику
+				//
+				if (config->statbase > -1)
+					stat_unregister (config->statbase);
+				config->statbase = -1;
+
 				//
 				// Переводим конфигурацию в режим только-чтение для того, чтобы
 				// имеющиеся соединения с клиентами не могли сохранять данные в
@@ -2135,48 +2239,56 @@ memcached_gets_local (u16 _sid, const u8* _keys, struct MC_Object* _oos[])
 	Memcached* self = memcached_getSelfByID (_sid, false);
 
 	//
+	// Начать замер времени
+	//
+	STAT_START (self->m_statbase, true);
+
+	//
 	// Разбираем список ключей в массив
 	//
 	const char* keys[kcount] = {};
-	u16 i = memcached_keys (_keys, keys);
-	assert (i == kcount);
+	u16 k = memcached_keys (_keys, keys);
+	assert (k == kcount);
 
 	//
 	// Находим все локальные версии объектов
 	//
-	i = 0;
-	for (; i < kcount; ++i)
+	u16 hits   = 0;
+	u16 misses = 0;
+	for (k = 0; k < kcount; ++k)
 	{
 		//
 		// Объект по ключу из списка
 		//
-		struct tnt_object* o = [self->m_index find:keys[i]];
+		struct tnt_object* o = [self->m_index find:keys[k]];
 		struct MC_Object*  m = (o) ? mc_o_get (o) : NULL;
 
 		//
 		// Если найденная версия объекта не имеет копий на других шардах, то
 		// возвращаем её
 		//
-		_oos[i] = (m && !mc_o_moved (m)) ? m : NULL;
+		_oos[k] = (m && !mc_o_moved (m)) ? m : NULL;
 
 		//
 		// Подсчитываем число найденных и не найденных объектов
 		//
-		if (_oos[i])
-			++self->m_stats.get_hits;
+		if (_oos[k])
+			++hits;
 		else
-			++self->m_stats.get_misses;
+			++misses;
 	}
 
 	//
-	// Увеличиваем число выполненых команд запроса объектов
+	// Завершаем замер времени и фиксируем статистику
 	//
-	++self->m_stats.cmd_get;
+	stat_aggregate_static (self->m_statbase, STAT_SHARD_GETS_KEYS, kcount);
+	MEMCACHED_STAT_STOP (self->m_statbase, STAT_SHARD_GETS, hits, misses);
+	self->m_stats.cmd_get    += 1;
+	self->m_stats.get_hits   += hits;
+	self->m_stats.get_misses += misses;
 
-	//
-	// Возвращаем число обработанных ключей
-	//
-	return i;
+	assert (kcount == (hits + misses));
+	return kcount;
 }
 
 /**
@@ -2365,6 +2477,11 @@ memcached_store_local (u16 _sid, u16 _ocount, struct MC_Object* _nos[], u8 _resu
 	Memcached* self = memcached_getSelfByID (_sid, false);
 
 	//
+	// Начать замер времени
+	//
+	STAT_START (self->m_statbase, true);
+
+	//
 	// Находим версии из кэша для всех новых версий объектов не заполняя
 	// те позиции, для которых не заданы новые версии
 	//
@@ -2532,14 +2649,25 @@ memcached_store_local (u16 _sid, u16 _ocount, struct MC_Object* _nos[], u8 _resu
 	memcached_addOrReplace (self, _ocount, oos, nos);
 
 	//
-	// Формируем ответ
+	// Формируем ответ и подсчитываем количество реально сохранённых объектов
 	//
+	u32 hits   = 0;
+	u32 misses = 0;
 	for (u16 i = 0; i < _ocount; ++i)
+	{
 		_results[i] = nos[i] ? (oos[i] ? 2 : 1) : 0;
+		if (_results[i] > 0)
+			++hits;
+		else
+			++misses;
+	}
 
 	//
-	// Размер сохранённых результатов _result
+	// Время и количество сохранённых объектов
 	//
+	MEMCACHED_STAT_STOP (self->m_statbase, STAT_SHARD_STORE, hits, misses);
+
+	assert (_ocount == (hits + misses));
 	return _ocount;
 }
 
@@ -2769,7 +2897,6 @@ memcached_flushAll_local (u16 _sid)
 	// Выполняем очистку кэша
 	//
 	memcached_flushAllOnly (self);
-
 	return 0;
 }
 
@@ -3366,10 +3493,33 @@ memcached_balancer (va_list _ap)
 	[[self shard] release];
 }
 
+/**
+ * @brief Статистика по объекту состояния шарда
+ */
+static void
+memcached_shard_stat_cb (int _base, void* _data)
+{
+	Memcached* self = _data;
+	assert (self && (self->m_statbase == _base));
+
+	stat_gauge_static (self->m_statbase, STAT_SHARD_OBJECTS           , [self->m_index size]);
+	stat_gauge_static (self->m_statbase, STAT_SHARD_OBJECTS_IDX_BYTES , [self->m_index bytes]);
+	stat_gauge_static (self->m_statbase, STAT_SHARD_OBJECTS_BYTES     , self->m_stats.obj_bytes);
+	stat_gauge_static (self->m_statbase, STAT_SHARD_OBJECTS_SLAB_BYTES, self->m_stats.slab_bytes);
+}
+
 -(Memcached*)
 init_with_shard:(id<Shard>)_shard
 {
 	[super init_with_shard:_shard];
+
+	m_statbase = -1;
+	{
+		char buf[128];
+		snprintf (buf, sizeof (buf) - 1, "shard_%"PRIu16"_memcached", [_shard id]);
+		m_statbase = stat_register_any (buf, memcached_shard_stat_cb, self, g_memcached_shard_statnames,
+										nelem (g_memcached_shard_statnames));
+	}
 
 	memset (&m_stats, 0, sizeof (m_stats));
 	m_balancer = nil;
@@ -3588,6 +3738,12 @@ free
 	// Нить балансировки данных должна быть остановлена
 	//
 	assert (!m_balancer);
+
+	//
+	// Удаляем блок статистики
+	//
+	if (m_statbase > -1)
+		stat_unregister (m_statbase);
 
 	//
 	// Запускаем освобождение памяти кэша
@@ -3964,6 +4120,11 @@ memcached_set (const struct MC_Config* _config, struct MC_Param* _param, struct 
 	@try
 	{
 		//
+		// Засекаем время
+		//
+		STAT_START (_config->statbase, true);
+
+		//
 		// Проверяем размер значения
 		//
 		CHECK_VLEN (_param->bytes);
@@ -3983,17 +4144,21 @@ memcached_set (const struct MC_Config* _config, struct MC_Param* _param, struct 
 
 		//
 		// Запрашиваем параметры имеющихся версий объектов. Ни ключи ни суффиксы
-		// ни значения нам не нужны, поэтому сокращаем объём трафика
+		// ни значения нам не нужны, поэтому сокращаем объём трафика и используем
+		// GETS_OP
 		//
 		struct MC_OP ops[kcount] = {};
 		u16 ocount = memcached_gets_op (_config, keys, ops);
 		assert (ocount == kcount);
 
 		//
-		// Версии объектов (даже если объект помечен как удалённый или имеет
-		// истёкший срок жизни всё равно нам нужно использовать его версию,
-		// чтобы гарантировать, что новая версия корректно заменит имеющуюся
-		// откуда бы она не была получена)
+		// Версии объектов
+		//
+		// Даже если объект помечен как удалённый или имеет истёкший срок жизни
+		// всё равно нам нужно использовать его версию, чтобы гарантировать, что
+		// новая версия корректно заменит имеющуюся откуда бы она не была получена.
+		// И только если объекта нет, то это значит, что его нет ни на одном
+		// шарде и можно начать отсчёт версий заново
 		//
 		u64 versions[ocount] = {};
 		for (u16 i = 0; i < ocount; ++i)
@@ -4036,13 +4201,26 @@ memcached_set (const struct MC_Config* _config, struct MC_Param* _param, struct 
 		//
 		// Формируем ответ клиенту
 		//
+		u32 hits   = 0;
+		u32 misses = 0;
 		for (u16 i = 0; i < rcount; ++i)
 		{
 			if (results[i] > 0)
+			{
 				MC_ADD_IOV_LIT_NR (_param->noreply, g_STORED, _wbuf);
+				++hits;
+			}
 			else
+			{
 				MC_ADD_IOV_LIT_NR (_param->noreply, g_NOT_STORED, _wbuf);
+				++misses;
+			}
 		}
+
+		//
+		// Результат замеров
+		//
+		MEMCACHED_STAT_STOP (_config->statbase, STAT_SET, hits, misses);
 	}
 	MC_CATCH_SAY_AND_RELEASE_ERROR (_param->noreply, g_SERVER_ERROR, _wbuf);
 }
@@ -4056,6 +4234,7 @@ memcached_add (const struct MC_Config* _config, struct MC_Param* _param, struct 
 
 	@try
 	{
+		STAT_START (_config->statbase, true);
 		CHECK_VLEN (_param->bytes);
 
 		const u8* keys = memcached_keysparse (_param);
@@ -4097,13 +4276,23 @@ memcached_add (const struct MC_Config* _config, struct MC_Param* _param, struct 
 		u16 rcount = memcached_store (_config, akcount, nos, results);
 		assert (rcount == akcount);
 
+		u32 hits   = 0;
+		u32 misses = 0;
 		for (u16 i = 0; i < rcount; ++i)
 		{
 			if (results[i] > 0)
+			{
 				MC_ADD_IOV_LIT_NR (_param->noreply, g_STORED, _wbuf);
+				++hits;
+			}
 			else
+			{
 				MC_ADD_IOV_LIT_NR (_param->noreply, g_NOT_STORED, _wbuf);
+				++misses;
+			}
 		}
+
+		MEMCACHED_STAT_STOP (_config->statbase, STAT_ADD, hits, misses);
 	}
 	MC_CATCH_SAY_AND_RELEASE_ERROR (_param->noreply, g_SERVER_ERROR, _wbuf);
 }
@@ -4117,6 +4306,7 @@ memcached_replace (const struct MC_Config* _config, struct MC_Param* _param, str
 
 	@try
 	{
+		STAT_START (_config->statbase, true);
 		CHECK_VLEN (_param->bytes);
 
 		const u8* keys = memcached_keysparse (_param);
@@ -4154,13 +4344,23 @@ memcached_replace (const struct MC_Config* _config, struct MC_Param* _param, str
 		u16 rcount = memcached_store (_config, akcount, nos, results);
 		assert (rcount == akcount);
 
+		u32 hits   = 0;
+		u32 misses = 0;
 		for (u16 i = 0; i < rcount; ++i)
 		{
 			if (results[i] > 0)
+			{
 				MC_ADD_IOV_LIT_NR (_param->noreply, g_STORED, _wbuf);
+				++hits;
+			}
 			else
+			{
 				MC_ADD_IOV_LIT_NR (_param->noreply, g_NOT_STORED, _wbuf);
+				++misses;
+			}
 		}
+
+		MEMCACHED_STAT_STOP (_config->statbase, STAT_REPLACE, hits, misses);
 	}
 	MC_CATCH_SAY_AND_RELEASE_ERROR (_param->noreply, g_SERVER_ERROR, _wbuf);
 }
@@ -4174,6 +4374,7 @@ memcached_cas (const struct MC_Config* _config, struct MC_Param* _param, struct 
 
 	@try
 	{
+		STAT_START (_config->statbase, true);
 		CHECK_VLEN (_param->bytes);
 
 		const u8* keys = memcached_keysparse (_param);
@@ -4217,13 +4418,23 @@ memcached_cas (const struct MC_Config* _config, struct MC_Param* _param, struct 
 		u16 rcount = memcached_store (_config, akcount, nos, results);
 		assert (rcount == akcount);
 
+		u32 hits   = 0;
+		u32 misses = 0;
 		for (u16 i = 0; i < rcount; ++i)
 		{
 			if (results[i] > 0)
+			{
 				MC_ADD_IOV_LIT_NR (_param->noreply, g_STORED, _wbuf);
+				++hits;
+			}
 			else
+			{
 				MC_ADD_IOV_LIT_NR (_param->noreply, g_NOT_STORED, _wbuf);
+				++misses;
+			}
 		}
+
+		MEMCACHED_STAT_STOP (_config->statbase, STAT_CAS, hits, misses);
 	}
 	MC_CATCH_SAY_AND_RELEASE_ERROR (_param->noreply, g_SERVER_ERROR, _wbuf);
 }
@@ -4237,6 +4448,7 @@ memcached_append (const struct MC_Config* _config, struct MC_Param* _param, i8 _
 
 	@try
 	{
+		STAT_START (_config->statbase, true);
 		CHECK_VLEN (_param->bytes);
 
 		const u8* keys = memcached_keysparse (_param);
@@ -4290,13 +4502,23 @@ memcached_append (const struct MC_Config* _config, struct MC_Param* _param, i8 _
 		u16 rcount = memcached_store (_config, ocount, nos, results);
 		assert (rcount == ocount);
 
+		u32 hits   = 0;
+		u32 misses = 0;
 		for (u16 i = 0; i < rcount; ++i)
 		{
 			if (results[i] > 0)
+			{
 				MC_ADD_IOV_LIT_NR (_param->noreply, g_STORED, _wbuf);
+				++hits;
+			}
 			else
+			{
 				MC_ADD_IOV_LIT_NR (_param->noreply, g_NOT_STORED, _wbuf);
+				++misses;
+			}
 		}
+
+		MEMCACHED_STAT_STOP (_config->statbase, STAT_APPEND, hits, misses);
 	}
 	MC_CATCH_SAY_AND_RELEASE_ERROR (_param->noreply, g_SERVER_ERROR, _wbuf);
 }
@@ -4310,6 +4532,8 @@ memcached_inc (const struct MC_Config* _config, struct MC_Param* _param, i8 _sig
 
 	@try
 	{
+		STAT_START (_config->statbase, true);
+
 		const u8* keys = memcached_keysparse (_param);
 		u16 kcount = memcached_keyscount (keys);
 		if (kcount != 1)
@@ -4368,6 +4592,8 @@ memcached_inc (const struct MC_Config* _config, struct MC_Param* _param, i8 _sig
 		u16 rcount = memcached_store (_config, ocount, nos, results);
 		assert (rcount == ocount);
 
+		u32 hits   = 0;
+		u32 misses = 0;
 		for (u16 i = 0; i < rcount; ++i)
 		{
 			if (results[i] > 0)
@@ -4375,12 +4601,16 @@ memcached_inc (const struct MC_Config* _config, struct MC_Param* _param, i8 _sig
 				if (!_param->noreply)
 					net_add_iov (_wbuf, values[i].ptr, tbuf_len (&values[i]));
 				MC_ADD_IOV_LIT_NR (_param->noreply, g_CRLF, _wbuf);
+				++hits;
 			}
 			else
 			{
 				MC_ADD_IOV_LIT_NR (_param->noreply, g_NOT_STORED, _wbuf);
+				++misses;
 			}
 		}
+
+		MEMCACHED_STAT_STOP (_config->statbase, STAT_INC, hits, misses);
 	}
 	MC_CATCH_SAY_AND_RELEASE_ERROR (_param->noreply, g_SERVER_ERROR, _wbuf);
 }
@@ -4394,6 +4624,8 @@ memcached_touch (const struct MC_Config* _config, struct MC_Param* _param, struc
 
 	@try
 	{
+		STAT_START (_config->statbase, true);
+
 		const u8* keys = memcached_keysparse (_param);
 		u16 kcount = memcached_keyscount (keys);
 		if (kcount != 1)
@@ -4425,13 +4657,23 @@ memcached_touch (const struct MC_Config* _config, struct MC_Param* _param, struc
 		u16 rcount = memcached_store (_config, ocount, nos, results);
 		assert (rcount == ocount);
 
+		u32 hits   = 0;
+		u32 misses = 0;
 		for (u16 i = 0; i < rcount; ++i)
 		{
 			if (results[i] > 0)
+			{
 				MC_ADD_IOV_LIT_NR (_param->noreply, g_TOUCHED, _wbuf);
+				++hits;
+			}
 			else
+			{
 				MC_ADD_IOV_LIT_NR (_param->noreply, g_NOT_STORED, _wbuf);
+				++misses;
+			}
 		}
+
+		MEMCACHED_STAT_STOP (_config->statbase, STAT_TOUCH, hits, misses);
 	}
 	MC_CATCH_SAY_AND_RELEASE_ERROR (_param->noreply, g_SERVER_ERROR, _wbuf);
 }
@@ -4445,6 +4687,8 @@ memcached_del (const struct MC_Config* _config, struct MC_Param* _param, struct 
 
 	@try
 	{
+		STAT_START (_config->statbase, true);
+
 		const u8* keys = memcached_keysparse (_param);
 		u16 kcount = memcached_keyscount (keys);
 		if (kcount != 1)
@@ -4480,13 +4724,23 @@ memcached_del (const struct MC_Config* _config, struct MC_Param* _param, struct 
 		u16 rcount = memcached_store (_config, akcount, nos, results);
 		assert (rcount == akcount);
 
+		u32 hits   = 0;
+		u32 misses = 0;
 		for (u16 i = 0; i < rcount; ++i)
 		{
 			if (results[i] > 0)
+			{
 				MC_ADD_IOV_LIT_NR (_param->noreply, g_DELETED, _wbuf);
+				++hits;
+			}
 			else
+			{
 				MC_ADD_IOV_LIT_NR (_param->noreply, g_NOT_STORED, _wbuf);
+				++misses;
+			}
 		}
+
+		MEMCACHED_STAT_STOP (_config->statbase, STAT_DEL, hits, misses);
 	}
 	MC_CATCH_SAY_AND_RELEASE_ERROR (_param->noreply, g_SERVER_ERROR, _wbuf);
 }
@@ -4500,6 +4754,8 @@ memcached_get (const struct MC_Config* _config, struct MC_Param* _param, i8 _nov
 
 	@try
 	{
+		STAT_START (_config->statbase, true);
+
 		const u8* keys = memcached_keysparse (_param);
 		u16 kcount = memcached_keyscount (keys);
 		if (kcount == 0)
@@ -4510,13 +4766,25 @@ memcached_get (const struct MC_Config* _config, struct MC_Param* _param, i8 _nov
 		u16 ocount = memcached_gets (_config, keys, oos);
 		assert (ocount == kcount);
 
+		u32 hits   = 0;
+		u32 misses = 0;
 		for (u16 i = 0; i < ocount; ++i)
 		{
 			if (oos[i] && !mc_o_deleted (oos[i]) && !mc_o_expired (oos[i]))
+			{
 				mc_o_write (oos[i], _nover, _wbuf);
+				++hits;
+
+				continue;
+			}
+
+			++misses;
 		}
 
 		MC_ADD_IOV_LIT (g_END, _wbuf);
+
+		stat_aggregate_static (_config->statbase, STAT_GET_KEYS, kcount);
+		MEMCACHED_STAT_STOP (_config->statbase, STAT_GET, hits, misses);
 	}
 	MC_CATCH_SAY_AND_RELEASE_ERROR (false, g_SERVER_ERROR, _wbuf);
 }
@@ -4530,6 +4798,8 @@ memcached_gat (const struct MC_Config* _config, struct MC_Param* _param, i8 _nov
 
 	@try
 	{
+		STAT_START (_config->statbase, true);
+
 		const u8* keys = memcached_keysparse (_param);
 		u16 kcount = memcached_keyscount (keys);
 		if (kcount == 0)
@@ -4556,13 +4826,25 @@ memcached_gat (const struct MC_Config* _config, struct MC_Param* _param, i8 _nov
 		u16 rcount = memcached_store (_config, ocount, nos, results);
 		assert (rcount == ocount);
 
+		u32 hits   = 0;
+		u32 misses = 0;
 		for (u16 i = 0; i < rcount; ++i)
 		{
 			if (nos[i] && (results[i] > 0))
+			{
 				mc_o_write (nos[i], _nover, _wbuf);
+				++hits;
+
+				continue;
+			}
+
+			++misses;
 		}
 
 		MC_ADD_IOV_LIT (g_END, _wbuf);
+
+		stat_aggregate_static (_config->statbase, STAT_GAT_KEYS, kcount);
+		MEMCACHED_STAT_STOP (_config->statbase, STAT_GAT, hits, misses);
 	}
 	MC_CATCH_SAY_AND_RELEASE_ERROR (false, g_SERVER_ERROR, _wbuf);
 }
@@ -5043,7 +5325,8 @@ memcached_config_reload (struct octopus_cfg* _old _unused_, struct octopus_cfg* 
 	assert (_new);
 
 	//
-	// Останавливаем акцепторы и очищаем предыдущую конфигурацию, если нужно
+	// Останавливаем акцепторы, отключаем статистику и очищаем предыдущую
+	// конфигурацию, если нужно
 	//
 	memcached_config_free ();
 
@@ -5144,6 +5427,15 @@ memcached_config_reload (struct octopus_cfg* _old _unused_, struct octopus_cfg* 
 			g_mc_config[i] = memcached_config_new ((*p)->algo, (*p)->read_only, (*p)->leader_only,
 													tbuf_len (&sids)/sizeof (u16), (u16*)sids.ptr,
 													tbuf_len (&sids_ext)/sizeof (u16), (u16*)sids_ext.ptr);
+
+			//
+			// Статистика по мемкэшу всегда привязана к идентификатору мастер-шарда
+			//
+			{
+				char buf[128];
+				snprintf (buf, sizeof (buf) - 1, "memcached_%"PRIu16, g_mc_config[i]->sids[0]);
+				g_mc_config[i]->statbase = stat_register_static (buf, g_memcached_statnames, nelem (g_memcached_statnames));
+			}
 
 			//
 			// Запускаем нить приёма входящих соединений для данной конфигурации

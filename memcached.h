@@ -34,6 +34,11 @@ struct MC_Config
 	struct Fiber* acceptor;
 
 	/**
+	 * @brief Статистика
+	 */
+	int statbase;
+
+	/**
 	 * @brief Алгоритм отнесения объекта к шарду
 	 */
 	int algo;
