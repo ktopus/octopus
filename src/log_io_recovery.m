@@ -247,34 +247,36 @@ rcvr_send (struct iproto_egress* _peer, const struct iproto* _msg, const struct 
  * @brief Вывести информацию о шарде из таблицы в заданный буфер
  */
 static void
-rcvr_route_info (struct tbuf* _out, const struct Route* _route, const char* _pfx, const char* _dlm, const char* _sfx)
+rcvr_route_info (struct tbuf* _out, const struct Route* _route, u8 _ind)
 {
-	assert (_out && _route && _pfx && _dlm && _sfx);
+	assert (_out && _route);
+
+	const char* ind = indent (_ind, IFMT_YAML);
 
 	if (_route->shard)
-		tbuf_printf (_out, "%srefs%s%d%s", _pfx, _dlm, [_route->shard refs], _sfx);
-	tbuf_printf (_out, "%sstate%s", _pfx, _dlm);
+		tbuf_printf (_out, "%srefs: %d"CRLF, ind, [_route->shard refs]);
+	tbuf_printf (_out, "%sstate: ", ind);
 	if (_route->shard && ![_route->shard executor])
 		tbuf_append_lit (_out, "DUMMY");
 	else if (_route->shard)
 		tbuf_append_lit (_out, shard_state_a ([[_route->shard executor] state]));
 	else
 		tbuf_append_lit (_out, "NOT LOCAL SHARD");
-	tbuf_append_lit (_out, _sfx);
+	tbuf_append_lit (_out, CRLF);
 
 	if (_route->proxy && !_route->shard)
 	{
-		tbuf_printf (_out, "%sproxy%sALL%s", _pfx, _dlm, _sfx);
-		tbuf_printf (_out, "%sproxy_to%s'%s'%s", _pfx, _dlm, net_sin_name (&_route->proxy->ts.daddr), _sfx);
+		tbuf_printf (_out, "%sproxy: ALL"CRLF, ind);
+		tbuf_printf (_out, "%sproxy_to: '%s'"CRLF, ind, net_sin_name (&_route->proxy->ts.daddr));
 	}
 	else if (_route->proxy && _route->shard)
 	{
-		tbuf_printf (_out, "%sproxy%sUPDATE%s", _pfx, _dlm, _sfx);
-		tbuf_printf (_out, "%sproxy_to%s'%s'%s", _pfx, _dlm, net_sin_name (&_route->proxy->ts.daddr), _sfx);
+		tbuf_printf (_out, "%sproxy: UPDATE"CRLF, ind);
+		tbuf_printf (_out, "%sproxy_to: '%s'"CRLF, ind, net_sin_name (&_route->proxy->ts.daddr));
 	}
 	else
 	{
-		tbuf_printf (_out, "%sproxy%sNOTHING%s", _pfx, _dlm, _sfx);
+		tbuf_printf (_out, "%sproxy: NOTHING"CRLF, ind);
 	}
 }
 
@@ -857,12 +859,13 @@ void
 rcvr_shard_info (struct tbuf* _out)
 {
 	tbuf_printf (_out, "shards:" CRLF);
+
 	for (u16 i = 0; i < MAX_SHARDS; ++i)
 	{
 		if (g_shards[i].shard || g_shards[i].proxy)
 		{
 			tbuf_printf (_out, "  - shard: %"PRIu16 CRLF, i);
-			rcvr_route_info (_out, &g_shards[i], "    ", ": ", CRLF);
+			rcvr_route_info (_out, &g_shards[i], 2);
 		}
 	}
 }
@@ -872,6 +875,9 @@ rcvr_info (struct tbuf* _out, const char* _what)
 {
 	assert (_out);
 
+	const char* ind1  = indent (1, IFMT_YAML);
+	const char* ind2 = indent (2, IFMT_YAML);
+
 	if (!_what)
 	{
 		u64 slab_bytes_used;
@@ -879,31 +885,31 @@ rcvr_info (struct tbuf* _out, const char* _what)
 		slab_total_stat (&slab_bytes_used, &slab_items);
 
 		tbuf_printf (_out, "info:"CRLF);
-		tbuf_printf (_out, "  version: '%s'"CRLF, octopus_version ());
-		tbuf_printf (_out, "  config: '%s'"CRLF, cfg_filename);
-		tbuf_printf (_out, "  pid: %i"CRLF, getpid ());
-		tbuf_printf (_out, "  time: %"PRIu32 CRLF, (u32)ev_now ());
-		tbuf_printf (_out, "  uptime: %i"CRLF, tnt_uptime ());
-		tbuf_printf (_out, "  pointer_size: %zu"CRLF, sizeof (void*)*8/*bits*/);
-		tbuf_printf (_out, "  hostname: '%s'"CRLF, cfg.hostname);
-		tbuf_printf (_out, "  slab_bytes_used: %"PRIu64 CRLF, slab_bytes_used);
-		tbuf_printf (_out, "  slab_items: %"PRIu64 CRLF, slab_items);
-		tbuf_printf (_out, "  mode: %s"CRLF, rcvr_mode_a (rcvr_mode ()));
-		tbuf_printf (_out, "  lsn: %"PRIu64 CRLF, rcvr_lsn ());
+		tbuf_printf (_out, "%sversion: '%s'"            CRLF, ind1, octopus_version ());
+		tbuf_printf (_out, "%sconfig: '%s'"             CRLF, ind1, cfg_filename);
+		tbuf_printf (_out, "%spid: %i"                  CRLF, ind1, getpid ());
+		tbuf_printf (_out, "%stime: %"PRIu32            CRLF, ind1, (u32)ev_now ());
+		tbuf_printf (_out, "%suptime: %i"               CRLF, ind1, tnt_uptime ());
+		tbuf_printf (_out, "%spointer_size: %zu"        CRLF, ind1, sizeof (void*)*8/*bits*/);
+		tbuf_printf (_out, "%shostname: '%s'"           CRLF, ind1, cfg.hostname);
+		tbuf_printf (_out, "%sslab_bytes_used: %"PRIu64 CRLF, ind1, slab_bytes_used);
+		tbuf_printf (_out, "%sslab_items: %"PRIu64      CRLF, ind1, slab_items);
+		tbuf_printf (_out, "%smode: %s"                 CRLF, ind1, rcvr_mode_a (rcvr_mode ()));
+		tbuf_printf (_out, "%slsn: %"PRIu64             CRLF, ind1, rcvr_lsn ());
 
-		tbuf_printf (_out, "  shards:" CRLF);
+		tbuf_printf (_out, "%sshards:" CRLF, ind1);
 		for (u16 i = 0; i < MAX_SHARDS; ++i)
 		{
 			if (g_shards[i].shard || g_shards[i].proxy)
 			{
-				tbuf_printf (_out, "    - shard: %"PRIu16 CRLF, i);
-				rcvr_route_info (_out, &g_shards[i], "      ", ": ", CRLF);
+				tbuf_printf (_out, "%s- shard: %"PRIu16 CRLF, ind2, i);
+				rcvr_route_info (_out, &g_shards[i], 3);
 
 				if (g_shards[i].shard)
 				{
-					[g_shards[i].shard info:_out pfx:"      " dlm:": " sfx:CRLF];
+					[g_shards[i].shard info:_out ind:3];
 					if ([g_shards[i].shard executor])
-						[[g_shards[i].shard executor] info:_out pfx:"      " dlm:": " sfx:CRLF];
+						[[g_shards[i].shard executor] info:_out ind:3];
 				}
 			}
 		}
@@ -2572,8 +2578,6 @@ rcvr_shard_alter_force_cb (struct netmsg_head* _wbuf, struct iproto* _req)
  * запросы на чтение могут выполняться и к репликам. В случае RAFT репликации
  * это практически эквивалентно запросу к лидеру, однако в случае POR репликации
  * это может оказаться не так.
- *
- * @todo Дать возможность клиентам задавать список интересующих их шардов.
  */
 static void
 rcvr_route_cb (struct netmsg_head* _wbuf, struct iproto* _req)

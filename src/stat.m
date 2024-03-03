@@ -939,7 +939,7 @@ qsort_accum_compare (const void* _a, const void* _b)
  * @brief Вывод списка переменных в заданный буфер
  */
 static void
-stat_accum_print (ev_tstamp _dtime, struct stat_accum* _sa, struct tbuf* _out)
+stat_accum_info (struct tbuf* _out, u8 _indent, u8 _fmt, ev_tstamp _dtime, struct stat_accum* _sa)
 {
 	assert (_sa);
 	assert (_out);
@@ -969,32 +969,21 @@ stat_accum_print (ev_tstamp _dtime, struct stat_accum* _sa, struct tbuf* _out)
 	//
 	// Выводим отсортированные переменные в буфер
 	//
-	// Для имён переменных используем общий буфер, чтобы минимизировать
-	// перераспределение памяти
-	//
-	struct tbuf name = TBUF (NULL, 0, fiber->pool);
 	for (avp = accums; avp < (accums + accumn); ++avp)
 	{
 		struct accum* av = *avp;
 		assert ((av->type != SACC_UNDEFINED) && (av->cnt > 0));
 
-		//
-		// Добавляем двоеточие к имени переменной, чтобы при выводе выровнять
-		// его вместе с двоеточием
-		//
-		tbuf_printf (&name, "%.*s:", av->name->len, av->name->str);
-
 		if (av->type == SACC_ACCUM)
 		{
-			tbuf_printf(_out, "  %-25.*s {", tbuf_len (&name), (char*)name.ptr);
-
-			bool first = true;
-			tbuf_printf (_out, "%scnt: %"PRIu32, COMMA (first), av->cnt);
-			tbuf_printf (_out, "%ssum: %.3f"   , COMMA (first), av->sum);
-			tbuf_printf (_out, "%scntps: %.3f" , COMMA (first), av->cnt/_dtime);
-			tbuf_printf (_out, "%ssumps: %.3f" , COMMA (first), av->sum/_dtime);
-
-			tbuf_printf (_out, " }\r\n");
+			if (_fmt == IFMT_YAML)
+				tbuf_printf (_out, "%s%.*s: {cnt:%"PRIu32", sum:%.3f, cntps:%.3f, sumps:%.3f}"CRLF,
+							 indent (_indent, _fmt), av->name->len, av->name->str,
+							 av->cnt, av->sum, av->cnt/_dtime, av->sum/_dtime);
+			else
+				tbuf_printf (_out, "STAT %s%.*s = {cnt:%"PRIu32", sum:%.3f, cntps:%.3f, sumps: %.3f}"CRLF,
+							 indent (_indent, _fmt), av->name->len, av->name->str,
+							 av->cnt, av->sum, av->cnt/_dtime, av->sum/_dtime);
 		}
 		else if (av->type == SACC_AGGREGATE)
 		{
@@ -1004,38 +993,55 @@ stat_accum_print (ev_tstamp _dtime, struct stat_accum* _sa, struct tbuf* _out)
 			double avg, stddev, p68, p95, p99;
 			accum_aggregate_gauss (av, &avg, &stddev, &p68, &p95, &p99);
 
-			tbuf_printf (_out, "  %-25.*s {", tbuf_len(&name), (char*)name.ptr);
-
-			bool first = true;
-			tbuf_printf (_out, "%scnt: %"PRIu32, COMMA (first), av->cnt);
-			tbuf_printf (_out, "%ssum: %.3f"   , COMMA (first), av->sum);
-			tbuf_printf (_out, "%ssum2: %.3f"  , COMMA (first), av->sum2);
-			tbuf_printf (_out, "%smin: %.3f"   , COMMA (first), av->min);
-			tbuf_printf (_out, "%smax: %.3f"   , COMMA (first), av->max);
-			tbuf_printf (_out, "%savg: %.3f"   , COMMA (first), avg);
-			tbuf_printf (_out, "%sdev: %.3f"   , COMMA (first), stddev);
-			tbuf_printf (_out, "%sp68: %.3f"   , COMMA (first), p68);
-			tbuf_printf (_out, "%sp95: %.3f"   , COMMA (first), p95);
-			tbuf_printf (_out, "%sp99: %.3f"   , COMMA (first), p99);
-			tbuf_printf (_out, "%scntps: %.3f" , COMMA (first), av->cnt/_dtime);
-			tbuf_printf (_out, "%ssumps: %.3f" , COMMA (first), av->sum/_dtime);
-
-			tbuf_printf (_out, " }\r\n");
+			if (_fmt == IFMT_YAML)
+				tbuf_printf (_out, "%s%.*s: {cnt:%"PRIu32", sum: %.3f, sum2: %.3f, min: %.3f, max: %.3f, "
+											"avg: %.3f, dev: %.3f, p68: %.3f, p95: %.3f, p99: %.3f, "
+											"cntps: %.3f, sumps: %.3f}"CRLF,
+							 indent (_indent, _fmt), av->name->len, av->name->str, av->cnt, av->sum, av->sum2,
+							 av->min, av->max, avg, stddev, p68, p95, p99, av->cnt/_dtime, av->sum/_dtime);
+			else
+				tbuf_printf (_out, "STAT %s%.*s = {cnt:%"PRIu32", sum: %.3f, sum2: %.3f, min: %.3f, "
+								   "max: %.3f, avg: %.3f, dev: %.3f, p68: %.3f, p95: %.3f, p99: %.3f, "
+								   "cntps: %.3f, sumps: %.3f}"CRLF,
+							 indent (_indent, _fmt), av->name->len, av->name->str, av->cnt, av->sum, av->sum2,
+							 av->min, av->max, avg, stddev, p68, p95, p99, av->cnt/_dtime, av->sum/_dtime);
 		}
 		else
 		{
-			tbuf_printf (_out, "  %-25.*s %.3f\r\n", tbuf_len (&name), (char*)name.ptr, av->sum);
+			if (_fmt == IFMT_YAML)
+				tbuf_printf (_out, "%s%.*s: %.3f"CRLF, indent (_indent, _fmt), av->name->len, av->name->str, av->sum);
+			else
+				tbuf_printf (_out, "STAT %s%.*s = %.3f"CRLF, indent (_indent, _fmt), av->name->len, av->name->str, av->sum);
 		}
-
-		tbuf_reset (&name);
 	}
 }
 
 void
-stat_print (struct tbuf* _out)
+stat_info (struct tbuf* _out, u8 _ind, u8 _fmt, const char* _pfx)
 {
 	//
-	// Распределяем память сразу под максимальное количество блоков
+	// Полная длина префикса (вместе с служебным символом '*')
+	//
+	int  pfxlen = (_pfx) ? strlen (_pfx) : 0;
+
+	//
+	// Отбирать блоки по префиксу или полному совпадению
+	//
+	bool exact = false;
+
+	//
+	// Корректируем длину префикса и условие выборки в зависимости от
+	// наличия символа '*' в конце префикаса
+	//
+	if (pfxlen > 0)
+	{
+		exact = _pfx[pfxlen - 1] != '*';
+		if (!exact)
+			pfxlen -= 1;
+	}
+
+	//
+	// Распределяем память сразу под максимально возможное количество блоков
 	//
 	struct stat_base** bases = palloc (fiber->pool, g_stat_basen*sizeof (struct stat_base*));
 	//
@@ -1059,11 +1065,38 @@ stat_print (struct tbuf* _out)
 	//
 	const char* name_before = NULL;
 	//
-	// Идём по отсортированному списку блоков
+	// Начинаем вывод статистики
 	//
+	if (_fmt == IFMT_YAML)
+		tbuf_printf (_out, "%sstatistics:"CRLF, indent (_ind, _fmt));
+	else
+		tbuf_printf (_out, "STAT %s[statistics]"CRLF, indent (_ind, _fmt));
 	for (int i = 0; i < basen; ++i)
 	{
 		struct stat_base* sb = bases[i];
+
+		//
+		// Пропускаем невалидные блоки
+		//
+		if (!sb->name || (sb->next_free != -2))
+			continue;
+
+		//
+		// Пропускаем блоки, имя которых не соответствует заданному префиксу
+		//
+		if (pfxlen > 0)
+		{
+			if (exact)
+			{
+				if (strcasecmp (_pfx, sb->name) != 0)
+					continue;
+			}
+			else
+			{
+				if ((strlen (sb->name) < pfxlen) || (strncasecmp (_pfx, sb->name, pfxlen) != 0))
+					continue;
+			}
+		}
 
 		//
 		// Если история ещё не заполнена, то ничего не выводим, так как расчёт
@@ -1071,7 +1104,7 @@ stat_print (struct tbuf* _out)
 		// если не накоплена история
 		//
 		if (sb->recordsn < nelem (sb->records))
-			return;
+			continue;
 
 		//
 		// Период сбора статистики в блоке
@@ -1093,16 +1126,16 @@ stat_print (struct tbuf* _out)
 		//
 		if (!name_before || (strcmp (sb->name, name_before) != 0))
 		{
-			if (strcmp (sb->name, "stat") == 0)
-				tbuf_printf (_out, "statistics:\r\n");
+			if (_fmt == IFMT_YAML)
+				tbuf_printf (_out, "%s%s:"CRLF, indent (_ind + 1, _fmt), sb->name);
 			else
-				tbuf_printf (_out, "statistics@%s:\r\n", sb->name);
+				tbuf_printf (_out, "STAT %s[%s]"CRLF, indent (_ind + 1, _fmt), sb->name);
 		}
 
 		//
 		// Выводим переменные блока
 		//
-		stat_accum_print (dtime, &sa, _out);
+		stat_accum_info (_out, _ind + 2, _fmt, dtime, &sa);
 
 		//
 		// Запоминаем имя выведенного блока
@@ -1559,11 +1592,11 @@ stat_lua_callback (int _base, void* _data _unused_)
 	lua_getfield (L, -1, "__get_current__");
 	lua_pushinteger (L, _base);
 	if (lua_pcall (L, 1, 0, top + 1))
-	{
+		{
 		const char* reason = lua_tostring (L, -1);
 		say_error ("%s lua stat callback error ([%d:%s]): %s", __func__, _base,
 				   g_stat_bases[_base].name, reason);
-	}
+		}
 
 	lua_settop (L, top);
 }

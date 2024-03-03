@@ -47,6 +47,13 @@
 
 #include <octopus.h>
 
+/**
+ * @brief Подсказка по командам
+ *
+ * Команда show stat имеет отличный от YAML формат вывода. Это нужно, чтобы
+ * тестировать оба варианта вывода статистики. По умолчанию используется
+ * стандартный формат YAML.
+ */
 static const char help[] =
 	"available commands:" CRLF
 	" - h[elp]" CRLF
@@ -56,7 +63,7 @@ static const char help[] =
 	" - sh[ow] co[nfiguration]" CRLF
 	" - sh[ow] sl[ab]" CRLF
 	" - sh[ow] pa[lloc]" CRLF
-	" - sh[ow] st[at]" CRLF
+	" - sh[ow] st[at] [yaml|stat] [<prefix of stat block>[*]]" CRLF
 	" - sh[ow] sh[ard]" CRLF
 	" - en[able] co[redump]" CRLF
 	" - sa[ve] co[redump]" CRLF
@@ -78,15 +85,19 @@ static const char unknown_command[] = "unknown command. try typing help." CRLF;
 }%%
 
 static void
-start (struct tbuf* _out)
+start (struct tbuf* _out, u8 _fmt)
 {
-	tbuf_printf (_out, "---" CRLF);
+	if (_fmt == IFMT_YAML)
+		tbuf_printf (_out, "---"CRLF);
 }
 
 static void
-end (struct tbuf* _out)
+end (struct tbuf* _out, u8 _fmt)
 {
-	tbuf_printf (_out, "..." CRLF);
+	if (_fmt == IFMT_YAML)
+		tbuf_printf (_out, "..."CRLF);
+	else
+		tbuf_printf (_out, "END"CRLF);
 
 	/* dirty hack to compile with clang */
 	(void)admin_error;
@@ -100,9 +111,9 @@ msg (struct tbuf* _out, const char* _code, const char* _msg)
 	assert (_out);
 	assert (_code);
 
-	start (_out);
+	start (_out, IFMT_YAML);
 	tbuf_printf (_out, "%s%s%s" CRLF, _code, _msg ? ": " : "", _msg ? _msg : "");
-	end (_out);
+	end (_out, IFMT_YAML);
 }
 
 static void
@@ -114,9 +125,9 @@ ok (struct tbuf* _out, const char* _msg)
 static void
 fail (struct tbuf* _out, const struct tbuf* _err)
 {
-	start (_out);
+	start (_out, IFMT_YAML);
 	tbuf_printf (_out, "fail:%.*s" CRLF, (int)tbuf_len(_err), (char*)_err->ptr);
-	end (_out);
+	end (_out, IFMT_YAML);
 }
 
 #if CFG_lua_path
@@ -232,6 +243,8 @@ admin_dispatch (int _fd, struct tbuf* _rbuf)
 	char* strstart = NULL;
 	char* strend = NULL;
 	int info_net = 0;
+	u8 format = IFMT_YAML;
+	u8 stat_prefix = 0;
 	int info_string = 0;
 
 	pe = rbuf_getline (_fd, _rbuf);
@@ -243,13 +256,13 @@ admin_dispatch (int _fd, struct tbuf* _rbuf)
 
 	%%{
 		action show_configuration {
-			start (&out);
+			start (&out, IFMT_YAML);
 			tbuf_append_lit (&out, "configuration:"CRLF);
 
 			char* key;
 			char* value;
 			octopus_cfg_iterator_t* i = octopus_cfg_iterator_init ();
-			while ((key = octopus_cfg_iterator_next (i, &cfg, &value)) != NULL)
+			while ((key = octopus_cfg_iterator_next (i, &cfg, &value)))
 			{
 				if (value)
 				{
@@ -262,55 +275,67 @@ admin_dispatch (int _fd, struct tbuf* _rbuf)
 				}
 			}
 
-			end (&out);
+			end (&out, IFMT_YAML);
 		}
 
 		action show_info {
-			const char* opt = NULL;
+			start (&out, IFMT_YAML);
 			if (info_net)
 			{
-				opt = "net";
+				rcvr_info (&out, "net");
 			}
 			else if (info_string)
 			{
-				struct tbuf opts = TBUF (NULL, 0, fiber->pool);
-				tbuf_append (&opts, strstart, strend - strstart);
-				opt = opts.ptr;
+				char buf[strend - strstart];
+				memcpy (buf, strstart, strend - strstart);
+				buf[strend - strstart] = '\0';
+				rcvr_info (&out, buf);
 			}
-
-			start (&out);
-			rcvr_info (&out, opt);
-			end (&out);
+			else
+			{
+				rcvr_info (&out, NULL);
+			}
+			end (&out, IFMT_YAML);
 		}
 
 		action help {
-			start (&out);
+			start (&out, IFMT_YAML);
 			tbuf_append (&out, help, sizeof (help) - 1);
-			end (&out);
+			end (&out, IFMT_YAML);
 		}
 
 		action show_stat {
-			start (&out);
-			stat_print (&out);
-			end (&out);
+			start (&out, format);
+			if (stat_prefix)
+			{
+				char prefix[strend - strstart + 1];
+				memcpy (prefix, strstart, strend - strstart);
+				prefix[strend - strstart] = '\0';
+				stat_info (&out, 0, format, prefix);
+			}
+			else
+			{
+				stat_info (&out, 0, format, NULL);
+			}
+			end (&out, format);
 		}
 
 		action show_shard {
-			start (&out);
+			start (&out, IFMT_YAML);
 			rcvr_shard_info (&out);
-			end (&out);
+			end (&out, IFMT_YAML);
 		}
 		action lua_exec {
 #if CFG_lua_path
-			start (&out);
+			start (&out, IFMT_YAML);
 			exec_lua (strstart, strend - strstart, &out);
-			end (&out);
+			end (&out, IFMT_YAML);
 #endif
 		}
 		action lua_repl {
 #if CFG_lua_path
 			tbuf_ltrim (_rbuf, pe - (char*)_rbuf->ptr); // trim "exec lua"
-			start (&out);
+			start (&out, IFMT_YAML);
 			tbuf_append_lit (&out, "-- lua repl, type ### to exit" CRLF "> ");
 			fiber_write (_fd, out.ptr, tbuf_len (&out));
 			tbuf_reset (&out);
@@ -327,7 +352,7 @@ admin_dispatch (int _fd, struct tbuf* _rbuf)
 
 				if (strcmp (line, "###") == 0)
 				{
-					end (&out);
+					end (&out, IFMT_YAML);
 					break;
 				}
 
@@ -346,12 +371,12 @@ admin_dispatch (int _fd, struct tbuf* _rbuf)
 		}
 
 		action mod_exec {
-			start (&out);
+			start (&out, IFMT_YAML);
 			if (module(NULL)->exec)
 				module(NULL)->exec (strstart, strend - strstart, &out);
 			else
 				tbuf_printf (&out, "unimplemented" CRLF);
-			end (&out);
+			end (&out, IFMT_YAML);
 		}
 
 		action reload_configuration {
@@ -410,34 +435,41 @@ admin_dispatch (int _fd, struct tbuf* _rbuf)
 		slab = "sl"("a"("b")?)?;
 		snapshot = "sn"("a"("p"("s"("h"("o"("t")?)?)?)?)?)?;
 		stat = "st"("a"("t")?)?;
-		string = [^\r\n]+ >{strstart = p;}  %{strend = p;};
+		string = [^\r\n]+ >{strstart = p;} %{ strend = p; };
 		net = "n"("e"("t")?)? %{ info_net = 1;};
 
 		info_string = string %{ info_string = 1;};
-		info_option = (" "+ (net | info_string))?;
+		info_opt = (" "+ (net | info_string))?;
+
+		format_yaml = "yaml" %{ format = IFMT_YAML; };
+		format_stat = "stat" %{ format = IFMT_STAT; };
+		format_opt = (" "+ (format_yaml | format_stat))?;
+
+		st_prefix_opt = (" "+ string)? %{ stat_prefix = 1; };
+		stat_opt = format_opt st_prefix_opt;
 
 		commands = (
-			help                        %help                                                   |
-			exit                        %{ return 0; }                                          |
-			show " " + info info_option %show_info                                              |
-			show " " + fiber            %{ start(&out); fiber_info (&out); end (&out); }        |
-			show " " + configuration    %show_configuration                                     |
-			show " " + slab             %{ start (&out); slab_stat (&out); end (&out); }        |
-			show " " + palloc           %{ start (&out); palloc_stat_info (&out); end (&out); } |
-			show " " + stat             %show_stat                                              |
-			show " " + shard            %show_shard                                             |
-			enable " " + coredump       %{ maximize_core_rlimit (); ok (&out, NULL); }          |
-			save " " + coredump         %save_core                                              |
-			save " " + snapshot		    %save_snapshot                                          |
-			incr " " + log         	    %{log_level (&out, "ALL", NULL, 1); }                   |
-			decr " " + log         	    %{log_level (&out, "ALL", NULL, -1); }                  |
-			incr " " + log " " + string %{log_level (&out, strstart, strend, 1); }              |
-			decr " " + log " " + string %{log_level (&out, strstart, strend, -1); }             |
-			exec " " + mod " " + string %mod_exec                                               |
-			exec " " + lua " " + string %lua_exec                                               |
-			exec " " + lua              %lua_repl                                               |
-			check " " + slab            %{ slab_validate (); ok (&out, NULL); }                 |
-			reload " " + configuration  %reload_configuration
+			help                      %help                                                                         |
+			exit                      %{ return 0; }                                                                |
+			show " "+ info info_opt   %show_info                                                                    |
+			show " "+ fiber           %{ start (&out, IFMT_YAML); fiber_info (&out); end (&out, IFMT_YAML); }       |
+			show " "+ configuration   %show_configuration                                                           |
+			show " "+ slab            %{ start (&out, IFMT_YAML); slab_stat (&out); end (&out, IFMT_YAML); }        |
+			show " "+ palloc          %{ start (&out, IFMT_YAML); palloc_stat_info (&out); end (&out, IFMT_YAML); } |
+			show " "+ stat stat_opt   %show_stat                                                                    |
+			show " "+ shard           %show_shard                                                                   |
+			enable " "+ coredump      %{ maximize_core_rlimit (); ok (&out, NULL); }                                |
+			save " "+ coredump        %save_core                                                                    |
+			save " "+ snapshot		  %save_snapshot                                                                |
+			incr " "+ log         	  %{log_level (&out, "ALL", NULL, 1); }                                         |
+			decr " "+ log         	  %{log_level (&out, "ALL", NULL, -1); }                                        |
+			incr " "+ log " "+ string %{log_level (&out, strstart, strend, 1); }                                    |
+			decr " "+ log " "+ string %{log_level (&out, strstart, strend, -1); }                                   |
+			exec " "+ mod " "+ string %mod_exec                                                                     |
+			exec " "+ lua " "+ string %lua_exec                                                                     |
+			exec " "+ lua             %lua_repl                                                                     |
+			check " "+ slab           %{ slab_validate (); ok (&out, NULL); }                                       |
+			reload " "+ configuration %reload_configuration
 		);
 
 		main := space* commands <: space* eol;
@@ -451,9 +483,9 @@ admin_dispatch (int _fd, struct tbuf* _rbuf)
 
 	if (p != pe)
 	{
-		start (&out);
+		start (&out, IFMT_YAML);
 		tbuf_append (&out, unknown_command, sizeof (unknown_command) - 1);
-		end (&out);
+		end (&out, IFMT_YAML);
 	}
 
 	return fiber_write (_fd, out.ptr, tbuf_len (&out));

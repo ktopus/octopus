@@ -178,7 +178,7 @@ union iproto_any_header {
 	_(ERR_CODE_NODE_IS_NOT_LOCKED,    0x00000501, "node isn't locked") \
 	_(ERR_CODE_NODE_IS_LOCKED,        0x00000601, "node is locked") \
 	_(ERR_CODE_MEMORY_ISSUE,          0x00000701, "some memory issues") \
-	_(ERR_CODE_BAD_INTEGRITY,         0x00000802, "bad graph integrity") \
+	_(ERR_CODE_BAD_INTEGRITY,         0x00000802, "bad integrity") \
 	_(ERR_CODE_UNSUPPORTED_COMMAND,   0x00000a02, "unsupported command") \
 	/* gap due to silverproxy */					\
 	_(ERR_CODE_CANNOT_REGISTER,       0x00001801, "can't register new user") \

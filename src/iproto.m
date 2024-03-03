@@ -128,9 +128,14 @@ static int
 iproto_wait4alter (u16 _sid, ev_tstamp _timeout, int _flags)
 {
 	//
+	// Принудительно обновляем время для вычисления точной задержки
+	//
+	ev_now_update ();
+
+	//
 	// Время, до которого будем ждать доступность шарда
 	//
-	ev_tstamp deadline = ev_now () + _timeout;
+	ev_tstamp deadline = ev_now () + _timeout + BACKEND_MINTIME;
 
 	//
 	// Если шард не существует, то и ждать нечего. Разрешаем выполнение

@@ -169,7 +169,32 @@ typedef int64_t i64;
 })
 #endif
 
+/**
+ * @name Форматы вывода информации в текстовом виде
+ */
+/** @{*/
+/**
+ * @brief Вывод в формате YAML
+ */
+#define IFMT_YAML (0)
+
+/**
+ * @brief Вывод в формате STAT
+ *
+ * В начале каждой строки идёт ключевое слово STAT, за которым следует вывод
+ * данных, а в конце --- END.
+ */
+#define IFMT_STAT (1)
+
+/**
+ * @brief Разделение строк при передаче клиенту по протоколу telnet
+ */
 #define CRLF "\r\n"
+
+/**
+ * @brief Строка, соответствующая заданному отступу в соответствии с форматом
+ */
+const char* indent (u8 _ind, u8 _fmt);
 
 #ifdef GCC
 # define FORMAT_PRINTF gnu_printf

@@ -11,6 +11,7 @@ require 'pathname'
 require 'yaml'
 
 require 'tinyrake'
+require 'octopus'
 
 ##
 # Доопределяем для класса Pathname оператор добавления нового
@@ -100,6 +101,8 @@ def shard_info_show(addr, adm_port, shard, instance)
 	TCPSocket.open(addr, adm_port) do |s|
 		s.puts "sh in"
 		s.puts "quit"
+		s.flush
+
 		info = YAML.load(s.read)
 
 		#
@@ -118,6 +121,9 @@ def shard_info_show(addr, adm_port, shard, instance)
 				if x['shard'] == shard
 					found = true
 					puts "#{instance}['info']['mode'] = #{info['info']['mode']}"
+					if x['module']
+						puts "#{instance}['info']['shards'][#{shard}]['module'] = #{x['module']}"
+					end
 					puts "#{instance}['info']['shards'][#{shard}]['state'] = #{x['state']}"
 					if x['proxy_to']
 						puts "#{instance}['info']['shards'][#{shard}]['proxy'] = #{x['proxy']}"
@@ -151,6 +157,8 @@ def shard_commit_ssn(addr, adm_port, shard)
 	TCPSocket.open(addr, adm_port) do |s|
 		s.puts "sh in"
 		s.puts "quit"
+		s.flush
+
 		info = YAML.load(s.read)
 
 		#
@@ -160,7 +168,7 @@ def shard_commit_ssn(addr, adm_port, shard)
 			info['info']['shards'].each do |x|
 				if x['shard'] == shard
 					if x['state'] == 'VALID'
-						return x['commit_ssn']
+						return x['commit']['ssn']
 					else
 						return 0
 					end
@@ -179,6 +187,8 @@ def shard_role(addr, adm_port, shard)
 	TCPSocket.open(addr, adm_port) do |s|
 		s.puts "sh in"
 		s.puts "quit"
+		s.flush
+
 		info = YAML.load(s.read)
 
 		#
@@ -208,6 +218,8 @@ def shard_opstate(addr, adm_port, shard)
 	TCPSocket.open(addr, adm_port) do |s|
 		s.puts "sh in"
 		s.puts "quit"
+		s.flush
+
 		info = YAML.load(s.read)
 
 		#
@@ -261,6 +273,7 @@ def reload_config(addr, adm_port, instance)
 	TCPSocket.open(addr, adm_port) do |s|
 		s.puts "reload conf"
 		s.puts "quit"
+		s.flush
 
 		puts "#{instance} configuration reload"
 		puts s.read
@@ -275,6 +288,7 @@ def show_stats(addr, adm_port, instance)
 	TCPSocket.open(addr, adm_port) do |s|
 		s.puts "show stat"
 		s.puts "quit"
+		s.flush
 
 		puts "#{instance} show stat"
 		puts s.read
@@ -393,7 +407,7 @@ class RunEnv < TinyRakeEmbed
 	# переопределить данный метод и добавить к формируемой им строке нужные
 	# данные
 	#
-	def config(object_space = true, hostname = "p01")
+	def config(hostname = "p01")
 		cfg = ""
 
 		#
@@ -420,34 +434,6 @@ class RunEnv < TinyRakeEmbed
 		#
 		cfg << <<~EOD if not $options[:valgrind]
 			logger = "exec cat - >> octopus.log"
-		EOD
-
-		#
-		# Описание конфигурации кластера одинаково на всех инстансах
-		#
-		# Если тест не требует, то не обязательно запускать все
-		# инстансы, достаточно запустить один. Однако в любом случае
-		# должен быть задан hostname иначе инстанс не запустится,
-		# так как без этого не будет работать управление шардами
-		#
-		cfg << <<~EOD
-			hostname = "#{hostname}"
-			peer = [
-			{ name = "p01" addr = "127.0.0.1:23013" feeder_port = 23016 },
-			{ name = "p02" addr = "127.0.0.1:23023" feeder_port = 23026 },
-			{ name = "p03" addr = "127.0.0.1:23033" feeder_port = 23036 }]
-		EOD
-
-		#
-		# Конфигурация нулевой таблицы нулевого шарда для упрощения
-		# тестирования базового функционала
-		#
-		cfg << <<~EOD  if object_space
-			object_space[0].enabled = 1
-			object_space[0].index[0].type   = "HASH"
-			object_space[0].index[0].unique = 1
-			object_space[0].index[0].key_field[0].fieldno = 0
-			object_space[0].index[0].key_field[0].type    = "STR"
 		EOD
 
 		#
@@ -756,7 +742,7 @@ class RunEnv < TinyRakeEmbed
 	#
 	def connect(*args)
 		wait_for "connect to server" do
-			SilverBox.new connect_string, *args
+			Octopus.new connect_string, *args
 		end
 	end
 
@@ -877,7 +863,7 @@ class RunEnv < TinyRakeEmbed
 		#
 		puts 'Errors in octopus.log'
 		puts '====================='
-		puts `grep '[EF]>' octopus.log | sed 's/^[^ ]\\+ [^ ]\\+ [0-9]\\+/---/;s/\\([^ ]\\+\\) \\([_.0-9a-zA-Z]\\+\\):[0-9]\\+ /\\1 \\2:--- /'`
+		puts `grep '[EF]>' octopus.log | grep -v 'Connection refused' | sed 's/^[^ ]\\+ [^ ]\\+ [0-9]\\+/---/;s/\\([^ ]\\+\\) \\([_.0-9a-zA-Z]\\+\\):[0-9]\\+ /\\1 \\2:--- /'`
 		puts
 	end
 

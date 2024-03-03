@@ -53,6 +53,46 @@
 extern ev_io keepalive_ev;
 extern int keepalive_pipe[2];
 
+const char*
+indent (u8 _ind, u8 _fmt _unused_)
+{
+	assert (_ind < 8);
+
+	//
+	// Поскольку глубина отступа у нас величина вполне себе небольшая
+	// и ограниченная, то не мудрим и просто выдаём соответствующую
+	// константную строку
+	//
+	// Считаем, что по правилам формирования отступов у нас сейчас всё
+	// одинаково для всех форматов (два пробела на один отступ)
+	//
+	switch (_ind)
+	{
+		case 7:
+			return "              ";
+
+		case 6:
+			return "            ";
+
+		case 5:
+			return "          ";
+
+		case 4:
+			return "        ";
+
+		case 3:
+			return "      ";
+
+		case 2:
+			return "    ";
+
+		case 1:
+			return "  ";
+	}
+
+	return "";
+}
+
 void
 close_all_xcpt(int fdc, ...)
 {

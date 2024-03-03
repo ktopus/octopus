@@ -116,26 +116,6 @@ struct log_entry;
 		int m_statbase;
 
 		/**
-		 * @brief Время применения последней применённой записи
-		 */
-		ev_tstamp m_apply_ts;
-
-		/**
-		 * @brief Задержка между временем создания и применения записи
-		 */
-		ev_tstamp m_apply_lag;
-
-		/**
-		 * @brief Время последнего коммита
-		 */
-		ev_tstamp m_commit_ts;
-
-		/**
-		 * @brief Задержка между временем создания и коммитом записи
-		 */
-		ev_tstamp m_commit_lag;
-
-		/**
 		 * @brief Накопленная контрольная сумма по всем записям журнала для
 		 *        шарда
 		 */
@@ -385,7 +365,7 @@ struct log_entry;
 	-(void) force_follower;
 	-(void) force_leader;
 	-(u64) snapshot:(XLog*)_snap ssn:(u64)_ssn;
-	-(void) info:(struct tbuf*)_out pfx:(const char*)_pfx dlm:(const char*)_dlm sfx:(const char*)_sfx;
+	-(void) info:(struct tbuf*)_out ind:(u8)_ind;
 	-(void) run;
 	-(void) run:(u8)_peer;
 	-(void) remove;

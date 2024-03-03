@@ -746,7 +746,7 @@ raft_msg_reply_get (struct iproto* _msg)
  *         @a _votes)
  */
 static int
-raft_wait_for_quorum (struct iproto_mbox* _mbox, int _votes, int _quorum,
+raft_wait4quorum (struct iproto_mbox* _mbox, int _votes, int _quorum,
 					  int _count, u64* _max_term)
 {
 	assert (_mbox);
@@ -754,14 +754,19 @@ raft_wait_for_quorum (struct iproto_mbox* _mbox, int _votes, int _quorum,
 	assert ((_quorum - _votes) <= _count);
 
 	//
+	// Принудительно обновляем время для вычисления точной задержки
+	//
+	ev_now_update ();
+
+	//
 	// Время, до которого будем ждать прихода ответов от всех инстансов
 	//
-	ev_tstamp adeadline = ev_now () + cfg.all_replies_delay;
+	ev_tstamp adeadline = ev_now () + cfg.all_replies_delay + BACKEND_MINTIME;
 
 	//
 	// Время, до которого будем ждать набора кворума ответов
 	//
-	ev_tstamp qdeadline = ev_now () + cfg.quorum_replies_delay;
+	ev_tstamp qdeadline = ev_now () + cfg.quorum_replies_delay + BACKEND_MINTIME;
 
 	//
 	// Общее число полученных ответов
@@ -2772,16 +2777,10 @@ raft_log_entry_apply (Raft* _self, struct log_entry* _le)
 		raft_apply (_self, _le->flags, _le->ssn, _le->tag, _le->len, _le->data);
 
 	//
-	// Считаем временные задержки
-	//
-	_self->m_apply_ts  = ev_now ();
-	_self->m_apply_lag = _self->m_apply_ts - _le->tm;
-
-	//
-	// Статистика
+	// Статистика по задержке между созданием записи и её применением к шарду
 	//
 	if (_self->m_statbase > -1)
-		stat_aggregate_static (_self->m_statbase, RAFT_APPLY_LAG, _self->m_apply_lag);
+		stat_aggregate_static (_self->m_statbase, RAFT_APPLY_LAG, ev_now () - _le->tm);
 
 	//
 	// Сдвигаем указатель применённых записей лога
@@ -2885,16 +2884,11 @@ raft_log_entry_commit (Raft* _self, struct log_entry* _le)
 	assert ((_self->m_commited->ssn + 1) == _le->ssn);
 
 	//
-	// Считаем временные задержки
-	//
-	_self->m_commit_ts  = ev_now ();
-	_self->m_commit_lag = _self->m_commit_ts - _le->tm;
-
-	//
-	// Статистика
+	// Статистика по задержке между созданием записи и запуском её применения
+	// к шарду
 	//
 	if (_self->m_statbase > -1)
-		stat_aggregate_static (_self->m_statbase, RAFT_COMMIT_LAG, _self->m_commit_lag);
+		stat_aggregate_static (_self->m_statbase, RAFT_COMMIT_LAG, ev_now () - _le->tm);
 
 	//
 	// Сдвигаем указатель закоммиченных записей лога
@@ -3909,7 +3903,7 @@ raft_log_entry_store (Raft* _self, struct log_entry* _le, u64* _new_term)
 			//
 			_le->waiter = fiber;
 			_le->waitat = __func__;
-			votes = raft_wait_for_quorum (&mbox, votes, quorum, count, &max_term);
+			votes = raft_wait4quorum (&mbox, votes, quorum, count, &max_term);
 			_le->waiter = nil;
 
 			//
@@ -4353,7 +4347,7 @@ raft_request_votes (Raft* _self, int _votes, int _quorum, u64* _max_term)
 	// Ждём дополнительные голоса, если конечно есть шанс их дождаться
 	//
 	if ((_quorum - _votes) <= count)
-		_votes = raft_wait_for_quorum (&mbox, _votes, _quorum, count, _max_term);
+		_votes = raft_wait4quorum (&mbox, _votes, _quorum, count, _max_term);
 
 	//
 	// Вычищаем список ожидания ответов
@@ -5973,26 +5967,6 @@ init_with_id:(u16)_id
 	}
 
 	//
-	// Ни одной записи ещё не было применено
-	//
-	m_apply_ts = 0;
-
-	//
-	// Соответственно и не лагало
-	//
-	m_apply_lag = 0;
-
-	//
-	// Ни одной записи ещё не было закоммичено
-	//
-	m_commit_ts = 0;
-
-	//
-	// Соответственно и не лагало
-	//
-	m_commit_lag = 0;
-
-	//
 	// Контрольные суммы шарда пустые
 	//
 	m_run_crc = 0;
@@ -7219,17 +7193,21 @@ snapshot:(XLog*)_snap ssn:(u64)_ssn;
 }
 
 -(void)
-info:(struct tbuf*)_out pfx:(const char*)_pfx dlm:(const char*)_dlm sfx:(const char*)_sfx
+info:(struct tbuf*)_out ind:(u8)_ind
 {
-	assert (_out && _pfx && _dlm && _sfx);
+	assert (_out);
 
-	u64 apply_ssn     = 0;
-	u16 apply_tag     = 0;
-	u64 commit_ssn    = 0;
-	u16 commit_tag    = 0;
+	u64 apply_ssn      = 0;
+	u16 apply_tag      = 0;
+	ev_tstamp apply_tm = 0.0;
+
+	u64 commit_ssn      = 0;
+	u16 commit_tag      = 0;
+	ev_tstamp commit_tm = 0.0;
+
 	u64 last_ssn      = 0;
 	u16 last_tag      = 0;
-	ev_tstamp last_ts = 0;
+	ev_tstamp last_tm = 0.0;
 	if (!TAILQ_EMPTY (&m_log))
 	{
 		//
@@ -7247,43 +7225,42 @@ info:(struct tbuf*)_out pfx:(const char*)_pfx dlm:(const char*)_dlm sfx:(const c
 		assert (m_applied);
 		apply_ssn = m_applied->ssn;
 		apply_tag = m_applied->tag;
+		apply_tm  = m_applied->tm;
 
 		assert (m_commited);
 		commit_ssn = m_commited->ssn;
 		commit_tag = m_commited->tag;
+		commit_tm  = m_commited->tm;
 
 		assert (le);
 		last_ssn = le->ssn;
 		last_tag = le->tag;
-		last_ts  = le->tm;
+		last_tm  = le->tm;
 	}
+
+	const char* ind = indent (_ind, IFMT_YAML);
 
 	//
 	// Общая информация по шарду
 	//
-	tbuf_printf (_out, "%smodule%s%s%s", _pfx, _dlm, (m_executor ? [m_executor module]->name : "undefined"), _sfx);
-	tbuf_printf (_out, "%smode%s%s%s", _pfx, _dlm, shard_mode_a (m_mode), _sfx);
-	tbuf_printf (_out, "%srole%s%s%s", _pfx, _dlm, shard_role_a (m_role), _sfx);
-	tbuf_printf (_out, "%ssterm%s%"PRIu64"%s", _pfx, _dlm, m_sterm, _sfx);
-	tbuf_printf (_out, "%sterm%s%"PRIu64"%s", _pfx, _dlm, m_term, _sfx);
-	tbuf_printf (_out, "%savailability%s%s%s", _pfx, _dlm, shard_availability_a ([self availability]), _sfx);
-	tbuf_printf (_out, "%sopstate%s%"PRIu8"%s", _pfx, _dlm,  (m_executor ? [m_executor opstate] : 0), _sfx);
-	tbuf_printf (_out, "%slog_size%s%i%s", _pfx, _dlm, m_log_size, _sfx);
-	tbuf_printf (_out, "%sapply_ssn%s%"PRIu64"%s", _pfx, _dlm, apply_ssn, _sfx);
-	tbuf_printf (_out, "%sapply_tag%s%s%s", _pfx, _dlm, xlog_tag_to_a (apply_tag, NULL), _sfx);
-	tbuf_printf (_out, "%scommit_ssn%s%"PRIu64"%s", _pfx, _dlm, commit_ssn, _sfx);
-	tbuf_printf (_out, "%scommit_tag%s%s%s", _pfx, _dlm, xlog_tag_to_a (commit_tag, NULL), _sfx);
-	tbuf_printf (_out, "%slast_ssn%s%"PRIu64"%s", _pfx, _dlm, last_ssn, _sfx);
-	tbuf_printf (_out, "%slast_tag%s%s%s", _pfx, _dlm, xlog_tag_to_a (last_tag, NULL), _sfx);
+	tbuf_printf (_out, "%smodule: %s"          CRLF, ind, (m_executor ? [m_executor module]->name : "undefined"));
+	tbuf_printf (_out, "%smode: %s"            CRLF, ind, shard_mode_a (m_mode));
+	tbuf_printf (_out, "%srole: %s"            CRLF, ind, shard_role_a (m_role));
+	tbuf_printf (_out, "%ssterm: %"PRIu64      CRLF, ind, m_sterm);
+	tbuf_printf (_out, "%sterm: %"PRIu64       CRLF, ind, m_term);
+	tbuf_printf (_out, "%savailability: %s"    CRLF, ind, shard_availability_a ([self availability]));
+	tbuf_printf (_out, "%sopstate: %"PRIu8     CRLF, ind,  (m_executor ? [m_executor opstate] : 0));
+	tbuf_printf (_out, "%slog_size: %i"        CRLF, ind, m_log_size);
 
-	//
-	// ВременнЫе показатели
-	//
-	tbuf_printf (_out, "%sapply_lag%s%.3f%s", _pfx, _dlm, m_apply_lag, _sfx);
-	tbuf_printf (_out, "%sapply_ts%s%.3f%s", _pfx, _dlm, m_apply_ts, _sfx);
-	tbuf_printf (_out, "%scommit_lag%s%.3f%s", _pfx, _dlm, m_commit_lag, _sfx);
-	tbuf_printf (_out, "%scommit_ts%s%.3f%s", _pfx, _dlm, m_commit_ts, _sfx);
-	tbuf_printf (_out, "%slast_ts%s%.3f%s", _pfx, _dlm, last_ts, _sfx);
+	if (apply_ssn > 0)
+		tbuf_printf (_out, "%sapply: {ssn: %"PRIu64", tag:%s, tm:%0.3f}"CRLF,
+					 ind, apply_ssn, xlog_tag_to_a (apply_tag, NULL), apply_tm);
+	if (commit_ssn > 0)
+		tbuf_printf (_out, "%scommit: {ssn: %"PRIu64", tag:%s, tm:%0.3f}"CRLF,
+					 ind, commit_ssn, xlog_tag_to_a (commit_tag, NULL), commit_tm);
+	if (last_ssn > 0)
+		tbuf_printf (_out, "%slast: {ssn: %"PRIu64", tag:%s, tm:%0.3f}"CRLF,
+					 ind, last_ssn, xlog_tag_to_a (last_tag, NULL), last_tm);
 
 	//
 	// Вывод информации о текущем соединении, статусе чтения и состоянии сверки
@@ -7293,28 +7270,35 @@ info:(struct tbuf*)_out pfx:(const char*)_pfx dlm:(const char*)_dlm sfx:(const c
 	{
 		if ((m_mode == SHARD_MODE_POR) && (rcvr_mode () == RCVR_MODE_NORMAL))
 		{
-			tbuf_printf (_out, "%sfeed%s%s%s", _pfx, _dlm, (m_load_from ? "running" : "stopped"), _sfx);
-			tbuf_printf (_out, "%sfeed_from%s'%s'%s", _pfx, _dlm, sintoa (&m_load_from_peer), _sfx);
+			tbuf_printf (_out, "%sfeed: %s"       CRLF, ind, (m_load_from ? "running" : "stopped"));
+			tbuf_printf (_out, "%sfeed_from: '%s'"CRLF, ind, sintoa (&m_load_from_peer));
 		}
 
 		if (!cfg.ignore_run_crc)
-		{
-			tbuf_printf (_out, "%srun_crc_status%s%s%s", _pfx, _dlm, run_crc_status (&m_run_crc_log), _sfx);
-			tbuf_printf (_out, "%srun_crc_lag%s%.3f%s", _pfx, _dlm, run_crc_lag (&m_run_crc_log), _sfx);
-		}
+			tbuf_printf (_out, "%srun_crc_status: %s"CRLF, ind, run_crc_status (&m_run_crc_log));
 	}
 
 	//
 	// Список инстансов шарда
 	//
-	tbuf_printf (_out, "%speers%s[", _pfx, _dlm);
+	tbuf_printf (_out, "%speers: [", ind);
 	for (int i = 0; i < m_peers_count; ++i)
 	{
 		if (i > 0)
 			tbuf_append_lit (_out, ", ");
 		tbuf_printf (_out, "'%s'", cfg_peer_name (m_peers[i]));
 	}
-	tbuf_printf (_out, "]%s", _sfx);
+	tbuf_printf (_out, "]"CRLF);
+
+	//
+	// Статистика по шарду и объекту состояния (если статистика по объекту
+	// состояния имеет имя вида shard_<n>_<type>)
+	//
+	{
+		char buf[128];
+		snprintf (buf, sizeof (buf), "shard_%"PRIu16"*", m_id);
+		stat_info (_out, _ind, IFMT_YAML, buf);
+	}
 }
 
 -(void)

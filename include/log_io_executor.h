@@ -47,7 +47,7 @@
 	-(i8) state;
 	-(u8) opstate;
 	-(void) apply:(u16)_tag len:(u32)_len data:(const void*)_data;
-	-(void) info:(struct tbuf*)_out pfx:(const char*)_pfx dlm:(const char*)_dlm sfx:(const char*)_sfx;
+	-(void) info:(struct tbuf*)_out ind:(u8)_ind;
 	-(u64) snapshot:(XLog*)_snap ssn:(u64)_ssn;
 	-(id) free;
 	/** @}*/
