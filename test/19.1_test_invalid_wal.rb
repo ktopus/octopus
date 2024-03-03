@@ -2,13 +2,12 @@
 # coding: utf-8
 
 $: << File.dirname($0) + '/lib'
-require 'run_env'
-require 'silverbox-log'
+require 'run_env_box'
 
 ##
 # Устанавливаем открытие нового файла журнала через каждые 5 записей
 #
-class Env < RunEnv
+class Env < RunEnvBox
 	def config
 		super + <<~EOD
 			rows_per_wal = 5

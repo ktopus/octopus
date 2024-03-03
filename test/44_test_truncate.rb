@@ -2,8 +2,7 @@
 # encoding: utf-8
 
 $: << File.dirname($0) + '/lib'
-require 'run_env'
-require 'silverbox-log'
+require 'run_env_box'
 
 I01_ADMIN_PORT = 23015
 
@@ -11,7 +10,7 @@ I01_ADMIN_PORT = 23015
 # Окружение с заблокированной возможностью запускать lua-функции через
 # telnet соединение
 #
-class NormalEnv < RunEnv
+class NormalEnv < RunEnvBox
 	def config
 		super + <<~EOD
 			admin_exec_lua = 0
@@ -23,7 +22,7 @@ end
 # Окружение с разрешённой возможностью запускать lua-функции через
 # telnet соединение
 #
-class AdminEnv < RunEnv
+class AdminEnv < RunEnvBox
 	def config
 		super + <<~EOD
 			admin_exec_lua = 1
@@ -90,6 +89,8 @@ NormalEnv.env_eval do
 		TCPSocket.open(0, I01_ADMIN_PORT) do |s|
 			s.puts 'exec lua return user_proc.meta_truncate (0, 0)'
 			s.puts 'quit'
+			s.flush
+
 			puts s.read
 		end
 		#
@@ -172,6 +173,8 @@ AdminEnv.env_eval do
 		TCPSocket.open(0, I01_ADMIN_PORT) do |s|
 			s.puts 'exec lua return user_proc.meta_truncate ()'
 			s.puts 'quit'
+			s.flush
+
 			puts s.read
 		end
 		#
@@ -184,6 +187,8 @@ AdminEnv.env_eval do
 		TCPSocket.open(0, I01_ADMIN_PORT) do |s|
 			s.puts 'exec lua return user_proc.meta_truncate (0)'
 			s.puts 'quit'
+			s.flush
+
 			puts s.read
 		end
 		#
@@ -196,6 +201,8 @@ AdminEnv.env_eval do
 		TCPSocket.open(0, I01_ADMIN_PORT) do |s|
 			s.puts 'exec lua return user_proc.meta_truncate (25000, 0)'
 			s.puts 'quit'
+			s.flush
+
 			puts s.read
 		end
 		#
@@ -208,6 +215,8 @@ AdminEnv.env_eval do
 		TCPSocket.open(0, I01_ADMIN_PORT) do |s|
 			s.puts 'exec lua return user_proc.meta_truncate (1, 0)'
 			s.puts 'quit'
+			s.flush
+
 			puts s.read
 		end
 		#
@@ -220,6 +229,8 @@ AdminEnv.env_eval do
 		TCPSocket.open(0, I01_ADMIN_PORT) do |s|
 			s.puts 'exec lua return user_proc.meta_truncate (0, -1)'
 			s.puts 'quit'
+			s.flush
+
 			puts s.read
 		end
 		#
@@ -232,6 +243,8 @@ AdminEnv.env_eval do
 		TCPSocket.open(0, I01_ADMIN_PORT) do |s|
 			s.puts 'exec lua return user_proc.meta_truncate (0, 1)'
 			s.puts 'quit'
+			s.flush
+
 			puts s.read
 		end
 		#
@@ -252,6 +265,8 @@ AdminEnv.env_eval do
 		TCPSocket.open(0, I01_ADMIN_PORT) do |s|
 			s.puts 'exec lua return user_proc.meta_truncate (0, 0)'
 			s.puts 'quit'
+			s.flush
+
 			puts s.read
 		end
 		#

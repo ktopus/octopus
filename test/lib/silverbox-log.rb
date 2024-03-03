@@ -10,7 +10,6 @@
 #
 # Подключаем оригинальный модуль SilverBox
 #
-$: << File.dirname($0) + '/../client/ruby'
 require 'silverbox'
 
 ##

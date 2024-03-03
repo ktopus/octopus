@@ -37,9 +37,9 @@
 # continue wlog_run
 #
 join to threads started
-2
-
 1
+
+2
 
 join to threads done
 # c1.select(1)

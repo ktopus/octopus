@@ -2,13 +2,12 @@
 # encoding: utf-8
 
 $: << File.dirname($0) + '/lib'
-require 'run_env'
-require 'silverbox-log'
+require 'run_env_box'
 
 puts '!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!'
 puts '! Проверяем параллельную работу соединений с откатом изменений !'
 puts '!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!'
-RunEnv.env_eval do |env|
+RunEnvBox.env_eval do |env|
 	#
 	# Создаём шард
 	#

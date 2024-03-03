@@ -32,6 +32,7 @@ p03 has no shard:0
 [["\x01\x00\x00\x00", "one"]]
 
 p01['info']['mode'] = normal
+p01['info']['shards'][0]['module'] = Box
 p01['info']['shards'][0]['state'] = VALID
 p01['info']['shards'][0]['mode'] = POR
 p01['info']['shards'][0]['role'] = LEADER
@@ -68,6 +69,7 @@ p03['info']['shards'][0]['proxy_to'] = p01/127.0.0.1:23013
 [["\x01\x00\x00\x00", "one"], ["\x02\x00\x00\x00", "two"], ["\x03\x00\x00\x00", "three"]]
 
 p01['info']['mode'] = normal
+p01['info']['shards'][0]['module'] = Box
 p01['info']['shards'][0]['state'] = VALID
 p01['info']['shards'][0]['mode'] = POR
 p01['info']['shards'][0]['role'] = LEADER

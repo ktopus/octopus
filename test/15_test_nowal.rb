@@ -2,13 +2,12 @@
 # coding: utf-8
 
 $: << File.dirname($0) + '/lib'
-require 'run_env'
-require 'silverbox-log'
+require 'run_env_box'
 
 ##
 # Проверяем работу сервера с отключённой записью в журнал
 #
-class NoWLOGEnv < RunEnv
+class NoWLOGEnv < RunEnvBox
 	def config
 		super + <<~EOD
 			wal_writer_inbox_size = 0

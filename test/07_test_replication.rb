@@ -2,8 +2,7 @@
 # coding: utf-8
 
 $: << File.dirname($0) + '/lib'
-require 'run_env'
-require 'silverbox-log'
+require 'run_env_box'
 
 # $options = {valgrind: true}
 
@@ -12,7 +11,7 @@ require 'silverbox-log'
 # с которого они будут забираться другими инстансами в режиме полной
 # копии
 #
-class MasterEnv < RunEnv
+class MasterEnv < RunEnvBox
 	def initialize
 		#
 		# Определяем суффикс каталога запуска инстанса, чтобы он не пересекался
@@ -40,7 +39,7 @@ end
 ##
 # Инстанс, который будет запущен в режиме полной копии мастера
 #
-class SlaveEnv < RunEnv
+class SlaveEnv < RunEnvBox
 	def initialize
 		#
 		# Определяем суффикс каталога запуска инстанса, чтобы он не пересекался

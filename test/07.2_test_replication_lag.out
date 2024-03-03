@@ -22,9 +22,9 @@
 # slave.select(1)
 [["\x01\x00\x00\x00", "\x02\x00\x00\x00", "abc", "def"]]
 
-slave['info']['shards'][0]['run_crc_status'] = ok
-slave['info']['shards'][0]['commit_lag'] < 0.1 = success
-slave['info']['shards'][0]['run_crc_lag'] < 3 = success
+slave run_crc_status = ok
+slave commit_lag < 0.1 = success
+slave run_crc_lag < 1 = success
 
 !!!!!!!!!!!!!!!!!!!!!
 ! Slave environment !

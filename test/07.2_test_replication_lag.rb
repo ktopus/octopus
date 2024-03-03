@@ -2,8 +2,7 @@
 # coding: utf-8
 
 $: << File.dirname($0) + '/lib'
-require 'run_env'
-require 'silverbox-log'
+require 'run_env_box'
 
 I01_ADMIN_PORT = 23015
 I02_ADMIN_PORT = 23025
@@ -14,7 +13,7 @@ I03_ADMIN_PORT = 23035
 # с которого они будут забираться другими инстансами в режиме полной
 # копии
 #
-class MasterEnv < RunEnv
+class MasterEnv < RunEnvBox
 	def initialize
 		#
 		# Определяем суффикс каталога запуска инстанса, чтобы он не пересекался
@@ -33,6 +32,7 @@ class MasterEnv < RunEnv
 		super(true, "p01") + <<~EOD
 			nop_submit_delay = 0.1
 			nop_hb_delay = 0.5
+			run_crc_count = 2
 			run_crc_delay = 0.5
 		EOD
 	end
@@ -41,7 +41,7 @@ end
 ##
 # Инстанс, который будет запущен в режиме полной копии мастера
 #
-class SlaveEnv < RunEnv
+class SlaveEnv < RunEnvBox
 	def initialize
 		#
 		# Определяем суффикс каталога запуска инстанса, чтобы он не пересекался
@@ -149,36 +149,14 @@ slave.connect_eval do
 end
 
 #
-# Теперь надо дождаться, когда на копию придёт 64+3 записи (первые три
-# записи - создание шарда, создание таблицы и вставка записи и затем в
-# перемешку nop'ы и контрольные суммы. Причём контрольные суммы будут
-# генерироваться каждые 32-е записи в шард). Поскольку мы не можем точно
-# рассчитать, когда на копии появится контрольная сумма, то ждём до
-# заданного количества записей, контрольная сумма там точно будет. Чтобы
-# ожидание не завершилось до появления нужного количества записей
-# увеличиваем таймаут
+# Теперь ждём, пока на фолловер приедет заданное количество записей. Там
+# будут в перемешку nop'ы и run_crc, которые будут генерироваться каждые
+# два nop'а. Нам не важно конкретное количество, поэтому просто выбираем
+# 'красивую' цифру, которая будет гарантировано генерироваться в заданное
+# время ожидания
 #
-# @note В данном случае индекс шарда совпадает с его номером, поэтому
-#       обхода по всем шардам не делаем. Это упрощает код
-#
-wait_for "wait for slave.shards[0].commit_ssn >= 64+3", 10 do
-	TCPSocket.open(0, I02_ADMIN_PORT) do |s|
-		sleep 1.0
-
-		s.puts "sh in"
-		s.puts "quit"
-		info = YAML.load(s.read)
-
-		#
-		# Если появилась информация по шардам, то проверяем, что до
-		# копии доехало нужное количество записей
-		#
-		if info['info']['shards']
-			if info['info']['shards'][0]['commit_ssn'] >= (64 + 3)
-				info['info']['shards'][0]['commit_ssn']
-			end
-		end
-	end
+wait_for "wait for slave commit ssn > 64", 10 do
+	shard_commit_ssn(0, I02_ADMIN_PORT, 0) > 64
 end
 
 #
@@ -193,6 +171,8 @@ end
 TCPSocket.open(0, I02_ADMIN_PORT) do |s|
 	s.puts "sh in"
 	s.puts "quit"
+	s.flush
+
 	info = YAML.load(s.read)
 
 	#
@@ -201,27 +181,30 @@ TCPSocket.open(0, I02_ADMIN_PORT) do |s|
 	if info['info']['shards']
 		#
 		# Проверяем задержку между применением записи к шарду на мастере
-		# и на копии. Она не должна превышать 0.1 секунды
+		# и на копии. Она не должна превышать 0.1 секунды. Выводим результат
+		# проверки, чтобы вывод теста был стабилен
 		#
-		if info['info']['shards'][0]['commit_lag'] < 0.1
-			commit_lag = "success"
+		if info['info']['shards'][0]['statistics']['shard_0']['commit_lag']['avg'] < 0.1
+			commit_lag_ok = "success"
 		else
-			commit_lag = "fail"
+			commit_lag_ok = "fail"
 		end
 
 		#
 		# Проверяем время последней сверки контрольной суммы. Оно не должно
-		# превышать 3 секунды
+		# превышать 1-й секунды: run_crc_count*nop_hb_delay, run_crc_delay
+		# выставлен, чтобы не блокировать генерацию run_crc через каждые два
+		# nop'а. Выводим результат проверки, чтобы вывод теста был стабилен
 		#
-		if info['info']['shards'][0]['run_crc_lag'] < 3
-			run_crc_lag = "success"
+		if info['info']['shards'][0]['statistics']['shard_0']['run_crc_lag'] < 1
+			run_crc_lag_ok = "success"
 		else
-			run_crc_lag = "fail"
+			run_crc_lag_ok = "fail"
 		end
 
-		puts "slave['info']['shards'][0]['run_crc_status'] = #{info['info']['shards'][0]['run_crc_status']}"
-		puts "slave['info']['shards'][0]['commit_lag'] < 0.1 = #{commit_lag}"
-		puts "slave['info']['shards'][0]['run_crc_lag'] < 3 = #{run_crc_lag}"
+		puts "slave run_crc_status = #{info['info']['shards'][0]['run_crc_status']}"
+		puts "slave commit_lag < 0.1 = #{commit_lag_ok}"
+		puts "slave run_crc_lag < 1 = #{run_crc_lag_ok}"
 		puts
 	end
 end

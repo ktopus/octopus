@@ -2,13 +2,12 @@
 # coding: utf-8
 
 $: << File.dirname($0) + '/lib'
-require 'run_env'
-require 'silverbox-log'
+require 'run_env_box'
 
 ##
 # Первый инстанс
 #
-class I01Env < RunEnv
+class I01Env < RunEnvBox
 	def initialize
 		#
 		# Определяем суффикс каталога запуска инстанса, чтобы он не пересекался
@@ -24,7 +23,7 @@ end
 # Второй инстанс, запускаемый с тем же каталогом snap_dir, что и первый
 # инстанс
 #
-class I02Env < RunEnv
+class I02Env < RunEnvBox
 	def initialize
 		#
 		# Определяем суффикс каталога запуска инстанса, чтобы он не пересекался
@@ -63,7 +62,7 @@ end
 # Третий инстанс, запускаемый с тем же каталогом wal_dir, что и первый
 # инстанс
 #
-class I03Env < RunEnv
+class I03Env < RunEnvBox
 	def initialize
 		#
 		# Определяем суффикс каталога запуска инстанса, чтобы он не пересекался

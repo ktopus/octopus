@@ -23,6 +23,7 @@ p03 has no shard:4
 :success
 
 p01['info']['mode'] = normal
+p01['info']['shards'][4]['module'] = Box
 p01['info']['shards'][4]['state'] = VALID
 p01['info']['shards'][4]['mode'] = POR
 p01['info']['shards'][4]['role'] = LEADER
@@ -47,6 +48,7 @@ p03['info']['shards'][4]['proxy_to'] = p01/127.0.0.1:23013
 :success
 
 p01['info']['mode'] = normal
+p01['info']['shards'][4]['module'] = Box
 p01['info']['shards'][4]['state'] = VALID
 p01['info']['shards'][4]['mode'] = POR
 p01['info']['shards'][4]['role'] = LEADER
@@ -55,6 +57,7 @@ p01['info']['shards'][4]['sterm'] = 1
 p01['info']['shards'][4]['peers'] = ["p01", "p02"]
 
 p02['info']['mode'] = normal
+p02['info']['shards'][4]['module'] = Box
 p02['info']['shards'][4]['state'] = VALID
 p02['info']['shards'][4]['proxy'] = UPDATE
 p02['info']['shards'][4]['proxy_to'] = p01/127.0.0.1:23013
@@ -76,6 +79,7 @@ p03['info']['shards'][4]['proxy_to'] = p01/127.0.0.1:23013
 :success
 
 p01['info']['mode'] = normal
+p01['info']['shards'][4]['module'] = Box
 p01['info']['shards'][4]['state'] = VALID
 p01['info']['shards'][4]['proxy'] = UPDATE
 p01['info']['shards'][4]['proxy_to'] = p02/127.0.0.1:23023
@@ -86,6 +90,7 @@ p01['info']['shards'][4]['sterm'] = 2
 p01['info']['shards'][4]['peers'] = ["p02", "p01"]
 
 p02['info']['mode'] = normal
+p02['info']['shards'][4]['module'] = Box
 p02['info']['shards'][4]['state'] = VALID
 p02['info']['shards'][4]['mode'] = POR
 p02['info']['shards'][4]['role'] = LEADER
@@ -99,6 +104,7 @@ p03['info']['shards'][4]['proxy'] = ALL
 p03['info']['shards'][4]['proxy_to'] = p02/127.0.0.1:23023
 
 p01['info']['mode'] = normal
+p01['info']['shards'][4]['module'] = Box
 p01['info']['shards'][4]['state'] = VALID
 p01['info']['shards'][4]['proxy'] = UPDATE
 p01['info']['shards'][4]['proxy_to'] = p02/127.0.0.1:23023
@@ -109,6 +115,7 @@ p01['info']['shards'][4]['sterm'] = 2
 p01['info']['shards'][4]['peers'] = ["p02", "p01"]
 
 p02['info']['mode'] = normal
+p02['info']['shards'][4]['module'] = Box
 p02['info']['shards'][4]['state'] = VALID
 p02['info']['shards'][4]['mode'] = POR
 p02['info']['shards'][4]['role'] = LEADER

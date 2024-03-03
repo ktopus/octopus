@@ -2,14 +2,13 @@
 # coding: utf-8
 
 $: << File.dirname($0) + '/lib'
-require 'run_env'
-require 'silverbox-log'
+require 'run_env_box'
 
 ##
 # Определяем в конфигурации две таблицы, которые не создаются в процессе
 # создания шарда
 #
-class Env < RunEnv
+class Env < RunEnvBox
 	def config
 		super + <<~EOD
 			object_space[1].enabled = 0

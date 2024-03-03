@@ -2,8 +2,7 @@
 # coding: utf-8
 
 $: << File.dirname($0) + '/lib'
-require 'run_env'
-require 'silverbox-log'
+require 'run_env_box'
 
 ##
 # Определяем в конфигурации собственный набор тестовых таблиц без использования
@@ -13,7 +12,7 @@ require 'silverbox-log'
 # типы первичных индексов всех таблиц изменены на противоположные. Вывод
 # должен быть полностью эквивалентен выводу 01_test_index.rb
 #
-class Env < RunEnv
+class Env < RunEnvBox
 	def config
 		super(false) + <<~EOD
 			object_space[0].enabled = 1

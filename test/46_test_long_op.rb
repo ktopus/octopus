@@ -2,14 +2,13 @@
 # coding: utf-8
 
 $: << File.dirname($0) + '/lib'
-require 'run_env'
-require 'silverbox-log'
+require 'run_env_box'
 
 ##
 # Отключаем определение таблиц в конфигурационном файле и уменьшаем размер
 # пакета для обработки длительных операций
 #
-class Env < RunEnv
+class Env < RunEnvBox
 	def config
 		super(false) + <<~EOD
 			long_op_batch_limit = 100

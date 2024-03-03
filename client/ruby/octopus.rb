@@ -1,1 +1,0 @@
-../../../../client/ruby/octopus.rb

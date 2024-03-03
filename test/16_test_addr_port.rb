@@ -2,14 +2,13 @@
 # coding: utf-8
 
 $: << File.dirname($0) + '/lib'
-require 'run_env'
-require 'silverbox-log'
+require 'run_env_box'
 
 ##
 # Окружение запуска сервера с удалением параметра primary_port и добавлением
 # к конфигурации заданной строки
 #
-class Env < RunEnv
+class Env < RunEnvBox
 	def initialize(addon)
 		@addon = addon
 		super()

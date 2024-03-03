@@ -2,8 +2,7 @@
 # coding: utf-8
 
 $: << File.dirname($0) + '/lib'
-require 'run_env'
-require 'silverbox-log'
+require 'run_env_box'
 
 I01_ADMIN_PORT = 23015
 I02_ADMIN_PORT = 23025
@@ -12,7 +11,7 @@ I03_ADMIN_PORT = 23035
 ##
 # Первый инстанс, запускаемый в режиме local hot standby
 #
-class I01Env < RunEnv
+class I01Env < RunEnvBox
 	def initialize
 		#
 		# Определяем суффикс каталога запуска инстанса, чтобы он не пересекался
@@ -36,7 +35,7 @@ end
 ##
 # Второй инстанс, запускаемый в режиме local hot standby на тех же данных
 #
-class I02Env < RunEnv
+class I02Env < RunEnvBox
 	def initialize
 		#
 		# Определяем суффикс каталога запуска инстанса, чтобы он не пересекался

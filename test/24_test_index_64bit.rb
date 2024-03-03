@@ -2,14 +2,13 @@
 # coding: utf-8
 
 $: << File.dirname($0) + '/lib'
-require 'run_env'
-require 'silverbox-log'
+require 'run_env_box'
 
 ##
 # Меняем тип индекса на 64-х битное целое и добавляем определение lua-функции
 # для выборки двух записей по 64-х битному ключу (0 и все единицы)
 #
-class Env < RunEnv
+class Env < RunEnvBox
 	#
 	# Добавляем к инициализации окружения создание файла lua
 	#

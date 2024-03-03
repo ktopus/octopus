@@ -2,15 +2,14 @@
 # coding: utf-8
 
 $: << File.dirname($0) + '/lib'
-require 'run_env'
-require 'silverbox-log'
+require 'run_env_box'
 
 ##
 # Определяем в качестве каталога журнала каталог, куда нельзя ничего
 # записать. При этом каталог снапшотов не трогаем иначе сервер вообше
 # не запустится
 #
-class Env < RunEnv
+class Env < RunEnvBox
 	def config
 		super + <<~EOD
 			wal_dir = "/"

@@ -2,14 +2,13 @@
 # coding: utf-8
 
 $: << File.dirname($0) + '/lib'
-require 'run_env'
-require 'silverbox-log'
+require 'run_env_box'
 
 ##
 # Уменьшаем время генерации контрольных сумм, чтобы тест не работал слишком
 # долго
 #
-class BoxEnv < RunEnv
+class BoxEnv < RunEnvBox
 	def config
 		super + <<~EOD
 			run_crc_delay = 0.5

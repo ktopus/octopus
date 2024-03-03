@@ -241,6 +241,7 @@ Failed with: {code: 0x4202, message: 'no leader found'}
 []
 
 master['info']['mode'] = normal
+master['info']['shards'][0]['module'] = Box
 master['info']['shards'][0]['state'] = VALID
 master['info']['shards'][0]['mode'] = POR
 master['info']['shards'][0]['role'] = LEADER
@@ -249,6 +250,7 @@ master['info']['shards'][0]['sterm'] = 1
 master['info']['shards'][0]['peers'] = ["p01"]
 
 slave['info']['mode'] = hot/standby
+slave['info']['shards'][0]['module'] = Box
 slave['info']['shards'][0]['state'] = VALID
 slave['info']['shards'][0]['mode'] = POR
 slave['info']['shards'][0]['role'] = FOLLOWER

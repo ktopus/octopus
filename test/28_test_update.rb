@@ -2,13 +2,12 @@
 # coding: utf-8
 
 $: << File.dirname($0) + '/lib'
-require 'run_env'
-require 'silverbox-log'
+require 'run_env_box'
 
 puts '!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!'
 puts '! Ещё один тест на добавление и изменение записи !'
 puts '!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!'
-RunEnv.env_eval do
+RunEnvBox.env_eval do
 	#
 	# Подключаемся к серверу
 	#

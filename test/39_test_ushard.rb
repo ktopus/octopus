@@ -2,8 +2,7 @@
 # coding: utf-8
 
 $: << File.dirname($0) + '/lib'
-require 'run_env'
-require 'silverbox-log'
+require 'run_env_box'
 
 P01_ADMIN_PORT = 23015
 P02_ADMIN_PORT = 23025
@@ -17,7 +16,7 @@ DEFIDX = {:type => :FASTTREE, :unique => 1, :field_0 => { :type => :STRING, :ind
 ##
 # Определяем первый инстанс для тестирования работы шардов
 #
-class P01Env < RunEnv
+class P01Env < RunEnvBox
 	def initialize
 		#
 		# Определяем суффикс каталога запуска инстанса, чтобы он не пересекался
@@ -36,7 +35,7 @@ end
 ##
 # Определяем второй инстанс для тестирования работы шардов
 #
-class P02Env < RunEnv
+class P02Env < RunEnvBox
 	def initialize
 		#
 		# Определяем суффикс каталога запуска инстанса, чтобы он не пересекался
@@ -61,7 +60,7 @@ end
 ##
 # Определяем третий инстанс для тестирования работы шардов
 #
-class P03Env < RunEnv
+class P03Env < RunEnvBox
 	def initialize
 		#
 		# Определяем суффикс каталога запуска инстанса, чтобы он не пересекался

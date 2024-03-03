@@ -2,13 +2,12 @@
 # coding: utf-8
 
 $: << File.dirname($0) + '/lib'
-require 'run_env'
-require 'silverbox-log'
+require 'run_env_box'
 
 ##
 # Переопределяем в конфигурации сервера число записей на журнал
 #
-class Env < RunEnv
+class Env < RunEnvBox
 	def config
 		super + <<~EOD
 			rows_per_wal=10

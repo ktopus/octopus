@@ -2,14 +2,13 @@
 # coding: utf-8
 
 $: << File.dirname($0) + '/lib'
-require 'run_env'
-require 'silverbox-log'
+require 'run_env_box'
 
 ##
 # Переопределяем в конфигурации сервера тип первичного ключа нулевой
 # таблицы
 #
-class Env < RunEnv
+class Env < RunEnvBox
 	def config
 		super + <<~EOD
 			object_space[0].index[0].key_field[0].type = "NUM"
