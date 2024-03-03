@@ -39,6 +39,11 @@ struct MC_Config
 	int statbase;
 
 	/**
+	 * @brief Число открытых соединений в рамках данной конфигурации
+	 */
+	int connections;
+
+	/**
 	 * @brief Алгоритм отнесения объекта к шарду
 	 */
 	int algo;
@@ -158,12 +163,12 @@ u64 memcached_natoq (const char* _start, const char* _end);
 /**
  * @brief Добавить к статистике количество полученных байт
  */
-void memcached_statsAddRead (u64 _bytes);
+void memcached_statsAddRead (const struct MC_Config* _config, u64 _bytes);
 
 /**
  * @brief Добавить к статистике количество переданных байт
  */
-void memcached_statsAddWritten (u64 _bytes);
+void memcached_statsAddWritten (const struct MC_Config* _config, u64 _bytes);
 
 /**
  * @brief Реализация команды SET протокола memcached
@@ -232,6 +237,16 @@ void memcached_stats (const struct MC_Config* _config, struct MC_Param* _param, 
  * @brief Реализация команды VERSION протокола memcached
  */
 void memcached_version (const struct MC_Config* _config, struct MC_Param* _param, struct netmsg_head* _wbuf);
+
+/**
+ * @brief Реализация команды GETSID
+ *
+ * Данная команда не входит в протокол Memcached и предназначена только для
+ * тестирования. Она является аналогом команды GETS с дополнительным первым
+ * параметром <номер шарда> и позволяет запросить данные с шарда, расположенного
+ * на данном инстансе.
+ */
+void memcached_getsid (const struct MC_Config* _config, struct MC_Param* _param, struct netmsg_head* _wbuf);
 
 /**
  * @brief Парсер и диспетчер команд

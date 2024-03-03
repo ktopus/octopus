@@ -110,6 +110,10 @@ int
 memcached_dispatch (const struct MC_Config* _config, int _fd, struct tbuf* _rbuf,
 					struct netmsg_head* _wbuf)
 {
+	assert (_config);
+	assert (_rbuf);
+	assert (_wbuf);
+
 	//
 	// Переменная состояния для конечного автомата, сгенерированного Ragel
 	//
@@ -269,7 +273,7 @@ memcached_dispatch (const struct MC_Config* _config, int _fd, struct tbuf* _rbuf
 
 		action done
 		{
-			memcached_statsAddRead (p - (char*)_rbuf->ptr);
+			memcached_statsAddRead (_config, p - (char*)_rbuf->ptr);
 			tbuf_ltrim (_rbuf, p - (char*)_rbuf->ptr);
 
 			done = true;
@@ -303,9 +307,11 @@ memcached_dispatch (const struct MC_Config* _config, int _fd, struct tbuf* _rbuf
 		gat       = "gat"i spc exptime spc keys spc? eol @done @{ memcached_gat (_config, &params, 1, _wbuf); };
 		gats      = "gats"i spc exptime spc keys spc? eol @done @{ memcached_gat (_config, &params, -1, _wbuf); };
 		flush_all = "flush_all"i spc sid noreply spc? eol @done @{ memcached_flushAll (_config, &params, _wbuf); };
-		stats     = "stats"i spc sid eol @done @{ memcached_stats (_config, &params, _wbuf); };
+		stats     = "stats"i eol @done @{ memcached_stats (_config, &params, _wbuf); };
 		version   = "version"i eol @done @{ memcached_version (_config, &params, _wbuf); };
 		quit      = "quit"i eol @done @{ return -1; };
+
+		getsid = "getsid"i spc sid spc keys spc? eol @done @{ memcached_getsid (_config, &params, _wbuf); };
 
 		main := set       |
 				add       |
@@ -324,7 +330,8 @@ memcached_dispatch (const struct MC_Config* _config, int _fd, struct tbuf* _rbuf
 				flush_all |
 				stats     |
 				version   |
-				quit;
+				quit      |
+				getsid;
 	}%%
 
 	%%write init;

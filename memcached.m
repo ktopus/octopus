@@ -126,38 +126,42 @@ enum memcached_msg_code ENUM_INITIALIZER(MEMCACHED_CODE);
  * @brief Коды статистики для операций, связанных с мемкэшом в целом
  */
 #define MEMCACHED_STAT(_)      \
-	_(STAT_SET_TIME      , 0 ) \
-	_(STAT_SET_HITS      , 1 ) \
-	_(STAT_SET_MISSES    , 2 ) \
-	_(STAT_ADD_TIME      , 3 ) \
-	_(STAT_ADD_HITS      , 4 ) \
-	_(STAT_ADD_MISSES    , 5 ) \
-	_(STAT_REPLACE_TIME  , 6 ) \
-	_(STAT_REPLACE_HITS  , 7 ) \
-	_(STAT_REPLACE_MISSES, 8 ) \
-	_(STAT_CAS_TIME      , 9 ) \
-	_(STAT_CAS_HITS      , 10) \
-	_(STAT_CAS_MISSES    , 11) \
-	_(STAT_APPEND_TIME   , 12) \
-	_(STAT_APPEND_HITS   , 13) \
-	_(STAT_APPEND_MISSES , 14) \
-	_(STAT_INC_TIME      , 15) \
-	_(STAT_INC_HITS      , 16) \
-	_(STAT_INC_MISSES    , 17) \
-	_(STAT_TOUCH_TIME    , 18) \
-	_(STAT_TOUCH_HITS    , 19) \
-	_(STAT_TOUCH_MISSES  , 20) \
-	_(STAT_DEL_TIME      , 21) \
-	_(STAT_DEL_HITS      , 22) \
-	_(STAT_DEL_MISSES    , 23) \
-	_(STAT_GET_TIME      , 24) \
-	_(STAT_GET_HITS      , 25) \
-	_(STAT_GET_MISSES    , 26) \
-	_(STAT_GET_KEYS      , 27) \
-	_(STAT_GAT_TIME      , 28) \
-	_(STAT_GAT_HITS      , 29) \
-	_(STAT_GAT_MISSES    , 30) \
-	_(STAT_GAT_KEYS      , 31)
+	_(STAT_CONNECTIONS    , 0 ) \
+	_(STAT_CONNECTION_TIME, 1 ) \
+	_(STAT_BYTES_READ     , 2 ) \
+	_(STAT_BYTES_WRITTEN  , 3 ) \
+	_(STAT_SET_TIME       , 4 ) \
+	_(STAT_SET_HITS       , 5 ) \
+	_(STAT_SET_MISSES     , 6 ) \
+	_(STAT_ADD_TIME       , 7 ) \
+	_(STAT_ADD_HITS       , 8 ) \
+	_(STAT_ADD_MISSES     , 9 ) \
+	_(STAT_REPLACE_TIME   , 10) \
+	_(STAT_REPLACE_HITS   , 11) \
+	_(STAT_REPLACE_MISSES , 12) \
+	_(STAT_CAS_TIME       , 13) \
+	_(STAT_CAS_HITS       , 14) \
+	_(STAT_CAS_MISSES     , 15) \
+	_(STAT_APPEND_TIME    , 16) \
+	_(STAT_APPEND_HITS    , 17) \
+	_(STAT_APPEND_MISSES  , 18) \
+	_(STAT_INC_TIME       , 19) \
+	_(STAT_INC_HITS       , 20) \
+	_(STAT_INC_MISSES     , 21) \
+	_(STAT_TOUCH_TIME     , 22) \
+	_(STAT_TOUCH_HITS     , 23) \
+	_(STAT_TOUCH_MISSES   , 24) \
+	_(STAT_DEL_TIME       , 25) \
+	_(STAT_DEL_HITS       , 26) \
+	_(STAT_DEL_MISSES     , 27) \
+	_(STAT_GET_TIME       , 28) \
+	_(STAT_GET_HITS       , 29) \
+	_(STAT_GET_MISSES     , 30) \
+	_(STAT_GET_KEYS       , 31) \
+	_(STAT_GAT_TIME       , 32) \
+	_(STAT_GAT_HITS       , 33) \
+	_(STAT_GAT_MISSES     , 34) \
+	_(STAT_GAT_KEYS       , 35)
 
 /**
  * @name Определяем константы для статических переменных
@@ -347,39 +351,10 @@ struct MC_Object
 } __attribute__((packed));
 
 /**
- * @brief Структура для хранения статистики по шарду
+ * @brief Структура для хранения дополнительной статистики по шарду
  */
 struct MC_Shard_Stats
 {
-	/**
-	 * @brief Число транзакций добавления/модификации объектов
-	 *
-	 * В данный счётчик попадают все транзакции изменения данных вне
-	 * зависимости от того, пришла ли команда от клиента или это запрос
-	 * на внутреннее перемещение данных.
-	 */
-	u64 cmd_set;
-
-	/**
-	 * @brief Число запросов на получения объектов
-	 *
-	 * Сюда входят все запросы на получение объектов, даже те, которые
-	 * выполняются в рамках транзакций на модификацию данных.
-	 */
-	u64 cmd_get;
-
-	/**
-	 * @brief Число найденных ключей при выполнении запросов на получение
-	 *        данных
-	 */
-	u64 get_hits;
-
-	/**
-	 * @brief Число НЕ найденных ключей при выполнении запросов на получение
-	 *        данных
-	 */
-	u64 get_misses;
-
 	/**
 	 * @brief Размер всех объектов в кэше
 	 */
@@ -390,37 +365,6 @@ struct MC_Shard_Stats
 	 */
 	size_t slab_bytes;
 };
-
-/**
- * @brief Структура и переменная для хранения общей статистики
- *        по инстансу
- */
-static struct MC_Stats
-{
-	/**
-	 * @brief Текущее число обслуживаемых соединений
-	 *
-	 * Учитываются только соединения по протоколу Memcached.
-	 */
-	u32 curr_connections;
-
-	/**
-	 * @brief Текущее число обслуженных соединений
-	 *
-	 * Учитываются только соединения по протоколу Memcached.
-	 */
-	u32 total_connections;
-
-	/**
-	 * @brief Объём данных, полученных через Memcached протокол
-	 */
-	u64 bytes_read;
-
-	/**
-	 * @brief Объём данных, отправленных через Memcached протокол
-	 */
-	u64 bytes_written;
-} g_mc_stats = {0, 0, 0, 0};
 
 /**
  * @brief Массив конфигураций
@@ -443,7 +387,7 @@ static u16 g_mc_config_count = 0;
 		CStringHash* m_index;
 
 		/**
-		 * @brief Внутренняя статистика по шарду
+		 * @brief Дополнительная статистика по шарду
 		 */
 		struct MC_Shard_Stats m_stats;
 
@@ -470,7 +414,7 @@ static u16 g_mc_config_count = 0;
 	/** @{*/
 	-(const struct tnt_module*) module;
 	-(void) apply:(u16)_tag len:(u32)_len data:(const void*)_data;
-	-(void) info:(struct tbuf*)_out pfx:(const char*)_pfx dlm:(const char*)_dlm sfx:(const char*)_sfx;
+	-(void) info:(struct tbuf*)_out ind:(u8)_ind;
 	-(u64) snapshot:(XLog*)_snap ssn:(u64)_ssn;
 	-(id) free;
 	/** @}*/
@@ -972,8 +916,8 @@ memcached_config_new (int _algo, int _read_only, int _leader_only, u16 _scount,
 	struct MC_Config* config = (struct MC_Config*)o->data;
 	config->statbase    = -1;
 	config->algo        = _algo;
-	config->read_only   = !!_read_only;
-	config->leader_only = !!_leader_only;
+	config->read_only   = (_read_only != 0);
+	config->leader_only = (_leader_only != 0);
 	config->scount      = _scount;
 	config->scount_all  = _scount + _scount_ext;
 
@@ -1199,9 +1143,12 @@ memcached_keynext (char** _keys)
  * Память под итоговый список распределяется в пуле памяти текущей нити. После
  * выполнения данной функции @a _params->keys будет необратимо разрушен и повторно
  * разобран быть не может.
+ *
+ * @a param[in] _kcount - ожидаемое количество ключей, если 0, то количество
+ *                        ключей не ограничено
  */
 static const u8*
-memcached_keysparse (struct MC_Param* _params)
+memcached_keysparse (struct MC_Param* _params, u16 _kcount)
 {
 	assert (_params);
 	assert (_params->keys);
@@ -1209,7 +1156,7 @@ memcached_keysparse (struct MC_Param* _params)
 	struct tbuf b = TBUF (NULL, 0, fiber->pool);
 
 	const char* key = NULL;
-	for (u16 i = 0; (key = memcached_keynext (&_params->keys)); ++i)
+	for (u16 i = 0; ((_kcount == 0) || (i < _kcount)) && (key = memcached_keynext (&_params->keys)); ++i)
 	{
 		u16 keylen = strlen (key) + 1;
 
@@ -1371,15 +1318,21 @@ memcached_natoq (const char* _start, const char* _end)
 }
 
 void
-memcached_statsAddRead (u64 _bytes)
+memcached_statsAddRead (const struct MC_Config* _config, u64 _bytes)
 {
-	g_mc_stats.bytes_read += _bytes;
+	assert (_config);
+
+	if (_config->statbase > -1)
+		stat_sum_static (_config->statbase, STAT_BYTES_READ, _bytes);
 }
 
 void
-memcached_statsAddWritten (u64 _bytes)
+memcached_statsAddWritten (const struct MC_Config* _config, u64 _bytes)
 {
-	g_mc_stats.bytes_written += _bytes;
+	assert (_config);
+
+	if (_config->statbase > -1)
+		stat_sum_static (_config->statbase, STAT_BYTES_WRITTEN, _bytes);
 }
 
 /**
@@ -1462,15 +1415,15 @@ memcached_send (struct iproto_egress* _peer, const struct iproto* _msg,
 }
 
 /**
- * @brief Нужно ли посылать GET-запрос для данного шарда к другому инстансу
- *        или можно обойтись локальной копией
+ * @brief Можно ли сделать локальный запос данных шарда или нужно посылать
+ *        GETS-запрос к другому инстансу
  */
 static inline bool
-memcached_remote_only (u16 _sid, bool _leader_only)
+memcached_gets_do_local (u16 _sid, bool _leader_only)
 {
 	id<Shard> s = rcvr_shard (_sid);
-	return !s || (_leader_only && ([s role] != SHARD_ROLE_LEADER)) ||
-			![s executor] || ([[s executor] state] != SHARD_STATE_VALID_D);
+	return s && (!_leader_only || ([s role] == SHARD_ROLE_LEADER)) &&
+			[s executor] && ([[s executor] state] == SHARD_STATE_VALID_D);
 }
 
 /**
@@ -1492,7 +1445,7 @@ memcached_remote_only (u16 _sid, bool _leader_only)
  * @return число отправленных запросов.
  */
 static u16
-memcached_broadcast (bool _leader_only, struct iproto_mbox* _mbox,
+memcached_broadcast (struct iproto_mbox* _mbox, bool _leader_only,
 					 u16 _scount, const u16 _sids[], const struct iproto* _msgh,
 					 const struct iovec* _iov, int _iovcnt)
 {
@@ -1502,7 +1455,7 @@ memcached_broadcast (bool _leader_only, struct iproto_mbox* _mbox,
 
 	for (u16 i = 0; i < _scount; ++i)
 	{
-		if (memcached_remote_only (_sids[i], _leader_only))
+		if (!memcached_gets_do_local (_sids[i], _leader_only))
 		{
 			//
 			// Лидер заданного шарда. Если лидера нет, то это ошибка. Нужно,
@@ -1548,11 +1501,20 @@ memcached_broadcast (bool _leader_only, struct iproto_mbox* _mbox,
 }
 
 /**
- * @brief Ожидание ответа, прерывания или таймаута
+ * @brief Ожидание заданного числа ответов, прерывания или таймаута
  */
 static bool
-memcached_wait4reply (ev_tstamp _deadline)
+memcached_wait4replies (struct iproto_mbox* _mbox, ev_tstamp _timeout, u16 _count)
 {
+	//
+	// Добавляем себя в список нитей, которые будут ожидать получения ответов на
+	// данном @a _mbox. Поскольку получение сообщения не означает, что оно входит
+	// в кворум, то обрабатываем сообщения по одному чтобы не пропустить момент
+	// получения достаточного количества положительных ответов
+	//
+	struct mbox_consumer consumer = { .fiber = fiber, .msg_count = _count };
+	LIST_INSERT_HEAD (&_mbox->consumer_list, &consumer, conslink);
+
 	//
 	// Таймер для ожидания таймаута с переключением контекста на заданную
 	// нить, а не вызовом коллбэка
@@ -1562,34 +1524,9 @@ memcached_wait4reply (ev_tstamp _deadline)
 	//
 	// Если задан таймаут
 	//
-	if (_deadline > 0.0)
+	if (_timeout >= BACKEND_MINTIME)
 	{
-		//
-		// Принудительно обновляем время для вычисления точной задержки
-		//
-		ev_now_update ();
-
-		//
-		// Вычисляем новую задержку ожидания прихода ответов от инстанстов
-		//
-		ev_tstamp new_timeout = _deadline - ev_now ();
-
-		//
-		// Проверяем, что стоит взводить таймер
-		//
-		// Если задержка меньше данной величины, то при установке таймера
-		// в libev она будет увеличена до неё и по факту ожидание будет
-		// длиться дольше, чем необходимо. Поэтому в таком случае прерываем
-		// ожидание ответов
-		//
-		if (new_timeout < BACKEND_MINTIME)
-			return false;
-
-		//
-		// Перенастраиваем таймер на новый таймаут и запускаем его
-		//
-		assert (new_timeout >= BACKEND_MINTIME);
-		ev_timer_init  (&timeout, (void*)fiber, new_timeout, 0);
+		ev_timer_init  (&timeout, (void*)fiber, _timeout + BACKEND_MINTIME, 0);
 		ev_timer_start (&timeout);
 	}
 
@@ -1618,10 +1555,18 @@ memcached_wait4reply (ev_tstamp _deadline)
 	fiber_wake_cancel (fiber);
 
 	//
-	// Если ожидание прервано или завершилось по таймауту, то возврашаем
-	// false, иначе мы, возможно, получили ответ и возвращаем true
+	// Убираем себя из списка нитей, ожидающих ответа на заданном @a _mbox
 	//
-	return w && (w != &timeout);
+	LIST_REMOVE (&consumer, conslink);
+
+	//
+	// Если ожидание не прервано и мы получили все сообщения, то возращаем
+	// true, даже если сработал таймер, так как сообщения доставляются через
+	// fiber_wake очередь, а таймер вызывается напрямую и он может придти до
+	// сообщения о завершении приёма сообщений, хотя все сообщения уже были
+	// получены. Нам же важно только набрать нужное количество сообщений
+	//
+	return w && (_mbox->msg_count == _count);
 }
 
 /**
@@ -2138,7 +2083,8 @@ memcached_addOrReplace (Memcached* _self, u16 _ocount, struct tnt_object* _oos[]
 			{
 				struct MC_Object* m = mc_o_get (_nos[j]);
 				assert (!_oos[j] || (strcmp (mc_o_key (mc_o_get (_oos[j])), mc_o_key (m)) == 0));
-				assert (!_oos[j] || (mc_o_get (_oos[j])->version < m->version));
+				assert (!_oos[j] ||  mc_o_moved (m) || (mc_o_get (_oos[j])->version <  m->version));
+				assert (!_oos[j] || !mc_o_moved (m) || (mc_o_get (_oos[j])->version == m->version));
 
 				tbuf_append (&b, m, mc_o_len (m));
 			}
@@ -2283,9 +2229,6 @@ memcached_gets_local (u16 _sid, const u8* _keys, struct MC_Object* _oos[])
 	//
 	stat_aggregate_static (self->m_statbase, STAT_SHARD_GETS_KEYS, kcount);
 	MEMCACHED_STAT_STOP (self->m_statbase, STAT_SHARD_GETS, hits, misses);
-	self->m_stats.cmd_get    += 1;
-	self->m_stats.get_hits   += hits;
-	self->m_stats.get_misses += misses;
 
 	assert (kcount == (hits + misses));
 	return kcount;
@@ -2932,80 +2875,6 @@ memcached_flushAll_remote (u16 _sid)
 	//
 	struct iproto msg = {MC_REQ_FLUSH_ALL, {_sid}, 0, 0};
 	memcached_send (proxy, &msg, NULL, 0);
-
-	return 0;
-}
-
-/**
- * @brief Локальная реализация команды STATS
- */
-static int
-memcached_stats_local (u16 _sid, struct tbuf* _out)
-{
-	//
-	// Получаем указатель на Memcached, соответствующий заданному шарду
-	//
-	Memcached* self = memcached_getSelfByID (_sid, false);
-
-	//
-	// Выводим данные в заданный буфер
-	//
-	tbuf_printf (_out, "STAT config %s"CRLF, cfgFileName ());
-	tbuf_printf (_out, "STAT pid %"PRIu32 CRLF, (u32)getpid ());
-	tbuf_printf (_out, "STAT time %"PRIu32 CRLF, (u32)ev_now ());
-	tbuf_printf (_out, "STAT uptime %"PRIu32 CRLF, (u32)tnt_uptime ());
-	tbuf_printf (_out, "STAT pointer_size %zu"CRLF, sizeof (void*)*8/*bits*/);
-	tbuf_printf (_out, "STAT threads 1"CRLF);
-	tbuf_printf (_out, "STAT hostname %s"CRLF, (cfg.hostname ? cfg.hostname : ""));
-	tbuf_printf (_out, "STAT shard %"PRIu16 CRLF, _sid);
-	[self info:_out pfx:"STAT " dlm:" " sfx:CRLF];
-	tbuf_append_lit (_out, g_END);
-
-	return 0;
-}
-
-/**
- * @brief @a iproto обработчик команды STATS
- *
- * Никаких параметров не принимает. Данная команда как внутренняя
- * не используется, однако она реализована для возможных средств
- * контроля и сбора статистики о работе серверов.
- */
-static void
-memcached_stats_cb (struct netmsg_head* _wbuf, struct iproto* _req)
-{
-	assert (_wbuf);
-	assert (_req);
-	assert (!_req->shard_id_translated);
-
-	struct tbuf out = TBUF (NULL, 0, fiber->pool);
-	memcached_stats_local (_req->shard_id, &out);
-
-	struct iproto_retcode* reply = iproto_reply (_wbuf, _req, ERR_CODE_OK);
-	net_add_iov (_wbuf, out.ptr, tbuf_len (&out));
-	iproto_reply_fixup (_wbuf, reply);
-}
-
-/**
- * @brief Запрос на выполнение команды STATS на лидере заданного шарда
- */
-static int
-memcached_stats_remote (u16 _sid, struct tbuf* _out)
-{
-	struct iproto_egress* proxy = rcvr_proxy (_sid);
-	if (!proxy)
-		iproto_raise_fmt (ERR_CODE_LEADER_UNKNOW, "leader of shard:%"PRIu16" is unknown", _sid);
-
-	//
-	// Выполняем запрос к лидеру шарда
-	//
-	struct iproto msg = {MC_REQ_STATS, {_sid}, 0, 0};
-	struct iproto_retcode* reply = memcached_send (proxy, &msg, NULL, 0);
-
-	//
-	// Переносим ответ в заданный буфер
-	//
-	tbuf_append (_out, reply->data, reply->data_len - sizeof (reply->ret_code));
 
 	return 0;
 }
@@ -3668,26 +3537,16 @@ apply:(u16)_tag len:(u32)_len data:(const void*)_data
 }
 
 -(void)
-info:(struct tbuf*)_out pfx:(const char*)_pfx dlm:(const char*)_dlm sfx:(const char*)_sfx
+info:(struct tbuf*)_out ind:(u8)_ind
 {
-	assert (_out && _pfx && _dlm && _sfx);
+	assert (_out);
+	(void)_out;
+	(void)_ind;
 
-	tbuf_printf (_out, "%slimit_maxbytes%s%"PRIu64"%s", _pfx, _dlm, (u64)(cfg.slab_alloc_arena*(1 << 30)), _sfx);
-	tbuf_printf (_out, "%scurr_connections%s%"PRIu32"%s", _pfx, _dlm, g_mc_stats.curr_connections, _sfx);
-	tbuf_printf (_out, "%stotal_connections%s%"PRIu32"%s", _pfx, _dlm, g_mc_stats.total_connections, _sfx);
-	tbuf_printf (_out, "%sconnection_structures%s%"PRIu32"%s", _pfx, _dlm, g_mc_stats.curr_connections, _sfx); /* lie a bit */
-	tbuf_printf (_out, "%sbytes_read%s%"PRIu64"%s", _pfx, _dlm, g_mc_stats.bytes_read, _sfx);
-	tbuf_printf (_out, "%sbytes_written%s%"PRIu64"%s", _pfx, _dlm, g_mc_stats.bytes_written, _sfx);
-	tbuf_printf (_out, "%scmd_set%s%"PRIu64"%s", _pfx, _dlm, m_stats.cmd_set, _sfx);
-	tbuf_printf (_out, "%scmd_get%s%"PRIu64"%s", _pfx, _dlm, m_stats.cmd_get, _sfx);
-	tbuf_printf (_out, "%sget_hits%s%"PRIu64"%s", _pfx, _dlm, m_stats.get_hits, _sfx);
-	tbuf_printf (_out, "%sget_misses%s%"PRIu64"%s", _pfx, _dlm, m_stats.get_misses, _sfx);
-	tbuf_printf (_out, "%smemcached_state%s%s%s", _pfx, _dlm, shard_state_a ([self state]), _sfx);
-	tbuf_printf (_out, "%smemcached_obj_bytes%s%"PRIu64"%s", _pfx, _dlm, m_stats.obj_bytes, _sfx);
-	tbuf_printf (_out, "%smemcached_slab_bytes%s%"PRIu64"%s", _pfx, _dlm, m_stats.slab_bytes, _sfx);
-	tbuf_printf (_out, "%smemcached_index_size%s%"PRIu32"%s", _pfx, _dlm, [m_index size], _sfx);
-	tbuf_printf (_out, "%smemcached_index_slots%s%"PRIu32"%s", _pfx, _dlm, [m_index slots], _sfx);
-	tbuf_printf (_out, "%smemcached_index_bytes%s%"PRIu64"%s", _pfx, _dlm, [m_index bytes], _sfx);
+	//
+	// Статистика по мемкэшу выдаётся вместе со статистикой в целом по шарду,
+	// а структуры, о которой можно было бы сообщать, у мемкэша пока нет
+	//
 }
 
 -(u64)
@@ -3814,7 +3673,7 @@ memcached_gets (const struct MC_Config* _config, const u8* _keys, struct MC_Obje
 		// В ответ будет возвращено число отправленных запросов, ответы на которые
 		// надо будет подождать
 		//
-		u16 sent = memcached_broadcast (_config->leader_only, &mbox, _config->scount_all,
+		u16 sent = memcached_broadcast (&mbox, _config->leader_only, _config->scount_all,
 										_config->sids, &msgh, data, nelem (data));
 		//
 		// Выше запросы были только записаны в выходные буфера, но реально в
@@ -3850,7 +3709,7 @@ memcached_gets (const struct MC_Config* _config, const u8* _keys, struct MC_Obje
 			u16 local = 0;
 			for (u16 i = 0; i < _config->scount_all; ++i)
 			{
-				if (!memcached_remote_only (_config->sids[i], _config->leader_only))
+				if (memcached_gets_do_local (_config->sids[i], _config->leader_only))
 				{
 					struct MC_Object* oos[kcount] = {};
 					u16 ocount = memcached_gets_local (_config->sids[i], _keys, oos);
@@ -3893,33 +3752,18 @@ memcached_gets (const struct MC_Config* _config, const u8* _keys, struct MC_Obje
 		}
 
 		//
-		// Время, до которого будем ждать прихода ответов от всех инстансов
-		// или 0, если таймаут не задан
+		// Ждём, пока не придут все ответы и если не дождались, то это ошибка
 		//
-		ev_tstamp deadline = 0.0;
-		if (cfg.memcached_iproto_timeout > 0.0)
-			deadline = ev_now () + cfg.memcached_iproto_timeout;
+		if ((sent > 0) && !memcached_wait4replies (&mbox, cfg.memcached_iproto_timeout, sent))
+			iproto_raise_fmt (ERR_CODE_BAD_INTEGRITY, "can't get all shards data "
+													  "(got:%"PRIu16"/sent:%"PRIu16"/all:%"PRIu16")",
+							  mbox.msg_count, sent, _config->scount_all);
 
 		//
-		// Ждём и объединяем ответы
+		// Объединяем ответы
 		//
-		for (u16 i = 0; i < sent; ++i)
+		while (!TAILQ_EMPTY (&mbox.msg_list))
 		{
-			//
-			// Если ответов ещё нет, то надо подождать дав поработать другим
-			// нитям
-			//
-			if (TAILQ_EMPTY (&mbox.msg_list))
-			{
-				//
-				// Если всех ответов не дождались, то это ошибка
-				//
-				if (!memcached_wait4reply (deadline))
-					iproto_raise_fmt (ERR_CODE_BAD_INTEGRITY, "can't get all shards data "
-															  "(got:%"PRIu16"/sent:%"PRIu16"/all:%"PRIu16")",
-										i, sent, _config->scount_all);
-			}
-
 			//
 			// Извлекаем очередной ответ и проверяем его
 			//
@@ -4010,7 +3854,7 @@ memcached_gets_op (const struct MC_Config* _config, const u8* _keys, struct MC_O
 				{(void*)_keys, memcached_keyslen (_keys)},
 			};
 
-		u16 sent = memcached_broadcast (_config->leader_only, &mbox, _config->scount_all,
+		u16 sent = memcached_broadcast (&mbox, _config->leader_only, _config->scount_all,
 										_config->sids, &msgh, data, nelem (data));
 		if ((sent > 0) && (fiber_idle () < 0))
 			iproto_raise_fmt (ERR_CODE_BAD_INTEGRITY, "can't get all shards data "
@@ -4022,14 +3866,17 @@ memcached_gets_op (const struct MC_Config* _config, const u8* _keys, struct MC_O
 			u16 local = 0;
 			for (u16 i = 0; i < _config->scount_all; ++i)
 			{
-				if (!memcached_remote_only (_config->sids[i], _config->leader_only))
+				if (memcached_gets_do_local (_config->sids[i], _config->leader_only))
 				{
 					struct MC_OP ops[kcount] = {};
 					u16 ocount = memcached_gets_op_local (_config->sids[i], _keys, ops);
 					assert (ocount == kcount);
+
 					u16 mcount = memcached_gets_op_merge (ocount, _ops, ops);
 					assert (mcount == ocount);
 					(void )mcount;
+
+					++local;
 				}
 			}
 
@@ -4039,20 +3886,13 @@ memcached_gets_op (const struct MC_Config* _config, const u8* _keys, struct MC_O
 								  sent, local, _config->scount_all);
 		}
 
-		ev_tstamp deadline = 0.0;
-		if (cfg.memcached_iproto_timeout > 0.0)
-			deadline = ev_now () + cfg.memcached_iproto_timeout;
+		if ((sent > 0) && !memcached_wait4replies (&mbox, cfg.memcached_iproto_timeout, sent))
+			iproto_raise_fmt (ERR_CODE_BAD_INTEGRITY, "can't get all shards data "
+													  "(got:%"PRIu16"/sent:%"PRIu16"/all:%"PRIu16")",
+							  mbox.msg_count, sent, _config->scount_all);
 
-		for (u16 i = 0; i < sent; ++i)
+		while (!TAILQ_EMPTY (&mbox.msg_list))
 		{
-			if (TAILQ_EMPTY (&mbox.msg_list))
-			{
-				if (!memcached_wait4reply (deadline))
-					iproto_raise_fmt (ERR_CODE_BAD_INTEGRITY, "can't get all shards data "
-															  "(got:%"PRIu16"/sent:%"PRIu16"/all:%"PRIu16")",
-										i, sent, _config->scount_all);
-			}
-
 			struct iproto_retcode* reply = (void*)iproto_mbox_get (&mbox);
 			MC_IPROTO_REPLY_CHECK (reply);
 
@@ -4134,9 +3974,13 @@ memcached_set (const struct MC_Config* _config, struct MC_Param* _param, struct 
 		// ключа
 		//
 		// Не смотря на то, что ключ по протоколу может быть только один всё
-		// равно функцию делаем универсальной, так как это ничего не стоит
+		// равно функцию делаем универсальной, так как это ничего не стоит. Тем
+		// не менее ограничение на количество ключей всё равно задавать приходится,
+		// так как ключ идёт первым в списке параметров команды и если функцию
+		// разбора ключей не ограничивать, то в качестве ключей распарсятся все
+		// параметры команды
 		//
-		const u8* keys = memcached_keysparse (_param);
+		const u8* keys = memcached_keysparse (_param, 1);
 		u16 kcount = memcached_keyscount (keys);
 		if (kcount != 1)
 			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "wrong keys count:%"PRIu16" (must be 1)",
@@ -4237,7 +4081,7 @@ memcached_add (const struct MC_Config* _config, struct MC_Param* _param, struct 
 		STAT_START (_config->statbase, true);
 		CHECK_VLEN (_param->bytes);
 
-		const u8* keys = memcached_keysparse (_param);
+		const u8* keys = memcached_keysparse (_param, 1);
 		u16 kcount = memcached_keyscount (keys);
 		if (kcount != 1)
 			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "wrong keys count:%"PRIu16" (must be 1)",
@@ -4309,7 +4153,7 @@ memcached_replace (const struct MC_Config* _config, struct MC_Param* _param, str
 		STAT_START (_config->statbase, true);
 		CHECK_VLEN (_param->bytes);
 
-		const u8* keys = memcached_keysparse (_param);
+		const u8* keys = memcached_keysparse (_param, 1);
 		u16 kcount = memcached_keyscount (keys);
 		if (kcount != 1)
 			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "wrong keys count:%"PRIu16" (must be 1)",
@@ -4377,7 +4221,7 @@ memcached_cas (const struct MC_Config* _config, struct MC_Param* _param, struct 
 		STAT_START (_config->statbase, true);
 		CHECK_VLEN (_param->bytes);
 
-		const u8* keys = memcached_keysparse (_param);
+		const u8* keys = memcached_keysparse (_param, 1);
 		u16 kcount = memcached_keyscount (keys);
 		if (kcount != 1)
 			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "wrong keys count:%"PRIu16" (must be 1)",
@@ -4451,7 +4295,7 @@ memcached_append (const struct MC_Config* _config, struct MC_Param* _param, i8 _
 		STAT_START (_config->statbase, true);
 		CHECK_VLEN (_param->bytes);
 
-		const u8* keys = memcached_keysparse (_param);
+		const u8* keys = memcached_keysparse (_param, 1);
 		u16 kcount = memcached_keyscount (keys);
 		if (kcount != 1)
 			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "wrong keys count:%"PRIu16" (must be 1)",
@@ -4534,7 +4378,7 @@ memcached_inc (const struct MC_Config* _config, struct MC_Param* _param, i8 _sig
 	{
 		STAT_START (_config->statbase, true);
 
-		const u8* keys = memcached_keysparse (_param);
+		const u8* keys = memcached_keysparse (_param, 1);
 		u16 kcount = memcached_keyscount (keys);
 		if (kcount != 1)
 			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "wrong keys count:%"PRIu16" (must be 1)",
@@ -4626,7 +4470,7 @@ memcached_touch (const struct MC_Config* _config, struct MC_Param* _param, struc
 	{
 		STAT_START (_config->statbase, true);
 
-		const u8* keys = memcached_keysparse (_param);
+		const u8* keys = memcached_keysparse (_param, 1);
 		u16 kcount = memcached_keyscount (keys);
 		if (kcount != 1)
 			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "wrong keys count:%"PRIu16" (must be 1)",
@@ -4689,7 +4533,7 @@ memcached_del (const struct MC_Config* _config, struct MC_Param* _param, struct 
 	{
 		STAT_START (_config->statbase, true);
 
-		const u8* keys = memcached_keysparse (_param);
+		const u8* keys = memcached_keysparse (_param, 1);
 		u16 kcount = memcached_keyscount (keys);
 		if (kcount != 1)
 			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "wrong keys count:%"PRIu16" (must be 1)",
@@ -4756,7 +4600,7 @@ memcached_get (const struct MC_Config* _config, struct MC_Param* _param, i8 _nov
 	{
 		STAT_START (_config->statbase, true);
 
-		const u8* keys = memcached_keysparse (_param);
+		const u8* keys = memcached_keysparse (_param, 0);
 		u16 kcount = memcached_keyscount (keys);
 		if (kcount == 0)
 			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "wrong keys count:%"PRIu16" (must be greater than 0)",
@@ -4800,7 +4644,7 @@ memcached_gat (const struct MC_Config* _config, struct MC_Param* _param, i8 _nov
 	{
 		STAT_START (_config->statbase, true);
 
-		const u8* keys = memcached_keysparse (_param);
+		const u8* keys = memcached_keysparse (_param, 0);
 		u16 kcount = memcached_keyscount (keys);
 		if (kcount == 0)
 			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "wrong keys count:%"PRIu16" (must be greater than 0)",
@@ -4856,6 +4700,10 @@ memcached_flushAll (const struct MC_Config* _config _unused_, struct MC_Param* _
 	assert (_param);
 	assert (_wbuf);
 
+	//
+	// Команду FLUSH ALL нельзя делать без шарда, так как опять упрёмся в
+	// распределённую транзакцию
+	//
 	@try
 	{
 		if (_param->sid >= MAX_SHARDS)
@@ -4890,29 +4738,58 @@ memcached_flushAll (const struct MC_Config* _config _unused_, struct MC_Param* _
 	MC_CATCH_SAY_AND_RELEASE_ERROR (_param->noreply, g_SERVER_ERROR, _wbuf);
 }
 
+static void
+memcached_stats_cb (int _base, void* _data)
+{
+	assert (_data);
+
+	struct MC_Config* config = _data;
+	assert (config->statbase == _base);
+
+	stat_gauge_static (_base, STAT_CONNECTIONS, config->connections);
+}
+
 void
 memcached_stats (const struct MC_Config* _config _unused_, struct MC_Param* _param, struct netmsg_head* _wbuf)
 {
 	assert (_config);
 	assert (_param);
 	assert (_wbuf);
+	(void)_param;
 
-	@try
+	struct tbuf out = TBUF (NULL, 0, fiber->pool);
+
+	//
+	// Выводим данные в заданный буфер
+	//
+	tbuf_printf (&out, "STAT config %s"       CRLF, cfgFileName ());
+	tbuf_printf (&out, "STAT pid %"PRIu32     CRLF, (u32)getpid ());
+	tbuf_printf (&out, "STAT time %"PRIu32    CRLF, (u32)ev_now ());
+	tbuf_printf (&out, "STAT uptime %"PRIu32  CRLF, (u32)tnt_uptime ());
+	tbuf_printf (&out, "STAT pointer_size %zu"CRLF, sizeof (void*)*8/*bits*/);
+	tbuf_printf (&out, "STAT threads 1"       CRLF);
+	tbuf_printf (&out, "STAT hostname %s"     CRLF, (cfg.hostname ? cfg.hostname : ""));
+
+	tbuf_printf (&out, "STAT shards {");
+	for (u16 i = 0; i < _config->scount_all; ++i)
 	{
-		if (_param->sid >= MAX_SHARDS)
-			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "shard id:%"PRIu16" is out of range [0, %i]",
-							  _param->sid, MAX_SHARDS - 1);
-
-		struct tbuf out = TBUF (NULL, 0, fiber->pool);
-
-		if (rcvr_shard (_param->sid))
-			memcached_stats_local (_param->sid, &out);
-		else
-			memcached_stats_remote (_param->sid, &out);
-
-		net_add_iov (_wbuf, out.ptr, tbuf_len (&out));
+		if (i > 0)
+			tbuf_append_lit (&out, ", ");
+		tbuf_printf (&out, "%"PRIu16, _config->sids[i]);
 	}
-	MC_CATCH_SAY_AND_RELEASE_ERROR (false, g_SERVER_ERROR, _wbuf);
+	tbuf_append_lit (&out, "}"CRLF);
+
+	//
+	// Статистика по мемкэшу в целом на данном инстансе
+	//
+	{
+		char buf[128];
+		snprintf (buf, sizeof (buf) - 1, "memcached_%"PRIu16, _config->sids[0]);
+		stat_info (&out, 0, IFMT_STAT, buf);
+	}
+
+	tbuf_append_lit (&out, g_END);
+	net_add_iov (_wbuf, out.ptr, tbuf_len (&out));
 }
 
 void
@@ -4926,6 +4803,49 @@ memcached_version (const struct MC_Config* _config _unused_, struct MC_Param* _p
 	net_add_iov (_wbuf, out.ptr, tbuf_len (&out));
 }
 
+void
+memcached_getsid (const struct MC_Config* _config, struct MC_Param* _param, struct netmsg_head* _wbuf)
+{
+	assert (_config);
+	assert (_param);
+	assert (_wbuf);
+
+	@try
+	{
+		if (_param->sid >= MAX_SHARDS)
+			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "shard id:%"PRIu16" is out of range [0, %i]",
+							  _param->sid, MAX_SHARDS - 1);
+
+		//
+		// Функция memcached_gets_local выбрасывает исключение, если шарда нет
+		// локально, поэтому предварительно проверяем наличие шарда. Считаем,
+		// что в этом случае просто возвращается пустой список. Для тестирования
+		// так удобнее
+		//
+		if (rcvr_shard (_param->sid))
+		{
+			const u8* keys = memcached_keysparse (_param, 0);
+			u16 kcount = memcached_keyscount (keys);
+			if (kcount == 0)
+				iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "wrong keys count:%"PRIu16" (must be greater than 0)",
+								  kcount);
+
+			struct MC_Object* oos[kcount] = {};
+			u16 ocount = memcached_gets_local (_param->sid, keys, oos);
+			assert (ocount == kcount);
+
+			for (u16 i = 0; i < ocount; ++i)
+			{
+				if (oos[i] && !mc_o_deleted (oos[i]) && !mc_o_expired (oos[i]))
+					mc_o_write (oos[i], -1, _wbuf);
+			}
+		}
+
+		MC_ADD_IOV_LIT (g_END, _wbuf);
+	}
+	MC_CATCH_SAY_AND_RELEASE_ERROR (false, g_SERVER_ERROR, _wbuf);
+}
+
 /**
  * @brief Основная нить взаимодействия с пользователем по протоколу
  *        memcached
@@ -4937,9 +4857,6 @@ memcached_version (const struct MC_Config* _config _unused_, struct MC_Param* _p
 static void
 memcached_handler (va_list _ap)
 {
-	++g_mc_stats.total_connections;
-	++g_mc_stats.curr_connections;
-
 	//
 	// Соединение с клиентом
 	//
@@ -4958,6 +4875,15 @@ memcached_handler (va_list _ap)
 	// потеря памяти при использовании fiber_destroy_all, но незначительная
 	//
 	object_incr_ref (memcached_config_o (config));
+
+	//
+	// Общее число соединений в рамках данной конфигурации
+	//
+	++config->connections;
+	//
+	// Засекаем время начала соединения
+	//
+	STAT_START (config->statbase, true);
 
 	//
 	// Инициализируем буфер, который будет использоваться для формирования
@@ -5046,7 +4972,7 @@ memcached_handler (va_list _ap)
 			// выполненных за раз команд то отправляем результат пользователю,
 			// а пока он отправляется даём поработать другим нитям инстанса
 			//
-			memcached_statsAddWritten (wbuf.bytes);
+			memcached_statsAddWritten (config, wbuf.bytes);
 			r = fiber_writev (fd, &wbuf);
 			if (r < 0)
 			{
@@ -5126,8 +5052,9 @@ memcached_handler (va_list _ap)
 		netmsg_head_dealloc (&wbuf);
 		close (fd);
 
+		STAT_STOP (config->statbase, STAT_CONNECTION_TIME);
+		--config->connections;
 		object_decr_ref (memcached_config_o (config));
-		--g_mc_stats.curr_connections;
 	}
 }
 
@@ -5434,14 +5361,15 @@ memcached_config_reload (struct octopus_cfg* _old _unused_, struct octopus_cfg* 
 			{
 				char buf[128];
 				snprintf (buf, sizeof (buf) - 1, "memcached_%"PRIu16, g_mc_config[i]->sids[0]);
-				g_mc_config[i]->statbase = stat_register_static (buf, g_memcached_statnames, nelem (g_memcached_statnames));
+				g_mc_config[i]->statbase = stat_register_any (buf, memcached_stats_cb, g_mc_config[i],
+															  g_memcached_statnames, nelem (g_memcached_statnames));
 			}
 
 			//
 			// Запускаем нить приёма входящих соединений для данной конфигурации
 			//
 			g_mc_config[i]->acceptor = fiber_create ("memcached/acceptor", tcp_server, (*p)->addr,
-														memcached_accept, NULL, &g_mc_config[i]);
+														memcached_accept, NULL, g_mc_config[i]);
 			if (!g_mc_config[i]->acceptor)
 				panic ("%s: can't create memcached/acceptor of %s, exit", __func__, (*p)->addr);
 		}
@@ -5469,7 +5397,6 @@ memcached_init_finalize (struct iproto_service* _primary, struct iproto_service*
 	// исключить не нужную здесь переадресацию
 	//
 	service_register_iproto (_primary, MC_REQ_FLUSH_ALL, memcached_flushAll_cb, MC_COMMON_FLAGS|IPROTO_WLOCK);
-	service_register_iproto (_primary, MC_REQ_STATS    , memcached_stats_cb   , MC_COMMON_FLAGS|IPROTO_NONBLOCK);
 	service_register_iproto (_primary, MC_REQ_GETS     , memcached_gets_cb    , MC_COMMON_FLAGS|IPROTO_NONBLOCK);
 	service_register_iproto (_primary, MC_REQ_GETS_OP  , memcached_gets_op_cb , MC_COMMON_FLAGS|IPROTO_NONBLOCK);
 	service_register_iproto (_primary, MC_REQ_STORE    , memcached_store_cb   , MC_COMMON_FLAGS);
@@ -5479,7 +5406,6 @@ memcached_init_finalize (struct iproto_service* _primary, struct iproto_service*
 	//
 	if (_secondary)
 	{
-		service_register_iproto (_secondary, MC_REQ_STATS  , memcached_stats_cb  , MC_COMMON_FLAGS|IPROTO_NONBLOCK);
 		service_register_iproto (_secondary, MC_REQ_GETS   , memcached_gets_cb   , MC_COMMON_FLAGS|IPROTO_NONBLOCK);
 		service_register_iproto (_secondary, MC_REQ_GETS_OP, memcached_gets_op_cb, MC_COMMON_FLAGS|IPROTO_NONBLOCK);
 	}
