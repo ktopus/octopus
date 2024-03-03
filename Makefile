@@ -58,16 +58,11 @@ cfg_tmpl += cfg/log_io.cfg_tmpl
 cfg_tmpl += cfg/replication.cfg_tmpl
 cfg_tmpl += mod/box/object_space.cfg_tmpl
 
+test: test_box
 
-test: box_test
+.PHONY: test_box
 
-.PHONY: box_test
-
-test_relative_srcdir = $(realpath $(srcdir)/mod/box)
-
-box_test: $(binary)
-	@test ! -e mod/box/test && ln -s ${test_relative_srcdir}/test mod/box/test || true
-	@test ! -e mod/box/client && ln -s ${test_relative_srcdir}/client mod/box/client || true
+test_box: $(binary)
 	@cd mod/box && ./test/run.rb ${TESTS}
 
 -include ../../jumproot.mk
