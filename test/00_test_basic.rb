@@ -1,8 +1,8 @@
 #!/usr/bin/ruby
 # coding: utf-8
 
-$: << File.dirname($0)
-require 'run_common'
+$: << File.dirname($0) + '/lib'
+require 'test_common'
 
 #
 # Диапазон значений ключей
