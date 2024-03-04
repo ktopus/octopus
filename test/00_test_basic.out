@@ -282,22 +282,24 @@ STORED
 STORED
 adding data into memcached 11216 done
 checking local data on 11211/0 ...
-VALUE 1 0 17 1
-1 = value for '1'
-VALUE 5 0 17 1
-5 = value for '5'
-VALUE 9 0 17 1
-9 = value for '9'
+VALUE key_3 0 9 1
+value '3'
+VALUE key_7 0 9 1
+value '7'
 END
 checking local data on 11211/0 done
 checking local data on 11211/1 ...
 END
 checking local data on 11211/1 done
 checking local data on 11211/2 ...
-VALUE 3 0 17 1
-3 = value for '3'
-VALUE 7 0 17 1
-7 = value for '7'
+VALUE key_1 0 9 1
+value '1'
+VALUE key_5 0 9 1
+value '5'
+VALUE key_9 0 9 1
+value '9'
+VALUE key_10 0 10 1
+value '10'
 END
 checking local data on 11211/2 done
 checking local data on 11211/3 ...
@@ -307,41 +309,41 @@ checking local data on 11212/0 ...
 END
 checking local data on 11212/0 done
 checking local data on 11212/1 ...
-VALUE 2 0 17 1
-2 = value for '2'
-VALUE 6 0 17 1
-6 = value for '6'
+VALUE key_4 0 9 1
+value '4'
+VALUE key_8 0 9 1
+value '8'
 END
 checking local data on 11212/1 done
 checking local data on 11212/2 ...
 END
 checking local data on 11212/2 done
 checking local data on 11212/3 ...
-VALUE 4 0 17 1
-4 = value for '4'
-VALUE 8 0 17 1
-8 = value for '8'
-VALUE 10 0 19 1
-10 = value for '10'
+VALUE key_2 0 9 1
+value '2'
+VALUE key_6 0 9 1
+value '6'
 END
 checking local data on 11212/3 done
 checking local data on 11213/0 ...
-VALUE 1 0 17 1
-1 = value for '1'
-VALUE 5 0 17 1
-5 = value for '5'
-VALUE 9 0 17 1
-9 = value for '9'
+VALUE key_3 0 9 1
+value '3'
+VALUE key_7 0 9 1
+value '7'
 END
 checking local data on 11213/0 done
 checking local data on 11213/1 ...
 END
 checking local data on 11213/1 done
 checking local data on 11213/2 ...
-VALUE 3 0 17 1
-3 = value for '3'
-VALUE 7 0 17 1
-7 = value for '7'
+VALUE key_1 0 9 1
+value '1'
+VALUE key_5 0 9 1
+value '5'
+VALUE key_9 0 9 1
+value '9'
+VALUE key_10 0 10 1
+value '10'
 END
 checking local data on 11213/2 done
 checking local data on 11213/3 ...
@@ -351,41 +353,41 @@ checking local data on 11214/0 ...
 END
 checking local data on 11214/0 done
 checking local data on 11214/1 ...
-VALUE 2 0 17 1
-2 = value for '2'
-VALUE 6 0 17 1
-6 = value for '6'
+VALUE key_4 0 9 1
+value '4'
+VALUE key_8 0 9 1
+value '8'
 END
 checking local data on 11214/1 done
 checking local data on 11214/2 ...
 END
 checking local data on 11214/2 done
 checking local data on 11214/3 ...
-VALUE 4 0 17 1
-4 = value for '4'
-VALUE 8 0 17 1
-8 = value for '8'
-VALUE 10 0 19 1
-10 = value for '10'
+VALUE key_2 0 9 1
+value '2'
+VALUE key_6 0 9 1
+value '6'
 END
 checking local data on 11214/3 done
 checking local data on 11215/0 ...
-VALUE 1 0 17 1
-1 = value for '1'
-VALUE 5 0 17 1
-5 = value for '5'
-VALUE 9 0 17 1
-9 = value for '9'
+VALUE key_3 0 9 1
+value '3'
+VALUE key_7 0 9 1
+value '7'
 END
 checking local data on 11215/0 done
 checking local data on 11215/1 ...
 END
 checking local data on 11215/1 done
 checking local data on 11215/2 ...
-VALUE 3 0 17 1
-3 = value for '3'
-VALUE 7 0 17 1
-7 = value for '7'
+VALUE key_1 0 9 1
+value '1'
+VALUE key_5 0 9 1
+value '5'
+VALUE key_9 0 9 1
+value '9'
+VALUE key_10 0 10 1
+value '10'
 END
 checking local data on 11215/2 done
 checking local data on 11215/3 ...
@@ -395,160 +397,158 @@ checking local data on 11216/0 ...
 END
 checking local data on 11216/0 done
 checking local data on 11216/1 ...
-VALUE 2 0 17 1
-2 = value for '2'
-VALUE 6 0 17 1
-6 = value for '6'
+VALUE key_4 0 9 1
+value '4'
+VALUE key_8 0 9 1
+value '8'
 END
 checking local data on 11216/1 done
 checking local data on 11216/2 ...
 END
 checking local data on 11216/2 done
 checking local data on 11216/3 ...
-VALUE 4 0 17 1
-4 = value for '4'
-VALUE 8 0 17 1
-8 = value for '8'
-VALUE 10 0 19 1
-10 = value for '10'
+VALUE key_2 0 9 1
+value '2'
+VALUE key_6 0 9 1
+value '6'
 END
 checking local data on 11216/3 done
 getting data from memcached 11211 ...
-VALUE 1 0 17 1
-1 = value for '1'
-VALUE 2 0 17 1
-2 = value for '2'
-VALUE 3 0 17 1
-3 = value for '3'
-VALUE 4 0 17 1
-4 = value for '4'
-VALUE 5 0 17 1
-5 = value for '5'
-VALUE 6 0 17 1
-6 = value for '6'
-VALUE 7 0 17 1
-7 = value for '7'
-VALUE 8 0 17 1
-8 = value for '8'
-VALUE 9 0 17 1
-9 = value for '9'
-VALUE 10 0 19 1
-10 = value for '10'
+VALUE key_1 0 9 1
+value '1'
+VALUE key_2 0 9 1
+value '2'
+VALUE key_3 0 9 1
+value '3'
+VALUE key_4 0 9 1
+value '4'
+VALUE key_5 0 9 1
+value '5'
+VALUE key_6 0 9 1
+value '6'
+VALUE key_7 0 9 1
+value '7'
+VALUE key_8 0 9 1
+value '8'
+VALUE key_9 0 9 1
+value '9'
+VALUE key_10 0 10 1
+value '10'
 END
 getting data from memcached 11211 done
 getting data from memcached 11212 ...
-VALUE 1 0 17 1
-1 = value for '1'
-VALUE 2 0 17 1
-2 = value for '2'
-VALUE 3 0 17 1
-3 = value for '3'
-VALUE 4 0 17 1
-4 = value for '4'
-VALUE 5 0 17 1
-5 = value for '5'
-VALUE 6 0 17 1
-6 = value for '6'
-VALUE 7 0 17 1
-7 = value for '7'
-VALUE 8 0 17 1
-8 = value for '8'
-VALUE 9 0 17 1
-9 = value for '9'
-VALUE 10 0 19 1
-10 = value for '10'
+VALUE key_1 0 9 1
+value '1'
+VALUE key_2 0 9 1
+value '2'
+VALUE key_3 0 9 1
+value '3'
+VALUE key_4 0 9 1
+value '4'
+VALUE key_5 0 9 1
+value '5'
+VALUE key_6 0 9 1
+value '6'
+VALUE key_7 0 9 1
+value '7'
+VALUE key_8 0 9 1
+value '8'
+VALUE key_9 0 9 1
+value '9'
+VALUE key_10 0 10 1
+value '10'
 END
 getting data from memcached 11212 done
 getting data from memcached 11213 ...
-VALUE 1 0 17 1
-1 = value for '1'
-VALUE 2 0 17 1
-2 = value for '2'
-VALUE 3 0 17 1
-3 = value for '3'
-VALUE 4 0 17 1
-4 = value for '4'
-VALUE 5 0 17 1
-5 = value for '5'
-VALUE 6 0 17 1
-6 = value for '6'
-VALUE 7 0 17 1
-7 = value for '7'
-VALUE 8 0 17 1
-8 = value for '8'
-VALUE 9 0 17 1
-9 = value for '9'
-VALUE 10 0 19 1
-10 = value for '10'
+VALUE key_1 0 9 1
+value '1'
+VALUE key_2 0 9 1
+value '2'
+VALUE key_3 0 9 1
+value '3'
+VALUE key_4 0 9 1
+value '4'
+VALUE key_5 0 9 1
+value '5'
+VALUE key_6 0 9 1
+value '6'
+VALUE key_7 0 9 1
+value '7'
+VALUE key_8 0 9 1
+value '8'
+VALUE key_9 0 9 1
+value '9'
+VALUE key_10 0 10 1
+value '10'
 END
 getting data from memcached 11213 done
 getting data from memcached 11214 ...
-VALUE 1 0 17 1
-1 = value for '1'
-VALUE 2 0 17 1
-2 = value for '2'
-VALUE 3 0 17 1
-3 = value for '3'
-VALUE 4 0 17 1
-4 = value for '4'
-VALUE 5 0 17 1
-5 = value for '5'
-VALUE 6 0 17 1
-6 = value for '6'
-VALUE 7 0 17 1
-7 = value for '7'
-VALUE 8 0 17 1
-8 = value for '8'
-VALUE 9 0 17 1
-9 = value for '9'
-VALUE 10 0 19 1
-10 = value for '10'
+VALUE key_1 0 9 1
+value '1'
+VALUE key_2 0 9 1
+value '2'
+VALUE key_3 0 9 1
+value '3'
+VALUE key_4 0 9 1
+value '4'
+VALUE key_5 0 9 1
+value '5'
+VALUE key_6 0 9 1
+value '6'
+VALUE key_7 0 9 1
+value '7'
+VALUE key_8 0 9 1
+value '8'
+VALUE key_9 0 9 1
+value '9'
+VALUE key_10 0 10 1
+value '10'
 END
 getting data from memcached 11214 done
 getting data from memcached 11215 ...
-VALUE 1 0 17 1
-1 = value for '1'
-VALUE 2 0 17 1
-2 = value for '2'
-VALUE 3 0 17 1
-3 = value for '3'
-VALUE 4 0 17 1
-4 = value for '4'
-VALUE 5 0 17 1
-5 = value for '5'
-VALUE 6 0 17 1
-6 = value for '6'
-VALUE 7 0 17 1
-7 = value for '7'
-VALUE 8 0 17 1
-8 = value for '8'
-VALUE 9 0 17 1
-9 = value for '9'
-VALUE 10 0 19 1
-10 = value for '10'
+VALUE key_1 0 9 1
+value '1'
+VALUE key_2 0 9 1
+value '2'
+VALUE key_3 0 9 1
+value '3'
+VALUE key_4 0 9 1
+value '4'
+VALUE key_5 0 9 1
+value '5'
+VALUE key_6 0 9 1
+value '6'
+VALUE key_7 0 9 1
+value '7'
+VALUE key_8 0 9 1
+value '8'
+VALUE key_9 0 9 1
+value '9'
+VALUE key_10 0 10 1
+value '10'
 END
 getting data from memcached 11215 done
 getting data from memcached 11216 ...
-VALUE 1 0 17 1
-1 = value for '1'
-VALUE 2 0 17 1
-2 = value for '2'
-VALUE 3 0 17 1
-3 = value for '3'
-VALUE 4 0 17 1
-4 = value for '4'
-VALUE 5 0 17 1
-5 = value for '5'
-VALUE 6 0 17 1
-6 = value for '6'
-VALUE 7 0 17 1
-7 = value for '7'
-VALUE 8 0 17 1
-8 = value for '8'
-VALUE 9 0 17 1
-9 = value for '9'
-VALUE 10 0 19 1
-10 = value for '10'
+VALUE key_1 0 9 1
+value '1'
+VALUE key_2 0 9 1
+value '2'
+VALUE key_3 0 9 1
+value '3'
+VALUE key_4 0 9 1
+value '4'
+VALUE key_5 0 9 1
+value '5'
+VALUE key_6 0 9 1
+value '6'
+VALUE key_7 0 9 1
+value '7'
+VALUE key_8 0 9 1
+value '8'
+VALUE key_9 0 9 1
+value '9'
+VALUE key_10 0 10 1
+value '10'
 END
 getting data from memcached 11216 done
 replacing data into memcached 11216 ...
@@ -564,22 +564,24 @@ STORED
 STORED
 replacing data into memcached 11216 done
 checking local data on 11211/0 ...
-VALUE 1 0 26 2
-1 = value for '1' replaced
-VALUE 5 0 26 2
-5 = value for '5' replaced
-VALUE 9 0 26 2
-9 = value for '9' replaced
+VALUE key_3 0 18 2
+replaced value '3'
+VALUE key_7 0 18 2
+replaced value '7'
 END
 checking local data on 11211/0 done
 checking local data on 11211/1 ...
 END
 checking local data on 11211/1 done
 checking local data on 11211/2 ...
-VALUE 3 0 26 2
-3 = value for '3' replaced
-VALUE 7 0 26 2
-7 = value for '7' replaced
+VALUE key_1 0 18 2
+replaced value '1'
+VALUE key_5 0 18 2
+replaced value '5'
+VALUE key_9 0 18 2
+replaced value '9'
+VALUE key_10 0 19 2
+replaced value '10'
 END
 checking local data on 11211/2 done
 checking local data on 11211/3 ...
@@ -589,41 +591,41 @@ checking local data on 11212/0 ...
 END
 checking local data on 11212/0 done
 checking local data on 11212/1 ...
-VALUE 2 0 26 2
-2 = value for '2' replaced
-VALUE 6 0 26 2
-6 = value for '6' replaced
+VALUE key_4 0 18 2
+replaced value '4'
+VALUE key_8 0 18 2
+replaced value '8'
 END
 checking local data on 11212/1 done
 checking local data on 11212/2 ...
 END
 checking local data on 11212/2 done
 checking local data on 11212/3 ...
-VALUE 4 0 26 2
-4 = value for '4' replaced
-VALUE 8 0 26 2
-8 = value for '8' replaced
-VALUE 10 0 28 2
-10 = value for '10' replaced
+VALUE key_2 0 18 2
+replaced value '2'
+VALUE key_6 0 18 2
+replaced value '6'
 END
 checking local data on 11212/3 done
 checking local data on 11213/0 ...
-VALUE 1 0 26 2
-1 = value for '1' replaced
-VALUE 5 0 26 2
-5 = value for '5' replaced
-VALUE 9 0 26 2
-9 = value for '9' replaced
+VALUE key_3 0 18 2
+replaced value '3'
+VALUE key_7 0 18 2
+replaced value '7'
 END
 checking local data on 11213/0 done
 checking local data on 11213/1 ...
 END
 checking local data on 11213/1 done
 checking local data on 11213/2 ...
-VALUE 3 0 26 2
-3 = value for '3' replaced
-VALUE 7 0 26 2
-7 = value for '7' replaced
+VALUE key_1 0 18 2
+replaced value '1'
+VALUE key_5 0 18 2
+replaced value '5'
+VALUE key_9 0 18 2
+replaced value '9'
+VALUE key_10 0 19 2
+replaced value '10'
 END
 checking local data on 11213/2 done
 checking local data on 11213/3 ...
@@ -633,41 +635,41 @@ checking local data on 11214/0 ...
 END
 checking local data on 11214/0 done
 checking local data on 11214/1 ...
-VALUE 2 0 26 2
-2 = value for '2' replaced
-VALUE 6 0 26 2
-6 = value for '6' replaced
+VALUE key_4 0 18 2
+replaced value '4'
+VALUE key_8 0 18 2
+replaced value '8'
 END
 checking local data on 11214/1 done
 checking local data on 11214/2 ...
 END
 checking local data on 11214/2 done
 checking local data on 11214/3 ...
-VALUE 4 0 26 2
-4 = value for '4' replaced
-VALUE 8 0 26 2
-8 = value for '8' replaced
-VALUE 10 0 28 2
-10 = value for '10' replaced
+VALUE key_2 0 18 2
+replaced value '2'
+VALUE key_6 0 18 2
+replaced value '6'
 END
 checking local data on 11214/3 done
 checking local data on 11215/0 ...
-VALUE 1 0 26 2
-1 = value for '1' replaced
-VALUE 5 0 26 2
-5 = value for '5' replaced
-VALUE 9 0 26 2
-9 = value for '9' replaced
+VALUE key_3 0 18 2
+replaced value '3'
+VALUE key_7 0 18 2
+replaced value '7'
 END
 checking local data on 11215/0 done
 checking local data on 11215/1 ...
 END
 checking local data on 11215/1 done
 checking local data on 11215/2 ...
-VALUE 3 0 26 2
-3 = value for '3' replaced
-VALUE 7 0 26 2
-7 = value for '7' replaced
+VALUE key_1 0 18 2
+replaced value '1'
+VALUE key_5 0 18 2
+replaced value '5'
+VALUE key_9 0 18 2
+replaced value '9'
+VALUE key_10 0 19 2
+replaced value '10'
 END
 checking local data on 11215/2 done
 checking local data on 11215/3 ...
@@ -677,160 +679,158 @@ checking local data on 11216/0 ...
 END
 checking local data on 11216/0 done
 checking local data on 11216/1 ...
-VALUE 2 0 26 2
-2 = value for '2' replaced
-VALUE 6 0 26 2
-6 = value for '6' replaced
+VALUE key_4 0 18 2
+replaced value '4'
+VALUE key_8 0 18 2
+replaced value '8'
 END
 checking local data on 11216/1 done
 checking local data on 11216/2 ...
 END
 checking local data on 11216/2 done
 checking local data on 11216/3 ...
-VALUE 4 0 26 2
-4 = value for '4' replaced
-VALUE 8 0 26 2
-8 = value for '8' replaced
-VALUE 10 0 28 2
-10 = value for '10' replaced
+VALUE key_2 0 18 2
+replaced value '2'
+VALUE key_6 0 18 2
+replaced value '6'
 END
 checking local data on 11216/3 done
 getting data from memcached 11211 ...
-VALUE 1 0 26 2
-1 = value for '1' replaced
-VALUE 2 0 26 2
-2 = value for '2' replaced
-VALUE 3 0 26 2
-3 = value for '3' replaced
-VALUE 4 0 26 2
-4 = value for '4' replaced
-VALUE 5 0 26 2
-5 = value for '5' replaced
-VALUE 6 0 26 2
-6 = value for '6' replaced
-VALUE 7 0 26 2
-7 = value for '7' replaced
-VALUE 8 0 26 2
-8 = value for '8' replaced
-VALUE 9 0 26 2
-9 = value for '9' replaced
-VALUE 10 0 28 2
-10 = value for '10' replaced
+VALUE key_1 0 18 2
+replaced value '1'
+VALUE key_2 0 18 2
+replaced value '2'
+VALUE key_3 0 18 2
+replaced value '3'
+VALUE key_4 0 18 2
+replaced value '4'
+VALUE key_5 0 18 2
+replaced value '5'
+VALUE key_6 0 18 2
+replaced value '6'
+VALUE key_7 0 18 2
+replaced value '7'
+VALUE key_8 0 18 2
+replaced value '8'
+VALUE key_9 0 18 2
+replaced value '9'
+VALUE key_10 0 19 2
+replaced value '10'
 END
 getting data from memcached 11211 done
 getting data from memcached 11212 ...
-VALUE 1 0 26 2
-1 = value for '1' replaced
-VALUE 2 0 26 2
-2 = value for '2' replaced
-VALUE 3 0 26 2
-3 = value for '3' replaced
-VALUE 4 0 26 2
-4 = value for '4' replaced
-VALUE 5 0 26 2
-5 = value for '5' replaced
-VALUE 6 0 26 2
-6 = value for '6' replaced
-VALUE 7 0 26 2
-7 = value for '7' replaced
-VALUE 8 0 26 2
-8 = value for '8' replaced
-VALUE 9 0 26 2
-9 = value for '9' replaced
-VALUE 10 0 28 2
-10 = value for '10' replaced
+VALUE key_1 0 18 2
+replaced value '1'
+VALUE key_2 0 18 2
+replaced value '2'
+VALUE key_3 0 18 2
+replaced value '3'
+VALUE key_4 0 18 2
+replaced value '4'
+VALUE key_5 0 18 2
+replaced value '5'
+VALUE key_6 0 18 2
+replaced value '6'
+VALUE key_7 0 18 2
+replaced value '7'
+VALUE key_8 0 18 2
+replaced value '8'
+VALUE key_9 0 18 2
+replaced value '9'
+VALUE key_10 0 19 2
+replaced value '10'
 END
 getting data from memcached 11212 done
 getting data from memcached 11213 ...
-VALUE 1 0 26 2
-1 = value for '1' replaced
-VALUE 2 0 26 2
-2 = value for '2' replaced
-VALUE 3 0 26 2
-3 = value for '3' replaced
-VALUE 4 0 26 2
-4 = value for '4' replaced
-VALUE 5 0 26 2
-5 = value for '5' replaced
-VALUE 6 0 26 2
-6 = value for '6' replaced
-VALUE 7 0 26 2
-7 = value for '7' replaced
-VALUE 8 0 26 2
-8 = value for '8' replaced
-VALUE 9 0 26 2
-9 = value for '9' replaced
-VALUE 10 0 28 2
-10 = value for '10' replaced
+VALUE key_1 0 18 2
+replaced value '1'
+VALUE key_2 0 18 2
+replaced value '2'
+VALUE key_3 0 18 2
+replaced value '3'
+VALUE key_4 0 18 2
+replaced value '4'
+VALUE key_5 0 18 2
+replaced value '5'
+VALUE key_6 0 18 2
+replaced value '6'
+VALUE key_7 0 18 2
+replaced value '7'
+VALUE key_8 0 18 2
+replaced value '8'
+VALUE key_9 0 18 2
+replaced value '9'
+VALUE key_10 0 19 2
+replaced value '10'
 END
 getting data from memcached 11213 done
 getting data from memcached 11214 ...
-VALUE 1 0 26 2
-1 = value for '1' replaced
-VALUE 2 0 26 2
-2 = value for '2' replaced
-VALUE 3 0 26 2
-3 = value for '3' replaced
-VALUE 4 0 26 2
-4 = value for '4' replaced
-VALUE 5 0 26 2
-5 = value for '5' replaced
-VALUE 6 0 26 2
-6 = value for '6' replaced
-VALUE 7 0 26 2
-7 = value for '7' replaced
-VALUE 8 0 26 2
-8 = value for '8' replaced
-VALUE 9 0 26 2
-9 = value for '9' replaced
-VALUE 10 0 28 2
-10 = value for '10' replaced
+VALUE key_1 0 18 2
+replaced value '1'
+VALUE key_2 0 18 2
+replaced value '2'
+VALUE key_3 0 18 2
+replaced value '3'
+VALUE key_4 0 18 2
+replaced value '4'
+VALUE key_5 0 18 2
+replaced value '5'
+VALUE key_6 0 18 2
+replaced value '6'
+VALUE key_7 0 18 2
+replaced value '7'
+VALUE key_8 0 18 2
+replaced value '8'
+VALUE key_9 0 18 2
+replaced value '9'
+VALUE key_10 0 19 2
+replaced value '10'
 END
 getting data from memcached 11214 done
 getting data from memcached 11215 ...
-VALUE 1 0 26 2
-1 = value for '1' replaced
-VALUE 2 0 26 2
-2 = value for '2' replaced
-VALUE 3 0 26 2
-3 = value for '3' replaced
-VALUE 4 0 26 2
-4 = value for '4' replaced
-VALUE 5 0 26 2
-5 = value for '5' replaced
-VALUE 6 0 26 2
-6 = value for '6' replaced
-VALUE 7 0 26 2
-7 = value for '7' replaced
-VALUE 8 0 26 2
-8 = value for '8' replaced
-VALUE 9 0 26 2
-9 = value for '9' replaced
-VALUE 10 0 28 2
-10 = value for '10' replaced
+VALUE key_1 0 18 2
+replaced value '1'
+VALUE key_2 0 18 2
+replaced value '2'
+VALUE key_3 0 18 2
+replaced value '3'
+VALUE key_4 0 18 2
+replaced value '4'
+VALUE key_5 0 18 2
+replaced value '5'
+VALUE key_6 0 18 2
+replaced value '6'
+VALUE key_7 0 18 2
+replaced value '7'
+VALUE key_8 0 18 2
+replaced value '8'
+VALUE key_9 0 18 2
+replaced value '9'
+VALUE key_10 0 19 2
+replaced value '10'
 END
 getting data from memcached 11215 done
 getting data from memcached 11216 ...
-VALUE 1 0 26 2
-1 = value for '1' replaced
-VALUE 2 0 26 2
-2 = value for '2' replaced
-VALUE 3 0 26 2
-3 = value for '3' replaced
-VALUE 4 0 26 2
-4 = value for '4' replaced
-VALUE 5 0 26 2
-5 = value for '5' replaced
-VALUE 6 0 26 2
-6 = value for '6' replaced
-VALUE 7 0 26 2
-7 = value for '7' replaced
-VALUE 8 0 26 2
-8 = value for '8' replaced
-VALUE 9 0 26 2
-9 = value for '9' replaced
-VALUE 10 0 28 2
-10 = value for '10' replaced
+VALUE key_1 0 18 2
+replaced value '1'
+VALUE key_2 0 18 2
+replaced value '2'
+VALUE key_3 0 18 2
+replaced value '3'
+VALUE key_4 0 18 2
+replaced value '4'
+VALUE key_5 0 18 2
+replaced value '5'
+VALUE key_6 0 18 2
+replaced value '6'
+VALUE key_7 0 18 2
+replaced value '7'
+VALUE key_8 0 18 2
+replaced value '8'
+VALUE key_9 0 18 2
+replaced value '9'
+VALUE key_10 0 19 2
+replaced value '10'
 END
 getting data from memcached 11216 done
 appending data into memcached 11216 ...
@@ -846,22 +846,24 @@ STORED
 STORED
 appending data into memcached 11216 done
 checking local data on 11211/0 ...
-VALUE 1 0 35 3
-1 = value for '1' replaced appended
-VALUE 5 0 35 3
-5 = value for '5' replaced appended
-VALUE 9 0 35 3
-9 = value for '9' replaced appended
+VALUE key_3 0 27 3
+replaced value '3' appended
+VALUE key_7 0 27 3
+replaced value '7' appended
 END
 checking local data on 11211/0 done
 checking local data on 11211/1 ...
 END
 checking local data on 11211/1 done
 checking local data on 11211/2 ...
-VALUE 3 0 35 3
-3 = value for '3' replaced appended
-VALUE 7 0 35 3
-7 = value for '7' replaced appended
+VALUE key_1 0 27 3
+replaced value '1' appended
+VALUE key_5 0 27 3
+replaced value '5' appended
+VALUE key_9 0 27 3
+replaced value '9' appended
+VALUE key_10 0 28 3
+replaced value '10' appended
 END
 checking local data on 11211/2 done
 checking local data on 11211/3 ...
@@ -871,41 +873,41 @@ checking local data on 11212/0 ...
 END
 checking local data on 11212/0 done
 checking local data on 11212/1 ...
-VALUE 2 0 35 3
-2 = value for '2' replaced appended
-VALUE 6 0 35 3
-6 = value for '6' replaced appended
+VALUE key_4 0 27 3
+replaced value '4' appended
+VALUE key_8 0 27 3
+replaced value '8' appended
 END
 checking local data on 11212/1 done
 checking local data on 11212/2 ...
 END
 checking local data on 11212/2 done
 checking local data on 11212/3 ...
-VALUE 4 0 35 3
-4 = value for '4' replaced appended
-VALUE 8 0 35 3
-8 = value for '8' replaced appended
-VALUE 10 0 37 3
-10 = value for '10' replaced appended
+VALUE key_2 0 27 3
+replaced value '2' appended
+VALUE key_6 0 27 3
+replaced value '6' appended
 END
 checking local data on 11212/3 done
 checking local data on 11213/0 ...
-VALUE 1 0 35 3
-1 = value for '1' replaced appended
-VALUE 5 0 35 3
-5 = value for '5' replaced appended
-VALUE 9 0 35 3
-9 = value for '9' replaced appended
+VALUE key_3 0 27 3
+replaced value '3' appended
+VALUE key_7 0 27 3
+replaced value '7' appended
 END
 checking local data on 11213/0 done
 checking local data on 11213/1 ...
 END
 checking local data on 11213/1 done
 checking local data on 11213/2 ...
-VALUE 3 0 35 3
-3 = value for '3' replaced appended
-VALUE 7 0 35 3
-7 = value for '7' replaced appended
+VALUE key_1 0 27 3
+replaced value '1' appended
+VALUE key_5 0 27 3
+replaced value '5' appended
+VALUE key_9 0 27 3
+replaced value '9' appended
+VALUE key_10 0 28 3
+replaced value '10' appended
 END
 checking local data on 11213/2 done
 checking local data on 11213/3 ...
@@ -915,41 +917,41 @@ checking local data on 11214/0 ...
 END
 checking local data on 11214/0 done
 checking local data on 11214/1 ...
-VALUE 2 0 35 3
-2 = value for '2' replaced appended
-VALUE 6 0 35 3
-6 = value for '6' replaced appended
+VALUE key_4 0 27 3
+replaced value '4' appended
+VALUE key_8 0 27 3
+replaced value '8' appended
 END
 checking local data on 11214/1 done
 checking local data on 11214/2 ...
 END
 checking local data on 11214/2 done
 checking local data on 11214/3 ...
-VALUE 4 0 35 3
-4 = value for '4' replaced appended
-VALUE 8 0 35 3
-8 = value for '8' replaced appended
-VALUE 10 0 37 3
-10 = value for '10' replaced appended
+VALUE key_2 0 27 3
+replaced value '2' appended
+VALUE key_6 0 27 3
+replaced value '6' appended
 END
 checking local data on 11214/3 done
 checking local data on 11215/0 ...
-VALUE 1 0 35 3
-1 = value for '1' replaced appended
-VALUE 5 0 35 3
-5 = value for '5' replaced appended
-VALUE 9 0 35 3
-9 = value for '9' replaced appended
+VALUE key_3 0 27 3
+replaced value '3' appended
+VALUE key_7 0 27 3
+replaced value '7' appended
 END
 checking local data on 11215/0 done
 checking local data on 11215/1 ...
 END
 checking local data on 11215/1 done
 checking local data on 11215/2 ...
-VALUE 3 0 35 3
-3 = value for '3' replaced appended
-VALUE 7 0 35 3
-7 = value for '7' replaced appended
+VALUE key_1 0 27 3
+replaced value '1' appended
+VALUE key_5 0 27 3
+replaced value '5' appended
+VALUE key_9 0 27 3
+replaced value '9' appended
+VALUE key_10 0 28 3
+replaced value '10' appended
 END
 checking local data on 11215/2 done
 checking local data on 11215/3 ...
@@ -959,160 +961,158 @@ checking local data on 11216/0 ...
 END
 checking local data on 11216/0 done
 checking local data on 11216/1 ...
-VALUE 2 0 35 3
-2 = value for '2' replaced appended
-VALUE 6 0 35 3
-6 = value for '6' replaced appended
+VALUE key_4 0 27 3
+replaced value '4' appended
+VALUE key_8 0 27 3
+replaced value '8' appended
 END
 checking local data on 11216/1 done
 checking local data on 11216/2 ...
 END
 checking local data on 11216/2 done
 checking local data on 11216/3 ...
-VALUE 4 0 35 3
-4 = value for '4' replaced appended
-VALUE 8 0 35 3
-8 = value for '8' replaced appended
-VALUE 10 0 37 3
-10 = value for '10' replaced appended
+VALUE key_2 0 27 3
+replaced value '2' appended
+VALUE key_6 0 27 3
+replaced value '6' appended
 END
 checking local data on 11216/3 done
 getting data from memcached 11211 ...
-VALUE 1 0 35 3
-1 = value for '1' replaced appended
-VALUE 2 0 35 3
-2 = value for '2' replaced appended
-VALUE 3 0 35 3
-3 = value for '3' replaced appended
-VALUE 4 0 35 3
-4 = value for '4' replaced appended
-VALUE 5 0 35 3
-5 = value for '5' replaced appended
-VALUE 6 0 35 3
-6 = value for '6' replaced appended
-VALUE 7 0 35 3
-7 = value for '7' replaced appended
-VALUE 8 0 35 3
-8 = value for '8' replaced appended
-VALUE 9 0 35 3
-9 = value for '9' replaced appended
-VALUE 10 0 37 3
-10 = value for '10' replaced appended
+VALUE key_1 0 27 3
+replaced value '1' appended
+VALUE key_2 0 27 3
+replaced value '2' appended
+VALUE key_3 0 27 3
+replaced value '3' appended
+VALUE key_4 0 27 3
+replaced value '4' appended
+VALUE key_5 0 27 3
+replaced value '5' appended
+VALUE key_6 0 27 3
+replaced value '6' appended
+VALUE key_7 0 27 3
+replaced value '7' appended
+VALUE key_8 0 27 3
+replaced value '8' appended
+VALUE key_9 0 27 3
+replaced value '9' appended
+VALUE key_10 0 28 3
+replaced value '10' appended
 END
 getting data from memcached 11211 done
 getting data from memcached 11212 ...
-VALUE 1 0 35 3
-1 = value for '1' replaced appended
-VALUE 2 0 35 3
-2 = value for '2' replaced appended
-VALUE 3 0 35 3
-3 = value for '3' replaced appended
-VALUE 4 0 35 3
-4 = value for '4' replaced appended
-VALUE 5 0 35 3
-5 = value for '5' replaced appended
-VALUE 6 0 35 3
-6 = value for '6' replaced appended
-VALUE 7 0 35 3
-7 = value for '7' replaced appended
-VALUE 8 0 35 3
-8 = value for '8' replaced appended
-VALUE 9 0 35 3
-9 = value for '9' replaced appended
-VALUE 10 0 37 3
-10 = value for '10' replaced appended
+VALUE key_1 0 27 3
+replaced value '1' appended
+VALUE key_2 0 27 3
+replaced value '2' appended
+VALUE key_3 0 27 3
+replaced value '3' appended
+VALUE key_4 0 27 3
+replaced value '4' appended
+VALUE key_5 0 27 3
+replaced value '5' appended
+VALUE key_6 0 27 3
+replaced value '6' appended
+VALUE key_7 0 27 3
+replaced value '7' appended
+VALUE key_8 0 27 3
+replaced value '8' appended
+VALUE key_9 0 27 3
+replaced value '9' appended
+VALUE key_10 0 28 3
+replaced value '10' appended
 END
 getting data from memcached 11212 done
 getting data from memcached 11213 ...
-VALUE 1 0 35 3
-1 = value for '1' replaced appended
-VALUE 2 0 35 3
-2 = value for '2' replaced appended
-VALUE 3 0 35 3
-3 = value for '3' replaced appended
-VALUE 4 0 35 3
-4 = value for '4' replaced appended
-VALUE 5 0 35 3
-5 = value for '5' replaced appended
-VALUE 6 0 35 3
-6 = value for '6' replaced appended
-VALUE 7 0 35 3
-7 = value for '7' replaced appended
-VALUE 8 0 35 3
-8 = value for '8' replaced appended
-VALUE 9 0 35 3
-9 = value for '9' replaced appended
-VALUE 10 0 37 3
-10 = value for '10' replaced appended
+VALUE key_1 0 27 3
+replaced value '1' appended
+VALUE key_2 0 27 3
+replaced value '2' appended
+VALUE key_3 0 27 3
+replaced value '3' appended
+VALUE key_4 0 27 3
+replaced value '4' appended
+VALUE key_5 0 27 3
+replaced value '5' appended
+VALUE key_6 0 27 3
+replaced value '6' appended
+VALUE key_7 0 27 3
+replaced value '7' appended
+VALUE key_8 0 27 3
+replaced value '8' appended
+VALUE key_9 0 27 3
+replaced value '9' appended
+VALUE key_10 0 28 3
+replaced value '10' appended
 END
 getting data from memcached 11213 done
 getting data from memcached 11214 ...
-VALUE 1 0 35 3
-1 = value for '1' replaced appended
-VALUE 2 0 35 3
-2 = value for '2' replaced appended
-VALUE 3 0 35 3
-3 = value for '3' replaced appended
-VALUE 4 0 35 3
-4 = value for '4' replaced appended
-VALUE 5 0 35 3
-5 = value for '5' replaced appended
-VALUE 6 0 35 3
-6 = value for '6' replaced appended
-VALUE 7 0 35 3
-7 = value for '7' replaced appended
-VALUE 8 0 35 3
-8 = value for '8' replaced appended
-VALUE 9 0 35 3
-9 = value for '9' replaced appended
-VALUE 10 0 37 3
-10 = value for '10' replaced appended
+VALUE key_1 0 27 3
+replaced value '1' appended
+VALUE key_2 0 27 3
+replaced value '2' appended
+VALUE key_3 0 27 3
+replaced value '3' appended
+VALUE key_4 0 27 3
+replaced value '4' appended
+VALUE key_5 0 27 3
+replaced value '5' appended
+VALUE key_6 0 27 3
+replaced value '6' appended
+VALUE key_7 0 27 3
+replaced value '7' appended
+VALUE key_8 0 27 3
+replaced value '8' appended
+VALUE key_9 0 27 3
+replaced value '9' appended
+VALUE key_10 0 28 3
+replaced value '10' appended
 END
 getting data from memcached 11214 done
 getting data from memcached 11215 ...
-VALUE 1 0 35 3
-1 = value for '1' replaced appended
-VALUE 2 0 35 3
-2 = value for '2' replaced appended
-VALUE 3 0 35 3
-3 = value for '3' replaced appended
-VALUE 4 0 35 3
-4 = value for '4' replaced appended
-VALUE 5 0 35 3
-5 = value for '5' replaced appended
-VALUE 6 0 35 3
-6 = value for '6' replaced appended
-VALUE 7 0 35 3
-7 = value for '7' replaced appended
-VALUE 8 0 35 3
-8 = value for '8' replaced appended
-VALUE 9 0 35 3
-9 = value for '9' replaced appended
-VALUE 10 0 37 3
-10 = value for '10' replaced appended
+VALUE key_1 0 27 3
+replaced value '1' appended
+VALUE key_2 0 27 3
+replaced value '2' appended
+VALUE key_3 0 27 3
+replaced value '3' appended
+VALUE key_4 0 27 3
+replaced value '4' appended
+VALUE key_5 0 27 3
+replaced value '5' appended
+VALUE key_6 0 27 3
+replaced value '6' appended
+VALUE key_7 0 27 3
+replaced value '7' appended
+VALUE key_8 0 27 3
+replaced value '8' appended
+VALUE key_9 0 27 3
+replaced value '9' appended
+VALUE key_10 0 28 3
+replaced value '10' appended
 END
 getting data from memcached 11215 done
 getting data from memcached 11216 ...
-VALUE 1 0 35 3
-1 = value for '1' replaced appended
-VALUE 2 0 35 3
-2 = value for '2' replaced appended
-VALUE 3 0 35 3
-3 = value for '3' replaced appended
-VALUE 4 0 35 3
-4 = value for '4' replaced appended
-VALUE 5 0 35 3
-5 = value for '5' replaced appended
-VALUE 6 0 35 3
-6 = value for '6' replaced appended
-VALUE 7 0 35 3
-7 = value for '7' replaced appended
-VALUE 8 0 35 3
-8 = value for '8' replaced appended
-VALUE 9 0 35 3
-9 = value for '9' replaced appended
-VALUE 10 0 37 3
-10 = value for '10' replaced appended
+VALUE key_1 0 27 3
+replaced value '1' appended
+VALUE key_2 0 27 3
+replaced value '2' appended
+VALUE key_3 0 27 3
+replaced value '3' appended
+VALUE key_4 0 27 3
+replaced value '4' appended
+VALUE key_5 0 27 3
+replaced value '5' appended
+VALUE key_6 0 27 3
+replaced value '6' appended
+VALUE key_7 0 27 3
+replaced value '7' appended
+VALUE key_8 0 27 3
+replaced value '8' appended
+VALUE key_9 0 27 3
+replaced value '9' appended
+VALUE key_10 0 28 3
+replaced value '10' appended
 END
 getting data from memcached 11216 done
 prepending data into memcached 11216 ...
@@ -1128,22 +1128,24 @@ STORED
 STORED
 prepending data into memcached 11216 done
 checking local data on 11211/0 ...
-VALUE 1 0 45 4
-prepended 1 = value for '1' replaced appended
-VALUE 5 0 45 4
-prepended 5 = value for '5' replaced appended
-VALUE 9 0 45 4
-prepended 9 = value for '9' replaced appended
+VALUE key_3 0 37 4
+prepended replaced value '3' appended
+VALUE key_7 0 37 4
+prepended replaced value '7' appended
 END
 checking local data on 11211/0 done
 checking local data on 11211/1 ...
 END
 checking local data on 11211/1 done
 checking local data on 11211/2 ...
-VALUE 3 0 45 4
-prepended 3 = value for '3' replaced appended
-VALUE 7 0 45 4
-prepended 7 = value for '7' replaced appended
+VALUE key_1 0 37 4
+prepended replaced value '1' appended
+VALUE key_5 0 37 4
+prepended replaced value '5' appended
+VALUE key_9 0 37 4
+prepended replaced value '9' appended
+VALUE key_10 0 38 4
+prepended replaced value '10' appended
 END
 checking local data on 11211/2 done
 checking local data on 11211/3 ...
@@ -1153,41 +1155,41 @@ checking local data on 11212/0 ...
 END
 checking local data on 11212/0 done
 checking local data on 11212/1 ...
-VALUE 2 0 45 4
-prepended 2 = value for '2' replaced appended
-VALUE 6 0 45 4
-prepended 6 = value for '6' replaced appended
+VALUE key_4 0 37 4
+prepended replaced value '4' appended
+VALUE key_8 0 37 4
+prepended replaced value '8' appended
 END
 checking local data on 11212/1 done
 checking local data on 11212/2 ...
 END
 checking local data on 11212/2 done
 checking local data on 11212/3 ...
-VALUE 4 0 45 4
-prepended 4 = value for '4' replaced appended
-VALUE 8 0 45 4
-prepended 8 = value for '8' replaced appended
-VALUE 10 0 47 4
-prepended 10 = value for '10' replaced appended
+VALUE key_2 0 37 4
+prepended replaced value '2' appended
+VALUE key_6 0 37 4
+prepended replaced value '6' appended
 END
 checking local data on 11212/3 done
 checking local data on 11213/0 ...
-VALUE 1 0 45 4
-prepended 1 = value for '1' replaced appended
-VALUE 5 0 45 4
-prepended 5 = value for '5' replaced appended
-VALUE 9 0 45 4
-prepended 9 = value for '9' replaced appended
+VALUE key_3 0 37 4
+prepended replaced value '3' appended
+VALUE key_7 0 37 4
+prepended replaced value '7' appended
 END
 checking local data on 11213/0 done
 checking local data on 11213/1 ...
 END
 checking local data on 11213/1 done
 checking local data on 11213/2 ...
-VALUE 3 0 45 4
-prepended 3 = value for '3' replaced appended
-VALUE 7 0 45 4
-prepended 7 = value for '7' replaced appended
+VALUE key_1 0 37 4
+prepended replaced value '1' appended
+VALUE key_5 0 37 4
+prepended replaced value '5' appended
+VALUE key_9 0 37 4
+prepended replaced value '9' appended
+VALUE key_10 0 38 4
+prepended replaced value '10' appended
 END
 checking local data on 11213/2 done
 checking local data on 11213/3 ...
@@ -1197,41 +1199,41 @@ checking local data on 11214/0 ...
 END
 checking local data on 11214/0 done
 checking local data on 11214/1 ...
-VALUE 2 0 45 4
-prepended 2 = value for '2' replaced appended
-VALUE 6 0 45 4
-prepended 6 = value for '6' replaced appended
+VALUE key_4 0 37 4
+prepended replaced value '4' appended
+VALUE key_8 0 37 4
+prepended replaced value '8' appended
 END
 checking local data on 11214/1 done
 checking local data on 11214/2 ...
 END
 checking local data on 11214/2 done
 checking local data on 11214/3 ...
-VALUE 4 0 45 4
-prepended 4 = value for '4' replaced appended
-VALUE 8 0 45 4
-prepended 8 = value for '8' replaced appended
-VALUE 10 0 47 4
-prepended 10 = value for '10' replaced appended
+VALUE key_2 0 37 4
+prepended replaced value '2' appended
+VALUE key_6 0 37 4
+prepended replaced value '6' appended
 END
 checking local data on 11214/3 done
 checking local data on 11215/0 ...
-VALUE 1 0 45 4
-prepended 1 = value for '1' replaced appended
-VALUE 5 0 45 4
-prepended 5 = value for '5' replaced appended
-VALUE 9 0 45 4
-prepended 9 = value for '9' replaced appended
+VALUE key_3 0 37 4
+prepended replaced value '3' appended
+VALUE key_7 0 37 4
+prepended replaced value '7' appended
 END
 checking local data on 11215/0 done
 checking local data on 11215/1 ...
 END
 checking local data on 11215/1 done
 checking local data on 11215/2 ...
-VALUE 3 0 45 4
-prepended 3 = value for '3' replaced appended
-VALUE 7 0 45 4
-prepended 7 = value for '7' replaced appended
+VALUE key_1 0 37 4
+prepended replaced value '1' appended
+VALUE key_5 0 37 4
+prepended replaced value '5' appended
+VALUE key_9 0 37 4
+prepended replaced value '9' appended
+VALUE key_10 0 38 4
+prepended replaced value '10' appended
 END
 checking local data on 11215/2 done
 checking local data on 11215/3 ...
@@ -1241,160 +1243,158 @@ checking local data on 11216/0 ...
 END
 checking local data on 11216/0 done
 checking local data on 11216/1 ...
-VALUE 2 0 45 4
-prepended 2 = value for '2' replaced appended
-VALUE 6 0 45 4
-prepended 6 = value for '6' replaced appended
+VALUE key_4 0 37 4
+prepended replaced value '4' appended
+VALUE key_8 0 37 4
+prepended replaced value '8' appended
 END
 checking local data on 11216/1 done
 checking local data on 11216/2 ...
 END
 checking local data on 11216/2 done
 checking local data on 11216/3 ...
-VALUE 4 0 45 4
-prepended 4 = value for '4' replaced appended
-VALUE 8 0 45 4
-prepended 8 = value for '8' replaced appended
-VALUE 10 0 47 4
-prepended 10 = value for '10' replaced appended
+VALUE key_2 0 37 4
+prepended replaced value '2' appended
+VALUE key_6 0 37 4
+prepended replaced value '6' appended
 END
 checking local data on 11216/3 done
 getting data from memcached 11211 ...
-VALUE 1 0 45 4
-prepended 1 = value for '1' replaced appended
-VALUE 2 0 45 4
-prepended 2 = value for '2' replaced appended
-VALUE 3 0 45 4
-prepended 3 = value for '3' replaced appended
-VALUE 4 0 45 4
-prepended 4 = value for '4' replaced appended
-VALUE 5 0 45 4
-prepended 5 = value for '5' replaced appended
-VALUE 6 0 45 4
-prepended 6 = value for '6' replaced appended
-VALUE 7 0 45 4
-prepended 7 = value for '7' replaced appended
-VALUE 8 0 45 4
-prepended 8 = value for '8' replaced appended
-VALUE 9 0 45 4
-prepended 9 = value for '9' replaced appended
-VALUE 10 0 47 4
-prepended 10 = value for '10' replaced appended
+VALUE key_1 0 37 4
+prepended replaced value '1' appended
+VALUE key_2 0 37 4
+prepended replaced value '2' appended
+VALUE key_3 0 37 4
+prepended replaced value '3' appended
+VALUE key_4 0 37 4
+prepended replaced value '4' appended
+VALUE key_5 0 37 4
+prepended replaced value '5' appended
+VALUE key_6 0 37 4
+prepended replaced value '6' appended
+VALUE key_7 0 37 4
+prepended replaced value '7' appended
+VALUE key_8 0 37 4
+prepended replaced value '8' appended
+VALUE key_9 0 37 4
+prepended replaced value '9' appended
+VALUE key_10 0 38 4
+prepended replaced value '10' appended
 END
 getting data from memcached 11211 done
 getting data from memcached 11212 ...
-VALUE 1 0 45 4
-prepended 1 = value for '1' replaced appended
-VALUE 2 0 45 4
-prepended 2 = value for '2' replaced appended
-VALUE 3 0 45 4
-prepended 3 = value for '3' replaced appended
-VALUE 4 0 45 4
-prepended 4 = value for '4' replaced appended
-VALUE 5 0 45 4
-prepended 5 = value for '5' replaced appended
-VALUE 6 0 45 4
-prepended 6 = value for '6' replaced appended
-VALUE 7 0 45 4
-prepended 7 = value for '7' replaced appended
-VALUE 8 0 45 4
-prepended 8 = value for '8' replaced appended
-VALUE 9 0 45 4
-prepended 9 = value for '9' replaced appended
-VALUE 10 0 47 4
-prepended 10 = value for '10' replaced appended
+VALUE key_1 0 37 4
+prepended replaced value '1' appended
+VALUE key_2 0 37 4
+prepended replaced value '2' appended
+VALUE key_3 0 37 4
+prepended replaced value '3' appended
+VALUE key_4 0 37 4
+prepended replaced value '4' appended
+VALUE key_5 0 37 4
+prepended replaced value '5' appended
+VALUE key_6 0 37 4
+prepended replaced value '6' appended
+VALUE key_7 0 37 4
+prepended replaced value '7' appended
+VALUE key_8 0 37 4
+prepended replaced value '8' appended
+VALUE key_9 0 37 4
+prepended replaced value '9' appended
+VALUE key_10 0 38 4
+prepended replaced value '10' appended
 END
 getting data from memcached 11212 done
 getting data from memcached 11213 ...
-VALUE 1 0 45 4
-prepended 1 = value for '1' replaced appended
-VALUE 2 0 45 4
-prepended 2 = value for '2' replaced appended
-VALUE 3 0 45 4
-prepended 3 = value for '3' replaced appended
-VALUE 4 0 45 4
-prepended 4 = value for '4' replaced appended
-VALUE 5 0 45 4
-prepended 5 = value for '5' replaced appended
-VALUE 6 0 45 4
-prepended 6 = value for '6' replaced appended
-VALUE 7 0 45 4
-prepended 7 = value for '7' replaced appended
-VALUE 8 0 45 4
-prepended 8 = value for '8' replaced appended
-VALUE 9 0 45 4
-prepended 9 = value for '9' replaced appended
-VALUE 10 0 47 4
-prepended 10 = value for '10' replaced appended
+VALUE key_1 0 37 4
+prepended replaced value '1' appended
+VALUE key_2 0 37 4
+prepended replaced value '2' appended
+VALUE key_3 0 37 4
+prepended replaced value '3' appended
+VALUE key_4 0 37 4
+prepended replaced value '4' appended
+VALUE key_5 0 37 4
+prepended replaced value '5' appended
+VALUE key_6 0 37 4
+prepended replaced value '6' appended
+VALUE key_7 0 37 4
+prepended replaced value '7' appended
+VALUE key_8 0 37 4
+prepended replaced value '8' appended
+VALUE key_9 0 37 4
+prepended replaced value '9' appended
+VALUE key_10 0 38 4
+prepended replaced value '10' appended
 END
 getting data from memcached 11213 done
 getting data from memcached 11214 ...
-VALUE 1 0 45 4
-prepended 1 = value for '1' replaced appended
-VALUE 2 0 45 4
-prepended 2 = value for '2' replaced appended
-VALUE 3 0 45 4
-prepended 3 = value for '3' replaced appended
-VALUE 4 0 45 4
-prepended 4 = value for '4' replaced appended
-VALUE 5 0 45 4
-prepended 5 = value for '5' replaced appended
-VALUE 6 0 45 4
-prepended 6 = value for '6' replaced appended
-VALUE 7 0 45 4
-prepended 7 = value for '7' replaced appended
-VALUE 8 0 45 4
-prepended 8 = value for '8' replaced appended
-VALUE 9 0 45 4
-prepended 9 = value for '9' replaced appended
-VALUE 10 0 47 4
-prepended 10 = value for '10' replaced appended
+VALUE key_1 0 37 4
+prepended replaced value '1' appended
+VALUE key_2 0 37 4
+prepended replaced value '2' appended
+VALUE key_3 0 37 4
+prepended replaced value '3' appended
+VALUE key_4 0 37 4
+prepended replaced value '4' appended
+VALUE key_5 0 37 4
+prepended replaced value '5' appended
+VALUE key_6 0 37 4
+prepended replaced value '6' appended
+VALUE key_7 0 37 4
+prepended replaced value '7' appended
+VALUE key_8 0 37 4
+prepended replaced value '8' appended
+VALUE key_9 0 37 4
+prepended replaced value '9' appended
+VALUE key_10 0 38 4
+prepended replaced value '10' appended
 END
 getting data from memcached 11214 done
 getting data from memcached 11215 ...
-VALUE 1 0 45 4
-prepended 1 = value for '1' replaced appended
-VALUE 2 0 45 4
-prepended 2 = value for '2' replaced appended
-VALUE 3 0 45 4
-prepended 3 = value for '3' replaced appended
-VALUE 4 0 45 4
-prepended 4 = value for '4' replaced appended
-VALUE 5 0 45 4
-prepended 5 = value for '5' replaced appended
-VALUE 6 0 45 4
-prepended 6 = value for '6' replaced appended
-VALUE 7 0 45 4
-prepended 7 = value for '7' replaced appended
-VALUE 8 0 45 4
-prepended 8 = value for '8' replaced appended
-VALUE 9 0 45 4
-prepended 9 = value for '9' replaced appended
-VALUE 10 0 47 4
-prepended 10 = value for '10' replaced appended
+VALUE key_1 0 37 4
+prepended replaced value '1' appended
+VALUE key_2 0 37 4
+prepended replaced value '2' appended
+VALUE key_3 0 37 4
+prepended replaced value '3' appended
+VALUE key_4 0 37 4
+prepended replaced value '4' appended
+VALUE key_5 0 37 4
+prepended replaced value '5' appended
+VALUE key_6 0 37 4
+prepended replaced value '6' appended
+VALUE key_7 0 37 4
+prepended replaced value '7' appended
+VALUE key_8 0 37 4
+prepended replaced value '8' appended
+VALUE key_9 0 37 4
+prepended replaced value '9' appended
+VALUE key_10 0 38 4
+prepended replaced value '10' appended
 END
 getting data from memcached 11215 done
 getting data from memcached 11216 ...
-VALUE 1 0 45 4
-prepended 1 = value for '1' replaced appended
-VALUE 2 0 45 4
-prepended 2 = value for '2' replaced appended
-VALUE 3 0 45 4
-prepended 3 = value for '3' replaced appended
-VALUE 4 0 45 4
-prepended 4 = value for '4' replaced appended
-VALUE 5 0 45 4
-prepended 5 = value for '5' replaced appended
-VALUE 6 0 45 4
-prepended 6 = value for '6' replaced appended
-VALUE 7 0 45 4
-prepended 7 = value for '7' replaced appended
-VALUE 8 0 45 4
-prepended 8 = value for '8' replaced appended
-VALUE 9 0 45 4
-prepended 9 = value for '9' replaced appended
-VALUE 10 0 47 4
-prepended 10 = value for '10' replaced appended
+VALUE key_1 0 37 4
+prepended replaced value '1' appended
+VALUE key_2 0 37 4
+prepended replaced value '2' appended
+VALUE key_3 0 37 4
+prepended replaced value '3' appended
+VALUE key_4 0 37 4
+prepended replaced value '4' appended
+VALUE key_5 0 37 4
+prepended replaced value '5' appended
+VALUE key_6 0 37 4
+prepended replaced value '6' appended
+VALUE key_7 0 37 4
+prepended replaced value '7' appended
+VALUE key_8 0 37 4
+prepended replaced value '8' appended
+VALUE key_9 0 37 4
+prepended replaced value '9' appended
+VALUE key_10 0 38 4
+prepended replaced value '10' appended
 END
 getting data from memcached 11216 done
 setting data into memcached 11216 ...
@@ -1410,22 +1410,24 @@ STORED
 STORED
 setting data into memcached 11216 done
 checking local data on 11211/0 ...
-VALUE 1 0 1 5
-1
-VALUE 5 0 1 5
-5
-VALUE 9 0 1 5
-9
+VALUE key_3 0 1 5
+3
+VALUE key_7 0 1 5
+7
 END
 checking local data on 11211/0 done
 checking local data on 11211/1 ...
 END
 checking local data on 11211/1 done
 checking local data on 11211/2 ...
-VALUE 3 0 1 5
-3
-VALUE 7 0 1 5
-7
+VALUE key_1 0 1 5
+1
+VALUE key_5 0 1 5
+5
+VALUE key_9 0 1 5
+9
+VALUE key_10 0 2 5
+10
 END
 checking local data on 11211/2 done
 checking local data on 11211/3 ...
@@ -1435,41 +1437,41 @@ checking local data on 11212/0 ...
 END
 checking local data on 11212/0 done
 checking local data on 11212/1 ...
-VALUE 2 0 1 5
-2
-VALUE 6 0 1 5
-6
+VALUE key_4 0 1 5
+4
+VALUE key_8 0 1 5
+8
 END
 checking local data on 11212/1 done
 checking local data on 11212/2 ...
 END
 checking local data on 11212/2 done
 checking local data on 11212/3 ...
-VALUE 4 0 1 5
-4
-VALUE 8 0 1 5
-8
-VALUE 10 0 2 5
-10
+VALUE key_2 0 1 5
+2
+VALUE key_6 0 1 5
+6
 END
 checking local data on 11212/3 done
 checking local data on 11213/0 ...
-VALUE 1 0 1 5
-1
-VALUE 5 0 1 5
-5
-VALUE 9 0 1 5
-9
+VALUE key_3 0 1 5
+3
+VALUE key_7 0 1 5
+7
 END
 checking local data on 11213/0 done
 checking local data on 11213/1 ...
 END
 checking local data on 11213/1 done
 checking local data on 11213/2 ...
-VALUE 3 0 1 5
-3
-VALUE 7 0 1 5
-7
+VALUE key_1 0 1 5
+1
+VALUE key_5 0 1 5
+5
+VALUE key_9 0 1 5
+9
+VALUE key_10 0 2 5
+10
 END
 checking local data on 11213/2 done
 checking local data on 11213/3 ...
@@ -1479,41 +1481,41 @@ checking local data on 11214/0 ...
 END
 checking local data on 11214/0 done
 checking local data on 11214/1 ...
-VALUE 2 0 1 5
-2
-VALUE 6 0 1 5
-6
+VALUE key_4 0 1 5
+4
+VALUE key_8 0 1 5
+8
 END
 checking local data on 11214/1 done
 checking local data on 11214/2 ...
 END
 checking local data on 11214/2 done
 checking local data on 11214/3 ...
-VALUE 4 0 1 5
-4
-VALUE 8 0 1 5
-8
-VALUE 10 0 2 5
-10
+VALUE key_2 0 1 5
+2
+VALUE key_6 0 1 5
+6
 END
 checking local data on 11214/3 done
 checking local data on 11215/0 ...
-VALUE 1 0 1 5
-1
-VALUE 5 0 1 5
-5
-VALUE 9 0 1 5
-9
+VALUE key_3 0 1 5
+3
+VALUE key_7 0 1 5
+7
 END
 checking local data on 11215/0 done
 checking local data on 11215/1 ...
 END
 checking local data on 11215/1 done
 checking local data on 11215/2 ...
-VALUE 3 0 1 5
-3
-VALUE 7 0 1 5
-7
+VALUE key_1 0 1 5
+1
+VALUE key_5 0 1 5
+5
+VALUE key_9 0 1 5
+9
+VALUE key_10 0 2 5
+10
 END
 checking local data on 11215/2 done
 checking local data on 11215/3 ...
@@ -1523,159 +1525,157 @@ checking local data on 11216/0 ...
 END
 checking local data on 11216/0 done
 checking local data on 11216/1 ...
-VALUE 2 0 1 5
-2
-VALUE 6 0 1 5
-6
+VALUE key_4 0 1 5
+4
+VALUE key_8 0 1 5
+8
 END
 checking local data on 11216/1 done
 checking local data on 11216/2 ...
 END
 checking local data on 11216/2 done
 checking local data on 11216/3 ...
-VALUE 4 0 1 5
-4
-VALUE 8 0 1 5
-8
-VALUE 10 0 2 5
-10
+VALUE key_2 0 1 5
+2
+VALUE key_6 0 1 5
+6
 END
 checking local data on 11216/3 done
 getting data from memcached 11211 ...
-VALUE 1 0 1 5
+VALUE key_1 0 1 5
 1
-VALUE 2 0 1 5
+VALUE key_2 0 1 5
 2
-VALUE 3 0 1 5
+VALUE key_3 0 1 5
 3
-VALUE 4 0 1 5
+VALUE key_4 0 1 5
 4
-VALUE 5 0 1 5
+VALUE key_5 0 1 5
 5
-VALUE 6 0 1 5
+VALUE key_6 0 1 5
 6
-VALUE 7 0 1 5
+VALUE key_7 0 1 5
 7
-VALUE 8 0 1 5
+VALUE key_8 0 1 5
 8
-VALUE 9 0 1 5
+VALUE key_9 0 1 5
 9
-VALUE 10 0 2 5
+VALUE key_10 0 2 5
 10
 END
 getting data from memcached 11211 done
 getting data from memcached 11212 ...
-VALUE 1 0 1 5
+VALUE key_1 0 1 5
 1
-VALUE 2 0 1 5
+VALUE key_2 0 1 5
 2
-VALUE 3 0 1 5
+VALUE key_3 0 1 5
 3
-VALUE 4 0 1 5
+VALUE key_4 0 1 5
 4
-VALUE 5 0 1 5
+VALUE key_5 0 1 5
 5
-VALUE 6 0 1 5
+VALUE key_6 0 1 5
 6
-VALUE 7 0 1 5
+VALUE key_7 0 1 5
 7
-VALUE 8 0 1 5
+VALUE key_8 0 1 5
 8
-VALUE 9 0 1 5
+VALUE key_9 0 1 5
 9
-VALUE 10 0 2 5
+VALUE key_10 0 2 5
 10
 END
 getting data from memcached 11212 done
 getting data from memcached 11213 ...
-VALUE 1 0 1 5
+VALUE key_1 0 1 5
 1
-VALUE 2 0 1 5
+VALUE key_2 0 1 5
 2
-VALUE 3 0 1 5
+VALUE key_3 0 1 5
 3
-VALUE 4 0 1 5
+VALUE key_4 0 1 5
 4
-VALUE 5 0 1 5
+VALUE key_5 0 1 5
 5
-VALUE 6 0 1 5
+VALUE key_6 0 1 5
 6
-VALUE 7 0 1 5
+VALUE key_7 0 1 5
 7
-VALUE 8 0 1 5
+VALUE key_8 0 1 5
 8
-VALUE 9 0 1 5
+VALUE key_9 0 1 5
 9
-VALUE 10 0 2 5
+VALUE key_10 0 2 5
 10
 END
 getting data from memcached 11213 done
 getting data from memcached 11214 ...
-VALUE 1 0 1 5
+VALUE key_1 0 1 5
 1
-VALUE 2 0 1 5
+VALUE key_2 0 1 5
 2
-VALUE 3 0 1 5
+VALUE key_3 0 1 5
 3
-VALUE 4 0 1 5
+VALUE key_4 0 1 5
 4
-VALUE 5 0 1 5
+VALUE key_5 0 1 5
 5
-VALUE 6 0 1 5
+VALUE key_6 0 1 5
 6
-VALUE 7 0 1 5
+VALUE key_7 0 1 5
 7
-VALUE 8 0 1 5
+VALUE key_8 0 1 5
 8
-VALUE 9 0 1 5
+VALUE key_9 0 1 5
 9
-VALUE 10 0 2 5
+VALUE key_10 0 2 5
 10
 END
 getting data from memcached 11214 done
 getting data from memcached 11215 ...
-VALUE 1 0 1 5
+VALUE key_1 0 1 5
 1
-VALUE 2 0 1 5
+VALUE key_2 0 1 5
 2
-VALUE 3 0 1 5
+VALUE key_3 0 1 5
 3
-VALUE 4 0 1 5
+VALUE key_4 0 1 5
 4
-VALUE 5 0 1 5
+VALUE key_5 0 1 5
 5
-VALUE 6 0 1 5
+VALUE key_6 0 1 5
 6
-VALUE 7 0 1 5
+VALUE key_7 0 1 5
 7
-VALUE 8 0 1 5
+VALUE key_8 0 1 5
 8
-VALUE 9 0 1 5
+VALUE key_9 0 1 5
 9
-VALUE 10 0 2 5
+VALUE key_10 0 2 5
 10
 END
 getting data from memcached 11215 done
 getting data from memcached 11216 ...
-VALUE 1 0 1 5
+VALUE key_1 0 1 5
 1
-VALUE 2 0 1 5
+VALUE key_2 0 1 5
 2
-VALUE 3 0 1 5
+VALUE key_3 0 1 5
 3
-VALUE 4 0 1 5
+VALUE key_4 0 1 5
 4
-VALUE 5 0 1 5
+VALUE key_5 0 1 5
 5
-VALUE 6 0 1 5
+VALUE key_6 0 1 5
 6
-VALUE 7 0 1 5
+VALUE key_7 0 1 5
 7
-VALUE 8 0 1 5
+VALUE key_8 0 1 5
 8
-VALUE 9 0 1 5
+VALUE key_9 0 1 5
 9
-VALUE 10 0 2 5
+VALUE key_10 0 2 5
 10
 END
 getting data from memcached 11216 done
@@ -1692,22 +1692,24 @@ incrementing data in memcached 11216 ...
 25
 incrementing data in memcached 11216 done
 checking local data on 11211/0 ...
-VALUE 1 0 2 6
-16
-VALUE 5 0 2 6
-20
-VALUE 9 0 2 6
-24
+VALUE key_3 0 2 6
+18
+VALUE key_7 0 2 6
+22
 END
 checking local data on 11211/0 done
 checking local data on 11211/1 ...
 END
 checking local data on 11211/1 done
 checking local data on 11211/2 ...
-VALUE 3 0 2 6
-18
-VALUE 7 0 2 6
-22
+VALUE key_1 0 2 6
+16
+VALUE key_5 0 2 6
+20
+VALUE key_9 0 2 6
+24
+VALUE key_10 0 2 6
+25
 END
 checking local data on 11211/2 done
 checking local data on 11211/3 ...
@@ -1717,41 +1719,41 @@ checking local data on 11212/0 ...
 END
 checking local data on 11212/0 done
 checking local data on 11212/1 ...
-VALUE 2 0 2 6
-17
-VALUE 6 0 2 6
-21
+VALUE key_4 0 2 6
+19
+VALUE key_8 0 2 6
+23
 END
 checking local data on 11212/1 done
 checking local data on 11212/2 ...
 END
 checking local data on 11212/2 done
 checking local data on 11212/3 ...
-VALUE 4 0 2 6
-19
-VALUE 8 0 2 6
-23
-VALUE 10 0 2 6
-25
+VALUE key_2 0 2 6
+17
+VALUE key_6 0 2 6
+21
 END
 checking local data on 11212/3 done
 checking local data on 11213/0 ...
-VALUE 1 0 2 6
-16
-VALUE 5 0 2 6
-20
-VALUE 9 0 2 6
-24
+VALUE key_3 0 2 6
+18
+VALUE key_7 0 2 6
+22
 END
 checking local data on 11213/0 done
 checking local data on 11213/1 ...
 END
 checking local data on 11213/1 done
 checking local data on 11213/2 ...
-VALUE 3 0 2 6
-18
-VALUE 7 0 2 6
-22
+VALUE key_1 0 2 6
+16
+VALUE key_5 0 2 6
+20
+VALUE key_9 0 2 6
+24
+VALUE key_10 0 2 6
+25
 END
 checking local data on 11213/2 done
 checking local data on 11213/3 ...
@@ -1761,41 +1763,41 @@ checking local data on 11214/0 ...
 END
 checking local data on 11214/0 done
 checking local data on 11214/1 ...
-VALUE 2 0 2 6
-17
-VALUE 6 0 2 6
-21
+VALUE key_4 0 2 6
+19
+VALUE key_8 0 2 6
+23
 END
 checking local data on 11214/1 done
 checking local data on 11214/2 ...
 END
 checking local data on 11214/2 done
 checking local data on 11214/3 ...
-VALUE 4 0 2 6
-19
-VALUE 8 0 2 6
-23
-VALUE 10 0 2 6
-25
+VALUE key_2 0 2 6
+17
+VALUE key_6 0 2 6
+21
 END
 checking local data on 11214/3 done
 checking local data on 11215/0 ...
-VALUE 1 0 2 6
-16
-VALUE 5 0 2 6
-20
-VALUE 9 0 2 6
-24
+VALUE key_3 0 2 6
+18
+VALUE key_7 0 2 6
+22
 END
 checking local data on 11215/0 done
 checking local data on 11215/1 ...
 END
 checking local data on 11215/1 done
 checking local data on 11215/2 ...
-VALUE 3 0 2 6
-18
-VALUE 7 0 2 6
-22
+VALUE key_1 0 2 6
+16
+VALUE key_5 0 2 6
+20
+VALUE key_9 0 2 6
+24
+VALUE key_10 0 2 6
+25
 END
 checking local data on 11215/2 done
 checking local data on 11215/3 ...
@@ -1805,159 +1807,157 @@ checking local data on 11216/0 ...
 END
 checking local data on 11216/0 done
 checking local data on 11216/1 ...
-VALUE 2 0 2 6
-17
-VALUE 6 0 2 6
-21
+VALUE key_4 0 2 6
+19
+VALUE key_8 0 2 6
+23
 END
 checking local data on 11216/1 done
 checking local data on 11216/2 ...
 END
 checking local data on 11216/2 done
 checking local data on 11216/3 ...
-VALUE 4 0 2 6
-19
-VALUE 8 0 2 6
-23
-VALUE 10 0 2 6
-25
+VALUE key_2 0 2 6
+17
+VALUE key_6 0 2 6
+21
 END
 checking local data on 11216/3 done
 getting data from memcached 11211 ...
-VALUE 1 0 2 6
+VALUE key_1 0 2 6
 16
-VALUE 2 0 2 6
+VALUE key_2 0 2 6
 17
-VALUE 3 0 2 6
+VALUE key_3 0 2 6
 18
-VALUE 4 0 2 6
+VALUE key_4 0 2 6
 19
-VALUE 5 0 2 6
+VALUE key_5 0 2 6
 20
-VALUE 6 0 2 6
+VALUE key_6 0 2 6
 21
-VALUE 7 0 2 6
+VALUE key_7 0 2 6
 22
-VALUE 8 0 2 6
+VALUE key_8 0 2 6
 23
-VALUE 9 0 2 6
+VALUE key_9 0 2 6
 24
-VALUE 10 0 2 6
+VALUE key_10 0 2 6
 25
 END
 getting data from memcached 11211 done
 getting data from memcached 11212 ...
-VALUE 1 0 2 6
+VALUE key_1 0 2 6
 16
-VALUE 2 0 2 6
+VALUE key_2 0 2 6
 17
-VALUE 3 0 2 6
+VALUE key_3 0 2 6
 18
-VALUE 4 0 2 6
+VALUE key_4 0 2 6
 19
-VALUE 5 0 2 6
+VALUE key_5 0 2 6
 20
-VALUE 6 0 2 6
+VALUE key_6 0 2 6
 21
-VALUE 7 0 2 6
+VALUE key_7 0 2 6
 22
-VALUE 8 0 2 6
+VALUE key_8 0 2 6
 23
-VALUE 9 0 2 6
+VALUE key_9 0 2 6
 24
-VALUE 10 0 2 6
+VALUE key_10 0 2 6
 25
 END
 getting data from memcached 11212 done
 getting data from memcached 11213 ...
-VALUE 1 0 2 6
+VALUE key_1 0 2 6
 16
-VALUE 2 0 2 6
+VALUE key_2 0 2 6
 17
-VALUE 3 0 2 6
+VALUE key_3 0 2 6
 18
-VALUE 4 0 2 6
+VALUE key_4 0 2 6
 19
-VALUE 5 0 2 6
+VALUE key_5 0 2 6
 20
-VALUE 6 0 2 6
+VALUE key_6 0 2 6
 21
-VALUE 7 0 2 6
+VALUE key_7 0 2 6
 22
-VALUE 8 0 2 6
+VALUE key_8 0 2 6
 23
-VALUE 9 0 2 6
+VALUE key_9 0 2 6
 24
-VALUE 10 0 2 6
+VALUE key_10 0 2 6
 25
 END
 getting data from memcached 11213 done
 getting data from memcached 11214 ...
-VALUE 1 0 2 6
+VALUE key_1 0 2 6
 16
-VALUE 2 0 2 6
+VALUE key_2 0 2 6
 17
-VALUE 3 0 2 6
+VALUE key_3 0 2 6
 18
-VALUE 4 0 2 6
+VALUE key_4 0 2 6
 19
-VALUE 5 0 2 6
+VALUE key_5 0 2 6
 20
-VALUE 6 0 2 6
+VALUE key_6 0 2 6
 21
-VALUE 7 0 2 6
+VALUE key_7 0 2 6
 22
-VALUE 8 0 2 6
+VALUE key_8 0 2 6
 23
-VALUE 9 0 2 6
+VALUE key_9 0 2 6
 24
-VALUE 10 0 2 6
+VALUE key_10 0 2 6
 25
 END
 getting data from memcached 11214 done
 getting data from memcached 11215 ...
-VALUE 1 0 2 6
+VALUE key_1 0 2 6
 16
-VALUE 2 0 2 6
+VALUE key_2 0 2 6
 17
-VALUE 3 0 2 6
+VALUE key_3 0 2 6
 18
-VALUE 4 0 2 6
+VALUE key_4 0 2 6
 19
-VALUE 5 0 2 6
+VALUE key_5 0 2 6
 20
-VALUE 6 0 2 6
+VALUE key_6 0 2 6
 21
-VALUE 7 0 2 6
+VALUE key_7 0 2 6
 22
-VALUE 8 0 2 6
+VALUE key_8 0 2 6
 23
-VALUE 9 0 2 6
+VALUE key_9 0 2 6
 24
-VALUE 10 0 2 6
+VALUE key_10 0 2 6
 25
 END
 getting data from memcached 11215 done
 getting data from memcached 11216 ...
-VALUE 1 0 2 6
+VALUE key_1 0 2 6
 16
-VALUE 2 0 2 6
+VALUE key_2 0 2 6
 17
-VALUE 3 0 2 6
+VALUE key_3 0 2 6
 18
-VALUE 4 0 2 6
+VALUE key_4 0 2 6
 19
-VALUE 5 0 2 6
+VALUE key_5 0 2 6
 20
-VALUE 6 0 2 6
+VALUE key_6 0 2 6
 21
-VALUE 7 0 2 6
+VALUE key_7 0 2 6
 22
-VALUE 8 0 2 6
+VALUE key_8 0 2 6
 23
-VALUE 9 0 2 6
+VALUE key_9 0 2 6
 24
-VALUE 10 0 2 6
+VALUE key_10 0 2 6
 25
 END
 getting data from memcached 11216 done
@@ -1974,22 +1974,24 @@ decrementing data in memcached 11216 ...
 5
 decrementing data in memcached 11216 done
 checking local data on 11211/0 ...
-VALUE 1 0 1 7
+VALUE key_3 0 1 7
 0
-VALUE 5 0 1 7
-0
-VALUE 9 0 1 7
-4
+VALUE key_7 0 1 7
+2
 END
 checking local data on 11211/0 done
 checking local data on 11211/1 ...
 END
 checking local data on 11211/1 done
 checking local data on 11211/2 ...
-VALUE 3 0 1 7
+VALUE key_1 0 1 7
 0
-VALUE 7 0 1 7
-2
+VALUE key_5 0 1 7
+0
+VALUE key_9 0 1 7
+4
+VALUE key_10 0 1 7
+5
 END
 checking local data on 11211/2 done
 checking local data on 11211/3 ...
@@ -1999,41 +2001,41 @@ checking local data on 11212/0 ...
 END
 checking local data on 11212/0 done
 checking local data on 11212/1 ...
-VALUE 2 0 1 7
+VALUE key_4 0 1 7
 0
-VALUE 6 0 1 7
-1
+VALUE key_8 0 1 7
+3
 END
 checking local data on 11212/1 done
 checking local data on 11212/2 ...
 END
 checking local data on 11212/2 done
 checking local data on 11212/3 ...
-VALUE 4 0 1 7
+VALUE key_2 0 1 7
 0
-VALUE 8 0 1 7
-3
-VALUE 10 0 1 7
-5
+VALUE key_6 0 1 7
+1
 END
 checking local data on 11212/3 done
 checking local data on 11213/0 ...
-VALUE 1 0 1 7
+VALUE key_3 0 1 7
 0
-VALUE 5 0 1 7
-0
-VALUE 9 0 1 7
-4
+VALUE key_7 0 1 7
+2
 END
 checking local data on 11213/0 done
 checking local data on 11213/1 ...
 END
 checking local data on 11213/1 done
 checking local data on 11213/2 ...
-VALUE 3 0 1 7
+VALUE key_1 0 1 7
 0
-VALUE 7 0 1 7
-2
+VALUE key_5 0 1 7
+0
+VALUE key_9 0 1 7
+4
+VALUE key_10 0 1 7
+5
 END
 checking local data on 11213/2 done
 checking local data on 11213/3 ...
@@ -2043,41 +2045,41 @@ checking local data on 11214/0 ...
 END
 checking local data on 11214/0 done
 checking local data on 11214/1 ...
-VALUE 2 0 1 7
+VALUE key_4 0 1 7
 0
-VALUE 6 0 1 7
-1
+VALUE key_8 0 1 7
+3
 END
 checking local data on 11214/1 done
 checking local data on 11214/2 ...
 END
 checking local data on 11214/2 done
 checking local data on 11214/3 ...
-VALUE 4 0 1 7
+VALUE key_2 0 1 7
 0
-VALUE 8 0 1 7
-3
-VALUE 10 0 1 7
-5
+VALUE key_6 0 1 7
+1
 END
 checking local data on 11214/3 done
 checking local data on 11215/0 ...
-VALUE 1 0 1 7
+VALUE key_3 0 1 7
 0
-VALUE 5 0 1 7
-0
-VALUE 9 0 1 7
-4
+VALUE key_7 0 1 7
+2
 END
 checking local data on 11215/0 done
 checking local data on 11215/1 ...
 END
 checking local data on 11215/1 done
 checking local data on 11215/2 ...
-VALUE 3 0 1 7
+VALUE key_1 0 1 7
 0
-VALUE 7 0 1 7
-2
+VALUE key_5 0 1 7
+0
+VALUE key_9 0 1 7
+4
+VALUE key_10 0 1 7
+5
 END
 checking local data on 11215/2 done
 checking local data on 11215/3 ...
@@ -2087,159 +2089,157 @@ checking local data on 11216/0 ...
 END
 checking local data on 11216/0 done
 checking local data on 11216/1 ...
-VALUE 2 0 1 7
+VALUE key_4 0 1 7
 0
-VALUE 6 0 1 7
-1
+VALUE key_8 0 1 7
+3
 END
 checking local data on 11216/1 done
 checking local data on 11216/2 ...
 END
 checking local data on 11216/2 done
 checking local data on 11216/3 ...
-VALUE 4 0 1 7
+VALUE key_2 0 1 7
 0
-VALUE 8 0 1 7
-3
-VALUE 10 0 1 7
-5
+VALUE key_6 0 1 7
+1
 END
 checking local data on 11216/3 done
 getting data from memcached 11211 ...
-VALUE 1 0 1 7
+VALUE key_1 0 1 7
 0
-VALUE 2 0 1 7
+VALUE key_2 0 1 7
 0
-VALUE 3 0 1 7
+VALUE key_3 0 1 7
 0
-VALUE 4 0 1 7
+VALUE key_4 0 1 7
 0
-VALUE 5 0 1 7
+VALUE key_5 0 1 7
 0
-VALUE 6 0 1 7
+VALUE key_6 0 1 7
 1
-VALUE 7 0 1 7
+VALUE key_7 0 1 7
 2
-VALUE 8 0 1 7
+VALUE key_8 0 1 7
 3
-VALUE 9 0 1 7
+VALUE key_9 0 1 7
 4
-VALUE 10 0 1 7
+VALUE key_10 0 1 7
 5
 END
 getting data from memcached 11211 done
 getting data from memcached 11212 ...
-VALUE 1 0 1 7
+VALUE key_1 0 1 7
 0
-VALUE 2 0 1 7
+VALUE key_2 0 1 7
 0
-VALUE 3 0 1 7
+VALUE key_3 0 1 7
 0
-VALUE 4 0 1 7
+VALUE key_4 0 1 7
 0
-VALUE 5 0 1 7
+VALUE key_5 0 1 7
 0
-VALUE 6 0 1 7
+VALUE key_6 0 1 7
 1
-VALUE 7 0 1 7
+VALUE key_7 0 1 7
 2
-VALUE 8 0 1 7
+VALUE key_8 0 1 7
 3
-VALUE 9 0 1 7
+VALUE key_9 0 1 7
 4
-VALUE 10 0 1 7
+VALUE key_10 0 1 7
 5
 END
 getting data from memcached 11212 done
 getting data from memcached 11213 ...
-VALUE 1 0 1 7
+VALUE key_1 0 1 7
 0
-VALUE 2 0 1 7
+VALUE key_2 0 1 7
 0
-VALUE 3 0 1 7
+VALUE key_3 0 1 7
 0
-VALUE 4 0 1 7
+VALUE key_4 0 1 7
 0
-VALUE 5 0 1 7
+VALUE key_5 0 1 7
 0
-VALUE 6 0 1 7
+VALUE key_6 0 1 7
 1
-VALUE 7 0 1 7
+VALUE key_7 0 1 7
 2
-VALUE 8 0 1 7
+VALUE key_8 0 1 7
 3
-VALUE 9 0 1 7
+VALUE key_9 0 1 7
 4
-VALUE 10 0 1 7
+VALUE key_10 0 1 7
 5
 END
 getting data from memcached 11213 done
 getting data from memcached 11214 ...
-VALUE 1 0 1 7
+VALUE key_1 0 1 7
 0
-VALUE 2 0 1 7
+VALUE key_2 0 1 7
 0
-VALUE 3 0 1 7
+VALUE key_3 0 1 7
 0
-VALUE 4 0 1 7
+VALUE key_4 0 1 7
 0
-VALUE 5 0 1 7
+VALUE key_5 0 1 7
 0
-VALUE 6 0 1 7
+VALUE key_6 0 1 7
 1
-VALUE 7 0 1 7
+VALUE key_7 0 1 7
 2
-VALUE 8 0 1 7
+VALUE key_8 0 1 7
 3
-VALUE 9 0 1 7
+VALUE key_9 0 1 7
 4
-VALUE 10 0 1 7
+VALUE key_10 0 1 7
 5
 END
 getting data from memcached 11214 done
 getting data from memcached 11215 ...
-VALUE 1 0 1 7
+VALUE key_1 0 1 7
 0
-VALUE 2 0 1 7
+VALUE key_2 0 1 7
 0
-VALUE 3 0 1 7
+VALUE key_3 0 1 7
 0
-VALUE 4 0 1 7
+VALUE key_4 0 1 7
 0
-VALUE 5 0 1 7
+VALUE key_5 0 1 7
 0
-VALUE 6 0 1 7
+VALUE key_6 0 1 7
 1
-VALUE 7 0 1 7
+VALUE key_7 0 1 7
 2
-VALUE 8 0 1 7
+VALUE key_8 0 1 7
 3
-VALUE 9 0 1 7
+VALUE key_9 0 1 7
 4
-VALUE 10 0 1 7
+VALUE key_10 0 1 7
 5
 END
 getting data from memcached 11215 done
 getting data from memcached 11216 ...
-VALUE 1 0 1 7
+VALUE key_1 0 1 7
 0
-VALUE 2 0 1 7
+VALUE key_2 0 1 7
 0
-VALUE 3 0 1 7
+VALUE key_3 0 1 7
 0
-VALUE 4 0 1 7
+VALUE key_4 0 1 7
 0
-VALUE 5 0 1 7
+VALUE key_5 0 1 7
 0
-VALUE 6 0 1 7
+VALUE key_6 0 1 7
 1
-VALUE 7 0 1 7
+VALUE key_7 0 1 7
 2
-VALUE 8 0 1 7
+VALUE key_8 0 1 7
 3
-VALUE 9 0 1 7
+VALUE key_9 0 1 7
 4
-VALUE 10 0 1 7
+VALUE key_10 0 1 7
 5
 END
 getting data from memcached 11216 done
