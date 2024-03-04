@@ -1,293 +1,230 @@
 #!/usr/bin/ruby
 # coding: utf-8
 
-$: << File.dirname($0) + '/lib'
-require 'run_env_memcached'
+$: << File.dirname($0)
+require 'run_common'
 
 #
-# Должны следовать подряд, чтобы можно было по ним делать цикл 
-# (P01_MEMCACHED_PORT..P05_MEMCACHED_PORT).each do ... end
+# Диапазон значений ключей
 #
-P01_MEMCACHED_PORT = 11211
-P02_MEMCACHED_PORT = 11212
-P03_MEMCACHED_PORT = 11213
-P04_MEMCACHED_PORT = 11214
-P05_MEMCACHED_PORT = 11215
+KEY_MIN = 1
+KEY_MAX = 10
 
-##
-# Определяем первый инстанс для тестирования работы шардов
 #
-class P01Env < RunEnvMemcached
-	def initialize
-		#
-		# Определяем суффикс каталога запуска инстанса, чтобы он не пересекался
-		# с другими инстансами
-		#
-		@test_root_suffix = "_p01"
-
-		super
+# Функция проверки распределения и содержания данных
+#
+def checking
+	#
+	# Конструируем список ключей
+	#
+	keys = ""
+	(KEY_MIN..KEY_MAX).each do |key|
+		keys = "#{keys} #{key}"
 	end
 
-	def config
-		#
-		# Определяем мемкэш, распределённый на четырёх шардах
-		#
-		super("p01") + <<~EOD
-			memcached = [
-				{ addr = "0.0.0.0:#{P01_MEMCACHED_PORT}" algo = 0 leader_only = 1
-					shards = [
-						{ sid = 0 enabled = 1 master = 1 },
-						{ sid = 1 enabled = 1 },
-						{ sid = 2 enabled = 1 },
-						{ sid = 3 enabled = 1 }
-					]
-				}
-			]
-		EOD
-	end
-end
+	#
+	# Проверяем размещение данных по инстансам и шардам
+	#
+	(P01_MEMCACHED_PORT..P06_MEMCACHED_PORT).each do |instance|
+		(0..3).each do |sid|
+			puts "checking local shard data of #{instance}/#{sid} ..."
+			TCPSocket.open(0, instance) do |s|
+				s.write("getsid #{sid} #{keys}\r\n")
+				s.write("quit\r\n")
+				s.flush
 
-##
-# Определяем второй инстанс для тестирования работы шардов
-#
-class P02Env < RunEnvMemcached
-	def initialize
-		#
-		# Определяем суффикс каталога запуска инстанса, чтобы он не пересекался
-		# с другими инстансами
-		#
-		@test_root_suffix = "_p02"
-
-		#
-		# Определяем смещение для портов, чтобы инстансы не конфликтовали
-		# между собой за порты при запуске на одной машине
-		#
-		@port_offset = 10
-
-		super
+				puts(s.read)
+			end
+			puts "checking local shard data of #{instance}/#{sid} done"
+		end
 	end
 
-	def config
-		#
-		# Определяем мемкэш, распределённый на четырёх шардах
-		#
-		super("p02") + <<~EOD
-			memcached = [
-				{ addr = "0.0.0.0:#{P02_MEMCACHED_PORT}" algo = 0 leader_only = 1
-					shards = [
-						{ sid = 0 enabled = 1 master = 1 },
-						{ sid = 1 enabled = 1 },
-						{ sid = 2 enabled = 1 },
-						{ sid = 3 enabled = 1 }
-					]
-				}
-			]
-		EOD
+	#
+	# Проверяем, что данные доступны со всех инстансов
+	#
+	(P01_MEMCACHED_PORT..P06_MEMCACHED_PORT).each do |instance|
+		puts "getting data from memcached #{instance} ..."
+		TCPSocket.open(0, instance) do |s|
+			s.write("gets #{keys}\r\n")
+			s.write("quit\r\n")
+			s.flush
+
+			puts(s.read)
+		end
+		puts "getting data from memcached #{instance} done"
 	end
 end
 
-##
-# Определяем третий инстанс для тестирования работы шардов
 #
-class P03Env < RunEnvMemcached
-	def initialize
-		#
-		# Определяем суффикс каталога запуска инстанса, чтобы он не пересекался
-		# с другими инстансами
-		#
-		@test_root_suffix = "_p03"
+# Добавляем данные через последний инстанс, на котором нет ни одного
+# лидера, чтобы проверить, как работает полное проксирование запросов
+# в режиме only_leader
+#
+puts "adding data into memcached #{P06_MEMCACHED_PORT} ..."
+TCPSocket.open(0, P06_MEMCACHED_PORT) do |s|
+	(KEY_MIN..KEY_MAX).each do |key|
+		value = "#{key} = value for '#{key}'"
 
-		#
-		# Определяем смещение для портов, чтобы два инстанса не конфликтовали
-		# между собой за порты при запуске на одной машине
-		#
-		@port_offset = 20
-
-		super
+		s.write("add #{key} 0 0 #{value.length}\r\n")
+		s.write("#{value}\r\n")
 	end
 
-	def config
-		#
-		# Определяем мемкэш, распределённый на четырёх шардах
-		#
-		super("p03") + <<~EOD
-			memcached = [
-				{ addr = "0.0.0.0:#{P03_MEMCACHED_PORT}" algo = 0 leader_only = 1
-					shards = [
-						{ sid = 0 enabled = 1 master = 1 },
-						{ sid = 1 enabled = 1 },
-						{ sid = 2 enabled = 1 },
-						{ sid = 3 enabled = 1 }
-					]
-				}
-			]
-		EOD
-	end
+	s.write("quit\r\n")
+	s.flush
+
+	puts(s.read)
 end
+puts "adding data into memcached #{P06_MEMCACHED_PORT} done"
 
-##
-# Определяем четвёртый инстанс для тестирования работы шардов
 #
-class P04Env < RunEnvMemcached
-	def initialize
-		#
-		# Определяем суффикс каталога запуска инстанса, чтобы он не пересекался
-		# с другими инстансами
-		#
-		@test_root_suffix = "_p04"
+# Ждём, чтобы гарантировать срабатывание перебалансировки данных
+#
+sleep 2
 
-		#
-		# Определяем смещение для портов, чтобы два инстанса не конфликтовали
-		# между собой за порты при запуске на одной машине
-		#
-		@port_offset = 30
+#
+# Проверяем размещение и выборку данных
+#
+checking
 
-		super
+#
+# Заменяем данные
+#
+puts "replacing data into memcached #{P06_MEMCACHED_PORT} ..."
+TCPSocket.open(0, P06_MEMCACHED_PORT) do |s|
+	(KEY_MIN..KEY_MAX).each do |key|
+		value = "#{key} = value for '#{key}' replaced"
+
+		s.write("replace #{key} 0 0 #{value.length}\r\n")
+		s.write("#{value}\r\n")
 	end
 
-	def config
-		#
-		# Определяем мемкэш, распределённый на четырёх шардах
-		#
-		super("p04") + <<~EOD
-			memcached = [
-				{ addr = "0.0.0.0:#{P04_MEMCACHED_PORT}" algo = 0 leader_only = 1
-					shards = [
-						{ sid = 0 enabled = 1 master = 1 },
-						{ sid = 1 enabled = 1 },
-						{ sid = 2 enabled = 1 },
-						{ sid = 3 enabled = 1 }
-					]
-				}
-			]
-		EOD
-	end
+	s.write("quit\r\n")
+	s.flush
+
+	puts(s.read)
 end
+puts "replacing data into memcached #{P06_MEMCACHED_PORT} done"
+sleep 2
+checking
 
-##
-# Определяем пятый инстанс для тестирования работы шардов
 #
-class P05Env < RunEnvMemcached
-	def initialize
-		#
-		# Определяем суффикс каталога запуска инстанса, чтобы он не пересекался
-		# с другими инстансами
-		#
-		@test_root_suffix = "_p05"
+# Добавляем данные
+#
+puts "appending data into memcached #{P06_MEMCACHED_PORT} ..."
+TCPSocket.open(0, P06_MEMCACHED_PORT) do |s|
+	(KEY_MIN..KEY_MAX).each do |key|
+		value = " appended"
 
-		#
-		# Определяем смещение для портов, чтобы два инстанса не конфликтовали
-		# между собой за порты при запуске на одной машине
-		#
-		@port_offset = 40
-
-		super
+		s.write("append #{key} 0 0 #{value.length}\r\n")
+		s.write("#{value}\r\n")
 	end
 
-	def config
-		#
-		# Определяем мемкэш, распределённый на четырёх шардах
-		#
-		super("p05") + <<~EOD
-			memcached = [
-				{ addr = "0.0.0.0:#{P05_MEMCACHED_PORT}" algo = 0 leader_only = 1
-					shards = [
-						{ sid = 0 enabled = 1 master = 1 },
-						{ sid = 1 enabled = 1 },
-						{ sid = 2 enabled = 1 },
-						{ sid = 3 enabled = 1 }
-					]
-				}
-			]
-		EOD
+	s.write("quit\r\n")
+	s.flush
+
+	puts(s.read)
+end
+puts "appending data into memcached #{P06_MEMCACHED_PORT} done"
+sleep 2
+checking
+
+#
+# Добавляем данные перед значением
+#
+puts "prepending data into memcached #{P06_MEMCACHED_PORT} ..."
+TCPSocket.open(0, P06_MEMCACHED_PORT) do |s|
+	(KEY_MIN..KEY_MAX).each do |key|
+		value = "prepended "
+
+		s.write("prepend #{key} 0 0 #{value.length}\r\n")
+		s.write("#{value}\r\n")
 	end
+
+	s.write("quit\r\n")
+	s.flush
+
+	puts(s.read)
 end
-
-puts '!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!'
-puts '! Проверяем создание и запуск пяти инстансов кластера !'
-puts '!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!'
+puts "prepending data into memcached #{P06_MEMCACHED_PORT} done"
+sleep 2
+checking
 
 #
-# Запускаем первый инстанс и проверяем, что он запущен
+# Заменяем текстовые данные на цифровые значения
 #
-$p01 = P01Env.new
-$p01.start
-$p01.connect_eval do
-	#
-	# Задаём имя соединения, чтобы сделать более читаемым лог
-	#
-	@connect_name = "p01"
+puts "setting data into memcached #{P06_MEMCACHED_PORT} ..."
+TCPSocket.open(0, P06_MEMCACHED_PORT) do |s|
+	(KEY_MIN..KEY_MAX).each do |key|
+		value = "#{key}"
 
-	#
-	# Проверяем наличие соединения с сервером
-	#
-	ping
+		s.write("set #{key} 0 0 #{value.length}\r\n")
+		s.write("#{value}\r\n")
+	end
+
+	s.write("quit\r\n")
+	s.flush
+
+	puts(s.read)
 end
+puts "setting data into memcached #{P06_MEMCACHED_PORT} done"
+sleep 2
+checking
 
 #
-# Запускаем второй инстанс и проверяем, что он запущен
+# Увеличиваем все значения
 #
-$p02 = P02Env.new
-$p02.start
-$p02.connect_eval do
-	#
-	# Задаём имя соединения, чтобы сделать более читаемым лог
-	#
-	@connect_name = "p02"
+puts "incrementing data in memcached #{P06_MEMCACHED_PORT} ..."
+TCPSocket.open(0, P06_MEMCACHED_PORT) do |s|
+	(KEY_MIN..KEY_MAX).each do |key|
+		s.write("incr #{key} 15\r\n")
+	end
 
-	#
-	# Проверяем наличие соединения с сервером
-	#
-	ping
+	s.write("quit\r\n")
+	s.flush
+
+	puts(s.read)
 end
+puts "incrementing data in memcached #{P06_MEMCACHED_PORT} done"
+sleep 2
+checking
 
 #
-# Запускаем третий инстанс и проверяем, что он запущен
+# Уменьшаем все значения
 #
-$p03 = P03Env.new
-$p03.start
-$p03.connect_eval do
-	#
-	# Задаём имя соединения, чтобы сделать более читаемым лог
-	#
-	@connect_name = "p03"
+puts "decrementing data in memcached #{P06_MEMCACHED_PORT} ..."
+TCPSocket.open(0, P06_MEMCACHED_PORT) do |s|
+	(KEY_MIN..KEY_MAX).each do |key|
+		s.write("decr #{key} 20\r\n")
+	end
 
-	#
-	# Проверяем наличие соединения с сервером
-	#
-	ping
+	s.write("quit\r\n")
+	s.flush
+
+	puts(s.read)
 end
+puts "decrementing data in memcached #{P06_MEMCACHED_PORT} done"
+sleep 2
+checking
 
 #
-# Запускаем четвёртый инстанс и проверяем, что он запущен
+# Удаляем все данные
 #
-$p04 = P04Env.new
-$p04.start
-$p04.connect_eval do
-	#
-	# Задаём имя соединения, чтобы сделать более читаемым лог
-	#
-	@connect_name = "p04"
+puts "deleting data from memcached #{P06_MEMCACHED_PORT} ..."
+TCPSocket.open(0, P06_MEMCACHED_PORT) do |s|
+	(KEY_MIN..KEY_MAX).each do |key|
+		s.write("delete #{key}\r\n")
+	end
 
-	#
-	# Проверяем наличие соединения с сервером
-	#
-	ping
+	s.write("quit\r\n")
+	s.flush
+
+	puts(s.read)
 end
+puts "deleting data from memcached #{P06_MEMCACHED_PORT} done"
+sleep 2
+checking
 
 #
-# Запускаем пятый инстанс и проверяем, что он запущен
+# Останавливаем инстансы и проверяем ошибки в логах
 #
-$p05 = P05Env.new
-$p05.start
-$p05.connect_eval do
-	#
-	# Задаём имя соединения, чтобы сделать более читаемым лог
-	#
-	@connect_name = "p05"
-
-	#
-	# Проверяем наличие соединения с сервером
-	#
-	ping
-end
+stop_all
