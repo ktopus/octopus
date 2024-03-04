@@ -66,6 +66,8 @@ class RunEnvMemcached < RunEnv
 				}
 			]
 		EOD
+
+		cfg
 	end
 end
 
