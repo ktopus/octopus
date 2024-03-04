@@ -28,15 +28,6 @@ Shard create/alter:
 	$name -s=<HOST> shard <SID> leader_force
 	$name -s=<HOST> shard <SID> reset
 
-Object space create/drop/truncate:
-	$name -s=<HOST> shard <SID> space <OID> create [no_snap] [no_wal] <INDEX CONF>
-	$name -s=<HOST> shard <SID> space <OID> drop
-	$name -s=<HOST> shard <SID> space <OID> truncate
-
-Index create/drop:
-	$name -s=<HOST> shard <SID> space <OID> index <IID> create <INDEX CONF>
-	$name -s=<HOST> shard <SID> space <OID> index <IID> drop
-
 where:
 	HOST: addr:port
 	SID: 0-65535
@@ -281,68 +272,8 @@ sub msg_shard
 	return $msg;
 }
 
-sub index_conf {
-    my $version = 0x10;
-    my $type = shift_cast(hash => 0, tree => 5,
-			  numhash => 1, sptree => 3,
-			  fasttree => 3, compacttree => 4,
-			  postree => 5);
-    my $unique = shift_opt(unique => 1) || 0;
-
-    if ($type == 1 || $type == 2) {
-	$unique = 1;
-    }
-
-    my @fields;
-    do {
-	my $ftype = shift_cast(unum16 => 1, snum16 => 2,
-			       unum32 => 3, snum32 => 4,
-			       unum64 => 5, snum64 => 6,
-			       unum8  => 8, snum8  => 9,
-			       string => 7);
-	my $fid = shift_int('FID', 255);
-	my $order = shift_opt(asc => 1, desc => 0xff) || 1;
-	push @fields, $fid, $order, $ftype;
-    } while (scalar @ARGV > 0);
-    my $cardinality =  @fields / 3;
-    usage "too many index fields" if $cardinality > 8;
-
-    pack ('C*',
-	  $version, $cardinality, $type, $unique,
-	  @fields);
-}
-
-sub msg_obj_space {
-    my ($sid, $oid) = @_;
-    my $msg_code = shift_cast(create => 240, drop => 242, truncate => 244);
-    my $flags = 0;
-
-    my $req;
-    if ($msg_code == 240) {
-        $flags |= (shift_opt(no_snap => 1) ? 0 : 1);
-	$flags |= (shift_opt(no_wal  => 2) ? 0 : 2);
-	my $cardinality = 0;
-	$req = pack("LLC", $oid, $flags, $cardinality) . index_conf();
-    } else {
-	$req = pack("LL", $oid, $flags);
-    }
-
-    return pack("SSLL", $msg_code, $sid, $iproto_len, $iproto_sync) . $req;
-}
-
-sub msg_index {
-    my ($sid, $oid, $iid) = @_;
-    my $msg_code = shift_cast(create => 241, drop => 243);
-    my $flags = 0;
-    my $index_conf = $msg_code == 241 ? index_conf() : "";
-    return pack("SSLL" . "LLC",
-		$msg_code, $sid, $iproto_len, $iproto_sync,
-		$oid, $flags, $iid) . $index_conf;
-}
-
 #
-# Проверить наличие и аргумента командной строки заданному
-# регулярному выражению
+# Проверить наличие и аргумента командной строки заданному регулярному выражению
 #
 sub op
 {
@@ -368,27 +299,9 @@ shift @ARGV;
 $sid = shift_int ('SID', 65535);
 
 #
-# Если операция не равна obj_space
+# Формируем запрос
 #
-if (op (qr/create|delete|add_peer|remove_peer|leader|mode|leader_force|reset|space/) ne 'space')
-{
-	$req = msg_shard ($sid);
-}
-else
-{
-	shift @ARGV;
-	$oid = shift_int ('OID', 255);
-	if (op (qr/create|drop|truncate|index/) ne 'index')
-	{
-		$req = msg_obj_space($sid, $oid);
-	}
-	else
-	{
-		shift @ARGV;
-		$iid = shift_int ('IID', 9);
-		$req = msg_index ($sid, $oid, $iid);
-	}
-}
+$req = msg_shard ($sid);
 
 #
 # Корректируем длину сообщения по реальной длине минус заголовок @a iproto
