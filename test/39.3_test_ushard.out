@@ -62,13 +62,13 @@ p01['info']['shards'][1]['peers'] = ["p01", "p02"]
 p02['info']['mode'] = normal
 p02['info']['shards'][1]['module'] = Box
 p02['info']['shards'][1]['state'] = VALID
-p02['info']['shards'][1]['proxy'] = UPDATE
-p02['info']['shards'][1]['proxy_to'] = p01/127.0.0.1:23013
 p02['info']['shards'][1]['mode'] = POR
 p02['info']['shards'][1]['role'] = FOLLOWER
 p02['info']['shards'][1]['term'] = 1
 p02['info']['shards'][1]['sterm'] = 1
 p02['info']['shards'][1]['peers'] = ["p01", "p02"]
+p02['info']['shards'][1]['proxy'] = UPDATE
+p02['info']['shards'][1]['proxy_to'] = p01/127.0.0.1:23013
 
 p03['info']['mode'] = normal
 p03['info']['shards'][1]['state'] = NOT LOCAL SHARD

@@ -123,13 +123,13 @@ p01['info']['shards'][5]['peers'] = ["p01", "p02"]
 p02['info']['mode'] = normal
 p02['info']['shards'][5]['module'] = Box
 p02['info']['shards'][5]['state'] = VALID
-p02['info']['shards'][5]['proxy'] = UPDATE
-p02['info']['shards'][5]['proxy_to'] = p01/127.0.0.1:23013
 p02['info']['shards'][5]['mode'] = POR
 p02['info']['shards'][5]['role'] = FOLLOWER
 p02['info']['shards'][5]['term'] = 1
 p02['info']['shards'][5]['sterm'] = 1
 p02['info']['shards'][5]['peers'] = ["p01", "p02"]
+p02['info']['shards'][5]['proxy'] = UPDATE
+p02['info']['shards'][5]['proxy_to'] = p01/127.0.0.1:23013
 
 p03['info']['mode'] = normal
 p03['info']['shards'][5]['state'] = NOT LOCAL SHARD
@@ -139,15 +139,6 @@ p03['info']['shards'][5]['proxy_to'] = p01/127.0.0.1:23013
 !!!!!!!!!!!!!!!!!!!
 ! p03 environment !
 !!!!!!!!!!!!!!!!!!!
-List of snaps
-=============
-00000000000000000001.snap
-
-List of xlogs
-=============
-00000000000000000002.xlog
-00000000000000000004.xlog
-
 List of pids
 ============
 
@@ -158,15 +149,6 @@ Errors in octopus.log
 !!!!!!!!!!!!!!!!!!!
 ! p02 environment !
 !!!!!!!!!!!!!!!!!!!
-List of snaps
-=============
-00000000000000000001.snap
-
-List of xlogs
-=============
-00000000000000000002.xlog
-00000000000000000004.xlog
-
 List of pids
 ============
 
@@ -177,15 +159,6 @@ Errors in octopus.log
 !!!!!!!!!!!!!!!!!!!
 ! p01 environment !
 !!!!!!!!!!!!!!!!!!!
-List of snaps
-=============
-00000000000000000015.snap
-
-List of xlogs
-=============
-00000000000000000014.xlog
-00000000000000000026.xlog
-
 List of pids
 ============
 
