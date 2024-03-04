@@ -551,7 +551,7 @@ VALUE key_10 0 10 1
 value '10'
 END
 getting data from memcached 11216 done
-replacing data into memcached 11216 ...
+replacing data into memcached 11215 ...
 STORED
 STORED
 STORED
@@ -562,7 +562,7 @@ STORED
 STORED
 STORED
 STORED
-replacing data into memcached 11216 done
+replacing data into memcached 11215 done
 checking local data on 11211/0 ...
 VALUE key_3 0 18 2
 replaced value '3'
@@ -833,7 +833,7 @@ VALUE key_10 0 19 2
 replaced value '10'
 END
 getting data from memcached 11216 done
-appending data into memcached 11216 ...
+appending data into memcached 11214 ...
 STORED
 STORED
 STORED
@@ -844,7 +844,7 @@ STORED
 STORED
 STORED
 STORED
-appending data into memcached 11216 done
+appending data into memcached 11214 done
 checking local data on 11211/0 ...
 VALUE key_3 0 27 3
 replaced value '3' appended
@@ -1115,7 +1115,7 @@ VALUE key_10 0 28 3
 replaced value '10' appended
 END
 getting data from memcached 11216 done
-prepending data into memcached 11216 ...
+prepending data into memcached 11213 ...
 STORED
 STORED
 STORED
@@ -1126,7 +1126,7 @@ STORED
 STORED
 STORED
 STORED
-prepending data into memcached 11216 done
+prepending data into memcached 11213 done
 checking local data on 11211/0 ...
 VALUE key_3 0 37 4
 prepended replaced value '3' appended
@@ -1397,7 +1397,7 @@ VALUE key_10 0 38 4
 prepended replaced value '10' appended
 END
 getting data from memcached 11216 done
-setting data into memcached 11216 ...
+setting data into memcached 11212 ...
 STORED
 STORED
 STORED
@@ -1408,7 +1408,7 @@ STORED
 STORED
 STORED
 STORED
-setting data into memcached 11216 done
+setting data into memcached 11212 done
 checking local data on 11211/0 ...
 VALUE key_3 0 1 5
 3
@@ -1679,7 +1679,7 @@ VALUE key_10 0 2 5
 10
 END
 getting data from memcached 11216 done
-incrementing data in memcached 11216 ...
+incrementing data in memcached 11211 ...
 16
 17
 18
@@ -1690,7 +1690,7 @@ incrementing data in memcached 11216 ...
 23
 24
 25
-incrementing data in memcached 11216 done
+incrementing data in memcached 11211 done
 checking local data on 11211/0 ...
 VALUE key_3 0 2 6
 18
@@ -2243,7 +2243,7 @@ VALUE key_10 0 1 7
 5
 END
 getting data from memcached 11216 done
-deleting data from memcached 11216 ...
+deleting data from memcached 11215 ...
 DELETED
 DELETED
 DELETED
@@ -2254,7 +2254,7 @@ DELETED
 DELETED
 DELETED
 DELETED
-deleting data from memcached 11216 done
+deleting data from memcached 11215 done
 checking local data on 11211/0 ...
 END
 checking local data on 11211/0 done

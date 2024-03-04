@@ -59,9 +59,10 @@ def checking
 end
 
 #
-# Добавляем данные через последний инстанс, на котором нет ни одного
-# лидера, чтобы проверить, как работает полное проксирование запросов
-# в режиме leader_only
+# Добавляем данные
+#
+# Все изменения делаем по очереди через все инстансы по кругу начиная с
+# последнего
 #
 puts "adding data into memcached #{P06_MEMCACHED_PORT} ..."
 TCPSocket.open(0, P06_MEMCACHED_PORT) do |s|
@@ -92,8 +93,8 @@ checking
 #
 # Заменяем данные
 #
-puts "replacing data into memcached #{P06_MEMCACHED_PORT} ..."
-TCPSocket.open(0, P06_MEMCACHED_PORT) do |s|
+puts "replacing data into memcached #{P05_MEMCACHED_PORT} ..."
+TCPSocket.open(0, P05_MEMCACHED_PORT) do |s|
 	(KEY_MIN..KEY_MAX).each do |key|
 		value = "replaced value '#{key}'"
 
@@ -106,15 +107,15 @@ TCPSocket.open(0, P06_MEMCACHED_PORT) do |s|
 
 	puts(s.read)
 end
-puts "replacing data into memcached #{P06_MEMCACHED_PORT} done"
+puts "replacing data into memcached #{P05_MEMCACHED_PORT} done"
 sleep 3
 checking
 
 #
 # Добавляем данные после значения
 #
-puts "appending data into memcached #{P06_MEMCACHED_PORT} ..."
-TCPSocket.open(0, P06_MEMCACHED_PORT) do |s|
+puts "appending data into memcached #{P04_MEMCACHED_PORT} ..."
+TCPSocket.open(0, P04_MEMCACHED_PORT) do |s|
 	(KEY_MIN..KEY_MAX).each do |key|
 		value = " appended"
 
@@ -127,15 +128,15 @@ TCPSocket.open(0, P06_MEMCACHED_PORT) do |s|
 
 	puts(s.read)
 end
-puts "appending data into memcached #{P06_MEMCACHED_PORT} done"
+puts "appending data into memcached #{P04_MEMCACHED_PORT} done"
 sleep 3
 checking
 
 #
 # Добавляем данные перед значением
 #
-puts "prepending data into memcached #{P06_MEMCACHED_PORT} ..."
-TCPSocket.open(0, P06_MEMCACHED_PORT) do |s|
+puts "prepending data into memcached #{P03_MEMCACHED_PORT} ..."
+TCPSocket.open(0, P03_MEMCACHED_PORT) do |s|
 	(KEY_MIN..KEY_MAX).each do |key|
 		value = "prepended "
 
@@ -148,15 +149,15 @@ TCPSocket.open(0, P06_MEMCACHED_PORT) do |s|
 
 	puts(s.read)
 end
-puts "prepending data into memcached #{P06_MEMCACHED_PORT} done"
+puts "prepending data into memcached #{P03_MEMCACHED_PORT} done"
 sleep 3
 checking
 
 #
 # Заменяем текстовые данные на цифровые значения
 #
-puts "setting data into memcached #{P06_MEMCACHED_PORT} ..."
-TCPSocket.open(0, P06_MEMCACHED_PORT) do |s|
+puts "setting data into memcached #{P02_MEMCACHED_PORT} ..."
+TCPSocket.open(0, P02_MEMCACHED_PORT) do |s|
 	(KEY_MIN..KEY_MAX).each do |key|
 		value = "#{key}"
 
@@ -169,15 +170,15 @@ TCPSocket.open(0, P06_MEMCACHED_PORT) do |s|
 
 	puts(s.read)
 end
-puts "setting data into memcached #{P06_MEMCACHED_PORT} done"
+puts "setting data into memcached #{P02_MEMCACHED_PORT} done"
 sleep 3
 checking
 
 #
 # Увеличиваем все значения
 #
-puts "incrementing data in memcached #{P06_MEMCACHED_PORT} ..."
-TCPSocket.open(0, P06_MEMCACHED_PORT) do |s|
+puts "incrementing data in memcached #{P01_MEMCACHED_PORT} ..."
+TCPSocket.open(0, P01_MEMCACHED_PORT) do |s|
 	(KEY_MIN..KEY_MAX).each do |key|
 		s.write("incr key_#{key} 15\r\n")
 	end
@@ -187,7 +188,7 @@ TCPSocket.open(0, P06_MEMCACHED_PORT) do |s|
 
 	puts(s.read)
 end
-puts "incrementing data in memcached #{P06_MEMCACHED_PORT} done"
+puts "incrementing data in memcached #{P01_MEMCACHED_PORT} done"
 sleep 3
 checking
 
@@ -212,8 +213,8 @@ checking
 #
 # Удаляем все данные
 #
-puts "deleting data from memcached #{P06_MEMCACHED_PORT} ..."
-TCPSocket.open(0, P06_MEMCACHED_PORT) do |s|
+puts "deleting data from memcached #{P05_MEMCACHED_PORT} ..."
+TCPSocket.open(0, P05_MEMCACHED_PORT) do |s|
 	(KEY_MIN..KEY_MAX).each do |key|
 		s.write("delete key_#{key}\r\n")
 	end
@@ -223,7 +224,7 @@ TCPSocket.open(0, P06_MEMCACHED_PORT) do |s|
 
 	puts(s.read)
 end
-puts "deleting data from memcached #{P06_MEMCACHED_PORT} done"
+puts "deleting data from memcached #{P05_MEMCACHED_PORT} done"
 sleep 3
 checking
 
