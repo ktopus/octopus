@@ -36,9 +36,6 @@ $options ||= {}
 ##
 # Определяем метод вывода в лог
 #
-# Данный метод используется так же в реализации класс SilverBox с
-# логгированием
-#
 def log(*args)
 	print *args
 end
@@ -93,9 +90,9 @@ end
 # Вывод состояния шарда и роли заданного инстанса для заданного шарда
 #
 # Желательно без необходимости не включать сюда данные, которые могут
-# меняться со временем (commit_ssn или подобные), так как они могут
+# меняться со временем (committed.ssn или подобные), так как они могут
 # меняться при изменении задержек в тесте или при параллельной загрузке
-# тестировочной машины, что приводит к необоснованным фейлам тестов.
+# тестировочной машины, что приводит к необоснованным фейлам тестов
 #
 def shard_info_show(addr, adm_port, shard, instance)
 	TCPSocket.open(addr, adm_port) do |s|
@@ -125,16 +122,16 @@ def shard_info_show(addr, adm_port, shard, instance)
 						puts "#{instance}['info']['shards'][#{shard}]['module'] = #{x['module']}"
 					end
 					puts "#{instance}['info']['shards'][#{shard}]['state'] = #{x['state']}"
-					if x['proxy_to']
-						puts "#{instance}['info']['shards'][#{shard}]['proxy'] = #{x['proxy']}"
-						puts "#{instance}['info']['shards'][#{shard}]['proxy_to'] = #{x['proxy_to']}"
-					end
 					if x['role']
 						puts "#{instance}['info']['shards'][#{shard}]['mode'] = #{x['mode']}"
 						puts "#{instance}['info']['shards'][#{shard}]['role'] = #{x['role']}"
 						puts "#{instance}['info']['shards'][#{shard}]['term'] = #{x['term']}"
 						puts "#{instance}['info']['shards'][#{shard}]['sterm'] = #{x['sterm']}"
 						puts "#{instance}['info']['shards'][#{shard}]['peers'] = #{x['peers']}"
+					end
+					if x['proxy_to']
+						puts "#{instance}['info']['shards'][#{shard}]['proxy'] = #{x['proxy']}"
+						puts "#{instance}['info']['shards'][#{shard}]['proxy_to'] = #{x['proxy_to']}"
 					end
 					puts
 				end
@@ -151,9 +148,9 @@ def shard_info_show(addr, adm_port, shard, instance)
 end
 
 ##
-# Получить значение commit_ssn для заданного инстанса и шарда
+# Получить значение committed.ssn для заданного инстанса и шарда
 #
-def shard_commit_ssn(addr, adm_port, shard)
+def shard_committed_ssn(addr, adm_port, shard)
 	TCPSocket.open(addr, adm_port) do |s|
 		s.puts "sh in"
 		s.puts "quit"
@@ -168,7 +165,7 @@ def shard_commit_ssn(addr, adm_port, shard)
 			info['info']['shards'].each do |x|
 				if x['shard'] == shard
 					if x['state'] == 'VALID'
-						return x['commit']['ssn']
+						return x['committed']['ssn']
 					else
 						return 0
 					end
@@ -243,13 +240,13 @@ end
 
 ##
 # Подождать, пока копия saddr:sadm_port синхронизируется с мастером
-# maddr:madm_port по шарду номер shard
+# maddr:madm_port по шарду номер sid
 #
-def wait_for_sync(maddr, madm_port, saddr, sadm_port, shard)
-	master_commit_ssn = shard_commit_ssn(maddr, madm_port, shard)
-	wait_for "slave commit_ssn >= #{master_commit_ssn}" do
-		if master_commit_ssn > 0
-			shard_commit_ssn(saddr, sadm_port, shard) >= master_commit_ssn
+def wait_for_sync(maddr, madm_port, saddr, sadm_port, sid)
+	master_committed_ssn = shard_committed_ssn(maddr, madm_port, sid)
+	wait_for "slave committed_ssn >= #{master_committed_ssn}" do
+		if master_committed_ssn > 0
+			shard_committed_ssn(saddr, sadm_port, sid) >= master_committed_ssn
 		end
 	end
 end

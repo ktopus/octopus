@@ -1993,7 +1993,7 @@ raft_log_waiters_break (Raft* _self)
 		// Проходим только до закоммиченной записи, так как до неё никаких
 		// нитей, ждущих завершения операция над записями, быть не должно
 		//
-		if (le->ssn <= _self->m_commited->ssn)
+		if (le->ssn <= _self->m_committed->ssn)
 			break;
 
 		//
@@ -2084,7 +2084,7 @@ raft_is_inited (Raft* _self)
 {
 	assert (_self);
 
-	return _self->m_executor && _self->m_commited && _self->m_applied && !TAILQ_EMPTY (&_self->m_log);
+	return _self->m_executor && _self->m_committed && _self->m_applied && !TAILQ_EMPTY (&_self->m_log);
 }
 
 /**
@@ -2192,7 +2192,7 @@ raft_as_leader (Raft* _self)
 		// лидер обязан только гарантировать подтверждение записей, но не
 		// их применение, которое может произойти позже)
 		//
-		assert (_self->m_commited == TAILQ_LAST (&_self->m_log, log_tailq));
+		assert (_self->m_committed == TAILQ_LAST (&_self->m_log, log_tailq));
 #ifndef NDEBUG
 		{
 			struct log_entry* le;
@@ -2278,7 +2278,7 @@ raft_as_candidate (Raft* _self, u64 _term)
 		// остановлены. Требовать полный коммит нельзя, так как кандидат
 		// как раз и должен сначала весь лог закоммитить
 		//
-		assert (_self->m_applied == _self->m_commited);
+		assert (_self->m_applied == _self->m_committed);
 #ifndef NDEBUG
 		{
 			struct log_entry* le;
@@ -2699,7 +2699,7 @@ raft_log_truncate (Raft* _self, u64 _needle)
 		//
 		// Закоммиченные записи не могут быть удалены
 		//
-		assert (_self->m_commited->ssn < le->ssn);
+		assert (_self->m_committed->ssn < le->ssn);
 
 		//
 		// Прерываем нить, ждущую сохранения записи в журнал или получения
@@ -2766,7 +2766,7 @@ raft_log_entry_apply (Raft* _self, struct log_entry* _le)
 	//
 	// Применяемая запись находится либо до либо совпадает с закоммиченной
 	//
-	assert (_le->ssn <= _self->m_commited->ssn);
+	assert (_le->ssn <= _self->m_committed->ssn);
 
 	//
 	// Если задано, то применяем запись к шарду (в этой точке окончательно
@@ -2801,7 +2801,7 @@ raft_log_apply_to (Raft* _self)
 {
 	assert (_self);
 	assert (_self->m_applied);
-	assert (_self->m_commited);
+	assert (_self->m_committed);
 
 	//
 	// Идём по всему списку записей, начиная от следующей за последней
@@ -2813,7 +2813,7 @@ raft_log_apply_to (Raft* _self)
 	// должен завершить выполнения операции
 	//
 	for (struct log_entry* le = TAILQ_NEXT (_self->m_applied, link);
-		 le && (le->ssn <= _self->m_commited->ssn) && ([_self->m_executor opstate] == 0);
+		 le && (le->ssn <= _self->m_committed->ssn) && ([_self->m_executor opstate] == 0);
 		 le = TAILQ_NEXT (le, link))
 	{
 		//
@@ -2875,13 +2875,13 @@ static void
 raft_log_entry_commit (Raft* _self, struct log_entry* _le)
 {
 	assert (_self && _le);
-	assert (_self->m_commited);
+	assert (_self->m_committed);
 	//
 	// Все записи должны подтверждаться строго последовательно и только
 	// один раз
 	//
-	assert (_self->m_commited->term == _le->prev_term);
-	assert ((_self->m_commited->ssn + 1) == _le->ssn);
+	assert (_self->m_committed->term == _le->prev_term);
+	assert ((_self->m_committed->ssn + 1) == _le->ssn);
 
 	//
 	// Статистика по задержке между созданием записи и запуском её применения
@@ -2893,7 +2893,7 @@ raft_log_entry_commit (Raft* _self, struct log_entry* _le)
 	//
 	// Сдвигаем указатель закоммиченных записей лога
 	//
-	_self->m_commited = _le;
+	_self->m_committed = _le;
 }
 
 /**
@@ -2921,7 +2921,7 @@ raft_log_commit_to (Raft* _self, u64 _ssn)
 	// закоммиченной. Таким образом все записи мы подтверждаем только один
 	// раз, даже если нам повторно приходит один и тот же @a _ssn
 	//
-	for (struct log_entry* le = TAILQ_NEXT (_self->m_commited, link);
+	for (struct log_entry* le = TAILQ_NEXT (_self->m_committed, link);
 		 le && (le->ssn <= _ssn);
 		 le = TAILQ_NEXT (le, link))
 	{
@@ -3251,7 +3251,7 @@ raft_apply (Raft* _self, u8 _flags, u64 _ssn, u16 _tag, u32 _len, const void* _d
 					bool is_a_leader = (rcvr_mode () == RCVR_MODE_NORMAL) &&
 									   (_self->m_sterm == _self->m_term) &&
 									   ((_self->m_voted_for == 0) || (_self->m_voted_for == cfg_hostname_id ())) &&
-									   (_self->m_commited == TAILQ_LAST (&_self->m_log, log_tailq)) &&
+									   (_self->m_committed == TAILQ_LAST (&_self->m_log, log_tailq)) &&
 									   (_self->m_peers[0] == cfg_hostname_id ());
 
 					//
@@ -3492,7 +3492,7 @@ raft_log_entry_append (Raft* _self, struct log_entry* _after_le, u8 _flags,
 	assert (_after_le);
 	assert (_after_le->ssn == (_ssn - 1));
 	assert (_after_le->term == _prev_term);
-	assert (_self->m_commited->ssn <= _after_le->ssn);
+	assert (_self->m_committed->ssn <= _after_le->ssn);
 
 	//
 	// FIXME: отладочный вывод. Для удаления
@@ -3626,12 +3626,12 @@ raft_append (Raft* _self, u8 _peer, u8 _flags, u64 _scn, u64 _prev_term, u64 _ss
 	// 1, так как нам нельзя прерывать загрузку неподтверждением записи. Ошибки
 	// будут диагностированы позже, по контрольным суммам и новым записям
 	//
-	if (_ssn < _self->m_commited->ssn)
+	if (_ssn < _self->m_committed->ssn)
 	{
 		say_warn ("%s: shard:%"PRIu16" skip log entry [ssn:%"PRIu64", "
 				  "prev term:%"PRIu64", term:%"PRIu64"] due local commited "
 				  "ssn:%"PRIu64, __func__, _self->m_id, _ssn, _prev_term,
-				  _term, _self->m_commited->ssn);
+				  _term, _self->m_committed->ssn);
 
 		return (_peer > 0) ? 0 : 1;
 	}
@@ -3641,26 +3641,26 @@ raft_append (Raft* _self, u8 _peer, u8 _flags, u64 _scn, u64 _prev_term, u64 _ss
 	// от предыдущего случая проверить такую запись уже возможно, так как она
 	// всегда есть в нашем логе
 	//
-	if (_ssn == _self->m_commited->ssn)
+	if (_ssn == _self->m_committed->ssn)
 	{
 		//
 		// Если закоммиченная запись не совпадает с присланной, то наш лог
 		// восстановлению не подлежит, уходим в фатальную ошибку
 		//
-		if (!log_entry_equal_to (_self->m_commited, _scn, _prev_term, _ssn,
+		if (!log_entry_equal_to (_self->m_committed, _scn, _prev_term, _ssn,
 								 _term, _tag, _len, _data))
 		{
 			char tag_s[32];
 			xlog_tag_to_a (_tag, tag_s);
 			char replaced_tag_s[32];
-			xlog_tag_to_a (_self->m_commited->tag, replaced_tag_s);
+			xlog_tag_to_a (_self->m_committed->tag, replaced_tag_s);
 
 			say_error ("%s: shard:%"PRIu16" commited local log entry [scn:%"PRIu64", "
 					   "prev term:%"PRIu64", ssn:%"PRIu64", term:%"PRIu64", tm:%f, tag:%s] "
 					   "is not the same as remote log entry [scn:%"PRIu64", prev_term:%"PRIu64", "
 					   "ssn:%"PRIu64", term:%"PRIu64", tm:%f, tag:%s], switch into invalid wlog state",
-					   __func__, _self->m_id, _self->m_commited->scn, _self->m_commited->prev_term,
-					   _self->m_commited->ssn, _self->m_commited->term, _self->m_commited->tm,
+					   __func__, _self->m_id, _self->m_committed->scn, _self->m_committed->prev_term,
+					   _self->m_committed->ssn, _self->m_committed->term, _self->m_committed->tm,
 					   replaced_tag_s, _scn, _prev_term, _ssn, _term, _tm, tag_s);
 
 			RAFT_APPLY_STATE (_self, _flags, SHARD_STATE_INVALID_WLOG_MISMATCH);
@@ -3705,7 +3705,7 @@ raft_append (Raft* _self, u8 _peer, u8 _flags, u64 _scn, u64 _prev_term, u64 _ss
 		// синхронизироваться с лидером мы уже не сможем, так как невозможно
 		// перезаписать закоммиченные записи
 		//
-		if (after_le->ssn <= _self->m_commited->ssn)
+		if (after_le->ssn <= _self->m_committed->ssn)
 		{
 			say_error ("%s: shard:%"PRIu16" commited local log entry has not equal "
 					   "term:%"PRIu64" than remote prev_term:%"PRIu64" of log entry "
@@ -3964,7 +3964,7 @@ raft_log_entry_approve (Raft* _self, struct log_entry* _le, u64* _new_term)
 	assert (_self);
 	assert ((_self->m_role == SHARD_ROLE_LEADER) || (_self->m_role == SHARD_ROLE_CANDIDATE));
 	assert (_le && ((_le->flags&LOG_ENTRY_FLAG_DUMMY) == 0));
-	assert (_self->m_commited);
+	assert (_self->m_committed);
 
 	//
 	// Если запись удалось сохранить на заданном минимально необходимом числе
@@ -4047,7 +4047,7 @@ raft_log_entry_approve (Raft* _self, struct log_entry* _le, u64* _new_term)
 	// закоммитит, но ещё до того, как закоммитит тех, кто идёт после нас. Но
 	// для общности оставляем проверку на <= а не только на ==
 	//
-	if (_le->ssn <= _self->m_commited->ssn)
+	if (_le->ssn <= _self->m_committed->ssn)
 	{
 		assert (_le->flags&LOG_ENTRY_FLAG_PERSIST);
 
@@ -4200,7 +4200,7 @@ raft_submit (Raft* _self, int _state, u16 _tag, u32 _len, const void* _data, u64
 			break;
 
 		default:
-			scn = _self->m_commited->ssn;
+			scn = _self->m_committed->ssn;
 			break;
 	}
 
@@ -4944,8 +4944,8 @@ raft_check_leader (va_list _ap)
 			// лога прерываем, данный инстанс пока не может быть лидером
 			//
 			u64 new_term = 0;
-			for (struct log_entry* le = TAILQ_NEXT (self->m_commited, link);
-				 le && (self->m_applied == self->m_commited) && ([self->m_executor opstate] == 0);
+			for (struct log_entry* le = TAILQ_NEXT (self->m_committed, link);
+				 le && (self->m_applied == self->m_committed) && ([self->m_executor opstate] == 0);
 				 le = TAILQ_NEXT (le, link))
 			{
 				//
@@ -4975,7 +4975,7 @@ raft_check_leader (va_list _ap)
 			// Если удалось распространить на фолловеры весь лог, то пытаемся
 			// записать подтверждающую запись сразу на все записи
 			//
-			if (self->m_commited == TAILQ_LAST (&self->m_log, log_tailq))
+			if (self->m_committed == TAILQ_LAST (&self->m_log, log_tailq))
 			{
 				//
 				// Если записи удалось сохранить на минимально необходимом числе
@@ -4983,8 +4983,8 @@ raft_check_leader (va_list _ap)
 				// коммита (если запись не является самоподтверждаемой)
 				//
 				int r = 1;
-				if (self->m_commited->scn < self->m_commited->ssn)
-					r = raft_wlog_commit (self, self->m_commited);
+				if (self->m_committed->scn < self->m_committed->ssn)
+					r = raft_wlog_commit (self, self->m_committed);
 
 				//
 				// Если возникла проблема записи на диск или нас прервали, то
@@ -4999,7 +4999,7 @@ raft_check_leader (va_list _ap)
 					//
 					if (r == 0)
 						say_error ("%s: shard:%"PRIu16" can't persist commit record "
-								   "with ssn:%"PRIu64, __func__, self->m_id, self->m_commited->ssn);
+								   "with ssn:%"PRIu64, __func__, self->m_id, self->m_committed->ssn);
 
 					raft_as_follower (self, MAX (self->m_term, new_term), RAFT_AS_FOLLOWER_RESTART_ALL);
 					raft_deadline_update (self);
@@ -5820,7 +5820,7 @@ static Raft*
 raft_init_with_sop (Raft* _self, const struct ShardOp* _sop)
 {
 	assert (_self);
-	assert (_self->m_commited == NULL);
+	assert (_self->m_committed == NULL);
 	assert (_sop);
 	assert (_sop->type == 0);
 
@@ -5885,7 +5885,7 @@ raft_init_with_sop (Raft* _self, const struct ShardOp* _sop)
 	//
 	// FIXME: проверить корректность условия ssn == _sop->scn
 	//
-	_self->m_applied = _self->m_commited =
+	_self->m_applied = _self->m_committed =
 			raft_log_entry_alloc_dummy (_self, _sop->prev_term, ((_sop->scn > 0) ? _sop->scn : 1),
 										_sop->term);
 
@@ -6004,7 +6004,7 @@ init_with_id:(u16)_id
 	//
 	// Никаких закоммиченных записей нет, даже заглушки
 	//
-	m_commited = NULL;
+	m_committed = NULL;
 
 	//
 	// Для шарда никакие служебные нити не запущены
@@ -6187,7 +6187,7 @@ recover_row:(const struct row_v14*)_row source:(id<XLogReaderState>)_source
 		// Не оборачиваем в assert, чтобы проблемы с журналом ловились и на
 		// боевых инсталляциях
 		//
-		if (m_commited || m_executor)
+		if (m_committed || m_executor)
 			panic ("%s: shard:%"PRIu16" already inited", __func__, self->m_id);
 
 		//
@@ -6286,7 +6286,7 @@ recover_row:(const struct row_v14*)_row source:(id<XLogReaderState>)_source
 	//
 	if ((_row->tag == (shard_create|TAG_SNAP)) || (_row->tag == (shard_create|TAG_WLOG)))
 	{
-		assert (!m_commited);
+		assert (!m_committed);
 		assert (!m_executor);
 
 		//
@@ -6434,7 +6434,7 @@ recover_row:(const struct row_v14*)_row source:(id<XLogReaderState>)_source
 	{
 		assert (((state == SHARD_STATE_LOCAL_SNAP_D) && (source == SHARD_ROW_LOCAL)) ||
 				((state == SHARD_STATE_REMOTE_SNAP_D) && (source == SHARD_ROW_REMOTE)));
-		assert (m_commited && (m_commited->flags&LOG_ENTRY_FLAG_DUMMY) && (m_commited->scn == _row->scn));
+		assert (m_committed && (m_committed->flags&LOG_ENTRY_FLAG_DUMMY) && (m_committed->scn == _row->scn));
 		assert (m_executor && !TAILQ_EMPTY (&m_log));
 
 		//
@@ -6498,7 +6498,7 @@ recover_row:(const struct row_v14*)_row source:(id<XLogReaderState>)_source
 		//
 		if ((flags&LOG_ENTRY_FLAG_PERSIST) == 0)
 		{
-			assert (m_commited && (m_commited->flags&LOG_ENTRY_FLAG_DUMMY) && (m_commited->scn == _row->scn));
+			assert (m_committed && (m_committed->flags&LOG_ENTRY_FLAG_DUMMY) && (m_committed->scn == _row->scn));
 
 			//
 			// Если это данные снапшота
@@ -6613,7 +6613,7 @@ recover_row:(const struct row_v14*)_row source:(id<XLogReaderState>)_source
 	//
 	// Далее могут идти только записи из журнала
 	//
-	assert (m_commited);
+	assert (m_committed);
 	assert (m_executor);
 	assert (tag_type == TAG_WLOG);
 
@@ -6772,7 +6772,7 @@ type
 -(u64)
 scn
 {
-	return m_commited ? m_commited->ssn : 0;
+	return m_committed ? m_committed->ssn : 0;
 }
 
 -(u64)
@@ -6829,8 +6829,8 @@ sop:(u32)_peers_crc
 {
 	assert (raft_is_inited (self));
 
-	return sop_alloc ([self type], m_mode, m_commited->prev_term, m_commited->ssn,
-					  m_commited->term, m_term, m_run_crc, _peers_crc,
+	return sop_alloc ([self type], m_mode, m_committed->prev_term, m_committed->ssn,
+					  m_committed->term, m_term, m_run_crc, _peers_crc,
 					  [m_executor module]->name, m_peers_count, m_peers, fiber->pool);
 }
 
@@ -6840,7 +6840,7 @@ commited
 	if (!raft_is_inited (self))
 		return 0;
 
-	return m_commited->tag;
+	return m_committed->tag;
 }
 
 -(int)
@@ -6886,7 +6886,7 @@ availability
 		//
 		// Если все записи на лидере успешно закоммичены
 		//
-		if (m_commited->ssn == last_le->ssn)
+		if (m_committed->ssn == last_le->ssn)
 		{
 			//
 			// Для режима RAFT
@@ -7000,7 +7000,7 @@ availability
 		// Если записи являются самоподтверждаемыми и они все закоммичены, то
 		// состояние фолловера соответствует состоянию лидера
 		//
-		if (m_commited->ssn == last_le->ssn)
+		if (m_committed->ssn == last_le->ssn)
 			return SHARD_AVAILABILITY_YES;
 
 		//
@@ -7008,7 +7008,7 @@ availability
 		// последней записью лога является nop|TAG_WLOG и все записи до неё
 		// закоммичены, то состояние фолловера соответствует состоянию лидера
 		//
-		if ((m_commited->ssn == last_le->scn) &&
+		if ((m_committed->ssn == last_le->scn) &&
 				((last_le->scn + 1) == last_le->ssn) &&
 				(last_le->tag == (nop|TAG_WLOG)))
 			return SHARD_AVAILABILITY_YES;
@@ -7197,13 +7197,13 @@ info:(struct tbuf*)_out ind:(u8)_ind
 {
 	assert (_out);
 
-	u64 apply_ssn      = 0;
-	u16 apply_tag      = 0;
-	ev_tstamp apply_tm = 0.0;
+	u64 applied_ssn      = 0;
+	u16 applied_tag      = 0;
+	ev_tstamp applied_tm = 0.0;
 
-	u64 commit_ssn      = 0;
-	u16 commit_tag      = 0;
-	ev_tstamp commit_tm = 0.0;
+	u64 committed_ssn      = 0;
+	u16 committed_tag      = 0;
+	ev_tstamp committed_tm = 0.0;
 
 	u64 last_ssn      = 0;
 	u16 last_tag      = 0;
@@ -7223,14 +7223,14 @@ info:(struct tbuf*)_out ind:(u8)_ind
 		}
 
 		assert (m_applied);
-		apply_ssn = m_applied->ssn;
-		apply_tag = m_applied->tag;
-		apply_tm  = m_applied->tm;
+		applied_ssn = m_applied->ssn;
+		applied_tag = m_applied->tag;
+		applied_tm  = m_applied->tm;
 
-		assert (m_commited);
-		commit_ssn = m_commited->ssn;
-		commit_tag = m_commited->tag;
-		commit_tm  = m_commited->tm;
+		assert (m_committed);
+		committed_ssn = m_committed->ssn;
+		committed_tag = m_committed->tag;
+		committed_tm  = m_committed->tm;
 
 		assert (le);
 		last_ssn = le->ssn;
@@ -7252,12 +7252,12 @@ info:(struct tbuf*)_out ind:(u8)_ind
 	tbuf_printf (_out, "%sopstate: %"PRIu8     CRLF, ind,  (m_executor ? [m_executor opstate] : 0));
 	tbuf_printf (_out, "%slog_size: %i"        CRLF, ind, m_log_size);
 
-	if (apply_ssn > 0)
-		tbuf_printf (_out, "%sapply: {ssn: %"PRIu64", tag:%s, tm:%0.3f}"CRLF,
-					 ind, apply_ssn, xlog_tag_to_a (apply_tag, NULL), apply_tm);
-	if (commit_ssn > 0)
-		tbuf_printf (_out, "%scommit: {ssn: %"PRIu64", tag:%s, tm:%0.3f}"CRLF,
-					 ind, commit_ssn, xlog_tag_to_a (commit_tag, NULL), commit_tm);
+	if (applied_ssn > 0)
+		tbuf_printf (_out, "%sapplied: {ssn: %"PRIu64", tag:%s, tm:%0.3f}"CRLF,
+					 ind, applied_ssn, xlog_tag_to_a (applied_tag, NULL), applied_tm);
+	if (committed_ssn > 0)
+		tbuf_printf (_out, "%scommitted: {ssn: %"PRIu64", tag:%s, tm:%0.3f}"CRLF,
+					 ind, committed_ssn, xlog_tag_to_a (committed_tag, NULL), committed_tm);
 	if (last_ssn > 0)
 		tbuf_printf (_out, "%slast: {ssn: %"PRIu64", tag:%s, tm:%0.3f}"CRLF,
 					 ind, last_ssn, xlog_tag_to_a (last_tag, NULL), last_tm);

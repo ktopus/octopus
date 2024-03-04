@@ -1,6 +1,6 @@
 ##
 # @file
-# @brief Логирование вызовов методов SilverBox
+# @brief Логирование вызовов методов Octopus
 # @author Yuriy Vostrikov
 # @author Sergey N. Yatskevich <syatdkevich@gmail.com>
 #
@@ -48,7 +48,7 @@ class Octopus
 		# выводим результат его выполнения
 		#
 		define_method name, ->(*args, &block) do
-			log "# #{@connect_name or "box"}.#{name}(#{args.map{|arg| arg.inspect}.join(', ')})\n"
+			log "# #{@connect_name or "octopus"}.#{name}(#{args.map{|arg| arg.inspect}.join(', ')})\n"
 			value = self.__send__(orig_name, *args, &block)
 			log "#{value.inspect}\n\n"
 			value
