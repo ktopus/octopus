@@ -108,7 +108,7 @@ sleep 3
 checking
 
 #
-# Добавляем данные
+# Добавляем данные после значения
 #
 puts "appending data into memcached #{P06_MEMCACHED_PORT} ..."
 TCPSocket.open(0, P06_MEMCACHED_PORT) do |s|
