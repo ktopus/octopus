@@ -79,7 +79,7 @@ puts "adding data into memcached #{P06_MEMCACHED_PORT} done"
 #
 # Ждём, чтобы гарантировать срабатывание перебалансировки данных
 #
-sleep 2
+sleep 3
 
 #
 # Проверяем размещение и выборку данных
@@ -104,7 +104,7 @@ TCPSocket.open(0, P06_MEMCACHED_PORT) do |s|
 	puts(s.read)
 end
 puts "replacing data into memcached #{P06_MEMCACHED_PORT} done"
-sleep 2
+sleep 3
 checking
 
 #
@@ -125,7 +125,7 @@ TCPSocket.open(0, P06_MEMCACHED_PORT) do |s|
 	puts(s.read)
 end
 puts "appending data into memcached #{P06_MEMCACHED_PORT} done"
-sleep 2
+sleep 3
 checking
 
 #
@@ -146,7 +146,7 @@ TCPSocket.open(0, P06_MEMCACHED_PORT) do |s|
 	puts(s.read)
 end
 puts "prepending data into memcached #{P06_MEMCACHED_PORT} done"
-sleep 2
+sleep 3
 checking
 
 #
@@ -167,7 +167,7 @@ TCPSocket.open(0, P06_MEMCACHED_PORT) do |s|
 	puts(s.read)
 end
 puts "setting data into memcached #{P06_MEMCACHED_PORT} done"
-sleep 2
+sleep 3
 checking
 
 #
@@ -185,7 +185,7 @@ TCPSocket.open(0, P06_MEMCACHED_PORT) do |s|
 	puts(s.read)
 end
 puts "incrementing data in memcached #{P06_MEMCACHED_PORT} done"
-sleep 2
+sleep 3
 checking
 
 #
@@ -203,7 +203,7 @@ TCPSocket.open(0, P06_MEMCACHED_PORT) do |s|
 	puts(s.read)
 end
 puts "decrementing data in memcached #{P06_MEMCACHED_PORT} done"
-sleep 2
+sleep 3
 checking
 
 #
@@ -221,7 +221,7 @@ TCPSocket.open(0, P06_MEMCACHED_PORT) do |s|
 	puts(s.read)
 end
 puts "deleting data from memcached #{P06_MEMCACHED_PORT} done"
-sleep 2
+sleep 3
 checking
 
 #
