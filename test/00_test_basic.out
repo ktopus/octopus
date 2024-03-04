@@ -281,7 +281,7 @@ STORED
 STORED
 STORED
 adding data into memcached 11216 done
-checking local shard data of 11211/0 ...
+checking local data on 11211/0 ...
 VALUE 1 0 17 1
 1 = value for '1'
 VALUE 5 0 17 1
@@ -289,34 +289,34 @@ VALUE 5 0 17 1
 VALUE 9 0 17 1
 9 = value for '9'
 END
-checking local shard data of 11211/0 done
-checking local shard data of 11211/1 ...
+checking local data on 11211/0 done
+checking local data on 11211/1 ...
 END
-checking local shard data of 11211/1 done
-checking local shard data of 11211/2 ...
+checking local data on 11211/1 done
+checking local data on 11211/2 ...
 VALUE 3 0 17 1
 3 = value for '3'
 VALUE 7 0 17 1
 7 = value for '7'
 END
-checking local shard data of 11211/2 done
-checking local shard data of 11211/3 ...
+checking local data on 11211/2 done
+checking local data on 11211/3 ...
 END
-checking local shard data of 11211/3 done
-checking local shard data of 11212/0 ...
+checking local data on 11211/3 done
+checking local data on 11212/0 ...
 END
-checking local shard data of 11212/0 done
-checking local shard data of 11212/1 ...
+checking local data on 11212/0 done
+checking local data on 11212/1 ...
 VALUE 2 0 17 1
 2 = value for '2'
 VALUE 6 0 17 1
 6 = value for '6'
 END
-checking local shard data of 11212/1 done
-checking local shard data of 11212/2 ...
+checking local data on 11212/1 done
+checking local data on 11212/2 ...
 END
-checking local shard data of 11212/2 done
-checking local shard data of 11212/3 ...
+checking local data on 11212/2 done
+checking local data on 11212/3 ...
 VALUE 4 0 17 1
 4 = value for '4'
 VALUE 8 0 17 1
@@ -324,8 +324,8 @@ VALUE 8 0 17 1
 VALUE 10 0 19 1
 10 = value for '10'
 END
-checking local shard data of 11212/3 done
-checking local shard data of 11213/0 ...
+checking local data on 11212/3 done
+checking local data on 11213/0 ...
 VALUE 1 0 17 1
 1 = value for '1'
 VALUE 5 0 17 1
@@ -333,34 +333,34 @@ VALUE 5 0 17 1
 VALUE 9 0 17 1
 9 = value for '9'
 END
-checking local shard data of 11213/0 done
-checking local shard data of 11213/1 ...
+checking local data on 11213/0 done
+checking local data on 11213/1 ...
 END
-checking local shard data of 11213/1 done
-checking local shard data of 11213/2 ...
+checking local data on 11213/1 done
+checking local data on 11213/2 ...
 VALUE 3 0 17 1
 3 = value for '3'
 VALUE 7 0 17 1
 7 = value for '7'
 END
-checking local shard data of 11213/2 done
-checking local shard data of 11213/3 ...
+checking local data on 11213/2 done
+checking local data on 11213/3 ...
 END
-checking local shard data of 11213/3 done
-checking local shard data of 11214/0 ...
+checking local data on 11213/3 done
+checking local data on 11214/0 ...
 END
-checking local shard data of 11214/0 done
-checking local shard data of 11214/1 ...
+checking local data on 11214/0 done
+checking local data on 11214/1 ...
 VALUE 2 0 17 1
 2 = value for '2'
 VALUE 6 0 17 1
 6 = value for '6'
 END
-checking local shard data of 11214/1 done
-checking local shard data of 11214/2 ...
+checking local data on 11214/1 done
+checking local data on 11214/2 ...
 END
-checking local shard data of 11214/2 done
-checking local shard data of 11214/3 ...
+checking local data on 11214/2 done
+checking local data on 11214/3 ...
 VALUE 4 0 17 1
 4 = value for '4'
 VALUE 8 0 17 1
@@ -368,8 +368,8 @@ VALUE 8 0 17 1
 VALUE 10 0 19 1
 10 = value for '10'
 END
-checking local shard data of 11214/3 done
-checking local shard data of 11215/0 ...
+checking local data on 11214/3 done
+checking local data on 11215/0 ...
 VALUE 1 0 17 1
 1 = value for '1'
 VALUE 5 0 17 1
@@ -377,34 +377,34 @@ VALUE 5 0 17 1
 VALUE 9 0 17 1
 9 = value for '9'
 END
-checking local shard data of 11215/0 done
-checking local shard data of 11215/1 ...
+checking local data on 11215/0 done
+checking local data on 11215/1 ...
 END
-checking local shard data of 11215/1 done
-checking local shard data of 11215/2 ...
+checking local data on 11215/1 done
+checking local data on 11215/2 ...
 VALUE 3 0 17 1
 3 = value for '3'
 VALUE 7 0 17 1
 7 = value for '7'
 END
-checking local shard data of 11215/2 done
-checking local shard data of 11215/3 ...
+checking local data on 11215/2 done
+checking local data on 11215/3 ...
 END
-checking local shard data of 11215/3 done
-checking local shard data of 11216/0 ...
+checking local data on 11215/3 done
+checking local data on 11216/0 ...
 END
-checking local shard data of 11216/0 done
-checking local shard data of 11216/1 ...
+checking local data on 11216/0 done
+checking local data on 11216/1 ...
 VALUE 2 0 17 1
 2 = value for '2'
 VALUE 6 0 17 1
 6 = value for '6'
 END
-checking local shard data of 11216/1 done
-checking local shard data of 11216/2 ...
+checking local data on 11216/1 done
+checking local data on 11216/2 ...
 END
-checking local shard data of 11216/2 done
-checking local shard data of 11216/3 ...
+checking local data on 11216/2 done
+checking local data on 11216/3 ...
 VALUE 4 0 17 1
 4 = value for '4'
 VALUE 8 0 17 1
@@ -412,7 +412,7 @@ VALUE 8 0 17 1
 VALUE 10 0 19 1
 10 = value for '10'
 END
-checking local shard data of 11216/3 done
+checking local data on 11216/3 done
 getting data from memcached 11211 ...
 VALUE 1 0 17 1
 1 = value for '1'
@@ -563,7 +563,7 @@ STORED
 STORED
 STORED
 replacing data into memcached 11216 done
-checking local shard data of 11211/0 ...
+checking local data on 11211/0 ...
 VALUE 1 0 26 2
 1 = value for '1' replaced
 VALUE 5 0 26 2
@@ -571,34 +571,34 @@ VALUE 5 0 26 2
 VALUE 9 0 26 2
 9 = value for '9' replaced
 END
-checking local shard data of 11211/0 done
-checking local shard data of 11211/1 ...
+checking local data on 11211/0 done
+checking local data on 11211/1 ...
 END
-checking local shard data of 11211/1 done
-checking local shard data of 11211/2 ...
+checking local data on 11211/1 done
+checking local data on 11211/2 ...
 VALUE 3 0 26 2
 3 = value for '3' replaced
 VALUE 7 0 26 2
 7 = value for '7' replaced
 END
-checking local shard data of 11211/2 done
-checking local shard data of 11211/3 ...
+checking local data on 11211/2 done
+checking local data on 11211/3 ...
 END
-checking local shard data of 11211/3 done
-checking local shard data of 11212/0 ...
+checking local data on 11211/3 done
+checking local data on 11212/0 ...
 END
-checking local shard data of 11212/0 done
-checking local shard data of 11212/1 ...
+checking local data on 11212/0 done
+checking local data on 11212/1 ...
 VALUE 2 0 26 2
 2 = value for '2' replaced
 VALUE 6 0 26 2
 6 = value for '6' replaced
 END
-checking local shard data of 11212/1 done
-checking local shard data of 11212/2 ...
+checking local data on 11212/1 done
+checking local data on 11212/2 ...
 END
-checking local shard data of 11212/2 done
-checking local shard data of 11212/3 ...
+checking local data on 11212/2 done
+checking local data on 11212/3 ...
 VALUE 4 0 26 2
 4 = value for '4' replaced
 VALUE 8 0 26 2
@@ -606,8 +606,8 @@ VALUE 8 0 26 2
 VALUE 10 0 28 2
 10 = value for '10' replaced
 END
-checking local shard data of 11212/3 done
-checking local shard data of 11213/0 ...
+checking local data on 11212/3 done
+checking local data on 11213/0 ...
 VALUE 1 0 26 2
 1 = value for '1' replaced
 VALUE 5 0 26 2
@@ -615,34 +615,34 @@ VALUE 5 0 26 2
 VALUE 9 0 26 2
 9 = value for '9' replaced
 END
-checking local shard data of 11213/0 done
-checking local shard data of 11213/1 ...
+checking local data on 11213/0 done
+checking local data on 11213/1 ...
 END
-checking local shard data of 11213/1 done
-checking local shard data of 11213/2 ...
+checking local data on 11213/1 done
+checking local data on 11213/2 ...
 VALUE 3 0 26 2
 3 = value for '3' replaced
 VALUE 7 0 26 2
 7 = value for '7' replaced
 END
-checking local shard data of 11213/2 done
-checking local shard data of 11213/3 ...
+checking local data on 11213/2 done
+checking local data on 11213/3 ...
 END
-checking local shard data of 11213/3 done
-checking local shard data of 11214/0 ...
+checking local data on 11213/3 done
+checking local data on 11214/0 ...
 END
-checking local shard data of 11214/0 done
-checking local shard data of 11214/1 ...
+checking local data on 11214/0 done
+checking local data on 11214/1 ...
 VALUE 2 0 26 2
 2 = value for '2' replaced
 VALUE 6 0 26 2
 6 = value for '6' replaced
 END
-checking local shard data of 11214/1 done
-checking local shard data of 11214/2 ...
+checking local data on 11214/1 done
+checking local data on 11214/2 ...
 END
-checking local shard data of 11214/2 done
-checking local shard data of 11214/3 ...
+checking local data on 11214/2 done
+checking local data on 11214/3 ...
 VALUE 4 0 26 2
 4 = value for '4' replaced
 VALUE 8 0 26 2
@@ -650,8 +650,8 @@ VALUE 8 0 26 2
 VALUE 10 0 28 2
 10 = value for '10' replaced
 END
-checking local shard data of 11214/3 done
-checking local shard data of 11215/0 ...
+checking local data on 11214/3 done
+checking local data on 11215/0 ...
 VALUE 1 0 26 2
 1 = value for '1' replaced
 VALUE 5 0 26 2
@@ -659,34 +659,34 @@ VALUE 5 0 26 2
 VALUE 9 0 26 2
 9 = value for '9' replaced
 END
-checking local shard data of 11215/0 done
-checking local shard data of 11215/1 ...
+checking local data on 11215/0 done
+checking local data on 11215/1 ...
 END
-checking local shard data of 11215/1 done
-checking local shard data of 11215/2 ...
+checking local data on 11215/1 done
+checking local data on 11215/2 ...
 VALUE 3 0 26 2
 3 = value for '3' replaced
 VALUE 7 0 26 2
 7 = value for '7' replaced
 END
-checking local shard data of 11215/2 done
-checking local shard data of 11215/3 ...
+checking local data on 11215/2 done
+checking local data on 11215/3 ...
 END
-checking local shard data of 11215/3 done
-checking local shard data of 11216/0 ...
+checking local data on 11215/3 done
+checking local data on 11216/0 ...
 END
-checking local shard data of 11216/0 done
-checking local shard data of 11216/1 ...
+checking local data on 11216/0 done
+checking local data on 11216/1 ...
 VALUE 2 0 26 2
 2 = value for '2' replaced
 VALUE 6 0 26 2
 6 = value for '6' replaced
 END
-checking local shard data of 11216/1 done
-checking local shard data of 11216/2 ...
+checking local data on 11216/1 done
+checking local data on 11216/2 ...
 END
-checking local shard data of 11216/2 done
-checking local shard data of 11216/3 ...
+checking local data on 11216/2 done
+checking local data on 11216/3 ...
 VALUE 4 0 26 2
 4 = value for '4' replaced
 VALUE 8 0 26 2
@@ -694,7 +694,7 @@ VALUE 8 0 26 2
 VALUE 10 0 28 2
 10 = value for '10' replaced
 END
-checking local shard data of 11216/3 done
+checking local data on 11216/3 done
 getting data from memcached 11211 ...
 VALUE 1 0 26 2
 1 = value for '1' replaced
@@ -845,7 +845,7 @@ STORED
 STORED
 STORED
 appending data into memcached 11216 done
-checking local shard data of 11211/0 ...
+checking local data on 11211/0 ...
 VALUE 1 0 35 3
 1 = value for '1' replaced appended
 VALUE 5 0 35 3
@@ -853,34 +853,34 @@ VALUE 5 0 35 3
 VALUE 9 0 35 3
 9 = value for '9' replaced appended
 END
-checking local shard data of 11211/0 done
-checking local shard data of 11211/1 ...
+checking local data on 11211/0 done
+checking local data on 11211/1 ...
 END
-checking local shard data of 11211/1 done
-checking local shard data of 11211/2 ...
+checking local data on 11211/1 done
+checking local data on 11211/2 ...
 VALUE 3 0 35 3
 3 = value for '3' replaced appended
 VALUE 7 0 35 3
 7 = value for '7' replaced appended
 END
-checking local shard data of 11211/2 done
-checking local shard data of 11211/3 ...
+checking local data on 11211/2 done
+checking local data on 11211/3 ...
 END
-checking local shard data of 11211/3 done
-checking local shard data of 11212/0 ...
+checking local data on 11211/3 done
+checking local data on 11212/0 ...
 END
-checking local shard data of 11212/0 done
-checking local shard data of 11212/1 ...
+checking local data on 11212/0 done
+checking local data on 11212/1 ...
 VALUE 2 0 35 3
 2 = value for '2' replaced appended
 VALUE 6 0 35 3
 6 = value for '6' replaced appended
 END
-checking local shard data of 11212/1 done
-checking local shard data of 11212/2 ...
+checking local data on 11212/1 done
+checking local data on 11212/2 ...
 END
-checking local shard data of 11212/2 done
-checking local shard data of 11212/3 ...
+checking local data on 11212/2 done
+checking local data on 11212/3 ...
 VALUE 4 0 35 3
 4 = value for '4' replaced appended
 VALUE 8 0 35 3
@@ -888,8 +888,8 @@ VALUE 8 0 35 3
 VALUE 10 0 37 3
 10 = value for '10' replaced appended
 END
-checking local shard data of 11212/3 done
-checking local shard data of 11213/0 ...
+checking local data on 11212/3 done
+checking local data on 11213/0 ...
 VALUE 1 0 35 3
 1 = value for '1' replaced appended
 VALUE 5 0 35 3
@@ -897,34 +897,34 @@ VALUE 5 0 35 3
 VALUE 9 0 35 3
 9 = value for '9' replaced appended
 END
-checking local shard data of 11213/0 done
-checking local shard data of 11213/1 ...
+checking local data on 11213/0 done
+checking local data on 11213/1 ...
 END
-checking local shard data of 11213/1 done
-checking local shard data of 11213/2 ...
+checking local data on 11213/1 done
+checking local data on 11213/2 ...
 VALUE 3 0 35 3
 3 = value for '3' replaced appended
 VALUE 7 0 35 3
 7 = value for '7' replaced appended
 END
-checking local shard data of 11213/2 done
-checking local shard data of 11213/3 ...
+checking local data on 11213/2 done
+checking local data on 11213/3 ...
 END
-checking local shard data of 11213/3 done
-checking local shard data of 11214/0 ...
+checking local data on 11213/3 done
+checking local data on 11214/0 ...
 END
-checking local shard data of 11214/0 done
-checking local shard data of 11214/1 ...
+checking local data on 11214/0 done
+checking local data on 11214/1 ...
 VALUE 2 0 35 3
 2 = value for '2' replaced appended
 VALUE 6 0 35 3
 6 = value for '6' replaced appended
 END
-checking local shard data of 11214/1 done
-checking local shard data of 11214/2 ...
+checking local data on 11214/1 done
+checking local data on 11214/2 ...
 END
-checking local shard data of 11214/2 done
-checking local shard data of 11214/3 ...
+checking local data on 11214/2 done
+checking local data on 11214/3 ...
 VALUE 4 0 35 3
 4 = value for '4' replaced appended
 VALUE 8 0 35 3
@@ -932,8 +932,8 @@ VALUE 8 0 35 3
 VALUE 10 0 37 3
 10 = value for '10' replaced appended
 END
-checking local shard data of 11214/3 done
-checking local shard data of 11215/0 ...
+checking local data on 11214/3 done
+checking local data on 11215/0 ...
 VALUE 1 0 35 3
 1 = value for '1' replaced appended
 VALUE 5 0 35 3
@@ -941,34 +941,34 @@ VALUE 5 0 35 3
 VALUE 9 0 35 3
 9 = value for '9' replaced appended
 END
-checking local shard data of 11215/0 done
-checking local shard data of 11215/1 ...
+checking local data on 11215/0 done
+checking local data on 11215/1 ...
 END
-checking local shard data of 11215/1 done
-checking local shard data of 11215/2 ...
+checking local data on 11215/1 done
+checking local data on 11215/2 ...
 VALUE 3 0 35 3
 3 = value for '3' replaced appended
 VALUE 7 0 35 3
 7 = value for '7' replaced appended
 END
-checking local shard data of 11215/2 done
-checking local shard data of 11215/3 ...
+checking local data on 11215/2 done
+checking local data on 11215/3 ...
 END
-checking local shard data of 11215/3 done
-checking local shard data of 11216/0 ...
+checking local data on 11215/3 done
+checking local data on 11216/0 ...
 END
-checking local shard data of 11216/0 done
-checking local shard data of 11216/1 ...
+checking local data on 11216/0 done
+checking local data on 11216/1 ...
 VALUE 2 0 35 3
 2 = value for '2' replaced appended
 VALUE 6 0 35 3
 6 = value for '6' replaced appended
 END
-checking local shard data of 11216/1 done
-checking local shard data of 11216/2 ...
+checking local data on 11216/1 done
+checking local data on 11216/2 ...
 END
-checking local shard data of 11216/2 done
-checking local shard data of 11216/3 ...
+checking local data on 11216/2 done
+checking local data on 11216/3 ...
 VALUE 4 0 35 3
 4 = value for '4' replaced appended
 VALUE 8 0 35 3
@@ -976,7 +976,7 @@ VALUE 8 0 35 3
 VALUE 10 0 37 3
 10 = value for '10' replaced appended
 END
-checking local shard data of 11216/3 done
+checking local data on 11216/3 done
 getting data from memcached 11211 ...
 VALUE 1 0 35 3
 1 = value for '1' replaced appended
@@ -1127,7 +1127,7 @@ STORED
 STORED
 STORED
 prepending data into memcached 11216 done
-checking local shard data of 11211/0 ...
+checking local data on 11211/0 ...
 VALUE 1 0 45 4
 prepended 1 = value for '1' replaced appended
 VALUE 5 0 45 4
@@ -1135,34 +1135,34 @@ prepended 5 = value for '5' replaced appended
 VALUE 9 0 45 4
 prepended 9 = value for '9' replaced appended
 END
-checking local shard data of 11211/0 done
-checking local shard data of 11211/1 ...
+checking local data on 11211/0 done
+checking local data on 11211/1 ...
 END
-checking local shard data of 11211/1 done
-checking local shard data of 11211/2 ...
+checking local data on 11211/1 done
+checking local data on 11211/2 ...
 VALUE 3 0 45 4
 prepended 3 = value for '3' replaced appended
 VALUE 7 0 45 4
 prepended 7 = value for '7' replaced appended
 END
-checking local shard data of 11211/2 done
-checking local shard data of 11211/3 ...
+checking local data on 11211/2 done
+checking local data on 11211/3 ...
 END
-checking local shard data of 11211/3 done
-checking local shard data of 11212/0 ...
+checking local data on 11211/3 done
+checking local data on 11212/0 ...
 END
-checking local shard data of 11212/0 done
-checking local shard data of 11212/1 ...
+checking local data on 11212/0 done
+checking local data on 11212/1 ...
 VALUE 2 0 45 4
 prepended 2 = value for '2' replaced appended
 VALUE 6 0 45 4
 prepended 6 = value for '6' replaced appended
 END
-checking local shard data of 11212/1 done
-checking local shard data of 11212/2 ...
+checking local data on 11212/1 done
+checking local data on 11212/2 ...
 END
-checking local shard data of 11212/2 done
-checking local shard data of 11212/3 ...
+checking local data on 11212/2 done
+checking local data on 11212/3 ...
 VALUE 4 0 45 4
 prepended 4 = value for '4' replaced appended
 VALUE 8 0 45 4
@@ -1170,8 +1170,8 @@ prepended 8 = value for '8' replaced appended
 VALUE 10 0 47 4
 prepended 10 = value for '10' replaced appended
 END
-checking local shard data of 11212/3 done
-checking local shard data of 11213/0 ...
+checking local data on 11212/3 done
+checking local data on 11213/0 ...
 VALUE 1 0 45 4
 prepended 1 = value for '1' replaced appended
 VALUE 5 0 45 4
@@ -1179,34 +1179,34 @@ prepended 5 = value for '5' replaced appended
 VALUE 9 0 45 4
 prepended 9 = value for '9' replaced appended
 END
-checking local shard data of 11213/0 done
-checking local shard data of 11213/1 ...
+checking local data on 11213/0 done
+checking local data on 11213/1 ...
 END
-checking local shard data of 11213/1 done
-checking local shard data of 11213/2 ...
+checking local data on 11213/1 done
+checking local data on 11213/2 ...
 VALUE 3 0 45 4
 prepended 3 = value for '3' replaced appended
 VALUE 7 0 45 4
 prepended 7 = value for '7' replaced appended
 END
-checking local shard data of 11213/2 done
-checking local shard data of 11213/3 ...
+checking local data on 11213/2 done
+checking local data on 11213/3 ...
 END
-checking local shard data of 11213/3 done
-checking local shard data of 11214/0 ...
+checking local data on 11213/3 done
+checking local data on 11214/0 ...
 END
-checking local shard data of 11214/0 done
-checking local shard data of 11214/1 ...
+checking local data on 11214/0 done
+checking local data on 11214/1 ...
 VALUE 2 0 45 4
 prepended 2 = value for '2' replaced appended
 VALUE 6 0 45 4
 prepended 6 = value for '6' replaced appended
 END
-checking local shard data of 11214/1 done
-checking local shard data of 11214/2 ...
+checking local data on 11214/1 done
+checking local data on 11214/2 ...
 END
-checking local shard data of 11214/2 done
-checking local shard data of 11214/3 ...
+checking local data on 11214/2 done
+checking local data on 11214/3 ...
 VALUE 4 0 45 4
 prepended 4 = value for '4' replaced appended
 VALUE 8 0 45 4
@@ -1214,8 +1214,8 @@ prepended 8 = value for '8' replaced appended
 VALUE 10 0 47 4
 prepended 10 = value for '10' replaced appended
 END
-checking local shard data of 11214/3 done
-checking local shard data of 11215/0 ...
+checking local data on 11214/3 done
+checking local data on 11215/0 ...
 VALUE 1 0 45 4
 prepended 1 = value for '1' replaced appended
 VALUE 5 0 45 4
@@ -1223,34 +1223,34 @@ prepended 5 = value for '5' replaced appended
 VALUE 9 0 45 4
 prepended 9 = value for '9' replaced appended
 END
-checking local shard data of 11215/0 done
-checking local shard data of 11215/1 ...
+checking local data on 11215/0 done
+checking local data on 11215/1 ...
 END
-checking local shard data of 11215/1 done
-checking local shard data of 11215/2 ...
+checking local data on 11215/1 done
+checking local data on 11215/2 ...
 VALUE 3 0 45 4
 prepended 3 = value for '3' replaced appended
 VALUE 7 0 45 4
 prepended 7 = value for '7' replaced appended
 END
-checking local shard data of 11215/2 done
-checking local shard data of 11215/3 ...
+checking local data on 11215/2 done
+checking local data on 11215/3 ...
 END
-checking local shard data of 11215/3 done
-checking local shard data of 11216/0 ...
+checking local data on 11215/3 done
+checking local data on 11216/0 ...
 END
-checking local shard data of 11216/0 done
-checking local shard data of 11216/1 ...
+checking local data on 11216/0 done
+checking local data on 11216/1 ...
 VALUE 2 0 45 4
 prepended 2 = value for '2' replaced appended
 VALUE 6 0 45 4
 prepended 6 = value for '6' replaced appended
 END
-checking local shard data of 11216/1 done
-checking local shard data of 11216/2 ...
+checking local data on 11216/1 done
+checking local data on 11216/2 ...
 END
-checking local shard data of 11216/2 done
-checking local shard data of 11216/3 ...
+checking local data on 11216/2 done
+checking local data on 11216/3 ...
 VALUE 4 0 45 4
 prepended 4 = value for '4' replaced appended
 VALUE 8 0 45 4
@@ -1258,7 +1258,7 @@ prepended 8 = value for '8' replaced appended
 VALUE 10 0 47 4
 prepended 10 = value for '10' replaced appended
 END
-checking local shard data of 11216/3 done
+checking local data on 11216/3 done
 getting data from memcached 11211 ...
 VALUE 1 0 45 4
 prepended 1 = value for '1' replaced appended
@@ -1409,7 +1409,7 @@ STORED
 STORED
 STORED
 setting data into memcached 11216 done
-checking local shard data of 11211/0 ...
+checking local data on 11211/0 ...
 VALUE 1 0 1 5
 1
 VALUE 5 0 1 5
@@ -1417,34 +1417,34 @@ VALUE 5 0 1 5
 VALUE 9 0 1 5
 9
 END
-checking local shard data of 11211/0 done
-checking local shard data of 11211/1 ...
+checking local data on 11211/0 done
+checking local data on 11211/1 ...
 END
-checking local shard data of 11211/1 done
-checking local shard data of 11211/2 ...
+checking local data on 11211/1 done
+checking local data on 11211/2 ...
 VALUE 3 0 1 5
 3
 VALUE 7 0 1 5
 7
 END
-checking local shard data of 11211/2 done
-checking local shard data of 11211/3 ...
+checking local data on 11211/2 done
+checking local data on 11211/3 ...
 END
-checking local shard data of 11211/3 done
-checking local shard data of 11212/0 ...
+checking local data on 11211/3 done
+checking local data on 11212/0 ...
 END
-checking local shard data of 11212/0 done
-checking local shard data of 11212/1 ...
+checking local data on 11212/0 done
+checking local data on 11212/1 ...
 VALUE 2 0 1 5
 2
 VALUE 6 0 1 5
 6
 END
-checking local shard data of 11212/1 done
-checking local shard data of 11212/2 ...
+checking local data on 11212/1 done
+checking local data on 11212/2 ...
 END
-checking local shard data of 11212/2 done
-checking local shard data of 11212/3 ...
+checking local data on 11212/2 done
+checking local data on 11212/3 ...
 VALUE 4 0 1 5
 4
 VALUE 8 0 1 5
@@ -1452,8 +1452,8 @@ VALUE 8 0 1 5
 VALUE 10 0 2 5
 10
 END
-checking local shard data of 11212/3 done
-checking local shard data of 11213/0 ...
+checking local data on 11212/3 done
+checking local data on 11213/0 ...
 VALUE 1 0 1 5
 1
 VALUE 5 0 1 5
@@ -1461,34 +1461,34 @@ VALUE 5 0 1 5
 VALUE 9 0 1 5
 9
 END
-checking local shard data of 11213/0 done
-checking local shard data of 11213/1 ...
+checking local data on 11213/0 done
+checking local data on 11213/1 ...
 END
-checking local shard data of 11213/1 done
-checking local shard data of 11213/2 ...
+checking local data on 11213/1 done
+checking local data on 11213/2 ...
 VALUE 3 0 1 5
 3
 VALUE 7 0 1 5
 7
 END
-checking local shard data of 11213/2 done
-checking local shard data of 11213/3 ...
+checking local data on 11213/2 done
+checking local data on 11213/3 ...
 END
-checking local shard data of 11213/3 done
-checking local shard data of 11214/0 ...
+checking local data on 11213/3 done
+checking local data on 11214/0 ...
 END
-checking local shard data of 11214/0 done
-checking local shard data of 11214/1 ...
+checking local data on 11214/0 done
+checking local data on 11214/1 ...
 VALUE 2 0 1 5
 2
 VALUE 6 0 1 5
 6
 END
-checking local shard data of 11214/1 done
-checking local shard data of 11214/2 ...
+checking local data on 11214/1 done
+checking local data on 11214/2 ...
 END
-checking local shard data of 11214/2 done
-checking local shard data of 11214/3 ...
+checking local data on 11214/2 done
+checking local data on 11214/3 ...
 VALUE 4 0 1 5
 4
 VALUE 8 0 1 5
@@ -1496,8 +1496,8 @@ VALUE 8 0 1 5
 VALUE 10 0 2 5
 10
 END
-checking local shard data of 11214/3 done
-checking local shard data of 11215/0 ...
+checking local data on 11214/3 done
+checking local data on 11215/0 ...
 VALUE 1 0 1 5
 1
 VALUE 5 0 1 5
@@ -1505,34 +1505,34 @@ VALUE 5 0 1 5
 VALUE 9 0 1 5
 9
 END
-checking local shard data of 11215/0 done
-checking local shard data of 11215/1 ...
+checking local data on 11215/0 done
+checking local data on 11215/1 ...
 END
-checking local shard data of 11215/1 done
-checking local shard data of 11215/2 ...
+checking local data on 11215/1 done
+checking local data on 11215/2 ...
 VALUE 3 0 1 5
 3
 VALUE 7 0 1 5
 7
 END
-checking local shard data of 11215/2 done
-checking local shard data of 11215/3 ...
+checking local data on 11215/2 done
+checking local data on 11215/3 ...
 END
-checking local shard data of 11215/3 done
-checking local shard data of 11216/0 ...
+checking local data on 11215/3 done
+checking local data on 11216/0 ...
 END
-checking local shard data of 11216/0 done
-checking local shard data of 11216/1 ...
+checking local data on 11216/0 done
+checking local data on 11216/1 ...
 VALUE 2 0 1 5
 2
 VALUE 6 0 1 5
 6
 END
-checking local shard data of 11216/1 done
-checking local shard data of 11216/2 ...
+checking local data on 11216/1 done
+checking local data on 11216/2 ...
 END
-checking local shard data of 11216/2 done
-checking local shard data of 11216/3 ...
+checking local data on 11216/2 done
+checking local data on 11216/3 ...
 VALUE 4 0 1 5
 4
 VALUE 8 0 1 5
@@ -1540,7 +1540,7 @@ VALUE 8 0 1 5
 VALUE 10 0 2 5
 10
 END
-checking local shard data of 11216/3 done
+checking local data on 11216/3 done
 getting data from memcached 11211 ...
 VALUE 1 0 1 5
 1
@@ -1691,7 +1691,7 @@ incrementing data in memcached 11216 ...
 24
 25
 incrementing data in memcached 11216 done
-checking local shard data of 11211/0 ...
+checking local data on 11211/0 ...
 VALUE 1 0 2 6
 16
 VALUE 5 0 2 6
@@ -1699,34 +1699,34 @@ VALUE 5 0 2 6
 VALUE 9 0 2 6
 24
 END
-checking local shard data of 11211/0 done
-checking local shard data of 11211/1 ...
+checking local data on 11211/0 done
+checking local data on 11211/1 ...
 END
-checking local shard data of 11211/1 done
-checking local shard data of 11211/2 ...
+checking local data on 11211/1 done
+checking local data on 11211/2 ...
 VALUE 3 0 2 6
 18
 VALUE 7 0 2 6
 22
 END
-checking local shard data of 11211/2 done
-checking local shard data of 11211/3 ...
+checking local data on 11211/2 done
+checking local data on 11211/3 ...
 END
-checking local shard data of 11211/3 done
-checking local shard data of 11212/0 ...
+checking local data on 11211/3 done
+checking local data on 11212/0 ...
 END
-checking local shard data of 11212/0 done
-checking local shard data of 11212/1 ...
+checking local data on 11212/0 done
+checking local data on 11212/1 ...
 VALUE 2 0 2 6
 17
 VALUE 6 0 2 6
 21
 END
-checking local shard data of 11212/1 done
-checking local shard data of 11212/2 ...
+checking local data on 11212/1 done
+checking local data on 11212/2 ...
 END
-checking local shard data of 11212/2 done
-checking local shard data of 11212/3 ...
+checking local data on 11212/2 done
+checking local data on 11212/3 ...
 VALUE 4 0 2 6
 19
 VALUE 8 0 2 6
@@ -1734,8 +1734,8 @@ VALUE 8 0 2 6
 VALUE 10 0 2 6
 25
 END
-checking local shard data of 11212/3 done
-checking local shard data of 11213/0 ...
+checking local data on 11212/3 done
+checking local data on 11213/0 ...
 VALUE 1 0 2 6
 16
 VALUE 5 0 2 6
@@ -1743,34 +1743,34 @@ VALUE 5 0 2 6
 VALUE 9 0 2 6
 24
 END
-checking local shard data of 11213/0 done
-checking local shard data of 11213/1 ...
+checking local data on 11213/0 done
+checking local data on 11213/1 ...
 END
-checking local shard data of 11213/1 done
-checking local shard data of 11213/2 ...
+checking local data on 11213/1 done
+checking local data on 11213/2 ...
 VALUE 3 0 2 6
 18
 VALUE 7 0 2 6
 22
 END
-checking local shard data of 11213/2 done
-checking local shard data of 11213/3 ...
+checking local data on 11213/2 done
+checking local data on 11213/3 ...
 END
-checking local shard data of 11213/3 done
-checking local shard data of 11214/0 ...
+checking local data on 11213/3 done
+checking local data on 11214/0 ...
 END
-checking local shard data of 11214/0 done
-checking local shard data of 11214/1 ...
+checking local data on 11214/0 done
+checking local data on 11214/1 ...
 VALUE 2 0 2 6
 17
 VALUE 6 0 2 6
 21
 END
-checking local shard data of 11214/1 done
-checking local shard data of 11214/2 ...
+checking local data on 11214/1 done
+checking local data on 11214/2 ...
 END
-checking local shard data of 11214/2 done
-checking local shard data of 11214/3 ...
+checking local data on 11214/2 done
+checking local data on 11214/3 ...
 VALUE 4 0 2 6
 19
 VALUE 8 0 2 6
@@ -1778,8 +1778,8 @@ VALUE 8 0 2 6
 VALUE 10 0 2 6
 25
 END
-checking local shard data of 11214/3 done
-checking local shard data of 11215/0 ...
+checking local data on 11214/3 done
+checking local data on 11215/0 ...
 VALUE 1 0 2 6
 16
 VALUE 5 0 2 6
@@ -1787,34 +1787,34 @@ VALUE 5 0 2 6
 VALUE 9 0 2 6
 24
 END
-checking local shard data of 11215/0 done
-checking local shard data of 11215/1 ...
+checking local data on 11215/0 done
+checking local data on 11215/1 ...
 END
-checking local shard data of 11215/1 done
-checking local shard data of 11215/2 ...
+checking local data on 11215/1 done
+checking local data on 11215/2 ...
 VALUE 3 0 2 6
 18
 VALUE 7 0 2 6
 22
 END
-checking local shard data of 11215/2 done
-checking local shard data of 11215/3 ...
+checking local data on 11215/2 done
+checking local data on 11215/3 ...
 END
-checking local shard data of 11215/3 done
-checking local shard data of 11216/0 ...
+checking local data on 11215/3 done
+checking local data on 11216/0 ...
 END
-checking local shard data of 11216/0 done
-checking local shard data of 11216/1 ...
+checking local data on 11216/0 done
+checking local data on 11216/1 ...
 VALUE 2 0 2 6
 17
 VALUE 6 0 2 6
 21
 END
-checking local shard data of 11216/1 done
-checking local shard data of 11216/2 ...
+checking local data on 11216/1 done
+checking local data on 11216/2 ...
 END
-checking local shard data of 11216/2 done
-checking local shard data of 11216/3 ...
+checking local data on 11216/2 done
+checking local data on 11216/3 ...
 VALUE 4 0 2 6
 19
 VALUE 8 0 2 6
@@ -1822,7 +1822,7 @@ VALUE 8 0 2 6
 VALUE 10 0 2 6
 25
 END
-checking local shard data of 11216/3 done
+checking local data on 11216/3 done
 getting data from memcached 11211 ...
 VALUE 1 0 2 6
 16
@@ -1973,7 +1973,7 @@ decrementing data in memcached 11216 ...
 4
 5
 decrementing data in memcached 11216 done
-checking local shard data of 11211/0 ...
+checking local data on 11211/0 ...
 VALUE 1 0 1 7
 0
 VALUE 5 0 1 7
@@ -1981,34 +1981,34 @@ VALUE 5 0 1 7
 VALUE 9 0 1 7
 4
 END
-checking local shard data of 11211/0 done
-checking local shard data of 11211/1 ...
+checking local data on 11211/0 done
+checking local data on 11211/1 ...
 END
-checking local shard data of 11211/1 done
-checking local shard data of 11211/2 ...
+checking local data on 11211/1 done
+checking local data on 11211/2 ...
 VALUE 3 0 1 7
 0
 VALUE 7 0 1 7
 2
 END
-checking local shard data of 11211/2 done
-checking local shard data of 11211/3 ...
+checking local data on 11211/2 done
+checking local data on 11211/3 ...
 END
-checking local shard data of 11211/3 done
-checking local shard data of 11212/0 ...
+checking local data on 11211/3 done
+checking local data on 11212/0 ...
 END
-checking local shard data of 11212/0 done
-checking local shard data of 11212/1 ...
+checking local data on 11212/0 done
+checking local data on 11212/1 ...
 VALUE 2 0 1 7
 0
 VALUE 6 0 1 7
 1
 END
-checking local shard data of 11212/1 done
-checking local shard data of 11212/2 ...
+checking local data on 11212/1 done
+checking local data on 11212/2 ...
 END
-checking local shard data of 11212/2 done
-checking local shard data of 11212/3 ...
+checking local data on 11212/2 done
+checking local data on 11212/3 ...
 VALUE 4 0 1 7
 0
 VALUE 8 0 1 7
@@ -2016,8 +2016,8 @@ VALUE 8 0 1 7
 VALUE 10 0 1 7
 5
 END
-checking local shard data of 11212/3 done
-checking local shard data of 11213/0 ...
+checking local data on 11212/3 done
+checking local data on 11213/0 ...
 VALUE 1 0 1 7
 0
 VALUE 5 0 1 7
@@ -2025,34 +2025,34 @@ VALUE 5 0 1 7
 VALUE 9 0 1 7
 4
 END
-checking local shard data of 11213/0 done
-checking local shard data of 11213/1 ...
+checking local data on 11213/0 done
+checking local data on 11213/1 ...
 END
-checking local shard data of 11213/1 done
-checking local shard data of 11213/2 ...
+checking local data on 11213/1 done
+checking local data on 11213/2 ...
 VALUE 3 0 1 7
 0
 VALUE 7 0 1 7
 2
 END
-checking local shard data of 11213/2 done
-checking local shard data of 11213/3 ...
+checking local data on 11213/2 done
+checking local data on 11213/3 ...
 END
-checking local shard data of 11213/3 done
-checking local shard data of 11214/0 ...
+checking local data on 11213/3 done
+checking local data on 11214/0 ...
 END
-checking local shard data of 11214/0 done
-checking local shard data of 11214/1 ...
+checking local data on 11214/0 done
+checking local data on 11214/1 ...
 VALUE 2 0 1 7
 0
 VALUE 6 0 1 7
 1
 END
-checking local shard data of 11214/1 done
-checking local shard data of 11214/2 ...
+checking local data on 11214/1 done
+checking local data on 11214/2 ...
 END
-checking local shard data of 11214/2 done
-checking local shard data of 11214/3 ...
+checking local data on 11214/2 done
+checking local data on 11214/3 ...
 VALUE 4 0 1 7
 0
 VALUE 8 0 1 7
@@ -2060,8 +2060,8 @@ VALUE 8 0 1 7
 VALUE 10 0 1 7
 5
 END
-checking local shard data of 11214/3 done
-checking local shard data of 11215/0 ...
+checking local data on 11214/3 done
+checking local data on 11215/0 ...
 VALUE 1 0 1 7
 0
 VALUE 5 0 1 7
@@ -2069,34 +2069,34 @@ VALUE 5 0 1 7
 VALUE 9 0 1 7
 4
 END
-checking local shard data of 11215/0 done
-checking local shard data of 11215/1 ...
+checking local data on 11215/0 done
+checking local data on 11215/1 ...
 END
-checking local shard data of 11215/1 done
-checking local shard data of 11215/2 ...
+checking local data on 11215/1 done
+checking local data on 11215/2 ...
 VALUE 3 0 1 7
 0
 VALUE 7 0 1 7
 2
 END
-checking local shard data of 11215/2 done
-checking local shard data of 11215/3 ...
+checking local data on 11215/2 done
+checking local data on 11215/3 ...
 END
-checking local shard data of 11215/3 done
-checking local shard data of 11216/0 ...
+checking local data on 11215/3 done
+checking local data on 11216/0 ...
 END
-checking local shard data of 11216/0 done
-checking local shard data of 11216/1 ...
+checking local data on 11216/0 done
+checking local data on 11216/1 ...
 VALUE 2 0 1 7
 0
 VALUE 6 0 1 7
 1
 END
-checking local shard data of 11216/1 done
-checking local shard data of 11216/2 ...
+checking local data on 11216/1 done
+checking local data on 11216/2 ...
 END
-checking local shard data of 11216/2 done
-checking local shard data of 11216/3 ...
+checking local data on 11216/2 done
+checking local data on 11216/3 ...
 VALUE 4 0 1 7
 0
 VALUE 8 0 1 7
@@ -2104,7 +2104,7 @@ VALUE 8 0 1 7
 VALUE 10 0 1 7
 5
 END
-checking local shard data of 11216/3 done
+checking local data on 11216/3 done
 getting data from memcached 11211 ...
 VALUE 1 0 1 7
 0
@@ -2255,78 +2255,78 @@ DELETED
 DELETED
 DELETED
 deleting data from memcached 11216 done
-checking local shard data of 11211/0 ...
+checking local data on 11211/0 ...
 END
-checking local shard data of 11211/0 done
-checking local shard data of 11211/1 ...
+checking local data on 11211/0 done
+checking local data on 11211/1 ...
 END
-checking local shard data of 11211/1 done
-checking local shard data of 11211/2 ...
+checking local data on 11211/1 done
+checking local data on 11211/2 ...
 END
-checking local shard data of 11211/2 done
-checking local shard data of 11211/3 ...
+checking local data on 11211/2 done
+checking local data on 11211/3 ...
 END
-checking local shard data of 11211/3 done
-checking local shard data of 11212/0 ...
+checking local data on 11211/3 done
+checking local data on 11212/0 ...
 END
-checking local shard data of 11212/0 done
-checking local shard data of 11212/1 ...
+checking local data on 11212/0 done
+checking local data on 11212/1 ...
 END
-checking local shard data of 11212/1 done
-checking local shard data of 11212/2 ...
+checking local data on 11212/1 done
+checking local data on 11212/2 ...
 END
-checking local shard data of 11212/2 done
-checking local shard data of 11212/3 ...
+checking local data on 11212/2 done
+checking local data on 11212/3 ...
 END
-checking local shard data of 11212/3 done
-checking local shard data of 11213/0 ...
+checking local data on 11212/3 done
+checking local data on 11213/0 ...
 END
-checking local shard data of 11213/0 done
-checking local shard data of 11213/1 ...
+checking local data on 11213/0 done
+checking local data on 11213/1 ...
 END
-checking local shard data of 11213/1 done
-checking local shard data of 11213/2 ...
+checking local data on 11213/1 done
+checking local data on 11213/2 ...
 END
-checking local shard data of 11213/2 done
-checking local shard data of 11213/3 ...
+checking local data on 11213/2 done
+checking local data on 11213/3 ...
 END
-checking local shard data of 11213/3 done
-checking local shard data of 11214/0 ...
+checking local data on 11213/3 done
+checking local data on 11214/0 ...
 END
-checking local shard data of 11214/0 done
-checking local shard data of 11214/1 ...
+checking local data on 11214/0 done
+checking local data on 11214/1 ...
 END
-checking local shard data of 11214/1 done
-checking local shard data of 11214/2 ...
+checking local data on 11214/1 done
+checking local data on 11214/2 ...
 END
-checking local shard data of 11214/2 done
-checking local shard data of 11214/3 ...
+checking local data on 11214/2 done
+checking local data on 11214/3 ...
 END
-checking local shard data of 11214/3 done
-checking local shard data of 11215/0 ...
+checking local data on 11214/3 done
+checking local data on 11215/0 ...
 END
-checking local shard data of 11215/0 done
-checking local shard data of 11215/1 ...
+checking local data on 11215/0 done
+checking local data on 11215/1 ...
 END
-checking local shard data of 11215/1 done
-checking local shard data of 11215/2 ...
+checking local data on 11215/1 done
+checking local data on 11215/2 ...
 END
-checking local shard data of 11215/2 done
-checking local shard data of 11215/3 ...
+checking local data on 11215/2 done
+checking local data on 11215/3 ...
 END
-checking local shard data of 11215/3 done
-checking local shard data of 11216/0 ...
+checking local data on 11215/3 done
+checking local data on 11216/0 ...
 END
-checking local shard data of 11216/0 done
-checking local shard data of 11216/1 ...
+checking local data on 11216/0 done
+checking local data on 11216/1 ...
 END
-checking local shard data of 11216/1 done
-checking local shard data of 11216/2 ...
+checking local data on 11216/1 done
+checking local data on 11216/2 ...
 END
-checking local shard data of 11216/2 done
-checking local shard data of 11216/3 ...
+checking local data on 11216/2 done
+checking local data on 11216/3 ...
 END
-checking local shard data of 11216/3 done
+checking local data on 11216/3 done
 getting data from memcached 11211 ...
 END
 getting data from memcached 11211 done

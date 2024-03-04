@@ -11,7 +11,7 @@ KEY_MIN = 1
 KEY_MAX = 10
 
 #
-# Функция проверки распределения и содержания данных
+# Функция проверки распределения и наличия данных
 #
 def checking
 	#
@@ -23,11 +23,14 @@ def checking
 	end
 
 	#
-	# Проверяем размещение данных по инстансам и шардам
+	# Проверяем распределение данных по инстансам/шардам
+	#
+	# Здесь запросы не проксируются и видна картина распределения данных
+	# именно в разрезе инстанс/шард
 	#
 	(P01_MEMCACHED_PORT..P06_MEMCACHED_PORT).each do |instance|
 		(0..3).each do |sid|
-			puts "checking local shard data of #{instance}/#{sid} ..."
+			puts "checking local data on #{instance}/#{sid} ..."
 			TCPSocket.open(0, instance) do |s|
 				s.write("getsid #{sid} #{keys}\r\n")
 				s.write("quit\r\n")
@@ -35,12 +38,12 @@ def checking
 
 				puts(s.read)
 			end
-			puts "checking local shard data of #{instance}/#{sid} done"
+			puts "checking local data on #{instance}/#{sid} done"
 		end
 	end
 
 	#
-	# Проверяем, что данные доступны со всех инстансов
+	# Проверяем, что данные доступны в полном объёме со всех инстансов
 	#
 	(P01_MEMCACHED_PORT..P06_MEMCACHED_PORT).each do |instance|
 		puts "getting data from memcached #{instance} ..."
@@ -58,7 +61,7 @@ end
 #
 # Добавляем данные через последний инстанс, на котором нет ни одного
 # лидера, чтобы проверить, как работает полное проксирование запросов
-# в режиме only_leader
+# в режиме leader_only
 #
 puts "adding data into memcached #{P06_MEMCACHED_PORT} ..."
 TCPSocket.open(0, P06_MEMCACHED_PORT) do |s|
@@ -82,7 +85,7 @@ puts "adding data into memcached #{P06_MEMCACHED_PORT} done"
 sleep 3
 
 #
-# Проверяем размещение и выборку данных
+# Проверяем распределение и наличие данных
 #
 checking
 
