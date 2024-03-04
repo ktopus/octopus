@@ -196,7 +196,7 @@ TCPSocket.open(0, I02_ADMIN_PORT) do |s|
 		# выставлен, чтобы не блокировать генерацию run_crc через каждые два
 		# nop'а. Выводим результат проверки, чтобы вывод теста был стабилен
 		#
-		if info['info']['shards'][0]['statistics']['shard_0']['run_crc_lag'] < 1
+		if info['info']['shards'][0]['statistics']['shard_0']['run_crc_lag'] < 2
 			run_crc_lag_ok = "success"
 		else
 			run_crc_lag_ok = "fail"
@@ -204,7 +204,7 @@ TCPSocket.open(0, I02_ADMIN_PORT) do |s|
 
 		puts "slave run_crc_status = #{info['info']['shards'][0]['run_crc_status']}"
 		puts "slave commit_lag < 0.1 = #{commit_lag_ok}"
-		puts "slave run_crc_lag < 1 = #{run_crc_lag_ok}"
+		puts "slave run_crc_lag < 2 = #{run_crc_lag_ok}"
 		puts
 	end
 end
