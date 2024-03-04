@@ -1,7 +1,6 @@
 #!/usr/bin/ruby
 # coding: utf-8
 
-$: << File.dirname($0) + '/lib'
 require 'run_env_box'
 
 P01_ADMIN_PORT = 23015
@@ -135,4 +134,33 @@ $p03.connect_eval do
 	# Проверяем наличие соединения с сервером
 	#
 	ping
+end
+
+#
+# Остановка и проверка логов для всех запущенных инстансов
+#
+def stop_all
+	$p03.env_eval do
+		stop
+		puts '!!!!!!!!!!!!!!!!!!!'
+		puts '! p03 environment !'
+		puts '!!!!!!!!!!!!!!!!!!!'
+		footprint false, false, true
+	end
+
+	$p02.env_eval do
+		stop
+		puts '!!!!!!!!!!!!!!!!!!!'
+		puts '! p02 environment !'
+		puts '!!!!!!!!!!!!!!!!!!!'
+		footprint false, false, true
+	end
+
+	$p01.env_eval do
+		stop
+		puts '!!!!!!!!!!!!!!!!!!!'
+		puts '! p01 environment !'
+		puts '!!!!!!!!!!!!!!!!!!!'
+		footprint false, false, true
+	end
 end

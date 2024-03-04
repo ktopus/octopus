@@ -156,7 +156,7 @@ end
 # время ожидания
 #
 wait_for "wait for slave commit ssn > 64", 10 do
-	shard_commit_ssn(0, I02_ADMIN_PORT, 0) > 64
+	shard_committed_ssn(0, I02_ADMIN_PORT, 0) > 64
 end
 
 #

@@ -1,8 +1,8 @@
 #!/usr/bin/ruby
 # coding: utf-8
 
-$: << File.dirname($0)
-require '39_test_ushard'
+$: << File.dirname($0) + '/lib'
+require 'test_ushard_common'
 
 puts '!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!'
 puts '! Проверяем перевыборы в режиме RAFT при пропадании лидера и его !'
@@ -210,40 +210,6 @@ $p03.connect_eval do
 end
 
 #
-# Останавливаем третий инстанс и анализируем его окружение
+# Останавливаем инстансы
 #
-# Здесь анализируем только файлы каталога, так как в логах по любому будут
-# ошибки пропажи соединения
-#
-$p03.env_eval do
-	stop
-
-	puts '!!!!!!!!!!!!!!!!!!!'
-	puts '! p03 environment !'
-	puts '!!!!!!!!!!!!!!!!!!!'
-	footprint0 true, false, true
-end
-
-#
-# Останавливаем второй инстанс и анализируем его окружение
-#
-$p02.env_eval do
-	stop
-
-	puts '!!!!!!!!!!!!!!!!!!!'
-	puts '! p02 environment !'
-	puts '!!!!!!!!!!!!!!!!!!!'
-	footprint0 true, false, true
-end
-
-#
-# Останавливаем первый инстанс и анализируем его окружение
-#
-$p01.env_eval do
-	stop
-
-	puts '!!!!!!!!!!!!!!!!!!!'
-	puts '! p01 environment !'
-	puts '!!!!!!!!!!!!!!!!!!!'
-	footprint0 true, false, true
-end
+stop_all

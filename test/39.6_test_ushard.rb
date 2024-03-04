@@ -1,8 +1,8 @@
 #!/usr/bin/ruby
 # coding: utf-8
 
-$: << File.dirname($0)
-require '39_test_ushard'
+$: << File.dirname($0) + '/lib'
+require 'test_ushard_common'
 
 puts '!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!'
 puts '! Проверка работы добавления/удаления инстансов в конфигурации шарда !'
@@ -120,37 +120,6 @@ shard_info_show 0, P02_ADMIN_PORT, 3, "p02"
 shard_info_show 0, P03_ADMIN_PORT, 3, "p03"
 
 #
-# Останавливаем третий инстанс и анализируем его окружение
+# Останавливаем инстансы
 #
-$p03.env_eval do
-	stop
-
-	puts '!!!!!!!!!!!!!!!!!!!'
-	puts '! p03 environment !'
-	puts '!!!!!!!!!!!!!!!!!!!'
-	footprint false, false, true
-end
-
-#
-# Останавливаем второй инстанс и анализируем его окружение
-#
-$p02.env_eval do
-	stop
-
-	puts '!!!!!!!!!!!!!!!!!!!'
-	puts '! p02 environment !'
-	puts '!!!!!!!!!!!!!!!!!!!'
-	footprint false, false, true
-end
-
-#
-# Останавливаем первый инстанс и анализируем его окружение
-#
-$p01.env_eval do
-	stop
-
-	puts '!!!!!!!!!!!!!!!!!!!'
-	puts '! p01 environment !'
-	puts '!!!!!!!!!!!!!!!!!!!'
-	footprint false, false, true
-end
+stop_all
