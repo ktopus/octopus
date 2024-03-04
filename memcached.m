@@ -109,59 +109,59 @@ enum memcached_msg_code ENUM_INITIALIZER(MEMCACHED_CODE);
 /**
  * @brief Коды статистики для операций, связанных с шардом мемкэша
  */
-#define MEMCACHED_STAT_SHARD(_)          \
-	_(STAT_SHARD_OBJECTS           , 0 ) \
-	_(STAT_SHARD_OBJECTS_BYTES     , 1 ) \
-	_(STAT_SHARD_OBJECTS_SLAB_BYTES, 2 ) \
-	_(STAT_SHARD_OBJECTS_IDX_BYTES , 3 ) \
-	_(STAT_SHARD_GETS_TIME         , 4 ) \
-	_(STAT_SHARD_GETS_HITS         , 5 ) \
-	_(STAT_SHARD_GETS_MISSES       , 6 ) \
-	_(STAT_SHARD_GETS_KEYS         , 7 ) \
-	_(STAT_SHARD_STORE_TIME        , 8 ) \
-	_(STAT_SHARD_STORE_HITS        , 9 ) \
-	_(STAT_SHARD_STORE_MISSES      , 10)
+#define MEMCACHED_STAT_SHARD(_)     \
+	_(SHARD_OBJECTS           , 0 ) \
+	_(SHARD_OBJECTS_BYTES     , 1 ) \
+	_(SHARD_OBJECTS_SLAB_BYTES, 2 ) \
+	_(SHARD_OBJECTS_IDX_BYTES , 3 ) \
+	_(SHARD_GETS_TIME         , 4 ) \
+	_(SHARD_GETS_HITS         , 5 ) \
+	_(SHARD_GETS_MISSES       , 6 ) \
+	_(SHARD_GETS_KEYS         , 7 ) \
+	_(SHARD_STORE_TIME        , 8 ) \
+	_(SHARD_STORE_HITS        , 9 ) \
+	_(SHARD_STORE_MISSES      , 10)
 
 /**
  * @brief Коды статистики для операций, связанных с мемкэшом в целом
  */
-#define MEMCACHED_STAT(_)      \
-	_(STAT_CONNECTIONS    , 0 ) \
-	_(STAT_CONNECTION_TIME, 1 ) \
-	_(STAT_BYTES_READ     , 2 ) \
-	_(STAT_BYTES_WRITTEN  , 3 ) \
-	_(STAT_SET_TIME       , 4 ) \
-	_(STAT_SET_HITS       , 5 ) \
-	_(STAT_SET_MISSES     , 6 ) \
-	_(STAT_ADD_TIME       , 7 ) \
-	_(STAT_ADD_HITS       , 8 ) \
-	_(STAT_ADD_MISSES     , 9 ) \
-	_(STAT_REPLACE_TIME   , 10) \
-	_(STAT_REPLACE_HITS   , 11) \
-	_(STAT_REPLACE_MISSES , 12) \
-	_(STAT_CAS_TIME       , 13) \
-	_(STAT_CAS_HITS       , 14) \
-	_(STAT_CAS_MISSES     , 15) \
-	_(STAT_APPEND_TIME    , 16) \
-	_(STAT_APPEND_HITS    , 17) \
-	_(STAT_APPEND_MISSES  , 18) \
-	_(STAT_INC_TIME       , 19) \
-	_(STAT_INC_HITS       , 20) \
-	_(STAT_INC_MISSES     , 21) \
-	_(STAT_TOUCH_TIME     , 22) \
-	_(STAT_TOUCH_HITS     , 23) \
-	_(STAT_TOUCH_MISSES   , 24) \
-	_(STAT_DEL_TIME       , 25) \
-	_(STAT_DEL_HITS       , 26) \
-	_(STAT_DEL_MISSES     , 27) \
-	_(STAT_GET_TIME       , 28) \
-	_(STAT_GET_HITS       , 29) \
-	_(STAT_GET_MISSES     , 30) \
-	_(STAT_GET_KEYS       , 31) \
-	_(STAT_GAT_TIME       , 32) \
-	_(STAT_GAT_HITS       , 33) \
-	_(STAT_GAT_MISSES     , 34) \
-	_(STAT_GAT_KEYS       , 35)
+#define MEMCACHED_STAT(_)  \
+	_(CONNECTIONS    , 0 ) \
+	_(CONNECTION_TIME, 1 ) \
+	_(BYTES_READ     , 2 ) \
+	_(BYTES_WRITTEN  , 3 ) \
+	_(SET_TIME       , 4 ) \
+	_(SET_HITS       , 5 ) \
+	_(SET_MISSES     , 6 ) \
+	_(ADD_TIME       , 7 ) \
+	_(ADD_HITS       , 8 ) \
+	_(ADD_MISSES     , 9 ) \
+	_(REPLACE_TIME   , 10) \
+	_(REPLACE_HITS   , 11) \
+	_(REPLACE_MISSES , 12) \
+	_(CAS_TIME       , 13) \
+	_(CAS_HITS       , 14) \
+	_(CAS_MISSES     , 15) \
+	_(APPEND_TIME    , 16) \
+	_(APPEND_HITS    , 17) \
+	_(APPEND_MISSES  , 18) \
+	_(INC_TIME       , 19) \
+	_(INC_HITS       , 20) \
+	_(INC_MISSES     , 21) \
+	_(TOUCH_TIME     , 22) \
+	_(TOUCH_HITS     , 23) \
+	_(TOUCH_MISSES   , 24) \
+	_(DEL_TIME       , 25) \
+	_(DEL_HITS       , 26) \
+	_(DEL_MISSES     , 27) \
+	_(GET_TIME       , 28) \
+	_(GET_HITS       , 29) \
+	_(GET_MISSES     , 30) \
+	_(GET_KEYS       , 31) \
+	_(GAT_TIME       , 32) \
+	_(GAT_HITS       , 33) \
+	_(GAT_MISSES     , 34) \
+	_(GAT_KEYS       , 35)
 
 /**
  * @name Определяем константы для статических переменных
@@ -1323,7 +1323,7 @@ memcached_statsAddRead (const struct MC_Config* _config, u64 _bytes)
 	assert (_config);
 
 	if (_config->statbase > -1)
-		stat_sum_static (_config->statbase, STAT_BYTES_READ, _bytes);
+		stat_sum_static (_config->statbase, BYTES_READ, _bytes);
 }
 
 void
@@ -1332,7 +1332,7 @@ memcached_statsAddWritten (const struct MC_Config* _config, u64 _bytes)
 	assert (_config);
 
 	if (_config->statbase > -1)
-		stat_sum_static (_config->statbase, STAT_BYTES_WRITTEN, _bytes);
+		stat_sum_static (_config->statbase, BYTES_WRITTEN, _bytes);
 }
 
 /**
@@ -2227,8 +2227,8 @@ memcached_gets_local (u16 _sid, const u8* _keys, struct MC_Object* _oos[])
 	//
 	// Завершаем замер времени и фиксируем статистику
 	//
-	stat_aggregate_static (self->m_statbase, STAT_SHARD_GETS_KEYS, kcount);
-	MEMCACHED_STAT_STOP (self->m_statbase, STAT_SHARD_GETS, hits, misses);
+	stat_aggregate_static (self->m_statbase, SHARD_GETS_KEYS, kcount);
+	MEMCACHED_STAT_STOP (self->m_statbase, SHARD_GETS, hits, misses);
 
 	assert (kcount == (hits + misses));
 	return kcount;
@@ -2608,7 +2608,7 @@ memcached_store_local (u16 _sid, u16 _ocount, struct MC_Object* _nos[], u8 _resu
 	//
 	// Время и количество сохранённых объектов
 	//
-	MEMCACHED_STAT_STOP (self->m_statbase, STAT_SHARD_STORE, hits, misses);
+	MEMCACHED_STAT_STOP (self->m_statbase, SHARD_STORE, hits, misses);
 
 	assert (_ocount == (hits + misses));
 	return _ocount;
@@ -3371,10 +3371,10 @@ memcached_shard_stat_cb (int _base, void* _data)
 	Memcached* self = _data;
 	assert (self && (self->m_statbase == _base));
 
-	stat_gauge_static (self->m_statbase, STAT_SHARD_OBJECTS           , [self->m_index size]);
-	stat_gauge_static (self->m_statbase, STAT_SHARD_OBJECTS_IDX_BYTES , [self->m_index bytes]);
-	stat_gauge_static (self->m_statbase, STAT_SHARD_OBJECTS_BYTES     , self->m_stats.obj_bytes);
-	stat_gauge_static (self->m_statbase, STAT_SHARD_OBJECTS_SLAB_BYTES, self->m_stats.slab_bytes);
+	stat_gauge_static (self->m_statbase, SHARD_OBJECTS           , [self->m_index size]);
+	stat_gauge_static (self->m_statbase, SHARD_OBJECTS_IDX_BYTES , [self->m_index bytes]);
+	stat_gauge_static (self->m_statbase, SHARD_OBJECTS_BYTES     , self->m_stats.obj_bytes);
+	stat_gauge_static (self->m_statbase, SHARD_OBJECTS_SLAB_BYTES, self->m_stats.slab_bytes);
 }
 
 -(Memcached*)
@@ -4064,7 +4064,7 @@ memcached_set (const struct MC_Config* _config, struct MC_Param* _param, struct 
 		//
 		// Результат замеров
 		//
-		MEMCACHED_STAT_STOP (_config->statbase, STAT_SET, hits, misses);
+		MEMCACHED_STAT_STOP (_config->statbase, SET, hits, misses);
 	}
 	MC_CATCH_SAY_AND_RELEASE_ERROR (_param->noreply, g_SERVER_ERROR, _wbuf);
 }
@@ -4136,7 +4136,7 @@ memcached_add (const struct MC_Config* _config, struct MC_Param* _param, struct 
 			}
 		}
 
-		MEMCACHED_STAT_STOP (_config->statbase, STAT_ADD, hits, misses);
+		MEMCACHED_STAT_STOP (_config->statbase, ADD, hits, misses);
 	}
 	MC_CATCH_SAY_AND_RELEASE_ERROR (_param->noreply, g_SERVER_ERROR, _wbuf);
 }
@@ -4204,7 +4204,7 @@ memcached_replace (const struct MC_Config* _config, struct MC_Param* _param, str
 			}
 		}
 
-		MEMCACHED_STAT_STOP (_config->statbase, STAT_REPLACE, hits, misses);
+		MEMCACHED_STAT_STOP (_config->statbase, REPLACE, hits, misses);
 	}
 	MC_CATCH_SAY_AND_RELEASE_ERROR (_param->noreply, g_SERVER_ERROR, _wbuf);
 }
@@ -4278,7 +4278,7 @@ memcached_cas (const struct MC_Config* _config, struct MC_Param* _param, struct 
 			}
 		}
 
-		MEMCACHED_STAT_STOP (_config->statbase, STAT_CAS, hits, misses);
+		MEMCACHED_STAT_STOP (_config->statbase, CAS, hits, misses);
 	}
 	MC_CATCH_SAY_AND_RELEASE_ERROR (_param->noreply, g_SERVER_ERROR, _wbuf);
 }
@@ -4362,7 +4362,7 @@ memcached_append (const struct MC_Config* _config, struct MC_Param* _param, i8 _
 			}
 		}
 
-		MEMCACHED_STAT_STOP (_config->statbase, STAT_APPEND, hits, misses);
+		MEMCACHED_STAT_STOP (_config->statbase, APPEND, hits, misses);
 	}
 	MC_CATCH_SAY_AND_RELEASE_ERROR (_param->noreply, g_SERVER_ERROR, _wbuf);
 }
@@ -4454,7 +4454,7 @@ memcached_inc (const struct MC_Config* _config, struct MC_Param* _param, i8 _sig
 			}
 		}
 
-		MEMCACHED_STAT_STOP (_config->statbase, STAT_INC, hits, misses);
+		MEMCACHED_STAT_STOP (_config->statbase, INC, hits, misses);
 	}
 	MC_CATCH_SAY_AND_RELEASE_ERROR (_param->noreply, g_SERVER_ERROR, _wbuf);
 }
@@ -4517,7 +4517,7 @@ memcached_touch (const struct MC_Config* _config, struct MC_Param* _param, struc
 			}
 		}
 
-		MEMCACHED_STAT_STOP (_config->statbase, STAT_TOUCH, hits, misses);
+		MEMCACHED_STAT_STOP (_config->statbase, TOUCH, hits, misses);
 	}
 	MC_CATCH_SAY_AND_RELEASE_ERROR (_param->noreply, g_SERVER_ERROR, _wbuf);
 }
@@ -4584,7 +4584,7 @@ memcached_del (const struct MC_Config* _config, struct MC_Param* _param, struct 
 			}
 		}
 
-		MEMCACHED_STAT_STOP (_config->statbase, STAT_DEL, hits, misses);
+		MEMCACHED_STAT_STOP (_config->statbase, DEL, hits, misses);
 	}
 	MC_CATCH_SAY_AND_RELEASE_ERROR (_param->noreply, g_SERVER_ERROR, _wbuf);
 }
@@ -4627,8 +4627,8 @@ memcached_get (const struct MC_Config* _config, struct MC_Param* _param, i8 _nov
 
 		MC_ADD_IOV_LIT (g_END, _wbuf);
 
-		stat_aggregate_static (_config->statbase, STAT_GET_KEYS, kcount);
-		MEMCACHED_STAT_STOP (_config->statbase, STAT_GET, hits, misses);
+		stat_aggregate_static (_config->statbase, GET_KEYS, kcount);
+		MEMCACHED_STAT_STOP (_config->statbase, GET, hits, misses);
 	}
 	MC_CATCH_SAY_AND_RELEASE_ERROR (false, g_SERVER_ERROR, _wbuf);
 }
@@ -4687,8 +4687,8 @@ memcached_gat (const struct MC_Config* _config, struct MC_Param* _param, i8 _nov
 
 		MC_ADD_IOV_LIT (g_END, _wbuf);
 
-		stat_aggregate_static (_config->statbase, STAT_GAT_KEYS, kcount);
-		MEMCACHED_STAT_STOP (_config->statbase, STAT_GAT, hits, misses);
+		stat_aggregate_static (_config->statbase, GAT_KEYS, kcount);
+		MEMCACHED_STAT_STOP (_config->statbase, GAT, hits, misses);
 	}
 	MC_CATCH_SAY_AND_RELEASE_ERROR (false, g_SERVER_ERROR, _wbuf);
 }
@@ -4746,7 +4746,7 @@ memcached_stats_cb (int _base, void* _data)
 	struct MC_Config* config = _data;
 	assert (config->statbase == _base);
 
-	stat_gauge_static (_base, STAT_CONNECTIONS, config->connections);
+	stat_gauge_static (_base, CONNECTIONS, config->connections);
 }
 
 void
@@ -5052,7 +5052,7 @@ memcached_handler (va_list _ap)
 		netmsg_head_dealloc (&wbuf);
 		close (fd);
 
-		STAT_STOP (config->statbase, STAT_CONNECTION_TIME);
+		STAT_STOP (config->statbase, CONNECTION_TIME);
 		--config->connections;
 		object_decr_ref (memcached_config_o (config));
 	}
