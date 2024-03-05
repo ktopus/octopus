@@ -3,68 +3,92 @@
 
 require 'run_env_memcached'
 
+##
+# Определяем первый инстанс для тестирования работы Memcached
 #
-# Диапазон значений ключей
-#
-# Пока диапазон небольшой, чтобы можно было анализировать результаты визуально,
-# однако достаточный, чтобы видеть распределение данных на все четыре шарда
-#
-KEY_MIN = 1
-KEY_MAX = 10
-
-#
-# Конструируем список ключей. Этот списко будет использоваться везде, где
-# надо добавить или проверить данные
-#
-$keys = {}
-(KEY_MIN..KEY_MAX).each do |num|
-	$keys["key_#{num}"] = num
-end
-
-#
-# Функция проверки распределения данных по шардам и их наличия в мемкэше
-#
-def checking
-	#
-	# Список ключей в виде строки, разделённых пробелами
-	#
-	skeys = $keys.keys.join(' ')
-
-	#
-	# Проверяем распределение данных по инстансам/шардам
-	#
-	# Здесь запросы не проксируются и видна картина распределения данных
-	# именно в разрезе инстанс/шард
-	#
-	(P01_MEMCACHED_PORT..P06_MEMCACHED_PORT).each do |instance|
-		(0..3).each do |sid|
-			puts "checking local data on #{instance}/#{sid} ..."
-			TCPSocket.open(0, instance) do |s|
-				s.write("getsid #{sid} #{skeys}\r\n")
-				s.write("quit\r\n")
-				s.flush
-
-				puts(s.read)
-			end
-			puts "checking local data on #{instance}/#{sid} done"
-		end
+class P01Env < RunEnvMemcached
+	def initialize
+		@test_root_suffix = "_p01"
+		super
 	end
 
-	#
-	# Проверяем, что данные доступны в полном объёме на всех инстансах
-	#
-	# Используем gets, чтобы видеть и проверять ещё и версию данных
-	#
-	(P01_MEMCACHED_PORT..P06_MEMCACHED_PORT).each do |instance|
-		puts "getting data from memcached #{instance} ..."
-		TCPSocket.open(0, instance) do |s|
-			s.write("gets #{skeys}\r\n")
-			s.write("quit\r\n")
-			s.flush
+	def config
+		super("p01", P01_MEMCACHED_PORT)
+	end
+end
 
-			puts(s.read)
-		end
-		puts "getting data from memcached #{instance} done"
+##
+# Определяем второй инстанс для тестирования работы Memcached
+#
+class P02Env < RunEnvMemcached
+	def initialize
+		@test_root_suffix = "_p02"
+		@port_offset = 10
+		super
+	end
+
+	def config
+		super("p02", P02_MEMCACHED_PORT)
+	end
+end
+
+##
+# Определяем третий инстанс для тестирования работы Memcached
+#
+class P03Env < RunEnvMemcached
+	def initialize
+		@test_root_suffix = "_p03"
+		@port_offset = 20
+		super
+	end
+
+	def config
+		super("p03", P03_MEMCACHED_PORT)
+	end
+end
+
+##
+# Определяем четвёртый инстанс для тестирования работы Memcached
+#
+class P04Env < RunEnvMemcached
+	def initialize
+		@test_root_suffix = "_p04"
+		@port_offset = 30
+		super
+	end
+
+	def config
+		super("p04", P04_MEMCACHED_PORT)
+	end
+end
+
+##
+# Определяем пятый инстанс для тестирования работы Memcached
+#
+class P05Env < RunEnvMemcached
+	def initialize
+		@test_root_suffix = "_p05"
+		@port_offset = 40
+		super
+	end
+
+	def config
+		super("p05", P05_MEMCACHED_PORT)
+	end
+end
+
+##
+# Определяем шестой инстанс для тестирования работы Memcached
+#
+class P06Env < RunEnvMemcached
+	def initialize
+		@test_root_suffix = "_p06"
+		@port_offset = 50
+		super
+	end
+
+	def config
+		super("p06", P06_MEMCACHED_PORT)
 	end
 end
 
@@ -72,97 +96,36 @@ puts '!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!'
 puts '! Запускаем инстансы кластера !'
 puts '!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!'
 $p01 = P01Env.new
-$p01.start
-$p01.connect_eval do
-	@connect_name = "p01"
-	ping
-end
-
 $p02 = P02Env.new
-$p02.start
-$p02.connect_eval do
-	@connect_name = "p02"
-	ping
-end
-
 $p03 = P03Env.new
-$p03.start
-$p03.connect_eval do
-	@connect_name = "p03"
-	ping
-end
-
 $p04 = P04Env.new
-$p04.start
-$p04.connect_eval do
-	@connect_name = "p04"
-	ping
-end
-
 $p05 = P05Env.new
-$p05.start
-$p05.connect_eval do
-	@connect_name = "p05"
-	ping
-end
-
 $p06 = P06Env.new
-$p06.start
-$p06.connect_eval do
-	@connect_name = "p06"
-	ping
+#
+# Запускаем инстансы и проверяем их активность
+#
+[$p01, $p02, $p03, $p04, $p05, $p06].each do |env|
+	env.env_eval do |env|
+		start
+		connect_eval do
+			@connect_name = env.hostname
+			ping
+		end
+	end
 end
 
 #
 # Функция остановки инстансов и проверки ошибок в логах
 #
 def stop_all
-	$p01.env_eval do
-		stop
-		puts '!!!!!!!!!!!!!!!!!!!'
-		puts '! P01 environment !'
-		puts '!!!!!!!!!!!!!!!!!!!'
-		footprint
-	end
-
-	$p02.env_eval do
-		stop
-		puts '!!!!!!!!!!!!!!!!!!!'
-		puts '! P02 environment !'
-		puts '!!!!!!!!!!!!!!!!!!!'
-		footprint
-	end
-
-	$p03.env_eval do
-		stop
-		puts '!!!!!!!!!!!!!!!!!!!'
-		puts '! P03 environment !'
-		puts '!!!!!!!!!!!!!!!!!!!'
-		footprint
-	end
-
-	$p04.env_eval do
-		stop
-		puts '!!!!!!!!!!!!!!!!!!!'
-		puts '! P04 environment !'
-		puts '!!!!!!!!!!!!!!!!!!!'
-		footprint
-	end
-
-	$p05.env_eval do
-		stop
-		puts '!!!!!!!!!!!!!!!!!!!'
-		puts '! P05 environment !'
-		puts '!!!!!!!!!!!!!!!!!!!'
-		footprint
-	end
-
-	$p06.env_eval do
-		stop
-		puts '!!!!!!!!!!!!!!!!!!!'
-		puts '! P06 environment !'
-		puts '!!!!!!!!!!!!!!!!!!!'
-		footprint
+	[$p01, $p02, $p03, $p04, $p05, $p06].each do |env|
+		env.env_eval do
+			stop
+			puts "!!!!!!!!!!!!!!!!!!!"
+			puts "! #{env.hostname} environment !"
+			puts "!!!!!!!!!!!!!!!!!!!"
+			footprint
+		end
 	end
 end
 
@@ -172,35 +135,7 @@ puts '!!!!!!!!!!!!!!!!!!!!!!!!!'
 #
 # Выводим изначальное состояние шардов на инстансах
 #
-shard_info_show 0, P01_ADMIN_PORT, 0, "p01"
-shard_info_show 0, P01_ADMIN_PORT, 1, "p01"
-shard_info_show 0, P01_ADMIN_PORT, 2, "p01"
-shard_info_show 0, P01_ADMIN_PORT, 3, "p01"
-
-shard_info_show 0, P02_ADMIN_PORT, 0, "p02"
-shard_info_show 0, P02_ADMIN_PORT, 1, "p02"
-shard_info_show 0, P02_ADMIN_PORT, 2, "p02"
-shard_info_show 0, P02_ADMIN_PORT, 3, "p02"
-
-shard_info_show 0, P03_ADMIN_PORT, 0, "p03"
-shard_info_show 0, P03_ADMIN_PORT, 1, "p03"
-shard_info_show 0, P03_ADMIN_PORT, 2, "p03"
-shard_info_show 0, P03_ADMIN_PORT, 3, "p03"
-
-shard_info_show 0, P04_ADMIN_PORT, 0, "p04"
-shard_info_show 0, P04_ADMIN_PORT, 1, "p04"
-shard_info_show 0, P04_ADMIN_PORT, 2, "p04"
-shard_info_show 0, P04_ADMIN_PORT, 3, "p04"
-
-shard_info_show 0, P05_ADMIN_PORT, 0, "p05"
-shard_info_show 0, P05_ADMIN_PORT, 1, "p05"
-shard_info_show 0, P05_ADMIN_PORT, 2, "p05"
-shard_info_show 0, P05_ADMIN_PORT, 3, "p05"
-
-shard_info_show 0, P06_ADMIN_PORT, 0, "p06"
-shard_info_show 0, P06_ADMIN_PORT, 1, "p06"
-shard_info_show 0, P06_ADMIN_PORT, 2, "p06"
-shard_info_show 0, P06_ADMIN_PORT, 3, "p06"
+show_info_all(0..3)
 
 #
 # Создаём шард 0, лидером которого будет первый инстанс
@@ -229,8 +164,8 @@ end
 #
 $p02.connect_eval do
 	@connect_name = "p02"
-	ping
 
+	ping
 	create_shard 1, :RAFT, "Memcached", "p04", "p06"
 end
 
@@ -239,8 +174,8 @@ end
 #
 $p03.connect_eval do
 	@connect_name = "p03"
-	ping
 
+	ping
 	create_shard 2, :RAFT, "Memcached", "p05", "p01"
 end
 
@@ -249,8 +184,8 @@ end
 #
 $p04.connect_eval do
 	@connect_name = "p04"
-	ping
 
+	ping
 	create_shard 3, :RAFT, "Memcached", "p06", "p02"
 end
 
@@ -268,8 +203,8 @@ sleep 3
 #
 $p01.connect_eval do
 	@connect_name = "p01"
-	ping
 
+	ping
 	set_mode 0, :RAFT
 	set_mode 1, :RAFT
 	set_mode 2, :RAFT
@@ -285,32 +220,4 @@ sleep 3
 #
 # Выводим состояние шардов на инстансах
 #
-shard_info_show 0, P01_ADMIN_PORT, 0, "p01"
-shard_info_show 0, P01_ADMIN_PORT, 1, "p01"
-shard_info_show 0, P01_ADMIN_PORT, 2, "p01"
-shard_info_show 0, P01_ADMIN_PORT, 3, "p01"
-
-shard_info_show 0, P02_ADMIN_PORT, 0, "p02"
-shard_info_show 0, P02_ADMIN_PORT, 1, "p02"
-shard_info_show 0, P02_ADMIN_PORT, 2, "p02"
-shard_info_show 0, P02_ADMIN_PORT, 3, "p02"
-
-shard_info_show 0, P03_ADMIN_PORT, 0, "p03"
-shard_info_show 0, P03_ADMIN_PORT, 1, "p03"
-shard_info_show 0, P03_ADMIN_PORT, 2, "p03"
-shard_info_show 0, P03_ADMIN_PORT, 3, "p03"
-
-shard_info_show 0, P04_ADMIN_PORT, 0, "p04"
-shard_info_show 0, P04_ADMIN_PORT, 1, "p04"
-shard_info_show 0, P04_ADMIN_PORT, 2, "p04"
-shard_info_show 0, P04_ADMIN_PORT, 3, "p04"
-
-shard_info_show 0, P05_ADMIN_PORT, 0, "p05"
-shard_info_show 0, P05_ADMIN_PORT, 1, "p05"
-shard_info_show 0, P05_ADMIN_PORT, 2, "p05"
-shard_info_show 0, P05_ADMIN_PORT, 3, "p05"
-
-shard_info_show 0, P06_ADMIN_PORT, 0, "p06"
-shard_info_show 0, P06_ADMIN_PORT, 1, "p06"
-shard_info_show 0, P06_ADMIN_PORT, 2, "p06"
-shard_info_show 0, P06_ADMIN_PORT, 3, "p06"
+show_info_all(0..3)

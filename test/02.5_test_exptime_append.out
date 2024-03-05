@@ -23,28 +23,28 @@
 ! Создаём шарды мемкэша !
 !!!!!!!!!!!!!!!!!!!!!!!!!
 p01 has no shard:0
-p01 has no shard:1
-p01 has no shard:2
-p01 has no shard:3
 p02 has no shard:0
-p02 has no shard:1
-p02 has no shard:2
-p02 has no shard:3
 p03 has no shard:0
-p03 has no shard:1
-p03 has no shard:2
-p03 has no shard:3
 p04 has no shard:0
-p04 has no shard:1
-p04 has no shard:2
-p04 has no shard:3
 p05 has no shard:0
-p05 has no shard:1
-p05 has no shard:2
-p05 has no shard:3
 p06 has no shard:0
+p01 has no shard:1
+p02 has no shard:1
+p03 has no shard:1
+p04 has no shard:1
+p05 has no shard:1
 p06 has no shard:1
+p01 has no shard:2
+p02 has no shard:2
+p03 has no shard:2
+p04 has no shard:2
+p05 has no shard:2
 p06 has no shard:2
+p01 has no shard:3
+p02 has no shard:3
+p03 has no shard:3
+p04 has no shard:3
+p05 has no shard:3
 p06 has no shard:3
 # p01.ping()
 :pong
@@ -94,10 +94,88 @@ p01['info']['shards'][0]['term'] = 1
 p01['info']['shards'][0]['sterm'] = 1
 p01['info']['shards'][0]['peers'] = ["p01", "p03", "p05"]
 
+p02['info']['mode'] = normal
+p02['info']['shards'][0]['state'] = NOT LOCAL SHARD
+p02['info']['shards'][0]['proxy'] = ALL
+p02['info']['shards'][0]['proxy_to'] = p01/127.0.0.1:23013
+
+p03['info']['mode'] = normal
+p03['info']['shards'][0]['module'] = Memcached
+p03['info']['shards'][0]['state'] = VALID
+p03['info']['shards'][0]['mode'] = RAFT
+p03['info']['shards'][0]['role'] = FOLLOWER
+p03['info']['shards'][0]['term'] = 1
+p03['info']['shards'][0]['sterm'] = 1
+p03['info']['shards'][0]['peers'] = ["p01", "p03", "p05"]
+p03['info']['shards'][0]['proxy'] = UPDATE
+p03['info']['shards'][0]['proxy_to'] = p01/127.0.0.1:23013
+
+p04['info']['mode'] = normal
+p04['info']['shards'][0]['state'] = NOT LOCAL SHARD
+p04['info']['shards'][0]['proxy'] = ALL
+p04['info']['shards'][0]['proxy_to'] = p01/127.0.0.1:23013
+
+p05['info']['mode'] = normal
+p05['info']['shards'][0]['module'] = Memcached
+p05['info']['shards'][0]['state'] = VALID
+p05['info']['shards'][0]['mode'] = RAFT
+p05['info']['shards'][0]['role'] = FOLLOWER
+p05['info']['shards'][0]['term'] = 1
+p05['info']['shards'][0]['sterm'] = 1
+p05['info']['shards'][0]['peers'] = ["p01", "p03", "p05"]
+p05['info']['shards'][0]['proxy'] = UPDATE
+p05['info']['shards'][0]['proxy_to'] = p01/127.0.0.1:23013
+
+p06['info']['mode'] = normal
+p06['info']['shards'][0]['state'] = NOT LOCAL SHARD
+p06['info']['shards'][0]['proxy'] = ALL
+p06['info']['shards'][0]['proxy_to'] = p01/127.0.0.1:23013
+
 p01['info']['mode'] = normal
 p01['info']['shards'][1]['state'] = NOT LOCAL SHARD
 p01['info']['shards'][1]['proxy'] = ALL
 p01['info']['shards'][1]['proxy_to'] = p02/127.0.0.1:23023
+
+p02['info']['mode'] = normal
+p02['info']['shards'][1]['module'] = Memcached
+p02['info']['shards'][1]['state'] = VALID
+p02['info']['shards'][1]['mode'] = RAFT
+p02['info']['shards'][1]['role'] = LEADER
+p02['info']['shards'][1]['term'] = 1
+p02['info']['shards'][1]['sterm'] = 1
+p02['info']['shards'][1]['peers'] = ["p02", "p04", "p06"]
+
+p03['info']['mode'] = normal
+p03['info']['shards'][1]['state'] = NOT LOCAL SHARD
+p03['info']['shards'][1]['proxy'] = ALL
+p03['info']['shards'][1]['proxy_to'] = p02/127.0.0.1:23023
+
+p04['info']['mode'] = normal
+p04['info']['shards'][1]['module'] = Memcached
+p04['info']['shards'][1]['state'] = VALID
+p04['info']['shards'][1]['mode'] = RAFT
+p04['info']['shards'][1]['role'] = FOLLOWER
+p04['info']['shards'][1]['term'] = 1
+p04['info']['shards'][1]['sterm'] = 1
+p04['info']['shards'][1]['peers'] = ["p02", "p04", "p06"]
+p04['info']['shards'][1]['proxy'] = UPDATE
+p04['info']['shards'][1]['proxy_to'] = p02/127.0.0.1:23023
+
+p05['info']['mode'] = normal
+p05['info']['shards'][1]['state'] = NOT LOCAL SHARD
+p05['info']['shards'][1]['proxy'] = ALL
+p05['info']['shards'][1]['proxy_to'] = p02/127.0.0.1:23023
+
+p06['info']['mode'] = normal
+p06['info']['shards'][1]['module'] = Memcached
+p06['info']['shards'][1]['state'] = VALID
+p06['info']['shards'][1]['mode'] = RAFT
+p06['info']['shards'][1]['role'] = FOLLOWER
+p06['info']['shards'][1]['term'] = 1
+p06['info']['shards'][1]['sterm'] = 1
+p06['info']['shards'][1]['peers'] = ["p02", "p04", "p06"]
+p06['info']['shards'][1]['proxy'] = UPDATE
+p06['info']['shards'][1]['proxy_to'] = p02/127.0.0.1:23023
 
 p01['info']['mode'] = normal
 p01['info']['shards'][2]['module'] = Memcached
@@ -110,29 +188,45 @@ p01['info']['shards'][2]['peers'] = ["p03", "p05", "p01"]
 p01['info']['shards'][2]['proxy'] = UPDATE
 p01['info']['shards'][2]['proxy_to'] = p03/127.0.0.1:23033
 
-p01['info']['mode'] = normal
-p01['info']['shards'][3]['state'] = NOT LOCAL SHARD
-p01['info']['shards'][3]['proxy'] = ALL
-p01['info']['shards'][3]['proxy_to'] = p04/127.0.0.1:23043
-
-p02['info']['mode'] = normal
-p02['info']['shards'][0]['state'] = NOT LOCAL SHARD
-p02['info']['shards'][0]['proxy'] = ALL
-p02['info']['shards'][0]['proxy_to'] = p01/127.0.0.1:23013
-
-p02['info']['mode'] = normal
-p02['info']['shards'][1]['module'] = Memcached
-p02['info']['shards'][1]['state'] = VALID
-p02['info']['shards'][1]['mode'] = RAFT
-p02['info']['shards'][1]['role'] = LEADER
-p02['info']['shards'][1]['term'] = 1
-p02['info']['shards'][1]['sterm'] = 1
-p02['info']['shards'][1]['peers'] = ["p02", "p04", "p06"]
-
 p02['info']['mode'] = normal
 p02['info']['shards'][2]['state'] = NOT LOCAL SHARD
 p02['info']['shards'][2]['proxy'] = ALL
 p02['info']['shards'][2]['proxy_to'] = p03/127.0.0.1:23033
+
+p03['info']['mode'] = normal
+p03['info']['shards'][2]['module'] = Memcached
+p03['info']['shards'][2]['state'] = VALID
+p03['info']['shards'][2]['mode'] = RAFT
+p03['info']['shards'][2]['role'] = LEADER
+p03['info']['shards'][2]['term'] = 1
+p03['info']['shards'][2]['sterm'] = 1
+p03['info']['shards'][2]['peers'] = ["p03", "p05", "p01"]
+
+p04['info']['mode'] = normal
+p04['info']['shards'][2]['state'] = NOT LOCAL SHARD
+p04['info']['shards'][2]['proxy'] = ALL
+p04['info']['shards'][2]['proxy_to'] = p03/127.0.0.1:23033
+
+p05['info']['mode'] = normal
+p05['info']['shards'][2]['module'] = Memcached
+p05['info']['shards'][2]['state'] = VALID
+p05['info']['shards'][2]['mode'] = RAFT
+p05['info']['shards'][2]['role'] = FOLLOWER
+p05['info']['shards'][2]['term'] = 1
+p05['info']['shards'][2]['sterm'] = 1
+p05['info']['shards'][2]['peers'] = ["p03", "p05", "p01"]
+p05['info']['shards'][2]['proxy'] = UPDATE
+p05['info']['shards'][2]['proxy_to'] = p03/127.0.0.1:23033
+
+p06['info']['mode'] = normal
+p06['info']['shards'][2]['state'] = NOT LOCAL SHARD
+p06['info']['shards'][2]['proxy'] = ALL
+p06['info']['shards'][2]['proxy_to'] = p03/127.0.0.1:23033
+
+p01['info']['mode'] = normal
+p01['info']['shards'][3]['state'] = NOT LOCAL SHARD
+p01['info']['shards'][3]['proxy'] = ALL
+p01['info']['shards'][3]['proxy_to'] = p04/127.0.0.1:23043
 
 p02['info']['mode'] = normal
 p02['info']['shards'][3]['module'] = Memcached
@@ -146,55 +240,9 @@ p02['info']['shards'][3]['proxy'] = UPDATE
 p02['info']['shards'][3]['proxy_to'] = p04/127.0.0.1:23043
 
 p03['info']['mode'] = normal
-p03['info']['shards'][0]['module'] = Memcached
-p03['info']['shards'][0]['state'] = VALID
-p03['info']['shards'][0]['mode'] = RAFT
-p03['info']['shards'][0]['role'] = FOLLOWER
-p03['info']['shards'][0]['term'] = 1
-p03['info']['shards'][0]['sterm'] = 1
-p03['info']['shards'][0]['peers'] = ["p01", "p03", "p05"]
-p03['info']['shards'][0]['proxy'] = UPDATE
-p03['info']['shards'][0]['proxy_to'] = p01/127.0.0.1:23013
-
-p03['info']['mode'] = normal
-p03['info']['shards'][1]['state'] = NOT LOCAL SHARD
-p03['info']['shards'][1]['proxy'] = ALL
-p03['info']['shards'][1]['proxy_to'] = p02/127.0.0.1:23023
-
-p03['info']['mode'] = normal
-p03['info']['shards'][2]['module'] = Memcached
-p03['info']['shards'][2]['state'] = VALID
-p03['info']['shards'][2]['mode'] = RAFT
-p03['info']['shards'][2]['role'] = LEADER
-p03['info']['shards'][2]['term'] = 1
-p03['info']['shards'][2]['sterm'] = 1
-p03['info']['shards'][2]['peers'] = ["p03", "p05", "p01"]
-
-p03['info']['mode'] = normal
 p03['info']['shards'][3]['state'] = NOT LOCAL SHARD
 p03['info']['shards'][3]['proxy'] = ALL
 p03['info']['shards'][3]['proxy_to'] = p04/127.0.0.1:23043
-
-p04['info']['mode'] = normal
-p04['info']['shards'][0]['state'] = NOT LOCAL SHARD
-p04['info']['shards'][0]['proxy'] = ALL
-p04['info']['shards'][0]['proxy_to'] = p01/127.0.0.1:23013
-
-p04['info']['mode'] = normal
-p04['info']['shards'][1]['module'] = Memcached
-p04['info']['shards'][1]['state'] = VALID
-p04['info']['shards'][1]['mode'] = RAFT
-p04['info']['shards'][1]['role'] = FOLLOWER
-p04['info']['shards'][1]['term'] = 1
-p04['info']['shards'][1]['sterm'] = 1
-p04['info']['shards'][1]['peers'] = ["p02", "p04", "p06"]
-p04['info']['shards'][1]['proxy'] = UPDATE
-p04['info']['shards'][1]['proxy_to'] = p02/127.0.0.1:23023
-
-p04['info']['mode'] = normal
-p04['info']['shards'][2]['state'] = NOT LOCAL SHARD
-p04['info']['shards'][2]['proxy'] = ALL
-p04['info']['shards'][2]['proxy_to'] = p03/127.0.0.1:23033
 
 p04['info']['mode'] = normal
 p04['info']['shards'][3]['module'] = Memcached
@@ -206,57 +254,9 @@ p04['info']['shards'][3]['sterm'] = 1
 p04['info']['shards'][3]['peers'] = ["p04", "p06", "p02"]
 
 p05['info']['mode'] = normal
-p05['info']['shards'][0]['module'] = Memcached
-p05['info']['shards'][0]['state'] = VALID
-p05['info']['shards'][0]['mode'] = RAFT
-p05['info']['shards'][0]['role'] = FOLLOWER
-p05['info']['shards'][0]['term'] = 1
-p05['info']['shards'][0]['sterm'] = 1
-p05['info']['shards'][0]['peers'] = ["p01", "p03", "p05"]
-p05['info']['shards'][0]['proxy'] = UPDATE
-p05['info']['shards'][0]['proxy_to'] = p01/127.0.0.1:23013
-
-p05['info']['mode'] = normal
-p05['info']['shards'][1]['state'] = NOT LOCAL SHARD
-p05['info']['shards'][1]['proxy'] = ALL
-p05['info']['shards'][1]['proxy_to'] = p02/127.0.0.1:23023
-
-p05['info']['mode'] = normal
-p05['info']['shards'][2]['module'] = Memcached
-p05['info']['shards'][2]['state'] = VALID
-p05['info']['shards'][2]['mode'] = RAFT
-p05['info']['shards'][2]['role'] = FOLLOWER
-p05['info']['shards'][2]['term'] = 1
-p05['info']['shards'][2]['sterm'] = 1
-p05['info']['shards'][2]['peers'] = ["p03", "p05", "p01"]
-p05['info']['shards'][2]['proxy'] = UPDATE
-p05['info']['shards'][2]['proxy_to'] = p03/127.0.0.1:23033
-
-p05['info']['mode'] = normal
 p05['info']['shards'][3]['state'] = NOT LOCAL SHARD
 p05['info']['shards'][3]['proxy'] = ALL
 p05['info']['shards'][3]['proxy_to'] = p04/127.0.0.1:23043
-
-p06['info']['mode'] = normal
-p06['info']['shards'][0]['state'] = NOT LOCAL SHARD
-p06['info']['shards'][0]['proxy'] = ALL
-p06['info']['shards'][0]['proxy_to'] = p01/127.0.0.1:23013
-
-p06['info']['mode'] = normal
-p06['info']['shards'][1]['module'] = Memcached
-p06['info']['shards'][1]['state'] = VALID
-p06['info']['shards'][1]['mode'] = RAFT
-p06['info']['shards'][1]['role'] = FOLLOWER
-p06['info']['shards'][1]['term'] = 1
-p06['info']['shards'][1]['sterm'] = 1
-p06['info']['shards'][1]['peers'] = ["p02", "p04", "p06"]
-p06['info']['shards'][1]['proxy'] = UPDATE
-p06['info']['shards'][1]['proxy_to'] = p02/127.0.0.1:23023
-
-p06['info']['mode'] = normal
-p06['info']['shards'][2]['state'] = NOT LOCAL SHARD
-p06['info']['shards'][2]['proxy'] = ALL
-p06['info']['shards'][2]['proxy_to'] = p03/127.0.0.1:23033
 
 p06['info']['mode'] = normal
 p06['info']['shards'][3]['module'] = Memcached
@@ -930,7 +930,7 @@ getting data from memcached 11216 ...
 END
 getting data from memcached 11216 done
 !!!!!!!!!!!!!!!!!!!
-! P01 environment !
+! p01 environment !
 !!!!!!!!!!!!!!!!!!!
 List of snaps
 =============
@@ -948,7 +948,7 @@ Errors in octopus.log
 
 
 !!!!!!!!!!!!!!!!!!!
-! P02 environment !
+! p02 environment !
 !!!!!!!!!!!!!!!!!!!
 List of snaps
 =============
@@ -966,7 +966,7 @@ Errors in octopus.log
 
 
 !!!!!!!!!!!!!!!!!!!
-! P03 environment !
+! p03 environment !
 !!!!!!!!!!!!!!!!!!!
 List of snaps
 =============
@@ -984,7 +984,7 @@ Errors in octopus.log
 
 
 !!!!!!!!!!!!!!!!!!!
-! P04 environment !
+! p04 environment !
 !!!!!!!!!!!!!!!!!!!
 List of snaps
 =============
@@ -1002,7 +1002,7 @@ Errors in octopus.log
 
 
 !!!!!!!!!!!!!!!!!!!
-! P05 environment !
+! p05 environment !
 !!!!!!!!!!!!!!!!!!!
 List of snaps
 =============
@@ -1020,7 +1020,7 @@ Errors in octopus.log
 
 
 !!!!!!!!!!!!!!!!!!!
-! P06 environment !
+! p06 environment !
 !!!!!!!!!!!!!!!!!!!
 List of snaps
 =============
