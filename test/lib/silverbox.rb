@@ -1,1 +1,1 @@
-/home/snc/Workplace/01-Business/01-SWDev/Mail.Ru/GIT/octopus.git/client/ruby/silverbox.rb
+../../../../client/ruby/silverbox.rb
