@@ -2134,6 +2134,16 @@ raft_is_valid (Raft* _self)
 		}
 
 		//
+		// С отключённым журналом можно запустить шард только если в его
+		// конфигурации данный инстанс является единственным
+		//
+		if ((MAX (0, cfg.wal_writer_inbox_size) == 0) && ((_self->m_peers_count > 1) || (_self->m_peers[0] != cfg_hostname_id ())))
+		{
+			say_error ("%s: max shard instance count exceded: %"PRIu8"/%i", __func__, _self->m_peers_count, 1);
+			return false;
+		}
+
+		//
 		// Конфигурация корректна
 		//
 		return true;
