@@ -310,6 +310,7 @@ class RunEnv < TinyRakeEmbed
 	# Доступ к pid'у процесса сервера octopus
 	#
 	attr_reader :pid
+	attr_reader :hostname
 
 	ConfigFile = "octopus.cfg"
 	PidFile    = "octopus.pid"
@@ -405,6 +406,11 @@ class RunEnv < TinyRakeEmbed
 	# данные
 	#
 	def config(hostname = "p01")
+		#
+		# Запоминаем чтобы упростить инициализации имени соединения
+		#
+		@hostname ||= hostname
+
 		cfg = ""
 
 		#

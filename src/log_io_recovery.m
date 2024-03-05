@@ -2013,7 +2013,21 @@ rcvr_shard_create_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	//
 	u8 peers_count = read_u8 (&req) + 1;
 	if (peers_count > MAX_SHARD_PEERS)
-		iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "max shard instance count exceded:%"PRIu8, peers_count);
+		iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "max shard instance count exceded: %"PRIu8"/%i", peers_count, MAX_SHARDS);
+
+	//
+	// Если запись в журнал заблокирована, то можно создать шарды только с
+	// одним инстансом (если разрешить создавать больше, то они не смогут
+	// работать, так как не смогут загрузить начальные данные с лидера, если
+	// у него отсутствует журнал, ну и автовосстановление данных так же не
+	// будет работать, так feeder'у нечего отдавать с диска)
+	//
+	// Тем не менее возможно периодическо сохранения данных в стапшоты и
+	// загрузка их обратно в память при рестарте инстанса. Однако при этом
+	// возможна потеря несохранённых данных
+	//
+	if ((MAX (0, cfg.wal_writer_inbox_size) == 0) && (peers_count > 1))
+		iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "max shard instance count exceded: %"PRIu8"/%i", peers_count, 1);
 
 	//
 	// Список фолловеров плюс лидер
