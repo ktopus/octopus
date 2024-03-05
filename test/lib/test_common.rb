@@ -13,18 +13,23 @@ KEY_MIN = 1
 KEY_MAX = 10
 
 #
-# Конструируем список ключей, так как он является константой и используется
-# в нескольких местах
+# Конструируем список ключей. Этот списко будет использоваться везде, где
+# надо добавить или проверить данные
 #
-$keys = ""
-(KEY_MIN..KEY_MAX).each do |key|
-	$keys = "#{$keys} key_#{key}"
+$keys = {}
+(KEY_MIN..KEY_MAX).each do |num|
+	$keys["key_#{num}"] = num
 end
 
 #
 # Функция проверки распределения данных по шардам и их наличия в мемкэше
 #
 def checking
+	#
+	# Список ключей в виде строки, разделённых пробелами
+	#
+	skeys = $keys.keys.join(' ')
+
 	#
 	# Проверяем распределение данных по инстансам/шардам
 	#
@@ -35,7 +40,7 @@ def checking
 		(0..3).each do |sid|
 			puts "checking local data on #{instance}/#{sid} ..."
 			TCPSocket.open(0, instance) do |s|
-				s.write("getsid #{sid} #{$keys}\r\n")
+				s.write("getsid #{sid} #{skeys}\r\n")
 				s.write("quit\r\n")
 				s.flush
 
@@ -53,7 +58,7 @@ def checking
 	(P01_MEMCACHED_PORT..P06_MEMCACHED_PORT).each do |instance|
 		puts "getting data from memcached #{instance} ..."
 		TCPSocket.open(0, instance) do |s|
-			s.write("gets #{$keys}\r\n")
+			s.write("gets #{skeys}\r\n")
 			s.write("quit\r\n")
 			s.flush
 

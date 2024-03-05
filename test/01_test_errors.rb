@@ -18,10 +18,10 @@ puts '!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!'
 (P01_MEMCACHED_PORT..P06_MEMCACHED_PORT).each do |instance|
 	puts "try to replace non existent data in memcached #{instance} ..."
 	TCPSocket.open(0, instance) do |s|
-		(KEY_MIN..KEY_MAX).each do |key|
-			value = "replace value #{instance} '#{key}'"
+		$keys.each do |key, num|
+			value = "replace value #{instance} '#{num}'"
 
-			s.write("replace key_#{key} 0 0 #{value.length}\r\n")
+			s.write("replace #{key} 0 0 #{value.length}\r\n")
 			s.write("#{value}\r\n")
 		end
 
@@ -41,8 +41,8 @@ checking
 (P01_MEMCACHED_PORT..P06_MEMCACHED_PORT).each do |instance|
 	puts "try to touch non existent data in memcached #{instance} ..."
 	TCPSocket.open(0, instance) do |s|
-		(KEY_MIN..KEY_MAX).each do |key|
-			s.write("touch key_#{key} 6\r\n")
+		$keys.each_key do |key|
+			s.write("touch #{key} 6\r\n")
 		end
 
 		s.write("quit\r\n")
@@ -61,10 +61,10 @@ checking
 (P01_MEMCACHED_PORT..P06_MEMCACHED_PORT).each do |instance|
 	puts "try to append to non existent data in memcached #{instance} ..."
 	TCPSocket.open(0, instance) do |s|
-		(KEY_MIN..KEY_MAX).each do |key|
+		$keys.each_key do |key|
 			value = " append"
 
-			s.write("append key_#{key} 0 0 #{value.length}\r\n")
+			s.write("append #{key} 0 0 #{value.length}\r\n")
 			s.write("#{value}\r\n")
 		end
 
@@ -84,10 +84,10 @@ checking
 (P01_MEMCACHED_PORT..P06_MEMCACHED_PORT).each do |instance|
 	puts "try to prepend to non existent data in memcached #{instance} ..."
 	TCPSocket.open(0, instance) do |s|
-		(KEY_MIN..KEY_MAX).each do |key|
+		$keys.each_key do |key|
 			value = "prepend "
 
-			s.write("prepend key_#{key} 0 0 #{value.length}\r\n")
+			s.write("prepend #{key} 0 0 #{value.length}\r\n")
 			s.write("#{value}\r\n")
 		end
 
@@ -106,8 +106,8 @@ checking
 (P01_MEMCACHED_PORT..P06_MEMCACHED_PORT).each do |instance|
 	puts "try to increase non existent data in memcached #{instance} ..."
 	TCPSocket.open(0, instance) do |s|
-		(KEY_MIN..KEY_MAX).each do |key|
-			s.write("incr key_#{key} 15\r\n")
+		$keys.each_key do |key|
+			s.write("incr #{key} 15\r\n")
 		end
 
 		s.write("quit\r\n")
@@ -125,8 +125,8 @@ checking
 (P01_MEMCACHED_PORT..P06_MEMCACHED_PORT).each do |instance|
 	puts "try to decrease non existent data in memcached #{instance} ..."
 	TCPSocket.open(0, instance) do |s|
-		(KEY_MIN..KEY_MAX).each do |key|
-			s.write("decr key_#{key} 20\r\n")
+		$keys.each_key do |key|
+			s.write("decr #{key} 20\r\n")
 		end
 
 		s.write("quit\r\n")
@@ -145,10 +145,10 @@ checking
 (P01_MEMCACHED_PORT..P06_MEMCACHED_PORT).each do |instance|
 	puts "try to add data with cas (v=1) into memcached #{instance} ..."
 	TCPSocket.open(0, instance) do |s|
-		(KEY_MIN..KEY_MAX).each do |key|
-			value = "cas v=1 value #{instance} '#{key}'"
+		$keys.each do |key, num|
+			value = "cas v=1 value #{instance} '#{num}'"
 
-			s.write("cas key_#{key} 0 0 #{value.length} 1\r\n")
+			s.write("cas #{key} 0 0 #{value.length} 1\r\n")
 			s.write("#{value}\r\n")
 		end
 
@@ -168,10 +168,10 @@ checking
 (P01_MEMCACHED_PORT..P06_MEMCACHED_PORT).each do |instance|
 	puts "try to add data with cas (v=0) into memcached #{instance} ..."
 	TCPSocket.open(0, instance) do |s|
-		(KEY_MIN..KEY_MAX).each do |key|
-			value = "cas v=0 value #{instance} '#{key}'"
+		$keys.each do |key, num|
+			value = "cas v=0 value #{instance} '#{num}'"
 
-			s.write("cas key_#{key} 0 0 #{value.length} 0\r\n")
+			s.write("cas #{key} 0 0 #{value.length} 0\r\n")
 			s.write("#{value}\r\n")
 		end
 
@@ -192,10 +192,10 @@ checking
 (P01_MEMCACHED_PORT..P06_MEMCACHED_PORT).each do |instance|
 	puts "try to add data into memcached #{instance} ..."
 	TCPSocket.open(0, instance) do |s|
-		(KEY_MIN..KEY_MAX).each do |key|
-			value = "add value #{instance} '#{key}'"
+		$keys.each do |key, num|
+			value = "add value #{instance} '#{num}'"
 
-			s.write("add key_#{key} 0 0 #{value.length}\r\n")
+			s.write("add #{key} 0 0 #{value.length}\r\n")
 			s.write("#{value}\r\n")
 		end
 
@@ -216,10 +216,10 @@ checking
 (P01_MEMCACHED_PORT..P06_MEMCACHED_PORT).each do |instance|
 	puts "try to replace data with cas (v=2) in memcached #{instance} ..."
 	TCPSocket.open(0, instance) do |s|
-		(KEY_MIN..KEY_MAX).each do |key|
-			value = "cas v=2 value #{instance} '#{key}'"
+		$keys.each do |key, num|
+			value = "cas v=2 value #{instance} '#{num}'"
 
-			s.write("cas key_#{key} 0 0 #{value.length} 2\r\n")
+			s.write("cas #{key} 0 0 #{value.length} 2\r\n")
 			s.write("#{value}\r\n")
 		end
 
@@ -239,10 +239,10 @@ checking
 (P01_MEMCACHED_PORT..P06_MEMCACHED_PORT).each do |instance|
 	puts "try to replace data with cas (v=0) in memcached #{instance} ..."
 	TCPSocket.open(0, instance) do |s|
-		(KEY_MIN..KEY_MAX).each do |key|
-			value = "cas v=0 value #{instance} '#{key}'"
+		$keys.each do |key, num|
+			value = "cas v=0 value #{instance} '#{num}'"
 
-			s.write("cas key_#{key} 0 0 #{value.length} 0\r\n")
+			s.write("cas #{key} 0 0 #{value.length} 0\r\n")
 			s.write("#{value}\r\n")
 		end
 
@@ -263,10 +263,10 @@ checking
 (P01_MEMCACHED_PORT..P06_MEMCACHED_PORT).each do |instance|
 	puts "try to replace data with cas (v=1) in memcached #{instance} ..."
 	TCPSocket.open(0, instance) do |s|
-		(KEY_MIN..KEY_MAX).each do |key|
-			value = "cas v=1 value #{instance} '#{key}'"
+		$keys.each do |key, num|
+			value = "cas v=1 value #{instance} '#{num}'"
 
-			s.write("cas key_#{key} 0 0 #{value.length} 1\r\n")
+			s.write("cas #{key} 0 0 #{value.length} 1\r\n")
 			s.write("#{value}\r\n")
 		end
 
@@ -287,8 +287,8 @@ checking
 (P01_MEMCACHED_PORT..P06_MEMCACHED_PORT).each do |instance|
 	puts "try to increase not numeric data in memcached #{instance} ..."
 	TCPSocket.open(0, instance) do |s|
-		(KEY_MIN..KEY_MAX).each do |key|
-			s.write("incr key_#{key} 15\r\n")
+		$keys.each_key do |key|
+			s.write("incr #{key} 15\r\n")
 		end
 
 		s.write("quit\r\n")
@@ -307,8 +307,8 @@ checking
 (P01_MEMCACHED_PORT..P06_MEMCACHED_PORT).each do |instance|
 	puts "try to decrease not numeric data in memcached #{instance} ..."
 	TCPSocket.open(0, instance) do |s|
-		(KEY_MIN..KEY_MAX).each do |key|
-			s.write("decr key_#{key} 20\r\n")
+		$keys.each_key do |key|
+			s.write("decr #{key} 20\r\n")
 		end
 
 		s.write("quit\r\n")
@@ -330,10 +330,10 @@ checking
 (P01_MEMCACHED_PORT..P06_MEMCACHED_PORT).each do |instance|
 	puts "replace data with set in memcached #{instance} ..."
 	TCPSocket.open(0, instance) do |s|
-		(KEY_MIN..KEY_MAX).each do |key|
-			value = "set value #{instance} '#{key}'"
+		$keys.each do |key, num|
+			value = "set value #{instance} '#{num}'"
 
-			s.write("set key_#{key} 0 0 #{value.length}\r\n")
+			s.write("set #{key} 0 0 #{value.length}\r\n")
 			s.write("#{value}\r\n")
 		end
 
@@ -355,8 +355,8 @@ end
 (P01_MEMCACHED_PORT..P06_MEMCACHED_PORT).each do |instance|
 	puts "try to delete data from memcached #{instance} ..."
 	TCPSocket.open(0, instance) do |s|
-		(KEY_MIN..KEY_MAX).each do |key|
-			s.write("delete key_#{key}\r\n")
+		$keys.each_key do |key|
+			s.write("delete #{key}\r\n")
 		end
 
 		s.write("quit\r\n")

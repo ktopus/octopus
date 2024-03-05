@@ -9,10 +9,10 @@ puts '! Проверка работы функции get !'
 puts '!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!'
 puts "add data into memcached #{P06_MEMCACHED_PORT} ..."
 TCPSocket.open(0, P06_MEMCACHED_PORT) do |s|
-	(KEY_MIN..KEY_MAX).each do |key|
-		value = "add value '#{key}'"
+	$keys.each do |key, num|
+		value = "add value '#{num}'"
 
-		s.write("add key_#{key} 0 0 #{value.length}\r\n")
+		s.write("add #{key} 0 0 #{value.length}\r\n")
 		s.write("#{value}\r\n")
 	end
 
@@ -33,7 +33,9 @@ puts '!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!'
 (P01_MEMCACHED_PORT..P06_MEMCACHED_PORT).each do |instance|
 	puts "getting data with get from memcached #{instance} ..."
 	TCPSocket.open(0, instance) do |s|
-		s.write("get #{$keys}\r\n")
+		skeys = $keys.keys.join(' ')
+
+		s.write("get #{skeys}\r\n")
 		s.write("quit\r\n")
 		s.flush
 

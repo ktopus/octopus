@@ -9,10 +9,10 @@ puts '! Проверка работы функции flush_all !'
 puts '!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!'
 puts "add data into memcached #{P06_MEMCACHED_PORT} ..."
 TCPSocket.open(0, P06_MEMCACHED_PORT) do |s|
-	(KEY_MIN..KEY_MAX).each do |key|
-		value = "add value '#{key}'"
+	$keys.each do |key, num|
+		value = "add value '#{num}'"
 
-		s.write("add key_#{key} 0 0 #{value.length}\r\n")
+		s.write("add #{key} 0 0 #{value.length}\r\n")
 		s.write("#{value}\r\n")
 	end
 
@@ -49,6 +49,45 @@ puts '!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!'
 # данных проходит по умолчанию nop_submit_delay (0.2) секунды
 #
 sleep 0.5
+checking
+
+puts '!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!'
+puts '! Проверяем, что работоспособность системы не нарушена !'
+puts '!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!'
+puts "add data into memcached #{P06_MEMCACHED_PORT} ..."
+TCPSocket.open(0, P06_MEMCACHED_PORT) do |s|
+	$keys.each do |key, num|
+		value = "add value '#{num}'"
+
+		s.write("add #{key} 0 0 #{value.length}\r\n")
+		s.write("#{value}\r\n")
+	end
+
+	s.write("quit\r\n")
+	s.flush
+
+	puts(s.read)
+end
+puts "add data into memcached #{P06_MEMCACHED_PORT} done"
+sleep 3
+checking
+
+#
+# Удаляем все данные
+#
+puts "delete data from memcached #{P05_MEMCACHED_PORT} ..."
+TCPSocket.open(0, P05_MEMCACHED_PORT) do |s|
+	$keys.each_key do |key|
+		s.write("delete #{key}\r\n")
+	end
+
+	s.write("quit\r\n")
+	s.flush
+
+	puts(s.read)
+end
+puts "delete data from memcached #{P05_MEMCACHED_PORT} done"
+sleep 3
 checking
 
 #

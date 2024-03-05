@@ -12,10 +12,10 @@ puts '!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!'
 #
 puts "add data with no exptime into memcached #{P06_MEMCACHED_PORT} ..."
 TCPSocket.open(0, P06_MEMCACHED_PORT) do |s|
-	(KEY_MIN..KEY_MAX).each do |key|
-		value = "add value '#{key}'"
+	$keys.each do |key, num|
+		value = "add value '#{num}'"
 
-		s.write("add key_#{key} 0 0 #{value.length}\r\n")
+		s.write("add #{key} 0 0 #{value.length}\r\n")
 		s.write("#{value}\r\n")
 	end
 
@@ -33,10 +33,10 @@ checking
 #
 puts "set data with cas (v=1) and exptime in memcached #{P06_MEMCACHED_PORT} ..."
 TCPSocket.open(0, P06_MEMCACHED_PORT) do |s|
-	(KEY_MIN..KEY_MAX).each do |key|
-		value = "cas v=1 value '#{key}'"
+	$keys.each do |key, num|
+		value = "cas v=1 value '#{num}'"
 
-		s.write("cas key_#{key} 0 6 #{value.length} 1\r\n")
+		s.write("cas #{key} 0 7 #{value.length} 1\r\n")
 		s.write("#{value}\r\n")
 	end
 
@@ -50,9 +50,9 @@ sleep 3
 checking
 
 puts '!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!'
-puts '! Проверяем, что данные автоматически удалены через 5 секунд !'
+puts '! Проверяем, что данные автоматически удалены через 6 секунд !'
 puts '!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!'
-sleep 5
+sleep 6
 checking
 
 #

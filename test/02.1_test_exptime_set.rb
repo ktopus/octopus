@@ -13,10 +13,10 @@ puts '!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!'
 #
 puts "set data with exptime into memcached #{P06_MEMCACHED_PORT} ..."
 TCPSocket.open(0, P06_MEMCACHED_PORT) do |s|
-	(KEY_MIN..KEY_MAX).each do |key|
-		value = "set value '#{key}'"
+	$keys.each do |key, num|
+		value = "set value '#{num}'"
 
-		s.write("set key_#{key} 0 6 #{value.length}\r\n")
+		s.write("set #{key} 0 7 #{value.length}\r\n")
 		s.write("#{value}\r\n")
 	end
 
@@ -30,9 +30,9 @@ sleep 3
 checking
 
 puts '!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!'
-puts '! Проверяем, что данные автоматически удалены через 5 секунд !'
+puts '! Проверяем, что данные автоматически удалены через 6 секунд !'
 puts '!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!'
-sleep 5
+sleep 6
 checking
 
 #
