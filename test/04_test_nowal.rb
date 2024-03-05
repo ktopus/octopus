@@ -114,9 +114,7 @@ $p03 = NWP03Env.new
 $p04 = NWP04Env.new
 $p05 = NWP05Env.new
 $p06 = NWP06Env.new
-#
-# Запускаем инстансы и проверяем их активность
-#
+
 [$p01, $p02, $p03, $p04, $p05, $p06].each do |env|
 	env.env_eval do |env|
 		start
