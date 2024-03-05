@@ -49,6 +49,64 @@ $p06.connect_eval do
 end
 
 #
+# Диапазон значений ключей
+#
+# Пока диапазон небольшой, чтобы можно было анализировать результаты
+# визуально, однако достаточный, чтобы видеть распределение данных
+# на все четыре шарда
+#
+KEY_MIN = 1
+KEY_MAX = 10
+
+#
+# Функция проверки распределения и наличия данных
+#
+def checking
+	#
+	# Конструируем список ключей
+	#
+	keys = ""
+	(KEY_MIN..KEY_MAX).each do |key|
+		keys = "#{keys} key_#{key}"
+	end
+
+	#
+	# Проверяем распределение данных по инстансам/шардам
+	#
+	# Здесь запросы не проксируются и видна картина распределения данных
+	# именно в разрезе инстанс/шард
+	#
+	(P01_MEMCACHED_PORT..P06_MEMCACHED_PORT).each do |instance|
+		(0..3).each do |sid|
+			puts "checking local data on #{instance}/#{sid} ..."
+			TCPSocket.open(0, instance) do |s|
+				s.write("getsid #{sid} #{keys}\r\n")
+				s.write("quit\r\n")
+				s.flush
+
+				puts(s.read)
+			end
+			puts "checking local data on #{instance}/#{sid} done"
+		end
+	end
+
+	#
+	# Проверяем, что данные доступны в полном объёме со всех инстансов
+	#
+	(P01_MEMCACHED_PORT..P06_MEMCACHED_PORT).each do |instance|
+		puts "getting data from memcached #{instance} ..."
+		TCPSocket.open(0, instance) do |s|
+			s.write("gets #{keys}\r\n")
+			s.write("quit\r\n")
+			s.flush
+
+			puts(s.read)
+		end
+		puts "getting data from memcached #{instance} done"
+	end
+end
+
+#
 # Функция остановки инстансов и проверки ошибок в логах
 #
 def stop_all
