@@ -1,0 +1,757 @@
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+! Запускаем инстансы кластера !
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+# p01.ping()
+:pong
+
+# p02.ping()
+:pong
+
+# p03.ping()
+:pong
+
+# p04.ping()
+:pong
+
+# p05.ping()
+:pong
+
+# p06.ping()
+:pong
+
+!!!!!!!!!!!!!!!!!!!!!!!!!
+! Создаём шарды мемкэша !
+!!!!!!!!!!!!!!!!!!!!!!!!!
+p01 has no shard:0
+p01 has no shard:1
+p01 has no shard:2
+p01 has no shard:3
+p02 has no shard:0
+p02 has no shard:1
+p02 has no shard:2
+p02 has no shard:3
+p03 has no shard:0
+p03 has no shard:1
+p03 has no shard:2
+p03 has no shard:3
+p04 has no shard:0
+p04 has no shard:1
+p04 has no shard:2
+p04 has no shard:3
+p05 has no shard:0
+p05 has no shard:1
+p05 has no shard:2
+p05 has no shard:3
+p06 has no shard:0
+p06 has no shard:1
+p06 has no shard:2
+p06 has no shard:3
+# p01.ping()
+:pong
+
+# p01.create_shard(0, :RAFT, "Memcached", "p03", "p05")
+:success
+
+# p02.ping()
+:pong
+
+# p02.create_shard(1, :RAFT, "Memcached", "p04", "p06")
+:success
+
+# p03.ping()
+:pong
+
+# p03.create_shard(2, :RAFT, "Memcached", "p05", "p01")
+:success
+
+# p04.ping()
+:pong
+
+# p04.create_shard(3, :RAFT, "Memcached", "p06", "p02")
+:success
+
+# p01.ping()
+:pong
+
+# p01.set_mode(0, :RAFT)
+:success
+
+# p01.set_mode(1, :RAFT)
+:success
+
+# p01.set_mode(2, :RAFT)
+:success
+
+# p01.set_mode(3, :RAFT)
+:success
+
+p01['info']['mode'] = normal
+p01['info']['shards'][0]['module'] = Memcached
+p01['info']['shards'][0]['state'] = VALID
+p01['info']['shards'][0]['mode'] = RAFT
+p01['info']['shards'][0]['role'] = LEADER
+p01['info']['shards'][0]['term'] = 1
+p01['info']['shards'][0]['sterm'] = 1
+p01['info']['shards'][0]['peers'] = ["p01", "p03", "p05"]
+
+p01['info']['mode'] = normal
+p01['info']['shards'][1]['state'] = NOT LOCAL SHARD
+p01['info']['shards'][1]['proxy'] = ALL
+p01['info']['shards'][1]['proxy_to'] = p02/127.0.0.1:23023
+
+p01['info']['mode'] = normal
+p01['info']['shards'][2]['module'] = Memcached
+p01['info']['shards'][2]['state'] = VALID
+p01['info']['shards'][2]['mode'] = RAFT
+p01['info']['shards'][2]['role'] = FOLLOWER
+p01['info']['shards'][2]['term'] = 1
+p01['info']['shards'][2]['sterm'] = 1
+p01['info']['shards'][2]['peers'] = ["p03", "p05", "p01"]
+p01['info']['shards'][2]['proxy'] = UPDATE
+p01['info']['shards'][2]['proxy_to'] = p03/127.0.0.1:23033
+
+p01['info']['mode'] = normal
+p01['info']['shards'][3]['state'] = NOT LOCAL SHARD
+p01['info']['shards'][3]['proxy'] = ALL
+p01['info']['shards'][3]['proxy_to'] = p04/127.0.0.1:23043
+
+p02['info']['mode'] = normal
+p02['info']['shards'][0]['state'] = NOT LOCAL SHARD
+p02['info']['shards'][0]['proxy'] = ALL
+p02['info']['shards'][0]['proxy_to'] = p01/127.0.0.1:23013
+
+p02['info']['mode'] = normal
+p02['info']['shards'][1]['module'] = Memcached
+p02['info']['shards'][1]['state'] = VALID
+p02['info']['shards'][1]['mode'] = RAFT
+p02['info']['shards'][1]['role'] = LEADER
+p02['info']['shards'][1]['term'] = 1
+p02['info']['shards'][1]['sterm'] = 1
+p02['info']['shards'][1]['peers'] = ["p02", "p04", "p06"]
+
+p02['info']['mode'] = normal
+p02['info']['shards'][2]['state'] = NOT LOCAL SHARD
+p02['info']['shards'][2]['proxy'] = ALL
+p02['info']['shards'][2]['proxy_to'] = p03/127.0.0.1:23033
+
+p02['info']['mode'] = normal
+p02['info']['shards'][3]['module'] = Memcached
+p02['info']['shards'][3]['state'] = VALID
+p02['info']['shards'][3]['mode'] = RAFT
+p02['info']['shards'][3]['role'] = FOLLOWER
+p02['info']['shards'][3]['term'] = 1
+p02['info']['shards'][3]['sterm'] = 1
+p02['info']['shards'][3]['peers'] = ["p04", "p06", "p02"]
+p02['info']['shards'][3]['proxy'] = UPDATE
+p02['info']['shards'][3]['proxy_to'] = p04/127.0.0.1:23043
+
+p03['info']['mode'] = normal
+p03['info']['shards'][0]['module'] = Memcached
+p03['info']['shards'][0]['state'] = VALID
+p03['info']['shards'][0]['mode'] = RAFT
+p03['info']['shards'][0]['role'] = FOLLOWER
+p03['info']['shards'][0]['term'] = 1
+p03['info']['shards'][0]['sterm'] = 1
+p03['info']['shards'][0]['peers'] = ["p01", "p03", "p05"]
+p03['info']['shards'][0]['proxy'] = UPDATE
+p03['info']['shards'][0]['proxy_to'] = p01/127.0.0.1:23013
+
+p03['info']['mode'] = normal
+p03['info']['shards'][1]['state'] = NOT LOCAL SHARD
+p03['info']['shards'][1]['proxy'] = ALL
+p03['info']['shards'][1]['proxy_to'] = p02/127.0.0.1:23023
+
+p03['info']['mode'] = normal
+p03['info']['shards'][2]['module'] = Memcached
+p03['info']['shards'][2]['state'] = VALID
+p03['info']['shards'][2]['mode'] = RAFT
+p03['info']['shards'][2]['role'] = LEADER
+p03['info']['shards'][2]['term'] = 1
+p03['info']['shards'][2]['sterm'] = 1
+p03['info']['shards'][2]['peers'] = ["p03", "p05", "p01"]
+
+p03['info']['mode'] = normal
+p03['info']['shards'][3]['state'] = NOT LOCAL SHARD
+p03['info']['shards'][3]['proxy'] = ALL
+p03['info']['shards'][3]['proxy_to'] = p04/127.0.0.1:23043
+
+p04['info']['mode'] = normal
+p04['info']['shards'][0]['state'] = NOT LOCAL SHARD
+p04['info']['shards'][0]['proxy'] = ALL
+p04['info']['shards'][0]['proxy_to'] = p01/127.0.0.1:23013
+
+p04['info']['mode'] = normal
+p04['info']['shards'][1]['module'] = Memcached
+p04['info']['shards'][1]['state'] = VALID
+p04['info']['shards'][1]['mode'] = RAFT
+p04['info']['shards'][1]['role'] = FOLLOWER
+p04['info']['shards'][1]['term'] = 1
+p04['info']['shards'][1]['sterm'] = 1
+p04['info']['shards'][1]['peers'] = ["p02", "p04", "p06"]
+p04['info']['shards'][1]['proxy'] = UPDATE
+p04['info']['shards'][1]['proxy_to'] = p02/127.0.0.1:23023
+
+p04['info']['mode'] = normal
+p04['info']['shards'][2]['state'] = NOT LOCAL SHARD
+p04['info']['shards'][2]['proxy'] = ALL
+p04['info']['shards'][2]['proxy_to'] = p03/127.0.0.1:23033
+
+p04['info']['mode'] = normal
+p04['info']['shards'][3]['module'] = Memcached
+p04['info']['shards'][3]['state'] = VALID
+p04['info']['shards'][3]['mode'] = RAFT
+p04['info']['shards'][3]['role'] = LEADER
+p04['info']['shards'][3]['term'] = 1
+p04['info']['shards'][3]['sterm'] = 1
+p04['info']['shards'][3]['peers'] = ["p04", "p06", "p02"]
+
+p05['info']['mode'] = normal
+p05['info']['shards'][0]['module'] = Memcached
+p05['info']['shards'][0]['state'] = VALID
+p05['info']['shards'][0]['mode'] = RAFT
+p05['info']['shards'][0]['role'] = FOLLOWER
+p05['info']['shards'][0]['term'] = 1
+p05['info']['shards'][0]['sterm'] = 1
+p05['info']['shards'][0]['peers'] = ["p01", "p03", "p05"]
+p05['info']['shards'][0]['proxy'] = UPDATE
+p05['info']['shards'][0]['proxy_to'] = p01/127.0.0.1:23013
+
+p05['info']['mode'] = normal
+p05['info']['shards'][1]['state'] = NOT LOCAL SHARD
+p05['info']['shards'][1]['proxy'] = ALL
+p05['info']['shards'][1]['proxy_to'] = p02/127.0.0.1:23023
+
+p05['info']['mode'] = normal
+p05['info']['shards'][2]['module'] = Memcached
+p05['info']['shards'][2]['state'] = VALID
+p05['info']['shards'][2]['mode'] = RAFT
+p05['info']['shards'][2]['role'] = FOLLOWER
+p05['info']['shards'][2]['term'] = 1
+p05['info']['shards'][2]['sterm'] = 1
+p05['info']['shards'][2]['peers'] = ["p03", "p05", "p01"]
+p05['info']['shards'][2]['proxy'] = UPDATE
+p05['info']['shards'][2]['proxy_to'] = p03/127.0.0.1:23033
+
+p05['info']['mode'] = normal
+p05['info']['shards'][3]['state'] = NOT LOCAL SHARD
+p05['info']['shards'][3]['proxy'] = ALL
+p05['info']['shards'][3]['proxy_to'] = p04/127.0.0.1:23043
+
+p06['info']['mode'] = normal
+p06['info']['shards'][0]['state'] = NOT LOCAL SHARD
+p06['info']['shards'][0]['proxy'] = ALL
+p06['info']['shards'][0]['proxy_to'] = p01/127.0.0.1:23013
+
+p06['info']['mode'] = normal
+p06['info']['shards'][1]['module'] = Memcached
+p06['info']['shards'][1]['state'] = VALID
+p06['info']['shards'][1]['mode'] = RAFT
+p06['info']['shards'][1]['role'] = FOLLOWER
+p06['info']['shards'][1]['term'] = 1
+p06['info']['shards'][1]['sterm'] = 1
+p06['info']['shards'][1]['peers'] = ["p02", "p04", "p06"]
+p06['info']['shards'][1]['proxy'] = UPDATE
+p06['info']['shards'][1]['proxy_to'] = p02/127.0.0.1:23023
+
+p06['info']['mode'] = normal
+p06['info']['shards'][2]['state'] = NOT LOCAL SHARD
+p06['info']['shards'][2]['proxy'] = ALL
+p06['info']['shards'][2]['proxy_to'] = p03/127.0.0.1:23033
+
+p06['info']['mode'] = normal
+p06['info']['shards'][3]['module'] = Memcached
+p06['info']['shards'][3]['state'] = VALID
+p06['info']['shards'][3]['mode'] = RAFT
+p06['info']['shards'][3]['role'] = FOLLOWER
+p06['info']['shards'][3]['term'] = 1
+p06['info']['shards'][3]['sterm'] = 1
+p06['info']['shards'][3]['peers'] = ["p04", "p06", "p02"]
+p06['info']['shards'][3]['proxy'] = UPDATE
+p06['info']['shards'][3]['proxy_to'] = p04/127.0.0.1:23043
+
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+! Проверка работы функции set со временем устаревания даннных !
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+set data with exptime into memcached 11216 ...
+STORED
+STORED
+STORED
+STORED
+STORED
+STORED
+STORED
+STORED
+STORED
+STORED
+set data with exptime into memcached 11216 done
+checking local data on 11211/0 ...
+VALUE key_3 0 13 1
+set value '3'
+VALUE key_7 0 13 1
+set value '7'
+END
+checking local data on 11211/0 done
+checking local data on 11211/1 ...
+END
+checking local data on 11211/1 done
+checking local data on 11211/2 ...
+VALUE key_1 0 13 1
+set value '1'
+VALUE key_5 0 13 1
+set value '5'
+VALUE key_9 0 13 1
+set value '9'
+VALUE key_10 0 14 1
+set value '10'
+END
+checking local data on 11211/2 done
+checking local data on 11211/3 ...
+END
+checking local data on 11211/3 done
+checking local data on 11212/0 ...
+END
+checking local data on 11212/0 done
+checking local data on 11212/1 ...
+VALUE key_4 0 13 1
+set value '4'
+VALUE key_8 0 13 1
+set value '8'
+END
+checking local data on 11212/1 done
+checking local data on 11212/2 ...
+END
+checking local data on 11212/2 done
+checking local data on 11212/3 ...
+VALUE key_2 0 13 1
+set value '2'
+VALUE key_6 0 13 1
+set value '6'
+END
+checking local data on 11212/3 done
+checking local data on 11213/0 ...
+VALUE key_3 0 13 1
+set value '3'
+VALUE key_7 0 13 1
+set value '7'
+END
+checking local data on 11213/0 done
+checking local data on 11213/1 ...
+END
+checking local data on 11213/1 done
+checking local data on 11213/2 ...
+VALUE key_1 0 13 1
+set value '1'
+VALUE key_5 0 13 1
+set value '5'
+VALUE key_9 0 13 1
+set value '9'
+VALUE key_10 0 14 1
+set value '10'
+END
+checking local data on 11213/2 done
+checking local data on 11213/3 ...
+END
+checking local data on 11213/3 done
+checking local data on 11214/0 ...
+END
+checking local data on 11214/0 done
+checking local data on 11214/1 ...
+VALUE key_4 0 13 1
+set value '4'
+VALUE key_8 0 13 1
+set value '8'
+END
+checking local data on 11214/1 done
+checking local data on 11214/2 ...
+END
+checking local data on 11214/2 done
+checking local data on 11214/3 ...
+VALUE key_2 0 13 1
+set value '2'
+VALUE key_6 0 13 1
+set value '6'
+END
+checking local data on 11214/3 done
+checking local data on 11215/0 ...
+VALUE key_3 0 13 1
+set value '3'
+VALUE key_7 0 13 1
+set value '7'
+END
+checking local data on 11215/0 done
+checking local data on 11215/1 ...
+END
+checking local data on 11215/1 done
+checking local data on 11215/2 ...
+VALUE key_1 0 13 1
+set value '1'
+VALUE key_5 0 13 1
+set value '5'
+VALUE key_9 0 13 1
+set value '9'
+VALUE key_10 0 14 1
+set value '10'
+END
+checking local data on 11215/2 done
+checking local data on 11215/3 ...
+END
+checking local data on 11215/3 done
+checking local data on 11216/0 ...
+END
+checking local data on 11216/0 done
+checking local data on 11216/1 ...
+VALUE key_4 0 13 1
+set value '4'
+VALUE key_8 0 13 1
+set value '8'
+END
+checking local data on 11216/1 done
+checking local data on 11216/2 ...
+END
+checking local data on 11216/2 done
+checking local data on 11216/3 ...
+VALUE key_2 0 13 1
+set value '2'
+VALUE key_6 0 13 1
+set value '6'
+END
+checking local data on 11216/3 done
+getting data from memcached 11211 ...
+VALUE key_1 0 13 1
+set value '1'
+VALUE key_2 0 13 1
+set value '2'
+VALUE key_3 0 13 1
+set value '3'
+VALUE key_4 0 13 1
+set value '4'
+VALUE key_5 0 13 1
+set value '5'
+VALUE key_6 0 13 1
+set value '6'
+VALUE key_7 0 13 1
+set value '7'
+VALUE key_8 0 13 1
+set value '8'
+VALUE key_9 0 13 1
+set value '9'
+VALUE key_10 0 14 1
+set value '10'
+END
+getting data from memcached 11211 done
+getting data from memcached 11212 ...
+VALUE key_1 0 13 1
+set value '1'
+VALUE key_2 0 13 1
+set value '2'
+VALUE key_3 0 13 1
+set value '3'
+VALUE key_4 0 13 1
+set value '4'
+VALUE key_5 0 13 1
+set value '5'
+VALUE key_6 0 13 1
+set value '6'
+VALUE key_7 0 13 1
+set value '7'
+VALUE key_8 0 13 1
+set value '8'
+VALUE key_9 0 13 1
+set value '9'
+VALUE key_10 0 14 1
+set value '10'
+END
+getting data from memcached 11212 done
+getting data from memcached 11213 ...
+VALUE key_1 0 13 1
+set value '1'
+VALUE key_2 0 13 1
+set value '2'
+VALUE key_3 0 13 1
+set value '3'
+VALUE key_4 0 13 1
+set value '4'
+VALUE key_5 0 13 1
+set value '5'
+VALUE key_6 0 13 1
+set value '6'
+VALUE key_7 0 13 1
+set value '7'
+VALUE key_8 0 13 1
+set value '8'
+VALUE key_9 0 13 1
+set value '9'
+VALUE key_10 0 14 1
+set value '10'
+END
+getting data from memcached 11213 done
+getting data from memcached 11214 ...
+VALUE key_1 0 13 1
+set value '1'
+VALUE key_2 0 13 1
+set value '2'
+VALUE key_3 0 13 1
+set value '3'
+VALUE key_4 0 13 1
+set value '4'
+VALUE key_5 0 13 1
+set value '5'
+VALUE key_6 0 13 1
+set value '6'
+VALUE key_7 0 13 1
+set value '7'
+VALUE key_8 0 13 1
+set value '8'
+VALUE key_9 0 13 1
+set value '9'
+VALUE key_10 0 14 1
+set value '10'
+END
+getting data from memcached 11214 done
+getting data from memcached 11215 ...
+VALUE key_1 0 13 1
+set value '1'
+VALUE key_2 0 13 1
+set value '2'
+VALUE key_3 0 13 1
+set value '3'
+VALUE key_4 0 13 1
+set value '4'
+VALUE key_5 0 13 1
+set value '5'
+VALUE key_6 0 13 1
+set value '6'
+VALUE key_7 0 13 1
+set value '7'
+VALUE key_8 0 13 1
+set value '8'
+VALUE key_9 0 13 1
+set value '9'
+VALUE key_10 0 14 1
+set value '10'
+END
+getting data from memcached 11215 done
+getting data from memcached 11216 ...
+VALUE key_1 0 13 1
+set value '1'
+VALUE key_2 0 13 1
+set value '2'
+VALUE key_3 0 13 1
+set value '3'
+VALUE key_4 0 13 1
+set value '4'
+VALUE key_5 0 13 1
+set value '5'
+VALUE key_6 0 13 1
+set value '6'
+VALUE key_7 0 13 1
+set value '7'
+VALUE key_8 0 13 1
+set value '8'
+VALUE key_9 0 13 1
+set value '9'
+VALUE key_10 0 14 1
+set value '10'
+END
+getting data from memcached 11216 done
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+! Проверяем, что данные автоматически удалены через 5 секунд !
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+checking local data on 11211/0 ...
+END
+checking local data on 11211/0 done
+checking local data on 11211/1 ...
+END
+checking local data on 11211/1 done
+checking local data on 11211/2 ...
+END
+checking local data on 11211/2 done
+checking local data on 11211/3 ...
+END
+checking local data on 11211/3 done
+checking local data on 11212/0 ...
+END
+checking local data on 11212/0 done
+checking local data on 11212/1 ...
+END
+checking local data on 11212/1 done
+checking local data on 11212/2 ...
+END
+checking local data on 11212/2 done
+checking local data on 11212/3 ...
+END
+checking local data on 11212/3 done
+checking local data on 11213/0 ...
+END
+checking local data on 11213/0 done
+checking local data on 11213/1 ...
+END
+checking local data on 11213/1 done
+checking local data on 11213/2 ...
+END
+checking local data on 11213/2 done
+checking local data on 11213/3 ...
+END
+checking local data on 11213/3 done
+checking local data on 11214/0 ...
+END
+checking local data on 11214/0 done
+checking local data on 11214/1 ...
+END
+checking local data on 11214/1 done
+checking local data on 11214/2 ...
+END
+checking local data on 11214/2 done
+checking local data on 11214/3 ...
+END
+checking local data on 11214/3 done
+checking local data on 11215/0 ...
+END
+checking local data on 11215/0 done
+checking local data on 11215/1 ...
+END
+checking local data on 11215/1 done
+checking local data on 11215/2 ...
+END
+checking local data on 11215/2 done
+checking local data on 11215/3 ...
+END
+checking local data on 11215/3 done
+checking local data on 11216/0 ...
+END
+checking local data on 11216/0 done
+checking local data on 11216/1 ...
+END
+checking local data on 11216/1 done
+checking local data on 11216/2 ...
+END
+checking local data on 11216/2 done
+checking local data on 11216/3 ...
+END
+checking local data on 11216/3 done
+getting data from memcached 11211 ...
+END
+getting data from memcached 11211 done
+getting data from memcached 11212 ...
+END
+getting data from memcached 11212 done
+getting data from memcached 11213 ...
+END
+getting data from memcached 11213 done
+getting data from memcached 11214 ...
+END
+getting data from memcached 11214 done
+getting data from memcached 11215 ...
+END
+getting data from memcached 11215 done
+getting data from memcached 11216 ...
+END
+getting data from memcached 11216 done
+!!!!!!!!!!!!!!!!!!!
+! P01 environment !
+!!!!!!!!!!!!!!!!!!!
+List of snaps
+=============
+00000000000000000001.snap
+
+List of xlogs
+=============
+00000000000000000002.xlog
+
+List of pids
+============
+
+Errors in octopus.log
+=====================
+
+
+!!!!!!!!!!!!!!!!!!!
+! P02 environment !
+!!!!!!!!!!!!!!!!!!!
+List of snaps
+=============
+00000000000000000001.snap
+
+List of xlogs
+=============
+00000000000000000002.xlog
+
+List of pids
+============
+
+Errors in octopus.log
+=====================
+
+
+!!!!!!!!!!!!!!!!!!!
+! P03 environment !
+!!!!!!!!!!!!!!!!!!!
+List of snaps
+=============
+00000000000000000001.snap
+
+List of xlogs
+=============
+00000000000000000002.xlog
+
+List of pids
+============
+
+Errors in octopus.log
+=====================
+
+
+!!!!!!!!!!!!!!!!!!!
+! P04 environment !
+!!!!!!!!!!!!!!!!!!!
+List of snaps
+=============
+00000000000000000001.snap
+
+List of xlogs
+=============
+00000000000000000002.xlog
+
+List of pids
+============
+
+Errors in octopus.log
+=====================
+
+
+!!!!!!!!!!!!!!!!!!!
+! P05 environment !
+!!!!!!!!!!!!!!!!!!!
+List of snaps
+=============
+00000000000000000001.snap
+
+List of xlogs
+=============
+00000000000000000002.xlog
+
+List of pids
+============
+
+Errors in octopus.log
+=====================
+
+
+!!!!!!!!!!!!!!!!!!!
+! P06 environment !
+!!!!!!!!!!!!!!!!!!!
+List of snaps
+=============
+00000000000000000001.snap
+
+List of xlogs
+=============
+00000000000000000002.xlog
+
+List of pids
+============
+
+Errors in octopus.log
+=====================
+
+

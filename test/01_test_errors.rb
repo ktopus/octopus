@@ -4,6 +4,11 @@
 $: << File.dirname($0) + '/lib'
 require 'test_common'
 
+puts '!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!'
+puts '! Проверка реакции на неправильное задание команд. Установку !'
+puts '! времени устаревания данных не используем                   !'
+puts '!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!'
+
 #
 # Пытаемся заменить во всех инстансах данные которых нет. Нужно убедиться,
 # что все инстансы работают одинаково
@@ -26,6 +31,26 @@ require 'test_common'
 		puts(s.read)
 	end
 	puts "try to replace non existent data in memcached #{instance} done"
+end
+checking
+
+#
+# Пытаемся установить время устаревания данных во всех инстансах для данных
+# которых нет. Нужно убедиться, что все инстансы работают одинаково
+#
+(P01_MEMCACHED_PORT..P06_MEMCACHED_PORT).each do |instance|
+	puts "try to touch non existent data in memcached #{instance} ..."
+	TCPSocket.open(0, instance) do |s|
+		(KEY_MIN..KEY_MAX).each do |key|
+			s.write("touch key_#{key} 6\r\n")
+		end
+
+		s.write("quit\r\n")
+		s.flush
+
+		puts(s.read)
+	end
+	puts "try to touch non existent data in memcached #{instance} done"
 end
 checking
 

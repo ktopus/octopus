@@ -3,6 +3,66 @@
 
 require 'run_env_memcached'
 
+#
+# Диапазон значений ключей
+#
+# Пока диапазон небольшой, чтобы можно было анализировать результаты визуально,
+# однако достаточный, чтобы видеть распределение данных на все четыре шарда
+#
+KEY_MIN = 1
+KEY_MAX = 10
+
+#
+# Конструируем список ключей, так как он является константой и используется
+# в нескольких местах
+#
+$keys = ""
+(KEY_MIN..KEY_MAX).each do |key|
+	$keys = "#{$keys} key_#{key}"
+end
+
+#
+# Функция проверки распределения данных по шардам и их наличия в мемкэше
+#
+def checking
+	#
+	# Проверяем распределение данных по инстансам/шардам
+	#
+	# Здесь запросы не проксируются и видна картина распределения данных
+	# именно в разрезе инстанс/шард
+	#
+	(P01_MEMCACHED_PORT..P06_MEMCACHED_PORT).each do |instance|
+		(0..3).each do |sid|
+			puts "checking local data on #{instance}/#{sid} ..."
+			TCPSocket.open(0, instance) do |s|
+				s.write("getsid #{sid} #{$keys}\r\n")
+				s.write("quit\r\n")
+				s.flush
+
+				puts(s.read)
+			end
+			puts "checking local data on #{instance}/#{sid} done"
+		end
+	end
+
+	#
+	# Проверяем, что данные доступны в полном объёме на всех инстансах
+	#
+	# Используем gets, чтобы видеть и проверять ещё и версию данных
+	#
+	(P01_MEMCACHED_PORT..P06_MEMCACHED_PORT).each do |instance|
+		puts "getting data from memcached #{instance} ..."
+		TCPSocket.open(0, instance) do |s|
+			s.write("gets #{$keys}\r\n")
+			s.write("quit\r\n")
+			s.flush
+
+			puts(s.read)
+		end
+		puts "getting data from memcached #{instance} done"
+	end
+end
+
 puts '!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!'
 puts '! Запускаем инстансы кластера !'
 puts '!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!'
@@ -46,64 +106,6 @@ $p06.start
 $p06.connect_eval do
 	@connect_name = "p06"
 	ping
-end
-
-#
-# Диапазон значений ключей
-#
-# Пока диапазон небольшой, чтобы можно было анализировать результаты
-# визуально, однако достаточный, чтобы видеть распределение данных
-# на все четыре шарда
-#
-KEY_MIN = 1
-KEY_MAX = 10
-
-#
-# Функция проверки распределения и наличия данных
-#
-def checking
-	#
-	# Конструируем список ключей
-	#
-	keys = ""
-	(KEY_MIN..KEY_MAX).each do |key|
-		keys = "#{keys} key_#{key}"
-	end
-
-	#
-	# Проверяем распределение данных по инстансам/шардам
-	#
-	# Здесь запросы не проксируются и видна картина распределения данных
-	# именно в разрезе инстанс/шард
-	#
-	(P01_MEMCACHED_PORT..P06_MEMCACHED_PORT).each do |instance|
-		(0..3).each do |sid|
-			puts "checking local data on #{instance}/#{sid} ..."
-			TCPSocket.open(0, instance) do |s|
-				s.write("getsid #{sid} #{keys}\r\n")
-				s.write("quit\r\n")
-				s.flush
-
-				puts(s.read)
-			end
-			puts "checking local data on #{instance}/#{sid} done"
-		end
-	end
-
-	#
-	# Проверяем, что данные доступны в полном объёме со всех инстансов
-	#
-	(P01_MEMCACHED_PORT..P06_MEMCACHED_PORT).each do |instance|
-		puts "getting data from memcached #{instance} ..."
-		TCPSocket.open(0, instance) do |s|
-			s.write("gets #{keys}\r\n")
-			s.write("quit\r\n")
-			s.flush
-
-			puts(s.read)
-		end
-		puts "getting data from memcached #{instance} done"
-	end
 end
 
 #
@@ -248,9 +250,9 @@ $p04.connect_eval do
 end
 
 #
-# Немного подождём, пока до все шарды доедут до фолловеров
+# Немного подождём, пока все шарды доедут до фолловеров
 #
-sleep 1
+sleep 3
 
 #
 # Переключаем все шарды в режим RAFT. Это можно делать с любого инстанса,
@@ -273,7 +275,7 @@ end
 # Снова ждём, пока до всех доедут данные, чтобы обеспечить повторяемость
 # вывода информации о шардах
 #
-sleep 1
+sleep 3
 
 #
 # Выводим состояние шардов на инстансах

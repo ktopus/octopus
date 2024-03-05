@@ -1,0 +1,41 @@
+#!/usr/bin/ruby
+# coding: utf-8
+
+$: << File.dirname($0) + '/lib'
+require 'test_common'
+
+puts '!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!'
+puts '! Проверка работы функции set со временем устаревания даннных !'
+puts '!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!'
+#
+# Добавляем данные с установкой относительного времени устаревания в
+# 6 секунд
+#
+puts "set data with exptime into memcached #{P06_MEMCACHED_PORT} ..."
+TCPSocket.open(0, P06_MEMCACHED_PORT) do |s|
+	(KEY_MIN..KEY_MAX).each do |key|
+		value = "set value '#{key}'"
+
+		s.write("set key_#{key} 0 6 #{value.length}\r\n")
+		s.write("#{value}\r\n")
+	end
+
+	s.write("quit\r\n")
+	s.flush
+
+	puts(s.read)
+end
+puts "set data with exptime into memcached #{P06_MEMCACHED_PORT} done"
+sleep 3
+checking
+
+puts '!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!'
+puts '! Проверяем, что данные автоматически удалены через 5 секунд !'
+puts '!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!'
+sleep 5
+checking
+
+#
+# Останавливаем инстансы и проверяем ошибки в логах
+#
+stop_all

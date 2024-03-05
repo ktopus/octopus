@@ -1,1 +1,1 @@
-/home/snc/Workplace/01-Business/01-SWDev/Mail.Ru/GIT/octopus.git/client/ruby/test/octopus-log.rb
+../../../../client/ruby/test/octopus-log.rb

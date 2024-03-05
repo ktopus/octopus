@@ -149,7 +149,7 @@ memcached_dispatch (const struct MC_Config* _config, int _fd, struct tbuf* _rbuf
 
 	%%{
 		#
-		# Одиночный ключ представляет собой любую последовательность символов,
+		# Одиночный ключ представляет собой любую последовательность байт,
 		# которые не являются ' ', '\r', '\n'
 		#
 		action kmark
@@ -176,8 +176,8 @@ memcached_dispatch (const struct MC_Config* _config, int _fd, struct tbuf* _rbuf
 		}
 
 		#
-		# Список ключей представляет собой последовательность любых символов, кроме
-		# '\r' и '\n'
+		# Список ключей представляет собой последовательность любых байт,
+		# кроме '\r' и '\n'
 		#
 		action ksmark
 		{
@@ -290,12 +290,16 @@ memcached_dispatch (const struct MC_Config* _config, int _fd, struct tbuf* _rbuf
 		eol       = "\r\n" @{ ++p; };
 		spc       = " "+;
 		noreply   = (spc "noreply"i %{ params.noreply = true; })?;
-		store     = spc key spc uflags spc exptime spc bytes noreply eol;
+		store     = spc key spc uflags spc exptime spc bytes noreply spc? eol;
+		store_cas = spc key spc uflags spc exptime spc bytes spc value noreply spc? eol;
 
+		#
+		# Стандартные команды протокола Memcached
+		#
 		set       = "set"i store @read @done @{ memcached_set (_config, &params, _wbuf); };
 		add       = "add"i store @read @done @{ memcached_add (_config, &params, _wbuf); };
 		replace   = "replace"i store @read @done @{ memcached_replace (_config, &params, _wbuf); };
-		cas       = "cas"i spc key spc uflags spc exptime spc bytes spc value noreply spc? eol @read @done @{ memcached_cas (_config, &params, _wbuf); };
+		cas       = "cas"i store_cas @read @done @{ memcached_cas (_config, &params, _wbuf); };
 		append    = "append"i store @read @done @{ memcached_append (_config, &params, 1, _wbuf); };
 		prepend   = "prepend"i store @read @done @{ memcached_append (_config, &params, -1, _wbuf); };
 		incr      = "incr"i spc key spc value noreply spc? eol @done @{ memcached_inc (_config, &params, 1, _wbuf); };
@@ -311,6 +315,9 @@ memcached_dispatch (const struct MC_Config* _config, int _fd, struct tbuf* _rbuf
 		version   = "version"i eol @done @{ memcached_version (_config, &params, _wbuf); };
 		quit      = "quit"i eol @done @{ return -1; };
 
+		#
+		# Внутренняя команда. Только для использования в тестах
+		#
 		getsid = "getsid"i spc sid spc keys spc? eol @done @{ memcached_getsid (_config, &params, _wbuf); };
 
 		main := set       |

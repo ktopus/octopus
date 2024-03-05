@@ -269,6 +269,10 @@ p06['info']['shards'][3]['peers'] = ["p04", "p06", "p02"]
 p06['info']['shards'][3]['proxy'] = UPDATE
 p06['info']['shards'][3]['proxy_to'] = p04/127.0.0.1:23043
 
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+! Проверка реакции на неправильное задание команд. Установку !
+! времени устаревания данных не используем                   !
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 try to replace non existent data in memcached 11211 ...
 NOT_STORED
 NOT_STORED
@@ -341,6 +345,168 @@ NOT_STORED
 NOT_STORED
 NOT_STORED
 try to replace non existent data in memcached 11216 done
+checking local data on 11211/0 ...
+END
+checking local data on 11211/0 done
+checking local data on 11211/1 ...
+END
+checking local data on 11211/1 done
+checking local data on 11211/2 ...
+END
+checking local data on 11211/2 done
+checking local data on 11211/3 ...
+END
+checking local data on 11211/3 done
+checking local data on 11212/0 ...
+END
+checking local data on 11212/0 done
+checking local data on 11212/1 ...
+END
+checking local data on 11212/1 done
+checking local data on 11212/2 ...
+END
+checking local data on 11212/2 done
+checking local data on 11212/3 ...
+END
+checking local data on 11212/3 done
+checking local data on 11213/0 ...
+END
+checking local data on 11213/0 done
+checking local data on 11213/1 ...
+END
+checking local data on 11213/1 done
+checking local data on 11213/2 ...
+END
+checking local data on 11213/2 done
+checking local data on 11213/3 ...
+END
+checking local data on 11213/3 done
+checking local data on 11214/0 ...
+END
+checking local data on 11214/0 done
+checking local data on 11214/1 ...
+END
+checking local data on 11214/1 done
+checking local data on 11214/2 ...
+END
+checking local data on 11214/2 done
+checking local data on 11214/3 ...
+END
+checking local data on 11214/3 done
+checking local data on 11215/0 ...
+END
+checking local data on 11215/0 done
+checking local data on 11215/1 ...
+END
+checking local data on 11215/1 done
+checking local data on 11215/2 ...
+END
+checking local data on 11215/2 done
+checking local data on 11215/3 ...
+END
+checking local data on 11215/3 done
+checking local data on 11216/0 ...
+END
+checking local data on 11216/0 done
+checking local data on 11216/1 ...
+END
+checking local data on 11216/1 done
+checking local data on 11216/2 ...
+END
+checking local data on 11216/2 done
+checking local data on 11216/3 ...
+END
+checking local data on 11216/3 done
+getting data from memcached 11211 ...
+END
+getting data from memcached 11211 done
+getting data from memcached 11212 ...
+END
+getting data from memcached 11212 done
+getting data from memcached 11213 ...
+END
+getting data from memcached 11213 done
+getting data from memcached 11214 ...
+END
+getting data from memcached 11214 done
+getting data from memcached 11215 ...
+END
+getting data from memcached 11215 done
+getting data from memcached 11216 ...
+END
+getting data from memcached 11216 done
+try to touch non existent data in memcached 11211 ...
+NOT_FOUND
+NOT_FOUND
+NOT_FOUND
+NOT_FOUND
+NOT_FOUND
+NOT_FOUND
+NOT_FOUND
+NOT_FOUND
+NOT_FOUND
+NOT_FOUND
+try to touch non existent data in memcached 11211 done
+try to touch non existent data in memcached 11212 ...
+NOT_FOUND
+NOT_FOUND
+NOT_FOUND
+NOT_FOUND
+NOT_FOUND
+NOT_FOUND
+NOT_FOUND
+NOT_FOUND
+NOT_FOUND
+NOT_FOUND
+try to touch non existent data in memcached 11212 done
+try to touch non existent data in memcached 11213 ...
+NOT_FOUND
+NOT_FOUND
+NOT_FOUND
+NOT_FOUND
+NOT_FOUND
+NOT_FOUND
+NOT_FOUND
+NOT_FOUND
+NOT_FOUND
+NOT_FOUND
+try to touch non existent data in memcached 11213 done
+try to touch non existent data in memcached 11214 ...
+NOT_FOUND
+NOT_FOUND
+NOT_FOUND
+NOT_FOUND
+NOT_FOUND
+NOT_FOUND
+NOT_FOUND
+NOT_FOUND
+NOT_FOUND
+NOT_FOUND
+try to touch non existent data in memcached 11214 done
+try to touch non existent data in memcached 11215 ...
+NOT_FOUND
+NOT_FOUND
+NOT_FOUND
+NOT_FOUND
+NOT_FOUND
+NOT_FOUND
+NOT_FOUND
+NOT_FOUND
+NOT_FOUND
+NOT_FOUND
+try to touch non existent data in memcached 11215 done
+try to touch non existent data in memcached 11216 ...
+NOT_FOUND
+NOT_FOUND
+NOT_FOUND
+NOT_FOUND
+NOT_FOUND
+NOT_FOUND
+NOT_FOUND
+NOT_FOUND
+NOT_FOUND
+NOT_FOUND
+try to touch non existent data in memcached 11216 done
 checking local data on 11211/0 ...
 END
 checking local data on 11211/0 done

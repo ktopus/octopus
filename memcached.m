@@ -784,10 +784,26 @@ mc_o_construct (struct tbuf* _out, const char* _key, u16 _uflags, u16 _mflags,
 	assert (_key);
 
 	//
-	// Корректируем время устаревания версии объекта
+	// Корректируем время устаревания версии объекта, если она не помечена
+	// как удалённая
 	//
-	if ((_exptime == 0) && !mc_deleted (_mflags) && (cfg.memcached_expire_force > 0))
-		_exptime = ev_now () + cfg.memcached_expire_force*24*60*60;
+	if (!mc_deleted (_mflags))
+	{
+		//
+		// Если время не задано, но задано использование принудительной
+		// установки времени устаревания, то устанавливаем его в заданное
+		// в конфигурации значение
+		//
+		if ((_exptime == 0) && (cfg.memcached_expire_force > 0))
+			_exptime = ev_now () + cfg.memcached_expire_force*24*60*60;
+
+		//
+		// Если время задано, но оно меньше 30 дней, то считаем его заданным
+		// относительно текущего времени и преобразуем в абсолютное
+		//
+		if ((_exptime > 0) && _exptime < 30*24*60*60)
+			_exptime += ev_now ();
+	}
 
 	//
 	// Формируем суффикс объекта для выдачи в командах get/gets
@@ -1946,7 +1962,10 @@ memcached_addOrReplaceOneOnly (Memcached* _self, struct MC_Object* _m)
 									  mc_o_val (_m));
 
 	//
-	// Добавляем или заменяем объект в индексе
+	// Добавляем или заменяем объект в индексе. Версию объекта не проверяем,
+	// чтобы корректно работала замена данных с истёкшим сроком действия на
+	// новые с меньшей версией при загрузке данных из журналов, так как там
+	// данные идут подряд по времени
 	//
 	object_incr_ref (no);
 	[_self->m_index replace:no];
@@ -2855,8 +2874,7 @@ memcached_flushAll_local (u16 _sid)
 						  cfg.hostname, [[self shard] id]);
 
 	//
-	// Пишем команду сброса exptime для всех объектов с указанием абсолютного
-	// времени относительно получения команды
+	// Пишем команду сброса данных в шард
 	//
 	if (![[self shard] submit:mc_flush_all|TAG_WLOG len:sizeof (NO_DATA) data:&NO_DATA])
 		iproto_raise (ERR_CODE_UNKNOWN_ERROR, "can't submit to WLOG");
