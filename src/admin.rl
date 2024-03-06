@@ -218,9 +218,16 @@ rbuf_getline (int _fd, struct tbuf* _rbuf)
 	char* endline;
 	while ((endline = memchr (_rbuf->ptr, '\n', tbuf_len (_rbuf))) == NULL)
 	{
-		ssize_t r = fiber_recv (_fd, _rbuf);
-		if (r <= 0)
+		@try
+		{
+			if (fiber_recv (_fd, _rbuf, 0) <= 0)
+				return NULL;
+		}
+		@catch (id)
+		{
+			say_syserror ("%s: fd:%i", __func__, _fd);
 			return NULL;
+		}
 
 		if ((tbuf_len (_rbuf) > 0) && (*(char*)(_rbuf->ptr) == 0x04)/*Ctrl-D*/)
 		{

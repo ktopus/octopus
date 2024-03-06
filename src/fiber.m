@@ -1139,7 +1139,7 @@ fiber_info (struct tbuf* _out)
 }
 
 ssize_t
-fiber_recv (int _fd, struct tbuf* _rbuf)
+fiber_recv (int _fd, struct tbuf* _rbuf, double _timeout)
 {
 	ssize_t r;
 	for (;;)
@@ -1152,22 +1152,18 @@ fiber_recv (int _fd, struct tbuf* _rbuf)
 				if ((errno == EAGAIN) || (errno == EWOULDBLOCK) || (errno == EINTR))
 				{
 					//
-					// Бесконечно ждём появления данных на сокете. Если ожидание
-					// было прервано с помощью resume (..., NULL), то завершаем
-					// приём данных с последним результатом
+					// Ждём появления данных на сокете. Если ожидание было
+					// прервано с помощью resume (..., NULL) или таймаутов,
+					// то завершаем приём данных с соответствующим результатом
 					//
-					if (fiber_io_ready (_fd, EV_READ, 0) < 0)
-						break;
+					r = fiber_io_ready (_fd, EV_READ, _timeout);
+					if (r <= 0)
+						return r;
 					continue;
 				}
-
-				say_syserror ("%s: read", __func__);
 			}
 
-			else if (r == 0)
-			{
-				say_warn ("%s: fd:%i eof", __func__, _fd);
-			}
+			@throw (id)NULL;
 		}
 
 		break;
@@ -1177,8 +1173,10 @@ fiber_recv (int _fd, struct tbuf* _rbuf)
 }
 
 ssize_t
-fiber_read (int _fd, void* _buf, size_t _size)
+fiber_read (int _fd, void* _buf, ssize_t _size, double _timeout)
 {
+	assert (_size > 0);
+
 	ssize_t done = 0;
 	while (done < _size)
 	{
@@ -1190,24 +1188,18 @@ fiber_read (int _fd, void* _buf, size_t _size)
 				if ((errno == EAGAIN) || (errno == EWOULDBLOCK) || (errno == EINTR))
 				{
 					//
-					// Бесконечно ждём появления данных на сокете. Если ожидание
-					// было прервано с помощью resume (..., NULL), то завершаем
-					// приём данных с последним результатом
+					// Ждём появления данных на сокете. Если ожидание было
+					// прервано с помощью resume (..., NULL) или таймаутов,
+					// то завершаем приём данных с соответствующим результатом
 					//
-					if (fiber_io_ready (_fd, EV_READ, 0) < 0)
-						break;
+					r = fiber_io_ready (_fd, EV_READ, _timeout);
+					if (r <= 0)
+						return r;
 					continue;
 				}
-
-				say_syserror ("%s: read", __func__);
 			}
 
-			else if (r == 0)
-			{
-				say_warn ("%s: fd:%i eof", __func__, _fd);
-			}
-
-			break;
+			@throw (id)NULL;
 		}
 
 		done += r;
@@ -1230,7 +1222,7 @@ fiber_write (int _fd, const void* _buf, size_t _size)
 				//
 				// Бесконечно ждём готовности сокета для отправки данных. Если
 				// ожидание было прервано с помощью resume (..., NULL), то
-				// завершаем приём данных с последним результатом
+				// завершаем запись данных с последним результатом
 				//
 				if (fiber_io_ready (_fd, EV_WRITE, 0) < 0)
 					break;
