@@ -272,25 +272,73 @@ p06['info']['shards'][3]['proxy_to'] = p04/127.0.0.1:23043
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 ! Проверка корректной обработки ошибок разбора команд !
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+STORED
 ERROR
 ERROR
+VALUE key_2 0 11
+value 11211
+END
 ERROR
 ERROR
+VALUE key_2 0 11
+value 11211
+END
 ERROR
 ERROR
+VALUE key_2 0 11
+value 11211
+END
 ERROR
 ERROR
+VALUE key_2 0 11
+value 11211
+END
 ERROR
 ERROR
+VALUE key_2 0 11
+value 11211
+END
 ERROR
 ERROR
+VALUE key_2 0 11
+value 11211
+END
 ERROR
+VALUE key_2 0 11
+value 11211
+END
 ERROR
+VALUE key_2 0 11
+value 11211
+END
 ERROR
+VALUE key_2 0 11
+value 11211
+END
 ERROR
+VALUE key_2 0 11
+value 11211
+END
 ERROR
+VALUE key_2 0 11
+value 11211
+END
 ERROR
+VALUE key_2 0 11
+value 11211
+END
 ERROR
+VALUE key_2 0 11
+value 11211
+END
+ERROR
+VALUE key_2 0 11
+value 11211
+END
+ERROR
+VALUE key_2 0 11
+value 11211
+END
 checking local data on 11211/0 ...
 END
 checking local data on 11211/0 done
@@ -313,6 +361,8 @@ checking local data on 11212/2 ...
 END
 checking local data on 11212/2 done
 checking local data on 11212/3 ...
+VALUE key_2 0 11 1
+value 11211
 END
 checking local data on 11212/3 done
 checking local data on 11213/0 ...
@@ -337,6 +387,8 @@ checking local data on 11214/2 ...
 END
 checking local data on 11214/2 done
 checking local data on 11214/3 ...
+VALUE key_2 0 11 1
+value 11211
 END
 checking local data on 11214/3 done
 checking local data on 11215/0 ...
@@ -361,24 +413,38 @@ checking local data on 11216/2 ...
 END
 checking local data on 11216/2 done
 checking local data on 11216/3 ...
+VALUE key_2 0 11 1
+value 11211
 END
 checking local data on 11216/3 done
 getting data from memcached 11211 ...
+VALUE key_2 0 11 1
+value 11211
 END
 getting data from memcached 11211 done
 getting data from memcached 11212 ...
+VALUE key_2 0 11 1
+value 11211
 END
 getting data from memcached 11212 done
 getting data from memcached 11213 ...
+VALUE key_2 0 11 1
+value 11211
 END
 getting data from memcached 11213 done
 getting data from memcached 11214 ...
+VALUE key_2 0 11 1
+value 11211
 END
 getting data from memcached 11214 done
 getting data from memcached 11215 ...
+VALUE key_2 0 11 1
+value 11211
 END
 getting data from memcached 11215 done
 getting data from memcached 11216 ...
+VALUE key_2 0 11 1
+value 11211
 END
 getting data from memcached 11216 done
 !!!!!!!!!!!!!!!!!!!
@@ -491,7 +557,7 @@ Errors in octopus.log
 
 Parse errors in p01/octopus.log
 ===============================
----/memcached/handler W> memcached_parseError: parse failed at: 'a[l]d key_1 0 0 11\r\n' can't parse command
+---/memcached/handler W> memcached_parseError: parse failed at: 'a[K]d key_1 0 0 11\r\n' can't parse command
 ---/memcached/handler W> memcached_parseError: parse failed at: 'v[a]lue 11211\r\n' can't parse command
 ---/memcached/handler W> memcached_parseError: parse failed at: 'add key_1 0 11[\r]\n' can't parse command
 ---/memcached/handler W> memcached_parseError: parse failed at: 'v[a]lue 11211\r\n' can't parse command
@@ -504,10 +570,12 @@ Parse errors in p01/octopus.log
 ---/memcached/handler W> memcached_parseError: parse failed at: 'add key_1 0 0 11 no[e]rply\r\n' can't parse command
 ---/memcached/handler W> memcached_parseError: parse failed at: 'v[a]lue 11211\r\n' can't parse command
 ---/memcached/handler W> memcached_parseError: parse failed at: 'add key_1 0 0 7\r\nvalue 1[1]211\r\n' no CRLF found after given amount of bytes
----/memcached/handler W> memcached_parseError: parse failed at: 'add key_1 0 0 15\r\nvalue 11211\r\nqw[r]wererqwe\r\n' no CRLF found after given amount of bytes
+---/memcached/handler W> memcached_parseError: parse failed at: 'add key_1 0 0 15\r\nvalue 11211\r\nge[t] key_1\r\n' no CRLF found after given amount of bytes
 ---/memcached/handler W> memcached_parseError: parse failed at: 'inc[c] key_1 10\r\n' can't parse command
 ---/memcached/handler W> memcached_parseError: parse failed at: 'incr[c] key_1 10\r\n' can't parse command
 ---/memcached/handler W> memcached_parseError: parse failed at: 'inc[ ]key_1 10\r\n' can't parse command
 ---/memcached/handler W> memcached_parseError: parse failed at: 'incr key_1 1[a]bc\r\n' can't parse command
 ---/memcached/handler W> memcached_parseError: parse failed at: 'ver[i]son\r\n' can't parse command
+---/memcached/handler W> memcached_parseError: parse failed at: '[w]ersion\r\n' can't parse command
+---/memcached/handler W> memcached_parseError: parse failed at: 'versio[s]\r\n' can't parse command
 

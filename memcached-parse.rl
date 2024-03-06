@@ -155,17 +155,23 @@ memcached_quote (char* _out, const char* _p, int _len)
  *        код
  */
 static void
-memcached_parseError (struct MC_Param *_params, struct netmsg_head* _wbuf,
+memcached_parseError (struct tbuf* _buf _unused_, struct MC_Param *_params,
+					  struct netmsg_head* _wbuf,
 					  const char* _b, const char* _p, const char* _e,
 					  const char* _msg)
 {
 	static char prefix[40*2 + 3 + 1];
-	static char perror[40*2 + 3 + 1];
+	static char errorm[40*2 + 3 + 1];
 	static char suffix[40*2 + 3 + 1];
+
+	assert ((char*)_buf->ptr <= _b);
+	assert (_b <= _p);
+	assert (_p <= _e);
+	assert (_e <= (char*)_buf->end);
 
 	say_warn ("%s: parse failed at: '%s[%s]%s' %s", __func__,
 			  memcached_quote (prefix, _b, (int)(_p - _b)),
-			  memcached_quote (perror, _p, 1),
+			  (_p       < _e) ? memcached_quote (errorm, _p, 1) : "",
 			  ((_p + 1) < _e) ? memcached_quote (suffix, _p + 1, (int)(_e - (_p + 1))) : "",
 			  _msg);
 
@@ -291,8 +297,8 @@ memcached_dispatch (const struct MC_Config* _config, int _fd, struct tbuf* _rbuf
 			while ((tbuf_len (_rbuf) - parsed) < (param.bytes + g_CRLF_LEN))
 			{
 				//
-				// Загружаем данные в буфер (здесь память буфера может быть при необходимости
-				// переаллоцирована)
+				// Загружаем данные в буфер (здесь память буфера может быть при
+				// необходимости переаллоцирована)
 				//
 				ssize_t r = fiber_recv (_fd, _rbuf);
 				if (r <= 0)
@@ -303,8 +309,8 @@ memcached_dispatch (const struct MC_Config* _config, int _fd, struct tbuf* _rbuf
 			}
 
 			//
-			// Из-за того, что буфер может переаллоцироваться при получении новых
-			// данных необходимо восстановить правильные указатели
+			// Из-за того, что буфер может переаллоцироваться при получении
+			// новых данных необходимо восстановить правильные указатели
 			//
 			p  = _rbuf->ptr + parsed;
 			pe = _rbuf->end;
@@ -319,12 +325,12 @@ memcached_dispatch (const struct MC_Config* _config, int _fd, struct tbuf* _rbuf
 				// Выводим сообщение об ошибке в лог и отправляем соответствующий
 				// код клиенту
 				//
-				memcached_parseError (&param, _wbuf, _rbuf->ptr, p + param.bytes, pp,
+				memcached_parseError (_rbuf, &param, _wbuf, _rbuf->ptr, p + param.bytes, pp,
 									  "no CRLF found after given amount of bytes");
 
 				//
 				// Выбрасываем из буфера данные до точки, с которой можно попытаться
-				// снова попробовать разбор команды
+				// снова попробовать разбор команды или ждать данные от клиента
 				//
 				memcached_statsAddRead (_config, (int)(pp - (char*)_rbuf->ptr));
 				tbuf_ltrim (_rbuf, (int)(pp - (char*)_rbuf->ptr));
@@ -429,12 +435,12 @@ memcached_dispatch (const struct MC_Config* _config, int _fd, struct tbuf* _rbuf
 		// Выводим сообщение об ошибке в лог и отправляем соответствующий
 		// код клиенту
 		//
-		memcached_parseError (&param, _wbuf, _rbuf->ptr, p, pp,
+		memcached_parseError (_rbuf, &param, _wbuf, _rbuf->ptr, p, pp,
 							  "can't parse command");
 
 		//
 		// Выбрасываем из буфера данные до точки, с которой можно попытаться
-		// снова попробовать разбор команды
+		// снова попробовать разбор команды или ждать данные от клиента
 		//
 		memcached_statsAddRead (_config, (int)(pp - (char*)_rbuf->ptr));
 		tbuf_ltrim (_rbuf, (int)(pp - (char*)_rbuf->ptr));
