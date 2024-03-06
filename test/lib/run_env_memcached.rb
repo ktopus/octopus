@@ -157,7 +157,10 @@ end
 # Базовая проверка функционала, используется в нескольких местах для
 # проверки разных конфигураций
 #
-def test_basic
+# В качестве параметра @a _noreply может быть задана либо пустая строка,
+# либо ключевое слово "noreply"
+#
+def test_basic(_noreply = "")
 	#
 	# Добавляем данные
 	#
@@ -169,7 +172,7 @@ def test_basic
 		$keys.each do |key, num|
 			value = "add value '#{num}'"
 
-			s.write("add #{key} 0 0 #{value.length}\r\n")
+			s.write("add #{key} 0 0 #{value.length} #{_noreply}\r\n")
 			s.write("#{value}\r\n")
 		end
 		s.write("quit\r\n")
@@ -197,7 +200,7 @@ def test_basic
 		$keys.each do |key, num|
 			value = "replace value '#{num}'"
 
-			s.write("replace #{key} 0 0 #{value.length}\r\n")
+			s.write("replace #{key} 0 0 #{value.length} #{_noreply}\r\n")
 			s.write("#{value}\r\n")
 		end
 		s.write("quit\r\n")
@@ -217,7 +220,7 @@ def test_basic
 		$keys.each_key do |key|
 			value = " append"
 
-			s.write("append #{key} 0 0 #{value.length}\r\n")
+			s.write("append #{key} 0 0 #{value.length} #{_noreply}\r\n")
 			s.write("#{value}\r\n")
 		end
 		s.write("quit\r\n")
@@ -237,7 +240,7 @@ def test_basic
 		$keys.each_key do |key|
 			value = "prepend "
 
-			s.write("prepend #{key} 0 0 #{value.length}\r\n")
+			s.write("prepend #{key} 0 0 #{value.length} #{_noreply}\r\n")
 			s.write("#{value}\r\n")
 		end
 		s.write("quit\r\n")
@@ -259,7 +262,7 @@ def test_basic
 		$keys.each do |key, num|
 			value = "#{num}"
 
-			s.write("cas #{key} 0 0 #{value.length} 4\r\n")
+			s.write("cas #{key} 0 0 #{value.length} 4 #{_noreply}\r\n")
 			s.write("#{value}\r\n")
 		end
 		s.write("quit\r\n")
@@ -277,7 +280,7 @@ def test_basic
 	puts "increment data in memcached #{P01_MEMCACHED_PORT} ..."
 	TCPSocket.open(0, P01_MEMCACHED_PORT) do |s|
 		$keys.each_key do |key|
-			s.write("incr #{key} 15\r\n")
+			s.write("incr #{key} 15 #{_noreply}\r\n")
 		end
 		s.write("quit\r\n")
 		s.flush
@@ -294,7 +297,7 @@ def test_basic
 	puts "decrement data in memcached #{P06_MEMCACHED_PORT} ..."
 	TCPSocket.open(0, P06_MEMCACHED_PORT) do |s|
 		$keys.each_key do |key|
-			s.write("decr #{key} 20\r\n")
+			s.write("decr #{key} 20 #{_noreply}\r\n")
 		end
 		s.write("quit\r\n")
 		s.flush
@@ -311,7 +314,7 @@ def test_basic
 	puts "delete data from memcached #{P05_MEMCACHED_PORT} ..."
 	TCPSocket.open(0, P05_MEMCACHED_PORT) do |s|
 		$keys.each_key do |key|
-			s.write("delete #{key}\r\n")
+			s.write("delete #{key} #{_noreply}\r\n")
 		end
 		s.write("quit\r\n")
 		s.flush

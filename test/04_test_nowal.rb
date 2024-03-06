@@ -116,7 +116,7 @@ $p05 = NWP05Env.new
 $p06 = NWP06Env.new
 
 [$p01, $p02, $p03, $p04, $p05, $p06].each do |env|
-	env.env_eval do |env|
+	env.env_eval do
 		start
 		connect_eval do
 			@connect_name = env.hostname
@@ -125,10 +125,10 @@ $p06 = NWP06Env.new
 	end
 end
 
-puts '!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!'
-puts '! Проверяем, что с отключённым журналом нельзя создать шард на !'
-puts '! нескольких инстансах                                         !'
-puts '!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!'
+puts '!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!'
+puts '! Проверяем, что с отключённым журналом нельзя создать шард, !'
+puts '! размещённый на нескольких инстансах                        !'
+puts '!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!'
 [$p01, $p02, $p03, $p04].each do |env|
 	env.connect_eval do
 		@connect_name = env.hostname
@@ -142,16 +142,15 @@ puts '!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!'
 puts '! Создаём четыре шарда мемкэша, размещённые на четырёх инстансах !'
 puts '!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!'
 show_info_all(0..3)
-sid = 0
-[$p01, $p02, $p03, $p04].each do |env|
-	env.connect_eval do
-		@connect_name = env.hostname
+(0..3).each do |sid|
+	[$p01, $p02, $p03, $p04, $p05, $p06][sid].env_eval do |env|
+		connect_eval do
+			@connect_name = env.hostname
 
-		ping
-		create_shard sid, :RAFT, "Memcached"
+			ping
+			create_shard sid, :RAFT, "Memcached"
+		end
 	end
-
-	sid += 1
 end
 sleep 3
 show_info_all(0..3)
@@ -168,7 +167,7 @@ test_basic
 	env.env_eval do
 		stop
 		puts "!!!!!!!!!!!!!!!!!!!"
-		puts "! #{env.hostname} environment !"
+		puts "! #{@hostname} environment !"
 		puts "!!!!!!!!!!!!!!!!!!!"
 		footprint
 	end

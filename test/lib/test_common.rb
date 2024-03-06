@@ -105,7 +105,7 @@ $p06 = P06Env.new
 # Запускаем инстансы и проверяем их активность
 #
 [$p01, $p02, $p03, $p04, $p05, $p06].each do |env|
-	env.env_eval do |env|
+	env.env_eval do
 		start
 		connect_eval do
 			@connect_name = env.hostname
@@ -122,7 +122,7 @@ def stop_all
 		env.env_eval do
 			stop
 			puts "!!!!!!!!!!!!!!!!!!!"
-			puts "! #{env.hostname} environment !"
+			puts "! #{@hostname} environment !"
 			puts "!!!!!!!!!!!!!!!!!!!"
 			footprint
 		end
@@ -140,53 +140,61 @@ show_info_all(0..3)
 #
 # Создаём шард 0, лидером которого будет первый инстанс
 #
-$p01.connect_eval do
-	#
-	# Задаём имя соединения, чтобы сделать более читаемым лог
-	#
-	@connect_name = "p01"
+$p01.env_eval do |env|
+	connect_eval do
+		#
+		# Задаём имя соединения, чтобы сделать более читаемым лог
+		#
+		@connect_name = env.hostname
 
-	#
-	# Проверяем наличие соединения с сервером
-	#
-	ping
+		#
+		# Проверяем наличие соединения с сервером
+		#
+		ping
 
-	#
-	# Создаём шард мемкэша, размещённый на трёх нстансах, начиная с
-	# текущего (и через один по кругу, чтобы равноменно распределить
-	# шарды по инстансам)
-	#
-	create_shard 0, :RAFT, "Memcached", "p03", "p05"
+		#
+		# Создаём шард мемкэша, размещённый на трёх нстансах, начиная с
+		# текущего (и через один по кругу, чтобы равноменно распределить
+		# шарды по инстансам)
+		#
+		create_shard 0, :RAFT, "Memcached", "p03", "p05"
+	end
 end
 
 #
 # Создаём шард 1, лидером которого будет второй инстанс
 #
-$p02.connect_eval do
-	@connect_name = "p02"
+$p02.env_eval do |env|
+	connect_eval do
+		@connect_name = env.hostname
 
-	ping
-	create_shard 1, :RAFT, "Memcached", "p04", "p06"
+		ping
+		create_shard 1, :RAFT, "Memcached", "p04", "p06"
+	end
 end
 
 #
 # Создаём шард 2, лидером которого будет третий инстанс
 #
-$p03.connect_eval do
-	@connect_name = "p03"
+$p03.env_eval do |env|
+	connect_eval do
+		@connect_name = env.hostname
 
-	ping
-	create_shard 2, :RAFT, "Memcached", "p05", "p01"
+		ping
+		create_shard 2, :RAFT, "Memcached", "p05", "p01"
+	end
 end
 
 #
 # Создаём шард 3, лидером которого будет третий инстанс
 #
-$p04.connect_eval do
-	@connect_name = "p04"
+$p04.env_eval do |env|
+	connect_eval do
+		@connect_name = env.hostname
 
-	ping
-	create_shard 3, :RAFT, "Memcached", "p06", "p02"
+		ping
+		create_shard 3, :RAFT, "Memcached", "p06", "p02"
+	end
 end
 
 #
@@ -201,14 +209,16 @@ sleep 3
 # Данное переключение помимо проверки основного режима работы кластера ещё и
 # гарантирует быстрое распространение данных на фолловеры
 #
-$p01.connect_eval do
-	@connect_name = "p01"
+$p01.env_eval do |env|
+	connect_eval do
+		@connect_name = env.hostname
 
-	ping
-	set_mode 0, :RAFT
-	set_mode 1, :RAFT
-	set_mode 2, :RAFT
-	set_mode 3, :RAFT
+		ping
+		set_mode 0, :RAFT
+		set_mode 1, :RAFT
+		set_mode 2, :RAFT
+		set_mode 3, :RAFT
+	end
 end
 
 #

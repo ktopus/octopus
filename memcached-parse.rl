@@ -6,6 +6,7 @@
  * @copyright Mail.RU
  */
 #include <config.h>
+#include <ctype.h>
 
 #include <octopus_ev.h>
 #include <fiber.h>
@@ -49,14 +50,39 @@ memcached_paramInit (struct MC_Param* _params)
 }
 
 /**
- * @brief Передать клиенту сообщение об ошибке разбора команды
+ * @brief Найти последовательность символов '\r''\n' в строке, заданной
+ *        указателями начала и конца
+ *
+ * @return указатель на символ после первой найденной последовательности
+ *         '\r''\n' или на конец буфера
  */
-static void
-memcached_parseError (struct MC_Param *_params, struct netmsg_head* _wbuf)
+static char*
+memcached_find_CRLF (char* _b, char* _e)
 {
-	say_warn ("%s: memcached parse error", __func__);
+	assert (_b <= _e);
 
-	MC_ADD_IOV_LIT_NR (_params->noreply, g_ERROR, _wbuf);
+	//
+	// Пытаемся найти CRLF от места ошибки и до конца буфера
+	//
+	char* p = _b;
+	while (((_e - p) >= g_CRLF_LEN) && (strncmp (p, g_CRLF, g_CRLF_LEN) != 0))
+		++p;
+
+	//
+	// Если нашли, то выставляем pp на первый символ после CRLF
+	//
+	if ((_e - p) >= g_CRLF_LEN)
+		p += g_CRLF_LEN;
+	//
+	// Если не нашли, то выставляем pp на конец буфера
+	//
+	else
+		p = _e;
+
+	//
+	// Возвращаем первый символ после '\r''\n' или конец буфера
+	//
+	return p;
 }
 
 /**
@@ -66,37 +92,53 @@ memcached_parseError (struct MC_Param *_params, struct netmsg_head* _wbuf)
  * указатель на него
  */
 static const char *
-memcached_quote (const char* _p, int _len)
+memcached_quote (char* _out, const char* _p, int _len)
 {
 	static char buf[40*2 + 3 + 1]; /* 40*2 + '...' + \0 */
 
-	char* b = buf;
+	char* b = _out ?: buf;
 
 	for (int i = 0; i < MIN (_len, 40); ++i)
 	{
-		if ((' ' <= _p[i]) && (_p[i] <= 'z'))
+		//
+		// Чтобы отличить символы [] в составе данных и в маркере ошибки
+		// выводим перед ними '\'
+		//
+		if ((_p[i] == '[') || (_p[i] == ']'))
 		{
+			*b++ = '\\';
 			*b++ = _p[i];
 		}
-
+		//
+		// Выводим в печатном виде символы возврата каретки и перевода строки
+		//
 		else if (_p[i] == '\r')
 		{
 			*b++ = '\\';
 			*b++ = 'r';
 		}
-
 		else if (_p[i] == '\n')
 		{
 			*b++ = '\\';
 			*b++ = 'n';
 		}
+		//
+		// Все печатные символы выводим как есть
+		//
+		else if (isprint (_p[i]))
+		{
+			*b++ = _p[i];
+		}
+		//
+		// Вместо непечатных символов выводим знак вопроса
+		//
 		else
 		{
 			*b++ = '?';
 		}
 	}
 
-	if (_len > 40)
+	if (_len >= 40)
 	{
 		*b++ = '.';
 		*b++ = '.';
@@ -105,7 +147,29 @@ memcached_quote (const char* _p, int _len)
 
 	*b = '\0';
 
-	return buf;
+	return _out ?: buf;
+}
+
+/**
+ * @brief Вывести в лог сообщение об ошибке и передать клиенту соответствующий
+ *        код
+ */
+static void
+memcached_parseError (struct MC_Param *_params, struct netmsg_head* _wbuf,
+					  const char* _b, const char* _p, const char* _e,
+					  const char* _msg)
+{
+	static char prefix[40*2 + 3 + 1];
+	static char perror[40*2 + 3 + 1];
+	static char suffix[40*2 + 3 + 1];
+
+	say_warn ("%s: parse failed at: '%s[%s]%s' %s", __func__,
+			  memcached_quote (prefix, _b, (int)(_p - _b)),
+			  memcached_quote (perror, _p, 1),
+			  ((_p + 1) < _e) ? memcached_quote (suffix, _p + 1, (int)(_e - (_p + 1))) : "",
+			  _msg);
+
+	MC_ADD_IOV_LIT_NR (_params->noreply, g_ERROR, _wbuf);
 }
 
 %%machine memcached;
@@ -150,7 +214,7 @@ memcached_dispatch (const struct MC_Config* _config, int _fd, struct tbuf* _rbuf
 	struct MC_Param param;
 	memcached_paramInit (&param);
 
-	say_debug ("%s, %s'", __func__, memcached_quote (p, (int)(pe - p)));
+	say_debug ("%s, %s'", __func__, memcached_quote (NULL, p, (int)(pe - p)));
 
 	%%{
 		#
@@ -246,18 +310,25 @@ memcached_dispatch (const struct MC_Config* _config, int _fd, struct tbuf* _rbuf
 			pe = _rbuf->end;
 
 			//
-			// Если данные не завершаются \r\n, то завершаем обработку команды с
-			// ошибкой, но при этом обработку команд не завершаем, а учитываем
-			// прочитанные данные в статистике и выбрасываем весь буфер (то есть
-			// переходим к ожиданию данных от клиента)
+			// Проверяем, что данные завершаются CRLF
 			//
-			if (strncmp ((char *)(p + param.bytes), g_CRLF, g_CRLF_LEN) != 0)
+			char* pp = memcached_find_CRLF (p + param.bytes, pe);
+			if (pp != (p + param.bytes + g_CRLF_LEN))
 			{
-				memcached_statsAddRead (_config, tbuf_len (_rbuf));
-				tbuf_ltrim (_rbuf, tbuf_len (_rbuf));
+				//
+				// Выводим сообщение об ошибке в лог и отправляем соответствующий
+				// код клиенту
+				//
+				memcached_parseError (&param, _wbuf, _rbuf->ptr, p + param.bytes, pp,
+									  "no CRLF found after given amount of bytes");
 
-				memcached_parseError (&param, _wbuf);
-				return 0;
+				//
+				// Выбрасываем из буфера данные до точки, с которой можно попытаться
+				// снова попробовать разбор команды
+				//
+				memcached_statsAddRead (_config, (int)(pp - (char*)_rbuf->ptr));
+				tbuf_ltrim (_rbuf, (int)(pp - (char*)_rbuf->ptr));
+				return 1;
 			}
 
 			//
@@ -268,7 +339,7 @@ memcached_dispatch (const struct MC_Config* _config, int _fd, struct tbuf* _rbuf
 			//
 			// Перематываем указатель за пределы прочитанных данных
 			//
-			p += param.bytes + g_CRLF_LEN;
+			p = pp;
 		}
 
 		action done
@@ -350,53 +421,23 @@ memcached_dispatch (const struct MC_Config* _config, int _fd, struct tbuf* _rbuf
 	if (!done)
 	{
 		//
-		// Выбрасываем из буфера данные до точки, в которой возникла ошибка
+		// Пытаемся найти CRLF от места ошибки и до конца буфера
 		//
-		memcached_statsAddRead (_config, p - (char*)_rbuf->ptr);
-		tbuf_ltrim (_rbuf, p - (char*)_rbuf->ptr);
+		char* pp = memcached_find_CRLF (p, pe);
 
 		//
-		// Выводим предупреждение в лог с места, в котором не удалось разобрать
-		// данные, и до конца буфера
+		// Выводим сообщение об ошибке в лог и отправляем соответствующий
+		// код клиенту
 		//
-		say_warn ("%s: parse failed at: '%s'", __func__, memcached_quote (_rbuf->ptr, tbuf_len (_rbuf)));
+		memcached_parseError (&param, _wbuf, _rbuf->ptr, p, pp,
+							  "can't parse command");
 
 		//
-		// Пытаемся найти в оставшихся в буфере данных CRLF выбрасывая из буфера
-		// по одному символу
+		// Выбрасываем из буфера данные до точки, с которой можно попытаться
+		// снова попробовать разбор команды
 		//
-		while ((tbuf_len (_rbuf) >= g_CRLF_LEN) && (strncmp (_rbuf->ptr, g_CRLF, g_CRLF_LEN) != 0))
-		{
-			memcached_statsAddRead (_config, 1);
-			tbuf_ltrim (_rbuf, 1);
-		}
-
-		//
-		// Если нашли, то выбрасываем только оставшийся в буфере CRLF (то есть
-		// вместе с предыдущим поиском по сути выбрасываем строку, в которой
-		// была найдена ошибка)
-		//
-		if (tbuf_len (_rbuf) >= g_CRLF_LEN)
-		{
-			memcached_statsAddRead (_config, g_CRLF_LEN);
-			tbuf_ltrim (_rbuf, g_CRLF_LEN);
-		}
-		//
-		// Если не нашли, то выбрасываем весь оставшийся буфер (то есть переходим
-		// к ожиданию данных от клиента)
-		//
-		else
-		{
-			memcached_statsAddRead (_config, tbuf_len (_rbuf));
-			tbuf_ltrim (_rbuf, tbuf_len (_rbuf));
-		}
-
-		//
-		// Пишем в ответ клиенту, что сервер его не понял, но соединение не
-		// закрываем и переходим к попытке повторного разбора данных с новой
-		// строки или ожиданию данных от клиента
-		//
-		memcached_parseError (&param, _wbuf);
+		memcached_statsAddRead (_config, (int)(pp - (char*)_rbuf->ptr));
+		tbuf_ltrim (_rbuf, (int)(pp - (char*)_rbuf->ptr));
 	}
 
 	return 1;
