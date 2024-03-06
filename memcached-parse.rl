@@ -26,6 +26,11 @@ static const char g_CRLF[] = CRLF;
 /** @}*/
 
 /**
+ * @brief Длина строки CRLF
+ */
+#define g_CRLF_LEN (sizeof (g_CRLF) - 1)
+
+/**
  * @brief Конструктор набора параметров команды
  */
 static void
@@ -142,8 +147,8 @@ memcached_dispatch (const struct MC_Config* _config, int _fd, struct tbuf* _rbuf
 	//
 	// Параметры выполняемой команды
 	//
-	struct MC_Param params;
-	memcached_paramInit (&params);
+	struct MC_Param param;
+	memcached_paramInit (&param);
 
 	say_debug ("%s, %s'", __func__, memcached_quote (p, (int)(pe - p)));
 
@@ -157,7 +162,7 @@ memcached_dispatch (const struct MC_Config* _config, int _fd, struct tbuf* _rbuf
 			//
 			// Запоминаем начало ключа
 			//
-			params.keys = p;
+			param.keys = p;
 
 			//
 			// Проматываем указатель так, чтобы он указывал на последний символ
@@ -172,7 +177,7 @@ memcached_dispatch (const struct MC_Config* _config, int _fd, struct tbuf* _rbuf
 			// Если вышли за границы буфера, то возвращаем указатель в начальное положение
 			//
 			if ((p + 1) == pe)
-				p = params.keys;
+				p = param.keys;
 		}
 
 		#
@@ -184,7 +189,7 @@ memcached_dispatch (const struct MC_Config* _config, int _fd, struct tbuf* _rbuf
 			//
 			// Запоминаем начало списка ключей, разделённых пробелами
 			//
-			params.keys = p;
+			param.keys = p;
 
 			//
 			// Проматываем указатель так, чтобы он указывал на последний символ
@@ -199,23 +204,12 @@ memcached_dispatch (const struct MC_Config* _config, int _fd, struct tbuf* _rbuf
 			// Если вышли за границы буфера, то возвращаем указатель в начальное положение
 			//
 			if ((p + 1) == pe)
-				p = params.keys;
+				p = param.keys;
 		}
 
 		action exptime
 		{
-			//
-			// Из memcached/protocol.txt (Expiration times)
-			//
-			// Время может быть задано либо как Unix Time (число секунд, начиная с
-			// 1 января 1970 года), либо как число секунд, начиная от текущего времени.
-			// Во втором случае число не может превышать 30 дней (60*60*24*30 секунд).
-			// Если число превышает заданное значение, то это означает, что время задано
-			// как Unux Time
-			//
-			params.exptime = memcached_natoq (mark, p);
-			if ((params.exptime > 0) && (params.exptime <= 60*60*24*30))
-				params.exptime += ev_now ();
+			param.exptime = memcached_natoq (mark, p);
 		}
 
 		action read
@@ -230,7 +224,7 @@ memcached_dispatch (const struct MC_Config* _config, int _fd, struct tbuf* _rbuf
 			//
 			// Пока не все указанные в команде данные прочитаны (+ \r\n)
 			//
-			while ((tbuf_len (_rbuf) - parsed) < (params.bytes + 2))
+			while ((tbuf_len (_rbuf) - parsed) < (param.bytes + g_CRLF_LEN))
 			{
 				//
 				// Загружаем данные в буфер (здесь память буфера может быть при необходимости
@@ -252,23 +246,29 @@ memcached_dispatch (const struct MC_Config* _config, int _fd, struct tbuf* _rbuf
 			pe = _rbuf->end;
 
 			//
-			// Если данные не завершаются \r\n, то завершаем обработку команды с ошибкой
+			// Если данные не завершаются \r\n, то завершаем обработку команды с
+			// ошибкой, но при этом обработку команд не завершаем, а учитываем
+			// прочитанные данные в статистике и выбрасываем весь буфер (то есть
+			// переходим к ожиданию данных от клиента)
 			//
-			if (strncmp ((char *)(p + params.bytes), g_CRLF, sizeof (g_CRLF) - 1) != 0)
+			if (strncmp ((char *)(p + param.bytes), g_CRLF, g_CRLF_LEN) != 0)
 			{
-				memcached_parseError (&params, _wbuf);
+				memcached_statsAddRead (_config, tbuf_len (_rbuf));
+				tbuf_ltrim (_rbuf, tbuf_len (_rbuf));
+
+				memcached_parseError (&param, _wbuf);
 				return 0;
 			}
 
 			//
 			// Данные команды
 			//
-			params.data = p;
+			param.data = p;
 
 			//
 			// Перематываем указатель за пределы прочитанных данных
 			//
-			p += params.bytes + 2;
+			p += param.bytes + g_CRLF_LEN;
 		}
 
 		action done
@@ -283,42 +283,42 @@ memcached_dispatch (const struct MC_Config* _config, int _fd, struct tbuf* _rbuf
 		key       = printable >kmark;
 		keys      = printable >ksmark;
 		exptime   = digit+ >{ mark = p; } %exptime;
-		uflags    = digit+ >{ mark = p; } %{ params.uflags = memcached_natoq (mark, p); };
-		bytes     = digit+ >{ mark = p; } %{ params.bytes = memcached_natoq (mark, p); };
-		value     = digit+ >{ mark = p; } %{ params.value = memcached_natoq (mark, p); };
-		sid       = digit+ >{ mark = p; } %{ params.sid = memcached_natoq (mark, p); };
+		uflags    = digit+ >{ mark = p; } %{ param.uflags = memcached_natoq (mark, p); };
+		bytes     = digit+ >{ mark = p; } %{ param.bytes = memcached_natoq (mark, p); };
+		value     = digit+ >{ mark = p; } %{ param.value = memcached_natoq (mark, p); };
+		sid       = digit+ >{ mark = p; } %{ param.sid = memcached_natoq (mark, p); };
 		eol       = "\r\n" @{ ++p; };
 		spc       = " "+;
-		noreply   = (spc "noreply"i %{ params.noreply = true; })?;
+		noreply   = (spc "noreply"i %{ param.noreply = true; })?;
 		store     = spc key spc uflags spc exptime spc bytes noreply spc? eol;
 		store_cas = spc key spc uflags spc exptime spc bytes spc value noreply spc? eol;
 
 		#
 		# Стандартные команды протокола Memcached
 		#
-		set       = "set"i store @read @done @{ memcached_set (_config, &params, _wbuf); };
-		add       = "add"i store @read @done @{ memcached_add (_config, &params, _wbuf); };
-		replace   = "replace"i store @read @done @{ memcached_replace (_config, &params, _wbuf); };
-		cas       = "cas"i store_cas @read @done @{ memcached_cas (_config, &params, _wbuf); };
-		append    = "append"i store @read @done @{ memcached_append (_config, &params, 1, _wbuf); };
-		prepend   = "prepend"i store @read @done @{ memcached_append (_config, &params, -1, _wbuf); };
-		incr      = "incr"i spc key spc value noreply spc? eol @done @{ memcached_inc (_config, &params, 1, _wbuf); };
-		decr      = "decr"i spc key spc value noreply spc? eol @done @{ memcached_inc (_config, &params, -1, _wbuf); };
-		touch     = "touch"i spc key spc exptime noreply spc? eol @done @{ memcached_touch (_config, &params, _wbuf); };
-		del       = "delete"i spc key noreply spc? eol @done @{ memcached_del (_config, &params, _wbuf); };
-		get       = "get"i spc keys spc? eol @done @{ memcached_get (_config, &params, 1, _wbuf); };
-		gets      = "gets"i spc keys spc? eol @done @{ memcached_get (_config, &params, -1, _wbuf); };
-		gat       = "gat"i spc exptime spc keys spc? eol @done @{ memcached_gat (_config, &params, 1, _wbuf); };
-		gats      = "gats"i spc exptime spc keys spc? eol @done @{ memcached_gat (_config, &params, -1, _wbuf); };
-		flush_all = "flush_all"i spc sid noreply spc? eol @done @{ memcached_flushAll (_config, &params, _wbuf); };
-		stats     = "stats"i eol @done @{ memcached_stats (_config, &params, _wbuf); };
-		version   = "version"i eol @done @{ memcached_version (_config, &params, _wbuf); };
+		set       = "set"i store @read @done @{ memcached_set (_config, &param, _wbuf); };
+		add       = "add"i store @read @done @{ memcached_add (_config, &param, _wbuf); };
+		replace   = "replace"i store @read @done @{ memcached_replace (_config, &param, _wbuf); };
+		cas       = "cas"i store_cas @read @done @{ memcached_cas (_config, &param, _wbuf); };
+		append    = "append"i store @read @done @{ memcached_append (_config, &param, 1, _wbuf); };
+		prepend   = "prepend"i store @read @done @{ memcached_append (_config, &param, -1, _wbuf); };
+		incr      = "incr"i spc key spc value noreply spc? eol @done @{ memcached_inc (_config, &param, 1, _wbuf); };
+		decr      = "decr"i spc key spc value noreply spc? eol @done @{ memcached_inc (_config, &param, -1, _wbuf); };
+		touch     = "touch"i spc key spc exptime noreply spc? eol @done @{ memcached_touch (_config, &param, _wbuf); };
+		del       = "delete"i spc key noreply spc? eol @done @{ memcached_del (_config, &param, _wbuf); };
+		get       = "get"i spc keys spc? eol @done @{ memcached_get (_config, &param, 1, _wbuf); };
+		gets      = "gets"i spc keys spc? eol @done @{ memcached_get (_config, &param, -1, _wbuf); };
+		gat       = "gat"i spc exptime spc keys spc? eol @done @{ memcached_gat (_config, &param, 1, _wbuf); };
+		gats      = "gats"i spc exptime spc keys spc? eol @done @{ memcached_gat (_config, &param, -1, _wbuf); };
+		flush_all = "flush_all"i spc sid noreply spc? eol @done @{ memcached_flushAll (_config, &param, _wbuf); };
+		stats     = "stats"i eol @done @{ memcached_stats (_config, &param, _wbuf); };
+		version   = "version"i eol @done @{ memcached_version (_config, &param, _wbuf); };
 		quit      = "quit"i eol @done @{ return -1; };
 
 		#
 		# Внутренняя команда. Только для использования в тестах
 		#
-		getsid = "getsid"i spc sid spc keys spc? eol @done @{ memcached_getsid (_config, &params, _wbuf); };
+		getsid = "getsid"i spc sid spc keys spc? eol @done @{ memcached_getsid (_config, &param, _wbuf); };
 
 		main := set       |
 				add       |
@@ -344,11 +344,59 @@ memcached_dispatch (const struct MC_Config* _config, int _fd, struct tbuf* _rbuf
 	%%write init;
 	%%write exec;
 
+	//
+	// Если возникла проблема с обработкой входного потока
+	//
 	if (!done)
 	{
-		say_debug ("%s: parse failed at: '%s'", __func__, memcached_quote (p, (int)(pe - p)));
-		MC_ADD_IOV_LIT_NR (params.noreply, g_CLIENT_ERROR, _wbuf);
-		return -1;
+		//
+		// Выбрасываем из буфера данные до точки, в которой возникла ошибка
+		//
+		memcached_statsAddRead (_config, p - (char*)_rbuf->ptr);
+		tbuf_ltrim (_rbuf, p - (char*)_rbuf->ptr);
+
+		//
+		// Выводим предупреждение в лог с места, в котором не удалось разобрать
+		// данные, и до конца буфера
+		//
+		say_warn ("%s: parse failed at: '%s'", __func__, memcached_quote (_rbuf->ptr, tbuf_len (_rbuf)));
+
+		//
+		// Пытаемся найти в оставшихся в буфере данных CRLF выбрасывая из буфера
+		// по одному символу
+		//
+		while ((tbuf_len (_rbuf) >= g_CRLF_LEN) && (strncmp (_rbuf->ptr, g_CRLF, g_CRLF_LEN) != 0))
+		{
+			memcached_statsAddRead (_config, 1);
+			tbuf_ltrim (_rbuf, 1);
+		}
+
+		//
+		// Если нашли, то выбрасываем только оставшийся в буфере CRLF (то есть
+		// вместе с предыдущим поиском по сути выбрасываем строку, в которой
+		// была найдена ошибка)
+		//
+		if (tbuf_len (_rbuf) >= g_CRLF_LEN)
+		{
+			memcached_statsAddRead (_config, g_CRLF_LEN);
+			tbuf_ltrim (_rbuf, g_CRLF_LEN);
+		}
+		//
+		// Если не нашли, то выбрасываем весь оставшийся буфер (то есть переходим
+		// к ожиданию данных от клиента)
+		//
+		else
+		{
+			memcached_statsAddRead (_config, tbuf_len (_rbuf));
+			tbuf_ltrim (_rbuf, tbuf_len (_rbuf));
+		}
+
+		//
+		// Пишем в ответ клиенту, что сервер его не понял, но соединение не
+		// закрываем и переходим к попытке повторного разбора данных с новой
+		// строки или ожиданию данных от клиента
+		//
+		memcached_parseError (&param, _wbuf);
 	}
 
 	return 1;

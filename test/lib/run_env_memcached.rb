@@ -172,7 +172,6 @@ def test_basic
 			s.write("add #{key} 0 0 #{value.length}\r\n")
 			s.write("#{value}\r\n")
 		end
-
 		s.write("quit\r\n")
 		s.flush
 
@@ -201,7 +200,6 @@ def test_basic
 			s.write("replace #{key} 0 0 #{value.length}\r\n")
 			s.write("#{value}\r\n")
 		end
-
 		s.write("quit\r\n")
 		s.flush
 
@@ -222,7 +220,6 @@ def test_basic
 			s.write("append #{key} 0 0 #{value.length}\r\n")
 			s.write("#{value}\r\n")
 		end
-
 		s.write("quit\r\n")
 		s.flush
 
@@ -243,7 +240,6 @@ def test_basic
 			s.write("prepend #{key} 0 0 #{value.length}\r\n")
 			s.write("#{value}\r\n")
 		end
-
 		s.write("quit\r\n")
 		s.flush
 
@@ -266,7 +262,6 @@ def test_basic
 			s.write("cas #{key} 0 0 #{value.length} 4\r\n")
 			s.write("#{value}\r\n")
 		end
-
 		s.write("quit\r\n")
 		s.flush
 
@@ -284,7 +279,6 @@ def test_basic
 		$keys.each_key do |key|
 			s.write("incr #{key} 15\r\n")
 		end
-
 		s.write("quit\r\n")
 		s.flush
 
@@ -302,7 +296,6 @@ def test_basic
 		$keys.each_key do |key|
 			s.write("decr #{key} 20\r\n")
 		end
-
 		s.write("quit\r\n")
 		s.flush
 
@@ -320,7 +313,6 @@ def test_basic
 		$keys.each_key do |key|
 			s.write("delete #{key}\r\n")
 		end
-
 		s.write("quit\r\n")
 		s.flush
 
