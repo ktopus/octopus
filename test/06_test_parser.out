@@ -269,74 +269,87 @@ p06['info']['shards'][3]['peers'] = ["p04", "p06", "p02"]
 p06['info']['shards'][3]['proxy'] = UPDATE
 p06['info']['shards'][3]['proxy_to'] = p04/127.0.0.1:23043
 
-!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-! Проверка корректной обработки ошибок разбора команд !
-!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+! Проверка корректной работы парсера команд !
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 STORED
 ERROR
 ERROR
-VALUE key_2 0 11
+VALUE key_2 100 11
 value 11211
 END
 ERROR
 ERROR
-VALUE key_2 0 11
+VALUE key_2 100 11
 value 11211
 END
 ERROR
 ERROR
-VALUE key_2 0 11
+VALUE key_2 100 11
 value 11211
 END
 ERROR
 ERROR
-VALUE key_2 0 11
+VALUE key_2 100 11
 value 11211
 END
 ERROR
 ERROR
-VALUE key_2 0 11
+VALUE key_2 100 11
 value 11211
 END
 ERROR
 ERROR
-VALUE key_2 0 11
+VALUE key_2 100 11
 value 11211
 END
 ERROR
-VALUE key_2 0 11
+VALUE key_2 100 11
 value 11211
 END
 ERROR
-VALUE key_2 0 11
+VALUE key_2 100 11
 value 11211
 END
 ERROR
-VALUE key_2 0 11
+VALUE key_2 100 11
 value 11211
 END
 ERROR
-VALUE key_2 0 11
+VALUE key_2 100 11
 value 11211
 END
 ERROR
-VALUE key_2 0 11
+VALUE key_2 100 11
 value 11211
 END
 ERROR
-VALUE key_2 0 11
+VALUE key_2 100 11
 value 11211
 END
 ERROR
-VALUE key_2 0 11
+VALUE key_2 100 11
 value 11211
 END
 ERROR
-VALUE key_2 0 11
+VALUE key_2 100 11
 value 11211
 END
 ERROR
-VALUE key_2 0 11
+ERROR
+VALUE key_2 100 11
+value 11211
+END
+ERROR
+VALUE key_2 100 11
+value 11211
+END
+ERROR
+VALUE key_2 100 11
+value 11211
+END
+ERROR
+VALUE key_2 100 11
 value 11211
 END
 checking local data on 11211/0 ...
@@ -361,7 +374,7 @@ checking local data on 11212/2 ...
 END
 checking local data on 11212/2 done
 checking local data on 11212/3 ...
-VALUE key_2 0 11 1
+VALUE key_2 100 11 1
 value 11211
 END
 checking local data on 11212/3 done
@@ -387,7 +400,7 @@ checking local data on 11214/2 ...
 END
 checking local data on 11214/2 done
 checking local data on 11214/3 ...
-VALUE key_2 0 11 1
+VALUE key_2 100 11 1
 value 11211
 END
 checking local data on 11214/3 done
@@ -413,37 +426,37 @@ checking local data on 11216/2 ...
 END
 checking local data on 11216/2 done
 checking local data on 11216/3 ...
-VALUE key_2 0 11 1
+VALUE key_2 100 11 1
 value 11211
 END
 checking local data on 11216/3 done
 getting data from memcached 11211 ...
-VALUE key_2 0 11 1
+VALUE key_2 100 11 1
 value 11211
 END
 getting data from memcached 11211 done
 getting data from memcached 11212 ...
-VALUE key_2 0 11 1
+VALUE key_2 100 11 1
 value 11211
 END
 getting data from memcached 11212 done
 getting data from memcached 11213 ...
-VALUE key_2 0 11 1
+VALUE key_2 100 11 1
 value 11211
 END
 getting data from memcached 11213 done
 getting data from memcached 11214 ...
-VALUE key_2 0 11 1
+VALUE key_2 100 11 1
 value 11211
 END
 getting data from memcached 11214 done
 getting data from memcached 11215 ...
-VALUE key_2 0 11 1
+VALUE key_2 100 11 1
 value 11211
 END
 getting data from memcached 11215 done
 getting data from memcached 11216 ...
-VALUE key_2 0 11 1
+VALUE key_2 100 11 1
 value 11211
 END
 getting data from memcached 11216 done
@@ -571,10 +584,14 @@ Parse errors in p01/octopus.log
 ---/memcached/handler W> memcached_parseError: parse failed at: 'v[a]lue 11211\r\n' can't parse command
 ---/memcached/handler W> memcached_parseError: parse failed at: 'add key_1 0 0 7\r\nvalue 1[1]211\r\n' no CRLF found after given amount of bytes
 ---/memcached/handler W> memcached_parseError: parse failed at: 'add key_1 0 0 15\r\nvalue 11211\r\nge[t] key_1\r\n' no CRLF found after given amount of bytes
+---/memcached/handler W> memcached_parseError: parse failed at: 'add key_1 0 0 2097152\r\n[v]alue 11211\r\n' value size too large
 ---/memcached/handler W> memcached_parseError: parse failed at: 'inc[c] key_1 10\r\n' can't parse command
 ---/memcached/handler W> memcached_parseError: parse failed at: 'incr[c] key_1 10\r\n' can't parse command
 ---/memcached/handler W> memcached_parseError: parse failed at: 'inc[ ]key_1 10\r\n' can't parse command
 ---/memcached/handler W> memcached_parseError: parse failed at: 'incr key_1 1[a]bc\r\n' can't parse command
+---/memcached/handler W> memcached_parseError: parse failed at: 'incr key_1______________________________...[_]____ 10\r\n' key exceeded of 256 bytes size
+---/memcached/handler W> memcached_parseError: parse failed at: 'get key_1 key_1_________________________...[_]_____' key exceeded of 256 bytes size
+---/memcached/handler W> memcached_parseError: parse failed at: ' [k]ey_2\r\n' can't parse command
 ---/memcached/handler W> memcached_parseError: parse failed at: 'ver[i]son\r\n' can't parse command
 ---/memcached/handler W> memcached_parseError: parse failed at: '[w]ersion\r\n' can't parse command
 ---/memcached/handler W> memcached_parseError: parse failed at: 'versio[s]\r\n' can't parse command

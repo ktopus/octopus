@@ -249,13 +249,15 @@ void memcached_version (const struct MC_Config* _config, struct MC_Param* _param
 void memcached_getsid (const struct MC_Config* _config, struct MC_Param* _param, struct netmsg_head* _wbuf);
 
 /**
- * @brief Парсер и диспетчер команд
+ * @brief Разобрать и выполнить одну команду
+ *
+ * @return -1, если необходимо закрыть соединение с клиентом, 0, если
+ *         необходимо дождаться от клиента дополнительные данные и повторить
+ *         попытку разобрать и выполнить команду и 1, если команда так или
+ *         иначе разобрана и так или иначе выполнена
  *
  * Реализован в memcached-parse.rl с использованием Ragel
- *
- * В мультишардинговой конфигурации в эту функцию должна передаваться полная
- * конфигурация отдельного мемкеша.
  */
-int memcached_dispatch (const struct MC_Config* _config, int _fd, struct tbuf* _rbuf, struct netmsg_head* _wbuf);
+int memcached_dispatch (const struct MC_Config* _config, struct tbuf* _rbuf, struct netmsg_head* _wbuf);
 
 #endif /* __MEMCACHED_H */

@@ -7,6 +7,7 @@
  */
 #include <config.h>
 
+#include <ctype.h>
 #include <stdlib.h>
 
 #include <iproto.h>
@@ -1146,7 +1147,7 @@ memcached_keynext (char** _keys)
 	//
 	// От начала ключа ищем первый пробельный символ
 	//
-	for (p = r; (*p != ' ') && (*p != '\r') && (*p != '\n'); ++p)
+	for (p = r; !isblank (*p) && (*p != '\r') && (*p != '\n'); ++p)
 		;
 
 	//
@@ -1157,7 +1158,7 @@ memcached_keynext (char** _keys)
 	//
 	// Проматываем все пробелы после ключа
 	//
-	while (*p == ' ')
+	while (isblank (*p))
 		++p;
 
 	//
@@ -4943,16 +4944,19 @@ memcached_handler (va_list _ap)
 
 	@try
 	{
+		int batch_count = 0;
 		for (;;)
 		{
 			int p;
 			int r;
-			int batch_count = 0;
 
 			//
 			// Ждём данные от пользователя
 			//
-			if (fiber_recv (fd, &rbuf) <= 0)
+			// FIXME: установить таймаут ожидания, пока прибит гвоздями в
+			//        5 секунд
+			//
+			if (fiber_recv (fd, &rbuf, 5.0) <= 0)
 				break;
 
 			//
@@ -4980,22 +4984,16 @@ memcached_handler (va_list _ap)
 				p = -1;
 			}
 			//
-			// Иначе разбираем и выполняем команды из буфера
+			// Иначе пытаемся разбрать и выполнить очередную команду из буфера
 			//
 			else
 			{
-				p = memcached_dispatch (config, fd, &rbuf, &wbuf);
+				p = memcached_dispatch (config, &rbuf, &wbuf);
 			}
 
 			//
-			// Не удалось разобрать ни одной команды, переходим к ожиданию
-			// данных от пользователя
-			//
-			if ((p == 0) && (batch_count == 0))
-				continue;
-
-			//
-			// Команда разобрана и успешно или не успешно, но выполнена
+			// Команда так или иначе разобрана и успешно или не успешно, но
+			// выполнена
 			//
 			if (p > 0)
 			{
@@ -5003,27 +5001,37 @@ memcached_handler (va_list _ap)
 
 				//
 				// Осталось какое-то количество данных от пользователя и число
-				// команд в пакете меньше 20
+				// команд в пакете меньше 20, переходим к продолжению разбора
+				// того, что есть в буфере
 				//
 				if ((tbuf_len (&rbuf) > 0) && (batch_count < 20))
 					goto dispatch;
 			}
 
 			//
-			// Если закончились команды или превышен лимит на количество
-			// выполненных за раз команд то отправляем результат пользователю,
-			// а пока он отправляется даём поработать другим нитям инстанса
+			// Если парсер запросил дополнительные данные и клиенту нечего
+			// отправлять, то идём на ожидание данных от клиента. Иначе надо
+			// отправить клиенту уже набранные данные
 			//
-			memcached_statsAddWritten (config, wbuf.bytes);
-			r = fiber_writev (fd, &wbuf);
-			if (r < 0)
+			if ((p == 0) && (wbuf.bytes == 0))
+				continue;
+
+			//
+			// Если есть что отправлять клиенту
+			//
+			if (wbuf.bytes > 0)
 			{
-				say_debug ("%s, flush_output failed, closing connection", __func__);
-				break;
+				memcached_statsAddWritten (config, wbuf.bytes);
+				r = fiber_writev (fd, &wbuf);
+				if (r < 0)
+				{
+					say_debug ("%s, flush_output failed, closing connection", __func__);
+					break;
+				}
 			}
 
 			//
-			// Если команду разобрать не удалось
+			// Если пришёл признак принудительного закрытия соединения
 			//
 			if (p < 0)
 			{
@@ -5032,21 +5040,21 @@ memcached_handler (va_list _ap)
 			}
 
 			//
+			// Сбрасываем счётчик разобранных команд
+			//
+			batch_count = 0;
+
+			//
 			// Чистим память от накопившегося мусора
 			//
 			netmsg_pool_ctx_gc (wbuf.ctx);
 			fiber_gc ();
 
 			//
-			// Если последняя команда была успешно выполнена и ещё не все данные
-			// от пользователя разобраны, то продолжаем разбор входного буфера,
-			// иначе ожидаем ввод пользователя
+			// Если в буфере ещё остались данные, то переходим на их разбор
 			//
-			if ((p == 1) && (tbuf_len (&rbuf) > 0))
-			{
-				batch_count = 0;
+			if (tbuf_len (&rbuf) > 0)
 				goto dispatch;
-			}
 
 			//
 			// Чтобы избежать блокировки работы сервера постоянными запросами
@@ -5086,7 +5094,7 @@ memcached_handler (va_list _ap)
 	}
 	@catch (id)
 	{
-		say_warn ("%s:%s", __func__, "unknown error");
+		say_syswarn ("%s", __func__);
 	}
 	@finally
 	{
