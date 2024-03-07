@@ -5078,11 +5078,11 @@ memcached_handler (va_list _ap)
 				continue;
 
 			//
-			// Пока есть что отправлять клиенту
+			// Если есть что отправлять клиенту
 			//
-			memcached_statsAddWritten (config, wbuf.bytes);
-			while (wbuf.bytes > 0)
+			if (wbuf.bytes > 0)
 			{
+				memcached_statsAddWritten (config, wbuf.bytes);
 				if (fiber_writev (fd, &wbuf) < 0)
 				{
 					say_debug ("%s, flush_output failed, closing connection", __func__);
