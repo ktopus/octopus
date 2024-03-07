@@ -1261,7 +1261,7 @@ fiber_writev (int _fd, struct netmsg_head* _wbuf)
 			}
 
 			say_syserror ("%s: write", __func__);
-			break;
+			return r;
 		}
 
 		done += r;
