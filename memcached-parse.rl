@@ -14,6 +14,7 @@
 #include <tbuf.h>
 #include <net_io.h>
 #include <say.h>
+#include <log_io_xlog.h>
 
 #include "memcached.h"
 
@@ -158,7 +159,7 @@ memcached_quote (char* _out, const char* _p, int _len)
 
 /**
  * @brief Вывести в лог сообщение об ошибке, обрезать буфер и передать
- *        клиенту соответствующий код
+ *        клиенту соответствующий код и сообщение
  */
 static void
 memcached_parseError (const struct MC_Config* _config, struct tbuf* _buf,
@@ -179,13 +180,19 @@ memcached_parseError (const struct MC_Config* _config, struct tbuf* _buf,
 	assert (_e <= (char*)_buf->end);
 
 	//
+	// Сообщение об ошибке
+	//
+	struct tbuf msg = TBUF (NULL, 0, fiber->pool);
+	tbuf_printf (&msg, "parse failed at: '%s[%s]%s' %s",
+				 memcached_quote (prefix, _b, (int)(_p - _b)),
+				 (_p       < _e) ? memcached_quote (errorm, _p, 1) : "",
+				 ((_p + 1) < _e) ? memcached_quote (suffix, _p + 1, (int)(_e - (_p + 1))) : "",
+				 _msg);
+
+	//
 	// Выводим сообщение об ошибке в лог
 	//
-	say_warn ("%s: parse failed at: '%s[%s]%s' %s", __func__,
-			  memcached_quote (prefix, _b, (int)(_p - _b)),
-			  (_p       < _e) ? memcached_quote (errorm, _p, 1) : "",
-			  ((_p + 1) < _e) ? memcached_quote (suffix, _p + 1, (int)(_e - (_p + 1))) : "",
-			  _msg);
+	say_warn ("%s: %.*s", __func__, tbuf_len (&msg), (char*)msg.ptr);
 
 	//
 	// Выбрасываем из буфера данные до точки, с которой можно попытаться
@@ -197,7 +204,14 @@ memcached_parseError (const struct MC_Config* _config, struct tbuf* _buf,
 	//
 	// Отдаём сообщение клиенту
 	//
-	MC_ADD_IOV_LIT_NR (_param->noreply, g_ERROR, _wbuf);
+	if (!_param->noreply)
+	{
+		struct tbuf out = TBUF (NULL, 0, fiber->pool);
+		tbuf_printf (&out, "%.*s: %.*s"CRLF,
+					 (int)(sizeof (g_ERROR) - 1 - g_CRLF_LEN), g_ERROR,
+					 tbuf_len (&msg), (char*)msg.ptr);
+		net_add_iov (_wbuf, out.ptr, tbuf_len (&out));
+	}
 }
 
 %%machine memcached;
@@ -280,7 +294,7 @@ memcached_dispatch (const struct MC_Config* _config, struct tbuf* _rbuf,
 					// отправляем соответствующий код клиенту
 					//
 					memcached_parseError (_config, _rbuf, &param, _wbuf, _rbuf->ptr, p, pe,
-										  "key exceeded of 256 bytes size");
+										  "key size exceeded limit of 256 bytes");
 					return 1;
 				}
 			}
@@ -334,7 +348,7 @@ memcached_dispatch (const struct MC_Config* _config, struct tbuf* _rbuf,
 					// отправляем соответствующий код клиенту
 					//
 					memcached_parseError (_config, _rbuf, &param, _wbuf, _rbuf->ptr, p, pe,
-										  "key exceeded of 256 bytes size");
+										  "key size exceeded limit of 256 bytes");
 					return 1;
 				}
 			}
@@ -347,13 +361,65 @@ memcached_dispatch (const struct MC_Config* _config, struct tbuf* _rbuf,
 				return 0;
 		}
 
-		action exptime
+		action uflags
 		{
-			param.exptime = memcached_natoq (mark, p);
+			if (!memcached_na2u16 (mark, p, &param.uflags))
+			{
+				//
+				// Пытаемся найти CRLF от текущего места (ошибки) и до конца
+				// буфера
+				//
+				pe = memcached_find_CRLF (p, pe);
+
+				//
+				// Выводим сообщение об ошибке в лог, обрезаем буфер и
+				// отправляем соответствующий код клиенту
+				//
+				memcached_parseError (_config, _rbuf, &param, _wbuf, _rbuf->ptr, p, pe,
+									  "uflags exceeded limit of u16 type");
+				return 1;
+			}
 		}
 
-		action read
+		action exptime
 		{
+			if (!memcached_na2u32 (mark, p, &param.exptime))
+			{
+				//
+				// Пытаемся найти CRLF от текущего места (ошибки) и до конца
+				// буфера
+				//
+				pe = memcached_find_CRLF (p, pe);
+
+				//
+				// Выводим сообщение об ошибке в лог, обрезаем буфер и
+				// отправляем соответствующий код клиенту
+				//
+				memcached_parseError (_config, _rbuf, &param, _wbuf, _rbuf->ptr, p, pe,
+									  "exptime exceeded limit of u32 type");
+				return 1;
+			}
+		}
+
+		action bytes
+		{
+			if (!memcached_na2u32 (mark, p, &param.bytes))
+			{
+				//
+				// Пытаемся найти CRLF от текущего места (ошибки) и до конца
+				// буфера
+				//
+				pe = memcached_find_CRLF (p, pe);
+
+				//
+				// Выводим сообщение об ошибке в лог, обрезаем буфер и
+				// отправляем соответствующий код клиенту
+				//
+				memcached_parseError (_config, _rbuf, &param, _wbuf, _rbuf->ptr, p, pe,
+									  "value size exceeded limit of u64 type");
+				return 1;
+			}
+
 			//
 			// Проверяем размер данных в param.bytes
 			//
@@ -373,7 +439,70 @@ memcached_dispatch (const struct MC_Config* _config, struct tbuf* _rbuf,
 									  "value size too large");
 				return 1;
 			}
+		}
 
+		action value
+		{
+			if (!memcached_na2u64 (mark, p, &param.value))
+			{
+				//
+				// Пытаемся найти CRLF от текущего места (ошибки) и до конца
+				// буфера
+				//
+				pe = memcached_find_CRLF (p, pe);
+
+				//
+				// Выводим сообщение об ошибке в лог, обрезаем буфер и
+				// отправляем соответствующий код клиенту
+				//
+				memcached_parseError (_config, _rbuf, &param, _wbuf, _rbuf->ptr, p, pe,
+									  "value exceeded limit of u64 type");
+				return 1;
+			}
+		}
+
+		action sid
+		{
+			if (!memcached_na2u16 (mark, p, &param.sid))
+			{
+				//
+				// Пытаемся найти CRLF от текущего места (ошибки) и до конца
+				// буфера
+				//
+				pe = memcached_find_CRLF (p, pe);
+
+				//
+				// Выводим сообщение об ошибке в лог, обрезаем буфер и
+				// отправляем соответствующий код клиенту
+				//
+				memcached_parseError (_config, _rbuf, &param, _wbuf, _rbuf->ptr, p, pe,
+									  "sid exceeded limit of u16 type");
+				return 1;
+			}
+
+			//
+			// Проверяем ограничение на количество шардов
+			//
+			if (param.sid >= MAX_SHARDS)
+			{
+				//
+				// Пытаемся найти CRLF от текущего места (ошибки) и до конца
+				// буфера
+				//
+				pe = memcached_find_CRLF (p, pe);
+
+				//
+				// Выводим сообщение об ошибке в лог, обрезаем буфер и
+				// отправляем соответствующий код клиенту
+				//
+				memcached_parseError (_config, _rbuf, &param, _wbuf, _rbuf->ptr, p, pe,
+									  "sid value too large");
+				return 1;
+			}
+		}
+
+		action read
+		{
 			//
 			// Если в буфере недостаточно данных, то запрашиваем дополнительные
 			// данные
@@ -418,11 +547,11 @@ memcached_dispatch (const struct MC_Config* _config, struct tbuf* _rbuf,
 		printable = [^ \t\r\n];
 		key       = printable >kmark;
 		keys      = printable >ksmark;
+		uflags    = digit+ >{ mark = p; } %uflags;
 		exptime   = digit+ >{ mark = p; } %exptime;
-		uflags    = digit+ >{ mark = p; } %{ param.uflags = memcached_natoq (mark, p); };
-		bytes     = digit+ >{ mark = p; } %{ param.bytes = memcached_natoq (mark, p); };
-		value     = digit+ >{ mark = p; } %{ param.value = memcached_natoq (mark, p); };
-		sid       = digit+ >{ mark = p; } %{ param.sid = memcached_natoq (mark, p); };
+		bytes     = digit+ >{ mark = p; } %bytes;
+		value     = digit+ >{ mark = p; } %value;
+		sid       = digit+ >{ mark = p; } %sid;
 		eol       = "\r\n" @{ ++p; };
 		spc       = [ \t]+;
 		noreply   = (spc "noreply"i %{ param.noreply = true; })?;
@@ -502,7 +631,7 @@ memcached_dispatch (const struct MC_Config* _config, struct tbuf* _rbuf,
 		// соответствующий код клиенту
 		//
 		memcached_parseError (_config, _rbuf, &param, _wbuf, _rbuf->ptr, p, pe,
-							  "can't parse command");
+							  "can't parse command due sytax error");
 	}
 
 	return 1;

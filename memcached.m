@@ -8,6 +8,7 @@
 #include <config.h>
 
 #include <ctype.h>
+#include <math.h>
 #include <stdlib.h>
 
 #include <iproto.h>
@@ -303,6 +304,9 @@ struct MC_Object
 {
 	/**
 	 * @brief Время, после которого значение можно удалить
+	 *
+	 * FIXME: не слишком ли маленькое значение, может лучше u64? Правда это
+	 *        нарушит совместимость с предыдущим кодом.
 	 */
 	u32 exptime;
 
@@ -796,14 +800,14 @@ mc_o_construct (struct tbuf* _out, const char* _key, u16 _uflags, u16 _mflags,
 		// в конфигурации значение
 		//
 		if ((_exptime == 0) && (cfg.memcached_expire_force > 0))
-			_exptime = ev_now () + cfg.memcached_expire_force*24*60*60;
+			_exptime = (u32)floor (ev_now () + cfg.memcached_expire_force*24*60*60);
 
 		//
 		// Если время задано, но оно меньше 30 дней, то считаем его заданным
 		// относительно текущего времени и преобразуем в абсолютное
 		//
 		if ((_exptime > 0) && _exptime < 30*24*60*60)
-			_exptime += ev_now ();
+			_exptime += (u32)floor (ev_now ());
 	}
 
 	//
@@ -1350,14 +1354,53 @@ memcached_dtor (struct tnt_object* _o, struct index_node* _n, void* _arg _unused
 	return _n;
 }
 
-u64
-memcached_natoq (const char* _start, const char* _end)
+/**
+ * @brief Функция приращения числа @a _vinc на величину @a _v с контролем
+ *        переполнения
+ *
+ * Делаем отдельную функцию, так как add_overflow в случае ошибки корёжит
+ * результат из-за особенностей реализации.
+ */
+static inline bool
+memcached_inc_u64 (u64* _vinc, u64 _v)
 {
-	u64 num = 0;
-	while (_start < _end)
-		num = num*10 + (*_start++ - '0');
-	return num;
+	assert (_vinc);
+
+	u64 value = *_vinc;
+	if (__builtin_add_overflow (value, _v, &value))
+		return false;
+
+	*_vinc = value;
+	return true;
 }
+
+/**
+ * @brief Шаблон функции преобразования строки в беззнаковое число заданного
+ *        типа с контролем переполнения
+ */
+#define MEMCACHED_NA2U_TEMPLATE(_name, _type)                                  \
+	bool                                                                       \
+	_name (const char* _start, const char* _end, _type* _out)                  \
+	{                                                                          \
+		_type result = 0;                                                      \
+		while (_start < _end)                                                  \
+		{                                                                      \
+			_type m10 = result;                                                \
+			for (int i = 0; i < 9; ++i)                                        \
+			{                                                                  \
+				if (__builtin_add_overflow (m10, result, &m10))                \
+					return false;                                              \
+			}                                                                  \
+			if (__builtin_add_overflow (m10, (u16)(*_start++ - '0'), &result)) \
+				return false;                                                  \
+		}                                                                      \
+		*_out = result;                                                        \
+		return true;                                                           \
+	}
+
+MEMCACHED_NA2U_TEMPLATE (memcached_na2u16, u16)
+MEMCACHED_NA2U_TEMPLATE (memcached_na2u32, u32)
+MEMCACHED_NA2U_TEMPLATE (memcached_na2u64, u64)
 
 void
 memcached_statsAddRead (const struct MC_Config* _config, u64 _bytes)
@@ -4451,13 +4494,31 @@ memcached_inc (const struct MC_Config* _config, struct MC_Param* _param, i8 _sig
 		{
 			values[i] = TBUF (NULL, 0, fiber->pool);
 
-			u64 value = memcached_natoq (mc_o_val (oos[i]), mc_o_val (oos[i]) + oos[i]->vlen);
+			u64 value;
+			if (!memcached_na2u64 (mc_o_val (oos[i]), mc_o_val (oos[i]) + oos[i]->vlen, &value))
+			{
+				say_warn ("%s: can't convert value %.*s into u64 type due result overflow",
+						  __func__, (int)oos[i]->vlen, mc_o_val (oos[i]));
+				MC_ADD_IOV_LIT_NR (_param->noreply, g_CLIENT_ERROR, _wbuf);
+				return;
+			}
+
 			if (_sign > 0)
 			{
-				value += _param->value;
+				if (!memcached_inc_u64 (&value, _param->value))
+				{
+					say_warn ("%s: can't add %"PRIu64" to %"PRIu64" due result overflow",
+							  __func__, _param->value, value);
+					MC_ADD_IOV_LIT_NR (_param->noreply, g_CLIENT_ERROR, _wbuf);
+					return;
+				}
 			}
 			else
 			{
+				//
+				// Из-за контроля исходных данных здесь переполнения быть не
+				// может, поэтому обходимся обычными операторами
+				//
 				if (_param->value > value)
 					value = 0;
 				else
@@ -4947,17 +5008,14 @@ memcached_handler (va_list _ap)
 		int batch_count = 0;
 		for (;;)
 		{
-			int p;
-			int r;
-
 			//
 			// Ждём данные от пользователя
 			//
-			// FIXME: установить таймаут ожидания, пока прибит гвоздями в
-			//        5 секунд
-			//
-			if (fiber_recv (fd, &rbuf, 5.0) <= 0)
+			if (fiber_recv (fd, &rbuf, cfg.memcached_client_timeout) <= 0)
+			{
+				say_debug ("%s, timeout or cancel, closing connection", __func__);
 				break;
+			}
 
 			//
 			// Проверяем закрытие соединения по Ctrl-D
@@ -4978,8 +5036,10 @@ memcached_handler (va_list _ap)
 			// нужно клиентов обламывать, так как шардирование может работать
 			// некорректно
 			//
+			int p = 0;
 			if (config->read_only)
 			{
+				say_warn ("%s: connection closed due configuration is read_only", __func__);
 				MC_ADD_IOV_LIT_NR (false, g_SERVER_ERROR, &wbuf);
 				p = -1;
 			}
@@ -4992,8 +5052,9 @@ memcached_handler (va_list _ap)
 			}
 
 			//
-			// Команда так или иначе разобрана и успешно или не успешно, но
-			// выполнена
+			// Команда так или иначе разобрана и успешно или не успешно,
+			// но выполнена, результаты, если есть, для отправки клиенту
+			// подготовлены
 			//
 			if (p > 0)
 			{
@@ -5010,25 +5071,29 @@ memcached_handler (va_list _ap)
 
 			//
 			// Если парсер запросил дополнительные данные и клиенту нечего
-			// отправлять, то идём на ожидание данных от клиента. Иначе надо
-			// отправить клиенту уже набранные данные
+			// отправлять, то идём на ожидание данных от клиента. Иначе
+			// сначала надо отправить клиенту уже набранные данные
 			//
 			if ((p == 0) && (wbuf.bytes == 0))
 				continue;
 
 			//
-			// Если есть что отправлять клиенту
+			// Пока есть что отправлять клиенту
 			//
-			if (wbuf.bytes > 0)
+			memcached_statsAddWritten (config, wbuf.bytes);
+			while (wbuf.bytes > 0)
 			{
-				memcached_statsAddWritten (config, wbuf.bytes);
-				r = fiber_writev (fd, &wbuf);
-				if (r < 0)
+				if (fiber_writev (fd, &wbuf) < 0)
 				{
 					say_debug ("%s, flush_output failed, closing connection", __func__);
 					break;
 				}
 			}
+
+			//
+			// Данные клиенту отправлены, сбрасываем счётчик разобранных команд
+			//
+			batch_count = 0;
 
 			//
 			// Если пришёл признак принудительного закрытия соединения
@@ -5038,11 +5103,6 @@ memcached_handler (va_list _ap)
 				say_debug ("%s, negative dispatch, closing connection", __func__);
 				break;
 			}
-
-			//
-			// Сбрасываем счётчик разобранных команд
-			//
-			batch_count = 0;
 
 			//
 			// Чистим память от накопившегося мусора
@@ -5058,15 +5118,21 @@ memcached_handler (va_list _ap)
 
 			//
 			// Чтобы избежать блокировки работы сервера постоянными запросами
-			// (типа get/gets, которые могут выполняться только к локальным
-			// шардам без передачи управления другим нитям) вводим принудительную
-			// передачу управления после обработки каждого блока команд до
-			// появления данных на сокете или его готовности для записи
+			// от клиента (типа get/gets, которые могут выполняться только к
+			// локальным шардам без передачи управления другим нитям) вводим
+			// принудительную передачу управления циклу обработки событий после
+			// обработки каждого блока команд
+			//
+			// Здесь, в том числе, выполняется реальная отправка данных клиенту,
+			// а не только их запись в буфер
 			//
 			@try
 			{
-				if (fiber_io_ready (fd, EV_READ|EV_WRITE, 0) < 0)
+				if (fiber_io_ready (fd, EV_READ|EV_WRITE, cfg.memcached_client_timeout) <= 0)
+				{
+					say_debug ("%s, timeout or cancel, closing connection", __func__);
 					break;
+				}
 			}
 			@catch (id w)
 			{

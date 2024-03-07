@@ -9,6 +9,11 @@
 memcached_iproto_timeout = 0.5, rw
 
 #
+# Таймаут ожидания запроса и/или данных от клиента
+#
+memcached_client_timeout = 1.0, rw
+
+#
 # Блокировка удаления данных по истечению времени жизни
 #
 memcached_no_expire = 0, rw

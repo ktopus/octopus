@@ -31,13 +31,58 @@ TCPSocket.open(0, instance) do |s|
 	#
 	# Устанавливаем начальное значение для ключа key_2, чтобы видеть корректное
 	# восстановление парсера после ошибок. Заодно проверяем как парсер реагирует
-	# на разрыв команды
+	# на разрыв команды, большие и маленькие буквы и разные пробельные символы
 	#
 	s.write(" \t aDd \t key_2 \t 10")
 	s.flush
 	sleep 1
 	s.write("0 0 #{value.length}\r\n")
 	s.write("#{value}\r\n")
+	s.write("get key_2\r\n")
+
+	#
+	# Проверяем превышение флагами пользователя лимита для 16-разрядных чисел.
+	# проверяем для двух типов переполнения, на единицу и на разряд
+	#
+	# После каждой ошибки проверяем нормальную отработку корректной команды
+	#
+	s.write("add key_1 65536 0 #{value.length}\r\n")
+	s.write("#{value}\r\n")
+	s.write("get key_1 key_2\r\n")
+	s.write("add key_1 655350 0 #{value.length}\r\n")
+	s.write("#{value}\r\n")
+	s.write("get key_1 key_2\r\n")
+
+	#
+	# Проверяем превышение exptime лимита для 32-разрядных чисел
+	#
+	s.write("add key_1 0 4294967296 #{value.length}\r\n")
+	s.write("#{value}\r\n")
+	s.write("get key_1 key_2\r\n")
+	s.write("add key_1 0 42949672950 #{value.length}\r\n")
+	s.write("#{value}\r\n")
+	s.write("get key_1 key_2\r\n")
+
+	#
+	# Проверяем превышение количеством байт лимита для 64-разрядных чисел
+	# (заодно проверяем, что максимально возможные числа для 16-ти и 32-х
+	# разрядных чисел (uflags и exptime) конвертируются нормально)
+	#
+	s.write("add key_1 65535 4294967295 18446744073709551616\r\n")
+	s.write("#{value}\r\n")
+	s.write("get key_1 key_2\r\n")
+	s.write("add key_1 65535 4294967295 184467440737095516150\r\n")
+	s.write("#{value}\r\n")
+	s.write("get key_1 key_2\r\n")
+
+	#
+	# Проверяем ограничения на идентификатор шарда для внутренней функции
+	# getsid
+	#
+	s.write("getsid 65536 key_1\r\n")
+	s.write("getsid -1 key_1\r\n")
+	s.write("getsid 4096 key_1\r\n")
+	s.write("get key_1 key_2\r\n")
 
 	#
 	# Проверяем обнаружение ошибки в двустрочной команде с неверным написанием
@@ -45,10 +90,7 @@ TCPSocket.open(0, instance) do |s|
 	#
 	s.write("aKd key_1 0 0 #{value.length}\r\n")
 	s.write("#{value}\r\n")
-	#
-	# Проверяем восстановление после ошибки
-	#
-	s.write("GeT key_2\r\n")
+	s.write("GeT key_1 key_2\r\n")
 
 	#
 	# Проверяем обнаружение ошибки в двустрочной команде с меньшим чем надо
@@ -56,7 +98,7 @@ TCPSocket.open(0, instance) do |s|
 	#
 	s.write("add key_1 0 #{value.length}\r\n")
 	s.write("#{value}\r\n")
-	s.write("Get key_2\r\n")
+	s.write("Get key_1 key_2\r\n")
 
 	#
 	# Проверяем обнаружение ошибки в двустрочной команде с бОльшим чем надо
@@ -64,7 +106,7 @@ TCPSocket.open(0, instance) do |s|
 	#
 	s.write("add key_1 0 0 0 #{value.length}\r\n")
 	s.write("#{value}\r\n")
-	s.write("geT key_2\r\n")
+	s.write("geT key_1 key_2\r\n")
 
 	#
 	# Проверяем обнаружение ошибки в двустрочной команде с неверным параметром
@@ -72,7 +114,7 @@ TCPSocket.open(0, instance) do |s|
 	#
 	s.write("add key_1 abc 0 #{value.length}\r\n")
 	s.write("#{value}\r\n")
-	s.write("gEt key_2\r\n")
+	s.write("gEt key_1 key_2\r\n")
 
 	#
 	# Проверяем обнаружение ошибки в двустрочной команде с неверным параметром
@@ -80,7 +122,7 @@ TCPSocket.open(0, instance) do |s|
 	#
 	s.write("add key_1 0 cba #{value.length}\r\n")
 	s.write("#{value}\r\n")
-	s.write("GET key_2\r\n")
+	s.write("GET key_1 key_2\r\n")
 
 	#
 	# Проверяем обнаружение ошибки в двустрочной команде с неверным параметром
@@ -88,7 +130,7 @@ TCPSocket.open(0, instance) do |s|
 	#
 	s.write("add key_1 0 0 #{value.length} noerply\r\n")
 	s.write("#{value}\r\n")
-	s.write("gET key_2\r\n")
+	s.write("gET key_1 key_2\r\n")
 
 	#
 	# Проверяем обнаружение ошибки в двустрочной команде с меньшим количеством
@@ -96,17 +138,17 @@ TCPSocket.open(0, instance) do |s|
 	#
 	s.write("add key_1 0 0 #{value.length - 4}\r\n")
 	s.write("#{value}\r\n")
-	s.write("GEt key_2\r\n")
+	s.write("GEt key_1 key_2\r\n")
 
 	#
 	# Проверяем обнаружение ошибки в двустрочной команде с бОльшим количеством
-	# байт чем надо для последующих данных, что "съедает" одну последующую
-	# команду
+	# байт чем надо для последующих данных, что "съедает" одну (в данном случае)
+	# последующую команду
 	#
 	s.write("add key_1 0 0 #{value.length + 4}\r\n")
 	s.write("#{value}\r\n")
 	s.write("get key_1\r\n")
-	s.write("get key_2\r\n")
+	s.write("get key_1 key_2\r\n")
 
 	#
 	# Проверяем обнаружение ошибки в двустрочной команде с слишком большим
@@ -114,42 +156,61 @@ TCPSocket.open(0, instance) do |s|
 	#
 	s.write("add key_1 0 0 #{2*1024*1024}\r\n")
 	s.write("#{value}\r\n")
-	s.write("get key_2\r\n")
+	s.write("get key_1 key_2\r\n")
 
 	#
 	# Проверяем обнаружение ошибки в однострочной команде с неверным символом
 	# в имени команды
 	#
 	s.write("incc key_1 10\r\n")
-	s.write("get key_2\r\n")
+	s.write("get key_1 key_2\r\n")
 
 	#
 	# Проверяем обнаружение ошибки в однострочной команде с лишним символом
 	# в имени команды
 	#
 	s.write("incrc key_1 10\r\n")
-	s.write("get key_2\r\n")
+	s.write("get key_1 key_2\r\n")
 
 	#
 	# Проверяем обнаружение ошибки в однострочной команде с отсутствующим
 	# символом в имени команды
 	#
 	s.write("inc key_1 10\r\n")
-	s.write("get key_2\r\n")
+	s.write("get key_1 key_2\r\n")
 
 	#
 	# Проверяем обнаружение ошибки в однострочной команде с неверным написанием
 	# параметра команды
 	#
 	s.write("incr key_1 1abc\r\n")
-	s.write("get key_2\r\n")
+	s.write("get key_1 key_2\r\n")
+
+	#
+	# Проверяем переполнение при выполнении команды приращения
+	#
+	# Помещено здесь, а не в общем тесте ошибок, так как возник этот контроль
+	# при доработке парсера как побочный эффект
+	#
+	s.write("set key_1 0 0 20\r\n")
+	s.write("18446744073709551616\r\n")
+	s.write("get key_1 key_2\r\n")
+	s.write("incr key_1 20\r\n")
+	s.write("get key_1 key_2\r\n")
+	s.write("set key_1 0 0 20\r\n")
+	s.write("18446744073709551610\r\n")
+	s.write("get key_1 key_2\r\n")
+	s.write("incr key_1 20\r\n")
+	s.write("get key_1 key_2\r\n")
+	s.write("delete key_1\r\n")
+	s.write("get key_1 key_2\r\n")
 
 	#
 	# Проверяем обнаружение ошибки в однострочной команде с слишком длинным
 	# ключём
 	#
 	s.write("incr #{too_long_key} 10\r\n")
-	s.write("get key_2\r\n")
+	s.write("get key_1 key_2\r\n")
 
 	#
 	# Проверяем обнаружение ошибки в команде с несколькими ключами из которых
@@ -159,13 +220,13 @@ TCPSocket.open(0, instance) do |s|
 	s.flush
 	sleep 1
 	s.write(" key_2\r\n")
-	s.write("get key_2\r\n")
+	s.write("get key_1 key_2\r\n")
 
 	#
 	# Проверяем обнаружение ошибки в команде вообще без параметров
 	#
 	s.write("verison\r\n")
-	s.write("get key_2\r\n")
+	s.write("get key_1 key_2\r\n")
 
 	#
 	# Проверяем обнаружение ошибки в команде без параметров в самом начале
@@ -178,7 +239,7 @@ TCPSocket.open(0, instance) do |s|
 	s.write("ge")
 	s.flush
 	sleep 1
-	s.write("t key_2\r\n")
+	s.write("t key_1 key_2\r\n")
 
 	#
 	# Проверяем обнаружение ошибки в команде без параметров в самом конце
@@ -188,7 +249,7 @@ TCPSocket.open(0, instance) do |s|
 	# Проверяем, как парсер реагирует на частичную отправку команды с
 	# разрывом ключа
 	#
-	s.write("get ke")
+	s.write("get key_1 ke")
 	s.flush
 	sleep 1
 	s.write("y_2\r\n")
@@ -215,5 +276,6 @@ stop_all
 	puts "Parse errors in #{@hostname}/octopus.log"
 	puts '==============================='
 	puts `grep 'parse failed at:' octopus.log | sed 's/^[^ ]\\+ [^ ]\\+ [0-9]\\+/---/;s/\\([^ ]\\+\\) \\([_.0-9a-zA-Z]\\+\\):[0-9]\\+ /\\1 \\2:--- /'`
+	puts `grep 'result overflow'  octopus.log | sed 's/^[^ ]\\+ [^ ]\\+ [0-9]\\+/---/;s/\\([^ ]\\+\\) \\([_.0-9a-zA-Z]\\+\\):[0-9]\\+ /\\1 \\2:--- /'`
 	puts
 end

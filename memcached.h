@@ -156,9 +156,14 @@ struct MC_Param
 	})
 
 /**
- * @brief Преобразование строки в беззнаковое 64-битовое целое
+ * @name Преобразование строки в десятичном формате в беззнаковое целое
+ *       заданного типа с проверкой на переполнение
  */
-u64 memcached_natoq (const char* _start, const char* _end);
+/** @{*/
+bool memcached_na2u16 (const char* _start, const char* _end, u16* _out);
+bool memcached_na2u32 (const char* _start, const char* _end, u32* _out);
+bool memcached_na2u64 (const char* _start, const char* _end, u64* _out);
+/** @}*/
 
 /**
  * @brief Добавить к статистике количество полученных байт

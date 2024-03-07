@@ -57,6 +57,7 @@ class RunEnvMemcached < RunEnv
 		# Описание конфигурации мемкэша
 		#
 		cfg << <<~EOD
+			memcached_client_timeout = 10.0
 			memcached = [
 				{ addr = "0.0.0.0:#{memcport}" algo = 0 leader_only = 1
 					shards = [
