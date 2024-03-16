@@ -2572,6 +2572,11 @@ raft_log_entry_alloc (Raft* _self, int _state, u64 _scn, u64 _prev_term, u64 _ss
 	// Создаём новую запись в условно-постоянной памяти, а не в пуле нити
 	//
 	struct log_entry* le = salloc (sizeof (struct log_entry) + _len);
+	if (!le)
+		iproto_raise (ERR_CODE_MEMORY_ISSUE,
+						(salloc_error == ESALLOC_NOCACHE) ?
+							"bad object size" : "can't allocate object");
+
 	le->refs      = 1;
 	le->waiter    = nil;
 	le->waitat    = NULL;

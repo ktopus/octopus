@@ -51,8 +51,10 @@ object_alloc (u8 _type, int _gc, size_t _size)
 	if (_gc > 0)
 	{
 		struct gc_oct_object* gco = salloc (sizeof (struct gc_oct_object) + _size);
-		if (gco == NULL)
-			iproto_raise (ERR_CODE_MEMORY_ISSUE, (salloc_error == ESALLOC_NOCACHE) ? "bad object size" : "can't allocate object");
+		if (!gco)
+			iproto_raise (ERR_CODE_MEMORY_ISSUE,
+							(salloc_error == ESALLOC_NOCACHE) ?
+								"bad object size" : "can't allocate object");
 
 		gco->refs = 0;
 		obj = &gco->obj;
@@ -60,8 +62,10 @@ object_alloc (u8 _type, int _gc, size_t _size)
 	else
 	{
 		obj = salloc (sizeof (struct tnt_object) + _size);
-		if (obj == NULL)
-			iproto_raise (ERR_CODE_MEMORY_ISSUE, (salloc_error == ESALLOC_NOCACHE) ? "bad object size" : "can't allocate object");
+		if (!obj)
+			iproto_raise (ERR_CODE_MEMORY_ISSUE,
+							(salloc_error == ESALLOC_NOCACHE) ?
+								"bad object size" : "can't allocate object");
 	}
 
 	obj->type  = _type;
