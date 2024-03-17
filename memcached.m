@@ -1307,7 +1307,7 @@ memcached_print_row (struct tbuf* _out, u16 _tag, struct tbuf* _op)
 			while (tbuf_len (_op) > 0)
 			{
 				struct MC_Object* m = read_bytes (_op, sizeof (struct MC_Object));
-				(void)read_bytes (_op, mc_o_len (m) - sizeof (*m));
+				read_bytes (_op, mc_o_len (m) - sizeof (*m));
 				if (mc_o_key (m)[m->klen - 1] != '\0')
 					iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "key '%.*s' is not "
 									  "'\\0' terminated", (int)m->klen, mc_o_key (m));
@@ -2745,13 +2745,10 @@ memcached_store_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	struct MC_Object* nos[ocount] = {};
 	for (u16 i = 0; i < ocount; ++i)
 	{
-		u8 exists = read_u8 (&req);
-		if (exists)
+		if (read_u8 (&req))
 		{
-			struct MC_Object* m = read_bytes (&req, sizeof (struct MC_Object));
-			(void)read_bytes (&req, mc_o_len (m) - sizeof (*m));
-
-			nos[i] = m;
+			nos[i] = read_bytes (&req, sizeof (struct MC_Object));
+			read_bytes (&req, mc_o_len (nos[i]) - sizeof (*nos[i]));
 		}
 	}
 
@@ -3545,7 +3542,7 @@ apply:(u16)_tag len:(u32)_len data:(const void*)_data
 				while (tbuf_len (&op) > 0)
 				{
 					struct MC_Object* m = read_bytes (&op, sizeof (struct MC_Object));
-					(void)read_bytes (&op, mc_o_len (m) - sizeof (*m));
+					read_bytes (&op, mc_o_len (m) - sizeof (*m));
 					if (mc_o_key (m)[m->klen - 1] != '\0')
 						iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "key '%.*s' is not '\\0' terminated",
 										  (int)m->klen, mc_o_key (m));
@@ -3575,8 +3572,6 @@ apply:(u16)_tag len:(u32)_len data:(const void*)_data
 				//
 				// Проверяем, что последний ключ завершается '\0' чтобы гарантировать,
 				// что дальнейший код не упадёт на strlen при выходе за границы буфера
-				// (это возможно, так как целостность записи контролируется CRC32,
-				// которая может иметь коллизии)
 				//
 				if (((const char*)op.ptr)[tbuf_len (&op) - 1] != '\0')
 					iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "ERASE(v00) argument is not '\\0' terminated");
@@ -3877,13 +3872,10 @@ memcached_gets (const struct MC_Config* _config, const u8* _keys, struct MC_Obje
 			struct MC_Object* oos[ocount] = {};
 			for (u16 i = 0; i < ocount; ++i)
 			{
-				u8 exists = read_u8 (&rbuf);
-				if (exists)
+				if (read_u8 (&rbuf))
 				{
-					struct MC_Object* m = read_bytes (&rbuf, sizeof (struct MC_Object));
-					(void)read_bytes (&rbuf, mc_o_len (m) - sizeof (*m));
-
-					oos[i] = m;
+					oos[i] = read_bytes (&rbuf, sizeof (struct MC_Object));
+					read_bytes (&rbuf, mc_o_len (oos[i]) - sizeof (*oos[i]));
 				}
 			}
 

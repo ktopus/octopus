@@ -206,11 +206,21 @@ memcached_parseError (const struct MC_Config* _config, struct tbuf* _buf,
 	//
 	if (!_param->noreply)
 	{
-		struct tbuf out = TBUF (NULL, 0, fiber->pool);
-		tbuf_printf (&out, "%.*s: %.*s"CRLF,
-					 (int)(sizeof (g_ERROR) - 1 - g_CRLF_LEN), g_ERROR,
-					 tbuf_len (&msg), (char*)msg.ptr);
-		net_add_iov (_wbuf, out.ptr, tbuf_len (&out));
+		int g_ERROR_LEN = sizeof (g_ERROR) - 1;
+
+		if (!cfg.memcached_parse_error_ex)
+		{
+			net_add_iov (_wbuf, g_ERROR, g_ERROR_LEN);
+		}
+		else
+		{
+			g_ERROR_LEN -= g_CRLF_LEN;
+
+			struct tbuf out = TBUF (NULL, 0, fiber->pool);
+			tbuf_printf (&out, "%.*s: %.*s"CRLF, g_ERROR_LEN, g_ERROR,
+						 tbuf_len (&msg), (char*)msg.ptr);
+			net_add_iov (_wbuf, out.ptr, tbuf_len (&out));
+		}
 	}
 }
 
@@ -544,6 +554,7 @@ memcached_dispatch (const struct MC_Config* _config, struct tbuf* _rbuf,
 			done = true;
 		}
 
+		anysymbol = [^\r\n];
 		printable = [^ \t\r\n];
 		key       = printable >kmark;
 		keys      = printable >ksmark;
@@ -577,7 +588,7 @@ memcached_dispatch (const struct MC_Config* _config, struct tbuf* _rbuf,
 		gats      = spc? "gats"i spc exptime spc keys spc? eol @done @{ memcached_gat (_config, &param, -1, _wbuf); };
 		flush_all = spc? "flush_all"i spc sid noreply spc? eol @done @{ memcached_flushAll (_config, &param, _wbuf); };
 		stats     = spc? "stats"i eol @done @{ memcached_stats (_config, &param, _wbuf); };
-		version   = spc? "version"i eol @done @{ memcached_version (_config, &param, _wbuf); };
+		version   = spc? "version"i anysymbol* eol @done @{ memcached_version (_config, &param, _wbuf); };
 		quit      = spc? "quit"i eol @done @{ return -1; };
 
 		#
