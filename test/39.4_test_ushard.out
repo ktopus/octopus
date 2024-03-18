@@ -26,12 +26,12 @@ p03 has no shard:30
 :pong
 
 # p02.create_shard(30)
-Failed with: {code: 0x202, message: 'shard already exists anywere in cluster'}
+Failed with: {code: 0x202, message: 'shard 30 already exists anywere in the cluster'}
 # p03.ping()
 :pong
 
 # p03.create_shard(30)
-Failed with: {code: 0x202, message: 'shard already exists anywere in cluster'}
+Failed with: {code: 0x202, message: 'shard 30 already exists anywere in the cluster'}
 p01['info']['mode'] = normal
 p01['info']['shards'][30]['module'] = Box
 p01['info']['shards'][30]['state'] = VALID
