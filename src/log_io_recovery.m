@@ -989,9 +989,15 @@ rcvr_shard_create_wlog (u16 _sid, struct ShardOp* _sop)
 	{
 		struct row_v14* row = (void*)buf;
 		memset (row, 0, sizeof (*row));
-		row->scn      = 0; // запись о создании шарда всегда переводит его
-						   // из неопределённого состояния в определённое
-		row->ssn      = 1; // @a ssn только что созданного шарда всегда 1
+
+		//
+		// Запись о создании шарда всегда переводит его из неопределённого
+		// состояния в определённое @a ssn только что созданного шарда
+		// всегда 1
+		//
+		row->scn = 0;
+		row->ssn = 1;
+
 		row->shard_id = _sid;
 		row->tag      = shard_create|TAG_WLOG;
 		row->len      = sop_size (_sop);
@@ -1024,14 +1030,121 @@ rcvr_shard_create_wlog (u16 _sid, struct ShardOp* _sop)
 }
 
 id<Shard>
-rcvr_shard_create (u16 _sid, u8 _type, const char* _module)
+rcvr_shard_create (u16 _sid, u8 _type, const char* _module, u8 _pcount, const char* _peers[])
 {
-	assert (!g_shards[_sid].shard);
+	assert ((_pcount == 0) || _peers);
 
-	u8 peers[1] = {cfg_hostname_id ()};
+	//
+	// Проверяем режим работы
+	//
+	if (rcvr_mode () != RCVR_MODE_NORMAL)
+		iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "instance is not in normal mode");
+
+	//
+	// Проверяем идентификатор шарда
+	//
+	if (_sid >= MAX_SHARDS)
+		iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "shard id:%"PRIu16" is out of range [0, %i]",
+						  _sid, MAX_SHARDS - 1);
+
+	//
+	// Если задано, то блокируем создание шарда
+	//
+	if (g_shards[_sid].disabled)
+		iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "creation of shard:%"PRIu16" is disabled", _sid);
+
+	//
+	// Повторно создать уже существующий шард нельзя
+	//
+	// Если одновременно дать команду на создание одного и того же шарда двум
+	// инстансам, то шард встанет раком так как пойдут сообщения сразу от двух
+	// инстансов, что они лидеры. Однако данная проблема вроде бы решается
+	// командами управления шардами даже если возникнет, так что бороться с
+	// данной проблемой не будем, слишком сложно
+	//
+	if (g_shards[_sid].shard || g_shards[_sid].proxy)
+		iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "shard %"PRIu16" already exists "
+												   "anywere in the cluster", _sid);
+
+	//
+	// Тип шарда (сейчас всегда должен быть 0)
+	//
+	if (_type != 0)
+		iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "shard type %"PRIu8" is not supported", _type);
+
+	//
+	// Модуль, который должен обеспечить управление состоянием шарда
+	//
+	if (!_module || !module (_module) || !module (_module)->create)
+		iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "module name '%s' is unknown "
+												   "or doesn't define create function",
+						  _module ? _module : "empty");
+
+	//
+	// Количество инстансов в конфигурации шарда вместе с лидером
+	//
+	u8 pcount = _pcount + 1;
+	if (pcount > MAX_SHARD_PEERS)
+		iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "max shard instance count "
+												   "exceded: %"PRIu8"/%i",
+						  pcount, MAX_SHARDS);
+
+	//
+	// Если запись в журнал заблокирована, то можно создать шарды только с
+	// одним инстансом (если разрешить создавать больше, то они не смогут
+	// работать, так как не смогут загрузить начальные данные с лидера, если
+	// у него отсутствует журнал, ну и автовосстановление данных так же не
+	// будет работать, так feeder'у нечего отдавать с диска)
+	//
+	// Тем не менее возможно периодическое сохранения данных в стапшоты и
+	// загрузка их обратно в память при рестарте инстанса. Однако при этом
+	// возможна потеря несохранённых данных
+	//
+	if ((MAX (0, cfg.wal_writer_inbox_size) == 0) && (pcount > 1))
+		iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "max shard instance count "
+												   "exceded: %"PRIu8"/%i",
+						  pcount, 1);
+
+	//
+	// Список фолловеров плюс лидер
+	//
+	u8 peers[pcount];
+
+	//
+	// Лидером шарда всегда является данный инстанс
+	//
+	peers[0] = cfg_hostname_id ();
+
+	//
+	// Загружаем список фолловеров в массив с проверкой существования данных
+	// инстансов и отсутствием дубликатов
+	//
+	for (u8 i = 1; i < pcount; ++i)
+	{
+		peers[i] = cfg_peer_id (_peers[i - 1]);
+		if ((peers[i] == 0) || !peer_addr (_peers[i - 1], PORT_PRIMARY))
+			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "peer name '%s' is unknown", _peers[i - 1]);
+
+		//
+		// Проверяем дубликаты
+		//
+		for (int j = 0; j < i; ++j)
+		{
+			if (peers[j] == peers[i])
+				iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "duplicated peers '%s' found", _peers[i - 1]);
+		}
+	}
+
+	//
+	// Создаём конфигурацию шарда
+	//
 	struct ShardOp* sop = sop_alloc (_type, SHARD_MODE_POR, 0, 0, 1, 1, 0, 0,
-									  _module, 1, peers, fiber->pool);
+									 module (_module)->name, pcount, peers,
+									 fiber->pool);
 
+	//
+	// Создаём шард с записью в журнал
+	//
 	return rcvr_shard_create_wlog (_sid, sop);
 }
 
@@ -1942,28 +2055,10 @@ rcvr_nop_hb_writer (va_list _ap _unused_)
 static void
 rcvr_shard_create_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 {
-	//
-	// Проверяем режим работы
-	//
-	if (rcvr_mode () != RCVR_MODE_NORMAL)
-		iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "instance is not in normal mode");
+	assert (_wbuf && _req);
 
 	//
-	// Проверяем идентификатор шарда
-	//
-	u16 sid = _req->shard_id;
-	if (sid >= MAX_SHARDS)
-		iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "shard id:%"PRIu16" is out of range [0, %i]",
-						  sid, MAX_SHARDS - 1);
-
-	//
-	// Если задано, то блокируем создание нулевого шарда
-	//
-	if (g_shards[sid].disabled)
-		iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "creation of shard:%"PRIu16" is disabled", sid);
-
-	//
-	// Инициализируем буфер для чтения данных запроса
+	// Буфер для чтения данных запроса
 	//
 	struct tbuf req = TBUF (_req->data, _req->data_len, NULL);
 
@@ -1975,18 +2070,6 @@ rcvr_shard_create_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 		iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "bad version %"PRIu8, version);
 
 	//
-	// Повторно создать уже существующий шард нельзя
-	//
-	// Если одновременно дать команду на создание одного и того же шарда двум
-	// инстансам, то шард встанет раком так как пойдут сообщения сразу от двух
-	// инстансов, что они лидеры. Однако данная проблема вроде бы решается
-	// командами управления шардами даже если возникнет, так что бороться с
-	// данной проблемой не будем, слишком сложно
-	//
-	if (g_shards[sid].shard || g_shards[sid].proxy)
-		iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "shard already exists anywere in cluster");
-
-	//
 	// Субкоманда управления шардами может быть только одна - CREATE_SHARD
 	//
 	u8 cmd = read_u8 (&req);
@@ -1994,83 +2077,27 @@ rcvr_shard_create_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 		iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "unsupported request subcommand:%"PRIu8, cmd);
 
 	//
-	// Тип шарда (сейчас всегда должен быть 0)
+	// Тип шарда
 	//
 	u8 stype = read_u8 (&req);
-	if (stype != 0)
-		iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "shard type %"PRIu8" is not supported", stype);
 
 	//
 	// Модуль, который должен обеспечить управление состоянием шарда
 	//
-	const char* module_name = read_cstring_u8 (&req);
-	if (!module_name || !module (module_name) || !module (module_name)->create)
-		iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "module name '%s' is unknown or doesn't define create function",
-						  module_name ? module_name : "empty");
+	const char* module = read_cstring_u8 (&req);
 
 	//
-	// Количество инстансов в конфигурации шарда вместе с лидером
+	// Читаем список фолловеров
 	//
-	u8 peers_count = read_u8 (&req) + 1;
-	if (peers_count > MAX_SHARD_PEERS)
-		iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "max shard instance count exceded: %"PRIu8"/%i", peers_count, MAX_SHARDS);
+	u8 pcount = read_u8 (&req);
+	const char* peers[pcount];
+	for (u8 i = 0; i < pcount; ++i)
+		peers[i] = read_cstring_u8 (&req);
 
 	//
-	// Если запись в журнал заблокирована, то можно создать шарды только с
-	// одним инстансом (если разрешить создавать больше, то они не смогут
-	// работать, так как не смогут загрузить начальные данные с лидера, если
-	// у него отсутствует журнал, ну и автовосстановление данных так же не
-	// будет работать, так feeder'у нечего отдавать с диска)
+	// Создаём шард с записью в журнал
 	//
-	// Тем не менее возможно периодическо сохранения данных в стапшоты и
-	// загрузка их обратно в память при рестарте инстанса. Однако при этом
-	// возможна потеря несохранённых данных
-	//
-	if ((MAX (0, cfg.wal_writer_inbox_size) == 0) && (peers_count > 1))
-		iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "max shard instance count exceded: %"PRIu8"/%i", peers_count, 1);
-
-	//
-	// Список фолловеров плюс лидер
-	//
-	u8 peers[peers_count];
-
-	//
-	// Лидером шарда всегда является данный инстанс
-	//
-	peers[0] = cfg_hostname_id ();
-
-	//
-	// Читаем список фолловеров в конфигурацию с проверкой существования
-	// данных инстансов в нашей конфигурации
-	//
-	for (u8 i = 1; i < peers_count; ++i)
-	{
-		const char* peer_name = read_cstring_u8 (&req);
-		peers[i] = cfg_peer_id (peer_name);
-		if ((peers[i] == 0) || !peer_addr (peer_name, PORT_PRIMARY))
-			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "peer name '%s' is unknown", peer_name);
-
-		//
-		// Проверяем дубликаты
-		//
-		for (int j = 0; j < i; ++j)
-		{
-			if (peers[j] == peers[i])
-				iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "duplicated peers '%s' found", peer_name);
-		}
-	}
-
-	//
-	// Создаём конфигурацию шарда
-	//
-	struct ShardOp* sop = sop_alloc (stype, SHARD_MODE_POR, 0, 0, 1, 1, 0, 0,
-									  module (module_name)->name, peers_count,
-									  peers, fiber->pool);
-
-	//
-	// Запускаем собственно создание шарда с записью в журнал
-	//
-	rcvr_shard_create_wlog (sid, sop);
+	rcvr_shard_create (_req->shard_id, stype, module, pcount, peers);
 
 	//
 	// Если всё ок, то отвечаем, что шард создан
