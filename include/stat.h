@@ -41,7 +41,7 @@ const struct stat_name* stat_malloc_name (const char* _name, int _len);
  * @param[inout] _data пользовательские данные, которые были зарегистрированы
  *                     при создании блока переменных
  */
-typedef void (*stat_get_current_callback) (int _base, void* _data);
+typedef void (*stat_callback) (int _base, void* _data);
 
 #if CFG_lua_path
 void stat_lua_callback (int _base, void* _data);
@@ -85,17 +85,17 @@ void stat_lua_callback (int _base, void* _data);
  * Объединение переменных разных блоков не выполняется. Уникальность имён
  * блоков не контролируется.
  */
-int stat_register_any (char const* _bname, stat_get_current_callback _cb, void* _cbdata, char const* const* _vnames, size_t _vcount);
+int stat_register_any (char const* _bname, stat_callback _cb, void* _cbdata, char const* const* _vnames, size_t _vcount);
 
 /**
  * @brief Обёртка для упрощённого создания блока, в котором используется только
  *        пользовательская функция и динамические переменные
  */
-int stat_register_callback (const char* _bname, stat_get_current_callback _cb, void* _cbdata);
+int stat_register_callback (const char* _bname, stat_callback _cb, void* _cbdata);
 
 /**
  * @brief Обёртка для упрощённого создания блока, в котором используются только
- *        только динамические переменные
+ *        динамические переменные
  */
 int stat_register_named (const char* _bname);
 
@@ -178,14 +178,6 @@ void stat_gauge_named (int _base, const char* _name, int _len, double _value);
  *       значения параметра с вероятностью 99.7%, по формуле:
  *           p99 = avg + 3*stddev.
  *
- * Для совместимости с предыдущими версиями octopus в Графит оценки p68, p95
- * и p99 отправляются под именами p50, p90 и p99 соответственно. Это несколько
- * ухудшает показатели (то есть визуально на графиках увеличивает разброс
- * значений параметра), однако для качественной оценки это не существенно.
- * Тем более, что вероятностная оценка параметра дело в принципе очень
- * приблизительное, да и в предыдущем варианте с гистограммой накладывались
- * жёсткие ограничения на величину значений и их знак.
- *
  * При добавлении значения проверяется тип уже имеющийся переменной. В случае
  * несоответствия будет выполнен останов по программной ошибке.
  */
@@ -260,6 +252,9 @@ void stat_report_aggregate_static (int _base, int _name, u32 _cnt, double _sum, 
  *                        начать замер времени выполнения. Если замер времени
  *                        не начнётся, то в STAT_STOP регистрации замера не
  *                        произойдёт
+ *
+ * Данный макрос предполагает, что переменная задана в виде константы для
+ * статической переменной.
  */
 /** @{*/
 #define STAT_START(__statbase, __condition)   \

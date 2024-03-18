@@ -587,7 +587,7 @@ struct stat_base
 	/**
 	 * @brief Пользовательская функция
 	 */
-	stat_get_current_callback cb;
+	stat_callback cb;
 
 	/**
 	 * @brief Пользовательские данные для вызова пользовательской функции
@@ -686,7 +686,8 @@ stat_base_collect (struct stat_accum* _sa, struct stat_base* _sb)
 	// больше не регистрируется, то она будет отображаться, пока не выйдет за
 	// пределы истории
 	//
-	// Для остальных типов переменных без разницы как их объединять
+	// Для остальных типов переменных без разницы как их объединять, поэтому
+	// объединяем их так же
 	//
 	for (int i = _sb->recordsn - 1; i >= 0; --i)
 	{
@@ -788,9 +789,8 @@ stat_base_gsend (struct stat_base* _sb)
 		return;
 
 	//
-	// Если история ещё не заполнена, то ничего не отправляем, так как расчёт
-	// параметров типа AGGREGATE с измерениями раз в секунду не имеет смысла
-	// если не накоплена история
+	// Если история ещё не заполнена полностью, то ничего не отправляем,
+	// сначала нужно дождаться, пока накопится окно данных
 	//
 	if (_sb->recordsn < nelem (_sb->records))
 		return;
@@ -835,7 +835,7 @@ stat_shift_all (ev_periodic* _w _unused_, int _revents _unused_)
 
 		//
 		// Перед выполнением среза вызываем пользовательскую функцию для
-		// занесения данных
+		// занесения данных в блок переменных
 		//
 		if (sb->cb)
 			sb->cb (base, sb->cbdata);
@@ -1099,9 +1099,8 @@ stat_info (struct tbuf* _out, u8 _ind, u8 _fmt, const char* _pfx)
 		}
 
 		//
-		// Если история ещё не заполнена, то ничего не выводим, так как расчёт
-		// параметров типа AGGREGATE с измерениями раз в секунду не имеет смысла
-		// если не накоплена история
+		// Если история ещё не заполнена полностью, то ничего не отправляем,
+		// сначала нужно дождаться, пока накопится окно данных
 		//
 		if (sb->recordsn < nelem (sb->records))
 			continue;
@@ -1145,7 +1144,7 @@ stat_info (struct tbuf* _out, u8 _ind, u8 _fmt, const char* _pfx)
 }
 
 int
-stat_register_any (char const* _bname, stat_get_current_callback _cb, void* _cbdata,
+stat_register_any (char const* _bname, stat_callback _cb, void* _cbdata,
 				   char const* const* _vnames, size_t _vcount)
 {
 	assert (_bname);
@@ -1310,7 +1309,7 @@ stat_unregister (int _base)
 }
 
 int
-stat_register_callback (const char* _bname, stat_get_current_callback _cb, void* _cbdata)
+stat_register_callback (const char* _bname, stat_callback _cb, void* _cbdata)
 {
 	return stat_register_any (_bname, _cb, _cbdata, NULL, 0);
 }

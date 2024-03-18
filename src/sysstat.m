@@ -46,8 +46,11 @@ enum sys_stat ENUM_INITIALIZER (SYSSTAT);
 static const char* const g_sys_statnames[] = ENUM_STR_INITIALIZER (SYSSTAT);
 
 /**
- * @brief Предыдущий срез использования системых ресурсов, которые считаются
- *        нарастающим итогом
+ * @brief Предыдущий срез использования системых ресурсов
+ *
+ * Система считает параметры использования CPU и ошибки доступа к страницам
+ * памяти нарастающим итогом с момента запуска программы, поэтому для определения
+ * приращения за период нужно запоминать предыдущее состояние.
  */
 static struct rusage g_usage = {};
 
@@ -116,7 +119,7 @@ sysstat_cb (int _base, void* _data _unused_)
 		ev_tstamp atime  = dutime + dstime;
 
 		stat_sum_static (_base, CPU_USER      , dutime);
-		stat_sum_static (_base, CPU_SYS       , dstime );
+		stat_sum_static (_base, CPU_SYS       , dstime);
 		stat_sum_static (_base, CPU           , atime );
 		stat_sum_static (_base, MINOR_FAULT   , usage.ru_minflt - g_usage.ru_minflt);
 		stat_sum_static (_base, MAJOR_FAULT   , usage.ru_majflt - g_usage.ru_majflt);
@@ -132,7 +135,7 @@ sysstat_cb (int _base, void* _data _unused_)
  *        системных ресурсов
  *
  * В принципе всё равно когда она запустится, она зависит только от подсистемы
- * статистики, которая инициализарована по определению. Поэтому реализуем как
+ * статистики, которая инициализирована по определению. Поэтому реализуем как
  * модуль, когда её запустят, тогда и запустят.
  */
 static void
