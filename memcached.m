@@ -7,6 +7,7 @@
  */
 #include <config.h>
 
+#include <features.h>
 #include <ctype.h>
 #include <math.h>
 #include <stdlib.h>
@@ -1354,48 +1355,73 @@ memcached_dtor (struct tnt_object* _o, struct index_node* _n, void* _arg _unused
 	return _n;
 }
 
-/**
- * @brief Функция приращения числа @a _vinc на величину @a _v с контролем
- *        переполнения
- *
- * Делаем отдельную функцию, так как add_overflow в случае ошибки корёжит
- * результат из-за особенностей реализации.
- */
-static inline bool
-memcached_inc_u64 (u64* _vinc, u64 _v)
-{
-	assert (_vinc);
+//
+// Для gcc >= 7.0.0 используем встроенные функции с контролем переполнения. Для
+// более старых версий используем более простой способ проверки переполнения,
+// который работает только для приращения и только для беззнаковых целых
+//
+#if defined(__GNUC__) && defined (__GNUC_PREREQ) && __GNUC_PREREQ(7,0)
+	/**
+	 * @brief Функция приращения числа @a _vinc на величину @a _v с контролем
+	 *        переполнения с использованием __builtin_add_overflow
+	 */
+	#define MEMCACHED_INC_TEMPLATE(_name, _type)            \
+		static inline bool                                  \
+		_name (_type* _vinc, _type _v)                      \
+		{                                                   \
+			assert (_vinc);                                 \
+			_type value = *_vinc;                           \
+			if (__builtin_add_overflow (value, _v, &value)) \
+				return false;                               \
+			*_vinc = value;                                 \
+			return true;                                    \
+		}
+#else
+	/**
+	 * @brief Функция приращения числа @a _vinc на величину @a _v с контролем
+	 *        переполнения без использования __builtin_add_overflow
+	 */
+	#define MEMCACHED_INC_TEMPLATE(_name, _type)  \
+		static inline bool                        \
+		_name (_type* _vinc, _type _v)            \
+		{                                         \
+			assert (_vinc);                       \
+			_type value = *_vinc + _v;            \
+			if ((value < *_vinc) || (value < _v)) \
+				return false;                     \
+			*_vinc = value;                       \
+			return true;                          \
+		}
+#endif
 
-	u64 value = *_vinc;
-	if (__builtin_add_overflow (value, _v, &value))
-		return false;
-
-	*_vinc = value;
-	return true;
-}
+MEMCACHED_INC_TEMPLATE(memcached_inc_u16, u16)
+MEMCACHED_INC_TEMPLATE(memcached_inc_u32, u32)
+MEMCACHED_INC_TEMPLATE(memcached_inc_u64, u64)
 
 /**
  * @brief Шаблон функции преобразования строки в беззнаковое число заданного
  *        типа с контролем переполнения
  */
-#define MEMCACHED_NA2U_TEMPLATE(_name, _type)                                  \
-	bool                                                                       \
-	_name (const char* _start, const char* _end, _type* _out)                  \
-	{                                                                          \
-		_type result = 0;                                                      \
-		while (_start < _end)                                                  \
-		{                                                                      \
-			_type m10 = result;                                                \
-			for (int i = 0; i < 9; ++i)                                        \
-			{                                                                  \
-				if (__builtin_add_overflow (m10, result, &m10))                \
-					return false;                                              \
-			}                                                                  \
-			if (__builtin_add_overflow (m10, (u16)(*_start++ - '0'), &result)) \
-				return false;                                                  \
-		}                                                                      \
-		*_out = result;                                                        \
-		return true;                                                           \
+#define MEMCACHED_NA2U_TEMPLATE(_name, _type)                              \
+	bool                                                                   \
+	_name (const char* _start, const char* _end, _type* _out)              \
+	{                                                                      \
+		assert (_start && _end && _out);                                   \
+		_type result = 0;                                                  \
+		while (_start < _end)                                              \
+		{                                                                  \
+			_type value = result;                                          \
+			for (int i = 0; i < 9; ++i)                                    \
+			{                                                              \
+				if (!memcached_inc_##_type (&value, result))               \
+					return false;                                          \
+			}                                                              \
+			if (!memcached_inc_##_type (&value, (_type)(*_start++ - '0'))) \
+				return false;                                              \
+			result = value;                                                \
+		}                                                                  \
+		*_out = result;                                                    \
+		return true;                                                       \
 	}
 
 MEMCACHED_NA2U_TEMPLATE (memcached_na2u16, u16)
