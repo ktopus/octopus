@@ -225,7 +225,7 @@ rbuf_getline (int _fd, struct tbuf* _rbuf)
 		}
 		@catch (id)
 		{
-			say_syserror ("%s: fd:%i", __func__, _fd);
+			say_sysinfo ("%s: fd:%i", __func__, _fd);
 			return NULL;
 		}
 

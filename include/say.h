@@ -76,6 +76,8 @@ void say_DEBUG3(const char *filename, unsigned line, const char *format, ...)
     __attribute__ ((format(FORMAT_PRINTF, 3, 4)));
 void say_INFO(const char *filename, unsigned line, const char *format, ...)
     __attribute__ ((format(FORMAT_PRINTF, 3, 4)));
+void say_INFOno(const char *filename, unsigned line, const char *format, ...)
+	__attribute__ ((format(FORMAT_PRINTF, 3, 4)));
 
 
 int say_level_source(const char *file, int diff);
@@ -93,6 +95,7 @@ void say_register_source(const char *file, int *level);
 				say_##level##suffix(__FILE__, __LINE__, __VA_ARGS__); })
 #define say_syserror(...)	say(no, ERROR, __VA_ARGS__)
 #define say_syswarn(...)	say(no, WARN, __VA_ARGS__)
+#define say_sysinfo(...)	say(no, INFO, __VA_ARGS__)
 #define say_error(...)		say(, ERROR, __VA_ARGS__)
 #define say_warn(...)		say(, WARN, __VA_ARGS__)
 #define say_info(...)		say(, INFO, __VA_ARGS__)
