@@ -28,7 +28,7 @@ static int g_gsock = -1;
 /**
  * @brief Адрес Графита, куда отправляем пакеты
  */
-static struct sockaddr_in g_gaddr = {};
+static struct sockaddr_in g_gaddr = {0};
 
 /**
  * @name Буфер, в котором накапливаются данные для отправки
