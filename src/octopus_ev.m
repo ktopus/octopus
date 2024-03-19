@@ -172,4 +172,6 @@ octopus_ev_cb_invoke (void* _w, int _revents)
 	//
 }
 
+register_source ()
+
 #include <third_party/libev/ev.c>
