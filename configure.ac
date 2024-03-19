@@ -283,7 +283,8 @@ AC_ARG_ENABLE([valgrind],
 AS_IF([test "x$valgrind" == xyes],
       [AS_IF([test $ac_cv_header_valgrind_valgrind_h == no],
              AC_MSG_ERROR([unable to find valgrind headers]))],
-      [AC_DEFINE(NVALGRIND, 1, [Define to 1 if Valgrind support should be disabled])])
+      [AC_DEFINE(NVALGRIND, 1, [Define to 1 if Valgrind support should be disabled])
+       AC_SUBST(NVALGRIND, 1)])
 
 AC_ARG_ENABLE([clients],
               [AS_HELP_STRING([--enable-clients[[=libiproto]]],
