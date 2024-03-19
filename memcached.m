@@ -5026,6 +5026,7 @@ memcached_handler (va_list _ap)
 	@try
 	{
 		int batch_count = 0;
+		int p = 0;
 		for (;;)
 		{
 			//
@@ -5056,7 +5057,7 @@ memcached_handler (va_list _ap)
 			// нужно клиентов обламывать, так как шардирование может работать
 			// некорректно
 			//
-			int p = 0;
+			p = 0;
 			if (config->read_only)
 			{
 				say_warn ("%s: connection closed due configuration is read_only", __func__);
