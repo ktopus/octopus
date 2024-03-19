@@ -4135,7 +4135,7 @@ rcvr_config_check (struct octopus_cfg* _new)
 	// Проверяем наличие первичного адреса @a iproto, без него работать невозможно
 	//
 	{
-		struct sockaddr_in paddr = {};
+		struct sockaddr_in paddr = {0};
 		if (atosin (_new->primary_addr, &paddr) < 0)
 		{
 			say_error ("%s: you must define primary_addr or primary_port", __func__);
