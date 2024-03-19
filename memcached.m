@@ -4213,7 +4213,7 @@ memcached_add (const struct MC_Config* _config, struct MC_Param* _param, struct 
 		u16 akcount = memcached_keys (keys, akeys);
 		assert (akcount == ocount);
 
-		struct MC_Object* nos[akcount] = {};
+		struct MC_Object* nos[akcount];
 		for (u16 i = 0; i < akcount; ++i)
 		{
 			struct tbuf bno = TBUF (NULL, 0, fiber->pool);
@@ -4221,7 +4221,7 @@ memcached_add (const struct MC_Config* _config, struct MC_Param* _param, struct 
 									 versions[i] + 1, _param->bytes, _param->data);
 		}
 
-		u8 results[akcount] = {};
+		u8 results[akcount];
 		u16 rcount = memcached_store (_config, akcount, nos, results);
 		assert (rcount == akcount);
 
@@ -4264,7 +4264,7 @@ memcached_replace (const struct MC_Config* _config, struct MC_Param* _param, str
 			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "wrong keys count:%"PRIu16" (must be 1)",
 							  kcount);
 
-		struct MC_OP ops[kcount] = {};
+		struct MC_OP ops[kcount];
 		u16 ocount = memcached_gets_op (_config, keys, ops);
 		assert (ocount == kcount);
 
@@ -4277,11 +4277,11 @@ memcached_replace (const struct MC_Config* _config, struct MC_Param* _param, str
 			}
 		}
 
-		const char* akeys[ocount] = {};
+		const char* akeys[ocount];
 		u16 akcount = memcached_keys (keys, akeys);
 		assert (akcount == ocount);
 
-		struct MC_Object* nos[akcount] = {};
+		struct MC_Object* nos[akcount];
 		for (u16 i = 0; i < akcount; ++i)
 		{
 			struct tbuf bno = TBUF (NULL, 0, fiber->pool);
@@ -4289,7 +4289,7 @@ memcached_replace (const struct MC_Config* _config, struct MC_Param* _param, str
 									 ops[i].version + 1, _param->bytes, _param->data);
 		}
 
-		u8 results[akcount] = {};
+		u8 results[akcount];
 		u16 rcount = memcached_store (_config, akcount, nos, results);
 		assert (rcount == akcount);
 
@@ -4332,7 +4332,7 @@ memcached_cas (const struct MC_Config* _config, struct MC_Param* _param, struct 
 			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "wrong keys count:%"PRIu16" (must be 1)",
 							  kcount);
 
-		struct MC_OP ops[kcount] = {};
+		struct MC_OP ops[kcount];
 		u16 ocount = memcached_gets_op (_config, keys, ops);
 		assert (ocount == kcount);
 
@@ -4351,11 +4351,11 @@ memcached_cas (const struct MC_Config* _config, struct MC_Param* _param, struct 
 			}
 		}
 
-		const char* akeys[ocount] = {};
+		const char* akeys[ocount];
 		u16 akcount = memcached_keys (keys, akeys);
 		assert (akcount == ocount);
 
-		struct MC_Object* nos[akcount] = {};
+		struct MC_Object* nos[akcount];
 		for (u16 i = 0; i < akcount; ++i)
 		{
 			struct tbuf bno = TBUF (NULL, 0, fiber->pool);
@@ -4363,7 +4363,7 @@ memcached_cas (const struct MC_Config* _config, struct MC_Param* _param, struct 
 									 ops[i].version + 1, _param->bytes, _param->data);
 		}
 
-		u8 results[akcount] = {};
+		u8 results[akcount];
 		u16 rcount = memcached_store (_config, akcount, nos, results);
 		assert (rcount == akcount);
 
@@ -4406,7 +4406,7 @@ memcached_append (const struct MC_Config* _config, struct MC_Param* _param, i8 _
 			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "wrong keys count:%"PRIu16" (must be 1)",
 							  kcount);
 
-		struct MC_Object* oos[kcount] = {};
+		struct MC_Object* oos[kcount];
 		u16 ocount = memcached_gets (_config, keys, oos);
 		assert (ocount == kcount);
 
@@ -4439,7 +4439,7 @@ memcached_append (const struct MC_Config* _config, struct MC_Param* _param, i8 _
 			}
 		}
 
-		struct MC_Object* nos[ocount] = {};
+		struct MC_Object* nos[ocount];
 		for (u16 i = 0; i < ocount; ++i)
 		{
 			struct tbuf bno = TBUF (NULL, 0, fiber->pool);
@@ -4447,7 +4447,7 @@ memcached_append (const struct MC_Config* _config, struct MC_Param* _param, i8 _
 									 oos[i]->version + 1, tbuf_len (&values[i]), values[i].ptr);
 		}
 
-		u8 results[ocount] = {};
+		u8 results[ocount];
 		u16 rcount = memcached_store (_config, ocount, nos, results);
 		assert (rcount == ocount);
 
@@ -4489,7 +4489,7 @@ memcached_inc (const struct MC_Config* _config, struct MC_Param* _param, i8 _sig
 			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "wrong keys count:%"PRIu16" (must be 1)",
 							  kcount);
 
-		struct MC_Object* oos[kcount] = {};
+		struct MC_Object* oos[kcount];
 		u16 ocount = memcached_gets (_config, keys, oos);
 		assert (ocount == kcount);
 
@@ -4547,7 +4547,7 @@ memcached_inc (const struct MC_Config* _config, struct MC_Param* _param, i8 _sig
 			tbuf_printf (&values[i], "%"PRIu64, value);
 		}
 
-		struct MC_Object* nos[ocount] = {};
+		struct MC_Object* nos[ocount];
 		for (u16 i = 0; i < ocount; ++i)
 		{
 			struct tbuf bno = TBUF (NULL, 0, fiber->pool);
@@ -4555,7 +4555,7 @@ memcached_inc (const struct MC_Config* _config, struct MC_Param* _param, i8 _sig
 									 oos[i]->version + 1, tbuf_len (&values[i]), values[i].ptr);
 		}
 
-		u8 results[ocount] = {};
+		u8 results[ocount];
 		u16 rcount = memcached_store (_config, ocount, nos, results);
 		assert (rcount == ocount);
 
@@ -4599,7 +4599,7 @@ memcached_touch (const struct MC_Config* _config, struct MC_Param* _param, struc
 			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "wrong keys count:%"PRIu16" (must be 1)",
 							  kcount);
 
-		struct MC_Object* oos[kcount] = {};
+		struct MC_Object* oos[kcount];
 		u16 ocount = memcached_gets (_config, keys, oos);
 		assert (ocount == kcount);
 
@@ -4612,7 +4612,7 @@ memcached_touch (const struct MC_Config* _config, struct MC_Param* _param, struc
 			}
 		}
 
-		struct MC_Object* nos[ocount] = {};
+		struct MC_Object* nos[ocount];
 		for (u16 i = 0; i < ocount; ++i)
 		{
 			struct tbuf bno = TBUF (NULL, 0, fiber->pool);
@@ -4620,7 +4620,7 @@ memcached_touch (const struct MC_Config* _config, struct MC_Param* _param, struc
 									 oos[i]->version + 1, oos[i]->vlen, mc_o_val (oos[i]));
 		}
 
-		u8 results[ocount] = {};
+		u8 results[ocount];
 		u16 rcount = memcached_store (_config, ocount, nos, results);
 		assert (rcount == ocount);
 
@@ -4662,7 +4662,7 @@ memcached_del (const struct MC_Config* _config, struct MC_Param* _param, struct 
 			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "wrong keys count:%"PRIu16" (must be 1)",
 							  kcount);
 
-		struct MC_OP ops[kcount] = {};
+		struct MC_OP ops[kcount];
 		u16 ocount = memcached_gets_op (_config, keys, ops);
 		assert (ocount == kcount);
 
@@ -4675,11 +4675,11 @@ memcached_del (const struct MC_Config* _config, struct MC_Param* _param, struct 
 			}
 		}
 
-		const char* akeys[ocount] = {};
+		const char* akeys[ocount];
 		u16 akcount = memcached_keys (keys, akeys);
 		assert (akcount == ocount);
 
-		struct MC_Object* nos[akcount] = {};
+		struct MC_Object* nos[akcount];
 		for (u16 i = 0; i < akcount; ++i)
 		{
 			struct tbuf bno = TBUF (NULL, 0, fiber->pool);
@@ -4687,7 +4687,7 @@ memcached_del (const struct MC_Config* _config, struct MC_Param* _param, struct 
 									 ops[i].exptime, ops[i].version + 1, 0, NULL);
 		}
 
-		u8 results[akcount] = {};
+		u8 results[akcount];
 		u16 rcount = memcached_store (_config, akcount, nos, results);
 		assert (rcount == akcount);
 
@@ -4729,7 +4729,7 @@ memcached_get (const struct MC_Config* _config, struct MC_Param* _param, i8 _nov
 			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "wrong keys count:%"PRIu16" (must be greater than 0)",
 							  kcount);
 
-		struct MC_Object* oos[kcount] = {};
+		struct MC_Object* oos[kcount];
 		u16 ocount = memcached_gets (_config, keys, oos);
 		assert (ocount == kcount);
 
@@ -4773,13 +4773,14 @@ memcached_gat (const struct MC_Config* _config, struct MC_Param* _param, i8 _nov
 			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "wrong keys count:%"PRIu16" (must be greater than 0)",
 							  kcount);
 
-		struct MC_Object* oos[kcount] = {};
+		struct MC_Object* oos[kcount];
 		u16 ocount = memcached_gets (_config, keys, oos);
 		assert (ocount == kcount);
 
-		struct MC_Object* nos[ocount] = {};
+		struct MC_Object* nos[ocount];
 		for (u16 i = 0; i < ocount; ++i)
 		{
+			nos[i] = NULL;
 			if (oos[i] && !mc_o_deleted (oos[i]) && !mc_o_expired (oos[i]))
 			{
 				struct tbuf bno = TBUF (NULL, 0, fiber->pool);
@@ -4789,7 +4790,7 @@ memcached_gat (const struct MC_Config* _config, struct MC_Param* _param, i8 _nov
 			}
 		}
 
-		u8 results[ocount] = {};
+		u8 results[ocount];
 		u16 rcount = memcached_store (_config, ocount, nos, results);
 		assert (rcount == ocount);
 
@@ -4953,7 +4954,7 @@ memcached_getsid (const struct MC_Config* _config, struct MC_Param* _param, stru
 				iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "wrong keys count:%"PRIu16" (must be greater than 0)",
 								  kcount);
 
-			struct MC_Object* oos[kcount] = {};
+			struct MC_Object* oos[kcount];
 			u16 ocount = memcached_gets_local (_param->sid, keys, oos);
 			assert (ocount == kcount);
 
@@ -5179,7 +5180,7 @@ memcached_handler (va_list _ap)
 	}
 	@catch (id)
 	{
-		say_syswarn ("%s", __func__);
+		say_sysinfo ("%s", __func__);
 	}
 	@finally
 	{
@@ -5251,7 +5252,7 @@ memcached_config_check (struct octopus_cfg* _new)
 		// Проверяем адрес
 		//
 		{
-			struct sockaddr_in addr = {};
+			struct sockaddr_in addr = {0};
 			if (atosin ((*p)->addr, &addr) < 0)
 			{
 				say_error ("%s: you must define valid address of memcache '%s'", __func__,
