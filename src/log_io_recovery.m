@@ -4159,7 +4159,7 @@ rcvr_config_check (struct octopus_cfg* _new)
 	//
 	if (_new->wal_feeder_addr)
 	{
-		struct sockaddr_in faddr = {};
+		struct sockaddr_in faddr = {0};
 		if (atosin (_new->wal_feeder_addr, &faddr) < 0)
 		{
 			say_error ("%s: incorrect wal_feeder_addr '%s'", __func__, _new->wal_feeder_addr);
