@@ -1360,7 +1360,7 @@ memcached_dtor (struct tnt_object* _o, struct index_node* _n, void* _arg _unused
 // более старых версий используем более простой способ проверки переполнения,
 // который работает только для приращения и только для беззнаковых целых
 //
-#if defined(__GNUC__) && defined (__GNUC_PREREQ) && __GNUC_PREREQ(7,0)
+#if defined(__GNUC__) && defined(__GNUC_PREREQ) && __GNUC_PREREQ(7,0)
 	/**
 	 * @brief Функция приращения числа @a _vinc на величину @a _v с контролем
 	 *        переполнения с использованием __builtin_add_overflow
