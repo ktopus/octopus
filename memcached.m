@@ -2306,7 +2306,7 @@ memcached_gets_local (u16 _sid, const u8* _keys, struct MC_Object* _oos[])
 	//
 	// Разбираем список ключей в массив
 	//
-	const char* keys[kcount] = {};
+	const char* keys[kcount];
 	u16 k = memcached_keys (_keys, keys);
 	assert (k == kcount);
 
@@ -2394,7 +2394,7 @@ memcached_gets_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	// которых управляется с помощью подсчёта ссылок. Поэтому далее можно
 	// использовать вывод в буфер с помощью net_add_obj_iov
 	//
-	struct MC_Object* oos[kcount] = {};
+	struct MC_Object* oos[kcount];
 	u16 ocount = memcached_gets_local (_req->shard_id, _req->data, oos);
 	assert (ocount == kcount);
 
@@ -2433,7 +2433,7 @@ memcached_gets_op_local (u16 _sid, const u8* _keys, struct MC_OP _ops[])
 	if (kcount == 0)
 		return 0;
 
-	struct MC_Object* oos[kcount] = {};
+	struct MC_Object* oos[kcount];
 	u16 ocount = memcached_gets_local (_sid, _keys, oos);
 	assert (ocount == kcount);
 
@@ -2491,7 +2491,7 @@ memcached_gets_op_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	//
 	// Выполняем локальный поиск данных
 	//
-	struct MC_OP ops[kcount] = {};
+	struct MC_OP ops[kcount];
 	u16 ocount = memcached_gets_op_local (_req->shard_id, _req->data, ops);
 	assert (ocount == kcount);
 
@@ -2542,14 +2542,15 @@ memcached_store_local (u16 _sid, u16 _ocount, struct MC_Object* _nos[], u8 _resu
 	// Находим версии из кэша для всех новых версий объектов не заполняя
 	// те позиции, для которых не заданы новые версии
 	//
-	struct tnt_object* oos[_ocount] = {};
+	struct tnt_object* oos[_ocount];
 	for (u16 i = 0; i < _ocount; ++i)
 		oos[i] = _nos[i] ? [self->m_index find:mc_o_key (_nos[i])] : NULL;
 
 	//
 	// Создаём локальные версии объектов из объектов запроса
 	//
-	struct tnt_object* nos[_ocount] = {};
+	struct tnt_object* nos[_ocount];
+	memset (nos, 0, sizeof (nos));
 	for (u16 i = 0; i < _ocount; ++i)
 	{
 		//
@@ -2768,9 +2769,10 @@ memcached_store_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	//
 	// Размечаем объекты в запросе
 	//
-	struct MC_Object* nos[ocount] = {};
+	struct MC_Object* nos[ocount];
 	for (u16 i = 0; i < ocount; ++i)
 	{
+		nos[i] = NULL;
 		if (read_u8 (&req))
 		{
 			nos[i] = read_bytes (&req, sizeof (struct MC_Object));
@@ -2781,7 +2783,7 @@ memcached_store_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	//
 	// Сохраняем полученные объекты локально
 	//
-	u8 results[ocount] = {};
+	u8 results[ocount];
 	u16 rcount = memcached_store_local (_req->shard_id, ocount, nos, results);
 	assert (rcount == ocount);
 
@@ -3098,7 +3100,7 @@ memcached_balancer (va_list _ap)
 		// Используем @a scount, так как объекты будут всегда распределены
 		// только среди активных шардов из-за используемой функции шардирования
 		//
-		struct tbuf sbufs[config->scount] = {};
+		struct tbuf sbufs[config->scount];
 		for (u16 i = 0; i < config->scount; ++i)
 			sbufs[i] = TBUF (NULL, 0, fiber->pool);
 		//
@@ -3109,7 +3111,8 @@ memcached_balancer (va_list _ap)
 		// и такой буфер обрабатывать больше никак не нужно не смотря на то,
 		// что он не пуст
 		//
-		int sbufs_count[config->scount] = {};
+		int sbufs_count[config->scount];
+		memset (sbufs_count, 0, sizeof (sbufs_count));
 
 		//
 		// Если мы обошли весь индекс, то снова начинаем с начала
@@ -3325,7 +3328,7 @@ memcached_balancer (va_list _ap)
 					//
 					@try
 					{
-						u8 results[ocount] = {};
+						u8 results[ocount];
 						u16 rcount = memcached_store_on (config->sids[j], ocount, oos, results);
 						assert (rcount == ocount);
 						(void)rcount;
@@ -3388,9 +3391,10 @@ memcached_balancer (va_list _ap)
 						// данные стали неактуальны. За правильную обработку такой
 						// ситуации отвечает функция memcached_store_local
 						//
-						struct MC_Object* nos[ocount] = {};
+						struct MC_Object* nos[ocount];
 						for (u16 k = 0; k < ocount; ++k)
 						{
+							nos[k] = NULL;
 							if (oos[k])
 							{
 								struct tbuf bno = TBUF (NULL, 0, fiber->pool);
@@ -3413,7 +3417,7 @@ memcached_balancer (va_list _ap)
 						// проходе, если до этого они не будут замещены новыми
 						// версиями
 						//
-						u8 results[ocount] = {};
+						u8 results[ocount];
 						u16 rcount = memcached_store_local (self_id, ocount, nos, results);
 						assert (rcount == ocount);
 						(void)rcount;
@@ -3818,7 +3822,7 @@ memcached_gets (const struct MC_Config* _config, const u8* _keys, struct MC_Obje
 			{
 				if (memcached_gets_do_local (_config->sids[i], _config->leader_only))
 				{
-					struct MC_Object* oos[kcount] = {};
+					struct MC_Object* oos[kcount];
 					u16 ocount = memcached_gets_local (_config->sids[i], _keys, oos);
 					assert (ocount == kcount);
 
@@ -3895,9 +3899,10 @@ memcached_gets (const struct MC_Config* _config, const u8* _keys, struct MC_Obje
 			//
 			// Разбираем ответ на объекты
 			//
-			struct MC_Object* oos[ocount] = {};
+			struct MC_Object* oos[ocount];
 			for (u16 i = 0; i < ocount; ++i)
 			{
+				oos[i] = NULL;
 				if (read_u8 (&rbuf))
 				{
 					oos[i] = read_bytes (&rbuf, sizeof (struct MC_Object));
@@ -3972,7 +3977,7 @@ memcached_gets_op (const struct MC_Config* _config, const u8* _keys, struct MC_O
 			{
 				if (memcached_gets_do_local (_config->sids[i], _config->leader_only))
 				{
-					struct MC_OP ops[kcount] = {};
+					struct MC_OP ops[kcount];
 					u16 ocount = memcached_gets_op_local (_config->sids[i], _keys, ops);
 					assert (ocount == kcount);
 
@@ -4004,7 +4009,7 @@ memcached_gets_op (const struct MC_Config* _config, const u8* _keys, struct MC_O
 			u16 ocount = read_u16 (&rbuf);
 			assert (ocount == kcount);
 
-			struct MC_OP ops[ocount] = {};
+			struct MC_OP ops[ocount];
 			for (u16 i = 0; i < ocount; ++i)
 			{
 				ops[i].exists = read_u8 (&rbuf);
@@ -4095,7 +4100,7 @@ memcached_set (const struct MC_Config* _config, struct MC_Param* _param, struct 
 		// ни значения нам не нужны, поэтому сокращаем объём трафика и используем
 		// GETS_OP
 		//
-		struct MC_OP ops[kcount] = {};
+		struct MC_OP ops[kcount];
 		u16 ocount = memcached_gets_op (_config, keys, ops);
 		assert (ocount == kcount);
 
@@ -4108,17 +4113,14 @@ memcached_set (const struct MC_Config* _config, struct MC_Param* _param, struct 
 		// И только если объекта нет, то это значит, что его нет ни на одном
 		// шарде и можно начать отсчёт версий заново
 		//
-		u64 versions[ocount] = {};
+		u64 versions[ocount];
 		for (u16 i = 0; i < ocount; ++i)
-		{
-			if (ops[i].exists)
-				versions[i] = ops[i].version;
-		}
+			versions[i] = ops[i].exists ? ops[i].version : 0;
 
 		//
 		// Ключи из запроса для формирования новых версий объектов
 		//
-		const char* akeys[ocount] = {};
+		const char* akeys[ocount];
 		u16 akcount = memcached_keys (keys, akeys);
 		assert (akcount == ocount);
 
@@ -4131,7 +4133,7 @@ memcached_set (const struct MC_Config* _config, struct MC_Param* _param, struct 
 		// ли версии объектов сохраняться локально или отправляться на другой
 		// инстанс, а mc_o_new требует аккуратного освобождения памяти
 		//
-		struct MC_Object* nos[akcount] = {};
+		struct MC_Object* nos[akcount];
 		for (u16 i = 0; i < akcount; ++i)
 		{
 			struct tbuf bno = TBUF (NULL, 0, fiber->pool);
@@ -4142,7 +4144,7 @@ memcached_set (const struct MC_Config* _config, struct MC_Param* _param, struct 
 		//
 		// Сохраняем новые версии объектов
 		//
-		u8 results[akcount] = {};
+		u8 results[akcount];
 		u16 rcount = memcached_store (_config, akcount, nos, results);
 		assert (rcount == akcount);
 
@@ -4191,11 +4193,11 @@ memcached_add (const struct MC_Config* _config, struct MC_Param* _param, struct 
 			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "wrong keys count:%"PRIu16" (must be 1)",
 							  kcount);
 
-		struct MC_OP ops[kcount] = {};
+		struct MC_OP ops[kcount];
 		u16 ocount = memcached_gets_op (_config, keys, ops);
 		assert (ocount == kcount);
 
-		u64 versions[ocount] = {};
+		u64 versions[ocount];
 		for (u16 i = 0; i < ocount; ++i)
 		{
 			if (ops[i].exists && !mc_op_deleted (&ops[i]) && !mc_op_expired (&ops[i]))
@@ -4204,11 +4206,10 @@ memcached_add (const struct MC_Config* _config, struct MC_Param* _param, struct 
 				return;
 			}
 
-			if (ops[i].exists)
-				versions[i] = ops[i].version;
+			versions[i] = ops[i].exists ? ops[i].version : 0;
 		}
 
-		const char* akeys[ocount] = {};
+		const char* akeys[ocount];
 		u16 akcount = memcached_keys (keys, akeys);
 		assert (akcount == ocount);
 
