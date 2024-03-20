@@ -228,6 +228,7 @@ AC_SUBST(WCFLAGS)
 XCFLAGS=-Wall
 AC_CC_FLAG_CHECK([-Wno-address-of-packed-member], [XCFLAGS="-Wno-address-of-packed-member $XCFLAGS"])
 AC_CC_FLAG_CHECK([-fno-stack-protector], [XCFLAGS="-fno-stack-protector $XCFLAGS"])
+AC_CC_FLAG_CHECK([-fno-omit-frame-pointer], [XCFLAGS="-fno-omit-frame-pointer $XCFLAGS"])
 AC_CC_FLAG_CHECK([-fasm], [XCFLAGS="-fasm $XCFLAGS"])
 AC_CC_FLAG_CHECK([-pipe], [XCFLAGS="-pipe $XCFLAGS"])
 AC_CC_FLAG_CHECK([-std=gnu11], [XCFLAGS="-std=gnu11 $XCFLAGS"])

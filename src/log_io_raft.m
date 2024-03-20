@@ -2268,11 +2268,12 @@ raft_as_leader (Raft* _self)
 static void
 raft_as_candidate (Raft* _self, u64 _term)
 {
+	assert (!fiber_is_cancelled (fiber));
+
 	assert (_self);
 	assert (_self->m_role_recursion >= 0);
 	assert ((_self->m_term < _term));
 	assert (_self->m_role == SHARD_ROLE_FOLLOWER);
-	assert (!fiber_is_cancelled (_self->m_check_leader));
 	assert (raft_is_valid (_self));
 	assert (rcvr_mode () == RCVR_MODE_NORMAL);
 
@@ -4601,7 +4602,7 @@ raft_check_leader (va_list _ap)
 	//
 	// Данная нить будет работать пока не будет явно завершена
 	//
-	while (!fiber_is_cancelled (self->m_check_leader))
+	while (!fiber_is_cancelled (fiber))
 	{
 		//
 		// Чистим память нити в начале цикла, так как мы можем переходить сюда
@@ -4649,7 +4650,7 @@ raft_check_leader (va_list _ap)
 			// Других вариантов прерывания здесь быть не может, поэтому
 			// исключения не перехватываем
 			//
-			if (fiber_is_cancelled (self->m_check_leader))
+			if (fiber_is_cancelled (fiber))
 				break;
 		}
 
@@ -4685,14 +4686,14 @@ raft_check_leader (va_list _ap)
 				(void)w;
 			}
 		}
-		while (!fiber_is_cancelled (self->m_check_leader));
+		while (!fiber_is_cancelled (fiber));
 
 		//
 		// Если в процессе попыток захватить блокировку нить была остановлена,
 		// то прерываем работу нити. Освобождать блокировку здесь не надо, так
 		// как если нить остановили, то блокировка не была захвачена
 		//
-		if (fiber_is_cancelled (self->m_check_leader))
+		if (fiber_is_cancelled (fiber))
 			break;
 
 		//
@@ -5175,7 +5176,8 @@ raft_check_leader (va_list _ap)
 	// при выходе из неё
 	//
 	say_debug ("%s: shard:%"PRIu16" done", __func__, self->m_id);
-	self->m_check_leader = nil;
+	if (self->m_check_leader == fiber)
+		self->m_check_leader = nil;
 
 	//
 	// Освобождаем свою ссылку на шард
@@ -5246,7 +5248,7 @@ raft_load_from (va_list _ap)
 	// Запускаем цикл загрузки данных пока есть с кого эти данные грузить (с
 	// себя грузить данные нет смысла)
 	//
-	while (!fiber_is_cancelled (self->m_load_from) && (peer > 0) && (peer != cfg_hostname_id ()))
+	while (!fiber_is_cancelled (fiber) && (peer > 0) && (peer != cfg_hostname_id ()))
 	{
 		//
 		// Если мы уже грузились с какого-то инстанса и он поменялся, то
@@ -5390,7 +5392,7 @@ raft_load_from (va_list _ap)
 		// Если работа нити загрузки была прервана, то просто завершаем работу
 		// нити. Ничего больше делать не нужно
 		//
-		if (fiber_is_cancelled (self->m_load_from))
+		if (fiber_is_cancelled (fiber))
 			break;
 
 		//
@@ -5460,7 +5462,7 @@ raft_load_from (va_list _ap)
 	// чтобы все ранее запущенные записи были обработаны. Это обеспечивается
 	// реализацией [slocker recover_row:]
 	//
-	if (!fiber_is_cancelled (self->m_load_from))
+	if (!fiber_is_cancelled (fiber))
 		[slocker recover_row:control_row (SHARD_ID_UNDEFINED, wlog_cut|TAG_SYS, 0, NULL, fiber->pool) source:nil];
 
 	//
@@ -5473,7 +5475,8 @@ raft_load_from (va_list _ap)
 	//
 	say_debug ("%s: shard:%"PRIu16" done", __func__, self->m_id);
 	memset (&self->m_load_from_peer, 0, sizeof (self->m_load_from_peer));
-	self->m_load_from = nil;
+	if (self->m_load_from == fiber)
+		self->m_load_from = nil;
 
 	//
 	// Освобождаем свою ссылку на шард
