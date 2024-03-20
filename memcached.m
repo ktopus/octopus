@@ -3040,7 +3040,7 @@ memcached_balancer (va_list _ap)
 	//
 	// Продолжаем итерации пока данная нить не остановлена извне
 	//
-	for (u32 i = 0; !fiber_is_cancelled (self->m_balancer);)
+	for (u32 i = 0; !fiber_is_cancelled (fiber);)
 	{
 		//
 		// Вычисляем временнУю задержку между итерациями
@@ -3471,7 +3471,8 @@ memcached_balancer (va_list _ap)
 
 	say_info ("%s: memcached balancer of shard:%"PRIu16" stopped", __func__, [[self shard] id]);
 
-	self->m_balancer = nil;
+	if (self->m_balancer == fiber)
+		self->m_balancer = nil;
 	[[self shard] release];
 }
 
