@@ -46,7 +46,7 @@
  * @brief Для использования в recover_row определяем макрос с учётом возможного
  *        прерывания нити в результате применения записи к шарду
  */
-#define RAFT_ROW_IF(_row) (!fiber_is_cancelled (fiber) ? _row : NULL)
+#define RAFT_ROW_IF(_row) (!fiber_is_cancelled (fiber) ? (_row) : NULL)
 
 /**
  * @brief Символические имена для кодов статистических переменных
