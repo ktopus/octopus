@@ -603,8 +603,8 @@ raft_print_row (struct tbuf* _out, const struct tnt_module* _m,
  *        запись с учётом возможного прерывания нити в результате применения
  *        записи к шарду
  */
-static inline struct row_v14*
-raft_row_if (struct row_v14* _row)
+static inline const struct row_v14*
+raft_row_if (const struct row_v14* _row)
 {
 	return !fiber_is_cancelled (fiber) ? (_row) : NULL;
 }
