@@ -399,8 +399,8 @@ fiber_wake (struct Fiber* _f, void* _arg)
 	//
 	// Нити --- диспетчеру событий нельзя передать управление асинхронно
 	//
-	assert (_f != sched);
 	assert (_f && !fiber_is_zombie (_f) && !fiber_is_cancelled (_f));
+	assert (_f != sched);
 
 	//
 	// Если заданная нить уже находится в списке ожидающих асинхронной
