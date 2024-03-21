@@ -43,12 +43,6 @@
 	_(RAFT_RUN_CRC_LAG, 2)
 
 /**
- * @brief Для использования в recover_row определяем макрос с учётом возможного
- *        прерывания нити в результате применения записи к шарду
- */
-#define RAFT_ROW_IF(_row) (!fiber_is_cancelled (fiber) ? (_row) : NULL)
-
-/**
  * @brief Символические имена для кодов статистических переменных
  */
 enum raft_stat ENUM_INITIALIZER(RAFT_STAT);
@@ -602,6 +596,17 @@ raft_print_row (struct tbuf* _out, const struct tnt_module* _m,
 	// Выводим запись в текстовом виде в буфер
 	//
 	print_row (_out, _row_v14 (&brow), NULL, _m);
+}
+
+/**
+ * @brief Для использования в recover_row определяем функцию, которая возвращает
+ *        запись с учётом возможного прерывания нити в результате применения
+ *        записи к шарду
+ */
+static inline struct row_v14*
+raft_row_if (struct row_v14* _row)
+{
+	return !fiber_is_cancelled (fiber) ? (_row) : NULL;
 }
 
 /**
@@ -6218,7 +6223,7 @@ recover_row:(const struct row_v14*)_row source:(id<XLogReaderState>)_source
 		// Запись обработана
 		//
 		[self release];
-		return RAFT_ROW_IF (_row);
+		return raft_row_if (_row);
 	}
 
 	//
@@ -6298,7 +6303,7 @@ recover_row:(const struct row_v14*)_row source:(id<XLogReaderState>)_source
 		// Запись обработана
 		//
 		[self release];
-		return RAFT_ROW_IF (_row);
+		return raft_row_if (_row);
 	}
 
 	//
@@ -6420,7 +6425,7 @@ recover_row:(const struct row_v14*)_row source:(id<XLogReaderState>)_source
 		// Запись о создании шарда обработана
 		//
 		[self release];
-		return RAFT_ROW_IF (_row);
+		return raft_row_if (_row);
 	}
 
 	//
@@ -6506,7 +6511,7 @@ recover_row:(const struct row_v14*)_row source:(id<XLogReaderState>)_source
 		// Запись обработана
 		//
 		[self release];
-		return RAFT_ROW_IF (_row);
+		return raft_row_if (_row);
 	}
 
 	//
@@ -6571,7 +6576,7 @@ recover_row:(const struct row_v14*)_row source:(id<XLogReaderState>)_source
 		// Запись обработана
 		//
 		[self release];
-		return RAFT_ROW_IF (_row);
+		return raft_row_if (_row);
 	}
 
 	//
@@ -6631,7 +6636,7 @@ recover_row:(const struct row_v14*)_row source:(id<XLogReaderState>)_source
 		// состояния не доходят, он видит только изменение состояния
 		//
 		[self release];
-		return RAFT_ROW_IF (_row);
+		return raft_row_if (_row);
 	}
 
 	//
@@ -6666,7 +6671,7 @@ recover_row:(const struct row_v14*)_row source:(id<XLogReaderState>)_source
 		// Запись обработана
 		//
 		[self release];
-		return RAFT_ROW_IF (_row);
+		return raft_row_if (_row);
 	}
 
 	//
@@ -6687,7 +6692,7 @@ recover_row:(const struct row_v14*)_row source:(id<XLogReaderState>)_source
 		// Запись обработана
 		//
 		[self release];
-		return RAFT_ROW_IF (_row);
+		return raft_row_if (_row);
 	}
 
 	//
@@ -6779,7 +6784,7 @@ recover_row:(const struct row_v14*)_row source:(id<XLogReaderState>)_source
 	// данная нить не была остановлена в результате обработки записи
 	//
 	[self release];
-	return RAFT_ROW_IF (_row);
+	return raft_row_if (_row);
 }
 
 -(u16)
