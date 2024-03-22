@@ -7297,7 +7297,10 @@ info:(struct tbuf*)_out ind:(u8)_ind
 		}
 
 		if (!cfg.ignore_run_crc)
+		{
 			tbuf_printf (_out, "%srun_crc_status: %s"CRLF, ind, run_crc_status (&m_run_crc_log));
+			tbuf_printf (_out, "%srun_crc_lag: %0.3f"CRLF, ind, run_crc_lag (&m_run_crc_log));
+		}
 	}
 
 	//
