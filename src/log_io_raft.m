@@ -2537,6 +2537,11 @@ raft_log_entry_alloc_dummy (Raft* _self, u64 _prev_term, u64 _scn, u64 _term)
 				_self->m_id, le->prev_term, le->ssn, le->term);
 
 	//
+	// Время занесения записи в лог
+	//
+	_self->m_last_tm = ev_now ();
+
+	//
 	// Добавляем новую запись в лог. Установка данной записи в качестве
 	// закоммиченной обеспечивается вызывающим кодом
 	//
@@ -2610,6 +2615,11 @@ raft_log_entry_alloc (Raft* _self, int _state, u64 _scn, u64 _prev_term, u64 _ss
 				", prev term:%"PRIu64", ssn:%"PRIu64", term:%"PRIu64", tag:%s",
 				__func__, _self->m_id, le->scn, le->prev_term, le->ssn, le->term,
 				xlog_tag_to_a (le->tag, NULL));
+
+	//
+	// Время занесения записи в лог
+	//
+	_self->m_last_tm = ev_now ();
 
 	//
 	// Добавляем новую запись в лог
@@ -2813,6 +2823,10 @@ raft_log_entry_apply (Raft* _self, struct log_entry* _le)
 	// Сдвигаем указатель применённых записей лога
 	//
 	_self->m_applied = _le;
+	//
+	// И фиксируем время данного события
+	//
+	_self->m_applied_tm = ev_now ();
 }
 
 /**
@@ -2921,6 +2935,10 @@ raft_log_entry_commit (Raft* _self, struct log_entry* _le)
 	// Сдвигаем указатель закоммиченных записей лога
 	//
 	_self->m_committed = _le;
+	//
+	// И фиксируем время данного события
+	//
+	_self->m_committed_tm = ev_now ();
 }
 
 /**
@@ -6036,6 +6054,13 @@ init_with_id:(u16)_id
 	m_committed = NULL;
 
 	//
+	// Записей нет, нет и времени, когда с ними что-то сделали
+	//
+	m_last_tm      = 0.0;
+	m_committed_tm = 0.0;
+	m_applied_tm  = 0.0;
+
+	//
 	// Для шарда никакие служебные нити не запущены
 	//
 	m_check_leader = nil;
@@ -7227,47 +7252,6 @@ info:(struct tbuf*)_out ind:(u8)_ind
 {
 	assert (_out);
 
-	u64 applied_ssn      = 0;
-	u16 applied_tag      = 0;
-	ev_tstamp applied_tm = 0.0;
-
-	u64 committed_ssn      = 0;
-	u16 committed_tag      = 0;
-	ev_tstamp committed_tm = 0.0;
-
-	u64 last_ssn      = 0;
-	u16 last_tag      = 0;
-	ev_tstamp last_tm = 0.0;
-	if (!TAILQ_EMPTY (&m_log))
-	{
-		//
-		// Выдаём @a ssn для последней сохранённой на диске записи, так
-		// как именно на него надо ориентироваться при выборе инстанса
-		// при принудительном переключении лидера
-		//
-		struct log_entry* le = NULL;
-		TAILQ_FOREACH_REVERSE (le, &m_log, log_tailq, link)
-		{
-			if ((le->flags&LOG_ENTRY_FLAG_PERSIST) != 0)
-				break;
-		}
-
-		assert (m_applied);
-		applied_ssn = m_applied->ssn;
-		applied_tag = m_applied->tag;
-		applied_tm  = m_applied->tm;
-
-		assert (m_committed);
-		committed_ssn = m_committed->ssn;
-		committed_tag = m_committed->tag;
-		committed_tm  = m_committed->tm;
-
-		assert (le);
-		last_ssn = le->ssn;
-		last_tag = le->tag;
-		last_tm  = le->tm;
-	}
-
 	const char* ind = indent (_ind, IFMT_YAML);
 
 	//
@@ -7282,15 +7266,23 @@ info:(struct tbuf*)_out ind:(u8)_ind
 	tbuf_printf (_out, "%sopstate: %"PRIu8     CRLF, ind,  (m_executor ? [m_executor opstate] : 0));
 	tbuf_printf (_out, "%slog_size: %i"        CRLF, ind, m_log_size);
 
-	if (applied_ssn > 0)
-		tbuf_printf (_out, "%sapplied: {ssn: %"PRIu64", tag:%s, tm:%0.3f}"CRLF,
-					 ind, applied_ssn, xlog_tag_to_a (applied_tag, NULL), applied_tm);
-	if (committed_ssn > 0)
-		tbuf_printf (_out, "%scommitted: {ssn: %"PRIu64", tag:%s, tm:%0.3f}"CRLF,
-					 ind, committed_ssn, xlog_tag_to_a (committed_tag, NULL), committed_tm);
-	if (last_ssn > 0)
-		tbuf_printf (_out, "%slast: {ssn: %"PRIu64", tag:%s, tm:%0.3f}"CRLF,
-					 ind, last_ssn, xlog_tag_to_a (last_tag, NULL), last_tm);
+	//
+	// Информация по состоянию лога
+	//
+	if (m_applied)
+		tbuf_printf (_out, "%sapplied: {ssn: %"PRIu64", tag:%s, tm:%0.3f, lag:%0.3f}"CRLF,
+					 ind, m_applied->ssn, xlog_tag_to_a (m_applied->tag, NULL), m_applied->tm,
+					 m_applied_tm - m_applied->tm);
+	if (m_committed)
+		tbuf_printf (_out, "%scommitted: {ssn: %"PRIu64", tag:%s, tm:%0.3f, lag:%0.3f}"CRLF,
+					 ind, m_committed->ssn, xlog_tag_to_a (m_committed->tag, NULL), m_committed->tm,
+					 m_committed_tm - m_committed->tm);
+	if (!TAILQ_EMPTY (&m_log))
+		tbuf_printf (_out, "%slast: {ssn: %"PRIu64", tag:%s, tm:%0.3f, lag:%0.3f}"CRLF,
+					 ind, TAILQ_LAST (&m_log, log_tailq)->ssn,
+					 xlog_tag_to_a (TAILQ_LAST (&m_log, log_tailq)->tag, NULL),
+					 TAILQ_LAST (&m_log, log_tailq)->tm,
+					 m_last_tm - TAILQ_LAST (&m_log, log_tailq)->tm);
 
 	//
 	// Вывод информации о текущем соединении, статусе чтения и состоянии сверки
