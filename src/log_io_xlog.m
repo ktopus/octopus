@@ -768,7 +768,7 @@ buf_to_hex (size_t _len, const u8* _data, char* _out)
 		/**
 		 * @brief Полное имя каталога
 		 */
-		const char* m_dirname;
+		char* m_dirname;
 	};
 @end
 
@@ -919,7 +919,7 @@ xlog_init (XLog* _xlog, const char* _filename, const char* _filetype, FILE* _fd,
 
 	[_xlog init];
 
-	_xlog->m_filename   = strdup (_filename);
+	_xlog->m_filename   = xstrdup (_filename);
 	_xlog->m_filetype   = _filetype;
 	_xlog->m_fd         = _fd;
 	_xlog->m_dir        = _xdir;
@@ -2374,17 +2374,21 @@ cmp_u64 (const void* _a, const void* _b)
 @implementation XDir
 /**
  * @brief Инициализация класса каталога журналов/снапшотов
+ *
+ * При инициализации имени каталога нужно обязательно делать копию строки,
+ * так как здесь может быть указана строка конфигурации, которая при её
+ * перезагрузке может быть удалена.
  */
 static XDir*
 xdir_init (XDir* _xdir, const char* _dirname, Class _xlog_class)
 {
 	assert (_xdir);
+	assert (_dirname);
 
 	[_xdir init];
 
-	_xdir->m_dirname = _dirname;
-
-	_xdir->m_fd = open (_xdir->m_dirname, O_RDONLY);
+	_xdir->m_dirname = xstrdup (_dirname);
+	_xdir->m_fd      = open (_xdir->m_dirname, O_RDONLY);
 	if (_xdir->m_fd < 0)
 		panic ("can't open dir: %s: %s", _xdir->m_dirname, strerror_o (errno));
 

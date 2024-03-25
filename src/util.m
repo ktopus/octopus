@@ -470,15 +470,17 @@ xrealloc(void *ptr, size_t size)
 	return ptr;
 }
 
-const char*
-xstrdup(const char* str)
+char*
+xstrdup (const char* _s)
 {
-	if (str == NULL)
+	if (!_s)
 		return NULL;
-	const char *cpy = strdup(str);
-	if (str != NULL && cpy == NULL)
-		panic("Out of memory");
-	return cpy;
+
+	char* c = strdup (_s);
+	if (!c)
+		panic ("Out of memory");
+
+	return c;
 }
 
 static void
