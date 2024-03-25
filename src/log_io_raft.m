@@ -5356,8 +5356,8 @@ raft_load_from (va_list _ap)
 					retry_later_delay *= 1.15;
 
 				//
-				// Переходим к новой попытке загрузить данные с переустановкой
-				// соединения
+				// Переходим к новой попытке загрузить данные с автоматической
+				// переустановкой соединения
 				//
 				continue;
 			}
@@ -5380,8 +5380,8 @@ raft_load_from (va_list _ap)
 						  sintoa (&self->m_load_from_peer));
 
 				//
-				// Переходим к новой попытке загрузить данные с переустановкой
-				// соединения
+				// Переходим к новой попытке загрузить данные с автоматической
+				// переустановкой соединения
 				//
 				continue;
 			}
@@ -5396,14 +5396,35 @@ raft_load_from (va_list _ap)
 			//
 			if ([reader state]&XLOG_READER_STATE_FAIL)
 			{
-				say_error ("shard[%"PRIu16"]: fail loading from:%s", self->m_id,
-						   sintoa (&self->m_load_from_peer));
+				say_error ("%s: shard[%"PRIu16"]: fail loading from:%s", __func__,
+						   self->m_id, sintoa (&self->m_load_from_peer));
 
-				i8 state = [self->m_executor state];
-				if ((state != SHARD_STATE_INVALID_D) &&
-						(state != SHARD_STATE_INVALID_RUN_CRC_D) &&
-						(state != SHARD_STATE_INVALID_WLOG_MISMATCH_D))
-					RAFT_APPLY_STATE (self, 0, SHARD_STATE_INVALID);
+				//
+				// Если шард ещё не инициализирован (это возможно, если ошибка
+				// произошла при загрузке записи о создании шарда), то просто
+				// удаляем его с данного инстанса. Попытка загрузки и создания
+				// шарда может быть повторена при приходе UDP-сообщения
+				//
+				if (!raft_is_inited (self))
+				{
+					say_error ("%s: shard[%"PRIu16"]: is not inited, removed", __func__,
+							   self->m_id);
+					[self stop];
+					[self release];
+				}
+				//
+				// Если шард уже инициализирован, то просто удалить его с данного
+				// инстанса и сделать вид, что ничего не было нельзя. Придётся
+				// устанавливать состояние ошибки и ждать действий администраторов
+				//
+				else
+				{
+					i8 state = [self->m_executor state];
+					if ((state != SHARD_STATE_INVALID_D) &&
+							(state != SHARD_STATE_INVALID_RUN_CRC_D) &&
+							(state != SHARD_STATE_INVALID_WLOG_MISMATCH_D))
+						RAFT_APPLY_STATE (self, 0, SHARD_STATE_INVALID);
+				}
 			}
 
 			//
@@ -6103,7 +6124,8 @@ stop
 	//
 	// Останавливаем работу объекта состояния, если это необходимо
 	//
-	[m_executor apply:shard_state|TAG_SYS len:sizeof (SHARD_STATE_INITIAL) data:&SHARD_STATE_INITIAL];
+	if (m_executor)
+		[m_executor apply:shard_state|TAG_SYS len:sizeof (SHARD_STATE_INITIAL) data:&SHARD_STATE_INITIAL];
 }
 
 -(id)
@@ -6166,7 +6188,8 @@ free
 	//
 	// Удаляем объект состояния шарда
 	//
-	[m_executor free];
+	if (m_executor)
+		[m_executor free];
 
 	//
 	// Окончательно вычищаем себя из памяти
