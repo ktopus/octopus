@@ -5407,7 +5407,7 @@ raft_load_from (va_list _ap)
 				//
 				if (!raft_is_inited (self))
 				{
-					say_error ("%s: shard[%"PRIu16"]: is not inited, removed", __func__,
+					say_info ("%s: shard[%"PRIu16"]: is not inited, removed", __func__,
 							   self->m_id);
 					[self stop];
 					[self release];
