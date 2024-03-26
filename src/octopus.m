@@ -745,7 +745,11 @@ octopus(int argc, char **argv)
 			//
 			// Запускаем вывод записей журнала
 			//
-			return read_log_to_lsn (lsn, shard);
+			int r = read_log_to_lsn (lsn, shard);
+
+			xdir_free (g_wlog_dir);
+			xdir_free (g_snap_dir);
+			return r;
 		}
 
 		panic("no --cat action defined");
