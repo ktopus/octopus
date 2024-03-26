@@ -2449,6 +2449,7 @@ xdir_free (XDir* _xdir)
 	assert (_xdir);
 
 	close (_xdir->m_fd);
+	free (_xdir->m_dirname);
 
 	return [_xdir free];
 }
