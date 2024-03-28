@@ -266,7 +266,7 @@ memcached_dispatch (const struct MC_Config* _config, struct tbuf* _rbuf,
 	struct MC_Param param;
 	memcached_paramInit (&param);
 
-	say_debug ("%s, %s'", __func__, memcached_quote (NULL, p, pe - p));
+	say_debug ("%s: parse and execute %s", __func__, memcached_quote (NULL, p, pe - p));
 
 	%%{
 		#

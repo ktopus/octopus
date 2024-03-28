@@ -693,7 +693,7 @@ mc_op_deleted (const struct MC_OP* _op)
 static inline bool
 mc_expired (u32 _exptime)
 {
-	return !cfg.memcached_no_expire && (_exptime > 0) && (_exptime < ev_now ());
+	return (cfg.memcached_no_expire == 0) && (_exptime > 0) && (_exptime < (u32)floor (ev_now ()));
 }
 
 /**
@@ -791,9 +791,9 @@ mc_o_construct (struct tbuf* _out, const char* _key, u16 _uflags, u16 _mflags,
 
 	//
 	// Корректируем время устаревания версии объекта, если она не помечена
-	// как удалённая
+	// как удалённая или перемещённая
 	//
-	if (!mc_deleted (_mflags))
+	if (!mc_deleted (_mflags) && !mc_moved (_mflags))
 	{
 		//
 		// Если время не задано, но задано использование принудительной
@@ -807,7 +807,7 @@ mc_o_construct (struct tbuf* _out, const char* _key, u16 _uflags, u16 _mflags,
 		// Если время задано, но оно меньше 30 дней, то считаем его заданным
 		// относительно текущего времени и преобразуем в абсолютное
 		//
-		if ((_exptime > 0) && _exptime < 30*24*60*60)
+		if ((_exptime > 0) && (_exptime < 30*24*60*60))
 			_exptime += (u32)floor (ev_now ());
 	}
 
@@ -940,8 +940,8 @@ memcached_config_o (struct MC_Config* _config)
  * @brief Создаём заданную конфигурацию мемкэша
  */
 static struct MC_Config*
-memcached_config_new (int _algo, int _read_only, int _leader_only, u16 _scount,
-					  const u16* _sids, u16 _scount_ext, const u16* _sids_ext)
+memcached_config_new (int _algo, int _read_only, int _leader_only, int _query_all,
+					  u16 _scount, const u16* _sids, u16 _scount_ext, const u16* _sids_ext)
 {
 	assert ((((_algo == 0) && (_scount > 0)) || ((_algo == 1) && (_scount > 1))) && _sids);
 	assert ((_scount_ext == 0) || _sids_ext);
@@ -965,6 +965,7 @@ memcached_config_new (int _algo, int _read_only, int _leader_only, u16 _scount,
 	config->algo        = _algo;
 	config->read_only   = (_read_only != 0);
 	config->leader_only = (_leader_only != 0);
+	config->query_all   = (_query_all != 0);
 	config->scount      = _scount;
 	config->scount_all  = _scount + _scount_ext;
 
@@ -1092,25 +1093,36 @@ memcached_config_find (u16 _sid)
  *        ключем
  */
 static u16
-memcached_config_sidx (const struct MC_Config* _config, const struct MC_Object* _m)
+memcached_config_sidx0 (const struct MC_Config* _config, u16 _klen, const char* _key)
 {
 	assert (_config);
 	assert (((_config->algo == 0) && (_config->scount > 0)) ||
 			((_config->algo == 1) && (_config->scount > 1)));
-	assert (_m);
+	assert ((_klen > 0) && _key);
 
-	u32 crc32 = crc32c (0, (void*)mc_o_key (_m), _m->klen);
+	u32 crc32 = crc32c (0, (void*)_key, _klen);
 	switch (_config->algo)
 	{
 		case 0:
-			return crc32%_config->scount;
+		return crc32%_config->scount;
 
 		case 1:
-			return crc32%(_config->scount - 1) + 1;
+		return crc32%(_config->scount - 1) + 1;
 	}
 
 	assert (false);
 	return UINT16_MAX;
+}
+
+/**
+ * @brief Вычисление индекса идентификатора шарда в списке идентификаторов
+ *        шардов, на котором должна размещаться версия объекта с заданным
+ *        ключем
+ */
+static inline u16
+memcached_config_sidx (const struct MC_Config* _config, const struct MC_Object* _m)
+{
+	return memcached_config_sidx0 (_config, _m->klen, mc_o_key (_m));
 }
 
 /**
@@ -1547,7 +1559,9 @@ memcached_gets_do_local (u16 _sid, bool _leader_only)
  *                  ответов
  * @param[in] _scount число идентификаторов шардов в списке
  * @param[in] _sids список идентификаторов шардов, к лидерам которых должен быть
- *                  выполнен запрос
+ *                  выполнен запрос (размером @a _scount)
+ * @param[in] _from список флагов для каких шардов должен отправляться запрос
+ *                  (размером @a _scount)
  * @param[in] _msgh шаблон заголовка запроса. По этому шаблону будет создаваться
  *                  реальный запрос. Должен быть именно заголовком без данных
  * @param[in] _iov вектор данных для запроса
@@ -1556,17 +1570,18 @@ memcached_gets_do_local (u16 _sid, bool _leader_only)
  * @return число отправленных запросов.
  */
 static u16
-memcached_broadcast (struct iproto_mbox* _mbox, bool _leader_only,
-					 u16 _scount, const u16 _sids[], const struct iproto* _msgh,
+memcached_broadcast (struct iproto_mbox* _mbox, bool _leader_only, u16 _scount,
+					 const u16 _sids[], const bool _from[], const struct iproto* _msgh,
 					 const struct iovec* _iov, int _iovcnt)
 {
 	assert (_mbox);
 	assert (_sids);
+	assert (_from);
 	assert (_msgh && (_msgh->data_len == 0));
 
 	for (u16 i = 0; i < _scount; ++i)
 	{
-		if (!memcached_gets_do_local (_sids[i], _leader_only))
+		if (_from[i] && !memcached_gets_do_local (_sids[i], _leader_only))
 		{
 			//
 			// Лидер заданного шарда. Если лидера нет, то это ошибка. Нужно,
@@ -3732,6 +3747,65 @@ free
 @end
 
 /**
+ * @brief Определить шарды, к которым должен выполняться запрос в зависимости
+ *        от конфигурации и ключей в запросе
+ */
+static u16
+memcached_from (const struct MC_Config* _config, u16 _kcount, const char* _keys[],
+				bool _from[])
+{
+	assert (_config);
+	assert (_kcount > 0);
+	assert (_keys);
+	assert (_from);
+
+	//
+	// В конфигурации установлен запрос со всех шардов вне зависимости от
+	// значений ключей
+	//
+	if (_config->query_all)
+	{
+		//
+		// Устанавливаем флаги всех шардов
+		//
+		for (u16 i = 0; i < _config->scount_all; ++i)
+			_from[i] = true;
+
+		//
+		// Общее число шардов для запроса равно общему числу шардов
+		//
+		return _config->scount_all;
+	}
+
+	//
+	// Устанавливаем для запроса только те шарды, на которых может находиться
+	// объект хотя бы с одним из заданных ключей
+	//
+	memset (_from, 0, _config->scount_all*sizeof (bool));
+	for (u16 i = 0; i < _kcount; ++i)
+		_from[memcached_config_sidx0 (_config, strlen (_keys[i]) + 1, _keys[i])] = true;
+
+	//
+	// Мастер-шард запрашиваем всегда, так как на нём может находиться
+	// актуальная версия объекта, которую ещё не отправили на шард
+	// хранения
+	//
+	_from[0] = true;
+
+	//
+	// Подсчитываем число шардов, к которым выполняется запрос
+	//
+	u16 fcount = 0;
+	for (u16 i = 0; i < _config->scount_all; ++i)
+	{
+		if (_from[i])
+			++fcount;
+	}
+
+	return fcount;
+}
+
+/**
  * @brief Отправить запрос для заданного списка ключей ко всем шардам, на
  *        которых размещён мемкэш и объединить результаты
  *
@@ -3781,32 +3855,45 @@ memcached_gets (const struct MC_Config* _config, const u8* _keys, struct MC_Obje
 			};
 
 		//
-		// Отправляем запрос к лидерам всех шардов (в том числе и заблокированных)
-		// без ожидания ответа
+		// Распаковываем ключи из списка в массив
 		//
-		// В ответ будет возвращено число отправленных запросов, ответы на которые
-		// надо будет подождать
+		const char* akeys[kcount];
+		u16 acount = memcached_keys (_keys, akeys);
+		assert (acount == kcount);
+
+		//
+		// Устанавливаем шарды, к которым нужно выполнять запрос с подсчётом
+		// их общего числа
+		//
+		bool from[_config->scount_all];
+		u16 fcount = memcached_from (_config, acount, akeys, from);
+
+		//
+		// Отправляем запрос к заданным шардам (в том числе, возможно, и
+		// заблокированным) без ожидания ответа
+		//
+		// В ответ будет возвращено число отправленных запросов, ответы на
+		// которые надо будет подождать
 		//
 		u16 sent = memcached_broadcast (&mbox, _config->leader_only, _config->scount_all,
-										_config->sids, &msgh, data, nelem (data));
+										_config->sids, from, &msgh, data, nelem (data));
 		//
 		// Выше запросы были только записаны в выходные буфера, но реально в
 		// сеть отправлены не были, поэтому при переходе к выборке локальных
 		// данных они так и повиснут в буфере, пока все локальные данные не
 		// будут выбраны и данная нить не перейдёт к ожиданию ответов. Поэтому
-		// на несколько циклов обработки событий отдаём управление, чтобы
-		// запустить реальную передачу запросов другим инстансам. Это позволит
-		// увеличить параллелизацию выборки данных
+		// временно отдаём управление, чтобы реально отправить запросы другим
+		// инстансам. Это позволит увеличить параллелизацию выборки данных
 		//
 		if ((sent > 0) && (fiber_idle () < 0))
-			iproto_raise_fmt (ERR_CODE_BAD_INTEGRITY, "can't get all shards data "
+			iproto_raise_fmt (ERR_CODE_BAD_INTEGRITY, "can't get all needed shards data "
 													  "(sent:%"PRIu16"/all:%"PRIu16")",
-							  sent, _config->scount_all);
+							  sent, fcount);
 
 		//
 		// Если часть нужных шардов расположена локально
 		//
-		if (sent < _config->scount_all)
+		if (sent < fcount)
 		{
 			//
 			// Поскольку запросы выше были отправлены только шардам, для которых
@@ -3823,7 +3910,7 @@ memcached_gets (const struct MC_Config* _config, const u8* _keys, struct MC_Obje
 			u16 local = 0;
 			for (u16 i = 0; i < _config->scount_all; ++i)
 			{
-				if (memcached_gets_do_local (_config->sids[i], _config->leader_only))
+				if (from[i] && memcached_gets_do_local (_config->sids[i], _config->leader_only))
 				{
 					struct MC_Object* oos[kcount];
 					u16 ocount = memcached_gets_local (_config->sids[i], _keys, oos);
@@ -3841,10 +3928,10 @@ memcached_gets (const struct MC_Config* _config, const u8* _keys, struct MC_Obje
 			// Проверяем, что мы так или иначе прошли все шарды из конфигурации
 			// Memcached
 			//
-			if ((sent + local) != _config->scount_all)
-				iproto_raise_fmt (ERR_CODE_BAD_INTEGRITY, "can't get all shards data "
+			if ((sent + local) != fcount)
+				iproto_raise_fmt (ERR_CODE_BAD_INTEGRITY, "can't get all needed shards data "
 														  "(sent:%"PRIu16"+local:%"PRIu16" != all:%"PRIu16")",
-								  sent, local, _config->scount_all);
+								  sent, local, fcount);
 
 			//
 			// На данный момент @a _oos содержит ссылки на локальные объекты
@@ -3869,9 +3956,9 @@ memcached_gets (const struct MC_Config* _config, const u8* _keys, struct MC_Obje
 		// Ждём, пока не придут все ответы и если не дождались, то это ошибка
 		//
 		if ((sent > 0) && !memcached_wait4replies (&mbox, cfg.memcached_iproto_timeout, sent))
-			iproto_raise_fmt (ERR_CODE_BAD_INTEGRITY, "can't get all shards data "
+			iproto_raise_fmt (ERR_CODE_BAD_INTEGRITY, "can't get all needed shards data "
 													  "(got:%"PRIu16"/sent:%"PRIu16"/all:%"PRIu16")",
-							  mbox.msg_count, sent, _config->scount_all);
+							  mbox.msg_count, sent, fcount);
 
 		//
 		// Объединяем ответы
@@ -3966,19 +4053,26 @@ memcached_gets_op (const struct MC_Config* _config, const u8* _keys, struct MC_O
 				{(void*)_keys, memcached_keyslen (_keys)},
 			};
 
-		u16 sent = memcached_broadcast (&mbox, _config->leader_only, _config->scount_all,
-										_config->sids, &msgh, data, nelem (data));
-		if ((sent > 0) && (fiber_idle () < 0))
-			iproto_raise_fmt (ERR_CODE_BAD_INTEGRITY, "can't get all shards data "
-													  "(sent:%"PRIu16"/all:%"PRIu16")",
-								sent, _config->scount_all);
+		const char* akeys[kcount];
+		u16 acount = memcached_keys (_keys, akeys);
+		assert (acount == kcount);
 
-		if (sent < _config->scount_all)
+		bool from[_config->scount_all];
+		u16 fcount = memcached_from (_config, acount, akeys, from);
+
+		u16 sent = memcached_broadcast (&mbox, _config->leader_only, _config->scount_all,
+										_config->sids, from, &msgh, data, nelem (data));
+		if ((sent > 0) && (fiber_idle () < 0))
+			iproto_raise_fmt (ERR_CODE_BAD_INTEGRITY, "can't get all needed shards data "
+													  "(sent:%"PRIu16"/all:%"PRIu16")",
+								sent, fcount);
+
+		if (sent < fcount)
 		{
 			u16 local = 0;
 			for (u16 i = 0; i < _config->scount_all; ++i)
 			{
-				if (memcached_gets_do_local (_config->sids[i], _config->leader_only))
+				if (from[i] && memcached_gets_do_local (_config->sids[i], _config->leader_only))
 				{
 					struct MC_OP ops[kcount];
 					u16 ocount = memcached_gets_op_local (_config->sids[i], _keys, ops);
@@ -3992,16 +4086,16 @@ memcached_gets_op (const struct MC_Config* _config, const u8* _keys, struct MC_O
 				}
 			}
 
-			if ((sent + local) < _config->scount_all)
-				iproto_raise_fmt (ERR_CODE_BAD_INTEGRITY, "can't get all shards data "
+			if ((sent + local) < fcount)
+				iproto_raise_fmt (ERR_CODE_BAD_INTEGRITY, "can't get all needed shards data "
 														  "(sent:%"PRIu16"+local:%"PRIu16" < all:%"PRIu16")",
-								  sent, local, _config->scount_all);
+								  sent, local, fcount);
 		}
 
 		if ((sent > 0) && !memcached_wait4replies (&mbox, cfg.memcached_iproto_timeout, sent))
-			iproto_raise_fmt (ERR_CODE_BAD_INTEGRITY, "can't get all shards data "
+			iproto_raise_fmt (ERR_CODE_BAD_INTEGRITY, "can't get all needed shards data "
 													  "(got:%"PRIu16"/sent:%"PRIu16"/all:%"PRIu16")",
-							  mbox.msg_count, sent, _config->scount_all);
+							  mbox.msg_count, sent, fcount);
 
 		while (!TAILQ_EMPTY (&mbox.msg_list))
 		{
@@ -5028,7 +5122,6 @@ memcached_handler (va_list _ap)
 
 	@try
 	{
-		int batch_count = 0;
 		int p = 0;
 		for (;;)
 		{
@@ -5037,7 +5130,7 @@ memcached_handler (va_list _ap)
 			//
 			if (fiber_recv (fd, &rbuf, cfg.memcached_client_timeout) <= 0)
 			{
-				say_debug ("%s, timeout or cancel, closing connection", __func__);
+				say_info ("%s, timeout or cancelled, closing connection", __func__);
 				break;
 			}
 
@@ -5076,48 +5169,19 @@ memcached_handler (va_list _ap)
 			}
 
 			//
-			// Команда так или иначе разобрана и успешно или не успешно,
-			// но выполнена, результаты, если есть, для отправки клиенту
-			// подготовлены
-			//
-			if (p > 0)
-			{
-				++batch_count;
-
-				//
-				// Осталось какое-то количество данных от пользователя и число
-				// команд в пакете меньше 20, переходим к продолжению разбора
-				// того, что есть в буфере
-				//
-				if ((tbuf_len (&rbuf) > 0) && (batch_count < 20))
-					goto dispatch;
-			}
-
-			//
-			// Если парсер запросил дополнительные данные и клиенту нечего
-			// отправлять, то идём на ожидание данных от клиента. Иначе
-			// сначала надо отправить клиенту уже набранные данные
-			//
-			if ((p == 0) && (wbuf.bytes == 0))
-				continue;
-
-			//
 			// Если есть что отправлять клиенту
 			//
 			if (wbuf.bytes > 0)
 			{
-				memcached_statsAddWritten (config, wbuf.bytes);
-				if (fiber_writev (fd, &wbuf) < 0)
+				size_t bytes = wbuf.bytes;
+				memcached_statsAddWritten (config, bytes);
+				if (fiber_writev (fd, &wbuf) != bytes)
 				{
-					say_debug ("%s, flush_output failed, closing connection", __func__);
+					say_warn ("%s, can't send all data to client, closing connection",
+							  __func__);
 					break;
 				}
 			}
-
-			//
-			// Данные клиенту отправлены, сбрасываем счётчик разобранных команд
-			//
-			batch_count = 0;
 
 			//
 			// Если пришёл признак принудительного закрытия соединения
@@ -5129,47 +5193,18 @@ memcached_handler (va_list _ap)
 			}
 
 			//
+			// Если был выполнен полный разбор предыдущей команды и в буфере
+			// ещё остались данные, то сразу переходим на их разбор без ожидания
+			// дополнительных данных от клиента
+			//
+			if ((p > 0) && (tbuf_len (&rbuf) > 0))
+				goto dispatch;
+
+			//
 			// Чистим память от накопившегося мусора
 			//
 			netmsg_pool_ctx_gc (wbuf.ctx);
 			fiber_gc ();
-
-			//
-			// Если в буфере ещё остались данные, то переходим на их разбор
-			//
-			if (tbuf_len (&rbuf) > 0)
-				goto dispatch;
-
-			//
-			// Чтобы избежать блокировки работы сервера постоянными запросами
-			// от клиента (типа get/gets, которые могут выполняться только к
-			// локальным шардам без передачи управления другим нитям) вводим
-			// принудительную передачу управления циклу обработки событий после
-			// обработки каждого блока команд
-			//
-			// Здесь, в том числе, выполняется реальная отправка данных клиенту,
-			// а не только их запись в буфер
-			//
-			@try
-			{
-				if (fiber_io_ready (fd, EV_READ|EV_WRITE, cfg.memcached_client_timeout) <= 0)
-				{
-					say_debug ("%s, timeout or cancel, closing connection", __func__);
-					break;
-				}
-			}
-			@catch (id w)
-			{
-				//
-				// При возникновении непонятного события закрываем соединение
-				//
-				// Здесь нельзя полагаться на обработку исключений внешним
-				// блоком try, так как там для исключений типа id предусмотрено
-				// использование free, что для событий не подходит
-				//
-				say_warn ("%s: unknown event %p on fiber_io_ready", __func__, w);
-				break;
-			}
 		}
 	}
 	@catch (IProtoError* e)
@@ -5491,7 +5526,7 @@ memcached_config_reload (struct octopus_cfg* _old _unused_, struct octopus_cfg* 
 			//
 			// Создаём конфигурацию
 			//
-			g_mc_config[i] = memcached_config_new ((*p)->algo, (*p)->read_only, (*p)->leader_only,
+			g_mc_config[i] = memcached_config_new ((*p)->algo, (*p)->read_only, (*p)->leader_only, (*p)->query_all,
 													tbuf_len (&sids)/sizeof (u16), (u16*)sids.ptr,
 													tbuf_len (&sids_ext)/sizeof (u16), (u16*)sids_ext.ptr);
 

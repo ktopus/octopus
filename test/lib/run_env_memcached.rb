@@ -52,12 +52,12 @@ class RunEnvMemcached < RunEnv
 		cfg << <<~EOD
 			hostname = "#{hostname}"
 			peer = [
-			{ name = "p01" addr = "127.0.0.1:23013" feeder_port = 23016 },
-			{ name = "p02" addr = "127.0.0.1:23023" feeder_port = 23026 },
-			{ name = "p03" addr = "127.0.0.1:23033" feeder_port = 23036 },
-			{ name = "p04" addr = "127.0.0.1:23043" feeder_port = 23046 },
-			{ name = "p05" addr = "127.0.0.1:23053" feeder_port = 23056 },
-			{ name = "p06" addr = "127.0.0.1:23063" feeder_port = 23066 }]
+				{ name = "p01" addr = "127.0.0.1:23013" feeder_port = 23016 },
+				{ name = "p02" addr = "127.0.0.1:23023" feeder_port = 23026 },
+				{ name = "p03" addr = "127.0.0.1:23033" feeder_port = 23036 },
+				{ name = "p04" addr = "127.0.0.1:23043" feeder_port = 23046 },
+				{ name = "p05" addr = "127.0.0.1:23053" feeder_port = 23056 },
+				{ name = "p06" addr = "127.0.0.1:23063" feeder_port = 23066 }]
 		EOD
 
 		#
@@ -66,7 +66,11 @@ class RunEnvMemcached < RunEnv
 		cfg << <<~EOD
 			memcached_client_timeout = 10.0
 			memcached = [
-				{ addr = "0.0.0.0:#{memcport}" algo = 0 leader_only = 1
+				{
+					addr = "0.0.0.0:#{memcport}"
+					algo = 0
+					leader_only = 1
+					query_all = 0
 					shards = [
 						{ sid = 0 enabled = 1 master = 1 },
 						{ sid = 1 enabled = 1 },
