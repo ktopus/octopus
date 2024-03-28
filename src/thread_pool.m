@@ -321,7 +321,6 @@ thread_responses_get(thread_responses *queue, thread_response *res)
 	return 1;
 }
 
-extern ev_async g_fiber_unzero_io_collect_interval;
 void
 thread_responses_callbacks_fiber_loop(va_list va)
 {
@@ -334,7 +333,6 @@ thread_responses_callbacks_fiber_loop(va_list va)
 			for (;;) {
 				bool were_get = thread_responses_get(queue, &res);
 				if (were_get) break;
-				ev_async_send(&g_fiber_unzero_io_collect_interval);
 				fiber_wake(fiber, NULL);
 				yield();
 			}
