@@ -89,24 +89,9 @@ static size_t g_wake_list_count = 0;
 static ev_prepare g_wake_up;
 
 /**
- * @brief Восстановление интервала накопления событий ввода/вывода
- *
- * Восстановление делаем через асинхронный вызов соответствующей функции.
- * Данный вызов должен быть сделан обязательно на каждый вызов zero_io_collect_interval,
- * так как там выполняется подсчёт пар вызовов zero/unzero.
+ * @brief Признак установки интервала цикла обработки очереди событий в 0
  */
-ev_async g_wake_unzero_io_collect_interval;
-
-/**
- * @brief Флаг взведения запуска восстановления интервала накопления событий
- *        ввода/вывода
- */
-static int g_wake_unzero_io_collect_interval_sent = 1;
-
-/**
- * @brief Установка флага в конце цикла обработки событий
- */
-static ev_check g_wake_unzero_io_collect_interval_check;
+static bool g_wake_zero_io_collect_interval_set = false;
 
 /**
  * @brief Сообщение для контроля запуска нитей только через fiber_create
@@ -251,19 +236,18 @@ fiber_is_zombie (struct Fiber* _f)
 }
 
 /**
- * @brief Сбросить интервал накопления событий ввода/вывода в 0
+ * @brief Сбросить интервал накопления событий ввода/вывода в 0 с
+ *        автовосстановлением на следующем цикле обработки событий
  */
 static void
 fiber_wake_zero_io_collect_interval ()
 {
-	if (!g_wake_unzero_io_collect_interval_sent)
+	if (!g_wake_zero_io_collect_interval_set)
 	{
 		//
-		// Планируем запуск восстановления интервала накопления событий
-		// ввода/вывода
+		// Отмечаем, что интервал сброшен
 		//
-		g_wake_unzero_io_collect_interval_sent = 1;
-		ev_async_send (&g_wake_unzero_io_collect_interval);
+		g_wake_zero_io_collect_interval_set = true;
 
 		//
 		// Сбрасываем интервал накопления событий ввода/вывода в 0
@@ -272,23 +256,21 @@ fiber_wake_zero_io_collect_interval ()
 	}
 }
 
-/**
- * @brief Заблокировать запуск восстановления интервала накопления событий
- *        ввода/вывода
- *
- * Данный флаг будет разблокирован в начале цикла обработки событий в
- * fiber_wake_up.
- *
- * FIXME: что-то я не понимаю, зачем нужен это финт --- установка флага без
- *        собственно планирования запуска. При следующем запуске fiber_wake_up
- *        в начале цикла обработки событий этот флаг по любому будет сброшен.
- */
 static void
-fiber_wake_unzero_io_collect_interval_disable (ev_check* ev _unused_, int events _unused_)
+fiber_wake_unzero_io_collect_interval ()
 {
-	assert (fiber == sched);
+	if (g_wake_zero_io_collect_interval_set)
+	{
+		//
+		// Восстанавливаем интервал накопления событий ввода/вывода
+		//
+		unzero_io_collect_interval ();
 
-	g_wake_unzero_io_collect_interval_sent = 1;
+		//
+		// Отмечаем, что интервал восстановлен
+		//
+		g_wake_zero_io_collect_interval_set = false;
+	}
 }
 
 /**
@@ -382,15 +364,17 @@ fiber_wake_up (void)
 	}
 
 	//
-	// Разрешаем сброс интервала накопления событий ввода/вывода до 0
-	//
-	g_wake_unzero_io_collect_interval_sent = 0;
-	//
-	// Если очередь после всех итераций не пуста, то сами его и уменьшаем.
-	// Если очередь пуста, то он будет уменьшен первым же fiber_wake
+	// Если очередь после всех итераций не пуста, то ускоряем циклы обработки
+	// событий, чтобы как можно быстрее обработать очередь
 	//
 	if (!TAILQ_EMPTY (&g_wake_list))
 		fiber_wake_zero_io_collect_interval ();
+	//
+	// Если очередь полностью очищена, то восстанавливаем интервал цикла
+	// обработки событий
+	//
+	else
+		fiber_wake_unzero_io_collect_interval ();
 }
 
 int
@@ -430,12 +414,6 @@ fiber_wake (struct Fiber* _f, void* _arg)
 	//
 	TAILQ_INSERT_TAIL (&g_wake_list, _f, wake_link);
 	++g_wake_list_count;
-
-	//
-	// Уменьшаем интервал накопления событий ввода/вывода библиотекой libev
-	// для того, чтобы ускорить запуск асинхронной передачи управления
-	//
-	fiber_wake_zero_io_collect_interval ();
 
 	return 1;
 }
@@ -502,45 +480,45 @@ fiber_idle ()
 	assert (fiber && !fiber_is_zombie (fiber) && !fiber_is_cancelled (fiber));
 
 	//
-	// Используем ev_prepare. Попытка использовать ev_idle привела к тому,
-	// что функция, повисшая на fiber_idle никогда не получала управления
-	// обратно из-за большого потока событий в цикле их обработки
+	// Ускоряем запуск данной нити в случае отсутствия событий в очереди
 	//
-	ev_prepare idle = { .coro = 1 };
-	ev_prepare_init (&idle, (void*)fiber);
+	zero_io_collect_interval ();
 
 	//
-	// Пропускаем один цикл обработки событий. То есть по факту idle
-	// работает как fiber_sleep, но только не по времени, а по количеству
-	// циклов обработки событий
+	// Используем ev_check для того, чтобы данная нить запустилась в следующем
+	// цикле обработки событий ПОСЛЕ отработки всех имеющихся событий в очереди
 	//
-	// Так сделано, чтобы дать возможность поработать другим нитям (в
-	// частности ввода/вывода) до того, как управление вернётся данной
-	// нити
+	// Попытка использовать ev_idle привела к тому, что функция, повисшая на
+	// fiber_idle никогда не получала управления обратно из-за постоянного
+	// начилия событий в цикле их обработки
 	//
-	for (int i = 0; i < 2; ++i)
-	{
-		ev_prepare_start (&idle);
-		void* w = yield ();
-		ev_prepare_stop (&idle);
+	ev_check idle = { .coro = 1 };
+	ev_check_init (&idle, (void*)fiber);
+	ev_check_start (&idle);
+	void* w = yield ();
+	ev_check_stop (&idle);
 
-		//
-		// На случай, если данной нити передали управление через fiber_wake,
-		// но до реального запуска сработал ещё и prepare
-		//
-		fiber_wake_cancel (fiber);
-		//
-		// Если пришёл сигнал о прерывании, то сразу завершаем ожидание
-		//
-		if (!w)
-			return -1;
-		//
-		// Если пришло неизвестное событие, то тоже сразу прерываемся
-		// выбросом исключения
-		//
-		if (w != &idle)
-			@throw (id)w;
-	}
+	//
+	// Возвращаем период обработки событий к предыдущему значению
+	//
+	zero_io_collect_interval ();
+
+	//
+	// На случай, если данной нити передали управление через fiber_wake,
+	// но до реального запуска сработал ещё и prepare
+	//
+	fiber_wake_cancel (fiber);
+	//
+	// Если пришёл сигнал о прерывании, то сразу завершаем ожидание
+	//
+	if (!w)
+		return -1;
+	//
+	// Если пришло неизвестное событие, то тоже сразу прерываемся
+	// выбросом исключения
+	//
+	if (w != &idle)
+		@throw (id)w;
 
 	//
 	// Два раза сработало idle событие
@@ -1354,10 +1332,6 @@ fiber_init (const char* _sched_name)
 	ev_prepare_init (&g_wake_up, (void*)fiber_wake_up);
 	ev_set_priority (&g_wake_up, -1);
 	ev_prepare_start (&g_wake_up);
-	ev_async_init (&g_wake_unzero_io_collect_interval, (void*)unzero_io_collect_interval);
-	ev_async_start (&g_wake_unzero_io_collect_interval);
-	ev_check_init (&g_wake_unzero_io_collect_interval_check, (void*)fiber_wake_unzero_io_collect_interval_disable);
-	ev_check_start (&g_wake_unzero_io_collect_interval_check);
 
 	//
 	// Инициализация интерпретаторов выполняется в самом конце, так как там

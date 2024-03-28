@@ -255,7 +255,7 @@ admin_dispatch (int _fd, struct tbuf* _rbuf)
 	int info_string = 0;
 
 	pe = rbuf_getline (_fd, _rbuf);
-	if (pe == NULL)
+	if (!pe)
 		return 0;
 
 	++pe;
@@ -509,21 +509,26 @@ admin_handler (va_list _ap)
 	{
 		for (;;)
 		{
+			//
+			// Читаем и парсим очередную строку в буфере, если данных в буфере
+			// нет, то они будут запрошены у клиента
+			//
 			if (admin_dispatch (fd, &rbuf) <= 0)
 			{
 				say_debug ("%s: negative dispatch, closing connection fd:%i", __func__, fd);
 				break;
 			}
 
+			//
+			// Чистим использованную память
+			//
 			fiber_gc ();
 
 			//
-			// Чтобы избежать блокировки работы сервера постоянными неблокирующимися
-			// запросами (типа show info) вводим принудительную передачу управления
-			// после обработки каждой команды до появления данных на сокете или
-			// его готовности для записи
+			// Даём поработать другим нитям, чтобы не блокировать их запросами
+			// администраторов
 			//
-			if (fiber_io_ready (fd, EV_READ|EV_WRITE, 0) < 0)
+			if (fiber_idle () < 0)
 				break;
 		}
 	}
