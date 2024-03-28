@@ -1588,13 +1588,13 @@ message_to_boxstat (enum messages _msg)
  * @param _idx индекс, по которому выполняются запросы
  * @param _limit количество записей в результате
  * @param _offset смещение окна результатов
- * @param _count число запрошенных ключей
+ * @param _kcount число запрошенных ключей
  * @param _data параметры запросов
  *
  * @return количество найденых записей
  */
 static u32 __attribute__((noinline))
-process_select (struct netmsg_head* _h, Index<BasicIndex>* _idx, u32 _limit, u32 _offset, u32 _count, struct tbuf* _data)
+process_select (struct netmsg_head* _h, Index<BasicIndex>* _idx, u32 _limit, u32 _offset, u32 _kcount, struct tbuf* _data)
 {
 	say_debug ("SELECT");
 
@@ -1624,7 +1624,7 @@ process_select (struct netmsg_head* _h, Index<BasicIndex>* _idx, u32 _limit, u32
 	//
 	// Для всех заданных в запросе ключей
 	//
-	for (u32 i = 0; i < _count; ++i)
+	for (u32 i = 0; i < _kcount; ++i)
 	{
 		//
 		// Число полей ключа в запросе
