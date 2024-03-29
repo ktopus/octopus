@@ -1329,7 +1329,8 @@ fiber_init (const char* _sched_name)
 	g_last_used_fid = 100;
 
 	//
-	// Настраиваем запуск функций обслуживания подсистемы
+	// Настраиваем запуск функции обслуживания очереди асинхронной передачи
+	// управления
 	//
 	ev_prepare_init (&g_wake_up, (void*)fiber_wake_up);
 	ev_set_priority (&g_wake_up, -1);
