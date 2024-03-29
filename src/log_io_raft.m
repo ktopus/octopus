@@ -772,12 +772,12 @@ raft_wait4quorum (struct iproto_mbox* _mbox, int _votes, int _quorum,
 	//
 	// Время, до которого будем ждать прихода ответов от всех инстансов
 	//
-	ev_tstamp adeadline = ev_now () + cfg.all_replies_delay + BACKEND_MINTIME;
+	ev_tstamp adeadline = ev_now () + cfg.all_replies_timeout + BACKEND_MINTIME;
 
 	//
 	// Время, до которого будем ждать набора кворума ответов
 	//
-	ev_tstamp qdeadline = ev_now () + cfg.quorum_replies_delay + BACKEND_MINTIME;
+	ev_tstamp qdeadline = ev_now () + cfg.quorum_replies_timeout + BACKEND_MINTIME;
 
 	//
 	// Общее число полученных ответов
@@ -831,7 +831,7 @@ raft_wait4quorum (struct iproto_mbox* _mbox, int _votes, int _quorum,
 				//
 				// Если задана максимальная задержка ожидания кворума
 				//
-				if (cfg.quorum_replies_delay > 0.0)
+				if (cfg.quorum_replies_timeout > 0.0)
 				{
 					//
 					// Принудительно обновляем время для вычисления точной
@@ -877,7 +877,7 @@ raft_wait4quorum (struct iproto_mbox* _mbox, int _votes, int _quorum,
 				// Если ожидание всех ответов выключено, то сразу останавливаем
 				// обработку как только кворум собран
 				//
-				if (cfg.all_replies_delay <= 0)
+				if (cfg.all_replies_timeout <= 0)
 					break;
 
 				//
@@ -2996,7 +2996,7 @@ raft_log_commit_to (Raft* _self, u64 _ssn)
 		// поставлена на ожидание прихода сообщений от фолловеров и в итоге
 		// получа подтверждение раньше, чем предыдущие записи, которые зависли
 		// на ожидании. Это подтверждается тем, что если выставить
-		// all_replies_delay в 0, чтобы отключить данную задержку, то такие
+		// all_replies_timeout в 0, чтобы отключить данную задержку, то такие
 		// прерывания пропадают
 		//
 		// Здесь сначала будет передано управление ожидающей нити, а уже затем
@@ -7338,16 +7338,6 @@ info:(struct tbuf*)_out ind:(u8)_ind
 		tbuf_printf (_out, "'%s'", cfg_peer_name (m_peers[i]));
 	}
 	tbuf_printf (_out, "]"CRLF);
-
-	//
-	// Статистика по шарду и объекту состояния (если статистика по объекту
-	// состояния имеет имя вида shard_<n>_<type>)
-	//
-	{
-		char buf[128];
-		snprintf (buf, sizeof (buf), "shard_%"PRIu16"*", m_id);
-		stat_info (_out, _ind, IFMT_YAML, buf);
-	}
 }
 
 -(void)
