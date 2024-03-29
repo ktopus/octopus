@@ -1265,7 +1265,7 @@ info:(struct tbuf*)_out ind:(u8)_ind
 
 	const char* ind = indent (_ind, IFMT_YAML);
 
-	tbuf_printf (_out, "%sspaces:"CRLF, ind);
+	tbuf_printf (_out, "%snamespaces:"CRLF, ind);
 	for (u32 n = 0; n < nelem (self->object_space_registry); ++n)
 	{
 		if (!self->object_space_registry[n])
@@ -1276,11 +1276,17 @@ info:(struct tbuf*)_out ind:(u8)_ind
 		// выводе информации по шарду (из-за структуры имени: shard_n_box)
 		//
 		struct object_space* osp = self->object_space_registry[n];
-		tbuf_printf (_out, "%s  - n: %i"   CRLF, ind, n);
-		tbuf_printf (_out, "%s    indexes:"CRLF, ind);
+		tbuf_printf (_out, "%s  - n: %i"            CRLF, ind, n);
+		tbuf_printf (_out, "%s    objects: %"PRIu32 CRLF, ind, [osp->index[0] size]);
+		tbuf_printf (_out, "%s    obj_bytes: %zu"   CRLF, ind, osp->obj_bytes);
+		tbuf_printf (_out, "%s    slab_bytes: %zu"  CRLF, ind, osp->slab_bytes);
+		tbuf_printf (_out, "%s    indexes:"         CRLF, ind);
 		foreach_index (index, osp)
 		{
 				tbuf_printf (_out, "%s      - n: %i"                CRLF, ind, index->conf.n);
+				tbuf_printf (_out, "%s        slots: %"PRIu32       CRLF, ind, [index slots]);
+				tbuf_printf (_out, "%s        size: %"PRIu32        CRLF, ind, [index size]);
+				tbuf_printf (_out, "%s        bytes: %zu"           CRLF, ind, [index bytes]);
 				tbuf_printf (_out, "%s        type: %s"             CRLF, ind, index_type(index->conf.type));
 				tbuf_printf (_out, "%s        unique: %s"           CRLF, ind, index->conf.unique ? "true" : "false");
 				tbuf_printf (_out, "%s        notnull: %s"          CRLF, ind, index->conf.notnull ? "true" : "false");

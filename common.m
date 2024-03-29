@@ -40,7 +40,7 @@ object_space_stat_cb (int _base, void* _osp)
 	len = snprintf (buf, sizeof (buf) - 1, "space_%d_objects", osp->n);
 	stat_gauge_named (_base, buf, len, [osp->index[0] size]);
 
-	len = snprintf (buf, sizeof (buf) - 1, "space_%d_objects_bytes", osp->n);
+	len = snprintf (buf, sizeof (buf) - 1, "space_%d_obj_bytes", osp->n);
 	stat_gauge_named (_base, buf, len, osp->obj_bytes);
 
 	len = snprintf (buf, sizeof (buf) - 1, "space_%d_slab_bytes", osp->n);
@@ -48,6 +48,9 @@ object_space_stat_cb (int _base, void* _osp)
 
 	foreach_index (idx, osp)
 	{
+		len = snprintf (buf, sizeof (buf) - 1, "space_%d_ix_%d_slots", osp->n, idx->conf.n);
+		stat_gauge_named (_base, buf, len, [idx slots]);
+
 		len = snprintf (buf, sizeof (buf) - 1, "space_%d_ix_%d_size", osp->n, idx->conf.n);
 		stat_gauge_named (_base, buf, len, [idx size]);
 
