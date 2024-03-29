@@ -4148,8 +4148,9 @@ memcached_store (const struct MC_Config* _config, u16 _ocount, struct MC_Object*
 		iproto_raise (ERR_CODE_NODE_IS_RO, "memcached configuration is read only");
 
 	//
-	// Объекты сохраняем всегда на мастер-шарде, который обеспечивает целостность
-	// многообъектных транзакций и контроль параллельных модификаций объектов
+	// Объекты сохраняем всегда на мастер-шарде, который обеспечивает атомарность
+	// многообъектных транзакций и защиту от конкурентных модификаций одного и
+	// того же объекта несколькими клиентами
 	//
 	return memcached_store_on (_config->sids[0], _ocount, _nos, _results);
 }
