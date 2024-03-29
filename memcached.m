@@ -3925,8 +3925,7 @@ memcached_gets (const struct MC_Config* _config, const u8* _keys, struct MC_Obje
 			}
 
 			//
-			// Проверяем, что мы так или иначе прошли все шарды из конфигурации
-			// Memcached
+			// Проверяем, что мы так или иначе прошли все нужные шарды
 			//
 			if ((sent + local) != fcount)
 				iproto_raise_fmt (ERR_CODE_BAD_INTEGRITY, "can't get all needed shards data "
@@ -3934,9 +3933,10 @@ memcached_gets (const struct MC_Config* _config, const u8* _keys, struct MC_Obje
 								  sent, local, fcount);
 
 			//
-			// На данный момент @a _oos содержит ссылки на локальные объекты
+			// На данный момент @a _oos содержит указатели на локальные объекты
 			// из локальных шардов (и гарантировано не содержит объектов,
-			// распределённых в пуле памяти нити)
+			// распределённых в пуле памяти нити). При этом ссылки на данные
+			// объекты не захвачены
 			//
 			// Для того, чтобы вызывающая процедура не была связана обязательствами
 			// по использованию возвращённого результата без передачи управления
@@ -4005,7 +4005,8 @@ memcached_gets (const struct MC_Config* _config, const u8* _keys, struct MC_Obje
 			//
 			// Копии объектов не создаём, так как ответ уже расположен в пуле
 			// памяти данной нити (обеспечивается iproto_future_resolve, которая
-			// копирует ответ в связанный с mbox пул памяти)
+			// копирует ответ в связанный с mbox пул памяти, который является
+			// пулом памяти данной нити)
 			//
 			u16 mcount = memcached_gets_merge (ocount, _oos, oos);
 			assert (mcount == ocount);
@@ -4018,7 +4019,8 @@ memcached_gets (const struct MC_Config* _config, const u8* _keys, struct MC_Obje
 	}
 
 	//
-	// Возвращаем количество полученных объектов
+	// Возвращаем количество объектов в массиве @a _oos, которое всегда
+	// равно числу ключей
 	//
 	return kcount;
 }
