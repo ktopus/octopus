@@ -98,21 +98,36 @@ int keepalive_pipe[2] = {-1, -1};
 extern int daemonize(int nochdir, int noclose);
 void out_warning(int v, char *format, ...);
 
-static __thread int io_collect_zeroers = 1;
+/**
+ * @brief Счётчик вызовов zero_io_collect_interval, чтобы гарантировать,
+ *        что обратная установка интервала обработки событий была выполнена
+ *        только при последнем вызове unzero_io_collect_interval
+ *
+ * Начальное значение равно 1, так как по умолчанию в libev данное значение
+ * установлено в 0 и для его установки в значение из конфигурации нужно
+ * вызвать unzero_io_collect_interval.
+ */
+static __thread int g_io_collect_zeroers = 1;
+
 void
-zero_io_collect_interval()
+zero_io_collect_interval ()
 {
-	if (++io_collect_zeroers == 1)
-		ev_set_io_collect_interval(0.0);
+	assert (g_io_collect_zeroers >= 0);
+
+	if (g_io_collect_zeroers++ == 0)
+		ev_set_io_collect_interval (0.0);
 }
 
 void
-unzero_io_collect_interval()
+unzero_io_collect_interval ()
 {
-	assert (fiber == sched);
+	assert (g_io_collect_zeroers > 0);
 
-	if (--io_collect_zeroers == 0)
-		ev_set_io_collect_interval(cfg.io_collect_interval);
+	if (--g_io_collect_zeroers == 0)
+	{
+		if (cfg.io_collect_interval > 0)
+			ev_set_io_collect_interval (cfg.io_collect_interval);
+	}
 }
 
 u64 seed[2] = {0, 0};
@@ -894,8 +909,6 @@ octopus(int argc, char **argv)
 	g_wlog_dir = xdir_wlog_new (cfg.wal_dir);
 #endif
 
-	io_collect_zeroers = 0;
-
 	say_info("octopus version: %s", octopus_version());
 	say_info("%s", OCT_BUILD_INFO);
 	struct utsname utsn;
@@ -986,12 +999,17 @@ octopus(int argc, char **argv)
 #if CFG_snap_dir && CFG_wal_feeder_standalone && OCT_RECOVERY
 run_loop:
 #endif
-	prelease(fiber->pool);
-	say_debug("entering event loop");
-	if (cfg.io_collect_interval > 0)
-		ev_set_io_collect_interval(cfg.io_collect_interval);
+	prelease (fiber->pool);
 
-	if (cfg.sched_affinity != NULL)
+	//
+	// Устанавливаем начальную задержку цикла обработки событий
+	//
+	unzero_io_collect_interval ();
+
+	//
+	// Устанавливаем разрешённые для работы процессоры
+	//
+	if (cfg.sched_affinity && (*cfg.sched_affinity != '\0'))
 	{
 		long nproc = sysconf (_SC_NPROCESSORS_ONLN);
 
@@ -1004,30 +1022,32 @@ run_loop:
 		}
 
 		if (sched_setaffinity (0, sizeof (mask), &mask) == -1)
-			say_error ("can't set sched affinity with %s", cfg.sched_affinity);
-
-		say_info ("current sched cpu = %d", sched_getcpu ());
+			say_error ("%s: can't set sched affinity with %s", __func__, cfg.sched_affinity);
+		say_info ("%s: current sched cpu = %d", __func__, sched_getcpu ());
 	}
 
-        if (cfg.proc_priority) {
+	//
+	// Устанавливаем приоритет процесса
+	//
+	if (cfg.proc_priority)
+	{
+		id_t pid = getpid ();
+		int  res = setpriority (PRIO_PROCESS, pid, cfg.proc_priority);
+		if ((res == -1) && (errno != 0))
+		{
+			say_error ("%s: failed to set priority (%d), reason: '%s'", __func__,
+						cfg.proc_priority, strerror (errno));
+		}
+		else
+		{
+			say_info ("set main process priority to %d", cfg.proc_priority);
+		}
+	}
 
-                id_t pid  = getpid();
-                int  res;
-
-                res = setpriority(PRIO_PROCESS, pid, cfg.proc_priority);
-                if (res == -1 && errno) {
-                        say_error("failed to set priority (%d), reason: '%s'",
-                                        cfg.proc_priority,
-                                        strerror(errno));
-                }
-                else {
-                        say_info("set main process priority to %d", cfg.proc_priority);
-                }
-        }
-
-	ev_run(0);
-	ev_loop_destroy();
-	say_debug("exiting loop");
+	say_debug ("%s: entering event loop", __func__);
+	ev_run (0);
+	ev_loop_destroy ();
+	say_debug ("%s: exiting loop", __func__);
 
 	return 0;
 }
