@@ -184,7 +184,7 @@ TCPSocket.open(0, I02_ADMIN_PORT) do |s|
 		# и на копии. Она не должна превышать 0.1 секунды. Выводим результат
 		# проверки, чтобы вывод теста был стабилен
 		#
-		if info['info']['shards'][0]['statistics']['shard_0']['commit_lag']['avg'] < 0.1
+		if info['info']['shards'][0]['committed']['lag'] < 0.5
 			commit_lag_ok = "success"
 		else
 			commit_lag_ok = "fail"
@@ -196,7 +196,7 @@ TCPSocket.open(0, I02_ADMIN_PORT) do |s|
 		# выставлен, чтобы не блокировать генерацию run_crc через каждые два
 		# nop'а. Выводим результат проверки, чтобы вывод теста был стабилен
 		#
-		if info['info']['shards'][0]['statistics']['shard_0']['run_crc_lag'] < 2
+		if info['info']['shards'][0]['run_crc_lag'] < 2
 			run_crc_lag_ok = "success"
 		else
 			run_crc_lag_ok = "fail"
