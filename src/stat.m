@@ -977,11 +977,11 @@ stat_accum_info (struct tbuf* _out, u8 _indent, u8 _fmt, ev_tstamp _dtime, struc
 		if (av->type == SACC_ACCUM)
 		{
 			if (_fmt == IFMT_YAML)
-				tbuf_printf (_out, "%s%.*s: {cnt:%"PRIu32", sum:%.3f, cntps:%.3f, sumps:%.3f}"CRLF,
+				tbuf_printf (_out, "%s%.*s: {cnt: %"PRIu32", sum: %.3f, cntps: %.3f, sumps: %.3f}"CRLF,
 							 indent (_indent, _fmt), av->name->len, av->name->str,
 							 av->cnt, av->sum, av->cnt/_dtime, av->sum/_dtime);
 			else
-				tbuf_printf (_out, "STAT %s%.*s {cnt:%"PRIu32", sum:%.3f, cntps:%.3f, sumps: %.3f}"CRLF,
+				tbuf_printf (_out, "STAT %s%.*s {cnt: %"PRIu32", sum: %.3f, cntps: %.3f, sumps: %.3f}"CRLF,
 							 indent (_indent, _fmt), av->name->len, av->name->str,
 							 av->cnt, av->sum, av->cnt/_dtime, av->sum/_dtime);
 		}
@@ -994,13 +994,13 @@ stat_accum_info (struct tbuf* _out, u8 _indent, u8 _fmt, ev_tstamp _dtime, struc
 			accum_aggregate_gauss (av, &avg, &stddev, &p68, &p95, &p99);
 
 			if (_fmt == IFMT_YAML)
-				tbuf_printf (_out, "%s%.*s: {cnt:%"PRIu32", sum: %.3f, sum2: %.3f, min: %.3f, max: %.3f, "
+				tbuf_printf (_out, "%s%.*s: {cnt: %"PRIu32", sum: %.3f, sum2: %.3f, min: %.3f, max: %.3f, "
 											"avg: %.3f, dev: %.3f, p68: %.3f, p95: %.3f, p99: %.3f, "
 											"cntps: %.3f, sumps: %.3f}"CRLF,
 							 indent (_indent, _fmt), av->name->len, av->name->str, av->cnt, av->sum, av->sum2,
 							 av->min, av->max, avg, stddev, p68, p95, p99, av->cnt/_dtime, av->sum/_dtime);
 			else
-				tbuf_printf (_out, "STAT %s%.*s {cnt:%"PRIu32", sum: %.3f, sum2: %.3f, min: %.3f, "
+				tbuf_printf (_out, "STAT %s%.*s {cnt: %"PRIu32", sum: %.3f, sum2: %.3f, min: %.3f, "
 								   "max: %.3f, avg: %.3f, dev: %.3f, p68: %.3f, p95: %.3f, p99: %.3f, "
 								   "cntps: %.3f, sumps: %.3f}"CRLF,
 							 indent (_indent, _fmt), av->name->len, av->name->str, av->cnt, av->sum, av->sum2,

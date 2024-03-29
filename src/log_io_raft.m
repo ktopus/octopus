@@ -7294,15 +7294,15 @@ info:(struct tbuf*)_out ind:(u8)_ind
 	// Информация по состоянию лога
 	//
 	if (m_applied)
-		tbuf_printf (_out, "%sapplied: {ssn: %"PRIu64", tag:%s, tm:%0.3f, lag:%0.3f}"CRLF,
+		tbuf_printf (_out, "%sapplied: {ssn: %"PRIu64", tag: %s, tm: %0.3f, lag: %0.3f}"CRLF,
 					 ind, m_applied->ssn, xlog_tag_to_a (m_applied->tag, NULL), m_applied->tm,
 					 m_applied_tm - m_applied->tm);
 	if (m_committed)
-		tbuf_printf (_out, "%scommitted: {ssn: %"PRIu64", tag:%s, tm:%0.3f, lag:%0.3f}"CRLF,
+		tbuf_printf (_out, "%scommitted: {ssn: %"PRIu64", tag: %s, tm: %0.3f, lag: %0.3f}"CRLF,
 					 ind, m_committed->ssn, xlog_tag_to_a (m_committed->tag, NULL), m_committed->tm,
 					 m_committed_tm - m_committed->tm);
 	if (!TAILQ_EMPTY (&m_log))
-		tbuf_printf (_out, "%slast: {ssn: %"PRIu64", tag:%s, tm:%0.3f, lag:%0.3f}"CRLF,
+		tbuf_printf (_out, "%slast: {ssn: %"PRIu64", tag: %s, tm: %0.3f, lag: %0.3f}"CRLF,
 					 ind, TAILQ_LAST (&m_log, log_tailq)->ssn,
 					 xlog_tag_to_a (TAILQ_LAST (&m_log, log_tailq)->tag, NULL),
 					 TAILQ_LAST (&m_log, log_tailq)->tm,
