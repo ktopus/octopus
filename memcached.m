@@ -116,14 +116,15 @@ enum memcached_msg_code ENUM_INITIALIZER(MEMCACHED_CODE);
 	_(SHARD_OBJECTS           , 0 ) \
 	_(SHARD_OBJECTS_BYTES     , 1 ) \
 	_(SHARD_OBJECTS_SLAB_BYTES, 2 ) \
-	_(SHARD_OBJECTS_IDX_BYTES , 3 ) \
-	_(SHARD_GETS_TIME         , 4 ) \
-	_(SHARD_GETS_HITS         , 5 ) \
-	_(SHARD_GETS_MISSES       , 6 ) \
-	_(SHARD_GETS_KEYS         , 7 ) \
-	_(SHARD_STORE_TIME        , 8 ) \
-	_(SHARD_STORE_HITS        , 9 ) \
-	_(SHARD_STORE_MISSES      , 10)
+	_(SHARD_OBJECTS_IDX_SLOTS , 3 ) \
+	_(SHARD_OBJECTS_IDX_BYTES , 4 ) \
+	_(SHARD_GETS_TIME         , 5 ) \
+	_(SHARD_GETS_HITS         , 6 ) \
+	_(SHARD_GETS_MISSES       , 7 ) \
+	_(SHARD_GETS_KEYS         , 8 ) \
+	_(SHARD_STORE_TIME        , 9 ) \
+	_(SHARD_STORE_HITS        , 10) \
+	_(SHARD_STORE_MISSES      , 11)
 
 /**
  * @brief Коды статистики для операций, связанных с мемкэшом в целом
@@ -3503,9 +3504,10 @@ memcached_shard_stat_cb (int _base, void* _data)
 	assert (self && (self->m_statbase == _base));
 
 	stat_gauge_static (self->m_statbase, SHARD_OBJECTS           , [self->m_index size]);
-	stat_gauge_static (self->m_statbase, SHARD_OBJECTS_IDX_BYTES , [self->m_index bytes]);
 	stat_gauge_static (self->m_statbase, SHARD_OBJECTS_BYTES     , self->m_stats.obj_bytes);
 	stat_gauge_static (self->m_statbase, SHARD_OBJECTS_SLAB_BYTES, self->m_stats.slab_bytes);
+	stat_gauge_static (self->m_statbase, SHARD_OBJECTS_IDX_SLOTS , [self->m_index slots]);
+	stat_gauge_static (self->m_statbase, SHARD_OBJECTS_IDX_BYTES , [self->m_index bytes]);
 }
 
 -(Memcached*)
@@ -3672,10 +3674,14 @@ info:(struct tbuf*)_out ind:(u8)_ind
 	(void)_out;
 	(void)_ind;
 
-	//
-	// Статистика по мемкэшу выдаётся вместе со статистикой в целом по шарду,
-	// а структуры, о которой можно было бы сообщать, у мемкэша пока нет
-	//
+	const char* ind = indent (_ind, IFMT_YAML);
+
+	tbuf_printf (_out, "%smemcached:" CRLF, ind);
+	tbuf_printf (_out, "%s  objects: %"PRIu32   CRLF, ind, [m_index size]);
+	tbuf_printf (_out, "%s  obj_bytes: %zu"     CRLF, ind, m_stats.obj_bytes);
+	tbuf_printf (_out, "%s  slab_bytes: %zu"    CRLF, ind, m_stats.slab_bytes);
+	tbuf_printf (_out, "%s  idx_slots: %"PRIu32 CRLF, ind, [m_index slots]);
+	tbuf_printf (_out, "%s  idx_bytes: %zu"     CRLF, ind, [m_index bytes]);
 }
 
 -(u64)
