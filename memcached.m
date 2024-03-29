@@ -3751,7 +3751,7 @@ free
  *        от конфигурации и ключей в запросе
  */
 static u16
-memcached_from (const struct MC_Config* _config, u16 _kcount, const char* _keys[],
+memcached_from (const struct MC_Config* _config, u16 _kcount, const u8* _keys,
 				bool _from[])
 {
 	assert (_config);
@@ -3766,29 +3766,36 @@ memcached_from (const struct MC_Config* _config, u16 _kcount, const char* _keys[
 	if (_config->query_all)
 	{
 		//
-		// Устанавливаем флаги всех шардов
+		// Устанавливаем признаки отправки запроса ко всем шардам
 		//
 		for (u16 i = 0; i < _config->scount_all; ++i)
 			_from[i] = true;
 
 		//
-		// Общее число шардов для запроса равно общему числу шардов
+		// Число шардов для запроса равно общему числу шардов
 		//
 		return _config->scount_all;
 	}
+
+	//
+	// Распаковываем ключи из списка в массив
+	//
+	const char* akeys[_kcount];
+	u16 acount = memcached_keys (_keys, akeys);
+	assert (acount == _kcount);
 
 	//
 	// Устанавливаем для запроса только те шарды, на которых может находиться
 	// объект хотя бы с одним из заданных ключей
 	//
 	memset (_from, 0, _config->scount_all*sizeof (bool));
-	for (u16 i = 0; i < _kcount; ++i)
-		_from[memcached_config_sidx0 (_config, strlen (_keys[i]) + 1, _keys[i])] = true;
+	for (u16 i = 0; i < acount; ++i)
+		_from[memcached_config_sidx0 (_config, strlen (akeys[i]) + 1, akeys[i])] = true;
 
 	//
 	// Мастер-шард запрашиваем всегда, так как на нём может находиться
-	// актуальная версия объекта, которую ещё не отправили на шард
-	// хранения
+	// актуальная версия объекта с любым ключом, которую ещё не отправили
+	// на шард хранения
 	//
 	_from[0] = true;
 
@@ -3855,18 +3862,11 @@ memcached_gets (const struct MC_Config* _config, const u8* _keys, struct MC_Obje
 			};
 
 		//
-		// Распаковываем ключи из списка в массив
-		//
-		const char* akeys[kcount];
-		u16 acount = memcached_keys (_keys, akeys);
-		assert (acount == kcount);
-
-		//
-		// Устанавливаем шарды, к которым нужно выполнять запрос с подсчётом
-		// их общего числа
+		// Определяем шарды, к которым нужно выполнять запрос для данного
+		// списка ключей с подсчётом их общего числа
 		//
 		bool from[_config->scount_all];
-		u16 fcount = memcached_from (_config, acount, akeys, from);
+		u16 fcount = memcached_from (_config, kcount, _keys, from);
 
 		//
 		// Отправляем запрос к заданным шардам (в том числе, возможно, и
@@ -4053,12 +4053,8 @@ memcached_gets_op (const struct MC_Config* _config, const u8* _keys, struct MC_O
 				{(void*)_keys, memcached_keyslen (_keys)},
 			};
 
-		const char* akeys[kcount];
-		u16 acount = memcached_keys (_keys, akeys);
-		assert (acount == kcount);
-
 		bool from[_config->scount_all];
-		u16 fcount = memcached_from (_config, acount, akeys, from);
+		u16 fcount = memcached_from (_config, kcount, _keys, from);
 
 		u16 sent = memcached_broadcast (&mbox, _config->leader_only, _config->scount_all,
 										_config->sids, from, &msgh, data, nelem (data));
