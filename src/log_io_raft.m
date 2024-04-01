@@ -4659,7 +4659,8 @@ raft_check_leader (va_list _ap)
 			// лидера если данный инстанс поддержит большинство инстансов)
 			//
 			int r = fiber_sleep (self->m_deadline - ev_now ());
-			say_debug ("%s: %s, ev_now(%0.3f) %s deadline(%0.3f)", __func__,
+			say_debug ("%s: shard:%"PRIu16" [%s] ev_now(%0.3f) %s deadline(%0.3f)",
+					   __func__, self->m_id,
 					   ((r < 0) ? "force/cancel" : "timeout"), ev_now (),
 					   ((ev_now () < self->m_deadline) ? "<" :
 							((ev_now () > self->m_deadline) ? ">" : "==")),
