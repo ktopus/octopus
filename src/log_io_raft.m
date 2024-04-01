@@ -4660,7 +4660,7 @@ raft_check_leader (va_list _ap)
 			//
 			int r = fiber_sleep (self->m_deadline - ev_now ());
 			say_info ("%s: %s, deadline = %0.3f, ev_now = %0.3f", __func__,
-					  ((r < 0) ? "force" : "timeout"), self->m_deadline, ev_now ());
+					  ((r < 0) ? "force/cancel" : "timeout"), self->m_deadline, ev_now ());
 
 			//
 			// Если по завершении заданного периода времени лидер подтвердил
