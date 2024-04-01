@@ -5833,7 +5833,7 @@ raft_append_cb (struct netmsg_head* _wbuf, struct iproto* _msg)
 	//
 	// FIXME: отладочный вывод. Для удаления
 	//
-	say_debug3 ("%s: shard:%"PRIu16" request from %s", __func__, self->m_id,
+	say_info ("%s: shard:%"PRIu16" request from %s", __func__, self->m_id,
 				cfg_peer_name (msg->header.peer));
 
 	//
