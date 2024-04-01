@@ -4659,7 +4659,7 @@ raft_check_leader (va_list _ap)
 			// лидера если данный инстанс поддержит большинство инстансов)
 			//
 			int r = fiber_sleep (self->m_deadline - ev_now ());
-			say_info ("%s: %s, ev_now(%0.3f) %s deadline(%0.3f)", __func__,
+			say_debug ("%s: %s, ev_now(%0.3f) %s deadline(%0.3f)", __func__,
 					   ((r < 0) ? "force/cancel" : "timeout"), ev_now (),
 					   ((ev_now () < self->m_deadline) ? "<" :
 							((ev_now () > self->m_deadline) ? ">" : "==")),
@@ -5833,7 +5833,7 @@ raft_append_cb (struct netmsg_head* _wbuf, struct iproto* _msg)
 	//
 	// FIXME: отладочный вывод. Для удаления
 	//
-	say_info ("%s: shard:%"PRIu16" request from %s", __func__, self->m_id,
+	say_debug ("%s: shard:%"PRIu16" request from %s", __func__, self->m_id,
 				cfg_peer_name (msg->header.peer));
 
 	//
