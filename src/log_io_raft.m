@@ -2488,6 +2488,11 @@ raft_as_follower (Raft* _self, u64 _term, int _restart)
 		raft_reconnect_all (_self, _restart&RAFT_AS_FOLLOWER_RESTART_CONNECTIONS);
 
 		//
+		// Обновляем время ожидания подтверждения данных от лидера
+		//
+		raft_deadline_update (_self);
+
+		//
 		// Сообщаем в лог о том, что мы являемся фолловером
 		//
 		say_info ("%s: shard:%"PRIu16" now I am a follower in term:%"PRIu64" with mode:%s",
@@ -4069,13 +4074,6 @@ raft_log_entry_approve (Raft* _self, struct log_entry* _le, u64* _new_term)
 			// Запускаем подтверждение всех записей до текущей включительно
 			//
 			raft_log_commit_to (_self, _le->ssn);
-
-			//
-			// Обновляем время подтверждения активности лидера на случай переключения
-			// данного инстанса в режим фолловера, чтобы сразу не сработал переход
-			// к перевыборам
-			//
-			raft_deadline_update (_self);
 			return true;
 		}
 	}
@@ -7201,7 +7199,6 @@ force_follower
 	assert (raft_is_inited (self));
 	assert (m_role == SHARD_ROLE_LEADER);
 
-	raft_deadline_update (self);
 	raft_as_follower (self, m_term, RAFT_AS_FOLLOWER_RESTART_ALL);
 }
 
