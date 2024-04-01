@@ -5679,7 +5679,7 @@ raft_vote_cb (struct netmsg_head* _wbuf, struct iproto* _msg)
 	//
 	// FIXME: отладочный вывод. Для удаления
 	//
-	say_debug3 ("%s: shard:%"PRIu16" request from %s with term:%"PRIu64" "
+	say_debug ("%s: shard:%"PRIu16" request from %s with term:%"PRIu64" "
 				"(local term:%"PRIu64")", __func__, self->m_id,
 				cfg_peer_name (msg->header.peer), msg->header.term, self->m_term);
 
