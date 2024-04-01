@@ -7281,12 +7281,12 @@ info:(struct tbuf*)_out ind:(u8)_ind
 	//
 	// Общая информация по шарду
 	//
-	tbuf_printf (_out, "%smodule: %s"          CRLF, ind, (m_executor ? [m_executor module]->name : "undefined"));
-	tbuf_printf (_out, "%smode: %s"            CRLF, ind, shard_mode_a (m_mode));
-	tbuf_printf (_out, "%srole: %s"            CRLF, ind, shard_role_a (m_role));
+	tbuf_printf (_out, "%smodule: '%s'"        CRLF, ind, (m_executor ? [m_executor module]->name : "undefined"));
+	tbuf_printf (_out, "%smode: '%s'"          CRLF, ind, shard_mode_a (m_mode));
+	tbuf_printf (_out, "%srole: '%s'"          CRLF, ind, shard_role_a (m_role));
 	tbuf_printf (_out, "%ssterm: %"PRIu64      CRLF, ind, m_sterm);
 	tbuf_printf (_out, "%sterm: %"PRIu64       CRLF, ind, m_term);
-	tbuf_printf (_out, "%savailability: %s"    CRLF, ind, shard_availability_a ([self availability]));
+	tbuf_printf (_out, "%savailability: '%s'"  CRLF, ind, shard_availability_a ([self availability]));
 	tbuf_printf (_out, "%sopstate: %"PRIu8     CRLF, ind,  (m_executor ? [m_executor opstate] : 0));
 	tbuf_printf (_out, "%slog_size: %i"        CRLF, ind, m_log_size);
 
@@ -7294,15 +7294,15 @@ info:(struct tbuf*)_out ind:(u8)_ind
 	// Информация по состоянию лога
 	//
 	if (m_applied)
-		tbuf_printf (_out, "%sapplied: {ssn: %"PRIu64", tag: %s, tm: %0.3f, lag: %0.3f}"CRLF,
+		tbuf_printf (_out, "%sapplied: {ssn: %"PRIu64", tag: '%s', tm: %0.3f, lag: %0.3f}"CRLF,
 					 ind, m_applied->ssn, xlog_tag_to_a (m_applied->tag, NULL), m_applied->tm,
 					 m_applied_tm - m_applied->tm);
 	if (m_committed)
-		tbuf_printf (_out, "%scommitted: {ssn: %"PRIu64", tag: %s, tm: %0.3f, lag: %0.3f}"CRLF,
+		tbuf_printf (_out, "%scommitted: {ssn: %"PRIu64", tag: '%s', tm: %0.3f, lag: %0.3f}"CRLF,
 					 ind, m_committed->ssn, xlog_tag_to_a (m_committed->tag, NULL), m_committed->tm,
 					 m_committed_tm - m_committed->tm);
 	if (!TAILQ_EMPTY (&m_log))
-		tbuf_printf (_out, "%slast: {ssn: %"PRIu64", tag: %s, tm: %0.3f, lag: %0.3f}"CRLF,
+		tbuf_printf (_out, "%slast: {ssn: %"PRIu64", tag: '%s', tm: %0.3f, lag: %0.3f}"CRLF,
 					 ind, TAILQ_LAST (&m_log, log_tailq)->ssn,
 					 xlog_tag_to_a (TAILQ_LAST (&m_log, log_tailq)->tag, NULL),
 					 TAILQ_LAST (&m_log, log_tailq)->tm,
@@ -7315,16 +7315,13 @@ info:(struct tbuf*)_out ind:(u8)_ind
 	if (m_role == SHARD_ROLE_FOLLOWER)
 	{
 		if ((m_mode == SHARD_MODE_POR) && (rcvr_mode () == RCVR_MODE_NORMAL))
-		{
-			tbuf_printf (_out, "%sfeed: %s"       CRLF, ind, (m_load_from ? "running" : "stopped"));
-			tbuf_printf (_out, "%sfeed_from: '%s'"CRLF, ind, sintoa (&m_load_from_peer));
-		}
+			tbuf_printf (_out, "%sfeed: {status: '%s', from: '%s'}"CRLF, ind,
+						 (m_load_from ? "run" : "stop"), sintoa (&m_load_from_peer));
 
 		if (!cfg.ignore_run_crc)
-		{
-			tbuf_printf (_out, "%srun_crc_status: %s"CRLF, ind, run_crc_status (&m_run_crc_log));
-			tbuf_printf (_out, "%srun_crc_lag: %0.3f"CRLF, ind, run_crc_lag (&m_run_crc_log));
-		}
+			tbuf_printf (_out, "%srun_crc: {status: '%s', lag: %0.3f}"CRLF, ind,
+						 run_crc_status (&m_run_crc_log), run_crc_lag (&m_run_crc_log));
+
 	}
 
 	//
@@ -7338,6 +7335,12 @@ info:(struct tbuf*)_out ind:(u8)_ind
 		tbuf_printf (_out, "'%s'", cfg_peer_name (m_peers[i]));
 	}
 	tbuf_printf (_out, "]"CRLF);
+
+	//
+	// Информация об объекте состояния
+	//
+	if (m_executor)
+		[m_executor info:_out ind:_ind];
 }
 
 -(void)

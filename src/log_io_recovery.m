@@ -257,26 +257,26 @@ rcvr_route_info (struct tbuf* _out, const struct Route* _route, u8 _ind)
 		tbuf_printf (_out, "%srefs: %d"CRLF, ind, [_route->shard refs]);
 	tbuf_printf (_out, "%sstate: ", ind);
 	if (_route->shard && ![_route->shard executor])
-		tbuf_append_lit (_out, "DUMMY");
+		tbuf_append_lit (_out, "'DUMMY'");
 	else if (_route->shard)
-		tbuf_append_lit (_out, shard_state_a ([[_route->shard executor] state]));
+		tbuf_printf (_out, "'%s'", shard_state_a ([[_route->shard executor] state]));
 	else
-		tbuf_append_lit (_out, "NOT LOCAL SHARD");
+		tbuf_append_lit (_out, "'NOT LOCAL SHARD'");
 	tbuf_append_lit (_out, CRLF);
 
 	if (_route->proxy && !_route->shard)
 	{
-		tbuf_printf (_out, "%sproxy: ALL"CRLF, ind);
+		tbuf_printf (_out, "%sproxy: 'ALL'"CRLF, ind);
 		tbuf_printf (_out, "%sproxy_to: '%s'"CRLF, ind, net_sin_name (&_route->proxy->ts.daddr));
 	}
 	else if (_route->proxy && _route->shard)
 	{
-		tbuf_printf (_out, "%sproxy: UPDATE"CRLF, ind);
+		tbuf_printf (_out, "%sproxy: 'UPDATE'"CRLF, ind);
 		tbuf_printf (_out, "%sproxy_to: '%s'"CRLF, ind, net_sin_name (&_route->proxy->ts.daddr));
 	}
 	else
 	{
-		tbuf_printf (_out, "%sproxy: NOTHING"CRLF, ind);
+		tbuf_printf (_out, "%sproxy: 'NOTHING'"CRLF, ind);
 	}
 }
 
@@ -894,7 +894,7 @@ rcvr_info (struct tbuf* _out, const char* _what)
 		tbuf_printf (_out, "%shostname: '%s'"           CRLF, ind1, cfg.hostname);
 		tbuf_printf (_out, "%sslab_bytes_used: %"PRIu64 CRLF, ind1, slab_bytes_used);
 		tbuf_printf (_out, "%sslab_items: %"PRIu64      CRLF, ind1, slab_items);
-		tbuf_printf (_out, "%smode: %s"                 CRLF, ind1, rcvr_mode_a (rcvr_mode ()));
+		tbuf_printf (_out, "%smode: '%s'"               CRLF, ind1, rcvr_mode_a (rcvr_mode ()));
 		tbuf_printf (_out, "%slsn: %"PRIu64             CRLF, ind1, rcvr_lsn ());
 
 		tbuf_printf (_out, "%sshards:" CRLF, ind1);
@@ -906,11 +906,7 @@ rcvr_info (struct tbuf* _out, const char* _what)
 				rcvr_route_info (_out, &g_shards[i], 3);
 
 				if (g_shards[i].shard)
-				{
 					[g_shards[i].shard info:_out ind:3];
-					if ([g_shards[i].shard executor])
-						[[g_shards[i].shard executor] info:_out ind:3];
-				}
 			}
 		}
 	}
