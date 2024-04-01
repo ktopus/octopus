@@ -4219,15 +4219,6 @@ rcvr_config_check (struct octopus_cfg* _new)
 	}
 
 	//
-	// Дополнительная задержка ожидания nop от лидера должна быть определена
-	//
-	if (_new->nop_hb_threshold < 0.1)
-	{
-		say_error ("%s: nop_hb_threshold must be greater than 0.1 second", __func__);
-		++errors;
-	}
-
-	//
 	// Добавляем проверку соответствия некоторых доп.данных для корректной
 	// работы Raft
 	//

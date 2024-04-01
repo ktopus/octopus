@@ -1285,16 +1285,16 @@ raft_deadline_update (Raft* _self)
 	//
 	static unsigned long seed = 0;
 	if (seed == 0)
-		srand48 (getpid ()^time (NULL));
+		srand48 ((seed = getpid ()^time (NULL)));
 
 	//
 	// Задержка до начала перевыборов. В соответствии с алгоритмом RAFT вносим
-	// неопределённость для ускорения перевыборов однако с условием,чтобы это
+	// неопределённость для ускорения перевыборов однако с условием, чтобы это
 	// время перекрывало максимальный период прихода nop сообщений от лидера,
 	// чтобы избежать "биений", когда лидер то успевает прислать сообщения,
 	// то не успевает
 	//
-	ev_tstamp timeout = cfg.nop_hb_delay + cfg.nop_submit_delay + cfg.nop_hb_threshold + drand48 ();
+	ev_tstamp timeout = 1.5*cfg.nop_hb_delay + 0.5*cfg.nop_hb_delay*drand48 ();
 
 	//
 	// Новая временнАя отсечка до которой лидер должен прислать сообщение,
@@ -4659,8 +4659,11 @@ raft_check_leader (va_list _ap)
 			// лидера если данный инстанс поддержит большинство инстансов)
 			//
 			int r = fiber_sleep (self->m_deadline - ev_now ());
-			say_info ("%s: %s, deadline = %0.3f, ev_now = %0.3f", __func__,
-					  ((r < 0) ? "force/cancel" : "timeout"), self->m_deadline, ev_now ());
+			say_debug ("%s: %s, ev_now(%0.3f) %s deadline(%0.3f)", __func__,
+					   ((r < 0) ? "force/cancel" : "timeout"), ev_now (),
+					   ((ev_now () < self->m_deadline) ? "<" :
+							((ev_now () > self->m_deadline) ? ">" : "==")),
+					   self->m_deadline);
 
 			//
 			// Если по завершении заданного периода времени лидер подтвердил
@@ -5328,7 +5331,7 @@ raft_load_from (va_list _ap)
 		// Если в процессе загрузки данных с лидера возникло прервание по таймауту,
 		// ощибке или от другой нити
 		//
-		if (![reader load:slocker timeout:(4*cfg.nop_hb_delay + cfg.nop_hb_threshold)])
+		if (![reader load:slocker timeout:(4.0*cfg.nop_hb_delay)])
 		{
 			//
 			// Состояние RETRY_LATER (если установлено только это состояние)
@@ -5376,8 +5379,7 @@ raft_load_from (va_list _ap)
 			if ([reader state]&XLOG_READER_STATE_TIMEOUT)
 			{
 				say_warn ("%s: shard[%"PRIu16"]: data timeout (%f seconds, from:%s) expired",
-						  __func__, self->m_id, (4*cfg.nop_hb_delay + cfg.nop_hb_threshold),
-						  sintoa (&self->m_load_from_peer));
+						  __func__, self->m_id, (4.0*cfg.nop_hb_delay), sintoa (&self->m_load_from_peer));
 
 				//
 				// Переходим к новой попытке загрузить данные с автоматической
