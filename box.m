@@ -1287,7 +1287,7 @@ info:(struct tbuf*)_out ind:(u8)_ind
 				tbuf_printf (_out, "%s        slots: %"PRIu32       CRLF, ind, [index slots]);
 				tbuf_printf (_out, "%s        size: %"PRIu32        CRLF, ind, [index size]);
 				tbuf_printf (_out, "%s        bytes: %zu"           CRLF, ind, [index bytes]);
-				tbuf_printf (_out, "%s        type: %s"             CRLF, ind, index_type(index->conf.type));
+				tbuf_printf (_out, "%s        type: '%s'"           CRLF, ind, index_type(index->conf.type));
 				tbuf_printf (_out, "%s        unique: %s"           CRLF, ind, index->conf.unique ? "true" : "false");
 				tbuf_printf (_out, "%s        notnull: %s"          CRLF, ind, index->conf.notnull ? "true" : "false");
 				tbuf_printf (_out, "%s        cardinality: %"PRIu32 CRLF, ind, index->conf.cardinality);
@@ -1295,9 +1295,9 @@ info:(struct tbuf*)_out ind:(u8)_ind
 				tbuf_printf (_out, "%s        fields:"CRLF, ind);
 				for (int i = 0; i < index->conf.cardinality; ++i)
 				{
-						tbuf_printf (_out, "%s        - index: %i"CRLF, ind, index->conf.field[i].index);
-						tbuf_printf (_out, "%s          type: %s" CRLF, ind, index_field_type (index->conf.field[i].type));
-						tbuf_printf (_out, "%s          order: %s"CRLF, ind, index_sort_order (index->conf.field[i].sort_order));
+						tbuf_printf (_out, "%s        - index: %i"  CRLF, ind, index->conf.field[i].index);
+						tbuf_printf (_out, "%s          type: '%s'" CRLF, ind, index_field_type (index->conf.field[i].type));
+						tbuf_printf (_out, "%s          order: '%s'"CRLF, ind, index_sort_order (index->conf.field[i].sort_order));
 				}
 		}
 	}
