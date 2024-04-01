@@ -4659,6 +4659,7 @@ raft_check_leader (va_list _ap)
 			// лидера если данный инстанс поддержит большинство инстансов)
 			//
 			int r = fiber_sleep (self->m_deadline - ev_now ());
+			say_info ("%s: %s", __func__, ((r < 0) ? "force" : "timeout"));
 
 			//
 			// Если по завершении заданного периода времени лидер подтвердил
