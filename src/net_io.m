@@ -1357,7 +1357,7 @@ udp_server (va_list _ap)
 #endif
 
 	struct mmsghdr* msgvec = xcalloc (RECVMMSG_VEC, sizeof (struct mmsghdr));
-	struct iovec*  iovec   = xcalloc (RECVMMSG_VEC, sizeof (struct iovec));
+	struct iovec*   iovec  = xcalloc (RECVMMSG_VEC, sizeof (struct iovec));
 
 	char* buf = xmalloc (MAXUDPPACKETLEN*RECVMMSG_VEC);
 	for (int i = 0; i < RECVMMSG_VEC; ++i)
@@ -1409,6 +1409,11 @@ udp_server (va_list _ap)
 				assert (fiber_is_cancelled (fiber));
 				break;
 			}
+
+			//
+			// Чистим память нити
+			//
+			fiber_gc ();
 		}
 	}
 	@finally
