@@ -30,6 +30,7 @@ obj-log-io += src/log_io_run_crc.o
 obj-log-io += src/log_io_slocker.o
 obj-log-io += src/log_io_raft.o
 obj-log-io += src/log_io_recovery.o
+obj-log-io += src/log_io_notify.o
 
 ifeq (1,$(HAVE_RAGEL))
 	dist-clean += src/admin.m

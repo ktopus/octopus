@@ -23,20 +23,20 @@
 /**
  * @brief Сокет для отправки UDP-пакетов
  */
-static int g_gsock = -1;
+static int g_sock = -1;
 
 /**
  * @brief Адрес Графита, куда отправляем пакеты
  */
-static struct sockaddr_in g_gaddr = {0};
+static struct sockaddr_in g_addr = {0};
 
 /**
  * @name Буфер, в котором накапливаются данные для отправки
  */
 /** @{*/
-static char g_gbuf[MTU_SIZE];
-static int  g_gbuf_len  = 0;
-static int  g_gbuf_vars = 0;
+static char g_buf[MTU_SIZE];
+static int  g_buf_len  = 0;
+static int  g_buf_vars = 0;
 /** @}*/
 
 /**
@@ -46,24 +46,24 @@ static int  g_gbuf_vars = 0;
  * на первый свободный символ после общего заголовка для всех переменных.
  */
 /** {*/
-static char g_gvbuf[sizeof (g_gbuf)/4];
-static char g_gvbuf_pfx_len = 0;
+static char g_vbuf[sizeof (g_buf)/4];
+static char g_vbuf_pfx_len = 0;
 /** }*/
 
 /**
  * @brief Событие для запуска процедуры принудительной отправки буфера
  */
-static ev_check g_ev_gflush;
+static ev_check g_flush;
 
 /**
  * @brief Событие для периодической отправки версии
  */
-static ev_periodic g_ev_gversion;
+static ev_periodic g_version;
 
 /**
  * @brief Версия octopus в виде числа
  */
-long long g_gver = -1;
+long long g_ver = -1;
 
 /**
  * @brief Версия octopus в виде строки
@@ -109,7 +109,7 @@ static int g_graphite_statbase = -1;
 static void
 graphite_send (const char* _vbuf, int _vlen)
 {
-	assert (!_vbuf || ((_vlen > 0) && (_vlen < sizeof (g_gbuf))));
+	assert (!_vbuf || ((_vlen > 0) && (_vlen < sizeof (g_buf))));
 
 	//
 	// Если есть данные для отправки и либо задана принудительная отправка
@@ -117,7 +117,7 @@ graphite_send (const char* _vbuf, int _vlen)
 	// данные (без присоединения новых, так как нам нужно отправить переменные
 	// целиком, а не порубленные на куски между пакетами)
 	//
-	if ((g_gbuf_len > 0) && (!_vbuf || ((g_gbuf_len + _vlen) > sizeof (g_gbuf))))
+	if ((g_buf_len > 0) && (!_vbuf || ((g_buf_len + _vlen) > sizeof (g_buf))))
 	{
 		//
 		// Если связи нет, то ничего не отправляем
@@ -127,22 +127,22 @@ graphite_send (const char* _vbuf, int _vlen)
 			//
 			// Отправка выполняется в неблокирующем режиме
 			//
-			sendto (g_gsock, g_gbuf, g_gbuf_len, MSG_DONTWAIT,
-					(struct sockaddr*)&g_gaddr, sizeof (g_gaddr));
+			sendto (g_sock, g_buf, g_buf_len, MSG_DONTWAIT,
+					(struct sockaddr*)&g_addr, sizeof (g_addr));
 
 			//
 			// Регистрируем статистику по отправленному блоку
 			//
-			stat_aggregate_static (g_graphite_statbase, SEND_BLOCK_SIZE, g_gbuf_len);
-			stat_aggregate_static (g_graphite_statbase, SEND_BLOCK_VARS, g_gbuf_vars);
+			stat_aggregate_static (g_graphite_statbase, SEND_BLOCK_SIZE, g_buf_len);
+			stat_aggregate_static (g_graphite_statbase, SEND_BLOCK_VARS, g_buf_vars);
 		}
 
 		//
 		// Выбрасываем данные из буфера в любом случае, не зависимо от того,
 		// отправились они или нет
 		//
-		g_gbuf_len  = 0;
-		g_gbuf_vars = 0;
+		g_buf_len  = 0;
+		g_buf_vars = 0;
 	}
 
 	//
@@ -150,17 +150,17 @@ graphite_send (const char* _vbuf, int _vlen)
 	//
 	if (_vbuf && (_vlen > 0))
 	{
-		memcpy (g_gbuf + g_gbuf_len, _vbuf, _vlen);
-		g_gbuf_len += _vlen;
-		++g_gbuf_vars;
+		memcpy (g_buf + g_buf_len, _vbuf, _vlen);
+		g_buf_len += _vlen;
+		++g_buf_vars;
 	}
 
 	//
 	// Если буфер не пуст и ещё не была запланирована принудительная отправка
 	// данных из него, то планируем её
 	//
-	if ((g_gbuf_len > 0) && !ev_is_active (&g_ev_gflush))
-		ev_check_start (&g_ev_gflush);
+	if ((g_buf_len > 0) && !ev_is_active (&g_flush))
+		ev_check_start (&g_flush);
 }
 
 /**
@@ -181,38 +181,38 @@ graphite_flush_cb (ev_check* _w, int _revents _unused_)
 static void
 graphite_version_cb (ev_periodic* _w _unused_, int _revents _unused_)
 {
-	if (g_gver > 0)
-		graphite_send2 ("version", "version", g_gver);
+	if (g_ver > 0)
+		graphite_send2 ("version", "version", g_ver);
 }
 
 bool
 graphite_is_active ()
 {
-	return (g_gsock > -1) && (g_gaddr.sin_family == AF_INET);
+	return (g_sock > -1) && (g_addr.sin_family == AF_INET);
 }
 
 void
 graphite_send1 (char const* _name, double _value)
 {
-	int vlen = snprintf (g_gvbuf + g_gvbuf_pfx_len, sizeof (g_gvbuf) - g_gvbuf_pfx_len,
+	int vlen = snprintf (g_vbuf + g_vbuf_pfx_len, sizeof (g_vbuf) - g_vbuf_pfx_len,
 						 "%s %.3f %d\n", _name, _value, (u32)ev_now ());
-	graphite_send (g_gvbuf, g_gvbuf_pfx_len + vlen);
+	graphite_send (g_vbuf, g_vbuf_pfx_len + vlen);
 }
 
 void
 graphite_send2 (char const* _base, char const* _name, double _value)
 {
-	int vlen = snprintf (g_gvbuf + g_gvbuf_pfx_len, sizeof (g_gvbuf) - g_gvbuf_pfx_len,
+	int vlen = snprintf (g_vbuf + g_vbuf_pfx_len, sizeof (g_vbuf) - g_vbuf_pfx_len,
 						 "%s.%s %.3f %d\n", _base, _name, _value, (u32)ev_now ());
-	graphite_send (g_gvbuf, g_gvbuf_pfx_len + vlen);
+	graphite_send (g_vbuf, g_vbuf_pfx_len + vlen);
 }
 
 void
 graphite_send3 (char const* _base, char const* _name, char const* _sfx, double _value)
 {
-	int vlen = snprintf (g_gvbuf + g_gvbuf_pfx_len, sizeof (g_gvbuf) - g_gvbuf_pfx_len,
+	int vlen = snprintf (g_vbuf + g_vbuf_pfx_len, sizeof (g_vbuf) - g_vbuf_pfx_len,
 						 "%s.%s.%s %.3f %d\n", _base, _name, _sfx, _value, (u32)ev_now ());
-	graphite_send (g_gvbuf, g_gvbuf_pfx_len + vlen);
+	graphite_send (g_vbuf, g_vbuf_pfx_len + vlen);
 }
 
 /**
@@ -230,10 +230,10 @@ graphite_reload (struct octopus_cfg* _old _unused_, struct octopus_cfg* _new)
 	// от адреса, но на всякий случай делаем. Вдруг понадобится принудительно
 	// переоткрыть сокет не останавливая программу
 	//
-	if (g_gsock > -1)
+	if (g_sock > -1)
 	{
-		close (g_gsock);
-		g_gsock = -1;
+		close (g_sock);
+		g_sock = -1;
 	}
 
 	//
@@ -242,7 +242,7 @@ graphite_reload (struct octopus_cfg* _old _unused_, struct octopus_cfg* _new)
 	bool valid = false;
 	if (_new->graphite_addr && (_new->graphite_addr[0] != '\0'))
 	{
-		valid = !atosin (_new->graphite_addr, &g_gaddr);
+		valid = !atosin (_new->graphite_addr, &g_addr);
 		if (!valid)
 			say_warn ("%s: '%s' is invalid", __func__, _new->graphite_addr);
 	}
@@ -250,10 +250,10 @@ graphite_reload (struct octopus_cfg* _old _unused_, struct octopus_cfg* _new)
 	//
 	// Заново открываем соединение
 	//
-	if (valid && (g_gsock < 0))
+	if (valid && (g_sock < 0))
 	{
-		g_gsock = socket (PF_INET, SOCK_DGRAM, 0);
-		if (g_gsock < 0)
+		g_sock = socket (PF_INET, SOCK_DGRAM, 0);
+		if (g_sock < 0)
 			say_syserror ("%s: can't open UDP socket", __func__);
 	}
 }
@@ -268,7 +268,7 @@ graphite_init ()
 	// Один раз в самом начале пытаемся инициализировать версию. Если не
 	// получилось, то пытаться бессмыслено
 	//
-	g_gver = atoll (octopus_bundle_string);
+	g_ver = atoll (octopus_bundle_string);
 
 	//
 	// Имя машины, на которой запущен инстанс
@@ -290,28 +290,28 @@ graphite_init ()
 	// Выводим в буфер для форматирования переменных общий префикс
 	//
 	static const char g_pfx[] = "my.octopus.";
-	g_gvbuf_pfx_len = snprintf (g_gvbuf, sizeof (g_gvbuf) - 1, "%s%s%s%s%s.", g_pfx,
+	g_vbuf_pfx_len = snprintf (g_vbuf, sizeof (g_vbuf) - 1, "%s%s%s%s%s.", g_pfx,
 							hostname, addr ? ":" : "", addr ?: "", cfg.custom_proc_title ?: "");
 	//
 	// Если префикс получился больше четверти размера буфера для переменной, то
 	// используем вместо него префикс g_pfx + pid, чтобы хоть как-то различать
 	// переменные
 	//
-	if (g_gvbuf_pfx_len > (sizeof (g_gvbuf)/4))
-		g_gvbuf_pfx_len = snprintf (g_gvbuf, sizeof (g_gvbuf) - 1, "%s.%d.", g_pfx, (int)getpid ());
+	if (g_vbuf_pfx_len > (sizeof (g_vbuf)/4))
+		g_vbuf_pfx_len = snprintf (g_vbuf, sizeof (g_vbuf) - 1, "%s.%d.", g_pfx, (int)getpid ());
 
 	//
 	// Заменяем недопустимые символы в префиксе на '_' (без последней точки)
 	//
-	for (int i = sizeof (g_pfx) - 1; i < (g_gvbuf_pfx_len - 1); ++i)
+	for (int i = sizeof (g_pfx) - 1; i < (g_vbuf_pfx_len - 1); ++i)
 	{
-		switch (g_gvbuf[i])
+		switch (g_vbuf[i])
 		{
 			case ' ':
 			case '.':
 			case '(':
 			case ')':
-				g_gvbuf[i] = '_';
+				g_vbuf[i] = '_';
 				break;
 
 			default:
@@ -332,14 +332,14 @@ graphite_init ()
 	//
 	// Настраиваем возможность запуска принудительной отправки буфера
 	//
-	ev_check_init (&g_ev_gflush, graphite_flush_cb);
+	ev_check_init (&g_flush, graphite_flush_cb);
 
 	//
 	// Запускаем периодическую отправку версии в конце каждой минуты
 	// реальной шкалы времени
 	//
-	ev_periodic_init (&g_ev_gversion, graphite_version_cb, 59.999, 60, 0);
-	ev_periodic_start (&g_ev_gversion);
+	ev_periodic_init (&g_version, graphite_version_cb, 59.999, 60, 0);
+	ev_periodic_start (&g_version);
 }
 
 static struct tnt_module g_graphite_module =
