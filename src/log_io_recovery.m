@@ -1904,8 +1904,10 @@ rcvr_nop_hb_writer (va_list _ap _unused_)
 						// активности шарда, так как получается сложно и неочевидно,
 						// а выигрыш копеечный
 						//
+						say_debug ("%s: shard:%"PRIu16" heartbeat NOP ...", __func__, i);
 						if (![shard submit:nop|TAG_WLOG len:sizeof (NO_DATA) data:&NO_DATA])
-							say_warn ("%s: shard:%"PRIu16" can't submit nop", __func__, i);
+							say_warn ("%s: shard:%"PRIu16" can't submit heartbeat NOP", __func__, i);
+						say_debug ("%s: shard:%"PRIu16" heartbeat NOP done", __func__, i);
 					}
 				}
 			}
