@@ -1389,9 +1389,10 @@ rcvr_udp_notify_cb (void* _buf, ssize_t _len, void* _revents _unused_)
 		//
 		// Буфер для разбора и контроля запроса
 		//
+		struct tbuf buf = TBUF (_buf, _len, NULL);
+		//
 		// UDP-сообщение представляет собой набор сообщение в формате @a iproto
 		//
-		struct tbuf buf = TBUF (_buf, _len, NULL);
 		while (tbuf_len (&buf) > 0)
 		{
 			//
