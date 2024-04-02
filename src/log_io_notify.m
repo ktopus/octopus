@@ -48,7 +48,7 @@ struct sockaddr_in* g_peer_addrs = NULL;
 static ev_check g_flush;
 
 /**
- * @brief Запланированная принудительная отправка данных в Графит
+ * @brief Запланированная принудительная рассылка данных
  */
 static void
 notify_flush_cb (ev_check* _w, int _revents _unused_)
@@ -73,7 +73,7 @@ notify_reload (struct octopus_cfg* _old _unused_, struct octopus_cfg* _new _unus
 }
 
 /**
- * @brief Инициализация подсистемы отправки данных в Графит
+ * @brief Инициализация подсистемы рассылки данных
  */
 static void
 notify_init ()
