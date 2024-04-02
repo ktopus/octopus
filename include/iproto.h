@@ -48,7 +48,7 @@
 #define MSG_IPROXY 0xff03
 #define MSG_SHARD_RT 0xff04
 #define MSG_SHARD_CREATE 0xff05
-#define MSG_SHARD_ALTER_FORCE 0xff07
+#define MSG_SHARD_ALTER_FOLLOWER 0xff07
 
 /**
  * @brief Получение заголовка запроса из буфера

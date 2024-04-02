@@ -157,7 +157,7 @@ fork_pair (int _type, int* _sock)
  * @brief Сокет для обмена командами с процессом-шаблоном из главного
  *        процесса
  */
-static int spawner_fd = -1;
+static int g_spawner_fd = -1;
 
 ssize_t
 sendfd (int _sock, int _fd, struct iovec* _iov, int _iovlen)
@@ -292,7 +292,7 @@ spawner ()
 	//
 	if (pid > 0)
 	{
-		spawner_fd = fsock;
+		g_spawner_fd = fsock;
 		return pid;
 	}
 
@@ -484,7 +484,7 @@ spawn_child (const char* _name, int (*_h) (int, int, void*, int), int _fd, const
 	//
 	// Процесс-шаблон должен быть уже запущен
 	//
-	assert (spawner_fd != -1);
+	assert (g_spawner_fd != -1);
 
 	//
 	// Запрос на форк к процессу-щаблону
@@ -515,13 +515,13 @@ spawn_child (const char* _name, int (*_h) (int, int, void*, int), int _fd, const
 	//
 	// Ждём готовности сокета для обмена данными с процессом-шаблоном на запись
 	//
-	fiber_io_ready (spawner_fd, EV_WRITE, 0);
+	fiber_io_ready (g_spawner_fd, EV_WRITE, 0);
 
 	//
 	// Оправляем запрос на создание процесса-обработчика процессу-шаблону вместе
 	// с файловым дескриптором и заданными данными
 	//
-	if (sendfd (spawner_fd, _fd, req_iov, nelem (req_iov)) < 0)
+	if (sendfd (g_spawner_fd, _fd, req_iov, nelem (req_iov)) < 0)
 	{
 		wunlock (&lock);
 		return err;
@@ -537,16 +537,15 @@ spawn_child (const char* _name, int (*_h) (int, int, void*, int), int _fd, const
 	// pid процесса, порождённого процессом шаблоном
 	//
 	struct fork_reply reply;
-	struct iovec rep_iov[1] = { { .iov_base = &reply, .iov_len = sizeof (reply) } };
-
+	struct iovec reply_iov[1] = { { .iov_base = &reply, .iov_len = sizeof (reply) } };
 	//
 	// Ждём в неблокирующем остальные нити режиме ответа от процесса-шаблона
 	//
-	fiber_io_ready (spawner_fd, EV_WRITE, 0);
+	fiber_io_ready (g_spawner_fd, EV_READ, 0);
 	//
 	// Как только данные поступили - читаем ответ
 	//
-	ssize_t r = recvfd (spawner_fd, &child_fd, rep_iov, nelem (rep_iov));
+	ssize_t r = recvfd (g_spawner_fd, &child_fd, reply_iov, nelem (reply_iov));
 
 	//
 	// Разблокируем глобальный лок
@@ -560,7 +559,7 @@ spawn_child (const char* _name, int (*_h) (int, int, void*, int), int _fd, const
 	if (r <= 0)
 	{
 		if (r == 0)
-			say_error ("recvfd: EOF");
+			say_error ("%s: recvfd: EOF", __func__);
 		return err;
 	}
 

@@ -159,7 +159,7 @@ iproto_wait4alter (u16 _sid, ev_tstamp _timeout, int _flags)
 		// Сначала проверяем данное условие, так как оно будет выполняться намного
 		// чаще, чем остальные и соответственно всё будет работать немного быстрее
 		//
-		if ([shard commited] != (shard_alter|TAG_WLOG))
+		if ([shard committed] != (shard_alter|TAG_WLOG))
 			break;
 
 		//

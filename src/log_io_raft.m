@@ -1005,6 +1005,58 @@ raft_wait4quorum (struct iproto_mbox* _mbox, int _votes, int _quorum,
 }
 
 /**
+ * @brief Выполнить набор операций при удалении шарда с данного инстанса
+ */
+static void
+raft_wlog_remove (u16 _sid)
+{
+	assert (_sid < MAX_SHARDS);
+
+	//
+	// Если работает журнал, то это значит, что мы получили команду удаления
+	// шарда либо от клиента либо от другого инстанса и нам надо сбросить
+	// @a scn шарда, разорвать журнал (для сохранения @a scn в заголовке) и
+	// запросить сохранение снапшота, чтобы в дальнейшем не грузить лишний раз
+	// удалённый шард в память
+	//
+	// Связано это с тем, что журнал запускается только после полной загрузки
+	// локальных данных
+	//
+	if (rcvr_wlog ())
+	{
+		//
+		// Сбрасываем @a scn для данного снапшота в 0 и разрываем журнал одним
+		// пакетом
+		//
+		struct wlog_pack pack;
+		[rcvr_wlog () pack_prepare:&pack];
+		[rcvr_wlog () pack_append:&pack row:control_row (_sid, wlog_scn|TAG_SYS, 0, NULL, fiber->pool)];
+		[rcvr_wlog () pack_append:&pack row:control_row (SHARD_ID_UNDEFINED, wlog_cut|TAG_SYS, 0, NULL, fiber->pool)];
+		const struct wlog_reply* reply = [rcvr_wlog () pack_submit:&pack];
+
+		//
+		// FIXME: если запись не успешна, то пока паникуем, так как я не придумал,
+		//        что здесь лучше сделать. По сути невозможность выполнить системные
+		//        команды означает полную неработоспособность системы
+		//
+		if (!reply || (reply->row_count != 2))
+			panic ("%s: shard:%"PRIu16" can't reset scn and cut wlog", __func__, _sid);
+
+		//
+		// Если всё ок, то запрашиваем сохранение снапшота через 2*nop_hb_delay
+		// секунды с тем, чтобы за это время в новом файле журнала сохранились
+		// записи для всех активных шардов (как минимум nop|TAG_WLOG, сгенерированные
+		// локально для тех шардов, для которых данный инстанс является лидером,
+		// либо полученные с лидеров шардов для тех шардов, для которых он
+		// лидером не является, но в состав инстансов которых он входит)
+		//
+		if (!rcvr_snapshot_request ())
+			say_warn ("%s: shard:%"PRIu16" can't requrest snapshot, check shards "
+					  "state and request it manually", __func__, _sid);
+	}
+}
+
+/**
  * @brief Получение указателя на RAFT-шард из сообщения с проверкой
  */
 static Raft*
@@ -1805,58 +1857,6 @@ raft_wlog_entry (Raft* _self, struct log_entry* _le, bool _wait)
 	//
 	return (!_wait && (_le->flags&LOG_ENTRY_FLAG_PERSIST_IN_PROGRESS)) ||
 			(_le->flags&LOG_ENTRY_FLAG_PERSIST);
-}
-
-/**
- * @brief Выполнить набор операций при удалении шарда с данного инстанса
- */
-static void
-raft_wlog_remove (Raft* _self)
-{
-	assert (_self);
-
-	//
-	// Если работает журнал, то это значит, что мы получили команду удаления
-	// шарда либо от клиента либо от другого инстанса и нам надо сбросить
-	// @a scn шарда, разорвать журнал (для сохранения @a scn в заголовке) и
-	// запросить сохранение снапшота, чтобы в дальнейшем не грузить лишний раз
-	// удалённый шард в память
-	//
-	// Связано это с тем, что журнал запускается только после полной загрузки
-	// локальных данных
-	//
-	if (rcvr_wlog ())
-	{
-		//
-		// Сбрасываем @a scn для данного снапшота в 0 и разрываем журнал одним
-		// пакетом
-		//
-		struct wlog_pack pack;
-		[rcvr_wlog () pack_prepare:&pack];
-		[rcvr_wlog () pack_append:&pack row:control_row (_self->m_id, wlog_scn|TAG_SYS, 0, NULL, fiber->pool)];
-		[rcvr_wlog () pack_append:&pack row:control_row (SHARD_ID_UNDEFINED, wlog_cut|TAG_SYS, 0, NULL, fiber->pool)];
-		const struct wlog_reply* reply = [rcvr_wlog () pack_submit:&pack];
-
-		//
-		// FIXME: если запись не успешна, то пока паникуем, так как я не придумал,
-		//        что здесь лучше сделать. По сути невозможность выполнить системные
-		//        команды означает полную неработоспособность системы
-		//
-		if (!reply || (reply->row_count != 2))
-			panic ("%s: shard:%"PRIu16" can't reset scn and cut wlog", __func__, _self->m_id);
-
-		//
-		// Если всё ок, то запрашиваем сохранение снапшота через 2*nop_hb_delay
-		// секунды с тем, чтобы за это время в новом файле журнала сохранились
-		// записи для всех активных шардов (как минимум nop|TAG_WLOG, сгенерированные
-		// локально для тех шардов, для которых данный инстанс является лидером,
-		// либо полученные с лидеров шардов для тех шардов, для которых он
-		// лидером не является, но в состав инстансов которых он входит)
-		//
-		if (!rcvr_snapshot_request ())
-			say_warn ("%s: shard:%"PRIu16" can't requrest snapshot, check shards "
-					  "state and request it manually", __func__, _self->m_id);
-	}
 }
 
 /**
@@ -6917,7 +6917,7 @@ sop:(u32)_peers_crc
 }
 
 -(u16)
-commited
+committed
 {
 	if (!raft_is_inited (self))
 		return 0;
@@ -7425,9 +7425,12 @@ run:(u8)_peer
 -(void)
 remove
 {
+	u16 sid = m_id;
+
 	[self stop];
-	raft_wlog_remove (self);
 	[self release];
+
+	raft_wlog_remove (sid);
 }
 @end
 

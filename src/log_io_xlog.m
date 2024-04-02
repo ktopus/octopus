@@ -2854,7 +2854,7 @@ xdir_find_with_scn (XDir* _xdir, u16 _sid, u64 _scn, u64 _lsn)
 	// увеличить количество шардов, то может оказаться необходимым palloc'ить
 	// память
 	//
-	u64 scns[MAX_SHARDS];
+	u64* scns = palloc (fiber->pool, sizeof (u64)*MAX_SHARDS);
 
 	//
 	// Пока в каталоге ещё есть непросмотренные файлы
@@ -2940,7 +2940,7 @@ xdir_find_with_scns (XDir* _xdir, const u64* _scns, u64 _lsn)
 	// увеличить количество шардов, то может оказаться необходимым palloc'ить
 	// память
 	//
-	u64 scns[MAX_SHARDS];
+	u64* scns = palloc (fiber->pool, sizeof (u64)*MAX_SHARDS);
 
 	//
 	// Пока в каталоге ещё есть непросмотренные файлы

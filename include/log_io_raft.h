@@ -377,7 +377,7 @@ struct log_entry;
 	-(int) peers_count;
 	-(id<Executor>) executor;
 	-(struct ShardOp*) sop:(u32)_peers_crc;
-	-(u16) commited;
+	-(u16) committed;
 	-(int) availability;
 	-(u64) submit:(u16)_tag len:(u32)_len data:(const void*)_data;
 	-(u64) submit_sop:(struct ShardOp*)_sop;

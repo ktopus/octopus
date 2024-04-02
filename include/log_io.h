@@ -599,7 +599,7 @@ extern const i8 SHARD_STATE_REMOTE_WLOG;
 	/**
 	 * @brief Последняя закоммиченная команда
 	 */
-	-(u16) commited;
+	-(u16) committed;
 
 	/**
 	 * @brief Состояние согласованности шарда между инстансами для данного
