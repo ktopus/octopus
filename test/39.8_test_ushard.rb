@@ -57,8 +57,8 @@ $p01.env_eval do
 	# Сбрасываем снапшот
 	#
 	snapshot
-	wait_for "00000000000000000017.snap" do
-		File.open "00000000000000000017.snap"
+	wait_for "00000000000000000015.snap" do
+		File.open "00000000000000000015.snap"
 	end
 
 	#

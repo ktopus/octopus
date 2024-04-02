@@ -54,8 +54,8 @@ Env.env_eval do
 	# Запрашиваем сброс снапшота и дожидаемся его появления
 	#
 	snapshot
-	wait_for "00000000000000000010.snap" do
-		FileTest.readable? '00000000000000000010.snap'
+	wait_for "00000000000000000008.snap" do
+		FileTest.readable? '00000000000000000008.snap'
 	end
 
 	#

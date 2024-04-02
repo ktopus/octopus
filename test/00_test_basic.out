@@ -16,7 +16,7 @@
 List of snaps
 =============
 00000000000000000001.snap
-00000000000000000008.snap
+00000000000000000006.snap
 
 List of xlogs
 =============
@@ -1569,23 +1569,21 @@ shard:0 scn:503
 HEADER END
 
 lsn:505 shard:0 scn:504 ssn:504 prev_term:1 term:1 tag:wlog/nop [00,00]
-lsn:506 shard:UN scn:UN ssn:UN prev_term:UN term:UN tag:wlog/nop [00,00]
-lsn:507 shard:0 scn:505 ssn:505 prev_term:1 term:1 tag:wlog/nop [00,00]
-lsn:508 shard:UN scn:UN ssn:UN prev_term:UN term:UN tag:wlog/nop [00,00]
-lsn:509 shard:0 scn:506 ssn:506 prev_term:1 term:1 tag:wlog/usr13 INSERT n:0 flags:00000000 <1:"\x01\x00\x00\x00">
-lsn:510 shard:0 scn:507 ssn:507 prev_term:1 term:1 tag:wlog/usr13 INSERT n:0 flags:00000000 <2:"\x02\x00\x00\x00">
+lsn:506 shard:0 scn:505 ssn:505 prev_term:1 term:1 tag:wlog/nop [00,00]
+lsn:507 shard:0 scn:506 ssn:506 prev_term:1 term:1 tag:wlog/usr13 INSERT n:0 flags:00000000 <1:"\x01\x00\x00\x00">
+lsn:508 shard:0 scn:507 ssn:507 prev_term:1 term:1 tag:wlog/usr13 INSERT n:0 flags:00000000 <2:"\x02\x00\x00\x00">
 
-Filtered contents of 00000000000000000508.snap
+Filtered contents of 00000000000000000506.snap
 ==============================================
-lsn:508 shard:UN scn:UN ssn:1 prev_term:UN term:UN tag:snap/snap_initial ver:1
-lsn:508 shard:0 scn:505 ssn:2 prev_term:UN term:UN tag:snap/shard_create ver:1 type:0 mode:POR scn:505 prev_term:1 term:1 sterm:1 run_crc:0x52f42099 peers_crc:0x00000000 module:Box peers:['p01']
-lsn:508 shard:0 scn:505 ssn:504 prev_term:UN term:UN tag:snap/shard_final [00,00]
-lsn:508 shard:UN scn:UN ssn:505 prev_term:UN term:UN tag:snap/snap_final [00,00]
+lsn:506 shard:UN scn:UN ssn:1 prev_term:UN term:UN tag:snap/snap_initial ver:1
+lsn:506 shard:0 scn:505 ssn:2 prev_term:UN term:UN tag:snap/shard_create ver:1 type:0 mode:POR scn:505 prev_term:1 term:1 sterm:1 run_crc:0x52f42099 peers_crc:0x00000000 module:Box peers:['p01']
+lsn:506 shard:0 scn:505 ssn:504 prev_term:UN term:UN tag:snap/shard_final [00,00]
+lsn:506 shard:UN scn:UN ssn:505 prev_term:UN term:UN tag:snap/snap_final [00,00]
 
 List of snaps
 =============
 00000000000000000001.snap
-00000000000000000508.snap
+00000000000000000506.snap
 
 List of xlogs
 =============
