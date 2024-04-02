@@ -129,7 +129,7 @@ notify (struct iproto* _hdr, struct iovec* _iov, size_t _iovlen)
 				// При первом проходе генерируем список адресов инстансов
 				//
 				if (!g_peer_addrs)
-					g_peer_addrs = xcalloc (sizeof (struct sockaddr_in), cfg_peers_count ());
+					g_peer_addrs = xcalloc (cfg_peers_count (), sizeof (struct sockaddr_in));
 
 				//
 				// Если адрес инстанса ещё не задан
