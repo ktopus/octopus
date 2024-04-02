@@ -1349,7 +1349,8 @@ rcvr_udp_notify ()
 				// к серверу для подтверждения связи с ним, поэтому его использование
 				// для UDP-сообщений никак не будет этому мешать
 				//
-				struct iproto header = {.msg_code = MSG_PING, .shard_id = [shard id],
+				struct iproto header = {.msg_code = MSG_PING,
+										.shard_id = [shard id],
 										.data_len = sizeof (sop->type) +
 													sizeof (sop->mode) +
 													sizeof (sop->term) +

@@ -53,7 +53,7 @@ static char g_gvbuf_pfx_len = 0;
 /**
  * @brief Событие для запуска процедуры принудительной отправки буфера
  */
-static ev_prepare g_ev_gflush;
+static ev_check g_ev_gflush;
 
 /**
  * @brief Событие для периодической отправки версии
@@ -160,17 +160,17 @@ graphite_send (const char* _vbuf, int _vlen)
 	// данных из него, то планируем её
 	//
 	if ((g_gbuf_len > 0) && !ev_is_active (&g_ev_gflush))
-		ev_prepare_start (&g_ev_gflush);
+		ev_check_start (&g_ev_gflush);
 }
 
 /**
  * @brief Запланированная принудительная отправка данных в Графит
  */
 static void
-graphite_flush_cb (ev_prepare* _w, int _revents _unused_)
+graphite_flush_cb (ev_check* _w, int _revents _unused_)
 {
 	assert (_w);
-	ev_prepare_stop (_w);
+	ev_check_stop (_w);
 
 	graphite_send (NULL, 0);
 }
@@ -332,7 +332,7 @@ graphite_init ()
 	//
 	// Настраиваем возможность запуска принудительной отправки буфера
 	//
-	ev_prepare_init (&g_ev_gflush, graphite_flush_cb);
+	ev_check_init (&g_ev_gflush, graphite_flush_cb);
 
 	//
 	// Запускаем периодическую отправку версии в конце каждой минуты
