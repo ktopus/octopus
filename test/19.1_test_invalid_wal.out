@@ -446,15 +446,15 @@ Errors in octopus.log
 
 List of snaps
 =============
-00000000000000000025.snap
+00000000000000000027.snap
 
 List of xlogs
 =============
 00000000000000000024.xlog
-00000000000000000026.xlog
-00000000000000000031.xlog
-00000000000000000036.xlog
-00000000000000000041.xlog
+00000000000000000028.xlog
+00000000000000000033.xlog
+00000000000000000038.xlog
+00000000000000000043.xlog
 
 List of pids
 ============
@@ -601,14 +601,14 @@ Errors in octopus.log
 
 List of snaps
 =============
-00000000000000000025.snap
+00000000000000000027.snap
 
 List of xlogs
 =============
-00000000000000000026.xlog
-00000000000000000031.xlog
-00000000000000000036.xlog
-00000000000000000041.xlog
+00000000000000000028.xlog
+00000000000000000033.xlog
+00000000000000000038.xlog
+00000000000000000043.xlog
 
 List of pids
 ============
@@ -758,14 +758,14 @@ Errors in octopus.log
 
 List of snaps
 =============
-00000000000000000025.snap
+00000000000000000027.snap
 
 List of xlogs
 =============
 00000000000000000024.xlog
-00000000000000000026.xlog
-00000000000000000031.xlog
-00000000000000000041.xlog
+00000000000000000028.xlog
+00000000000000000033.xlog
+00000000000000000043.xlog
 
 List of pids
 ============
@@ -773,7 +773,7 @@ octopus.pid
 
 Errors in octopus.log
 =====================
----/rcvr_run_final log_io_reader.m:--- E> -[XLogReaderLocal recv:]: xlog file with lsn 36 is missed
+---/rcvr_run_final log_io_reader.m:--- E> -[XLogReaderLocal recv:]: xlog file with lsn 38 is missed
 ---/rcvr_run_final log_io_recovery.m:--- F> rcvr_load_local: can't load local wlog with state:1
 ---/rcvr_run_final F> backtrace:
 

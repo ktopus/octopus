@@ -48,8 +48,8 @@ Env.env_eval do
 	# Запрашиваем сброс снапшота и дожидаемся его появления
 	#
 	snapshot
-	wait_for "00000000000000000006.snap" do
-		FileTest.readable?("00000000000000000006.snap")
+	wait_for "00000000000000000008.snap" do
+		FileTest.readable?("00000000000000000008.snap")
 	end
 
 	#
@@ -107,8 +107,8 @@ Env.env_eval do
 	# Запрашиваем сброс снапшота и дожидаемся его появления
 	#
 	snapshot
-	wait_for "00000000000000000506.snap" do
-		FileTest.readable? '00000000000000000506.snap'
+	wait_for "00000000000000000508.snap" do
+		FileTest.readable? '00000000000000000508.snap'
 	end
 
 	#
@@ -166,9 +166,9 @@ Env.env_eval do
 	# Здесь параметр --module можно не указывать, так как снапшот всегда содержит
 	# команду создания шарда, в которой указан и соответствующий модуль
 	#
-	puts 'Filtered contents of 00000000000000000506.snap'
+	puts 'Filtered contents of 00000000000000000508.snap'
 	puts '=============================================='
-	puts `./octopus --cat 00000000000000000506.snap | sed 's/tm:[^ ]* //' | egrep 'tag:snap/(snap_initial|shard_create|shard_final|snap_final)'`
+	puts `./octopus --cat 00000000000000000508.snap | sed 's/tm:[^ ]* //' | egrep 'tag:snap/(snap_initial|shard_create|shard_final|snap_final)'`
 	puts
 
 	#
