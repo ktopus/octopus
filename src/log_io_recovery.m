@@ -4386,6 +4386,16 @@ rcvr_config_check (struct octopus_cfg* _new)
 	}
 
 	//
+	// Базовое время ожидания данных от лидера в RAFT режиме должно быть
+	// больше либо равно нулю
+	//
+	if (_new->nop_hb_treshold < 0.0)
+	{
+		say_error ("%s: nop_hb_treshold must be greater or equal to zero seconds", __func__);
+		++errors;
+	}
+
+	//
 	// Период сброса NOP-команд в журнал для шардов должен быть определён
 	// обязательно
 	//

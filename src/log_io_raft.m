@@ -1346,7 +1346,7 @@ raft_deadline_update (Raft* _self)
 	// чтобы избежать "биений", когда лидер то успевает прислать сообщения,
 	// то не успевает
 	//
-	ev_tstamp timeout = 1.5*cfg.nop_hb_delay + 0.5*cfg.nop_hb_delay*drand48 ();
+	ev_tstamp timeout = cfg.nop_hb_treshold + 1.5*cfg.nop_hb_delay + 0.5*cfg.nop_hb_delay*drand48 ();
 
 	//
 	// Новая временнАя отсечка до которой лидер должен прислать сообщение,

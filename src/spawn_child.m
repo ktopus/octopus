@@ -380,7 +380,7 @@ spawner ()
 			if (len == (sizeof (request) + sizeof (buf)))
 				say_error ("%s: request buffer overflow, exiting", __func__);
 
-			_exit (0);
+			_exit (EXIT_SUCCESS);
 		}
 
 		//
@@ -411,7 +411,7 @@ spawner ()
 			// сокет для взаимодействия с ним
 			//
 			if (sendfd (fsock, sock, iov, nelem (iov)) < 0)
-				_exit (0);
+				_exit (EXIT_SUCCESS);
 			//
 			// Закрываем в процессе-шаблоне свой дубликат сокета для взаимодействия
 			// с порождённым процессом
@@ -445,7 +445,7 @@ spawner ()
 			//
 			fiber_init (request.name);
 			title ("");
-			say_info ("%s spawned", request.name);
+			say_info ("%s: %s spawned", __func__, request.name);
 #ifdef HAVE_LIBELF
 			struct symbol *sym = addr2symbol (request.handler);
 			say_debug ("worker %p:%s(fd:%d)", request.handler, sym ? sym->name : "(unknown)", sock);

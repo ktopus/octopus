@@ -425,6 +425,7 @@ class RunEnv < TinyRakeEmbed
 			secondary_port = #@secondary_port
 			admin_port = #@admin_port
 			wal_feeder_bind_port = #@wal_feeder_bind_port
+			wal_feeder_spawn = 0
 			wal_fsync_delay = 0
 			nop_hb_delay = 5
 			rows_per_wal = 5000
