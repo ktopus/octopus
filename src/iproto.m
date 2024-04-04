@@ -112,20 +112,10 @@ iproto_rbuf_req (struct netmsg_io* _io)
 
 /**
  * @brief Дождаться распространения конфигурации на необходимое количество
- *        инстансов в течении заданного таймаута
- *
- * Если в качестве таймаута задан 0, то ожидание будет длиться пока шард
- * не достигнет заданного состояния.
- *
- * Перед вызовом данной процедуры шард должен быть заблокирован на чтение
- * или запись и в параметре @a _flags должны быть переданы флаги обработчика
- * запроса.
- *
- * @return 0, если истёк таймаут и 1, если дождались необходимого состояния
- *         шарда.
+ *        инстансов
  */
-static int
-iproto_wait4alter (u16 _sid, ev_tstamp _timeout, int _flags)
+static void
+iproto_wait4alter (u16 _sid, int _flags)
 {
 	//
 	// Принудительно обновляем время для вычисления точной задержки
@@ -133,23 +123,14 @@ iproto_wait4alter (u16 _sid, ev_tstamp _timeout, int _flags)
 	ev_now_update ();
 
 	//
-	// Время, до которого будем ждать доступность шарда
-	//
-	ev_tstamp deadline = ev_now () + _timeout + BACKEND_MINTIME;
-
-	//
 	// Если шард не существует, то и ждать нечего. Разрешаем выполнение
 	// команды (важно для команд создания шарда либо при его удалении).
 	// Проверять надо каждый раз перед другими проверками, так как шард
 	// мог быть удалён в период ожидания
 	//
-	while (rcvr_shard (_sid))
+	id<Shard> shard = rcvr_shard (_sid);
+	while (shard)
 	{
-		//
-		// Шард, к которому выполняется запрос
-		//
-		id<Shard> shard = rcvr_shard (_sid);
-
 		//
 		// Если последней закоммиченной командой не является команда изменения
 		// конфигурации, то ничего ждать не нужно, чтобы не нарушился механизм
@@ -179,11 +160,10 @@ iproto_wait4alter (u16 _sid, ev_tstamp _timeout, int _flags)
 			break;
 
 		//
-		// Если задан таймаут, то проверяем его истечение и если он истёк, то
-		// возвращаем соответствующий результат
+		// Время генерации команды, которая должна быть подтверждена
 		//
-		if ((_timeout > 0) && (ev_now () >= (deadline - BACKEND_MINTIME)))
-			return 0;
+		ev_tstamp tm = rcvr_shard_tm (_sid, -1);
+		assert ((tm > 0.0) && ((tm + 2*cfg.nop_submit_delay) > ev_now ()));
 
 		//
 		// Ждём либо до истечения таймаута, либо в течении четверти периода
@@ -207,7 +187,7 @@ iproto_wait4alter (u16 _sid, ev_tstamp _timeout, int _flags)
 		//
 		// Никаких других событий кроме завершения таймаута здесь не ожидаем
 		//
-		int r = fiber_sleep (MIN (cfg.nop_submit_delay/4, ((_timeout > 0) ? (deadline - ev_now ()) : cfg.nop_submit_delay/4)));
+		int r = fiber_sleep ((tm + 2*cfg.nop_submit_delay) - ev_now ());
 		assert (r == 0);
 		(void)r;
 
@@ -219,12 +199,6 @@ iproto_wait4alter (u16 _sid, ev_tstamp _timeout, int _flags)
 		else
 			rlock (lock);
 	}
-
-	//
-	// Шард либо успешно сконфигурирован на необходимом количестве инстансов,
-	// либо дожидаться ничего не надо
-	//
-	return 1;
 }
 
 void
@@ -315,28 +289,7 @@ iproto_worker (va_list _ap)
 			// что шард полностью сконфигурирован
 			//
 			if ((warg.ih->flags&IPROTO_NOSHARD) == 0)
-			{
-				//
-				// Дожидаемся распространения конфигурации шарда на необходимое для
-				// корректной работы количество инстансов (нужно, чтобы обеспечить
-				// бесшовный переход из POR в RAFT, но и при остальных изменениях
-				// конфигурации не помешает)
-				//
-				// Ждём удвоенный период ожидания подтверждения записи в режиме
-				// RAFT. Дольше ждать нет смысла
-				//
-				if (iproto_wait4alter (warg.r->shard_id, 2*cfg.nop_submit_delay, warg.ih->flags) <= 0)
-				{
-					say_warn ("%s: waiting of shard:%"PRIu16" availability timeout",
-							  __func__, warg.r->shard_id);
-
-					//
-					// ... и в любом случае отказываем клиенту в обработке
-					//
-					iproto_raise_fmt (ERR_CODE_LEADER_UNKNOW, "shard:%"PRIu16" is not available",
-									  warg.r->shard_id);
-				}
-			}
+				iproto_wait4alter (warg.r->shard_id, warg.ih->flags);
 
 			//
 			// Запускаем обработку запроса

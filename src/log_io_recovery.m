@@ -882,13 +882,16 @@ rcvr_shard_reset (u16 _sid)
 	g_shards[_sid].tm = 0.0;
 }
 
-void
+ev_tstamp
 rcvr_shard_tm (u16 _sid, ev_tstamp _tm)
 {
 	assert (_sid < MAX_SHARDS);
 	assert (g_shards[_sid].shard);
 
-	g_shards[_sid].tm = _tm;
+	ev_tstamp tm = g_shards[_sid].tm;
+	if (_tm >= 0.0)
+		g_shards[_sid].tm = _tm;
+	return tm;
 }
 
 void
@@ -2092,21 +2095,27 @@ rcvr_nop_hb_writer (va_list _ap _unused_)
 			shard = rcvr_shard (i);
 
 			//
-			// Здесь нужен свободный обработчик для записи NOP
+			// На локе могли задержаться и условия могли поменяться
 			//
-			Fiber* worker = rcvr_nop_hb_get_worker ();
-			assert (worker);
+			if (shard && (g_shards[i].tm > 0.0) && ((ev_now () - g_shards[i].tm) >= cfg.nop_submit_delay))
+			{
+				//
+				// Здесь нужен свободный обработчик для записи NOP
+				//
+				Fiber* worker = rcvr_nop_hb_get_worker ();
+				assert (worker);
 
-			//
-			// Передаём обработчику номер шарда, для которого должен
-			// быть записан NOP
-			//
-			resume (worker, &i);
+				//
+				// Передаём обработчику номер шарда, для которого должен
+				// быть записан NOP
+				//
+				resume (worker, &i);
 
-			//
-			// Увеличиваем число разосланных NOP сообщений
-			//
-			++nop_count;
+				//
+				// Увеличиваем число разосланных NOP сообщений
+				//
+				++nop_count;
+			}
 
 			//
 			// Освобождаем блокировку шарда
