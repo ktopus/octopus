@@ -95,6 +95,11 @@ void rcvr_proxy_close (u16 _sid);
 void rcvr_shard_reset (u16 _sid);
 
 /**
+ * @brief Установить/сбросить временную отметку записи для подтверждения
+ */
+void rcvr_shard_tm (u16 _sid, ev_tstamp _tm);
+
+/**
  * @brief Вывести данные по шарду в лог с заданным дополнительным сообщением
  */
 void rcvr_shard_log (u16 _sid, const char* _msg);

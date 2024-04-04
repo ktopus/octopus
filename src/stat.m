@@ -568,11 +568,8 @@ stat_accum_add_accum (struct stat_accum* _sa, const struct accum* _av)
 
 /**
  * @brief Глубина истории в количестве срезов
- *
- * Поскольку срез делается раз в секунду, то по сути является глубиной
- * истории в секундах.
  */
-#define NUM_RECORDS 10
+#define NUM_RECORDS 5
 
 /**
  * @brief Блок переменных для сбора статистики
@@ -815,21 +812,56 @@ stat_base_gsend (struct stat_base* _sb)
 #endif
 
 /**
+ * @brief Размер блока для обработки статистики
+ */
+#define STAT_BLOCK_SIZE 10
+
+/**
  * @brief Функция нарезки статистических данных на периоды и заполнения
  *        истории
  */
 static void
-stat_shift_all (ev_periodic* _w _unused_, int _revents _unused_)
+stat_shift_next (ev_timer* _w _unused_, int _revents _unused_)
 {
 	//
-	// Для всех блоков
+	// Начало текущего блока для обработки
 	//
-	for (int base = 0; base < g_stat_basen; ++base)
+	static int g_base = 0;
+
+	//
+	// Начало очередного прохода по всей статистике
+	//
+	static ev_tstamp g_bstart = 0.0;
+
+	//
+	// Если это начало очередного прохода по статистике
+	//
+	if ((g_bstart > 0.0) && (g_base == 0))
+	{
+		//
+		// Если с начала предыдущего прохода прошло меньше времени чем
+		// минимальный период между проходами, то ничего не делаем
+		//
+		if ((ev_now () - g_bstart) < cfg.stat_collect_interval)
+			return;
+	}
+
+	//
+	// Отмечаем время начала очередного прохода
+	//
+	if (g_base == 0)
+		g_bstart = ev_now ();
+
+	//
+	// Обрабатываем статистику по 10 блоков за раз
+	//
+	say_debug ("%s: block %i/%i", __func__, g_base, g_stat_basen);
+	for (int base = 0; (base < STAT_BLOCK_SIZE) && ((g_base + base) < g_stat_basen); ++base)
 	{
 		//
 		// Отбираем только активные блоки
 		//
-		struct stat_base* sb = &g_stat_bases[base];
+		struct stat_base* sb = &g_stat_bases[g_base + base];
 		if (!sb->name || (sb->next_free != -2))
 			continue;
 
@@ -838,7 +870,7 @@ stat_shift_all (ev_periodic* _w _unused_, int _revents _unused_)
 		// занесения данных в блок переменных
 		//
 		if (sb->cb)
-			sb->cb (base, sb->cbdata);
+			sb->cb (g_base + base, sb->cbdata);
 
 		//
 		// Перемещаем все статические переменные блока в динамический список.
@@ -892,6 +924,13 @@ stat_shift_all (ev_periodic* _w _unused_, int _revents _unused_)
 		stat_base_gsend (sb);
 #endif
 	}
+
+	//
+	// Смещаемся на следующий блок
+	//
+	g_base += STAT_BLOCK_SIZE;
+	if (g_base >= g_stat_basen)
+		g_base = 0;
 }
 
 /**
@@ -1591,11 +1630,11 @@ stat_lua_callback (int _base, void* _data _unused_)
 	lua_getfield (L, -1, "__get_current__");
 	lua_pushinteger (L, _base);
 	if (lua_pcall (L, 1, 0, top + 1))
-		{
+	{
 		const char* reason = lua_tostring (L, -1);
 		say_error ("%s lua stat callback error ([%d:%s]): %s", __func__, _base,
 				   g_stat_bases[_base].name, reason);
-		}
+	}
 
 	lua_settop (L, top);
 }
@@ -1605,17 +1644,17 @@ void
 stat_init ()
 {
 	//
-	// Запускаем нарезку статистики на периоды в конце (offset = 0.999) каждой
-	// секунды (interval = 1.0) системного времени в течении всего времени
-	// работы программы. То есть функция stat_shift_all будет запускаться
-	// в моменты времени, например, 10:00:00.999, 10:00:01.999 ... 12:43:52.999
-	// и так далее. При этом время рассчитывается не относительно предыдущего
-	// момента срабатывания, как это делает таймер, а в привязке к системным
-	// часам, поэтому отсутствует смещение по шкале времени
+	// Проверяем корректность интервала сбора статистики
 	//
-	static ev_periodic g_stat_shift_all_periodic;
-	ev_periodic_init (&g_stat_shift_all_periodic, stat_shift_all, 0.999, 1.0, 0);
-	ev_periodic_start (&g_stat_shift_all_periodic);
+	if (cfg.stat_collect_interval < 1.0)
+		panic ("%s: stat_collect_interval can't be less than 1 second", __func__);
+
+	//
+	// Запускаем обработку статистики
+	//
+	static ev_timer g_stat_shift_next;
+	ev_timer_init (&g_stat_shift_next, stat_shift_next, 0.5, 0.5);
+	ev_timer_start (&g_stat_shift_next);
 
 #if CFG_lua_path
 	//

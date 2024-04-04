@@ -703,6 +703,12 @@ classify (struct iproto_ingress_svc* _io, struct iproto* _msg)
 			++msg;
 
 		//
+		// Проверяем корректность идентификатора шарда
+		//
+		if (msg->shard_id >= MAX_SHARDS)
+			return error (_io, msg, ERR_CODE_ILLEGAL_PARAMS, "shard_id must be in range [0, 4095]");
+
+		//
 		// Проверяем, чтобы для запросов не был установлен признак трансляции
 		// шарда. Все запросы извне не должны влиять на решение транслировать
 		// или не транслировать идентификатор шарда в запросе и ответе. Это

@@ -62,6 +62,14 @@ logger_nonblock=0, ro
 # delay between loop iteraions
 io_collect_interval=0.0, ro
 
+#
+# Период сбора статистики
+#
+# Внимание, чем больше планируется запускать шардов, тем больше должен
+# быть данный интервал. Данный интервал не может быть меньше одной секунды
+#
+stat_collect_interval = 60.0, ro
+
 # size of listen backlog
 backlog=1024, ro
 
@@ -79,7 +87,7 @@ custom_proc_title=NULL, ro
 seed = NULL, ro
 
 # issue warning if running all pending events took longer
-warn_loop_time = 0.1, rw
+warn_loop_time = 0.2, rw
 
 # lock all of the calling process's virtual address space into RAM, preventing that memory from being paged to the swap area.
 # need to allow to lock enough memory for octopus user
