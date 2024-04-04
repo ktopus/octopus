@@ -373,7 +373,7 @@ memcached_dispatch (const struct MC_Config* _config, struct tbuf* _rbuf,
 
 		action uflags
 		{
-			if (!memcached_na2u16 (mark, p, &param.uflags))
+			if (!na2u16 (mark, p, &param.uflags))
 			{
 				//
 				// Пытаемся найти CRLF от текущего места (ошибки) и до конца
@@ -393,7 +393,7 @@ memcached_dispatch (const struct MC_Config* _config, struct tbuf* _rbuf,
 
 		action exptime
 		{
-			if (!memcached_na2u32 (mark, p, &param.exptime))
+			if (!na2u32 (mark, p, &param.exptime))
 			{
 				//
 				// Пытаемся найти CRLF от текущего места (ошибки) и до конца
@@ -413,7 +413,7 @@ memcached_dispatch (const struct MC_Config* _config, struct tbuf* _rbuf,
 
 		action bytes
 		{
-			if (!memcached_na2u32 (mark, p, &param.bytes))
+			if (!na2u32 (mark, p, &param.bytes))
 			{
 				//
 				// Пытаемся найти CRLF от текущего места (ошибки) и до конца
@@ -453,7 +453,7 @@ memcached_dispatch (const struct MC_Config* _config, struct tbuf* _rbuf,
 
 		action value
 		{
-			if (!memcached_na2u64 (mark, p, &param.value))
+			if (!na2u64 (mark, p, &param.value))
 			{
 				//
 				// Пытаемся найти CRLF от текущего места (ошибки) и до конца
@@ -473,7 +473,7 @@ memcached_dispatch (const struct MC_Config* _config, struct tbuf* _rbuf,
 
 		action sid
 		{
-			if (!memcached_na2u16 (mark, p, &param.sid))
+			if (!na2u16 (mark, p, &param.sid))
 			{
 				//
 				// Пытаемся найти CRLF от текущего места (ошибки) и до конца

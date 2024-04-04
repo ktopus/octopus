@@ -1127,21 +1127,6 @@ memcached_config_sidx (const struct MC_Config* _config, const struct MC_Object* 
 }
 
 /**
- * @brief Проверка, является ли заданная строка беззнаковым целым числом
- */
-static bool
-memcached_is_numeric (const char* _value, u32 _vlen)
-{
-	for (u32 i = 0; i < _vlen; ++i)
-	{
-		if ((_value[i] < '0') || ('9' < _value[i]))
-			return false;
-	}
-
-	return true;
-}
-
-/**
  * @brief Получить указатель на первый ключ в заданном списке
  *
  * Каждый возвращённый ключ завершается символом '\0', а @a _keys после возврата
@@ -1367,79 +1352,6 @@ memcached_dtor (struct tnt_object* _o, struct index_node* _n, void* _arg _unused
 
 	return _n;
 }
-
-//
-// Для gcc >= 7.0.0 используем встроенные функции с контролем переполнения. Для
-// более старых версий используем более простой способ проверки переполнения,
-// который работает только для приращения и только для беззнаковых целых
-//
-#if defined(__GNUC__) && defined(__GNUC_PREREQ) && __GNUC_PREREQ(7,0)
-	/**
-	 * @brief Функция приращения числа @a _vinc на величину @a _v с контролем
-	 *        переполнения с использованием __builtin_add_overflow
-	 */
-	#define MEMCACHED_INC_TEMPLATE(_name, _type)            \
-		static inline bool                                  \
-		_name (_type* _vinc, _type _v)                      \
-		{                                                   \
-			assert (_vinc);                                 \
-			_type value = *_vinc;                           \
-			if (__builtin_add_overflow (value, _v, &value)) \
-				return false;                               \
-			*_vinc = value;                                 \
-			return true;                                    \
-		}
-#else
-	/**
-	 * @brief Функция приращения числа @a _vinc на величину @a _v с контролем
-	 *        переполнения без использования __builtin_add_overflow
-	 */
-	#define MEMCACHED_INC_TEMPLATE(_name, _type)  \
-		static inline bool                        \
-		_name (_type* _vinc, _type _v)            \
-		{                                         \
-			assert (_vinc);                       \
-			_type value = *_vinc + _v;            \
-			if ((value < *_vinc) || (value < _v)) \
-				return false;                     \
-			*_vinc = value;                       \
-			return true;                          \
-		}
-#endif
-
-MEMCACHED_INC_TEMPLATE(memcached_inc_u16, u16)
-MEMCACHED_INC_TEMPLATE(memcached_inc_u32, u32)
-MEMCACHED_INC_TEMPLATE(memcached_inc_u64, u64)
-
-/**
- * @brief Шаблон функции преобразования строки в беззнаковое число заданного
- *        типа с контролем переполнения
- */
-#define MEMCACHED_NA2U_TEMPLATE(_name, _type)                              \
-	bool                                                                   \
-	_name (const char* _start, const char* _end, _type* _out)              \
-	{                                                                      \
-		assert (_start && _end && _out);                                   \
-		_type result = 0;                                                  \
-		while (_start < _end)                                              \
-		{                                                                  \
-			_type value = result;                                          \
-			for (int i = 0; i < 9; ++i)                                    \
-			{                                                              \
-				if (!memcached_inc_##_type (&value, result))               \
-					return false;                                          \
-			}                                                              \
-			if (!memcached_inc_##_type (&value, (_type)(*_start++ - '0'))) \
-				return false;                                              \
-			result = value;                                                \
-		}                                                                  \
-		*_out = result;                                                    \
-		return true;                                                       \
-	}
-
-MEMCACHED_NA2U_TEMPLATE (memcached_na2u16, u16)
-MEMCACHED_NA2U_TEMPLATE (memcached_na2u32, u32)
-MEMCACHED_NA2U_TEMPLATE (memcached_na2u64, u64)
 
 void
 memcached_statsAddRead (const struct MC_Config* _config, u64 _bytes)
@@ -4605,7 +4517,7 @@ memcached_inc (const struct MC_Config* _config, struct MC_Param* _param, i8 _sig
 				return;
 			}
 
-			if (!memcached_is_numeric (mc_o_val (oos[i]), oos[i]->vlen))
+			if (!is_numeric (mc_o_val (oos[i]), oos[i]->vlen))
 			{
 				MC_ADD_IOV_LIT_NR (_param->noreply, g_CLIENT_ERROR, _wbuf);
 				return;
@@ -4618,7 +4530,7 @@ memcached_inc (const struct MC_Config* _config, struct MC_Param* _param, i8 _sig
 			values[i] = TBUF (NULL, 0, fiber->pool);
 
 			u64 value;
-			if (!memcached_na2u64 (mc_o_val (oos[i]), mc_o_val (oos[i]) + oos[i]->vlen, &value))
+			if (!na2u64 (mc_o_val (oos[i]), mc_o_val (oos[i]) + oos[i]->vlen, &value))
 			{
 				say_warn ("%s: can't convert value %.*s into u64 type due result overflow",
 						  __func__, (int)oos[i]->vlen, mc_o_val (oos[i]));
@@ -4628,7 +4540,7 @@ memcached_inc (const struct MC_Config* _config, struct MC_Param* _param, i8 _sig
 
 			if (_sign > 0)
 			{
-				if (!memcached_inc_u64 (&value, _param->value))
+				if (!inc_u64 (&value, _param->value))
 				{
 					say_warn ("%s: can't add %"PRIu64" to %"PRIu64" due result overflow",
 							  __func__, _param->value, value);
