@@ -114,7 +114,7 @@ iproto_rbuf_req (struct netmsg_io* _io)
  * @brief Дождаться распространения конфигурации на необходимое количество
  *        инстансов
  */
-static void
+static bool
 iproto_wait4alter (u16 _sid, int _flags)
 {
 	//
@@ -163,7 +163,17 @@ iproto_wait4alter (u16 _sid, int _flags)
 		// Время генерации команды, которая должна быть подтверждена
 		//
 		ev_tstamp tm = rcvr_shard_tm (_sid, -1);
-		assert ((tm > 0.0) && ((tm + 2*cfg.nop_submit_delay) > ev_now ()));
+		assert ((tm > 0.0));
+
+		//
+		// Если прошло слишком много времени и команда ещё не подтвердилась, то
+		// отказываем клиенту, ждать не имеет смысла. С учётом того, что после
+		// команды alter генерация NOP откладывается на 2*cfg.nop_submit_delay,
+		// то ждём 4 периода подтверждения (данное число необходимо согласовать
+		// с rcvr_shard_alter_cb)
+		//
+		if ((tm + 4*cfg.nop_submit_delay) < ev_now ())
+			return false;
 
 		//
 		// Ждём либо до истечения таймаута, либо в течении четверти периода
@@ -187,7 +197,7 @@ iproto_wait4alter (u16 _sid, int _flags)
 		//
 		// Никаких других событий кроме завершения таймаута здесь не ожидаем
 		//
-		int r = fiber_sleep ((tm + 2*cfg.nop_submit_delay) - ev_now ());
+		int r = fiber_sleep ((tm + 4*cfg.nop_submit_delay) - ev_now ());
 		assert (r == 0);
 		(void)r;
 
@@ -199,6 +209,8 @@ iproto_wait4alter (u16 _sid, int _flags)
 		else
 			rlock (lock);
 	}
+
+	return true;
 }
 
 void
@@ -289,7 +301,19 @@ iproto_worker (va_list _ap)
 			// что шард полностью сконфигурирован
 			//
 			if ((warg.ih->flags&IPROTO_NOSHARD) == 0)
-				iproto_wait4alter (warg.r->shard_id, warg.ih->flags);
+			{
+				if (!iproto_wait4alter (warg.r->shard_id, warg.ih->flags))
+				{
+					say_warn ("%s: waiting of shard:%"PRIu16" availability timeout",
+								__func__, warg.r->shard_id);
+
+					//
+					// ... и в любом случае отказываем клиенту в обработке
+					//
+					iproto_raise_fmt (ERR_CODE_LEADER_UNKNOW, "shard:%"PRIu16" is not available",
+										warg.r->shard_id);
+				}
+			}
 
 			//
 			// Запускаем обработку запроса

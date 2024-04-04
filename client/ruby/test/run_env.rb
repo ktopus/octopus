@@ -96,7 +96,7 @@ end
 #
 def shard_info_show(addr, adm_port, shard, instance)
 	TCPSocket.open(addr, adm_port) do |s|
-		s.puts "sh in"
+		s.puts "sh in #{shard}"
 		s.puts "quit"
 		s.flush
 
@@ -152,15 +152,11 @@ end
 #
 def shard_committed_ssn(addr, adm_port, shard)
 	TCPSocket.open(addr, adm_port) do |s|
-		s.puts "sh in"
+		s.puts "sh in #{shard}"
 		s.puts "quit"
 		s.flush
 
 		info = YAML.load(s.read)
-
-		#
-		# Если появилась информация по шардам
-		#
 		if info['info']['shards']
 			info['info']['shards'].each do |x|
 				if x['shard'] == shard
@@ -182,15 +178,11 @@ end
 #
 def shard_role(addr, adm_port, shard)
 	TCPSocket.open(addr, adm_port) do |s|
-		s.puts "sh in"
+		s.puts "sh in #{shard}"
 		s.puts "quit"
 		s.flush
 
 		info = YAML.load(s.read)
-
-		#
-		# Если появилась информация по шардам
-		#
 		if info['info']['shards']
 			info['info']['shards'].each do |x|
 				if x['shard'] == shard
@@ -213,15 +205,11 @@ end
 #
 def shard_opstate(addr, adm_port, shard)
 	TCPSocket.open(addr, adm_port) do |s|
-		s.puts "sh in"
+		s.puts "sh in #{shard}"
 		s.puts "quit"
 		s.flush
 
 		info = YAML.load(s.read)
-
-		#
-		# Если появилась информация по шардам
-		#
 		if info['info']['shards']
 			info['info']['shards'].each do |x|
 				if x['shard'] == shard
@@ -425,7 +413,7 @@ class RunEnv < TinyRakeEmbed
 			secondary_port = #@secondary_port
 			admin_port = #@admin_port
 			wal_feeder_bind_port = #@wal_feeder_bind_port
-			wal_feeder_spawn = 0
+			wal_feeder_spawn = 1
 			wal_fsync_delay = 0
 			nop_hb_delay = 5
 			rows_per_wal = 5000

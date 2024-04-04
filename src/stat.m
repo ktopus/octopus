@@ -1179,6 +1179,15 @@ stat_info (struct tbuf* _out, u8 _ind, u8 _fmt, const char* _pfx)
 		// Запоминаем имя выведенного блока
 		//
 		name_before = sb->name;
+
+		//
+		// Выводим не более 10 блоков за раз
+		//
+		if (i >= STAT_BLOCK_SIZE)
+		{
+			say_warn ("%s: no more than %i stat block can be shown at once", __func__, STAT_BLOCK_SIZE);
+			break;
+		}
 	}
 }
 

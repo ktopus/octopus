@@ -922,7 +922,7 @@ rcvr_info (struct tbuf* _out, const char* _what)
 {
 	assert (_out);
 
-	const char* ind1  = indent (1, IFMT_YAML);
+	const char* ind1 = indent (1, IFMT_YAML);
 	const char* ind2 = indent (2, IFMT_YAML);
 
 	if (!_what)
@@ -945,7 +945,7 @@ rcvr_info (struct tbuf* _out, const char* _what)
 		tbuf_printf (_out, "%slsn: %"PRIu64             CRLF, ind1, rcvr_lsn ());
 
 		tbuf_printf (_out, "%sshards:" CRLF, ind1);
-		for (u16 i = 0; i < MAX_SHARDS; ++i)
+		for (u16 i = 0, scount = 0; i < MAX_SHARDS; ++i, ++scount)
 		{
 			if (g_shards[i].shard || g_shards[i].proxy)
 			{
@@ -954,7 +954,56 @@ rcvr_info (struct tbuf* _out, const char* _what)
 
 				if (g_shards[i].shard)
 					[g_shards[i].shard info:_out ind:3];
+
+				//
+				// Общим списокм за раз может быть показана информация не более
+				// чем по 10 первым шардам
+				//
+				if (scount >= 10)
+					break;
 			}
+		}
+	}
+
+	else if (is_numeric (_what, strlen (_what)))
+	{
+		u16 sid = MAX_SHARDS;
+		if (!na2u16 (_what, _what + strlen (_what), &sid))
+		{
+			tbuf_printf (_out, "error: 'can't parse sid %s'"CRLF, _what);
+			return;
+		}
+		if (sid >= MAX_SHARDS)
+		{
+			tbuf_printf (_out, "error: 'sid %"PRIu16" exceeded range [0, %i]'"CRLF, sid, MAX_SHARDS);
+			return;
+		}
+
+		u64 slab_bytes_used;
+		u64 slab_items;
+		slab_total_stat (&slab_bytes_used, &slab_items);
+
+		tbuf_printf (_out, "info:"CRLF);
+		tbuf_printf (_out, "%sversion: '%s'"            CRLF, ind1, octopus_version ());
+		tbuf_printf (_out, "%sconfig: '%s'"             CRLF, ind1, cfg_filename);
+		tbuf_printf (_out, "%spid: %i"                  CRLF, ind1, getpid ());
+		tbuf_printf (_out, "%stime: %"PRIu32            CRLF, ind1, (u32)ev_now ());
+		tbuf_printf (_out, "%suptime: %i"               CRLF, ind1, tnt_uptime ());
+		tbuf_printf (_out, "%spointer_size: %zu"        CRLF, ind1, sizeof (void*)*8/*bits*/);
+		tbuf_printf (_out, "%shostname: '%s'"           CRLF, ind1, cfg.hostname);
+		tbuf_printf (_out, "%sslab_bytes_used: %"PRIu64 CRLF, ind1, slab_bytes_used);
+		tbuf_printf (_out, "%sslab_items: %"PRIu64      CRLF, ind1, slab_items);
+		tbuf_printf (_out, "%smode: '%s'"               CRLF, ind1, rcvr_mode_a (rcvr_mode ()));
+		tbuf_printf (_out, "%slsn: %"PRIu64             CRLF, ind1, rcvr_lsn ());
+
+		tbuf_printf (_out, "%sshards:" CRLF, ind1);
+		if (g_shards[sid].shard || g_shards[sid].proxy)
+		{
+			tbuf_printf (_out, "%s- shard: %"PRIu16 CRLF, ind2, sid);
+			rcvr_route_info (_out, &g_shards[sid], 3);
+
+			if (g_shards[sid].shard)
+				[g_shards[sid].shard info:_out ind:3];
 		}
 	}
 
@@ -1851,11 +1900,12 @@ rcvr_nop_hb_worker (va_list _ap _unused_)
 			rlock (rcvr_lock (sid));
 
 			//
-			// К моменту, когда мы захватим шард он может быть уже удалён,
-			// поэтому проверяем
+			// К моменту, когда мы захватили шард он может быть уже удалён или
+			// генерация NOP для него могла быть отложена, поэтому проверяем,
+			// что реально надо генерировать NOP
 			//
 			id<Shard> shard = rcvr_shard (sid);
-			if (shard)
+			if (shard && ((ev_now () - rcvr_shard_tm (sid, -1)) > cfg.nop_submit_delay))
 			{
 				//
 				// Пишем NOP HB
@@ -1950,12 +2000,15 @@ rcvr_nop_hb_get_worker ()
 }
 
 /**
- * @brief Отложить генерацию NOP
+ * @brief Отложить генерацию NOP на заданное число периодов nop_submit_delay
  *
- * Нужно для того, чтобы гарантировать, что NOP не будет сгенерирован сразу же
- * после изменения конфигурации, пока ещё не все инстансы успели её получить.
- * Откладывается и генерация подтверждающего NOP и NOP HB на заданное число
- * периодов cfg.nop_submit_delay.
+ * Lля того, чтобы гарантировать, что NOP не будет сгенерирован сразу же
+ * после изменения конфигурации, пока ещё не все инстансы успели её получить
+ * (особенно это касается перевода из режима POR в режим RAFT, когда не вовремя
+ * сгенерированный NOP или пришедший запрос от пользователя могут сломать работу
+ * шарда, поскольку не все фолловеры могут уже загрузить новую конфигурацию
+ * и оказаться готовы к работе в режиме RAFT). Откладывается и генерация
+ * подтверждающего NOP и NOP HB.
  *
  * В общем случае ничего не мешает вызывать данную функцию до истечения
  * ранее заданного периода задержки. Период будет переустановлен и отсчёт
@@ -1994,13 +2047,11 @@ rcvr_nop_hb_writer (va_list _ap _unused_)
 	//
 	// Время следующей генерации обязательных NOP-записей для шардов
 	//
-	// Генерация таких записей не зависит от того, была ли активность на
-	// шарде и генерировалась ли перед этим для шарда подтверждающая запись
-	// NOP. Такой подход сильно упрощает логику за счёт увеличения "лишних"
-	// записей
-	//
 	ev_tstamp nop_hb_deadline = ev_now () + cfg.nop_hb_delay;
 
+	//
+	// Цикл срабатывает каждые nop_submit_delay секунд
+	//
 	for (;;)
 	{
 		assert (g_nop_hb_write_delay >= 0);
@@ -2013,13 +2064,14 @@ rcvr_nop_hb_writer (va_list _ap _unused_)
 			--g_nop_hb_write_delay;
 
 		//
-		// Ждём период cfg.nop_submit_delay, разрешая прерывание ожидания
+		// Ждём период nop_submit_delay, разрешая прерывание ожидания для
+		// переустановки периода ожидания
 		//
 		g_nop_hb_writer = fiber;
 
 		//
 		// Если нить прервана, то это значит, что было задано новое число
-		// периодов cfg.nop_submit_delay, на которое должна быть задержана
+		// периодов nop_submit_delay, на которое должна быть задержана
 		// генерация NOP. В этом случае генерация NOP не выполняется и
 		// начинается отсчёт числа периодов задержки (возможно заново)
 		//
@@ -2058,10 +2110,14 @@ rcvr_nop_hb_writer (va_list _ap _unused_)
 			if (!shard)
 				continue;
 			//
-			// Пропускаем шарды, которые пока не требуют подтверждения
+			// Пропускаем шарды, которые пока не требуют генерации NOP для
+			// подтверждения
 			//
-			if ((g_shards[i].tm == 0.0) || ((ev_now () - g_shards[i].tm) < cfg.nop_submit_delay))
-				continue;
+			{
+				ev_tstamp tm = rcvr_shard_tm (i, -1);
+				if ((tm == 0.0) || ((ev_now () - tm) < cfg.nop_submit_delay))
+					continue;
+			}
 
 			//
 			// Захватываем разделяемую блокировку шарда для согласования с
@@ -2097,24 +2153,27 @@ rcvr_nop_hb_writer (va_list _ap _unused_)
 			//
 			// На локе могли задержаться и условия могли поменяться
 			//
-			if (shard && (g_shards[i].tm > 0.0) && ((ev_now () - g_shards[i].tm) >= cfg.nop_submit_delay))
 			{
-				//
-				// Здесь нужен свободный обработчик для записи NOP
-				//
-				Fiber* worker = rcvr_nop_hb_get_worker ();
-				assert (worker);
+				ev_tstamp tm = rcvr_shard_tm (i, -1);
+				if (shard && (tm > 0.0) && ((ev_now () - tm) > cfg.nop_submit_delay))
+				{
+					//
+					// Здесь нужен свободный обработчик для записи NOP
+					//
+					Fiber* worker = rcvr_nop_hb_get_worker ();
+					assert (worker);
 
-				//
-				// Передаём обработчику номер шарда, для которого должен
-				// быть записан NOP
-				//
-				resume (worker, &i);
+					//
+					// Передаём обработчику номер шарда, для которого должен
+					// быть записан NOP
+					//
+					resume (worker, &i);
 
-				//
-				// Увеличиваем число разосланных NOP сообщений
-				//
-				++nop_count;
+					//
+					// Увеличиваем число разосланных NOP сообщений
+					//
+					++nop_count;
+				}
 			}
 
 			//
@@ -2142,9 +2201,9 @@ rcvr_nop_hb_writer (va_list _ap _unused_)
 				//
 				// Пропускаем шарды, которые требуют подтверждения, но пока
 				// ещё его не получили (для них не нужна генерация обязательного
-				// NOP HB)
+				// NOP HB, так как будет сгенерирован подтверждающий NOP)
 				//
-				if (g_shards[i].tm > 0.0)
+				if (rcvr_shard_tm (i, -1) > 0.0)
 					continue;
 
 				//
@@ -2176,7 +2235,7 @@ rcvr_nop_hb_writer (va_list _ap _unused_)
 				// Если на данном инстансе есть шард, он не оказался помещён
 				// в очередь на подтверждение и у него стабильное состояние
 				//
-				if (shard && (g_shards[i].tm == 0.0) && [shard executor] &&
+				if (shard && (rcvr_shard_tm (i, -1) == 0.0) && [shard executor] &&
 					([[shard executor] state] == SHARD_STATE_VALID_D))
 				{
 					//
@@ -2244,14 +2303,11 @@ rcvr_nop_hb_writer (va_list _ap _unused_)
 		}
 
 		//
-		// Время следующей генерации обязательной NOP записи вычисляем в конце
-		// очередного шага генерации, так как на него завязана логика работы
-		// генерации обязательных NOP для всех шардов и в процессе их обработки
-		// он меняться не должен
+		// Вычисляем время следующей генерации NOP HB
 		//
 		// Мы в любом случае двигаем это время так как либо на шарде была
-		// активность, либо так или иначе был сгенерирован nop, но делаем
-		// это только если не был установлен признак задержки генерации nop
+		// активность, либо так или иначе был сгенерирован NOP, но делаем
+		// это только если не был установлен признак задержки генерации NOP
 		//
 		// Откладывание генерации NOP не сдвигает период генерации обязательной
 		// NOP-записи а только задерживает генерацию конкретной NOP записи
@@ -2620,6 +2676,8 @@ rcvr_shard_alter_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 			// Задерживаем генерацию NOP чтобы он не был сгенерирован пока все
 			// инстансы не получат новую конфигурацию
 			//
+			// Необходимо согласование с iproto_wait4alter
+			//
 			rcvr_nop_hb_write_delay (2);
 			break;
 		}
@@ -2687,6 +2745,8 @@ rcvr_shard_alter_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 			//
 			// Задерживаем генерацию NOP чтобы он не был сгенерирован пока все
 			// инстансы не получат новую конфигурацию
+			//
+			// Необходимо согласование с iproto_wait4alter
 			//
 			rcvr_nop_hb_write_delay (2);
 			break;
@@ -2757,6 +2817,8 @@ rcvr_shard_alter_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 			//
 			// Задерживаем генерацию NOP чтобы он не был сгенерирован пока все
 			// инстансы не получат новую конфигурацию
+			//
+			// Необходимо согласование с iproto_wait4alter
 			//
 			rcvr_nop_hb_write_delay (2);
 			break;

@@ -28,6 +28,7 @@
 
 #include <config.h>
 
+#include <stdbool.h>
 #include <assert.h>
 
 #ifndef HAVE_ALLOCA
@@ -259,5 +260,30 @@ const char* strerror_o(int eno);
 
 int apply_mlockall();
 int apply_munlockall();
+
+/**
+ * @brief Проверка, является ли заданная строка беззнаковым целым числом
+ */
+bool is_numeric (const char* _value, u32 _vlen);
+
+/**
+ * @name Добавление к аккумулятору заданного типа нового значения с проверкой
+ *       на переполнение
+ */
+/** @{*/
+bool inc_u16 (u16* _vinc, u16 _v);
+bool inc_u32 (u32* _vinc, u32 _v);
+bool inc_u64 (u64* _vinc, u64 _v);
+/** @}*/
+
+/**
+ * @name Преобразование строки в десятичном формате в беззнаковое целое
+ *       заданного типа с проверкой на переполнение
+ */
+/** @{*/
+bool na2u16 (const char* _start, const char* _end, u16* _out);
+bool na2u32 (const char* _start, const char* _end, u32* _out);
+bool na2u64 (const char* _start, const char* _end, u64* _out);
+/** @}*/
 
 #endif

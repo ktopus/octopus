@@ -648,4 +648,89 @@ int apply_munlockall()
         return 0;
 }
 
-register_source();
+bool
+is_numeric (const char* _value, u32 _vlen)
+{
+	for (u32 i = 0; i < _vlen; ++i)
+	{
+		if ((_value[i] < '0') || ('9' < _value[i]))
+			return false;
+	}
+
+	return true;
+}
+
+//
+// Для gcc >= 7.0.0 используем встроенные функции с контролем переполнения. Для
+// более старых версий используем более простой способ проверки переполнения,
+// который работает только для приращения и только для беззнаковых целых
+//
+#if defined(__GNUC__) && defined(__GNUC_PREREQ) && __GNUC_PREREQ(7,0)
+/**
+ * @brief Функция приращения числа @a _vinc на величину @a _v с контролем
+ *        переполнения с использованием __builtin_add_overflow
+ */
+#define INC_TEMPLATE(_name, _type)                      \
+    bool                                  \
+    _name (_type* _vinc, _type _v)                      \
+    {                                                   \
+        assert (_vinc);                                 \
+        _type value = *_vinc;                           \
+        if (__builtin_add_overflow (value, _v, &value)) \
+            return false;                               \
+        *_vinc = value;                                 \
+        return true;                                    \
+    }
+#else
+/**
+ * @brief Функция приращения числа @a _vinc на величину @a _v с контролем
+ *        переполнения без использования __builtin_add_overflow
+ */
+#define INC_TEMPLATE(_name, _type)            \
+    bool                        \
+    _name (_type* _vinc, _type _v)            \
+    {                                         \
+        assert (_vinc);                       \
+        _type value = *_vinc + _v;            \
+        if ((value < *_vinc) || (value < _v)) \
+            return false;                     \
+        *_vinc = value;                       \
+        return true;                          \
+    }
+#endif
+
+INC_TEMPLATE(inc_u16, u16)
+INC_TEMPLATE(inc_u32, u32)
+INC_TEMPLATE(inc_u64, u64)
+
+/**
+ * @brief Шаблон функции преобразования строки в беззнаковое число заданного
+ *        типа с контролем переполнения
+ */
+#define NA2U_TEMPLATE(_name, _type)                              \
+    bool                                                         \
+    _name (const char* _start, const char* _end, _type* _out)    \
+    {                                                            \
+        assert (_start && _end && _out);                         \
+        _type result = 0;                                        \
+        while (_start < _end)                                    \
+        {                                                        \
+            _type value = result;                                \
+            for (int i = 0; i < 9; ++i)                          \
+            {                                                    \
+                if (!inc_##_type (&value, result))               \
+                    return false;                                \
+            }                                                    \
+            if (!inc_##_type (&value, (_type)(*_start++ - '0'))) \
+                return false;                                    \
+            result = value;                                      \
+        }                                                        \
+        *_out = result;                                          \
+        return true;                                             \
+    }
+
+NA2U_TEMPLATE (na2u16, u16)
+NA2U_TEMPLATE (na2u32, u32)
+NA2U_TEMPLATE (na2u64, u64)
+
+register_source ()
