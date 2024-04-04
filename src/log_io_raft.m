@@ -6930,11 +6930,13 @@ sop:(u32)_peers_crc
 }
 
 -(u16)
-committed
+committed:(ev_tstamp*)_tm
 {
 	if (!raft_is_inited (self))
 		return 0;
 
+	if (_tm)
+		*_tm = m_committed->tm;
 	return m_committed->tag;
 }
 
