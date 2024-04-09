@@ -285,24 +285,18 @@ STORED
 STORED
 add data with exptime into memcached 11216 done
 checking local data on 11211/0 ...
-VALUE key_3 0 13 1
-add value '3'
-VALUE key_7 0 13 1
-add value '7'
+VALUE key_8 0 13 1 algo=1 onmaster=t scount=4 hsh=11640437764478543672 sid=0000
+add value '8'
 END
 checking local data on 11211/0 done
 checking local data on 11211/1 ...
 END
 checking local data on 11211/1 done
 checking local data on 11211/2 ...
-VALUE key_1 0 13 1
-add value '1'
-VALUE key_5 0 13 1
-add value '5'
-VALUE key_9 0 13 1
+VALUE key_7 0 13 1 algo=1 onmaster=t scount=4 hsh=02626718129975819422 sid=0002
+add value '7'
+VALUE key_9 0 13 1 algo=1 onmaster=t scount=4 hsh=16541478404433827670 sid=0002
 add value '9'
-VALUE key_10 0 14 1
-add value '10'
 END
 checking local data on 11211/2 done
 checking local data on 11211/3 ...
@@ -312,41 +306,41 @@ checking local data on 11212/0 ...
 END
 checking local data on 11212/0 done
 checking local data on 11212/1 ...
-VALUE key_4 0 13 1
-add value '4'
-VALUE key_8 0 13 1
-add value '8'
+VALUE key_3 0 13 1 algo=1 onmaster=t scount=4 hsh=10016530729288845013 sid=0001
+add value '3'
+VALUE key_6 0 13 1 algo=1 onmaster=t scount=4 hsh=15254011786756620817 sid=0001
+add value '6'
+VALUE key_10 0 14 1 algo=1 onmaster=t scount=4 hsh=01757474949984431989 sid=0001
+add value '10'
 END
 checking local data on 11212/1 done
 checking local data on 11212/2 ...
 END
 checking local data on 11212/2 done
 checking local data on 11212/3 ...
-VALUE key_2 0 13 1
+VALUE key_1 0 13 1 algo=1 onmaster=t scount=4 hsh=07789329755002755075 sid=0003
+add value '1'
+VALUE key_2 0 13 1 algo=1 onmaster=t scount=4 hsh=03357825214194078147 sid=0003
 add value '2'
-VALUE key_6 0 13 1
-add value '6'
+VALUE key_4 0 13 1 algo=1 onmaster=t scount=4 hsh=07555491126382074271 sid=0003
+add value '4'
+VALUE key_5 0 13 1 algo=1 onmaster=t scount=4 hsh=05575281196353338131 sid=0003
+add value '5'
 END
 checking local data on 11212/3 done
 checking local data on 11213/0 ...
-VALUE key_3 0 13 1
-add value '3'
-VALUE key_7 0 13 1
-add value '7'
+VALUE key_8 0 13 1 algo=1 onmaster=t scount=4 hsh=11640437764478543672 sid=0000
+add value '8'
 END
 checking local data on 11213/0 done
 checking local data on 11213/1 ...
 END
 checking local data on 11213/1 done
 checking local data on 11213/2 ...
-VALUE key_1 0 13 1
-add value '1'
-VALUE key_5 0 13 1
-add value '5'
-VALUE key_9 0 13 1
+VALUE key_7 0 13 1 algo=1 onmaster=t scount=4 hsh=02626718129975819422 sid=0002
+add value '7'
+VALUE key_9 0 13 1 algo=1 onmaster=t scount=4 hsh=16541478404433827670 sid=0002
 add value '9'
-VALUE key_10 0 14 1
-add value '10'
 END
 checking local data on 11213/2 done
 checking local data on 11213/3 ...
@@ -356,41 +350,41 @@ checking local data on 11214/0 ...
 END
 checking local data on 11214/0 done
 checking local data on 11214/1 ...
-VALUE key_4 0 13 1
-add value '4'
-VALUE key_8 0 13 1
-add value '8'
+VALUE key_3 0 13 1 algo=1 onmaster=t scount=4 hsh=10016530729288845013 sid=0001
+add value '3'
+VALUE key_6 0 13 1 algo=1 onmaster=t scount=4 hsh=15254011786756620817 sid=0001
+add value '6'
+VALUE key_10 0 14 1 algo=1 onmaster=t scount=4 hsh=01757474949984431989 sid=0001
+add value '10'
 END
 checking local data on 11214/1 done
 checking local data on 11214/2 ...
 END
 checking local data on 11214/2 done
 checking local data on 11214/3 ...
-VALUE key_2 0 13 1
+VALUE key_1 0 13 1 algo=1 onmaster=t scount=4 hsh=07789329755002755075 sid=0003
+add value '1'
+VALUE key_2 0 13 1 algo=1 onmaster=t scount=4 hsh=03357825214194078147 sid=0003
 add value '2'
-VALUE key_6 0 13 1
-add value '6'
+VALUE key_4 0 13 1 algo=1 onmaster=t scount=4 hsh=07555491126382074271 sid=0003
+add value '4'
+VALUE key_5 0 13 1 algo=1 onmaster=t scount=4 hsh=05575281196353338131 sid=0003
+add value '5'
 END
 checking local data on 11214/3 done
 checking local data on 11215/0 ...
-VALUE key_3 0 13 1
-add value '3'
-VALUE key_7 0 13 1
-add value '7'
+VALUE key_8 0 13 1 algo=1 onmaster=t scount=4 hsh=11640437764478543672 sid=0000
+add value '8'
 END
 checking local data on 11215/0 done
 checking local data on 11215/1 ...
 END
 checking local data on 11215/1 done
 checking local data on 11215/2 ...
-VALUE key_1 0 13 1
-add value '1'
-VALUE key_5 0 13 1
-add value '5'
-VALUE key_9 0 13 1
+VALUE key_7 0 13 1 algo=1 onmaster=t scount=4 hsh=02626718129975819422 sid=0002
+add value '7'
+VALUE key_9 0 13 1 algo=1 onmaster=t scount=4 hsh=16541478404433827670 sid=0002
 add value '9'
-VALUE key_10 0 14 1
-add value '10'
 END
 checking local data on 11215/2 done
 checking local data on 11215/3 ...
@@ -400,20 +394,26 @@ checking local data on 11216/0 ...
 END
 checking local data on 11216/0 done
 checking local data on 11216/1 ...
-VALUE key_4 0 13 1
-add value '4'
-VALUE key_8 0 13 1
-add value '8'
+VALUE key_3 0 13 1 algo=1 onmaster=t scount=4 hsh=10016530729288845013 sid=0001
+add value '3'
+VALUE key_6 0 13 1 algo=1 onmaster=t scount=4 hsh=15254011786756620817 sid=0001
+add value '6'
+VALUE key_10 0 14 1 algo=1 onmaster=t scount=4 hsh=01757474949984431989 sid=0001
+add value '10'
 END
 checking local data on 11216/1 done
 checking local data on 11216/2 ...
 END
 checking local data on 11216/2 done
 checking local data on 11216/3 ...
-VALUE key_2 0 13 1
+VALUE key_1 0 13 1 algo=1 onmaster=t scount=4 hsh=07789329755002755075 sid=0003
+add value '1'
+VALUE key_2 0 13 1 algo=1 onmaster=t scount=4 hsh=03357825214194078147 sid=0003
 add value '2'
-VALUE key_6 0 13 1
-add value '6'
+VALUE key_4 0 13 1 algo=1 onmaster=t scount=4 hsh=07555491126382074271 sid=0003
+add value '4'
+VALUE key_5 0 13 1 algo=1 onmaster=t scount=4 hsh=05575281196353338131 sid=0003
+add value '5'
 END
 checking local data on 11216/3 done
 getting data from memcached 11211 ...
@@ -554,9 +554,9 @@ VALUE key_10 0 14 1
 add value '10'
 END
 getting data from memcached 11216 done
-!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-! Проверяем, что данные автоматически удалены через 6 секунд !
-!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+! Проверяем, что данные автоматически удалены !
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 checking local data on 11211/0 ...
 END
 checking local data on 11211/0 done

@@ -1642,24 +1642,18 @@ NOT_STORED
 NOT_STORED
 try to add data into memcached 11216 done
 checking local data on 11211/0 ...
-VALUE key_3 0 19 1
-add value 11211 '3'
-VALUE key_7 0 19 1
-add value 11211 '7'
+VALUE key_8 0 19 1 algo=1 onmaster=t scount=4 hsh=11640437764478543672 sid=0000
+add value 11211 '8'
 END
 checking local data on 11211/0 done
 checking local data on 11211/1 ...
 END
 checking local data on 11211/1 done
 checking local data on 11211/2 ...
-VALUE key_1 0 19 1
-add value 11211 '1'
-VALUE key_5 0 19 1
-add value 11211 '5'
-VALUE key_9 0 19 1
+VALUE key_7 0 19 1 algo=1 onmaster=t scount=4 hsh=02626718129975819422 sid=0002
+add value 11211 '7'
+VALUE key_9 0 19 1 algo=1 onmaster=t scount=4 hsh=16541478404433827670 sid=0002
 add value 11211 '9'
-VALUE key_10 0 20 1
-add value 11211 '10'
 END
 checking local data on 11211/2 done
 checking local data on 11211/3 ...
@@ -1669,41 +1663,41 @@ checking local data on 11212/0 ...
 END
 checking local data on 11212/0 done
 checking local data on 11212/1 ...
-VALUE key_4 0 19 1
-add value 11211 '4'
-VALUE key_8 0 19 1
-add value 11211 '8'
+VALUE key_3 0 19 1 algo=1 onmaster=t scount=4 hsh=10016530729288845013 sid=0001
+add value 11211 '3'
+VALUE key_6 0 19 1 algo=1 onmaster=t scount=4 hsh=15254011786756620817 sid=0001
+add value 11211 '6'
+VALUE key_10 0 20 1 algo=1 onmaster=t scount=4 hsh=01757474949984431989 sid=0001
+add value 11211 '10'
 END
 checking local data on 11212/1 done
 checking local data on 11212/2 ...
 END
 checking local data on 11212/2 done
 checking local data on 11212/3 ...
-VALUE key_2 0 19 1
+VALUE key_1 0 19 1 algo=1 onmaster=t scount=4 hsh=07789329755002755075 sid=0003
+add value 11211 '1'
+VALUE key_2 0 19 1 algo=1 onmaster=t scount=4 hsh=03357825214194078147 sid=0003
 add value 11211 '2'
-VALUE key_6 0 19 1
-add value 11211 '6'
+VALUE key_4 0 19 1 algo=1 onmaster=t scount=4 hsh=07555491126382074271 sid=0003
+add value 11211 '4'
+VALUE key_5 0 19 1 algo=1 onmaster=t scount=4 hsh=05575281196353338131 sid=0003
+add value 11211 '5'
 END
 checking local data on 11212/3 done
 checking local data on 11213/0 ...
-VALUE key_3 0 19 1
-add value 11211 '3'
-VALUE key_7 0 19 1
-add value 11211 '7'
+VALUE key_8 0 19 1 algo=1 onmaster=t scount=4 hsh=11640437764478543672 sid=0000
+add value 11211 '8'
 END
 checking local data on 11213/0 done
 checking local data on 11213/1 ...
 END
 checking local data on 11213/1 done
 checking local data on 11213/2 ...
-VALUE key_1 0 19 1
-add value 11211 '1'
-VALUE key_5 0 19 1
-add value 11211 '5'
-VALUE key_9 0 19 1
+VALUE key_7 0 19 1 algo=1 onmaster=t scount=4 hsh=02626718129975819422 sid=0002
+add value 11211 '7'
+VALUE key_9 0 19 1 algo=1 onmaster=t scount=4 hsh=16541478404433827670 sid=0002
 add value 11211 '9'
-VALUE key_10 0 20 1
-add value 11211 '10'
 END
 checking local data on 11213/2 done
 checking local data on 11213/3 ...
@@ -1713,41 +1707,41 @@ checking local data on 11214/0 ...
 END
 checking local data on 11214/0 done
 checking local data on 11214/1 ...
-VALUE key_4 0 19 1
-add value 11211 '4'
-VALUE key_8 0 19 1
-add value 11211 '8'
+VALUE key_3 0 19 1 algo=1 onmaster=t scount=4 hsh=10016530729288845013 sid=0001
+add value 11211 '3'
+VALUE key_6 0 19 1 algo=1 onmaster=t scount=4 hsh=15254011786756620817 sid=0001
+add value 11211 '6'
+VALUE key_10 0 20 1 algo=1 onmaster=t scount=4 hsh=01757474949984431989 sid=0001
+add value 11211 '10'
 END
 checking local data on 11214/1 done
 checking local data on 11214/2 ...
 END
 checking local data on 11214/2 done
 checking local data on 11214/3 ...
-VALUE key_2 0 19 1
+VALUE key_1 0 19 1 algo=1 onmaster=t scount=4 hsh=07789329755002755075 sid=0003
+add value 11211 '1'
+VALUE key_2 0 19 1 algo=1 onmaster=t scount=4 hsh=03357825214194078147 sid=0003
 add value 11211 '2'
-VALUE key_6 0 19 1
-add value 11211 '6'
+VALUE key_4 0 19 1 algo=1 onmaster=t scount=4 hsh=07555491126382074271 sid=0003
+add value 11211 '4'
+VALUE key_5 0 19 1 algo=1 onmaster=t scount=4 hsh=05575281196353338131 sid=0003
+add value 11211 '5'
 END
 checking local data on 11214/3 done
 checking local data on 11215/0 ...
-VALUE key_3 0 19 1
-add value 11211 '3'
-VALUE key_7 0 19 1
-add value 11211 '7'
+VALUE key_8 0 19 1 algo=1 onmaster=t scount=4 hsh=11640437764478543672 sid=0000
+add value 11211 '8'
 END
 checking local data on 11215/0 done
 checking local data on 11215/1 ...
 END
 checking local data on 11215/1 done
 checking local data on 11215/2 ...
-VALUE key_1 0 19 1
-add value 11211 '1'
-VALUE key_5 0 19 1
-add value 11211 '5'
-VALUE key_9 0 19 1
+VALUE key_7 0 19 1 algo=1 onmaster=t scount=4 hsh=02626718129975819422 sid=0002
+add value 11211 '7'
+VALUE key_9 0 19 1 algo=1 onmaster=t scount=4 hsh=16541478404433827670 sid=0002
 add value 11211 '9'
-VALUE key_10 0 20 1
-add value 11211 '10'
 END
 checking local data on 11215/2 done
 checking local data on 11215/3 ...
@@ -1757,20 +1751,26 @@ checking local data on 11216/0 ...
 END
 checking local data on 11216/0 done
 checking local data on 11216/1 ...
-VALUE key_4 0 19 1
-add value 11211 '4'
-VALUE key_8 0 19 1
-add value 11211 '8'
+VALUE key_3 0 19 1 algo=1 onmaster=t scount=4 hsh=10016530729288845013 sid=0001
+add value 11211 '3'
+VALUE key_6 0 19 1 algo=1 onmaster=t scount=4 hsh=15254011786756620817 sid=0001
+add value 11211 '6'
+VALUE key_10 0 20 1 algo=1 onmaster=t scount=4 hsh=01757474949984431989 sid=0001
+add value 11211 '10'
 END
 checking local data on 11216/1 done
 checking local data on 11216/2 ...
 END
 checking local data on 11216/2 done
 checking local data on 11216/3 ...
-VALUE key_2 0 19 1
+VALUE key_1 0 19 1 algo=1 onmaster=t scount=4 hsh=07789329755002755075 sid=0003
+add value 11211 '1'
+VALUE key_2 0 19 1 algo=1 onmaster=t scount=4 hsh=03357825214194078147 sid=0003
 add value 11211 '2'
-VALUE key_6 0 19 1
-add value 11211 '6'
+VALUE key_4 0 19 1 algo=1 onmaster=t scount=4 hsh=07555491126382074271 sid=0003
+add value 11211 '4'
+VALUE key_5 0 19 1 algo=1 onmaster=t scount=4 hsh=05575281196353338131 sid=0003
+add value 11211 '5'
 END
 checking local data on 11216/3 done
 getting data from memcached 11211 ...
@@ -1984,24 +1984,18 @@ EXISTS
 EXISTS
 try to replace data with cas (v=2) in memcached 11216 done
 checking local data on 11211/0 ...
-VALUE key_3 0 19 1
-add value 11211 '3'
-VALUE key_7 0 19 1
-add value 11211 '7'
+VALUE key_8 0 19 1 algo=1 onmaster=t scount=4 hsh=11640437764478543672 sid=0000
+add value 11211 '8'
 END
 checking local data on 11211/0 done
 checking local data on 11211/1 ...
 END
 checking local data on 11211/1 done
 checking local data on 11211/2 ...
-VALUE key_1 0 19 1
-add value 11211 '1'
-VALUE key_5 0 19 1
-add value 11211 '5'
-VALUE key_9 0 19 1
+VALUE key_7 0 19 1 algo=1 onmaster=t scount=4 hsh=02626718129975819422 sid=0002
+add value 11211 '7'
+VALUE key_9 0 19 1 algo=1 onmaster=t scount=4 hsh=16541478404433827670 sid=0002
 add value 11211 '9'
-VALUE key_10 0 20 1
-add value 11211 '10'
 END
 checking local data on 11211/2 done
 checking local data on 11211/3 ...
@@ -2011,41 +2005,41 @@ checking local data on 11212/0 ...
 END
 checking local data on 11212/0 done
 checking local data on 11212/1 ...
-VALUE key_4 0 19 1
-add value 11211 '4'
-VALUE key_8 0 19 1
-add value 11211 '8'
+VALUE key_3 0 19 1 algo=1 onmaster=t scount=4 hsh=10016530729288845013 sid=0001
+add value 11211 '3'
+VALUE key_6 0 19 1 algo=1 onmaster=t scount=4 hsh=15254011786756620817 sid=0001
+add value 11211 '6'
+VALUE key_10 0 20 1 algo=1 onmaster=t scount=4 hsh=01757474949984431989 sid=0001
+add value 11211 '10'
 END
 checking local data on 11212/1 done
 checking local data on 11212/2 ...
 END
 checking local data on 11212/2 done
 checking local data on 11212/3 ...
-VALUE key_2 0 19 1
+VALUE key_1 0 19 1 algo=1 onmaster=t scount=4 hsh=07789329755002755075 sid=0003
+add value 11211 '1'
+VALUE key_2 0 19 1 algo=1 onmaster=t scount=4 hsh=03357825214194078147 sid=0003
 add value 11211 '2'
-VALUE key_6 0 19 1
-add value 11211 '6'
+VALUE key_4 0 19 1 algo=1 onmaster=t scount=4 hsh=07555491126382074271 sid=0003
+add value 11211 '4'
+VALUE key_5 0 19 1 algo=1 onmaster=t scount=4 hsh=05575281196353338131 sid=0003
+add value 11211 '5'
 END
 checking local data on 11212/3 done
 checking local data on 11213/0 ...
-VALUE key_3 0 19 1
-add value 11211 '3'
-VALUE key_7 0 19 1
-add value 11211 '7'
+VALUE key_8 0 19 1 algo=1 onmaster=t scount=4 hsh=11640437764478543672 sid=0000
+add value 11211 '8'
 END
 checking local data on 11213/0 done
 checking local data on 11213/1 ...
 END
 checking local data on 11213/1 done
 checking local data on 11213/2 ...
-VALUE key_1 0 19 1
-add value 11211 '1'
-VALUE key_5 0 19 1
-add value 11211 '5'
-VALUE key_9 0 19 1
+VALUE key_7 0 19 1 algo=1 onmaster=t scount=4 hsh=02626718129975819422 sid=0002
+add value 11211 '7'
+VALUE key_9 0 19 1 algo=1 onmaster=t scount=4 hsh=16541478404433827670 sid=0002
 add value 11211 '9'
-VALUE key_10 0 20 1
-add value 11211 '10'
 END
 checking local data on 11213/2 done
 checking local data on 11213/3 ...
@@ -2055,41 +2049,41 @@ checking local data on 11214/0 ...
 END
 checking local data on 11214/0 done
 checking local data on 11214/1 ...
-VALUE key_4 0 19 1
-add value 11211 '4'
-VALUE key_8 0 19 1
-add value 11211 '8'
+VALUE key_3 0 19 1 algo=1 onmaster=t scount=4 hsh=10016530729288845013 sid=0001
+add value 11211 '3'
+VALUE key_6 0 19 1 algo=1 onmaster=t scount=4 hsh=15254011786756620817 sid=0001
+add value 11211 '6'
+VALUE key_10 0 20 1 algo=1 onmaster=t scount=4 hsh=01757474949984431989 sid=0001
+add value 11211 '10'
 END
 checking local data on 11214/1 done
 checking local data on 11214/2 ...
 END
 checking local data on 11214/2 done
 checking local data on 11214/3 ...
-VALUE key_2 0 19 1
+VALUE key_1 0 19 1 algo=1 onmaster=t scount=4 hsh=07789329755002755075 sid=0003
+add value 11211 '1'
+VALUE key_2 0 19 1 algo=1 onmaster=t scount=4 hsh=03357825214194078147 sid=0003
 add value 11211 '2'
-VALUE key_6 0 19 1
-add value 11211 '6'
+VALUE key_4 0 19 1 algo=1 onmaster=t scount=4 hsh=07555491126382074271 sid=0003
+add value 11211 '4'
+VALUE key_5 0 19 1 algo=1 onmaster=t scount=4 hsh=05575281196353338131 sid=0003
+add value 11211 '5'
 END
 checking local data on 11214/3 done
 checking local data on 11215/0 ...
-VALUE key_3 0 19 1
-add value 11211 '3'
-VALUE key_7 0 19 1
-add value 11211 '7'
+VALUE key_8 0 19 1 algo=1 onmaster=t scount=4 hsh=11640437764478543672 sid=0000
+add value 11211 '8'
 END
 checking local data on 11215/0 done
 checking local data on 11215/1 ...
 END
 checking local data on 11215/1 done
 checking local data on 11215/2 ...
-VALUE key_1 0 19 1
-add value 11211 '1'
-VALUE key_5 0 19 1
-add value 11211 '5'
-VALUE key_9 0 19 1
+VALUE key_7 0 19 1 algo=1 onmaster=t scount=4 hsh=02626718129975819422 sid=0002
+add value 11211 '7'
+VALUE key_9 0 19 1 algo=1 onmaster=t scount=4 hsh=16541478404433827670 sid=0002
 add value 11211 '9'
-VALUE key_10 0 20 1
-add value 11211 '10'
 END
 checking local data on 11215/2 done
 checking local data on 11215/3 ...
@@ -2099,20 +2093,26 @@ checking local data on 11216/0 ...
 END
 checking local data on 11216/0 done
 checking local data on 11216/1 ...
-VALUE key_4 0 19 1
-add value 11211 '4'
-VALUE key_8 0 19 1
-add value 11211 '8'
+VALUE key_3 0 19 1 algo=1 onmaster=t scount=4 hsh=10016530729288845013 sid=0001
+add value 11211 '3'
+VALUE key_6 0 19 1 algo=1 onmaster=t scount=4 hsh=15254011786756620817 sid=0001
+add value 11211 '6'
+VALUE key_10 0 20 1 algo=1 onmaster=t scount=4 hsh=01757474949984431989 sid=0001
+add value 11211 '10'
 END
 checking local data on 11216/1 done
 checking local data on 11216/2 ...
 END
 checking local data on 11216/2 done
 checking local data on 11216/3 ...
-VALUE key_2 0 19 1
+VALUE key_1 0 19 1 algo=1 onmaster=t scount=4 hsh=07789329755002755075 sid=0003
+add value 11211 '1'
+VALUE key_2 0 19 1 algo=1 onmaster=t scount=4 hsh=03357825214194078147 sid=0003
 add value 11211 '2'
-VALUE key_6 0 19 1
-add value 11211 '6'
+VALUE key_4 0 19 1 algo=1 onmaster=t scount=4 hsh=07555491126382074271 sid=0003
+add value 11211 '4'
+VALUE key_5 0 19 1 algo=1 onmaster=t scount=4 hsh=05575281196353338131 sid=0003
+add value 11211 '5'
 END
 checking local data on 11216/3 done
 getting data from memcached 11211 ...
@@ -2326,24 +2326,18 @@ EXISTS
 EXISTS
 try to replace data with cas (v=0) in memcached 11216 done
 checking local data on 11211/0 ...
-VALUE key_3 0 19 1
-add value 11211 '3'
-VALUE key_7 0 19 1
-add value 11211 '7'
+VALUE key_8 0 19 1 algo=1 onmaster=t scount=4 hsh=11640437764478543672 sid=0000
+add value 11211 '8'
 END
 checking local data on 11211/0 done
 checking local data on 11211/1 ...
 END
 checking local data on 11211/1 done
 checking local data on 11211/2 ...
-VALUE key_1 0 19 1
-add value 11211 '1'
-VALUE key_5 0 19 1
-add value 11211 '5'
-VALUE key_9 0 19 1
+VALUE key_7 0 19 1 algo=1 onmaster=t scount=4 hsh=02626718129975819422 sid=0002
+add value 11211 '7'
+VALUE key_9 0 19 1 algo=1 onmaster=t scount=4 hsh=16541478404433827670 sid=0002
 add value 11211 '9'
-VALUE key_10 0 20 1
-add value 11211 '10'
 END
 checking local data on 11211/2 done
 checking local data on 11211/3 ...
@@ -2353,41 +2347,41 @@ checking local data on 11212/0 ...
 END
 checking local data on 11212/0 done
 checking local data on 11212/1 ...
-VALUE key_4 0 19 1
-add value 11211 '4'
-VALUE key_8 0 19 1
-add value 11211 '8'
+VALUE key_3 0 19 1 algo=1 onmaster=t scount=4 hsh=10016530729288845013 sid=0001
+add value 11211 '3'
+VALUE key_6 0 19 1 algo=1 onmaster=t scount=4 hsh=15254011786756620817 sid=0001
+add value 11211 '6'
+VALUE key_10 0 20 1 algo=1 onmaster=t scount=4 hsh=01757474949984431989 sid=0001
+add value 11211 '10'
 END
 checking local data on 11212/1 done
 checking local data on 11212/2 ...
 END
 checking local data on 11212/2 done
 checking local data on 11212/3 ...
-VALUE key_2 0 19 1
+VALUE key_1 0 19 1 algo=1 onmaster=t scount=4 hsh=07789329755002755075 sid=0003
+add value 11211 '1'
+VALUE key_2 0 19 1 algo=1 onmaster=t scount=4 hsh=03357825214194078147 sid=0003
 add value 11211 '2'
-VALUE key_6 0 19 1
-add value 11211 '6'
+VALUE key_4 0 19 1 algo=1 onmaster=t scount=4 hsh=07555491126382074271 sid=0003
+add value 11211 '4'
+VALUE key_5 0 19 1 algo=1 onmaster=t scount=4 hsh=05575281196353338131 sid=0003
+add value 11211 '5'
 END
 checking local data on 11212/3 done
 checking local data on 11213/0 ...
-VALUE key_3 0 19 1
-add value 11211 '3'
-VALUE key_7 0 19 1
-add value 11211 '7'
+VALUE key_8 0 19 1 algo=1 onmaster=t scount=4 hsh=11640437764478543672 sid=0000
+add value 11211 '8'
 END
 checking local data on 11213/0 done
 checking local data on 11213/1 ...
 END
 checking local data on 11213/1 done
 checking local data on 11213/2 ...
-VALUE key_1 0 19 1
-add value 11211 '1'
-VALUE key_5 0 19 1
-add value 11211 '5'
-VALUE key_9 0 19 1
+VALUE key_7 0 19 1 algo=1 onmaster=t scount=4 hsh=02626718129975819422 sid=0002
+add value 11211 '7'
+VALUE key_9 0 19 1 algo=1 onmaster=t scount=4 hsh=16541478404433827670 sid=0002
 add value 11211 '9'
-VALUE key_10 0 20 1
-add value 11211 '10'
 END
 checking local data on 11213/2 done
 checking local data on 11213/3 ...
@@ -2397,41 +2391,41 @@ checking local data on 11214/0 ...
 END
 checking local data on 11214/0 done
 checking local data on 11214/1 ...
-VALUE key_4 0 19 1
-add value 11211 '4'
-VALUE key_8 0 19 1
-add value 11211 '8'
+VALUE key_3 0 19 1 algo=1 onmaster=t scount=4 hsh=10016530729288845013 sid=0001
+add value 11211 '3'
+VALUE key_6 0 19 1 algo=1 onmaster=t scount=4 hsh=15254011786756620817 sid=0001
+add value 11211 '6'
+VALUE key_10 0 20 1 algo=1 onmaster=t scount=4 hsh=01757474949984431989 sid=0001
+add value 11211 '10'
 END
 checking local data on 11214/1 done
 checking local data on 11214/2 ...
 END
 checking local data on 11214/2 done
 checking local data on 11214/3 ...
-VALUE key_2 0 19 1
+VALUE key_1 0 19 1 algo=1 onmaster=t scount=4 hsh=07789329755002755075 sid=0003
+add value 11211 '1'
+VALUE key_2 0 19 1 algo=1 onmaster=t scount=4 hsh=03357825214194078147 sid=0003
 add value 11211 '2'
-VALUE key_6 0 19 1
-add value 11211 '6'
+VALUE key_4 0 19 1 algo=1 onmaster=t scount=4 hsh=07555491126382074271 sid=0003
+add value 11211 '4'
+VALUE key_5 0 19 1 algo=1 onmaster=t scount=4 hsh=05575281196353338131 sid=0003
+add value 11211 '5'
 END
 checking local data on 11214/3 done
 checking local data on 11215/0 ...
-VALUE key_3 0 19 1
-add value 11211 '3'
-VALUE key_7 0 19 1
-add value 11211 '7'
+VALUE key_8 0 19 1 algo=1 onmaster=t scount=4 hsh=11640437764478543672 sid=0000
+add value 11211 '8'
 END
 checking local data on 11215/0 done
 checking local data on 11215/1 ...
 END
 checking local data on 11215/1 done
 checking local data on 11215/2 ...
-VALUE key_1 0 19 1
-add value 11211 '1'
-VALUE key_5 0 19 1
-add value 11211 '5'
-VALUE key_9 0 19 1
+VALUE key_7 0 19 1 algo=1 onmaster=t scount=4 hsh=02626718129975819422 sid=0002
+add value 11211 '7'
+VALUE key_9 0 19 1 algo=1 onmaster=t scount=4 hsh=16541478404433827670 sid=0002
 add value 11211 '9'
-VALUE key_10 0 20 1
-add value 11211 '10'
 END
 checking local data on 11215/2 done
 checking local data on 11215/3 ...
@@ -2441,20 +2435,26 @@ checking local data on 11216/0 ...
 END
 checking local data on 11216/0 done
 checking local data on 11216/1 ...
-VALUE key_4 0 19 1
-add value 11211 '4'
-VALUE key_8 0 19 1
-add value 11211 '8'
+VALUE key_3 0 19 1 algo=1 onmaster=t scount=4 hsh=10016530729288845013 sid=0001
+add value 11211 '3'
+VALUE key_6 0 19 1 algo=1 onmaster=t scount=4 hsh=15254011786756620817 sid=0001
+add value 11211 '6'
+VALUE key_10 0 20 1 algo=1 onmaster=t scount=4 hsh=01757474949984431989 sid=0001
+add value 11211 '10'
 END
 checking local data on 11216/1 done
 checking local data on 11216/2 ...
 END
 checking local data on 11216/2 done
 checking local data on 11216/3 ...
-VALUE key_2 0 19 1
+VALUE key_1 0 19 1 algo=1 onmaster=t scount=4 hsh=07789329755002755075 sid=0003
+add value 11211 '1'
+VALUE key_2 0 19 1 algo=1 onmaster=t scount=4 hsh=03357825214194078147 sid=0003
 add value 11211 '2'
-VALUE key_6 0 19 1
-add value 11211 '6'
+VALUE key_4 0 19 1 algo=1 onmaster=t scount=4 hsh=07555491126382074271 sid=0003
+add value 11211 '4'
+VALUE key_5 0 19 1 algo=1 onmaster=t scount=4 hsh=05575281196353338131 sid=0003
+add value 11211 '5'
 END
 checking local data on 11216/3 done
 getting data from memcached 11211 ...
@@ -2668,24 +2668,18 @@ EXISTS
 EXISTS
 try to replace data with cas (v=1) in memcached 11216 done
 checking local data on 11211/0 ...
-VALUE key_3 0 23 2
-cas v=1 value 11211 '3'
-VALUE key_7 0 23 2
-cas v=1 value 11211 '7'
+VALUE key_8 0 23 2 algo=1 onmaster=t scount=4 hsh=11640437764478543672 sid=0000
+cas v=1 value 11211 '8'
 END
 checking local data on 11211/0 done
 checking local data on 11211/1 ...
 END
 checking local data on 11211/1 done
 checking local data on 11211/2 ...
-VALUE key_1 0 23 2
-cas v=1 value 11211 '1'
-VALUE key_5 0 23 2
-cas v=1 value 11211 '5'
-VALUE key_9 0 23 2
+VALUE key_7 0 23 2 algo=1 onmaster=t scount=4 hsh=02626718129975819422 sid=0002
+cas v=1 value 11211 '7'
+VALUE key_9 0 23 2 algo=1 onmaster=t scount=4 hsh=16541478404433827670 sid=0002
 cas v=1 value 11211 '9'
-VALUE key_10 0 24 2
-cas v=1 value 11211 '10'
 END
 checking local data on 11211/2 done
 checking local data on 11211/3 ...
@@ -2695,41 +2689,41 @@ checking local data on 11212/0 ...
 END
 checking local data on 11212/0 done
 checking local data on 11212/1 ...
-VALUE key_4 0 23 2
-cas v=1 value 11211 '4'
-VALUE key_8 0 23 2
-cas v=1 value 11211 '8'
+VALUE key_3 0 23 2 algo=1 onmaster=t scount=4 hsh=10016530729288845013 sid=0001
+cas v=1 value 11211 '3'
+VALUE key_6 0 23 2 algo=1 onmaster=t scount=4 hsh=15254011786756620817 sid=0001
+cas v=1 value 11211 '6'
+VALUE key_10 0 24 2 algo=1 onmaster=t scount=4 hsh=01757474949984431989 sid=0001
+cas v=1 value 11211 '10'
 END
 checking local data on 11212/1 done
 checking local data on 11212/2 ...
 END
 checking local data on 11212/2 done
 checking local data on 11212/3 ...
-VALUE key_2 0 23 2
+VALUE key_1 0 23 2 algo=1 onmaster=t scount=4 hsh=07789329755002755075 sid=0003
+cas v=1 value 11211 '1'
+VALUE key_2 0 23 2 algo=1 onmaster=t scount=4 hsh=03357825214194078147 sid=0003
 cas v=1 value 11211 '2'
-VALUE key_6 0 23 2
-cas v=1 value 11211 '6'
+VALUE key_4 0 23 2 algo=1 onmaster=t scount=4 hsh=07555491126382074271 sid=0003
+cas v=1 value 11211 '4'
+VALUE key_5 0 23 2 algo=1 onmaster=t scount=4 hsh=05575281196353338131 sid=0003
+cas v=1 value 11211 '5'
 END
 checking local data on 11212/3 done
 checking local data on 11213/0 ...
-VALUE key_3 0 23 2
-cas v=1 value 11211 '3'
-VALUE key_7 0 23 2
-cas v=1 value 11211 '7'
+VALUE key_8 0 23 2 algo=1 onmaster=t scount=4 hsh=11640437764478543672 sid=0000
+cas v=1 value 11211 '8'
 END
 checking local data on 11213/0 done
 checking local data on 11213/1 ...
 END
 checking local data on 11213/1 done
 checking local data on 11213/2 ...
-VALUE key_1 0 23 2
-cas v=1 value 11211 '1'
-VALUE key_5 0 23 2
-cas v=1 value 11211 '5'
-VALUE key_9 0 23 2
+VALUE key_7 0 23 2 algo=1 onmaster=t scount=4 hsh=02626718129975819422 sid=0002
+cas v=1 value 11211 '7'
+VALUE key_9 0 23 2 algo=1 onmaster=t scount=4 hsh=16541478404433827670 sid=0002
 cas v=1 value 11211 '9'
-VALUE key_10 0 24 2
-cas v=1 value 11211 '10'
 END
 checking local data on 11213/2 done
 checking local data on 11213/3 ...
@@ -2739,41 +2733,41 @@ checking local data on 11214/0 ...
 END
 checking local data on 11214/0 done
 checking local data on 11214/1 ...
-VALUE key_4 0 23 2
-cas v=1 value 11211 '4'
-VALUE key_8 0 23 2
-cas v=1 value 11211 '8'
+VALUE key_3 0 23 2 algo=1 onmaster=t scount=4 hsh=10016530729288845013 sid=0001
+cas v=1 value 11211 '3'
+VALUE key_6 0 23 2 algo=1 onmaster=t scount=4 hsh=15254011786756620817 sid=0001
+cas v=1 value 11211 '6'
+VALUE key_10 0 24 2 algo=1 onmaster=t scount=4 hsh=01757474949984431989 sid=0001
+cas v=1 value 11211 '10'
 END
 checking local data on 11214/1 done
 checking local data on 11214/2 ...
 END
 checking local data on 11214/2 done
 checking local data on 11214/3 ...
-VALUE key_2 0 23 2
+VALUE key_1 0 23 2 algo=1 onmaster=t scount=4 hsh=07789329755002755075 sid=0003
+cas v=1 value 11211 '1'
+VALUE key_2 0 23 2 algo=1 onmaster=t scount=4 hsh=03357825214194078147 sid=0003
 cas v=1 value 11211 '2'
-VALUE key_6 0 23 2
-cas v=1 value 11211 '6'
+VALUE key_4 0 23 2 algo=1 onmaster=t scount=4 hsh=07555491126382074271 sid=0003
+cas v=1 value 11211 '4'
+VALUE key_5 0 23 2 algo=1 onmaster=t scount=4 hsh=05575281196353338131 sid=0003
+cas v=1 value 11211 '5'
 END
 checking local data on 11214/3 done
 checking local data on 11215/0 ...
-VALUE key_3 0 23 2
-cas v=1 value 11211 '3'
-VALUE key_7 0 23 2
-cas v=1 value 11211 '7'
+VALUE key_8 0 23 2 algo=1 onmaster=t scount=4 hsh=11640437764478543672 sid=0000
+cas v=1 value 11211 '8'
 END
 checking local data on 11215/0 done
 checking local data on 11215/1 ...
 END
 checking local data on 11215/1 done
 checking local data on 11215/2 ...
-VALUE key_1 0 23 2
-cas v=1 value 11211 '1'
-VALUE key_5 0 23 2
-cas v=1 value 11211 '5'
-VALUE key_9 0 23 2
+VALUE key_7 0 23 2 algo=1 onmaster=t scount=4 hsh=02626718129975819422 sid=0002
+cas v=1 value 11211 '7'
+VALUE key_9 0 23 2 algo=1 onmaster=t scount=4 hsh=16541478404433827670 sid=0002
 cas v=1 value 11211 '9'
-VALUE key_10 0 24 2
-cas v=1 value 11211 '10'
 END
 checking local data on 11215/2 done
 checking local data on 11215/3 ...
@@ -2783,20 +2777,26 @@ checking local data on 11216/0 ...
 END
 checking local data on 11216/0 done
 checking local data on 11216/1 ...
-VALUE key_4 0 23 2
-cas v=1 value 11211 '4'
-VALUE key_8 0 23 2
-cas v=1 value 11211 '8'
+VALUE key_3 0 23 2 algo=1 onmaster=t scount=4 hsh=10016530729288845013 sid=0001
+cas v=1 value 11211 '3'
+VALUE key_6 0 23 2 algo=1 onmaster=t scount=4 hsh=15254011786756620817 sid=0001
+cas v=1 value 11211 '6'
+VALUE key_10 0 24 2 algo=1 onmaster=t scount=4 hsh=01757474949984431989 sid=0001
+cas v=1 value 11211 '10'
 END
 checking local data on 11216/1 done
 checking local data on 11216/2 ...
 END
 checking local data on 11216/2 done
 checking local data on 11216/3 ...
-VALUE key_2 0 23 2
+VALUE key_1 0 23 2 algo=1 onmaster=t scount=4 hsh=07789329755002755075 sid=0003
+cas v=1 value 11211 '1'
+VALUE key_2 0 23 2 algo=1 onmaster=t scount=4 hsh=03357825214194078147 sid=0003
 cas v=1 value 11211 '2'
-VALUE key_6 0 23 2
-cas v=1 value 11211 '6'
+VALUE key_4 0 23 2 algo=1 onmaster=t scount=4 hsh=07555491126382074271 sid=0003
+cas v=1 value 11211 '4'
+VALUE key_5 0 23 2 algo=1 onmaster=t scount=4 hsh=05575281196353338131 sid=0003
+cas v=1 value 11211 '5'
 END
 checking local data on 11216/3 done
 getting data from memcached 11211 ...
@@ -3010,24 +3010,18 @@ CLIENT_ERROR
 CLIENT_ERROR
 try to increase not mumeric data in memcached 11216 done
 checking local data on 11211/0 ...
-VALUE key_3 0 23 2
-cas v=1 value 11211 '3'
-VALUE key_7 0 23 2
-cas v=1 value 11211 '7'
+VALUE key_8 0 23 2 algo=1 onmaster=t scount=4 hsh=11640437764478543672 sid=0000
+cas v=1 value 11211 '8'
 END
 checking local data on 11211/0 done
 checking local data on 11211/1 ...
 END
 checking local data on 11211/1 done
 checking local data on 11211/2 ...
-VALUE key_1 0 23 2
-cas v=1 value 11211 '1'
-VALUE key_5 0 23 2
-cas v=1 value 11211 '5'
-VALUE key_9 0 23 2
+VALUE key_7 0 23 2 algo=1 onmaster=t scount=4 hsh=02626718129975819422 sid=0002
+cas v=1 value 11211 '7'
+VALUE key_9 0 23 2 algo=1 onmaster=t scount=4 hsh=16541478404433827670 sid=0002
 cas v=1 value 11211 '9'
-VALUE key_10 0 24 2
-cas v=1 value 11211 '10'
 END
 checking local data on 11211/2 done
 checking local data on 11211/3 ...
@@ -3037,41 +3031,41 @@ checking local data on 11212/0 ...
 END
 checking local data on 11212/0 done
 checking local data on 11212/1 ...
-VALUE key_4 0 23 2
-cas v=1 value 11211 '4'
-VALUE key_8 0 23 2
-cas v=1 value 11211 '8'
+VALUE key_3 0 23 2 algo=1 onmaster=t scount=4 hsh=10016530729288845013 sid=0001
+cas v=1 value 11211 '3'
+VALUE key_6 0 23 2 algo=1 onmaster=t scount=4 hsh=15254011786756620817 sid=0001
+cas v=1 value 11211 '6'
+VALUE key_10 0 24 2 algo=1 onmaster=t scount=4 hsh=01757474949984431989 sid=0001
+cas v=1 value 11211 '10'
 END
 checking local data on 11212/1 done
 checking local data on 11212/2 ...
 END
 checking local data on 11212/2 done
 checking local data on 11212/3 ...
-VALUE key_2 0 23 2
+VALUE key_1 0 23 2 algo=1 onmaster=t scount=4 hsh=07789329755002755075 sid=0003
+cas v=1 value 11211 '1'
+VALUE key_2 0 23 2 algo=1 onmaster=t scount=4 hsh=03357825214194078147 sid=0003
 cas v=1 value 11211 '2'
-VALUE key_6 0 23 2
-cas v=1 value 11211 '6'
+VALUE key_4 0 23 2 algo=1 onmaster=t scount=4 hsh=07555491126382074271 sid=0003
+cas v=1 value 11211 '4'
+VALUE key_5 0 23 2 algo=1 onmaster=t scount=4 hsh=05575281196353338131 sid=0003
+cas v=1 value 11211 '5'
 END
 checking local data on 11212/3 done
 checking local data on 11213/0 ...
-VALUE key_3 0 23 2
-cas v=1 value 11211 '3'
-VALUE key_7 0 23 2
-cas v=1 value 11211 '7'
+VALUE key_8 0 23 2 algo=1 onmaster=t scount=4 hsh=11640437764478543672 sid=0000
+cas v=1 value 11211 '8'
 END
 checking local data on 11213/0 done
 checking local data on 11213/1 ...
 END
 checking local data on 11213/1 done
 checking local data on 11213/2 ...
-VALUE key_1 0 23 2
-cas v=1 value 11211 '1'
-VALUE key_5 0 23 2
-cas v=1 value 11211 '5'
-VALUE key_9 0 23 2
+VALUE key_7 0 23 2 algo=1 onmaster=t scount=4 hsh=02626718129975819422 sid=0002
+cas v=1 value 11211 '7'
+VALUE key_9 0 23 2 algo=1 onmaster=t scount=4 hsh=16541478404433827670 sid=0002
 cas v=1 value 11211 '9'
-VALUE key_10 0 24 2
-cas v=1 value 11211 '10'
 END
 checking local data on 11213/2 done
 checking local data on 11213/3 ...
@@ -3081,41 +3075,41 @@ checking local data on 11214/0 ...
 END
 checking local data on 11214/0 done
 checking local data on 11214/1 ...
-VALUE key_4 0 23 2
-cas v=1 value 11211 '4'
-VALUE key_8 0 23 2
-cas v=1 value 11211 '8'
+VALUE key_3 0 23 2 algo=1 onmaster=t scount=4 hsh=10016530729288845013 sid=0001
+cas v=1 value 11211 '3'
+VALUE key_6 0 23 2 algo=1 onmaster=t scount=4 hsh=15254011786756620817 sid=0001
+cas v=1 value 11211 '6'
+VALUE key_10 0 24 2 algo=1 onmaster=t scount=4 hsh=01757474949984431989 sid=0001
+cas v=1 value 11211 '10'
 END
 checking local data on 11214/1 done
 checking local data on 11214/2 ...
 END
 checking local data on 11214/2 done
 checking local data on 11214/3 ...
-VALUE key_2 0 23 2
+VALUE key_1 0 23 2 algo=1 onmaster=t scount=4 hsh=07789329755002755075 sid=0003
+cas v=1 value 11211 '1'
+VALUE key_2 0 23 2 algo=1 onmaster=t scount=4 hsh=03357825214194078147 sid=0003
 cas v=1 value 11211 '2'
-VALUE key_6 0 23 2
-cas v=1 value 11211 '6'
+VALUE key_4 0 23 2 algo=1 onmaster=t scount=4 hsh=07555491126382074271 sid=0003
+cas v=1 value 11211 '4'
+VALUE key_5 0 23 2 algo=1 onmaster=t scount=4 hsh=05575281196353338131 sid=0003
+cas v=1 value 11211 '5'
 END
 checking local data on 11214/3 done
 checking local data on 11215/0 ...
-VALUE key_3 0 23 2
-cas v=1 value 11211 '3'
-VALUE key_7 0 23 2
-cas v=1 value 11211 '7'
+VALUE key_8 0 23 2 algo=1 onmaster=t scount=4 hsh=11640437764478543672 sid=0000
+cas v=1 value 11211 '8'
 END
 checking local data on 11215/0 done
 checking local data on 11215/1 ...
 END
 checking local data on 11215/1 done
 checking local data on 11215/2 ...
-VALUE key_1 0 23 2
-cas v=1 value 11211 '1'
-VALUE key_5 0 23 2
-cas v=1 value 11211 '5'
-VALUE key_9 0 23 2
+VALUE key_7 0 23 2 algo=1 onmaster=t scount=4 hsh=02626718129975819422 sid=0002
+cas v=1 value 11211 '7'
+VALUE key_9 0 23 2 algo=1 onmaster=t scount=4 hsh=16541478404433827670 sid=0002
 cas v=1 value 11211 '9'
-VALUE key_10 0 24 2
-cas v=1 value 11211 '10'
 END
 checking local data on 11215/2 done
 checking local data on 11215/3 ...
@@ -3125,20 +3119,26 @@ checking local data on 11216/0 ...
 END
 checking local data on 11216/0 done
 checking local data on 11216/1 ...
-VALUE key_4 0 23 2
-cas v=1 value 11211 '4'
-VALUE key_8 0 23 2
-cas v=1 value 11211 '8'
+VALUE key_3 0 23 2 algo=1 onmaster=t scount=4 hsh=10016530729288845013 sid=0001
+cas v=1 value 11211 '3'
+VALUE key_6 0 23 2 algo=1 onmaster=t scount=4 hsh=15254011786756620817 sid=0001
+cas v=1 value 11211 '6'
+VALUE key_10 0 24 2 algo=1 onmaster=t scount=4 hsh=01757474949984431989 sid=0001
+cas v=1 value 11211 '10'
 END
 checking local data on 11216/1 done
 checking local data on 11216/2 ...
 END
 checking local data on 11216/2 done
 checking local data on 11216/3 ...
-VALUE key_2 0 23 2
+VALUE key_1 0 23 2 algo=1 onmaster=t scount=4 hsh=07789329755002755075 sid=0003
+cas v=1 value 11211 '1'
+VALUE key_2 0 23 2 algo=1 onmaster=t scount=4 hsh=03357825214194078147 sid=0003
 cas v=1 value 11211 '2'
-VALUE key_6 0 23 2
-cas v=1 value 11211 '6'
+VALUE key_4 0 23 2 algo=1 onmaster=t scount=4 hsh=07555491126382074271 sid=0003
+cas v=1 value 11211 '4'
+VALUE key_5 0 23 2 algo=1 onmaster=t scount=4 hsh=05575281196353338131 sid=0003
+cas v=1 value 11211 '5'
 END
 checking local data on 11216/3 done
 getting data from memcached 11211 ...
@@ -3352,24 +3352,18 @@ CLIENT_ERROR
 CLIENT_ERROR
 try to decrease not numeric data in memcached 11216 done
 checking local data on 11211/0 ...
-VALUE key_3 0 23 2
-cas v=1 value 11211 '3'
-VALUE key_7 0 23 2
-cas v=1 value 11211 '7'
+VALUE key_8 0 23 2 algo=1 onmaster=t scount=4 hsh=11640437764478543672 sid=0000
+cas v=1 value 11211 '8'
 END
 checking local data on 11211/0 done
 checking local data on 11211/1 ...
 END
 checking local data on 11211/1 done
 checking local data on 11211/2 ...
-VALUE key_1 0 23 2
-cas v=1 value 11211 '1'
-VALUE key_5 0 23 2
-cas v=1 value 11211 '5'
-VALUE key_9 0 23 2
+VALUE key_7 0 23 2 algo=1 onmaster=t scount=4 hsh=02626718129975819422 sid=0002
+cas v=1 value 11211 '7'
+VALUE key_9 0 23 2 algo=1 onmaster=t scount=4 hsh=16541478404433827670 sid=0002
 cas v=1 value 11211 '9'
-VALUE key_10 0 24 2
-cas v=1 value 11211 '10'
 END
 checking local data on 11211/2 done
 checking local data on 11211/3 ...
@@ -3379,41 +3373,41 @@ checking local data on 11212/0 ...
 END
 checking local data on 11212/0 done
 checking local data on 11212/1 ...
-VALUE key_4 0 23 2
-cas v=1 value 11211 '4'
-VALUE key_8 0 23 2
-cas v=1 value 11211 '8'
+VALUE key_3 0 23 2 algo=1 onmaster=t scount=4 hsh=10016530729288845013 sid=0001
+cas v=1 value 11211 '3'
+VALUE key_6 0 23 2 algo=1 onmaster=t scount=4 hsh=15254011786756620817 sid=0001
+cas v=1 value 11211 '6'
+VALUE key_10 0 24 2 algo=1 onmaster=t scount=4 hsh=01757474949984431989 sid=0001
+cas v=1 value 11211 '10'
 END
 checking local data on 11212/1 done
 checking local data on 11212/2 ...
 END
 checking local data on 11212/2 done
 checking local data on 11212/3 ...
-VALUE key_2 0 23 2
+VALUE key_1 0 23 2 algo=1 onmaster=t scount=4 hsh=07789329755002755075 sid=0003
+cas v=1 value 11211 '1'
+VALUE key_2 0 23 2 algo=1 onmaster=t scount=4 hsh=03357825214194078147 sid=0003
 cas v=1 value 11211 '2'
-VALUE key_6 0 23 2
-cas v=1 value 11211 '6'
+VALUE key_4 0 23 2 algo=1 onmaster=t scount=4 hsh=07555491126382074271 sid=0003
+cas v=1 value 11211 '4'
+VALUE key_5 0 23 2 algo=1 onmaster=t scount=4 hsh=05575281196353338131 sid=0003
+cas v=1 value 11211 '5'
 END
 checking local data on 11212/3 done
 checking local data on 11213/0 ...
-VALUE key_3 0 23 2
-cas v=1 value 11211 '3'
-VALUE key_7 0 23 2
-cas v=1 value 11211 '7'
+VALUE key_8 0 23 2 algo=1 onmaster=t scount=4 hsh=11640437764478543672 sid=0000
+cas v=1 value 11211 '8'
 END
 checking local data on 11213/0 done
 checking local data on 11213/1 ...
 END
 checking local data on 11213/1 done
 checking local data on 11213/2 ...
-VALUE key_1 0 23 2
-cas v=1 value 11211 '1'
-VALUE key_5 0 23 2
-cas v=1 value 11211 '5'
-VALUE key_9 0 23 2
+VALUE key_7 0 23 2 algo=1 onmaster=t scount=4 hsh=02626718129975819422 sid=0002
+cas v=1 value 11211 '7'
+VALUE key_9 0 23 2 algo=1 onmaster=t scount=4 hsh=16541478404433827670 sid=0002
 cas v=1 value 11211 '9'
-VALUE key_10 0 24 2
-cas v=1 value 11211 '10'
 END
 checking local data on 11213/2 done
 checking local data on 11213/3 ...
@@ -3423,41 +3417,41 @@ checking local data on 11214/0 ...
 END
 checking local data on 11214/0 done
 checking local data on 11214/1 ...
-VALUE key_4 0 23 2
-cas v=1 value 11211 '4'
-VALUE key_8 0 23 2
-cas v=1 value 11211 '8'
+VALUE key_3 0 23 2 algo=1 onmaster=t scount=4 hsh=10016530729288845013 sid=0001
+cas v=1 value 11211 '3'
+VALUE key_6 0 23 2 algo=1 onmaster=t scount=4 hsh=15254011786756620817 sid=0001
+cas v=1 value 11211 '6'
+VALUE key_10 0 24 2 algo=1 onmaster=t scount=4 hsh=01757474949984431989 sid=0001
+cas v=1 value 11211 '10'
 END
 checking local data on 11214/1 done
 checking local data on 11214/2 ...
 END
 checking local data on 11214/2 done
 checking local data on 11214/3 ...
-VALUE key_2 0 23 2
+VALUE key_1 0 23 2 algo=1 onmaster=t scount=4 hsh=07789329755002755075 sid=0003
+cas v=1 value 11211 '1'
+VALUE key_2 0 23 2 algo=1 onmaster=t scount=4 hsh=03357825214194078147 sid=0003
 cas v=1 value 11211 '2'
-VALUE key_6 0 23 2
-cas v=1 value 11211 '6'
+VALUE key_4 0 23 2 algo=1 onmaster=t scount=4 hsh=07555491126382074271 sid=0003
+cas v=1 value 11211 '4'
+VALUE key_5 0 23 2 algo=1 onmaster=t scount=4 hsh=05575281196353338131 sid=0003
+cas v=1 value 11211 '5'
 END
 checking local data on 11214/3 done
 checking local data on 11215/0 ...
-VALUE key_3 0 23 2
-cas v=1 value 11211 '3'
-VALUE key_7 0 23 2
-cas v=1 value 11211 '7'
+VALUE key_8 0 23 2 algo=1 onmaster=t scount=4 hsh=11640437764478543672 sid=0000
+cas v=1 value 11211 '8'
 END
 checking local data on 11215/0 done
 checking local data on 11215/1 ...
 END
 checking local data on 11215/1 done
 checking local data on 11215/2 ...
-VALUE key_1 0 23 2
-cas v=1 value 11211 '1'
-VALUE key_5 0 23 2
-cas v=1 value 11211 '5'
-VALUE key_9 0 23 2
+VALUE key_7 0 23 2 algo=1 onmaster=t scount=4 hsh=02626718129975819422 sid=0002
+cas v=1 value 11211 '7'
+VALUE key_9 0 23 2 algo=1 onmaster=t scount=4 hsh=16541478404433827670 sid=0002
 cas v=1 value 11211 '9'
-VALUE key_10 0 24 2
-cas v=1 value 11211 '10'
 END
 checking local data on 11215/2 done
 checking local data on 11215/3 ...
@@ -3467,20 +3461,26 @@ checking local data on 11216/0 ...
 END
 checking local data on 11216/0 done
 checking local data on 11216/1 ...
-VALUE key_4 0 23 2
-cas v=1 value 11211 '4'
-VALUE key_8 0 23 2
-cas v=1 value 11211 '8'
+VALUE key_3 0 23 2 algo=1 onmaster=t scount=4 hsh=10016530729288845013 sid=0001
+cas v=1 value 11211 '3'
+VALUE key_6 0 23 2 algo=1 onmaster=t scount=4 hsh=15254011786756620817 sid=0001
+cas v=1 value 11211 '6'
+VALUE key_10 0 24 2 algo=1 onmaster=t scount=4 hsh=01757474949984431989 sid=0001
+cas v=1 value 11211 '10'
 END
 checking local data on 11216/1 done
 checking local data on 11216/2 ...
 END
 checking local data on 11216/2 done
 checking local data on 11216/3 ...
-VALUE key_2 0 23 2
+VALUE key_1 0 23 2 algo=1 onmaster=t scount=4 hsh=07789329755002755075 sid=0003
+cas v=1 value 11211 '1'
+VALUE key_2 0 23 2 algo=1 onmaster=t scount=4 hsh=03357825214194078147 sid=0003
 cas v=1 value 11211 '2'
-VALUE key_6 0 23 2
-cas v=1 value 11211 '6'
+VALUE key_4 0 23 2 algo=1 onmaster=t scount=4 hsh=07555491126382074271 sid=0003
+cas v=1 value 11211 '4'
+VALUE key_5 0 23 2 algo=1 onmaster=t scount=4 hsh=05575281196353338131 sid=0003
+cas v=1 value 11211 '5'
 END
 checking local data on 11216/3 done
 getting data from memcached 11211 ...
@@ -3634,24 +3634,18 @@ STORED
 STORED
 replace data with set in memcached 11211 done
 checking local data on 11211/0 ...
-VALUE key_3 0 19 3
-set value 11211 '3'
-VALUE key_7 0 19 3
-set value 11211 '7'
+VALUE key_8 0 19 3 algo=1 onmaster=t scount=4 hsh=11640437764478543672 sid=0000
+set value 11211 '8'
 END
 checking local data on 11211/0 done
 checking local data on 11211/1 ...
 END
 checking local data on 11211/1 done
 checking local data on 11211/2 ...
-VALUE key_1 0 19 3
-set value 11211 '1'
-VALUE key_5 0 19 3
-set value 11211 '5'
-VALUE key_9 0 19 3
+VALUE key_7 0 19 3 algo=1 onmaster=t scount=4 hsh=02626718129975819422 sid=0002
+set value 11211 '7'
+VALUE key_9 0 19 3 algo=1 onmaster=t scount=4 hsh=16541478404433827670 sid=0002
 set value 11211 '9'
-VALUE key_10 0 20 3
-set value 11211 '10'
 END
 checking local data on 11211/2 done
 checking local data on 11211/3 ...
@@ -3661,41 +3655,41 @@ checking local data on 11212/0 ...
 END
 checking local data on 11212/0 done
 checking local data on 11212/1 ...
-VALUE key_4 0 19 3
-set value 11211 '4'
-VALUE key_8 0 19 3
-set value 11211 '8'
+VALUE key_3 0 19 3 algo=1 onmaster=t scount=4 hsh=10016530729288845013 sid=0001
+set value 11211 '3'
+VALUE key_6 0 19 3 algo=1 onmaster=t scount=4 hsh=15254011786756620817 sid=0001
+set value 11211 '6'
+VALUE key_10 0 20 3 algo=1 onmaster=t scount=4 hsh=01757474949984431989 sid=0001
+set value 11211 '10'
 END
 checking local data on 11212/1 done
 checking local data on 11212/2 ...
 END
 checking local data on 11212/2 done
 checking local data on 11212/3 ...
-VALUE key_2 0 19 3
+VALUE key_1 0 19 3 algo=1 onmaster=t scount=4 hsh=07789329755002755075 sid=0003
+set value 11211 '1'
+VALUE key_2 0 19 3 algo=1 onmaster=t scount=4 hsh=03357825214194078147 sid=0003
 set value 11211 '2'
-VALUE key_6 0 19 3
-set value 11211 '6'
+VALUE key_4 0 19 3 algo=1 onmaster=t scount=4 hsh=07555491126382074271 sid=0003
+set value 11211 '4'
+VALUE key_5 0 19 3 algo=1 onmaster=t scount=4 hsh=05575281196353338131 sid=0003
+set value 11211 '5'
 END
 checking local data on 11212/3 done
 checking local data on 11213/0 ...
-VALUE key_3 0 19 3
-set value 11211 '3'
-VALUE key_7 0 19 3
-set value 11211 '7'
+VALUE key_8 0 19 3 algo=1 onmaster=t scount=4 hsh=11640437764478543672 sid=0000
+set value 11211 '8'
 END
 checking local data on 11213/0 done
 checking local data on 11213/1 ...
 END
 checking local data on 11213/1 done
 checking local data on 11213/2 ...
-VALUE key_1 0 19 3
-set value 11211 '1'
-VALUE key_5 0 19 3
-set value 11211 '5'
-VALUE key_9 0 19 3
+VALUE key_7 0 19 3 algo=1 onmaster=t scount=4 hsh=02626718129975819422 sid=0002
+set value 11211 '7'
+VALUE key_9 0 19 3 algo=1 onmaster=t scount=4 hsh=16541478404433827670 sid=0002
 set value 11211 '9'
-VALUE key_10 0 20 3
-set value 11211 '10'
 END
 checking local data on 11213/2 done
 checking local data on 11213/3 ...
@@ -3705,41 +3699,41 @@ checking local data on 11214/0 ...
 END
 checking local data on 11214/0 done
 checking local data on 11214/1 ...
-VALUE key_4 0 19 3
-set value 11211 '4'
-VALUE key_8 0 19 3
-set value 11211 '8'
+VALUE key_3 0 19 3 algo=1 onmaster=t scount=4 hsh=10016530729288845013 sid=0001
+set value 11211 '3'
+VALUE key_6 0 19 3 algo=1 onmaster=t scount=4 hsh=15254011786756620817 sid=0001
+set value 11211 '6'
+VALUE key_10 0 20 3 algo=1 onmaster=t scount=4 hsh=01757474949984431989 sid=0001
+set value 11211 '10'
 END
 checking local data on 11214/1 done
 checking local data on 11214/2 ...
 END
 checking local data on 11214/2 done
 checking local data on 11214/3 ...
-VALUE key_2 0 19 3
+VALUE key_1 0 19 3 algo=1 onmaster=t scount=4 hsh=07789329755002755075 sid=0003
+set value 11211 '1'
+VALUE key_2 0 19 3 algo=1 onmaster=t scount=4 hsh=03357825214194078147 sid=0003
 set value 11211 '2'
-VALUE key_6 0 19 3
-set value 11211 '6'
+VALUE key_4 0 19 3 algo=1 onmaster=t scount=4 hsh=07555491126382074271 sid=0003
+set value 11211 '4'
+VALUE key_5 0 19 3 algo=1 onmaster=t scount=4 hsh=05575281196353338131 sid=0003
+set value 11211 '5'
 END
 checking local data on 11214/3 done
 checking local data on 11215/0 ...
-VALUE key_3 0 19 3
-set value 11211 '3'
-VALUE key_7 0 19 3
-set value 11211 '7'
+VALUE key_8 0 19 3 algo=1 onmaster=t scount=4 hsh=11640437764478543672 sid=0000
+set value 11211 '8'
 END
 checking local data on 11215/0 done
 checking local data on 11215/1 ...
 END
 checking local data on 11215/1 done
 checking local data on 11215/2 ...
-VALUE key_1 0 19 3
-set value 11211 '1'
-VALUE key_5 0 19 3
-set value 11211 '5'
-VALUE key_9 0 19 3
+VALUE key_7 0 19 3 algo=1 onmaster=t scount=4 hsh=02626718129975819422 sid=0002
+set value 11211 '7'
+VALUE key_9 0 19 3 algo=1 onmaster=t scount=4 hsh=16541478404433827670 sid=0002
 set value 11211 '9'
-VALUE key_10 0 20 3
-set value 11211 '10'
 END
 checking local data on 11215/2 done
 checking local data on 11215/3 ...
@@ -3749,20 +3743,26 @@ checking local data on 11216/0 ...
 END
 checking local data on 11216/0 done
 checking local data on 11216/1 ...
-VALUE key_4 0 19 3
-set value 11211 '4'
-VALUE key_8 0 19 3
-set value 11211 '8'
+VALUE key_3 0 19 3 algo=1 onmaster=t scount=4 hsh=10016530729288845013 sid=0001
+set value 11211 '3'
+VALUE key_6 0 19 3 algo=1 onmaster=t scount=4 hsh=15254011786756620817 sid=0001
+set value 11211 '6'
+VALUE key_10 0 20 3 algo=1 onmaster=t scount=4 hsh=01757474949984431989 sid=0001
+set value 11211 '10'
 END
 checking local data on 11216/1 done
 checking local data on 11216/2 ...
 END
 checking local data on 11216/2 done
 checking local data on 11216/3 ...
-VALUE key_2 0 19 3
+VALUE key_1 0 19 3 algo=1 onmaster=t scount=4 hsh=07789329755002755075 sid=0003
+set value 11211 '1'
+VALUE key_2 0 19 3 algo=1 onmaster=t scount=4 hsh=03357825214194078147 sid=0003
 set value 11211 '2'
-VALUE key_6 0 19 3
-set value 11211 '6'
+VALUE key_4 0 19 3 algo=1 onmaster=t scount=4 hsh=07555491126382074271 sid=0003
+set value 11211 '4'
+VALUE key_5 0 19 3 algo=1 onmaster=t scount=4 hsh=05575281196353338131 sid=0003
+set value 11211 '5'
 END
 checking local data on 11216/3 done
 getting data from memcached 11211 ...
@@ -3916,24 +3916,18 @@ STORED
 STORED
 replace data with set in memcached 11212 done
 checking local data on 11211/0 ...
-VALUE key_3 0 19 4
-set value 11212 '3'
-VALUE key_7 0 19 4
-set value 11212 '7'
+VALUE key_8 0 19 4 algo=1 onmaster=t scount=4 hsh=11640437764478543672 sid=0000
+set value 11212 '8'
 END
 checking local data on 11211/0 done
 checking local data on 11211/1 ...
 END
 checking local data on 11211/1 done
 checking local data on 11211/2 ...
-VALUE key_1 0 19 4
-set value 11212 '1'
-VALUE key_5 0 19 4
-set value 11212 '5'
-VALUE key_9 0 19 4
+VALUE key_7 0 19 4 algo=1 onmaster=t scount=4 hsh=02626718129975819422 sid=0002
+set value 11212 '7'
+VALUE key_9 0 19 4 algo=1 onmaster=t scount=4 hsh=16541478404433827670 sid=0002
 set value 11212 '9'
-VALUE key_10 0 20 4
-set value 11212 '10'
 END
 checking local data on 11211/2 done
 checking local data on 11211/3 ...
@@ -3943,41 +3937,41 @@ checking local data on 11212/0 ...
 END
 checking local data on 11212/0 done
 checking local data on 11212/1 ...
-VALUE key_4 0 19 4
-set value 11212 '4'
-VALUE key_8 0 19 4
-set value 11212 '8'
+VALUE key_3 0 19 4 algo=1 onmaster=t scount=4 hsh=10016530729288845013 sid=0001
+set value 11212 '3'
+VALUE key_6 0 19 4 algo=1 onmaster=t scount=4 hsh=15254011786756620817 sid=0001
+set value 11212 '6'
+VALUE key_10 0 20 4 algo=1 onmaster=t scount=4 hsh=01757474949984431989 sid=0001
+set value 11212 '10'
 END
 checking local data on 11212/1 done
 checking local data on 11212/2 ...
 END
 checking local data on 11212/2 done
 checking local data on 11212/3 ...
-VALUE key_2 0 19 4
+VALUE key_1 0 19 4 algo=1 onmaster=t scount=4 hsh=07789329755002755075 sid=0003
+set value 11212 '1'
+VALUE key_2 0 19 4 algo=1 onmaster=t scount=4 hsh=03357825214194078147 sid=0003
 set value 11212 '2'
-VALUE key_6 0 19 4
-set value 11212 '6'
+VALUE key_4 0 19 4 algo=1 onmaster=t scount=4 hsh=07555491126382074271 sid=0003
+set value 11212 '4'
+VALUE key_5 0 19 4 algo=1 onmaster=t scount=4 hsh=05575281196353338131 sid=0003
+set value 11212 '5'
 END
 checking local data on 11212/3 done
 checking local data on 11213/0 ...
-VALUE key_3 0 19 4
-set value 11212 '3'
-VALUE key_7 0 19 4
-set value 11212 '7'
+VALUE key_8 0 19 4 algo=1 onmaster=t scount=4 hsh=11640437764478543672 sid=0000
+set value 11212 '8'
 END
 checking local data on 11213/0 done
 checking local data on 11213/1 ...
 END
 checking local data on 11213/1 done
 checking local data on 11213/2 ...
-VALUE key_1 0 19 4
-set value 11212 '1'
-VALUE key_5 0 19 4
-set value 11212 '5'
-VALUE key_9 0 19 4
+VALUE key_7 0 19 4 algo=1 onmaster=t scount=4 hsh=02626718129975819422 sid=0002
+set value 11212 '7'
+VALUE key_9 0 19 4 algo=1 onmaster=t scount=4 hsh=16541478404433827670 sid=0002
 set value 11212 '9'
-VALUE key_10 0 20 4
-set value 11212 '10'
 END
 checking local data on 11213/2 done
 checking local data on 11213/3 ...
@@ -3987,41 +3981,41 @@ checking local data on 11214/0 ...
 END
 checking local data on 11214/0 done
 checking local data on 11214/1 ...
-VALUE key_4 0 19 4
-set value 11212 '4'
-VALUE key_8 0 19 4
-set value 11212 '8'
+VALUE key_3 0 19 4 algo=1 onmaster=t scount=4 hsh=10016530729288845013 sid=0001
+set value 11212 '3'
+VALUE key_6 0 19 4 algo=1 onmaster=t scount=4 hsh=15254011786756620817 sid=0001
+set value 11212 '6'
+VALUE key_10 0 20 4 algo=1 onmaster=t scount=4 hsh=01757474949984431989 sid=0001
+set value 11212 '10'
 END
 checking local data on 11214/1 done
 checking local data on 11214/2 ...
 END
 checking local data on 11214/2 done
 checking local data on 11214/3 ...
-VALUE key_2 0 19 4
+VALUE key_1 0 19 4 algo=1 onmaster=t scount=4 hsh=07789329755002755075 sid=0003
+set value 11212 '1'
+VALUE key_2 0 19 4 algo=1 onmaster=t scount=4 hsh=03357825214194078147 sid=0003
 set value 11212 '2'
-VALUE key_6 0 19 4
-set value 11212 '6'
+VALUE key_4 0 19 4 algo=1 onmaster=t scount=4 hsh=07555491126382074271 sid=0003
+set value 11212 '4'
+VALUE key_5 0 19 4 algo=1 onmaster=t scount=4 hsh=05575281196353338131 sid=0003
+set value 11212 '5'
 END
 checking local data on 11214/3 done
 checking local data on 11215/0 ...
-VALUE key_3 0 19 4
-set value 11212 '3'
-VALUE key_7 0 19 4
-set value 11212 '7'
+VALUE key_8 0 19 4 algo=1 onmaster=t scount=4 hsh=11640437764478543672 sid=0000
+set value 11212 '8'
 END
 checking local data on 11215/0 done
 checking local data on 11215/1 ...
 END
 checking local data on 11215/1 done
 checking local data on 11215/2 ...
-VALUE key_1 0 19 4
-set value 11212 '1'
-VALUE key_5 0 19 4
-set value 11212 '5'
-VALUE key_9 0 19 4
+VALUE key_7 0 19 4 algo=1 onmaster=t scount=4 hsh=02626718129975819422 sid=0002
+set value 11212 '7'
+VALUE key_9 0 19 4 algo=1 onmaster=t scount=4 hsh=16541478404433827670 sid=0002
 set value 11212 '9'
-VALUE key_10 0 20 4
-set value 11212 '10'
 END
 checking local data on 11215/2 done
 checking local data on 11215/3 ...
@@ -4031,20 +4025,26 @@ checking local data on 11216/0 ...
 END
 checking local data on 11216/0 done
 checking local data on 11216/1 ...
-VALUE key_4 0 19 4
-set value 11212 '4'
-VALUE key_8 0 19 4
-set value 11212 '8'
+VALUE key_3 0 19 4 algo=1 onmaster=t scount=4 hsh=10016530729288845013 sid=0001
+set value 11212 '3'
+VALUE key_6 0 19 4 algo=1 onmaster=t scount=4 hsh=15254011786756620817 sid=0001
+set value 11212 '6'
+VALUE key_10 0 20 4 algo=1 onmaster=t scount=4 hsh=01757474949984431989 sid=0001
+set value 11212 '10'
 END
 checking local data on 11216/1 done
 checking local data on 11216/2 ...
 END
 checking local data on 11216/2 done
 checking local data on 11216/3 ...
-VALUE key_2 0 19 4
+VALUE key_1 0 19 4 algo=1 onmaster=t scount=4 hsh=07789329755002755075 sid=0003
+set value 11212 '1'
+VALUE key_2 0 19 4 algo=1 onmaster=t scount=4 hsh=03357825214194078147 sid=0003
 set value 11212 '2'
-VALUE key_6 0 19 4
-set value 11212 '6'
+VALUE key_4 0 19 4 algo=1 onmaster=t scount=4 hsh=07555491126382074271 sid=0003
+set value 11212 '4'
+VALUE key_5 0 19 4 algo=1 onmaster=t scount=4 hsh=05575281196353338131 sid=0003
+set value 11212 '5'
 END
 checking local data on 11216/3 done
 getting data from memcached 11211 ...
@@ -4198,24 +4198,18 @@ STORED
 STORED
 replace data with set in memcached 11213 done
 checking local data on 11211/0 ...
-VALUE key_3 0 19 5
-set value 11213 '3'
-VALUE key_7 0 19 5
-set value 11213 '7'
+VALUE key_8 0 19 5 algo=1 onmaster=t scount=4 hsh=11640437764478543672 sid=0000
+set value 11213 '8'
 END
 checking local data on 11211/0 done
 checking local data on 11211/1 ...
 END
 checking local data on 11211/1 done
 checking local data on 11211/2 ...
-VALUE key_1 0 19 5
-set value 11213 '1'
-VALUE key_5 0 19 5
-set value 11213 '5'
-VALUE key_9 0 19 5
+VALUE key_7 0 19 5 algo=1 onmaster=t scount=4 hsh=02626718129975819422 sid=0002
+set value 11213 '7'
+VALUE key_9 0 19 5 algo=1 onmaster=t scount=4 hsh=16541478404433827670 sid=0002
 set value 11213 '9'
-VALUE key_10 0 20 5
-set value 11213 '10'
 END
 checking local data on 11211/2 done
 checking local data on 11211/3 ...
@@ -4225,41 +4219,41 @@ checking local data on 11212/0 ...
 END
 checking local data on 11212/0 done
 checking local data on 11212/1 ...
-VALUE key_4 0 19 5
-set value 11213 '4'
-VALUE key_8 0 19 5
-set value 11213 '8'
+VALUE key_3 0 19 5 algo=1 onmaster=t scount=4 hsh=10016530729288845013 sid=0001
+set value 11213 '3'
+VALUE key_6 0 19 5 algo=1 onmaster=t scount=4 hsh=15254011786756620817 sid=0001
+set value 11213 '6'
+VALUE key_10 0 20 5 algo=1 onmaster=t scount=4 hsh=01757474949984431989 sid=0001
+set value 11213 '10'
 END
 checking local data on 11212/1 done
 checking local data on 11212/2 ...
 END
 checking local data on 11212/2 done
 checking local data on 11212/3 ...
-VALUE key_2 0 19 5
+VALUE key_1 0 19 5 algo=1 onmaster=t scount=4 hsh=07789329755002755075 sid=0003
+set value 11213 '1'
+VALUE key_2 0 19 5 algo=1 onmaster=t scount=4 hsh=03357825214194078147 sid=0003
 set value 11213 '2'
-VALUE key_6 0 19 5
-set value 11213 '6'
+VALUE key_4 0 19 5 algo=1 onmaster=t scount=4 hsh=07555491126382074271 sid=0003
+set value 11213 '4'
+VALUE key_5 0 19 5 algo=1 onmaster=t scount=4 hsh=05575281196353338131 sid=0003
+set value 11213 '5'
 END
 checking local data on 11212/3 done
 checking local data on 11213/0 ...
-VALUE key_3 0 19 5
-set value 11213 '3'
-VALUE key_7 0 19 5
-set value 11213 '7'
+VALUE key_8 0 19 5 algo=1 onmaster=t scount=4 hsh=11640437764478543672 sid=0000
+set value 11213 '8'
 END
 checking local data on 11213/0 done
 checking local data on 11213/1 ...
 END
 checking local data on 11213/1 done
 checking local data on 11213/2 ...
-VALUE key_1 0 19 5
-set value 11213 '1'
-VALUE key_5 0 19 5
-set value 11213 '5'
-VALUE key_9 0 19 5
+VALUE key_7 0 19 5 algo=1 onmaster=t scount=4 hsh=02626718129975819422 sid=0002
+set value 11213 '7'
+VALUE key_9 0 19 5 algo=1 onmaster=t scount=4 hsh=16541478404433827670 sid=0002
 set value 11213 '9'
-VALUE key_10 0 20 5
-set value 11213 '10'
 END
 checking local data on 11213/2 done
 checking local data on 11213/3 ...
@@ -4269,41 +4263,41 @@ checking local data on 11214/0 ...
 END
 checking local data on 11214/0 done
 checking local data on 11214/1 ...
-VALUE key_4 0 19 5
-set value 11213 '4'
-VALUE key_8 0 19 5
-set value 11213 '8'
+VALUE key_3 0 19 5 algo=1 onmaster=t scount=4 hsh=10016530729288845013 sid=0001
+set value 11213 '3'
+VALUE key_6 0 19 5 algo=1 onmaster=t scount=4 hsh=15254011786756620817 sid=0001
+set value 11213 '6'
+VALUE key_10 0 20 5 algo=1 onmaster=t scount=4 hsh=01757474949984431989 sid=0001
+set value 11213 '10'
 END
 checking local data on 11214/1 done
 checking local data on 11214/2 ...
 END
 checking local data on 11214/2 done
 checking local data on 11214/3 ...
-VALUE key_2 0 19 5
+VALUE key_1 0 19 5 algo=1 onmaster=t scount=4 hsh=07789329755002755075 sid=0003
+set value 11213 '1'
+VALUE key_2 0 19 5 algo=1 onmaster=t scount=4 hsh=03357825214194078147 sid=0003
 set value 11213 '2'
-VALUE key_6 0 19 5
-set value 11213 '6'
+VALUE key_4 0 19 5 algo=1 onmaster=t scount=4 hsh=07555491126382074271 sid=0003
+set value 11213 '4'
+VALUE key_5 0 19 5 algo=1 onmaster=t scount=4 hsh=05575281196353338131 sid=0003
+set value 11213 '5'
 END
 checking local data on 11214/3 done
 checking local data on 11215/0 ...
-VALUE key_3 0 19 5
-set value 11213 '3'
-VALUE key_7 0 19 5
-set value 11213 '7'
+VALUE key_8 0 19 5 algo=1 onmaster=t scount=4 hsh=11640437764478543672 sid=0000
+set value 11213 '8'
 END
 checking local data on 11215/0 done
 checking local data on 11215/1 ...
 END
 checking local data on 11215/1 done
 checking local data on 11215/2 ...
-VALUE key_1 0 19 5
-set value 11213 '1'
-VALUE key_5 0 19 5
-set value 11213 '5'
-VALUE key_9 0 19 5
+VALUE key_7 0 19 5 algo=1 onmaster=t scount=4 hsh=02626718129975819422 sid=0002
+set value 11213 '7'
+VALUE key_9 0 19 5 algo=1 onmaster=t scount=4 hsh=16541478404433827670 sid=0002
 set value 11213 '9'
-VALUE key_10 0 20 5
-set value 11213 '10'
 END
 checking local data on 11215/2 done
 checking local data on 11215/3 ...
@@ -4313,20 +4307,26 @@ checking local data on 11216/0 ...
 END
 checking local data on 11216/0 done
 checking local data on 11216/1 ...
-VALUE key_4 0 19 5
-set value 11213 '4'
-VALUE key_8 0 19 5
-set value 11213 '8'
+VALUE key_3 0 19 5 algo=1 onmaster=t scount=4 hsh=10016530729288845013 sid=0001
+set value 11213 '3'
+VALUE key_6 0 19 5 algo=1 onmaster=t scount=4 hsh=15254011786756620817 sid=0001
+set value 11213 '6'
+VALUE key_10 0 20 5 algo=1 onmaster=t scount=4 hsh=01757474949984431989 sid=0001
+set value 11213 '10'
 END
 checking local data on 11216/1 done
 checking local data on 11216/2 ...
 END
 checking local data on 11216/2 done
 checking local data on 11216/3 ...
-VALUE key_2 0 19 5
+VALUE key_1 0 19 5 algo=1 onmaster=t scount=4 hsh=07789329755002755075 sid=0003
+set value 11213 '1'
+VALUE key_2 0 19 5 algo=1 onmaster=t scount=4 hsh=03357825214194078147 sid=0003
 set value 11213 '2'
-VALUE key_6 0 19 5
-set value 11213 '6'
+VALUE key_4 0 19 5 algo=1 onmaster=t scount=4 hsh=07555491126382074271 sid=0003
+set value 11213 '4'
+VALUE key_5 0 19 5 algo=1 onmaster=t scount=4 hsh=05575281196353338131 sid=0003
+set value 11213 '5'
 END
 checking local data on 11216/3 done
 getting data from memcached 11211 ...
@@ -4480,24 +4480,18 @@ STORED
 STORED
 replace data with set in memcached 11214 done
 checking local data on 11211/0 ...
-VALUE key_3 0 19 6
-set value 11214 '3'
-VALUE key_7 0 19 6
-set value 11214 '7'
+VALUE key_8 0 19 6 algo=1 onmaster=t scount=4 hsh=11640437764478543672 sid=0000
+set value 11214 '8'
 END
 checking local data on 11211/0 done
 checking local data on 11211/1 ...
 END
 checking local data on 11211/1 done
 checking local data on 11211/2 ...
-VALUE key_1 0 19 6
-set value 11214 '1'
-VALUE key_5 0 19 6
-set value 11214 '5'
-VALUE key_9 0 19 6
+VALUE key_7 0 19 6 algo=1 onmaster=t scount=4 hsh=02626718129975819422 sid=0002
+set value 11214 '7'
+VALUE key_9 0 19 6 algo=1 onmaster=t scount=4 hsh=16541478404433827670 sid=0002
 set value 11214 '9'
-VALUE key_10 0 20 6
-set value 11214 '10'
 END
 checking local data on 11211/2 done
 checking local data on 11211/3 ...
@@ -4507,41 +4501,41 @@ checking local data on 11212/0 ...
 END
 checking local data on 11212/0 done
 checking local data on 11212/1 ...
-VALUE key_4 0 19 6
-set value 11214 '4'
-VALUE key_8 0 19 6
-set value 11214 '8'
+VALUE key_3 0 19 6 algo=1 onmaster=t scount=4 hsh=10016530729288845013 sid=0001
+set value 11214 '3'
+VALUE key_6 0 19 6 algo=1 onmaster=t scount=4 hsh=15254011786756620817 sid=0001
+set value 11214 '6'
+VALUE key_10 0 20 6 algo=1 onmaster=t scount=4 hsh=01757474949984431989 sid=0001
+set value 11214 '10'
 END
 checking local data on 11212/1 done
 checking local data on 11212/2 ...
 END
 checking local data on 11212/2 done
 checking local data on 11212/3 ...
-VALUE key_2 0 19 6
+VALUE key_1 0 19 6 algo=1 onmaster=t scount=4 hsh=07789329755002755075 sid=0003
+set value 11214 '1'
+VALUE key_2 0 19 6 algo=1 onmaster=t scount=4 hsh=03357825214194078147 sid=0003
 set value 11214 '2'
-VALUE key_6 0 19 6
-set value 11214 '6'
+VALUE key_4 0 19 6 algo=1 onmaster=t scount=4 hsh=07555491126382074271 sid=0003
+set value 11214 '4'
+VALUE key_5 0 19 6 algo=1 onmaster=t scount=4 hsh=05575281196353338131 sid=0003
+set value 11214 '5'
 END
 checking local data on 11212/3 done
 checking local data on 11213/0 ...
-VALUE key_3 0 19 6
-set value 11214 '3'
-VALUE key_7 0 19 6
-set value 11214 '7'
+VALUE key_8 0 19 6 algo=1 onmaster=t scount=4 hsh=11640437764478543672 sid=0000
+set value 11214 '8'
 END
 checking local data on 11213/0 done
 checking local data on 11213/1 ...
 END
 checking local data on 11213/1 done
 checking local data on 11213/2 ...
-VALUE key_1 0 19 6
-set value 11214 '1'
-VALUE key_5 0 19 6
-set value 11214 '5'
-VALUE key_9 0 19 6
+VALUE key_7 0 19 6 algo=1 onmaster=t scount=4 hsh=02626718129975819422 sid=0002
+set value 11214 '7'
+VALUE key_9 0 19 6 algo=1 onmaster=t scount=4 hsh=16541478404433827670 sid=0002
 set value 11214 '9'
-VALUE key_10 0 20 6
-set value 11214 '10'
 END
 checking local data on 11213/2 done
 checking local data on 11213/3 ...
@@ -4551,41 +4545,41 @@ checking local data on 11214/0 ...
 END
 checking local data on 11214/0 done
 checking local data on 11214/1 ...
-VALUE key_4 0 19 6
-set value 11214 '4'
-VALUE key_8 0 19 6
-set value 11214 '8'
+VALUE key_3 0 19 6 algo=1 onmaster=t scount=4 hsh=10016530729288845013 sid=0001
+set value 11214 '3'
+VALUE key_6 0 19 6 algo=1 onmaster=t scount=4 hsh=15254011786756620817 sid=0001
+set value 11214 '6'
+VALUE key_10 0 20 6 algo=1 onmaster=t scount=4 hsh=01757474949984431989 sid=0001
+set value 11214 '10'
 END
 checking local data on 11214/1 done
 checking local data on 11214/2 ...
 END
 checking local data on 11214/2 done
 checking local data on 11214/3 ...
-VALUE key_2 0 19 6
+VALUE key_1 0 19 6 algo=1 onmaster=t scount=4 hsh=07789329755002755075 sid=0003
+set value 11214 '1'
+VALUE key_2 0 19 6 algo=1 onmaster=t scount=4 hsh=03357825214194078147 sid=0003
 set value 11214 '2'
-VALUE key_6 0 19 6
-set value 11214 '6'
+VALUE key_4 0 19 6 algo=1 onmaster=t scount=4 hsh=07555491126382074271 sid=0003
+set value 11214 '4'
+VALUE key_5 0 19 6 algo=1 onmaster=t scount=4 hsh=05575281196353338131 sid=0003
+set value 11214 '5'
 END
 checking local data on 11214/3 done
 checking local data on 11215/0 ...
-VALUE key_3 0 19 6
-set value 11214 '3'
-VALUE key_7 0 19 6
-set value 11214 '7'
+VALUE key_8 0 19 6 algo=1 onmaster=t scount=4 hsh=11640437764478543672 sid=0000
+set value 11214 '8'
 END
 checking local data on 11215/0 done
 checking local data on 11215/1 ...
 END
 checking local data on 11215/1 done
 checking local data on 11215/2 ...
-VALUE key_1 0 19 6
-set value 11214 '1'
-VALUE key_5 0 19 6
-set value 11214 '5'
-VALUE key_9 0 19 6
+VALUE key_7 0 19 6 algo=1 onmaster=t scount=4 hsh=02626718129975819422 sid=0002
+set value 11214 '7'
+VALUE key_9 0 19 6 algo=1 onmaster=t scount=4 hsh=16541478404433827670 sid=0002
 set value 11214 '9'
-VALUE key_10 0 20 6
-set value 11214 '10'
 END
 checking local data on 11215/2 done
 checking local data on 11215/3 ...
@@ -4595,20 +4589,26 @@ checking local data on 11216/0 ...
 END
 checking local data on 11216/0 done
 checking local data on 11216/1 ...
-VALUE key_4 0 19 6
-set value 11214 '4'
-VALUE key_8 0 19 6
-set value 11214 '8'
+VALUE key_3 0 19 6 algo=1 onmaster=t scount=4 hsh=10016530729288845013 sid=0001
+set value 11214 '3'
+VALUE key_6 0 19 6 algo=1 onmaster=t scount=4 hsh=15254011786756620817 sid=0001
+set value 11214 '6'
+VALUE key_10 0 20 6 algo=1 onmaster=t scount=4 hsh=01757474949984431989 sid=0001
+set value 11214 '10'
 END
 checking local data on 11216/1 done
 checking local data on 11216/2 ...
 END
 checking local data on 11216/2 done
 checking local data on 11216/3 ...
-VALUE key_2 0 19 6
+VALUE key_1 0 19 6 algo=1 onmaster=t scount=4 hsh=07789329755002755075 sid=0003
+set value 11214 '1'
+VALUE key_2 0 19 6 algo=1 onmaster=t scount=4 hsh=03357825214194078147 sid=0003
 set value 11214 '2'
-VALUE key_6 0 19 6
-set value 11214 '6'
+VALUE key_4 0 19 6 algo=1 onmaster=t scount=4 hsh=07555491126382074271 sid=0003
+set value 11214 '4'
+VALUE key_5 0 19 6 algo=1 onmaster=t scount=4 hsh=05575281196353338131 sid=0003
+set value 11214 '5'
 END
 checking local data on 11216/3 done
 getting data from memcached 11211 ...
@@ -4762,24 +4762,18 @@ STORED
 STORED
 replace data with set in memcached 11215 done
 checking local data on 11211/0 ...
-VALUE key_3 0 19 7
-set value 11215 '3'
-VALUE key_7 0 19 7
-set value 11215 '7'
+VALUE key_8 0 19 7 algo=1 onmaster=t scount=4 hsh=11640437764478543672 sid=0000
+set value 11215 '8'
 END
 checking local data on 11211/0 done
 checking local data on 11211/1 ...
 END
 checking local data on 11211/1 done
 checking local data on 11211/2 ...
-VALUE key_1 0 19 7
-set value 11215 '1'
-VALUE key_5 0 19 7
-set value 11215 '5'
-VALUE key_9 0 19 7
+VALUE key_7 0 19 7 algo=1 onmaster=t scount=4 hsh=02626718129975819422 sid=0002
+set value 11215 '7'
+VALUE key_9 0 19 7 algo=1 onmaster=t scount=4 hsh=16541478404433827670 sid=0002
 set value 11215 '9'
-VALUE key_10 0 20 7
-set value 11215 '10'
 END
 checking local data on 11211/2 done
 checking local data on 11211/3 ...
@@ -4789,41 +4783,41 @@ checking local data on 11212/0 ...
 END
 checking local data on 11212/0 done
 checking local data on 11212/1 ...
-VALUE key_4 0 19 7
-set value 11215 '4'
-VALUE key_8 0 19 7
-set value 11215 '8'
+VALUE key_3 0 19 7 algo=1 onmaster=t scount=4 hsh=10016530729288845013 sid=0001
+set value 11215 '3'
+VALUE key_6 0 19 7 algo=1 onmaster=t scount=4 hsh=15254011786756620817 sid=0001
+set value 11215 '6'
+VALUE key_10 0 20 7 algo=1 onmaster=t scount=4 hsh=01757474949984431989 sid=0001
+set value 11215 '10'
 END
 checking local data on 11212/1 done
 checking local data on 11212/2 ...
 END
 checking local data on 11212/2 done
 checking local data on 11212/3 ...
-VALUE key_2 0 19 7
+VALUE key_1 0 19 7 algo=1 onmaster=t scount=4 hsh=07789329755002755075 sid=0003
+set value 11215 '1'
+VALUE key_2 0 19 7 algo=1 onmaster=t scount=4 hsh=03357825214194078147 sid=0003
 set value 11215 '2'
-VALUE key_6 0 19 7
-set value 11215 '6'
+VALUE key_4 0 19 7 algo=1 onmaster=t scount=4 hsh=07555491126382074271 sid=0003
+set value 11215 '4'
+VALUE key_5 0 19 7 algo=1 onmaster=t scount=4 hsh=05575281196353338131 sid=0003
+set value 11215 '5'
 END
 checking local data on 11212/3 done
 checking local data on 11213/0 ...
-VALUE key_3 0 19 7
-set value 11215 '3'
-VALUE key_7 0 19 7
-set value 11215 '7'
+VALUE key_8 0 19 7 algo=1 onmaster=t scount=4 hsh=11640437764478543672 sid=0000
+set value 11215 '8'
 END
 checking local data on 11213/0 done
 checking local data on 11213/1 ...
 END
 checking local data on 11213/1 done
 checking local data on 11213/2 ...
-VALUE key_1 0 19 7
-set value 11215 '1'
-VALUE key_5 0 19 7
-set value 11215 '5'
-VALUE key_9 0 19 7
+VALUE key_7 0 19 7 algo=1 onmaster=t scount=4 hsh=02626718129975819422 sid=0002
+set value 11215 '7'
+VALUE key_9 0 19 7 algo=1 onmaster=t scount=4 hsh=16541478404433827670 sid=0002
 set value 11215 '9'
-VALUE key_10 0 20 7
-set value 11215 '10'
 END
 checking local data on 11213/2 done
 checking local data on 11213/3 ...
@@ -4833,41 +4827,41 @@ checking local data on 11214/0 ...
 END
 checking local data on 11214/0 done
 checking local data on 11214/1 ...
-VALUE key_4 0 19 7
-set value 11215 '4'
-VALUE key_8 0 19 7
-set value 11215 '8'
+VALUE key_3 0 19 7 algo=1 onmaster=t scount=4 hsh=10016530729288845013 sid=0001
+set value 11215 '3'
+VALUE key_6 0 19 7 algo=1 onmaster=t scount=4 hsh=15254011786756620817 sid=0001
+set value 11215 '6'
+VALUE key_10 0 20 7 algo=1 onmaster=t scount=4 hsh=01757474949984431989 sid=0001
+set value 11215 '10'
 END
 checking local data on 11214/1 done
 checking local data on 11214/2 ...
 END
 checking local data on 11214/2 done
 checking local data on 11214/3 ...
-VALUE key_2 0 19 7
+VALUE key_1 0 19 7 algo=1 onmaster=t scount=4 hsh=07789329755002755075 sid=0003
+set value 11215 '1'
+VALUE key_2 0 19 7 algo=1 onmaster=t scount=4 hsh=03357825214194078147 sid=0003
 set value 11215 '2'
-VALUE key_6 0 19 7
-set value 11215 '6'
+VALUE key_4 0 19 7 algo=1 onmaster=t scount=4 hsh=07555491126382074271 sid=0003
+set value 11215 '4'
+VALUE key_5 0 19 7 algo=1 onmaster=t scount=4 hsh=05575281196353338131 sid=0003
+set value 11215 '5'
 END
 checking local data on 11214/3 done
 checking local data on 11215/0 ...
-VALUE key_3 0 19 7
-set value 11215 '3'
-VALUE key_7 0 19 7
-set value 11215 '7'
+VALUE key_8 0 19 7 algo=1 onmaster=t scount=4 hsh=11640437764478543672 sid=0000
+set value 11215 '8'
 END
 checking local data on 11215/0 done
 checking local data on 11215/1 ...
 END
 checking local data on 11215/1 done
 checking local data on 11215/2 ...
-VALUE key_1 0 19 7
-set value 11215 '1'
-VALUE key_5 0 19 7
-set value 11215 '5'
-VALUE key_9 0 19 7
+VALUE key_7 0 19 7 algo=1 onmaster=t scount=4 hsh=02626718129975819422 sid=0002
+set value 11215 '7'
+VALUE key_9 0 19 7 algo=1 onmaster=t scount=4 hsh=16541478404433827670 sid=0002
 set value 11215 '9'
-VALUE key_10 0 20 7
-set value 11215 '10'
 END
 checking local data on 11215/2 done
 checking local data on 11215/3 ...
@@ -4877,20 +4871,26 @@ checking local data on 11216/0 ...
 END
 checking local data on 11216/0 done
 checking local data on 11216/1 ...
-VALUE key_4 0 19 7
-set value 11215 '4'
-VALUE key_8 0 19 7
-set value 11215 '8'
+VALUE key_3 0 19 7 algo=1 onmaster=t scount=4 hsh=10016530729288845013 sid=0001
+set value 11215 '3'
+VALUE key_6 0 19 7 algo=1 onmaster=t scount=4 hsh=15254011786756620817 sid=0001
+set value 11215 '6'
+VALUE key_10 0 20 7 algo=1 onmaster=t scount=4 hsh=01757474949984431989 sid=0001
+set value 11215 '10'
 END
 checking local data on 11216/1 done
 checking local data on 11216/2 ...
 END
 checking local data on 11216/2 done
 checking local data on 11216/3 ...
-VALUE key_2 0 19 7
+VALUE key_1 0 19 7 algo=1 onmaster=t scount=4 hsh=07789329755002755075 sid=0003
+set value 11215 '1'
+VALUE key_2 0 19 7 algo=1 onmaster=t scount=4 hsh=03357825214194078147 sid=0003
 set value 11215 '2'
-VALUE key_6 0 19 7
-set value 11215 '6'
+VALUE key_4 0 19 7 algo=1 onmaster=t scount=4 hsh=07555491126382074271 sid=0003
+set value 11215 '4'
+VALUE key_5 0 19 7 algo=1 onmaster=t scount=4 hsh=05575281196353338131 sid=0003
+set value 11215 '5'
 END
 checking local data on 11216/3 done
 getting data from memcached 11211 ...
@@ -5044,24 +5044,18 @@ STORED
 STORED
 replace data with set in memcached 11216 done
 checking local data on 11211/0 ...
-VALUE key_3 0 19 8
-set value 11216 '3'
-VALUE key_7 0 19 8
-set value 11216 '7'
+VALUE key_8 0 19 8 algo=1 onmaster=t scount=4 hsh=11640437764478543672 sid=0000
+set value 11216 '8'
 END
 checking local data on 11211/0 done
 checking local data on 11211/1 ...
 END
 checking local data on 11211/1 done
 checking local data on 11211/2 ...
-VALUE key_1 0 19 8
-set value 11216 '1'
-VALUE key_5 0 19 8
-set value 11216 '5'
-VALUE key_9 0 19 8
+VALUE key_7 0 19 8 algo=1 onmaster=t scount=4 hsh=02626718129975819422 sid=0002
+set value 11216 '7'
+VALUE key_9 0 19 8 algo=1 onmaster=t scount=4 hsh=16541478404433827670 sid=0002
 set value 11216 '9'
-VALUE key_10 0 20 8
-set value 11216 '10'
 END
 checking local data on 11211/2 done
 checking local data on 11211/3 ...
@@ -5071,41 +5065,41 @@ checking local data on 11212/0 ...
 END
 checking local data on 11212/0 done
 checking local data on 11212/1 ...
-VALUE key_4 0 19 8
-set value 11216 '4'
-VALUE key_8 0 19 8
-set value 11216 '8'
+VALUE key_3 0 19 8 algo=1 onmaster=t scount=4 hsh=10016530729288845013 sid=0001
+set value 11216 '3'
+VALUE key_6 0 19 8 algo=1 onmaster=t scount=4 hsh=15254011786756620817 sid=0001
+set value 11216 '6'
+VALUE key_10 0 20 8 algo=1 onmaster=t scount=4 hsh=01757474949984431989 sid=0001
+set value 11216 '10'
 END
 checking local data on 11212/1 done
 checking local data on 11212/2 ...
 END
 checking local data on 11212/2 done
 checking local data on 11212/3 ...
-VALUE key_2 0 19 8
+VALUE key_1 0 19 8 algo=1 onmaster=t scount=4 hsh=07789329755002755075 sid=0003
+set value 11216 '1'
+VALUE key_2 0 19 8 algo=1 onmaster=t scount=4 hsh=03357825214194078147 sid=0003
 set value 11216 '2'
-VALUE key_6 0 19 8
-set value 11216 '6'
+VALUE key_4 0 19 8 algo=1 onmaster=t scount=4 hsh=07555491126382074271 sid=0003
+set value 11216 '4'
+VALUE key_5 0 19 8 algo=1 onmaster=t scount=4 hsh=05575281196353338131 sid=0003
+set value 11216 '5'
 END
 checking local data on 11212/3 done
 checking local data on 11213/0 ...
-VALUE key_3 0 19 8
-set value 11216 '3'
-VALUE key_7 0 19 8
-set value 11216 '7'
+VALUE key_8 0 19 8 algo=1 onmaster=t scount=4 hsh=11640437764478543672 sid=0000
+set value 11216 '8'
 END
 checking local data on 11213/0 done
 checking local data on 11213/1 ...
 END
 checking local data on 11213/1 done
 checking local data on 11213/2 ...
-VALUE key_1 0 19 8
-set value 11216 '1'
-VALUE key_5 0 19 8
-set value 11216 '5'
-VALUE key_9 0 19 8
+VALUE key_7 0 19 8 algo=1 onmaster=t scount=4 hsh=02626718129975819422 sid=0002
+set value 11216 '7'
+VALUE key_9 0 19 8 algo=1 onmaster=t scount=4 hsh=16541478404433827670 sid=0002
 set value 11216 '9'
-VALUE key_10 0 20 8
-set value 11216 '10'
 END
 checking local data on 11213/2 done
 checking local data on 11213/3 ...
@@ -5115,41 +5109,41 @@ checking local data on 11214/0 ...
 END
 checking local data on 11214/0 done
 checking local data on 11214/1 ...
-VALUE key_4 0 19 8
-set value 11216 '4'
-VALUE key_8 0 19 8
-set value 11216 '8'
+VALUE key_3 0 19 8 algo=1 onmaster=t scount=4 hsh=10016530729288845013 sid=0001
+set value 11216 '3'
+VALUE key_6 0 19 8 algo=1 onmaster=t scount=4 hsh=15254011786756620817 sid=0001
+set value 11216 '6'
+VALUE key_10 0 20 8 algo=1 onmaster=t scount=4 hsh=01757474949984431989 sid=0001
+set value 11216 '10'
 END
 checking local data on 11214/1 done
 checking local data on 11214/2 ...
 END
 checking local data on 11214/2 done
 checking local data on 11214/3 ...
-VALUE key_2 0 19 8
+VALUE key_1 0 19 8 algo=1 onmaster=t scount=4 hsh=07789329755002755075 sid=0003
+set value 11216 '1'
+VALUE key_2 0 19 8 algo=1 onmaster=t scount=4 hsh=03357825214194078147 sid=0003
 set value 11216 '2'
-VALUE key_6 0 19 8
-set value 11216 '6'
+VALUE key_4 0 19 8 algo=1 onmaster=t scount=4 hsh=07555491126382074271 sid=0003
+set value 11216 '4'
+VALUE key_5 0 19 8 algo=1 onmaster=t scount=4 hsh=05575281196353338131 sid=0003
+set value 11216 '5'
 END
 checking local data on 11214/3 done
 checking local data on 11215/0 ...
-VALUE key_3 0 19 8
-set value 11216 '3'
-VALUE key_7 0 19 8
-set value 11216 '7'
+VALUE key_8 0 19 8 algo=1 onmaster=t scount=4 hsh=11640437764478543672 sid=0000
+set value 11216 '8'
 END
 checking local data on 11215/0 done
 checking local data on 11215/1 ...
 END
 checking local data on 11215/1 done
 checking local data on 11215/2 ...
-VALUE key_1 0 19 8
-set value 11216 '1'
-VALUE key_5 0 19 8
-set value 11216 '5'
-VALUE key_9 0 19 8
+VALUE key_7 0 19 8 algo=1 onmaster=t scount=4 hsh=02626718129975819422 sid=0002
+set value 11216 '7'
+VALUE key_9 0 19 8 algo=1 onmaster=t scount=4 hsh=16541478404433827670 sid=0002
 set value 11216 '9'
-VALUE key_10 0 20 8
-set value 11216 '10'
 END
 checking local data on 11215/2 done
 checking local data on 11215/3 ...
@@ -5159,20 +5153,26 @@ checking local data on 11216/0 ...
 END
 checking local data on 11216/0 done
 checking local data on 11216/1 ...
-VALUE key_4 0 19 8
-set value 11216 '4'
-VALUE key_8 0 19 8
-set value 11216 '8'
+VALUE key_3 0 19 8 algo=1 onmaster=t scount=4 hsh=10016530729288845013 sid=0001
+set value 11216 '3'
+VALUE key_6 0 19 8 algo=1 onmaster=t scount=4 hsh=15254011786756620817 sid=0001
+set value 11216 '6'
+VALUE key_10 0 20 8 algo=1 onmaster=t scount=4 hsh=01757474949984431989 sid=0001
+set value 11216 '10'
 END
 checking local data on 11216/1 done
 checking local data on 11216/2 ...
 END
 checking local data on 11216/2 done
 checking local data on 11216/3 ...
-VALUE key_2 0 19 8
+VALUE key_1 0 19 8 algo=1 onmaster=t scount=4 hsh=07789329755002755075 sid=0003
+set value 11216 '1'
+VALUE key_2 0 19 8 algo=1 onmaster=t scount=4 hsh=03357825214194078147 sid=0003
 set value 11216 '2'
-VALUE key_6 0 19 8
-set value 11216 '6'
+VALUE key_4 0 19 8 algo=1 onmaster=t scount=4 hsh=07555491126382074271 sid=0003
+set value 11216 '4'
+VALUE key_5 0 19 8 algo=1 onmaster=t scount=4 hsh=05575281196353338131 sid=0003
+set value 11216 '5'
 END
 checking local data on 11216/3 done
 getting data from memcached 11211 ...

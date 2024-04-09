@@ -261,7 +261,7 @@ TCPSocket.open(0, instance) do |s|
 	s.flush
 	puts(s.read)
 end
-sleep 3
+sleep 4
 checking
 
 #

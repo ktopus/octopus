@@ -206,7 +206,7 @@ checking
 	end
 	puts "try to add data into memcached #{instance} done"
 end
-sleep 3
+sleep 4
 checking
 
 #
@@ -277,7 +277,7 @@ checking
 	end
 	puts "try to replace data with cas (v=1) in memcached #{instance} done"
 end
-sleep 3
+sleep 4
 checking
 
 #
@@ -343,7 +343,7 @@ checking
 		puts(s.read)
 	end
 	puts "replace data with set in memcached #{instance} done"
-	sleep 3
+	sleep 4
 	checking
 end
 
@@ -366,7 +366,7 @@ end
 	end
 	puts "try to delete data from memcached #{instance} done"
 end
-sleep 3
+sleep 4
 checking
 
 #

@@ -25,7 +25,7 @@ TCPSocket.open(0, P06_MEMCACHED_PORT) do |s|
 	puts(s.read)
 end
 puts "add data with no exptime into memcached #{P06_MEMCACHED_PORT} done"
-sleep 3
+sleep 4
 checking
 
 #
@@ -35,20 +35,20 @@ puts "get and touch data with exptime in memcached #{P06_MEMCACHED_PORT} ..."
 TCPSocket.open(0, P06_MEMCACHED_PORT) do |s|
 	skeys = $keys.keys.join(' ')
 
-	s.write("gat 7 #{skeys}\r\n")
+	s.write("gat 8 #{skeys}\r\n")
 	s.write("quit\r\n")
 	s.flush
 
 	puts(s.read)
 end
 puts "get and touch data with exptime in memcached #{P06_MEMCACHED_PORT} done"
-sleep 3
+sleep 4
 checking
 
-puts '!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!'
-puts '! Проверяем, что данные автоматически удалены через 6 секунд !'
-puts '!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!'
-sleep 6
+puts '!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!'
+puts '! Проверяем, что данные автоматически удалены !'
+puts '!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!'
+sleep 8
 checking
 
 #

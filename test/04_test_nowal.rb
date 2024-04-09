@@ -152,7 +152,7 @@ show_info_all(0..3)
 		end
 	end
 end
-sleep 3
+sleep 4
 show_info_all(0..3)
 
 puts '!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!'

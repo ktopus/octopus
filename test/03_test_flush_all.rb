@@ -22,7 +22,7 @@ TCPSocket.open(0, P06_MEMCACHED_PORT) do |s|
 	puts(s.read)
 end
 puts "add data into memcached #{P06_MEMCACHED_PORT} done"
-sleep 3
+sleep 4
 checking
 
 puts '!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!'
@@ -48,7 +48,7 @@ puts '!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!'
 # данных на лидере и их применением на фолловере в случае отсутствия новых
 # данных проходит по умолчанию nop_submit_delay (0.2) секунды
 #
-sleep 0.5
+sleep 1.0
 checking
 
 puts '!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!'
@@ -69,7 +69,7 @@ TCPSocket.open(0, P06_MEMCACHED_PORT) do |s|
 	puts(s.read)
 end
 puts "add data into memcached #{P06_MEMCACHED_PORT} done"
-sleep 3
+sleep 4
 checking
 
 #
@@ -87,7 +87,7 @@ TCPSocket.open(0, P05_MEMCACHED_PORT) do |s|
 	puts(s.read)
 end
 puts "delete data from memcached #{P05_MEMCACHED_PORT} done"
-sleep 3
+sleep 4
 checking
 
 #

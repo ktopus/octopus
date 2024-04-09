@@ -25,7 +25,7 @@ TCPSocket.open(0, P06_MEMCACHED_PORT) do |s|
 	puts(s.read)
 end
 puts "add data with no exptime into memcached #{P06_MEMCACHED_PORT} done"
-sleep 3
+sleep 4
 checking
 
 #
@@ -36,7 +36,7 @@ TCPSocket.open(0, P06_MEMCACHED_PORT) do |s|
 	$keys.each do |key, num|
 		value = "cas v=1 value '#{num}'"
 
-		s.write("cas #{key} 0 7 #{value.length} 1\r\n")
+		s.write("cas #{key} 0 8 #{value.length} 1\r\n")
 		s.write("#{value}\r\n")
 	end
 
@@ -46,13 +46,13 @@ TCPSocket.open(0, P06_MEMCACHED_PORT) do |s|
 	puts(s.read)
 end
 puts "set data with cas (v=1) and exptime in memcached #{P06_MEMCACHED_PORT} done"
-sleep 3
+sleep 4
 checking
 
-puts '!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!'
-puts '! Проверяем, что данные автоматически удалены через 6 секунд !'
-puts '!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!'
-sleep 6
+puts '!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!'
+puts '! Проверяем, что данные автоматически удалены !'
+puts '!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!'
+sleep 8
 checking
 
 #

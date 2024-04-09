@@ -42,6 +42,16 @@ class RunEnvMemcached < RunEnv
 		EOD
 
 		#
+		# Включаем ускоренный обход кэша функцией балансировки (полный обход
+		# за 1 секунду) и ускоренное подтверждение коммита (0.2 секунды) для
+		# RAFT режима
+		#
+		cfg << <<~EOD
+			memcached_balancer_full_sweep = 1.0
+			nop_submit_delay = 0.2
+		EOD
+
+		#
 		# Описание конфигурации кластера одинаково на всех инстансах
 		#
 		# Если тест не требует, то не обязательно запускать все
@@ -63,12 +73,18 @@ class RunEnvMemcached < RunEnv
 		#
 		# Описание конфигурации мемкэша
 		#
+		# Для того, чтобы быстро контролировать распределение данных по
+		# шардам включаем algo = 1. Тогда после устаканивания данных на
+		# нулевом шарде не должно быть данных вообще, а на остальных
+		# шардах они должны располагаться равномерно
+		#
 		cfg << <<~EOD
 			memcached_client_timeout = 10.0
 			memcached = [
 				{
 					addr = "0.0.0.0:#{memcport}"
-					algo = 0
+					algo = 1
+					onmaster = 1
 					leader_only = 1
 					query_all = 0
 					shards = [
@@ -197,7 +213,7 @@ def test_basic(_noreply = "")
 	#
 	# Ждём, чтобы гарантировать срабатывание перебалансировки данных
 	#
-	sleep 3
+	sleep 4
 
 	#
 	# Проверяем распределение и наличие данных
@@ -221,7 +237,7 @@ def test_basic(_noreply = "")
 		puts(s.read)
 	end
 	puts "replace data in memcached #{P05_MEMCACHED_PORT} done"
-	sleep 3
+	sleep 4
 	checking
 
 	#
@@ -241,7 +257,7 @@ def test_basic(_noreply = "")
 		puts(s.read)
 	end
 	puts "appending data in memcached #{P04_MEMCACHED_PORT} done"
-	sleep 3
+	sleep 4
 	checking
 
 	#
@@ -261,7 +277,7 @@ def test_basic(_noreply = "")
 		puts(s.read)
 	end
 	puts "prepend data in memcached #{P03_MEMCACHED_PORT} done"
-	sleep 3
+	sleep 4
 	checking
 
 	#
@@ -283,7 +299,7 @@ def test_basic(_noreply = "")
 		puts(s.read)
 	end
 	puts "replace data with cas (v=4) in memcached #{P02_MEMCACHED_PORT} done"
-	sleep 3
+	sleep 4
 	checking
 
 	#
@@ -300,7 +316,7 @@ def test_basic(_noreply = "")
 		puts(s.read)
 	end
 	puts "increment data in memcached #{P01_MEMCACHED_PORT} done"
-	sleep 3
+	sleep 4
 	checking
 
 	#
@@ -317,7 +333,7 @@ def test_basic(_noreply = "")
 		puts(s.read)
 	end
 	puts "decrement data in memcached #{P06_MEMCACHED_PORT} done"
-	sleep 3
+	sleep 4
 	checking
 
 	#
@@ -334,6 +350,6 @@ def test_basic(_noreply = "")
 		puts(s.read)
 	end
 	puts "delete data from memcached #{P05_MEMCACHED_PORT} done"
-	sleep 3
+	sleep 4
 	checking
 end
