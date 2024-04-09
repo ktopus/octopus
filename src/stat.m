@@ -768,7 +768,7 @@ stat_base_gsend (struct stat_base* _sb)
 	// Собираем переменные из истории в один временный список, память
 	// под который будет распределяться в пуле памяти нити
 	//
-	struct stat_accum sa = {};
+	struct stat_accum sa = {{}};
 	stat_accum_init (&sa, fiber_realloc);
 	stat_base_collect (&sa, _sb);
 
@@ -1125,7 +1125,7 @@ stat_info (struct tbuf* _out, u8 _ind, u8 _fmt, const char* _pfx)
 		// Собираем переменные из истории в один временный список, память
 		// под который будет распределяться в пуле памяти нити
 		//
-		struct stat_accum sa = {};
+		struct stat_accum sa = {{}};
 		stat_accum_init (&sa, fiber_realloc);
 		stat_base_collect (&sa, sb);
 
