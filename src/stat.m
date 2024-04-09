@@ -1362,15 +1362,15 @@ stat_register_callback (const char* _bname, stat_cb _cb, void* _cbdata)
 }
 
 int
-stat_register_named (const char* _bname)
-{
-	return stat_register_any (_bname, NULL, NULL, NULL, 0);
-}
-
-int
 stat_register_static (const char* _bname, const char* const* _vnames, size_t _vcount)
 {
 	return stat_register_any (_bname, NULL, NULL, _vnames, _vcount);
+}
+
+int
+stat_register_named (const char* _bname)
+{
+	return stat_register_any (_bname, NULL, NULL, NULL, 0);
 }
 
 void

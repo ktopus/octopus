@@ -107,17 +107,17 @@ int stat_register_any (char const* _bname, stat_cb _cb, void* _cbdata, char cons
 int stat_register_callback (const char* _bname, stat_cb _cb, void* _cbdata);
 
 /**
- * @brief Обёртка для упрощённого создания блока, в котором используются только
- *        динамические переменные
- */
-int stat_register_named (const char* _bname);
-
-/**
  * @brief Обёртка для упрощённого создания блока, в котором не вызывается
  *        пользовательская функция и используются и динамические и статические
  *        переменные
  */
 int stat_register_static (const char* _bname, const char* const* _vnames, size_t _vcount);
+
+/**
+ * @brief Обёртка для упрощённого создания блока, в котором используются только
+ *        динамические переменные
+ */
+int stat_register_named (const char* _bname);
 
 /**
  * @brief Удалить ранее зарегистрированный блок переменных
