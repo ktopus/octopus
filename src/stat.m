@@ -340,6 +340,15 @@ struct stat_accum
 };
 
 /**
+ * @brief Инициализатор структуры stat_accum
+ *
+ * На старых компиляторах конструкция {} в качестве инициализатора вызывает
+ * ошибку. Поэтому инициализируем в 0 первое поле mh_accum_t, что вызывает
+ * автоматическую установку в 0 всех остальных полей.
+ */
+#define STAT_ACCUM_INITIALIZER(_sa) {{0}}
+
+/**
  * @brief Инициализация динамического списка переменных с заданной
  *        функцией управления памятью
  *
@@ -768,7 +777,7 @@ stat_base_gsend (struct stat_base* _sb)
 	// Собираем переменные из истории в один временный список, память
 	// под который будет распределяться в пуле памяти нити
 	//
-	struct stat_accum sa = {{NULL}};
+	struct stat_accum sa = STAT_ACCUM_INITIALIZER (sa);
 	stat_accum_init (&sa, fiber_realloc);
 	stat_base_collect (&sa, _sb);
 
@@ -1125,7 +1134,7 @@ stat_info (struct tbuf* _out, u8 _ind, u8 _fmt, const char* _pfx)
 		// Собираем переменные из истории в один временный список, память
 		// под который будет распределяться в пуле памяти нити
 		//
-		struct stat_accum sa = {{NULL}};
+		struct stat_accum sa = STAT_ACCUM_INITIALIZER (sa);
 		stat_accum_init (&sa, fiber_realloc);
 		stat_base_collect (&sa, sb);
 

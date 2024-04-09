@@ -479,7 +479,7 @@ spawn_child (const char* _name, int (*_h) (int, int, void*, int), int _fd, const
 	// Блокировка для принудительного выстраивания запросов на порождение
 	// процессов в очередь
 	//
-	static struct rwlock lock = RWLOCK_INITIALISER (lock);
+	static struct rwlock lock = RWLOCK_INITIALIZER (lock);
 
 	//
 	// Процесс-шаблон должен быть уже запущен

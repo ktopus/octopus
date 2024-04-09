@@ -678,7 +678,7 @@ struct rwlock
 /**
  * @brief Инициализация переменной при объявлении
  */
-#define RWLOCK_INITIALISER(__rw_lock) {nil, 0, TAILQ_HEAD_INITIALIZER((__rw_lock).waiters)}
+#define RWLOCK_INITIALIZER(__rw_lock) {nil, 0, TAILQ_HEAD_INITIALIZER((__rw_lock).waiters)}
 
 /**
  * @brief Инициализация ранее объявленной переменной

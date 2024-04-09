@@ -3738,7 +3738,7 @@ rcvr_run_final (va_list _ap)
 	//
 	// Здесь нить прерываться не может, поэтому исключения не обрабатываем
 	//
-	static struct rwlock g_run_lock = RWLOCK_INITIALISER(g_run_lock);
+	static struct rwlock g_run_lock = RWLOCK_INITIALIZER(g_run_lock);
 	wlock (&g_run_lock);
 
 	//
