@@ -97,8 +97,11 @@ _wlog_prepare (_WLog* _wlog)
 	// с @a lsn первой записи в нём (то есть следующей за @a lsn записи,
 	// сохранённой в предыдущем файле журнала)
 	//
+	// Для журнала никогда не используем учёт ограничений скорости обмена данными
+	// с диском чтобы они писались с максимально возможной скоростью
+	//
 	if (!_wlog->m_xlog)
-		_wlog->m_xlog = xdir_open_for_write (g_wlog_dir, _wlog->m_state->lsn + 1, _wlog->m_state->scns);
+		_wlog->m_xlog = xdir_open_for_write (g_wlog_dir, 0, _wlog->m_state->lsn + 1, _wlog->m_state->scns);
 
 	//
 	// Если журнал не удалось открыть
@@ -839,7 +842,11 @@ _wlog_run (int _parent_fd, int _fd _unused_, void* _state, int _len _unused_)
 				// Записи, которые не относятся к управляющим, пытаемся сохранить
 				// в текущем файле журнала
 				//
-				if (!_wlog_is_sys (row) && (_wlog_append_row (wlog, row, row->data) == NULL))
+				// Здесь можно не опасаться прерывания нити, так как запись в
+				// журнал ведётся без ограничений на скорость записи и накаких
+				// ожиданий не будет
+				//
+				if (!_wlog_is_sys (row) && !_wlog_append_row (wlog, row, row->data))
 				{
 					say_error ("append_row failed");
 					++epoch;
@@ -1035,6 +1042,7 @@ exit:
 	 */
 	/** @{*/
 	-(u64) lsn;
+	-(u32) state;
 	-(void) pack_prepare:(struct wlog_pack*)_pack;
 	-(u32) pack_append:(struct wlog_pack*)_pack row:(struct row_v14*)_row;
 	-(void) pack_append:(struct wlog_pack*)_pack len:(size_t)_len data:(const void*)_data;
@@ -1058,6 +1066,16 @@ init_with_state:(const struct wlog_state*)_state
 lsn
 {
 	return m_lsn;
+}
+
+-(u32)
+state
+{
+	//
+	// Реализация WLogDummy всегда выполняет сохранение записей синхронно
+	// и держит их только в памяти
+	//
+	return WLOG_STATE_IN_MEMORY_ONLY;
 }
 
 -(void)
@@ -1220,6 +1238,7 @@ pack_submit:(struct wlog_pack*)_pack
 	 */
 	/** @{*/
 	-(u64) lsn;
+	-(u32) state;
 	-(void) pack_prepare:(struct wlog_pack*)_pack;
 	-(u32) pack_append:(struct wlog_pack*)_pack row:(struct row_v14*)_row;
 	-(void) pack_append:(struct wlog_pack*)_pack len:(size_t)_len data:(const void*)_data;
@@ -1496,14 +1515,14 @@ init_with_state:(const struct wlog_state*)_state
 	// Журнал должен позволять хранить не меньше 4-х записей
 	//
 	if (cfg.rows_per_wal <= 4)
-		panic ("inacceptable value of 'rows_per_wal'");
+		panic ("%s: inacceptable value of 'rows_per_wal'", __func__);
 
 	//
 	// Запускаем процесс сохранения записей на диск
 	//
 	m_wlog_pipe = spawn_child ("wlog_run", _wlog_run, -1, _state, sizeof (*_state));
 	if (m_wlog_pipe.pid < 0)
-		panic ("unable to start WLOG writer");
+		panic ("%s: unable to start WLOG writer", __func__);
 
 	//
 	// Создаём буфер для общения с процессом сохранения записей в журнале
@@ -1522,14 +1541,14 @@ init_with_state:(const struct wlog_state*)_state
 	// на себя, через расчёт смещения от переданного указателя на поле
 	//
 	ev_init         (&m_io->in, wlog_pipe_recv);
-	ev_set_priority (&m_io->in, 1);
+	ev_set_priority (&m_io->in, EV_MAXPRI);
 	ev_io_start     (&m_io->in);
 
 	//
 	// Для сокета записи только устанавливаем приоритет. Запись будет
 	// запускаться в самом начале цикла обработки событий через ev_prepare
 	//
-	ev_set_priority (&m_io->out, 1);
+	ev_set_priority (&m_io->out, EV_MAXPRI);
 
 	//
 	// Настраиваем и запускаем обработчик, который будет передавать процессу
@@ -1537,7 +1556,7 @@ init_with_state:(const struct wlog_state*)_state
 	// записей
 	//
 	ev_prepare_init  (&self->m_prepare, wlog_pipe_send);
-	ev_set_priority  (&self->m_prepare, -1);
+	ev_set_priority  (&self->m_prepare, EV_MAXPRI);
 	ev_prepare_start (&self->m_prepare);
 
 	return self;
@@ -1547,6 +1566,16 @@ init_with_state:(const struct wlog_state*)_state
 lsn
 {
 	return m_lsn;
+}
+
+-(u32)
+state
+{
+	//
+	// Реализация WLog всегда блокирует вызов submit для ожидания сохранения
+	// записи в журнале на диске
+	//
+	return WLOG_STATE_SUBMIT_WOULDBLOCK;
 }
 
 -(void)

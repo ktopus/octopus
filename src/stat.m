@@ -23,7 +23,7 @@
 #include <stat.h>
 
 /**
- * @brief Имя переменной с рассчитанным для неё хэш-значением
+ * @brief Имя переменной с рассчитанным для неё хэш-значением и длиной
  */
 struct stat_name
 {
@@ -32,85 +32,24 @@ struct stat_name
 	char str[0];
 };
 
-#define MULT1 0x6956abd6ed268a3bULL
-#define MULT2 0xacd5ad43274593b1ULL
-
-/**
- * @brief Расчёт хэш-значения для заданной строки
- */
-static u64
-hash_name (const char* _str, int _len)
-{
-	u64 a = 0;
-	u64 b = 0;
-
-	if (_len > 0)
-	{
-		if (_len < 4)
-		{
-			const u8* bs = (const u8*)_str;
-			u64 v = bs[0]|(bs[_len/2] << 8)|(bs[_len - 1] << 24);
-			a = v;
-			b = v;
-		}
-		else if (_len <= 8)
-		{
-			u64 v1 = *(u32*)_str;
-			u64 v2 = *(u32*)(_str + _len - 4);
-			a = (v1 << 32)|v2;
-			b = (v2 << 32)|v1;
-		}
-		else
-		{
-			u64 v;
-			while (_len > 8)
-			{
-				v = *(u64*)_str;
-
-				a ^= v;
-				a = (a << 32)|(a >> 32);
-				a *= MULT1;
-
-				b = (b << 32)|(b >> 32);
-				b ^= v;
-				b *= MULT2;
-
-				_str += 8;
-				_len -= 8;
-			}
-
-			v = *(u64*)(_str + _len - 8);
-
-			a ^= v;
-			a = (a << 32)|(a >> 32);
-
-			b = (b << 32)|(b >> 32);
-			b ^= v;
-		}
-	}
-
-	a ^= (a >> 33)|((u64)_len << 32);
-	a *= MULT1;
-	a ^= a >> 32;
-	a *= MULT1;
-
-	b ^= b >> 33;
-	b *= MULT2;
-	b ^= b >> 32;
-	b *= MULT2;
-
-	return a^b^(a >> 32)^(b >> 33);
-}
-
 const struct stat_name*
-stat_malloc_name (const char* _name, int _len)
+stat_name_alloc (u64 _hsh, const char* _name, int _len, struct palloc_pool* _pool)
 {
-	struct stat_name* nm = malloc (sizeof (struct stat_name) + _len + 1);
+	assert (_name && (_len > 0));
 
-	nm->hsh = hash_name (_name, _len);
+	if (!_hsh)
+		_hsh = hash_name (_name, _len);
+
+	struct stat_name* nm = NULL;
+	if (_pool)
+		nm = palloc (_pool, sizeof (struct stat_name) + _len + 1);
+	else
+		nm = malloc (sizeof (struct stat_name) + _len + 1);
+
+	nm->hsh = _hsh;
 	nm->len = _len;
 	memcpy (nm->str, _name, _len);
-	nm->str[_len] = 0;
+	nm->str[_len] = '\0';
 
 	return nm;
 }
@@ -153,15 +92,18 @@ struct accum
 	 * Данное поле необходимо для корректной работы хэш-таблицы, когда слот
 	 * идентифициируется полем, входящим в сам слот, а не расположенным где-то
 	 * ещё.
-	 *
-	 * При этом хэш-таблица памятью под name никак не управляет, для неё
-	 * указатель на строку это всего-лишь часть слота. Поэтому управление
-	 * памятью под name необходимо реализовывать отдельно.
 	 */
 	u64 hsh;
 
 	/**
 	 * @brief Имя переменной
+	 *
+	 * Храним его вместе с переменной для того, чтобы когда оно понадобится
+	 * всегда было под рукой без дополнительных усилий.
+	 *
+	 * При этом хэш-таблица памятью под @a name никак не управляет, для неё
+	 * указатель на строку это всего-лишь часть слота. Поэтому управление
+	 * памятью под @a name необходимо реализовывать отдельно.
 	 */
 	const struct stat_name* name;
 
@@ -196,6 +138,34 @@ struct accum
 	double max;
 };
 
+//
+// Определяем хэш-таблицу для хранения статистических переменных
+//
+// Хэш таблица должна располагаться в непрерывной области памяти, для быстрого
+// доступа к её элементам через mh_accum_slot (в основном в циклах), поэтому
+// устанавливаем MH_INCREMENTAL_RESIZE в 0! В этом случае при необходимости
+// добавить новые слоты в таблицу память будет перераспределяться с помощью
+// функции, заданной в mh_accum_t::realloc, а не будет строится список из
+// нескольких массивов, основного и вспомогательных (shadow)
+//
+// Чтобы пока не заморачиваться с отдельным типом хэша под список имён
+// переменных храним эти имена в таком же списке, как и сами переменные.
+// Просто используем только поля hsh и name, а остальные игнорируем
+//
+#define MH_STATIC 1
+#define load_factor 0.55
+#define mh_name _accum
+#define mh_neighbors 1
+#define mh_byte_map 0
+#define MH_QUADRATIC_PROBING 1
+#define MH_INCREMENTAL_RESIZE 0
+#define mh_slot_t struct accum
+#define mh_slot_key(_h, _s) ((_s)->hsh)
+#define mh_hash(_h, _hsh) (_hsh)
+#define mh_eq(_h, _a, _b) ((_a) == (_b))
+#include <mhash.h>
+#undef MH_STATIC
+
 /**
  * @name Неопределённые значения для минимума и максимума
  */
@@ -223,17 +193,18 @@ accum_reset (struct accum* _ac)
 /**
  * @brief Инициализация переменной
  *
- * Переменная не владеет памятью под имя. Управление памятью должно быть
- * реализовано отдельно.
+ * Переменная не владеет памятью под имя, а только держит указатель на него.
+ * Управление именем должно быть реализовано отдельно и должно гарантировать,
+ * что имя будет существовать в течении всего времени существования переменной.
  */
 static void
 accum_init (struct accum* _ac, const struct stat_name* _name)
 {
 	assert (_ac);
-	assert (_name && (_name->hsh > 0) && (_name->len > 0));
+	assert (_name && _name->hsh);
 
+	_ac->hsh  = _name->hsh;
 	_ac->name = _name;
-	_ac->hsh  = _ac->name->hsh;
 
 	accum_reset (_ac);
 }
@@ -357,139 +328,46 @@ accum_aggregate_gauss (struct accum* _ac, double* _avg, double* _stddev,
 	*_p99 = *_avg + copysign (3.0*(*_stddev), *_avg);
 }
 
-//
-// Определяем хэш-таблицу для хранения переменных
-//
-// Хэш таблица должна располагаться в непрерывной области памяти, для быстрого
-// доступа к её элементам через mh_accum_slot (в основном с циклах), поэтому
-// устанавливаем MH_INCREMENTAL_RESIZE в 0! В этом случае при необходимости
-// добавить новые слоты в таблицу память будет перераспределяться с помощью
-// функции, заданной в mh_accum_t::realloc, а не будет строится список из
-// нескольких хэш-таблиц, основной и вспомогательных (shadow).
-//
-#define MH_STATIC 1
-#define load_factor 0.55
-#define mh_name _accum
-#define mh_neighbors 1
-#define mh_byte_map 0
-#define MH_QUADRATIC_PROBING 1
-#define MH_INCREMENTAL_RESIZE 0
-#define mh_slot_t struct accum
-#define mh_slot_key(_h, _s) ((_s)->hsh)
-#define mh_hash(_h, _hsh) (_hsh)
-#define mh_eq(_h, _a, _b) ((_a) == (_b))
-#include <mhash.h>
-#undef mh_eq
-#undef mh_hash
-#undef mh_slot_key
-#undef mh_slot_t
-#undef MH_INCREMENTAL_RESIZE
-#undef MH_QUADRATIC_PROBING
-#undef mh_byte_map
-#undef mh_neighbors
-#undef mh_name
-#undef load_factor
-#undef MH_STATIC
-
 /**
  * @brief Динамический список переменных
  *
- * Время жизни списка переменных ограничено и ни один список не живёт долго,
- * поэтому опасаться слишком большого разрастания пула памяти не нужно, так
- * как он будет удалён вместе со списком. Кроме того, особенностью данного
- * списка является то, что переменные в него только добавляются, но никогда
- * не удаляются по отдельности, только всем списком целиком.
+ * Переменные хранятся в хэш-массиве. Оборачивание в структуру сложилось
+ * истрически и оставлено на случай необходимости добавить новые поля.
  */
 struct stat_accum
 {
-	/**
-	 * @brief Переменные хранятся в хэш-массиве
-	 */
 	struct mh_accum_t values;
-
-	/**
-	 * @brief Пул памяти, в котором распределены имена переменных
-	 *
-	 * В данном пуле распределены только имена, память под хэш-массив
-	 * распределяется отдельно, кроме нескольких специальных случаев,
-	 * требующих особой настройки.
-	 */
-	struct palloc_pool* name_pool;
 };
 
 /**
- * @brief Конфигурация пула памяти для динамических списков переменных
- */
-static struct palloc_config g_stat_pool_cfg = {.name = "stat_names_pool"};
-
-/**
- * @brief Инициализация динамического списка переменных в привязке к текущей
- *        нити
+ * @brief Инициализация динамического списка переменных с заданной
+ *        функцией управления памятью
  *
- * Инициализирует список переменных так, чтобы вся память распределялась в пуле
- * памяти текущей нити. Парного stat_accum_destruct_fiber не имеет, так как
- * память будет очищаться вызовом fiber_gc. Использовать stat_accum_destruct
- * для таких списков нельзя!
+ * Если функция управления памятью не задана (NULL), то используется
+ * стандартная функция realloc.
  */
 static void
-stat_accum_init_fiber (struct stat_accum* _sa)
+stat_accum_init (struct stat_accum* _sa, void* (*_realloc) (void*, size_t))
 {
-	assert (fiber);
-	assert (_sa && !_sa->name_pool);
+	assert (_sa && !_sa->values.realloc);
 
-	_sa->name_pool = fiber->pool;
-	_sa->values.realloc = fiber_realloc;
+	_sa->values.realloc = _realloc ?: realloc;
 	mh_accum_initialize (&_sa->values);
 }
 
 /**
- * @brief Инициализация динамического списка переменных
- */
-static void
-stat_accum_init (struct stat_accum* _sa)
-{
-	assert (_sa && !_sa->name_pool);
-
-	_sa->name_pool = palloc_create_pool (g_stat_pool_cfg);
-
-	mh_accum_initialize (&_sa->values);
-}
-
-/**
- * @brief Полное разрушение динамического списка переменных без удаления
- *        самого списка
+ * @brief Полное разрушение динамического списка переменных
  *
  * После вызова данной функции список можно удалять. Любое повторное
- * использование переменной возможно только после вызова stat_accum_init.
+ * использование списка возможно только после вызова stat_accum_init.
  */
 static void
 stat_accum_destruct (struct stat_accum* _sa)
 {
-	assert (_sa && _sa->name_pool && (_sa->name_pool != fiber->pool));
+	assert (_sa && _sa->values.realloc);
 
 	mh_accum_destruct (&_sa->values);
-	memset (&_sa->values, 0, sizeof (_sa->values));
-
-	palloc_destroy_pool (_sa->name_pool);
-	_sa->name_pool = NULL;
-}
-
-/**
- * @brief Создать имя для переменной в заданном списке
- */
-static struct stat_name*
-stat_accum_alloc_name (struct stat_accum* _sa, u64 _hsh, char const* _name, int _len)
-{
-	assert (_sa && (_hsh > 0) && _name && (_len > 0));
-
-	struct stat_name* nm = palloc (_sa->name_pool, sizeof (struct stat_name) + _len + 1);
-
-	nm->hsh = _hsh;
-	nm->len = _len;
-	memcpy (nm->str, _name, _len);
-	nm->str[_len] = '\0';
-
-	return nm;
+	_sa->values.realloc = NULL;
 }
 
 /**
@@ -499,14 +377,14 @@ stat_accum_alloc_name (struct stat_accum* _sa, u64 _hsh, char const* _name, int 
  * инициализирована в неопределённое значение.
  */
 static struct accum*
-stat_accum_get_accum (struct stat_accum* _sa, u64 _hsh, char const* _name, int _len)
+stat_accum_get (struct stat_accum* _sa, const struct stat_name* _name)
 {
-	assert (_sa && (_hsh > 0) && _name && (_len > 0));
+	assert (_sa && _name && _name->hsh);
 
 	//
 	// Ищем индекс заданной переменной в хэш-таблице
 	//
-	u32 ix = mh_accum_get (&_sa->values, _hsh);
+	u32 ix = mh_accum_get (&_sa->values, _name->hsh);
 
 	//
 	// Если переменной с таким именем в списке ещё нет
@@ -517,36 +395,40 @@ stat_accum_get_accum (struct stat_accum* _sa, u64 _hsh, char const* _name, int _
 		// Добавляем пустую переменную с заданным именем
 		//
 		struct accum ac;
-		accum_init (&ac, stat_accum_alloc_name (_sa, _hsh, _name, _len));
+		accum_init (&ac, _name);
 		mh_accum_sput (&_sa->values, &ac, NULL);
 
 		//
-		// Ищем индекс только что созданной переменной в хэш-таблице
+		// Обновляем индекс для только что созданной переменной
 		//
-		ix = mh_accum_get (&_sa->values, _hsh);
+		ix = mh_accum_get (&_sa->values, _name->hsh);
 		assert (ix != mh_end (&_sa->values));
 	}
 
 	//
-	// Возвращаем указатель на найденный слот
+	// Возвращаем указатель на слот в хэш-таблице, содержащий заданную
+	// переменную
 	//
 	return mh_accum_slot (&_sa->values, ix);
 }
 
 /**
- * @brief Добавить заданную переменную в список
+ * @brief Добавить переменную @a _av в список
+ *
+ * Если переменная с этим именем уже есть в списке, то их значения будут
+ * объединены.
  */
 static void
-stat_accum_add_accum (struct stat_accum* _sa, const struct accum* _av)
+stat_accum_add (struct stat_accum* _sa, const struct accum* _av)
 {
 	assert (_sa);
-	assert (_av && _av->name && (_av->name->hsh > 0));
+	assert (_av && _av->name);
 	assert ((_av->type != SACC_UNDEFINED) && (_av->cnt > 0));
 
 	//
 	// Получить соответствующую переменную в списке _sa
 	//
-	struct accum* ac = stat_accum_get_accum (_sa, _av->name->hsh, _av->name->str, _av->name->len);
+	struct accum* ac = stat_accum_get (_sa, _av->name);
 	assert (ac);
 
 	//
@@ -567,9 +449,14 @@ stat_accum_add_accum (struct stat_accum* _sa, const struct accum* _av)
 }
 
 /**
- * @brief Глубина истории в количестве срезов
+ * @brief Глубина истории
  */
 #define NUM_RECORDS 5
+
+/**
+ * @brief Конфигурация пула памяти для имён переменных
+ */
+static struct palloc_config g_stat_pool_cfg = {.name = "stat_names_pool"};
 
 /**
  * @brief Блок переменных для сбора статистики
@@ -577,12 +464,29 @@ stat_accum_add_accum (struct stat_accum* _sa, const struct accum* _av)
 struct stat_base
 {
 	/**
+	 * @brief Пул памяти, в котором распределяются некоторые данные блока
+	 *
+	 * Память в данном пуле не освобождается, пока не будет удалён сам блок.
+	 * Поскольку в этом пуле распределяются только имя блока, массив под
+	 * статические переменные блока, которые никогда не меняются и имена
+	 * переменных блока, которые практически никогда не меняются (иначе
+	 * утрачивается сам смысл статистических переменных), то никакого
+	 * оверхэда по использованию памяти не будет даже если блок будет
+	 * существовать всё время работы программы.
+	 */
+	struct palloc_pool* pool;
+
+	/**
 	 * @brief Имя блока
 	 */
 	const char* name;
 
 	/**
 	 * @brief Пользовательская функция
+	 *
+	 * Перед выполнением среза, если задана, то данная функция будет вызвана
+	 * и в ней можно занести в динамические или статические переменные любую
+	 * необходимую информацию.
 	 */
 	stat_callback cb;
 
@@ -592,17 +496,37 @@ struct stat_base
 	void* cbdata;
 
 	/**
-	 * @brief Динамический список переменных
+	 * @brief Имена переменных блока хранятся в таком же списке, что и сами
+	 *        переменные, чтобы не городить отдельного типа
+	 *
+	 * Память для хэш-таблицы распределяется в свободной памяти, поскольку
+	 * размер хэш-таблицы может меняться и надо уметь освобождать память.
+	 * При этом сами имена распределяются в пуле памяти блока и никогда не
+	 * удаляются пока существует сам блок.
 	 */
-	struct stat_accum dynamic_names;
+	struct stat_accum vnames;
 
 	/**
-	 * @brief Статический список переменных
+	 * @brief Динамический список статистических переменных
+	 *
+	 * Все имена переменных в данном списке ссылаются на имена переменных
+	 * из списка @a vnames и отдельно никогда не создаются.
+	 */
+	struct stat_accum vdynamic;
+
+	/**
+	 * @brief Статический список статистических переменных
 	 */
 	struct
 	{
 		/**
 		 * @brief Указатель на предварительно созданный массив переменных
+		 *
+		 * Данный массив распределяется в пуле памяти блока и никогда не
+		 * удаляется пока существует сам блок.
+		 *
+		 * Все имена переменных в данном списке ссылаются на имена переменных
+		 * из списка @a vnames и отдельно никогда не создаются.
 		 */
 		struct accum* v;
 
@@ -610,22 +534,23 @@ struct stat_base
 		 * @brief Число переменных в массиве
 		 */
 		int n;
-	} static_names;
+	} vstatic;
 
 	/**
 	 * @brief История срезов переменных блока
 	 *
-	 * Перед занесением в историю списки динамических и статических переменных
-	 * объединяются в общий динамический список.
+	 * После объединения статических и динамических переменных блока в момент
+	 * выполнения среза этот итоговый список заносится сюда, вытесняя самый
+	 * старый срез.
 	 */
 	struct stat_accum records[NUM_RECORDS];
 
 	/**
 	 * @brief Время выполнения каждого среза в истории
 	 *
-	 * +1 - время выполнения среза до наиболее старого среза в истории или
-	 * время создания блока переменных. Нужно, чтобы корректно посчитать
-	 * период сбора данных для каждого среза.
+	 * +1 - время выполнения среза, предшествующего последнему срезу в истории
+	 * или время создания блока переменных. Нужно, чтобы корректно посчитать
+	 * период сбора данных для каждого среза и в целом по истории.
 	 */
 	ev_tstamp recordt[NUM_RECORDS + 1];
 
@@ -644,15 +569,11 @@ struct stat_base
 
 /**
  * @brief Указатель на массив блоков для сбора статистики
- *
- * Изначально массив пуст.
  */
 static struct stat_base* g_stat_bases = NULL;
 
 /**
  * @brief Общее число блоков в массиве
- *
- * Изначально массив пуст.
  */
 static int g_stat_basen = 0;
 
@@ -666,6 +587,52 @@ static int g_stat_basen = 0;
  * Изначально свободных блоков нет.
  */
 static int g_stat_free = -1;
+
+/**
+ * @brief Получить указатель на имя переменной для заданного блока
+ */
+const struct stat_name*
+stat_base_vname (struct stat_base* _sb, u64 _hsh, const char* _name, int _len)
+{
+	assert (_sb && _sb->name && (_sb->next_free == -2));
+	assert (_hsh || (_name && (_len > 0)));
+
+	//
+	// Если хэш не задан, то считаем его для заданного имени
+	//
+	if (!_hsh)
+		_hsh = hash_name (_name, _len);
+
+	//
+	// Ищем индекс имени в списке имён переменных блока
+	//
+	u32 ix = mh_accum_get (&_sb->vnames.values, _hsh);
+
+	//
+	// Если такого имени в списке имён переменных блока ещё нет
+	//
+	if (ix == mh_end (&_sb->vnames.values))
+	{
+		//
+		// Добавляем заданное имя в блок, распределяя память под него
+		// в пуле памяти блока
+		//
+		struct accum ac;
+		accum_init (&ac, stat_name_alloc (_hsh, _name, _len, _sb->pool));
+		mh_accum_sput (&_sb->vnames.values, &ac, NULL);
+
+		//
+		// Обновляем индекс для только что созданного имени
+		//
+		ix = mh_accum_get (&_sb->vnames.values, _hsh);
+		assert (ix != mh_end (&_sb->vnames.values));
+	}
+
+	//
+	// Возвращаем указатель на имя переменной
+	//
+	return mh_accum_slot (&_sb->vnames.values, ix)->name;
+}
 
 /**
  * @brief Собрать в заданный список переменные из истории
@@ -689,7 +656,7 @@ stat_base_collect (struct stat_accum* _sa, struct stat_base* _sb)
 	for (int i = _sb->recordsn - 1; i >= 0; --i)
 	{
  		mh_foreach (_accum, &_sb->records[i].values, ix)
-			stat_accum_add_accum (_sa, mh_accum_slot (&_sb->records[i].values, ix));
+			stat_accum_add (_sa, mh_accum_slot (&_sb->records[i].values, ix));
 	}
 }
 
@@ -786,10 +753,10 @@ stat_base_gsend (struct stat_base* _sb)
 		return;
 
 	//
-	// Если история ещё не заполнена полностью, то ничего не отправляем,
-	// сначала нужно дождаться, пока накопится окно данных
+	// Если истории блока ещё нет, то ничего не отправляем, сначала нужно
+	// дождаться, пока накопятся хоть какие-то данные
 	//
-	if (_sb->recordsn < nelem (_sb->records))
+	if (_sb->recordsn < 1)
 		return;
 
 	//
@@ -798,23 +765,27 @@ stat_base_gsend (struct stat_base* _sb)
 	ev_tstamp dtime = _sb->recordt[0] - _sb->recordt[_sb->recordsn];
 
 	//
-	// Собираем переменные из истории в один список
+	// Собираем переменные из истории в один временный список, память
+	// под который будет распределяться в пуле памяти нити
 	//
-	struct stat_accum sa = { .name_pool = NULL };
-	stat_accum_init_fiber (&sa);
+	struct stat_accum sa = {};
+	stat_accum_init (&sa, fiber_realloc);
 	stat_base_collect (&sa, _sb);
 
 	//
 	// Отправляем переменные блока в Графит
 	//
 	stat_accum_gsend (_sb->name, dtime, &sa);
+
+	//
+	// Очищаем временный список переменных
+	//
+	// Вообще говоря в этом нет необходимости, однако нет и вреда, так
+	// что для чистоты кода делаем
+	//
+	stat_accum_destruct (&sa);
 }
 #endif
-
-/**
- * @brief Размер блока для обработки статистики
- */
-#define STAT_BLOCK_SIZE 10
 
 /**
  * @brief Функция нарезки статистических данных на периоды и заполнения
@@ -824,39 +795,32 @@ static void
 stat_shift_next (ev_timer* _w _unused_, int _revents _unused_)
 {
 	//
-	// Начало текущего блока для обработки
+	// Начало следующего блока для обработки
 	//
 	static int g_base = 0;
 
 	//
-	// Начало очередного прохода по всей статистике
+	// Если это начало очередного цикла сбора статистики
 	//
 	static ev_tstamp g_bstart = 0.0;
-
-	//
-	// Если это начало очередного прохода по статистике
-	//
-	if ((g_bstart > 0.0) && (g_base == 0))
+	if (g_base == 0)
 	{
 		//
-		// Если с начала предыдущего прохода прошло меньше времени чем
-		// минимальный период между проходами, то ничего не делаем
+		// Если очередной период сбора статистики ещё не истёк, то ничего
+		// не делаем
 		//
-		if ((ev_now () - g_bstart) < cfg.stat_collect_interval)
+		if ((g_bstart + cfg.stat_collect_interval) > ev_now ())
 			return;
+		g_bstart = ev_now ();
+
+		say_debug ("%s: stat iteration ...", __func__);
 	}
 
 	//
-	// Отмечаем время начала очередного прохода
+	// Обрабатываем заданное число блоков за раз
 	//
-	if (g_base == 0)
-		g_bstart = ev_now ();
-
-	//
-	// Обрабатываем статистику по 10 блоков за раз
-	//
-	say_debug ("%s: block %i/%i", __func__, g_base, g_stat_basen);
-	for (int base = 0; (base < STAT_BLOCK_SIZE) && ((g_base + base) < g_stat_basen); ++base)
+	say_debug ("%s: block %i(%i)/%i", __func__, g_base, cfg.stat_collect_blocks, g_stat_basen);
+	for (int base = 0; (base < cfg.stat_collect_blocks) && ((g_base + base) < g_stat_basen); ++base)
 	{
 		//
 		// Отбираем только активные блоки
@@ -867,22 +831,23 @@ stat_shift_next (ev_timer* _w _unused_, int _revents _unused_)
 
 		//
 		// Перед выполнением среза вызываем пользовательскую функцию для
-		// занесения данных в блок переменных
+		// занесения данных в переменные блока
 		//
 		if (sb->cb)
 			sb->cb (g_base + base, sb->cbdata);
 
 		//
-		// Перемещаем все статические переменные блока в динамический список.
-		// Данные в них будут накапливаться заново
+		// Добавляем все статические переменные блока в динамический список
+		// с объёдинением данных и сбрасываем статические переменные в
+		// неопределённое значение. Данные в них будут накапливаться заново
 		//
-		for (int i = 0; i < sb->static_names.n; ++i)
+		for (int i = 0; i < sb->vstatic.n; ++i)
 		{
-			struct accum* av = &sb->static_names.v[i];
+			struct accum* av = &sb->vstatic.v[i];
 			if (!av->name || (av->type == SACC_UNDEFINED))
 				continue;
 
-			stat_accum_add_accum (&sb->dynamic_names, av);
+			stat_accum_add (&sb->vdynamic, av);
 			accum_reset (av);
 		}
 
@@ -900,7 +865,7 @@ stat_shift_next (ev_timer* _w _unused_, int _revents _unused_)
 		// Перемещаем динамический список переменных блока в историю и отмечаем
 		// время его создания
 		//
-		sb->records[0] = sb->dynamic_names;
+		sb->records[0] = sb->vdynamic;
 		sb->recordt[0] = ev_now ();
 		//
 		// Текущая глубина истории для блока
@@ -911,11 +876,11 @@ stat_shift_next (ev_timer* _w _unused_, int _revents _unused_)
 		// Очищаем динамический список переменных блока
 		//
 		// Без использования stat_accum_destruct, так как данные из этого списка
-		// переехали в историю и будут очищены, когда выйдут за пределы глубины
-		// истории
+		// переехали в историю и реально будут удалены, когда выйдут за пределы
+		// глубины истории
 		//
-		memset (&sb->dynamic_names, 0, sizeof (sb->dynamic_names));
-		stat_accum_init (&sb->dynamic_names);
+		sb->vdynamic.values.realloc = NULL;
+		stat_accum_init (&sb->vdynamic, NULL);
 
 #ifdef CFG_graphite_addr
 		//
@@ -928,9 +893,16 @@ stat_shift_next (ev_timer* _w _unused_, int _revents _unused_)
 	//
 	// Смещаемся на следующий блок
 	//
-	g_base += STAT_BLOCK_SIZE;
+	g_base += cfg.stat_collect_blocks;
+
+	//
+	// Если ещё не вся статистика обработана
+	//
 	if (g_base >= g_stat_basen)
+	{
+		say_debug ("%s: stat iteration done in %0.3f seconds", __func__, ev_time () - g_bstart);
 		g_base = 0;
+	}
 }
 
 /**
@@ -1121,7 +1093,7 @@ stat_info (struct tbuf* _out, u8 _ind, u8 _fmt, const char* _pfx)
 			continue;
 
 		//
-		// Пропускаем блоки, имя которых не соответствует заданному префиксу
+		// Пропускаем блоки, имена которых не соответствуют заданному префиксу
 		//
 		if (pfxlen > 0)
 		{
@@ -1138,10 +1110,10 @@ stat_info (struct tbuf* _out, u8 _ind, u8 _fmt, const char* _pfx)
 		}
 
 		//
-		// Если история ещё не заполнена полностью, то ничего не отправляем,
-		// сначала нужно дождаться, пока накопится окно данных
+		// Если в истории блока ещё ничего нет, то ничего не отправляем, сначала
+		// нужно дождаться, пока накопятся какие-то данные
 		//
-		if (sb->recordsn < nelem (sb->records))
+		if (sb->recordsn < 1)
 			continue;
 
 		//
@@ -1150,10 +1122,11 @@ stat_info (struct tbuf* _out, u8 _ind, u8 _fmt, const char* _pfx)
 		ev_tstamp dtime = sb->recordt[0] - sb->recordt[sb->recordsn];
 
 		//
-		// Собираем переменные из истории в один список
+		// Собираем переменные из истории в один временный список, память
+		// под который будет распределяться в пуле памяти нити
 		//
-		struct stat_accum sa = { .name_pool = NULL };
-		stat_accum_init_fiber (&sa);
+		struct stat_accum sa = {};
+		stat_accum_init (&sa, fiber_realloc);
 		stat_base_collect (&sa, sb);
 
 		//
@@ -1176,18 +1149,14 @@ stat_info (struct tbuf* _out, u8 _ind, u8 _fmt, const char* _pfx)
 		stat_accum_info (_out, _ind + 2, _fmt, dtime, &sa);
 
 		//
+		// Очищаем временный список переменных
+		//
+		stat_accum_destruct (&sa);
+
+		//
 		// Запоминаем имя выведенного блока
 		//
 		name_before = sb->name;
-
-		//
-		// Выводим не более 10 блоков за раз
-		//
-		if (i >= STAT_BLOCK_SIZE)
-		{
-			say_warn ("%s: no more than %i stat block can be shown at once", __func__, STAT_BLOCK_SIZE);
-			break;
-		}
 	}
 }
 
@@ -1250,26 +1219,47 @@ stat_register_any (char const* _bname, stat_callback _cb, void* _cbdata,
 	sb->next_free = -2;
 
 	//
-	// Имя и пользовательская функция
+	// Пул памяти для блока
 	//
-	sb->name   = xstrdup (_bname);
+	sb->pool = palloc_create_pool (g_stat_pool_cfg);
+
+	//
+	// Имя блока распределяем в его пуле памяти
+	//
+	{
+		char* bname = palloc (sb->pool, strlen (_bname) + 1);
+		memcpy (bname, _bname, strlen (_bname) + 1);
+		sb->name = bname;
+	}
+
+	//
+	// Пользовательская функция и данные для неё
+	//
 	sb->cb     = _cb;
 	sb->cbdata = _cbdata;
 
 	//
+	// Список переменных блока. Поскольку он должен динамически меняться,
+	// то распределяем его в глобальной памяти, которая обеспечивает
+	// удаление
+	//
+	stat_accum_init (&sb->vnames, NULL);
+
+	//
 	// Инициализируем место под хранение динамических переменных
 	//
-	stat_accum_init (&sb->dynamic_names);
+	stat_accum_init (&sb->vdynamic, NULL);
 
 	//
 	// Для статических переменных создаём специальный массив, который
-	// максимально ускорит сбор статистики
+	// максимально ускоряет сбор статистики. Массив создаём в пуле памяти
+	// блока
 	//
-	assert (!sb->static_names.v && (sb->static_names.n == 0));
+	assert (!sb->vstatic.v && (sb->vstatic.n == 0));
 	if (_vcount > 0)
 	{
-		sb->static_names.v = xcalloc (_vcount, sizeof (struct accum));
-		sb->static_names.n = _vcount;
+		sb->vstatic.v = p0alloc (sb->pool, _vcount*sizeof (struct accum));
+		sb->vstatic.n = _vcount;
 		for (int i = 0; i < _vcount; ++i)
 		{
 			//
@@ -1281,8 +1271,8 @@ stat_register_any (char const* _bname, stat_callback _cb, void* _cbdata,
 			//
 			// Инициализируем статическую переменную
 			//
-			struct accum* v = &sb->static_names.v[i];
-			accum_init (v, stat_malloc_name (_vnames[i], strlen (_vnames[i])));
+			struct accum* v = &sb->vstatic.v[i];
+			accum_init (v, stat_base_vname (sb, 0, _vnames[i], strlen (_vnames[i])));
 		}
 	}
 
@@ -1290,7 +1280,7 @@ stat_register_any (char const* _bname, stat_callback _cb, void* _cbdata,
 	// Инициализируем историю
 	//
 	for (int i = 0; i < nelem (sb->records); ++i)
-		stat_accum_init (&sb->records[i]);
+		stat_accum_init (&sb->records[i], NULL);
 	sb->recordsn = 0;
 	//
 	// Отмечаем время начала сбора данных
@@ -1316,31 +1306,21 @@ stat_unregister (int _base)
 	//
 	// Проверяем валидность памяти блока
 	//
-	assert (sb->name && (sb->next_free == -2));
+	assert (sb->pool && sb->name && (sb->next_free == -2));
 
 	//
-	// Удаляем имя блока из памяти
+	// Сбрасываем данные блока, которые распределены в его пуле памяти
 	//
-	free ((void*)sb->name);
-	sb->name = NULL;
-
-	//
-	// Очищаем данные для вызова пользовательской функции
-	//
+	sb->name   = NULL;
 	sb->cb     = NULL;
 	sb->cbdata = NULL;
+	sb->vstatic.v = NULL;
+	sb->vstatic.n = 0;
 	//
-	// Разрушаем динамический список переменных
+	// Разрушаем динамический список переменных (он распределён в
+	// свободной памяти)
 	//
-	stat_accum_destruct (&sb->dynamic_names);
-	//
-	// Разрушаем статический список переменные
-	//
-	for (int i = 0; i < sb->static_names.n; ++i)
-		free ((void*)sb->static_names.v[i].name);
-	free (sb->static_names.v);
-	sb->static_names.v = NULL;
-	sb->static_names.n = 0;
+	stat_accum_destruct (&sb->vdynamic);
 	//
 	// Разрушаем историю срезов
 	//
@@ -1349,8 +1329,18 @@ stat_unregister (int _base)
 	sb->recordsn = 0;
 
 	//
-	// Помещаем заданный блок статистики в начало списка свободных
-	// блоков. Это автоматически пометит блок как неиспользуемый
+	// Разрушаем список имён переменных
+	//
+	stat_accum_destruct (&sb->vnames);
+
+	//
+	// Удаляем пул памяти вместе со всей распределённой в нём памятью
+	//
+	palloc_destroy_pool (sb->pool);
+	sb->pool = NULL;
+
+	//
+	// Помещаем заданный блок в начало списка свободных блоков
 	//
 	sb->next_free = g_stat_free;
 	g_stat_free   = _base;
@@ -1383,8 +1373,7 @@ stat_sum_named (int _base, const char* _name, int _len, double _value)
 	struct stat_base* sb = &g_stat_bases[_base];
 	assert (sb->name && (sb->next_free == -2));
 
-	u64 hsh = hash_name (_name, _len);
-	struct accum* ac = stat_accum_get_accum (&sb->dynamic_names, hsh, _name, _len);
+	struct accum* ac = stat_accum_get (&sb->vdynamic, stat_base_vname (sb, 0, _name, _len));
 	accum_sum (ac, _value);
 }
 
@@ -1397,8 +1386,7 @@ stat_gauge_named (int _base, char const * _name, int _len, double _value)
 	struct stat_base* sb = &g_stat_bases[_base];
 	assert (sb->name && (sb->next_free == -2));
 
-	u64 hsh = hash_name (_name, _len);
-	struct accum* ac = stat_accum_get_accum (&sb->dynamic_names, hsh, _name, _len);
+	struct accum* ac = stat_accum_get (&sb->vdynamic, stat_base_vname (sb, 0, _name, _len));
 	accum_gauge (ac, _value);
 }
 
@@ -1411,8 +1399,7 @@ stat_aggregate_named (int _base, const char* _name, int _len, double _value)
 	struct stat_base* sb = &g_stat_bases[_base];
 	assert (sb->name && (sb->next_free == -2));
 
-	u64 hsh = hash_name (_name, _len);
-	struct accum* ac = stat_accum_get_accum (&sb->dynamic_names, hsh, _name, _len);
+	struct accum* ac = stat_accum_get (&sb->vdynamic, stat_base_vname (sb, 0, _name, _len));
 	accum_aggregate (ac, _value);
 }
 
@@ -1420,13 +1407,12 @@ void
 stat_sum_fastnamed (int _base, const struct stat_name* _name, double _value)
 {
 	assert ((_base > -1) && (_base < g_stat_basen));
-	assert (_name && _name->str && (_name->len > 0));
+	assert (_name && _name->hsh && (_name->len > 0));
 
 	struct stat_base* sb = &g_stat_bases[_base];
 	assert (sb->name && (sb->next_free == -2));
 
-	struct accum* ac = stat_accum_get_accum (&sb->dynamic_names, _name->hsh,
-											 _name->str, _name->len);
+	struct accum* ac = stat_accum_get (&sb->vdynamic, stat_base_vname (sb, _name->hsh, _name->str, _name->len));
 	accum_sum (ac, _value);
 }
 
@@ -1434,13 +1420,12 @@ void
 stat_gauge_fastnamed (int _base, const struct stat_name* _name, double _value)
 {
 	assert ((_base > -1) && (_base < g_stat_basen));
-	assert (_name && _name->str && (_name->len > 0));
+	assert (_name && _name->hsh && (_name->len > 0));
 
 	struct stat_base* sb = &g_stat_bases[_base];
 	assert (sb->name && (sb->next_free == -2));
 
-	struct accum* ac = stat_accum_get_accum (&sb->dynamic_names, _name->hsh,
-											 _name->str, _name->len);
+	struct accum* ac = stat_accum_get (&sb->vdynamic, stat_base_vname (sb, _name->hsh, _name->str, _name->len));
 	accum_gauge (ac, _value);
 }
 
@@ -1448,13 +1433,12 @@ void
 stat_aggregate_fastnamed (int _base, const struct stat_name* _name, double _value)
 {
 	assert ((_base > -1) && (_base < g_stat_basen));
-	assert (_name && _name->str && (_name->len > 0));
+	assert (_name && _name->hsh && (_name->len > 0));
 
 	struct stat_base* sb = &g_stat_bases[_base];
 	assert (sb->name && (sb->next_free == -2));
 
-	struct accum* ac = stat_accum_get_accum (&sb->dynamic_names, _name->hsh,
-											 _name->str, _name->len);
+	struct accum* ac = stat_accum_get (&sb->vdynamic, stat_base_vname (sb, _name->hsh, _name->str, _name->len));
 	accum_aggregate (ac, _value);
 }
 
@@ -1465,9 +1449,9 @@ stat_sum_static (int _base, int _name, double _value)
 
 	struct stat_base* sb = &g_stat_bases[_base];
 	assert (sb->name && (sb->next_free == -2));
-	assert ((_name > -1) && (_name < sb->static_names.n));
+	assert ((_name > -1) && (_name < sb->vstatic.n));
 
-	accum_sum (&sb->static_names.v[_name], _value);
+	accum_sum (&sb->vstatic.v[_name], _value);
 }
 
 void
@@ -1477,9 +1461,9 @@ stat_gauge_static (int _base, int _name, double _value)
 
 	struct stat_base* sb = &g_stat_bases[_base];
 	assert (sb->name && (sb->next_free == -2));
-	assert ((_name > -1) && (_name < sb->static_names.n));
+	assert ((_name > -1) && (_name < sb->vstatic.n));
 
-	accum_gauge (&sb->static_names.v[_name], _value);
+	accum_gauge (&sb->vstatic.v[_name], _value);
 }
 
 void
@@ -1489,9 +1473,9 @@ stat_aggregate_static (int _base, int _name, double _value)
 
 	struct stat_base* sb = &g_stat_bases[_base];
 	assert (sb->name && (sb->next_free == -2));
-	assert ((_name > -1) && (_name < sb->static_names.n));
+	assert ((_name > -1) && (_name < sb->vstatic.n));
 
-	accum_aggregate (&sb->static_names.v[_name], _value);
+	accum_aggregate (&sb->vstatic.v[_name], _value);
 }
 
 void
@@ -1503,8 +1487,7 @@ stat_report_sum (int _base, const char* _name, int _len, u32 _cnt, double _sum)
 	struct stat_base* sb = &g_stat_bases[_base];
 	assert (sb->name && (sb->next_free == -2));
 
-	u64 hsh = hash_name (_name, _len);
-	struct accum* ac = stat_accum_get_accum (&sb->dynamic_names, hsh, _name, _len);
+	struct accum* ac = stat_accum_get (&sb->vdynamic, stat_base_vname (sb, 0, _name, _len));
 	accum_reset (ac);
 
 	ac->type = SACC_ACCUM;
@@ -1520,8 +1503,7 @@ stat_report_gauge (int _base, const char* _name, int _len, double _value)
 	struct stat_base* sb = &g_stat_bases[_base];
 	assert (sb->name && (sb->next_free == -2));
 
-	u64 hsh = hash_name (_name, _len);
-	struct accum* ac = stat_accum_get_accum (&sb->dynamic_names, hsh, _name, _len);
+	struct accum* ac = stat_accum_get (&sb->vdynamic, stat_base_vname (sb, 0, _name, _len));
 	accum_reset (ac);
 
 	ac->type = SACC_GAUGE;
@@ -1538,8 +1520,7 @@ stat_report_aggregate (int _base, const char* _name, int _len, u32 _cnt, double 
 	struct stat_base* sb = &g_stat_bases[_base];
 	assert (sb->name && (sb->next_free == -2));
 
-	u64 hsh = hash_name (_name, _len);
-	struct accum* ac = stat_accum_get_accum (&sb->dynamic_names, hsh, _name, _len);
+	struct accum* ac = stat_accum_get (&sb->vdynamic, stat_base_vname (sb, 0, _name, _len));
 	accum_reset (ac);
 
 	ac->type = SACC_AGGREGATE;
@@ -1558,9 +1539,9 @@ stat_report_sum_static (int _base, int _name, u32 _cnt, double _sum)
 
 	struct stat_base* sb = &g_stat_bases[_base];
 	assert (sb->name && (sb->next_free == -2));
-	assert ((_name > -1) && (_name < sb->static_names.n));
+	assert ((_name > -1) && (_name < sb->vstatic.n));
 
-	struct accum* ac = &sb->static_names.v[_name];
+	struct accum* ac = &sb->vstatic.v[_name];
 	accum_reset (ac);
 
 	ac->type = SACC_ACCUM;
@@ -1575,9 +1556,9 @@ stat_report_gauge_static (int _base, int _name, double _value)
 
 	struct stat_base* sb = &g_stat_bases[_base];
 	assert (sb->name && (sb->next_free == -2));
-	assert ((_name > -1) && (_name < sb->static_names.n));
+	assert ((_name > -1) && (_name < sb->vstatic.n));
 
-	struct accum* ac = &sb->static_names.v[_name];
+	struct accum* ac = &sb->vstatic.v[_name];
 	accum_reset (ac);
 
 	ac->type = SACC_GAUGE;
@@ -1593,9 +1574,9 @@ stat_report_aggregate_static (int _base, int _name, u32 _cnt, double _sum, doubl
 
 	struct stat_base* sb = &g_stat_bases[_base];
 	assert (sb->name && (sb->next_free == -2));
-	assert ((_name > -1) && (_name < sb->static_names.n));
+	assert ((_name > -1) && (_name < sb->vstatic.n));
 
-	struct accum* ac = &sb->static_names.v[_name];
+	struct accum* ac = &sb->vstatic.v[_name];
 	accum_reset (ac);
 
 	ac->type = SACC_AGGREGATE;
@@ -1653,16 +1634,22 @@ void
 stat_init ()
 {
 	//
-	// Проверяем корректность интервала сбора статистики
+	// Проверяем корректность задания параметров статистики
 	//
-	if (cfg.stat_collect_interval < 1.0)
-		panic ("%s: stat_collect_interval can't be less than 1 second", __func__);
+	if (cfg.stat_collect_blocks < 10)
+		panic ("%s: stat_collect_block can't be less than 10", __func__);
+	if ((cfg.stat_collect_delay < 0.1) || (cfg.stat_collect_delay > 1.0))
+		panic ("%s: stat_collect_delay can't be less than 0.1 second or greate than 1 second", __func__);
+	if (cfg.stat_collect_interval < 1.0 || (cfg.stat_collect_interval > 60.0))
+		panic ("%s: stat_collect_interval can't be less than 1 second or greatet than 60 seconds", __func__);
 
 	//
-	// Запускаем обработку статистики
+	// Запускаем обработку статистики с начальной задержкой stat_collect_interval
+	// и периодом stat_collect_delay
 	//
 	static ev_timer g_stat_shift_next;
-	ev_timer_init (&g_stat_shift_next, stat_shift_next, 0.5, 0.5);
+	ev_timer_init (&g_stat_shift_next, stat_shift_next, cfg.stat_collect_interval, cfg.stat_collect_delay);
+	ev_set_priority (&g_stat_shift_next, EV_MINPRI);
 	ev_timer_start (&g_stat_shift_next);
 
 #if CFG_lua_path

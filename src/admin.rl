@@ -55,29 +55,29 @@
  * стандартный формат YAML.
  */
 static const char help[] =
-	"available commands:" CRLF
-	" - h[elp]" CRLF
-	" - e[xit]" CRLF
-	" - sh[ow] in[fo] [net]" CRLF
-	" - sh[ow] fi[ber]" CRLF
-	" - sh[ow] co[nfiguration]" CRLF
-	" - sh[ow] sl[ab]" CRLF
-	" - sh[ow] pa[lloc]" CRLF
-	" - sh[ow] st[at] [yaml|stat] [<prefix of stat block>[*]]" CRLF
-	" - sh[ow] sh[ard]" CRLF
-	" - en[able] co[redump]" CRLF
-	" - sa[ve] co[redump]" CRLF
-	" - sa[ve] sn[apshot]" CRLF
-	" - ex[ec] mo[d] <command>" CRLF
-	" - ex[ec] lu[a] <code>" CRLF
-	" - inc[r] log[_level]" CRLF
-	" - dec[r] log[_level]" CRLF
-	" - inc[r] log[_level] source_name" CRLF
-	" - dec[r] log[_level] source_name" CRLF
-	" - ch[eck] sl[ab]" CRLF
-	" - re[load] co[nfiguration]" CRLF;
+	"available commands:"CRLF
+	" - h[elp]"CRLF
+	" - e[xit]"CRLF
+	" - sh[ow] in[fo] [<sid1> <sid2> ... <sidN>|brief|net]"CRLF
+	" - sh[ow] fi[ber]"CRLF
+	" - sh[ow] co[nfiguration]"CRLF
+	" - sh[ow] sl[ab]"CRLF
+	" - sh[ow] pa[lloc]"CRLF
+	" - sh[ow] st[at] [yaml|stat] [<name of stat block>|<prefix of stat block>[*]]"CRLF
+	" - sh[ow] sh[ard]"CRLF
+	" - en[able] co[redump]"CRLF
+	" - sa[ve] co[redump]"CRLF
+	" - sa[ve] sn[apshot]"CRLF
+	" - ex[ec] mo[d] <command>"CRLF
+	" - ex[ec] lu[a] <code>"CRLF
+	" - inc[r] log[_level]"CRLF
+	" - dec[r] log[_level]"CRLF
+	" - inc[r] log[_level] source_name"CRLF
+	" - dec[r] log[_level] source_name"CRLF
+	" - ch[eck] sl[ab]"CRLF
+	" - re[load] co[nfiguration]"CRLF;
 
-static const char unknown_command[] = "unknown command. try typing help." CRLF;
+static const char unknown_command[] = "Unknown command. Try typing help." CRLF;
 
 %%{
 	machine admin;

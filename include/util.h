@@ -53,6 +53,8 @@ void *alloca (size_t);
 #include <unistd.h>
 #include <stddef.h>
 
+#include <palloc.h>
+
 void *xcalloc(size_t nmemb, size_t size);
 void *xmalloc(size_t size);
 void *xrealloc(void *ptr, size_t size);
@@ -285,5 +287,46 @@ bool na2u16 (const char* _start, const char* _end, u16* _out);
 bool na2u32 (const char* _start, const char* _end, u32* _out);
 bool na2u64 (const char* _start, const char* _end, u64* _out);
 /** @}*/
+
+/**
+ * @name Операции с битовыми множествами
+ */
+/** @{*/
+/**
+ * @brief Размер массива битов в байтах
+ */
+u32 bits_size (u32 _bsz);
+
+/**
+ * @brief Установить все биты массива в заданное значение
+ */
+u8* bits_setall (u8* _bits, u32 _bsz, bool _v);
+
+/**
+ * @brief Распределить массив с заданным числом битов
+ *
+ * Распределяется массив, достаточный для хранения заданного числа бит с
+ * начальной установкой всех бит в 0. Если пул памяти равен NULL, то
+ * массив распределяется с помощью xcalloc.
+ */
+u8* bits_alloc (u32 _bsz, struct palloc_pool* _pool);
+
+/**
+ * @brief Установить заданный бит в массиве
+ *
+ * Возвращает предыдущее значение бита.
+ */
+bool bits_set (u8* _bits, u32 _bit, bool _v);
+
+/**
+ * @brief Проверить установку заданного бита в массиве
+ */
+bool bits_is (const u8* _bits, u32 _bit);
+/** @}*/
+
+/**
+ * @brief Расчёт хэш-значения для заданной строки
+ */
+u64 hash_name (const char* _str, int _len);
 
 #endif

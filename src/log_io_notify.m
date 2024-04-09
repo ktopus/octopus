@@ -1,16 +1,25 @@
 /**
  * @file
- * @brief Реализация подсистемы отправки нотификаций на инстансы
+ * @brief Подсистема отправки широковещательных уведомлений на все инстансы
+ *        кластера
  * @author Sergey N. Yatskevich <syatskevich@mail.ru>
+ *
+ * Код реализован по той же схеме, что и код отправки сообщений в Графит
+ * (graphite.[hm]).
  *
  * @copyright Mail.RU
  */
 #include <cfg/defs.h>
 #include <unistd.h>
+#include <stdlib.h>
+
 #include <net_io.h>
 #include <say.h>
 #include <stat.h>
 #include <octopus_ev.h>
+#include <tbuf.h>
+#include <pickle.h>
+#include <net_io.h>
 
 #include <log_io.h>
 #include <log_io_nofify.h>
@@ -21,7 +30,7 @@
 #define MTU_SIZE (1400)
 
 /**
- * @brief Сокет для отправки UDP-пакетов
+ * @brief Сокет для рассылки UDP-пакетов
  */
 static int g_sock = -1;
 
@@ -30,37 +39,260 @@ static int g_sock = -1;
  */
 /** @{*/
 static char g_buf[MTU_SIZE];
-static int  g_buf_len = 0;
+static int  g_buf_len  = 0;
+static int  g_buf_ntfs = 0;
 /** @}*/
 
 /**
- * @name Список адресов пиров для отправки сообщений
+ * @name Список адресов пиров для отправки уведомлений
  *
- * Общее число пиров всегда равно cfg_peers_count ().
+ * Общее число пиров всегда равно cfg_peers_count () и не меняется, пока не
+ * будет перезагружена конфигурация. Поэтому в этом массиве кэшируем адреса
+ * инстансов, чтобы каждый раз не парсить конфигурацию. При перезагрузке
+ * конфигурации данный массив удаляется, что приводит к автоматическому его
+ * пересозданию при следующей отправке уже в соответствии с новой конфигурацией.
  */
 /** @{*/
 struct sockaddr_in* g_peer_addrs = NULL;
 /** @}*/
 
 /**
- * @brief Событие для запуска процедуры принудительной отправки буфера
+ * @brief Событие для запуска процедуры принудительной рассылки
  */
 static ev_check g_flush;
 
 /**
- * @brief Запланированная принудительная рассылка данных
+ * @brief Обработчик уведомлений на стороне получателя
+ */
+struct NHDL
+{
+	/**
+	 * @brief Код уведомлений
+	 */
+	u16 code;
+
+	/**
+	 * @brief Функция обработки уведомлений
+	 */
+	notify_cb cb;
+};
+
+/**
+ * @name Массив обработчиков уведомлений
+ */
+/** @{*/
+#define NHS_DEFAULT_SIZE 1
+static struct NHDL* g_nhdls      = NULL;
+static u16          g_nhdls_len  = 0;
+static u16          g_nhdls_size = 0;
+/** @}*/
+
+/**
+ * @brief Список констант для определения статического списка переменных
+ *        для сбора статистики по отправляемым данным
+ *
+ * Размер пакета и количество уведомлений в пакете.
+ */
+#define NOTIFY_STAT(_) \
+	_(SEND_BLOCK_SIZE, 0) \
+	_(SEND_BLOCK_MSGS, 1)
+
+/**
+ * @brief Определяем константы для статических переменных
+ */
+enum notify_stat ENUM_INITIALIZER (NOTIFY_STAT);
+
+/**
+ * @brief Определение имён переменных
+ */
+static const char* const g_notify_statnames[] = ENUM_STR_INITIALIZER (NOTIFY_STAT);
+
+/**
+ * @brief Идентификатор блока статистики для данной подсистемы
+ */
+static int g_notify_statbase = -1;
+
+/**
+ * @brief Сравнение двух обработчиков для сортировки с использованием qsort
+ *        и поиска с использованием bsearch
+ */
+static int
+notify_handler_cmp (const void* _a, const void* _b)
+{
+	const struct NHDL* a = (const struct NHDL*)_a;
+	const struct NHDL* b = (const struct NHDL*)_b;
+
+	if (a->code < b->code)
+		return -1;
+
+	if (a->code > b->code)
+		return +1;
+
+	return 0;
+}
+
+void
+notify_handler_register (u16 _code, notify_cb _cb)
+{
+	assert (_cb);
+
+	if (g_nhdls_len == g_nhdls_size)
+		g_nhdls = xrealloc (g_nhdls, (g_nhdls_size += NHS_DEFAULT_SIZE));
+
+	g_nhdls[g_nhdls_len].code = _code;
+	g_nhdls[g_nhdls_len].cb   = _cb;
+	++g_nhdls_len;
+
+	if (g_nhdls_len > 1)
+		qsort (g_nhdls, g_nhdls_len, sizeof (struct NHDL), notify_handler_cmp);
+}
+
+/**
+ * @brief Обработчик уведомлений по умолчанию
+ */
+static void
+notify_handler_default (struct iproto* _req)
+{
+	assert (_req);
+
+	say_warn ("%s: unknown NOTIFY with code %"PRIu16, __func__, _req->msg_code);
+}
+
+/**
+ * @brief Найти обработчик для заданного кода уведомления
+ */
+static notify_cb
+notify_handler_find (u16 _code)
+{
+	if (g_nhdls_len == 1)
+	{
+		assert (g_nhdls);
+
+		if (g_nhdls[0].code == _code)
+			return g_nhdls[0].cb;
+	}
+	else if (g_nhdls_len > 1)
+	{
+		assert (g_nhdls);
+
+		struct NHDL fhdl = {_code, NULL};
+		const struct NHDL* hdl = bsearch (&fhdl, g_nhdls, g_nhdls_len, sizeof (struct NHDL), notify_handler_cmp);
+		if (hdl)
+		{
+			assert ((hdl->code == _code) && hdl->cb);
+			return hdl->cb;
+		}
+	}
+
+	return notify_handler_default;
+}
+
+/**
+ * @brief Обработчик входящих UDP-пакетов, содержащих @a iproto уведомления
+ */
+static void
+notify_hadler (void* _buf, ssize_t _len, void* _revents _unused_)
+{
+	//
+	// Число обработанных уведомлений пакета
+	//
+	u16 mcount = 0;
+
+	//
+	// При чтении данных из буфера тоже могут возникать исключения, поэтому
+	// делаем это в блоке try/catch. Это фатальная ошибка, поэтому обрабоку
+	// пакета завершаем
+	//
+	@try
+	{
+		//
+		// Буфер для разбора и контроля размеров уведомлений
+		//
+		struct tbuf buf = TBUF (_buf, _len, NULL);
+		while (tbuf_len (&buf) > 0)
+		{
+			//
+			// Очередное уведомление
+			//
+			struct iproto* req = read_bytes (&buf, sizeof (struct iproto));
+			//
+			// ... и его данные
+			//
+			(void)read_bytes (&buf, req->data_len);
+
+			//
+			// Ищем обработчик уведомления
+			//
+			notify_cb cb = notify_handler_find (req->msg_code);
+			assert (cb);
+
+			//
+			// Обрабатываем уведомление с перехватом исключений. Исключение
+			// в одном обработчике не должно прерывать обработку остальных
+			// уведомлений пакета
+			//
+			@try
+			{
+				cb (req);
+			}
+			@catch (IProtoError* e)
+			{
+				say_error ("%s: reason[%"PRIu32": %s]: '%s'",
+						   __func__, e->code, errcode_desc (e->code), [e reason]);
+				[e release];
+			}
+			@catch (Error* e)
+			{
+				say_error ("%s: reason: '%s'", __func__, [e reason]);
+				[e release];
+			}
+			@catch (id)
+			{
+				say_error ("%s: reason: '%s'", __func__, "unknown error");
+			}
+
+			//
+			// Общее число уведомлений пакета
+			//
+			++mcount;
+		}
+	}
+	@catch (IProtoError* e)
+	{
+		say_error ("%s: reason[%"PRIu32": %s]: '%s'",
+				   __func__, e->code, errcode_desc (e->code), [e reason]);
+		[e release];
+	}
+	@catch (Error* e)
+	{
+		say_error ("%s: reason: '%s'", __func__, [e reason]);
+		[e release];
+	}
+	@catch (id)
+	{
+		say_error ("%s: reason: '%s'", __func__, "unknown error");
+	}
+
+	//
+	// Выводим общее сообщение о числе уведомлений в пакете
+	//
+	say_debug ("%s: got %"PRIu32" UDP notify messages", __func__, mcount);
+}
+
+/**
+ * @brief Запланированная принудительная рассылка пакета уведомлений
  */
 static void
 notify_flush_cb (ev_check* _w, int _revents _unused_)
 {
 	assert (_w);
-	ev_check_stop (_w);
 
+	ev_check_stop (_w);
 	notify (NULL, NULL, 0);
 }
 
 /**
- * @brief Перезагрузить конфигурацию
+ * @brief Перезагрузка конфигурации
  */
 static void
 notify_reload (struct octopus_cfg* _old _unused_, struct octopus_cfg* _new _unused_)
@@ -73,22 +305,41 @@ notify_reload (struct octopus_cfg* _old _unused_, struct octopus_cfg* _new _unus
 }
 
 /**
- * @brief Инициализация подсистемы рассылки данных
+ * @brief Инициализация подсистемы рассылки уведомлений
  */
 static void
 notify_init ()
 {
 	//
-	// Открываем сокет для рассылки сообщений
+	// Открываем сокет для рассылки уведомлений
 	//
 	g_sock = socket (PF_INET, SOCK_DGRAM, 0);
 	if (g_sock < 0)
-		panic ("%s: can't open notify UDP socket", __func__);
+		panic ("%s: can't open UDP socket for notifies", __func__);
 
 	//
-	// Настраиваем возможность запуска принудительной отправки буфера
+	// Регистрируем блок переменных для сбора статистики по отправке
+	// уведомлений
+	//
+	g_notify_statbase = stat_register_static ("notify", g_notify_statnames, nelem (g_notify_statnames));
+
+	//
+	// Настраиваем возможность запуска принудительной отправки пакета
 	//
 	ev_check_init (&g_flush, notify_flush_cb);
+
+	//
+	// Запускаем нить обработки уведомлений от других инстансов
+	//
+	// Поскольку на одном адресе и порту могут висеть обработчики и
+	// TCP и UDP сообщений параллельно, то используем для получения
+	// уведомлений тот же адрес и порт, что и для обработчика
+	// остальных @a iproto запросов
+	//
+#if CFG_primary_addr
+	if (cfg.primary_addr)
+		fiber_create ("route_recv", udp_server, cfg.primary_addr, notify_hadler, NULL, NULL);
+#endif
 }
 
 /**
@@ -102,10 +353,10 @@ notify (struct iproto* _hdr, struct iovec* _iov, size_t _iovlen)
 	assert (!_hdr || ((_hdr->data_len > 0) && (MSG_SIZE (_hdr) < sizeof (g_buf))));
 
 	//
-	// Если есть данные для отправки и либо задана принудительная отправка
-	// данных, либо новые данные не влезают в буфер, то отправляем накопленные
-	// данные (без присоединения новых, так как нам нужно отправить переменные
-	// целиком, а не порубленные на куски между пакетами)
+	// Если есть уведомления для отправки и либо задана принудительная отправка,
+	// либо новое уведомление не влезает в буфер, то отправляем накопленные
+	// уведомления (без присоединения нового, так как нам нужно отправить
+	// уведомления целиком, а не порубленные на куски между пакетами)
 	//
 	if ((g_buf_len > 0) && (!_hdr || ((g_buf_len + MSG_SIZE (_hdr)) > sizeof (g_buf))))
 	{
@@ -120,7 +371,7 @@ notify (struct iproto* _hdr, struct iovec* _iov, size_t _iovlen)
 			for (u8 i = 0; i < cfg_peers_count (); ++i)
 			{
 				//
-				// Себя пропускаем
+				// Себе уведомления не отправляем
 				//
 				if ((i + 1) == cfg_hostname_id ())
 					continue;
@@ -147,17 +398,24 @@ notify (struct iproto* _hdr, struct iovec* _iov, size_t _iovlen)
 					}
 
 					//
-					// Запоминаем адрес в массиве
+					// Кэшируем адрес в массиве
 					//
 					g_peer_addrs[i] = *addr;
 				}
 
 				//
-				// Отправляем накопленные данные конкретному инстансу
+				// Отправляем накопленные сообщения очередному инстансу без
+				// блокировки
 				//
 				sendto (g_sock, g_buf, g_buf_len, MSG_DONTWAIT,
 						(struct sockaddr*)&g_peer_addrs[i],
 						sizeof (g_peer_addrs[i]));
+
+				//
+				// Регистрируем статистику по отправленному блоку
+				//
+				stat_aggregate_static (g_notify_statbase, SEND_BLOCK_SIZE, g_buf_len);
+				stat_aggregate_static (g_notify_statbase, SEND_BLOCK_MSGS, g_buf_ntfs);
 			}
 		}
 
@@ -165,16 +423,18 @@ notify (struct iproto* _hdr, struct iovec* _iov, size_t _iovlen)
 		// Выбрасываем данные из буфера в любом случае, не зависимо от того,
 		// отправились они или нет
 		//
-		g_buf_len = 0;
+		g_buf_len  = 0;
+		g_buf_ntfs = 0;
 	}
 
 	//
-	// Если есть, то добавляем новые данные в буфер
+	// Если есть, то добавляем новое уведомление в буфер
 	//
 	if (_hdr)
 	{
 		memcpy (g_buf + g_buf_len, _hdr, sizeof (*_hdr));
 		g_buf_len += sizeof (*_hdr);
+		++g_buf_ntfs;
 
 		for (size_t i = 0; i < _iovlen; ++i)
 		{

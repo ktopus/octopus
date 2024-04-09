@@ -59,6 +59,12 @@ XDir* g_wlog_dir = nil;
 int g_allow_snap_overwrite = 0;
 
 /**
+ * @brief Определение типа функции временнОй задержки для задания в
+ *        качестве параметра для методов классов
+ */
+typedef int (sleep_cb) (ev_tstamp);
+
+/**
  * @brief Описание маркера
  */
 typedef struct mark_t
@@ -108,6 +114,19 @@ struct shard_op_v12
 	char peer[5][16];
 	struct shard_op_v12_aux aux[0];
 } __attribute__((packed));
+
+/**
+ * @brief Обёртка вокруг usleep, чтобы сделать обобщённую реализацию
+ *        функции ограничения скорости обмена данными с диском
+ */
+static int
+xlog_usleep (ev_tstamp _timeout)
+{
+	if (usleep (_timeout*1e6) < 0)
+		fiber_cancel (fiber);
+
+	return -1;
+}
 
 /**
  * @brief Гарантировать, что тэг журнала/снапшота соответствует версии 14
@@ -504,9 +523,32 @@ buf_to_hex (size_t _len, const u8* _data, char* _out)
 @interface XLog : Object
 	{
 		/**
-		 * @brief Число подтверждённых записей, сохранённых в файле
+		 * @brief Число подтверждённых записей, сохранённых в файле или число
+		 *        прочитанных из файла записей
 		 */
 		size_t m_rows;
+
+		/**
+		 * @brief До какого смещения от начала файла уже сделан сброс данных
+		 *        из памяти
+		 */
+		off_t m_fadvised;
+
+		/**
+		 * @brief Лимит на скорость обмена данными с диском при работе с данным
+		 *        файлом
+		 */
+		double m_iorl;
+
+		/**
+		 * @brief Прочитанные/сохранённые данные за период
+		 */
+		size_t m_bytes;
+
+		/**
+		 * @brief Время начала расчёта средней скорости обмена данными с диском
+		 */
+		ev_tstamp m_last_ts;
 
 		/**
 		 * @brief Число неподтверждённых записей, сохранённых в файле
@@ -666,12 +708,12 @@ buf_to_hex (size_t _len, const u8* _data, char* _out)
 	/**
 	 * @brief Прочитать запись из файла
 	 */
-	-(struct row_v14*) read_row;
+	-(struct row_v14*) read_row:(sleep_cb)_sleep;
 
 	/**
 	 * @brief Добавить запись в файл
 	 */
-	-(const struct row_v14*) append_row:(struct row_v14*)_row data:(const void*)_data;
+	-(const struct row_v14*) append_row:(struct row_v14*)_row data:(const void*)_data sleep:(sleep_cb)_sleep;
 @end
 
 /**
@@ -682,7 +724,7 @@ buf_to_hex (size_t _len, const u8* _data, char* _out)
  */
 @interface XLog12 : XLog
 	-(u32) version;
-	-(struct row_v14*) read_row;
+	-(struct row_v14*) read_row:(sleep_cb)_sleep;
 @end
 
 /**
@@ -697,7 +739,7 @@ buf_to_hex (size_t _len, const u8* _data, char* _out)
 	}
 
 	-(XLog*) init;
-	-(struct row_v14*) read_row;
+	-(struct row_v14*) read_row:(sleep_cb)_sleep;
 @end
 
 /**
@@ -706,8 +748,8 @@ buf_to_hex (size_t _len, const u8* _data, char* _out)
 @interface XLog14 : XLog
 	-(u32) version;
 	-(int) head_write:(const u64*)_scns;
-	-(struct row_v14*) read_row;
-	-(const struct row_v14*) append_row:(struct row_v14*)_row data:(const void*)_data;
+	-(struct row_v14*) read_row:(sleep_cb)_sleep;
+	-(const struct row_v14*) append_row:(struct row_v14*)_row data:(const void*)_data sleep:(sleep_cb)_sleep;
 @end
 
 /**
@@ -716,25 +758,12 @@ buf_to_hex (size_t _len, const u8* _data, char* _out)
 @interface XSnap14 : XLog14
 	{
 		/**
-		 * @brief Общий объем сохранённых в снапшоте данных на одной итерации
-		 *        расчёта средней скорости сохранения данных
+		 * @brief Время завершения предыдущей синхронизации данных с диском
 		 */
-		size_t m_bytes;
-
-		/**
-		 * @brief Время завершения предыдущей синхронизации данных с
-		 *        диском
-		 */
-		ev_tstamp m_step_ts;
-
-		/**
-		 * @brief Время начала расчёта средней скорости сохранения данных
-		 *        на диск (Bytes Per Second)
-		 */
-		ev_tstamp m_last_ts;
+		ev_tstamp m_flush_ts;
 	}
 
-	-(const struct row_v14*) append_row:(struct row_v14*)_row data:(const void*)_data;
+	-(const struct row_v14*) append_row:(struct row_v14*)_row data:(const void*)_data sleep:(sleep_cb)_sleep;
 @end
 
 /**
@@ -885,17 +914,20 @@ head_write:(const u64*)_scns
 }
 
 -(struct row_v14*)
-read_row
+read_row:(sleep_cb)_sleep
 {
+	(void)_sleep;
+
 	panic ("%s: must be reimplemented in subclass", __func__);
 	return NULL;
 }
 
 -(const struct row_v14*)
-append_row:(struct row_v14*)_row data:(const void*)_data
+append_row:(struct row_v14*)_row data:(const void*)_data sleep:(sleep_cb)_sleep
 {
 	(void)_row;
 	(void)_data;
+	(void)_sleep;
 
 	panic ("%s: must be reimplemented in subclass", __func__);
 	return _row;
@@ -910,14 +942,17 @@ append_row:(struct row_v14*)_row data:(const void*)_data
  *                      по указателю, а не по строке.
  */
 static XLog*
-xlog_init (XLog* _xlog, const char* _filename, const char* _filetype, FILE* _fd, XDir* _xdir, char* _vbuf, u64 _lsn,
-		   int _mode, bool _inprogress, bool _no_wet)
+xlog_init (XLog* _xlog, double _iorl, const char* _filename, const char* _filetype,
+		   FILE* _fd, XDir* _xdir, char* _vbuf, u64 _lsn, int _mode, bool _inprogress,
+		   bool _no_wet)
 {
 	assert (_xlog && _filename && _filetype && _vbuf && ((_mode == LOG_READ) || (_mode == LOG_WRITE)));
 	assert ((_filetype == g_snap_mark) || (_filetype == g_xlog_mark));
 	assert (!_xdir || (_filetype == _xdir_filetype (_xdir)));
 
 	[_xlog init];
+
+	_xlog->m_iorl = _iorl;
 
 	_xlog->m_filename   = xstrdup (_filename);
 	_xlog->m_filetype   = _filetype;
@@ -945,7 +980,7 @@ xlog_init (XLog* _xlog, const char* _filename, const char* _filetype, FILE* _fd,
 }
 
 XLog*
-xlog_open_for_read (const char* _filename, XDir* _xdir, u64* _scns)
+xlog_open_for_read (XDir* _xdir, double _iorl, const char* _filename, u64* _scns)
 {
 	assert (_filename);
 
@@ -1052,7 +1087,7 @@ xlog_open_for_read (const char* _filename, XDir* _xdir, u64* _scns)
 	//
 	// Инициализируем дескриптор и читаем заголовок
 	//
-	xlog_init (xlog, _filename, ftype_mark, fd, _xdir, fbuf, lsn, LOG_READ, 0, false);
+	xlog_init (xlog, _iorl, _filename, ftype_mark, fd, _xdir, fbuf, lsn, LOG_READ, 0, false);
 	if ([xlog head_read:_scns] < 0)
 	{
 		if (feof (xlog->m_fd))
@@ -1067,6 +1102,14 @@ xlog_open_for_read (const char* _filename, XDir* _xdir, u64* _scns)
 		xlog_free (xlog);
 		return nil;
 	}
+
+#if HAVE_POSIX_FADVISE
+	//
+	// Дополнительно указываем, что доступ ко всему файлу будет выполняться
+	// строго последовательно
+	//
+	posix_fadvise (fileno (xlog->m_fd), 0, ftello (xlog->m_fd), POSIX_FADV_SEQUENTIAL);
+#endif
 
 	return xlog;
 
@@ -1085,6 +1128,135 @@ _xlog_filetype (XLog* _xlog)
 	assert (_xlog);
 
 	return _xlog->m_filetype;
+}
+
+/**
+ * @brief Учёт ограничений на скорость обмена данными с диском
+ *
+ * @return @a _row, если можно продолжить чтение/запись данных дальше и NULL,
+ *         если необходимо прервать работу из-за ошибки или прерывания
+ *         ожидания
+ */
+static struct row_v14*
+xlog_io_rate_limit (XLog* _xlog, struct row_v14* _row, sleep_cb _sleep)
+{
+	assert (_xlog);
+	assert (_row);
+	assert ((_xlog->m_iorl <= 0) || _sleep);
+
+	//
+	// Если ограничения на скорость не заданы
+	//
+	if (_xlog->m_iorl <= 0.0)
+		return _row;
+
+	//
+	// Начинаем период расчёта показателей средней скорости чтения/записи
+	// данных
+	//
+	if (_xlog->m_last_ts == 0.0)
+		_xlog->m_last_ts = ev_now ();
+
+	//
+	// Общий размер прочитанных/сохранённых данных в текущем периоде учёта
+	// ограничений
+	//
+	_xlog->m_bytes += sizeof (*_row) + _row->len;
+
+	//
+	// Пока число прочитанных/записанных строк не кратно 16, больше ничего
+	// не делаем, чтобы не каждый раз делать учёт лимита скорости обмена
+	// данными с диском
+	//
+	if ((_xlog->m_rows%16) != 0)
+		return _row;
+
+	//
+	// Ограничение на скорость обмена данными с диском задано в мегабайтах
+	// в секунду, пересчитываем в байты в секунду
+	//
+	const double io_rate_limit = _xlog->m_iorl*1024.0*1024.0;
+
+	//
+	// Поскольку сохранение записей может происходить в синхронном режиме,
+	// то вручную обновляем текущее время
+	//
+	ev_now_update ();
+
+	//
+	// Интервал времени, прошедший с момента начала расчёта средней скорости
+	// сохранения данных
+	//
+	double delta = ev_now () - _xlog->m_last_ts;
+	//
+	// Если прошло слишком мало времени, то ничего не считаем
+	//
+	if (delta < BACKEND_MINTIME)
+		return _row;
+
+	//
+	// Считаем среднюю скорость сохранения данных на диск
+	//
+	double bps = _xlog->m_bytes/delta;
+
+	//
+	// Если средняя скорость больше заданного ограничения
+	//
+	if (bps > io_rate_limit)
+	{
+		//
+		// Рассчитываем интервал времени (в секундах), которое нужно
+		// подождать, чтобы средняя скорость обмена данными с диском
+		// снизилась до заданного значения
+		//
+		double sec = delta*(bps - io_rate_limit)/io_rate_limit;
+
+		//
+		// Рассчитанное время ожидания будет зависеть от того, какое
+		// количество записей мы пропускаем прежде чем перейти к расчёту
+		// ограничений. Для того, чтобы не дёргать функцию слипа со
+		// слишком маленьким значением ограничиваем время ожидания снизу.
+		// Это приведёт к тому, что снижение скорости записи будет более
+		// агрессивным, однако поскольку мы ведём расчёт по среднему
+		// за период, то в среднем скорость будет такая, как надо
+		//
+		if (sec < 0.005)
+			sec = 0.005;
+
+		say_debug ("%s: bps = %0.3f iorl = %0.3f delta = %0.3f sec = %0.3f",
+					__func__, bps, io_rate_limit, delta, sec);
+
+		//
+		// Выдерживаем рассчитанное время с помощью заданной функции
+		//
+		if (_sleep (sec) < 0)
+			return NULL;
+	}
+
+	//
+	// Поскольку в качестве функции задержки может использоваться usleep,
+	// то вручную подновляем время
+	//
+	ev_now_update ();
+
+	//
+	// Если период расчёта средней скорости сохранения данных превысил две
+	// секунды, то сбрасываем все параметры для расчёта ограничения скорости
+	// иначе предыдущие провалы в скорости сохранения начнут слишком сильно
+	// влиять на наше решение делать паузы или нет и мы, в начале сильно
+	// притормозив по независящим от нас причинам (например нас долго держал
+	// какой-то активный процесс) можем получить в конце записи снапшота
+	// полное отсутствие ограничения на скорость сохранения данных и,
+	// соответственно, ругань от админов, что наш процесс забил весь процессор
+	// и пропускную способность дисковой подсистемы
+	//
+	if (ev_now () > (_xlog->m_last_ts + 2.0))
+	{
+		_xlog->m_bytes   = 0;
+		_xlog->m_last_ts = ev_now ();
+	}
+
+	return _row;
 }
 
 const char*
@@ -1237,6 +1409,46 @@ xlog_prealloc (XLog* _xlog _unused_, off_t _reserved _unused_)
 #endif
 }
 
+void
+xlog_fadvise_dont_need (XLog* _xlog)
+{
+	assert (_xlog);
+	assert (_xlog->m_fd);
+
+#if HAVE_POSIX_FADVISE
+	//
+	// Текущее смещение в файле (позиция чтения или записи)
+	//
+	off_t end = ftello (_xlog->m_fd);
+
+	//
+	// Минимальная область файла, которая остаётся в памяти после сброса
+	//
+	const off_t prevent = 128*1024;
+
+	//
+	// Если текущий размер файла меньше, чем на 2*prevent байт отличается от
+	// предыдущей отметки о сбросе данных файла из памяти, то ничего не
+	// делаем. Таким образом у нас делается один вызов на каждые 128 Кб
+	// добавленных данных (за исключением начала файла, где вызов делается
+	// после 256 Кб добавленных данных)
+	//
+	if ((end - 2*prevent) < _xlog->m_fadvised)
+		return;
+
+	//
+	// Говорим ОС, что начальный кусок файла, за исключением хвоста в 128 Кб,
+	// можно убирать из памяти
+	//
+	posix_fadvise (fileno (_xlog->m_fd), 0, end - prevent, POSIX_FADV_DONTNEED);
+
+	//
+	// Запоминаем новую позицию сброса
+	//
+	_xlog->m_fadvised = end - prevent;
+#endif
+}
+
 int
 xlog_flush (XLog* _xlog)
 {
@@ -1245,6 +1457,10 @@ xlog_flush (XLog* _xlog)
 	assert (_xlog->m_mode == LOG_WRITE);
 	assert (_xlog->m_wet_rows == 0);
 
+	//
+	// Данная функция может вызываться и при чтении данных, в этом случае
+	// просто ничего не делаем
+	//
 	if (fflush (_xlog->m_fd) < 0)
 	{
 		say_syserror ("fflush");
@@ -1264,6 +1480,13 @@ xlog_flush (XLog* _xlog)
 		return -1;
 	}
 #endif
+
+	//
+	// Указываем ОС, что начальный участок файла больше не нужен и
+	// его можно выбросить из памяти
+	//
+	if (cfg.xlog_fadvise_dont_need)
+		xlog_fadvise_dont_need (_xlog);
 
 	return 0;
 }
@@ -1404,45 +1627,6 @@ xlog_inprogress_rename (XLog* _xlog)
 	return result;
 }
 
-/**
- * @brief Указать операционной системе, что начальная часть файла журнала в
- *        ближайшее время использоваться не будет
- *
- * Это актуально и при записи и при чтении файла, так как мы используем только
- * последовательный доступ к записям и позволяет операционной системе более
- * эффективно управлять распределёнными процессу страницами памяти.
- */
-static void
-xlog_fadvise_dont_need (XLog* _xlog)
-{
-	assert (_xlog);
-	assert (_xlog->m_fd);
-
-#if HAVE_POSIX_FADVISE
-	//
-	// Текущее смещение в файле
-	//
-	off_t end = ftello (_xlog->m_fd);
-
-	//
-	// Если текущее смещение меньше, чем 132Кб, то ничего не делаем
-	//
-	if (end < (128*1024 + 4096))
-		return;
-
-	//
-	// Указываем, что последние 132Кб ОС не должна оптимизировать
-	//
-	end -= 128*1024 + end%4096;
-
-	//
-	// Говорим ОС, что начальный кусок файла, за исключением хвоста в 132Кб,
-	// можно убирать из памяти
-	//
-	posix_fadvise (fileno (_xlog->m_fd), 0, end, POSIX_FADV_DONTNEED);
-#endif
-}
-
 struct row_v14*
 xlog_fetch_row (XLog* _xlog)
 {
@@ -1576,12 +1760,18 @@ xlog_fetch_row (XLog* _xlog)
 		//
 		// Читаем запись после маркера
 		//
-		struct row_v14* row = [_xlog read_row];
+		struct row_v14* row = [_xlog read_row:NULL];
 		//
-		// Если прочесть запись не удалось
+		// Если прочесть запись не удалось или нить чтения была прервана
 		//
 		if (!row)
 		{
+			//
+			// Если нить прервана, то больше ничего не проверяем
+			//
+			if (fiber_is_cancelled (fiber))
+				return NULL;
+
 			//
 			// Если файл при чтении закончился, то это может означать, что
 			// запись в нём сохранена не полностью. Это не ошибка, просто
@@ -1759,7 +1949,11 @@ xlog_append_row (XLog* _xlog, struct row_v14* _row, const void* _data)
 	assert_row (_row);
 	assert ((_row->tag&TAG_TYPE_MASK) == xlog_filetype (_xlog));
 
-	return [_xlog append_row:_row data:_data];
+	//
+	// Не указываем реализации, какую функцию использовать для ожидания,
+	// она должна выбрать её сама
+	//
+	return [_xlog append_row:_row data:_data sleep:NULL];
 }
 
 const struct row_v14*
@@ -1949,7 +2143,7 @@ version
 }
 
 -(struct row_v14*)
-read_row
+read_row:(sleep_cb)_sleep
 {
 	//
 	// Буфер под чтение записи
@@ -2015,7 +2209,7 @@ read_row
 	//
 	// В зависимости от типа файла возвращаем преобразованную версию записи
 	//
-	return convert_row_v12_to_v14 (&b, xlog_filetype (self));
+	return xlog_io_rate_limit (self, convert_row_v12_to_v14 (&b, xlog_filetype (self)), _sleep ?: fiber_sleep);
 }
 @end
 
@@ -2031,9 +2225,9 @@ init
 }
 
 -(struct row_v14*)
-read_row
+read_row:(sleep_cb)_sleep
 {
-	struct row_v14* row = [super read_row];
+	struct row_v14* row = [super read_row:_sleep];
 
 	if (row)
 		row->ssn = ++m_ssn_last;
@@ -2082,7 +2276,7 @@ head_write:(const u64*)_scns
 }
 
 -(struct row_v14*)
-read_row
+read_row:(sleep_cb)_sleep
 {
 	//
 	// Буфер под чтение записи
@@ -2146,11 +2340,11 @@ read_row
 	say_debug2 ("%s: lsn:%"PRIu64" shard:%"PRIu16" scn:%"PRIu64" ssn:%"PRIu64" tag:%s",
 				__func__, _row_v14 (&b)->lsn, _row_v14 (&b)->shard_id, _row_v14 (&b)->scn,
 				_row_v14 (&b)->ssn, xlog_tag_to_a (_row_v14 (&b)->tag, NULL));
-	return _row_v14 (&b);
+	return xlog_io_rate_limit (self, _row_v14 (&b), _sleep ?: fiber_sleep);
 }
 
 -(const struct row_v14*)
-append_row:(struct row_v14*)_row data:(const void*)_data
+append_row:(struct row_v14*)_row data:(const void*)_data sleep:(sleep_cb)_sleep
 {
 	assert ((_row->tag&TAG_TYPE_MASK) == xlog_filetype (self));
 	assert (_row->len > 0); /* fwrite() has funny behavior if size == 0 */
@@ -2191,164 +2385,48 @@ append_row:(struct row_v14*)_row data:(const void*)_data
 	//
 	xlog_append_successful (self, row_mark->size + sizeof (*_row) + _row->len);
 
-	return _row;
+	return xlog_io_rate_limit (self, _row, _sleep ?: fiber_sleep);
 }
 @end
 
 @implementation XSnap14
 -(const struct row_v14*)
-append_row:(struct row_v14*)_row data:(const void*)_data
+append_row:(struct row_v14*)_row data:(const void*)_data sleep:(sleep_cb)_sleep
 {
-	//
-	// Добавляем строку в файл снапшота
-	//
-	const struct row_v14* row = [super append_row:_row data:_data];
-	if (!row)
-		return NULL;
+	assert (!_sleep);
+	(void)_sleep;
 
 	//
-	// Общая сумма сохранённых данных
+	// Добавляем строку в файл снапшота с использованием в качестве функции
+	// ожидания при ограничении скорости записи данных синхронную функцию
+	// usleep, чтобы гарантировать, что управление не будет передано другим
+	// нитям, так как снапшоты всегда должны сохраняться синхронно
 	//
-	m_bytes += sizeof (*row) + row->len;
+	const struct row_v14* row = [super append_row:_row data:_data sleep:xlog_usleep];
 
 	//
-	// Начинаем период расчёта показателей средней скорости сохранения данных
-	// на диске
+	// Если с момента завершения предыдущего сброса данных на диск прошло
+	// больше 0.1 секунды, то снова сбрасываем данные на диск
 	//
-	if (m_last_ts == 0)
-	{
-		m_bytes   = 0;
-		m_last_ts = ev_now ();
-		m_step_ts = ev_now ();
-
-		return row;
-	}
-
+	// Данный сброс делается не для гарантии сохранения данных (в отличии от
+	// log_io_wlog), так как снапшот может быть сохранён только целиком, а
+	// для того, чтобы подсказать операционке, что можно выбросить из памяти
+	// часть данных, так как файлы снапшотов могут быть очень большими
 	//
-	// Пока число строк не кратно 256, больше ничего не делаем, чтобы не слишком
-	// часто делать учёт лимита скорости сохранения данных на диск
-	//
-	if ((m_rows%256) != 0)
-		return row;
-
-	//
-	// Снапшот сохраняется в синхронном режиме, поэтому нам приходится вручную
-	// обновлять время для расчётов
-	//
-	ev_now_update ();
-
-	//
-	// Если ограничений на скорость нет
-	//
-	if (cfg.snap_io_rate_limit <= 0)
+	if (row && ((ev_now () - m_flush_ts) > 0.1))
 	{
 		//
-		// Если с момента завершения предыдущей синхронизации прошло больше 0.1
-		// секунды (не запускаем синхронизацию слишком часто)
+		// Сбрасываем данные на диск (если это не первая запись)
 		//
-		if ((ev_now () - m_step_ts) > 0.1)
-		{
-			//
-			// Сбрасываем данные на диск
-			//
-			if (xlog_flush (self) < 0)
-				return NULL;
-			if (cfg.snap_fadvise_dont_need)
-				xlog_fadvise_dont_need (self);
-
-			//
-			// Обновляем время завершения фиксации данных
-			//
-			ev_now_update ();
-			m_step_ts = ev_now ();
-		}
-
-		return row;
-	}
-
-	//
-	// Сюда мы попадаем, если задано ограничение на скорость и мы уже какое-то
-	// время сохраняем данные
-	//
-
-	//
-	// Ограничение на скорость записи данных на диск задано в мегабайтах в
-	// секунду, пересчитываем в байты в секунду
-	//
-	const int io_rate_limit = cfg.snap_io_rate_limit*1024*1024;
-
-	//
-	// Если с момента завершения предыдущей синхронизации прошло больше 0.02
-	// секунды (не запускаем синхронизацию слишком часто)
-	//
-	if ((ev_now () - m_step_ts) > 0.02)
-	{
-		//
-		// Интервал времени, прошедший с момента начала расчёта средней скорости
-		// сохранения данных
-		//
-		double delta = ev_now () - m_last_ts;
-		//
-		// Считаем среднюю скорость сохранения данных на диск
-		//
-		size_t bps = m_bytes/delta;
-
-		//
-		// Если средняя скорость больше заданного ограничения
-		//
-		if (bps > io_rate_limit)
-		{
-			//
-			// Рассчитываем интервал времени (в секундах), которое нужно
-			// подождать, чтобы средняя скорость сохранения данных снизилась
-			// до заданного значения
-			//
-			double sec = delta*(bps - io_rate_limit)/io_rate_limit;
-
-			//
-			// Выдерживаем рассчитанное время полностью блокируя процесс
-			// сохранения снапшота
-			//
-			// Поскольку снапшот сохраняется в отдельном процессе в синхронном
-			// режиме, то используем usleep, а не fiber_sleep
-			//
-			usleep (sec*1e6);
-		}
-
-		//
-		// Здесь у нас гарантировано скорость меньше заданного лимита, так как
-		// мы специально для этого сделали паузу, поэтому начинаем сброс данных
-		// на диск
-		//
-		if (xlog_flush (self) < 0)
+		if ((m_flush_ts > 0.0) && (xlog_flush (self) < 0))
 			return NULL;
-		if (cfg.snap_fadvise_dont_need)
-			xlog_fadvise_dont_need (self);
 
 		//
-		// Поскольку синхронизация может выполняться ощутимое время, то обновляем
-		// текущее время и время завершения очередной синхронизации данных
+		// Обновляем время завершения фиксации данных, так как сброс данных
+		// на диск может составлять ощутимое время
 		//
 		ev_now_update ();
-		m_step_ts = ev_now ();
-	}
-
-	//
-	// Если период расчёта средней скорости сохранения данных превысил одну
-	// секунду, то сбрасываем все параметры для расчёта ограничения скорости
-	// иначе предыдущие провалы в скорости сохранения начнут слишком сильно
-	// влиять на наше решение делать паузы или нет и мы, в начале сильно
-	// притормозив по независящим от нас причинам (например нас долго держал
-	// какой-то активный процесс) можем получить в конце записи снапшота
-	// полное отсутствие ограничения на скорость сохранения данных и,
-	// соответственно, ругань от админов, что наш процесс забил весь процессор
-	// и пропускную способность дисковой подсистемы
-	//
-	if (ev_now () > (m_last_ts + 1))
-	{
-		m_bytes   = 0;
-		m_last_ts = ev_now ();
-		m_step_ts = ev_now ();
+		m_flush_ts = ev_now ();
 	}
 
 	return row;
@@ -2523,7 +2601,7 @@ xdir_format_filename (XDir* _xdir, u64 _lsn)
 }
 
 XLog*
-xdir_open_for_read (XDir* _xdir, u64 _lsn, u64* _scns)
+xdir_open_for_read (XDir* _xdir, double _iorl, u64 _lsn, u64* _scns)
 {
 	assert (_xdir);
 
@@ -2534,11 +2612,11 @@ xdir_open_for_read (XDir* _xdir, u64 _lsn, u64* _scns)
 	if (_lsn == 0)
 		return nil;
 
-	return xlog_open_for_read (xdir_format_filename (_xdir, _lsn), _xdir, _scns);
+	return xlog_open_for_read (_xdir, _iorl, xdir_format_filename (_xdir, _lsn), _scns);
 }
 
 XLog*
-xdir_open_for_write (XDir* _xdir, u64 _lsn, const u64* _scns)
+xdir_open_for_write (XDir* _xdir, double _iorl, u64 _lsn, const u64* _scns)
 {
 	assert (_xdir && (_lsn > 0));
 
@@ -2591,7 +2669,7 @@ xdir_open_for_write (XDir* _xdir, u64 _lsn, const u64* _scns)
 	// только целиком
 	//
 	fbuf = set_file_buf (fd, 1024*1024);
-	xlog = xlog_init ([_xdir->m_xlog_class alloc], filename, _xdir_filetype (_xdir), fd, _xdir, fbuf, _lsn, LOG_WRITE, true,
+	xlog = xlog_init ([_xdir->m_xlog_class alloc], _iorl, filename, _xdir_filetype (_xdir), fd, _xdir, fbuf, _lsn, LOG_WRITE, true,
 						(_xdir_filetype (_xdir) == g_snap_mark));
 	if (!xlog)
 		goto error;
@@ -2826,7 +2904,7 @@ xdir_find_with_lsn (XDir* _xdir, u64 _lsn)
 }
 
 XLog*
-xdir_find_with_scn (XDir* _xdir, u16 _sid, u64 _scn, u64 _lsn)
+xdir_find_with_scn (XDir* _xdir, double _iorl, u16 _sid, u64 _scn, u64 _lsn)
 {
 	assert (_xdir);
 	assert (_sid < MAX_SHARDS);
@@ -2870,7 +2948,7 @@ xdir_find_with_scn (XDir* _xdir, u16 _sid, u64 _scn, u64 _lsn)
 			//
 			// Открываем файл журнала с заданным @a lsn
 			//
-			XLog* xlog = xdir_open_for_read (_xdir, *lsns, scns);
+			XLog* xlog = xdir_open_for_read (_xdir, _iorl, *lsns, scns);
 			if (!xlog)
 			{
 				say_error ("%s: can't open xlog with lsn:%"PRIu64" in '%s'", __func__, *lsns, xdir_dirname (_xdir));
@@ -2912,7 +2990,7 @@ xdir_find_with_scn (XDir* _xdir, u16 _sid, u64 _scn, u64 _lsn)
 }
 
 XLog*
-xdir_find_with_scns (XDir* _xdir, const u64* _scns, u64 _lsn)
+xdir_find_with_scns (XDir* _xdir, double _iorl, const u64* _scns, u64 _lsn)
 {
 	assert (_xdir);
 	assert (_scns);
@@ -2956,7 +3034,7 @@ xdir_find_with_scns (XDir* _xdir, const u64* _scns, u64 _lsn)
 			//
 			// Открываем файл журнала с заданным @a lsn
 			//
-			XLog* xlog = xdir_open_for_read (_xdir, *lsns, scns);
+			XLog* xlog = xdir_open_for_read (_xdir, _iorl, *lsns, scns);
 			if (!xlog)
 			{
 				say_error ("%s: can't open xlog with lsn:%"PRIu64" in '%s'", __func__, *lsns, xdir_dirname (_xdir));

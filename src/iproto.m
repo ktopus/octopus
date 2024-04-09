@@ -118,9 +118,9 @@ static bool
 iproto_wait4alter (u16 _sid, int _flags)
 {
 	//
-	// Принудительно обновляем время для вычисления точной задержки
+	// Ждём не дольше чем 2*nop_hb_submit
 	//
-	ev_now_update ();
+	ev_tstamp deadline = ev_now () + 2*cfg.nop_submit_delay;
 
 	//
 	// Если шард не существует, то и ждать нечего. Разрешаем выполнение
@@ -160,19 +160,9 @@ iproto_wait4alter (u16 _sid, int _flags)
 			break;
 
 		//
-		// Время генерации команды, которая должна быть подтверждена
+		// Проверяем, что время ожидания вышло
 		//
-		ev_tstamp tm = rcvr_shard_tm (_sid, -1);
-		assert ((tm > 0.0));
-
-		//
-		// Если прошло слишком много времени и команда ещё не подтвердилась, то
-		// отказываем клиенту, ждать не имеет смысла. С учётом того, что после
-		// команды alter генерация NOP откладывается на 2*cfg.nop_submit_delay,
-		// то ждём 4 периода подтверждения (данное число необходимо согласовать
-		// с rcvr_shard_alter_cb)
-		//
-		if ((tm + 4*cfg.nop_submit_delay) < ev_now ())
+		if (deadline < ev_now ())
 			return false;
 
 		//
@@ -195,9 +185,12 @@ iproto_wait4alter (u16 _sid, int _flags)
 			runlock (lock);
 
 		//
-		// Никаких других событий кроме завершения таймаута здесь не ожидаем
+		// Никаких других событий кроме завершения таймаута здесь не ожидаем и
+		// ждём за один шаг не больше четверти от nop_submit_delay, чтобы
+		// периодически проверять условие завершения ожидания, так как состояние
+		// шарда должно измениться быстрее, чем истечёт весь таймаут
 		//
-		int r = fiber_sleep ((tm + 4*cfg.nop_submit_delay) - ev_now ());
+		int r = fiber_sleep (cfg.nop_submit_delay/4);
 		assert (r == 0);
 		(void)r;
 
@@ -552,7 +545,7 @@ iproto_service(struct iproto_service *service, const char *addr)
 	ev_prepare_init(&service->wakeup, (void *)iproto_wakeup_workers);
 	ev_prepare_start(&service->wakeup);
 	ev_prepare_init(&service->writeall, (void *)iproto_write_data);
-	ev_set_priority(&service->writeall, -2);
+	ev_set_priority(&service->writeall, EV_MINPRI);
 	ev_prepare_start(&service->writeall);
 
 	service_alloc_handlers(service, SERVICE_DEFAULT_CAPA);
@@ -594,7 +587,7 @@ void
 service_register_iproto(struct iproto_service *s, u32 cmd, iproto_cb cb, int flags)
 {
 	//
-	// IPROTO_NO_ROUTE_SHARD_0 может быть установлен только вместе с IPROTO_LOCAL
+	// IPROTO_NO_SHARDS_TRANSLATE может быть установлен только вместе с IPROTO_LOCAL
 	//
 	assert (((flags&IPROTO_NO_SHARDS_TRANSLATE) && (flags&IPROTO_LOCAL)) || !(flags&IPROTO_NO_SHARDS_TRANSLATE));
 

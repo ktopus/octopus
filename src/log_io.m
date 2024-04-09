@@ -1376,9 +1376,10 @@ read_log (const char* _filename, u16 _sid, const struct tnt_module* _default_mod
 	const struct tnt_module* modules[MAX_SHARDS] = {};
 
 	//
-	// Открываем заданный журнал для чтения
+	// Открываем заданный журнал для чтения просто по имени и без ограничений
+	// на скорость обмена данными с диском
 	//
-	XLog* log = xlog_open_for_read (_filename, NULL, scns);
+	XLog* log = xlog_open_for_read (NULL, 0, _filename, scns);
 	if (!log)
 	{
 		say_syserror ("unable to open filename `%s'", _filename);

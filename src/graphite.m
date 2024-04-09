@@ -1,6 +1,6 @@
 /**
  * @file
- * @brief Реализация подсистемы отправки данных в Графит
+ * @brief Подсистема отправки данных в Графит
  * @author Yuriy Vostrikov
  * @author Sergey N. Yatskevich <syatskevich@mail.ru>
  *
@@ -91,18 +91,18 @@ enum graphite_stat ENUM_INITIALIZER (GRAPHITE_STAT);
 static const char* const g_graphite_statnames[] = ENUM_STR_INITIALIZER (GRAPHITE_STAT);
 
 /**
- * @brief Идентификатор блока статистики
+ * @brief Идентификатор блока статистики для данной подсистемы
  */
 static int g_graphite_statbase = -1;
 
 /**
  * @brief Отправить данные в Графит
  *
- * Данные накапливаются во внутреннем буфере, пока их размер не превысит его
- * величину. Отправка данных всегда ведётся полными списками переменных. Отправка
- * переменной по частям с разбивкой по пакетам не происходит. Таким образом
- * даже если пакеты теряются в Графит всегда поступают валидные списки переменных
- * и он может показать хотя бы что-то.
+ * Переменные накапливаются во внутреннем буфере, пока их общий размер не
+ * превысит его величину. Отправка пакетов всегда ведётся полными списками
+ * переменных. Отправка переменной по частям с разбивкой по пакетам не
+ * происходит. Таким образом даже если пакеты теряются в Графит всегда
+ * поступают валидные списки переменных и он может показать хотя бы что-то.
  *
  * Для принудительной отправки данных нужно задать @a _vbuf == NULL.
  */
@@ -170,8 +170,8 @@ static void
 graphite_flush_cb (ev_check* _w, int _revents _unused_)
 {
 	assert (_w);
-	ev_check_stop (_w);
 
+	ev_check_stop (_w);
 	graphite_send (NULL, 0);
 }
 
@@ -216,7 +216,7 @@ graphite_send3 (char const* _base, char const* _name, char const* _sfx, double _
 }
 
 /**
- * @brief Перезагрузить конфигурацию
+ * @brief Перезагрузка конфигурации
  */
 static void
 graphite_reload (struct octopus_cfg* _old _unused_, struct octopus_cfg* _new)

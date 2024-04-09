@@ -31,6 +31,7 @@
 #import <cfg/defs.h>
 #import <objc.h>
 
+#include <ctype.h>
 #include <stdarg.h>
 #include <stdbool.h>
 #include <stdio.h>
@@ -653,7 +654,7 @@ is_numeric (const char* _value, u32 _vlen)
 {
 	for (u32 i = 0; i < _vlen; ++i)
 	{
-		if ((_value[i] < '0') || ('9' < _value[i]))
+		if (!isdigit (_value[i]))
 			return false;
 	}
 
@@ -732,5 +733,135 @@ INC_TEMPLATE(inc_u64, u64)
 NA2U_TEMPLATE (na2u16, u16)
 NA2U_TEMPLATE (na2u32, u32)
 NA2U_TEMPLATE (na2u64, u64)
+
+u32
+bits_size (u32 _bsz)
+{
+	assert (_bsz > 0);
+
+	return (_bsz/8) + (u32)(_bsz%8 > 0);
+}
+
+u8*
+bits_setall (u8* _bits, u32 _bsz, bool _v)
+{
+	assert (_bits);
+	assert (_bsz > 0);
+
+	if (_v)
+		memset (_bits, 0xFF, bits_size (_bsz));
+	else
+		memset (_bits, 0x00, bits_size (_bsz));
+
+	return _bits;
+}
+
+u8*
+bits_alloc (u32 _bsz, struct palloc_pool* _pool)
+{
+	assert (_bsz > 0);
+
+	if (_pool)
+		return p0alloc (_pool, bits_size (_bsz));
+	else
+		return xcalloc (bits_size (_bsz), sizeof (u8));
+}
+
+bool
+bits_set (u8* _bits, u32 _bit, bool _v)
+{
+	assert (_bits);
+
+	u32 i = (_bit/8);
+	u8  m = (1 << (_bit%8));
+
+	bool b = !!(_bits[i] & m);
+	if (_v)
+		_bits[i] |= m;
+	else
+		_bits[i] &= ~m;
+
+	return b;
+}
+
+bool
+bits_is (const u8* _bits, u32 _bit)
+{
+	assert (_bits);
+
+	u32 i = (_bit/8);
+	u8  m = (1 << (_bit%8));
+
+	return !!(_bits[i] & m);
+}
+
+#define MULT1 0x6956abd6ed268a3bULL
+#define MULT2 0xacd5ad43274593b1ULL
+
+u64
+hash_name (const char* _str, int _len)
+{
+	assert (_str && (_len > 0));
+
+	u64 a = 0;
+	u64 b = 0;
+
+	if (_len > 0)
+	{
+		if (_len < 4)
+		{
+			const u8* bs = (const u8*)_str;
+			u64 v = bs[0]|(bs[_len/2] << 8)|(bs[_len - 1] << 24);
+			a = v;
+			b = v;
+		}
+		else if (_len <= 8)
+		{
+			u64 v1 = *(u32*)_str;
+			u64 v2 = *(u32*)(_str + _len - 4);
+			a = (v1 << 32)|v2;
+			b = (v2 << 32)|v1;
+		}
+		else
+		{
+			u64 v;
+			while (_len > 8)
+			{
+				v = *(u64*)_str;
+
+				a ^= v;
+				a = (a << 32)|(a >> 32);
+				a *= MULT1;
+
+				b = (b << 32)|(b >> 32);
+				b ^= v;
+				b *= MULT2;
+
+				_str += 8;
+				_len -= 8;
+			}
+
+			v = *(u64*)(_str + _len - 8);
+
+			a ^= v;
+			a = (a << 32)|(a >> 32);
+
+			b = (b << 32)|(b >> 32);
+			b ^= v;
+		}
+	}
+
+	a ^= (a >> 33)|((u64)_len << 32);
+	a *= MULT1;
+	a ^= a >> 32;
+	a *= MULT1;
+
+	b ^= b >> 33;
+	b *= MULT2;
+	b ^= b >> 32;
+	b *= MULT2;
+
+	return a^b^(a >> 32)^(b >> 33);
+}
 
 register_source ()

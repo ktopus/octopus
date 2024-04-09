@@ -606,11 +606,14 @@ typedef void (follow_cb) (ev_stat* _w, int events);
  *                  иначе будет проверена согласованность заголовка файла и типа
  *                  каталога
  *
+ * @param[in] _iorl ограничивать ли скорость обмена данными с диском до заданного
+ *                  количества МБайт/сек
+ *
  * @param[out] _scns указатель на массив u64[MAX_SHARDS], в который будут помещены
  *                   соответствующие @a scn шардов из заголовка файла. Если равен
  *                   NULL, то заголовок просто будет проверен на валидность
  */
-XLog* xlog_open_for_read (const char* _filename, XDir* _xdir, u64* _scns);
+XLog* xlog_open_for_read (XDir* _xdir, double _iorl, const char* _filename, u64* _scns);
 
 /**
  * @brief Имя файла журнала
@@ -694,6 +697,16 @@ bool xlog_inprogress (XLog* _xlog);
  * @brief Зарезервировать дополнительное место на диске для сохранения данных
  */
 void xlog_prealloc (XLog* _xlog, off_t _reserved);
+
+/**
+ * @brief Указать операционной системе, что начальная часть файла журнала в
+ *        ближайшее время использоваться не будет
+ *
+ * Это актуально и при записи и при чтении файла, так как мы используем только
+ * последовательный доступ к записям и позволяет операционной системе более
+ * эффективно управлять распределёнными процессу страницами памяти.
+ */
+void xlog_fadvise_dont_need (XLog* _xlog);
 
 /**
  * @brief Зафиксировать данные файла журнала на диске
@@ -829,11 +842,14 @@ int xdir_stat (XDir* _xdir, struct stat* _buf);
 /**
  * @brief Открыть файл журнала с заданным @a _lsn для чтения данных
  *
+ * @param[in] _iorl ограничивать ли скорость обмена данными с диском до заданного
+ *                  количества МБайт/сек
+ *
  * @param[out] _scns указатель на массив u64[MAX_SHARDS], в который будут помещены
  *                   соответствующие @a scn шардов из заголовка файла. Если он
  *                   равен NULL, то заголовок просто будет проверен на валидность.
  */
-XLog* xdir_open_for_read (XDir* _xdir, u64 _lsn, u64* _scns);
+XLog* xdir_open_for_read (XDir* _xdir, double _iorl, u64 _lsn, u64* _scns);
 
 /**
  * @brief Открыть файл журнала с заданным @a _lsn для записи данных
@@ -841,12 +857,15 @@ XLog* xdir_open_for_read (XDir* _xdir, u64 _lsn, u64* _scns);
  * Открываться для записи файл может только через каталог, чтобы можно было
  * определить тип файла.
  *
+ * @param[in] _iorl ограничивать ли скорость обмена данными с диском до заданного
+ *                  количества МБайт/сек
+ *
  * @param[in] _scns представляет собой массив u64[MAX_SHARDS], в котором находятся
  *                  @a scn шардов, которые известны на данном инстансе. @a scn
  *                  для неизвестных шардов должен быть установлен в 0. Данный
  *                  массив обязательно должен быть задан
  */
-XLog* xdir_open_for_write (XDir* _xdir, u64 _lsn, const u64* _scns);
+XLog* xdir_open_for_write (XDir* _xdir, double _iorl, u64 _lsn, const u64* _scns);
 
 /**
  * @brief Максимальный @a lsn файла снапшота/журнала в каталоге
@@ -908,7 +927,7 @@ u64 xdir_find_with_lsn (XDir* _xdir, u64 _lsn);
  *
  * FIXME: ещё раз перепроверить логику!!!
  */
-XLog* xdir_find_with_scn (XDir* _xdir, u16 _sid, u64 _scn, u64 _lsn);
+XLog* xdir_find_with_scn (XDir* _xdir, double _iorl, u16 _sid, u64 _scn, u64 _lsn);
 
 /**
  * @brief Найти и открыть для чтения файл журнала, начиная с которого мы можем
@@ -922,7 +941,7 @@ XLog* xdir_find_with_scn (XDir* _xdir, u16 _sid, u64 _scn, u64 _lsn);
  *                 содержащими заданную или более ранние записи. Если не
  *                 задан (0), то просматриваются все доступные файлы
  */
-XLog* xdir_find_with_scns (XDir* _xdir, const u64* _scns, u64 _lsn);
+XLog* xdir_find_with_scns (XDir* _xdir, double _iorl, const u64* _scns, u64 _lsn);
 
 /**
  * @brief Открыть каталог для записи/чтения файлов журналов

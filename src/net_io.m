@@ -1200,6 +1200,7 @@ tcp_server (va_list _ap)
 		// Запускаем обработку событий на сокете входящих соединений
 		//
 		ev_io_init (&state.io, (void *)fiber, fd, EV_READ);
+		ev_set_priority (&state.io, EV_MAXPRI);
 		ev_io_start (&state.io);
 
 		//

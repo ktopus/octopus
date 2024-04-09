@@ -663,7 +663,10 @@ init_snap_with_lsn:(u64)_lsn shard:(u16)_sid ssn:(u64)_ssn
 	// Если задана загрузка определённого снапшота с определённой позиции, то
 	// просто его открываем. Фильтровать будет reader_load
 	//
-	m_xlog = xdir_open_for_read (g_snap_dir, _lsn, NULL);
+	// При загрузке данных всегда учитываем ограничения на скорость обмена
+	// данными с диском
+	//
+	m_xlog = xdir_open_for_read (g_snap_dir, cfg.xlog_io_rate_limit, _lsn, NULL);
 	assert (!m_xlog || (xlog_filetype (m_xlog) == TAG_SNAP));
 	assert (!m_xlog || (xlog_lsn (m_xlog) <= _lsn));
 
@@ -720,7 +723,10 @@ init_wlog_with_lsn:(u64)_lsn shard:(u16)_sid
 	// Здесь файла журнала может не быть (например мы стартуем только с
 	// файла снапшота и файлов журнала ещё нет)
 	//
-	m_xlog = xdir_open_for_read (g_wlog_dir, xdir_find_with_lsn (g_wlog_dir, _lsn + 1), NULL);
+	// При загрузке данных всегда учитываем ограничения на скорость обмена
+	// данными с диском
+	//
+	m_xlog = xdir_open_for_read (g_wlog_dir, cfg.xlog_io_rate_limit, xdir_find_with_lsn (g_wlog_dir, _lsn + 1), NULL);
 	assert (!m_xlog || (xlog_filetype (m_xlog) == TAG_WLOG));
 
 	//
@@ -753,9 +759,13 @@ init_wlog_with_scn:(u64)_scn shard:(u16)_sid
 
 	//
 	// Открываем файл журнала, начиная с которого в журнале могут содержаться
-	// записи, переводящие заданный шард из заданного состояния в другие состояния
+	// записи, переводящие заданный шард из заданного состояния в другие
+	// состояния
 	//
-	m_xlog = xdir_find_with_scn (g_wlog_dir, _sid, _scn, 0);
+	// При загрузке данных всегда учитываем ограничения на скорость обмена
+	// данными с диском
+	//
+	m_xlog = xdir_find_with_scn (g_wlog_dir, cfg.xlog_io_rate_limit, _sid, _scn, 0);
 	assert (!m_xlog || (xlog_filetype (m_xlog) == TAG_WLOG));
 
 	//
@@ -800,7 +810,10 @@ init_wlog_with_scns:(u64*)_scns
 	// Открываем файл журнала, начиная с которого в журнале могут содержаться
 	// записи, переводящие шарды из заданных состояний в другие состояния
 	//
-	m_xlog = xdir_find_with_scns (g_wlog_dir, _scns, 0);
+	// При загрузке данных всегда учитываем ограничения на скорость обмена
+	// данными с диском
+	//
+	m_xlog = xdir_find_with_scns (g_wlog_dir, cfg.xlog_io_rate_limit, _scns, 0);
 	assert (!m_xlog || (xlog_filetype (m_xlog) == TAG_WLOG));
 
 	//
@@ -841,7 +854,7 @@ recv:(ev_tstamp)_timeout
 {
 	//
 	// Паниковать в данном методе нельзя, так как feeder, который будет
-	// использовать для чтения локальных данных это класс, должен отправить
+	// использовать для чтения локальных данных этот класс, должен отправить
 	// что-то вразумительное клиенту, а не просто свалиться
 	//
 
@@ -856,7 +869,27 @@ recv:(ev_tstamp)_timeout
 	// Если есть запись в кэше, то сообщаем, что её можно забрать для обработки
 	//
 	if (m_row_cache)
+	{
+		//
+		// Каждые 1024 записи указываем ОС, что начальный участок файла больше
+		// не нужен и его можно выбросить из памяти
+		//
+		if (cfg.xlog_fadvise_dont_need && (xlog_rows (m_xlog)%1024 == 0))
+			xlog_fadvise_dont_need (m_xlog);
+
 		return reader_local_cache_size (self);
+	}
+
+	//
+	// При чтении записи из файла журнала нас могли прервать на ожидании
+	// при ограничении скорости ввода/вывода и тогда xlog_fetch_row так
+	// же вернёт NULL, поэтому проверяем, что нить не прервана
+	//
+	if (fiber_is_cancelled (fiber))
+	{
+		reader_state_add (self, XLOG_READER_STATE_ABORT);
+		return 0;
+	}
 
 	//
 	// @a lsn снапшота/журнала. Для снапшота здесь - всегда 0, так как сначала
@@ -985,12 +1018,14 @@ recv:(ev_tstamp)_timeout
 			// от следующей за снапшотом записи
 			//
 			if (scn > 0)
-				m_xlog = xdir_find_with_scn (g_wlog_dir, reader_fp_sid (self), scn, reader_lsn (self) + 1);
+				m_xlog = xdir_find_with_scn (g_wlog_dir, cfg.xlog_io_rate_limit, reader_fp_sid (self),
+											 scn, reader_lsn (self) + 1);
 			//
 			// Иначе ищем файл журнала начиная с конца журнала
 			//
 			else
-				m_xlog = xdir_find_with_scn (g_wlog_dir, reader_fp_sid (self), scn, 0);
+				m_xlog = xdir_find_with_scn (g_wlog_dir, cfg.xlog_io_rate_limit, reader_fp_sid (self),
+											 scn, 0);
 		}
 		else
 		{
@@ -1010,12 +1045,14 @@ recv:(ev_tstamp)_timeout
 			// ищем файл журнала начиная от следующей за снапшотом записи
 			//
 			if (i < MAX_SHARDS)
-				m_xlog = xdir_find_with_scns (g_wlog_dir, reader_scns (self), reader_lsn (self) + 1);
+				m_xlog = xdir_find_with_scns (g_wlog_dir, cfg.xlog_io_rate_limit,
+											  reader_scns (self), reader_lsn (self) + 1);
 			//
 			// Иначе ищем файл журнала начиная с конца журнала
 			//
 			else
-				m_xlog = xdir_find_with_scns (g_wlog_dir, reader_scns (self), 0);
+				m_xlog = xdir_find_with_scns (g_wlog_dir, cfg.xlog_io_rate_limit,
+											  reader_scns (self), 0);
 		}
 
 		if (!m_xlog)
@@ -1030,6 +1067,10 @@ recv:(ev_tstamp)_timeout
 		// создаётся (убирается расширение .inprogress) только когда в него
 		// сохранена первая запись с @a lsn файла журнала и данные зафиксированы
 		// на диске
+		//
+		// Поскольку открыт новый файл, то на него не действуют ограничения
+		// на ввод/вывод и проверять прерывание нити не нужно. Это может
+		// быть только ошибка
 		//
 		m_row_cache = xlog_fetch_row (m_xlog);
 		if (!m_row_cache)
@@ -1097,10 +1138,16 @@ recv:(ev_tstamp)_timeout
 		// записи из него не читаются но сохранились более поздние. В этом
 		// случае журнал порушен окончательно и бесповоротно
 		//
-		m_xlog = xdir_open_for_read (g_wlog_dir, reader_lsn (self) + 1, NULL);
+		// Здесь всегда учитываем ограничения на скорость обмена данными с
+		// диском
+		//
+		m_xlog = xdir_open_for_read (g_wlog_dir, cfg.xlog_io_rate_limit, reader_lsn (self) + 1, NULL);
 		if (!m_xlog)
 		{
-			say_error ("%s: xlog file with lsn %"PRIu64" is missed", __func__, reader_lsn (self) + 1);
+			if (!cfg.log_no_volatile)
+				say_error ("%s: xlog file with lsn %"PRIu64" is missed", __func__, reader_lsn (self) + 1);
+			else
+				say_error ("%s: xlog file with lsn --- is missed", __func__);
 			reader_state_add (self, XLOG_READER_STATE_FAIL);
 			return 0;
 		}
@@ -1109,6 +1156,10 @@ recv:(ev_tstamp)_timeout
 		// Хотя бы одна запись в файле журнала должна быть, так как он создаётся
 		// только когда в него сохранена запись с @a lsn, равным @a lsn файла
 		// журнала
+		//
+		// Поскольку открыт новый файл, то на него не действуют ограничения
+		// на ввод/вывод и проверять прерывание нити не нужно. Это может
+		// быть только ошибка
 		//
 		m_row_cache = xlog_fetch_row (m_xlog);
 		if (!m_row_cache)
@@ -1264,7 +1315,10 @@ recv:(ev_tstamp)_timeout
 			// + 1 == @a lsn снапшота + 1, что автоматически приведёт к созданию
 			// файла журнала с таким же начальным @a lsn
 			//
-			m_xlog = xdir_open_for_read (g_wlog_dir, reader_lsn (self) + 1, NULL);
+			// Здесь всегда учитываем ограничения на скорость обмена данными
+			// с диском
+			//
+			m_xlog = xdir_open_for_read (g_wlog_dir, cfg.xlog_io_rate_limit, reader_lsn (self) + 1, NULL);
 			//
 			// Если удалось, то читаем запись из него
 			//
@@ -2599,17 +2653,28 @@ fetch
 										  reply->msg_code, reply->sync);
 
 					//
-					// Если это не версия инстанса
+					// Если это версия инстанса
 					//
-					if (reply->data_len != (sizeof (*reply) - sizeof (struct iproto) + sizeof (m_version)))
-						iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "wrong reply size %"PRIu32, reply->data_len);
+					if (reply->data_len == (sizeof (*reply) - sizeof (struct iproto) + sizeof (m_version)))
+					{
+						//
+						// Читаем версию инстанса. Если нам версия неизвестна, то эта
+						// ошибка будет обнаружена и обработана на следующей итерации
+						// поэтому здесь не заморачиваемся
+						//
+						m_version = read_u32 (&m_rbuf);
+					}
+					//
+					// Любые другие ответы просто пропускаем, так как могут приходить
+					// "хвосты" от предыдущего запроса данных
+					//
+					else
+					{
+						say_debug ("%s: skip reply ..., wait for version", __func__);
 
-					//
-					// Читаем версию инстанса. Если нам версия неизвестна, то эта
-					// ошибка будет обнаружена и обработана на следующей итерации
-					// поэтому здесь не заморачиваемся
-					//
-					m_version = read_u32 (&m_rbuf);
+						read_bytes (&m_rbuf, reply->data_len - (sizeof (*reply) - sizeof (struct iproto)));
+					}
+
 					break;
 				}
 

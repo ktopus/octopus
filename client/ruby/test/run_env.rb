@@ -408,6 +408,7 @@ class RunEnv < TinyRakeEmbed
 			pid_file = "#{PidFile}"
 			slab_alloc_arena = 0.1
 			log_level = 7
+			log_no_volatile = 1
 			log_io_octopus_version = 0
 			primary_port = #@primary_port
 			secondary_port = #@secondary_port
@@ -711,13 +712,16 @@ class RunEnv < TinyRakeEmbed
 	end
 
 	##
-	# Сброс снапшота
+	# Сброс снапшота с ожиданием его создания
 	#
 	def snapshot
 		raise "no server running" unless @pid
-		sleep 0.5
 
+		snapcount = Dir.glob("*.snap").count
 		Process.kill('USR1', @pid)
+		wait_for "wait for snapshot" do
+			Dir.glob("*.snap").count > snapcount
+		end
 	end
 
 	##

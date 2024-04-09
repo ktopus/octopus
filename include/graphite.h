@@ -1,6 +1,6 @@
 /**
  * @file
- * @brief Реализация подсистемы отправки данных в Графит
+ * @brief Подсистема отправки данных в Графит
  * @author Yuriy Vostrikov
  * @author Sergey N. Yatskevich <syatskevich@mail.ru>
  *

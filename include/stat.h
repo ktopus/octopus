@@ -15,6 +15,7 @@
 
 #include <cfg/defs.h>
 #include <tbuf.h>
+#include <palloc.h>
 #include <octopus_ev.h>
 
 /**
@@ -28,9 +29,15 @@ void stat_init (void);
 struct stat_name;
 
 /**
- * @brief Создать имя в свободной памяти
+ * @brief Создать имя в заданном пуле памяти
+ *
+ * Если пул памяти не задан, то имя создаётся в свободной памяти и требует
+ * последующего удаления с помощью free.
+ *
+ * Параметр @a _hsh следует задавать равным 0, тогда хэш будет рассчитан
+ * при создании переменной.
  */
-const struct stat_name* stat_malloc_name (const char* _name, int _len);
+const struct stat_name* stat_name_alloc (u64 _hsh, const char* _name, int _len, struct palloc_pool* _pool);
 
 /**
  * @brief Пользовательская функция занесения статистических данных в заданный
