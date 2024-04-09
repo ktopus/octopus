@@ -48,10 +48,16 @@ const struct stat_name* stat_name_alloc (u64 _hsh, const char* _name, int _len, 
  * @param[inout] _data пользовательские данные, которые были зарегистрированы
  *                     при создании блока переменных
  */
-typedef void (*stat_callback) (int _base, void* _data);
+typedef void (*stat_cb) (int _base, void* _data);
 
 #if CFG_lua_path
-void stat_lua_callback (int _base, void* _data);
+/**
+ * @brief Функция, которая задаёт обратный вызов для передачи его в LUA-код
+ *
+ * В LUA-коде (см. src-lua/stat.lua) реализована возможность регистирировать
+ * блоки статистики и работать с ними так же, как это делается из C-кода.
+ */
+void stat_lua_cb (int _base, void* _data);
 #endif
 
 /**
@@ -92,13 +98,13 @@ void stat_lua_callback (int _base, void* _data);
  * Объединение переменных разных блоков не выполняется. Уникальность имён
  * блоков не контролируется.
  */
-int stat_register_any (char const* _bname, stat_callback _cb, void* _cbdata, char const* const* _vnames, size_t _vcount);
+int stat_register_any (char const* _bname, stat_cb _cb, void* _cbdata, char const* const* _vnames, size_t _vcount);
 
 /**
  * @brief Обёртка для упрощённого создания блока, в котором используется только
  *        пользовательская функция и динамические переменные
  */
-int stat_register_callback (const char* _bname, stat_callback _cb, void* _cbdata);
+int stat_register_callback (const char* _bname, stat_cb _cb, void* _cbdata);
 
 /**
  * @brief Обёртка для упрощённого создания блока, в котором используются только

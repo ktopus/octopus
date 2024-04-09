@@ -497,7 +497,7 @@ struct stat_base
 	 * и в ней можно занести в динамические или статические переменные любую
 	 * необходимую информацию.
 	 */
-	stat_callback cb;
+	stat_cb cb;
 
 	/**
 	 * @brief Пользовательские данные для вызова пользовательской функции
@@ -1170,7 +1170,7 @@ stat_info (struct tbuf* _out, u8 _ind, u8 _fmt, const char* _pfx)
 }
 
 int
-stat_register_any (char const* _bname, stat_callback _cb, void* _cbdata,
+stat_register_any (char const* _bname, stat_cb _cb, void* _cbdata,
 				   char const* const* _vnames, size_t _vcount)
 {
 	assert (_bname);
@@ -1356,7 +1356,7 @@ stat_unregister (int _base)
 }
 
 int
-stat_register_callback (const char* _bname, stat_callback _cb, void* _cbdata)
+stat_register_callback (const char* _bname, stat_cb _cb, void* _cbdata)
 {
 	return stat_register_any (_bname, _cb, _cbdata, NULL, 0);
 }
@@ -1616,11 +1616,11 @@ stat_collect_double (int _base, int _name, double _value)
 
 #if CFG_lua_path
 void
-stat_lua_callback (int _base, void* _data _unused_)
+stat_lua_cb (int _base, void* _data _unused_)
 {
 	//
-	// Вызываем LUA-функцию stat._report для записи данных в блок переменных
-	// с передачей её параметра @a _base
+	// Вызываем LUA-функцию stat.__get_current__ для записи данных в блок
+	// переменных с передачей её параметра @a _base
 	//
 	lua_State* L = fiber->L;
 	int top = lua_gettop (L);
