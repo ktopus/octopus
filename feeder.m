@@ -750,6 +750,9 @@ static const char* spawn_msg = "feeder/spawn";
 
 /**
  * @brief Нить запуска feeder'ов в дочерних процессах
+ *
+ * Поскольку используемая процедура spawn_child сериализует обращение к
+ * процессу-шаблону то запускать множество нитей здесь нет смысла.
  */
 static void
 feeder_spawn_fb (va_list _ap _unused_)
@@ -815,8 +818,9 @@ feeder_spawn_fb (va_list _ap _unused_)
 		read_bytes (g_feeder_spawn_queue, sizeof (int));
 
 		//
-		// Если процесс-обработчик успешно запущен, то свою сторону переданной нам
-		// для взаимодействия с ним пары сокетов можно закрывать
+		// Если процесс-обработчик успешно запущен, то вешаем на сокет общения
+		// с дочерним процессом монитор его наличия, который закроет сокет как
+		// только закроется дочерний процесс
 		//
 		if (child.pid > 0)
 		{
@@ -850,7 +854,8 @@ feeder_spawn_worker (int _cfd)
 	//
 	tbuf_append (g_feeder_spawn_queue, &_cfd, sizeof (_cfd));
 	//
-	// Если это первый сокет в очереди, то сбрасываем нить с ожидания
+	// Если это первый сокет в очереди, то сбрасываем нить запуска feeder'ов
+	// с ожидания
 	//
 	if (tbuf_len (g_feeder_spawn_queue) == sizeof (_cfd))
 		resume (g_feeder_spawn_fb, (void*)spawn_msg);
@@ -883,7 +888,7 @@ feeder_init (void)
 
 	//
 	// Если feeder'ы будут запускаться в отдельных процессах, то стартуем
-	// нить запуска
+	// нить их запуска
 	//
 	if (cfg.wal_feeder_spawn != 0)
 		fiber_create ("feeder/spawner", feeder_spawn_fb);
