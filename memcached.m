@@ -19,6 +19,7 @@
 #include <pickle.h>
 #include <salloc.h>
 #include <stat.h>
+#include <util.h>
 #include <octopus_ev.h>
 
 #include <third_party/crc32.h>
