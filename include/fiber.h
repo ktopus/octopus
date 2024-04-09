@@ -687,7 +687,6 @@ struct rwlock
 	do                                            \
 	{                                             \
 		struct rwlock* __rw_lock_0 = (__rw_lock); \
-												  \
 		__rw_lock_0->writer = nil;                \
 		__rw_lock_0->readers = 0;                 \
 		TAILQ_INIT (&__rw_lock_0->waiters);       \
