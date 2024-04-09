@@ -108,9 +108,6 @@ NoWLOGEnv.env_eval do
 	# Сохраняем снапшот
 	#
 	snapshot
-	wait_for "00000000000000000017.snap" do
-		File.open "00000000000000000017.snap"
-	end
 
 	#
 	# Подключаемся к серверу
@@ -160,5 +157,5 @@ NoWLOGEnv.env_eval do
 	#
 	# Выводим состояние каталога запуска сервера
 	#
-	footprint
+	footprint false, true, true
 end

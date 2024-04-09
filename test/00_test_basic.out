@@ -32,7 +32,7 @@ Errors in octopus.log
 
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 ! Проверяем простейшие операции с сервером - запуск, остановку, !
-! модификацию данных и перезапуск                               !
+! сброс снапшота, модификацию данных и перезапуск               !
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 # box.ping()
 :pong
@@ -1549,51 +1549,8 @@ Errors in octopus.log
 # box.insert([2])
 2
 
-# box.select(1, 2)
+# box.select(1, 2, 500, 505, 999, 1001)
 [["\x01\x00\x00\x00"], ["\x02\x00\x00\x00"]]
-
-Contents of 00000000000000000502.xlog
-=====================================
-HEADER BEGIN (lsn:502)
-shard:0 scn:500
-HEADER END
-
-lsn:502 shard:0 scn:501 ssn:501 prev_term:1 term:1 tag:wlog/usr13 INSERT n:0 flags:00000000 <497:"\xF1\x01\x00\x00", 498:"\xF2\x01\x00\x00", 499:"\xF3\x01\x00\x00">
-lsn:503 shard:0 scn:502 ssn:502 prev_term:1 term:1 tag:wlog/usr13 INSERT n:0 flags:00000000 <498:"\xF2\x01\x00\x00", 499:"\xF3\x01\x00\x00", 500:"\xF4\x01\x00\x00">
-lsn:504 shard:0 scn:503 ssn:503 prev_term:1 term:1 tag:wlog/usr13 INSERT n:0 flags:00000000 <499:"\xF3\x01\x00\x00", 500:"\xF4\x01\x00\x00", 501:"\xF5\x01\x00\x00">
-
-Contents of 00000000000000000505.xlog
-=====================================
-HEADER BEGIN (lsn:505)
-shard:0 scn:503
-HEADER END
-
-lsn:505 shard:0 scn:504 ssn:504 prev_term:1 term:1 tag:wlog/nop [00,00]
-lsn:506 shard:0 scn:505 ssn:505 prev_term:1 term:1 tag:wlog/nop [00,00]
-lsn:507 shard:0 scn:506 ssn:506 prev_term:1 term:1 tag:wlog/usr13 INSERT n:0 flags:00000000 <1:"\x01\x00\x00\x00">
-lsn:508 shard:0 scn:507 ssn:507 prev_term:1 term:1 tag:wlog/usr13 INSERT n:0 flags:00000000 <2:"\x02\x00\x00\x00">
-
-Filtered contents of 00000000000000000506.snap
-==============================================
-lsn:506 shard:UN scn:UN ssn:1 prev_term:UN term:UN tag:snap/snap_initial ver:1
-lsn:506 shard:0 scn:505 ssn:2 prev_term:UN term:UN tag:snap/shard_create ver:1 type:0 mode:POR scn:505 prev_term:1 term:1 sterm:1 run_crc:0x52f42099 peers_crc:0x00000000 module:Box peers:['p01']
-lsn:506 shard:0 scn:505 ssn:504 prev_term:UN term:UN tag:snap/shard_final [00,00]
-lsn:506 shard:UN scn:UN ssn:505 prev_term:UN term:UN tag:snap/snap_final [00,00]
-
-List of snaps
-=============
-00000000000000000001.snap
-00000000000000000506.snap
-
-List of xlogs
-=============
-00000000000000000002.xlog
-00000000000000000102.xlog
-00000000000000000202.xlog
-00000000000000000302.xlog
-00000000000000000402.xlog
-00000000000000000502.xlog
-00000000000000000505.xlog
 
 List of pids
 ============

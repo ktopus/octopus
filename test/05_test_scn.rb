@@ -5,12 +5,15 @@ $: << File.dirname($0) + '/lib'
 require 'run_env_box'
 
 ##
-# Переопределяем в конфигурации сервера число записей на журнал
+# Переопределяем в конфигурации сервера число записей на журнал и практически
+# отключаем генерацию NOP HB, чтобы они не мешались
 #
 class Env < RunEnvBox
 	def config
 		super + <<~EOD
-			rows_per_wal=10
+			rows_per_wal = 10
+			nop_hb_delay = 3600
+			xlog_remote_timeout = 7200
 		EOD
 	end
 end

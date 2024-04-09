@@ -6,13 +6,16 @@ require 'run_env_box'
 
 ##
 # Уменьшаем время генерации контрольных сумм и увеличиваем количество
-# записей на журнал, чтобы всё писалось в один файл
+# записей на журнал, чтобы всё писалось в один файл. Так же практически
+# отключаем генерацию NOP HB, чтобы они не мешались
 #
 class BoxEnv < RunEnvBox
 	def config
 		super + <<~EOD
 			run_crc_delay = 0.5
-			rows_per_wal = 1000000
+			rows_per_wal  = 1000000
+			nop_hb_delay  = 3600
+			xlog_remote_timeout = 7200
 		EOD
 	end
 end

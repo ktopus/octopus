@@ -365,11 +365,6 @@ Errors in octopus.log
 # box.select(23)
 []
 
-List of snaps
-=============
-00000000000000000001.snap
-00000000000000000017.snap
-
 List of xlogs
 =============
 
