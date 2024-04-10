@@ -5532,6 +5532,8 @@ memcached_config_reload (struct octopus_cfg* _old _unused_, struct octopus_cfg* 
 static void
 memcached_init_finalize (struct iproto_service* _primary, struct iproto_service* _secondary, void* _data _unused_)
 {
+	say_info ("%s: %s start initialization ...", __func__, g_module_name);
+
 	//
 	// Регистрируем собственные @a iproto обработчики для команд
 	//
@@ -5568,8 +5570,6 @@ memcached_init_finalize (struct iproto_service* _primary, struct iproto_service*
 static void
 memcached_init ()
 {
-	say_info ("%s: %s start initialization ...", __func__, g_module_name);
-
 	//
 	// Инициализируем контекст памяти, в котором будут распределяться
 	// буфера для нитей взаимодействия с клиентами по протоколу Memcached
