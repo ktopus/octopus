@@ -230,10 +230,15 @@ static SLIST_HEAD(, Fiber) g_nop_hb_workers = SLIST_HEAD_INITIALIZER (g_nop_hb_w
 static int g_nop_hb_workers_count = 0;
 
 /**
+ * @brief Синхронизатор нити генерации NOP сообщений и нитей их записи в журнал
+ */
+static struct mbox_void_ptr g_nop_hb_workers_mbox = MBOX_INITIALIZER (g_nop_hb_workers_mbox);
+
+/**
  * @brief Управление задачей рассылки UDP-уведомлений от лидеров шардов другим
  *        инстансам
  */
-static struct mbox_void_ptr g_notify_mbox;
+static struct mbox_void_ptr g_notify_mbox = MBOX_INITIALIZER (g_notify_mbox);
 
 /**
  * @name Сервисы для приёма @a iproto запросов
@@ -1980,6 +1985,17 @@ static void
 rcvr_nop_hb_worker (va_list _ap _unused_)
 {
 	//
+	// Счётчик свободных обработчиков
+	//
+	static int g_nop_hb_free_workers_count = 0;
+
+	//
+	// Сообщение - "заглушка". Нужно только для того, чтобы использовать
+	// мультибокс в качестве сигнального объекта
+	//
+	static struct msg_void_ptr dummy_msg;
+
+	//
 	// Нить записи NOP HB присоединяется к глобальному пулу
 	//
 	assert (g_nop_hb_workers_count >= 0);
@@ -2010,10 +2026,17 @@ rcvr_nop_hb_worker (va_list _ap _unused_)
 		ev_timer_start (&timeout);
 
 		//
-		// Добавляем себя в начало глобального списка свободных нитей
+		// Добавляем себя в начало глобального списка свободных нитей и
+		// сообщаем, что есть свободная нить
 		//
 		assert (!fiber->worker_link.sle_next);
 		SLIST_INSERT_HEAD (&g_nop_hb_workers, fiber, worker_link);
+		//
+		// Если это первый свободный обработчик, то помещаем соответствующее
+		// сообщение в очередь сигнального объекта
+		//
+		if (g_nop_hb_free_workers_count++ == 0)
+			mbox_put (&g_nop_hb_workers_mbox, &dummy_msg, link);
 
 		//
 		// Ждём сигнала об истечении времени простоя или задания на обработку
@@ -2023,8 +2046,11 @@ rcvr_nop_hb_worker (va_list _ap _unused_)
 		assert (w && ((fiber == SLIST_FIRST (&g_nop_hb_workers)) || (w == &timeout)));
 
 		//
-		// Удаляем себя из списка свободных нитей
+		// Удаляем себя из списка свободных нитей. Последний свободный так же
+		// чистит очередь сигнального объекта
 		//
+		if (--g_nop_hb_free_workers_count == 0)
+			mbox_get (&g_nop_hb_workers_mbox, link);
 		SLIST_REMOVE (&g_nop_hb_workers, fiber, Fiber, worker_link);
 		fiber->worker_link.sle_next = NULL;
 
@@ -2093,13 +2119,6 @@ rcvr_nop_hb_get_worker ()
 		// То, что мы её запустили не означает, что её и будем использовать.
 		// Использовать будем первую свободную из списка
 		//
-		// Для режима DUMMY журнала, который реально не делает сохранения
-		// записей в журнал и всегда работает только синхронно, это не самое
-		// оптимальное решение. Однако поскольку режим DUMMY журнала в бою
-		// используется редко, то я решил не городить огород ради копеечного
-		// выигрыша и сделать общую реализацию. Для DUMMY журнала будет
-		// работать и так тоже
-		//
 		if (g_nop_hb_workers_count < MAX (1, cfg.wal_writer_inbox_size))
 		{
 			//
@@ -2112,16 +2131,18 @@ rcvr_nop_hb_get_worker ()
 
 		//
 		// Если свободных нитей нет и запущены все возможные, то придётся
-		// подождать пока кто-то освободится. Проверку выполняем в конце
-		// каждого цикла обработки событий
+		// подождать пока кто-то не освободится
 		//
 		else
 		{
-			if (fiber_idle () < 0)
-				break;
+			mbox_wait (&g_nop_hb_workers_mbox);
+			assert (!fiber_is_cancelled (fiber));
 		}
 	}
 
+	//
+	// Возвращаем свободную нить
+	//
 	return f;
 }
 
@@ -3778,12 +3799,7 @@ rcvr_run_final (va_list _ap)
 		//       нитями для ожидания каких-то событий, что будет приводить к
 		//       параллельному запуску других функций пост-инициализации
 		//
-		// Переводим себя в режим ожидания с помощью fiber_sleep, а не fiber_idle,
-		// чтобы ev_run не висел на ожидании событий, которых пока может не быть.
-		// fiber_sleep заставляет ev_run продолжить работу не позднее заданного
-		// времени после завершения инициализации модулей
-		//
-		if (fiber_sleep (BACKEND_MINTIME) < 0)
+		if (fiber_idle () < 0)
 			panic ("%s: initialization cancelled", __func__);
 
 		//
@@ -4447,7 +4463,6 @@ rcvr_init (void)
 	//
 	// Инициализируем глобальные переменные
 	//
-	mbox_init (&g_notify_mbox);
 	ev_init (&g_snapshot_timer, (void*)rcvr_pending_snapshot_run);
 
 	//

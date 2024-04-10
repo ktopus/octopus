@@ -41,6 +41,11 @@ static SLIST_HEAD(, Fiber) g_slocker_workers = SLIST_HEAD_INITIALIZER (g_slocker
 static int g_slocker_workers_count = 0;
 
 /**
+ * @brief Синхронизатор обработчиков и нитей загрузки записей
+ */
+static struct mbox_void_ptr g_slocker_workers_mbox = MBOX_INITIALIZER (g_slocker_workers_mbox);
+
+/**
  * @brief Параметры вызова обработчика
  */
 struct SLWArgs
@@ -74,6 +79,17 @@ struct SLWArgs
 static void
 slocker_worker (va_list _ap _unused_)
 {
+	//
+	// Счётчик свободных обработчиков
+	//
+	static int g_slocker_free_workers_count = 0;
+
+	//
+	// Сообщение - "заглушка". Нужно только для того, чтобы использовать
+	// мультибокс в качестве сигнального объекта
+	//
+	static struct msg_void_ptr dummy_msg;
+
 	//
 	// Обработчик присоединяется к глобальному пулу обработчиков
 	//
@@ -109,6 +125,12 @@ slocker_worker (va_list _ap _unused_)
 		//
 		assert (!fiber->worker_link.sle_next);
 		SLIST_INSERT_HEAD (&g_slocker_workers, fiber, worker_link);
+		//
+		// Если это первый свободный обработчик, то помещаем соответствующее
+		// сообщение в очередь сигнального объекта
+		//
+		if (g_slocker_free_workers_count++ == 0)
+			mbox_put (&g_slocker_workers_mbox, &dummy_msg, link);
 
 		//
 		// Ждём сигнала об истечении времени простоя или задания на обработку
@@ -123,8 +145,11 @@ slocker_worker (va_list _ap _unused_)
 		// таймеру не являясь первым обработчиком в списке. Впрочем данная
 		// функция реализована так, что в наиболее частом случае передачи
 		// записи для обработки, удаляться будет обработчик из начала списка
-		// с максимальной эффективностью)
+		// с максимальной эффективностью). Последний свободный так же
+		// чистит очередь сигнального объекта
 		//
+		if (--g_slocker_free_workers_count == 0)
+			mbox_get (&g_slocker_workers_mbox, link);
 		SLIST_REMOVE (&g_slocker_workers, fiber, Fiber, worker_link);
 		fiber->worker_link.sle_next = NULL;
 
@@ -272,13 +297,6 @@ slocker_get_worker (id<XLogReaderState> _source)
 		// ещё один. То, что мы его запустили не означает, что его и будем
 		// использовать. Использовать будем первый свободный из списка
 		//
-		// Для режима DUMMY журнала, который реально не делает сохранения
-		// записей в журнал и всегда работает только синхронно, это не самое
-		// оптимальное решение. Однако поскольку режим DUMMY журнала в бою
-		// используется редко, то я решил не городить огород ради копеечного
-		// выигрыша и сделать общую реализацию. Для DUMMY журнала будет
-		// работать и так тоже
-		//
 		if (g_slocker_workers_count < MAX (1, cfg.wal_writer_inbox_size))
 		{
 			//
@@ -291,12 +309,12 @@ slocker_get_worker (id<XLogReaderState> _source)
 
 		//
 		// Если свободных обработчиков нет и запущены все возможные, то
-		// придётся подождать пока кто-то освободится. Проверку выполняем
-		// в конце каждого цикла обработки событий
+		// придётся подождать пока кто-то освободится
 		//
 		else
 		{
-			if (fiber_idle () < 0)
+			mbox_wait (&g_slocker_workers_mbox);
+			if (fiber_is_cancelled (fiber))
 				break;
 		}
 	}
@@ -350,9 +368,10 @@ slocker_recover_row (u16 _sid, const struct row_v14* _row, id<XLogReaderState> _
 		{
 			//
 			// Если ожидание явно прервано, то возвращаем признак остановки
-			// загрузки
+			// загрузки. Здесь нельзя использовать fiber_idle, так как это
+			// загрузит процессор на 100%
 			//
-			if (fiber_idle () < 0)
+			if (fiber_sleep (0.1) < 0)
 				return NULL;
 		}
 	}

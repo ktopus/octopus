@@ -2,36 +2,48 @@
 # CORE
 #
 
+#
 # username to switch to
-username=NULL, ro
+#
+username = NULL, ro
 
+#
 # timeout in minutes after which coredumps are enabled
 # setting to 0 disables saving coredumps completly
-coredump=0.0, ro
+#
+coredump = 0.0, ro
 
+#
 # Mask of avaliable CPU's for main and workers processes run (string, NULL
 # means that all CPU's avaliable)
 #
 # example: "11110000000000000000000000000000"
-sched_affinity=NULL, ro
+#
+sched_affinity = NULL, ro
 
+#
 # Mask of avaliable CPU's for snapshot process run (string, NULL means
-# that all CPU's avaliable)
+# that all CPU's are avaliable)
 #
 # example: "00001000000000000000000000000000"
-snapper_sched_affinity=NULL
+#
+snapper_sched_affinity = NULL
 
+#
 # Main process priority
 # changes in range -20 -> 19
 # in top, ps etc you will see value = 20 + proc_priority
 # 0 value does not change priority
-proc_priority=0,ro
+#
+proc_priority = 0, ro
 
+#
 # Snapshot process priority
 # changes in range -20 -> 19
 # in top, ps etc you will see value = 20 + snapper_proc_priority.
 # 0 value does not change priority
-snapper_proc_priority=0
+#
+snapper_proc_priority = 0
 
 #
 # Уровень логирования: ERROR = 1, CRIT = 2, WARN = 3, INFO = 4(default),
@@ -47,28 +59,42 @@ log_level = 4
 #
 log_no_volatile = 0
 
+#
 # Size of slab arena in GiBs
-slab_alloc_arena=1.0, ro
+#
+slab_alloc_arena = 1.0, ro
+#
 # Size of minimal allocation unit
-slab_alloc_minimal=53, ro
+#
+slab_alloc_minimal = 53, ro
+#
 # Growth factor, each subsecuent unit size is factor * prev unit size
-slab_alloc_factor=1.7325, ro
-slab_alloc_slab_power=22, ro
+#
+slab_alloc_factor = 1.7325, ro
+slab_alloc_slab_power = 22, ro
 
+#
 # working directory (daemon will chdir(2) to it)
-work_dir=NULL, ro
+#
+work_dir = NULL, ro
 
+#
 # name of pid file
-pid_file="octopus.pid", ro
+#
+pid_file = "octopus.pid", ro
 
+#
 # logger command will be executed via /bin/sh -c {}
 # example: 'exec cronolog /var/log/taranul/%Y-%m/%Y-%m-%d/octopus.log'
 # example: 'exec extra/logger.pl /var/log/taranul/octopus.log'
 # when logger is not configured all logging going to STDERR
-logger=NULL, ro
+#
+logger = NULL, ro
 
+#
 # make logging nonblocking, this potentially can loss some logging data
-logger_nonblock=0, ro
+#
+logger_nonblock = 0, ro
 
 #
 # Задержка между итерациями обработки событий
@@ -109,30 +135,44 @@ stat_collect_delay = 0.1
 #
 stat_collect_interval = 5.0, ro
 
+#
 # size of listen backlog
-backlog=1024, ro
+#
+backlog = 1024, ro
 
+#
 # net_io tunables
+#
 output_low_watermark = 262144
 output_high_watermark = 524288
 input_buffer_size = 32768
 input_high_watermark = 26214
 input_low_watermark = 4096
 
+#
 # custom proc title is appended after normal
+#
 custom_proc_title = NULL, ro
 
-# explicit seed for testing purposes. Should be hex string for at most 16 bytes non-zero binary.
+#
+# explicit seed for testing purposes. Should be hex string for at most 16 bytes
+# non-zero binary
+#
 seed = NULL, ro
 
+#
 # issue warning if running all pending events took longer
+#
 warn_loop_time = 0.2, rw
 
-# lock all of the calling process's virtual address space into RAM, preventing that memory from being paged to the swap area.
+#
+# lock all of the calling process's virtual address space into RAM, preventing
+# that memory from being paged to the swap area.
 # need to allow to lock enough memory for octopus user
 # create /etc/security/limits.d/octopus.conf with content:
 # octopus    soft    memlock  unlimited
 # octopus    hard    memlock  unlimited
 # in systemd could be changed in /etc/systemd/user/octopus.conf value DefaultLimitMEMLOCK=
 # check limit for current user: ulimit -l
+#
 mlock = 0, rw
