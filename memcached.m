@@ -1792,7 +1792,7 @@ static id<Executor> memcached_create (id<Shard> _shard);
 // Гарантируем инициализацию модулей конфигурации и Recovery до данного
 // модуля
 //
-static const char* g_module_depend_on[] = {"onlineconf", "recovery", NULL};
+static const char* g_module_depend_on[] = {"?onlineconf", "recovery", NULL};
 static struct tnt_module g_memcached_module =
 {
 	.name          = g_module_name,
