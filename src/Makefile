@@ -40,7 +40,6 @@ endif
 $(obj): XCFLAGS += -DOCTOPUS
 
 src/octopus.o: octopus_version.h
-src/octopus.o: XCFLAGS += -DPRIMARY_MOD='"$(primary_module)"'
 
 # no warns at all: it complains even with -Wall
 no-extra-warns += src/octopus_ev.o

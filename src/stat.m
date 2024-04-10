@@ -1647,10 +1647,12 @@ stat_init ()
 	//
 	if (cfg.stat_collect_blocks < 10)
 		panic ("%s: stat_collect_block can't be less than 10", __func__);
-	if ((cfg.stat_collect_delay < 0.1) || (cfg.stat_collect_delay > 1.0))
-		panic ("%s: stat_collect_delay can't be less than 0.1 second or greate than 1 second", __func__);
+	if ((cfg.stat_collect_delay < BACKEND_MINTIME) || (cfg.stat_collect_delay > 1.0))
+		panic ("%s: stat_collect_delay can't be less than %0.3f second or greate than 1 second",
+			   __func__, BACKEND_MINTIME);
 	if (cfg.stat_collect_interval < 1.0 || (cfg.stat_collect_interval > 60.0))
-		panic ("%s: stat_collect_interval can't be less than 1 second or greatet than 60 seconds", __func__);
+		panic ("%s: stat_collect_interval can't be less than 1 second or greatet than 60 seconds",
+			   __func__);
 
 	//
 	// Запускаем обработку статистики с начальной задержкой stat_collect_interval

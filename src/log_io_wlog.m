@@ -101,7 +101,7 @@ _wlog_prepare (_WLog* _wlog)
 	// с диском чтобы они писались с максимально возможной скоростью
 	//
 	if (!_wlog->m_xlog)
-		_wlog->m_xlog = xdir_open_for_write (g_wlog_dir, 0, _wlog->m_state->lsn + 1, _wlog->m_state->scns);
+		_wlog->m_xlog = xdir_open_for_write (g_wlog_dir, cfg.wlog_io_rate_limit, _wlog->m_state->lsn + 1, _wlog->m_state->scns);
 
 	//
 	// Если журнал не удалось открыть
@@ -1714,12 +1714,11 @@ wlog_create (const struct wlog_state* _state)
 // Определение модуля ради гарантии запуска процесса spawner и загрузки
 // модуля управления конфигурацией до запуска журнала
 //
-static const char  g_module_name[] = "wlog";
-static const char* g_module_depend_on[] = {"spawner", "onlineconf", NULL};
+static const char* g_module_depend_on[] = {"?onlineconf", "spawner", NULL};
 static struct tnt_module g_module_wlog =
 {
-	.name          = g_module_name,
-	.depend_on     = g_module_depend_on
+	.name      = "wlog",
+	.depend_on = g_module_depend_on
 };
 
 register_module (g_module_wlog)

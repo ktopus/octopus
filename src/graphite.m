@@ -342,9 +342,10 @@ graphite_init ()
 	ev_periodic_start (&g_version);
 }
 
+static const char* g_module_depend_on[] = {"?onlineconf", NULL};
 static struct tnt_module g_graphite_module =
 {
-	.name          = "graphite",
+	.depend_on     = g_module_depend_on,
 	.init          = graphite_init,
 	.reload_config = graphite_reload
 };

@@ -79,7 +79,6 @@
 
 u64 seed[2];
 struct tnt_module* g_modules_head;
-struct tnt_module* g_current_module;
 
 #define DEFAULT_CFG_FILENAME "octopus.cfg"
 const char *cfg_filename = DEFAULT_CFG_FILENAME;
@@ -102,12 +101,8 @@ void out_warning(int v, char *format, ...);
  * @brief Счётчик вызовов zero_io_collect_interval, чтобы гарантировать,
  *        что обратная установка интервала обработки событий была выполнена
  *        только при последнем вызове unzero_io_collect_interval
- *
- * Начальное значение равно 1, так как по умолчанию в libev данное значение
- * установлено в 0 и для его установки в значение из конфигурации нужно
- * вызвать unzero_io_collect_interval.
  */
-static __thread int g_io_collect_zeroers = 1;
+static __thread int g_io_collect_zeroers = 0;
 
 void
 zero_io_collect_interval ()
@@ -316,8 +311,7 @@ reload_cfg(void)
 struct tnt_module*
 module (const char* _name)
 {
-	if (_name == NULL)
-		_name = PRIMARY_MOD;
+	assert (_name);
 
 	foreach_module (m)
 	{
@@ -336,62 +330,106 @@ module_init (struct tnt_module* _mod)
 {
 	assert (_mod);
 
-	int i;
+	//
+	// Пропускаем уже инициализированные модули
+	//
 	if (_mod->_state == TNT_MODULE_INITED)
 		return;
 
-	if (_mod->_state == TNT_MODULE_INPROGRESS) {
-		say_error("Circular module dependency detected on module %s", _mod->name);
-	}
+	//
+	// Ошибка. Повторная попытка инициализировать модуль, который уже
+	// находится в процессе инициализации
+	//
+	if (_mod->_state == TNT_MODULE_INPROGRESS)
+		say_error ("%s: circular module dependency detected on module %s",
+				   __func__, _mod->name);
 
+	//
+	// Начата инициализация модуля
+	//
+	say_debug ("%s: initialize module '%s' ...", __func__, _mod->name ?: "");
 	_mod->_state = TNT_MODULE_INPROGRESS;
 
-	if (_mod->name) {
-		foreach_module (m) {
+	//
+	// Инициализация всех модулей, в списках @a init_before которых указан
+	// данный модуль
+	//
+	if (_mod->name)
+	{
+		foreach_module (m)
+		{
 			if (!m->init_before)
 				continue;
-			for (i = 0; m->init_before[i]; i++) {
-				if (strcmp(m->init_before[i], _mod->name) == 0) {
-					module_init(m);
-				}
+
+			for (int i = 0; m->init_before[i]; ++i)
+			{
+				if (strcasecmp (m->init_before[i], _mod->name) == 0)
+					module_init (m);
 			}
 		}
 	}
 
-	if (_mod->depend_on) {
-		for (i = 0; _mod->depend_on[i]; i++) {
-			struct tnt_module *dep = NULL;
-			/* if dependency is "?module_name"
-			 * then "module_name" is not critical dependency */
-			if (_mod->depend_on[i][0] == '?') {
-				dep = module(_mod->depend_on[i] + 1);
-				if (!dep) {
-					say_warn("dependency module '%s' not registered",
-						 _mod->depend_on[i]+1);
-					continue;
-				}
-			} else {
-				dep = module(_mod->depend_on[i]);
-				if (!dep) {
-					panic("dependency module '%s' not registered",
-						  _mod->depend_on[i]);
-				}
+	//
+	// Инициализация всех модулей, который должны быть инициализированы
+	// перед данным модулем
+	//
+	if (_mod->depend_on)
+	{
+		for (int i = 0; _mod->depend_on[i]; ++i)
+		{
+			//
+			// Имя модуля в списке зависимостей может начинаться с '?'
+			//
+			struct tnt_module* dep = NULL;
+			if (_mod->depend_on[i][0] == '?')
+				dep = module (_mod->depend_on[i] + 1);
+			else
+				dep = module (_mod->depend_on[i]);
+
+			//
+			// Если модуля нет
+			//
+			if (!dep)
+			{
+				//
+				// Если имя модуля в списке зависимостей начинается с '?', то
+				// зависимость не критическая и данный модуль может отсутствовать
+				// в скомилированном бинарнике
+				//
+				if (_mod->depend_on[i][0] == '?')
+					say_warn ("%s: dependency module '%s' not registered",
+							  __func__, _mod->depend_on[i] + 1);
+				else
+					panic ("%s: dependency module '%s' not registered",
+						   __func__, _mod->depend_on[i]);
+				continue;
 			}
-			module_init(dep);
+
+			//
+			// Инициализируем модуль, от которого зависит данный
+			//
+			module_init (dep);
 		}
 	}
 
+	//
+	// Если есть, то запускаем инициализацию заданного модуля
+	//
 	if (_mod->init)
-		_mod->init();
+		_mod->init ();
 
+	//
+	// Инициализация модуля завершена
+	//
 	_mod->_state = TNT_MODULE_INITED;
+	say_debug ("%s: initialize module '%s' done", __func__, _mod->name ?: "");
 }
 
 void
-register_module_(struct tnt_module *m)
+register_module_ (struct tnt_module* _m)
 {
-		m->next = g_modules_head;
-		g_modules_head = m;
+	_m->next = g_modules_head;
+	g_modules_head = _m;
 }
 
 const char *
@@ -945,8 +983,7 @@ octopus(int argc, char **argv)
 	{
 		/* this either gets overriden it feeder don't fork
 		   or stays forever in the child */
-		g_current_module = module ("feeder");
-		module_init (g_current_module);
+		module_init (module ("feeder"));
 	}
 #if CFG_wal_feeder_standalone
 	if (cfg.wal_feeder_standalone)
@@ -976,8 +1013,6 @@ octopus(int argc, char **argv)
 
 	@try
 	{
-		g_current_module = module (NULL); /* primary */
-		module_init (g_current_module);
 		foreach_module (m)
 			module_init (m);
 	}
@@ -1004,6 +1039,7 @@ run_loop:
 	//
 	// Устанавливаем начальную задержку цикла обработки событий
 	//
+	zero_io_collect_interval ();
 	unzero_io_collect_interval ();
 
 	//

@@ -153,10 +153,9 @@ sysstat_init ()
 }
 
 static struct tnt_module g_sysstat_module =
-	{
-		.name = "sysstat",
-		.init = sysstat_init,
-	};
+{
+	.init = sysstat_init,
+};
 
 register_module (g_sysstat_module)
 register_source ()

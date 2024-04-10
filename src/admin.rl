@@ -570,11 +570,13 @@ admin_fixup_addr(struct octopus_cfg *conf)
 	return 0;
 }
 
-static struct tnt_module admin_mod =
-	{
-		.init         = admin_init,
-		.check_config = admin_fixup_addr
-	};
+static const char* g_admin_depend_on[] = {"?onlineconf", NULL};
+static struct tnt_module g_admin_mod =
+{
+	.depend_on    = g_admin_depend_on,
+	.init         = admin_init,
+	.check_config = admin_fixup_addr
+};
 
-register_module (admin_mod)
+register_module (g_admin_mod)
 register_source ()

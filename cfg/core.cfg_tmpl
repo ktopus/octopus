@@ -70,8 +70,10 @@ logger=NULL, ro
 # make logging nonblocking, this potentially can loss some logging data
 logger_nonblock=0, ro
 
-# delay between loop iteraions
-io_collect_interval=0.0, ro
+#
+# Задержка между итерациями обработки событий
+#
+io_collect_interval = 0.0, ro
 
 #
 # Размер пакета блоков статистических переменных, обрабатываемого за один раз

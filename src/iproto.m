@@ -1107,8 +1107,10 @@ iproto_init (void)
 	g_statbase = stat_register_any ("stat", report_ingress_cnt, NULL, g_stat_ops, nelem (g_stat_ops));
 }
 
+static const char* g_module_depend_on[] = {"?onlineconf", NULL};
 static struct tnt_module g_iproto_module =
 {
+	.depend_on    = g_module_depend_on,
 	.init         = iproto_init,
 	.check_config = iproto_check_config
 };

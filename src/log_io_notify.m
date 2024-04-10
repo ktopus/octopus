@@ -451,9 +451,10 @@ notify (struct iproto* _hdr, struct iovec* _iov, size_t _iovlen)
 		ev_check_start (&g_flush);
 }
 
+static const char* g_module_depend_on[] = {"?onlineconf", NULL};
 static struct tnt_module g_notify_module =
 {
-	.name          = "log_io_notify",
+	.depend_on     = g_module_depend_on,
 	.init          = notify_init,
 	.reload_config = notify_reload
 };

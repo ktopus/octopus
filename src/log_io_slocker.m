@@ -494,3 +494,5 @@ recover_row:(const struct row_v14*)_row source:(id<XLogReaderState>)_source;
 	return slocker_recover_row (sid, _row, _source);
 }
 @end
+
+register_source ()
