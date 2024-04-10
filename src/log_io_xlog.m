@@ -1264,10 +1264,10 @@ xlog_io_rate_limit (XLog* _xlog, struct row_v14* _row, sleep_cb _sleep)
 	ev_now_update ();
 
 	//
-	// Если период расчёта средней скорости сохранения данных превысил одну
-	// секунду, то переходим к следующему периоду
+	// Если период расчёта средней скорости сохранения данных превысил
+	// заданное время, то переходим к следующему периоду
 	//
-	if ((_xlog->m_bytest[0] + 0.5) < ev_now ())
+	if ((_xlog->m_bytest[0] + 0.2) < ev_now ())
 	{
 		memmove (_xlog->m_bytess + 1, _xlog->m_bytess, sizeof (_xlog->m_bytess) - sizeof (_xlog->m_bytess[0]));
 		memmove (_xlog->m_bytest + 1, _xlog->m_bytest, sizeof (_xlog->m_bytest) - sizeof (_xlog->m_bytest[0]));
