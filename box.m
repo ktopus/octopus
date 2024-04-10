@@ -1697,6 +1697,8 @@ box_init_secondary (struct iproto_service* _secondary)
 static void
 box_init_finalize (struct iproto_service* _primary, struct iproto_service* _secondary, void* _data _unused_)
 {
+	say_info ("%s: %s start initialization ...", __func__, g_module_name);
+
 	box_init_primary (_primary);
 	box_init_secondary (_secondary);
 
@@ -1726,8 +1728,6 @@ box_init_finalize (struct iproto_service* _primary, struct iproto_service* _seco
 static void
 box_init (void)
 {
-	say_info ("%s: %s start initialization ...", __func__, g_module_name);
-
 	//
 	// Инициализация системы управления памятью для box_phi и box_phi_cell
 	//
