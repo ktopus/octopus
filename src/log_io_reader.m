@@ -445,12 +445,12 @@ reader_load (XLogReader* _self, id<RecoverRow> _recovr, ev_tstamp _timeout)
 				reader_load_done (_self);
 				return false;
 			}
-		}
 
-		//
-		// Чистим память после обработки очередного блока записей
-		//
-		fiber_gc ();
+			//
+			// Чистим память если она заняла больше 128КБайт
+			//
+			fiber_gc ();
+		}
 	}
 
 	//
@@ -1286,33 +1286,6 @@ fetch
 	reader_local_gap (self, m_row_cache);
 
 	//
-	// Периодически отдаём управление, чтобы могли отработать другие
-	// задачи. Пользуемся тем, что lsn записей монотонно возрастает
-	//
-	// Для XLogReaderRemote это не так актуально, так как там управление
-	// и так будет периодически отдаваться при ожидании данных от сетевой
-	// подсистемы. А вот при загрузке локальных данных могут оказаться
-	// заблокированными все параллельные задачи. Это особенно критично для
-	// feeder'ов, которые могут обслуживать множество соединений с клиентами,
-	// так как они одновременно могут открывать много локальных загрузчиков
-	// и отдавать данные параллельно. Данный финт здесь особенно актуален в
-	// свете https://stackoverflow.com/questions/5648969/end-of-nonblocking-file
-	// где утверждается, что обычные файлы не могут быть открыты в неблокирующемся
-	// режиме
-	//
-	i32 limit = cfg.long_op_batch_limit;
-	if (limit < 1000)
-		limit = 1000;
-	if ((reader_lsn (self)%limit) == 0)
-	{
-		if (fiber_opdelay () < 0)
-		{
-			reader_state_add (self, XLOG_READER_STATE_ABORT);
-			return NULL;
-		}
-	}
-
-	//
 	// Возвращаем то, что закэшировали в recv:
 	//
 	struct row_v14* row = m_row_cache;
@@ -1609,7 +1582,7 @@ reader_remote_handshake_v2 (XLogReaderRemote* _self)
  * @brief Упаковка списка состояний шардов в буфер
  */
 static u16
-reader_remote_scns (XLogReaderRemote* _self, struct tbuf* _out)
+reader_encode_scns (XLogReaderRemote* _self, struct tbuf* _out)
 {
 	u16 sid = SHARD_ID_UNDEFINED;
 
@@ -1636,7 +1609,8 @@ reader_remote_scns (XLogReaderRemote* _self, struct tbuf* _out)
 	if (fcount == (MAX_SHARDS - 1))
 	{
 		sid = reader_nfp_sid (_self, sid);
-		write_u64 (_out, reader_scn (_self, sid));
+		if (reader_scn (_self, sid) > 0)
+			write_u64 (_out, reader_scn (_self, sid));
 	}
 	//
 	// В случае если есть шарды с заданным @a scn
@@ -1725,7 +1699,7 @@ reader_remote_handshake_snap_v3 (XLogReaderRemote* _self)
 	// Формируем список состояний шардов (вместе с фильтром)
 	//
 	struct tbuf scns = TBUF (NULL, 0, fiber->pool);
-	u16 sid = reader_remote_scns (_self, &scns);
+	u16 sid = reader_encode_scns (_self, &scns);
 
 	struct iproto req = {MSG_REPLICA, {sid}, 0, 0};
 	struct iovec data[] =
@@ -1781,7 +1755,7 @@ reader_remote_handshake_wlog_v3 (XLogReaderRemote* _self)
 	// Формируем список состояний шардов (вместе с фильтром)
 	//
 	struct tbuf scns = TBUF (NULL, 0, fiber->pool);
-	u16 sid = reader_remote_scns (_self, &scns);
+	u16 sid = reader_encode_scns (_self, &scns);
 
 	struct iproto req = {MSG_REPLICA, {sid}, 0, 0};
 	struct iovec data[] =
@@ -2186,7 +2160,7 @@ recv:(ev_tstamp)_timeout
 
 		//
 		// Загружаем данные (мы здесь не повиснем, так как сокет открыт в
-		// неблокирующем режиме, а сразу получим ответ)
+		// неблокирующем режиме, а сразу получим какой-нибудь ответ)
 		//
 		ssize_t r = tbuf_recv (&m_rbuf, fd);
 

@@ -512,11 +512,17 @@ buf_to_hex (size_t _len, const u8* _data, char* _out)
  *
  * @todo В https://stackoverflow.com/questions/5648969/end-of-nonblocking-file
  *       утверждается, что обычные файлы на Linux никогда не открываются в
- *       неблокирующемся режиме и флаг O_NONBLOCK для них игнорируется. Надо
- *       проверить. Мне непонятно, почему не реализован неблокирующийся режим
- *       работы с обычными файлами, так как дисковая подсистема небыстра и
- *       пока данные грузятся в локальный кэш ядра программа могла бы делать
- *       что-то другое, а не висеть на ожидании.
+ *       неблокирующемся режиме и флаг O_NONBLOCK для них игнорируется. Это
+ *       объясняется тем, что для локальных файлов очень трудно придумать
+ *       непротиворечивую семантику неблокируемого ввода/вывода. Например
+ *       между получением информации о загрузке страницы файла в кэш и запросом
+ *       на чтение может пройти неопределённое количество времени и страница
+ *       может уже быть выгружена. А что делать для операций seek и тому
+ *       подобное. Надо проверить поточнее, возможно даже залезть в код ядра,
+ *       всё равно без его поддержки проблемы не решить.
+ *
+ * @todo Может попробовать придумать какой-то финт, реализующий неблокируемый
+ *       ввод/вывод? Пусть это даже будет что-то немного искусственное.
  *
  * Так же я отказался от попыток что-то подсказать ядру с помощью *fadvise и
  * аналогичных, так как реально предсказать, что именно понадобится из данных
@@ -681,6 +687,64 @@ xf_clear (XFile* _xf)
 }
 
 /**
+ * @brief Аналог fiber_io_ready за тем исключением, что таймаут задаётся не
+ *        периодом, а временем, до которого функция должна ждать и в качестве
+ *        параметра выступает дескриптор файла
+ *
+ * Данная функция решает задачу параллелизации операций чтения для асинхронного
+ * режима работы обычных файлов для случая, если O_NONBLOCK не работает.
+ */
+static int
+xf_io_ready (XFile* _xf, int _events, ev_tstamp _deadline)
+{
+	assert (_xf);
+	assert (_xf->m_fd >= 0);
+
+	//
+	// Проверяем истечение @a _deadline
+	//
+	if (_deadline >= BACKEND_MINTIME)
+	{
+		if (_deadline < (ev_now () - BACKEND_MINTIME))
+		{
+			xf_add (_xf, XLOG_STATE_TIMEOUT);
+			return 0;
+		}
+	}
+
+	//
+	// Данная функция передаёт управление другим нитям только если она вызвана
+	// не в рамках основного потока программы (например при загрузке данных по
+	// команде --cat <lsn>) и файл открыт в асинхронном режиме. В остальных
+	// случаях она только проверяет @a _deadline
+	//
+	if ((fiber != sched) && ((xf_mode (_xf)&XLOG_MODE_MASK) == XLOG_MODE_ASYNC))
+	{
+		//
+		// Вычисляем оставшееся время ожидания
+		//
+		ev_tstamp delay = 0.0;
+		if (_deadline >= BACKEND_MINTIME)
+			delay = _deadline - ev_now ();
+
+		//
+		// Ждём появления данных на дескрипторе с помощью общей функции. Если
+		// ожидание было прервано с помощью resume (..., NULL) или в результате
+		// таймаута, то завершаем чтение данных с сответствующим результатом
+		//
+		// Всё ожидание здесь делается исключительно, чтобы временно передать
+		// управление другим функциям
+		//
+		int r = fiber_io_ready (_xf->m_fd, _events, delay);
+		if (r == 0)
+			xf_add (_xf, XLOG_STATE_TIMEOUT);
+		return r;
+	}
+
+	return _events;
+}
+
+/**
  * @brief Прочитать данные заданного размера в заданный буфер
  */
 static ssize_t
@@ -693,11 +757,23 @@ xf_read (XFile* _xf, void* _buf, ssize_t _size, ev_tstamp _timeout)
 	assert (_buf);
 	assert (_size > 0);
 
-	ev_tstamp deadline = ev_now () + _timeout;
+	//
+	// Настраиваем отсечку по времени
+	//
+	ev_tstamp deadline = 0.0;
+	if (_timeout >= BACKEND_MINTIME)
+		deadline = ev_now () + _timeout;
 
 	ssize_t done = 0;
 	while (done < _size)
 	{
+		//
+		// Всегда предварительно ждём готовности сокета, заодно даём
+		// поработать другим нитям
+		//
+		if (xf_io_ready (_xf, EV_READ, deadline) <= 0)
+			return done;
+
 		ssize_t r;
 		if ((r = read (_xf->m_fd, _buf + done, _size - done)) <= 0)
 		{
@@ -706,39 +782,10 @@ xf_read (XFile* _xf, void* _buf, ssize_t _size, ev_tstamp _timeout)
 				if ((errno == EAGAIN) || (errno == EWOULDBLOCK) || (errno == EINTR))
 				{
 					//
-					// Проверяем истечение таймаута
+					// Для обычных файлов сюда мы скорее всего никогда не попадём
 					//
-					if (_timeout >= BACKEND_MINTIME)
-					{
-						if (deadline < (ev_now () - BACKEND_MINTIME))
-						{
-							xf_add (_xf, XLOG_STATE_TIMEOUT);
-							return done;
-						}
-					}
-
-					//
-					// Вычисляем оставшееся время
-					//
-					ev_tstamp delay = 0.0;
-					if (_timeout >= BACKEND_MINTIME)
-						delay = deadline - ev_now ();
-
-					//
-					// Ждём появления данных на дескрипторе. Если ожидание было
-					// прервано с помощью resume (..., NULL) или в результате
-					// таймаута, то завершаем чтение данных с сответствующим
-					// результатом
-					//
-					r = fiber_io_ready (_xf->m_fd, EV_READ, delay);
-					switch (r)
-					{
-						case 0:
-							xf_add (_xf, XLOG_STATE_TIMEOUT);
-						case -1:
-							return done;
-					}
-
+					if (xf_io_ready (_xf, EV_READ, deadline) <= 0)
+						return done;
 					continue;
 				}
 
@@ -775,50 +822,33 @@ xf_write (XFile* _xf, const void* _buf, size_t _size, ev_tstamp _timeout)
 	assert (_buf);
 	assert (_size > 0);
 
-	ev_tstamp deadline = ev_now () + _timeout;
+	//
+	// Настраиваем отсечку по времени
+	//
+	ev_tstamp deadline = 0.0;
+	if (_timeout >= BACKEND_MINTIME)
+		deadline = ev_now () + _timeout;
 
 	ssize_t done = 0;
 	while (done < _size)
 	{
+		//
+		// Всегда предварительно ждём готовности сокета, заодно даём
+		// поработать другим нитям
+		//
+		if (xf_io_ready (_xf, EV_WRITE, deadline) <= 0)
+			return done;
+
 		ssize_t r;
-		if ((r = write (_xf->m_fd, _buf + done, _size - done)) < 0)
+		if ((r = write (_xf->m_fd, _buf + done, _size - done)) <= 0)
 		{
 			if ((errno == EAGAIN) || (errno == EWOULDBLOCK) || (errno == EINTR))
 			{
 				//
-				// Проверяем истечение таймаута
+				// Для обычных файлов сюда мы скорее всего никогда не попадём
 				//
-				if (_timeout >= BACKEND_MINTIME)
-				{
-					if (deadline < (ev_now () - BACKEND_MINTIME))
-					{
-						xf_add (_xf, XLOG_STATE_TIMEOUT);
-						return done;
-					}
-				}
-
-				//
-				// Вычисляем оставшееся время
-				//
-				ev_tstamp delay = 0.0;
-				if (_timeout >= BACKEND_MINTIME)
-					delay = deadline - ev_now ();
-
-				//
-				// Ждём готовности дескриптора для отправки данных в течении
-				// заданного таймаута. Если ожидание было прервано с помощью
-				// resume (..., NULL) или в результате таймаута, то завершаем
-				// запись данных с соответствующим результатом
-				//
-				r = fiber_io_ready (_xf->m_fd, EV_WRITE, delay);
-				switch (r)
-				{
-					case 0:
-						xf_add (_xf, XLOG_STATE_TIMEOUT);
-					case -1:
-						return done;
-				}
-
+				if (xf_io_ready (_xf, EV_WRITE, deadline) <= 0)
+					return done;
 				continue;
 			}
 
@@ -857,49 +887,33 @@ xf_writev (XFile* _xf, const struct iovec* _iov, int _cnt, ev_tstamp _timeout)
 	struct iovec* iov = biov;
 	memcpy (iov, _iov, sizeof (struct iovec)*cnt);
 
-	ev_tstamp deadline = ev_now () + _timeout;
+	//
+	// Настраиваем отсечку по времени
+	//
+	ev_tstamp deadline = 0.0;
+	if (_timeout >= BACKEND_MINTIME)
+		deadline = ev_now () + _timeout;
 
 	ssize_t done = 0;
 	do
 	{
+		//
+		// Всегда предварительно ждём готовности сокета, заодно даём
+		// поработать другим нитям
+		//
+		if (xf_io_ready (_xf, EV_WRITE, deadline) <= 0)
+			return done;
+
 		ssize_t r;
-		if ((r = writev (_xf->m_fd, iov, cnt)) < 0)
+		if ((r = writev (_xf->m_fd, iov, cnt)) <= 0)
 		{
 			if ((errno == EAGAIN) || (errno == EWOULDBLOCK) || (errno == EINTR))
 			{
 				//
-				// Проверяем истечение таймаута
+				// Для обычных файлов сюда мы скорее всего никогда не попадём
 				//
-				if (_timeout >= BACKEND_MINTIME)
-				{
-					if (deadline < (ev_now () - BACKEND_MINTIME))
-					{
-						xf_add (_xf, XLOG_STATE_TIMEOUT);
-						return done;
-					}
-				}
-
-				//
-				// Вычисляем оставшееся время
-				//
-				ev_tstamp delay = 0.0;
-				if (_timeout >= BACKEND_MINTIME)
-					delay = deadline - ev_now ();
-
-				//
-				// Ждём готовности дескриптора для отправки данных в течении
-				// заданного таймаута. Если ожидание было прервано с помощью
-				// resume (..., NULL) или в результате таймаута, то завершаем
-				// запись данных с соответствующим результатом
-				//
-				r = fiber_io_ready (_xf->m_fd, EV_WRITE, delay);
-				switch (r)
-				{
-					case 0:
-						xf_add (_xf, XLOG_STATE_TIMEOUT);
-					case -1:
-						return done;
-				}
+				if (xf_io_ready (_xf, EV_WRITE, deadline) <= 0)
+					return done;
 
 				continue;
 			}
