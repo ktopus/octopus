@@ -263,7 +263,11 @@ decode_scns (u16 _sid, struct tbuf* _b)
 	{
 		u64* scns = palloc (fiber->pool, sizeof (u64)*MAX_SHARDS);
 		memset (scns, UINT8_MAX, sizeof (u64)*MAX_SHARDS);
-		scns[_sid] = read_u64 (_b);
+		if (tbuf_len (_b) != sizeof (u64))
+			scns[_sid] = 0;
+		else
+			scns[_sid] = read_u64 (_b);
+		return scns;
 	}
 
 	//
