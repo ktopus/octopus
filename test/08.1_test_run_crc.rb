@@ -15,7 +15,7 @@ class BoxEnv < RunEnvBox
 			run_crc_delay = 0.5
 			rows_per_wal  = 1000000
 			nop_hb_delay  = 3600
-			xlog_remote_timeout = 7200
+			xlog_timeout = 7200
 		EOD
 	end
 end

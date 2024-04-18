@@ -13,7 +13,7 @@ class Env < RunEnvBox
 		super + <<~EOD
 			rows_per_wal = 10
 			nop_hb_delay = 3600
-			xlog_remote_timeout = 7200
+			xlog_timeout = 7200
 		EOD
 	end
 end
