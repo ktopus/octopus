@@ -1750,10 +1750,10 @@ xlog_sleep (XLog* _xlog, ev_tstamp _timeout)
 	assert (_xlog);
 
 	//
-	// Если включён режим асинхронного чтения/записи, то используем
-	// fiber_sleep
+	// Если данная функция вызвана не в рамках основной нити программы и
+	// включён режим асинхронного чтения/записи, то используем fiber_sleep
 	//
-	if ((xf_mode (_xlog->m_fd)&XLOG_MODE_MASK) == XLOG_MODE_ASYNC)
+	if ((fiber != sched) && ((xf_mode (_xlog->m_fd)&XLOG_MODE_MASK) == XLOG_MODE_ASYNC))
 	{
 		if (fiber_sleep (_timeout) < 0)
 			return -1;
