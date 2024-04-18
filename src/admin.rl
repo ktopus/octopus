@@ -344,7 +344,7 @@ admin_dispatch (int _fd, struct tbuf* _rbuf)
 			tbuf_ltrim (_rbuf, pe - (char*)_rbuf->ptr); // trim "exec lua"
 			start (&out, IFMT_YAML);
 			tbuf_append_lit (&out, "-- lua repl, type ### to exit" CRLF "> ");
-			fiber_write (_fd, out.ptr, tbuf_len (&out));
+			fiber_write (_fd, out.ptr, tbuf_len (&out), 0.0);
 			tbuf_reset (&out);
 
 			lua_State* oldL = fiber->L;
@@ -364,8 +364,8 @@ admin_dispatch (int _fd, struct tbuf* _rbuf)
 				}
 
 				exec_lua (line, len - 1, &out); /* without trailing \0 */
-				fiber_write (_fd, out.ptr, tbuf_len (&out));
-				fiber_write (_fd, "> ", 2);
+				fiber_write (_fd, out.ptr, tbuf_len (&out), 0.0);
+				fiber_write (_fd, "> ", 2, 0.0);
 				tbuf_reset (&out);
 			}
 
@@ -495,7 +495,7 @@ admin_dispatch (int _fd, struct tbuf* _rbuf)
 		end (&out, IFMT_YAML);
 	}
 
-	return fiber_write (_fd, out.ptr, tbuf_len (&out));
+	return fiber_write (_fd, out.ptr, tbuf_len (&out), 0.0);
 }
 
 static void

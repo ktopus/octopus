@@ -366,7 +366,7 @@ rcvr_snapshot_write (u64 _lsn)
 {
 	assert (_lsn > 0);
 
-	say_debug ("%s: lsn:%"PRIu64, __func__, _lsn);
+	say_info ("%s: lsn:%"PRIu64, __func__, _lsn);
 
 	//
 	// Формируем таблицу состояний шардов для сохранения в заголовке
@@ -396,20 +396,20 @@ rcvr_snapshot_write (u64 _lsn)
 	}
 
 	//
-	// Открываем файл для сохранения снапшота. При сохранении снапшота всегда
-	// учитываем ограничения на скорость обмена данными с диском
+	// Открываем файл для сохранения снапшота в синхронном режиме с учётом
+	// ограничения на скорость записи данных на диск
 	//
-	XLog* snap = xdir_open_for_write (g_snap_dir, cfg.snap_io_rate_limit, _lsn, scns);
+	XLog* snap = xdir_open_for_write (g_snap_dir, XLOG_MODE_SYNC, cfg.snap_io_rate_limit, _lsn, scns);
 	if (!snap)
 	{
-		say_syserror ("can't open snap file for writing");
+		say_syserror ("%s: can't open snap file for writing", __func__);
 		return -1;
 	}
 
 	//
 	// Сообщаем о начале сохранения снапшота в файл с именем <lsn>.snap.inprogress
 	//
-	say_info ("saving snapshot into '%s'", xlog_filename (snap));
+	say_info ("%s: saving snapshot into '%s'", __func__, xlog_filename (snap));
 
 	//
 	// @a ssn записей в снапшоте
@@ -424,7 +424,7 @@ rcvr_snapshot_write (u64 _lsn)
 	u8 ver = 1;
 	if (!xlog_append (snap, SHARD_ID_UNDEFINED, 0, ++snap_ssn, snap_initial|TAG_SNAP, sizeof (ver), &ver))
 	{
-		say_error ("unable write snapshot initial row");
+		say_error ("%s: unable write snapshot initial row", __func__);
 		return -1;
 	}
 
@@ -449,7 +449,7 @@ rcvr_snapshot_write (u64 _lsn)
 	//
 	if (!xlog_append (snap, SHARD_ID_UNDEFINED, 0, ++snap_ssn, snap_final|TAG_SNAP, sizeof (NO_DATA), &NO_DATA))
 	{
-		say_error ("unable write snapshot final row");
+		say_error ("%s: unable write snapshot final row", __func__);
 		return -1;
 	}
 
@@ -458,7 +458,7 @@ rcvr_snapshot_write (u64 _lsn)
 	//
 	if (xlog_write_eof_mark (snap) < 0)
 	{
-		say_syserror ("snap close failed");
+		say_syserror ("%s: snap close failed",  __func__);
 		return -1;
 	}
 
@@ -467,7 +467,7 @@ rcvr_snapshot_write (u64 _lsn)
 	//
 	if (xlog_flush (snap) < 0)
 	{
-		say_syserror ("snap flush failed");
+		say_syserror ("%s: snap flush failed", __func__);
 		return -1;
 	}
 
@@ -476,7 +476,7 @@ rcvr_snapshot_write (u64 _lsn)
 	//
 	if (xlog_inprogress_rename (snap) < 0)
 	{
-		say_syserror ("snap inprogress rename failed");
+		say_syserror ("%s: snap inprogress rename failed", __func__);
 		return -1;
 	}
 
@@ -490,21 +490,21 @@ rcvr_snapshot_write (u64 _lsn)
 	//
 	if (xlog_close (snap) < 0)
 	{
-		say_syserror ("can't close snap");
+		say_syserror ("%s: can't close snap", __func__);
 		return -1;
 	}
 
 	//
 	// Сообщаем о сохранении снапшота в файл с именем <lsn>.snap
 	//
-	say_info ("snapshot was saved into '%s'", xlog_filename (snap));
+	say_info ("%s: snapshot was saved into '%s'", __func__, xlog_filename (snap));
 
 	//
 	// Закрываем и удаляем дескриптор снапшота
 	//
 	xlog_free (snap);
 
-	say_info ("done");
+	say_info ("%s: done", __func__);
 	return 0;
 }
 
@@ -3434,7 +3434,7 @@ rcvr_load_local (struct wlog_state* _state, bool _test_only)
 	assert (_state);
 	assert (rcvr_lsn () == 0);
 
-	id<XLogReader> reader = [[XLogReaderLocal alloc] init_snap_with_lsn:0 shard:SHARD_ID_UNDEFINED ssn:0];
+	id<XLogReader> reader = [[XLogReaderLocal alloc] init_snap_with_lsn:0 ssn:0 scns:NULL];
 	if (!_test_only)
 	{
 		//
@@ -3829,8 +3829,11 @@ rcvr_run_final (va_list _ap)
 		// прислана запись о завершении локального журнала, которая будет
 		// ретранслирована загруженным шардам в Recovery::recover_row:source:
 		//
-		struct wlog_state* state = palloc (fiber->pool, sizeof (struct wlog_state));
-		while (rcvr_load_local (state, g_rcvr_force_storage_initialization) == 0)
+		// Поскольку при загрузке память нити может периодически чиститься,
+		// то распределяем память под состояние журнала на стеке
+		//
+		struct wlog_state state;
+		while (rcvr_load_local (&state, g_rcvr_force_storage_initialization) == 0)
 		{
 			//
 			// Если локальных данных нет и не задан режим принудительной инициализации,
@@ -3914,9 +3917,9 @@ rcvr_run_final (va_list _ap)
 		{
 			//
 			// Создаём глобальные объекты для загрузки записей из локального
-			// журнала по мере их появления
+			// журнала по мере их появления (включая данные о новых шардах)
 			//
-			g_hot_standby_reader = [[XLogReaderLocal alloc] init_wlog_with_lsn:state->lsn shard:SHARD_ID_UNDEFINED];
+			g_hot_standby_reader = [[XLogReaderLocal alloc] init_wlog_with_lsn:state.lsn scns:NULL];
 			g_hot_standby_recovr = [[Recovery alloc] init];
 
 			//
@@ -3970,76 +3973,21 @@ rcvr_run_final (va_list _ap)
 			//
 			// Запускаем локальный журнал для записи
 			//
-			rcvr_run_wlog (state);
+			rcvr_run_wlog (&state);
 
 			//
-			// В зависимости от протокола
+			// Если на данном инстансе ещё нет ни одного шарда, то запрашиваем
+			// загрузку с заданного инстанса начиная с самого свежего снапшота
 			//
-			switch (cfg.wal_feeder_ver)
-			{
-				//
-				// Третья версия протокола (только для 14-ой версии octopus)
-				//
-				case 3:
-					//
-					// Если на данном инстансе ещё нет ни одного шарда, то
-					// запрашиваем загрузку с заданного инстанса начиная с
-					// самого свежего снапшота
-					//
-					if (rcvr_wlog_state_scount (state) == 0)
-						g_hot_standby_reader = [[XLogReaderRemote alloc] init_snap_with_lsn:0 shard:SHARD_ID_UNDEFINED ssn:0 peer:wal_feeder ver:cfg.wal_feeder_ver];
-					//
-					// Если локально загрузился хотя бы один шард, то
-					// запрашиваем загрузку журнала начиная с заданных состояний
-					// всех загруженных шардов
-					//
-					else
-						g_hot_standby_reader = [[XLogReaderRemote alloc] init_wlog_with_scns:state->scns peer:wal_feeder ver:cfg.wal_feeder_ver];
-					break;
-
-				//
-				// Вторая версии протокола (только для 12-ой версии octopus)
-				//
-				case 2:
-					//
-					// Если на данном инстансе ещё нет ни одного шарда, то
-					// запрашиваем загрузку с заданного инстанса начиная с
-					// самого свежего снапшота
-					//
-					// Поскольку в дальнейшем мы сможем выполнять дозагрузку
-					// данных только для нулевого шарда, то не смущаем админов
-					// и сразу грузим данные только для него
-					//
-					if (rcvr_wlog_state_scount (state) == 0)
-						g_hot_standby_reader = [[XLogReaderRemote alloc] init_snap_with_lsn:0 shard:0 ssn:0 peer:wal_feeder ver:2];
-					//
-					// Иначе мы грузим данные только для нулевого шарда. Мы не
-					// можем поступить по другому, так как данные снапшота мы
-					// пишем в журнал для последующей локальной загрузки без
-					// сброса снапшота, кроме того мы не можем произвольно
-					// назначать @a lsn нашего журнала при загрузке снапшота
-					// с другого инстанса, который мог уже далеко уйти вперёд
-					// по значению @a lsn. А поскольку у нас нет возможности
-					// для 12-ой версии запросить загрузку журнала для всех
-					// шардов по их @a scn, то приходится грузить только нулевой
-					// шард
-					//
-					// На самом деле это не является жёстким ограничением,
-					// поскольку сейчас в продакшене только нулевой шард и
-					// используется из-за проблем с реализацией мультишардинга
-					// в 12-ой версии
-					//
-					else
-						g_hot_standby_reader = [[XLogReaderRemote alloc] init_wlog_with_scn:state->scns[0] shard:0 peer:wal_feeder ver:2];
-					break;
-
-				//
-				// Другие версии протокола не поддерживаются
-				//
-				default:
-					panic ("%s: unsupported version of feeder handshake:%"PRIi32, __func__, cfg.wal_feeder_ver);
-					break;
-			}
+			if (rcvr_wlog_state_scount (&state) == 0)
+				g_hot_standby_reader = [[XLogReaderRemote alloc] init_snap_with_lsn:0 ssn:0 scns:NULL peer:wal_feeder ver:cfg.wal_feeder_ver];
+			//
+			// Если локально загрузился хотя бы один шард, то запрашиваем
+			// загрузку журнала начиная с заданных состояний всех загруженных
+			// шардов но без установки фильтров
+			//
+			else
+				g_hot_standby_reader = [[XLogReaderRemote alloc] init_wlog_with_lsn:0 scns:state.scns peer:wal_feeder ver:cfg.wal_feeder_ver];
 
 			//
 			// Создаём объект, который будет распределять получаемые данные по
@@ -4069,7 +4017,7 @@ rcvr_run_final (va_list _ap)
 			//        криминального, кроме времени мы ничего не потеряем
 			//
 			fiber_create ("rcvr/hot_standby", rcvr_hot_standby, g_hot_standby_reader,
-						  g_hot_standby_recovr, cfg.xlog_remote_timeout);
+						  g_hot_standby_recovr, cfg.xlog_timeout);
 		}
 		//
 		// Иначе запускаемся для работы в нормальном режиме
@@ -4085,7 +4033,7 @@ rcvr_run_final (va_list _ap)
 			//
 			// Запускаем локальный журнал для записи
 			//
-			rcvr_run_wlog (state);
+			rcvr_run_wlog (&state);
 
 			//
 			// Запускаем нить автоматической поддержки активности шардов
@@ -4556,9 +4504,9 @@ rcvr_config_check (struct octopus_cfg* _new)
 	// Период пересканирования локального журнала не должен быть меньше 0.1
 	// секунды
 	//
-	if (_new->wal_dir_rescan_delay < 0.1)
+	if (_new->wal_rescan_interval < 0.1)
 	{
-		say_error ("%s: wal_dir_rescan_delay must be greater than 0.1 second", __func__);
+		say_error ("%s: wal_rescan_delay must be greater than 0.1 second", __func__);
 		++errors;
 	}
 
@@ -4604,9 +4552,9 @@ rcvr_config_check (struct octopus_cfg* _new)
 	// Обязательно должен быть задан remote_timeout и он должен быть больше
 	// двух nop_hb_delay
 	//
-	if (_new->xlog_remote_timeout < 2.0*_new->nop_hb_delay)
+	if (_new->xlog_timeout < 2.0*_new->nop_hb_delay)
 	{
-		say_error ("%s: xlog_remote_timeout must be equal or greater than 2*nop_hb_delay", __func__);
+		say_error ("%s: xlog_timeout must be equal or greater than 2*nop_hb_delay", __func__);
 		++errors;
 	}
 
@@ -5011,74 +4959,19 @@ rcvr_config_reload (struct octopus_cfg* _old, struct octopus_cfg* _new)
 				assert (!g_hot_standby_reader);
 
 				//
-				// В зависимости от протокола
+				// Если на данном инстансе ещё нет ни одного шарда, то
+				// запрашиваем загрузку с заданного инстанса начиная с
+				// самого свежего снапшота
 				//
-				switch (_new->wal_feeder_ver)
-				{
-					//
-					// Третья версия протокола (только для 14-ой версии octopus)
-					//
-					case 3:
-						//
-						// Если на данном инстансе ещё нет ни одного шарда, то
-						// запрашиваем загрузку с заданного инстанса начиная с
-						// самого свежего снапшота
-						//
-						if (rcvr_wlog_state_scount (&state) == 0)
-							g_hot_standby_reader = [[XLogReaderRemote alloc] init_snap_with_lsn:0 shard:SHARD_ID_UNDEFINED ssn:0 peer:new_wfa ver:_new->wal_feeder_ver];
-						//
-						// Если локально загрузился хотя бы один шард, то
-						// запрашиваем загрузку журнала начиная с заданных
-						// состояний всех загруженных шардов
-						//
-						else
-							g_hot_standby_reader = [[XLogReaderRemote alloc] init_wlog_with_scns:state.scns peer:new_wfa ver:_new->wal_feeder_ver];
-						break;
-
-					//
-					// Вторая версии протокола (только для 12-ой версии octopus)
-					//
-					case 2:
-						//
-						// Если на данном инстансе ещё нет ни одного шарда, то
-						// запрашиваем загрузку с заданного инстанса начиная с
-						// самого свежего снапшота
-						//
-						// Поскольку в дальнейшем мы сможем выполнять дозагрузку
-						// данных только для нулевого шарда, то не смущаем админов
-						// и сразу грузим данные только для него
-						//
-						if (rcvr_wlog_state_scount (&state) == 0)
-							g_hot_standby_reader = [[XLogReaderRemote alloc] init_snap_with_lsn:0 shard:0 ssn:0 peer:new_wfa ver:2];
-						//
-						// Иначе мы грузим данные только для нулевого шарда. Мы не
-						// можем поступить по другому, так как данные снапшота мы
-						// пишем в журнал для последующей локальной загрузки без
-						// сброса снапшота, кроме того мы не можем произвольно
-						// назначать @a lsn нашего журнала при загрузке снапшота
-						// с другого инстанса, который мог уже далеко уйти вперёд
-						// по значению @a lsn. А поскольку у нас нет возможности
-						// для 12-ой версии запросить загрузку журнала для всех
-						// шардов по их @a scn, то приходится грузить только нулевой
-						// шард
-						//
-						// На самом деле это не является жёстким ограничением,
-						// поскольку сейчас в продакшене только нулевой шард и
-						// используется из-за проблем с реализацией мультишардинга
-						// в 12-ой версии
-						//
-						else
-							g_hot_standby_reader = [[XLogReaderRemote alloc] init_wlog_with_scn:state.scns[0] shard:0 peer:new_wfa ver:2];
-						break;
-
-					//
-					// Другие версии протокола не поддерживаются
-					//
-					default:
-						panic ("%s: unsupported version of feeder handshake:%"PRIi32,
-								__func__, _new->wal_feeder_ver);
-						break;
-				}
+				if (rcvr_wlog_state_scount (&state) == 0)
+					g_hot_standby_reader = [[XLogReaderRemote alloc] init_snap_with_lsn:0 ssn:0 scns:NULL peer:new_wfa ver:_new->wal_feeder_ver];
+				//
+				// Если локально загрузился хотя бы один шард, то
+				// запрашиваем загрузку журнала начиная с заданных
+				// состояний всех загруженных шардов
+				//
+				else
+					g_hot_standby_reader = [[XLogReaderRemote alloc] init_wlog_with_lsn:0 scns:state.scns peer:new_wfa ver:_new->wal_feeder_ver];
 
 				//
 				// Если необходимо, то создаём объект, который будет распределять
@@ -5095,7 +4988,7 @@ rcvr_config_reload (struct octopus_cfg* _old, struct octopus_cfg* _new)
 				// появились после заданного состояния шардов
 				//
 				fiber_create ("rcvr/hot_standby", rcvr_hot_standby, g_hot_standby_reader,
-							  g_hot_standby_recovr, cfg.xlog_remote_timeout);
+							  g_hot_standby_recovr, cfg.xlog_timeout);
 			}
 		}
 	}

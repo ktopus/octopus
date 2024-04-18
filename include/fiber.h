@@ -624,7 +624,7 @@ ssize_t fiber_read (int _fd, void* _buf, ssize_t _size, double _timeout);
  * от готовности сокета или resume (..., NULL), то будет выброшено исключение
  * с указателем на событие в качестве параметра.
  */
-ssize_t fiber_write (int _fd, const void *_buf, size_t _size);
+ssize_t fiber_write (int _fd, const void *_buf, size_t _size, double _timeout);
 
 /**
  * @brief Записать данные из заданного буфера в сокет
@@ -641,6 +641,14 @@ ssize_t fiber_write (int _fd, const void *_buf, size_t _size);
  * с указателем на событие в качестве параметра.
  */
 ssize_t fiber_writev (int _fd, struct netmsg_head* _wbuf);
+
+/**
+ * @brief Приостановить выполнение нити до следующего цикла обработки событий
+ *        или на время, заданное в конфигурационном параметре long_op_delay
+ *
+ * @return 0, если надо продолжить работу нити и -1, если работа была прервана.
+ */
+int fiber_opdelay ();
 
 /**
  * @brief Исключительная/разделяемая блокировка

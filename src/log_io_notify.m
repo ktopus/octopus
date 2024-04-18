@@ -58,8 +58,14 @@ struct sockaddr_in* g_peer_addrs = NULL;
 
 /**
  * @brief Событие для запуска процедуры принудительной рассылки
+ *
+ * Используем ev_prepare, так как отправка накопленного буфера выполняется
+ * вне зависимости от других событий и должна быть выполнена обязательно.
+ * Поэтому нельзя использовать ev_check, так как он не сработает, если нет
+ * других событий для обработки (точнее сработает, но только тогда, когда
+ * события появятся).
  */
-static ev_check g_flush;
+static ev_prepare g_flush;
 
 /**
  * @brief Обработчик уведомлений на стороне получателя
@@ -283,11 +289,11 @@ notify_hadler (void* _buf, ssize_t _len, void* _revents _unused_)
  * @brief Запланированная принудительная рассылка пакета уведомлений
  */
 static void
-notify_flush_cb (ev_check* _w, int _revents _unused_)
+notify_flush_cb (ev_prepare* _w, int _revents _unused_)
 {
 	assert (_w);
 
-	ev_check_stop (_w);
+	ev_prepare_stop (_w);
 	notify (NULL, NULL, 0);
 }
 
@@ -326,7 +332,7 @@ notify_init ()
 	//
 	// Настраиваем возможность запуска принудительной отправки пакета
 	//
-	ev_check_init (&g_flush, notify_flush_cb);
+	ev_prepare_init (&g_flush, notify_flush_cb);
 
 	//
 	// Запускаем нить обработки уведомлений от других инстансов
@@ -448,7 +454,7 @@ notify (struct iproto* _hdr, struct iovec* _iov, size_t _iovlen)
 	// данных из него, то планируем её
 	//
 	if ((g_buf_len > 0) && !ev_is_active (&g_flush))
-		ev_check_start (&g_flush);
+		ev_prepare_start (&g_flush);
 }
 
 static const char* g_module_depend_on[] = {"?onlineconf", NULL};

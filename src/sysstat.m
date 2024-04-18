@@ -111,13 +111,17 @@ sysstat_cb (int _base, void* _data)
 		ev_tstamp dstime = tv2ts (&usage.ru_stime) - tv2ts (&g_usage->ru_stime);
 		ev_tstamp atime  = dutime + dstime;
 
-		stat_sum_static (_base, CPU_USER      , dutime);
-		stat_sum_static (_base, CPU_SYS       , dstime);
-		stat_sum_static (_base, CPU           , atime );
-		stat_sum_static (_base, MINOR_FAULT   , usage.ru_minflt - g_usage->ru_minflt);
-		stat_sum_static (_base, MAJOR_FAULT   , usage.ru_majflt - g_usage->ru_majflt);
-		stat_sum_static (_base, CTXSW_VOLUNT  , usage.ru_nvcsw  - g_usage->ru_nvcsw );
-		stat_sum_static (_base, CTXSW_INVOLUNT, usage.ru_nivcsw - g_usage->ru_nivcsw);
+		//
+		// Не смотря на то, что здесь будет расчёт среднего всего за несколько
+		// измерений я оставил так, как было раньше
+		//
+		stat_aggregate_static (_base, CPU_USER      , dutime);
+		stat_aggregate_static (_base, CPU_SYS       , dstime);
+		stat_aggregate_static (_base, CPU           , atime );
+		stat_aggregate_static (_base, MINOR_FAULT   , usage.ru_minflt - g_usage->ru_minflt);
+		stat_aggregate_static (_base, MAJOR_FAULT   , usage.ru_majflt - g_usage->ru_majflt);
+		stat_aggregate_static (_base, CTXSW_VOLUNT  , usage.ru_nvcsw  - g_usage->ru_nvcsw );
+		stat_aggregate_static (_base, CTXSW_INVOLUNT, usage.ru_nivcsw - g_usage->ru_nivcsw);
 
 		*g_usage = usage;
 	}

@@ -232,15 +232,6 @@ cfg_peers_init ()
 	}
 }
 
-int
-fiber_opdelay ()
-{
-	if (cfg.long_op_delay > 0.0)
-		return fiber_sleep (cfg.long_op_delay);
-
-	return fiber_idle ();
-}
-
 void
 cfg_peers_reset ()
 {
@@ -1376,13 +1367,13 @@ read_log (const char* _filename, u16 _sid, const struct tnt_module* _default_mod
 	const struct tnt_module* modules[MAX_SHARDS] = {};
 
 	//
-	// Открываем заданный журнал для чтения просто по имени и без ограничений
-	// на скорость обмена данными с диском
+	// Открываем заданный журнал для чтения просто по имени в синхронном
+	// режиме и без ограничений на скорость обмена данными с диском
 	//
-	XLog* log = xlog_open_for_read (NULL, 0, _filename, scns);
+	XLog* log = xlog_open_for_read (NULL, XLOG_MODE_SYNC, 0, _filename, scns);
 	if (!log)
 	{
-		say_syserror ("unable to open filename `%s'", _filename);
+		say_syserror ("%s: unable open file:'%s'", __func__, _filename);
 		return -1;
 	}
 
@@ -1478,7 +1469,7 @@ read_log (const char* _filename, u16 _sid, const struct tnt_module* _default_mod
 	//
 	if (!xlog_eof (log))
 	{
-		say_error ("binary log `%s' wasn't correctly closed", _filename);
+		say_error ("%s: binary log '%s' wasn't correctly closed", __func__, _filename);
 		return -1;
 	}
 
@@ -1554,7 +1545,15 @@ recover_row:(const struct row_v14*)_row source:(id<XLogReader>)_source
 int
 read_log_to_lsn (u64 _lsn, u16 _sid)
 {
-	XLogReaderLocal* reader  = [[XLogReaderLocal alloc] init_snap_with_lsn:_lsn shard:_sid];
+	u64* scns = NULL;
+	if (_sid < MAX_SHARDS)
+	{
+		scns = palloc (fiber->pool, sizeof (u64)*MAX_SHARDS);
+		memset (scns, UINT8_MAX, sizeof (u64)*MAX_SHARDS);
+		scns[_sid] = 0;
+	}
+
+	XLogReaderLocal* reader  = [[XLogReaderLocal alloc] init_snap_with_lsn:_lsn ssn:0 scns:scns];
 	WLogPrint*       printer = [[WLogPrint alloc] init_with_lsn:_lsn];
 
 	[reader load:printer timeout:0];

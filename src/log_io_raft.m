@@ -5345,14 +5345,21 @@ raft_load_from (va_list _ap)
 			self->m_load_from_peer = *feeder;
 
 			//
+			// Подготавливаем фильтр по шарду
+			//
+			u64* scns = palloc (fiber->pool, sizeof (u64)*MAX_SHARDS);
+			memset (scns, UINT8_MAX, sizeof (u64)*MAX_SHARDS);
+			scns[self->m_id] = [self scn];
+
+			//
 			// Если данный шард ещё не имеет состояния вообще, то грузим данные
 			// начиная с самого свежего снапшота, иначе - продолжаем загрузку с
 			// последнего "закоммиченного" состояния
 			//
-			if (![self scn])
-				reader = [[XLogReaderRemote alloc] init_snap_with_lsn:0 shard:self->m_id ssn:0 peer:feeder ver:3];
+			if (!scns[self->m_id])
+				reader = [[XLogReaderRemote alloc] init_snap_with_lsn:0 ssn:0 scns:scns peer:feeder ver:3];
 			else
-				reader = [[XLogReaderRemote alloc] init_wlog_with_scn:[self scn] shard:self->m_id peer:feeder ver:3];
+				reader = [[XLogReaderRemote alloc] init_wlog_with_lsn:0 scns:scns peer:feeder ver:3];
 		}
 
 		//
@@ -5361,7 +5368,7 @@ raft_load_from (va_list _ap)
 		// Если в процессе загрузки данных с лидера возникло прервание по таймауту,
 		// ощибке или от другой нити
 		//
-		if (![reader load:slocker timeout:(cfg.xlog_remote_timeout)])
+		if (![reader load:slocker timeout:(cfg.xlog_timeout)])
 		{
 			//
 			// Состояние RETRY_LATER (если установлено только это состояние)
