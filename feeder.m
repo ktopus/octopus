@@ -128,7 +128,7 @@ send_reply (int _fd, u16 _mcode, u32 _sync, u32 _code, u16 _sid, u32 _len, const
 	reply->ret_code      = _code;
 	memcpy (reply->data, _data, _len);
 
-	return (fiber_write (_fd, buf, bsz) == bsz);
+	return (fiber_write (_fd, buf, bsz, 0.0) == bsz);
 }
 
 /**
@@ -247,6 +247,60 @@ recover_row:(const struct row_v14*)_row source:(id<XLogReaderState>)_source
 @end
 
 /**
+ * @brief Декодировать список шардов из буфера
+ */
+static u64*
+decode_scns (u16 _sid, struct tbuf* _b)
+{
+	assert ((_sid == SHARD_ID_UNDEFINED) || (_sid < MAX_SHARDS));
+	assert (_b);
+
+	//
+	// Если задан идентификатор шарда, то в буфере должен быть его @a scn,
+	// все остальные шарды фильтруем
+	//
+	if (_sid < MAX_SHARDS)
+	{
+		u64* scns = palloc (fiber->pool, sizeof (u64)*MAX_SHARDS);
+		memset (scns, UINT8_MAX, sizeof (u64)*MAX_SHARDS);
+		scns[_sid] = read_u64 (_b);
+	}
+
+	//
+	// Если в буфере ничего нет, то возвращаем пустой список шардов,
+	// что эквивалентно установке @a scn всех шардов в 0
+	//
+	if (tbuf_len (_b) == 0)
+		return NULL;
+
+	//
+	// Если буфер не пуст, то читаем из него число пересланных @a scn
+	//
+	u16 scount = read_u16 (_b);
+
+	//
+	// Если число присланных @a scn равно максимальному числу @a scns, то
+	// все необходимые @a scn уже находятся в буфере в нужном виде
+	//
+	if (scount == MAX_SHARDS)
+		return (u64*)read_bytes (_b, sizeof (u64)*scount);
+
+	//
+	// Иначе в буфере находятся пары {sid, scn} и нужно их оттуда декодировать
+	//
+	u64* scns = p0alloc (fiber->pool, sizeof (u64)*MAX_SHARDS);
+	for (u16 i = 0; i < scount; ++i)
+	{
+		u16 sid = read_u16 (_b);
+		u64 scn = read_u64 (_b);
+
+		scns[sid] = scn;
+	}
+
+	return scns;
+}
+
+/**
  * @brief Обработка начального запроса
  */
 static id<XLogReader>
@@ -278,64 +332,24 @@ handshake (int _fd, const struct iproto* _req)
 				if (!feeder_name)
 					iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "wrong feeder name");
 
-				if (strcmp (feeder_name, "snap_lsn") == 0)
+				if (strcmp (feeder_name, "snap") == 0)
 				{
 					u64 lsn = read_u64 (&req_data);
 					u64 ssn = read_u64 (&req_data);
 
-					say_info ("%s: /%s?shard=%"PRIu16"&lsn=%"PRIu64"&ssn=%"PRIu64, __func__, feeder_name, _req->shard_id_full, lsn, ssn);
-					reader = [[XLogReaderLocal alloc] init_snap_with_lsn:lsn shard:_req->shard_id_full ssn:ssn];
+					say_info ("%s: /%s?shard=%"PRIu16"&lsn=%"PRIu64"&ssn=%"PRIu64"&scns=%i", __func__,
+							  feeder_name, _req->shard_id_full, lsn, ssn, tbuf_len (&req_data));
+					reader = [[XLogReaderLocal alloc] init_snap_with_lsn:lsn ssn:ssn scns:decode_scns (_req->shard_id_full, &req_data)];
 					break;
 				}
 
-				else if (strcmp (feeder_name, "wlog_lsn") == 0)
+				else if (strcmp (feeder_name, "wlog") == 0)
 				{
 					u64 lsn = read_u64 (&req_data);
-					if (lsn == 0)
-						iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "lsn is undefined");
 
-					say_info ("%s: /%s?shard=%"PRIu16"&lsn=%"PRIu64, __func__, feeder_name, _req->shard_id_full, lsn);
-					reader = [[XLogReaderLocal alloc] init_wlog_with_lsn:lsn shard:_req->shard_id_full];
-					break;
-				}
-
-				else if (strcmp (feeder_name, "wlog_scn") == 0)
-				{
-					u64 scn = read_u64 (&req_data);
-					if (_req->shard_id_full >= MAX_SHARDS)
-						iproto_raise_fmt (ERR_CODE_WRONG_NUMBER, "shard id:%"PRIu16" is out of range [0, %i]",
-										  _req->shard_id_full, MAX_SHARDS - 1);
-
-					say_info ("%s: /%s?shard=%"PRIu16"&scn=%"PRIu64, __func__, feeder_name, _req->shard_id_full, scn);
-					reader = [[XLogReaderLocal alloc] init_wlog_with_scn:scn shard:_req->shard_id_full];
-					break;
-				}
-
-				else if (strcmp (feeder_name, "wlog_scns") == 0)
-				{
-					if (_req->shard_id_full != SHARD_ID_UNDEFINED)
-						iproto_raise_fmt (ERR_CODE_WRONG_NUMBER, "shard id must be undefined (got:%"PRIu16")", _req->shard_id_full);
-
-					u16 scount = read_u16 (&req_data);
-					if (scount == MAX_SHARDS)
-					{
-						reader = [[XLogReaderLocal alloc] init_wlog_with_scns:(u64*)read_bytes (&req_data, sizeof (u64)*scount)];
-					}
-					else
-					{
-						u64* scns = palloc (fiber->pool, sizeof (u64)*MAX_SHARDS);
-						memset (scns, 0, sizeof (u64)*MAX_SHARDS);
-						for (u16 i = 0; i < scount; ++i)
-						{
-							u16 sid = read_u16 (&req_data);
-							u64 scn = read_u64 (&req_data);
-
-							scns[sid] = scn;
-						}
-
-						reader = [[XLogReaderLocal alloc] init_wlog_with_scns:scns];
-					}
-					say_info ("%s: /%s?shard=%"PRIu16"&scount=%"PRIu16, __func__, feeder_name, _req->shard_id_full, scount);
+					say_info ("%s: /%s?shard=%"PRIu16"&lsn=%"PRIu64"&scns=%i", __func__,
+							  feeder_name, _req->shard_id_full, lsn, tbuf_len (&req_data));
+					reader = [[XLogReaderLocal alloc] init_wlog_with_lsn:lsn scns:decode_scns (_req->shard_id_full, &req_data)];
 					break;
 				}
 
