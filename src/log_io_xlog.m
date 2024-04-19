@@ -767,6 +767,125 @@ xf_clear (XFile* _xf)
 }
 
 /**
+ * @brief Гарантировать, что данные сохранены на постоянном ЗУ
+ *
+ * @todo При записи несохранённых данных из буфера в файл позиция m_buf_pos
+ *       устанавливается по размеру сохранённых данных. То есть те данные,
+ *       которые мы не смогли записать мы теряем и xf_tell возвращает позицию,
+ *       до которой данные успешно сохранены.
+ *
+ * FIXME: что делать, если не удалось выполнить fdatasync?
+ */
+static int
+xf_flush (XFile* _xf)
+{
+	assert (_xf);
+	assert (_xf->m_fd >= 0);
+	assert ((_xf->m_mode&XLOG_OPEN_MASK) == XLOG_OPEN_WRITE);
+
+	//
+	// При прямой записи в дескриптор файла без промежуточной буферизации
+	// ничего дополнительно делать не надо, всё уже и так находится в ядре.
+	// Если добавлю буферизацию нужно будет сюда добавить соответствующий
+	// код сброса данных из буфера в ядро
+	//
+	//if (fflush (_xlog->m_fd) < 0)
+	//{
+	//	say_syserror ("fflush");
+	//	return -1;
+	//}
+
+	//
+	// Синхронизация с диском является блокируемой операцией, поэтому
+	// используем её только в режиме синхронной записи данных на диск
+	//
+	if ((_xf->m_mode&XLOG_MODE_MASK) == XLOG_MODE_SYNC)
+	{
+#if HAVE_FDATASYNC
+		if (fdatasync (_xf->m_fd) < 0)
+		{
+			say_syserror ("%s: fdatasync failed", __func__);
+			xf_add (_xf, XLOG_STATE_FAIL);
+			return -1;
+		}
+#else
+		if (fsync (_xf->m_fd) < 0)
+		{
+			say_syserror ("%s: fsync failed", __func__);
+			xf_add (_xf, XLOG_STATE_FAIL);
+			return -1;
+		}
+#endif
+	}
+
+	return 0;
+}
+
+/**
+ * @brief Зарезервировать дополнительные блоки на диске
+ */
+static int
+xf_allocate (XFile* _xf, int _mode _unused_, __off_t _off _unused_, __off_t _len _unused_)
+{
+	assert (_xf);
+	assert (_xf->m_fd >= 0);
+	assert ((xf_mode (_xf)&XLOG_OPEN_MASK) == XLOG_OPEN_WRITE);
+
+#if HAVE_FALLOCATE && defined (FALLOC_FL_KEEP_SIZE)
+	//
+	// Если текущий размер дисковой памяти для файла меньше чем текущее смещение
+	// плюс 512Кб
+	//
+	// Системный вызов fallocate блокируется, поэтому данный функционал
+	// работает, только в режиме синхронной записи данных на диск
+	//
+	if ((xf_mode (_xf)&XLOG_MODE_MASK) == XLOG_MODE_SYNC)
+		return fallocate (_xf->m_fd, _mode, _off, _len);
+#endif
+
+	return 0;
+}
+
+/**
+ * @brief Получить текущую позицию в файле
+ */
+static off_t
+xf_tell (XFile* _xf)
+{
+	assert (_xf);
+	assert (_xf->m_fd >= 0);
+	assert (_xf->m_buf_pos >= 0);
+
+	if ((xf_mode (_xf)&XLOG_OPEN_MASK) == XLOG_OPEN_READ)
+		return _xf->m_buf_pos;
+
+	off_t r = lseek (_xf->m_fd, 0, SEEK_CUR);
+	if (r < 0)
+		xf_add (_xf, XLOG_STATE_FAIL);
+	return r;
+}
+
+/**
+ * @brief Обрезать файл по заданную позицию
+ *
+ * @todo В отличии от системной функции данная функция позволяет только отрезать
+ *       часть файла, а не добавить к нему null-байты. Кроме того обрезать можно
+ *       только то, что уже записано в ядро (то есть часть <= m_buf_end). После
+ *       обрезки m_buf_pos устанавливается в m_buf_end. То есть записанные в
+ *       буфер но не сохранённые данные тоже теряются.
+ */
+static int
+xf_truncate (XFile* _xf, off_t _pos)
+{
+	assert (_xf);
+	assert (_xf->m_fd >= 0);
+	assert ((_xf->m_mode&XLOG_OPEN_MASK) == XLOG_OPEN_WRITE);
+	assert (_pos >= 0);
+
+	return ftruncate (_xf->m_fd, _pos);
+}
+
+/**
  * @brief Аналог fiber_io_ready за тем исключением, что таймаут задаётся не
  *        периодом, а временем, до которого функция должна ждать и в качестве
  *        параметра выступает дескриптор файла
@@ -1106,114 +1225,6 @@ xf_writev (XFile* _xf, const struct iovec* _iov, int _cnt, ev_tstamp _timeout)
 	while (cnt > 0);
 
 	return done;
-}
-
-/**
- * @brief Гарантировать, что данные сохранены на постоянном ЗУ
- */
-static int
-xf_flush (XFile* _xf)
-{
-	assert (_xf);
-	assert (_xf->m_fd >= 0);
-	assert ((_xf->m_mode&XLOG_OPEN_MASK) == XLOG_OPEN_WRITE);
-
-	//
-	// При прямой записи в дескриптор файла без промежуточной буферизации
-	// ничего дополнительно делать не надо, всё уже и так находится в ядре.
-	// Если добавлю буферизацию нужно будет сюда добавить соответствующий
-	// код сброса данных из буфера в ядро
-	//
-	//if (fflush (_xlog->m_fd) < 0)
-	//{
-	//	say_syserror ("fflush");
-	//	return -1;
-	//}
-
-	//
-	// Синхронизация с диском является блокируемой операцией, поэтому
-	// используем её только в режиме синхронной записи данных на диск
-	//
-	if ((_xf->m_mode&XLOG_MODE_MASK) == XLOG_MODE_SYNC)
-	{
-#if HAVE_FDATASYNC
-		if (fdatasync (_xf->m_fd) < 0)
-		{
-			say_syserror ("%s: fdatasync failed", __func__);
-			xf_add (_xf, XLOG_STATE_FAIL);
-			return -1;
-		}
-#else
-		if (fsync (_xf->m_fd) < 0)
-		{
-			say_syserror ("%s: fsync failed", __func__);
-			xf_add (_xf, XLOG_STATE_FAIL);
-			return -1;
-		}
-#endif
-	}
-
-	return 0;
-}
-
-/**
- * @brief Зарезервировать дополнительные блоки на диске
- */
-static int
-xf_allocate (XFile* _xf, int _mode _unused_, __off_t _off _unused_, __off_t _len _unused_)
-{
-	assert (_xf);
-	assert (_xf->m_fd >= 0);
-	assert ((xf_mode (_xf)&XLOG_OPEN_MASK) == XLOG_OPEN_WRITE);
-
-#if HAVE_FALLOCATE && defined (FALLOC_FL_KEEP_SIZE)
-	//
-	// Если текущий размер дисковой памяти для файла меньше чем текущее смещение
-	// плюс 512Кб
-	//
-	// Системный вызов fallocate блокируется, поэтому данный функционал
-	// работает, только в режиме синхронной записи данных на диск
-	//
-	if ((xf_mode (_xf)&XLOG_MODE_MASK) == XLOG_MODE_SYNC)
-		return fallocate (_xf->m_fd, _mode, _off, _len);
-#endif
-
-	return 0;
-}
-
-/**
- * @brief Получить текущую позицию в файле
- */
-static off_t
-xf_tell (XFile* _xf)
-{
-	assert (_xf);
-	assert (_xf->m_fd >= 0);
-
-	if ((xf_mode (_xf)&XLOG_OPEN_MASK) == XLOG_OPEN_READ)
-	{
-		assert (_xf->m_buf_pos >= 0);
-		return _xf->m_buf_pos;
-	}
-
-	off_t r = lseek (_xf->m_fd, 0, SEEK_CUR);
-	if (r < 0)
-		xf_add (_xf, XLOG_STATE_FAIL);
-	return r;
-}
-
-/**
- * @brief Обрезать файл по заданную позицию
- */
-static inline int
-xf_truncate (XFile* _xf, off_t _off)
-{
-	assert (_xf);
-	assert (_xf->m_fd >= 0);
-	assert ((_xf->m_mode&XLOG_OPEN_MASK) == XLOG_OPEN_WRITE);
-	assert (_off >= 0);
-
-	return ftruncate (_xf->m_fd, _off);
 }
 
 /**
@@ -2812,7 +2823,7 @@ xlog_confirm (XLog* _xlog)
 					if (confirmed_offset > 0)
 					{
 						if (xf_set (_xlog->m_fd, confirmed_offset) < 0)
-							say_syserror ("%s: set error", __func__);
+							say_syserror ("%s: set failed", __func__);
 						else if (xf_truncate (_xlog->m_fd, confirmed_offset) < 0)
 							say_syserror ("%s: truncate failed", __func__);
 					}
