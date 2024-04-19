@@ -35,6 +35,29 @@
 #include "feeder_version.h"
 
 /**
+ * @brief Число обрабатываемых в рамках данного процесс соединений с клиентами
+ */
+static u32 g_feeder_clients = 0;
+
+/**
+ * @brief Таймер завершения процесса фидера при простое
+ */
+static ev_timer g_feeder_deadline = { .coro = 0 };
+
+/**
+ * @brief Процедура завершения процесса фидера при простое
+ */
+static void
+feeder_deadline (struct ev_timer* _tm, int _revents _unused_)
+{
+	assert (_tm && _tm->data);
+
+	say_debug ("%s: deadline, exiting", __func__);
+	close (*(int*)_tm->data);
+	_exit (EXIT_SUCCESS);
+}
+
+/**
  * @brief Обработчик для отправки локальных данных клиенту
  */
 @interface Sender : Unknown<RecoverRow>
@@ -45,7 +68,7 @@
 		 * Данный объект им не владеет и не управляет а только использует для
 		 * отправки данных.
 		 */
-		int m_fd;
+		int m_cfd;
 
 		/**
 		 * @brief Код сообщения для связи ответа с исходным запросом
@@ -73,8 +96,8 @@
 		ev_tstamp m_sended;
 	}
 
-	-(Sender*) init_with_fd:(int)_fd req:(const struct iproto*)_req;
-	-(int) fd;
+	-(Sender*) init_with_fd:(int)_cfd req:(const struct iproto*)_req;
+	-(int) cfd;
 	-(u16) mcode;
 	-(u32) sync;
 	-(ev_tstamp) sended;
@@ -88,34 +111,10 @@
 @end
 
 /**
- * @brief Монитор закрытия соединения родительским процессом
- */
-static void
-feeder_parent_eof_monitor (void)
-{
-	say_info ("%s: parent gone, exiting", __func__);
-	_exit (EXIT_SUCCESS);
-}
-
-/**
- * @brief Монитор закрытия соединения дочерним процессом
- */
-static void
-feeder_child_eof_monitor (va_list _ap)
-{
-	int fd = va_arg (_ap, int);
-
-	fiber_io_ready (fd, EV_READ, 0);
-	say_info ("%s: feeder gone, closing it's socket", __func__);
-
-	close (fd);
-}
-
-/**
  * @brief Отправить клиенту ответ
  */
 static bool
-send_reply (int _fd, u16 _mcode, u32 _sync, u32 _code, u16 _sid, u32 _len, const void* _data)
+send_reply (int _cfd, u16 _mcode, u32 _sync, u32 _code, u16 _sid, u32 _len, const void* _data)
 {
 	size_t bsz = sizeof (struct iproto_retcode) + _len;
 	void*  buf = palloc (fiber->pool, bsz);
@@ -128,28 +127,28 @@ send_reply (int _fd, u16 _mcode, u32 _sync, u32 _code, u16 _sid, u32 _len, const
 	reply->ret_code      = _code;
 	memcpy (reply->data, _data, _len);
 
-	return (fiber_write (_fd, buf, bsz, 0.0) == bsz);
+	return (fiber_write (_cfd, buf, bsz, 0.0) == bsz);
 }
 
 /**
  * @brief Отправить заданную запись клиенту
  */
 static inline bool
-send_row (int _fd, u16 _mcode, u32 _sync, const struct row_v14* _row)
+send_row (int _cfd, u16 _mcode, u32 _sync, const struct row_v14* _row)
 {
-	return send_reply (_fd, _mcode, _sync, ERR_CODE_OK, _row->shard_id, sizeof (*_row) + _row->len, _row);
+	return send_reply (_cfd, _mcode, _sync, ERR_CODE_OK, _row->shard_id, sizeof (*_row) + _row->len, _row);
 }
 
 @implementation Sender
 -(Sender*)
-init_with_fd:(int)_fd req:(const struct iproto*)_req
+init_with_fd:(int)_cfd req:(const struct iproto*)_req
 {
 	[super init];
 
-	assert (_fd > 0);
+	assert (_cfd >= 0);
 	assert (_req->msg_code == MSG_REPLICA);
 
-	m_fd     = _fd;
+	m_cfd    = _cfd;
 	m_mcode  = _req->msg_code;
 	m_sync   = _req->sync;
 	m_lsn    = 0;
@@ -160,9 +159,9 @@ init_with_fd:(int)_fd req:(const struct iproto*)_req
 }
 
 -(int)
-fd
+cfd
 {
-	return m_fd;
+	return m_cfd;
 }
 
 -(u16)
@@ -212,7 +211,7 @@ recover_row:(const struct row_v14*)_row source:(id<XLogReaderState>)_source
 		//
 		// Отправляем запись клиенту
 		//
-		if (send_row (m_fd, m_mcode, m_sync, _row))
+		if (send_row (m_cfd, m_mcode, m_sync, _row))
 		{
 			//
 			// nop|TAG_SYS не учитываем как отправленные данные, так как эти сообщения
@@ -341,8 +340,8 @@ handshake (int _fd, const struct iproto* _req)
 					u64 lsn = read_u64 (&req_data);
 					u64 ssn = read_u64 (&req_data);
 
-					say_info ("%s: /%s?shard=%"PRIu16"&lsn=%"PRIu64"&ssn=%"PRIu64"&scns=%i", __func__,
-							  feeder_name, _req->shard_id_full, lsn, ssn, tbuf_len (&req_data));
+					say_debug ("%s: /%s?shard=%"PRIu16"&lsn=%"PRIu64"&ssn=%"PRIu64"&scns=%i", __func__,
+							   feeder_name, _req->shard_id_full, lsn, ssn, tbuf_len (&req_data));
 					reader = [[XLogReaderLocal alloc] init_snap_with_lsn:lsn ssn:ssn scns:decode_scns (_req->shard_id_full, &req_data)];
 					break;
 				}
@@ -351,8 +350,8 @@ handshake (int _fd, const struct iproto* _req)
 				{
 					u64 lsn = read_u64 (&req_data);
 
-					say_info ("%s: /%s?shard=%"PRIu16"&lsn=%"PRIu64"&scns=%i", __func__,
-							  feeder_name, _req->shard_id_full, lsn, tbuf_len (&req_data));
+					say_debug ("%s: /%s?shard=%"PRIu16"&lsn=%"PRIu64"&scns=%i", __func__,
+							   feeder_name, _req->shard_id_full, lsn, tbuf_len (&req_data));
 					reader = [[XLogReaderLocal alloc] init_wlog_with_lsn:lsn scns:decode_scns (_req->shard_id_full, &req_data)];
 					break;
 				}
@@ -444,11 +443,12 @@ feeder_hot_standby (va_list _ap)
 	//
 	// Сокет для обмена данными с клиентом
 	//
-	int fd = va_arg (_ap, int);
+	int cfd = va_arg (_ap, int);
 
 	//
 	// Копируем запрос от клиента в локальный пул памяти нити. После
-	// инициализации загрузчика он нам больше не понадобится
+	// инициализации загрузчика он нам больше не понадобится, поэтому
+	// то, что он будет удалён при чистке памяти нас не волнует
 	//
 	struct iproto* req = va_arg (_ap, struct iproto*);
 	assert (req);
@@ -464,20 +464,20 @@ feeder_hot_standby (va_list _ap)
 	// случае просто завершаем работу нити и ждём отключения клиента для
 	// завершения процесса
 	//
-	id<XLogReader> reader = handshake (fd, req);
+	id<XLogReader> reader = handshake (cfd, req);
 	if (reader && ([reader state] == 0))
 	{
 		//
 		// Создаём отправителя локальных данных клиенту
 		//
-		Sender* sender = [[Sender alloc] init_with_fd:fd req:req];
+		Sender* sender = [[Sender alloc] init_with_fd:cfd req:req];
 
 		//
 		// Первый раз таймаут ожидания данных равен минимальному времени,
 		// чтобы как можно быстрее оповестить клиента об отсутствии данных
 		// в журнале, если их нет
 		//
-		ev_tstamp timeout = -1.0;
+		ev_tstamp timeout = BACKEND_MINTIME;
 
 		//
 		// Уходим в бесконечный цикл, пока не будет закрыто соединение с клиентом
@@ -489,7 +489,7 @@ feeder_hot_standby (va_list _ap)
 			// Если в процессе загрузки данных с лидера, возникло прервание по
 			// таймауту, ошибке или запросу
 			//
-			if (![reader load:sender timeout:((timeout < 0.0) ? 0.001 : timeout)])
+			if (![reader load:sender timeout:timeout])
 			{
 				//
 				// Если это ошибка чтения локальных данных, то отправляем клиенту
@@ -498,7 +498,7 @@ feeder_hot_standby (va_list _ap)
 				if ([reader state]&XLOG_READER_STATE_FAIL)
 				{
 					static const char msg_err[] = "can't read local wlog, please call admin";
-					if (!send_reply ([sender fd], [sender mcode], [sender sync], ERR_CODE_UNKNOWN_ERROR, SHARD_ID_UNDEFINED, sizeof (msg_err), msg_err))
+					if (!send_reply ([sender cfd], [sender mcode], [sender sync], ERR_CODE_UNKNOWN_ERROR, SHARD_ID_UNDEFINED, sizeof (msg_err), msg_err))
 						say_syserror ("%s: can't send data to client", __func__);
 					say_error ("%s: %s", __func__, msg_err);
 				}
@@ -510,9 +510,39 @@ feeder_hot_standby (va_list _ap)
 					break;
 
 				//
-				// Если же ожидание завершилось таймаутом, то логика ровно такая
-				// же, как если бы были отправлены данные
+				// Если же ожидание завершилось любым таймаутом, то логика ровно
+				// такая же, как если бы были отправлены данные
 				//
+			}
+
+			//
+			// Загрузчик сообщил, что у него больше нет данных для отправки.
+			// Отправляем wlog_cut|TAG_SYS клиенту. При этом из непрерывной
+			// последовательности wlog_cut|TAG_SYS реально отправится только
+			// первый. nop|TAG_SYS данную последовательность не прерывает (то
+			// есть если был отправлен wlog_cut|TAG_SYS и после этого был
+			// отправлен nop|TAG_SYS, то затем повторно wlog_cut|TAG_SYS не
+			// отправляется)
+			//
+			if (([reader state]&XLOG_READER_STATE_NDTIMEOUT) == 0)
+			{
+				if (![sender recover_row:control_row (SHARD_ID_UNDEFINED, wlog_cut|TAG_SYS, 0, NULL, fiber->pool) source:reader])
+					break;
+			}
+
+			//
+			// Загрузчик может здесь вернуть управление прочитав весь или
+			// часть журнала, но не отправив ничего клиенту из-за фильтра
+			// на данные. wlog_cut|TAG_SYS мы тоже могли не отправить, так
+			// как или уже ранее его отправляли или его и не надо отправлять,
+			// так как данные в журнале ещё не закончились. Проверяем задержку
+			// отправки данных и если надо, отправляем сообщение для поддержки
+			// канала связи
+			//
+			if ((timeout > BACKEND_MINTIME) && ((ev_now () - [sender sended]) > timeout))
+			{
+				if (![sender recover_row:control_row (SHARD_ID_UNDEFINED, nop|TAG_SYS, 0, NULL, fiber->pool) source:reader])
+					break;
 			}
 
 			//
@@ -521,31 +551,7 @@ feeder_hot_standby (va_list _ap)
 			timeout = cfg.nop_hb_delay/2;
 
 			//
-			// Загрузчик тем или иным образом сообщил, что у него больше нет данных
-			// для отправки. Отправляем wlog_cut|TAG_SYS клиенту. При этом из
-			// непрерывной последовательности wlog_cut|TAG_SYS реально отправится
-			// только первый. nop|TAG_SYS данную последовательность не прерывает (то
-			// если был отправлен wlog_cut|TAG_SYS и после этого был отправлен
-			// nop|TAG_SYS, то повторно wlog_cut|TAG_SYS не отправляется)
-			//
-			if (![sender recover_row:control_row (SHARD_ID_UNDEFINED, wlog_cut|TAG_SYS, 0, NULL, fiber->pool) source:reader])
-				break;
-
-			//
-			// Загрузчик может здесь вернуть управление прочитав весь журнал, но
-			// не отправив ничего клиенту из-за фильтра на данные. wlog_cut|TAG_SYS
-			// мы тоже не отправляем, так как уже ранее его отправляли. Поэтому
-			// проверяем задержку отправки данных сами, чтобы поддержать канал связи
-			//
-			if ((ev_now () - [sender sended]) > timeout)
-			{
-				if (![sender recover_row:control_row (SHARD_ID_UNDEFINED, nop|TAG_SYS, 0, NULL, fiber->pool) source:reader])
-					break;
-			}
-
-			//
-			// Каждый цикл загрузки данных полностью подчищаем память нити от
-			// мусора
+			// Полностью чистим память нити перед следующей загрузкой
 			//
 			fiber_gc ();
 		}
@@ -555,7 +561,8 @@ feeder_hot_standby (va_list _ap)
 	}
 
 	//
-	// Если это всё ещё основная нить обработки запроса, то сбрасываем её
+	// Если это всё ещё основная нить обработки запроса, то
+	// сбрасываем её
 	//
 	if (*hot_standby == fiber)
 		*hot_standby = nil;
@@ -572,10 +579,8 @@ feeder_hot_standby (va_list _ap)
  * процесс передачи локальных данных перезапускается с новыми параметрами.
  */
 static void
-feeder_recv_req (va_list _ap)
+feeder_connect (va_list _ap)
 {
-	say_debug ("%s: started", __func__);
-
 	//
 	// Сокет для обмена данными с родительским процессом (в данной функции
 	// используется для решения о том, что делать, если соединение с клиентом
@@ -594,18 +599,59 @@ feeder_recv_req (va_list _ap)
 	Fiber* hot_standby = nil;
 
 	//
-	// Буфер для накопления запроса от клиента
+	// Параметры клиента
+	//
+	char peer[] = "<unknown>\0\0\0\0\0\0\0\0\0\0\0\0\0";
+	{
+		struct sockaddr_in addr;
+		socklen_t addrlen = sizeof (addr);
+		if (getpeername (cfd, (struct sockaddr *)&addr, &addrlen) != -1)
+		{
+			const char* name = sintoa (&addr);
+			if (name)
+				strcpy (peer, name);
+		}
+	}
+
+	//
+	// Сообщаем о клиенте в лог
+	//
+	say_info ("%s: %s", __func__, peer);
+
+	//
+	// Отмечаем, что прибыл новый клиент
+	//
+	++g_feeder_clients;
+	//
+	// Если работаем в отдельном процессе
+	//
+	if (pfd >= 0)
+	{
+		//
+		// Отправляем новое число клиентов родителю
+		//
+		if (fiber_write (pfd, &g_feeder_clients, sizeof (g_feeder_clients), 0.0) != sizeof (g_feeder_clients))
+		{
+			close (pfd);
+			close (cfd);
+
+			_exit (EXIT_FAILURE);
+		}
+
+		//
+		// Если таймер простоя активен, то останавливаем его
+		//
+		if (ev_is_active (&g_feeder_deadline))
+			ev_timer_stop (&g_feeder_deadline);
+	}
+
+	//
+	// Буфер для накопления запросов от клиента
 	//
 	struct tbuf rbuf = TBUF (NULL, 0, fiber->pool);
 	palloc_register_gc_root (fiber->pool, &rbuf, tbuf_gc);
 	for (;;)
 	{
-		//
-		// Гарантируем, что у нас всегда есть 4Кб свободной памяти в буфере для
-		// приёма данных
-		//
-		tbuf_ensure (&rbuf, 4096);
-
 		//
 		// Ожидаем прихода данных от клиента. Если возникла ошибка или нить
 		// прервали, то завершаем работу нити/процесса в зависимости от
@@ -613,23 +659,17 @@ feeder_recv_req (va_list _ap)
 		//
 		if (fiber_io_ready (cfd, EV_READ, 0) <= 0)
 		{
-			say_info ("%s: closing connection", __func__);
+			say_info ("%s: %s is cancelled, closing connection", __func__, peer);
 			if (hot_standby)
 				fiber_cancel (hot_standby);
-			close (cfd);
-			if (pfd < 0)
-				break;
-			close (pfd);
-			_exit (EXIT_SUCCESS);
+			break;
 		}
 
 		//
-		// Загружаем данные в буфер
+		// Принимаем данные от клиента
 		//
+		tbuf_ensure (&rbuf, 1024);
 		ssize_t r = tbuf_recv (&rbuf, cfd);
-		//
-		// Если просьба повторить приём данных
-		//
 		if ((r < 0) && ((errno == EAGAIN) || (errno == EWOULDBLOCK) || (errno == EINTR)))
 			continue;
 
@@ -640,14 +680,13 @@ feeder_recv_req (va_list _ap)
 		//
 		if (r <= 0)
 		{
-			say_sysinfo ("%s: closing connection, tbuf_recv", __func__);
+			if (r < 0)
+				say_syserror ("%s: %s error, closing connection", __func__, peer);
+			else
+				say_info ("%s: %s gone, closing connection", __func__, peer);
 			if (hot_standby)
 				fiber_cancel (hot_standby);
-			close (cfd);
-			if (pfd < 0)
-				break;
-			close (pfd);
-			_exit (EXIT_SUCCESS);
+			break;
 		}
 
 		//
@@ -659,13 +698,116 @@ feeder_recv_req (va_list _ap)
 		{
 			if (hot_standby)
 				fiber_cancel (hot_standby);
-			fiber_create ("feeder/hot_standby", feeder_hot_standby, &hot_standby, cfd, req);
-			fiber_gc ();
+			if (!fiber_create ("feeder/hot_standby", feeder_hot_standby, &hot_standby, cfd, req))
+				panic ("%s: can't start feeder/hot_standby", __func__);
 		}
+
+		//
+		// Чистим память нити
+		//
+		fiber_gc ();
 	}
 	palloc_unregister_gc_root (fiber->pool, &rbuf);
 
-	say_debug ("%s: done", __func__);
+	//
+	// Отмечаем, что клиент убыл
+	//
+	--g_feeder_clients;
+	//
+	// Если работаем в отдельном процессе
+	//
+	if (pfd >= 0)
+	{
+		//
+		// Отправляем новое число клиентов родителю
+		//
+		if (fiber_write (pfd, &g_feeder_clients, sizeof (g_feeder_clients), 0.0) != sizeof (g_feeder_clients))
+		{
+			close (pfd);
+			close (cfd);
+
+			_exit (EXIT_FAILURE);
+		}
+
+		//
+		// Если клиентов больше нет и таймер простоя не активен, то запускаем его
+		//
+		if ((g_feeder_clients == 0) && !ev_is_active (&g_feeder_deadline))
+		{
+			ev_tstamp timeout = cfg.wal_feeder_timeout;
+			if (timeout < 15.0)
+				timeout = 15.0;
+			ev_timer_set (&g_feeder_deadline, timeout, 0.0);
+			ev_timer_start (&g_feeder_deadline);
+		}
+	}
+}
+
+/**
+ * @brief Запустить нить обработки запросов клиента
+ */
+static void
+feeder_connect_run (int _pfd, int _cfd)
+{
+	assert (_cfd >= 0);
+
+	//
+	// Запускаем нить обработки запросов клиента
+	//
+	if (!fiber_create ("feeder/connect", feeder_connect, _pfd, _cfd))
+		panic ("%s: can't start client service", __func__);
+}
+
+/**
+ * @brief Монитор родительского процесса
+ */
+static void
+feeder_monitor_parent (va_list _ap)
+{
+	int pfd = va_arg (_ap, int);
+
+	for (;;)
+	{
+		//
+		// Ждём данных от родительского процесса
+		//
+		if (fiber_io_ready (pfd, EV_READ, 0) <= 0)
+			break;
+
+		//
+		// От родительского процесс могут приходить только 0 или сокеты
+		//
+		int cfd = -1;
+		u8 sign = 0;
+		struct iovec iov[] = {{ .iov_base = &sign, .iov_len = sizeof (sign) }};
+		if (recvfd (pfd, &cfd, iov, nelem (iov)) <= 0)
+			break;
+
+		//
+		// Проверяем сокет и "подпись"
+		//
+		if ((cfd < 0) || (sign != 0x5A))
+		{
+			if (cfd >= 0)
+				close (cfd);
+			say_error ("%s: wrong communication with parent", __func__);
+			continue;
+		}
+
+		//
+		// Запускаем обработку соединения с клиентом
+		//
+		feeder_connect_run (pfd, cfd);
+
+		//
+		// Чистим память
+		//
+		fiber_gc ();
+	}
+
+	close (pfd);
+	say_info ("%s: parent gone, exiting", __func__);
+	_exit (EXIT_SUCCESS);
 }
 
 /**
@@ -684,77 +826,49 @@ feeder_recv_req (va_list _ap)
 static int
 feeder_worker (int _pfd, int _cfd, void* _data _unused_, int _len _unused_)
 {
-	assert (((_pfd < 0) && (fiber != sched)) || ((_pfd >= 0) && (fiber == sched)));
+	assert ((_pfd >= 0) && (fiber == sched));
 
 	//
-	// Сообщаем в лог о параметрах запуска (если данная функция запущена в
-	// отдельном процессе, то об этом сообщит spawner)
+	// Меняем наименование в таблице процессов
 	//
-	if (_pfd < 0)
-		say_info ("%s: run as part of main octopus process", __func__);
+	title ("%i", getpid ());
 
 	//
-	// Параметры клиента
+	// Настраиваем таймер простоя, но без запуска
 	//
-	char peer_name[] = "<unknown>\0\0\0\0\0\0\0\0\0\0\0\0\0";
-	{
-		struct sockaddr_in addr;
-		socklen_t addrlen = sizeof (addr);
-		if (getpeername (_cfd, (struct sockaddr *)&addr, &addrlen) != -1)
-		{
-			const char* name = sintoa (&addr);
-			if (name)
-				strcpy (peer_name, name);
-		}
-	}
+	ev_timer_init (&g_feeder_deadline, feeder_deadline, 0.0, 0.0);
+	g_feeder_deadline.data = &_pfd;
 
 	//
-	// Сообщаем о клиенте в лог
+	// Настраиваем мониторинг соединения с родительским процессом на
+	// случай если он упадёт или завершится
 	//
-	say_info ("%s: connect peer:%s", __func__, peer_name);
+	//
+	// Запускаем монитор соединения с родительским процессом
+	//
+	if (!fiber_create ("parent/monitor", feeder_monitor_parent, _pfd))
+		panic ("%s: can't start parent monitor", __func__);
 
 	//
-	// Запускаем нить обработки запросов клиента
+	// Запускаем обработку соединения с клиентом
 	//
-	fiber_create ("feeder/recv_req", feeder_recv_req, _pfd, _cfd);
+	feeder_connect_run (_pfd, _cfd);
 
 	//
-	// Если данная функция запущена в отдельном процессе, то она становится
-	// основным обработчиком событий, иначе завершается запустив обработчик
-	// входящих запросов от клиента
+	// Уходим в основной цикл обработки событий, который никогда не
+	// завершится. Завершение процесса будет вызываться в другом
+	// месте
 	//
-	if (_pfd >= 0)
-	{
-		//
-		// Если данная функция была запущена в другом процессе, то меняем
-		// его наименование в таблице процессов
-		//
-		title ("%s", peer_name);
-
-		//
-		// Настраиваем мониторинг соединения с родительским процессом на
-		// случай если он упадёт или завершится
-		//
-		ev_io pio = { .coro = 0 };
-		ev_io_init (&pio, (void*)feeder_parent_eof_monitor, _pfd, EV_READ);
-		ev_io_start (&pio);
-
-		//
-		// Уходим в основной цикл обработки событий, который никогда не
-		// завершится
-		//
-		ev_run (0);
-	}
-
+	ev_run (0);
 	return EXIT_SUCCESS;
 }
 
 /**
- * @brief Очередь сокетов для запуска feeder'ов
+ * @brief Очередь сокетов для запуска фидеров
  *
  * Очередь глобальная, но управляет ею нить запуска дочерних процессов.
  */
-static struct tbuf* g_feeder_spawn_queue = NULL;
+static struct tbuf g_feeder_spawn_queue = TBUF (NULL, 0, NULL);
 
 /**
  * @brief Нить для запуска дочерних процессов feeder'ов
@@ -767,115 +881,342 @@ static Fiber* g_feeder_spawn_fb = nil;
 static const char* spawn_msg = "feeder/spawn";
 
 /**
- * @brief Нить запуска feeder'ов в дочерних процессах
+ * @brief Слот для взаимодействия с одним фидером
+ */
+struct SFeeder
+{
+	/**
+	 * @brief Нить получения данных от фидера
+	 */
+	Fiber* monitor;
+
+	/**
+	 * @brief Соединение с фидером
+	 */
+	struct child feeder;
+
+	/**
+	 * @brief Число клиентов, с которыми работает данный фидер
+	 *
+	 * Данное число сообщается самим фидером по мере изменения числа
+	 * клиентов, с которыми он работает.
+	 */
+	u32 clients;
+};
+
+/**
+ * @brief Найти feeder для нового клиента
  *
- * Поскольку используемая процедура spawn_child сериализует обращение к
- * процессу-шаблону то запускать множество нитей здесь нет смысла.
+ * Всего может быть запущено максимум 1024 feeder'а. Пока считается что
+ * оптимально один feeder может обрабатывать 128 клиентов. Таким образом
+ * новый feeder запускается, когда все уже запущенные обрабатывают по 128
+ * клиентов. Пока есть feeder'ы у которых меньше, чем 128 клиента или исчерпано
+ * максимальное число запущенных feeder'ов, новые клиент отправляется к тому
+ * из запущенных feeder'ов, который обрабатывает меньше клиентов.
+ */
+static struct SFeeder*
+feeder_get ()
+{
+	static struct SFeeder g_feeders[1024];
+	static bool g_inited = false;
+	if (!g_inited)
+	{
+		g_inited = true;
+		for (u32 i = 0; i < nelem (g_feeders); ++i)
+		{
+			struct SFeeder* sf = &g_feeders[i];
+
+			sf->monitor    = nil;
+			sf->feeder.pid = 0;
+			sf->feeder.fd  = -1;
+			sf->clients    = 0;
+		}
+	}
+
+	//
+	// Ищем первый свободный слот и одновременно уже запущенный фидер с
+	// минимальным числом клиентов
+	//
+	struct SFeeder* smin  = NULL;
+	struct SFeeder* sfree = NULL;
+	for (u32 i = 0; i < nelem (g_feeders); ++i)
+	{
+		struct SFeeder* sf = &g_feeders[i];
+
+		if (sf->feeder.pid > 0)
+		{
+			//
+			// Выбираем среди фидеров с минимальным, но ненулевым числом
+			// клиентов
+			//
+			if ((sf->clients > 0) && (!smin || (sf->clients < smin->clients)))
+				smin = sf;
+
+			//
+			// В качестве свободного предпочитаем уже запущенный фидер
+			// без клиентов
+			//
+			if ((sf->clients == 0) && (!sfree || (sfree->feeder.pid == 0)))
+				sfree = sf;
+		}
+		else
+		{
+			//
+			// Cлоты от незапущенных фидеров используем в последнюю очередь
+			//
+			if (!sfree)
+				sfree = sf;
+		}
+	}
+
+	//
+	// Если найден уже запущенный фидер, у которого меньше чем заданное
+	// число клиентов или свободных слотов больше нет, то возвращаем слот
+	// фидера с наименьшим числом клиентов
+	//
+	if (smin && (!sfree || (smin->clients < cfg.wal_feeder_clients)))
+		return smin;
+
+	//
+	// Если нет фидеров с минимальным числом клиентов или есть свободный слот
+	// и нет фидеров, у которых было бы меньше чем заданное число клиентов, то
+	// возвращаем свободный слот
+	//
+	assert (sfree);
+	return sfree;
+}
+
+/**
+ * @brief Монитор запущенного фидера
  */
 static void
-feeder_spawn_fb (va_list _ap _unused_)
+feeder_monitor_child (va_list _ap)
+{
+	struct SFeeder* sf = va_arg (_ap, struct SFeeder*);
+	assert (sf);
+	assert (!sf->monitor);
+	assert (sf->feeder.pid > 0);
+	assert (sf->feeder.fd >= 0);
+	assert (sf->clients == 0);
+
+	//
+	// Устанавливаем начальные параметры работы
+	//
+	sf->monitor = fiber;
+
+	struct tbuf rbuf = TBUF (NULL, 0, fiber->pool);
+	palloc_register_gc_root (fiber->pool, &rbuf, tbuf_gc);
+	for (;;)
+	{
+		//
+		// Ждём данные от фидера
+		//
+		if (fiber_io_ready (sf->feeder.fd, EV_READ, 0.0) <= 0)
+			break;
+
+		//
+		// Читаем, что прислал фидер
+		//
+		tbuf_ensure (&rbuf, 4096);
+		ssize_t r = tbuf_recv (&rbuf, sf->feeder.fd);
+		if ((r < 0) && ((errno == EAGAIN) || (errno == EWOULDBLOCK) || (errno == EINTR)))
+			continue;
+
+		//
+		// Если это ошибка или соединение было закрыто фидером
+		//
+		if (r <= 0)
+		{
+			if (r < 0)
+				say_syserror ("%s: tbuf_recv:%zd", __func__, r);
+			break;
+		}
+
+		//
+		// В буфере должно находиться число клиентов, возможно в виде
+		// набора 32-х разрядных чисел
+		//
+		while (tbuf_len (&rbuf) >= sizeof (u32))
+			sf->clients = read_u32 (&rbuf);
+
+		//
+		// Чистим память
+		//
+		fiber_gc ();
+	}
+	palloc_unregister_gc_root (fiber->pool, &rbuf);
+
+	//
+	// Освобождаем ресурсы
+	//
+	say_info ("%s: feeder gone", __func__);
+	close (sf->feeder.fd);
+	sf->monitor    = nil;
+	sf->feeder.pid = 0;
+	sf->feeder.fd  = -1;
+	sf->clients    = 0;
+}
+
+/**
+ * @brief Диспетчер клиентов между фидерами
+ */
+static void
+feeder_spawner (va_list _ap _unused_)
 {
 	//
-	// Очередь распределяется на стеке
+	// Саязываем глобальную очередь с пулом памяти данной нити
 	//
-	struct tbuf spawn_queue = TBUF (NULL, 0, fiber->pool);
-	//
-	// Но делается доступной глобально
-	//
-	g_feeder_spawn_queue = &spawn_queue;
-	//
-	// Регистрируем запуск нити
-	//
-	g_feeder_spawn_fb = fiber;
+	g_feeder_spawn_queue = TBUF (NULL, 0, fiber->pool);
 
 	//
 	// Данный обработчик работает бесконечно
 	//
-	palloc_register_gc_root (fiber->pool, g_feeder_spawn_queue, tbuf_gc);
+	palloc_register_gc_root (fiber->pool, &g_feeder_spawn_queue, tbuf_gc);
 	for (;;)
 	{
-		if (tbuf_len (g_feeder_spawn_queue) == 0)
+		//
+		// Если очередь запросов пуста
+		//
+		if (tbuf_len (&g_feeder_spawn_queue) == 0)
 		{
 			//
-			// Перед тем как встать на ожидание освобождаем память нити
+			// Перед тем как встать на ожидание чистим память
 			//
 			fiber_gc ();
 
 			//
 			// Встаём на ожидании новых данных
 			//
+			g_feeder_spawn_fb = fiber;
 			void* w = yield ();
 			assert (w == (void*)spawn_msg);
+			(void)w;
+			g_feeder_spawn_fb = nil;
 		}
 
 		//
-		// Берём очередной дескриптор клиента из очереди, но не вычёркиваем
-		// его из неё, так как на этом основана логика снятия данной нити
-		// с ожидания
+		// Берём очередной дескриптор клиента из очереди
 		//
-		assert (tbuf_len (g_feeder_spawn_queue) >= sizeof (int));
-		int* fd = g_feeder_spawn_queue->ptr;
-		assert (*fd >= 0);
+		assert (tbuf_len (&g_feeder_spawn_queue) >= sizeof (int));
+		int cfd = *(int*)read_bytes (&g_feeder_spawn_queue, sizeof (int));
+		assert (cfd >= 0);
 
 		//
-		// Передаём сокет для обработки процессу, созданному на основе пустого
-		// процесса-шаблона. То есть здесь данный процесс сам не форкается а
-		// просто запрашивает об этом процесс-шаблон
+		// Ищем слот для взаимодействия с фидером
 		//
-		// Здесь мы можем подвиснуть на блокировке в ожидании запуска процесса-
-		// обработчика
+		struct SFeeder* sf = feeder_get ();
+		assert (sf);
+
 		//
-		struct child child = spawn_child ("feeder/worker", feeder_worker, *fd, NULL, 0);
+		// Если фидер уже запущен, то отправляем ему сокет клиента
+		//
+		if (sf->feeder.pid > 0)
+		{
+			assert (sf->feeder.fd >= 0);
+
+			//
+			// Ждём, пока сокет взаимодействия с фидером будет готов для записи
+			// данных. Здесь это нужно, чтобы дать поработать другим нитям и как
+			// небольшая задержка между отправкой сокетов, чтобы совсем уж не
+			// забивать канал при массированном подключении клиентов
+			//
+			if (fiber_io_ready (sf->feeder.fd, EV_WRITE, 0.0) <= 0)
+				break;
+
+			//
+			// Отправляем сокет клиента
+			//
+			// Помимо сокета здесь надо отправить хоть что-то иначе никакое
+			// сообщение не оправится. Пока отправляем "подпись"
+			//
+			static const u8 data = 0x5A;
+			struct iovec iov[] =
+				{
+					{ .iov_base = (void*)&data, .iov_len = sizeof (data) }
+				};
+
+			//
+			// Обработку отправки сообщений в цикле делает sendfd, поэтому
+			// здесь этим не заморачиваемся и все отрицательные или нулевые
+			// результаты трактуем как ошибку
+			//
+			ssize_t r;
+			if ((r = sendfd (sf->feeder.fd, cfd, iov, nelem (iov))) <= 0)
+			{
+				if (r < 0)
+					say_syserror ("%s: can't send client to feeder", __func__);
+				else
+					say_error ("%s: unexpected EOF from feeder:%d", __func__,
+							   sf->feeder.pid);
+
+				//
+				// FIXME: надо ли здесь что-то делать со слотом фидера и искать
+				//        новый слот для обслуживания клиента?
+				//
+			}
+		}
+		//
+		// Если нужный процесс фидера ещё не запущен
+		//
+		else
+		{
+			//
+			// Запускаем новый процесс фидера с передачей ему сокета
+			//
+			sf->feeder = spawn_child ("feeder/worker", feeder_worker, cfd, NULL, 0);
+
+			//
+			// Если фидер успешно запущен, то вешаем на сокет общения с ним
+			// монитор, который будет обеспечивать получение данных от фидера
+			// и обновлять свой слот таблицы
+			//
+			if (sf->feeder.pid > 0)
+			{
+				if (!fiber_create ("feeder/child_monitor", feeder_monitor_child, sf))
+					panic ("%s: can't start feeder child monitor", __func__);
+			}
+		}
+
+		//
+		// Сами увеличиваем число клиентов, чтобы пока фидер не пришлёт
+		// реальные данные работала логика распределения клиентов по
+		// фидерам при их массовом подключении. Потом фидер пришлёт данные
+		// и это число скорректируется в соответствии с реальностью
+		//
+		++sf->clients;
 
 		//
 		// В любом случае закрываем свою копию дескриптора соединения с
 		// клиентом (в родительском процессе данный дескриптор больше не
-		// нужен) и вычёркиваем его из очереди
+		// нужен)
 		//
-		close (*fd);
-		read_bytes (g_feeder_spawn_queue, sizeof (int));
-
-		//
-		// Если процесс-обработчик успешно запущен, то вешаем на сокет общения
-		// с дочерним процессом монитор его наличия, который закроет сокет как
-		// только закроется дочерний процесс
-		//
-		if (child.pid > 0)
-		{
-			say_info ("WLOG feeder started successfully");
-
-			//
-			// Запускаем монитор соединения с дочерним процессом
-			//
-			if (!fiber_create ("feeder/monitor", feeder_child_eof_monitor, child.fd))
-				panic ("%s: can't start feeder eof monitor", __func__);
-		}
+		close (cfd);
 	}
+	palloc_unregister_gc_root (fiber->pool, &g_feeder_spawn_queue);
+
+	g_feeder_spawn_queue = TBUF (NULL, 0, NULL);
 }
 
 /**
- * @brief Запуск процесса-обработчика на основе пустого процесса-шаблона для
- *        обработки запросов от клиента
- *
- * Отдельная нить не нужна, т.к. spawn_child использует глобальные блокировки
- * wlock/wunlock чтобы выстроить запуск дочерних процессов в очередь.
+ * @brief Поместить заданного клиента в очередь для отправки фидеру в
+ *        отдельном процессе
  */
 static void
-feeder_spawn_worker (int _cfd)
+feeder_send2feeder (int _cfd)
 {
-	assert (g_feeder_spawn_queue);
-	assert (g_feeder_spawn_fb);
+	assert (g_feeder_spawn_queue.pool);
 	assert (_cfd >= 0);
 
 	//
 	// Помещаем сокет в очередь
 	//
-	tbuf_append (g_feeder_spawn_queue, &_cfd, sizeof (_cfd));
+	tbuf_append (&g_feeder_spawn_queue, &_cfd, sizeof (_cfd));
 	//
-	// Если это первый сокет в очереди, то сбрасываем нить запуска feeder'ов
-	// с ожидания
+	// Если нить диспетчера клиентов между фидерами простаивает, то снимаем
+	// её с ожидания. Для гарантии того, что пока нить не начала работу новые
+	// сокеты в очередь не добавляются используем resume, а не fiber_wake
 	//
-	if (tbuf_len (g_feeder_spawn_queue) == sizeof (_cfd))
+	if (g_feeder_spawn_fb)
 		resume (g_feeder_spawn_fb, (void*)spawn_msg);
 }
 
@@ -886,9 +1227,9 @@ static void
 feeder_accept (int _cfd, void* _data _unused_, struct tcp_server_state* _state _unused_)
 {
 	if (cfg.wal_feeder_spawn != 0)
-		feeder_spawn_worker (_cfd);
+		feeder_send2feeder (_cfd);
 	else
-		feeder_worker (-1, _cfd, NULL, 0);
+		feeder_connect_run (-1, _cfd);
 }
 
 static void
@@ -902,38 +1243,53 @@ feeder_init (void)
 	}
 
 	if (!cfg.wal_dir || !cfg.snap_dir)
-		panic ("can't start feeder without snap_dir or wal_dir");
+		panic ("%s: can't start feeder without snap_dir or wal_dir is set", __func__);
 
 	//
 	// Если feeder'ы будут запускаться в отдельных процессах, то стартуем
 	// нить их запуска
 	//
 	if (cfg.wal_feeder_spawn != 0)
-		fiber_create ("feeder/spawner", feeder_spawn_fb);
+		fiber_create ("feeder/spawner", feeder_spawner);
 
 	//
 	// Приём соединений с feeder'ом на заданном порту
 	//
-	fiber_create ("feeder/acceptor", tcp_server, sintoa (wal_feeder), feeder_accept, NULL, NULL);
+	if (!fiber_create ("feeder/acceptor", tcp_server, sintoa (wal_feeder), feeder_accept, NULL, NULL))
+		panic ("%s: can't start feeder acceptor", __func__);
 }
 
 static int
 feeder_check_config (struct octopus_cfg* _cfg)
 {
-	extern void out_warning (int, const char*, ...);
+	int errors = 0;
 
 #if CFG_wal_feeder_bind_addr && CFG_wal_feeder_bind_port
 	if (_cfg->wal_feeder_bind_addr && (!strchr (_cfg->wal_feeder_bind_addr, ':') && !strchr (_cfg->wal_feeder_bind_addr, '/') && !_cfg->wal_feeder_bind_port))
 	{
-		out_warning (0, "Option 'wal_feeder_bind_port' is not set");
-		return -1;
+		say_error ("%s: option 'wal_feeder_bind_port' is not set", __func__);
+		++errors;
 	}
 
 	if (net_fixup_addr (&_cfg->wal_feeder_bind_addr, _cfg->wal_feeder_bind_port) < 0)
-		out_warning (0, "Option 'wal_feeder_bind_addr' is overridden by 'wal_feeder_bind_port'");
+		say_warn ("%s: option 'wal_feeder_bind_addr' is overridden by 'wal_feeder_bind_port'", __func__);
 #endif
 
-	return 0;
+	if (_cfg->wal_feeder_timeout < 15.0)
+	{
+		say_error ("%s: wal_feeder_exit_timeout can't be less than 15 seconds (%0.3f)",
+				   __func__, _cfg->wal_feeder_timeout);
+		++errors;
+	}
+
+	if (_cfg->wal_feeder_clients < 1)
+	{
+		say_error ("%s: wal_feeder_exit_timeout can't be less than 15 seconds (%d)",
+				   __func__, _cfg->wal_feeder_clients);
+		++errors;
+	}
+
+	return errors;
 }
 
 static const char* g_feeder_depend_on[] = {"?onlineconf", "spawner", NULL};
