@@ -181,7 +181,7 @@ sendfd (int _sock, int _fd, struct iovec* _iov, int _iovlen)
 		//
 		// Память для хранения сообщения о предачи дескриптора
 		//
-		msg.msg_control   = cmsgbuf;
+		msg.msg_control    = cmsgbuf;
 		msg.msg_controllen = CMSG_LEN (sizeof (int));
 
 		//
@@ -200,7 +200,7 @@ sendfd (int _sock, int _fd, struct iovec* _iov, int _iovlen)
 	ssize_t r;
 	while ((r = sendmsg (_sock, &msg, 0)) < 0)
 	{
-		say_syserror ("sendmsg");
+		say_syserror ("%s: failed", __func__);
 
 		if ((errno != EAGAIN) || errno != EWOULDBLOCK || errno != EINTR)
 			break;
@@ -244,7 +244,7 @@ recvfd (int _sock, int* _fd, struct iovec* _iov, int _iovlen)
 		//
 		if (msg.msg_flags&MSG_CTRUNC)
 		{
-			say_error ("recvmsg: control data truncated");
+			say_error ("%s: control data truncated", __func__);
 			return -1;
 		}
 
@@ -320,14 +320,14 @@ spawner ()
 	fiber = sched = [Fiber alloc];
 	sched->name = "spawner";
 	title ("");
-	say_info ("spawner started");
+	say_info ("%s: started", __func__);
 
 	struct sigaction sa;
 	memset (&sa, 0, sizeof(sa));
 	sigemptyset (&sa.sa_mask);
 	sa.sa_handler = SIG_IGN;
 	if (sigaction (SIGCHLD, &sa, 0) == -1)
-		say_syserror ("sigaction");
+		say_syserror ("%s: sigaction", __func__);
 
 	//
 	// В процессе-шаблоне входим в бесконечный цикл опроса сокета связи с основным
@@ -571,7 +571,7 @@ spawn_child (const char* _name, int (*_h) (int, int, void*, int), int _fd, const
 	//
 	if (reply.pid <= 0)
 	{
-		say_error ("unable to spawn %s", _name);
+		say_error ("%s: unable to spawn %s", __func__, _name);
 		return err;
 	}
 
@@ -589,7 +589,7 @@ static void
 spawner_init ()
 {
 	if (spawner () < 0)
-		panic ("unable to fork spawner");
+		panic ("%s: unable to fork spawner", __func__);
 }
 
 static struct tnt_module g_spawner_module =

@@ -29,10 +29,6 @@
 
 #include "log_io_xlog.h"
 
-#if !HAVE_DECL_FDATASYNC
-extern int fdatasync (int fd);
-#endif
-
 static const char* g_v12 = "0.12\n";
 static const char* g_v14 = "0.14\n";
 
@@ -549,6 +545,35 @@ buf_to_hex (size_t _len, const u8* _data, char* _out)
 		 * @brief Текущее состояние файла
 		 */
 		u16 m_state;
+
+		/**
+		 * @brief Позиция в файле, с которой начинается буфер
+		 */
+		off_t m_buf_beg;
+
+		/**
+		 * @brief Позиция в файле, до которой данные прочитаны/записаны
+		 */
+		off_t m_buf_end;
+
+		/**
+		 * @brief Текущая позиция чтения/записи
+		 *
+		 * При чтении данная позиция всегда находится в диапазоне:
+		 *     * [m_buf_begin, m_buf_end];
+		 * а при записи в диапазоне:
+		 *     * [m_buf_end, m_buf_begin + sizeof (m_buf)].
+		 */
+		off_t m_buf_pos;
+
+		/**
+		 * @brief Буфер чтения/записи
+		 *
+		 * Выбран 64Кбайт, чтобы в него при чтении влезал максимальный заголовок
+		 * файла, так как там самое большое количество откатов и это позволяет
+		 * резко снизить количество синхронных системных вызовов.
+		 */
+		u8 m_buf[64*1024];
 	}
 @end
 
@@ -605,9 +630,12 @@ xf_open (const char* _name, u16 _mode)
 	// Файл открыть удалось, создаём и возвращаем дескриптор
 	//
 	XFile* xf = [[XFile alloc] init];
-	xf->m_fd    = fd;
-	xf->m_mode  = _mode;
-	xf->m_state = 0;
+	xf->m_fd      = fd;
+	xf->m_mode    = _mode;
+	xf->m_state   = 0;
+	xf->m_buf_beg = 0;
+	xf->m_buf_end = 0;
+	xf->m_buf_pos = 0;
 	return xf;
 }
 
@@ -652,15 +680,6 @@ xf_state (XFile* _xf)
 }
 
 /**
- * @brief Установлен флаг конца файла
- */
-static inline bool
-xf_eof (XFile* _xf)
-{
-	return !!(xf_state (_xf)&XLOG_STATE_EOF);
-}
-
-/**
  * @brief Добавить заданный набор флагов к состоянию файла
  */
 static inline u16
@@ -674,6 +693,63 @@ xf_add (XFile* _xf, u16 _state)
 }
 
 /**
+ * @brief Данных в файле больше нет если все данные из файла прочитаны в
+ *        буфер и указатель на текущую позицию чтения/записи указывает
+ *        на конец буфера
+ */
+static inline bool
+xf_eof (XFile* _xf)
+{
+	assert (_xf);
+
+	return (xf_state (_xf)&XLOG_STATE_EOF) && (_xf->m_buf_pos == _xf->m_buf_end);
+}
+
+/**
+ * @brief Перейти в конец файла
+ *
+ * Поставить маркер конца файла. Здесь нам не важно, оказались ли мы реально в
+ * конце файла или нет, важно, чтобы xf_eof возвращал соответствующий признак.
+ */
+static inline void
+xf_toeof (XFile* _xf)
+{
+	assert (_xf);
+	assert (_xf->m_fd >= 0);
+
+	_xf->m_buf_pos = _xf->m_buf_end;
+	xf_add (_xf, XLOG_STATE_EOF);
+}
+
+/**
+ * @brief Задать текущую позицию в файле
+ */
+static off_t
+xf_set (XFile* _xf, off_t _pos)
+{
+	assert (_xf);
+	assert (_xf->m_fd >= 0);
+
+	if ((xf_mode (_xf)&XLOG_OPEN_MASK) == XLOG_OPEN_READ)
+	{
+		if ((_xf->m_buf_pos >= 0) && (_xf->m_buf_beg <= _pos) && (_pos <= _xf->m_buf_end))
+			_xf->m_buf_pos = _pos;
+		else
+			_xf->m_buf_pos = _xf->m_buf_beg = _xf->m_buf_end = lseek (_xf->m_fd, _pos, SEEK_SET);
+
+		if (_xf->m_buf_pos < 0)
+			xf_add (_xf, XLOG_STATE_FAIL);
+		return _xf->m_buf_pos;
+	}
+
+	off_t r = lseek (_xf->m_fd, _pos, SEEK_SET);
+	if (r < 0)
+		xf_add (_xf, XLOG_STATE_FAIL);
+
+	return r;
+}
+
+/**
  * @brief Очистить установленые флаги состояния
  */
 static inline u16
@@ -682,7 +758,11 @@ xf_clear (XFile* _xf)
 	assert (_xf);
 
 	u16 state = _xf->m_state;
+
 	_xf->m_state = 0;
+	if (_xf->m_buf_pos < 0)
+		xf_set (_xf, 0);
+
 	return state;
 }
 
@@ -720,6 +800,8 @@ xf_io_ready (XFile* _xf, int _events, ev_tstamp _deadline)
 	//
 	if ((fiber != sched) && ((xf_mode (_xf)&XLOG_MODE_MASK) == XLOG_MODE_ASYNC))
 	{
+		zero_io_collect_interval ();
+
 		//
 		// Вычисляем оставшееся время ожидания
 		//
@@ -738,6 +820,8 @@ xf_io_ready (XFile* _xf, int _events, ev_tstamp _deadline)
 		int r = fiber_io_ready (_xf->m_fd, _events, delay);
 		if (r == 0)
 			xf_add (_xf, XLOG_STATE_TIMEOUT);
+
+		unzero_io_collect_interval ();
 		return r;
 	}
 
@@ -764,46 +848,111 @@ xf_read (XFile* _xf, void* _buf, ssize_t _size, ev_tstamp _timeout)
 	if (_timeout >= BACKEND_MINTIME)
 		deadline = ev_now () + _timeout;
 
+	//
+	// Отданные данные
+	//
 	ssize_t done = 0;
-	while (done < _size)
+	for (;;)
 	{
 		//
-		// Всегда предварительно ждём готовности сокета, заодно даём
-		// поработать другим нитям
+		// Если в буфере ещё есть не отданные данные
 		//
-		if (xf_io_ready (_xf, EV_READ, deadline) <= 0)
-			return done;
-
-		ssize_t r;
-		if ((r = read (_xf->m_fd, _buf + done, _size - done)) <= 0)
+		if (_xf->m_buf_pos < _xf->m_buf_end)
 		{
-			if (r < 0)
+			//
+			// Количество данных для выгрузки из буфера
+			//
+			ssize_t rest = MIN (_size - done, _xf->m_buf_end - _xf->m_buf_pos);
+			//
+			// Количество данных ранее прочитанных из буфера
+			//
+			ssize_t used = _xf->m_buf_pos - _xf->m_buf_beg;
+
+			//
+			// Выгружаем данные из буфера в выходной буфер в позицию, в которой
+			// закончили предыдущую выгрузку
+			//
+			memcpy (_buf + done, _xf->m_buf + used, rest);
+			_xf->m_buf_pos += rest;
+			done += rest;
+		}
+
+		//
+		// Если все данные выгружены, то завершаемся вне зависимости от того,
+		// закончился буфер или нет
+		//
+		if (done == _size)
+			break;
+		assert ((done < _size) && (_xf->m_buf_pos == _xf->m_buf_end));
+
+		//
+		// Данных в буфере не хватило, надо догрузить новые
+		//
+
+		//
+		// Использованная часть буфера
+		//
+		ssize_t used = _xf->m_buf_end - _xf->m_buf_beg;
+
+		//
+		// Переходим к следующему куску файла, если в блоке уже нет места
+		//
+		if (used == sizeof (_xf->m_buf))
+		{
+			_xf->m_buf_pos = _xf->m_buf_beg = _xf->m_buf_end;
+			used = 0;
+		}
+
+		//
+		// Пытаемся загрузить данные в оставшуюся часть буфера
+		//
+		{
+			ssize_t r;
+			for (;;)
 			{
-				if ((errno == EAGAIN) || (errno == EWOULDBLOCK) || (errno == EINTR))
+				//
+				// Всегда предварительно ждём готовности сокета, заодно даём
+				// поработать другим нитям
+				//
+				if (xf_io_ready (_xf, EV_READ, deadline) <= 0)
+					return done;
+
+				if ((r = read (_xf->m_fd, _xf->m_buf + used, sizeof (_xf->m_buf) - used)) <= 0)
 				{
-					//
-					// Для обычных файлов сюда мы скорее всего никогда не попадём
-					//
-					if (xf_io_ready (_xf, EV_READ, deadline) <= 0)
+					if (r < 0)
+					{
+						//
+						// Попросили повторить, переходим опять на ожидание
+						// готовности данных
+						//
+						if ((errno == EAGAIN) || (errno == EWOULDBLOCK) || (errno == EINTR))
+							continue;
+
+						//
+						// Остальные результаты трактуем как ошибку
+						//
+						xf_add (_xf, XLOG_STATE_FAIL);
 						return done;
-					continue;
+					}
+
+					//
+					// Обнаружен конец файла
+					//
+					xf_add (_xf, XLOG_STATE_EOF);
+					return done;
 				}
 
 				//
-				// Остальные результаты трактуем как ошибку
+				// Что-то прочиталось, надо это учесть
 				//
-				xf_add (_xf, XLOG_STATE_FAIL);
-				return done;
+				break;
 			}
 
 			//
-			// Обнаружен конец файла
+			// Cдвигаем конец буфера на величину прочитанных данных
 			//
-			xf_add (_xf, XLOG_STATE_EOF);
-			return done;
+			_xf->m_buf_end += r;
 		}
-
-		done += r;
 	}
 
 	return done;
@@ -811,6 +960,8 @@ xf_read (XFile* _xf, void* _buf, ssize_t _size, ev_tstamp _timeout)
 
 /**
  * @brief Записать данные заданного размера из заданого буфера
+ *
+ * FIXME: запись пока делается напрямую
  */
 static ssize_t
 xf_write (XFile* _xf, const void* _buf, size_t _size, ev_tstamp _timeout)
@@ -867,6 +1018,8 @@ xf_write (XFile* _xf, const void* _buf, size_t _size, ev_tstamp _timeout)
 
 /**
  * @brief Записать данные заданного размера из заданого буфера
+ *
+ * FIXME: запись пока делается напрямую
  */
 static ssize_t
 xf_writev (XFile* _xf, const struct iovec* _iov, int _cnt, ev_tstamp _timeout)
@@ -1037,25 +1190,15 @@ xf_tell (XFile* _xf)
 	assert (_xf);
 	assert (_xf->m_fd >= 0);
 
+	if ((xf_mode (_xf)&XLOG_OPEN_MASK) == XLOG_OPEN_READ)
+	{
+		assert (_xf->m_buf_pos >= 0);
+		return _xf->m_buf_pos;
+	}
+
 	off_t r = lseek (_xf->m_fd, 0, SEEK_CUR);
 	if (r < 0)
 		xf_add (_xf, XLOG_STATE_FAIL);
-	return r;
-}
-
-/**
- * @brief Задать текущую позицию в файле
- */
-static off_t
-xf_set (XFile* _xf, off_t _pos)
-{
-	assert (_xf);
-	assert (_xf->m_fd >= 0);
-
-	off_t r = lseek (_xf->m_fd, _pos, SEEK_SET);
-	if (r < 0)
-		xf_add (_xf, XLOG_STATE_FAIL);
-
 	return r;
 }
 
@@ -1067,6 +1210,7 @@ xf_truncate (XFile* _xf, off_t _off)
 {
 	assert (_xf);
 	assert (_xf->m_fd >= 0);
+	assert ((_xf->m_mode&XLOG_OPEN_MASK) == XLOG_OPEN_WRITE);
 	assert (_off >= 0);
 
 	return ftruncate (_xf->m_fd, _off);
@@ -1103,7 +1247,9 @@ xf_gets (XFile* _xf, char* _buf, ssize_t _size, ev_tstamp _timeout)
 	if (r < (_size - 1))
 	{
 		//
-		// Если это конец файла, то это не обязательно ошибка
+		// Если это конец файла, то это не обязательно ошибка, так как мы
+		// читаем буфер целиком. А вот если не конец и мы прочитали не весь
+		// буфер, то что-то с файлом не то
 		//
 		if (!xf_eof (_xf))
 		{
@@ -2204,7 +2350,7 @@ xlog_mark_find (XLog* _xlog, const mark_t* _m, bool _seek, ev_tstamp _timeout)
 	assert (_xlog);
 	assert (_xlog->m_fd);
 	assert ((xf_mode (_xlog->m_fd)&XLOG_OPEN_MASK) == XLOG_OPEN_READ);
-	assert (xf_state (_xlog->m_fd) == 0);
+	assert (!(xf_state (_xlog->m_fd)&(XLOG_STATE_FAIL|XLOG_STATE_TIMEOUT)));
 	assert (_m && (_m->size > 0));
 
 	//
@@ -2285,7 +2431,7 @@ xlog_fetch_row (XLog* _xlog)
 	assert (_xlog);
 	assert (_xlog->m_fd);
 	assert ((xf_mode (_xlog->m_fd)&XLOG_OPEN_MASK) == XLOG_OPEN_READ);
-	assert (xf_state (_xlog->m_fd) == 0);
+	assert (!(xf_state (_xlog->m_fd)&(XLOG_STATE_FAIL|XLOG_STATE_TIMEOUT)));
 
 	//
 	// Маркер начала записи
@@ -2343,7 +2489,7 @@ xlog_fetch_row (XLog* _xlog)
 		//
 		if ((row_mark->size > 0) && !xlog_mark_find (_xlog, row_mark, true, 0.0))
 		{
-			if (xf_state (_xlog->m_fd) != 0)
+			if (xf_state (_xlog->m_fd)&(XLOG_STATE_FAIL|XLOG_STATE_TIMEOUT))
 				return NULL;
 			break;
 		}
@@ -2398,7 +2544,7 @@ xlog_fetch_row (XLog* _xlog)
 			// Если возникли какие-то другие проблемы с файлом, то просто
 			// выходим
 			//
-			if (xf_state (_xlog->m_fd) != 0)
+			if (xf_state (_xlog->m_fd)&(XLOG_STATE_FAIL|XLOG_STATE_TIMEOUT))
 				return NULL;
 
 			//
@@ -2449,13 +2595,12 @@ xlog_fetch_row (XLog* _xlog)
 		//
 		if (eof_mark->size == 0)
 		{
-			xf_add (_xlog->m_fd, XLOG_STATE_EOF);
+			xf_toeof (_xlog->m_fd);
 			return NULL;
 		}
 
 		//
-		// Смещаемся в точку начала данного шага анализа файла и очищаем
-		// статус
+		// Смещаемся в точку начала данного шага анализа файла
 		//
 		if (xf_set (_xlog->m_fd, good_offt) < 0)
 			return NULL;
@@ -2476,7 +2621,7 @@ xlog_fetch_row (XLog* _xlog)
 		// Найден маркер конца файла. В любом случае записей в нём больше
 		// не будет
 		//
-		xf_add (_xlog->m_fd, XLOG_STATE_EOF);
+		xf_toeof (_xlog->m_fd);
 		return NULL;
 	}
 
@@ -3393,7 +3538,7 @@ xdir_scan (XDir* _xdir, u64** _lsns)
 		//
 		// Проверяем валидность значения @a lsn
 		//
-		if ((lsn == 0) || (lsn == ULLONG_MAX))
+		if ((lsn == 0) || (lsn == UINT64_MAX))
 		{
 			say_warn ("can't parse `%s', skipping", dent->d_name);
 			continue;

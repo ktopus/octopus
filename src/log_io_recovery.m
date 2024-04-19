@@ -3383,7 +3383,11 @@ rcvr_reader_source (id<XLogReader> _reader)
 }
 
 /**
- * @brief Инициализация начального состояния журнала
+ * @brief Инициализация начального состояния журнала с учётом трансляции
+ *        шардов
+ *
+ * Такая трансляция необходима, чтобы был сформирован правильный заголовок
+ * файла журнала. Иначе после инстанс не сможет стартовать.
  */
 static void
 rcvr_wlog_state_init (id<XLogReader> _reader, struct wlog_state* _state)
@@ -3397,8 +3401,35 @@ rcvr_wlog_state_init (id<XLogReader> _reader, struct wlog_state* _state)
 	for (u16 i = 0; i < MAX_SHARDS; ++i)
 	{
 		if (_state->scns[i] > 0)
+		{
+			u16 sid = rcvr_shard_to (i);
+			if (sid != i)
+			{
+				//
+				// Здесь может получиться так, что мы стартовали со старого
+				// снапшота и журналов, перетранслировали все данные в новый
+				// шард, а затем прочитали данные из журнала, который записал
+				// octopus уже после трансляции. Вот чтобы такие журналы сшить
+				// мы разрешаем одновременное существование двух состояний
+				// шардов - старое и новое
+				//
+				// FIXME: может запретить такое поведение и разрешать рестарт
+				//        нового octopus только после сброса снапшота, иначе
+				//        можно запутаться ...
+				//
+				if (_state->scns[sid] == 0)
+					_state->scns[sid] = _state->scns[i];
+
+				//
+				// В любом случае сбрасываем в ноль @a scn исходного шарда, так
+				// как все данные по любому переносятся в новый шард
+				//
+				_state->scns[i] = 0;
+			}
+
 			say_info ("%s/%s state.scns[%"PRIu16"]:%"PRIu64, __func__,
-					  rcvr_reader_source (_reader), i, _state->scns[i]);
+					  rcvr_reader_source (_reader), sid, _state->scns[sid]);
+		}
 	}
 }
 
@@ -3540,6 +3571,15 @@ rcvr_hot_standby (va_list _ap)
 		if (![reader load:recovr timeout:timeout])
 		{
 			//
+			// Для remote standby может быть ситуация, когда нам будут присылать
+			// nop|TAG_SYS для поддержания канала, но не будут присылать данные
+			// из-за фильтров (при долгой начальной загрузке). Такие ситуации
+			// считаем полностью нормальными
+			//
+			if ([reader state] == XLOG_READER_STATE_NDTIMEOUT)
+				continue;
+
+			//
 			// Если ошибка, возможно, будет исправлена позже, то встаём на задержку
 			// перед следующей попыткой загрузки данных. Это не таймаут, а время на
 			// устранение проблемы. После ожидания заданное время увеличиваем время
@@ -3674,7 +3714,7 @@ rcvr_dirs_lock_wait (va_list _ap _unused_)
 	//        ждал, а просто выходил, если данных нет, без установки
 	//        каких-либо флагов?
 	//
-	if (![g_hot_standby_reader load:g_hot_standby_recovr timeout:0.001])
+	if (![g_hot_standby_reader load:g_hot_standby_recovr timeout:BACKEND_MINTIME])
 	{
 		//
 		// Если чтение данных завершилось таймаутом, значит дополнительных
@@ -4017,7 +4057,7 @@ rcvr_run_final (va_list _ap)
 			//        криминального, кроме времени мы ничего не потеряем
 			//
 			fiber_create ("rcvr/hot_standby", rcvr_hot_standby, g_hot_standby_reader,
-						  g_hot_standby_recovr, cfg.xlog_timeout);
+						  g_hot_standby_recovr, 2*cfg.nop_hb_delay);
 		}
 		//
 		// Иначе запускаемся для работы в нормальном режиме
@@ -4549,16 +4589,6 @@ rcvr_config_check (struct octopus_cfg* _new)
 	}
 
 	//
-	// Обязательно должен быть задан remote_timeout и он должен быть больше
-	// двух nop_hb_delay
-	//
-	if (_new->xlog_timeout < 2.0*_new->nop_hb_delay)
-	{
-		say_error ("%s: xlog_timeout must be equal or greater than 2*nop_hb_delay", __func__);
-		++errors;
-	}
-
-	//
 	// Добавляем проверку соответствия некоторых доп.данных для корректной
 	// работы Raft
 	//
@@ -4988,7 +5018,7 @@ rcvr_config_reload (struct octopus_cfg* _old, struct octopus_cfg* _new)
 				// появились после заданного состояния шардов
 				//
 				fiber_create ("rcvr/hot_standby", rcvr_hot_standby, g_hot_standby_reader,
-							  g_hot_standby_recovr, cfg.xlog_timeout);
+							  g_hot_standby_recovr, 2*cfg.nop_hb_delay);
 			}
 		}
 	}

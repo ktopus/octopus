@@ -5368,8 +5368,19 @@ raft_load_from (va_list _ap)
 		// Если в процессе загрузки данных с лидера возникло прервание по таймауту,
 		// ощибке или от другой нити
 		//
-		if (![reader load:slocker timeout:(cfg.xlog_timeout)])
+		if (![reader load:slocker timeout:(2*cfg.nop_hb_delay)])
 		{
+			//
+			// Лидер может периодически присылать nop|TAG_SYS для поддержки
+			// связи однако не присылать никаких реальных данных. Ситуация
+			// полностью нормальная, продолжаем загрузку
+			//
+			if ([reader state] == XLOG_READER_STATE_NDTIMEOUT)
+			{
+				say_info ("%s: got RTIMEOUT", __func__);
+				continue;
+			}
+
 			//
 			// Состояние RETRY_LATER (если установлено только это состояние)
 			// обрабатываем отдельно, так как оно может быть связано с тем, что
