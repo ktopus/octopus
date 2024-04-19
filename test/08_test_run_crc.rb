@@ -13,7 +13,6 @@ class BoxEnv < RunEnvBox
 		super + <<~EOD
 			run_crc_delay = 0.5
 			nop_hb_delay  = 3600
-			xlog_timeout = 7200
 		EOD
 	end
 end
