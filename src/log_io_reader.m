@@ -606,6 +606,10 @@ reader_local_gap (XLogReaderLocal* _self, struct row_v14* _row)
 
 		if (lsn > 0)
 		{
+			//
+			// Сначала проверяем журнал, так как таких записей в течении работы
+			// программы больше
+			//
 			if (tag_type == TAG_WLOG)
 			{
 				//
