@@ -801,6 +801,8 @@ rcvr_snapshot_request ()
 	// гарантировать, что все шарды (включая находящиеся в режиме фолловера)
 	// получат по новой записи и в заголовок снапшота запишутся новые @a scn
 	//
+	// Если снапшот уже был запущен, то переставляем его на новое время
+	//
 	ev_timer_stop (&g_snapshot_timer);
 	ev_timer_set (&g_snapshot_timer, 1.5*cfg.nop_hb_delay, 0.0);
 	ev_timer_start (&g_snapshot_timer);
@@ -3402,33 +3404,83 @@ rcvr_wlog_state_init (id<XLogReader> _reader, struct wlog_state* _state)
 	{
 		if (_state->scns[i] > 0)
 		{
-			u16 sid = rcvr_shard_to (i);
-			if (sid != i)
+			//
+			// Корректируем @a scns при включённой трансляции шардов
+			//
+			u16 to = rcvr_shard_to (i);
+			if (to != i)
 			{
 				//
-				// Здесь может получиться так, что мы стартовали со старого
-				// снапшота и журналов, перетранслировали все данные в новый
-				// шард, а затем прочитали данные из журнала, который записал
-				// octopus уже после трансляции. Вот чтобы такие журналы сшить
-				// мы разрешаем одновременное существование двух состояний
-				// шардов - старое и новое
+				// Если для шарда, в который транслируется текущий, тоже
+				// грузились записи
 				//
-				// FIXME: может запретить такое поведение и разрешать рестарт
-				//        нового octopus только после сброса снапшота, иначе
-				//        можно запутаться ...
-				//
-				if (_state->scns[sid] == 0)
-					_state->scns[sid] = _state->scns[i];
+				if (_state->scns[to] > 0)
+				{
+					//
+					// Запрещаем загрузку инстанса в режиме смешивания записей
+					// шардов, нужно было сохранять снапшот
+					//
+					if (cfg.disable_mixed_rows != 0)
+						panic ("%s: can't load xlogs with mixed rows of shards %"PRIu16" and %"PRIu16,
+							   __func__, i, to);
+
+					say_warn ("%s: load xlogs with mixed rows of shards %"PRIu16" and %"PRIu16,
+							  __func__, i, to);
+				}
 
 				//
-				// В любом случае сбрасываем в ноль @a scn исходного шарда, так
-				// как все данные по любому переносятся в новый шард
+				// Перемещаем @a scn исходного шарда в новый шард только если
+				// @a scn в нового шарда равен 0
 				//
+				if (_state->scns[to] == 0)
+					_state->scns[to] = _state->scns[i];
+				//
+				// Иначе @a scn нового шарда не трогаем, так как он соответствует
+				// его текущему состоянию (в него грузились данные, записанные
+				// уже в новый шард), а больше он или меньше исходного уже не
+				// важно. Записи исходного шарда после разветвления всё равно
+				// были отфильтрованы
+				//
+
+				//
+				// @a snc исходного шарда в любом случае обнуляем, его быть
+				// не должно, так как все его записи, включая запись о создании,
+				// были перенаправлены в новый шард
+				//
+				assert (!rcvr_shard (i));
+				_state->scns[i] = 0;
+
+				//
+				// FIXME: может быть здесь, так как была обнаружена перетрансляция
+				//        данных минимум одного шарда, принудительно запускать сброс
+				//        снапшота, чтобы админы не забыли?
+				//
+				//rcvr_snapshot_request ();
+			}
+
+			//
+			// При загрузке с отключением блокировки "хвостов" может получиться,
+			// что шарда нет, а @a scn для него установлен или мог быть установлен
+			// фильтр для шардов (на будущее) или шард был удалён в процессе загрузки
+			// журналов без сброса снапшота (например снапшот сброситься не успел
+			// из-за какого-нибудь сбоя в том числе и оборудования). В этом
+			// случае нужно сбросить @ a scn шарда в ноль, чтобы начать новый
+			// журнал с корректными @a scn
+			//
+			if ((_state->scns[to] > 0) && !rcvr_shard (to))
+			{
+				say_warn ("%s: reset scn:%"PRIu64" of not exists shard:%"PRIu16,
+						  __func__, _state->scns[i], to);
+
 				_state->scns[i] = 0;
 			}
 
-			say_info ("%s/%s state.scns[%"PRIu16"]:%"PRIu64, __func__,
-					  rcvr_reader_source (_reader), sid, _state->scns[sid]);
+			//
+			// Выводим сообщение только для нетранслируемых шардов
+			//
+			if (to == i)
+				say_info ("%s/%s state.scns[%"PRIu16"]:%"PRIu64, __func__,
+						  rcvr_reader_source (_reader), to, _state->scns[to]);
 		}
 	}
 }
@@ -4229,15 +4281,14 @@ recover_row:(const struct row_v14*)_row source:(id<XLogReaderState>)_source;
 	// Контроль целостности снапшота. Поскольку Recovery всегда грузит данные
 	// полностью без фильтрации, то такой контроль возможен
 	//
+	// Единственный вариант восстановления при таком сбое --- это откат к
+	// предыдущему снапшоту, поэтому паникуем
+	//
 	if ((_row->tag&TAG_TYPE_MASK) == TAG_SNAP)
 	{
 		if ((m_ssn_last + 1) != _row->ssn)
-		{
-			say_error ("%s: snapshot unrecoverable error found: row ssn == %"PRIu64" but "
-					   "must be %"PRIu64, __func__, _row->ssn, m_ssn_last + 1);
-
-			return NULL;
-		}
+			panic ("%s: snapshot unrecoverable error found: row ssn:%"PRIu64" but "
+					   "must be:%"PRIu64, __func__, _row->ssn, m_ssn_last + 1);
 
 		m_ssn_last = _row->ssn;
 	}
@@ -4320,13 +4371,46 @@ recover_row:(const struct row_v14*)_row source:(id<XLogReaderState>)_source;
 	}
 
 	//
-	// Если необходимо, то транслируем идентификатор шарда из исходного в заданный
+	// Если необходимо, то транслируем идентификатор шарда из исходного в
+	// заданный
 	//
 	struct row_v14* row = (void*)_row;
 	if (rcvr_shard_to (_row->shard_id) != _row->shard_id)
 	{
+		//
+		// Идентификатор шарда, куда транслируется запись
+		//
+		u16 to = rcvr_shard_to (_row->shard_id);
+
+		//
+		// Если в данный шард ранее грузились записи, сохранённые в журнале уже
+		// для него, то эту запись надо либо игнорировать, либо прерывать загрузку,
+		// так как она представляет собой часть побочной ветки исходного шарда,
+		// которая была записана уже после того, как шард был претранслирован,
+		// а потом от трансляции было решено отказаться и была записана данная
+		// ветка, а потом снова была включена трансляция и загрузилась предыдущая
+		// ветка для нового шарда
+		//
+		// То есть здесь и далее (при проверке наличия шарда) мы пытаемся оставить
+		// ровно одну ветку, чтобы не привести шард в невалидное состояние и
+		// сохранить максимум данных
+		//
+		id<XLogReader> reader = (id<XLogReader>)_source;
+		if (reader && ([reader scn:to] > 0))
+		{
+			if (cfg.disable_tail_rows != 0)
+				panic ("%s: found tail row for shard:%"PRIu16" with lsn:%"PRIu64", "
+					   "scn:%"PRIu64", ssn:%"PRIu64", tag:%s", __func__, _row->shard_id,
+					   _row->lsn, _row->scn, _row->ssn, xlog_tag_to_a (_row->tag, NULL));
+
+			say_warn ("%s: skip tail row for shard:%"PRIu16" with lsn:%"PRIu64", "
+					  "scn:%"PRIu64", ssn:%"PRIu64", tag:%s", __func__, _row->shard_id,
+					  _row->lsn, _row->scn, _row->ssn, xlog_tag_to_a (_row->tag, NULL));
+			return _row;
+		}
+
 		row = row_dup (row, fiber->pool);
-		row->shard_id = rcvr_shard_to (_row->shard_id);
+		row->shard_id = to;
 	}
 
 	//
@@ -4371,16 +4455,20 @@ recover_row:(const struct row_v14*)_row source:(id<XLogReaderState>)_source;
 	}
 
 	//
-	// Обнаружен "хвост" от несуществующих на инстансе шардов. Несмотря на все
-	// предосторожности такое всё же возможно, если в снапшоте сохранился шард,
-	// по которому давно не было активности и поэтому загрузка журнала после
-	// загрузки снапшота началась с файла, в котором есть записи от позднее
-	// удалённых шардов. Ничего страшного, такие записи просто пропускаем
+	// Обнаружен "хвост" от несуществующих на инстансе шардов. Такое возможно,
+	// если сначала перетранслировали шард в новый, немного поработали так,
+	// чтобы начали сохранятся данные для нового шарда, а потом без сохранения
+	// снапшота отключили трансляцию и перезапустили инстанс
 	//
 	if (!shard)
 	{
-		say_warn ("%s: found tail row for shard:%"PRIu16" with lsn:%"PRIu64", "
-				  "scn:%"PRIu64", ssn:%"PRIu64", tag = %s", __func__, row->shard_id,
+		if (cfg.disable_tail_rows != 0)
+			panic ("%s: found tail row for shard:%"PRIu16" with lsn:%"PRIu64", "
+					  "scn:%"PRIu64", ssn:%"PRIu64", tag:%s", __func__, row->shard_id,
+					  row->lsn, row->scn, row->ssn, xlog_tag_to_a (row->tag, NULL));
+
+		say_warn ("%s: skip tail row for shard:%"PRIu16" with lsn:%"PRIu64", "
+				  "scn:%"PRIu64", ssn:%"PRIu64", tag:%s", __func__, row->shard_id,
 				  row->lsn, row->scn, row->ssn, xlog_tag_to_a (row->tag, NULL));
 		return row;
 	}

@@ -171,6 +171,7 @@
 	-(u16) state;
 	-(u16) stateAdd:(u16)_f;
 	-(u64) wstate:(struct wlog_state*)_wstate;
+	-(u64) scn:(u16)_sid;
 	-(bool) load:(id<RecoverRow>)_recovr timeout:(ev_tstamp)_timeout;
 	/** @}*/
 @end

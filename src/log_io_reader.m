@@ -572,6 +572,15 @@ wstate:(struct wlog_state*)_wstate
 	return _wstate->lsn;
 }
 
+-(u64)
+scn:(u16)_sid
+{
+	assert (_sid < MAX_SHARDS);
+	assert (reader_scn (self, _sid) < UINT64_MAX);
+
+	return reader_scn (self, _sid);
+}
+
 -(bool)
 load:(id<RecoverRow>)_recovr timeout:(ev_tstamp)_timeout
 {
