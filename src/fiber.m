@@ -1194,7 +1194,7 @@ fiber_read (int _fd, void* _buf, ssize_t _size, double _timeout)
 				}
 			}
 
-			@throw (id)NULL;
+			return r;
 		}
 
 		done += r;
@@ -1226,8 +1226,8 @@ fiber_write (int _fd, const void* _buf, size_t _size, double _timeout)
 				continue;
 			}
 
-			say_syserror ("%s: write", __func__);
-			break;
+			say_syserror ("%s: write error", __func__);
+			return r;
 		}
 
 		done += r;
@@ -1252,12 +1252,13 @@ fiber_writev (int _fd, struct netmsg_head* _wbuf)
 				// ожидание было прервано с помощью resume (..., NULL), то
 				// завершаем приём данных с последним результатом
 				//
-				if (fiber_io_ready (_fd, EV_WRITE, 0) < 0)
-					break;
+				r = fiber_io_ready (_fd, EV_WRITE, 0);
+				if (r <= 0)
+					return r;
 				continue;
 			}
 
-			say_syserror ("%s: write", __func__);
+			say_syserror ("%s: write error", __func__);
 			return r;
 		}
 

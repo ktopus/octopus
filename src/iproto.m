@@ -118,9 +118,10 @@ static bool
 iproto_wait4alter (u16 _sid, int _flags)
 {
 	//
-	// Ждём не дольше чем 2*nop_hb_submit
+	// Ждём минимум 3*nop_hb_submit. Данная задержка должна быть больше, чем
+	// максимальная задержка рассылки конфигурации в raft_as_leader
 	//
-	ev_tstamp deadline = ev_now () + 2*cfg.nop_submit_delay;
+	ev_tstamp deadline = ev_now () + 3*cfg.nop_submit_delay;
 
 	//
 	// Если шард не существует, то и ждать нечего. Разрешаем выполнение

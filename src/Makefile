@@ -22,6 +22,7 @@ obj += src/octopus.o
 obj += src/errcode.o
 
 obj-log-io += src/log_io.o
+obj-log-io += src/log_io_xfile.o
 obj-log-io += src/log_io_xlog.o
 obj-log-io += src/log_io_wlog.o
 obj-log-io += src/log_io_reader.o

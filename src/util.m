@@ -235,12 +235,6 @@ wait_gdb(void)
 	while(gdb_wait_lock);
 }
 
-double
-drand(double top)
-{
-	return (top * (double)rand()) / RAND_MAX;
-}
-
 #if defined(__ia64__) && defined(__hpux__)
 typedef unsigned _Unwind_Ptr __attribute__((__mode__(__word__)));
 #else
@@ -862,6 +856,25 @@ hash_name (const char* _str, int _len)
 	b *= MULT2;
 
 	return a^b^(a >> 32)^(b >> 33);
+}
+
+double
+drand (double _top)
+{
+	assert (_top > BACKEND_MINTIME);
+
+	//
+	// Инициализации генератора случайных чисел, выполняемаяе при старте
+	// программы для всех шардов при первом вызове данной функции
+	//
+	static unsigned long seed = 0;
+	if (seed == 0)
+		srand48 ((seed = getpid ()^time (NULL)));
+
+	//
+	// Генерируем случайное число
+	//
+	return _top*drand48 ();
 }
 
 register_source ()

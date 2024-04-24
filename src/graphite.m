@@ -52,14 +52,8 @@ static char g_vbuf_pfx_len = 0;
 
 /**
  * @brief Событие для запуска процедуры принудительной отправки буфера
- *
- * Используем ev_prepare, так как отправка накопленного буфера выполняется
- * вне зависимости от других событий и должна быть выполнена обязательно.
- * Поэтому нельзя использовать ev_check, так как он не сработает, если нет
- * других событий для обработки (точнее сработает, но только тогда, когда
- * события появятся).
  */
-static ev_prepare g_flush;
+static ev_io g_flush;
 
 /**
  * @brief Событие для периодической отправки версии
@@ -165,20 +159,20 @@ graphite_send (const char* _vbuf, int _vlen)
 	// Если буфер не пуст и ещё не была запланирована принудительная отправка
 	// данных из него, то планируем её
 	//
-	if ((g_buf_len > 0) && !ev_is_active (&g_flush))
-		ev_prepare_start (&g_flush);
+	if (graphite_is_active () && (g_buf_len > 0) && !ev_is_active (&g_flush))
+		ev_io_start (&g_flush);
 }
 
 /**
  * @brief Запланированная принудительная отправка данных в Графит
  */
 static void
-graphite_flush_cb (ev_prepare* _w, int _revents _unused_)
+graphite_flush_cb (ev_io* _w, int _revents _unused_)
 {
 	assert (_w);
 
-	ev_prepare_stop (_w);
 	graphite_send (NULL, 0);
+	ev_io_stop (_w);
 }
 
 /**
@@ -238,6 +232,8 @@ graphite_reload (struct octopus_cfg* _old _unused_, struct octopus_cfg* _new)
 	//
 	if (g_sock > -1)
 	{
+		if (ev_is_active (&g_flush))
+			ev_io_stop (&g_flush);
 		close (g_sock);
 		g_sock = -1;
 	}
@@ -260,7 +256,15 @@ graphite_reload (struct octopus_cfg* _old _unused_, struct octopus_cfg* _new)
 	{
 		g_sock = socket (PF_INET, SOCK_DGRAM, 0);
 		if (g_sock < 0)
+		{
 			say_syserror ("%s: can't open UDP socket", __func__);
+		}
+		else
+		{
+			ev_io_init (&g_flush, graphite_flush_cb, g_sock, EV_WRITE);
+			ev_set_priority (&g_flush, EV_MINPRI);
+			graphite_send (NULL, 0);
+		}
 	}
 }
 

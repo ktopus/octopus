@@ -98,13 +98,13 @@ fork_pair (int _type, int* _sock)
 	//
 	if (socketpair (AF_UNIX, _type, 0, socks) == -1)
 	{
-		say_syserror ("socketpair");
+		say_syserror ("%s: can't pair sockets", __func__);
 		return -1;
 	}
 
 	//
 	// Настраиваем сокет, через который будет выполняться взаимодействие
-	// родительского процесса с дочерним
+	// родительского процесса с дочерним в неблокирующийся режим
 	//
 	// FIXME: заменять или нет на fcntl (..., O_NONBLOCK, ...)?
 	//
@@ -134,8 +134,8 @@ fork_pair (int _type, int* _sock)
 	//
 	if (pid)
 	{
-		*_sock = socks[1];
 		close (socks[0]);
+		*_sock = socks[1];
 	}
 	//
 	// В дочернем процессе закрываем второй сокет и возвращаем

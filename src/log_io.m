@@ -704,7 +704,6 @@ struct ShardOp*
 sop_validate (u32 _len, const void* _data)
 {
 	struct ShardOp* sop = NULL;
-
 	@try
 	{
 		struct tbuf sop_data = TBUF (_data, _len, NULL);

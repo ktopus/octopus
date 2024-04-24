@@ -69,6 +69,12 @@ struct Route
 	Fiber* npw;
 
 	/**
+	 * @brief Для шарда запланирована рассылка UDP-сообщений, время которой
+	 *        еще не подошло
+	 */
+	Fiber* notify;
+
+	/**
 	 * @brief Глобальная блокировка для синхронизации параллельно
 	 *        выполняющихся нитей, обрабатывающих запросы к шарду
 	 *
@@ -233,12 +239,6 @@ static int g_nop_hb_workers_count = 0;
  * @brief Синхронизатор нити генерации NOP сообщений и нитей их записи в журнал
  */
 static struct mbox_void_ptr g_nop_hb_workers_mbox = MBOX_INITIALIZER (g_nop_hb_workers_mbox);
-
-/**
- * @brief Управление задачей рассылки UDP-уведомлений от лидеров шардов другим
- *        инстансам
- */
-static struct mbox_void_ptr g_notify_mbox = MBOX_INITIALIZER (g_notify_mbox);
 
 /**
  * @name Сервисы для приёма @a iproto запросов
@@ -465,7 +465,7 @@ rcvr_snapshot_write (u64 _lsn)
 	//
 	// Фиксируем данные снапшота на диске
 	//
-	if (xlog_flush (snap) < 0)
+	if (xlog_sync (snap) < 0)
 	{
 		say_syserror ("%s: snap flush failed", __func__);
 		return -1;
@@ -1178,6 +1178,59 @@ _rcvr_shard_create (u16 _sid, u8 _type)
 }
 
 /**
+ * @brief Рассылка UDP-уведомления о конфигурации для заданного шарда
+ */
+static void
+rcvr_notify_force (u16 _sid)
+{
+	//
+	// Шард, для которого нужно разослать UDP-уведомление
+	//
+	id<Shard> shard = rcvr_shard (_sid);
+
+	//
+	// Рассылаем данные только для шардов, для которых данный инстанс
+	// является лидером. Поскольку неинициализированный и невалидный
+	// шард не может работать в качестве лидера, то отдельно эти
+	// условия не проверяем
+	//
+	// Здесь нигде не может быть переключений контекста, поэтому никакие
+	// блокировки не захватываем
+	//
+	if (shard && ([shard role] == SHARD_ROLE_LEADER))
+	{
+		//
+		// Конфигурация шарда во внутреннем формате
+		//
+		// Здесь мы можем себе позволить рассылать максимально компактные
+		// сообщения, так как получающие их инстансы должны реагировать на
+		// них только если их конфигурации совпадают с конфигураций лидера
+		//
+		// Кроме того эти сообщения рассылаются довольно часто, поэтому чем
+		// компактнее они будут, тем лучше
+		//
+		struct ShardOp* sop = [shard sop:cfg_peers_crc ()];
+
+		//
+		// Формируем и отправляем @a iproto сообщение
+		//
+		// Чтобы не вводить новые коды сообщений используем код PING. В
+		// основном коде он используется для реализации @a iproto запросов
+		// к серверу для подтверждения связи с ним, поэтому его использование
+		// для UDP-уведомлений никак не будет этому мешать
+		//
+		// Версионирование для данного вида сообщений не делается, достаточно
+		// версии отправляемой конфигурации
+		//
+		struct iproto header = {.msg_code = MSG_PING,
+								.shard_id = [shard id],
+								.data_len = sop_size (sop)};
+		struct iovec iov[] = { { sop, header.data_len } };
+		notify (&header, iov, nelem (iov));
+	}
+}
+
+/**
  * @brief Создать шард с заданным идентификатором и заданной конфигурацией
  *        в глобальной таблице с сохранением в журнале записи о создании
  *        шарда
@@ -1249,14 +1302,20 @@ rcvr_shard_create_wlog (u16 _sid, struct ShardOp* _sop)
 	{
 		u16 sid = [shard id];
 		[shard release];
-		iproto_raise_fmt (ERR_CODE_UNKNOWN_ERROR, "can't create shard: unable submit sop to shard:%"PRIu16, sid);
+		iproto_raise_fmt (ERR_CODE_UNKNOWN_ERROR, "can't create shard: unable "
+												  "submit sop to shard:%"PRIu16, sid);
 	}
 
 	//
-	// Запускаем шард в работу без попыток откуда либо загрузить ещё данные, так
-	// как шард свежесозданный и данным взяться просто не от куда
+	// Запускаем шард в работу без попыток откуда либо загрузить ещё данные,
+	// так как шард свежесозданный и данным взяться просто не от куда
 	//
 	[shard run:0];
+	//
+	// Рассылаем уведомление о создании шарда. Делаем это строго после
+	// запуска шарда, так как он должен перейти в роль лидера
+	//
+	rcvr_notify_force (_sid);
 	return shard;
 }
 
@@ -1379,58 +1438,58 @@ rcvr_shard_create (u16 _sid, u8 _type, const char* _module, u8 _pcount, const ch
 	return rcvr_shard_create_wlog (_sid, sop);
 }
 
-void
-rcvr_notify_force ()
-{
-	//
-	// Сообщение - "заглушка". Нужно только для того, чтобы использовать
-	// мультибокс в качестве сигнального объекта
-	//
-	static struct msg_void_ptr dummy_msg;
-
-	//
-	// Если сигнал ещё не отправлялся, то отправляем его, чтобы инстанс
-	// немедленно разослал информацию о конфигурации шардов. Поскольку мы
-	// отправляем одно и то же статическое сообщение, то необходимо проверять,
-	// что оно ещё не отправлено, чтобы не разрушить список
-	//
-	if (mbox_count (&g_notify_mbox) == 0)
-		mbox_put (&g_notify_mbox, &dummy_msg, link);
-}
-
 /**
- * @brief Нить ожидания перед запуском рассылки UDP-сообщений
+ * @brief Нить ожидания перед запуском рассылки UDP-уведомлений
  *
- * Прерывание ожидания с помощью resume(..., NULL) в данном случае используется
- * для принудительного запуска рассылки сообщений.
+ * Для одного шарда может быть не более одной нити.
  */
 static void
 rcvr_notify_force_delayed_fb (va_list _ap)
 {
+	u16 sid = (u16)va_arg (_ap, int);
 	ev_tstamp delay = va_arg (_ap, ev_tstamp);
-	if (fiber_sleep (delay) == 0)
-		rcvr_notify_force ();
+
+	//
+	// Если уже была запланирована отправка, то отменяем её
+	//
+	if (g_shards[sid].notify)
+		fiber_cancel (g_shards[sid].notify);
+
+	//
+	// Ждём заданное время или прерывания
+	//
+	assert (!g_shards[sid].notify);
+	g_shards[sid].notify = fiber;
+	int r = fiber_sleep (delay);
+	g_shards[sid].notify = nil;
+
+	//
+	// Если получили управление по завершению ожидания, а не после прерывания,
+	// то запускаем рассылку UDP-уведомлений (для всех шардов, кроме тех,
+	// для которых рассылка уведомлений запланирована ещё позже). Здесь
+	// может возникнуть поток UDP-уведомлений при массовом изменении
+	// конфигураций шардов, однако UDP-уведомления мелкие, отправляются
+	// большими пакетами и обрабатываются быстро, так что не страшно. Тем
+	// более, что изменение конфигураций это не самая частая операция
+	//
+	if (r == 0)
+		rcvr_notify_force (sid);
 }
 
 void
-rcvr_notify_force_delayed (ev_tstamp _delay)
+rcvr_notify_force_delayed (int _sid, ev_tstamp _delay)
 {
-	if (_delay >= BACKEND_MINTIME)
-		fiber_create ("rcvr/rcvr_notify_force_delayed_fb", rcvr_notify_force_delayed_fb, _delay);
-	else
-		rcvr_notify_force ();
+	assert (_delay >= BACKEND_MINTIME);
+
+	if (!fiber_create ("rcvr/rcvr_notify_force_delayed",
+						rcvr_notify_force_delayed_fb,
+						_sid, _delay))
+		panic ("%s: can't force UDP notify", __func__);
 }
 
 /**
- * @brief Процедура периодической рассылки сообщений о конфигурации шардов
- *        данного инстанса octopus по всем инстансам кластера
- *
- * FIXME: присутствует некоторая путаница между peer в конфигурации octopus
- *        и peer для шардов. На самом деле peer в конфигурации - это инстанс
- *        octopus, а peer шарда - это инстанс, на котором размещена копия
- *        его данных. peer'ы шарда - это всегда подмножество peer'ов из
- *        конфигурации. Так вот рассылка UDP сообщений всегда выполняется
- *        по всем peer'ам из конфигурации octopus.
+ * @brief Процедура периодической рассылки UDP-уведомлений о конфигурации
+ *        шардов данного инстанса octopus по всем инстансам кластера
  */
 static void
 rcvr_udp_notify ()
@@ -1442,21 +1501,18 @@ rcvr_udp_notify ()
 	for (;;)
 	{
 		//
-		// Задержка при рассылке UDP-сообщений равна одной трети от времени
-		// рассылки подтверждающих сообщений, но не меньше одной трети секунды
+		// Плановые уведомления генерируются с частотой половина cfg.nop_hb_delay,
+		// но не чаще, чем раз в секунду
 		//
-		double udp_hb_delay = cfg.nop_hb_delay/3;
-		if (udp_hb_delay < 1.0/3)
-			udp_hb_delay = 1.0/3;
-
+		// Помимо плановой рассылки может выполняться рассылка по требованию
+		// для шарда, в этом случае плановая рассылка для данного шарда не
+		// выполняется
 		//
-		// Ждём либо сигнала о необходимости разослать изменённую конфигурацию
-		// шардов либо истечения заданного периода времени. Поскольку конкретное
-		// содержание сообщения в очереди нас не интересует, то сразу зачищаем
-		// очередь от всех сообщений
-		//
-		mbox_timedwait (&g_notify_mbox, 1, udp_hb_delay);
-		mbox_clear (&g_notify_mbox);
+		ev_tstamp udp_delay = cfg.nop_hb_delay/2;
+		if (udp_delay < 1.0)
+			udp_delay = 0.0;
+		if (fiber_sleep (udp_delay) < 0)
+			break;
 
 		//
 		// Если работаем в режимах local/remote hot standby, то ничего
@@ -1466,110 +1522,31 @@ rcvr_udp_notify ()
 			continue;
 
 		//
-		// Рассылаем по всем пирам текущую конфигурацию шардов
+		// Рассылаем по всем инстансам кроме себя текущую конфигурацию шардов
 		//
 		for (u16 i = 0; i < MAX_SHARDS; ++i)
 		{
 			//
-			// Шард, для которого рассылается конфигурация
+			// Если для данного шарда запланирована отправка UDP-уведомлений
+			// позже, то сейчас ничего не отправляем, так как это не только
+			// лишнее, но и вредное. В случае переключения режима шарда RAFT
+			// -> POR UDP-уведомление для него должно быть разослано строго
+			// после записи в журнал подтверждающего NOP. Если оно будет
+			// отправлено раньше, то переключения не произойдёт и фолловеры
+			// для данного шарда так и останутся в режиме RAFT не смотря на
+			// скачанную новую конфигурацию. К перевыборам и ошибкам это не
+			// приведёт, так как рассылка UDP-уведомлений выполняется чаще,
+			// чем запускаются перевыборы однако может привести к ненужному
+			// отставанию состояния фолловеров от лидера на случайную величину
+			// в пределах периода рассылки UDP-уведомлений
 			//
-			id<Shard> shard = rcvr_shard (i);
-
-			//
-			// Пропускаем несуществующие локально шарды
-			//
-			if (!shard)
+			if (g_shards[i].notify)
 				continue;
 
 			//
-			// Синхронизируем доступ к шарду
+			// Выполняем рассылку уведомлений для данного шарда
 			//
-			// Здесь нить прервана быть не может, поэтому исключение не
-			// перехватываем
-			//
-			rlock (rcvr_lock (i));
-
-			//
-			// Снова проверяем шард, который мог быть удалён, пока мы ждали
-			// блокировку
-			//
-			shard = rcvr_shard (i);
-
-			//
-			// Рассылаем данные только для инициализированных и валидных
-			// шардов, для которых данный инстанс является лидером
-			//
-			if (shard && [shard executor] && ([[shard executor] state] == SHARD_STATE_VALID_D) &&
-				([shard role] == SHARD_ROLE_LEADER))
-			{
-				//
-				// Конфигурация шарда во внутреннем формате
-				//
-				// Здесь мы можем себе позволить рассылать максимально компактные
-				// сообщения, так как получающие их инстансы должны реагировать на
-				// них только если их конфигурации совпадают с конфигураций лидера
-				//
-				// Кроме этого эти сообщения рассылаются довольно часто, поэтому чем
-				// компактнее они будут, тем лучше
-				//
-				struct ShardOp* sop = [shard sop:cfg_peers_crc ()];
-
-				//
-				// Число инстансов в конфигурации
-				//
-				u8 speers_count = sop_peers_count (sop);
-				//
-				// Инстансы конфигурации
-				//
-				const u8* speers = sop_peers (sop);
-
-				//
-				// Заголовок @a iproto сообщения
-				//
-				// Чтобы не вводить новые коды сообщений используем код PING. В
-				// основном коде он используется для реализации @a iproto запросов
-				// к серверу для подтверждения связи с ним, поэтому его использование
-				// для UDP-сообщений никак не будет этому мешать
-				//
-				// Версионирование для данного вида сообщений предполагается
-				// делать вводом новых кодов сообщений, поэтому в само сообщение
-				// версию не добавляем
-				//
-				struct iproto header = {.msg_code = MSG_PING,
-										.shard_id = [shard id],
-										.data_len = sizeof (sop->type) +
-													sizeof (sop->mode) +
-													sizeof (sop->term) +
-													sizeof (sop->peers_crc) +
-													sizeof (speers_count) +
-													speers_count };
-
-				//
-				// Список блоков памяти, из которых будет собираться сообщение
-				//
-				// Для экономии трафика отправляем не полную конфигурацию, а
-				// только её часть, которую контролирует получатель сообщений
-				//
-				struct iovec iov[] =
-					{
-						{&sop->type     , sizeof (sop->type)     },
-						{&sop->mode     , sizeof (sop->mode)     },
-						{&sop->term     , sizeof (sop->term)     },
-						{&sop->peers_crc, sizeof (sop->peers_crc)},
-						{&speers_count  , sizeof (speers_count)  },
-						{(void*)speers  , speers_count           }
-					};
-
-				//
-				// Отправляем сообщение инстансам
-				//
-				notify (&header, iov, nelem (iov));
-			}
-
-			//
-			// Освобождаем шард
-			//
-			runlock (rcvr_lock (i));
+			rcvr_notify_force (i);
 		}
 
 		fiber_gc ();
@@ -1595,7 +1572,7 @@ rcvr_udp_notify_cb (struct iproto* _req)
 	//
 	if (rcvr_mode () != RCVR_MODE_NORMAL)
 	{
-		say_warn ("%s: got UDP message not in normal mode, ignore", __func__);
+		say_debug ("%s: skip notify in not normal mode", __func__);
 		return;
 	}
 
@@ -1616,237 +1593,191 @@ rcvr_udp_notify_cb (struct iproto* _req)
 	}
 
 	//
-	// Буфер для разбора данных запроса
+	// Присланная конфигурация шарда
 	//
-	struct tbuf b = TBUF (_req->data, _req->data_len, NULL);
-
-	//
-	// Тип шарда
-	//
-	u8 type = read_u8 (&b);
-	if (type != 0)
-	{
-		say_debug ("%s: shard:%"PRIu16" skip notify with unsupported type:%"PRIu8,
-				   __func__, _req->shard_id, type);
-		return;
-	}
-
-	//
-	// Текущий режим синхронизации
-	//
-	u8 mode = read_u8 (&b);
-	if ((mode != SHARD_MODE_POR) && (mode != SHARD_MODE_RAFT))
-	{
-		say_debug ("%s: shard:%"PRIu16" skip notify with unsupported mode:%"PRIu8,
-				   __func__, _req->shard_id, mode);
-		return;
-	}
-
-	//
-	// Выборный срок лидера, приславшего UDP-сообщение
-	//
-	u64 term = read_u64 (&b);
-	if (term == 0)
-	{
-		say_debug ("%s: shard:%"PRIu16" skip notify with undefined term:%"PRIu64,
-				   __func__, _req->shard_id, term);
-		return;
-	}
-
-	//
-	// Если он меньше текущего выборного срока шарда на данном инстансе,
-	// значит пришло сообщение от устаревшего лидера. Игнорируем, так
-	// как это в принципе нормальная ситуация
-	//
-	if (route->shard && (term < [route->shard term]))
-	{
-		say_debug ("%s: shard:%"PRIu16" skip notify with term:%"PRIu64
-				   " due local term:%"PRIu64, __func__, _req->shard_id,
-				   term, [route->shard term]);
-		return;
-	}
-
-	//
-	// Если мы считаем себя лидером или кандидатом и пришло сообщение от
-	// лидера в том же выборном сроке, то это какая-то странная ошибка,
-	// игнорируем
-	//
-	if (route->shard && (term == [route->shard term]) && ([route->shard role] != SHARD_ROLE_FOLLOWER))
-	{
-		say_debug ("%s: shard:%"PRIu16" I am leader or candidate and got "
-				  "PING from leader with the same term:%"PRIu64, __func__,
-				 _req->shard_id, term);
-		return;
-	}
-
-	//
-	// Контрольная сумма конфигурации
-	//
-	u32 crc = read_u32 (&b);
-	if (crc != cfg_peers_crc ())
-	{
-		say_debug ("%s: shard:%"PRIu16" skip notify due mismatch instance "
-				   "configuration:%"PRIu32" local:%"PRIu32, __func__,
-				   _req->shard_id, crc, cfg_peers_crc ());
-		return;
-	}
-
-	//
-	// Число инстансов в конфигурации шарда
-	//
-	u8 peers_count = read_u8 (&b);
-	if (peers_count == 0)
-	{
-		say_debug ("%s shard:%"PRIu16"skip notify with no peers",
-				  __func__, _req->shard_id);
-		return;
-	}
-
-	//
-	// Список инстансов конфигурации шарда во внутреннем формате
-	//
-	const u8* peers = read_bytes (&b, peers_count);
+	struct ShardOp* sop = sop_validate (_req->data_len, _req->data);
+	if (sop)
 	{
 		//
-		// Проверяем валидность идентификаторов инстансов в конфигурации шарда
+		// Конфигурация должна быть во внутреннем формате
 		//
-		u8 i = 0;
-		for (; i < peers_count; ++i)
+		if (sop->peers_crc == 0)
 		{
-			if (!cfg_peer_name (peers[i]))
-			{
-				say_debug ("%s: shard:%"PRIu16" skip notify with unknown peer:%"PRIu8,
-						  __func__, _req->shard_id, peers[i]);
-				break;
-			}
-		}
-
-		//
-		// Проверяем что все идентификаторы валидны
-		//
-		if (i != peers_count)
+			say_error ("%s: shard:%"PRIu16" skip notify with wrong crc:%"PRIu32,
+					   __func__, _req->shard_id, sop->peers_crc);
 			return;
-	}
-
-	//
-	// Самому себе отправить сообщение нельзя, это ошибка разработчика
-	//
-	assert (peers[0] != cfg_hostname_id ());
-
-	//
-	// Новое соединение с лидером (если лидер не менялся, то соединение
-	// будет указывать на старое соединение, но с увеличенным числом
-	// ссылок)
-	//
-	struct iproto_egress* new_proxy = remote_add_peer_primary (peer_addr (cfg_peer_name (peers[0]), PORT_PRIMARY));
-
-	//
-	// Освобождаем старое соединение. Если оно не равно новому и более
-	// нигде не используется, то оно будет здесь закрыто
-	//
-	if (route->proxy)
-		iproto_remote_stop_reconnect (route->proxy);
-
-	//
-	// Запоминаем новое соединение
-	//
-	route->proxy = new_proxy;
-
-	//
-	// Обновляем время прихода валидного сообщения от лидера
-	//
-	route->proxy_alive = ev_now ();
-
-	//
-	// Если локально шарда нет, но он должен находиться на данном инстансе,
-	// то запускаем процедуру репликации шарда на данный инстанс
-	//
-	if (!route->shard && sop_is_local_by_peers (peers_count, peers))
-	{
-		//
-		// Синхронизируем доступ к шарду в каждой ветке отдельно, чтобы
-		// не мешать другим операциям, когда это не нужно
-		//
-		wlock (&route->lock);
-
-		//
-		// Создаём "болванку" шарда заданного типа. Он будет инициализирован
-		// при загрузке команды создания шарда с лидера из снапшота или
-		// журнала
-		//
-		id<Shard> shard = _rcvr_shard_create (_req->shard_id, type);
-
-		//
-		// Запускаем шард для самостоятельной работы с загрузкой данных
-		// начиная с заданного инстанса
-		//
-		[shard run:peers[0]];
-
-		//
-		// Освобождаем блокировку шарда
-		//
-		wunlock (&route->lock);
-	}
-	//
-	// Иначе если шард на данном инстансе есть, но он не должен здесь
-	// находиться, то удаляем шард с инстанса. В режиме POR тот же
-	// эффект будет достигнут при загрузке соответствующей конфигурации
-	// с лидера и последующей подтверждающей записи. Однако поскольку нам
-	// всё равно как именно будет удалена копия шарда с данного инстанса,
-	// то ничего не проверяем
-	//
-	else if (route->shard && !sop_is_local_by_peers (peers_count, peers))
-	{
-		wlock (&route->lock);
-		[route->shard remove];
-		wunlock (&route->lock);
-	}
-	//
-	// Иначе если шард есть на инстансе и данный инстанс включён в список
-	// инстансов шарда
-	//
-	else if (route->shard && sop_is_local_by_peers (peers_count, peers))
-	{
-		//
-		// Если лидер находится в режиме POR, то необходимо проверить режим
-		// работы шарда на данном инстансе. Если он находится в режиме RAFT,
-		// то надо форсировать переход шарда в режим POR и на данном инстансе
-		// иначе он никогда не дождётся подтверждающей записи с лидера, так
-		// как тот уже пишет данные только в свой журнал
-		//
-		// В остальных случаях связь фолловера с лидером не прерывается,
-		// поэтому предпринимать специальные усилия не надо
-		//
-		if ((mode == SHARD_MODE_POR) && ([route->shard mode] == SHARD_MODE_RAFT))
-		{
-			if ([route->shard executor] && ([[route->shard executor] state] == SHARD_STATE_VALID_D))
-			{
-				wlock (&route->lock);
-				[route->shard run:peers[0]];
-				wunlock (&route->lock);
-			}
 		}
 
 		//
-		// Переключаем загрузку на нового лидера шарда в режиме работы POR
-		// Это необходимо при выполнении принудительного переключение лидера
-		// шарда, поскольку никак иначе эта информация до фолловеров в режиме
-		// POR дойти не может
+		// Если выборный срок конфигурации меньше текущего выборного срока
+		// шарда на данном инстансе, значит пришло сообщение от устаревшего
+		// лидера. Игнорируем без ругани, так как это в принципе нормальная
+		// ситуация
 		//
-		// Если старый лидер не был удалён из конфигурации шарда и стал
-		// фолловером, то данный инстанс может получить данные о смене лидера
-		// и с него (через feeder) и переключится на нового лидера при применении
-		// новой конфигурации, но поскольку нам всё равно каким именно образом
-		// произойдёт данное переключение то никаких дополнительных условий
-		// не проверяем
-		//
-		else if ((mode == SHARD_MODE_POR) && ([route->shard mode] == SHARD_MODE_POR) && (peers[0] != [route->shard peer:0]))
+		if (route->shard && (sop->term < [route->shard term]))
 		{
-			if ([route->shard executor] && ([[route->shard executor] state] == SHARD_STATE_VALID_D))
+			say_debug ("%s: shard:%"PRIu16" skip notify with term:%"PRIu64
+					   " due local term:%"PRIu64, __func__, _req->shard_id,
+					   sop->term, [route->shard term]);
+			return;
+		}
+
+		//
+		// Если мы считаем себя лидером или кандидатом и пришло сообщение от
+		// лидера в том же выборном сроке, то такое сообщение игнорируем но
+		// с предупреждением, такое теоретически может быть
+		//
+		if (route->shard && (sop->term == [route->shard term]) &&
+			([route->shard role] != SHARD_ROLE_FOLLOWER))
+		{
+			say_warn ("%s: shard:%"PRIu16" I am leader or candidate and got "
+					  "PING from leader with the same term:%"PRIu64, __func__,
+					  _req->shard_id, sop->term);
+			return;
+		}
+
+		//
+		// Присланный список инстансов
+		//
+		u8        peers_count = sop_peers_count (sop);
+		const u8* peers       = sop_peers (sop);
+
+		//
+		// Число инстансов в конфигурации шарда не может быть нулевым
+		//
+		if (peers_count == 0)
+		{
+			say_error ("%s shard:%"PRIu16"skip notify with no peers",
+					   __func__, _req->shard_id);
+			return;
+		}
+
+		//
+		// Самому себе отправить сообщение нельзя, это ошибка разработчика
+		//
+		if (peers[0] == cfg_hostname_id ())
+		{
+			say_error ("%s shard:%"PRIu16"skip notify with to self",
+					   __func__, _req->shard_id);
+			return;
+		}
+
+		//
+		// Новое соединение с лидером (если лидер не менялся, то соединение
+		// будет указывать на старое соединение, но с увеличенным числом
+		// ссылок)
+		//
+		struct iproto_egress* new_proxy = remote_add_peer_primary (peer_addr (cfg_peer_name (sop_peer (sop, 0)), PORT_PRIMARY));
+
+		//
+		// Освобождаем старое соединение. Если оно не равно новому и более
+		// нигде не используется, то оно будет здесь закрыто
+		//
+		if (route->proxy)
+			iproto_remote_stop_reconnect (route->proxy);
+
+		//
+		// Запоминаем новое соединение
+		//
+		route->proxy = new_proxy;
+
+		//
+		// Обновляем время прихода валидного сообщения от лидера
+		//
+		route->proxy_alive = ev_now ();
+
+		//
+		// Если локально шарда нет, но он должен находиться на данном инстансе,
+		// то запускаем процедуру репликации шарда на данный инстанс
+		//
+		if (!route->shard && sop_is_local_by_peers (peers_count, peers))
+		{
+			//
+			// Синхронизируем доступ к шарду в каждой ветке отдельно, чтобы
+			// не мешать другим операциям, когда это не нужно
+			//
+			wlock (&route->lock);
+
+			//
+			// Создаём "болванку" шарда заданного типа. Он будет инициализирован
+			// при загрузке команды создания шарда с лидера из снапшота или
+			// журнала
+			//
+			id<Shard> shard = _rcvr_shard_create (_req->shard_id, sop->type);
+
+			//
+			// Запускаем шард для самостоятельной работы с загрузкой данных
+			// начиная с заданного инстанса
+			//
+			[shard run:peers[0]];
+
+			//
+			// Освобождаем блокировку шарда
+			//
+			wunlock (&route->lock);
+		}
+		//
+		// Иначе если шард на данном инстансе есть, но он не должен здесь
+		// находиться, то удаляем шард с инстанса. В режиме POR тот же
+		// эффект будет достигнут при загрузке соответствующей конфигурации
+		// с лидера и последующей подтверждающей записи. Однако поскольку нам
+		// всё равно как именно будет удалена копия шарда с данного инстанса,
+		// то ничего не проверяем
+		//
+		else if (route->shard && !sop_is_local_by_peers (peers_count, peers))
+		{
+			wlock (&route->lock);
+			[route->shard remove];
+			wunlock (&route->lock);
+		}
+		//
+		// Иначе если шард есть на инстансе и данный инстанс включён в список
+		// инстансов шарда
+		//
+		else if (route->shard && sop_is_local_by_peers (peers_count, peers))
+		{
+			//
+			// Если лидер находится в режиме POR, то необходимо проверить режим
+			// работы шарда на данном инстансе. Если он находится в режиме RAFT,
+			// то надо форсировать переход шарда в режим POR и на данном инстансе
+			// иначе он никогда не дождётся подтверждающей записи с лидера, так
+			// как тот уже пишет данные только в свой журнал
+			//
+			// В остальных случаях связь фолловера с лидером не прерывается,
+			// поэтому предпринимать специальные усилия не надо
+			//
+			if ((sop->mode == SHARD_MODE_POR) && ([route->shard mode] == SHARD_MODE_RAFT))
 			{
-				wlock (&route->lock);
-				[route->shard run:peers[0]];
-				wunlock (&route->lock);
+				if ([route->shard executor] && ([[route->shard executor] state] == SHARD_STATE_VALID_D))
+				{
+					wlock (&route->lock);
+					[route->shard run:peers[0]];
+					wunlock (&route->lock);
+				}
+			}
+
+			//
+			// Переключаем загрузку на нового лидера шарда в режиме работы POR
+			// Это необходимо при выполнении принудительного переключение лидера
+			// шарда, поскольку никак иначе эта информация до фолловеров в режиме
+			// POR дойти не может
+			//
+			// Если старый лидер не был удалён из конфигурации шарда и стал
+			// фолловером, то данный инстанс может получить данные о смене лидера
+			// и с него (через feeder) и переключится на нового лидера при применении
+			// новой конфигурации, но поскольку нам всё равно каким именно образом
+			// произойдёт данное переключение то никаких дополнительных условий
+			// не проверяем
+			//
+			else if ((sop->mode == SHARD_MODE_POR) && ([route->shard mode] == SHARD_MODE_POR) &&
+					 (peers[0] != [route->shard peer:0]))
+			{
+				if ([route->shard executor] && ([[route->shard executor] state] == SHARD_STATE_VALID_D))
+				{
+					wlock (&route->lock);
+					[route->shard run:peers[0]];
+					wunlock (&route->lock);
+				}
 			}
 		}
 	}
@@ -3568,6 +3499,11 @@ rcvr_run_wlog (struct wlog_state* _state)
 }
 
 /**
+ * @brief Начальное значение задержки при таймауте соединения
+ */
+#define RCVR_RETRY_LATER_DELAY_INITIALIZER(_init) (_init)
+
+/**
  * @brief Реализация нити local/remote hot standby для непрерывной загрузки
  *        локальных данных или данных с другого инстанса
  */
@@ -3579,7 +3515,7 @@ rcvr_hot_standby (va_list _ap)
 	//
 	// Интерфейс загрузчика
 	//
-	XLogReader* reader = va_arg (_ap, XLogReader*);
+	id<XLogReader> reader = va_arg (_ap, id<XLogReader>);
 	assert (reader);
 
 	//
@@ -3608,7 +3544,7 @@ rcvr_hot_standby (va_list _ap)
 	// Время между попытками повторить загрузку данных при переходе загрузчика
 	// в состояние RETRY_LATER
 	//
-	ev_tstamp retry_later_delay = 0.1;
+	ev_tstamp retry_later_delay = RCVR_RETRY_LATER_DELAY_INITIALIZER (1.0);
 
 	//
 	// Грузим данные с текущего лидера, пока  нас не прервут или не возникнет
@@ -3692,7 +3628,7 @@ rcvr_hot_standby (va_list _ap)
 		//
 		// Восстанавливаем время между попытками на RETRY_LATER
 		//
-		retry_later_delay = 0.1;
+		retry_later_delay = RCVR_RETRY_LATER_DELAY_INITIALIZER (1.0);
 
 		//
 		// Если никакого состояния загрузчика не выставлено, то это значит, что
@@ -3750,7 +3686,7 @@ rcvr_dirs_lock_wait (va_list _ap _unused_)
 	//
 	// Здесь каталоги успешно захвачены, останавливаем нить загрузки данных
 	//
-	resume (g_hot_standby, NULL);
+	fiber_cancel (g_hot_standby);
 	assert (!g_hot_standby);
 
 	//
@@ -3824,8 +3760,8 @@ rcvr_dirs_lock_wait (va_list _ap _unused_)
 	//
 	for (u16 i = 0; i < MAX_SHARDS; ++i)
 	{
-		if (g_shards[i].shard)
-			[g_shards[i].shard run];
+		if (rcvr_shard (i))
+			[rcvr_shard (i) run];
 	}
 }
 
@@ -4011,7 +3947,7 @@ rcvr_run_final (va_list _ap)
 			// Создаём глобальные объекты для загрузки записей из локального
 			// журнала по мере их появления (включая данные о новых шардах)
 			//
-			g_hot_standby_reader = [[XLogReaderLocal alloc] init_wlog_with_lsn:state.lsn scns:NULL];
+			g_hot_standby_reader = [[XLogReaderLocal alloc] init_wlog_with_lsn:state.lsn scns:state.scns];
 			g_hot_standby_recovr = [[Recovery alloc] init];
 
 			//
@@ -4076,7 +4012,8 @@ rcvr_run_final (va_list _ap)
 			//
 			// Если локально загрузился хотя бы один шард, то запрашиваем
 			// загрузку журнала начиная с заданных состояний всех загруженных
-			// шардов но без установки фильтров
+			// шардов но без установки начального lsn (то есть с автоматически
+			// выбором начального файла журнала)
 			//
 			else
 				g_hot_standby_reader = [[XLogReaderRemote alloc] init_wlog_with_lsn:0 scns:state.scns peer:wal_feeder ver:cfg.wal_feeder_ver];
@@ -5044,7 +4981,7 @@ rcvr_config_reload (struct octopus_cfg* _old, struct octopus_cfg* _new)
 				//
 				// Останавливаем нить, которая выполняет загрузку данных
 				//
-				resume (g_hot_standby, NULL);
+				fiber_cancel (g_hot_standby);
 				assert (!g_hot_standby);
 
 				//

@@ -226,8 +226,6 @@ void keepalive_read(void);
 extern volatile int gdb_wait_lock;
 void wait_gdb(void);
 
-double drand(double top);
-
 const char *tnt_backtrace(void);
 
 #ifdef HAVE_LIBELF
@@ -328,5 +326,11 @@ bool bits_is (const u8* _bits, u32 _bit);
  * @brief Расчёт хэш-значения для заданной строки
  */
 u64 hash_name (const char* _str, int _len);
+
+/**
+ * @brief Сгенерировать случайное число, равномерно распределённое в заданном
+ *        диапазоне [0, _top]
+ */
+double drand (double _top);
 
 #endif

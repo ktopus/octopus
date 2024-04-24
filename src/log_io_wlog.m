@@ -56,19 +56,14 @@
 @end
 
 @implementation _WLog
-//
-// FIXME: Отладочный метод (для удаления)
-//
-///**
-// * @brief Имя текущего файла журнала
-// */
-//static const char*
-//_wlog_filename (_WLog* _wlog)
-//{
-//	assert (_wlog);
-
-//	return (_wlog->m_xlog) ? xlog_filename (_wlog->m_xlog) : "not opened";
-//}
+/**
+ * @brief Текущий файл для записи
+ */
+static inline XLog*
+_wlog_xlog (_WLog* _wlog)
+{
+	return _wlog->m_xlog;
+}
 
 /**
  * @brief Подготовить журнал для записи
@@ -101,22 +96,25 @@ _wlog_prepare (_WLog* _wlog)
 	// с диском чтобы они писались с максимально возможной скоростью
 	//
 	if (!_wlog->m_xlog)
+	{
 		_wlog->m_xlog = xdir_open_for_write (g_wlog_dir, XLOG_MODE_SYNC, 0.0,
 											 _wlog->m_state->lsn + 1, _wlog->m_state->scns);
+
+		//
+		// Для нового файла журнала всегда резервируем место на диске
+		//
+		if (_wlog->m_xlog)
+			xlog_prealloc (_wlog->m_xlog);
+	}
 
 	//
 	// Если журнал не удалось открыть
 	//
 	if (!_wlog->m_xlog)
 	{
-		say_syserror ("can't open xlog with lsn:%"PRIu64, _wlog->m_state->lsn + 1);
+		say_syserror ("%s: can't create xlog with lsn:%"PRIu64, __func__, _wlog->m_state->lsn + 1);
 		return -1;
 	}
-
-	//
-	// Если необходимо, то резервируем дополнительное пространство в 512Кб
-	//
-	xlog_prealloc (_wlog->m_xlog, 512*1024);
 
 	return 0;
 }
@@ -163,10 +161,15 @@ _wlog_confirm (_WLog* _wlog)
 	if (_wlog->m_xlog)
 	{
 		//
-		// Сбрасываем данные журнала окончательно на диск. В ответ нам будет
-		// возвращен @a lsn последней успешно зафиксированной на диске записи
+		// Сбрасываем данные журнала в ядро (пока не на диск). В ответ нам будет
+		// возвращен @a lsn последней успешно сохранённой записи
 		//
 		u64 lsn = xlog_confirm (_wlog->m_xlog);
+		//
+		// При фатальной ошибке падаем больше ничего не трогая
+		//
+		if (xlog_fatal (_wlog->m_xlog))
+			panic_syserror ("%s: fatal '%s'", __func__, xlog_filename (_wlog->m_xlog));
 
 		//
 		// Если текущий журнал находится в режиме создания и в нём уже есть
@@ -182,9 +185,11 @@ _wlog_confirm (_WLog* _wlog)
 			if (xlog_inprogress_rename (_wlog->m_xlog) != 0)
 			{
 				if (xlog_close (_wlog->m_xlog) < 0)
-					panic ("%s: can't close wlog file: %s", __func__, xlog_filename (_wlog->m_xlog));
+					panic_syserror ("%s: can't close wlog file: '%s' with error", __func__,
+									xlog_filename (_wlog->m_xlog));
 				if (unlink (xlog_filename (_wlog->m_xlog)) < 0)
-					panic ("%s: can't remove wlog file: %s with error: %s", __func__, xlog_filename (_wlog->m_xlog), strerror (errno));
+					panic_syserror ("%s: can't remove wlog file: '%s' with error", __func__,
+									xlog_filename (_wlog->m_xlog));
 				xlog_free (_wlog->m_xlog);
 				_wlog->m_xlog = nil;
 
@@ -199,7 +204,7 @@ _wlog_confirm (_WLog* _wlog)
 			// Здесь считаем новый файл журнала окончательно созданным и
 			// зафиксированным
 			//
-			say_info ("created `%s'", xlog_filename (_wlog->m_xlog));
+			say_info ("%s: create xlog: '%s'", __func__, xlog_filename (_wlog->m_xlog));
 		}
 
 		//
@@ -216,28 +221,25 @@ _wlog_confirm (_WLog* _wlog)
 		// * wal_fsync_delay >  0 - синхронизация выполняется не чаще, чем раз в
 		//                          заданный период
 		//
-		if ((cfg.wal_fsync_delay >= 0) && ((ev_now () - last_flush) >= cfg.wal_fsync_delay))
+		if ((cfg.wal_fsync_delay >= 0) && ((ev_time () - last_flush) >= cfg.wal_fsync_delay))
 		{
 			//
-			// Сбрасываем данные журнала на диск
+			// Синхронизируем данные файла с диском
 			//
-			if (xlog_flush (_wlog->m_xlog) < 0)
+			if (xlog_sync (_wlog->m_xlog) < 0)
 			{
-				say_syserror ("can't flush '%s'", xlog_filename (_wlog->m_xlog));
+				say_syserror ("%s: can't flush '%s' with error", __func__, xlog_filename (_wlog->m_xlog));
+				//
+				// При фатальной ошибке падаем больше ничего не трогая
+				//
+				if (xlog_fatal (_wlog->m_xlog))
+					panic_syserror ("%s: fatal '%s' with error", __func__, xlog_filename (_wlog->m_xlog));
 			}
-			else
-			{
-				//
-				// Поскольку сброс буферов и синхронизация с диском могут занять
-				// значительное время, то принудительно обновляем текущее время
-				//
-				ev_now_update ();
 
-				//
-				// Запоминаем время завершения последней успешной синхронизации
-				//
-				last_flush = ev_now ();
-			}
+			//
+			// Запись идёт синхронно, поэтому используем ev_time
+			//
+			last_flush = ev_time ();
 		}
 
 		//
@@ -458,13 +460,6 @@ _wlog_pack_row_count (struct tbuf* _rbuf)
 		//
 		if (len >= p[0])
 			return (int)p[1];
-
-		//
-		// Если пакет находится в буфере не полностью, то заранее резервируем
-		// место под весь пакет, чтобы уменьшить количество перераспределений
-		// памяти
-		//
-		tbuf_ensure (_rbuf, p[0]);
 	}
 
 	//
@@ -658,7 +653,7 @@ _wlog_run (int _parent_fd, int _fd _unused_, void* _state, int _len _unused_)
 	//
 	// Время запуска процедуры сохранения записей
 	//
-	ev_tstamp start_time = ev_now ();
+	ev_tstamp start_time = ev_time ();
 
 	//
 	// Буфер, в котором будем накапливать принятые от родительского процесса
@@ -672,11 +667,14 @@ _wlog_run (int _parent_fd, int _fd _unused_, void* _state, int _len _unused_)
 	//
 	// Небольшой отладочный вывод
 	//
-	say_debug ("%s: lsn:%"PRIu64, __func__, state->lsn);
-	for (u16 i = 0; i < MAX_SHARDS; i++)
+	if (will_say (DEBUG))
 	{
-		if (state->scns[i] > 0)
-			say_debug ("%s: scns[%"PRIu16"]:%"PRIu64, __func__, i, state->scns[i]);
+		say_debug ("%s: lsn:%"PRIu64, __func__, state->lsn);
+		for (u16 i = 0; i < MAX_SHARDS; i++)
+		{
+			if (state->scns[i] > 0)
+				say_debug ("%s: scns[%"PRIu16"]:%"PRIu64, __func__, i, state->scns[i]);
+		}
 	}
 
 	//
@@ -696,6 +694,16 @@ _wlog_run (int _parent_fd, int _fd _unused_, void* _state, int _len _unused_)
 	//
 	for (;;)
 	{
+		//
+		// FIXME: не совсем понятная мне настройка сброса корки, осталась от
+		//        Юры
+		//
+		if ((cfg.coredump > 0.0) && ((ev_time () - start_time) > cfg.coredump*60.0))
+		{
+			maximize_core_rlimit ();
+			cfg.coredump = 0;
+		}
+
 		//
 		// Если в буфере нет данных для обработки, то ждём получения дополнительных
 		// данных от родительского процесса
@@ -737,7 +745,7 @@ _wlog_run (int _parent_fd, int _fd _unused_, void* _state, int _len _unused_)
 			//
 			if (r < 0)
 			{
-				say_syserror ("recv");
+				say_syserror ("%s: recv", __func__);
 				result = EX_OSERR;
 				goto exit;
 			}
@@ -748,25 +756,10 @@ _wlog_run (int _parent_fd, int _fd _unused_, void* _state, int _len _unused_)
 			//
 			if (r == 0)
 			{
+				say_info ("%s: parent process gone, exiting", __func__);
 				result = EX_OK;
 				goto exit;
 			}
-		}
-
-		//
-		// Поскольку данная процедура выполняется не в ev_loop, то вручную
-		// обновляем текущее время
-		//
-		ev_now_update ();
-
-		//
-		// FIXME: не совсем понятная мне настройка сброса корки, осталась от
-		//        Юры
-		//
-		if (cfg.coredump > 0 && ((ev_now () - start_time) > cfg.coredump*60))
-		{
-			maximize_core_rlimit ();
-			cfg.coredump = 0;
 		}
 
 		//
@@ -819,6 +812,13 @@ _wlog_run (int _parent_fd, int _fd _unused_, void* _state, int _len _unused_)
 				break;
 
 			//
+			// При обработке первого пакета в запроса резервируем для файла
+			// дополнительное пространство на диске
+			//
+			if ((i == 0) && _wlog_xlog (wlog))
+				xlog_prealloc (_wlog_xlog (wlog));
+
+			//
 			// Разбиваем полученный пакет на записи и заполняем шапку ответа
 			//
 			_wlog_pack_parse (pack, row_count, &rbuf);
@@ -849,7 +849,13 @@ _wlog_run (int _parent_fd, int _fd _unused_, void* _state, int _len _unused_)
 				//
 				if (!_wlog_is_sys (row) && !_wlog_append_row (wlog, row, row->data))
 				{
-					say_error ("append_row failed");
+					//
+					// При фатальной ошибке падаем больше ничего не трогая
+					//
+					if (_wlog_xlog (wlog) && xlog_fatal (_wlog_xlog (wlog)))
+						panic_syserror ("%s: fatal '%s'", __func__, xlog_filename (_wlog_xlog (wlog)));
+
+					say_error ("%s: append_row failed", __func__);
 					++epoch;
 					break;
 				}
@@ -1195,15 +1201,6 @@ pack_submit:(struct wlog_pack*)_pack
 		u64 m_lsn;
 
 		/**
-		 * @brief Таймер для запуска процедуры передачи сформированных пакетов
-		 *        процессу сохранения записей в журнале
-		 *
-		 * Процедура, привязанная к данному таймеру будет запускаться каждый раз
-		 * в начале цикла обработки событий ev_loop.
-		 */
-		ev_prepare m_prepare;
-
-		/**
 		 * @brief Контекст управления памятью для буфера
 		 */
 		struct netmsg_pool_ctx m_ctx;
@@ -1249,55 +1246,31 @@ pack_submit:(struct wlog_pack*)_pack
 
 @implementation WLog
 /**
- * @brief Передача сформированных пакетов данных процессу сохранения записей в
- *        журнале
- *
- * Данная функция вызывается в начала каждого цикла обработки событий ev_loop.
+ * @brief Передача сформированных пакетов процессу записи журналов
  */
 static void
-wlog_pipe_send (ev_prepare* _ev, int _revents _unused_)
+wlog_pipe_send (ev_io* _ev, int _revents _unused_)
 {
-	WLog* self = container_of (_ev, WLog, m_prepare);
+	WLog* wlog = _ev->data;
+	assert (wlog->m_io == container_of (_ev, struct netmsg_io, out));
 
 	//
-	// Если в буфере для формирования пакетов данных есть неотправленные
-	// данные
+	// Отправляем данные из буфера
 	//
-	if (self->m_io->wbuf.bytes > 0)
-	{
-		//
-		// Отправляем все накопленные данные процессу сохранения записей в
-		// журнале
-		//
-		ssize_t r;
-		do
-			r = netmsg_writev (self->m_io->fd, &self->m_io->wbuf);
-		while (r > 0);
-
-		//
-		// Если произошёл сбой отправки данных
-		//
-		if (r < 0)
-		{
-			say_syswarn ("writev() to %s failed, closing connection", net_fd_name (self->m_io->fd));
-			[self->m_io close];
-			return;
-		}
-	}
+	ssize_t r = netmsg_writev (_ev->fd, &wlog->m_io->wbuf);
 
 	//
-	// Если не все данные удалось отправить, то запускаем ожидание готовности
-	// сокета для передачи данных. Вызвана будет стандартная функция netmsg_io,
-	// которая продолжит передачу буфера
+	// Если в процессе отправки возникла неустранимая ошибка, то паникуем
 	//
-	if (self->m_io->wbuf.bytes > 0)
-		ev_io_start (&self->m_io->out);
+	if ((r < 0) && (errno != EAGAIN) && (errno != EWOULDBLOCK) && (errno != EINTR))
+		panic_syserror ("%s: write to WLOG[%s] failed", __func__, net_fd_name (_ev->fd));
+
 	//
-	// Иначе останавливаем наблюдение за готовностью сокета к передаче данных,
-	// так как их нет
+	// Если были отправлены все данные, то останавливаем ожидание готовности
+	// сокета для записи, чтобы не забивать очередь обработки событий
 	//
-	else
-		ev_io_stop (&self->m_io->out);
+	if (wlog->m_io->wbuf.bytes == 0)
+		ev_io_stop (_ev);
 }
 
 /**
@@ -1307,60 +1280,59 @@ static void
 wlog_pipe_recv (ev_io* _ev, int _revents _unused_)
 {
 	//
-	// Буфер с принятыми ответами
-	//
-	struct netmsg_io* io = container_of (_ev, struct netmsg_io, in);
-
-	//
 	// Инициатор передачи пакетов данных процессу сохранения запросов
 	//
 	WLog* wlog = _ev->data;
+	assert (wlog->m_io == container_of (_ev, struct netmsg_io, in));
 
 	//
-	// Ждём, пока процесс записи на диск пришлёт нам хотя бы один полный
-	// ответ
+	// Загружаем данные во внутренний буфер с заданным минимумом
+	// свободного места
 	//
-	ssize_t r;
-	do
-		r = rbuf_recv (io, 64*1024);
-	while ((rbuf_len (io) < sizeof (u32)) || (rbuf_len (io) < *(u32*)io->rbuf.ptr));
+	ssize_t r = rbuf_recv (wlog->m_io, 4*1024);
 
 	//
-	// Если нас дёрнула подсистема ввода/вывода по событию прихода данных, а
-	// данных нет, то это значит, что что-то пошло не так (например упал процесс
-	// записи данных на диск)
+	// Если нас дёрнула подсистема ввода/вывода по событию прихода данных,
+	// а данных нет, то это значит, что что-то пошло не так (например упал
+	// процесс записи данных на диск)
 	//
 	if (r == 0)
-		panic ("WLOG writer connection EOF");
+		panic ("%s: WLOG writer is gone", __func__);
 
 	//
-	// Анализируем ошибки получения данных
+	// Ошибка получения данных
 	//
 	if (r < 0)
 	{
-		if ((errno != EAGAIN) && (errno != EWOULDBLOCK) && (errno != EINTR))
-		{
-			say_syserror ("%s: recv", __func__);
-			panic ("WLOG writer connection read error");
-		}
+		//
+		// Если данных пока больше нет, то прерываем работу, нас дёрнут
+		// снова, как только данные придут
+		//
+		if ((errno == EAGAIN) || (errno == EWOULDBLOCK) || (errno == EINTR))
+			return;
+
+		//
+		// На остальные ошибки паникуем
+		//
+		panic_syserror ("%s: WLOG writer error", __func__);
 	}
 
 	//
-	// Пока в буфер есть необработанные ответы
+	// Пока в буфере есть полные необработанные ответы
 	//
-	while ((rbuf_len (io) >= sizeof (u32)) && (rbuf_len (io) >= *(u32*)io->rbuf.ptr))
+	while ((rbuf_len (wlog->m_io) >= sizeof (u32)) && (rbuf_len (wlog->m_io) >= *(u32*)wlog->m_io->rbuf.ptr))
 	{
 		//
 		// Размер принятого ответа должен соответствовать размеру структуры
 		// ответа
 		//
-		u32 len = *(u32*)io->rbuf.ptr;
+		u32 len = *(u32*)wlog->m_io->rbuf.ptr;
 		assert (len == sizeof (struct wlog_reply));
 
 		//
 		// Ответ от процесса сохранения записей в журнале
 		//
-		struct wlog_reply* reply = io->rbuf.ptr;
+		struct wlog_reply* reply = wlog->m_io->rbuf.ptr;
 		//
 		// Первый пакет, для которого ждём ответы
 		//
@@ -1373,15 +1345,16 @@ wlog_pipe_recv (ev_io* _ev, int _revents _unused_)
 		//
 		if (!pack)
 		{
-			say_debug ("skip reply[%"PRIu64"] with no current queue head", reply->seq);
+			say_debug ("%s: skip reply[%"PRIu64"] with no current queue head",
+					   __func__, reply->seq);
 		}
 		//
 		// Идентификатор пакета не совпадает с идентификатором ответа
 		//
 		else if (reply->seq < pack->seq)
 		{
-			say_debug ("skip reply[%"PRIu64"] with current queue head[%"PRIu64"]",
-						reply->seq, pack->seq);
+			say_debug ("%s: skip reply[%"PRIu64"] with current queue head[%"PRIu64"]",
+					   __func__, reply->seq, pack->seq);
 		}
 		//
 		// Ответ соответствует запросу, можно работать
@@ -1413,18 +1386,18 @@ wlog_pipe_recv (ev_io* _ev, int _revents _unused_)
 			if (reply->row_count > 0)
 			{
 				//
-				// Корректируем собственный @a lsn по последней реально сохранённой
-				// записи
+				// Корректируем собственный @a lsn по последней реально
+				// сохранённой записи
 				//
 				if (reply->lsn > 0)
 					wlog->m_lsn = reply->lsn;
 
 				//
-				// ... и запускаем соответствующую нить с передачей ей ответа в
-				// качестве результата. При этом не важно возникла ошибка сохранения
-				// или нет, нам всё равно надо зафиксировать результат. При этом
-				// пакет, соответствующий данному ответу будет из очереди удалён
-				// в самой нити
+				// ... и запускаем соответствующую нить с передачей ей ответа
+				// в качестве результата. При этом не важно возникла ошибка
+				// сохранения или нет, нам всё равно надо зафиксировать
+				// результат. При этом пакет, соответствующий данному ответу
+				// будет из очереди удалён в самой нити
 				//
 				resume (pack->fiber, reply);
 			}
@@ -1492,13 +1465,14 @@ wlog_pipe_recv (ev_io* _ev, int _revents _unused_)
 		}
 
 		//
-		// Усекаем голову буфера на размер обработанных данных
+		// Выбрасываем обработанный ответ из буфера
 		//
-		rbuf_ltrim (io, len);
+		rbuf_ltrim (wlog->m_io, len);
 	}
 
 	//
-	// Чистим память
+	// Чистим память. За то, что в буфере могли остатся необработанные
+	// данные не переживаем, всё корректно сохранится
 	//
 	netmsg_pool_ctx_gc (&wlog->m_ctx);
 }
@@ -1526,39 +1500,37 @@ init_with_state:(const struct wlog_state*)_state
 		panic ("%s: unable to start WLOG writer", __func__);
 
 	//
-	// Создаём буфер для общения с процессом сохранения записей в журнале
+	// Создаём буфер для общения с процессом записи журналов
 	//
 	m_io = [[netmsg_io alloc] init];
 	netmsg_pool_ctx_init (&m_ctx, "wlog_pool_ctx", 4*1024*1024);
 	netmsg_io_init (m_io, &m_ctx, m_wlog_pipe.fd);
-	m_io->in.data = self;
 
 	//
-	// Вместо стандартного обработчика готовности сокета для чтения данных
-	// netmsg_io вешаем свой, повышаем его приоритет и запускаем прослушивание
-	// событий от него
+	// Стандартный обработчик netmsg_io::out подменяем собственным, который
+	// будет отправлять данные процессу записи журналов. Нам нужна собственная
+	// обработка ошибок отправки - не закрытие сокета, а остановка программы
 	//
-	// io->in.data = self; вроде не нужно, там другой способ получения ссылки
-	// на себя, через расчёт смещения от переданного указателя на поле
+	// Устанавливаем для этого обработчика минимальный приоритет, чтобы сначала
+	// отработали нити приёма запросов от пользователей и накопились в очереди
+	// а уже затем данные были отправлены для сохранения в журнале
+	//
+	ev_init         (&m_io->out, wlog_pipe_send);
+	ev_set_priority (&m_io->out, EV_MINPRI);
+	m_io->out.data = self;
+
+	//
+	// Стандартный обработчик netmsg_io::in подменяем собственным, который
+	// будет получать и обрабатывать сообщения от процесса записи журналов
+	//
+	// Устанавливаем для этого обработчика максимальный приоритет, чтобы
+	// сначала здесь были приняты ответы и отправлены пользователям и уже
+	// затем началась обработка других соединений
 	//
 	ev_init         (&m_io->in, wlog_pipe_recv);
 	ev_set_priority (&m_io->in, EV_MAXPRI);
 	ev_io_start     (&m_io->in);
-
-	//
-	// Для сокета записи только устанавливаем приоритет. Запись будет
-	// запускаться в самом начале цикла обработки событий через ev_prepare
-	//
-	ev_set_priority (&m_io->out, EV_MAXPRI);
-
-	//
-	// Настраиваем и запускаем обработчик, который будет передавать процессу
-	// сохранения записей в журнале помещённые в очередь на сохранение пакеты
-	// записей
-	//
-	ev_prepare_init  (&self->m_prepare, wlog_pipe_send);
-	ev_set_priority  (&self->m_prepare, EV_MAXPRI);
-	ev_prepare_start (&self->m_prepare);
+	m_io->in.data = self;
 
 	return self;
 }
@@ -1607,6 +1579,12 @@ pack_prepare:(struct wlog_pack*)_pack
 	_pack->epoch = _pack->request->epoch;
 	_pack->fiber = fiber;
 	_pack->row   = NULL;
+
+	//
+	// Включаем отправку данных из буфера
+	//
+	if (!ev_is_active (&m_io->out))
+		ev_io_start (&m_io->out);
 }
 
 -(u32)
@@ -1614,23 +1592,26 @@ pack_append:(struct wlog_pack*)_pack row:(struct row_v14*)_row
 {
 	assert_pack_append_row (_pack, _row);
 
+	//
+	// Полный размер добавляемой записи
+	//
 	int len = sizeof (*_row) + _row->len;
 
+	//
+	// Добавляем запись в пакет
+	//
+	_pack->row = _row;
 	_pack->request->packet_len += len;
 	_pack->request->row_count  += 1;
 
 	//
-	// Если общий размер записи меньше 512 байт, то мы распределяем в буфере
-	// память под запись и копируем туда её данные
+	// Добавляем запись в буфер
 	//
-	if (len < 512)
-		memcpy ((_pack->row = net_add_alloc (&m_io->wbuf, len)), _row, len);
-	//
-	// Иначе добавляем в выходной буфер только указатель на строку
-	//
-	else
-		net_add_iov (&m_io->wbuf, (_pack->row = _row), len);
+	net_add_iov (&m_io->wbuf, _pack->row, len);
 
+	//
+	// Оставшееся число доступных для добавления в пакет записей
+	//
 	return WLOG_PACK_MAX - _pack->request->row_count;
 }
 
@@ -1647,16 +1628,9 @@ pack_append:(struct wlog_pack*)_pack len:(size_t) _len data:(const void*) _data
 	_pack->row->len            += _len;
 
 	//
-	// Если размер данных меньше 512 байт, то непосредственно копируем данные в
-	// выходной буфер
+	// Добавляем данные в буфер
 	//
-	if (_len < 512)
-		net_add_iov_dup (&m_io->wbuf, _data, _len);
-	//
-	// Иначе добавляем в буфер только указатель на данные
-	//
-	else
-		net_add_iov (&m_io->wbuf, _data, _len);
+	net_add_iov (&m_io->wbuf, _data, _len);
 }
 
 -(const struct wlog_reply*)
@@ -1667,26 +1641,25 @@ pack_submit:(struct wlog_pack*)_pack
 	assert (_pack->fiber == fiber);
 
 	//
-	// Мы всегда должны встать на ожидание сразу после формирования пакета,
-	// никто не должен вклиниться
+	// Мы всегда должны встать на ожидание сразу после формирования
+	// пакета, никто не должен вклиниться
 	//
 	assert (_pack == TAILQ_LAST (&m_queue, wlog_pack_tailq));
 
 	//
-	// Ждём результата сохранения записей из пакета на диск
+	// Ждём ответа от процесса записи журналов
 	//
 	struct wlog_reply* reply = yield ();
-
-	//
-	// Сообщаем об ошибке
-	//
-	if (!reply)
-		say_debug ("%s: WLOG writer cancelled epoch:%"PRIu64" for req[%"PRIu16"]: scn:%"PRIu64", ssn:%"PRIu64,
-					__func__, _pack->epoch, _pack->row->shard_id, _pack->row->scn, _pack->row->ssn);
-	else if (_pack->epoch != reply->epoch)
-		say_debug ("%s: WLOG writer returned error status epoch:%"PRIu64"/%"PRIu64" for req[%"PRIu16"]: "
-				   "scn:%"PRIu64", ssn:%"PRIu64"/%"PRIu64" lsn:%"PRIu64, __func__, _pack->epoch,
-				   reply->epoch, _pack->row->shard_id, _pack->row->scn, _pack->row->ssn, reply->ssn, reply->lsn);
+	if (will_say (DEBUG2))
+	{
+		if (!reply)
+			say_debug2 ("%s: WLOG writer cancelled epoch:%"PRIu64" for req[%"PRIu16"]: scn:%"PRIu64", ssn:%"PRIu64,
+						__func__, _pack->epoch, _pack->row->shard_id, _pack->row->scn, _pack->row->ssn);
+		else if (_pack->epoch != reply->epoch)
+			say_debug2 ("%s: WLOG writer returned error status epoch:%"PRIu64"/%"PRIu64" for req[%"PRIu16"]: "
+						"scn:%"PRIu64", ssn:%"PRIu64"/%"PRIu64" lsn:%"PRIu64, __func__, _pack->epoch,
+						reply->epoch, _pack->row->shard_id, _pack->row->scn, _pack->row->ssn, reply->ssn, reply->lsn);
+	}
 
 	//
 	// Пакет полностью обработан, его можно удалить из очереди и очистить

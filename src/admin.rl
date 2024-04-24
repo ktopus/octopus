@@ -223,9 +223,10 @@ rbuf_getline (int _fd, struct tbuf* _rbuf)
 			if (fiber_recv (_fd, _rbuf, 0) <= 0)
 				return NULL;
 		}
-		@catch (id)
+		@catch (id _ex)
 		{
-			say_sysinfo ("%s: fd:%i", __func__, _fd);
+			if (_ex)
+				say_sysinfo ("%s: fd:%i", __func__, _fd);
 			return NULL;
 		}
 
@@ -513,9 +514,10 @@ admin_handler (va_list _ap)
 			// Читаем и парсим очередную строку в буфере, если данных в буфере
 			// нет, то они будут запрошены у клиента
 			//
-			if (admin_dispatch (fd, &rbuf) <= 0)
+			int r;
+			if ((r = admin_dispatch (fd, &rbuf)) <= 0)
 			{
-				say_debug ("%s: negative dispatch, closing connection fd:%i", __func__, fd);
+				say_debug ("%s: dispatch(%d), closing connection fd:%i", __func__, r, fd);
 				break;
 			}
 

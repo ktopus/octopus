@@ -318,33 +318,6 @@ reader_load (XLogReader* _self, id<RecoverRow> _recovr, ev_tstamp _timeout)
 		}
 
 		//
-		// Чистим память. Это нужно делать строго после проверки тэга и до
-		// получения новых записей, чтобы гарантировать, что не удалится
-		// что-нибудь нужное
-		//
-		{
-			i32 limit = cfg.long_op_batch_limit;
-			if (limit < 1000)
-				limit = 1000;
-			if (((row_count + 1)%limit) == 0)
-				fiber_gc ();
-		}
-
-		//
-		// Если не смогли за заданное время отправить на recovery ни одной
-		// записи, то прерываемся по спец.таймауту
-		//
-		if (_timeout > BACKEND_MINTIME)
-		{
-			if ((recovt + _timeout) < ev_now ())
-			{
-				reader_state_add (_self, XLOG_READER_STATE_NDTIMEOUT);
-				reader_load_done (_self);
-				return false;
-			}
-		}
-
-		//
 		// Загружаем очередную порцию данных пока нас не прервут явно или по
 		// таймауту (если он задан). Если нас прервали, то мы должны выйти
 		//
@@ -358,10 +331,48 @@ reader_load (XLogReader* _self, id<RecoverRow> _recovr, ev_tstamp _timeout)
 		}
 
 		//
-		// Для всех загруженных в буфер данных
+		// Пока загрузчик находится в рабочем состоянии
 		//
-		while ((row = [_self fetch]) && (reader_state (_self) == 0))
+		while (reader_state (_self) == 0)
 		{
+			//
+			// Очередная запись
+			//
+			row = [_self fetch];
+
+			//
+			// Если записей больше нет, то можно чистить память или прерывать
+			// работу или переходить к ожиданию следующих записей
+			//
+			if (!row)
+			{
+				i32 limit = cfg.long_op_batch_limit;
+				if (limit < 1000)
+					limit = 1000;
+				if (((row_count + 1)%limit) == 0)
+					fiber_gc ();
+
+				//
+				// Если не смогли за заданное время отправить на recovery ни
+				// одной записи, то прерываемся по спец.таймауту
+				//
+				if (_timeout > BACKEND_MINTIME)
+				{
+					if ((recovt + _timeout) < ev_now ())
+					{
+						reader_state_add (_self, XLOG_READER_STATE_NDTIMEOUT);
+						reader_load_done (_self);
+						return false;
+					}
+				}
+
+				//
+				// Загруженные записи закончились, переходим к ожиданию
+				// следующих
+				//
+				break;
+			}
+
 			//
 			// Каждые 1M записей выводим в лог информацию о загрузке
 			//
@@ -660,11 +671,31 @@ reader_local_cache_size (XLogReaderLocal* _self)
 }
 
 /**
+ * @brief Проверить не прервана ли нить и если да, то установить флаг
+ *        XLOG_REARED_STATE_ABORT, а если нет, то установить заданный
+ *        флаг
+ */
+static bool
+reader_local_is_cancelled (XLogReaderLocal* _self, u16 _state)
+{
+	assert (_self);
+
+	bool is_cancelled = fiber_is_cancelled (fiber);
+
+	if (is_cancelled)
+		reader_state_add (_self, XLOG_READER_STATE_ABORT);
+	else
+		reader_state_add (_self, _state);
+
+	return is_cancelled;
+}
+
+/**
  * @brief Обратный вызов при появлении данных в файле
  *
  * Просто настраивает асинхронную передачу управления заданной нити и выходит.
  */
-static void
+static inline void
 reader_local_xlog_follow_cb (ev_stat* _stat, int _revents _unused_)
 {
 	assert (_stat && _stat->data);
@@ -746,6 +777,7 @@ init_snap_with_lsn:(u64)_lsn ssn:(u64)_ssn scns:(const u64*)_scns
 	//
 	reader_fp_set (self, 0, _ssn);
 
+	reader_local_is_cancelled (self, 0);
 	return self;
 }
 
@@ -793,6 +825,7 @@ init_wlog_with_lsn:(u64)_lsn scns:(const u64*)_scns
 	//
 	reader_fp_set (self, _lsn, 0);
 
+	reader_local_is_cancelled (self, 0);
 	return self;
 }
 
@@ -819,6 +852,8 @@ recv:(ev_tstamp)_timeout
 	//
 	if (m_xlog && !m_row_cache)
 		m_row_cache = xlog_fetch_row (m_xlog);
+	if (reader_local_is_cancelled (self, 0))
+		return 0;
 
 	//
 	// Если есть запись в кэше, то сообщаем, что её можно забрать для обработки
@@ -827,40 +862,39 @@ recv:(ev_tstamp)_timeout
 		return reader_local_cache_size (self);
 
 	//
-	// При чтении записи из файла журнала нас могли прервать на ожидании
-	// при ограничении скорости ввода/вывода и тогда xlog_fetch_row так
-	// же вернёт NULL, поэтому проверяем, что нить не прервана
+	// Максимальный @a lsn файла журнала в каталоге. Может быть равен 0, если
+	// ни одного файла журнала нет
 	//
-	if (fiber_is_cancelled (fiber))
-	{
-		reader_state_add (self, XLOG_READER_STATE_ABORT);
-		return 0;
-	}
+	// Данное число нужно для того, чтобы обнаруживать "дырки" в журнале и
+	// корректно обрабатывать случай, когда есть только снапшот
+	//
+	// Данное сканирование достаточно эффективно, так как список файлов
+	// журнала меняется относительно редко и перезагружается только один
+	// раз на процесс для всех существующих в нём загрузчиков
+	//
+	u64 glsn = xdir_greatest_lsn (g_wlog_dir);
 
 	//
 	// @a lsn снапшота/журнала. Для снапшота здесь - всегда 0, так как сначала
 	// будем проверять полное отсутствие файлов журнала
 	//
+	// Из-за того, что реакция на изменение списка файлов в каталоге
+	// может задержаться, а сканирование новых файлов журналов выполняется
+	// по появлению файла с заданным именем может получиться так, что glsn
+	// окажется меньше @a xlsn. В этом случае считаем, что это и есть журнал
+	// с максимальным @a lsn
+	//
 	u64 xlsn = 0;
 	if (m_xlog && (xlog_filetype (m_xlog) == TAG_WLOG))
+	{
 		xlsn = xlog_lsn (m_xlog);
+		if (glsn < xlsn)
+			glsn = xlsn;
+	}
 
 	//
-	// Максимальный @a lsn журнала в каталоге. Может быть равен 0, если ни
-	// одного журнала нет
-	//
-	// Ресканировать каталог надо каждый раз, так как пока обрабатывали запись
-	// из последнего журнала он мог перестать быть последним, а если из снапшота,
-	// то мог появиться журнал
-	//
-	// Это достаточно эффективно, так как ресканирование идёт один раз на один
-	// файл, а не на каждую запись
-	//
-	u64 glsn = xdir_greatest_lsn (g_wlog_dir);
-
-	//
-	// Проверяем, что закончились записи в последнем файле журнала, или в
-	// снапшоте и файлов журналов вообще нет
+	// Проверяем, что закончились записи в последнем файле журнала (или в
+	// снапшоте и при этом файлов журналов вообще нет)
 	//
 	// Если мы читали записи из снапшота и есть хоть один файл журнала, то
 	// данная проверка даст false и мы перейдём к отдельной обработке отсутствия
@@ -893,7 +927,8 @@ recv:(ev_tstamp)_timeout
 		//
 		if (m_xlog && (xlog_filetype (m_xlog) == TAG_SNAP))
 		{
-			say_error ("%s: unrecoverable snapshot '%s' error found", __func__, xlog_filename (m_xlog));
+			say_error ("%s: unrecoverable snapshot '%s' error found", __func__,
+					   xlog_filename (m_xlog));
 			reader_state_add (self, XLOG_READER_STATE_FAIL);
 			return 0;
 		}
@@ -903,30 +938,33 @@ recv:(ev_tstamp)_timeout
 		// позиции журнала, то отправляем его
 		//
 		// Здесь получится, что если файлов журнала нет и мы закончили чтение
-		// снапшота, то отправляем данное сообщение, чтобы указать, что и журнал
-		// тоже закончился вместе со снапшотом
+		// снапшота, то отправляем данное сообщение, чтобы указать, что и
+		// журнал тоже закончился вместе со снапшотом
 		//
 		if (m_wlog_cut_lsn < reader_lsn (self))
 		{
 			m_wlog_cut_lsn = reader_lsn (self);
-			m_row_cache    = control_row (SHARD_ID_UNDEFINED, wlog_cut|TAG_SYS, 0, NULL, fiber->pool);
+			m_row_cache    = control_row (SHARD_ID_UNDEFINED, wlog_cut|TAG_SYS,
+									   0, NULL, fiber->pool);
 
 			return reader_local_cache_size (self);
 		}
 	}
 
 	//
-	// Если закончились записи в файле снапшота и при этом есть файлы журнала
+	// Если закончились записи в файле снапшота и при этом есть файлы
+	// журнала
 	//
 	if (m_xlog && (xlog_filetype (m_xlog) == TAG_SNAP))
 	{
 		//
-		// Если записей в файле больше нет, но мы не дошли до маркера конца файла,
-		// то это значит, что файл снапшота порушен
+		// Если записей в файле больше нет, но мы не дошли до маркера
+		// конца файла, то это значит, что файл снапшота порушен
 		//
 		if (!xlog_eof (m_xlog))
 		{
-			say_error ("%s: unrecoverable snapshot '%s' error found", __func__, xlog_filename (m_xlog));
+			say_error ("%s: unrecoverable snapshot '%s' error found", __func__,
+					   xlog_filename (m_xlog));
 			reader_state_add (self, XLOG_READER_STATE_FAIL);
 			return 0;
 		}
@@ -951,8 +989,6 @@ recv:(ev_tstamp)_timeout
 		// Разрыв между файлами журнала будет обнаруживаться и обрабатываться
 		// далее
 		//
-		m_xlog = nil;
-		//
 		// Проверяем, загружены ли из снапшота шарды с @a scn отличным от
 		// нуля и UINT64_MAX
 		//
@@ -962,13 +998,13 @@ recv:(ev_tstamp)_timeout
 			{
 				u64 scn = reader_scn (self, i);
 				if ((scn > 0) && (scn < UINT64_MAX))
-						break;
+					break;
 			}
 
 			//
 			// Если из снапшота загружены шарды с @a scn отличным от нуля, то
 			// ищем файл журнала начиная от следующей за снапшотом записи, так
-			// как нам нужна привязка журнала к снапшоту
+			// как нам нужна привязка журнала к конкретному снапшоту
 			//
 			if (i < MAX_SHARDS)
 				m_xlog = xdir_find_with_scns (g_wlog_dir, XLOG_MODE_ASYNC, cfg.xlog_io_rate_limit,
@@ -984,28 +1020,28 @@ recv:(ev_tstamp)_timeout
 											  0, reader_scns (self));
 		}
 
+		//
+		// Если файл открыть не удалось, то проверяем причину
+		//
 		if (!m_xlog)
 		{
-			say_error ("%s: xlog containing required scns not found", __func__);
-			reader_state_add (self, XLOG_READER_STATE_FAIL);
+			if (!reader_local_is_cancelled (self, XLOG_READER_STATE_FAIL))
+				say_error ("%s: xlog containing required scns not found", __func__);
 			return 0;
 		}
 
 		//
 		// Хотя бы одна запись в файле журнала должна быть, так как он
-		// создаётся (убирается расширение .inprogress) только когда в него
-		// сохранена первая запись с @a lsn файла журнала и данные зафиксированы
-		// на диске
-		//
-		// Поскольку открыт новый файл, то на него не действуют ограничения
-		// на ввод/вывод и проверять прерывание нити не нужно. Это может
-		// быть только ошибка
+		// создаётся (убирается расширение .inprogress) только когда в
+		// него сохранена первая запись с @a lsn файла журнала и данные
+		// зафиксированы на диске
 		//
 		m_row_cache = xlog_fetch_row (m_xlog);
 		if (!m_row_cache)
 		{
-			say_error ("%s: unrecoverable error in xlog '%s' found. No rows in xlog file", __func__, xlog_filename (m_xlog));
-			reader_state_add (self, XLOG_READER_STATE_FAIL);
+			if (!reader_local_is_cancelled (self, XLOG_READER_STATE_FAIL))
+				say_error ("%s: unrecoverable error in xlog '%s' found. No rows in xlog file",
+						   __func__, xlog_filename (m_xlog));
 			return 0;
 		}
 
@@ -1036,9 +1072,27 @@ recv:(ev_tstamp)_timeout
 		//
 		// Снапшота здесь быть не может, так как он либо будет закрыт ранее
 		// и произойдёт переключение на журнал из которого будет загружена
-		// первая запись либо процедура завершиться по ошибке
+		// первая запись либо процедура завершится по ошибке
 		//
 		assert (xlog_filetype (m_xlog) == TAG_WLOG);
+
+		//
+		// Здесь может сложиться такая ситуация, что между предыдущим чтением
+		// файла и сканированием на предмет определения @a glsn в каталоге мог
+		// быть закрыт предыдущий файл журнала с добавлением каких-то записей
+		// и/или маркера конца файла и открыт новый, особенно если мы подвисли
+		// на сканировании (вот мы и оказались здесь, хотя ещё не все данные из
+		// предыдущего файла прочитали). Поэтому перед дальнейшими проверками
+		// стоит попробовать ещё раз прочитать запись или хотя бы корректно
+		// выйти на конец файла. Поскольку уже открыт новый файл журнала, то
+		// гарантируется, что данный файл действительно будет прочитан до
+		// конца перед переходом к новому
+		//
+		m_row_cache = xlog_fetch_row (m_xlog);
+		if (reader_local_is_cancelled (self, 0))
+			return 0;
+		if (m_row_cache)
+			return reader_local_cache_size (self);
 
 		//
 		// Если записей нет, но файл не завершён, то это значит, что файл
@@ -1049,7 +1103,8 @@ recv:(ev_tstamp)_timeout
 		// по LSN
 		//
 		if (!xlog_eof (m_xlog))
-			say_warn ("%s: xlog file '%s' is not correctly closed", __func__, xlog_filename (m_xlog));
+			say_warn ("%s: xlog file '%s' is not correctly closed", __func__,
+					  xlog_filename (m_xlog));
 
 		//
 		// Закрываем файл журнала
@@ -1060,26 +1115,29 @@ recv:(ev_tstamp)_timeout
 		// Пытаемся переключиться на файл журнала, содержащего следующую запись
 		//
 		// Здесь именно xdir_open_for_read, так как журнал должен содержать
-		// последовательность записей с монотонно возрастающим @a lsn
-		//
-		// Если переключиться не удалось, то это значит, что следующий файл
-		// журнала удалён или ранее читаемый повреждён так, что некоторые
-		// записи из него не читаются но сохранились более поздние. В этом
-		// случае журнал порушен окончательно и бесповоротно
-		//
-		// При загрузке данных всегда учитываем ограничения на скорость обмена
-		// данными с диском и открываем его в асинхронном режиме, чтобы не мешать
-		// параллельным задачам
+		// последовательность записей с монотонно возрастающим @a lsn и здесь
+		// мы заранее можем предсказать, какое имя должно быть у файла
 		//
 		m_xlog = xdir_open_for_read (g_wlog_dir, XLOG_MODE_ASYNC, cfg.xlog_io_rate_limit,
 									 reader_lsn (self) + 1, NULL);
+
+		//
+		// Если переключиться не удалось, то надо проверить причину
+		//
+		// Если нить не прервана, то это значит, что следующий файл журнала
+		// удалён или ранее читаемый повреждён так, что некоторые записи из
+		// него не читаются но сохранились более поздние. В этом случае журнал
+		// порушен окончательно и бесповоротно
+		//
 		if (!m_xlog)
 		{
-			if (!cfg.log_no_volatile)
-				say_error ("%s: xlog file with lsn %"PRIu64" is missed", __func__, reader_lsn (self) + 1);
-			else
-				say_error ("%s: xlog file with lsn --- is missed", __func__);
-			reader_state_add (self, XLOG_READER_STATE_FAIL);
+			if (!reader_local_is_cancelled (self, XLOG_READER_STATE_FAIL))
+			{
+				if (!cfg.log_no_volatile)
+					say_error ("%s: xlog file with lsn %"PRIu64" is missed", __func__, reader_lsn (self) + 1);
+				else
+					say_error ("%s: xlog file with lsn --- is missed", __func__);
+			}
 			return 0;
 		}
 
@@ -1088,15 +1146,12 @@ recv:(ev_tstamp)_timeout
 		// только когда в него сохранена запись с @a lsn, равным @a lsn файла
 		// журнала
 		//
-		// Поскольку открыт новый файл, то на него не действуют ограничения
-		// на ввод/вывод и проверять прерывание нити не нужно. Это может
-		// быть только ошибка
-		//
 		m_row_cache = xlog_fetch_row (m_xlog);
 		if (!m_row_cache)
 		{
-			say_error ("%s: unrecoverable error in xlog '%s' found. No rows in xlog file", __func__, xlog_filename (m_xlog));
-			reader_state_add (self, XLOG_READER_STATE_FAIL);
+			if (!reader_local_is_cancelled (self, XLOG_READER_STATE_FAIL))
+				say_error ("%s: unrecoverable error in xlog '%s' found. No rows in xlog file",
+					   __func__, xlog_filename (m_xlog));
 			return 0;
 		}
 
@@ -1190,6 +1245,8 @@ recv:(ev_tstamp)_timeout
 			// маркер конца файла
 			//
 			m_row_cache = xlog_fetch_row (m_xlog);
+			if (reader_local_is_cancelled (self, 0))
+				return 0;
 			if (m_row_cache)
 				return reader_local_cache_size (self);
 
@@ -1257,12 +1314,11 @@ recv:(ev_tstamp)_timeout
 			// + 1 == @a lsn снапшота + 1, что автоматически приведёт к созданию
 			// файла журнала с таким же начальным @a lsn
 			//
-			// При загрузке данных всегда учитываем ограничения на скорость обмена
-			// данными с диском и открываем его в асинхронном режиме, чтобы не мешать
-			// параллельным задачам
-			//
 			m_xlog = xdir_open_for_read (g_wlog_dir, XLOG_MODE_ASYNC, cfg.xlog_io_rate_limit,
 										 reader_lsn (self) + 1, NULL);
+			if (reader_local_is_cancelled (self, 0))
+				return 0;
+
 			//
 			// Если удалось, то читаем запись из него
 			//
@@ -1274,8 +1330,9 @@ recv:(ev_tstamp)_timeout
 				m_row_cache = xlog_fetch_row (m_xlog);
 				if (!m_row_cache)
 				{
-					say_error ("%s: unrecoverable error in xlog '%s' found. No rows in xlog file", __func__, xlog_filename (m_xlog));
-					reader_state_add (self, XLOG_READER_STATE_FAIL);
+					if (!reader_local_is_cancelled (self, XLOG_READER_STATE_FAIL))
+						say_error ("%s: unrecoverable error in xlog '%s' found. No rows in xlog file",
+								   __func__, xlog_filename (m_xlog));
 					return 0;
 				}
 
@@ -2189,20 +2246,13 @@ recv:(ev_tstamp)_timeout
 	for (;;)
 	{
 		//
-		// Перед каждым чтением гарантируем, что у нас в буфере есть 1 КБайт
+		// Перед каждым чтением гарантируем, что у нас в буфере есть 4 КБайта
 		// свободного места для приёма новых данных
 		//
-		// FIXME: здесь тоже, возможно, нужна настройка, чтобы слишком часто
-		//        не грузить данные из сети при больших записях
-		//
-		tbuf_ensure (&m_rbuf, 1024);
+		tbuf_ensure (&m_rbuf, 4*1024);
 
 		//
 		// Если пул памяти слишком загадился (> 64 КБайт), то чистим его
-		//
-		// FIXME: возможно здесь нужно вынести настроку размера памяти для
-		//        очистки в настройку, так как если будут записи больше
-		//        64Кбайт то здесь мы будем слишком часто удалять память
 		//
 		if (palloc_allocated (m_rbuf_pool) > 64*1024)
 			palloc_gc (m_rbuf_pool);
@@ -2225,7 +2275,6 @@ recv:(ev_tstamp)_timeout
 		if ((errno != EAGAIN) && (errno != EWOULDBLOCK) && (errno != EINTR))
 		{
 			say_syswarn ("%s: can't read from socket", __func__);
-
 			reader_state_add (self, XLOG_READER_STATE_RETRY_LATER);
 			return 0;
 		}
