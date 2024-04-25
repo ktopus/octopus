@@ -52,7 +52,8 @@ feeder_deadline (struct ev_timer* _tm, int _revents _unused_)
 {
 	assert (_tm && _tm->data);
 
-	say_debug ("%s: deadline, exiting", __func__);
+	say_info ("%s: deadline, exiting", __func__);
+
 	close (*(int*)_tm->data);
 	_exit (EXIT_SUCCESS);
 }
@@ -113,7 +114,7 @@ feeder_deadline (struct ev_timer* _tm, int _revents _unused_)
 /**
  * @brief Отправить клиенту ответ
  */
-static bool
+static int
 send_reply (int _cfd, u16 _mcode, u32 _sync, u32 _code, u16 _sid, u32 _len, const void* _data)
 {
 	size_t bsz = sizeof (struct iproto_retcode) + _len;
@@ -127,13 +128,13 @@ send_reply (int _cfd, u16 _mcode, u32 _sync, u32 _code, u16 _sid, u32 _len, cons
 	reply->ret_code      = _code;
 	memcpy (reply->data, _data, _len);
 
-	return (fiber_write (_cfd, buf, bsz, 0.0) == bsz);
+	return fiber_write (_cfd, buf, bsz, 0.0);
 }
 
 /**
  * @brief Отправить заданную запись клиенту
  */
-static inline bool
+static inline int
 send_row (int _cfd, u16 _mcode, u32 _sync, const struct row_v14* _row)
 {
 	return send_reply (_cfd, _mcode, _sync, ERR_CODE_OK, _row->shard_id, sizeof (*_row) + _row->len, _row);
@@ -211,7 +212,11 @@ recover_row:(const struct row_v14*)_row source:(id<XLogReaderState>)_source
 		//
 		// Отправляем запись клиенту
 		//
-		if (send_row (m_cfd, m_mcode, m_sync, _row))
+		int r = send_row (m_cfd, m_mcode, m_sync, _row);
+		//
+		// Запись успешно отправлена
+		//
+		if (r > 0)
 		{
 			//
 			// nop|TAG_SYS не учитываем как отправленные данные, так как эти сообщения
@@ -230,18 +235,22 @@ recover_row:(const struct row_v14*)_row source:(id<XLogReaderState>)_source
 			//
 			m_sended = ev_now ();
 		}
-		else if (!fiber_is_cancelled (fiber))
+		//
+		// Нить прервана или возникли ошибки отправки
+		//
+		else
 		{
-			say_syserror ("%s: can't send data to client", __func__);
+			//
+			// r == 0, если клиент закрыл соединение и r < 0 если возникла
+			// ошибка на сокете или нить была прервана
+			//
+			if ((r < 0) && !fiber_is_cancelled (fiber))
+				say_syserror ("%s: can't send data to client", __func__);
 			return NULL;
 		}
 	}
 
-	//
-	// Если нить оправки данных была прервана, то прерываем работу иначе
-	// продолжаем отправку данных
-	//
-	return fiber_is_cancelled (fiber) ? NULL : _row;
+	return _row;
 }
 @end
 
@@ -546,9 +555,9 @@ feeder_hot_standby (va_list _ap)
 			}
 
 			//
-			// Все последующие таймауты равны половине периода рассылки NOP HB
+			// Все последующие таймауты
 			//
-			timeout = cfg.nop_hb_delay/2;
+			timeout = cfg.nop_hb_treshold + cfg.nop_hb_delay/2;
 
 			//
 			// Полностью чистим память нити перед следующей загрузкой
@@ -674,14 +683,13 @@ feeder_connect (va_list _ap)
 			continue;
 
 		//
-		// Если ошибка или было закрыто соединение с клиентом, то завершаем
-		// работу нити/процесса в зависимости от наличия соединения с
-		// родительским процессом
+		// Если если соединение было закрыто клиентом, то завершаем работу
+		// нити в зависимости от наличия соединения с родительским процессом
 		//
 		if (r <= 0)
 		{
 			if (r < 0)
-				say_syserror ("%s: %s error, closing connection", __func__, peer);
+				say_sysinfo ("%s: %s gone, closing connection", __func__, peer);
 			else
 				say_info ("%s: %s gone, closing connection", __func__, peer);
 			if (hot_standby)
@@ -840,9 +848,18 @@ feeder_worker (int _pfd, int _cfd, void* _data _unused_, int _len _unused_)
 	g_feeder_deadline.data = &_pfd;
 
 	//
-	// Настраиваем мониторинг соединения с родительским процессом на
-	// случай если он упадёт или завершится
+	// Настраиваем соединение с родительским процессом. spawner для
+	// дочерних процессов не выставляет параметр FIONBIO (см. fork_pair)
 	//
+	{
+		int opt = 1;
+		if (ioctl (_pfd, FIONBIO, &opt) < 0)
+		{
+			close (_pfd);
+			return EXIT_FAILURE;
+		}
+	}
+
 	//
 	// Запускаем монитор соединения с родительским процессом
 	//
