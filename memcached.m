@@ -1631,7 +1631,7 @@ memcached_wait4replies (struct iproto_mbox* _mbox, ev_tstamp _timeout, u16 _coun
 	// сообщения о завершении приёма сообщений, хотя все сообщения уже были
 	// получены. Нам же важно только набрать нужное количество сообщений
 	//
-	return w && (_mbox->msg_count == _count);
+	return w && (mbox_count (_mbox) == _count);
 }
 
 /**
@@ -5086,7 +5086,7 @@ memcached_handler (va_list _ap)
 			//
 			if (fiber_recv (fd, &rbuf, cfg.memcached_client_timeout) <= 0)
 			{
-				say_info ("%s, timeout or cancelled, closing connection", __func__);
+				say_debug ("%s, timeout or cancelled, closing connection", __func__);
 				break;
 			}
 
@@ -5144,7 +5144,7 @@ memcached_handler (va_list _ap)
 			//
 			if (p < 0)
 			{
-				say_debug ("%s, negative dispatch, closing connection", __func__);
+				say_debug ("%s, dispatch (%d), closing connection", __func__, p);
 				break;
 			}
 
