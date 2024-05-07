@@ -214,17 +214,22 @@ notify_hadler (void* _buf, ssize_t _len, void* _revents _unused_)
 			//
 			// Очередное уведомление
 			//
-			struct iproto* req = read_bytes (&buf, sizeof (struct iproto));
+			struct iproto* msg = read_bytes (&buf, sizeof (struct iproto));
 			//
 			// ... и его данные
 			//
-			(void)read_bytes (&buf, req->data_len);
+			(void)read_bytes (&buf, msg->data_len);
 
 			//
-			// Ищем обработчик уведомления
+			// Ищем обработчик уведомления, если его нет, то сообщение
+			// выбрасываем
 			//
-			notify_cb cb = notify_handler_find (req->msg_code);
-			assert (cb);
+			notify_cb cb = notify_handler_find (msg->msg_code);
+			if (!cb)
+			{
+				say_debug ("%s: discard UPD notify:%"PRIu16, __func__, msg->msg_code);
+				continue;
+			}
 
 			//
 			// Обрабатываем уведомление с перехватом исключений. Исключение
@@ -233,7 +238,7 @@ notify_hadler (void* _buf, ssize_t _len, void* _revents _unused_)
 			//
 			@try
 			{
-				cb (req);
+				cb (msg);
 			}
 			@catch (IProtoError* e)
 			{
@@ -339,7 +344,7 @@ notify_init ()
 	//
 #if CFG_primary_addr
 	if (cfg.primary_addr)
-		fiber_create ("route_recv", udp_server, cfg.primary_addr, notify_hadler, NULL, NULL);
+		fiber_create ("notify/receiver", udp_server, cfg.primary_addr, notify_hadler, NULL, NULL);
 #endif
 }
 

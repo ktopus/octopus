@@ -148,23 +148,21 @@ sub cast_subcode
 	my ($subcode) = @_;
 
 	#
-	# Для субкоманды create
+	# Для субкоманд управления шардом на лидере
 	#
-	if ($subcode == 0)
-	{
-		return 0xff05;
-	}
-
-	#
-	# Для субкоманд delete, add_peer, remove_peer, leader и mode
-	#
-	if (($subcode == 1) || ($subcode == 3) || ($subcode == 4) || ($subcode == 5) || ($subcode == 6))
+	if (($subcode == 0) || # create shard
+		($subcode == 1) || # delete shard
+		($subcode == 5) || # set leader
+		($subcode == 6) || # change mode
+		($subcode == 3) || # add peer
+		($subcode == 4))   # remove peer
 	{
 		return 0xff02;
 	}
 
 	#
-	# Для субкоманд leader_force и reset
+	# Для субкоманд управление шардом на фолловере
+	# leader_force и reset
 	#
 	return 0xff07;
 }

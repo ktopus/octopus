@@ -36,8 +36,6 @@ struct run_crc_log
 {
 	/**
 	 * @brief Кольцевой буфер для хранения расчитанных контрольных сумм
-	 *
-	 * Размер буфера должен быть больше чем cfg.wal_writer_inbox_size
 	 */
 	struct run_crc_entry hist[512];
 
@@ -47,7 +45,8 @@ struct run_crc_log
 	int i;
 
 	/**
-	 * @brief Признак того, что при сверке контрольных сумм возникло расхождение
+	 * @brief Признак того, что при сверке контрольных сумм возникло
+	 *        расхождение
 	 */
 	bool mismatch;
 
@@ -77,7 +76,7 @@ void run_crc_record (struct run_crc_log* _run_crc_log, struct run_crc_entry* _en
 /**
  * @brief Выполнить проверку заданной контрольной суммы
  */
-void run_crc_verify (struct run_crc_log* _run_crc_log, u64 _ssn, u32 _run_crc, u32 _run_crc_mod);
+bool run_crc_verify (struct run_crc_log* _run_crc_log, u64 _ssn, u32 _run_crc, u32 _run_crc_mod);
 
 /**
  * @brief Выполнить проверку контрольной суммы, сохранённой в журнале по

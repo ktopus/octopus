@@ -29,6 +29,7 @@
 #include <log_io_slocker.h>
 #include <log_io_raft.h>
 #include <log_io_nofify.h>
+#include <log_io_rpool.h>
 
 #include "log_io_recovery.h"
 
@@ -120,40 +121,6 @@ struct Route
 };
 
 /**
- * @brief Обработчик для загрузки локальных данных
- */
-@interface Recovery : Unknown<RecoverRow>
-	{
-		/**
-		 * @brief Синхронизатор работы с шардами
-		 */
-		ShardLocker* m_slocker;
-
-		/**
-		 * @brief @a ssn последней загруженной записи
-		 */
-		u64 m_ssn_last;
-	}
-
-	/**
-	 * @brief Начальная инициализация объекта
-	 */
-	-(Recovery*) init;
-
-	/**
-	 * @brief Окончательное удаление объекта
-	 */
-	-(id) free;
-
-	/**
-	 * @brief Реализация интерфейса RecoverRow
-	 */
-	/** @{*/
-	-(const struct row_v14*) recover_row:(const struct row_v14*)_row source:(id<XLogReaderState>)_state;
-	/** @}*/
-@end
-
-/**
  * @brief Глобальная таблица шардов
  */
 static struct Route g_shards[MAX_SHARDS] = {};
@@ -169,19 +136,9 @@ static u16 g_shards_translate_to[MAX_SHARDS];
 static u16 g_shards_translate_from[MAX_SHARDS];
 
 /**
- * @brief Загрузчик данных в режиме слежения за журналом
+ * @brief Загрузчик данных
  */
-static id<XLogReader> g_hot_standby_reader = nil;
-
-/**
- * @brief Обработчик для загрузки данных в режиме слежения за журналом
- */
-static Recovery* g_hot_standby_recovr = nil;
-
-/**
- * @brief Запущенная нить загрузчика
- */
-static Fiber* g_hot_standby = nil;
+static struct RPoolReader g_rcvr_hot_standby = {NULL, nil};
 
 /**
  * @brief Журнал для сохранения записей
@@ -249,11 +206,14 @@ static struct iproto_service g_rcvr_secondary = { .name = NULL };
 /** @}*/
 
 /**
- * @name Глобальные переменные
+ * @brief Принудительное сохранение начального снапшота
  */
-/** @{*/
 bool g_rcvr_force_storage_initialization = false;
-/** @}*/
+
+/**
+ * @brief Счётчик запуска rcvr_run_final, а задно признак режима
+ */
+static int g_initialization_count = 0;
 
 /**
  * @brief Ожидание ответа либо прерывания либо таймаута
@@ -321,38 +281,34 @@ rcvr_route_info (struct tbuf* _out, const struct Route* _route, u8 _ind)
 	}
 }
 
-u64
-rcvr_lsn ()
+const struct wlog_state*
+rcvr_wstate ()
 {
 	//
-	// Если запущен журнал сохранения записей, то берём @a lsn у него
+	// Если запущен журнал сохранения записей, то берём состояние у него
 	//
 	// Это наиболее частый режим работы, поэтому проверяем его первым.
-	// Здесь же закрывается и работа в режиме hot standby remote, так
-	// как загруженные с другого инстанса записи сохраняются шардами
-	// локально в этом же журнале
+	// Здесь же закрывается и работа в режиме remote hot standby, так
+	// как загруженные с другого инстанса записи сохраняются локально
+	// в этом же журнале
 	//
 	if (g_wlog)
-		return [g_wlog lsn];
+		return [g_wlog wstate];
 
 	//
 	// Если журнал не запущен, но запущен загрузчик записей из локального
-	// журнала, то берём @a lsn у него. Это нормальный режим работы, хотя
+	// журнала, то берём состояние у него. Это нормальный режим работы, хотя
 	// и менее частый, чем предыдущий, поэтому проверяем его следующим
 	//
-	if (g_hot_standby_reader)
-		return [g_hot_standby_reader wstate:NULL];
+	if (g_rcvr_hot_standby.reader)
+		return [g_rcvr_hot_standby.reader wstate];
 
 	//
-	// Если @a lsn определить невозможно, то возвращаем 0
+	// Если состояние локального журнала определить невозможно, то
+	// возвращаем NULL. Для такого состояния можно сбросить только
+	// начальный снапшот с фиксированным начальным состоянием
 	//
-	// Данный вызов может происходить при запросе информации по инстансу,
-	// при загрузке локальных данных. В этот момент ни журнал ни ридер ещё
-	// не запущены, а шарды могут уже быть. Однако всё равно возвращаем 0,
-	// так как данный @a lsn нам нужен для сброса снапшота, а на неполностью
-	// загруженных шардах сбос снапшота не имеет смысла
-	//
-	return 0;
+	return NULL;
 }
 
 /**
@@ -362,67 +318,43 @@ rcvr_lsn ()
  * неизменность состояния шардов во время сохранения снапшота.
  */
 static int
-rcvr_snapshot_write (u64 _lsn)
+rcvr_snapshot_write (const struct wlog_state* _wstate)
 {
-	assert (_lsn > 0);
+	assert (_wstate && (_wstate->lsn > 0));
 
-	say_info ("%s: lsn:%"PRIu64, __func__, _lsn);
-
-	//
-	// Формируем таблицу состояний шардов для сохранения в заголовке
-	// снапшота. Изначально все значения равны 0
-	//
-	u64* scns = p0alloc (fiber->pool, sizeof (u64)*MAX_SHARDS);
-	//
-	// При сбросе начального снапшота, поскольку ни одного шарда ещё нет,
-	// все @a scns останутся нулевыми, так и должно быть
-	//
-	for (u16 i = 0; i < MAX_SHARDS; ++i)
-	{
-		id<Shard> shard = rcvr_shard (i);
-		if (shard)
-		{
-			//
-			// Снапшот не может быть сохранён пока хотя бы один шард находится в
-			// нерабочем состоянии (это должно гарантироваться вызывающим кодом)
-			//
-			assert ([shard executor] && ([[shard executor] state] == SHARD_STATE_VALID_D));
-
-			//
-			// Запоминаем текущий @a scn шарда
-			//
-			scns[i] = [shard scn];
-		}
-	}
+	say_info ("%s: lsn:%"PRIu64, __func__, _wstate->lsn);
 
 	//
 	// Открываем файл для сохранения снапшота в синхронном режиме с учётом
 	// ограничения на скорость записи данных на диск
 	//
-	XLog* snap = xdir_open_for_write (g_snap_dir, XLOG_MODE_SYNC, cfg.snap_io_rate_limit, _lsn, scns);
+	XLog* snap = xdir_open_for_write (g_snap_dir, XLOG_MODE_SYNC,
+									  cfg.snap_io_rate_limit, _wstate);
 	if (!snap)
 	{
-		say_syserror ("%s: can't open snap file for writing", __func__);
+		say_error ("%s: can't open snap file for writing", __func__);
 		return -1;
 	}
 
 	//
-	// Сообщаем о начале сохранения снапшота в файл с именем <lsn>.snap.inprogress
+	// Сообщаем о начале сохранения снапшота в файл с именем
+	// <_wstate->lsn>.snap.inprogress
 	//
 	say_info ("%s: saving snapshot into '%s'", __func__, xlog_filename (snap));
 
 	//
-	// @a ssn записей в снапшоте
+	// Счётчик для сквозной нумерации записей в снапшоте
 	//
 	u64 snap_ssn = 0;
 
 	//
-	// Пишем начальную запись снапшота (версия 1 - без общего количества записей
-	// и дополнительных флагов, как это было в версии 0). Так же поменялся тип
-	// тэга
+	// Пишем начальную запись снапшота (версия 1 - без общего количества
+	// записей и дополнительных флагов, как это было в версии 0). Так же
+	// поменялся тип тэга
 	//
 	u8 ver = 1;
-	if (!xlog_append (snap, SHARD_ID_UNDEFINED, 0, ++snap_ssn, snap_initial|TAG_SNAP, sizeof (ver), &ver))
+	if (!xlog_append (snap, SHARD_ID_UNDEFINED, 0, ++snap_ssn,
+					  snap_initial|TAG_TYPE_SNAP, sizeof (ver), &ver))
 	{
 		say_error ("%s: unable write snapshot initial row", __func__);
 		return -1;
@@ -447,14 +379,15 @@ rcvr_snapshot_write (u64 _lsn)
 	//
 	// Пишем финальную запись снапшота
 	//
-	if (!xlog_append (snap, SHARD_ID_UNDEFINED, 0, ++snap_ssn, snap_final|TAG_SNAP, sizeof (NO_DATA), &NO_DATA))
+	if (!xlog_append (snap, SHARD_ID_UNDEFINED, 0, ++snap_ssn,
+					  snap_final|TAG_TYPE_SNAP, sizeof (NO_DATA), &NO_DATA))
 	{
 		say_error ("%s: unable write snapshot final row", __func__);
 		return -1;
 	}
 
 	//
-	// Пишем метку конца файла
+	// Сами пишем метку конца файла
 	//
 	if (xlog_write_eof_mark (snap) < 0)
 	{
@@ -463,7 +396,7 @@ rcvr_snapshot_write (u64 _lsn)
 	}
 
 	//
-	// Фиксируем данные снапшота на диске
+	// Гарантируем, что данные сохранятся на диске
 	//
 	if (xlog_sync (snap) < 0)
 	{
@@ -472,7 +405,8 @@ rcvr_snapshot_write (u64 _lsn)
 	}
 
 	//
-	// Переименовываем файл в <lsn>.snap
+	// После гарантированной фиксации снапшота на диске переименовываем
+	// файл в <_wstate->lsn>.snap. Теперь он доступен для чтения
 	//
 	if (xlog_inprogress_rename (snap) < 0)
 	{
@@ -482,11 +416,7 @@ rcvr_snapshot_write (u64 _lsn)
 
 	//
 	// Явно закрываем файл, чтобы xlog_free не пытался записать маркер
-	// конца файла, мы его записали ранее сами. Это нужно, чтобы убирать
-	// расширение .inprogress только для тех снапшотов, которые полностью
-	// записаны и зафиксированы на диске. Это гарантирует, что при загрузке
-	// сервиса будут учитываться только полностью сформированные файлы
-	// снапшотов
+	// конца файла, мы его уже записали
 	//
 	if (xlog_close (snap) < 0)
 	{
@@ -495,13 +425,10 @@ rcvr_snapshot_write (u64 _lsn)
 	}
 
 	//
-	// Сообщаем о сохранении снапшота в файл с именем <lsn>.snap
+	// Сообщаем о сохранении снапшота в файл с именем <_wsatate->lsn>.snap
+	// и удаляем дескриптор
 	//
 	say_info ("%s: snapshot was saved into '%s'", __func__, xlog_filename (snap));
-
-	//
-	// Закрываем и удаляем дескриптор снапшота
-	//
 	xlog_free (snap);
 
 	say_info ("%s: done", __func__);
@@ -515,7 +442,7 @@ rcvr_wlog_cut ()
 	{
 		struct wlog_pack pack;
 		[g_wlog pack_prepare:&pack];
-		[g_wlog pack_append:&pack row:control_row (SHARD_ID_UNDEFINED, wlog_cut|TAG_SYS, 0, NULL, fiber->pool)];
+		[g_wlog pack_append:&pack row:control_row (SHARD_ID_UNDEFINED, wlog_cut|TAG_TYPE_SYS, 0, NULL, fiber->pool)];
 		const struct wlog_reply* reply = [g_wlog pack_submit:&pack];
 		if (!reply || (reply->row_count != 1))
 		{
@@ -531,22 +458,49 @@ rcvr_wlog_cut ()
 
 /**
  * @brief Проверить, возможен ли сброс снапшота
+ *
+ * Снапшот определяет текущее полное валидное состояние данного инстанса,
+ * с которого возможен полноценный последующий перезапуск или передача
+ * этого состояния на другие инстансы. Поэтому пока все шарды инстанса
+ * не перейдут в полностью определённое состояние сброс снапшота запрещён
+ * иначе можно породить очень трудно исправляемые проблемы не только на
+ * данном инстансе, но и в целом в кластере.
+ *
+ * Если по каким-то причинам на инстансе образовался шард в состоянии
+ * ошибки, то его придётся сначала с данного инстанса удалить средствами
+ * администрирования и уже только потом сбросить снапшот.
+ *
+ * Если шард находится в состоянии загрузки данных, то необходимо сначала
+ * дождаться того или иного окончания загрузки и только после этого писать
+ * снапшот.
  */
 static bool
-rcvr_ready4snapshot ()
+rcvr_ready4snapshot (const struct wlog_state* _wstate)
 {
-	u16 shards_in_non_valid_state = 0;
+	u16 invalid = 0;
 	for (u16 i = 0; i < MAX_SHARDS; ++i)
 	{
-		id<Shard> shard = g_shards[i].shard;
-		if (shard && (![shard executor] || ([[shard executor] state] != SHARD_STATE_VALID_D) || ([[shard executor] opstate] != 0)))
+		id<Shard> shard = rcvr_shard (i);
+		if (shard)
 		{
-			rcvr_shard_log (i, "in non valid state or run long operation ...");
-			++shards_in_non_valid_state;
+			if (![shard executor] || ([[shard executor] state] != SHARD_STATE_VALID_D))
+			{
+				rcvr_shard_log (i, "shard in non valid state, retry snapshot later ...");
+				++invalid;
+			}
+			else
+			{
+				if (_wstate->scn[i] != [shard scn])
+				{
+					panic ("%s: shard:%"PRIu16" mismatch wlog:%"PRIu64" scn:%"PRIu64
+						   " with shard scn:%"PRIu64, __func__, i, _wstate->lsn,
+						   _wstate->scn[i], [shard scn]);
+				}
+			}
 		}
 	}
 
-	return shards_in_non_valid_state == 0;
+	return invalid == 0;
 }
 
 /**
@@ -594,10 +548,6 @@ rcvr_snapshot_is_run ()
 static int
 rcvr_snapshot_run ()
 {
-	pid_t p;
-	int status;
-	u64 lsn;
-
 	//
 	// Данная функция должна вызываться как отдельная тить
 	//
@@ -608,17 +558,23 @@ rcvr_snapshot_run ()
 	//
 	if (rcvr_snapshot_is_run ())
 	{
-		say_warn ("snapshot is in progress allready ... retry later");
+		say_warn ("%s: snapshot in progress allready ... retry later", __func__);
 		return -1;
 	}
 
 	//
-	// Если журнал не запущен или текущий @a lsn не определён, то инстанс не
-	// может сбрасывать снапшоты
+	// Текущиее состояние журнала, которому будет соответствовать сбрасываемый
+	// снапшот
 	//
-	if (!g_wlog || (rcvr_lsn () == 0))
+	const struct wlog_state* wstate = rcvr_wstate ();
+
+	//
+	// Если невозможно определить текущее состояние локального журнала,
+	// то сохранить снапшот невозмножно
+	//
+	if (!wstate)
 	{
-		say_warn ("local wlog is not run, snapshot is disabled");
+		say_warn ("%s: local wlog state is not defined, snapshot is disabled", __func__);
 		return -1;
 	}
 
@@ -627,20 +583,14 @@ rcvr_snapshot_run ()
 	// хоть один шард ещё не загружен - бесполезно пытаться сохранить состояние
 	// инстанса, оно будет неконсистентным)
 	//
-	if (!rcvr_ready4snapshot ())
+	if (!rcvr_ready4snapshot (wstate))
 		return -1;
 
-	//
-	// Текущий @a lsn журнала, которому будет соответствовать сбрасываемый
-	// снапшот
-	//
-	lsn = rcvr_lsn ();
 	//
 	// Форкаемся для того, чтобы сохранять снапшот в отдельном процессе и не
 	// блокировать основной
 	//
-	p = oct_fork ();
-
+	pid_t p = oct_fork ();
 	switch (p)
 	{
 		//
@@ -648,7 +598,7 @@ rcvr_snapshot_run ()
 		// некоторое время
 		//
 		case -1:
-			say_syserror ("fork");
+			say_syserror ("%s: fork failed", __func__);
 			return -1;
 
 		//
@@ -664,7 +614,7 @@ rcvr_snapshot_run ()
 			// этого нельзя отдавать управление циклу обработки событий
 			// обратно. Процедура должна завершаться только через _exit
 			//
-			fiber_destroy_all ();
+			fiber_cleanup_all ();
 			palloc_unmap_unused ();
 			close_all_xcpt (3, stderrfd, sayfd, xdir_fd (g_snap_dir));
 
@@ -693,8 +643,9 @@ rcvr_snapshot_run ()
 						CPU_SET (i, &mask);
 				}
 
-				if (sched_setaffinity (0, sizeof (mask), &mask) == -1)
-					say_error ("can't set snapper sched affinity with %s", cfg.snapper_sched_affinity);
+				if (sched_setaffinity (0, sizeof (mask), &mask) < 0)
+					say_error ("can't set snapper sched affinity with %s",
+							   cfg.snapper_sched_affinity);
 
 				say_info ("current snapper sched cpu = %d", sched_getcpu ());
 			}
@@ -709,16 +660,18 @@ rcvr_snapshot_run ()
 				int  res;
 
 				res = setpriority (PRIO_PROCESS, pid, cfg.snapper_proc_priority);
-				if ((res == -1) && errno)
-					say_error ("failed to set priority (%d), reason: '%s'", cfg.snapper_proc_priority, strerror (errno));
+				if (res < 0)
+					say_syserror ("failed to set priority (%d), reason:",
+								  cfg.snapper_proc_priority);
 				else
-					say_info ("set snapper process priority to %d", cfg.snapper_proc_priority);
+					say_info ("set snapper process priority to %d",
+							  cfg.snapper_proc_priority);
 			}
 
 			//
 			// Выполняем сброс снапшота на диск в синхронном (!!!) режиме
 			//
-			int r = rcvr_snapshot_write (lsn);
+			int r = rcvr_snapshot_write (wstate);
 
 #ifdef COVERAGE
 			__gcov_flush ();
@@ -726,7 +679,7 @@ rcvr_snapshot_run ()
 			//
 			// Завершаем дочений процесс
 			//
-			_exit (r != 0 ? errno : 0);
+			_exit ((r != 0) ? errno : 0);
 
 		//
 		// Родительский процесс, который запустил форк
@@ -739,11 +692,12 @@ rcvr_snapshot_run ()
 			// процесса)
 			//
 			g_snapshot_is_run = fiber;
+			int status;
 			@try
 			{
 				status = wait_for_child (p);
-				if (status == 0)
-					g_snapshot_lsn = lsn;
+				if (status == EXIT_SUCCESS)
+					g_snapshot_lsn = wstate->lsn;
 			}
 			@catch (id w)
 			{
@@ -766,18 +720,19 @@ static void
 rcvr_pending_snapshot_run ()
 {
 	//
-	// Если снапшот уже сохраняется или с предыдущего снапшота не было сделано
-	// ни одной записи в журнал или ещё не сброшен начальный снапшот, то
+	// Если ещё не сброшен начальный снапшот или снапшот уже сохраняется или
+	// с предыдущего снапшота не было сделано ни одной записи в журнал, то
 	// откладываем запуск сброса снапшота ещё на 2*nop_hb_delay секунд
 	//
 	// Фактически мы здесь ждём пока завершится сохранение предыдущего снапшота
-	// и сменится @a lsn для записи нового, чтобы не получилось конфликта по
-	// именам файлов снапшотов
+	// и сменится lsn для записи нового, чтобы не получилось конфликта по именам
+	// файлов снапшотов
 	//
-	if (rcvr_snapshot_is_run () || (rcvr_lsn () == g_snapshot_lsn) || (rcvr_lsn () == 0))
+	if (!rcvr_wstate () || rcvr_snapshot_is_run () || (rcvr_wstate ()->lsn == g_snapshot_lsn))
 	{
 		if (!rcvr_snapshot_request ())
-			say_warn ("%s: can't requrest snapshot, check shards state and request it again ...", __func__);
+			say_warn ("%s: can't requrest snapshot, check shards state and request it again ...",
+					  __func__);
 		return;
 	}
 
@@ -847,7 +802,13 @@ rcvr_shard_from (u16 _sid)
 int
 rcvr_mode ()
 {
-	return g_hot_standby_reader ? RCVR_MODE_HOT_STANDBY : RCVR_MODE_NORMAL;
+	if ( g_initialization_count == 0)
+		return RCVR_MODE_INITIAL;
+
+	if (g_rcvr_hot_standby.reader)
+		return RCVR_MODE_HOT_STANDBY;
+
+	return RCVR_MODE_NORMAL;
 }
 
 id<Shard>
@@ -871,6 +832,13 @@ rcvr_proxy (u16 _sid)
 	return g_shards[_sid].proxy;
 }
 
+ev_tstamp
+rcvr_proxy_alive (u16 _sid)
+{
+	assert (_sid < MAX_SHARDS);
+	return g_shards[_sid].proxy_alive;
+}
+
 void
 rcvr_proxy_close (u16 _sid)
 {
@@ -878,7 +846,8 @@ rcvr_proxy_close (u16 _sid)
 
 	if (g_shards[_sid].proxy)
 		iproto_remote_stop_reconnect (g_shards[_sid].proxy);
-	g_shards[_sid].proxy = nil;
+	g_shards[_sid].proxy       = nil;
+	g_shards[_sid].proxy_alive = ev_now ();
 }
 
 void
@@ -899,7 +868,6 @@ ev_tstamp
 rcvr_shard_faf (u16 _sid, ev_tstamp _tm)
 {
 	assert (_sid < MAX_SHARDS);
-	assert (g_shards[_sid].shard);
 
 	ev_tstamp tm = g_shards[_sid].faf;
 	if (_tm >= 0.0)
@@ -911,7 +879,6 @@ ev_tstamp
 rcvr_shard_tm (u16 _sid, ev_tstamp _tm)
 {
 	assert (_sid < MAX_SHARDS);
-	assert (g_shards[_sid].shard);
 
 	ev_tstamp tm = g_shards[_sid].tm;
 	if (_tm >= 0.0)
@@ -965,7 +932,7 @@ rcvr_info_brief (struct tbuf* _out)
 	tbuf_printf (_out, "%sslab_bytes_used: %"PRIu64 CRLF, ind, slab_bytes_used);
 	tbuf_printf (_out, "%sslab_items: %"PRIu64      CRLF, ind, slab_items);
 	tbuf_printf (_out, "%smode: '%s'"               CRLF, ind, rcvr_mode_a (rcvr_mode ()));
-	tbuf_printf (_out, "%slsn: %"PRIu64             CRLF, ind, rcvr_lsn ());
+	tbuf_printf (_out, "%slsn: %"PRIu64             CRLF, ind, (rcvr_wstate () ? rcvr_wstate ()->lsn : 0));
 	tbuf_printf (_out, "%ssnapshot: %"PRIu64        CRLF, ind, g_snapshot_lsn);
 }
 
@@ -1160,11 +1127,8 @@ rcvr_wlog ()
 	return g_wlog;
 }
 
-/**
- * @brief Создать шард в памяти с регистрацией в глобальной таблице
- */
-static id<Shard>
-_rcvr_shard_create (u16 _sid, u8 _type)
+id<Shard>
+rcvr_shard_create_stub (u16 _sid, u8 _type)
 {
 	assert (_sid < MAX_SHARDS);
 	assert (_type == 0);
@@ -1175,59 +1139,6 @@ _rcvr_shard_create (u16 _sid, u8 _type)
 
 	rcvr_shard_log (_sid, "shard_create");
 	return g_shards[_sid].shard;
-}
-
-/**
- * @brief Рассылка UDP-уведомления о конфигурации для заданного шарда
- */
-static void
-rcvr_notify_force (u16 _sid)
-{
-	//
-	// Шард, для которого нужно разослать UDP-уведомление
-	//
-	id<Shard> shard = rcvr_shard (_sid);
-
-	//
-	// Рассылаем данные только для шардов, для которых данный инстанс
-	// является лидером. Поскольку неинициализированный и невалидный
-	// шард не может работать в качестве лидера, то отдельно эти
-	// условия не проверяем
-	//
-	// Здесь нигде не может быть переключений контекста, поэтому никакие
-	// блокировки не захватываем
-	//
-	if (shard && ([shard role] == SHARD_ROLE_LEADER))
-	{
-		//
-		// Конфигурация шарда во внутреннем формате
-		//
-		// Здесь мы можем себе позволить рассылать максимально компактные
-		// сообщения, так как получающие их инстансы должны реагировать на
-		// них только если их конфигурации совпадают с конфигураций лидера
-		//
-		// Кроме того эти сообщения рассылаются довольно часто, поэтому чем
-		// компактнее они будут, тем лучше
-		//
-		struct ShardOp* sop = [shard sop:cfg_peers_crc ()];
-
-		//
-		// Формируем и отправляем @a iproto сообщение
-		//
-		// Чтобы не вводить новые коды сообщений используем код PING. В
-		// основном коде он используется для реализации @a iproto запросов
-		// к серверу для подтверждения связи с ним, поэтому его использование
-		// для UDP-уведомлений никак не будет этому мешать
-		//
-		// Версионирование для данного вида сообщений не делается, достаточно
-		// версии отправляемой конфигурации
-		//
-		struct iproto header = {.msg_code = MSG_PING,
-								.shard_id = [shard id],
-								.data_len = sop_size (sop)};
-		struct iovec iov[] = { { sop, header.data_len } };
-		notify (&header, iov, nelem (iov));
-	}
 }
 
 /**
@@ -1244,7 +1155,7 @@ rcvr_shard_create_wlog (u16 _sid, struct ShardOp* _sop)
 	assert (_sid < MAX_SHARDS);
 	assert (_sop);
 	assert ((_sop->type == 0) && (_sop->mode == SHARD_MODE_POR));
-	assert ((_sop->scn == 0) && (_sop->prev_term == 0) && (_sop->term == 1) && (_sop->run_crc == 0));
+	assert ((_sop->scn == 1) && (_sop->prev_term == 0) && (_sop->term == 1) && (_sop->run_crc == 0));
 	//
 	// Конфигурация шарда должна быть валидна с точки зрения структуры.
 	// Валидность с точки зрения текущей конфигурации должна быть проверена
@@ -1264,7 +1175,7 @@ rcvr_shard_create_wlog (u16 _sid, struct ShardOp* _sop)
 	// Создаём "болванку" шарда заданного типа. Шард будет настроен после
 	// передачи ему записи о создании с конфигурацией
 	//
-	id<Shard> shard = _rcvr_shard_create (_sid, _sop->type);
+	id<Shard> shard = rcvr_shard_create_stub (_sid, _sop->type);
 
 	//
 	// Формируем запись о создании шарда в буфере
@@ -1275,15 +1186,12 @@ rcvr_shard_create_wlog (u16 _sid, struct ShardOp* _sop)
 		memset (row, 0, sizeof (*row));
 
 		//
-		// Запись о создании шарда всегда переводит его из неопределённого
-		// состояния в определённое @a ssn только что созданного шарда
-		// всегда 1
+		// Запись о создании шарда всегда самоподтверждаемая
 		//
-		row->scn = 0;
-		row->ssn = 1;
+		row->scn = row->ssn = _sop->scn;
 
 		row->shard_id = _sid;
-		row->tag      = shard_create|TAG_WLOG;
+		row->tag      = shard_create|TAG_TYPE_XLOG;
 		row->len      = sop_size (_sop);
 		row->tm       = ev_now ();
 
@@ -1315,7 +1223,7 @@ rcvr_shard_create_wlog (u16 _sid, struct ShardOp* _sop)
 	// Рассылаем уведомление о создании шарда. Делаем это строго после
 	// запуска шарда, так как он должен перейти в роль лидера
 	//
-	rcvr_notify_force (_sid);
+	rcvr_notify_force (_sid, MSG_PING);
 	return shard;
 }
 
@@ -1390,7 +1298,7 @@ rcvr_shard_create (u16 _sid, u8 _type, const char* _module, u8 _pcount, const ch
 	// загрузка их обратно в память при рестарте инстанса. Однако при этом
 	// возможна потеря несохранённых данных
 	//
-	if (([rcvr_wlog () state]&WLOG_STATE_IN_MEMORY_ONLY) && (pcount > 1))
+	if (([rcvr_wlog () mode]&WLOG_MODE_IN_MEMORY_ONLY) && (pcount > 1))
 		iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "max shard instance count "
 												   "exceded: %"PRIu8"/%i",
 						  pcount, 1);
@@ -1428,7 +1336,7 @@ rcvr_shard_create (u16 _sid, u8 _type, const char* _module, u8 _pcount, const ch
 	//
 	// Создаём конфигурацию шарда
 	//
-	struct ShardOp* sop = sop_alloc (_type, SHARD_MODE_POR, 0, 0, 1, 1, 0, 0,
+	struct ShardOp* sop = sop_alloc (_type, SHARD_MODE_POR, 0, 1, 1, 1, 0, 0,
 									 module (_module)->name, pcount, peers,
 									 fiber->pool);
 
@@ -1436,6 +1344,59 @@ rcvr_shard_create (u16 _sid, u8 _type, const char* _module, u8 _pcount, const ch
 	// Создаём шард с записью в журнал
 	//
 	return rcvr_shard_create_wlog (_sid, sop);
+}
+
+void
+rcvr_notify_force (u16 _sid, u16 _msg)
+{
+	//
+	// Шард, для которого нужно разослать UDP-уведомление
+	//
+	id<Shard> shard = rcvr_shard (_sid);
+
+	//
+	// Рассылаем данные только для шардов, для которых данный инстанс
+	// является лидером. Поскольку неинициализированный и невалидный
+	// шард не может работать в качестве лидера, то отдельно эти
+	// условия не проверяем
+	//
+	// Здесь нигде не может быть переключений контекста, поэтому никакие
+	// блокировки не захватываем
+	//
+	if (shard && ([shard role] == SHARD_ROLE_LEADER))
+	{
+		//
+		// Конфигурация шарда во внутреннем формате
+		//
+		// Здесь мы можем себе позволить рассылать максимально компактные
+		// сообщения, так как получающие их инстансы должны реагировать на
+		// них только если их конфигурации совпадают с конфигураций лидера
+		//
+		// Кроме того эти сообщения рассылаются довольно часто, поэтому чем
+		// компактнее они будут, тем лучше
+		//
+		struct ShardOp* sop = [shard sop:cfg_peers_crc ()];
+
+		//
+		// Формируем и отправляем @a iproto сообщение
+		//
+		// Чтобы не вводить новые коды сообщений используем код PING. В
+		// основном коде он используется для реализации @a iproto запросов
+		// к серверу для подтверждения связи с ним, поэтому его использование
+		// для UDP-уведомлений никак не будет этому мешать
+		//
+		// Версионирование для данного вида сообщений не делается, достаточно
+		// версии отправляемой конфигурации
+		//
+		struct iproto header = {.msg_code = _msg,
+								 .shard_id = [shard id],
+								 .data_len = sop_size (sop)};
+		struct iovec iov[] =
+		{
+			{ sop, header.data_len }
+		};
+		notify (&header, iov, nelem (iov));
+	}
 }
 
 /**
@@ -1473,7 +1434,7 @@ rcvr_notify_force_delayed_fb (va_list _ap)
 	// более, что изменение конфигураций это не самая частая операция
 	//
 	if (r == 0)
-		rcvr_notify_force (sid);
+		rcvr_notify_force (sid, MSG_PING);
 }
 
 void
@@ -1502,15 +1463,15 @@ rcvr_udp_notify ()
 	{
 		//
 		// Плановые уведомления генерируются с частотой половина cfg.nop_hb_delay,
-		// но не чаще, чем раз в секунду
+		// но не чаще, чем раз в посекунды
 		//
 		// Помимо плановой рассылки может выполняться рассылка по требованию
 		// для шарда, в этом случае плановая рассылка для данного шарда не
 		// выполняется
 		//
 		ev_tstamp udp_delay = cfg.nop_hb_delay/2;
-		if (udp_delay < 1.0)
-			udp_delay = 0.0;
+		if (udp_delay < 0.5)
+			udp_delay = 0.5;
 		if (fiber_sleep (udp_delay) < 0)
 			break;
 
@@ -1546,7 +1507,7 @@ rcvr_udp_notify ()
 			//
 			// Выполняем рассылку уведомлений для данного шарда
 			//
-			rcvr_notify_force (i);
+			rcvr_notify_force (i, MSG_PING);
 		}
 
 		fiber_gc ();
@@ -1556,46 +1517,27 @@ rcvr_udp_notify ()
 /**
  * @brief Обработчик входящих UDP-сообщений о конфигурации шардов от лидера
  *
- * UDP-сообщения используются для настройки маршрутизации команд для тех
- * шардов, которые не размещаются на данном инстансе или для которых он
+ * UDP-уведомления используются для настройки маршрутизации запросов для
+ * тех шардов, которые не размещаются на данном инстансе или для которых он
  * является фолловером и для управления теми шардами (их копиями), которые
- * должны размещаться на данном инстансе, для операций, которые очень сложно
- * или невозможно реализовать через журнал.
+ * должны размещаться на данном инстансе. Так же через эти уведомления
+ * реализуется ряд задач, которые не решаются через журнал.
  */
 static void
-rcvr_udp_notify_cb (struct iproto* _req)
+rcvr_udp_notify_cb (struct iproto* _msg)
 {
-	assert (_req);
-
-	//
-	// Игнорим сообщения в режиме local/remote hot standby
-	//
-	if (rcvr_mode () != RCVR_MODE_NORMAL)
-	{
-		say_debug ("%s: skip notify in not normal mode", __func__);
-		return;
-	}
+	assert (_msg);
+	assert (rcvr_mode () == RCVR_MODE_NORMAL);
 
 	//
 	// Запись в таблице шардов, к которой относится сообщение
 	//
-	struct Route* route = &g_shards[_req->shard_id];
-
-	//
-	// Если локальный шард находится в невалидном состоянии, то пинги не
-	// обрабатываем
-	//
-	if (route->shard && (![route->shard executor] || ([[route->shard executor] state] != SHARD_STATE_VALID_D)))
-	{
-		say_debug ("%s: shard:%"PRIu16" skip notify due non valid local shard state",
-				   __func__, _req->shard_id);
-		return;
-	}
+	struct Route* route = &g_shards[_msg->shard_id];
 
 	//
 	// Присланная конфигурация шарда
 	//
-	struct ShardOp* sop = sop_validate (_req->data_len, _req->data);
+	struct ShardOp* sop = sop_validate (_msg->data_len, _msg->data);
 	if (sop)
 	{
 		//
@@ -1604,7 +1546,7 @@ rcvr_udp_notify_cb (struct iproto* _req)
 		if (sop->peers_crc == 0)
 		{
 			say_error ("%s: shard:%"PRIu16" skip notify with wrong crc:%"PRIu32,
-					   __func__, _req->shard_id, sop->peers_crc);
+					   __func__, _msg->shard_id, sop->peers_crc);
 			return;
 		}
 
@@ -1617,7 +1559,7 @@ rcvr_udp_notify_cb (struct iproto* _req)
 		if (route->shard && (sop->term < [route->shard term]))
 		{
 			say_debug ("%s: shard:%"PRIu16" skip notify with term:%"PRIu64
-					   " due local term:%"PRIu64, __func__, _req->shard_id,
+					   " due local term:%"PRIu64, __func__, _msg->shard_id,
 					   sop->term, [route->shard term]);
 			return;
 		}
@@ -1632,33 +1574,26 @@ rcvr_udp_notify_cb (struct iproto* _req)
 		{
 			say_warn ("%s: shard:%"PRIu16" I am leader or candidate and got "
 					  "PING from leader with the same term:%"PRIu64, __func__,
-					  _req->shard_id, sop->term);
+					  _msg->shard_id, sop->term);
 			return;
 		}
 
 		//
 		// Присланный список инстансов
 		//
+		// Дальнейшие проверки только после проверки, что конфигурация в
+		// принципе нам соответствует
+		//
 		u8        peers_count = sop_peers_count (sop);
 		const u8* peers       = sop_peers (sop);
 
 		//
-		// Число инстансов в конфигурации шарда не может быть нулевым
-		//
-		if (peers_count == 0)
-		{
-			say_error ("%s shard:%"PRIu16"skip notify with no peers",
-					   __func__, _req->shard_id);
-			return;
-		}
-
-		//
 		// Самому себе отправить сообщение нельзя, это ошибка разработчика
 		//
-		if (peers[0] == cfg_hostname_id ())
+		if ((peers_count > 0) && (peers[0] == cfg_hostname_id ()))
 		{
-			say_error ("%s shard:%"PRIu16"skip notify with to self",
-					   __func__, _req->shard_id);
+			say_error ("%s shard:%"PRIu16"skip notify to self", __func__,
+					   _msg->shard_id);
 			return;
 		}
 
@@ -1667,11 +1602,17 @@ rcvr_udp_notify_cb (struct iproto* _req)
 		// будет указывать на старое соединение, но с увеличенным числом
 		// ссылок)
 		//
-		struct iproto_egress* new_proxy = remote_add_peer_primary (peer_addr (cfg_peer_name (sop_peer (sop, 0)), PORT_PRIMARY));
+		// Лидер мог прислать конфигурацию с нулевым числом инстансов, в
+		// этом случае просто сбрасываем прокси
+		//
+		struct iproto_egress* new_proxy = NULL;
+		if ((_msg->msg_code != MSG_PING_NL) && (peers_count > 0))
+			new_proxy = remote_add_peer_primary (peer_addr (cfg_peer_name (peers[0]), PORT_PRIMARY));
 
 		//
 		// Освобождаем старое соединение. Если оно не равно новому и более
-		// нигде не используется, то оно будет здесь закрыто
+		// нигде не используется, то оно будет здесь закрыто, а все висящие
+		// на нём клиенту отфутболены с ошибкой
 		//
 		if (route->proxy)
 			iproto_remote_stop_reconnect (route->proxy);
@@ -1682,9 +1623,26 @@ rcvr_udp_notify_cb (struct iproto* _req)
 		route->proxy = new_proxy;
 
 		//
-		// Обновляем время прихода валидного сообщения от лидера
+		// Обновляем время прихода валидного сообщения от лидера. В случае
+		// сообщения об удалении шарда сбрасываем время в ноль, чтобы код
+		// проксирования запроса никогда не проксировал запросы к таким
+		// шардам
 		//
-		route->proxy_alive = ev_now ();
+		if (peers_count > 0)
+			route->proxy_alive = ev_now ();
+		else
+			route->proxy_alive = 0.0;
+
+		//
+		// Если локальный шард находится в невалидном состоянии, то пинги не
+		// обрабатываем
+		//
+		if (route->shard && (![route->shard executor] || ([[route->shard executor] state] != SHARD_STATE_VALID_D)))
+		{
+			say_debug ("%s: shard:%"PRIu16" skip notify due non valid local shard state",
+					   __func__, _msg->shard_id);
+			return;
+		}
 
 		//
 		// Если локально шарда нет, но он должен находиться на данном инстансе,
@@ -1703,7 +1661,7 @@ rcvr_udp_notify_cb (struct iproto* _req)
 			// при загрузке команды создания шарда с лидера из снапшота или
 			// журнала
 			//
-			id<Shard> shard = _rcvr_shard_create (_req->shard_id, sop->type);
+			id<Shard> shard = rcvr_shard_create_stub (_msg->shard_id, sop->type);
 
 			//
 			// Запускаем шард для самостоятельной работы с загрузкой данных
@@ -1733,6 +1691,24 @@ rcvr_udp_notify_cb (struct iproto* _req)
 		//
 		// Иначе если шард есть на инстансе и данный инстанс включён в список
 		// инстансов шарда
+		//
+		// FIXME: может по команде MSG_PING_NL ускорять перезапуск процедуры
+		//        перевыборов в RAFT режиме, в качестве параметра передавая
+		//        случайную задержку в drand (not_hb_treshold + 1.0). Для
+		//        этого нужно предварительно реализовать fiber_hasv,
+		//        void* fiber_getv (u16* _flags)и fiber_setv (void*, u16 _flags)
+		//        (вместо Fiber::setValue/getValue/yield). Чтобы функции
+		//        fiber_sleep, fiber_idle и fiber_opdelay возвращали в качестве
+		//        положительного результата набор пользовательских флагов (flags),
+		//        а затем можно было получить переданные данные. При этом не
+		//        должны выбрасываться исключения, если была передача значения.
+		//        Передавать можно через пул памяти нити или autorelease:
+		//            * bool fiber_has (), есть ли переданное значение;
+		//            * void* fiber_getv (u16* _flags) - переданное значение;
+		//            * void fiber_setv (Fiber* _f, u16 _flags, u16 _len, void* _data)
+		//              передача параметра через пул памяти нити;
+		//            * void fiber_setv_autorelease (u16 _flags, id _o) - передача
+		//              параметра через пул autorelease.
 		//
 		else if (route->shard && sop_is_local_by_peers (peers_count, peers))
 		{
@@ -1792,9 +1768,9 @@ rcvr_udp_check ()
 	//
 	// Время рассылки UDP-сообщений
 	//
-	double udp_hb_delay = cfg.nop_hb_delay/3;
-	if (udp_hb_delay < 1.0/3)
-		udp_hb_delay = 1.0/3;
+	double udp_delay = cfg.nop_hb_delay/2;
+	if (udp_delay < 0.5)
+		udp_delay = 0.5;
 
 	for (;;)
 	{
@@ -1802,7 +1778,7 @@ rcvr_udp_check ()
 		// Ждём удвоенный период времени рассылки UDP-сообщений о конфигурации
 		// шардов
 		//
-		if (fiber_sleep (2*udp_hb_delay) < 0)
+		if (fiber_sleep (2*udp_delay) < 0)
 			break;
 
 		//
@@ -1820,17 +1796,26 @@ rcvr_udp_check ()
 			struct Route* route = &g_shards[i];
 
 			//
-			// Пропускаем шарды, прокси для которых ещё не устарели
+			// Обновляем информацию о шардах, для которых данный инстанс
+			// является лидером. Это позволяет в случае потери им лидерства
+			// подождать появления нового и перенаправить запросы к нему.
+			// Например при принудительной передаче лидерства
 			//
-			if (!route->proxy || (route->proxy_alive > (ev_now () - 3*udp_hb_delay)))
+			if (route->shard && ([route->shard role] == SHARD_ROLE_LEADER))
+				route->proxy_alive = ev_now ();
+
+			//
+			// Пропускаем шарды, прокси для которых ещё не устарели или
+			// для которых они вообще не установлены
+			//
+			if (!route->proxy || (route->proxy_alive > (ev_now () - 2*udp_delay)))
 				continue;
 
 			//
-			// Для остальных отключаем соединение с лидером. Здесь будут
-			// оборваны все запроксированные соединения клиентов. Это корректно
-			// так как если лидер не доступен, то клиенту надо сообщить о
-			// необходимости сделать повторный запрос а не заставлять его ждать
-			// бесконечно
+			// Для остальных отключаем соединение. Здесь будут оборваны все
+			// запроксированные соединения клиентов. Это корректно так как
+			// если лидер не доступен, то клиенту надо сообщить о необходимости
+			// сделать повторный запрос а не заставлять его ждать бесконечно
 			//
 			if (route->proxy)
 				iproto_remote_stop_reconnect (route->proxy);
@@ -1885,7 +1870,7 @@ rcvr_nop_hb_write (u16 _sid)
 		if (shard && ([shard role] == SHARD_ROLE_LEADER) && (ev_now () >= faf))
 		{
 			say_debug ("%s: shard:%"PRIu16" write NOP ...", __func__, _sid);
-			if (![shard submit:nop|TAG_WLOG len:sizeof (NO_DATA) data:&NO_DATA])
+			if (![shard submit:nop|TAG_TYPE_XLOG len:sizeof (NO_DATA) data:&NO_DATA])
 				say_warn ("%s: shard:%"PRIu16" can't submit NOP HB", __func__, _sid);
 			say_debug ("%s: shard:%"PRIu16" write NOP done", __func__, _sid);
 		}
@@ -1975,7 +1960,7 @@ rcvr_nop_hb_worker (va_list _ap _unused_)
 		// Ждём сигнала об истечении времени простоя или задания на обработку
 		//
 		void* w = yield ();
-		assert (!fiber_is_zombie (fiber) && !fiber_is_cancelled (fiber));
+		assert (!fiber_is_zombie (fiber) && !fiber_is_done (fiber));
 		assert (w && ((fiber == SLIST_FIRST (&g_nop_hb_workers)) || (w == &timeout)));
 
 		//
@@ -2069,7 +2054,7 @@ rcvr_nop_hb_get_worker ()
 		else
 		{
 			mbox_wait (&g_nop_hb_workers_mbox);
-			assert (!fiber_is_cancelled (fiber));
+			assert (!fiber_is_done (fiber));
 		}
 	}
 
@@ -2086,9 +2071,9 @@ static void
 rcvr_nop_hb_writer (va_list _ap _unused_)
 {
 	//
-	// @a lsn журнала на момент запуска нити
+	// lsn журнала на момент запуска нити
 	//
-	u64 lsn = rcvr_lsn ();
+	u64 lsn = rcvr_wstate ()->lsn;
 
 	//
 	// Время следующей генерации общей NOP-записи
@@ -2164,7 +2149,7 @@ rcvr_nop_hb_writer (va_list _ap _unused_)
 					// то выполняем сохрание NOP в отдельной нити для
 					// параллелизации
 					//
-					if (([shard mode] == SHARD_MODE_RAFT) || ([rcvr_wlog () state]&WLOG_STATE_SUBMIT_WOULDBLOCK))
+					if (([shard mode] == SHARD_MODE_RAFT) || ([rcvr_wlog () mode]&WLOG_MODE_SUBMIT_WOULDBLOCK))
 					{
 						Fiber* worker = rcvr_nop_hb_get_worker ();
 						assert (worker);
@@ -2193,12 +2178,12 @@ rcvr_nop_hb_writer (va_list _ap _unused_)
 		// Если в течении nop_hb_delay на шардах не было активности, то
 		// сбрасываем общий NOP HB
 		//
-		if ((lsn == rcvr_lsn ()) && (nop_count == 0) && (ev_now () > nop_hb_deadline))
+		if ((lsn == rcvr_wstate ()->lsn) && (nop_count == 0) && (ev_now () > nop_hb_deadline))
 		{
 			struct row_v14 row;
 			memset (&row, 0, sizeof (row));
 			row.shard_id = SHARD_ID_UNDEFINED;
-			row.tag      = nop|TAG_WLOG;
+			row.tag      = nop|TAG_TYPE_XLOG;
 			row.tm       = ev_now ();
 
 			struct wlog_pack pack;
@@ -2225,9 +2210,9 @@ rcvr_nop_hb_writer (va_list _ap _unused_)
 		}
 
 		//
-		// В любом случае запоминаем новое значение @a lsn
+		// В любом случае запоминаем новое значение lsn журнала
 		//
-		lsn = rcvr_lsn ();
+		lsn = rcvr_wstate ()->lsn;
 	}
 }
 
@@ -2236,8 +2221,8 @@ rcvr_nop_hb_writer (va_list _ap _unused_)
  */
 /** @{*/
 /**
- * @brief Создать новый шард с заданным списком фолловеров и текущим инстансом в
- *        качестве лидера
+ * @brief Создать новый шард с заданным списком фолловеров и текущим
+ *        инстансом в качестве лидера
  */
 #define SHARD_CMD_CREATE_SHARD 0
 /**
@@ -2246,15 +2231,6 @@ rcvr_nop_hb_writer (va_list _ap _unused_)
  * Предварительно от шарда должны быть отключены все фолловеры.
  */
 #define SHARD_CMD_DELETE_SHARD 1
-/**
- * @brief Преобразовать DUMMY-шард в обычный шард
- *
- * В настоящее время данная команда не поддерживается, так как инстанс
- * всегда запускается в режиме v14 даже на данных от предыдущей (12-ой) версии.
- * Однако для совместимости код оставляем, возможно в будущем как-то его будем
- * использовать.
- */
-#define SHARD_CMD_UPGRADE_DUMMY 2
 /**
  * @brief Добавить к шарду нового фолловера
  */
@@ -2297,12 +2273,27 @@ rcvr_nop_hb_writer (va_list _ap _unused_)
 /** @}*/
 
 /**
- * @brief Обработка @a iproto команды создания шарда
+ * @brief Обработка @a iproto команд создания и управления шардом
  */
 static void
-rcvr_shard_create_cb (struct netmsg_head* _wbuf, struct iproto* _req)
+rcvr_shard_alter_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 {
 	assert (_wbuf && _req);
+
+	//
+	// Проверяем режим работы
+	//
+	if (rcvr_mode () != RCVR_MODE_NORMAL)
+		iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "instance is not in normal mode");
+
+	//
+	// Идентификатор шарда
+	//
+	u16 sid = _req->shard_id;
+	if (sid >= MAX_SHARDS)
+		iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "shard id:%"PRIu16" is out "
+												   "of range [0, %i]",
+						  sid, MAX_SHARDS - 1);
 
 	//
 	// Буфер для чтения данных запроса
@@ -2317,226 +2308,79 @@ rcvr_shard_create_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 		iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "bad version %"PRIu8, version);
 
 	//
-	// Субкоманда управления шардами может быть только одна - CREATE_SHARD
+	// Субкоманда управления шардами
 	//
 	u8 cmd = read_u8 (&req);
-	if (cmd != SHARD_CMD_CREATE_SHARD)
-		iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "unsupported request subcommand:%"PRIu8, cmd);
-
-	//
-	// Тип шарда
-	//
-	u8 stype = read_u8 (&req);
-
-	//
-	// Модуль, который должен обеспечить управление состоянием шарда
-	//
-	const char* module = read_cstring_u8 (&req);
-
-	//
-	// Читаем список фолловеров
-	//
-	u8 pcount = read_u8 (&req);
-	const char* peers[pcount];
-	for (u8 i = 0; i < pcount; ++i)
-		peers[i] = read_cstring_u8 (&req);
-
-	//
-	// Создаём шард с записью в журнал
-	//
-	rcvr_shard_create (_req->shard_id, stype, module, pcount, peers);
-
-	//
-	// Если всё ок, то отвечаем, что шард создан
-	//
-	iproto_reply_small (_wbuf, _req, ERR_CODE_OK);
-}
-
-/**
- * @brief Обработка @a iproto команд управления шардом при получении
- *        команды лидером
- */
-static void
-rcvr_shard_alter_cb (struct netmsg_head* _wbuf, struct iproto* _req)
-{
-	//
-	// Проверяем режим работы
-	//
-	if (rcvr_mode () != RCVR_MODE_NORMAL)
-		iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "instance is not in normal mode");
-
-	//
-	// Идентификатор шарда
-	//
-	u16 sid = _req->shard_id;
-	if (sid >= MAX_SHARDS)
-		iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "shard id:%"PRIu16" is out of range [0, %i]",
-						  sid, MAX_SHARDS - 1);
-
-	//
-	// Инициализируем буфер для чтения данных запроса
-	//
-	struct tbuf req = TBUF (_req->data, _req->data_len, NULL);
-
-	//
-	// Версия протокола
-	//
-	u8 version = read_u8 (&req);
-	if (version != 2)
-		iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "bad version %"PRIu8, version);
-
-	//
-	// Локальный шард, для которого пришла команда, должен существовать
-	//
-	id<Shard> shard = g_shards[sid].shard;
-	if (!shard)
-		iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "no such shard:"PRIu16" on this instance", sid);
-
-	//
-	// Инстанс должен быть обязательно лидером шарда
-	//
-	// Так то это должен гарантировать код маршрутизации @a iproto запросов, но
-	// на всякий случай проверяем, поскольку перестоение таблицы маршрутизации
-	// происходит с задержкой
-	//
-	if ([shard role] != SHARD_ROLE_LEADER)
-		iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "shard %"PRIu16" must be a leader", sid);
-
-	//
-	// Если шард не находится в валидном состоянии, то никакие команды для него
-	// выполнить нельзя
-	//
-	if ([[shard executor] state] != SHARD_STATE_VALID_D)
-		iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "shard is not in valid state (state:%"PRIi8")", [[shard executor] state]);
-
-	//
-	// Читаем субкоманду управления шардами
-	//
-	u8 cmd = read_u8 (&req);
-
-	//
-	// Смена лидера шарда
-	//
-	// Данная команда выполняется не записью новой конфигурации в локальный
-	// журнал, а передачей соответствующего запроса на заданный инстанс и
-	// переходом в режим фолловера, поэтому реализуем её отдельную обработку
-	//
-	if (cmd == SHARD_CMD_SET_LEADER)
-	{
-		//
-		// Читаем имя инстанса, который должен стать лидером
-		//
-		const char* peer_name = read_cstring_u8 (&req);
-
-		//
-		// Идентификатор инстанса, который должен стать лидером
-		//
-		u8 peer = cfg_peer_id (peer_name);
-		if (peer == 0)
-			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "peer '%s' is unknown", peer_name);
-		//
-		// Если данный инстанс и так является лидером
-		//
-		if ([shard peer:0] == peer)
-			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "peer '%s' is a leader allready", peer_name);
-
-		//
-		// Адрес инстанса, который должен стать лидером
-		//
-		const struct sockaddr_in* apeer = peer_addr (peer_name, PORT_PRIMARY);
-		if (!apeer)
-			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "peer '%s' is unknown", peer_name);
-
-		//
-		// Проверку того, что заданный инстанс входит в конфигурацию шарда
-		// не делаем. Это сделает сам фолловер, когда мы ему пошлём запрос
-		//
-
-		//
-		// Подключаемся к фолловеру, который должен стать лидером
-		//
-		struct iproto_egress* follower = remote_add_peer_primary (apeer);
-
-		//
-		// Отправляем фолловеру запрос на смену его роли на роль лидера с
-		// признаком не обращать внимание на наличие лидера
-		//
-		struct iproto msg = {MSG_SHARD_ALTER_FOLLOWER, {sid}, 0, 0};
-		u8 version = 2;
-		u8 subcmd  = SHARD_CMD_SET_LEADER_FORCE;
-		u8 force   = 1;
-		struct iovec data[] =
-			{
-				{&version, sizeof (version)},
-				{&subcmd , sizeof (subcmd) },
-				{&force  , sizeof (force)  }
-			};
-
-		struct iproto_retcode* reply = (struct iproto_retcode*)rcvr_send (follower, &msg, data, nelem (data));
-		bool no_reply = !reply || (reply->data_len < sizeof (reply->ret_code));
-		if (no_reply || (reply->ret_code != ERR_CODE_OK))
-		{
-			static const char no_reply_msg[] = "no reply";
-			int msg_len = no_reply ? sizeof (no_reply_msg) : (reply->data_len - sizeof (reply->ret_code));
-
-			iproto_remote_stop_reconnect (follower);
-			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "can't force leader to peer '%s' with error:%.*s",
-							  peer_name, msg_len, (no_reply ? no_reply_msg : (const char*)reply->data));
-		}
-
-		//
-		// Если фолловер ответил, что процедура смены лидера успешно запущена,
-		// то переводим текущий инстанс в режим фолловера и ждём запросов от
-		// нового лидера. При этом все запросы на добавление данных, которые
-		// ожидают обработки будут откачены а все будущие запросы будут
-		// отклоняться пока новый лидер не пришлёт необходимые данные для
-		// их проксирования. Здесь следует заметить, что поскольку конфигурация
-		// ещё старая, то подключения к новому лидеру в режиме POR не произойдёт
-		// и данный инстанс будет дожидаться прихода UDP-сообщения от нового
-		// лидера
-		//
-		// Здесь можно было бы сразу устанавливать proxy на предполагаемого
-		// нового лидера, однако решил не усложнять, так как сейчас UDP-сообщение
-		// об изменении конфигурации генерируется лидером практически сразу, как
-		// только он принял полномочия, поэтому ничего здесь на самом деле не
-		// ускорится, а код усложнится
-		//
-		iproto_remote_stop_reconnect (follower);
-		[shard force_follower];
-
-		//
-		// Данный инстанс конфигурацию не пишет, за это отвечает новый лидер
-		// шарда
-		//
-		iproto_reply_small (_wbuf, _req, ERR_CODE_OK);
-		return;
-	}
-
-	//
-	// Все остальные команды выполняются записью новой конфигурации в шард.
-	// Конфигурация шарда будет сформирована при необходимости в зависимости
-	// от субкоманды
-	//
-	struct ShardOp* sop = NULL;
 	switch (cmd)
 	{
-		//
-		// Удаление шарда
-		//
+		case SHARD_CMD_CREATE_SHARD:
+		{
+			//
+			// Тип шарда
+			//
+			u8 stype = read_u8 (&req);
+
+			//
+			// Модуль, который должен обеспечить управление состоянием шарда
+			//
+			const char* module = read_cstring_u8 (&req);
+
+			//
+			// Читаем список фолловеров
+			//
+			u8 pcount = read_u8 (&req);
+			const char* peers[pcount];
+			for (u8 i = 0; i < pcount; ++i)
+				peers[i] = read_cstring_u8 (&req);
+
+			//
+			// Создаём шард с записью в журнал. Все проверки на возможность
+			// создания шарда выполняются в данной функции
+			//
+			rcvr_shard_create (_req->shard_id, stype, module, pcount, peers);
+			break;
+		}
+
 		case SHARD_CMD_DELETE_SHARD:
 		{
 			//
-			// Удалить можно только шард, у которого нет фолловеров (пояснения
-			// смотри в реализации submit_sop в log_io_raft.m)
+			// Локальный шард, для которого пришла команда, должен существовать
+			//
+			id<Shard> shard = rcvr_shard (sid);
+			if (!shard)
+				iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "no such shard:"PRIu16
+														   " on '%s' instance",
+								  sid, cfg.hostname);
+
+			//
+			// Данный инстанс должен быть обязательно лидером шарда
+			//
+			// Проверку на невалидность не делаем, так как только для валидного
+			// шарда инстанс может выполнять роль лидера
+			//
+			if ([shard role] != SHARD_ROLE_LEADER)
+				iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "instance '%s' must be a "
+														   "leader of shard:%"PRIu16,
+								  cfg.hostname, sid);
+
+			//
+			// Удалить можно только шард, у которого нет фолловеров
+			//
+			// Это нужно, чтобы гарантировать, что удаление шарда не потребует
+			// распространения на дополнительные инстансы, что удаление будет
+			// подтверждаться только записью в локальный журнал а сама запись
+			// будет самоподтверждаемой даже в режиме RAFT
 			//
 			if ([shard peers_count] > 1)
-				iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "remove all followers first from shard:%"PRIu16, [shard id]);
+				iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "remove all followers "
+														   "first from shard:%"PRIu16,
+								  sid);
 
 			//
 			// Текущая конфигурация шарда во внутреннем формате
 			//
-			sop = [shard sop:cfg_peers_crc ()];
-			assert (sop && (sop_peers_count (sop) > 0) && (*sop_peers (sop) == cfg_hostname_id ()));
+			struct ShardOp* sop = [shard sop:cfg_peers_crc ()];
+			assert (sop && (sop_peer (sop, 0) == cfg_hostname_id ()));
 
 			//
 			// На её основе создаём новую конфигурацию с пустым списком
@@ -2545,6 +2389,135 @@ rcvr_shard_alter_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 			sop = sop_alloc (sop->type, sop->mode, sop->prev_term, sop->scn,
 							 sop->term, sop->sterm, sop->run_crc, 0,
 							 sop_module (sop), 0, NULL, fiber->pool);
+
+			//
+			// Сабмитим новую конфигурацию в независимом формате. Шард сам
+			// себя удалит по завершении сохранения конфигурации в локальном
+			// журнале
+			//
+			if ([shard submit_sop:sop_dup (sop, 0, fiber->pool)] == 0)
+				iproto_raise (ERR_CODE_UNKNOWN_ERROR, "can't submit new configuration");
+			break;
+		}
+
+		//
+		// Смена лидера шарда
+		//
+		// Данная команда выполняется не записью новой конфигурации в локальный
+		// журнал, а передачей соответствующего запроса на заданный инстанс и
+		// переходом в режим фолловера. То есть до определения нового лидера
+		// шард будет какое-то время неспособен обрабатывать запросы. При этом
+		// новые запросы будут задежаны на какое-то время (см. код iproto.m/
+		// classify/iproto_wait4proxy/iproto_need_route), однако запросы, которые
+		// уже были проксированы сюда будут оборваны как только данный инстанс
+		// перейдёт в режим фолловера и разошлёт по кластеру соответствующее
+		// уведомление
+		//
+		case SHARD_CMD_SET_LEADER:
+		{
+			//
+			// Локальный шард, для которого пришла команда, должен существовать
+			//
+			id<Shard> shard = g_shards[sid].shard;
+			if (!shard)
+				iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "no such shard:%"PRIu16
+														   " on '%s' instance",
+								  sid, cfg.hostname);
+
+			//
+			// Инстанс должен быть обязательно лидером шарда
+			//
+			// Проверку на невалидность не делаем, так как только для валидного
+			// шарда инстанс может выполнять роль лидера
+			//
+			if ([shard role] != SHARD_ROLE_LEADER)
+				iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "instance '%s' must be a "
+														   "leader of shard:%"PRIu16,
+								  cfg.hostname, sid);
+
+			//
+			// Читаем имя инстанса, который должен стать лидером
+			//
+			const char* peer_name = read_cstring_u8 (&req);
+
+			//
+			// Идентификатор инстанса, который должен стать лидером
+			//
+			u8 peer = cfg_peer_id (peer_name);
+			if (peer == 0)
+				iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "peer '%s' is unknown",
+								  peer_name);
+			//
+			// Если данный инстанс и так является лидером
+			//
+			if ([shard peer:0] == peer)
+				iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "peer '%s' is a leader "
+														   "allready",
+								  peer_name);
+
+			//
+			// Адрес инстанса, который должен стать лидером
+			//
+			const struct sockaddr_in* apeer = peer_addr (peer_name, PORT_PRIMARY);
+			if (!apeer)
+				iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "peer '%s' is unknown",
+								  peer_name);
+
+			//
+			// Проверку того, что заданный инстанс входит в конфигурацию шарда
+			// не делаем. Это сделает сам инстанс, когда мы ему пошлём запрос
+			//
+
+			//
+			// Подключаемся к фолловеру, который должен стать лидером
+			//
+			struct iproto_egress* follower = remote_add_peer_primary (apeer);
+
+			//
+			// Отправляем фолловеру запрос на смену его роли на роль лидера с
+			// признаком не обращать внимание на наличие лидера
+			//
+			struct iproto msg = {MSG_SHARD_ALTER_FOLLOWER, {sid}, 0, 0};
+			u8 version = 2;
+			u8 subcmd  = SHARD_CMD_SET_LEADER_FORCE;
+			u8 force   = 1;
+			struct iovec data[] =
+				{
+					{&version, sizeof (version)},
+					{&subcmd , sizeof (subcmd) },
+					{&force  , sizeof (force)  }
+				};
+
+			struct iproto_retcode* reply = (struct iproto_retcode*)rcvr_send (follower, &msg, data, nelem (data));
+			bool no_reply = !reply || (reply->data_len < sizeof (reply->ret_code));
+			if (no_reply || (reply->ret_code != ERR_CODE_OK))
+			{
+				static const char no_reply_msg[] = "no reply";
+				int msg_len = no_reply ? sizeof (no_reply_msg) : (reply->data_len - sizeof (reply->ret_code));
+
+				iproto_remote_stop_reconnect (follower);
+				iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "can't force leader "
+														   "to peer '%s' with "
+														   "error:%.*s",
+								  peer_name, msg_len, (no_reply ? no_reply_msg : (const char*)reply->data));
+			}
+
+			//
+			// Если фолловер ответил, что процедура смены лидера успешно запущена,
+			// то переводим текущий инстанс в режим фолловера и ждём запросов от
+			// нового лидера. При этом все запросы на добавление данных, которые
+			// ожидают обработки будут откачены а все будущие запросы будут
+			// отклоняться пока новый лидер не пришлёт необходимые данные для
+			// их проксирования. Здесь следует заметить, что поскольку у данного
+			// инстанса конфигурация ещё старая, то подключения к новому лидеру
+			// не произойдёт и данный инстанс будет дожидаться прихода сообщений
+			// от нового лидера
+			//
+			// Данный инстанс конфигурацию не пишет, за это отвечает новый лидер
+			// шарда
+			//
+			iproto_remote_stop_reconnect (follower);
+			[shard force_follower];
 			break;
 		}
 
@@ -2556,6 +2529,26 @@ rcvr_shard_alter_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 		//
 		case SHARD_CMD_CHANGE_MODE:
 		{
+			//
+			// Локальный шард, для которого пришла команда, должен существовать
+			//
+			id<Shard> shard = g_shards[sid].shard;
+			if (!shard)
+				iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "no such shard:%"PRIu16
+														   " on '%s' instance",
+								  sid, cfg.hostname);
+
+			//
+			// Инстанс должен быть обязательно лидером шарда
+			//
+			// Проверку на невалидность не делаем, так как только для валидного
+			// шарда инстанс может выполнять роль лидера
+			//
+			if ([shard role] != SHARD_ROLE_LEADER)
+				iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "instance '%s' must be a "
+														   "leader of shard:%"PRIu16,
+								  cfg.hostname, sid);
+
 			//
 			// Новый режим синхронизации шарда
 			//
@@ -2579,13 +2572,15 @@ rcvr_shard_alter_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 			//
 			// Текущая конфигурация шарда во внутреннем формате
 			//
-			sop = [shard sop:cfg_peers_crc ()];
-			assert (sop);
+			struct ShardOp* sop = [shard sop:cfg_peers_crc ()];
+			assert (sop && (sop_peer (sop, 0) == cfg_hostname_id ()));
 
 			//
-			// Меняем режим синхронизации
+			// Меняем режим синхронизации и сабмитим новую конфигурацию
 			//
 			sop->mode = mode;
+			if ([shard submit_sop:sop_dup (sop, 0, fiber->pool)] == 0)
+				iproto_raise (ERR_CODE_UNKNOWN_ERROR, "can't submit new configuration");
 			break;
 		}
 
@@ -2594,6 +2589,26 @@ rcvr_shard_alter_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 		//
 		case SHARD_CMD_ADD_PEER:
 		{
+			//
+			// Локальный шард, для которого пришла команда, должен существовать
+			//
+			id<Shard> shard = g_shards[sid].shard;
+			if (!shard)
+				iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "no such shard:%"PRIu16
+														   " on '%s' instance",
+								  sid, cfg.hostname);
+
+			//
+			// Инстанс должен быть обязательно лидером шарда
+			//
+			// Проверку на невалидность не делаем, так как только для валидного
+			// шарда инстанс может выполнять роль лидера
+			//
+			if ([shard role] != SHARD_ROLE_LEADER)
+				iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "instance '%s' must be a "
+														   "leader of shard:%"PRIu16,
+								  cfg.hostname, sid);
+
 			//
 			// Имя инстанса, который добавляется в конфигурацию шарда
 			//
@@ -2614,15 +2629,15 @@ rcvr_shard_alter_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 			// данных так же не будет работать, так feeder'у нечего отдавать с
 			// диска)
 			//
-			if ([rcvr_wlog () state]&WLOG_STATE_IN_MEMORY_ONLY)
+			if ([rcvr_wlog () mode]&WLOG_MODE_IN_MEMORY_ONLY)
 				iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "max shard instance count "
 														   "exceded: %"PRIu8"/%i", 2, 1);
 
 			//
 			// Текущая конфигурация шарда во внутреннем формате
 			//
-			sop = [shard sop:cfg_peers_crc ()];
-			assert (sop);
+			struct ShardOp* sop = [shard sop:cfg_peers_crc ()];
+			assert (sop && (sop_peer (sop, 0) == cfg_hostname_id ()));
 
 			//
 			// Ищем заданный инстанс в конфигурации
@@ -2655,11 +2670,14 @@ rcvr_shard_alter_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 			peers[peers_count - 1] = peer;
 
 			//
-			// Создаём новую конфигурацию с новым списком инстансов
+			// Создаём новую конфигурацию с новым списком инстансов и сабмитим
+			// её
 			//
 			sop = sop_alloc (sop->type, sop->mode, sop->prev_term, sop->scn,
 							 sop->term, sop->sterm, sop->run_crc, 0,
 							 sop_module (sop), peers_count, peers, fiber->pool);
+			if ([shard submit_sop:sop_dup (sop, 0, fiber->pool)] == 0)
+				iproto_raise (ERR_CODE_UNKNOWN_ERROR, "can't submit new configuration");
 			break;
 		}
 
@@ -2672,6 +2690,26 @@ rcvr_shard_alter_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 		//
 		case SHARD_CMD_REMOVE_PEER:
 		{
+			//
+			// Локальный шард, для которого пришла команда, должен существовать
+			//
+			id<Shard> shard = g_shards[sid].shard;
+			if (!shard)
+				iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "no such shard:%"PRIu16
+														   " on '%s' instance",
+								  sid, cfg.hostname);
+
+			//
+			// Инстанс должен быть обязательно лидером шарда
+			//
+			// Проверку на невалидность не делаем, так как только для валидного
+			// шарда инстанс может выполнять роль лидера
+			//
+			if ([shard role] != SHARD_ROLE_LEADER)
+				iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "instance '%s' must be a "
+														   "leader of shard:%"PRIu16,
+								  cfg.hostname, sid);
+
 			//
 			// Имя инстанса, который удаляется из конфигурации шарда
 			//
@@ -2699,8 +2737,8 @@ rcvr_shard_alter_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 			//
 			// Текущая конфигурация шарда во внутреннем формате
 			//
-			sop = [shard sop:cfg_peers_crc ()];
-			assert (sop);
+			struct ShardOp* sop = [shard sop:cfg_peers_crc ()];
+			assert (sop && (sop_peer (sop, 0) == cfg_hostname_id ()));
 
 			//
 			// Ищем заданный инстанс в конфигурации
@@ -2711,10 +2749,12 @@ rcvr_shard_alter_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 			// Если такого инстанса в конфигурации нет
 			//
 			if (idx < 0)
-				iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "peer '%s' is not in shard configuration", peer_name);
+				iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "peer '%s' is not in "
+														   "shard configuration",
+								  peer_name);
 
 			//
-			// Новое количество инстансов в конфигурации
+			// Уменьшаем количество инстансов в конфигурации
 			//
 			u8 peers_count = sop_peers_count (sop) - 1;
 
@@ -2726,31 +2766,28 @@ rcvr_shard_alter_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 
 			//
 			// Создаём новую конфигурацию с новым списком инстансов (отрезая
-			// последний из имеющихся)
+			// последний из имеющихся) и сабмитим её
 			//
 			sop = sop_alloc (sop->type, sop->mode, sop->prev_term, sop->scn,
 							 sop->term, sop->sterm, sop->run_crc, 0,
 							 sop_module (sop), peers_count, sop_peers (sop),
 							 fiber->pool);
+			if ([shard submit_sop:sop_dup (sop, 0, fiber->pool)] == 0)
+				iproto_raise (ERR_CODE_UNKNOWN_ERROR, "can't submit new configuration");
 			break;
 		}
 
 		default:
-			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "unsupported request subcommand:%"PRIu8, cmd);
+		{
+			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "unsupported request "
+													   "subcommand:%"PRIu8,
+							  cmd);
 			break;
+		}
 	}
 
 	//
-	// Сабмитим новую конфигурацию в независимом формате
-	//
-	if (sop)
-	{
-		if ([shard submit_sop:sop_dup (sop, 0, fiber->pool)] == 0)
-			iproto_raise (ERR_CODE_UNKNOWN_ERROR, "can't submit new configuration");
-	}
-
-	//
-	// Всё корректно выполнилось
+	// Все проверки прошли, все команды выполнили
 	//
 	iproto_reply_small (_wbuf, _req, ERR_CODE_OK);
 }
@@ -2798,7 +2835,7 @@ rcvr_shard_alter_follower_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	//
 	id<Shard> shard = route->shard;
 	if (!shard)
-		iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "no such shard:"PRIu16" on this instance", sid);
+		iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "can't force alter, no such shard:"PRIu16" on this instance", sid);
 
 	//
 	// Инстанс должен быть обязательно фолловером шарда
@@ -2828,8 +2865,8 @@ rcvr_shard_alter_follower_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 				force = read_u8 (&req);
 
 			//
-			// Если лидер шарда доступен и не задан признак принудительной смены
-			// лидера, то выполнить принудительную смену лидера нельзя
+			// Если лидер шарда доступен и не задан признак принудительной
+			// смены лидера, то выполнить принудительную смену лидера нельзя
 			//
 			if (route->proxy && !force)
 				iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "leader of shard:%"PRIu16" is alive", sid);
@@ -2842,9 +2879,10 @@ rcvr_shard_alter_follower_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 
 		case SHARD_CMD_RESET:
 			//
-			// Удаляем шард локально, это вызовет запрос на сброс текущего снапшота,
-			// чтобы зафиксировать сброс @a scn. Это можно сделать и для невалидного
-			// шарда, чтобы попробовать заново синхронизировать его с лидером
+			// Удаляем шард локально, это вызовет запрос на сброс текущего
+			// снапшота, чтобы зафиксировать сброс @a scn. Это можно сделать
+			// и для невалидного шарда, чтобы попробовать заново синхронизировать
+			// его с лидером
 			//
 			[shard remove];
 			break;
@@ -3034,17 +3072,38 @@ rcvr_route_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 }
 
 /**
- * @brief Блокируем обращение к feeder'у с использованием @a iproto запроса
+ * @brief Запуск вспомогательных задач для нормального режима работы
  *
- * Такой вариант был реализован в предыдущей версии. В текущей такой вариант
- * не поддерживается из-за его принципиального отличия от других @a iproto
- * запросов.
+ * Их можно только запустить, но нельзя остановить. Это связано с тем, что
+ * переход возможен только в одном направлении --- из standby, где они
+ * изначально не запущены в normal, где они запускаются. Вернуться обратно
+ * можно только перезагрузкой.
  */
 static void
-rcvr_iproto_feeder_cb (struct netmsg_head* _wbuf _unused_, struct iproto* _s _unused_)
+rcvr_normal_support ()
 {
-	iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "MSG_REPLICA request on PRIMARY_PORT is disabled."
-										   " Use direct connection to FEEDER_PORT instead");
+	//
+	// Запускаем процедуру периодической рассылки нотификаций другим инстансам
+	// о конфигурации шардов, для которых данный инстанс является лидером
+	//
+	fiber_create ("rcvr_udp_notify", rcvr_udp_notify);
+
+	//
+	// Запускаем процедуру периодической проверки доступности лидеров шардов
+	//
+	fiber_create ("rcvr_udp_check", rcvr_udp_check);
+
+	//
+	// Запускаем нить автоматической генерации NOP
+	//
+	fiber_create ("rcvr/nop_hb", rcvr_nop_hb_writer);
+
+	//
+	// Регистрируем обработчик нотификаций о шардах, лидерами которых
+	// являются другие инстансы
+	//
+	notify_handler_register (MSG_PING, rcvr_udp_notify_cb);
+	notify_handler_register (MSG_PING_NL, rcvr_udp_notify_cb);
 }
 
 /**
@@ -3054,66 +3113,26 @@ static void
 rcvr_services (struct iproto_service* _s)
 {
 	//
-	// Регистрируем обработчик нотификаций о шардах, лидерами которых являются
-	// другие инстансы
+	// Регистрируем процедуру обработки команд создания и управления шардами,
+	// которые выполняются всегда локально на лидере шарда
 	//
-	notify_handler_register (MSG_PING, rcvr_udp_notify_cb);
-	//
-	// Запускаем процедуру периодической рассылки нотификаций другим инстансам
-	// о конфигурации шардов, для которых данный инстанс является лидером
-	//
-	fiber_create ("rcvr_udp_notify", rcvr_udp_notify);
-	//
-	// Запускаем процедуру периодической проверки доступности лидеров шардов
-	//
-	fiber_create ("rcvr_udp_check", rcvr_udp_check);
-
-	//
-	// Регистрируем процедуру обработки команды создания шардов
-	//
-	// Она отделена от команд модификации конфигурации шарда, так как она
-	// выполняется на любой локальной машине, на которой нет заданного шарда
-	// ни в каком виде. Исключительная блокировка возможна, так как она
-	// выполняется по номеру шарда, а не по его наличию и нужно, чтобы пока
-	// нить висит на ожидании записи на диск никто больше не пытался создать
-	// шард с данным номером
-	//
-	service_register_iproto (_s, MSG_SHARD_CREATE, rcvr_shard_create_cb, IPROTO_LOCAL|IPROTO_WLOCK);
-	//
-	// Регистрируем процедуру обработки команд управления существующими
-	// шардами, которые выполняются всегда на лидере шарда с автоматическим
-	// проксированием: DELETE, SET_LEADER, SET_MODE, ADD_PEER, REMOVE_PEER
-	//
-	service_register_iproto (_s, MSG_SHARD_ALTER, rcvr_shard_alter_cb, IPROTO_ON_LEADER|IPROTO_WLOCK);
+	service_register_iproto (_s, MSG_SHARD_ALTER, rcvr_shard_alter_cb,
+							 IPROTO_LOCAL|IPROTO_WLOCK);
 	//
 	// В этот запрос вынесены команды, которые выполняются только локально и
 	// только на фолловерах: SET_LEADER_FORCE и RESET
 	//
-	service_register_iproto (_s, MSG_SHARD_ALTER_FOLLOWER, rcvr_shard_alter_follower_cb, IPROTO_LOCAL|IPROTO_WLOCK);
+	service_register_iproto (_s, MSG_SHARD_ALTER_FOLLOWER, rcvr_shard_alter_follower_cb,
+							 IPROTO_LOCAL|IPROTO_WLOCK);
 	//
 	// Регистрируем процедуру ответа на запрос о списке лидеров шардов, известных
 	// на данном инстансе
 	//
-	service_register_iproto (_s, MSG_SHARD_RT, rcvr_route_cb, IPROTO_LOCAL|IPROTO_NO_SHARDS_TRANSLATE|IPROTO_NONBLOCK);
+	service_register_iproto (_s, MSG_SHARD_RT, rcvr_route_cb,
+							 IPROTO_LOCAL|IPROTO_NO_SHARDS_TRANSLATE|IPROTO_NONBLOCK);
 
 	//
-	// Соединение с feeder'ом через @a iproto запрос на основном порту всегда
-	// отклоняем
-	//
-	// В предыдущих версиях данная возможность была реализована за счёт передачи
-	// соединения клиента в отдельный поток. Однако это, на мой взгляд, приводило
-	// к неоправданным сложностям, так как с точки зрения клиента такой перевод
-	// по сути противоречит ожиданиям выполнения разных @a iproto запросов через
-	// одно соединение (передача соединения в процесс порождённый на основе
-	// процесса-шаблона приводит к невозможности выполнения каких-либо других
-	// запросов, кроме MSG_REPLICA). Тем более, что клиентский код для получения
-	// данных с лидера через feeder, реализованный в версии 12, всё равно выполнял
-	// соединение на отдельный порт
-	//
-	service_register_iproto (_s, MSG_REPLICA, rcvr_iproto_feeder_cb, IPROTO_LOCAL|IPROTO_NO_SHARDS_TRANSLATE);
-
-	//
-	// Регистрируем дополнительные сервисы для работы RAFT-шардов
+	// Регистрируем дополнительные обработчики для работы RAFT-шардов
 	//
 	raft_services (_s);
 }
@@ -3141,12 +3160,12 @@ rcvr_xdir_equal (XDir* _a, XDir* _b)
 /**
  * @brief Блокировать каталог журналов
  */
-#define RCVR_LOCK_WLOGS (1 << 1)
+#define RCVR_LOCK_XLOGS (1 << 1)
 
 /**
  * @brief Блокировать оба каталога
  */
-#define RCVR_LOCK_ALL (RCVR_LOCK_SNAPS|RCVR_LOCK_WLOGS)
+#define RCVR_LOCK_ALL (RCVR_LOCK_SNAPS|RCVR_LOCK_XLOGS)
 
 /**
  * @brief Захватить в исключительное владение каталоги журналов и снапшотов
@@ -3157,7 +3176,7 @@ rcvr_dirs_lock (int _flags)
 	//
 	// Если задана блокировка каталога файлов журнала
 	//
-	if (_flags&RCVR_LOCK_WLOGS)
+	if (_flags&RCVR_LOCK_XLOGS)
 	{
 		//
 		// Проверяем, что каталог журналов не захвачен каким-либо другим процессом
@@ -3170,7 +3189,7 @@ rcvr_dirs_lock (int _flags)
 			//
 			if (!cfg.local_hot_standby)
 			{
-				say_error ("%s: can't acquire exclusive lock on WLOG dir '%s'",
+				say_error ("%s: can't acquire exclusive lock on xlog dir '%s'",
 						   __func__, xdir_dirname (g_wlog_dir));
 				return false;
 			}
@@ -3179,25 +3198,26 @@ rcvr_dirs_lock (int _flags)
 			// В режиме local hot standby будем повторно пытаться захватить каталог
 			// через 1 секунду
 			//
-			if (fiber_sleep (1) < 0)
+			if (fiber_sleep (1.0) < 0)
 			{
-				say_warn ("%s: can't acquire exclusive lock on WLOG dir '%s' due sleep canceling",
-						  __func__, xdir_dirname (g_wlog_dir));
+				say_warn ("%s: can't acquire exclusive lock on xlog dir '%s' due "
+						  "sleep canceling", __func__, xdir_dirname (g_wlog_dir));
 				return false;
 			}
 		}
 
-		say_info ("WLOG dir '%s' exclusive lock acquired", xdir_dirname (g_wlog_dir));
+		say_info ("%s: xlog dir '%s' exclusive lock acquired", __func__,
+				  xdir_dirname (g_wlog_dir));
 	}
 
 	//
 	// Если задан захват обоих каталогов и каталоги снапшотов и журналов
 	// совпадают, то завершаем захват
 	//
-	if ((_flags&RCVR_LOCK_SNAPS) && (_flags&RCVR_LOCK_WLOGS) && rcvr_xdir_equal (g_wlog_dir, g_snap_dir))
+	if ((_flags&RCVR_LOCK_SNAPS) && (_flags&RCVR_LOCK_XLOGS) && rcvr_xdir_equal (g_wlog_dir, g_snap_dir))
 	{
-		say_info ("SNAP dir '%s' equal to WLOG dir '%s'. No SNAP lock required",
-				  xdir_dirname (g_snap_dir), xdir_dirname (g_wlog_dir));
+		say_info ("%s: snap dir '%s' equal to xlog dir '%s'. No snap lock required",
+				  __func__, xdir_dirname (g_snap_dir), xdir_dirname (g_wlog_dir));
 
 		return true;
 	}
@@ -3218,9 +3238,9 @@ rcvr_dirs_lock (int _flags)
 			//
 			if (!cfg.local_hot_standby)
 			{
-				say_error ("%s: can't acquire exclusive lock on SNAP dir '%s'",
+				say_error ("%s: can't acquire exclusive lock on snap dir '%s'",
 						   __func__, xdir_dirname (g_snap_dir));
-				if (_flags&RCVR_LOCK_WLOGS)
+				if (_flags&RCVR_LOCK_XLOGS)
 					xdir_unlock (g_wlog_dir);
 				return false;
 			}
@@ -3229,17 +3249,18 @@ rcvr_dirs_lock (int _flags)
 			// В режиме local hot standby будем повторно пытаться захватить каталог
 			// через 1 секунду
 			//
-			if (fiber_sleep (1) < 0)
+			if (fiber_sleep (1.0) < 0)
 			{
-				say_warn ("%s: can't acquire exclusive lock on SNAP dir '%s' due sleep canceling",
-						  __func__, xdir_dirname (g_snap_dir));
-				if (_flags&RCVR_LOCK_WLOGS)
+				say_warn ("%s: can't acquire exclusive lock on snap dir '%s' due "
+						  "sleep canceling", __func__, xdir_dirname (g_snap_dir));
+				if (_flags&RCVR_LOCK_XLOGS)
 					xdir_unlock (g_wlog_dir);
 				return false;
 			}
 		}
 
-		say_info ("SNAP dir '%s' exclusive lock acquired", xdir_dirname (g_snap_dir));
+		say_info ("%s: snap dir '%s' exclusive lock acquired", __func__,
+				  xdir_dirname (g_snap_dir));
 	}
 
 	return true;
@@ -3260,209 +3281,76 @@ rcvr_dirs_unlock (int _flags)
 		// Если каталог журналов не блокировался или блокировался, но при этом
 		// каталоги журналов и снапшотов не совпадают
 		//
-		if (!(_flags&RCVR_LOCK_WLOGS) || !rcvr_xdir_equal (g_wlog_dir, g_snap_dir))
+		if (!(_flags&RCVR_LOCK_XLOGS) || !rcvr_xdir_equal (g_wlog_dir, g_snap_dir))
 		{
 			//
 			// Разблокируем каталог снапшотов
 			//
 			while (xdir_unlock (g_snap_dir) < 0)
 			{
-				say_error ("%s: can't release exclusive lock on SNAP dir '%s', retry later ...",
+				say_error ("%s: can't release exclusive lock on snaps dir '%s', retry later ...",
 						   __func__, xdir_dirname (g_snap_dir));
 
 				if (fiber_sleep (1) < 0)
-					panic ("%s: can't release exclusive lock on SNAP dir '%s' due sleep cancelling, exit",
+					panic ("%s: can't release exclusive lock on snaps dir '%s' due sleep cancelling, exit",
 							__func__, xdir_dirname (g_snap_dir));
 			}
 
-			say_info ("SNAP dir '%s' exclusive lock released", xdir_dirname (g_snap_dir));
+			say_info ("%s: snaps dir '%s' exclusive lock released", __func__,
+					  xdir_dirname (g_snap_dir));
 		}
 		else
 		{
-			say_info ("SNAP dir '%s' equal to WLOG dir '%s'. No SNAP lock released",
-					  xdir_dirname (g_snap_dir), xdir_dirname (g_wlog_dir));
+			say_info ("%s: snaps dir '%s' equal to xlogs dir '%s'. No snaps lock released",
+					  __func__, xdir_dirname (g_snap_dir), xdir_dirname (g_wlog_dir));
 		}
 	}
 
 	//
 	// Если необходима разблокировка каталога журналов
 	//
-	if (_flags&RCVR_LOCK_WLOGS)
+	if (_flags&RCVR_LOCK_XLOGS)
 	{
 		//
 		// Разблокируем каталог журналов
 		//
 		while (xdir_unlock (g_wlog_dir) < 0)
 		{
-			say_error ("can't release exclusive lock on WLOG dir '%s', retry later ...",
-					   xdir_dirname (g_wlog_dir));
+			say_error ("%s: can't release exclusive lock on xlogs dir '%s', retry later ...",
+					   __func__, xdir_dirname (g_wlog_dir));
 
 			if (fiber_sleep (1) < 0)
-				panic ("%s: can't release exclusive lock on WLOG dir '%s' due sleep cancelling, exit",
+				panic ("%s: can't release exclusive lock on xlogs dir '%s' due sleep cancelling, exit",
 						__func__, xdir_dirname (g_wlog_dir));
 		}
 
-		say_info ("WLOG dir '%s' exclusive lock released", xdir_dirname (g_wlog_dir));
+		say_info ("%s: xlogs dir '%s' exclusive lock released", __func__, xdir_dirname (g_wlog_dir));
 	}
 }
 
 /**
- * @brief Источник записей в текстовом виде
+ * @brief Проверить состояние шардов после загрузки данных
  */
-static inline const char*
-rcvr_reader_source (id<XLogReader> _reader)
+static u16
+rcvr_local_check ()
 {
-	return ([_reader source] == SHARD_ROW_LOCAL) ? "local" : "remote";
-}
-
-/**
- * @brief Инициализация начального состояния журнала с учётом трансляции
- *        шардов
- *
- * Такая трансляция необходима, чтобы был сформирован правильный заголовок
- * файла журнала. Иначе после инстанс не сможет стартовать.
- */
-static void
-rcvr_wlog_state_init (id<XLogReader> _reader, struct wlog_state* _state)
-{
-	assert (_reader);
-	assert (_state);
-
-	[_reader wstate:_state];
-
-	say_info ("%s/%s state lsn:%"PRIu64, __func__, rcvr_reader_source (_reader), _state->lsn);
+	u16 invalid = 0;
 	for (u16 i = 0; i < MAX_SHARDS; ++i)
 	{
-		if (_state->scns[i] > 0)
+		id<Shard> shard = rcvr_shard (i);
+		if (shard && [shard executor])
 		{
-			//
-			// Корректируем @a scns при включённой трансляции шардов
-			//
-			u16 to = rcvr_shard_to (i);
-			if (to != i)
+			i8 state = [[shard executor] state];
+			if (state != SHARD_STATE_VALID_D)
 			{
-				//
-				// Если для шарда, в который транслируется текущий, тоже
-				// грузились записи
-				//
-				if (_state->scns[to] > 0)
-				{
-					//
-					// Запрещаем загрузку инстанса в режиме смешивания записей
-					// шардов, нужно было сохранять снапшот
-					//
-					if (cfg.disable_mixed_rows != 0)
-						panic ("%s: can't load xlogs with mixed rows of shards %"PRIu16" and %"PRIu16,
-							   __func__, i, to);
-
-					say_warn ("%s: load xlogs with mixed rows of shards %"PRIu16" and %"PRIu16,
-							  __func__, i, to);
-				}
-
-				//
-				// Перемещаем @a scn исходного шарда в новый шард только если
-				// @a scn в нового шарда равен 0
-				//
-				if (_state->scns[to] == 0)
-					_state->scns[to] = _state->scns[i];
-				//
-				// Иначе @a scn нового шарда не трогаем, так как он соответствует
-				// его текущему состоянию (в него грузились данные, записанные
-				// уже в новый шард), а больше он или меньше исходного уже не
-				// важно. Записи исходного шарда после разветвления всё равно
-				// были отфильтрованы
-				//
-
-				//
-				// @a snc исходного шарда в любом случае обнуляем, его быть
-				// не должно, так как все его записи, включая запись о создании,
-				// были перенаправлены в новый шард
-				//
-				assert (!rcvr_shard (i));
-				_state->scns[i] = 0;
-
-				//
-				// FIXME: может быть здесь, так как была обнаружена перетрансляция
-				//        данных минимум одного шарда, принудительно запускать сброс
-				//        снапшота, чтобы админы не забыли?
-				//
-				//rcvr_snapshot_request ();
+				say_error ("%s: shard:%"PRIu16" is not valid (state:%"PRIi8")",
+						   __func__, i, state);
+				++invalid;
 			}
-
-			//
-			// При загрузке с отключением блокировки "хвостов" может получиться,
-			// что шарда нет, а @a scn для него установлен или мог быть установлен
-			// фильтр для шардов (на будущее) или шард был удалён в процессе загрузки
-			// журналов без сброса снапшота (например снапшот сброситься не успел
-			// из-за какого-нибудь сбоя в том числе и оборудования). В этом
-			// случае нужно сбросить @ a scn шарда в ноль, чтобы начать новый
-			// журнал с корректными @a scn
-			//
-			if ((_state->scns[to] > 0) && !rcvr_shard (to))
-			{
-				say_warn ("%s: reset scn:%"PRIu64" of not exists shard:%"PRIu16,
-						  __func__, _state->scns[i], to);
-
-				_state->scns[i] = 0;
-			}
-
-			//
-			// Выводим сообщение только для нетранслируемых шардов
-			//
-			if (to == i)
-				say_info ("%s/%s state.scns[%"PRIu16"]:%"PRIu64, __func__,
-						  rcvr_reader_source (_reader), to, _state->scns[to]);
 		}
 	}
-}
 
-/**
- * @brief Число шардов с ненулевым состоянием
- */
-static int
-rcvr_wlog_state_scount (struct wlog_state* _state)
-{
-	assert (_state);
-
-	int scount = 0;
-	for (u16 i = 0; i < MAX_SHARDS; ++i)
-	{
-		if (_state->scns[i] > 0)
-			++scount;
-	}
-
-	return scount;
-}
-
-/**
- * @brief Загрузить локальные данные начиная с самого "свежего" снапшота
- *
- * @param[in] _test_only задаёт только проверку наличия локальных данных без
- *                       их реальной загрузки, поэтому после вызова процедуры
- *                       с этим параметром, установленным в true дальше продолжать
- *                       работу нельзя, надо завершить работу приложения
- */
-static u64
-rcvr_load_local (struct wlog_state* _state, bool _test_only)
-{
-	assert (_state);
-	assert (rcvr_lsn () == 0);
-
-	id<XLogReader> reader = [[XLogReaderLocal alloc] init_snap_with_lsn:0 ssn:0 scns:NULL];
-	if (!_test_only)
-	{
-		//
-		// Загружаем локальные данные
-		//
-		Recovery* recovr = [[Recovery alloc] init];
-		if (![reader load:recovr timeout:0])
-			panic ("%s: can't load local wlog with state:%"PRIu16, __func__, [reader state]);
-		[recovr release];
-	}
-
-	rcvr_wlog_state_init (reader, _state);
-	[reader release];
-	return _state->lsn;
+	return invalid;
 }
 
 /**
@@ -3474,193 +3362,29 @@ rcvr_run_wlog (struct wlog_state* _state)
 	assert (!g_wlog);
 	assert (_state);
 
-	say_info ("Run WLOG writer with state.lsn:%"PRIu64, _state->lsn);
+	say_info ("%s: run WLOG writer with lsn:%"PRIu64, __func__, _state->lsn);
 	if (will_say (DEBUG))
 	{
 		for (u16 i = 0; i < MAX_SHARDS; ++i)
 		{
-			if (_state->scns[i] > 0)
-				say_debug ("Run WLOG writer with state.scns[%"PRIu16"]:%"PRIu64, i, _state->scns[i]);
+			if (_state->scn[i] > 0)
+				say_debug ("%s: state.scns[%"PRIu16"]:%"PRIu64, __func__, i,
+						   _state->scn[i]);
 		}
 	}
 
 	//
-	// Если запись в локальные журналы заблокирована то создаём специальную
+	// Запускаем полноценный журнал
+	//
+	if (cfg.wal_writer_inbox_size > 0)
+		g_wlog = wlog_create (_state);
+	//
+	// Если запись в локальные журналы заблокирована, то создаём специальную
 	// заглушку, которая просто подсчитывает число "сохранённых" записей и
 	// эмулирует работу полноценного журнала
 	//
-	if (cfg.wal_writer_inbox_size == 0)
-		g_wlog = wlog_create_dummy (_state);
-	//
-	// Иначе запускаем полноценный журнал
-	//
 	else
-		g_wlog = wlog_create (_state);
-}
-
-/**
- * @brief Начальное значение задержки при таймауте соединения
- */
-#define RCVR_RETRY_LATER_DELAY_INITIALIZER(_init) (_init)
-
-/**
- * @brief Реализация нити local/remote hot standby для непрерывной загрузки
- *        локальных данных или данных с другого инстанса
- */
-static void
-rcvr_hot_standby (va_list _ap)
-{
-	assert (!g_hot_standby);
-
-	//
-	// Интерфейс загрузчика
-	//
-	id<XLogReader> reader = va_arg (_ap, id<XLogReader>);
-	assert (reader);
-
-	//
-	// Интерфейс обработчика записей
-	//
-	id<RecoverRow> recovr = va_arg (_ap, id<RecoverRow>);
-	assert (recovr);
-
-	//
-	// Таймаут ожидания данных
-	//
-	ev_tstamp timeout = va_arg (_ap, ev_tstamp);
-	assert (timeout >= 0.0);
-
-	//
-	// Захватываем свою ссылку на загрузчик
-	//
-	[reader retain];
-
-	//
-	// Фиксируем запуск нити
-	//
-	g_hot_standby = fiber;
-
-	//
-	// Время между попытками повторить загрузку данных при переходе загрузчика
-	// в состояние RETRY_LATER
-	//
-	ev_tstamp retry_later_delay = RCVR_RETRY_LATER_DELAY_INITIALIZER (1.0);
-
-	//
-	// Грузим данные с текущего лидера, пока  нас не прервут или не возникнет
-	// неустранимая ошибка
-	//
-	while (([reader state]&(XLOG_READER_STATE_FAIL|XLOG_READER_STATE_ABORT)) == 0)
-	{
-		//
-		// Если в процессе загрузки данных, возникло прервание по таймауту, ощибке
-		// или запросу
-		//
-		if (![reader load:recovr timeout:timeout])
-		{
-			//
-			// Для remote standby может быть ситуация, когда нам будут присылать
-			// nop|TAG_SYS для поддержания канала, но не будут присылать данные
-			// из-за фильтров (при долгой начальной загрузке). Такие ситуации
-			// считаем полностью нормальными
-			//
-			if ([reader state] == XLOG_READER_STATE_NDTIMEOUT)
-				continue;
-
-			//
-			// Если ошибка, возможно, будет исправлена позже, то встаём на задержку
-			// перед следующей попыткой загрузки данных. Это не таймаут, а время на
-			// устранение проблемы. После ожидания заданное время увеличиваем время
-			// ожидания, чтобы в следующий раз при переходе в состояние READ_LATER
-			// подождать уже подольше пока время ожидания между попытками не достигнет
-			// одной минуты. В этом режиме мы и будем находится бесконечно, пока нас
-			// не остановят или проблема не разрешится
-			//
-			if ([reader state] == XLOG_READER_STATE_RETRY_LATER)
-			{
-				say_warn ("%s: wait on RETRY_LATER reader state", __func__);
-
-				//
-				// Ждём заданное время. При явном прерывании ожидания завершаем
-				// загрузку данных
-				//
-				if (fiber_sleep (retry_later_delay) < 0)
-					break;
-
-				//
-				// Увеличиваем таймаут ожидания при повторном получении RETRY_LATER
-				//
-				if (retry_later_delay < 60)
-					retry_later_delay *= 1.15;
-
-				//
-				// Переходим к новой попытке загрузить данные (с переустановкой
-				// соединения для remote hot standby)
-				//
-				continue;
-			}
-
-			//
-			// При таймауте выдаём предупреждение и начинаем загрузку с лидера
-			// заново. Таймаут может вылететь при временной недоступности лидера
-			// (например при сбое сети). Здесь нельзя просто остановить загрузку,
-			// так как она потом автоматически не восстановится
-			//
-			if ([reader state]&XLOG_READER_STATE_TIMEOUT)
-			{
-				say_warn ("%s: data timeout (%f seconds) expired", __func__, timeout);
-
-				//
-				// Переходим к новой попытке загрузить данные (с переустановкой
-				// соединения для remote hot standby)
-				//
-				continue;
-			}
-
-			//
-			// При ошибке или прерывании завершаем работу нити
-			//
-			say_info ("%s: reader hot standby stopped due:%"PRIu16" state",
-					  __func__, [reader state]);
-			break;
-		}
-
-		//
-		// Восстанавливаем время между попытками на RETRY_LATER
-		//
-		retry_later_delay = RCVR_RETRY_LATER_DELAY_INITIALIZER (1.0);
-
-		//
-		// Если никакого состояния загрузчика не выставлено, то это значит, что
-		// все данные на текущий момент загружены
-		//
-		// В режиме hot standby это не прерывает нашу работу, но просто сообщаем
-		// дальше, что очередной пакет записей закончился и снова переходим к
-		// ожиданию и загрузке новых данных
-		//
-		// То есть с точки зрения @a _recovr весь поток записей будет представлять
-		// собой непрерывный поток данных снапшота/журнала, изредко перемежаемый
-		// управляющими записями wlog_cut|TAG_SYS
-		//
-		if (![recovr recover_row:control_row (SHARD_ID_UNDEFINED, wlog_cut|TAG_SYS, 0, NULL, fiber->pool) source:reader])
-			break;
-
-		//
-		// Каждый цикл загрузки данных полностью подчищаем память нити
-		// от мусора
-		//
-		fiber_gc ();
-	}
-
-	//
-	// Фиксируем завершение нити
-	//
-	g_hot_standby = nil;
-
-	//
-	// Освобождаем свою ссылку на загрузчик
-	//
-	[reader release];
+		g_wlog = wlog_create_dummy (_state);
 }
 
 /**
@@ -3668,95 +3392,95 @@ rcvr_hot_standby (va_list _ap)
  *        каталогов снапшотов/журналов для записи
  */
 static void
-rcvr_dirs_lock_wait (va_list _ap _unused_)
+rcvr_dirs_lock_wait (va_list _ap)
 {
 	//
-	// Данная нить может запускаться только в режиме local hot standby
+	// Загрузчик
 	//
-	assert (g_hot_standby_reader && ([g_hot_standby_reader source] == SHARD_ROW_LOCAL));
-	assert (g_hot_standby_recovr);
-	assert (g_hot_standby);
+	struct RPoolReader* r = va_arg (_ap, struct RPoolReader*);
+	assert (r && r->reader && ([r->reader source] == SHARD_ROW_LOCAL));
 
 	//
-	// Ждём возможности захватить каталоги для записи снапшотов/журналов
+	// Ждём возможности захватить журнал для записи
 	//
 	if (!rcvr_dirs_lock (RCVR_LOCK_ALL))
-		exit (-1);
-
-	//
-	// Здесь каталоги успешно захвачены, останавливаем нить загрузки данных
-	//
-	fiber_cancel (g_hot_standby);
-	assert (!g_hot_standby);
+		exit (EXIT_FAILURE);
 
 	//
 	// Здесь необходимо догрузить данные, так как между загрузкой данных в
-	// g_hot_standby и захватом каталогов инстанс, который писал в журнал до
+	// rpool_hot_standby и захватом журнала инстанс, который писал в журнал до
 	// этого, мог записать ещё несколько записей (а мог и не записать, поэтому
 	// выставляем ограниченный таймаут, так как если данных нет, то ждать их
-	// бессмысленно, так как каталоги мы уже захватили и никто в них писать
-	// больше не может)
+	// бессмысленно, так как журнал мы уже захватили и никто в него писать
+	// больше не сможет)
 	//
-	// FIXME: может добавить в реализацию XLogReaderLocal реакцию на
+	// FIXME: может добавить в реализацию WLogReaderLocal реакцию на
 	//        задание timeout < 0, чтобы в этом случае код ничего не
 	//        ждал, а просто выходил, если данных нет, без установки
 	//        каких-либо флагов?
 	//
-	if (![g_hot_standby_reader load:g_hot_standby_recovr timeout:BACKEND_MINTIME])
+	if (![r->reader load:rpool_recovery () timeout:BACKEND_MINTIME])
 	{
 		//
 		// Если чтение данных завершилось таймаутом, значит дополнительных
-		// данных нет. В остальных случаях ненулевого состояния выводим
-		// предупреждение
+		// данных нет. В остальных случаях ненулевого состояния паникуем,
+		// так как работать дальше невозможно
 		//
-		// FIXME: что здесь делать с ошибками работы загрузчика не понятно
-		//
-		if (([g_hot_standby_reader state]&XLOG_READER_STATE_TIMEOUT) == 0)
-			say_warn ("%s: can't load local wlog with state:%"PRIu16,
-					  __func__, [g_hot_standby_reader state]);
+		if (([r->reader state]&WLOG_READER_STATE_TIMEOUT) == 0)
+			panic ("%s: can't load local xlogs with state:%"PRIu16, __func__,
+				   [r->reader state]);
 	}
 
 	//
-	// Сообщаем всем шардам, что локальные данные полностью загружены
+	// Копируем текущее состояние локального загрузчика и удаляем его с
+	// остановкой нити загрузки локальных данных, они больше не нужны
 	//
-	// Здесь нельзя передавать g_hot_standby_reader, так как он остановлен по
-	// таймауту и запись не будет обработана в ShardLocker. Поэтому передаём nil
-	// как признак того, что данные полностью загружены и можно приступать к
-	// нормальной работе
-	//
-	// FIXME: что здесь делать с ошибками?
-	//
-	[g_hot_standby_recovr recover_row:control_row (SHARD_ID_UNDEFINED, wlog_cut|TAG_SYS, 0, NULL, fiber->pool) source:nil];
+	struct wlog_state* wstate = palloc (fiber->pool, sizeof (struct wlog_state));
+	memcpy (wstate, [r->reader wstate], sizeof (*wstate));
+	rpool_free (r);
 
 	//
-	// Запускаем локальный журнал для записи, "пришивая" его к ранее прочитанным
-	// данным
+	// Запускаем процесс записи в локальный журнал начиная от того
+	// состояния, с которым закончили чтение локальных данных
 	//
-	struct wlog_state state;
-	rcvr_wlog_state_init (g_hot_standby_reader, &state);
-	rcvr_run_wlog (&state);
+	rcvr_run_wlog (wstate);
 
 	//
-	// Удаляем загрузчик, он больше не нужен
+	// Если дальше нужно продолжить централизовано грузить данные но уже
+	// с другого инстанса
 	//
-	[g_hot_standby_reader release];
-	g_hot_standby_reader = nil;
+	const struct sockaddr_in* wal_feeder = peer_addr ("[[cfg.wal_feeder_addr]]", PORT_FEEDER);
+	if (wal_feeder)
+	{
+		//
+		// Сначала нужно создать загрузчик данных с заданного инстанса
+		// начиная с того состояния, с которым закончили чтение локальных
+		// данных, но при этом сбросив значение lsn, так как это наш
+		// локальный номер и он не должен влиять на позицию начала
+		// загрузки на другом инстансе
+		//
+		wstate->lsn = 0;
+		r->reader = [[WLogReaderRemote alloc] init_with_peer:wal_feeder ver:cfg.wal_feeder_ver];
+		[r->reader restart_with_wstate:wstate];
+
+		//
+		// Запускаем наблюдение за данными с другого инстанса. Одновременно
+		// будут подгружены и те данные с другого инстанса, которые в нём
+		// появились после тех состояний шардов, которые мы загрузили из
+		// локального журнала
+		//
+		fiber_create ("rcvr/hot_standby", rpool_hot_standby, r);
+	}
+	//
+	// Иначе переходим в нормальный режим работы
+	//
+	else
+	{
+		rcvr_normal_support ();
+	}
 
 	//
-	// Удаляем обработчик загружаемых записей, он тоже больше не нужен.
-	// Дальше шарды будут обрабатывать запросы модификации данных
-	// самостоятельно
-	//
-	[g_hot_standby_recovr release];
-	g_hot_standby_recovr = nil;
-
-	//
-	// Запускаем нить автоматической поддержки активности шардов
-	//
-	fiber_create ("rcvr/nop_hb", rcvr_nop_hb_writer);
-
-	//
-	// Запускаем шарды для самостоятельной работы
+	// Сообщаем шардам, что режим работы поменялся и им надо адаптироваться
 	//
 	for (u16 i = 0; i < MAX_SHARDS; ++i)
 	{
@@ -3771,7 +3495,8 @@ rcvr_dirs_lock_wait (va_list _ap _unused_)
 static void
 rcvr_run_final (va_list _ap)
 {
-	void (*finalize) (struct iproto_service*, struct iproto_service*, void*) = va_arg (_ap, void (*) (struct iproto_service*, struct iproto_service*, void*));
+	void (*finalize) (struct iproto_service*, struct iproto_service*, void*) =
+		va_arg (_ap, void (*) (struct iproto_service*, struct iproto_service*, void*));
 	void* data = va_arg (_ap, void*);
 
 	//
@@ -3786,91 +3511,79 @@ rcvr_run_final (va_list _ap)
 	wlock (&g_run_lock);
 
 	//
-	// Начинаем секцию глобальной инициализации, где она будет выполнена
-	// только для первого вызова данной функции
+	// Первая нить инициализации выполняет всю подготовительную работу
 	//
-	static int g_initialization_count = 0;
 	if (g_initialization_count++ == 0)
 	{
 		//
 		// Переводим себя в очередь обработки событий и возвращаем управление
-		// для того, чтобы сначала прошла инициализация всех модулей, а уже
-		// затем запустилась загрузка данных, когда основная нить программы
-		// войдёт в цикл обработки событий
+		// для того, чтобы сначала прошёл запуск всех нитей инициализация для
+		// всех модулей и они повисли на g_run_lock, а уже затем запустилась
+		// дальнейшая инициализация, когда основная нить программы войдёт в
+		// цикл обработки событий
 		//
 		// То есть порядок действий получается такой:
 		//     * каждый модуль, которому требуется запуск дополнительной
-		//       инициализации после начальной загрузки данных вызывает
+		//       инициализации в процесси вызова init для модулей вызывает
 		//       функцию rcvr_run с передачей ей функции пост-инициализации;
 		//
 		//     * каждый запуск rcvr_run запускает отдельную нить rcvr_run_final
 		//       с передачей ей функции пост-инициализации;
 		//
-		//     * самая первая нить rcvr_run_final блокирует g_run_lock и проходит
-		//       сюда отдавая управление обратно в rcvr_run, которая продолжает
-		//       работу что позволяет завершить инициализацию модуля и перейти к
-		//       инициализации следующего;
+		//     * первая нить захватывает g_run_lock, проходит сюда и отдаёт
+		//       управление на fiber_idle, что даёт возможность запуститься
+		//       остальным нитям и повиснуть на ожидании разблокировки
+		//       g_run_lock;
 		//
-		//     * все последующие нити rcvr_run_final повисают на захвате
-		//       g_run_lock так же отдавая управление обратно в rcvr_run;
+		//     * после инициализации всех модулей основная программа входит в
+		//       цикл обработки событий и у неё всего одна нить ожидает передачи
+		//       управления --- это первая нить на fiber_idle;
 		//
-		//     * основная нить программы (sched) после завершения всех работ по
-		//       инициализации запускает ev_run, после чего управление передаётся
-		//       первой нити rcvr_run_final, которая висит здесь на fiber_sleep,
-		//       так как остальные висят на ожидании освобождения g_run_lock;
+		//     * когда управление вернётся сюда все нити инициализации запущены
+		//       и находятся в ожидании разблокировки g_run_lock, кроме первой,
+		//       которой вернули управление в fiber_idle;
 		//
-		//     * после завершения загрузки локальных данных и разблокировки
-		//       g_run_lock запускается функция пост-инициализации. При этом
-		//       закладываться на то, что эти функции будут вызваны в каком-то
-		//       определённом порядке нельзя. Функции пост-инициализации могут
-		//       произвольно использовать функции передачи управления между
-		//       нитями для ожидания каких-то событий, что будет приводить к
-		//       параллельному запуску других функций пост-инициализации
+		//     * первая нить rcvr_run_final выполняет инициализацию, вызывает
+		//       свою функцию пост-инициализации и после разблокировки g_run_lock
+		//       завершается, что передаёт управление следующей нити, которая
+		//       просто вызывает свою функцию пост-инициализации;
+		//
+		//     * последняя нить инициализации запускает финальные нити, которые
+		//       будут выполнять основную работу
 		//
 		if (fiber_idle () < 0)
 			panic ("%s: initialization cancelled", __func__);
 
 		//
-		// Начали загрузку данных
+		// Начали инициализацию
 		//
-		title ("loading");
+		say_info ("%s: global initialization ...", __func__);
+		title ("initializing ...");
 
 		//
-		// Загружаем локальные данные. При выставлении в true флага форсирования
-		// начальной инициализации будет только проверено наличие локальных
-		// данных без их загрузки. Таким образом явно разделены две процедуры:
-		// начальная инициализация локального хранилища и загрузка данных из
-		// него. Это нужно чтобы исключить ошибку администратора, когда он
-		// запускает сервис на пустом каталоге думая, что запускает его на
-		// имеющихся данных
+		// Локальный загрузчик начиная с самого свежего снапшота
 		//
-		// Без локального снапшота в любом случае мы запуститься не можем, так
-		// как нужно какое-то начальное состояние, от которого мы будем
-		// отталкиваться в дальнейшей работе
+		assert (!g_rcvr_hot_standby.reader);
+		g_rcvr_hot_standby.reader = [[WLogReaderLocal alloc] init];
+		[g_rcvr_hot_standby.reader restart_with_wstate:NULL];
+
 		//
-		// Если флаг форсирования начальной инициализации не установлен, то здесь
-		// так же будут загружены необходимые журналы, которые доведут внутреннее
-		// состояние до последнего локально известного при предыдущей остановке
-		// программы
+		// Если локальный журнал не имеет ни одного снапшота
 		//
-		// По завершении загрузки локального журнала нам будут автоматически
-		// прислана запись о завершении локального журнала, которая будет
-		// ретранслирована загруженным шардам в Recovery::recover_row:source:
-		//
-		// Поскольку при загрузке память нити может периодически чиститься,
-		// то распределяем память под состояние журнала на стеке
-		//
-		struct wlog_state state;
-		while (rcvr_load_local (&state, g_rcvr_force_storage_initialization) == 0)
+		if ([g_rcvr_hot_standby.reader wstate]->lsn == 0)
 		{
+			assert ([g_rcvr_hot_standby.reader state]&WLOG_READER_STATE_FAIL);
+
 			//
-			// Если локальных данных нет и не задан режим принудительной инициализации,
-			// то сообщаем об этом и выходим
+			// Если не задана начальная инициализация, то паникуем. Автоматом
+			// ничего не создаём, так как были случаи когда админы запускались
+			// на пустом журнале, а потом долго разбирались куда пропали данные
 			//
 			if (!g_rcvr_force_storage_initialization)
 			{
-				say_error ("%s: no local data found, run with --init-storage for initial snapshot", __func__);
-				exit (-1);
+				say_error ("%s: no local data found, run with --init-storage """
+						   "for initial snapshot", __func__);
+				exit (EXIT_FAILURE);
 			}
 
 			//
@@ -3878,227 +3591,33 @@ rcvr_run_final (va_list _ap)
 			// записи начального снапшота
 			//
 			if (!rcvr_dirs_lock (RCVR_LOCK_SNAPS))
-				exit (-1);
+				exit (EXIT_FAILURE);
 
 			//
-			// Пишем начальный снапшот. Если не удалось (например кто-то захватил
-			// каталог раньше и записал начальный снапшот), то сообщаем об этом,
-			// ждём секунду и идём на повторение чтения локальных данных
+			// Пытаемся записать начальный снапшот
 			//
-			// Начальный снапшот пишем в синхронном режиме, так как мы должны
-			// дождаться его сохранения прежде чем попробовать повторить чтение.
-			// Форки нам здесь тоже не нужны, так как ещё никаких данных у нас
-			// нет
-			//
-			// Начальный снапшот всегда пишется с @a lsn 1. Записи в журнале
-			// будут иметь @a lsn > 1
-			//
-			if (rcvr_snapshot_write (1) == 0)
-			{
-				say_info ("%s: initial snapshot is done, retry local data loading ...", __func__);
-			}
-			else
-			{
-				say_warn ("%s: unable to do initial snapshot, retry local data loading ...", __func__);
-				if (fiber_sleep (1) < 0)
-					panic ("%s: rcvr initialization cancelled, exit", __func__);
-			}
+			static const struct wlog_state initial = {1, {0}};
+			if (rcvr_snapshot_write (&initial) < 0)
+				panic ("%s: can't write initial snapshot in %s", __func__,
+					   xdir_dirname (g_snap_dir));
 
 			//
-			// Особождаем захват каталога снапшотов
+			// Особождаем каталог снапшотов
 			//
 			rcvr_dirs_unlock (RCVR_LOCK_SNAPS);
+
+			say_info ("%s: initial snapshot is done", __func__);
+			exit (EXIT_SUCCESS);
 		}
 
 		//
-		// Если была запрошена инициализация журнала и мы оказались здесь,
-		// значит журнал либо был, либо создан, так что завершаем работу,
-		// нормально запускаться надо без этого флага, так как с ним только
-		// тестировалось наличие локальных данных, но сами они не грузились
-		// и продолжать работу нельзя
+		// Загружаем локальные данные без ограничений по времени. Если не
+		// загрузились, то паникуем, без них работать невозможно
 		//
-		if (g_rcvr_force_storage_initialization)
-		{
-			say_info ("%s: storage inited, exit", __func__);
-			exit (0);
-		}
-
-		//
-		// Если мы запущены в режиме полного дубля для инстанса через его
-		// локальные данные:
-		//     * горячее резервирования сервера с тем, чтобы при его падении
-		//       можно было перключиться на копию без ожидания загрузки данных;
-		//     * увеличение пропускной способности системы за счёт утилизации
-		//       дополнительных процессорных ядер (у нас однопоточный сервер)
-		//       для обслуживания запросов на выборку;
-		//     * тестирование новой версии программы на предмет нормальной
-		//       работы с имеющимися данными.
-		//
-		// Недостатком такого режима является полный дубль данных в памяти
-		//
-		// FIXME: по хорошему надо бы реализовать перенаправление команд, которые
-		//        могут быть выполнены только на мастере на того, с кого мы сливаем
-		//        данные. Однако пока никакого способа вычислить адрес ведущего
-		//        инстанса нет
-		//
-		if (cfg.local_hot_standby)
-		{
-			//
-			// Создаём глобальные объекты для загрузки записей из локального
-			// журнала по мере их появления (включая данные о новых шардах)
-			//
-			g_hot_standby_reader = [[XLogReaderLocal alloc] init_wlog_with_lsn:state.lsn scns:state.scns];
-			g_hot_standby_recovr = [[Recovery alloc] init];
-
-			//
-			// Запускаем наблюдение за локальными данными
-			//
-			// Здесь же будут загружены дополнительные данные, если они появились
-			// пока мы запускались
-			//
-			fiber_create ("rcvr/hot_standby", rcvr_hot_standby, g_hot_standby_reader,
-						  g_hot_standby_recovr, (ev_tstamp)0);
-
-			//
-			// Запускаем процедуру захвата локальных каталогов снапшотов/журналов
-			// на запись и перехода в нормальный режим работы
-			//
-			fiber_create ("rcvr/dirs_lock_wait", rcvr_dirs_lock_wait);
-		}
-		//
-		// Если мы запущены в режиме полного дубля для инстанса через его feeder:
-		//     * горячее резервирование;
-		//     * тестирование новой версии программы на предмет нормальной
-		//       работы с имеющимися данными (в том числе и с предыдущими
-		//       версиями журналов/снапшотов);
-		//     * начальное развёртывание новой версии сервера.
-		//
-		// Здесь не надо вводить дополнительный параметр конфигурации, достаточно
-		// задания настроек для соединения с feeder'ом другого инстанса. Это уже
-		// однозначно показывает, что мы являемся полной копией и не можем сами
-		// становится лидером ни одного шарда
-		//
-		// FIXME: по хорошему надо бы реализовать перенаправление команд, которые
-		//        могут быть выполнены только на мастере на того, с кого мы сливаем
-		//        данные. Только у нас в cfg.wal_feeder_addr задан порт feeder'а
-		//        а не первичный адрес, на который можно отправлять iproto-запросы
-		//        и как вычислить первичный порт не понятно. Может добавить в
-		//        конфигурацию что-то вроде cfg.proxy_addr, на который будут
-		//        отправляться все запросы, которые должны выполняться на
-		//        мастере если не определён соответствующий прокси в таблице
-		//        маршрутизации шардов?
-		//
-		else if (peer_addr ("[[cfg.wal_feeder_addr]]", PORT_FEEDER))
-		{
-			const struct sockaddr_in* wal_feeder = peer_addr ("[[cfg.wal_feeder_addr]]", PORT_FEEDER);
-
-			//
-			// Захватываем каталоги снапшотов и журналов для записи
-			//
-			if (!rcvr_dirs_lock (RCVR_LOCK_ALL))
-				exit (-1);
-
-			//
-			// Запускаем локальный журнал для записи
-			//
-			rcvr_run_wlog (&state);
-
-			//
-			// Если на данном инстансе ещё нет ни одного шарда, то запрашиваем
-			// загрузку с заданного инстанса начиная с самого свежего снапшота
-			//
-			if (rcvr_wlog_state_scount (&state) == 0)
-				g_hot_standby_reader = [[XLogReaderRemote alloc] init_snap_with_lsn:0 ssn:0 scns:NULL peer:wal_feeder ver:cfg.wal_feeder_ver];
-			//
-			// Если локально загрузился хотя бы один шард, то запрашиваем
-			// загрузку журнала начиная с заданных состояний всех загруженных
-			// шардов но без установки начального lsn (то есть с автоматически
-			// выбором начального файла журнала)
-			//
-			else
-				g_hot_standby_reader = [[XLogReaderRemote alloc] init_wlog_with_lsn:0 scns:state.scns peer:wal_feeder ver:cfg.wal_feeder_ver];
-
-			//
-			// Создаём объект, который будет распределять получаемые данные по
-			// шардам. Он работает универсально вне зависимости от того с какой
-			// версии и для каких шардов качаем данные
-			//
-			g_hot_standby_recovr = [[Recovery alloc] init];
-
-			//
-			// Запускаем наблюдение за данными с другого инстанса. Одновременно
-			// будут подгружены те данные с другого инстанса, которые в нём
-			// появились после заданного состояния шардов
-			//
-			// В режиме hot_standby нам будут присылаться управляющие записи
-			// wlog_cut|TAG_SYS, так что можно на них ориентироваться, чтобы
-			// сообщить шардам, что они могут начинать нормальную работу и не
-			// генерировать их самим. Это реализуется в Recovery::recover_row:source:
-			//
-			// FIXME: а что будет, если данные другого инстанса не совместимы с
-			//        нашими локальными? Могут же найтись админы-извращенцы. По
-			//        идее в этом случае все наши шарды постепенно перейдут в
-			//        невалидное состояние, а новые шарды (которых у нас не было)
-			//        будут копией шардов с заданного инстанса. Но вообще это жопа,
-			//        восстановиться после такого будет очень трудно, только полным
-			//        сносом всех данных, хотя с другой стороны, мы лишь полная
-			//        копия, поэтому в повторной перезагрузке данных нет ничего
-			//        криминального, кроме времени мы ничего не потеряем
-			//
-			fiber_create ("rcvr/hot_standby", rcvr_hot_standby, g_hot_standby_reader,
-						  g_hot_standby_recovr, 2*cfg.nop_hb_delay);
-		}
-		//
-		// Иначе запускаемся для работы в нормальном режиме
-		//
-		else
-		{
-			//
-			// Захватываем каталоги для записи
-			//
-			if (!rcvr_dirs_lock (RCVR_LOCK_ALL))
-				exit (-1);
-
-			//
-			// Запускаем локальный журнал для записи
-			//
-			rcvr_run_wlog (&state);
-
-			//
-			// Запускаем нить автоматической поддержки активности шардов
-			//
-			fiber_create ("rcvr/nop_hb", rcvr_nop_hb_writer);
-		}
-
-		//
-		// Запускаем шарды, дальнейшую инициализацию в данном режиме каждый из
-		// них должен выполнить самостоятельно
-		//
-		// Шарды должны запуститься и настроить себя на работу в зависимости от
-		// режима
-		//
-		// FIXME: здесь фолловеры начнут стучаться к лидерам, а лидеры начнут
-		//        финализацию внутреннего состояния. Наш же код пойдёт дальше
-		//        и поднимет сервисы фидеров, которые позволят начать грузить
-		//        данные фолловерам. То есть реализации объектов состояния
-		//        шардов обязаны во время финализации периодически отдавать
-		//        управление иначе сервисы фидеров долго не смогут подняться
-		//        и начать принимать запросы от фолловеров. С другой стороны,
-		//        если лидеры будут финализировать своё состояние в синхронном
-		//        режиме, то и фолловеры стучаться не начнут пока все лидеры
-		//        не отработают и не перейдут в режим обслуживания запросов.
-		//        Однако поскольку у нас на инстансах могут быть шарды разных
-		//        размеров, требующих разное время для финализации, то лучше
-		//        если финализация будет выполнена в конкурентном ключе, с
-		//        периодической отдачей управления, чтобы маленькие шарды
-		//        как можно быстрее выходили на нормальный режим работы и не
-		//        зависили от финализации больших шардов
-		//
-		for (u16 i = 0; i < MAX_SHARDS; ++i)
-		{
-			if (g_shards[i].shard)
-				[g_shards[i].shard run];
-		}
+		if (![g_rcvr_hot_standby.reader load:rpool_recovery () timeout:0])
+			panic ("%s: can't load local wlogs with state:%"PRIu16, __func__,
+				   [g_rcvr_hot_standby.reader state]);
+		say_info ("%s: reader lsn:%"PRIu64, __func__, [g_rcvr_hot_standby.reader wstate]->lsn);
 
 		//
 		// Инициализируем первичный сервис для работы протокола @a iproto, он
@@ -4138,39 +3657,77 @@ rcvr_run_final (va_list _ap)
 		}
 
 		//
-		// Регистрируем собственные обработчики и запускаем служебные нити и
-		// акцепторы
+		// Регистрируем собственные обработчики
 		//
 		rcvr_services (&g_rcvr_primary);
-
-		title (NULL);
 	}
 
 	//
-	// Инициализация закончена, разблокируем
-	//
-	wunlock (&g_run_lock);
-
-	//
 	// Запускаем пользовательскую функцию, которая должна отработать после
-	// полного запуска данной подсистемы. Она должна выполнить настройку
+	// полного запуска всех подсистем. Она должна выполнить настройку
 	// сервисов обслуживания входящих соединений
 	//
 	// Мы не можем сделать это сами, так как не знаем что за сервисы будут
 	// регистрироваться и где
 	//
-	// Здесь модули могут проверить, поднялись или нет нужные для их работы
-	// шарды и если нет, то поднять их и настроить, если очень надо
-	//
 	finalize (&g_rcvr_primary, g_rcvr_secondary.name ? &g_rcvr_secondary : NULL, data);
 
 	//
-	// В режиме мультишардинга, если до этого на инстансе не было локальных
-	// данных, мы здесь запустимся без шардов вообще. В этом случае данный
-	// инстанс будет ждать прихода UDP-сообщений от лидеров шардов на других
-	// инстансах, чтобы загрузить те шарды, для которых он является фолловером
-	// либо команд от администратора по созданию новых шардов
+	// Последняя нить инициализации запускает шарды и рабочие нити
 	//
+	// Сама нить, которая работает не находится в списке ждущих. Сама
+	// разблокировка на wunlock перемещает все нити из списка waiters
+	// в очередь fiber_wake и соответственно данный список становится
+	// пустым. Поэтому проверку, что данная нить последняя нужно делать
+	// до разблокировки!
+	//
+	if (TAILQ_EMPTY (&g_run_lock.waiters))
+	{
+		//
+		// Запускаем шарды. Они должны финализировать своё состояние и
+		// продолжить работу уже в полностью валидном состоянии, но ещё
+		// не в нормальном режиме, так как пока не закрыт локальный
+		// загрузчик
+		//
+		for (u16 i = 0; i < MAX_SHARDS; ++i)
+		{
+			id<Shard> shard = rcvr_shard (i);
+			if (shard)
+				[shard run];
+		}
+
+		//
+		// Проверяем, что шарды перешли в ожидаемое состояние
+		//
+		if (rcvr_local_check () != 0)
+			panic ("%s: can't load local data", __func__);
+
+		//
+		// Запускаем наблюдение за локальными данными. Это гарантирует, что
+		// между завершением начального чтения локальных данных и захватом
+		// журнала на запись не вклинится кто-то, кто успеет захватить
+		// журнал на запись раньше, а так же реализует режим local hot
+		// standby
+		//
+		fiber_create ("rcvr/hot_standby", rpool_hot_standby, &g_rcvr_hot_standby);
+
+		//
+		// Запускаем нить захвата локального журнала на запись для перехода
+		// в следующий режим работы
+		//
+		fiber_create ("rcvr/dirs_lock_wait", rcvr_dirs_lock_wait, &g_rcvr_hot_standby);
+
+		//
+		// Завершаем инициализацию
+		//
+		title (NULL);
+		say_info ("%s: global initialization done", __func__);
+	}
+
+	//
+	// Первичная инициализация закончена, разблокируем
+	//
+	wunlock (&g_run_lock);
 }
 
 void
@@ -4188,236 +3745,6 @@ rcvr_run (void (*_finalize)(struct iproto_service*, struct iproto_service*, void
 	//
 	fiber_create ("rcvr_run_final", rcvr_run_final, _finalize, _data);
 }
-
-@implementation Recovery
--(Recovery*)
-init
-{
-	[super init];
-
-	m_slocker = [[ShardLocker alloc] init_with_sid:SHARD_ID_UNDEFINED];
-	m_ssn_last = 0;
-
-	return self;
-}
-
--(id)
-free
-{
-	[m_slocker release];
-
-	return [super free];
-}
-
--(const struct row_v14*)
-recover_row:(const struct row_v14*)_row source:(id<XLogReaderState>)_source;
-{
-	assert_row (_row);
-
-	//
-	// Контроль целостности снапшота. Поскольку Recovery всегда грузит данные
-	// полностью без фильтрации, то такой контроль возможен
-	//
-	// Единственный вариант восстановления при таком сбое --- это откат к
-	// предыдущему снапшоту, поэтому паникуем
-	//
-	if ((_row->tag&TAG_TYPE_MASK) == TAG_SNAP)
-	{
-		if ((m_ssn_last + 1) != _row->ssn)
-			panic ("%s: snapshot unrecoverable error found: row ssn:%"PRIu64" but "
-					   "must be:%"PRIu64, __func__, _row->ssn, m_ssn_last + 1);
-
-		m_ssn_last = _row->ssn;
-	}
-
-	//
-	// Обработка не привязанных к шардам записей
-	//
-	 if (_row->shard_id == SHARD_ID_UNDEFINED)
-	{
-		switch (_row->tag)
-		{
-			//
-			// Начальная запись снапшота
-			//
-			case snap_initial|TAG_SNAP:
-				//
-				// Вся конвертация файлов предыдущих версий должна выполняться в
-				// log_io_xlog и здесь мы должны получать только корректные данные
-				//
-				assert ((_row->scn == 0) && (_row->ssn == 1));
-				assert ((_row->len == sizeof (u8)) && (*(u8*)_row->data == 1));
-
-				m_ssn_last = _row->ssn;
-				break;
-
-			//
-			// Финальная запись снапшота
-			//
-			case snap_final|TAG_SNAP:
-				//
-				// Вся конвертация файлов предыдущих версий должна выполняться в
-				// log_io_xlog и здесь мы должны получать только корректные данные
-				//
-				assert (_row->scn == 0);
-				assert ((_row->len == sizeof (NO_DATA)) && (*(const u16*)_row->data) == NO_DATA);
-
-				//
-				// Рассылаем данный тэг по всем шардам, которые на данный момент
-				// существуют. Они обязаны его обработать
-				//
-				for (u16 i = 0; i < MAX_SHARDS; ++i)
-				{
-					if (rcvr_shard (i) && ![m_slocker recover_row:_row source:_source shard:i])
-						panic ("%s: shard:%"PRIu16"can't handle snap_final row", __func__, i);
-				}
-
-				break;
-
-			//
-			// Если завершена загрузка журнала с другого инстанса или локального
-			// журнала
-			//
-			case wlog_cut|TAG_SYS:
-				//
-				// Если мы находимся в режиме local/remote hot standby, то рассылаем
-				// сообщение о завершении загрузки журнала всем созданным шардам
-				//
-				// В нормальном режиме команду о завершении загрузки журналов будут
-				// генерировать для себя сами шарды тогда, когда сами сочтут нужным
-				//
-				if (rcvr_mode () != RCVR_MODE_NORMAL)
-				{
-					for (u16 i = 0; i < MAX_SHARDS; ++i)
-					{
-						if (rcvr_shard (i) && ![m_slocker recover_row:_row source:_source shard:i])
-							panic ("%s: can't send wlog_cut|TAG_SYS to shard:%"PRIu16, __func__, i);
-					}
-				}
-				break;
-
-			default:
-				say_error ("%s: unknown tag:%s", __func__, xlog_tag_to_a (_row->tag, NULL));
-				return NULL;
-		}
-
-		//
-		// Не привязанные к шардам записи обработаны
-		//
-		return _row;
-	}
-
-	//
-	// Если необходимо, то транслируем идентификатор шарда из исходного в
-	// заданный
-	//
-	struct row_v14* row = (void*)_row;
-	if (rcvr_shard_to (_row->shard_id) != _row->shard_id)
-	{
-		//
-		// Идентификатор шарда, куда транслируется запись
-		//
-		u16 to = rcvr_shard_to (_row->shard_id);
-
-		//
-		// Если в данный шард ранее грузились записи, сохранённые в журнале уже
-		// для него, то эту запись надо либо игнорировать, либо прерывать загрузку,
-		// так как она представляет собой часть побочной ветки исходного шарда,
-		// которая была записана уже после того, как шард был претранслирован,
-		// а потом от трансляции было решено отказаться и была записана данная
-		// ветка, а потом снова была включена трансляция и загрузилась предыдущая
-		// ветка для нового шарда
-		//
-		// То есть здесь и далее (при проверке наличия шарда) мы пытаемся оставить
-		// ровно одну ветку, чтобы не привести шард в невалидное состояние и
-		// сохранить максимум данных
-		//
-		id<XLogReader> reader = (id<XLogReader>)_source;
-		if (reader && ([reader scn:to] > 0))
-		{
-			if (cfg.disable_tail_rows != 0)
-				panic ("%s: found tail row for shard:%"PRIu16" with lsn:%"PRIu64", "
-					   "scn:%"PRIu64", ssn:%"PRIu64", tag:%s", __func__, _row->shard_id,
-					   _row->lsn, _row->scn, _row->ssn, xlog_tag_to_a (_row->tag, NULL));
-
-			say_warn ("%s: skip tail row for shard:%"PRIu16" with lsn:%"PRIu64", "
-					  "scn:%"PRIu64", ssn:%"PRIu64", tag:%s", __func__, _row->shard_id,
-					  _row->lsn, _row->scn, _row->ssn, xlog_tag_to_a (_row->tag, NULL));
-			return _row;
-		}
-
-		row = row_dup (row, fiber->pool);
-		row->shard_id = to;
-	}
-
-	//
-	// Шард, к которому будет применяться запись
-	//
-	id<Shard> shard = rcvr_shard (row->shard_id);
-
-	//
-	// Команда создания шарда в снапшоте или журнале
-	//
-	if ((row->tag == (shard_create|TAG_SNAP)) || (row->tag == (shard_create|TAG_WLOG)))
-	{
-		//
-		// Шарда здесь быть не может
-		//
-		if (shard)
-		{
-			say_error ("%s: got row:%"PRIu64" with tag:%s but shard:%"PRIu16" allready exists",
-					   __func__, row->lsn, xlog_tag_to_a (row->tag, NULL), row->shard_id);
-
-			return NULL;
-		}
-
-		//
-		// Проверяем конфигурацию шарда из записи
-		//
-		struct ShardOp* sop = sop_validate (row->len, row->data);
-		if (!sop || (sop->peers_crc != 0))
-		{
-			say_error ("%s: row:%"PRIu64" with tag %s has invalid sop, row->data = [%s]",
-					   __func__, row->lsn, xlog_tag_to_a (row->tag, NULL),
-					   buf_to_hex (row->len, row->data, NULL));
-
-			return NULL;
-		}
-
-		//
-		// Создаём "болванку" шарда с заданным идентификатором. Она будет
-		// настроена при обработке записи shard_create, переданной шарду
-		//
-		shard = _rcvr_shard_create (row->shard_id, sop->type);
-	}
-
-	//
-	// Обнаружен "хвост" от несуществующих на инстансе шардов. Такое возможно,
-	// если сначала перетранслировали шард в новый, немного поработали так,
-	// чтобы начали сохранятся данные для нового шарда, а потом без сохранения
-	// снапшота отключили трансляцию и перезапустили инстанс
-	//
-	if (!shard)
-	{
-		if (cfg.disable_tail_rows != 0)
-			panic ("%s: found tail row for shard:%"PRIu16" with lsn:%"PRIu64", "
-					  "scn:%"PRIu64", ssn:%"PRIu64", tag:%s", __func__, row->shard_id,
-					  row->lsn, row->scn, row->ssn, xlog_tag_to_a (row->tag, NULL));
-
-		say_warn ("%s: skip tail row for shard:%"PRIu16" with lsn:%"PRIu64", "
-				  "scn:%"PRIu64", ssn:%"PRIu64", tag:%s", __func__, row->shard_id,
-				  row->lsn, row->scn, row->ssn, xlog_tag_to_a (row->tag, NULL));
-		return row;
-	}
-
-	//
-	// Передаём шарду запись для обработки через синхронизатор. Нам это нужно,
-	// чтобы синхронизировать передачу шарду служебных записей в случае, если
-	// он реализует параллельную обработку записей
-	//
-	return [m_slocker recover_row:row source:_source];
-}
-@end
 
 /**
  * @brief Настройка таблицы маршрутизации шардов по конфигурационному
@@ -4536,10 +3863,24 @@ rcvr_config_check (struct octopus_cfg* _new)
 	}
 
 	//
-	// Если задан wal_feeder_addr, то проверяем его корректность
+	// Если задан wal_feeder_addr
 	//
-	if (_new->wal_feeder_addr)
+	if (_new->wal_feeder_addr && (*_new->wal_feeder_addr != '\0'))
 	{
+		//
+		// При запуске в нормальном режиме уже нельзя вернуться обратно в
+		// remote hot standby
+		//
+		if (rcvr_mode () == RCVR_MODE_NORMAL)
+		{
+			say_error ("%s: can't switch into remote hot standby from normal mode",
+					   __func__);
+			++errors;
+		}
+
+		//
+		// Проверяем валидность адреса
+		//
 		struct sockaddr_in faddr = {0};
 		if (atosin (_new->wal_feeder_addr, &faddr) < 0)
 		{
@@ -4931,8 +4272,13 @@ rcvr_config_reload (struct octopus_cfg* _old, struct octopus_cfg* _new)
 	rcvr_shards_translate_init (_new);
 
 	//
-	// Реакция на смену параметра для режима remote hot standby
+	// Реакция на смену мастера для режима remote hot standby. Смена мастера
+	// возможна только если в настоящий момент инстанс снят с режима local
+	// hot standby (или сразу запускался в режиме remote hot standby) и
+	// перешёл в режим remote hot standby в rcvr_dirs_lock_wait. Во всех
+	// остальных случаях ничего не делаем
 	//
+	if (g_rcvr_hot_standby.reader && ([g_rcvr_hot_standby.reader source] == SHARD_ROW_REMOTE))
 	{
 		//
 		// Буфера для хранения адресов
@@ -4952,101 +4298,70 @@ rcvr_config_reload (struct octopus_cfg* _old, struct octopus_cfg* _new)
 		//
 		// Если произошла смена значения параметра wal_feeder_addr, то
 		// пересоединяемся. Если оба адреса NULL, то адрес не изменился
-		// и сравнение не выполняем
+		// и сравнение не выполняем. Если new_wfa == NULL, то просто
+		// останавливаем загрузку
 		//
-		if ((!old_wfa && new_wfa) || (old_wfa && !new_wfa) || (old_wfa && new_wfa && (memcmp (old_wfa, new_wfa, sizeof (struct sockaddr_in)) != 0)))
+		// Переключение при !old_wfa и new_wfa невозможно
+		//
+		if ((old_wfa && !new_wfa) || (old_wfa && new_wfa && (memcmp (old_wfa, new_wfa, sizeof (struct sockaddr_in)) != 0)))
 		{
 			//
-			// Текущее состояние журнала чтения данных для того, чтобы
-			// корректно запросить данные с нового ведущего инстанса
+			// При переключении получаем текущее состояние загрузки
+			// и сбрасываем lsn, так как инстансы разные
 			//
-			// Журнал здесь уже запущен, так как при загрузке данных с
-			// другого инстанса мы их пишем локально
-			//
-			struct wlog_state state;
-
-			//
-			// Если ранее мы качали данные с другого инстанса, то останавливаем
-			// загрузку
-			//
-			if (old_wfa)
+			struct wlog_state* wstate = NULL;
+			if (new_wfa)
 			{
-				//
-				// Проверяем наличие режима remote hot standby
-				//
-				assert (g_hot_standby_reader && ([g_hot_standby_reader source] == SHARD_ROW_REMOTE));
-				assert (g_hot_standby_recovr);
-				assert (g_hot_standby);
-
-				//
-				// Останавливаем нить, которая выполняет загрузку данных
-				//
-				fiber_cancel (g_hot_standby);
-				assert (!g_hot_standby);
-
-				//
-				// Сохраняем текущее состояние журнала чтения данных
-				//
-				rcvr_wlog_state_init (g_hot_standby_reader, &state);
-
-				//
-				// Удаляем загрузчик
-				//
-				[g_hot_standby_reader release];
-				g_hot_standby_reader = nil;
-
-				//
-				// Удаляем обработчик загружаемых записей, если его не надо будет
-				// потом создавать заново
-				//
-				if (!new_wfa)
-				{
-					[g_hot_standby_recovr release];
-					g_hot_standby_recovr = nil;
-				}
+				wstate = palloc (fiber->pool, sizeof (*wstate));
+				memcpy (wstate, [g_rcvr_hot_standby.reader wstate], sizeof (*wstate));
+				wstate->lsn = 0;
 			}
+
+			//
+			// Останавливаем загрузку
+			//
+			rpool_free (&g_rcvr_hot_standby);
 
 			//
 			// Если надо будет качать данные с нового инстанса
 			//
 			if (new_wfa)
 			{
-				assert (!g_hot_standby_reader);
+				assert (!g_rcvr_hot_standby.reader);
+				assert (!g_rcvr_hot_standby.hot_standby);
 
 				//
-				// Если на данном инстансе ещё нет ни одного шарда, то
-				// запрашиваем загрузку с заданного инстанса начиная с
-				// самого свежего снапшота
+				// Подключаемся к новому инстансу
 				//
-				if (rcvr_wlog_state_scount (&state) == 0)
-					g_hot_standby_reader = [[XLogReaderRemote alloc] init_snap_with_lsn:0 ssn:0 scns:NULL peer:new_wfa ver:_new->wal_feeder_ver];
+				g_rcvr_hot_standby.reader = [[WLogReaderRemote alloc] init_with_peer:new_wfa ver:cfg.wal_feeder_ver];
 				//
-				// Если локально загрузился хотя бы один шард, то
-				// запрашиваем загрузку журнала начиная с заданных
-				// состояний всех загруженных шардов
+				// Запускаем загрузку с нового инстанса начиная с состояния
+				// от предыдущей загрузки
 				//
-				else
-					g_hot_standby_reader = [[XLogReaderRemote alloc] init_wlog_with_lsn:0 scns:state.scns peer:new_wfa ver:_new->wal_feeder_ver];
+				[g_rcvr_hot_standby.reader restart_with_wstate:wstate];
 
 				//
-				// Если необходимо, то создаём объект, который будет распределять
-				// получаемые данные по шардам. Он работает универсально вне зависимости
-				// от того с какой версии и для каких шардов качаем данные, поэтому
-				// лишний раз его не удаляем
+				// Запускаем нить загрузки данных
 				//
-				if (!g_hot_standby_recovr)
-					g_hot_standby_recovr = [[Recovery alloc] init];
-
-				//
-				// Запускаем наблюдение за данными с другого инстанса. Одновременно
-				// будут подгружены те данные с другого инстанса, которые в нём
-				// появились после заданного состояния шардов
-				//
-				fiber_create ("rcvr/hot_standby", rcvr_hot_standby, g_hot_standby_reader,
-							  g_hot_standby_recovr, 2*cfg.nop_hb_delay);
+				fiber_create ("rcvr/hot_standby", rpool_hot_standby, &g_rcvr_hot_standby);
+			}
+			//
+			// Если это переход в нормальный режим работы, то запускаем
+			// задачи поддержки нормального режима
+			//
+			else
+			{
+				rcvr_normal_support ();
 			}
 		}
 	}
+
+	//
+	// Перезагрузку конфигурации для пула загрузчиков вызываем строго здесь,
+	// так как он полностью остановит все загрузки, а последующий рестарт
+	// шардов их заново запустит, если необходимо
+	//
+	rpool_reload (_old, _new);
 
 	//
 	// В любом случае перезапускаем шарды, так как необходимо, чтобы они

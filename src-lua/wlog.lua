@@ -8,7 +8,7 @@ local tag_mask = 0x3fff
 local tag_code = setmetatable({
 	[ffi.C.snap_initial] = "snap_initial",
 	[ffi.C.snap_data] = "snap_data",
-	[ffi.C.wlog_data] = "wlog_data",
+	[ffi.C.xlog_data] = "xlog_data",
 	[ffi.C.snap_final] = "snap_final",
 	[ffi.C.wlog_cut] = "wlog_cut",
 	[ffi.C.run_crc] = "run_crc",
@@ -47,7 +47,7 @@ local function tag_type(tag)
 
 	local t = bit.band(tag, bit.bnot(tag_mask))
 	if t == 0x8000 then
-		return "wlog"
+		return "xlog"
 	elseif t == 0x4000 then
 		return "snap"
 	elseif t == 0xc000 then
@@ -63,7 +63,7 @@ tag = {
 	value = tag_value,
 	name = tag_name,
 	type = tag_type,
-	WLOG = 0x8000,
+	XLOG = 0x8000,
 	SNAP = 0x4000,
 	SYS = 0xc000,
 }

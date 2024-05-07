@@ -218,21 +218,12 @@ rbuf_getline (int _fd, struct tbuf* _rbuf)
 	char* endline;
 	while ((endline = memchr (_rbuf->ptr, '\n', tbuf_len (_rbuf))) == NULL)
 	{
-		@try
-		{
-			if (fiber_recv (_fd, _rbuf, 0) <= 0)
-				return NULL;
-		}
-		@catch (id _ex)
-		{
-			if (_ex)
-				say_sysinfo ("%s: fd:%i", __func__, _fd);
+		if (fiber_recv (_fd, _rbuf, 0) <= 0)
 			return NULL;
-		}
 
 		if ((tbuf_len (_rbuf) > 0) && (*(char*)(_rbuf->ptr) == 0x04)/*Ctrl-D*/)
 		{
-			say_debug ("%s, got Ctrl-D, closing connection", __func__);
+			say_debug ("%s: got Ctrl-D, closing connection", __func__);
 			return NULL;
 		}
 	}

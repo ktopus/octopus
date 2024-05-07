@@ -15,10 +15,9 @@ class Octopus < IProtoWithRetCode
 	##
 	# Коды запросов управления шардами
 	#
-	MSG_SHARD_ALTER       = 0xff02
-	MSG_SHARD_RT          = 0xff04
-	MSG_SHARD_CREATE      = 0xff05
-	MSG_SHARD_ALTER_FORCE = 0xff07
+	MSG_SHARD_ALTER          = 0xff02
+	MSG_SHARD_ALTER_FOLLOWER = 0xff07
+	MSG_SHARD_RT             = 0xff04
 
 	##
 	# Версия субпротокола управления шардами
@@ -93,9 +92,9 @@ class Octopus < IProtoWithRetCode
 		end
 
 		#
-		# Отправляем запрос о создании шарда на сервер
+		# Отправляем запрос о создании шарда
 		#
-		msg :code => MSG_SHARD_CREATE, :shard => shard, :raw => raw
+		msg :code => MSG_SHARD_ALTER, :shard => shard, :raw => raw
 
 		#
 		# Если запрос успешен, то возвращаем константу :success, иначе в
@@ -117,7 +116,7 @@ class Octopus < IProtoWithRetCode
 		raw = [SHARD_CTL_VERSION, SHARD_CMD_DELETE_SHARD].pack("CC")
 
 		#
-		# Отправляем запрос об удалении шарда на сервер
+		# Отправляем запрос об удалении шарда
 		#
 		msg :code => MSG_SHARD_ALTER, :shard => shard, :raw => raw
 
@@ -144,7 +143,7 @@ class Octopus < IProtoWithRetCode
 		raw << [peer.bytesize + 1, peer, 0].pack("Ca*C")
 
 		#
-		# Отправляем запрос о добавлении инстанса к шарду на сервер
+		# Отправляем запрос о добавлении инстанса к шарду
 		#
 		msg :code => MSG_SHARD_ALTER, :shard => shard, :raw => raw
 
@@ -171,7 +170,7 @@ class Octopus < IProtoWithRetCode
 		raw << [peer.bytesize + 1, peer, 0].pack("Ca*C")
 
 		#
-		# Отправляем запрос об удалении инстанса к шарду на сервер
+		# Отправляем запрос об удалении инстанса из шарда
 		#
 		msg :code => MSG_SHARD_ALTER, :shard => shard, :raw => raw
 
@@ -198,7 +197,7 @@ class Octopus < IProtoWithRetCode
 		raw << [peer.bytesize + 1, peer, 0].pack("Ca*C")
 
 		#
-		# Отправляем запрос о смене лидера к шарду на сервер
+		# Отправляем запрос о смене лидера шарда
 		#
 		msg :code => MSG_SHARD_ALTER, :shard => shard, :raw => raw
 
@@ -227,7 +226,7 @@ class Octopus < IProtoWithRetCode
 		raw = [SHARD_CTL_VERSION, SHARD_CMD_CHANGE_MODE, mode].pack("CCC")
 
 		#
-		# Отправляем запрос о смене режима синхронизации к шарду на сервер
+		# Отправляем запрос о смене режима синхронизации
 		#
 		msg :code => MSG_SHARD_ALTER, :shard => shard, :raw => raw
 
@@ -253,9 +252,9 @@ class Octopus < IProtoWithRetCode
 		raw = [SHARD_CTL_VERSION, SHARD_CMD_SET_LEADER_FORCE].pack("CC")
 
 		#
-		# Отправляем запрос о принудительной смене лидера шарда на сервер
+		# Отправляем запрос о принудительной смене лидера
 		#
-		msg :code => MSG_SHARD_ALTER_FORCE, :shard => shard, :raw => raw
+		msg :code => MSG_SHARD_ALTER_FOLLOWER, :shard => shard, :raw => raw
 
 		#
 		# Если запрос успешен, то возвращаем константу :success, иначе в
@@ -278,9 +277,9 @@ class Octopus < IProtoWithRetCode
 		raw = [SHARD_CTL_VERSION, SHARD_CMD_RESET].pack("CC")
 
 		#
-		# Отправляем запрос о принудительном удалении шарда на сервер
+		# Отправляем запрос о принудительном удалении шарда с инстанса
 		#
-		msg :code => MSG_SHARD_ALTER_FORCE, :shard => shard, :raw => raw
+		msg :code => MSG_SHARD_ALTER_FOLLOWER, :shard => shard, :raw => raw
 
 		#
 		# Если запрос успешен, то возвращаем константу :success, иначе в

@@ -34,18 +34,19 @@ run_crc_record (struct run_crc_log *_run_crc_log, struct run_crc_entry* _entry)
 {
 	assert (_run_crc_log && _entry);
 
-	say_debug ("%s: save run_crc[%"PRIu64"] = 0x%08x into history", __func__, _entry->ssn, _entry->value);
+	say_debug ("%s: save run_crc[%"PRIu64"] = 0x%08x into history",
+			   __func__, _entry->ssn, _entry->value);
 	_run_crc_log->hist[++(_run_crc_log->i)%nelem (_run_crc_log->hist)] = *_entry;
 }
 
-void
+bool
 run_crc_verify (struct run_crc_log* _run_crc_log, u64 _ssn, u32 _run_crc, u32 _run_crc_mod _unused_)
 {
 	assert (_run_crc_log);
 	assert (_ssn > 0);
 
 	//
-	// Ищем в истории контрольных сумм сумму, соответствующую данному @a scn
+	// Ищем в истории контрольных сумм сумму, соответствующую данному @a ssn
 	//
 	struct run_crc_entry* h = NULL;
 	for (unsigned i = _run_crc_log->i, j = 0; j < nelem (_run_crc_log->hist); ++j, --i)
@@ -59,12 +60,13 @@ run_crc_verify (struct run_crc_log* _run_crc_log, u64 _ssn, u32 _run_crc, u32 _r
 	}
 
 	//
-	// Если соотсветствующая запись не найдена, то проверка невозможна
+	// Если соотсветствующая запись не найдена, то проверка невозможна и
+	// считаем её пройденной успешно
 	//
 	if (!h)
 	{
-		say_warn ("%s: crc history too short CRC_SCN:%"PRIu64, __func__, _ssn);
-		return;
+		say_debug ("%s: crc history too short for ssn:%"PRIu64, __func__, _ssn);
+		return true;
 	}
 
 	//
@@ -84,6 +86,8 @@ run_crc_verify (struct run_crc_log* _run_crc_log, u64 _ssn, u32 _run_crc, u32 _r
 		say_error ("%s: run_crc[%"PRIu64"] saved:0x%08x computed:0x%08x", __func__, _ssn, h->value, _run_crc);
 	else
 		say_info ("%s: run_crc[%"PRIu64"] = 0x%08x is ok", __func__, h->ssn, h->value);
+
+	return (h->value == _run_crc);
 }
 
 void

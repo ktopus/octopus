@@ -15,6 +15,7 @@
 #include <iproto.h>
 
 #include <log_io.h>
+#include <log_io_slocker.h>
 
 @protocol WLog;
 
@@ -35,22 +36,27 @@ extern bool g_rcvr_force_storage_initialization;
  */
 /** @{*/
 /**
+ * @brief Инстанс ещё не инициализирован
+ */
+#define RCVR_MODE_INITIAL (0)
+/**
  * @brief Инстанс работает в обычном режиме
  */
-#define RCVR_MODE_NORMAL (0)
+#define RCVR_MODE_NORMAL (1)
 /**
  * @brief Инстанс работает в режиме полной реплики с подгрузкой данных из
  *        другого источника
  */
-#define RCVR_MODE_HOT_STANDBY (1)
+#define RCVR_MODE_HOT_STANDBY (2)
 /** @}*/
 
 /**
- * @brief @a lsn последней записи локального журнала
+ * @brief Состояние локального журнала
  *
- * В случае невозможности определить текущий @a lsn возвращается 0.
+ * В случае невозможности определить текущее состояние журнала возвращается
+ * NULL.
  */
-u64 rcvr_lsn ();
+const struct wlog_state* rcvr_wstate ();
 
 /**
  * @brief Трансляция идентификатора шарда
@@ -83,6 +89,11 @@ struct rwlock* rcvr_lock (u16 _sid);
 struct iproto_egress* rcvr_proxy (u16 _sid);
 
 /**
+ * @brief Время обновления данных о соединении с лидером
+ */
+ev_tstamp rcvr_proxy_alive (u16 _sid);
+
+/**
  * @brief Принудительное закрытие прокси соединения с лидером
  */
 void rcvr_proxy_close (u16 _sid);
@@ -100,6 +111,9 @@ void rcvr_shard_reset (u16 _sid);
  *
  * @return предыдущее значение отметки. Если @a _tm < 0, то установки нового
  *         значения не делается
+ *
+ * Данная установка не зависит от наличия шарда, поэтому может быть выполнена
+ * в том числе и после его удаления.
  */
 ev_tstamp rcvr_shard_faf (u16 _sid, ev_tstamp _tm);
 
@@ -108,6 +122,9 @@ ev_tstamp rcvr_shard_faf (u16 _sid, ev_tstamp _tm);
  *
  * @return предыдущее значение отметки. Если @a _tm < 0, то установки нового
  *         значения не делается
+ *
+ * Данная установка не зависит от наличия шарда, поэтому может быть выполнена
+ * в том числе и после его удаления.
  */
 ev_tstamp rcvr_shard_tm (u16 _sid, ev_tstamp _tm);
 
@@ -140,6 +157,16 @@ id<Shard> rcvr_shard_create (u16 _sid, u8 _type, const char* _module,
  * @brief Журнал для сохранения записей
  */
 id<WLog> rcvr_wlog ();
+
+/**
+ * @brief Создать заготовку шарда в памяти с регистрацией в глобальной таблице
+ */
+id<Shard> rcvr_shard_create_stub (u16 _sid, u8 _type);
+
+/**
+ * @brief Рассылка UDP-уведомления о конфигурации для заданного шарда
+ */
+void rcvr_notify_force (u16 _sid, u16 _msg);
 
 /**
  * @brief Запуск рассылки текущей конфигурации шардов с заданной задержкой

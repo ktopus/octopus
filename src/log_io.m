@@ -69,9 +69,9 @@ const i8 SHARD_STATE_INVALID = SHARD_STATE_INVALID_D;
 const i8 SHARD_STATE_INVALID_RUN_CRC = SHARD_STATE_INVALID_RUN_CRC_D;
 const i8 SHARD_STATE_INVALID_WLOG_MISMATCH = SHARD_STATE_INVALID_WLOG_MISMATCH_D;
 const i8 SHARD_STATE_LOCAL_SNAP = SHARD_STATE_LOCAL_SNAP_D;
-const i8 SHARD_STATE_LOCAL_WLOG = SHARD_STATE_LOCAL_WLOG_D;
+const i8 SHARD_STATE_LOCAL_XLOG = SHARD_STATE_LOCAL_XLOG_D;
 const i8 SHARD_STATE_REMOTE_SNAP = SHARD_STATE_REMOTE_SNAP_D;
-const i8 SHARD_STATE_REMOTE_WLOG = SHARD_STATE_REMOTE_WLOG_D;
+const i8 SHARD_STATE_REMOTE_XLOG = SHARD_STATE_REMOTE_XLOG_D;
 /** @}*/
 
 @implementation Unknown
@@ -88,12 +88,15 @@ init
 -(int)
 refs
 {
+	assert (m_rc > 0);
 	return m_rc;
 }
 
 -(id)
 retain
 {
+	assert (m_rc > 0);
+
 	++m_rc;
 
 	return self;
@@ -102,6 +105,8 @@ retain
 -(id)
 release
 {
+	assert (m_rc > 0);
+
 	if (--m_rc == 0)
 		return [self free];
 
@@ -369,15 +374,15 @@ xlog_tag_to_a (u16 _tag, char* _buf)
 	char* p = obuf;
 	switch (tag_type)
 	{
-		case TAG_SNAP:
+		case TAG_TYPE_SNAP:
 			p += sprintf (p, "snap/");
 			break;
 
-		case TAG_WLOG:
-			p += sprintf (p, "wlog/");
+		case TAG_TYPE_XLOG:
+			p += sprintf (p, "xlog/");
 			break;
 
-		case TAG_SYS:
+		case TAG_TYPE_SYS:
 			p += sprintf (p, "sys/");
 			break;
 
@@ -399,8 +404,8 @@ xlog_tag_to_a (u16 _tag, char* _buf)
 			strcat (p, "snap_data");
 			break;
 
-		case wlog_data:
-			strcat (p, "wlog_data");
+		case xlog_data:
+			strcat (p, "xlog_data");
 			break;
 
 		case snap_final:
@@ -462,6 +467,48 @@ xlog_tag_to_a (u16 _tag, char* _buf)
 	return obuf;
 }
 
+bool
+shard_state_invalid (i8 _state)
+{
+	//
+	// Для удобства добавления состояний делаем в виде switch/case
+	//
+	switch (_state)
+	{
+		case SHARD_STATE_INVALID_D:
+		case SHARD_STATE_INVALID_RUN_CRC_D:
+		case SHARD_STATE_INVALID_WLOG_MISMATCH_D:
+			return true;
+
+		default:
+			break;
+	}
+
+	return false;
+}
+
+bool
+shard_state_loading (i8 _state)
+{
+	//
+	// Для удобства добавления состояний делаем в виде switch/case
+	//
+	switch (_state)
+	{
+		case SHARD_STATE_INITIAL_D:
+		case SHARD_STATE_LOCAL_SNAP_D:
+		case SHARD_STATE_LOCAL_XLOG_D:
+		case SHARD_STATE_REMOTE_SNAP_D:
+		case SHARD_STATE_REMOTE_XLOG_D:
+			return true;
+
+		default:
+			break;
+	}
+
+	return false;
+}
+
 struct row_v14*
 row_dup (const struct row_v14* _row, struct palloc_pool* _pool)
 {
@@ -476,7 +523,7 @@ row_dup (const struct row_v14* _row, struct palloc_pool* _pool)
 struct row_v14*
 control_row (u16 _sid, u16 _tag, u32 _len, const void* _data, struct palloc_pool* _pool)
 {
-	assert ((_tag&TAG_TYPE_MASK) == TAG_SYS);
+	assert ((_tag&TAG_TYPE_MASK) == TAG_TYPE_SYS);
 	assert (_pool);
 
 	struct row_v14* r = p0alloc (_pool, sizeof (struct row_v14) + _len);
@@ -930,9 +977,6 @@ sop_swap_peers (struct ShardOp* _sop, int _i, int _j)
 bool
 sop_is_local_by_peers (u8 _count, const u8* _peers)
 {
-	if (_count == 0)
-		return false;
-
 	for (u8 i = 0; i < _count; ++i)
 	{
 		if (_peers[i] == cfg_hostname_id ())
@@ -1028,12 +1072,12 @@ shard_state_a (i8 _state)
 		return "INITIAL";
 	if (_state == SHARD_STATE_LOCAL_SNAP_D)
 		return "LOADING LOCAL SNAP";
-	if (_state == SHARD_STATE_LOCAL_WLOG_D)
-		return "LOADING LOCAL WLOG";
+	if (_state == SHARD_STATE_LOCAL_XLOG_D)
+		return "LOADING LOCAL XLOG";
 	if (_state == SHARD_STATE_REMOTE_SNAP_D)
 		return "LOADING REMOTE SNAP";
-	if (_state == SHARD_STATE_REMOTE_WLOG_D)
-		return "LOADING REMOTE WLOG";
+	if (_state == SHARD_STATE_REMOTE_XLOG_D)
+		return "LOADING REMOTE XLOG";
 	if (_state == SHARD_STATE_INVALID_RUN_CRC_D)
 		return "INVALID (RUN CRC)";
 	if (_state == SHARD_STATE_INVALID_WLOG_MISMATCH_D)
@@ -1122,7 +1166,7 @@ print_row (struct tbuf* _out, const struct row_v14* _row,
 	//
 	// Поля @a prev_term и @a term могут содержаться только в записях журнала
 	//
-	if (tag_type == TAG_WLOG)
+	if (tag_type == TAG_TYPE_XLOG)
 	{
 		switch (_row->tag)
 		{
@@ -1130,11 +1174,11 @@ print_row (struct tbuf* _out, const struct row_v14* _row,
 			// Записи, которые не содержат @a prev_term и @a term даже если
 			// сохранены в журнале
 			//
-			case shard_create|TAG_WLOG:
-			case shard_final|TAG_WLOG:
-			case snap_data|TAG_WLOG:
-			case shard_vote|TAG_WLOG:
-			case shard_commit|TAG_WLOG:
+			case shard_create|TAG_TYPE_XLOG:
+			case shard_final|TAG_TYPE_XLOG:
+			case snap_data|TAG_TYPE_XLOG:
+			case shard_vote|TAG_TYPE_XLOG:
+			case shard_commit|TAG_TYPE_XLOG:
 				break;
 
 			default:
@@ -1180,7 +1224,7 @@ print_row (struct tbuf* _out, const struct row_v14* _row,
 	// Управляющие записи в журналах встречаться не должны!!! Но всё же печатаем
 	// их для порядка, вдруг где-то ошибка и они встретятся
 	//
-	if (tag_type == TAG_SYS)
+	if (tag_type == TAG_TYPE_SYS)
 	{
 		tbuf_append_lit (_out, "aux:");
 		hexdump (_out, _row->tag, &row_data);
@@ -1192,7 +1236,7 @@ print_row (struct tbuf* _out, const struct row_v14* _row,
 	//
 	switch (_row->tag)
 	{
-		case snap_initial|TAG_SNAP:
+		case snap_initial|TAG_TYPE_SNAP:
 			if (tbuf_len (&row_data) == sizeof (u8))
 				tbuf_printf (_out, "ver:%"PRIu8, read_u8 (&row_data));
 			else
@@ -1200,7 +1244,7 @@ print_row (struct tbuf* _out, const struct row_v14* _row,
 
 			break;
 
-		case run_crc|TAG_WLOG:
+		case run_crc|TAG_TYPE_XLOG:
 			if (tbuf_len (&row_data) == (sizeof (u64) + 2*sizeof (u32)))
 			{
 				u64 ssn = read_u64 (&row_data);
@@ -1215,9 +1259,9 @@ print_row (struct tbuf* _out, const struct row_v14* _row,
 			}
 			break;
 
-		case shard_create|TAG_SNAP:
-		case shard_create|TAG_WLOG:
-		case shard_alter|TAG_WLOG:
+		case shard_create|TAG_TYPE_SNAP:
+		case shard_create|TAG_TYPE_XLOG:
+		case shard_alter|TAG_TYPE_XLOG:
 		{
 			struct ShardOp* sop = sop_validate (tbuf_len (&row_data), row_data.ptr);
 			if (!sop)
@@ -1290,7 +1334,7 @@ print_row (struct tbuf* _out, const struct row_v14* _row,
 			break;
 		}
 
-		case snap_data|TAG_WLOG:
+		case snap_data|TAG_TYPE_XLOG:
 			tbuf_append_lit (_out, "[");
 			if (_module && *_module && (*_module)->print_row)
 				(*_module)->print_row (_out, read_u16 (&row_data), &row_data);
@@ -1301,7 +1345,7 @@ print_row (struct tbuf* _out, const struct row_v14* _row,
 			tbuf_append_lit (_out, "]");
 			break;
 
-		case shard_vote|TAG_WLOG:
+		case shard_vote|TAG_TYPE_XLOG:
 		{
 			//
 			// При передаче параметров через ... порядок из вычисления не
@@ -1314,23 +1358,23 @@ print_row (struct tbuf* _out, const struct row_v14* _row,
 			break;
 		}
 
-		case shard_commit|TAG_WLOG:
+		case shard_commit|TAG_TYPE_XLOG:
 		{
 			u64 ssn = read_u64 (&row_data);
 			tbuf_printf (_out, "ssn:%"PRIu64, ssn);
 			break;
 		}
 
-		case snap_final|TAG_SNAP:
-		case shard_final|TAG_SNAP:
-		case shard_final|TAG_WLOG:
-		case nop|TAG_WLOG:
+		case snap_final|TAG_TYPE_SNAP:
+		case shard_final|TAG_TYPE_SNAP:
+		case shard_final|TAG_TYPE_XLOG:
+		case nop|TAG_TYPE_XLOG:
 			hexdump (_out, _row->tag, &row_data);
 			break;
 
 		//
-		// Тэги snap_data|TAG_SNAP, wlog_data, tlv и tag >= user_tag обрабатываются
-		// здесь, так как только модуль знает, что там находится
+		// Тэги snap_data|TAG_TYPE_SNAP, wlog_data, tlv и tag >= user_tag
+		// обрабатываются здесь, так как только модуль знает, что там находится
 		//
 		default:
 			if (_module && *_module && (*_module)->print_row)
@@ -1358,18 +1402,18 @@ read_log (const char* _filename, u16 _sid, const struct tnt_module* _default_mod
 	//
 	// Заголовок файла
 	//
-	u64 scns[MAX_SHARDS];
+	struct wlog_state* wstate = palloc (fiber->pool, sizeof (*wstate));
 
 	//
 	// Список модулей для обработки записей шардов
 	//
-	const struct tnt_module* modules[MAX_SHARDS] = {};
+	const struct tnt_module** modules = p0alloc (fiber->pool, sizeof (struct tnt_module*)*MAX_SHARDS);
 
 	//
 	// Открываем заданный журнал для чтения просто по имени в синхронном
 	// режиме и без ограничений на скорость обмена данными с диском
 	//
-	XLog* log = xlog_open_for_read (NULL, XLOG_MODE_SYNC, 0, _filename, scns);
+	XLog* log = xlog_open_for_read (NULL, XLOG_MODE_SYNC, 0, _filename, wstate);
 	if (!log)
 	{
 		say_syserror ("%s: unable open file:'%s'", __func__, _filename);
@@ -1382,8 +1426,8 @@ read_log (const char* _filename, u16 _sid, const struct tnt_module* _default_mod
 	fprintf (stdout, "HEADER BEGIN (lsn:%"PRIu64")\n", xlog_lsn (log));
 	for (u16 i = 0; i < MAX_SHARDS; ++i)
 	{
-		if ((scns[i] > 0) && ((_sid == SHARD_ID_UNDEFINED) || (i == _sid)))
-			fprintf (stdout, "shard:%"PRIu16" scn:%"PRIu64"\n", i, scns[i]);
+		if ((wstate->scn[i] > 0) && ((_sid == SHARD_ID_UNDEFINED) || (i == _sid)))
+			fprintf (stdout, "shard:%"PRIu16" scn:%"PRIu64"\n", i, wstate->scn[i]);
 	}
 	fprintf (stdout, "HEADER END\n\n");
 
@@ -1502,7 +1546,7 @@ read_log (const char* _filename, u16 _sid, const struct tnt_module* _default_mod
 	 * @name Реализация методов протокола RecoveryRow
 	 */
 	/** @{*/
-	-(const struct row_v14*) recover_row:(const struct row_v14*)_row source:(id<XLogReader>)_source;
+	-(const struct row_v14*) recover_row:(const struct row_v14*)_row source:(id<WLogReaderState>)_source;
 	/** @}*/
 @end
 
@@ -1519,7 +1563,7 @@ init_with_lsn:(u64)_lsn
 }
 
 -(const struct row_v14*)
-recover_row:(const struct row_v14*)_row source:(id<XLogReader>)_source
+recover_row:(const struct row_v14*)_row source:(id<WLogReaderState>)_source
 {
 	(void)_source;
 
@@ -1527,7 +1571,7 @@ recover_row:(const struct row_v14*)_row source:(id<XLogReader>)_source
 	// При выходе за заданное ограничение при чтении журнала останавливаем
 	// загрузку
 	//
-	if ((m_lsn < _row->lsn) && ((_row->tag&TAG_TYPE_MASK) == TAG_WLOG))
+	if ((m_lsn < _row->lsn) && ((_row->tag&TAG_TYPE_MASK) == TAG_TYPE_XLOG))
 		return NULL;
 
 	//
@@ -1544,21 +1588,21 @@ recover_row:(const struct row_v14*)_row source:(id<XLogReader>)_source
 int
 read_log_to_lsn (u64 _lsn, u16 _sid)
 {
-	u64* scns = NULL;
+	struct wlog_state wstate;
+	memset (&wstate, 0, sizeof (wstate));
 	if (_sid < MAX_SHARDS)
 	{
-		scns = palloc (fiber->pool, sizeof (u64)*MAX_SHARDS);
-		memset (scns, UINT8_MAX, sizeof (u64)*MAX_SHARDS);
-		scns[_sid] = 0;
+		memset (wstate.scn, UINT8_MAX, sizeof (wstate.scn));
+		wstate.scn[_sid] = 0;
 	}
+	WLogReaderLocal* reader = [[WLogReaderLocal alloc] init];
+	[reader restart_with_wstate:&wstate];
 
-	XLogReaderLocal* reader  = [[XLogReaderLocal alloc] init_snap_with_lsn:_lsn ssn:0 scns:scns];
-	WLogPrint*       printer = [[WLogPrint alloc] init_with_lsn:_lsn];
-
+	WLogPrint* printer = [[WLogPrint alloc] init_with_lsn:_lsn];
 	[reader load:printer timeout:0];
 	if ([reader state] == 0)
 		say_info ("%s: lsn:%"PRIu64" not reached", __func__, _lsn);
-	else if (([reader state]&XLOG_READER_STATE_ABORT) != 0)
+	else if (([reader state]&WLOG_READER_STATE_ABORT) != 0)
 		say_info ("%s: lsn:%"PRIu64" reached", __func__, _lsn);
 	else
 		say_error ("%s: unable to load records up to lsn:%"PRIu64, __func__, _lsn);

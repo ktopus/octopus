@@ -1,6 +1,6 @@
 /**
  * @file
- * @brief Реализация протокола <XLogReader> для локальной и удалённой загрузки
+ * @brief Реализация протокола <WLogReader> для локальной и удалённой загрузки
  *        снапшотов и журналов
  * @author Sergey N. Yatskevich <syatskevich@gmail.com>
  *
@@ -21,120 +21,189 @@
 
 #include "log_io_reader.h"
 
-@implementation XLogReader
-/**
- * @brief Функция трека загружаемых записей
- */
-static void
-reader_set (XLogReader* _self, u64 _lsn, u64 _scn, u64 _ssn, u16 _tag, u16 _sid)
+@implementation WLogReader
+static inline u64
+reader_lsn (const WLogReader* _self)
 {
 	assert (_self);
-	assert ((_sid < MAX_SHARDS) || (_sid == SHARD_ID_UNDEFINED));
 
-	_self->m_lsn = _lsn;
-	_self->m_ssn = _ssn;
-	_self->m_tag = _tag;
-
-	//
-	// Для того, чтобы можно было использовать данный массив и для трека
-	// записей и для фильтрации блокируем "откаты" @a scn в данном массиве
-	//
-	if ((_sid < MAX_SHARDS) && (_self->m_scns[_sid] < _scn))
-		_self->m_scns[_sid] = _scn;
+	return _self->m_wstate.lsn;
 }
 
 /**
- * @brief Задание параметров фильтрации записей
+ * @brief Текущий @a scn заданного шарда
  */
-static void
-reader_fp_set (XLogReader* _self, u64 _lsn, u64 _ssn)
-{
-	assert (_self);
-
-	_self->m_fp_lsn = _lsn;
-	_self->m_fp_ssn = _ssn;
-}
-
 static inline u64
-reader_lsn (XLogReader* _self)
-{
-	assert (_self);
-
-	return _self->m_lsn;
-}
-
-static inline u64
-reader_scn (XLogReader* _self, u16 _sid)
+reader_scn (const WLogReader* _self, u16 _sid)
 {
 	assert (_self);
 	assert (_sid < MAX_SHARDS);
 
-	return _self->m_scns[_sid];
-}
-
-static inline u64
-reader_ssn (XLogReader* _self)
-{
-	assert (_self);
-
-	return _self->m_ssn;
-}
-
-static inline u16
-reader_tag (XLogReader* _self)
-{
-	assert (_self);
-
-	return _self->m_tag;
-}
-
-static inline u64
-reader_fp_lsn (XLogReader* _self)
-{
-	assert (_self);
-
-	return _self->m_fp_lsn;
-}
-
-static inline u64
-reader_fp_ssn (XLogReader* _self)
-{
-	assert (_self);
-
-	return _self->m_fp_ssn;
+	return _self->m_wstate.scn[_sid];
 }
 
 /**
- * @brief Общее число шардов, для которых НЕ установлен фильтр по шарду
+ * @brief Полный доступ к внутреннему состоянию загрузчика на чтение и на
+ *        запись
  */
-static u16
-reader_nfp_sids (XLogReader* _self)
+static inline const struct wlog_state*
+reader_wstate_const (const WLogReader* _self)
 {
-	u16 count = 0;
+	assert (_self);
 
+	return &_self->m_wstate;
+}
+
+/**
+ * @brief Полный доступ к внутреннему состоянию загрузчика на чтение и на
+ *        запись
+ */
+static inline struct wlog_state*
+reader_wstate (WLogReader* _self)
+{
+	assert (_self);
+
+	return &_self->m_wstate;
+}
+
+/**
+ * @brief Режимы сравнения scn шардов для перезапуска чтения журнала
+ */
+typedef enum WRCheck
+{
+	WRCHECK_LESS     = 0,
+	WRCHECK_NOTEQUAL = 1
+} WRCheck;
+
+/**
+ * @brief Нужно ли рестартовать чтение журнала для нового состояния шарда
+ */
+static inline bool
+reader_restart_if_scn (const WLogReader* _self, u16 _sid, u64 _scn, WRCheck _c)
+{
+	assert (_self);
+	assert (_sid < MAX_SHARDS);
+
+	if (_c == WRCHECK_LESS)
+		return _scn < reader_scn (_self, _sid);
+	return _scn == reader_scn (_self, _sid);
+}
+
+/**
+ * @brief Нужно ли перезапускать чтение журнала для нового состояния шардов
+ */
+static bool
+reader_restart_if (const WLogReader* _self, const struct wlog_state* _wstate, WRCheck _c)
+{
+	assert (_self);
+	assert (_wstate);
+
+	//
+	// Если текущее положение журнала не определено, то в любом случае надо
+	// запуститься, чтобы начать его читать
+	//
+	if (_self->m_wstate.lsn == 0)
+		return true;
+
+	//
+	// Иначе рестарт будет необходим только если один из шардов сдвинет
+	// своё состояние назад до уже ранее прочитанной позиции
+	//
 	for (u16 i = 0; i < MAX_SHARDS; ++i)
 	{
-		if (reader_scn (_self, i) < UINT64_MAX)
-			++count;
+		if (reader_restart_if_scn (_self, i, _wstate->scn[i], _c))
+			return true;
 	}
 
-	return count;
+	//
+	// Во всех остальных случаях можно продолжать читать журнал с
+	// текущей позиции. Когда-нибудь дойдём и до заданной или (для
+	// фильтра) этот шард вообще не нужен
+	//
+	return false;
 }
 
 /**
- * @brief Следующий идентификатор шарда, для которого НЕ установлен фильтр
+ * @brief Установить @a scn для заданного шарда с возвратом предыдущего
+ *        значения
+ *
+ * Реализуем в виде отдельной функции, чтобы можно было вызывать без
+ * виртуализации.
+ */
+static u64
+reader_scn_set (WLogReader* _self, u16 _sid, u64 _scn)
+{
+	assert (_sid < MAX_SHARDS);
+
+	u64 scn = reader_scn (_self, _sid);
+
+	//
+	// Пересчитываем кэш если установлено новое значение состояния
+	// шарда и изменилась фильтрация (если просто изменилось значение,
+	// то количество незафильтрованных шардов не поменялось)
+	//
+	if ((scn != _scn) && ((scn == UINT64_MAX) || (_scn == UINT64_MAX)))
+		_self->m_scount_cache = UINT16_MAX;
+
+	_self->m_wstate.scn[_sid] = _scn;
+	return scn;
+}
+
+/**
+ * @brief Общее число загружаемых шардов
+ *
+ * В идеале здесь бы тоже поставить const для @a _self, но
+ * в Objective-C нет mutable переменных объекта как в C++.
+ */
+static u16
+reader_scount (WLogReader* _self)
+{
+	assert (_self);
+
+	if (_self->m_scount_cache > MAX_SHARDS)
+	{
+		_self->m_scount_cache = 0;
+		for (u16 i = 0; i < MAX_SHARDS; ++i)
+		{
+			if (reader_scn (_self, i) < UINT64_MAX)
+				++_self->m_scount_cache;
+		}
+	}
+
+	return _self->m_scount_cache;
+}
+
+/**
+ * @brief Общее число шардов с неопределённым состоянием
+ */
+static u16
+reader_zcount (const WLogReader* _self)
+{
+	u16 zcount = 0;
+	for (u16 i = 0; i < MAX_SHARDS; ++i)
+	{
+		if (reader_scn (_self, i) == 0)
+			++zcount;
+	}
+
+	return zcount;
+}
+
+/**
+ * @brief Следующий идентификатор загружаемого шарда
  *
  * Для поиска первого идентификатора следует установить @a _sid равным
  * @a SHARD_ID_UNDEFINED. Для всех последующих --- значение последнего
- * из ранее найденных шардов, для которого не установлен фильтр.
+ * из ранее найденных шардов.
  */
 static u16
-reader_nfp_sid (XLogReader* _self, u16 _sid)
+reader_nsid (const WLogReader* _self, u16 _sid)
 {
 	assert (_self);
+	assert ((_sid == SHARD_ID_UNDEFINED) || (_sid < MAX_SHARDS));
 
 	if (_sid < MAX_SHARDS)
-		_sid += 1;
+		++_sid;
 	else
 		_sid = 0;
 
@@ -148,33 +217,10 @@ reader_nfp_sid (XLogReader* _self, u16 _sid)
 }
 
 /**
- * @brief Текущий список @a scn шардов
- */
-static inline u64*
-reader_scns (XLogReader* _self)
-{
-	assert (_self);
-
-	return _self->m_scns;
-}
-
-/**
- * @brief Скопировать текущие значения @a scn шардов в заданный массив
- */
-static inline void
-reader_scns_copy (XLogReader* _self, u64* _scns)
-{
-	assert (_self);
-	assert (_scns);
-
-	memcpy (_scns, _self->m_scns, sizeof (_self->m_scns));
-}
-
-/**
  * @brief Текущее состояние загрузчика
  */
 static inline u16
-reader_state (XLogReader* _self)
+reader_state (const WLogReader* _self)
 {
 	assert (_self);
 
@@ -182,10 +228,10 @@ reader_state (XLogReader* _self)
 }
 
 /**
- * @brief Установить новое состояние загрузчика
+ * @brief Установить новое состояние загрузчика с возвратом предыдущего
  */
 static inline u16
-reader_state_set (XLogReader* _self, u16 _state)
+reader_state_set (WLogReader* _self, u16 _state)
 {
 	assert (_self);
 
@@ -195,10 +241,11 @@ reader_state_set (XLogReader* _self, u16 _state)
 }
 
 /**
- * @brief Добавить заданный набор флагов к состоянию загрузчика
+ * @brief Добавить заданный набор флагов к состоянию загрузчика с возвратом
+ *        предыдущего
  */
 static inline u16
-reader_state_add (XLogReader* _self, u16 _add)
+reader_state_add (WLogReader* _self, u16 _add)
 {
 	assert (_self);
 
@@ -208,10 +255,125 @@ reader_state_add (XLogReader* _self, u16 _add)
 }
 
 /**
+ * @brief Проверка необходимости обработки записи и трек чтения журнала
+ */
+static bool
+reader_process_if (WLogReader* _self, const struct row_v14* _row)
+{
+	assert (_self);
+	assert (_row);
+
+	bool process = true;
+
+	u16 tag_type = (_row->tag&TAG_TYPE_MASK);
+	if (tag_type != TAG_TYPE_SYS)
+	{
+		//
+		// Запоминаем параметры последней загруженной записи
+		//
+		// @a scn здесь не поменяется, если он был больше или равен @a scn
+		// записи
+		//
+		// А вот @a lsn здесь может откатиться назад при переключении между
+		// снапшотом и журналом
+		//
+		// Но при этом фильтрацию по @a scn нужно делать до установки
+		// параметров новой записи, так как этот фильтр завязан на сравнении
+		// последнего достигнутого @a scn на предыдущих шагах до перехода
+		// к новой записи
+		//
+		// Фильтруем записи шарда по @a scn если шард записи определён
+		//
+		if (_row->shard_id != SHARD_ID_UNDEFINED)
+		{
+			//
+			// Для снапшота
+			//
+			if (tag_type == TAG_TYPE_SNAP)
+			{
+				//
+				// Грузим данные для шардов либо с начальным нулевым @a scn,
+				// либо с равным. Таким образом при перезагрузке снапшота
+				// возможна повторная обработка ранее обработанных записей,
+				// но код log_io_raft с этим должен справиться и обрабатывать
+				// только новые для него записи
+				//
+				if ((reader_scn (_self, _row->shard_id) != 0) && (_row->scn != reader_scn (_self, _row->shard_id)))
+					process = false;
+			}
+			//
+			// Для лога
+			//
+			else
+			{
+				//
+				// Для самоподтверждаемых записей
+				//
+				if (_row->scn == _row->ssn)
+				{
+					//
+					// Фильтруем все записи до текущего @a scn включительно
+					// исключая любые повторы
+					//
+					if (_row->scn <= reader_scn (_self, _row->shard_id))
+						process = false;
+				}
+				//
+				// Для несамоподтверждаемых записей
+				//
+				else
+				{
+					//
+					// Повторно пропускаем записи с тем же @a scn фильтруя
+					// только те, которые меньше. Код log_io_raft сам разберётся
+					// в отсечке повторно пришедшего
+					//
+					if (_row->scn < reader_scn (_self, _row->shard_id))
+						process = false;
+				}
+			}
+
+			//
+			// Состояние журнала по щардам меняем только в большую сторону
+			//
+			if (_self->m_wstate.scn[_row->shard_id] < _row->scn)
+				_self->m_wstate.scn[_row->shard_id] = _row->scn;
+		}
+
+		//
+		// @a lsn учитываем для всех записей журнала, так мы можем
+		// прыгать по журналу вперёд/назад
+		//
+		_self->m_wstate.lsn = _row->lsn;
+	}
+
+	return process;
+}
+
+/**
+ * @brief Проверить не прервана ли нить загрузки и если да, то установить флаг
+ *        XLOG_REARED_STATE_ABORT, а если нет, то установить заданный флаг
+ */
+static bool
+reader_is_done (WLogReader* _self, u16 _state)
+{
+	assert (_self);
+
+	bool is_done = fiber_is_done (fiber);
+
+	if (is_done)
+		reader_state_add (_self, WLOG_READER_STATE_ABORT);
+	else
+		reader_state_add (_self, _state);
+
+	return is_done;
+}
+
+/**
  * @brief Начало загрузки данных
  */
 static void
-reader_load_begin (XLogReader* _self)
+reader_load_begin (WLogReader* _self)
 {
 	assert (_self);
 
@@ -227,8 +389,8 @@ reader_load_begin (XLogReader* _self)
 	reader_state_set (_self, 0);
 
 	//
-	// Вызываем специфичную для загрузчика настройку начала чтения
-	// данных
+	// Вызываем специфичную для загрузчика настройку перед началом
+	// загрузки данных
 	//
 	[_self load_begin];
 }
@@ -240,13 +402,12 @@ reader_load_begin (XLogReader* _self)
  * к нему не должно быть обращений.
  */
 static void
-reader_load_done (XLogReader* _self)
+reader_load_done (WLogReader* _self)
 {
 	assert (_self);
 
 	//
-	// Вызываем специфичную для загрузчика очистку ресурсов, захваченных
-	// при чтении данных
+	// Вызываем специфичную для загрузчика очистку использованных ресурсов
 	//
 	[_self load_done];
 
@@ -257,16 +418,17 @@ reader_load_done (XLogReader* _self)
 }
 
 /**
- * @brief Универсальная реализация функции local/remote load:timeout:
+ * @brief Универсальная реализация функции load:timeout:
  *
- * @return @a lsn последней загруженной и обработанной записи. Если ошибка,
- *         таймаут или нас явно прервали, то 0
+ * @return true, если в процессе загрузки получена записи wlog_cut|TAG_SYS
+ *         и false во всех остальных случаях (расшифровка делается с помощью
+ *         анализа флагов состояния загрузчика)
  *
  * Данная функция может применяться к одному и тому же @a _reader любое число
- * раз, так как @a _reader помнит своё состояние.
+ * раз, так как он помнит своё состояние.
  */
 static bool
-reader_load (XLogReader* _self, id<RecoverRow> _recovr, ev_tstamp _timeout)
+reader_load (WLogReader* _self, id<RecoverRow> _recovr, ev_tstamp _timeout)
 {
 	assert (_self);
 	assert (_recovr);
@@ -276,10 +438,11 @@ reader_load (XLogReader* _self, id<RecoverRow> _recovr, ev_tstamp _timeout)
 	// Если при инициализации/работе загрузчика возникла неустранимая
 	// ошибка, то ничего не делаем, просто выходим
 	//
-	if (reader_state (_self)&XLOG_READER_STATE_FAIL)
+	if (reader_state (_self)&WLOG_READER_STATE_FAIL)
 	{
 		say_error ("%s: %s reader is not ready (state:%"PRIu16")", __func__,
-				   ([_self source] == SHARD_ROW_LOCAL) ? "local" : "remote", reader_state (_self));
+				   ([_self source] == SHARD_ROW_LOCAL) ? "local" : "remote",
+				   reader_state (_self));
 		return false;
 	}
 
@@ -299,17 +462,13 @@ reader_load (XLogReader* _self, id<RecoverRow> _recovr, ev_tstamp _timeout)
 	reader_load_begin (_self);
 
 	//
-	// Пока не получена запись с тэгом wlog_cut|TAG_SYS
+	// Начинаем циклы загрузки/обработки записей
 	//
-	// Здесь нельзя держать указатель на запись, так как она может быть
-	// удалена при чистке памяти
-	//
-	const struct row_v14* row = NULL;
-	while (!row || (row->tag != (wlog_cut|TAG_SYS)))
+	while (reader_scount (_self) > 0)
 	{
 		//
-		// Каждый раз проверяем статус, так как он мог измениться в
-		// процессе загрузки и обработки записей
+		// Каждый раз проверяем статус, так как он мог измениться в процессе
+		// загрузки и обработки записей
 		//
 		if (reader_state (_self) != 0)
 		{
@@ -333,12 +492,12 @@ reader_load (XLogReader* _self, id<RecoverRow> _recovr, ev_tstamp _timeout)
 		//
 		// Пока загрузчик находится в рабочем состоянии
 		//
-		while (reader_state (_self) == 0)
+		while ((reader_state (_self) == 0) && (reader_scount (_self) > 0))
 		{
 			//
 			// Очередная запись
 			//
-			row = [_self fetch];
+			const struct row_v14* row = [_self fetch];
 
 			//
 			// Если записей больше нет, то можно чистить память или прерывать
@@ -353,14 +512,15 @@ reader_load (XLogReader* _self, id<RecoverRow> _recovr, ev_tstamp _timeout)
 					fiber_gc ();
 
 				//
-				// Если не смогли за заданное время отправить на recovery ни
-				// одной записи, то прерываемся по спец.таймауту
+				// Если не смогли за заданное время отправить на recovery
+				// больше ни одной записи, то прерываемся по таймауту
+				// отсутствия данных
 				//
 				if (_timeout > BACKEND_MINTIME)
 				{
 					if ((recovt + _timeout) < ev_now ())
 					{
-						reader_state_add (_self, XLOG_READER_STATE_NDTIMEOUT);
+						reader_state_add (_self, WLOG_READER_STATE_NDTIMEOUT);
 						reader_load_done (_self);
 						return false;
 					}
@@ -380,146 +540,82 @@ reader_load (XLogReader* _self, id<RecoverRow> _recovr, ev_tstamp _timeout)
 				say_info ("%.1fM rows loaded", (double)row_count/(1*1024*1024));
 
 			//
-			// Если пришло сообщение, что записей пока больше нет, то прерываем
-			// загрузку. На обработку в @a _recovr эту запись не отправляем, так
-			// как это может привести к финализации состояния шарда
+			// Если пришло сообщение, что записей в журнале пока больше нет,
+			// то прерываем загрузку. На обработку в @a _recovr эту запись
+			// не отправляем. За это отвечает код, который вызвал данную
+			// функцию
 			//
-			// Трэчить записи TAG_SYS не нужно, они идут помимо счётчиков
-			//
-			// @warning Сам XLogReader при загрузке не рассылает сообщения
+			// @warning Сам WLogReader при загрузке не рассылает сообщения
 			//          wlog_cut|TAG_SYS подключённому к нему @a _recovery, а просто
 			//          завершает загрузку с возвратом true или false, что даёт
 			//          возможность тому, кто запустил загрузку, отличить ошибку
 			//          загрузки от завершения по wlog_cut|TAG_SYS и реализовать
 			//          собственную стратегию рассылки управляющих сообщений
 			//
-			if (row->tag == (wlog_cut|TAG_SYS))
-				break;
+			if (row->tag == (wlog_cut|TAG_TYPE_SYS))
+			{
+				reader_load_done (_self);
+				return true;
+			}
 
 			//
-			// Если пришёл keepalive, то его просто пропускаем. Трэчить записи
-			// TAG_SYS не нужно, они идут помимо счётчиков
+			// Если пришёл keepalive, то его пропускаем. Он нужен только для
+			// того, чтобы не вылететь по таймауту при ожидании данных от
+			// фидера. А данных от фидера может не быть хотя бы из-за фильтрации
+			// и данная запись позволяет различить две ситуации -- отсутствие
+			// данных и потерю связи
 			//
-			// Это может быть очень полезно в случае, если из-за каких-то проблем
-			// с диском feeder никак не может прочитать локальные записи, однако
-			// он может при этом отправлять keepalive, чтобы данный процесс не
-			// завершал ожидание при наличии устойчивой связи. Пусть feeder
-			// решает, когда ждать уже больше никак нельзя
-			//
-			if (row->tag == (nop|TAG_SYS))
+			if (row->tag == (nop|TAG_TYPE_SYS))
 				continue;
 
 			//
-			// Тип тэга
+			// Трек чтения журнала и проверка на необходимость дальнейшей
+			// обработки записи
 			//
-			u16 tag_type = row->tag&TAG_TYPE_MASK;
-			//
-			// Здесь должны остаться только записи из снапшота/журнала
-			//
-			assert (tag_type != TAG_SYS);
-
-			//
-			// Запоминаем параметры последней загруженной записи. Это нужно
-			// сделать до фильтрации и обработки, так как нам нужен трек
-			// загрузки всех записей снапшота/журнала без учёта фильтра и
-			// результата обработки, чтобы корректно переключаться между
-			// снапшотом и файлами журнала
-			//
-			// @a scn здесь не поменяется, если он был больше или равен @a scn
-			// записи, а если поменяется, то нам это и нужно, чтобы корректно
-			// переключиться со снапшота на журнал, так что меняем смело
-			//
-			// А вот @a lsn здесь может откатиться назад при переключении между
-			// снапшотом и журналом
-			//
-			reader_set (_self, row->lsn, row->scn, row->ssn, row->tag, row->shard_id);
-
-			//
-			// Для снапшота фильтруем по @ ssn, так как @a lsn у них одинаков,
-			// а @a ssn монотонно увеличивается, то это отсечёт ровно нужные
-			// нам записи
-			//
-			// Записей с @a row->ssn == 0 быть не должно, так что если фильтр
-			// сброшен, то он будет пропускать все записи
-			//
-			if ((tag_type == TAG_SNAP) && (row->ssn <= reader_fp_ssn (_self)))
+			if (!reader_process_if (_self, row))
 				continue;
 
 			//
-			// Для журнала фильтруем записи по заданному @a lsn, чтобы
-			// промотать журнал до нужной записи не передавая записи не
-			// подходящие записи на обработку. Поскольку трек записей по
-			// @a lsn отделён от фильтра, то даже в случае фильтрации записей
-			// переключение между файлами журнала будет работать корректно
+			// nop|TAG_XLOG генерируется только для принудительного увеличения
+			// @a lsn журнала, больше она ни для чего не нужна, пропускаем
 			//
-			// Для снапшота этот код использовать нельзя, так как там у всех
-			// записей @a lsn равны и этот код выкинет все записи снапшота,
-			// кроме первой
-			//
-			// Записей с row->lsn == 0 в снапшоте и журнале быть не должно,
-			// так что если фильтр сброшен, то он будет пропускать все записи
-			//
-			if ((tag_type == TAG_WLOG) && (row->lsn <= reader_fp_lsn (_self)))
-				continue;
-
-			//
-			// Фильтруем записи шарда по @a scn
-			//
-			// Поскольку при переключении со снапшота на файл журнала может
-			// произойти откат @a scn, то мы такие записи должны пропустить.
-			// То же самое по записям снапшота, если задан их пропуск по
-			// @a scn. То же самое, если фильтрация записей задана с помощью
-			// установки @a scn шарда в @a UINT64_MAX
-			//
-			if ((row->shard_id != SHARD_ID_UNDEFINED) && (row->scn < reader_scn (_self, row->shard_id)))
-				continue;
-
-			//
-			// Если это запись nop|TAG_WLOG не относящаяся ни к одному шарду, то
-			// её молча пропускаем
-			//
-			if ((row->tag == (nop|TAG_WLOG)) && (row->shard_id == SHARD_ID_UNDEFINED))
+			if ((row->tag == (nop|TAG_TYPE_XLOG)) && (row->shard_id == SHARD_ID_UNDEFINED))
 				continue;
 
 			//
 			// Передаём запись для обработки с проверкой результата
+			//
 			if (![_recovr recover_row:row source:_self])
 			{
-				reader_state_add (_self, XLOG_READER_STATE_ABORT);
+				reader_state_add (_self, WLOG_READER_STATE_ABORT);
 				reader_load_done (_self);
 				return false;
 			}
 
 			//
-			// Запись отправили на recovery, обновляем время
+			// Запись отправили на обработку, обновляем время
 			//
 			recovt = ev_now ();
 		}
 	}
 
 	//
-	// Завершился очередной блок данных
+	// Если загрузка не нужна, то считаем это как если бы
+	// пришла запись wlog_cut|TAG_SYS
 	//
 	reader_load_done (_self);
 	return true;
 }
 
--(XLogReader*)
+-(WLogReader*)
 init
 {
 	[super init];
 
-	m_lsn = 0;
-	m_ssn = 0;
-	m_tag = TAG_INVALID;
-
-	memset (m_scns, 0, sizeof (m_scns));
-
-	m_fp_lsn = 0;
-	m_fp_ssn = 0;
-
-	m_state = 0;
-
+	//
+	// Изначально кэш не посчитан
+	//
+	m_scount_cache = UINT16_MAX;
 	return self;
 }
 
@@ -527,6 +623,31 @@ init
 free
 {
 	return [super free];
+}
+
+-(WLogReader*)
+restart_with_wstate:(const struct wlog_state*) _wstate
+{
+	//
+	// Если состояние не задано, то ничего не меняем
+	//
+	if (_wstate)
+	{
+		//
+		// Здесь просто копируем новое состояние шардов
+		//
+		// lsn не копируем, его переключение и проверка это зона
+		// ответственности классов, обеспечивающих чтение данных
+		//
+		memcpy (m_wstate.scn, _wstate->scn, sizeof (m_wstate.scn));
+
+		//
+		// Сбрасываем кэш, чтобы заново просчитать число загружаемых шардов
+		//
+		m_scount_cache = UINT16_MAX;
+	}
+
+	return self;
 }
 
 -(void)
@@ -553,43 +674,39 @@ fetch
 	return NULL;
 }
 
--(int)
+-(u8)
 source
 {
 	panic ("must be reimplemented in subclass");
 	return -1;
 }
 
+-(const struct wlog_state*)
+wstate
+{
+	return 	&m_wstate;
+}
+
+-(u16)
+scount
+{
+	return reader_scount (self);
+}
+
+-(u64)
+set:(u16)_sid scn:(u64)_scn
+{
+	(void)_sid;
+	(void)_scn;
+
+	panic ("%s: can't be called", __func__);
+	return 0;
+}
+
 -(u16)
 state
 {
 	return reader_state (self);
-}
-
--(u16)
-stateAdd:(u16)_f
-{
-	return reader_state_add (self, _f);
-}
-
--(u64)
-wstate:(struct wlog_state*)_wstate
-{
-	if (!_wstate)
-		return reader_lsn (self);
-
-	_wstate->lsn = reader_lsn (self);
-	reader_scns_copy (self, _wstate->scns);
-	return _wstate->lsn;
-}
-
--(u64)
-scn:(u16)_sid
-{
-	assert (_sid < MAX_SHARDS);
-	assert (reader_scn (self, _sid) < UINT64_MAX);
-
-	return reader_scn (self, _sid);
 }
 
 -(bool)
@@ -599,12 +716,12 @@ load:(id<RecoverRow>)_recovr timeout:(ev_tstamp)_timeout
 }
 @end
 
-@implementation XLogReaderLocal
+@implementation WLogReaderLocal
 /**
  * @brief Закрыть @a m_xlog и сбросить соответствующую переменную
  */
 static inline void
-reader_local_xlog_close (XLogReaderLocal* _self)
+reader_local_xlog_close (WLogReaderLocal* _self)
 {
 	assert (_self);
 
@@ -617,43 +734,55 @@ reader_local_xlog_close (XLogReaderLocal* _self)
  *        снапшоте/журнале
  */
 static void
-reader_local_gap (XLogReaderLocal* _self, struct row_v14* _row)
+reader_local_gap (WLogReaderLocal* _self, struct row_v14* _row)
 {
-	if (_row && cfg.panic_on_lsn_gap)
+	if (cfg.panic_on_lsn_gap && _self->m_xlog && _row)
 	{
 		u16 tag_type = _row->tag&TAG_TYPE_MASK;
-		u64 lsn      = reader_lsn (_self);
-
-		if (lsn > 0)
+		if (tag_type != TAG_TYPE_SYS)
 		{
+			u64 lsn = reader_lsn (_self);
+
 			//
 			// Сначала проверяем журнал, так как таких записей в течении работы
 			// программы больше
 			//
-			if (tag_type == TAG_WLOG)
+			if (xlog_type (_self->m_xlog) == TAG_TYPE_XLOG)
 			{
 				//
-				// Проверяем @a lsn только для последовательности записей в журнале.
-				// При переходе со снапшота на журнал @a lsn может иметь "откат"
+				// Проверяем соответствие тэга файлу
 				//
-				if (((reader_tag (_self)&TAG_TYPE_MASK) == TAG_WLOG) && (_row->lsn > (lsn + 1)))
-					panic ("%s: wlog gap in lsn found %"PRIu64" -> %"PRIu64, __func__, lsn, _row->lsn);
+				if (tag_type != TAG_TYPE_XLOG)
+					panic ("%s: incompatible row->tag:%s with type:%"PRIu16
+						   " in file:%s", __func__, xlog_tag_to_a (_row->tag, NULL),
+						   xlog_type (_self->m_xlog), xlog_filename (_self->m_xlog));
+
+				//
+				// Все записи в логе должны иметь lsn на единицу больше
+				// предыдущего
+				//
+				if ((lsn + 1) != _row->lsn)
+					panic ("%s: xlog gap in lsn found %"PRIu64"->%"PRIu64
+						   " in file:%s", __func__, lsn, _row->lsn,
+						   xlog_filename (_self->m_xlog));
 			}
-
-			if (tag_type == TAG_SNAP)
+			else if (xlog_type (_self->m_xlog) == TAG_TYPE_SNAP)
 			{
 				//
-				// Проверку делаем только для последовательности записей в снапшоте
+				// Проверяем соответствие тэга файлу
 				//
-				if ((reader_tag (_self)&TAG_TYPE_MASK) == TAG_SNAP)
-				{
-					if (_row->lsn != reader_lsn (_self))
-						panic ("%s: snap gap in lsn found %"PRIu64" -> %"PRIu64, __func__, lsn, _row->lsn);
+				if (tag_type != TAG_TYPE_SNAP)
+					panic ("%s: incompatible row->tag:%s with filetype:%"PRIu16
+						   " in file:%s", __func__, xlog_tag_to_a (_row->tag, NULL),
+						   xlog_type (_self->m_xlog), xlog_filename (_self->m_xlog));
 
-					u64 ssn = reader_ssn (_self);
-					if ((ssn > 0) && (_row->ssn > (ssn + 1)))
-						panic ("%s: snap gap in ssn found %"PRIu64" -> %"PRIu64, __func__, ssn, _row->ssn);
-				}
+				//
+				// Все записи в файле снапшота должны иметь один и тот же lsn
+				//
+				if (lsn != _row->lsn)
+					panic ("%s: snap gap in lsn found %"PRIu64"->%"PRIu64
+						   " in file:%s", __func__, lsn, _row->lsn,
+						   xlog_filename (_self->m_xlog));
 			}
 		}
 	}
@@ -663,7 +792,7 @@ reader_local_gap (XLogReaderLocal* _self, struct row_v14* _row)
  * @brief Размер закэшированных данных
  */
 static inline size_t
-reader_local_cache_size (XLogReaderLocal* _self)
+reader_local_cache_size (WLogReaderLocal* _self)
 {
 	assert (_self);
 
@@ -671,161 +800,149 @@ reader_local_cache_size (XLogReaderLocal* _self)
 }
 
 /**
- * @brief Проверить не прервана ли нить и если да, то установить флаг
- *        XLOG_REARED_STATE_ABORT, а если нет, то установить заданный
- *        флаг
- */
-static bool
-reader_local_is_cancelled (XLogReaderLocal* _self, u16 _state)
-{
-	assert (_self);
-
-	bool is_cancelled = fiber_is_cancelled (fiber);
-
-	if (is_cancelled)
-		reader_state_add (_self, XLOG_READER_STATE_ABORT);
-	else
-		reader_state_add (_self, _state);
-
-	return is_cancelled;
-}
-
-/**
  * @brief Обратный вызов при появлении данных в файле
  *
- * Просто настраивает асинхронную передачу управления заданной нити и выходит.
+ * Просто настраивает асинхронную передачу управления заданной нити
+ * и выходит.
  */
 static inline void
 reader_local_xlog_follow_cb (ev_stat* _stat, int _revents _unused_)
 {
+	assert (fiber == sched);
 	assert (_stat && _stat->data);
 
 	fiber_wake ((Fiber*)_stat->data, _stat);
 }
 
--(XLogReaderLocal*)
-init_snap_with_lsn:(u64)_lsn ssn:(u64)_ssn scns:(const u64*)_scns
+-(WLogReaderLocal*)
+init
 {
 	[super init];
 
-	m_xlog         = nil;
-	m_row_cache    = NULL;
-	m_wlog_cut_lsn = 0;
-
-	//
-	// Задаём начальные значения @a scn шардов
-	//
-	if (_scns)
-		memcpy (m_scns, _scns, sizeof (m_scns));
-
-	//
-	// Если @a _lsn не задан и при этом задан @a _ssn, то это ошибка, так
-	// как @a _ssn актуально только для конкретного снапшота
-	//
-	if ((_lsn == 0) && (_ssn > 0))
-	{
-		say_error ("%s: can't open snap with lsn:0 and ssn:%"PRIu64, __func__, _ssn);
-		reader_state_add (self, XLOG_READER_STATE_FAIL);
-		return self;
-	}
-
-	//
-	// Если @a _lsn не задан, то нужна загрузка начиная с наиболее свежего
-	// снапшота
-	//
-	if (_lsn == 0)
-		_lsn = xdir_greatest_lsn (g_snap_dir);
-	//
-	// Если @a ssn не задан, но задан @a lsn, то нам нужна загрузка начиная
-	// со снапшота, с которого можно догрузиться до заданного @a lsn
-	//
-	else if (_ssn == 0)
-		_lsn = xdir_find_with_lsn (g_snap_dir, _lsn);
-	//
-	// Если задан @a _ssn, то нам нужна загрузка именно со снапшота с заданным
-	// @a _lsn, поэтому ничего не корректируем
-	//
-
-	//
-	// Открываем нужный снапшот
-	//
-	// При загрузке данных всегда учитываем ограничения на скорость обмена
-	// данными с диском и открываем его в асинхронном режиме, чтобы не мешать
-	// параллельным задачам
-	//
-	m_xlog = xdir_open_for_read (g_snap_dir, XLOG_MODE_ASYNC, cfg.xlog_io_rate_limit,
-								 _lsn, NULL);
-
-	//
-	// Если файл есть, то он обязательно должен быть типа снапшот
-	//
-	// При старте снапшота может и не быть, его тогда нужно записать. Но
-	// без снапшота нельзя читать записи в recv
-	//
-	assert (!m_xlog || (xlog_filetype (m_xlog) == TAG_SNAP));
-
-	//
-	// Устанавливаем параметры "виртуальной" последней прочитанной записи c
-	// указанием, что грузим данные начиная со снапшота (TAG_INVALID)
-	//
-	reader_set (self, _lsn, 0, 0, TAG_INVALID, SHARD_ID_UNDEFINED);
-
-	//
-	// Задаём фильтр только по @a _ssn. Фильтрация по @a _lsn здесь не
-	// нужна, так как подразумевается полная выгрузка данных начиная со
-	// снапшота
-	//
-	reader_fp_set (self, 0, _ssn);
-
-	reader_local_is_cancelled (self, 0);
 	return self;
 }
 
--(XLogReaderLocal*)
-init_wlog_with_lsn:(u64)_lsn scns:(const u64*)_scns
+-(WLogReaderLocal*)
+restart_with_wstate:(const struct wlog_state*)_wstate
 {
-	[super init];
-
-	m_xlog         = nil;
-	m_row_cache    = NULL;
-	m_wlog_cut_lsn = 0;
-
 	//
-	// Задаём начальные значения @a scn шардов
+	// Проверяем необходимость перезапуска чтения журнала
 	//
-	if (_scns)
-		memcpy (m_scns, _scns, sizeof (m_scns));
-
+	// Для упрощения запуска чтения локального журнала при начальной
+	// загрузке задание NULL считаем признаком принудительного
+	// перезапуска чтения журнала с текущей позиции, которая при
+	// создании объекта равна полностью неопределённому состоянию
 	//
-	// Ищем файл, заданный сочетанием @a _lsn и @a _scns такой, чтобы он содержал
-	// записи, начиная с заданного @a _lsn или более раннего
+	// Поскольку у нас в журнал даже для шардов, в которые очень редко
+	// что-то пишется не реже чем раз в nop_hb_delay секунды генерируется
+	// автоматическая запись nop, то большого разхождения по времени
+	// между сменами состояних шарда не будет. Поэтому можно оптимизировать
+	// рестарт чтения журнала только состояниями, которые отматывают
+	// позицию чтения назад. До позиции чтения вперёд постепенно дойдём
+	// с текущей позиции, она не должна быть далеко впереди, а в случае
+	// задания фильтра на шард она вообще не нужна
 	//
-	m_xlog = xdir_find_with_scns (g_wlog_dir, XLOG_MODE_ASYNC, cfg.xlog_io_rate_limit,
-								  _lsn, m_scns);
-
-	//
-	// Если файл есть, то он обязательно должен быть типа журнал
-	//
-	// Файла журнала может не быть, если запустились в каталоге, где есть
-	// только файлы снапшотов
-	//
-	assert (!m_xlog || (xlog_filetype (m_xlog) == TAG_WLOG));
+	bool restart = !_wstate || reader_restart_if (self, _wstate, WRCHECK_LESS);
 
 	//
-	// Устанавливаем параметры "виртуальной" последней прочитанной записи перед
-	// открытым файлом журнала c заданием, что грузим данные начиная с журнала
-	// (TAG_WLOG)
+	// В любом случае устанавливаем новое состояние. Даже если рестартовать
+	// чтение журнала нет необходимости всё равно нужно задать новые состояния
+	// шардов, возможно часть шардов отфильтровали или переставили на более
+	// поздние позиции
 	//
-	reader_set (self, _lsn, 0, 0, TAG_WLOG, SHARD_ID_UNDEFINED);
+	[super restart_with_wstate:_wstate];
 
 	//
-	// Задаём дополнительный фильтр только по @a _lsn, так как нам
-	// на самом деле могут оказаться нужны записи не с самого начала
-	// файла журнала и их нужно отфильтровать
+	// Если нужно перезапустить чтение журнала
 	//
-	reader_fp_set (self, _lsn, 0);
+	if (restart)
+	{
+		//
+		// Если мы грузим снапшот, то необходимо откатить загрузку
+		// в начало этого же снапшота. Изменять снапшот нельзя, так
+		// как это нарушит загрузку шарда, который ещё не до конца
+		// из него загрузился
+		//
+		if (m_xlog && (xlog_type (m_xlog) == TAG_TYPE_SNAP))
+		{
+			m_xlog = xlog_reopen_for_read (m_xlog, NULL);
+			//
+			// Если переоткрытие файла снапшота не удалось
+			//
+			if (!m_xlog)
+			{
+				say_error ("%s: can't reopen snapshot file", __func__);
+				reader_state_add (self, WLOG_READER_STATE_FAIL);
+			}
+		}
+		//
+		// Если текущего файла нет или он является файлом лога
+		//
+		else
+		{
+			//
+			// Закрываем текущий файл, если он открыт
+			//
+			reader_local_xlog_close (self);
 
-	reader_local_is_cancelled (self, 0);
+			//
+			// Если в новом состоянии журнала есть хоть один шард в неопределённом
+			// состоянии, то необходимо начинать загрузку со снапшота с lsn не
+			// более заданного. В log_io_raft шарды в уже загруженном состоянии
+			// отфильтруют ненужные им данные снапшота, если они до них даже и
+			// дойдут
+			//
+			if (reader_zcount (self) > 0)
+			{
+				m_xlog = xdir_find_with_wstate (g_snap_dir, XLOG_MODE_ASYNC, cfg.xlog_io_rate_limit,
+												reader_wstate_const (self));
+				//
+				// Файла снапшота может не быть, если это запуск на пустом
+				// журнале, поэтому уровень сообщения info, чтобы не пугать
+				// админов
+				//
+				if (!m_xlog)
+				{
+					say_info ("%s: no snapshot file found for lsn:%"PRIu64,
+							  __func__, reader_wstate_const (self)->lsn);
+					reader_state_add (self, WLOG_READER_STATE_FAIL);
+				}
+			}
+			//
+			// Иначе если все из неотфильтрованных шардов имеют ненулевые
+			// состояния, то грузимся с наиболее подходящего файла лога c
+			// a lsn не более заданного
+			//
+			else if (reader_scount (self) > 0)
+			{
+				//
+				// Файла лога может и не быть, если в журнале есть только
+				// снапшоты. При этом менять lsn загрузчика не нужно, так
+				// как новый файл лога должен начаться точно после lsn
+				// снапшота
+				//
+				m_xlog = xdir_find_with_wstate (g_wlog_dir, XLOG_MODE_ASYNC, cfg.xlog_io_rate_limit,
+												&m_wstate);
+			}
+			//
+			// Если все шарды отфильтрованы, то никаких файлов не открываем,
+			// reader_load для такого загрузчика не будет пытаться читать
+			// записи, так что можно не дёргаться
+			//
+			else
+			{
+				reader_wstate (self)->lsn = 0;
+			}
+		}
+
+		//
+		// Устанавливаем текущий lsn по открытому файлу журнала
+		//
+		if (m_xlog)
+			reader_wstate (self)->lsn = xlog_lsn (m_xlog);
+	}
+
+	reader_is_done (self, 0);
 	return self;
 }
 
@@ -837,55 +954,76 @@ free
 	return [super free];
 }
 
+-(u64)
+set:(u16)_sid scn:(u64)_scn
+{
+	//
+	// Если установка данного _scn не приведёт к необходимости
+	// рестарта загрузки журнала (то есть заданный _scn больше
+	// либо равен текущему), то просто устанавливаем новый _scn
+	//
+	if (!reader_restart_if_scn (self, _sid, _scn, WRCHECK_LESS))
+		return reader_scn_set (self, _sid, _scn);
+
+	//
+	// Получаем предыдущее значение scn, устанавливаем новое и
+	// принудительно перезапускаем загрузку
+	//
+	u64 scn = reader_scn_set (self, _sid, _scn);
+	[self restart_with_wstate:NULL];
+	return scn;
+}
+
+//
+// Паниковать в данном методе нельзя, так как фидер, который будет
+// использовать для чтения локальных данных этот класс, в любом
+// случае должен отправить что-то вразумительное клиенту, а не
+// просто свалиться
+//
 -(size_t)
 recv:(ev_tstamp)_timeout
 {
 	//
-	// Паниковать в данном методе нельзя, так как feeder, который будет
-	// использовать для чтения локальных данных этот класс, должен отправить
-	// что-то вразумительное клиенту, а не просто свалиться
-	//
-
-	//
-	// Если у нас открыт файл снапшота/журнала и ранее прочитанные данные
+	// Если у нас открыт файл снапшота/лога и ранее прочитанные данные
 	// полностью забраны на обработку, то пытаемся загрузить новую запись
 	//
 	if (m_xlog && !m_row_cache)
 		m_row_cache = xlog_fetch_row (m_xlog);
-	if (reader_local_is_cancelled (self, 0))
+	if (reader_is_done (self, 0))
 		return 0;
 
 	//
-	// Если есть запись в кэше, то сообщаем, что её можно забрать для обработки
+	// Если есть запись в кэше, то сообщаем, что её можно забрать для
+	// обработки
 	//
 	if (m_row_cache)
 		return reader_local_cache_size (self);
 
 	//
-	// Максимальный @a lsn файла журнала в каталоге. Может быть равен 0, если
-	// ни одного файла журнала нет
+	// Максимальный lsn файла лога. Может быть равен 0, если ни одного
+	// файла лога в журнале нет
 	//
-	// Данное число нужно для того, чтобы обнаруживать "дырки" в журнале и
-	// корректно обрабатывать случай, когда есть только снапшот
+	// Данное число нужно для того, чтобы обнаруживать "дырки" в журнале
+	// и корректно обрабатывать случай, когда есть только снапшот
 	//
 	// Данное сканирование достаточно эффективно, так как список файлов
-	// журнала меняется относительно редко и перезагружается только один
+	// лога меняется относительно редко и перезагружается только один
 	// раз на процесс для всех существующих в нём загрузчиков
 	//
 	u64 glsn = xdir_greatest_lsn (g_wlog_dir);
 
 	//
-	// @a lsn снапшота/журнала. Для снапшота здесь - всегда 0, так как сначала
-	// будем проверять полное отсутствие файлов журнала
+	// lsn снапшота/лога. Для снапшота здесь - всегда 0 чтобы быть меньше
+	// lsn любого файла лога, если они есть
 	//
-	// Из-за того, что реакция на изменение списка файлов в каталоге
-	// может задержаться, а сканирование новых файлов журналов выполняется
-	// по появлению файла с заданным именем может получиться так, что glsn
-	// окажется меньше @a xlsn. В этом случае считаем, что это и есть журнал
-	// с максимальным @a lsn
+	// Из-за того, что реакция на изменение списка файлов в каталоге логов
+	// может задержаться, а открытие новых файлов логов выполняется по
+	// появлению файла с предопределённым именем, может получиться так,
+	// что glsn окажется меньше xlsn. В этом случае считаем, что текущий
+	// файл лога и есть файл лога с максимальным lsn
 	//
 	u64 xlsn = 0;
-	if (m_xlog && (xlog_filetype (m_xlog) == TAG_WLOG))
+	if (m_xlog && (xlog_type (m_xlog) == TAG_TYPE_XLOG))
 	{
 		xlsn = xlog_lsn (m_xlog);
 		if (glsn < xlsn)
@@ -893,16 +1031,16 @@ recv:(ev_tstamp)_timeout
 	}
 
 	//
-	// Проверяем, что закончились записи в последнем файле журнала (или в
-	// снапшоте и при этом файлов журналов вообще нет)
+	// Проверяем, что закончились записи в последнем файле лога (или в
+	// снапшоте и при этом файлов лога вообще нет)
 	//
-	// Если мы читали записи из снапшота и есть хоть один файл журнала, то
-	// данная проверка даст false и мы перейдём к отдельной обработке отсутствия
-	// записей в файле снапшота при наличии файлов журнала без рассылки
-	// wlog_cut|TAG_SYS
+	// Если мы читали записи из снапшота и есть хоть один файл лога, то
+	// данная проверка даст false и мы перейдём к отдельной обработке
+	// отсутствия записей в файле снапшота при наличии файлов лога без
+	// рассылки wlog_cut|TAG_SYS
 	//
 	// Поскольку к завершению записей в файле снапшота при отсутствии файлов
-	// журнала и завершению записей в последнем файле журнала привязана генерация
+	// лога и завершению записей в последнем файле лога привязана генерация
 	// сообщения wlog_cut|TAG_SYS, то эта проверка должна идти первой
 	//
 	if (m_xlog && (xlsn == glsn))
@@ -925,11 +1063,11 @@ recv:(ev_tstamp)_timeout
 		//
 		// @see rcvr_snapshot_write
 		//
-		if (m_xlog && (xlog_filetype (m_xlog) == TAG_SNAP))
+		if (m_xlog && (xlog_type (m_xlog) == TAG_TYPE_SNAP))
 		{
 			say_error ("%s: unrecoverable snapshot '%s' error found", __func__,
 					   xlog_filename (m_xlog));
-			reader_state_add (self, XLOG_READER_STATE_FAIL);
+			reader_state_add (self, WLOG_READER_STATE_FAIL);
 			return 0;
 		}
 
@@ -937,15 +1075,15 @@ recv:(ev_tstamp)_timeout
 		// Если мы ещё не отправляли wlog_cut|TAG_SYS для последней прочитанной
 		// позиции журнала, то отправляем его
 		//
-		// Здесь получится, что если файлов журнала нет и мы закончили чтение
+		// Здесь получится, что если файлов лога нет и мы закончили чтение
 		// снапшота, то отправляем данное сообщение, чтобы указать, что и
 		// журнал тоже закончился вместе со снапшотом
 		//
 		if (m_wlog_cut_lsn < reader_lsn (self))
 		{
 			m_wlog_cut_lsn = reader_lsn (self);
-			m_row_cache    = control_row (SHARD_ID_UNDEFINED, wlog_cut|TAG_SYS,
-									   0, NULL, fiber->pool);
+			m_row_cache    = control_row (SHARD_ID_UNDEFINED, wlog_cut|TAG_TYPE_SYS,
+										  0, NULL, fiber->pool);
 
 			return reader_local_cache_size (self);
 		}
@@ -953,9 +1091,10 @@ recv:(ev_tstamp)_timeout
 
 	//
 	// Если закончились записи в файле снапшота и при этом есть файлы
-	// журнала
+	// лога (если файлов лога нет, то файл снапшота будет закрыт на
+	// предыдущем шаге и сюда мы не попадём)
 	//
-	if (m_xlog && (xlog_filetype (m_xlog) == TAG_SNAP))
+	if (m_xlog && (xlog_type (m_xlog) == TAG_TYPE_SNAP))
 	{
 		//
 		// Если записей в файле больше нет, но мы не дошли до маркера
@@ -965,7 +1104,7 @@ recv:(ev_tstamp)_timeout
 		{
 			say_error ("%s: unrecoverable snapshot '%s' error found", __func__,
 					   xlog_filename (m_xlog));
-			reader_state_add (self, XLOG_READER_STATE_FAIL);
+			reader_state_add (self, WLOG_READER_STATE_FAIL);
 			return 0;
 		}
 
@@ -975,95 +1114,58 @@ recv:(ev_tstamp)_timeout
 		reader_local_xlog_close (self);
 
 		//
-		// Открываем первый файл журнала, начиная с которого мы можем получить
-		// все записи журнала начиная от текущих состояний шардов (выставленных
-		// при загрузке снапшота). Фильтровать записи с ненужными нам @a scn
-		// будет reader_load
+		// Теперь нужно попробовать открыть файл лога, начиная с которого
+		// можно получить новые состояния шардов начиная от тех, на которых
+		// закончилось чтение файла снапшота и с учётом lsn файла снапшота,
+		// чтобы учесть состояние загруженных именно из него шардов
 		//
-		// Если файл открыть не удалось, то мы обнаружили "разрыв" в журнале. То
-		// есть были удалёны все файлы журнала, которые бы позволили перевести
-		// шард/шарды из текущих состояний, загруженных из снапшота, в следующие
-		// и при этом сохранились файлы журнала, которые содержат записи,
-		// применимые к следующим состояниям шардов
-		//
-		// Разрыв между файлами журнала будет обнаруживаться и обрабатываться
-		// далее
-		//
-		// Проверяем, загружены ли из снапшота шарды с @a scn отличным от
-		// нуля и UINT64_MAX
-		//
-		{
-			u16 i = 0;
-			for (; i < MAX_SHARDS; ++i)
-			{
-				u64 scn = reader_scn (self, i);
-				if ((scn > 0) && (scn < UINT64_MAX))
-					break;
-			}
-
-			//
-			// Если из снапшота загружены шарды с @a scn отличным от нуля, то
-			// ищем файл журнала начиная от следующей за снапшотом записи, так
-			// как нам нужна привязка журнала к конкретному снапшоту
-			//
-			if (i < MAX_SHARDS)
-				m_xlog = xdir_find_with_scns (g_wlog_dir, XLOG_MODE_ASYNC, cfg.xlog_io_rate_limit,
-											  reader_lsn (self) + 1, reader_scns (self));
-			//
-			// Иначе ищем файл журнала начиная с конца журнала, так как если
-			// никакие данные из снапшота по тем или иным причинам не грузились,
-			// то нет никакой привязки журнала к снапшоту и можно начинать с
-			// самого последнего из подходящих к текущему состоянию шардов
-			//
-			else
-				m_xlog = xdir_find_with_scns (g_wlog_dir, XLOG_MODE_ASYNC, cfg.xlog_io_rate_limit,
-											  0, reader_scns (self));
-		}
+		m_xlog = xdir_find_with_wstate (g_wlog_dir, XLOG_MODE_ASYNC, cfg.xlog_io_rate_limit,
+										reader_wstate_const (self));
 
 		//
-		// Если файл открыть не удалось, то проверяем причину
+		// Если файл лога открыть не удалось, то проверяем причину
 		//
 		if (!m_xlog)
 		{
-			if (!reader_local_is_cancelled (self, XLOG_READER_STATE_FAIL))
+			if (!reader_is_done (self, WLOG_READER_STATE_FAIL))
 				say_error ("%s: xlog containing required scns not found", __func__);
 			return 0;
 		}
 
 		//
-		// Хотя бы одна запись в файле журнала должна быть, так как он
+		// Хотя бы одна запись в файле лога должна быть, так как он
 		// создаётся (убирается расширение .inprogress) только когда в
-		// него сохранена первая запись с @a lsn файла журнала и данные
-		// зафиксированы на диске
+		// него сохранена первая запись и данные зафиксированы на диске
 		//
 		m_row_cache = xlog_fetch_row (m_xlog);
 		if (!m_row_cache)
 		{
-			if (!reader_local_is_cancelled (self, XLOG_READER_STATE_FAIL))
-				say_error ("%s: unrecoverable error in xlog '%s' found. No rows in xlog file",
-						   __func__, xlog_filename (m_xlog));
+			if (!reader_is_done (self, WLOG_READER_STATE_FAIL))
+				say_error ("%s: unrecoverable error in xlog '%s' found. No valid "
+						   "rows in xlog file", __func__, xlog_filename (m_xlog));
 			return 0;
 		}
 
 		//
-		// Здесь мы гарантировано получим запись, которая имеет меньший или
-		// равный @a lsn, чем уже прочитанный снапшот, однако эту ситуацию
-		// контролирует reader_load, поэтому здесь ничего не делаем
+		// Сбрасываем текущий lsn в lsn, соответствующий открытому файлу
+		// лога. Все записи должны соответствовать правилу, которое проверяет
+		// reader_local_gap
 		//
-		// Теоретически может получиться ситуация, когда @a lsn снапшота
-		// оказался равен @a lsn последней записи в последнем файле журнала.
-		// Тогда загрузчик промотает журнал до конца и отправит сообщение
-		// wlog_cut|TAG_SYS. Для клиента всё будет выглядеть так, что
-		// файлов журнала вообще нет, что совершенно логично. Значит он
-		// будет ждать появления новых записей
+		reader_wstate (self)->lsn = xlog_lsn (m_xlog);
+
+		//
+		// Первая запись лога прочитана, отправляем её на обработку
+		//
+		// То, что здесь могут быть откаты и по lsn и по scn шардов не
+		// страшно, эти записи будeт фильтровать reader_load и сами шарды
 		//
 		return reader_local_cache_size (self);
 	}
 
 	//
-	// Закончились записи в файле журнала, который не является последним
+	// Закончились записи в файле лога, который не является последним
 	//
-	// Случай с последним файлом журнала мы обработали ранее и здесь уже
+	// Случай с последним файлом лога мы обработали ранее и здесь уже
 	// делать с ним нечего, только пропустить далее на ожидание появления
 	// в нём новых записей)
 	//
@@ -1071,94 +1173,92 @@ recv:(ev_tstamp)_timeout
 	{
 		//
 		// Снапшота здесь быть не может, так как он либо будет закрыт ранее
-		// и произойдёт переключение на журнал из которого будет загружена
+		// и произойдёт переключение на файл лога из которого будет загружена
 		// первая запись либо процедура завершится по ошибке
 		//
-		assert (xlog_filetype (m_xlog) == TAG_WLOG);
+		assert (xlog_type (m_xlog) == TAG_TYPE_XLOG);
 
 		//
-		// Здесь может сложиться такая ситуация, что между предыдущим чтением
-		// файла и сканированием на предмет определения @a glsn в каталоге мог
-		// быть закрыт предыдущий файл журнала с добавлением каких-то записей
-		// и/или маркера конца файла и открыт новый, особенно если мы подвисли
-		// на сканировании (вот мы и оказались здесь, хотя ещё не все данные из
-		// предыдущего файла прочитали). Поэтому перед дальнейшими проверками
-		// стоит попробовать ещё раз прочитать запись или хотя бы корректно
-		// выйти на конец файла. Поскольку уже открыт новый файл журнала, то
-		// гарантируется, что данный файл действительно будет прочитан до
-		// конца перед переходом к новому
+		// Поскольку запись файлов лога идёт в параллельном процессе между
+		// тем, как мы прочитали список файлов логов и тем, когда мы дошли
+		// сюда этот файл логов мог получить дополнительные записи или хотя
+		// бы маркер конца файла. Что бы эти записи не потерять или корректно
+		// выйти на маркет конца файла пытаемся прочитать ещё одну запись
 		//
 		m_row_cache = xlog_fetch_row (m_xlog);
-		if (reader_local_is_cancelled (self, 0))
+		if (reader_is_done (self, 0))
 			return 0;
 		if (m_row_cache)
 			return reader_local_cache_size (self);
 
 		//
-		// Если записей нет, но файл не завершён, то это значит, что файл
-		// журнала не был корректно закрыт. Однако мало ли, может это было
-		// связано с выключением машины и дальше журнал корректно продолжится.
-		// Поэтому здесь просто сообщаем об этом факте и пытаемся продолжить
-		// чтение журнала, так как его непрерывность контролируется дальше
-		// по LSN
+		// Если записей нет, но файл всё ещё не завершён, то это значит,
+		// что файл лога не был корректно закрыт. Однако мало ли, может
+		// это было связано с выключением машины и дальше журнал корректно
+		// продолжится. Поэтому здесь просто сообщаем об этом факте и
+		// пытаемся продолжить чтение журнала, так как его непрерывность
+		// контролируется дальше по LSN
 		//
 		if (!xlog_eof (m_xlog))
 			say_warn ("%s: xlog file '%s' is not correctly closed", __func__,
 					  xlog_filename (m_xlog));
 
 		//
-		// Закрываем файл журнала
+		// Закрываем файл лога
 		//
 		reader_local_xlog_close (self);
 
 		//
-		// Пытаемся переключиться на файл журнала, содержащего следующую запись
+		// Пытаемся переключиться на файл лога, содержащего следующую запись
+		// за ранее прочитанной
 		//
 		// Здесь именно xdir_open_for_read, так как журнал должен содержать
-		// последовательность записей с монотонно возрастающим @a lsn и здесь
-		// мы заранее можем предсказать, какое имя должно быть у файла
+		// последовательность записей с монотонно возрастающим lsn и здесь
+		// мы заранее можем предсказать, какой должен быть файл
 		//
 		m_xlog = xdir_open_for_read (g_wlog_dir, XLOG_MODE_ASYNC, cfg.xlog_io_rate_limit,
-									 reader_lsn (self) + 1, NULL);
+									 reader_lsn (self), NULL);
 
 		//
 		// Если переключиться не удалось, то надо проверить причину
 		//
-		// Если нить не прервана, то это значит, что следующий файл журнала
+		// Если нить не прервана, то это значит, что следующий файл лога
 		// удалён или ранее читаемый повреждён так, что некоторые записи из
 		// него не читаются но сохранились более поздние. В этом случае журнал
-		// порушен окончательно и бесповоротно
+		// порушен окончательно и бесповоротно и нужно вмешательство админов
+		// чтобы его привести в устраивающее их и читаемое состояние
 		//
 		if (!m_xlog)
 		{
-			if (!reader_local_is_cancelled (self, XLOG_READER_STATE_FAIL))
+			if (!reader_is_done (self, WLOG_READER_STATE_FAIL))
 			{
 				if (!cfg.log_no_volatile)
-					say_error ("%s: xlog file with lsn %"PRIu64" is missed", __func__, reader_lsn (self) + 1);
+					say_error ("%s: xlog file with lsn %"PRIu64" is missed",
+							   __func__, reader_lsn (self) + 1);
 				else
-					say_error ("%s: xlog file with lsn --- is missed", __func__);
+					say_error ("%s: xlog file with lsn --- is missed",
+							   __func__);
 			}
 			return 0;
 		}
 
 		//
-		// Хотя бы одна запись в файле журнала должна быть, так как он создаётся
-		// только когда в него сохранена запись с @a lsn, равным @a lsn файла
-		// журнала
+		// Хотя бы одна запись в файле лога должна быть, так как он создаётся
+		// только когда в него сохранена запись с lsn, равным lsn файла лога
 		//
 		m_row_cache = xlog_fetch_row (m_xlog);
 		if (!m_row_cache)
 		{
-			if (!reader_local_is_cancelled (self, XLOG_READER_STATE_FAIL))
-				say_error ("%s: unrecoverable error in xlog '%s' found. No rows in xlog file",
-					   __func__, xlog_filename (m_xlog));
+			if (!reader_is_done (self, WLOG_READER_STATE_FAIL))
+				say_error ("%s: unrecoverable error in xlog '%s' found. No valid "
+						   "rows in xlog file", __func__, xlog_filename (m_xlog));
 			return 0;
 		}
 
 		//
-		// Обычная первая запись файла журнала, у которой @a lsn следует ровно
-		// за @a lsn предыдущей записи. Это самый нормальный случай переключения
-		// между файлами журнала
+		// Обычная первая запись файла лога, у которой lsn следует ровно за lsn
+		// предыдущей записи. Это самый нормальный случай переключения между
+		// файлами лога
 		//
 		return reader_local_cache_size (self);
 	}
@@ -1171,14 +1271,13 @@ recv:(ev_tstamp)_timeout
 	ev_tstamp deadline = ev_now () + _timeout;
 
 	//
-	// Здесь мы оказываемся, если прочитали все записи из файлов снапшота и
-	// журнала, включая последний файл, и отправили wlog_cut|TAG_SYS, но при
-	// этом последний файл журнала ещё не окончательно закрыт и нас попросили
-	// прочитать ещё записи из него, когда они появятся
+	// Здесь мы оказываемся, если прочитали все записи из журнала и отправили
+	// wlog_cut|TAG_SYS, но при этом последний файл лога ещё не окончательно
+	// закрыт и нас попросили прочитать ещё записи из него, когда они появятся
 	//
 	if (m_xlog)
 	{
-		assert (xlog_filetype (m_xlog) == TAG_WLOG);
+		assert (xlog_type (m_xlog) == TAG_TYPE_XLOG);
 		assert (xlog_lsn (m_xlog) == glsn);
 
 		//
@@ -1207,6 +1306,12 @@ recv:(ev_tstamp)_timeout
 			// Повисаем на ожидании новых данных в файле или таймаута или
 			// прерывания (что произойдёт первым)
 			//
+			// FIXME: здесь потенциально может быть ситуация, что пока мы
+			//        висели на обновлении файла тот, кто в него писал, упал
+			//        его подняли и он продолжил писать уже в новый файл.
+			//        В этом случае мы здесь завершимся по таймауту так как
+			//        новых данных в файле уже не появится никогда
+			//
 			void* w = yield ();
 
 			//
@@ -1215,9 +1320,10 @@ recv:(ev_tstamp)_timeout
 			xlog_follow (m_xlog, NULL, NULL);
 
 			//
-			// Отключаем асинхронную передачу управление на случай, если нам
-			// передали управление когда уже поместили в очередь, но ещё до
-			// срабатывания асинхронной передачи управления
+			// Отключаем асинхронную передачу управление на случай, если
+			// нам передали управление по таймауту или прерыванию когда
+			// уже поместили в очередь на асинхронную передачу управления,
+			// но ещё до самой передачи
 			//
 			fiber_wake_cancel (fiber);
 
@@ -1233,19 +1339,19 @@ recv:(ev_tstamp)_timeout
 			if (!w || (w == &timeout))
 			{
 				if (!w)
-					reader_state_add (self, XLOG_READER_STATE_ABORT);
+					reader_state_add (self, WLOG_READER_STATE_ABORT);
 				else if (w == &timeout)
-					reader_state_add (self, XLOG_READER_STATE_TIMEOUT);
+					reader_state_add (self, WLOG_READER_STATE_TIMEOUT);
 				return 0;
 			}
 
 			//
 			// Иначе появились новые данные. Но это не обязательно полная
-			// запись, может пока сохранён только кусок или вообще сохранили
-			// маркер конца файла
+			// запись, может пока сохранён только кусок или сохранили маркер
+			// конца файла
 			//
 			m_row_cache = xlog_fetch_row (m_xlog);
-			if (reader_local_is_cancelled (self, 0))
+			if (reader_is_done (self, 0))
 				return 0;
 			if (m_row_cache)
 				return reader_local_cache_size (self);
@@ -1255,10 +1361,10 @@ recv:(ev_tstamp)_timeout
 			// маркер конца файла, то нам надо попытаться прочитать записи
 			// из следующего файла или дождаться его появления за оставшееся
 			// время (ситуации когда новый файл появился, но записи в нём
-			// нет быть не может, так как это ошибка)
+			// нет быть не может)
 			//
 			// Собственно всё это реализует следующий код, поэтому просто
-			// закрываем текущий файл журнала и прерываем цикл
+			// закрываем текущий файл лога и прерываем цикл
 			//
 			if (xlog_eof (m_xlog))
 			{
@@ -1281,10 +1387,9 @@ recv:(ev_tstamp)_timeout
 	}
 
 	//
-	// Здесь мы оказываемся, если прочитали все записи из файлов снапшота и
-	// журнала, включая последний файл, и отправили wlog_cut|TAG_SYS. При этом
-	// последний файл журнала был закрыт, но нас попросили прочитать ещё записи
-	// из журнала, когда они появятся
+	// Здесь мы оказываемся, если прочитали все записи из журнала и отправили
+	// wlog_cut|TAG_SYS. При этом последний файл журнала был закрыт, но нас
+	// попросили прочитать ещё записи из журнала, когда они появятся
 	//
 	if (!m_xlog)
 	{
@@ -1292,31 +1397,25 @@ recv:(ev_tstamp)_timeout
 		// Если не был загружен снапшот, то дальше работать бесполезно, хотя
 		// бы один снапшот должен быть
 		//
-		if (reader_tag (self) == TAG_INVALID)
+		if (reader_lsn (self) == 0)
 		{
 			say_error ("%s: unrecoverable error. No snap file found", __func__);
-			reader_state_add (self, XLOG_READER_STATE_FAIL);
+			reader_state_add (self, WLOG_READER_STATE_FAIL);
 			return 0;
 		}
 
 		//
-		// Запускаем ресканирование журнала на предмет появления нужного файла
+		// Запускаем ресканирование журнала на предмет появления нужного
+		// файла лога
 		//
 		for (;;)
 		{
 			//
-			// Пытаемся открыть файл журнала для записи, следующей за последней
-			// прочитанной
-			//
-			// Здесь это будет корректно даже если мы прочитали снапшот и теперь
-			// ждём появления записей в журнале. Поскольку файлов журнала ещё ни
-			// одного нет, то @a lsn следующей записи должен быть reader_lsn (self)
-			// + 1 == @a lsn снапшота + 1, что автоматически приведёт к созданию
-			// файла журнала с таким же начальным @a lsn
+			// Пытаемся открыть следующий файл лога
 			//
 			m_xlog = xdir_open_for_read (g_wlog_dir, XLOG_MODE_ASYNC, cfg.xlog_io_rate_limit,
-										 reader_lsn (self) + 1, NULL);
-			if (reader_local_is_cancelled (self, 0))
+										 reader_lsn (self), NULL);
+			if (reader_is_done (self, 0))
 				return 0;
 
 			//
@@ -1325,14 +1424,15 @@ recv:(ev_tstamp)_timeout
 			if (m_xlog)
 			{
 				//
-				// Если записи в нём нет, то это сбой файла журнала
+				// Если записи в нём нет, то это сбой журнала
 				//
 				m_row_cache = xlog_fetch_row (m_xlog);
 				if (!m_row_cache)
 				{
-					if (!reader_local_is_cancelled (self, XLOG_READER_STATE_FAIL))
-						say_error ("%s: unrecoverable error in xlog '%s' found. No rows in xlog file",
-								   __func__, xlog_filename (m_xlog));
+					if (!reader_is_done (self, WLOG_READER_STATE_FAIL))
+						say_error ("%s: unrecoverable error in xlog '%s' found. "
+								   "No valid rows in xlog file", __func__,
+								   xlog_filename (m_xlog));
 					return 0;
 				}
 
@@ -1344,7 +1444,7 @@ recv:(ev_tstamp)_timeout
 			//
 			if ((_timeout > 0) && (deadline < ev_now ()))
 			{
-				reader_state_add (self, XLOG_READER_STATE_TIMEOUT);
+				reader_state_add (self, WLOG_READER_STATE_TIMEOUT);
 				break;
 			}
 
@@ -1358,17 +1458,17 @@ recv:(ev_tstamp)_timeout
 
 			//
 			// Повисаем на ожидании истечения таймаута между ресканированиями
-			// каталога файлов журнала. Если нас принудительно прервали с
-			// помощью resume (..., NULL), то завершаемся
+			// каталога файлов лога. Если нас принудительно прервали, то
+			// завершаемся
 			//
-			if (fiber_sleep (rescan_timeout) < 0)
+			if (fiber_sleep (rescan_timeout) != 0)
 			{
-				reader_state_add (self, XLOG_READER_STATE_ABORT);
+				reader_state_add (self, WLOG_READER_STATE_ABORT);
 				return 0;
 			}
 
 			//
-			// Иначе переходим к очередной попытке открыть файл журнала и проверке
+			// Иначе переходим к очередной попытке открыть файл лога и проверке
 			// таймаута
 			//
 		}
@@ -1384,7 +1484,7 @@ recv:(ev_tstamp)_timeout
 fetch
 {
 	//
-	// Проверяем последовательности прочитанных записей
+	// Проверяем последовательность прочитанных записей
 	//
 	reader_local_gap (self, m_row_cache);
 
@@ -1396,7 +1496,7 @@ fetch
 	return row;
 }
 
--(int)
+-(u8)
 source
 {
 	return SHARD_ROW_LOCAL;
@@ -1480,28 +1580,33 @@ struct replication_handshake_v2
 	u32 ver;
 
 	/**
-	 * @brief @a lsn/scn для начала загрузки
-	 *
-	 * Если данное поле равно 0, то загрузка начнётся с наиболее свежего
-	 * снапшота, если > 0 и если shard_id в аргументах фильтра равен -1,
-	 * то загрузка начнётся с заданного @a lsn журнала, равному значению
-	 * данного поля, если > 0 и shard_id > 0, то загрузка начнётся с @a scn
-	 * для заданного шарда, равного значению данного поля.
+	 * @brief @a lsn ли @a scn для начала загрузки в зависимости
+	 *        от фильтра
 	 */
 	i64 scn;
 
 	/**
 	 * @brief Имя фильтра
 	 *
-	 * В настоящий момент используется только имя "shard" или пустое имя.
+	 * В настоящий момент используется только имя "shard" или
+	 * пустое имя.
 	 */
 	char filter[REPLICATION_FILTER_NAME_LEN];
 
 	/**
 	 * @brief Тип фильтра
 	 *
-	 * Для загрузки начиная со снапшота используется тип фильтра FILTER_TYPE_ID,
-	 * для загрузки начиная с @a scn шарда - тип фильтра FILTER_TYPE_C.
+	 * Для загрузки данных всех шардов используется тип фильтра
+	 * FILTER_TYPE_ID с заданием @a scn для указания грузить ли
+	 * снапшот (@a scn == 0) или начинать с определённого @a lsn
+	 * лога (@a scn > 0).
+	 *
+	 * Для загрузки конкретного шарда - тип фильтра FILTER_TYPE_C
+	 * и имя фильтра "shard". При этом в качестве @a scn задаётся
+	 * @a scn шарда. Если он равен 0, то будет грузиться снапшот,
+	 * если больше нуля, то загрузка начнётся с файла лога с
+	 * максимальным @a lsn, который содержит данные шарда начиная
+	 * с заданного @a scn.
 	 */
 	u32 filter_type;
 
@@ -1516,49 +1621,40 @@ struct replication_handshake_v2
 	char filter_arg[];
 } __attribute__((packed));
 
-@implementation XLogReaderRemote
+@implementation WLogReaderRemote
 /**
  * @brief Отправить запрос
  */
 static ssize_t
-reader_remote_send (int _fd, struct iproto* _req, struct iovec* _iovec, int _n)
+reader_remote_send (int _fd, struct iproto* _req, const struct iovec* _iov, int _cnt)
 {
 	//
 	// Расчитываем и корректируем размер запроса
 	//
 	_req->data_len = 0;
-	for (int i = 0; i < _n; ++i)
-		_req->data_len += _iovec[i].iov_len;
+	for (int i = 0; i < _cnt; ++i)
+		_req->data_len += _iov[i].iov_len;
 
 	//
-	// Резервируем буфер для конструирования полного запроса
+	// Конструируем полный вектор запроса
 	//
-	char buf[sizeof (*_req) + _req->data_len];
-	void* p = buf;
+	struct iovec iov[_cnt + 1];
+	iov[0].iov_base = _req;
+	iov[0].iov_len  = sizeof (*_req);
+	memcpy (iov + 1, _iov, sizeof (*_iov)*_cnt);
 
 	//
-	// Пишем полный запрос в буфер
+	// Отправляем запрос с ожиданием отправки без блокировки процесса но
+	// с блокировкой нити
 	//
-	memcpy (p, _req, sizeof (*_req));
-	p += sizeof (*_req);
-	for (int i = 0; i < _n; ++i)
-	{
-		memcpy (p, _iovec[i].iov_base, _iovec[i].iov_len);
-		p += _iovec[i].iov_len;
-	}
-
-	//
-	// Отправляем запрос с ожиданием отправки без блокировки процесса но с
-	// блокировкой нити
-	//
-	return fiber_write (_fd, buf, sizeof (buf), 0.0);
+	return fiber_writev (_fd, iov, nelem (iov), 0.0);
 }
 
 /**
  * @brief Закрыть соединение
  */
 static int
-reader_remote_close (XLogReaderRemote* _self)
+reader_remote_close (WLogReaderRemote* _self)
 {
 	assert (_self);
 
@@ -1582,22 +1678,9 @@ reader_remote_close (XLogReaderRemote* _self)
  * журнала.
  */
 static int
-reader_remote_handshake_v2 (XLogReaderRemote* _self)
+reader_remote_handshake_v2 (WLogReaderRemote* _self)
 {
 	assert (_self);
-
-	//
-	// При повторной загрузке снапшота перенастраиваем фильтр по ssn и
-	// сбрасываем прочитанные данные в начальное состояние, так как загрузка
-	// со снапшота в 12-ой версии всегда выполняется заново. Попытаемся
-	// отфильтровать данные локально
-	//
-	if ((reader_tag (_self)&TAG_TYPE_MASK) == TAG_SNAP)
-	{
-		if (reader_fp_ssn (_self) < reader_ssn (_self))
-			reader_fp_set (_self, 0, reader_ssn (_self));
-		reader_set (_self, 0, 0, 0, TAG_INVALID, SHARD_ID_UNDEFINED);
-	}
 
 	//
 	// Настраиваем заголовок запроса. Он для всех вариантов один и тот же
@@ -1605,283 +1688,264 @@ reader_remote_handshake_v2 (XLogReaderRemote* _self)
 	struct iproto req = {MSG_REPLICA, {0}, 0, 0};
 
 	//
-	// Если число шардов, для которых нужно грузить данные больше одного,
-	// то грузим все данные и фильтруем уже на данном инстансе
+	// Если есть неотфильтрованные шарды
 	//
-	if (reader_nfp_sids (_self) != 1)
+	if (reader_scount (_self) > 0)
 	{
-		//
-		// Настраиваем параметры запроса
-		//
-		struct replication_handshake_v2 h2;
-		memset (&h2, 0, sizeof (h2));
-		h2.ver         = 2;
-		h2.filter_type = FILTER_TYPE_ID;
-		h2.scn         = reader_lsn (_self);
-		struct iovec data[] = { {&h2, sizeof (h2) } };
-
-		//
-		// Отправляем запрос
-		//
-		if (reader_remote_send (_self->m_fd, &req, data, nelem (data)) != (sizeof (req) + req.data_len))
-		{
-			say_syserror ("%s: can't write initial handshake", __func__);
-
-			reader_state_add (_self, XLOG_READER_STATE_RETRY_LATER);
-			reader_remote_close (_self);
-			return -1;
-		}
-	}
-	//
-	// Если число шардов, для которых нужно грузить данные равно одному,
-	// то можно воспользоваться фильтром по шарду на сервере, чтобы не
-	// гонять лишнее по сети
-	//
-	else
-	{
-		//
-		// Шард, для которого не установлен фильтр
-		//
-		u16 sid = reader_nfp_sid (_self, SHARD_ID_UNDEFINED);
-
 		//
 		// Идентификатор шарда в строковом представлении, завершённый '\0'
 		//
-		char s_shard_id[8] = { '\0' };
-		snprintf (s_shard_id, sizeof (s_shard_id) - 1, "%"PRIu16, sid);
+		char s_sid[8] = {'\0'};
 
 		//
-		// Настраиваем параметры запроса
+		// Настраиваем базовые параметры запроса
+		//
+		// Сразу задаём указатели на все возможные данные, а уже в
+		// зависимости от условий настраиваем отправлять их или нет
 		//
 		struct replication_handshake_v2 h2;
 		memset (&h2, 0, sizeof (h2));
-		h2.ver         = 2;
-		h2.scn         = reader_scn (_self, sid);
-		h2.filter_type = FILTER_TYPE_C;
-		strcpy (h2.filter, "shard");
-		h2.filter_arglen = strlen (s_shard_id) + 1;
+		h2.ver = 2;
 		struct iovec data[] =
 			{
-				{&h2       , sizeof (h2)      },
-				{s_shard_id, h2.filter_arglen }
+				{&h2  , sizeof (h2)/*заголовок отправляем всегда*/},
+				{s_sid, 0          /*по умолчанию не отправляем*/ }
 			};
+
+		//
+		// Если число шардов, для которых нужно грузить данные равно одному,
+		// то можно воспользоваться фильтром по шарду на сервере, чтобы не
+		// гонять лишнее по сети. К сожалению для octopus3 так можно получить
+		// данные только для одного шарда, ограничить данные по нескольким
+		// нельзя. То есть либо всё и фильтруем локально либо один и фильтрует
+		// отправитель
+		//
+		if (reader_scount (_self) == 1)
+		{
+			//
+			// Шард, для которого нужно получить данные
+			//
+			u16 sid = reader_nsid (_self, SHARD_ID_UNDEFINED);
+
+			//
+			// Шард, для которого нужны данные, выводим в строковом виде
+			//
+			snprintf (s_sid, sizeof (s_sid) - 1, "%"PRIu16, sid);
+
+			//
+			// Донастраиваем параметры запроса. В зависимости от scn загрузка
+			// начнётся либо со снапшота (scn == 0) или с лога (scn > 0)
+			//
+			h2.scn         = reader_scn (_self, sid);
+			h2.filter_type = FILTER_TYPE_C;
+			strncpy (h2.filter, "shard", sizeof (h2.filter) - 1);
+			data[1].iov_len = h2.filter_arglen = strlen (s_sid) + 1;
+		}
+		//
+		// Если число шардов, для которых нужно грузить данные больше одного,
+		// то грузим все данные и фильтруем локально
+		//
+		else
+		{
+			h2.filter_type = FILTER_TYPE_ID;
+			//
+			// Здесь определение того грузимся ли со снапшота или из журнала
+			// зависит от того, есть ли у нас шарды для загрузки из снапшота
+			//
+			// FIXME: может быть ситуация, что не дожидаясь завершения загрузки
+			//        какого-то шарда или всех шардов из снапшота будет выдан
+			//        запрос о перезапуске чтения. При этом если за это время
+			//        в octopus3 был сброшен новый снапшот, то чтение начнётся
+			//        с него и могут возникнуть проблемы из-за того, что
+			//        недозагруженный шард в итоге не сможет корректно загрузиться
+			//        из-за смешивания разных состояний (если между снапшотами
+			//        на octopus3 оно изменилось, то это будет обнаружено кодом
+			//        log_io_raft) или из-за того, что уже загруженные шарды
+			//        обнаружат расхождение между своим состоянием и началом
+			//        лога (если опять же состяние шарда на octopus3 изменилось
+			//        между снапшотами, так как octopus3 после загрузки шарда
+			//        с нового снапшота может переключиться на другой файл лога,
+			//        нежели сделал бы это с предыдущего снапшота)
+			//
+			h2.scn = (reader_zcount (_self) > 0) ? 0 : reader_lsn (_self);
+		}
+
+		//
+		// Для трека переключения со снапшота на журнал при загрузке данных
+		// с octopus3 нам нужно определить, откуда мы грузимся в самом начале.
+		// Так же настраиваем начальное значение m_snap_ssn для корректной
+		// генерации ssn для записей из снапшота. К сожалению реально данный
+		// финт ничего для octopus3 при загрузке снапшота не контролирует,
+		// да собственно octopus3 и не позволяет проверить целостность
+		// снапшота при загрузке
+		//
+		_self->m_tag_type = (h2.scn > 0) ? TAG_TYPE_XLOG : TAG_TYPE_SNAP;
+		_self->m_prev_ssn = 0;
 
 		//
 		// Отправляем запрос
 		//
 		if (reader_remote_send (_self->m_fd, &req, data, nelem (data)) != (sizeof (req) + req.data_len))
 		{
-			say_syserror ("%s: can't write initial handshake", __func__);
-			reader_state_add (_self, XLOG_READER_STATE_RETRY_LATER);
+			say_debug ("%s: can't send handshake to:%s", __func__,
+					   sintoa (&_self->m_peer));
+
+			reader_is_done (_self, WLOG_READER_STATE_RETRY_LATER);
 			reader_remote_close (_self);
 			return -1;
 		}
 	}
 
+	assert ("no shards, connection may be only closed" && false);
 	return _self->m_fd;
 }
 
 /**
- * @brief Упаковка списка состояний шардов в буфер
+ * @brief Упаковка текущего состояния загрузчика в буфер в соответствии с
+ *        протоколом "wlog"
+ *
+ * @return идентификатор шарда, для которого упакованы данные или
+ *         @a SHARD_ID_UNDEFINED, если упакованы данные для более
+ *         чем одного шарда
  */
 static u16
-reader_encode_scns (XLogReaderRemote* _self, struct tbuf* _out)
+reader_remote_encode_wstate (WLogReaderRemote* _self, struct tbuf* _out)
 {
-	u16 sid = SHARD_ID_UNDEFINED;
+	//
+	// Текущее состояние загрузчика
+	//
+	const struct wlog_state* wstate = reader_wstate_const (_self);
 
 	//
-	// Подсчитываем число отфильтрованных шардов и шардов с неопределённым
-	// значением @a scn
+	// Всегда пишем lsn, до которого добрался инстанс, присылающий данные
+	// или 0, если ещё не было прислано ни одной записи
 	//
-	u16 fcount = 0;
-	u16 zcount = 0;
-	for (u16 i = 0; i < MAX_SHARDS; ++i)
-	{
-		u64 scn = reader_scn (_self, i);
+	write_u64 (_out, wstate->lsn);
 
-		if (scn == UINT64_MAX)
-			++fcount;
-		else if (scn == 0)
-			++zcount;
-	}
+	//
+	// Если scn всех шардов равны нулю, то можно отправить только lsn и
+	// SHARD_ID_UNDEFINED в качестве идентификатора шарда, чтобы получить
+	// данные по всем шардам инстанса
+	//
+	if (reader_zcount (_self) == MAX_SHARDS)
+		return SHARD_ID_UNDEFINED;
+
+	//
+	// Подсчитываем число неотфильтрованных шардов
+	//
+	u16 scount = reader_scount (_self);
 
 	//
 	// Если все шарды отфильтрованы, кроме одного, то можно отправить только
-	// его состояние и передать его идентификатор через заголовок запроса
+	// его состояние и передать его идентификатор через заголовок запроса.
+	// При этом если его состояние равно 0, то можно отправить только lsn
+	// и идентификатот шарда в заголовке
 	//
-	if (fcount == (MAX_SHARDS - 1))
+	if (scount == 1)
 	{
-		sid = reader_nfp_sid (_self, sid);
-		if (reader_scn (_self, sid) > 0)
-			write_u64 (_out, reader_scn (_self, sid));
+		u16 sid = reader_nsid (_self, SHARD_ID_UNDEFINED);
+		u64 scn = reader_scn (_self, sid);
+		if (scn > 0)
+			write_u64 (_out, scn);
+		return sid;
 	}
+
 	//
-	// В случае если есть шарды с заданным @a scn
+	// В случае нескольких шардов, данные для которых нужно загрузить
 	//
-	else if (zcount < MAX_SHARDS)
+	if (scount > 1)
 	{
 		//
-		// Число шардов с определённым значением @a scn
+		// Если размер данных, требуемых для передачи всего массива scn меньше,
+		// чем размер данных, требуемых для передачи массива пар {sid, scn},
+		// то отправляем весь массив
 		//
-		u16 scount = MAX_SHARDS - zcount;
-
-		//
-		// Если размер данных, требуемых для передачи массива @a scn меньше,
-		// чем размер данных, требуемых для передачи массива пар {sid, scn}
-		//
-		if ((sizeof (u64)*MAX_SHARDS) < ((sizeof (u16) + sizeof (u64))*scount))
+		if (sizeof (wstate->scn) <= (scount*(sizeof (u16) + sizeof (u64))))
 		{
-			//
-			// Сразу резервируем достаточно памяти
-			//
-			tbuf_ensure (_out, sizeof (u16) + sizeof (u64)*MAX_SHARDS);
+			tbuf_ensure (_out, sizeof (u16) + sizeof (wstate->scn));
 
-			//
-			// Пишем данные в буфер
-			//
 			write_u16 (_out, MAX_SHARDS);
-			tbuf_append (_out, reader_scns (_self), sizeof (u64)*MAX_SHARDS);
+			tbuf_append (_out, wstate->scn, sizeof (wstate->scn));
 		}
 		//
-		// Если более компактным будет запрос в виде пар {sid, scn}
+		// Если более компактным будет отправить пары {sid, scn}
 		//
 		else
 		{
-			//
-			// Сразу резервируем достаточно памяти
-			//
-			tbuf_ensure (_out, sizeof (u16) + (sizeof (u16) + sizeof (u64))*scount);
+			tbuf_ensure (_out, sizeof (u16) + scount*(sizeof (u16) + sizeof (u64)));
 
-			//
-			// Пишем данные в буфер
-			//
 			write_u16 (_out, scount);
-			for (u16 i = 0; i < MAX_SHARDS; ++i)
+			for (u16 sid = reader_nsid (_self, SHARD_ID_UNDEFINED); sid < SHARD_ID_UNDEFINED; sid = reader_nsid (_self, sid))
 			{
-				if (reader_scn (_self, i) > 0)
-				{
-					write_u16 (_out, i);
-					write_u64 (_out, reader_scn (_self, i));
-				}
+				write_u16 (_out, sid);
+				write_u64 (_out, reader_scn (_self, sid));
 			}
 		}
-	}
-	//
-	// Иначе нам достаточно отправить пустой буфер
-	//
 
-	return sid;
+		return SHARD_ID_UNDEFINED;
+	}
+
+	assert ("no shards, connection may be only closed" && false);
+	return SHARD_ID_UNDEFINED;
 }
+
 
 /**
  * @brief Загрузка начиная со снапшота
  */
 static int
-reader_remote_handshake_snap_v3 (XLogReaderRemote* _self)
+reader_remote_handshake_v3 (WLogReaderRemote* _self)
 {
 	assert (_self);
 
 	//
-	// Feeder, к которому будет выполнятся запрос
+	// Статические параметры запроса
 	//
-	static const char feeder_name[]   = "snap";
-	static const u8   feeder_name_len = sizeof (feeder_name);
+	static const char feeder[] = "wlog";
+	static const u8 feeder_len = sizeof (feeder);
 
 	//
-	// Формируем запрос по последней загруженной из снапшота записи с учётом
-	// фильтра по шарду
+	// Упаковываем состояние загрузчика для запроса
 	//
-	// Если это первый запрос, то параметры будут нулевыми и загрузка начнётся
-	// с самого свежего снапшота feeder'а, а если не первый, то не нулевыми и
-	// загрузка начнётся с заданного снапшота с заданной позиции
-	//
-	u64 lsn = reader_lsn (_self);
-	u64 ssn = reader_ssn (_self);
+	struct tbuf wstate = TBUF (NULL, 0, fiber->pool);
+	u16 sid = reader_remote_encode_wstate (_self, &wstate);
 
 	//
-	// Формируем список состояний шардов (вместе с фильтром)
+	// Формируем запрос
 	//
-	struct tbuf scns = TBUF (NULL, 0, fiber->pool);
-	u16 sid = reader_encode_scns (_self, &scns);
-
 	struct iproto req = {MSG_REPLICA, {sid}, 0, 0};
 	struct iovec data[] =
 		{
-			{&_self->m_ver          , sizeof (_self->m_ver)   },
-			{(void*)&feeder_name_len, sizeof (feeder_name_len)},
-			{(void*)feeder_name     , feeder_name_len         },
-			{&lsn                   , sizeof (lsn)            },
-			{&ssn                   , sizeof (ssn)            },
-			{scns.ptr               , tbuf_len (&scns)        }
+			{&_self->m_ver     , sizeof (_self->m_ver)},
+			{(void*)&feeder_len, sizeof (feeder_len)  },
+			{(void*)feeder     , feeder_len           },
+			{wstate.ptr        , tbuf_len (&wstate)   }
 		};
 
 	//
 	// Отправляем запрос
 	//
+	// Размер запроса будет скорректирован в данной функции, поэтому
+	// после вызова его можно использовать для проверки
+	//
 	if (reader_remote_send (_self->m_fd, &req, data, nelem (data)) != (sizeof (req) + req.data_len))
 	{
-		say_syserror ("%s: can't write initial handshake", __func__);
+		say_error ("%s: can't send handshake request to:%s for feeder:%s",
+				   __func__, sintoa (&_self->m_peer), feeder);
 
-		reader_state_add (_self, XLOG_READER_STATE_RETRY_LATER);
+		reader_is_done (_self, WLOG_READER_STATE_RETRY_LATER);
 		reader_remote_close (_self);
 		return -1;
 	}
 
-	return _self->m_fd;
-}
-
-/**
- * @brief Загрузка начиная с журнала
- */
-static int
-reader_remote_handshake_wlog_v3 (XLogReaderRemote* _self)
-{
-	assert (_self);
-
 	//
-	// Feeder, к которому будет выполнятся запрос
+	// При загрузке данных с octopus4 значение данных полей не существенно,
+	// но для определённости картины всё же выставляем в TAG_INVALID и 0,
+	// чтобы не заморачиваться. После загрузки первой же записи они будут
+	// корректны
 	//
-	static const char feeder_name[]   = "wlog";
-	static const u8   feeder_name_len = sizeof (feeder_name);
-
-	//
-	// Формируем запрос по последней загруженной из снапшота записи с учётом
-	// фильтра по шарду
-	//
-	// Если это первый запрос, то параметры будут нулевыми и загрузка начнётся
-	// с самого свежего снапшота feeder'а, а если не первый, то не нулевыми и
-	// загрузка начнётся с заданного снапшота с заданной позиции
-	//
-	u64 lsn = reader_lsn (_self);
-
-	//
-	// Формируем список состояний шардов (вместе с фильтром)
-	//
-	struct tbuf scns = TBUF (NULL, 0, fiber->pool);
-	u16 sid = reader_encode_scns (_self, &scns);
-
-	struct iproto req = {MSG_REPLICA, {sid}, 0, 0};
-	struct iovec data[] =
-		{
-			{&_self->m_ver          , sizeof (_self->m_ver)   },
-			{(void*)&feeder_name_len, sizeof (feeder_name_len)},
-			{(void*)feeder_name     , feeder_name_len         },
-			{&lsn                   , sizeof (lsn)            },
-			{scns.ptr               , tbuf_len (&scns)        }
-		};
-
-	//
-	// Отправляем запрос
-	//
-	if (reader_remote_send (_self->m_fd, &req, data, nelem (data)) != (sizeof (req) + req.data_len))
-	{
-		say_syserror ("%s: can't write initial handshake", __func__);
-
-		reader_state_add (_self, XLOG_READER_STATE_RETRY_LATER);
-		reader_remote_close (_self);
-		return -1;
-	}
-
+	_self->m_tag_type = TAG_TYPE_INVALID;
+	_self->m_prev_ssn = 0;
 	return _self->m_fd;
 }
 
@@ -1889,35 +1953,34 @@ reader_remote_handshake_wlog_v3 (XLogReaderRemote* _self)
  * @brief Отправить запрос на начало загрузки данных
  */
 static int
-reader_remote_handshake (XLogReaderRemote* _self)
+reader_remote_handshake (WLogReaderRemote* _self)
 {
 	assert (_self);
+	assert (_self->m_fd >= 0);
 
 	//
-	// В зависимости от версии протокола
+	// Если версия получаемых данных пока не определена
+	// или сброшена, то надо выполнить запрос
 	//
-	switch (_self->m_ver)
+	if (_self->m_version == 0)
 	{
-		case 2:
-			return reader_remote_handshake_v2 (_self);
+		//
+		// В зависимости от версии протокола
+		//
+		switch (_self->m_ver)
+		{
+			case 2:
+				return reader_remote_handshake_v2 (_self);
 
-		case 3:
-			//
-			// Если загрузка данных начинается/продолжается со снапшота
-			//
-			if ((reader_tag (_self) == TAG_INVALID) || ((reader_tag (_self)&TAG_TYPE_MASK) == TAG_SNAP))
-				return reader_remote_handshake_snap_v3 (_self);
-			//
-			// Иначе идёт загрузка файлов журнала
-			//
-			else
-				return reader_remote_handshake_wlog_v3 (_self);
-			break;
+			case 3:
+				return reader_remote_handshake_v3 (_self);
 
-		default:
-			say_error ("%s: unknown handshake version:%"PRIu32, __func__, _self->m_ver);
-			reader_state_add (_self, XLOG_READER_STATE_FAIL);
-			return -1;
+			default:
+				say_error ("%s: unsupported handshake version:%"PRIu32,
+						   __func__, _self->m_ver);
+				reader_state_add (_self, WLOG_READER_STATE_FAIL);
+				return -1;
+		}
 	}
 
 	return _self->m_fd;
@@ -1932,93 +1995,89 @@ reader_remote_handshake (XLogReaderRemote* _self)
  * соединения может быть относительно большим.
  */
 static int
-reader_remote_connect (XLogReaderRemote* _self)
+reader_remote_connect (WLogReaderRemote* _self)
 {
 	assert (_self);
 
 	//
-	// Если соединение уже установлено, то его и возвращаем
+	// Если соединение не установлено, то его нужно попытаться установить
 	//
-	if (_self->m_fd >= 0)
-		return _self->m_fd;
-
-	say_debug ("%s: connect to %s", __func__, sintoa (&_self->m_peer));
-
-	//
-	// Состояние соединения
-	//
-	struct tac_state s = {.daddr = _self->m_peer, .ev = {.fd = -1}};
-
-	//
-	// В данной переменной будем запоминать событие, которое вернёт yield для
-	// передачи в повторный вызов tcp_async_connect, чтобы он мог определить
-	// пришло ли событие изменения состояния сокета или таймаута
-	//
-	ev_watcher* w = NULL;
-
-	//
-	// Устанавливаем соединение
-	//
-	int state = tac_alien_event;
-	do
+	if (_self->m_fd < 0)
 	{
-		state = tcp_async_connect (&s, w, NULL, 5/*timeout == 5 секунд*/);
-		switch (state)
+		say_debug ("%s: connect to %s", __func__, sintoa (&_self->m_peer));
+
+		//
+		// Состояние соединения
+		//
+		struct tac_state s = {.daddr = _self->m_peer, .ev = {.fd = -1}};
+
+		//
+		// В данной переменной будем запоминать событие, которое вернёт yield для
+		// передачи в повторный вызов tcp_async_connect, чтобы он мог определить
+		// пришло ли событие изменения состояния сокета или таймаута
+		//
+		ev_watcher* w = NULL;
+
+		//
+		// Устанавливаем соединение
+		//
+		int state = tac_alien_event;
+		do
 		{
-			//
-			// Ожидание установки соединения, таймаута или явного прерывания
-			//
-			case tac_wait:
-				w = yield ();
+			state = tcp_async_connect (&s, w, NULL, 5/*timeout == 5 секунд*/);
+			switch (state)
+			{
 				//
-				// Прерывание работы загрузчика
+				// Ожидание установки соединения, таймаута или явного прерывания
 				//
-				if (!w)
-				{
-					abort_tcp_async_connect (&s);
-					reader_state_add (_self, XLOG_READER_STATE_ABORT);
+				case tac_wait:
+					w = yield ();
+					//
+					// Прерывание работы загрузчика
+					//
+					if (!w)
+					{
+						abort_tcp_async_connect (&s);
+						reader_state_add (_self, WLOG_READER_STATE_ABORT);
+						return -1;
+					}
+					break;
+
+				//
+				// Соединение за заданное время установить не удалось или возникла
+				// ошибка настройки параметров сокета
+				//
+				case tac_error:
+					say_warn ("%s: can't connect, %s", __func__, strerror_o (errno));
+					reader_state_add (_self, WLOG_READER_STATE_RETRY_LATER);
 					return -1;
-				}
-				break;
 
-			//
-			// Соединение за заданное время установить не удалось или возникла
-			// ошибка настройки параметров сокета
-			//
-			case tac_error:
-				say_warn ("%s: can't connect, %s", __func__, strerror_o (errno));
-				reader_state_add (_self, XLOG_READER_STATE_RETRY_LATER);
-				return -1;
+				//
+				// Нас разбудило не событие из tac_state (ev или timer). Считаем
+				// это программной ошибкой и падаем
+				//
+				case tac_alien_event:
+					panic ("%s: wrong tcp_async_connect event", __func__);
+					return -1;
 
-			//
-			// Нас разбудило не событие из tac_state (ev или timer). Считаем
-			// это программной ошибкой и падаем
-			//
-			case tac_alien_event:
-				panic ("%s: wrong tcp_async_connect event", __func__);
-				return -1;
-
-			//
-			// Успешное соединение
-			//
-			default:
-				break;
+				//
+				// Успешное соединение
+				//
+				default:
+					break;
+			}
 		}
-	}
-	while (state < 0);
+		while (state < 0);
 
-	//
-	// Настраиваем параметры соединения
-	//
-	{
 		//
-		// Настраиваем размер буфера для приёма данных
+		// Настраиваем размер буфера для приёма данных. В неблокирующий режим
+		// соединение переведёт tcp_async_connect
 		//
-		int param = 256*1024;
+		int param = 10*1500;
 		if (setsockopt (state, SOL_SOCKET, SO_RCVBUF, &param, sizeof (param)) < 0)
 		{
 			say_syserror ("%s: setsockopt", __func__);
-			reader_state_add (_self, XLOG_READER_STATE_RETRY_LATER);
+			reader_state_add (_self, WLOG_READER_STATE_RETRY_LATER);
 			close (state);
 			return -1;
 		}
@@ -2030,7 +2089,7 @@ reader_remote_connect (XLogReaderRemote* _self)
 		if (setsockopt (state, SOL_SOCKET, SO_KEEPALIVE, &param, sizeof (param)) < 0)
 		{
 			say_syserror ("%s: setsockopt", __func__);
-			reader_state_add (_self, XLOG_READER_STATE_RETRY_LATER);
+			reader_state_add (_self, WLOG_READER_STATE_RETRY_LATER);
 			close (state);
 			return -1;
 		}
@@ -2040,7 +2099,7 @@ reader_remote_connect (XLogReaderRemote* _self)
 		if (setsockopt (state, IPPROTO_TCP, TCP_KEEPIDLE, &param, sizeof (param)) < 0)
 		{
 			say_syserror ("%s: setsockopt", __func__);
-			reader_state_add (_self, XLOG_READER_STATE_RETRY_LATER);
+			reader_state_add (_self, WLOG_READER_STATE_RETRY_LATER);
 			close (state);
 			return -1;
 		}
@@ -2049,17 +2108,17 @@ reader_remote_connect (XLogReaderRemote* _self)
 		if (setsockopt (state, IPPROTO_TCP, TCP_KEEPCNT, &param, sizeof (param)) < 0)
 		{
 			say_syserror ("%s: setsockopt", __func__);
-			reader_state_add (_self, XLOG_READER_STATE_RETRY_LATER);
+			reader_state_add (_self, WLOG_READER_STATE_RETRY_LATER);
 			close (state);
 			return -1;
 		}
 #endif
-	}
 
-	//
-	// Соединение успешно установлено
-	//
-	_self->m_fd = state;
+		//
+		// Соединение успешно установлено
+		//
+		_self->m_fd = state;
+	}
 
 	//
 	// Отправляем начальный запрос и переходим к обработке ответов
@@ -2067,102 +2126,89 @@ reader_remote_connect (XLogReaderRemote* _self)
 	return reader_remote_handshake (_self);
 }
 
-/**
- * @brief Общая функция инициализации
- */
-static void
-reader_remote_init (XLogReaderRemote* _self, const struct sockaddr_in* _peer, u32 _ver)
+-(WLogReaderRemote*)
+init
 {
-	assert (_self && _peer);
+	panic ("%s: call init_with_peer:var: instead", __func__);
+	return self;
+}
 
-	_self->m_peer    = *_peer;
-	_self->m_ver     = _ver;
-	_self->m_fd      = -1;
-	_self->m_version = 0;
+-(WLogReaderRemote*)
+init_with_peer:(const struct sockaddr_in*)_peer ver:(u32)_ver
+{
+	assert (_peer);
+	assert ((_ver == 2) || (_ver == 3));
+
+	[super init];
+
+	m_peer     = *_peer;
+	m_ver      = _ver;
+	m_fd       = -1;
+	m_version  = 0;
+	m_tag_type = TAG_TYPE_INVALID;
 
 	//
 	// Инициализируем пул памяти и буфер для загрузки данных
 	//
 	struct palloc_config config = { .name = "XLogRemote/rbuf_pool" };
-	_self->m_rbuf_pool = palloc_create_pool (config);
-	_self->m_rbuf = TBUF (NULL, 0, _self->m_rbuf_pool);
+	m_rbuf_pool = palloc_create_pool (config);
+	m_rbuf = TBUF (NULL, 0, m_rbuf_pool);
 
 	//
-	// Регистрируем функцию, которая будет переносить невычитаные из буфера
-	// данные в новое место при чистке пула
+	// Регистрируем функцию, которая будет переносить невычитаные
+	// из буфера данные в новое место при чистке пула
 	//
-	palloc_register_gc_root (_self->m_rbuf_pool, &_self->m_rbuf, tbuf_gc);
-}
-
--(XLogReaderRemote*)
-init_snap_with_lsn:(u64)_lsn ssn:(u64)_ssn scns:(const u64*)_scns peer:(const struct sockaddr_in*)_peer ver:(u32)_ver
-{
-	[super init];
-
-	reader_remote_init (self, _peer, _ver);
-
-	//
-	// Устанавливаем параметры "виртуальной" последней прочитанной записи c
-	// указанием, что грузим данные начиная со снапшота (TAG_INVALID)
-	//
-	reader_set (self, _lsn, 0, _ssn, TAG_INVALID, SHARD_ID_UNDEFINED);
-
-	//
-	// Задаём начальные значения @a scn шардов
-	//
-	if (_scns)
-		memcpy (m_scns, _scns, sizeof (m_scns));
-
-	//
-	// Задаём дополнительный по @a lsn и по @a _ssn
-	//
-	reader_fp_set (self, _lsn, _ssn);
-
-	return self;
-}
-
--(XLogReaderRemote*)
-init_wlog_with_lsn:(u64)_lsn scns:(const u64*)_scns peer:(const struct sockaddr_in*)_peer ver:(u32)_ver
-{
-	[super init];
-
-	reader_remote_init (self, _peer, _ver);
-
-	//
-	// Устанавливаем параметры "виртуальной" последней прочитанной записи перед
-	// открытым файлом журнала c заданием, что грузим данные начиная с журнала
-	// (TAG_WLOG)
-	//
-	reader_set (self, _lsn, 0, 0, TAG_WLOG, SHARD_ID_UNDEFINED);
-
-	//
-	// Задаём начальные значения @a scn шардов
-	//
-	if (_scns)
-		memcpy (m_scns, _scns, sizeof (m_scns));
-
-	//
-	// Задаём дополнительный фильтр по @a _lsn
-	//
-	reader_fp_set (self, _lsn, 0);
-
+	palloc_register_gc_root (m_rbuf_pool, &m_rbuf, tbuf_gc);
 	return self;
 }
 
 -(id)
 free
 {
-	//
-	// Закрываем соединение, если открыто
-	//
 	reader_remote_close (self);
-
-	//
-	// Удаляем пул памяти, он больше не нужен
-	//
 	palloc_destroy_pool (m_rbuf_pool);
-
 	return [super free];
+}
+
+-(WLogReaderRemote*)
+restart_with_wstate:(const struct wlog_state*)_wstate
+{
+	assert (_wstate);
+
+	//
+	// Если необходимо перезапустить чтение журнала, то заставляем
+	// загрузчик перезапросить журнал с учётом нового состояния без
+	// переустановки соединения. Это сработает и если соединение ещё
+	// не было установлено
+	//
+	// В отличии от загрузчика локального журнала здесь нужен перезапуск
+	// при любом отличии scn от текущих, так как требуется, например,
+	// перенести фильтр на сторону локального загрузчика, чтобы максимально
+	// снизить объём пересылаемых по сети данных
+	//
+	if (reader_restart_if (self, _wstate, WRCHECK_NOTEQUAL))
+	{
+		//
+		// При работе с 12-ой версией данных нельзя перенастроить загрузчик
+		// на той стороне, поэтому каждый раз начинаем загрузку заново, но
+		// с учётом состояния загрузчика
+		//
+		if (m_version == g_version_12)
+			reader_remote_close (self);
+
+		//
+		// Для 14-ой версии данных просто перезапрашиваем данные с
+		// новыми параметрами по тому же соединению
+		//
+		m_version = 0;
+	}
+
+	//
+	// Всегда устанавливаем новое состояние
+	//
+	[super restart_with_wstate:_wstate];
+	reader_is_done (self, 0);
+	return self;
 }
 
 /**
@@ -2170,24 +2216,17 @@ free
  *        соединение
  */
 #define CLOSE_ON_STATE \
-	(XLOG_READER_STATE_FAIL| \
-	 XLOG_READER_STATE_RETRY_LATER| \
-	 XLOG_READER_STATE_TIMEOUT)
+	(WLOG_READER_STATE_FAIL| \
+	 WLOG_READER_STATE_RETRY_LATER| \
+	 WLOG_READER_STATE_TIMEOUT)
 
 -(void)
 load_done
 {
 	//
-	// Если мы работали с 12 версией octopus и грузили снапшот и он не полностью
-	// загрузился, то мы не сможем продолжить загрузку заново с последней записи
-	// после пересоединения, поэтому выставлям флаг фатальной ошибки
-	//
-	if ((m_version < g_version_14) && ((reader_tag (self)&TAG_TYPE_MASK) == TAG_SNAP))
-		reader_state_add (self, XLOG_READER_STATE_FAIL);
-
-	//
-	// При определённых состояниях принудительно закрываем соединение, чтобы
-	// при попытке повторной загрузке попробовать его открыть заново
+	// При определённых состояниях принудительно закрываем соединение,
+	// чтобы при попытке повторной загрузке попробовать его открыть
+	// заново
 	//
 	if (reader_state (self)&CLOSE_ON_STATE)
 		reader_remote_close (self);
@@ -2195,19 +2234,22 @@ load_done
 	//
 	// В конце загрузки по любому чистим память
 	//
-	if (palloc_allocated (m_rbuf_pool) > 64*1024)
-		palloc_gc (m_rbuf_pool);
+	palloc_gc (m_rbuf_pool);
 }
 
 -(size_t)
 recv:(ev_tstamp)_timeout
 {
 	//
-	// Проверяем, не содержит ли буфер полный ответ, так как мы могли остановить
-	// предыдущую обработку данных по получению wlog_cut|TAG_SYS и у нас в буфере
-	// ещё могли остаться ранее полученные, но ещё не обработанные данные. Так
-	// что перед тем как повисать на ожидании новых данных надо обработать уже
-	// имеющиеся
+	// Проверяем, не содержит ли буфер полный ответ, так как мы могли
+	// остановить предыдущую обработку данных по получению wlog_cut|TAG_SYS
+	// и у нас в буфере ещё могли остаться ранее полученные, но ещё не
+	// обработанные данные. Так что перед тем как повисать на ожидании
+	// новых данных надо обработать уже имеющиеся
+	//
+	// При ошибочной версии отправляемся на реконнект, может просто не
+	// туда нас направили и после исправления и перезагрузки конфигурации
+	// нормально соединимся
 	//
 	switch (m_version)
 	{
@@ -2227,8 +2269,9 @@ recv:(ev_tstamp)_timeout
 			break;
 
 		default:
-			say_error ("%s: unsupported remote version of feeder:%"PRIu32, __func__, m_version);
-			reader_state_add (self, XLOG_READER_STATE_FAIL);
+			say_error ("%s: unsupported feeder version:%"PRIu32,
+					   __func__, m_version);
+			reader_state_add (self, WLOG_READER_STATE_RETRY_LATER);
 			return 0;
 	}
 
@@ -2240,310 +2283,256 @@ recv:(ev_tstamp)_timeout
 		return 0;
 
 	//
-	// Максимальное время ожидания
+	// Ожидаем данные от фидера
 	//
-	ev_tstamp deadline = ev_now () + _timeout;
-	for (;;)
+	int r = fiber_recv (fd, &m_rbuf, _timeout);
+
+	//
+	// Если возник таймаут ожидания
+	//
+	if (r == 0)
 	{
-		//
-		// Перед каждым чтением гарантируем, что у нас в буфере есть 4 КБайта
-		// свободного места для приёма новых данных
-		//
-		tbuf_ensure (&m_rbuf, 4*1024);
-
-		//
-		// Если пул памяти слишком загадился (> 64 КБайт), то чистим его
-		//
-		if (palloc_allocated (m_rbuf_pool) > 64*1024)
-			palloc_gc (m_rbuf_pool);
-
-		//
-		// Загружаем данные (мы здесь не повиснем, так как сокет открыт в
-		// неблокирующем режиме, а сразу получим какой-нибудь ответ)
-		//
-		ssize_t r = tbuf_recv (&m_rbuf, fd);
-
-		//
-		// Если мы получили какие-то новые данные
-		//
-		if (r > 0)
-			return (size_t)tbuf_len (&m_rbuf);
-
-		//
-		// Если это не запрос на повторение чтения позже, а какая-то ошибка
-		//
-		if ((errno != EAGAIN) && (errno != EWOULDBLOCK) && (errno != EINTR))
-		{
-			say_syswarn ("%s: can't read from socket", __func__);
-			reader_state_add (self, XLOG_READER_STATE_RETRY_LATER);
-			return 0;
-		}
-
-		//
-		// Ждём прихода данных, явного прерывания или истечение оставшегося
-		// времени от заданного таймаута. Инициализируем в -2, так отмечаем
-		// прерывание ожидания из-за неизвестных событий
-		//
-		int w = -2;
-		@try
-		{
-			w = fiber_io_ready (fd, EV_READ, (_timeout > 0) ? (deadline - ev_now ()) : 0);
-		}
-		@catch (id)
-		{
-			//
-			// Ожидание прервано неизвестным событием. Нужное значение уже
-			// установлено, ничего не делаем
-			//
-		}
-
-		//
-		// Развешиваем флаги в зависимости от результата ожидания
-		//
-		switch (w)
-		{
-			case 0:
-				reader_state_add (self, XLOG_READER_STATE_TIMEOUT);
-				return 0;
-
-			case -1:
-				reader_state_add (self, XLOG_READER_STATE_ABORT);
-				return 0;
-
-			case -2:
-				reader_state_add (self, XLOG_READER_STATE_FAIL);
-				return 0;
-
-			default:
-				break;
-		}
-
-		//
-		// Иначе - пришли новые данные или на сокете возникла ошибка
-		//
-		assert (w > 0);
+		reader_state_add (self, WLOG_READER_STATE_TIMEOUT);
+		return 0;
 	}
+
+	//
+	// При ошибке или прерывании
+	//
+	if (r < 0)
+	{
+		reader_is_done (self, WLOG_READER_STATE_RETRY_LATER);
+		return 0;
+	}
+
+	//
+	// Если пул памяти слишком загадился (> 32 КБайт), то чистим его
+	//
+	if (palloc_allocated (m_rbuf_pool) > 32*1024)
+		palloc_gc (m_rbuf_pool);
+
+	//
+	// Если мы получили какие-то новые данные, то их и возвращаем
+	//
+	return (size_t)tbuf_len (&m_rbuf);
 }
 
 -(const struct row_v14*)
 fetch
 {
 	struct row_v14* row = NULL;
-
 	@try
 	{
 		//
-		// while используем потому, что не сразу можем вернуть запись в
-		// самом начале работы. Сначала после соединения нужно отправить
-		// параметры соединения, получить и обработать ответ а уже потом
-		// придёт запись. После установки соединения и настройки уже будут
-		// приходить только записи. while позволяет в одном fetch объединить
-		// обработку ответа о версии и первой записи (если в буфере лежат
-		// оба)
+		// В зависимости от версии присылаемых данных
 		//
-		while (!row && (reader_state (self) == 0))
+		switch (m_version)
 		{
-			switch (m_version)
+			case 14:
 			{
-				case 14:
+				//
+				// Если полный ответ ещё не загружен в буфер переходим к
+				// ожиданию дополнительных данных
+				//
+				if (!contains_full_iproto_reply (&m_rbuf))
+					return NULL;
+
+				//
+				// Проверяем @a iproto заголовок
+				//
+				struct iproto_retcode* reply = read_bytes (&m_rbuf, sizeof (struct iproto_retcode));
+				if (reply->ret_code != ERR_CODE_OK)
+					iproto_raise (reply->ret_code, (const char*)reply->data);
+
+				//
+				// Проверяем корректность ответа
+				//
+				if ((reply->msg_code != MSG_REPLICA) || (reply->sync != 0))
+					iproto_raise_fmt (ERR_CODE_UNKNOWN_ERROR, "wrong reply, msg_code:%"PRIu16" or sync:%"PRIu32,
+									  reply->msg_code, reply->sync);
+
+				//
+				// Если это не запись
+				//
+				if (!contains_full_row_v14 (reply))
 				{
 					//
-					// Если полный ответ ещё не загружен в буфер переходим к
-					// ожиданию дополнительных данных
-					//
-					if (!contains_full_iproto_reply (&m_rbuf))
-						return NULL;
-
-					//
-					// Проверяем @a iproto заголовок
-					//
-					struct iproto_retcode* reply = read_bytes (&m_rbuf, sizeof (struct iproto_retcode));
-					if (reply->ret_code != ERR_CODE_OK)
-						iproto_raise (reply->ret_code, (const char*)reply->data);
-
-					//
-					// Проверяем корректность ответа
-					//
-					if ((reply->msg_code != MSG_REPLICA) || (reply->sync != 0))
-						iproto_raise_fmt (ERR_CODE_UNKNOWN_ERROR, "wrong reply, msg_code:%"PRIu16" or sync:%"PRIu32,
-										  reply->msg_code, reply->sync);
-
-					//
-					// Проверяем, что пришла запись
-					//
-					if (!contains_full_row_v14 (reply))
-						iproto_raise_fmt (ERR_CODE_UNKNOWN_ERROR, "wrong reply size %"PRIu32, reply->data_len);
-
-					//
-					// Считаем CRC32 заголовка записи
-					//
-					u32 head_crc = crc32c (0, m_rbuf.ptr + sizeof (u32), sizeof (struct row_v14) - sizeof (u32));
-					//
-					// ... и проверяем корректность заголовка
-					//
-					if (_row_v14 (&m_rbuf)->head_crc != head_crc)
-						iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "header crc32c mismatch");
-
-					//
-					// Считаем CRC32 данных записи
-					//
-					u32 data_crc = crc32c (0, _row_v14 (&m_rbuf)->data, _row_v14 (&m_rbuf)->len);
-					//
-					// ... и проверяем корректность данных
-					//
-					if (_row_v14 (&m_rbuf)->data_crc != data_crc)
-						iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "data crc32c mismatch");
-
-					//
-					// Читаем запись из буфера (здесь конвертировать ничего не надо)
-					//
-					row = read_bytes (&m_rbuf, sizeof (struct row_v14) + _row_v14 (&m_rbuf)->len);
-					break;
-				}
-
-				case 12:
-				{
-					//
-					// Если полная запись ещё не загружена в буфер, то переходим
-					// к ожиданию дополнительных данных
-					//
-					if (!contains_full_row_v12 (&m_rbuf))
-						return NULL;
-
-					//
-					// Считаем CRC32 заголовка
-					//
-					u32 head_crc = crc32c (0, m_rbuf.ptr + sizeof (u32), sizeof (struct row_v12) - sizeof (u32));
-					//
-					// ... и проверяем корректность заголовка
-					//
-					if (_row_v12 (&m_rbuf)->header_crc32c != head_crc)
-						iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "header crc32c mismatch");
-
-					//
-					// Считаем CRC32 данных записи
-					//
-					u32 data_crc = crc32c (0, _row_v12 (&m_rbuf)->data, _row_v12 (&m_rbuf)->len);
-					//
-					// ... и проверяем корректность данных
-					//
-					if (_row_v12 (&m_rbuf)->data_crc32c != data_crc)
-						iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "data crc32c mismatch");
-
-					//
-					// Если это сгенерированная запись от feeder'а инстанса (не
-					// из журнала)
-					//
-					if (_row_v12 (&m_rbuf)->lsn == 0)
-					{
-						assert ((_row_v12 (&m_rbuf)->tag == (nop|TAG_SYS)) || (_row_v12 (&m_rbuf)->tag == (wlog_cut|TAG_SYS)));
-
-						//
-						// Читаем запись из буфера
-						//
-						struct row_v12* row_v12 = read_bytes (&m_rbuf, sizeof (struct row_v12) + _row_v12 (&m_rbuf)->len);
-
-						//
-						// Генерируем аналогичную запись для версии 14
-						//
-						row = control_row (SHARD_ID_UNDEFINED, row_v12->tag, 0, NULL, fiber->pool);
-						break;
-					}
-
-					//
-					// Дальше идёт логика переключения загрузки снапшот/журнал,
-					// так как для конвертации нам это необходимо знать заранее,
-					// а тэги типов данных в предыдущих версиях octopus не
-					// привязывались к их источнику, а означали немного другое
-					//
-					// Если была запрошена загрузка начиная со снапшота, то как
-					// минимум первая запись должна быть из снапшота (snap_initial)
-					//
-					if (reader_tag (self) == TAG_INVALID)
-						row = convert_row_v12_to_v14 (&m_rbuf, TAG_SNAP);
-					//
-					// Если предыдущей записью была snap_final, то новая запись
-					// должна быть записью из журнала
-					//
-					else if (reader_tag (self) == (snap_final|TAG_SNAP))
-						row = convert_row_v12_to_v14 (&m_rbuf, TAG_WLOG);
-					//
-					// В остальных случаях если предудущей записью была запись
-					// из снапшота, то и это должна быть запись из снапшота, а
-					// если из журнала - то и эта из журнала
-					//
-					else
-						row = convert_row_v12_to_v14 (&m_rbuf, reader_tag (self)&TAG_TYPE_MASK);
-
-					//
-					// Коррекция @a ssn для записей снапшота
-					//
-					// В случае фильтрации по шарду будет работать так, как будто
-					// в снапшоте сохранён только один шард
-					//
-					// При обрыве связь восстановлению уже не подлежит, её надо
-					// начинать заново с повторной загрузкой данных. Это особенность
-					// 12-ой версии и тут никуда не денешься
-					//
-					if ((row->tag&TAG_TYPE_MASK) == TAG_SNAP)
-						row->ssn = reader_ssn (self) + 1;
-
-					break;
-				}
-
-				case 0:
-				{
-					//
-					// Если полный ответ ещё не загружен в буфер переходим к
-					// ожиданию дополнительных данных
-					//
-					if (!contains_full_iproto_reply (&m_rbuf))
-						return NULL;
-
-					//
-					// Проверяем @a iproto заголовок ответа
-					//
-					struct iproto_retcode* reply = read_bytes (&m_rbuf, sizeof (struct iproto_retcode));
-					if (reply->ret_code != ERR_CODE_OK)
-						iproto_raise (reply->ret_code, (const char*)reply->data);
-
-					//
-					// Проверяем корректность ответа
-					//
-					if ((reply->msg_code != MSG_REPLICA) || (reply->sync != 0))
-						iproto_raise_fmt (ERR_CODE_UNKNOWN_ERROR, "wrong reply, msg_code:%"PRIu16" or sync:%"PRIu32,
-										  reply->msg_code, reply->sync);
-
-					//
-					// Если это версия инстанса
+					// Вместо записи могла опять придти версия. Для 14-ой версии
+					// это возможно, в отличии от 12-ой, где мы при перенастройке
+					// всегда закрываем соединение
 					//
 					if (reply->data_len == (sizeof (*reply) - sizeof (struct iproto) + sizeof (m_version)))
 					{
 						//
-						// Читаем версию инстанса. Если нам версия неизвестна, то эта
-						// ошибка будет обнаружена и обработана на следующей итерации
-						// поэтому здесь не заморачиваемся
+						// Читаем и проверяем версию, она должна совпадать с уже
+						// ранее присланной
 						//
-						m_version = read_u32 (&m_rbuf);
-					}
-					//
-					// Любые другие ответы просто пропускаем, так как могут приходить
-					// "хвосты" от предыдущего запроса данных
-					//
-					else
-					{
-						say_debug ("%s: skip reply ..., wait for version", __func__);
+						u32 version = read_u32 (&m_rbuf);
+						if (version != m_version)
+							iproto_raise_fmt (ERR_CODE_UNKNOWN_ERROR, "wrong version %"PRIu32
+																	  " instead %"PRIu32,
+											  version, m_version);
 
-						read_bytes (&m_rbuf, reply->data_len - (sizeof (*reply) - sizeof (struct iproto)));
+						//
+						// Если всё норм, то данную ответ пропускаем
+						//
+						break;
 					}
 
+					iproto_raise_fmt (ERR_CODE_UNKNOWN_ERROR, "wrong reply size %"PRIu32, reply->data_len);
+				}
+
+				//
+				// Считаем CRC32 заголовка записи
+				//
+				u32 head_crc = crc32c (0, m_rbuf.ptr + sizeof (u32), sizeof (struct row_v14) - sizeof (u32));
+				//
+				// ... и проверяем корректность заголовка
+				//
+				if (_row_v14 (&m_rbuf)->head_crc != head_crc)
+					iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "header crc32c mismatch");
+
+				//
+				// Считаем CRC32 данных записи
+				//
+				u32 data_crc = crc32c (0, _row_v14 (&m_rbuf)->data, _row_v14 (&m_rbuf)->len);
+				//
+				// ... и проверяем корректность данных
+				//
+				if (_row_v14 (&m_rbuf)->data_crc != data_crc)
+					iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "data crc32c mismatch");
+
+				//
+				// Читаем запись из буфера (здесь конвертировать ничего не надо)
+				//
+				row = read_bytes (&m_rbuf, sizeof (struct row_v14) + _row_v14 (&m_rbuf)->len);
+				break;
+			}
+
+			case 12:
+			{
+				//
+				// Если полная запись ещё не загружена в буфер, то переходим
+				// к ожиданию дополнительных данных
+				//
+				if (!contains_full_row_v12 (&m_rbuf))
+					return NULL;
+
+				//
+				// Считаем CRC32 заголовка
+				//
+				u32 head_crc = crc32c (0, m_rbuf.ptr + sizeof (u32), sizeof (struct row_v12) - sizeof (u32));
+				//
+				// ... и проверяем корректность заголовка
+				//
+				if (_row_v12 (&m_rbuf)->header_crc32c != head_crc)
+					iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "header crc32c mismatch");
+
+				//
+				// Считаем CRC32 данных записи
+				//
+				u32 data_crc = crc32c (0, _row_v12 (&m_rbuf)->data, _row_v12 (&m_rbuf)->len);
+				//
+				// ... и проверяем корректность данных
+				//
+				if (_row_v12 (&m_rbuf)->data_crc32c != data_crc)
+					iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "data crc32c mismatch");
+
+				//
+				// Если это сгенерированная запись от feeder'а инстанса (не
+				// из журнала)
+				//
+				if (_row_v12 (&m_rbuf)->lsn == 0)
+				{
+					assert ((_row_v12 (&m_rbuf)->tag == (nop|TAG_TYPE_SYS)) || (_row_v12 (&m_rbuf)->tag == (wlog_cut|TAG_TYPE_SYS)));
+
+					//
+					// Читаем запись из буфера
+					//
+					struct row_v12* row_v12 = read_bytes (&m_rbuf, sizeof (struct row_v12) + _row_v12 (&m_rbuf)->len);
+
+					//
+					// Генерируем аналогичную запись для версии 14
+					//
+					row = control_row (SHARD_ID_UNDEFINED, row_v12->tag, 0, NULL, fiber->pool);
 					break;
 				}
 
-				default:
-					iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "unsupported remote version of feeder:%"PRIu32, m_version);
-					break;
+				//
+				// Конвертируем запись в формат данных 14-ой версии
+				//
+				// Здесь row->scn будет равен row->ssn. Для журнала это норм,
+				// в вот для снапшота нужно будет скорректировать
+				//
+				row = convert_row_v12_to_v14 (&m_rbuf, m_tag_type);
+
+				//
+				// Коррекция @a ssn для записей снапшота
+				//
+				// В случае фильтрации по шарду на стороне octopus3 будет
+				// работать так, как будто в снапшоте сохранён только один
+				// шард
+				//
+				if ((row->tag&TAG_TYPE_MASK) == TAG_TYPE_SNAP)
+					row->ssn = m_prev_ssn + 1;
+
+				break;
 			}
+
+			case 0:
+			{
+				//
+				// Если полный ответ ещё не загружен в буфер переходим к
+				// ожиданию дополнительных данных
+				//
+				if (!contains_full_iproto_reply (&m_rbuf))
+					return NULL;
+
+				//
+				// Проверяем @a iproto заголовок ответа
+				//
+				struct iproto_retcode* reply = read_bytes (&m_rbuf, sizeof (struct iproto_retcode));
+				if (reply->ret_code != ERR_CODE_OK)
+					iproto_raise (reply->ret_code, (const char*)reply->data);
+
+				//
+				// Проверяем корректность ответа
+				//
+				if ((reply->msg_code != MSG_REPLICA) || (reply->sync != 0))
+					iproto_raise_fmt (ERR_CODE_UNKNOWN_ERROR, "wrong reply, msg_code:%"PRIu16" or sync:%"PRIu32,
+									  reply->msg_code, reply->sync);
+
+				//
+				// Если это версия инстанса
+				//
+				if (reply->data_len == (sizeof (*reply) - sizeof (struct iproto) + sizeof (m_version)))
+				{
+					//
+					// Читаем версию инстанса. Если нам версия неизвестна, то эта
+					// ошибка будет обнаружена и обработана на следующей итерации
+					// поэтому здесь не заморачиваемся
+					//
+					m_version = read_u32 (&m_rbuf);
+				}
+				//
+				// Любые другие ответы просто пропускаем, так как могут приходить
+				// "хвосты" от предыдущего запроса
+				//
+				// "Хвост" не может придти частично. Оправляется всегда только
+				// полный ответ
+				//
+				else
+				{
+					say_debug ("%s: skip reply ..., wait for version", __func__);
+					read_bytes (&m_rbuf, reply->data_len - (sizeof (*reply) - sizeof (struct iproto)));
+				}
+
+				break;
+			}
+
+			default:
+				iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "unsupported remote version of feeder:%"PRIu32, m_version);
+				break;
 		}
 	}
 	@catch (IProtoError* e)
@@ -2551,35 +2540,90 @@ fetch
 		say_error ("%s[%"PRIu16":%s]: %s", __func__, e->code, errcode_desc (e->code), e->reason);
 		[e release];
 
-		reader_state_add (self, XLOG_READER_STATE_FAIL);
+		//
+		// Ошибка взаимодействия с сервером, возможно устранят, но нужно
+		// будет переконнектиться
+		//
+		reader_state_add (self, WLOG_READER_STATE_RETRY_LATER);
 	}
 	@catch (Error* e)
 	{
 		say_error ("%s:%s", __func__, e->reason);
 		[e release];
 
-		reader_state_add (self, XLOG_READER_STATE_FAIL);
+		reader_state_add (self, WLOG_READER_STATE_FAIL);
 	}
 	@catch (id)
 	{
 		say_error ("%s:%s", __func__, "unknown error");
 
-		reader_state_add (self, XLOG_READER_STATE_FAIL);
+		reader_state_add (self, WLOG_READER_STATE_FAIL);
 	}
 
-	if (row)
+	if (row && will_say (DEBUG3))
 	{
 		say_debug3 ("%s: lsn:%"PRIu64" shard:%"PRIu16" scn:%"PRIu64" ssn:%"PRIu64" tag:%s", __func__,
 					row->lsn, row->shard_id, row->scn, row->ssn, xlog_tag_to_a (row->tag, NULL));
 	}
 
+	//
+	// Определяем положение загрузки исходя из итогового тэга записи.
+	// Существенно только для загрузки данных из octopus3, но и при
+	// загрузке из octopus4 не помешает
+	//
+	if (row)
+	{
+		m_tag_type = row->tag&TAG_TYPE_MASK;
+		m_prev_ssn = row->ssn;
+	}
+
 	return row;
 }
 
--(int)
+-(u8)
 source
 {
 	return SHARD_ROW_REMOTE;
+}
+
+-(struct sockaddr_in*)
+peer
+{
+	return &m_peer;
+}
+
+-(u64)
+set:(u16)_sid scn:(u64)_scn
+{
+	//
+	// Задаём scn для шарда
+	//
+	u64 scn = reader_scn_set (self, _sid, _scn);
+
+	//
+	// Если scn изменился (не важно в какую сторону), то нужно отправить
+	// новые данные фидеру. Это необходимо как минимум для того, чтобы
+	// другой инстанс учёт наши пожелания по загрузке, например установил
+	// фильтр на данные
+	//
+	if (scn != _scn)
+	{
+		//
+		// При работе с 12-ой версией данных нельзя перенастроить загрузчик
+		// на той стороне, поэтому каждый раз начинаем загрузку заново, но
+		// с учётом состояния загрузчика
+		//
+		if (m_version == g_version_12)
+			reader_remote_close (self);
+
+		//
+		// Для 14-ой версии данных просто перезапрашиваем данные с
+		// новыми параметрами по тому же соединению
+		//
+		m_version = 0;
+	}
+
+	return scn;
 }
 @end
 

@@ -95,16 +95,46 @@ struct shard_op_v12
 } __attribute__((packed));
 
 /**
+ * @brief Преобразование маркера в тип
+ */
+static u16
+xlog_mark2type (const char* _mark)
+{
+	if (strcmp (_mark, g_snap_mark) == 0)
+		return TAG_TYPE_SNAP;
+
+	if (strcmp (_mark, g_xlog_mark) == 0)
+		return TAG_TYPE_XLOG;
+
+	return TAG_TYPE_INVALID;
+}
+
+/**
+ * @brief Преобразование типа в маркер
+ */
+static const char*
+xlog_type2mark (u16 _type)
+{
+	if (_type == TAG_TYPE_SNAP)
+		return g_snap_mark;
+
+	if (_type == TAG_TYPE_XLOG)
+		return g_xlog_mark;
+
+	return "UNKNOWN";
+}
+
+/**
  * @brief Гарантировать, что тэг журнала/снапшота соответствует версии 14
  *
  * @param[in] _tag тэг записи из журнала/снапшота любой версии
- * @param[in] _type тип записи, соответствущий источнику (TAG_SNAP для
- *                  снапшотов и TAG_WLOG для журналов)
+ * @param[in] _type тип записи, соответствущий источнику (TAG_TYPE_SNAP для
+ *                  снапшотов и TAG_XLOG для журналов)
  */
 static u16
 fix_tag (u16 _tag, u16 _type)
 {
-	assert ((_type == TAG_SNAP) || (_type == TAG_WLOG));
+	assert ((_type == TAG_TYPE_SNAP) || (_type == TAG_TYPE_XLOG));
 
 	//
 	// Очищаем значение тэга от типа, так как в предыдущих версиях тип тэга не
@@ -126,21 +156,21 @@ fix_tag (u16 _tag, u16 _type)
 		case snap_final:
 		case snap_data:
 		case shard_final:
-			if (_type != TAG_SNAP)
+			if (_type != TAG_TYPE_SNAP)
 				panic ("%s: mismatch tag type 0x%"PRIx16" and tag %"PRIu16, __func__, _type, tag);
-			return tag|TAG_SNAP;
+			return tag|TAG_TYPE_SNAP;
 
 		//
 		// Тэги, которые могут появляться только в журналах
 		//
 		case nop:
-		case wlog_data:
+		case xlog_data:
 		case run_crc:
 		case shard_alter:
 		case shard_vote:
-			if (_type != TAG_WLOG)
+			if (_type != TAG_TYPE_XLOG)
 				panic ("%s: mismatch tag type 0x%"PRIx16" and tag %"PRIu16, __func__, _type, tag);
-			return tag|TAG_WLOG;
+			return tag|TAG_TYPE_XLOG;
 
 		//
 		// Тэги, которые могут быть только управляющими командами
@@ -148,7 +178,7 @@ fix_tag (u16 _tag, u16 _type)
 		case shard_state:
 		case wlog_cut:
 		case wlog_scn:
-			return tag|TAG_SYS;
+			return tag|TAG_TYPE_SYS;
 
 		//
 		// Универсальные тэги для снашотов и журналов
@@ -156,7 +186,7 @@ fix_tag (u16 _tag, u16 _type)
 		case shard_create:
 		case tlv:
 		default:
-			if (_type == TAG_SYS)
+			if (_type == TAG_TYPE_SYS)
 				panic ("%s: mismatch tag type 0x%"PRIx16" and tag %"PRIu16, __func__, _type, tag);
 			return tag|_type;
 	}
@@ -168,7 +198,7 @@ fix_tag (u16 _tag, u16 _type)
 struct row_v14*
 convert_row_v12_to_v14 (struct tbuf* _b, u16 _type)
 {
-	assert ((_type == TAG_SNAP) || (_type == TAG_WLOG));
+	assert ((_type == TAG_TYPE_SNAP) || (_type == TAG_TYPE_XLOG));
 
 	//
 	// Читаем запись версии 12
@@ -184,7 +214,7 @@ convert_row_v12_to_v14 (struct tbuf* _b, u16 _type)
 	// Сразу резервируем место под сконвертированную запись, чтобы избежать
 	// перераспределения и перерасхода памяти в большинстве случаев
 	//
-	if (_type == TAG_SNAP)
+	if (_type == TAG_TYPE_SNAP)
 		tbuf_ensure (&b, sizeof (struct row_v14) + v12->len);
 	else
 		tbuf_ensure (&b, sizeof (struct row_v14) + 2*sizeof (u64)/*prev_term, term*/ + v12->len);
@@ -237,9 +267,9 @@ convert_row_v12_to_v14 (struct tbuf* _b, u16 _type)
 		//
 		switch (v14->tag)
 		{
-			case snap_initial|TAG_SNAP:
-			case snap_final|TAG_SNAP:
-			case wlog_cut|TAG_SYS:
+			case snap_initial|TAG_TYPE_SNAP:
+			case snap_final|TAG_TYPE_SNAP:
+			case wlog_cut|TAG_TYPE_SYS:
 				v14->shard_id = SHARD_ID_UNDEFINED;
 				break;
 
@@ -263,8 +293,8 @@ convert_row_v12_to_v14 (struct tbuf* _b, u16 _type)
 		assert (v12->lsn > 0);
 		switch (v14->tag)
 		{
-			case snap_initial|TAG_SNAP:
-			case snap_final|TAG_SNAP:
+			case snap_initial|TAG_TYPE_SNAP:
+			case snap_final|TAG_TYPE_SNAP:
 				v14->scn = v14->ssn = 0;
 				break;
 
@@ -272,11 +302,11 @@ convert_row_v12_to_v14 (struct tbuf* _b, u16 _type)
 				//
 				// Заполняем поля @a ssn и @a scn
 				//
-				// Поскольку версия 12 поддерживала только режим синхронизации POR,
-				// то все записи делаем самоподтверждаемыми
+				// Поскольку версия 12 поддерживала только режим синхронизации
+				// POR, то все записи делаем самоподтверждаемыми
 				//
-				// Для снапшота ssn будет в дальнейшем перенумерован, так что здесь
-				// с типами не заморачиваемся
+				// Для снапшота ssn будет в дальнейшем перенумерован, так что
+				// здесь не заморачиваемся
 				//
 				assert (v12->scn >= 0);
 				v14->scn = v14->ssn = (u64)v12->scn;
@@ -296,12 +326,12 @@ convert_row_v12_to_v14 (struct tbuf* _b, u16 _type)
 	//
 	switch (_row_v14 (&b)->tag)
 	{
-		case shard_create|TAG_SNAP:
-		case shard_create|TAG_WLOG:
+		case shard_create|TAG_TYPE_SNAP:
+		case shard_create|TAG_TYPE_XLOG:
 			break;
 
 		default:
-			if (_type == TAG_WLOG)
+			if (_type == TAG_TYPE_XLOG)
 			{
 				write_u64 (&b, 1); // prev_term = 1
 				write_u64 (&b, 1); // term = 1
@@ -317,14 +347,14 @@ convert_row_v12_to_v14 (struct tbuf* _b, u16 _type)
 		//
 		// Для начальной записи снапшота данные исходной записи игнорируем
 		//
-		case snap_initial|TAG_SNAP:
+		case snap_initial|TAG_TYPE_SNAP:
 			write_u8 (&b, 1); // version = 1
 			break;
 
 		//
 		// Для финальной записи снапшота данные исходной записи игнорируем
 		//
-		case snap_final|TAG_SNAP:
+		case snap_final|TAG_TYPE_SNAP:
 			tbuf_append (&b, &NO_DATA, sizeof (NO_DATA));
 			break;
 
@@ -332,9 +362,9 @@ convert_row_v12_to_v14 (struct tbuf* _b, u16 _type)
 		// Преобразование ShardOp из версии 0 в версию 1 для тэгов
 		// shard_create/shard_alter
 		//
-		case shard_create|TAG_SNAP:
-		case shard_create|TAG_WLOG:
-		case shard_alter|TAG_WLOG:
+		case shard_create|TAG_TYPE_SNAP:
+		case shard_create|TAG_TYPE_XLOG:
+		case shard_alter|TAG_TYPE_XLOG:
 		{
 			//
 			// Исходная конфигурация
@@ -388,7 +418,7 @@ convert_row_v12_to_v14 (struct tbuf* _b, u16 _type)
 		//
 		// Для финальной записи шарда данные исходной записи игнорируем
 		//
-		case shard_final|TAG_SNAP:
+		case shard_final|TAG_TYPE_SNAP:
 			tbuf_append (&b, &NO_DATA, sizeof (NO_DATA));
 			break;
 
@@ -546,26 +576,18 @@ buf_to_hex (size_t _len, const u8* _data, char* _out)
 		char* m_filename;
 
 		/**
-		 * @brief Тип файла (снапшот/журнал)
-		 *
-		 * Должен указывать либо на @a g_snap_mark либо на @a g_xlog_mark. То
-		 * есть можно сравнивать указатели, а не содержимое строк.
+		 * @brief Тип файла (снапшот/лог)
 		 */
-		const char* m_filetype;
+		u16 m_type;
 
 		/**
-		 * @brief @a lsn первой записи, сохранённой в данном файле
+		 * @brief @a lsn журнала на момент создания данного файла
 		 */
 		u64 m_lsn;
 
 		/**
-		 * @brief @a lsn последней записи, которая сохранена в файле журнала или
+		 * @brief @a lsn последней записи, которая сохранена в файле или
 		 *        прочитана из него
-		 *
-		 * При открытии журнала @a m_lsn_last всегда равен @a m_lsn - 1, если
-		 * @a m_lsn > 0. После чтения или записи в файл @a m_lsn_last увеличивается
-		 * так, чтобы соответствовать @a lsn последней прочитанной/сохранённой
-		 * записи. @a m_lsn при этом не меняется.
 		 */
 		u64 m_lsn_last;
 
@@ -677,18 +699,18 @@ buf_to_hex (size_t _len, const u8* _data, char* _out)
 	/**
 	 * @brief Загрузить данные из заголовка файла
 	 *
-	 * @param[in] _scns буфер для сохранения данных из заголовка. Если NULL, то
-	 *                  просто проверить и пропустить заголовок
+	 * @param[in] _wstate буфер для сохранения данных из заголовка. Если NULL, то
+	 *                    просто проверить и пропустить заголовок
 	 */
-	-(int) head_read:(u64*)_scns;
+	-(int) head_read:(struct wlog_state*)_wstate;
 
 	/**
 	 * @brief Записать заголовок файла
 	 */
-	-(int) head_write:(const u64*)_scns;
+	-(int) head_write:(const struct wlog_state*)_wstate;
 
 	/**
-	 * @brief Прочитать запись из файла
+	 * @brief Прочитать следующую запись из файла
 	 */
 	-(struct row_v14*) read_row;
 
@@ -717,7 +739,7 @@ buf_to_hex (size_t _len, const u8* _data, char* _out)
 		/**
 		 * @brief @a ssn, назначенный последней загруженной из снапшота записи
 		 */
-		u64 m_ssn_last;
+		u64 m_snap_ssn;
 	}
 
 	-(XLog*) init;
@@ -729,7 +751,7 @@ buf_to_hex (size_t _len, const u8* _data, char* _out)
  */
 @interface XLog14 : XLog
 	-(u32) version;
-	-(int) head_write:(const u64*)_scns;
+	-(int) head_write:(const struct wlog_state*)_wstate;
 	-(struct row_v14*) read_row;
 	-(const struct row_v14*) append_row:(struct row_v14*)_row data:(const void*)_data;
 @end
@@ -769,7 +791,7 @@ buf_to_hex (size_t _len, const u8* _data, char* _out)
 		/**
 		 * @brief Тип файлов в каталоге (снапшоты или журналы)
 		 */
-		const char* m_filetype;
+		u16 m_type;
 
 		/**
 		 * @brief Расширение имён файлов в каталоге
@@ -803,12 +825,6 @@ buf_to_hex (size_t _len, const u8* _data, char* _out)
 	};
 @end
 
-//
-// Предварительные объявления некоторых функций
-//
-static const char* _xlog_filetype (XLog* _xlog);
-static const char* _xdir_filetype (XDir* _xdir);
-
 @implementation XLog
 -(u32)
 version
@@ -834,7 +850,7 @@ eof_mark
 }
 
 -(int)
-head_read:(u64*)_scns
+head_read:(struct wlog_state*)_wstate
 {
 	assert (m_fd);
 	assert ((xf_mode (m_fd)&XLOG_OPEN_MASK) == XLOG_OPEN_READ);
@@ -842,12 +858,15 @@ head_read:(u64*)_scns
 	static const char created_by[] = "Created-by:";
 	static const char octopus_vr[] = "Octopus-version:";
 
-	if (_scns)
-		memset (_scns, 0, sizeof (*_scns)*MAX_SHARDS);
-
 	char buf[256];
 	u16 sid;
 	u64 scn;
+
+	//
+	// Гарантируем известное начальное состояние
+	//
+	if (_wstate)
+		memset (_wstate, 0, sizeof (*_wstate));
 
 	//
 	// Построчно сканируем заголовок файла журнала
@@ -876,33 +895,33 @@ head_read:(u64*)_scns
 			continue;
 
 		//
-		// Пытаемся распознать @a scn для нулевого шарда
+		// Пытаемся загрузить из строки scn для нулевого шарда
 		//
 		if (sscanf (buf, "SCN: %"PRIu64, &scn) == 1)
 		{
-			if (scn == 0)
-				say_error ("%s: skip invalid scn:%"PRIu64, __func__, scn);
-			else if (_scns)
-				_scns[0] = scn;
+			if (_wstate)
+				_wstate->scn[0] = scn;
 		}
 		//
-		// Пытаемся распознать @a scn для ненулевого шарда
+		// Пытаемся загрузить из строки scn для ненулевого шарда
 		//
 		else if (sscanf (buf, "SCN-%hu: %"PRIu64, &sid, &scn) == 2)
 		{
 			if (sid >= MAX_SHARDS)
-				say_error ("%s: skip out of range shard id:%"PRIu16" [0, %i]", __func__, sid, MAX_SHARDS - 1);
-			else if (scn == 0)
-				say_error ("%s: skip invalid scn:%"PRIu64, __func__, scn);
-			else if (_scns)
-				_scns[sid] = scn;
+			{
+				say_error ("%s: sid:%"PRIu16" out of range [0, %i]", __func__, sid, MAX_SHARDS - 1);
+				continue;
+			}
+
+			if (_wstate)
+				_wstate->scn[sid] = scn;
 		}
 		//
-		// Нераспознанная строка заголовка
+		// Непонятная строка заголовка
 		//
 		else
 		{
-			say_warn ("%s: unknown header record '%s' of file '%s'", __func__, buf, xlog_filename (self));
+			say_error ("%s: unknown header record '%s' of file '%s'", __func__, buf, xlog_filename (self));
 		}
 	}
 
@@ -910,9 +929,9 @@ head_read:(u64*)_scns
 }
 
 -(int)
-head_write:(const u64*)_scns
+head_write:(const struct wlog_state*)_wstate
 {
-	(void)_scns;
+	(void)_wstate;
 
 	panic ("%s: must be reimplemented in subclass", __func__);
 	return 0;
@@ -937,36 +956,38 @@ append_row:(struct row_v14*)_row data:(const void*)_data
 
 /**
  * @brief Иницализация XLog
- *
- * @param[in] _filetype тип файла. Должен быть либо @a g_snap_mark либо
- *                      @a g_xlog_mark. Поскольку тип указывает на статическую
- *                      строку, то его не strdup'им и сравнивать его можно
- *                      по указателю, а не по строке.
  */
 static XLog*
-xlog_init (XLog* _xlog, XDir* _xdir, XFile* _fd, double _iorl,
-		   const char* _filename, const char* _filetype, u64 _lsn,
-		   const char* _suffix, bool _no_wet)
+xlog_init (XLog* _xlog, XDir* _xdir, XFile* _fd, double _iorl, const char* _filename,
+		   u16 _type, u64 _lsn, const char* _suffix, bool _no_wet)
 {
-	assert (_xlog && _fd && _filename && _filetype);
-	assert (!_xdir || (_filetype == _xdir_filetype (_xdir)));
-	assert ((_filetype == g_snap_mark) || (_filetype == g_xlog_mark));
+	assert (_xlog && _fd && _filename);
+	assert ((_type == TAG_TYPE_SNAP) || (_type == TAG_TYPE_XLOG));
+	assert (!_xdir || (_type == xdir_type (_xdir)));
+	assert (!_xlog->m_dir || (_xlog->m_dir == _xdir));
+	assert (!_xlog->m_fd || (_xlog->m_fd == _fd));
+	assert (_xlog->m_filename || _filename);
+	assert ((_xlog->m_lsn == 0) || (_xlog->m_lsn == _lsn));
+	assert (_lsn > 0);
 
 	[_xlog init];
 
-	_xlog->m_dir        = _xdir;
-	_xlog->m_fd         = _fd;
-	_xlog->m_meof       = false;
-	_xlog->m_iorl       = _iorl;
-	_xlog->m_filename   = xstrdup (_filename);
-	_xlog->m_filetype   = _filetype;
-	_xlog->m_lsn        = _lsn;
-	_xlog->m_lsn_last   = (_lsn > 0) ? _lsn - 1 : 0;
-	_xlog->m_suffix     = _suffix;
+	_xlog->m_dir  = _xdir;
+	_xlog->m_fd   = _fd;
+	_xlog->m_meof = false;
+	_xlog->m_iorl = _iorl;
+	if (!_xlog->m_filename)
+		_xlog->m_filename = xstrdup (_filename);
+	_xlog->m_type     = _type;
+	_xlog->m_lsn      = _lsn;
+	_xlog->m_lsn_last = _lsn;
+	_xlog->m_suffix   = _suffix;
 
 	//
-	// Начальное смещение с учтётом пропущенного заголовка
+	// Начальное смещение до конца успешно записанных данных изначально
+	// равно смещению после записанного заголовка
 	//
+	_xlog->m_offset = 0;
 	_xlog->m_offset = xf_tell (_xlog->m_fd);
 	//
 	// Считаем, что при открытии файла у нас нет преаллоцированного места
@@ -980,23 +1001,19 @@ xlog_init (XLog* _xlog, XDir* _xdir, XFile* _fd, double _iorl,
 	_xlog->m_wet_rows             = 0;
 	_xlog->m_wet_rows_offset      = NULL;
 	_xlog->m_wet_rows_offset_size = 0;
-	if (!_xlog->m_no_wet)
-	{
-		_xlog->m_wet_rows_offset_size = 16;
-		_xlog->m_wet_rows_offset      = xmalloc (_xlog->m_wet_rows_offset_size*sizeof (*_xlog->m_wet_rows_offset));
-	}
 
 	return _xlog;
 }
 
 XLog*
-xlog_open_for_read (XDir* _xdir, u16 _mode, double _iorl, const char* _filename, u64* _scns)
+xlog_open_for_read (XDir* _xdir, u16 _mode, double _iorl, const char* _filename,
+					struct wlog_state* _wstate)
 {
 	assert (_filename);
 	assert ((_mode&XLOG_OPEN_MASK) == 0);
 
 	//
-	// Преобразуем имя файла в его @a lsn
+	// Преобразуем имя файла в lsn
 	//
 	u64 lsn = 0;
 	{
@@ -1006,7 +1023,7 @@ xlog_open_for_read (XDir* _xdir, u16 _mode, double _iorl, const char* _filename,
 	}
 
 	//
-	// Если @a lsn определить не удалось, то файл не открываем
+	// Если lsn определить не удалось, то файл не открываем
 	//
 	if (lsn == 0)
 	{
@@ -1018,10 +1035,10 @@ xlog_open_for_read (XDir* _xdir, u16 _mode, double _iorl, const char* _filename,
 	// Если файл открыть не удалось, то просто выходим, нет необходимости
 	// что-то чистить
 	//
-	// Сообщение об ошибке не выводим, оставляем это взывающей процедуре, так
+	// Сообщение об ошибке не выводим, оставляем это вызывающей процедуре, так
 	// как здесь не ясно ошибка это или нет (например при ожидании появления
-	// нового файла журнала в каталоге мы периодически можем пытаться открыть
-	// файл с определённым @a lsn и его отсутствие в данном случае ошибкой не
+	// нового файла лога в каталоге мы периодически можем пытаться открыть
+	// файл с определённым lsn и его отсутствие в данном случае ошибкой не
 	// является)
 	//
 	XFile* fd = xf_open (_filename, _mode|XLOG_OPEN_READ);
@@ -1050,12 +1067,8 @@ xlog_open_for_read (XDir* _xdir, u16 _mode, double _iorl, const char* _filename,
 	//
 	// Проверяем тип файла
 	//
-	const char* ftype_mark = NULL;
-	if (strcmp (ftype, g_snap_mark) == 0)
-		ftype_mark = g_snap_mark;
-	else if (strcmp (ftype, g_xlog_mark) == 0)
-		ftype_mark = g_xlog_mark;
-	if (!ftype_mark)
+	u16 type = xlog_mark2type (ftype);
+	if (type == TAG_TYPE_INVALID)
 	{
 		say_error ("%s: unknown file type:%s", __func__, ftype);
 		goto error;
@@ -1064,10 +1077,10 @@ xlog_open_for_read (XDir* _xdir, u16 _mode, double _iorl, const char* _filename,
 	//
 	// Сверяем тип файла и тип каталога, в котором он хранится
 	//
-	if (_xdir && (ftype_mark != _xdir_filetype (_xdir)))
+	if (_xdir && (type != xdir_type (_xdir)))
 	{
-		say_error ("%s: filetype mismatch of %s (%s != %s)", __func__, _filename,
-				   ftype_mark, _xdir_filetype (_xdir));
+		say_error ("%s: type of file %s mismatch directory type (%s != %s)", __func__,
+				   _filename, xlog_type2mark (type), xlog_type2mark (xdir_type (_xdir)));
 		goto error;
 	}
 
@@ -1075,13 +1088,13 @@ xlog_open_for_read (XDir* _xdir, u16 _mode, double _iorl, const char* _filename,
 	// Создаём класс для работы с файлом соответствующей версии и типа
 	//
 	XLog* xlog = nil;
-	if ((ftype_mark == g_snap_mark) && (strcmp (ver, g_v14) == 0))
+	if ((type == TAG_TYPE_SNAP) && (strcmp (ver, g_v14) == 0))
 		xlog = [[XSnap14 alloc] init];
-	else if ((ftype_mark == g_xlog_mark) && (strcmp (ver, g_v14) == 0))
+	else if ((type == TAG_TYPE_XLOG) && (strcmp (ver, g_v14) == 0))
 		xlog = [[XLog14 alloc] init];
-	else if ((ftype_mark == g_snap_mark) && (strcmp (ver, g_v12) == 0))
+	else if ((type == TAG_TYPE_SNAP) && (strcmp (ver, g_v12) == 0))
 		xlog = [[XSnap12 alloc] init];
-	else if ((ftype_mark == g_xlog_mark) && (strcmp (ver, g_v12) == 0))
+	else if ((type == TAG_TYPE_XLOG) && (strcmp (ver, g_v12) == 0))
 		xlog = [[XLog12 alloc] init];
 
 	//
@@ -1094,10 +1107,21 @@ xlog_open_for_read (XDir* _xdir, u16 _mode, double _iorl, const char* _filename,
 	}
 
 	//
-	// Инициализируем дескриптор и читаем заголовок
+	// Учитываем, что для файлов лога lsn состояния журнала на момент создания
+	// файла на единицу меньше lsn, извлечённого из его имени
 	//
-	xlog_init (xlog, _xdir, fd, _iorl, _filename, ftype_mark, lsn, NULL, false);
-	if ([xlog head_read:_scns] < 0)
+	if (type == TAG_TYPE_XLOG)
+		--lsn;
+
+	//
+	// Инициализируем файл
+	//
+	xlog_init (xlog, _xdir, fd, _iorl, _filename, type, lsn, NULL, false);
+
+	//
+	// Читаем заголовок
+	//
+	if ([xlog head_read:_wstate] < 0)
 	{
 		if (xf_state (xlog->m_fd) != 0)
 		{
@@ -1115,6 +1139,11 @@ xlog_open_for_read (XDir* _xdir, u16 _mode, double _iorl, const char* _filename,
 		return nil;
 	}
 
+	//
+	// Сохраняем lsn журнала на момент создания открытого файла
+	//
+	if (_wstate)
+		_wstate->lsn = lsn;
 	return xlog;
 
 error:
@@ -1122,15 +1151,72 @@ error:
 	return nil;
 }
 
-/**
- * @brief Тип файла во внутреннем формате
- */
-static const char*
-_xlog_filetype (XLog* _xlog)
+XLog*
+xlog_reopen_for_read (XLog* _xlog, struct wlog_state* _wstate)
 {
-	assert (_xlog);
+	assert (_xlog && _xlog->m_fd);
+	assert ((xf_mode (_xlog->m_fd)&XLOG_OPEN_MASK) == XLOG_OPEN_READ);
 
-	return _xlog->m_filetype;
+	//
+	// Перематываем файл в самое начало
+	//
+	xf_set (_xlog->m_fd, 0);
+
+	//
+	// Пропускаем тип и версию файла. С предыдущего раза ничего не
+	// должно было поменяться
+	//
+	char ftype[32];
+	char ver[32];
+	if (!xf_gets (_xlog->m_fd, ftype, sizeof (ftype), 0.0) ||
+		!xf_gets (_xlog->m_fd, ver, sizeof (ver), 0.0))
+	{
+		if (xf_state (_xlog->m_fd) != 0)
+		{
+			if (xf_eof (_xlog->m_fd))
+				say_error ("%s: unexpected EOF reading '%s'", __func__, _xlog->m_filename);
+			else
+				say_syserror ("%s: can't read header of '%s' with state:%"PRIu16,
+							  __func__, _xlog->m_filename, xf_state (_xlog->m_fd));
+		}
+
+		//
+		// Чистим при ошибке
+		//
+		xlog_free (_xlog);
+		return nil;
+	}
+
+	//
+	// Повторно инициализируем файл теми же значениями, чтобы сбросить в
+	// начальное состояние все внутренние переменные
+	//
+	xlog_init (_xlog, _xlog->m_dir, _xlog->m_fd, _xlog->m_iorl, _xlog->m_filename,
+			   _xlog->m_type, _xlog->m_lsn, _xlog->m_suffix, _xlog->m_no_wet);
+
+	//
+	// Снова читаем заголовок
+	//
+	if ([_xlog head_read:_wstate] < 0)
+	{
+		if (xf_state (_xlog->m_fd) != 0)
+		{
+			if (xf_eof (_xlog->m_fd))
+				say_error ("%s: unexpected EOF reading %s", __func__, _xlog->m_filename);
+			else
+				say_syserror ("%s: can't read header of %s", __func__, _xlog->m_filename);
+		}
+
+		//
+		// Чистим при ошибке
+		//
+		xlog_free (_xlog);
+		return nil;
+	}
+
+	if (_wstate)
+		_wstate->lsn = _xlog->m_lsn;
+	return _xlog;
 }
 
 /**
@@ -1312,17 +1398,11 @@ xlog_filename (XLog* _xlog)
 }
 
 u16
-xlog_filetype (XLog* _xlog)
+xlog_type (XLog* _xlog)
 {
 	assert (_xlog);
 
-	if (_xlog->m_filetype == g_snap_mark)
-		return TAG_SNAP;
-
-	if (_xlog->m_filetype == g_xlog_mark)
-		return TAG_WLOG;
-
-	return TAG_INVALID;
+	return _xlog->m_type;
 }
 
 XDir*
@@ -1364,21 +1444,18 @@ static u64
 xlog_lsn_next (XLog* _xlog)
 {
 	assert (_xlog);
-	assert (_xlog->m_lsn > 0);
+	assert (_xlog->m_lsn_last > 0);
 
 	//
-	// Для снапшота всегда возвращается один и тот же @a lsn, равный @a lsn
-	// самого снапшота
+	// Для снапшота всегда возвращается один и тот же lsn, равный lsn самого
+	// снапшота
 	//
-	if (_xlog_filetype (_xlog) == g_snap_mark)
-		return _xlog->m_lsn;
+	if (xlog_type (_xlog) == TAG_TYPE_SNAP)
+		return _xlog->m_lsn_last;
 
 	//
-	// Для журналов возвращается следующий @a lsn по порядку сохранения записей
-	// в журнале. При этом когда файл только открыт вызвращается @a lsn файла
-	// журнала, так как он должен соответствовать @a lsn первой записи, которая
-	// в нём должна быть сохранена. Это получается автоматически, так как
-	// изначально @a m_lsn_last равен @a m_lsn - 1, а @a m_wet_rows равен 0
+	// Для файлов логов возвращается lsn для следующей за сохранённой в логе
+	// записи
 	//
 	return _xlog->m_lsn_last + _xlog->m_wet_rows + 1;
 }
@@ -1784,10 +1861,14 @@ xlog_fetch_row (XLog* _xlog)
 		if (!row)
 		{
 			//
-			// Если нить прервана, то больше ничего не проверяем
+			// Если нить прервана, то больше ничего не проверяем и возвращаем
+			// указатель на место последней успешно прочитанной записи
 			//
-			if (fiber_is_cancelled (fiber))
+			if (fiber_is_done (fiber))
+			{
+				xf_set (_xlog->m_fd, good_offt);
 				return NULL;
+			}
 
 			//
 			// Если файл при чтении закончился, то это может означать, что
@@ -1858,22 +1939,14 @@ xlog_fetch_row (XLog* _xlog)
 
 		//
 		// Проверяем, что начиная с данной позиции находится маркер конца
-		// файла. Если макер не найден, то возвращаем позицию к начальной
-		// позиции и выходим. При этом в отличии от поиска маркера записи
-		// проверяем только текущую позицию без поиска по файлу
+		// файла. Если макер не найден, то в любом случае в данном файле
+		// записей больше не будет
 		//
-		if (!xlog_mark_find (_xlog, eof_mark, false, 0.0))
+		if (xlog_mark_find (_xlog, eof_mark, false, 0.0))
 		{
-			xf_set (_xlog->m_fd, good_offt);
+			_xlog->m_meof = true;
 			return NULL;
 		}
-
-		//
-		// Найден маркер конца файла. В любом случае записей в нём больше
-		// не будет
-		//
-		_xlog->m_meof = true;
-		return NULL;
 	}
 
 	//
@@ -1886,8 +1959,7 @@ xlog_fetch_row (XLog* _xlog)
 	//
 	// Восстанавливаем исходную позицию чтения и выходим
 	//
-	if (eof_offt != good_offt)
-		xf_set (_xlog->m_fd, good_offt);
+	xf_set (_xlog->m_fd, good_offt);
 	return NULL;
 }
 
@@ -1921,7 +1993,7 @@ xlog_append_row (XLog* _xlog, struct row_v14* _row, const void* _data)
 	assert ((xf_mode (_xlog->m_fd)&XLOG_OPEN_MASK) == XLOG_OPEN_WRITE);
 
 	assert_row (_row);
-	assert ((_row->tag&TAG_TYPE_MASK) == xlog_filetype (_xlog));
+	assert ((_row->tag&TAG_TYPE_MASK) == xlog_type (_xlog));
 
 	return [_xlog append_row:_row data:_data];
 }
@@ -1964,12 +2036,12 @@ xlog_append_successful (XLog* _xlog, size_t _bytes)
 	}
 
 	//
-	// Если превышен размер буфера неподтверждённых данных, то увеличиваем его
-	// в два раза
+	// Если упёрлись в конец буфера неподтверждённых данных, то увеличиваем
+	// его на число обработчиков запросов. Больше нет смысла
 	//
 	if (_xlog->m_wet_rows_offset_size == _xlog->m_wet_rows)
 	{
-		_xlog->m_wet_rows_offset_size *= 2;
+		_xlog->m_wet_rows_offset_size += cfg.wal_writer_inbox_size;
 		_xlog->m_wet_rows_offset = xrealloc (_xlog->m_wet_rows_offset, _xlog->m_wet_rows_offset_size*sizeof (*_xlog->m_wet_rows_offset));
 	}
 
@@ -2184,7 +2256,7 @@ read_row
 	// В зависимости от типа файла возвращаем преобразованную версию записи
 	//
 	say_debug2 ("%s: lsn:%"PRIi64, __func__, _row_v12 (&b)->lsn);
-	return xlog_io_rate_limit (self, convert_row_v12_to_v14 (&b, xlog_filetype (self)));
+	return xlog_io_rate_limit (self, convert_row_v12_to_v14 (&b, xlog_type (self)));
 }
 @end
 
@@ -2194,7 +2266,7 @@ init
 {
 	[super init];
 
-	m_ssn_last = 0;
+	m_snap_ssn = 0;
 
 	return self;
 }
@@ -2203,10 +2275,8 @@ init
 read_row
 {
 	struct row_v14* row = [super read_row];
-
 	if (row)
-		row->ssn = ++m_ssn_last;
-
+		row->ssn = ++m_snap_ssn;
 	return row;
 }
 @end
@@ -2219,7 +2289,7 @@ version
 }
 
 -(int)
-head_write:(const u64*)_scns
+head_write:(const struct wlog_state*)_wstate
 {
 	assert (m_fd);
 	assert ((xf_mode (m_fd)&XLOG_OPEN_MASK) == XLOG_OPEN_WRITE);
@@ -2232,25 +2302,25 @@ head_write:(const u64*)_scns
 	//
 	// Формируем базовый заголовок файла
 	//
-	tbuf_append_lit (&b, _xlog_filetype (self));
+	tbuf_append_lit (&b, xlog_type2mark (m_type));
 	tbuf_append_lit (&b, g_v14);
 	tbuf_append_lit (&b, "Created-by: octopus\n");
 	if (cfg.log_io_octopus_version > 0)
 		tbuf_printf (&b, "Octopus-version: %s\n", octopus_version ());
 
 	//
-	// Если задан список состояний шардов
+	// Если задано состояние журнала
 	//
-	if (_scns)
+	if (_wstate)
 	{
 		for (u16 i = 0; i < MAX_SHARDS; ++i)
 		{
-			if (_scns[i] != 0)
+			if ((_wstate->scn[i] > 0) && (_wstate->scn[i] < UINT64_MAX))
 			{
 				if (i == 0)
-					tbuf_printf (&b, "SCN: %"PRIu64"\n", _scns[i]);
+					tbuf_printf (&b, "SCN: %"PRIu64"\n", _wstate->scn[i]);
 				else
-					tbuf_printf (&b, "SCN-%i: %"PRIu64"\n", i, _scns[i]);
+					tbuf_printf (&b, "SCN-%"PRIu16": %"PRIu64"\n", i, _wstate->scn[i]);
 			}
 		}
 	}
@@ -2358,7 +2428,7 @@ append_row:(struct row_v14*)_row data:(const void*)_data
 	assert (m_fd);
 	assert ((xf_mode (m_fd)&XLOG_OPEN_MASK) == XLOG_OPEN_WRITE);
 	assert (_row);
-	assert ((_row->tag&TAG_TYPE_MASK) == xlog_filetype (self));
+	assert ((_row->tag&TAG_TYPE_MASK) == xlog_type (self));
 	assert (_row->len > 0);
 
 	//
@@ -2500,6 +2570,7 @@ xdir_init (XDir* _xdir, const char* _dirname, Class _xlog_class)
 
 	[_xdir init];
 
+	_xdir->m_type    = TAG_TYPE_INVALID;
 	_xdir->m_dirname = xstrdup (_dirname);
 	_xdir->m_fd      = open (_xdir->m_dirname, O_DIRECTORY|O_RDONLY);
 	if (_xdir->m_fd < 0)
@@ -2528,26 +2599,12 @@ xdir_dirname (XDir* _xdir)
 	return _xdir->m_dirname;
 }
 
-static const char*
-_xdir_filetype (XDir* _xdir)
-{
-	assert (_xdir);
-
-	return _xdir->m_filetype;
-}
-
 u16
-xdir_filetype (XDir* _xdir)
+xdir_type (XDir* _xdir)
 {
 	assert (_xdir);
 
-	if (_xdir->m_filetype == g_snap_mark)
-		return TAG_SNAP;
-
-	if (_xdir->m_filetype == g_xlog_mark)
-		return TAG_WLOG;
-
-	return TAG_INVALID;
+	return _xdir->m_type;
 }
 
 int
@@ -2612,6 +2669,14 @@ static const char*
 xdir_format_filename_full (XDir* _xdir, u64 _lsn, const char* _prefix, const char* _suffix)
 {
 	assert (_xdir);
+	assert (_lsn > 0);
+
+	//
+	// Для файла лога его имя соответствует первой записанной в него записи,
+	// что на единицу больше состояния журнала на момент его создания
+	//
+	if (xdir_type (_xdir) == TAG_TYPE_XLOG)
+		++_lsn;
 
 	//
 	// Распределяем память под имя файла статически, так как нам нужно будет
@@ -2621,7 +2686,6 @@ xdir_format_filename_full (XDir* _xdir, u64 _lsn, const char* _prefix, const cha
 	// защитой от перезаписи
 	//
 	static char filename[PATH_MAX + 1];
-
 	snprintf (filename, sizeof (filename), "%s%s/%020"PRIu64"%s%s", _prefix,
 			  _xdir->m_dirname, _lsn, _xdir->m_suffix, _suffix);
 
@@ -2635,6 +2699,7 @@ static const char*
 xdir_format_filename_suffix (XDir* _xdir, u64 _lsn, const char* _suffix)
 {
 	assert (_xdir);
+	assert (_lsn > 0);
 
 	return xdir_format_filename_full (_xdir, _lsn, "", _suffix);
 }
@@ -2646,30 +2711,26 @@ static const char*
 xdir_format_filename (XDir* _xdir, u64 _lsn)
 {
 	assert (_xdir);
+	assert (_lsn > 0);
 
 	return xdir_format_filename_full (_xdir, _lsn, "", "");
 }
 
 XLog*
-xdir_open_for_read (XDir* _xdir, u16 _mode, double _iorl, u64 _lsn, u64* _scns)
+xdir_open_for_read (XDir* _xdir, u16 _mode, double _iorl, u64 _lsn, struct wlog_state* _wstate)
 {
 	assert (_xdir);
+	assert (_lsn > 0);
 
-	//
-	// Если @a _lsn не определён, то ничего не открываем. Это может быть, если
-	// в каталоге ничего нет
-	//
-	if (_lsn == 0)
-		return nil;
-
-	return xlog_open_for_read (_xdir, _mode, _iorl, xdir_format_filename (_xdir, _lsn), _scns);
+	return xlog_open_for_read (_xdir, _mode, _iorl, xdir_format_filename (_xdir, _lsn), _wstate);
 }
 
 XLog*
-xdir_open_for_write (XDir* _xdir, u16 _mode, double _iorl, u64 _lsn, const u64* _scns)
+xdir_open_for_write (XDir* _xdir, u16 _mode, double _iorl, const struct wlog_state* _wstate)
 {
-	assert (_xdir && (_lsn > 0));
+	assert (_xdir);
 	assert ((_mode&XLOG_OPEN_MASK) == 0);
+	assert (_wstate && (_wstate->lsn > 0));
 
 	//
 	// Объявляем здесь, чтобы нормально обработать ошибки
@@ -2680,13 +2741,14 @@ xdir_open_for_write (XDir* _xdir, u16 _mode, double _iorl, u64 _lsn, const u64* 
 	//
 	// Финальное имя файла
 	//
-	const char* filename = xdir_format_filename (_xdir, _lsn);
+	const char* filename = xdir_format_filename (_xdir, _wstate->lsn);
 
 	//
 	// Если перезапись файлов снапшотов (!!!) не разрешена и при этом файл уже
-	// существует, то выходим по ошибке
+	// существует, то выходим по ошибке. Перезапись файлов логов запрещена
+	// всегда
 	//
-	if (((xdir_filetype (_xdir) != TAG_SNAP) || (g_allow_snap_overwrite == 0)) && (access (filename, F_OK) == 0))
+	if (((xdir_type (_xdir) != TAG_TYPE_SNAP) || (g_allow_snap_overwrite == 0)) && (access (filename, F_OK) == 0))
 	{
 		errno = EEXIST;
 		say_error ("%s: failed to create '%s': file already exists", __func__, filename);
@@ -2697,7 +2759,7 @@ xdir_open_for_write (XDir* _xdir, u16 _mode, double _iorl, u64 _lsn, const u64* 
 	// Имя файла для файла, в который будет вестись запись изначально (добавляем
 	// расширение .inprogress)
 	//
-	filename = xdir_format_filename_suffix (_xdir, _lsn, g_inprogress_suffix);
+	filename = xdir_format_filename_suffix (_xdir, _wstate->lsn, g_inprogress_suffix);
 
 	//
 	// .inprogress файл не является в полной мере файлом журнала (это гарантируется
@@ -2719,17 +2781,16 @@ xdir_open_for_write (XDir* _xdir, u16 _mode, double _iorl, u64 _lsn, const u64* 
 	// только целиком
 	//
 	xlog = xlog_init ([_xdir->m_xlog_class alloc], _xdir, fd, _iorl, filename,
-					  _xdir_filetype (_xdir), _lsn, g_inprogress_suffix,
-					  (_xdir_filetype (_xdir) == g_snap_mark));
+					  _xdir->m_type, _wstate->lsn, g_inprogress_suffix,
+					  (_xdir->m_type == TAG_TYPE_SNAP));
 
 	//
 	// Если всё ок, то сбрасываем локальные переменные, чтобы они не
 	// освобождались на следующей ошибке, так как здесь они уже привязаны
-	// к xlog
+	// к xlog и пищем состояние журнала в открытый файл
 	//
 	fd = NULL;
-
-	if ([xlog head_write:_scns] < 0)
+	if ([xlog head_write:_wstate] < 0)
 	{
 		say_syserror ("%s: failed to write header", __func__);
 		goto error;
@@ -2745,13 +2806,8 @@ error:
 }
 
 /**
- * @brief Просканировать каталог файлов снапшотов/журналов для сбора массива
- *        @a lsn, которые в нём есть
- *
- * Журнал разбит на множество файлов журнала, каждый из которых именуется
- * @a lsn с которого начинаются записи в этом журнале. Для того, чтобы всё
- * это работало, нужно чтобы @lsn записей, сохраняемых в этом журнале,
- * нумеровались с помощью монотонно возрастающей последовательности.
+ * @brief Просканировать каталог снапшотов/лога для сбора массива @a lsn файлов,
+ *        которые в нём есть
  *
  * @return число найденных @a lsn
  */
@@ -2776,8 +2832,8 @@ xdir_scan (XDir* _xdir, u64** _lsns)
 		}
 
 		//
-		// Сканируем каталог выбирая из него все файлы и преобразуя их имена в
-		// значения @a lsn
+		// Сканируем каталог выбирая из него все файлы и преобразуя
+		// их имена в значения @a lsn
 		//
 		errno = 0;
 		struct dirent* dent = NULL;
@@ -2825,9 +2881,14 @@ xdir_scan (XDir* _xdir, u64** _lsns)
 			}
 
 			//
-			// Запоминаем извлечённый из имени файла @a lsn
+			// Запоминаем извлечённый из имени файла lsn. Учитываем, что для
+			// файлов лога lsn из имени файла соответствует не состоянию журнала
+			// на момент создания файла, а lsn первой записи в файле
 			//
-			_xdir->m_lsns[_xdir->m_lsns_count++] = lsn;
+			_xdir->m_lsns[_xdir->m_lsns_count] = lsn;
+			if (xdir_type (_xdir) == TAG_TYPE_XLOG)
+				--_xdir->m_lsns[_xdir->m_lsns_count];
+			++_xdir->m_lsns_count;
 		}
 
 		//
@@ -2922,8 +2983,8 @@ xdir_find_with_lsn (XDir* _xdir, u64 _lsn)
 	while (count > 0)
 	{
 		//
-		// Если @a lsn файла меньше или равен заданному @a lsn, то нужный
-		// нам файл найден
+		// Если lsn, соответствующий файлу меньше или равен заданному lsn,
+		// то нужный нам файл найден
 		//
 		if (*lsns <= _lsn)
 			break;
@@ -2943,19 +3004,54 @@ xdir_find_with_lsn (XDir* _xdir, u64 _lsn)
 }
 
 XLog*
-xdir_find_with_scns (XDir* _xdir, u16 _mode, double _iorl, u64 _lsn, const u64* _scns)
+xdir_find_with_wstate (XDir* _xdir, u16 _mode, double _iorl, const struct wlog_state* _wstate)
 {
 	assert (_xdir);
-	assert (_scns);
+	assert (_wstate);
 
 	//
-	// Загружаем отсортированный список @a lsn для всех файлов в заданном
-	// каталоге
+	// Для каталога снапшотов
+	//
+	if (xdir_type (_xdir) == TAG_TYPE_SNAP)
+	{
+		//
+		// Определяем lsn нужного файла снапшота
+		//
+		u64 lsn = (_wstate->lsn > 0) ? xdir_find_with_lsn (_xdir, _wstate->lsn) :
+									   xdir_greatest_lsn (_xdir);
+
+		//
+		// Если lsn снапшота определить не удалось, то это значит, что либо
+		// это пустой журнал, либо нас попросили открыть журнал в позиции,
+		// которой уже больше нет
+		//
+		if (lsn == 0)
+			return nil;
+
+		//
+		// Открываем и возвращаем найденный файл
+		//
+		return xdir_open_for_read (_xdir, _mode, _iorl, lsn, NULL);
+	}
+
+	//
+	// Если грузим из каталога логов, то сначала загружаем отсортированный
+	// список lsn для всех файлов в заданном каталоге
 	//
 	u64* lsns;
 	size_t count = xdir_scan (_xdir, &lsns);
 	if (count == 0)
 		return nil;
+	//
+	// Сразу проверяем крайний случай, когда следующий за заданным lsn меньше
+	// наименьшего lsn в каталоге
+	//
+	if ((_wstate->lsn > 0) && (_wstate->lsn < *lsns))
+	{
+		say_error ("%s: requested xlog are missed for given lsn:%"PRIu64, __func__,
+				   _wstate->lsn);
+		return nil;
+	}
 
 	//
 	// Ищем с конца списка
@@ -2963,9 +3059,8 @@ xdir_find_with_scns (XDir* _xdir, u16 _mode, double _iorl, u64 _lsn, const u64* 
 	lsns += count - 1;
 
 	//
-	// Список @a scn шардов из заголовка файла. Здесь список можно не
-	// инициализировать, всё равно будет полностью перезаписываться при
-	// открытии каждого файла журнала
+	// Место под извлечение состояния журнала на момент создания файла из
+	// него
 	//
 	// Паллочим, чтобы уменьшить нагрузку на стек. Следует следить, чтобы
 	// в процессе работы данной фукции прямо или косвенно не вызывался
@@ -2973,7 +3068,7 @@ xdir_find_with_scns (XDir* _xdir, u16 _mode, double _iorl, u64 _lsn, const u64* 
 	// данную память на стеке. Сейчас это 32КБайта, в принципе не так уж
 	// много
 	//
-	u64* scns = palloc (fiber->pool, sizeof (u64)*MAX_SHARDS);
+	struct wlog_state* ws = palloc (fiber->pool, sizeof (*ws));
 
 	//
 	// Пока в каталоге ещё есть непросмотренные файлы
@@ -2981,20 +3076,21 @@ xdir_find_with_scns (XDir* _xdir, u16 _mode, double _iorl, u64 _lsn, const u64* 
 	while (count > 0)
 	{
 		//
-		// Если ограничение на @a lsn не задано или файл удовлетворяет заданному
+		// Если ограничение на lsn не задано или файл удовлетворяет заданному
 		// ограничению
 		//
-		if ((_lsn == 0) || (*lsns <= _lsn))
+		if ((_wstate->lsn == 0) || (*lsns <= _wstate->lsn))
 		{
 			//
 			// Открываем файл журнала, на который указывает @a lsn и загружаем
 			// из его заголовка данные по @a scn шардов
 			//
-			XLog* xlog = xdir_open_for_read (_xdir, _mode, _iorl, *lsns, scns);
+			XLog* xlog = xdir_open_for_read (_xdir, _mode, _iorl, *lsns, ws);
 			if (!xlog)
 			{
-				if (!fiber_is_cancelled (fiber))
-					say_error ("%s: can't open xlog with lsn:%"PRIu64" in '%s'", __func__, *lsns, xdir_dirname (_xdir));
+				if (!fiber_is_done (fiber))
+					say_error ("%s: can't open xlog with lsn:%"PRIu64" in '%s'",
+							   __func__, *lsns, xdir_dirname (_xdir));
 				return nil;
 			}
 
@@ -3005,16 +3101,16 @@ xdir_find_with_scns (XDir* _xdir, u16 _mode, double _iorl, u64 _lsn, const u64* 
 			for (; i < MAX_SHARDS; ++i)
 			{
 				//
-				// Если в качестве @a _scns[i] задано @a UINT64_MAX, то нам данный
-				// файл подходит в любом случае, так как записи данного шарда
-				// вызывающей процедуре в принципе не интересны
+				// Если в качестве @a _wstate->scns[i] задано @a UINT64_MAX, то
+				// нам данный файл подходит в любом случае, так как записи данного
+				// шарда вызывающей процедуре в принципе не интересны
 				//
-				if (_scns[i] < UINT64_MAX)
+				if (_wstate->scn[i] < UINT64_MAX)
 				{
 					//
 					// Если заданый @a _scns[i] шарда определён
 					//
-					if (_scns[i] > 0)
+					if (_wstate->scn[i] > 0)
 					{
 						//
 						// Если у нас ещё остались в каталоге файлы журнала кроме
@@ -3030,7 +3126,7 @@ xdir_find_with_scns (XDir* _xdir, u16 _mode, double _iorl, u64 _lsn, const u64* 
 							// если они равны, то в предыдущих файлах журнала
 							// могут(!) быть нужные нам записи
 							//
-							if (_scns[i] <= scns[i])
+							if (_wstate->scn[i] <= ws->scn[i])
 								break;
 						}
 						//
@@ -3041,33 +3137,33 @@ xdir_find_with_scns (XDir* _xdir, u16 _mode, double _iorl, u64 _lsn, const u64* 
 						{
 							//
 							// То данный файл журнала нам НЕ подходит только если
-							// заданный @a scn строго меньше @a scn из его заголовка
+							// заданный scn строго меньше scn из его заголовка
 							// так как в этом случае в предыдущих файлах журнала
 							// должны быть нужные нам записи а так как таких файлов
 							// нет, то журнал порушен
 							//
-							// В случае равенства @a scn полагаем, что раз файлов
-							// больше нет, то и записей с таким @a scn больше нет.
+							// В случае равенства scn полагаем, что раз файлов
+							// больше нет, то и записей с таким scn больше нет.
 							// Это особый случай, когда octopus запустился только
 							// со снапшота и создал новый файл журнала, в который
-							// скинул текущие @a scn шардов. Если здесь блокировать
-							// загрузку журналов с равными @a scn, то с такого
+							// скинул текущие scn шардов. Если здесь блокировать
+							// загрузку журналов с равными scn, то с такого
 							// журнала octopus никогда не запустится
 							//
-							if (_scns[i] < scns[i])
+							if (_wstate->scn[i] < ws->scn[i])
 								break;
 						}
 					}
 					//
-					// Если заданный @a _scns[i] шарда не определён
+					// Если заданный _wstate->scn[i] шарда не определён
 					//
 					else
 					{
 						//
 						// Нам подходят только файлы, в которых для данного шарда
-						// @a scn так же не определён
+						// scn так же не определён
 						//
-						if (scns[i] > 0)
+						if (ws->scn[i] > 0)
 							break;
 					}
 				}
@@ -3087,13 +3183,14 @@ xdir_find_with_scns (XDir* _xdir, u16 _mode, double _iorl, u64 _lsn, const u64* 
 		}
 
 		//
-		// Переходим к предыдущему файлу журнала
+		// Переходим к предыдущему файлу лога
 		//
 		--lsns;
 		--count;
 	}
 
-	say_warn ("%s: requested scns are missing", __func__);
+	say_error ("%s: requested xlog are missed for given lsn:%"PRIu64, __func__,
+			   _wstate->lsn);
 	return nil;
 }
 
@@ -3103,7 +3200,7 @@ xdir_wlog_new (const char* _dirname)
 	XDir* xdir = xdir_init ([XDir alloc], _dirname, [XLog14 class]);
 	if (xdir)
 	{
-		xdir->m_filetype = g_xlog_mark;
+		xdir->m_type   = TAG_TYPE_XLOG;
 		xdir->m_suffix = ".xlog";
 	}
 
@@ -3116,7 +3213,7 @@ xdir_snap_new (const char* _dirname)
 	XDir* xdir = xdir_init ([XDir alloc], _dirname, [XSnap14 class]);
 	if (xdir)
 	{
-		xdir->m_filetype = g_snap_mark;
+		xdir->m_type   = TAG_TYPE_SNAP;
 		xdir->m_suffix = ".snap";
 	}
 

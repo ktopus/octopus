@@ -10,6 +10,7 @@
 #include <util.h>
 #include <say.h>
 
+#include <log_io_recovery.h>
 #include "log_io_executor.h"
 
 @implementation DefaultExecutor
@@ -50,10 +51,46 @@ opstate
 }
 
 -(void)
-apply:(u16)_tag len:(u32)_len data:(const void*)_data
+apply:(u16)_tag len:(u32)_len data:(const void*)_data source:(u8)_source
 {
-	if ((_tag == (shard_state|TAG_SYS)) && (_len == sizeof (i8)))
-		m_state = *(const i8*)_data;
+	assert (_tag == (shard_state|TAG_TYPE_SYS));
+	assert (_len == sizeof (i8));
+	assert ((_source == SHARD_ROW_LOCAL) || (_source == SHARD_ROW_REMOTE));
+
+	i8 state = *(const i8*)_data;
+	switch (state)
+	{
+		case SHARD_STATE_VALID_D:
+		case SHARD_STATE_INITIAL_D:
+		case SHARD_STATE_INVALID_D:
+		case SHARD_STATE_INVALID_RUN_CRC_D:
+		case SHARD_STATE_INVALID_WLOG_MISMATCH_D:
+		case SHARD_STATE_LOCAL_SNAP_D:
+		case SHARD_STATE_LOCAL_XLOG_D:
+		case SHARD_STATE_REMOTE_SNAP_D:
+		case SHARD_STATE_REMOTE_XLOG_D:
+			break;
+
+		case SHARD_STATE_RETRY_LATER_D:
+			assert ("RETRY_LATER is not allowed here" && false);
+			return;
+
+		default:
+			assert ("unknown state" && false);
+			return;
+	}
+
+	//
+	// Только в нормальном режмме переход к работе откладывается до последней
+	// возможности. Иначе в local hot standby, который никогда не грузит данные
+	// с другого инстанса переход к работе вообще никогда не произойдёт
+	//
+	if ((rcvr_mode () == RCVR_MODE_HOT_STANDBY) ||
+		(state != SHARD_STATE_VALID_D) ||
+		(_source == SHARD_ROW_REMOTE))
+	{
+		m_state = state;
+	}
 }
 
 -(void)

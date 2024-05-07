@@ -28,8 +28,7 @@
 
 #include <log_io.h>
 #include <log_io_wlog.h>
-#include <log_io_reader.h>
-#include <log_io_slocker.h>
+#include <log_io_rpool.h>
 #include <log_io_recovery.h>
 
 #include "log_io_raft.h"
@@ -276,6 +275,22 @@ struct raft_msg_reply
 /**
  * @brief Данная запись создаётся при инициализации шарда, чтобы обеспечить
  *        возможность проверить связность лога и упрощения кода
+ *
+ * Плюс она используется для контроля загрузки снапшота. При загрузке снапшота
+ * тэг и параметры записи проходят состояния:
+ *     * initial:
+ *           ssn = scn;
+ *           tag = TAG_INVALID;
+ *     * shard_create: (tag == TAG_INITIAL) && (scn == _row->scn);
+ *           ssn = _row->ssn;
+ *           tag = TAG_SNAP;
+ *     * snap_data: (tag == TAG_SNAP) && (scn == _row->scn) && (ssn + 1 == _row->ssn);
+ *           ssn = _row->ssn;
+ *     * shard_final: (tag == TAG_SNAP) && (scn == _row->scn) && (ssn + 1 == _row->ssn);
+ *           ssn = scn;
+ *           tag = TAG_XLOG.
+ *
+ * При этом при всей загрузке снапшота запись должна содержать этот флаг.
  */
 #define LOG_ENTRY_FLAG_DUMMY (1 << 0)
 /**
@@ -317,6 +332,15 @@ struct raft_msg_reply
  * результата из submit.
  */
 #define LOG_ENTRY_FLAG_AUTO_APPLY (1 << 5)
+/**
+ * @brief Если данный флаг установлен, то запись получена из локального
+ *        журнала
+ *
+ * Используем именно флаг LOCAL, так как такой флаг нужно устанавливать только
+ * в recover_row. Во всех остальных случаях записи получены из других источников,
+ * либо загружены либо из генерируют запросы клиентов.
+ */
+#define LOG_ENTRY_FLAG_SOURCE_LOCAL (1 << 6)
 /** @}*/
 
 /**
@@ -423,7 +447,7 @@ struct log_entry
  * @brief Чуть упрощаем запись часто встречающейся установки состояния шарда
  */
 #define RAFT_APPLY_STATE(__self, __flags, __state) \
-	raft_apply (__self, __flags, 0, shard_state|TAG_SYS, sizeof (__state), &(__state))
+	raft_apply (__self, __flags, 0, shard_state|TAG_TYPE_SYS, sizeof (__state), &(__state))
 
 /**
  * @brief Общая реализация перехвата исключений и их обработки
@@ -604,17 +628,6 @@ raft_print_row (struct tbuf* _out, const struct tnt_module* _m,
 	// Выводим запись в текстовом виде в буфер
 	//
 	print_row (_out, _row_v14 (&brow), NULL, _m);
-}
-
-/**
- * @brief Для использования в recover_row определяем функцию, которая возвращает
- *        запись с учётом возможного прерывания нити в результате применения
- *        записи к шарду
- */
-static inline const struct row_v14*
-raft_return_row (const struct row_v14* _row)
-{
-	return !fiber_is_cancelled (fiber) ? _row : NULL;
 }
 
 /**
@@ -1016,8 +1029,11 @@ raft_wlog_remove (u16 _sid)
 		//
 		struct wlog_pack pack;
 		[rcvr_wlog () pack_prepare:&pack];
-		[rcvr_wlog () pack_append:&pack row:control_row (_sid, wlog_scn|TAG_SYS, 0, NULL, fiber->pool)];
-		[rcvr_wlog () pack_append:&pack row:control_row (SHARD_ID_UNDEFINED, wlog_cut|TAG_SYS, 0, NULL, fiber->pool)];
+		[rcvr_wlog () pack_append:&pack row:control_row (_sid, wlog_scn|TAG_TYPE_SYS,
+														 0, NULL, fiber->pool)];
+		[rcvr_wlog () pack_append:&pack row:control_row (SHARD_ID_UNDEFINED,
+														 wlog_cut|TAG_TYPE_SYS, 0,
+														 NULL, fiber->pool)];
 		const struct wlog_reply* reply = [rcvr_wlog () pack_submit:&pack];
 
 		//
@@ -1031,7 +1047,7 @@ raft_wlog_remove (u16 _sid)
 		//
 		// Если всё ок, то запрашиваем сохранение снапшота через 2*nop_hb_delay
 		// секунды с тем, чтобы за это время в новом файле журнала сохранились
-		// записи для всех активных шардов (как минимум nop|TAG_WLOG, сгенерированные
+		// записи для всех активных шардов (как минимум nop|TAG_XLOG, сгенерированные
 		// локально для тех шардов, для которых данный инстанс является лидером,
 		// либо полученные с лидеров шардов для тех шардов, для которых он
 		// лидером не является, но в состав инстансов которых он входит)
@@ -1040,6 +1056,83 @@ raft_wlog_remove (u16 _sid)
 			say_warn ("%s: shard:%"PRIu16" can't requrest snapshot, check shards "
 					  "state and request it manually", __func__, _sid);
 	}
+}
+
+/**
+ * @brief Сохранить в журнале заданную запись с возможным присоединением
+ *        к ней дополнительных данных
+ *
+ * @return Статус сохранения записи в журнале:
+ *             *  1 - запись успешно сохранена в журнале;
+ *             *  0 - ошибка сохранения записи;
+ *             * -1 - сохранение записи было прервано.
+ *
+ * В параметрах @a _cnt и @a _iov передаются <i>дополнительные</i> данные,
+ * которые должны быть присоединены к записи. Помимо них в записи могут быть
+ * свои собственные данные.
+ */
+static int
+raft_wlog_row (const struct row_v14* _row, const struct iovec* _iov, int _cnt,
+			   u64* _lsn)
+{
+	assert (rcvr_wlog ());
+	assert (_row);
+	assert ((_row->len > 0) || ((_cnt > 0) && _iov && (_iov[0].iov_len > 0)));
+
+	//
+	// Копируем на стек заголовок записи, так как если нам были переданы
+	// дополнительные данные, то заголовок записи придётся модифицировать
+	//
+	struct row_v14 row = *_row;
+	//
+	// Обнуляем размер записи в заголовке, присоединим данные исходной записи
+	// как дополнительные, чтобы не заниматься их копированием туда сюда
+	//
+	row.len = 0;
+
+	//
+	// Резервируем место в очереди на запись данных в журнал
+	//
+	struct wlog_pack pack;
+	[rcvr_wlog () pack_prepare:&pack];
+	//
+	// Присоединяем заголовок записи к пакету
+	//
+	[rcvr_wlog () pack_append:&pack row:&row];
+	//
+	// Если есть, то присоединяем данные исходной записи
+	//
+	if (_row->len > 0)
+		[rcvr_wlog () pack_append:&pack len:_row->len data:_row->data];
+	//
+	// Присоединяем все дополнительные данные
+	//
+	for (int i = 0; i < _cnt; ++i)
+	{
+		if (_iov[i].iov_len > 0)
+			[rcvr_wlog () pack_append:&pack len:_iov[i].iov_len data:_iov[i].iov_base];
+	}
+
+	//
+	// Отправляем запись на сохранение и ждём ответа о результате или
+	// прерывания
+	//
+	const struct wlog_reply* reply = [rcvr_wlog () pack_submit:&pack];
+	assert (!reply || (reply->row_count == 0) ||
+			((reply->row_count == 1) &&
+			 (reply->scn == _row->scn) &&
+			 (reply->ssn == _row->ssn)));
+
+	//
+	// Если запрошен lsn
+	//
+	if (_lsn && (reply->row_count > 0))
+		*_lsn = reply->lsn;
+
+	//
+	// Возвращаем результат
+	//
+	return reply ? (int)reply->row_count : -1;
 }
 
 /**
@@ -1084,20 +1177,20 @@ raft_getSelf (struct iproto* _msg)
 /**
  * @brief Перезапустить все соединения с другими инстансами
  */
-#define RAFT_AS_FOLLOWER_RESTART_CONNECTIONS  (1 << 0)
+#define RAFT_RESTART_CONNECTIONS  (1 << 0)
 /**
  * @brief Перезапустить нить слежения за активностью лидера
  */
-#define RAFT_AS_FOLLOWER_RESTART_CHECK_LEADER (1 << 1)
+#define RAFT_RESTART_WATCH (1 << 1)
 
 /**
  * @brief Полная остановка всех соединений и нитей
  */
-#define RAFT_AS_FOLLOWER_RESTART_NOTHING (0)
+#define RAFT_RESTART_NOTHING (0)
 /**
  * @brief Полный перезапуск всех соединений и нитей
  */
-#define RAFT_AS_FOLLOWER_RESTART_ALL (RAFT_AS_FOLLOWER_RESTART_CONNECTIONS|RAFT_AS_FOLLOWER_RESTART_CHECK_LEADER)
+#define RAFT_RESTART_ALL (RAFT_RESTART_CONNECTIONS|RAFT_RESTART_WATCH)
 /** @}*/
 
 @implementation Raft
@@ -1108,7 +1201,6 @@ static Raft* raft_init_with_sop (Raft* _self, const struct ShardOp* _sop);
 static void raft_apply (Raft* _self, u8 _flags, u64 _ssn, u16 _tag, u32 _len, const void* _data);
 static void raft_as_follower (Raft* _self, u64 _term, int _restart);
 static void raft_watch (va_list _ap);
-static void raft_load (va_list _ap);
 
 /**
  * @brief Пользовательская функция для сбора статистики
@@ -1334,147 +1426,18 @@ raft_deadline_update (Raft* _self)
 }
 
 /**
- * @brief Сохранить в журнале заданную запись с возможным присоединением к ней
- *        дополнительных данных
+ * @brief Сохранить в журнале коммит для заданной записи
+ *
+ * Данные записи пишет только лидер шарда, чтобы сохранить информацию
+ * о записях, для которых он собрал кворум и которые должны быть применены
+ * к состоянию шарда при загрузке данных с диска. Это позволяет полностью
+ * восстановить состояние лидера после перезагрузки. Если данной записи не
+ * будет, то шард восстановится в состоянии фолловера и будет участвовать
+ * в торговле за лидерство вместо того, чтобы сразу стартовать как лидер.
  *
  * @return Статус сохранения записи в журнале:
  *             *  1 - запись успешно сохранена в журнале;
- *             *  0 - запись не удалось сохранить в журнале;
- *             * -1 - сохранение записи было прервано.
- *
- * В параметрах @a _len и @a _data передаются <i>дополнительные</i> данные,
- * которые должны быть присоединены к записи. Помимо них в записи могут быть
- * свои собственные данные.
- */
-static int
-raft_wlog_row (Raft* _self _unused_, const struct row_v14* _row, u32 _len, const void* _data)
-{
-	assert (_self && _row);
-	assert ((_row->len > 0) || ((_len > 0) && _data));
-	assert (rcvr_wlog ());
-
-	//
-	// Резервируем на стеке место под заголовок записи, так как если нам
-	// были переданы дополнительные данные, то заголовок записи придётся
-	// модифицировать
-	//
-	struct row_v14 row = *_row;
-	//
-	// Обнуляем размер записи в заголовке, присоединим данные исходной записи
-	// как дополнительные, чтобы не заниматься их копированием туда сюда
-	//
-	row.len = 0;
-
-	//
-	// Резервируем место в очереди на запись данных в журнал
-	//
-	struct wlog_pack pack;
-	[rcvr_wlog () pack_prepare:&pack];
-	//
-	// Присоединяем заголовок записи к пакету
-	//
-	[rcvr_wlog () pack_append:&pack row:&row];
-	//
-	// Если есть, то присоединяем данные исходной записи. При этом размер
-	// записи в заголовке будет автоматически скорректирован
-	//
-	if (_row->len > 0)
-		[rcvr_wlog () pack_append:&pack len:_row->len data:_row->data];
-	//
-	// Если задано, то присоединяем дополнительные данные. При этом размер
-	// записи в заголовке будет автоматически скорректирован
-	//
-	if (_len > 0)
-		[rcvr_wlog () pack_append:&pack len:_len data:_data];
-
-	//
-	// Отправляем запись на сохранение и ждём ответа о результате
-	//
-	const struct wlog_reply* reply = [rcvr_wlog () pack_submit:&pack];
-	assert (!reply || (reply->row_count == 0) || ((reply->row_count == 1) && (reply->ssn == _row->ssn)));
-
-	//
-	// Возвращаем результат
-	//
-	return reply ? (int)reply->row_count : -1;
-}
-
-/**
- * @brief Сохранить в журнале данные снапшота
- *
- * При загрузке снапшота с другого инстанса сохраняем его локально в журнале,
- * чтобы потом можно было быстро эти данные загрузить без обязательного сброса
- * локального снапшота.
- *
- * @return Статус сохранения записи в журнале:
- *             *  1 - запись успешно сохранена в журнале;
- *             *  0 - запись не удалось сохранить в журнале;
- *             * -1 - сохранение записи было прервано.
- */
-static int
-raft_wlog_snap_data (Raft* _self, u64 _scn, u16 _tag, u32 _len, const void* _data)
-{
-	assert (_self);
-	assert (_scn > 0);
-	assert ((_len > 0) && _data);
-	assert (rcvr_wlog ());
-
-	//
-	// Резервируем место в очереди на запись данных в журнал
-	//
-	struct wlog_pack pack;
-	[rcvr_wlog () pack_prepare:&pack];
-
-	//
-	// Инициализируем заголовок записи. @a ssn оставляем равным нулю, чтобы
-	// данные записи не использовались в raft_apply при подсчёте контрольных
-	// сумм при загрузке записей с диска при старте программы
-	//
-	struct row_v14 row;
-	memset (&row, 0, sizeof (row));
-	row.shard_id = _self->m_id;
-	row.scn      = _scn;
-	row.tag      = snap_data|TAG_WLOG;
-	row.tm       = ev_now ();
-
-	//
-	// Присоединяем запись к пакету
-	//
-	[rcvr_wlog () pack_append:&pack row:&row];
-	//
-	// Присоединяем заданный тэг (FIXME: из-за этого неудобно использовать
-	// raft_wlog_row)
-	//
-	[rcvr_wlog () pack_append:&pack len:sizeof (_tag) data:&_tag];
-	//
-	// Присоединяем данные
-	//
-	[rcvr_wlog () pack_append:&pack len:_len data:_data];
-
-	//
-	// Отправляем запись на сохранение и ждём ответа о результате
-	//
-	const struct wlog_reply* reply = [rcvr_wlog () pack_submit:&pack];
-	assert (!reply || (reply->row_count == 0) || ((reply->row_count == 1) && (reply->ssn == row.ssn)));
-
-	//
-	// Возвращаем результат
-	//
-	return reply ? (int)reply->row_count : -1;
-}
-
-/**
- * @brief Сохранить в журнале коммит для данного инстанса шарда
- *
- * Данные записи пишет только лидер шарда, чтобы сохранить информацию о записях,
- * для которых он собрал кворум и которые должны быть применены к состоянию шарда
- * при загрузке данных с диска. Это позволяет полностью восстановить состояние
- * лидера после перезагрузки. Если данной записи не будет, то шард восстановится
- * в состоянии фолловера и будет участвовать в торговле за лидерство.
- *
- * @return Статус сохранения записи в журнале:
- *             *  1 - запись успешно сохранена в журнале;
- *             *  0 - запись не удалось сохранить в журнале;
+ *             *  0 - ошибка сохранения записи;
  *             * -1 - сохранение записи было прервано.
  */
 static int
@@ -1489,51 +1452,63 @@ raft_wlog_commit (Raft* _self, struct log_entry* _le)
 	//
 	// Инициализируем заголовок записи
 	//
-	// @a scn в данном случае нужен, чтобы данная запись корректно фильтровалась
-	// загрузчиками журнала
+	// scn в данном случае нужен, чтобы данная запись корректно
+	// фильтровалась загрузчиком журнала
 	//
-	// @a ssn данной записи не трогаем, оставляем его равным нулю, так как на
-	// этом завязан расчёт накопленной контрольной суммы журнала по шарду, а
-	// данную запись включать в этот расчёт мы не можем, так как она видна
-	// только лидеру и не может быть учтена фолловерами
+	// ssn данной записи не трогаем, оставляем его равным нулю, так
+	// как на этом завязан расчёт накопленной контрольной суммы журнала
+	// по шарду, а данную запись включать в этот расчёт мы не можем, так
+	// как она видна только лидеру и не может быть учтена фолловерами
 	//
-	// Ну а в качестве данных коммита мы пишем @a _le->ssn, так как именно он
-	// подтверждается данной записью в журнале
+	// Ну а в качестве данных коммита мы пишем _le->ssn, так как именно
+	// она подтверждается данным коммитом
 	//
 	struct row_v14 row;
 	memset (&row, 0, sizeof (row));
 	row.shard_id = _self->m_id;
 	row.scn      = TAILQ_LAST (&_self->m_log, log_tailq)->scn;
-	row.tag      = shard_commit|TAG_WLOG;
+	row.tag      = shard_commit|TAG_TYPE_XLOG;
 	row.tm       = ev_now ();
+
+	//
+	// Дополнительные данные
+	//
+	struct iovec iov[] =
+		{
+			{&_le->ssn, sizeof (_le->ssn)},
+		};
 
 	//
 	// Сохраняем запись о коммите в журнале
 	//
+	// Идёт как часть сохранения заданной записи и поэтому может быть
+	// прервана и заданная запись останется незакоммиченной
+	//
 	_le->waiter = fiber;
 	_le->waitat = __func__;
-	int r = raft_wlog_row (_self, &row, sizeof (_le->ssn), &_le->ssn);
+	int r = raft_wlog_row (&row, iov, nelem (iov), NULL);
 	_le->waiter = nil;
 
 	return r;
 }
 
 /**
- * @brief Сохранить в журнале результат голосования данного инстанса шарда
+ * @brief Сохранить в журнале результат голосования данного инстанса
+ *        шарда
  *
  * @return Статус сохранения записи в журнале:
  *             *  1 - запись успешно сохранена в журнале;
- *             *  0 - запись не удалось сохранить в журнале;
+ *             *  0 - ошибка сохранения записи;
  *             * -1 - сохранение записи было прервано.
  */
 static int
 raft_wlog_vote (Raft* _self, u64 _term, u8 _vote)
 {
+	assert (rcvr_wlog ());
 	assert (_self);
 	assert (!TAILQ_EMPTY (&_self->m_log));
 	assert (_term > 0);
 	assert (_vote > 0);
-	assert (rcvr_wlog ());
 
 	//
 	// Имя инстанса, за которого отдан наш голос
@@ -1542,56 +1517,39 @@ raft_wlog_vote (Raft* _self, u64 _term, u8 _vote)
 	// загрузками конфигурация может поменяться и идентификаторы изменятся
 	//
 	const char* vote = cfg_peer_name (_vote);
+	assert (vote && (strlen (vote) < UINT8_MAX));
+	u8 vote_len = (u8)strlen (vote) + 1;
 
 	//
 	// Инициализируем заголовок записи
 	//
-	// @a scn в данном случае нужен, чтобы данная запись корректно фильтровалась
-	// загрузчиками журнала
+	// scn и ssn выставляются по тем же соображениям, что и для commit
+	// записи
 	//
 	struct row_v14 row;
 	memset (&row, 0, sizeof (row));
 	row.shard_id = _self->m_id;
 	row.scn      = TAILQ_LAST (&_self->m_log, log_tailq)->scn;
-	row.tag      = shard_vote|TAG_WLOG;
+	row.tag      = shard_vote|TAG_TYPE_XLOG;
 	row.tm       = ev_now ();
 
 	//
-	// Размер имени инстанса, за который отдан наш голос
+	// Дополнительные данные
 	//
-	assert (vote && (strlen (vote) < UINT8_MAX));
-	u8 vote_len = (u8)strlen (vote) + 1;
+	struct iovec iov[] =
+		{
+			{&_term     , sizeof (_term)   },
+			{&vote_len  , sizeof (vote_len)},
+			{(void*)vote, vote_len         }
+		};
 
 	//
-	// Резервируем место в очереди на запись данных в журнал
+	// Сохраняем запись о голосовании в журнале
 	//
-	struct wlog_pack pack;
-	[rcvr_wlog () pack_prepare:&pack];
-
+	// Данное сохранение не привязано ни к какой записи и может быть
+	// прервана как часть нити, которая выполняет сохранение голоса
 	//
-	// Присоединяем запись к пакету
-	//
-	[rcvr_wlog () pack_append:&pack row:&row];
-	//
-	// Присоединяем к записи выборный период голосующего
-	//
-	[rcvr_wlog () pack_append:&pack len:sizeof (_term) data:&_term];
-	//
-	// Присоединяем имя инстанса, за который отдан наш голос
-	//
-	[rcvr_wlog () pack_append:&pack len:sizeof (vote_len) data:&vote_len];
-	[rcvr_wlog () pack_append:&pack len:vote_len data:vote];
-
-	//
-	// Отправляем запись на сохранение и ждём ответа о результате
-	//
-	const struct wlog_reply* reply = [rcvr_wlog () pack_submit:&pack];
-	assert (!reply || (reply->row_count == 0) || ((reply->row_count == 1) && (reply->ssn == row.ssn)));
-
-	//
-	// Возвращаем результат
-	//
-	return reply ? (int)reply->row_count : -1;
+	return raft_wlog_row (&row, iov, nelem (iov), NULL);
 }
 
 /**
@@ -1604,18 +1562,12 @@ raft_wlog_entry_submit (u16 _sid, struct log_entry* _le)
 	assert (_sid < MAX_SHARDS);
 	assert (_le);
 	assert ((_le->flags&(LOG_ENTRY_FLAG_PERSIST_IN_PROGRESS|LOG_ENTRY_FLAG_PERSIST|LOG_ENTRY_FLAG_PERSIST_FAILED)) == 0);
-	assert ((_le->tag&TAG_TYPE_MASK) == TAG_WLOG);
+	assert ((_le->tag&TAG_TYPE_MASK) == TAG_TYPE_XLOG);
 
 	//
 	// Отмечаем, что начался процесс сохранения записи на диск
 	//
 	_le->flags |= LOG_ENTRY_FLAG_PERSIST_IN_PROGRESS;
-
-	//
-	// Резервируем место в очереди на запись данных в журнал
-	//
-	struct wlog_pack pack;
-	[rcvr_wlog () pack_prepare:&pack];
 
 	//
 	// Инициализируем заголовок записи
@@ -1629,30 +1581,24 @@ raft_wlog_entry_submit (u16 _sid, struct log_entry* _le)
 	row.tm       = _le->tm;
 
 	//
-	// Присоединяем запись к пакету
+	// Дополнительные данные
 	//
-	[rcvr_wlog () pack_append:&pack row:&row];
-	//
-	// Выборный период лидера, в котором была создана предыдущая запись
-	//
-	[rcvr_wlog () pack_append:&pack len:(sizeof (_le->prev_term)) data:&_le->prev_term];
-	//
-	// Выборный период лидера, в котором была создана данная запись
-	//
-	[rcvr_wlog () pack_append:&pack len:(sizeof (_le->term)) data:&_le->term];
-	//
-	// Присоединяем пользовательские данные
-	//
-	[rcvr_wlog () pack_append:&pack len:_le->len data:_le->data];
+	struct iovec iov[] =
+		{
+			{&_le->prev_term, sizeof (_le->prev_term)},
+			{&_le->term     , sizeof (_le->term)     },
+			{_le->data      , _le->len               }
+		};
 
 	//
-	// Отправляем запись на сохранение и ждём ответа о результате. Тот или иной
-	// результат тут обязан быть, так как данная нить никогда не прерывается
-	// с помощью resume (..., NULL), а всегда дожидается ответа от подсистемы
-	// сохранения записей в журнале
+	// Сохраняем запись в журнале
 	//
-	const struct wlog_reply* reply = [rcvr_wlog () pack_submit:&pack];
-	assert (reply && ((reply->row_count == 0) || ((reply->row_count == 1) && (reply->lsn > 0) && (reply->ssn == row.ssn))));
+	// Проверяем, что процесс записи не прерван. Это ошибка логики
+	// программы. Здесь нужно обязательно дождаться результата
+	// сохранения записи
+	//
+	int r = raft_wlog_row (&row, iov, nelem (iov), &_le->lsn);
+	assert (r > -1);
 
 	//
 	// Отмечаем, что завершился процесс сохранения записи на диск
@@ -1662,12 +1608,7 @@ raft_wlog_entry_submit (u16 _sid, struct log_entry* _le)
 	//
 	// Отмечаем успех или неуспех сохранения записи в журнале
 	//
-	_le->flags |= (reply->row_count > 0) ? LOG_ENTRY_FLAG_PERSIST : LOG_ENTRY_FLAG_PERSIST_FAILED;
-
-	//
-	// Запоминаем @a lsn, присвоенный записи в локальном журнале
-	//
-	_le->lsn = (reply->row_count > 0) ? reply->lsn : 0;
+	_le->flags |= (r > 0) ? LOG_ENTRY_FLAG_PERSIST : LOG_ENTRY_FLAG_PERSIST_FAILED;
 
 	//
 	// Результат сохранения записи
@@ -1771,7 +1712,7 @@ raft_wlog_entry (Raft* _self, struct log_entry* _le, bool _wait)
 	assert (_self && _le);
 	assert (!_le->waiter);
 	assert ((_le->flags&(LOG_ENTRY_FLAG_PERSIST|LOG_ENTRY_FLAG_PERSIST_FAILED|LOG_ENRTY_FLAG_PERSIST_WAIT_SUBMIT)) == 0);
-	assert ((_le->tag&TAG_TYPE_MASK) == TAG_WLOG);
+	assert ((_le->tag&TAG_TYPE_MASK) == TAG_TYPE_XLOG);
 
 	//
 	// Если запись находится в процессе сохранения в журнале, то повисаем на
@@ -1801,7 +1742,7 @@ raft_wlog_entry (Raft* _self, struct log_entry* _le, bool _wait)
 		// Если журнал будет блокировать данную нить на ожидании сохранения
 		// записи, то выполняем сохранение в отдельной нити
 		//
-		if ([rcvr_wlog () state]&WLOG_STATE_SUBMIT_WOULDBLOCK)
+		if ([rcvr_wlog () mode]&WLOG_MODE_SUBMIT_WOULDBLOCK)
 		{
 			//
 			// В любом случае создаём нить и если она повисла на yield то только
@@ -1880,15 +1821,15 @@ raft_run_crc_update (Raft* _self, u64 _ssn, u16 _tag, u32 _len, const void* _dat
 	// Пересчитываем накопленную контрольную сумму с учётом новых данных
 	//
 	// Для совместимости с предыдущей версией octopus не учитываем при расчёте
-	// контрольной суммы команды nop|TAG_WLOG и run_crc|TAG_WLOG
+	// контрольной суммы команды nop|TAG_XLOG и run_crc|TAG_XLOG
 	//
-	if ((_tag != (nop|TAG_WLOG)) && (_tag != (run_crc|TAG_WLOG)))
+	if ((_tag != (nop|TAG_TYPE_XLOG)) && (_tag != (run_crc|TAG_TYPE_XLOG)))
 		run_crc_calc (&_self->m_run_crc, _len, _data);
 
 	//
 	// Сохраняем контрольную сумму в циклическом буфере для сверки
 	//
-	// Причём сохраняем её и для nop|TAG_WLOG и для run_crc|TAG_WLOG, так
+	// Причём сохраняем её и для nop|TAG_WXLOG и для run_crc|TAG_XLOG, так
 	// как хотя эти команды и не участвуют в расчёте контрольной суммы, но
 	// для них (для их @a ssn) контрольные суммы на общих основаниях могут
 	// сбрасываться в журнал (так как они являются его частью) и приходить
@@ -2005,6 +1946,12 @@ raft_waiters_break (Raft* _self)
 		// с конца лога, чтобы возврат результатов выполнялся в порядке, обратном
 		// добавлению записей в журнал и правильно откатывались сделанные изменения
 		//
+		// При этом прерывание делается в синхронном режиме, чтобы гарантировать
+		// что после завершения данной процедуры все обработчики будут прерваны
+		//
+		// Здесь прерывание делаем именно с помощью resume (..., NULL), так как
+		// завершаться нити или нет она должна решать сама
+		//
 		if (le->waiter)
 		{
 			say_debug3 ("%s: shard:%"PRIu16" resume '%s' at '%s' of ssn:%"PRIu64,
@@ -2016,36 +1963,36 @@ raft_waiters_break (Raft* _self)
 }
 
 /**
- * @brief Остановить загрузку данных
- *
- * Может вызываться из любой нити, в том числе самой нити загрузки данных.
+ * @brief Запустить загрузку данных с лидера
  */
 static void
+raft_load_start (Raft* _self, u8 _peer)
+{
+	assert (_self);
+
+	if (!rpool_set (_self->m_id, _peer, [_self scn]))
+	{
+		say_error ("%s: can't start loading from %s, check and reload config",
+				   __func__, cfg_peer_name (_peer));
+		_self->m_load_from = 0;
+		return;
+	}
+
+	_self->m_load_from = rpool_load_from (_self->m_id);
+	assert (_self->m_load_from == _peer);
+}
+
+/**
+ * @brief Остановить загрузку данных с лидера
+ */
+static inline void
 raft_load_stop (Raft* _self)
 {
 	assert (_self);
 
-	//
-	// Если работает загрузка. Это надо проверять обязательно, так как если
-	// загрузка не запущена и шард находится в режиме RAFT, то мы здесь можем
-	// остановить не загрузку, а обработчики запросов клиентов
-	//
-	if (_self->m_load)
-	{
-		//
-		// Сначала прерываем нити, ожидающие сохранения записей в журнал. Если
-		// нить загрузки выполняла сохранение записей в лог (в том числе и через
-		// ShardLocker), то здесь может остановиться и она по отмене операции
-		//
-		raft_waiters_break (_self);
-
-		//
-		// Поэтому перед явной остановкой данной нити проверяем, что она всё
-		// ещё работает
-		//
-		if (_self->m_load)
-			fiber_cancel (_self->m_load);
-	}
+	rpool_set (_self->m_id, 0, UINT64_MAX);
+	_self->m_load_from = rpool_load_from (_self->m_id);
+	assert (_self->m_load_from == 0);
 }
 
 /**
@@ -2109,6 +2056,9 @@ raft_is_local (Raft* _self)
 
 /**
  * @brief Проверить текущую конфигурацию шарда на валидность
+ *
+ * @warning Конфигурация проверяется именно на валидность, а не на локальность.
+ *          Это две разные проверки!
  */
 static bool
 raft_is_valid (Raft* _self)
@@ -2116,46 +2066,42 @@ raft_is_valid (Raft* _self)
 	assert (_self);
 
 	//
-	// Проверяем что шард размещён на данном инстансе
+	// Проверяем валидность всех идентификаторов инстансов и отсутствие
+	// дубликатов
 	//
-	if (raft_is_local (_self))
+	for (int i = 0; i < _self->m_peers_count; ++i)
+	{
+		if (!_self->m_peers[i])
+			return false;
+
+		for (int j = 0; j < i; ++j)
+		{
+			if (_self->m_peers[j] == _self->m_peers[i])
+				return false;
+		}
+	}
+
+	//
+	// С отключённым журналом можно запустить шард только если в его
+	// конфигурации данный инстанс является единственным
+	//
+	if (_self->m_peers_count > 0)
 	{
 		//
-		// Проверяем валидность всех идентификаторов инстансов и отсутствие
-		// дубликатов
+		// Проверяем через MAX, чтобы застраховаться от отрицательных значений
+		// wal_writer_inbox_size
 		//
-		for (int i = 0; i < _self->m_peers_count; ++i)
-		{
-			if (!_self->m_peers[i])
-				return false;
-
-			for (int j = 0; j < i; ++j)
-			{
-				if (_self->m_peers[j] == _self->m_peers[i])
-					return false;
-			}
-		}
-
-		//
-		// С отключённым журналом можно запустить шард только если в его
-		// конфигурации данный инстанс является единственным
-		//
-		if ((MAX (0, cfg.wal_writer_inbox_size) == 0) && ((_self->m_peers_count > 1) || (_self->m_peers[0] != cfg_hostname_id ())))
+		if ((MAX (0, cfg.wal_writer_inbox_size) == 0) && (_self->m_peers_count > 1))
 		{
 			say_error ("%s: max shard instance count exceded: %"PRIu8"/%i", __func__, _self->m_peers_count, 1);
 			return false;
 		}
-
-		//
-		// Конфигурация корректна
-		//
-		return true;
 	}
 
 	//
-	// Если шард не размещён на данном инстансе, то конфигурация не корректна
+	// Конфигурация корректна
 	//
-	return false;
+	return true;
 }
 
 /**
@@ -2188,7 +2134,7 @@ raft_as_leader (Raft* _self)
 {
 	assert (_self);
 	assert (_self->m_role_recursion >= 0);
-	assert (raft_is_valid (_self));
+	assert (raft_is_valid (_self) && raft_is_local (_self));
 	assert (rcvr_mode () == RCVR_MODE_NORMAL);
 	assert (raft_peer_idx (_self, cfg_hostname_id ()) == 0);
 
@@ -2204,8 +2150,8 @@ raft_as_leader (Raft* _self)
 		// лидер обязан только гарантировать подтверждение записей, но не
 		// их применение, которое может произойти позже)
 		//
-		assert (_self->m_committed == TAILQ_LAST (&_self->m_log, log_tailq));
 #ifndef NDEBUG
+		assert (_self->m_committed == TAILQ_LAST (&_self->m_log, log_tailq));
 		{
 			struct log_entry* le;
 			TAILQ_FOREACH (le, &_self->m_log, link)
@@ -2283,13 +2229,13 @@ raft_as_leader (Raft* _self)
 static void
 raft_as_candidate (Raft* _self, u64 _term)
 {
-	assert (!fiber_is_cancelled (fiber));
+	assert (!fiber_is_done (fiber));
 
 	assert (_self);
 	assert (_self->m_role_recursion >= 0);
 	assert ((_self->m_term < _term));
 	assert (_self->m_role == SHARD_ROLE_FOLLOWER);
-	assert (raft_is_valid (_self));
+	assert (raft_is_valid (_self) && raft_is_local (_self));
 	assert (rcvr_mode () == RCVR_MODE_NORMAL);
 
 	//
@@ -2343,6 +2289,11 @@ raft_as_candidate (Raft* _self, u64 _term)
 		//
 		say_info ("%s: shard:%"PRIu16" now I am a candidate to leader in term:%"PRIu64" with mode:%s",
 				  __func__, _self->m_id, _self->m_term, shard_mode_a (_self->m_mode));
+
+		//
+		// Закрываем прокси соединение с лидером, если оно было открыто
+		//
+		rcvr_proxy_close (_self->m_id);
 	}
 
 	//
@@ -2374,6 +2325,13 @@ raft_as_follower (Raft* _self, u64 _term, int _restart)
 			   _self->m_id, _term, _restart);
 
 	//
+	// В режиме, отличном от NORMAL, все соединения всегда закрываются.
+	// Загрузкой данных в шард занимается код в log_io_recovery
+	//
+	if (rcvr_mode () != RCVR_MODE_NORMAL)
+		_restart = RAFT_RESTART_NOTHING;
+
+	//
 	// Если данный вызов первый, то запускаем реальную смену режима. Иначе
 	// ничего не делаем. В данном случае это приводит к игнорированию перехода
 	// в режим фолловера при отмене нитей обработки записей
@@ -2386,6 +2344,14 @@ raft_as_follower (Raft* _self, u64 _term, int _restart)
 		// запросов или нет (то есть произошла ли реальная смена роли или нет)
 		//
 		u8 from_role = _self->m_role;
+
+		//
+		// Если инстанс теряет роль лидера, то рассылаем уведомление об этом.
+		// Делаем это до смены роли, иначе сообщение не отправится и до смены
+		// выборного цикла, так как лидером мы были именно в предыдущем цикле
+		//
+		if (from_role == SHARD_ROLE_LEADER)
+			rcvr_notify_force (_self->m_id, MSG_PING_NL);
 
 		//
 		// Переходим в новый выборный срок
@@ -2401,8 +2367,7 @@ raft_as_follower (Raft* _self, u64 _term, int _restart)
 		_self->m_role = SHARD_ROLE_FOLLOWER;
 
 		//
-		// Если конфигурация шарда невалидна, то полностью останавливаем его
-		// работу
+		// Если конфигурация невалидна, то полностью останавливаем работу
 		//
 		if (!raft_is_valid (_self))
 		{
@@ -2415,81 +2380,46 @@ raft_as_follower (Raft* _self, u64 _term, int _restart)
 		// Если выполняется переход из роли лидера/кандидата, то останавливаем
 		// все нити сохранения данных в лог, так как для ролей лидера/кандидата
 		// и фолловера они выполняют разные функции (добавление данных через
-		// submit в роли лидера или добавление данных через загрузчик или
-		// raft_append_cb в роли фолловера)
+		// submit в роли лидера/кандидата или добавление данных через recover_row
+		// в роли фолловера)
 		//
-		if ((rcvr_mode () != RCVR_MODE_NORMAL) || (from_role != SHARD_ROLE_FOLLOWER))
+		if (from_role != _self->m_role)
 			raft_waiters_break (_self);
 
 		//
-		// Останавливаем текущую загрузку данных с лидера, если:
-		//    * это явно задано при вызове;
-		//    * текущий режим работы инстанса не предполагает самостоятельной
-		//      работы шарда;
-		//    * режим работы шарда не является POR-режимом (в режиме RAFT
-		//      загрузка данных с лидера является частью обработки запроса на
-		//      добавление данных, а не частью режима);
-		//    * данный инстанс является лидером конфигурации шарда;
-		//    * последний инстанс, с которого грузились данные не совпадает с
-		//      текущим лидером конфигурации (сравниваем по адресам, а не
-		//      идентификаторам, чтобы учесть возможное изменение конфигурации)
+		// Перезапускаем загрузку с лидера
 		//
-		// Все эти усилия ради того чтобы при переходе от роли фолловера к роли
-		// фолловера (например при смене конфигурации из-за добавления/удаления
-		// фолловеров) не прерывалась загрузка данных если в этом нет нужды
-		//
-		if (((_restart&RAFT_AS_FOLLOWER_RESTART_CONNECTIONS) == 0) ||
-				(rcvr_mode () != RCVR_MODE_NORMAL) ||
-				(_self->m_mode != SHARD_MODE_POR) ||
-				(_self->m_peers[0] == cfg_hostname_id ()) ||
-				!peer_addr_eq (&_self->m_load_peer, _self->m_peers[0], PORT_FEEDER))
+		if (((_restart&RAFT_RESTART_CONNECTIONS) != 0) &&
+			(_self->m_mode == SHARD_MODE_POR) &&
+			(_self->m_peers[0] != cfg_hostname_id ()))
+		{
+			if (_self->m_load_from == 0)
+				raft_load_start (_self, _self->m_peers[0]);
+		}
+		else
+		{
 			raft_load_stop (_self);
+		}
 
 		//
-		// Останавливаем нить слежения за лидером, если:
-		//    * это явно задано при вызове;
-		//    * текущий режим работы инстанса не предполагает самостоятельной
-		//      работы шарда;
-		//    * режим работы шарда не является RAFT-режимом
+		// Останавливаем нить слежения за лидером если это явно задано
+		// или шард не находится в режиме RAFT
 		//
-		if (((_restart&RAFT_AS_FOLLOWER_RESTART_CHECK_LEADER) == 0) ||
-				(rcvr_mode () != RCVR_MODE_NORMAL) ||
-				(_self->m_mode != SHARD_MODE_RAFT))
+		if (((_restart&RAFT_RESTART_WATCH) == 0) || (_self->m_mode != SHARD_MODE_RAFT))
 			raft_watch_stop (_self);
 
 		//
-		// Запускаем загрузку данных с лидера если выполняются все условия:
-		//     * при вызове явно задан запуск загрузки данных;
-		//     * инстанс находится в режиме самостоятельной работы шарда;
-		//     * шард работает в режиме POR;
-		//     * данный инстанс не является лидером шарда;
-		//     * процедура загрузки данных ещё не запущена
+		// Запускаем нить слежения за лидером, если это задано, шард
+		// находится в режиме RAFT и нить ещё не запущена
 		//
-		if (((_restart&RAFT_AS_FOLLOWER_RESTART_CONNECTIONS) != 0) &&
-				(rcvr_mode () == RCVR_MODE_NORMAL) &&
-				(_self->m_mode == SHARD_MODE_POR) &&
-				(_self->m_peers[0] != cfg_hostname_id ()) &&
-				!_self->m_load)
-			fiber_create ("raft/load_from", raft_load, _self, _self->m_peers[0]);
-
-		//
-		// Запускаем нить слежения за лидером если выполняются все условия:
-		//     * при вызове явно задан запуск нити слежения за лидером;
-		//     * инстанс находится в режиме самостоятельной работы шарда;
-		//     * шард работает в режиме RAFT;
-		//     * нить слежения за лидером ещё не запущена
-		//
-		if (((_restart&RAFT_AS_FOLLOWER_RESTART_CHECK_LEADER) != 0) &&
-				(rcvr_mode () == RCVR_MODE_NORMAL) &&
-				(_self->m_mode == SHARD_MODE_RAFT) &&
-				!_self->m_watch)
+		if (((_restart&RAFT_RESTART_WATCH) != 0) && !_self->m_watch && (_self->m_mode == SHARD_MODE_RAFT))
 			fiber_create ("raft/watch", raft_watch, _self, (int)0);
 
 		//
 		// Переустанавливаем соединения с фолловерами в соответствии с новой
 		// конфигурацией
 		//
-		raft_reconnect (_self, _restart&RAFT_AS_FOLLOWER_RESTART_CONNECTIONS);
+		raft_reconnect (_self, _restart&RAFT_RESTART_CONNECTIONS);
 
 		//
 		// Обновляем время ожидания подтверждения данных от лидера
@@ -2499,8 +2429,9 @@ raft_as_follower (Raft* _self, u64 _term, int _restart)
 		//
 		// Сообщаем в лог о том, что мы являемся фолловером
 		//
-		say_info ("%s: shard:%"PRIu16" now I am a follower in term:%"PRIu64" with mode:%s",
-				  __func__, _self->m_id, _self->m_term, shard_mode_a (_self->m_mode));
+		if (from_role != _self->m_role)
+			say_info ("%s: shard:%"PRIu16" now I am a follower in term:%"PRIu64" with mode:%s",
+					  __func__, _self->m_id, _self->m_term, shard_mode_a (_self->m_mode));
 	}
 
 	//
@@ -2511,6 +2442,8 @@ raft_as_follower (Raft* _self, u64 _term, int _restart)
 
 /**
  * @brief Создать пустую запись в логе
+ *
+ * Данная запись используется так же для контроля загрузки снапшота.
  */
 static struct log_entry*
 raft_log_entry_alloc_dummy (Raft* _self, u64 _prev_term, u64 _scn, u64 _term)
@@ -2522,8 +2455,7 @@ raft_log_entry_alloc_dummy (Raft* _self, u64 _prev_term, u64 _scn, u64 _term)
 	// Создаём запись в условно-постоянной памяти, а не в пуле нити
 	//
 	// Пустышка всегда отражает ранее закоммиченное и сохранённое состояние шарда,
-	// поэтому помимо флага LOG_ENTRY_DUMMY она имеет флаг LOG_ENTRY_PERSIST и
-	// при этом с ней не связано никаких данных
+	// поэтому помимо флага LOG_ENTRY_DUMMY она имеет флаг LOG_ENTRY_PERSIST
 	//
 	struct log_entry* le = salloc (sizeof (struct log_entry));
 	le->refs      = 1;
@@ -2534,13 +2466,10 @@ raft_log_entry_alloc_dummy (Raft* _self, u64 _prev_term, u64 _scn, u64 _term)
 	le->prev_term = _prev_term;
 	le->ssn       = _scn;
 	le->term      = _term;
-	le->tag       = 0;
+	le->tag       = TAG_TYPE_SNAP;
 	le->tm        = 0.0;
 	le->len       = 0;
 
-	//
-	// FIXME: отладочный вывод. Для удаления
-	//
 	say_debug3 ("%s: shard:%"PRIu16" create dummy log entry with prev "
 				"term:%"PRIu64", scn/ssn:%"PRIu64", term:%"PRIu64, __func__,
 				_self->m_id, le->prev_term, le->ssn, le->term);
@@ -2575,7 +2504,7 @@ raft_log_entry_alloc (Raft* _self, int _state, u64 _scn, u64 _prev_term, u64 _ss
 {
 	assert (_self);
 	assert (!TAILQ_EMPTY (&_self->m_log));
-	assert ((_tag&TAG_TYPE_MASK) == TAG_WLOG);
+	assert ((_tag&TAG_TYPE_MASK) == TAG_TYPE_XLOG);
 	assert ((_ssn > 0) && (_term > 0));
 	assert (_scn <= _ssn);
 
@@ -2616,10 +2545,6 @@ raft_log_entry_alloc (Raft* _self, int _state, u64 _scn, u64 _prev_term, u64 _ss
 	le->len       = _len;
 	if (_len > 0)
 		memcpy (le->data, _data, _len);
-
-	//
-	// FIXME: отладочный вывод. Для удаления
-	//
 	say_debug3 ("%s: shard:%"PRIu16" create log entry with scn:%"PRIu64
 				", prev term:%"PRIu64", ssn:%"PRIu64", term:%"PRIu64", tag:%s",
 				__func__, _self->m_id, le->scn, le->prev_term, le->ssn, le->term,
@@ -2649,7 +2574,7 @@ static bool
 raft_log_entry_persist (Raft* _self, struct log_entry* _le, bool _wait)
 {
 	assert (_self && _le);
-	assert ((_le->tag&TAG_TYPE_MASK) == TAG_WLOG);
+	assert ((_le->tag&TAG_TYPE_MASK) == TAG_TYPE_XLOG);
 
 	//
 	// Если запись ранее уже была сохранена (например получена из локального
@@ -2750,6 +2675,9 @@ raft_log_truncate (Raft* _self, u64 _needle)
 		//
 		// Прерываем нить, ждущую сохранения записи в журнал или получения
 		// кворума
+		//
+		// Здесь прерывание делаем именно с помощью resume (..., NULL), так как
+		// завершаться нити или нет она должна решать сама
 		//
 		if (le->waiter)
 		{
@@ -3018,6 +2946,9 @@ raft_log_commit_to (Raft* _self, u64 _ssn)
 		// постановки записей в лог, чтобы гарантировать правильный порядок
 		// их применения к объекту состояния
 		//
+		// Здесь прерывание делаем именно с помощью resume (..., NULL), так как
+		// завершаться нити или нет она должна решать сама
+		//
 		if (le->waiter)
 		{
 			say_debug3 ("%s: shard:%"PRIu16" resume '%s' at '%s' for ssn:%"PRIu64" by ssn:%"PRIu64,
@@ -3069,26 +3000,32 @@ raft_apply (Raft* _self, u8 _flags, u64 _ssn, u16 _tag, u32 _len, const void* _d
 	//
 	// Применять к шарду можно только управляющие или ранее сохранённые записи
 	//
-	assert (((_tag&TAG_TYPE_MASK) == TAG_SYS) || ((_flags&LOG_ENTRY_FLAG_PERSIST) != 0));
+	assert (((_tag&TAG_TYPE_MASK) == TAG_TYPE_SYS) || ((_flags&LOG_ENTRY_FLAG_PERSIST) != 0));
 	//
-	// Для всех команд кроме команд инициализации шарда он должен быть уже
-	// инициализирован
+	// Для всех команд кроме команд инициализации шарда и смены он должен быть
+	// уже инициализирован
 	//
-	assert (raft_is_inited (_self) || (_tag == (shard_create|TAG_SNAP)) || (_tag == (shard_create|TAG_WLOG)));
+	assert (raft_is_inited (_self) ||
+			(_tag == (shard_create|TAG_TYPE_SNAP)) ||
+			(_tag == (shard_create|TAG_TYPE_XLOG)));
 
 	//
-	// Текущий статус состояния шарда
+	// Текущее состояние шарда
 	//
 	i8 state = SHARD_STATE_INITIAL;
 	if (_self->m_executor)
 		state = [_self->m_executor state];
 
 	//
-	// Если шард в невалидном состоянии, то данная функция вызываться не должна
+	// Если шард находится в невалидном состоянии, то ничего не делаем
 	//
-	assert ((state != SHARD_STATE_INVALID_D) &&
-			(state != SHARD_STATE_INVALID_WLOG_MISMATCH_D) &&
-			(state != SHARD_STATE_INVALID_RUN_CRC_D));
+	if (shard_state_invalid (state))
+		return;
+
+	//
+	// Источник записи
+	//
+	u8 source = (_flags&LOG_ENTRY_FLAG_SOURCE_LOCAL) ? SHARD_ROW_LOCAL : SHARD_ROW_REMOTE;
 
 	//
 	// В зависимости от команды
@@ -3100,8 +3037,8 @@ raft_apply (Raft* _self, u8 _flags, u64 _ssn, u16 _tag, u32 _len, const void* _d
 		// должны быть самыми первыми записями, загружаемыми в шард всегда через
 		// метод recovery_row:source:, даже при создании шарда локально
 		//
-		case shard_create|TAG_SNAP:
-		case shard_create|TAG_WLOG:
+		case shard_create|TAG_TYPE_SNAP:
+		case shard_create|TAG_TYPE_XLOG:
 		{
 			@try
 			{
@@ -3133,7 +3070,7 @@ raft_apply (Raft* _self, u8 _flags, u64 _ssn, u16 _tag, u32 _len, const void* _d
 		//
 		// Устанавливаем новую конфигурацию шарда
 		//
-		case shard_alter|TAG_WLOG:
+		case shard_alter|TAG_TYPE_XLOG:
 		{
 			@try
 			{
@@ -3144,8 +3081,7 @@ raft_apply (Raft* _self, u8 _flags, u64 _ssn, u16 _tag, u32 _len, const void* _d
 				if (!sop)
 					iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "invalid sop");
 				//
-				// Конфигурация для модификации конфигурации шарда должна быть
-				// в независимом формате
+				// Данная конфигурация должна быть в независимом формате
 				//
 				if (sop->peers_crc != 0)
 					iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "wrong sop peers_crc %"PRIu8" (must be 0)", sop->peers_crc);
@@ -3217,14 +3153,16 @@ raft_apply (Raft* _self, u8 _flags, u64 _ssn, u16 _tag, u32 _len, const void* _d
 			// режим
 			//
 			if (state == SHARD_STATE_VALID_D)
+			{
 				RAFT_APPLY_STATE (_self, _flags, SHARD_STATE_VALID);
+			}
 			break;
 		}
 
 		//
 		// Данные снапшота, сохранённые в журнале
 		//
-		case snap_data|TAG_WLOG:
+		case snap_data|TAG_TYPE_XLOG:
 		{
 			@try
 			{
@@ -3252,25 +3190,68 @@ raft_apply (Raft* _self, u8 _flags, u64 _ssn, u16 _tag, u32 _len, const void* _d
 		//
 		// Изменение состояния шарда
 		//
-		case shard_state|TAG_SYS:
+		case shard_state|TAG_TYPE_SYS:
 		{
 			assert (_len == sizeof (i8));
-			switch (*(i8*)_data)
+
+			//
+			// Перед переводом шарда в валидное состояние из режима загрузки
+			// нужно проверить, кто является текущим лидером конфигурации и
+			// если не тот, с кого шла загрузка, то её нужно продолжить с
+			// нового лидера пока конфигурация не придёт в такое состояние,
+			// что новые данные просто не от куда получить
+			//
+			// Все самостоятельные решения шард может принимать только в
+			// нормальном режиме работы инстанса. В других режимах им
+			// управляют извне
+			//
+			if (rcvr_mode () == RCVR_MODE_NORMAL)
+			{
+				if ((*(i8*)_data == SHARD_STATE_VALID_D) && (source == SHARD_ROW_REMOTE))
+				{
+					if ((_self->m_peers_count > 0) && (_self->m_peers[0] != 0) &&
+						(_self->m_peers[0] != _self->m_load_from) &&
+						(_self->m_peers[0] != cfg_hostname_id ()))
+					{
+						raft_load_start (_self, _self->m_peers[0]);
+						break;
+					}
+				}
+			}
+
+			//
+			// Передаём новое состояние объекту управления состоянием шарда
+			// в любом случае. Делаем это до последующего анализа, поскольку
+			// шард может как поменять состояние на валидное, так и не поменять
+			// или поменять на какое-нибудь другое
+			//
+			@try
+			{
+				[_self->m_executor apply:_tag len:_len data:_data source:source];
+			}
+			RAFT_CATCH_SAY_AND_RELEASE_ERROR (_self, _flags);
+
+			//
+			// Новое состояние шарда
+			//
+			state = [_self->m_executor state];
+			switch (state)
 			{
 				//
-				// При переводе шарда в невалидное состояние полностью останавливаем
-				// его работу
-				//
-				case SHARD_STATE_INVALID_D:
-				case SHARD_STATE_INVALID_RUN_CRC_D:
-				case SHARD_STATE_INVALID_WLOG_MISMATCH_D:
-					[_self stop];
-					break;
-
-				//
-				// При переводе шарда в состояние *VALID
+				// Если шард поменял состояние на валидное
 				//
 				case SHARD_STATE_VALID_D:
+					//
+					// Если конфигурация невалидна, то полностью закукливаемся,
+					// но при этом шард не удаляем. Пусть админы разбираются
+					// и, если что, удаляют самостоятельно
+					//
+					if (!raft_is_valid (_self))
+					{
+						RAFT_APPLY_STATE (_self, _flags, SHARD_STATE_INVALID);
+						return;
+					}
+
 					//
 					// Если данный инстанс не присутствует в конфигурации шарда,
 					// то останавливаем шард и удаляем его из журнала и памяти
@@ -3282,13 +3263,9 @@ raft_apply (Raft* _self, u8 _flags, u64 _ssn, u16 _tag, u32 _len, const void* _d
 					}
 
 					//
-					// Если конфигурация невалидна, то полностью закукливаемся
+					// Предыдущая роль инстанса
 					//
-					if (!raft_is_valid (_self))
-					{
-						RAFT_APPLY_STATE (_self, _flags, SHARD_STATE_INVALID);
-						return;
-					}
+					u8 from_role = _self->m_role;
 
 					//
 					// Данный инстанс является лидером шарда, если:
@@ -3315,25 +3292,32 @@ raft_apply (Raft* _self, u8 _flags, u64 _ssn, u16 _tag, u32 _len, const void* _d
 					if (is_a_leader)
 						raft_as_leader (_self);
 					else
-						raft_as_follower (_self, _self->m_term, RAFT_AS_FOLLOWER_RESTART_ALL);
+						raft_as_follower (_self, _self->m_term, RAFT_RESTART_ALL);
+
+					//
+					// Если инстанс сменил роль, то ещё раз вызываем объект состояния
+					// уже с новым статусом, чтобы он учёл уже смену роли инстансом
+					//
+					if (from_role != _self->m_role)
+					{
+						@try
+						{
+							[_self->m_executor apply:_tag len:sizeof (state) data:&state source:source];
+						}
+						RAFT_CATCH_SAY_AND_RELEASE_ERROR (_self, _flags);
+					}
 					break;
 
 				//
-				// При переводе шарда в другие состояния ничего не трогаем
+				// Если шард перешёл в невалидное состояние, то останавливаем
+				// его работу
 				//
-				default:
+				case SHARD_STATE_INVALID_D:
+				case SHARD_STATE_INVALID_RUN_CRC_D:
+				case SHARD_STATE_INVALID_WLOG_MISMATCH_D:
+					[_self stop];
 					break;
 			}
-
-			//
-			// Передаём новое состояние объекту управления состоянием шарда в
-			// любом случае
-			//
-			@try
-			{
-				[_self->m_executor apply:_tag len:_len data:_data];
-			}
-			RAFT_CATCH_SAY_AND_RELEASE_ERROR (_self, _flags);
 			break;
 		}
 
@@ -3343,7 +3327,7 @@ raft_apply (Raft* _self, u8 _flags, u64 _ssn, u16 _tag, u32 _len, const void* _d
 		// записи от других инстансов фильтруются либо на самих этих инстансах
 		// кодом feeder'а либо кодом recovery_row:source:
 		//
-		case shard_commit|TAG_WLOG:
+		case shard_commit|TAG_TYPE_XLOG:
 			assert (_len == sizeof (u64));
 
 			raft_log_commit_to (_self, *(u64*)_data);
@@ -3355,7 +3339,7 @@ raft_apply (Raft* _self, u8 _flags, u64 _ssn, u16 _tag, u32 _len, const void* _d
 		// инстансов фильтруются либо на самих этих инстансах кодом feeder'а
 		// либо кодом recovery_row:source:
 		//
-		case shard_vote|TAG_WLOG:
+		case shard_vote|TAG_TYPE_XLOG:
 		{
 			@try
 			{
@@ -3399,7 +3383,7 @@ raft_apply (Raft* _self, u8 _flags, u64 _ssn, u16 _tag, u32 _len, const void* _d
 		//
 		// Запись о контрольной сумме из журнала
 		//
-		case run_crc|TAG_WLOG:
+		case run_crc|TAG_TYPE_XLOG:
 			//
 			// Если проверка накопленных контрольных сумм не отключена в
 			// конфигурации
@@ -3428,7 +3412,7 @@ raft_apply (Raft* _self, u8 _flags, u64 _ssn, u16 _tag, u32 _len, const void* _d
 		//
 		// NOP-команда на шард не влияет
 		//
-		case nop|TAG_WLOG:
+		case nop|TAG_TYPE_XLOG:
 			break;
 
 		//
@@ -3438,7 +3422,7 @@ raft_apply (Raft* _self, u8 _flags, u64 _ssn, u16 _tag, u32 _len, const void* _d
 		default:
 			@try
 			{
-				[_self->m_executor apply:_tag len:_len data:_data];
+				[_self->m_executor apply:_tag len:_len data:_data source:source];
 			}
 			RAFT_CATCH_SAY_AND_RELEASE_ERROR (_self, _flags);
 			break;
@@ -3450,7 +3434,7 @@ raft_apply (Raft* _self, u8 _flags, u64 _ssn, u16 _tag, u32 _len, const void* _d
 	// будут распространяться по всем журналам и могут быть выстроены в чёткую
 	// последовательность
 	//
-	if (((_tag&TAG_TYPE_MASK) == TAG_WLOG) && (_ssn > 0))
+	if (((_tag&TAG_TYPE_MASK) == TAG_TYPE_XLOG) && (_ssn > 0))
 		raft_run_crc_update (_self, _ssn, _tag, _len, _data);
 }
 
@@ -3506,7 +3490,7 @@ raft_append_load_from (Raft* _self, u8 _peer, u8 _flags)
 	// синхронизации делается в последовательном режиме, то здесь её быть не
 	// должно иначе не было бы начато добавление записи
 	//
-	assert (!_self->m_load);
+	assert (_self->m_load_from == 0);
 
 	//
 	// Проверка и настройка состояния шарда
@@ -3524,11 +3508,11 @@ raft_append_load_from (Raft* _self, u8 _peer, u8 _flags)
 	RAFT_APPLY_STATE (_self, _flags, SHARD_STATE_INITIAL);
 
 	//
-	// Запускаем нить синхронизации для синхронизации с тем инстансом, который
-	// прислал append запрос, а не с лидером конфигурации, так как лидер мог
-	// уже смениться и мы должны загрузить новую конфигурацию с него
+	// Запускаем загрузку данных с того инстанса, который прислал append
+	// запрос, а не с лидером конфигурации, так как лидер мог уже смениться
+	// и мы должны загрузить новую конфигурацию уже с нового лидера
 	//
-	fiber_create ("raft/load_from", raft_load, _self, (int)_peer);
+	raft_load_start (_self, _peer);
 
 	return SHARD_STATE_RETRY_LATER_D;
 }
@@ -4190,7 +4174,7 @@ raft_submit (Raft* _self, int _state, u16 _tag, u32 _len, const void* _data, u64
 {
 	assert (_self);
 	assert (!TAILQ_EMPTY (&_self->m_log));
-	assert (((_tag&TAG_TYPE_MASK) == TAG_WLOG) && rcvr_wlog ());
+	assert (((_tag&TAG_TYPE_MASK) == TAG_TYPE_XLOG) && rcvr_wlog ());
 
 	//
 	// Сабмитить данные может только лидер шарда или кандидат в соответствующих
@@ -4365,7 +4349,7 @@ raft_submit_sop (Raft* _self, struct ShardOp* _sop, u64* _new_term)
 	// простоты оно наиболее оптимально. А с учётом того, что удаление шарда
 	// вещь вообще достаточно редкая, то не стоит и огород городить
 	//
-	return raft_submit (_self, LOG_ENTRY_FLAG_AUTO_APPLY, shard_alter|TAG_WLOG,
+	return raft_submit (_self, LOG_ENTRY_FLAG_AUTO_APPLY, shard_alter|TAG_TYPE_XLOG,
 						sop_size (_sop), _sop, _new_term);
 }
 
@@ -4511,7 +4495,7 @@ raft_run_crc_submit (va_list _ap)
 	//
 	// Сохраняем данные в шарде
 	//
-	if ([self submit:run_crc|TAG_WLOG len:tbuf_len (&buf) data:buf.ptr] == 0)
+	if ([self submit:run_crc|TAG_TYPE_XLOG len:tbuf_len (&buf) data:buf.ptr] == 0)
 		say_warn ("%s: shard:%"PRIu16" can't submit run_crc", __func__, self->m_id);
 
 	//
@@ -4650,7 +4634,7 @@ raft_watch (va_list _ap)
 	//
 	// Данная нить будет работать пока не будет явно завершена
 	//
-	while (!fiber_is_cancelled (fiber))
+	while (!fiber_is_done (fiber))
 	{
 		//
 		// Чистим память нити в начале цикла, так как мы можем переходить сюда
@@ -4704,7 +4688,7 @@ raft_watch (va_list _ap)
 			// Других вариантов прерывания здесь быть не может, поэтому
 			// исключения не перехватываем
 			//
-			if (fiber_is_cancelled (fiber))
+			if (fiber_is_done (fiber))
 				break;
 		}
 
@@ -4720,34 +4704,19 @@ raft_watch (va_list _ap)
 		// исключительной блокировки шарда от параллельных запросов иначе
 		// можем получить месиво в логе
 		//
-		// Повторяем попытки захвата блокировки, пока блокировка не будет
-		// захвачена или нить не будет остановлена (поскольку нить может
-		// быть прервана вызовом [self force_leader])
+		// Поскольку в force_leader мы снимаем данную нить с ожидания выше
+		// с помощью resume, то либо нас снимут раньше, либо, если мы дошли
+		// сюда, то уже и не снимут. Так что никаких спец действий делать не
+		// надо, всё и так работает
 		//
-		// Другие варианты прерывания ожидания блокировки рассматриваем как
-		// программную ошибку
-		//
-		do
-		{
-			@try
-			{
-				wlock (rcvr_lock (self->m_id));
-				break;
-			}
-			@catch (id w)
-			{
-				assert (!w);
-				(void)w;
-			}
-		}
-		while (!fiber_is_cancelled (fiber));
+		wlock (rcvr_lock (self->m_id));
 
 		//
 		// Если в процессе попыток захватить блокировку нить была остановлена,
 		// то прерываем работу нити. Освобождать блокировку здесь не надо, так
 		// как если нить остановили, то блокировка не была захвачена
 		//
-		if (fiber_is_cancelled (fiber))
+		if (fiber_is_done (fiber))
 			break;
 
 		//
@@ -4880,7 +4849,7 @@ raft_watch (va_list _ap)
 			// как при ошибке
 			//
 			case -1:
-				raft_as_follower (self, self->m_term, RAFT_AS_FOLLOWER_RESTART_ALL);
+				raft_as_follower (self, self->m_term, RAFT_RESTART_ALL);
 				raft_deadline_update (self);
 				wunlock (rcvr_lock (self->m_id));
 				continue;
@@ -4975,7 +4944,7 @@ raft_watch (va_list _ap)
 						  "into follower role", __func__, self->m_id, votes, quorum,
 						  max_term, self->m_term);
 
-				raft_as_follower (self, MAX (self->m_term, max_term), RAFT_AS_FOLLOWER_RESTART_ALL);
+				raft_as_follower (self, MAX (self->m_term, max_term), RAFT_RESTART_ALL);
 				raft_deadline_update (self);
 				wunlock (rcvr_lock (self->m_id));
 				continue;
@@ -5071,7 +5040,7 @@ raft_watch (va_list _ap)
 						say_error ("%s: shard:%"PRIu16" can't persist commit record "
 								   "with ssn:%"PRIu64, __func__, self->m_id, self->m_committed->ssn);
 
-					raft_as_follower (self, MAX (self->m_term, new_term), RAFT_AS_FOLLOWER_RESTART_ALL);
+					raft_as_follower (self, MAX (self->m_term, new_term), RAFT_RESTART_ALL);
 					raft_deadline_update (self);
 					wunlock (rcvr_lock (self->m_id));
 					continue;
@@ -5232,353 +5201,6 @@ raft_watch (va_list _ap)
 	say_debug ("%s: shard:%"PRIu16" done", __func__, self->m_id);
 	if (self->m_watch == fiber)
 		self->m_watch = nil;
-
-	//
-	// Освобождаем свою ссылку на шард
-	//
-	[self release];
-}
-
-/**
- * @brief Начальное значение задержки при таймауте соединения
- *
- * Дополнительно вносим элемент случайности, чтобы в случае возникновения
- * таймаута нескольких подключений они переподключались обратно в разное
- * время. Это должно снизить нагрузку на инстанс, который является лидером
- * для большого числа шардов.
- */
-#define RAFT_RETRY_LATER_DELAY_INITIALIZER(_init) ((_init) + drand (_init))
-
-/**
- * @brief Нить загрузки данных с другого инстанса
- *
- * Данная нить используется как при начальной загрузке шарда, так и для реализации
- * режима POR.
- */
-static void
-raft_load (va_list _ap)
-{
-	Raft* self = va_arg (_ap, Raft*);
-	assert (self);
-	//
-	// Параллельный запуск нескольких загрузчиков запрещён, чтобы не возникало
-	// гонок
-	//
-	assert (!self->m_load);
-
-	//
-	// Инстанс, с которого надо начинать грузиться. Это можем быть и мы. В этом
-	// случае просто переводим шард из состояния в состояние, чтобы он мог
-	// отреагировать на завершение загрузки
-	//
-	// Особенно это важно при старте шарда, при котором ещё ничего не настроено
-	// и нужно эту настройку запустить
-	//
-	u8 peer = (u8)va_arg (_ap, int);
-	assert (peer > 0);
-
-	//
-	// Время между попытками повторить загрузку данных при переходе загрузчика в
-	// состояние RETRY_LATER. Начинаем сразу с одной секунды и добавляем случайную
-	// разбежку
-	//
-	ev_tstamp retry_later_delay = RAFT_RETRY_LATER_DELAY_INITIALIZER (1.0);
-
-	//
-	// Захватываем ссылку на шард, для которого запущена загрузка данных, чтобы
-	// гарантировать, что он не будет удалён пока данная функция не завершиться
-	//
-	[self retain];
-
-	//
-	// Начинаем работу нити загрузки
-	//
-	self->m_load = fiber;
-	say_debug ("%s: shard:%"PRIu16" started", __func__, self->m_id);
-
-	//
-	// Текущий загрузчик записей
-	//
-	id<XLogReader> reader = nil;
-
-	//
-	// Загрузку данных будем выполнять через синхронизатор, так как нам нужно
-	// синхронизировать загрузку данных в шард с другими операциями с шардом,
-	// которые могут запускаться параллельно (в частности - смену лидера и
-	// голосование в режиме POR)
-	//
-	ShardLocker* slocker = [[ShardLocker alloc] init_with_sid:self->m_id];
-
-	//
-	// Запускаем цикл загрузки данных пока есть с кого эти данные грузить (с
-	// себя грузить данные нет смысла)
-	//
-	while (!fiber_is_cancelled (fiber) && (peer > 0) && (peer != cfg_hostname_id ()))
-	{
-		//
-		// Если мы уже грузились с какого-то инстанса и он поменялся, то
-		// необходимо выполнить пересоединение. Иначе просто продолжаем
-		// загрузку с использованием уже установленного соединения
-		//
-		if (reader && !peer_addr_eq (&self->m_load_peer, peer, PORT_FEEDER))
-		{
-			[reader release];
-			reader = nil;
-		}
-
-		//
-		// Если загрузчика нет, то создаём его
-		//
-		if (!reader)
-		{
-			//
-			// Параметры соединения с feeder'ом инстанса
-			//
-			const struct sockaddr_in* feeder = peer_addr (cfg_peer_name (peer), PORT_FEEDER);
-			if (!feeder)
-			{
-				say_error ("%s: shard:%"PRIu16" can't resolve peer with id %"PRIu8" and name '%s'",
-						   __func__, self->m_id, peer, cfg_peer_name (peer));
-				break;
-			}
-
-			//
-			// Запоминаем инстанс, с которого грузим данные
-			//
-			self->m_load_peer = *feeder;
-
-			//
-			// Подготавливаем фильтр по шарду
-			//
-			u64* scns = palloc (fiber->pool, sizeof (u64)*MAX_SHARDS);
-			memset (scns, UINT8_MAX, sizeof (u64)*MAX_SHARDS);
-			scns[self->m_id] = [self scn];
-
-			//
-			// Если данный шард ещё не имеет состояния вообще, то грузим данные
-			// начиная с самого свежего снапшота, иначе - продолжаем загрузку с
-			// последнего "закоммиченного" состояния
-			//
-			if (!scns[self->m_id])
-				reader = [[XLogReaderRemote alloc] init_snap_with_lsn:0 ssn:0 scns:scns peer:feeder ver:3];
-			else
-				reader = [[XLogReaderRemote alloc] init_wlog_with_lsn:0 scns:scns peer:feeder ver:3];
-		}
-
-		//
-		// Выполняем загрузку данных через синхронизатор
-		//
-		// Если в процессе загрузки данных с лидера возникло прервание по таймауту,
-		// ощибке или от другой нити
-		//
-		if (![reader load:slocker timeout:(cfg.nop_hb_treshold + cfg.nop_hb_delay)])
-		{
-			//
-			// Лидер может периодически присылать nop|TAG_SYS для поддержки
-			// связи однако не присылать никаких реальных данных. Ситуация
-			// полностью нормальная, продолжаем загрузку
-			//
-			if ([reader state] == XLOG_READER_STATE_NDTIMEOUT)
-				continue;
-
-			//
-			// Состояние RETRY_LATER (если установлено только это состояние)
-			// обрабатываем отдельно, так как оно может быть связано с тем, что
-			// инстанс, с которого мы пытаемся загрузиться, временно не доступен
-			// или возникли какие-то врЕменные проблемы с настройкой параметров
-			// сокетов
-			//
-			if ([reader state] == XLOG_READER_STATE_RETRY_LATER)
-			{
-				say_warn ("%s: shard[%"PRIu16"]: wait on RETRY_LATER reader state from:%s",
-						  __func__, self->m_id, sintoa (&self->m_load_peer));
-
-				//
-				// Ждём заданное время. При явном прерывании ожидания завершаем
-				// загрузку данных
-				//
-				if (fiber_sleep (retry_later_delay) < 0)
-					break;
-
-				//
-				// Увеличиваем таймаут ожидания при повторном получении RETRY_LATER
-				//
-				if (retry_later_delay < 60.0)
-					retry_later_delay *= 1.15;
-
-				//
-				// Переходим к новой попытке загрузить данные с автоматической
-				// переустановкой соединения
-				//
-				continue;
-			}
-
-			//
-			// При таймауте выдаём предупреждение и начинаем загрузку с лидера
-			// заново. Таймаут может вылететь при временной недоступности лидера
-			// на фолловере (например при сбое сети). Поскольку мы не все данные
-			// с лидера загрузили, то нет смысла останавливать загрузку, лучше
-			// пытаться достучаться до лидера и продолжить тянуть с него данные
-			//
-			// Если здесь остановить загрузку, то в режиме POR фолловер больше
-			// никогда сам не сможет рестартовать загрузку с мастера и будет от
-			// него отставать всё дальше и дальше ничего об этом не сообщая
-			//
-			if ([reader state]&XLOG_READER_STATE_TIMEOUT)
-			{
-				say_warn ("%s: shard[%"PRIu16"]: data timeout (%f seconds, from:%s) expired",
-						  __func__, self->m_id, (4.0*cfg.nop_hb_delay), sintoa (&self->m_load_peer));
-
-				//
-				// Переходим к новой попытке загрузить данные с автоматической
-				// переустановкой соединения
-				//
-				continue;
-			}
-
-			//
-			// При возникновении ошибки переводим шард в невалидное состояние
-			// если он уже не находится в одном из них
-			//
-			// FIXME: может при ошибке загрузки (именно загрузки, а не шарда) не
-			//        переводить шард в невалидное состояние, а попытаться заново
-			//        перезапустить загрузку данных?
-			//
-			if ([reader state]&XLOG_READER_STATE_FAIL)
-			{
-				say_error ("%s: shard[%"PRIu16"]: fail loading from:%s", __func__,
-						   self->m_id, sintoa (&self->m_load_peer));
-
-				//
-				// Если шард ещё не инициализирован (это возможно, если ошибка
-				// произошла при загрузке записи о создании шарда), то просто
-				// удаляем его с данного инстанса. Попытка загрузки и создания
-				// шарда может быть повторена при приходе UDP-сообщения
-				//
-				if (!raft_is_inited (self))
-				{
-					say_info ("%s: shard[%"PRIu16"]: is not inited, removed",
-							  __func__, self->m_id);
-
-					[self stop];
-					[self release];
-				}
-				//
-				// Если шард уже инициализирован, то просто удалить его с данного
-				// инстанса и сделать вид, что ничего не было нельзя. Придётся
-				// устанавливать состояние ошибки и ждать действий администраторов
-				//
-				else
-				{
-					i8 state = [self->m_executor state];
-					if ((state != SHARD_STATE_INVALID_D) &&
-							(state != SHARD_STATE_INVALID_RUN_CRC_D) &&
-							(state != SHARD_STATE_INVALID_WLOG_MISMATCH_D))
-						RAFT_APPLY_STATE (self, 0, SHARD_STATE_INVALID);
-				}
-			}
-
-			//
-			// При ошибке или прерывании завершаем работу нити
-			//
-			break;
-		}
-
-		//
-		// Снова восстанавливаем время между попытками загрузки данных на
-		// RETRY_LATER
-		//
-		retry_later_delay = RAFT_RETRY_LATER_DELAY_INITIALIZER (1.0);
-
-		//
-		// Если работа нити загрузки была прервана, то просто завершаем работу
-		// нити. Ничего больше делать не нужно
-		//
-		if (fiber_is_cancelled (fiber))
-			break;
-
-		//
-		// Новый инстанс, с которого нужно загрузить даные (учитываем, что
-		// конфигурация может оказаться пустой)
-		//
-		u8 new_peer = (self->m_peers_count > 0) ? self->m_peers[0] : 0;
-
-		//
-		// Если шард уже находится в валидном состоянии (то есть начальная
-		// загрузка данных завершена) или состояние невалидное (но одно из
-		// загрузочных) и по окончании загрузки данных не произошла смена
-		// лидера или лидера больше вовсе нет, то можно сигнализировать шарду,
-		// что очередной блок данных загружен и можно переходить в валидное
-		// состояние и нормально работать или удалять шард с инстанса
-		//
-		if (([self->m_executor state] == SHARD_STATE_VALID_D) || (peer == new_peer) || !new_peer)
-			[slocker recover_row:control_row (SHARD_ID_UNDEFINED, wlog_cut|TAG_SYS, 0, NULL, fiber->pool) source:nil];
-
-		//
-		// Если шард перешёл в валидное состояние и он не находится в режиме
-		// POR (при котором мы грузим данные с лидера до явной отмены загрузки)
-		// и лидер не поменялся, то можно завершить загрузку данных и работу
-		// данной нити. Все возможные данные загружены и для дальнейшей работы
-		// данная нить больше не требуется, ждём сообщений от лидера
-		//
-		if (([self->m_executor state] == SHARD_STATE_VALID_D) &&
-				(self->m_mode != SHARD_MODE_POR) &&
-				(peer == new_peer))
-			break;
-
-		//
-		// Если конфигурация в итоге оказалась пустой (лидер не определён), то
-		// шард с данного инстанса должен быть удалён. Завершаем загрузку
-		//
-		if (!new_peer)
-			break;
-
-		//
-		// Продолжаем загрузку с текущего лидера конфигурации
-		//
-		peer = new_peer;
-
-		//
-		// Полностью чистим память нити перед следующей загрузкой
-		//
-		fiber_gc ();
-	}
-
-	//
-	// Удаляем загрузчик, если он был создан
-	//
-	if (reader)
-		[reader release];
-
-	//
-	// В конце загрузки, если работа нити не была явно остановлена, всегда
-	// сигнализируем шарду, что данных больше нет. Это сработает и в том случае,
-	// если мы запустили нить загрузки на инстансе, который является для данного
-	// шарда лидером. Если нить была остановлена, то вся ответственность на том,
-	// кто её остановил
-	//
-	// Память нити здесь чистить не надо, она будет очищена автоматически при
-	// завершении нити
-	//
-	// Из-за распараллеливания обработки записей нам здесь надо дождаться,
-	// чтобы все ранее запущенные записи были обработаны. Это обеспечивается
-	// реализацией [slocker recover_row:]
-	//
-	if (!fiber_is_cancelled (fiber))
-		[slocker recover_row:control_row (SHARD_ID_UNDEFINED, wlog_cut|TAG_SYS, 0, NULL, fiber->pool) source:nil];
-
-	//
-	// Удаляем синхронизатор
-	//
-	[slocker release];
-
-	//
-	// Отмечаем, что для данного шарда больше нет нитей загрузки
-	//
-	say_debug ("%s: shard:%"PRIu16" done", __func__, self->m_id);
-	memset (&self->m_load_peer, 0, sizeof (self->m_load_peer));
-	if (self->m_load == fiber)
-		self->m_load = nil;
 
 	//
 	// Освобождаем свою ссылку на шард
@@ -5787,7 +5409,7 @@ raft_vote_cb (struct netmsg_head* _wbuf, struct iproto* _msg)
 		// то никакие соединения кроме слежения за лидером здесь не запускаем
 		//
 		if (self->m_term < msg->header.term)
-			raft_as_follower (self, msg->header.term, RAFT_AS_FOLLOWER_RESTART_CHECK_LEADER);
+			raft_as_follower (self, msg->header.term, RAFT_RESTART_WATCH);
 
 		//
 		// Если мы уже проголосовали то наш голос не меняется
@@ -5894,7 +5516,7 @@ raft_append_cb (struct netmsg_head* _wbuf, struct iproto* _msg)
 	// закачку данных с текущего лидера, либо быть остановленой при переходе в
 	// режим кандидата при отсутствии данных с лидера
 	//
-	if (self->m_load)
+	if (self->m_load_from != 0)
 	{
 		raft_reply (self, _wbuf, _msg, SHARD_STATE_RETRY_LATER_D);
 		return;
@@ -5916,7 +5538,7 @@ raft_append_cb (struct netmsg_head* _wbuf, struct iproto* _msg)
 		// данные
 		//
 		if (self->m_term < msg->header.term)
-			raft_as_follower (self, msg->header.term, RAFT_AS_FOLLOWER_RESTART_ALL);
+			raft_as_follower (self, msg->header.term, RAFT_RESTART_ALL);
 
 		//
 		// Добавляем запись в лог, с установкой флага автоматического применения
@@ -6016,8 +5638,7 @@ raft_init_with_sop (Raft* _self, const struct ShardOp* _sop)
 	// FIXME: проверить корректность условия ssn == _sop->scn
 	//
 	_self->m_applied = _self->m_committed =
-			raft_log_entry_alloc_dummy (_self, _sop->prev_term, ((_sop->scn > 0) ? _sop->scn : 1),
-										_sop->term);
+			raft_log_entry_alloc_dummy (_self, _sop->prev_term, _sop->scn, _sop->term);
 
 	//
 	// Проверяем наличие вкомпилированного модуля, который реализует управление
@@ -6032,9 +5653,317 @@ raft_init_with_sop (Raft* _self, const struct ShardOp* _sop)
 	// Создаём объект управления внутренним состоянием шарда
 	//
 	_self->m_executor = m->create (_self);
-	assert ([_self->m_executor state] == SHARD_STATE_INITIAL_D);
 
 	return _self;
+}
+
+/**
+ * @brief Для использования в recover_row определяем функцию, которая возвращает
+ *        запись с учётом возможного прерывания нити в результате применения
+ *        записи к шарду
+ */
+static inline const struct row_v14*
+raft_return_row (Raft* _self, const struct row_v14* _row)
+{
+	assert (_self);
+
+	//
+	// При возврате NULL загрузка для данного шарда будет остановлена
+	// автоматически, поэтому здесь просто обнуляем идентификатор
+	// инстанса, с которого идёт загрузка
+	//
+	if (!_row)
+		_self->m_load_from = 0;
+
+	return _row;
+}
+
+/**
+ * @brief Обработать запись из снапшота
+ *
+ * Данная функция является частью recovery_row.
+ */
+static const struct row_v14*
+raft_append_snap (Raft* _self, const struct row_v14* _row, int _flags)
+{
+	assert (_self);
+	assert (_row);
+
+	//
+	// "Начало" снапшота. Данная команда ни на что не влияет, просто
+	// пропускаем
+	//
+	if (_row->tag == (snap_initial|TAG_TYPE_SNAP))
+		return raft_return_row (_self, _row);
+
+	//
+	// "Завершение" снапшота
+	//
+	// Если нам прислали эту команду, значит мы находимся в списке загрузчика
+	// на передачу данных
+	//
+	// snap_final не обязательно приходит вместе с snap_initial, так как
+	// log_io_rpool.m/Recovery создаёт шарды в процессе загрузки снапшота,
+	// когда запись snap_initial уже обработана. При этом snap_final будет
+	// разослан по всем загружаемым через определённый загрузчик шардам,
+	// если они не отфильтрованы на загрузчике и поэтому данная запись
+	// может придти в том числе и шардам, которые уже начали нормальную
+	// работу
+	//
+	if (_row->tag == (snap_final|TAG_TYPE_SNAP))
+	{
+		//
+		// Здесь шард не обязательно будет уже настроен, так как могло
+		// придти UDP сообщение о создании шарда, но на лидере в последнем
+		// снапшоте его может не быть, так как он был создан позже и мы
+		// получим команду его создания из лога
+		//
+		if (raft_is_inited (_self))
+		{
+			//
+			// Проверяем, что в момент прихода данной записи инициализированный
+			// шард ещё не получивший ни одной записи из лога полностью загружен
+			// из снапшота (ранее пришла команда shard_final или не было ни
+			// одной записи снапшота, если пришла только команда shard_create
+			// из лога и был загружен пустой снапшот из другого инстанса)
+			//
+			// Для шардов уже начавших загрузку данных из лога проверки не делаем,
+			// всё уже было проверено ранее
+			//
+			if ((_self->m_applied->flags&LOG_ENTRY_FLAG_DUMMY) &&
+				(_self->m_applied->tag != TAG_TYPE_XLOG) &&
+				(_self->m_applied->scn < _self->m_applied->ssn))
+			{
+				say_error ("%s: shard:%"PRIu16" row:%s is not allowed without "
+						   "previous row:snap/shard_final", __func__, _self->m_id,
+						   xlog_tag_to_a (_row->tag, NULL));
+				RAFT_APPLY_STATE (_self, _flags, SHARD_STATE_INVALID);
+				return raft_return_row (_self, NULL);
+			}
+		}
+
+		return raft_return_row (_self, _row);
+	}
+
+	//
+	// Если данный шард уже ждёт записи из лога, то любые записи снапшота
+	// пропускаем
+	//
+	if (raft_is_inited (_self) &&
+		(!(_self->m_applied->flags&LOG_ENTRY_FLAG_DUMMY) ||
+		  (_self->m_applied->tag == TAG_TYPE_XLOG)))
+	{
+		return raft_return_row (_self, _row);
+	}
+
+	//
+	// Записи о создании шарда
+	//
+	if ((_row->tag == (shard_create|TAG_TYPE_SNAP)) ||
+		(_row->tag == (shard_create|TAG_TYPE_XLOG)))
+	{
+		//
+		// Повторные записи о создании шарда просто пропускаем
+		//
+		if (raft_is_inited (_self))
+			return raft_return_row (_self, _row);
+	}
+	else
+	{
+		//
+		// Остальные записи снапшота могут приходить только при ранее
+		// инициализированном шарде
+		//
+		if (!raft_is_inited (_self))
+		{
+			say_error ("%s: shard:%"PRIu16" row:%s is not allowed without "
+					   "previous snap/shard_create", __func__, _self->m_id,
+					   xlog_tag_to_a (_row->tag, NULL));
+			RAFT_APPLY_STATE (_self, _flags, SHARD_STATE_INVALID);
+			return raft_return_row (_self, NULL);
+		}
+
+		//
+		// Если шард инициализирован, то из снапшота сюда должны доходить
+		// только записи с таким же scn. Это должно гарантироваться кодом
+		// reader_load
+		//
+		assert (_self->m_applied->scn == _row->scn);
+		//
+		// Снапшот должен грузиться
+		//
+		assert (_self->m_applied->tag == TAG_TYPE_SNAP);
+
+		//
+		// Если это повтор загрузки снапшота, то пропускаем
+		//
+		if (_row->ssn <= _self->m_applied->ssn)
+			return raft_return_row (_self, _row);
+	}
+
+	//
+	// Если запись ещё не сохранена локально
+	//
+	if (!(_flags&LOG_ENTRY_FLAG_PERSIST))
+	{
+		//
+		// Если это команды shard_create и shard_final из снапшота, то
+		// заменяем тип тэга и ssn и сохраняем как есть
+		//
+		if ((_row->tag == (shard_create|TAG_TYPE_SNAP)) ||
+			(_row->tag == (shard_final |TAG_TYPE_SNAP)))
+		{
+			struct row_v14 row = *_row;
+			row.tag = (_row->tag&TAG_MASK)|TAG_TYPE_XLOG;
+			row.len = 0;
+
+			//
+			// Данные исходной записи присоединяем как дополнительные
+			//
+			struct iovec iov[] = {{(void*)_row->data, _row->len}};
+
+			//
+			// Сохраняем запись в журнале с новым заголовком
+			//
+			if (raft_wlog_row (&row, iov, nelem (iov), NULL) != 1)
+			{
+				say_error ("%s: shard:%"PRIu16" can't store row:%s locally",
+						   __func__, _self->m_id, xlog_tag_to_a (_row->tag, NULL));
+				return raft_return_row (_self, NULL);
+			}
+		}
+		//
+		// Остальные записи из снапшота сохраняем оборачивая в
+		// snap_data|TAG_TYPE_XLOG с сохранением ssn для контроля
+		// при обратной загрузке
+ 		//
+		else if ((_row->tag&TAG_TYPE_MASK) == TAG_TYPE_SNAP)
+		{
+			struct row_v14 row = *_row;
+			row.tag = snap_data|TAG_TYPE_XLOG;
+			row.len = 0;
+
+			//
+			// Исходный тэг записи и её данные присоединяем как дополнительные
+			//
+			struct iovec iov[] =
+				{
+					{(void*)&_row->tag, sizeof (_row->tag)},
+					{(void*)_row->data, _row->len         }
+				};
+
+			//
+			// Сохраняем запись в журнале с новым заголовком
+			//
+			if (raft_wlog_row (&row, iov, nelem (iov), NULL) != 1)
+			{
+				say_debug ("%s: 4.0. row:%s", __func__, xlog_tag_to_a (_row->tag, NULL));
+				say_error ("%s: shard:%"PRIu16" can't store row:%s locally",
+						   __func__, _self->m_id, xlog_tag_to_a (_row->tag, NULL));
+				return raft_return_row (_self, NULL);
+			}
+		}
+		//
+		// Записи снапшота из лога другого инстанса просто сохраняем себе как
+		// есть. Здесь же будет сохранены и записи shard_create|TAG_TYPE_XLOG
+		// и shard_final|TAG_TYPE_XLOG
+		//
+		else
+		{
+			if (raft_wlog_row (_row, NULL, 0, NULL) != 1)
+			{
+				say_error ("%s: shard:%"PRIu16" can't store row:%s locally",
+						   __func__, _self->m_id, xlog_tag_to_a (_row->tag, NULL));
+				return raft_return_row (_self, NULL);
+			}
+		}
+
+		//
+		// Запись сохранена локально
+		//
+		_flags |= LOG_ENTRY_FLAG_PERSIST;
+	}
+
+	//
+	// Новые записи снапшота должны идти строго последовательно даже
+	// при загрузке из лога. Но проверяем это только после сохранения
+	// в журнале, иначе проверка следующей записи произойдёт до того,
+	// как будет сохранена предыдущая и возкнет ошибка. Здесь должны
+	// проверяться и записи shard_final тоже
+	//
+	if (raft_is_inited (_self))
+	{
+		if ((_self->m_applied->ssn + 1) != _row->ssn)
+		{
+			say_error ("%s: shard:%"PRIu16" row:%s gap between prev ssn:%"PRIu64
+					   " and new ssn:%"PRIu64" found", __func__, _self->m_id,
+					   xlog_tag_to_a (_row->tag, NULL), _self->m_applied->ssn,
+					   _row->ssn);
+			RAFT_APPLY_STATE (_self, _flags, SHARD_STATE_INVALID);
+			return raft_return_row (_self, NULL);
+		}
+	}
+
+	//
+	// Команда shard_final омечает, что снапшот загружен и шард ожидает
+	// данные из лога
+	//
+	if ((_row->tag == (shard_final|TAG_TYPE_SNAP)) ||
+		(_row->tag == (shard_final|TAG_TYPE_XLOG)))
+	{
+		//
+		// Переключаем состояние шарда
+		//
+		if (_flags&LOG_ENTRY_FLAG_SOURCE_LOCAL)
+			RAFT_APPLY_STATE (_self, _flags, SHARD_STATE_LOCAL_XLOG);
+		else
+			RAFT_APPLY_STATE (_self, _flags, SHARD_STATE_REMOTE_XLOG);
+
+		//
+		// ОБЯЗАТЕЛЬНО!!! устанавливаем ssn в состояние равенства с scn,
+		// чтобы лидер после загрузки из снапшота мог корректно продолжить
+		// последовательность ssn без разрывов по отношению к предыдущему
+		// логу
+		//
+		_self->m_applied->ssn = _self->m_applied->scn;
+		_self->m_applied->tag = TAG_TYPE_XLOG;
+		return raft_return_row (_self, _row);
+	}
+
+	//
+	// Все ранее не обработанные записи применяем к шарду
+	//
+	// FIXME: надо ли проверять, что шард не перешёл в невалидное состояние
+	//        после применения записи?
+	//
+	raft_apply (_self, _flags, 0, _row->tag, _row->len, _row->data);
+
+	//
+	// Отмечаем ssn обработанной записи для трека снапшота
+	//
+	_self->m_applied->ssn = _row->ssn;
+
+	//
+	// Для команд создания шарда переключаем его состояние. Это можно
+	// сделать только здесь, после того, как шард будет инициализирован
+	//
+	if ((_row->tag == (shard_create|TAG_TYPE_SNAP)) ||
+		(_row->tag == (shard_create|TAG_TYPE_XLOG)))
+	{
+		if (_flags&LOG_ENTRY_FLAG_SOURCE_LOCAL)
+			RAFT_APPLY_STATE (_self, _flags, SHARD_STATE_LOCAL_SNAP);
+		else
+			RAFT_APPLY_STATE (_self, _flags, SHARD_STATE_REMOTE_SNAP);
+	}
+
+	//
+	// Обновляем время прихода записи на случай, если данный инстанс
+	// после загрузки станет лидером шарда, чтобы не генерировать
+	// лишний nop. Мешает повторяемости тестов, да и в принципе не
+	// нужно
+	//
+	rcvr_shard_tm (_self->m_id, _row->tm);
+	return raft_return_row (_self, _row);
 }
 
 -(Raft*)
@@ -6141,14 +6070,17 @@ init_with_id:(u16)_id
 	//
 	m_last_tm      = 0.0;
 	m_committed_tm = 0.0;
-	m_applied_tm  = 0.0;
+	m_applied_tm   = 0.0;
 
 	//
 	// Для шарда никакие служебные нити не запущены
 	//
 	m_watch = nil;
-	m_load = nil;
-	memset (&m_load_peer, 0, sizeof (m_load_peer));
+
+	//
+	// Загрузки с другого инстанса нет
+	//
+	m_load_from = 0;
 
 	return self;
 }
@@ -6184,10 +6116,8 @@ stop
 	raft_reconnect (self, false);
 
 	//
-	// Останавливаем работу объекта состояния, если это необходимо
+	// FIXME: добавить отдельное состояние STOP?
 	//
-	if (m_executor)
-		[m_executor apply:shard_state|TAG_SYS len:sizeof (SHARD_STATE_INITIAL) data:&SHARD_STATE_INITIAL];
 }
 
 -(id)
@@ -6217,7 +6147,7 @@ free
 		assert (!m_cpeers[i]);
 #endif
 	assert (!m_watch);
-	assert (!m_load);
+	assert (m_load_from == 0);
 
 	//
 	// Сообщаем о своём удалении. Обязательно это сделать здесь пока шард ещё
@@ -6259,657 +6189,257 @@ free
 	return [super free];
 }
 
+//
+// FIXME: минимизировать количество assert, так как в принципе загрузка
+//        может идти откуда угодно и сюда придти всё, что не отфильтровалось
+//        на вышележащем уровне
+//
 -(const struct row_v14*)
-recover_row:(const struct row_v14*)_row source:(id<XLogReaderState>)_source
+recover_row:(const struct row_v14*)_row source:(id<WLogReaderState>)_source
 {
 	assert (m_role == SHARD_ROLE_FOLLOWER);
 	assert_row (_row);
 	assert ((_row->shard_id == m_id) ||
-			(_row->tag == (snap_initial|TAG_SNAP)) ||
-			(_row->tag == (snap_final|TAG_SNAP)) ||
-			(_row->tag == (wlog_cut|TAG_SYS)));
+			(_row->tag == (snap_initial|TAG_TYPE_SNAP)) ||
+			(_row->tag == (snap_final|TAG_TYPE_SNAP)) ||
+			(_row->tag == (wlog_cut|TAG_TYPE_SYS)));
 
 	//
-	// Захватываем собственную ссылку на шард
+	// Переход шарда в невалидное состояние полностью блокирует загрузку
+	// данных в этот шард
 	//
+	if (m_executor && shard_state_invalid ([m_executor state]))
+		raft_return_row (self, NULL);
+
+	//
+	// Захватываем ссылки на шард и источник
+	//
+	[_source retain];
 	[self retain];
 
 	//
-	// Определяем источник записей. В случае, если источник не задан считаем,
-	// что это другой инстанс. Такой приём используется для отправки шарду
-	// служебных записей непосредственно из кода
+	// Запись, полученная через recover_row всегда применяется
+	// автоматически
 	//
-	int source = _source ? [_source source] : SHARD_ROW_REMOTE;
+	int flags = LOG_ENTRY_FLAG_AUTO_APPLY;
 
 	//
-	// Обновляем время ожидания подтверждения полномочий лидера. Может оказаться
-	// существенным при смене режима синхронизации с POR на RAFT, чтобы инстанс
-	// сразу не перешёл к перевыборам
+	// Если запись загружена из локального журнала, то её снова
+	// сохранять не надо
 	//
-	raft_deadline_update (self);
+	if (_source && ([_source source] == SHARD_ROW_LOCAL))
+		flags |= LOG_ENTRY_FLAG_PERSIST|LOG_ENTRY_FLAG_SOURCE_LOCAL;
 
 	//
-	// Тип тэга записи
+	// Делаем в блоке try, так как хотя исключения мы не перехватываем,
+	// но удобно делать релиз шарда, так как возвратов в теле процедуры
+	// очень много
 	//
-	u16 tag_type = _row->tag&TAG_TYPE_MASK;
-
-	//
-	// Флаги применения записи
-	//
-	int flags = 0;
-
-	//
-	// Данные, полученные из журнала, всегда применяются автоматически
-	//
-	if (tag_type == TAG_WLOG)
-		flags = LOG_ENTRY_FLAG_AUTO_APPLY;
-
-	//
-	// Если запись загружена из локального снапшота/журнала, то её снова
-	// сохранять не надо, она уже сохранена в отличии от записи, полученной
-	// с другого инстанса
-	//
-	if (source == SHARD_ROW_LOCAL)
-		flags |= LOG_ENTRY_FLAG_PERSIST;
-
-	//
-	// "Начало" снапшота приходит, когда шард грузит данные с другого инстанса
-	// начиная со снапшота. При локальной загрузке данный тэг обрабатывается
-	// в log_io_recovery.m
-	//
-	if (_row->tag == (snap_initial|TAG_SNAP))
+	@try
 	{
 		//
-		// Проверяем состояние. Данная запись может придти только если шард ещё
-		// ждёт запись shard_create
+		// Обрабатываем записи снапшота и лога, относящиеся к снапшоту,
+		// сохранённому в логе. Самостоятельная команда создания шарда
+		// настолько близка по сути к записям снапшота, что обрабатывается
+		// там же. Единственное её отличие в том, что после неё не следует
+		// команда shard_final и сразу начинаются записи лога
 		//
-		// Не оборачиваем в assert, чтобы проблемы с журналом ловились и на
-		// боевых инсталляциях
-		//
-		if (m_committed || m_executor)
-			panic ("%s: shard:%"PRIu16" already inited", __func__, self->m_id);
+		if (((_row->tag&TAG_TYPE_MASK) == TAG_TYPE_SNAP) ||
+			(_row->tag == (shard_create|TAG_TYPE_XLOG))  ||
+			(_row->tag == (snap_data   |TAG_TYPE_XLOG))  ||
+			(_row->tag == (shard_final |TAG_TYPE_XLOG)))
+		{
+			return raft_append_snap (self, _row, flags);
+		}
 
 		//
-		// Запись обработана
+		// Команда завершения данных журнала
 		//
-		[self release];
-		return raft_return_row (_row);
-	}
+		// Запись о завершении загрузки журналов нам обязательно должны
+		// прислать, даже если никакой загрузки не было (например это лидер
+		// шарда или у другого инстанса нет дополнительных данных). Она
+		// сигнализирует о завершении загрузки данных и начале реальной
+		// работы шарда
+		//
+		// Кроме того wlog_cut может быть прислан даже если данный шард ещё
+		// не инициализирован (например болванка была создана при обработке
+		// UDP-уведомления и начата загрузка, но фидер пока ещё не смог
+		// прочитать и прислать запись о создании шарда и команда wlog_cut
+		// пришла к данному шарду наравне с остальными). В этом случае данную
+		// команду игнорируем и ждём дальше
+		//
+		// При этом код загрузки может объединять несколько wlog_cut от
+		// нескольких источников, с которых грузятся данные, и отправлять
+		// нам только последнюю из них, чтобы финализация состояния делалась
+		// по максимально полным данным (при больших объёмах данных, например,
+		// в Box это может ускорить работу по построению вторичных индексов
+		// и началу работы)
+		//
+		// Адаптируем своё состояние на каждый приход wlog_cut. Надо ли реально
+		// что-то делать решает код raft_apply совместно с объектом состояния.
+		// В том числе они решают и переключаться ли или нет на закачку с другого
+		// лидера или переходить к работе
+		//
+		if ((_row->tag == (wlog_cut|TAG_TYPE_SYS)))
+		{
+			if (raft_is_inited (self))
+				RAFT_APPLY_STATE (self, flags, SHARD_STATE_VALID);
+			return raft_return_row (self, _row);
+		}
 
-	//
-	// "Завершение" снапшота обязательно приходит в любом случае и при загрузке
-	// данных с другого инстанса и при загрузке локальных данных для того, чтобы
-	// оследить завершение загрузки снапшота
-	//
-	// snap_final не обязательно приходит вместе с snap_initial, так как
-	// log_io_recovery.m создаёт шарды в процессе загрузки снапшота, когда
-	// запись snap_initial уже обработана. При этом snap_final будет разослан
-	// по всем созданным в процессе загрузки снапшота шардам.
-	//
-	if (_row->tag == (snap_final|TAG_SNAP))
-	{
 		//
-		// Здесь шард не обязательно будет уже настроен, так как нам могло придти
-		// UDP сообщение, но на лидере в последнем снапшоте может не быть данного
-		// шарда, так как он был создан позже и мы получим команду его создания
-		// из журнала
+		// Здесь шард должен быть полностью инициализирован
 		//
-		// Однако если шард уже настроен, то необходимо проверить его состояние
+		assert (raft_is_inited (self));
+
 		//
-		if (m_executor)
+		// Далее могут идти только записи из журнала
+		//
+		assert ((_row->tag&TAG_TYPE_MASK) == TAG_TYPE_XLOG);
+
+		//
+		// Если это запись из локального лога
+		//
+		if (flags&LOG_ENTRY_FLAG_SOURCE_LOCAL)
 		{
 			//
-			// К моменту получения данной команды все длительные операции
-			// уже должны быть завершены (так как если данные загружаются в
-			// шард в составе снапшота и запущена длительная операция, то
-			// загрузка данных будет приостановлена перед обработкой shard_final)
+			// Если ранее пришла самостоятельная команда shard_create, то
+			// нужно перевести шард в состояние загрузки локального лога
 			//
-			assert ([m_executor opstate] == 0);
-
+			if ([m_executor state] == SHARD_STATE_LOCAL_SNAP_D)
+				RAFT_APPLY_STATE (self, flags, SHARD_STATE_LOCAL_XLOG);
+		}
+		//
+		// Если это запись из лога другого инстанса
+		//
+		else
+		{
 			//
-			// Проверяем текущее состояние шарда
+			// Если ранее из локального журнала пришла самостоятельная
+			// команда shard_create или команда shard_final, или если с
+			// другого инстанса пришла самостоятельная команда shard_create,
+			// то нужно перевести шард в состояние загрузки лога с другого
+			// инстанса
 			//
-			switch ([m_executor state])
+			if (([m_executor state] == SHARD_STATE_LOCAL_SNAP_D) ||
+				([m_executor state] == SHARD_STATE_LOCAL_XLOG_D) ||
+				([m_executor state] == SHARD_STATE_REMOTE_SNAP_D))
 			{
-				//
-				// Если мы перешли ранее в невалидное состояние, то это уже до
-				// явного вмешательства админов
-				//
-				case SHARD_STATE_INVALID_D:
-				case SHARD_STATE_INVALID_RUN_CRC_D:
-				case SHARD_STATE_INVALID_WLOG_MISMATCH_D:
-					[self release];
-					return NULL;
-
-				//
-				// Состояние ожидания данных из локального журнала (мы должны
-				// были ранее получить запись shard_final)
-				//
-				case SHARD_STATE_LOCAL_WLOG_D:
-					assert (source == SHARD_ROW_LOCAL);
-					break;
-
-				//
-				// Состояние ожидания данных из журнала другого инстанса (мы
-				// должны были ранее получить запись shard_final)
-				//
-				case SHARD_STATE_REMOTE_WLOG_D:
-					assert (source == SHARD_ROW_REMOTE);
-					break;
-
-				//
-				// Другие состояния шарда считем ошибкой
-				//
-				default:
-					say_error ("%s: shard:%"PRIu16" unexpected state:%"PRIu8" from source:%i",
-							   __func__, self->m_id, [m_executor state], source);
-					RAFT_APPLY_STATE (self, flags, SHARD_STATE_INVALID);
-					[self release];
-					return NULL;
+				RAFT_APPLY_STATE (self, flags, SHARD_STATE_REMOTE_XLOG);
 			}
 		}
 
 		//
-		// Запись обработана
+		// Применяем запись о голосовании/коммите к шарду только для тех
+		// из них, которые до этого были сохранены локально. Записи, полученные
+		// с других инстансов, полностью игнорируем. В расчёте контрольной
+		// суммы такие записи не участвует и с других инстансов не копируются
 		//
-		[self release];
-		return raft_return_row (_row);
-	}
-
-	//
-	// Если это запись о создании шарда
-	//
-	// Это единственная запись из журнала, которая является самоподтверждаемой
-	// в любом режиме работы и не проходит через внутренний лог, так как она
-	// его собственно создаёт
-	//
-	if ((_row->tag == (shard_create|TAG_SNAP)) || (_row->tag == (shard_create|TAG_WLOG)))
-	{
-		assert (!m_committed);
-		assert (!m_executor);
-
-		//
-		// Если запись не сохранена локально
-		//
-		if ((flags&LOG_ENTRY_FLAG_PERSIST) == 0)
+		if ((_row->tag == (shard_vote|TAG_TYPE_XLOG)) ||
+			(_row->tag == (shard_commit|TAG_TYPE_XLOG)))
 		{
-			//
-			// Если это запись о создании шарда из снапшота, то надо поменять
-			// тэг с shard_create|TAG_SNAP на shard_create|TAG_WLOG и сбросить
-			// @a ssn записи для того, чтобы она не учитывалась при расчёте
-			// контрольной суммы шарда. Все данные шарда будут инициализироваться
-			// по данным из конфигурации (sop), которая сохранена в записи
-			//
-			struct row_v14* row = (void*)_row;
-			if (_row->tag == (shard_create|TAG_SNAP))
-			{
-				row = row_dup (_row, fiber->pool);
-				row->tag = shard_create|TAG_WLOG;
-				row->ssn = 0;
-			}
-
-			//
-			// Сохраняем запись в журнале
-			//
-			if (raft_wlog_row (self, row, 0, NULL) != 1)
-			{
-				[self release];
-				return NULL;
-			}
-
-			//
-			// Запись сохранена локально
-			//
-			flags |= LOG_ENTRY_FLAG_PERSIST;
+			if (flags&LOG_ENTRY_FLAG_SOURCE_LOCAL)
+				raft_apply (self, flags, 0, _row->tag, _row->len, _row->data);
+			return raft_return_row (self, _row);
 		}
 
 		//
-		// Загружаем конфигурацию в шард. В расчёте контрольной суммы
-		// эта запись не участвует и в лог не пишется
+		// Далее записи пойдут через лог и он должен быть переполнен.
+		// На всякий случай проверяем его и если что-то пошло не так,
+		// то завершаемся с ошибкой
 		//
-		raft_apply (self, flags, 0, _row->tag, _row->len, _row->data);
+		if (raft_check_log (self) != SHARD_STATE_VALID_D)
+		{
+			say_error ("%s: shard:%"PRIu16" %s exceeded log size: %i limit: %i",
+					   __func__, m_id, xlog_tag_to_a (_row->tag, NULL),
+					   m_log_size, cfg.log_size_limit);
+			RAFT_APPLY_STATE (self, flags, SHARD_STATE_INVALID);
+			return raft_return_row (self, NULL);
+		}
 
 		//
-		// Теперь мы можем проверить текущее состояние шарда
+		// Остальные записи обрабатываются только через лог!
 		//
-		switch ([m_executor state])
+		struct tbuf data = TBUF (_row->data, _row->len, NULL);
+
+		//
+		// Распаковываем дополнительные данные, которые пишутся в начало блока данных
+		// каждой журнальной записи
+		//
+		u64 prev_term = read_u64 (&data);
+		u64 term      = read_u64 (&data);
+
+		//
+		// Здесь мы вызываем raft_append с флагом @a LOG_ENRTY_FLAG_PERSIST если
+		// запись получена из локального источника. В других случаях нам нужно
+		// сохранить запись в локальный журнал вне зависимости от режима. Так же
+		// для записей журнала нужен флаг @a LOG_ENTRY_AUTO_APPLY, чтобы запись
+		// была автоматически применена к состоянию шарда при приходе следующей
+		// записи с большим @a _row->scn (при этом источник записи абсолютно не
+		// важен)
+		//
+		// Так же здесь будут применены к состоянию шарда все полученные ранее
+		// записи с @a ssn меньшим или равным, чем @a _row->scn
+		//
+		switch (raft_append (self, 0, flags, _row->scn, prev_term, _row->ssn, term,
+							 _row->tag, _row->tm, tbuf_len (&data), data.ptr))
 		{
 			//
-			// Если мы перешли в невалидное состояние, то это уже до явного
-			// вмешательства админов
+			// Запись успешно добавлена
 			//
-			case SHARD_STATE_INVALID_D:
-			case SHARD_STATE_INVALID_RUN_CRC_D:
-			case SHARD_STATE_INVALID_WLOG_MISMATCH_D:
-				[self release];
-				return NULL;
+			case 1:
+				break;
 
 			//
-			// Во всех остальных случаях считаем, что шард удалось создать
+			// Сохранение записи в журнале было прервано, состояние должно быть
+			// установлено в вызванных процедурах
+			//
+			case 0:
+				return raft_return_row (self, NULL);
+
+			//
+			// Ошибка добавления записи
 			//
 			default:
-				break;
+			{
+				const struct tnt_module* m = [m_executor module];
+				assert (m);
+
+				struct tbuf out = TBUF (NULL, 0, fiber->pool);
+				print_row (&out, _row, NULL, m);
+				say_error ("%s: shard:%"PRIu16" can't append row: %.*s", __func__, m_id,
+						   tbuf_len (&out), (char*)out.ptr);
+				//
+				// Здесь не надо переходить в невалидное состояние, это было
+				// сделано в raft_append при обнаружении ошибки
+				//
+				return raft_return_row (self, NULL);
+			}
 		}
 
 		//
-		// Если это запись о начальном создании шарда из журнала
+		// Если новая запись была успешно добавлена и имеет больший выборный
+		// цикл, то переходим в выборный цикл записи и сбрасываем свой голос.
+		// Отмечаем время загрузки записи чтобы отложить генерацию NOP HB
 		//
-		if (_row->scn == 0)
-		{
-			assert (_row->ssn == 1);
-
-			//
-			// Если грузим шард из локального журнала
-			//
-			if (source == SHARD_ROW_LOCAL)
-				RAFT_APPLY_STATE (self, flags, SHARD_STATE_LOCAL_WLOG);
-			//
-			// Если грузим шард из журнала другого инстанса
-			//
-			else
-				RAFT_APPLY_STATE (self, flags, SHARD_STATE_REMOTE_WLOG);
-		}
-		//
-		// Если это запись о создании шарда из снапшота
-		//
-		else
-		{
-			//
-			// Снапшот всегда соответствует вполне конкретному состоянию шарда
-			//
-			assert ((_row->scn > 0) && ((tag_type == TAG_SNAP) || ((tag_type == TAG_WLOG) && (_row->ssn == 0))));
-
-			//
-			// Если грузим шард из локального снапшота
-			//
-			if (source == SHARD_ROW_LOCAL)
-				RAFT_APPLY_STATE (self, flags, SHARD_STATE_LOCAL_SNAP);
-			//
-			// Если грузим шард из снапшота другого инстанса
-			//
-			else
-				RAFT_APPLY_STATE (self, flags, SHARD_STATE_REMOTE_SNAP);
-		}
-
-		//
-		// Отмечаем время создания шарда, чтобы отложить генерацию NOP HB
-		//
+		raft_set_term (self, term);
 		rcvr_shard_tm (_row->shard_id, ev_now ());
-
-		//
-		// Запись о создании шарда обработана
-		//
+	}
+	@finally
+	{
+		raft_deadline_update (self);
 		[self release];
-		return raft_return_row (_row);
+		[_source release];
 	}
 
 	//
-	// Здесь у нас шард должен быть полностью инициализирован
+	// Обновляем время прихода записи на случай, если данный инстанс
+	// после загрузки станет лидером шарда, чтобы не генерировать
+	// лишний nop. Мешает повторяемости тестов, да и в принципе не
+	// нужно
 	//
-	assert (m_executor);
-
-	//
-	// Проверяем текущее состояние шарда
-	//
-	i8 state = [m_executor state];
-	switch (state)
-	{
-		//
-		// Если мы перешли ранее в невалидное состояние, то это уже до явного
-		// вмешательства админов
-		//
-		case SHARD_STATE_INVALID_D:
-		case SHARD_STATE_INVALID_RUN_CRC_D:
-		case SHARD_STATE_INVALID_WLOG_MISMATCH_D:
-			[self release];
-			return NULL;
-
-		//
-		// Во всех остальных случаях начинаем обработку записи
-		//
-		default:
-			break;
-	}
-
-	//
-	// Если это запись о завершение снапшота шарда
-	//
-	if ((_row->tag == (shard_final|TAG_SNAP)) || (_row->tag == (shard_final|TAG_WLOG)))
-	{
-		assert (((state == SHARD_STATE_LOCAL_SNAP_D) && (source == SHARD_ROW_LOCAL)) ||
-				((state == SHARD_STATE_REMOTE_SNAP_D) && (source == SHARD_ROW_REMOTE)));
-		assert (m_committed && (m_committed->flags&LOG_ENTRY_FLAG_DUMMY) && (m_committed->scn == _row->scn));
-		assert (m_executor && !TAILQ_EMPTY (&m_log));
-
-		//
-		// Если необходимо, то пытаемся сохранить запись локально
-		//
-		if (source == SHARD_ROW_REMOTE)
-		{
-			//
-			// Если это запись о завершении шарда из снапшота, то надо поменять
-			// тэг с shard_final|TAG_SNAP на shard_final|TAG_WLOG и сбросить
-			// @a ssn записи
-			//
-			struct row_v14* row = (void*)_row;
-			if (_row->tag == (shard_final|TAG_SNAP))
-			{
-				row = row_dup (_row, fiber->pool);
-				row->tag = shard_final|TAG_WLOG;
-				row->ssn = 0;
-			}
-
-			//
-			// Сохраняем запись в журнале
-			//
-			if (raft_wlog_row (self, row, 0, NULL) != 1)
-			{
-				[self release];
-				return NULL;
-			}
-
-			//
-			// Запись сохранена локально
-			//
-			flags |= LOG_ENTRY_FLAG_PERSIST;
-		}
-
-		//
-		// Данную запись к шарду не применяем, а просто меняем состояние
-		//
-		if (source == SHARD_ROW_LOCAL)
-			RAFT_APPLY_STATE (self, flags, SHARD_STATE_LOCAL_WLOG);
-		else
-			RAFT_APPLY_STATE (self, flags, SHARD_STATE_REMOTE_WLOG);
-
-		//
-		// Запись обработана
-		//
-		[self release];
-		return raft_return_row (_row);
-	}
-
-	//
-	// Если это данные снапшота
-	//
-	if ((tag_type == TAG_SNAP) || (_row->tag == (snap_data|TAG_WLOG)))
-	{
-		assert (((state == SHARD_STATE_LOCAL_SNAP_D) && (source == SHARD_ROW_LOCAL)) ||
-				((state == SHARD_STATE_REMOTE_SNAP_D) && (source == SHARD_ROW_REMOTE)));
-
-		//
-		// Если необходимо, то пытаемся сохранить запись локально
-		//
-		if ((flags&LOG_ENTRY_FLAG_PERSIST) == 0)
-		{
-			assert (m_committed && (m_committed->flags&LOG_ENTRY_FLAG_DUMMY) && (m_committed->scn == _row->scn));
-
-			//
-			// Если это данные снапшота
-			//
-			if (tag_type == TAG_SNAP)
-			{
-				//
-				// Сохраняем с заворачиванием в snap_data|TAG_WLOG
-				//
-				if (raft_wlog_snap_data (self, _row->scn, _row->tag, _row->len, _row->data) != 1)
-				{
-					[self release];
-					return NULL;
-				}
-			}
-			//
-			// Иначе это данные снапшота из журнала
-			//
-			else
-			{
-				assert (_row->tag == (snap_data|TAG_WLOG) && (_row->scn > 0) && (_row->ssn == 0));
-
-				//
-				// Сохраняем как есть
-				//
-				if (raft_wlog_row (self, _row, 0, NULL) != 1)
-				{
-					[self release];
-					return NULL;
-				}
-			}
-
-			//
-			// Запись сохранена локально
-			//
-			flags |= LOG_ENTRY_FLAG_PERSIST;
-		}
-
-		//
-		// Данную запись применяем к шарду, при этом статус объекта состояния
-		// не меняется и контрольная сумма не рассчитывается
-		//
-		raft_apply (self, flags, 0, _row->tag, _row->len, _row->data);
-
-		//
-		// Отмечаем время загрузки записи, чтобы отложить генерацию NOP HB
-		//
-		rcvr_shard_tm (_row->shard_id, ev_now ());
-
-		//
-		// Запись обработана
-		//
-		[self release];
-		return raft_return_row (_row);
-	}
-
-	//
-	// Далее могут идти только записи из журнала или управляющие команды
-	//
-	assert ((tag_type == TAG_WLOG) || (tag_type == TAG_SYS));
-	//
-	// Проверяем статус объекта состояния (мы так или иначе откуда-то должны
-	// были загрузить запись о создании шарда, поэтому состяние здесь должно
-	// быть вполне определённым)
-	//
-	switch (state)
-	{
-		case SHARD_STATE_INITIAL_D:
-		case SHARD_STATE_VALID_D:
-		case SHARD_STATE_LOCAL_WLOG_D:
-			break;
-
-		case SHARD_STATE_REMOTE_WLOG_D:
-			assert (source == SHARD_ROW_REMOTE);
-			break;
-
-		default:
-			//
-			// Невалидных состояний здесь быть не может, проверено выше
-			//
-			say_error ("%s: shard:%"PRIu16" invalid state:%"PRIi8, __func__, m_id, state);
-			RAFT_APPLY_STATE (self, flags, SHARD_STATE_INVALID);
-			[self release];
-			return NULL;
-	}
-
-	//
-	// Завершение загрузки журнала
-	//
-	// Запись о завершении загрузки журналов нам обязательно должны прислать,
-	// даже если никакой загрузки не было (например это лидер шарда или у
-	// другого инстанса нет дополнительных данных). Она сигнализирует о
-	// завершении загрузки данных и начале реальной работы шарда. При этом
-	// код загрузки может объединять несколько wlog_cut от нескольких
-	// источников, с которых грузятся данные, и отправлять нам только последнюю
-	// из них, чтобы финализация состояния делалась по максимально полным
-	// данным (при больших объёмах данных, например, в Box это может ускорить
-	// работу по построению вторичных индексов и началу работы)
-	//
-	if ((_row->tag == (wlog_cut|TAG_SYS)))
-	{
-		//
-		// Чтобы не дёргать шард на каждый приход wlog_cut|TAG_SYS от журнала
-		// сообщаем только об изменении состояния
-		//
-		if (state != SHARD_STATE_VALID_D)
-			RAFT_APPLY_STATE (self, flags, SHARD_STATE_VALID);
-
-		//
-		// Запись считается в любом случае обработанной, wlog_cut до объекта
-		// состояния не доходят, он видит только изменение состояния
-		//
-		[self release];
-		return raft_return_row (_row);
-	}
-
-	//
-	// Далее могут идти только записи из журнала
-	//
-	assert (m_committed);
-	assert (m_executor);
-	assert (tag_type == TAG_WLOG);
-
-	//
-	// Если до этого грузились данные из локального журнала, а пришли данные
-	// из журнала с другого инстанса, то меняем состояние
-	//
-	if ((state == SHARD_STATE_LOCAL_WLOG_D) && (source == SHARD_ROW_REMOTE))
-		RAFT_APPLY_STATE (self, flags, SHARD_STATE_REMOTE_WLOG);
-
-	//
-	// Обрабатываем запись о голосовании
-	//
-	if (_row->tag == (shard_vote|TAG_WLOG))
-	{
-		//
-		// Применяем запись о голосовании к шарду только для тех голосований,
-		// которые до этого были сохранены локально. Голосования, полученные
-		// с других инстансов, полностью игнорируем. В расчёте контрольной
-		// суммы данная запись не участвует
-		//
-		if (source == SHARD_ROW_LOCAL)
-			raft_apply (self, flags, 0, _row->tag, _row->len, _row->data);
-
-		//
-		// Запись обработана
-		//
-		[self release];
-		return raft_return_row (_row);
-	}
-
-	//
-	// Обрабатываем запись о коммите
-	//
-	if (_row->tag == (shard_commit|TAG_WLOG))
-	{
-		//
-		// Применяем запись о коммите к шарду только для тех коммитов, которые до
-		// этого были сохранены локально. Коммиты, полученные с других инстансов,
-		// полностью игнорируем. В расчёте контрольной суммы данная запись не
-		// участвует
-		//
-		if (source == SHARD_ROW_LOCAL)
-			raft_apply (self, flags, 0, _row->tag, _row->len, _row->data);
-
-		//
-		// Запись обработана
-		//
-		[self release];
-		return raft_return_row (_row);
-	}
-
-	//
-	// Здесь лог не должен быть переполнен. На всякий случай проверяем его
-	// и если что-то пошло не так, то завершаемся с ошибкой
-	//
-	if (raft_check_log (self) != SHARD_STATE_VALID_D)
-	{
-		say_error ("%s: shard:%"PRIu16" log size: %i is exceeded log size limit: %i",
-				   __func__, m_id, m_log_size, cfg.log_size_limit);
-		RAFT_APPLY_STATE (self, flags, SHARD_STATE_INVALID);
-		[self release];
-		return NULL;
-	}
-
-	//
-	// Остальные записи обрабатываются только через лог!
-	//
-	struct tbuf data = TBUF (_row->data, _row->len, NULL);
-
-	//
-	// Распаковываем дополнительные данные, которые пишутся в начало блока данных
-	// каждой журнальной записи
-	//
-	u64 prev_term = read_u64 (&data);
-	u64 term      = read_u64 (&data);
-
-	//
-	// Здесь мы вызываем raft_append с флагом @a LOG_ENRTY_FLAG_PERSIST если
-	// запись получена из локального источника. В других случаях нам нужно
-	// сохранить запись в локальный журнал вне зависимости от режима. Так же
-	// добавляем флаг @a LOG_ENTRY_AUTO_APPLY, чтобы запись была автоматически
-	// применена к состоянию шарда при приходе следующей записи с большим
-	// @a _row->scn (при этом источник записи абсолютно не важен)
-	//
-	// Так же здесь будут применены к состоянию шарда все полученные ранее
-	// записи с @a ssn меньшим или равным, чем @a _row->scn
-	//
-	assert ((flags&LOG_ENTRY_FLAG_AUTO_APPLY) != 0);
-	switch (raft_append (self, 0, flags, _row->scn, prev_term, _row->ssn, term,
-						 _row->tag, _row->tm, tbuf_len (&data), data.ptr))
-	{
-		//
-		// Запись успешно добавлена
-		//
-		case 1:
-			break;
-
-		//
-		// Сохранение записи в журнале было прервано
-		//
-		case 0:
-			[self release];
-			return NULL;
-
-		//
-		// Ошибка добавления записи
-		//
-		default:
-		{
-			const struct tnt_module* m = [m_executor module];
-			assert (m);
-
-			struct tbuf out = TBUF (NULL, 0, fiber->pool);
-			print_row (&out, _row, NULL, m);
-			say_error ("%s: shard:%"PRIu16" can't append row: %.*s", __func__, m_id,
-					   tbuf_len (&out), (char*)out.ptr);
-			//
-			// Здесь не надо переходить в невалидное состояние, это было сделано
-			// в raft_append при обнаружении ошибки
-			//
-			[self release];
-			return NULL;
-		}
-	}
-
-	//
-	// Если новая запись была успешно добавлена и имеет больший выборный цикл,
-	// то переходим в выборный цикл записи
-	//
-	if (m_term < term)
-	{
-		m_term      = term;
-		m_vote = 0;
-	}
-
-	//
-	// Отмечаем время загрузки записи чтобы отложить генерацию NOP HB
-	//
-	rcvr_shard_tm (_row->shard_id, ev_now ());
-
-	//
-	// Ура! Запись нормально добавлена, можно идти дальше, если, конечно,
-	// данная нить не была остановлена в результате обработки записи
-	//
-	[self release];
-	return raft_return_row (_row);
+	rcvr_shard_tm (self->m_id, _row->tm);
+	return raft_return_row (self, _row);
 }
 
 -(u16)
@@ -7066,7 +6596,7 @@ availability
 				// NOP не слишком большая плата за "бесшовную" смену режима без
 				// отказа клиентам и сбоев при генерации NOP HB
 				//
-				if (last_le->tag == (shard_alter|TAG_WLOG))
+				if (last_le->tag == (shard_alter|TAG_TYPE_XLOG))
 					return SHARD_AVAILABILITY_NO;
 			}
 			//
@@ -7100,7 +6630,7 @@ availability
 				// обработка команд клиента не слишком большая плата за
 				// упрощение логики работы
 				//
-				if (((last_le->scn + 1) < last_le->ssn) || (last_le->tag != (nop|TAG_WLOG)))
+				if (((last_le->scn + 1) < last_le->ssn) || (last_le->tag != (nop|TAG_TYPE_XLOG)))
 					return SHARD_AVAILABILITY_NO;
 			}
 
@@ -7143,10 +6673,10 @@ availability
 
 	//
 	// Если закоммичены не все записи, но при этом последняя запись подтверждает
-	// все предыдущие и является nop|TAG_WLOG, то состояние фолловера соответствует
+	// все предыдущие и является nop|TAG_XLOG, то состояние фолловера соответствует
 	// состоянию лидера на момент генерации данной записи
 	//
-	if (((last_le->scn + 1) == last_le->ssn) && (last_le->tag == (nop|TAG_WLOG)))
+	if (((last_le->scn + 1) == last_le->ssn) && (last_le->tag == (nop|TAG_TYPE_XLOG)))
 		return SHARD_AVAILABILITY_YES;
 
 	//
@@ -7158,7 +6688,7 @@ availability
 -(u64)
 submit:(u16)_tag len:(u32)_len data:(const void*)_data
 {
-	assert ((_tag&TAG_TYPE_MASK) == TAG_WLOG);
+	assert ((_tag&TAG_TYPE_MASK) == TAG_TYPE_XLOG);
 	assert (m_role == SHARD_ROLE_LEADER);
 	assert (m_executor);
 	assert (rcvr_wlog ());
@@ -7189,7 +6719,7 @@ submit:(u16)_tag len:(u32)_len data:(const void*)_data
 		say_warn ("%s: shard:%"PRIu16" can't submit record, fallback into "
 				  "follower role", __func__, m_id);
 
-		raft_as_follower (self, MAX (m_term, new_term), RAFT_AS_FOLLOWER_RESTART_ALL);
+		raft_as_follower (self, MAX (m_term, new_term), RAFT_RESTART_ALL);
 		return 0;
 	}
 
@@ -7219,8 +6749,8 @@ submit:(u16)_tag len:(u32)_len data:(const void*)_data
 submit_sop:(struct ShardOp*)_sop
 {
 	//
-	// Поскольку здесь может быть засабмичена конфигурация с удалением шарда, то
-	// захватываем дополнительную ссылку на шард
+	// Поскольку здесь может быть засабмичена конфигурация с удалением
+	// шарда, то захватываем дополнительную ссылку на шард
 	//
 	[self retain];
 
@@ -7238,7 +6768,7 @@ submit_sop:(struct ShardOp*)_sop
 		say_warn ("%s: shard:%"PRIu16" can't submit new sop, fallback into "
 				  "follower role", __func__, m_id);
 
-		raft_as_follower (self, MAX (m_term, new_term), RAFT_AS_FOLLOWER_RESTART_ALL);
+		raft_as_follower (self, MAX (m_term, new_term), RAFT_RESTART_ALL);
 	}
 
 	[self release];
@@ -7251,7 +6781,7 @@ force_follower
 	assert (raft_is_inited (self));
 	assert (m_role == SHARD_ROLE_LEADER);
 
-	raft_as_follower (self, m_term, RAFT_AS_FOLLOWER_RESTART_ALL);
+	raft_as_follower (self, m_term, RAFT_RESTART_ALL);
 }
 
 -(void)
@@ -7271,9 +6801,18 @@ force_leader
 	// все инстансы шарда по алгоритму RAFT. Таким образом мы страхуемся от запуска
 	// данной процедуры параллельно на нескольких инстансах шарда
 	//
+	// Здесь прерывание делаем именно с помощью resume (..., NULL), так как
+	// завершаться нити или нет она должна решать сама. При этом не важно,
+	// удалось ли послать сигнал или нет, так как если этого сделать не
+	// удалось, значит нить и так уже находится на ожидании разблокировки
+	// шарда в начале перевыборов
+	//
+	// Если нить находится в ожидании разблокировки шарда, то ничего делать
+	// не надо, процесс перевыборов и так запущен
+	//
 	if (!m_watch)
 		fiber_create ("raft/watch", raft_watch, self, (int)1);
-	else
+	else if (!fiber_is_locked (m_watch))
 		resume (m_watch, NULL);
 }
 
@@ -7295,7 +6834,7 @@ snapshot:(XLog*)_snap ssn:(u64)_ssn;
 	// формате
 	//
 	struct ShardOp* sop = [self sop:0];
-	if (!xlog_append (_snap, m_id, scn, ++_ssn, shard_create|TAG_SNAP, sop_size (sop), sop))
+	if (!xlog_append (_snap, m_id, scn, ++_ssn, shard_create|TAG_TYPE_SNAP, sop_size (sop), sop))
 	{
 		say_error ("%s: shard:%"PRIu16" unable write shard initial row", __func__, m_id);
 		return 0;
@@ -7311,7 +6850,7 @@ snapshot:(XLog*)_snap ssn:(u64)_ssn;
 	//
 	// Пишем закрывающую запись шарда
 	//
-	if (!xlog_append (_snap, m_id, scn, ++_ssn, shard_final|TAG_SNAP, sizeof (NO_DATA), &NO_DATA))
+	if (!xlog_append (_snap, m_id, scn, ++_ssn, shard_final|TAG_TYPE_SNAP, sizeof (NO_DATA), &NO_DATA))
 	{
 		say_error ("%s: shard:%"PRIu16" unable write shard final row", __func__, m_id);
 		return 0;
@@ -7365,12 +6904,11 @@ info:(struct tbuf*)_out ind:(u8)_ind
 	{
 		if ((m_mode == SHARD_MODE_POR) && (rcvr_mode () == RCVR_MODE_NORMAL))
 			tbuf_printf (_out, "%sfeed: {status: '%s', from: '%s'}"CRLF, ind,
-						 (m_load ? "run" : "stop"), sintoa (&m_load_peer));
+						 ((m_load_from != 0) ? "run" : "stop"), cfg_peer_name (m_peers[0]));
 
 		if (!cfg.ignore_run_crc)
 			tbuf_printf (_out, "%srun_crc: {status: '%s', lag: %0.3f}"CRLF, ind,
 						 run_crc_status (&m_run_crc_log), run_crc_lag (&m_run_crc_log));
-
 	}
 
 	//
@@ -7401,83 +6939,102 @@ run
 -(void)
 run:(u8)_peer
 {
+	say_debug ("%s: run shard:%"PRIu16" from peer:%s", __func__, m_id,
+			   (_peer > 0) ? cfg_peer_name (_peer) : "NULL");
+
 	//
-	// Если инстанс находится в нормальном режиме работы и задана загрузка с
-	// конкретного инстанса, то запускаем её в отдельной нити, она сама завершит
-	// загрузку сообщением wlog_cut|TAG_SYS
+	// Проверяем состояние шарда
 	//
-	if ((_peer > 0) && (rcvr_mode () == RCVR_MODE_NORMAL))
+	if (raft_is_inited (self) && shard_state_invalid ([m_executor state]))
+	{
+		say_error ("%s: can't run due invalid state:%"PRIi8, __func__,
+				   [m_executor state]);
+		return;
+	}
+
+	//
+	// Собственная загрузка с заданного инстанса выполняется только
+	// при нормальном режиме и если задан инстанс. А так же если либо
+	// у данного инстанса вообще нет инстансов в конфигурации, либо
+	// он не является лидером конфигурации
+	//
+	if ((rcvr_mode () == RCVR_MODE_NORMAL) && (_peer != 0) && (_peer != cfg_hostname_id ()))
 	{
 		//
-		// Если в настоящий момент идёт загрузка, то нужно её остановить, если
-		// она выполнялась с другого адреса. Здесь автоматически будет учтено
-		// изменение конфигурации включая изменение адресов инстансов в кластере
+		// Если шард уже инициализирован, то перед запуском загрузки
+		// переводим его в нужное состояние, а если нет, то просто
+		// запускаем загрузку в ожидании, что первой придёт запись о
+		// создании шарда с его конфигурацией
 		//
-		if (m_load && !peer_addr_eq (&m_load_peer, _peer, PORT_FEEDER))
-			raft_load_stop (self);
-
-		//
-		// Если загрузки нет, то запускаем её
-		//
-		if (!m_load)
+		if (raft_is_inited (self))
 		{
 			//
-			// Если шард уже инициализирован, то перед запуском загрузки
-			// переводим его в нужное состояние, а если нет, то просто
-			// запускаем загрузку в ожидании, что первой придёт запись о
-			// создании шарда с его конфигурацией
+			// Переходим в режим фолловера без запуска каких-либо нитей
 			//
-			if (raft_is_inited (self))
-			{
-				//
-				// Переходим в режим фолловера без запуска каких-либо нитей
-				//
-				raft_as_follower (self, m_term, RAFT_AS_FOLLOWER_RESTART_NOTHING);
-
-				//
-				// Проверка и настройка состояния шарда
-				//
-				// На случай, если данный инстанс сильно отстал от лидера переводим
-				// его в начальное состояние, чтобы дать возможность остальному коду
-				// отложить применение полученных данных до момента полной их загрузки
-				//
-				RAFT_APPLY_STATE (self, 0, SHARD_STATE_INITIAL);
-			}
+			raft_as_follower (self, m_term, RAFT_RESTART_NOTHING);
 
 			//
-			// Запускаем загрузку данных с заданного инстанса
+			// Проверка и настройка состояния шарда
 			//
-			fiber_create ("raft/load_from", raft_load, self, (int)_peer);
+			// На случай, если данный инстанс сильно отстал от лидера переводим
+			// его в начальное состояние, чтобы дать возможность остальному коду
+			// отложить применение полученных данных до момента полной их загрузки
+			//
+			RAFT_APPLY_STATE (self, 0, SHARD_STATE_INITIAL);
 		}
 
 		//
-		// Если загрузка и так выполняется с заданного инстанса, то ничего
-		// не делаем
+		// Запускаем загрузку данных с заданного инстанса. Все проверки
+		// по поводу грузились ли мы уже с нужного инстанса или нет, надо
+		// ли переносить загрузку на другой инстанс или нет выполняются в
+		// log_io_rpool и здесь этим не заморачиваемя
 		//
+		raft_load_start (self, _peer);
 	}
-	//
-	// Во всех остальных случаях сразу завершаем загрузку сообщением
-	// wlog_cut|TAG_SYS, чтобы инстанс перешёл в рабочий режим. При этом
-	// он должен обязательно быть ранее инициализирован командой shard_create
-	// с конфигурацией
-	//
 	else
 	{
+		//
+		// Шард должен быть инициализирован
+		//
 		assert (raft_is_inited (self));
 
-		[self recover_row:control_row (SHARD_ID_UNDEFINED, wlog_cut|TAG_SYS, 0, NULL, fiber->pool) source:nil];
+		//
+		// Фиксируем текущее состояние и переходим в нужный режим работы
+		//
+		[self recover_row:control_row (SHARD_ID_UNDEFINED, wlog_cut|TAG_TYPE_SYS,
+									   0, NULL, fiber->pool) source:nil];
 	}
 }
 
 -(void)
 remove
 {
-	u16 sid = m_id;
+	//
+	// Поскольку данный инстанс мог являться последним лидером шарда,
+	// то отправляем уведомление об этом. Здесь не нужны никакие задержки,
+	// так как удалить можно только шард, у которого ровно один инстанс
+	// в конфигурации. Разослано данное сообщение будет только для шарда,
+	// для которого данный инстанс является лидером. Но при этом конфигурация
+	// у него уже пустая. То есть вот такой временный лидер никому не
+	// принадлежашего шарда
+	//
+	// Делать это строго до отстановки шарда и удаления его из памяти,
+	// иначе процедура рассылки UDP-уведомлений не сможет понять что
+	// он лидер или обратиться к шарду и получить его конфигурацию.
+	// Из-за этого нельзя использовать отложенную рассылку уведомлений
+	//
+	rcvr_notify_force (m_id, MSG_PING_NL);
 
+	//
+	// Пишем запись об удалении в журнал
+	//
+	raft_wlog_remove (m_id);
+
+	//
+	// Всё сохранено, все уведомлены, можно удалять шард из памяти
+	//
 	[self stop];
 	[self release];
-
-	raft_wlog_remove (sid);
 }
 @end
 

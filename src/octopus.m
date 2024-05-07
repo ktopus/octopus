@@ -721,16 +721,16 @@ octopus(int argc, char **argv)
 		//
 		// Декодируем шард
 		//
-		u16 shard = SHARD_ID_UNDEFINED;
+		u16 sid = SHARD_ID_UNDEFINED;
 		{
 			const char* ashard = NULL;
 			if (gopt_arg (opt, 'S', &ashard))
 			{
-				shard = strtoul (ashard, NULL, 10);
-				if (shard >= MAX_SHARDS)
+				sid = strtoul (ashard, NULL, 10);
+				if (sid >= MAX_SHARDS)
 				{
-					say_error ("given shard number [%"PRIu16"] must be less than %i", shard, MAX_SHARDS);
-					exit (-1);
+					say_error ("given shard number [%"PRIu16"] must be less than %i", sid, MAX_SHARDS);
+					exit (EXIT_FAILURE);
 				}
 			}
 		}
@@ -760,7 +760,7 @@ octopus(int argc, char **argv)
 			// Здесь можно не грузить конфигурацию, так как подсистема
 			// модулей работает и без неё
 			//
-			return read_log (cat_filename, shard, default_module);
+			return read_log (cat_filename, sid, default_module);
 		}
 		//
 		// Иначе считаем, что задан @a scn
@@ -798,7 +798,7 @@ octopus(int argc, char **argv)
 			//
 			// Запускаем вывод записей журнала
 			//
-			int r = read_log_to_lsn (lsn, shard);
+			int r = read_log_to_lsn (lsn, sid);
 
 			xdir_free (g_wlog_dir);
 			xdir_free (g_snap_dir);

@@ -47,7 +47,7 @@
 #define MSG_SHARD_ALTER 0xff02
 #define MSG_IPROXY 0xff03
 #define MSG_SHARD_RT 0xff04
-#define MSG_SHARD_CREATE 0xff05
+#define MSG_PING_NL 0xff06
 #define MSG_SHARD_ALTER_FOLLOWER 0xff07
 
 /**

@@ -368,7 +368,7 @@ void*
 net_add_alloc (struct netmsg_head* _o, size_t _len)
 {
 	struct netmsg* m = netmsg_first (_o);
-	void* p = p0alloc (m->pool, _len);
+	void* p = palloc (m->pool, _len);
 	net_add_iov (_o, p, _len);
 	return p;
 }
@@ -1215,7 +1215,7 @@ tcp_server (va_list _ap)
 			assert (!w || (w == &state.io));
 			if (!w)
 			{
-				assert (fiber_is_cancelled (fiber));
+				assert (fiber_is_done (fiber));
 				return;
 			}
 
@@ -1287,7 +1287,7 @@ tcp_server (va_list _ap)
 				ev_io_stop (&state.io);
 				if (fiber_sleep (0.5) < 0)
 				{
-					assert (fiber_is_cancelled (fiber));
+					assert (fiber_is_done (fiber));
 					return;
 				}
 				ev_io_start (&state.io);
@@ -1311,7 +1311,7 @@ tcp_server (va_list _ap)
 			ev_io_stop (&state.io);
 			if (fiber_sleep (1.0) < 0)
 			{
-				assert (fiber_is_cancelled (fiber));
+				assert (fiber_is_done (fiber));
 				return;
 			}
 			ev_io_start (&state.io);
@@ -1386,7 +1386,7 @@ udp_server (va_list _ap)
 			int w = fiber_io_ready (fd, EV_READ, 0);
 			if (w < 0)
 			{
-				assert (fiber_is_cancelled (fiber));
+				assert (fiber_is_done (fiber));
 				break;
 			}
 
@@ -1404,10 +1404,10 @@ udp_server (va_list _ap)
 			if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)
 				continue;
 
-			say_syserror ("recvfrom");
+			say_syserror ("%s: recvfrom", __func__);
 			if (fiber_sleep (1) < 0)
 			{
-				assert (fiber_is_cancelled (fiber));
+				assert (fiber_is_done (fiber));
 				break;
 			}
 
@@ -1498,12 +1498,12 @@ atosaddr(const char *str, struct sockaddr *addr)
 		return atosin(str, (struct sockaddr_in *)addr);
 }
 
-const char *
-sintoa(const struct sockaddr_in *addr)
+const char*
+sintoa (const struct sockaddr_in *addr)
 {
 	static char buf[22]; /* strlen(xxx.xxx.xxx.xxx:yyyyy) + 1 */
-	snprintf(buf, sizeof(buf), "%s:%i",
-		 inet_ntoa(addr->sin_addr), ntohs(addr->sin_port));
+	snprintf (buf, sizeof(buf), "%s:%i",
+			  inet_ntoa(addr->sin_addr), ntohs(addr->sin_port));
 	return buf;
 }
 

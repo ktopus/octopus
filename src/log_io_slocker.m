@@ -70,8 +70,51 @@ struct SLWArgs
 	/**
 	 * @brief Источник записи
 	 */
-	id<XLogReaderState> source;
+	id<WLogReaderState> source;
 };
+
+/**
+ * @brief Обработчик записи шарда
+ *
+ * В любом случае возвращаем запись как обработанную, так как прерывать
+ * или нет дальнейшую загрузку записей решает нить загрузки.
+ */
+static void
+slocker_process_row (u16 _sid, const struct row_v14* _row, id<WLogReaderState> _source)
+{
+	assert (_sid < MAX_SHARDS);
+	assert (_row);
+	assert (_source);
+
+	//
+	// Шард не может отсутствовать, если сюда запись дошла, так как
+	// после его удаления записей для него быть уже не может
+	//
+	assert (rcvr_shard (_sid));
+
+	//
+	// А вот быть отфильтрованным он может например при загрузке множества
+	// записей в параллель и переходе в невалидное состояние при обработке
+	// одной из них
+	//
+	if ([_source wstate]->scn[_sid] == UINT64_MAX)
+	{
+		say_info ("%s: shard:%"PRIu16" is filtered out, no process row:%s",
+				  __func__, _sid, xlog_tag_to_a (_row->tag, NULL));
+		return;
+	}
+
+	//
+	// Обработчик записи сообщил, что дальнейшая отправка записей данному
+	// шарду не имеет смысла. Фильтруем данный шард из источника
+	//
+	if (![rcvr_shard (_sid) recover_row:_row source:_source])
+	{
+		say_error ("%s: shard:%"PRIu16" row:%s processing error", __func__,
+				   _sid, xlog_tag_to_a (_row->tag, NULL));
+		[_source set:_sid scn:UINT64_MAX];
+	}
+}
 
 /**
  * @brief Обработчик записей шарда
@@ -136,7 +179,7 @@ slocker_worker (va_list _ap _unused_)
 		// Ждём сигнала об истечении времени простоя или задания на обработку
 		//
 		void* w = yield ();
-		assert (!fiber_is_zombie (fiber) && !fiber_is_cancelled (fiber));
+		assert (!fiber_is_zombie (fiber) && !fiber_is_done (fiber));
 		assert (w && ((fiber == SLIST_FIRST (&g_slocker_workers)) || (w == &timeout)));
 
 		//
@@ -167,93 +210,30 @@ slocker_worker (va_list _ap _unused_)
 			break;
 
 		//
-		// Шард, которому отправляется запись
-		//
-		u16 sid = ((struct SLWArgs*)w)->sid;
-		assert (sid < MAX_SHARDS);
+		// Параметры вызова
 		//
 		// Запись для обработки копируем в пул памяти нити, чтобы гарантировать
 		// её существование в процессе всего цикла обработки
 		//
-		const struct row_v14* row = ((struct SLWArgs*)w)->row;
+		u16 sid = ((struct SLWArgs*)w)->sid;
+		const struct row_v14* row = row_dup (((struct SLWArgs*)w)->row, fiber->pool);
+		id<WLogReaderState> source = ((struct SLWArgs*)w)->source;
 		assert (row);
-		row = row_dup (row, fiber->pool);
-		//
-		// Источник записи
-		//
-		id<XLogReaderState> source = ((struct SLWArgs*)w)->source;
+		assert (sid < MAX_SHARDS);
 		assert (source);
 
 		//
-		// Захватываем дополнительную ссылку на загрузчик, чтобы гарантировать
-		// его существование пока работает данная нить
+		// Обрабатываем запись с разделяемой блокировкой шарда
+		//
+		// Реализация блокировки даёт гарантию, что нити, вставшие на
+		// ожидание разблокировки будут получать управление в порядке
+		// FIFO. Здесь это крайне важно, чтобы обеспечить обработку
+		// записей в порядке их следования
 		//
 		[source retain];
-
-		//
-		// Запускаем обработку записи
-		//
-		// Здесь не должно возникать исключений. Может вернуться только NULL
-		// как признак остановки загрузки
-		//
-		@try
-		{
-			//
-			// Блокируем шард
-			//
-			// Реализация блокировки даёт гарантию, что нити, вставшие на
-			// блокировку будут разблокированы в том же порядке, что и встали
-			// на блокировку
-			//
-			rlock (rcvr_lock (sid));
-
-			//
-			// Выводим информацию о причинах пропуска записи обработчиком. Это
-			// не ошибка, поэтому пишем с уровнем обычной информации
-			//
-			if ([source state] != 0)
-				say_info ("%s: reader state is:%i, row skipped", __func__, [source state]);
-			if (!rcvr_shard (sid))
-				say_info ("%s: shard:%"PRIu16" is removed, row skipped", __func__, sid);
-
-			//
-			// Перед передачей записи проверяем, что загрузчик находится в
-			// рабочем состоянии и проверяем, что шард не был удалён, пока
-			// обработчик висел на ожидании блокировки
-			//
-			if (([source state] == 0) && rcvr_shard (sid))
-			{
-				//
-				// Если шард вернул признак остановки загрузки, то устанавливаем
-				// загрузчику соответствующий флаг и выводим сообщение для какой
-				// именно записи это произошло
-				//
-				if (![rcvr_shard (sid) recover_row:row source:source])
-				{
-					say_warn ("%s: row with lsn:%"PRIu64", ssn:%"PRIu64" and tag:%s can't be handled by shard:%"PRIu16
-							  ". Set ABORT reader state", __func__, row->lsn, row->ssn, xlog_tag_to_a (row->tag, NULL), sid);
-
-					[source stateAdd:XLOG_READER_STATE_ABORT];
-				}
-			}
-		}
-		@catch (Error* e)
-		{
-			panic ("%s: unexpected exception: %s", __func__, [e reason]);
-		}
-		@catch (id)
-		{
-			panic ("%s: unexpected exception: %s", __func__, "unknown");
-		}
-
-		//
-		// Разблокируем шард
-		//
+		rlock (rcvr_lock (sid));
+		slocker_process_row (sid, row, source);
 		runlock (rcvr_lock (sid));
-
-		//
-		// Освобождаем свою ссылку на загрузчик
-		//
 		[source release];
 
 		//
@@ -272,25 +252,17 @@ slocker_worker (va_list _ap _unused_)
 
 /**
  * @brief Получить свободный обработчик
- *
- * Данная функция гарантирует, что вернётся первый свободный обработчик в
- * списке.
  */
 static Fiber*
-slocker_get_worker (id<XLogReaderState> _source)
+slocker_get_worker (id<WLogReaderState> _source)
 {
 	assert (_source);
 
 	//
-	// Найденный обработчик
+	// Пока не найден свободный обработчик
 	//
 	Fiber* f = NULL;
-
-	//
-	// Пока загрузчик находится в нормальном состоянии и не найден свободный
-	// обработчик из начала списка
-	//
-	while (([_source state] == 0) && !(f = SLIST_FIRST (&g_slocker_workers)))
+	while (!(f = SLIST_FIRST (&g_slocker_workers)))
 	{
 		//
 		// Если ещё не все разрешённые обработчики запущены, то запускаем
@@ -314,204 +286,107 @@ slocker_get_worker (id<XLogReaderState> _source)
 		else
 		{
 			mbox_wait (&g_slocker_workers_mbox);
-			if (fiber_is_cancelled (fiber))
-				break;
 		}
 	}
 
+	assert (!fiber_is_done (fiber));
 	return f;
 }
 
-/**
- * @brief Передать запись для обработки заданному шарду
- */
-static const struct row_v14*
-slocker_recover_row (u16 _sid, const struct row_v14* _row, id<XLogReaderState> _source)
+const struct row_v14*
+slocker_recover_row (u16 _sid, const struct row_v14* _row, id<WLogReaderState> _source)
 {
 	assert (_sid < MAX_SHARDS);
 	assert (_row);
-	assert ((_row->shard_id == SHARD_ID_UNDEFINED) || (_row->shard_id == _sid));
+	assert ((_row->shard_id == SHARD_ID_UNDEFINED) || (_sid == _row->shard_id));
+	assert (_source);
+	assert ([_source wstate]->scn[_sid] < UINT64_MAX);
 	assert (rcvr_shard (_sid));
 
-	//
-	// Если загрузчик не находится в рабочем состоянии, то завершаем обработку
-	// записи сразу
-	//
-	if (_source && ([_source state] != 0))
-		return NULL;
-
-	//
-	// Если пришла запись на обработку шарду, который выполняет длительную
-	// операцию, то блокируем всю загрузку, так как нам нужно гарантировать
-	// строгую последовательность обработанных записей в локальном журнале
-	// (и здесь либо раздувать внутренний лог шарда, либо ждать завершения
-	// операции. Я решил, что правильнее подождать. Блокировка будет работать
-	// для всех шардов, которые грузятся через данный синхронизатор. То есть
-	// для глобального Recovery это все шарды текущего инстанса, а вот для
-	// фолловеров в режиме POR только шард, который связан с конкретным
-	// лидером)
-	//
-	// Ожидание выполняем только для полностью инициализированного шарда,
-	// так как здесь может быть и обработка записи собственно инициализации
-	// шарда, в котором по определению не может быть запущена длительная
-	// операция
-	//
-	// Из recover_row шарда соответствующий код был удалён, чтобы логика
-	// ожидания завершения длительной операции работала в одном месте. Впрочем
-	// и без этого ожидания шард всё равно будет работать правильно, просто
-	// все данные будут копиться во внутреннем логе и в какой-то момент он
-	// может переполниться
-	//
-	if ([rcvr_shard (_sid) executor])
+	@try
 	{
-		while ([[rcvr_shard (_sid) executor] opstate] != 0)
+		//
+		// Захватываем ссылку на источник записи, чтобы его не удалили пока
+		// будем болтаться на ожиданиях
+		//
+		[_source retain];
+
+		//
+		// Если пришла запись на обработку для шарда, который выполняет длительную
+		// операцию, то блокируем всю загрузку, так как нам нужно гарантировать
+		// строгую последовательность обработанных записей в локальном журнале
+		//
+		// Загрузка данных будет приостановлена для всех шардов, если пришла
+		// запись для шарда, который выполняет длительную операци. Если
+		// после запуска длительной операции будут идти записи для других
+		// шардов, то их обработка задерживаться не будет
+		//
+		// Проверять после данного ожидания не удалён ли шард не нужно, так
+		// как длительная операция не может быть запущена для удалённого шарда,
+		// а пока она не закончится все команды будут ждать её завершения
+		//
+		while ([rcvr_shard (_sid) executor] && [[rcvr_shard (_sid) executor] opstate] != 0)
 		{
 			//
-			// Если ожидание явно прервано, то возвращаем признак остановки
-			// загрузки. Здесь нельзя использовать fiber_idle, так как это
-			// загрузит процессор на 100%
+			// Если ожидание явно прервано, то это нормальная ситуация,
+			// завершаем нить загрузки
 			//
-			if (fiber_sleep (0.1) < 0)
+			if (fiber_sleep (cfg.nop_submit_delay) < 0)
+			{
+				say_debug ("%s: shard:%"PRIu16" row:%s processing cancelled",
+						   __func__, _sid, xlog_tag_to_a (_row->tag, NULL));
 				return NULL;
+			}
+		}
+
+		//
+		// Если журнал работает синхронно или если это запись из локального
+		// источника (то есть никогда не будет заблокирована) или если это
+		// запись одного из перечисленных типов, то её всегда обрабатываем
+		// с исключительной блокировкой шарда
+		//
+		// Для перечисленных типов это нужно потому, что они требуют, чтобы
+		// так или иначе полностью были обработаны все записи в очереди до
+		// них и ещё не начали обрабатываться записи в очереди после них,
+		// так как все они так или иначе связаны с изменением состояния
+		// шарда
+		//
+		assert (_row->tag != (wlog_scn|TAG_TYPE_SYS));
+		if ((([rcvr_wlog () mode]&WLOG_MODE_SUBMIT_WOULDBLOCK) == 0) ||
+			([_source source] == SHARD_ROW_LOCAL) ||
+			(_row->tag == (snap_initial|TAG_TYPE_SNAP)) || (_row->tag == (snap_final|TAG_TYPE_SNAP  )) ||
+			(_row->tag == (shard_create|TAG_TYPE_SNAP)) || (_row->tag == (shard_create|TAG_TYPE_XLOG)) ||
+			(_row->tag == (shard_final|TAG_TYPE_SNAP )) || (_row->tag == (shard_alter|TAG_TYPE_XLOG )) ||
+			(_row->tag == (shard_vote|TAG_TYPE_XLOG  )) || (_row->tag == (shard_commit|TAG_TYPE_XLOG)) ||
+			(_row->tag == (wlog_cut|TAG_TYPE_SYS)))
+		{
+			wlock (rcvr_lock (_sid));
+			slocker_process_row (_sid, _row, _source);
+			wunlock (rcvr_lock (_sid));
+			return _row;
+		}
+
+		//
+		// Здесь у нас остались записи, которые можно обрабатывать параллельно,
+		// поэтому нам нужен свободный обработчик
+		//
+		Fiber* worker = slocker_get_worker (_source);
+		assert (worker);
+
+		//
+		// Передаём обработчику данные для обработки
+		//
+		{
+			struct SLWArgs slwargs = {_sid, _row, _source};
+			resume (worker, &slwargs);
 		}
 	}
-
-	//
-	// Тэг записи для обработки
-	//
-	u16 tag = _row->tag&TAG_MASK;
-	//
-	// Тип тэга
-	//
-	u16 tag_type = _row->tag&TAG_TYPE_MASK;
-
-	//
-	// Если журнал работает синхронно или если это запись из локального журнала
-	// или если это специальный набор тэгов, то её обрабатываем в синхронном
-	// режиме так как в процессе её обработки нить никогда не перейдёт в режим
-	// ожидания (если это не так, то худшее, что произойдёт, все такие записи
-	// будут обработаны без распараллеливания). Дополнительно получаем мгновенную
-	// реакцию на возврат признака остановки загрузки
-	//
-	// Cинхронно обрабатываем команды (TAG_SYS) и почти все служебные записи так
-	// как шард может быть ещё не инициализирован или они будут переводить его в
-	// другое состояние, что влияет на обработку последующих записей. Исключение
-	// составляют только тэги run_crc, snap_data, wlog_data и tlv, поскольку это
-	// именно тэги данных и их тоже можно и нужно параллелить
-	//
-	// То есть по сути параллелизация обработки выполняется только для записей
-	// данных в случае, если журнал будет подвешивать вызывающие recover_row
-	// нити на ожидании записи. Впрочем при нормальной работе таких записей
-	// большинство и именно их загрузку надо ускорять
-	//
-	// Поскольку все соответствующие условиям записи обрабатываются синхронно,
-	// то захватываем блокировку шарда в исключительном режиме, чтобы гарантировать,
-	// что никто кроме нас с шардом в данный момент работать не будет
-	//
-	// recover_row всегда работает только с локальным журналом и никогда не
-	// требует взаимодействия с другими инстансами, поэтому проверки режима
-	// работы журнала достаточно, чтобы гарантировать, что параллелизации
-	// сохранения данных не нужно (в отличии от rcvr_nop_hb_writer, где
-	// даже в случае синхронной работы журнала запись NOP всё равно может
-	// быть распараллелена из-за RAFT режима работы шарда с взаимодействием
-	// с другими инстансами)
-	//
-	// Здесь на блокировке нить прерываться не может, поэтому исключение не
-	// обрабатываем
-	//
-	if ((([rcvr_wlog () state]&WLOG_STATE_SUBMIT_WOULDBLOCK) == 0) ||
-		(!_source || ([_source source] == SHARD_ROW_LOCAL)) ||
-		![rcvr_shard (_sid) executor] || (tag_type == TAG_SYS) ||
-		((tag < user_tag) && (tag != run_crc) && (tag != snap_data) &&
-							 (tag != wlog_data) && (tag != tlv)))
+	@finally
 	{
-		wlock (rcvr_lock (_sid));
-		const struct row_v14* row = [rcvr_shard (_sid) recover_row:_row source:_source];
-		wunlock (rcvr_lock (_sid));
-
-		return row;
+		[_source release];
 	}
 
-	//
-	// Если шард находится в невалидном состоянии, то прерываем загрузку данных
-	// сразу. Проверка состояния вынесена сюда для того, чтобы сначала синхронно
-	// отработали записи инициализации шарда
-	//
-	switch ([[rcvr_shard (_sid) executor] state])
-	{
-		case SHARD_STATE_INVALID_D:
-		case SHARD_STATE_INVALID_RUN_CRC_D:
-		case SHARD_STATE_INVALID_WLOG_MISMATCH_D:
-			return NULL;
-
-		default:
-			break;
-	}
-
-	//
-	// Здесь всё OK и нам нужен свободный обработчик для параллелизации
-	// обработки записи
-	//
-	Fiber* worker = slocker_get_worker (_source);
-
-	//
-	// Если обработчик не получен, значит обработать запись невозможно
-	//
-	if (!worker)
-		return NULL;
-
-	//
-	// Передаём обработчику данные для обработки
-	//
-	// Здесь нам вернут управление если обработчик повиснет на yield или
-	// если сразу возникнет ошибка обработки записи. Во втором случае будет
-	// выставлена ошибка и мы сразу завершим загрузку
-	//
-	{
-		struct SLWArgs slwargs = {_sid, _row, _source};
-		resume (worker, &slwargs);
-	}
-
-	//
-	// Если загрузчику установлен нерабочий статус, то возвращаем NULL, чтобы
-	// сразу прервать загрузку
-	//
-	return ([_source state] == 0) ? _row : NULL;
+	return _row;
 }
-
-@implementation ShardLocker
--(ShardLocker*)
-init_with_sid:(u16)_sid
-{
-	[super init];
-
-	m_sid = _sid;
-
-	return self;
-}
-
--(id)
-free
-{
-	return [super free];
-}
-
--(const struct row_v14*)
-recover_row:(const struct row_v14*)_row source:(id<XLogReaderState>)_source shard:(u16)_sid
-{
-	assert (_sid < MAX_SHARDS);
-	assert ((m_sid == SHARD_ID_UNDEFINED) || (m_sid == _sid));
-
-	return slocker_recover_row (_sid, _row, _source);
-}
-
--(const struct row_v14*)
-recover_row:(const struct row_v14*)_row source:(id<XLogReaderState>)_source;
-{
-	u16 sid = (m_sid < MAX_SHARDS) ? m_sid : _row->shard_id;
-
-	return slocker_recover_row (sid, _row, _source);
-}
-@end
 
 register_source ()

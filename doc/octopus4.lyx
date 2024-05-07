@@ -2162,6 +2162,20 @@ status collapsed
 \end_layout
 
 \begin_layout Standard
+В реальной работе octopus3 часто запускается с установкой параметра конфигурации
+ io_collect_interval = 0.001.
+ Этот параметр ограничивает скорость обработки запросов клиентов для того,
+ чтобы реплики успевали выкачивать новые данные.
+ Для того, чтобы учесть данный момент тестирование выполнялось помимо разной
+ нагрузки и конфигурации в разрезе установки данного параметра максимального
+ лага, который возник на репликах.
+ Поскольку данный параметр существенен только для асинхронной репликации,
+ то он указывается только для POR режимов.
+ Для RAFT режима актуальным является число запросов в зависимости от того
+ заданно ожидание ответов от всех инстансов или нет.
+\end_layout
+
+\begin_layout Standard
 Замеры производились на:
 \end_layout
 
@@ -2326,7 +2340,7 @@ bench
 \begin_inset Text
 
 \begin_layout Plain Layout
-o3/legacy
+o3/lag (legacy)
 \end_layout
 
 \end_inset
@@ -2335,7 +2349,7 @@ o3/legacy
 \begin_inset Text
 
 \begin_layout Plain Layout
-o4/POR
+o4/lag (POR)
 \end_layout
 
 \end_inset
@@ -2344,7 +2358,7 @@ o4/POR
 \begin_inset Text
 
 \begin_layout Plain Layout
-o4/RAFT
+o4/lag (RAFT)
 \end_layout
 
 \end_inset
@@ -2774,7 +2788,7 @@ L(1.SSD)+F(1.SSD)
 \begin_inset Text
 
 \begin_layout Plain Layout
-318743
+318743/лаг
 \end_layout
 
 \end_inset
@@ -2783,7 +2797,7 @@ L(1.SSD)+F(1.SSD)
 \begin_inset Text
 
 \begin_layout Plain Layout
-192410
+192410/лаг
 \end_layout
 
 \end_inset
@@ -2830,7 +2844,7 @@ L(1.SSD)+F(1.SSD)
 \begin_inset Text
 
 \begin_layout Plain Layout
-260628
+260628/лаг
 \end_layout
 
 \end_inset
@@ -2839,7 +2853,7 @@ L(1.SSD)+F(1.SSD)
 \begin_inset Text
 
 \begin_layout Plain Layout
-181450
+181450/лаг
 \end_layout
 
 \end_inset
@@ -2886,7 +2900,7 @@ L(2.USB)+F(2.USB)
 \begin_inset Text
 
 \begin_layout Plain Layout
-62044
+62044/лаг
 \end_layout
 
 \end_inset
@@ -2895,7 +2909,7 @@ L(2.USB)+F(2.USB)
 \begin_inset Text
 
 \begin_layout Plain Layout
-37100
+37100/лаг
 \end_layout
 
 \end_inset
@@ -2942,7 +2956,7 @@ L(2.USB)+F(2.USB)
 \begin_inset Text
 
 \begin_layout Plain Layout
-19950
+19950/лаг
 \end_layout
 
 \end_inset
@@ -2951,7 +2965,7 @@ L(2.USB)+F(2.USB)
 \begin_inset Text
 
 \begin_layout Plain Layout
-11489
+11489/лаг
 \end_layout
 
 \end_inset
@@ -2998,7 +3012,7 @@ L(2.USB)+F(3.USB)
 \begin_inset Text
 
 \begin_layout Plain Layout
-136415
+136415/лаг
 \end_layout
 
 \end_inset
@@ -3007,7 +3021,7 @@ L(2.USB)+F(3.USB)
 \begin_inset Text
 
 \begin_layout Plain Layout
-96882
+96882/лаг
 \end_layout
 
 \end_inset
@@ -3054,7 +3068,7 @@ L(2.USB)+F(3.USB)
 \begin_inset Text
 
 \begin_layout Plain Layout
-49297
+49297/лаг
 \end_layout
 
 \end_inset
@@ -3063,7 +3077,7 @@ L(2.USB)+F(3.USB)
 \begin_inset Text
 
 \begin_layout Plain Layout
-37405
+37405/лаг
 \end_layout
 
 \end_inset
@@ -3110,7 +3124,7 @@ L(1.SSD)+F(1.SSD)+F(1.SSD)
 \begin_inset Text
 
 \begin_layout Plain Layout
-248364
+248364/лаг
 \end_layout
 
 \end_inset
@@ -3119,7 +3133,7 @@ L(1.SSD)+F(1.SSD)+F(1.SSD)
 \begin_inset Text
 
 \begin_layout Plain Layout
-131506
+131506/лаг
 \end_layout
 
 \end_inset
@@ -3166,7 +3180,7 @@ L(1.SSD)+F(1.SSD)+F(1.SSD)
 \begin_inset Text
 
 \begin_layout Plain Layout
-239294
+239294/лаг
 \end_layout
 
 \end_inset
@@ -3175,7 +3189,7 @@ L(1.SSD)+F(1.SSD)+F(1.SSD)
 \begin_inset Text
 
 \begin_layout Plain Layout
-143168
+143168/лаг
 \end_layout
 
 \end_inset
@@ -3222,7 +3236,7 @@ L(2.USB)+F(2.USB)+F(2.USB)
 \begin_inset Text
 
 \begin_layout Plain Layout
-36074
+36074/лаг
 \end_layout
 
 \end_inset
@@ -3231,7 +3245,7 @@ L(2.USB)+F(2.USB)+F(2.USB)
 \begin_inset Text
 
 \begin_layout Plain Layout
-24737
+24737/лаг
 \end_layout
 
 \end_inset
@@ -3278,7 +3292,7 @@ L(2.USB)+F(2.USB)+F(2.USB)
 \begin_inset Text
 
 \begin_layout Plain Layout
-11050
+11050/лаг
 \end_layout
 
 \end_inset
@@ -3287,7 +3301,7 @@ L(2.USB)+F(2.USB)+F(2.USB)
 \begin_inset Text
 
 \begin_layout Plain Layout
-8428
+8428/лаг
 \end_layout
 
 \end_inset
