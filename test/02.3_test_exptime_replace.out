@@ -70,19 +70,16 @@ p06 has no shard:3
 # p04.create_shard(3, :RAFT, "Memcached", "p06", "p02")
 :success
 
-# p01.ping()
-:pong
-
-# p01.set_mode(0, :RAFT)
+# octopus.set_mode(0, :RAFT)
 :success
 
-# p01.set_mode(1, :RAFT)
+# octopus.set_mode(1, :RAFT)
 :success
 
-# p01.set_mode(2, :RAFT)
+# octopus.set_mode(2, :RAFT)
 :success
 
-# p01.set_mode(3, :RAFT)
+# octopus.set_mode(3, :RAFT)
 :success
 
 p01['info']['mode'] = normal

@@ -446,7 +446,7 @@ static u16 g_mc_config_count = 0;
 	 */
 	/** @{*/
 	-(const struct tnt_module*) module;
-	-(void) apply:(u16)_tag len:(u32)_len data:(const void*)_data;
+	-(void) apply:(u16)_tag len:(u32)_len data:(const void*)_data source:(u8)_source;
 	-(void) info:(struct tbuf*)_out ind:(u8)_ind;
 	-(u64) snapshot:(XLog*)_snap ssn:(u64)_ssn;
 	-(id) free;
@@ -1326,8 +1326,8 @@ memcached_print_row (struct tbuf* _out, u16 _tag, struct tbuf* _op)
 
 	switch (_tag)
 	{
-		case mc_add_or_replace|TAG_SNAP:
-		case mc_add_or_replace|TAG_WLOG:
+		case mc_add_or_replace|TAG_TYPE_SNAP:
+		case mc_add_or_replace|TAG_TYPE_XLOG:
 			tbuf_append_lit (_out, "add_or_replace");
 			while (tbuf_len (_op) > 0)
 			{
@@ -1341,7 +1341,7 @@ memcached_print_row (struct tbuf* _out, u16 _tag, struct tbuf* _op)
 			}
 			break;
 
-		case mc_erase_v00|TAG_WLOG:
+		case mc_erase_v00|TAG_TYPE_XLOG:
 			//
 			// Проверяем, что последний ключ завершается '\0' чтобы гарантировать,
 			// что дальнейший код не упадёт на strlen при выходе за границы буфера
@@ -1354,7 +1354,7 @@ memcached_print_row (struct tbuf* _out, u16 _tag, struct tbuf* _op)
 				tbuf_printf (_out, " key:'%s'", (const char*)read_bytes (_op, strlen (_op->ptr) + 1));
 			break;
 
-		case mc_flush_all|TAG_WLOG:
+		case mc_flush_all|TAG_TYPE_XLOG:
 			tbuf_printf (_out, "flush_all");
 			break;
 
@@ -1880,24 +1880,8 @@ memcached_free_idx_fb (va_list _ap)
 {
 	say_debug ("%s", __func__);
 
-	//
-	// Кэш для очистки
-	//
 	CStringHash* index = va_arg (_ap, CStringHash*);
-	//
-	// Размер пакета обработки данных
-	//
 	u32 blimit = va_arg (_ap, u32);
-
-	//
-	// Устанавливаем блокировку на принудительную остановку нити до
-	// полной очистки памяти и её завершения
-	//
-	fiber_flags_add (fiber, FIBER_FLAGS_CRITICAL_D);
-
-	//
-	// Выполняем удаление индекса
-	//
 	memcached_free_idx (index, blimit);
 
 	say_debug ("%s: done", __func__);
@@ -2161,7 +2145,7 @@ memcached_addOrReplace (Memcached* _self, u16 _ocount, struct tnt_object* _oos[]
 		//
 		// Пишем данные о новых версиях объектов в журнал одной записью
 		//
-		if ((tbuf_len (&b) > 0) && ![[_self shard] submit:mc_add_or_replace|TAG_WLOG len:tbuf_len (&b) data:b.ptr])
+		if ((tbuf_len (&b) > 0) && ![[_self shard] submit:mc_add_or_replace|TAG_TYPE_XLOG len:tbuf_len (&b) data:b.ptr])
 			iproto_raise (ERR_CODE_UNKNOWN_ERROR, "can't submit to WLOG");
 
 		//
@@ -2900,7 +2884,7 @@ memcached_flushAll_local (u16 _sid)
 	//
 	// Пишем команду сброса данных в шард
 	//
-	if (![[self shard] submit:mc_flush_all|TAG_WLOG len:sizeof (NO_DATA) data:&NO_DATA])
+	if (![[self shard] submit:mc_flush_all|TAG_TYPE_XLOG len:sizeof (NO_DATA) data:&NO_DATA])
 		iproto_raise (ERR_CODE_UNKNOWN_ERROR, "can't submit to WLOG");
 
 	//
@@ -2995,7 +2979,7 @@ memcached_balancer (va_list _ap)
 	//
 	// Продолжаем итерации пока данная нить не остановлена извне
 	//
-	for (u32 i = 0; !fiber_is_cancelled (fiber);)
+	for (u32 i = 0; !fiber_is_done (fiber);)
 	{
 		//
 		// Число блоков полного индекса, округлённое в большую сторону
@@ -3485,14 +3469,14 @@ module
 }
 
 -(void)
-apply:(u16)_tag len:(u32)_len data:(const void*)_data
+apply:(u16)_tag len:(u32)_len data:(const void*)_data source:(u8)_source
 {
 	@try
 	{
 		switch (_tag)
 		{
-			case shard_state|TAG_SYS:
-				[super apply:_tag len:_len data:_data];
+			case shard_state|TAG_TYPE_SYS:
+				[super apply:_tag len:_len data:_data source:_source];
 
 				//
 				// Реагируем на смену статуса
@@ -3529,8 +3513,8 @@ apply:(u16)_tag len:(u32)_len data:(const void*)_data
 			// процедурой очистки кэша от устаревших записей после полного
 			// запуска шарда
 			//
-			case mc_add_or_replace|TAG_SNAP:
-			case mc_add_or_replace|TAG_WLOG:
+			case mc_add_or_replace|TAG_TYPE_SNAP:
+			case mc_add_or_replace|TAG_TYPE_XLOG:
 			{
 				struct tbuf op = TBUF (_data, _len, NULL);
 				while (tbuf_len (&op) > 0)
@@ -3560,7 +3544,7 @@ apply:(u16)_tag len:(u32)_len data:(const void*)_data
 			// Новая версия команды удаления отсутствует, так как используется
 			// команда add_or_replace с указанием, что объект удалён
 			//
-			case mc_erase_v00|TAG_WLOG:
+			case mc_erase_v00|TAG_TYPE_XLOG:
 			{
 				struct tbuf op = TBUF (_data, _len, NULL);
 				//
@@ -3580,7 +3564,7 @@ apply:(u16)_tag len:(u32)_len data:(const void*)_data
 				break;
 			}
 
-			case mc_flush_all|TAG_WLOG:
+			case mc_flush_all|TAG_TYPE_XLOG:
 				say_debug3 ("%s: FLUSH ALL", __func__);
 				memcached_flushAllOnly (self);
 				break;
@@ -3594,20 +3578,20 @@ apply:(u16)_tag len:(u32)_len data:(const void*)_data
 		say_error ("%s[%"PRIu16":%s]: %s", __func__, e->code, errcode_desc (e->code), e->reason);
 		[e release];
 
-		[self apply:shard_state|TAG_SYS len:sizeof (SHARD_STATE_INVALID) data:&SHARD_STATE_INVALID];
+		[self apply:shard_state|TAG_TYPE_SYS len:sizeof (SHARD_STATE_INVALID) data:&SHARD_STATE_INVALID source:_source];
 	}
 	@catch (Error* e)
 	{
 		say_error ("%s:%s", __func__, e->reason);
 		[e release];
 
-		[self apply:shard_state|TAG_SYS len:sizeof (SHARD_STATE_INVALID) data:&SHARD_STATE_INVALID];
+		[self apply:shard_state|TAG_TYPE_SYS len:sizeof (SHARD_STATE_INVALID) data:&SHARD_STATE_INVALID source:_source];
 	}
 	@catch (id)
 	{
 		say_error ("%s:%s", __func__, "unknown error");
 
-		[self apply:shard_state|TAG_SYS len:sizeof (SHARD_STATE_INVALID) data:&SHARD_STATE_INVALID];
+		[self apply:shard_state|TAG_TYPE_SYS len:sizeof (SHARD_STATE_INVALID) data:&SHARD_STATE_INVALID source:_source];
 	}
 }
 
@@ -3653,7 +3637,7 @@ snapshot:(XLog*)_snap ssn:(u64)_ssn
 	for (u64 i = 1; (o = [m_index iterator_next]); ++i)
 	{
 		struct MC_Object* m = mc_o_get (o);
-		if (!xlog_append (_snap, sid, scn, ++_ssn, mc_add_or_replace|TAG_SNAP, mc_o_len (m), m))
+		if (!xlog_append (_snap, sid, scn, ++_ssn, mc_add_or_replace|TAG_TYPE_SNAP, mc_o_len (m), m))
 		{
 			say_error ("%s: can't write data into WLOG", __func__);
 			return 0;
@@ -5086,7 +5070,7 @@ memcached_handler (va_list _ap)
 			//
 			if (fiber_recv (fd, &rbuf, cfg.memcached_client_timeout) <= 0)
 			{
-				say_debug ("%s, timeout or cancelled, closing connection", __func__);
+				say_debug ("%s: timeout, cancel, close or error, closing connection", __func__);
 				break;
 			}
 
@@ -5131,7 +5115,7 @@ memcached_handler (va_list _ap)
 			{
 				size_t bytes = wbuf.bytes;
 				memcached_statsAddWritten (config, bytes);
-				if (fiber_writev (fd, &wbuf) != bytes)
+				if (netmsg_writev (fd, &wbuf) != bytes)
 				{
 					say_warn ("%s, can't send all data to client, closing connection",
 							  __func__);
