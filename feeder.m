@@ -1,14 +1,12 @@
 /**
  * @file
- * @brief Реализация модуля отдачи локальных данных по запросу
- * @author Sergey N. Yatskevich <syatskevich@gmail.com>
+ * @brief Реализация модуля передачи локальных данных по запросу
+ * @author Sergey N. Yatskevich <syatskevich@mail.ru>
  *
  * Данный модуль может работать как через отдельный процесс, так и в составе
  * основного процесса в зависимости от значения переменной конфигурации
- * wal_feeder_spawn. Каждыйм отдельным соединением можно управлять передавая
- * заново запрос на выборку данных. При этом каждый раз все данные загружаются
- * заново с параметрами, заданными клиентом, поэтому клиент должен следить за
- * оптимизацией загрузки данных самостоятельно.
+ * wal_feeder_spawn. Каждым отдельным соединением можно управлять передавая
+ * заново запрос на выборку данных.
  *
  * @note Поскольку запросы к фидеру могут быть только прямые и без трансляции
  *       идентификаторов шардов, то всегда работаем с shard_id_full запроса,
@@ -31,18 +29,20 @@
 
 #include <log_io.h>
 #include <log_io_reader.h>
+#include <log_io_rpool.h>
 
 #include "feeder_version.h"
 
 /**
- * @brief Число обрабатываемых в рамках данного процесс соединений с клиентами
+ * @brief Число обрабатываемых в рамках данного процесс соединений
+ *        с клиентами
  */
 static u32 g_feeder_clients = 0;
 
 /**
- * @brief Таймер завершения процесса фидера при простое
+ * @brief Таймер завершения отдельного процесса фидера при простое
  */
-static ev_timer g_feeder_deadline = { .coro = 0 };
+static ev_timer g_feeder_deadline = {.coro = 0};
 
 /**
  * @brief Процедура завершения процесса фидера при простое
@@ -59,27 +59,14 @@ feeder_deadline (struct ev_timer* _tm, int _revents _unused_)
 }
 
 /**
- * @brief Обработчик для отправки локальных данных клиенту
+ * @brief Пересылка данных клиенту от загрузчика локальных данных
  */
-@interface Sender : Unknown<RecoverRow>
+@interface Transmitter : Unknown<RecoverRow>
 	{
 		/**
-		 * @brief Дескриптор соединения с клиентом
-		 *
-		 * Данный объект им не владеет и не управляет а только использует для
-		 * отправки данных.
+		 * @brief Сокет клиента
 		 */
 		int m_cfd;
-
-		/**
-		 * @brief Код сообщения для связи ответа с исходным запросом
-		 */
-		u16 m_mcode;
-
-		/**
-		 * @brief Серийный номер запроса для связи ответа с исходным запросом
-		 */
-		u32 m_sync;
 
 		/**
 		 * @brief @a lsn последней отправленной записи
@@ -94,109 +81,99 @@ feeder_deadline (struct ev_timer* _tm, int _revents _unused_)
 		/**
 		 * @brief Время отправки последней записи клиенту
 		 */
-		ev_tstamp m_sended;
+		ev_tstamp m_tm;
 	}
 
-	-(Sender*) init_with_fd:(int)_cfd req:(const struct iproto*)_req;
-	-(int) cfd;
-	-(u16) mcode;
-	-(u32) sync;
-	-(ev_tstamp) sended;
+	-(Transmitter*) init_with_fd:(int)_cfd;
+	-(id) free;
+	-(ev_tstamp) tm;
 
 	/**
 	 * @brief Реализация интерфейса RecoverRow
 	 */
 	/** @{*/
-	-(const struct row_v14*) recover_row:(const struct row_v14*)_row source:(id<XLogReaderState>)_state;
+	-(const struct row_v14*) recover_row:(const struct row_v14*)_row source:(id<WLogReaderState>)_state;
 	/** @}*/
 @end
 
 /**
  * @brief Отправить клиенту ответ
+ *
+ * Юра писал, что надо здесь сделать буферизацию. Я попробовал, в общем
+ * конкретно здесь буферизация ничего не улучшает, а только приводит к
+ * росту лага (правда лаг становится "стабильно" увеличеным). Я это объясняю
+ * тем, что скорость отдачи данных упирается в скорость их чтения с диска,
+ * а не отправки в сеть, так как операции с диском синхронные. Поэтому
+ * вместо того, чтобы как можно быстрее отправить те данные, которые есть,
+ * мы их копим в промежуточном буфере и соответственно увеличиваем задержки.
+ * При отправке вполне достаточно той буферизации, которая есть в ядре.
  */
 static int
-send_reply (int _cfd, u16 _mcode, u32 _sync, u32 _code, u16 _sid, u32 _len, const void* _data)
+send_reply (int _cfd, u32 _code, u16 _sid, u32 _len, const void* _data)
 {
-	size_t bsz = sizeof (struct iproto_retcode) + _len;
-	void*  buf = palloc (fiber->pool, bsz);
+	struct iproto_retcode reply;
+	memset (&reply, 0, sizeof (reply));
+	reply.msg_code      = MSG_REPLICA;
+	reply.shard_id_full = _sid;
+	reply.data_len      = sizeof (reply) - sizeof (struct iproto) + _len;
+	reply.sync          = 0;
+	reply.ret_code      = _code;
 
-	struct iproto_retcode* reply = buf;
-	reply->msg_code      = _mcode;
-	reply->shard_id_full = _sid;
-	reply->data_len      = sizeof (*reply) - sizeof (struct iproto) + _len;
-	reply->sync          = _sync;
-	reply->ret_code      = _code;
-	memcpy (reply->data, _data, _len);
-
-	return fiber_write (_cfd, buf, bsz, 0.0);
+	struct iovec iov[] = {{&reply, sizeof (reply)}, {(void*)_data, _len}};
+	return fiber_writev (_cfd, iov, nelem (iov), 0.0);
 }
 
 /**
- * @brief Отправить заданную запись клиенту
+ * @brief Отправить запись клиенту как @a iproto ответ
  */
 static inline int
-send_row (int _cfd, u16 _mcode, u32 _sync, const struct row_v14* _row)
+send_row (int _cfd, const struct row_v14* _row)
 {
-	return send_reply (_cfd, _mcode, _sync, ERR_CODE_OK, _row->shard_id, sizeof (*_row) + _row->len, _row);
+	return send_reply (_cfd, ERR_CODE_OK, _row->shard_id, sizeof (*_row) + _row->len, _row);
 }
 
-@implementation Sender
--(Sender*)
-init_with_fd:(int)_cfd req:(const struct iproto*)_req
+@implementation Transmitter
+-(Transmitter*)
+init_with_fd:(int)_cfd
 {
 	[super init];
 
 	assert (_cfd >= 0);
-	assert (_req->msg_code == MSG_REPLICA);
 
-	m_cfd    = _cfd;
-	m_mcode  = _req->msg_code;
-	m_sync   = _req->sync;
-	m_lsn    = 0;
-	m_tag    = TAG_INVALID;
-	m_sended = 0;
+	m_cfd = _cfd;
+	m_lsn = 0;
+	m_tag = TAG_TYPE_INVALID;
+	m_tm  = 0;
 
 	return self;
 }
 
--(int)
-cfd
+-(id)
+free
 {
-	return m_cfd;
-}
-
--(u16)
-mcode
-{
-	return m_mcode;
-}
-
--(u32)
-sync
-{
-	return m_sync;
+	return [super free];
 }
 
 -(ev_tstamp)
-sended
+tm
 {
-	return m_sended;
+	return m_tm;
 }
 
 -(const struct row_v14*)
-recover_row:(const struct row_v14*)_row source:(id<XLogReaderState>)_source
+recover_row:(const struct row_v14*)_row source:(id<WLogReaderState>)_source
 {
 	assert (_row);
 	assert (_source);
 	assert ([_source source] == SHARD_ROW_LOCAL);
-	assert (!fiber_is_cancelled (fiber));
+	assert (!fiber_is_done (fiber));
 	(void)_source;
 
 	//
 	// Не отправляем shard_commit и shard_vote, нечего ими забивать канал, на
 	// стороне клиента они всё равно будут проигнорированы
 	//
-	if ((_row->tag == (shard_commit|TAG_WLOG)) || (_row->tag == (shard_vote|TAG_WLOG)))
+	if ((_row->tag == (shard_commit|TAG_TYPE_XLOG)) || (_row->tag == (shard_vote|TAG_TYPE_XLOG)))
 		return _row;
 
 	//
@@ -207,33 +184,33 @@ recover_row:(const struct row_v14*)_row source:(id<XLogReaderState>)_source
 	// @a lsn и отправляем wlog_cut|TAG_SYS. Ничего сташного в этом нет, но не
 	// хочется гонять бесполезные данные лишний раз туда/сюда
 	//
-	if ((m_lsn != _row->lsn) || (m_tag != _row->tag) || (_row->tag != (wlog_cut|TAG_SYS)))
+	if ((m_lsn != _row->lsn) || (m_tag != _row->tag) || (_row->tag != (wlog_cut|TAG_TYPE_SYS)))
 	{
 		//
 		// Отправляем запись клиенту
 		//
-		int r = send_row (m_cfd, m_mcode, m_sync, _row);
+		int r = send_row (m_cfd, _row);
 		//
 		// Запись успешно отправлена
 		//
 		if (r > 0)
 		{
 			//
-			// nop|TAG_SYS не учитываем как отправленные данные, так как эти сообщения
-			// мы отправляем для поддержания канала связи, никакого отношения к работе
-			// с журналом они не имеют
+			// nop|TAG_SYS не учитываем как отправленные данные, так как эти
+			// сообщения мы отправляем для поддержания канала связи, никакого
+			// отношения к работе с журналом они не имеют
 			//
-			if (_row->tag != (nop|TAG_SYS))
+			if (_row->tag != (nop|TAG_TYPE_SYS))
 			{
 				m_lsn = _row->lsn;
 				m_tag = _row->tag;
 			}
 
 			//
-			// При этом время отправки последнего сообщения мы меряем по каждому
-			// отправленному сообщению, включая nop|TAG_SYS
+			// При этом время отправки последнего сообщения мы меряем по
+			// каждому отправленному сообщению, включая nop|TAG_SYS
 			//
-			m_sended = ev_now ();
+			m_tm = ev_now ();
 		}
 		//
 		// Нить прервана или возникли ошибки отправки
@@ -244,7 +221,7 @@ recover_row:(const struct row_v14*)_row source:(id<XLogReaderState>)_source
 			// r == 0, если клиент закрыл соединение и r < 0 если возникла
 			// ошибка на сокете или нить была прервана
 			//
-			if ((r < 0) && !fiber_is_cancelled (fiber))
+			if ((r < 0) && !fiber_is_done (fiber))
 				say_syserror ("%s: can't send data to client", __func__);
 			return NULL;
 		}
@@ -255,70 +232,84 @@ recover_row:(const struct row_v14*)_row source:(id<XLogReaderState>)_source
 @end
 
 /**
- * @brief Декодировать список шардов из буфера
+ * @brief Декодировать состояние загрузчика из буфера
  */
-static u64*
-decode_scns (u16 _sid, struct tbuf* _b)
+static struct wlog_state*
+decode_wstate (u16 _sid, struct tbuf* _b)
 {
 	assert ((_sid == SHARD_ID_UNDEFINED) || (_sid < MAX_SHARDS));
 	assert (_b);
 
 	//
-	// Если задан идентификатор шарда, то в буфере должен быть его @a scn,
-	// все остальные шарды фильтруем
+	// Изначально все шарды отфильтрованы, lsn читаем из буфера
+	//
+	struct wlog_state* wstate = palloc (fiber->pool, sizeof (*wstate));
+	memset (wstate->scn, UINT8_MAX, sizeof (wstate->scn));
+	wstate->lsn = read_u64 (_b);
+
+	//
+	// Если задан идентификатор шарда, то в буфере должен быть его scn.
+	// При этом если scn равен 0, то можно вообще ничего не присылать
+	// кроме заголовка запроса
 	//
 	if (_sid < MAX_SHARDS)
 	{
-		u64* scns = palloc (fiber->pool, sizeof (u64)*MAX_SHARDS);
-		memset (scns, UINT8_MAX, sizeof (u64)*MAX_SHARDS);
-		if (tbuf_len (_b) != sizeof (u64))
-			scns[_sid] = 0;
-		else
-			scns[_sid] = read_u64 (_b);
-		return scns;
+		wstate->scn[_sid] = 0;
+		if (tbuf_len (_b) > 0)
+			wstate->scn[_sid] = read_u64 (_b);
+		return wstate;
 	}
 
 	//
-	// Если в буфере ничего нет, то возвращаем пустой список шардов,
-	// что эквивалентно установке @a scn всех шардов в 0
+	// Иначе если в буфере ничего нет, и при этом шард не задан, то
+	// сбрасываем состояние всех шардов в 0 (просто больше под этот
+	// вариант ничего полезного не придумал. Оставлять все шарды
+	// зафильтрованными это очень неэффективный вариант, так как
+	// для такого случая клиенту проще закрыть соединение, если
+	// ему ничего не нужно)
 	//
 	if (tbuf_len (_b) == 0)
-		return NULL;
+	{
+		memset (wstate->scn, 0, sizeof (wstate->scn));
+		return wstate;
+	}
 
 	//
-	// Если буфер не пуст, то читаем из него число пересланных @a scn
+	// Если буфер не пуст, то читаем из него число пересланных scn
 	//
 	u16 scount = read_u16 (_b);
 
 	//
-	// Если число присланных @a scn равно максимальному числу @a scns, то
-	// все необходимые @a scn уже находятся в буфере в нужном виде
+	// Если присланное число scn меньше MAX_SHARDS, то следом следует
+	// список пар {sid, scn} и нужно их оттуда декодировать. Незаданные
+	// шарды остаются отфильтрованными
 	//
-	if (scount == MAX_SHARDS)
-		return (u64*)read_bytes (_b, sizeof (u64)*scount);
-
-	//
-	// Иначе в буфере находятся пары {sid, scn} и нужно их оттуда декодировать
-	//
-	u64* scns = p0alloc (fiber->pool, sizeof (u64)*MAX_SHARDS);
-	for (u16 i = 0; i < scount; ++i)
+	if (scount < MAX_SHARDS)
 	{
-		u16 sid = read_u16 (_b);
-		u64 scn = read_u64 (_b);
-
-		scns[sid] = scn;
+		for (u16 i = 0; i < scount; ++i)
+			wstate->scn[read_u16 (_b)] = read_u64 (_b);
+	}
+	//
+	// Иначе далее находится список scn всех шардов, который можно
+	// использовать "как есть"
+	//
+	else
+	{
+		memcpy (wstate->scn, read_bytes (_b, sizeof (wstate->scn)), sizeof (wstate->scn));
 	}
 
-	return scns;
+	return wstate;
 }
 
 /**
  * @brief Обработка начального запроса
  */
-static id<XLogReader>
-handshake (int _fd, const struct iproto* _req)
+static bool
+handshake (int _fd, id<WLogReader> _reader, const struct iproto* _req)
 {
-	id<XLogReader> reader = nil;
+	assert (_fd >= 0);
+	assert (_reader);
+	assert (_req);
 
 	//
 	// Буфер для разбора данных запроса
@@ -327,111 +318,95 @@ handshake (int _fd, const struct iproto* _req)
 	@try
 	{
 		//
-		// Проверяем код запроса
+		// Проверяем код запроса и синхронизации
 		//
 		if (_req->msg_code != MSG_REPLICA)
-			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "wrong request code:%"PRIu16, _req->msg_code);
+			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "wrong request code:%"PRIu16,
+							  _req->msg_code);
+		if (_req->sync != 0)
+			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "wrong sync:%"PRIu32, _req->sync);
 
 		//
 		// Версия запроса
 		//
-		u32 req_ver = read_u32 (&req_data);
-		switch (req_ver)
+		u32 ver = read_u32 (&req_data);
+		switch (ver)
 		{
 			case 3:
 			{
-				const char* feeder_name = read_cstring_u8 (&req_data);
-				if (!feeder_name)
+				const char* feeder = read_cstring_u8 (&req_data);
+				if (!feeder)
 					iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "wrong feeder name");
 
-				if (strcmp (feeder_name, "snap") == 0)
+				//
+				// Перенастраиваем загрузчик в соответствии с запросом
+				//
+				if (strcmp (feeder, "wlog") == 0)
 				{
-					u64 lsn = read_u64 (&req_data);
-					u64 ssn = read_u64 (&req_data);
-
-					say_debug ("%s: /%s?shard=%"PRIu16"&lsn=%"PRIu64"&ssn=%"PRIu64"&scns=%i", __func__,
-							   feeder_name, _req->shard_id_full, lsn, ssn, tbuf_len (&req_data));
-					reader = [[XLogReaderLocal alloc] init_snap_with_lsn:lsn ssn:ssn scns:decode_scns (_req->shard_id_full, &req_data)];
+					[_reader restart_with_wstate:decode_wstate (_req->shard_id_full,
+																&req_data)];
+					say_info ("%s: /%s?shard=%"PRIu16"&lsn=%"PRIu64"&scount=%"PRIu16,
+							  __func__, feeder, _req->shard_id_full,
+							  [_reader wstate]->lsn, [_reader scount]);
 					break;
 				}
 
-				else if (strcmp (feeder_name, "wlog") == 0)
-				{
-					u64 lsn = read_u64 (&req_data);
-
-					say_debug ("%s: /%s?shard=%"PRIu16"&lsn=%"PRIu64"&scns=%i", __func__,
-							   feeder_name, _req->shard_id_full, lsn, tbuf_len (&req_data));
-					reader = [[XLogReaderLocal alloc] init_wlog_with_lsn:lsn scns:decode_scns (_req->shard_id_full, &req_data)];
-					break;
-				}
-
-				iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "unknown feeder name:%s", feeder_name);
+				iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "unknown feeder name:%s", feeder);
 				break;
 			}
 
 			default:
-				iproto_raise_fmt (ERR_CODE_WRONG_VERSION, "bad request version:%"PRIu32, req_ver);
+				iproto_raise_fmt (ERR_CODE_WRONG_VERSION, "unsupported version:%"PRIu32, ver);
 				break;
 		}
 
 		//
 		// Проверяем, что загрузчик корректно инициализировался
 		//
-		if ([reader state] != 0)
-			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "can't initialize reader (state:%"PRIu16")", [reader state]);
+		if ([_reader state]&WLOG_READER_STATE_FAIL)
+			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "can't initialize reader (state:%"PRIu16")",
+							  [_reader state]);
 	}
 	@catch (IProtoError* e)
 	{
 		const char* reason     = [e reason];
 		u32         reason_len = strlen (reason) + 1;
-		if (!send_reply (_fd, _req->msg_code, _req->sync, e->code, _req->shard_id_full, reason_len, reason))
+		if (send_reply (_fd, e->code, _req->shard_id_full, reason_len, reason) <= 0)
 			say_syserror ("%s: can't send data to client", __func__);
-
-		if (reader)
-			[reader release];
 		[e release];
-		return nil;
+		return false;
 	}
 	@catch (Error* e)
 	{
 		const char* reason     = [e reason];
 		u32         reason_len = strlen (reason) + 1;
-		if (!send_reply (_fd, _req->msg_code, _req->sync, ERR_CODE_UNKNOWN_ERROR, _req->shard_id_full, reason_len, reason))
+		if (send_reply (_fd, ERR_CODE_UNKNOWN_ERROR, _req->shard_id_full, reason_len, reason) <= 0)
 			say_syserror ("%s: can't send data to client", __func__);
 		[e release];
-
-		if (reader)
-			[reader release];
-		[e release];
-		return nil;
+		return false;
 	}
 	@catch (id)
 	{
 		static const char unknown[] = "unknown error";
-		if (!send_reply (_fd, _req->msg_code, _req->sync, ERR_CODE_UNKNOWN_ERROR, _req->shard_id_full, sizeof (unknown), unknown))
+		if (send_reply (_fd, ERR_CODE_UNKNOWN_ERROR, _req->shard_id_full, sizeof (unknown), unknown) <= 0)
 			say_syserror ("%s: can't send data to client", __func__);
-
-		if (reader)
-			[reader release];
-		return nil;
+		return false;
 	}
 
 	//
-	// Формируем ответ на запрос
+	// В качестве подтверждения принятия запроса отправляем клиенту
+	// номер версии данных, которые будут ему отправляться
 	//
-	if (!send_reply (_fd, _req->msg_code, _req->sync, ERR_CODE_OK, _req->shard_id_full, sizeof (g_version_14), &g_version_14))
+	if (send_reply (_fd, ERR_CODE_OK, _req->shard_id_full, sizeof (g_version_14), &g_version_14) <= 0)
 	{
 		say_syserror ("%s: can't send data to client", __func__);
-		if (reader)
-			[reader release];
-		return nil;
+		return false;
 	}
 
 	//
-	// Возвращаем настроенный загрузчик
+	// Загрузчик перенастроен, можно работать дальше
 	//
-	assert (reader);
-	return reader;
+	return true;
 }
 
 /**
@@ -440,82 +415,82 @@ handshake (int _fd, const struct iproto* _req)
 static void
 feeder_hot_standby (va_list _ap)
 {
-	say_debug ("%s: started", __func__);
+	//
+	// Нить, которая запустила отправку данных клиенту
+	//
+	Fiber* connector = va_arg (_ap, Fiber*);
+	assert (connector);
 
 	//
-	// Отмечаем себя, как основную нить обработки запроса для данного
-	// соединения
+	// Загрузчик локальных данных
 	//
-	Fiber** hot_standby = va_arg (_ap, struct Fiber**);
-	*hot_standby = fiber;
+	struct RPoolReader* r = va_arg (_ap, struct RPoolReader*);
+	assert (r && r->reader && ([r->reader source] == SHARD_ROW_LOCAL) && !r->hot_standby);
 
 	//
-	// Сокет для обмена данными с клиентом
+	// Сокет для отправки данных клиенту
 	//
 	int cfd = va_arg (_ap, int);
 
 	//
-	// Копируем запрос от клиента в локальный пул памяти нити. После
-	// инициализации загрузчика он нам больше не понадобится, поэтому
-	// то, что он будет удалён при чистке памяти нас не волнует
+	// Захватываем ссылку на загрузчик, чтобы гарантировать, что он
+	// не будет удалён пока данная нить не завершится
 	//
-	struct iproto* req = va_arg (_ap, struct iproto*);
-	assert (req);
+	id<WLogReader> reader = [r->reader retain];
+	//
+	// Создаём пересыльщика локальных данных клиенту
+	//
+	Transmitter* transmit = [[Transmitter alloc] init_with_fd:cfd];
+
+	//
+	// Начинаем работу нити загрузки
+	//
+	r->hot_standby = fiber;
+	say_debug ("%s: started", __func__);
+
+	//
+	// Первый раз таймаут ожидания данных равен минимальному времени,
+	// чтобы как можно быстрее оповестить клиента об отсутствии данных
+	// в журнале, если их нет
+	//
+	ev_tstamp timeout = BACKEND_MINTIME;
+
+	//
+	// Первый раз сразу отдаём управление, чтобы нить обработки запросов
+	// гарантировано получила признак корректного запуска данной нити
+	//
+	if (fiber_idle () == 0)
 	{
-		struct iproto* rdup = palloc (fiber->pool, sizeof (*req) + req->data_len);
-		memcpy (rdup, req, sizeof (*req) + req->data_len);
-		req = rdup;
-	}
-
-	//
-	// Создаём загрузчик данных. Если загрузчик не создался, значит в процессе
-	// установления соединения возникла ошибка и она отправлена клиенту. В этом
-	// случае просто завершаем работу нити и ждём отключения клиента для
-	// завершения процесса
-	//
-	id<XLogReader> reader = handshake (cfd, req);
-	if (reader && ([reader state] == 0))
-	{
 		//
-		// Создаём отправителя локальных данных клиенту
+		// Уходим в бесконечный цикл, пока данная нить не будет остановлена
+		// и можно что-то отправить клиенту
 		//
-		Sender* sender = [[Sender alloc] init_with_fd:cfd req:req];
-
-		//
-		// Первый раз таймаут ожидания данных равен минимальному времени,
-		// чтобы как можно быстрее оповестить клиента об отсутствии данных
-		// в журнале, если их нет
-		//
-		ev_tstamp timeout = BACKEND_MINTIME;
-
-		//
-		// Уходим в бесконечный цикл, пока не будет закрыто соединение с клиентом
-		// или не возникнет неустранимая ошибка чтения или передачи данных
-		//
-		for (;;)
+		while (!fiber_is_done (fiber) && ([reader scount] > 0))
 		{
 			//
 			// Если в процессе загрузки данных с лидера, возникло прервание по
 			// таймауту, ошибке или запросу
 			//
-			if (![reader load:sender timeout:timeout])
+			if (![reader load:transmit timeout:timeout])
 			{
 				//
 				// Если это ошибка чтения локальных данных, то отправляем клиенту
-				// сообщение об ошибке
+				// сообщение об ошибке и прерываем работу
 				//
-				if ([reader state]&XLOG_READER_STATE_FAIL)
+				if ([reader state]&WLOG_READER_STATE_FAIL)
 				{
 					static const char msg_err[] = "can't read local wlog, please call admin";
-					if (!send_reply ([sender cfd], [sender mcode], [sender sync], ERR_CODE_UNKNOWN_ERROR, SHARD_ID_UNDEFINED, sizeof (msg_err), msg_err))
+					if (!send_reply (cfd, ERR_CODE_UNKNOWN_ERROR, SHARD_ID_UNDEFINED,
+									 sizeof (msg_err), msg_err))
 						say_syserror ("%s: can't send data to client", __func__);
 					say_error ("%s: %s", __func__, msg_err);
+					break;
 				}
 
 				//
-				// Если это ошибка или прерывание нити, то завершаем работу
+				// Если это ошибка или прерывание загрузки, то завершаем работу
 				//
-				if ([reader state]&(XLOG_READER_STATE_ABORT|XLOG_READER_STATE_FAIL))
+				if ([reader state]&(WLOG_READER_STATE_ABORT|WLOG_READER_STATE_FAIL))
 					break;
 
 				//
@@ -525,17 +500,18 @@ feeder_hot_standby (va_list _ap)
 			}
 
 			//
-			// Загрузчик сообщил, что у него больше нет данных для отправки.
-			// Отправляем wlog_cut|TAG_SYS клиенту. При этом из непрерывной
-			// последовательности wlog_cut|TAG_SYS реально отправится только
-			// первый. nop|TAG_SYS данную последовательность не прерывает (то
-			// есть если был отправлен wlog_cut|TAG_SYS и после этого был
-			// отправлен nop|TAG_SYS, то затем повторно wlog_cut|TAG_SYS не
-			// отправляется)
+			// Загрузка прервалась не из-за фильтра на данные. То есть загрузчик
+			// сообщил, что у него больше нет данных для отправки. Отправляем
+			// wlog_cut|TAG_SYS клиенту. При этом из непрерывной последовательности
+			// wlog_cut|TAG_SYS реально отправится только первый. nop|TAG_SYS данную
+			// последовательность не прерывает (то есть если был отправлен
+			// wlog_cut|TAG_SYS и после этого был отправлен nop|TAG_SYS, то затем
+			// повторно wlog_cut|TAG_SYS не отправляется)
 			//
-			if (([reader state]&XLOG_READER_STATE_NDTIMEOUT) == 0)
+			if (([reader state]&WLOG_READER_STATE_NDTIMEOUT) == 0)
 			{
-				if (![sender recover_row:control_row (SHARD_ID_UNDEFINED, wlog_cut|TAG_SYS, 0, NULL, fiber->pool) source:reader])
+				if (![transmit recover_row:control_row (SHARD_ID_UNDEFINED, wlog_cut|TAG_TYPE_SYS,
+														0, NULL, fiber->pool) source:reader])
 					break;
 			}
 
@@ -548,9 +524,10 @@ feeder_hot_standby (va_list _ap)
 			// отправки данных и если надо, отправляем сообщение для поддержки
 			// канала связи
 			//
-			if ((timeout > BACKEND_MINTIME) && ((ev_now () - [sender sended]) > timeout))
+			if ((timeout > BACKEND_MINTIME) && ((ev_now () - [transmit tm]) > timeout))
 			{
-				if (![sender recover_row:control_row (SHARD_ID_UNDEFINED, nop|TAG_SYS, 0, NULL, fiber->pool) source:reader])
+				if (![transmit recover_row:control_row (SHARD_ID_UNDEFINED, nop|TAG_TYPE_SYS,
+														0, NULL, fiber->pool) source:reader])
 					break;
 			}
 
@@ -560,40 +537,47 @@ feeder_hot_standby (va_list _ap)
 			timeout = cfg.nop_hb_treshold + cfg.nop_hb_delay/2;
 
 			//
-			// Полностью чистим память нити перед следующей загрузкой
+			// Полностью чистим память нити перед следующей загрузкой. Хотя
+			// это в принципе делает и сам загрузчик, но хуже не будет
 			//
 			fiber_gc ();
 		}
-
-		[sender release];
-		[reader release];
 	}
 
 	//
-	// Если это всё ещё основная нить обработки запроса, то
-	// сбрасываем её
+	// Пинаем нить обработки запросов от клиента, что отправка данных
+	// клиенту завершилась из-за проблем с загрузкой или отправкой
 	//
-	if (*hot_standby == fiber)
-		*hot_standby = nil;
+	// Если данную нить прервала сама нить обработки запросов, то ей
+	// ничего не отправляем, сама должна знать
+	//
+	if (!fiber_is_done (fiber))
+		fiber_wake (connector, NULL);
 
+	assert (r->hot_standby == fiber);
+	r->hot_standby = nil;
 	say_debug ("%s: done", __func__);
+
+	[transmit release];
+	[reader release];
 }
 
 /**
- * @brief Получить полный запрос от клиента через заданное соединение
- *        и запустить обработку запроса в отдельной нити
+ * @brief Обработка запросов клиента на передачу данных
  *
- * После запуска нити в работу данная нить продолжит слушать запросы от
- * клиента (включая закрытие соединения). Если приходит новый запрос, то
- * процесс передачи локальных данных перезапускается с новыми параметрами.
+ * После запуска нити отправки данных данная нить продолжит слушать
+ * запросы от клиента (включая закрытие соединения). Если приходит
+ * новый запрос, то процесс передачи локальных данных перенастраивается
+ * на новые параметры.
  */
 static void
 feeder_connect (va_list _ap)
 {
 	//
-	// Сокет для обмена данными с родительским процессом (в данной функции
-	// используется для решения о том, что делать, если соединение с клиентом
-	// завершилось --- завершать весь процесс или только данную нить)
+	// Сокет для обмена данными с родительским процессом (в данной
+	// функции используется для решения о том, что делать, если
+	// соединение с клиентом завершилось --- завершать весь процесс
+	// или только данную нить)
 	//
 	int pfd = va_arg (_ap, int);
 
@@ -603,9 +587,15 @@ feeder_connect (va_list _ap)
 	int cfd = va_arg (_ap, int);
 
 	//
-	// Нить обработки запроса клиента (всегда одна на соединение)
+	// Загрузчик локальных данных и нить отправки данных клиенту.
+	// И загрузчик и нить всегда по одному на клиента
 	//
-	Fiber* hot_standby = nil;
+	struct RPoolReader reader = {nil, nil};
+	//
+	// Создаём пустой загрузчик без инициализации, всё равно он будет
+	// полностью перенастроен после обработки запроса
+	//
+	reader.reader = [[WLogReaderLocal alloc] init];
 
 	//
 	// Параметры клиента
@@ -663,59 +653,120 @@ feeder_connect (va_list _ap)
 	{
 		//
 		// Ожидаем прихода данных от клиента. Если возникла ошибка или нить
-		// прервали, то завершаем работу нити/процесса в зависимости от
-		// наличия соединения с родительским процессом
+		// прервали, то останавливаем передачу данных клиенту и завершаем
+		// обслуживание соединения. Прервать данную нить может нить загрузки,
+		// если она завершилась ошибкой загрузки локальных данных или проблемами
+		// отправки данных клиенту
 		//
 		if (fiber_io_ready (cfd, EV_READ, 0) <= 0)
 		{
-			say_info ("%s: %s is cancelled, closing connection", __func__, peer);
-			if (hot_standby)
-				fiber_cancel (hot_standby);
+			say_error ("%s: %s is cancelled, closing connection", __func__, peer);
+			rpool_free (&reader);
 			break;
 		}
 
 		//
+		// fiber_wake_cancel на случай, если и ошибка на сокете возникла и
+		// нить отправки данных запустила прерывание данной нити и ошибка
+		// на сокете пришла раньше
+		//
+		fiber_wake_cancel (fiber);
+
+		//
 		// Принимаем данные от клиента
 		//
-		tbuf_ensure (&rbuf, 1024);
+		tbuf_ensure (&rbuf, 16*1024);
 		ssize_t r = tbuf_recv (&rbuf, cfd);
 		if ((r < 0) && ((errno == EAGAIN) || (errno == EWOULDBLOCK) || (errno == EINTR)))
 			continue;
 
 		//
-		// Если если соединение было закрыто клиентом, то завершаем работу
-		// нити в зависимости от наличия соединения с родительским процессом
+		// Если соединение было закрыто клиентом или возникла ошибка, то
+		// останавливаем передачу данных клиенту и завершаем обслуживание
+		// соединения
 		//
 		if (r <= 0)
 		{
 			if (r < 0)
-				say_sysinfo ("%s: %s gone, closing connection", __func__, peer);
+				say_syserror ("%s: %s gone, closing connection", __func__, peer);
 			else
 				say_info ("%s: %s gone, closing connection", __func__, peer);
-			if (hot_standby)
-				fiber_cancel (hot_standby);
+			rpool_free (&reader);
 			break;
 		}
 
 		//
-		// Если получен корректный запрос, то запускаем отправку данных клиенту,
-		// иначе продолжаем ожидание данных от клиента
+		// Если пришли данные, то проверяем наличие полного запроса
 		//
 		struct iproto* req = iproto_parse (&rbuf);
 		if (req)
 		{
-			if (hot_standby)
-				fiber_cancel (hot_standby);
-			if (!fiber_create ("feeder/hot_standby", feeder_hot_standby, &hot_standby, cfd, req))
-				panic ("%s: can't start feeder/hot_standby", __func__);
-		}
+			//
+			// Пропускаем все полные запросы до последнего, поскольку загрузка
+			// все равно будет настроена по последнему запросу. Это не позволит
+			// диагностировать ошибки во всех запросах, зато гораздо эффективнее,
+			// например, при старте инстансов, когда могут массово идти запросы
+			// на дополнительные шарды, причём вразнобой и не нужно реагировать
+			// на все. Причём ошибки в запросе это проблема разработчика, а вот
+			// старт, это штатная ситуация. А ошибки загрузчика и на последнем
+			// запросе будут корректно диагностированы
+			//
+			for (struct iproto* nreq = iproto_parse (&rbuf); nreq; nreq = iproto_parse (&rbuf))
+				req = nreq;
 
-		//
-		// Чистим память нити
-		//
-		fiber_gc ();
+			//
+			// Останавливаем нить чтения/отправки данных, так как может
+			// измениться их состав
+			//
+			rpool_stop (&reader);
+
+			//
+			// Перенастраиваем загрузчик в соответствии с запросом. Если
+			// запрос некорректен, то останавливаем отправку данных клиенту
+			// и ждём от него следующего запроса или закрытия соединения.
+			// Диагностику ошибки клиенту отправит сам handshake
+			//
+			if (!handshake (cfd, reader.reader, req))
+			{
+				say_error ("%s: wrong request from %s, stop recovery", __func__, peer);
+				continue;
+			}
+
+			//
+			// Если прислан запрос, который полностью зафильтровал все шарды,
+			// то останавливаем отправку данных и переходим на ожидание новых
+			// запросов от клиента
+			//
+			if ([reader.reader scount] == 0)
+			{
+				say_warn ("%s: no shards for %s requested, stop recovery", __func__, peer);
+				continue;
+			}
+
+			//
+			// Здесь нить отправки запросов клиенту не запущена. Запускаем
+			// её. Если нить не запустилась, то это невосстановимая ошибка,
+			// паникуем
+			//
+			assert (!reader.hot_standby);
+			if (!fiber_create ("feeder/hot_standby", feeder_hot_standby, fiber, &reader, cfd))
+				panic ("%s: %s can't start fiber, closing connection", __func__, peer);
+
+			//
+			// Чистим память данной нити на случай очень долгой работы и
+			// неоднократных перенастроек соединения
+			//
+			fiber_gc ();
+		}
 	}
 	palloc_unregister_gc_root (fiber->pool, &rbuf);
+
+	//
+	// Закрываем соединение с клиентом. Это нужно делать всегда, так как
+	// соединений в рамках одного процесса может быть много и автоматом
+	// они не закроются пока процесс не завершится
+	//
+	close (cfd);
 
 	//
 	// Отмечаем, что клиент убыл
@@ -732,8 +783,6 @@ feeder_connect (va_list _ap)
 		if (fiber_write (pfd, &g_feeder_clients, sizeof (g_feeder_clients), 0.0) != sizeof (g_feeder_clients))
 		{
 			close (pfd);
-			close (cfd);
-
 			_exit (EXIT_FAILURE);
 		}
 
@@ -806,10 +855,6 @@ feeder_monitor_parent (va_list _ap)
 		// Запускаем обработку соединения с клиентом
 		//
 		feeder_connect_run (pfd, cfd);
-
-		//
-		// Чистим память
-		//
 		fiber_gc ();
 	}
 
@@ -819,17 +864,12 @@ feeder_monitor_parent (va_list _ap)
 }
 
 /**
- * @brief Нить запуска обработки запросов
- *
- * Может запускаться как в отдельном процессе, так и в основном процессе.
- * Если запускается в отдельном процессе, то становится основным циклом
- * обработки событий. Если запускается в основном процессе, то просто
- * настраивает сокет, запускает нить обработки запросов от клиента и
- * завершается.
+ * @brief Основная процедура обработки соединений с клиентами в отдельном
+ *        процессе
  *
  * @param[in] _pfd десктиптор для взаимодействия с родительским процессом
- * @param[in] _cfd дескриптор соединения с клиентом, переведённый в неблокирующий
- *                 режим
+ * @param[in] _cfd дескриптор первого соединения с клиентом, переведённый
+ *                 в неблокирующий режим
  */
 static int
 feeder_worker (int _pfd, int _cfd, void* _data _unused_, int _len _unused_)
@@ -888,7 +928,8 @@ feeder_worker (int _pfd, int _cfd, void* _data _unused_, int _len _unused_)
 static struct tbuf g_feeder_spawn_queue = TBUF (NULL, 0, NULL);
 
 /**
- * @brief Нить для запуска дочерних процессов feeder'ов
+ * @brief Нить для запуска дочерних процессов фидеров или передачи
+ *        им соединений с клиентами
  */
 static Fiber* g_feeder_spawn_fb = nil;
 
@@ -922,14 +963,7 @@ struct SFeeder
 };
 
 /**
- * @brief Найти feeder для нового клиента
- *
- * Всего может быть запущено максимум 1024 feeder'а. Пока считается что
- * оптимально один feeder может обрабатывать 128 клиентов. Таким образом
- * новый feeder запускается, когда все уже запущенные обрабатывают по 128
- * клиентов. Пока есть feeder'ы у которых меньше, чем 128 клиента или исчерпано
- * максимальное число запущенных feeder'ов, новые клиент отправляется к тому
- * из запущенных feeder'ов, который обрабатывает меньше клиентов.
+ * @brief Найти процесс для нового клиента
  */
 static struct SFeeder*
 feeder_get ()
@@ -1045,20 +1079,16 @@ feeder_monitor_child (va_list _ap)
 		if (r <= 0)
 		{
 			if (r < 0)
-				say_syserror ("%s: tbuf_recv:%zd", __func__, r);
+				say_syserror ("%s: error communication with feeder:%zd", __func__, r);
 			break;
 		}
 
 		//
 		// В буфере должно находиться число клиентов, возможно в виде
-		// набора 32-х разрядных чисел
+		// множества 32-х разрядных чисел
 		//
 		while (tbuf_len (&rbuf) >= sizeof (u32))
 			sf->clients = read_u32 (&rbuf);
-
-		//
-		// Чистим память
-		//
 		fiber_gc ();
 	}
 	palloc_unregister_gc_root (fiber->pool, &rbuf);
@@ -1133,9 +1163,10 @@ feeder_spawner (va_list _ap _unused_)
 
 			//
 			// Ждём, пока сокет взаимодействия с фидером будет готов для записи
-			// данных. Здесь это нужно, чтобы дать поработать другим нитям и как
-			// небольшая задержка между отправкой сокетов, чтобы совсем уж не
-			// забивать канал при массированном подключении клиентов
+			// данных. Здесь это нужно, чтобы отдать управление нити постановки
+			// сокета в очередь, дать поработать другим нитям и как небольшая
+			// задержка между отправкой сокетов, чтобы совсем уж не забивать
+			// канал при массированном подключении клиентов
 			//
 			if (fiber_io_ready (sf->feeder.fd, EV_WRITE, 0.0) <= 0)
 				break;
@@ -1149,7 +1180,7 @@ feeder_spawner (va_list _ap _unused_)
 			static const u8 data = 0x5A;
 			struct iovec iov[] =
 				{
-					{ .iov_base = (void*)&data, .iov_len = sizeof (data) }
+					{.iov_base = (void*)&data, .iov_len = sizeof (data)}
 				};
 
 			//
@@ -1229,9 +1260,10 @@ feeder_send2feeder (int _cfd)
 	//
 	tbuf_append (&g_feeder_spawn_queue, &_cfd, sizeof (_cfd));
 	//
-	// Если нить диспетчера клиентов между фидерами простаивает, то снимаем
-	// её с ожидания. Для гарантии того, что пока нить не начала работу новые
-	// сокеты в очередь не добавляются используем resume, а не fiber_wake
+	// Если нить диспетчера клиентов между фидерами простаивает,
+	// то снимаем её с ожидания. Для гарантии того, что пока нить
+	// не начала работу новые сокеты в очередь не добавляются
+	// используем resume, а не fiber_wake
 	//
 	if (g_feeder_spawn_fb)
 		resume (g_feeder_spawn_fb, (void*)spawn_msg);
@@ -1243,12 +1275,17 @@ feeder_send2feeder (int _cfd)
 static void
 feeder_accept (int _cfd, void* _data _unused_, struct tcp_server_state* _state _unused_)
 {
+	assert (_cfd >= 0);
+
 	if (cfg.wal_feeder_spawn != 0)
 		feeder_send2feeder (_cfd);
 	else
 		feeder_connect_run (-1, _cfd);
 }
 
+/**
+ * @brief Инициализация модуля
+ */
 static void
 feeder_init (void)
 {
@@ -1263,21 +1300,24 @@ feeder_init (void)
 		panic ("%s: can't start feeder without snap_dir or wal_dir is set", __func__);
 
 	//
-	// Если feeder'ы будут запускаться в отдельных процессах, то стартуем
+	// Если фидеры будут запускаться в отдельных процессах, то стартуем
 	// нить их запуска
 	//
 	if (cfg.wal_feeder_spawn != 0)
 		fiber_create ("feeder/spawner", feeder_spawner);
 
 	//
-	// Приём соединений с feeder'ом на заданном порту
+	// Приём соединений с фидером на заданном порту
 	//
 	if (!fiber_create ("feeder/acceptor", tcp_server, sintoa (wal_feeder), feeder_accept, NULL, NULL))
 		panic ("%s: can't start feeder acceptor", __func__);
 }
 
+/**
+ * @brief Проверка конфигурации
+ */
 static int
-feeder_check_config (struct octopus_cfg* _cfg)
+feeder_check (struct octopus_cfg* _cfg)
 {
 	int errors = 0;
 
@@ -1316,7 +1356,7 @@ static struct tnt_module g_feeder_module =
 	.version      = feeder_version_string,
 	.depend_on    = g_feeder_depend_on,
 	.init         = feeder_init,
-	.check_config = feeder_check_config
+	.check_config = feeder_check
 };
 
 register_module (g_feeder_module)
