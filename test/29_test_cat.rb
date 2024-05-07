@@ -6,7 +6,7 @@ require 'run_env_box'
 
 ##
 # Переопределяем таблицу для тестирования, нам нужна таблица с составным
-# первичным ключём
+# первичным ключём и увеличиваем время генерации NOP, чтобы он не мешался
 #
 class Env < RunEnvBox
 	def config
@@ -18,6 +18,8 @@ class Env < RunEnvBox
 			object_space[0].index[0].key_field[0].type = "STR"
 			object_space[0].index[0].key_field[1].fieldno = 1
 			object_space[0].index[0].key_field[1].type = "STR"
+
+			nop_hb_delay = 60
 		EOD
 	end
 end

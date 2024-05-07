@@ -99,37 +99,37 @@
 
 Contents of 00000000000000000012.xlog
 =====================================
-HEADER BEGIN (lsn:12)
+HEADER BEGIN (lsn:11)
 shard:0 scn:10
 HEADER END
 
-lsn:12 shard:0 scn:11 ssn:11 prev_term:1 term:1 tag:wlog/usr13 INSERT n:0 flags:00000000 <1:"\x01\x00\x00\x00">
-lsn:13 shard:0 scn:12 ssn:12 prev_term:1 term:1 tag:wlog/usr13 INSERT n:0 flags:00000000 <1:"\x01\x00\x00\x00">
-lsn:14 shard:0 scn:13 ssn:13 prev_term:1 term:1 tag:wlog/usr13 INSERT n:0 flags:00000000 <1:"\x01\x00\x00\x00">
-lsn:15 shard:0 scn:14 ssn:14 prev_term:1 term:1 tag:wlog/usr13 INSERT n:0 flags:00000000 <1:"\x01\x00\x00\x00">
-lsn:16 shard:0 scn:15 ssn:15 prev_term:1 term:1 tag:wlog/usr13 INSERT n:0 flags:00000000 <1:"\x01\x00\x00\x00">
-lsn:17 shard:0 scn:16 ssn:16 prev_term:1 term:1 tag:wlog/usr13 INSERT n:0 flags:00000000 <1:"\x01\x00\x00\x00">
-lsn:18 shard:0 scn:17 ssn:17 prev_term:1 term:1 tag:wlog/usr13 INSERT n:0 flags:00000000 <1:"\x01\x00\x00\x00">
-lsn:19 shard:0 scn:18 ssn:18 prev_term:1 term:1 tag:wlog/usr13 INSERT n:0 flags:00000000 <1:"\x01\x00\x00\x00">
-lsn:20 shard:0 scn:19 ssn:19 prev_term:1 term:1 tag:wlog/usr13 INSERT n:0 flags:00000000 <1:"\x01\x00\x00\x00">
-lsn:21 shard:0 scn:20 ssn:20 prev_term:1 term:1 tag:wlog/usr13 INSERT n:0 flags:00000000 <1:"\x01\x00\x00\x00">
+lsn:12 shard:0 scn:11 ssn:11 prev_term:1 term:1 tag:xlog/usr13 INSERT n:0 flags:00000000 <1:"\x01\x00\x00\x00">
+lsn:13 shard:0 scn:12 ssn:12 prev_term:1 term:1 tag:xlog/usr13 INSERT n:0 flags:00000000 <1:"\x01\x00\x00\x00">
+lsn:14 shard:0 scn:13 ssn:13 prev_term:1 term:1 tag:xlog/usr13 INSERT n:0 flags:00000000 <1:"\x01\x00\x00\x00">
+lsn:15 shard:0 scn:14 ssn:14 prev_term:1 term:1 tag:xlog/usr13 INSERT n:0 flags:00000000 <1:"\x01\x00\x00\x00">
+lsn:16 shard:0 scn:15 ssn:15 prev_term:1 term:1 tag:xlog/usr13 INSERT n:0 flags:00000000 <1:"\x01\x00\x00\x00">
+lsn:17 shard:0 scn:16 ssn:16 prev_term:1 term:1 tag:xlog/usr13 INSERT n:0 flags:00000000 <1:"\x01\x00\x00\x00">
+lsn:18 shard:0 scn:17 ssn:17 prev_term:1 term:1 tag:xlog/usr13 INSERT n:0 flags:00000000 <1:"\x01\x00\x00\x00">
+lsn:19 shard:0 scn:18 ssn:18 prev_term:1 term:1 tag:xlog/usr13 INSERT n:0 flags:00000000 <1:"\x01\x00\x00\x00">
+lsn:20 shard:0 scn:19 ssn:19 prev_term:1 term:1 tag:xlog/usr13 INSERT n:0 flags:00000000 <1:"\x01\x00\x00\x00">
+lsn:21 shard:0 scn:20 ssn:20 prev_term:1 term:1 tag:xlog/usr13 INSERT n:0 flags:00000000 <1:"\x01\x00\x00\x00">
 
 Contents of 00000000000000000022.xlog
 =====================================
-HEADER BEGIN (lsn:22)
+HEADER BEGIN (lsn:21)
 shard:0 scn:20
 HEADER END
 
-lsn:22 shard:0 scn:21 ssn:21 prev_term:1 term:1 tag:wlog/usr13 INSERT n:0 flags:00000000 <1:"\x01\x00\x00\x00">
-lsn:23 shard:0 scn:22 ssn:22 prev_term:1 term:1 tag:wlog/usr13 INSERT n:0 flags:00000000 <1:"\x01\x00\x00\x00">
-lsn:24 shard:0 scn:23 ssn:23 prev_term:1 term:1 tag:wlog/usr13 INSERT n:0 flags:00000000 <1:"\x01\x00\x00\x00">
-lsn:25 shard:0 scn:24 ssn:24 prev_term:1 term:1 tag:wlog/usr13 INSERT n:0 flags:00000000 <1:"\x01\x00\x00\x00">
-lsn:26 shard:0 scn:25 ssn:25 prev_term:1 term:1 tag:wlog/usr13 INSERT n:0 flags:00000000 <1:"\x01\x00\x00\x00">
-lsn:27 shard:0 scn:26 ssn:26 prev_term:1 term:1 tag:wlog/usr13 INSERT n:0 flags:00000000 <1:"\x01\x00\x00\x00">
-lsn:28 shard:0 scn:27 ssn:27 prev_term:1 term:1 tag:wlog/usr13 INSERT n:0 flags:00000000 <1:"\x01\x00\x00\x00">
-lsn:29 shard:0 scn:28 ssn:28 prev_term:1 term:1 tag:wlog/usr13 INSERT n:0 flags:00000000 <1:"\x01\x00\x00\x00">
-lsn:30 shard:0 scn:29 ssn:29 prev_term:1 term:1 tag:wlog/usr13 INSERT n:0 flags:00000000 <1:"\x01\x00\x00\x00">
-lsn:31 shard:0 scn:30 ssn:30 prev_term:1 term:1 tag:wlog/usr13 INSERT n:0 flags:00000000 <1:"\x01\x00\x00\x00">
+lsn:22 shard:0 scn:21 ssn:21 prev_term:1 term:1 tag:xlog/usr13 INSERT n:0 flags:00000000 <1:"\x01\x00\x00\x00">
+lsn:23 shard:0 scn:22 ssn:22 prev_term:1 term:1 tag:xlog/usr13 INSERT n:0 flags:00000000 <1:"\x01\x00\x00\x00">
+lsn:24 shard:0 scn:23 ssn:23 prev_term:1 term:1 tag:xlog/usr13 INSERT n:0 flags:00000000 <1:"\x01\x00\x00\x00">
+lsn:25 shard:0 scn:24 ssn:24 prev_term:1 term:1 tag:xlog/usr13 INSERT n:0 flags:00000000 <1:"\x01\x00\x00\x00">
+lsn:26 shard:0 scn:25 ssn:25 prev_term:1 term:1 tag:xlog/usr13 INSERT n:0 flags:00000000 <1:"\x01\x00\x00\x00">
+lsn:27 shard:0 scn:26 ssn:26 prev_term:1 term:1 tag:xlog/usr13 INSERT n:0 flags:00000000 <1:"\x01\x00\x00\x00">
+lsn:28 shard:0 scn:27 ssn:27 prev_term:1 term:1 tag:xlog/usr13 INSERT n:0 flags:00000000 <1:"\x01\x00\x00\x00">
+lsn:29 shard:0 scn:28 ssn:28 prev_term:1 term:1 tag:xlog/usr13 INSERT n:0 flags:00000000 <1:"\x01\x00\x00\x00">
+lsn:30 shard:0 scn:29 ssn:29 prev_term:1 term:1 tag:xlog/usr13 INSERT n:0 flags:00000000 <1:"\x01\x00\x00\x00">
+lsn:31 shard:0 scn:30 ssn:30 prev_term:1 term:1 tag:xlog/usr13 INSERT n:0 flags:00000000 <1:"\x01\x00\x00\x00">
 
 List of snaps
 =============

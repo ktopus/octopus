@@ -26,12 +26,13 @@
 #ifndef __BOX_TUPLE_H
 #define __BOX_TUPLE_H
 
-#import <third_party/queue.h>
+#include <third_party/queue.h>
 
-#import <index.h>
-#import <fiber.h>
-#import <octopus_ev.h>
-#import <octopus.h>
+#include <index.h>
+#include <fiber.h>
+#include <net_io.h>
+#include <octopus_ev.h>
+#include <octopus.h>
 
 //
 // Предварительное объявление структуры, чтобы можно было объявлять

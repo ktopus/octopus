@@ -235,11 +235,11 @@ function wlog_parse(tag, data, len)
 	local tag_name = wlog.tag.name(tag)
 	if tag_name == "snap_data" then
 		cmd.op = -1
-	elseif wlog.tag.type(tag) ~= "wlog" then
+	elseif wlog.tag.type(tag) ~= "xlog" then
 		return nil
 	elseif wlog.tag.value(tag) >= wlog.tag.code.user_tag then
 		cmd.op = bit.rshift(wlog.tag.value(tag), 5)
-	elseif tag_name == "wlog_data" then
+	elseif tag_name == "xlog_data" then
 		cmd.op = u:u16()
 	elseif tag_name == "tlv" then
 		-- parse tlv
@@ -253,7 +253,7 @@ function wlog_parse(tag, data, len)
 			assert(u:u16() == op.BOX_OP)
 			sz = u:u32()
 			local nested = u:unpacker(sz)
-			local tag = bit.bor(bit.lshift(nested:u16(), 5), wlog.tag.WLOG)
+			local tag = bit.bor(bit.lshift(nested:u16(), 5), wlog.tag.XLOG)
 			table.insert(cmd.multi, wlog_parse(tag, nested.ptr, nested.len))
 		end
 		return cmd
@@ -386,7 +386,7 @@ local function wlog_pack(r)
 		return ffi.cast("struct row_v14*", p.ptr)
 	end
 
-	if wlog.tag.type(r.row.tag) ~= "wlog" then
+	if wlog.tag.type(r.row.tag) ~= "xlog" then
 		assert(wlog.tag.name(r.row.tag) == "snap_data")
 		if cmd == op.NOP then
 			return nil
@@ -400,14 +400,14 @@ local function wlog_pack(r)
 	end
 
 	if cmd == op.NOP then
-		row.tag = bit.bor(wlog.tag.code.nop, wlog.tag.WLOG)
+		row.tag = bit.bor(wlog.tag.code.nop, wlog.tag.XLOG)
 		row.len = 2
 		p:u16(0)
 		return ffi.cast("struct row_v14*", p.ptr)
 	end
 
 	if cmd.op ~= op.BOX_MULTI_OP then
-		row.tag = bit.bor(bit.lshift(cmd.op, 5), wlog.tag.WLOG)
+		row.tag = bit.bor(bit.lshift(cmd.op, 5), wlog.tag.XLOG)
 		local _, ptr, len
 		if cmd.op == op.INSERT then
 			_, ptr, len = insert(cmd.flags, cmd.n, cmd.tuple)
@@ -420,7 +420,7 @@ local function wlog_pack(r)
 		end
 		p:raw(ptr, len)
 	else
-		row.tag = bit.bor(wlog.tag.code.tlv, wlog.tag.WLOG)
+		row.tag = bit.bor(wlog.tag.code.tlv, wlog.tag.XLOG)
 		p:u16(op.BOX_MULTI_OP)
 		local offset = p:len()
 		p:u32(0)

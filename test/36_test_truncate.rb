@@ -4,10 +4,21 @@
 $: << File.dirname($0) + '/lib'
 require 'run_env_box'
 
+##
+# Увеличиваем время генерации NOP, чтобы он не мешался
+#
+class Env < RunEnvBox
+	def config
+		super(true) + <<~EOD
+			nop_hb_delay = 60
+		EOD
+	end
+end
+
 puts '!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!'
 puts '! Проверяем работу команды truncate !'
 puts '!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!'
-RunEnvBox.env_eval do
+Env.env_eval do
 	#
 	# Подключаемся к серверу
 	#

@@ -559,7 +559,7 @@ box_print_row (struct tbuf* _out, u16 _tag, struct tbuf* _data)
 	int tag_type = _tag&TAG_TYPE_MASK;
 	int tag      = _tag&TAG_MASK;
 
-	if (tag == wlog_data)
+	if (tag == xlog_data)
 	{
 		u16 op = read_u16 (_data);
 
@@ -584,14 +584,14 @@ box_print_row (struct tbuf* _out, u16 _tag, struct tbuf* _data)
 		}
 	}
 
-	else if (tag_type == TAG_WLOG)
+	else if (tag_type == TAG_TYPE_XLOG)
 	{
 		u16 op = tag >> 5;
 
 		xlog_print (_out, op, _data);
 	}
 
-	else if (tag_type == TAG_SNAP)
+	else if (tag_type == TAG_TYPE_SNAP)
 	{
 		if (tag == snap_data)
 		{

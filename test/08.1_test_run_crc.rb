@@ -80,7 +80,7 @@ BoxEnv.env_eval do
 	# Подсчитываем количество записей о контрольных суммах в журнале и проверяем,
 	# что их больше нуля
 	#
-	run_crc_count = `./octopus --cat 00000000000000000002.xlog 2>/dev/null | grep 'tag:wlog/run_crc' | wc -l`
+	run_crc_count = `./octopus --cat 00000000000000000002.xlog 2>/dev/null | grep 'tag:xlog/run_crc' | wc -l`
 	if run_crc_count.to_i > 0
 		run_crc_check = 'success'
 	else
@@ -90,9 +90,9 @@ BoxEnv.env_eval do
 	#
 	# Выводим результат проверки наличия записей о контрольных суммах
 	#
-	puts 'check run_crc in wlog'
+	puts 'check run_crc in xlog'
 	puts '====================='
-	puts "tag:wlog/run_crc count > 0 = #{run_crc_check}"
+	puts "tag:xlog/run_crc count > 0 = #{run_crc_check}"
 	puts
 
 	#

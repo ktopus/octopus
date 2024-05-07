@@ -99,7 +99,7 @@ tuple_free (struct tnt_object* _obj)
 {
 	assert (_obj);
 
-	say_debug ("%s (%p) of type (%i)", __func__, _obj, _obj->type);
+	say_debug ("%s: (%p) of type (%i)", __func__, _obj, _obj->type);
 
 	switch (_obj->type)
 	{

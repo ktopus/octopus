@@ -2340,7 +2340,7 @@ box_submit (struct box_txn* _txn)
 		//
 		// Записываем операцию в журнал с кодом операции в качестве тэга
 		//
-		_txn->submit = ([[_txn->box shard] submit:(bop_last->op<<5)|TAG_WLOG len:bop_last->data_len data:bop_last->data] > 0) ? 1 : 0;
+		_txn->submit = ([[_txn->box shard] submit:(bop_last->op<<5)|TAG_TYPE_XLOG len:bop_last->data_len data:bop_last->data] > 0) ? 1 : 0;
 	}
 	//
 	// Если в журнал надо записать несколько операций
@@ -2413,7 +2413,7 @@ box_submit (struct box_txn* _txn)
 		//
 		// Записываем данные из буфера в журнал с тэгом tlv
 		//
-		_txn->submit = ([[_txn->box shard] submit:tlv|TAG_WLOG len:tbuf_len (&buf) data:buf.ptr] > 0) ? 1 : 0;
+		_txn->submit = ([[_txn->box shard] submit:tlv|TAG_TYPE_XLOG len:tbuf_len (&buf) data:buf.ptr] > 0) ? 1 : 0;
 	}
 
 	//

@@ -11,7 +11,7 @@ require 'run_env_box'
 class BoxEnv < RunEnvBox
 	def config
 		super + <<~EOD
-			run_crc_delay = 0.5
+			run_crc_delay = 1.0
 			nop_hb_delay  = 3600
 		EOD
 	end
@@ -46,8 +46,8 @@ BoxEnv.env_eval do
 		#
 		# Ждём чтобы в журнале появилась запись о контрольной сумме
 		#
-		wait_for "run_crc in wlog" do
-			open('|./octopus --module box --cat 00000000000000000002.xlog 2>/dev/null').each_line.grep(/tag:wlog\/run_crc/).length > 0
+		wait_for "run_crc in xlog" do
+			open('|./octopus --module box --cat 00000000000000000002.xlog 2>/dev/null').each_line.grep(/tag:xlog\/run_crc/).length > 0
 		end
 	end
 
@@ -59,9 +59,9 @@ BoxEnv.env_eval do
 	#
 	# Проверяем наличие записей о контрольных суммах в журнале
 	#
-	puts 'check run_crc in wlog'
+	puts 'check run_crc in xlog'
 	puts '====================='
-	puts `./octopus --cat 00000000000000000002.xlog 2>/dev/null | sed 's/tm:[^ ]* //' | grep 'tag:wlog/run_crc'`
+	puts `./octopus --cat 00000000000000000002.xlog 2>/dev/null | sed 's/tm:[^ ]* //' | grep 'tag:xlog/run_crc'`
 	puts
 
 	#

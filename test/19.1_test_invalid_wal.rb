@@ -64,7 +64,7 @@ Env.env_eval do
 	# локальный журнал из-за его разрушения
 	#
 	wait_for "wait for failure" do
-		File.open('octopus.log').each_line.grep(/can\'t load local wlog/).count > 0
+		File.open('octopus.log').each_line.grep(/can\'t load local wlogs/).count > 0
 	end
 
 	#
@@ -124,7 +124,7 @@ Env.env_eval do
 	# локальный журнал из-за его разрушения
 	#
 	wait_for "wait for failure" do
-		File.open('octopus.log').each_line.grep(/can\'t load local wlog/).count > 0
+		File.open('octopus.log').each_line.grep(/can\'t load local wlogs/).count > 0
 	end
 
 	#
@@ -337,7 +337,7 @@ Env.env_eval do
 	# локальный журнал из-за его разрушения
 	#
 	wait_for "wait for failure" do
-		File.open('octopus.log').each_line.grep(/can\'t load local wlog/).count > 0
+		File.open('octopus.log').each_line.grep(/can\'t load local wlogs/).count > 0
 	end
 
 	#
@@ -452,7 +452,7 @@ Env.env_eval do
 	# локальный журнал из-за его разрушения
 	#
 	wait_for "wait for failure" do
-		File.open('octopus.log').each_line.grep(/can\'t load local wlog/).count > 0
+		File.open('octopus.log').each_line.grep(/can\'t load local wlogs/).count > 0
 	end
 
 	#

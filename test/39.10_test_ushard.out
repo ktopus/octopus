@@ -262,25 +262,22 @@ p03['info']['shards'][3]['term'] = 1
 p03['info']['shards'][3]['sterm'] = 1
 p03['info']['shards'][3]['peers'] = ["p03", "p01"]
 
-# p03.ping()
-:pong
-
-# p03.remove_peer(1, "p02")
+# box.remove_peer(1, "p02")
 :success
 
-# p03.remove_peer(2, "p03")
+# box.delete_shard(1)
 :success
 
-# p03.remove_peer(3, "p01")
+# box.remove_peer(2, "p03")
 :success
 
-# p03.delete_shard(1)
+# box.delete_shard(2)
 :success
 
-# p03.delete_shard(2)
+# box.remove_peer(3, "p01")
 :success
 
-# p03.delete_shard(3)
+# box.delete_shard(3)
 :success
 
 p01 has no shard:1

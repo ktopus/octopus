@@ -17,7 +17,7 @@
 [["0", "a", "b", "c", "d"]]
 
 # slave.insert(["0", "a", "b", "c", "d"])
-Failed with: {code: 0x4202, message: 'no leader found'}
+Failed with: {code: 0x401, message: 'TXN is readonly'}
 !!!!!!!!!!!!!!!!!!!!!
 ! Slave environment !
 !!!!!!!!!!!!!!!!!!!!!

@@ -8,9 +8,9 @@
 # box.create_shard(0)
 :success
 
-check run_crc in wlog
+check run_crc in xlog
 =====================
-tag:wlog/run_crc count > 0 = success
+tag:xlog/run_crc count > 0 = success
 
 List of snaps
 =============

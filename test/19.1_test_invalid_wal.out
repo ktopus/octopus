@@ -138,8 +138,9 @@ octopus.pid
 
 Errors in octopus.log
 =====================
----/rcvr_run_final log_io_reader.m:--- E> -[XLogReaderLocal recv:]: xlog containing required scns not found
----/rcvr_run_final log_io_recovery.m:--- F> rcvr_load_local: can't load local wlog with state:1
+---/rcvr_run_final log_io_xlog.m:--- E> xdir_find_with_wstate: requested xlog are missed for given lsn:1
+---/rcvr_run_final log_io_reader.m:--- E> -[WLogReaderLocal recv:]: xlog containing required scns not found
+---/rcvr_run_final log_io_recovery.m:--- F> rcvr_run_final: can't load local wlogs with state:1
 ---/rcvr_run_final F> backtrace:
 
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
@@ -282,8 +283,8 @@ octopus.pid
 
 Errors in octopus.log
 =====================
----/rcvr_run_final log_io_reader.m:--- E> -[XLogReaderLocal recv:]: xlog file with lsn --- is missed
----/rcvr_run_final log_io_recovery.m:--- F> rcvr_load_local: can't load local wlog with state:1
+---/rcvr_run_final log_io_reader.m:--- E> -[WLogReaderLocal recv:]: xlog file with lsn --- is missed
+---/rcvr_run_final log_io_recovery.m:--- F> rcvr_run_final: can't load local wlogs with state:1
 ---/rcvr_run_final F> backtrace:
 
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
@@ -572,8 +573,8 @@ octopus.pid
 
 Errors in octopus.log
 =====================
----/rcvr_run_final log_io_reader.m:--- E> -[XLogReaderLocal recv:]: xlog file with lsn --- is missed
----/rcvr_run_final log_io_recovery.m:--- F> rcvr_load_local: can't load local wlog with state:1
+---/rcvr_run_final log_io_reader.m:--- E> -[WLogReaderLocal recv:]: xlog file with lsn --- is missed
+---/rcvr_run_final log_io_recovery.m:--- F> rcvr_run_final: can't load local wlogs with state:1
 ---/rcvr_run_final F> backtrace:
 
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
@@ -718,7 +719,7 @@ octopus.pid
 
 Errors in octopus.log
 =====================
----/rcvr_run_final log_io_reader.m:--- E> -[XLogReaderLocal recv:]: xlog file with lsn --- is missed
----/rcvr_run_final log_io_recovery.m:--- F> rcvr_load_local: can't load local wlog with state:1
+---/rcvr_run_final log_io_reader.m:--- E> -[WLogReaderLocal recv:]: xlog file with lsn --- is missed
+---/rcvr_run_final log_io_recovery.m:--- F> rcvr_run_final: can't load local wlogs with state:1
 ---/rcvr_run_final F> backtrace:
 

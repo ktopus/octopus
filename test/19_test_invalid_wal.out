@@ -50,9 +50,9 @@ octopus.pid
 Errors in octopus.log
 =====================
 ---/rcvr_run_final log_io_xlog.m:--- E> xlog_open_for_read: unexpected EOF reading './00000000000000000002.xlog'
----/rcvr_run_final log_io_xlog.m:--- E> xdir_find_with_scns: can't open xlog with lsn:2 in '.'
----/rcvr_run_final log_io_reader.m:--- E> -[XLogReaderLocal recv:]: xlog containing required scns not found
----/rcvr_run_final log_io_recovery.m:--- F> rcvr_load_local: can't load local wlog with state:1
+---/rcvr_run_final log_io_xlog.m:--- E> xdir_find_with_wstate: can't open xlog with lsn:1 in '.'
+---/rcvr_run_final log_io_reader.m:--- E> -[WLogReaderLocal recv:]: xlog containing required scns not found
+---/rcvr_run_final log_io_recovery.m:--- F> rcvr_run_final: can't load local wlogs with state:1
 ---/rcvr_run_final F> backtrace:
 
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
@@ -88,7 +88,7 @@ octopus.pid
 
 Errors in octopus.log
 =====================
----/rcvr_run_final log_io_reader.m:--- E> -[XLogReaderLocal recv:]: unrecoverable error in xlog './00000000000000000002.xlog' found. No rows in xlog file
----/rcvr_run_final log_io_recovery.m:--- F> rcvr_load_local: can't load local wlog with state:1
+---/rcvr_run_final log_io_reader.m:--- E> -[WLogReaderLocal recv:]: unrecoverable error in xlog './00000000000000000002.xlog' found. No valid rows in xlog file
+---/rcvr_run_final log_io_recovery.m:--- F> rcvr_run_final: can't load local wlogs with state:1
 ---/rcvr_run_final F> backtrace:
 

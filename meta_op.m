@@ -182,7 +182,7 @@ create_index_fill_fb (va_list _ap)
 			//
 			// При успехе индексации записываем изменения в журнал
 			//
-			if (![[txn->box shard] submit:(req->msg_code<<5)|TAG_WLOG len:req->data_len data:req->data])
+			if (![[txn->box shard] submit:(req->msg_code<<5)|TAG_TYPE_XLOG len:req->data_len data:req->data])
 			{
 				box_stat_sum (txn->box, SUBMIT_ERROR, 1);
 
@@ -348,24 +348,8 @@ drop_osp_fb (va_list _ap)
 {
 	say_debug ("%s", __func__);
 
-	//
-	// Таблица для удаления
-	//
 	struct object_space* osp = va_arg (_ap, struct object_space*);
-	//
-	// Размер пакета обработки данных
-	//
 	u32 blimit = va_arg (_ap, u32);
-
-	//
-	// Устанавливаем блокировку на принудительную остановку нити до
-	// полной очистки памяти и её завершения
-	//
-	fiber_flags_add (fiber, FIBER_FLAGS_CRITICAL_D);
-
-	//
-	// Выполняем удаление таблицы
-	//
 	drop_osp (osp, blimit);
 
 	say_debug ("%s done", __func__);
@@ -744,20 +728,8 @@ box_meta_drop_osps_fb (va_list _ap)
 	// Число таблиц в массиве
 	//
 	int count = va_arg (_ap, int);
-	//
-	// Размер пакета обработки данных
-	//
+
 	u32 blimit = va_arg (_ap, u32);
-
-	//
-	// Устанавливаем блокировку на принудительную остановку нити до
-	// полной очистки памяти и её завершения
-	//
-	fiber_flags_add (fiber, FIBER_FLAGS_CRITICAL_D);
-
-	//
-	// Выполняем удаление таблиц
-	//
 	box_meta_drop_osps (osps, count, blimit);
 }
 
@@ -1084,7 +1056,7 @@ box_meta_cb (struct netmsg_head* _wbuf, struct iproto* _request)
 		//
 		// Иначе записываем изменения в журнал
 		//
-		if (![[box shard] submit:(_request->msg_code<<5)|TAG_WLOG len:_request->data_len data:_request->data])
+		if (![[box shard] submit:(_request->msg_code<<5)|TAG_TYPE_XLOG len:_request->data_len data:_request->data])
 		{
 			box_stat_sum (box, SUBMIT_ERROR, 1);
 
@@ -1200,7 +1172,7 @@ box_meta_truncate0 (u16 _sid, int _n)
 		//
 		// Записываем изменения в журнал
 		//
-		if (![[box shard] submit:(box->mtxn.op<<5)|TAG_WLOG len:tbuf_len (&buf) data:buf.ptr])
+		if (![[box shard] submit:(box->mtxn.op<<5)|TAG_TYPE_XLOG len:tbuf_len (&buf) data:buf.ptr])
 		{
 			box_stat_sum (box, SUBMIT_ERROR, 1);
 

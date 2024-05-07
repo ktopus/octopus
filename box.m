@@ -930,11 +930,11 @@ opstate
 }
 
 -(void)
-apply:(u16)_tag len:(u32)_len data:(const void*)_data
+apply:(u16)_tag len:(u32)_len data:(const void*)_data source:(u8)_source
 {
 	say_debug2 ("%s shard:%"PRIu16" tag:%s", __func__, [[self shard] id], xlog_tag_to_a (_tag, NULL));
 
-	assert ((_tag == (shard_state|TAG_SYS)) || (!long_op && (long_opstate == 0)));
+	assert ((_tag == (shard_state|TAG_TYPE_SYS)) || (!long_op && (long_opstate == 0)));
 
 	int tag_type = _tag&TAG_TYPE_MASK;
 	int tag      = _tag&TAG_MASK;
@@ -942,15 +942,15 @@ apply:(u16)_tag len:(u32)_len data:(const void*)_data
 	//
 	// Обработка системных команд
 	//
-	if (tag_type == TAG_SYS)
+	if (tag_type == TAG_TYPE_SYS)
 	{
 		if (tag == shard_state)
 		{
-			[super apply:_tag len:_len data:_data];
+			[super apply:_tag len:_len data:_data source:_source];
 
 			if ([self state] == SHARD_STATE_VALID_D)
 			{
-				say_debug ("%s shard:%"PRIu16" set valid state of box", __func__, [[self shard] id]);
+				say_debug ("%s shard:%"PRIu16" is valid", __func__, [[self shard] id]);
 
 				//
 				// Если инстанс запущен в нормальном режиме работы, это нулевой щард и данный
@@ -1022,7 +1022,7 @@ apply:(u16)_tag len:(u32)_len data:(const void*)_data
 							//
 							// Пишем в журнал команду создания таблицы
 							//
-							if ([[self shard] submit:(CREATE_OBJECT_SPACE<<5)|TAG_WLOG len:tbuf_len (&buf) data:buf.ptr] == 0)
+							if ([[self shard] submit:(CREATE_OBJECT_SPACE<<5)|TAG_TYPE_XLOG len:tbuf_len (&buf) data:buf.ptr] == 0)
 								raise_fmt ("can't write object space [%i] configuration into wlog", j);
 
 							//
@@ -1048,7 +1048,7 @@ apply:(u16)_tag len:(u32)_len data:(const void*)_data
 								//
 								// Пишем в журнал команду создания индекса
 								//
-								if ([[self shard] submit:(CREATE_INDEX<<5)|TAG_WLOG len:tbuf_len (&buf) data:buf.ptr] == 0)
+								if ([[self shard] submit:(CREATE_INDEX<<5)|TAG_TYPE_XLOG len:tbuf_len (&buf) data:buf.ptr] == 0)
 									raise_fmt ("can't write index [%i/%i] configuration into wlog", j, index->conf.n);
 							}
 						}
@@ -1072,7 +1072,8 @@ apply:(u16)_tag len:(u32)_len data:(const void*)_data
 			}
 			else
 			{
-				say_debug ("%s set state %"PRIi8" of box", __func__, [self state]);
+				say_debug ("%s shard:%"PRIu16" in state:%"PRIi8, __func__, [[self shard] id],
+						   [self state]);
 
 				//
 				// При переводе шарда в невалидное состояние останавливаем
@@ -1084,7 +1085,7 @@ apply:(u16)_tag len:(u32)_len data:(const void*)_data
 					case SHARD_STATE_INVALID_RUN_CRC_D:
 					case SHARD_STATE_INVALID_WLOG_MISMATCH_D:
 						if (long_op)
-							resume (long_op, NULL);
+							fiber_cancel (long_op);
 						break;
 
 					default:
@@ -1132,7 +1133,7 @@ apply:(u16)_tag len:(u32)_len data:(const void*)_data
 	//
 	switch (tag_type)
 	{
-		case TAG_WLOG:
+		case TAG_TYPE_XLOG:
 		{
 			say_debug3 ("%s row:%s", __func__, box_row_to_a (_tag, &TBUF (_data, _len, NULL)));
 
@@ -1149,9 +1150,9 @@ apply:(u16)_tag len:(u32)_len data:(const void*)_data
 				struct tbuf data = TBUF (_data, _len, NULL);
 
 				//
-				// Одиночная операция
+				// Одиночная операция из лога
 				//
-				if (tag == wlog_data)
+				if (tag == xlog_data)
 				{
 					//
 					// Код операции
@@ -1217,7 +1218,7 @@ apply:(u16)_tag len:(u32)_len data:(const void*)_data
 			break;
 		}
 
-		case TAG_SNAP:
+		case TAG_TYPE_SNAP:
 		{
 			//
 			// Если это не данные снапшота
@@ -1397,7 +1398,7 @@ snapshot:(XLog*)_snap ssn:(u64)_ssn
 			//
 			// Пишем в журнал команду создания таблицы
 			//
-			if (!xlog_append (_snap, sid, scn, ++_ssn, (CREATE_OBJECT_SPACE<<5)|TAG_SNAP, tbuf_len (&buf), buf.ptr))
+			if (!xlog_append (_snap, sid, scn, ++_ssn, (CREATE_OBJECT_SPACE<<5)|TAG_TYPE_SNAP, tbuf_len (&buf), buf.ptr))
 			{
 				say_error ("%s: can't write object space configuration [%i] into snapshot", __func__, osp->n);
 				return 0;
@@ -1482,7 +1483,7 @@ snapshot:(XLog*)_snap ssn:(u64)_ssn
 				//
 				// Пишем данные в снапшот
 				//
-				if (!xlog_append (_snap, sid, scn, ++_ssn, snap_data|TAG_SNAP, tbuf_len (&buf), buf.ptr))
+				if (!xlog_append (_snap, sid, scn, ++_ssn, snap_data|TAG_TYPE_SNAP, tbuf_len (&buf), buf.ptr))
 				{
 					say_error ("%s: can't write tuple into WLOG", __func__);
 					return 0;
@@ -1530,7 +1531,7 @@ snapshot:(XLog*)_snap ssn:(u64)_ssn
 				//
 				// Пишем в снапшот команду создания индекса
 				//
-				if (!xlog_append (_snap, sid, scn, ++_ssn, (CREATE_INDEX<<5)|TAG_SNAP, tbuf_len (&buf), buf.ptr))
+				if (!xlog_append (_snap, sid, scn, ++_ssn, (CREATE_INDEX<<5)|TAG_TYPE_SNAP, tbuf_len (&buf), buf.ptr))
 				{
 					say_error ("%s: can't write index configuration into snapshot", __func__);
 					return 0;

@@ -83,7 +83,7 @@
 :pong
 
 # box.select(0)
-Failed with: {code: 0x4202, message: 'no leader found'}
+Failed with: {code: 0x202, message: 'no such shard:0'}
 List of snaps
 =============
 00000000000000000001.snap

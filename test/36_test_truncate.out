@@ -37,9 +37,9 @@
 # box.select("foo0", "foo1", "foo2", "foo3", "foo4")
 []
 
-lsn:9 shard:0 scn:8 ssn:8 prev_term:1 term:1 tag:wlog/usr244 TRUNCATE n:0 
-lsn:10 shard:0 scn:9 ssn:9 prev_term:1 term:1 tag:wlog/usr244 TRUNCATE n:0 
-lsn:11 shard:0 scn:10 ssn:10 prev_term:1 term:1 tag:wlog/usr244 TRUNCATE n:0 
+lsn:9 shard:0 scn:8 ssn:8 prev_term:1 term:1 tag:xlog/usr244 TRUNCATE n:0 
+lsn:10 shard:0 scn:9 ssn:9 prev_term:1 term:1 tag:xlog/usr244 TRUNCATE n:0 
+lsn:11 shard:0 scn:10 ssn:10 prev_term:1 term:1 tag:xlog/usr244 TRUNCATE n:0 
 
 List of snaps
 =============

@@ -108,7 +108,7 @@ p03['info']['shards'][5]['proxy_to'] = p01/127.0.0.1:23013
 # p02.ping()
 :pong
 
-# p02.add_peer(5, "p02")
+# box.add_peer(5, "p02")
 :success
 
 p01['info']['mode'] = normal

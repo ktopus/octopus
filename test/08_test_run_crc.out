@@ -106,9 +106,9 @@
 # box.insert([32, 33, 34])
 1
 
-check run_crc in wlog
+check run_crc in xlog
 =====================
-lsn:35 shard:0 scn:34 ssn:34 prev_term:1 term:1 tag:wlog/run_crc ssn:33 run_crc:0xb61bbe5c run_crc_mod:0x00000000
+lsn:35 shard:0 scn:34 ssn:34 prev_term:1 term:1 tag:xlog/run_crc ssn:33 run_crc:0xb61bbe5c run_crc_mod:0x00000000
 
 List of snaps
 =============

@@ -236,7 +236,7 @@
 :pong
 
 # slave.insert([1000, 1001, "ABC", "DEF"])
-Failed with: {code: 0x4202, message: 'no leader found'}
+Failed with: {code: 0x401, message: 'TXN is readonly'}
 # slave.select(1000)
 []
 

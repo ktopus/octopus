@@ -54,10 +54,10 @@ p03['info']['shards'][6]['proxy_to'] = p01/127.0.0.1:23013
 # p02.ping()
 :pong
 
-# p02.add_peer(6, "p02")
+# box.add_peer(6, "p02")
 :success
 
-# p02.set_leader(6, "p02")
+# box.set_leader(6, "p02")
 :success
 
 # p02.remove_peer(6, "p01")
@@ -91,10 +91,10 @@ p03['info']['shards'][6]['proxy_to'] = p02/127.0.0.1:23023
 # p03.ping()
 :pong
 
-# p03.add_peer(6, "p03")
+# box.add_peer(6, "p03")
 :success
 
-# p03.set_leader(6, "p03")
+# box.set_leader(6, "p03")
 :success
 
 # p03.remove_peer(6, "p02")
@@ -128,10 +128,10 @@ p03['info']['shards'][6]['peers'] = ["p03"]
 # p01.ping()
 :pong
 
-# p01.add_peer(6, "p01")
+# box.add_peer(6, "p01")
 :success
 
-# p01.set_leader(6, "p01")
+# box.set_leader(6, "p01")
 :success
 
 # p01.remove_peer(6, "p03")

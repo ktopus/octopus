@@ -157,7 +157,7 @@ struct box_snap_row
 	 /** @{*/
 	-(const struct tnt_module*) module;
 	-(u8) opstate;
-	-(void) apply:(u16)_tag len:(u32)_len data:(const void*)_data;
+	-(void) apply:(u16)_tag len:(u32)_len data:(const void*)_data source:(u8)_source;
 	-(void) info:(struct tbuf*)_out ind:(u8)_ind;
 	-(u64) snapshot:(XLog*)_snap ssn:(u64)_ssn;
 	-(id) free;

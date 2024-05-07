@@ -196,32 +196,16 @@ shard_info_show 0, P03_ADMIN_PORT, 3, "p03"
 
 #
 # Прежде чем глушить сервера, чтобы в логах не было ошибок дропаем шарды
+# через их лидеров предварительно удалив из них всех фолловеров
 #
-$p01.connect_eval do
-	#
-	# Задаём имя соединения, чтобы сделать более читаемым лог
-	#
-	@connect_name = "p03"
+$p01.connect.remove_peer  1, "p02"
+$p01.connect.delete_shard 1
 
-	#
-	# Проверяем наличие соединения с сервером
-	#
-	ping
+$p02.connect.remove_peer  2, "p03"
+$p02.connect.delete_shard 2
 
-	#
-	# Сначала удаляем все фолловеры из шардов
-	#
-	remove_peer 1, "p02"
-	remove_peer 2, "p03"
-	remove_peer 3, "p01"
-
-	#
-	# Удаляем сами шарды
-	#
-	delete_shard 1
-	delete_shard 2
-	delete_shard 3
-end
+$p03.connect.remove_peer  3, "p01"
+$p03.connect.delete_shard 3
 
 #
 # Ждём, пока все изменения распространятся по кластеру
