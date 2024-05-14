@@ -216,6 +216,11 @@ bool g_rcvr_force_storage_initialization = false;
 static int g_initialization_count = 0;
 
 /**
+ * @brief Текущая версия протокола управления шардами
+ */
+static const u8 g_rcvr_version = 2;
+
+/**
  * @brief Ожидание ответа либо прерывания либо таймаута
  *
  * FIXME: дублирует аналогичную функцию в memcached.
@@ -923,6 +928,7 @@ rcvr_info_brief (struct tbuf* _out)
 
 	tbuf_printf (_out, "info:"CRLF);
 	tbuf_printf (_out, "%sversion: '%s'"            CRLF, ind, octopus_version ());
+	tbuf_printf (_out, "%scmdversion: %"PRIu8       CRLF, ind, g_rcvr_version);
 	tbuf_printf (_out, "%sconfig: '%s'"             CRLF, ind, cfg_filename);
 	tbuf_printf (_out, "%spid: %i"                  CRLF, ind, getpid ());
 	tbuf_printf (_out, "%stime: %"PRIu32            CRLF, ind, (u32)ev_now ());
@@ -2335,7 +2341,7 @@ rcvr_shard_alter_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	// Версия протокола
 	//
 	u8 version = read_u8 (&req);
-	if (version != 2)
+	if (version != g_rcvr_version)
 		iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "bad version %"PRIu8, version);
 
 	//
@@ -2509,14 +2515,13 @@ rcvr_shard_alter_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 			// признаком не обращать внимание на наличие лидера
 			//
 			struct iproto msg = {MSG_SHARD_ALTER_FOLLOWER, {sid}, 0, 0};
-			u8 version = 2;
 			u8 subcmd  = SHARD_CMD_SET_LEADER_FORCE;
 			u8 force   = 1;
 			struct iovec data[] =
 				{
-					{&version, sizeof (version)},
-					{&subcmd , sizeof (subcmd) },
-					{&force  , sizeof (force)  }
+					{(void*)&g_rcvr_version, sizeof (g_rcvr_version)},
+					{&subcmd               , sizeof (subcmd)        },
+					{&force                , sizeof (force)         }
 				};
 
 			struct iproto_retcode* reply = (struct iproto_retcode*)rcvr_send (follower, &msg, data, nelem (data));
@@ -2852,7 +2857,7 @@ rcvr_shard_alter_follower_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	// Версия протокола
 	//
 	u8 version = read_u8 (&req);
-	if (version != 2)
+	if (version != g_rcvr_version)
 		iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "bad version %"PRIu8, version);
 
 	//
