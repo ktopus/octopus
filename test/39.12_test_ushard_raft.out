@@ -102,6 +102,9 @@ p03['info']['shards'][1]['proxy_to'] = p01/127.0.0.1:23013
 # p03.select(1, 2, 3, {:shard=>1})
 [["\x01\x00\x00\x00", "one"], ["\x02\x00\x00\x00", "two"], ["\x03\x00\x00\x00", "three"]]
 
+# box.set_mode(1, :POR)
+:success
+
 !!!!!!!!!!!!!!!!!!!
 ! p03 environment !
 !!!!!!!!!!!!!!!!!!!

@@ -99,7 +99,7 @@ end
 #
 # Теперь надо дождаться, когда один из фолловеров станет лидером
 #
-new_leader = wait_for "wait for leader election", 10 do
+new_leader = wait_for "wait for a leader election" do
 	p02_role = shard_role 0, P02_ADMIN_PORT, 1
 	p03_role = shard_role 0, P03_ADMIN_PORT, 1
 
@@ -207,6 +207,21 @@ end
 $p03.connect_eval do
 	@connect_name = "p03"
 	select 1, 2, 3, :shard => 1
+end
+
+#
+# Переводим шард обратно в режим POR, чтобы в логе не было лишних ошибок
+# при остановке инстансов
+#
+new_leader.connect.set_mode 1, :POR
+
+#
+# Ждём переключения режима
+#
+wait_for "mode -> POR" do
+	(shard_mode(0, P01_ADMIN_PORT, 1) == 'POR') &&
+	(shard_mode(0, P02_ADMIN_PORT, 1) == 'POR') &&
+	(shard_mode(0, P03_ADMIN_PORT, 1) == 'POR')
 end
 
 #
