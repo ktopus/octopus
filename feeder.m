@@ -166,7 +166,7 @@ recover_row:(const struct row_v14*)_row source:(id<WLogReaderState>)_source
 	assert (_row);
 	assert (_source);
 	assert ([_source source] == SHARD_ROW_LOCAL);
-	assert (!fiber_is_done (fiber));
+	assert (!fiber_is_cancelled (fiber));
 	(void)_source;
 
 	//
@@ -221,7 +221,7 @@ recover_row:(const struct row_v14*)_row source:(id<WLogReaderState>)_source
 			// r == 0, если клиент закрыл соединение и r < 0 если возникла
 			// ошибка на сокете или нить была прервана
 			//
-			if ((r < 0) && !fiber_is_done (fiber))
+			if ((r < 0) && !fiber_is_cancelled (fiber))
 				say_syserror ("%s: can't send data to client", __func__);
 			return NULL;
 		}
@@ -465,7 +465,7 @@ feeder_hot_standby (va_list _ap)
 		// Уходим в бесконечный цикл, пока данная нить не будет остановлена
 		// и можно что-то отправить клиенту
 		//
-		while (!fiber_is_done (fiber) && ([reader scount] > 0))
+		while (!fiber_is_cancelled (fiber) && ([reader scount] > 0))
 		{
 			//
 			// Если в процессе загрузки данных с лидера, возникло прервание по
@@ -551,7 +551,7 @@ feeder_hot_standby (va_list _ap)
 	// Если данную нить прервала сама нить обработки запросов, то ей
 	// ничего не отправляем, сама должна знать
 	//
-	if (!fiber_is_done (fiber))
+	if (!fiber_is_cancelled (fiber))
 		fiber_wake (connector, NULL);
 
 	assert (r->hot_standby == fiber);
@@ -715,16 +715,17 @@ feeder_connect (va_list _ap)
 				req = nreq;
 
 			//
-			// Останавливаем нить чтения/отправки данных, так как может
-			// измениться их состав
+			// Останавливаем нить чтения/отправки данных, так как нужно
+			// отменить ожидание данных если нить вышла не него в процессе
+			// загрузки, так как может быть выполнен переход к другому файлу
 			//
 			rpool_stop (&reader);
 
 			//
 			// Перенастраиваем загрузчик в соответствии с запросом. Если
-			// запрос некорректен, то останавливаем отправку данных клиенту
-			// и ждём от него следующего запроса или закрытия соединения.
-			// Диагностику ошибки клиенту отправит сам handshake
+			// запрос некорректен, то переходим на ожидание от клиента
+			// следующего запроса или закрытия соединения. Диагностику
+			// ошибки клиенту отправит сам handshake
 			//
 			if (!handshake (cfd, reader.reader, req))
 			{
@@ -744,9 +745,8 @@ feeder_connect (va_list _ap)
 			}
 
 			//
-			// Здесь нить отправки запросов клиенту не запущена. Запускаем
-			// её. Если нить не запустилась, то это невосстановимая ошибка,
-			// паникуем
+			// Запускаем нить отправки данных клиенту. Если нить не запустилась,
+			// то это невосстановимая ошибка, паникуем
 			//
 			assert (!reader.hot_standby);
 			if (!fiber_create ("feeder/hot_standby", feeder_hot_standby, fiber, &reader, cfd))
