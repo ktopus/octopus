@@ -2979,7 +2979,7 @@ memcached_balancer (va_list _ap)
 	//
 	// Продолжаем итерации пока данная нить не остановлена извне
 	//
-	for (u32 i = 0; !fiber_is_done (fiber);)
+	for (u32 i = 0; !fiber_is_cancelled (fiber);)
 	{
 		//
 		// Число блоков полного индекса, округлённое в большую сторону

@@ -694,6 +694,18 @@ VALUE key_10 0 14
 add value '10'
 END
 getting data with get from memcached 11216 done
+# octopus.set_mode(0, :POR)
+:success
+
+# octopus.set_mode(1, :POR)
+:success
+
+# octopus.set_mode(2, :POR)
+:success
+
+# octopus.set_mode(3, :POR)
+:success
+
 !!!!!!!!!!!!!!!!!!!
 ! p01 environment !
 !!!!!!!!!!!!!!!!!!!

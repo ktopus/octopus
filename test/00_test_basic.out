@@ -2345,6 +2345,18 @@ getting data from memcached 11215 done
 getting data from memcached 11216 ...
 END
 getting data from memcached 11216 done
+# octopus.set_mode(0, :POR)
+:success
+
+# octopus.set_mode(1, :POR)
+:success
+
+# octopus.set_mode(2, :POR)
+:success
+
+# octopus.set_mode(3, :POR)
+:success
+
 !!!!!!!!!!!!!!!!!!!
 ! p01 environment !
 !!!!!!!!!!!!!!!!!!!
