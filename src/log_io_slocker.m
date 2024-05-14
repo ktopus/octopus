@@ -179,7 +179,7 @@ slocker_worker (va_list _ap _unused_)
 		// Ждём сигнала об истечении времени простоя или задания на обработку
 		//
 		void* w = yield ();
-		assert (!fiber_is_zombie (fiber) && !fiber_is_done (fiber));
+		assert (!fiber_is_cancelled (fiber));
 		assert (w && ((fiber == SLIST_FIRST (&g_slocker_workers)) || (w == &timeout)));
 
 		//
@@ -289,7 +289,7 @@ slocker_get_worker (id<WLogReaderState> _source)
 		}
 	}
 
-	assert (!fiber_is_done (fiber));
+	assert (!fiber_is_cancelled (fiber));
 	return f;
 }
 

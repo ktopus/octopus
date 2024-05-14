@@ -1215,7 +1215,7 @@ tcp_server (va_list _ap)
 			assert (!w || (w == &state.io));
 			if (!w)
 			{
-				assert (fiber_is_done (fiber));
+				assert (fiber_is_cancelled (fiber));
 				return;
 			}
 
@@ -1287,7 +1287,7 @@ tcp_server (va_list _ap)
 				ev_io_stop (&state.io);
 				if (fiber_sleep (0.5) < 0)
 				{
-					assert (fiber_is_done (fiber));
+					assert (fiber_is_cancelled (fiber));
 					return;
 				}
 				ev_io_start (&state.io);
@@ -1311,7 +1311,7 @@ tcp_server (va_list _ap)
 			ev_io_stop (&state.io);
 			if (fiber_sleep (1.0) < 0)
 			{
-				assert (fiber_is_done (fiber));
+				assert (fiber_is_cancelled (fiber));
 				return;
 			}
 			ev_io_start (&state.io);
@@ -1386,7 +1386,7 @@ udp_server (va_list _ap)
 			int w = fiber_io_ready (fd, EV_READ, 0);
 			if (w < 0)
 			{
-				assert (fiber_is_done (fiber));
+				assert (fiber_is_cancelled (fiber));
 				break;
 			}
 
@@ -1407,7 +1407,7 @@ udp_server (va_list _ap)
 			say_syserror ("%s: recvfrom", __func__);
 			if (fiber_sleep (1) < 0)
 			{
-				assert (fiber_is_done (fiber));
+				assert (fiber_is_cancelled (fiber));
 				break;
 			}
 

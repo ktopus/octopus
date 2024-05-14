@@ -200,6 +200,32 @@ def shard_role(addr, adm_port, shard)
 end
 
 ##
+# Получить значение режима для заданного шарда для заданного инстанса
+#
+def shard_mode(addr, adm_port, shard)
+	TCPSocket.open(addr, adm_port) do |s|
+		s.puts "sh in #{shard}"
+		s.puts "quit"
+		s.flush
+
+		info = YAML.load(s.read)
+		if info['info']['shards']
+			info['info']['shards'].each do |x|
+				if x['shard'] == shard
+					if x['state'] == 'VALID'
+						return x['mode']
+					else
+						return ''
+					end
+				end
+			end
+		end
+
+		return ''
+	end
+end
+
+##
 # Получить значение статуса выполнения длительной операции для заданного
 # инстанса
 #

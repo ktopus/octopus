@@ -161,7 +161,7 @@ fiber_resume (struct Fiber* _f, void* _w)
 resume (struct Fiber* _f, void* _w)
 #endif
 {
-	assert (_f && !(_f->flags&FIBER_FLAGS_RWLOCK_WAIT));
+	assert (_f && !(_f->flags&FIBER_FLAGS_WAIT_RWLOCK));
 
 	_resume (_f, _w);
 }
@@ -198,20 +198,19 @@ on_yield (struct Fiber* _f)
 void
 fiber_cancel (struct Fiber* _f)
 {
-	assert (_f && !(_f->flags&FIBER_FLAGS_RWLOCK_WAIT));
-	assert (!fiber_is_done (_f));
+	assert (_f && !fiber_is_cancelled (_f));
 
 	//
 	// Устанавливаем признак завершения нити
 	//
-	fiber_flags_add (_f, FIBER_IS_CANCELLED);
+	fiber_flags_add (_f, FIBER_FLAGS_IS_CANCELLED);
 
 	//
 	// Если нить не находится в цепочке передачи управления, то передаём
 	// ей управление, чтобы она максимально быстро могла отреагировать на
 	// запрос о её завершении. В качестве параметра передаём NULL
 	//
-	bool can_be_resumed = on_yield (_f);
+	bool can_be_resumed = on_yield (_f) && !(_f->flags&FIBER_FLAGS_WAIT_RWLOCK);
 	if (can_be_resumed)
 		resume (_f, NULL);
 
@@ -224,11 +223,11 @@ fiber_cancel (struct Fiber* _f)
 }
 
 bool
-fiber_is_done (struct Fiber* _f)
+fiber_is_cancelled (struct Fiber* _f)
 {
 	assert (_f);
 
-	return fiber_is_zombie (_f) || (_f->flags&FIBER_IS_CANCELLED);
+	return !!(_f->flags&FIBER_FLAGS_IS_CANCELLED);
 }
 
 bool
@@ -245,14 +244,6 @@ fiber_is_zombie (struct Fiber* _f)
 	assert ((is_zombie && ((_f != sched) || !_f->f)) || !is_zombie);
 
 	return is_zombie;
-}
-
-bool
-fiber_is_locked (struct Fiber* _f)
-{
-	assert (_f && !fiber_is_done (_f));
-
-	return !!(_f->flags&FIBER_FLAGS_RWLOCK_WAIT);
 }
 
 /**
@@ -410,8 +401,8 @@ fiber_wake_up (void)
 static void
 _fiber_wake (struct Fiber* _f, void* _arg)
 {
-	assert (!fiber_is_done (fiber));
-	assert (_f && !fiber_is_done (_f));
+	assert (!fiber_is_cancelled (fiber));
+	assert (_f && !fiber_is_cancelled (_f));
 	assert (_f != sched);
 	assert (_f->wake == g_fiber_wake_nil);
 
@@ -441,7 +432,7 @@ _fiber_wake (struct Fiber* _f, void* _arg)
 bool
 fiber_wake (struct Fiber* _f, void* _arg)
 {
-	assert (_f && !(_f->flags&FIBER_FLAGS_RWLOCK_WAIT));
+	assert (_f && !(_f->flags&FIBER_FLAGS_WAIT_RWLOCK));
 
 	//
 	// Если нить уже находится в очереди на асинхронную передачу
@@ -489,14 +480,16 @@ int
 fiber_sleep (double _timeout)
 {
 	assert (fiber != sched);
-	assert (fiber && !fiber_is_done (fiber));
+	assert (fiber && !fiber_is_cancelled (fiber));
 
 	ev_timer timeout = { .coro = 1 };
 	ev_timer_init (&timeout, (void*)fiber, _timeout, 0);
 	if (_timeout > 0.0)
 		ev_timer_start (&timeout);
 
+	fiber_flags_add (fiber, FIBER_FLAGS_WAIT_TIMEOUT);
 	void* w = yield ();
+	fiber_flags_remove (fiber, FIBER_FLAGS_WAIT_TIMEOUT);
 
 	fiber_wake_cancel (fiber);
 	ev_timer_stop (&timeout);
@@ -506,6 +499,16 @@ fiber_sleep (double _timeout)
 	if (w == &timeout)
 		return 0;
 
+	//
+	// Если передано значение, то возвращаем дополнительные флаги. При
+	// этом переданное значение (w) игнорируем
+	//
+	if (fiber->flags&FIBER_FLAGS_VALUE)
+		return (int)(fiber->flags&(~FIBER_FLAGS_SYSALL));
+
+	//
+	// В остальных случаях выбрасываем исключение
+	//
 	@throw (id)w;
 }
 
@@ -513,7 +516,7 @@ int
 fiber_idle ()
 {
 	assert (fiber != sched);
-	assert (fiber && !fiber_is_done (fiber));
+	assert (fiber && !fiber_is_cancelled (fiber));
 
 	//
 	// Ускоряем запуск данной нити в случае отсутствия событий в очереди
@@ -542,7 +545,9 @@ fiber_idle ()
 	ev_idle_init (&idle1, (void*)fiber);
 	ev_idle_start (&idle1);
 
+	fiber_flags_add (fiber, FIBER_FLAGS_WAIT_TIMEOUT);
 	void* w = yield ();
+	fiber_flags_remove (fiber, FIBER_FLAGS_WAIT_TIMEOUT);
 
 	ev_idle_stop (&idle1);
 	ev_check_stop (&idle0);
@@ -564,12 +569,23 @@ fiber_idle ()
 	if (!w)
 		return -1;
 	//
-	// Если пришло неизвестное событие, то тоже сразу прерываемся выбросом
-	// исключения. Так то здесь всегда срабатывает idle0, однако для общности
-	// проверяем оба события
+	// Если пришло неизвестное событие. Так то здесь всегда срабатывает
+	// idle0, однако для общности проверяем оба события
 	//
 	if ((w != &idle0) && (w != &idle1))
+	{
+		//
+		// Если передано значение, то возвращаем дополнительные флаги. При
+		// этом переданное значение (w) игнорируем
+		//
+		if (fiber->flags&FIBER_FLAGS_VALUE)
+			return (int)(fiber->flags&(~FIBER_FLAGS_SYSALL));
+
+		//
+		// Иначе выбрасываем исключение
+		//
 		@throw (id)w;
+	}
 
 	//
 	// Сработало одно из idle* событий
@@ -583,7 +599,7 @@ fiber_io_ready (int _fd, int _events, double _timeout)
 	assert (_fd >= 0);
 	assert (_events != 0);
 	assert (fiber != sched);
-	assert (fiber && !fiber_is_done (fiber));
+	assert (fiber && !fiber_is_cancelled (fiber));
 
 	ev_io io = { .coro = 1 };
 	ev_io_init (&io, (void*)fiber, _fd, _events);
@@ -594,7 +610,9 @@ fiber_io_ready (int _fd, int _events, double _timeout)
 	if (_timeout > 0.0)
 		ev_timer_start (&timeout);
 
+	fiber_flags_add (fiber, FIBER_FLAGS_WAIT_IO);
 	void* w = yield ();
+	fiber_flags_remove (fiber, FIBER_FLAGS_WAIT_IO);
 
 	fiber_wake_cancel (fiber);
 	ev_timer_stop (&timeout);
@@ -611,16 +629,18 @@ fiber_io_ready (int _fd, int _events, double _timeout)
 }
 
 int
-wait_for_child (pid_t _pid)
+fiber_wait4child (pid_t _pid)
 {
 	assert (fiber != sched);
-	assert (fiber && !fiber_is_done (fiber));
+	assert (fiber && !fiber_is_cancelled (fiber));
 
 	ev_child child = { .coro = 1 };
 	ev_child_init  (&child, (void*)fiber, _pid, 0);
 	ev_child_start (&child);
 
+	fiber_flags_add (fiber, FIBER_FLAGS_WAIT_IO);
 	void* w = yield ();
+	fiber_flags_remove (fiber, FIBER_FLAGS_WAIT_IO);
 
 	fiber_wake_cancel (fiber);
 	ev_child_stop (&child);
@@ -1007,7 +1027,7 @@ fiber_gc ()
 void
 fiber_cleanup_all ()
 {
-	assert (!fiber_is_done (fiber));
+	assert (!fiber_is_cancelled (fiber));
 
 	// //
 	// // Переводим в режим "зомби" все активные нити, кроме диспетчера и нити,
@@ -1069,22 +1089,32 @@ fiber_cleanup_all ()
 	}
 }
 
-void
+u32
+fiber_flags (struct Fiber* _f)
+{
+	assert (_f && !fiber_is_zombie (_f));
+
+	return _f->flags;
+}
+
+u32
 fiber_flags_add (struct Fiber* _f, u32 _flags)
 {
 	assert (_f && !fiber_is_zombie (_f));
-	assert ((_f->flags&_flags) == 0);
 
+	u32 of = _f->flags;
 	_f->flags |= _flags;
+	return of;
 }
 
-void
+u32
 fiber_flags_remove (struct Fiber* _f, u32 _flags)
 {
-	assert (_f);
-	assert ((_f->flags&_flags) == _flags);
+	assert (_f && !fiber_is_zombie (_f));
 
+	u32 of = _f->flags;
 	_f->flags &= ~_flags;
+	return of;
 }
 
 void
@@ -1335,6 +1365,32 @@ fiber_opdelay ()
 	return fiber_idle ();
 }
 
+void
+fiber_setv (Fiber* _f, void* _value, u32 _flags)
+{
+	assert (_f && !fiber_is_cancelled (_f));
+	assert ((_f->flags&FIBER_FLAGS_VALUE) == 0);
+	assert (!_f->value);
+	assert ((_flags&FIBER_FLAGS_SYSALL) == 0);
+
+	_f->value = _value;
+	fiber_flags_add (_f, _flags|FIBER_FLAGS_VALUE);
+	if (_f->flags&FIBER_FLAGS_WAIT_TIMEOUT)
+		fiber_wake (_f, _f->value);
+}
+
+void*
+fiber_getv ()
+{
+	assert (fiber && !fiber_is_cancelled (fiber));
+	assert (fiber->flags&FIBER_FLAGS_VALUE);
+
+	fiber_flags_remove (fiber, (~FIBER_FLAGS_SYSALL)|FIBER_FLAGS_VALUE);
+	void* v = fiber->value;
+	fiber->value = NULL;
+	return v;
+}
+
 /**
  * @brief Определение кодов имён для статистики
  */
@@ -1579,36 +1635,13 @@ free
 -(void)
 setValue:(id)_val
 {
-	assert ((self->flags&FIBER_FLAGS_VALUE_D) == 0);
-
-	fiber_flags_add (self, FIBER_FLAGS_VALUE_D);
-	_fiber_wake (self, _val);
+	fiber_setv (self, _val, FIBER_FLAGS_ADD_WAITER_VALUE);
 }
 
 -(void)
 setError:(id)_err
 {
-	assert ((self->flags&FIBER_FLAGS_VALUE_D) == 0);
-
-	_fiber_wake (self, _err);
-}
-
--(id)
-yield
-{
-	id res = yield ();
-
-	fiber_wake_cancel (self);
-	if (self->flags&FIBER_FLAGS_VALUE_D)
-	{
-		if (res)
-			[res autorelease];
-
-		fiber_flags_remove (self, FIBER_FLAGS_VALUE_D);
-		return res;
-	}
-
-	@throw res;
+	fiber_setv (self, _err, FIBER_FLAGS_ADD_WAITER_ERROR);
 }
 @end
 
@@ -1624,12 +1657,7 @@ rwcond_wait (struct rwlock* _lock)
 	// разблокировки
 	//
 	assert (!fiber->wake_link.tqe_prev);
-	assert (!(fiber->flags&FIBER_FLAGS_RWLOCK_WAIT));
-
-	//
-	// Устанавливаем флаг ожидания разблокировки
-	//
-	fiber_flags_add (fiber, FIBER_FLAGS_RWLOCK_WAIT);
+	assert (!(fiber->flags&FIBER_FLAGS_WAIT_RWLOCK));
 
 	//
 	// Добавляем себя в конец списка нитей, ожидающих разблокировку
@@ -1640,14 +1668,11 @@ rwcond_wait (struct rwlock* _lock)
 	// Здесь нас может прервать только rwbroadcast. Всё остальное считаем
 	// ошибкой программиста
 	//
+	fiber_flags_add (fiber, FIBER_FLAGS_WAIT_RWLOCK);
 	void* w = yield ();
 	assert (w == g_rwlock_msg);
 	assert (!fiber->wake_link.tqe_prev);
-
-	//
-	// Убираем флаг ожидания разблокировки
-	//
-	fiber_flags_remove (fiber, FIBER_FLAGS_RWLOCK_WAIT);
+	fiber_flags_remove (fiber, FIBER_FLAGS_WAIT_RWLOCK);
 }
 
 /**
@@ -1660,7 +1685,7 @@ rwcond_wait (struct rwlock* _lock)
 static void
 rwbroadcast (struct rwlock* _lock)
 {
-	assert (!(fiber->flags&FIBER_FLAGS_RWLOCK_WAIT));
+	assert (!(fiber->flags&FIBER_FLAGS_WAIT_RWLOCK));
 
 	//
 	// Переносим (это автоматически очистит список _lock->waiters) список
@@ -1678,7 +1703,7 @@ rwbroadcast (struct rwlock* _lock)
 	while (!TAILQ_EMPTY (&waiters))
 	{
 		Fiber* f = TAILQ_FIRST (&waiters);
-		assert (f && (f->flags&FIBER_FLAGS_RWLOCK_WAIT));
+		assert (f && (f->flags&FIBER_FLAGS_WAIT_RWLOCK));
 
 		//
 		// Убираем нить из очереди на разблокировку

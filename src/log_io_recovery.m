@@ -695,13 +695,13 @@ rcvr_snapshot_run ()
 			int status;
 			@try
 			{
-				status = wait_for_child (p);
+				status = fiber_wait4child (p);
 				if (status == EXIT_SUCCESS)
 					g_snapshot_lsn = wstate->lsn;
 			}
 			@catch (id w)
 			{
-				say_warn ("%s: wait_for_child aborted from %s", __func__,
+				say_warn ("%s: fiber_wait4child aborted from %s", __func__,
 						  ((ev_watcher*)w)->cb_src);
 				status = -1;
 			}
@@ -1389,14 +1389,29 @@ rcvr_notify_force (u16 _sid, u16 _msg)
 		// версии отправляемой конфигурации
 		//
 		struct iproto header = {.msg_code = _msg,
-								 .shard_id = [shard id],
-								 .data_len = sop_size (sop)};
+								.shard_id = [shard id],
+								.data_len = sop_size (sop)};
 		struct iovec iov[] =
 		{
 			{ sop, header.data_len }
 		};
 		notify (&header, iov, nelem (iov));
 	}
+}
+
+void
+rcvr_notify_forceall (u16 _msg)
+{
+	//
+	// Генерируем для всех шардов заданное сообщение
+	//
+	for (u16 i = 0; i < MAX_SHARDS; ++i)
+		rcvr_notify_force (i, _msg);
+
+	//
+	// Принудительная отправка всех буферизированных сообщений
+	//
+	notify (NULL, NULL, 0);
 }
 
 /**
@@ -1602,17 +1617,18 @@ rcvr_udp_notify_cb (struct iproto* _msg)
 		// будет указывать на старое соединение, но с увеличенным числом
 		// ссылок)
 		//
-		// Лидер мог прислать конфигурацию с нулевым числом инстансов, в
-		// этом случае просто сбрасываем прокси
+		// Лидер мог прислать конфигурацию с нулевым числом инстансов или
+		// сообщение о том, что он потерял лидерство, в этом случае просто
+		// сбрасываем прокси
 		//
 		struct iproto_egress* new_proxy = NULL;
-		if ((_msg->msg_code != MSG_PING_NL) && (peers_count > 0))
+		if ((_msg->msg_code == MSG_PING) && (peers_count > 0))
 			new_proxy = remote_add_peer_primary (peer_addr (cfg_peer_name (peers[0]), PORT_PRIMARY));
 
 		//
 		// Освобождаем старое соединение. Если оно не равно новому и более
 		// нигде не используется, то оно будет здесь закрыто, а все висящие
-		// на нём клиенту отфутболены с ошибкой
+		// на нём клиенты отфутболены с ошибкой
 		//
 		if (route->proxy)
 			iproto_remote_stop_reconnect (route->proxy);
@@ -1651,28 +1667,34 @@ rcvr_udp_notify_cb (struct iproto* _msg)
 		if (!route->shard && sop_is_local_by_peers (peers_count, peers))
 		{
 			//
-			// Синхронизируем доступ к шарду в каждой ветке отдельно, чтобы
-			// не мешать другим операциям, когда это не нужно
+			// Если это сообщение о доступности лидера
 			//
-			wlock (&route->lock);
+			if (_msg->msg_code == MSG_PING)
+			{
+				//
+				// Синхронизируем доступ к шарду в каждой ветке отдельно, чтобы
+				// не мешать другим операциям, когда это не нужно
+				//
+				wlock (&route->lock);
 
-			//
-			// Создаём "болванку" шарда заданного типа. Он будет инициализирован
-			// при загрузке команды создания шарда с лидера из снапшота или
-			// журнала
-			//
-			id<Shard> shard = rcvr_shard_create_stub (_msg->shard_id, sop->type);
+				//
+				// Создаём "болванку" шарда заданного типа. Он будет инициализирован
+				// при загрузке команды создания шарда с лидера из снапшота или
+				// журнала
+				//
+				id<Shard> shard = rcvr_shard_create_stub (_msg->shard_id, sop->type);
 
-			//
-			// Запускаем шард для самостоятельной работы с загрузкой данных
-			// начиная с заданного инстанса
-			//
-			[shard run:peers[0]];
+				//
+				// Запускаем шард для самостоятельной работы с загрузкой данных
+				// начиная с заданного инстанса
+				//
+				[shard run:peers[0]];
 
-			//
-			// Освобождаем блокировку шарда
-			//
-			wunlock (&route->lock);
+				//
+				// Освобождаем блокировку шарда
+				//
+				wunlock (&route->lock);
+			}
 		}
 		//
 		// Иначе если шард на данном инстансе есть, но он не должен здесь
@@ -1684,75 +1706,84 @@ rcvr_udp_notify_cb (struct iproto* _msg)
 		//
 		else if (route->shard && !sop_is_local_by_peers (peers_count, peers))
 		{
-			wlock (&route->lock);
-			[route->shard remove];
-			wunlock (&route->lock);
+			//
+			// Удаляем шард с инстанса только если это сообщение о доступности
+			// лидера, иначе нет смысла суетиться, ждём сообшение от реального
+			// лидера
+			//
+			if (_msg->msg_code == MSG_PING)
+			{
+				wlock (&route->lock);
+				[route->shard remove];
+				wunlock (&route->lock);
+			}
 		}
 		//
 		// Иначе если шард есть на инстансе и данный инстанс включён в список
 		// инстансов шарда
 		//
-		// FIXME: может по команде MSG_PING_NL ускорять перезапуск процедуры
-		//        перевыборов в RAFT режиме, в качестве параметра передавая
-		//        случайную задержку в drand (not_hb_treshold + 1.0). Для
-		//        этого нужно предварительно реализовать fiber_hasv,
-		//        void* fiber_getv (u16* _flags)и fiber_setv (void*, u16 _flags)
-		//        (вместо Fiber::setValue/getValue/yield). Чтобы функции
-		//        fiber_sleep, fiber_idle и fiber_opdelay возвращали в качестве
-		//        положительного результата набор пользовательских флагов (flags),
-		//        а затем можно было получить переданные данные. При этом не
-		//        должны выбрасываться исключения, если была передача значения.
-		//        Передавать можно через пул памяти нити или autorelease:
-		//            * bool fiber_has (), есть ли переданное значение;
-		//            * void* fiber_getv (u16* _flags) - переданное значение;
-		//            * void fiber_setv (Fiber* _f, u16 _flags, u16 _len, void* _data)
-		//              передача параметра через пул памяти нити;
-		//            * void fiber_setv_autorelease (u16 _flags, id _o) - передача
-		//              параметра через пул autorelease.
-		//
 		else if (route->shard && sop_is_local_by_peers (peers_count, peers))
 		{
 			//
-			// Если лидер находится в режиме POR, то необходимо проверить режим
-			// работы шарда на данном инстансе. Если он находится в режиме RAFT,
-			// то надо форсировать переход шарда в режим POR и на данном инстансе
-			// иначе он никогда не дождётся подтверждающей записи с лидера, так
-			// как тот уже пишет данные только в свой журнал
+			// Если это сообщение о доступности лидера
 			//
-			// В остальных случаях связь фолловера с лидером не прерывается,
-			// поэтому предпринимать специальные усилия не надо
-			//
-			if ((sop->mode == SHARD_MODE_POR) && ([route->shard mode] == SHARD_MODE_RAFT))
+			if (_msg->msg_code == MSG_PING)
 			{
-				if ([route->shard executor] && ([[route->shard executor] state] == SHARD_STATE_VALID_D))
+				//
+				// Если лидер находится в режиме POR, то необходимо проверить
+				// режим работы шарда на данном инстансе. Если он находится в
+				// режиме RAFT, то надо форсировать переход шарда в режим POR
+				// и на данном инстансе иначе он никогда не дождётся подтверждающей
+				// записи от лидера, так как тот уже пишет данные только в свой
+				// журнал
+				//
+				// В остальных случаях связь фолловера с лидером не прерывается,
+				// поэтому предпринимать специальные усилия не надо
+				//
+				if ((sop->mode == SHARD_MODE_POR) && ([route->shard mode] == SHARD_MODE_RAFT))
+				{
+					wlock (&route->lock);
+					[route->shard run:peers[0]];
+					wunlock (&route->lock);
+				}
+
+				//
+				// Переключаем загрузку на нового лидера шарда в режиме работы
+				// POR. Это необходимо при выполнении принудительного переключения
+				// лидера шарда, поскольку никак иначе эта информация до фолловеров
+				// в режиме POR дойти не может
+				//
+				// Если старый лидер не был удалён из конфигурации шарда и стал
+				// фолловером, то данный инстанс может получить данные о смене
+				// лидера и с него (через feeder) и переключится на нового лидера
+				// при применении новой конфигурации, но поскольку нам всё равно
+				// каким именно образом произойдёт данное переключение то никаких
+				// дополнительных условий не проверяем
+				//
+				else if ((sop->mode == SHARD_MODE_POR) && ([route->shard mode] == SHARD_MODE_POR) &&
+						 (peers[0] != [route->shard peer:0]))
 				{
 					wlock (&route->lock);
 					[route->shard run:peers[0]];
 					wunlock (&route->lock);
 				}
 			}
-
 			//
-			// Переключаем загрузку на нового лидера шарда в режиме работы POR
-			// Это необходимо при выполнении принудительного переключение лидера
-			// шарда, поскольку никак иначе эта информация до фолловеров в режиме
-			// POR дойти не может
+			// Если это сообщение о недоступности лидера
 			//
-			// Если старый лидер не был удалён из конфигурации шарда и стал
-			// фолловером, то данный инстанс может получить данные о смене лидера
-			// и с него (через feeder) и переключится на нового лидера при применении
-			// новой конфигурации, но поскольку нам всё равно каким именно образом
-			// произойдёт данное переключение то никаких дополнительных условий
-			// не проверяем
-			//
-			else if ((sop->mode == SHARD_MODE_POR) && ([route->shard mode] == SHARD_MODE_POR) &&
-					 (peers[0] != [route->shard peer:0]))
+			else if (_msg->msg_code == MSG_PING_NL)
 			{
-				if ([route->shard executor] && ([[route->shard executor] state] == SHARD_STATE_VALID_D))
+				//
+				// Для режима RAFT ускоряем перевыборы со случайным таймаутом,
+				// чтобы не толкаться. Для режима POR ничего не ускоряем, так
+				// как там рулят только админы руками, никакой автоматики!
+				//
+				// Проверку на роль делаем, чтобы застраховаться от уже
+				// запущенных перевыборов. Хотя и вряд ли, но мало ли
+				//
+				if (([route->shard mode] == SHARD_MODE_RAFT) && ([route->shard role] == SHARD_ROLE_FOLLOWER))
 				{
-					wlock (&route->lock);
-					[route->shard run:peers[0]];
-					wunlock (&route->lock);
+					[route->shard force_leader:drand (0.5*cfg.nop_hb_delay)];
 				}
 			}
 		}
@@ -1960,7 +1991,7 @@ rcvr_nop_hb_worker (va_list _ap _unused_)
 		// Ждём сигнала об истечении времени простоя или задания на обработку
 		//
 		void* w = yield ();
-		assert (!fiber_is_zombie (fiber) && !fiber_is_done (fiber));
+		assert (!fiber_is_cancelled (fiber));
 		assert (w && ((fiber == SLIST_FIRST (&g_nop_hb_workers)) || (w == &timeout)));
 
 		//
@@ -2054,7 +2085,7 @@ rcvr_nop_hb_get_worker ()
 		else
 		{
 			mbox_wait (&g_nop_hb_workers_mbox);
-			assert (!fiber_is_done (fiber));
+			assert (!fiber_is_cancelled (fiber));
 		}
 	}
 
@@ -2855,7 +2886,9 @@ rcvr_shard_alter_follower_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 			// лидером
 			//
 			if ([[shard executor] state] != SHARD_STATE_VALID_D)
-				iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "shard:%"PRIu16" is not in valid state (state:%"PRIi8")", sid, [[shard executor] state]);
+				iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "shard:%"PRIu16" is not "
+														   "in valid state (state:%"PRIi8")",
+								  sid, [[shard executor] state]);
 
 			//
 			// Признак игнорирования наличия лидера
@@ -2869,12 +2902,14 @@ rcvr_shard_alter_follower_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 			// смены лидера, то выполнить принудительную смену лидера нельзя
 			//
 			if (route->proxy && !force)
-				iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "leader of shard:%"PRIu16" is alive", sid);
+				iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "leader of shard:%"PRIu16
+														   " is alive", sid);
 
 			//
-			// Явно запускаем смену лидера
+			// Явно запускаем смену лидера с минимальным временем ожидания,
+			// так как точно известно, кто должен быть лидером
 			//
-			[shard force_leader];
+			[shard force_leader:0.0];
 			break;
 
 		case SHARD_CMD_RESET:

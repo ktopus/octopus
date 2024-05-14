@@ -359,7 +359,7 @@ reader_is_done (WLogReader* _self, u16 _state)
 {
 	assert (_self);
 
-	bool is_done = fiber_is_done (fiber);
+	bool is_done = fiber_is_cancelled (fiber);
 
 	if (is_done)
 		reader_state_add (_self, WLOG_READER_STATE_ABORT);
@@ -1540,12 +1540,12 @@ contains_full_row_v14 (const struct iproto_retcode* _reply)
 }
 
 /**
- * @brief Размер блока под имя фильтра
+ * @brief Размер блока под имя фильтра для версии 2
  */
 #define REPLICATION_FILTER_NAME_LEN 32
 
 /**
- * @name Типы фильтров
+ * @name Типы фильтров для версии 2
  */
 /** @{*/
 /**
@@ -1560,8 +1560,7 @@ contains_full_row_v14 (const struct iproto_retcode* _reply)
  */
 #define FILTER_TYPE_LUA (1)
 /**
- * @brief Фильтр реализован в виде C-процедуры и идентифицируется именем в
- *        таблице
+ * @brief Фильтр реализован в виде C-процедуры и идентифицируется именем
  *
  * На текущий момент для версии протокола 2 используется только одно имя ---
  * shard.
@@ -1580,7 +1579,7 @@ struct replication_handshake_v2
 	u32 ver;
 
 	/**
-	 * @brief @a lsn ли @a scn для начала загрузки в зависимости
+	 * @brief @a lsn или @a scn для начала загрузки в зависимости
 	 *        от фильтра
 	 */
 	i64 scn;
@@ -1644,8 +1643,8 @@ reader_remote_send (int _fd, struct iproto* _req, const struct iovec* _iov, int 
 	memcpy (iov + 1, _iov, sizeof (*_iov)*_cnt);
 
 	//
-	// Отправляем запрос с ожиданием отправки без блокировки процесса но
-	// с блокировкой нити
+	// Отправляем запрос с ожиданием отправки без блокировки процесса
+	// но с блокировкой нити
 	//
 	return fiber_writev (_fd, iov, nelem (iov), 0.0);
 }
@@ -1801,8 +1800,8 @@ reader_remote_handshake_v2 (WLogReaderRemote* _self)
 }
 
 /**
- * @brief Упаковка текущего состояния загрузчика в буфер в соответствии с
- *        протоколом "wlog"
+ * @brief Упаковка текущего состояния загрузчика в буфер в соответствии
+ *        с протоколом "wlog"
  *
  * @return идентификатор шарда, для которого упакованы данные или
  *         @a SHARD_ID_UNDEFINED, если упакованы данные для более
@@ -1875,7 +1874,9 @@ reader_remote_encode_wstate (WLogReaderRemote* _self, struct tbuf* _out)
 			tbuf_ensure (_out, sizeof (u16) + scount*(sizeof (u16) + sizeof (u64)));
 
 			write_u16 (_out, scount);
-			for (u16 sid = reader_nsid (_self, SHARD_ID_UNDEFINED); sid < SHARD_ID_UNDEFINED; sid = reader_nsid (_self, sid))
+			for (u16 sid = reader_nsid (_self, SHARD_ID_UNDEFINED);
+				 sid < SHARD_ID_UNDEFINED;
+				 sid = reader_nsid (_self, sid))
 			{
 				write_u16 (_out, sid);
 				write_u64 (_out, reader_scn (_self, sid));
@@ -2369,12 +2370,12 @@ fetch
 						//
 						u32 version = read_u32 (&m_rbuf);
 						if (version != m_version)
-							iproto_raise_fmt (ERR_CODE_UNKNOWN_ERROR, "wrong version %"PRIu32
+							iproto_raise_fmt (ERR_CODE_UNKNOWN_ERROR, "got version %"PRIu32
 																	  " instead %"PRIu32,
 											  version, m_version);
 
 						//
-						// Если всё норм, то данную ответ пропускаем
+						// Если всё норм, то данный ответ пропускаем
 						//
 						break;
 					}

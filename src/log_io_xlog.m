@@ -1864,7 +1864,7 @@ xlog_fetch_row (XLog* _xlog)
 			// Если нить прервана, то больше ничего не проверяем и возвращаем
 			// указатель на место последней успешно прочитанной записи
 			//
-			if (fiber_is_done (fiber))
+			if (fiber_is_cancelled (fiber))
 			{
 				xf_set (_xlog->m_fd, good_offt);
 				return NULL;
@@ -3088,7 +3088,7 @@ xdir_find_with_wstate (XDir* _xdir, u16 _mode, double _iorl, const struct wlog_s
 			XLog* xlog = xdir_open_for_read (_xdir, _mode, _iorl, *lsns, ws);
 			if (!xlog)
 			{
-				if (!fiber_is_done (fiber))
+				if (!fiber_is_cancelled (fiber))
 					say_error ("%s: can't open xlog with lsn:%"PRIu64" in '%s'",
 							   __func__, *lsns, xdir_dirname (_xdir));
 				return nil;

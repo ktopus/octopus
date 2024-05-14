@@ -1329,13 +1329,7 @@ wlog_pipe_recv (ev_io* _ev, int _revents _unused_)
 	//
 	if (r == 0)
 	{
-		//
-		// Рассылаем всем уведомления, что мы в обмороке
-		//
-		for (u16 i = 0; i < MAX_SHARDS; ++i)
-			rcvr_notify_force (i, MSG_PING_NL);
-		notify (NULL, NULL, 0);
-
+		rcvr_notify_forceall (MSG_PING_NL);
 		panic ("%s: WLOG writer is gone, send NO LEADER NOTIFY to all", __func__);
 	}
 
@@ -1354,6 +1348,7 @@ wlog_pipe_recv (ev_io* _ev, int _revents _unused_)
 		//
 		// На остальные ошибки паникуем
 		//
+		rcvr_notify_forceall (MSG_PING_NL);
 		panic_syserror ("%s: WLOG writer error", __func__);
 	}
 

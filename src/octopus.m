@@ -482,15 +482,18 @@ tnt_uptime(void)
 }
 
 #if OCT_RECOVERY
+/**
+ * @brief Запланировать сброс снапшота по сигналу @a SIGUSR1
+ */
 static void
-save_snapshot (void* _ev __attribute__((unused)), int _events __attribute__((unused)))
+save_snapshot (void* _ev _unused_, int _events _unused_)
 {
 	//
-	// Принудительно разрываем журнал. Делаем это путём запуска процедуры
-	// в отдельной нити, так как данная нить отправляет запрос в другой
-	// процесс и ждёт от него ответа
+	// Принудительно разрываем журнал. Делаем это через запуск отдельной
+	// нити, так как в данной функции будет выполняться yield, для которого
+	// нужно кому-то вернуть управление
 	//
-	fiber_create ("save_snapshot/rcvr_wlog_cut", (void*)rcvr_wlog_cut);
+	fiber_create ("octopus/snapshot", (void*)rcvr_wlog_cut);
 
 	//
 	// Запрашиваем сброс снапшота
@@ -498,20 +501,65 @@ save_snapshot (void* _ev __attribute__((unused)), int _events __attribute__((unu
 	if (!rcvr_snapshot_request ())
 		say_warn ("%s: can't requrest snapshot, check shards state and request it again ...", __func__);
 }
+
+/**
+ * @brief Разослать всем инстансам информацию о том, что данный инстанс
+ *        больше не может быть лидером
+ *
+ * Функция синхронная, никакой функционал нитей не использует и может
+ * вызываться из обработчиков сигналов. А так же может быть зарегистрирована
+ * в качестве функции завершения программы через atexit.
+ */
+static void
+notify_nl2all (void)
+{
+	if (getpid () == master_pid)
+		rcvr_notify_forceall (MSG_PING_NL);
+	else
+		say_warn ("%s: not a main process", __func__);
+}
+
+/**
+ * @brief Перехватываем сигналы прерывания выполнения программы
+ *
+ * Основная задача данной функции --- разослать всем инстансам сообщение,
+ * что данный инстанс больще не может выполнять роль лидера для шардов.
+ */
+static void
+sig_abrt (int _sig)
+{
+	switch (_sig)
+	{
+		case SIGILL:
+			say_error ("%s: SIGILL received, terminating", __func__);
+			break;
+
+		case SIGABRT:
+			say_error ("%s: SIGABRT received, terminating", __func__);
+			break;
+
+		case SIGSEGV:
+			say_error ("%s: SIGSEGV received, terminating", __func__);
+			break;
+	}
+
+	notify_nl2all ();
+	_exit (EXIT_FAILURE);
+}
 #endif
 
 static void
-sig_int(int sig __attribute__((unused)))
+sig_int (int _sig _unused_)
 {
-	say_info("SIGINT or SIGTERM recieved, terminating");
+	say_info ("SIGINT or SIGTERM recieved, terminating");
 
 #ifdef COVERAGE
-	__gcov_flush();
+	__gcov_flush ();
 #endif
-	if (master_pid == getpid()) {
-		exit(EXIT_SUCCESS);
-	} else
-		_exit(EXIT_SUCCESS);
+	if (master_pid == getpid ())
+		exit (EXIT_SUCCESS);
+	else
+		_exit (EXIT_SUCCESS);
 }
 
 static void
@@ -522,23 +570,36 @@ signal_init(void)
 	sigemptyset(&sa.sa_mask);
 
 	sa.sa_handler = SIG_IGN;
-	if (sigaction(SIGPIPE, &sa, 0) == -1)
+	if (sigaction(SIGPIPE, &sa, 0) < 0)
 		goto error;
 
 	sa.sa_handler = sig_int;
-	if (sigaction(SIGINT, &sa, 0) == -1 ||
-	    sigaction(SIGTERM, &sa, 0) == -1 ||
-	    sigaction(SIGHUP, &sa, 0) == -1)
+	if ((sigaction (SIGINT , &sa, 0) < 0) ||
+	    (sigaction (SIGTERM, &sa, 0) < 0) ||
+	    (sigaction (SIGHUP , &sa, 0) < 0))
+	{
 		goto error;
+	}
+
+#if OCT_RECOVERY
+	sa.sa_handler = sig_abrt;
+	if ((sigaction (SIGILL , &sa, 0) < 0) ||
+	    (sigaction (SIGABRT, &sa, 0) < 0) ||
+	    (sigaction (SIGSEGV, &sa, 0) < 0))
+	{
+		goto error;
+	}
+#endif
 
 	sa.sa_handler = maximize_core_rlimit;
-	if (sigaction(SIGUSR2, &sa, 0) == -1)
+	if (sigaction (SIGUSR2, &sa, 0) == -1)
 		goto error;
 
 	return;
-      error:
-	say_syserror("sigaction");
-	exit(EX_OSERR);
+
+error:
+	say_syserror ("sigaction");
+	exit (EX_OSERR);
 }
 
 static int pid_file = -1;
@@ -576,16 +637,22 @@ create_pid(void)
 	}
 }
 
+/**
+ * @brief Удалить файл с идентификатором мастер-процесса
+ */
 static void
-remove_pid(void)
+remove_pid (void)
 {
-	if (getpid() == master_pid) {
-		unlink(cfg.pid_file);
-		close(pid_file);
-	} else
-		say_warn("%s: not a master", __func__);
+	if (getpid () == master_pid)
+	{
+		close (pid_file);
+		unlink (cfg.pid_file);
+	}
+	else
+	{
+		say_warn ("%s: not a main process", __func__);
+	}
 }
-
 
 #if OCT_CHILDREN
 void
@@ -886,127 +953,130 @@ octopus(int argc, char **argv)
 			free (value);
 		}
 
-		return 1;
+		return EXIT_FAILURE;
 	}
 
-	if (cfg.work_dir != NULL && chdir(cfg.work_dir) == -1)
-		say_syserror("can't chdir to `%s'", cfg.work_dir);
+	if (cfg.work_dir && (chdir (cfg.work_dir) < 0))
+		say_syserror ("%s: can't chdir to '%s'", __func__, cfg.work_dir);
 
-	if (cfg.username != NULL) {
-		if (getuid() == 0 || geteuid() == 0) {
+	if (cfg.username)
+	{
+		if ((getuid () == 0) || (geteuid () == 0))
+		{
 			struct passwd *pw;
 			errno = 0;
-			if ((pw = getpwnam(cfg.username)) == 0) {
+			if ((pw = getpwnam (cfg.username)) == 0)
+			{
 				if (errno == 0)
 					errno = ENOENT;
-				say_syserror("getpwnam(\"%s\")", cfg.username);
-				exit(EX_NOUSER);
+				say_syserror ("%s: getpwnam(\"%s\")", __func__, cfg.username);
+				exit (EX_NOUSER);
 			}
-			if (setgid(pw->pw_gid) < 0 || setuid(pw->pw_uid) < 0 || seteuid(pw->pw_uid)) {
-				say_syserror("setgit/setuid");
-				exit(EX_OSERR);
+
+			if ((setgid (pw->pw_gid) < 0) || (setuid (pw->pw_uid) < 0) || seteuid (pw->pw_uid))
+			{
+				say_syserror ("%s: setgit/setuid", __func__);
+				exit (EX_OSERR);
 			}
-		} else {
-			say_error("can't swith to %s: i'm not root", cfg.username);
+		}
+		else
+		{
+			say_error ("%s: can't swith to %s: i'm not root", __func__, cfg.username);
 		}
 	}
 
-	if (cfg.coredump > 0) {
+	if (cfg.coredump > 0)
+	{
 #if HAVE_PRCTL
-		if (prctl(PR_SET_DUMPABLE, 1, 0, 0, 0) < 0) {
-			say_syserror("prctl");
-			exit(EX_OSERR);
+		if (prctl (PR_SET_DUMPABLE, 1, 0, 0, 0) < 0)
+		{
+			say_syserror ("%s: prctl", __func__);
+			exit (EX_OSERR);
 		}
 #endif
 	}
 
-	if (gopt(opt, 'D')) {
-		if (daemonize(1, 0) < 0)
-			panic("unable to daemonize");
-		master_pid = getpid();
+	if (gopt (opt, 'D'))
+	{
+		if (daemonize (1, 0) < 0)
+			panic ("%s: unable to daemonize", __func__);
+		master_pid = getpid ();
 	}
 
-	if (getenv("OCTOPUS_NO_PID")) {
-		say_warn("WARNING: PID file disabled by OCTOPUS_NO_PID var");
+	if (getenv ("OCTOPUS_NO_PID"))
+	{
+		say_warn ("WARNING: PID file disabled by OCTOPUS_NO_PID var");
 		cfg.pid_file = NULL;
 	}
-
-	if (cfg.pid_file != NULL) {
-		create_pid();
-		atexit(remove_pid);
+	if (cfg.pid_file)
+	{
+		create_pid ();
+		atexit (remove_pid);
 	}
 
-	say_logger_init(cfg.logger_nonblock);
+	say_logger_init (cfg.logger_nonblock);
 	booting = false;
 
 	if (cfg_err_offt)
-		say_warn("config warnings: %s", cfg_err);
+		say_warn ("%s: config warnings: %s", __func__, cfg_err);
 
 #if CFG_snap_dir
 	g_snap_dir = xdir_snap_new (cfg.snap_dir);
 	g_wlog_dir = xdir_wlog_new (cfg.wal_dir);
 #endif
 
-	say_info("octopus version: %s", octopus_version());
-	say_info("%s", OCT_BUILD_INFO);
+	say_info ("octopus version: %s", octopus_version());
+	say_info ("%s", OCT_BUILD_INFO);
 	struct utsname utsn;
-	if (uname(&utsn) == 0)
-		say_info("running on %s %s %s %s",
+	if (uname (&utsn) == 0)
+		say_info ("running on %s %s %s %s",
 			 utsn.nodename, utsn.sysname,
 			 utsn.release, utsn.machine);
 	else
-		say_syserror("uname");
+		say_syserror ("uname");
 
-	signal_init();
+	signal_init ();
 #if OCT_CHILDREN
-	keepalive_pipe_init();
+	keepalive_pipe_init ();
 #endif
 
 #if OCT_SPAWNER
-	module_init(module("spawner"));
+	module_init (module ("spawner"));
 #endif
-	octopus_ev_init();
-	octopus_ev_backgroud_tasks();
-	fiber_init(NULL);
+	octopus_ev_init ();
+	octopus_ev_backgroud_tasks ();
+	fiber_init (NULL);
 
-        if (cfg.mlock && apply_mlockall()) {
-                return 1;
-        }
+	if (cfg.mlock && apply_mlockall ())
+		return EXIT_FAILURE;
 
 #if CFG_lua_path
 	/* run Lua pre_init before module init */
-	luaO_require_or_panic("pre_init", false, NULL);
+	luaO_require_or_panic ("pre_init", false, NULL);
 #endif
 
 #if OCT_RECOVERY
 	if (module ("feeder"))
-	{
-		/* this either gets overriden it feeder don't fork
-		   or stays forever in the child */
 		module_init (module ("feeder"));
-	}
 #if CFG_wal_feeder_standalone
 	if (cfg.wal_feeder_standalone)
-	{
 		goto run_loop;
-	}
 #endif
 	ev_signal ev_sig = { .coro = 0 };
-	ev_signal_init(&ev_sig, (void *)save_snapshot, SIGUSR1);
-	ev_signal_start(&ev_sig);
+	ev_signal_init (&ev_sig, (void *)save_snapshot, SIGUSR1);
+	ev_signal_start (&ev_sig);
 #endif
 
 	u64 fixed_arena = cfg.slab_alloc_arena * (1 << 30);
 	if ((size_t)fixed_arena != fixed_arena)
-		panic("slab_alloc_arena overflow");
+		panic ("%s: slab_alloc_arena overflow", __func__);
 
 	CFG_SLAB_SIZE = 1 << cfg.slab_alloc_slab_power;
-	if (CFG_SLAB_SIZE < 256*1024) {
-		panic("slab_alloc_slab_power too small");
-	} else if (CFG_SLAB_SIZE > 32*1024*1024) {
-		panic("slab_alloc_slab_power too big");
-	}
-	salloc_init(fixed_arena, cfg.slab_alloc_minimal, cfg.slab_alloc_factor);
+	if (CFG_SLAB_SIZE < 256*1024)
+		panic ("%s: slab_alloc_slab_power too small", __func__);
+	else if (CFG_SLAB_SIZE > 32*1024*1024)
+		panic ("%s: slab_alloc_slab_power too big", __func__);
+	salloc_init (fixed_arena, cfg.slab_alloc_minimal, cfg.slab_alloc_factor);
 
 	stat_init ();
 	stat_register_callback ("slab", slab_stat_report_cb, NULL);
@@ -1018,18 +1088,22 @@ octopus(int argc, char **argv)
 	}
 	@catch (id e)
 	{
-		if ([e respondsTo:@selector(code)] && [e code] == ERR_CODE_MEMORY_ISSUE)
+		if ([e respondsTo:@selector(code)] && ([e code] == ERR_CODE_MEMORY_ISSUE))
 		{
-			say_error ("Can't allocate memory. Is slab_arena too small?");
+			say_error ("%s: can't allocate memory. Is slab_arena too small?", __func__);
 			exit (EX_OSFILE);
 		}
 
 		@throw;
 	}
 
+#if OCT_RECOVERY
+	atexit (notify_nl2all);
+#endif
+
 #if CFG_lua_path
 	/* run Lua init _after_ module init */
-	luaO_require_or_panic("init", false, NULL);
+	luaO_require_or_panic ("init", false, NULL);
 #endif
 #if CFG_snap_dir && CFG_wal_feeder_standalone && OCT_RECOVERY
 run_loop:
@@ -1085,7 +1159,7 @@ run_loop:
 	ev_loop_destroy ();
 	say_debug ("%s: exiting loop", __func__);
 
-	return 0;
+	return EXIT_SUCCESS;
 }
 
 int

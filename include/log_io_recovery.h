@@ -169,6 +169,11 @@ id<Shard> rcvr_shard_create_stub (u16 _sid, u8 _type);
 void rcvr_notify_force (u16 _sid, u16 _msg);
 
 /**
+ * @brief Рассылка UDP-уведомления о конфигурации всех шардов
+ */
+void rcvr_notify_forceall (u16 _msg);
+
+/**
  * @brief Запуск рассылки текущей конфигурации шардов с заданной задержкой
  *
  * Минимальная задержка составляет @a BACKEND_MINTIME. Одновременно может быть

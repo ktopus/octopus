@@ -239,7 +239,7 @@ iproto_worker (va_list _ap)
 		// ситуации
 		//
 		struct worker_arg* w = yield ();
-		assert (!fiber_is_zombie (fiber) && !fiber_is_done (fiber));
+		assert (!fiber_is_cancelled (fiber));
 		assert (w && w->ih && w->r && w->io);
 
 		//
