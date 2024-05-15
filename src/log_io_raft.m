@@ -6825,7 +6825,7 @@ force_leader:(ev_tstamp)_deadline
 	// то он будет скорректирован уже в самой нити raft_watch
 	//
 	assert (m_watch);
-	if (fiber_flags (m_watch)&FIBER_FLAGS_WAIT_TIMEOUT)
+	if ((fiber_flags (m_watch)&FIBER_FLAGS_WAIT_TIMEOUT) && !(fiber_flags (m_watch)&FIBER_FLAGS_VALUE))
 	{
 		ev_tstamp* d = palloc (m_watch->pool, sizeof (ev_tstamp));
 		*d = _deadline;
@@ -6886,14 +6886,15 @@ info:(struct tbuf*)_out ind:(u8)_ind
 	//
 	// Общая информация по шарду
 	//
-	tbuf_printf (_out, "%smodule: '%s'"        CRLF, ind, (m_executor ? [m_executor module]->name : "undefined"));
-	tbuf_printf (_out, "%smode: '%s'"          CRLF, ind, shard_mode_a (m_mode));
-	tbuf_printf (_out, "%srole: '%s'"          CRLF, ind, shard_role_a (m_role));
-	tbuf_printf (_out, "%ssterm: %"PRIu64      CRLF, ind, m_sterm);
-	tbuf_printf (_out, "%sterm: %"PRIu64       CRLF, ind, m_term);
-	tbuf_printf (_out, "%savailability: '%s'"  CRLF, ind, shard_availability_a ([self availability]));
-	tbuf_printf (_out, "%sopstate: %"PRIu8     CRLF, ind,  (m_executor ? [m_executor opstate] : 0));
-	tbuf_printf (_out, "%slog_size: %i"        CRLF, ind, m_log_size);
+	tbuf_printf (_out, "%smodule: '%s'"       CRLF, ind, (m_executor ? [m_executor module]->name : "undefined"));
+	tbuf_printf (_out, "%sproto: %"PRIu8      CRLF, ind, g_proto_version);
+	tbuf_printf (_out, "%smode: '%s'"         CRLF, ind, shard_mode_a (m_mode));
+	tbuf_printf (_out, "%srole: '%s'"         CRLF, ind, shard_role_a (m_role));
+	tbuf_printf (_out, "%ssterm: %"PRIu64     CRLF, ind, m_sterm);
+	tbuf_printf (_out, "%sterm: %"PRIu64      CRLF, ind, m_term);
+	tbuf_printf (_out, "%savailability: '%s'" CRLF, ind, shard_availability_a ([self availability]));
+	tbuf_printf (_out, "%sopstate: %"PRIu8    CRLF, ind,  (m_executor ? [m_executor opstate] : 0));
+	tbuf_printf (_out, "%slog_size: %i"       CRLF, ind, m_log_size);
 
 	//
 	// Информация по состоянию лога
