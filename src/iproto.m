@@ -1096,48 +1096,81 @@ process_requests (struct iproto_service* _service, struct iproto_ingress_svc* _i
 }
 
 static void
-service_prepare_io(struct iproto_ingress_svc *io)
+service_prepare_io (struct iproto_ingress_svc* _io)
 {
-	if (rbuf_len(io) >= cfg.input_low_watermark && iproto_rbuf_req(io)) {
-		if (ev_now() - io->input_overflow_warn > 10) {
-			say_warn("peer %s input buffer low watermark overflow (size %i)",
-				 net_fd_name(io->fd), rbuf_len(io));
-			io->input_overflow_warn = ev_now();
+	//
+	// Если накоплено слишком много данных для отправки, то тормозим приём
+	// запросов от клиентов. Как только данные будут отправлены приём запросов
+	// снова будет запущен
+	//
+	if ((rbuf_len (_io) >= cfg.input_low_watermark) && iproto_rbuf_req (_io))
+	{
+		if ((ev_now () - _io->input_overflow_warn) > 10)
+		{
+			say_warn ("%s: peer %s input buffer low watermark overflow (size %i)",
+					  __func__, net_fd_name (_io->fd), rbuf_len (_io));
+			_io->input_overflow_warn = ev_now ();
 		}
-		ev_io_stop(&io->in);
+
+		ev_io_stop (&_io->in);
 	}
 
-	if (rbuf_len(io) < cfg.input_low_watermark && io->wbuf.bytes < cfg.output_low_watermark)
-		ev_io_start(&io->in);
+	//
+	// Если данные отправлены и уже принятые запросы обработаны, то запускаем
+	// приём запросов
+	//
+	if ((rbuf_len (_io) < cfg.input_low_watermark) && (_io->wbuf.bytes < cfg.output_low_watermark))
+		ev_io_start (&_io->in);
 
 #ifndef IPROTO_PESSIMISTIC_WRITES
-	if (io->wbuf.bytes > 0) {
-		ssize_t r = netmsg_writev(io->fd, &io->wbuf);
-		if (r < 0) {
-			say_syswarn("writev() to %s failed, closing connection",
-				    net_fd_name(io->fd));
-			[io close];
+	//
+	// Если не заблокировано на этапе компиляции, то предполагаем, что ядро
+	// вполне справляется с отправкой данных, поэтому их сразу пишем здесь,
+	// не откладывая до проверки готовности сокета
+	//
+	if (_io->wbuf.bytes > 0)
+	{
+		ssize_t r = netmsg_writev (_io->fd, &_io->wbuf);
+		if ((r < 0) && (errno != EINTR) && (errno != EAGAIN) && (errno != EWOULDBLOCK))
+		{
+			say_syswarn ("%s: write to %s failed, closing connection", __func__,
+						 net_fd_name (_io->fd));
+			[_io close];
 			return;
-		} else {
-			stat_sum_static(g_statbase, IPROTO_WRITTEN, r);
 		}
+
+		if (r > 0)
+			stat_sum_static (g_statbase, IPROTO_WRITTEN, r);
 	}
 #endif
 
-	if (io->wbuf.bytes > 0) {
-		ev_io_start(&io->out);
+	//
+	// Если часть данных по каким-либо причинам отправить не удалось, то
+	// запускаем отправку данных по готовности сокета
+	//
+	if (_io->wbuf.bytes > 0)
+	{
+		ev_io_start (&_io->out);
 
-		/* Prevent output owerflow by start reading if
-		   output size is below output_low_watermark.
-		   Otherwise output flusher will start reading,
-		   when size of output is small enought  */
-		if (io->wbuf.bytes >= cfg.output_high_watermark) {
-			say_warn("peer %s output buffer high watermark (size %zi)",
-				 net_fd_name(io->fd), io->wbuf.bytes);
-			ev_io_stop(&io->in);
+		//
+		// Если данных для вывода слишком много, то останавливаем приём
+		// запросов от клиента. Как только данные будут отправлены приём
+		// возобновится
+		//
+		if (_io->wbuf.bytes >= cfg.output_high_watermark)
+		{
+			say_warn ("%s: peer %s output buffer high watermark (size %zi)",
+					  __func__, net_fd_name(_io->fd), _io->wbuf.bytes);
+			ev_io_stop (&_io->in);
 		}
-	} else {
-		ev_io_stop(&io->out);
+	}
+	//
+	// Если все данные отправлены, то останавливаем отправку по готовности
+	// сокета
+	//
+	else
+	{
+		ev_io_stop (&_io->out);
 	}
 }
 
@@ -1163,21 +1196,18 @@ iproto_wakeup_workers(ev_prepare *ev)
 }
 
 static void
-iproto_write_data(ev_prepare *ev)
+iproto_write_data (ev_prepare* _ev)
 {
-	struct iproto_service *service = container_of(ev, struct iproto_service, writeall);
-	struct iproto_ingress_svc *c, *tmp;
-	size_t allocated = palloc_allocated(fiber->pool);
+	struct iproto_service* service = container_of (_ev, struct iproto_service, writeall);
 
-	LIST_FOREACH_SAFE(c, &service->prepare, prepare_link, tmp)
+	struct iproto_ingress_svc* c;
+	struct iproto_ingress_svc* t;
+	LIST_FOREACH_SAFE (c, &service->prepare, prepare_link, t)
 	{
-		LIST_REMOVE(c, prepare_link);
+		LIST_REMOVE (c, prepare_link);
 		c->prepare_link.le_prev = NULL;
-		service_prepare_io(c);
+		service_prepare_io (c);
 	}
-
-	if (palloc_allocated (fiber->pool) != allocated)
-		panic ("%s: no palloc allowed at this point", __func__);
 }
 
 /**

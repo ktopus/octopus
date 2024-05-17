@@ -163,7 +163,13 @@ void net_add_obj_iov (struct netmsg_head* _o, struct tnt_object* _obj, const voi
 
 void netmsg_verify_ownership(struct netmsg_head *h); /* debug method */
 
-ssize_t netmsg_writev(int fd, struct netmsg_head *head);
+/**
+ * @brief Записать заданный буфер в заданный дескриптор
+ *
+ * По результатам записи буфер будет скорректирован. В качестве результата
+ * будет возвращён общий размер записанных данных.
+ */
+ssize_t netmsg_writev (int _fd, struct netmsg_head* _head);
 
 void netmsg_io_init (struct netmsg_io* _io, struct netmsg_pool_ctx* _ctx, int _fd);
 
@@ -184,9 +190,9 @@ static inline void netmsg_io_release(struct netmsg_io *io)
 		[io free];
 }
 
-int rbuf_len(const struct netmsg_io *io);
-void rbuf_ltrim(struct netmsg_io *io, int size);
-ssize_t rbuf_recv(struct netmsg_io *io, int size);
+int rbuf_len (const struct netmsg_io* io);
+void rbuf_ltrim (struct netmsg_io* _io, int _size);
+ssize_t rbuf_recv (struct netmsg_io *_io, int _size);
 
 enum tac_result {
 	tac_error = -1,

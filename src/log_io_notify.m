@@ -81,7 +81,7 @@ struct NHDL
  * @name Массив обработчиков уведомлений
  */
 /** @{*/
-#define NHS_DEFAULT_SIZE 1
+#define NHS_DEFAULT_SIZE 8
 static struct NHDL* g_nhdls      = NULL;
 static u16          g_nhdls_len  = 0;
 static u16          g_nhdls_size = 0;
@@ -137,7 +137,7 @@ notify_handler_register (u16 _code, notify_cb _cb)
 	assert (_cb);
 
 	if (g_nhdls_len == g_nhdls_size)
-		g_nhdls = xrealloc (g_nhdls, (g_nhdls_size += NHS_DEFAULT_SIZE));
+		g_nhdls = xrealloc (g_nhdls, sizeof (struct NHDL)*(g_nhdls_size += NHS_DEFAULT_SIZE));
 
 	g_nhdls[g_nhdls_len].code = _code;
 	g_nhdls[g_nhdls_len].cb   = _cb;

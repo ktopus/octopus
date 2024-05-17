@@ -1293,7 +1293,7 @@ wlog_pipe_send (ev_io* _ev, int _revents _unused_)
 	//
 	// Если в процессе отправки возникла неустранимая ошибка, то паникуем
 	//
-	if ((r < 0) && (errno != EAGAIN) && (errno != EWOULDBLOCK) && (errno != EINTR))
+	if ((r < 0) && (errno != EINTR) && (errno != EAGAIN) && (errno != EWOULDBLOCK))
 		panic_syserror ("%s: write to WLOG[%s] failed", __func__, net_fd_name (_ev->fd));
 
 	//
@@ -1315,6 +1315,12 @@ wlog_pipe_recv (ev_io* _ev, int _revents _unused_)
 	//
 	WLog* wlog = _ev->data;
 	assert (wlog->m_io == container_of (_ev, struct netmsg_io, in));
+
+	//
+	// Чистим память. За то, что в буфере могли остатся необработанные
+	// данные не переживаем, всё корректно перенесётся
+	//
+	netmsg_pool_ctx_gc (&wlog->m_ctx);
 
 	//
 	// Загружаем данные во внутренний буфер с заданным минимумом
@@ -1521,12 +1527,6 @@ wlog_pipe_recv (ev_io* _ev, int _revents _unused_)
 		//
 		rbuf_ltrim (wlog->m_io, len);
 	}
-
-	//
-	// Чистим память. За то, что в буфере могли остатся необработанные
-	// данные не переживаем, всё корректно перенесётся
-	//
-	netmsg_pool_ctx_gc (&wlog->m_ctx);
 }
 
 -(WLog*)
@@ -1590,9 +1590,12 @@ init_with_wstate:(const struct wlog_state*)_wstate
 	//
 	ev_init         (&m_io->in, wlog_pipe_recv);
 	ev_set_priority (&m_io->in, EV_MAXPRI);
-	ev_io_start     (&m_io->in);
 	m_io->in.data = self;
 
+	//
+	// Приём данных запускаем сразу. Он никогда не будет остановлен
+	//
+	ev_io_start (&m_io->in);
 	return self;
 }
 

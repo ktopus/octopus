@@ -596,10 +596,10 @@ fiber_idle ()
 int
 fiber_io_ready (int _fd, int _events, double _timeout)
 {
-	assert (_fd >= 0);
-	assert (_events != 0);
 	assert (fiber != sched);
 	assert (fiber && !fiber_is_cancelled (fiber));
+	assert (_fd >= 0);
+	assert (_events != 0);
 
 	ev_io io = { .coro = 1 };
 	ev_io_init (&io, (void*)fiber, _fd, _events);
@@ -1025,52 +1025,47 @@ fiber_gc ()
 }
 
 void
-fiber_cleanup_all ()
+fiber_cleanup_all (bool _force)
 {
 	assert (!fiber_is_cancelled (fiber));
 
-	// //
-	// // Переводим в режим "зомби" все активные нити, кроме диспетчера и нити,
-	// // вызвавшей данную функцию, чтобы максимально освободить ресурсы
-	// //
-	// Fiber* fb;
-	// SLIST_FOREACH (fb, &g_fibers, fiber_link)
-	// {
-	// 	//
-	// 	// Нить-диспетчер не находится в общем списке нитей
-	// 	//
-	// 	assert (fb != sched);
+	//
+	// Переводим в режим "зомби" все активные нити, кроме диспетчера и нити,
+	// вызвавшей данную функцию, чтобы максимально освободить ресурсы
+	//
+	if (_force)
+	{
+		Fiber* fb;
+		SLIST_FOREACH (fb, &g_fibers, fiber_link)
+		{
+			//
+			// Нить-диспетчер не находится в общем списке нитей
+			//
+			assert (fb != sched);
 
-	// 	//
-	// 	// Не останавливаем нить, которая вызвала данную функцию
-	// 	//
-	// 	if (fb == fiber)
-	// 		continue;
+			//
+			// Не останавливаем нить, которая вызвала данную функцию
+			//
+			if (fb == fiber)
+				continue;
 
-	// 	//
-	// 	// "Зомби" останавливать ещё раз не надо
-	// 	//
-	// 	if (fiber_is_zombie (fb))
-	// 		continue;
+			//
+			// "Зомби" останавливать ещё раз не надо
+			//
+			if (fiber_is_zombie (fb))
+				continue;
 
-	// 	//
-	// 	// Если после предыдущего этапа нить всё ещё активна, то
-	// 	// переводим её в состояние "зомби"
-	// 	//
-	// 	if (!fiber_is_zombie (fb))
-	// 		fiber_zombificate (fb);
-	// }
+			//
+			// Если после предыдущего этапа нить всё ещё активна, то
+			// переводим её в состояние "зомби"
+			//
+			if (!fiber_is_zombie (fb))
+				fiber_zombificate (fb);
+		}
+	}
 
 	//
 	// Чистим всех "зомби"
-	//
-	// FIXME: почему-то попытка зачистить как буквально в нескольких версиях
-	//        назад все нити кроме текущей приводит к ошибке glibc: double free
-	//        or corruption (out) при выполнении [super free] в методе free нити.
-	//        причём падает на удалении самого первого объекта (rcvr/nop_hb).
-	//        При этом если чистить только "зомби" нити, то всё отлично работает.
-	//        Я специально проверил создав большое количество "зомби" нитей и
-	//        запустив очистку
 	//
 	while (!SLIST_EMPTY (&g_fibers_zombie))
 	{
@@ -1120,6 +1115,8 @@ fiber_flags_remove (struct Fiber* _f, u32 _flags)
 void
 fiber_info (struct tbuf* _out)
 {
+	assert (_out);
+
 	tbuf_append_lit (_out, "fibers:"CRLF);
 
 	Fiber* fiber;
@@ -1140,6 +1137,11 @@ fiber_info (struct tbuf* _out)
 ssize_t
 fiber_recv (int _fd, struct tbuf* _rbuf, double _timeout)
 {
+	assert (fiber != sched);
+	assert (fiber && !fiber_is_cancelled (fiber));
+	assert (_fd >= 0);
+	assert (_rbuf);
+
 	ssize_t done = 0;
 	for (;;)
 	{
@@ -1204,7 +1206,10 @@ fiber_recv (int _fd, struct tbuf* _rbuf, double _timeout)
 ssize_t
 fiber_read (int _fd, void* _buf, ssize_t _size, double _timeout)
 {
-	assert (_size > 0);
+	assert (fiber != sched);
+	assert (fiber && !fiber_is_cancelled (fiber));
+	assert (_fd >= 0);
+	assert (_buf && (_size > 0));
 
 	ssize_t done = 0;
 	while (done < _size)
@@ -1237,6 +1242,11 @@ fiber_read (int _fd, void* _buf, ssize_t _size, double _timeout)
 ssize_t
 fiber_write (int _fd, const void* _buf, size_t _size, double _timeout)
 {
+	assert (fiber != sched);
+	assert (fiber && !fiber_is_cancelled (fiber));
+	assert (_fd >= 0);
+	assert (_buf && (_size > 0));
+
 	ssize_t done = 0;
 	while (done < _size)
 	{
@@ -1269,6 +1279,8 @@ fiber_write (int _fd, const void* _buf, size_t _size, double _timeout)
 ssize_t
 fiber_writev (int _fd, const struct iovec* _iov, int _cnt, double _timeout)
 {
+	assert (fiber != sched);
+	assert (fiber && !fiber_is_cancelled (fiber));
 	assert (_fd >= 0);
 	assert (_cnt > 0);
 	assert (_iov && _iov[0].iov_base && (_iov[0].iov_len > 0));

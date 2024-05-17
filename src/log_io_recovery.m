@@ -619,7 +619,7 @@ rcvr_snapshot_run ()
 			// этого нельзя отдавать управление циклу обработки событий
 			// обратно. Процедура должна завершаться только через _exit
 			//
-			fiber_cleanup_all ();
+			fiber_cleanup_all (true);
 			palloc_unmap_unused ();
 			close_all_xcpt (3, stderrfd, sayfd, xdir_fd (g_snap_dir));
 

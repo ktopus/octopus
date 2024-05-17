@@ -62,14 +62,15 @@
 #import <src-lua/octopus_lua.h>
 #endif
 
-static struct slab_cache netmsg_cache;
-
+static struct slab_cache g_netmsg_cache;
 
 /* HACK WARNING: palloc_ctx() is used as integer counter */
 static void
 palloc_ref (struct palloc_pool* _pool)
 {
 	uintptr_t rc = (uintptr_t)palloc_ctx (_pool, NULL);
+	assert (rc > 0);
+
 	palloc_ctx (_pool, (void*)(rc + 1));
 }
 
@@ -77,6 +78,8 @@ static void
 palloc_unref (struct palloc_pool* _pool)
 {
 	uintptr_t rc = (uintptr_t)palloc_ctx (_pool, NULL);
+	assert (rc > 0);
+
 	if (rc == 1)
 		palloc_destroy_pool (_pool);
 	else
@@ -87,7 +90,7 @@ void
 netmsg_pool_ctx_init (struct netmsg_pool_ctx* _ctx, const char* _name, int _limit)
 {
 	_ctx->cfg.name = _name;
-	_ctx->cfg.ctx  = (void *)(uintptr_t)1;
+	_ctx->cfg.ctx  = (void*)(uintptr_t)1;
 	_ctx->pool     = palloc_create_pool (_ctx->cfg);
 	_ctx->limit    = _limit;
 }
@@ -105,35 +108,30 @@ netmsg_pool_ctx_dealloc (struct netmsg_pool_ctx* _ctx)
 void
 netmsg_pool_ctx_gc (struct netmsg_pool_ctx* _ctx)
 {
-	if (palloc_allocated(_ctx->pool) > _ctx->limit)
+	if (palloc_allocated (_ctx->pool) > _ctx->limit)
 	{
 		palloc_unref (_ctx->pool);
 		_ctx->pool = palloc_create_pool (_ctx->cfg);
 	}
 }
 
-static struct netmsg *
-netmsg_alloc(struct netmsg_head *h)
+/**
+ * @brief Добавить новый блок в начало списка
+ */
+static struct netmsg*
+netmsg_alloc (struct netmsg_head* _h)
 {
-	struct netmsg *m = slab_cache_alloc(&netmsg_cache);
-	TAILQ_INSERT_HEAD(&h->q, m, link);
-	h->last_used_iov = m->iov;
-	m->pool = h->ctx->pool;
-	palloc_ref(m->pool);
+	struct netmsg* m = slab_cache_alloc (&g_netmsg_cache);
+	m->pool = _h->ctx->pool;
+	palloc_ref (m->pool);
 
-	VALGRIND_MAKE_MEM_DEFINED(&m->count, sizeof(m->count));
-	VALGRIND_MAKE_MEM_DEFINED(m->iov, sizeof(m->iov));
-	VALGRIND_MAKE_MEM_DEFINED(m->ref, sizeof(m->ref));
+	TAILQ_INSERT_HEAD (&_h->q, m, link);
+	_h->last_used_iov = m->iov;
+
+	VALGRIND_MAKE_MEM_DEFINED (&m->count, sizeof (m->count));
+	VALGRIND_MAKE_MEM_DEFINED (m->iov   , sizeof (m->iov));
+	VALGRIND_MAKE_MEM_DEFINED (m->ref   , sizeof (m->ref));
 	return m;
-}
-
-static void netmsg_releaser(struct netmsg *, int);
-void
-netmsg_free(struct netmsg *m)
-{
-	netmsg_releaser(m, 0);
-	palloc_unref(m->pool);
-	slab_cache_free(&netmsg_cache, m);
 }
 
 /**
@@ -144,23 +142,15 @@ netmsg_free(struct netmsg *m)
  * того, чтобы указатель на каждый такой объект добавлялся как отдельный
  * @a iovec, даже если они находятся в массиве указателей на объекты.
  */
-static struct iovec dummy; /* dummy iovec not adjacent to anything else */
+static struct iovec dummy;
 
 void
-netmsg_head_init(struct netmsg_head *h, struct netmsg_pool_ctx *ctx)
+netmsg_head_init (struct netmsg_head *h, struct netmsg_pool_ctx *ctx)
 {
 	TAILQ_INIT(&h->q);
 	h->ctx = ctx;
 	h->bytes = 0;
 	h->last_used_iov = &dummy;
-}
-
-void
-netmsg_head_dealloc(struct netmsg_head *h)
-{
-	struct netmsg *m, *tmp;
-	TAILQ_FOREACH_SAFE(m, &h->q, link, tmp)
-		netmsg_free(m);
 }
 
 static void
@@ -209,54 +199,97 @@ netmsg_release (struct netmsg* _m, int _from, int _count)
 	}
 }
 
+/**
+ * @brief Удалить данные с заданной позиции блока и до конца
+ */
 static void
-netmsg_releaser(struct netmsg *m, int from)
+netmsg_releaser (struct netmsg* _m, int _from)
 {
-	netmsg_release(m, from, m->count - from);
-	memset(m->ref + from, 0, (m->count - from) * sizeof(m->ref[0]));
-	memset(m->iov + from, 0, (m->count - from) * sizeof(m->iov[0]));
-	m->count = from;
+	netmsg_release (_m, _from, _m->count - _from);
+
+	memset(_m->ref + _from, 0, (_m->count - _from) * sizeof(_m->ref[0]));
+	memset(_m->iov + _from, 0, (_m->count - _from) * sizeof(_m->iov[0]));
+
+	_m->count = _from;
 }
 
+/**
+ * @brief Удалить заданное число данных с начала блока
+ */
 static void
-netmsg_releasel(struct netmsg *m, int count)
+netmsg_releasel (struct netmsg* _m, int _count)
 {
-	int live_count = m->count - count;
-	netmsg_release(m, 0, count);
-	memmove(m->ref, m->ref + count, live_count * sizeof(m->ref[0]));
-	memmove(m->iov, m->iov + count, live_count * sizeof(m->iov[0]));
-	memset(m->ref + live_count, 0, count * sizeof(m->ref[0]));
-	memset(m->iov + live_count, 0, count * sizeof(m->iov[0]));
-	m->count -= count;
+	netmsg_release (_m, 0, _count);
+
+	int leave = _m->count - _count;
+
+	memmove (_m->ref, _m->ref + _count, leave*sizeof (_m->ref[0]));
+	memmove (_m->iov, _m->iov + _count, leave*sizeof (_m->iov[0]));
+
+	memset (_m->ref + leave, 0, _count*sizeof (_m->ref[0]));
+	memset (_m->iov + leave, 0, _count*sizeof (_m->iov[0]));
+
+	_m->count -= _count;
 }
 
-static struct netmsg *
-netmsg_first(struct netmsg_head *h)
+/**
+ * @brief Блок со свободными слотами для записи вектора
+ *
+ * Блоки связываются в список от конца к началу. То есть последний блок в
+ * списке --- это первый блок в который записывались данные.
+ */
+static struct netmsg*
+netmsg_first (struct netmsg_head* _h)
 {
-	struct netmsg *m = TAILQ_FIRST(&h->q);
-	if (unlikely(!m || m->count == nelem(m->iov)))
-		m = netmsg_alloc(h);
+	struct netmsg *m = TAILQ_FIRST (&_h->q);
+	if (!m || (m->count == nelem (m->iov)))
+		m = netmsg_alloc (_h);
 	return m;
+}
+
+static void
+netmsg_free (struct netmsg* _m)
+{
+	netmsg_releaser (_m, 0);
+	palloc_unref (_m->pool);
+
+	slab_cache_free (&g_netmsg_cache, _m);
 }
 
 /* WARNING: call only if tailq length > 2  */
 static void
 netmsg_dealloc (struct netmsg_tailq* _q, struct netmsg* _m)
 {
+	//
+	// Удаляем блок из списка
+	//
 	TAILQ_REMOVE (_q, _m, link);
+
+	//
+	// Полностью очищаем блок
+	//
 	netmsg_free (_m);
+}
+
+void
+netmsg_head_dealloc (struct netmsg_head *h)
+{
+	struct netmsg* m;
+	struct netmsg* t;
+	TAILQ_FOREACH_SAFE (m, &h->q, link, t)
+		netmsg_free (m);
 }
 
 void
 netmsg_reset (struct netmsg_head* _h)
 {
+	struct netmsg* m;
+	struct netmsg* t;
+	TAILQ_FOREACH_SAFE (m, &_h->q, link, t)
+		netmsg_dealloc (&_h->q, m);
+
 	_h->last_used_iov = &dummy;
 	_h->bytes = 0;
-
-	struct netmsg* m;
-	struct netmsg* tvar;
-	TAILQ_FOREACH_SAFE (m, &_h->q, link, tvar)
-		netmsg_dealloc (&_h->q, m);
 }
 
 struct netmsg*
@@ -273,9 +306,14 @@ netmsg_concat (struct netmsg_head* _dst, struct netmsg_head* _src)
 	TAILQ_CONCAT (&_dst->q, &_src->q, link);
 
 	//
-	// Корректируем объёмы данных
+	// Добавляем общий размер данных из исходного буфера  итоговый
 	//
 	_dst->bytes += _src->bytes;
+
+	//
+	// Полностью чистим исходный буфер, но без очистки памяти
+	//
+	_src->last_used_iov = &dummy;
 	_src->bytes = 0;
 
 	return TAILQ_FIRST (&_dst->q);
@@ -471,128 +509,239 @@ rbuf_reset(struct netmsg_io *io)
 	}
 }
 
-/* rbuf_ltrim() может зачистить io->rbuf, поэтому его надо вызывать
-   после того, как манипуляции с данными из io->rbuf закончены */
+/* rbuf_ltrim() может зачистить _io->rbuf, поэтому его надо вызывать
+   после того, как манипуляции с данными из _io->rbuf закончены */
 void
-rbuf_ltrim(struct netmsg_io *io, int size)
+rbuf_ltrim (struct netmsg_io* _io, int _size)
 {
-	tbuf_ltrim(&io->rbuf, size);
-	if (tbuf_len(&io->rbuf) == 0) {
-		palloc_unref(io->rbuf.pool);
-		io->rbuf = TBUF(NULL, 0, NULL);
+	tbuf_ltrim (&_io->rbuf, _size);
+
+	if (tbuf_len (&_io->rbuf) == 0)
+	{
+		palloc_unref (_io->rbuf.pool);
+		_io->rbuf = TBUF (NULL, 0, NULL);
 	}
 }
 
-void
-rbuf_alloc(struct netmsg_io *io, int size)
+static void
+rbuf_alloc (struct netmsg_io* _io, int _size)
 {
-	struct palloc_pool *pool = io->ctx->pool;
-	void *buf = palloc(pool, size * 2);
-	io->rbuf = (struct tbuf) {
-		.free = size * 2,
-		.ptr = buf,
-		.end = buf,
-		.pool = pool
-	};
-	palloc_ref(pool);
+	struct palloc_pool* pool = _io->ctx->pool;
+
+	void* buf = palloc (pool, 2*_size);
+	_io->rbuf.free = 2*_size;
+	_io->rbuf.ptr  = buf;
+	_io->rbuf.end  = buf;
+	_io->rbuf.pool = pool;
+
+	palloc_ref (pool);
 }
 
 ssize_t
-rbuf_recv(struct netmsg_io *io, int size)
+rbuf_recv (struct netmsg_io* _io, int _size)
 {
-	if (io->rbuf.pool == NULL) {
-		rbuf_alloc(io, size * 2);
-	} else if (tbuf_free(&io->rbuf) < size) {
-		if (io->rbuf.pool == io->ctx->pool) {
-			tbuf_ensure(&io->rbuf, size);
-		} else {
-			int len = rbuf_len(io);
-			char *ptr = io->rbuf.ptr;
-			struct palloc_pool *pool = io->rbuf.pool;
-			rbuf_alloc(io, size * 2 + len);
-			tbuf_append(&io->rbuf, ptr, len);
-			palloc_unref(pool);
+	//
+	// Если пула памяти ещё нет или он был удалён
+	//
+	if (!_io->rbuf.pool)
+	{
+		rbuf_alloc (_io, 2*_size);
+	}
+	//
+	// Если памятив буфере не хватает
+	//
+	else if (tbuf_free (&_io->rbuf) < _size)
+	{
+		//
+		// Если пул памяти не поменялся, то распределяем новую память в нём
+		//
+		if (_io->rbuf.pool == _io->ctx->pool)
+		{
+			tbuf_ensure (&_io->rbuf, _size);
+		}
+		//
+		// Если пул памяти поменялся
+		//
+		else
+		{
+			//
+			// Текущая занятая область памяти буфера в пуле, который привязан
+			// к буферу
+			//
+			struct palloc_pool *pool = _io->rbuf.pool;
+			char* ptr = _io->rbuf.ptr;
+			int   len = rbuf_len (_io);
+
+			//
+			// Распределяем новый буфер в новом пуле памяти и копируем занятую
+			// область памяти туда
+			//
+			rbuf_alloc (_io, _size + len);
+			tbuf_append (&_io->rbuf, ptr, len);
+
+			//
+			// Освобождаем собственную ссылку на старый пул
+			//
+			palloc_unref (pool);
 		}
 	}
-	return tbuf_recv(&io->rbuf, io->fd);
+
+	return tbuf_recv (&_io->rbuf, _io->fd);
 }
 
-static struct iovec *
-netmsg2iovec(struct iovec *buf, struct netmsg *m)
+/**
+ * @brief Определяем необходимый размер массива под все вектора из списка
+ */
+static size_t
+netmsg2cnt (struct netmsg* _m)
 {
-	int free = IOV_MAX;
-	do {
-		memcpy(buf, m->iov, sizeof(*buf) * m->count);
-		buf += m->count;
-		free -= m->count;
+	size_t cnt = 0;
 
-		m = TAILQ_PREV(m, netmsg_tailq, link);
-	} while (m != NULL && free >= m->count);
-	return buf;
+	for (; _m; _m = TAILQ_PREV (_m, netmsg_tailq, link))
+		cnt += _m->count;
+
+	return cnt;
 }
 
-static struct iovec iovcache[IOV_MAX];
+/**
+ * @brief Построить массив векторов по заданному списку
+ */
+static struct iovec*
+netmsg2iovec (struct iovec* _iovb, size_t _cnt, struct netmsg* _m)
+{
+	for (; _m && (_m->count <= _cnt); _m = TAILQ_PREV (_m, netmsg_tailq, link))
+	{
+		memcpy (_iovb, _m->iov, sizeof (*_iovb)*_m->count);
+
+		_iovb += _m->count;
+		_cnt  -= _m->count;
+	}
+
+	return _iovb;
+}
+
 ssize_t
-netmsg_writev(int fd, struct netmsg_head *head)
+netmsg_writev (int _fd, struct netmsg_head* _head)
 {
-	struct iovec *iov = iovcache, *end;
-	ssize_t result = 0;
+	ssize_t done = 0;
 
-	if (unlikely(head->bytes == 0))
-		return result;
+	if (_head->bytes > 0)
+	{
+		//
+		// Общее количество векторов для отправки
+		//
+		size_t cnt = netmsg2cnt (TAILQ_LAST (&_head->q, netmsg_tailq));
+		if (cnt > IOV_MAX)
+			cnt = IOV_MAX;
 
-	end = netmsg2iovec(iov, TAILQ_LAST(&head->q, netmsg_tailq));
+		//
+		// Резервируем память под массив векторов
+		//
+		struct iovec* iovb = palloc (fiber->pool, sizeof (struct iovec)*cnt);
+		//
+		// Собираем вектора из буфера в общий массив
+		//
+		struct iovec* iove = netmsg2iovec (iovb, cnt, TAILQ_LAST (&_head->q, netmsg_tailq));
 
-	int iov_count = end - iov;
-	do {
-		ssize_t r = writev(fd, iov, end - iov);
-		if (unlikely(r < 0)) {
-			if (errno == EINTR)
-				continue;
-			if (result == 0 && errno != EAGAIN && errno != EWOULDBLOCK)
-				result = r;
-			break;
-		};
-		head->bytes -= r;
-		result += r;
+		//
+		// Начинаем отправку массива векторов
+		//
+		// Здесь нельзя использовать fiber_writev, так как данная функция
+		// используется в том числе и непосредственно из sched
+		//
+		do
+		{
+			ssize_t r = writev (_fd, iovb, iove - iovb);
 
-		if (head->bytes == 0) {
-			netmsg_reset(head);
-			return result;
-		}
+			//
+			// Ошибки отправки данных возвращаем как результат. Если ранее
+			// какие-то данные были отправлены, то буфер уже соответствующим
+			// образом скорректирован
+			//
+			if (r < 0)
+				return r;
 
-		do {
-			if (iov->iov_len > r) {
-				iov->iov_base += r;
-				iov->iov_len -= r;
-				break;
-			} else {
-				r -= iov->iov_len;
-				iov++;
+			//
+			// Корректируем оставшиеся данные для отправки
+			//
+			_head->bytes -= r;
+			//
+			// Корректируем отправленные данные
+			//
+			done += r;
+
+			//
+			// Данные полностью отправлены. Можно сразу очистить буфер и вернуть
+			// результат
+			//
+			if (_head->bytes == 0)
+			{
+				netmsg_reset (_head);
+				return done;
 			}
-		} while (r > 0);
-	} while (end > iov);
 
-	int iov_unsent = end - iov;
-	iov_count -= iov_unsent;
+			//
+			// Данные отправлены не полностью, необходимо скорректировать
+			// массив векторов
+			//
+			do
+			{
+				if (r < iovb->iov_len)
+				{
+					iovb->iov_base += r;
+					iovb->iov_len  -= r;
+					break;
+				}
+				else
+				{
+					r -= iovb->iov_len;
+					++iovb;
+				}
+			} while (r > 0);
+		} while (iovb < iove);
 
-	struct netmsg *m = TAILQ_LAST(&head->q, netmsg_tailq), *prev;
-	while (iov_count >= m->count) {
-		prev = TAILQ_PREV(m, netmsg_tailq, link);
-		if (!prev)
-			break;
-		iov_count -= m->count;
-		netmsg_dealloc(&head->q, m);
-		m = prev;
+		//
+		// Неоправленные данные
+		//
+		size_t ucnt = iove - iovb;
+		//
+		// Отправленные данные
+		//
+		cnt -= ucnt;
+
+		//
+		// Убираем из буфера полностью отправленные блоки кроме последнего
+		//
+		struct netmsg* m = TAILQ_LAST (&_head->q, netmsg_tailq);
+		while (m->count <= cnt)
+		{
+			struct netmsg* p = TAILQ_PREV (m, netmsg_tailq, link);
+			if (!p)
+				break;
+
+			cnt -= m->count;
+			netmsg_dealloc (&_head->q, m);
+			m = p;
+		}
+
+		//
+		// Если остались оправленные данные, то убираем их из первого блока
+		// для отправки
+		//
+		if (cnt > 0)
+			netmsg_releasel (m, cnt);
+
+		//
+		// Если какие-то данные не были отправлены, то нужно скорректировать
+		// первый вектор первого блока для отправки в соответствии с первым
+		// вектором, который не был отправлен, так как у него, возможно,
+		// изменились позиция и размер
+		//
+		if (ucnt > 0)
+			*m->iov = *iovb;
 	}
 
-	if (iov_count)
-		netmsg_releasel(m, iov_count);
-
-	if (iov_unsent)
-		*m->iov = *iov;
-
-	return result;
+	return done;
 }
 
 void
@@ -622,24 +771,29 @@ netmsg_io_close(struct netmsg_io* _io)
 }
 
 ssize_t
-netmsg_io_write_for_cb(ev_io *ev, int __attribute__((unused)) events)
+netmsg_io_write_for_cb (ev_io* ev, int events _unused_)
 {
-	struct netmsg_io *io = container_of(ev, struct netmsg_io, out);
+	struct netmsg_io* io = container_of (ev, struct netmsg_io, out);
 
-	ssize_t r = netmsg_writev(ev->fd, &io->wbuf);
-	if (r < 0 && (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR)) {
-		say_syswarn("writev(%i) to %s failed", ev->fd, net_fd_name(ev->fd));
+	ssize_t r = netmsg_writev (ev->fd, &io->wbuf);
+	if ((r < 0) && (errno != EINTR) && (errno != EAGAIN) && (errno != EWOULDBLOCK))
+	{
+		say_syswarn ("%s: write to %i[%s] failed", __func__, ev->fd, net_fd_name (ev->fd));
 		[io close];
 		return r;
 	}
 
-	if (io->wbuf.bytes == 0) {
-		ev_io_stop(ev);
-		if (io->flags & NETMSG_IO_LINGER_CLOSE) {
-			netmsg_io_close(io);
-			netmsg_io_release(io);
+	if (io->wbuf.bytes == 0)
+	{
+		ev_io_stop (ev);
+
+		if (io->flags & NETMSG_IO_LINGER_CLOSE)
+		{
+			netmsg_io_close (io);
+			netmsg_io_release (io);
 		}
 	}
+
 	return r;
 }
 
@@ -661,30 +815,18 @@ netmsg_io_read_for_cb (ev_io* _ev, int _revents _unused_)
 	[io data_ready];
 
 	//
-	// Если вернулся 0, значит соединение закрыто с другой стороны
+	// Ошибка чтения из сокета, выводим предупреждение
 	//
-	// @see man recv
-	//
-	if (r == 0)
-	{
-		[io close];
-		return r;
-	}
+	if ((r < 0) && (errno != EINTR) && (errno != EAGAIN) && (errno != EWOULDBLOCK))
+		say_syswarn ("%s: recv (%i/%i) from %s failed", __func__, _ev->fd, io->fd,
+					 net_fd_name (_ev->fd));
 
 	//
-	// Ошибка чтения из сокета
+	// При ошибке или если вернулся 0 (соединение закрыто с другой стороны),
+	// то закрываем соединение
 	//
-	if (r < 0)
-	{
-		//
-		// Если ошибка не восстановимая
-		//
-		if ((errno != EAGAIN) && (errno != EWOULDBLOCK) && (errno != EINTR))
-		{
-			say_syswarn ("recv (%i/%i) from %s failed", _ev->fd, io->fd, net_fd_name (_ev->fd));
-			[io close];
-		}
-	}
+	if (r <= 0)
+		[io close];
 
 	return r;
 }
@@ -1654,8 +1796,8 @@ static void netmsg_ctor(void *ptr)
 static void __attribute__((constructor))
 init_slab_cache(void)
 {
-	slab_cache_init(&netmsg_cache, sizeof(struct netmsg), SLAB_GROW, "net_io/netmsg");
-	netmsg_cache.ctor = netmsg_ctor;
+	slab_cache_init(&g_netmsg_cache, sizeof(struct netmsg), SLAB_GROW, "net_io/netmsg");
+	g_netmsg_cache.ctor = netmsg_ctor;
 }
 
 register_source()
