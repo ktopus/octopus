@@ -81,10 +81,26 @@ struct NHDL
  * @name Массив обработчиков уведомлений
  */
 /** @{*/
+/**
+ * @brief Количество элементов, добавляемых к исходному для увеличения размера
+ *        массива обработчиков
+ */
 #define NHS_DEFAULT_SIZE 8
-static struct NHDL* g_nhdls      = NULL;
-static u16          g_nhdls_len  = 0;
-static u16          g_nhdls_size = 0;
+
+/**
+ * @brief Массив слотов для регистрации обработчиков
+ */
+static struct NHDL* g_nhdls = NULL;
+
+/**
+ * @brief Текущее количество зарегистрированных обработчиков
+ */
+static u16 g_nhdls_cnt = 0;
+
+/**
+ * @brief Текущее общее количество слотов под обработчики
+ */
+static u16 g_nhdls_len = 0;
 /** @}*/
 
 /**
@@ -136,15 +152,28 @@ notify_handler_register (u16 _code, notify_cb _cb)
 {
 	assert (_cb);
 
-	if (g_nhdls_len == g_nhdls_size)
-		g_nhdls = xrealloc (g_nhdls, sizeof (struct NHDL)*(g_nhdls_size += NHS_DEFAULT_SIZE));
+	//
+	// Если больше нет слотов для регистрации обработчика, то увеличиваем
+	// размер массива с шагом NHS_DEFAULT_SIZE
+	//
+	if (g_nhdls_cnt == g_nhdls_len)
+	{
+		g_nhdls_len += NHS_DEFAULT_SIZE;
+		g_nhdls = xrealloc (g_nhdls, sizeof (struct NHDL)*g_nhdls_len);
+	}
 
-	g_nhdls[g_nhdls_len].code = _code;
-	g_nhdls[g_nhdls_len].cb   = _cb;
-	++g_nhdls_len;
+	//
+	// Регистрируем новый обработчик
+	//
+	g_nhdls[g_nhdls_cnt].code = _code;
+	g_nhdls[g_nhdls_cnt].cb   = _cb;
+	++g_nhdls_cnt;
 
-	if (g_nhdls_len > 1)
-		qsort (g_nhdls, g_nhdls_len, sizeof (struct NHDL), notify_handler_cmp);
+	//
+	// Сортируем обработчики по коду для быстрого поиска
+	//
+	if (g_nhdls_cnt > 1)
+		qsort (g_nhdls, g_nhdls_cnt, sizeof (struct NHDL), notify_handler_cmp);
 }
 
 /**
@@ -164,19 +193,14 @@ notify_handler_default (struct iproto* _req)
 static notify_cb
 notify_handler_find (u16 _code)
 {
-	if (g_nhdls_len == 1)
-	{
-		assert (g_nhdls);
-
-		if (g_nhdls[0].code == _code)
-			return g_nhdls[0].cb;
-	}
-	else if (g_nhdls_len > 1)
+	if (g_nhdls_cnt > 0)
 	{
 		assert (g_nhdls);
 
 		struct NHDL fhdl = {_code, NULL};
-		const struct NHDL* hdl = bsearch (&fhdl, g_nhdls, g_nhdls_len, sizeof (struct NHDL), notify_handler_cmp);
+		const struct NHDL* hdl = bsearch (&fhdl, g_nhdls, g_nhdls_cnt,
+										  sizeof (struct NHDL),
+										  notify_handler_cmp);
 		if (hdl)
 		{
 			assert ((hdl->code == _code) && hdl->cb);
