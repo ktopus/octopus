@@ -401,10 +401,15 @@ fiber_wake_up (void)
 static void
 _fiber_wake (struct Fiber* _f, void* _arg)
 {
-	assert (!fiber_is_cancelled (fiber));
 	assert (_f && !fiber_is_cancelled (_f));
 	assert (_f != sched);
 	assert (_f->wake == g_fiber_wake_nil);
+
+	//
+	// При прерывании нити она может отпускать блокировку и тогда данная
+	// функция может вызываться для прерваной нити fiber. Поэтому assert
+	// на !fiber_is_cancelled (fiber) не ставим
+	//
 
 #ifdef FIBER_DEBUG
 	say_debug ("%s: %i/%s arg:%p", __func__, _f->fid, _f->name, _arg);
