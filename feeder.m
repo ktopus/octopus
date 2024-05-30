@@ -688,7 +688,7 @@ feeder_connect (va_list _ap)
 		if (r <= 0)
 		{
 			if (r < 0)
-				say_syserror ("%s: %s gone, closing connection", __func__, peer);
+				say_sysinfo ("%s: %s gone, closing connection", __func__, peer);
 			else
 				say_info ("%s: %s gone, closing connection", __func__, peer);
 			rpool_free (&reader);
