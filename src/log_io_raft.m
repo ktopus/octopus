@@ -1970,6 +1970,7 @@ static void
 raft_load_start (Raft* _self, u8 _peer)
 {
 	assert (_self);
+	assert (_peer > 0);
 
 	if (!rpool_set (_self->m_id, _peer, [_self scn]))
 	{
@@ -6210,7 +6211,6 @@ free
 -(const struct row_v14*)
 recover_row:(const struct row_v14*)_row source:(id<WLogReaderState>)_source
 {
-	assert (m_role == SHARD_ROLE_FOLLOWER);
 	assert_row (_row);
 	assert ((_row->shard_id == m_id) ||
 			(_row->tag == (snap_initial|TAG_TYPE_SNAP)) ||
@@ -6222,7 +6222,17 @@ recover_row:(const struct row_v14*)_row source:(id<WLogReaderState>)_source
 	// данных в этот шард
 	//
 	if (m_executor && shard_state_invalid ([m_executor state]))
-		raft_return_row (self, NULL);
+		return raft_return_row (self, NULL);
+
+	//
+	// Лидер или кандидат отменяют дальнейшую загрузку
+	//
+	if (m_role != SHARD_ROLE_FOLLOWER)
+	{
+		say_error ("%s: recover_row %s in %"PRIu8" role", __func__,
+				   xlog_tag_to_a (_row->tag, NULL), m_role);
+		return raft_return_row (self, NULL);
+	}
 
 	//
 	// Захватываем ссылки на шард и источник
