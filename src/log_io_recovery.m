@@ -807,12 +807,25 @@ rcvr_shard_from (u16 _sid)
 int
 rcvr_mode ()
 {
-	if ( g_initialization_count == 0)
-		return RCVR_MODE_INITIAL;
-
+	//
+	// Если запущен процесс загрузки данных из локального журнала или
+	// с другого инстанса, то это всегда означает режим hot/standby
+	//
 	if (g_rcvr_hot_standby.reader)
 		return RCVR_MODE_HOT_STANDBY;
 
+	//
+	// Если это не режим hot/standby и ещё запущен журнал, то это
+	// промежуточный режим начальной инициализации
+	//
+	if (!g_wlog)
+		return RCVR_MODE_INITIAL;
+
+	//
+	// Только если это не режим hot/standby и запущен журнал, то
+	// можно запускать все рабочие процессы и быть лидером или
+	// кандидатом
+	//
 	return RCVR_MODE_NORMAL;
 }
 
