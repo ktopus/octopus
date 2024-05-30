@@ -674,7 +674,7 @@ rpool_set (u16 _sid, u8 _peer, u64 _scn)
 			struct RPoolReader* r = &g_rpool[i];
 			if (r->reader)
 			{
-				if ([r->reader wstate]->scn[_sid] < UINT8_MAX)
+				if ([r->reader wstate]->scn[_sid] < UINT64_MAX)
 					++scount;
 			}
 		}
