@@ -1150,11 +1150,9 @@ fiber_recv (int _fd, struct tbuf* _rbuf, double _timeout)
 	for (;;)
 	{
 		//
-		// Размер гарантированной свободной памяти выбран исходя из размера
-		// сетевого пакета, поскольку данная функция в основном предназначена
-		// для работы с сетевыми сокетами
+		// Резервируем 16 Кбайт свободной памяти для приёма данных
 		//
-		tbuf_ensure (_rbuf, 1500);
+		tbuf_ensure (_rbuf, 16*1024);
 
 		//
 		// Пытаемся загрузить то, что есть в ядре. Заблокирует нас здесь или
@@ -1165,12 +1163,15 @@ fiber_recv (int _fd, struct tbuf* _rbuf, double _timeout)
 		{
 			if (r < 0)
 			{
+				if (errno == EINTR)
+					continue;
+
 				//
 				// Ждём появления данных на сокете. Если ожидание было
 				// прервано с помощью resume (..., NULL) или таймаутом,
 				// то завершаем приём данных с соответствующим результатом
 				//
-				if ((errno == EAGAIN) || (errno == EWOULDBLOCK) || (errno == EINTR))
+				if ((errno == EAGAIN) || (errno == EWOULDBLOCK))
 				{
 					r = fiber_io_ready (_fd, EV_READ, _timeout);
 					if (r <= 0)
@@ -1324,14 +1325,9 @@ fiber_writev (int _fd, const struct iovec* _iov, int _cnt, double _timeout)
 
 				if ((errno == EAGAIN) || (errno == EWOULDBLOCK))
 				{
-					say_debug ("%s: wait ready for write ... errno = %d", __func__, errno);
 					r = fiber_io_ready (_fd, EV_WRITE, _timeout);
 					if (r <= 0)
-					{
-						say_debug ("%s: wait ready for write done r= %zd", __func__, r);
 						return r;
-					}
-					say_debug ("%s: wait ready for write done", __func__);
 					continue;
 				}
 
