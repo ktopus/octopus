@@ -1084,7 +1084,6 @@ fiber_cleanup_all (bool _force)
 		//
 		// Освобождаем все ресурсы, распределённые для нити
 		//
-		say_info ("%s: free %s", __func__, zmb->name);
 		[zmb free];
 	}
 }

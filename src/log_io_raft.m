@@ -5871,7 +5871,6 @@ raft_append_snap (Raft* _self, const struct row_v14* _row, int _flags)
 			//
 			if (raft_wlog_row (&row, iov, nelem (iov), NULL) != 1)
 			{
-				say_debug ("%s: 4.0. row:%s", __func__, xlog_tag_to_a (_row->tag, NULL));
 				say_error ("%s: shard:%"PRIu16" can't store row:%s locally",
 						   __func__, _self->m_id, xlog_tag_to_a (_row->tag, NULL));
 				return raft_return_row (_self, NULL);
