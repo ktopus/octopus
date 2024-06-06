@@ -1249,7 +1249,7 @@ fiber_write (int _fd, const void* _buf, size_t _size, double _timeout)
 	assert (fiber != sched);
 	assert (fiber && !fiber_is_cancelled (fiber));
 	assert (_fd >= 0);
-	assert (_buf && (_size > 0));
+	assert (_buf);
 
 	ssize_t done = 0;
 	while (done < _size)

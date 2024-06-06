@@ -575,10 +575,12 @@ xf_io_ready (XFile* _xf, int _events, ev_tstamp _deadline)
 		// таймаута, то завершаем чтение данных с сответствующим результатом
 		//
 		int r = 0;
+		say_debug ("%s: wait for io ready", __func__);
 		if ((delay == 0.0) || (delay >= BACKEND_MINTIME))
 			r = fiber_io_ready (_xf->m_fd, _events, delay);
 		if (r == 0)
 			xf_add (_xf, XLOG_STATE_TIMEOUT);
+		say_debug ("%s: wait for io ready done", __func__);
 
 		//
 		// Отменяем ускорение и возвращаем результат ожидания
@@ -675,7 +677,7 @@ xf_read (XFile* _xf, void* _buf, ssize_t _size, ev_tstamp _timeout)
 			for (;;)
 			{
 				//
-				// Всегда предварительно ждём готовности сокета, заодно даём
+				// Всегда предварительно ждём готовности файла, заодно даём
 				// поработать другим нитям
 				//
 				if (xf_io_ready (_xf, EV_READ, deadline) <= 0)
