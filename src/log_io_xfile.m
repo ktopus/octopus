@@ -555,7 +555,6 @@ xf_io_ready (XFile* _xf, int _events, ev_tstamp _deadline)
 	// и файл открыт в асинхронном режиме. В остальных случаях она только
 	// проверяет _deadline
 	//
-#if 0
 	if ((fiber != sched) && ((xf_mode (_xf)&XLOG_MODE_MASK) == XLOG_MODE_ASYNC))
 	{
 		//
@@ -587,7 +586,6 @@ xf_io_ready (XFile* _xf, int _events, ev_tstamp _deadline)
 		unzero_io_collect_interval ();
 		return r;
 	}
-#endif
 
 	return _events;
 }
