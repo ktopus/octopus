@@ -471,7 +471,6 @@ feeder_hot_standby (va_list _ap)
 			// Если в процессе загрузки данных с лидера, возникло прервание по
 			// таймауту, ошибке или запросу
 			//
-			say_debug ("%s: sending data ...", __func__);
 			if (![reader load:transmit timeout:timeout])
 			{
 				//
@@ -499,7 +498,6 @@ feeder_hot_standby (va_list _ap)
 				// такая же, как если бы были отправлены данные
 				//
 			}
-			say_debug ("%s: sending data done with state %"PRIu16, __func__, [reader state]);
 
 			//
 			// Загрузка прервалась не из-за фильтра на данные. То есть загрузчик
