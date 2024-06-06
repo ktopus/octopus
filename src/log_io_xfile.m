@@ -555,6 +555,7 @@ xf_io_ready (XFile* _xf, int _events, ev_tstamp _deadline)
 	// и файл открыт в асинхронном режиме. В остальных случаях она только
 	// проверяет _deadline
 	//
+#if 0
 	if ((fiber != sched) && ((xf_mode (_xf)&XLOG_MODE_MASK) == XLOG_MODE_ASYNC))
 	{
 		//
@@ -574,13 +575,11 @@ xf_io_ready (XFile* _xf, int _events, ev_tstamp _deadline)
 		// ожидание было прервано с помощью resume (..., NULL) или в результате
 		// таймаута, то завершаем чтение данных с сответствующим результатом
 		//
-#if 0
 		int r = 0;
 		if ((delay == 0.0) || (delay >= BACKEND_MINTIME))
 			r = fiber_io_ready (_xf->m_fd, _events, delay);
 		if (r == 0)
 			xf_add (_xf, XLOG_STATE_TIMEOUT);
-#endif
 
 		//
 		// Отменяем ускорение и возвращаем результат ожидания
@@ -588,6 +587,7 @@ xf_io_ready (XFile* _xf, int _events, ev_tstamp _deadline)
 		unzero_io_collect_interval ();
 		return r;
 	}
+#endif
 
 	return _events;
 }
