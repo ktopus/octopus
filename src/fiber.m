@@ -1317,11 +1317,9 @@ fiber_writev (int _fd, const struct iovec* _iov, int _cnt, double _timeout _unus
 			{
 				if ((errno == EAGAIN) || (errno == EWOULDBLOCK) || (errno == EINTR))
 				{
-					// say_debug ("%s: wait on errno %d ...", __func__, errno);
-					// r = fiber_io_ready (_fd, EV_WRITE, _timeout);
-					// say_debug ("%s: wait on errno done %zd", __func__, r);
-					// if (r <= 0)
-					// 	return r;
+					r = fiber_io_ready (_fd, EV_WRITE, _timeout);
+					if (r <= 0)
+						return r;
 					continue;
 				}
 
