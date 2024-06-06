@@ -1324,7 +1324,10 @@ fiber_writev (int _fd, const struct iovec* _iov, int _cnt, double _timeout)
 					say_debug ("%s: wait ready for write ...", __func__);
 					r = fiber_io_ready (_fd, EV_WRITE, _timeout);
 					if (r <= 0)
+					{
+						say_debug ("%s: wait ready for write done r= %zd", __func__, r);
 						return r;
+					}
 					say_debug ("%s: wait ready for write done", __func__);
 					continue;
 				}
