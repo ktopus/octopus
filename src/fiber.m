@@ -1163,15 +1163,12 @@ fiber_recv (int _fd, struct tbuf* _rbuf, double _timeout)
 		{
 			if (r < 0)
 			{
-				if (errno == EINTR)
-					continue;
-
 				//
 				// Ждём появления данных на сокете. Если ожидание было
 				// прервано с помощью resume (..., NULL) или таймаутом,
 				// то завершаем приём данных с соответствующим результатом
 				//
-				if ((errno == EAGAIN) || (errno == EWOULDBLOCK))
+				if ((errno == EAGAIN) || (errno == EWOULDBLOCK) || (errno == EINTR))
 				{
 					r = fiber_io_ready (_fd, EV_READ, _timeout);
 					if (r <= 0)
@@ -1287,9 +1284,24 @@ fiber_writev (int _fd, const struct iovec* _iov, int _cnt, double _timeout)
 	assert (fiber != sched);
 	assert (fiber && !fiber_is_cancelled (fiber));
 	assert (_fd >= 0);
-	assert (_cnt > 0);
-	assert (_iov && _iov[0].iov_base && (_iov[0].iov_len > 0));
 
+	size_t sz = 0;
+	for (int i = 0; i < _cnt; ++i)
+		sz += _iov[i].iov_len;
+
+	void* buf = palloc (fiber->pool, sz);
+	{
+		void* p = buf;
+		for (int i = 0; i < _cnt; ++i)
+		{
+			memcpy (p, _iov[i].iov_base, _iov[i].iov_len);
+			p += _iov[i].iov_len;
+		}
+	}
+
+	return fiber_write (_fd, buf, sz, _timeout);
+
+#if 0
 	//
 	// Буфер для отправки, чтобы не портить входные данные
 	//
@@ -1320,10 +1332,7 @@ fiber_writev (int _fd, const struct iovec* _iov, int _cnt, double _timeout)
 		{
 			if (r < 0)
 			{
-				if (errno == EINTR)
-					continue;
-
-				if ((errno == EAGAIN) || (errno == EWOULDBLOCK))
+				if ((errno == EAGAIN) || (errno == EWOULDBLOCK) || (errno == EINTR))
 				{
 					r = fiber_io_ready (_fd, EV_WRITE, _timeout);
 					if (r <= 0)
@@ -1374,6 +1383,7 @@ fiber_writev (int _fd, const struct iovec* _iov, int _cnt, double _timeout)
 
 	assert (iovp == iove);
 	return done;
+#endif
 }
 
 int

@@ -359,7 +359,7 @@ _wlog_send (int _fd, const struct _Pack* _packs, size_t _count)
 	//
 	// Буфер для формирования блоков данных
 	//
-	struct iovec iovbuf[BATCH_SIZE];
+	struct iovec iovbuf[_count];
 	struct iovec* iov = iovbuf;
 
 	//
@@ -393,7 +393,7 @@ _wlog_send (int _fd, const struct _Pack* _packs, size_t _count)
 			if (errno == EINTR)
 				continue;
 
-			return -1;
+			return r;
 		}
 
 		//
