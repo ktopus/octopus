@@ -1279,7 +1279,7 @@ fiber_write (int _fd, const void* _buf, size_t _size, double _timeout)
 }
 
 ssize_t
-fiber_writev (int _fd, const struct iovec* _iov, int _cnt, double _timeout _unused_)
+fiber_writev (int _fd, const struct iovec* _iov, int _cnt, double _timeout)
 {
 	assert (fiber != sched);
 	assert (fiber && !fiber_is_cancelled (fiber));
