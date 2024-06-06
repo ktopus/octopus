@@ -574,11 +574,13 @@ xf_io_ready (XFile* _xf, int _events, ev_tstamp _deadline)
 		// ожидание было прервано с помощью resume (..., NULL) или в результате
 		// таймаута, то завершаем чтение данных с сответствующим результатом
 		//
+#if 0
 		int r = 0;
 		if ((delay == 0.0) || (delay >= BACKEND_MINTIME))
 			r = fiber_io_ready (_xf->m_fd, _events, delay);
 		if (r == 0)
 			xf_add (_xf, XLOG_STATE_TIMEOUT);
+#endif
 
 		//
 		// Отменяем ускорение и возвращаем результат ожидания
