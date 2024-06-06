@@ -1279,7 +1279,7 @@ fiber_write (int _fd, const void* _buf, size_t _size, double _timeout)
 }
 
 ssize_t
-fiber_writev (int _fd, const struct iovec* _iov, int _cnt, double _timeout)
+fiber_writev (int _fd, const struct iovec* _iov, int _cnt, double _timeout _unused_)
 {
 	assert (fiber != sched);
 	assert (fiber && !fiber_is_cancelled (fiber));
@@ -1317,11 +1317,11 @@ fiber_writev (int _fd, const struct iovec* _iov, int _cnt, double _timeout)
 			{
 				if ((errno == EAGAIN) || (errno == EWOULDBLOCK) || (errno == EINTR))
 				{
-					say_debug ("%s: wait on errno %d ...", __func__, errno);
-					r = fiber_io_ready (_fd, EV_WRITE, _timeout);
-					say_debug ("%s: wait on errno done %zd", __func__, r);
-					if (r <= 0)
-						return r;
+					// say_debug ("%s: wait on errno %d ...", __func__, errno);
+					// r = fiber_io_ready (_fd, EV_WRITE, _timeout);
+					// say_debug ("%s: wait on errno done %zd", __func__, r);
+					// if (r <= 0)
+					// 	return r;
 					continue;
 				}
 
