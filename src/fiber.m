@@ -1285,23 +1285,6 @@ fiber_writev (int _fd, const struct iovec* _iov, int _cnt, double _timeout)
 	assert (fiber && !fiber_is_cancelled (fiber));
 	assert (_fd >= 0);
 
-	size_t sz = 0;
-	for (int i = 0; i < _cnt; ++i)
-		sz += _iov[i].iov_len;
-
-	void* buf = palloc (fiber->pool, sz);
-	{
-		void* p = buf;
-		for (int i = 0; i < _cnt; ++i)
-		{
-			memcpy (p, _iov[i].iov_base, _iov[i].iov_len);
-			p += _iov[i].iov_len;
-		}
-	}
-
-	return fiber_write (_fd, buf, sz, _timeout);
-
-#if 0
 	//
 	// Буфер для отправки, чтобы не портить входные данные
 	//
@@ -1334,7 +1317,9 @@ fiber_writev (int _fd, const struct iovec* _iov, int _cnt, double _timeout)
 			{
 				if ((errno == EAGAIN) || (errno == EWOULDBLOCK) || (errno == EINTR))
 				{
+					say_debug ("%s: wait on errno %d ...", __func__, errno);
 					r = fiber_io_ready (_fd, EV_WRITE, _timeout);
+					say_debug ("%s: wait on errno done %zd", __func__, r);
 					if (r <= 0)
 						return r;
 					continue;
@@ -1383,7 +1368,6 @@ fiber_writev (int _fd, const struct iovec* _iov, int _cnt, double _timeout)
 
 	assert (iovp == iove);
 	return done;
-#endif
 }
 
 int
