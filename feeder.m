@@ -482,34 +482,35 @@ feeder_hot_standby (va_list _ap)
 					static const char msg_err[] = "can't read local wlog, please call admin";
 					if (!send_reply (cfd, ERR_CODE_UNKNOWN_ERROR, SHARD_ID_UNDEFINED,
 									 sizeof (msg_err), msg_err))
-						say_syserror ("%s: can't send data to client", __func__);
+						say_syserror ("%s: can't send error message '%s' to client",
+									  __func__, msg_err);
 					say_error ("%s: %s", __func__, msg_err);
 					break;
 				}
 
 				//
-				// Если это ошибка или прерывание загрузки, то завершаем работу
+				// Если это прерывание загрузки, то просто завершаем работу
 				//
-				if ([reader state]&(WLOG_READER_STATE_ABORT|WLOG_READER_STATE_FAIL))
+				if ([reader state]&WLOG_READER_STATE_ABORT)
 					break;
 
 				//
-				// Если же ожидание завершилось любым таймаутом, то логика ровно
-				// такая же, как если бы были отправлены данные
+				// Таймауты считаем нормальной ситуацией
 				//
 			}
-
 			//
-			// Загрузка прервалась не из-за фильтра на данные. То есть загрузчик
-			// сообщил, что у него больше нет данных для отправки. Отправляем
-			// wlog_cut|TAG_SYS клиенту. При этом из непрерывной последовательности
-			// wlog_cut|TAG_SYS реально отправится только первый. nop|TAG_SYS данную
-			// последовательность не прерывает (то есть если был отправлен
-			// wlog_cut|TAG_SYS и после этого был отправлен nop|TAG_SYS, то затем
-			// повторно wlog_cut|TAG_SYS не отправляется)
+			// Если загрузчик прочитал все данные до конца и вернул управление,
+			// так как их больше нет, то отправляем wlog_cut|TAG_SYS клиенту.
 			//
-			if (([reader state]&WLOG_READER_STATE_NDTIMEOUT) == 0)
+			else
 			{
+				//
+				// При этом из непрерывной последовательности wlog_cut|TAG_SYS
+				// будет отправлен только первый. nop|TAG_SYS данную цепочку
+				// не прерывает (то есть если был отправлен wlog_cut|TAG_SYS
+				// и после этого был отправлен nop|TAG_SYS, то затем повторно
+				// wlog_cut|TAG_SYS не отправляется)
+				//
 				if (![transmit recover_row:control_row (SHARD_ID_UNDEFINED, wlog_cut|TAG_TYPE_SYS,
 														0, NULL, fiber->pool) source:reader])
 					break;
@@ -518,11 +519,10 @@ feeder_hot_standby (va_list _ap)
 			//
 			// Загрузчик может здесь вернуть управление прочитав весь или
 			// часть журнала, но не отправив ничего клиенту из-за фильтра
-			// на данные. wlog_cut|TAG_SYS мы тоже могли не отправить, так
-			// как или уже ранее его отправляли или его и не надо отправлять,
-			// так как данные в журнале ещё не закончились. Проверяем задержку
-			// отправки данных и если надо, отправляем сообщение для поддержки
-			// канала связи
+			// на данные или потому, что новых данных в журнале не появилось.
+			//
+			// Проверяем задержку отправки данных и если надо, отправляем
+			// сообщение для поддержки канала связи
 			//
 			if ((timeout > BACKEND_MINTIME) && ((ev_now () - [transmit tm]) > timeout))
 			{
