@@ -227,13 +227,17 @@
 :pong
 
 # slave.select(1, 5, 10, 11, 15, 20)
+Failed with: {code: 0x202, message: 'shard:0 in invalid state:-6'}
+# slave.insert([1000, 1001, "ABC", "DEF"])
+Failed with: {code: 0x202, message: 'shard:0 is not a Box or can't start transaction'}
+# slave.ping()
+:pong
+
+# slave.select(1, 5, 10, 11, 15, 20)
 [["\x01\x00\x00\x00", "\x02\x00\x00\x00", "abc", "def"], ["\x05\x00\x00\x00", "\x06\x00\x00\x00", "abc", "def"], ["\n\x00\x00\x00", "\v\x00\x00\x00", "abc", "def"], ["\v\x00\x00\x00", "\f\x00\x00\x00", "ABC", "DEF"], ["\x0F\x00\x00\x00", "\x10\x00\x00\x00", "ABC", "DEF"], ["\x14\x00\x00\x00", "\x15\x00\x00\x00", "ABC", "DEF"]]
 
 # slave.select(101, 105, 110, 111, 115, 120, {:object_space=>1})
 [["e\x00\x00\x00", "f\x00\x00\x00", "abc", "def"], ["i\x00\x00\x00", "j\x00\x00\x00", "abc", "def"], ["n\x00\x00\x00", "o\x00\x00\x00", "abc", "def"], ["o\x00\x00\x00", "p\x00\x00\x00", "ABC", "DEF"], ["s\x00\x00\x00", "t\x00\x00\x00", "ABC", "DEF"], ["x\x00\x00\x00", "y\x00\x00\x00", "ABC", "DEF"]]
-
-# slave.ping()
-:pong
 
 # slave.insert([1000, 1001, "ABC", "DEF"])
 Failed with: {code: 0x401, message: 'TXN is readonly'}
