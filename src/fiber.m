@@ -1485,7 +1485,6 @@ fiber_init (const char* _sched_name)
 	// управления
 	//
 	ev_prepare_init (&g_wake_up, (void*)fiber_wake_up);
-	ev_set_priority (&g_wake_up, EV_MAXPRI);
 	ev_prepare_start (&g_wake_up);
 
 	//

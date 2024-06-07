@@ -1294,14 +1294,20 @@ wlog_pipe_send (ev_io* _ev, int _revents _unused_)
 	// Если в процессе отправки возникла неустранимая ошибка, то паникуем
 	//
 	if ((r < 0) && (errno != EINTR) && (errno != EAGAIN) && (errno != EWOULDBLOCK))
+	{
+		rcvr_notify_forceall (MSG_PING_NL);
 		panic_syserror ("%s: write to WLOG[%s] failed", __func__, net_fd_name (_ev->fd));
+	}
 
 	//
 	// Если были отправлены все данные, то останавливаем ожидание готовности
 	// сокета для записи, чтобы не забивать очередь обработки событий
 	//
 	if (wlog->m_io->wbuf.bytes == 0)
+	{
+		unzero_io_collect_interval ();
 		ev_io_stop (_ev);
+	}
 }
 
 /**
@@ -1572,12 +1578,8 @@ init_with_wstate:(const struct wlog_state*)_wstate
 	// будет отправлять данные процессу записи журналов. Нам нужна собственная
 	// обработка ошибок отправки - не закрытие сокета, а остановка программы
 	//
-	// Устанавливаем для этого обработчика минимальный приоритет, чтобы сначала
-	// отработали нити приёма запросов от пользователей и накопились в очереди
-	// а уже затем данные были отправлены для сохранения в журнале
-	//
 	ev_init         (&m_io->out, wlog_pipe_send);
-	ev_set_priority (&m_io->out, EV_MINPRI);
+	ev_set_priority (&m_io->out, EV_MAXPRI);
 	m_io->out.data = self;
 
 	//
@@ -1644,12 +1646,6 @@ pack_prepare:(struct wlog_pack*)_pack
 	_pack->fiber    = fiber;
 	_pack->shard_id = SHARD_ID_UNDEFINED;
 	_pack->row      = NULL;
-
-	//
-	// Включаем отправку данных из буфера
-	//
-	if (!ev_is_active (&m_io->out))
-		ev_io_start (&m_io->out);
 }
 
 -(u32)
@@ -1712,6 +1708,15 @@ pack_submit:(struct wlog_pack*)_pack
 	// пакета, никто не должен вклиниться
 	//
 	assert (_pack == TAILQ_LAST (&m_queue, wlog_pack_tailq));
+
+	//
+	// Включаем отправку данных из буфера
+	//
+	if (!ev_is_active (&m_io->out))
+	{
+		zero_io_collect_interval ();
+		ev_io_start (&m_io->out);
+	}
 
 	//
 	// Ждём ответа от процесса записи журналов
