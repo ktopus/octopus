@@ -159,8 +159,16 @@ graphite_send (const char* _vbuf, int _vlen)
 	// Если буфер не пуст и ещё не была запланирована принудительная отправка
 	// данных из него, то планируем её
 	//
-	if (graphite_is_active () && (g_buf_len > 0) && !ev_is_active (&g_flush))
-		ev_io_start (&g_flush);
+	if (graphite_is_active () && (g_buf_len > 0))
+	{
+		if (!ev_is_active (&g_flush))
+			ev_io_start (&g_flush);
+	}
+	else
+	{
+		if (ev_is_active (&g_flush))
+			ev_io_stop (&g_flush);
+	}
 }
 
 /**
@@ -172,7 +180,6 @@ graphite_flush_cb (ev_io* _w, int _revents _unused_)
 	assert (_w);
 
 	graphite_send (NULL, 0);
-	ev_io_stop (_w);
 }
 
 /**

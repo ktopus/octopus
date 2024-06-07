@@ -175,8 +175,8 @@ _wlog_confirm (_WLog* _wlog)
 	if (_wlog->m_xlog)
 	{
 		//
-		// Сбрасываем данные журнала в ядро (пока не на диск). В ответ нам будет
-		// возвращен @a lsn последней успешно сохранённой записи
+		// Сбрасываем данные журнала в ядро (пока не на диск). В ответ нам
+		// будет возвращен @a lsn последней успешно сохранённой записи
 		//
 		u64 lsn = xlog_confirm (_wlog->m_xlog);
 		//
@@ -186,6 +186,11 @@ _wlog_confirm (_WLog* _wlog)
 			panic_syserror ("%s: fatal '%s'", __func__, xlog_filename (_wlog->m_xlog));
 
 		//
+		// Новое значение @a lsn подтверждённых записей в журнале
+		//
+		_wlog->m_wstate->lsn = lsn;
+
+		//
 		// Если текущий журнал находится в режиме создания и в нём уже есть
 		// хотя бы одна успешно сохранённая запись
 		//
@@ -193,26 +198,11 @@ _wlog_confirm (_WLog* _wlog)
 		{
 			//
 			// Если переименовывание файла лога из .xlog.inprogress в .xlog не
-			// удалось, то удаляем текущий файл со всеми неподтверждёнными
-			// записями, неприятно, но не смертельно
+			// удалось, то возвращаем последний успешно сохранённый @a lsn,
+			// попробуем переименовать файл в следующий раз
 			//
 			if (xlog_inprogress_rename (_wlog->m_xlog) != 0)
-			{
-				if (xlog_close (_wlog->m_xlog) < 0)
-					panic_syserror ("%s: can't close wlog file: '%s' with error", __func__,
-									xlog_filename (_wlog->m_xlog));
-				if (unlink (xlog_filename (_wlog->m_xlog)) < 0)
-					panic_syserror ("%s: can't remove wlog file: '%s' with error", __func__,
-									xlog_filename (_wlog->m_xlog));
-				xlog_free (_wlog->m_xlog);
-				_wlog->m_xlog = nil;
-
-				//
-				// Возвращаем тот же @a lsn, что и был на момент вызова данной
-				// процедуры
-				//
 				return _wlog->m_wstate->lsn;
-			}
 
 			//
 			// Здесь считаем новый файл журнала окончательно созданным и
@@ -220,11 +210,6 @@ _wlog_confirm (_WLog* _wlog)
 			//
 			say_info ("%s: create xlog: '%s'", __func__, xlog_filename (_wlog->m_xlog));
 		}
-
-		//
-		// Новое значение @a lsn подтверждённых записей в журнале
-		//
-		_wlog->m_wstate->lsn = lsn;
 
 		//
 		// Если задана задержка синхронизации данных с диском и она истекла
@@ -235,7 +220,7 @@ _wlog_confirm (_WLog* _wlog)
 		// * wal_fsync_delay >  0 - синхронизация выполняется не чаще, чем раз в
 		//                          заданный период
 		//
-		if ((cfg.wal_fsync_delay >= 0) && ((ev_time () - last_flush) >= cfg.wal_fsync_delay))
+		if ((cfg.wal_fsync_delay >= 0) && ((ev_now () - last_flush) >= cfg.wal_fsync_delay))
 		{
 			//
 			// Синхронизируем данные файла с диском
@@ -251,9 +236,12 @@ _wlog_confirm (_WLog* _wlog)
 			}
 
 			//
-			// Запись идёт синхронно, поэтому используем ev_time
+			// Обновляем время последней сохранённой записи. Запись идёт
+			// синхронно, но в начале каждого цикла обработки записей время
+			// обновляется, поэтому фиксация данных на диске будет происходить
+			// не чаще чем раз в цикл
 			//
-			last_flush = ev_time ();
+			last_flush = ev_now ();
 		}
 
 		//
@@ -802,6 +790,11 @@ _wlog_run (int _parent_fd, int _fd _unused_, void* _wstate, int _len _unused_)
 		//
 		u64 lsn = wstate->lsn;
 		assert (lsn > 0);
+
+		//
+		// Обновляем текущее время
+		//
+		ev_now_update ();
 
 		//
 		// Всего обработано записей

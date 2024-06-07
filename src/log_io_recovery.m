@@ -1163,7 +1163,7 @@ rcvr_shard_create_stub (u16 _sid, u8 _type)
 /**
  * @brief Создать шард с заданным идентификатором и заданной конфигурацией
  *        в глобальной таблице с сохранением в журнале записи о создании
- *        шарда
+ *        шарда и запуском его в самостоятельную работу
  */
 static Raft*
 rcvr_shard_create_wlog (u16 _sid, struct ShardOp* _sop)
@@ -1191,41 +1191,50 @@ rcvr_shard_create_wlog (u16 _sid, struct ShardOp* _sop)
 		_sop = sop_dup (_sop, 0, fiber->pool);
 
 	//
-	// Создаём "болванку" шарда заданного типа. Шард будет настроен после
-	// передачи ему записи о создании с конфигурацией
+	// Создаём "болванку" шарда заданного типа
 	//
 	id<Shard> shard = rcvr_shard_create_stub (_sid, _sop->type);
-
 	//
-	// Формируем запись о создании шарда в буфере
+	// ... и задаём шарду конфигурацию
 	//
-	char buf[sizeof (struct row_v14) + sop_size (_sop)];
 	{
-		struct row_v14* row = (void*)buf;
-		memset (row, 0, sizeof (*row));
+		//
+		// Формируем запись о создании шарда
+		//
+		struct row_v14* row = p0alloc (fiber->pool, sizeof (struct row_v14) + sop_size (_sop));
 
 		//
 		// Запись о создании шарда всегда самоподтверждаемая
 		//
 		row->scn = row->ssn = _sop->scn;
-
 		row->shard_id = _sid;
 		row->tag      = shard_create|TAG_TYPE_XLOG;
 		row->len      = sop_size (_sop);
 		row->tm       = ev_now ();
-
 		memcpy (row->data, _sop, sop_size (_sop));
+
+		//
+		// Загружаем запись о создании шарда в сам шард с признаком получения
+		// данной записи из другого места нежели локальный журнал. Это заставит
+		// шард сохранить данную запись локально
+		//
+		if (![shard recover_row:row source:nil])
+		{
+			u16 sid = [shard id];
+			[shard release];
+			iproto_raise_fmt (ERR_CODE_UNKNOWN_ERROR, "can't create shard: unable "
+													  "submit sop to shard:%"PRIu16, sid);
+		}
 	}
 
 	//
-	// Загружаем запись о создании шарда в сам шард с признаком получения
-	// данной записи из другого места нежели локальный журнал. Это заставит
-	// шард сохранить данную запись локально
+	// Финализируем состояние шарда. Здесь это нужно сделать так как сразу
+	// после создания шард окажется в состоянии загрузки снапшота. Вот для
+	// того, чтобы показать, что никаких данных у шарда нигде нет и нужно
+	// отправить ему данную управляющую запись
 	//
-	// FIXME: это конечно не очень чистый хак, но он позволяет использовать
-	//        уже написанный код не разрабатывая новый
-	//
-	if (![shard recover_row:(struct row_v14*)buf source:nil])
+	if (![shard recover_row:control_row (SHARD_ID_UNDEFINED, wlog_cut|TAG_TYPE_SYS,
+										 0, NULL, fiber->pool) source:nil])
 	{
 		u16 sid = [shard id];
 		[shard release];
@@ -1234,10 +1243,10 @@ rcvr_shard_create_wlog (u16 _sid, struct ShardOp* _sop)
 	}
 
 	//
-	// Запускаем шард в работу без попыток откуда либо загрузить ещё данные,
-	// так как шард свежесозданный и данным взяться просто не от куда
+	// Запускаем шард в самостоятельную работу
 	//
-	[shard run:0];
+	[shard run];
+
 	//
 	// Рассылаем уведомление о создании шарда. Делаем это строго после
 	// запуска шарда, так как он должен перейти в роль лидера
@@ -1704,8 +1713,8 @@ rcvr_udp_notify_cb (struct iproto* _msg)
 				id<Shard> shard = rcvr_shard_create_stub (_msg->shard_id, sop->type);
 
 				//
-				// Запускаем шард для самостоятельной работы с загрузкой данных
-				// начиная с заданного инстанса
+				// Запускаем загрузку данных в шард с другого инстанса с
+				// последующим переходом к самостоятельной работе
 				//
 				[shard run:peers[0]];
 
@@ -3394,9 +3403,9 @@ rcvr_local_check ()
 		if (shard && [shard executor])
 		{
 			i8 state = [[shard executor] state];
-			if (state != SHARD_STATE_VALID_D)
+			if (shard_state_invalid (state))
 			{
-				say_error ("%s: shard:%"PRIu16" is not valid (state:%"PRIi8")",
+				say_error ("%s: shard:%"PRIu16" is invalid (state:%"PRIi8")",
 						   __func__, i, state);
 				++invalid;
 			}
@@ -3533,7 +3542,7 @@ rcvr_dirs_lock_wait (va_list _ap)
 	}
 
 	//
-	// Сообщаем шардам, что режим работы поменялся и им надо адаптироваться
+	// Сообщаем шардам, что они должны начать работать самостоятельно
 	//
 	for (u16 i = 0; i < MAX_SHARDS; ++i)
 	{
@@ -3726,7 +3735,8 @@ rcvr_run_final (va_list _ap)
 	finalize (&g_rcvr_primary, g_rcvr_secondary.name ? &g_rcvr_secondary : NULL, data);
 
 	//
-	// Последняя нить инициализации запускает шарды и рабочие нити
+	// Последняя нить инициализации запускает рабочие нити для завершения
+	// инициализации и переходу к работе
 	//
 	// Сама нить, которая работает не находится в списке ждущих. Сама
 	// разблокировка на wunlock перемещает все нити из списка waiters
@@ -3737,20 +3747,8 @@ rcvr_run_final (va_list _ap)
 	if (TAILQ_EMPTY (&g_run_lock.waiters))
 	{
 		//
-		// Запускаем шарды. Они должны финализировать своё состояние и
-		// продолжить работу уже в полностью валидном состоянии, но ещё
-		// не в нормальном режиме, так как пока не закрыт локальный
-		// загрузчик
-		//
-		for (u16 i = 0; i < MAX_SHARDS; ++i)
-		{
-			id<Shard> shard = rcvr_shard (i);
-			if (shard)
-				[shard run];
-		}
-
-		//
-		// Проверяем, что шарды перешли в ожидаемое состояние
+		// Проверяем, что после загрузки локальных данных шарды не находятся
+		// в невалидном состоянии
 		//
 		if (rcvr_local_check () != 0)
 			panic ("%s: can't load local data", __func__);
@@ -4374,15 +4372,14 @@ rcvr_config_reload (struct octopus_cfg* _old, struct octopus_cfg* _new)
 			// Останавливаем загрузку
 			//
 			rpool_free (&g_rcvr_hot_standby);
+			assert (!g_rcvr_hot_standby.reader);
+			assert (!g_rcvr_hot_standby.hot_standby);
 
 			//
 			// Если надо будет качать данные с нового инстанса
 			//
 			if (new_wfa)
 			{
-				assert (!g_rcvr_hot_standby.reader);
-				assert (!g_rcvr_hot_standby.hot_standby);
-
 				//
 				// Подключаемся к новому инстансу
 				//

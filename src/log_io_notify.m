@@ -317,7 +317,6 @@ notify_flush_cb (ev_io* _w, int _revents _unused_)
 	assert (_w);
 
 	notify (NULL, NULL, 0);
-	ev_io_stop (_w);
 }
 
 /**
@@ -474,11 +473,18 @@ notify (struct iproto* _hdr, struct iovec* _iov, size_t _iovlen)
 	}
 
 	//
-	// Если буфер не пуст и ещё не была запланирована принудительная отправка
-	// данных из него, то планируем её
+	// Если буфер не пуст
 	//
-	if ((g_sock >= 0) && (g_buf_len > 0) && !ev_is_active (&g_flush))
-		ev_io_start (&g_flush);
+	if ((g_sock >= 0) && (g_buf_len > 0))
+	{
+		if (!ev_is_active (&g_flush))
+			ev_io_start (&g_flush);
+	}
+	else
+	{
+		if (ev_is_active (&g_flush))
+			ev_io_stop (&g_flush);
+	}
 }
 
 static const char* g_module_depend_on[] = {"?onlineconf", NULL};

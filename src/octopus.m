@@ -557,9 +557,14 @@ sig_int (int _sig _unused_)
 	__gcov_flush ();
 #endif
 	if (master_pid == getpid ())
+	{
+		ev_break (0);
 		exit (EXIT_SUCCESS);
+	}
 	else
+	{
 		_exit (EXIT_SUCCESS);
+	}
 }
 
 static void
@@ -575,8 +580,8 @@ signal_init(void)
 
 	sa.sa_handler = sig_int;
 	if ((sigaction (SIGINT , &sa, 0) < 0) ||
-	    (sigaction (SIGTERM, &sa, 0) < 0) ||
-	    (sigaction (SIGHUP , &sa, 0) < 0))
+		(sigaction (SIGTERM, &sa, 0) < 0) ||
+		(sigaction (SIGHUP , &sa, 0) < 0))
 	{
 		goto error;
 	}
