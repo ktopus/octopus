@@ -59,9 +59,18 @@ feeder_deadline (struct ev_timer* _tm, int _revents _unused_)
 }
 
 /**
- * @brief Отправить клиенту ответ вне отправки записей
+ * @brief Отправить клиенту ответ
+ *
+ * Юра писал, что надо здесь сделать буферизацию. Я попробовал, в общем
+ * конкретно здесь буферизация ничего не улучшает, а только приводит к
+ * росту лага (правда лаг становится "стабильно" увеличеным). Я это объясняю
+ * тем, что скорость отдачи данных упирается в скорость их чтения с диска,
+ * а не отправки в сеть, так как операции с диском синхронные. Поэтому
+ * вместо того, чтобы как можно быстрее отправить те данные, которые есть,
+ * мы их копим в промежуточном буфере и соответственно увеличиваем задержки.
+ * При отправке вполне достаточно той буферизации, которая есть в ядре.
  */
-static ssize_t
+static int
 send_reply (int _cfd, u32 _code, u16 _sid, u32 _len, const void* _data)
 {
 	struct iproto_retcode reply;
@@ -74,6 +83,15 @@ send_reply (int _cfd, u32 _code, u16 _sid, u32 _len, const void* _data)
 
 	struct iovec iov[] = {{&reply, sizeof (reply)}, {(void*)_data, _len}};
 	return fiber_writev (_cfd, iov, nelem (iov), 0.0);
+}
+
+/**
+ * @brief Отправить запись клиенту как @a iproto ответ
+ */
+static inline int
+send_row (int _cfd, const struct row_v14* _row)
+{
+	return send_reply (_cfd, ERR_CODE_OK, _row->shard_id, sizeof (*_row) + _row->len, _row);
 }
 
 /**
@@ -100,25 +118,11 @@ send_reply (int _cfd, u32 _code, u16 _sid, u32 _len, const void* _data)
 		 * @brief Время отправки последней записи клиенту
 		 */
 		ev_tstamp m_tm;
-
-		/**
-		 * @brief Текущая позиция в буфере
-		 *
-		 */
-		off_t m_buf_pos;
-
-		/**
-		 * @brief Буфер
-		 */
-		u8 m_buf[256*1024];
 	}
 
 	-(Transmitter*) init_with_fd:(int)_cfd;
 	-(id) free;
 	-(ev_tstamp) tm;
-	-(ssize_t) flush;
-	-(ssize_t) send_reply:(u32)_code sid:(u16)_sid len:(u32)_len data:(const void*)_data flush:(bool)_flush;
-	-(ssize_t) send_row:(const struct row_v14*)_row;
 
 	/**
 	 * @brief Реализация интерфейса RecoverRow
@@ -141,9 +145,6 @@ init_with_fd:(int)_cfd
 	m_tag = TAG_TYPE_INVALID;
 	m_tm  = 0;
 
-	m_buf_pos = 0;
-	memset (&m_buf, 0, sizeof (m_buf));
-
 	return self;
 }
 
@@ -157,85 +158,6 @@ free
 tm
 {
 	return m_tm;
-}
-
--(ssize_t)
-flush
-{
-	if (m_buf_pos > 0)
-	{
-		ssize_t r = fiber_write (m_cfd, m_buf, m_buf_pos, 0.0);
-		if (r <= 0)
-			return r - 1;
-		m_buf_pos = 0;
-	}
-
-	return 0;
-}
-
--(ssize_t)
-send_reply:(u32)_code sid:(u16)_sid len:(u32)_len data:(const void*)_data flush:(bool)_flush
-{
-	assert (_len > 0);
-	assert (_data);
-
-	struct iproto_retcode reply;
-	memset (&reply, 0, sizeof (reply));
-	reply.msg_code      = MSG_REPLICA;
-	reply.shard_id_full = _sid;
-	reply.data_len      = sizeof (reply) - sizeof (struct iproto) + _len;
-	reply.sync          = 0;
-	reply.ret_code      = _code;
-
-	//
-	// При необходимости отправляем буфер клиенту
-	//
-	if ((sizeof (m_buf) - m_buf_pos) < (sizeof (reply) + _len))
-	{
-		ssize_t r = [self flush];
-		if (r < 0)
-			return r;
-	}
-
-	//
-	// Добавляем данные в буфер
-	//
-	assert ((sizeof (reply) + _len) <= (sizeof (m_buf) - m_buf_pos));
-	memcpy (m_buf + m_buf_pos, &reply, sizeof (reply));
-	m_buf_pos += sizeof (reply);
-	memcpy (m_buf + m_buf_pos, _data, _len);
-	m_buf_pos += _len;
-
-	//
-	// Если задано, то отправляем буфер клиенту
-	//
-	if (_flush)
-	{
-		ssize_t r = [self flush];
-		if (r < 0)
-			return r;
-	}
-
-	return sizeof (reply) + _len;
-}
-
--(ssize_t)
-send_row:(const struct row_v14*)_row
-{
-	bool flush = false;
-	switch (_row->tag)
-	{
-		case wlog_cut|TAG_TYPE_SYS:
-		case nop|TAG_TYPE_SYS:
-			flush = true;
-			break;
-
-		default:
-			break;
-	}
-
-	return [self send_reply:ERR_CODE_OK sid:_row->shard_id len:(sizeof (*_row) + _row->len)
-					data:_row flush:flush];
 }
 
 -(const struct row_v14*)
@@ -267,7 +189,7 @@ recover_row:(const struct row_v14*)_row source:(id<WLogReaderState>)_source
 		//
 		// Отправляем запись клиенту
 		//
-		int r = [self send_row:_row];
+		int r = send_row (m_cfd, _row);
 		//
 		// Если запись успешно отправлена
 		//
