@@ -2286,7 +2286,7 @@ recv:(ev_tstamp)_timeout
 	//
 	// Ожидаем данные от фидера
 	//
-	int r = fiber_recv (fd, &m_rbuf, _timeout);
+	ssize_t r = fiber_recv (fd, &m_rbuf, _timeout);
 
 	//
 	// Если возник таймаут ожидания
