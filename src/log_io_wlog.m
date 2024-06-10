@@ -1322,39 +1322,45 @@ wlog_pipe_recv (ev_io* _ev, int _revents _unused_)
 	netmsg_pool_ctx_gc (&wlog->m_ctx);
 
 	//
-	// Загружаем данные во внутренний буфер с заданным минимумом
-	// свободного места
+	// Загружаем данные во внутренний буфер
 	//
-	ssize_t r = rbuf_recv (wlog->m_io, 4*1024);
-
-	//
-	// Если нас дёрнула подсистема ввода/вывода по событию прихода данных,
-	// а данных нет, то это значит, что что-то пошло не так (например упал
-	// процесс записи данных на диск)
-	//
-	if (r == 0)
-	{
-		rcvr_notify_forceall (MSG_PING_NL);
-		panic ("%s: WLOG writer is gone, send NO LEADER NOTIFY to all", __func__);
-	}
-
-	//
-	// Ошибка получения данных
-	//
-	if (r < 0)
+	for (;;)
 	{
 		//
-		// Если данных пока больше нет, то прерываем работу, нас дёрнут
-		// снова, как только данные придут
+		// Если данные успешно загружены, то идём дальше
 		//
-		if ((errno == EAGAIN) || (errno == EWOULDBLOCK) || (errno == EINTR))
-			return;
+		ssize_t r = rbuf_recv (wlog->m_io, 4*1024);
+		if (r > 0)
+			break;
 
 		//
-		// На остальные ошибки паникуем
+		// Если нас дёрнула подсистема ввода/вывода по событию прихода данных,
+		// а данных нет, то это значит, что что-то пошло не так (например упал
+		// процесс записи данных на диск)
 		//
-		rcvr_notify_forceall (MSG_PING_NL);
-		panic_syserror ("%s: WLOG writer error", __func__);
+		if (r == 0)
+		{
+			rcvr_notify_forceall (MSG_PING_NL);
+			panic ("%s: WLOG writer is gone, send NO LEADER NOTIFY to all", __func__);
+		}
+
+		//
+		// Ошибка получения данных
+		//
+		if (r < 0)
+		{
+			if (errno == EINTR)
+				continue;
+
+			if ((errno == EAGAIN) || (errno == EWOULDBLOCK))
+				return;
+
+			//
+			// На остальные ошибки паникуем
+			//
+			rcvr_notify_forceall (MSG_PING_NL);
+			panic_syserror ("%s: WLOG writer error", __func__);
+		}
 	}
 
 	//

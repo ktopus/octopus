@@ -1150,27 +1150,25 @@ fiber_recv (int _fd, struct tbuf* _rbuf, double _timeout)
 	for (;;)
 	{
 		//
-		// Резервируем 16 Кбайт свободной памяти для приёма данных если
+		// Резервируем 64 Кбайт свободной памяти для приёма данных если
 		// в буфере осталось меньше 8-х Кбайт
 		//
 		if (tbuf_free (_rbuf) < (8*1024))
-			tbuf_ensure (_rbuf, 16*1024);
+			tbuf_ensure (_rbuf, 64*1024);
 
 		//
 		// Пытаемся загрузить то, что есть в ядре. Заблокирует нас здесь или
 		// нет зависит от режима, в котором открыт сокет
 		//
-		ssize_t r;
-		if ((r = tbuf_recv (_rbuf, _fd)) <= 0)
+		ssize_t r = tbuf_recv (_rbuf, _fd);
+		if (r <= 0)
 		{
 			if (r < 0)
 			{
-				//
-				// Ждём появления данных на сокете. Если ожидание было
-				// прервано с помощью resume (..., NULL) или таймаутом,
-				// то завершаем приём данных с соответствующим результатом
-				//
-				if ((errno == EAGAIN) || (errno == EWOULDBLOCK) || (errno == EINTR))
+				if (errno == EINTR)
+					continue;
+
+				if ((errno == EAGAIN) || (errno == EWOULDBLOCK))
 				{
 					r = fiber_io_ready (_fd, EV_READ, _timeout);
 					if (r <= 0)
@@ -1178,9 +1176,6 @@ fiber_recv (int _fd, struct tbuf* _rbuf, double _timeout)
 					continue;
 				}
 
-				//
-				// Ошибка сокета (а не закрытие соединения со стороны клиента)
-				//
 				say_syserror ("%s", __func__);
 			}
 
@@ -1223,7 +1218,10 @@ fiber_read (int _fd, void* _buf, ssize_t _size, double _timeout)
 		{
 			if (r < 0)
 			{
-				if ((errno == EAGAIN) || (errno == EWOULDBLOCK) || (errno == EINTR))
+				if (errno == EINTR)
+					continue;
+
+				if ((errno == EAGAIN) || (errno == EWOULDBLOCK))
 				{
 					r = fiber_io_ready (_fd, EV_READ, _timeout);
 					if (r <= 0)
@@ -1259,7 +1257,10 @@ fiber_write (int _fd, const void* _buf, size_t _size, double _timeout)
 		{
 			if (r < 0)
 			{
-				if ((errno == EAGAIN) || (errno == EWOULDBLOCK) || (errno == EINTR))
+				if (errno == EINTR)
+					continue;
+
+				if ((errno == EAGAIN) || (errno == EWOULDBLOCK))
 				{
 					r = fiber_io_ready (_fd, EV_WRITE, _timeout);
 					if (r <= 0)
@@ -1317,7 +1318,10 @@ fiber_writev (int _fd, const struct iovec* _iov, int _cnt, double _timeout)
 		{
 			if (r < 0)
 			{
-				if ((errno == EAGAIN) || (errno == EWOULDBLOCK) || (errno == EINTR))
+				if (errno == EINTR)
+					continue;
+
+				if ((errno == EAGAIN) || (errno == EWOULDBLOCK))
 				{
 					r = fiber_io_ready (_fd, EV_WRITE, _timeout);
 					if (r <= 0)
