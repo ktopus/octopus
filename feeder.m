@@ -652,45 +652,11 @@ feeder_connect (va_list _ap)
 	for (;;)
 	{
 		//
-		// Ожидаем прихода данных от клиента. Если возникла ошибка или нить
-		// прервали, то останавливаем передачу данных клиенту и завершаем
-		// обслуживание соединения. Прервать данную нить может нить загрузки,
-		// если она завершилась ошибкой загрузки локальных данных или проблемами
-		// отправки данных клиенту
-		//
-		if (fiber_io_ready (cfd, EV_READ, 0) <= 0)
-		{
-			say_error ("%s: %s is cancelled, closing connection", __func__, peer);
-			rpool_free (&reader);
-			break;
-		}
-
-		//
-		// fiber_wake_cancel на случай, если и ошибка на сокете возникла и
-		// нить отправки данных запустила прерывание данной нити и ошибка
-		// на сокете пришла раньше
-		//
-		fiber_wake_cancel (fiber);
-
-		//
 		// Принимаем данные от клиента
 		//
-		tbuf_ensure (&rbuf, 16*1024);
-		ssize_t r = tbuf_recv (&rbuf, cfd);
-		if ((r < 0) && ((errno == EAGAIN) || (errno == EWOULDBLOCK) || (errno == EINTR)))
-			continue;
-
-		//
-		// Если соединение было закрыто клиентом или возникла ошибка, то
-		// останавливаем передачу данных клиенту и завершаем обслуживание
-		// соединения
-		//
+		ssize_t r = fiber_recv (cfd, &rbuf, 0.0);
 		if (r <= 0)
 		{
-			if (r < 0)
-				say_sysinfo ("%s: %s gone, closing connection", __func__, peer);
-			else
-				say_info ("%s: %s gone, closing connection", __func__, peer);
 			rpool_free (&reader);
 			break;
 		}
@@ -846,17 +812,13 @@ feeder_recvfd (int _sock, int* _fd, struct iovec* _iov, int _iovlen)
 	ssize_t r;
 	while ((r = recvmsg (_sock, &msg, 0)) <= 0)
 	{
-		if ((errno == EAGAIN) || (errno == EWOULDBLOCK) || (errno == EINTR))
+		if (errno == EINTR)
+			continue;
+
+		if ((errno == EAGAIN) || (errno == EWOULDBLOCK))
 		{
-			//
-			// Ждём данные от родительского процесса
-			//
 			if (fiber_io_ready (_sock, EV_READ, 0) <= 0)
 				return -1;
-
-			//
-			// Если пришли данные, то опять пытаемся их прочитать
-			//
 			continue;
 		}
 
@@ -1127,28 +1089,11 @@ feeder_monitor_child (va_list _ap)
 	for (;;)
 	{
 		//
-		// Ждём данные от фидера
-		//
-		if (fiber_io_ready (sf->feeder.fd, EV_READ, 0.0) <= 0)
-			break;
-
-		//
 		// Читаем, что прислал фидер
 		//
-		tbuf_ensure (&rbuf, 4096);
-		ssize_t r = tbuf_recv (&rbuf, sf->feeder.fd);
-		if ((r < 0) && ((errno == EAGAIN) || (errno == EWOULDBLOCK) || (errno == EINTR)))
-			continue;
-
-		//
-		// Если это ошибка или соединение было закрыто фидером
-		//
+		ssize_t r = fiber_recv (sf->feeder.fd, &rbuf, 0.0);
 		if (r <= 0)
-		{
-			if (r < 0)
-				say_syserror ("%s: error communication with feeder:%zd", __func__, r);
 			break;
-		}
 
 		//
 		// В буфере должно находиться число клиентов, возможно в виде
