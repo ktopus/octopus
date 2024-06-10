@@ -816,6 +816,76 @@ feeder_connect_run (int _pfd, int _cfd)
 }
 
 /**
+ * @brief Получить данные от родительского процесса
+ */
+static ssize_t
+feeder_recvfd (int _sock, int* _fd, struct iovec* _iov, int _iovlen)
+{
+	//
+	// Буфер для получения файлового дескриптора
+	//
+	char fdbuf[CMSG_SPACE (sizeof (int))];
+
+	//
+	// Буфер для приёма сообщения
+	//
+	struct msghdr msg =
+		{
+			.msg_iov        = _iov,
+			.msg_iovlen     = _iovlen,
+			.msg_control    = fdbuf,
+			.msg_controllen = sizeof (fdbuf)
+		};
+
+	//
+	// Пытаемся получить данные от родительского процесса
+	//
+	ssize_t r;
+	while ((r = recvmsg (_sock, &msg, 0)) <= 0)
+	{
+		if ((errno == EAGAIN) || (errno == EWOULDBLOCK) || (errno == EINTR))
+		{
+			//
+			// Ждём данные от родительского процесса
+			//
+			if (fiber_io_ready (_sock, EV_READ, 0) <= 0)
+				return -1;
+
+			//
+			// Если пришли данные, то опять пытаемся их прочитать
+			//
+			continue;
+		}
+
+		return -1;
+	}
+
+	//
+	// Если были получены данные
+	//
+	if (r > 0)
+	{
+		//
+		// Если сообщение не удалось получить полностью
+		//
+		if (msg.msg_flags&MSG_CTRUNC)
+		{
+			say_error ("%s: control data truncated", __func__);
+			return -1;
+		}
+
+		//
+		// Полученный дескриптор файла (если передавался)
+		//
+		struct cmsghdr* cmsg = CMSG_FIRSTHDR (&msg);
+		if (cmsg)
+			memcpy (_fd, CMSG_DATA (cmsg), sizeof (int));
+	}
+
+	return r;
+}
+
+/**
  * @brief Монитор родительского процесса
  */
 static void
@@ -826,18 +896,12 @@ feeder_monitor_parent (va_list _ap)
 	for (;;)
 	{
 		//
-		// Ждём данных от родительского процесса
-		//
-		if (fiber_io_ready (pfd, EV_READ, 0) <= 0)
-			break;
-
-		//
 		// От родительского процесс могут приходить только 0 или сокеты
 		//
 		int cfd = -1;
 		u8 sign = 0;
 		struct iovec iov[] = {{ .iov_base = &sign, .iov_len = sizeof (sign) }};
-		if (recvfd (pfd, &cfd, iov, nelem (iov)) <= 0)
+		if (feeder_recvfd (pfd, &cfd, iov, nelem (iov)) <= 0)
 			break;
 
 		//
