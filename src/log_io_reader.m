@@ -1892,7 +1892,7 @@ reader_remote_encode_wstate (WLogReaderRemote* _self, struct tbuf* _out)
 
 
 /**
- * @brief Загрузка начиная со снапшота
+ * @brief Загрузка данных для протокола версии 3
  */
 static int
 reader_remote_handshake_v3 (WLogReaderRemote* _self)
