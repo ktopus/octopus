@@ -59,6 +59,42 @@ feeder_deadline (struct ev_timer* _tm, int _revents _unused_)
 }
 
 /**
+ * @brief Отправить клиенту ответ
+ *
+ * Юра писал, что надо здесь сделать буферизацию. Я попробовал, в общем
+ * конкретно здесь буферизация ничего не улучшает, а только приводит к
+ * росту лага (правда лаг становится "стабильно" увеличеным). Я это объясняю
+ * тем, что скорость отдачи данных упирается в скорость их чтения с диска,
+ * а не отправки в сеть, так как операции с диском синхронные. Поэтому
+ * вместо того, чтобы как можно быстрее отправить те данные, которые есть,
+ * мы их копим в промежуточном буфере и соответственно увеличиваем задержки.
+ * При отправке вполне достаточно той буферизации, которая есть в ядре.
+ */
+static int
+send_reply (int _cfd, u32 _code, u16 _sid, u32 _len, const void* _data)
+{
+	struct iproto_retcode reply;
+	memset (&reply, 0, sizeof (reply));
+	reply.msg_code      = MSG_REPLICA;
+	reply.shard_id_full = _sid;
+	reply.data_len      = sizeof (reply) - sizeof (struct iproto) + _len;
+	reply.sync          = 0;
+	reply.ret_code      = _code;
+
+	struct iovec iov[] = {{&reply, sizeof (reply)}, {(void*)_data, _len}};
+	return fiber_writev (_cfd, iov, nelem (iov), 0.0);
+}
+
+/**
+ * @brief Отправить запись клиенту как @a iproto ответ
+ */
+static inline int
+send_row (int _cfd, const struct row_v14* _row)
+{
+	return send_reply (_cfd, ERR_CODE_OK, _row->shard_id, sizeof (*_row) + _row->len, _row);
+}
+
+/**
  * @brief Пересылка данных клиенту от загрузчика локальных данных
  */
 @interface Transmitter : Unknown<RecoverRow>
@@ -95,42 +131,6 @@ feeder_deadline (struct ev_timer* _tm, int _revents _unused_)
 	-(const struct row_v14*) recover_row:(const struct row_v14*)_row source:(id<WLogReaderState>)_state;
 	/** @}*/
 @end
-
-/**
- * @brief Отправить клиенту ответ
- *
- * Юра писал, что надо здесь сделать буферизацию. Я попробовал, в общем
- * конкретно здесь буферизация ничего не улучшает, а только приводит к
- * росту лага (правда лаг становится "стабильно" увеличеным). Я это объясняю
- * тем, что скорость отдачи данных упирается в скорость их чтения с диска,
- * а не отправки в сеть, так как операции с диском синхронные. Поэтому
- * вместо того, чтобы как можно быстрее отправить те данные, которые есть,
- * мы их копим в промежуточном буфере и соответственно увеличиваем задержки.
- * При отправке вполне достаточно той буферизации, которая есть в ядре.
- */
-static int
-send_reply (int _cfd, u32 _code, u16 _sid, u32 _len, const void* _data)
-{
-	struct iproto_retcode reply;
-	memset (&reply, 0, sizeof (reply));
-	reply.msg_code      = MSG_REPLICA;
-	reply.shard_id_full = _sid;
-	reply.data_len      = sizeof (reply) - sizeof (struct iproto) + _len;
-	reply.sync          = 0;
-	reply.ret_code      = _code;
-
-	struct iovec iov[] = {{&reply, sizeof (reply)}, {(void*)_data, _len}};
-	return fiber_writev (_cfd, iov, nelem (iov), 0.0);
-}
-
-/**
- * @brief Отправить запись клиенту как @a iproto ответ
- */
-static inline int
-send_row (int _cfd, const struct row_v14* _row)
-{
-	return send_reply (_cfd, ERR_CODE_OK, _row->shard_id, sizeof (*_row) + _row->len, _row);
-}
 
 @implementation Transmitter
 -(Transmitter*)
