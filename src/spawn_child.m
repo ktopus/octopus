@@ -220,7 +220,13 @@ recvfd (int _sock, int* _fd, struct iovec* _iov, int _iovlen)
 	//
 	// Буфер для приёма сообщения
 	//
-	struct msghdr msg = { .msg_iov = _iov, .msg_iovlen = _iovlen, .msg_control = fdbuf, .msg_controllen = sizeof (fdbuf) };
+	struct msghdr msg =
+		{
+			.msg_iov        = _iov,
+			.msg_iovlen     = _iovlen,
+			.msg_control    = fdbuf,
+			.msg_controllen = sizeof (fdbuf)
+		};
 
 	//
 	// Ожидаем сообщение и распаковываем его
@@ -228,7 +234,7 @@ recvfd (int _sock, int* _fd, struct iovec* _iov, int _iovlen)
 	ssize_t r;
 	while ((r = recvmsg (_sock, &msg, 0)) <= 0)
 	{
-		if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)
+		if ((errno == EAGAIN) || (errno == EWOULDBLOCK) || (errno == EINTR))
 			continue;
 
 		return -1;

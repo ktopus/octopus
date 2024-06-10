@@ -69,6 +69,9 @@ ssize_t sendfd (int _sock, int _fd, struct iovec* _iov, int _iovlen);
  * @param[in] _iovlen количество элементов в векторе данных
  *
  * @return количество принятых данных
+ *
+ * Данная функция блокирует выполнение программы, поэтому вызывать её в
+ * составе нити нельзя!
  */
 ssize_t recvfd (int _sock, int* _fd, struct iovec* _iov, int _iovlen);
 
