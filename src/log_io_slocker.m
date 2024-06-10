@@ -85,11 +85,6 @@ slocker_process_row (u16 _sid, const struct row_v14* _row, id<WLogReaderState> _
 	assert (_sid < MAX_SHARDS);
 	assert (_row);
 	assert (_source);
-
-	//
-	// Шард не может отсутствовать, если сюда запись дошла, так как
-	// после его удаления записей для него быть уже не может
-	//
 	assert (rcvr_shard (_sid));
 
 	//
@@ -99,7 +94,7 @@ slocker_process_row (u16 _sid, const struct row_v14* _row, id<WLogReaderState> _
 	//
 	if ([_source wstate]->scn[_sid] == UINT64_MAX)
 	{
-		say_info ("%s: shard:%"PRIu16" is filtered out, no process row:%s",
+		say_info ("%s: shard:%"PRIu16" is filtered out, don't process row:%s",
 				  __func__, _sid, xlog_tag_to_a (_row->tag, NULL));
 		return;
 	}
@@ -293,6 +288,56 @@ slocker_get_worker (id<WLogReaderState> _source)
 	return f;
 }
 
+/**
+ * @brief Проверить необходимость исключительной блокировки шарда для
+ *        обработки записи
+ */
+static bool
+slocker_needwlock (u16 _sid _unused_, const struct row_v14* _row, id<WLogReaderState> _source)
+{
+	assert (_row);
+	assert (_row->tag != (wlog_scn|TAG_TYPE_SYS));
+	assert (_source);
+	assert (([_source source] == SHARD_ROW_LOCAL) || rcvr_wlog ());
+
+	//
+	// Если запись не надо сохранять в локальном журнале, то можно
+	// захватывать исключительную блокировку, так как все операции
+	// будут выполняться синхронно
+	//
+	if ([_source source] == SHARD_ROW_LOCAL)
+		return true;
+
+	//
+	// Если журнал не будет передавать управление другим нитям, а будет
+	// выполнять операцию синхронно, то можно захватывать исключительную
+	// блокировку
+	//
+	if (!([rcvr_wlog () mode]&WLOG_MODE_SUBMIT_WOULDYIELD))
+		return true;
+
+	//
+	// Для обработки заданного набора тэгов нужна исключительная блокировка,
+	// так как они меняют состояние шарда
+	//
+	switch (_row->tag)
+	{
+		case snap_initial|TAG_TYPE_SNAP:
+		case snap_final|TAG_TYPE_SNAP:
+		case shard_create|TAG_TYPE_SNAP:
+		case shard_create|TAG_TYPE_XLOG:
+		case shard_final|TAG_TYPE_SNAP:
+		case shard_alter|TAG_TYPE_XLOG:
+		case wlog_cut|TAG_TYPE_SYS:
+			return true;
+
+		default:
+			break;
+	}
+
+	return false;
+}
+
 const struct row_v14*
 slocker_recover_row (u16 _sid, const struct row_v14* _row, id<WLogReaderState> _source)
 {
@@ -312,20 +357,14 @@ slocker_recover_row (u16 _sid, const struct row_v14* _row, id<WLogReaderState> _
 		[_source retain];
 
 		//
-		// Если пришла запись на обработку для шарда, который выполняет длительную
-		// операцию, то блокируем всю загрузку, так как нам нужно гарантировать
-		// строгую последовательность обработанных записей в локальном журнале
+		// Если на шарде запущена длительная операция то вся загрузка
+		// останавливается, пока она не будет завершена
 		//
-		// Загрузка данных будет приостановлена для всех шардов, если пришла
-		// запись для шарда, который выполняет длительную операци. Если
-		// после запуска длительной операции будут идти записи для других
-		// шардов, то их обработка задерживаться не будет
+		// Это нужно для того, чтобы не копить логи в оперативной памяти,
+		// а просто подождать. С учётом того, что таких опрераций не должно
+		// быть много это не сильно накладно
 		//
-		// Проверять после данного ожидания не удалён ли шард не нужно, так
-		// как длительная операция не может быть запущена для удалённого шарда,
-		// а пока она не закончится все команды будут ждать её завершения
-		//
-		while ([rcvr_shard (_sid) executor] && [[rcvr_shard (_sid) executor] opstate] != 0)
+		while ([rcvr_shard (_sid) executor] && ([[rcvr_shard (_sid) executor] opstate] != 0))
 		{
 			//
 			// Если ожидание явно прервано, то это нормальная ситуация,
@@ -340,25 +379,10 @@ slocker_recover_row (u16 _sid, const struct row_v14* _row, id<WLogReaderState> _
 		}
 
 		//
-		// Если журнал работает синхронно или если это запись из локального
-		// источника (то есть никогда не будет заблокирована) или если это
-		// запись одного из перечисленных типов, то её всегда обрабатываем
-		// с исключительной блокировкой шарда
+		// Если для обработки записи нужна исключительная блокировка,
+		// то обрабатываем её в этой же нити приостанавливая загрузку
 		//
-		// Для перечисленных типов это нужно потому, что они требуют, чтобы
-		// так или иначе полностью были обработаны все записи в очереди до
-		// них и ещё не начали обрабатываться записи в очереди после них,
-		// так как все они так или иначе связаны с изменением состояния
-		// шарда
-		//
-		assert (_row->tag != (wlog_scn|TAG_TYPE_SYS));
-		if ((([rcvr_wlog () mode]&WLOG_MODE_SUBMIT_WOULDBLOCK) == 0) ||
-			([_source source] == SHARD_ROW_LOCAL) ||
-			(_row->tag == (snap_initial|TAG_TYPE_SNAP)) || (_row->tag == (snap_final|TAG_TYPE_SNAP  )) ||
-			(_row->tag == (shard_create|TAG_TYPE_SNAP)) || (_row->tag == (shard_create|TAG_TYPE_XLOG)) ||
-			(_row->tag == (shard_final|TAG_TYPE_SNAP )) || (_row->tag == (shard_alter|TAG_TYPE_XLOG )) ||
-			(_row->tag == (shard_vote|TAG_TYPE_XLOG  )) || (_row->tag == (shard_commit|TAG_TYPE_XLOG)) ||
-			(_row->tag == (wlog_cut|TAG_TYPE_SYS)))
+		if (slocker_needwlock (_sid, _row, _source))
 		{
 			wlock (rcvr_lock (_sid));
 			slocker_process_row (_sid, _row, _source);
@@ -374,7 +398,9 @@ slocker_recover_row (u16 _sid, const struct row_v14* _row, id<WLogReaderState> _
 		assert (worker);
 
 		//
-		// Передаём обработчику данные для обработки
+		// Передаём запись обработчику. Управление здесь вернётся, как
+		// только обработчик встанет на ожидании сохранения данных в
+		// журнале
 		//
 		{
 			struct SLWArgs slwargs = {_sid, _row, _source};

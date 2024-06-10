@@ -527,7 +527,7 @@ reader_load (WLogReader* _self, id<RecoverRow> _recovr, ev_tstamp _timeout)
 				}
 
 				//
-				// Загруженные записи закончились, переходим к ожиданию
+				// Загруженные записи закончились, переходим к загрузке
 				// следующих
 				//
 				break;
@@ -2307,9 +2307,9 @@ recv:(ev_tstamp)_timeout
 	}
 
 	//
-	// Если пул памяти слишком загадился (> 32 КБайт), то чистим его
+	// Если пул памяти слишком загадился (> 128 КБайт), то чистим его
 	//
-	if (palloc_allocated (m_rbuf_pool) > 32*1024)
+	if (palloc_allocated (m_rbuf_pool) > 128*1024)
 		palloc_gc (m_rbuf_pool);
 
 	//

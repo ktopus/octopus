@@ -1743,7 +1743,7 @@ raft_wlog_entry (Raft* _self, struct log_entry* _le, bool _wait)
 		// Если журнал будет блокировать данную нить на ожидании сохранения
 		// записи, то выполняем сохранение в отдельной нити
 		//
-		if ([rcvr_wlog () mode]&WLOG_MODE_SUBMIT_WOULDBLOCK)
+		if ([rcvr_wlog () mode]&WLOG_MODE_SUBMIT_WOULDYIELD)
 		{
 			//
 			// В любом случае создаём нить и если она повисла на yield то только
@@ -6215,6 +6215,7 @@ recover_row:(const struct row_v14*)_row source:(id<WLogReaderState>)_source
 			(_row->tag == (snap_initial|TAG_TYPE_SNAP)) ||
 			(_row->tag == (snap_final|TAG_TYPE_SNAP)) ||
 			(_row->tag == (wlog_cut|TAG_TYPE_SYS)));
+	assert (m_role == SHARD_ROLE_FOLLOWER);
 
 	//
 	// Переход шарда в невалидное состояние полностью блокирует загрузку
@@ -6222,16 +6223,6 @@ recover_row:(const struct row_v14*)_row source:(id<WLogReaderState>)_source
 	//
 	if (m_executor && shard_state_invalid ([m_executor state]))
 		return raft_return_row (self, NULL);
-
-	//
-	// Лидер или кандидат отменяют дальнейшую загрузку
-	//
-	if (m_role != SHARD_ROLE_FOLLOWER)
-	{
-		say_error ("%s: recover_row %s in %"PRIu8" role", __func__,
-				   xlog_tag_to_a (_row->tag, NULL), m_role);
-		return raft_return_row (self, NULL);
-	}
 
 	//
 	// Захватываем ссылки на шард и источник

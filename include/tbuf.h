@@ -88,7 +88,7 @@ static inline int __attribute__((pure)) tbuf_size (const struct tbuf* _b)
 }
 
 /**
- * @brief Размер свободной обрасти буфера
+ * @brief Размер свободной области буфера
  */
 static inline int __attribute__((pure)) tbuf_free (const struct tbuf* b)
 {

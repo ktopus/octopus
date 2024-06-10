@@ -1601,7 +1601,7 @@ mode
 	// Реализация WLog всегда блокирует вызов submit для ожидания сохранения
 	// записи в журнале на диске
 	//
-	return WLOG_MODE_SUBMIT_WOULDBLOCK;
+	return WLOG_MODE_SUBMIT_WOULDYIELD;
 }
 
 -(const struct wlog_state*)
