@@ -817,6 +817,9 @@ feeder_connect_run (int _pfd, int _cfd)
 
 /**
  * @brief Получить данные от родительского процесса
+ *
+ * Данная функция полностью аналогична recvfd за исключение того, что может
+ * вызываться из нити.
  */
 static ssize_t
 feeder_recvfd (int _sock, int* _fd, struct iovec* _iov, int _iovlen)
