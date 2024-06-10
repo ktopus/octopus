@@ -82,42 +82,11 @@ feeder_deadline (struct ev_timer* _tm, int _revents _unused_)
 		 * @brief Время отправки последней записи клиенту
 		 */
 		ev_tstamp m_tm;
-
-		/**
-		 * @brief Объём отправленных данных по периодам
-		 *
-		 * Храним историю за предыдущие несколько периодов для того, чтобы
-		 * скорость отправки данных росла или сбрасывалась не очень резко.
-		 */
-		size_t m_bytess[5];
-
-		/**
-		 * @brief Время начала накопления объема отправленных байт
-		 *        соответствующего периода
-		 *
-		 * Размер данного массива должен быть равен размеру массива @a m_bytess.
-		 * Если размеры массивов не равны, то в принципе ничего не произойдёт,
-		 * просто часть большего массива не будет использоваться.
-		 */
-		ev_tstamp m_bytest[5];
-
-		/**
-		 * @brief Число актуальных предыдущих периодов отправки данных
-		 */
-		int m_bytesn;
 	}
 
 	-(Transmitter*) init_with_fd:(int)_cfd;
 	-(id) free;
 	-(ev_tstamp) tm;
-
-	/**
-	 * @brief Учёт ограничений на скорость отдачи данных клиенту
-	 *
-	 * @return @a _row, если можно продолжить чтение/запись данных дальше и NULL,
-	 *         если необходимо прервать работу из-за прерывания ожидания
-	 */
-	-(const struct row_v14*) rate_limit:(const struct row_v14*)_row;
 
 	/**
 	 * @brief Реализация интерфейса RecoverRow
@@ -192,117 +161,6 @@ tm
 }
 
 -(const struct row_v14*)
-rate_limit:(const struct row_v14*) _row
-{
-	assert (_row);
-
-	//
-	// Если ограничения на скорость не заданы
-	//
-	if (cfg.wal_feeder_rate_limit <= 0.0)
-		return _row;
-
-	//
-	// Общий размер прочитанных/сохранённых данных в текущем периоде учёта
-	// ограничений
-	//
-	m_bytess[0] += sizeof (*_row) + _row->len;
-
-	//
-	// Начинаем период расчёта показателей средней скорости чтения/записи
-	// данных
-	//
-	if (m_lsn == 0)
-	{
-		memset (m_bytess, 0, sizeof (m_bytess));
-		memset (m_bytest, 0, sizeof (m_bytest));
-		m_bytest[0] = ev_now ();
-		m_bytesn    = 1;
-
-		return _row;
-	}
-
-	//
-	// Интервал времени, прошедший с начала имеющейся истории расчёта
-	// средней скорости чтения/сохранения данных. Поскольку запись/чтение
-	// могут выполняться синхронно, то используем ev_time
-	//
-	double dtime = ev_now () - m_bytest[m_bytesn - 1];
-	//
-	// Если прошло слишком мало времени, то ничего не считаем
-	//
-	if (dtime < BACKEND_MINTIME)
-		return _row;
-
-	//
-	// Считаем среднюю скорость сохранения данных на диск за весь период
-	// истории
-	//
-	double bps = 0.0;
-	{
-		size_t bytes = m_bytess[0];
-		for (int i = 1; i < m_bytesn; ++i)
-			bytes += m_bytess[i];
-		bps = bytes/dtime;
-	}
-
-	//
-	// Ограничение на скорость обмена данными с диском задано в мегабайтах
-	// в секунду, пересчитываем в байты в секунду
-	//
-	const double rate_limit = cfg.wal_feeder_rate_limit*1024.0*1024.0;
-
-	//
-	// Если средняя скорость больше заданного ограничения
-	//
-	if (bps > rate_limit)
-	{
-		//
-		// Рассчитываем интервал времени (в секундах), которое нужно
-		// подождать, чтобы средняя скорость обмена данными с диском
-		// снизилась до заданного значения
-		//
-		double wtime = dtime*(bps - rate_limit)/rate_limit;
-
-		//
-		// Для того, чтобы не дёргать функцию слипа со слишком маленьким
-		// значением ограничиваем время ожидания снизу
-		//
-		if (wtime < BACKEND_MINTIME)
-			return _row;
-
-		//
-		// Выдерживаем рассчитанное время
-		//
-		if (fiber_sleep (wtime) < 0)
-			return NULL;
-	}
-
-	//
-	// Поскольку чтение/запись могут выполняться синхронно, то используем
-	// ev_time
-	//
-	ev_tstamp now = ev_now ();
-
-	//
-	// Если период расчёта средней скорости сохранения данных превысил
-	// 0.2 секунды, то переходим к следующему периоду
-	//
-	if ((m_bytest[0] + 0.2) < now)
-	{
-		memmove (m_bytess + 1, m_bytess, sizeof (m_bytess) - sizeof (m_bytess[0]));
-		memmove (m_bytest + 1, m_bytest, sizeof (m_bytest) - sizeof (m_bytest[0]));
-
-		m_bytess[0] = 0;
-		m_bytest[0] = now;
-
-		m_bytesn = MIN (m_bytesn + 1, MIN (nelem (m_bytess), nelem (m_bytest)));
-	}
-
-	return _row;
-}
-
--(const struct row_v14*)
 recover_row:(const struct row_v14*)_row source:(id<WLogReaderState>)_source
 {
 	assert (_row);
@@ -328,13 +186,6 @@ recover_row:(const struct row_v14*)_row source:(id<WLogReaderState>)_source
 	//
 	if ((m_lsn != _row->lsn) || (m_tag != _row->tag) || (_row->tag != (wlog_cut|TAG_TYPE_SYS)))
 	{
-		//
-		// Ограничиваем скорость отправки данных клиенту
-		//
-		_row = [self rate_limit:_row];
-		if (!_row)
-			return _row;
-
 		//
 		// Отправляем запись клиенту
 		//
