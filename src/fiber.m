@@ -1165,9 +1165,17 @@ fiber_recv (int _fd, struct tbuf* _rbuf, double _timeout)
 		{
 			if (r < 0)
 			{
+				//
+				// Если системный вызов был прерван, то просто повторяем
+				// попытку
+				//
 				if (errno == EINTR)
 					continue;
 
+				//
+				// Если данных нет, то необходимо подождать дав поработать
+				// другим нитям
+				//
 				if ((errno == EAGAIN) || (errno == EWOULDBLOCK))
 				{
 					r = fiber_io_ready (_fd, EV_READ, _timeout);
@@ -1213,8 +1221,8 @@ fiber_read (int _fd, void* _buf, ssize_t _size, double _timeout)
 	ssize_t done = 0;
 	while (done < _size)
 	{
-		ssize_t r;
-		if ((r = read (_fd, _buf + done, _size - done)) <= 0)
+		ssize_t r = read (_fd, _buf + done, _size - done);
+		if (r <= 0)
 		{
 			if (r < 0)
 			{
@@ -1252,8 +1260,8 @@ fiber_write (int _fd, const void* _buf, size_t _size, double _timeout)
 	ssize_t done = 0;
 	while (done < _size)
 	{
-		ssize_t r;
-		if ((r = write (_fd, _buf + done, _size - done)) <= 0)
+		ssize_t r = write (_fd, _buf + done, _size - done);
+		if (r <= 0)
 		{
 			if (r < 0)
 			{
@@ -1313,8 +1321,8 @@ fiber_writev (int _fd, const struct iovec* _iov, int _cnt, double _timeout)
 		//
 		// Отправляем очередной кусок ещё не отправленной части данных
 		//
-		ssize_t r;
-		if ((r = writev (_fd, iovp, iovee - iovp)) <= 0)
+		ssize_t r = writev (_fd, iovp, iovee - iovp);
+		if (r <= 0)
 		{
 			if (r < 0)
 			{
