@@ -2072,9 +2072,12 @@ reader_remote_connect (WLogReaderRemote* _self)
 
 		//
 		// Настраиваем размер буфера для приёма данных. В неблокирующий режим
-		// соединение переведёт tcp_async_connect
+		// соединение переведёт tcp_async_connect. Внимание!!! При задании
+		// маленького буфера загрузка начинает дико тормозить. Явное задание
+		// размера буфера осталось исторически, сейчас и с настройками сокета
+		// по умолчанию всё быстро работает
 		//
-		int param = 10*1500;
+		int param = 256*1024;
 		if (setsockopt (state, SOL_SOCKET, SO_RCVBUF, &param, sizeof (param)) < 0)
 		{
 			say_syserror ("%s: setsockopt", __func__);
