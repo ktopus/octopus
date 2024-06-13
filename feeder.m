@@ -651,6 +651,10 @@ feeder_connect (va_list _ap)
 		ssize_t r = fiber_recv (cfd, &rbuf, 0.0);
 		if (r <= 0)
 		{
+			if ((r == -1) && !fiber_is_cancelled (fiber))
+				say_info ("%s: client '%s' is gone, close connection", __func__,
+						  peer);
+
 			rpool_free (&reader);
 			break;
 		}
