@@ -660,28 +660,26 @@ feeder_connect (va_list _ap)
 		}
 
 		//
-		// Если пришли данные, то проверяем наличие полного запроса
+		// Пропускаем все полные запросы до последнего, поскольку загрузка
+		// все равно будет настроена по последнему запросу
 		//
-		struct iproto* req = iproto_parse (&rbuf);
+		// Это не позволит диагностировать ошибки во всех запросах, зато
+		// гораздо эффективнее, например, при старте инстансов, когда могут
+		// массово идти запросы на дополнительные шарды, причём вразнобой и
+		// не нужно реагировать на все. Причём ошибки в запросе это проблема
+		// разработчика, а вот старт, это штатная ситуация. А ошибки загрузчика
+		// и на последнем запросе будут корректно диагностированы
+		//
+		struct iproto* req = NULL;
+		for (struct iproto* nreq = iproto_parse (&rbuf); nreq; nreq = iproto_parse (&rbuf))
+			req = nreq;
 		if (req)
 		{
 			//
-			// Пропускаем все полные запросы до последнего, поскольку загрузка
-			// все равно будет настроена по последнему запросу. Это не позволит
-			// диагностировать ошибки во всех запросах, зато гораздо эффективнее,
-			// например, при старте инстансов, когда могут массово идти запросы
-			// на дополнительные шарды, причём вразнобой и не нужно реагировать
-			// на все. Причём ошибки в запросе это проблема разработчика, а вот
-			// старт, это штатная ситуация. А ошибки загрузчика и на последнем
-			// запросе будут корректно диагностированы
-			//
-			for (struct iproto* nreq = iproto_parse (&rbuf); nreq; nreq = iproto_parse (&rbuf))
-				req = nreq;
-
-			//
 			// Останавливаем нить чтения/отправки данных, так как нужно
-			// отменить ожидание данных если нить вышла не него в процессе
-			// загрузки, так как может быть выполнен переход к другому файлу
+			// отменить ожидание данных если нить вышла на него в процессе
+			// загрузки. Сам загрузчик при этом не удаляем, просто его
+			// перенастроим
 			//
 			rpool_stop (&reader);
 
@@ -693,7 +691,7 @@ feeder_connect (va_list _ap)
 			//
 			if (!handshake (cfd, reader.reader, req))
 			{
-				say_error ("%s: wrong request from %s, stop recovery", __func__, peer);
+				say_error ("%s: wrong request from '%s', stop recovery", __func__, peer);
 				continue;
 			}
 
@@ -704,7 +702,7 @@ feeder_connect (va_list _ap)
 			//
 			if ([reader.reader scount] == 0)
 			{
-				say_warn ("%s: no shards for %s requested, stop recovery", __func__, peer);
+				say_warn ("%s: no shards for '%s' requested, stop recovery", __func__, peer);
 				continue;
 			}
 
@@ -714,7 +712,7 @@ feeder_connect (va_list _ap)
 			//
 			assert (!reader.hot_standby);
 			if (!fiber_create ("feeder/hot_standby", feeder_hot_standby, fiber, &reader, cfd))
-				panic ("%s: %s can't start fiber, closing connection", __func__, peer);
+				panic ("%s: '%s' can't start recovery fiber", __func__, peer);
 
 			//
 			// Чистим память данной нити на случай очень долгой работы и
@@ -810,40 +808,37 @@ feeder_recvfd (int _sock, int* _fd, struct iovec* _iov, int _iovlen)
 	ssize_t r;
 	while ((r = recvmsg (_sock, &msg, 0)) <= 0)
 	{
-		if (errno == EINTR)
-			continue;
-
-		if ((errno == EAGAIN) || (errno == EWOULDBLOCK))
+		if (r < 0)
 		{
-			if (fiber_io_ready (_sock, EV_READ, 0) <= 0)
-				return -1;
-			continue;
+			if (errno == EINTR)
+				continue;
+
+			if ((errno == EAGAIN) || (errno == EWOULDBLOCK))
+			{
+				if (fiber_io_ready (_sock, EV_READ, 0) <= 0)
+					return -1;
+				continue;
+			}
 		}
 
 		return -1;
 	}
 
 	//
-	// Если были получены данные
+	// Если сообщение не удалось получить полностью
 	//
-	if (r > 0)
+	if (msg.msg_flags&MSG_CTRUNC)
 	{
-		//
-		// Если сообщение не удалось получить полностью
-		//
-		if (msg.msg_flags&MSG_CTRUNC)
-		{
-			say_error ("%s: control data truncated", __func__);
-			return -1;
-		}
-
-		//
-		// Полученный дескриптор файла (если передавался)
-		//
-		struct cmsghdr* cmsg = CMSG_FIRSTHDR (&msg);
-		if (cmsg)
-			memcpy (_fd, CMSG_DATA (cmsg), sizeof (int));
+		say_error ("%s: control data truncated", __func__);
+		return -1;
 	}
+
+	//
+	// Полученный дескриптор файла (если передавался)
+	//
+	struct cmsghdr* cmsg = CMSG_FIRSTHDR (&msg);
+	if (cmsg)
+		memcpy (_fd, CMSG_DATA (cmsg), sizeof (int));
 
 	return r;
 }
@@ -1198,8 +1193,8 @@ feeder_spawner (va_list _ap _unused_)
 			// здесь этим не заморачиваемся и все отрицательные или нулевые
 			// результаты трактуем как ошибку
 			//
-			ssize_t r;
-			if ((r = sendfd (sf->feeder.fd, cfd, iov, nelem (iov))) <= 0)
+			ssize_t r = sendfd (sf->feeder.fd, cfd, iov, nelem (iov));
+			if (r <= 0)
 			{
 				if (r < 0)
 					say_syserror ("%s: can't send client to feeder", __func__);
