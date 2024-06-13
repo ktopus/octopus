@@ -1659,8 +1659,9 @@ reader_remote_close (WLogReaderRemote* _self)
 
 	int fd = _self->m_fd;
 
-	_self->m_fd = -1;
-	_self->m_version = 0;
+	_self->m_fd         = -1;
+	_self->m_handshaked = 0;
+	_self->m_version    = 0;
 	tbuf_reset (&_self->m_rbuf);
 
 	return (fd < 0) ? 0 : close (fd);
@@ -1963,8 +1964,10 @@ reader_remote_handshake (WLogReaderRemote* _self)
 	// Если версия получаемых данных пока не определена
 	// или сброшена, то надо выполнить запрос
 	//
-	if (_self->m_version == 0)
+	if ((_self->m_version == 0) && (_self->m_handshaked == 0))
 	{
+		++_self->m_handshaked;
+
 		//
 		// В зависимости от версии протокола
 		//
@@ -2145,11 +2148,12 @@ init_with_peer:(const struct sockaddr_in*)_peer ver:(u32)_ver
 
 	[super init];
 
-	m_peer     = *_peer;
-	m_ver      = _ver;
-	m_fd       = -1;
-	m_version  = 0;
-	m_tag_type = TAG_TYPE_INVALID;
+	m_peer       = *_peer;
+	m_ver        = _ver;
+	m_fd         = -1;
+	m_handshaked = 0;
+	m_version    = 0;
+	m_tag_type   = TAG_TYPE_INVALID;
 
 	//
 	// Инициализируем пул памяти и буфер для загрузки данных
@@ -2204,7 +2208,8 @@ restart_with_wstate:(const struct wlog_state*)_wstate
 		// Для 14-ой версии данных просто перезапрашиваем данные с
 		// новыми параметрами по тому же соединению
 		//
-		m_version = 0;
+		m_handshaked = 0;
+		m_version    = 0;
 	}
 
 	//
@@ -2328,215 +2333,210 @@ fetch
 	@try
 	{
 		//
-		// В зависимости от версии присылаемых данных
+		// Пока не будет прочитана запись или цикл не будет явно прерван
+		// возвратом или исключением
 		//
-		switch (m_version)
+		while (!row)
 		{
-			case 14:
+			//
+			// В зависимости от версии присылаемых данных
+			//
+			switch (m_version)
 			{
-				//
-				// Если полный ответ ещё не загружен в буфер переходим к
-				// ожиданию дополнительных данных
-				//
-				if (!contains_full_iproto_reply (&m_rbuf))
-					return NULL;
-
-				//
-				// Проверяем @a iproto заголовок
-				//
-				struct iproto_retcode* reply = read_bytes (&m_rbuf, sizeof (struct iproto_retcode));
-				if (reply->ret_code != ERR_CODE_OK)
-					iproto_raise (reply->ret_code, (const char*)reply->data);
-
-				//
-				// Проверяем корректность ответа
-				//
-				if ((reply->msg_code != MSG_REPLICA) || (reply->sync != 0))
-					iproto_raise_fmt (ERR_CODE_UNKNOWN_ERROR, "wrong reply, msg_code:%"PRIu16" or sync:%"PRIu32,
-									  reply->msg_code, reply->sync);
-
-				//
-				// Если это не запись
-				//
-				if (!contains_full_row_v14 (reply))
+				case 14:
 				{
 					//
-					// Вместо записи могла опять придти версия. Для 14-ой версии
-					// это возможно, в отличии от 12-ой, где мы при перенастройке
-					// всегда закрываем соединение
+					// Если полный ответ ещё не загружен в буфер переходим к
+					// ожиданию дополнительных данных
+					//
+					if (!contains_full_iproto_reply (&m_rbuf))
+						return NULL;
+
+					//
+					// Проверяем @a iproto заголовок
+					//
+					struct iproto_retcode* reply = read_bytes (&m_rbuf, sizeof (struct iproto_retcode));
+					if (reply->ret_code != ERR_CODE_OK)
+						iproto_raise (reply->ret_code, (const char*)reply->data);
+
+					//
+					// Проверяем корректность ответа
+					//
+					if ((reply->msg_code != MSG_REPLICA) || (reply->sync != 0))
+						iproto_raise_fmt (ERR_CODE_UNKNOWN_ERROR, "wrong reply, msg_code:%"PRIu16" or sync:%"PRIu32,
+										  reply->msg_code, reply->sync);
+
+					//
+					// Если это версия инстанса
+					//
+					// Здесь может приходить несколько версий подряд или в
+					// перемешку с записями, если идёт массовое создание
+					// шардов на одном инстансе сразу с заданием нескольких
+					// инстансов, на которых шарды должны находиться
 					//
 					if (reply->data_len == (sizeof (*reply) - sizeof (struct iproto) + sizeof (m_version)))
 					{
 						//
-						// Читаем и проверяем версию, она должна совпадать с уже
-						// ранее присланной
+						// Читаем версию инстанса. Если нам версия неизвестна, то эта
+						// ошибка будет обнаружена и обработана на следующей итерации
+						// поэтому здесь не заморачиваемся
 						//
-						u32 version = read_u32 (&m_rbuf);
-						if (version != m_version)
-							iproto_raise_fmt (ERR_CODE_UNKNOWN_ERROR, "got version %"PRIu32
-																	  " instead %"PRIu32,
-											  version, m_version);
-
-						//
-						// Если всё норм, то данный ответ пропускаем
-						//
+						m_version = read_u32 (&m_rbuf);
 						break;
 					}
 
-					iproto_raise_fmt (ERR_CODE_UNKNOWN_ERROR, "wrong reply size %"PRIu32, reply->data_len);
-				}
-
-				//
-				// Считаем CRC32 заголовка записи
-				//
-				u32 head_crc = crc32c (0, m_rbuf.ptr + sizeof (u32), sizeof (struct row_v14) - sizeof (u32));
-				//
-				// ... и проверяем корректность заголовка
-				//
-				if (_row_v14 (&m_rbuf)->head_crc != head_crc)
-					iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "header crc32c mismatch");
-
-				//
-				// Считаем CRC32 данных записи
-				//
-				u32 data_crc = crc32c (0, _row_v14 (&m_rbuf)->data, _row_v14 (&m_rbuf)->len);
-				//
-				// ... и проверяем корректность данных
-				//
-				if (_row_v14 (&m_rbuf)->data_crc != data_crc)
-					iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "data crc32c mismatch");
-
-				//
-				// Читаем запись из буфера (здесь конвертировать ничего не надо)
-				//
-				row = read_bytes (&m_rbuf, sizeof (struct row_v14) + _row_v14 (&m_rbuf)->len);
-				break;
-			}
-
-			case 12:
-			{
-				//
-				// Если полная запись ещё не загружена в буфер, то переходим
-				// к ожиданию дополнительных данных
-				//
-				if (!contains_full_row_v12 (&m_rbuf))
-					return NULL;
-
-				//
-				// Считаем CRC32 заголовка
-				//
-				u32 head_crc = crc32c (0, m_rbuf.ptr + sizeof (u32), sizeof (struct row_v12) - sizeof (u32));
-				//
-				// ... и проверяем корректность заголовка
-				//
-				if (_row_v12 (&m_rbuf)->header_crc32c != head_crc)
-					iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "header crc32c mismatch");
-
-				//
-				// Считаем CRC32 данных записи
-				//
-				u32 data_crc = crc32c (0, _row_v12 (&m_rbuf)->data, _row_v12 (&m_rbuf)->len);
-				//
-				// ... и проверяем корректность данных
-				//
-				if (_row_v12 (&m_rbuf)->data_crc32c != data_crc)
-					iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "data crc32c mismatch");
-
-				//
-				// Если это сгенерированная запись от feeder'а инстанса (не
-				// из журнала)
-				//
-				if (_row_v12 (&m_rbuf)->lsn == 0)
-				{
-					assert ((_row_v12 (&m_rbuf)->tag == (nop|TAG_TYPE_SYS)) || (_row_v12 (&m_rbuf)->tag == (wlog_cut|TAG_TYPE_SYS)));
+					//
+					// Считаем CRC32 заголовка записи
+					//
+					u32 head_crc = crc32c (0, m_rbuf.ptr + sizeof (u32), sizeof (struct row_v14) - sizeof (u32));
+					//
+					// ... и проверяем корректность заголовка
+					//
+					if (_row_v14 (&m_rbuf)->head_crc != head_crc)
+						iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "header crc32c mismatch");
 
 					//
-					// Читаем запись из буфера
+					// Считаем CRC32 данных записи
 					//
-					struct row_v12* row_v12 = read_bytes (&m_rbuf, sizeof (struct row_v12) + _row_v12 (&m_rbuf)->len);
+					u32 data_crc = crc32c (0, _row_v14 (&m_rbuf)->data, _row_v14 (&m_rbuf)->len);
+					//
+					// ... и проверяем корректность данных
+					//
+					if (_row_v14 (&m_rbuf)->data_crc != data_crc)
+						iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "data crc32c mismatch");
 
 					//
-					// Генерируем аналогичную запись для версии 14
+					// Читаем запись из буфера (здесь конвертировать ничего не надо)
 					//
-					row = control_row (SHARD_ID_UNDEFINED, row_v12->tag, 0, NULL, fiber->pool);
+					row = read_bytes (&m_rbuf, sizeof (struct row_v14) + _row_v14 (&m_rbuf)->len);
 					break;
 				}
 
-				//
-				// Конвертируем запись в формат данных 14-ой версии
-				//
-				// Здесь row->scn будет равен row->ssn. Для журнала это норм,
-				// в вот для снапшота нужно будет скорректировать
-				//
-				row = convert_row_v12_to_v14 (&m_rbuf, m_tag_type);
-
-				//
-				// Коррекция @a ssn для записей снапшота
-				//
-				// В случае фильтрации по шарду на стороне octopus3 будет
-				// работать так, как будто в снапшоте сохранён только один
-				// шард
-				//
-				if ((row->tag&TAG_TYPE_MASK) == TAG_TYPE_SNAP)
-					row->ssn = m_prev_ssn + 1;
-
-				break;
-			}
-
-			case 0:
-			{
-				//
-				// Если полный ответ ещё не загружен в буфер переходим к
-				// ожиданию дополнительных данных
-				//
-				if (!contains_full_iproto_reply (&m_rbuf))
-					return NULL;
-
-				//
-				// Проверяем @a iproto заголовок ответа
-				//
-				struct iproto_retcode* reply = read_bytes (&m_rbuf, sizeof (struct iproto_retcode));
-				if (reply->ret_code != ERR_CODE_OK)
-					iproto_raise (reply->ret_code, (const char*)reply->data);
-
-				//
-				// Проверяем корректность ответа
-				//
-				if ((reply->msg_code != MSG_REPLICA) || (reply->sync != 0))
-					iproto_raise_fmt (ERR_CODE_UNKNOWN_ERROR, "wrong reply, msg_code:%"PRIu16" or sync:%"PRIu32,
-									  reply->msg_code, reply->sync);
-
-				//
-				// Если это версия инстанса
-				//
-				if (reply->data_len == (sizeof (*reply) - sizeof (struct iproto) + sizeof (m_version)))
+				case 12:
 				{
 					//
-					// Читаем версию инстанса. Если нам версия неизвестна, то эта
-					// ошибка будет обнаружена и обработана на следующей итерации
-					// поэтому здесь не заморачиваемся
+					// Если полная запись ещё не загружена в буфер, то переходим
+					// к ожиданию дополнительных данных
 					//
-					m_version = read_u32 (&m_rbuf);
+					if (!contains_full_row_v12 (&m_rbuf))
+						return NULL;
+
+					//
+					// Считаем CRC32 заголовка
+					//
+					u32 head_crc = crc32c (0, m_rbuf.ptr + sizeof (u32), sizeof (struct row_v12) - sizeof (u32));
+					//
+					// ... и проверяем корректность заголовка
+					//
+					if (_row_v12 (&m_rbuf)->header_crc32c != head_crc)
+						iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "header crc32c mismatch");
+
+					//
+					// Считаем CRC32 данных записи
+					//
+					u32 data_crc = crc32c (0, _row_v12 (&m_rbuf)->data, _row_v12 (&m_rbuf)->len);
+					//
+					// ... и проверяем корректность данных
+					//
+					if (_row_v12 (&m_rbuf)->data_crc32c != data_crc)
+						iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "data crc32c mismatch");
+
+					//
+					// Если это сгенерированная запись от feeder'а инстанса (не
+					// из журнала)
+					//
+					if (_row_v12 (&m_rbuf)->lsn == 0)
+					{
+						assert ((_row_v12 (&m_rbuf)->tag == (nop|TAG_TYPE_SYS)) || (_row_v12 (&m_rbuf)->tag == (wlog_cut|TAG_TYPE_SYS)));
+
+						//
+						// Читаем запись из буфера
+						//
+						struct row_v12* row_v12 = read_bytes (&m_rbuf, sizeof (struct row_v12) + _row_v12 (&m_rbuf)->len);
+
+						//
+						// Генерируем аналогичную запись для версии 14
+						//
+						row = control_row (SHARD_ID_UNDEFINED, row_v12->tag, 0, NULL, fiber->pool);
+						break;
+					}
+
+					//
+					// Конвертируем запись в формат данных 14-ой версии
+					//
+					// Здесь row->scn будет равен row->ssn. Для журнала это норм,
+					// в вот для снапшота нужно будет скорректировать
+					//
+					row = convert_row_v12_to_v14 (&m_rbuf, m_tag_type);
+
+					//
+					// Коррекция @a ssn для записей снапшота
+					//
+					// В случае фильтрации по шарду на стороне octopus3 будет
+					// работать так, как будто в снапшоте сохранён только один
+					// шард
+					//
+					if ((row->tag&TAG_TYPE_MASK) == TAG_TYPE_SNAP)
+						row->ssn = m_prev_ssn + 1;
+
+					break;
 				}
-				//
-				// Любые другие ответы просто пропускаем, так как могут приходить
-				// "хвосты" от предыдущего запроса
-				//
-				// "Хвост" не может придти частично. Оправляется всегда только
-				// полный ответ
-				//
-				else
+
+				case 0:
 				{
-					say_debug ("%s: skip reply ..., wait for version", __func__);
-					read_bytes (&m_rbuf, reply->data_len - (sizeof (*reply) - sizeof (struct iproto)));
+					//
+					// Если полный ответ ещё не загружен в буфер переходим к
+					// ожиданию дополнительных данных
+					//
+					if (!contains_full_iproto_reply (&m_rbuf))
+						return NULL;
+
+					//
+					// Проверяем @a iproto заголовок ответа
+					//
+					struct iproto_retcode* reply = read_bytes (&m_rbuf, sizeof (struct iproto_retcode));
+					if (reply->ret_code != ERR_CODE_OK)
+						iproto_raise (reply->ret_code, (const char*)reply->data);
+
+					//
+					// Проверяем корректность ответа
+					//
+					if ((reply->msg_code != MSG_REPLICA) || (reply->sync != 0))
+						iproto_raise_fmt (ERR_CODE_UNKNOWN_ERROR, "wrong reply, msg_code:%"PRIu16" or sync:%"PRIu32,
+										  reply->msg_code, reply->sync);
+
+					//
+					// Если это версия инстанса
+					//
+					if (reply->data_len == (sizeof (*reply) - sizeof (struct iproto) + sizeof (m_version)))
+					{
+						//
+						// Читаем версию инстанса. Если нам версия неизвестна, то эта
+						// ошибка будет обнаружена и обработана на следующей итерации
+						// поэтому здесь не заморачиваемся
+						//
+						m_version = read_u32 (&m_rbuf);
+					}
+					//
+					// Любые другие ответы просто пропускаем, так как могут приходить
+					// "хвосты" от предыдущего запроса
+					//
+					// "Хвост" не может придти частично. Оправляется всегда только
+					// полный ответ
+					//
+					else
+					{
+						say_debug ("%s: skip reply ..., wait for version", __func__);
+						read_bytes (&m_rbuf, reply->data_len - (sizeof (*reply) - sizeof (struct iproto)));
+					}
+
+					break;
 				}
 
-				break;
+				default:
+					iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "unsupported remote version of feeder:%"PRIu32, m_version);
+					break;
 			}
-
-			default:
-				iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "unsupported remote version of feeder:%"PRIu32, m_version);
-				break;
 		}
 	}
 	@catch (IProtoError* e)
@@ -2624,7 +2624,8 @@ set:(u16)_sid scn:(u64)_scn
 		// Для 14-ой версии данных просто перезапрашиваем данные с
 		// новыми параметрами по тому же соединению
 		//
-		m_version = 0;
+		m_handshaked = 0;
+		m_version    = 0;
 	}
 
 	return scn;
