@@ -1255,10 +1255,9 @@ fiber_write (int _fd, const void* _buf, size_t _size, double _timeout)
 	assert (fiber != sched);
 	assert (fiber && !fiber_is_cancelled (fiber));
 	assert (_fd >= 0);
-	assert (_buf);
 
 	ssize_t done = 0;
-	while (done < _size)
+	while (_buf && (_size > 0) && (done < _size))
 	{
 		ssize_t r = write (_fd, _buf + done, _size - done);
 		if (r <= 0)
@@ -1295,6 +1294,7 @@ fiber_writev (int _fd, const struct iovec* _iov, int _cnt, double _timeout)
 	assert (fiber != sched);
 	assert (fiber && !fiber_is_cancelled (fiber));
 	assert (_fd >= 0);
+	assert (_iov && (_cnt > 0));
 
 	//
 	// Буфер для отправки, чтобы не портить входные данные

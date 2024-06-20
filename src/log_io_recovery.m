@@ -909,7 +909,29 @@ rcvr_shard_log (u16 _sid, const char* _msg)
 {
 	assert (_sid < MAX_SHARDS);
 
-	say_info ("shard[%"PRIu16"] => %s", _sid, _msg);
+	id<Shard> s = rcvr_shard (_sid);
+	if (!s)
+	{
+		say_info ("shard[%"PRIu16"]/none => %s", _sid, _msg);
+	}
+	else if (![s executor])
+	{
+		say_info ("shard[%"PRIu16"]/stub => %s", _sid, _msg);
+	}
+	else
+	{
+		struct tbuf peers = TBUF (NULL, 0, fiber->pool);
+		for (int i = 0; i < [s peers_count]; ++i)
+		{
+			if (i > 0)
+				tbuf_append_lit (&peers, ",");
+			tbuf_append_lit (&peers, cfg_peer_name ([s peer:i]));
+		}
+
+		say_info ("shard[%"PRIu16"]/(state:%s, peers=[%.*s]) => %s", _sid,
+				  shard_state_a ([[s executor] state]), tbuf_len (&peers),
+				  (const char*)peers.ptr, _msg);
+	}
 }
 
 void
@@ -1683,8 +1705,8 @@ rcvr_udp_notify_cb (struct iproto* _msg)
 		//
 		if (route->shard && (![route->shard executor] || ([[route->shard executor] state] != SHARD_STATE_VALID_D)))
 		{
-			say_debug ("%s: shard:%"PRIu16" skip notify due non valid local shard state",
-					   __func__, _msg->shard_id);
+			say_info ("%s: shard:%"PRIu16" skip notify due non valid local shard state",
+					  __func__, _msg->shard_id);
 			return;
 		}
 
@@ -1736,7 +1758,7 @@ rcvr_udp_notify_cb (struct iproto* _msg)
 		{
 			//
 			// Удаляем шард с инстанса только если это сообщение о доступности
-			// лидера, иначе нет смысла суетиться, ждём сообшение от реального
+			// лидера, иначе нет смысла суетиться, ждём сообшений от реального
 			// лидера
 			//
 			if (_msg->msg_code == MSG_PING)
@@ -1744,6 +1766,17 @@ rcvr_udp_notify_cb (struct iproto* _msg)
 				wlock (&route->lock);
 				[route->shard remove];
 				wunlock (&route->lock);
+
+				struct tbuf msg = TBUF (NULL, 0, fiber->pool);
+				tbuf_append_lit (&msg, "removed by message:[");
+				for (u8 i = 0; i < peers_count; ++i)
+				{
+					if (i > 0)
+						tbuf_append_lit (&msg, ",");
+					tbuf_append_lit (&msg, cfg_peer_name (peers[i]));
+				}
+				tbuf_append_lit (&msg, "]");
+				rcvr_shard_log (_msg->shard_id, (const char*)msg.ptr);
 			}
 		}
 		//

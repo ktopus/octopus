@@ -2042,18 +2042,12 @@ raft_is_inited (Raft* _self)
 /**
  * @brief Должен ли данный шард находится локально на данном инстансе
  */
-static bool
+static inline bool
 raft_is_local (Raft* _self)
 {
 	assert (_self);
 
-	for (int i = 0; i < _self->m_peers_count; ++i)
-	{
-		if (_self->m_peers[i] == cfg_hostname_id ())
-			return true;
-	}
-
-	return false;
+	return sop_is_local_by_peers (_self->m_peers_count, _self->m_peers);
 }
 
 /**
@@ -3199,7 +3193,7 @@ raft_apply (Raft* _self, u8 _flags, u64 _ssn, u16 _tag, u32 _len, const void* _d
 			//
 			// Перед переводом шарда в валидное состояние из режима загрузки
 			// нужно проверить, кто является текущим лидером конфигурации и
-			// если не тот, с кого шла загрузка, то её нужно продолжить с
+			// если не тот, с кого идёт загрузка, то её нужно продолжить с
 			// нового лидера пока конфигурация не придёт в такое состояние,
 			// что новые данные просто не от куда получить
 			//
@@ -3207,7 +3201,7 @@ raft_apply (Raft* _self, u8 _flags, u64 _ssn, u16 _tag, u32 _len, const void* _d
 			// нормальном режиме работы инстанса. В других режимах им
 			// управляют извне
 			//
-			if (rcvr_mode () == RCVR_MODE_NORMAL)
+			if ((rcvr_mode () == RCVR_MODE_NORMAL) && (_self->m_load_from != 0))
 			{
 				if ((*(i8*)_data == SHARD_STATE_VALID_D) && (source == SHARD_ROW_REMOTE))
 				{
@@ -3317,6 +3311,7 @@ raft_apply (Raft* _self, u8 _flags, u64 _ssn, u16 _tag, u32 _len, const void* _d
 				case SHARD_STATE_INVALID_D:
 				case SHARD_STATE_INVALID_RUN_CRC_D:
 				case SHARD_STATE_INVALID_WLOG_MISMATCH_D:
+					rcvr_shard_log (_self->m_id, "stopped due invalid state");
 					[_self stop];
 					break;
 			}
@@ -6235,6 +6230,24 @@ recover_row:(const struct row_v14*)_row source:(id<WLogReaderState>)_source
 	//
 	[_source retain];
 	[self retain];
+
+	//
+	// Если на шарде запущена длительная операция то обработка записей
+	// приостанавливается пока она не будет завершена
+	//
+	while (m_executor && ([m_executor opstate] != 0))
+	{
+		//
+		// Если ожидание явно прервано, то это нормальная ситуация,
+		// завершаем нить загрузки
+		//
+		if (fiber_sleep (cfg.nop_submit_delay) < 0)
+		{
+			say_info ("%s: shard:%"PRIu16" row:%s processing cancelled",
+					  __func__, m_id, xlog_tag_to_a (_row->tag, NULL));
+			return raft_return_row (self, NULL);
+		}
+	}
 
 	//
 	// Запись, полученная через recover_row всегда применяется
