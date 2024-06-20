@@ -1501,9 +1501,9 @@ snapshot:(XLog*)_snap ssn:(u64)_ssn
 				{
 					float pct = 100.0*rows/total_rows;
 
-					say_info ("%.1fM/%.2f%% rows written", rows/1000000.0, pct);
-					title ("dumper of pid %"PRIu32": dumping actions (%.1fM/%.2f%% rows)",
-						   getppid (), rows/1000000.0, pct);
+					say_info ("shard[%"PRIu16"]: %.1fM/%.2f%% rows written", sid, rows/1000000.0, pct);
+					title ("dumper of pid %"PRIu32": dumping[%"PRIu16"] actions (%.1fM/%.2f%% rows)",
+						   getppid (), sid, rows/1000000.0, pct);
 				}
 			}
 
@@ -1565,6 +1565,12 @@ snapshot:(XLog*)_snap ssn:(u64)_ssn
 -(id)
 free
 {
+	//
+	// Прерываем длительную операцию
+	//
+	if (long_op)
+		fiber_cancel (long_op);
+
 	//
 	// Запускаем вычистку таблиц из памяти в отдельной нити
 	//

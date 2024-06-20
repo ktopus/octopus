@@ -262,7 +262,7 @@ drop_osp (struct object_space* _osp, u32 _blimit)
 {
 	assert (_osp);
 
-	say_debug ("%s", __func__);
+	say_debug ("%s: ... (%"PRIu32")", __func__, _blimit);
 
 	//
 	// Сначала удаляем все данные из таблицы с подсчётом числа удалённых
@@ -271,48 +271,26 @@ drop_osp (struct object_space* _osp, u32 _blimit)
 	u32 count = 0;
 	{
 		//
-		// Удаляем записи из всех индексов заданной таблицы и из памяти
+		// Удаляем записи из памяти
 		//
-		for (; [_osp->index[0] size] > 0; ++count)
+		[_osp->index[0] iterator_init];
+		for (struct tnt_object* o = [_osp->index[0] iterator_next]; o; o = [_osp->index[0] iterator_next])
 		{
 			//
-			// Если задано асинхронное выполнение удаления, то каждые
-			// _blimit записей отдаём управление
+			// Если задано асинхронное выполнение удаления, то каждые _blimit
+			// записей отдаём управление
 			//
-			// В случае прерывания операции не паникуем, а продолжаем дальше.
-			// Нас пытается остановить процедура принудительной остановки
-			// нитей, но нам нужно сначала полностью очистить память
-			//
-			if ((_blimit > 0) && (count%_blimit == 0))
-				fiber_opdelay ();
-
-			//
-			// Берём любой объект и удаляем его из всех индексов и из памяти. Это
-			// медленнее, чем сначала вычистить все объекты из памяти, а затем
-			// очистить индексы, однако так мы получаем полный контроль над
-			// асинхронностью очистки памяти, в том числе и индексов, для которых
-			// контроль над очисткой не предусмотрен
-			//
-			[_osp->index[0] iterator_init];
-			struct tnt_object* o = [_osp->index[0] iterator_next];
+			if ((_blimit > 0) && ((++count)%_blimit == 0))
+			{
+				if (fiber_opdelay () < 0)
+					panic ("%s: operation can't be cancelled", __func__);
+			}
 
 			//
 			// Запись не должна иметь версий (то есть не должно быть открыто
 			// транзакций по изменению записи)
 			//
 			assert (o && (tuple_visible_left (o) == o));
-
-			//
-			// Вычищаем запись из всех индексов (включая первичный). Порядок
-			// обхода индексов здесь не важен
-			//
-			// FIXME: это делается в предположении, что по мере удаления данных
-			//        из индекса он будет сбрасывать пустые страницы и таким
-			//        образом мы память индекса будем освобождать не сразу, а
-			//        постепенно
-			//
-			foreach_index (idx, _osp)
-				[idx remove:o];
 
 			//
 			// Удаляем запись из памяти
@@ -322,21 +300,17 @@ drop_osp (struct object_space* _osp, u32 _blimit)
 	}
 
 	//
-	// Проходим по всему массиву индексов таблицы и удаляем их. Порядок здесь
-	// опять таки не важен
+	// Проходим по всему списку индексов таблицы и удаляем их
 	//
-	for (int i = 0; i < nelem (_osp->index); ++i)
-	{
-		if (_osp->index[i])
-			[_osp->index[i] free];
-	}
+	foreach_index (idx, _osp)
+		[idx free];
 
 	//
 	// Окончательно очищаем память, которую занимала таблица
 	//
 	free (_osp);
 
-	say_debug ("%s done", __func__);
+	say_debug ("%s: done", __func__);
 	return count;
 }
 
@@ -686,6 +660,8 @@ prepare_drop_index (struct box_meta_txn* _txn, int _n, struct tbuf* _data)
 static void
 box_meta_drop_osps (struct object_space** _osps, int _count, u32 _blimit)
 {
+	say_debug ("%s: ... (%d, %"PRIu32")", __func__, _count, _blimit);
+
 	//
 	// Копируем массив таблиц в отдельную область памяти, так как он может быть
 	// удалён вместе с объектом состояния до завершения освобождения памяти для
@@ -693,6 +669,13 @@ box_meta_drop_osps (struct object_space** _osps, int _count, u32 _blimit)
 	//
 	struct object_space** osps = palloc (fiber->pool, sizeof (struct object_space*)*_count);
 	memcpy (osps, _osps, sizeof (struct object_space*)*_count);
+
+	//
+	// Отпускаем основной поток, чтобы как можно быстрее запустить
+	// обработку цикла событий
+	//
+	if (fiber_idle () < 0)
+		panic ("%s: operation can't be cancelled", __func__);
 
 	//
 	// Проходим по всем таблицам и удаляем их
@@ -715,20 +698,18 @@ box_meta_drop_osps (struct object_space** _osps, int _count, u32 _blimit)
 		//
 		drop_osp (osps[n], _blimit);
 	}
+
+	say_debug ("%s: done", __func__);
 }
 
 void
 box_meta_drop_osps_fb (va_list _ap)
 {
 	//
-	// Список таблиц для удаления
+	// Список таблиц для удаления и лимит на выполнение операций
 	//
 	struct object_space** osps = va_arg (_ap, struct object_space**);
-	//
-	// Число таблиц в массиве
-	//
 	int count = va_arg (_ap, int);
-
 	u32 blimit = va_arg (_ap, u32);
 	box_meta_drop_osps (osps, count, blimit);
 }
