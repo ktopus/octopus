@@ -131,6 +131,12 @@ recover_row:(const struct row_v14*)_row source:(id<WLogReaderState>)_source;
 					{
 						if (rcvr_shard (i) && ([_source wstate]->scn[i] < UINT64_MAX))
 						{
+							//
+							// FIXME: трассировка команды wlog_cut. Для удаления после
+							//        отладки
+							//
+							say_info ("%s: send '%s' to shard:%"PRIu16, __func__, xlog_tag_to_a (_row->tag, NULL), i);
+
 							if (!slocker_recover_row (i, _row, _source))
 							{
 								say_debug ("%s: shard:%"PRIu16" row:%s processing cancelled",
@@ -289,6 +295,15 @@ recover_row:(const struct row_v14*)_row source:(id<WLogReaderState>)_source;
 			say_warn ("%s: skip tail row:%"PRIu64" '%s' for shard:%"PRIu16, __func__,
 					  row->lsn, xlog_tag_to_a (row->tag, NULL), row->shard_id);
 			return rpool_return_if (row, _source);
+		}
+
+		//
+		// FIXME: трассировка команды shard_alter. Для удаления после
+		//        отладки
+		//
+		if (row->tag == (shard_alter|TAG_TYPE_XLOG))
+		{
+			say_info ("%s: send '%s' to shard:%"PRIu16, __func__, xlog_tag_to_a (_row->tag, NULL), row->shard_id);
 		}
 
 		//
@@ -497,6 +512,11 @@ rpool_hot_standby (va_list _ap)
 			// данных на RETRY_LATER
 			//
 			retry_later_delay = RPOOL_RETRY_LATER_DELAY_INITIALIZER (1.0);
+
+			//
+			// FIXME: трассировка команды wlog_cut. Для удаления после отладки
+			//
+			say_info ("%s: no more data on %s, generate wlog_cut", __func__, peer);
 
 			//
 			// Закончился очередной блок данных, сообщаем об этом всем, кто

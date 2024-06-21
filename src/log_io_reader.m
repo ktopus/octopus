@@ -347,6 +347,17 @@ reader_process_if (WLogReader* _self, const struct row_v14* _row)
 		_self->m_wstate.lsn = _row->lsn;
 	}
 
+	//
+	// FIXME: трассировка команды shard_alter. Для удаления после отладки
+	//
+	if (_row->tag == (shard_alter|TAG_TYPE_XLOG))
+	{
+		if (process)
+			say_info ("%s: shard:%"PRIu16" process '%s'", __func__, _row->shard_id, xlog_tag_to_a (_row->tag, NULL));
+		else
+			say_info ("%s: shard:%"PRIu16" filter out '%s'", __func__, _row->shard_id, xlog_tag_to_a (_row->tag, NULL));
+	}
+
 	return process;
 }
 
@@ -554,6 +565,11 @@ reader_load (WLogReader* _self, id<RecoverRow> _recovr, ev_tstamp _timeout)
 			//
 			if (row->tag == (wlog_cut|TAG_TYPE_SYS))
 			{
+				//
+				// FIXME: трассировка команды wlog_cut. Для удаления после отладки
+				//
+				say_info ("%s: shard:%"PRIu16" got '%s'", __func__, row->shard_id, xlog_tag_to_a (row->tag, NULL));
+
 				reader_load_done (_self);
 				return true;
 			}
@@ -583,6 +599,14 @@ reader_load (WLogReader* _self, id<RecoverRow> _recovr, ev_tstamp _timeout)
 				continue;
 
 			//
+			// FIXME: трассировка команды shard_alter. Для удаления после отладки
+			//
+			if (row->tag == (shard_alter|TAG_TYPE_XLOG))
+			{
+				say_info ("%s: shard:%"PRIu16" got '%s'", __func__, row->shard_id, xlog_tag_to_a (row->tag, NULL));
+			}
+
+			//
 			// Передаём запись для обработки с проверкой результата
 			//
 			if (![_recovr recover_row:row source:_self])
@@ -600,11 +624,12 @@ reader_load (WLogReader* _self, id<RecoverRow> _recovr, ev_tstamp _timeout)
 	}
 
 	//
-	// Если загрузка не нужна, то считаем это как если бы
-	// пришла запись wlog_cut|TAG_SYS
+	// Если все шарды оказались зафильтрованы, то это эквивалентно
+	// прерыванию загрузки
 	//
+	reader_state_add (_self, WLOG_READER_STATE_ABORT);
 	reader_load_done (_self);
-	return true;
+	return false;
 }
 
 -(WLogReader*)
@@ -2571,6 +2596,14 @@ fetch
 	}
 
 	//
+	// FIXME: трассировка команд wlog_cut и shard_alter. Для удаления после отладки
+	//
+	if (row && ((row->tag == (wlog_cut|TAG_TYPE_SYS)) || (row->tag == (shard_alter|TAG_TYPE_XLOG))))
+	{
+		say_info ("%s: shard:%"PRIu16" got '%s'", __func__, row->shard_id, xlog_tag_to_a (row->tag, NULL));
+	}
+
+	//
 	// Определяем положение загрузки исходя из итогового тэга записи.
 	// Существенно только для загрузки данных из octopus3, но и при
 	// загрузке из octopus4 не помешает
@@ -2599,6 +2632,8 @@ peer
 -(u64)
 set:(u16)_sid scn:(u64)_scn
 {
+	say_info ("%s: shard:%"PRIu16" scn:%"PRIx64, __func__, _sid, _scn);
+
 	//
 	// Задаём scn для шарда
 	//

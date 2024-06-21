@@ -6315,7 +6315,14 @@ recover_row:(const struct row_v14*)_row source:(id<WLogReaderState>)_source
 		if ((_row->tag == (wlog_cut|TAG_TYPE_SYS)))
 		{
 			if (raft_is_inited (self))
+			{
+				//
+				// FIXME: трассировка команды wlog_cut. Для удаления после отладки
+				//
+				say_info ("%s: shard:%"PRIu16" process '%s'", __func__, m_id, xlog_tag_to_a (_row->tag, NULL));
+
 				RAFT_APPLY_STATE (self, flags, SHARD_STATE_VALID);
+			}
 			return raft_return_row (self, _row);
 		}
 
@@ -6400,6 +6407,14 @@ recover_row:(const struct row_v14*)_row source:(id<WLogReaderState>)_source
 		//
 		u64 prev_term = read_u64 (&data);
 		u64 term      = read_u64 (&data);
+
+		//
+		// FIXME: трассировка команды shard_alter. Для удаления после отладки
+		//
+		if (_row->tag == (shard_alter|TAG_TYPE_XLOG))
+		{
+			say_info ("%s: shard:%"PRIu16" process '%s'", __func__, m_id, xlog_tag_to_a (_row->tag, NULL));
+		}
 
 		//
 		// Здесь мы вызываем raft_append с флагом @a LOG_ENRTY_FLAG_PERSIST если
@@ -6992,8 +7007,8 @@ run
 -(void)
 run:(u8)_peer
 {
-	say_debug ("%s: run shard:%"PRIu16" from peer:%s", __func__, m_id,
-			   (_peer > 0) ? cfg_peer_name (_peer) : "self");
+	say_info ("%s: run shard:%"PRIu16" from peer:%s", __func__, m_id,
+			  (_peer > 0) ? cfg_peer_name (_peer) : "self");
 
 	//
 	// Проверяем состояние шарда
@@ -7055,7 +7070,7 @@ run:(u8)_peer
 
 				//
 				// Если шард находится в состоянии загрузки журнала, то переходим
-				// к работе в соотсветствии с загруженными данными
+				// к работе в соответствии с загруженными данными
 				//
 				case SHARD_STATE_LOCAL_XLOG_D:
 				case SHARD_STATE_REMOTE_XLOG_D:
