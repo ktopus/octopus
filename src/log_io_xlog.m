@@ -8,16 +8,13 @@
  */
 #include <config.h>
 
-#ifndef _GNU_SOURCE
-#define _GNU_SOURCE
-#endif
-
 #include <sys/file.h>
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
 #include <unistd.h>
+#include <linux/falloc.h>
 
 #include <third_party/crc32.h>
 
