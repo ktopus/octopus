@@ -147,7 +147,7 @@ Env.env_eval do
 		# видно, что запросы выполняются параллельно с очисткой таблицы)
 		#
 		wait_for "wait for drop_osp done" do
-			File.open('octopus.log').each_line.grep(/drop_osp done/).count > 0
+			File.open('octopus.log').each_line.grep(/drop_osp: done/).count > 0
 		end
 	end
 
