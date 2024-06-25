@@ -930,7 +930,7 @@ fiber_create (const char* _name, void (*_f)(va_list va), ...)
 		//
 		++g_last_used_fid;
 	}
-	while (fid2fiber (g_last_used_fid) != NULL);
+	while (fid2fiber (g_last_used_fid));
 	new->fid = g_last_used_fid;
 	register_fid (new);
 
