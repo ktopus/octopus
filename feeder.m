@@ -67,6 +67,10 @@ feeder_deadline (struct ev_timer* _tm, int _revents _unused_)
 static int
 send_reply (int _cfd, u32 _code, u16 _sid, u32 _len, const void* _data)
 {
+	assert (_cfd >= 0);
+	assert (_len > 0);
+	assert (_data);
+
 	struct iproto_retcode reply;
 	memset (&reply, 0, sizeof (reply));
 	reply.msg_code      = MSG_REPLICA;
@@ -85,6 +89,18 @@ send_reply (int _cfd, u32 _code, u16 _sid, u32 _len, const void* _data)
 static inline int
 send_row (int _cfd, const struct row_v14* _row)
 {
+	assert (_cfd >= 0);
+	assert (_row);
+
+	//
+	// FIXME: для удаления после отладки
+	//
+	if ((_row->tag == (wlog_cut|TAG_TYPE_SYS)) || (_row->tag == (shard_alter|TAG_TYPE_XLOG)))
+	{
+		say_info ("%s: shard:%"PRIu16" send '%s' to client:%s", __func__, _row->shard_id,
+				  xlog_tag_to_a (_row->tag, NULL), net_fd_name (_cfd));
+	}
+
 	return send_reply (_cfd, ERR_CODE_OK, _row->shard_id, sizeof (*_row) + _row->len, _row);
 }
 
@@ -177,6 +193,11 @@ recover_row:(const struct row_v14*)_row source:(id<WLogReaderState>)_source
 	// отправлено не было. Мы же при этом получаем как результат увеличение
 	// @a lsn и отправляем wlog_cut|TAG_SYS. Ничего сташного в этом нет, но не
 	// хочется гонять бесполезные данные лишний раз туда/сюда
+	//
+	// Не смотря на то, что через одно и то же соединение могут отправляться
+	// данные по нескольким шардам здесь проверку шарда не делаем, так как
+	// lsn записей для разных шардов не могут совпадать. При этом lsn для
+	// wlog_cut совпадает всегда (0)
 	//
 	if ((m_lsn != _row->lsn) || (m_tag != _row->tag) || (_row->tag != (wlog_cut|TAG_TYPE_SYS)))
 	{
