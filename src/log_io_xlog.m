@@ -8,6 +8,10 @@
  */
 #include <config.h>
 
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
+
 #include <sys/file.h>
 #include <dirent.h>
 #include <errno.h>
@@ -1515,9 +1519,13 @@ xlog_prealloc (XLog* _xlog)
 		//
 		if (old_alloced < _xlog->m_alloced)
 		{
+#ifdef FALLOC_FL_KEEP_SIZE
 			if (xf_allocate (_xlog->m_fd, FALLOC_FL_KEEP_SIZE, old_alloced, _xlog->m_alloced - old_alloced) < 0)
 				say_syserror ("%s: can't prealloc additional disk space %"PRIofft" of %s",
 							  __func__, _xlog->m_alloced - old_alloced, _xlog->m_filename);
+#else
+#error "FALLOC_FL_KEEP_SIZE is not defined"
+#endif
 		}
 	}
 }

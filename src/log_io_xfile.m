@@ -7,6 +7,10 @@
  */
 #include <config.h>
 
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
+
 #include <sys/file.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -360,7 +364,7 @@ xf_allocate (XFile* _xf _unused_, int _mode _unused_, __off_t _off _unused_, __o
 	assert (!xf_fatal (_xf));
 	assert (_len > 0);
 
-#if HAVE_FALLOCATE && defined (FALLOC_FL_KEEP_SIZE)
+#if HAVE_FALLOCATE
 	if (fallocate (_xf->m_fd, _mode, _off, _len) < 0)
 	{
 		xf_add (_xf, XLOG_STATE_FAIL);
