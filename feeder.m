@@ -92,15 +92,6 @@ send_row (int _cfd, const struct row_v14* _row)
 	assert (_cfd >= 0);
 	assert (_row);
 
-	//
-	// FIXME: для удаления после отладки
-	//
-	if ((_row->tag == (wlog_cut|TAG_TYPE_SYS)) || (_row->tag == (shard_alter|TAG_TYPE_XLOG)))
-	{
-		say_info ("%s: shard:%"PRIu16" send '%s' to client:%s", __func__, _row->shard_id,
-				  xlog_tag_to_a (_row->tag, NULL), net_fd_name (_cfd));
-	}
-
 	return send_reply (_cfd, ERR_CODE_OK, _row->shard_id, sizeof (*_row) + _row->len, _row);
 }
 
