@@ -6315,14 +6315,7 @@ recover_row:(const struct row_v14*)_row source:(id<WLogReaderState>)_source
 		if ((_row->tag == (wlog_cut|TAG_TYPE_SYS)))
 		{
 			if (raft_is_inited (self))
-			{
-				//
-				// FIXME: трассировка команды wlog_cut. Для удаления после отладки
-				//
-				say_info ("%s: shard:%"PRIu16" process '%s'", __func__, m_id, xlog_tag_to_a (_row->tag, NULL));
-
 				RAFT_APPLY_STATE (self, flags, SHARD_STATE_VALID);
-			}
 			return raft_return_row (self, _row);
 		}
 

@@ -347,17 +347,6 @@ reader_process_if (WLogReader* _self, const struct row_v14* _row)
 		_self->m_wstate.lsn = _row->lsn;
 	}
 
-	//
-	// FIXME: трассировка команды shard_alter. Для удаления после отладки
-	//
-	if (_row->tag == (shard_alter|TAG_TYPE_XLOG))
-	{
-		if (process)
-			say_info ("%s: shard:%"PRIu16" process '%s'", __func__, _row->shard_id, xlog_tag_to_a (_row->tag, NULL));
-		else
-			say_info ("%s: shard:%"PRIu16" filter out '%s'", __func__, _row->shard_id, xlog_tag_to_a (_row->tag, NULL));
-	}
-
 	return process;
 }
 
@@ -565,11 +554,6 @@ reader_load (WLogReader* _self, id<RecoverRow> _recovr, ev_tstamp _timeout)
 			//
 			if (row->tag == (wlog_cut|TAG_TYPE_SYS))
 			{
-				//
-				// FIXME: трассировка команды wlog_cut. Для удаления после отладки
-				//
-				say_info ("%s: shard:%"PRIu16" got '%s'", __func__, row->shard_id, xlog_tag_to_a (row->tag, NULL));
-
 				reader_load_done (_self);
 				return true;
 			}
@@ -597,14 +581,6 @@ reader_load (WLogReader* _self, id<RecoverRow> _recovr, ev_tstamp _timeout)
 			//
 			if ((row->tag == (nop|TAG_TYPE_XLOG)) && (row->shard_id == SHARD_ID_UNDEFINED))
 				continue;
-
-			//
-			// FIXME: трассировка команды shard_alter. Для удаления после отладки
-			//
-			if (row->tag == (shard_alter|TAG_TYPE_XLOG))
-			{
-				say_info ("%s: shard:%"PRIu16" got '%s'", __func__, row->shard_id, xlog_tag_to_a (row->tag, NULL));
-			}
 
 			//
 			// Передаём запись для обработки с проверкой результата
@@ -2586,14 +2562,6 @@ fetch
 	{
 		say_debug3 ("%s: lsn:%"PRIu64" shard:%"PRIu16" scn:%"PRIu64" ssn:%"PRIu64" tag:%s", __func__,
 					row->lsn, row->shard_id, row->scn, row->ssn, xlog_tag_to_a (row->tag, NULL));
-	}
-
-	//
-	// FIXME: трассировка команд wlog_cut и shard_alter. Для удаления после отладки
-	//
-	if (row && ((row->tag == (wlog_cut|TAG_TYPE_SYS)) || (row->tag == (shard_alter|TAG_TYPE_XLOG))))
-	{
-		say_info ("%s: shard:%"PRIu16" got '%s'", __func__, row->shard_id, xlog_tag_to_a (row->tag, NULL));
 	}
 
 	//
