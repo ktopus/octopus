@@ -803,26 +803,6 @@ buf_to_hex (size_t _len, const u8* _data, char* _out)
 		 * @brief Полное имя каталога
 		 */
 		char* m_dirname;
-
-		/**
-		 * @brief Структура для реализации наблюдения за изменением каталога
-		 */
-		ev_stat m_stat;
-
-		/**
-		 * @brief Список найденных файлов журналов в каталоге
-		 */
-		u64* m_lsns;
-
-		/**
-		 * @brief Размер памяти, выделенный под список файлов
-		 */
-		size_t m_lsns_size;
-
-		/**
-		 * @brief Число найденных файлов журналов в каталоге
-		 */
-		size_t m_lsns_count;
 	};
 @end
 
@@ -2550,17 +2530,6 @@ cmp_u64 (const void* _a, const void* _b)
 
 @implementation XDir
 /**
- * @brief Функция инвалидации закэшированного списка журналов в каталоге
- */
-static void
-xdir_follow_cb (ev_stat* _stat, int events _unused_)
-{
-	assert (_stat && _stat->data);
-
-	((XDir*)_stat->data)->m_lsns_count = 0;
-}
-
-/**
  * @brief Инициализация класса каталога журналов/снапшотов
  *
  * При инициализации имени каталога нужно обязательно делать копию строки,
@@ -2581,17 +2550,7 @@ xdir_init (XDir* _xdir, const char* _dirname, Class _xlog_class)
 	if (_xdir->m_fd < 0)
 		panic_syserror ("%s: can't open directory:'%s'", __func__, _xdir->m_dirname);
 
-	_xdir->m_lsns       = NULL;
-	_xdir->m_lsns_size  = 0;
-	_xdir->m_lsns_count = 0;
 	_xdir->m_xlog_class = _xlog_class;
-
-	//
-	// Устанавливаем запуск заданного обратного вызова на каждое изменение
-	// файла
-	//
-	ev_stat_init (&_xdir->m_stat, xdir_follow_cb, _xdir->m_dirname, cfg.wal_rescan_interval);
-	_xdir->m_stat.data = _xdir;
 
 	return _xdir;
 }
@@ -2822,114 +2781,96 @@ xdir_scan (XDir* _xdir, u64** _lsns)
 	assert (_xdir);
 
 	//
-	// Если список файлов пуст
+	// Результат сканирования каталога
 	//
-	if (_xdir->m_lsns_count == 0)
+	size_t lsns_count = 0;
+	size_t lsns_size  = 0;
+	u64*   lsns       = NULL;
+
+	//
+	// Каталог для сканирования
+	//
+	DIR* dh = opendir (_xdir->m_dirname);
+	if (!dh)
+	{
+		say_syserror ("%s: can't open directory '%s'", __func__, _xdir->m_dirname);
+		return 0;
+	}
+
+	//
+	// Сканируем каталог выбирая из него все файлы и преобразуя
+	// их имена в значения @a lsn
+	//
+	errno = 0;
+	struct dirent* dent = NULL;
+	while ((dent = readdir (dh)))
 	{
 		//
-		// Каталог для сканирования
+		// Каталоги . и .. пропускаем
 		//
-		DIR* dh = opendir (_xdir->m_dirname);
-		if (!dh)
+		if ((strcmp (dent->d_name, ".") == 0) || (strcmp (dent->d_name, "..") == 0))
+			continue;
+
+		//
+		// Пытаемся выделить lsn из имени файла
+		//
+		char* psuffix = dent->d_name;
+		u64 lsn = strtoull (dent->d_name, &psuffix, 10);
+
+		//
+		// Проверяем, что это нужный файл (по расширению файлов в каталоге
+		// и без .inprogress)
+		//
+		if ((dent->d_name == psuffix) || (strcmp (psuffix, _xdir->m_suffix) != 0))
 		{
-			say_syserror ("%s: can't open directory '%s'", __func__, _xdir->m_dirname);
-			return 0;
+			say_warn ("%s: '%s' is not xlog, skipping", __func__, dent->d_name);
+			continue;
 		}
 
 		//
-		// Сканируем каталог выбирая из него все файлы и преобразуя
-		// их имена в значения @a lsn
+		// Проверяем валидность значения @a lsn
 		//
-		errno = 0;
-		struct dirent* dent = NULL;
-		while ((dent = readdir (dh)))
+		if ((lsn == 0) || (lsn == UINT64_MAX))
 		{
-			//
-			// Каталоги . и .. пропускаем
-			//
-			if ((strcmp (dent->d_name, ".") == 0) || (strcmp (dent->d_name, "..") == 0))
-				continue;
-
-			//
-			// Пытаемся выделить lsn из имени файла
-			//
-			char* psuffix = dent->d_name;
-			u64 lsn = strtoull (dent->d_name, &psuffix, 10);
-
-			//
-			// Проверяем, что это нужный файл (по расширению файлов в каталоге
-			// и без .inprogress)
-			//
-			if ((dent->d_name == psuffix) || (strcmp (psuffix, _xdir->m_suffix) != 0))
-			{
-				say_warn ("%s: '%s' is not xlog, skipping", __func__, dent->d_name);
-				continue;
-			}
-
-			//
-			// Проверяем валидность значения @a lsn
-			//
-			if ((lsn == 0) || (lsn == UINT64_MAX))
-			{
-				say_warn ("%s: '%s' is not xlog, skipping", __func__, dent->d_name);
-				continue;
-			}
-
-			//
-			// Если нет памяти под сохранение @a lsn, то выделяем новую с
-			// переносом всех предыдущих значений
-			//
-			if (_xdir->m_lsns_count == _xdir->m_lsns_size)
-			{
-				_xdir->m_lsns_size += 1024;
-				_xdir->m_lsns = xrealloc (_xdir->m_lsns, sizeof (u64)*_xdir->m_lsns_size);
-			}
-
-			//
-			// Запоминаем извлечённый из имени файла lsn. Учитываем, что для
-			// файлов лога lsn из имени файла соответствует не состоянию журнала
-			// на момент создания файла, а lsn первой записи в файле
-			//
-			_xdir->m_lsns[_xdir->m_lsns_count] = lsn;
-			if (xdir_type (_xdir) == TAG_TYPE_XLOG)
-				--_xdir->m_lsns[_xdir->m_lsns_count];
-			++_xdir->m_lsns_count;
+			say_warn ("%s: '%s' is not xlog, skipping", __func__, dent->d_name);
+			continue;
 		}
 
 		//
-		// Закрываем каталог
+		// Если нет памяти под сохранение @a lsn, то выделяем новую с
+		// переносом всех предыдущих значений
 		//
-		closedir (dh);
+		if (lsns_count == lsns_size)
+		{
+			lsns = prealloc (fiber->pool, lsns, sizeof (u64)*lsns_size, sizeof (u64)*(lsns_size + 256));
+			lsns_size += 256;
+		}
 
 		//
-		// Если необходимо, то сортируем массив @a lsn по возрастанию значений
+		// Запоминаем извлечённый из имени файла lsn. Учитываем, что для
+		// файлов лога lsn из имени файла соответствует не состоянию журнала
+		// на момент создания файла, а lsn первой записи в файле
 		//
-		if (_xdir->m_lsns_count > 1)
-			qsort (_xdir->m_lsns, _xdir->m_lsns_count, sizeof (u64), cmp_u64);
+		lsns[lsns_count] = lsn;
+		if (xdir_type (_xdir) == TAG_TYPE_XLOG)
+			--lsns[lsns_count];
+		++lsns_count;
 	}
 
 	//
-	// Если в каталоге есть файлы, то нужно наблюдать за ним, чтобы вовремя
-	// сбросить список
+	// Закрываем каталог
 	//
-	if (_xdir->m_lsns_count > 0)
-	{
-		if (!ev_is_active (&_xdir->m_stat))
-			ev_stat_start (&_xdir->m_stat);
-	}
-	//
-	// Если файлов нет, то наблюдать не надо. Рескан будет выполняться на
-	// каждый запрос списка файлов до тех пор, пока он не появится
-	//
-	else
-	{
-		if (ev_is_active (&_xdir->m_stat))
-			ev_stat_stop (&_xdir->m_stat);
-	}
+	closedir (dh);
 
-	if (_xdir->m_lsns_count > 0)
-		*_lsns = _xdir->m_lsns;
-	return _xdir->m_lsns_count;
+	//
+	// Если необходимо, то сортируем массив @a lsn по возрастанию значений
+	//
+	if (lsns_count > 1)
+		qsort (lsns, lsns_count, sizeof (u64), cmp_u64);
+
+	if (lsns_count > 0)
+		*_lsns = lsns;
+	return lsns_count;
 }
 
 u64

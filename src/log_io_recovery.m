@@ -2173,6 +2173,11 @@ rcvr_nop_hb_writer (va_list _ap _unused_)
 	ev_tstamp nop_hb_deadline = ev_now () + cfg.nop_hb_delay;
 
 	//
+	// Общее число сгенерированных NOP сообщений за период nop_hb_delay
+	//
+	u64 nop_count = 0;
+
+	//
 	// Цикл срабатывает каждые nop_submit_delay секунд
 	//
 	for (;;)
@@ -2182,11 +2187,6 @@ rcvr_nop_hb_writer (va_list _ap _unused_)
 		//
 		if (fiber_sleep (cfg.nop_submit_delay) < 0)
 			break;
-
-		//
-		// Общее число сгенерированных NOP сообщений
-		//
-		u16 nop_count = 0;
 
 		//
 		// Для всех локальных шардов
@@ -2259,7 +2259,8 @@ rcvr_nop_hb_writer (va_list _ap _unused_)
 					}
 
 					//
-					// Увеличиваем число разосланных NOP сообщений
+					// Увеличиваем число разосланных NOP сообщений за период
+					// nop_nb_delay
 					//
 					++nop_count;
 				}
@@ -2298,6 +2299,7 @@ rcvr_nop_hb_writer (va_list _ap _unused_)
 		if (ev_now () > nop_hb_deadline)
 		{
 			nop_hb_deadline = ev_now () + cfg.nop_hb_delay;
+			nop_count = 0;
 			fiber_gc ();
 		}
 
@@ -2440,7 +2442,7 @@ rcvr_shard_alter_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 			//
 			id<Shard> shard = rcvr_shard (sid);
 			if (!shard)
-				iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "no such shard:"PRIu16
+				iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "no such shard:%"PRIu16
 														   " on '%s' instance",
 								  sid, cfg.hostname);
 
@@ -2926,7 +2928,8 @@ rcvr_shard_alter_follower_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	//
 	id<Shard> shard = route->shard;
 	if (!shard)
-		iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "can't force alter, no such shard:"PRIu16" on this instance", sid);
+		iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "can't force alter, no such shard:%"PRIu16
+												   " on this instance", sid);
 
 	//
 	// Инстанс должен быть обязательно фолловером шарда
