@@ -478,9 +478,14 @@ rcvr_wlog_cut ()
  * Если шард находится в состоянии загрузки данных, то необходимо сначала
  * дождаться того или иного окончания загрузки и только после этого писать
  * снапшот.
+ *
+ * @warning в режиме RAFT, когда идёт массированное добавление данных,
+ *          scn шарда в памяти может быть больше scn шарда в журнале,
+ *          так как команда shard_commit может сохраняться не на каждую
+ *          запись в журнале, а сразу на пачку
  */
 static bool
-rcvr_ready4snapshot (const struct wlog_state* _wstate)
+rcvr_ready4snapshot (const struct wlog_state* _wstate _unused_)
 {
 	u16 invalid = 0;
 	for (u16 i = 0; i < MAX_SHARDS; ++i)
@@ -492,15 +497,6 @@ rcvr_ready4snapshot (const struct wlog_state* _wstate)
 			{
 				rcvr_shard_log (i, "shard in non valid state, retry snapshot later ...");
 				++invalid;
-			}
-			else
-			{
-				if (_wstate->scn[i] != [shard scn])
-				{
-					panic ("%s: shard:%"PRIu16" mismatch wlog:%"PRIu64" scn:%"PRIu64
-						   " with shard scn:%"PRIu64, __func__, i, _wstate->lsn,
-						   _wstate->scn[i], [shard scn]);
-				}
 			}
 		}
 	}
@@ -568,8 +564,12 @@ rcvr_snapshot_run ()
 	}
 
 	//
-	// Текущиее состояние журнала, которому будет соответствовать сбрасываемый
-	// снапшот
+	// Текущее состояние журнала, которому соответствует снапшот. Здесь нужно
+	// иметь в виду, что состояние шардов (scn), которое будет в нём сохранено,
+	// может быть больше, чем соответствующие scn шарда в журнале. Однако в
+	// заголовке снапшота мы пишем состояния шардов именно из журнала для того,
+	// чтобы гарантировать правильное связывание снапшота с файлами журнала по
+	// lsn и scn
 	//
 	const struct wlog_state* wstate = rcvr_wstate ();
 
