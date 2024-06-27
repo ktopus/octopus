@@ -523,27 +523,29 @@ notify_nl2all (void)
  * @brief Перехватываем сигналы прерывания выполнения программы
  *
  * Основная задача данной функции --- разослать всем инстансам сообщение,
- * что данный инстанс больще не может выполнять роль лидера для шардов.
+ * что данный инстанс больще не может выполнять роль лидера для шардов,
+ * чтобы RAFT-шарды как можно быстрее выбрали себе нового лидера.
  */
 static void
 sig_abrt (int _sig)
 {
+	notify_nl2all ();
+
 	switch (_sig)
 	{
 		case SIGILL:
-			say_error ("%s: SIGILL received, terminating", __func__);
+			panic ("%s: SIGILL received, terminating", __func__);
 			break;
 
 		case SIGABRT:
-			say_error ("%s: SIGABRT received, terminating", __func__);
+			panic ("%s: SIGABRT received, terminating", __func__);
 			break;
 
 		case SIGSEGV:
-			say_error ("%s: SIGSEGV received, terminating", __func__);
+			panic ("%s: SIGSEGV received, terminating", __func__);
 			break;
 	}
 
-	notify_nl2all ();
 	_exit (EXIT_FAILURE);
 }
 #endif
@@ -556,15 +558,11 @@ sig_int (int _sig _unused_)
 #ifdef COVERAGE
 	__gcov_flush ();
 #endif
+
 	if (master_pid == getpid ())
-	{
-		ev_break (0);
 		exit (EXIT_SUCCESS);
-	}
 	else
-	{
 		_exit (EXIT_SUCCESS);
-	}
 }
 
 static void
@@ -1101,10 +1099,6 @@ octopus(int argc, char **argv)
 
 		@throw;
 	}
-
-#if OCT_RECOVERY
-	atexit (notify_nl2all);
-#endif
 
 #if CFG_lua_path
 	/* run Lua init _after_ module init */
