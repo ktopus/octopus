@@ -5976,7 +5976,7 @@ raft_append_snap (Raft* _self, const struct row_v14* _row, int _flags)
 	// лишний nop. Мешает повторяемости тестов, да и в принципе не
 	// нужно
 	//
-	rcvr_shard_tm (_self->m_id, _row->tm);
+	rcvr_shard_tm (_self->m_id, ev_now ());
 	return raft_return_row (_self, _row);
 }
 
@@ -6478,7 +6478,7 @@ recover_row:(const struct row_v14*)_row source:(id<WLogReaderState>)_source
 	// лишний nop. Мешает повторяемости тестов, да и в принципе не
 	// нужно
 	//
-	rcvr_shard_tm (self->m_id, _row->tm);
+	rcvr_shard_tm (self->m_id, ev_now ());
 	return raft_return_row (self, _row);
 }
 
