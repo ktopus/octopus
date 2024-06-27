@@ -361,6 +361,7 @@ struct log_entry;
 	-(u8) role;
 	-(u8) mode;
 	-(u8) peer:(int)_idx;
+	-(int) peer_idx:(u8)_peer;
 	-(u8) peer_swap:(int)_idx peer:(u8)_id;
 	-(int) peers_count;
 	-(id<Executor>) executor;

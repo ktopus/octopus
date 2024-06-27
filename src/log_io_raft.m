@@ -6539,6 +6539,18 @@ peer:(int)_idx
 	return (_idx < m_peers_count) ? m_peers[_idx] : 0;
 }
 
+-(int)
+peer_idx:(u8)_peer
+{
+	for (int i = 0; i < m_peers_count; ++i)
+	{
+		if (m_peers[i] == _peer)
+			return i;
+	}
+
+	return -1;
+}
+
 -(u8)
 peer_swap:(int)_idx peer:(u8)_id
 {
