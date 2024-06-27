@@ -6463,7 +6463,6 @@ recover_row:(const struct row_v14*)_row source:(id<WLogReaderState>)_source
 		// Отмечаем время загрузки записи чтобы отложить генерацию NOP HB
 		//
 		raft_set_term (self, term);
-		rcvr_shard_tm (_row->shard_id, ev_now ());
 	}
 	@finally
 	{
