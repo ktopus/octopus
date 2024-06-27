@@ -1959,7 +1959,8 @@ rcvr_nop_hb_write (u16 _sid)
 		//
 		id<Shard> shard = rcvr_shard (_sid);
 		ev_tstamp faf   = rcvr_shard_faf (_sid, -1);
-		if (shard && ([shard role] == SHARD_ROLE_LEADER) && (ev_now () >= faf))
+		ev_tstamp tm    = rcvr_shard_tm  (_sid, -1);
+		if (shard && ([shard role] == SHARD_ROLE_LEADER) && (ev_now () >= faf) && (ev_now () > tm))
 		{
 			say_debug ("%s: shard:%"PRIu16" write NOP ...", __func__, _sid);
 			if (![shard submit:nop|TAG_TYPE_XLOG len:sizeof (NO_DATA) data:&NO_DATA])
@@ -2561,6 +2562,12 @@ rcvr_shard_alter_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 			// Проверку того, что заданный инстанс входит в конфигурацию шарда
 			// не делаем. Это сделает сам инстанс, когда мы ему пошлём запрос
 			//
+
+			//
+			// Блокируем на время генерацию NOP сообщений для шарда, чтобы
+			// журналы не разъехались, пока лидер меняется
+			//
+			rcvr_shard_tm (sid, ev_now ());
 
 			//
 			// Подключаемся к фолловеру, который должен стать лидером
