@@ -2396,18 +2396,42 @@ raft_as_follower (Raft* _self, u64 _term, int _restart)
 			raft_waiters_break (_self);
 
 		//
-		// Перезапускаем загрузку с лидера
+		// Кандидат и лидер никогда не грузят данные с другого лидера, так же
+		// никогда не грузим данные сами с себя ну и конечно не грузим, если
+		// это явно задано
 		//
-		if (((_restart&RAFT_RESTART_CONNECTIONS) != 0) &&
-			(_self->m_mode == SHARD_MODE_POR) &&
-			(_self->m_peers[0] != cfg_hostname_id ()))
-		{
-			if (_self->m_load_from == 0)
-				raft_load_start (_self, _self->m_peers[0]);
-		}
-		else
+		if (((_restart&RAFT_RESTART_CONNECTIONS) == 0) ||
+			(_self->m_role != SHARD_ROLE_FOLLOWER) ||
+			(_self->m_peers[0] == cfg_hostname_id ()))
 		{
 			raft_load_stop (_self);
+		}
+
+		//
+		// Если задан перезапуск соединений и данный инстанс является фолловером
+		// шарда и не прописан как лидер конфигурации
+		//
+		if (((_restart&RAFT_RESTART_CONNECTIONS) != 0) &&
+			(_self->m_role == SHARD_ROLE_FOLLOWER) &&
+			(_self->m_peers[0] != cfg_hostname_id ()))
+		{
+			//
+			// Если загрузка не выполняется и при этом инстанс находится в
+			// режиме POR, то запускаем загрузку с лидера
+			//
+			if ((_self->m_load_from == 0) && (_self->m_mode == SHARD_MODE_POR))
+				raft_load_start (_self, _self->m_peers[0]);
+
+			//
+			// ВНИМАНИЕ!!! В режиме RAFT при переходе к роли фолловера загрузка
+			//             с лидера не останавливается, если она работала, но и
+			//             не запускается, если её не было. Если загрузка была,
+			//             то она будет остановлена только когда придёт запрос
+			//             от лидера на добавление записи. Это нужно, чтобы
+			//             гарантировать, что все записи будут загружены с лидера
+			//             до прихода от него APPEND-запроса и фолловер так или
+			//             иначе лидера догонит, если это в принципе возможно
+			//
 		}
 
 		//
@@ -5552,20 +5576,36 @@ raft_append_cb (struct netmsg_head* _wbuf, struct iproto* _msg)
 				cfg_peer_name (msg->header.peer));
 
 	//
-	// Пока работает нить синхронизации мы не можем принимать запросы append,
-	// чтобы не смешивать два способа получения записей от других инстансов.
-	// Нить синхронизации должна доработать до конца и либо загрузить новую
-	// конфигурацию и применить её, что вызовет останов нити синхронизации для
-	// конфигурации с режимом RAFT (что разрешит append запросы), либо продолжить
-	// закачку данных с текущего лидера, либо быть остановленой при переходе в
-	// режим кандидата при отсутствии данных с лидера
+	// Если запущена загрузка данных с лидера
 	//
 	if (self->m_load_from != 0)
 	{
-		say_warn ("%s: shard:%"PRIu16" can't append, loading data from: %s",
-				  __func__, self->m_id, cfg_peer_name (self->m_load_from));
-		raft_reply (self, _wbuf, _msg, SHARD_STATE_RETRY_LATER_D);
-		return;
+		//
+		// Если гарантировано ещё не дотянуты все данные с лидера, то запрос
+		// отклоняем
+		//
+		// Проверка крайне примитивная и позволяет оптимизировать загрузку
+		// после старта инстанса. Более строгая проверка выполняется уже в
+		// raft_append
+		//
+		if (TAILQ_LAST (&self->m_log, log_tailq)->ssn < (msg->ssn - 1))
+		{
+			say_warn ("%s: shard:%"PRIu16" can't append ssn:%"PRIu64", loading "
+					  "from: %s at ssn:%"PRIu64, __func__, self->m_id, msg->ssn,
+					  cfg_peer_name (self->m_load_from),
+					  TAILQ_LAST (&self->m_log, log_tailq)->ssn);
+			raft_reply (self, _wbuf, _msg, SHARD_STATE_RETRY_LATER_D);
+			return;
+		}
+
+		//
+		// Иначе останавливаем загрузку. Дальнейшее добавление данных должно
+		// выполняться только через APPEND-запросы (если конечно не обнаружится
+		// восстановимое расхождение журналов и загрузка не будет снова запущена
+		// или шард не перейдёт в невалидное состояние из-за невосстановимого
+		// расхождения журналов)
+		//
+		raft_load_stop (self);
 	}
 
 	//
@@ -7011,7 +7051,7 @@ info:(struct tbuf*)_out ind:(u8)_ind
 	//
 	if (m_role == SHARD_ROLE_FOLLOWER)
 	{
-		if ((m_mode == SHARD_MODE_POR) && (rcvr_mode () == RCVR_MODE_NORMAL))
+		if (rcvr_mode () == RCVR_MODE_NORMAL)
 			tbuf_printf (_out, "%sfeed: {status: '%s', from: '%s'}"CRLF, ind,
 						 ((m_load_from != 0) ? "run" : "stop"), cfg_peer_name (m_peers[0]));
 
