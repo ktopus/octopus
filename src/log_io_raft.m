@@ -987,7 +987,18 @@ raft_wait4quorum (struct iproto_mbox* _mbox, int _votes, int _quorum,
 				// количество проголосовавших за результат
 				//
 				if (reply->result > 0)
+				{
 					++_votes;
+				}
+				else
+				{
+					say_warn ("%s: got negative answer %"PRIi8" from: %s", __func__,
+							  reply->result, cfg_peer_name (reply->header.peer));
+				}
+			}
+			else
+			{
+				say_warn ("%s: got invalid reply", __func__);
 			}
 		}
 	}
