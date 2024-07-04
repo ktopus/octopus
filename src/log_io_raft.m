@@ -999,7 +999,8 @@ raft_wait4quorum (struct iproto_mbox* _mbox, u16 _sid, int _votes, int _quorum,
 			}
 			else
 			{
-				say_warn ("%s: shard:%"PRIu16" got invalid reply", __func__, _sid);
+				say_warn ("%s: shard:%"PRIu16" got invalid reply: %p%s", __func__,
+						  _sid, reply, reply ? " (mismatch cfg_peers_crc)" : "");
 			}
 		}
 	}
