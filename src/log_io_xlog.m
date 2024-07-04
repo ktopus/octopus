@@ -648,12 +648,6 @@ buf_to_hex (size_t _len, const u8* _data, char* _out)
 		size_t m_wet_rows_offset_size;
 
 		/**
-		 * @brief Структура для реализации наблюдения за добавлением в файл
-		 *        новых записей
-		 */
-		ev_stat m_stat;
-
-		/**
 		 * @brief Объём прочитанных/сохранённых данных по периодам
 		 *
 		 * Храним историю за предыдущие несколько периодов для того, чтобы
@@ -1544,8 +1538,6 @@ xlog_free (XLog* _xlog)
 	if (!_xlog)
 		return nil;
 
-	ev_stat_stop (&_xlog->m_stat);
-
 	//
 	// Если файл ещё не был закрыт
 	//
@@ -1946,28 +1938,6 @@ xlog_fetch_row (XLog* _xlog)
 	//
 	xf_set (_xlog->m_fd, good_offt);
 	return NULL;
-}
-
-void
-xlog_follow (XLog* _xlog, follow_cb* _cb, void* _data)
-{
-	assert (_xlog);
-
-	//
-	// Останавливаем слежение за файлом
-	//
-	if (ev_is_active (&_xlog->m_stat))
-		ev_stat_stop (&_xlog->m_stat);
-
-	//
-	// Если задана пользовательская функция, то включаем слежение за файлом
-	//
-	if (_cb)
-	{
-		ev_stat_init (&_xlog->m_stat, _cb, _xlog->m_filename, cfg.wal_rescan_interval);
-		ev_stat_start (&_xlog->m_stat);
-		_xlog->m_stat.data = _data;
-	}
 }
 
 const struct row_v14*
