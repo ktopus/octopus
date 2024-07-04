@@ -993,7 +993,7 @@ raft_wait4quorum (struct iproto_mbox* _mbox, u16 _sid, int _votes, int _quorum,
 				}
 				else
 				{
-					say_warn ("%s: shard:%"PRIu16" got negative answer %"PRIi8" from: %s",
+					say_warn ("%s: shard:%"PRIu16" got nonpositive answer %"PRIi8" from: %s",
 							  __func__, _sid, reply->result, cfg_peer_name (reply->header.peer));
 				}
 			}
