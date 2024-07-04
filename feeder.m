@@ -455,10 +455,10 @@ feeder_hot_standby (va_list _ap)
 	say_debug ("%s: started", __func__);
 
 	//
-	// Первый раз таймаут ожидания данных равен удвоенному времени
-	// ресканирования журнала
+	// Первый раз таймаут ожидания данных равен минимальному времени, чтобы
+	// как можно быстрее отправить wlog_cut
 	//
-	ev_tstamp timeout = 2*cfg.wal_rescan_interval;
+	ev_tstamp timeout = BACKEND_MINTIME;
 
 	//
 	// Первый раз сразу отдаём управление, чтобы нить обработки запросов
@@ -529,7 +529,7 @@ feeder_hot_standby (va_list _ap)
 			// Проверяем задержку отправки данных и если надо, отправляем
 			// сообщение для поддержки канала связи
 			//
-			if ((ev_now () - [transmit tm]) > timeout)
+			if ((timeout > BACKEND_MINTIME) && ((ev_now () - [transmit tm]) > timeout))
 			{
 				if (![transmit recover_row:control_row (SHARD_ID_UNDEFINED, nop|TAG_TYPE_SYS,
 														0, NULL, fiber->pool) source:reader])
