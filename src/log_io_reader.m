@@ -986,6 +986,17 @@ recv:(ev_tstamp)_timeout
 		return reader_local_cache_size (self);
 
 	//
+	// Если не был загружен снапшот, то дальше работать бесполезно, хотя
+	// бы один снапшот должен быть
+	//
+	if (reader_lsn (self) == 0)
+	{
+		say_error ("%s: unrecoverable error. No snap file found", __func__);
+		reader_state_add (self, WLOG_READER_STATE_FAIL);
+		return 0;
+	}
+
+	//
 	// Максимальный lsn файла лога. Может быть равен 0, если ни одного
 	// файла лога в журнале нет
 	//
@@ -1275,18 +1286,12 @@ recv:(ev_tstamp)_timeout
 				return reader_local_cache_size (self);
 
 			//
-			// Вместо последней записи мог закончиться файл лога
+			// Вместо последней записи мог закончиться файл лога, закрываем его
+			// и переходим к ожиданию нового файла лога в оставшееся время
 			//
 			if (xlog_eof (m_xlog))
 			{
-				//
-				// Закрываем файл лога
-				//
 				reader_local_xlog_close (self);
-
-				//
-				// И переходим к ожиданию нового файла лога в оставшееся время
-				//
 				break;
 			}
 
@@ -1304,7 +1309,7 @@ recv:(ev_tstamp)_timeout
 			// использовать заданный таймаут (если он задан конечно)
 			//
 			ev_tstamp rescan_timeout = cfg.wal_rescan_interval;
-			if ((_timeout > 0) && (deadline < (ev_now () + cfg.wal_rescan_interval)))
+			if ((_timeout > 0) && (deadline < (ev_now () + rescan_timeout)))
 				rescan_timeout = deadline - ev_now ();
 
 			//
@@ -1338,17 +1343,6 @@ recv:(ev_tstamp)_timeout
 	//
 	if (!m_xlog)
 	{
-		//
-		// Если не был загружен снапшот, то дальше работать бесполезно, хотя
-		// бы один снапшот должен быть
-		//
-		if (reader_lsn (self) == 0)
-		{
-			say_error ("%s: unrecoverable error. No snap file found", __func__);
-			reader_state_add (self, WLOG_READER_STATE_FAIL);
-			return 0;
-		}
-
 		//
 		// Запускаем ресканирование журнала на предмет появления нужного
 		// файла лога
@@ -1398,7 +1392,7 @@ recv:(ev_tstamp)_timeout
 			// использовать заданный таймаут (если он задан конечно)
 			//
 			ev_tstamp rescan_timeout = cfg.wal_rescan_interval;
-			if ((_timeout > 0) && (deadline < (ev_now () + cfg.wal_rescan_interval)))
+			if ((_timeout > 0) && (deadline < (ev_now () + rescan_timeout)))
 				rescan_timeout = deadline - ev_now ();
 
 			//
