@@ -781,10 +781,11 @@ raft_msg_reply_get (struct iproto* _msg)
  *         @a _votes)
  */
 static int
-raft_wait4quorum (struct iproto_mbox* _mbox, int _votes, int _quorum,
+raft_wait4quorum (struct iproto_mbox* _mbox, u16 _sid, int _votes, int _quorum,
 				  int _count, u64* _max_term)
 {
 	assert (_mbox);
+	assert (_sid < MAX_SHARDS);
 	assert (_votes < _quorum);
 	assert ((_quorum - _votes) <= _count);
 
@@ -992,13 +993,13 @@ raft_wait4quorum (struct iproto_mbox* _mbox, int _votes, int _quorum,
 				}
 				else
 				{
-					say_warn ("%s: got negative answer %"PRIi8" from: %s", __func__,
-							  reply->result, cfg_peer_name (reply->header.peer));
+					say_warn ("%s: shard:%"PRIu16" got negative answer %"PRIi8" from: %s",
+							  __func__, _sid, reply->result, cfg_peer_name (reply->header.peer));
 				}
 			}
 			else
 			{
-				say_warn ("%s: got invalid reply", __func__);
+				say_warn ("%s: shard:%"PRIu16" got invalid reply", __func__, _sid);
 			}
 		}
 	}
@@ -3949,7 +3950,7 @@ raft_log_entry_store (Raft* _self, struct log_entry* _le, u64* _new_term)
 			//
 			_le->waiter = fiber;
 			_le->waitat = __func__;
-			votes = raft_wait4quorum (&mbox, votes, quorum, count, &max_term);
+			votes = raft_wait4quorum (&mbox, _self->m_id, votes, quorum, count, &max_term);
 			_le->waiter = nil;
 
 			//
@@ -4403,7 +4404,7 @@ raft_request_votes (Raft* _self, int _votes, int _quorum, u64* _max_term)
 	// Ждём дополнительные голоса, если конечно есть шанс их дождаться
 	//
 	if ((_quorum - _votes) <= count)
-		_votes = raft_wait4quorum (&mbox, _votes, _quorum, count, _max_term);
+		_votes = raft_wait4quorum (&mbox, _self->m_id, _votes, _quorum, count, _max_term);
 
 	//
 	// Вычищаем список ожидания ответов
@@ -5538,6 +5539,8 @@ raft_append_cb (struct netmsg_head* _wbuf, struct iproto* _msg)
 	//
 	if (self->m_load_from != 0)
 	{
+		say_warn ("%s: shard:%"PRIu16" can't append, loading data from: %s",
+				  __func__, self->m_id, cfg_peer_name (self->m_load_from));
 		raft_reply (self, _wbuf, _msg, SHARD_STATE_RETRY_LATER_D);
 		return;
 	}
