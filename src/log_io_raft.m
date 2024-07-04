@@ -2404,7 +2404,12 @@ raft_as_follower (Raft* _self, u64 _term, int _restart)
 			(_self->m_role != SHARD_ROLE_FOLLOWER) ||
 			(_self->m_peers[0] == cfg_hostname_id ()))
 		{
-			raft_load_stop (_self);
+			if (_self->m_load_from != 0)
+			{
+				say_info ("%s: stop loading from: %s", __func__,
+						  cfg_peer_name (_self->m_load_from));
+				raft_load_stop (_self);
+			}
 		}
 
 		//
@@ -2420,7 +2425,11 @@ raft_as_follower (Raft* _self, u64 _term, int _restart)
 			// режиме POR, то запускаем загрузку с лидера
 			//
 			if ((_self->m_load_from == 0) && (_self->m_mode == SHARD_MODE_POR))
+			{
 				raft_load_start (_self, _self->m_peers[0]);
+				say_info ("%s: start loading from: %s", __func__,
+						  cfg_peer_name (_self->m_load_from));
+			}
 
 			//
 			// ВНИМАНИЕ!!! В режиме RAFT при переходе к роли фолловера загрузка
@@ -5590,7 +5599,7 @@ raft_append_cb (struct netmsg_head* _wbuf, struct iproto* _msg)
 		//
 		if (TAILQ_LAST (&self->m_log, log_tailq)->ssn < (msg->ssn - 1))
 		{
-			say_warn ("%s: shard:%"PRIu16" can't append ssn:%"PRIu64", loading "
+			say_warn ("%s: shard:%"PRIu16" can't append ssn:%"PRIu64", is loading "
 					  "from: %s at ssn:%"PRIu64, __func__, self->m_id, msg->ssn,
 					  cfg_peer_name (self->m_load_from),
 					  TAILQ_LAST (&self->m_log, log_tailq)->ssn);
@@ -5605,6 +5614,8 @@ raft_append_cb (struct netmsg_head* _wbuf, struct iproto* _msg)
 		// или шард не перейдёт в невалидное состояние из-за невосстановимого
 		// расхождения журналов)
 		//
+		say_info ("%s: stop loading from: %s", __func__,
+				  cfg_peer_name (self->m_load_from));
 		raft_load_stop (self);
 	}
 
