@@ -4704,8 +4704,8 @@ raft_watch (va_list _ap)
 			{
 				assert (r == RAFT_FLAGS_ADD_DEADLINE);
 				ev_tstamp deadline = *(ev_tstamp*)fiber_getv ();
-				if (deadline < BACKEND_MINTIME)
-					deadline = BACKEND_MINTIME;
+				if (deadline < 0.0)
+					deadline = 0.0;
 				deadline += ev_now ();
 				if (deadline < self->m_deadline)
 					self->m_deadline = deadline;
@@ -6889,7 +6889,7 @@ force_follower
 }
 
 -(void)
-force_leader:(ev_tstamp)_deadline
+force_leader:(ev_tstamp)_delay
 {
 	assert (raft_is_inited (self));
 	assert (m_role == SHARD_ROLE_FOLLOWER);
@@ -6918,8 +6918,8 @@ force_leader:(ev_tstamp)_deadline
 	assert (m_watch);
 	if ((fiber_flags (m_watch)&FIBER_FLAGS_WAIT_TIMEOUT) && !(fiber_flags (m_watch)&FIBER_FLAGS_VALUE))
 	{
-		ev_tstamp* d = palloc (m_watch->pool, sizeof (ev_tstamp));
-		*d = _deadline;
+		ev_tstamp* d = palloc (m_watch->pool, sizeof (_delay));
+		*d = _delay;
 		fiber_setv (m_watch, d, RAFT_FLAGS_ADD_DEADLINE);
 	}
 }

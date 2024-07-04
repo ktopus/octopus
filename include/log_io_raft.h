@@ -371,7 +371,7 @@ struct log_entry;
 	-(u64) submit:(u16)_tag len:(u32)_len data:(const void*)_data;
 	-(u64) submit_sop:(struct ShardOp*)_sop;
 	-(void) force_follower;
-	-(void) force_leader:(ev_tstamp)_deadline;
+	-(void) force_leader:(ev_tstamp)_delay;
 	-(u64) snapshot:(XLog*)_snap ssn:(u64)_ssn;
 	-(void) info:(struct tbuf*)_out ind:(u8)_ind;
 	-(void) run;

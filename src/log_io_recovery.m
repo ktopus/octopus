@@ -2985,10 +2985,10 @@ rcvr_shard_alter_follower_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 														   " is alive", sid);
 
 			//
-			// Явно запускаем смену лидера с минимальным временем ожидания,
-			// так как точно известно, кто должен быть лидером
+			// Явно запускаем смену лидера с ожиданием в течении nop_submit_delay,
+			// чтобы инстанс успел полностью вычитать записи, сохранённые на лидере
 			//
-			[shard force_leader:0.0];
+			[shard force_leader:cfg.nop_submit_delay];
 			break;
 
 		case SHARD_CMD_RESET:
@@ -4013,9 +4013,10 @@ rcvr_config_check (struct octopus_cfg* _new)
 	// Период пересканирования локального журнала не должен быть меньше 0.1
 	// секунды
 	//
-	if (_new->wal_rescan_interval < 0.1)
+	if (_new->wal_rescan_interval < BACKEND_MINTIME)
 	{
-		say_error ("%s: wal_rescan_delay must be greater than 0.1 second", __func__);
+		say_error ("%s: wal_rescan_delay must be equal or greater than %f second",
+				   __func__, BACKEND_MINTIME);
 		++errors;
 	}
 
