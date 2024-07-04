@@ -2241,7 +2241,7 @@ rcvr_nop_hb_writer (va_list _ap _unused_)
 					// то выполняем сохрание NOP в отдельной нити для
 					// параллелизации
 					//
-					if (([shard mode] == SHARD_MODE_RAFT) || ([rcvr_wlog () mode]&WLOG_MODE_SUBMIT_WOULDYIELD))
+					if ([rcvr_wlog () mode]&WLOG_MODE_SUBMIT_WOULDYIELD)
 					{
 						Fiber* worker = rcvr_nop_hb_get_worker ();
 						assert (worker);
@@ -2249,9 +2249,9 @@ rcvr_nop_hb_writer (va_list _ap _unused_)
 						resume (worker, &i);
 					}
 					//
-					// Иначе (режим POR с синхронным схранением данных в журнале)
-					// сохраняем NOP непосредственно в данной нити, параллелизация
-					// не требуется
+					// Иначе (синхронное схранением данных в журнале) сохраняем
+					// NOP непосредственно в данной нити, параллелизация не
+					// требуется
 					//
 					else
 					{
