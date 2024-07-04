@@ -1961,10 +1961,10 @@ rcvr_nop_hb_write (u16 _sid)
 		ev_tstamp faf   = rcvr_shard_faf (_sid, -1);
 		if (shard && ([shard role] == SHARD_ROLE_LEADER) && (ev_now () >= faf))
 		{
-			say_debug ("%s: shard:%"PRIu16" write NOP ...", __func__, _sid);
-			if (![shard submit:nop|TAG_TYPE_XLOG len:sizeof (NO_DATA) data:&NO_DATA])
+			say_debug ("%s: shard:%"PRIu16" write NOP HB ...", __func__, _sid);
+			if (![shard submit:(nop|TAG_TYPE_XLOG) len:sizeof (NO_DATA) data:&NO_DATA])
 				say_warn ("%s: shard:%"PRIu16" can't submit NOP HB", __func__, _sid);
-			say_debug ("%s: shard:%"PRIu16" write NOP done", __func__, _sid);
+			say_debug ("%s: shard:%"PRIu16" write NOP HB done", __func__, _sid);
 		}
 	}
 	@catch (Error* e)
