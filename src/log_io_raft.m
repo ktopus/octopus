@@ -3729,7 +3729,7 @@ raft_append (Raft* _self, u8 _peer, u8 _flags, u64 _scn, u64 _prev_term, u64 _ss
 	{
 		say_info ("%s: shard:%"PRIu16" local ssn:%"PRIu64
 				  " have gap to remote ssn:%"PRIu64
-				  ", start loading from:%s", __func__, _self->m_id,
+				  ", start loading from: %s", __func__, _self->m_id,
 				  TAILQ_LAST (&_self->m_log, log_tailq)->ssn, _ssn,
 				  cfg_peer_name (_peer));
 		return raft_append_load_from (_self, _peer, _flags);
@@ -3780,7 +3780,7 @@ raft_append (Raft* _self, u8 _peer, u8 _flags, u64 _scn, u64 _prev_term, u64 _ss
 		//
 		say_info ("%s: shard:%"PRIu16" after ssn:%"PRIu64" term:%"PRIu64
 				  " is not equal to remote prev term:%"PRIu64
-				  ", start loading from:%s", __func__, _self->m_id,
+				  ", start loading from: %s", __func__, _self->m_id,
 				  after_le->ssn, after_le->term, _prev_term,
 				  cfg_peer_name (_peer));
 		return raft_append_load_from (_self, _peer, _flags);
