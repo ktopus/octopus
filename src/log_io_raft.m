@@ -4770,7 +4770,10 @@ raft_watch (va_list _ap)
 			if ((r < 0) || ((r == 0) && (ev_now () < self->m_deadline)))
 			{
 				if (self->m_mode == SHARD_MODE_POR)
+				{
+					say_debug ("%s: done with r = %d", __func__, r);
 					break;
+				}
 				continue;
 			}
 
