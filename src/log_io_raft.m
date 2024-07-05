@@ -2481,11 +2481,6 @@ raft_as_follower (Raft* _self, u64 _term, int _restart)
 		raft_reconnect (_self, _restart&RAFT_RESTART_CONNECTIONS);
 
 		//
-		// Обновляем время ожидания подтверждения данных от лидера
-		//
-		raft_deadline_update (_self);
-
-		//
 		// Сообщаем в лог о том, что мы являемся фолловером
 		//
 		if (from_role != _self->m_role)
@@ -4766,7 +4761,8 @@ raft_watch (va_list _ap)
 			{
 				if (self->m_mode == SHARD_MODE_POR)
 				{
-					say_debug ("%s: done with r = %d", __func__, r);
+					say_debug ("%s: done with r:%d, ev_now:%0.3f deadline:%0.3f",
+							   __func__, r, ev_now (), self->m_deadline);
 					break;
 				}
 				continue;
