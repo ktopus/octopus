@@ -74,6 +74,11 @@ static const char* const g_raft_stat_ops[] =
 enum raft_msg_code ENUM_INITIALIZER(RAFT_CODE);
 
 /**
+ * @brief Флаг передачи ожидания перехода к процедуре перевыборов
+ */
+#define RAFT_FLAGS_ADD_DEADLINE (1 << FIBER_FLAGS_UNUSED)
+
+/**
  * @brief Текущая внутренняя версия протокола
  *
  * Используется для контроля, что инстансы разговаривают на одном языке.
@@ -2022,9 +2027,10 @@ raft_watch_stop (Raft* _self)
 	assert (_self);
 
 	//
-	// Если ведётся наблюдение за лидером
+	// Если ведётся наблюдение за лидером и не установлен флаг запрета
+	// остановки нити
 	//
-	if (_self->m_watch)
+	if (_self->m_watch && ((fiber_flags (_self->m_watch)&FIBER_FLAGS_NOCANCEL) == 0))
 	{
 		//
 		// Сначала прерываем нити сохранения данных в лог. Если нить слежения
@@ -2450,18 +2456,23 @@ raft_as_follower (Raft* _self, u64 _term, int _restart)
 		}
 
 		//
-		// Останавливаем нить слежения за лидером если это явно задано
-		// или шард не находится в режиме RAFT
+		// Останавливаем нить слежения за лидером если это явно задано или
+		// шард находится в режиме POR (можно ли остановить нить в случае
+		// принудительного запуска режима перевыборов проверяется в функции
+		// raft_watch_stop)
 		//
 		if (((_restart&RAFT_RESTART_WATCH) == 0) || (_self->m_mode != SHARD_MODE_RAFT))
 			raft_watch_stop (_self);
 
 		//
-		// Запускаем нить слежения за лидером, если это задано, шард
-		// находится в режиме RAFT и нить ещё не запущена
+		// Запускаем нить слежения за лидером, если это задано и шард
+		// находится в режиме RAFT
 		//
-		if (((_restart&RAFT_RESTART_WATCH) != 0) && !_self->m_watch && (_self->m_mode == SHARD_MODE_RAFT))
-			fiber_create ("raft/watch", raft_watch, _self);
+		if (((_restart&RAFT_RESTART_WATCH) != 0) && (_self->m_mode == SHARD_MODE_RAFT))
+		{
+			if (!_self->m_watch)
+				fiber_create ("raft/watch", raft_watch, _self);
+		}
 
 		//
 		// Переустанавливаем соединения с фолловерами в соответствии с новой
@@ -4641,11 +4652,6 @@ raft_check_log (Raft* _self)
 }
 
 /**
- * @brief Флаг передачи ожидания перехода к процедуре перевыборов
- */
-#define RAFT_FLAGS_ADD_DEADLINE (1 << FIBER_FLAGS_UNUSED)
-
-/**
  * @brief Отдельная нить, реализующая наблюдение за активностью лидера и
  *        организующая перевыборы в случае её длительного отсутствия
  *
@@ -4747,8 +4753,20 @@ raft_watch (va_list _ap)
 				deadline += ev_now ();
 				if (deadline < self->m_deadline)
 					self->m_deadline = deadline;
+
+				//
+				// Блокируем завершение нити, чтобы при принудительном запуске
+				// перевыборов нить не останавливалась до тех пор, пока перевыборы
+				// не состояться
+				//
+				fiber_flags_add (fiber, FIBER_FLAGS_NOCANCEL);
 				continue;
 			}
+
+			//
+			// Удяляем флаг блокировки прерывания нити
+			//
+			fiber_flags_remove (fiber, FIBER_FLAGS_NOCANCEL);
 
 			//
 			// Если нить была прервана или по завершении заданного периода

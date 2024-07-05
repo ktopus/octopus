@@ -199,6 +199,7 @@ void
 fiber_cancel (struct Fiber* _f)
 {
 	assert (_f && !fiber_is_cancelled (_f));
+	assert ((fiber_flags (_f)&FIBER_FLAGS_NOCANCEL) == 0);
 
 	//
 	// Устанавливаем признак завершения нити

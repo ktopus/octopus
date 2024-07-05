@@ -64,10 +64,19 @@ extern struct Fiber* sched;
 #define FIBER_FLAGS_IS_CANCELLED (1 << 0)
 
 /**
+ * @brief Установлено запрещение прерывания нити
+ *
+ * Данный запрет должен анализироваться теми, кто собирается прерывать
+ * нить. На уровне кода управления нитями проверяется, что данный флаг
+ * не установлен.
+ */
+#define FIBER_FLAGS_NOCANCEL (1 << 1)
+
+/**
  * @brief Если данный флаг установлен, то для нити был передан дополнительный
  *        параметр
  */
-#define FIBER_FLAGS_VALUE (1 << 1)
+#define FIBER_FLAGS_VALUE (1 << 2)
 
 /**
  * @brief Нить находится на ожидании разблокировки, прервать нельзя
@@ -82,7 +91,7 @@ extern struct Fiber* sched;
  * блокировки данные флаги можно проанализировать и получить соответсвующее
  * значение.
  */
-#define FIBER_FLAGS_WAIT_RWLOCK (1 << 2)
+#define FIBER_FLAGS_WAIT_RWLOCK (1 << 3)
 
 /**
  * @brief Нить находится на ожидании ввода/вывода
@@ -93,7 +102,7 @@ extern struct Fiber* sched;
  * и получить значение. Прерывание нити при передаче значения выполняться не
  * будет.
  */
-#define FIBER_FLAGS_WAIT_IO (1 << 3)
+#define FIBER_FLAGS_WAIT_IO (1 << 4)
 
 /**
  * @brief Нить находится на ожидании истечения периода времени
@@ -103,7 +112,7 @@ extern struct Fiber* sched;
  * значения можно по результату, возвращённому функцией ожидания fiber_sleep/
  * fiber_idle и анализу флагов.
  */
-#define FIBER_FLAGS_WAIT_TIMEOUT (1 << 4)
+#define FIBER_FLAGS_WAIT_TIMEOUT (1 << 5)
 
 /**
  * @brief Все предопределённые флаги
@@ -126,7 +135,7 @@ extern struct Fiber* sched;
  * для передачи признака того, что переданное с помощью fiber_setv значение
  * является таймаутом типа ev_tstamp.
  */
-#define FIBER_FLAGS_UNUSED (5)
+#define FIBER_FLAGS_UNUSED (6)
 
 /**
  * @brief Для реализации протокола Waiter для Fiber определены дополнительные
