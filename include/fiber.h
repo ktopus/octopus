@@ -119,6 +119,7 @@ extern struct Fiber* sched;
  */
 #define FIBER_FLAGS_SYSALL \
 	(FIBER_FLAGS_IS_CANCELLED | \
+	 FIBER_FLAGS_NOCANCEL     | \
 	 FIBER_FLAGS_VALUE        | \
 	 FIBER_FLAGS_WAIT_RWLOCK  | \
 	 FIBER_FLAGS_WAIT_IO      | \
