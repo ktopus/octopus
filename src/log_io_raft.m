@@ -6573,7 +6573,7 @@ recover_row:(const struct row_v14*)_row source:(id<WLogReaderState>)_source
 		// Обновляем время прихода записей от лидера, но только если не
 		// запущен режим принудительных перевыборов
 		//
-		if (!m_watch || (fiber_flags (m_watch)&FIBER_FLAGS_NOCANCEL == 0))
+		if (!m_watch || ((fiber_flags (m_watch)&FIBER_FLAGS_NOCANCEL) == 0))
 			raft_deadline_update (self);
 
 		[self release];
