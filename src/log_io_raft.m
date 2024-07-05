@@ -4757,14 +4757,16 @@ raft_watch (va_list _ap)
 			// проверку завершения работы нити или ожидание (для режима POR
 			// завершаем работу нити)
 			//
-			if ((r < 0) || ((r == 0) && (ev_now () < self->m_deadline)))
+			if ((r < 0) || (ev_now () < self->m_deadline))
 			{
-				if (self->m_mode == SHARD_MODE_POR)
+				if (self->m_mode != SHARD_MODE_RAFT)
 				{
-					say_debug ("%s: done with r:%d, ev_now:%0.3f deadline:%0.3f",
-							   __func__, r, ev_now (), self->m_deadline);
+					say_debug ("%s: shard:%"PRIu16" done with r:%d, ev_now:%0.3f"
+							   " deadline:%0.3f", __func__, self->m_id, r,
+							   ev_now (), self->m_deadline);
 					break;
 				}
+
 				continue;
 			}
 
@@ -6567,7 +6569,13 @@ recover_row:(const struct row_v14*)_row source:(id<WLogReaderState>)_source
 	{
 		//
 		// Обновляем время прихода записей от лидера, но только если не
-		// запущен режим принудительных перевыборов
+		// запущен режим принудительных перевыборов (чтобы не сбивать время
+		// перевыборов в режиме POR, когда могут ещё приходить записи от
+		// лидера, которые были записаны до запуска перевыборов на данном
+		// инстансе, но до того, как они были скачаны им. Задержка нужна
+		// для того, чтобы гарантировать, что все записи от лидера доедут
+		// до данного инстанса, чтобы после передачи лидерства предыдущий
+		// лидер шарда смог нормально качать данные с нового лидера)
 		//
 		if (!m_watch || ((fiber_flags (m_watch)&FIBER_FLAGS_NOCANCEL) == 0))
 			raft_deadline_update (self);
