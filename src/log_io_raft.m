@@ -4757,11 +4757,6 @@ raft_watch (va_list _ap)
 			}
 
 			//
-			// Удяляем флаг блокировки прерывания нити
-			//
-			fiber_flags_remove (fiber, FIBER_FLAGS_NOCANCEL);
-
-			//
 			// Если нить была прервана или по завершении заданного периода
 			// времени лидер подтвердил свои полномочия, то снова уходим на
 			// проверку завершения работы нити или ожидание (для режима POR
@@ -4805,6 +4800,12 @@ raft_watch (va_list _ap)
 			wunlock (rcvr_lock (self->m_id));
 			break;
 		}
+
+		//
+		// Удяляем флаг блокировки прерывания нити только после перехода к
+		// реальным перевыборам
+		//
+		fiber_flags_remove (fiber, FIBER_FLAGS_NOCANCEL);
 
 		//
 		// Проверяем размер лога (заодно здесь он может быть сокращён и почищен
@@ -6310,11 +6311,6 @@ free
 	return [super free];
 }
 
-//
-// FIXME: минимизировать количество assert, так как в принципе загрузка
-//        может идти откуда угодно и сюда придти всё, что не отфильтровалось
-//        на вышележащем уровне
-//
 -(const struct row_v14*)
 recover_row:(const struct row_v14*)_row source:(id<WLogReaderState>)_source
 {
@@ -6573,7 +6569,13 @@ recover_row:(const struct row_v14*)_row source:(id<WLogReaderState>)_source
 	}
 	@finally
 	{
-		raft_deadline_update (self);
+		//
+		// Обновляем время прихода записей от лидера, но только если не
+		// запущен режим принудительных перевыборов
+		//
+		if (!m_watch || (fiber_flags (m_watch)&FIBER_FLAGS_NOCANCEL == 0))
+			raft_deadline_update (self);
+
 		[self release];
 		[_source release];
 	}
