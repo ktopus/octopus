@@ -1857,15 +1857,15 @@ rcvr_udp_notify_cb (struct iproto* _msg)
 static void
 rcvr_udp_check ()
 {
-	//
-	// Время рассылки UDP-сообщений
-	//
-	double udp_delay = cfg.nop_hb_delay/2;
-	if (udp_delay < 0.5)
-		udp_delay = 0.5;
-
 	for (;;)
 	{
+		//
+		// Время рассылки UDP-сообщений
+		//
+		double udp_delay = cfg.nop_hb_delay/2;
+		if (udp_delay < 0.5)
+			udp_delay = 0.5;
+
 		//
 		// Ждём удвоенный период времени рассылки UDP-сообщений о конфигурации
 		// шардов
@@ -2986,7 +2986,8 @@ rcvr_shard_alter_follower_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 
 			//
 			// Явно запускаем смену лидера с ожиданием в течении nop_submit_delay,
-			// чтобы инстанс успел полностью вычитать записи, сохранённые на лидере
+			// чтобы инстанс успел полностью вычитать записи, сохранённые на
+			// исходном лидере, если он ещё жив
 			//
 			[shard force_leader:cfg.nop_submit_delay];
 			break;
