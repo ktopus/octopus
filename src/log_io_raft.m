@@ -6567,6 +6567,16 @@ recover_row:(const struct row_v14*)_row source:(id<WLogReaderState>)_source
 	}
 	@finally
 	{
+		//
+		// Обновляем время получения данных от лидера в режиме RAFT, если не
+		// задано принудительные перевыборы. Нужно когда фолловер догоняет
+		// лидера в режиме RAFT для того, чтобы фолловер не перешёл к
+		// перевыборам, так как обновление времени через APPEND-запрос в
+		// этом случае не работает
+		//
+		if (m_watch && ((fiber_flags (m_watch)&FIBER_FLAGS_NOCANCEL) == 0))
+			raft_deadline_update (self);
+
 		[self release];
 		[_source release];
 	}
