@@ -5509,7 +5509,8 @@ raft_vote_cb (struct netmsg_head* _wbuf, struct iproto* _msg)
 				// Это нужно чтобы в процессе перевыборов не запускались перевыборы
 				// на проголосовавших за кого либо инстансах
 				//
-				raft_deadline_update (self);
+				if (self->m_watch && ((fiber_flags (self->m_watch)&FIBER_FLAGS_NOCANCEL) == 0))
+					raft_deadline_update (self);
 			}
 		}
 		//
@@ -5558,7 +5559,8 @@ raft_vote_cb (struct netmsg_head* _wbuf, struct iproto* _msg)
 					// Это нужно чтобы в процессе перевыборов не запускались перевыборы
 					// на проголосовавших за кого либо инстансах
 					//
-					raft_deadline_update (self);
+					if (self->m_watch && ((fiber_flags (self->m_watch)&FIBER_FLAGS_NOCANCEL) == 0))
+						raft_deadline_update (self);
 				}
 				//
 				// Иначе выводим в лог сообщение об ошибке и за кандидата не
@@ -5646,7 +5648,8 @@ raft_append_cb (struct netmsg_head* _wbuf, struct iproto* _msg)
 		//
 		// Отмечаем, что лидер подтвердил свои полномочия
 		//
-		raft_deadline_update (self);
+		if (self->m_watch && ((fiber_flags (self->m_watch)&FIBER_FLAGS_NOCANCEL) == 0))
+			raft_deadline_update (self);
 
 		//
 		// При смене выборного срока подстраиваемся под лидера, приславшего
@@ -6228,6 +6231,8 @@ stop
 	//
 	// Останавливаем нить слежения за лидером
 	//
+	if (m_watch)
+		fiber_flags_remove (m_watch, FIBER_FLAGS_NOCANCEL);
 	raft_watch_stop (self);
 
 	//
@@ -6989,7 +6994,8 @@ force_leader:(ev_tstamp)_delay
 		//
 		// Блокируем завершение нити, чтобы при принудительном запуске
 		// перевыборов нить не останавливалась до тех пор, пока перевыборы
-		// не состоятся
+		// не состоятся. Установкой этого флага отмечается, что запущены
+		// принудительные перевыборы
 		//
 		fiber_flags_add (m_watch, FIBER_FLAGS_NOCANCEL);
 
