@@ -459,7 +459,9 @@ box_dispach_lua (struct netmsg_head* _wbuf, struct iproto* _req)
 	}
 
 	//
-	// Пытаемся сохранить изменения, сделанные скриптом в журнале
+	// Пытаемся сохранить изменения, сделанные скриптом в журнале. В этой
+	// точке управление может быть передано другим нитям и могут быть запущены
+	// параллельные транзакции
 	//
 	if (fiber->txn && (box_submit (fiber->txn) == -1))
 		iproto_raise (ERR_CODE_UNKNOWN_ERROR, "unable write wal row");
