@@ -202,13 +202,13 @@ read_push_field(lua_State *L, struct tbuf *buf)
 
 static int box_entry_i = 0;
 void
-box_dispach_lua (struct netmsg_head* _wbuf, struct iproto* _request)
+box_dispach_lua (struct netmsg_head* _wbuf, struct iproto* _req)
 {
 	WITH_AUTORELEASE;
 
 	lua_State* L = fiber->L;
 
-	struct tbuf data = TBUF (_request->data, _request->data_len, fiber->pool);
+	struct tbuf data = TBUF (_req->data, _req->data_len, fiber->pool);
 
 	//
 	// Игнорируем флаги
@@ -218,11 +218,11 @@ box_dispach_lua (struct netmsg_head* _wbuf, struct iproto* _request)
 	//
 	// Длина имени Lua-процедуры
 	//
-	u32 flen  = read_varint32 (&data);
+	int flen = read_varint32 (&data);
 	//
 	// Имя Lua-процедуры
 	//
-	void* fname = read_bytes (&data, flen);
+	const char* fname = read_bytes (&data, flen);
 	//
 	// Число аргументов Lua-процедуры
 	//
@@ -242,7 +242,7 @@ box_dispach_lua (struct netmsg_head* _wbuf, struct iproto* _request)
 
 	lua_pushlstring (L, fname, flen);
 	lua_pushlightuserdata (L, _wbuf);
-	lua_pushlightuserdata (L, _request);
+	lua_pushlightuserdata (L, _req);
 
 	if (!lua_checkstack (L, nargs))
 		iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "too many args to exec_lua");
@@ -274,30 +274,73 @@ box_dispach_lua (struct netmsg_head* _wbuf, struct iproto* _request)
 	if (box_submit (fiber->txn) == -1)
 		iproto_raise (ERR_CODE_UNKNOWN_ERROR, "unable write wal row");
 
-	int newtop = lua_gettop(L);
-	if (newtop != top)
+	//
+	// После сохранения данных в журнале уже нельзя выбрасывать исключение
+	// и откатывать транзакцию. Поэтому при упаковке результата в буфер для
+	// передачи клиенту перехватываем исключение и выводим сообщение в лог
+	// и отправляем ошибку клиенту
+	//
+	// Перемещать формирование ответа клиенту до сохранения данных в журнале
+	// нельзя, так как при этом управление будет передано другим нитям и буфер
+	// будет отправлен клиенту вне зависимости от того, удалось ли сохранить
+	// данные в журнале или нет
+	//
+	@try
 	{
-		if ((newtop != (top + 3)) && (newtop != (top + 2)))
-			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "illegal return from wrapped function %s", fname);
-
-		struct netmsg_mark mark;
-		netmsg_getmark (_wbuf, &mark);
-
-		struct iproto_retcode* reply = iproto_reply(_wbuf, _request, lua_tointeger (L, top + 2));
-		if ((newtop == (top + 3)) && !lua_isnil (L, top + 3))
+		int newtop = lua_gettop(L);
+		if (newtop != top)
 		{
-			lua_remove (L, top + 2);
-			lua_pushlightuserdata (L, _wbuf);
+			if ((newtop != (top + 3)) && (newtop != (top + 2)))
+				iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "illegal return from "
+														   "wrapped function %.*s",
+								  flen, fname);
 
-			if (lua_pcall (L, 2, 0, top))
+			struct netmsg_mark mark;
+			netmsg_getmark (_wbuf, &mark);
+
+			struct iproto_retcode* reply = iproto_reply(_wbuf, _req, lua_tointeger (L, top + 2));
+			if ((newtop == (top + 3)) && !lua_isnil (L, top + 3))
 			{
-				netmsg_rewind (_wbuf, &mark);
+				lua_remove (L, top + 2);
+				lua_pushlightuserdata (L, _wbuf);
 
-				iproto_raise (ERR_CODE_ILLEGAL_PARAMS, lua_tostring (L, -1));
+				if (lua_pcall (L, 2, 0, top))
+				{
+					netmsg_rewind (_wbuf, &mark);
+
+					iproto_raise (ERR_CODE_ILLEGAL_PARAMS, lua_tostring (L, -1));
+				}
 			}
-		}
 
-		iproto_reply_fixup (_wbuf, reply);
+			iproto_reply_fixup (_wbuf, reply);
+		}
+	}
+	//
+	// После выброса исключения неудачный ответ уже выброшен из буфера,
+	// поэтому пишем в качестве ответа сообщение об ошибке, но при этом
+	// транзакцию не откатываем, так как результат уже записан в журнал
+	// и всё, что мы можем - это подтвердить транзакцию
+	//
+	@catch (IProtoError* e)
+	{
+		say_error ("%s: can't pack result of lua script %.*s into buffer "
+				   "with error[%d]:%s", __func__, flen, fname, [e code],
+				   [e reason]);
+		iproto_error (_wbuf, _req, [e code], [e reason]);
+		[e release];
+	}
+	@catch (Error* e)
+	{
+		say_error ("%s: can't pack result of lua script %.*s into buffer "
+				   "with error:%s", __func__, flen, fname, [e reason]);
+		iproto_error (_wbuf, _req, ERR_CODE_UNKNOWN_ERROR, [e reason]);
+		[e release];
+	}
+	@catch (id)
+	{
+		say_error ("%s: can't pack result of lua script %.*s into buffer "
+				   "with unknown error", __func__, flen, fname);
+		iproto_error (_wbuf, _req, ERR_CODE_UNKNOWN_ERROR, "unknown error");
 	}
 }
 
