@@ -36,5 +36,5 @@ List of pids
 
 Errors in octopus.log
 =====================
----/iproto[primary]/worker mod/box/src-lua/moonbox.m:566 E> box_dispach_lua: can't pack result of lua script user_proc.wrong_result into buffer with error[514]:mod/box/src-lua/box.lua:393: unexpected type of result: table
+---/iproto[primary]/worker mod/box/src-lua/moonbox.m:566 E> box_dispach_lua: can't pack result of lua script 'user_proc.wrong_result' into buffer with error[514]:mod/box/src-lua/box.lua:393: unexpected type of result: table
 
