@@ -28,6 +28,6 @@ void luaT_openbox (struct lua_State* _L);
  *
  * Подробности смотри в box.lua.
  */
-void box_dispach_lua (struct netmsg_head* _wbuf, struct iproto* _request);
+void box_dispach_lua (struct netmsg_head* _wbuf, struct iproto* _req);
 
 #endif
