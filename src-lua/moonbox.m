@@ -292,7 +292,7 @@ box_dispach_lua (struct netmsg_head* _wbuf, struct iproto* _req)
 		{
 			if ((newtop != (top + 3)) && (newtop != (top + 2)))
 				iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "illegal return from "
-														   "wrapped function %.*s",
+														   "wrapped function '%.*s'",
 								  flen, fname);
 
 			struct netmsg_mark mark;
@@ -323,7 +323,7 @@ box_dispach_lua (struct netmsg_head* _wbuf, struct iproto* _req)
 	//
 	@catch (IProtoError* e)
 	{
-		say_error ("%s: can't pack result of lua script %.*s into buffer "
+		say_error ("%s: can't pack result of lua script '%.*s' into buffer "
 				   "with error[%d]:%s", __func__, flen, fname, [e code],
 				   [e reason]);
 		iproto_error (_wbuf, _req, [e code], [e reason]);
@@ -331,14 +331,14 @@ box_dispach_lua (struct netmsg_head* _wbuf, struct iproto* _req)
 	}
 	@catch (Error* e)
 	{
-		say_error ("%s: can't pack result of lua script %.*s into buffer "
+		say_error ("%s: can't pack result of lua script '%.*s' into buffer "
 				   "with error:%s", __func__, flen, fname, [e reason]);
 		iproto_error (_wbuf, _req, ERR_CODE_UNKNOWN_ERROR, [e reason]);
 		[e release];
 	}
 	@catch (id)
 	{
-		say_error ("%s: can't pack result of lua script %.*s into buffer "
+		say_error ("%s: can't pack result of lua script '%.*s' into buffer "
 				   "with unknown error", __func__, flen, fname);
 		iproto_error (_wbuf, _req, ERR_CODE_UNKNOWN_ERROR, "unknown error");
 	}
