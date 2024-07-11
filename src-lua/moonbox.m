@@ -206,8 +206,6 @@ box_dispach_lua (struct netmsg_head* _wbuf, struct iproto* _req)
 {
 	WITH_AUTORELEASE;
 
-	lua_State* L = fiber->L;
-
 	struct tbuf data = TBUF (_req->data, _req->data_len, fiber->pool);
 
 	//
@@ -216,131 +214,232 @@ box_dispach_lua (struct netmsg_head* _wbuf, struct iproto* _req)
 	(void)read_u32 (&data);
 
 	//
-	// Длина имени Lua-процедуры
+	// Длина имени lua-скрипта
 	//
 	int flen = read_varint32 (&data);
 	//
-	// Имя Lua-процедуры
+	// Имя lua-скрипта
 	//
 	const char* fname = read_bytes (&data, flen);
 	//
-	// Число аргументов Lua-процедуры
+	// Число аргументов lua-процедуры
 	//
 	u32 nargs = read_u32 (&data);
 
-	luaO_pushtraceback (L);
-	int __attribute__((cleanup(restore_top))) top = lua_gettop (L);
-
-	if (box_entry_i == 0)
-	{
-		lua_getglobal (L, "box");
-		lua_getfield (L, -1, "entry");
-		lua_remove (L, -2);
-		box_entry_i = luaL_ref (L, LUA_REGISTRYINDEX);
-	}
-	lua_rawgeti (L, LUA_REGISTRYINDEX, box_entry_i);
-
-	lua_pushlstring (L, fname, flen);
-	lua_pushlightuserdata (L, _wbuf);
-	lua_pushlightuserdata (L, _req);
-
-	if (!lua_checkstack (L, nargs))
-		iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "too many args to exec_lua");
-
-	for (int i = 0; i < nargs; ++i)
-		read_push_field (L, &data);
+	//
+	// Инициализируем временный буфер, который будет использоваться для
+	// формирования результата работы lua-скрипта с тем же контекстом
+	// памяти, что и буфер, в который затем будет перенесено содержание
+	// временного буфера для отправки клиенту
+	//
+	// Отдельный буфер нужен, чтобы можно было сформировать результат не
+	// трогая буфер для отправки ответов клиенту. Это позволяет сначала
+	// выполнить lua-скрипт и сформировать ответ клиенту, а уже потом
+	// попытаться сохранить запись в журнале. При сбое lua-скрипта или
+	// записи в журнал буфер будет выброшен и клиенту будет отправлено
+	// сообщение об ошибке с использованием общего механизма исключений
+	//
+	struct netmsg_head wbuf;
+	netmsg_head_init (&wbuf, _wbuf->ctx);
 
 	//
-	// FIXME: switch to native exceptions ?
-	//
-	if (lua_pcall (L, 3 + nargs, LUA_MULTRET, top))
-	{
-		const char* reason = lua_tostring (L, -1);
-		int code = ERR_CODE_ILLEGAL_PARAMS;
-
-		if (strncmp (reason, "code:", 5) == 0)
-		{
-			char* r = strchr (reason, 'r');
-			if (r && strncmp (r, "reason:", 7) == 0)
-			{
-				code = atoi (reason + 5);
-				reason = r + 7;
-			}
-		}
-
-		iproto_raise (code, reason);
-	}
-
-	if (box_submit (fiber->txn) == -1)
-		iproto_raise (ERR_CODE_UNKNOWN_ERROR, "unable write wal row");
-
-	//
-	// После сохранения данных в журнале уже нельзя выбрасывать исключение
-	// и откатывать транзакцию. Поэтому при упаковке результата в буфер для
-	// передачи клиенту перехватываем исключение, выводим сообщение в лог
-	// и отправляем ошибку клиенту
-	//
-	// Перемещать формирование ответа клиенту до сохранения данных в журнале
-	// нельзя, так как при этом управление будет передано другим нитям и буфер
-	// будет отправлен клиенту вне зависимости от того, удалось ли сохранить
-	// данные в журнале или нет
+	// Весь код выполняем в блоке try, чтобы корректно очистить wbuf при
+	// выбросе исключения
 	//
 	@try
 	{
-		int newtop = lua_gettop(L);
-		if (newtop != top)
+		//
+		// Виртуальная машина lua, связанная с данной нитью
+		//
+		lua_State* L = fiber->L;
+		luaO_pushtraceback (L);
+		//
+		// Запоминаем текущее положение стека виртуальной lua-машины
+		//
+		// С помощью специального атрибута устанавливаем функцию восстановления
+		// стека виртуальной LUA-машины в запомненное значение при любом выходе
+		// из функции
+		//
+		int __attribute__((cleanup(restore_top))) top = lua_gettop (L);
+
+		//
+		// При первом вызове кэшируем идентификатор функции-обёртки для запуска
+		// lua-скриптов
+		//
+		if (box_entry_i == 0)
 		{
-			if ((newtop != (top + 3)) && (newtop != (top + 2)))
-				iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "illegal return from "
-														   "wrapped function '%.*s'",
-								  flen, fname);
+			lua_getglobal (L, "box");
+			lua_getfield (L, -1, "entry");
+			lua_remove (L, -2);
 
-			struct netmsg_mark mark;
-			netmsg_getmark (_wbuf, &mark);
+			box_entry_i = luaL_ref (L, LUA_REGISTRYINDEX);
+		}
 
-			struct iproto_retcode* reply = iproto_reply(_wbuf, _req, lua_tointeger (L, top + 2));
-			if ((newtop == (top + 3)) && !lua_isnil (L, top + 3))
+		//
+		// Настраиваем вызов функции запуска lua-скриптов с передачей ей в
+		// качестве параметров имени запускаемого lua-скрипта и параметров
+		// запроса и временного буфера для формирования ответа/результата
+		//
+		lua_rawgeti (L, LUA_REGISTRYINDEX, box_entry_i);
+		lua_pushlstring (L, fname, flen);
+		lua_pushlightuserdata (L, &wbuf);
+		lua_pushlightuserdata (L, _req);
+
+		//
+		// Проверяем возможность размещения на стеке переданного в запросе
+		// числа аргументов lua-скрипта
+		//
+		if (!lua_checkstack (L, nargs))
+			iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "too many args to exec_lua");
+		//
+		// Размещаем аргументы lua-скрипта на стеке виртуальной машины
+		//
+		for (int i = 0; i < nargs; ++i)
+			read_push_field (L, &data);
+
+		//
+		// Запускаем lua-скрипт через обёртку box.entry. При ошибке на стеке
+		// будет размещено её текстовое описание
+		//
+		// FIXME: switch to native exceptions?
+		//
+		if (lua_pcall (L, 3 + nargs, LUA_MULTRET, top))
+		{
+			//
+			// Если описание ошибки не содержит кода, то по умолчанию используем
+			// код неверных параметров
+			//
+			int code = ERR_CODE_ILLEGAL_PARAMS;
+
+			//
+			// Извлекаем со стека описание ошибки
+			//
+			const char* reason = lua_tostring (L, -1);
+
+			//
+			// Если описание ошибки содержит её код и описание, то извлекаем их
+			// из строки
+			//
+			if (strncmp (reason, "code:", 5) == 0)
 			{
-				lua_remove (L, top + 2);
-				lua_pushlightuserdata (L, _wbuf);
-
-				if (lua_pcall (L, 2, 0, top))
+				char* r = strchr (reason, 'r');
+				if (r && strncmp (r, "reason:", 7) == 0)
 				{
-					netmsg_rewind (_wbuf, &mark);
-
-					iproto_raise (ERR_CODE_ILLEGAL_PARAMS, lua_tostring (L, -1));
+					code = atoi (reason + 5);
+					reason = r + 7;
 				}
 			}
 
-			iproto_reply_fixup (_wbuf, reply);
+			//
+			// Преобразуем ошибку в исключение
+			//
+			iproto_raise (code, reason);
 		}
+
+		//
+		// Новое положение стека
+		//
+		int newtop = lua_gettop (L);
+		//
+		// Если положение стека изменилось, значит были возвращены какие-то
+		// данные, которые надо передать клиенту иначе ответ уже полностью
+		// сформирован во временном буфере и больше ничего делать не надо
+		//
+		if (newtop != top)
+		{
+			//
+			// Из lua-скрипта можно вернуть либо три параметра (имя функции
+			// упаковки результата в выходной буфер (1), код ответа (2) и
+			// собственно результат (3)), либо два параметра (имя функции
+			// упаковки результата в выходной буфер (1), код ответа (2) и
+			// пустой результат). Во втором случае ничего делать не надо
+			// кроме формирования заголовка ответа с соответствующим кодом
+			//
+			if ((newtop != (top + 3)) && (newtop != (top + 2)))
+				iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "illegal return from "
+														   "wrapped lua script '%.*s'",
+								  flen, fname);
+
+			//
+			// Формируем во временном буфере ответ клиенту с кодом ответа,
+			// который вернул lua-скрипт
+			//
+			struct iproto_retcode* reply = iproto_reply (&wbuf, _req, lua_tointeger (L, top + 2));
+			//
+			// Если в качестве результата была возвращена функция упаковки
+			// результата в буфер и результаты вызова lua-скрипта (иначе
+			// результаты не нужны, достаточно кода ответа)
+			//
+			if ((newtop == (top + 3)) && !lua_isnil (L, top + 3))
+			{
+				//
+				// Удаляем со стека код ответа, он уже использован, а функция
+				// упаковки результата в буфер ожидает только самого результата
+				// как первого параметра и второго --- указателя на буфер, в
+				// который нужно упаковать результат
+				//
+				lua_remove (L, top + 2);
+				//
+				// Добавляем на стек указатель на временный буфер для упаковки
+				// результата
+				//
+				lua_pushlightuserdata (L, &wbuf);
+
+				//
+				// Вызываем функцию упаковки результата в буфер. При ошибке
+				// выбрасываем исключение с описанием ошибки, которое сохранёно
+				// на стеке
+				//
+				if (lua_pcall (L, 2, 0, top))
+					iproto_raise (ERR_CODE_ILLEGAL_PARAMS, lua_tostring (L, -1));
+			}
+
+			//
+			// Пересчитываем параметры ответа
+			//
+			iproto_reply_fixup (&wbuf, reply);
+		}
+
+		//
+		// Пытаемся сохранить изменения, сделанные lua-скриптом в журнале. В
+		// этой точке управление может быть передано другим нитям и могут быть
+		// запущены параллельные транзакции
+		//
+		if (fiber->txn && (box_submit (fiber->txn) == -1))
+			iproto_raise (ERR_CODE_UNKNOWN_ERROR, "unable write wal row");
+
+		//
+		// Всё ок, переносим данные из временного буфера в буфер для отправки
+		// клиенту. Данная процедура именно переносит данные, поэтому чистить
+		// wbuf после этого нет необходимости, но для "красоты" вызываем
+		// функцию очистки
+		//
+		// В данной точке уже не будет выброшено никаких исключений, так как
+		// при переносе данных из буфера в буфер просто меняются указатели
+		//
+		netmsg_concat (_wbuf, &wbuf);
+		netmsg_head_dealloc (&wbuf);
 	}
-	//
-	// После выброса исключения неудачный ответ уже выброшен из буфера,
-	// поэтому пишем в качестве ответа сообщение об ошибке, но при этом
-	// транзакцию не откатываем, так как результат уже записан в журнал
-	// и всё, что мы можем - это подтвердить транзакцию
-	//
 	@catch (IProtoError* e)
 	{
-		say_error ("%s: can't pack result of lua script '%.*s' into buffer "
-				   "with error[%d]:%s", __func__, flen, fname, [e code],
-				   [e reason]);
-		iproto_error (_wbuf, _req, [e code], [e reason]);
-		[e release];
+		netmsg_head_dealloc (&wbuf);
+		say_error ("%s: lua script '%.*s' error[%d]:%s", __func__,
+				   flen, fname, [e code], [e reason]);
+		@throw;
 	}
 	@catch (Error* e)
 	{
-		say_error ("%s: can't pack result of lua script '%.*s' into buffer "
-				   "with error:%s", __func__, flen, fname, [e reason]);
-		iproto_error (_wbuf, _req, ERR_CODE_UNKNOWN_ERROR, [e reason]);
-		[e release];
+		netmsg_head_dealloc (&wbuf);
+		say_error ("%s: lua script '%.*s' error:%s", __func__,
+				   flen, fname, [e reason]);
+		@throw;
 	}
-	@catch (id)
+	@catch (...)
 	{
-		say_error ("%s: can't pack result of lua script '%.*s' into buffer "
-				   "with unknown error", __func__, flen, fname);
-		iproto_error (_wbuf, _req, ERR_CODE_UNKNOWN_ERROR, "unknown error");
+		netmsg_head_dealloc (&wbuf);
+		say_error ("%s: lua script '%.*s' unknown error", __func__,
+				   flen, fname);
+		@throw;
 	}
 }
 
