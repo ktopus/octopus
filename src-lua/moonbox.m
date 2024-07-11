@@ -222,7 +222,7 @@ box_dispach_lua (struct netmsg_head* _wbuf, struct iproto* _req)
 	//
 	const char* fname = read_bytes (&data, flen);
 	//
-	// Число аргументов lua-процедуры
+	// Число аргументов lua-скрипта
 	//
 	u32 nargs = read_u32 (&data);
 
