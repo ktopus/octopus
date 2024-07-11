@@ -72,7 +72,8 @@ List of pids
 
 Errors in octopus.log
 =====================
-
+---/iproto[primary]/worker mod/box/src-lua/moonbox.m:571 E> box_dispach_lua: lua script 'user_proc.update' error[1025]:TXN is readonly
+---/iproto[primary]/worker mod/box/src-lua/moonbox.m:571 E> box_dispach_lua: lua script 'user_proc.error' error[514]:box_init.lua:31: fooo
 
 grep "drop first tuple" in octopus.log
 ===============================
@@ -96,5 +97,5 @@ List of pids
 
 Errors in octopus.log
 =====================
-
+---/iproto[primary]/worker mod/box/src-lua/moonbox.m:571 E> box_dispach_lua: lua script 'user_proc.error' error[514]:box_init.lua:31: fooo
 

@@ -14,7 +14,7 @@ stack traceback:
 	mod/box/src-lua/box.lua:378: in function 'append_value'
 	mod/box/src-lua/box.lua:393: in function <mod/box/src-lua/box.lua:382>'}
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-! Не смотря на ошибку изменения, сделанные скиптом, должны сохраниться !
+! Ощибка упаковки данных, сделанные изменения не должны быть сохранены !
 ! в журнале                                                            !
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 HEADER BEGIN (lsn:1)
@@ -22,7 +22,6 @@ HEADER END
 
 lsn:2 shard:0 scn:1 ssn:1 prev_term:UN term:UN tag:xlog/shard_create ver:1 type:0 mode:POR scn:1 prev_term:UN term:1 sterm:1 run_crc:0x00000000 peers_crc:0x00000000 module:Box peers:['p01']
 lsn:3 shard:0 scn:2 ssn:2 prev_term:1 term:1 tag:xlog/usr240 CREATE_OBJECT_SPACE n:0 flags:00000003 cardinalty:-1 PK: i:0 min_tuple_cardinality:0 cardinality:1 type:HASH unique:1 notnull:0 field0:{index:0 type:STRING sort:ASC}
-lsn:4 shard:0 scn:3 ssn:3 prev_term:1 term:1 tag:xlog/usr13 INSERT n:0 flags:00000002 <"foo", "bar">
 List of snaps
 =============
 00000000000000000001.snap
@@ -36,5 +35,5 @@ List of pids
 
 Errors in octopus.log
 =====================
----/iproto[primary]/worker mod/box/src-lua/moonbox.m:566 E> box_dispach_lua: can't pack result of lua script 'user_proc.wrong_result' into buffer with error[514]:mod/box/src-lua/box.lua:393: unexpected type of result: table
+---/iproto[primary]/worker mod/box/src-lua/moonbox.m:571 E> box_dispach_lua: lua script 'user_proc.wrong_result' error[514]:mod/box/src-lua/box.lua:393: unexpected type of result: table
 
