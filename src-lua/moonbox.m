@@ -216,7 +216,7 @@ box_dispach_lua (struct netmsg_head* _wbuf, struct iproto* _req)
 	//
 	// Длина имени lua-скрипта
 	//
-	int flen = read_varint32 (&data);
+	u32 flen = read_varint32 (&data);
 	//
 	// Имя lua-скрипта
 	//
@@ -356,9 +356,10 @@ box_dispach_lua (struct netmsg_head* _wbuf, struct iproto* _req)
 			// кроме формирования заголовка ответа с соответствующим кодом
 			//
 			if ((newtop != (top + 3)) && (newtop != (top + 2)))
-				iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "illegal return from "
-														   "wrapped lua script '%.*s'",
-								  flen, fname);
+				iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS,
+                                                "illegal return from wrapped lua script '%.*s'",
+                                                flen,
+                                                fname);
 
 			//
 			// Формируем во временном буфере ответ клиенту с кодом ответа,
