@@ -391,7 +391,7 @@ handshake (int _fd, id<WLogReader> _reader, const struct iproto* _req)
 		[e release];
 		return false;
 	}
-	@catch (id)
+	@catch (...)
 	{
 		static const char unknown[] = "unknown error";
 		if (send_reply (_fd, ERR_CODE_UNKNOWN_ERROR, _req->shard_id_full, sizeof (unknown), unknown) <= 0)
