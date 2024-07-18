@@ -208,7 +208,7 @@ create_index_fill_fb (va_list _ap)
 		box_meta_rollback (txn);
 		return;
 	}
-	@catch (id)
+	@catch (...)
 	{
 		//
 		// FIXME: здесь надо где-то запомнить результат выполнения транзакции,
@@ -241,7 +241,7 @@ create_index_fill_fb (va_list _ap)
 	{
 		panic_exc_fmt (e, "can't handle exception after WAL write: %s", e->reason);
 	}
-	@catch (id)
+	@catch (...)
 	{
 		panic ("can't handle unknown exception after WAL write");
 	}
@@ -1047,7 +1047,7 @@ box_meta_cb (struct netmsg_head* _wbuf, struct iproto* _request)
 			iproto_raise (ERR_CODE_UNKNOWN_ERROR, "unable write wal row");
 		}
 	}
-	@catch (id)
+	@catch (...)
 	{
 		//
 		// В случае ошибок на этапе подготовки выполнения мета-команды
@@ -1079,7 +1079,7 @@ box_meta_cb (struct netmsg_head* _wbuf, struct iproto* _request)
 	{
 		panic_exc_fmt (e, "can't handle exception after WAL write: %s", e->reason);
 	}
-	@catch (id)
+	@catch (...)
 	{
 		panic ("can't handle unknown exception after WAL write");
 	}
@@ -1182,7 +1182,7 @@ box_meta_truncate0 (u16 _sid, int _n)
 		//
 		return -8;
 	}
-	@catch (id)
+	@catch (...)
 	{
 		//
 		// Выводим ошибку в лог
@@ -1214,7 +1214,7 @@ box_meta_truncate0 (u16 _sid, int _n)
 	{
 		panic_exc_fmt (e, "can't handle exception after WAL write: %s", e->reason);
 	}
-	@catch (id)
+	@catch (...)
 	{
 		panic ("can't handle unknown exception after WAL write");
 	}

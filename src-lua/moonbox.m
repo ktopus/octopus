@@ -326,7 +326,7 @@ read_push_field (lua_State* _L, struct tbuf* _buf)
 		//
 		lua_pushlstring (_L, read_bytes (_buf, data_len), data_len);
 	}
-	@catch (id)
+	@catch (...)
 	{
 		//
 		// Возвращаем буфер в начальное состояние

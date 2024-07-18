@@ -132,7 +132,7 @@ phi_insert (struct box_op* _bop, Index<BasicIndex>* _index, struct tnt_object* _
 		{
 			[_index replace:(struct tnt_object*)phi];
 		}
-		@catch (id)
+		@catch (...)
 		{
 			phi_cell_free (cell);
 			phi_free (phi);
@@ -2151,7 +2151,7 @@ box_commit (struct box_txn* _txn)
 	{
 		panic_exc_fmt (e, "can't handle exception at commit time: %s", e->reason);
 	}
-	@catch (id)
+	@catch (...)
 	{
 		panic ("can't handle unknown exception at commit time");
 	}
@@ -2248,7 +2248,7 @@ box_rollback (struct box_txn* _txn)
 	{
 		panic_exc_fmt (e, "can't handle exception at rollback time: %s", e->reason);
 	}
-	@catch (id)
+	@catch (...)
 	{
 		panic ("can't handle unknown exception at rollback time");
 	}
@@ -2856,7 +2856,7 @@ box_select_cb (struct netmsg_head* _wbuf, struct iproto* _request)
 			box_stat_aggregate     (box, SELECT_TIME, dtime);
 		}
 	}
-	@catch (id)
+	@catch (...)
 	{
 		//
 		// Общее количество ошибок для таблицы

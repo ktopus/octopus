@@ -592,7 +592,7 @@ build_secondary (struct object_space* _osp)
 						{
 							panic ("%s: can't load data with error %s", __func__, [e reason]);
 						}
-						@catch (id)
+						@catch (...)
 						{
 							panic ("%s: can't load data with unknown error", __func__);
 						}
@@ -874,7 +874,7 @@ snap_insert_row (struct object_space* _osp, size_t _cardinality, const void* _da
 		//
 		bytes_usage (_osp, obj, +1);
 	}
-	@catch (id)
+	@catch (...)
 	{
 		tuple_free (obj);
 		@throw;
@@ -1119,7 +1119,7 @@ apply:(u16)_tag len:(u32)_len data:(const void*)_data source:(u8)_source
 			if ([self opstate] == 0)
 				box_meta_commit (&mtxn);
 		}
-		@catch (id)
+		@catch (...)
 		{
 			box_meta_rollback (&mtxn);
 			@throw;
@@ -1206,7 +1206,7 @@ apply:(u16)_tag len:(u32)_len data:(const void*)_data source:(u8)_source
 				//
 				box_commit (&txn);
 			}
-			@catch (id)
+			@catch (...)
 			{
 				//
 				// В случае ошибки откатываем операцию
@@ -1545,7 +1545,7 @@ snapshot:(XLog*)_snap ssn:(u64)_ssn
 		[e release];
 		return 0;
 	}
-	@catch (id)
+	@catch (...)
 	{
 		say_error ("%s: unknown", __func__);
 		return 0;
