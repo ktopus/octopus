@@ -1971,7 +1971,7 @@ rcvr_nop_hb_write (u16 _sid)
 	{
 		panic ("%s: unexpected exception: %s", __func__, [e reason]);
 	}
-	@catch (id)
+	@catch (...)
 	{
 		panic ("%s: unexpected exception: %s", __func__, "unknown");
 	}

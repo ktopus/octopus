@@ -275,7 +275,7 @@ notify_hadler (void* _buf, ssize_t _len, void* _revents _unused_)
 				say_error ("%s: reason: '%s'", __func__, [e reason]);
 				[e release];
 			}
-			@catch (id)
+			@catch (...)
 			{
 				say_error ("%s: reason: '%s'", __func__, "unknown error");
 			}
@@ -297,7 +297,7 @@ notify_hadler (void* _buf, ssize_t _len, void* _revents _unused_)
 		say_error ("%s: reason: '%s'", __func__, [e reason]);
 		[e release];
 	}
-	@catch (id)
+	@catch (...)
 	{
 		say_error ("%s: reason: '%s'", __func__, "unknown error");
 	}

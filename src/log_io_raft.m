@@ -481,7 +481,7 @@ struct log_entry
 		[e release]; \
 		return; \
 	} \
-	@catch (id) \
+	@catch (...) \
 	{ \
 		Raft* _0_self  = (__self); \
 		u16   _0_flags = (__flags); \

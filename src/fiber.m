@@ -737,7 +737,7 @@ autorelease_chain_to (struct autorelease_chain* _c, u32 _pos)
 		{
 			panic_exc_fmt (e, "%s: exception '%s' during autorelease", __func__, [e reason]);
 		}
-		@catch (id)
+		@catch (...)
 		{
 			panic ("%s: unknown exception during autorelease", __func__);
 		}
@@ -871,7 +871,7 @@ fiber_loop (void* _data _unused_)
 		{
 			panic_exc (e);
 		}
-		@catch (id)
+		@catch (...)
 		{
 			panic ("uncaught exception in fiber %s, exiting", fiber->name);
 		}

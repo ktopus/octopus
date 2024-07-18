@@ -2498,7 +2498,7 @@ fetch
 
 		reader_state_add (self, WLOG_READER_STATE_FAIL);
 	}
-	@catch (id)
+	@catch (...)
 	{
 		say_error ("%s:%s", __func__, "unknown error");
 
