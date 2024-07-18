@@ -531,7 +531,7 @@ static struct netmsg_pool_ctx g_memcached_wbuf_ctx;
 		\
 		MC_ADD_IOV_LIT_NR ((__noreply), (__msg), (__wbuf)); \
 	} \
-	@catch (id) \
+	@catch (...) \
 	{ \
 		say_error ("%s: %s", __func__, "unknown error"); \
 		\
@@ -2179,7 +2179,7 @@ memcached_addOrReplace (Memcached* _self, u16 _ocount, struct tnt_object* _oos[]
 			}
 		}
 	}
-	@catch (id)
+	@catch (...)
 	{
 		//
 		// При ошибке разблокируем все предыдущие версии объектов, которые были
@@ -3295,7 +3295,7 @@ memcached_balancer (va_list _ap)
 						[e release];
 						continue;
 					}
-					@catch (id)
+					@catch (...)
 					{
 						say_warn ("%s: shard:%"PRIu16" store on shard:%"PRIu16" 'unknown error', retry later",
 								  __func__, self_id, config->sids[j]);
@@ -3383,7 +3383,7 @@ memcached_balancer (va_list _ap)
 						[e release];
 						continue;
 					}
-					@catch (id)
+					@catch (...)
 					{
 						say_error ("%s: local store on shard:%"PRIu16" for shard:%"PRIu16" 'unknown error', retry later",
 								   __func__, self_id, config->sids[j]);
@@ -3396,7 +3396,7 @@ memcached_balancer (va_list _ap)
 				//
 				runlock (rcvr_lock (self_id));
 			}
-			@catch (id)
+			@catch (...)
 			{
 				//
 				// При сбросе с ожидания блокировки ничего делать не надо,
@@ -3587,7 +3587,7 @@ apply:(u16)_tag len:(u32)_len data:(const void*)_data source:(u8)_source
 
 		[self apply:shard_state|TAG_TYPE_SYS len:sizeof (SHARD_STATE_INVALID) data:&SHARD_STATE_INVALID source:_source];
 	}
-	@catch (id)
+	@catch (...)
 	{
 		say_error ("%s:%s", __func__, "unknown error");
 
@@ -5157,7 +5157,7 @@ memcached_handler (va_list _ap)
 		say_warn ("%s:%s", __func__, e->reason);
 		[e release];
 	}
-	@catch (id)
+	@catch (...)
 	{
 		say_sysinfo ("%s", __func__);
 	}
