@@ -2,7 +2,7 @@
  * @file
  * @brief Модуль работы с файлами и каталогами журнала
  * @author Yuriy Vostrikov
- * @author Sergey N. Yatskevich <syatskevich@gmail.com>
+ * @author Sergey N. Yatskevich <syatskevich@mail.ru>
  *
  * Журнал состоит из файлов снапшотов (snap) и файлов логов (xlog). Файлы
  * снапшота содержат полные сохранённые состояния шардов конкретного инстанса.

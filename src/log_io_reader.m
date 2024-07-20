@@ -2,7 +2,7 @@
  * @file
  * @brief Реализация протокола <WLogReader> для локальной и удалённой загрузки
  *        снапшотов и журналов
- * @author Sergey N. Yatskevich <syatskevich@gmail.com>
+ * @author Sergey N. Yatskevich <syatskevich@mail.ru>
  *
  * @copyright Mail.RU
  */

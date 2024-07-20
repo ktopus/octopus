@@ -1,7 +1,7 @@
 /**
  * @file
  * @brief Модуль управления работой шардов
- * @author Sergey N. Yatskevich <syatskevich@gmail.com>
+ * @author Sergey N. Yatskevich <syatskevich@mail.ru>
  *
  * @copyright Mail.RU
  */

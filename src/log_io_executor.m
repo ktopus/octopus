@@ -1,7 +1,7 @@
 /**
  * @file
  * @brief Базовая реализация объекта состояния шарда
- * @author Sergey N. Yatskevich <syatskevich@gmail.com>
+ * @author Sergey N. Yatskevich <syatskevich@mail.ru>
  *
  * @copyright Mail.RU
  */

@@ -2,7 +2,7 @@
  * @file
  * @brief Подсистема управления событиями, реализованая на базе libev
  * @author Yuriy Vostrikov
- * @author Sergey N. Yatskevich <syatskevich@gmail.com>
+ * @author Sergey N. Yatskevich <syatskevich@mail.ru>
  *
  * Надстройка над libev. От libev отличается тем, что в качестве реакции на
  * событие может быть не только вызвана заданная функция, но и выполнено

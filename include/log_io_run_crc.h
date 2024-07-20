@@ -2,7 +2,7 @@
  * @file
  * @brief Модуль расчёта и проверки накопительных контрольных сумм
  * @author Yuriy Vostrikov
- * @author Sergey N. Yatskevich <syatskevich@gmail.com>
+ * @author Sergey N. Yatskevich <syatskevich@mail.ru>
  *
  * @copyright Mail.RU
  */

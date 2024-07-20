@@ -1,7 +1,7 @@
 /**
  * @file
  * @brief Собственная реализация работы с файлами
- * @author Sergey N. Yatskevich <syatskevich@gmail.com>
+ * @author Sergey N. Yatskevich <syatskevich@mail.ru>
  *
  * Данная реализация потребовалась для асинхронной работы с файлами при
  * чтении и большего контроля за операциями над ними. Это нужно для того,

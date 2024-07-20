@@ -1,7 +1,7 @@
 /**
  * @file
  * @brief Реализация протокола Shard для режимов репликации POR/RAFT
- * @author Sergey N. Yatskevich <syatskevich@gmail.com>
+ * @author Sergey N. Yatskevich <syatskevich@mail.ru>
  *
  * @copyright Mail.RU
  */

@@ -1,7 +1,7 @@
 /**
  * @file
  * @brief Синхронизатор/параллелизатор загрузки данных в шарды
- * @author Sergey N. Yatskevich <syatskevich@gmail.com>
+ * @author Sergey N. Yatskevich <syatskevich@mail.ru>
  *
  * @copyright Mail.RU
  */

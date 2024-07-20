@@ -2,7 +2,7 @@
  * @file
  * @brief Надстройка над libcoro для упрощения её использования
  * @author Yuriy Vostrikov
- * @author Sergey N. Yatskevich <syatskevich@gmail.com>
+ * @author Sergey N. Yatskevich <syatskevich@mail.ru>
  *
  * @copyright Mail.RU
  */
