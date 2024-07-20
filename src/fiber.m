@@ -136,7 +136,7 @@ fiber_ev_cb (const char* _p, Fiber* _to, void* _arg)
  *        блокировки
  *
  * Нужна для использования в fiber_wake_up для передачи управления в том
- * числе и нитей, ожидающих разблокировку.
+ * числе и нитям, ожидающим разблокировку.
  */
 static void
 _resume (struct Fiber* _f, void* _w)
@@ -1214,7 +1214,7 @@ fiber_read (int _fd, void* _buf, ssize_t _size, double _timeout)
 	assert (_buf && (_size > 0));
 
 	ssize_t done = 0;
-	while (done < _size)
+	for (;;)
 	{
 		ssize_t r = read (_fd, _buf + done, _size - done);
 		if (r <= 0)
@@ -1239,6 +1239,7 @@ fiber_read (int _fd, void* _buf, ssize_t _size, double _timeout)
 		}
 
 		done += r;
+		break;
 	}
 
 	return done;
