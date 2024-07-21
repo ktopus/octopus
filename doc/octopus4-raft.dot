@@ -1,0 +1,52 @@
+digraph shard_raft {
+	rankdir = LR;
+
+	subgraph cluster_1 {
+		label = "Instance 1";
+
+		subgraph cluster_1_shard0 {
+			label = "Shard 0 (Leader)";
+
+			"Instance 1" [ shape = record, rankdir = TB, label = "<e0> State (Box)|<s0> Store|<j0> Journal" ];
+		}
+
+		"Instance 1":e0 -> "Instance 1":s0;
+		"Instance 1":s0 -> "Instance 1":j0;
+	}
+
+	subgraph cluster_2 {
+		label = "Instance 2";
+
+		subgraph cluster_2_shard0 {
+			label = "Shard 0 (Follower)";
+
+			"Instance 2" [ shape = record, rankdir = TB, label = "<e0> State (Box)|<s0> Store|<j0> Journal" ];
+		}
+
+		"Instance 2":s0 -> "Instance 2":e0;
+		"Instance 2":s0 -> "Instance 2":j0;
+		"Instance 1":s0 -> "Instance 2":s0 [ label = "Replication/RAFT" ];
+	}
+
+	subgraph cluster_3 {
+		label = "Instance 3";
+
+		subgraph cluster_3_shard0 {
+			label = "Shard 0 (Follower)";
+
+			"Instance 3" [ shape = record, rankdir = TB, label = "<e0> State (Box)|<s0> Store|<j0> Journal" ];
+		}
+
+		"Instance 3":s0 -> "Instance 3":e0;
+		"Instance 3":s0 -> "Instance 3":j0;
+		"Instance 1":s0 -> "Instance 3":s0 [ label = "Replication/RAFT" ];
+	}
+
+	"Client 1" [ shape = box ];
+	"Client 2" [ shape = box ];
+	"Client 3" [ shape = box ];
+
+	"Client 1" -> "Instance 1":e0 [ label = "Update" ];
+	"Instance 2":e0 -> "Client 2" [ label = "Select" ];
+	"Instance 3":e0 -> "Client 3" [ label = "Select" ];
+}
