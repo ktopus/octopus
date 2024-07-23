@@ -7,12 +7,12 @@
 # box.create_shard(0)
 :success
 
-# box.lua("user_proc.wrong_result")
-Failed with: {code: 0x202, message: 'mod/box/src-lua/box.lua:393: unexpected type of result: table
+# box.lua("user_proc.wrong_result", "0")
+Failed with: {code: 0x202, message: 'mod/box/src-lua/box.lua:444: unexpected type of result: table
 stack traceback:
 	[C]: in function 'error'
-	mod/box/src-lua/box.lua:378: in function 'append_value'
-	mod/box/src-lua/box.lua:393: in function <mod/box/src-lua/box.lua:382>'}
+	mod/box/src-lua/box.lua:429: in function 'append_value'
+	mod/box/src-lua/box.lua:444: in function <mod/box/src-lua/box.lua:433>'}
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 ! Ощибка упаковки данных, сделанные изменения не должны быть сохранены !
 ! в журнале                                                            !
@@ -35,5 +35,5 @@ List of pids
 
 Errors in octopus.log
 =====================
----/iproto[primary]/worker mod/box/src-lua/moonbox.m:571 E> box_dispach_lua: lua script 'user_proc.wrong_result' error[514]:mod/box/src-lua/box.lua:393: unexpected type of result: table
+---/iproto[primary]/worker mod/box/src-lua/moonbox.m:571 E> box_dispach_lua: lua script 'user_proc.wrong_result' error[514]:mod/box/src-lua/box.lua:444: unexpected type of result: table
 

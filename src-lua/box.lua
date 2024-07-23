@@ -8,7 +8,7 @@ local string, tostring, tonumber =
 
 local rawget, rawset = rawget, rawset
 local printf = printf
-local say_error, say_warn = say_error, say_warn
+local say_info, say_error, say_warn = say_info, say_error, say_warn
 
 local ffi, bit, debug = require("ffi"), require("bit"), require("debug")
 local index = require('index')
@@ -96,34 +96,61 @@ end
 
 local maxidx = tonumber(ffi.C.object_space_max_idx)
 
+--
+-- Доступ к таблице
+--
 local object_space_mt = {
-    __index = {
-        index = function (self, i)
-            i = tonumber(i)
-            if self.__indexes[i] then
-                return self.__indexes[i]
-            end
-            if i == nil or i < 0 or i >= maxidx or self.__ptr.index[i] == nil then
-                error("no such index")
-            end
-            local ind = index.cast(self.__ptr.index[i])
-            ind.__visible = ffi.C.tuple_visible_right
-            self.__indexes[i] = ind
-            return ind
-        end,
-        size = function (self)
-            return self:index(0):size()
-        end,
-        bytes = function (self)
-            return tonumber(self.__ptr.obj_bytes)
-        end,
-        slab_bytes = function (self)
-            return tonumber(self.__ptr.slab_bytes)
-        end,
-    },
-    __tostring = function(self)
-        return tostring(self.__ptr)
-    end
+	__index = {
+		index = function (self, i)
+			--
+			-- Номер индекса
+			--
+			i = tonumber(i)
+
+			--
+			-- Всегда проверяем, что индекс существует, так как он может быть
+			-- удалён уже после кэширования
+			--
+			if (i == nil) or (i < 0) or (i >= maxidx) or (self.__ptr.index[i] == nil) then
+				if (i ~= nil) and (i >= 0) and (i < maxidx) then
+					self.__indexes[i] = nil
+				end
+
+				error("no such index: %s", tostring(i))
+			end
+
+			--
+			-- Если индекс ранее был закэширован и не изменился, то его и
+			-- возвращаем
+			--
+			if (self.__indexes[i] ~= nil) and (self.__indexes[i].__ptr == self.__ptr.index[i]) then
+				return self.__indexes[i]
+			end
+
+			--
+			-- Иначе кэшируем индекс и возвращаем его
+			--
+			local ind = index.cast(self.__ptr.index[i])
+			ind.__visible = ffi.C.tuple_visible_right
+			self.__indexes[i] = ind
+			return ind
+		end,
+
+		size = function (self)
+			return self:index(0):size()
+		end,
+
+		bytes = function (self)
+			return tonumber(self.__ptr.obj_bytes)
+		end,
+
+		slab_bytes = function (self)
+			return tonumber(self.__ptr.slab_bytes)
+		end,
+	},
+	__tostring = function(self)
+		return tostring(self.__ptr)
+	end
 }
 
 for _, v in pairs{'add', 'replace', 'delete', 'update'} do
@@ -149,40 +176,64 @@ object_space_mt.__index.select = function (self, ...)
     return result
 end
 
-
+--
+-- Реализация доступа к таблицам шарда
+--
 local ushard_mt = {
-    __index = {
-        object_space = function (self, n)
-            n = tonumber(n)
-            if self.__spaces[n] ~= nil then
-                return self.__spaces[n]
-            end
-            local ptr = ffi.C.object_space_l(self.__ptr, n)
-			if not ptr then
-                error(string.format("no such object_space: %s", tostring(n)))
-            end
+	__index = {
+		object_space = function (self, n)
+			--
+			-- Номер таблицы
+			--
+			n = tonumber(n)
 
-            local space = setmetatable({__shard = self,
-                                 __ptr = ptr,
-                                 n = ptr.n,
-                                 cardinality = ptr.cardinality,
-                                 __indexes = {},
-                                },
-                object_space_mt)
-            self.__spaces[n] = space
-            return space
-        end,
-        is_primary = function(self)
-            return ffi.C.box_is_primary(self.__ptr)
-        end,
-        id = function(self)
-            return ffi.C.box_shard_id(self.__ptr)
-        end,
-        __tostring = function(self)
-            return tostring(self.__ptr)
-        end
-    }
+			--
+			-- Всегда проверяем существование таблицы, так как она может быть
+			-- удалена уже после кэширования. Заодно проверяем здесь корректность
+			-- параметра n
+			--
+			local ptr = ffi.C.object_space_l(self.__ptr, n)
+			if ptr == nil then
+				self.__spaces[n] = nil
+				error(string.format("no such object_space: %s", tostring(n)))
+			end
+
+			--
+			-- Если таблица ранее уже была закэширована и не изменилась, то её
+			-- и возвращаем
+			--
+			if (self.__spaces[n] ~= nil) and (self.__spaces[n].__ptr == ptr) then
+				return self.__spaces[n]
+			end
+
+			--
+			-- Иначе кэшируем таблицу и возвращаем её
+			--
+			local space = setmetatable({
+								__shard = self,
+								__ptr = ptr,
+								n = ptr.n,
+								cardinality = ptr.cardinality,
+								__indexes = {},
+							}, object_space_mt)
+			self.__spaces[n] = space
+			return space
+		end,
+
+		is_primary = function(self)
+			return ffi.C.box_is_primary(self.__ptr)
+		end,
+
+		id = function(self)
+			return ffi.C.box_shard_id(self.__ptr)
+		end,
+
+		__tostring = function(self)
+			return tostring(self.__ptr)
+		end
+	}
 }
+
 for _, v in pairs{'add', 'replace', 'delete', 'update'} do
     local pack = box_op.pack[v]
     ushard_mt.__index[v..'_ret'] = function (shard, n, ...)

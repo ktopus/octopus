@@ -1,0 +1,52 @@
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+! Проверяем реакцию на повторное обращение к таблице после её удаления !
+! из lua-функции                                                       !
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+# box.ping()
+:pong
+
+# box.create_shard(0)
+:success
+
+# box.lua("user_proc.add", "0", "foo1", "bar1")
+[["foo1", "bar1"]]
+
+# box.select("foo1", "foo2", "foo3")
+[["foo1", "bar1"]]
+
+# box.drop_object_space(0)
+:success
+
+# box.lua("user_proc.add", "0", "foo2", "bar2")
+Failed with: {code: 0x202, message: 'mod/box/src-lua/box.lua:198: no such object_space: 0
+stack traceback:
+	[C]: in function 'error'
+	mod/box/src-lua/box.lua:198: in function 'object_space'
+	box_init.lua:4: in function 'proc'
+	mod/box/src-lua/box.lua:493: in function <mod/box/src-lua/box.lua:485>'}
+# box.select("foo1", "foo2", "foo3")
+Failed with: {code: 0x202, message: 'object_space 0 is not exists'}
+# box.create_object_space(0, {:index=>{:type=>:HASH, :unique=>1, :field_0=>{:type=>:STRING, :index=>0}}})
+:success
+
+# box.lua("user_proc.add", "0", "foo3", "bar3")
+[["foo3", "bar3"]]
+
+# box.select("foo1", "foo2", "foo3")
+[["foo3", "bar3"]]
+
+List of snaps
+=============
+00000000000000000001.snap
+
+List of xlogs
+=============
+00000000000000000002.xlog
+
+List of pids
+============
+
+Errors in octopus.log
+=====================
+---/iproto[primary]/worker mod/box/src-lua/moonbox.m:571 E> box_dispach_lua: lua script 'user_proc.add' error[514]:mod/box/src-lua/box.lua:198: no such object_space: 0
+

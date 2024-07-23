@@ -22,7 +22,7 @@ class Env < RunEnvBox
 			local box = require 'box'
 
 			user_proc.wrong_result = box.wrap(function (shard, n)
-				shard:object_space(0):add_noret({"foo", "bar"})
+				shard:object_space(n):add_noret({"foo", "bar"})
 				return 0, {{nil}, {nil}}
 			end)
 		EOD
@@ -48,7 +48,7 @@ Env.env_eval do
 		#
 		# Вызываем проблемную lua-функцию
 		#
-		log_if_raise { lua 'user_proc.wrong_result' }
+		log_if_raise { lua 'user_proc.wrong_result', '0' }
 	end
 
 	#

@@ -14,30 +14,30 @@
 1
 
 # box.insert(["foo"], {:object_space=>1})
-Failed with: {code: 0x202, message: 'object_space 1 is not enabled'}
+Failed with: {code: 0x202, message: 'object_space 1 is not exists'}
 # box.insert(["foo"], {:object_space=>2})
-Failed with: {code: 0x202, message: 'object_space 2 is not enabled'}
+Failed with: {code: 0x202, message: 'object_space 2 is not exists'}
 # box.insert(["bar"])
 1
 
 # box.insert(["bar"], {:object_space=>1})
-Failed with: {code: 0x202, message: 'object_space 1 is not enabled'}
+Failed with: {code: 0x202, message: 'object_space 1 is not exists'}
 # box.insert(["bar"], {:object_space=>2})
-Failed with: {code: 0x202, message: 'object_space 2 is not enabled'}
+Failed with: {code: 0x202, message: 'object_space 2 is not exists'}
 # box.insert(["baz"])
 1
 
 # box.insert(["baz"], {:object_space=>1})
-Failed with: {code: 0x202, message: 'object_space 1 is not enabled'}
+Failed with: {code: 0x202, message: 'object_space 1 is not exists'}
 # box.insert(["baz"], {:object_space=>2})
-Failed with: {code: 0x202, message: 'object_space 2 is not enabled'}
+Failed with: {code: 0x202, message: 'object_space 2 is not exists'}
 # box.select("foo", "bar", "bar")
 [["foo"], ["bar"], ["bar"]]
 
 # box.select("foo", "bar", "baz", {:object_space=>1})
-Failed with: {code: 0x202, message: 'object_space 1 is not enabled'}
+Failed with: {code: 0x202, message: 'object_space 1 is not exists'}
 # box.select("foo", "bar", "baz", {:object_space=>2})
-Failed with: {code: 0x202, message: 'object_space 2 is not enabled'}
+Failed with: {code: 0x202, message: 'object_space 2 is not exists'}
 List of snaps
 =============
 00000000000000000001.snap

@@ -345,13 +345,13 @@ Failed with: {code: 0x202, message: 'fiber.yield: can't yield control to other f
 stack traceback:
 	[C]: in function 'yield'
 	mod/box/src-lua/box/example_proc.lua:704: in function 'proc'
-	mod/box/src-lua/box.lua:442: in function <mod/box/src-lua/box.lua:434>'}
+	mod/box/src-lua/box.lua:493: in function <mod/box/src-lua/box.lua:485>'}
 # box.lua("user_proc.test14")
 Failed with: {code: 0x202, message: 'fiber.sleep: can't yield control to other fibers inside transation
 stack traceback:
 	[C]: in function 'sleep'
 	mod/box/src-lua/box/example_proc.lua:708: in function 'proc'
-	mod/box/src-lua/box.lua:442: in function <mod/box/src-lua/box.lua:434>'}
+	mod/box/src-lua/box.lua:493: in function <mod/box/src-lua/box.lua:485>'}
 # box.truncate()
 :success
 

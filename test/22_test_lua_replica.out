@@ -40,19 +40,19 @@ stack traceback:
 	[C]: in function '_dispatch'
 	mod/box/src-lua/box.lua:92: in function 'update'
 	box_init.lua:23: in function 'proc'
-	mod/box/src-lua/box.lua:442: in function <mod/box/src-lua/box.lua:434>'}
+	mod/box/src-lua/box.lua:493: in function <mod/box/src-lua/box.lua:485>'}
 # master.lua("user_proc.error", "0")
 Failed with: {code: 0x202, message: 'box_init.lua:31: fooo
 stack traceback:
 	[C]: in function 'error'
 	box_init.lua:31: in function 'proc'
-	mod/box/src-lua/box.lua:442: in function <mod/box/src-lua/box.lua:434>'}
+	mod/box/src-lua/box.lua:493: in function <mod/box/src-lua/box.lua:485>'}
 # slave.lua("user_proc.error", "0")
 Failed with: {code: 0x202, message: 'box_init.lua:31: fooo
 stack traceback:
 	[C]: in function 'error'
 	box_init.lua:31: in function 'proc'
-	mod/box/src-lua/box.lua:442: in function <mod/box/src-lua/box.lua:434>'}
+	mod/box/src-lua/box.lua:493: in function <mod/box/src-lua/box.lua:485>'}
 # slave.lua("user_proc.drop_first_tuple", "0", "5")
 :none
 

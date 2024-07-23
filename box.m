@@ -185,7 +185,7 @@ object_space (Box* _box, int _n)
 	// Проверяем наличие заданной таблицы
 	//
 	if (!_box->object_space_registry[_n])
-		iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "object_space %i is not enabled", _n);
+		iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "object_space %i is not exists", _n);
 
 	return _box->object_space_registry[_n];
 }
