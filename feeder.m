@@ -225,10 +225,11 @@ recover_row:(const struct row_v14*)_row source:(id<WLogReaderState>)_source
 		{
 			//
 			// r == 0, если клиент закрыл соединение и r < 0 если возникла
-			// ошибка на сокете или нить была прервана
+			// ошибка на сокете или нить была прервана. Предупреждение потому,
+			// что клиент мог сам закрыть соединение
 			//
 			if ((r < 0) && !fiber_is_cancelled (fiber))
-				say_syserror ("%s: can't send data to client", __func__);
+				say_syswarn ("%s: can't send data to client", __func__);
 			return NULL;
 		}
 	}
@@ -378,7 +379,7 @@ handshake (int _fd, id<WLogReader> _reader, const struct iproto* _req)
 		const char* reason     = [e reason];
 		u32         reason_len = strlen (reason) + 1;
 		if (send_reply (_fd, e->code, _req->shard_id_full, reason_len, reason) <= 0)
-			say_syserror ("%s: can't send data to client", __func__);
+			say_syserror ("%s: can't send error:'%s' to client", __func__, reason);
 		[e release];
 		return false;
 	}
@@ -387,7 +388,7 @@ handshake (int _fd, id<WLogReader> _reader, const struct iproto* _req)
 		const char* reason     = [e reason];
 		u32         reason_len = strlen (reason) + 1;
 		if (send_reply (_fd, ERR_CODE_UNKNOWN_ERROR, _req->shard_id_full, reason_len, reason) <= 0)
-			say_syserror ("%s: can't send data to client", __func__);
+			say_syserror ("%s: can't send error:'%s' to client", __func__, reason);
 		[e release];
 		return false;
 	}
@@ -395,17 +396,19 @@ handshake (int _fd, id<WLogReader> _reader, const struct iproto* _req)
 	{
 		static const char unknown[] = "unknown error";
 		if (send_reply (_fd, ERR_CODE_UNKNOWN_ERROR, _req->shard_id_full, sizeof (unknown), unknown) <= 0)
-			say_syserror ("%s: can't send data to client", __func__);
+			say_syserror ("%s: can't send error:'%s' to client", __func__, unknown);
 		return false;
 	}
 
 	//
 	// В качестве подтверждения принятия запроса отправляем клиенту
-	// номер версии данных, которые будут ему отправляться
+	// номер версии данных, которые будут ему отправляться. Если не
+	// удалось то предупреждение, так как клиент мог сам закрыть
+	// соединение
 	//
 	if (send_reply (_fd, ERR_CODE_OK, _req->shard_id_full, sizeof (g_version_14), &g_version_14) <= 0)
 	{
-		say_syserror ("%s: can't send data to client", __func__);
+		say_syswarn ("%s: can't send version:%"PRIu32" to client", __func__, g_version_14);
 		return false;
 	}
 
