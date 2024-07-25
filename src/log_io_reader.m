@@ -2549,6 +2549,23 @@ set:(u16)_sid scn:(u64)_scn
 		//
 		m_handshaked = 0;
 		m_version    = 0;
+
+		//
+		// Если соединение установлено
+		//
+		if (m_fd >= 0)
+		{
+			//
+			// Если остались шарды, то перенастраиваем соединение
+			//
+			if (reader_scount (self) > 0)
+				reader_remote_handshake (self);
+			//
+			// Иначе закрываем соединение
+			//
+			else
+				reader_remote_close (self);
+		}
 	}
 
 	return scn;
