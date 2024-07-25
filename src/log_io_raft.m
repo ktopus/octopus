@@ -5982,8 +5982,8 @@ raft_append_snap (Raft* _self, const struct row_v14* _row, int _flags)
 		}
 		//
 		// Записи снапшота из лога другого инстанса просто сохраняем себе как
-		// есть. Здесь же будет сохранены и записи shard_create|TAG_TYPE_XLOG
-		// и shard_final|TAG_TYPE_XLOG
+		// есть. Здесь же будет сохранены и просто записи из лога другого
+		// инстанса
 		//
 		else
 		{
@@ -7070,23 +7070,24 @@ info:(struct tbuf*)_out ind:(u8)_ind
 	tbuf_printf (_out, "%ssterm: %"PRIu64     CRLF, ind, m_sterm);
 	tbuf_printf (_out, "%sterm: %"PRIu64      CRLF, ind, m_term);
 	tbuf_printf (_out, "%savailability: '%s'" CRLF, ind, shard_availability_a ([self availability]));
-	tbuf_printf (_out, "%sopstate: %"PRIu8    CRLF, ind,  (m_executor ? [m_executor opstate] : 0));
+	tbuf_printf (_out, "%sopstate: %"PRIu8    CRLF, ind, (m_executor ? [m_executor opstate] : 0));
 	tbuf_printf (_out, "%slog_size: %i"       CRLF, ind, m_log_size);
 
 	//
 	// Информация по состоянию лога
 	//
 	if (m_applied)
-		tbuf_printf (_out, "%sapplied: {ssn: %"PRIu64", tag: '%s', tm: %0.3f, lag: %0.3f}"CRLF,
-					 ind, m_applied->ssn, xlog_tag_to_a (m_applied->tag, NULL), m_applied->tm,
+		tbuf_printf (_out, "%sapplied: {ssn: %"PRIu64", tag_code: 0x%"PRIx16", tag: '%s', tm: %0.3f, lag: %0.3f}"CRLF,
+					 ind, m_applied->ssn, m_applied->tag, xlog_tag_to_a (m_applied->tag, NULL), m_applied->tm,
 					 m_applied_tm - m_applied->tm);
 	if (m_committed)
-		tbuf_printf (_out, "%scommitted: {ssn: %"PRIu64", tag: '%s', tm: %0.3f, lag: %0.3f}"CRLF,
-					 ind, m_committed->ssn, xlog_tag_to_a (m_committed->tag, NULL), m_committed->tm,
+		tbuf_printf (_out, "%scommitted: {ssn: %"PRIu64", tag_code: 0x%"PRIx16", tag: '%s', tm: %0.3f, lag: %0.3f}"CRLF,
+					 ind, m_committed->ssn, m_committed->tag, xlog_tag_to_a (m_committed->tag, NULL), m_committed->tm,
 					 m_committed_tm - m_committed->tm);
 	if (!TAILQ_EMPTY (&m_log))
-		tbuf_printf (_out, "%slast: {ssn: %"PRIu64", tag: '%s', tm: %0.3f, lag: %0.3f}"CRLF,
+		tbuf_printf (_out, "%slast: {ssn: %"PRIu64", tag_code: 0x%"PRIx16", tag: '%s', tm: %0.3f, lag: %0.3f}"CRLF,
 					 ind, TAILQ_LAST (&m_log, log_tailq)->ssn,
+					 TAILQ_LAST (&m_log, log_tailq)->tag,
 					 xlog_tag_to_a (TAILQ_LAST (&m_log, log_tailq)->tag, NULL),
 					 TAILQ_LAST (&m_log, log_tailq)->tm,
 					 m_last_tm - TAILQ_LAST (&m_log, log_tailq)->tm);

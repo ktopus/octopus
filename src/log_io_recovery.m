@@ -1275,7 +1275,7 @@ rcvr_shard_create_wlog (u16 _sid, struct ShardOp* _sop)
 	// пойдёт строго после того, как запись о создании шарда будет записана
 	// в журнал, поэтому здесь задержку делать не нужно
 	//
-	rcvr_notify_force (_sid, MSG_PING);
+	rcvr_notify_force_delayed (_sid, MSG_PING, 2*cfg.nop_submit_delay);
 	return shard;
 }
 
