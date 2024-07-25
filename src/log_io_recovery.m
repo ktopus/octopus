@@ -1473,6 +1473,7 @@ static void
 rcvr_notify_force_delayed_fb (va_list _ap)
 {
 	u16 sid = (u16)va_arg (_ap, int);
+	u16 msg = (u16)va_arg (_ap, int);
 	ev_tstamp delay = va_arg (_ap, ev_tstamp);
 
 	//
@@ -1499,17 +1500,17 @@ rcvr_notify_force_delayed_fb (va_list _ap)
 	// более, что изменение конфигураций это не самая частая операция
 	//
 	if (r == 0)
-		rcvr_notify_force (sid, MSG_PING);
+		rcvr_notify_force (sid, msg);
 }
 
 void
-rcvr_notify_force_delayed (int _sid, ev_tstamp _delay)
+rcvr_notify_force_delayed (u16 _sid, u16 _msg, ev_tstamp _delay)
 {
 	assert (_delay >= BACKEND_MINTIME);
 
 	if (!fiber_create ("rcvr/rcvr_notify_force_delayed",
 						rcvr_notify_force_delayed_fb,
-						_sid, _delay))
+						(int)_sid, (int)_msg, _delay))
 		panic ("%s: can't force UDP notify", __func__);
 }
 

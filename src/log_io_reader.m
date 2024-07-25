@@ -67,33 +67,22 @@ reader_wstate (WLogReader* _self)
 }
 
 /**
- * @brief Режимы сравнения scn шардов для перезапуска чтения журнала
- */
-typedef enum WRCheck
-{
-	WRCHECK_LESS     = 0,
-	WRCHECK_NOTEQUAL = 1
-} WRCheck;
-
-/**
  * @brief Нужно ли рестартовать чтение журнала для нового состояния шарда
  */
 static inline bool
-reader_restart_if_scn (const WLogReader* _self, u16 _sid, u64 _scn, WRCheck _c)
+reader_restart_if_scn (const WLogReader* _self, u16 _sid, u64 _scn)
 {
 	assert (_self);
 	assert (_sid < MAX_SHARDS);
 
-	if (_c == WRCHECK_LESS)
-		return _scn < reader_scn (_self, _sid);
-	return _scn == reader_scn (_self, _sid);
+	return (_scn == reader_scn (_self, _sid));
 }
 
 /**
  * @brief Нужно ли перезапускать чтение журнала для нового состояния шардов
  */
 static bool
-reader_restart_if (const WLogReader* _self, const struct wlog_state* _wstate, WRCheck _c)
+reader_restart_if (const WLogReader* _self, const struct wlog_state* _wstate)
 {
 	assert (_self);
 	assert (_wstate);
@@ -111,7 +100,7 @@ reader_restart_if (const WLogReader* _self, const struct wlog_state* _wstate, WR
 	//
 	for (u16 i = 0; i < MAX_SHARDS; ++i)
 	{
-		if (reader_restart_if_scn (_self, i, _wstate->scn[i], _c))
+		if (reader_restart_if_scn (_self, i, _wstate->scn[i]))
 			return true;
 	}
 
@@ -819,16 +808,7 @@ restart_with_wstate:(const struct wlog_state*)_wstate
 	// перезапуска чтения журнала с текущей позиции, которая при
 	// создании объекта равна полностью неопределённому состоянию
 	//
-	// Поскольку у нас в журнал даже для шардов, в которые очень редко
-	// что-то пишется не реже чем раз в nop_hb_delay секунды генерируется
-	// автоматическая запись nop, то большого разхождения по времени
-	// между сменами состояних шарда не будет. Поэтому можно оптимизировать
-	// рестарт чтения журнала только состояниями, которые отматывают
-	// позицию чтения назад. До позиции чтения вперёд постепенно дойдём
-	// с текущей позиции, она не должна быть далеко впереди, а в случае
-	// задания фильтра на шард она вообще не нужна
-	//
-	bool restart = !_wstate || reader_restart_if (self, _wstate, WRCHECK_LESS);
+	bool restart = !_wstate || reader_restart_if (self, _wstate);
 
 	//
 	// В любом случае устанавливаем новое состояние. Даже если рестартовать
@@ -948,7 +928,7 @@ set:(u16)_sid scn:(u64)_scn
 	// рестарта загрузки журнала (то есть заданный _scn больше
 	// либо равен текущему), то просто устанавливаем новый _scn
 	//
-	if (!reader_restart_if_scn (self, _sid, _scn, WRCHECK_LESS))
+	if (!reader_restart_if_scn (self, _sid, _scn))
 		return reader_scn_set (self, _sid, _scn);
 
 	//
@@ -2135,7 +2115,7 @@ restart_with_wstate:(const struct wlog_state*)_wstate
 	// перенести фильтр на сторону локального загрузчика, чтобы максимально
 	// снизить объём пересылаемых по сети данных
 	//
-	if (reader_restart_if (self, _wstate, WRCHECK_NOTEQUAL))
+	if (reader_restart_if (self, _wstate))
 	{
 		//
 		// При работе с 12-ой версией данных нельзя перенастроить загрузчик

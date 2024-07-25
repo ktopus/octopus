@@ -181,7 +181,7 @@ void rcvr_notify_forceall (u16 _msg);
  * по всем шардам, кроме тех, для которых запланирована рассылка уведомлений
  * позже. Новое планирование рассылки уведомлений для шарда отменяет предыдущее.
  */
-void rcvr_notify_force_delayed (int _sid, ev_tstamp _delay);
+void rcvr_notify_force_delayed (u16 _sid, u16 _msg, ev_tstamp _delay);
 
 /**
  * @brief Начать новый файл журнала

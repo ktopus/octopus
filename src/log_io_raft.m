@@ -2227,7 +2227,7 @@ raft_as_leader (Raft* _self)
 		// она является самоподтверждаемой. Однако и не повредит, поэтому
 		// просто всегда её рассылаем
 		//
-		rcvr_notify_force_delayed (_self->m_id, 2*cfg.nop_submit_delay);
+		rcvr_notify_force_delayed (_self->m_id, MSG_PING, 2*cfg.nop_submit_delay);
 	}
 
 	//
