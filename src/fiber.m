@@ -1271,7 +1271,7 @@ fiber_write (int _fd, const void* _buf, size_t _size, double _timeout)
 					continue;
 				}
 
-				say_syserror ("%s", __func__);
+				say_syswarn ("%s", __func__);
 			}
 
 			assert (r < 0);
@@ -1333,7 +1333,7 @@ fiber_writev (int _fd, const struct iovec* _iov, int _cnt, double _timeout)
 					continue;
 				}
 
-				say_syserror ("%s", __func__);
+				say_syswarn ("%s", __func__);
 			}
 
 			return r - 1;
