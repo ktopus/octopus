@@ -7099,7 +7099,8 @@ info:(struct tbuf*)_out ind:(u8)_ind
 	{
 		if (rcvr_mode () == RCVR_MODE_NORMAL)
 			tbuf_printf (_out, "%sfeed: {status: '%s', from: '%s'}"CRLF, ind,
-						 ((m_load_from != 0) ? "run" : "stop"), cfg_peer_name (m_peers[0]));
+						 ((m_load_from != 0) ? "run" : "stop"),
+						 ((m_load_from != 0) ? cfg_peer_name (m_load_from) : "none"));
 
 		if (!cfg.ignore_run_crc)
 			tbuf_printf (_out, "%srun_crc: {status: '%s', lag: %0.3f}"CRLF, ind,
