@@ -2561,10 +2561,9 @@ set:(u16)_sid scn:(u64)_scn
 			if (reader_scount (self) > 0)
 				reader_remote_handshake (self);
 			//
-			// Иначе закрываем соединение
+			// Если шардов нет, то соединение не закрываем, его закроет
+			// другой код аккуратно прервав обработку
 			//
-			else
-				reader_remote_close (self);
 		}
 	}
 
