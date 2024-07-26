@@ -2529,8 +2529,6 @@ peer
 -(u64)
 set:(u16)_sid scn:(u64)_scn
 {
-	say_info ("%s: shard:%"PRIu16" scn:%"PRIx64, __func__, _sid, _scn);
-
 	//
 	// Задаём scn для шарда
 	//
