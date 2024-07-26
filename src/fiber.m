@@ -1271,6 +1271,10 @@ fiber_write (int _fd, const void* _buf, size_t _size, double _timeout)
 					continue;
 				}
 
+				//
+				// Поставлен уровень warning, так как сокет может быть
+				// закрыт другой стороной и это не ошибка
+				//
 				say_syswarn ("%s", __func__);
 			}
 
@@ -1333,6 +1337,10 @@ fiber_writev (int _fd, const struct iovec* _iov, int _cnt, double _timeout)
 					continue;
 				}
 
+				//
+				// Поставлен уровень warning, так как сокет может быть
+				// закрыт другой стороной и это не ошибка
+				//
 				say_syswarn ("%s", __func__);
 			}
 
