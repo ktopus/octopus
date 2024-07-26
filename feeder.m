@@ -229,7 +229,7 @@ recover_row:(const struct row_v14*)_row source:(id<WLogReaderState>)_source
 			// что клиент мог сам закрыть соединение
 			//
 			if ((r < 0) && !fiber_is_cancelled (fiber))
-				say_syswarn ("%s: can't send data to client", __func__);
+				say_syswarn ("%s: can't send row to client", __func__);
 			return NULL;
 		}
 	}
@@ -705,7 +705,7 @@ feeder_connect (va_list _ap)
 			//
 			if (!handshake (cfd, reader.reader, req))
 			{
-				say_error ("%s: wrong request from '%s', stop recovery", __func__, peer);
+				say_warn ("%s: wrong request from '%s' or can't send reply, stop recovery", __func__, peer);
 				continue;
 			}
 
