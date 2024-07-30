@@ -201,5 +201,5 @@ List of pids
 
 Errors in octopus.log
 =====================
----/iproto[primary]/worker mod/box/src-lua/moonbox.m:571 E> box_dispach_lua: lua script 'user_proc.test12' error[514]:mod/box/src-lua/box/example_proc.lua:686: error: can't run meta_truncate inside iproto handler, use admin interface or TRUNCATE iproto command
+---/iproto[primary]/worker mod/box/src-lua/moonbox.m:571 E> box_dispatch_lua: lua script 'user_proc.test12' error[514]:mod/box/src-lua/box/example_proc.lua:686: error: can't run meta_truncate inside iproto handler, use admin interface or TRUNCATE iproto command
 

@@ -45,7 +45,7 @@ List of pids
 
 Errors in octopus.log
 =====================
----/iproto[primary]/worker mod/box/src-lua/moonbox.m:571 E> box_dispach_lua: lua script 'user_proc.iterator3' error[514]:fiber.sleep: can't yield control to other fibers inside transation
+---/iproto[primary]/worker mod/box/src-lua/moonbox.m:571 E> box_dispatch_lua: lua script 'user_proc.iterator3' error[514]:fiber.sleep: can't yield control to other fibers inside transation
 
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 ! Проверяем работу итераторов без переключения контекста в рамках !
@@ -99,5 +99,5 @@ List of pids
 
 Errors in octopus.log
 =====================
----/iproto[primary]/worker mod/box/src-lua/moonbox.m:571 E> box_dispach_lua: lua script 'user_proc.iterator3' error[514]:mod/box/src-lua/box/example_proc.lua:544: context switch during index iteration
+---/iproto[primary]/worker mod/box/src-lua/moonbox.m:571 E> box_dispatch_lua: lua script 'user_proc.iterator3' error[514]:mod/box/src-lua/box/example_proc.lua:544: context switch during index iteration
 

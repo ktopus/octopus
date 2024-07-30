@@ -48,5 +48,5 @@ List of pids
 
 Errors in octopus.log
 =====================
----/iproto[primary]/worker mod/box/src-lua/moonbox.m:571 E> box_dispach_lua: lua script 'user_proc.add' error[514]:mod/box/src-lua/box.lua:198: no such object_space: 0
+---/iproto[primary]/worker mod/box/src-lua/moonbox.m:571 E> box_dispatch_lua: lua script 'user_proc.add' error[514]:mod/box/src-lua/box.lua:198: no such object_space: 0
 
