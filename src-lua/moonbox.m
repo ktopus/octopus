@@ -347,7 +347,7 @@ read_push_field (lua_State* _L, struct tbuf* _buf)
 static int box_entry_i = 0;
 
 void
-box_dispach_lua (struct netmsg_head* _wbuf, struct iproto* _req)
+box_dispatch_lua (struct netmsg_head* _wbuf, struct iproto* _req)
 {
 	WITH_AUTORELEASE;
 

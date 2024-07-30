@@ -2619,7 +2619,7 @@ box_proc_cb (struct netmsg_head* _wbuf, struct iproto* _request)
 		// неудачно, то запускаем LUA процедуру и коммитим изменения после
 		// её завершения
 		//
-		box_dispach_lua (_wbuf, _request);
+		box_dispatch_lua (_wbuf, _request);
 		box_commit (txn);
 #endif
 	}
