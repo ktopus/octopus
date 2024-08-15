@@ -1682,9 +1682,15 @@ box_init_secondary (struct iproto_service* _secondary)
 	//
 	if (_secondary)
 	{
+		//
+		// Разрешены операции выборки данных
+		//
 		foreach_op (NOP, SELECT, SELECT_LIMIT)
 			service_register_iproto (_secondary, *op, box_select_cb, IPROTO_NONBLOCK);
 
+		//
+		// Операции модификации данных заблокированы
+		//
 		foreach_op (INSERT,
 					UPDATE_FIELDS,
 					DELETE,
@@ -1697,6 +1703,11 @@ box_init_secondary (struct iproto_service* _secondary)
 			service_register_iproto (_secondary, *op, box_roerr, IPROTO_NONBLOCK);
 
 #if CFG_lua_path || CFG_caml_path
+		//
+		// LUA-скрипты, которые могут менять данные заблокированы
+		//
+		service_register_iproto (_secondary, EXEC_LUA, box_roerr, IPROTO_NONBLOCK);
+
 		//
 		// На втором порту можно выполнять LUA-скрипты только в режиме
 		// только-чтение
