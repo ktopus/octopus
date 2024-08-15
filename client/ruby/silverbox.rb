@@ -57,6 +57,7 @@ class SilverBox < Octopus
 	BOX_OP_UPDATE_FIELDS       = 19
 	BOX_OP_DELETE_1_3          = 20
 	BOX_OP_EXEC_LUA            = 22
+	BOX_OP_EXEC_LUA_RO         = 23
 	BOX_OP_CREATE_OBJECT_SPACE = 240
 	BOX_OP_CREATE_INDEX        = 241
 	BOX_OP_DROP_OBJECT_SPACE   = 242
@@ -483,6 +484,41 @@ class SilverBox < Octopus
 		# Отправляем запрос на сервер и дожидаемся ответа
 		#
 		reply = msg :code => BOX_OP_EXEC_LUA, :shard => shard, :raw => raw
+
+		#
+		# Распаковываем ответ, который должен представлять собой набор записей
+		# в любом случае
+		#
+		unpack_reply!(reply, :return_tuple => return_tuple)
+	end
+
+	##
+	# Выполнить заданную функцию LUA в режиме RO на сервере
+	#
+	def lua_ro(func_name, *args)
+		#
+		# Если последним аргументом является хэш, то это список параметров
+		# запроса
+		#
+		param = args[-1].is_a?(Hash) ? args.pop : {}
+		#
+		# Если шард не задан, то используем нулевой шард
+		#
+		shard = param[:shard] || 0
+		#
+		# Должна ли функция возвращать записи (по умолчанию --- да)
+		#
+		return_tuple = if param.has_key?(:return_tuple) then param[:return_tuple] else true end
+
+		#
+		# Упаковываем данные запроса
+		#
+		raw = pack([0, func_name, args], 'L field L/ field*')
+
+		#
+		# Отправляем запрос на сервер и дожидаемся ответа
+		#
+		reply = msg :code => BOX_OP_EXEC_LUA_RO, :shard => shard, :raw => raw
 
 		#
 		# Распаковываем ответ, который должен представлять собой набор записей
