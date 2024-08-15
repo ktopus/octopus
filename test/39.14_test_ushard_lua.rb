@@ -104,7 +104,7 @@ $p03.connect_eval do
 	lua_ro 'user_proc.get_all_tuples', '0', '0', :shard => 10
 
 	#
-	# Проверяем, что на даннои инстансе нельзя запустить LUA-процедуру,
+	# Проверяем, что на данном инстансе нельзя запустить LUA-процедуру,
 	# меняющую данные
 	#
 	log_if_raise{ lua_ro 'user_proc.add', '0', 'foo2', 'bar2', :shard => 10 }
