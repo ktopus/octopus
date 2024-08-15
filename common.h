@@ -85,6 +85,7 @@ enum tlv_tag
 	_(DELETE_1_3, 20)           \
 	_(DELETE, 21)               \
 	_(EXEC_LUA, 22)             \
+	_(EXEC_LUA_RO, 23)          \
 	_(SELECT_KEYS, 99)          \
 	_(SELECT_TUPLES, 100)       \
 	_(SUBMIT_ERROR, 101)        \

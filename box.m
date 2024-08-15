@@ -1656,12 +1656,18 @@ box_init_primary (struct iproto_service* _primary)
 
 #if CFG_lua_path || CFG_caml_path
 	//
-	// allow select only lua procedures updates are blocked by luaT_box_dispatch()
+	// LUA-скрипты, которые могут менять данные запускаются только на лидере.
+	// Таким образом гарантируется, что поведение octopus4 с точки зрения
+	// клиентов octopus3 не меняется
 	//
-	// FIXME: что-то я пока не нашёл никаких блокировок и пока не понял, как
-	//        решается вопрос с параллелизацией выполнения данных процедур
+	service_register_iproto (_primary, EXEC_LUA, box_proc_cb, IPROTO_ON_LEADER);
+
 	//
-	service_register_iproto (_primary, EXEC_LUA, box_proc_cb, 0);
+	// LUA-скрипты, которые только выбирают данные запускаются на лидере или
+	// фолловерах. При этом они выполняются в основном потоке обработки запроса
+	// и не передаются воркерам (аналогично SELECT-запросам)
+	//
+	service_register_iproto (_primary, EXEC_LUA_RO, box_proc_cb, IPROTO_NONBLOCK);
 #endif
 }
 
@@ -1692,9 +1698,10 @@ box_init_secondary (struct iproto_service* _secondary)
 
 #if CFG_lua_path || CFG_caml_path
 		//
-		// allow select only lua procedures updates are blocked by luaT_box_dispatch()
+		// На втором порту можно выполнять LUA-скрипты только в режиме
+		// только-чтение
 		//
-		service_register_iproto (_secondary, EXEC_LUA, box_proc_cb, 0);
+		service_register_iproto (_secondary, EXEC_LUA_RO, box_proc_cb, IPROTO_NONBLOCK);
 #endif
 	}
 }

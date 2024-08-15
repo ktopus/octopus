@@ -27,6 +27,7 @@ class SilverBox
 		select
 		update_fields
 		lua
+		lua_ro
 		pks
 		object_space=
 		create_index

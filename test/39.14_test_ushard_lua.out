@@ -1,0 +1,166 @@
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+! Проверяем создание и запуск трёх инстансов кластера !
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+# p01.ping()
+:pong
+
+# p02.ping()
+:pong
+
+# p03.ping()
+:pong
+
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+! Проверяем запуск LUA-скриптов в разных режимах !
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+p01 has no shard:10
+p02 has no shard:10
+p03 has no shard:10
+# p01.ping()
+:pong
+
+# p01.create_shard(10, "p02", "p03")
+:success
+
+# p01.create_object_space(0, {:shard=>10, :index=>{:type=>:FASTTREE, :unique=>1, :field_0=>{:type=>:STRING, :index=>0, :sort_order=>:DESC}}})
+:success
+
+p01['info']['mode'] = normal
+p01['info']['shards'][10]['module'] = Box
+p01['info']['shards'][10]['state'] = VALID
+p01['info']['shards'][10]['mode'] = POR
+p01['info']['shards'][10]['role'] = LEADER
+p01['info']['shards'][10]['term'] = 1
+p01['info']['shards'][10]['sterm'] = 1
+p01['info']['shards'][10]['peers'] = ["p01", "p02", "p03"]
+
+p02['info']['mode'] = normal
+p02['info']['shards'][10]['module'] = Box
+p02['info']['shards'][10]['state'] = VALID
+p02['info']['shards'][10]['mode'] = POR
+p02['info']['shards'][10]['role'] = FOLLOWER
+p02['info']['shards'][10]['term'] = 1
+p02['info']['shards'][10]['sterm'] = 1
+p02['info']['shards'][10]['peers'] = ["p01", "p02", "p03"]
+p02['info']['shards'][10]['proxy'] = UPDATE
+p02['info']['shards'][10]['proxy_to'] = p01/127.0.0.1:23013
+
+p03['info']['mode'] = normal
+p03['info']['shards'][10]['module'] = Box
+p03['info']['shards'][10]['state'] = VALID
+p03['info']['shards'][10]['mode'] = POR
+p03['info']['shards'][10]['role'] = FOLLOWER
+p03['info']['shards'][10]['term'] = 1
+p03['info']['shards'][10]['sterm'] = 1
+p03['info']['shards'][10]['peers'] = ["p01", "p02", "p03"]
+p03['info']['shards'][10]['proxy'] = UPDATE
+p03['info']['shards'][10]['proxy_to'] = p01/127.0.0.1:23013
+
+# p02.ping()
+:pong
+
+# p02.lua("user_proc.add", "0", "foo1", "bar1", {:shard=>10})
+[["foo1", "bar1"]]
+
+# p02.lua_ro("user_proc.get_all_tuples", "0", "0", {:shard=>10})
+[["foo1", "bar1"]]
+
+# p03.ping()
+:pong
+
+# p03.lua_ro("user_proc.get_all_tuples", "0", "0", {:shard=>10})
+[["foo1", "bar1"]]
+
+# p03.lua_ro("user_proc.add", "0", "foo2", "bar2", {:shard=>10})
+Failed with: {code: 0x401, message: 'TXN is readonly
+stack traceback:
+	[C]: in function '_dispatch'
+	mod/box/src-lua/box.lua:92: in function 'add'
+	box_init.lua:4: in function 'proc'
+	mod/box/src-lua/box.lua:493: in function <mod/box/src-lua/box.lua:485>'}
+# p03.lua_ro("user_proc.get_all_tuples", "0", "0", {:shard=>10})
+[["foo1", "bar1"]]
+
+# p01.ping()
+:pong
+
+# p01.lua_ro("user_proc.get_all_tuples", "0", "0", {:shard=>10})
+[["foo1", "bar1"]]
+
+# p01.lua("user_proc.add", "0", "foo3", "bar3", {:shard=>10})
+[["foo3", "bar3"]]
+
+# p01.lua_ro("user_proc.get_all_tuples", "0", "0", {:shard=>10})
+[["foo3", "bar3"], ["foo1", "bar1"]]
+
+# p01.lua_ro("user_proc.add", "0", "foo4", "bar4", {:shard=>10})
+Failed with: {code: 0x401, message: 'TXN is readonly
+stack traceback:
+	[C]: in function '_dispatch'
+	mod/box/src-lua/box.lua:92: in function 'add'
+	box_init.lua:4: in function 'proc'
+	mod/box/src-lua/box.lua:493: in function <mod/box/src-lua/box.lua:485>'}
+# p01.lua_ro("user_proc.get_all_tuples", "0", "0", {:shard=>10})
+[["foo3", "bar3"], ["foo1", "bar1"]]
+
+p01['info']['mode'] = normal
+p01['info']['shards'][10]['module'] = Box
+p01['info']['shards'][10]['state'] = VALID
+p01['info']['shards'][10]['mode'] = POR
+p01['info']['shards'][10]['role'] = LEADER
+p01['info']['shards'][10]['term'] = 1
+p01['info']['shards'][10]['sterm'] = 1
+p01['info']['shards'][10]['peers'] = ["p01", "p02", "p03"]
+
+p02['info']['mode'] = normal
+p02['info']['shards'][10]['module'] = Box
+p02['info']['shards'][10]['state'] = VALID
+p02['info']['shards'][10]['mode'] = POR
+p02['info']['shards'][10]['role'] = FOLLOWER
+p02['info']['shards'][10]['term'] = 1
+p02['info']['shards'][10]['sterm'] = 1
+p02['info']['shards'][10]['peers'] = ["p01", "p02", "p03"]
+p02['info']['shards'][10]['proxy'] = UPDATE
+p02['info']['shards'][10]['proxy_to'] = p01/127.0.0.1:23013
+
+p03['info']['mode'] = normal
+p03['info']['shards'][10]['module'] = Box
+p03['info']['shards'][10]['state'] = VALID
+p03['info']['shards'][10]['mode'] = POR
+p03['info']['shards'][10]['role'] = FOLLOWER
+p03['info']['shards'][10]['term'] = 1
+p03['info']['shards'][10]['sterm'] = 1
+p03['info']['shards'][10]['peers'] = ["p01", "p02", "p03"]
+p03['info']['shards'][10]['proxy'] = UPDATE
+p03['info']['shards'][10]['proxy_to'] = p01/127.0.0.1:23013
+
+!!!!!!!!!!!!!!!!!!!
+! p03 environment !
+!!!!!!!!!!!!!!!!!!!
+List of pids
+============
+
+Errors in octopus.log
+=====================
+---/sched mod/box/src-lua/moonbox.m:571 E> box_dispatch_lua: lua script 'user_proc.add' error[1025]:TXN is readonly
+
+!!!!!!!!!!!!!!!!!!!
+! p02 environment !
+!!!!!!!!!!!!!!!!!!!
+List of pids
+============
+
+Errors in octopus.log
+=====================
+
+
+!!!!!!!!!!!!!!!!!!!
+! p01 environment !
+!!!!!!!!!!!!!!!!!!!
+List of pids
+============
+
+Errors in octopus.log
+=====================
+---/sched mod/box/src-lua/moonbox.m:571 E> box_dispatch_lua: lua script 'user_proc.add' error[1025]:TXN is readonly
+

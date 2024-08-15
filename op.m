@@ -2594,6 +2594,20 @@ box_proc_cb (struct netmsg_head* _wbuf, struct iproto* _request)
 		iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "shard:%"PRIu16" is not a Box "
 							"or can't start transaction", _request->shard_id);
 
+	//
+	// Из-за того, что функция box_txn_alloc может вызываться из LUA-скриптов,
+	// которые запускаются вне запросов режим транзакции в ней выставляется
+	// только в зависимости от условий выполнения скрипта (длительная операция,
+	// запуск на лидере)
+	//
+	// Для того, чтобы гарантировать единое поведение LUA-скриптов, запущенных
+	// в рамках запроса EXEC_LUA_RO, при установке транзакции в режим записи
+	// при таком запросе сбрасываем его обратно в режим только-чтение даже если
+	// скрипт выполняется на лидере
+	//
+	if ((txn->mode == RW) && (_request->msg_code == EXEC_LUA_RO))
+		txn->mode = RO;
+
 	@try
 	{
 #if CFG_caml_path
@@ -2643,7 +2657,7 @@ box_proc_cb (struct netmsg_head* _wbuf, struct iproto* _request)
 		//
 		// Статистика выполненных LUA-процедур
 		//
-		box_stat_sum (txn->box, EXEC_LUA, 1);
+		box_stat_sum (txn->box, _request->msg_code, 1);
 	}
 }
 #endif

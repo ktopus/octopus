@@ -13,9 +13,36 @@ P03_ADMIN_PORT = 23035
 DEFIDX = {:type => :FASTTREE, :unique => 1, :field_0 => { :type => :STRING, :index => 0 , :sort_order => :DESC }}
 
 ##
+# Определяем общий класс для всех инстансов для генерации общих LUA-процедур
+#
+class RunEnvBoxLUA < RunEnvBox
+	#
+	# Добавляем к инициализации окружения создание файла lua
+	#
+	task :setup => "box_init.lua"
+
+	#
+	# Файл lua, который будет автоматически загружаться сервером
+	#
+	# Определяем только функцию записи. В качестве функции чтения
+	# используется get_all_tuples
+	#
+	file "box_init.lua" do
+		File.write "box_init.lua", <<~EOD
+			local box = require 'box'
+
+			user_proc.add = box.wrap(function (shard, n, key, value)
+				local r = shard:object_space(n):add({key, value})
+				return 0, {r}
+			end)
+		EOD
+	end
+end
+
+##
 # Определяем первый инстанс для тестирования работы шардов
 #
-class P01Env < RunEnvBox
+class P01Env < RunEnvBoxLUA
 	def initialize
 		#
 		# Определяем суффикс каталога запуска инстанса, чтобы он не пересекался
@@ -34,7 +61,7 @@ end
 ##
 # Определяем второй инстанс для тестирования работы шардов
 #
-class P02Env < RunEnvBox
+class P02Env < RunEnvBoxLUA
 	def initialize
 		#
 		# Определяем суффикс каталога запуска инстанса, чтобы он не пересекался
@@ -59,7 +86,7 @@ end
 ##
 # Определяем третий инстанс для тестирования работы шардов
 #
-class P03Env < RunEnvBox
+class P03Env < RunEnvBoxLUA
 	def initialize
 		#
 		# Определяем суффикс каталога запуска инстанса, чтобы он не пересекался
