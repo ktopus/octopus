@@ -1825,7 +1825,7 @@ box_op_alloc (struct box_txn* _txn, int _op, const void* _data, int _len)
 	return bop;
 }
 
-struct box_op *
+struct box_op*
 box_prepare (struct box_txn* _txn, int _op, const void* _data, u32 _len)
 {
 	assert (_txn);
@@ -2702,7 +2702,7 @@ box_cb (struct netmsg_head* _wbuf, struct iproto* _request)
 		// Здесь все данные уже успешно изменены, поэтому пишем информацию об изменениях
 		// в журнал
 		//
-		if (box_submit (txn) == -1)
+		if (box_submit (txn) < 0)
 			iproto_raise (ERR_CODE_UNKNOWN_ERROR, "unable write wal row");
 
 		//

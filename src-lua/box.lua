@@ -317,7 +317,7 @@ function with_named_txn (_sid, _name, _cb, ...)
 	-- разблокирован
 	--
 	if ok then
-		if ffi.C.box_submit (txn) == -1 then
+		if ffi.C.box_submit (txn) < 0 then
 			ffi.C.box_rollback (txn)
 			return false, "can't submit trasaction '" .. _name .. "'"
 		else

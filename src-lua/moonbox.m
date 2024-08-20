@@ -550,7 +550,7 @@ box_dispatch_lua (struct netmsg_head* _wbuf, struct iproto* _req)
 		// этой точке управление может быть передано другим нитям и могут быть
 		// запущены параллельные транзакции
 		//
-		if (fiber->txn && (box_submit (fiber->txn) == -1))
+		if (fiber->txn && (box_submit (fiber->txn) < 0))
 			iproto_raise (ERR_CODE_UNKNOWN_ERROR, "unable write wal row");
 
 		//
