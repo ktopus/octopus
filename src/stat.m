@@ -643,6 +643,18 @@ stat_base_vname (struct stat_base* _sb, u64 _hsh, const char* _name, int _len)
 	return mh_accum_slot (&_sb->vnames.values, ix)->name;
 }
 
+const struct stat_name*
+stat_name_get (int _base, u64 _hsh, const char* _name, int _len)
+{
+	assert ((_base > -1) && (_base < g_stat_basen));
+	assert (_name && (_len > 0));
+
+	struct stat_base* sb = &g_stat_bases[_base];
+	assert (sb->name && (sb->next_free == -2));
+
+	return stat_base_vname (sb, _hsh, _name, _len);
+}
+
 /**
  * @brief Собрать в заданный список переменные из истории
  */
