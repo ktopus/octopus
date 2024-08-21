@@ -5644,7 +5644,7 @@ raft_append_cb (struct netmsg_head* _wbuf, struct iproto* _msg)
 		// после старта инстанса. Более строгая проверка выполняется уже в
 		// raft_append
 		//
-		if (TAILQ_LAST (&self->m_log, log_tailq)->ssn < (msg->ssn - 1))
+		if (!raft_is_inited (self) || (TAILQ_LAST (&self->m_log, log_tailq)->ssn < (msg->ssn - 1)))
 		{
 			say_warn ("%s: shard:%"PRIu16" can't append ssn:%"PRIu64", is loading "
 					  "from: %s at ssn:%"PRIu64, __func__, self->m_id, msg->ssn,
