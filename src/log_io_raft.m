@@ -5649,7 +5649,7 @@ raft_append_cb (struct netmsg_head* _wbuf, struct iproto* _msg)
 			say_warn ("%s: shard:%"PRIu16" can't append ssn:%"PRIu64", is loading "
 					  "from: %s at ssn:%"PRIu64, __func__, self->m_id, msg->ssn,
 					  cfg_peer_name (self->m_load_from),
-					  TAILQ_LAST (&self->m_log, log_tailq)->ssn);
+					  (raft_is_inited (self) ? TAILQ_LAST (&self->m_log, log_tailq)->ssn : 0));
 			raft_reply (self, _wbuf, _msg, SHARD_STATE_RETRY_LATER_D);
 			return;
 		}
