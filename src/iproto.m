@@ -586,14 +586,30 @@ service_set_handler(struct iproto_service *s, struct iproto_handler h)
 }
 
 void
-service_register_iproto(struct iproto_service *s, u32 cmd, iproto_cb cb, int flags)
+service_register_iproto_full (struct iproto_service* _s, u32 _cmd, const char* _name, iproto_cb _cb, int _flags)
 {
 	//
 	// IPROTO_NO_SHARDS_TRANSLATE может быть установлен только вместе с IPROTO_LOCAL
 	//
-	assert (((flags&IPROTO_NO_SHARDS_TRANSLATE) && (flags&IPROTO_LOCAL)) || !(flags&IPROTO_NO_SHARDS_TRANSLATE));
+	assert (((_flags&IPROTO_NO_SHARDS_TRANSLATE) && (_flags&IPROTO_LOCAL)) || !(_flags&IPROTO_NO_SHARDS_TRANSLATE));
+	//
+	// Если обработчик локальный, то ему имя не задаётся, а если нелокальный, то
+	// задаётся обязательно
+	//
+	assert (((_flags&IPROTO_LOCAL) && !_name) || (!(_flags&IPROTO_LOCAL) && _name));
 
-	service_set_handler (s, (struct iproto_handler){.code = cmd, .cb = cb, .flags = flags});
+	struct iproto_handler h;
+	h.cb    = _cb;
+	h.flags = _flags;
+	h.code  = _cmd;
+	h.name  = _name ? stat_name_alloc (0, _name, strlen (_name), NULL) : NULL;
+	service_set_handler (_s, h);
+}
+
+void
+service_register_iproto (struct iproto_service* _s, u32 _cmd, iproto_cb _cb, int _flags)
+{
+	service_register_iproto_full (_s, _cmd, NULL, _cb, _flags);
 }
 
 /**
@@ -867,7 +883,7 @@ iproto_wait4proxy (va_list _ap)
 		//
 		if (rcvr_proxy (msg->shard_id))
 		{
-			if (!(noerror = iproto_proxy_send (rcvr_proxy (msg->shard_id), io, MSG_IPROXY, msg, NULL, 0)))
+			if (!(noerror = iproto_proxy_send (rcvr_proxy (msg->shard_id), io, ih->name, MSG_IPROXY, msg, NULL, 0)))
 				iproto_error (&io->wbuf, msg, ERR_CODE_LEADER_UNKNOW, "no leader, can't send message to leader");
 			break;
 		}
@@ -1022,7 +1038,7 @@ classify (struct iproto_ingress_svc* _io, struct iproto* _msg)
 					// Если соединение с лидером есть, то проксируем запрос
 					// напрямую
 					//
-					return !!iproto_proxy_send (rcvr_proxy (msg->shard_id), _io, MSG_IPROXY, msg, NULL, 0);
+					return !!iproto_proxy_send (rcvr_proxy (msg->shard_id), _io, ih->name, MSG_IPROXY, msg, NULL, 0);
 				}
 				//
 				// Если запрос был проксирован с другого инстанса, то отдаём

@@ -94,6 +94,11 @@ struct iproto_egress* rcvr_proxy (u16 _sid);
 ev_tstamp rcvr_proxy_alive (u16 _sid);
 
 /**
+ * @brief Статистика по проксированию запросов для шарда
+ */
+void rcvr_proxy_stat (u16 _sid, const struct stat_name* _name, double _value);
+
+/**
  * @brief Принудительное закрытие прокси соединения с лидером
  */
 void rcvr_proxy_close (u16 _sid);

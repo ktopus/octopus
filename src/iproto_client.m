@@ -421,7 +421,8 @@ iproto_sync_send (struct iproto_egress* _peer, const struct iproto* _msg, const 
 }
 
 int
-iproto_proxy_send (struct iproto_egress* _to, struct iproto_ingress* _from, u32 _wrap_code, const struct iproto* _msg, const struct iovec* _iov, int _iovcnt)
+iproto_proxy_send (struct iproto_egress* _to, struct iproto_ingress* _from, const struct stat_name* _name,
+				   u32 _wrap_code, const struct iproto* _msg, const struct iovec* _iov, int _iovcnt)
 {
 	assert (_to);
 	assert (_from);
@@ -430,6 +431,9 @@ iproto_proxy_send (struct iproto_egress* _to, struct iproto_ingress* _from, u32 
 	int sync = _wrap_code ? msg_send_wrap (_to, _wrap_code, _msg, _iov, _iovcnt) : msg_send (_to, _msg, _iov, _iovcnt);
 	if ((sync > 0) && _from)
 		proxy_future (_to, _from, _msg, sync);
+	if (_name)
+		rcvr_proxy_stat (_msg->shard_id, _name, sizeof (*_msg) + _msg->data_len);
+
 	return sync;
 }
 

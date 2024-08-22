@@ -115,6 +115,11 @@ struct Route
 	ev_tstamp proxy_alive;
 
 	/**
+	 * @brief Статистика по проксированию запросов для данного шарда
+	 */
+	int proxy_statbase;
+
+	/**
 	 * @brief Признак блокировки создания данного шарда
 	 */
 	bool disabled;
@@ -888,6 +893,16 @@ rcvr_proxy_alive (u16 _sid)
 {
 	assert (_sid < MAX_SHARDS);
 	return g_shards[_sid].proxy_alive;
+}
+
+void
+rcvr_proxy_stat (u16 _sid, const struct stat_name* _name, double _value)
+{
+	assert (_sid < MAX_SHARDS);
+	assert (_name);
+
+	if (g_shards[_sid].proxy_statbase > -1)
+		stat_sum_fastnamed (g_shards[_sid].proxy_statbase, _name, _value);
 }
 
 void
@@ -1712,6 +1727,26 @@ rcvr_udp_notify_cb (struct iproto* _msg)
 			new_proxy = remote_add_peer_primary (peer_addr (cfg_peer_name (peers[0]), PORT_PRIMARY));
 
 		//
+		// Если прокси появился, то регистрируем блок для учёта статистики
+		// проксирования
+		//
+		if (!route->proxy && new_proxy)
+		{
+			char buf[128];
+			snprintf (buf, sizeof (buf) - 1, "shard_%"PRIu16"_proxy", _msg->shard_id);
+			route->proxy_statbase = stat_register_named (buf);
+		}
+		//
+		// Если прокси пропал, то убираем блок для учёта статистики проксирования
+		//
+		else if (route->proxy && !new_proxy)
+		{
+			if (route->proxy_statbase > -1)
+				stat_unregister (route->proxy_statbase);
+			route->proxy_statbase = -1;
+		}
+
+		//
 		// Освобождаем старое соединение. Если оно не равно новому и более
 		// нигде не используется, то оно будет здесь закрыто, а все висящие
 		// на нём клиенты отфутболены с ошибкой
@@ -1946,7 +1981,11 @@ rcvr_udp_check ()
 			// сделать повторный запрос а не заставлять его ждать бесконечно
 			//
 			if (route->proxy)
+			{
 				iproto_remote_stop_reconnect (route->proxy);
+				if (route->proxy_statbase > -1)
+					stat_unregister (route->proxy_statbase);
+			}
 			route->proxy = nil;
 		}
 	}
@@ -3963,6 +4002,7 @@ rcvr_init (void)
 		RWLOCK_INIT (&route->lock);
 		route->proxy = NULL;
 		route->proxy_alive = 0;
+		route->proxy_statbase = -1;
 	}
 
 	//

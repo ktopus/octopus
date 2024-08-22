@@ -37,6 +37,7 @@
 #include <stdint.h>
 
 #include <iproto_def.h>
+#include <stat.h>
 
 //
 // Код 0xff06 зарезервирован для реализации опции LIBIPROTO_OPT_HELLO,
@@ -236,6 +237,11 @@ struct iproto_handler
 	 * @brief Код запроса, по которому будет выбираться данный обработчик
 	 */
 	int code;
+
+	/**
+	 * @brief Имя для статистики по проксированию запроса
+	 */
+	const struct stat_name* name;
 };
 
 struct iproto_service {
@@ -275,8 +281,15 @@ static inline struct iproto_handler *service_find_code(struct iproto_service *s,
 	return &s->default_handler;
 }
 
-void
-service_register_iproto(struct iproto_service *s, u32 cmd, iproto_cb cb, int flags);
+/**
+ * @brief Регистрация любых обработчиков
+ */
+void service_register_iproto_full (struct iproto_service* _s, u32 _cmd, const char* _name, iproto_cb _cb, int _flags);
+
+/**
+ * @brief Регистрация только локальных неименованных обработчиков запросов
+ */
+void service_register_iproto (struct iproto_service* _s, u32 _cmd, iproto_cb _cb, int _flags);
 
 struct iproto_future {
 	TAILQ_ENTRY(iproto_future) link; /* shared by connection->future and mbox */
@@ -385,7 +398,8 @@ struct iproto* iproto_sync_send (struct iproto_egress* _peer, const struct iprot
  *
  * Если @a _wrap_code равен нулю, то сообщение пересылается "как есть", без оборачивания.
  */
-int iproto_proxy_send (struct iproto_egress* _to, struct iproto_ingress* _from, u32 _wrap_code, const struct iproto* _msg, const struct iovec* _iov, int _iovcnt);
+int iproto_proxy_send (struct iproto_egress* _to, struct iproto_ingress* _from, const struct stat_name* _name,
+					   u32 _wrap_code, const struct iproto* _msg, const struct iovec* _iov, int _iovcnt);
 
 /**
  * @brief Создать/инициализировать соединение с заданным клиентом в заданном контексте
