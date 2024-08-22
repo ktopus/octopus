@@ -1682,16 +1682,19 @@ static void
 box_init_secondary (struct iproto_service* _secondary)
 {
 	//
-	// Если задан вторичный сервис для обработки @a iproto-запросов
+	// Если задан вторичный сервис для обработки @a iproto-запросов. Все операции
+	// через второй порт выполняются только локально и не проксируются (это
+	// свзано с тем, что проксирование всегда выполняется только на первичный
+	// порт)
 	//
 	if (_secondary)
 	{
 		//
 		// Разрешены операции выборки данных
 		//
-		service_register_iproto_full (_secondary, NOP         , "box_s_NOP"         , box_select_cb, IPROTO_NONBLOCK);
-		service_register_iproto_full (_secondary, SELECT      , "box_s_SELECT"      , box_select_cb, IPROTO_NONBLOCK);
-		service_register_iproto_full (_secondary, SELECT_LIMIT, "box_s_SELECT_LIMIT", box_select_cb, IPROTO_NONBLOCK);
+		service_register_iproto (_secondary, NOP         , box_select_cb, IPROTO_LOCAL|IPROTO_NONBLOCK);
+		service_register_iproto (_secondary, SELECT      , box_select_cb, IPROTO_LOCAL|IPROTO_NONBLOCK);
+		service_register_iproto (_secondary, SELECT_LIMIT, box_select_cb, IPROTO_LOCAL|IPROTO_NONBLOCK);
 
 		//
 		// Операции модификации данных заблокированы
@@ -1716,7 +1719,7 @@ box_init_secondary (struct iproto_service* _secondary)
 		// На втором порту можно выполнять LUA-скрипты только в режиме
 		// только-чтение
 		//
-		service_register_iproto_full (_secondary, EXEC_LUA_RO, "box_s_EXEC_LUA_RO", box_proc_cb, IPROTO_NONBLOCK);
+		service_register_iproto (_secondary, EXEC_LUA_RO, box_proc_cb, IPROTO_LOCAL|IPROTO_NONBLOCK);
 #endif
 	}
 }
