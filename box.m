@@ -1604,8 +1604,6 @@ box_roerr (struct netmsg_head* _h __attribute__((unused)), struct iproto* _reque
 	iproto_raise (ERR_CODE_NODE_IS_RO, "updates are forbidden");
 }
 
-#define foreach_op(...) for (int* op = (int[]){__VA_ARGS__, 0}; *op; ++op)
-
 /**
  * @brief Регистрация обработчиков первичного сервиса
  */
@@ -1621,8 +1619,9 @@ box_init_primary (struct iproto_service* _primary)
 	// поэтому они выполняются в основной нити обработки запросов без
 	// передачи их в нити "воркеры", поскольку это бессмыслено
 	//
-	foreach_op (NOP, SELECT, SELECT_LIMIT)
-		service_register_iproto (_primary, *op, box_select_cb, IPROTO_NONBLOCK);
+	service_register_iproto_full (_primary, NOP         , "box_NOP"         , box_select_cb, IPROTO_NONBLOCK);
+	service_register_iproto_full (_primary, SELECT      , "box_SELECT"      , box_select_cb, IPROTO_NONBLOCK);
+	service_register_iproto_full (_primary, SELECT_LIMIT, "box_SELECT_LIMIT", box_select_cb, IPROTO_NONBLOCK);
 
 	//
 	// Регистрируем обработчики команд модификации данных
@@ -1641,8 +1640,10 @@ box_init_primary (struct iproto_service* _primary)
 	// регистрировать обработчики без указания флага IPROTO_WLOCK и выполнять
 	// запросы "параллельно"
 	//
-	foreach_op (INSERT, UPDATE_FIELDS, DELETE, DELETE_1_3)
-		service_register_iproto (_primary, *op, box_cb, IPROTO_ON_LEADER);
+	service_register_iproto_full (_primary, INSERT       , "box_INSERT"       , box_cb, IPROTO_ON_LEADER);
+	service_register_iproto_full (_primary, UPDATE_FIELDS, "box_UPDATE_FIELDS", box_cb, IPROTO_ON_LEADER);
+	service_register_iproto_full (_primary, DELETE       , "box_DELETE"       , box_cb, IPROTO_ON_LEADER);
+	service_register_iproto_full (_primary, DELETE_1_3   , "box_DELETE_1_3"   , box_cb, IPROTO_ON_LEADER);
 
 	//
 	// Регистрируем обработчики команд модификации структуры данных
@@ -1651,8 +1652,11 @@ box_init_primary (struct iproto_service* _primary)
 	// работы в режиме исключительного доступа к шарду и могут выполняться только
 	// на мастере, поэтому регистрируем их с флагами IPROTO_ON_LEADER и IPROTO_WLOCK
 	//
-	foreach_op (CREATE_OBJECT_SPACE, CREATE_INDEX, DROP_OBJECT_SPACE, DROP_INDEX, TRUNCATE)
-		service_register_iproto (_primary, *op, box_meta_cb, IPROTO_ON_LEADER|IPROTO_WLOCK);
+	service_register_iproto_full (_primary, CREATE_OBJECT_SPACE, "box_CREATE_OBJECT_SPACE", box_meta_cb, IPROTO_ON_LEADER|IPROTO_WLOCK);
+	service_register_iproto_full (_primary, CREATE_INDEX       , "box_CREATE_INDEX"       , box_meta_cb, IPROTO_ON_LEADER|IPROTO_WLOCK);
+	service_register_iproto_full (_primary, DROP_OBJECT_SPACE  , "box_DROP_OBJECT_SPACE"  , box_meta_cb, IPROTO_ON_LEADER|IPROTO_WLOCK);
+	service_register_iproto_full (_primary, DROP_INDEX         , "box_DROP_INDEX"         , box_meta_cb, IPROTO_ON_LEADER|IPROTO_WLOCK);
+	service_register_iproto_full (_primary, TRUNCATE           , "box_TRUNCATE"           , box_meta_cb, IPROTO_ON_LEADER|IPROTO_WLOCK);
 
 #if CFG_lua_path || CFG_caml_path
 	//
@@ -1660,14 +1664,14 @@ box_init_primary (struct iproto_service* _primary)
 	// Таким образом гарантируется, что поведение octopus4 с точки зрения
 	// клиентов octopus3 не меняется
 	//
-	service_register_iproto (_primary, EXEC_LUA, box_proc_cb, IPROTO_ON_LEADER);
+	service_register_iproto_full (_primary, EXEC_LUA, "box_EXEC_LUA", box_proc_cb, IPROTO_ON_LEADER);
 
 	//
 	// LUA-скрипты, которые только выбирают данные запускаются на лидере или
 	// фолловерах. При этом они выполняются в основном потоке обработки запроса
 	// и не передаются воркерам (аналогично SELECT-запросам)
 	//
-	service_register_iproto (_primary, EXEC_LUA_RO, box_proc_cb, IPROTO_NONBLOCK);
+	service_register_iproto_full (_primary, EXEC_LUA_RO, "box_EXEC_LUA_RO", box_proc_cb, IPROTO_NONBLOCK);
 #endif
 }
 
@@ -1685,34 +1689,34 @@ box_init_secondary (struct iproto_service* _secondary)
 		//
 		// Разрешены операции выборки данных
 		//
-		foreach_op (NOP, SELECT, SELECT_LIMIT)
-			service_register_iproto (_secondary, *op, box_select_cb, IPROTO_NONBLOCK);
+		service_register_iproto_full (_secondary, NOP         , "box_s_NOP"         , box_select_cb, IPROTO_NONBLOCK);
+		service_register_iproto_full (_secondary, SELECT      , "box_s_SELECT"      , box_select_cb, IPROTO_NONBLOCK);
+		service_register_iproto_full (_secondary, SELECT_LIMIT, "box_s_SELECT_LIMIT", box_select_cb, IPROTO_NONBLOCK);
 
 		//
 		// Операции модификации данных заблокированы
 		//
-		foreach_op (INSERT,
-					UPDATE_FIELDS,
-					DELETE,
-					DELETE_1_3,
-					CREATE_OBJECT_SPACE,
-					CREATE_INDEX,
-					DROP_OBJECT_SPACE,
-					DROP_INDEX,
-					TRUNCATE)
-			service_register_iproto (_secondary, *op, box_roerr, IPROTO_NONBLOCK);
+		service_register_iproto (_secondary, INSERT             , box_roerr, IPROTO_LOCAL|IPROTO_NONBLOCK);
+		service_register_iproto (_secondary, UPDATE_FIELDS      , box_roerr, IPROTO_LOCAL|IPROTO_NONBLOCK);
+		service_register_iproto (_secondary, DELETE             , box_roerr, IPROTO_LOCAL|IPROTO_NONBLOCK);
+		service_register_iproto (_secondary, DELETE_1_3         , box_roerr, IPROTO_LOCAL|IPROTO_NONBLOCK);
+		service_register_iproto (_secondary, CREATE_OBJECT_SPACE, box_roerr, IPROTO_LOCAL|IPROTO_NONBLOCK);
+		service_register_iproto (_secondary, CREATE_INDEX       , box_roerr, IPROTO_LOCAL|IPROTO_NONBLOCK);
+		service_register_iproto (_secondary, DROP_OBJECT_SPACE  , box_roerr, IPROTO_LOCAL|IPROTO_NONBLOCK);
+		service_register_iproto (_secondary, DROP_INDEX         , box_roerr, IPROTO_LOCAL|IPROTO_NONBLOCK);
+		service_register_iproto (_secondary, TRUNCATE           , box_roerr, IPROTO_LOCAL|IPROTO_NONBLOCK);
 
 #if CFG_lua_path || CFG_caml_path
 		//
 		// LUA-скрипты, которые могут менять данные заблокированы
 		//
-		service_register_iproto (_secondary, EXEC_LUA, box_roerr, IPROTO_NONBLOCK);
+		service_register_iproto (_secondary, EXEC_LUA, box_roerr, IPROTO_LOCAL|IPROTO_NONBLOCK);
 
 		//
 		// На втором порту можно выполнять LUA-скрипты только в режиме
 		// только-чтение
 		//
-		service_register_iproto (_secondary, EXEC_LUA_RO, box_proc_cb, IPROTO_NONBLOCK);
+		service_register_iproto_full (_secondary, EXEC_LUA_RO, "box_s_EXEC_LUA_RO", box_proc_cb, IPROTO_NONBLOCK);
 #endif
 	}
 }
