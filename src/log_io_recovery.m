@@ -1985,6 +1985,7 @@ rcvr_udp_check ()
 				iproto_remote_stop_reconnect (route->proxy);
 				if (route->proxy_statbase > -1)
 					stat_unregister (route->proxy_statbase);
+				route->proxy_statbase = -1;
 			}
 			route->proxy = nil;
 		}

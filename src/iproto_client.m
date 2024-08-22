@@ -43,7 +43,9 @@
 #include <sys/socket.h>
 #include <netinet/tcp.h>
 
+#if OCT_RECOVERY
 #include <log_io_recovery.h>
+#endif
 
 static struct slab_cache g_future_cache;
 static struct mh_i32_t* g_sync2future;
@@ -421,8 +423,9 @@ iproto_sync_send (struct iproto_egress* _peer, const struct iproto* _msg, const 
 }
 
 int
-iproto_proxy_send (struct iproto_egress* _to, struct iproto_ingress* _from, const struct stat_name* _name,
-				   u32 _wrap_code, const struct iproto* _msg, const struct iovec* _iov, int _iovcnt)
+iproto_proxy_send (struct iproto_egress* _to, struct iproto_ingress* _from,
+				   const struct stat_name* _name _unused_, u32 _wrap_code,
+				   const struct iproto* _msg, const struct iovec* _iov, int _iovcnt)
 {
 	assert (_to);
 	assert (_from);
@@ -431,8 +434,11 @@ iproto_proxy_send (struct iproto_egress* _to, struct iproto_ingress* _from, cons
 	int sync = _wrap_code ? msg_send_wrap (_to, _wrap_code, _msg, _iov, _iovcnt) : msg_send (_to, _msg, _iov, _iovcnt);
 	if ((sync > 0) && _from)
 		proxy_future (_to, _from, _msg, sync);
-	if (_name)
+
+#if OCT_RECOVERY
+	if ((sync > 0) && _name)
 		rcvr_proxy_stat (_msg->shard_id, _name, sizeof (*_msg) + _msg->data_len);
+#endif
 
 	return sync;
 }
@@ -621,11 +627,13 @@ iproto_future_resolve (struct iproto_egress* _peer, struct iproto* _msg)
 			if (future->ingress)
 			{
 				_msg->sync = future->proxy_request.sync;
+#if OCT_RECOVERY
 				if (future->proxy_request.shard_id_translated)
 				{
 					_msg->shard_id_translated = 0;
 					_msg->shard_id            = rcvr_shard_from (_msg->shard_id);
 				}
+#endif
 				net_add_iov_dup (&future->ingress->wbuf, _msg, sizeof (*_msg) + _msg->data_len);
 				ev_io_start (&future->ingress->out);
 			}
