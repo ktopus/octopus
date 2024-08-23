@@ -11,6 +11,7 @@
 #include <net_io.h>
 #include <say.h>
 #include <stat.h>
+#include <fiber.h>
 #include <octopus_ev.h>
 
 #include <graphite.h>
@@ -77,8 +78,10 @@ extern const char octopus_bundle_string[];
  * Размер пакета и количество переменных в пакете.
  */
 #define GRAPHITE_STAT(_) \
-	_(SEND_BLOCK_SIZE, 0) \
-	_(SEND_BLOCK_VARS, 1)
+	_(SEND_BLOCK_SIZE   , 0) \
+	_(SEND_BLOCK_VARS   , 1) \
+	_(SEND_BLOCK_DELAYED, 2) \
+	_(SEND_BLOCK_ERRS   , 3)
 
 /**
  * @brief Определяем константы для статических переменных
@@ -94,6 +97,76 @@ static const char* const g_graphite_statnames[] = ENUM_STR_INITIALIZER (GRAPHITE
  * @brief Идентификатор блока статистики для данной подсистемы
  */
 static int g_graphite_statbase = -1;
+
+/**
+ * @brief Нить для отправки данных при занятости сокета
+ *
+ * FIXME: нужно установить защиту на количество запущенных нитей, чтобы
+ *        предотвратить его неограниченный рост.
+ */
+static void
+graphite_send_fb (va_list _ap)
+{
+	//
+	// Буфер для отправки
+	//
+	const char* sbuf = va_arg (_ap, const char*);
+	int         slen = va_arg (_ap, int);
+	int         vcnt = va_arg (_ap, int);
+
+	//
+	// Копируем его локально
+	//
+	char* dbuf = memcpy (palloc (fiber->pool, slen), sbuf, slen);
+
+	//
+	// Пока данные не будут отправлены или ожидание отправки не будет
+	// прервано
+	//
+	for (;;)
+	{
+		//
+		// Ждём готовности сокета для отправки данных. Если ожидание прервано,
+		// или завершилось таймаутом, то выходим
+		//
+		if (fiber_io_ready (g_sock, EV_WRITE, 0.0) <= 0)
+		{
+			say_warn ("%s: can't send packet to '%s', cancelled", __func__,
+					  sintoa (&g_addr));
+			break;
+		}
+
+		//
+		// Пишем данные в сокет в неблокирующемся режиме
+		//
+		ssize_t r = sendto (g_sock, dbuf, slen, MSG_DONTWAIT,
+							(struct sockaddr*)&g_addr, sizeof (g_addr));
+		//
+		// Если все успешно отправлено, то регистрируем статистику и завершаем
+		// нить отправки
+		//
+		if (r > 0)
+		{
+			stat_aggregate_static (g_graphite_statbase, SEND_BLOCK_SIZE, slen);
+			stat_aggregate_static (g_graphite_statbase, SEND_BLOCK_VARS, vcnt);
+			break;
+		}
+
+		//
+		// Если возникла ошибка отправки, не связанная с блокировкой сокета
+		//
+		if ((r < 0) && (errno != EINTR) && (errno != EAGAIN) && (errno != EWOULDBLOCK))
+		{
+			stat_aggregate_static (g_graphite_statbase, SEND_BLOCK_ERRS, 1);
+			say_syserror ("%s: can't send packet to '%s'", __func__, sintoa (&g_addr));
+			break;
+		}
+
+		//
+		// В остальных случаях повторяем попытку отправить данные
+		//
+	}
+}
 
 /**
  * @brief Отправить данные в Графит
@@ -125,16 +198,43 @@ graphite_send (const char* _vbuf, int _vlen)
 		if (graphite_is_active ())
 		{
 			//
-			// Отправка выполняется в неблокирующем режиме
+			// Отправка выполняется в неблокирующемся режиме
 			//
-			sendto (g_sock, g_buf, g_buf_len, MSG_DONTWAIT,
-					(struct sockaddr*)&g_addr, sizeof (g_addr));
+			ssize_t r = sendto (g_sock, g_buf, g_buf_len, MSG_DONTWAIT,
+								(struct sockaddr*)&g_addr, sizeof (g_addr));
 
 			//
-			// Регистрируем статистику по отправленному блоку
+			// Если данные успешно отправлены, то регистрируем статистику по
+			// отправленному блоку
 			//
-			stat_aggregate_static (g_graphite_statbase, SEND_BLOCK_SIZE, g_buf_len);
-			stat_aggregate_static (g_graphite_statbase, SEND_BLOCK_VARS, g_buf_vars);
+			if (r > 0)
+			{
+				stat_aggregate_static (g_graphite_statbase, SEND_BLOCK_SIZE, g_buf_len);
+				stat_aggregate_static (g_graphite_statbase, SEND_BLOCK_VARS, g_buf_vars);
+			}
+			//
+			// При ошибке отправке данных
+			//
+			else
+			{
+				//
+				// Если возникла ошибка отправки, не связанная с блокировкой сокета
+				//
+				if ((r < 0) && (errno != EINTR) && (errno != EAGAIN) && (errno != EWOULDBLOCK))
+				{
+					stat_aggregate_static (g_graphite_statbase, SEND_BLOCK_ERRS, 1);
+					say_syserror ("%s: can't send packet to '%s'", __func__, sintoa (&g_addr));
+				}
+				//
+				// Иначе запускаем отдельную нить отправки данных по готовности
+				// сокета
+				//
+				else
+				{
+					stat_aggregate_static (g_graphite_statbase, SEND_BLOCK_DELAYED, 1);
+					fiber_create ("graphite/send", graphite_send_fb, g_buf, g_buf_len, g_buf_vars);
+				}
+			}
 		}
 
 		//

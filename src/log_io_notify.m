@@ -110,8 +110,10 @@ static u16 g_nhdls_len = 0;
  * Размер пакета и количество уведомлений в пакете.
  */
 #define NOTIFY_STAT(_) \
-	_(SEND_BLOCK_SIZE, 0) \
-	_(SEND_BLOCK_MSGS, 1)
+	_(SEND_BLOCK_SIZE   , 0) \
+	_(SEND_BLOCK_MSGS   , 1) \
+	_(SEND_BLOCK_DELAYED, 2) \
+	_(SEND_BLOCK_ERRS   , 3)
 
 /**
  * @brief Определяем константы для статических переменных
@@ -372,6 +374,80 @@ notify_init ()
 }
 
 /**
+ * @brief Нить для отправки данных при занятости сокета
+ *
+ * FIXME: нужно установить защиту на количество запущенных нитей, чтобы
+ *        предотвратить его неограниченный рост.
+ */
+static void
+notify_send_fb (va_list _ap)
+{
+	//
+	// Буфер для отправки
+	//
+	const char* sbuf = va_arg (_ap, const char*);
+	int         slen = va_arg (_ap, int);
+	int         ntfs = va_arg (_ap, int);
+	//
+	// Адрес для отправки
+	//
+	struct sockaddr_in addr = *va_arg (_ap, struct sockaddr_in*);
+
+	//
+	// Копируем его локально
+	//
+	char* dbuf = memcpy (palloc (fiber->pool, slen), sbuf, slen);
+
+	//
+	// Пока данные не будут отправлены или ожидание отправки не будет
+	// прервано
+	//
+	for (;;)
+	{
+		//
+		// Ждём готовности сокета для отправки данных. Если ожидание прервано,
+		// или завершилось таймаутом, то выходим
+		//
+		if (fiber_io_ready (g_sock, EV_WRITE, 0.0) <= 0)
+		{
+			say_warn ("%s: can't send notify to '%s', cancelled", __func__,
+					  sintoa (&addr));
+			break;
+		}
+
+		//
+		// Пишем данные в сокет в неблокирующемся режиме
+		//
+		ssize_t r = sendto (g_sock, dbuf, slen, MSG_DONTWAIT,
+							(struct sockaddr*)&addr, sizeof (addr));
+		//
+		// Если все успешно отправлено, то регистрируем статистику и завершаем
+		// нить отправки
+		//
+		if (r > 0)
+		{
+			stat_aggregate_static (g_notify_statbase, SEND_BLOCK_SIZE, slen);
+			stat_aggregate_static (g_notify_statbase, SEND_BLOCK_MSGS, ntfs);
+			break;
+		}
+
+		//
+		// Если возникла ошибка отправки, не связанная с блокировкой сокета
+		//
+		if ((r < 0) && (errno != EINTR) && (errno != EAGAIN) && (errno != EWOULDBLOCK))
+		{
+			stat_aggregate_static (g_notify_statbase, SEND_BLOCK_ERRS, 1);
+			say_syserror ("%s: can't send notify to '%s'", __func__, sintoa (&addr));
+			break;
+		}
+
+		//
+		// В остальных случаях повторяем попытку отправить данные
+		//
+	}
+}
+
+/**
  * @brief Общий размер iproto сообщения
  */
 #define MSG_SIZE(_msg) (sizeof (*(_msg)) + (_msg)->data_len)
@@ -436,15 +512,43 @@ notify (struct iproto* _hdr, struct iovec* _iov, size_t _iovlen)
 				// Отправляем накопленные сообщения очередному инстансу без
 				// блокировки
 				//
-				sendto (g_sock, g_buf, g_buf_len, MSG_DONTWAIT,
-						(struct sockaddr*)&g_peer_addrs[i],
-						sizeof (g_peer_addrs[i]));
+				ssize_t r = sendto (g_sock, g_buf, g_buf_len, MSG_DONTWAIT,
+									(struct sockaddr*)&g_peer_addrs[i],
+									sizeof (g_peer_addrs[i]));
 
 				//
-				// Регистрируем статистику по отправленному блоку
+				// Если данные успешно отправлены, то регистрируем статистику по
+				// отправленному блоку
 				//
-				stat_aggregate_static (g_notify_statbase, SEND_BLOCK_SIZE, g_buf_len);
-				stat_aggregate_static (g_notify_statbase, SEND_BLOCK_MSGS, g_buf_ntfs);
+				if (r > 0)
+				{
+					stat_aggregate_static (g_notify_statbase, SEND_BLOCK_SIZE, g_buf_len);
+					stat_aggregate_static (g_notify_statbase, SEND_BLOCK_MSGS, g_buf_ntfs);
+				}
+				//
+				// При ошибке отправке данных
+				//
+				else
+				{
+					//
+					// Если возникла ошибка отправки, не связанная с блокировкой сокета
+					//
+					if ((r < 0) && (errno != EINTR) && (errno != EAGAIN) && (errno != EWOULDBLOCK))
+					{
+						stat_aggregate_static (g_notify_statbase, SEND_BLOCK_ERRS, 1);
+						say_syserror ("%s: can't send notify to '%s'", __func__,
+									  sintoa (&g_peer_addrs[i]));
+					}
+					//
+					// Иначе запускаем отдельную нить отправки данных по готовности
+					// сокета
+					//
+					else
+					{
+						stat_aggregate_static (g_notify_statbase, SEND_BLOCK_DELAYED, 1);
+						fiber_create ("notify/send", notify_send_fb, g_buf, g_buf_len, g_buf_ntfs, &g_peer_addrs[i]);
+					}
+				}
 			}
 		}
 
