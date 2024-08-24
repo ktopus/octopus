@@ -78,10 +78,10 @@ extern const char octopus_bundle_string[];
  * Размер пакета и количество переменных в пакете.
  */
 #define GRAPHITE_STAT(_) \
-	_(SEND_BLOCK_SIZE   , 0) \
-	_(SEND_BLOCK_VARS   , 1) \
-	_(SEND_BLOCK_DELAYED, 2) \
-	_(SEND_BLOCK_ERRS   , 3)
+	_(SEND_BLOCK_SIZE, 0) \
+	_(SEND_BLOCK_VARS, 1) \
+	_(SEND_BLOCK_WBLK, 2) \
+	_(SEND_BLOCK_ERRS, 3)
 
 /**
  * @brief Определяем константы для статических переменных
@@ -231,7 +231,7 @@ graphite_send (const char* _vbuf, int _vlen)
 				//
 				else
 				{
-					stat_aggregate_static (g_graphite_statbase, SEND_BLOCK_DELAYED, 1);
+					stat_aggregate_static (g_graphite_statbase, SEND_BLOCK_WBLK, 1);
 					fiber_create ("graphite/send", graphite_send_fb, g_buf, g_buf_len, g_buf_vars);
 				}
 			}

@@ -110,10 +110,10 @@ static u16 g_nhdls_len = 0;
  * Размер пакета и количество уведомлений в пакете.
  */
 #define NOTIFY_STAT(_) \
-	_(SEND_BLOCK_SIZE   , 0) \
-	_(SEND_BLOCK_MSGS   , 1) \
-	_(SEND_BLOCK_DELAYED, 2) \
-	_(SEND_BLOCK_ERRS   , 3)
+	_(SEND_BLOCK_SIZE, 0) \
+	_(SEND_BLOCK_MSGS, 1) \
+	_(SEND_BLOCK_WBLK, 2) \
+	_(SEND_BLOCK_ERRS, 3)
 
 /**
  * @brief Определяем константы для статических переменных
@@ -545,7 +545,7 @@ notify (struct iproto* _hdr, struct iovec* _iov, size_t _iovlen)
 					//
 					else
 					{
-						stat_aggregate_static (g_notify_statbase, SEND_BLOCK_DELAYED, 1);
+						stat_aggregate_static (g_notify_statbase, SEND_BLOCK_WBLK, 1);
 						fiber_create ("notify/send", notify_send_fb, g_buf, g_buf_len, g_buf_ntfs, &g_peer_addrs[i]);
 					}
 				}
