@@ -16,10 +16,11 @@ end
 stat = stat or {}
 
 --
--- Глобальный список блоков статистических переменных, зарегистрированных из
--- LUA-скриптов
+-- Глобальные списки блоков статистических переменных, зарегистрированных из
+-- LUA-скриптов (по имени и по номеру)
 --
-stat.collectors = {}
+stat.collectors_by_name = {}
+stat.collectors_by_base = {}
 
 --
 -- Функция, которая вызывается из модуля stat.m для сохранения данных в блоке
@@ -31,7 +32,7 @@ function stat.__get_current__ (_base)
 	-- Запись о блоке статистических переменных в списке stat.collector,
 	-- которая соответствует _base
 	--
-	local sb = assert (stat.collectors[_base], "no collector registered")
+	local sb = assert (stat.collectors_by_base[_base], "no collector registered")
 
 	--
 	-- Вызываем для него зарегистрированную функцию get_current с передачей
@@ -67,8 +68,8 @@ function stat.klass:new (_name, _get_current)
 	--
 	-- Если блок с таким именем уже есть, то его и возвращаем
 	--
-	if stat.collectors[name] then
-		return stat.collectors[name]
+	if stat.collectors_by_name[name] then
+		return stat.collectors_by_name[name]
 	end
 
 	--
@@ -93,7 +94,7 @@ function stat.klass:new (_name, _get_current)
 	-- функцию __get_current__ в заданный функциональный объект _get_current
 	--
 	if _get_current then
-		sb.base = ffi.C.stat_register_callback (name, ffi.C.stat_lua_callback, NULL)
+		sb.base = ffi.C.stat_register_callback (name, ffi.C.stat_lua_cb, NULL)
 	--
 	-- Если _get_current не задана, то регистрируем блок только с динамическими
 	-- переменными
@@ -106,8 +107,8 @@ function stat.klass:new (_name, _get_current)
 	-- Запоминаем зарегистрированный блок в глобальной таблице и под именем
 	-- и под идентификатором блока
 	--
-	stat.collectors[sb.name] = sb
-	stat.collectors[sb.base] = sb
+	stat.collectors_by_name[sb.name] = sb
+	stat.collectors_by_base[sb.base] = sb
 
 	return sb
 end
@@ -120,34 +121,28 @@ function stat.new (_name, _get_current)
 end
 
 --
--- Просто локальное сокращение для более короткой записи определений методов
--- объекта класса
---
-local meths = stat.klass.__index
-
---
 -- Удаление блока статистических переменных
 --
-function meths:unregister ()
+function stat.klass.__index:unregister ()
 	--
 	-- Проверяем, что данный блок ещё не был удалён из подсистемы статистики
 	--
-	local sb = assert (stat.collectors[self.base], "no collector registered")
+	local sb = assert (stat.collectors_by_base[self.base], "no collector registered")
 
 	ffi.C.stat_unregister (sb.base)
-	stat.collectors[sb.name] = nil
-	stat.collectors[sb.base] = nil
+	stat.collectors_by_name[sb.name] = nil
+	stat.collectors_by_base[sb.base] = nil
 end
 
 --
 -- Метод объекта типа stat.klass для вызова stat_sum_named с 1 в качестве
 -- значения
 --
-function meths:add1 (_name)
+function stat.klass.__index:add1 (_name)
 	--
 	-- Проверяем, что данный блок ещё не был удалён из подсистемы статистики
 	--
-	local sb = assert (stat.collectors[self.base], "no collector registered")
+	local sb = assert (stat.collectors_by_base[self.base], "no collector registered")
 
 	local name = tostring (_name)
 	ffi.C.stat_sum_named (sb.base, name, #name, 1)
@@ -157,11 +152,11 @@ end
 -- Метод объекта типа stat.klass для вызова stat_sum_named с _v в качестве
 -- значения
 --
-function meths:add (_name, _v)
+function stat.klass.__index:add (_name, _v)
 	--
 	-- Проверяем, что данный блок ещё не был удалён из подсистемы статистики
 	--
-	local sb = assert (stat.collectors[self.base], "no collector registered")
+	local sb = assert (stat.collectors_by_base[self.base], "no collector registered")
 
 	local name = tostring (_name)
 	ffi.C.stat_sum_named (sb.base, name, #name, _v)
@@ -170,11 +165,11 @@ end
 --
 -- Метод объекта типа stat.klass для вызова stat_gauge_named
 --
-function meths:gauge (_name, _v)
+function stat.klass.__index:gauge (_name, _v)
 	--
 	-- Проверяем, что данный блок ещё не был удалён из подсистемы статистики
 	--
-	local sb = assert (stat.collectors[self.base], "no collector registered")
+	local sb = assert (stat.collectors_by_base[self.base], "no collector registered")
 
 	local name = tostring (_name)
 	ffi.C.stat_gauge_named (sb.base, name, #name, _v)
@@ -183,11 +178,11 @@ end
 --
 -- Метод объекта типа stat.klass для вызова stat_aggregate_named
 --
-function meths:avg (_name, _v)
+function stat.klass.__index:avg (_name, _v)
 	--
 	-- Проверяем, что данный блок ещё не был удалён из подсистемы статистики
 	--
-	local sb = assert (stat.collectors[self.base], "no collector registered")
+	local sb = assert (stat.collectors_by_base[self.base], "no collector registered")
 
 	local name = tostring (_name)
 	ffi.C.stat_aggregate_named (sb.base, name, #name, _v)
@@ -196,11 +191,11 @@ end
 --
 -- Метод объекта типа stat.klass для вызова stat_report_sum_named
 --
-function meths:report_sum (_name, _cnt, _sum)
+function stat.klass.__index:report_sum (_name, _cnt, _sum)
 	--
 	-- Проверяем, что данный блок ещё не был удалён из подсистемы статистики
 	--
-	local sb = assert (stat.collectors[self.base], "no collector registered")
+	local sb = assert (stat.collectors_by_base[self.base], "no collector registered")
 
 	local name = tostring (_name)
 	ffi.C.stat_report_sum_named (sb.base, name, #name, _cnt, _sum)
@@ -209,11 +204,11 @@ end
 --
 -- Метод объекта типа stat.klass для вызова stat_report_gauge_named
 --
-function meths:report_gauge (_name, _v)
+function stat.klass.__index:report_gauge (_name, _v)
 	--
 	-- Проверяем, что данный блок ещё не был удалён из подсистемы статистики
 	--
-	local sb = assert (stat.collectors[self.base], "no collector registered")
+	local sb = assert (stat.collectors_by_base[self.base], "no collector registered")
 
 	local name = tostring (_name)
 	ffi.C.stat_report_gauge_named (sb.base, name, #name, _v)
@@ -222,12 +217,20 @@ end
 --
 -- Метод объекта типа stat.klass для вызова stat_report_aggregate_named
 --
-function meths:report_aggregate (_name, _cnt, _sum, _sum2, _min, _max)
+function stat.klass.__index:report_aggregate (_name, _cnt, _sum, _sum2, _min, _max)
 	--
 	-- Проверяем, что данный блок ещё не был удалён из подсистемы статистики
 	--
-	local sb = assert (stat.collectors[self.base], "no collector registered")
+	local sb = assert (stat.collectors_by_base[self.base], "no collector registered")
 
 	local name = tostring (_name)
 	ffi.C.stat_report_aggregate_named (sb.base, name, #name, _cnt, _sum, _sum2, _min, _max)
 end
+
+--
+-- Настраиваем сбор статистики по использованию LUA
+--
+local function stat_lua (_sb)
+	_sb:gauge ("gc_count", collectgarbage ("count"))
+end
+stat.new ("lua", stat_lua)
