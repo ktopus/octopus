@@ -48,7 +48,7 @@ static int  g_buf_vars = 0;
  */
 /** {*/
 static char g_vbuf[sizeof (g_buf)/4];
-static char g_vbuf_pfx_len = 0;
+static int  g_vbuf_pfx_len = 0;
 /** }*/
 
 /**
@@ -303,7 +303,12 @@ graphite_send1 (char const* _name, double _value)
 {
 	int vlen = snprintf (g_vbuf + g_vbuf_pfx_len, sizeof (g_vbuf) - g_vbuf_pfx_len,
 						 "%s %.3f %d\n", _name, _value, (u32)ev_now ());
-	graphite_send (g_vbuf, g_vbuf_pfx_len + vlen);
+	if ((g_vbuf_pfx_len + vlen) < sizeof (g_vbuf))
+		graphite_send (g_vbuf, g_vbuf_pfx_len + vlen);
+	else
+		say_error ("%s: graphite variable '%.*s.%s %.3f %d' doesn't fit into "
+				   "buffer with %zu size", __func__, g_vbuf_pfx_len, g_vbuf,
+				   _name, _value, (u32)ev_now (), sizeof (g_vbuf));
 }
 
 void
@@ -311,7 +316,12 @@ graphite_send2 (char const* _base, char const* _name, double _value)
 {
 	int vlen = snprintf (g_vbuf + g_vbuf_pfx_len, sizeof (g_vbuf) - g_vbuf_pfx_len,
 						 "%s.%s %.3f %d\n", _base, _name, _value, (u32)ev_now ());
-	graphite_send (g_vbuf, g_vbuf_pfx_len + vlen);
+	if ((g_vbuf_pfx_len + vlen) < sizeof (g_vbuf))
+		graphite_send (g_vbuf, g_vbuf_pfx_len + vlen);
+	else
+		say_error ("%s: graphite variable '%.*s.%s.%s %.3f %d' doesn't fit into "
+				   "buffer with %zu size", __func__, g_vbuf_pfx_len, g_vbuf,
+				   _base, _name, _value, (u32)ev_now (), sizeof (g_vbuf));
 }
 
 void
@@ -319,7 +329,12 @@ graphite_send3 (char const* _base, char const* _name, char const* _sfx, double _
 {
 	int vlen = snprintf (g_vbuf + g_vbuf_pfx_len, sizeof (g_vbuf) - g_vbuf_pfx_len,
 						 "%s.%s.%s %.3f %d\n", _base, _name, _sfx, _value, (u32)ev_now ());
-	graphite_send (g_vbuf, g_vbuf_pfx_len + vlen);
+	if ((g_vbuf_pfx_len + vlen) < sizeof (g_vbuf))
+		graphite_send (g_vbuf, g_vbuf_pfx_len + vlen);
+	else
+		say_error ("%s: graphite variable '%.*s.%s.%s.%s %.3f %d' doesn't "
+				   "fit into buffer with %zu size", __func__, g_vbuf_pfx_len, g_vbuf,
+				   _base, _name, _sfx, _value, (u32)ev_now (), sizeof (g_vbuf));
 }
 
 /**
