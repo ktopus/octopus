@@ -407,8 +407,9 @@ graphite_init ()
 	// Выводим в буфер для форматирования переменных общий префикс
 	//
 	static const char g_pfx[] = "my.octopus4.";
-	g_vbuf_pfx_len = snprintf (g_vbuf, sizeof (g_vbuf) - 1, "%s%s%s%s%s.", g_pfx,
-							hostname, addr ? ":" : "", addr ?: "", cfg.custom_proc_title ?: "");
+	g_vbuf_pfx_len = snprintf (g_vbuf, sizeof (g_vbuf) - 1, "%s%s%s%s%s.",
+							   g_pfx, hostname, addr ? ":" : "",
+							   addr ?: "", cfg.custom_proc_title ?: "");
 	//
 	// Если префикс получился больше четверти размера буфера для переменной, то
 	// используем вместо него префикс g_pfx + pid, чтобы хоть как-то различать
