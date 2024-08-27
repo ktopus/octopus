@@ -406,16 +406,17 @@ graphite_init ()
 	//
 	// Выводим в буфер для форматирования переменных общий префикс
 	//
-	static const char g_pfx[] = "my.octopus.";
+	static const char g_pfx[] = "my.octopus4.";
 	g_vbuf_pfx_len = snprintf (g_vbuf, sizeof (g_vbuf) - 1, "%s%s%s%s%s.", g_pfx,
 							hostname, addr ? ":" : "", addr ?: "", cfg.custom_proc_title ?: "");
 	//
 	// Если префикс получился больше четверти размера буфера для переменной, то
 	// используем вместо него префикс g_pfx + pid, чтобы хоть как-то различать
-	// переменные
+	// переменные отдельных инстансов
 	//
 	if (g_vbuf_pfx_len > (sizeof (g_vbuf)/4))
-		g_vbuf_pfx_len = snprintf (g_vbuf, sizeof (g_vbuf) - 1, "%s.%d.", g_pfx, (int)getpid ());
+		g_vbuf_pfx_len = snprintf (g_vbuf, sizeof (g_vbuf) - 1, "%s.%d.",
+								   g_pfx, (int)getpid ());
 
 	//
 	// Заменяем недопустимые символы в префиксе на '_' (без последней точки)
@@ -439,7 +440,8 @@ graphite_init ()
 	//
 	// Регистрируем блок переменных для сбора статистики
 	//
-	g_graphite_statbase = stat_register_static ("graphite", g_graphite_statnames, nelem (g_graphite_statnames));
+	g_graphite_statbase = stat_register_static ("graphite", g_graphite_statnames,
+												nelem (g_graphite_statnames));
 
 	//
 	// Перезагружаем конфигурацию
