@@ -103,7 +103,8 @@ sysstat_cb (int _base, void* _data)
 	//
 	// Пишем версию octopus в виде числа
 	//
-	stat_gauge_static (_base, VERSION, g_ver);
+	if (g_ver > 0.0)
+		stat_gauge_static (_base, VERSION, g_ver);
 
 	//
 	// Данные в системе показаны в килобайтах
