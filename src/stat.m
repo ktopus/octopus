@@ -300,11 +300,11 @@ accum_add (struct accum* _ac, const struct accum* _av)
  *        типа SACC_AGGREGATE
  */
 static inline void
-accum_aggregate_gauss (struct accum* _ac, double* _avg, double* _stddev,
+accum_aggregate_gauss (struct accum* _ac, double* _avg, double* _dev,
 					   double* _p68, double* _p95, double* _p99)
 {
 	assert (_ac && (_ac->type == SACC_AGGREGATE) && (_ac->cnt > 0));
-	assert (_avg && _stddev && _p68 && _p95 && _p99);
+	assert (_avg && _dev && _p68 && _p95 && _p99);
 
 	//
 	// Среднее значение случайной величины
@@ -313,19 +313,19 @@ accum_aggregate_gauss (struct accum* _ac, double* _avg, double* _stddev,
 	//
 	// Стандартное отклонение случайной величины
 	//
-	*_stddev = sqrt (fabs (_ac->sum2/_ac->cnt - (*_avg)*(*_avg)));
+	*_dev = sqrt (fabs (_ac->sum2/_ac->cnt - (*_avg)*(*_avg)));
 	//
 	// 68%-й процентиль (ограничение сверху по абсолютной величине)
 	//
-	*_p68 = *_avg + copysign (*_stddev, *_avg);
+	*_p68 = *_avg + copysign (*_dev, *_avg);
 	//
 	// 95%-й процентиль (ограничение сверху по абсолютной величине)
 	//
-	*_p95 = *_avg + copysign (2.0*(*_stddev), *_avg);
+	*_p95 = *_avg + copysign (2.0*(*_dev), *_avg);
 	//
 	// 99.7%-й процентиль (ограничение сверху по абсолютной величине)
 	//
-	*_p99 = *_avg + copysign (3.0*(*_stddev), *_avg);
+	*_p99 = *_avg + copysign (3.0*(*_dev), *_avg);
 }
 
 /**
@@ -713,35 +713,21 @@ stat_accum_gsend (const char* _base, ev_tstamp _dtime, struct stat_accum* _sa)
 			//
 			// Рассчитываем характеристики распределения случайной величины
 			//
-			double avg, stddev, p68, p95, p99;
-			accum_aggregate_gauss (av, &avg, &stddev, &p68, &p95, &p99);
-
-			//
-			// Отправляем полные данные, на основе которых делается расчёт
-			// Нужно учитывать, что это данные за NUM_RECORDS секундное
-			// окно, которое сдвигается на секунду за раз. То есть расчёт
-			// идёт по перекрывающимся окнам данных, поэтому эти данные
-			// нужны больше для контроля самого расчёте, нежели для контроля
-			// параметра
-			//
-			graphite_send3 (_base, av->name->str, "cnt" , av->cnt);
-			graphite_send3 (_base, av->name->str, "sum" , av->sum);
-			graphite_send3 (_base, av->name->str, "sum2", av->sum2);
-			graphite_send3 (_base, av->name->str, "min" , av->min);
-			graphite_send3 (_base, av->name->str, "max" , av->max);
+			double avg, dev, p68, p95, p99;
+			accum_aggregate_gauss (av, &avg, &dev, &p68, &p95, &p99);
 
 			//
 			// Отправляем основные характеристики, которые описывают данный
 			// параметр. На основе этих и последующих данных должен выполняться
 			// контроль параметра администраторами
 			//
-			graphite_send3 (_base, av->name->str, "cntps", av->cnt/_dtime);
-			graphite_send3 (_base, av->name->str, "sumps", av->sum/_dtime);
-			graphite_send3 (_base, av->name->str, "avg"  , avg);
-			graphite_send3 (_base, av->name->str, "dev"  , stddev);
-			graphite_send3 (_base, av->name->str, "p68"  , p68);
-			graphite_send3 (_base, av->name->str, "p95"  , p95);
-			graphite_send3 (_base, av->name->str, "p99"  , p99);
+			graphite_send3 (_base, av->name->str, "min", av->min);
+			graphite_send3 (_base, av->name->str, "max", av->max);
+			graphite_send3 (_base, av->name->str, "avg", avg);
+			graphite_send3 (_base, av->name->str, "dev", dev);
+			graphite_send3 (_base, av->name->str, "p68", p68);
+			graphite_send3 (_base, av->name->str, "p95", p95);
+			graphite_send3 (_base, av->name->str, "p99", p99);
 		}
 		else if (av->type == SACC_GAUGE)
 		{
@@ -1009,41 +995,39 @@ stat_accum_info (struct tbuf* _out, u8 _indent, u8 _fmt, ev_tstamp _dtime, struc
 		if (av->type == SACC_ACCUM)
 		{
 			if (_fmt == IFMT_YAML)
-				tbuf_printf (_out, "%s%.*s: {cnt: %"PRIu32", sum: %.3f, cntps: %.3f, sumps: %.3f}"CRLF,
-							 indent (_indent, _fmt), av->name->len, av->name->str,
-							 av->cnt, av->sum, av->cnt/_dtime, av->sum/_dtime);
+				tbuf_printf (_out, "%s%.*s: %.3f"CRLF, indent (_indent, _fmt),
+							 av->name->len, av->name->str, av->sum/_dtime);
 			else
-				tbuf_printf (_out, "STAT %s%.*s {cnt: %"PRIu32", sum: %.3f, cntps: %.3f, sumps: %.3f}"CRLF,
-							 indent (_indent, _fmt), av->name->len, av->name->str,
-							 av->cnt, av->sum, av->cnt/_dtime, av->sum/_dtime);
+				tbuf_printf (_out, "STAT %s%.*s %.3f"CRLF, indent (_indent, _fmt),
+							 av->name->len, av->name->str, av->sum/_dtime);
 		}
 		else if (av->type == SACC_AGGREGATE)
 		{
 			//
 			// Рассчитываем характеристики распределения случайной величины
 			//
-			double avg, stddev, p68, p95, p99;
-			accum_aggregate_gauss (av, &avg, &stddev, &p68, &p95, &p99);
+			double avg, dev, p68, p95, p99;
+			accum_aggregate_gauss (av, &avg, &dev, &p68, &p95, &p99);
 
 			if (_fmt == IFMT_YAML)
-				tbuf_printf (_out, "%s%.*s: {cnt: %"PRIu32", sum: %.3f, sum2: %.3f, min: %.3f, max: %.3f, "
-											"avg: %.3f, dev: %.3f, p68: %.3f, p95: %.3f, p99: %.3f, "
-											"cntps: %.3f, sumps: %.3f}"CRLF,
-							 indent (_indent, _fmt), av->name->len, av->name->str, av->cnt, av->sum, av->sum2,
-							 av->min, av->max, avg, stddev, p68, p95, p99, av->cnt/_dtime, av->sum/_dtime);
+				tbuf_printf (_out, "%s%.*s: {min: %.3f, max: %.3f, avg: %.3f, "
+								   "dev: %.3f, p68: %.3f, p95: %.3f, p99: %.3f}"CRLF,
+							 indent (_indent, _fmt), av->name->len, av->name->str,
+							 av->min, av->max, avg, dev, p68, p95, p99);
 			else
-				tbuf_printf (_out, "STAT %s%.*s {cnt: %"PRIu32", sum: %.3f, sum2: %.3f, min: %.3f, "
-								   "max: %.3f, avg: %.3f, dev: %.3f, p68: %.3f, p95: %.3f, p99: %.3f, "
-								   "cntps: %.3f, sumps: %.3f}"CRLF,
-							 indent (_indent, _fmt), av->name->len, av->name->str, av->cnt, av->sum, av->sum2,
-							 av->min, av->max, avg, stddev, p68, p95, p99, av->cnt/_dtime, av->sum/_dtime);
+				tbuf_printf (_out, "STAT %s%.*s {min: %.3f, max: %.3f, avg: %.3f, "
+								   "dev: %.3f, p68: %.3f, p95: %.3f, p99: %.3f}"CRLF,
+							 indent (_indent, _fmt), av->name->len, av->name->str,
+							 av->min, av->max, avg, dev, p68, p95, p99);
 		}
 		else
 		{
 			if (_fmt == IFMT_YAML)
-				tbuf_printf (_out, "%s%.*s: %.3f"CRLF, indent (_indent, _fmt), av->name->len, av->name->str, av->sum);
+				tbuf_printf (_out, "%s%.*s: %.3f"CRLF, indent (_indent, _fmt),
+							 av->name->len, av->name->str, av->sum);
 			else
-				tbuf_printf (_out, "STAT %s%.*s %.3f"CRLF, indent (_indent, _fmt), av->name->len, av->name->str, av->sum);
+				tbuf_printf (_out, "STAT %s%.*s %.3f"CRLF, indent (_indent, _fmt),
+							 av->name->len, av->name->str, av->sum);
 		}
 	}
 }
