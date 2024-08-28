@@ -35,5 +35,5 @@ List of pids
 
 Errors in octopus.log
 =====================
----/iproto[primary]/worker mod/box/src-lua/moonbox.m:571 E> box_dispatch_lua: lua script 'user_proc.wrong_result' error[514]:mod/box/src-lua/box.lua:444: unexpected type of result: table
+---/iproto[primary]/worker mod/box/src-lua/moonbox.m:566 E> box_dispatch_lua: lua script 'user_proc.wrong_result' error[514]:mod/box/src-lua/box.lua:444: unexpected type of result: table
 

@@ -142,7 +142,7 @@ List of pids
 
 Errors in octopus.log
 =====================
----/sched mod/box/src-lua/moonbox.m:571 E> box_dispatch_lua: lua script 'user_proc.add' error[1025]:TXN is readonly
+---/sched mod/box/src-lua/moonbox.m:566 E> box_dispatch_lua: lua script 'user_proc.add' error[1025]:TXN is readonly
 
 !!!!!!!!!!!!!!!!!!!
 ! p02 environment !
@@ -162,5 +162,5 @@ List of pids
 
 Errors in octopus.log
 =====================
----/sched mod/box/src-lua/moonbox.m:571 E> box_dispatch_lua: lua script 'user_proc.add' error[1025]:TXN is readonly
+---/sched mod/box/src-lua/moonbox.m:566 E> box_dispatch_lua: lua script 'user_proc.add' error[1025]:TXN is readonly
 

@@ -340,12 +340,6 @@ read_push_field (lua_State* _L, struct tbuf* _buf)
 	}
 }
 
-/**
- * @brief Кэшируем идентификатор функции запуска LUA-скриптов для
- *        ускорения последующих вызовов
- */
-static int box_entry_i = 0;
-
 void
 box_dispatch_lua (struct netmsg_head* _wbuf, struct iproto* _req)
 {
@@ -411,13 +405,14 @@ box_dispatch_lua (struct netmsg_head* _wbuf, struct iproto* _req)
 		// При первом вызове кэшируем идентификатор функции-обёртки для запуска
 		// lua-скриптов
 		//
-		if (box_entry_i == 0)
+		static int g_box_entry_i = 0;
+		if (g_box_entry_i == 0)
 		{
 			lua_getglobal (L, "box");
 			lua_getfield (L, -1, "entry");
 			lua_remove (L, -2);
 
-			box_entry_i = luaL_ref (L, LUA_REGISTRYINDEX);
+			g_box_entry_i = luaL_ref (L, LUA_REGISTRYINDEX);
 		}
 
 		//
@@ -425,7 +420,7 @@ box_dispatch_lua (struct netmsg_head* _wbuf, struct iproto* _req)
 		// качестве параметров имени запускаемого lua-скрипта и параметров
 		// запроса и временного буфера для формирования ответа/результата
 		//
-		lua_rawgeti (L, LUA_REGISTRYINDEX, box_entry_i);
+		lua_rawgeti (L, LUA_REGISTRYINDEX, g_box_entry_i);
 		lua_pushlstring (L, fname, flen);
 		lua_pushlightuserdata (L, &wbuf);
 		lua_pushlightuserdata (L, _req);
