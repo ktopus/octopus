@@ -303,7 +303,7 @@ graphite_send1 (char const* _name, double _value)
 {
 	int vlen = snprintf (g_vbuf + g_vbuf_pfx_len, sizeof (g_vbuf) - g_vbuf_pfx_len,
 						 "%s %.3f %d\n", _name, _value, (u32)ev_now ());
-	if ((g_vbuf_pfx_len + vlen) < sizeof (g_vbuf))
+	if ((vlen > 0) && ((g_vbuf_pfx_len + vlen) < sizeof (g_vbuf)))
 		graphite_send (g_vbuf, g_vbuf_pfx_len + vlen);
 	else
 		say_error ("%s: graphite variable '%.*s.%s %.3f %d' doesn't fit into "
@@ -316,7 +316,7 @@ graphite_send2 (char const* _base, char const* _name, double _value)
 {
 	int vlen = snprintf (g_vbuf + g_vbuf_pfx_len, sizeof (g_vbuf) - g_vbuf_pfx_len,
 						 "%s.%s %.3f %d\n", _base, _name, _value, (u32)ev_now ());
-	if ((g_vbuf_pfx_len + vlen) < sizeof (g_vbuf))
+	if ((vlen > 0) && ((g_vbuf_pfx_len + vlen) < sizeof (g_vbuf)))
 		graphite_send (g_vbuf, g_vbuf_pfx_len + vlen);
 	else
 		say_error ("%s: graphite variable '%.*s.%s.%s %.3f %d' doesn't fit into "
@@ -329,7 +329,7 @@ graphite_send3 (char const* _base, char const* _name, char const* _sfx, double _
 {
 	int vlen = snprintf (g_vbuf + g_vbuf_pfx_len, sizeof (g_vbuf) - g_vbuf_pfx_len,
 						 "%s.%s.%s %.3f %d\n", _base, _name, _sfx, _value, (u32)ev_now ());
-	if ((g_vbuf_pfx_len + vlen) < sizeof (g_vbuf))
+	if ((vlen > 0) && ((g_vbuf_pfx_len + vlen) < sizeof (g_vbuf)))
 		graphite_send (g_vbuf, g_vbuf_pfx_len + vlen);
 	else
 		say_error ("%s: graphite variable '%.*s.%s.%s.%s %.3f %d' doesn't "

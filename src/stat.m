@@ -1632,14 +1632,36 @@ stat_lua_cb (int _base, void* _data _unused_)
 {
 	//
 	// Вызываем LUA-функцию stat.__get_current__ для записи данных в блок
-	// переменных с передачей её параметра @a _base
+	// переменных с передачей ей параметра _base
 	//
 	lua_State* L = fiber->L;
 	int top = lua_gettop (L);
 	luaO_pushtraceback (L);
-	lua_getglobal (L, "stat");
-	lua_getfield (L, -1, "__get_current__");
+
+	//
+	// При первом вызове кэшируем идентификатор функции для ускорения
+	// запусков
+	//
+	static int g_stat_get_current_i = 0;
+	if (g_stat_get_current_i == 0)
+	{
+		lua_getglobal (L, "stat");
+		lua_getfield (L, -1, "__get_current__");
+		lua_remove (L, -2);
+
+		g_stat_get_current_i = luaL_ref (L, LUA_REGISTRYINDEX);
+	}
+
+	//
+	// Настраиваем вызов функции запуска lua-скриптов с передачей ей в
+	// качестве параметра параметра _base
+	//
+	lua_rawgeti (L, LUA_REGISTRYINDEX, g_stat_get_current_i);
 	lua_pushinteger (L, _base);
+
+	//
+	// Запускаем LUA-функцию для регистрации статистики
+	//
 	if (lua_pcall (L, 1, 0, top + 1))
 	{
 		const char* reason = lua_tostring (L, -1);
@@ -1647,6 +1669,9 @@ stat_lua_cb (int _base, void* _data _unused_)
 				   g_stat_bases[_base].name, reason);
 	}
 
+	//
+	// Восстанавливаем стек в начальное состояние
+	//
 	lua_settop (L, top);
 }
 #endif

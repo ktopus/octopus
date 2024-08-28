@@ -455,7 +455,7 @@ notify_send_fb (va_list _ap)
 void
 notify (struct iproto* _hdr, struct iovec* _iov, size_t _iovlen)
 {
-	assert (!_hdr || ((_hdr->data_len > 0) && (MSG_SIZE (_hdr) < sizeof (g_buf))));
+	assert (!_hdr || ((_hdr->data_len > 0) && (MSG_SIZE (_hdr) <= sizeof (g_buf))));
 
 	//
 	// Если есть уведомления для отправки и либо задана принудительная отправка,

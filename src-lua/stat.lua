@@ -129,9 +129,9 @@ function stat.klass.__index:unregister ()
 	--
 	local sb = assert (stat.collectors_by_base[self.base], "no collector registered")
 
-	ffi.C.stat_unregister (sb.base)
 	stat.collectors_by_name[sb.name] = nil
 	stat.collectors_by_base[sb.base] = nil
+	ffi.C.stat_unregister (sb.base)
 end
 
 --
@@ -228,9 +228,19 @@ function stat.klass.__index:report_aggregate (_name, _cnt, _sum, _sum2, _min, _m
 end
 
 --
--- Настраиваем сбор статистики по использованию LUA
+-- Функция сбора статистики по использованию LUA
 --
-local function stat_lua (_sb)
+-- Заодно это пример вызова регистрации статистики в блоке. В эту функцию
+-- можно добавлять регистрацию и других параметров использования LUA.
+--
+local function stat_lua_cb (_sb)
 	_sb:gauge ("gc_count", collectgarbage ("count"))
 end
-stat.new ("lua", stat_lua)
+
+--
+-- Регистрация блока статистики, в котором будет накапливаться информация
+-- по использованию LUA. Хранить возвращённую ссылку на блок отдельно не
+-- нужно, она будет храниться в таблицах stat.collectors_by_* и передаваться
+-- в качестве параметра при вызове stat_lua.
+--
+stat.new ("lua", stat_lua_cb)
