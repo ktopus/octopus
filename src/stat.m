@@ -905,7 +905,7 @@ stat_shift_next (ev_timer* _w _unused_, int _revents _unused_)
 
 #ifdef CFG_graphite_addr
 		//
-		// Отправляем статистику в Графит
+		// Отправляем статистику по блоку в Графит
 		//
 		stat_base_gsend (sb);
 #endif
