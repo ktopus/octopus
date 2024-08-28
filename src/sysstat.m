@@ -24,16 +24,17 @@
  *        для сбора статистики об использовании системных ресурсов
  */
 #define SYSSTAT(_)        \
-	_(CPU_USER      , 0) \
-	_(CPU_SYS       , 1) \
-	_(CPU           , 2) \
-	_(MINOR_FAULT   , 3) \
-	_(MAJOR_FAULT   , 4) \
-	_(CTXSW_VOLUNT  , 5) \
-	_(CTXSW_INVOLUNT, 6) \
-	_(VM_SIZE       , 7) \
-	_(VM_RSS        , 8) \
-	_(VM_SWAP       , 9)
+	_(CPU_USER      , 0 ) \
+	_(CPU_SYS       , 1 ) \
+	_(CPU           , 2 ) \
+	_(MINOR_FAULT   , 3 ) \
+	_(MAJOR_FAULT   , 4 ) \
+	_(CTXSW_VOLUNT  , 5 ) \
+	_(CTXSW_INVOLUNT, 6 ) \
+	_(VM_SIZE       , 7 ) \
+	_(VM_RSS        , 8 ) \
+	_(VM_SWAP       , 9 ) \
+	_(VERSION       , 10)
 
 /**
  * @brief Определяем константы для статических переменных
@@ -44,6 +45,16 @@ enum sys_stat ENUM_INITIALIZER (SYSSTAT);
  * @brief Определение имён переменных
  */
 static const char* const g_sys_statnames[] = ENUM_STR_INITIALIZER (SYSSTAT);
+
+/**
+ * @brief Версия octopus в виде строки
+ */
+extern const char octopus_bundle_string[];
+
+/**
+ * @brief Версия octopus в виде числа
+ */
+static double g_ver = -1;
 
 /**
  * @brief Преобразование времени из timeval в секунды
@@ -89,6 +100,11 @@ sysstat_status (size_t* _vmsize, size_t* _vmrss, size_t* _vmswap)
 static void
 sysstat_cb (int _base, void* _data)
 {
+	//
+	// Пишем версию octopus в виде числа
+	//
+	stat_gauge_static (_base, VERSION, g_ver);
+
 	//
 	// Данные в системе показаны в килобайтах
 	//
@@ -138,6 +154,12 @@ sysstat_cb (int _base, void* _data)
 static void
 sysstat_init ()
 {
+	//
+	// Один раз в самом начале пытаемся инициализировать версию. Если не
+	// получилось, то пытаться бессмыслено
+	//
+	g_ver = atoll (octopus_bundle_string);
+
 	//
 	// Предыдущий срез использования системых ресурсов
 	//

@@ -57,21 +57,6 @@ static int  g_vbuf_pfx_len = 0;
 static ev_io g_flush;
 
 /**
- * @brief Событие для периодической отправки версии
- */
-static ev_periodic g_version;
-
-/**
- * @brief Версия octopus в виде числа
- */
-long long g_ver = -1;
-
-/**
- * @brief Версия octopus в виде строки
- */
-extern const char octopus_bundle_string[];
-
-/**
  * @brief Список констант для определения статического списка переменных
  *        для сбора статистики по отправляемым в Графит данным
  *
@@ -282,16 +267,6 @@ graphite_flush_cb (ev_io* _w, int _revents _unused_)
 	graphite_send (NULL, 0);
 }
 
-/**
- * @brief Функция периодической отправки версии
- */
-static void
-graphite_version_cb (ev_periodic* _w _unused_, int _revents _unused_)
-{
-	if (g_ver > 0)
-		graphite_send2 ("version", "version", g_ver);
-}
-
 bool
 graphite_is_active ()
 {
@@ -397,12 +372,6 @@ static void
 graphite_init ()
 {
 	//
-	// Один раз в самом начале пытаемся инициализировать версию. Если не
-	// получилось, то пытаться бессмыслено
-	//
-	g_ver = atoll (octopus_bundle_string);
-
-	//
 	// Имя машины, на которой запущен инстанс
 	//
 	char hostname[65] = {};
@@ -468,13 +437,6 @@ graphite_init ()
 	// Настраиваем возможность запуска принудительной отправки буфера
 	//
 	ev_prepare_init (&g_flush, graphite_flush_cb);
-
-	//
-	// Запускаем периодическую отправку версии в конце каждой минуты
-	// реальной шкалы времени
-	//
-	ev_periodic_init (&g_version, graphite_version_cb, 59.999, 60, 0);
-	ev_periodic_start (&g_version);
 }
 
 static const char* g_module_depend_on[] = {"?onlineconf", NULL};
