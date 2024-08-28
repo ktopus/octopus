@@ -56,6 +56,15 @@ extern const char octopus_bundle_string[];
  */
 static double g_ver = -1;
 
+//
+// Предыдущий срез использования системых ресурсов
+//
+// Система считает параметры использования CPU и ошибки доступа к страницам
+// памяти нарастающим итогом с момента запуска программы, поэтому для определения
+// приращения за период нужно запоминать предыдущее состояние
+//
+static struct rusage g_usage;
+
 /**
  * @brief Преобразование времени из timeval в секунды
  */
@@ -98,7 +107,7 @@ sysstat_status (size_t* _vmsize, size_t* _vmrss, size_t* _vmswap)
  * @brief Функция сбора статистики об использовании системных ресурсов
  */
 static void
-sysstat_cb (int _base, void* _data)
+sysstat_cb (int _base, void* _data _unused_)
 {
 	//
 	// Пишем версию octopus в виде числа
@@ -122,10 +131,8 @@ sysstat_cb (int _base, void* _data)
 	struct rusage usage;
 	if (getrusage (RUSAGE_SELF, &usage) == 0)
 	{
-		struct rusage* g_usage = _data;
-
-		ev_tstamp dutime = tv2ts (&usage.ru_utime) - tv2ts (&g_usage->ru_utime);
-		ev_tstamp dstime = tv2ts (&usage.ru_stime) - tv2ts (&g_usage->ru_stime);
+		ev_tstamp dutime = tv2ts (&usage.ru_utime) - tv2ts (&g_usage.ru_utime);
+		ev_tstamp dstime = tv2ts (&usage.ru_stime) - tv2ts (&g_usage.ru_stime);
 		ev_tstamp atime  = dutime + dstime;
 
 		//
@@ -135,12 +142,12 @@ sysstat_cb (int _base, void* _data)
 		stat_aggregate_static (_base, CPU_USER      , dutime);
 		stat_aggregate_static (_base, CPU_SYS       , dstime);
 		stat_aggregate_static (_base, CPU           , atime );
-		stat_aggregate_static (_base, MINOR_FAULT   , usage.ru_minflt - g_usage->ru_minflt);
-		stat_aggregate_static (_base, MAJOR_FAULT   , usage.ru_majflt - g_usage->ru_majflt);
-		stat_aggregate_static (_base, CTXSW_VOLUNT  , usage.ru_nvcsw  - g_usage->ru_nvcsw );
-		stat_aggregate_static (_base, CTXSW_INVOLUNT, usage.ru_nivcsw - g_usage->ru_nivcsw);
+		stat_aggregate_static (_base, MINOR_FAULT   , usage.ru_minflt - g_usage.ru_minflt);
+		stat_aggregate_static (_base, MAJOR_FAULT   , usage.ru_majflt - g_usage.ru_majflt);
+		stat_aggregate_static (_base, CTXSW_VOLUNT  , usage.ru_nvcsw  - g_usage.ru_nvcsw );
+		stat_aggregate_static (_base, CTXSW_INVOLUNT, usage.ru_nivcsw - g_usage.ru_nivcsw);
 
-		*g_usage = usage;
+		g_usage = usage;
 	}
 }
 
@@ -162,21 +169,14 @@ sysstat_init ()
 	g_ver = atoll (octopus_bundle_string);
 
 	//
-	// Предыдущий срез использования системых ресурсов
+	// Иницилизация параметров использования процессора и памяти
 	//
-	// Система считает параметры использования CPU и ошибки доступа к страницам
-	// памяти нарастающим итогом с момента запуска программы, поэтому для определения
-	// приращения за период нужно запоминать предыдущее состояние
-	//
-	// Объявляем здесь и передаём как параметр для вызова sysstat_cb для того,
-	// чтобы объявление и инициализация были рядом. В новых версиях gcc можно
-	// было бы объявить и сразу инициализировать статически в секции глобальных
-	// переменных, однако на старых версиях такой вариант удобнее
-	//
-	static struct rusage g_usage;
 	memset (&g_usage, 0, sizeof (g_usage));
 
-	stat_register_any ("sys", sysstat_cb, &g_usage, g_sys_statnames, nelem (g_sys_statnames));
+	//
+	// Регистрация блока статистики
+	//
+	stat_register_any ("sys", sysstat_cb, NULL, g_sys_statnames, nelem (g_sys_statnames));
 }
 
 static struct tnt_module g_sysstat_module =
