@@ -994,6 +994,9 @@ stat_accum_info (struct tbuf* _out, u8 _indent, u8 _fmt, ev_tstamp _dtime, struc
 
 		if (av->type == SACC_ACCUM)
 		{
+			//
+			// Средняя сумма параметра в секунду
+			//
 			if (_fmt == IFMT_YAML)
 				tbuf_printf (_out, "%s%.*s: %.3f"CRLF, indent (_indent, _fmt),
 							 av->name->len, av->name->str, av->sum/_dtime);
@@ -1009,6 +1012,11 @@ stat_accum_info (struct tbuf* _out, u8 _indent, u8 _fmt, ev_tstamp _dtime, struc
 			double avg, dev, p68, p95, p99;
 			accum_aggregate_gauss (av, &avg, &dev, &p68, &p95, &p99);
 
+			//
+			// Основные характеристики, которые описывают данный параметр.
+			// На основе этих и последующих данных должен выполняться
+			// контроль параметра администраторами
+			//
 			if (_fmt == IFMT_YAML)
 				tbuf_printf (_out, "%s%.*s: {min: %.3f, max: %.3f, avg: %.3f, "
 								   "dev: %.3f, p68: %.3f, p95: %.3f, p99: %.3f}"CRLF,
@@ -1022,6 +1030,10 @@ stat_accum_info (struct tbuf* _out, u8 _indent, u8 _fmt, ev_tstamp _dtime, struc
 		}
 		else
 		{
+			//
+			// Для GAUGE cnt всегда равен 1, так что показываем единственный
+			// существенный параметр
+			//
 			if (_fmt == IFMT_YAML)
 				tbuf_printf (_out, "%s%.*s: %.3f"CRLF, indent (_indent, _fmt),
 							 av->name->len, av->name->str, av->sum);
