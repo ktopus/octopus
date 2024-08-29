@@ -142,7 +142,7 @@ graphite_send_fb (va_list _ap)
 		//
 		if ((r < 0) && (errno != EINTR) && (errno != EAGAIN) && (errno != EWOULDBLOCK))
 		{
-			stat_aggregate_static (g_graphite_statbase, SEND_BLOCK_ERRS, 1);
+			stat_sum_static (g_graphite_statbase, SEND_BLOCK_ERRS, 1);
 			say_syserror ("%s: can't send packet to '%s'", __func__, sintoa (&g_addr));
 			break;
 		}
@@ -207,7 +207,7 @@ graphite_send (const char* _vbuf, int _vlen)
 				//
 				if ((r < 0) && (errno != EINTR) && (errno != EAGAIN) && (errno != EWOULDBLOCK))
 				{
-					stat_aggregate_static (g_graphite_statbase, SEND_BLOCK_ERRS, 1);
+					stat_sum_static (g_graphite_statbase, SEND_BLOCK_ERRS, 1);
 					say_syserror ("%s: can't send packet to '%s'", __func__, sintoa (&g_addr));
 				}
 				//
@@ -216,7 +216,7 @@ graphite_send (const char* _vbuf, int _vlen)
 				//
 				else
 				{
-					stat_aggregate_static (g_graphite_statbase, SEND_BLOCK_WBLK, 1);
+					stat_sum_static (g_graphite_statbase, SEND_BLOCK_WBLK, 1);
 					fiber_create ("graphite/send", graphite_send_fb, g_buf, g_buf_len, g_buf_vars);
 				}
 			}

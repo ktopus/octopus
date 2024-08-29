@@ -436,7 +436,7 @@ notify_send_fb (va_list _ap)
 		//
 		if ((r < 0) && (errno != EINTR) && (errno != EAGAIN) && (errno != EWOULDBLOCK))
 		{
-			stat_aggregate_static (g_notify_statbase, SEND_BLOCK_ERRS, 1);
+			stat_sum_static (g_notify_statbase, SEND_BLOCK_ERRS, 1);
 			say_syserror ("%s: can't send notify to '%s'", __func__, sintoa (&addr));
 			break;
 		}
@@ -535,7 +535,7 @@ notify (struct iproto* _hdr, struct iovec* _iov, size_t _iovlen)
 					//
 					if ((r < 0) && (errno != EINTR) && (errno != EAGAIN) && (errno != EWOULDBLOCK))
 					{
-						stat_aggregate_static (g_notify_statbase, SEND_BLOCK_ERRS, 1);
+						stat_sum_static (g_notify_statbase, SEND_BLOCK_ERRS, 1);
 						say_syserror ("%s: can't send notify to '%s'", __func__,
 									  sintoa (&g_peer_addrs[i]));
 					}
@@ -545,7 +545,7 @@ notify (struct iproto* _hdr, struct iovec* _iov, size_t _iovlen)
 					//
 					else
 					{
-						stat_aggregate_static (g_notify_statbase, SEND_BLOCK_WBLK, 1);
+						stat_sum_static (g_notify_statbase, SEND_BLOCK_WBLK, 1);
 						fiber_create ("notify/send", notify_send_fb, g_buf, g_buf_len, g_buf_ntfs, &g_peer_addrs[i]);
 					}
 				}
