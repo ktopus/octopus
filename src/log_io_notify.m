@@ -39,8 +39,8 @@ static int g_sock = -1;
  */
 /** @{*/
 static char g_buf[MTU_SIZE];
-static int  g_buf_len  = 0;
-static int  g_buf_ntfs = 0;
+static u32  g_buf_len  = 0;
+static u32  g_buf_ntfs = 0;
 /** @}*/
 
 /**
@@ -55,6 +55,25 @@ static int  g_buf_ntfs = 0;
 /** @{*/
 struct sockaddr_in* g_peer_addrs = NULL;
 /** @}*/
+
+/**
+ * @brief Очередь пакетов для отправки
+ *
+ * Очередь глобальная, но управляет ею нить отправки пакетов. Очередь
+ * представляет собой список пакетов, каждый из которых состоит из
+ * размера (u32) пакета и самого пакета, который отправляется.
+ */
+static struct tbuf g_block_queue = TBUF (NULL, 0, NULL);
+
+/**
+ * @brief Нить отправки пакетов
+ */
+static Fiber* g_block_send_fb = nil;
+
+/**
+ * @brief Сообщение для запуска отправки пакетов
+ */
+static const char* g_block_msg = "block/send";
 
 /**
  * @brief Событие для запуска процедуры принудительной рассылки
@@ -107,13 +126,13 @@ static u16 g_nhdls_len = 0;
  * @brief Список констант для определения статического списка переменных
  *        для сбора статистики по отправляемым данным
  *
- * Размер пакета и количество уведомлений в пакете.
+ * Размер пакета, количество сообщений в пакете и количество пакетов,
+ * не отправленных из-за ошибок.
  */
 #define NOTIFY_STAT(_) \
 	_(SEND_BLOCK_SIZE, 0) \
 	_(SEND_BLOCK_MSGS, 1) \
-	_(SEND_BLOCK_WBLK, 2) \
-	_(SEND_BLOCK_ERRS, 3)
+	_(SEND_BLOCK_ERRS, 2)
 
 /**
  * @brief Определяем константы для статических переменных
@@ -335,6 +354,179 @@ notify_reload (struct octopus_cfg* _old _unused_, struct octopus_cfg* _new _unus
 }
 
 /**
+ * @brief Общий размер пакета в очереди
+ */
+#define BLK_SIZE(_blk) (sizeof (*(_blk)) + *(_blk))
+
+/**
+ * @brief Нить отправки пакетов из очереди получателям
+ */
+static void
+block_send_fb (va_list _ap _unused_)
+{
+	//
+	// Саязываем глобальную очередь с пулом памяти данной нити
+	//
+	g_block_queue = TBUF (NULL, 0, fiber->pool);
+
+	//
+	// Данный обработчик работает бесконечно (но всё же реализуем возможность
+	// его прерывания для порядка)
+	//
+	palloc_register_gc_root (fiber->pool, &g_block_queue, tbuf_gc);
+	for (;;)
+	{
+		//
+		// Если очередь пакетов пуста
+		//
+		if (tbuf_len (&g_block_queue) == 0)
+		{
+			//
+			// Перед тем как встать на ожидание чистим память
+			//
+			fiber_gc ();
+
+			//
+			// Встаём на ожидании новых пакетов
+			//
+			g_block_send_fb = fiber;
+			void* w = yield ();
+			assert (!w || (w == (void*)g_block_msg));
+
+			//
+			// Уходим на обработку новых пакетов или на завершение нити
+			//
+			g_block_send_fb = nil;
+			if (!w)
+				goto DONE;
+		}
+
+		//
+		// Если сокет готов к работе
+		//
+		if (g_sock >= 0)
+		{
+			//
+			// Проходим по всему списку инстансов в конфигурации
+			//
+			for (u8 i = 0; i < cfg_peers_count ();)
+			{
+				//
+				// Себе уведомления не отправляем
+				//
+				if ((i + 1) != cfg_hostname_id ())
+				{
+					//
+					// Ждём пока сокет не будет готов для отправки данных. Помимо
+					// собственно ожидания готовности сокета это:
+					//    1) даёт возможность нити отправки сообщений отправить все
+					//       необходимые сообщения и сформировать полный список
+					//       пакетов в очереди до того, как начнётся реальная
+					//       отправка
+					//    2) даёт возможность поработать другим нитям параллельно
+					//       отправке пакетов
+					//    3) делает нагрузку на сеть более равномерной и даёт
+					//       возможность получателю пакетов обработать их все
+					//       за счёт перерывов между отправкой пакетов (особенно
+					//       актуально может быть если на сервис идёт большой
+					//       поток пакетов от множества инстансов и если не
+					//       делать перерывы, то часть пакетов может оказаться
+					//       отброшенной)
+					//
+					// То есть у нас здесь получается отправка одного пакета
+					// одному получателю за один цикл обработки событий
+					//
+					if (fiber_io_ready (g_sock, EV_WRITE, 0.0) <= 0)
+						goto DONE;
+
+					//
+					// Если список адресов инстансов пуст, то генерируем его
+					//
+					if (!g_peer_addrs)
+						g_peer_addrs = xcalloc (cfg_peers_count (), sizeof (struct sockaddr_in));
+
+					//
+					// Если адрес инстанса ещё не задан
+					//
+					if (g_peer_addrs[i].sin_family == AF_UNSPEC)
+					{
+						//
+						// Загружаем адрес из конфигурации
+						//
+						const struct sockaddr_in* addr = peer_addr (cfg_peer_name (i + 1), PORT_PRIMARY);
+						if (!addr || (addr->sin_family == AF_UNSPEC))
+						{
+							say_error ("%s: bad addr for peer '%s'", __func__, cfg_peer_name (i + 1));
+							continue;
+						}
+
+						//
+						// Кэшируем адрес в массиве
+						//
+						g_peer_addrs[i] = *addr;
+					}
+
+					//
+					// Начало очередного пакета в очереди (пока пакет не отправлен
+					// всем инстансам его не удаляем и каждый раз указатель берём
+					// заново, так как в процессе ожидания готовности сокета очередь
+					// могла переехать в другую область памяти)
+					//
+					u32* block = (u32*)g_block_queue.ptr;
+					assert (BLK_SIZE (block) <= tbuf_len (&g_block_queue));
+
+					//
+					// Отправляем содержимое пакета очередному инстансу без
+					// блокировки
+					//
+					ssize_t r = sendto (g_sock, block + 1, *block, MSG_DONTWAIT,
+										(struct sockaddr*)&g_peer_addrs[i],
+										sizeof (g_peer_addrs[i]));
+
+					//
+					// Если нас попросили подождать, то снова переходим к ожиданию
+					// готовности сокета и повторной отправке пакета этому же инстансу
+					//
+					if ((r < 0) && ((errno == EINTR) || (errno == EAGAIN) || (errno == EWOULDBLOCK)))
+						continue;
+
+					//
+					// При ошибках сообщаем о них
+					//
+					if (r == 0)
+					{
+						stat_sum_static (g_notify_statbase, SEND_BLOCK_ERRS, 1);
+						say_error ("%s: can't send notify to '%s' due EOF", __func__,
+								   sintoa (&g_peer_addrs[i]));
+					}
+					else if (r < 0)
+					{
+						stat_sum_static (g_notify_statbase, SEND_BLOCK_ERRS, 1);
+						say_syserror ("%s: can't send notify to '%s'", __func__,
+									  sintoa (&g_peer_addrs[i]));
+					}
+				}
+
+				//
+				// Переходим к отправке пакета следующему инстансу
+				//
+				++i;
+			}
+
+			//
+			// Пакет так или иначе обработан, убираем его из очереди
+			//
+			assert (tbuf_len (&g_block_queue) > sizeof (u32));
+			read_bytes (&g_block_queue, BLK_SIZE ((u32*)g_block_queue.ptr));
+		}
+	}
+
+DONE:
+	palloc_unregister_gc_root (fiber->pool, &g_block_queue);
+	g_block_queue = TBUF (NULL, 0, NULL);
+}
+
+/**
  * @brief Инициализация подсистемы рассылки уведомлений
  */
 static void
@@ -360,6 +552,11 @@ notify_init ()
 	ev_set_priority (&g_flush, EV_MINPRI);
 
 	//
+	// Запускаем нить отправки пакетов
+	//
+	fiber_create ("notify/sender", block_send_fb);
+
+	//
 	// Запускаем нить обработки уведомлений от других инстансов
 	//
 	// Поскольку на одном адресе и порту могут висеть обработчики и
@@ -371,80 +568,6 @@ notify_init ()
 	if (cfg.primary_addr)
 		fiber_create ("notify/receiver", udp_server, cfg.primary_addr, notify_hadler, NULL, NULL);
 #endif
-}
-
-/**
- * @brief Нить для отправки данных при занятости сокета
- *
- * FIXME: нужно установить защиту на количество запущенных нитей, чтобы
- *        предотвратить его неограниченный рост.
- */
-static void
-notify_send_fb (va_list _ap)
-{
-	//
-	// Буфер для отправки
-	//
-	const char* sbuf = va_arg (_ap, const char*);
-	int         slen = va_arg (_ap, int);
-	int         ntfs = va_arg (_ap, int);
-	//
-	// Адрес для отправки
-	//
-	struct sockaddr_in addr = *va_arg (_ap, struct sockaddr_in*);
-
-	//
-	// Копируем его локально
-	//
-	char* dbuf = memcpy (palloc (fiber->pool, slen), sbuf, slen);
-
-	//
-	// Пока данные не будут отправлены или ожидание отправки не будет
-	// прервано
-	//
-	for (;;)
-	{
-		//
-		// Ждём готовности сокета для отправки данных. Если ожидание прервано,
-		// или завершилось таймаутом, то выходим
-		//
-		if (fiber_io_ready (g_sock, EV_WRITE, 0.0) <= 0)
-		{
-			say_warn ("%s: can't send notify to '%s', cancelled", __func__,
-					  sintoa (&addr));
-			break;
-		}
-
-		//
-		// Пишем данные в сокет в неблокирующемся режиме
-		//
-		ssize_t r = sendto (g_sock, dbuf, slen, MSG_DONTWAIT,
-							(struct sockaddr*)&addr, sizeof (addr));
-		//
-		// Если все успешно отправлено, то регистрируем статистику и завершаем
-		// нить отправки
-		//
-		if (r > 0)
-		{
-			stat_aggregate_static (g_notify_statbase, SEND_BLOCK_SIZE, slen);
-			stat_aggregate_static (g_notify_statbase, SEND_BLOCK_MSGS, ntfs);
-			break;
-		}
-
-		//
-		// Если возникла ошибка отправки, не связанная с блокировкой сокета
-		//
-		if ((r < 0) && (errno != EINTR) && (errno != EAGAIN) && (errno != EWOULDBLOCK))
-		{
-			stat_sum_static (g_notify_statbase, SEND_BLOCK_ERRS, 1);
-			say_syserror ("%s: can't send notify to '%s'", __func__, sintoa (&addr));
-			break;
-		}
-
-		//
-		// В остальных случаях повторяем попытку отправить данные
-		//
-	}
 }
 
 /**
@@ -471,85 +594,26 @@ notify (struct iproto* _hdr, struct iovec* _iov, size_t _iovlen)
 		if (g_sock >= 0)
 		{
 			//
-			// Проходим по всему списку инстансов в конфигурации
+			// Помещаем пакет в очередь
 			//
-			for (u8 i = 0; i < cfg_peers_count (); ++i)
-			{
-				//
-				// Себе уведомления не отправляем
-				//
-				if ((i + 1) == cfg_hostname_id ())
-					continue;
+			assert (g_block_queue.pool);
+			tbuf_ensure (&g_block_queue, sizeof (g_buf_len) + g_buf_len);
+			tbuf_append (&g_block_queue, &g_buf_len, sizeof (g_buf_len));
+			tbuf_append (&g_block_queue, g_buf, g_buf_len);
 
-				//
-				// При первом проходе генерируем список адресов инстансов
-				//
-				if (!g_peer_addrs)
-					g_peer_addrs = xcalloc (cfg_peers_count (), sizeof (struct sockaddr_in));
+			//
+			// Если нить отправки пакетов простаивает, то снимаем её с ожидания.
+			// Для гарантии того, что пока нить не начала работу новые пакеты в
+			// очередь не добавляются используем resume, а не fiber_wake
+			//
+			if (g_block_send_fb)
+				resume (g_block_send_fb, (void*)g_block_msg);
 
-				//
-				// Если адрес инстанса ещё не задан
-				//
-				if (g_peer_addrs[i].sin_family == AF_UNSPEC)
-				{
-					//
-					// Загружаем адрес из конфигурации
-					//
-					const struct sockaddr_in* addr = peer_addr (cfg_peer_name (i + 1), PORT_PRIMARY);
-					if (!addr || (addr->sin_family == AF_UNSPEC))
-					{
-						say_error ("%s: bad addr for peer '%s'", __func__, cfg_peer_name (i + 1));
-						continue;
-					}
-
-					//
-					// Кэшируем адрес в массиве
-					//
-					g_peer_addrs[i] = *addr;
-				}
-
-				//
-				// Отправляем накопленные сообщения очередному инстансу без
-				// блокировки
-				//
-				ssize_t r = sendto (g_sock, g_buf, g_buf_len, MSG_DONTWAIT,
-									(struct sockaddr*)&g_peer_addrs[i],
-									sizeof (g_peer_addrs[i]));
-
-				//
-				// Если данные успешно отправлены, то регистрируем статистику по
-				// отправленному блоку
-				//
-				if (r > 0)
-				{
-					stat_aggregate_static (g_notify_statbase, SEND_BLOCK_SIZE, g_buf_len);
-					stat_aggregate_static (g_notify_statbase, SEND_BLOCK_MSGS, g_buf_ntfs);
-				}
-				//
-				// При ошибке отправке данных
-				//
-				else
-				{
-					//
-					// Если возникла ошибка отправки, не связанная с блокировкой сокета
-					//
-					if ((r < 0) && (errno != EINTR) && (errno != EAGAIN) && (errno != EWOULDBLOCK))
-					{
-						stat_sum_static (g_notify_statbase, SEND_BLOCK_ERRS, 1);
-						say_syserror ("%s: can't send notify to '%s'", __func__,
-									  sintoa (&g_peer_addrs[i]));
-					}
-					//
-					// Иначе запускаем отдельную нить отправки данных по готовности
-					// сокета
-					//
-					else
-					{
-						stat_sum_static (g_notify_statbase, SEND_BLOCK_WBLK, 1);
-						fiber_create ("notify/send", notify_send_fb, g_buf, g_buf_len, g_buf_ntfs, &g_peer_addrs[i]);
-					}
-				}
-			}
+			//
+			// Регистрируем статистику по постевленным в очередь пакетам
+			//
+			stat_aggregate_static (g_notify_statbase, SEND_BLOCK_SIZE, g_buf_len);
+			stat_aggregate_static (g_notify_statbase, SEND_BLOCK_MSGS, g_buf_ntfs);
 		}
 
 		//
