@@ -1689,10 +1689,20 @@ stat_init ()
 
 	//
 	// Запускаем обработку статистики с начальной задержкой stat_collect_interval
-	// и периодом stat_collect_delay
+	// и периодом stat_collect_delay. Начальная задержка нужна, чтобы успела
+	// накопиться хоть какая-то статистика
+	//
+	// Поскольку все инстансы запускаются не одновременно, то получается
+	// относительно равномерное распределение отправки статистики в Графит
+	// во времени и соответственно ни сеть ни сам Графит не DDOS'ятся, как
+	// это было в octopus3. А это очень важно, чтобы не потерять данные, так
+	// как доставка UDP пакетов не гарантируется и они могут быть отброшены
+	// машиной, на которой установлены carbon'ы если они их не будут успевать
+	// вычитывать
 	//
 	static ev_timer g_stat_shift_next;
-	ev_timer_init (&g_stat_shift_next, stat_shift_next, cfg.stat_collect_interval, cfg.stat_collect_delay);
+	ev_timer_init (&g_stat_shift_next, stat_shift_next, cfg.stat_collect_interval,
+				   cfg.stat_collect_delay);
 	ev_set_priority (&g_stat_shift_next, EV_MINPRI);
 	ev_timer_start (&g_stat_shift_next);
 
