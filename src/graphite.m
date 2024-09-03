@@ -75,7 +75,7 @@ static const char* g_block_msg = "block/send";
 /**
  * @brief Событие для запуска процедуры принудительной отправки буфера
  */
-static ev_io g_flush;
+static ev_prepare g_flush;
 
 /**
  * @brief Список констант для определения статического списка переменных
@@ -111,6 +111,12 @@ static int g_graphite_statbase = -1;
 
 /**
  * @brief Нить отправки пакетов из очереди
+ *
+ * Данная нить гарантирует, что пакеты не будут потеряны из-за неготовности
+ * сокета и обязательно будут отправлены в Графит. Дополнительно данная нить
+ * немного распределяет отправку блоков во времени (отправка делается каждый
+ * цикл обработки событий по одному блоку за один раз), что позволяет снизить
+ * пиковую загрузку получателя пакетов.
  */
 static void
 block_send_fb (va_list _ap _unused_)
@@ -209,13 +215,13 @@ block_send_fb (va_list _ap _unused_)
 			if (r == 0)
 			{
 				stat_sum_static (g_graphite_statbase, SEND_BLOCK_ERRS, 1);
-				say_error ("%s: can't send notify to '%s' due EOF", __func__,
+				say_error ("%s: can't send block to '%s' due EOF", __func__,
 						   sintoa (&g_addr));
 			}
 			else if (r < 0)
 			{
 				stat_sum_static (g_graphite_statbase, SEND_BLOCK_ERRS, 1);
-				say_syserror ("%s: can't send notify to '%s'", __func__,
+				say_syserror ("%s: can't send block to '%s'", __func__,
 							  sintoa (&g_addr));
 			}
 
@@ -308,12 +314,12 @@ graphite_send (const char* _vbuf, int _vlen)
 	if (graphite_is_active () && (g_buf_len > 0))
 	{
 		if (!ev_is_active (&g_flush))
-			ev_io_start (&g_flush);
+			ev_prepare_start (&g_flush);
 	}
 	else
 	{
 		if (ev_is_active (&g_flush))
-			ev_io_stop (&g_flush);
+			ev_prepare_stop (&g_flush);
 	}
 }
 
@@ -321,7 +327,7 @@ graphite_send (const char* _vbuf, int _vlen)
  * @brief Запланированная принудительная отправка данных в Графит
  */
 static void
-graphite_flush_cb (ev_io* _w, int _revents _unused_)
+graphite_flush_cb (ev_prepare* _w _unused_, int _revents _unused_)
 {
 	assert (_w);
 
@@ -391,7 +397,7 @@ graphite_reload (struct octopus_cfg* _old _unused_, struct octopus_cfg* _new)
 	if (g_sock > -1)
 	{
 		if (ev_is_active (&g_flush))
-			ev_io_stop (&g_flush);
+			ev_prepare_stop (&g_flush);
 		close (g_sock);
 		g_sock = -1;
 	}
@@ -419,7 +425,7 @@ graphite_reload (struct octopus_cfg* _old _unused_, struct octopus_cfg* _new)
 		}
 		else
 		{
-			ev_io_init (&g_flush, graphite_flush_cb, g_sock, EV_WRITE);
+			ev_prepare_init (&g_flush, graphite_flush_cb);
 			ev_set_priority (&g_flush, EV_MINPRI);
 			graphite_send (NULL, 0);
 		}
