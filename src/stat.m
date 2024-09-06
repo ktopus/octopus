@@ -704,9 +704,10 @@ stat_accum_gsend (const char* _base, ev_tstamp _dtime, struct stat_accum* _sa)
 		if (av->type == SACC_ACCUM)
 		{
 			//
-			// Отправляем среднюю сумму параметра в секунду
+			// Отправляем среднюю сумму параметра и число замеров в секунду
 			//
-			graphite_send2 (_base, av->name->str, av->sum/_dtime);
+			graphite_send3 (_base, av->name->str, "cntps", av->cnt/_dtime);
+			graphite_send3 (_base, av->name->str, "sumps", av->sum/_dtime);
 		}
 		else if (av->type == SACC_AGGREGATE)
 		{
@@ -721,13 +722,16 @@ stat_accum_gsend (const char* _base, ev_tstamp _dtime, struct stat_accum* _sa)
 			// параметр. На основе этих и последующих данных должен выполняться
 			// контроль параметра администраторами
 			//
-			graphite_send3 (_base, av->name->str, "min", av->min);
-			graphite_send3 (_base, av->name->str, "max", av->max);
-			graphite_send3 (_base, av->name->str, "avg", avg);
-			graphite_send3 (_base, av->name->str, "dev", dev);
-			graphite_send3 (_base, av->name->str, "p68", p68);
-			graphite_send3 (_base, av->name->str, "p95", p95);
-			graphite_send3 (_base, av->name->str, "p99", p99);
+			graphite_send3 (_base, av->name->str, "cntps", av->cnt/_dtime);
+			graphite_send3 (_base, av->name->str, "sumps", av->sum/_dtime);
+			graphite_send3 (_base, av->name->str, "max"  , av->max);
+			graphite_send3 (_base, av->name->str, "min"  , av->min);
+			graphite_send3 (_base, av->name->str, "max"  , av->max);
+			graphite_send3 (_base, av->name->str, "avg"  , avg);
+			graphite_send3 (_base, av->name->str, "dev"  , dev);
+			graphite_send3 (_base, av->name->str, "p68"  , p68);
+			graphite_send3 (_base, av->name->str, "p95"  , p95);
+			graphite_send3 (_base, av->name->str, "p99"  , p99);
 		}
 		else if (av->type == SACC_GAUGE)
 		{
@@ -998,11 +1002,13 @@ stat_accum_info (struct tbuf* _out, u8 _indent, u8 _fmt, ev_tstamp _dtime, struc
 			// Средняя сумма параметра в секунду
 			//
 			if (_fmt == IFMT_YAML)
-				tbuf_printf (_out, "%s%.*s: %.3f"CRLF, indent (_indent, _fmt),
-							 av->name->len, av->name->str, av->sum/_dtime);
+				tbuf_printf (_out, "%s%.*s: {cntps: %.3f, sumps: %.3f}"CRLF,
+							 indent (_indent, _fmt), av->name->len, av->name->str,
+							 av->cnt/_dtime, av->sum/_dtime);
 			else
-				tbuf_printf (_out, "STAT %s%.*s %.3f"CRLF, indent (_indent, _fmt),
-							 av->name->len, av->name->str, av->sum/_dtime);
+				tbuf_printf (_out, "STAT %s%.*s {cntps: %.3f, sumps: %.3f}"CRLF,
+							 indent (_indent, _fmt), av->name->len, av->name->str,
+							 av->cnt/_dtime, av->sum/_dtime);
 		}
 		else if (av->type == SACC_AGGREGATE)
 		{
@@ -1018,15 +1024,19 @@ stat_accum_info (struct tbuf* _out, u8 _indent, u8 _fmt, ev_tstamp _dtime, struc
 			// контроль параметра администраторами
 			//
 			if (_fmt == IFMT_YAML)
-				tbuf_printf (_out, "%s%.*s: {min: %.3f, max: %.3f, avg: %.3f, "
-								   "dev: %.3f, p68: %.3f, p95: %.3f, p99: %.3f}"CRLF,
+				tbuf_printf (_out, "%s%.*s: {cntps: %.3f, sumps: %.3f, min: %.3f, "
+								   "max: %.3f, avg: %.3f, dev: %.3f, p68: %.3f, "
+								   "p95: %.3f, p99: %.3f}"CRLF,
 							 indent (_indent, _fmt), av->name->len, av->name->str,
-							 av->min, av->max, avg, dev, p68, p95, p99);
+							 av->cnt/_dtime, av->sum/_dtime, av->min, av->max,
+							 avg, dev, p68, p95, p99);
 			else
-				tbuf_printf (_out, "STAT %s%.*s {min: %.3f, max: %.3f, avg: %.3f, "
-								   "dev: %.3f, p68: %.3f, p95: %.3f, p99: %.3f}"CRLF,
+				tbuf_printf (_out, "STAT %s%.*s {cntps: %.3f, sumps: %.3f, min: %.3f, "
+								   "max: %.3f, avg: %.3f, dev: %.3f, p68: %.3f, "
+								   "p95: %.3f, p99: %.3f}"CRLF,
 							 indent (_indent, _fmt), av->name->len, av->name->str,
-							 av->min, av->max, avg, dev, p68, p95, p99);
+							 av->cnt/_dtime, av->sum/_dtime, av->min, av->max,
+							 avg, dev, p68, p95, p99);
 		}
 		else
 		{
