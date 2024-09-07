@@ -2110,7 +2110,7 @@ box_op_commit (struct box_op* _bop)
 		tuple_free (_bop->old_obj);
 
 	//
-	// Статистика выполнения операций
+	// Статистика по количеству выполненных операций
 	//
 	if (_bop->op != NOP)
 		box_osp_stat_sum (_bop->object_space, message_to_boxstat (_bop->op), 1);
