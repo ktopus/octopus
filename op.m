@@ -2110,7 +2110,7 @@ box_op_commit (struct box_op* _bop)
 		tuple_free (_bop->old_obj);
 
 	//
-	// Статистика по количеству выполненных операций
+	// Статистика по количеству подтверждённых операций
 	//
 	if (_bop->op != NOP)
 		box_osp_stat_sum (_bop->object_space, message_to_boxstat (_bop->op), 1);
@@ -2655,7 +2655,7 @@ box_proc_cb (struct netmsg_head* _wbuf, struct iproto* _request)
 	@finally
 	{
 		//
-		// Статистика выполненных LUA-процедур
+		// Общее количество вызовов LUA-процедур
 		//
 		box_stat_sum (txn->box, _request->msg_code, 1);
 	}
