@@ -704,7 +704,7 @@ stat_accum_gsend (const char* _base, ev_tstamp _dtime, struct stat_accum* _sa)
 		if (av->type == SACC_ACCUM)
 		{
 			//
-			// Отправляем среднюю сумму параметра и число замеров в секунду
+			// Средние сумма параметра и число замеров в секунду
 			//
 			graphite_send3 (_base, av->name->str, "cntps", av->cnt/_dtime);
 			graphite_send3 (_base, av->name->str, "sumps", av->sum/_dtime);
@@ -712,15 +712,14 @@ stat_accum_gsend (const char* _base, ev_tstamp _dtime, struct stat_accum* _sa)
 		else if (av->type == SACC_AGGREGATE)
 		{
 			//
-			// Рассчитываем характеристики распределения случайной величины
+			// Рассчитываем характеристики случайной величины с нормальным
+			// распределением
 			//
 			double avg, dev, p68, p95, p99;
 			accum_aggregate_gauss (av, &avg, &dev, &p68, &p95, &p99);
 
 			//
-			// Отправляем основные характеристики, которые описывают данный
-			// параметр. На основе этих и последующих данных должен выполняться
-			// контроль параметра администраторами
+			// Случайный параметр с нормальным распределением значений
 			//
 			graphite_send3 (_base, av->name->str, "cntps", av->cnt/_dtime);
 			graphite_send3 (_base, av->name->str, "sumps", av->sum/_dtime);
@@ -736,8 +735,8 @@ stat_accum_gsend (const char* _base, ev_tstamp _dtime, struct stat_accum* _sa)
 		else if (av->type == SACC_GAUGE)
 		{
 			//
-			// Для GAUGE cnt всегда равен 1, так что отправляем единственный
-			// существенный параметр
+			// Для GAUGE cnt всегда равен 1, так как для данного параметра
+			// существенно только последнее значение
 			//
 			graphite_send2 (_base, av->name->str, av->sum);
 		}
@@ -952,12 +951,6 @@ qsort_accum_compare (const void* _a, const void* _b)
 }
 
 /**
- * @brief Пробел или запятая в зависимости от значения заданной переменной
- *        и её сброс
- */
-#define COMMA(_first) (({bool f = (_first); (_first) = false; f;}) ? " " : ", ")
-
-/**
  * @brief Вывод списка переменных в заданный буфер
  */
 static void
@@ -999,7 +992,7 @@ stat_accum_info (struct tbuf* _out, u8 _indent, u8 _fmt, ev_tstamp _dtime, struc
 		if (av->type == SACC_ACCUM)
 		{
 			//
-			// Средняя сумма параметра в секунду
+			// Средние сумма параметра и число замеров в секунду
 			//
 			if (_fmt == IFMT_YAML)
 				tbuf_printf (_out, "%s%.*s: {cntps: %.3f, sumps: %.3f}"CRLF,
@@ -1013,15 +1006,14 @@ stat_accum_info (struct tbuf* _out, u8 _indent, u8 _fmt, ev_tstamp _dtime, struc
 		else if (av->type == SACC_AGGREGATE)
 		{
 			//
-			// Рассчитываем характеристики распределения случайной величины
+			// Рассчитываем характеристики случайной величины с нормальным
+			// распределением
 			//
 			double avg, dev, p68, p95, p99;
 			accum_aggregate_gauss (av, &avg, &dev, &p68, &p95, &p99);
 
 			//
-			// Основные характеристики, которые описывают данный параметр.
-			// На основе этих и последующих данных должен выполняться
-			// контроль параметра администраторами
+			// Случайный параметр с нормальным распределением значений
 			//
 			if (_fmt == IFMT_YAML)
 				tbuf_printf (_out, "%s%.*s: {cntps: %.3f, sumps: %.3f, min: %.3f, "
@@ -1041,8 +1033,8 @@ stat_accum_info (struct tbuf* _out, u8 _indent, u8 _fmt, ev_tstamp _dtime, struc
 		else
 		{
 			//
-			// Для GAUGE cnt всегда равен 1, так что показываем единственный
-			// существенный параметр
+			// Для GAUGE cnt всегда равен 1, так как для данного параметра
+			// существенно только последнее значение
 			//
 			if (_fmt == IFMT_YAML)
 				tbuf_printf (_out, "%s%.*s: %.3f"CRLF, indent (_indent, _fmt),
