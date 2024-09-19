@@ -1858,6 +1858,7 @@ raft_run_crc_update (Raft* _self, u64 _ssn, u16 _tag, u32 _len, const void* _dat
 	{
 		case tlv|TAG_TYPE_XLOG:
 		case nop|TAG_TYPE_XLOG:
+		case run_crc|TAG_TYPE_XLOG:
 		case shard_vote|TAG_TYPE_XLOG:
 		case shard_commit|TAG_TYPE_XLOG:
 			break;
