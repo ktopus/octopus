@@ -1828,6 +1828,7 @@ static void
 raft_run_crc_update (Raft* _self, u64 _ssn, u16 _tag, u32 _len, const void* _data)
 {
 	assert (_self);
+	assert ((_tag&TAG_TYPE_MASK) == TAG_TYPE_XLOG);
 	assert ((_len > 0) && _data);
 	assert ((_self->m_last_crc_ssn == 0) || (_self->m_last_crc_ssn + 1) == _ssn);
 
@@ -1843,20 +1844,27 @@ raft_run_crc_update (Raft* _self, u64 _ssn, u16 _tag, u32 _len, const void* _dat
 	//        с предыдущей версией octopus. Недостатком данного алгоритма
 	//        является исключение из расчёта тэга tlv, что отключает учёт
 	//        транзакций со множественными изменениями, что характерно для
-	//        lua-скриптов
+	//        lua-скриптов. То есть полного контроля за состоянием шарда не
+	//        получается
 	//
 	//        К сожалению пока не удалось придумать хорошего варианта перехода
-	//        после начальной загрузки со старым алгоритмом расчёта контрольных
-	//        сумм на новый алгоритм расчёта так как это необходимо делать на
-	//        всех инстансах одновременно начиная с одного и того же ssn иначе
-	//        контрольные суммы гарантировано разойдутся на лидере и фолловерах.
-	//        Поэтому пока считаем по старому алгоритму
+	//        после начальной загрузки с алгоритма расчёта контрольных сумм без
+	//        учёта тэга tlv на алгоритм расчёта с учётом тэга tlv так как это
+	//        необходимо делать на всех инстансах одновременно начиная с одного
+	//        и того же ssn иначе контрольные суммы гарантировано разойдутся на
+	//        лидере и фолловерах
 	//
-	if ((_tag >= (user_tag|TAG_TYPE_XLOG))  ||
-		(_tag == (xlog_data|TAG_TYPE_XLOG)) ||
-		(_tag == (shard_alter|TAG_TYPE_XLOG)))
+	switch (_tag)
 	{
-		run_crc_calc (&_self->m_run_crc, _len, _data);
+		case tlv|TAG_TYPE_XLOG:
+		case nop|TAG_TYPE_XLOG:
+		case shard_vote|TAG_TYPE_XLOG:
+		case shard_commit|TAG_TYPE_XLOG:
+			break;
+
+		default:
+			run_crc_calc (&_self->m_run_crc, _len, _data);
+			break;
 	}
 
 	//
