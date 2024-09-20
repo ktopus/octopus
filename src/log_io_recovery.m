@@ -811,12 +811,17 @@ rcvr_snapshot_request ()
 	// гарантировать, что все шарды (включая находящиеся в режиме фолловера)
 	// получат по новой записи и в заголовок снапшота запишутся новые @a scn
 	//
+	ev_tstamp delay = 1.5*cfg.nop_hb_delay;
+
+	//
 	// Если снапшот уже был запущен, то переставляем его на новое время
 	//
 	ev_timer_stop (&g_snapshot_timer);
-	ev_timer_set (&g_snapshot_timer, 1.5*cfg.nop_hb_delay, 0.0);
+	ev_timer_set (&g_snapshot_timer, delay, 0.0);
 	ev_timer_start (&g_snapshot_timer);
 
+	say_info ("%s: snapshow requested, it will be saved after %.3f seconds",
+			  __func__, delay);
 	return true;
 }
 
