@@ -499,7 +499,7 @@ save_snapshot (void* _ev _unused_, int _events _unused_)
 	// Запрашиваем сброс снапшота
 	//
 	if (!rcvr_snapshot_request ())
-		say_warn ("%s: can't requrest snapshot, check shards state and request it again ...", __func__);
+		say_warn ("%s: can't requrest snapshot, check mode, shards state and request it again ...", __func__);
 }
 
 /**

@@ -1072,7 +1072,7 @@ raft_wlog_remove (u16 _sid)
 		// лидером не является, но в состав инстансов которых он входит)
 		//
 		if (!rcvr_snapshot_request ())
-			say_warn ("%s: shard:%"PRIu16" can't requrest snapshot, check shards "
+			say_warn ("%s: shard:%"PRIu16" can't requrest snapshot, check mode, shards "
 					  "state and request it manually", __func__, _sid);
 	}
 }

@@ -774,7 +774,7 @@ rcvr_pending_snapshot_run ()
 	if (!rcvr_wstate () || rcvr_snapshot_is_run () || (rcvr_wstate ()->lsn == g_snapshot_lsn))
 	{
 		if (!rcvr_snapshot_request ())
-			say_warn ("%s: can't requrest snapshot, check shards state and request it again ...",
+			say_warn ("%s: can't requrest snapshot, check mode, shards state and request it again ...",
 					  __func__);
 		return;
 	}
@@ -794,6 +794,18 @@ rcvr_pending_snapshot_run ()
 bool
 rcvr_snapshot_request ()
 {
+	//
+	// Если мы находимся в режиме local hot standby, то сбрасывать снапшоты
+	// нельзя
+	//
+	if ((rcvr_mode () != RCVR_MODE_NORMAL) &&
+		g_rcvr_hot_standby.reader &&
+		([g_rcvr_hot_standby.reader source] == SHARD_ROW_LOCAL))
+	{
+		say_warn ("%s: can't save shapshot in local hot standby mode", __func__);
+		return false;
+	}
+
 	//
 	// Задержку для сброса снапшота выставляем в 1.5*nop_hb_delay чтобы
 	// гарантировать, что все шарды (включая находящиеся в режиме фолловера)
