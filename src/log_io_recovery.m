@@ -795,14 +795,14 @@ bool
 rcvr_snapshot_request ()
 {
 	//
-	// Если мы находимся в режиме local hot standby, то сбрасывать снапшоты
-	// нельзя
+	// Если мы грузим локальные данные (либо при начальной загрузке, либо в
+	// режиме local hot standby), то сбрасывать снапшоты нельзя. В нормальном
+	// режиме или режиме загрузки данных с другого инстанса (remote hot standby)
+	// снапшоты можно и нужно сбрасывать
 	//
-	if ((rcvr_mode () != RCVR_MODE_NORMAL) &&
-		g_rcvr_hot_standby.reader &&
-		([g_rcvr_hot_standby.reader source] == SHARD_ROW_LOCAL))
+	if (g_rcvr_hot_standby.reader && ([g_rcvr_hot_standby.reader source] == SHARD_ROW_LOCAL))
 	{
-		say_warn ("%s: can't save shapshot in local hot standby mode", __func__);
+		say_warn ("%s: can't save shapshot due local data loading", __func__);
 		return false;
 	}
 
