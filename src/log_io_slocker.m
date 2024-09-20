@@ -345,7 +345,6 @@ slocker_recover_row (u16 _sid, const struct row_v14* _row, id<WLogReaderState> _
 	assert (_row);
 	assert ((_row->shard_id == SHARD_ID_UNDEFINED) || (_sid == _row->shard_id));
 	assert (_source);
-	assert ([_source wstate]->scn[_sid] < UINT64_MAX);
 	assert (rcvr_shard (_sid));
 
 	@try
