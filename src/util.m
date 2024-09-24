@@ -877,4 +877,39 @@ drand (double _top)
 	return _top*drand48 ();
 }
 
+/**
+ * @brief Шаблон алгоритма преобразования хэш-значения заданного типа
+ *        в индекс шарда
+ */
+#define SUMBUR_TEMPLATE(_name, _type, _maxv)             \
+	u16                                                  \
+	_name (_type _hsh, uint16_t _N)                      \
+	{                                                    \
+		_type part = _maxv/((_type)_N);                  \
+		if ((_maxv - _hsh) < part)                       \
+			return 0;                                    \
+		u16 n = 1;                                       \
+		u16 i = 2;                                       \
+		while (i <= _N)                                  \
+		{                                                \
+			_type c = _maxv/(((_type)i)*((_type)i - 1)); \
+			if (c <= _hsh)                               \
+			{                                            \
+				_hsh -= c;                               \
+			}                                            \
+			else                                         \
+			{                                            \
+				_hsh += c*(i - n - 1);                   \
+				n = i;                                   \
+				if ((_maxv/((_type)n) - _hsh) < part)    \
+					break;                               \
+			}                                            \
+			++i;                                         \
+		}                                                \
+		return n - 1;                                    \
+	}
+
+SUMBUR_TEMPLATE (sumbur32, u32, UINT32_MAX)
+SUMBUR_TEMPLATE (sumbur64, u64, UINT64_MAX)
+
 register_source ()
