@@ -914,8 +914,9 @@ memcached_config_o (struct MC_Config* _config)
  * @brief Создаём заданную конфигурацию мемкэша
  */
 static struct MC_Config*
-memcached_config_new (int _algo, int _onmaster, int _read_only, int _leader_only, int _query_all,
-					  u16 _scount, const u16* _sids, u16 _scount_ext, const u16* _sids_ext)
+memcached_config_new (int _algo, int _sumbur, int _onmaster, int _read_only,
+					  int _leader_only, int _query_all, u16 _scount, const u16* _sids,
+					  u16 _scount_ext, const u16* _sids_ext)
 {
 	assert ((((_algo == 0) && (_scount > 0)) || ((_algo == 1) && (_scount > 1))) && _sids);
 	assert ((_scount_ext == 0) || _sids_ext);
@@ -937,6 +938,7 @@ memcached_config_new (int _algo, int _onmaster, int _read_only, int _leader_only
 	struct MC_Config* config = (struct MC_Config*)o->data;
 	config->statbase    = -1;
 	config->algo        = _algo;
+	config->sumbur      = (_sumbur != 0);
 	config->onmaster    = (_onmaster != 0);
 	config->read_only   = (_read_only != 0);
 	config->leader_only = (_leader_only != 0);
@@ -1074,28 +1076,28 @@ memcached_config_sidx0 (const struct MC_Config* _config, u16 _klen, const char* 
 	assert ((_config->algo == 0) || (_config->algo == 1));
 	assert ((_klen > 0) && _key);
 
-	//
-	// Вычисляем хэш
-	//
-	u64 hsh = 0;
 	switch (_config->algo)
 	{
 		case 0:
-			hsh = (u64)crc32c (0, (void*)_key, _klen);
-			break;
+		{
+			u32 hsh = crc32c (0, (void*)_key, _klen);
+			if (_hsh)
+				*_hsh = hsh;
+			if (_config->sumbur)
+				return (_config->onmaster) ? sumbur32 (hsh, _config->scount) : sumbur32 (hsh, (_config->scount - 1)) + 1;
+			return (_config->onmaster) ? hsh%_config->scount : hsh%(_config->scount - 1) + 1;
+		}
 
-		case 1:
-			hsh = hash_name (_key, _klen);
-			break;
+		default:
+		{
+			u64 hsh = hash_name (_key, _klen);
+			if (_hsh)
+				*_hsh = hsh;
+			if (_config->sumbur)
+				return (_config->onmaster) ? sumbur64 (hsh, _config->scount) : sumbur64 (hsh, (_config->scount - 1)) + 1;
+			return (_config->onmaster) ? hsh%_config->scount : hsh%(_config->scount - 1) + 1;
+		}
 	}
-
-	if (_hsh)
-		*_hsh = hsh;
-
-	//
-	// Вычисляем индекс шарда в массиве
-	//
-	return (_config->onmaster) ? hsh%_config->scount : hsh%(_config->scount - 1) + 1;
 }
 
 /**
@@ -1104,9 +1106,9 @@ memcached_config_sidx0 (const struct MC_Config* _config, u16 _klen, const char* 
  *        ключем
  */
 static inline u16
-memcached_config_sidx (const struct MC_Config* _config, const struct MC_Object* _m, u64* _crc)
+memcached_config_sidx (const struct MC_Config* _config, const struct MC_Object* _m, u64* _hsh)
 {
-	return memcached_config_sidx0 (_config, _m->klen - 1, mc_o_key (_m), _crc);
+	return memcached_config_sidx0 (_config, _m->klen - 1, mc_o_key (_m), _hsh);
 }
 
 /**
@@ -1140,9 +1142,9 @@ memcached_write (const struct MC_Config* _config, struct MC_Object* _o, i8 _nove
 			u64 hsh;
 			u16 six = memcached_config_sidx (_config, _o, &hsh);
 
-			tbuf_printf (&b, " algo=%i onmaster=%s scount=%"PRIu16" hsh=%020"PRIu64" sid=%04"PRIu16,
-						 _config->algo, _config->onmaster ? "t" : "f", _config->scount, hsh,
-						 _config->sids[six]);
+			tbuf_printf (&b, " algo=%i sumbur=%s onmaster=%s scount=%"PRIu16" hsh=%020"PRIu64" sid=%04"PRIu16,
+						 _config->algo, _config->sumbur ? "t" : "f", _config->onmaster ? "t" : "f",
+						 _config->scount, hsh, _config->sids[six]);
 		}
 
 		net_add_iov (_wbuf, b.ptr, tbuf_len (&b));
@@ -5477,8 +5479,8 @@ memcached_config_reload (struct octopus_cfg* _old _unused_, struct octopus_cfg* 
 			//
 			// Создаём конфигурацию
 			//
-			g_mc_config[i] = memcached_config_new ((*p)->algo, (*p)->onmaster, (*p)->read_only,
-												   (*p)->leader_only, (*p)->query_all,
+			g_mc_config[i] = memcached_config_new ((*p)->algo, (*p)->sumbur, (*p)->onmaster,
+												   (*p)->read_only, (*p)->leader_only, (*p)->query_all,
 													tbuf_len (&sids)/sizeof (u16), (u16*)sids.ptr,
 													tbuf_len (&sids_ext)/sizeof (u16), (u16*)sids_ext.ptr);
 

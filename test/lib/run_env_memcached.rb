@@ -84,6 +84,7 @@ class RunEnvMemcached < RunEnv
 				{
 					addr = "0.0.0.0:#{memcport}"
 					algo = 1
+					sumbur = 0
 					onmaster = 1
 					leader_only = 1
 					query_all = 0
