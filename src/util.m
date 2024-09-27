@@ -883,7 +883,7 @@ drand (double _top)
  */
 #define SUMBUR_TEMPLATE(_name, _type, _maxv)             \
 	u16                                                  \
-	_name (_type _hsh, uint16_t _N)                      \
+	_name (_type _hsh, u16 _N)                           \
 	{                                                    \
 		_type part = _maxv/((_type)_N);                  \
 		if ((_maxv - _hsh) < part)                       \
