@@ -439,7 +439,7 @@ checking local data on 11212/2 ...
 END
 checking local data on 11212/2 done
 checking local data on 11212/3 ...
-VALUE key_2 100 11 1 algo=1 sumbur=f onmaster=t scount=4 hsh=03357825214194078147 sid=0003
+VALUE key_2 100 11 1 hashing=1 sharding=0 onmaster=t scount=4 hsh=03357825214194078147 sid=0003
 value 11211
 END
 checking local data on 11212/3 done
@@ -465,7 +465,7 @@ checking local data on 11214/2 ...
 END
 checking local data on 11214/2 done
 checking local data on 11214/3 ...
-VALUE key_2 100 11 1 algo=1 sumbur=f onmaster=t scount=4 hsh=03357825214194078147 sid=0003
+VALUE key_2 100 11 1 hashing=1 sharding=0 onmaster=t scount=4 hsh=03357825214194078147 sid=0003
 value 11211
 END
 checking local data on 11214/3 done
@@ -491,7 +491,7 @@ checking local data on 11216/2 ...
 END
 checking local data on 11216/2 done
 checking local data on 11216/3 ...
-VALUE key_2 100 11 1 algo=1 sumbur=f onmaster=t scount=4 hsh=03357825214194078147 sid=0003
+VALUE key_2 100 11 1 hashing=1 sharding=0 onmaster=t scount=4 hsh=03357825214194078147 sid=0003
 value 11211
 END
 checking local data on 11216/3 done

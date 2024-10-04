@@ -246,7 +246,7 @@ STORED
 STORED
 add data into memcached 11216 done
 checking local data on 11211/0 ...
-VALUE key_8 0 13 1 algo=1 sumbur=f onmaster=t scount=4 hsh=11640437764478543672 sid=0000
+VALUE key_8 0 13 1 hashing=1 sharding=0 onmaster=t scount=4 hsh=11640437764478543672 sid=0000
 add value '8'
 END
 checking local data on 11211/0 done
@@ -263,11 +263,11 @@ checking local data on 11212/0 ...
 END
 checking local data on 11212/0 done
 checking local data on 11212/1 ...
-VALUE key_3 0 13 1 algo=1 sumbur=f onmaster=t scount=4 hsh=10016530729288845013 sid=0001
+VALUE key_3 0 13 1 hashing=1 sharding=0 onmaster=t scount=4 hsh=10016530729288845013 sid=0001
 add value '3'
-VALUE key_6 0 13 1 algo=1 sumbur=f onmaster=t scount=4 hsh=15254011786756620817 sid=0001
+VALUE key_6 0 13 1 hashing=1 sharding=0 onmaster=t scount=4 hsh=15254011786756620817 sid=0001
 add value '6'
-VALUE key_10 0 14 1 algo=1 sumbur=f onmaster=t scount=4 hsh=01757474949984431989 sid=0001
+VALUE key_10 0 14 1 hashing=1 sharding=0 onmaster=t scount=4 hsh=01757474949984431989 sid=0001
 add value '10'
 END
 checking local data on 11212/1 done
@@ -284,9 +284,9 @@ checking local data on 11213/1 ...
 END
 checking local data on 11213/1 done
 checking local data on 11213/2 ...
-VALUE key_7 0 13 1 algo=1 sumbur=f onmaster=t scount=4 hsh=02626718129975819422 sid=0002
+VALUE key_7 0 13 1 hashing=1 sharding=0 onmaster=t scount=4 hsh=02626718129975819422 sid=0002
 add value '7'
-VALUE key_9 0 13 1 algo=1 sumbur=f onmaster=t scount=4 hsh=16541478404433827670 sid=0002
+VALUE key_9 0 13 1 hashing=1 sharding=0 onmaster=t scount=4 hsh=16541478404433827670 sid=0002
 add value '9'
 END
 checking local data on 11213/2 done
@@ -303,13 +303,13 @@ checking local data on 11214/2 ...
 END
 checking local data on 11214/2 done
 checking local data on 11214/3 ...
-VALUE key_1 0 13 1 algo=1 sumbur=f onmaster=t scount=4 hsh=07789329755002755075 sid=0003
+VALUE key_1 0 13 1 hashing=1 sharding=0 onmaster=t scount=4 hsh=07789329755002755075 sid=0003
 add value '1'
-VALUE key_2 0 13 1 algo=1 sumbur=f onmaster=t scount=4 hsh=03357825214194078147 sid=0003
+VALUE key_2 0 13 1 hashing=1 sharding=0 onmaster=t scount=4 hsh=03357825214194078147 sid=0003
 add value '2'
-VALUE key_4 0 13 1 algo=1 sumbur=f onmaster=t scount=4 hsh=07555491126382074271 sid=0003
+VALUE key_4 0 13 1 hashing=1 sharding=0 onmaster=t scount=4 hsh=07555491126382074271 sid=0003
 add value '4'
-VALUE key_5 0 13 1 algo=1 sumbur=f onmaster=t scount=4 hsh=05575281196353338131 sid=0003
+VALUE key_5 0 13 1 hashing=1 sharding=0 onmaster=t scount=4 hsh=05575281196353338131 sid=0003
 add value '5'
 END
 checking local data on 11214/3 done
@@ -488,7 +488,7 @@ STORED
 STORED
 replace data in memcached 11215 done
 checking local data on 11211/0 ...
-VALUE key_8 0 17 2 algo=1 sumbur=f onmaster=t scount=4 hsh=11640437764478543672 sid=0000
+VALUE key_8 0 17 2 hashing=1 sharding=0 onmaster=t scount=4 hsh=11640437764478543672 sid=0000
 replace value '8'
 END
 checking local data on 11211/0 done
@@ -505,11 +505,11 @@ checking local data on 11212/0 ...
 END
 checking local data on 11212/0 done
 checking local data on 11212/1 ...
-VALUE key_3 0 17 2 algo=1 sumbur=f onmaster=t scount=4 hsh=10016530729288845013 sid=0001
+VALUE key_3 0 17 2 hashing=1 sharding=0 onmaster=t scount=4 hsh=10016530729288845013 sid=0001
 replace value '3'
-VALUE key_6 0 17 2 algo=1 sumbur=f onmaster=t scount=4 hsh=15254011786756620817 sid=0001
+VALUE key_6 0 17 2 hashing=1 sharding=0 onmaster=t scount=4 hsh=15254011786756620817 sid=0001
 replace value '6'
-VALUE key_10 0 18 2 algo=1 sumbur=f onmaster=t scount=4 hsh=01757474949984431989 sid=0001
+VALUE key_10 0 18 2 hashing=1 sharding=0 onmaster=t scount=4 hsh=01757474949984431989 sid=0001
 replace value '10'
 END
 checking local data on 11212/1 done
@@ -526,9 +526,9 @@ checking local data on 11213/1 ...
 END
 checking local data on 11213/1 done
 checking local data on 11213/2 ...
-VALUE key_7 0 17 2 algo=1 sumbur=f onmaster=t scount=4 hsh=02626718129975819422 sid=0002
+VALUE key_7 0 17 2 hashing=1 sharding=0 onmaster=t scount=4 hsh=02626718129975819422 sid=0002
 replace value '7'
-VALUE key_9 0 17 2 algo=1 sumbur=f onmaster=t scount=4 hsh=16541478404433827670 sid=0002
+VALUE key_9 0 17 2 hashing=1 sharding=0 onmaster=t scount=4 hsh=16541478404433827670 sid=0002
 replace value '9'
 END
 checking local data on 11213/2 done
@@ -545,13 +545,13 @@ checking local data on 11214/2 ...
 END
 checking local data on 11214/2 done
 checking local data on 11214/3 ...
-VALUE key_1 0 17 2 algo=1 sumbur=f onmaster=t scount=4 hsh=07789329755002755075 sid=0003
+VALUE key_1 0 17 2 hashing=1 sharding=0 onmaster=t scount=4 hsh=07789329755002755075 sid=0003
 replace value '1'
-VALUE key_2 0 17 2 algo=1 sumbur=f onmaster=t scount=4 hsh=03357825214194078147 sid=0003
+VALUE key_2 0 17 2 hashing=1 sharding=0 onmaster=t scount=4 hsh=03357825214194078147 sid=0003
 replace value '2'
-VALUE key_4 0 17 2 algo=1 sumbur=f onmaster=t scount=4 hsh=07555491126382074271 sid=0003
+VALUE key_4 0 17 2 hashing=1 sharding=0 onmaster=t scount=4 hsh=07555491126382074271 sid=0003
 replace value '4'
-VALUE key_5 0 17 2 algo=1 sumbur=f onmaster=t scount=4 hsh=05575281196353338131 sid=0003
+VALUE key_5 0 17 2 hashing=1 sharding=0 onmaster=t scount=4 hsh=05575281196353338131 sid=0003
 replace value '5'
 END
 checking local data on 11214/3 done
@@ -730,7 +730,7 @@ STORED
 STORED
 appending data in memcached 11214 done
 checking local data on 11211/0 ...
-VALUE key_8 0 24 3 algo=1 sumbur=f onmaster=t scount=4 hsh=11640437764478543672 sid=0000
+VALUE key_8 0 24 3 hashing=1 sharding=0 onmaster=t scount=4 hsh=11640437764478543672 sid=0000
 replace value '8' append
 END
 checking local data on 11211/0 done
@@ -747,11 +747,11 @@ checking local data on 11212/0 ...
 END
 checking local data on 11212/0 done
 checking local data on 11212/1 ...
-VALUE key_3 0 24 3 algo=1 sumbur=f onmaster=t scount=4 hsh=10016530729288845013 sid=0001
+VALUE key_3 0 24 3 hashing=1 sharding=0 onmaster=t scount=4 hsh=10016530729288845013 sid=0001
 replace value '3' append
-VALUE key_6 0 24 3 algo=1 sumbur=f onmaster=t scount=4 hsh=15254011786756620817 sid=0001
+VALUE key_6 0 24 3 hashing=1 sharding=0 onmaster=t scount=4 hsh=15254011786756620817 sid=0001
 replace value '6' append
-VALUE key_10 0 25 3 algo=1 sumbur=f onmaster=t scount=4 hsh=01757474949984431989 sid=0001
+VALUE key_10 0 25 3 hashing=1 sharding=0 onmaster=t scount=4 hsh=01757474949984431989 sid=0001
 replace value '10' append
 END
 checking local data on 11212/1 done
@@ -768,9 +768,9 @@ checking local data on 11213/1 ...
 END
 checking local data on 11213/1 done
 checking local data on 11213/2 ...
-VALUE key_7 0 24 3 algo=1 sumbur=f onmaster=t scount=4 hsh=02626718129975819422 sid=0002
+VALUE key_7 0 24 3 hashing=1 sharding=0 onmaster=t scount=4 hsh=02626718129975819422 sid=0002
 replace value '7' append
-VALUE key_9 0 24 3 algo=1 sumbur=f onmaster=t scount=4 hsh=16541478404433827670 sid=0002
+VALUE key_9 0 24 3 hashing=1 sharding=0 onmaster=t scount=4 hsh=16541478404433827670 sid=0002
 replace value '9' append
 END
 checking local data on 11213/2 done
@@ -787,13 +787,13 @@ checking local data on 11214/2 ...
 END
 checking local data on 11214/2 done
 checking local data on 11214/3 ...
-VALUE key_1 0 24 3 algo=1 sumbur=f onmaster=t scount=4 hsh=07789329755002755075 sid=0003
+VALUE key_1 0 24 3 hashing=1 sharding=0 onmaster=t scount=4 hsh=07789329755002755075 sid=0003
 replace value '1' append
-VALUE key_2 0 24 3 algo=1 sumbur=f onmaster=t scount=4 hsh=03357825214194078147 sid=0003
+VALUE key_2 0 24 3 hashing=1 sharding=0 onmaster=t scount=4 hsh=03357825214194078147 sid=0003
 replace value '2' append
-VALUE key_4 0 24 3 algo=1 sumbur=f onmaster=t scount=4 hsh=07555491126382074271 sid=0003
+VALUE key_4 0 24 3 hashing=1 sharding=0 onmaster=t scount=4 hsh=07555491126382074271 sid=0003
 replace value '4' append
-VALUE key_5 0 24 3 algo=1 sumbur=f onmaster=t scount=4 hsh=05575281196353338131 sid=0003
+VALUE key_5 0 24 3 hashing=1 sharding=0 onmaster=t scount=4 hsh=05575281196353338131 sid=0003
 replace value '5' append
 END
 checking local data on 11214/3 done
@@ -972,7 +972,7 @@ STORED
 STORED
 prepend data in memcached 11213 done
 checking local data on 11211/0 ...
-VALUE key_8 0 32 4 algo=1 sumbur=f onmaster=t scount=4 hsh=11640437764478543672 sid=0000
+VALUE key_8 0 32 4 hashing=1 sharding=0 onmaster=t scount=4 hsh=11640437764478543672 sid=0000
 prepend replace value '8' append
 END
 checking local data on 11211/0 done
@@ -989,11 +989,11 @@ checking local data on 11212/0 ...
 END
 checking local data on 11212/0 done
 checking local data on 11212/1 ...
-VALUE key_3 0 32 4 algo=1 sumbur=f onmaster=t scount=4 hsh=10016530729288845013 sid=0001
+VALUE key_3 0 32 4 hashing=1 sharding=0 onmaster=t scount=4 hsh=10016530729288845013 sid=0001
 prepend replace value '3' append
-VALUE key_6 0 32 4 algo=1 sumbur=f onmaster=t scount=4 hsh=15254011786756620817 sid=0001
+VALUE key_6 0 32 4 hashing=1 sharding=0 onmaster=t scount=4 hsh=15254011786756620817 sid=0001
 prepend replace value '6' append
-VALUE key_10 0 33 4 algo=1 sumbur=f onmaster=t scount=4 hsh=01757474949984431989 sid=0001
+VALUE key_10 0 33 4 hashing=1 sharding=0 onmaster=t scount=4 hsh=01757474949984431989 sid=0001
 prepend replace value '10' append
 END
 checking local data on 11212/1 done
@@ -1010,9 +1010,9 @@ checking local data on 11213/1 ...
 END
 checking local data on 11213/1 done
 checking local data on 11213/2 ...
-VALUE key_7 0 32 4 algo=1 sumbur=f onmaster=t scount=4 hsh=02626718129975819422 sid=0002
+VALUE key_7 0 32 4 hashing=1 sharding=0 onmaster=t scount=4 hsh=02626718129975819422 sid=0002
 prepend replace value '7' append
-VALUE key_9 0 32 4 algo=1 sumbur=f onmaster=t scount=4 hsh=16541478404433827670 sid=0002
+VALUE key_9 0 32 4 hashing=1 sharding=0 onmaster=t scount=4 hsh=16541478404433827670 sid=0002
 prepend replace value '9' append
 END
 checking local data on 11213/2 done
@@ -1029,13 +1029,13 @@ checking local data on 11214/2 ...
 END
 checking local data on 11214/2 done
 checking local data on 11214/3 ...
-VALUE key_1 0 32 4 algo=1 sumbur=f onmaster=t scount=4 hsh=07789329755002755075 sid=0003
+VALUE key_1 0 32 4 hashing=1 sharding=0 onmaster=t scount=4 hsh=07789329755002755075 sid=0003
 prepend replace value '1' append
-VALUE key_2 0 32 4 algo=1 sumbur=f onmaster=t scount=4 hsh=03357825214194078147 sid=0003
+VALUE key_2 0 32 4 hashing=1 sharding=0 onmaster=t scount=4 hsh=03357825214194078147 sid=0003
 prepend replace value '2' append
-VALUE key_4 0 32 4 algo=1 sumbur=f onmaster=t scount=4 hsh=07555491126382074271 sid=0003
+VALUE key_4 0 32 4 hashing=1 sharding=0 onmaster=t scount=4 hsh=07555491126382074271 sid=0003
 prepend replace value '4' append
-VALUE key_5 0 32 4 algo=1 sumbur=f onmaster=t scount=4 hsh=05575281196353338131 sid=0003
+VALUE key_5 0 32 4 hashing=1 sharding=0 onmaster=t scount=4 hsh=05575281196353338131 sid=0003
 prepend replace value '5' append
 END
 checking local data on 11214/3 done
@@ -1214,7 +1214,7 @@ STORED
 STORED
 replace data with cas (v=4) in memcached 11212 done
 checking local data on 11211/0 ...
-VALUE key_8 0 1 5 algo=1 sumbur=f onmaster=t scount=4 hsh=11640437764478543672 sid=0000
+VALUE key_8 0 1 5 hashing=1 sharding=0 onmaster=t scount=4 hsh=11640437764478543672 sid=0000
 8
 END
 checking local data on 11211/0 done
@@ -1231,11 +1231,11 @@ checking local data on 11212/0 ...
 END
 checking local data on 11212/0 done
 checking local data on 11212/1 ...
-VALUE key_3 0 1 5 algo=1 sumbur=f onmaster=t scount=4 hsh=10016530729288845013 sid=0001
+VALUE key_3 0 1 5 hashing=1 sharding=0 onmaster=t scount=4 hsh=10016530729288845013 sid=0001
 3
-VALUE key_6 0 1 5 algo=1 sumbur=f onmaster=t scount=4 hsh=15254011786756620817 sid=0001
+VALUE key_6 0 1 5 hashing=1 sharding=0 onmaster=t scount=4 hsh=15254011786756620817 sid=0001
 6
-VALUE key_10 0 2 5 algo=1 sumbur=f onmaster=t scount=4 hsh=01757474949984431989 sid=0001
+VALUE key_10 0 2 5 hashing=1 sharding=0 onmaster=t scount=4 hsh=01757474949984431989 sid=0001
 10
 END
 checking local data on 11212/1 done
@@ -1252,9 +1252,9 @@ checking local data on 11213/1 ...
 END
 checking local data on 11213/1 done
 checking local data on 11213/2 ...
-VALUE key_7 0 1 5 algo=1 sumbur=f onmaster=t scount=4 hsh=02626718129975819422 sid=0002
+VALUE key_7 0 1 5 hashing=1 sharding=0 onmaster=t scount=4 hsh=02626718129975819422 sid=0002
 7
-VALUE key_9 0 1 5 algo=1 sumbur=f onmaster=t scount=4 hsh=16541478404433827670 sid=0002
+VALUE key_9 0 1 5 hashing=1 sharding=0 onmaster=t scount=4 hsh=16541478404433827670 sid=0002
 9
 END
 checking local data on 11213/2 done
@@ -1271,13 +1271,13 @@ checking local data on 11214/2 ...
 END
 checking local data on 11214/2 done
 checking local data on 11214/3 ...
-VALUE key_1 0 1 5 algo=1 sumbur=f onmaster=t scount=4 hsh=07789329755002755075 sid=0003
+VALUE key_1 0 1 5 hashing=1 sharding=0 onmaster=t scount=4 hsh=07789329755002755075 sid=0003
 1
-VALUE key_2 0 1 5 algo=1 sumbur=f onmaster=t scount=4 hsh=03357825214194078147 sid=0003
+VALUE key_2 0 1 5 hashing=1 sharding=0 onmaster=t scount=4 hsh=03357825214194078147 sid=0003
 2
-VALUE key_4 0 1 5 algo=1 sumbur=f onmaster=t scount=4 hsh=07555491126382074271 sid=0003
+VALUE key_4 0 1 5 hashing=1 sharding=0 onmaster=t scount=4 hsh=07555491126382074271 sid=0003
 4
-VALUE key_5 0 1 5 algo=1 sumbur=f onmaster=t scount=4 hsh=05575281196353338131 sid=0003
+VALUE key_5 0 1 5 hashing=1 sharding=0 onmaster=t scount=4 hsh=05575281196353338131 sid=0003
 5
 END
 checking local data on 11214/3 done
@@ -1456,7 +1456,7 @@ increment data in memcached 11211 ...
 25
 increment data in memcached 11211 done
 checking local data on 11211/0 ...
-VALUE key_8 0 2 6 algo=1 sumbur=f onmaster=t scount=4 hsh=11640437764478543672 sid=0000
+VALUE key_8 0 2 6 hashing=1 sharding=0 onmaster=t scount=4 hsh=11640437764478543672 sid=0000
 23
 END
 checking local data on 11211/0 done
@@ -1473,11 +1473,11 @@ checking local data on 11212/0 ...
 END
 checking local data on 11212/0 done
 checking local data on 11212/1 ...
-VALUE key_3 0 2 6 algo=1 sumbur=f onmaster=t scount=4 hsh=10016530729288845013 sid=0001
+VALUE key_3 0 2 6 hashing=1 sharding=0 onmaster=t scount=4 hsh=10016530729288845013 sid=0001
 18
-VALUE key_6 0 2 6 algo=1 sumbur=f onmaster=t scount=4 hsh=15254011786756620817 sid=0001
+VALUE key_6 0 2 6 hashing=1 sharding=0 onmaster=t scount=4 hsh=15254011786756620817 sid=0001
 21
-VALUE key_10 0 2 6 algo=1 sumbur=f onmaster=t scount=4 hsh=01757474949984431989 sid=0001
+VALUE key_10 0 2 6 hashing=1 sharding=0 onmaster=t scount=4 hsh=01757474949984431989 sid=0001
 25
 END
 checking local data on 11212/1 done
@@ -1494,9 +1494,9 @@ checking local data on 11213/1 ...
 END
 checking local data on 11213/1 done
 checking local data on 11213/2 ...
-VALUE key_7 0 2 6 algo=1 sumbur=f onmaster=t scount=4 hsh=02626718129975819422 sid=0002
+VALUE key_7 0 2 6 hashing=1 sharding=0 onmaster=t scount=4 hsh=02626718129975819422 sid=0002
 22
-VALUE key_9 0 2 6 algo=1 sumbur=f onmaster=t scount=4 hsh=16541478404433827670 sid=0002
+VALUE key_9 0 2 6 hashing=1 sharding=0 onmaster=t scount=4 hsh=16541478404433827670 sid=0002
 24
 END
 checking local data on 11213/2 done
@@ -1513,13 +1513,13 @@ checking local data on 11214/2 ...
 END
 checking local data on 11214/2 done
 checking local data on 11214/3 ...
-VALUE key_1 0 2 6 algo=1 sumbur=f onmaster=t scount=4 hsh=07789329755002755075 sid=0003
+VALUE key_1 0 2 6 hashing=1 sharding=0 onmaster=t scount=4 hsh=07789329755002755075 sid=0003
 16
-VALUE key_2 0 2 6 algo=1 sumbur=f onmaster=t scount=4 hsh=03357825214194078147 sid=0003
+VALUE key_2 0 2 6 hashing=1 sharding=0 onmaster=t scount=4 hsh=03357825214194078147 sid=0003
 17
-VALUE key_4 0 2 6 algo=1 sumbur=f onmaster=t scount=4 hsh=07555491126382074271 sid=0003
+VALUE key_4 0 2 6 hashing=1 sharding=0 onmaster=t scount=4 hsh=07555491126382074271 sid=0003
 19
-VALUE key_5 0 2 6 algo=1 sumbur=f onmaster=t scount=4 hsh=05575281196353338131 sid=0003
+VALUE key_5 0 2 6 hashing=1 sharding=0 onmaster=t scount=4 hsh=05575281196353338131 sid=0003
 20
 END
 checking local data on 11214/3 done
@@ -1698,7 +1698,7 @@ decrement data in memcached 11216 ...
 5
 decrement data in memcached 11216 done
 checking local data on 11211/0 ...
-VALUE key_8 0 1 7 algo=1 sumbur=f onmaster=t scount=4 hsh=11640437764478543672 sid=0000
+VALUE key_8 0 1 7 hashing=1 sharding=0 onmaster=t scount=4 hsh=11640437764478543672 sid=0000
 3
 END
 checking local data on 11211/0 done
@@ -1715,11 +1715,11 @@ checking local data on 11212/0 ...
 END
 checking local data on 11212/0 done
 checking local data on 11212/1 ...
-VALUE key_3 0 1 7 algo=1 sumbur=f onmaster=t scount=4 hsh=10016530729288845013 sid=0001
+VALUE key_3 0 1 7 hashing=1 sharding=0 onmaster=t scount=4 hsh=10016530729288845013 sid=0001
 0
-VALUE key_6 0 1 7 algo=1 sumbur=f onmaster=t scount=4 hsh=15254011786756620817 sid=0001
+VALUE key_6 0 1 7 hashing=1 sharding=0 onmaster=t scount=4 hsh=15254011786756620817 sid=0001
 1
-VALUE key_10 0 1 7 algo=1 sumbur=f onmaster=t scount=4 hsh=01757474949984431989 sid=0001
+VALUE key_10 0 1 7 hashing=1 sharding=0 onmaster=t scount=4 hsh=01757474949984431989 sid=0001
 5
 END
 checking local data on 11212/1 done
@@ -1736,9 +1736,9 @@ checking local data on 11213/1 ...
 END
 checking local data on 11213/1 done
 checking local data on 11213/2 ...
-VALUE key_7 0 1 7 algo=1 sumbur=f onmaster=t scount=4 hsh=02626718129975819422 sid=0002
+VALUE key_7 0 1 7 hashing=1 sharding=0 onmaster=t scount=4 hsh=02626718129975819422 sid=0002
 2
-VALUE key_9 0 1 7 algo=1 sumbur=f onmaster=t scount=4 hsh=16541478404433827670 sid=0002
+VALUE key_9 0 1 7 hashing=1 sharding=0 onmaster=t scount=4 hsh=16541478404433827670 sid=0002
 4
 END
 checking local data on 11213/2 done
@@ -1755,13 +1755,13 @@ checking local data on 11214/2 ...
 END
 checking local data on 11214/2 done
 checking local data on 11214/3 ...
-VALUE key_1 0 1 7 algo=1 sumbur=f onmaster=t scount=4 hsh=07789329755002755075 sid=0003
+VALUE key_1 0 1 7 hashing=1 sharding=0 onmaster=t scount=4 hsh=07789329755002755075 sid=0003
 0
-VALUE key_2 0 1 7 algo=1 sumbur=f onmaster=t scount=4 hsh=03357825214194078147 sid=0003
+VALUE key_2 0 1 7 hashing=1 sharding=0 onmaster=t scount=4 hsh=03357825214194078147 sid=0003
 0
-VALUE key_4 0 1 7 algo=1 sumbur=f onmaster=t scount=4 hsh=07555491126382074271 sid=0003
+VALUE key_4 0 1 7 hashing=1 sharding=0 onmaster=t scount=4 hsh=07555491126382074271 sid=0003
 0
-VALUE key_5 0 1 7 algo=1 sumbur=f onmaster=t scount=4 hsh=05575281196353338131 sid=0003
+VALUE key_5 0 1 7 hashing=1 sharding=0 onmaster=t scount=4 hsh=05575281196353338131 sid=0003
 0
 END
 checking local data on 11214/3 done
