@@ -723,7 +723,6 @@ stat_accum_gsend (const char* _base, ev_tstamp _dtime, struct stat_accum* _sa)
 			//
 			graphite_send3 (_base, av->name->str, "cntps", av->cnt/_dtime);
 			graphite_send3 (_base, av->name->str, "sumps", av->sum/_dtime);
-			graphite_send3 (_base, av->name->str, "max"  , av->max);
 			graphite_send3 (_base, av->name->str, "min"  , av->min);
 			graphite_send3 (_base, av->name->str, "max"  , av->max);
 			graphite_send3 (_base, av->name->str, "avg"  , avg);
