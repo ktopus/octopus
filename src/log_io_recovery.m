@@ -1678,12 +1678,14 @@ rcvr_udp_notify_cb (struct iproto* _msg)
 	if (sop)
 	{
 		//
-		// Конфигурация должна быть во внутреннем формате
+		// Конфигурация должна быть во внутреннем формате и совпадать с
+		// нашей
 		//
-		if (sop->peers_crc == 0)
+		if ((sop->peers_crc == 0) || (sop->peers_crc != cfg_peers_crc ()))
 		{
-			say_error ("%s: shard:%"PRIu16" skip notify with wrong crc:%"PRIu32,
-					   __func__, _msg->shard_id, sop->peers_crc);
+			say_error ("%s: shard:%"PRIu16" skip notify with wrong crc:%"PRIu32
+					   ", must be equal:%"PRIu32, __func__, _msg->shard_id,
+					   sop->peers_crc, cfg_peers_crc ());
 			return;
 		}
 

@@ -438,7 +438,7 @@ struct row_v14 {
 	 *
 	 * 0 - значение не определёно.
 	 *
-	 * (L)ocal (S)erial (N)umber
+	 * (L)ocal (S)erial (N)umber или (L)og (S)erial (N)umber.
 	 */
 	u64 lsn;
 
