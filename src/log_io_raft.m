@@ -3501,7 +3501,8 @@ raft_apply (Raft* _self, u8 _flags, u64 _ssn, u16 _tag, u32 _len, const void* _d
 			//
 			else
 			{
-				say_warn ("%s: ignore_run_crc is set, be careful that it is what you want", __func__);
+				say_warn ("%s: shard:%"PRIu16" cfg.ignore_run_crc is set, be "
+						  "careful that it is what you want", __func__, _self->m_id);
 			}
 			break;
 
