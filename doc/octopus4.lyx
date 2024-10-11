@@ -3950,7 +3950,6 @@ log_size_limit размер внутреннего лога по достиже�
 \end_layout
 
 \begin_layout Verbatim
-
     (block_delay + long_op_delay)*N/long_op_batch_limit,
 \end_layout
 
