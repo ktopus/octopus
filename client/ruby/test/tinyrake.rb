@@ -1,3 +1,4 @@
+require 'ostruct'
 require 'rake'
 
 include Rake::TaskManager
