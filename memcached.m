@@ -955,22 +955,6 @@ memcached_config_new (int _hashing, int _sharding, int _onmaster, int _read_only
 	if (_scount_ext > 0)
 		memcpy (config->sids + _scount, _sids_ext, _scount_ext*sizeof (u16));
 
-	//
-	// Сортировать идентификаторы активных шардов имеет смысл только если в
-	// этом списке больше двух элементов (в 0-й позиции находится идентификатор
-	// мастер-шарда, который не сортируется, а остальной список сортируется
-	// только если в нём больше одного идентификатора)
-	//
-	if (_scount > 2)
-		qsort (config->sids + 1, _scount - 1, sizeof (u16), cmp_sids);
-
-	//
-	// Сортировать идентификаторы дополнительного списка шардов имеет смысл
-	// только если в нём больше одного элемента
-	//
-	if (_scount_ext > 1)
-		qsort (config->sids + config->scount, _scount_ext, sizeof (u16), cmp_sids);
-
 	return config;
 }
 
