@@ -3316,6 +3316,9 @@ rcvr_normal_support ()
 	// Регистрируем обработчик нотификаций о шардах, лидерами которых
 	// являются другие инстансы
 	//
+	// ВНИМАНИЕ!!! Используется другой код, чем octopus3 для того чтобы
+	//             они друг другу не мешали!
+	//
 	notify_handler_register (MSG_PING, rcvr_udp_notify_cb);
 	notify_handler_register (MSG_PING_NL, rcvr_udp_notify_cb);
 }
