@@ -136,8 +136,9 @@ void* net_add_alloc (struct netmsg_head* _o, size_t _len);
  * @brief Распределить блок памяти заданного размера в пуле
  *        памяти, связанной с @a _o и добавить её в список
  *        векторов с копированием туда заданного блока памяти
+ *        и возвратом указателя на распределённую память
  */
-void net_add_iov_dup (struct netmsg_head* _o, const void* _buf, size_t _len);
+void* net_add_iov_dup (struct netmsg_head* _o, const void* _buf, size_t _len);
 
 /**
  * @brief Упрощённый вызов net_add_iov_dup для объектов, размер которых

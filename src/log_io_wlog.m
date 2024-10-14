@@ -436,10 +436,10 @@ _wlog_send (int _fd, const struct _Pack* _packs, size_t _count)
 }
 
 /**
- * @brief Извлечь из пакета количество записей в нём
+ * @brief Размер пакета или -1, если в буфере нет полного пакета
  */
 static int
-_wlog_pack_row_count (struct tbuf* _rbuf)
+_wlog_pack_size (struct tbuf* _rbuf)
 {
 	//
 	// Размер буфера
@@ -464,9 +464,9 @@ _wlog_pack_row_count (struct tbuf* _rbuf)
 		return -1;
 
 	//
-	// Возвращаем количество записей в пакете
+	// Возвращаем размер пакета
 	//
-	return (int)req->row_count;
+	return (int)req->packet_len;
 }
 
 /**
@@ -478,7 +478,7 @@ _wlog_pack_parse (struct _Pack* _pack, struct tbuf* _rbuf)
 	//
 	// Проверяем наличие целого пакета в буфере
 	//
-	if (_wlog_pack_row_count (_rbuf) < 0)
+	if (_wlog_pack_size (_rbuf) < 0)
 		return -1;
 
 	//
@@ -742,7 +742,7 @@ _wlog_run (int _parent_fd, int _fd _unused_, void* _wstate, int _len _unused_)
 		// Ожидание делаем в цикле, так как нам нужно дождаться полного пакета,
 		// который может присылаться по частям
 		//
-		while (_wlog_pack_row_count (&rbuf) < 0)
+		while (_wlog_pack_size (&rbuf) < 0)
 		{
 			//
 			// Каждый раз перед приёмом данных гарантируем, что у нас не менее
@@ -1671,14 +1671,20 @@ pack_append:(struct wlog_pack*)_pack row:(struct row_v14*)_row
 	//
 	if (_row->shard_id != SHARD_ID_UNDEFINED)
 		_pack->shard_id = _row->shard_id;
-	_pack->row = _row;
 	_pack->request->packet_len += len;
 	_pack->request->row_count  += 1;
 
 	//
-	// Добавляем запись в буфер
+	// Добавляем запись в буфер. Здесь нужно аллоцировать память именно
+	// в буфере, а не пользоваться net_add_iov, так как если при отправке
+	// данных придётся ждать готовности сокета и отдать управление, то
+	// исходная запись может быть удалена из памяти, которая перезапишется
+	// и в итоге в следующий раз будет отправлен мусор. Нам здесь нужно
+	// запомнить указатель на память в буфере, так как возможно добавление
+	// данных к записи и нужно будет корректировать её длину непосредственно
+	// в буфере
 	//
-	net_add_iov (&m_io->wbuf, _pack->row, len);
+	_pack->row = net_add_iov_dup (&m_io->wbuf, _row, len);
 
 	//
 	// Оставшееся число доступных для добавления в пакет записей
@@ -1702,9 +1708,10 @@ pack_append:(struct wlog_pack*)_pack len:(size_t) _len data:(const void*) _data
 	_pack->row->len            += _len;
 
 	//
-	// Добавляем данные в буфер
+	// Добавляем данные в буфер с копированием по тем же соображениям, что
+	// и при добавлении записи
 	//
-	net_add_iov (&m_io->wbuf, _data, _len);
+	net_add_iov_dup (&m_io->wbuf, _data, _len);
 }
 
 -(const struct wlog_reply*)
@@ -1713,7 +1720,6 @@ pack_submit:(struct wlog_pack*)_pack
 	assert (_pack);
 	assert (_pack->request);
 	assert (_pack->request->row_count > 0);
-	assert (_pack->row);
 	assert (_pack->fiber == fiber);
 
 	//

@@ -411,10 +411,10 @@ net_add_alloc (struct netmsg_head* _o, size_t _len)
 	return p;
 }
 
-void
+void*
 net_add_iov_dup (struct netmsg_head* _o, const void* _buf, size_t _len)
 {
-	memcpy (net_add_alloc (_o, _len), _buf, _len);
+	return memcpy (net_add_alloc (_o, _len), _buf, _len);
 }
 
 #ifdef OCT_OBJECT
@@ -725,7 +725,7 @@ netmsg_writev (int _fd, struct netmsg_head* _head)
 		} while (iovb < iove);
 
 		//
-		// Неоправленные данные
+		// Неотправленные данные
 		//
 		size_t ucnt = iove - iovb;
 		//
