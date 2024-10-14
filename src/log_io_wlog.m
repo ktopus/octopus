@@ -447,62 +447,62 @@ _wlog_pack_row_count (struct tbuf* _rbuf)
 	int len = tbuf_len (_rbuf);
 
 	//
-	// Если размер буфера достаточен для хранения размера
-	// пакета
+	// Если размер буфера недостаточен для хранения заголовка пакета
 	//
-	if (len > sizeof (u32))
-	{
-		//
-		// Указатель на размер пакета
-		//
-		const u32* p = (const u32*)_rbuf->ptr;
-
-		//
-		// Если пакет находится в буфере целиком, то возвращаем количество
-		// записей в нём (второе 32-х разрядное число в начале пакета, см.
-		// wlog_request)
-		//
-		if (len >= p[0])
-			return (int)p[1];
-	}
+	if (len < sizeof (struct wlog_request))
+		return -1;
 
 	//
-	// Пакет получен не полностью
+	// Указатель на заголовок пакета
 	//
-	return -1;
+	const struct wlog_request* req = (const struct wlog_request*)_rbuf->ptr;
+
+	//
+	// Если пакет не находится в буфере целиком
+	//
+	if (len < req->packet_len)
+		return -1;
+
+	//
+	// Возвращаем количество записей в пакете
+	//
+	return (int)req->row_count;
 }
 
 /**
  * @brief Разбор пакета на составные части
  */
-static void
-_wlog_pack_parse (struct _Pack* _pack, int _row_count, struct tbuf* _rbuf)
+static int
+_wlog_pack_parse (struct _Pack* _pack, struct tbuf* _rbuf)
 {
 	//
-	// Сразу пропускаем размер пакета и количество записей в нём, эти данные
-	// уже были обработаны ранее
+	// Проверяем наличие целого пакета в буфере
 	//
-	tbuf_ltrim (_rbuf, sizeof (u32[2]));
+	if (_wlog_pack_row_count (_rbuf) < 0)
+		return -1;
 
 	//
-	// Заполняем шаблон ответа
+	// Читаем заголовок пакета
 	//
-	_pack->reply.packet_len = sizeof (struct wlog_reply);
-	_pack->reply.row_count  = 0;
-	_pack->reply.seq        = read_u64 (_rbuf);
-	_pack->reply.epoch      = 0;
-	_pack->reply.lsn        = 0;
-	_pack->reply.scn        = 0;
-	_pack->reply.ssn        = 0;
+	const struct wlog_request* req = (const struct wlog_request*)read_bytes (_rbuf, sizeof (*req));
 
 	//
 	// Данные пакета
 	//
-	// Эпоха определена после seq в @a wlog_request, поэтому и читать их надо
-	// в таком порядке
+	_pack->row_count = req->row_count;
+	_pack->epoch     = req->epoch;
+
 	//
-	_pack->row_count = _row_count;
-	_pack->epoch     = read_u64 (_rbuf);
+	// Заполняем шаблон ответа. В шаблоне количество записей и эпоха изначально
+	// не определены, так как они могут отличаться от параметров запроса
+	//
+	_pack->reply.packet_len = sizeof (struct wlog_reply);
+	_pack->reply.row_count  = 0;
+	_pack->reply.seq        = req->seq;
+	_pack->reply.epoch      = 0;
+	_pack->reply.lsn        = 0;
+	_pack->reply.scn        = 0;
+	_pack->reply.ssn        = 0;
 
 	//
 	// Распределяем память под указатели на записи в буфере (с инициализацией
@@ -528,6 +528,11 @@ _wlog_pack_parse (struct _Pack* _pack, int _row_count, struct tbuf* _rbuf)
 		//
 		tbuf_ltrim (_rbuf, _pack->rows[i]->len);
 	}
+
+	//
+	// Возвращаем число записей для обработки
+	//
+	return (int)_pack->row_count;
 }
 
 /**
@@ -816,10 +821,11 @@ _wlog_run (int _parent_fd, int _fd _unused_, void* _wstate, int _len _unused_)
 			struct _Pack* pack = &packs[i];
 
 			//
-			// Число записей в пакете и заодно признак того, что пакет загружен
-			// полностью и его можно разбирать
+			// Пытаемся разобрать очередной пакет из входного буфера, если
+			// пакет загружен не полностью, что будет возвращен -1 и буфер
+			// останется в исходном виде. Иначе пакет будет удалён из буфера
 			//
-			int row_count = _wlog_pack_row_count (&rbuf);
+			int row_count = _wlog_pack_parse (pack, &rbuf);
 
 			//
 			// Если очередной пакет получен не целиком, то завершаем разбор
@@ -835,11 +841,6 @@ _wlog_run (int _parent_fd, int _fd _unused_, void* _wstate, int _len _unused_)
 			//
 			if ((i == 0) && _wlog_xlog (wlog))
 				xlog_prealloc (_wlog_xlog (wlog));
-
-			//
-			// Разбиваем полученный пакет на записи и заполняем шапку ответа
-			//
-			_wlog_pack_parse (pack, row_count, &rbuf);
 
 			//
 			// Сбрасываем все записи пакета, которые не являются управляющими,
@@ -1115,7 +1116,7 @@ pack_prepare:(struct wlog_pack*)_pack
 	// Создаём заголовок запроса
 	//
 	_pack->request = &m_request;
-	_pack->request->packet_len = 0;
+	_pack->request->packet_len = sizeof (*_pack->request);
 	_pack->request->row_count  = 0;
 	_pack->request->seq        = ++m_seq;
 	_pack->request->epoch      = 1;
@@ -1144,8 +1145,12 @@ pack_append:(struct wlog_pack*)_pack row:(struct row_v14*)_row
 	assert_pack_append_row (_pack, _row);
 	assert (_pack->request == &m_request);
 
+	//
+	// Добавляем запись в пакет
+	//
 	if (_row->shard_id != SHARD_ID_UNDEFINED)
 		_pack->shard_id = _row->shard_id;
+	_pack->row = _row;
 	_pack->request->packet_len += sizeof (*_row) + _row->len;
 	_pack->request->row_count  += 1;
 
@@ -1182,11 +1187,14 @@ pack_append:(struct wlog_pack*)_pack len:(size_t)_len data:(const void*)_data
 {
 	assert (_pack);
 	assert (_pack->request == &m_request);
+	assert (_pack->request->row_count > 0);
+	assert (_pack->row);
 	assert (_pack->fiber == fiber);
 
 	(void)_data;
 
 	_pack->request->packet_len += _len;
+	_pack->row->len            += _len;
 }
 
 -(const struct wlog_reply*)
@@ -1195,6 +1203,7 @@ pack_submit:(struct wlog_pack*)_pack
 	assert (_pack);
 	assert (_pack->request == &m_request);
 	assert (_pack->request->row_count > 0);
+	assert (_pack->row);
 	assert (_pack->fiber == fiber);
 
 	//
@@ -1680,7 +1689,10 @@ pack_append:(struct wlog_pack*)_pack row:(struct row_v14*)_row
 -(void)
 pack_append:(struct wlog_pack*)_pack len:(size_t) _len data:(const void*) _data
 {
-	assert (_pack && _pack->request && _pack->row);
+	assert (_pack);
+	assert (_pack->request);
+	assert (_pack->request->row_count > 0);
+	assert (_pack->row);
 	assert (_pack->fiber == fiber);
 
 	//
@@ -1699,7 +1711,9 @@ pack_append:(struct wlog_pack*)_pack len:(size_t) _len data:(const void*) _data
 pack_submit:(struct wlog_pack*)_pack
 {
 	assert (_pack);
+	assert (_pack->request);
 	assert (_pack->request->row_count > 0);
+	assert (_pack->row);
 	assert (_pack->fiber == fiber);
 
 	//

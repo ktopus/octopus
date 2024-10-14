@@ -276,7 +276,7 @@ print_frame (struct _Unwind_Context* _ctx, void* _arg)
 	if (!pc || !fn)
 		return _URC_NO_REASON;
 
-	size_t r = snprintf (s->p, s->len, "        - { pc: %p", fn);
+	size_t r = snprintf (s->p, s->len, "        - { fn: %p, pc: %p", fn, pc);
 	if (r >= s->len)
 		r = s->len;
 	s->p += r;
@@ -329,12 +329,14 @@ static size_t symbol_count;
 static int
 compare_symbol(const void *_a, const void *_b)
 {
-	const struct symbol *a = _a, *b = _b;
+	const struct symbol *a = _a;
+	const struct symbol *b = _b;
+
+	if (a->addr < b->addr)
+		return -1;
 	if (a->addr > b->addr)
 		return 1;
-	if (a->addr == b->addr)
-		return 0;
-	return -1;
+	return 0;
 }
 
 void
@@ -400,6 +402,16 @@ load_symbols(const char *name)
 				symbols[j].name = strdup(name);
 				symbols[j].addr = (void *)(uintptr_t)sym.st_value;
 				symbols[j].end = (void *)(uintptr_t)sym.st_value + sym.st_size;
+
+				//
+				// FIXME: адрес в таблице символов существенно меньше, чем
+				//        адрес, который передаётся в print_frame. Из-за этого
+				//        не получается найти в какой функции произошла ошибка.
+				//        Такое ощущение, что здесь запоминается относительный
+				//        адрес, а в print_frame передаётся абсолютный
+				//
+				// say_info ("%s: addr = %p end = %p, name = %s", __func__,
+				// 		  symbols[j].addr, symbols[j].end, symbols[j].name);
 				j++;
 			}
 		}
@@ -408,7 +420,7 @@ load_symbols(const char *name)
 	qsort(symbols, symbol_count, sizeof(struct symbol), compare_symbol);
 
 	if (symbol_count == 0)
-		say_warn("no symbols were loaded");
+		say_warn ("%s: no symbols were loaded", __func__);
 
 cleanup:
 	if (elf)
@@ -417,21 +429,23 @@ cleanup:
 }
 
 static int
-compare_symbol2(const void *_key, const void *_memb)
+compare_symbol2(const void* _key, const void* _memb)
 {
-	const struct symbol *key = _key, *memb = _memb;
-	if (key->addr >= memb->end) /* [addr, end) */
-		return 1;
-	else if (key->addr < memb->addr)
+	const struct symbol* key = _key;
+	const struct symbol* memb = _memb;
+
+	if (key->addr < memb->addr)
 		return -1;
-	else return 0;
+	if (key->addr >= memb->end) /* [addr, end[ */
+		return 1;
+	return 0;
 }
 
-struct symbol *
-addr2symbol(void *addr)
+struct symbol*
+addr2symbol (void* _addr)
 {
-	struct symbol key = {.addr = addr};
-	return bsearch(&key, symbols, symbol_count, sizeof(key), compare_symbol2);
+	struct symbol key = {.addr = _addr};
+	return bsearch (&key, symbols, symbol_count, sizeof(key), compare_symbol2);
 }
 
 #endif
