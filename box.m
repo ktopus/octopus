@@ -934,6 +934,11 @@ apply:(u16)_tag len:(u32)_len data:(const void*)_data source:(u8)_source
 {
 	say_debug2 ("%s shard:%"PRIu16" tag:%s", __func__, [[self shard] id], xlog_tag_to_a (_tag, NULL));
 
+	if (!((_tag == (shard_state|TAG_TYPE_SYS)) || (!long_op && (long_opstate == 0))))
+	{
+		say_info ("%s: _tag = %s long_op = %p long_opstate = %"PRIu8,
+				  __func__, xlog_tag_to_a (_tag, NULL), long_op, long_opstate);
+	}
 	assert ((_tag == (shard_state|TAG_TYPE_SYS)) || (!long_op && (long_opstate == 0)));
 
 	int tag_type = _tag&TAG_TYPE_MASK;
