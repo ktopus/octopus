@@ -929,6 +929,38 @@ opstate
 	return long_opstate;
 }
 
+-(bool)
+needwlock:(u16)_tag len:(u32)_len data:(const void*)_data source:(u8)_source
+{
+	//
+	// Если это команда создания индекса, полученная с другого инстанса
+	// непосредственно из его снапшота или из снапшота, сохранённого в
+	// его журнале
+	//
+	// FIXME: получилось пока не очень красиво, так как по сути здесь
+	//        используется знание о том, как шард сохраняет записи из
+	//        снапшота в своём журнале
+	//
+	if (_source == SHARD_ROW_REMOTE)
+	{
+		switch (_tag)
+		{
+			case (CREATE_INDEX<<5)|TAG_TYPE_SNAP:
+				return true;
+
+			case snap_data|TAG_TYPE_XLOG:
+				if ((_len >= sizeof (u16)) && (*(const u16*)_data == ((CREATE_INDEX<<5)|TAG_TYPE_SNAP)))
+					return true;
+				break;
+
+			default:
+				break;
+		}
+	}
+
+	return false;
+}
+
 -(void)
 apply:(u16)_tag len:(u32)_len data:(const void*)_data source:(u8)_source
 {
