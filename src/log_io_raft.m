@@ -6397,24 +6397,6 @@ recover_row:(const struct row_v14*)_row source:(id<WLogReaderState>)_source
 	[self retain];
 
 	//
-	// Если на шарде запущена длительная операция то обработка записей
-	// приостанавливается пока она не будет завершена
-	//
-	while (m_executor && ([m_executor opstate] != 0))
-	{
-		//
-		// Если ожидание явно прервано, то это нормальная ситуация,
-		// завершаем нить загрузки
-		//
-		if (fiber_sleep (cfg.nop_submit_delay) < 0)
-		{
-			say_info ("%s: shard:%"PRIu16" row:%s processing cancelled",
-					  __func__, m_id, xlog_tag_to_a (_row->tag, NULL));
-			return raft_return_row (self, NULL);
-		}
-	}
-
-	//
 	// Запись, полученная через recover_row всегда применяется
 	// автоматически
 	//
