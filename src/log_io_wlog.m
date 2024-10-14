@@ -484,7 +484,7 @@ _wlog_pack_parse (struct _Pack* _pack, struct tbuf* _rbuf)
 	//
 	// Читаем заголовок пакета
 	//
-	const struct wlog_request* req = (const struct wlog_request*)read_bytes (_rbuf, sizeof (*req));
+	const struct wlog_request* req = read_bytes (_rbuf, sizeof (*req));
 
 	//
 	// Данные пакета
@@ -526,7 +526,7 @@ _wlog_pack_parse (struct _Pack* _pack, struct tbuf* _rbuf)
 		//
 		// Данные записи просто скипаем, они нам здесь не нужны
 		//
-		tbuf_ltrim (_rbuf, _pack->rows[i]->len);
+		(void)read_bytes (_rbuf, _pack->rows[i]->len);
 	}
 
 	//
