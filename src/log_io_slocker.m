@@ -293,7 +293,7 @@ slocker_get_worker (id<WLogReaderState> _source)
  *        обработки записи
  */
 static bool
-slocker_needwlock (u16 _sid _unused_, const struct row_v14* _row, id<WLogReaderState> _source)
+slocker_needwlock (u16 _sid, const struct row_v14* _row, id<WLogReaderState> _source)
 {
 	assert (_row);
 	assert (_row->tag != (wlog_scn|TAG_TYPE_SYS));
@@ -335,6 +335,19 @@ slocker_needwlock (u16 _sid _unused_, const struct row_v14* _row, id<WLogReaderS
 			break;
 	}
 
+	//
+	// Запрашиваем необходимость блокировки у объекта состояния
+	//
+	{
+		id<Shard> shard = rcvr_shard (_sid);
+		if (shard)
+		{
+			id<Executor> executor = [shard executor];
+			if (executor && [executor needwlock:_row->tag len:_row->len data:_row->data source:[_source source]])
+				return true;
+		}
+	}
+
 	return false;
 }
 
@@ -354,26 +367,6 @@ slocker_recover_row (u16 _sid, const struct row_v14* _row, id<WLogReaderState> _
 		// будем болтаться на ожиданиях
 		//
 		[_source retain];
-
-		//
-		// Если данный шард выполняет длительную операцию, то стопим загрузку
-		// данных пока операция не завершится. Это замедляет параллельную
-		// загрузку шардов, так как стопится нить загрузки всех шардов от
-		// данного загрузчика, зато позволяет гарантировать что память не
-		// переполнится при получении большого объёма данных
-		//
-		{
-			id<Shard> shard = rcvr_shard (_sid);
-			if (shard)
-			{
-				id<Executor> executor = [shard executor];
-				while (executor && !shard_state_invalid ([executor state]) && ([executor opstate] != 0))
-				{
-					if (fiber_sleep (cfg.nop_submit_delay) < 0)
-						return NULL;
-				}
-			}
-		}
 
 		//
 		// Если для обработки записи нужна исключительная блокировка,

@@ -50,6 +50,20 @@ opstate
 	return 0;
 }
 
+-(bool)
+needwlock:(u16)_tag len:(u32)_len data:(const void*)_data source:(u8)_source
+{
+	(void)_tag;
+	(void)_len;
+	(void)_data;
+	(void)_source;
+
+	//
+	// По умолчанию записи исключительной блокировки не требуют
+	//
+	return false;
+}
+
 -(void)
 apply:(u16)_tag len:(u32)_len data:(const void*)_data source:(u8)_source
 {
