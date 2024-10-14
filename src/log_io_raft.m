@@ -3497,7 +3497,7 @@ raft_apply (Raft* _self, u8 _flags, u64 _ssn, u16 _tag, u32 _len, const void* _d
 				RAFT_CATCH_SAY_AND_RELEASE_ERROR (_self, _flags);
 			}
 			//
-			// Предупреждаем, что контрольная сумма не проверяется
+			// Иначе предупреждаем, что контрольная сумма не проверяется
 			//
 			else
 			{
