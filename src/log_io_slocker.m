@@ -380,7 +380,7 @@ slocker_recover_row (u16 _sid, const struct row_v14* _row, id<WLogReaderState> _
 			if (shard)
 			{
 				id<Executor> executor = [shard executor];
-				if (executor && ([executor opstate] != 0))
+				while (executor && ([executor opstate] != 0))
 				{
 					if (fiber_sleep (cfg.nop_submit_delay) < 0)
 						return NULL;
