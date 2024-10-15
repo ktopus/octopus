@@ -3814,10 +3814,28 @@ raft_append (Raft* _self, u8 _peer, u8 _flags, u64 _scn, u64 _prev_term, u64 _ss
 	//
 	if (TAILQ_LAST (&_self->m_log, log_tailq)->ssn < (_ssn - 1))
 	{
-		say_info ("%s: shard:%"PRIu16" gap in ssn found %"PRIu64"->%"PRIu64
-				  ", start loading from: %s", __func__, _self->m_id,
-				  TAILQ_LAST (&_self->m_log, log_tailq)->ssn, _ssn,
-				  cfg_peer_name (_peer));
+		say_info ("%s: shard:%"PRIu16" gap in ssn found %"PRIu64"->%"PRIu64, __func__,
+				  _self->m_id, TAILQ_LAST (&_self->m_log, log_tailq)->ssn, _ssn);
+
+		//
+		// Если загрузка выполнялась через recover_row, то переходим в
+		// невалидное состояние и возвращаем признак остановки загрузки,
+		// мы с этим ничего уже не сделаем
+		//
+		if (!_peer)
+		{
+			say_error ("%s: shard:%"PRIu16" switch into invalid state", __func__,
+					   _self->m_id);
+			RAFT_APPLY_STATE (_self, _flags, SHARD_STATE_INVALID_WLOG_MISMATCH);
+			return SHARD_STATE_INVALID_WLOG_MISMATCH_D;
+		}
+
+		//
+		// Если запись прислал лидер через RAFT, то стартуем с него закачку
+		// недостающих данных
+		//
+		say_info ("%s: shard:%"PRIu16" start loading from: %s", __func__,
+				  _self->m_id, cfg_peer_name (_peer));
 		return raft_append_load_from (_self, _peer, _flags);
 	}
 
