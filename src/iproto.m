@@ -352,7 +352,7 @@ iproto_worker (va_list _ap)
 		// конфигурации, то выводим предупреждение в лог
 		//
 		if (bop_time > cfg.warn_cb_time)
-			say_warn ("too long IPROTO:%i %.3f sec", warg.r->msg_code, ev_now () - start);
+			say_warn ("too long IPROTO:%i %.3f sec", warg.r->msg_code, bop_time);
 #endif
 
 		//
