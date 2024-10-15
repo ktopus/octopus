@@ -51,21 +51,22 @@
 
 #import <iproto.h>
 
-#define STAT(_)                    \
-	_(IPROTO_WORKER_STARVATION, 0) \
-	_(IPROTO_PROXER_STARVATION, 1) \
-	_(IPROTO_STREAM_OP        , 2) \
-	_(IPROTO_BLOCK_OP         , 3) \
-	_(IPROTO_CONNECTED        , 4) \
-	_(IPROTO_DISCONNECTED     , 5) \
-	_(IPROTO_WRITTEN          , 6) \
-	_(IPROTO_READ             , 7) \
-	_(IPROTO_CLIENTS          , 8) \
-	_(IPROTO_BLOCK_OP_TIME    , 9)
+#define STAT(_)                     \
+	_(IPROTO_WORKER_STARVATION, 0 ) \
+	_(IPROTO_PROXER_STARVATION, 1 ) \
+	_(IPROTO_STREAM_OP        , 2 ) \
+	_(IPROTO_BLOCK_OP         , 3 ) \
+	_(IPROTO_CONNECTED        , 4 ) \
+	_(IPROTO_DISCONNECTED     , 5 ) \
+	_(IPROTO_WRITTEN          , 6 ) \
+	_(IPROTO_READ             , 7 ) \
+	_(IPROTO_CLIENTS          , 8 ) \
+	_(IPROTO_BLOCK_OP_TIME    , 9 ) \
+	_(IPROTO_SHARDS_TRANSLATE , 10)
 
 enum iproto_stat ENUM_INITIALIZER(STAT);
 static const char* const g_stat_ops[] = ENUM_STR_INITIALIZER(STAT);
-static int g_statbase;
+static int g_statbase = -1;
 
 struct worker_arg
 {
@@ -995,6 +996,8 @@ classify (struct iproto_ingress_svc* _io, struct iproto* _msg)
 			{
 				msg->shard_id_translated = 1;
 				msg->shard_id            = rcvr_shard_to (msg->shard_id);
+
+				stat_sum_static (g_statbase, IPROTO_SHARDS_TRANSLATE, 1);
 			}
 		}
 

@@ -3829,7 +3829,7 @@ rcvr_run_final (va_list _ap)
 			//
 			if (!g_rcvr_force_storage_initialization)
 			{
-				say_error ("%s: no local data found, run with --init-storage """
+				say_error ("%s: no local data found, run with --init-storage "
 						   "for initial snapshot", __func__);
 				exit (EXIT_FAILURE);
 			}
@@ -3856,6 +3856,17 @@ rcvr_run_final (va_list _ap)
 
 			say_info ("%s: initial snapshot is done", __func__);
 			exit (EXIT_SUCCESS);
+		}
+
+		//
+		// При установке флага принудительно инициализации если уже есть
+		// данные, то считаем это ошибкой
+		//
+		if (g_rcvr_force_storage_initialization)
+		{
+			say_error ("%s: local data found, run without --init-storage "
+					   "for reqular work", __func__);
+			exit (EXIT_FAILURE);
 		}
 
 		//
