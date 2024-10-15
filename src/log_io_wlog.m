@@ -455,7 +455,7 @@ _wlog_pack_size (struct tbuf* _rbuf)
 	//
 	// Указатель на заголовок пакета
 	//
-	const struct wlog_request* req = (const struct wlog_request*)_rbuf->ptr;
+	const struct wlog_request* req = _rbuf->ptr;
 
 	//
 	// Если пакет не находится в буфере целиком
@@ -519,7 +519,8 @@ _wlog_pack_parse (struct _Pack* _pack, struct tbuf* _rbuf)
 	for (u32 i = 0; i < _pack->row_count; ++i)
 	{
 		//
-		// Заголовок записи
+		// Заголовок записи. Сохраняем указатель на внутреннюю память буфера,
+		// так как пока мы пакет не обработаем, то буфер очищаться не будет
 		//
 		_pack->rows[i] = read_bytes (_rbuf, sizeof (struct row_v14));
 
@@ -530,7 +531,7 @@ _wlog_pack_parse (struct _Pack* _pack, struct tbuf* _rbuf)
 	}
 
 	//
-	// Возвращаем число записей для обработки
+	// Возвращаем число записей в пакете
 	//
 	return (int)_pack->row_count;
 }
@@ -821,8 +822,8 @@ _wlog_run (int _parent_fd, int _fd _unused_, void* _wstate, int _len _unused_)
 			struct _Pack* pack = &packs[i];
 
 			//
-			// Пытаемся разобрать очередной пакет из входного буфера, если
-			// пакет загружен не полностью, что будет возвращен -1 и буфер
+			// Пытаемся разобрать очередной пакет из входного буфера. Если
+			// пакет загружен не полностью, то будет возвращено -1 и буфер
 			// останется в исходном виде. Иначе пакет будет удалён из буфера
 			//
 			int row_count = _wlog_pack_parse (pack, &rbuf);

@@ -336,7 +336,7 @@ slocker_needwlock (u16 _sid, const struct row_v14* _row, id<WLogReaderState> _so
 	}
 
 	//
-	// Запрашиваем необходимость блокировки у объекта состояния
+	// Запрашиваем необходимость исключительной блокировки у объекта состояния
 	//
 	{
 		id<Shard> shard = rcvr_shard (_sid);
