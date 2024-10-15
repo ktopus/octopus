@@ -60,7 +60,8 @@
 	_(IPROTO_DISCONNECTED     , 5) \
 	_(IPROTO_WRITTEN          , 6) \
 	_(IPROTO_READ             , 7) \
-	_(IPROTO_CLIENTS          , 8)
+	_(IPROTO_CLIENTS          , 8) \
+	_(IPROTO_BLOCK_OP_TIME    , 9)
 
 enum iproto_stat ENUM_INITIALIZER(STAT);
 static const char* const g_stat_ops[] = ENUM_STR_INITIALIZER(STAT);
@@ -337,10 +338,20 @@ iproto_worker (va_list _ap)
 		ev_now_update ();
 
 		//
+		// Время обработки блокируемого запроса
+		//
+		ev_tstamp bop_time = ev_now () - start;
+
+		//
+		// Выводим статистику по времени обработки запроса
+		//
+		stat_aggregate_static (g_statbase, IPROTO_BLOCK_OP_TIME, bop_time);
+
+		//
 		// Если время работы обработчика превышает верхний предел, заданный в
 		// конфигурации, то выводим предупреждение в лог
 		//
-		if ((ev_now () - start) > cfg.warn_cb_time)
+		if (bop_time > cfg.warn_cb_time)
 			say_warn ("too long IPROTO:%i %.3f sec", warg.r->msg_code, ev_now () - start);
 #endif
 
