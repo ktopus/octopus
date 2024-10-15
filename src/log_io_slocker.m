@@ -369,6 +369,25 @@ slocker_recover_row (u16 _sid, const struct row_v14* _row, id<WLogReaderState> _
 		[_source retain];
 
 		//
+		// Прежде чем обрабатывать записи для данного шарда нужно дождаться
+		// завершения выполнения длительной операции. Данное ожидание будет
+		// тормозить всю нить загрузки данных с конкретного инстанса, зато
+		// гарантировано порядок записей не будет нарушен
+		//
+		{
+			id<Shard> shard = rcvr_shard (_sid);
+			if (shard)
+			{
+				id<Executor> executor = [shard executor];
+				if (executor && ([executor opstate] != 0))
+				{
+					if (fiber_sleep (cfg.nop_submit_delay) < 0)
+						return NULL;
+				}
+			}
+		}
+
+		//
 		// Если для обработки записи нужна исключительная блокировка,
 		// то обрабатываем её в этой же нити приостанавливая загрузку
 		//
