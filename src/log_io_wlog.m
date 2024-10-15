@@ -511,7 +511,7 @@ _wlog_pack_parse (struct _Pack* _pack, struct tbuf* _rbuf)
 	_pack->rows = p0alloc (fiber->pool, _pack->row_count*sizeof (struct row_v14*));
 
 	//
-	// Разбираем остаток буфера на записи
+	// Разбираем остаток пакета на записи
 	//
 	// Запоминаем только указатели. Пока не будет запущен процесс сбора мусора
 	// память, в которой находятся сами записи, не будет удалена
@@ -519,8 +519,7 @@ _wlog_pack_parse (struct _Pack* _pack, struct tbuf* _rbuf)
 	for (u32 i = 0; i < _pack->row_count; ++i)
 	{
 		//
-		// Заголовок записи. Сохраняем указатель на внутреннюю память буфера,
-		// так как пока мы пакет не обработаем, то буфер очищаться не будет
+		// Заголовок записи
 		//
 		_pack->rows[i] = read_bytes (_rbuf, sizeof (struct row_v14));
 
