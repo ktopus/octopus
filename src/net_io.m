@@ -592,22 +592,8 @@ rbuf_recv (struct netmsg_io* _io, int _size)
 }
 
 /**
- * @brief Определяем необходимый размер массива под все вектора из списка
- */
-static size_t
-netmsg2cnt (struct netmsg* _m)
-{
-	size_t cnt = 0;
-
-	for (; _m; _m = TAILQ_PREV (_m, netmsg_tailq, link))
-		cnt += _m->count;
-
-	return cnt;
-}
-
-/**
  * @brief Скопировать в массив векторов заданного размера вектора из заданного
- *        списка блоков в заданном количестве
+ *        списка блоков не более заданного количества
  */
 static struct iovec*
 netmsg2iovec (struct iovec* _iovb, size_t _cnt, struct netmsg* _m)
@@ -637,25 +623,27 @@ netmsg_writev (int _fd, struct netmsg_head* _head)
 	if (_head->bytes > 0)
 	{
 		//
-		// Общее количество векторов для отправки
+		// Память под массив векторов. Поскольку она по факту является
+		// локальной переменной, то её можно распределить на стеке или
+		// в пуле памяти. Однако поскольку данная функция никогда не
+		// отдаёт управление другим нитям, то для экономии памяти можно
+		// распределить её в виде статического массива
 		//
-		size_t cnt = netmsg2cnt (TAILQ_LAST (&_head->q, netmsg_tailq));
-		if (cnt > IOV_MAX)
-			cnt = IOV_MAX;
+		static struct iovec iovcache[IOV_MAX];
 
 		//
-		// Резервируем память под массив векторов
+		// Начало вектора для отправки
 		//
-		struct iovec* iovb = palloc (fiber->pool, sizeof (struct iovec)*cnt);
+		struct iovec* iovb = iovcache;
 		//
-		// Собираем векторы данных из буфера в общий массив
+		// Собираем векторы данных из буфера в общий массив. За один вызов
+		// netmsg_writev отправляем не более IOV_MAX векторов
 		//
-		struct iovec* iove = netmsg2iovec (iovb, cnt, TAILQ_LAST (&_head->q, netmsg_tailq));
+		struct iovec* iove = netmsg2iovec (iovb, IOV_MAX, TAILQ_LAST (&_head->q, netmsg_tailq));
 		//
-		// На всякий случай корректируем итоговое количество векторов в массиве,
-		// хотя по идее сколько заказывали, столько и должно скопироваться
+		// Общее количество векторов для отправки в массиве
 		//
-		cnt = iove - iovb;
+		size_t cnt = iove - iovb;
 
 		//
 		// Начинаем отправку массива векторов
@@ -663,7 +651,8 @@ netmsg_writev (int _fd, struct netmsg_head* _head)
 		// Здесь нельзя использовать fiber_writev, так как данная функция
 		// используется в том числе и непосредственно из sched. Поэтому так
 		// же данная функция не использует ожидание готовности сокета, а
-		// просто возвращает какой-то результат
+		// просто возвращает какой-то результат. Ожидание готовности сокета
+		// должен выполнять внешний код
 		//
 		while (iovb < iove)
 		{
@@ -726,7 +715,7 @@ netmsg_writev (int _fd, struct netmsg_head* _head)
 			// массив векторов. Необходимо иметь в виду, что мы скорректировали
 			// вектор во врЕменном массиве векторов, а не в исходном буфере
 			//
-			do
+			while (r > 0)
 			{
 				//
 				// Если оставшееся число сохранённых данных находится
@@ -748,7 +737,6 @@ netmsg_writev (int _fd, struct netmsg_head* _head)
 				//
 				r -= (iovb++)->iov_len;
 			}
-			while (r > 0);
 		}
 
 		//

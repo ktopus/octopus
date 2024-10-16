@@ -1357,7 +1357,7 @@ fiber_writev (int _fd, const struct iovec* _iov, int _cnt, double _timeout)
 		// что отправилось и ещё раз идём на попытку отправить то, что
 		// не отправилось
 		//
-		do
+		while (r > 0)
 		{
 			//
 			// Если оставшееся число сохранённых данных находится
@@ -1379,7 +1379,6 @@ fiber_writev (int _fd, const struct iovec* _iov, int _cnt, double _timeout)
 			//
 			r -= (iovp++)->iov_len;
 		}
-		while (r > 0);
 	}
 
 	assert (iovp == iove);
