@@ -467,34 +467,42 @@ graphite_init ()
 	//
 	static const char g_pfx[] = "my.octopus4.";
 	g_vbuf_pfx_len = snprintf (g_vbuf, sizeof (g_vbuf) - 1, "%s%s%s%s%s.",
-							   g_pfx, hostname, addr ? ":" : "",
-							   addr ?: "", cfg.custom_proc_title ?: "");
+							   g_pfx, cfg.custom_proc_title ?: "",
+							   hostname, addr ? ":" : "", addr ?: "");
+
+	//
+	// Если префикс не слишком большой, то заменяем недопустимые символы в
+	// префиксе начиная с имени хоста на '_' (без последней точки). За
+	// валидность custom_proc_title отвечает администратор
+	//
+	if (g_vbuf_pfx_len < (sizeof (g_vbuf)/4))
+	{
+		for (int i = strlen (g_pfx) + (cfg.custom_proc_title ? strlen (cfg.custom_proc_title) : 0);
+			 i < (g_vbuf_pfx_len - 1); ++i)
+		{
+			switch (g_vbuf[i])
+			{
+				case ' ':
+				case '.':
+				case '(':
+				case ')':
+					g_vbuf[i] = '_';
+					break;
+
+				default:
+					break;
+			}
+		}
+	}
 	//
 	// Если префикс получился больше четверти размера буфера для метрики, то
 	// используем вместо него префикс g_pfx + pid, чтобы хоть как-то различать
 	// метрики отдельных инстансов
 	//
-	if (g_vbuf_pfx_len > (sizeof (g_vbuf)/4))
+	else
+	{
 		g_vbuf_pfx_len = snprintf (g_vbuf, sizeof (g_vbuf) - 1, "%s.%d.",
 								   g_pfx, (int)getpid ());
-
-	//
-	// Заменяем недопустимые символы в префиксе на '_' (без последней точки)
-	//
-	for (int i = sizeof (g_pfx) - 1; i < (g_vbuf_pfx_len - 1); ++i)
-	{
-		switch (g_vbuf[i])
-		{
-			case ' ':
-			case '.':
-			case '(':
-			case ')':
-				g_vbuf[i] = '_';
-				break;
-
-			default:
-				break;
-		}
 	}
 
 	//
