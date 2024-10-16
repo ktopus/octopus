@@ -495,32 +495,31 @@ netmsg_verify_ownership (struct netmsg_head* _h)
 }
 
 int
-rbuf_len(const struct netmsg_io *io)
+rbuf_len (const struct netmsg_io* _io)
 {
-	return tbuf_len(&io->rbuf);
+	return tbuf_len (&_io->rbuf);
 }
 
-void
-rbuf_reset(struct netmsg_io *io)
+static void
+rbuf_reset (struct netmsg_io* _io)
 {
-	if (io->rbuf.pool) {
-		palloc_unref(io->rbuf.pool);
-		io->rbuf = TBUF(NULL, 0, NULL);
-	}
-}
-
-/* rbuf_ltrim() может зачистить _io->rbuf, поэтому его надо вызывать
-   после того, как манипуляции с данными из _io->rbuf закончены */
-void
-rbuf_ltrim (struct netmsg_io* _io, int _size)
-{
-	tbuf_ltrim (&_io->rbuf, _size);
-
-	if (tbuf_len (&_io->rbuf) == 0)
+	if (_io->rbuf.pool)
 	{
 		palloc_unref (_io->rbuf.pool);
 		_io->rbuf = TBUF (NULL, 0, NULL);
 	}
+}
+
+//
+// rbuf_ltrim может зачистить _io->rbuf, поэтому его надо вызывать
+// после того, как манипуляции с данными из _io->rbuf закончены
+//
+void
+rbuf_ltrim (struct netmsg_io* _io, int _size)
+{
+	tbuf_ltrim (&_io->rbuf, _size);
+	if (tbuf_len (&_io->rbuf) == 0)
+		rbuf_reset (_io);
 }
 
 static void
@@ -541,46 +540,49 @@ ssize_t
 rbuf_recv (struct netmsg_io* _io, int _size)
 {
 	//
-	// Если пула памяти ещё нет или он был удалён
+	// Если пула памяти ещё нет или он был удалён, то распределяем новый
+	// с двойным резервированием памяти под буфер
 	//
 	if (!_io->rbuf.pool)
 	{
 		rbuf_alloc (_io, 2*_size);
 	}
 	//
-	// Если памятив буфере не хватает
+	// Если памяти в буфере не хватает
 	//
 	else if (tbuf_free (&_io->rbuf) < _size)
 	{
 		//
-		// Если пул памяти не поменялся, то распределяем новую память в нём
+		// Если пул памяти в контексте не поменялся, то распределяем новую
+		// память в нём же
 		//
 		if (_io->rbuf.pool == _io->ctx->pool)
 		{
 			tbuf_ensure (&_io->rbuf, _size);
 		}
 		//
-		// Если пул памяти поменялся
+		// Если пул памяти в контексте поменялся
 		//
 		else
 		{
 			//
-			// Текущая занятая область памяти буфера в пуле, который привязан
-			// к буферу
+			// Сохраняем текущий пул и блок памяти в нём, который содержит
+			// актуальные данные
 			//
-			struct palloc_pool *pool = _io->rbuf.pool;
+			struct palloc_pool* pool = _io->rbuf.pool;
 			char* ptr = _io->rbuf.ptr;
 			int   len = rbuf_len (_io);
 
 			//
-			// Распределяем новый буфер в новом пуле памяти и копируем занятую
-			// область памяти туда
+			// Распределяем новый буфер в пуле памяти контекста и копируем туда
+			// актуальные данные
 			//
 			rbuf_alloc (_io, _size + len);
 			tbuf_append (&_io->rbuf, ptr, len);
 
 			//
-			// Освобождаем собственную ссылку на старый пул
+			// Освобождаем собственную ссылку на старый пул. Если это последняя
+			// ссылка, то вся память пула будет освобождена
 			//
 			palloc_unref (pool);
 		}
@@ -605,7 +607,7 @@ netmsg2cnt (struct netmsg* _m)
 
 /**
  * @brief Скопировать в массив векторов заданного размера вектора из заданного
- *        списка блоков
+ *        списка блоков в заданном количестве
  */
 static struct iovec*
 netmsg2iovec (struct iovec* _iovb, size_t _cnt, struct netmsg* _m)

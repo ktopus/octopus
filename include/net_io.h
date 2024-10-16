@@ -191,7 +191,7 @@ static inline void netmsg_io_release(struct netmsg_io *io)
 		[io free];
 }
 
-int rbuf_len (const struct netmsg_io* io);
+int rbuf_len (const struct netmsg_io* _io);
 void rbuf_ltrim (struct netmsg_io* _io, int _size);
 ssize_t rbuf_recv (struct netmsg_io *_io, int _size);
 
