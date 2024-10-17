@@ -354,7 +354,7 @@ iproto_worker (va_list _ap)
 		// конфигурации, то выводим предупреждение в лог
 		//
 		if (bop_time > cfg.warn_cb_time)
-			say_warn ("too long BLOCK_OP IPROTO:%i %.3f sec", warg.r->msg_code, bop_time);
+			say_warn ("too long IPROTO_BLOCK_OP:%i %.3f sec", warg.r->msg_code, bop_time);
 #endif
 
 		//
@@ -687,7 +687,7 @@ local (struct iproto_ingress_svc* _io, struct iproto* _msg, struct iproto_handle
 		// конфигурации, то выводим предупреждение в лог
 		//
 		if (sop_time > cfg.warn_cb_time)
-			say_warn ("too long STREAM_OP IPROTO:%i %.3f sec", _msg->msg_code, sop_time);
+			say_warn ("too long IPROTO_STREAM_OP:%i %.3f sec", _msg->msg_code, sop_time);
 #endif
 	}
 	//

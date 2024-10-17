@@ -4172,6 +4172,17 @@ rcvr_config_check (struct octopus_cfg* _new)
 	}
 
 	//
+	// Период ресканирования локального журнала должен быть меньше, чем
+	// nop_submit_delay
+	//
+	if (_new->wal_rescan_interval > _new->nop_submit_delay)
+	{
+		say_error ("%s: wal_rescan_delay (%f) must be less or equal to nop_submit_delay (%f)",
+				   __func__, _new->wal_rescan_interval, cfg.nop_submit_delay);
+		++errors;
+	}
+
+	//
 	// Базовое время ожидания данных от лидера в RAFT режиме должно быть
 	// больше либо равно нулю
 	//
