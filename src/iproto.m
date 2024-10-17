@@ -55,14 +55,15 @@
 	_(IPROTO_WORKER_STARVATION, 0 ) \
 	_(IPROTO_PROXER_STARVATION, 1 ) \
 	_(IPROTO_STREAM_OP        , 2 ) \
-	_(IPROTO_BLOCK_OP         , 3 ) \
-	_(IPROTO_CONNECTED        , 4 ) \
-	_(IPROTO_DISCONNECTED     , 5 ) \
-	_(IPROTO_WRITTEN          , 6 ) \
-	_(IPROTO_READ             , 7 ) \
-	_(IPROTO_CLIENTS          , 8 ) \
-	_(IPROTO_BLOCK_OP_TIME    , 9 ) \
-	_(IPROTO_SHARDS_TRANSLATE , 10)
+	_(IPROTO_STREAM_OP_TIME   , 3 ) \
+	_(IPROTO_BLOCK_OP         , 4 ) \
+	_(IPROTO_BLOCK_OP_TIME    , 5 ) \
+	_(IPROTO_CONNECTED        , 6 ) \
+	_(IPROTO_DISCONNECTED     , 7 ) \
+	_(IPROTO_WRITTEN          , 8 ) \
+	_(IPROTO_READ             , 9 ) \
+	_(IPROTO_CLIENTS          , 10) \
+	_(IPROTO_SHARDS_TRANSLATE , 11)
 
 enum iproto_stat ENUM_INITIALIZER(STAT);
 static const char* const g_stat_ops[] = ENUM_STR_INITIALIZER(STAT);
@@ -353,7 +354,7 @@ iproto_worker (va_list _ap)
 		// конфигурации, то выводим предупреждение в лог
 		//
 		if (bop_time > cfg.warn_cb_time)
-			say_warn ("too long IPROTO:%i %.3f sec", warg.r->msg_code, bop_time);
+			say_warn ("too long BLOCK_OP IPROTO:%i %.3f sec", warg.r->msg_code, bop_time);
 #endif
 
 		//
@@ -641,6 +642,18 @@ local (struct iproto_ingress_svc* _io, struct iproto* _msg, struct iproto_handle
 		struct netmsg_mark header_mark;
 		netmsg_getmark (&_io->wbuf, &header_mark);
 
+#if CFG_warn_cb_time
+		//
+		// Обновляем текущее время цикла обработки событий
+		//
+		ev_now_update ();
+
+		//
+		// Засекаем время начала работы обработчика запроса
+		//
+		ev_tstamp start = ev_now ();
+#endif
+
 		@try
 		{
 			_ih->cb (&_io->wbuf, _msg);
@@ -652,6 +665,30 @@ local (struct iproto_ingress_svc* _io, struct iproto* _msg, struct iproto_handle
 			iproto_error (&_io->wbuf, _msg, exc_rc (e), e->reason);
 			[e release];
 		}
+
+#if CFG_warn_cb_time
+		//
+		// Обновляем текущее время цикла обработки событий
+		//
+		ev_now_update ();
+
+		//
+		// Время обработки неблокируемого запроса
+		//
+		ev_tstamp sop_time = ev_now () - start;
+
+		//
+		// Выводим статистику по времени обработки запроса
+		//
+		stat_aggregate_static (g_statbase, IPROTO_STREAM_OP_TIME, sop_time);
+
+		//
+		// Если время работы обработчика превышает верхний предел, заданный в
+		// конфигурации, то выводим предупреждение в лог
+		//
+		if (sop_time > cfg.warn_cb_time)
+			say_warn ("too long STREAM_OP IPROTO:%i %.3f sec", _msg->msg_code, sop_time);
+#endif
 	}
 	//
 	// Иначе запускаем обработку запроса в отдельной нити
