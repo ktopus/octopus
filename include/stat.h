@@ -283,6 +283,8 @@ void stat_report_aggregate_static (int _base, int _name, u32 _cnt, double _sum, 
  *
  * Данный макрос предполагает, что переменная задана в виде константы для
  * статической переменной.
+ *
+ * Все временные замеры должны выполняться в миллисекундах.
  */
 /** @{*/
 #define STAT_START(__statbase, __condition)   \
@@ -292,10 +294,10 @@ void stat_report_aggregate_static (int _base, int _name, u32 _cnt, double _sum, 
 		__0_a__ = ev_time ();                 \
 	}
 
-#define STAT_STOP(__statbase, __sname)                                         \
-	if (((__statbase) > -1) && (__0_a__ > 0.0))                                \
-	{                                                                          \
-		stat_aggregate_static ((__statbase), (__sname), ev_time () - __0_a__); \
+#define STAT_STOP(__statbase, __sname)                                                  \
+	if (((__statbase) > -1) && (__0_a__ > 0.0))                                         \
+	{                                                                                   \
+		stat_aggregate_static ((__statbase), (__sname), 1000.0*(ev_time () - __0_a__)); \
 	}
 /** @}*/
 
