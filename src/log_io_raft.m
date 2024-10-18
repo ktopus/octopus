@@ -2830,9 +2830,10 @@ raft_log_entry_apply (Raft* _self, struct log_entry* _le)
 
 	//
 	// Статистика по задержке между созданием записи и её применением к шарду
+	// в миллисекундах
 	//
 	if (_self->m_statbase > -1)
-		stat_aggregate_static (_self->m_statbase, RAFT_APPLY_LAG, ev_now () - _le->tm);
+		stat_aggregate_static (_self->m_statbase, RAFT_APPLY_LAG, 1000.0*(ev_now () - _le->tm));
 
 	//
 	// Сдвигаем указатель применённых записей лога
@@ -2941,10 +2942,10 @@ raft_log_entry_commit (Raft* _self, struct log_entry* _le)
 
 	//
 	// Статистика по задержке между созданием записи и запуском её применения
-	// к шарду
+	// к шарду в миллисекундах
 	//
 	if (_self->m_statbase > -1)
-		stat_aggregate_static (_self->m_statbase, RAFT_COMMIT_LAG, ev_now () - _le->tm);
+		stat_aggregate_static (_self->m_statbase, RAFT_COMMIT_LAG, 1000.0*(ev_now () - _le->tm));
 
 	//
 	// Сдвигаем указатель закоммиченных записей лога
@@ -7134,6 +7135,8 @@ info:(struct tbuf*)_out ind:(u8)_ind
 
 	//
 	// Информация по состоянию лога
+	//
+	// Здесь lag выдаётся в секундах, так сложилось исторически
 	//
 	if (m_applied)
 		tbuf_printf (_out, "%sapplied: {ssn: %"PRIu64", tag_code: 0x%"PRIx16", tag: '%s', tm: %0.3f, lag: %0.3f}"CRLF,
