@@ -340,14 +340,14 @@ iproto_worker (va_list _ap)
 		ev_now_update ();
 
 		//
-		// Время обработки блокируемого запроса
+		// Время обработки блокируемого запроса в секундах
 		//
 		ev_tstamp bop_time = ev_now () - start;
 
 		//
-		// Выводим статистику по времени обработки запроса
+		// Выводим статистику по времени обработки запроса в миллисекундах
 		//
-		stat_aggregate_static (g_statbase, IPROTO_BLOCK_OP_TIME, bop_time);
+		stat_aggregate_static (g_statbase, IPROTO_BLOCK_OP_TIME, 1000.0*bop_time);
 
 		//
 		// Если время работы обработчика превышает верхний предел, заданный в
@@ -673,14 +673,14 @@ local (struct iproto_ingress_svc* _io, struct iproto* _msg, struct iproto_handle
 		ev_now_update ();
 
 		//
-		// Время обработки неблокируемого запроса
+		// Время обработки неблокируемого запроса в секундах
 		//
 		ev_tstamp sop_time = ev_now () - start;
 
 		//
-		// Выводим статистику по времени обработки запроса
+		// Выводим статистику по времени обработки запроса в миллисекундах
 		//
-		stat_aggregate_static (g_statbase, IPROTO_STREAM_OP_TIME, sop_time);
+		stat_aggregate_static (g_statbase, IPROTO_STREAM_OP_TIME, 1000.0*sop_time);
 
 		//
 		// Если время работы обработчика превышает верхний предел, заданный в
