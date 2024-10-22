@@ -999,7 +999,7 @@ memcached_config_free ()
 		//
 		// Очищаем конфигурации
 		//
-		sfree (g_mc_config);
+		free (g_mc_config);
 		g_mc_config      = NULL;
 		g_mc_config_count = 0;
 	}
@@ -5457,7 +5457,7 @@ memcached_config_reload (struct octopus_cfg* _old _unused_, struct octopus_cfg* 
 		//
 		// Распределяем память под указатели на конфигурации
 		//
-		g_mc_config = salloc (sizeof (struct MC_Config*)*g_mc_config_count);
+		g_mc_config = xmalloc (sizeof (struct MC_Config*)*g_mc_config_count);
 
 		//
 		// Пул памяти для временных буферов под идентификаторы шардов
