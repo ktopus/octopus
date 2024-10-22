@@ -50,14 +50,21 @@ struct gc_oct_object {
 	struct tnt_object obj;
 };
 
-struct tnt_object *object_alloc(u8 type, int gc, size_t size);
-void object_ref(struct tnt_object *obj, int count);
-void object_incr_ref(struct tnt_object *obj);
-void object_incr_ref_autorelease(struct tnt_object *obj);
-void object_decr_ref(struct tnt_object *obj);
-void object_lock(struct tnt_object *obj);
-void object_yield(struct tnt_object *obj);
-void object_unlock(struct tnt_object *obj);
+struct tnt_object* object_alloc (u8 type, int gc, size_t size);
+void object_free (struct tnt_object* obj);
+
+void object_ref (struct tnt_object *obj, int count);
+void object_incr_ref (struct tnt_object *obj);
+void object_incr_ref_autorelease (struct tnt_object *obj);
+void object_decr_ref (struct tnt_object *obj);
+
+void object_ref_lua (struct tnt_object *obj, int count);
+void object_incr_ref_lua (struct tnt_object *obj);
+void object_decr_ref_lua (struct tnt_object *obj);
+
+void object_lock (struct tnt_object *obj);
+void object_yield (struct tnt_object *obj);
+void object_unlock (struct tnt_object *obj);
 
 #ifndef OBJECT_FUN_INLINE
 # if __GNUC__ && !__GNUC_STDC_INLINE__

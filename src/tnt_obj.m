@@ -26,6 +26,7 @@
 
 #define OBJECT_FUN_INLINE
 #import <salloc.h>
+#import <stat.h>
 #import <octopus.h>
 #import <say.h>
 #import <net_io.h>
@@ -43,6 +44,42 @@
 #error "This module can be build only with OCT_OBJECT macro defined to 1"
 #endif
 
+/**
+ * @brief Определение кодов имён для slab-статистики
+ */
+#define TNT_SLAB_STAT(_)      \
+	_(OCT_OBJECTS        , 0) \
+	_(OCT_OBJECT_REFS    , 1) \
+	_(OCT_OBJECT_REFS_LUA, 2) \
+	_(TNT_OBJECTS        , 3)
+
+/**
+ * @brief Символические имена для кодов статистических переменных
+ */
+enum tnt_slab_stat ENUM_INITIALIZER(TNT_SLAB_STAT);
+
+/**
+ * @brief Имена для кодов статистических переменных
+ */
+static const char* const g_tnt_slab_stat[] = ENUM_STR_INITIALIZER(TNT_SLAB_STAT);
+
+static size_t g_oct_objects = 0;
+static size_t g_oct_object_refs = 0;
+static size_t g_oct_object_refs_lua = 0;
+static size_t g_tnt_objects = 0;
+
+/**
+ * @brief Статистика по использованию slab-памяти
+ */
+static void
+tnt_slab_cb (int _base, void* _data _unused_)
+{
+	stat_gauge_static (_base, OCT_OBJECTS        , g_oct_objects        );
+	stat_gauge_static (_base, OCT_OBJECT_REFS    , g_oct_object_refs    );
+	stat_gauge_static (_base, OCT_OBJECT_REFS_LUA, g_oct_object_refs_lua);
+	stat_gauge_static (_base, TNT_OBJECTS        , g_tnt_objects        );
+}
+
 struct tnt_object *
 object_alloc (u8 _type, int _gc, size_t _size)
 {
@@ -58,6 +95,8 @@ object_alloc (u8 _type, int _gc, size_t _size)
 
 		gco->refs = 0;
 		obj = &gco->obj;
+
+		++g_oct_objects;
 	}
 	else
 	{
@@ -66,6 +105,8 @@ object_alloc (u8 _type, int _gc, size_t _size)
 			iproto_raise (ERR_CODE_MEMORY_ISSUE,
 							(salloc_error == ESALLOC_NOCACHE) ?
 								"bad object size" : "can't allocate object");
+
+		++g_tnt_objects;
 	}
 
 	obj->type  = _type;
@@ -76,14 +117,26 @@ object_alloc (u8 _type, int _gc, size_t _size)
 }
 
 void
+object_free (struct tnt_object* obj)
+{
+	--g_tnt_objects;
+
+	sfree (obj);
+}
+
+void
 object_ref (struct tnt_object* _obj, int _count)
 {
 	struct gc_oct_object* gco = container_of (_obj, struct gc_oct_object, obj);
 	assert ((gco->refs + _count) >= 0);
 
+	g_oct_object_refs += _count;
 	gco->refs += _count;
 	if (gco->refs == 0)
+	{
+		--g_oct_objects;
 		sfree (gco);
+	}
 }
 
 void
@@ -92,6 +145,7 @@ object_incr_ref (struct tnt_object* _obj)
 	struct gc_oct_object* gco = container_of (_obj, struct gc_oct_object, obj);
 	assert ((gco->refs + 1) > 0);
 
+	++g_oct_object_refs;
 	++gco->refs;
 }
 
@@ -104,6 +158,8 @@ object_incr_ref_autorelease (struct tnt_object* _obj)
 	struct gc_oct_object* gco = container_of (_obj, struct gc_oct_object, obj);
 	assert (((uintptr_t)gco & 1) == 0);
 	assert ((gco->refs + 1) > 0);
+
+	++g_oct_object_refs;
 	++gco->refs;
 
 	//
@@ -118,15 +174,35 @@ void
 object_decr_ref (struct tnt_object* _obj)
 {
 	struct gc_oct_object* gco = container_of (_obj, struct gc_oct_object, obj);
+	assert (gco->refs > 0);
 
-	assert ((gco->refs - 1) >= 0);
-	--gco->refs;
-
-	if (gco->refs == 0)
+	--g_oct_object_refs;
+	if (--gco->refs == 0)
 	{
-		say_debug3 ("%s (%p) free", __func__, gco);
+		--g_oct_objects;
 		sfree (gco);
 	}
+}
+
+void
+object_ref_lua (struct tnt_object *obj, int count)
+{
+	g_oct_object_refs_lua += count;
+	object_ref (obj, count);
+}
+
+void
+object_incr_ref_lua (struct tnt_object *obj)
+{
+	++g_oct_object_refs_lua;
+	object_incr_ref (obj);
+}
+
+void
+object_decr_ref_lua (struct tnt_object *obj)
+{
+	--g_oct_object_refs_lua;
+	object_decr_ref (obj);
 }
 
 static struct { struct tnt_object *obj; struct Fiber *waiter; } *ow;
@@ -186,5 +262,21 @@ object_unlock(struct tnt_object *obj)
 		}
 	}
 }
+
+static void
+tnt_init ()
+{
+	//
+	// Статистика по использованию slab-памяти данным модулем
+	//
+	stat_register_any ("slab", tnt_slab_cb, NULL, g_tnt_slab_stat, nelem (g_tnt_slab_stat));
+}
+
+static struct tnt_module g_tnt_module =
+{
+	.init = tnt_init,
+};
+
+register_module (g_tnt_module)
 
 register_source()

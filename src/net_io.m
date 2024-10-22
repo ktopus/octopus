@@ -153,9 +153,16 @@ netmsg_head_init (struct netmsg_head *h, struct netmsg_pool_ctx *ctx)
 	h->last_used_iov = &dummy;
 }
 
+/**
+ * @brief Освободить ссылки в блоке в заданных похициях
+ */
 static void
 netmsg_release (struct netmsg* _m, int _from, int _count)
 {
+	//
+	// Признак того, что найдены ссылки на объекты LUA и нужно вызвать
+	// __netmsg_unref для их удаления
+	//
 	bool have_lua_refs = 0;
 
 	for (int i = _from; i < _count; ++i)
@@ -169,7 +176,11 @@ netmsg_release (struct netmsg* _m, int _from, int _count)
 		//
 		if (_m->ref[i] & 1)
 		{
+#if CFG_lua_path
 			have_lua_refs = 1;
+#else
+			abort ();
+#endif
 		}
 		else
 		{
@@ -182,8 +193,8 @@ netmsg_release (struct netmsg* _m, int _from, int _count)
 	}
 
 	//
-	// Если в списке были найдены LUA-объекты, то их надо почистить с
-	// вызовом LUA-функции
+	// Если в списке были найдены ссылки на LUA-объекты, то их надо почистить
+	// с помощью LUA-функции
 	//
 	if (have_lua_refs)
 	{
@@ -192,7 +203,8 @@ netmsg_release (struct netmsg* _m, int _from, int _count)
 		lua_getglobal (L, "__netmsg_unref");
 		lua_pushlightuserdata (L, _m);
 		lua_pushinteger (L, _from);
-		lua_call (L, 2, 0);
+		lua_pushinteger (L, _count);
+		lua_call (L, 3, 0);
 #else
 		abort ();
 #endif
@@ -417,7 +429,6 @@ net_add_iov_dup (struct netmsg_head* _o, const void* _buf, size_t _len)
 	return memcpy (net_add_alloc (_o, _len), _buf, _len);
 }
 
-#ifdef OCT_OBJECT
 void
 net_add_ref_iov (struct netmsg_head* _h, uintptr_t _obj, const void* _buf, size_t _len)
 {
@@ -458,6 +469,7 @@ net_add_ref_iov (struct netmsg_head* _h, uintptr_t _obj, const void* _buf, size_
 	_h->last_used_iov = &dummy;
 }
 
+#ifdef OCT_OBJECT
 void
 net_add_obj_iov (struct netmsg_head* _o, struct tnt_object* _obj, const void* _buf, size_t _len)
 {

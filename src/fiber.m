@@ -8,7 +8,6 @@
  */
 #import <util.h>
 #import <palloc.h>
-#import <salloc.h>
 #import <say.h>
 #import <octopus.h>
 #import <octopus_ev.h>

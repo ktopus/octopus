@@ -34,12 +34,50 @@
 #include "log_io_raft.h"
 
 /**
+ * @brief Определение кодов имён для slab-статистики
+ */
+#define RAFT_SLAB_STAT(_)     \
+	_(RAFT_LOG_ENTRIES   , 0) \
+	_(RAFT_LOG_ENTRY_REFS, 1)
+
+/**
+ * @brief Символические имена для кодов статистических переменных
+ */
+enum raft_slab_stat ENUM_INITIALIZER(RAFT_SLAB_STAT);
+
+/**
+ * @brief Имена для кодов статистических переменных
+ */
+static const char* const g_raft_slab_stat[] = ENUM_STR_INITIALIZER(RAFT_SLAB_STAT);
+
+/**
+ * @brief Общее число распределённых данных для записей лога
+ */
+static size_t g_raft_log_entries = 0;
+
+/**
+ * @brief Общее число ссылок на записи лога
+ */
+static size_t g_raft_log_entry_refs = 0;
+
+/**
+ * @brief Статистика по использованию slab-памяти
+ */
+static void
+raft_slab_cb (int _base, void* _data _unused_)
+{
+	stat_gauge_static (_base, RAFT_LOG_ENTRIES   , g_raft_log_entries   );
+	stat_gauge_static (_base, RAFT_LOG_ENTRY_REFS, g_raft_log_entry_refs);
+}
+
+/**
  * @brief Определение кодов имён для статистики
  */
-#define RAFT_STAT(_)           \
+#define RAFT_STAT(_)       \
 	_(RAFT_APPLY_LAG  , 0) \
 	_(RAFT_COMMIT_LAG , 1) \
-	_(RAFT_RUN_CRC_LAG, 2)
+	_(RAFT_RUN_CRC_LAG, 2) \
+	_(RAFT_LOG_SIZE   , 3)
 
 /**
  * @brief Символические имена для кодов статистических переменных
@@ -58,7 +96,8 @@ static const char* const g_raft_stat_ops[] =
 	{
 		"apply_lag",
 		"commit_lag",
-		"run_crc_lag"
+		"run_crc_lag",
+		"log_size",
 	};
 
 /**
@@ -501,8 +540,8 @@ log_entry_ref (struct log_entry* _o)
 	assert (_o);
 	assert (_o->refs > 0);
 
+	++g_raft_log_entry_refs;
 	++_o->refs;
-
 	return _o;
 }
 
@@ -516,10 +555,12 @@ log_entry_unref (struct log_entry* _o)
 	assert (_o);
 	assert (_o->refs > 0);
 
+	--g_raft_log_entry_refs;
 	if (--_o->refs == 0)
 	{
 		assert (!_o->waiter);
 
+		--g_raft_log_entries;
 		sfree (_o);
 		return NULL;
 	}
@@ -1232,6 +1273,8 @@ raft_stat_cb (int _base, void* _data)
 
 	if (!cfg.ignore_run_crc && ([self role] == SHARD_ROLE_FOLLOWER))
 		stat_gauge_static (_base, RAFT_RUN_CRC_LAG, run_crc_lag (&self->m_run_crc_log));
+
+	stat_gauge_static (_base, RAFT_LOG_SIZE, self->m_log_size);
 }
 
 /**
@@ -2564,6 +2607,12 @@ raft_log_entry_alloc_dummy (Raft* _self, u64 _prev_term, u64 _scn, u64 _term)
 	TAILQ_INSERT_TAIL (&_self->m_log, le, link);
 	++_self->m_log_size;
 
+	//
+	// Глобальная статистика
+	//
+	++g_raft_log_entries;
+	++g_raft_log_entry_refs;
+
 	return le;
 }
 
@@ -2638,6 +2687,12 @@ raft_log_entry_alloc (Raft* _self, int _state, u64 _scn, u64 _prev_term, u64 _ss
 	//
 	TAILQ_INSERT_TAIL (&_self->m_log, le, link);
 	++_self->m_log_size;
+
+	//
+	// Глобальная статистика
+	//
+	++g_raft_log_entries;
+	++g_raft_log_entry_refs;
 
 	return le;
 }
@@ -7375,8 +7430,12 @@ void
 raft_services (struct iproto_service* _s)
 {
 	//
-	// На случай реализации горячей смены режима работы octopus с local/remote
-	// hot standby на *NORMAL всегда запускаем данные методы
+	// Статистика по использованию slab-памяти данным модулем
+	//
+	stat_register_any ("slab", raft_slab_cb, NULL, g_raft_slab_stat, nelem (g_raft_slab_stat));
+
+	//
+	// Внутренние запросы RAFT
 	//
 	service_register_iproto (_s, RAFT_REQ_VOTE  , raft_vote_cb  , IPROTO_LOCAL|IPROTO_NO_SHARDS_TRANSLATE|IPROTO_WLOCK);
 	service_register_iproto (_s, RAFT_REQ_APPEND, raft_append_cb, IPROTO_LOCAL|IPROTO_NO_SHARDS_TRANSLATE);

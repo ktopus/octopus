@@ -40,7 +40,6 @@
 #import <tbuf.h>
 #import <say.h>
 #import <assoc.h>
-#import <salloc.h>
 #import <index.h>
 #import <stat.h>
 
