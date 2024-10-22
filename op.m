@@ -12,7 +12,6 @@
 #import <log_io.h>
 #import <net_io.h>
 #import <pickle.h>
-#import <salloc.h>
 #import <say.h>
 #import <stat.h>
 #import <octopus.h>

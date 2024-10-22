@@ -179,8 +179,8 @@ local __tuple_index = {
    make_long_living = function(self)
        if not self._long_living then
            if ffi.istype(box_tuple, self.__tuple) then
-               ffi.gc(self.__obj, ffi.C.object_decr_ref)
-               ffi.C.object_incr_ref(self.__obj)
+               ffi.gc(self.__obj, ffi.C.object_decr_ref_lua)
+               ffi.C.object_incr_ref_lua(self.__obj)
            else
                local obj_size = ffi.sizeof('struct tnt_object') + ffi.sizeof('struct box_small_tuple') + self.bsize
                local clone = ffi.new('char[?]', obj_size)
@@ -199,7 +199,7 @@ local __tuple_index = {
        if self._long_living and ffi.istype(box_tuple, self.__tuple)then
            ffi.gc(self.__obj, nil)
            ffi.C.object_incr_ref_autorelease(self.__obj)
-           ffi.C.object_decr_ref(self.__obj)
+           ffi.C.object_decr_ref_lua(self.__obj)
            self._long_living = nil
        end
    end,

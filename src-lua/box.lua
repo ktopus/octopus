@@ -87,9 +87,11 @@ struct tnt_object* tuple_visible_left (struct tnt_object*);
 struct tnt_object* tuple_visible_right (struct tnt_object*);
 ]]
 
-local _dispatch = _dispatch
+--
+-- Функция _dispatch определена и подключена к LUA в moonbox.m
+--
 local function dispatch(op, body, len)
-    return object(_dispatch(op, body, len))
+	return object(_dispatch(op, body, len))
 end
 
 --- jit.off(_dispatch) not needed, because C API calls are NYI

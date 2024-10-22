@@ -104,7 +104,7 @@ tuple_free (struct tnt_object* _obj)
 	switch (_obj->type)
 	{
 		case BOX_SMALL_TUPLE:
-			sfree (_obj);
+			object_free (_obj);
 			break;
 
 		case BOX_TUPLE:
