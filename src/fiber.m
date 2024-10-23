@@ -1550,13 +1550,11 @@ id
 autorelease (id obj)
 {
 	assert (fiber && !fiber_is_zombie (fiber));
-
 	//
 	// Объект не может быть распределён в памяти fiber->pool, так как это
 	// два взаимоисключающих механизма управления памятью
 	//
 	assert (!palloc_owner (fiber->pool, obj));
-
 	//
 	// Проверяем валидность счётчика объектов в текущем блоке
 	//
@@ -1564,7 +1562,7 @@ autorelease (id obj)
 
 	//
 	// Если текущий блок полностью заполнен, то создаём новый и добавляем
-	// в начало списка (полную очистку нового блока гарантирует xcalloc)
+	// в начало списка
 	//
 	if (fiber->autorelease.current->cnt == nelem (fiber->autorelease.current->objs))
 	{
