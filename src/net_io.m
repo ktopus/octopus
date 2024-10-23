@@ -159,13 +159,19 @@ netmsg_head_init (struct netmsg_head *h, struct netmsg_pool_ctx *ctx)
 static void
 netmsg_release (struct netmsg* _m, int _from, int _count)
 {
+	assert ((_from + _count) <= _m->count);
+
 	//
 	// Признак того, что найдены ссылки на объекты LUA и нужно вызвать
 	// __netmsg_unref для их удаления
 	//
 	bool have_lua_refs = 0;
 
-	for (int i = _from; i < _count; ++i)
+	//
+	// Сначала чистим массив ссылок на объекты добавленные через
+	// netmsg_add_obj_iov заодно проверяя нет ли ссылок на LUA-объекты
+	//
+	for (int i = _from; i < (_from + _count); ++i)
 	{
 		if (!_m->ref[i])
 			continue;

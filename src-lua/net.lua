@@ -1,7 +1,6 @@
 local G = _G
 local bit = bit
 local ffi = require("ffi")
-local math = require("math")
 
 local print = print
 local assert = assert
@@ -110,9 +109,11 @@ G.ref = ref
 --
 -- Функция освобождения ссылок на LUA-переменные из заданной области буфера
 --
+-- То, что (from + count) <= m.count гарантируется вызывающей функцией
+--
 function G.__netmsg_unref(m, from, count)
 	local m = netmsg_t(m)
-	for i = from, math.min(count, m.count) do
+	for i = from, (from + count) do
 		--
 		-- Указатель на объект в заданной позиции
 		--
@@ -142,7 +143,7 @@ function G.__netmsg_unref(m, from, count)
 
 			--
 			-- Здесь уже нет ссылок на переменную LUA в глобальном массиве и
-			-- Garbage Collector может освободить занимаемую ей память
+			-- Garbage Collector может освободить занимаемую ею память
 			--
 		end
 	end
