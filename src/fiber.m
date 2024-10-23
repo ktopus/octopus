@@ -8,6 +8,7 @@
  */
 #import <util.h>
 #import <palloc.h>
+#import <salloc.h>
 #import <say.h>
 #import <octopus.h>
 #import <octopus_ev.h>
@@ -119,6 +120,11 @@ static const char* g_fiber_wake_nil = "fiber->wake is nil";
  * уникальный адрес, конкретное содержание текста не существенно.
  */
 static const char* g_rwlock_msg = "rwlock dummy msg";
+
+/**
+ * @brief slab-кэш для распределения объектов autorelease_chain
+ */
+static struct slab_cache g_autorelease_cache;
 
 #ifdef FIBER_EV_DEBUG
 void
@@ -783,7 +789,7 @@ autorelease_for (struct Fiber* _f, struct autorelease_pool* _pool)
 		//
 		// Удаляем сам блок
 		//
-		free (c);
+		sfree (c);
 	}
 
 	//
@@ -1504,6 +1510,11 @@ fiber_init (const char* _sched_name)
 	ev_prepare_start (&g_wake_up);
 
 	//
+	// Инициализация блочного аллокатора для autorelease_chain
+	//
+	slab_cache_init (&g_autorelease_cache, sizeof (struct autorelease_chain), SLAB_GROW, "autorelease_cache");
+
+	//
 	// Инициализация интерпретаторов выполняется в самом конце, так как там
 	// могут использоваться функции, которые требуют уже инициализированной
 	// подсистемы управления нитями
@@ -1547,26 +1558,36 @@ autorelease (id obj)
 	assert (!palloc_owner (fiber->pool, obj));
 
 	//
-	// Текущий блок в списке автоосвобождения объектов
+	// Проверяем валидность счётчика объектов в текущем блоке
 	//
-	struct autorelease_chain* current = fiber->autorelease.current;
-	assert (current->cnt <= nelem (current->objs));
+	assert (fiber->autorelease.current->cnt <= nelem (fiber->autorelease.current->objs));
 
 	//
 	// Если текущий блок полностью заполнен, то создаём новый и добавляем
 	// в начало списка (полную очистку нового блока гарантирует xcalloc)
 	//
-	if (current->cnt == nelem (current->objs))
+	if (fiber->autorelease.current->cnt == nelem (fiber->autorelease.current->objs))
 	{
-		struct autorelease_chain* c = xcalloc (1, sizeof (struct autorelease_chain));
-		c->prev = current;
-		current = c;
+		//
+		// Получаем блок памяти из фиксированного slab-кэша
+		//
+		struct autorelease_chain* c = slab_cache_alloc (&g_autorelease_cache);
+		//
+		// ... и гарантируем его начальное состояние
+		//
+		bzero (c, sizeof (*c));
+
+		//
+		// Добавляем блок в список
+		//
+		c->prev = fiber->autorelease.current;
+		fiber->autorelease.current = c;
 	}
 
 	//
 	// Добавляем объект в следующую свободную позицию блока
 	//
-	return current->objs[current->cnt++] = obj;
+	return fiber->autorelease.current->objs[fiber->autorelease.current->cnt++] = obj;
 }
 
 void
