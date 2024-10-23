@@ -216,54 +216,102 @@ local __tuple_index = {
 }
 
 local tuple_mt = {
-   __index = function(self, key)
-      if type(key) == 'number' then
-	 return self:strfield(key)
-      else
-	 return __tuple_index[key]
-      end
-   end,
-   __len = function(self) -- won't work until -DLUAJIT_ENABLE_LUA52COMPAT enabled
-      return self.cardinality
-   end,
-   __ipairs = function(self)
-       return __tuple_inext, self
-   end,
-   __tostring = function(self)
-      return tostring(self.__tuple or self.data)
-   end
+	__index = function(self, key)
+		if type(key) == 'number' then
+			return self:strfield(key)
+		else
+			return __tuple_index[key]
+		end
+	end,
+
+	__len = function(self) -- won't work until -DLUAJIT_ENABLE_LUA52COMPAT enabled
+		return self.cardinality
+	end,
+
+	__ipairs = function(self)
+		return __tuple_inext, self
+	end,
+
+	__tostring = function(self)
+		return tostring(self.__tuple or self.data)
+	end
 }
 
-
+--
+-- Создать LUA-переменную, описывающую заданную запись
+--
 local function meta(obj, tuple, cardinality, bsize, data)
-    return setmetatable({ __obj = obj,
-                          __tuple = tuple,
-                          __cache = ffi.C.box_tuple_cache_update(cardinality, data),
-                          cardinality = cardinality,
-                          data = data,
-                          bsize = bsize},
-        tuple_mt)
+	return setmetatable({
+							__obj = obj,
+							__tuple = tuple,
+							__cache = ffi.C.box_tuple_cache_update(cardinality, data),
+							cardinality = cardinality,
+							data = data,
+							bsize = bsize
+						 },
+						 tuple_mt)
 end
 
-local function box_tuple_cast (obj)
-    ffi.C.object_incr_ref_autorelease(obj)
-    local tuple = ffi.cast(box_tuple, obj + 1) --  tuple starts right after 'struct tnt_object'
-    return meta(obj, tuple, tonumber(tuple.cardinality), tonumber(tuple.bsize), tuple.data)
-end
-local function box_small_tuple_cast (obj)
-    obj = ffi.C.box_small_tuple_palloc_clone(obj)
-    local tuple = ffi.cast(box_small_tuple, obj + 1)
-    return meta(obj, tuple, tonumber(tuple.cardinality), tonumber(tuple.bsize), tuple.data)
-end
--- install automatic cast of object() return value
-object_cast[ffi.C.BOX_TUPLE] = box_tuple_cast
-object_cast[ffi.C.BOX_SMALL_TUPLE] = box_small_tuple_cast
-
+--
+-- Создать LUA-переменную, описывающую новую запись
+--
 function new(obj, cardinality, data, bsize)
-    return setmetatable({ __obj = obj,
-                          __cache = ffi.C.box_tuple_cache_update(cardinality, data),
-                          cardinality = cardinality,
-                          data = data,
-                          bsize = bsize},
-                        tuple_mt)
+	return setmetatable({
+							__obj = obj,
+							__cache = ffi.C.box_tuple_cache_update(cardinality, data),
+							cardinality = cardinality,
+							data = data,
+							bsize = bsize
+						},
+						tuple_mt)
 end
+
+--
+-- Преобразовать запись типа BOX_TUPLE во внутреннем формате в LUA-переменную
+--
+local function box_tuple_cast (obj)
+	--
+	-- Сначала захватываем ссылку на запись, которая будет очищена при вызове
+	-- прямо или косвенно fiber_gc
+	--
+	ffi.C.object_incr_ref_autorelease(obj)
+
+	--
+	-- Получаем указатель на внутренние данные записи (после struct tnt_object)
+	--
+	local tuple = ffi.cast(box_tuple, obj + 1)
+
+	--
+	-- Взвращаем переменную LUA, через которую удобно работать с записью
+	--
+	return meta (obj, tuple, tonumber(tuple.cardinality), tonumber(tuple.bsize), tuple.data)
+end
+
+--
+-- Преобразовать запись типа BOX_SMALL_TUPLE во внутреннем формате в
+-- LUA-переменную
+--
+local function box_small_tuple_cast (obj)
+	--
+	-- Создаём копию записи в памяти, которая будет освобождена при вызове
+	-- прямо или косвенно fiber_gc
+	--
+	obj = ffi.C.box_small_tuple_palloc_clone(obj)
+
+	--
+	-- Получаем указатель на внутренние данные записи (после struct tnt_object)
+	--
+	local tuple = ffi.cast(box_small_tuple, obj + 1)
+
+	--
+	-- Взвращаем переменную LUA, через которую удобно работать с записью
+	--
+	return meta(obj, tuple, tonumber(tuple.cardinality), tonumber(tuple.bsize), tuple.data)
+end
+
+--
+-- Добавляем функции преобразования записей из внутреннего формата в LUA-переменную
+-- через функцию object()
+--
+object_cast[ffi.C.BOX_TUPLE]       = box_tuple_cast
+object_cast[ffi.C.BOX_SMALL_TUPLE] = box_small_tuple_cast
