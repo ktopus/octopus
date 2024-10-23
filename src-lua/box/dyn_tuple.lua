@@ -267,5 +267,3 @@ function new(obj, cardinality, data, bsize)
                           bsize = bsize},
                         tuple_mt)
 end
-
-
