@@ -2502,7 +2502,8 @@ raft_as_follower (Raft* _self, u64 _term, int _restart)
 			// всех шардов, однако m_load_from сброшен не будет, поэтому нужно
 			// проверить, что загрузка идёт с нужного инстанса
 			//
-			if ((_self->m_mode == SHARD_MODE_POR) && ((_self->m_load_from == 0) || (_self->m_load_from != rpool_load_from (_self->m_id))))
+			if ((_self->m_mode == SHARD_MODE_POR) && ((_self->m_load_from == 0) ||
+													  (_self->m_load_from != rpool_load_from (_self->m_id))))
 			{
 				raft_load_start (_self, _self->m_peers[0]);
 				say_info ("%s: start loading from: %s", __func__,
