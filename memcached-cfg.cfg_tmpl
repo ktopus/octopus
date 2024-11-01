@@ -248,4 +248,5 @@ memcached = [
 				#
 				master = 0
 			}], required
-	}], rw
+	}
+], rw
