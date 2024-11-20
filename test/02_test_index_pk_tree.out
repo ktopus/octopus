@@ -32,7 +32,7 @@
 []
 
 # box.insert([0], {:object_space=>1})
-Failed with: {code: 0x202, message: 'expected u64'}
+Failed with: {code: 0x202, message: 'expected u64 as tuple field to index'}
 # box.select([0], {:object_space=>1})
 Failed with: {code: 0x202, message: 'key is not i64'}
 # box.insert(["00000000", "00000000", "1"], {:object_space=>1})
@@ -89,11 +89,11 @@ Errors in octopus.log
 :success
 
 # box.insert([])
-Failed with: {code: 0x202, message: 'cardinality can't be equal to 0'}
+Failed with: {code: 0x202, message: 'tuple cardinality can't be equal to 0'}
 # box.insert([1])
-Failed with: {code: 0x202, message: 'cardinality too small'}
+Failed with: {code: 0x202, message: 'tuple cardinality too small to index'}
 # box.insert([1, 2])
-Failed with: {code: 0x202, message: 'cardinality too small'}
+Failed with: {code: 0x202, message: 'tuple cardinality too small to index'}
 List of snaps
 =============
 00000000000000000001.snap

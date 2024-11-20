@@ -21,22 +21,49 @@ local lselect = select
 local pcall, xpcall, error, traceback = pcall, xpcall, error, debug.traceback
 local unpack = unpack
 
-local dyn_tuple = require 'box.dyn_tuple'
-local box_op = require 'box.op'
-require 'box.string_ext'
+local dyn_tuple = require('box.dyn_tuple')
+local box_op = require('box.op')
+require('box.string_ext')
 for k, v in pairs(require('box.cast')) do
-    _G[k] = v
+	_G[k] = v
 end
 
-local add_stat_exec_lua = function(name) end
-local add_stat_exec_lua_ok = function(name) end
-local add_stat_exec_lua_rcode = function(name, rcode) end
-if graphite then
-    local add_stat = stat.request_collector{name = 'exec_lua'}
-    graphite.add_cb('exec_lua')
-    add_stat_exec_lua = add_stat.add_run
-    add_stat_exec_lua_ok = add_stat.add_ok
-    add_stat_exec_lua_rcode = add_stat.add_rcode
+--
+-- Регистрируем блок статистики по вызову LUA-функций из запросов
+--
+-- Здесь можно не бороться с повторной загрузкой, так как stat.new вернёт
+-- ссылку на ранее зарегистрированный блок с заданным именем и дубликаты
+-- появляться не будут
+--
+require('stat')
+local box_stat = stat.new('lua.box')
+
+--
+-- Зарегистрировать вызов функции
+--
+-- Так же используется для регистрации вызова not_wrapped-функций как в
+-- целом, так и по каждой функции в отдельности
+--
+local function add_stat_exec_lua(_name)
+	box_stat:add1(_name)
+end
+
+--
+-- Зарегистрировать успешный вызов функции
+--
+local function add_stat_exec_lua_ok(_name)
+	box_stat:add1(_name..".ok")
+end
+
+--
+-- Зарегистрировать вызов функции с заданным кодом ответа
+--
+local function add_stat_exec_lua_rcode(_name, _rcode)
+	if (_rcode == 0) then
+		add_stat_exec_lua_ok(_name)
+	else
+		add_stat_exec_lua(_name.."."..tostring(_rcode))
+	end
 end
 
 local _G = _G
@@ -83,8 +110,7 @@ void   box_commit (struct box_txn* _txn);
 void   box_rollback (struct box_txn* _txn);
 
 extern const int object_space_max_idx;
-struct tnt_object* tuple_visible_left (struct tnt_object*);
-struct tnt_object* tuple_visible_right (struct tnt_object*);
+struct tnt_object* box_tuple_visible (struct tnt_object* _obj);
 ]]
 
 --
@@ -93,8 +119,6 @@ struct tnt_object* tuple_visible_right (struct tnt_object*);
 local function dispatch(op, body, len)
 	return object(_dispatch(op, body, len))
 end
-
---- jit.off(_dispatch) not needed, because C API calls are NYI
 
 local maxidx = tonumber(ffi.C.object_space_max_idx)
 
@@ -133,7 +157,7 @@ local object_space_mt = {
 			-- Иначе кэшируем индекс и возвращаем его
 			--
 			local ind = index.cast(self.__ptr.index[i])
-			ind.__visible = ffi.C.tuple_visible_right
+			ind.__visible = ffi.C.box_tuple_visible
 			self.__indexes[i] = ind
 			return ind
 		end,
@@ -461,46 +485,140 @@ local function append(result, out)
     end
 end
 
+--
+-- Кэш функций для ускорения их вызова через entry
+--
 local fn_cache_mt = {__index = function(t, name)
-    local fn = _G
-    for k in name:gmatch('[^%.]+') do
-       fn = fn[k]
-       if not fn then
-           error("function '"..name.."' not found")
-       end
-    end
-    if type(fn) ~= 'function' then
-       error("'"..name.."' is not a function")
-    end
-    t[name] = fn
-    return fn
+	--
+	-- Глобальное пространство имён
+	--
+	local fn = _G
+
+	--
+	-- Итеративно ищем функцию по всем вложенным пространствам имён
+	-- разбивая заданное имя по точкам
+	--
+	for k in name:gmatch('[^%.]+') do
+		fn = fn[k]
+		if not fn then
+			error("function '"..name.."' not found")
+		end
+	end
+
+	--
+	-- Если найденный объект не является функцией
+	--
+	if type(fn) ~= 'function' then
+		error("'"..name.."' is not a function")
+	end
+
+	--
+	-- Запоминаем функцию под соответствующим именем, чтобы не искать
+	-- при повторном вызове
+	--
+	t[name] = fn
+
+	--
+	-- Возвращаем найденную функцию
+	--
+	return fn
 end}
 local fn_cache = setmetatable({}, fn_cache_mt)
+
+--
+-- Раз в секунду очищаем кэш, чтобы можно было перезагружать функции в
+-- процессе работы octopus
+--
 local function clear_cache()
-    while true do
-        fiber.sleep(1)
-        fn_cache = setmetatable({}, fn_cache_mt)
-    end
+	while true do
+		fiber.sleep(1)
+		fn_cache = setmetatable({}, fn_cache_mt)
+	end
 end
 fiber.create(clear_cache)
 
+--
+-- Вызов заданной функции с параметрами
+--
+-- Всего реализовано три варианта, которые выбираются разработчиком функции:
+--     0. самый простой вариант, когда просто определяется глобальная
+--        функция, которой на вход передаются буфер для формирования
+--        результата, iproto-запрос и параметры, переданные в вызове.
+--        Разработчик функци должен сам разобрать все параметры и
+--        вывести результат в буфер в виде корректного iproto-ответа.
+--        Необходимо учитывать, что при вызове будет открыта транзакция
+--        в соответствии с запросом EXEC_LUA или EXEC_LUA_RO. Буфер для
+--        формирования результата временный, так что его можно использовать
+--        непосредственно для формирования результата в случае ошибки буфер
+--        будет очищен и будет сформирован корректный ответ с сообщением об
+--        ошибке
+--
+--     1. второй вариант упрощает разработку функций, так как разработчику
+--        не надо самому заботиться об упаковке данных в буфер. На вход
+--        функции передаются только параметры, переданные в запросе. В
+--        качестве результата ожидается возврат кода результата в виде
+--        целого числа и либо целое число (которое будет упаковано в 32-х
+--        битное целое) либо таблицу, которая может содержать либо бинарные
+--        строки, либо записи таблиц. Чтобы определить такую функцию нужно
+--        обернуть её определение в вызов специальной функции box.wrap_old
+--
+--     2. третий вариант по сути эквивалентен предыдущему варианту, за
+--        исключением того, что первым параметром будет передан объект
+--        шарда, при обращении к которому вызвана функция. Чтобы определить
+--        такую функцию нужно обернуть её определение в вызов специальной
+--        функции box.wrap. Этот вариант является наиболее предпочтительным
+--        при разработке LUA-функций обработки данных шардов
+--
 function entry(name, wbuf, request, ...)
-    add_stat_exec_lua(name)
+	--
+	-- Общее число вызовов функции с заданным именем
+	--
+	add_stat_exec_lua(name)
 
-    local proc = fn_cache[name]
-    local w = wrapped[proc]
-    if w then
-        local rcode, res
-        if w == true then
-            rcode, res = proc(ushard(), ...)
-        else
-            rcode, res = proc(...)
-        end
-        add_stat_exec_lua_rcode(name, rcode)
-        return append, rcode, res
-    end
-    add_stat_exec_lua("NotWrapped")
-    add_stat_exec_lua(name..":NotWrapped")
-    proc(netmsg_ptr(wbuf), request, ...)
-    add_stat_exec_lua_ok(name)
+	--
+	-- Получаем код функции из кэша
+	--
+	local proc = fn_cache[name]
+	--
+	-- Вариант способа вызова и возврата результата
+	--
+	local w = wrapped[proc]
+	--
+	-- Если используется вызов со стандартной упаковокой результата
+	--
+	if w then
+		local rcode, res
+		--
+		-- Если используется вызов функции с передачей шарда в качестве
+		-- первого параметра
+		--
+		if w == true then
+			rcode, res = proc(ushard(), ...)
+		--
+		-- Если используется вызов функции только с передачей заданных
+		-- в запросе параметров
+		--
+		else
+			rcode, res = proc(...)
+		end
+
+		--
+		-- Общее число вызовов функции с данным кодом ответа
+		--
+		add_stat_exec_lua_rcode(name, rcode)
+
+		--
+		-- Функция упаковки результата, код ответа и результат для упаковки
+		--
+		return append, rcode, res
+	end
+
+	--
+	-- Просто вызваем функцию, которая должна самостоятельно упаковать
+	-- код ответа и результат в буфер для передачи клиенту
+	--
+	add_stat_exec_lua("not_wrapped")
+	add_stat_exec_lua(name..".not_wrapped")
+	proc(netmsg_ptr(wbuf), request, ...)
+	add_stat_exec_lua_ok(name)
 end

@@ -157,6 +157,27 @@ box_shard_id (Box* _box)
 	return (int)[[_box shard] id];
 }
 
+struct tnt_object*
+box_tuple_visible (struct tnt_object* _obj)
+{
+	if (!fiber->txn)
+		raise_fmt ("%s: data access without transaction are forbidden", __func__);
+
+	switch (((struct box_txn*)fiber->txn)->mode)
+	{
+		case RO:
+			return tuple_visible_left (_obj);
+
+		case RW:
+			return tuple_visible_right (_obj);
+
+		default:
+			assert (false && "unknown transaction mode");
+	}
+
+	return NULL;
+}
+
 int
 box_opstate (Box* _box)
 {
@@ -192,18 +213,18 @@ object_space (Box* _box, int _n)
 
 /**
  * @brief Создание индекса для заданного в конфигурации object_space
+ *
+ * FIXME: надо избавиться от паник и перейди к исключениям, так как невозможность
+ *        создания таблиц для одного из шардов не повод рушить инстанс и нарушать
+ *        работу остальных.
  */
 static Index*
 configure_index (int _i, int _j, Index* _pk)
 {
 	struct index_conf* ic = cfg_box2index_conf (cfg.object_space[_i]->index[_j], _i, _j, 1);
-
-	//
-	// Конфигурацию индекса загрузить не удалось
-	//
 	if (!ic)
-		panic ("(object_space = %"PRIu32" index = %"PRIu32") unknown index type `%s'",
-			   _i, _j, cfg.object_space[_i]->index[_j]->type);
+		panic ("%s: (object_space = %"PRIu32" index = %"PRIu32") unknown index type '%s'",
+			   __func__, _i, _j, cfg.object_space[_i]->index[_j]->type);
 
 	ic->n = _j;
 
@@ -211,13 +232,15 @@ configure_index (int _i, int _j, Index* _pk)
 	// Первичный индекс должен быть уникальным
 	//
 	if ((_j == 0) && !ic->unique)
-		panic ("(object_space = %"PRIu32") object_space PK index must be unique", _i);
+		panic ("%s: (object_space = %"PRIu32") object_space PK index must be unique",
+			   __func__, _i);
 
 	//
 	// ... и не может быть частичным
 	//
 	if ((_j == 0) && ic->notnull)
-		panic ("(object_space = %" PRIu32 ") object_space PK index must include all objects and can't be notnull", _i);
+		panic ("%s: (object_space = %" PRIu32 ") object_space PK index must include "
+				"all objects and can't be notnull", __func__, _i);
 
 	//
 	// Для остальных неуникальных индексов добавляем в них поля
@@ -231,17 +254,22 @@ configure_index (int _i, int _j, Index* _pk)
 	}
 
 	//
-	// Создаём индекс с заданной конфигурацией и удаляем её
+	// Создаём индекс с заданной конфигурацией
 	//
 	Index* index = [Index new_conf:ic dtor:box_tuple_dtor ()];
+
+	//
+	// Можно удалить конфигурацию индекса
+	//
 	free (ic);
 
 	//
 	// Если индекс по каким-то причинам создать не удалось
 	//
 	if (!index)
-		panic ("(object_space = %" PRIu32 " index = %" PRIu32 ") "
-			   "XXX unknown index type `%s'", _i, _j, cfg.object_space[_i]->index[_j]->type);
+		panic ("%s: (object_space = %" PRIu32 " index = %" PRIu32 ") "
+			   "XXX unknown index type '%s'", __func__, _i, _j,
+			   cfg.object_space[_i]->index[_j]->type);
 
 	//
 	// Если индекс поддерживает резервирование, то резервируем место для
@@ -839,7 +867,7 @@ snap_insert_row (struct object_space* _osp, size_t _cardinality, const void* _da
 	// Число полей в записи должно быть больше нуля
 	//
 	if (_cardinality == 0)
-		iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "cardinality can't be equal to 0");
+		iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "tuple cardinality can't be equal to 0");
 
 	//
 	// Проверяем валидность переданных данных
@@ -1229,7 +1257,7 @@ apply:(u16)_tag len:(u32)_len data:(const void*)_data source:(u8)_source
 					//
 					// Выполняем операцию, закодированную в тэге
 					//
-					box_prepare (&txn, tag >> 5, data.ptr, tbuf_len (&data));
+					box_prepare (&txn, tag>>5, data.ptr, tbuf_len (&data));
 				}
 				else
 				{
@@ -1848,7 +1876,8 @@ box_config_check (struct octopus_cfg* _new)
 
 			if (!_new->object_space[i]->index)
 			{
-				say_error ("%s: (object_space = %"PRIu32") at least one index must be defined", __func__, i);
+				say_error ("%s: (object_space = %"PRIu32") at least one index must be defined",
+						   __func__, i);
 				++errors;
 			}
 
@@ -1861,10 +1890,9 @@ box_config_check (struct octopus_cfg* _new)
 					continue;
 
 				struct index_conf* ic = cfg_box2index_conf (_new->object_space[i]->index[j], i, j, 0);
-				if (ic == NULL)
+				if (!ic)
 					++errors;
-				else
-					free (ic);
+				free (ic);
 			}
 		}
 	}

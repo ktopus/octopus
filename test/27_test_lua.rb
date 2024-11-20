@@ -105,6 +105,9 @@ Env.env_eval do
 		log_if_raise { lua "user_proc.test13" }
 		log_if_raise { lua "user_proc.test14" }
 
+		log_if_raise { lua_ro "user_proc.test13" }
+		log_if_raise { lua_ro "user_proc.test14" }
+
 		#
 		# Очищаем таблицу 0 шарда 0
 		#
@@ -118,7 +121,7 @@ Env.env_eval do
 		#
 		# Проверяем наличие записей
 		#
-		lua "user_proc.get_all_tuples", "0"
+		lua_ro "user_proc.get_all_tuples", "0"
 
 		#
 		# Запускаем фоновую процедуру, которая должна удалить записи из
@@ -136,7 +139,7 @@ Env.env_eval do
 		#
 		# Проверяем, что все записи удалены
 		#
-		lua "user_proc.get_all_tuples", "0"
+		lua_ro "user_proc.get_all_tuples", "0"
 	end
 
 	#

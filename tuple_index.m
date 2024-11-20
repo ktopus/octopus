@@ -1,45 +1,28 @@
-/*
- * Copyright (C) 2010, 2011, 2012, 2013, 2014, 2016 Mail.RU
- * Copyright (C) 2010, 2011, 2012, 2013, 2014, 2016 Yuriy Vostrikov
+/**
+ * @file
+ * @brief Конфигурирования и использования индексов для записей Box
+ * @author Yuriy Vostrikov
+ * @author Sergey N. Yatskevich <syatskevich@mail.ru>
  *
- * Redistribution and use in source and binary forms, with or without
- * modification, are permitted provided that the following conditions
- * are met:
- * 1. Redistributions of source code must retain the above copyright
- *    notice, this list of conditions and the following disclaimer.
- * 2. Redistributions in binary form must reproduce the above copyright
- *    notice, this list of conditions and the following disclaimer in the
- *    documentation and/or other materials provided with the distribution.
- *
- * THIS SOFTWARE IS PROVIDED BY AUTHOR AND CONTRIBUTORS ``AS IS'' AND
- * ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
- * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
- * ARE DISCLAIMED.  IN NO EVENT SHALL AUTHOR OR CONTRIBUTORS BE LIABLE
- * FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
- * DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS
- * OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
- * HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
- * LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY
- * OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
- * SUCH DAMAGE.
+ * @copyright Mail.RU
  */
-#import <say.h>
+#include <say.h>
 
-#import <mod/box/tuple.h>
-#import <mod/box/tuple_index.h>
+#include <mod/box/tuple.h>
+#include <mod/box/tuple_index.h>
 
 /**
- * @brief Конструктор ключа индекса по 32х-битному полю записи
+ * @brief Конструктор ключа индекса по заданному 32х-битному полю записи
  *
  * @param _obj объект, который индексируется
  * @param _node конструируемый ключ индекса
- * @param _arg номер поля записи, по которому выполняется индексирование
+ * @param _arg номер поля записи, по которому строится ключ
  */
 static struct index_node*
 box_tuple_u32_dtor (struct tnt_object* _obj, struct index_node* _node, void* _arg)
 {
 	//
-	// Номер поля записи. Хранится в указателе
+	// Номер поля записи. Хранится прямо в указателе
 	//
 	int n = (uintptr_t)_arg;
 
@@ -48,10 +31,10 @@ box_tuple_u32_dtor (struct tnt_object* _obj, struct index_node* _node, void* _ar
 	//
 	u8* f = tuple_field (_obj, n);
 	if (!f)
-		index_raise ("cardinality too small");
+		index_raise ("tuple cardinality too small to index");
 	size_t size = LOAD_VARINT32 (f);
 	if (size != sizeof (u32))
-		index_raise ("expected u32");
+		index_raise ("expected u32 as tuple field to index");
 
 	//
 	// Проиндексированный объект
@@ -59,7 +42,7 @@ box_tuple_u32_dtor (struct tnt_object* _obj, struct index_node* _node, void* _ar
 	_node->obj = _obj;
 
 	//
-	// Устанавливаем значение ключа
+	// Значение ключа
 	//
 	_node->key.u32 = *(u32*)f;
 
@@ -67,17 +50,17 @@ box_tuple_u32_dtor (struct tnt_object* _obj, struct index_node* _node, void* _ar
 }
 
 /**
- * @brief Конструктор ключа индекса по 64х-битному полю записи
+ * @brief Конструктор ключа индекса по заданному 64х-битному полю записи
  *
  * @param _obj объект, который индексируется
  * @param _node конструируемый ключ индекса
- * @param _arg номер поля записи, по которому выполняется индексирование
+ * @param _arg номер поля записи, по которому строится ключ
  */
 static struct index_node*
 box_tuple_u64_dtor (struct tnt_object* _obj, struct index_node* _node, void* _arg)
 {
 	//
-	// Номер поля записи. Хранится в указателе
+	// Номер поля записи. Хранится прямо в указателе
 	//
 	int n = (uintptr_t)_arg;
 
@@ -86,7 +69,7 @@ box_tuple_u64_dtor (struct tnt_object* _obj, struct index_node* _node, void* _ar
 	//
 	u8* f = tuple_field (_obj, n);
 	if (!f)
-		index_raise ("cardinality too small");
+		index_raise ("tuple cardinality too small to index");
 	//
 	// Проверяем размер поля. Несмотря на то, что кажется, что можно проверить
 	// только первый байт (поле же 64-х битное и оно берётся из таблицы, где
@@ -95,7 +78,7 @@ box_tuple_u64_dtor (struct tnt_object* _obj, struct index_node* _node, void* _ar
 	//
 	size_t size = LOAD_VARINT32 (f);
 	if (size != sizeof (u64))
-		index_raise ("expected u64");
+		index_raise ("expected u64 as tuple field to index");
 
 	//
 	// Проиндексированный объект
@@ -103,7 +86,7 @@ box_tuple_u64_dtor (struct tnt_object* _obj, struct index_node* _node, void* _ar
 	_node->obj = _obj;
 
 	//
-	// Устанавливаем значение ключа
+	// Значение ключа
 	//
 	_node->key.u64 = *(u64*)f;
 
@@ -111,16 +94,18 @@ box_tuple_u64_dtor (struct tnt_object* _obj, struct index_node* _node, void* _ar
 }
 
 /**
- * @brief Конструктор ключа индекса по полю записи произвольного размера
+ * @brief Конструктор ключа индекса по заданному полю записи произвольного
+ *        размера
  *
  * @param _obj объект, который индексируется
  * @param _node конструируемый ключ индекса
- * @param _arg номер поля записи, по которому выполняется индексирование
+ * @param _arg номер поля записи, по которому строится ключ
  *
  * Для значений поля, размер которых больше 14 байт, следует учитывать, что
  * ключ индекса хранит внутри себя только начальную 14-байтную часть значения
  * поля. Для остальной части хранится указатель на область памяти непосредственно
- * в записи.
+ * в записи. Таким образом если запись меняется, то ключ необходимо перестроить
+ * даже если новая запись по ключевым полям полностью совпадает с пердыдущей.
  */
 static struct index_node*
 box_tuple_lstr_dtor (struct tnt_object* _obj, struct index_node* _node, void* _arg)
@@ -135,10 +120,10 @@ box_tuple_lstr_dtor (struct tnt_object* _obj, struct index_node* _node, void* _a
 	//
 	u8* f = tuple_field (_obj, n);
 	if (!f)
-		index_raise ("cardinality too small");
+		index_raise ("tuple cardinality too small to index");
 	size_t size = LOAD_VARINT32 (f);
 	if (size > 0xffff)
-		index_raise ("string key too long");
+		index_raise ("string key too long to index");
 
 	//
 	// Проиндексированный объект
@@ -146,7 +131,7 @@ box_tuple_lstr_dtor (struct tnt_object* _obj, struct index_node* _node, void* _a
 	_node->obj = _obj;
 
 	//
-	// Устанавливаем значение ключа
+	// Значение ключа
 	//
 	set_lstr_field (&_node->key, size, f);
 
@@ -183,7 +168,7 @@ box_tuple_gen_dtor (struct tnt_object* _obj, struct index_node* _node, void* _ar
 		//
 		u8* f = tuple_field (_obj, desc->field[0].index);
 		if (!f)
-			index_raise ("cardinality too small");
+			index_raise ("tuple cardinality too small to index");
 
 		//
 		// Получаем размер индексируемого поля и переходим к данным поля
@@ -191,7 +176,7 @@ box_tuple_gen_dtor (struct tnt_object* _obj, struct index_node* _node, void* _ar
 		u32 size = LOAD_VARINT32 (f);
 
 		//
-		// Устанавливаем значение ключа
+		// Значение ключа
 		//
 		gen_set_field (&_node->key, desc->field[0].type, size, f);
 
@@ -202,7 +187,7 @@ box_tuple_gen_dtor (struct tnt_object* _obj, struct index_node* _node, void* _ar
 	// Если количество полей записи меньше количества полей для индексации
 	//
 	if (tuple_cardinality (_obj) < desc->min_tuple_cardinality)
-		index_raise ("cardinality too small");
+		index_raise ("tuple cardinality too small to index");
 
 	//
 	// Данные записи
@@ -210,12 +195,12 @@ box_tuple_gen_dtor (struct tnt_object* _obj, struct index_node* _node, void* _ar
 	u8* data = tuple_data (_obj);
 
 	//
-	// Проходим по всем полям записи и конструируем значение ключа индекса
+	// Проходим по всем полям записи и конструируем значение ключа
 	//
-	// Для построения сложного индекса используется специальный маппинг, который
-	// позволяет построить ключ индекса при последовательном проходе полей записи.
-	// Это сделано для ускорения построения ключа индекса, так как поля в индексе
-	// могут быть указаны не в том порядке, в котором они встречаются в записи
+	// Для построения составного ключа используется специальный маппинг, который
+	// позволяет построить ключ индекса за один проход полей записи, так как поля
+	// в индексе могут быть указаны не в том порядке, в котором они встречаются
+	// в записи
 	//
 	for (int i = 0, j = 0; (i < desc->cardinality) && (j < tuple_cardinality (_obj)); ++j)
 	{
@@ -241,7 +226,7 @@ box_tuple_gen_dtor (struct tnt_object* _obj, struct index_node* _node, void* _ar
 			gen_set_field ((void*)&_node->key + field->offset, field->type, size, data);
 
 			//
-			// Переходим к следующему индексируемому поля
+			// Переходим к следующему полю индекса
 			//
 			++i;
 		}
@@ -255,9 +240,6 @@ box_tuple_gen_dtor (struct tnt_object* _obj, struct index_node* _node, void* _ar
 	return (struct index_node*)_node;
 }
 
-/**
- * @brief Конфигурация конструктора ключа индекса
- */
 struct dtor_conf*
 box_tuple_dtor (void)
 {
@@ -273,60 +255,84 @@ box_tuple_dtor (void)
 }
 
 /**
- * @brief Описание типа индексируемых данных, состоящее из его кода и вариантов
- *        текстового представления
+ * @brief Сопоставление символического имени типа поля с кодом
  */
-typedef struct
+typedef struct FType
 {
+	/**
+	 * @brief Имя типа
+	 */
+	const char* name;
+
 	/**
 	 * @brief Код типа
 	 */
-	int type;
-
-	/**
-	 * @brief Массив вариантов текстового представления типа
-	 */
-	char** name;
-} typenames;
+	enum index_field_type type;
+} FType;
 
 /**
- * @brief Определение типов для одноколоночных индексов
+ * @brief Сравнение двух типов полей для поиска с использованием bsearch
  */
-static typenames* one_column_types = (typenames[])
+static int
+ftype_cmp (const void* _a, const void* _b)
 {
-	{SNUM32, (char*[]){"NUM", "SNUM", "NUM32", "SNUM32", NULL}},
-	{SNUM64, (char*[]){"NUM64", "SNUM64", NULL}},
-	{STRING, (char*[]){"STR", "STRING", NULL}},
-	{UNUM32, (char*[]){"UNUM", "UNUM32", NULL}},
-	{UNUM64, (char*[]){"UNUM64", NULL}},
-	{SNUM16, (char*[]){"NUM16", "SNUM16", NULL}},
-	{UNUM16, (char*[]){"UNUM16", NULL}},
-	{SNUM8 , (char*[]){"NUM8", "SNUM8", NULL}},
-	{UNUM8 , (char*[]){"UNUM8", NULL}},
-	{UNDEF , (char*[]){NULL}}
-};
+	assert (_a && _b);
+
+	const struct FType* a = (const struct FType*)_a;
+	const struct FType* b = (const struct FType*)_b;
+
+	return strcasecmp (a->name, b->name);
+}
 
 /**
- * @brief Определение типов для составных индексов
+ * @brief Функция преобразования имени типа поля в его код
  */
-static typenames* many_column_types = (typenames[])
+static enum index_field_type
+ftypename2ftype (const char* _name)
 {
-	{UNUM32, (char*[]){"NUM", "UNUM", "NUM32", "UNUM32", NULL}},
-	{UNUM64, (char*[]){"NUM64", "UNUM64", NULL}},
-	{STRING, (char*[]){"STR", "STRING", NULL}},
-	{SNUM32, (char*[]){"SNUM", "SNUM32", NULL}},
-	{SNUM64, (char*[]){"SNUM64", NULL}},
-	{UNUM16, (char*[]){"NUM16", "UNUM16", NULL}},
-	{SNUM16, (char*[]){"SNUM16", NULL}},
-	{UNUM8,  (char*[]){"NUM8", "UNUM8", NULL}},
-	{SNUM8,  (char*[]){"SNUM8", NULL}},
-	{UNDEF , (char*[]){NULL}},
-};
+	assert (_name);
+
+	//
+	// Определение типов полей для индексов
+	//
+	// Отсортировано в лексикографическом порядке по именам типов
+	// для быстрого поиска
+	//
+	static const FType g_column_ftypes[] =
+		{
+			{"NUM"  , UNUM32},
+			{"NUM16", UNUM16},
+			{"NUM32", UNUM32},
+			{"NUM64", UNUM64},
+			{"NUM8" , UNUM8 },
+
+			{"SNUM"  , SNUM32},
+			{"SNUM16", SNUM16},
+			{"SNUM32", SNUM32},
+			{"SNUM64", SNUM64},
+			{"SNUM8" , SNUM8 },
+
+			{"STR"   , STRING},
+			{"STRING", STRING},
+
+			{"UNUM"  , UNUM32},
+			{"UNUM16", UNUM16},
+			{"UNUM32", UNUM32},
+			{"UNUM64", UNUM64},
+			{"UNUM8" , UNUM8 },
+		};
+
+	struct FType ftype = {_name, UNDEF};
+	const struct FType* type = bsearch (&ftype, g_column_ftypes, nelem (g_column_ftypes),
+										sizeof (struct FType), ftype_cmp);
+
+	return type ? type->type : UNDEF;
+}
 
 extern void out_warning (int _v, char* _format, ...);
 
 /**
- * @brief Проверка эквивалентности строк
+ * @brief Проверка эквивалентности строк без учёта регистра
  */
 #define eq(_s1, _s2) (strcasecmp ((_s1), (_s2)) == 0)
 
@@ -334,32 +340,41 @@ extern void out_warning (int _v, char* _format, ...);
  * @brief Реакция на ошибку в зависимости от значения параметра @a _do_panic
  *
  * Только для использования в функции cfg_box2index_conf, так как завязана на
- * имена передаваемых в неё параметров.
+ * имена передаваемых в неё параметров и локальных переменных.
  */
-#define exception(_fmt, ...)                                                   \
-	do                                                                         \
-	{                                                                          \
-		if (_do_panic)                                                         \
-			panic ("space %d index %d " _fmt, _sno, _ino, ##__VA_ARGS__);      \
-																			   \
-		out_warning (0, "space %d index %d " _fmt, _sno, _ino, ##__VA_ARGS__); \
-		return NULL;                                                           \
-	}                                                                          \
-	while (0)
+#define exception(_fmt, ...)                                                                 \
+	{                                                                                        \
+		if (_do_panic)                                                                       \
+			panic ("%s: space %d index %d " _fmt, __func__, _sno, _ino, ##__VA_ARGS__);      \
+		out_warning (0, "%s: space %d index %d " _fmt, __func__, _sno, _ino, ##__VA_ARGS__); \
+		free (d);                                                                            \
+		return NULL;                                                                         \
+	}
 
 struct index_conf*
-cfg_box2index_conf (struct octopus_cfg_object_space_index* _c, int _sno, int _ino, int _do_panic)
+cfg_box2index_conf (struct octopus_cfg_object_space_index* _c, int _sno, int _ino,
+					int _do_panic)
 {
 	//
-	// Распределения папяти под конфигурацию и её начальная инициализация
+	// Распределение папяти под конфигурацию (возвращаемый указатель не
+	// проверяем, так как xcalloc паникует при нехватке памяти)
 	//
-	struct index_conf* d = calloc (1, sizeof (*d));
+	struct index_conf* d = xcalloc (1, sizeof (*d));
+	//
+	// Специальная инициализация описания индексируемых полей
+	//
 	for (int i = 0; i < nelem (d->field); ++i)
 		d->field[i].index = d->fill_order[i] = d->field[i].offset = -1;
 
+	//
+	// Базовые параметры индекса
+	//
 	d->unique  = _c->unique;
 	d->notnull = _c->notnull;
 
+	//
+	// Пеобразуем символический тип индекса в код
+	//
 	if (eq (_c->type, "HASH"))
 		d->type = HASH;
 	else if (eq (_c->type, "NUMHASH"))
@@ -390,12 +405,12 @@ cfg_box2index_conf (struct octopus_cfg_object_space_index* _c, int _sno, int _in
 	{
 		__typeof__ (_c->key_field[0]) key_field = _c->key_field[(int)d->cardinality];
 
-		if (key_field->fieldno == -1)
-			exception ("key %d fieldno should be set", d->cardinality);
+		if (key_field->fieldno < 0)
+			exception ("key %d fieldno should be set (got %i)", d->cardinality, key_field->fieldno);
 		if (key_field->fieldno > 255)
-			exception ("key %d fieldno must be between 0 and 255", d->cardinality);
+			exception ("key %d fieldno must be between 0 and 255 (got %i)", d->cardinality, key_field->fieldno);
 		if (!eq (key_field->sort_order, "ASC") && !eq (key_field->sort_order, "DESC"))
-			exception ("key %d unknown sort order", d->cardinality);
+			exception ("key %d unknown sort order '%s'", d->cardinality, key_field->sort_order);
 		if (d->cardinality > nelem(d->field))
 			exception ("key %d index cardinality is too big", d->cardinality);
 	}
@@ -411,7 +426,7 @@ cfg_box2index_conf (struct octopus_cfg_object_space_index* _c, int _sno, int _in
 	//
 	for (int k = 0; k < d->cardinality; ++k)
 	{
-		__typeof__ (_c->key_field[0]) key_field = _c->key_field[k];
+		__typeof__ (_c->key_field[k]) key_field = _c->key_field[k];
 
 		d->fill_order[k]       = k;
 		d->field[k].index      = key_field->fieldno;
@@ -420,32 +435,14 @@ cfg_box2index_conf (struct octopus_cfg_object_space_index* _c, int _sno, int _in
 		//
 		// Преобразуем текстовое представление типа поля индекса в его код
 		//
-		int type = UNDEF;
-		for (typenames* names = (d->cardinality == 1) ? one_column_types : many_column_types; (type == UNDEF) && (names->type != UNDEF); ++names)
-		{
-			//
-			// Проверяем варианты написания типа
-			//
-			for (char** name = names->name; *name != NULL; ++name)
-			{
-				//
-				// Если один из вариантов написания типа совпал с написанием заданного типа
-				//
-				if (eq (key_field->type, *name))
-				{
-					type = names->type;
-					break;
-				}
-			}
-		}
-
-		if (type == UNDEF)
+		enum index_field_type ftype = ftypename2ftype (key_field->type);
+		if (ftype == UNDEF)
 			exception ("key %d unknown field data type: `%s'", k, key_field->type);
 
 		//
 		// Запоминаем код типа в конфигурации индекса
 		//
-		d->field[k].type = type;
+		d->field[k].type = ftype;
 
 		//
 		// Корректируем минимально допустимое количество полей в записи (количество

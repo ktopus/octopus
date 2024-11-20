@@ -154,19 +154,24 @@ box_small_tuple_palloc_clone (struct tnt_object* _obj)
 static int
 push_obj (struct lua_State* _L, struct tnt_object* _obj)
 {
-	assert ((_obj->type == BOX_TUPLE) || (_obj->type == BOX_SMALL_TUPLE));
-
-	switch (_obj->type)
+	if (_obj)
 	{
-		case BOX_TUPLE:
-			object_incr_ref_autorelease (_obj);
-			lua_pushlightuserdata (_L, _obj);
-			return 1;
+		switch (_obj->type)
+		{
+			case BOX_TUPLE:
+				object_incr_ref_autorelease (_obj);
+				lua_pushlightuserdata (_L, _obj);
+				return 1;
 
-		case BOX_SMALL_TUPLE:
-			_obj = box_small_tuple_palloc_clone (_obj);
-			lua_pushlightuserdata (_L, _obj);
-			return 1;
+			case BOX_SMALL_TUPLE:
+				_obj = box_small_tuple_palloc_clone (_obj);
+				lua_pushlightuserdata (_L, _obj);
+				return 1;
+
+			default:
+				assert (false && "unexpected tuple type");
+				break;
+		}
 	}
 
 	return 0;

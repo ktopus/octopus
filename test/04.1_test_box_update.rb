@@ -40,6 +40,8 @@ Env.env_eval do
 	c2.connect_name = "c2"
 	c3 = connect
 	c3.connect_name = "c3"
+	c4 = connect
+	c4.connect_name = "c4"
 
 	#
 	# Проверяем, что сервер доступен через все соединения
@@ -47,6 +49,7 @@ Env.env_eval do
 	c1.ping
 	c2.ping
 	c3.ping
+	c4.ping
 
 	#
 	# Создаём нулевой шард. При создании нулевого шарда в нём автоматически
@@ -62,6 +65,7 @@ Env.env_eval do
 	c1.select 3
 	c2.select 3
 	c3.select 3
+	c4.select 3
 
 	#
 	# Ставим на паузу процесс сброса журнала на диск
@@ -77,8 +81,20 @@ Env.env_eval do
 	# Причём вторая запись вставляется с задержкой для того, чтобы гарантировать
 	# порядок постановки операций в очередь сохранения записей на диск
 	#
-	t1 = Thread.new { sleep 0.1; log_if_raise { c1.insert [1, "foo"] } }
-	t2 = Thread.new { sleep 0.5; log_if_raise { c2.insert [1, "foobar"] } }
+	sleep 0.1
+	t1 = Thread.new { log_if_raise { c1.insert [1, "foo"] } }
+	sleep 0.1
+	t2 = Thread.new { log_if_raise { c2.insert [1, "foobar"] } }
+
+	#
+	# Запускаем третий поток, который только читает записи, однако поскольку
+	# он запущен в режиме RW то он читает актуальные незакоммиченные данные,
+	# но он так же будет приостановлен из-за приостановки работы журнала до
+	# тех пор, пока журнал не будет снова запущен и не будет подтверждены
+	# предыдущие транзакции
+	#
+	sleep 0.1
+	t3 = Thread.new { log_if_raise { c4.lua('user_proc.get_all_tuples', '0', '0') } }
 
 	#
 	# Ждём, пока дело точно дойдёт до сохранения данных в журнале
@@ -92,6 +108,12 @@ Env.env_eval do
 	# увидит, так как вставка данных не подтверждена
 	#
 	c3.select 1
+
+	#
+	# Проверяем, что LUA-скрипт в режиме только-чтение так же видит только
+	# закоммиченные записи
+	#
+	c3.lua_ro('user_proc.get_all_tuples', '0', '0')
 
 	#
 	# Запускаем работу процесса сохранения данных в журнал
@@ -109,8 +131,9 @@ Env.env_eval do
 	# параллельным соединениям, однако сам результ должен быть 100% повторяем.
 	#
 	puts 'join to threads started'
-	t2.join
 	t1.join
+	t2.join
+	t3.join
 	puts 'join to threads done'
 
 	#
@@ -120,6 +143,12 @@ Env.env_eval do
 	c1.select 1
 	c2.select 1
 	c3.select 1
+
+	#
+	# Проверяем, что LUA-скрипт в режиме только-чтение так же видит только
+	# закоммиченные записи
+	#
+	c3.lua_ro('user_proc.get_all_tuples', '0', '0')
 
 	#
 	# Удаляем запись из таблицы
@@ -152,8 +181,10 @@ Env.env_eval do
 	# Снова запускаем два потока изменения одной и той же записи через
 	# параллельные соединения
 	#
-	t1 = Thread.new { sleep 0.1; log_if_raise { c1.update_fields 3, [0, :set, 1] } }
-	t2 = Thread.new { sleep 0.5; log_if_raise { c2.insert [1, "foo"] } }
+	sleep 0.1
+	t1 = Thread.new { log_if_raise { c1.update_fields 3, [0, :set, 1] } }
+	sleep 0.1
+	t2 = Thread.new { log_if_raise { c2.insert [1, "foo"] } }
 
 	#
 	# Ждём, пока записи точно будут сохранены в журнале
@@ -177,8 +208,8 @@ Env.env_eval do
 	# Дожидаемся завершения операций изменения записи в таблице
 	#
 	puts 'join to threads started'
-	t2.join
 	t1.join
+	t2.join
 	puts 'join to threads done'
 
 	#

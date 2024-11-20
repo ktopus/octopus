@@ -376,7 +376,7 @@ xlog_print (struct tbuf* _out, u16 _op, struct tbuf* _b)
 		}
 
 		case NOP:
-			tbuf_printf (_out, "NOP");
+			tbuf_printf (_out, "NOP n:%i", n);
 			break;
 
 		case CREATE_OBJECT_SPACE:
@@ -586,7 +586,7 @@ box_print_row (struct tbuf* _out, u16 _tag, struct tbuf* _data)
 
 	else if (tag_type == TAG_TYPE_XLOG)
 	{
-		u16 op = tag >> 5;
+		u16 op = tag>>5;
 
 		xlog_print (_out, op, _data);
 	}
@@ -599,7 +599,7 @@ box_print_row (struct tbuf* _out, u16 _tag, struct tbuf* _data)
 		}
 		else
 		{
-			u16 op = tag >> 5;
+			u16 op = tag>>5;
 
 			xlog_print (_out, op, _data);
 		}

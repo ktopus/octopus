@@ -166,6 +166,9 @@ cslave.select '0'
 cmaster.lua 'user_proc.select', '0'
 cslave.lua 'user_proc.select', '0'
 
+cmaster.lua_ro 'user_proc.select', '0'
+cslave.lua_ro 'user_proc.select', '0'
+
 #
 # Удаляем поле 'b' из записи на мастере
 #
@@ -183,10 +186,17 @@ wait_for_sync 0, I01_ADMIN_PORT, 0, I02_ADMIN_PORT, 0
 cmaster.lua 'user_proc.select', '0'
 cslave.lua 'user_proc.select', '0'
 
+cmaster.lua_ro 'user_proc.select', '0'
+cslave.lua_ro 'user_proc.select', '0'
+
 #
 # Проверяем, что модификация записи на копии невозможна
 #
 log_if_raise { cslave.lua 'user_proc.update', '0', '3' }
+#
+# И невозможна модификация на мастере, но в режиме RO
+#
+log_if_raise { cmaster.lua_ro 'user_proc.update', '0', '3' }
 
 #
 # Проверяем, что функция, возвращающая ошибку, одинаково срабатывает на
@@ -194,6 +204,9 @@ log_if_raise { cslave.lua 'user_proc.update', '0', '3' }
 #
 log_if_raise { cmaster.lua 'user_proc.error', '0' }
 log_if_raise { cslave.lua 'user_proc.error', '0' }
+
+log_if_raise { cmaster.lua_ro 'user_proc.error', '0' }
+log_if_raise { cslave.lua_ro 'user_proc.error', '0' }
 
 #
 # Запускаем фоновую процедуру, которая должна удалить записи из

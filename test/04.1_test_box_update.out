@@ -10,6 +10,9 @@
 # c3.ping()
 :pong
 
+# c4.ping()
+:pong
+
 # c1.create_shard(0)
 :success
 
@@ -25,18 +28,27 @@
 # c3.select(3)
 [["\x03\x00\x00\x00", "baz"]]
 
+# c4.select(3)
+[["\x03\x00\x00\x00", "baz"]]
+
 #
 # pause wlog_run
 #
 # c1.insert([1, "foo"])
 # c2.insert([1, "foobar"])
+# c4.lua("user_proc.get_all_tuples", "0", "0")
 # c3.select(1)
 []
+
+# c3.lua_ro("user_proc.get_all_tuples", "0", "0")
+[["\x03\x00\x00\x00", "baz"]]
 
 #
 # continue wlog_run
 #
 join to threads started
+[["\x01\x00\x00\x00", "foobar"], ["\x03\x00\x00\x00", "baz"]]
+
 2
 
 1
@@ -50,6 +62,9 @@ join to threads done
 
 # c3.select(1)
 [["\x01\x00\x00\x00", "foobar"]]
+
+# c3.lua_ro("user_proc.get_all_tuples", "0", "0")
+[["\x01\x00\x00\x00", "foobar"], ["\x03\x00\x00\x00", "baz"]]
 
 # c3.delete(1)
 1

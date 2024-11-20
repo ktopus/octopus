@@ -39,6 +39,17 @@ RunEnvBox.env_eval do
 		puts all.size
 		all.map{ |t| t[1] }.sort.each{ |f| puts(f) }
 		puts
+
+		#
+		# Вызываем процедуру get_all_tuples но уже через запрос RO, берём
+		# значение второго поля и сортируем их в порядке возрастания. Все
+		# значения выводим по одному на строку
+		#
+		puts "lua_ro('user_proc.get_all_tuples', '0', '0')"
+		all = lua_ro_nolog('user_proc.get_all_tuples', '0', '0')
+		puts all.size
+		all.map{ |t| t[1] }.sort.each{ |f| puts(f) }
+		puts
 	end
 
 	#
