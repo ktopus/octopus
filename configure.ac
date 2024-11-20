@@ -202,8 +202,6 @@ AC_DEFUN([AC_CC_FLAG_CHECK], [
   CFLAGS="$CFLAGS_saved"
 ])
 
-AC_PROG_CC_C99
-
 AC_MSG_CHECKING([whether the compiler supports __builtin_expect])
 ac_cv__builtin_expect=no
 AC_COMPILE_IFELSE(

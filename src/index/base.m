@@ -41,10 +41,13 @@
 new_conf:(const struct index_conf*)ic dtor:(const struct dtor_conf*)dc
 {
 	Index* i = nil;
-	if ((ic->cardinality == 1) && (ic->type == NUMHASH))
+	if (ic->type == NUMHASH)
 	{
 		if (!ic->unique)
-			index_raise("NUMHASH index must be unique");
+			index_raise ("NUMHASH index must be unique");
+
+		if (ic->cardinality != 1)
+			index_raise ("NUMHASH can index only one field");
 
 		switch (ic->field[0].type)
 		{
@@ -69,7 +72,7 @@ new_conf:(const struct index_conf*)ic dtor:(const struct dtor_conf*)dc
 	else if ((ic->type == HASH) || (ic->type == PHASH))
 	{
 		if (!ic->unique)
-			index_raise("HASH index must be unique");
+			index_raise ("HASH index must be unique");
 
 		i = (ic->type == HASH) ? [GenHash alloc] : [PHash alloc];
 	}
@@ -91,7 +94,7 @@ new_conf:(const struct index_conf*)ic dtor:(const struct dtor_conf*)dc
 	}
 	else
 	{
-		index_raise("unknown index type");
+		index_raise ("unknown index type");
 	}
 
 	return [i init:ic dtor:dc];

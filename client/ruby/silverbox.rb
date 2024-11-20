@@ -808,7 +808,7 @@ class SilverBox < Octopus
 		#
 		# Отправляем запрос на сервер и дожидаемся ответа
 		#
-		reply = msg :code => BOX_OP_EXEC_LUA, :shard => shard, :raw => raw
+		reply = msg :code => BOX_OP_EXEC_LUA_RO, :shard => shard, :raw => raw
 
 		#
 		# Извлекаем из ответа число ключей

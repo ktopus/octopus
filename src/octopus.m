@@ -586,9 +586,9 @@ signal_init(void)
 
 #if OCT_RECOVERY
 	sa.sa_handler = sig_abrt;
-	if ((sigaction (SIGILL , &sa, 0) < 0) ||
+	if ((sigaction (SIGILL , &sa, 0) < 0)/* ||
 	    (sigaction (SIGABRT, &sa, 0) < 0) ||
-	    (sigaction (SIGSEGV, &sa, 0) < 0))
+	    (sigaction (SIGSEGV, &sa, 0) < 0)*/)
 	{
 		goto error;
 	}

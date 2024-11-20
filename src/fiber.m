@@ -178,6 +178,7 @@ fiber_yield (void)
 yield (void)
 #endif
 {
+	assert (fiber != sched);
 	assert (fiber->caller);
 	assert (!fiber_is_zombie (fiber->caller));
 
@@ -205,6 +206,7 @@ fiber_cancel (struct Fiber* _f)
 {
 	assert (_f && !fiber_is_cancelled (_f));
 	assert ((fiber_flags (_f)&FIBER_FLAGS_NOCANCEL) == 0);
+	assert (_f != sched);
 
 	//
 	// Устанавливаем признак завершения нити

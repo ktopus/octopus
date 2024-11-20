@@ -277,6 +277,11 @@ enum row_tag {
 static const u16 NO_DATA = 0;
 
 /**
+ * @brief Для тех, кому нужна 32-х разрядная пустышка
+ */
+static const u32 NO_DATA32 = 0;
+
+/**
  * @brief Файл журнала/снапшота
  */
 @class XLog;

@@ -139,7 +139,7 @@ octopus_ev_init ()
 	//
 	// Регистрируем блок переменных для сбора статистики
 	//
-	g_octopus_ev_statbase = stat_register_static ("octopus_ev", g_octopus_ev_statnames, nelem (g_octopus_ev_statnames));
+	g_octopus_ev_statbase = stat_register_static ("octopus", g_octopus_ev_statnames, nelem (g_octopus_ev_statnames));
 
 	say_info ("ev_loop initialized using '%s' backend, libev version is %d.%d",
 			  evb, ev_version_major (), ev_version_minor ());

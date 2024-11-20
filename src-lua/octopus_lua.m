@@ -190,6 +190,16 @@ luaO_fiber_yield (struct lua_State* _L)
 		}
 	}
 
+	//
+	// Никогда нельзя передавать управление из нити sched, так как это
+	// цикл обработки событий
+	//
+	if (fiber == sched)
+	{
+		lua_pushliteral (_L, "fiber.yield: can't yield control to other fibers from sched fiber");
+		lua_error (_L);
+	}
+
 	yield ();
 	return 0;
 }
@@ -216,6 +226,16 @@ luaO_fiber_sleep (struct lua_State* _L)
 			say_warn ("%s: fiber.sleep are called inside transaction, ignore it", __func__);
 			return 0;
 		}
+	}
+
+	//
+	// Никогда нельзя передавать управление из нити sched, так как это
+	// цикл обработки событий
+	//
+	if (fiber == sched)
+	{
+		lua_pushliteral (_L, "fiber.sleep: can't yield control to other fibers from sched fiber");
+		lua_error (_L);
 	}
 
 	lua_Number delay = luaL_checknumber (_L, 1);
