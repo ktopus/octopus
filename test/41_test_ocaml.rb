@@ -1,6 +1,9 @@
 #!/usr/bin/ruby
 # encoding: ASCII
 
+puts 'ocaml is disabled now'
+return
+
 $: << File.dirname($0) + '/lib'
 boxpath = File.realpath(File.dirname(File.dirname($0)))
 require 'run_env'

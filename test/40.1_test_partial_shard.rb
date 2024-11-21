@@ -24,6 +24,7 @@ EOD
   file "feeder_init.lua" do
     f = open("feeder_init.lua", "w")
     f.write <<-EOD
+local ffi = require 'ffi'
 local wal = require 'wal'
 local box_op = require 'box.op'
 require 'box.string_ext'
@@ -34,12 +35,13 @@ local shard
 
 replication_filter.partial = function (row, arg)
   if row == nil then
-     shard = tonumber(arg)
+     shard = tonumber(ffi.string(arg))
      return nil
   end
   if row.scn == 0 or row.scn == -1 or row:tag_name() == "snap_final" then
      return true
   end
+
   local cmd = box_op.wal_parse(row.tag, row.data, row.len)
   if cmd and cmd.op_name == 'insert' then
       local key = cmd.tuple:strfield(0)

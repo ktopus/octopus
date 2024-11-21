@@ -19,6 +19,7 @@ EOD
   file "feeder_init.lua" do
     f = open("feeder_init.lua", "w")
     f.write <<-EOD
+local ffi = require 'ffi'
 local wal = require 'wal'
 local box_op = require 'box.op'
 require 'box.string_ext'
@@ -29,7 +30,7 @@ local shard
 
 replication_filter.test_filter = box_op.wal_filter(function (row, arg)
   if row == nil then
-     shard = tonumber(arg)
+     shard = tonumber(ffi.string(arg))
      return nil
   end
   print(row)
