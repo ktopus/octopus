@@ -678,6 +678,8 @@ enable_local_writes
 			assert([[self shard:0] scn] > 0);
 			if (cfg.sync_scn_with_lsn)
 				writer_lsn = [[self shard:0] scn];
+			else
+				writer_lsn = 1;
 		} else {
 			writer_lsn = 1;
 		}
