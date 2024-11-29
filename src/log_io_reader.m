@@ -970,7 +970,7 @@ recv:(ev_tstamp)_timeout
 	//
 	if (reader_lsn (self) == 0)
 	{
-		say_error ("%s: unrecoverable error. No snap file found", __func__);
+		say_error ("%s: unrecoverable error. No snap/xlog file found", __func__);
 		reader_state_add (self, WLOG_READER_STATE_FAIL);
 		return 0;
 	}
