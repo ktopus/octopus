@@ -2323,7 +2323,16 @@ fetch
 					// ... и проверяем корректность заголовка
 					//
 					if (_row_v14 (&m_rbuf)->head_crc != head_crc)
+					{
+						{
+							struct tbuf b = TBUF (NULL, 0, fiber->pool);
+							print_row (&b, _row_v14 (&m_rbuf), NULL, NULL);
+							say_info ("%s: header crc32 mismatch %"PRIu32" row:%.*s",
+									  __func__, head_crc, tbuf_len (&b), (const char*)b.ptr);
+						}
+
 						iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "header crc32c mismatch");
+					}
 
 					//
 					// Считаем CRC32 данных записи
