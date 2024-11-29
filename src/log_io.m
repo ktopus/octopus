@@ -1115,7 +1115,20 @@ hexdump (struct tbuf* _out, u16 _tag _unused_, struct tbuf* _data)
  * @brief Вывести значение заданного поля
  */
 static void
-print_row_f (struct tbuf* _out, const char* _name, u64 _value)
+print_row_f32x (struct tbuf* _out, const char* _name, u32 _value)
+{
+	assert (_out);
+	assert (_name);
+
+	tbuf_append_lit (_out, _name);
+	tbuf_printf (_out, "0x%08"PRIx32, _value);
+}
+
+/**
+ * @brief Вывести значение заданного поля
+ */
+static void
+print_row_f64d (struct tbuf* _out, const char* _name, u64 _value)
 {
 	assert (_out);
 	assert (_name);
@@ -1196,7 +1209,9 @@ print_row (struct tbuf* _out, const struct row_v14* _row,
 	//
 	if (print_header == 1)
 	{
-		print_row_f (_out, "lsn:", _row->lsn);
+		print_row_f32x (_out, "hcrc:", _row->head_crc);
+		print_row_f32x (_out, " dcrc:", _row->data_crc);
+		print_row_f64d (_out, " lsn:", _row->lsn);
 
 		tbuf_append_lit (_out, " shard:");
 		if (_row->shard_id == SHARD_ID_UNDEFINED)
@@ -1204,10 +1219,10 @@ print_row (struct tbuf* _out, const struct row_v14* _row,
 		else
 			tbuf_putu (_out, _row->shard_id);
 
-		print_row_f (_out, " scn:", _row->scn);
-		print_row_f (_out, " ssn:", _row->ssn);
-		print_row_f (_out, " prev_term:", prev_term);
-		print_row_f (_out, " term:", term);
+		print_row_f64d (_out, " scn:", _row->scn);
+		print_row_f64d (_out, " ssn:", _row->ssn);
+		print_row_f64d (_out, " prev_term:", prev_term);
+		print_row_f64d (_out, " term:", term);
 
 		tbuf_append_lit (_out, " tm:");
 		tbuf_putl       (_out, _row->tm);
@@ -1294,10 +1309,10 @@ print_row (struct tbuf* _out, const struct row_v14* _row,
 						break;
 				}
 
-				print_row_f (_out, " scn:", sop->scn);
-				print_row_f (_out, " prev_term:", sop->prev_term);
-				print_row_f (_out, " term:", sop->term);
-				print_row_f (_out, " sterm:", sop->sterm);
+				print_row_f64d (_out, " scn:", sop->scn);
+				print_row_f64d (_out, " prev_term:", sop->prev_term);
+				print_row_f64d (_out, " term:", sop->term);
+				print_row_f64d (_out, " sterm:", sop->sterm);
 				tbuf_printf (_out, " run_crc:0x%08"PRIx32, sop->run_crc);
 
 				assert (sop->peers_crc == 0);

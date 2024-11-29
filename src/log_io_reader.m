@@ -2324,12 +2324,10 @@ fetch
 					//
 					if (_row_v14 (&m_rbuf)->head_crc != head_crc)
 					{
-						{
-							struct tbuf b = TBUF (NULL, 0, fiber->pool);
-							print_row (&b, _row_v14 (&m_rbuf), NULL, NULL);
-							say_info ("%s: header crc32 mismatch %"PRIu32" row:%.*s",
-									  __func__, head_crc, tbuf_len (&b), (const char*)b.ptr);
-						}
+						struct tbuf b = TBUF (NULL, 0, fiber->pool);
+						print_row (&b, _row_v14 (&m_rbuf), NULL, NULL);
+						say_error ("%s: head crc32 mismatch 0x%08"PRIx32" row:%.*s",
+								   __func__, head_crc, tbuf_len (&b), (const char*)b.ptr);
 
 						iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "header crc32c mismatch");
 					}
@@ -2342,7 +2340,14 @@ fetch
 					// ... и проверяем корректность данных
 					//
 					if (_row_v14 (&m_rbuf)->data_crc != data_crc)
+					{
+						struct tbuf b = TBUF (NULL, 0, fiber->pool);
+						print_row (&b, _row_v14 (&m_rbuf), NULL, NULL);
+						say_error ("%s: data crc32 mismatch 0x%08"PRIx32" row:%.*s",
+								   __func__, data_crc, tbuf_len (&b), (const char*)b.ptr);
+
 						iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "data crc32c mismatch");
+					}
 
 					//
 					// Читаем запись из буфера (здесь конвертировать ничего не надо)
