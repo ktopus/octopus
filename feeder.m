@@ -73,11 +73,11 @@ send_reply (int _cfd, u32 _code, u16 _sid, u32 _len, const void* _data)
 
 	struct iproto_retcode reply;
 	memset (&reply, 0, sizeof (reply));
-	reply.msg_code      = MSG_REPLICA;
-	reply.shard_id_full = _sid;
-	reply.data_len      = sizeof (reply) - sizeof (struct iproto) + _len;
-	reply.sync          = 0;
-	reply.ret_code      = _code;
+	reply.msg_code = MSG_REPLICA;
+	reply.shard_id = _sid;
+	reply.data_len = sizeof (reply) - sizeof (struct iproto) + _len;
+	reply.sync     = 0;
+	reply.ret_code = _code;
 
 	struct iovec iov[] = {{&reply, sizeof (reply)}, {(void*)_data, _len}};
 	return fiber_writev (_cfd, iov, nelem (iov), 0.0);
