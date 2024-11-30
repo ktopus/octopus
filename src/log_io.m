@@ -1121,7 +1121,7 @@ print_row_f32d (struct tbuf* _out, const char* _name, u32 _value)
 	assert (_name);
 
 	tbuf_append_lit (_out, _name);
-	tbuf_printf (_out, "%d"PRIu32, _value);
+	tbuf_printf (_out, "%"PRIu32, _value);
 }
 
 /**
