@@ -213,7 +213,8 @@ convert_row_v12_to_v14 (struct tbuf* _b, u16 _type)
 
 	//
 	// Сразу резервируем место под сконвертированную запись, чтобы избежать
-	// перераспределения и перерасхода памяти в большинстве случаев
+	// перераспределения и перерасхода памяти в большинстве случаев (но не
+	// во всех!)
 	//
 	if (_type == TAG_TYPE_SNAP)
 		tbuf_ensure (&b, sizeof (struct row_v14) + v12->len);
@@ -2405,7 +2406,7 @@ append_row:(struct row_v14*)_row data:(const void*)_data
 	// поэтому контрольную сумму заголовка считаем ПОСЛЕ контрольной суммы
 	// пользовательских данных)
 	//
-	_row->head_crc = crc32c (0, (void*)_row + sizeof (_row->head_crc), sizeof (*_row) - sizeof (_row->head_crc));
+	_row->head_crc = crc32c (0, (void*)_row + sizeof (u32), sizeof (*_row) - sizeof (u32));
 
 	//
 	// Размер данных для записи
