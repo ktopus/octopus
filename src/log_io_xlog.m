@@ -442,7 +442,8 @@ convert_row_v12_to_v14 (struct tbuf* _b, u16 _type)
 	_row_v14 (&b)->data_crc = crc32c (0, _row_v14 (&b)->data, _row_v14 (&b)->len);
 
 	//
-	// Считаем контрольную сумму заголовка записи
+	// Считаем контрольную сумму заголовка записи (вместе с контрольной суммой
+	// данных)
 	//
 	_row_v14 (&b)->head_crc = crc32c (0, b.ptr + sizeof (u32), sizeof (struct row_v14) - sizeof (u32));
 

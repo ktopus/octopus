@@ -1112,7 +1112,20 @@ hexdump (struct tbuf* _out, u16 _tag _unused_, struct tbuf* _data)
 }
 
 /**
- * @brief Вывести значение заданного поля
+ * @brief Вывести значение заданного поля в десятичном формате
+ */
+static void
+print_row_f32d (struct tbuf* _out, const char* _name, u32 _value)
+{
+	assert (_out);
+	assert (_name);
+
+	tbuf_append_lit (_out, _name);
+	tbuf_printf (_out, "%d"PRIu32, _value);
+}
+
+/**
+ * @brief Вывести значение заданного поля в шестнадцитиричном формате
  */
 static void
 print_row_f32x (struct tbuf* _out, const char* _name, u32 _value)
@@ -1231,8 +1244,9 @@ print_row (struct tbuf* _out, const struct row_v14* _row,
 
 		tbuf_append_lit (_out, " tag:");
 		tbuf_append_lit (_out, xlog_tag_to_a (_row->tag, NULL));
-
 		tbuf_putc (_out, ' ');
+
+		print_row_f32d (_out, " len:", _row->len);
 	}
 
 	//

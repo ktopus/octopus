@@ -1438,7 +1438,7 @@ contains_full_row_v12 (struct tbuf* _b)
  * @brief Проверить, что заданный буфер содержит полный @iproto ответ
  */
 static inline bool
-contains_full_iproto_reply (struct tbuf* _b)
+contains_full_iproto (struct tbuf* _b)
 {
 	return
 		(tbuf_len (_b) >= (sizeof (struct iproto))) &&
@@ -2193,7 +2193,7 @@ recv:(ev_tstamp)_timeout
 	switch (m_version)
 	{
 		case 14:
-			if (contains_full_iproto_reply (&m_rbuf))
+			if (contains_full_iproto (&m_rbuf))
 				return (size_t)tbuf_len (&m_rbuf);
 			break;
 
@@ -2203,7 +2203,7 @@ recv:(ev_tstamp)_timeout
 			break;
 
 		case 0:
-			if (contains_full_iproto_reply (&m_rbuf))
+			if (contains_full_iproto (&m_rbuf))
 				return (size_t)tbuf_len (&m_rbuf);
 			break;
 
@@ -2276,11 +2276,17 @@ fetch
 				case 14:
 				{
 					//
-					// Если полный ответ ещё не загружен в буфер переходим к
-					// ожиданию дополнительных данных
+					// Если полное iproto-сообщение ещё не загружено в буфер
+					// переходим к ожиданию дополнительных данных
 					//
-					if (!contains_full_iproto_reply (&m_rbuf))
+					if (!contains_full_iproto (&m_rbuf))
 						return NULL;
+
+					//
+					// Если iproto-сообщение не содержит заголовка iproto_retcode
+					//
+					if ((sizeof (struct iproto) + iproto (&m_rbuf)->data_len) < sizeof (struct iproto_retcode))
+						iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "got not iproto retcode message");
 
 					//
 					// Проверяем @a iproto заголовок
@@ -2326,7 +2332,7 @@ fetch
 					{
 						struct tbuf b = TBUF (NULL, 0, fiber->pool);
 						print_row (&b, _row_v14 (&m_rbuf), NULL, NULL);
-						say_error ("%s: head crc32 mismatch 0x%08"PRIx32" row:%.*s",
+						say_error ("%s: head crc32 mismatch 0x%08"PRIx32" row:[%.*s]",
 								   __func__, head_crc, tbuf_len (&b), (const char*)b.ptr);
 
 						iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "header crc32c mismatch");
@@ -2343,7 +2349,7 @@ fetch
 					{
 						struct tbuf b = TBUF (NULL, 0, fiber->pool);
 						print_row (&b, _row_v14 (&m_rbuf), NULL, NULL);
-						say_error ("%s: data crc32 mismatch 0x%08"PRIx32" row:%.*s",
+						say_error ("%s: data crc32 mismatch 0x%08"PRIx32" row:[%.*s]",
 								   __func__, data_crc, tbuf_len (&b), (const char*)b.ptr);
 
 						iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "data crc32c mismatch");
@@ -2432,8 +2438,14 @@ fetch
 					// Если полный ответ ещё не загружен в буфер переходим к
 					// ожиданию дополнительных данных
 					//
-					if (!contains_full_iproto_reply (&m_rbuf))
+					if (!contains_full_iproto (&m_rbuf))
 						return NULL;
+
+					//
+					// Если iproto-сообщение не содержит заголовка iproto_retcode
+					//
+					if ((sizeof (struct iproto) + iproto (&m_rbuf)->data_len) < sizeof (struct iproto_retcode))
+						iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "got not iproto retcode message");
 
 					//
 					// Проверяем @a iproto заголовок ответа
