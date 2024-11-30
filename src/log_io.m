@@ -1244,9 +1244,10 @@ print_row (struct tbuf* _out, const struct row_v14* _row,
 
 		tbuf_append_lit (_out, " tag:");
 		tbuf_append_lit (_out, xlog_tag_to_a (_row->tag, NULL));
-		tbuf_putc (_out, ' ');
 
 		print_row_f32d (_out, " len:", _row->len);
+
+		tbuf_putc (_out, ' ');
 	}
 
 	//
