@@ -1112,32 +1112,6 @@ hexdump (struct tbuf* _out, u16 _tag _unused_, struct tbuf* _data)
 }
 
 /**
- * @brief Вывести значение заданного поля в десятичном формате
- */
-static void
-print_row_f32d (struct tbuf* _out, const char* _name, u32 _value)
-{
-	assert (_out);
-	assert (_name);
-
-	tbuf_append_lit (_out, _name);
-	tbuf_printf (_out, "%"PRIu32, _value);
-}
-
-/**
- * @brief Вывести значение заданного поля в шестнадцитиричном формате
- */
-static void
-print_row_f32x (struct tbuf* _out, const char* _name, u32 _value)
-{
-	assert (_out);
-	assert (_name);
-
-	tbuf_append_lit (_out, _name);
-	tbuf_printf (_out, "0x%08"PRIx32, _value);
-}
-
-/**
  * @brief Вывести значение заданного поля
  */
 static void
@@ -1222,9 +1196,7 @@ print_row (struct tbuf* _out, const struct row_v14* _row,
 	//
 	if (print_header == 1)
 	{
-		print_row_f32x (_out, "hcrc:", _row->head_crc);
-		print_row_f32x (_out, " dcrc:", _row->data_crc);
-		print_row_f64d (_out, " lsn:", _row->lsn);
+		print_row_f64d (_out, "lsn:", _row->lsn);
 
 		tbuf_append_lit (_out, " shard:");
 		if (_row->shard_id == SHARD_ID_UNDEFINED)
@@ -1244,8 +1216,6 @@ print_row (struct tbuf* _out, const struct row_v14* _row,
 
 		tbuf_append_lit (_out, " tag:");
 		tbuf_append_lit (_out, xlog_tag_to_a (_row->tag, NULL));
-
-		print_row_f32d (_out, " len:", _row->len);
 
 		tbuf_putc (_out, ' ');
 	}

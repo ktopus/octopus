@@ -2326,23 +2326,22 @@ fetch
 					//
 					u32 head_crc = crc32c (0, m_rbuf.ptr + sizeof (u32), sizeof (struct row_v14) - sizeof (u32));
 					//
-					// Считаем CRC32 данных записи
-					//
-					u32 data_crc = crc32c (0, _row_v14 (&m_rbuf)->data, _row_v14 (&m_rbuf)->len);
-
-					//
 					// ... проверяем корректность заголовка
 					//
 					if (_row_v14 (&m_rbuf)->head_crc != head_crc)
 					{
 						struct tbuf b = TBUF (NULL, 0, fiber->pool);
 						print_row (&b, _row_v14 (&m_rbuf), NULL, NULL);
-						say_error ("%s: head crc32 mismatch 0x%08"PRIx32" (data crc32 0x%08"PRIx32") row:[%.*s]",
-								   __func__, head_crc, data_crc, tbuf_len (&b), (const char*)b.ptr);
+						say_error ("%s: head crc32 mismatch: got (0x%08"PRIx32"), calc (0x%08"PRIx32"), row:[%.*s]",
+								   __func__, _row_v14 (&m_rbuf)->head_crc, head_crc, tbuf_len (&b), (const char*)b.ptr);
 
 						iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "header crc32c mismatch");
 					}
 
+					//
+					// Считаем CRC32 данных записи
+					//
+					u32 data_crc = crc32c (0, _row_v14 (&m_rbuf)->data, _row_v14 (&m_rbuf)->len);
 					//
 					// ... проверяем корректность данных
 					//
@@ -2350,8 +2349,8 @@ fetch
 					{
 						struct tbuf b = TBUF (NULL, 0, fiber->pool);
 						print_row (&b, _row_v14 (&m_rbuf), NULL, NULL);
-						say_error ("%s: data crc32 mismatch 0x%08"PRIx32" (head crc32 0x%08"PRIx32" row:[%.*s]",
-								   __func__, data_crc, head_crc, tbuf_len (&b), (const char*)b.ptr);
+						say_error ("%s: data crc32 mismatch: got (0x%08"PRIx32"), calc (0x%08"PRIx32"), row:[%.*s]",
+								   __func__, _row_v14 (&m_rbuf)->data_crc, data_crc, tbuf_len (&b), (const char*)b.ptr);
 
 						iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "data crc32c mismatch");
 					}
