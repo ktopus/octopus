@@ -7229,6 +7229,8 @@ info:(struct tbuf*)_out ind:(u8)_ind
 		if (!cfg.ignore_run_crc)
 			tbuf_printf (_out, "%srun_crc: {status: '%s', lag: %0.3f}"CRLF, ind,
 						 run_crc_status (&m_run_crc_log), run_crc_lag (&m_run_crc_log));
+		else
+			tbuf_printf (_out, "%srun_crc: {status: 'ignored', lag: 0.000}"CRLF, ind);
 	}
 
 	//
