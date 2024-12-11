@@ -1716,11 +1716,11 @@ rwcond_wait (struct rwlock* _lock)
 	// Здесь нас может прервать только rwbroadcast. Всё остальное считаем
 	// ошибкой программиста
 	//
-	fiber_flags_add (fiber, FIBER_FLAGS_WAIT_RWLOCK);
+	fiber_flags_add (fiber, FIBER_FLAGS_WAIT_RWLOCK|FIBER_FLAGS_NOCANCEL);
 	void* w = yield ();
 	assert (w == g_rwlock_msg);
 	assert (!fiber->wake_link.tqe_prev);
-	fiber_flags_remove (fiber, FIBER_FLAGS_WAIT_RWLOCK);
+	fiber_flags_remove (fiber, FIBER_FLAGS_WAIT_RWLOCK|FIBER_FLAGS_NOCANCEL);
 }
 
 /**
