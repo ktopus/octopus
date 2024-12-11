@@ -225,40 +225,28 @@ recover_row:(const struct row_v14*)_row source:(id<WLogReaderState>)_source;
 		if ((row->tag == (shard_create|TAG_TYPE_SNAP)) || (row->tag == (shard_create|TAG_TYPE_XLOG)))
 		{
 			//
-			// Шарда здесь быть не может или он должен находиться в неопределённом
-			// состоянии
-			//
-			if (shard && ([shard scn] > 0))
-			{
-				if (row->tag == (shard_create|TAG_TYPE_SNAP))
-					panic ("%s: snap:%"PRIu64" row:%"PRIu64" SHARD_CREATE but shard:%"PRIu16
-						   " allready exists with scn:%"PRIu64, __func__, row->lsn, row->ssn,
-						   row->shard_id, [shard scn]);
-
-				panic ("%s: row:%"PRIu64" SHARD_CREATE but shard:%"PRIu16" allready exists "
-					   "with scn:%"PRIu64, __func__, row->lsn, row->shard_id, [shard scn]);
-			}
-
-			//
-			// Проверяем конфигурацию шарда из записи
-			//
-			struct ShardOp* sop = sop_validate (row->len, row->data);
-			if (!sop || (sop->peers_crc != 0))
-			{
-				if (row->tag == (shard_create|TAG_TYPE_SNAP))
-					panic ("%s: snap:%"PRIu64" row:%"PRIu64" SHARD_CREATE has invalid sop:[%s]",
-						   __func__, row->lsn, row->ssn, buf_to_hex (row->len, row->data, NULL));
-
-				panic ("%s: row:%"PRIu64" SHARD_CREATE has invalid sop:[%s]", __func__,
-					   row->lsn, buf_to_hex (row->len, row->data, NULL));
-			}
-
-			//
-			// Создаём заготовку шарда с заданным идентификатором. Она будет
-			// настроена при обработке записи shard_create
+			// Возможно это повторная загрузка, так что шард сам должен понять,
+			// что ему делать с этой записью. А вот если шарда нет, что нужно
+			// создать для него заготовку
 			//
 			if (!shard)
+			{
+				//
+				// Проверяем конфигурацию шарда из записи
+				//
+				struct ShardOp* sop = sop_validate (row->len, row->data);
+				if (!sop || (sop->peers_crc != 0))
+				{
+					if (row->tag == (shard_create|TAG_TYPE_SNAP))
+						panic ("%s: snap:%"PRIu64" row:%"PRIu64" SHARD_CREATE has invalid sop:[%s]",
+							   __func__, row->lsn, row->ssn, buf_to_hex (row->len, row->data, NULL));
+
+					panic ("%s: row:%"PRIu64" SHARD_CREATE has invalid sop:[%s]", __func__,
+						   row->lsn, buf_to_hex (row->len, row->data, NULL));
+				}
+
 				shard = rcvr_shard_create_stub (row->shard_id, sop->type);
+			}
 		}
 
 		//

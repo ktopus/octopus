@@ -1044,6 +1044,8 @@ rcvr_info_brief (struct tbuf* _out)
 	tbuf_printf (_out, "%smode: '%s'"               CRLF, ind, rcvr_mode_a (rcvr_mode ()));
 	tbuf_printf (_out, "%slsn: %"PRIu64             CRLF, ind, (rcvr_wstate () ? rcvr_wstate ()->lsn : 0));
 	tbuf_printf (_out, "%ssnapshot: %"PRIu64        CRLF, ind, g_snapshot_lsn);
+	tbuf_printf (_out, "%snop_hb_delay: %0.3f"      CRLF, ind, cfg.nop_hb_delay);
+	tbuf_printf (_out, "%snop_hb_treshold: %0.3f"   CRLF, ind, cfg.nop_hb_treshold);
 }
 
 /**

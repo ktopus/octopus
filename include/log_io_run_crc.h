@@ -11,6 +11,7 @@
 
 #include <config.h>
 
+#include <util.h>
 #include <octopus_ev.h>
 
 /**
@@ -76,7 +77,7 @@ void run_crc_record (struct run_crc_log* _run_crc_log, struct run_crc_entry* _en
 /**
  * @brief Выполнить проверку заданной контрольной суммы
  */
-bool run_crc_verify (struct run_crc_log* _run_crc_log, u64 _ssn, u32 _run_crc, u32 _run_crc_mod);
+bool run_crc_verify (struct run_crc_log* _run_crc_log, u16 _sid, u64 _ssn, u32 _run_crc, u32 _run_crc_mod);
 
 /**
  * @brief Выполнить проверку контрольной суммы, сохранённой в журнале по
@@ -85,7 +86,7 @@ bool run_crc_verify (struct run_crc_log* _run_crc_log, u64 _ssn, u32 _run_crc, u
  * @param[inout] _run_crc история расчёта/сверки контрольных сумм
  * @param[in] _buf запись о контрольной сумме из журнала
  */
-void run_crc_verify_by_data (struct run_crc_log* _run_crc_log, u32 _len, const void* _data);
+void run_crc_verify_by_data (struct run_crc_log* _run_crc_log, u16 _sid, u32 _len, const void* _data);
 
 /**
  * @brief Время, прошедшее с момента последней сверки накопленной контрольной

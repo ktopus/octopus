@@ -2529,23 +2529,10 @@ raft_as_follower (Raft* _self, u64 _term, int _restart)
 		}
 
 		//
-		// Останавливаем нить слежения за лидером если это явно задано или
-		// шард находится в режиме POR (можно ли остановить нить в случае
-		// принудительного запуска режима перевыборов проверяется в функции
-		// raft_watch_stop)
+		// Если нить слежения за лидером ещё не запущена, то запускаем её
 		//
-		if (((_restart&RAFT_RESTART_WATCH) == 0) || (_self->m_mode != SHARD_MODE_RAFT))
-			raft_watch_stop (_self);
-
-		//
-		// Запускаем нить слежения за лидером, если это задано и шард
-		// находится в режиме RAFT
-		//
-		if (((_restart&RAFT_RESTART_WATCH) != 0) && (_self->m_mode == SHARD_MODE_RAFT))
-		{
-			if (!_self->m_watch)
-				fiber_create ("raft/watch", raft_watch, _self);
-		}
+		if (!_self->m_watch)
+			fiber_create ("raft/watch", raft_watch, _self);
 
 		//
 		// Переустанавливаем соединения с фолловерами в соответствии с новой
@@ -3249,7 +3236,7 @@ raft_apply (Raft* _self, u8 _flags, u64 _ssn, u16 _tag, u32 _len, const void* _d
 					// шарда, а с суммой последней подтверждённой записи на момент
 					// создания записи о конфигурации
 					//
-					run_crc_verify (&_self->m_run_crc_log, sop->scn, sop->run_crc, 0);
+					run_crc_verify (&_self->m_run_crc_log, _self->m_id, sop->scn, sop->run_crc, 0);
 
 					//
 					// При обнаружении несовпадения накопленных контрольных сумм
@@ -3546,7 +3533,7 @@ raft_apply (Raft* _self, u8 _flags, u64 _ssn, u16 _tag, u32 _len, const void* _d
 					//
 					// Сверяем контрольную сумму по данным, сохранённым в записи
 					//
-					run_crc_verify_by_data (&_self->m_run_crc_log, _len, _data);
+					run_crc_verify_by_data (&_self->m_run_crc_log, _self->m_id, _len, _data);
 					//
 					// При обнаружении несовпадения накопленных контрольных сумм
 					// устанавливаем соответствующее состояние шарда (делаем это
@@ -4772,8 +4759,8 @@ raft_check_log (Raft* _self)
  * @brief Отдельная нить, реализующая наблюдение за активностью лидера и
  *        организующая перевыборы в случае её длительного отсутствия
  *
- * Данная нить может работать и в режиме POR, если запрошена принудительная
- * смена лидера на данный инстанс.
+ * Данная нить работает и в режиме POR но без автоматических перевыборов и с
+ * выводом предупреждений в случае длительного отсутствия данных от лидера.
  */
 static void
 raft_watch (va_list _ap)
@@ -4785,10 +4772,6 @@ raft_watch (va_list _ap)
 
 	assert (self);
 	assert (self->m_role == SHARD_ROLE_FOLLOWER);
-	//
-	// Параллельный запуск нескольких нитей слежения за лидером запрещён, чтобы
-	// не возникало гонок
-	//
 	assert (!self->m_watch);
 
 	//
@@ -4815,6 +4798,11 @@ raft_watch (va_list _ap)
 	// задано явно
 	//
 	raft_deadline_update (self);
+
+	//
+	// Запрос принудительного голосования в следующем цикле
+	//
+	bool force = false;
 
 	//
 	// Данная нить будет работать пока не будет явно завершена
@@ -4859,7 +4847,8 @@ raft_watch (va_list _ap)
 			//
 			// Пауза прервана передачей нового времени ожидания. Если итоговое
 			// время сократит время ожидания то устанавливаем новое время и в
-			// любом случае возвращаемся к ожиданию
+			// любом случае возвращаемся к ожиданию с установкой признака
+			// принудительного голосования в следующем цикле
 			//
 			if (r > 0)
 			{
@@ -4870,35 +4859,43 @@ raft_watch (va_list _ap)
 				deadline += ev_now ();
 				if (deadline < self->m_deadline)
 					self->m_deadline = deadline;
+
+				force = true;
 				continue;
 			}
 
 			//
-			// Если нить была прервана или по завершении заданного периода
+			// Если ожидание было прервано или по завершении заданного периода
 			// времени лидер подтвердил свои полномочия, то снова уходим на
-			// проверку завершения работы нити или ожидание (для режима POR
-			// завершаем работу нити)
+			// проверку завершения работы нити или ожидание
 			//
 			if ((r < 0) || (ev_now () < self->m_deadline))
-			{
-				if (self->m_mode != SHARD_MODE_RAFT)
-				{
-					say_debug ("%s: shard:%"PRIu16" done with r:%d, ev_now:%0.3f"
-							   " deadline:%0.3f", __func__, self->m_id, r,
-							   ev_now (), self->m_deadline);
-					break;
-				}
-
 				continue;
-			}
 
 			//
 			// Иначе ожидание завершилось и лидер за это время не прислал
-			// подтверждения. Переходим к перевыборам
+			// подтверждения. При этом принудительного голосования не было
+			// запрошено. Выводим предупреждение и ждём дальше
+			//
+			if ((self->m_mode == SHARD_MODE_POR) && !force)
+			{
+				say_warn ("%s: shard:%"PRIu16" leader is not alive", __func__,
+						  self->m_id);
+				raft_deadline_update (self);
+				continue;
+			}
+
+			//
+			// Переходим к перевыборам
 			//
 			say_debug ("%s: shard:%"PRIu16" deadline(%0.3f) < ev_now(%0.3f)",
 					   __func__, self->m_id, self->m_deadline, ev_now ());
 		}
+
+		//
+		// Сбрасываем флаг принудительного голосования
+		//
+		force = false;
 
 		//
 		// Из-за того, что выполняется синхронизация лога и запись конфигурации,
@@ -6694,14 +6691,9 @@ recover_row:(const struct row_v14*)_row source:(id<WLogReaderState>)_source
 	@finally
 	{
 		//
-		// Обновляем время получения данных от лидера в режиме RAFT, если не
-		// задано принудительные перевыборы. Нужно когда фолловер догоняет
-		// лидера в режиме RAFT для того, чтобы фолловер не перешёл к
-		// перевыборам, так как обновление времени через APPEND-запрос в
-		// этом случае не работает
+		// Обновляем время получения данных от лидера
 		//
-		if (m_watch && ((fiber_flags (m_watch)&FIBER_FLAGS_NOCANCEL) == 0))
-			raft_deadline_update (self);
+		raft_deadline_update (self);
 
 		[self release];
 		[_source release];
@@ -7092,24 +7084,12 @@ force_leader:(ev_tstamp)_delay
 {
 	assert (raft_is_inited (self));
 	assert (m_role == SHARD_ROLE_FOLLOWER);
-
-	//
-	// Принудительно запускаем нить слежения за лидером, если она не
-	// запущена
-	//
-	// При этом при запуске данной нити в режиме POR в голосовании будут
-	// принимать все инстансы шарда по алгоритму RAFT. Таким образом мы
-	// страхуемся от запуска данной процедуры параллельно на нескольких
-	// инстансах шарда
-	//
-	if (!m_watch)
-		fiber_create ("raft/watch", raft_watch, self);
+	assert (m_watch);
 
 	//
 	// Если нить находится в ожидании завершения какой-либо операции, то
 	// ничего делать не надо, процесс перевыборов уже и так запущен
 	//
-	assert (m_watch);
 	if ((fiber_flags (m_watch)&FIBER_FLAGS_WAIT_TIMEOUT) && !(fiber_flags (m_watch)&FIBER_FLAGS_VALUE))
 	{
 		//
@@ -7200,19 +7180,22 @@ info:(struct tbuf*)_out ind:(u8)_ind
 	// Здесь lag выдаётся в секундах, так сложилось исторически
 	//
 	if (m_applied)
-		tbuf_printf (_out, "%sapplied: {ssn: %"PRIu64", tag_code: 0x%"PRIx16", tag: '%s', tm: %0.3f, lag: %0.3f}"CRLF,
-					 ind, m_applied->ssn, m_applied->tag, xlog_tag_to_a (m_applied->tag, NULL), m_applied->tm,
-					 m_applied_tm - m_applied->tm);
+		tbuf_printf (_out, "%sapplied: {ssn: %"PRIu64", tag_code: 0x%"PRIx16", "
+						   "tag: '%s', at: %0.3f, tm: %0.3f, lag: %0.3f}"CRLF,
+					 ind, m_applied->ssn, m_applied->tag, xlog_tag_to_a (m_applied->tag, NULL),
+					 m_applied_tm, m_applied->tm, m_applied_tm - m_applied->tm);
 	if (m_committed)
-		tbuf_printf (_out, "%scommitted: {ssn: %"PRIu64", tag_code: 0x%"PRIx16", tag: '%s', tm: %0.3f, lag: %0.3f}"CRLF,
-					 ind, m_committed->ssn, m_committed->tag, xlog_tag_to_a (m_committed->tag, NULL), m_committed->tm,
-					 m_committed_tm - m_committed->tm);
+		tbuf_printf (_out, "%scommitted: {ssn: %"PRIu64", tag_code: 0x%"PRIx16", "
+						   "tag: '%s', at: %0.3f, tm: %0.3f, lag: %0.3f}"CRLF,
+					 ind, m_committed->ssn, m_committed->tag, xlog_tag_to_a (m_committed->tag, NULL),
+					 m_committed_tm, m_committed->tm, m_committed_tm - m_committed->tm);
 	if (!TAILQ_EMPTY (&m_log))
-		tbuf_printf (_out, "%slast: {ssn: %"PRIu64", tag_code: 0x%"PRIx16", tag: '%s', tm: %0.3f, lag: %0.3f}"CRLF,
+		tbuf_printf (_out, "%slast: {ssn: %"PRIu64", tag_code: 0x%"PRIx16", "
+						   "tag: '%s', at: %0.3f, tm: %0.3f, lag: %0.3f}"CRLF,
 					 ind, TAILQ_LAST (&m_log, log_tailq)->ssn,
 					 TAILQ_LAST (&m_log, log_tailq)->tag,
 					 xlog_tag_to_a (TAILQ_LAST (&m_log, log_tailq)->tag, NULL),
-					 TAILQ_LAST (&m_log, log_tailq)->tm,
+					 m_last_tm, TAILQ_LAST (&m_log, log_tailq)->tm,
 					 m_last_tm - TAILQ_LAST (&m_log, log_tailq)->tm);
 
 	//

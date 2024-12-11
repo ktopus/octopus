@@ -11,9 +11,9 @@
 #include <stddef.h>
 #include <third_party/crc32.h>
 
-#include <util.h>
 #include <pickle.h>
 #include <say.h>
+#include <log_io_xlog.h>
 
 #include "log_io_run_crc.h"
 
@@ -40,9 +40,10 @@ run_crc_record (struct run_crc_log *_run_crc_log, struct run_crc_entry* _entry)
 }
 
 bool
-run_crc_verify (struct run_crc_log* _run_crc_log, u64 _ssn, u32 _run_crc, u32 _run_crc_mod _unused_)
+run_crc_verify (struct run_crc_log* _run_crc_log, u16 _sid, u64 _ssn, u32 _run_crc, u32 _run_crc_mod _unused_)
 {
 	assert (_run_crc_log);
+	assert (_sid < MAX_SHARDS);
 	assert (_ssn > 0);
 
 	//
@@ -65,7 +66,8 @@ run_crc_verify (struct run_crc_log* _run_crc_log, u64 _ssn, u32 _run_crc, u32 _r
 	//
 	if (!h)
 	{
-		say_debug ("%s: crc history too short for ssn:%"PRIu64, __func__, _ssn);
+		say_debug ("%s: shard:%"PRIu16" crc history too short for ssn:%"PRIu64,
+				   __func__, _sid, _ssn);
 		return true;
 	}
 
@@ -83,24 +85,28 @@ run_crc_verify (struct run_crc_log* _run_crc_log, u64 _ssn, u32 _run_crc, u32 _r
 	// Сообщаем результат сверки в лог
 	//
 	if (h->value != _run_crc)
-		say_error ("%s: run_crc[%"PRIu64"] saved:0x%08x computed:0x%08x", __func__, _ssn, h->value, _run_crc);
+		say_error ("%s: shard:%"PRIu16" run_crc[%"PRIu64"] saved:0x%08x computed:0x%08x",
+				   __func__, _sid, _ssn, h->value, _run_crc);
 	else
-		say_info ("%s: run_crc[%"PRIu64"] = 0x%08x is ok", __func__, h->ssn, h->value);
+		say_info ("%s: shard:%"PRIu16" run_crc[%"PRIu64"] = 0x%08x is ok",
+				  __func__, _sid, h->ssn, h->value);
 
 	return (h->value == _run_crc);
 }
 
 void
-run_crc_verify_by_data (struct run_crc_log* _run_crc_log, u32 _len, const void* _data)
+run_crc_verify_by_data (struct run_crc_log* _run_crc_log, u16 _sid, u32 _len, const void* _data)
 {
 	assert (_run_crc_log);
+	assert (_sid < MAX_SHARDS);
 
 	//
 	// Проверяем корректность записи контрольной суммы
 	//
 	if (_len != (sizeof (u64) + 2*sizeof (u32)))
 	{
-		say_error ("got wrong crc with size %d instead %d", _len, (int)(sizeof (u64) + 2*sizeof (u32)));
+		say_error ("%s: shard:%"PRIu16" got wrong crc with size %d instead %d",
+				   __func__, _sid, _len, (int)(sizeof (u64) + 2*sizeof (u32)));
 		return;
 	}
 
@@ -126,7 +132,7 @@ run_crc_verify_by_data (struct run_crc_log* _run_crc_log, u32 _len, const void* 
 	//
 	// Выполняем сверку
 	//
-	run_crc_verify (_run_crc_log, ssn, run_crc, run_crc_mod);
+	run_crc_verify (_run_crc_log, _sid, ssn, run_crc, run_crc_mod);
 }
 
 ev_tstamp
