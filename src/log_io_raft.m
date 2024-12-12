@@ -1238,27 +1238,6 @@ raft_getSelf (struct iproto* _msg)
  * @brief Перезапустить все соединения с другими инстансами
  */
 #define RAFT_RESTART_CONNECTIONS  (1 << 0)
-/**
- * @brief Перезапустить нить слежения за активностью лидера
- */
-#define RAFT_RESTART_WATCH (1 << 1)
-/**
- * @brief Принудительный перезапуск нити слежения за активностью лидера
- *
- * Если этот флаг не установлен, то нить будет перезапущена только если
- * до этого она не работала. То есть, например, отмены принудительных
- * перевыборов не произойдёт. Это важно при докачке данных с предыдущего
- * лидера, когда приходит признак конца журнала и снова вызывается
- * set_as_follower. Если же этот флаг установлен, то произойдёт остановка
- * и повторный запуск нити наблюдения за лидером с отменой принудительного
- * голосования. Это важно в случае если был запрос на принудительное голосование,
- * но в этот момент пришёл запрос от лидера в новом выборном сроке (vote или
- * append). В этом случае принудительное голосование на данном инстансе нужно
- * отменить.
- *
- * На перезапуск соединений данный флаг не влияет.
- */
-#define RAFT_RESTART_FORCE (1 << 16)
 
 /**
  * @brief Полная остановка всех соединений и нитей
@@ -1267,7 +1246,7 @@ raft_getSelf (struct iproto* _msg)
 /**
  * @brief Полный перезапуск всех соединений и нитей
  */
-#define RAFT_RESTART_ALL (RAFT_RESTART_CONNECTIONS|RAFT_RESTART_WATCH)
+#define RAFT_RESTART_ALL (RAFT_RESTART_CONNECTIONS)
 /** @}*/
 
 @implementation Raft
@@ -2455,7 +2434,15 @@ raft_as_follower (Raft* _self, u64 _term, int _restart)
 		// Переходим в новый выборный срок
 		//
 		if (_self->m_term < _term)
+		{
 			raft_set_term (_self, _term);
+
+			//
+			// При переходе в новый выборный срок перезапускаем нить наблюдения
+			// за лидером
+			//
+			raft_watch_stop (_self);
+		}
 
 		//
 		// Если инстанс теряет роль лидера, то рассылаем уведомление об этом.
@@ -2490,9 +2477,7 @@ raft_as_follower (Raft* _self, u64 _term, int _restart)
 		// никогда не грузим данные сами с себя ну и конечно не грузим, если
 		// это явно задано
 		//
-		if (((_restart&RAFT_RESTART_CONNECTIONS) == 0) ||
-			(_self->m_role != SHARD_ROLE_FOLLOWER) ||
-			(_self->m_peers[0] == cfg_hostname_id ()))
+		if (((_restart&RAFT_RESTART_CONNECTIONS) == 0) || (_self->m_role != SHARD_ROLE_FOLLOWER) || (_self->m_peers[0] == cfg_hostname_id ()))
 		{
 			if (_self->m_load_from != 0)
 			{
@@ -2506,9 +2491,7 @@ raft_as_follower (Raft* _self, u64 _term, int _restart)
 		// Если задан перезапуск соединений и данный инстанс является фолловером
 		// шарда и не прописан как лидер конфигурации
 		//
-		if (((_restart&RAFT_RESTART_CONNECTIONS) != 0) &&
-			(_self->m_role == SHARD_ROLE_FOLLOWER) &&
-			(_self->m_peers[0] != cfg_hostname_id ()))
+		if (((_restart&RAFT_RESTART_CONNECTIONS) != 0) && (_self->m_role == SHARD_ROLE_FOLLOWER) && (_self->m_peers[0] != cfg_hostname_id ()))
 		{
 			//
 			// Если загрузка не выполняется или выполняется, но не с того инстанса
@@ -2519,8 +2502,7 @@ raft_as_follower (Raft* _self, u64 _term, int _restart)
 			// всех шардов, однако m_load_from сброшен не будет, поэтому нужно
 			// проверить, что загрузка идёт с нужного инстанса
 			//
-			if ((_self->m_mode == SHARD_MODE_POR) && ((_self->m_load_from == 0) ||
-													  (_self->m_load_from != rpool_load_from (_self->m_id))))
+			if ((_self->m_mode == SHARD_MODE_POR) && ((_self->m_load_from == 0) || (_self->m_load_from != rpool_load_from (_self->m_id))))
 			{
 				raft_load_start (_self, _self->m_peers[0]);
 				say_info ("%s: start loading from: %s", __func__,
@@ -2546,25 +2528,15 @@ raft_as_follower (Raft* _self, u64 _term, int _restart)
 		}
 
 		//
-		// Если пришел запрос на принудительный перезапуск нити наблюдения
-		// (например сменился выборный срок и нужно начать все сначала сбросив
-		// в том числе и запрос на принудительные перевыборы), то останавливаем
-		// её
+		// Останавливаем соединения с фолловерами при необходимости
 		//
-		if ((_restart&RAFT_RESTART_WATCH) && (_restart&RAFT_RESTART_FORCE))
-			raft_watch_stop (_self);
+		raft_reconnect (_self, _restart&RAFT_RESTART_CONNECTIONS);
 
 		//
 		// Если нить слежения за лидером ещё не запущена, то запускаем её
 		//
 		if (!_self->m_watch)
 			fiber_create ("raft/watch", raft_watch, _self);
-
-		//
-		// Переустанавливаем соединения с фолловерами в соответствии с новой
-		// конфигурацией
-		//
-		raft_reconnect (_self, _restart&RAFT_RESTART_CONNECTIONS);
 
 		//
 		// Сообщаем в лог о том, что мы являемся фолловером
@@ -4816,7 +4788,7 @@ raft_watch (va_list _ap)
 	// Запоминаем, что наблюдение за лидером запущено
 	//
 	self->m_watch = fiber;
-	say_debug ("%s: shard:%"PRIu16" started", __func__, self->m_id);
+	say_info ("%s: shard:%"PRIu16" started", __func__, self->m_id);
 
 	//
 	// ... пересчитываем время, в течении которого лидер должен подтвердить
@@ -4919,7 +4891,7 @@ raft_watch (va_list _ap)
 				//
 				if (self->m_mode == SHARD_MODE_POR)
 				{
-					say_warn ("%s: shard:%"PRIu16" leader is not alive", __func__,
+					say_warn ("%s: shard:%"PRIu16" leader seems to not alive, waiting ...", __func__,
 							  self->m_id);
 					raft_deadline_update (self);
 					continue;
@@ -4929,8 +4901,11 @@ raft_watch (va_list _ap)
 			//
 			// Переходим к перевыборам
 			//
-			say_debug ("%s: shard:%"PRIu16" deadline(%0.3f) < ev_now(%0.3f)",
-					   __func__, self->m_id, self->m_deadline, ev_now ());
+			if (!force)
+				say_warn ("%s: shard:%"PRIu16" leader seems to not alive, auto reelection ...",
+						   __func__, self->m_id);
+			else
+				say_info ("%s: shard:%"PRIu16" force reelection ...", __func__, self->m_id);
 		}
 
 		//
@@ -5426,10 +5401,8 @@ raft_watch (va_list _ap)
 
 		//
 		// Больше ничего делать не надо. При переключении в режим лидера будет
-		// принудительно разослано UDP-сообщения об изменении конфигурации
-		//
-		// В режиме RAFT это ни на что не повлияет, а в режиме POR заставит
-		// инстансы переключиться на новый лидер
+		// принудительно разослано UDP-сообщения об изменении конфигурации, а
+		// данная нить будет остановлена
 		//
 		wunlock (rcvr_lock (self->m_id));
 	}
@@ -5438,7 +5411,7 @@ raft_watch (va_list _ap)
 	// Отмечаем завершение процедуры. Чистка памяти будет выполнена автоматически
 	// при выходе из неё
 	//
-	say_debug ("%s: shard:%"PRIu16" done", __func__, self->m_id);
+	say_info ("%s: shard:%"PRIu16" done", __func__, self->m_id);
 	if (self->m_watch == fiber)
 		self->m_watch = nil;
 
@@ -5642,7 +5615,7 @@ raft_vote_cb (struct netmsg_head* _wbuf, struct iproto* _msg)
 		// то никакие соединения кроме слежения за лидером здесь не запускаем
 		//
 		if (self->m_term < msg->header.term)
-			raft_as_follower (self, msg->header.term, RAFT_RESTART_WATCH|RAFT_RESTART_FORCE);
+			raft_as_follower (self, msg->header.term, RAFT_RESTART_NOTHING);
 
 		//
 		// Если мы уже проголосовали то наш голос не меняется
@@ -5819,7 +5792,7 @@ raft_append_cb (struct netmsg_head* _wbuf, struct iproto* _msg)
 		// данные
 		//
 		if (self->m_term < msg->header.term)
-			raft_as_follower (self, msg->header.term, RAFT_RESTART_ALL|RAFT_RESTART_FORCE);
+			raft_as_follower (self, msg->header.term, RAFT_RESTART_ALL);
 
 		//
 		// Добавляем запись в лог, с установкой флага автоматического применения
@@ -7056,9 +7029,7 @@ submit:(u16)_tag len:(u32)_len data:(const void*)_data
 		// Контрольная сумма сбрасывается не чаще заданного в конфигурации
 		// периода времени и заданного количества записей
 		//
-		if (!m_run_crc_submit &&
-				(++m_run_crc_submit_count >= cfg.run_crc_count) &&
-				(cfg.run_crc_delay <= (ev_now () - m_run_crc_submit_ts)))
+		if (!m_run_crc_submit && (++m_run_crc_submit_count >= cfg.run_crc_count) && (cfg.run_crc_delay < (ev_now () - m_run_crc_submit_ts)))
 			fiber_create ("raft/run_crc_submit", raft_run_crc_submit, self, ssn, m_run_crc, (u32)0);
 	}
 
