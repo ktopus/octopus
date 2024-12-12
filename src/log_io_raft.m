@@ -4757,8 +4757,9 @@ raft_check_log (Raft* _self)
  * @brief Отдельная нить, реализующая наблюдение за активностью лидера и
  *        организующая перевыборы в случае её длительного отсутствия
  *
- * Данная нить работает и в режиме POR но без автоматических перевыборов и с
- * выводом предупреждений в случае длительного отсутствия данных от лидера.
+ * Данная нить работает и в режиме HOT STANDBY и в режиме POR но без
+ * автоматических перевыборов и с выводом предупреждений в случае длительного
+ * отсутствия данных от лидера. Для режима HOT STANDBY это тоже актуально.
  */
 static void
 raft_watch (va_list _ap)
@@ -4822,9 +4823,9 @@ raft_watch (va_list _ap)
 
 		//
 		// Проверяем, что ещё не закончилось время ожидания лидера или
-		// мы находимся в режиме POR
+		// мы находимся в режимах HOT STANDBY или POR
 		//
-		if ((ev_now () < self->m_deadline) || (self->m_mode == SHARD_MODE_POR))
+		if ((ev_now () < self->m_deadline) || (rcvr_mode () != RCVR_MODE_NORMAL) || (self->m_mode == SHARD_MODE_POR))
 		{
 			//
 			// Ждём пока не истечёт время подтверждения полномочий лидера или
@@ -4840,7 +4841,9 @@ raft_watch (va_list _ap)
 			// просто его поддержат (или не поддержат, но будут принуждены к смене
 			// лидера если данный инстанс поддержит большинство инстансов)
 			//
-			int r = fiber_sleep (self->m_deadline - ev_now ());
+			int r = 0;
+			if (ev_now () < self->m_deadline)
+				r = fiber_sleep (self->m_deadline - ev_now ());
 
 			//
 			// Пауза прервана передачей нового времени ожидания, что означает
@@ -4848,7 +4851,9 @@ raft_watch (va_list _ap)
 			//
 			if (r > 0)
 			{
+				assert (rcvr_mode () == RCVR_MODE_NORMAL);
 				assert (r == RAFT_FLAGS_ADD_DEADLINE);
+
 				ev_tstamp deadline = *(ev_tstamp*)fiber_getv ();
 				if (deadline < BACKEND_MINTIME)
 					deadline = BACKEND_MINTIME;
@@ -4885,11 +4890,11 @@ raft_watch (va_list _ap)
 
 				//
 				// Иначе ожидание завершилось и лидер за это время не прислал
-				// подтверждения. Для режима POR выводим предупреждение, двигаем
-				// время ожидания дальше и ждём опять и так пока либо лидер не
-				// очнётся, либо пока не запустят принудительные перевыборы
+				// подтверждения. Для HOT STANDBY и POR режимов выводим предупреждение,
+				// двигаем время ожидания дальше и ждём опять и так пока либо лидер
+				// не очнётся, либо пока не запустят принудительные перевыборы
 				//
-				if (self->m_mode == SHARD_MODE_POR)
+				if ((rcvr_mode () != RCVR_MODE_NORMAL) || (self->m_mode == SHARD_MODE_POR))
 				{
 					say_warn ("%s: shard:%"PRIu16" leader seems to not alive, waiting ...", __func__,
 							  self->m_id);
@@ -6689,7 +6694,8 @@ recover_row:(const struct row_v14*)_row source:(id<WLogReaderState>)_source
 	@finally
 	{
 		//
-		// Обновляем время получения данных от лидера
+		// Обновляем время получения данных от лидера в любом случае. Каков бы
+		// не был результат а данные лидер прислал, значит живой
 		//
 		raft_deadline_update (self);
 
@@ -7082,22 +7088,32 @@ force_leader:(ev_tstamp)_delay
 	assert (m_role == SHARD_ROLE_FOLLOWER);
 	assert (m_watch);
 
-	//
-	// Отправляем нити сообщение о перевыборах только если она находится в
-	// режиме ожидания истечения таймаута и ей ещ ущё не было отправлено
-	// сообщение
-	//
-	if ((fiber_flags (m_watch)&FIBER_FLAGS_WAIT_TIMEOUT) && !(fiber_flags (m_watch)&FIBER_FLAGS_VALUE))
+	if (rcvr_mode () != RCVR_MODE_NORMAL)
 	{
-		//
-		// Копируем переданный параметр в пул памяти нити слежения за лидером
-		// и отправляем этот параметр ей, чтобы она перезапустилась с заданным
-		// таймаутом
-		//
-		ev_tstamp* d = palloc (m_watch->pool, sizeof (_delay));
-		*d = _delay;
-		fiber_setv (m_watch, d, RAFT_FLAGS_ADD_DEADLINE);
+		say_info ("%s: force leader ignored due NOT STANDBY mode", __func__);
+		return;
 	}
+	if (!(fiber_flags (m_watch)&FIBER_FLAGS_WAIT_TIMEOUT))
+	{
+		say_info ("%s: force leader ignored due watch fiber in not waiting state",
+				  __func__);
+		return;
+	}
+	if (fiber_flags (m_watch)&FIBER_FLAGS_VALUE)
+	{
+		say_info ("%s: force leader ignored due watch fiber allready triggered",
+				  __func__);
+		return;
+	}
+
+	//
+	// Копируем переданный параметр в пул памяти нити слежения за лидером
+	// и отправляем этот параметр ей, чтобы она перезапустилась с заданным
+	// таймаутом
+	//
+	ev_tstamp* d = palloc (m_watch->pool, sizeof (_delay));
+	*d = _delay;
+	fiber_setv (m_watch, d, RAFT_FLAGS_ADD_DEADLINE);
 }
 
 -(u64)
