@@ -205,7 +205,6 @@ void
 fiber_cancel (struct Fiber* _f)
 {
 	assert (_f && !fiber_is_cancelled (_f));
-	assert ((fiber_flags (_f)&FIBER_FLAGS_NOCANCEL) == 0);
 	assert (_f != sched);
 
 	//
@@ -1716,11 +1715,11 @@ rwcond_wait (struct rwlock* _lock)
 	// Здесь нас может прервать только rwbroadcast. Всё остальное считаем
 	// ошибкой программиста
 	//
-	fiber_flags_add (fiber, FIBER_FLAGS_WAIT_RWLOCK|FIBER_FLAGS_NOCANCEL);
+	fiber_flags_add (fiber, FIBER_FLAGS_WAIT_RWLOCK);
 	void* w = yield ();
 	assert (w == g_rwlock_msg);
 	assert (!fiber->wake_link.tqe_prev);
-	fiber_flags_remove (fiber, FIBER_FLAGS_WAIT_RWLOCK|FIBER_FLAGS_NOCANCEL);
+	fiber_flags_remove (fiber, FIBER_FLAGS_WAIT_RWLOCK);
 }
 
 /**

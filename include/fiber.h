@@ -64,15 +64,6 @@ extern struct Fiber* sched;
 #define FIBER_FLAGS_IS_CANCELLED (1 << 0)
 
 /**
- * @brief Установлено запрещение прерывания нити
- *
- * Данный запрет должен анализироваться теми, кто собирается прерывать
- * нить. На уровне кода управления нитями проверяется, что данный флаг
- * не установлен.
- */
-#define FIBER_FLAGS_NOCANCEL (1 << 1)
-
-/**
  * @brief Если данный флаг установлен, то для нити был передан дополнительный
  *        параметр
  */
@@ -119,7 +110,6 @@ extern struct Fiber* sched;
  */
 #define FIBER_FLAGS_SYSALL \
 	(FIBER_FLAGS_IS_CANCELLED | \
-	 FIBER_FLAGS_NOCANCEL     | \
 	 FIBER_FLAGS_VALUE        | \
 	 FIBER_FLAGS_WAIT_RWLOCK  | \
 	 FIBER_FLAGS_WAIT_IO      | \
