@@ -77,7 +77,7 @@ stack traceback:
 	[C]: in function '_dispatch'
 	mod/box/src-lua/box.lua:120: in function 'add'
 	box_init.lua:4: in function 'proc'
-	mod/box/src-lua/box.lua:596: in function <mod/box/src-lua/box.lua:572>'}
+	mod/box/src-lua/box.lua:651: in function <mod/box/src-lua/box.lua:627>'}
 # p03.lua_ro("user_proc.get_all_tuples", "0", "0", {:shard=>10})
 [["foo1", "bar1"]]
 
@@ -99,7 +99,7 @@ stack traceback:
 	[C]: in function '_dispatch'
 	mod/box/src-lua/box.lua:120: in function 'add'
 	box_init.lua:4: in function 'proc'
-	mod/box/src-lua/box.lua:596: in function <mod/box/src-lua/box.lua:572>'}
+	mod/box/src-lua/box.lua:651: in function <mod/box/src-lua/box.lua:627>'}
 # p01.lua_ro("user_proc.get_all_tuples", "0", "0", {:shard=>10})
 [["foo3", "bar3"], ["foo1", "bar1"]]
 
@@ -142,7 +142,7 @@ List of pids
 
 Errors in octopus.log
 =====================
----/sched mod/box/src-lua/moonbox.m:571 E> box_dispatch_lua: lua script 'user_proc.add' error[1025]:TXN is readonly
+---/sched mod/box/src-lua/moonbox.m:590 [primary] E> box_dispatch_lua: lua script 'user_proc.add' error[1025]:TXN is readonly
 
 !!!!!!!!!!!!!!!!!!!
 ! p02 environment !
@@ -162,5 +162,5 @@ List of pids
 
 Errors in octopus.log
 =====================
----/sched mod/box/src-lua/moonbox.m:571 E> box_dispatch_lua: lua script 'user_proc.add' error[1025]:TXN is readonly
+---/sched mod/box/src-lua/moonbox.m:590 [primary] E> box_dispatch_lua: lua script 'user_proc.add' error[1025]:TXN is readonly
 

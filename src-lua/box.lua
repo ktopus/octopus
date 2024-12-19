@@ -396,20 +396,30 @@ do
     end
 end
 
+--
+-- Получить данные записи из объекта
+--
 function ctuple(obj)
-   assert(obj ~= nil and obj.__tuple ~= nil)
-   return obj.__tuple
-end
-local tuple_mt = {}
-function tuple(...)
-    local farg = lselect(1, ...)
-    if (type(farg) == 'table') then
-        return setmetatable(farg, tuple_mt)
-    else
-        return setmetatable({...}, tuple_mt)
-    end
+	assert(obj ~= nil and obj.__tuple ~= nil)
+	return obj.__tuple
 end
 
+--
+-- Пустая мета-таблица только для обозначения таблицы как записи
+--
+local tuple_mt = {}
+
+--
+-- Обозначить таблицу или заданный набор параметров как записи
+--
+function tuple(...)
+	local farg = lselect(1, ...)
+	if (type(farg) == 'table') then
+		return setmetatable(farg, tuple_mt)
+	else
+		return setmetatable({...}, tuple_mt)
+	end
+end
 
 local wrapped = setmetatable({}, {__mode = "k"})
 function wrap(proc_body)
@@ -437,52 +447,97 @@ local p = packer()
 
 ffi.cdef 'void net_tuple_add(struct netmsg_head *h, struct tnt_object *obj);'
 
+--
+-- Упаковка объекта в буфер для отправки клиенту
+--
+-- Поддерживаются только бинарные строки и записи
+--
 local function append_value(out, v)
-    if type(v) == "string" then
-        out:add_iov_string(v)
-    elseif type(v) == "table" and v.__obj then
-        ffi.C.net_tuple_add(out, v.__obj)
-    elseif type(v) == "table" and getmetatable(v) == tuple_mt then
-        p:string("....----") -- placeholder for bsize, cardinality
-        for i = 1, #v do
-            p:field(v[i])
-        end
-        local u32 = ffi.cast(u32ptr, p.ptr)
-        u32[0] = p:len() - 8 -- bsize adjust
-        u32[1] = #v
-        out:add_iov_dup(p:pack())
-    else
-        error("unexpected type of result: " .. type(v), 2)
-    end
+	--
+	-- Для бинарной строки просто пакуем её в буфер
+	--
+	if type(v) == "string" then
+		out:add_iov_string(v)
+
+	--
+	-- Если это запись с уже имеющейся бинарной версией, то пакуем эту
+	-- версию ничего не перепаковывая
+	--
+	elseif type(v) == "table" and v.__obj then
+		ffi.C.net_tuple_add(out, v.__obj)
+
+	--
+	-- Если бинарной версии нет, но при этом таблица обозначена как
+	-- запись
+	--
+	elseif type(v) == "table" and getmetatable(v) == tuple_mt then
+		--
+		-- Добавляем место под bsize и cardinality
+		--
+		p:string("....----")
+
+		--
+		-- Теперь пакуем в запись все поля таблицы
+		--
+		for i = 1, #v do
+			p:field(v[i])
+		end
+
+		--
+		-- Теперь можно задать поля в начале записи
+		--
+		local u32 = ffi.cast(u32ptr, p.ptr)
+		u32[0] = p:len() - 8 -- bsize = общему размеру записи минус место под
+							 -- bsize и cardinality
+		u32[1] = #v
+		out:add_iov_dup(p:pack())
+	else
+		error("unexpected type of result: " .. type(v), 2)
+	end
 end
 
+--
+-- Упаковка результата в буфер для отправки клиенту
+--
 local function append(result, out)
-    out = netmsg_ptr(out)
-    p:reset()
+	out = netmsg_ptr(out)
+	p:reset()
 
-    if type(result) == "table" then
-        u32buf[0] = #result
-        out:add_iov_dup(u32buf, 4)
+	--
+	-- Если результат представляет собой список, то пакуем вначале количество
+	-- данных в списке, а затем сами данные. Для ускорения работы с наиболее
+	-- часто встречающимися случаями сделаны хуки (для избежания цикла)
+	--
+	if type(result) == "table" then
+		u32buf[0] = #result
+		out:add_iov_dup(u32buf, 4)
 
-        if #result == 1 then
-            append_value(out, result[1])
-        elseif #result == 2 then
-            append_value(out, result[1])
-            append_value(out, result[2])
-        elseif #result == 3 then
-            append_value(out, result[1])
-            append_value(out, result[2])
-            append_value(out, result[3])
-        else
-            for _, v in ipairs(result) do
-                append_value(out, v)
-            end
-        end
-    elseif type(result) == "number" then
-        out:add_iov_string(string.tou32(result))
-    else
-        error("unexpected type of result: " .. type(result), 2)
-    end
+		if #result == 1 then
+			append_value(out, result[1])
+		elseif #result == 2 then
+			append_value(out, result[1])
+			append_value(out, result[2])
+		elseif #result == 3 then
+			append_value(out, result[1])
+			append_value(out, result[2])
+			append_value(out, result[3])
+		else
+			for _, v in ipairs(result) do
+				append_value(out, v)
+			end
+		end
+	--
+	-- Если результат представляет собой число, то пакуем его как 32-битное
+	-- беззнаковое целое
+	--
+	elseif type(result) == "number" then
+		out:add_iov_string(string.tou32(result))
+	--
+	-- Другие варианты результата не поддерживаются
+	--
+	else
+		error("unexpected type of result: " .. type(result), 2)
+	end
 end
 
 --

@@ -163,12 +163,22 @@ box_tuple_visible (struct tnt_object* _obj)
 	if (!fiber->txn)
 		raise_fmt ("%s: data access without transaction are forbidden", __func__);
 
-	switch (((struct box_txn*)fiber->txn)->mode)
+	struct box_txn* txn = fiber->txn;
+	switch (txn->mode)
 	{
 		case RO:
+			//
+			// Здесь никогда не будет просмотрен неподтверждённый объект
+			//
 			return tuple_visible_left (_obj);
 
 		case RW:
+			//
+			// Если просматриваем неподверждённый объект, то увеличиваем
+			// общий счётчик таких объектов для транзакции
+			//
+			if (_obj && (_obj->type == BOX_PHI))
+				++txn->read_uncommitted;
 			return tuple_visible_right (_obj);
 
 		default:
@@ -775,9 +785,15 @@ prepare_tlv (struct box_txn* _txn, const struct tlv* _tlv)
  * а не одну нить.
  */
 static void
-verify_indexes (struct object_space* _osp)
+verify_indexes (u16 _sid, struct object_space* _osp)
 {
-	title ("snap_dump/check indexes");
+	//
+	// Трек операции в заголовке процесса и в логе
+	//
+	title ("dumper of pid %"PRIu32": dumping shard [%"PRIu16"] actions (verify indexes of osp:%d)",
+			getppid (), _sid, _osp->n);
+	say_info ("dumper of pid %"PRIu32": dumping shard [%"PRIu16"] actions (verify indexes of osp:%d)",
+				getppid (), _sid, _osp->n);
 
 	//
 	// Число проверенных объектов
@@ -794,10 +810,11 @@ verify_indexes (struct object_space* _osp)
 	//
 	Index<BasicIndex>* pk = _osp->index[0];
 	[pk iterator_init];
+	u32 pk_size = [pk size];
 	while ((obj = [pk iterator_next]))
 	{
 		//
-		// Проверяем только рекально существующие объекты
+		// Проверяем только реально существующие объекты
 		//
 		obj = tuple_visible_left (obj);
 		if (!obj)
@@ -835,6 +852,19 @@ verify_indexes (struct object_space* _osp)
 				say_error ("index %i of object space %i violation found at "
 						   "position %zi (object found in index)",
 						   index->conf.n, _osp->n, pk_rows);
+		}
+
+		//
+		// Трек операции в заголовке процесса и в логе
+		//
+		if (++pk_rows%100000 == 0)
+		{
+			float pct = 100.0*pk_rows/pk_size;
+
+			title ("dumper of pid %"PRIu32": dumping shard [%"PRIu16"] actions (verify indexes of osp:%d %.1fM/%.2f%%)",
+					getppid (), _sid, _osp->n, pk_rows/1000000.0, pct);
+			say_info ("dumper of pid %"PRIu32": dumping shard [%"PRIu16"] actions (verify indexes of osp:%d %.1fM/%.2f%%)",
+						getppid (), _sid, _osp->n, pk_rows/1000000.0, pct);
 		}
 
 		//
@@ -1373,8 +1403,6 @@ snapshot:(XLog*)_snap ssn:(u64)_ssn
 	assert (_snap);
 	assert (_ssn > 0);
 
-	title ("dumper of pid %"PRIu32": dumping actions", getppid ());
-
 	//
 	// Идентификатор шарда
 	//
@@ -1397,6 +1425,12 @@ snapshot:(XLog*)_snap ssn:(u64)_ssn
 	// операции, чтобы не забивать память постоянными перераспределениями
 	//
 	struct tbuf buf = TBUF (NULL, 0, pool);
+
+	//
+	// Трек операции в заголовке процесса и в логе
+	//
+	title ("dumper of pid %"PRIu32": counting rows", getppid ());
+	say_info ("dumper of pid %"PRIu32": counting rows", getppid ());
 
 	//
 	// Подсчитываем общее количество записей во всех таблицах
@@ -1443,7 +1477,19 @@ snapshot:(XLog*)_snap ssn:(u64)_ssn
 			// индексов не сохранятся и при обратной загрузке они будут
 			// перестроены
 			//
-			verify_indexes (osp);
+			verify_indexes (sid, osp);
+
+			//
+			// Трек операции в заголовке процесса и в логе
+			//
+			{
+				float pct = 100.0*rows/total_rows;
+
+				title ("dumper of pid %"PRIu32": dumping shard [%"PRIu16"] actions (dumping rows %.1fM/%.2f%%)",
+						getppid (), sid, rows/1000000.0, pct);
+				say_info ("dumper of pid %"PRIu32": dumping shard [%"PRIu16"] actions (dumping rows %.1fM/%.2f%%)",
+							getppid (), sid, rows/1000000.0, pct);
+			}
 
 			//
 			// Первичный ключ таблицы, по которому будем выполнять сканирование записей
@@ -1558,17 +1604,24 @@ snapshot:(XLog*)_snap ssn:(u64)_ssn
 				++osp_pk_rows;
 
 				//
-				// Индикация прогресса записи данных
+				// Трек операции в заголовке процесса и в логе
 				//
 				if (++rows%100000 == 0)
 				{
 					float pct = 100.0*rows/total_rows;
 
-					say_info ("shard[%"PRIu16"]: %.1fM/%.2f%% rows written", sid, rows/1000000.0, pct);
-					title ("dumper of pid %"PRIu32": dumping[%"PRIu16"] actions (%.1fM/%.2f%% rows)",
-						   getppid (), sid, rows/1000000.0, pct);
+					title ("dumper of pid %"PRIu32": dumping shard [%"PRIu16"] actions (dumping rows %.1fM/%.2f%%)",
+							getppid (), sid, rows/1000000.0, pct);
+					say_info ("dumper of pid %"PRIu32": dumping shard [%"PRIu16"] actions (dumping rows %.1fM/%.2f%%)",
+								getppid (), sid, rows/1000000.0, pct);
 				}
 			}
+
+			//
+			// Трек операции в заголовке процесса и в логе
+			//
+			title ("dumper of pid %"PRIu32": dumping shard [%"PRIu16"] actions (indexes)", getppid (), sid);
+			say_info ("dumper of pid %"PRIu32": dumping shard [%"PRIu16"] actions (indexes)", getppid (), sid);
 
 			//
 			// Пишем конфигурацию индексов в конце снапшота, чтобы они перегенерировались

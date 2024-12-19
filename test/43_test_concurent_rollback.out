@@ -12,7 +12,7 @@ Failed with: {code: 0x202, message: 'mod/box/src-lua/box/example_proc.lua:675: o
 stack traceback:
 	[C]: in function 'error'
 	mod/box/src-lua/box/example_proc.lua:675: in function 'proc'
-	mod/box/src-lua/box.lua:596: in function <mod/box/src-lua/box.lua:572>'}
+	mod/box/src-lua/box.lua:651: in function <mod/box/src-lua/box.lua:627>'}
 # box.select("\u0000\u0000\u0000\u0000", "2")
 [["2", "sleep"]]
 
@@ -40,5 +40,5 @@ List of pids
 
 Errors in octopus.log
 =====================
----/iproto[primary]/worker mod/box/src-lua/moonbox.m:571 E> box_dispatch_lua: lua script 'user_proc.test11' error[514]:mod/box/src-lua/box/example_proc.lua:675: oops
+---/iproto[primary]/worker mod/box/src-lua/moonbox.m:590 [primary] E> box_dispatch_lua: lua script 'user_proc.test11' error[514]:mod/box/src-lua/box/example_proc.lua:675: oops
 

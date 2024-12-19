@@ -31,7 +31,7 @@ Failed with: {code: 0x202, message: 'fiber.sleep: can't yield control to other f
 stack traceback:
 	[C]: in function 'sleep'
 	mod/box/src-lua/box/example_proc.lua:545: in function 'proc'
-	mod/box/src-lua/box.lua:596: in function <mod/box/src-lua/box.lua:572>'}
+	mod/box/src-lua/box.lua:651: in function <mod/box/src-lua/box.lua:627>'}
 List of snaps
 =============
 00000000000000000001.snap
@@ -45,7 +45,7 @@ List of pids
 
 Errors in octopus.log
 =====================
----/iproto[primary]/worker mod/box/src-lua/moonbox.m:571 E> box_dispatch_lua: lua script 'user_proc.iterator3' error[514]:fiber.sleep: can't yield control to other fibers inside transation
+---/iproto[primary]/worker mod/box/src-lua/moonbox.m:590 [primary] E> box_dispatch_lua: lua script 'user_proc.iterator3' error[514]:fiber.sleep: can't yield control to other fibers inside transation
 
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 ! Проверяем работу итераторов без переключения контекста в рамках !
@@ -64,7 +64,6 @@ List of snaps
 List of xlogs
 =============
 00000000000000000002.xlog
-00000000000000000010.xlog
 
 List of pids
 ============
@@ -86,7 +85,7 @@ stack traceback:
 	[C]: in function 'error'
 	src-lua/index.lua:203: in function '(for generator)'
 	mod/box/src-lua/box/example_proc.lua:544: in function 'proc'
-	mod/box/src-lua/box.lua:596: in function <mod/box/src-lua/box.lua:572>'}
+	mod/box/src-lua/box.lua:651: in function <mod/box/src-lua/box.lua:627>'}
 List of snaps
 =============
 00000000000000000001.snap
@@ -94,12 +93,11 @@ List of snaps
 List of xlogs
 =============
 00000000000000000002.xlog
-00000000000000000010.xlog
 
 List of pids
 ============
 
 Errors in octopus.log
 =====================
----/iproto[primary]/worker mod/box/src-lua/moonbox.m:571 E> box_dispatch_lua: lua script 'user_proc.iterator3' error[514]:mod/box/src-lua/box/example_proc.lua:544: context switch during index iteration
+---/iproto[primary]/worker mod/box/src-lua/moonbox.m:590 [primary] E> box_dispatch_lua: lua script 'user_proc.iterator3' error[514]:mod/box/src-lua/box/example_proc.lua:544: context switch during index iteration
 

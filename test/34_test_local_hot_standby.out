@@ -62,7 +62,7 @@ i01['info']['shards'][0]['term'] = 1
 i01['info']['shards'][0]['sterm'] = 1
 i01['info']['shards'][0]['peers'] = ["p01"]
 
-i02['info']['mode'] = hot/standby
+i02['info']['mode'] = standby/local
 i02['info']['shards'][0]['module'] = Box
 i02['info']['shards'][0]['state'] = VALID
 i02['info']['shards'][0]['mode'] = POR
@@ -71,7 +71,7 @@ i02['info']['shards'][0]['term'] = 1
 i02['info']['shards'][0]['sterm'] = 1
 i02['info']['shards'][0]['peers'] = ["p01"]
 
-i01['info']['mode'] = hot/standby
+i01['info']['mode'] = standby/local
 i01['info']['shards'][0]['module'] = Box
 i01['info']['shards'][0]['state'] = VALID
 i01['info']['shards'][0]['mode'] = POR
@@ -136,7 +136,7 @@ Failed with: {code: 0x401, message: 'TXN is readonly'}
 # i01.select(40)
 []
 
-i01['info']['mode'] = hot/standby
+i01['info']['mode'] = standby/local
 i01['info']['shards'][0]['module'] = Box
 i01['info']['shards'][0]['state'] = VALID
 i01['info']['shards'][0]['mode'] = POR
@@ -163,7 +163,7 @@ i01['info']['shards'][0]['term'] = 1
 i01['info']['shards'][0]['sterm'] = 1
 i01['info']['shards'][0]['peers'] = ["p01"]
 
-i02['info']['mode'] = hot/standby
+i02['info']['mode'] = standby/local
 i02['info']['shards'][0]['module'] = Box
 i02['info']['shards'][0]['state'] = VALID
 i02['info']['shards'][0]['mode'] = POR

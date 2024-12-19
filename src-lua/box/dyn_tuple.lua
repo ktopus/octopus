@@ -224,7 +224,12 @@ local tuple_mt = {
 		end
 	end,
 
-	__len = function(self) -- won't work until -DLUAJIT_ENABLE_LUA52COMPAT enabled
+	--
+	-- Работает как #v только при включенном -DLUAJIT_ENABLE_LUA52COMPAT
+	-- иначе нужно вызывать явно. Сейчас luajit собирается без этого флага,
+	-- так как с ним LUA падает под нагрузкой
+	--
+	__len = function(self)
 		return self.cardinality
 	end,
 

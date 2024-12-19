@@ -253,7 +253,7 @@ master['info']['shards'][0]['term'] = 1
 master['info']['shards'][0]['sterm'] = 1
 master['info']['shards'][0]['peers'] = ["p01"]
 
-slave['info']['mode'] = hot/standby
+slave['info']['mode'] = standby/remote
 slave['info']['shards'][0]['module'] = Box
 slave['info']['shards'][0]['state'] = VALID
 slave['info']['shards'][0]['mode'] = POR

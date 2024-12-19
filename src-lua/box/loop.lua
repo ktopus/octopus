@@ -2,6 +2,7 @@ local box = require 'box'
 local fiber = require 'fiber'
 local assert = assert
 local say_error = say_error
+local say_warn = say_warn
 local pairs, type = pairs, type
 local ev_now = os.ev_now
 local tostring = tostring
@@ -62,7 +63,7 @@ local function loop(state, conf)
             local ok, state_or_err, sleep = box.with_named_txn(ushardn, txn_name, conf.exec, ustate, conf.user)
             fiber.gc()
             if not ok then
-                say_error('box.loop "%s"@%d: %s', conf.name, ushardn, state_or_err)
+                say_warn('box.loop "%s"@%d: %s', conf.name, ushardn, state_or_err)
                 loops_stat:add1(conf.name .. "_box_error")
                 state_or_err = nil
                 sleep = end_sleep
