@@ -224,6 +224,16 @@ void set_proc_title(const char *format, ...);
 void zero_io_collect_interval();
 void unzero_io_collect_interval();
 
+/**
+ * @brief Проверить, захвачена ли блокировка на PID-файл основного процесса
+ */
+bool master_pid_locked (void);
+
+/**
+ * @brief Ждать возможности перейти в режим [primary] процесса
+ */
+bool wait4masterpid (void);
+
 /* global seed for randoms and hashes */
 extern u64 seed[2];
 

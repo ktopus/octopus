@@ -1247,7 +1247,20 @@ recv:(ev_tstamp)_timeout
 	if (m_xlog)
 	{
 		assert (xlog_type (m_xlog) == TAG_TYPE_XLOG);
-		assert (xlog_lsn (m_xlog) == glsn);
+
+		//
+		// Проверяем, что это последний файл журнала. Если это не последний
+		// файл, то мы должны были обработать эту ситуацию раньше и произошло
+		// что-то странное с журналом
+		//
+		if (xlog_lsn (m_xlog) != glsn)
+		{
+			if (!reader_is_done (self, WLOG_READER_STATE_FAIL))
+				say_error ("%s: unrecoverable error at xlog '%s' found. "
+						   "xlog_lsn (%"PRIu64") != glsn (%"PRIu64")", __func__,
+						   xlog_filename (m_xlog), xlog_lsn (m_xlog), glsn);
+			return 0;
+		}
 
 		//
 		// Запускаем ресканирование журнала на предмет появления новой записи

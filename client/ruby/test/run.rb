@@ -120,6 +120,11 @@ tests.each do |filename|
 			# теста в референсный файл
 			#
 			File.save(out, test_output) if $options[:force_ok]
+
+			#
+			# Выходим с ошибкой
+			#
+			exit 1
 		#
 		# Если текущий вывод теста полностью совпадает с референсным, то
 		# выводим ok

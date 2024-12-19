@@ -154,7 +154,7 @@ netmsg_head_init (struct netmsg_head *h, struct netmsg_pool_ctx *ctx)
 }
 
 /**
- * @brief Освободить ссылки в блоке в заданных похициях
+ * @brief Освободить ссылки в блоке в заданных позициях
  */
 static void
 netmsg_release (struct netmsg* _m, int _from, int _count)

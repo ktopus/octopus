@@ -146,6 +146,16 @@ static u16 g_shards_translate_from[MAX_SHARDS];
 static struct RPoolReader g_rcvr_hot_standby = {NULL, nil};
 
 /**
+ * @brief Признак начальной загрузки
+ */
+static bool g_rcvr_startup = true;
+
+/**
+ * @brief Признак захвата блокировок каталогов
+ */
+static bool g_rcvr_dirs_lock_acquired = false;
+
+/**
  * @brief Журнал для сохранения записей
  *
  * Поскольку это интерфейсная часть процесса сохранения записей в журналах, а
@@ -258,33 +268,58 @@ rcvr_send (struct iproto_egress* _peer, const struct iproto* _msg, const struct 
  * @brief Вывести информацию о шарде из таблицы в заданный буфер
  */
 static void
-rcvr_route_info (struct tbuf* _out, const struct Route* _route, u8 _ind)
+rcvr_route_info (struct tbuf* _out, u16 _sid, u8 _ind)
 {
-	assert (_out && _route);
+	assert (_out && (_sid < MAX_SHARDS));
 
-	const char* ind = indent (_ind, IFMT_YAML);
+	id<Shard>   shard = rcvr_shard (_sid);
+	const char* ind   = indent (_ind, IFMT_YAML);
 
-	if (_route->shard)
-		tbuf_printf (_out, "%srefs: %d"CRLF, ind, [_route->shard refs]);
+	if (shard)
+		tbuf_printf (_out, "%srefs: %d"CRLF, ind, [shard refs]);
 	tbuf_printf (_out, "%sstate: ", ind);
-	if (_route->shard && ![_route->shard executor])
+	if (shard && ![shard executor])
 		tbuf_append_lit (_out, "'DUMMY'");
-	else if (_route->shard)
-		tbuf_printf (_out, "'%s'", shard_state_a ([[_route->shard executor] state]));
+	else if (shard)
+		tbuf_printf (_out, "'%s'", shard_state_a ([[shard executor] state]));
 	else
 		tbuf_append_lit (_out, "'NOT LOCAL SHARD'");
 	tbuf_append_lit (_out, CRLF);
 
-	if (_route->proxy && !_route->shard)
+	//
+	// Частота рассылки UDP-сообщений (нужно поддерживать в синхронизации
+	// с rcvr_udp_notify и rcvr_udp_notify_check)
+	//
+	double udp_delay = cfg.nop_hb_delay/2;
+	if (udp_delay < 0.5)
+		udp_delay = 0.5;
+
+	//
+	// Если с лидером все хорошо
+	//
+	// Этот код нужно поддерживать в согласованности с iproto.m:iproto_need_route
+	//
+	if (rcvr_proxy (_sid) && (rcvr_proxy_alive (_sid) > (ev_now () - 2*udp_delay)))
 	{
-		tbuf_printf (_out, "%sproxy: 'ALL'"CRLF, ind);
-		tbuf_printf (_out, "%sproxy_to: '%s'"CRLF, ind, net_sin_name (&_route->proxy->ts.daddr));
+		//
+		// Если у нас нет локального шарда или у локального шарда нет объекта
+		// состояния или объект состояния не находится в валидном состоянии,
+		// то перенаправляем на лидер все запросы
+		//
+		if (!shard || ![shard executor] || ([[shard executor] state] != SHARD_STATE_VALID_D))
+			tbuf_printf (_out, "%sproxy: 'ALL'"CRLF, ind);
+		//
+		// Если и с лидером все хорошо и с нашей репликой все хорошо, то перенаправляем
+		// на лидер только запросы модификации данных, а выборки делаем локально
+		//
+		else
+			tbuf_printf (_out, "%sproxy: 'UPDATE'"CRLF, ind);
+		tbuf_printf (_out, "%sproxy_to: '%s'"CRLF, ind, net_sin_name (&rcvr_proxy (_sid)->ts.daddr));
 	}
-	else if (_route->proxy && _route->shard)
-	{
-		tbuf_printf (_out, "%sproxy: 'UPDATE'"CRLF, ind);
-		tbuf_printf (_out, "%sproxy_to: '%s'"CRLF, ind, net_sin_name (&_route->proxy->ts.daddr));
-	}
+	//
+	// В случае проблем с лидером все запросы обрабатываем локально, даже если
+	// не можем. Лучше внятно сообщить об ошибке
+	//
 	else
 	{
 		tbuf_printf (_out, "%sproxy: 'NOTHING'"CRLF, ind);
@@ -837,11 +872,17 @@ rcvr_mode_a (int _mode)
 {
 	switch (_mode)
 	{
-		case RCVR_MODE_HOT_STANDBY:
-			return "hot/standby";
-
 		case RCVR_MODE_NORMAL:
 			return "normal";
+
+		case RCVR_MODE_STANDBY_LOCAL:
+			return "standby/local";
+
+		case RCVR_MODE_STANDBY_REMOTE:
+			return "standby/remote";
+
+		case RCVR_MODE_STANDBY_BEHOLDER:
+			return "standby/beholder";
 	}
 
 	return "unknown";
@@ -867,24 +908,39 @@ int
 rcvr_mode ()
 {
 	//
-	// Если запущен процесс загрузки данных из локального журнала или
-	// с другого инстанса, то это всегда означает режим hot/standby
+	// Если не сброшен флаг начальной загрузки, то это всегда STARTUP
+	//
+	if (g_rcvr_startup)
+		return RCVR_MODE_STARTUP;
+
+	//
+	// Если флаг начальной загрузки сброшен и при этом захвачены каталоги
+	// журнала но сам журнал ещё не запущен, то это тоже STARTUP (грузим
+	// локальные данные, но после загрузки гарантировано перейдём в нормальный
+	// режим работы)
+	//
+	if (g_rcvr_dirs_lock_acquired && !g_wlog)
+		return RCVR_MODE_STARTUP;
+
+	//
+	// Здесь либо не захвачены каталоги либо есть журнал и при этом запущен
+	// процесс загрузки данных из локального журнала или с другого инстанса.
+	// Это всегда означает режим STANDBY или STANDBY/BEHOLDER
 	//
 	if (g_rcvr_hot_standby.reader)
-		return RCVR_MODE_HOT_STANDBY;
+	{
+		if (master_pid_locked ())
+			return ([g_rcvr_hot_standby.reader source] == SHARD_ROW_LOCAL) ?
+						RCVR_MODE_STANDBY_LOCAL : RCVR_MODE_STANDBY_REMOTE;
+
+		return RCVR_MODE_STANDBY_BEHOLDER;
+	}
 
 	//
-	// Если это не режим hot/standby и ещё запущен журнал, то это
-	// промежуточный режим начальной инициализации
+	// Во всех остальных случаях это нормальный режим работы (есть журнал
+	// и захвачены каталоги)
 	//
-	if (!g_wlog)
-		return RCVR_MODE_INITIAL;
-
-	//
-	// Только если это не режим hot/standby и запущен журнал, то
-	// можно запускать все рабочие процессы и быть лидером или
-	// кандидатом
-	//
+	assert (g_wlog);
 	return RCVR_MODE_NORMAL;
 }
 
@@ -1013,7 +1069,7 @@ rcvr_shard_info (struct tbuf* _out)
 		if (g_shards[i].shard || g_shards[i].proxy)
 		{
 			tbuf_printf (_out, "  - shard: %"PRIu16 CRLF, i);
-			rcvr_route_info (_out, &g_shards[i], 2);
+			rcvr_route_info (_out, i, 2);
 		}
 	}
 }
@@ -1171,7 +1227,7 @@ rcvr_info (struct tbuf* _out, const char* _what)
 			if (g_shards[i].shard || g_shards[i].proxy)
 			{
 				tbuf_printf (_out, "%s- shard: %"PRIu16 CRLF, ind2, i);
-				rcvr_route_info (_out, &g_shards[i], 3);
+				rcvr_route_info (_out, i, 3);
 
 				if (g_shards[i].shard)
 					[g_shards[i].shard info:_out ind:3];
@@ -1196,7 +1252,7 @@ rcvr_info (struct tbuf* _out, const char* _what)
 			if (bits_is (sids, i) && (g_shards[i].shard || g_shards[i].proxy))
 			{
 				tbuf_printf (_out, "%s- shard: %"PRIu16 CRLF, ind2, i);
-				rcvr_route_info (_out, &g_shards[i], 3);
+				rcvr_route_info (_out, i, 3);
 
 				if (g_shards[i].shard)
 					[g_shards[i].shard info:_out ind:3];
@@ -3438,6 +3494,7 @@ rcvr_dirs_lock (int _flags)
 		say_info ("%s: snap dir '%s' equal to xlog dir '%s'. No snap lock required",
 				  __func__, xdir_dirname (g_snap_dir), xdir_dirname (g_wlog_dir));
 
+		g_rcvr_dirs_lock_acquired = true;
 		return true;
 	}
 
@@ -3482,6 +3539,7 @@ rcvr_dirs_lock (int _flags)
 				  xdir_dirname (g_snap_dir));
 	}
 
+	g_rcvr_dirs_lock_acquired = true;
 	return true;
 }
 
@@ -3545,6 +3603,8 @@ rcvr_dirs_unlock (int _flags)
 
 		say_info ("%s: xlogs dir '%s' exclusive lock released", __func__, xdir_dirname (g_wlog_dir));
 	}
+
+	g_rcvr_dirs_lock_acquired = false;
 }
 
 /**
@@ -3607,17 +3667,27 @@ rcvr_run_wlog (struct wlog_state* _state)
 }
 
 /**
- * @brief Нить перехода из local hot standby режима в нормальный при захвате
- *        каталогов снапшотов/журналов для записи
+ * @brief Нить перехода из local hot standby режима в режим основного процесса
  */
 static void
-rcvr_dirs_lock_wait (va_list _ap)
+rcvr_wait4primary (va_list _ap)
 {
 	//
 	// Загрузчик
 	//
 	struct RPoolReader* r = va_arg (_ap, struct RPoolReader*);
 	assert (r && r->reader && ([r->reader source] == SHARD_ROW_LOCAL));
+
+	//
+	// Новый режим работы
+	//
+	title (NULL);
+
+	//
+	// Ждём возможности запуститься, как основной процесс
+	//
+	if (!wait4masterpid ())
+		exit (EXIT_FAILURE);
 
 	//
 	// Ждём возможности захватить журнал для записи
@@ -3737,6 +3807,9 @@ rcvr_dirs_lock_wait (va_list _ap)
 		if (rcvr_shard (i))
 			[rcvr_shard (i) run];
 	}
+
+	say_info ("%s: now I am a primary process", __func__);
+	title (NULL);
 }
 
 /**
@@ -3808,7 +3881,7 @@ rcvr_run_final (va_list _ap)
 		// Начали инициализацию
 		//
 		say_info ("%s: global initialization ...", __func__);
-		title ("initializing ...");
+		title (NULL);
 
 		//
 		// Локальный загрузчик начиная с самого свежего снапшота
@@ -3840,7 +3913,7 @@ rcvr_run_final (va_list _ap)
 			// Ждём пока наш процесс не сможет захватить каталог снапшотов для
 			// записи начального снапшота
 			//
-			if (!rcvr_dirs_lock (RCVR_LOCK_SNAPS))
+			if (!rcvr_lock (RCVR_LOCK_SNAPS))
 				exit (EXIT_FAILURE);
 
 			//
@@ -3946,6 +4019,12 @@ rcvr_run_final (va_list _ap)
 	if (TAILQ_EMPTY (&g_run_lock.waiters))
 	{
 		//
+		// Начальная инициализация завершена
+		//
+		say_info ("%s: global initialization done", __func__);
+		g_rcvr_startup = false;
+
+		//
 		// Проверяем, что после загрузки локальных данных шарды не находятся
 		// в невалидном состоянии
 		//
@@ -3965,13 +4044,7 @@ rcvr_run_final (va_list _ap)
 		// Запускаем нить захвата локального журнала на запись для перехода
 		// в следующий режим работы
 		//
-		fiber_create ("rcvr/dirs_lock_wait", rcvr_dirs_lock_wait, &g_rcvr_hot_standby);
-
-		//
-		// Завершаем инициализацию
-		//
-		title (NULL);
-		say_info ("%s: global initialization done", __func__);
+		fiber_create ("rcvr/dirs_lock_wait", rcvr_wait4primary, &g_rcvr_hot_standby);
 	}
 
 	//

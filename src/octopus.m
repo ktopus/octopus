@@ -605,56 +605,228 @@ error:
 	exit (EX_OSERR);
 }
 
+/**
+ * @brief Идентификатор основного PID-файла
+ */
 static int pid_file = -1;
-static void
-create_pid(void)
-{
+
+/**
+ * @brief Идентификатор PID-файла дополнительного процесса (бихолдер)
+ */
+static int pid_file2 = -1;
+
 #ifndef O_CLOEXEC
 #define O_CLOEXEC 0
 #endif
-	pid_file = open(cfg.pid_file, O_CREAT | O_CLOEXEC | O_RDWR | O_SYNC, 0644);
-	if (pid_file == -1)
-		panic_syserror("could not create pid file");
-	if (flock(pid_file, LOCK_EX|LOCK_NB))
-		panic("the daemon is already running");
+
+/**
+ * @brief Записать
+ */
+static void
+write_master_pid (int _pid, const char* _file)
+{
+	//
+	// Проверяем размер PID-файла, если он не пуст, то мы обнаружили PID-файл,
+	// который остался от предыдущего запуска и мы его обнуляем для собственного
+	// использования
+	//
 	struct stat st;
-	if (fstat(pid_file, &st))
-		panic_syserror("could not get fstat of pid_file");
-	if (st.st_size > 0) {
-		say_info("updating a stale pid file");
-		if (ftruncate(pid_file, 0))
-			panic_syserror("could not truncate pid file");
+	if (fstat (_pid, &st))
+		panic_syserror ("could not get fstat of pid_file '%s'", _file);
+	if (st.st_size > 0)
+	{
+		say_info ("updating a stale pid file '%s'", _file);
+		if (ftruncate (_pid, 0) < 0)
+			panic_syserror ("could not truncate pid file '%s'", _file);
 	}
-	/*
-	 We require at least 9 chars for that (c-string is null-terminated). Lets set
-	 it to 16 bytes, it will be padded/aligned to this size anyway.
-	 As of linux-5.15.94/include/linux/threads.h, line 31-32:
-	 * A maximum of 4 million PIDs should be enough for a while.
-	 * [NOTE: PID/TIDs are limited to 2^30 ~= 1 billion, see FUTEX_TID_MASK.]
-	*/
-	char buf[16] = { 0 };
-	int n = snprintf(buf, sizeof(buf)-1, "%d\n", master_pid);
-	errno = 0;
-	if (write(pid_file, buf, n) != n) {
-		panic_syserror("could not write to pid file");
-	}
+
+	//
+	// Пишем номер процесса в PID-файл
+	//
+	char buf[16] = {0};
+	int n = snprintf (buf, sizeof (buf) - 1, "%d\n", master_pid);
+	if (write (_pid, buf, n) != n)
+		panic_syserror ("could not write to pid file '%s'", _file);
 }
 
 /**
- * @brief Удалить файл с идентификатором мастер-процесса
+ * @brief Создание PID-файла при запуске процесса
+ */
+static void
+create_pid (void)
+{
+	//
+	// Имя PID-файла дополнительного процесса генерируем автоматически
+	//
+	char cfg_pid_file2[strlen (cfg.pid_file) + 4] = {};
+	snprintf (cfg_pid_file2, sizeof (cfg_pid_file2) - 1, "%s-2", cfg.pid_file);
+
+	//
+	// Сначала проверяем наличие PID-файла дополнительного процесса,
+	// если он есть и дополнительный процесс запущен, то новый процесс
+	// не стартует в любом случае
+	//
+	pid_file2 = open (cfg_pid_file2, O_CREAT|O_CLOEXEC|O_RDWR|O_SYNC, 0644);
+	if (pid_file2 < 0)
+		panic_syserror ("could not open/create pid file '%s'", cfg_pid_file2);
+	if (flock (pid_file2, LOCK_EX|LOCK_NB) < 0)
+		panic ("the [standby/beholder] daemon is already running");
+
+	//
+	// Теперь проверяем наличие PID-файла основного процесса
+	//
+	pid_file = open (cfg.pid_file, O_CREAT|O_CLOEXEC|O_RDWR|O_SYNC, 0644);
+	if (pid_file < 0)
+		panic_syserror ("could not open/create pid file '%s'", cfg.pid_file);
+	if (flock (pid_file, LOCK_EX|LOCK_NB) < 0)
+	{
+		if (!cfg.local_hot_standby)
+			panic ("the [primary] daemon is already running and [standby/beholder] mode is disabled");
+
+		//
+		// Для standby/beholder запуска закрываем pid-файл основного процесса,
+		// но не пытаемся его удалить
+		//
+		close (pid_file);
+		pid_file = -1;
+	}
+
+	//
+	// Если здесь у нас открыт PID-файл основного процесса и захвачена на него
+	// блокировка, то закрываем и удаляем PID-файл дополнительного процесса. Он
+	// больше не нужен, мы стартуем как основной
+	//
+	if (pid_file >= 0)
+	{
+		assert (pid_file2 >= 0);
+
+		close (pid_file2);
+		pid_file2 = -1;
+		unlink (cfg_pid_file2);
+	}
+
+	//
+	// Здесь должен остаться открытым только один PID-файл
+	//
+	assert (((pid_file < 0) && (pid_file2 >= 0)) || ((pid_file >= 0) && (pid_file2 < 0)));
+
+	//
+	// Здесь нам нужно записать в открытый PID-файл номер нашего процесса
+	//
+	if (pid_file >= 0)
+		write_master_pid (pid_file, cfg.pid_file);
+	else
+		write_master_pid (pid_file2, cfg_pid_file2);
+}
+
+/**
+ * @brief Удалить открытый ранее файл с идентификатором процесса
  */
 static void
 remove_pid (void)
 {
 	if (getpid () == master_pid)
 	{
-		close (pid_file);
-		unlink (cfg.pid_file);
+		assert (((pid_file < 0) && (pid_file2 >= 0)) || ((pid_file >= 0) && (pid_file2 < 0)));
+
+		if (pid_file >= 0)
+		{
+			close (pid_file);
+			pid_file = -1;
+			unlink (cfg.pid_file);
+		}
+		else
+		{
+			assert (cfg.local_hot_standby);
+
+			close (pid_file2);
+			pid_file2 = -1;
+
+			char cfg_pid_file2[strlen (cfg.pid_file) + 4] = {};
+			snprintf (cfg_pid_file2, sizeof (cfg_pid_file2) - 1, "%s-2", cfg.pid_file);
+			unlink (cfg_pid_file2);
+		}
 	}
 	else
 	{
 		say_warn ("%s: not a main process", __func__);
 	}
+}
+
+bool
+master_pid_locked (void)
+{
+	return pid_file >= 0;
+}
+
+bool
+wait4masterpid (void)
+{
+	//
+	// Если мы находимся в режиме дополнительного процесса
+	//
+	if (pid_file2 >= 0)
+	{
+		assert (cfg.local_hot_standby);
+
+		//
+		// Пока не захвачена блокировка PID-файла основного процесса
+		//
+		while (pid_file < 0)
+		{
+			//
+			// Открываем PID-файл основного процесса
+			//
+			pid_file = open (cfg.pid_file, O_CREAT|O_CLOEXEC|O_RDWR|O_SYNC, 0644);
+			if (pid_file < 0)
+				panic_syserror ("could not open/create pid file '%s'", cfg.pid_file);
+
+			//
+			// Если его невозможно заблокировать, значит основной процесс все
+			// ещё работает и нужно ждать
+			//
+			if (flock (pid_file, LOCK_EX|LOCK_NB) < 0)
+			{
+				//
+				// Закрываем PID-файл основного процесса
+				//
+				close (pid_file);
+				pid_file = -1;
+
+				//
+				// Будем пытаться повторно захватить его через 1 секунду
+				//
+				if (fiber_sleep (1.0) < 0)
+				{
+					say_warn ("%s: can't acquire exclusive lock on pid file '%s' due "
+							  "sleep canceling", __func__, cfg.pid_file);
+					return false;
+				}
+
+				continue;
+			}
+
+			//
+			// Здесь PID-файл основного процесса успешно захвачен, больше никто
+			// запуститься как основной процесс не сможет. Удаляем дополнительный
+			// PID-файл и запускаемся как основной процесс
+			//
+			close (pid_file2);
+			pid_file2 = -1;
+
+			char cfg_pid_file2[strlen (cfg.pid_file) + 4] = {};
+			snprintf (cfg_pid_file2, sizeof (cfg_pid_file2) - 1, "%s-2", cfg.pid_file);
+			unlink (cfg_pid_file2);
+
+			//
+			// Пишем свой идентификатор в PID-файл основного процесса
+			//
+			write_master_pid (pid_file, cfg.pid_file);
+		}
+	}
+
+	say_info ("%s: pid file '%s' exclusive lock acquired", __func__, cfg.pid_file);
+	return true;
 }
 
 #if OCT_CHILDREN

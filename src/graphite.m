@@ -16,6 +16,7 @@
 #include <tbuf.h>
 #include <pickle.h>
 
+#include <log_io_recovery.h>
 #include <graphite.h>
 
 /**
@@ -266,9 +267,14 @@ graphite_send (const char* _vbuf, int _vlen)
 	if ((g_buf_len > 0) && (!_vbuf || ((g_buf_len + _vlen) > sizeof (g_buf))))
 	{
 		//
-		// Если связи нет, то ничего не отправляем
+		// Если связи нет или мы не в нормальном режиме, то ничего не отправляем
 		//
-		if (graphite_is_active ())
+		// Блокировка по отправке в режиме HOT STANDBY или INITIAL нужна, чтобы
+		// не создавать в Графите мешанину из непонятно каких данных (особенно
+		// при поднятии инстанса в режиме LOCAL HOT STANDBY в качестве резерва
+		// или при обновлении версии)
+		//
+		if (graphite_is_active () && (rcvr_mode () == RCVR_MODE_NORMAL))
 		{
 			//
 			// Помещаем блок в очередь

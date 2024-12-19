@@ -2334,7 +2334,8 @@ raft_as_candidate (Raft* _self, u64 _term)
 		raft_load_stop (_self);
 
 		//
-		// Переходим в новый выборный срок
+		// Переходим в новый выборный срок (работу нити watch не останавливаем,
+		// так как эта функция оттуда и вызывается)
 		//
 		raft_set_term (_self, _term);
 
@@ -2419,6 +2420,14 @@ raft_as_follower (Raft* _self, u64 _term, int _restart)
 		_self->m_role = SHARD_ROLE_FOLLOWER;
 
 		//
+		// Если инстанс теряет роль лидера, то рассылаем уведомление об этом.
+		// Делаем это до смены роли, иначе сообщение не отправится и до смены
+		// выборного цикла, так как лидером мы были именно в предыдущем цикле
+		//
+		if (from_role == SHARD_ROLE_LEADER)
+			rcvr_notify_force (_self->m_id, MSG_PING_NL);
+
+		//
 		// Переходим в новый выборный срок
 		//
 		if (_self->m_term < _term)
@@ -2427,25 +2436,19 @@ raft_as_follower (Raft* _self, u64 _term, int _restart)
 
 			//
 			// Если этот инстанс был лидером, то нужно остановить обработку
-			// всех входящих запросов
+			// всех входящих запросов с возвратом клиентам сообщений об
+			// ошибках
 			//
 			if (from_role == SHARD_ROLE_LEADER)
 				raft_waiters_break (_self);
 
 			//
-			// При переходе в новый выборный срок перезапускаем нить наблюдения
-			// за лидером
+			// При переходе в новый выборный срок останавливаем нить наблюдения
+			// за лидером, чтобы она полностью перезапустилась (отменив таким
+			// образом, если что, принудительные перевыборы)
 			//
 			raft_watch_stop (_self);
 		}
-
-		//
-		// Если инстанс теряет роль лидера, то рассылаем уведомление об этом.
-		// Делаем это до смены роли, иначе сообщение не отправится и до смены
-		// выборного цикла, так как лидером мы были именно в предыдущем цикле
-		//
-		if (from_role == SHARD_ROLE_LEADER)
-			rcvr_notify_force (_self->m_id, MSG_PING_NL);
 
 		//
 		// Если конфигурация невалидна, то полностью останавливаем работу
@@ -4342,6 +4345,7 @@ raft_log_entry_approve (Raft* _self, struct log_entry* _le, u64* _new_term)
 static u64
 raft_submit (Raft* _self, int _state, u16 _tag, u32 _len, const void* _data, u64* _new_term)
 {
+	assert (fiber != sched);
 	assert (_self);
 	assert (!TAILQ_EMPTY (&_self->m_log));
 	assert (((_tag&TAG_TYPE_MASK) == TAG_TYPE_XLOG) && rcvr_wlog ());
@@ -4669,6 +4673,13 @@ raft_run_crc_submit (va_list _ap)
 		say_warn ("%s: shard:%"PRIu16" can't submit run_crc", __func__, self->m_id);
 
 	//
+	// Проверяем контрольную сумму сами для себя не для самой проверки,
+	// а для отметки времени, когда она была сгенерирована, чтобы при
+	// переходе к роли фолловера не алертить octoctl
+	//
+	run_crc_verify (&self->m_run_crc_log, self->m_id, scn, run_crc_val, run_crc_mod);
+
+	//
 	// Разблокируем шард
 	//
 	runlock (rcvr_lock (self->m_id));
@@ -4892,7 +4903,7 @@ raft_watch (va_list _ap)
 				//
 				if ((rcvr_mode () != RCVR_MODE_NORMAL) || (self->m_mode == SHARD_MODE_POR))
 				{
-					say_warn ("%s: shard:%"PRIu16" leader seems to not alive, waiting ...", __func__,
+					say_warn ("%s: shard:%"PRIu16" leader seems to be not alive, waiting ...", __func__,
 							  self->m_id);
 					raft_deadline_update (self);
 					continue;
@@ -4903,7 +4914,7 @@ raft_watch (va_list _ap)
 			// Переходим к перевыборам
 			//
 			if (!force)
-				say_warn ("%s: shard:%"PRIu16" leader seems to not alive, auto reelection ...",
+				say_warn ("%s: shard:%"PRIu16" leader seems to be not alive, auto reelection ...",
 						   __func__, self->m_id);
 			else
 				say_info ("%s: shard:%"PRIu16" force reelection ...", __func__, self->m_id);

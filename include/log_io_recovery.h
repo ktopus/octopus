@@ -38,16 +38,26 @@ extern bool g_rcvr_force_storage_initialization;
 /**
  * @brief Инстанс ещё не инициализирован
  */
-#define RCVR_MODE_INITIAL (0)
+#define RCVR_MODE_STARTUP (0)
 /**
  * @brief Инстанс работает в обычном режиме
  */
 #define RCVR_MODE_NORMAL (1)
 /**
  * @brief Инстанс работает в режиме полной реплики с подгрузкой данных из
- *        другого источника
+ *        локального журнала другого инстанса
  */
-#define RCVR_MODE_HOT_STANDBY (2)
+#define RCVR_MODE_STANDBY_LOCAL (2)
+/**
+ * @brief Инстанс работает в режиме полной реплики с подгрузкой данных из
+ *        журнала другого инстанса в режиме нелокальной копии
+ */
+#define RCVR_MODE_STANDBY_REMOTE (3)
+/**
+ * @brief Инстанс работает в режиме полной реплики на одной конфигурации
+ *        с основым процессом
+ */
+#define RCVR_MODE_STANDBY_BEHOLDER (4)
 /** @}*/
 
 /**

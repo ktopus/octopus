@@ -628,7 +628,7 @@ class RunEnv < TinyRakeEmbed
 			#
 			begin
 				#
-				# Ждём появления в логе фразы: 'entering event loop'
+				# Ждём появления в логе заданной фразы
 				#
 				wait_for "server start" do
 					#
@@ -640,7 +640,7 @@ class RunEnv < TinyRakeEmbed
 					# Проверяем появление фразы о переходе к обработке
 					# событий в логе
 					#
-					File.read(LogFile).match(/entering event loop/)
+					File.read(LogFile).match(/global initialization done/)
 				end
 
 				#

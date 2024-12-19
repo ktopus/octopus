@@ -30,6 +30,7 @@
 #import <octopus_ev.h>
 #import <say.h>
 #import <objc.h>
+#include <log_io_recovery.h>
 
 #include <errno.h>
 #include <stdarg.h>
@@ -93,6 +94,33 @@ level_to_char(int level)
 	default:
 		return '_';
 	}
+}
+
+static const char*
+process_type ()
+{
+	if (master_pid == getpid ())
+	{
+		switch (rcvr_mode ())
+		{
+			case RCVR_MODE_NORMAL:
+				return " [primary]";
+
+			case RCVR_MODE_STANDBY_LOCAL:
+				return " [standby/local]";
+
+			case RCVR_MODE_STANDBY_REMOTE:
+				return " [standby/remote]";
+
+			case RCVR_MODE_STANDBY_BEHOLDER:
+				return " [standby/beholder]";
+
+			default:
+				return " [startup]";
+		}
+	}
+
+	return "";
 }
 
 void
@@ -244,7 +272,7 @@ vsay(int level, const char *filename, unsigned line,
 		p += snprintf(buf + p, len - p, " %s:%i", filename, line);
 	}
 
-	p += snprintf(buf + p, len - p, " %c> ", level_to_char(level));
+	p += snprintf(buf + p, len - p, "%s %c> ", process_type (), level_to_char(level));
 	/* until here it is guaranteed that p < len */
 
 	p += vsnprintf(buf + p, len - p, format, ap);

@@ -95,16 +95,12 @@ apply:(u16)_tag len:(u32)_len data:(const void*)_data source:(u8)_source
 	}
 
 	//
-	// Только в нормальном режмме переход к работе откладывается до последней
+	// Только в нормальном режиме переход к работе откладывается до последней
 	// возможности. Иначе в local hot standby, который никогда не грузит данные
 	// с другого инстанса переход к работе вообще никогда не произойдёт
 	//
-	if ((rcvr_mode () == RCVR_MODE_HOT_STANDBY) ||
-		(state != SHARD_STATE_VALID_D) ||
-		(_source == SHARD_ROW_REMOTE))
-	{
+	if ((rcvr_mode () == RCVR_MODE_STANDBY_LOCAL) || (state != SHARD_STATE_VALID_D) || (_source == SHARD_ROW_REMOTE))
 		m_state = state;
-	}
 }
 
 -(void)

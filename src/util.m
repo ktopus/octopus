@@ -51,6 +51,8 @@
 # include <gelf.h>
 #endif
 
+#include <log_io_recovery.h>
+
 extern ev_io keepalive_ev;
 extern int keepalive_pipe[2];
 
@@ -515,6 +517,36 @@ title (const char* _fmt, ...)
 	if (cfg.custom_proc_title)
 		cat (buf, sizeof (buf), "[", cfg.custom_proc_title, "] ");
 #endif
+
+	//
+	// Добавляем тип процесса
+	//
+	if (master_pid == getpid ())
+	{
+		switch (rcvr_mode ())
+		{
+			case RCVR_MODE_NORMAL:
+				cat (buf, sizeof (buf), "as:", "primary", " ");
+				break;
+
+			case RCVR_MODE_STANDBY_LOCAL:
+				cat (buf, sizeof (buf), "as:", "standby/local", " ");
+				break;
+
+			case RCVR_MODE_STANDBY_REMOTE:
+				cat (buf, sizeof (buf), "as:", "standby/remote", " ");
+				break;
+
+			case RCVR_MODE_STANDBY_BEHOLDER:
+				cat (buf, sizeof (buf), "as:", "standby/beholder", " ");
+				break;
+
+			default:
+				cat (buf, sizeof (buf), "as:", "startup", " ");
+				break;
+		}
+	}
+
 	//
 	// Добавляем имя хоста, причём для всех процессов, запускаемых в
 	// рамках данной конфигурации octopus чтобы можно было группировать
