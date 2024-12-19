@@ -831,11 +831,18 @@ restart_with_wstate:(const struct wlog_state*)_wstate
 		if (m_xlog && (xlog_type (m_xlog) == TAG_TYPE_SNAP))
 		{
 			m_xlog = xlog_reopen_for_read (m_xlog, NULL);
-			//
-			// Если переоткрытие файла снапшота не удалось
-			//
-			if (!m_xlog)
+			if (m_xlog)
 			{
+				//
+				// Сообщаем, что начато чтение очередного файла
+				//
+				say_info ("%s: reading from '%s'", __func__, xlog_filename (m_xlog));
+			}
+			else
+			{
+				//
+				// Если переоткрытие файла снапшота не удалось
+				//
 				say_error ("%s: can't reopen snapshot file", __func__);
 				reader_state_add (self, WLOG_READER_STATE_FAIL);
 			}
@@ -861,13 +868,20 @@ restart_with_wstate:(const struct wlog_state*)_wstate
 			{
 				m_xlog = xdir_find_with_wstate (g_snap_dir, XLOG_MODE_ASYNC, cfg.xlog_io_rate_limit,
 												reader_wstate_const (self));
-				//
-				// Файла снапшота может не быть, если это запуск на пустом
-				// журнале, поэтому уровень сообщения info, чтобы не пугать
-				// админов
-				//
-				if (!m_xlog)
+				if (m_xlog)
 				{
+					//
+					// Сообщаем, что начато чтение очередного файла
+					//
+					say_info ("%s: reading from '%s'", __func__, xlog_filename (m_xlog));
+				}
+				else
+				{
+					//
+					// Файла снапшота может не быть, если это запуск на пустом
+					// журнале, поэтому уровень сообщения info, чтобы не пугать
+					// админов
+					//
 					say_info ("%s: no snapshot file found for lsn:%"PRIu64,
 							  __func__, reader_wstate_const (self)->lsn);
 					reader_state_add (self, WLOG_READER_STATE_FAIL);
@@ -888,6 +902,13 @@ restart_with_wstate:(const struct wlog_state*)_wstate
 				//
 				m_xlog = xdir_find_with_wstate (g_wlog_dir, XLOG_MODE_ASYNC, cfg.xlog_io_rate_limit,
 												&m_wstate);
+				if (m_xlog)
+				{
+					//
+					// Сообщаем, что начато чтение очередного файла
+					//
+					say_info ("%s: reading from '%s'", __func__, xlog_filename (m_xlog));
+				}
 			}
 			//
 			// Если все шарды отфильтрованы, то никаких файлов не открываем,
@@ -1102,6 +1123,11 @@ recv:(ev_tstamp)_timeout
 		}
 
 		//
+		// Сообщаем, что начато чтение очередного файла
+		//
+		say_info ("%s: reading from '%s'", __func__, xlog_filename (m_xlog));
+
+		//
 		// Хотя бы одна запись в файле лога должна быть, так как он
 		// создаётся (убирается расширение .inprogress) только когда в
 		// него сохранена первая запись и данные зафиксированы на диске
@@ -1210,6 +1236,11 @@ recv:(ev_tstamp)_timeout
 			}
 			return 0;
 		}
+
+		//
+		// Сообщаем, что начато чтение очередного файла
+		//
+		say_info ("%s: reading from '%s'", __func__, xlog_filename (m_xlog));
 
 		//
 		// Хотя бы одна запись в файле лога должна быть, так как он создаётся
@@ -1354,6 +1385,11 @@ recv:(ev_tstamp)_timeout
 			//
 			if (m_xlog)
 			{
+				//
+				// Сообщаем, что начато чтение очередного файла
+				//
+				say_info ("%s: reading from '%s'", __func__, xlog_filename (m_xlog));
+
 				//
 				// Если записи в нём нет, то это сбой журнала, так как файл будет
 				// переименован в *.xlog только после того, как туда будет записана
