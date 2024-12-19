@@ -322,7 +322,20 @@ rcvr_route_info (struct tbuf* _out, u16 _sid, u8 _ind)
 	//
 	else
 	{
-		tbuf_printf (_out, "%sproxy: 'NOTHING'"CRLF, ind);
+		//
+		// Между моментом, пока мы перестали проксировать запросы и временем
+		// закрытия соединения с лидером есть временной зазор, который мы
+		// обозначаем состоянием STALE
+		//
+		if (rcvr_proxy (_sid))
+		{
+			tbuf_printf (_out, "%sproxy: 'STALE'"CRLF, ind);
+			tbuf_printf (_out, "%sproxy_to: '%s'"CRLF, ind, net_sin_name (&rcvr_proxy (_sid)->ts.daddr));
+		}
+		else
+		{
+			tbuf_printf (_out, "%sproxy: 'NOTHING'"CRLF, ind);
+		}
 	}
 }
 
