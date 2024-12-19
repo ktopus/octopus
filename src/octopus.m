@@ -658,7 +658,8 @@ create_pid (void)
 	//
 	// Имя PID-файла дополнительного процесса генерируем автоматически
 	//
-	char cfg_pid_file2[strlen (cfg.pid_file) + 4] = {};
+	char cfg_pid_file2[strlen (cfg.pid_file) + 4];
+	memset (cfg_pid_file2, 0, sizeof (cfg_pid_file2));
 	snprintf (cfg_pid_file2, sizeof (cfg_pid_file2) - 1, "%s-2", cfg.pid_file);
 
 	//
@@ -742,7 +743,8 @@ remove_pid (void)
 			close (pid_file2);
 			pid_file2 = -1;
 
-			char cfg_pid_file2[strlen (cfg.pid_file) + 4] = {};
+			char cfg_pid_file2[strlen (cfg.pid_file) + 4];
+			memset (cfg_pid_file2, 0, sizeof (cfg_pid_file2));
 			snprintf (cfg_pid_file2, sizeof (cfg_pid_file2) - 1, "%s-2", cfg.pid_file);
 			unlink (cfg_pid_file2);
 		}
@@ -814,7 +816,8 @@ wait4masterpid (void)
 			close (pid_file2);
 			pid_file2 = -1;
 
-			char cfg_pid_file2[strlen (cfg.pid_file) + 4] = {};
+			char cfg_pid_file2[strlen (cfg.pid_file) + 4];
+			memset (cfg_pid_file2, 0, sizeof (cfg_pid_file2));
 			snprintf (cfg_pid_file2, sizeof (cfg_pid_file2) - 1, "%s-2", cfg.pid_file);
 			unlink (cfg_pid_file2);
 
