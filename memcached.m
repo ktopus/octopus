@@ -1839,6 +1839,7 @@ memcached_free_idx (CStringHash* _index, u32 _blimit)
 	// Удаляем объекты явно, так как они не будут удалены при удалении
 	// индекса
 	//
+	u32 idx_size = [_index size];
 	for (u32 count = 0; [_index size] > 0; ++count)
 	{
 		//
@@ -1863,6 +1864,16 @@ memcached_free_idx (CStringHash* _index, u32 _blimit)
 		struct tnt_object* o = [_index iterator_next];
 		[_index remove:o];
 		object_decr_ref (o);
+
+		//
+		// Трек операции в логе
+		//
+		if (++count%100000 == 0)
+		{
+			float pct = 100.0*count/idx_size;
+			say_info ("%s: fiber %"PRIu32" drop cache %.1fM/%.2f%%)",
+					  __func__, fiber->fid, count/1000000.0, pct);
+		}
 	}
 
 	//
