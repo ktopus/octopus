@@ -7304,7 +7304,7 @@ run:(u8)_peer
 					// В случае если загружать снапшот не с кого, то переходим
 					// в невалидное состояние, пусть с шардом разбираются админы
 					//
-					if ((m_peers_count == 0) || (m_peers[0] == cfg_hostname_id ()))
+					if ((m_peers_count == 0) || (m_peers[0] == cfg_hostname_id ()) || (m_peers[0] == 0))
 						RAFT_APPLY_STATE (self, 0, SHARD_STATE_INVALID);
 					//
 					// Иначе пробуем продолжить загрузку с лидера
@@ -7337,8 +7337,15 @@ run:(u8)_peer
 					// об отсутствии новых данных (wlog_cut|TAG_TYPE_SYS) от него
 					// самого
 					//
-					else
+					else if (m_peer[0] > 0)
 						raft_load_start (self, m_peers[0]);
+					//
+					// Если лидер нам неизвестен, то уходим в невалидное
+					// состояние, пусть с шардом разбираются админы
+					//
+					else
+						RAFT_APPLY_STATE (self, 0, SHARD_STATE_INVALID);
+
 					break;
 
 				//
