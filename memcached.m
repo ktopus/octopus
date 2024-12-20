@@ -3670,8 +3670,6 @@ snapshot:(XLog*)_snap ssn:(u64)_ssn
 	assert (_snap);
 	assert (_ssn > 0);
 
-	title ("dumper of pid %"PRIu32": dumping actions", getppid ());
-
 	//
 	// Идентификатор шарда
 	//
@@ -3684,24 +3682,49 @@ snapshot:(XLog*)_snap ssn:(u64)_ssn
 	if (!scn)
 		return 0;
 
+	//
+	// Трек операции в заголовке процесса и в логе
+	//
+	title ("dumper pid %"PRIu32": dumping shard [%"PRIu16"] actions (counting rows)",
+			getppid (), sid);
+	say_info ("dumper pid %"PRIu32": dumping shard [%"PRIu16"] actions (counting rows)",
+				getppid (), sid);
+
+	//
+	// Общее количество записей в кэше
+	//
+	u32 total_rows = [m_index size];
+
+	//
+	// Сохраняем записи в снапшоте
+	//
 	[m_index iterator_init];
 	struct tnt_object* o = NULL;
-	for (u64 i = 1; (o = [m_index iterator_next]); ++i)
+	for (u32 rows = 1; (o = [m_index iterator_next]); ++rows)
 	{
 		struct MC_Object* m = mc_o_get (o);
 		if (!xlog_append (_snap, sid, scn, ++_ssn, mc_add_or_replace|TAG_TYPE_SNAP, mc_o_len (m), m))
 		{
 			say_error ("%s: can't write data into WLOG", __func__);
+			title (NULL);
 			return 0;
 		}
 
-		if (i%100000 == 0)
+		//
+		// Трек операции в заголовке процесса и в логе
+		//
+		if (rows%100000 == 0)
 		{
-			say_info ("%s, %.1fM rows written", __func__, i/1000000.0);
-			title ("dumper of pid %"PRIu32": dumping actions (%.1fM  rows)", getppid (), i/1000000.0);
+			float pct = 100.0*rows/total_rows;
+
+			title ("dumper pid %"PRIu32": dumping shard [%"PRIu16"] actions (dumping rows %.1fM/%.2f%%)",
+					getppid (), sid, rows/1000000.0, pct);
+			say_info ("dumper pid %"PRIu32": dumping shard [%"PRIu16"] actions (dumping rows %.1fM/%.2f%%)",
+						getppid (), sid, rows/1000000.0, pct);
 		}
 	}
 
+	title (NULL);
 	return _ssn;
 }
 
