@@ -7345,7 +7345,6 @@ run:(u8)_peer
 					//
 					else
 						RAFT_APPLY_STATE (self, 0, SHARD_STATE_INVALID);
-
 					break;
 
 				//
