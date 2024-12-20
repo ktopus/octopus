@@ -55,6 +55,10 @@ create_index_fill (Index<BasicIndex>* _from, Index<BasicIndex>* _to, bool _uniqu
 	// С начала исходного индекса
 	//
 	[_from iterator_init];
+	//
+	// Размер исходного индекса
+	//
+	u32 from_size = [_from size];
 
 	//
 	// Добавляем все объекты из исходного индекса в итоговый с периодической
@@ -100,6 +104,16 @@ create_index_fill (Index<BasicIndex>* _from, Index<BasicIndex>* _to, bool _uniqu
 			// дубликатов данного объекта, то объект будет добавлен в индекс
 			//
 			[_to replace:obj];
+		}
+
+		//
+		// Трек операции в логе
+		//
+		if (++count%100000 == 0)
+		{
+			float pct = 100.0*count/from_size;
+			say_info ("%s: fiber %"PRIu32" fill index %.1fM/%.2f%%)",
+					  __func__, fiber->fid, count/1000000.0, pct);
 		}
 	}
 
@@ -268,7 +282,8 @@ drop_osp (struct object_space* _osp, u32 _blimit)
 	// Сначала удаляем все данные из таблицы с подсчётом числа удалённых
 	// записей
 	//
-	u32 count = 0;
+	u32 count   = 0;
+	u32 pk_size = [_osp->index[0] size];
 	{
 		//
 		// Удаляем записи из памяти
@@ -296,6 +311,16 @@ drop_osp (struct object_space* _osp, u32 _blimit)
 			// Удаляем запись из памяти
 			//
 			tuple_free (o);
+
+			//
+			// Трек операции в логе
+			//
+			if (++count%100000 == 0)
+			{
+				float pct = 100.0*count/pk_size;
+				say_info ("%s: fiber %"PRIu32" drop osp:%i %.1fM/%.2f%%)",
+						  __func__, fiber->fid, _osp->n, count/1000000.0, pct);
+			}
 		}
 	}
 
