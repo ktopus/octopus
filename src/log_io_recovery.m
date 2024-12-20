@@ -886,6 +886,9 @@ rcvr_mode_a (int _mode)
 {
 	switch (_mode)
 	{
+		case RCVR_MODE_STARTUP:
+			return "startup";
+
 		case RCVR_MODE_NORMAL:
 			return "normal";
 
