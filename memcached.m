@@ -1845,7 +1845,7 @@ memcached_free_idx (CStringHash* _index, u32 _blimit)
 		//
 		// Трек операции в логе
 		//
-		if (count%100000 == 0)
+		if (count%1000000 == 0)
 		{
 			float pct = 100.0*count/idx_size;
 			say_info ("%s: fiber %"PRIu32" drop cache %.1fM/%.2f%%)",
