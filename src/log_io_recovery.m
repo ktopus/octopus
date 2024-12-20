@@ -1064,7 +1064,8 @@ rcvr_shard_log (u16 _sid, const char* _msg)
 		{
 			if (i > 0)
 				tbuf_append_lit (&peers, ",");
-			tbuf_append_lit (&peers, cfg_peer_name ([s peer:i]));
+			const char* peer = cfg_peer_name ([s peer:i]);
+			tbuf_append_lit (&peers, peer ?: "UNKNOWN");
 		}
 
 		say_info ("shard[%"PRIu16"]/(state:%s, peers=[%.*s]) => %s", _sid,
