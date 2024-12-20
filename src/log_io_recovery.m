@@ -23,6 +23,7 @@
 
 #include <cfg/defs.h>
 
+#include <graphite.h>
 #include <log_io.h>
 #include <log_io_wlog.h>
 #include <log_io_reader.h>
@@ -3821,6 +3822,16 @@ rcvr_wait4primary (va_list _ap)
 			[rcvr_shard (i) run];
 	}
 
+	//
+	// Перезапускаем отправку и получение UDP-сообщений
+	//
+	notify_restart ();
+
+	//
+	// Перезапускаем отправку статистики в Графит
+	//
+	graphite_restart ();
+
 	say_info ("%s: now I am a primary process", __func__);
 	title (NULL);
 }
@@ -4058,6 +4069,16 @@ rcvr_run_final (va_list _ap)
 		// в следующий режим работы
 		//
 		fiber_create ("rcvr/dirs_lock_wait", rcvr_wait4primary, &g_rcvr_hot_standby);
+
+		//
+		// Запускаем отправку и получение UDP-сообщений
+		//
+		notify_restart ();
+
+		//
+		// Запускаем отправку статистики в Графит
+		//
+		graphite_restart ();
 	}
 
 	//

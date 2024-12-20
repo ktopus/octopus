@@ -228,13 +228,13 @@ block_send_fb (va_list _ap _unused_)
 				say_syserror ("%s: can't send block to '%s'", __func__,
 							  sintoa (&g_addr));
 			}
-
-			//
-			// Блок так или иначе обработан, убираем его из очереди
-			//
-			assert (tbuf_len (&g_block_queue) > sizeof (u32));
-			read_bytes (&g_block_queue, BLK_SIZE ((u32*)g_block_queue.ptr));
 		}
+
+		//
+		// Блок так или иначе обработан, убираем его из очереди
+		//
+		assert (tbuf_len (&g_block_queue) > sizeof (u32));
+		read_bytes (&g_block_queue, BLK_SIZE ((u32*)g_block_queue.ptr));
 	}
 
 	palloc_unregister_gc_root (fiber->pool, &g_block_queue);
@@ -267,18 +267,9 @@ graphite_send (const char* _vbuf, int _vlen)
 	if ((g_buf_len > 0) && (!_vbuf || ((g_buf_len + _vlen) > sizeof (g_buf))))
 	{
 		//
-		// Если связи нет или мы не в нормальном режиме, то ничего не отправляем
+		// Если связи нет то ничего не отправляем
 		//
-		// Блокировка по отправке в режимах STANDBY/BEHOLDER и STARTUP нужна,
-		// чтобы не создавать в Графите мешанину из непонятно каких данных.
-		//
-		// Блокировка для STARTUP/BEHOLDER нужна, так как он запускается вторым
-		// процессом на том же конфиге и дубликаты статистики в Графите нам не
-		// нужны. В режимах STANDBY/LOCAL и STANDBY/REMOTE процесс запускается
-		// на собственном конфиге, поэтому там включать или нет отправку данных
-		// в Графит и с каким префиксом -- дело исключительно администратора
-		//
-		if (graphite_is_active () && (rcvr_mode () != RCVR_MODE_STARTUP) && (rcvr_mode () != RCVR_MODE_STANDBY_BEHOLDER))
+		if (graphite_is_active ())
 		{
 			//
 			// Помещаем блок в очередь
@@ -406,6 +397,21 @@ graphite_reload (struct octopus_cfg* _old _unused_, struct octopus_cfg* _new)
 	assert (_new);
 
 	//
+	// Запуск подсистемы возможен только в нормальном режиме и режимах
+	// standby/local, standby/remote, чтобы startup и standby/beholder
+	// режимы не засирали Графит)
+	//
+	switch (rcvr_mode ())
+	{
+		case RCVR_MODE_STARTUP:
+		case RCVR_MODE_STANDBY_BEHOLDER:
+			return;
+
+		default:
+			break;
+	}
+
+	//
 	// Каждая перезагрузка конфигурации переоткрывает сокет
 	//
 	// Вообще-то это не так важно для UDP-соединений, поскольку они не зависят
@@ -448,6 +454,12 @@ graphite_reload (struct octopus_cfg* _old _unused_, struct octopus_cfg* _new)
 			graphite_send (NULL, 0);
 		}
 	}
+}
+
+void
+graphite_restart (void)
+{
+	graphite_reload (&cfg, &cfg);
 }
 
 /**
@@ -520,11 +532,6 @@ graphite_init ()
 	//
 	g_graphite_statbase = stat_register_static ("graphite", g_graphite_statnames,
 												nelem (g_graphite_statnames));
-
-	//
-	// Перезагружаем конфигурацию
-	//
-	graphite_reload (NULL, &cfg);
 
 	//
 	// Настраиваем возможность запуска принудительной отправки буфера

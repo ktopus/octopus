@@ -22,6 +22,7 @@
 #include <net_io.h>
 
 #include <log_io.h>
+#include <log_io_recovery.h>
 #include <log_io_nofify.h>
 
 /**
@@ -31,6 +32,11 @@
  * целое число уведомлений, но не больше заданного общего размера блока.
  */
 #define MTU_SIZE (1400)
+
+/**
+ * @brief Обработчик входящих UDP-сообщений
+ */
+static Fiber* g_notify_handler = nil;
 
 /**
  * @brief Сокет для рассылки блоков
@@ -348,13 +354,82 @@ notify_flush_cb (ev_io* _w, int _revents _unused_)
  * @brief Перезагрузка конфигурации
  */
 static void
-notify_reload (struct octopus_cfg* _old _unused_, struct octopus_cfg* _new _unused_)
+notify_reload (struct octopus_cfg* _old _unused_, struct octopus_cfg* _new)
 {
+	//
+	// Запуск подсистемы возможен только в нормальном режиме, чтобы startup и
+	// standby/* режимы не засирали логи, а режим beholder не перехватывал
+	// сокет получения сообщений у primary)
+	//
+	if (rcvr_mode () != RCVR_MODE_NORMAL)
+		return;
+
+	switch (rcvr_mode ())
+	{
+		case RCVR_MODE_STARTUP:
+		case RCVR_MODE_STANDBY_LOCAL:
+		case RCVR_MODE_STANDBY_REMOTE:
+		case RCVR_MODE_STANDBY_BEHOLDER:
+			return;
+
+		default:
+			break;
+	}
+
 	//
 	// Сбрасываем список адресов пиров
 	//
 	free (g_peer_addrs);
 	g_peer_addrs = NULL;
+
+	//
+	// Останавливаем обработчик входящий сообщений
+	//
+	if (g_notify_handler)
+	{
+		fiber_cancel (g_notify_handler);
+		g_notify_handler = nil;
+	}
+
+	//
+	// Останавливаем сокет отправки сообщений
+	//
+	if (g_sock >= 0)
+	{
+		ev_io_stop (&g_flush);
+		close (g_sock);
+		g_sock = -1;
+	}
+
+	//
+	// Открываем сокет оправки сообщений
+	//
+	g_sock = socket (PF_INET, SOCK_DGRAM, 0);
+	if (g_sock < 0)
+	{
+		say_error ("%s: can't open UDP socket for notifies", __func__);
+		return;
+	}
+
+	//
+	// Настраиваем возможность запуска принудительной отправки блоков
+	//
+	ev_io_init (&g_flush, notify_flush_cb, g_sock, EV_WRITE);
+	ev_set_priority (&g_flush, EV_MINPRI);
+
+	//
+	// Запускаем нить обработки уведомлений от других инстансов
+	//
+	// Поскольку на одном адресе и порту могут висеть обработчики и
+	// TCP и UDP сообщений параллельно, то используем для получения
+	// уведомлений тот же адрес и порт, что и для обработчика
+	// остальных @a iproto запросов
+	//
+#if CFG_primary_addr
+	if (_new->primary_addr)
+		g_notify_handler = fiber_create ("notify/receiver", udp_server, _new->primary_addr,
+										 notify_hadler, NULL, NULL);
+#endif
 }
 
 /**
@@ -515,18 +590,24 @@ block_send_fb (va_list _ap _unused_)
 				//
 				++i;
 			}
-
-			//
-			// Блок так или иначе обработан, убираем его из очереди
-			//
-			assert (tbuf_len (&g_block_queue) > sizeof (u32));
-			read_bytes (&g_block_queue, BLK_SIZE ((u32*)g_block_queue.ptr));
 		}
+
+		//
+		// Блок так или иначе обработан, убираем его из очереди
+		//
+		assert (tbuf_len (&g_block_queue) > sizeof (u32));
+		read_bytes (&g_block_queue, BLK_SIZE ((u32*)g_block_queue.ptr));
 	}
 
 DONE:
 	palloc_unregister_gc_root (fiber->pool, &g_block_queue);
 	g_block_queue = TBUF (NULL, 0, NULL);
+}
+
+void
+notify_restart (void)
+{
+	notify_reload (&cfg, &cfg);
 }
 
 /**
@@ -536,41 +617,15 @@ static void
 notify_init ()
 {
 	//
-	// Открываем сокет для рассылки уведомлений
-	//
-	g_sock = socket (PF_INET, SOCK_DGRAM, 0);
-	if (g_sock < 0)
-		panic ("%s: can't open UDP socket for notifies", __func__);
-
-	//
 	// Регистрируем блок переменных для сбора статистики по отправке
 	// уведомлений
 	//
 	g_notify_statbase = stat_register_static ("notify", g_notify_statnames, nelem (g_notify_statnames));
 
 	//
-	// Настраиваем возможность запуска принудительной отправки блока
-	//
-	ev_io_init (&g_flush, notify_flush_cb, g_sock, EV_WRITE);
-	ev_set_priority (&g_flush, EV_MINPRI);
-
-	//
 	// Запускаем нить отправки блоков
 	//
 	fiber_create ("notify/sender", block_send_fb);
-
-	//
-	// Запускаем нить обработки уведомлений от других инстансов
-	//
-	// Поскольку на одном адресе и порту могут висеть обработчики и
-	// TCP и UDP сообщений параллельно, то используем для получения
-	// уведомлений тот же адрес и порт, что и для обработчика
-	// остальных @a iproto запросов
-	//
-#if CFG_primary_addr
-	if (cfg.primary_addr)
-		fiber_create ("notify/receiver", udp_server, cfg.primary_addr, notify_hadler, NULL, NULL);
-#endif
 }
 
 /**
