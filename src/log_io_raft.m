@@ -1267,7 +1267,7 @@ raft_stat_cb (int _base, void* _data)
 	Raft* self = _data;
 	assert (self && (self->m_statbase == _base));
 
-	if (!cfg.ignore_run_crc && ([self role] == SHARD_ROLE_FOLLOWER))
+	if (!cfg.ignore_run_crc)
 		stat_gauge_static (_base, RAFT_RUN_CRC_LAG, run_crc_lag (&self->m_run_crc_log));
 
 	stat_gauge_static (_base, RAFT_LOG_SIZE, self->m_log_size);
