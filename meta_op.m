@@ -69,7 +69,7 @@ create_index_fill (Index<BasicIndex>* _from, Index<BasicIndex>* _to, bool _uniqu
 		//
 		// Трек операции в логе
 		//
-		if (count%100000 == 0)
+		if (count%1000000 == 0)
 		{
 			float pct = 100.0*count/from_size;
 			say_info ("%s: fiber %"PRIu32" fill index %.1fM/%.2f%%)",
@@ -294,7 +294,7 @@ drop_osp (struct object_space* _osp, u32 _blimit)
 			//
 			// Трек операции в логе
 			//
-			if (count%100000 == 0)
+			if (count%1000000 == 0)
 			{
 				float pct = 100.0*count/pk_size;
 				say_info ("%s: fiber %"PRIu32" drop osp:%i %.1fM/%.2f%%)",
