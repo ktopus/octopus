@@ -524,8 +524,8 @@ reader_load (WLogReader* _self, id<RecoverRow> _recovr, ev_tstamp _timeout)
 			//
 			// Каждые 1M записей выводим в лог информацию о загрузке
 			//
-			if ((++row_count%(1*1024*1024)) == 0)
-				say_info ("%.1fM rows loaded", (double)row_count/(1*1024*1024));
+			if ((++row_count%100000) == 0)
+				say_info ("%.1fM rows loaded", row_count/1000000.0);
 
 			//
 			// Если пришло сообщение, что записей в журнале пока больше нет,
