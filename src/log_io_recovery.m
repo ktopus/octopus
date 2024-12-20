@@ -1064,6 +1064,7 @@ rcvr_shard_log (u16 _sid, const char* _msg)
 		{
 			if (i > 0)
 				tbuf_append_lit (&peers, ",");
+
 			const char* peer = cfg_peer_name ([s peer:i]);
 			tbuf_append_lit (&peers, peer ?: "UNKNOWN");
 		}
