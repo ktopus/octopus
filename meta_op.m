@@ -740,7 +740,7 @@ box_meta_drop_osps_fb (va_list _ap)
 }
 
 void
-box_meta_prepare (struct box_meta_txn* _txn, struct tbuf* _data, struct iproto* _request)
+                                                                                                 box_meta_prepare (struct box_meta_txn* _txn, struct tbuf* _data, struct iproto* _request)
 {
 	assert (_txn);
 
@@ -793,7 +793,7 @@ box_meta_commit (struct box_meta_txn* _txn)
 	switch (_txn->op)
 	{
 		case CREATE_OBJECT_SPACE:
-			say_info ("CREATE shard:%"PRIu16" object_space:%i 0:%s", [[_txn->box shard] id],
+			say_info ("CREATE shard:%"PRIu16" object_space:%i 0:%s committed", [[_txn->box shard] id],
 					  _txn->object_space->n, [_txn->object_space->index[0] info]);
 
 			//
@@ -809,7 +809,7 @@ box_meta_commit (struct box_meta_txn* _txn)
 			break;
 
 		case CREATE_INDEX:
-			say_info ("CREATE shard:%"PRIu16" index n:%i %i:%s", [[_txn->box shard] id],
+			say_info ("CREATE shard:%"PRIu16" index n:%i %i:%s committed", [[_txn->box shard] id],
 					  _txn->object_space->n, _txn->index->conf.n, [_txn->index info]);
 
 			//
@@ -824,7 +824,7 @@ box_meta_commit (struct box_meta_txn* _txn)
 			break;
 
 		case DROP_OBJECT_SPACE:
-			say_info ("DROP shard:%"PRIu16" object_space:%i", [[_txn->box shard] id],
+			say_info ("DROP shard:%"PRIu16" object_space:%i committed", [[_txn->box shard] id],
 					  _txn->object_space->n);
 
 			//
@@ -844,7 +844,7 @@ box_meta_commit (struct box_meta_txn* _txn)
 			break;
 
 		case TRUNCATE:
-			say_info ("TRUNCATE shard:%"PRIu16" object_space:%i", [[_txn->box shard] id],
+			say_info ("TRUNCATE shard:%"PRIu16" object_space:%i committed", [[_txn->box shard] id],
 					  _txn->object_space->n);
 
 			//
@@ -879,7 +879,7 @@ box_meta_commit (struct box_meta_txn* _txn)
 			break;
 
 		case DROP_INDEX:
-			say_info ("DROP shard:%"PRIu16" index:%i of object_space:%i", [[_txn->box shard] id],
+			say_info ("DROP shard:%"PRIu16" index:%i of object_space:%i committed", [[_txn->box shard] id],
 					  _txn->index->conf.n, _txn->object_space->n);
 
 			//
