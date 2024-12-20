@@ -7337,7 +7337,7 @@ run:(u8)_peer
 					// об отсутствии новых данных (wlog_cut|TAG_TYPE_SYS) от него
 					// самого
 					//
-					else if (m_peer[0] > 0)
+					else if (m_peers[0] > 0)
 						raft_load_start (self, m_peers[0]);
 					//
 					// Если лидер нам неизвестен, то уходим в невалидное
