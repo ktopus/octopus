@@ -382,7 +382,11 @@ slocker_recover_row (u16 _sid, const struct row_v14* _row, id<WLogReaderState> _
 				id<Executor> executor = [shard executor];
 				while (executor && ([executor opstate] != 0))
 				{
-					if (fiber_sleep (cfg.nop_submit_delay) < 0)
+					//
+					// Проверяем раз в секунду. Не слишком редко, но и не
+					// слишком часто, чтобы не тормозить построение индекса
+					//
+					if (fiber_sleep (1.0) < 0)
 						return NULL;
 				}
 			}
