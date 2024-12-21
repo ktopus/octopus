@@ -244,7 +244,7 @@ Failed with: {code: 0x401, message: 'TXN is readonly'}
 # slave.select(1000)
 []
 
-master['info']['mode'] = normal
+master['info']['mode'] = primary
 master['info']['shards'][0]['module'] = Box
 master['info']['shards'][0]['state'] = VALID
 master['info']['shards'][0]['mode'] = POR

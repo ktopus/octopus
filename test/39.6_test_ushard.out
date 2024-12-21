@@ -22,7 +22,7 @@ p03 has no shard:3
 # p01.create_shard(3)
 :success
 
-p01['info']['mode'] = normal
+p01['info']['mode'] = primary
 p01['info']['shards'][3]['module'] = Box
 p01['info']['shards'][3]['state'] = VALID
 p01['info']['shards'][3]['mode'] = POR
@@ -31,12 +31,12 @@ p01['info']['shards'][3]['term'] = 1
 p01['info']['shards'][3]['sterm'] = 1
 p01['info']['shards'][3]['peers'] = ["p01"]
 
-p02['info']['mode'] = normal
+p02['info']['mode'] = primary
 p02['info']['shards'][3]['state'] = NOT LOCAL SHARD
 p02['info']['shards'][3]['proxy'] = ALL
 p02['info']['shards'][3]['proxy_to'] = p01/127.0.0.1:23013
 
-p03['info']['mode'] = normal
+p03['info']['mode'] = primary
 p03['info']['shards'][3]['state'] = NOT LOCAL SHARD
 p03['info']['shards'][3]['proxy'] = ALL
 p03['info']['shards'][3]['proxy_to'] = p01/127.0.0.1:23013
@@ -47,7 +47,7 @@ p03['info']['shards'][3]['proxy_to'] = p01/127.0.0.1:23013
 # box.add_peer(3, "p02")
 :success
 
-p01['info']['mode'] = normal
+p01['info']['mode'] = primary
 p01['info']['shards'][3]['module'] = Box
 p01['info']['shards'][3]['state'] = VALID
 p01['info']['shards'][3]['mode'] = POR
@@ -56,7 +56,7 @@ p01['info']['shards'][3]['term'] = 1
 p01['info']['shards'][3]['sterm'] = 1
 p01['info']['shards'][3]['peers'] = ["p01", "p02"]
 
-p02['info']['mode'] = normal
+p02['info']['mode'] = primary
 p02['info']['shards'][3]['module'] = Box
 p02['info']['shards'][3]['state'] = VALID
 p02['info']['shards'][3]['mode'] = POR
@@ -67,7 +67,7 @@ p02['info']['shards'][3]['peers'] = ["p01", "p02"]
 p02['info']['shards'][3]['proxy'] = UPDATE
 p02['info']['shards'][3]['proxy_to'] = p01/127.0.0.1:23013
 
-p03['info']['mode'] = normal
+p03['info']['mode'] = primary
 p03['info']['shards'][3]['state'] = NOT LOCAL SHARD
 p03['info']['shards'][3]['proxy'] = ALL
 p03['info']['shards'][3]['proxy_to'] = p01/127.0.0.1:23013
@@ -78,7 +78,7 @@ p03['info']['shards'][3]['proxy_to'] = p01/127.0.0.1:23013
 # box.remove_peer(3, "p02")
 :success
 
-p01['info']['mode'] = normal
+p01['info']['mode'] = primary
 p01['info']['shards'][3]['module'] = Box
 p01['info']['shards'][3]['state'] = VALID
 p01['info']['shards'][3]['mode'] = POR
@@ -87,12 +87,12 @@ p01['info']['shards'][3]['term'] = 1
 p01['info']['shards'][3]['sterm'] = 1
 p01['info']['shards'][3]['peers'] = ["p01"]
 
-p02['info']['mode'] = normal
+p02['info']['mode'] = primary
 p02['info']['shards'][3]['state'] = NOT LOCAL SHARD
 p02['info']['shards'][3]['proxy'] = ALL
 p02['info']['shards'][3]['proxy_to'] = p01/127.0.0.1:23013
 
-p03['info']['mode'] = normal
+p03['info']['mode'] = primary
 p03['info']['shards'][3]['state'] = NOT LOCAL SHARD
 p03['info']['shards'][3]['proxy'] = ALL
 p03['info']['shards'][3]['proxy_to'] = p01/127.0.0.1:23013

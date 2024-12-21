@@ -53,7 +53,7 @@ Failed with: {code: 0x401, message: 'TXN is readonly'}
 # i02.select(40)
 []
 
-i01['info']['mode'] = normal
+i01['info']['mode'] = primary
 i01['info']['shards'][0]['module'] = Box
 i01['info']['shards'][0]['state'] = VALID
 i01['info']['shards'][0]['mode'] = POR
@@ -80,7 +80,7 @@ i01['info']['shards'][0]['term'] = 1
 i01['info']['shards'][0]['sterm'] = 1
 i01['info']['shards'][0]['peers'] = ["p01"]
 
-i02['info']['mode'] = normal
+i02['info']['mode'] = primary
 i02['info']['shards'][0]['module'] = Box
 i02['info']['shards'][0]['state'] = VALID
 i02['info']['shards'][0]['mode'] = POR
@@ -145,7 +145,7 @@ i01['info']['shards'][0]['term'] = 1
 i01['info']['shards'][0]['sterm'] = 1
 i01['info']['shards'][0]['peers'] = ["p01"]
 
-i02['info']['mode'] = normal
+i02['info']['mode'] = primary
 i02['info']['shards'][0]['module'] = Box
 i02['info']['shards'][0]['state'] = VALID
 i02['info']['shards'][0]['mode'] = POR
@@ -154,7 +154,7 @@ i02['info']['shards'][0]['term'] = 1
 i02['info']['shards'][0]['sterm'] = 1
 i02['info']['shards'][0]['peers'] = ["p01"]
 
-i01['info']['mode'] = normal
+i01['info']['mode'] = primary
 i01['info']['shards'][0]['module'] = Box
 i01['info']['shards'][0]['state'] = VALID
 i01['info']['shards'][0]['mode'] = POR
