@@ -790,9 +790,9 @@ verify_indexes (u16 _sid, struct object_space* _osp)
 	//
 	// Трек операции в заголовке процесса и в логе
 	//
-	title ("dumper pid %"PRIu32": dumping shard [%"PRIu16"] actions (verify indexes of osp:%d)",
+	title ("parent[%"PRIu32"] shard[%"PRIu16"] action[verify indexes of osp:%d]",
 			getppid (), _sid, _osp->n);
-	say_info ("dumper pid %"PRIu32": dumping shard [%"PRIu16"] actions (verify indexes of osp:%d)",
+	say_info ("parent[%"PRIu32"] shard[%"PRIu16"] action[verify indexes of osp:%d]",
 				getppid (), _sid, _osp->n);
 
 	//
@@ -861,9 +861,9 @@ verify_indexes (u16 _sid, struct object_space* _osp)
 		{
 			float pct = 100.0*pk_rows/pk_size;
 
-			title ("dumper pid %"PRIu32": dumping shard [%"PRIu16"] actions (verify indexes of osp:%d %.1fM/%.2f%%)",
+			title ("parent[%"PRIu32"] shard[%"PRIu16"] action[verify indexes of osp:%d %.1fM/%.2f%%]",
 					getppid (), _sid, _osp->n, pk_rows/1000000.0, pct);
-			say_info ("dumper pid %"PRIu32": dumping shard [%"PRIu16"] actions (verify indexes of osp:%d %.1fM/%.2f%%)",
+			say_info ("parent[%"PRIu32"] shard[%"PRIu16"] action[verify indexes of osp:%d %.1fM/%.2f%%]",
 						getppid (), _sid, _osp->n, pk_rows/1000000.0, pct);
 		}
 
@@ -1428,9 +1428,9 @@ snapshot:(XLog*)_snap ssn:(u64)_ssn
 	//
 	// Трек операции в заголовке процесса и в логе
 	//
-	title ("dumper pid %"PRIu32": dumping shard [%"PRIu16"] actions (counting rows)",
+	title ("parent[%"PRIu32"] shard[%"PRIu16"] action[counting rows]",
 			getppid (), sid);
-	say_info ("dumper pid %"PRIu32": dumping shard [%"PRIu16"] actions (counting rows)",
+	say_info ("parent[%"PRIu32"] shard[%"PRIu16"] action[counting rows]",
 				getppid (), sid);
 
 	//
@@ -1486,9 +1486,9 @@ snapshot:(XLog*)_snap ssn:(u64)_ssn
 			{
 				float pct = 100.0*rows/total_rows;
 
-				title ("dumper pid %"PRIu32": dumping shard [%"PRIu16"] actions (dumping rows %.1fM/%.2f%%)",
+				title ("parent[%"PRIu32"] shard[%"PRIu16"] action[dumping rows %.1fM/%.2f%%]",
 						getppid (), sid, rows/1000000.0, pct);
-				say_info ("dumper pid %"PRIu32": dumping shard [%"PRIu16"] actions (dumping rows %.1fM/%.2f%%)",
+				say_info ("parent[%"PRIu32"] shard[%"PRIu16"] action[dumping rows %.1fM/%.2f%%]",
 							getppid (), sid, rows/1000000.0, pct);
 			}
 
@@ -1611,9 +1611,9 @@ snapshot:(XLog*)_snap ssn:(u64)_ssn
 				{
 					float pct = 100.0*rows/total_rows;
 
-					title ("dumper pid %"PRIu32": dumping shard [%"PRIu16"] actions (dumping rows %.1fM/%.2f%%)",
+					title ("parent[%"PRIu32"] shard[%"PRIu16"] action[dumping rows %.1fM/%.2f%%]",
 							getppid (), sid, rows/1000000.0, pct);
-					say_info ("dumper pid %"PRIu32": dumping shard [%"PRIu16"] actions (dumping rows %.1fM/%.2f%%)",
+					say_info ("parent[%"PRIu32"] shard[%"PRIu16"] action[dumping rows %.1fM/%.2f%%]",
 								getppid (), sid, rows/1000000.0, pct);
 				}
 			}
@@ -1621,8 +1621,8 @@ snapshot:(XLog*)_snap ssn:(u64)_ssn
 			//
 			// Трек операции в заголовке процесса и в логе
 			//
-			title ("dumper pid %"PRIu32": dumping shard [%"PRIu16"] actions (dumping indexes)", getppid (), sid);
-			say_info ("dumper pid %"PRIu32": dumping shard [%"PRIu16"] actions (dumping indexes)", getppid (), sid);
+			title ("parent[%"PRIu32"] shard[%"PRIu16"] action[dumping indexes]", getppid (), sid);
+			say_info ("parent[%"PRIu32"] shard[%"PRIu16"] action[dumping indexes]", getppid (), sid);
 
 			//
 			// Пишем конфигурацию индексов в конце снапшота, чтобы они перегенерировались
