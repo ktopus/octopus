@@ -357,11 +357,11 @@ static void
 notify_reload (struct octopus_cfg* _old _unused_, struct octopus_cfg* _new)
 {
 	//
-	// Запуск подсистемы возможен только в нормальном режиме, чтобы startup и
-	// standby/* режимы не засирали логи, а режим beholder не перехватывал
-	// сокет получения сообщений у primary)
+	// Запуск подсистемы возможен только для основного процесса, чтобы startup
+	// и standby/* режимы не засирали логи и не перехватывали сокет получения
+	// сообщений у primary)
 	//
-	if (rcvr_mode () != RCVR_MODE_NORMAL)
+	if (rcvr_mode () != RCVR_MODE_PRIMARY)
 		return;
 
 	switch (rcvr_mode ())

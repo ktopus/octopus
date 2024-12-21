@@ -99,28 +99,14 @@ level_to_char(int level)
 static const char*
 process_type ()
 {
+	static char buf[64];
+
 	if (master_pid == getpid ())
-	{
-		switch (rcvr_mode ())
-		{
-			case RCVR_MODE_NORMAL:
-				return " [primary]";
+		snprintf (buf, sizeof (buf) - 1, " [%s]", rcvr_mode_a (rcvr_mode ()));
+	else
+		buf[0] = '\0';
 
-			case RCVR_MODE_STANDBY_LOCAL:
-				return " [standby/local]";
-
-			case RCVR_MODE_STANDBY_REMOTE:
-				return " [standby/remote]";
-
-			case RCVR_MODE_STANDBY_BEHOLDER:
-				return " [standby/beholder]";
-
-			default:
-				return " [startup]";
-		}
-	}
-
-	return "";
+	return buf;
 }
 
 void

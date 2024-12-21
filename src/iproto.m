@@ -790,11 +790,10 @@ iproto_need_route (struct iproto_handler* _ih, struct iproto* _msg)
 	assert (_msg);
 
 	//
-	// Запрос может быть перенаправлен только в случае, если инстанс находится
-	// в нормальном режиме работы (в режиме hot standby он не обрабатывает
-	// UDP-уведомления от лидеров и не настраивает прокси)
+	// Запрос может быть перенаправлен только в случае, если инстанс является
+	// основным процессом
 	//
-	if (rcvr_mode () != RCVR_MODE_NORMAL)
+	if (rcvr_mode () != RCVR_MODE_PRIMARY)
 		return false;
 
 	//

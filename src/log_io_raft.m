@@ -2200,7 +2200,7 @@ raft_as_leader (Raft* _self)
 	assert (_self);
 	assert (_self->m_role_recursion >= 0);
 	assert (raft_is_valid (_self) && raft_is_local (_self));
-	assert (rcvr_mode () == RCVR_MODE_NORMAL);
+	assert (rcvr_mode () == RCVR_MODE_PRIMARY);
 	assert (raft_peer_idx (_self, cfg_hostname_id ()) == 0);
 
 	//
@@ -2302,7 +2302,7 @@ raft_as_candidate (Raft* _self, u64 _term)
 	assert ((_self->m_term < _term));
 	assert (_self->m_role == SHARD_ROLE_FOLLOWER);
 	assert (raft_is_valid (_self) && raft_is_local (_self));
-	assert (rcvr_mode () == RCVR_MODE_NORMAL);
+	assert (rcvr_mode () == RCVR_MODE_PRIMARY);
 
 	//
 	// Если данный вызов первый, то запускаем реальную смену режима. Иначе
@@ -2395,7 +2395,7 @@ raft_as_follower (Raft* _self, u64 _term, int _restart)
 	// В режиме, отличном от NORMAL, все соединения всегда закрываются.
 	// Загрузкой данных в шард занимается код в log_io_recovery
 	//
-	if (rcvr_mode () != RCVR_MODE_NORMAL)
+	if (rcvr_mode () != RCVR_MODE_PRIMARY)
 		_restart = RAFT_RESTART_NOTHING;
 
 	//
@@ -3329,7 +3329,7 @@ raft_apply (Raft* _self, u8 _flags, u64 _ssn, u16 _tag, u32 _len, const void* _d
 			// нормальном режиме работы инстанса. В других режимах им
 			// управляют извне
 			//
-			if ((rcvr_mode () == RCVR_MODE_NORMAL) && (_self->m_load_from != 0))
+			if ((rcvr_mode () == RCVR_MODE_PRIMARY) && (_self->m_load_from != 0))
 			{
 				if ((*(i8*)_data == SHARD_STATE_VALID_D) && (source == SHARD_ROW_REMOTE))
 				{
@@ -3405,7 +3405,7 @@ raft_apply (Raft* _self, u8 _flags, u64 _ssn, u16 _tag, u32 _len, const void* _d
 					//     4) лог шарда на инстансе до конца закоммичен
 					//     5) данный инстанс является лидером конфигурации
 					//
-					bool is_a_leader = (rcvr_mode () == RCVR_MODE_NORMAL) &&
+					bool is_a_leader = (rcvr_mode () == RCVR_MODE_PRIMARY) &&
 									   (_self->m_sterm == _self->m_term) &&
 									   ((_self->m_vote == 0) || (_self->m_vote == cfg_hostname_id ())) &&
 									   (_self->m_committed == TAILQ_LAST (&_self->m_log, log_tailq)) &&
@@ -4833,7 +4833,7 @@ raft_watch (va_list _ap)
 		// Проверяем, что ещё не закончилось время ожидания лидера или
 		// мы находимся в режимах HOT STANDBY или POR
 		//
-		if ((ev_now () < self->m_deadline) || (rcvr_mode () != RCVR_MODE_NORMAL) || (self->m_mode == SHARD_MODE_POR))
+		if ((ev_now () < self->m_deadline) || (rcvr_mode () != RCVR_MODE_PRIMARY) || (self->m_mode == SHARD_MODE_POR))
 		{
 			//
 			// Ждём пока не истечёт время подтверждения полномочий лидера или
@@ -4859,7 +4859,7 @@ raft_watch (va_list _ap)
 			//
 			if (r > 0)
 			{
-				assert (rcvr_mode () == RCVR_MODE_NORMAL);
+				assert (rcvr_mode () == RCVR_MODE_PRIMARY);
 				assert (r == RAFT_FLAGS_ADD_DEADLINE);
 
 				ev_tstamp deadline = *(ev_tstamp*)fiber_getv ();
@@ -4902,7 +4902,7 @@ raft_watch (va_list _ap)
 				// двигаем время ожидания дальше и ждём опять и так пока либо лидер
 				// не очнётся, либо пока не запустят принудительные перевыборы
 				//
-				if ((rcvr_mode () != RCVR_MODE_NORMAL) || (self->m_mode == SHARD_MODE_POR))
+				if ((rcvr_mode () != RCVR_MODE_PRIMARY) || (self->m_mode == SHARD_MODE_POR))
 				{
 					say_warn ("%s: shard:%"PRIu16" leader seems to be not alive, waiting ...", __func__,
 							  self->m_id);
@@ -5464,7 +5464,7 @@ raft_check_request (Raft* _self, struct raft_msg* _mhd)
 	// Мы получили RAFT-запрос, когда у нас режим работы вообще не предполагает
 	// соединение с кем-то в рамках шарда
 	//
-	if (rcvr_mode () != RCVR_MODE_NORMAL)
+	if (rcvr_mode () != RCVR_MODE_PRIMARY)
 	{
 		say_warn ("%s: shard:%"PRIu16" ignore request from leader/candidate in non normal mode",
 				  __func__, _self->m_id);
@@ -7096,7 +7096,7 @@ force_leader:(ev_tstamp)_delay
 	assert (m_role == SHARD_ROLE_FOLLOWER);
 	assert (m_watch);
 
-	if (rcvr_mode () != RCVR_MODE_NORMAL)
+	if (rcvr_mode () != RCVR_MODE_PRIMARY)
 	{
 		say_info ("%s: force leader ignored due NOT STANDBY mode", __func__);
 		return;
@@ -7217,7 +7217,7 @@ info:(struct tbuf*)_out ind:(u8)_ind
 	//
 	if (m_role == SHARD_ROLE_FOLLOWER)
 	{
-		if (rcvr_mode () == RCVR_MODE_NORMAL)
+		if (rcvr_mode () == RCVR_MODE_PRIMARY)
 			tbuf_printf (_out, "%sfeed: {status: '%s', from: '%s'}"CRLF, ind,
 						 ((m_load_from != 0) ? "run" : "stop"),
 						 ((m_load_from != 0) ? cfg_peer_name (m_load_from) : "none"));
@@ -7275,7 +7275,7 @@ run:(u8)_peer
 	// режиме. Во всех остальных случаях управление шардом должно
 	// выполняться извне через загрузку записей в recover_row
 	//
-	if (rcvr_mode () == RCVR_MODE_NORMAL)
+	if (rcvr_mode () == RCVR_MODE_PRIMARY)
 	{
 		//
 		// Запуск шарда может выполняться в случае перехода инстанса к

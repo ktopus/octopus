@@ -878,33 +878,6 @@ rcvr_snapshot_request ()
 	return true;
 }
 
-/**
- * @brief Режим работы в текстовом представлении
- */
-static const char*
-rcvr_mode_a (int _mode)
-{
-	switch (_mode)
-	{
-		case RCVR_MODE_STARTUP:
-			return "startup";
-
-		case RCVR_MODE_NORMAL:
-			return "normal";
-
-		case RCVR_MODE_STANDBY_LOCAL:
-			return "standby/local";
-
-		case RCVR_MODE_STANDBY_REMOTE:
-			return "standby/remote";
-
-		case RCVR_MODE_STANDBY_BEHOLDER:
-			return "standby/beholder";
-	}
-
-	return "unknown";
-}
-
 u16
 rcvr_shard_to (u16 _sid)
 {
@@ -958,7 +931,34 @@ rcvr_mode ()
 	// и захвачены каталоги)
 	//
 	assert (g_wlog);
-	return RCVR_MODE_NORMAL;
+	return RCVR_MODE_PRIMARY;
+}
+
+/**
+ * @brief Режим работы в текстовом представлении
+ */
+const char*
+rcvr_mode_a (int _mode)
+{
+	switch (_mode)
+	{
+		case RCVR_MODE_STARTUP:
+			return "startup";
+
+		case RCVR_MODE_PRIMARY:
+			return "primary";
+
+		case RCVR_MODE_STANDBY_LOCAL:
+			return "standby/local";
+
+		case RCVR_MODE_STANDBY_REMOTE:
+			return "standby/remote";
+
+		case RCVR_MODE_STANDBY_BEHOLDER:
+			return "standby/beholder";
+	}
+
+	return "unknown";
 }
 
 id<Shard>
@@ -1433,7 +1433,7 @@ rcvr_shard_create (u16 _sid, u8 _type, const char* _module, u8 _pcount, const ch
 	//
 	// Проверяем режим работы
 	//
-	if (rcvr_mode () != RCVR_MODE_NORMAL)
+	if (rcvr_mode () != RCVR_MODE_PRIMARY)
 		iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "instance is not in normal mode");
 
 	//
@@ -1693,7 +1693,7 @@ rcvr_udp_notify ()
 		// Если работаем в режимах local/remote hot standby, то ничего
 		// не рассылаем
 		//
-		if (rcvr_mode () != RCVR_MODE_NORMAL)
+		if (rcvr_mode () != RCVR_MODE_PRIMARY)
 			continue;
 
 		//
@@ -1741,7 +1741,7 @@ static void
 rcvr_udp_notify_cb (struct iproto* _msg)
 {
 	assert (_msg);
-	assert (rcvr_mode () == RCVR_MODE_NORMAL);
+	assert (rcvr_mode () == RCVR_MODE_PRIMARY);
 
 	//
 	// Запись в таблице шардов, к которой относится сообщение
@@ -2048,7 +2048,7 @@ rcvr_udp_check ()
 		// Если находимся в режимах local/remote hot standby, то ничего не
 		// проверяем
 		//
-		if (rcvr_mode () != RCVR_MODE_NORMAL)
+		if (rcvr_mode () != RCVR_MODE_PRIMARY)
 			continue;
 
 		//
@@ -2553,7 +2553,7 @@ rcvr_shard_alter_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	//
 	// Проверяем режим работы
 	//
-	if (rcvr_mode () != RCVR_MODE_NORMAL)
+	if (rcvr_mode () != RCVR_MODE_PRIMARY)
 		iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "instance is not in normal mode");
 
 	//
@@ -3086,7 +3086,7 @@ rcvr_shard_alter_follower_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	//
 	// Проверяем режим работы
 	//
-	if (rcvr_mode () != RCVR_MODE_NORMAL)
+	if (rcvr_mode () != RCVR_MODE_PRIMARY)
 		iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "instance is not in normal mode");
 
 	//
@@ -4239,7 +4239,7 @@ rcvr_config_check (struct octopus_cfg* _new)
 		// При запуске в нормальном режиме уже нельзя вернуться обратно в
 		// remote hot standby
 		//
-		if (rcvr_mode () == RCVR_MODE_NORMAL)
+		if (rcvr_mode () == RCVR_MODE_PRIMARY)
 		{
 			say_error ("%s: can't switch into remote hot standby from normal mode",
 					   __func__);
