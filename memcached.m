@@ -3713,7 +3713,7 @@ snapshot:(XLog*)_snap ssn:(u64)_ssn
 		//
 		// Трек операции в заголовке процесса и в логе
 		//
-		if (rows%100000 == 0)
+		if (rows%1000000 == 0)
 		{
 			float pct = 100.0*rows/total_rows;
 
