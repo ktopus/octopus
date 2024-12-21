@@ -3685,9 +3685,9 @@ snapshot:(XLog*)_snap ssn:(u64)_ssn
 	//
 	// Трек операции в заголовке процесса и в логе
 	//
-	title ("dumper pid %"PRIu32": dumping shard [%"PRIu16"] actions (counting rows)",
+	title ("parent[%"PRIu32"] shard[%"PRIu16"] action[counting rows]",
 			getppid (), sid);
-	say_info ("dumper pid %"PRIu32": dumping shard [%"PRIu16"] actions (counting rows)",
+	say_info ("parent[%"PRIu32"] shard[%"PRIu16"] action[counting rows]",
 				getppid (), sid);
 
 	//
@@ -3717,9 +3717,9 @@ snapshot:(XLog*)_snap ssn:(u64)_ssn
 		{
 			float pct = 100.0*rows/total_rows;
 
-			title ("dumper pid %"PRIu32": dumping shard [%"PRIu16"] actions (dumping rows %.1fM/%.2f%%)",
+			title ("parent[%"PRIu32"] shard[%"PRIu16"] action[dumping rows %.1fM/%.2f%%]",
 					getppid (), sid, rows/1000000.0, pct);
-			say_info ("dumper pid %"PRIu32": dumping shard [%"PRIu16"] actions (dumping rows %.1fM/%.2f%%)",
+			say_info ("parent[%"PRIu32"] shard[%"PRIu16"] action[dumping rows %.1fM/%.2f%%]",
 						getppid (), sid, rows/1000000.0, pct);
 		}
 	}
