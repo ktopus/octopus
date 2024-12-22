@@ -877,11 +877,6 @@ octopus(int argc, char **argv)
 #endif
 	const char *cfg_paramname = NULL;
 
-	//
-	// Начинаем отсчёт времени работы программы
-	//
-	tnt_uptime ();
-
 	master_pid = getpid();
 	srand(master_pid);
 #ifdef HAVE_LIBELF
