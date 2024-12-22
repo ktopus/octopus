@@ -1621,8 +1621,10 @@ snapshot:(XLog*)_snap ssn:(u64)_ssn
 			//
 			// Трек операции в заголовке процесса и в логе
 			//
-			title ("parent[%"PRIu32"] shard[%"PRIu16"] action[dumping indexes]", getppid (), sid);
-			say_info ("parent[%"PRIu32"] shard[%"PRIu16"] action[dumping indexes]", getppid (), sid);
+			title ("parent[%"PRIu32"] shard[%"PRIu16"] action[dumping indexes of osp:%d]",
+					getppid (), sid, osp->n);
+			say_info ("parent[%"PRIu32"] shard[%"PRIu16"] action[dumping indexes of osp:%d]",
+					  getppid (), sid, osp->n);
 
 			//
 			// Пишем конфигурацию индексов в конце снапшота, чтобы они перегенерировались
