@@ -622,7 +622,7 @@ static int pid_file2 = -1;
  * @brief Записать
  */
 static void
-write_master_pid (int _pid, const char* _file)
+write_pid (int _pid, const char* _file)
 {
 	//
 	// Проверяем размер PID-файла, если он не пуст, то мы обнаружили PID-файл,
@@ -714,9 +714,9 @@ create_pid (void)
 	// Здесь нам нужно записать в открытый PID-файл номер нашего процесса
 	//
 	if (pid_file >= 0)
-		write_master_pid (pid_file, cfg.pid_file);
+		write_pid (pid_file, cfg.pid_file);
 	else
-		write_master_pid (pid_file2, cfg_pid_file2);
+		write_pid (pid_file2, cfg_pid_file2);
 }
 
 /**
@@ -755,13 +755,13 @@ remove_pid (void)
 }
 
 bool
-master_pid_locked (void)
+primary_pid_locked (void)
 {
 	return pid_file >= 0;
 }
 
 bool
-wait4masterpid (void)
+wait4primary_pid (void)
 {
 	//
 	// Если мы находимся в режиме дополнительного процесса
@@ -823,7 +823,7 @@ wait4masterpid (void)
 			//
 			// Пишем свой идентификатор в PID-файл основного процесса
 			//
-			write_master_pid (pid_file, cfg.pid_file);
+			write_pid (pid_file, cfg.pid_file);
 		}
 	}
 

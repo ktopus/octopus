@@ -227,12 +227,12 @@ void unzero_io_collect_interval();
 /**
  * @brief Проверить, захвачена ли блокировка на PID-файл основного процесса
  */
-bool master_pid_locked (void);
+bool primary_pid_locked (void);
 
 /**
  * @brief Ждать возможности перейти в режим [primary] процесса
  */
-bool wait4masterpid (void);
+bool wait4primary_pid (void);
 
 /* global seed for randoms and hashes */
 extern u64 seed[2];

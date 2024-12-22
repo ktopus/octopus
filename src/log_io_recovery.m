@@ -919,7 +919,7 @@ rcvr_mode ()
 	//
 	if (g_rcvr_hot_standby.reader)
 	{
-		if (master_pid_locked ())
+		if (primary_pid_locked ())
 			return ([g_rcvr_hot_standby.reader source] == SHARD_ROW_LOCAL) ?
 						RCVR_MODE_STANDBY_LOCAL : RCVR_MODE_STANDBY_REMOTE;
 
@@ -3705,7 +3705,7 @@ rcvr_wait4primary (va_list _ap)
 	//
 	// Ждём возможности запуститься, как основной процесс
 	//
-	if (!wait4masterpid ())
+	if (!wait4primary_pid ())
 		exit (EXIT_FAILURE);
 
 	//
