@@ -522,7 +522,7 @@ title (const char* _fmt, ...)
 	// Добавляем тип процесса
 	//
 	if (master_pid == getpid ())
-		cat (buf, sizeof (buf), "as:", rcvr_mode_a (rcvr_mode ()), "");
+		cat (buf, sizeof (buf), "as:", rcvr_mode_a (rcvr_mode ()), " ");
 
 	//
 	// Добавляем имя хоста, причём для всех процессов, запускаемых в
