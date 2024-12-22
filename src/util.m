@@ -519,12 +519,6 @@ title (const char* _fmt, ...)
 #endif
 
 	//
-	// Добавляем тип процесса
-	//
-	if (master_pid == getpid ())
-		cat (buf, sizeof (buf), "as:", rcvr_mode_a (rcvr_mode ()), " ");
-
-	//
 	// Добавляем имя хоста, причём для всех процессов, запускаемых в
 	// рамках данной конфигурации octopus чтобы можно было группировать
 	// их по имени хоста
@@ -533,6 +527,12 @@ title (const char* _fmt, ...)
 	if (cfg.hostname)
 		cat (buf, sizeof (buf), "name:", cfg.hostname, " ");
 #endif
+
+	//
+	// Добавляем тип процесса (не для дочерних процессов)
+	//
+	if (master_pid == getpid ())
+		cat (buf, sizeof (buf), "as:", rcvr_mode_a (rcvr_mode ()), " ");
 
 	//
 	// Для главного процесса выводим имя хоста и список модулей, которые можно
