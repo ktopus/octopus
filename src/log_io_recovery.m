@@ -3907,15 +3907,15 @@ rcvr_run_final (va_list _ap)
 			panic ("%s: initialization cancelled", __func__);
 
 		//
-		// Начинаем отсчёт времени работы программы
-		//
-		tnt_uptime ();
-
-		//
 		// Начали инициализацию
 		//
 		say_info ("%s: global initialization ...", __func__);
 		title (NULL);
+
+		//
+		// Начинаем отсчёт времени работы программы
+		//
+		tnt_uptime ();
 
 		//
 		// Локальный загрузчик начиная с самого свежего снапшота
