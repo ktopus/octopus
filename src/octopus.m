@@ -470,11 +470,10 @@ octopus_version(void)
 	return version;
 }
 
-
 unsigned
-tnt_uptime(void)
+tnt_uptime (void)
 {
-	static double boot;
+	static ev_tstamp boot = 0.0;
 	if (unlikely(boot == 0))
 		boot = ev_now();
 
@@ -877,6 +876,11 @@ octopus(int argc, char **argv)
 	const char *cat_filename = NULL;
 #endif
 	const char *cfg_paramname = NULL;
+
+	//
+	// Начинаем отсчёт времени работы программы
+	//
+	tnt_uptime ();
 
 	master_pid = getpid();
 	srand(master_pid);
