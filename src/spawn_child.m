@@ -372,7 +372,8 @@ spawner ()
 		if ((len == 0) || (len < 0) || (len == (sizeof (request) + sizeof (buf))))
 		{
 			//
-			// Если возникла ошибка чтения данных от родительского процесса
+			// Если возникла ошибка чтения данных от родительского процесса (-1)
+			// или EOF (0)
 			//
 			if (len <= 0)
 				say_info ("%s: parent process gone, exiting", __func__);
