@@ -9,6 +9,7 @@
 
 #include <ctype.h>
 #include <sys/stat.h>
+#include <sys/prctl.h>
 #include <fcntl.h>
 
 #include <sys/resource.h>
@@ -679,6 +680,11 @@ rcvr_snapshot_run ()
 		return -1;
 
 	//
+	// Запоминаем текущий pid данного процесса
+	//
+	pid_t bfork = getpid ();
+
+	//
 	// Форкаемся для того, чтобы сохранять снапшот в отдельном процессе и не
 	// блокировать основной
 	//
@@ -698,8 +704,31 @@ rcvr_snapshot_run ()
 		// снапшот
 		//
 		case 0:
+			//
+			// Настраиваем текущую нить для вывода в лог
+			//
 			fiber->name = "dumper";
 			title ("(%"PRIu32")", getppid ());
+
+			//
+			// Настраиваем завершение процесса сохранения снапшота вместе с
+			// родительским процессом
+			//
+			int r = prctl (PR_SET_PDEATHSIG, SIGTERM);
+			if (r < 0)
+			{
+				say_syserror ("%s: can't set PR_SET_PDEATHSIG to SIGTERM", __func__);
+				_exit (errno);
+			}
+			//
+			// Проверка на случай, если родительский процесс завершился раньше,
+			// чем дочерний успел вызвать prctl и его присоединили к init
+			//
+			if (bfork != getppid ())
+			{
+				say_info ("%s: parent process gone, exiting", __func__);
+				_exit (EXIT_FAILURE);
+			}
 
 			//
 			// Максимально, хотя и очень грубо, освобождаем ресурсы. После
@@ -763,7 +792,7 @@ rcvr_snapshot_run ()
 			//
 			// Выполняем сброс снапшота на диск в синхронном (!!!) режиме
 			//
-			int r = rcvr_snapshot_write (wstate);
+			r = rcvr_snapshot_write (wstate);
 
 #ifdef COVERAGE
 			__gcov_flush ();
