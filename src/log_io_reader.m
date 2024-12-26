@@ -1757,7 +1757,7 @@ reader_remote_handshake_v2 (WLogReaderRemote* _self)
 		if (reader_remote_send (_self->m_fd, &req, data, nelem (data)) != (sizeof (req) + req.data_len))
 		{
 			say_debug ("%s: can't send handshake to:%s", __func__,
-					   sintoa (&_self->m_peer));
+					   sintoa (&_self->m_peer, NULL));
 
 			reader_is_done (_self, WLOG_READER_STATE_RETRY_LATER);
 			reader_remote_close (_self);
@@ -1902,7 +1902,7 @@ reader_remote_handshake_v3 (WLogReaderRemote* _self)
 	if (reader_remote_send (_self->m_fd, &req, data, nelem (data)) != (sizeof (req) + req.data_len))
 	{
 		say_error ("%s: can't send handshake request to:%s for feeder:%s",
-				   __func__, sintoa (&_self->m_peer), feeder);
+				   __func__, sintoa (&_self->m_peer, NULL), feeder);
 
 		reader_is_done (_self, WLOG_READER_STATE_RETRY_LATER);
 		reader_remote_close (_self);
@@ -1977,7 +1977,7 @@ reader_remote_connect (WLogReaderRemote* _self)
 	//
 	if (_self->m_fd < 0)
 	{
-		say_debug ("%s: connect to %s", __func__, sintoa (&_self->m_peer));
+		say_debug ("%s: connect to %s", __func__, sintoa (&_self->m_peer, NULL));
 
 		//
 		// Состояние соединения

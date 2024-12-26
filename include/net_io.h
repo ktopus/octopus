@@ -259,8 +259,8 @@ int server_socket (int _type, struct sockaddr* _saddr, int _nonblock, void (*_on
 int atosin(const char *orig, struct sockaddr_in *addr);
 int atosun(const char *orig, struct sockaddr_un *addr);
 int atosaddr(const char *orig, struct sockaddr *addr);
-const char *sintoa(const struct sockaddr_in *addr);
-const char *saddrtoa(const struct sockaddr *addr);
+const char *sintoa(const struct sockaddr_in* _addr, char* _buf);
+const char *saddrtoa(const struct sockaddr* _addr, char* _buf);
 const char *net_fd_name(int fd);
 const char *net_sin_name(const struct sockaddr_in *addr);
 int net_fixup_addr(char **addr, int port);

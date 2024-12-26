@@ -220,13 +220,13 @@ block_send_fb (va_list _ap _unused_)
 			{
 				stat_sum_static (g_graphite_statbase, SEND_BLOCK_ERRS, 1);
 				say_error ("%s: can't send block to '%s' due EOF", __func__,
-						   sintoa (&g_addr));
+						   sintoa (&g_addr, NULL));
 			}
 			else if (r < 0)
 			{
 				stat_sum_static (g_graphite_statbase, SEND_BLOCK_ERRS, 1);
 				say_syserror ("%s: can't send block to '%s'", __func__,
-							  sintoa (&g_addr));
+							  sintoa (&g_addr, NULL));
 			}
 		}
 

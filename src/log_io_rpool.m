@@ -368,7 +368,7 @@ rpool_hot_standby (va_list _ap)
 	if ([reader source] == SHARD_ROW_LOCAL)
 		strcpy (peer, "local");
 	else
-		strcpy (peer, sintoa ([(WLogReaderRemote*)reader peer]));
+		strcpy (peer, sintoa ([(WLogReaderRemote*)reader peer], NULL));
 
 	//
 	// Начинаем работу нити загрузки

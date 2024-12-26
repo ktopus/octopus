@@ -1019,7 +1019,7 @@ tcp_async_connect (struct tac_state* _s, ev_watcher* _w,
 		{
 			if (bind (fd, (struct sockaddr *)_src, sizeof(*_src)) < 0)
 			{
-				say_syserror ("bind(%s)", sintoa (_src));
+				say_syserror ("bind(%s)", sintoa (_src, NULL));
 				goto error;
 			}
 		}
@@ -1270,7 +1270,8 @@ server_socket (int _type, struct sockaddr *_saddr, int _nonblock, void (*_on_bin
 	int keepalive_count = 0;
 #endif
 
-	const char* saddr_str = saddrtoa (_saddr);
+	char buf[22] = {0};
+	const char* saddr_str = saddrtoa (_saddr, buf);
 	int saddr_size = (_saddr->sa_family == AF_INET) ? sizeof (struct sockaddr_in) : sizeof(struct sockaddr_un);
 
 	if (_on_bind)
@@ -1370,10 +1371,10 @@ tcp_server (va_list _ap)
 {
 	struct tcp_server_state state;
 	state.io.coro = 1;
-	state.addr    = va_arg(_ap, const char *);
-	state.handler = va_arg(_ap, void (*)(int, void *, struct tcp_server_state *));
+	state.addr    = va_arg(_ap, const char*);
+	state.handler = va_arg(_ap, void (*)(int, void*, struct tcp_server_state*));
 	state.on_bind = va_arg(_ap, void (*)(int fd));
-	state.data    = va_arg(_ap, void *);
+	state.data    = va_arg(_ap, void*);
 
 	//
 	// Проверяем корректность задания адреса
@@ -1698,21 +1699,23 @@ atosaddr(const char *str, struct sockaddr *addr)
 }
 
 const char*
-sintoa (const struct sockaddr_in *addr)
+sintoa (const struct sockaddr_in* _addr, char* _buf)
 {
-	static char buf[22]; /* strlen(xxx.xxx.xxx.xxx:yyyyy) + 1 */
-	snprintf (buf, sizeof(buf), "%s:%i",
-			  inet_ntoa(addr->sin_addr), ntohs(addr->sin_port));
-	return buf;
+	static char buf[22] = {0}; /* strlen(xxx.xxx.xxx.xxx:yyyyy) + 1 */
+
+	char* pbuf = _buf ?: buf;
+	snprintf (pbuf, sizeof(buf), "%s:%i",
+			  inet_ntoa(_addr->sin_addr), ntohs(_addr->sin_port));
+	return pbuf;
 }
 
 const char*
-saddrtoa (const struct sockaddr* _addr)
+saddrtoa (const struct sockaddr* _addr, char* _buf)
 {
 	switch (_addr->sa_family)
 	{
 		case AF_INET:
-			return sintoa ((const struct sockaddr_in *)_addr);
+			return sintoa ((const struct sockaddr_in *)_addr, _buf);
 
 		case AF_UNIX:
 			return ((struct sockaddr_un *)_addr)->sun_path;
@@ -1757,11 +1760,11 @@ net_sin_name(const struct sockaddr_in *addr)
 	static char buf[16+22];
 	const char *name = sintoname(addr);
 	if (name) {
-		snprintf(buf, sizeof(buf), "%s/%s", sintoname(addr), sintoa(addr));
+		snprintf(buf, sizeof(buf), "%s/%s", sintoname(addr), sintoa(addr, NULL));
 		return buf;
 	}
 #endif
-	return sintoa(addr);
+	return sintoa(addr, NULL);
 }
 
 const char *
