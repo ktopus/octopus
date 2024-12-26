@@ -614,7 +614,7 @@ feeder_connect (va_list _ap)
 		socklen_t addrlen = sizeof (addr);
 		if (getpeername (cfd, (struct sockaddr *)&addr, &addrlen) != -1)
 		{
-			const char* name = sintoa (&addr);
+			const char* name = sintoa (&addr, NULL);
 			if (name)
 				strcpy (peer, name);
 		}
@@ -1328,7 +1328,8 @@ feeder_init (void)
 	//
 	// Приём соединений с фидером на заданном порту
 	//
-	if (!fiber_create ("feeder/acceptor", tcp_server, sintoa (wal_feeder), feeder_accept, NULL, NULL))
+	char buf[22] = {0};
+	if (!fiber_create ("feeder/acceptor", tcp_server, sintoa (wal_feeder, buf), feeder_accept, NULL, NULL))
 		panic ("%s: can't start feeder acceptor", __func__);
 }
 
