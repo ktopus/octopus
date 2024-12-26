@@ -4026,6 +4026,13 @@ rcvr_run_final (va_list _ap)
 		// Инициализируем первичный сервис для работы протокола @a iproto, он
 		// должен работать обязательно
 		//
+		// FIXME: здесь возникла проблемка, если primary стартует параллельно
+		//        с standby/beholder, то он может не успеть до него подняться
+		//        и захватить порты iproto и их перехватит beholder, что
+		//        по факту заблокирует работу инстанса до остановки beholder.
+		//        То есть сейчас beholder можно запускать только после полного
+		//        понятия primary
+		//
 		say_info ("initialize primary service");
 		iproto_service (&g_rcvr_primary, cfg.primary_addr);
 		g_rcvr_primary.options = SERVICE_SHARDED;
