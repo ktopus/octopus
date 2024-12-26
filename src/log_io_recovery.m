@@ -1146,6 +1146,7 @@ rcvr_info_brief (struct tbuf* _out)
 	tbuf_printf (_out, "%sslab_bytes_used: %"PRIu64 CRLF, ind, slab_bytes_used);
 	tbuf_printf (_out, "%sslab_items: %"PRIu64      CRLF, ind, slab_items);
 	tbuf_printf (_out, "%smode: '%s'"               CRLF, ind, rcvr_mode_a (rcvr_mode ()));
+	tbuf_printf (_out, "%sbeholder: %"PRIi32        CRLF, ind, beholder_is_run ());
 	tbuf_printf (_out, "%slsn: %"PRIu64             CRLF, ind, (rcvr_wstate () ? rcvr_wstate ()->lsn : 0));
 	tbuf_printf (_out, "%ssnapshot: %"PRIu64        CRLF, ind, g_snapshot_lsn);
 	tbuf_printf (_out, "%snop_hb_delay: %0.3f"      CRLF, ind, cfg.nop_hb_delay);
@@ -3866,6 +3867,11 @@ rcvr_wait4primary (va_list _ap)
 	//
 	graphite_restart ();
 
+	//
+	// Перезапускаем второй порт администрирования
+	//
+	admin2_restart ();
+
 	say_info ("%s: now I am a primary process", __func__);
 	title (NULL);
 }
@@ -4118,6 +4124,11 @@ rcvr_run_final (va_list _ap)
 		// Запускаем отправку статистики в Графит
 		//
 		graphite_restart ();
+
+		//
+		// Перезапускаем второй порт администрирования
+		//
+		admin2_restart ();
 	}
 
 	//

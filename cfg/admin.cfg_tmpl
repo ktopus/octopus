@@ -1,5 +1,14 @@
-# admin port
-# used for admin's connections
+#
+# admin port используется для соединения с основным процессом
+#
 admin_addr = NULL, ro
 admin_port = 0, ro
+
+#
+# admin port2 используется для соединения с процессом standby/beholder или
+# standby/local
+#
+admin_addr2 = NULL, ro
+admin_port2 = 0, ro
+
 admin_exec_lua = 0, rw

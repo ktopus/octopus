@@ -543,6 +543,41 @@ admin_accept (int _fd, void* _data _unused_)
 	fiber_create ("admin/handler", admin_handler, _fd);
 }
 
+/**
+ * @brief Нить, принимающая соединения на втором порту
+ */
+static Fiber* g_admin2 = nil;
+
+void
+admin2_restart (void)
+{
+	if (cfg.local_hot_standby)
+	{
+		if (g_admin2)
+		{
+			if ((rcvr_mode () != RCVR_MODE_STARTUP) &&
+				(rcvr_mode () != RCVR_MODE_STANDBY_LOCAL) &&
+				(rcvr_mode () != RCVR_MODE_STANDBY_BEHOLDER))
+			{
+				fiber_cancel (g_admin2);
+			}
+		}
+		else
+		{
+			if ((!primary_pid_locked () && (rcvr_mode () == RCVR_MODE_STARTUP)) ||
+				(rcvr_mode () == RCVR_MODE_STANDBY_LOCAL) ||
+				(rcvr_mode () == RCVR_MODE_STANDBY_BEHOLDER))
+			{
+				if (cfg.admin_addr2)
+				{
+					if (!(g_admin2 = fiber_create ("admin/acceptor2", tcp_server, cfg.admin_addr2, admin_accept, NULL, NULL)))
+						say_syserror ("can't start tcp_server on :`%s'", cfg.admin_addr2);
+				}
+			}
+		}
+	}
+}
+
 static void
 admin_init (void)
 {
@@ -551,14 +586,20 @@ admin_init (void)
 
 	if (!fiber_create ("admin/acceptor", tcp_server, cfg.admin_addr, admin_accept, NULL, NULL))
 		say_syserror ("can't start tcp_server on :`%s'", cfg.admin_addr);
+
+	admin2_restart ();
 }
 
 static int
 admin_fixup_addr(struct octopus_cfg *conf)
 {
-	extern void out_warning(int v, char *format, ...);
+	extern void out_warning (int v, char *format, ...);
+
 	if (net_fixup_addr (&conf->admin_addr, conf->admin_port) < 0)
-		out_warning(0, "Option 'admin_addr' is overridden by 'admin_port'");
+		out_warning (0, "Option 'admin_addr' is overridden by 'admin_port'");
+
+	if (net_fixup_addr (&conf->admin_addr2, conf->admin_port2) < 0)
+		out_warning (0, "Option 'admin_addr2' is overridden by 'admin_port2'");
 
 	return 0;
 }
