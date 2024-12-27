@@ -3942,15 +3942,40 @@ rcvr_run_final (va_list _ap)
 			panic ("%s: initialization cancelled", __func__);
 
 		//
+		// Начинаем отсчёт времени работы программы
+		//
+		tnt_uptime ();
+
+		//
 		// Начали инициализацию
 		//
 		say_info ("%s: global initialization ...", __func__);
 		title (NULL);
 
 		//
-		// Начинаем отсчёт времени работы программы
+		// Инициализируем первичный сервис для работы протокола iproto, он
+		// должен работать обязательно
 		//
-		tnt_uptime ();
+		// Для того, чтобы не возникала гонка за порты с процессом бихолдера,
+		// который может быть запущен параллельно и на больших данных загрузить
+		// их первым, захват портов делаем здесь. Заодно инстанс начнёт отвечать
+		// на PING-запросы. А уже остальную иницаилизацию сделаем после
+		// загрузки данных. То есть главная задача здесь как можно быстрее
+		// захватить порты
+		//
+		say_info ("initialize primary service");
+		iproto_service (&g_rcvr_primary, cfg.primary_addr);
+		g_rcvr_primary.options = SERVICE_SHARDED;
+
+		//
+		// Если задан вторичный адрес, то захватываем и его
+		//
+		if (cfg.secondary_addr && (strcmp (cfg.secondary_addr, cfg.primary_addr) != 0))
+		{
+			say_info ("initialize secondary service");
+			iproto_service (&g_rcvr_secondary, cfg.secondary_addr);
+			g_rcvr_secondary.options = SERVICE_SHARDED;
+		}
 
 		//
 		// Локальный загрузчик начиная с самого свежего снапшота
@@ -4023,25 +4048,11 @@ rcvr_run_final (va_list _ap)
 		say_info ("%s: reader lsn:%"PRIu64, __func__, [g_rcvr_hot_standby.reader wstate]->lsn);
 
 		//
-		// Инициализируем первичный сервис для работы протокола @a iproto, он
-		// должен работать обязательно
+		// Если запущен приём запросов на первичном порту, то запускаем заданное
+		// в конфигурации количество нитей (но не меньше одной) для обработки
+		// входящих запросов на первичном адресе
 		//
-		// FIXME: здесь возникла проблемка, если primary стартует параллельно
-		//        с standby/beholder, то он может не успеть до него подняться
-		//        и захватить порты iproto и их перехватит beholder, что
-		//        по факту заблокирует работу инстанса до остановки beholder.
-		//        То есть сейчас beholder можно запускать только после полного
-		//        понятия primary
-		//
-		say_info ("initialize primary service");
-		iproto_service (&g_rcvr_primary, cfg.primary_addr);
-		g_rcvr_primary.options = SERVICE_SHARDED;
-		//
-		// Запускаем заданное количество нитей для обработки входящих запросов
-		// на первичном адресе. Никаких различий для разных режимов запуска
-		// сервера не делаем, так как он может переходить из одного режима в
-		// другой в процессе работы
-		//
+		if (g_rcvr_primary.acceptor)
 		{
 			int wcount = MAX (1, cfg.wal_writer_inbox_size);
 
@@ -4051,23 +4062,21 @@ rcvr_run_final (va_list _ap)
 		}
 
 		//
-		// Если задан, то запускаем дополнительный сервис
+		// Если запущен приём соединений на вторичном порту, то запускаем для
+		// него нить для обработки LUA-скриптов, запущенных через запрос EXEC_LUA
 		//
 		// Здесь запускаем только одну нить, так как вторичный адрес предназначен
 		// для обслуживания только запросов на отдачу данных и нить нужна только
 		// для обработки особо сложных запросов или запросов с вызовом LUA-процедур
 		//
-		if ((cfg.secondary_addr != NULL) && (strcmp (cfg.secondary_addr, cfg.primary_addr) != 0))
+		if (g_rcvr_secondary.acceptor)
 		{
-			say_info ("initialize secondary service");
-			iproto_service (&g_rcvr_secondary, cfg.secondary_addr);
-			g_rcvr_secondary.options = SERVICE_SHARDED;
-
+			say_info ("%s: (%i secondary workers configured)", __func__, 1);
 			fiber_create ("iproto[secondary]/worker", iproto_worker, &g_rcvr_secondary);
 		}
 
 		//
-		// Регистрируем собственные обработчики
+		// Регистрируем обработчики служебных запросов
 		//
 		rcvr_services (&g_rcvr_primary);
 	}
