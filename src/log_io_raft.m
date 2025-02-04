@@ -74,10 +74,12 @@ raft_slab_cb (int _base, void* _data _unused_)
  * @brief Определение кодов имён для статистики
  */
 #define RAFT_STAT(_)       \
-	_(RAFT_APPLY_LAG  , 0) \
-	_(RAFT_COMMIT_LAG , 1) \
-	_(RAFT_RUN_CRC_LAG, 2) \
-	_(RAFT_LOG_SIZE   , 3)
+	_(RAFT_APPLY_LAG     , 0) \
+	_(RAFT_APPLY_LAG_ALL , 1) \
+	_(RAFT_COMMIT_LAG    , 2) \
+	_(RAFT_COMMIT_LAG_ALL, 3) \
+	_(RAFT_RUN_CRC_LAG   , 4) \
+	_(RAFT_LOG_SIZE      , 5)
 
 /**
  * @brief Символические имена для кодов статистических переменных
@@ -95,7 +97,9 @@ enum raft_stat ENUM_INITIALIZER(RAFT_STAT);
 static const char* const g_raft_stat_ops[] =
 	{
 		"apply_lag",
+		"apply_lag_all",
 		"commit_lag",
+		"commit_lag_all",
 		"run_crc_lag",
 		"log_size",
 	};
@@ -2877,7 +2881,11 @@ raft_log_entry_apply (Raft* _self, struct log_entry* _le)
 	// в миллисекундах
 	//
 	if (_self->m_statbase > -1)
-		stat_aggregate_static (_self->m_statbase, RAFT_APPLY_LAG, 1000.0*(ev_now () - _le->tm));
+	{
+		if (_le->tag != (nop|TAG_TYPE_XLOG))
+			stat_aggregate_static (_self->m_statbase, RAFT_APPLY_LAG, 1000.0*(ev_now () - _le->tm));
+		stat_aggregate_static (_self->m_statbase, RAFT_APPLY_LAG_ALL, 1000.0*(ev_now () - _le->tm));
+	}
 
 	//
 	// Сдвигаем указатель применённых записей лога
@@ -2989,7 +2997,11 @@ raft_log_entry_commit (Raft* _self, struct log_entry* _le)
 	// к шарду в миллисекундах
 	//
 	if (_self->m_statbase > -1)
-		stat_aggregate_static (_self->m_statbase, RAFT_COMMIT_LAG, 1000.0*(ev_now () - _le->tm));
+	{
+		if (_le->tag != (nop|TAG_TYPE_XLOG))
+			stat_aggregate_static (_self->m_statbase, RAFT_COMMIT_LAG, 1000.0*(ev_now () - _le->tm));
+		stat_aggregate_static (_self->m_statbase, RAFT_COMMIT_LAG_ALL, 1000.0*(ev_now () - _le->tm));
+	}
 
 	//
 	// Сдвигаем указатель закоммиченных записей лога
