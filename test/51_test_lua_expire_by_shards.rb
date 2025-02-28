@@ -22,7 +22,7 @@ class Env < RunEnvBox
 			local exp = require 'box.expire'
 
 			--
-			-- По разному зачищаем таблицы
+			-- По очищаем записи с чётными ключами
 			--
 			exp.start{
 				name = "cleanup1",
@@ -36,6 +36,9 @@ class Env < RunEnvBox
 				end
 			}
 
+			--
+			-- По очищаем записи с нечётными ключами
+			--
 			exp.start{
 				name = "cleanup2",
 				space = 0,
