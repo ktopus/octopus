@@ -3,7 +3,7 @@ local fiber = require 'fiber'
 local assert = assert
 local say_error = say_error
 local say_warn = say_warn
-local pairs, type = pairs, type
+local pairs, ipairs, type = pairs, ipairs, type
 local ev_now = os.ev_now
 local tostring = tostring
 local loops_stat = stat.new('loops')
@@ -34,15 +34,23 @@ local loops_stat = stat.new('loops')
 module(...)
 
 --
--- FIXME: дать возможность ограничивать работу loop только заданным списком
---        шардов, но при этом оставить возможность работать со всеми шардами
---        инстанса, для которых он является лидером (для совместимости). Это
---        нужно, чтобы позволить работать параллельно нескольким базам данных
---        Box с разными функциями expire в рамках одного кластера
+-- Поиск следующего шарда для запуска процедуры обработки записей. Шард
+-- выбирается, если данный инстанс является для него лидером и либо
+-- список шардов не задан или шард находится в данном списке
 --
+local function next_primary_ushardn(_n, _conf)
+	local n = _n
+
+	repeat
+		n = box.next_primary_ushard_n(n)
+	until (n == -1) or (_conf.shards == nil) or (_conf.shards[n] == true)
+
+	return n
+end
+
 local function loop(state, conf)
     local end_sleep = _M.testing and 0.03 or 1
-    local first = box.next_primary_ushard_n(-1) -- conf.shards
+    local first = next_primary_ushardn(-1, conf)
     if first == -1 then
         return nil, end_sleep
     end
@@ -79,7 +87,7 @@ local function loop(state, conf)
         if sleep_till < min_sleep_till then
             min_sleep_till = sleep_till
         end
-        ushardn = box.next_primary_ushard_n(ushardn)
+        ushardn = next_primary_ushardn(ushardn, conf)
     until ushardn == -1 or sleeps[ushardn]
 
     if ushardn == -1 then
@@ -92,12 +100,33 @@ local function loop(state, conf)
 end
 
 function start(conf)
-    local newconf = {exec = conf.exec, name = conf.name, user={}}
-    local name = conf.name
-    assert(type(name) == "string")
-    for k,v in pairs(conf) do
-        newconf.user[k] = v
-    end
-    newconf.user.exec = nil
-    fiber.loop(name, loop, newconf)
+	--
+	-- Преобразуем конфигурацию пользователя в удобную для работы
+	--
+	local newconf = {exec = conf.exec, name = conf.name, user={}}
+	local name = conf.name
+	assert(type(name) == "string")
+	newconf.user.exec = nil
+
+	--
+	-- Конфигурацию пользователя переносим в таблицу user
+	--
+	for k,v in pairs(conf) do
+		newconf.user[k] = v
+	end
+
+	--
+	-- Переводим список шардов из простого массива в ассоциативный массив,
+	-- где каждому элементу из исходного списка сопоставлен true. Такой
+	-- двухуровневый способ задания конфигурации принят так как задавать
+	-- список шардов удобнее списком, а вот проверять ассоциативно
+	--
+	if conf.shards ~= nil then
+		newconf.shards = {}
+		for _, v in ipairs(conf.shards) do
+			newconf.shards[v] = true
+		end
+	end
+
+	fiber.loop(name, loop, newconf)
 end

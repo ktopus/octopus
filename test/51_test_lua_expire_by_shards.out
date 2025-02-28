@@ -1,0 +1,273 @@
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+! Проверяем корректную работу функций expire по шардам !
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+# box.ping()
+:pong
+
+# box.create_shard(0)
+:success
+
+# box.create_shard(1)
+:success
+
+# box.create_shard(2)
+:success
+
+# box.create_shard(3)
+:success
+
+# box.insert([0], {:shard=>0})
+1
+
+# box.insert([1], {:shard=>0})
+1
+
+# box.insert([2], {:shard=>0})
+1
+
+# box.insert([3], {:shard=>0})
+1
+
+# box.insert([4], {:shard=>0})
+1
+
+# box.insert([5], {:shard=>0})
+1
+
+# box.insert([6], {:shard=>0})
+1
+
+# box.insert([7], {:shard=>0})
+1
+
+# box.insert([8], {:shard=>0})
+1
+
+# box.insert([9], {:shard=>0})
+1
+
+# box.insert([0], {:shard=>1})
+1
+
+# box.insert([1], {:shard=>1})
+1
+
+# box.insert([2], {:shard=>1})
+1
+
+# box.insert([3], {:shard=>1})
+1
+
+# box.insert([4], {:shard=>1})
+1
+
+# box.insert([5], {:shard=>1})
+1
+
+# box.insert([6], {:shard=>1})
+1
+
+# box.insert([7], {:shard=>1})
+1
+
+# box.insert([8], {:shard=>1})
+1
+
+# box.insert([9], {:shard=>1})
+1
+
+# box.insert([0], {:shard=>2})
+1
+
+# box.insert([1], {:shard=>2})
+1
+
+# box.insert([2], {:shard=>2})
+1
+
+# box.insert([3], {:shard=>2})
+1
+
+# box.insert([4], {:shard=>2})
+1
+
+# box.insert([5], {:shard=>2})
+1
+
+# box.insert([6], {:shard=>2})
+1
+
+# box.insert([7], {:shard=>2})
+1
+
+# box.insert([8], {:shard=>2})
+1
+
+# box.insert([9], {:shard=>2})
+1
+
+# box.insert([0], {:shard=>3})
+1
+
+# box.insert([1], {:shard=>3})
+1
+
+# box.insert([2], {:shard=>3})
+1
+
+# box.insert([3], {:shard=>3})
+1
+
+# box.insert([4], {:shard=>3})
+1
+
+# box.insert([5], {:shard=>3})
+1
+
+# box.insert([6], {:shard=>3})
+1
+
+# box.insert([7], {:shard=>3})
+1
+
+# box.insert([8], {:shard=>3})
+1
+
+# box.insert([9], {:shard=>3})
+1
+
+# box.select(0, {:shard=>0})
+[]
+
+# box.select(1, {:shard=>0})
+[["\x01\x00\x00\x00"]]
+
+# box.select(2, {:shard=>0})
+[]
+
+# box.select(3, {:shard=>0})
+[["\x03\x00\x00\x00"]]
+
+# box.select(4, {:shard=>0})
+[]
+
+# box.select(5, {:shard=>0})
+[["\x05\x00\x00\x00"]]
+
+# box.select(6, {:shard=>0})
+[]
+
+# box.select(7, {:shard=>0})
+[["\a\x00\x00\x00"]]
+
+# box.select(8, {:shard=>0})
+[]
+
+# box.select(9, {:shard=>0})
+[["\t\x00\x00\x00"]]
+
+# box.select(0, {:shard=>1})
+[["\x00\x00\x00\x00"]]
+
+# box.select(1, {:shard=>1})
+[]
+
+# box.select(2, {:shard=>1})
+[["\x02\x00\x00\x00"]]
+
+# box.select(3, {:shard=>1})
+[]
+
+# box.select(4, {:shard=>1})
+[["\x04\x00\x00\x00"]]
+
+# box.select(5, {:shard=>1})
+[]
+
+# box.select(6, {:shard=>1})
+[["\x06\x00\x00\x00"]]
+
+# box.select(7, {:shard=>1})
+[]
+
+# box.select(8, {:shard=>1})
+[["\b\x00\x00\x00"]]
+
+# box.select(9, {:shard=>1})
+[]
+
+# box.select(0, {:shard=>2})
+[]
+
+# box.select(1, {:shard=>2})
+[["\x01\x00\x00\x00"]]
+
+# box.select(2, {:shard=>2})
+[]
+
+# box.select(3, {:shard=>2})
+[["\x03\x00\x00\x00"]]
+
+# box.select(4, {:shard=>2})
+[]
+
+# box.select(5, {:shard=>2})
+[["\x05\x00\x00\x00"]]
+
+# box.select(6, {:shard=>2})
+[]
+
+# box.select(7, {:shard=>2})
+[["\a\x00\x00\x00"]]
+
+# box.select(8, {:shard=>2})
+[]
+
+# box.select(9, {:shard=>2})
+[["\t\x00\x00\x00"]]
+
+# box.select(0, {:shard=>3})
+[["\x00\x00\x00\x00"]]
+
+# box.select(1, {:shard=>3})
+[]
+
+# box.select(2, {:shard=>3})
+[["\x02\x00\x00\x00"]]
+
+# box.select(3, {:shard=>3})
+[]
+
+# box.select(4, {:shard=>3})
+[["\x04\x00\x00\x00"]]
+
+# box.select(5, {:shard=>3})
+[]
+
+# box.select(6, {:shard=>3})
+[["\x06\x00\x00\x00"]]
+
+# box.select(7, {:shard=>3})
+[]
+
+# box.select(8, {:shard=>3})
+[["\b\x00\x00\x00"]]
+
+# box.select(9, {:shard=>3})
+[]
+
+List of snaps
+=============
+00000000000000000001.snap
+
+List of xlogs
+=============
+00000000000000000002.xlog
+
+List of pids
+============
+
+Errors in octopus.log
+=====================
+
+
