@@ -350,6 +350,18 @@ extern struct Fiber* sched;
 void fiber_init (const char* _sched_name);
 
 /**
+ * @brief Захватить ссылку на заданный пул памяти нити
+ */
+void fiber_pool_ref (struct palloc_pool* _pool);
+
+/**
+ * @brief Освободить ссылку на заданный пул памяти нити
+ *
+ * Если это последняя ссылка, то пул памяти будет удалён.
+ */
+void fiber_pool_unref (struct palloc_pool* _pool);
+
+/**
  * @brief Создать нить с заданной функцией и набором параметров
  */
 struct Fiber* fiber_create (const char *_name, void (*_f)(va_list va), ...);

@@ -18,6 +18,9 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include "fiber_lua.h"
+#include "socket_lua.h"
+
 /**
  * @brief Основная виртуальная LUA-машина
  */
@@ -125,156 +128,8 @@ luaO_pushtraceback (lua_State* _L)
 	lua_rawgeti (_L, LUA_REGISTRYINDEX, luaO_traceback_i);
 }
 
-/**
- * @brief Враппер для запуска LUA-функции в качестве нити
- *
- * При вызове LUA-функции ей не передаётся никаких параметров.
- */
-static void
-luaO_fiber_trampoline (va_list _ap)
-{
-	struct lua_State* pL = va_arg (_ap, struct lua_State*);
-	struct lua_State* L  = fiber->L;
-
-	lua_pushcfunction (L, luaO_traceback);
-	lua_xmove (pL, L, 1);
-	if (lua_pcall (L, 0, 0, -2))
-	{
-		say_error ("lua_pcall: %s", lua_tostring (L, -1));
-		lua_pop (L, 1);
-	}
-
-	lua_pop (L, 1);
-}
-
-/**
- * @brief LUA fiber.create
- */
-static int
-luaO_fiber_create (struct lua_State* _L)
-{
-	//
-	// В качестве первого параметра должна быть задана LUA-функция
-	//
-	if (!lua_isfunction (_L, 1))
-	{
-		lua_pushliteral (_L, "fiber.create: arg is not a function");
-		lua_error (_L);
-	}
-
-	fiber_create ("lua", luaO_fiber_trampoline, _L);
-	return 0;
-}
-
-/**
- * @brief LUA fiber.yield
- */
-static int
-luaO_fiber_yield (struct lua_State* _L)
-{
-	//
-	// Если данный участок LUA-скрипта в данной нити выполняется в рамках
-	// транзакции, то передавать управление другим нитям нельзя!!!
-	//
-	if (cfg.lua_yield_control && fiber->txn)
-	{
-		if (cfg.lua_yield_exception)
-		{
-			lua_pushliteral (_L, "fiber.yield: can't yield control to other fibers inside transation");
-			lua_error (_L);
-		}
-		else
-		{
-			say_warn ("%s: fiber.yield are called inside transaction, ignore it", __func__);
-			return 0;
-		}
-	}
-
-	//
-	// Никогда нельзя передавать управление из нити sched, так как это
-	// цикл обработки событий
-	//
-	if (fiber == sched)
-	{
-		lua_pushliteral (_L, "fiber.yield: can't yield control to other fibers from sched fiber");
-		lua_error (_L);
-	}
-
-	yield ();
-	return 0;
-}
-
-/**
- * @brief LUA fiber.sleep (таймаут в секундах)
- */
-static int
-luaO_fiber_sleep (struct lua_State* _L)
-{
-	//
-	// Если данный участок LUA-скрипта в данной нити выполняется в рамках
-	// транзакции, то передавать управление другим нитям нельзя!!!
-	//
-	if (cfg.lua_yield_control && fiber->txn)
-	{
-		if (cfg.lua_yield_exception)
-		{
-			lua_pushliteral (_L, "fiber.sleep: can't yield control to other fibers inside transation");
-			lua_error (_L);
-		}
-		else
-		{
-			say_warn ("%s: fiber.sleep are called inside transaction, ignore it", __func__);
-			return 0;
-		}
-	}
-
-	//
-	// Никогда нельзя передавать управление из нити sched, так как это
-	// цикл обработки событий
-	//
-	if (fiber == sched)
-	{
-		lua_pushliteral (_L, "fiber.sleep: can't yield control to other fibers from sched fiber");
-		lua_error (_L);
-	}
-
-	lua_Number delay = luaL_checknumber (_L, 1);
-	fiber_sleep (delay);
-	return 0;
-}
-
-/**
- * @brief LUA fiber.gc
- */
-static int
-luaO_fiber_gc (struct lua_State* _L _unused_)
-{
-	fiber_gc ();
-	return 0;
-}
-
-int
-luaO_openfiber (struct lua_State* _L)
-{
-	//
-	// Функции LUA-модуля fiber
-	//
-	static const struct luaL_Reg fiberlib [] =
-		{
-			{"create", luaO_fiber_create},
-			{"yield" , luaO_fiber_yield},
-			{"sleep" , luaO_fiber_sleep},
-			{"gc"    , luaO_fiber_gc},
-			{NULL, NULL}
-		};
-
-	luaL_register (_L, "fiber", fiberlib);
-	lua_pop (_L, 1);
-	return 0;
-}
-
 void
-lua_fiber_init (struct Fiber* _fiber)
+luaO_fiber_init (Fiber* _fiber)
 {
 	//
 	// Если отсутствует, то инициализируем корневую LUA-машину
@@ -331,7 +186,11 @@ luaO_init ()
 	//
 	// Регистрируем функции управления потоками
 	//
-	luaO_openfiber (root_L);
+	fiber_lua_openlib (root_L);
+	//
+	// Регистрируем функции управления сокетами
+	//
+	socket_lua_openlib (root_L);
 
 	//
 	// Если в конфигурации заданы пути поиска LUA-скриптов, то настраиваем их

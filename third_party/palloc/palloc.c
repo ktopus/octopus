@@ -177,21 +177,12 @@ struct gc_root {
 };
 SLIST_HEAD(gc_list, gc_root);
 
-struct palloc_cut_point {
-	struct chunk *chunk;
-	uint32_t chunk_free;
-	size_t	allocated;
-	SLIST_ENTRY(palloc_cut_point) link;
-};
-SLIST_HEAD(cut_list, palloc_cut_point);
-
 struct palloc_pool {
 	struct palloc_config cfg;
 	struct chunk_list_head chunks;
 	SLIST_ENTRY(palloc_pool) link;
 	size_t allocated;
 	struct gc_list gc_list;
-	struct cut_list cut_list;
 };
 
 static __thread SLIST_HEAD(palloc_pool_head, palloc_pool) pools;
@@ -505,7 +496,7 @@ prelease(struct palloc_pool *pool)
 {
 	release_chunks(&pool->chunks);
 	TAILQ_INIT(&pool->chunks);
-	SLIST_INIT(&pool->cut_list);
+	SLIST_INIT(&pool->gc_list);
 	pool->allocated = 0;
 }
 
@@ -529,7 +520,6 @@ palloc_create_pool(struct palloc_config cfg)
 	pool->allocated = 0;
 	TAILQ_INIT(&pool->chunks);
 	SLIST_INIT(&pool->gc_list);
-	SLIST_INIT(&pool->cut_list);
 	SLIST_INSERT_HEAD(&pools, pool, link);
 	return pool;
 }
@@ -573,10 +563,14 @@ palloc_unregister_gc_root(struct palloc_pool *pool, void *ptr)
 {
 	struct gc_root *root;
 	SLIST_FOREACH(root, &pool->gc_list, link)
-		if (root->ptr == ptr) {
+	{
+		assert (root);
+		if (root->ptr == ptr)
+		{
 			SLIST_REMOVE(&pool->gc_list, root, gc_root, link);
 			break;
 		}
+	}
 }
 
 void
@@ -621,74 +615,6 @@ palloc_gc (struct palloc_pool* _pool)
 	// Удаляем все старые блоки памяти
 	//
 	release_chunks (&old_chunks);
-}
-
-struct palloc_cut_point *
-palloc_register_cut_point(struct palloc_pool *pool)
-{
-	struct chunk *chunk = TAILQ_FIRST(&pool->chunks);
-	size_t allocated = pool->allocated;
-	uint32_t chunk_free = 0;
-	struct palloc_cut_point *cut_point;
-
-	if (chunk != NULL)
-		chunk_free = chunk->free;
-	cut_point = palloc(pool, sizeof(*cut_point));
-	cut_point->chunk = chunk;
-	cut_point->chunk_free = chunk_free;
-	cut_point->allocated = allocated;
-	SLIST_INSERT_HEAD(&pool->cut_list, cut_point, link);
-
-	return cut_point;
-}
-
-void
-palloc_cutoff_to(struct palloc_pool *pool, struct palloc_cut_point *cut_point)
-{
-	struct chunk *chunk, *next_chunk;
-	struct palloc_cut_point *cp;
-
-	if (cut_point == NULL)
-		cut_point = SLIST_FIRST(&pool->cut_list);
-	if (cut_point == NULL)
-		return prelease(pool);
-
-	SLIST_FOREACH(cp, &pool->cut_list, link) {
-		if (cp == cut_point)
-			break;
-	}
-	assert(cp != NULL);
-	// remove cut point and all previous ones
-	SLIST_FIRST(&pool->cut_list) = SLIST_NEXT(cut_point, link);
-
-	if (cut_point->chunk == NULL) {
-		assert(SLIST_EMPTY(&pool->cut_list));
-		return prelease(pool);
-	}
-
-	TAILQ_FOREACH_SAFE(chunk, &pool->chunks, link, next_chunk) {
-		if (chunk == cut_point->chunk)
-			break;
-
-		TAILQ_REMOVE(&pool->chunks, chunk, link);
-		release_chunk(chunk);
-	}
-	assert(chunk == cut_point->chunk);
-	assert(chunk == TAILQ_FIRST(&pool->chunks));
-
-	assert(cut_point->chunk_free >= chunk->free);
-	chunk->brk -= cut_point->chunk_free - chunk->free;
-	chunk->free = cut_point->chunk_free;
-	pool->allocated = cut_point->allocated;
-
-	chunk_poison(chunk);
-	VALGRIND_MEMPOOL_TRIM(chunk, (void *)chunk + sizeof(*chunk), chunk->data_size - chunk->free);
-}
-
-void
-palloc_cutoff(struct palloc_pool *pool)
-{
-	return palloc_cutoff_to(pool, NULL);
 }
 
 #ifdef OCTOPUS

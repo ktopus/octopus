@@ -1432,12 +1432,6 @@ read_log (const char* _filename, u16 _sid, const struct tnt_module* _default_mod
 	fprintf (stdout, "HEADER END\n\n");
 
 	//
-	// Регистрируем точку, начиная с которой удалим всю распределённую память
-	// при завершении функции
-	//
-	palloc_register_cut_point (fiber->pool);
-
-	//
 	// Читаем все данные файла журнала
 	//
 	@try
@@ -1480,8 +1474,7 @@ read_log (const char* _filename, u16 _sid, const struct tnt_module* _default_mod
 			//
 			if (++row_count > 1024)
 			{
-				palloc_cutoff (fiber->pool);
-				palloc_register_cut_point (fiber->pool);
+				fiber_gc ();
 				row_count = 0;
 			}
 		}
@@ -1504,7 +1497,7 @@ read_log (const char* _filename, u16 _sid, const struct tnt_module* _default_mod
 	//
 	// Освобождаем накопленную память
 	//
-	palloc_cutoff (fiber->pool);
+	fiber_gc ();
 
 	//
 	// Если не удалось найти маркер конца файла журнала, то сообщаем,

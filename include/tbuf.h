@@ -32,11 +32,32 @@
 #include <stdarg.h>
 #include <string.h>
 
-
+/**
+ * @brief Динамический буфер
+ *
+ * @warning Чтобы корректно работала автогенерация cdef.lua фигурная скобка
+ *          должна идти на той же строке, что и имя типа.
+ */
 struct tbuf {
-	void *ptr, *end;
+	/**
+	 * @brief Указатель на начало актуальных данных в буфере
+	 */
+	void* ptr;
+
+	/**
+	 * @brief Указатель за концом актуальныъ данных в буфере
+	 */
+	void* end;
+
+	/**
+	 * @brief Размер свободной области буфера для записи новых данных
+	 */
 	uint32_t free;
-	struct palloc_pool *pool;
+
+	/**
+	 * @brief Пул памяти, в которой распределяется память для буфера
+	 */
+	struct palloc_pool* pool;
 };
 
 /**
@@ -119,6 +140,9 @@ tbuf_ensure(struct tbuf *e, size_t required)
 		tbuf_ensure_resize(e, required);
 }
 
+/**
+ * @brief Аналог tbuf_ensure, но только без встраивания
+ */
 void tbuf_willneed(struct tbuf *e, size_t required);
 
 struct tbuf *tbuf_clone(struct palloc_pool *pool, const struct tbuf *orig);

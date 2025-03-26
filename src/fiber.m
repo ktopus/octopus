@@ -19,6 +19,10 @@
 #import <net_io.h>
 #import <objc.h>
 
+#if CFG_lua_path
+#include <src-lua/octopus_lua.h>
+#endif
+
 #include <third_party/queue.h>
 
 #include <fiber.h>
@@ -808,6 +812,7 @@ fiber_zombificate (struct Fiber* _f)
 {
 	assert (_f != sched);
 	assert (_f && !fiber_is_zombie (_f));
+	assert (_f->pool);
 
 	//
 	// Убираем нить из списка ожидания асинхронной передачи упавления
@@ -823,17 +828,27 @@ fiber_zombificate (struct Fiber* _f)
 	fiber_wake_cancel (_f);
 
 	//
-	// Полностью чистим ресурсы для заданной нити и сбрасываем флаги
+	// Полностью чистим объекты
 	//
 	struct autorelease_pool top = {.chain = &_f->autorelease.top, .pos = 0};
 	autorelease_for (_f, &top);
-	prelease (_f->pool);
+
+	//
+	// Освобождаем память
+	//
+	palloc_gc (_f->pool);
+	palloc_name (_f->pool, "fiber/zombie");
+	fiber_pool_unref (_f->pool);
+	_f->pool  = NULL;
+
+	//
+	// Сбрасываем флаги
+	//
 	_f->flags = 0;
 
 	//
 	// Сбрасываем в начальные значения параметры запуска нити
 	//
-	palloc_name (_f->pool, "fiber/zombi");
 	_f->name = "fiber/zombi";
 
 	//
@@ -898,6 +913,27 @@ fiber_loop (void* _data _unused_)
 	}
 }
 
+void
+fiber_pool_ref (struct palloc_pool* _pool)
+{
+	uintptr_t rc = (uintptr_t)palloc_ctx (_pool, NULL);
+	assert (rc > 0);
+
+	palloc_ctx (_pool, (void*)(rc + 1));
+}
+
+void
+fiber_pool_unref (struct palloc_pool* _pool)
+{
+	uintptr_t rc = (uintptr_t)palloc_ctx (_pool, NULL);
+	assert (rc > 0);
+
+	if (rc == 1)
+		palloc_destroy_pool (_pool);
+	else
+		palloc_ctx (_pool, (void*)(rc - 1));
+}
+
 struct Fiber*
 fiber_create (const char* _name, void (*_f)(va_list va), ...)
 {
@@ -915,7 +951,21 @@ fiber_create (const char* _name, void (*_f)(va_list va), ...)
 		new = [[Fiber alloc] create];
 	}
 
+	//
+	// Имя нити
+	//
 	new->name = _name;
+
+	//
+	// Инициализация пула памяти нити
+	//
+	assert (!new->pool);
+	static struct palloc_config pool_cfg =
+		{
+			.name = "fiber/initial",
+			.ctx = (void*)(uintptr_t)1
+		};
+	new->pool = palloc_create_pool (pool_cfg);
 	palloc_name (new->pool, new->name);
 
 	//
@@ -1496,6 +1546,14 @@ fiber_init (const char* _sched_name)
 	fiber = sched = [[Fiber alloc] init];
 	sched->fid  = 1;
 	sched->name = _sched_name ?: "sched";
+
+	assert (!sched->pool);
+	static struct palloc_config pool_cfg =
+		{
+			.name = "fiber/initial",
+			.ctx = (void*)(uintptr_t)1
+		};
+	sched->pool = palloc_create_pool (pool_cfg);
 	palloc_name (sched->pool, sched->name);
 
 	//
@@ -1521,7 +1579,6 @@ fiber_init (const char* _sched_name)
 	// подсистемы управления нитями
 	//
 #if CFG_lua_path
-	extern void luaO_init ();
 	luaO_init ();
 #endif
 
@@ -1599,7 +1656,7 @@ void
 autorelease_pop_and_cut (struct autorelease_pool* _pool)
 {
 	autorelease_pop (_pool);
-	palloc_cutoff (fiber->pool);
+	fiber_gc ();
 }
 
 void
@@ -1616,12 +1673,6 @@ init
 	[super init];
 
 	//
-	// Инициализация пула памяти нити
-	//
-	static struct palloc_config pool_cfg = {.name = "fiber/initial"};
-	pool = palloc_create_pool (pool_cfg);
-
-	//
 	// Инициализация списка автоосвобождения объектов
 	//
 	autorelease.top.prev = &autorelease.top;
@@ -1631,8 +1682,7 @@ init
 	// Инициализация интерпретаторов для нити
 	//
 #if CFG_lua_path
-	extern void lua_fiber_init (struct Fiber*);
-	lua_fiber_init (self);
+	luaO_fiber_init (self);
 #endif
 #if CFG_caml_path
 	if (ML.last_retaddr == 0)
@@ -1670,11 +1720,11 @@ create
 free
 {
 	assert (self != sched);
+	assert (!pool);
 
 	--g_fibers_count;
 	SLIST_REMOVE (&g_fibers, self, Fiber, fiber_link);
 
-	palloc_destroy_pool (pool);
 	oc_coro_destroy (&coro);
 	return [super free];
 }

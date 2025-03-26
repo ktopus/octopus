@@ -1464,7 +1464,7 @@ tcp_server (va_list _ap)
 				// Если обработчик запросил явную остановку обработки соединений
 				// (это ещё один способ прервать обработку входящих запросов)
 				//
-				if (!ev_is_active (&state.io))
+				if (fiber_is_cancelled (fiber) || !ev_is_active (&state.io))
 					return;
 			}
 
@@ -1520,6 +1520,7 @@ tcp_server (va_list _ap)
 	@finally
 	{
 		tcp_server_stop (&state);
+		say_info ("tcp_server is stopped");
 	}
 }
 

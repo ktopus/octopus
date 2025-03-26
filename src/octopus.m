@@ -1339,7 +1339,7 @@ octopus(int argc, char **argv)
 #if CFG_snap_dir && CFG_wal_feeder_standalone && OCT_RECOVERY
 run_loop:
 #endif
-	prelease (fiber->pool);
+	palloc_gc (fiber->pool);
 
 	//
 	// Устанавливаем начальную задержку цикла обработки событий

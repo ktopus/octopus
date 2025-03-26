@@ -1,5 +1,6 @@
-local ffi = require'ffi'
-local bit = require'bit'
+local ffi  = require ("ffi")
+local bit  = require ("bit")
+local tbuf = require ("tbuf")
 local C = ffi.C
 local setmetatable = setmetatable
 local type, tonumber = type, tonumber
@@ -12,142 +13,9 @@ local u8p = ffi.typeof('uint8_t*')
 local u16p = ffi.typeof('uint16_t*')
 local u32p = ffi.typeof('uint32_t*')
 local u64p = ffi.typeof('uint64_t*')
-local pack_meths = {
-    willneed = C.tbuf_willneed,
-    -- :need() return "stable" offset for reserved space.
-    -- use result as:
-    --   local off = packer:need(xbytes)
-    --   ffi.cast('mytype*', packer.ptr + off)[0] = value
-    need = function(self, i)
-        self:willneed(i)
-        local off = self.stop - self.ptr
-        self.stop = self.stop + i
-        self.free = self.free - i
-        return off
-    end,
-    -- Warning: :need_ptr() gives you unstable pointer. You should use it immediately
-    need_ptr = function(self, i)
-        self:willneed(i)
-        return self:_need(i)
-    end,
-    u8 = function(self, i) C.write_i8(self, tonumber(i)) end,
-    u16 = function(self, i) C.write_i16(self, tonumber(i)) end,
-    u32 = function(self, i) C.write_i32(self, tonumber(i)) end,
-    u64 = function(self, i)
-        if type(i) == "string" then
-            i = C.atoll(i)
-        end
-        C.write_i64(self, i)
-    end,
-    ber = function(self, i) C.write_varint32(self, tonumber(i)) end,
-    varint32 = function(self, i) C.write_varint32(self, tonumber(i)) end,
-    raw = C.tbuf_append,
-    string = function(self, s) C.tbuf_append(self, s, #s) end,
-    field = function(self, s) C.write_field_s(self, s, #s) end,
-    field_raw = function(self, s, ln) C.write_field_s(self, s, ln) end,
-    field_u8 = function(self, i) C.write_field_i8(self, tonumber(i)) end,
-    field_u16 = function(self, i) C.write_field_i16(self, tonumber(i)) end,
-    field_u32 = function(self, i) C.write_field_i32(self, tonumber(i)) end,
-    field_u64 = function(self, i)
-        if type(i) == "string" then
-            i = C.atoll(i)
-        end
-        C.write_field_i64(self, i)
-    end,
-    bersize = function(self, i)
-        if type(i) == "string" then
-            i = tonumber(i)
-        end
-        if i < 128 then
-            return 1
-        elseif i < 128*128 then
-            return 2
-        else
-            local c = bit.rshift(i, 21)
-            for n=3,5 do
-                if c == 0 then return n end
-                c = bit.rshift(c, 7)
-            end
-        end
-    end,
-    _need = function(self, i)
-        local ptr = self.stop
-        self.stop = self.stop + i
-        self.free = self.free - i
-        return ptr
-    end,
-    _u8 = function(self, i)
-        self:_need(1)[0] = tonumber(i)
-    end,
-    _u16 = function(self, i)
-        ffi.cast(i16p, self:_need(2))[0] = tonumber(i)
-    end,
-    _u32 = function(self, i)
-        ffi.cast(i32p, self:_need(4))[0] = tonumber(i)
-    end,
-    _u64 = function(self, i)
-        if type(i) == "string" then
-            i = C.atoll(i)
-        end
-        ffi.cast(i64p, self:_need(8))[0] = i
-    end,
-    _ber = function(self, i)
-        if type(i) == "string" then
-            i = tonumber(i)
-        end
-        if i < 128 then
-            self:_u8(i)
-        elseif i < 128*128 then
-            local p = self:_need(2)
-            p[0] = bit.bor(bit.rshift(i, 7), 0x80)
-            p[1] = bit.band(i, 0x7f)
-        else
-            local n = 3
-            local c = bit.rshift(i, 21)
-            while c > 0 do
-                c = bit.rshift(c, 7)
-                n = n + 1
-            end
-            local ptr = self:_need(n)
-            ptr[n - 1] = bit.band(i, 0x7f)
-            i = bit.rshift(i, 7)
-            for j = n - 2, 0, -1 do
-                ptr[j] = bit.bor(bit.band(i, 0x7f), 0x80)
-                i = bit.rshift(i, 7)
-            end
-        end
-    end,
-    _string = function(self, s)
-        ffi.copy(self:_need(#s), s, #s)
-    end,
-    _field = function(self, s)
-        self:_ber(#s)
-        self:_string(s)
-    end,
-    _raw = function(self, v, l)
-        ffi.copy(self:_need(l), v, l)
-    end,
-    len = function(self)
-        return self.stop - self.ptr
-    end,
-    pack = function(self)
-        local ptr = self.ptr
-        local len = self.stop - ptr
-        self.ptr = self.stop
-        return ptr, len
-    end,
-    reset = function(self, pool)
-        self.ptr = nil
-        self.stop = nil
-        self.free = 0
-        self.pool = pool or C.current_fiber().pool
-    end,
-}
-pack_meths._varint32 = pack_meths._ber
-local tbuf_t = ffi.typeof('struct tbuf')
-ffi.metatype(tbuf_t, {__index=pack_meths})
+
 function packer ()
-    return ffi.new(tbuf_t, nil, nil, 0, C.current_fiber().pool)
+	return tbuf.new ()
 end
 
 local tp_meths = {

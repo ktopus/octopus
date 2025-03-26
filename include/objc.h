@@ -90,13 +90,12 @@ struct autorelease_pool {
 /* pop all pools including `pool` */
 void autorelease_pop(struct autorelease_pool *pool);
 void autorelease_top();
-/* pops autorelease pool and calls palloc_cutoff */
+/* pops autorelease pool and calls fiber_gc */
 void autorelease_pop_and_cut(struct autorelease_pool *pool);
 #define WITH_AUTORELEASE \
 	struct autorelease_pool __attribute__((cleanup(autorelease_pop))) AutoPooL = {\
 		.chain = fiber->autorelease.current, .pos = fiber->autorelease.current->cnt};
 #define WITH_AUTORELEASE_AND_CUTPOINT \
-        palloc_register_cut_point(fiber->pool); \
 	struct autorelease_pool __attribute__((cleanup(autorelease_pop_and_cut))) AutoPooL = {\
 		.chain = fiber->autorelease.current, .pos = fiber->autorelease.current->cnt};
 /* calls [obj release] on every object in a pool */

@@ -1267,7 +1267,6 @@ iproto_wakeup_workers(ev_prepare *ev)
 {
 	struct iproto_service *service = container_of(ev, struct iproto_service, wakeup);
 	struct iproto_ingress_svc *c, *tmp, *last;
-	palloc_register_cut_point(fiber->pool);
 	do {
 		last = TAILQ_LAST(&service->processing, ingress_tailq);
 		TAILQ_FOREACH_SAFE(c, &service->processing, processing_link, tmp) {
@@ -1280,7 +1279,7 @@ iproto_wakeup_workers(ev_prepare *ev)
 		}
 	} while (!SLIST_EMPTY(&service->workers) && !TAILQ_EMPTY(&service->processing));
 	netmsg_pool_ctx_gc(&service->ctx);
-	palloc_cutoff(fiber->pool);
+	fiber_gc ();
 }
 
 static void

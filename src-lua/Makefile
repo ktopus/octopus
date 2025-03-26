@@ -41,6 +41,9 @@ endef
 
 
 obj += src-lua/octopus_lua.o
+obj += src-lua/fiber_lua.o
+obj += src-lua/tbuf_lua.o
+obj += src-lua/tbuf.o
 obj += src-lua/socket_lua.o
 obj += src-lua/socket.o
 obj += src-lua/prelude.o
