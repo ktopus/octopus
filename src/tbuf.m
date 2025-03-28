@@ -138,11 +138,12 @@ tbuf_enough (struct tbuf* _e, size_t _required)
 }
 
 void
-tbuf_willneed(struct tbuf *e, size_t required)
+tbuf_willneed (struct tbuf* _b, size_t _required)
 {
-	assert(tbuf_len(e) <= tbuf_size(e));
-	if (unlikely(tbuf_free(e) < required))
-		tbuf_ensure_resize(e, required);
+	assert (tbuf_len (_b) <= tbuf_size (_b));
+
+	if (unlikely (tbuf_free(_b) < _required))
+		tbuf_ensure_resize(_b, _required);
 }
 
 struct tbuf *
@@ -240,17 +241,48 @@ tbuf_reset_to(struct tbuf *b, size_t len)
 	b->end = b->ptr + len;
 }
 
-void
-tbuf_append(struct tbuf *b, const void *data, size_t len)
+void*
+tbuf_append (struct tbuf* _b, const void* _data, size_t _len)
 {
-	tbuf_assert(b);
-	tbuf_ensure(b, len + 1);
-	if (likely(data != NULL)) {
-		memcpy(b->end, data, len);
-		*(((char *)b->end) + len) = '\0';
+	tbuf_assert (_b);
+
+	//
+	// Гарантируем наличие свободного места в буфере
+	//
+	tbuf_ensure (_b, _len + 1);
+
+	//
+	// Если заданы данные
+	//
+	if (_data)
+	{
+		//
+		// Копируем их в буфер
+		//
+		memcpy (_b->end, _data, _len);
+
+		//
+		// Замыкаем данные в буфере (после добавления новых данных этот
+		// ноль будет перезаписан)
+		//
+		*(((char*)_b->end) + _len) = '\0';
 	}
-	b->end += len;
-	b->free -= len;
+
+	//
+	// Начало области данных в буфере
+	//
+	void* p = _b->end;
+
+	//
+	// Маркируем данную область буфера как занятую
+	//
+	_b->end  += _len;
+	_b->free -= _len;
+
+	//
+	// Возвращаем указатель на начало области данных
+	//
+	return p;
 }
 
 void*

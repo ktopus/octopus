@@ -58,6 +58,7 @@ void read_must_have (struct tbuf* _b, i32 _n);
 
 /**
  * @brief Проверить, что в буфере больше нет данных и выбросить исключение
+ *        если это не так
  *
  * @param[in] _b проверяемый буфер
  * @param[in] _e опциональное сообщение
@@ -98,14 +99,15 @@ read_i(32)
 read_i(64)
 
 /**
- * @brief Прочитать из буфера 32х битное беззнаковое целое
+ * @brief Прочитать из буфера 32х битное беззнаковое целое, закодированное
+ *        в BER-формате
  */
 u32 read_varint32 (struct tbuf* _b);
 
 /**
  * @brief Прочитать из буфера пару {длина, данные}
  *
- * @return указатель на пару {длина, данные}
+ * @return указатель на область данных поля
  */
 void* read_field (struct tbuf* _b);
 
@@ -197,6 +199,16 @@ void write_i64 (struct tbuf* _b, i64 _v);
  * @param[in]    _v значение
  */
 void write_varint32 (struct tbuf* _b, u32 _v);
+
+/**
+ * @name Запись в буфер целого без знака в виде пары {размер, значение}
+ */
+/** @{*/
+void write_field_u8  (struct tbuf* _b, u8  _v);
+void write_field_u16 (struct tbuf* _b, u16 _v);
+void write_field_u32 (struct tbuf* _b, u32 _v);
+void write_field_u64 (struct tbuf* _b, u64 _v);
+/** @}*/
 
 /**
  * @name Запись в буфер целого со знаком в виде пары {размер, значение}

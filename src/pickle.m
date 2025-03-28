@@ -295,6 +295,20 @@ _load_varint32 (void** _pp)
 	}
 
 /**
+ * @brief Шаблон функции записи в буфер целого без знака в виде
+ *        пары {длина, значение}
+ */
+#define write_field_u(bits)                                \
+	void write_field_u##bits (struct tbuf* _b, u##bits _v) \
+	{                                                      \
+		tbuf_ensure (_b, bits/8 + 1);                      \
+		*(u8*)_b->end = bits/8;                            \
+		*(u##bits*)(_b->end + 1) = _v;                     \
+		_b->end  += bits/8 + 1;                            \
+		_b->free -= bits/8 + 1;                            \
+	}
+
+/**
  * @brief Шаблон функции записи в буфер целого со знаком в виде
  *        пары {длина, значение}
  */
@@ -316,6 +330,10 @@ write_i(8)
 write_i(16)
 write_i(32)
 write_i(64)
+write_field_u(8)
+write_field_u(16)
+write_field_u(32)
+write_field_u(64)
 write_field_i(8)
 write_field_i(16)
 write_field_i(32)

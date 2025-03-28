@@ -206,7 +206,7 @@ netmsg_release (struct netmsg* _m, int _from, int _count)
 	{
 #if CFG_lua_path
 		lua_State* L = fiber->L;
-		lua_getglobal (L, "__netmsg_unref");
+		lua_getglobal (L, "__netmsg_unref__");
 		lua_pushlightuserdata (L, _m);
 		lua_pushinteger (L, _from);
 		lua_pushinteger (L, _count);
@@ -665,12 +665,6 @@ netmsg_writev (int _fd, struct netmsg_head* _head)
 
 		//
 		// Начинаем отправку массива векторов
-		//
-		// Здесь нельзя использовать fiber_writev, так как данная функция
-		// используется в том числе и непосредственно из sched. Поэтому так
-		// же данная функция не использует ожидание готовности сокета, а
-		// просто возвращает какой-то результат. Ожидание готовности сокета
-		// должен выполнять внешний код
 		//
 		while (iovb < iove)
 		{

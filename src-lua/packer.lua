@@ -1,358 +1,857 @@
+--
+-- Реализация упаковщика/распаковщика данных для буфера/записи
+--
+
+--
+-- Подключаем дополнительные модули
+--
 local ffi  = require ("ffi")
-local bit  = require ("bit")
 local tbuf = require ("tbuf")
-local C = ffi.C
-local setmetatable = setmetatable
-local type, tonumber = type, tonumber
 
-local i8p = ffi.typeof('int8_t*')
-local i16p = ffi.typeof('int16_t*')
-local i32p = ffi.typeof('int32_t*')
-local i64p = ffi.typeof('int64_t*')
-local u8p = ffi.typeof('uint8_t*')
-local u16p = ffi.typeof('uint16_t*')
-local u32p = ffi.typeof('uint32_t*')
-local u64p = ffi.typeof('uint64_t*')
+--
+-- FIXME: нифига не могу понять, зачем это нужно, но без этого почему-то
+--        данные функции не видны
+--
+local pcall, setmetatable = pcall, setmetatable
 
+--
+-- Объявляем тип указателя на 32-битное целое без знака
+--
+local u32p = ffi.typeof ("uint32_t*")
+
+--
+-- Базовый упаковщик данных (по факту просто динамический буфер для записи)
+--
 function packer ()
-	return tbuf.new ()
+	return tbuf.rwnew ()
 end
 
-local tp_meths = {
-    u8 = function(self, n) self.p:field_u8(n); self.n = self.n + 1 end,
-    u16 = function(self, n) self.p:field_u16(n); self.n = self.n + 1 end,
-    u32 = function(self, n) self.p:field_u32(n); self.n = self.n + 1 end,
-    u64 = function(self, n) self.p:field_u64(n); self.n = self.n + 1 end,
-    str = function(self, s) self.p:field(s); self.n = self.n + 1 end,
-    raw = function(self, s, l) self.p:field_raw(s, l); self.n = self.n + 1 end,
-    raw_str = function(self, s) self.p:string(s); self.n = self.n + 1 end,
-    raw_raw = function(self, s, l) self.p:raw(s, l); self.n = self.n + 1 end,
-    get = function(self)
-        local head = ffi.cast(u32p, self.p.ptr)
-        head[0] = self.p:len() - 8
-        head[1] = self.n
-        self.n = 0
-        return ffi.string(self.p:pack())
-    end,
-    start_field = function(self, len) self.p:ber(len); self.n = self.n + 1 end,
-    append_u8 = function(self, n) self.p:u8(n) end,
-    append_u16 = function(self, n) self.p:u16(n) end,
-    append_u32 = function(self, n) self.p:u32(n) end,
-    append_u64 = function(self, n) self.p:u64(n) end,
-    append_string = function(self, s) self.p:string(s) end,
-    append_raw = function(self, s, l) self.p:raw(s, l) end,
+--
+-- Методы упаковщика данных в запись
+--
+-- Упаковщик состоит из буфера и счётчика полей записи. Запись представляет
+-- собой непрерывную область памяти состоящую из двух 32-битных полей в первом
+-- из которых хранится размер данных записи в байтах без учёта этих двух полей,
+-- а во втором -- количество полей в записи. Далее идёт список полей, каждое
+-- из которых состоит из размера данных поля в байтах закодированного в
+-- BER-формате и собственно данных.
+--
+local tuple_packer_op = tuple_packer_op or {
+	--
+	-- Инициализировать упаковщик записей
+	--
+	-- Даный метод необходимо вызывать каждый раз после получения записи с
+	-- помощью функций get и pack.
+	--
+	reset = function (_self)
+		_self.n = 0;
+		_self.p:reset ()
+		_self.p:u32 (0)
+		_self.p:u32 (0)
+	end,
+
+	--
+	-- Запись в буфер размера поля с увеличением общего числа полей записи
+	--
+	start_field = function (_self, _len)
+		_self.p:ber (_len)
+		_self.n = _self.n + 1
+	end,
+
+	--
+	-- Добавить в запись 8-битное целое без знака
+	--
+	append_u8 = function (_self, _n)
+		_self.p:u8 (_n)
+	end,
+
+	--
+	-- Добавить в запись 16-битное целое без знака
+	--
+	append_u16 = function (_self, _n)
+		_self.p:u16 (_n)
+	end,
+
+	--
+	-- Добавить в запись 32-битное целое без знака
+	--
+	append_u32 = function (_self, _n)
+		_self.p:u32 (_n)
+	end,
+
+	--
+	-- Добавить в запись 64-битное целое без знака
+	--
+	append_u64 = function (_self, _n)
+		_self.p:u64 (_n)
+	end,
+
+	--
+	-- Добавить в запись 8-битное целое со знаком
+	--
+	append_i8 = function (_self, _n)
+		_self.p:i8 (_n)
+	end,
+
+	--
+	-- Добавить в запись 16-битное целое со знаком
+	--
+	append_i16 = function (_self, _n)
+		_self.p:i16 (_n)
+	end,
+
+	--
+	-- Добавить в запись 32-битное целое со знаком
+	--
+	append_i32 = function (_self, _n)
+		_self.p:i32 (_n)
+	end,
+
+	--
+	-- Добавить в запись 64-битное целое со знаком
+	--
+	append_i64 = function (_self, _n)
+		_self.p:i64 (_n)
+	end,
+
+	--
+	-- Добавить в запись строку
+	--
+	append_str = function (_self, _s)
+		_self.p:string (_s)
+	end,
+
+	--
+	-- Добавить в запись произвольные данные заданного размера
+	--
+	append_raw = function (_self, _s, _ln)
+		_self.p:raw (_s, _ln)
+	end,
+
+	--
+	-- Упаковка 8-битного целого без знака в поле записи
+	--
+	u8 = function (_self, _n)
+		_self.p:field_u8 (_n)
+		_self.n = _self.n + 1
+	end,
+
+	--
+	-- Упаковка 16-битного целого без знака в поле записи
+	--
+	u16 = function (_self, _n)
+		_self.p:field_u16 (_n)
+		_self.n = _self.n + 1
+	end,
+
+	--
+	-- Упаковка 32-битного целого без знака в поле записи
+	--
+	u32 = function (_self, _n)
+		_self.p:field_u32 (_n)
+		_self.n = _self.n + 1
+	end,
+
+	--
+	-- Упаковка 64-битного целого без знака в поле записи
+	--
+	u64 = function (_self, _n)
+		_self.p:field_u64 (_n)
+		_self.n = _self.n + 1
+	end,
+
+	--
+	-- Упаковка 8-битного целого со знаком в поле записи
+	--
+	i8 = function (_self, _n)
+		_self.p:field_i8 (_n)
+		_self.n = _self.n + 1
+	end,
+
+	--
+	-- Упаковка 16-битного целого со знаком в поле записи
+	--
+	i16 = function (_self, _n)
+		_self.p:field_i16 (_n)
+		_self.n = _self.n + 1
+	end,
+
+	--
+	-- Упаковка 32-битного целого со знаком в поле записи
+	--
+	i32 = function (_self, _n)
+		_self.p:field_i32 (_n)
+		_self.n = _self.n + 1
+	end,
+
+	--
+	-- Упаковка 64-битного целого со знаком в поле записи
+	--
+	i64 = function (_self, _n)
+		_self.p:field_i64 (_n)
+		_self.n = _self.n + 1
+	end,
+
+	--
+	-- Упаковка бинарной строки в поле записи
+	--
+	str = function (_self, _s)
+		_self.p:field (_s)
+		_self.n = _self.n + 1
+	end,
+
+	--
+	-- Упаковка произвольных данных заданного размера в поле записи
+	--
+	raw = function (_self, _s, _ln)
+		_self.p:field_raw (_s, _ln)
+		_self.n = _self.n + 1
+	end,
+
+	--
+	-- Получить запись в виде бинарной строки
+	--
+	-- После вызова данной функции буфер упаковщика будет полностью очищен.
+	-- Для повторного использования упаковщика необходимо вызвать для него
+	-- метод reset.
+	--
+	get = function (_self)
+		if _self.p:len () < 8 then
+			return nil
+		end
+
+		local head = ffi.cast (u32p, _self.p:data ())
+		head[0] = _self.p:len () - 8
+		head[1] = _self.n
+
+		return ffi.string (_self.p:pack ())
+	end,
+
+	--
+	-- Получить запись в виде пары: {указатель, длина}
+	--
+	-- После вызова данной функции буфер упаковщика будет полностью очищен.
+	-- Для повторного использования упаковщика необходимо вызвать для него
+	-- метод reset.
+	--
+	pack = function (_self)
+		if _self.p:len () < 8 then
+			return nil, 0
+		end
+
+		local head = ffi.cast (u32p, _self.p:data ())
+		head[0] = _self.p:len () - 8
+		head[1] = _self.n
+
+		return _self.p:pack ()
+	end
 }
-tp_meths.i8 = tp_meths.u8
-tp_meths.i16 = tp_meths.u16
-tp_meths.i32 = tp_meths.u32
-tp_meths.i64 = tp_meths.u64
-tp_meths.append_i8 = tp_meths.append_u8
-tp_meths.append_i16 = tp_meths.append_u16
-tp_meths.append_i32 = tp_meths.append_u32
-tp_meths.append_i64 = tp_meths.append_u64
-local tuple_packer_mt = {
-    __index = tp_meths,
-}
 
-function tuple_packer()
-    local p = packer()
-    p:u32(0)
-    p:u32(0)
-    return setmetatable({n=0, p=p}, tuple_packer_mt)
+--
+-- Упаковщик данных в запись
+--
+-- Упаковщик представляет собой таблицу (структуру) из двух полей:
+-- n -- число упакованных записей и p -- динамический буфер для
+-- упаковки.
+--
+function tuple_packer ()
+	local b = setmetatable ({n = 0, p = packer ()}, {__index = tuple_packer_op})
+	b:reset ()
+
+	return b
 end
 
-ffi.cdef [[
-    struct tread {
-        u8 const * const beg;
-        u8 const * ptr;
-        i32 len;
-        i32 haserror;
-    };
-]]
-local unpack_t = ffi.typeof('struct tread')
-local unpack_errors = setmetatable({}, {__mode="k"})
-
-function unpacker(ptr, len)
-    if type(ptr) == "string" and len == nil then
-        len = #ptr
-    end
-    ptr = ffi.cast(u8p, ptr)
-    return ffi.new(unpack_t, ptr, ptr, len, 0)
-end
-
-local function __line__()
-    local d = debug.getinfo(2, 'lS')
-    return d.source..':'..d.currentline
-end
-
-local function reader_func(name)
-    local type = ffi.typeof(name.."*")
-    local bytes = ffi.sizeof(ffi.typeof(name))
-    local conv
-    if name == 'u8' then
-        conv = 'self.ptr[0]'
-    else
-        conv = 'ffi.cast(type, self.ptr)[0]'
-    end
-    local fab = loadstring(([[
-        local ffi, type = ...
-        return function (self)
-            if self.haserror == HAS_ERROR then
-                return nil
-            end
-            if self.len < %d then
-                self:set_error("Not enough data for %s at pos %%d", self:pos())
-                return nil
-            end
-            local v = %s
-            self:_inc(%d)
-            return v
-        end
-    ]]):format(bytes, name, conv, bytes), __line__())
-    return fab(ffi, type)
-end
-
-local function reader_func_n(name, conv)
-    local fab = loadstring(([[
-        local ffi, unpacker = ...
-        return function (self, n)
-            if self.haserror == HAS_ERROR then
-                return nil
-            end
-            if self.len < n then
-                self:set_error("Not enough data for %s[%%d] at pos %%d", n, self:pos())
-                return nil
-            end
-            local v = %s
-            self:_inc(n)
-            return v
-        end
-    ]]):format(name, conv), __line__())
-    return fab(ffi, unpacker)
-end
-
-local function reader_field(name)
-    local type = ffi.typeof(name.."*")
-    local bytes = ffi.sizeof(ffi.typeof(name))
-    local conv
-    if name == 'u8' then
-        conv = 'self.ptr[1]'
-    else
-        conv = 'ffi.cast(type, self.ptr+1)[0]'
-    end
-    local fab = loadstring(([[
-        local ffi, type = ...
-        return function (self)
-            if self.haserror == HAS_ERROR then
-                return nil
-            end
-            if self.len < %d then
-                self:set_error("Not enough data for field %s")
-                return nil
-            end
-            if self.ptr[0] ~= %d then
-                self:set_error("Size should be %d for field %s")
-                return nil
-            end
-            local v = %s
-            self:_inc(%d)
-            return v
-        end
-    ]]):format(bytes+1, name, bytes, bytes, name, conv, bytes+1), __line__())
-    return fab(ffi, type)
-end
-
-local function reader_field_n(name, conv)
-    local fab = loadstring(([[
-        local ffi, unpacker = ...
-        return function (self)
-            local n = self:ber()
-            if self.haserror == HAS_ERROR then
-                return nil
-            end
-            if self.len < n then
-                self:set_error("Not enough data for %s[%%d]", n)
-                return nil
-            end
-            local v = %s
-            self:_inc(n)
-            return v
-        end
-    ]]):format(name, conv), __line__())
-    return fab(ffi, unpacker)
-end
-
+--
+-- Коды обработки ошибок
+--
 local NO_ERROR = 0
 local HAS_ERROR = 1
 local RAISE_ON_ERROR = 2
-unpack_meths = {
-    _inc = function(self, n)
-        self.ptr = self.ptr + n
-        self.len = self.len - n
-    end,
-    set_error = function(self, err, ...)
-        if self.haserror == NO_ERROR or self.haserror == RAISE_ON_ERROR then
-            local pos = ("(cur pos %d)"):format(self:pos())
-            if select('#', ...) == 0 then
-                err = err .. pos
-            else
-                err = err:format(...) .. pos
-            end
-            if self.haserror == NO_ERROR then
-                self.haserror = HAS_ERROR
-                unpack_errors[self] = err:format(...) .. pos
-            else
-                error(err, 3)
-            end
-        end
-    end,
-    raise_on_error = function(self)
-        if self.haserror == NO_ERROR then
-            self.haserror = RAISE_ON_ERROR
-        elseif self.haserror == HAS_ERROR then
-            error(self:error(), 3)
-        end
-    end,
-    error = function(self)
-        if self.haserror == HAS_ERROR then
-            return unpack_errors[self]
-        end
-        return nil
-    end,
-    clear_error = function(self)
-        if self.haserror == HAS_ERROR then
-            self.haserror = NO_ERROR
-        end
-    end,
-    pos = function(self)
-        return self.ptr - self.beg
-    end,
-    set_pos = function(self, n)
-        self.len = self.len + (self:pos() - n)
-        self.ptr = self.beg + n
-    end,
-    reset = function(self)
-        self.len = self.len + (self.ptr - self.beg)
-        self.ptr = self.beg
-        if self.haserror == HAS_ERROR then
-            self.haserror = NO_ERROR
-        end
-    end,
-    u8  = reader_func('u8'),
-    u16 = reader_func('u16'),
-    u32 = reader_func('u32'),
-    u64 = reader_func('u64'),
-    i8  = reader_func('i8'),
-    i16 = reader_func('i16'),
-    i32 = reader_func('i32'),
-    i64 = reader_func('i64'),
-    string = reader_func_n('string', 'ffi.string(self.ptr, n)'),
-    skip = reader_func_n('skip', 'nil'),
-    unpacker = reader_func_n('unpacker', 'unpacker(self.ptr, n)'),
-    ber = function(self)
-        if self.haserror == HAS_ERROR then
-            return nil
-        end
-        if self.len < 1 then
-            self:set_error("Not enough data for ber")
-            return nil
-        end
-        if self.ptr[0] < 128 then
-            local v = self.ptr[0]
-            self:_inc(1)
-            return v
-        end
-        if self.len < 2 then
-            self:set_error("Wrong ber at %d", self:pos())
-            return nil
-        end
-        local v = bit.bor(bit.band(self.ptr[0], 0x7f) * 128, bit.band(self.ptr[1], 0x7f))
-        if self.ptr[1] < 128 then
-            self:_inc(2)
-            return v
-        end
-        v = bit.bor(v * 128, bit.band(self.ptr[2], 0x7f))
-        if self.ptr[2] < 128 then
-            self:_inc(3)
-            return v
-        end
-        local i = 3
-        while i < self.len do
-            v = v * 128 + self.ptr[i] % 128
-            if self.ptr[i] < 128 then
-                self:_inc(i+1)
-                return v
-            end
-            i = i + 1
-        end
-        self:set_error("Wrong ber at %d", self:pos())
-        return nil
-    end,
-    berconst = function(self, n)
-        if self.haserror == HAS_ERROR then
-            return
-        end
-        if n < 128 then
-            local v = self.ptr[0]
-            if v ~= n then
-                self:set_error("Ber doesn't match: want %d, but first byte is %d", n, v)
-                return
-            end
-            self:_inc(i+1)
-            return
-        end
-        local ptr = self.ptr
-        local v = self:ber()
-        if v ~= n then
-            self.ptr = ptr
-            self:set_error("Ber doesn't match: want %d, got %d", n, v)
-        end
-    end,
-    field_u8 = reader_field('u8'),
-    field_u16 = reader_field('u16'),
-    field_u32 = reader_field('u32'),
-    field_u64 = reader_field('u64'),
-    field_i8 = reader_field('i8'),
-    field_i16 = reader_field('i16'),
-    field_i32 = reader_field('i32'),
-    field_i64 = reader_field('i64'),
-    field_ber = function(self)
-        if self.haserror == HAS_ERROR then
-            return nil
-        end
-        if self.len < 2 then
-            self:set_error("Not enough data for field ber")
-            return nil
-        end
-        local bs = self.ptr[0]
-        local ptr = self.ptr
-        local v
-        if bs > 5 then
-            self:set_error("Could not parse ber with size %d > 5", bs)
-            return nil
-        end
-        self:_inc(bs)
-        if bs == 1 then
-            v = ptr[1]
-        elseif bs == 2 then
-            return (ptr[1]-128)*128 + ptr[2]
-        end
-        local midv = ptr[1]*128*128 + ptr[2]*128 - (128^3 + 128^2) + ptr[3]
-        if bs == 3 then
-            return midv
-        elseif bs == 4 then
-            return (midv-128)*128 + ptr[4]
-        elseif bs == 5 then
-            return (midv-128)*128*128 + (ptr[4]-128)*128 + ptr[5]
-        end
-    end,
-    field_string = reader_field_n('string', 'ffi.string(self.ptr, n)'),
-    field_skip = reader_field_n('skip', 'nil'),
-    field_unpacker = reader_field_n('unpacker', 'unpacker(self.ptr, n)'),
-}
-local unpack_mt = {
-    __index = unpack_meths,
-    __len = function(self) return self.len end
-}
-ffi.metatype(unpack_t, unpack_mt)
 
+--
+-- Методы распаковщика данных
+--
+-- Данный распаковщик является другим вариантом буфера для чтения с
+-- возможностью отключения выброса исключений при загрузке данных.
+-- Помимо этого сюда добавлены функции повторного анализа блока данных.
+-- Если этот функционал не требуется, то можно напрямую использовать
+-- буфер без использования данного враппера.
+--
+-- Так же этот распаковщик обеспечивает обратную совместимость со
+-- старым кодом.
+--
+local unpacker_op = unpacker_op or {
+	--
+	-- Текущая позиция чтения
+	--
+	pos = function (_self)
+		return _self.p:data () - _self.b
+	end,
+
+	--
+	-- Начать разбор данных с заданной позиции
+	--
+	set_pos = function (_self, _n)
+		_self.p:roinit (_self.b + _n, _self.p:len () + (_self:pos () - _n))
+	end,
+
+	--
+	-- Текущая ошибка чтения данных
+	--
+	error = function (_self)
+		if _self.haserror == HAS_ERROR then
+			return _self.err
+		end
+
+		return nil
+	end,
+
+	--
+	-- Сбросить состояние ошибки
+	--
+	clear_error = function (_self)
+		if _self.haserror == HAS_ERROR then
+			_self.haserror = NO_ERROR
+			_self.err      = nil
+		end
+	end,
+
+	--
+	-- Начать разбор данных заново
+	--
+	reset = function (_self)
+		_self:clear_error ()
+		_self.p:roinit (_self.b, _self.p:len () + (_self.p:data () - _self.b))
+	end,
+
+	--
+	-- Установить способ обработки ошибок (с выбросом исключения или нет)
+	--
+	-- Если ошибка уже установлена, то исключение будет выброшено немедленно.
+	--
+	raise_on_error = function (_self)
+		if _self.haserror == NO_ERROR then
+			_self.haserror = RAISE_ON_ERROR
+		elseif _self.haserror == HAS_ERROR then
+			error (_self:error (), 3)
+		end
+	end,
+
+	--
+	-- Установить ошибку для данного распаковщка
+	--
+	set_error = function (_self, _err, ...)
+		if _self.haserror == NO_ERROR or _self.haserror == RAISE_ON_ERROR then
+			local pos = ("(cur pos %d)"):format (_self:pos ())
+
+			if select ('#', ...) == 0 then
+				_self.err = _err .. pos
+			else
+				_self.err = _err:format (...) .. pos
+			end
+
+			if self.haserror == NO_ERROR then
+				self.haserror = HAS_ERROR
+			else
+				error (_self.err, 3)
+			end
+		end
+	end,
+
+	--
+	-- Распаковать 8-битное целое без знака
+	--
+	u8 = function (_self)
+		if _self.haserror == HAS_ERROR then
+			return nil
+		end
+
+		local success, result = pcall (_self.p.read_u8, _self.p)
+		if success then
+			return result
+		end
+
+		set_error ("error %s at pos %d", result, _self:pos ())
+		return nil
+	end,
+
+	--
+	-- Распаковать 16-битное целое без знака
+	--
+	u16 = function (_self)
+		if _self.haserror == HAS_ERROR then
+			return nil
+		end
+
+		local success, result = pcall (_self.p.read_u16, _self.p)
+		if success then
+			return result
+		end
+
+		set_error ("error %s at pos %d", result, _self:pos ())
+		return nil
+	end,
+
+	--
+	-- Распаковать 32-битное целое без знака
+	--
+	u32 = function (_self)
+		if _self.haserror == HAS_ERROR then
+			return nil
+		end
+
+		local success, result = pcall (_self.p.read_u32, _self.p)
+		if success then
+			return result
+		end
+
+		set_error ("error %s at pos %d", result, _self:pos ())
+		return nil
+	end,
+
+	--
+	-- Распаковать 64-битное целое без знака
+	--
+	u64 = function (_self)
+		if _self.haserror == HAS_ERROR then
+			return nil
+		end
+
+		local success, result = pcall (_self.p.read_u64, _self.p)
+		if success then
+			return result
+		end
+
+		set_error ("error %s at pos %d", result, _self:pos ())
+		return nil
+	end,
+
+	--
+	-- Распаковать 8-битное целое со знаком
+	--
+	i8 = function (_self)
+		if _self.haserror == HAS_ERROR then
+			return nil
+		end
+
+		local success, result = pcall (_self.p.read_i8, _self.p)
+		if success then
+			return result
+		end
+
+		set_error ("error %s at pos %d", result, _self:pos ())
+		return nil
+	end,
+
+	--
+	-- Распаковать 16-битное целое со знаком
+	--
+	i16 = function (_self)
+		if _self.haserror == HAS_ERROR then
+			return nil
+		end
+
+		local success, result = pcall (_self.p.read_i16, _self.p)
+		if success then
+			return result
+		end
+
+		set_error ("error %s at pos %d", result, _self:pos ())
+		return nil
+	end,
+
+	--
+	-- Распаковать 32-битное целое со знаком
+	--
+	i32 = function (_self)
+		if _self.haserror == HAS_ERROR then
+			return nil
+		end
+
+		local success, result = pcall (_self.p.read_i32, _self.p)
+		if success then
+			return result
+		end
+
+		set_error ("error %s at pos %d", result, _self:pos ())
+		return nil
+	end,
+
+	--
+	-- Распаковать 64-битное целое со знаком
+	--
+	i64 = function (_self)
+		if _self.haserror == HAS_ERROR then
+			return nil
+		end
+
+		local success, result = pcall (_self.p.read_i64, _self.p)
+		if success then
+			return result
+		end
+
+		set_error ("error %s at pos %d", result, _self:pos ())
+		return nil
+	end,
+
+	--
+	-- Распаковать строку заданного размера
+	--
+	string = function (_self, _n)
+		if _self.haserror == HAS_ERROR then
+			return nil
+		end
+
+		local success, result = pcall (_self.p.read_string, _self.p, _n)
+		if success then
+			return result
+		end
+
+		set_error ("error %s at pos %d", result, _self:pos ())
+		return nil
+	end,
+
+	--
+	-- Вернуть распаковщик для блока данных заданного размера
+	--
+	unpacker = function (_self, _n)
+		if _self.haserror == HAS_ERROR then
+			return nil
+		end
+
+		local success, result = pcall (_self.p.read_tbuf, _self.p, _n)
+		if success then
+			return setmetatable ({
+									haserror = NO_ERROR,
+									b = result.data (),
+									p = result
+								 },
+								 {
+									__index = unpacker_op
+								 })
+		end
+
+		set_error ("error %s at pos %d", result, _self:pos ())
+		return nil
+	end,
+
+	--
+	-- Пропустить блок данных заданного размера
+	--
+	skip = function (_self, _n)
+		if _self.haserror == HAS_ERROR then
+			return nil
+		end
+
+		local success, result = pcall (_self.p.skip, _self.p, _n)
+		if success then
+			return
+		end
+
+		set_error ("error %s at pos %d", result, _self:pos ())
+	end,
+
+	--
+	-- Распаковать число, закодированное в BER-формате
+	--
+	ber = function (_self)
+		if _self.haserror == HAS_ERROR then
+			return nil
+		end
+
+		local success, result = pcall (_self.p.read_ber, _self.p)
+		if success then
+			return result
+		end
+
+		set_error ("error %s at pos %d", result, _self:pos ())
+		return nil
+	end,
+
+	--
+	-- Распаковать число, закодированное в BER-формате и сравнить его
+	-- с заданным
+	--
+	berconst = function (_self, _v)
+		if _self.haserror == HAS_ERROR then
+			return nil
+		end
+
+		local success, result = pcall (_self.p.read_ber, _self.p)
+		if success then
+			if result ~= _v then
+				self:set_error ("BER doesn't match: want %d, got %d", _v, result)
+			end
+			return
+		end
+
+		set_error ("error %s at pos %d", result, _self:pos ())
+	end,
+
+	--
+	-- Прочитать из буфера 8-битное целое без знака, записанное в виде
+	-- пары {размер в BER-формате, значение}
+	--
+	field_u8 = function (_self)
+		if _self.haserror == HAS_ERROR then
+			return nil
+		end
+
+		local success, result = pcall (_self.p.read_field_u8, _self.p)
+		if success then
+			return result
+		end
+
+		set_error ("error %s at pos %d", result, _self:pos ())
+		return nil
+	end,
+
+	--
+	-- Прочитать из буфера 16-битное целое без знака, записанное в виде
+	-- пары {размер в BER-формате, значение}
+	--
+	field_u16 = function (_self)
+		if _self.haserror == HAS_ERROR then
+			return nil
+		end
+
+		local success, result = pcall (_self.p.read_field_u16, _self.p)
+		if success then
+			return result
+		end
+
+		set_error ("error %s at pos %d", result, _self:pos ())
+		return nil
+	end,
+
+	--
+	-- Прочитать из буфера 32-битное целое без знака, записанное в виде
+	-- пары {размер в BER-формате, значение}
+	--
+	field_u32 = function (_self)
+		if _self.haserror == HAS_ERROR then
+			return nil
+		end
+
+		local success, result = pcall (_self.p.read_field_u32, _self.p)
+		if success then
+			return result
+		end
+
+		set_error ("error %s at pos %d", result, _self:pos ())
+		return nil
+	end,
+
+	--
+	-- Прочитать из буфера 64-битное целое без знака, записанное в виде
+	-- пары {размер в BER-формате, значение}
+	--
+	field_u64 = function (_self)
+		if _self.haserror == HAS_ERROR then
+			return nil
+		end
+
+		local success, result = pcall (_self.p.read_field_u64, _self.p)
+		if success then
+			return result
+		end
+
+		set_error ("error %s at pos %d", result, _self:pos ())
+		return nil
+	end,
+
+	--
+	-- Прочитать из буфера 8-битное целое со знаком, записанное в виде
+	-- пары {размер в BER-формате, значение}
+	--
+	field_i8 = function (_self)
+		if _self.haserror == HAS_ERROR then
+			return nil
+		end
+
+		local success, result = pcall (_self.p.read_field_i8, _self.p)
+		if success then
+			return result
+		end
+
+		set_error ("error %s at pos %d", result, _self:pos ())
+		return nil
+	end,
+
+	--
+	-- Прочитать из буфера 16-битное целое со знаком, записанное в виде
+	-- пары {размер в BER-формате, значение}
+	--
+	field_i16 = function (_self)
+		if _self.haserror == HAS_ERROR then
+			return nil
+		end
+
+		local success, result = pcall (_self.p.read_field_i16, _self.p)
+		if success then
+			return result
+		end
+
+		set_error ("error %s at pos %d", result, _self:pos ())
+		return nil
+	end,
+
+	--
+	-- Прочитать из буфера 32-битное целое со знаком, записанное в виде
+	-- пары {размер в BER-формате, значение}
+	--
+	field_i32 = function (_self)
+		if _self.haserror == HAS_ERROR then
+			return nil
+		end
+
+		local success, result = pcall (_self.p.read_field_i32, _self.p)
+		if success then
+			return result
+		end
+
+		set_error ("error %s at pos %d", result, _self:pos ())
+		return nil
+	end,
+
+	--
+	-- Прочитать из буфера 64-битное целое со знаком, записанное в виде
+	-- пары {размер в BER-формате, значение}
+	--
+	field_i64 = function (_self)
+		if _self.haserror == HAS_ERROR then
+			return nil
+		end
+
+		local success, result = pcall (_self.p.read_field_i64, _self.p)
+		if success then
+			return result
+		end
+
+		set_error ("error %s at pos %d", result, _self:pos ())
+		return nil
+	end,
+
+	--
+	-- Прочитать из поля число, закодированное в BER-формате
+	--
+	field_ber = function (_self)
+		if _self.haserror == HAS_ERROR then
+			return nil
+		end
+
+		--
+		-- Читаем поле в виде буфера
+		--
+		local success_field, field = pcall (_self.p.read_field_tbuf, _self.p)
+		if success_field then
+			--
+			-- Читаем из данного буфера число в BER-формате
+			--
+			local success_vber, vber = pcall (field.read_ber, field)
+			if success_vber then
+				--
+				-- Проверяем что данные прочитаны полностью
+				--
+				local success_atend, msg = pcall (field.atend, field)
+				if success_atend then
+					return vber
+				else
+					result = msg
+				end
+			else
+				result = vber
+			end
+		else
+			result = field
+		end
+
+		set_error ("error %s at pos %d", result, _self:pos ())
+		return nil
+	end,
+
+	--
+	-- Прочитать поле как бинарную строку
+	--
+	field_string = function (_self)
+		if _self.haserror == HAS_ERROR then
+			return nil
+		end
+
+		local success, result = pcall (_self.p.read_field_string, _self.p)
+		if success then
+			return result
+		end
+
+		set_error ("error %s at pos %d", result, _self:pos ())
+		return nil
+	end,
+
+	--
+	-- Вернуть распаковщик для поля
+	--
+	field_unpacker = function (_self)
+		if _self.haserror == HAS_ERROR then
+			return nil
+		end
+
+		local success, result = pcall (_self.p.read_field_tbuf, _self.p)
+		if success then
+			return setmetatable ({
+									haserror = NO_ERROR,
+									b = result.data (),
+									p = result
+								 },
+								 {
+									__index = unpacker_op
+								 })
+		end
+
+		set_error ("error %s at pos %d", result, _self:pos ())
+		return nil
+	end,
+
+	--
+	-- Пропустить поле
+	--
+	field_skip = function (_self)
+		if _self.haserror == HAS_ERROR then
+			return nil
+		end
+
+		local success, result = pcall (_self.p.skip_field, _self.p)
+		if success then
+			return
+		end
+
+		set_error ("error %s at pos %d", result, _self:pos ())
+	end
+}
+
+--
+-- Распаковщик данных из заданной области памяти
+--
+-- Распаковщик данных представляет собой таблицу (структуру) из четырёх полей:
+-- haserror -- признак ошибки, err -- сообщение об ошибке, b -- указатель на
+-- начало блока данных (не меняется при работе и используется для возврата к
+-- началу или заданному месту блока данных) и p -- буфера, из которого читаются
+-- данные.
+--
+-- Распаковщик данных не копирует память, на которую указывает _ptr и не
+-- захватывает её. Поэтому вызывающий код отвечает за то, чтобы данная
+-- память была валидна в течении всего времени использования распаковщика.
+--
+function unpacker (_ptr, _len)
+	if type (_ptr) == "string" and _len == nil then
+		_len = #_ptr
+	end
+
+	return setmetatable ({
+							haserror = NO_ERROR,
+							b = _ptr,
+							p = tbuf.ronew (_ptr, _len)
+						 },
+						 {
+							__index = unpacker_op
+						 })
+end

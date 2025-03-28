@@ -1,150 +1,266 @@
-local G = _G
-local bit = bit
-local ffi = require("ffi")
+--
+-- LUA-интерфейс к подсистеме работы с буферами вывода
+--
+-- В отличии от динамических буферов tbuf буфер вывода позволяет оптимизировать
+-- использование памяти за счёт того, что он не обязан занимать непрерывную
+-- область памяти. Более того в буфер не обязательно копировать какие-либо
+-- данные, а можно помещать только ссылки на них (скопированные в буфер данные
+-- и ссылки на них можно комбинировать в произвольном порядке). При отправке
+-- буфера все занесённые в него кусочки данных будут корректно отправлены в
+-- том порядке, в котором они были в него занесены.
+--
+-- У данного подхода есть и недостаток -- если отправляется большое число
+-- мелких объектов, то эффективнее сначала собрать их в более менее большой
+-- непрерывный блок с помощью динамического буфера и уже затем поместить его
+-- в буфер вывода для отправки. Поэтому данный буфер не поддерживает функции
+-- вывода типов данных небольшого размера (например целых чисел). Впрочем при
+-- необходимости это ограничение можно обойти.
+--
 
-local print = print
-local assert = assert
-local error = error
+--
+-- Подключаем дополнительные модули
+--
+local ffi    = require ("ffi")
+local bit    = require ("bit")
+local socket = require ("socket")
+
+--
+-- FIXME: нифига не могу понять, зачем это нужно, но без этого почему-то
+--        глобальное пространство имён и функции не видны
+--
+local _G       = _G
+local assert   = assert
 local tonumber = tonumber
-local require = require
-local pcall = pcall
-
-module(...)
-
-local C = ffi.C
-
-local netmsg_t = ffi.typeof('struct netmsg *')
-iproto_ptr = ffi.typeof('struct iproto *')
-local iproto_ptr_t = ffi.typeof('struct iproto *')
-local iproto_t = ffi.typeof('struct iproto')
-local iproto_retcode0_t = ffi.typeof('struct iproto_retcode_0')
-
-local ref -- forward decl
-
-local netmsg_op = {}
-function netmsg_op:add_iov_dup(obj, len) C.net_add_iov_dup(self, obj, len) end
-function netmsg_op:add_iov_ref(obj, len, v) C.net_add_ref_iov(self, v or ref(obj), obj, len) end
-function netmsg_op:add_iov_string(str)
-    if #str < 512 then
-        C.net_add_iov_dup(self, str, #str)
-    else
-        C.net_add_ref_iov(self, ref(str), str, #str)
-    end
-end
-function netmsg_op:add_iov_iproto_header(request)
-   assert(request ~= nil)
-   local request = ffi.new(iproto_ptr_t, request)
-   local header = ffi.new(iproto_retcode0_t, request.msg_code, request.shard_id, 4, request.sync)
-   self:add_iov_ref(header, ffi.sizeof(iproto_retcode0_t))
-   return header
-end
-
-local netmsg_head_t = ffi.metatype(ffi.typeof('struct netmsg_head'), { __index = netmsg_op,
-								       __gc = C.netmsg_head_dealloc })
-netmsg_ptr = ffi.typeof('struct netmsg_head *')
-function netmsg()
-   local h = netmsg_head_t()
-   ffi.C.netmsg_head_init(h, nil)
-   return h
-end
-
-function iproto_copy(req)
-   local c = ffi.new(iproto_t, req.data_len)
-   ffi.copy(c, req, ffi.sizeof(c))
-   return c
-end
 
 --
--- Глобальный массив объектов LUA, которые отправляются через буфер netmsg
--- и которые не должны чиститься Garbage Collector'ом до момента явного
--- удаления из буфера
+-- Определяем модуль только в старом стиле
 --
--- Идея состоит в том, что LUA на самом деле хранит ссылки на переменные
--- и поэтому до тех пор, пока существует хоть одна ссылка не переменную
--- память под неё не будет освобождена, поэтому запоминаем переменную в
--- глобальном массиве и возвращаем в качестве указателя положение переменной
--- в этом массиве после специального преобразования, позволяющего отличить
--- такие "указатели" от обычных указателей
+module (...)
+
 --
--- Изначально свободных слотов в данном массиве нет (в нулевой позиции
+-- C-объявления для работы с буфером вывода
+--
+-- Здесь объявлена только часть, отсуствующая в автогенерируемом файле cdef.lua.
+--
+-- FIXME: перенести сюда все необходимые объявления и убрать их из автогенерации.
+--
+ffi.cdef[[
+	ssize_t netmsg_writev (int _fd, struct netmsg_head* _head);
+]]
+
+--
+-- Сами типы объявлены в автогенерируемом файле cdef.lua
+--
+-- Используем iproto*_0 типы, у которых обрезано объявление поля data без
+-- размера, так как LUA с такой конструкцией работает некорректно.
+--
+local netmsg_ptr_t         = ffi.typeof ('struct netmsg*')
+local iproto_t             = ffi.typeof ('struct iproto_0')
+local iproto_ptr_t         = ffi.typeof ('struct iproto_0*')
+local iproto_retcode_t     = ffi.typeof ('struct iproto_retcode_0')
+local iproto_retcode_ptr_t = ffi.typeof ('struct iproto_retcode_0*')
+
+--
+-- Глобальный массив объектов LUA, которые отправляются через буфер вывода
+-- и которые не должны чиститься Garbage Collector'ом до момента их отправки
+--
+-- Идея состоит в том, что поскольку пока существует хоть одна ссылка на
+-- переменную память под неё не будет освобождена, запоминаем переменную в
+-- глобальном списке и возвращаем в качестве указателя положение переменной
+-- в нём после специального преобразования, позволяющего отличить такие
+-- "указатели" от обычных указателей. Таким образом даже если ссылок на эту
+-- переменную больше нигде не останется, то она не будет удалена сборщиком
+-- мусора, так как останется ссылка на неё в этом списке. После отправки
+-- данных из буфера ссылка на эту переменную из списка будет автоматически
+-- удалена и сборщик мусора сможет освободить занимаемую её память
+--
+-- Изначально свободных слотов в данном списке нет (в нулевой позиции
 -- находится 0)
 --
-local ref_registry = {[0]=0}
+local ref_registry = {[0] = 0}
 
-ref = function(obj)
+--
+-- Функция преобразования объекта в "указатель"
+--
+local function ref (_obj)
 	--
 	-- В нулевой позиции массива находится индекс первого свободного слота
 	-- в списке свободных слотов
 	--
-	local ref = ref_registry[0]
+	local rf = ref_registry[0]
 	--
 	-- Если в массиве есть свободные слоты, то запоминаем в нулевой позиции
 	-- массива следующий свободный слот
 	--
-	if ref > 0 then
-		ref_registry[0] = ref_registry[ref]
+	if rf > 0 then
+		ref_registry[0] = ref_registry[rf]
 	--
 	-- Если свободного слота нет, то добавляем переменную в конец массива
 	--
 	else
-		ref = #ref_registry + 1
+		rf = #ref_registry + 1
 	end
 
 	--
 	-- Запоминаем ссылку на переменную в слоте в заданной позции
 	--
-	ref_registry[ref] = obj
+	ref_registry[rf] = _obj
 
 	--
 	-- Сдвигаем позицию LUA-объекта в ref_registry на один бит вправо и
 	-- устанавливаем младший бит в 1, чтобы отличать такие ссылки от
-	-- C-объектов (C-объекты всегда выравниваются в памяти поэтому для
-	-- них младший бит адреса всегда 0)
+	-- C-объектов (C-объекты всегда выравниваются в памяти по чётным
+	-- адресам поэтому для них младший бит адреса всегда 0)
 	--
-	return ref*2 + 1
+	return bit.bor (bit.lshift (rf, 1), 1)
 end
 
-G.ref = ref
+--
+-- Глобальная функция освобождения ссылок на LUA-переменные из заданной
+-- области буфера
+--
+-- Данная функция вызывается из C-кода по имени. То, что (_from + _count)
+-- <= _m.count гарантируется вызывающей функцией.
+--
+function _G.__netmsg_unref__ (_m, _from, _count)
+	assert (_m ~= nil)
 
---
--- Функция освобождения ссылок на LUA-переменные из заданной области буфера
---
--- То, что (from + count) <= m.count гарантируется вызывающей функцией
---
-function G.__netmsg_unref(m, from, count)
-	local m = netmsg_t(m)
-	for i = from, (from + count) do
+	local m = netmsg_ptr_t (_m)
+	for i = _from, (_from + _count) do
 		--
 		-- Указатель на объект в заданной позиции
 		--
-		local ref = tonumber(m.ref[i])
+		local rf = tonumber (m.ref[i])
 
 		--
 		-- Если это переменная LUA (установлен младший бит)
 		--
-		if bit.band(ref, 1) == 1 then
+		if bit.band (rf, 1) == 1 then
 			--
 			-- Сдвигаем "указатель" вправо на один бит преобазуя его в индекс
 			-- переменной в глобальном массиве
 			--
-			ref = bit.rshift(ref, 1)
+			rf = bit.rshift (rf, 1)
 			--
 			-- Освобождаем ссылку на переменную в глобальном массиве объектов
 			-- LUA запоминая в ней вместо объекта позицию предыдущего свободного
 			-- слота в массиве
 			--
-			ref_registry[ref] = ref_registry[0]
+			ref_registry[rf] = ref_registry[0]
 			--
 			-- Помещаем позицию освобождённого слота в нулевой слот массива.
 			-- Таким образом все свободные слоты оказываются связанными в
 			-- список
 			--
-			ref_registry[0] = ref
+			ref_registry[0] = rf
 
 			--
 			-- Здесь уже нет ссылок на переменную LUA в глобальном массиве и
-			-- Garbage Collector может освободить занимаемую ею память
+			-- Garbage Collector может освободить занимаемую ею память, если
+			-- ссылок больше не осталось
 			--
 		end
 	end
+end
+
+--
+-- Определяем список методов для работы с буфером вывода
+--
+local netmsg_op = netmsg_op or {
+	--
+	-- Поместить в буфер копию заданной области памяти
+	--
+	add_iov_dup = ffi.C.net_add_iov_dup,
+
+	--
+	-- Поместить в буфер заданную область памяти с регистрацией ссылки
+	-- на заданный объект
+	--
+	-- Здесь память, которая реально будет отправлена в составе буфера
+	-- задаётся парой {_v, _len}. Если задан параметр _obj, то это значит,
+	-- что вызывающий код гарантирует, что ссылка на этот объект уже
+	-- захвачена с помощью функции ref. Если _obj не задан, то будет захвачена
+	-- ссылка на _v. Такой подход позволяет помещать в буфер для вывода
+	-- часть объекта, а не весь объект.
+	--
+	add_iov_ref = function (_self, _v, _len, _obj)
+		ffi.C.net_add_ref_iov (_self, _obj or ref (_v), _v, _len)
+	end,
+
+	--
+	-- Поместить в буфер заданную бинарную строку
+	--
+	add_iov_string = function (_self, _s)
+		if #_s < 512 then
+			ffi.C.net_add_iov_dup (_self, _s, #_s)
+		else
+			ffi.C.net_add_ref_iov (_self, ref (_s), _s, #_s)
+		end
+	end,
+
+	--
+	-- Добавить в буфер заголовок ответа на заданный iproto-запрос
+	--
+	add_iov_iproto_retcode = function (_self, _req)
+		assert (_req ~= nil)
+
+		local req = iproto_ptr_t (_req)
+		local hdr = ffi.new (iproto_retcode_t, req.msg_code, req.shard_id_full, 4, req.sync, 0)
+		_self:add_iov_ref (hdr, ffi.sizeof (hdr))
+		return hdr
+	end,
+
+	--
+	-- Размер данных в буфере в байтах
+	--
+	size = function (_self)
+		return _self.bytes
+	end,
+
+	--
+	-- Записать буфер в заданный сокет
+	--
+	-- За один вызов буфер может быть отправлен не полностью, поэтому необходимо
+	-- проверять его размер после отправки и если он не пуст, то повторять
+	-- отправку по готовности сокета для записи
+	--
+	write = function (_self, _s)
+		return ffi.C.netmsg_writev (_s.fd (), _self)
+	end
+}
+
+--
+-- Определяем тип для работы с буфером вывода
+--
+local __netmsg_head_t = netmsg_head_t or ffi.metatype (ffi.typeof ('struct netmsg_head'),
+											{
+												__index = netmsg_op,
+												__len = function (_self) return _self.bytes end,
+												__gc = ffi.C.netmsg_head_dealloc
+											})
+
+--
+-- Глобальный тип для преобразования переменной в указатель на буфер вывода
+--
+-- Исторически сложилось, что данный тип объявлен без суффикса _t. Менять
+-- слишком сложно и больно.
+--
+netmsg_ptr = ffi.typeof ('struct netmsg_head*')
+
+--
+-- Создать буфер для вывода данных
+--
+function netmsg ()
+	local h = __netmsg_head_t ()
+	ffi.C.netmsg_head_init (h, nil)
+	return h
+end
+
+--
+-- Создать копию iproto-сообщения
+--
+function iproto_copy (_req)
+	local c = ffi.new (iproto_t, _req.data_len)
+	ffi.copy (c, _req, ffi.sizeof (c))
+	return c
 end

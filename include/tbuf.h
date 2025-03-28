@@ -143,7 +143,7 @@ tbuf_ensure(struct tbuf *e, size_t required)
 /**
  * @brief Аналог tbuf_ensure, но только без встраивания
  */
-void tbuf_willneed(struct tbuf *e, size_t required);
+void tbuf_willneed (struct tbuf* _b, size_t _required);
 
 struct tbuf *tbuf_clone(struct palloc_pool *pool, const struct tbuf *orig);
 
@@ -162,8 +162,13 @@ void *tbuf_peek(struct tbuf *b, size_t count);
 void tbuf_ltrim(struct tbuf *b, size_t diff);
 void tbuf_rtrim(struct tbuf *b, size_t diff);
 
-void tbuf_append(struct tbuf *b, const void *data, size_t len);
-void* tbuf_expand(struct tbuf *b, size_t len);
+/**
+ * @brief Добавить в буфер данные заданного размера и вернуть указатель на
+ *        начало этих данных в буфере
+ */
+void* tbuf_append (struct tbuf *_b, const void *_data, size_t _len);
+
+void* tbuf_expand (struct tbuf *b, size_t len);
 #define tbuf_add_dup(b, data) do { \
 	memcpy(tbuf_expand((b), sizeof(*(data))), (data), sizeof(*(data))); \
 } while(0)

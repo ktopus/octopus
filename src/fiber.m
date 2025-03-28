@@ -828,28 +828,26 @@ fiber_zombificate (struct Fiber* _f)
 	fiber_wake_cancel (_f);
 
 	//
+	// Отмечаем нить как зомби
+	//
+	palloc_name (_f->pool, (_f->name = "fiber/zombi"));
+
+	//
 	// Полностью чистим объекты
 	//
 	struct autorelease_pool top = {.chain = &_f->autorelease.top, .pos = 0};
 	autorelease_for (_f, &top);
 
 	//
-	// Освобождаем память
+	// Освобождаем память с помощью palloc_gc, так как в пуле ещё могут
+	// оставаться защищённые блоки
 	//
 	palloc_gc (_f->pool);
-	palloc_name (_f->pool, "fiber/zombie");
-	fiber_pool_unref (_f->pool);
-	_f->pool  = NULL;
 
 	//
 	// Сбрасываем флаги
 	//
 	_f->flags = 0;
-
-	//
-	// Сбрасываем в начальные значения параметры запуска нити
-	//
-	_f->name = "fiber/zombi";
 
 	//
 	// Освобождаем идентификатор и устанавливаем признак "зомби"
@@ -954,19 +952,7 @@ fiber_create (const char* _name, void (*_f)(va_list va), ...)
 	//
 	// Имя нити
 	//
-	new->name = _name;
-
-	//
-	// Инициализация пула памяти нити
-	//
-	assert (!new->pool);
-	static struct palloc_config pool_cfg =
-		{
-			.name = "fiber/initial",
-			.ctx = (void*)(uintptr_t)1
-		};
-	new->pool = palloc_create_pool (pool_cfg);
-	palloc_name (new->pool, new->name);
+	palloc_name (new->pool, (new->name = _name));
 
 	//
 	// Назначаем идентификатор нити
@@ -1546,14 +1532,6 @@ fiber_init (const char* _sched_name)
 	fiber = sched = [[Fiber alloc] init];
 	sched->fid  = 1;
 	sched->name = _sched_name ?: "sched";
-
-	assert (!sched->pool);
-	static struct palloc_config pool_cfg =
-		{
-			.name = "fiber/initial",
-			.ctx = (void*)(uintptr_t)1
-		};
-	sched->pool = palloc_create_pool (pool_cfg);
 	palloc_name (sched->pool, sched->name);
 
 	//
@@ -1679,6 +1657,16 @@ init
 	autorelease.current  = &autorelease.top;
 
 	//
+	// Инициализация пула памяти нити
+	//
+	static struct palloc_config pool_cfg =
+		{
+			.name = "fiber/init",
+			.ctx = (void*)(uintptr_t)1
+		};
+	pool = palloc_create_pool (pool_cfg);
+
+	//
 	// Инициализация интерпретаторов для нити
 	//
 #if CFG_lua_path
@@ -1720,11 +1708,11 @@ create
 free
 {
 	assert (self != sched);
-	assert (!pool);
 
 	--g_fibers_count;
 	SLIST_REMOVE (&g_fibers, self, Fiber, fiber_link);
 
+	fiber_pool_unref (pool);
 	oc_coro_destroy (&coro);
 	return [super free];
 }
