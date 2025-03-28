@@ -370,7 +370,7 @@ end
 
 local function wlog_pack(r)
 	local p = packer()
-	local row = ffi.cast("struct row_v14*", p:need_ptr(ffi.sizeof("struct row_v14")))
+	local row = ffi.cast("struct row_v14*", p:need (ffi.sizeof("struct row_v14")))
 	row.lsn = r.lsn
 	row.scn = r.scn
 	row.shard_id = r.shard_id

@@ -52,38 +52,38 @@ stack traceback:
 	[C]: in function '_dispatch'
 	mod/box/src-lua/box.lua:120: in function 'update'
 	box_init.lua:23: in function 'proc'
-	mod/box/src-lua/box.lua:651: in function <mod/box/src-lua/box.lua:627>'}
+	mod/box/src-lua/box.lua:685: in function <mod/box/src-lua/box.lua:661>'}
 # master.lua_ro("user_proc.update", "0", "3")
 Failed with: {code: 0x401, message: 'TXN is readonly
 stack traceback:
 	[C]: in function '_dispatch'
 	mod/box/src-lua/box.lua:120: in function 'update'
 	box_init.lua:23: in function 'proc'
-	mod/box/src-lua/box.lua:651: in function <mod/box/src-lua/box.lua:627>'}
+	mod/box/src-lua/box.lua:685: in function <mod/box/src-lua/box.lua:661>'}
 # master.lua("user_proc.error", "0")
 Failed with: {code: 0x202, message: 'box_init.lua:31: fooo
 stack traceback:
 	[C]: in function 'error'
 	box_init.lua:31: in function 'proc'
-	mod/box/src-lua/box.lua:651: in function <mod/box/src-lua/box.lua:627>'}
+	mod/box/src-lua/box.lua:685: in function <mod/box/src-lua/box.lua:661>'}
 # slave.lua("user_proc.error", "0")
 Failed with: {code: 0x202, message: 'box_init.lua:31: fooo
 stack traceback:
 	[C]: in function 'error'
 	box_init.lua:31: in function 'proc'
-	mod/box/src-lua/box.lua:651: in function <mod/box/src-lua/box.lua:627>'}
+	mod/box/src-lua/box.lua:685: in function <mod/box/src-lua/box.lua:661>'}
 # master.lua_ro("user_proc.error", "0")
 Failed with: {code: 0x202, message: 'box_init.lua:31: fooo
 stack traceback:
 	[C]: in function 'error'
 	box_init.lua:31: in function 'proc'
-	mod/box/src-lua/box.lua:651: in function <mod/box/src-lua/box.lua:627>'}
+	mod/box/src-lua/box.lua:685: in function <mod/box/src-lua/box.lua:661>'}
 # slave.lua_ro("user_proc.error", "0")
 Failed with: {code: 0x202, message: 'box_init.lua:31: fooo
 stack traceback:
 	[C]: in function 'error'
 	box_init.lua:31: in function 'proc'
-	mod/box/src-lua/box.lua:651: in function <mod/box/src-lua/box.lua:627>'}
+	mod/box/src-lua/box.lua:685: in function <mod/box/src-lua/box.lua:661>'}
 # slave.lua("user_proc.drop_first_tuple", "0", "5")
 :none
 

@@ -187,7 +187,7 @@ user_proc.get_all_pkeys = function (out, request, n, batch_size)
 	--
 	-- Формируем в буфере заголовок ответа
 	--
-	local header = out:add_iov_iproto_header (request)
+	local header = out:add_iov_iproto_retcode (request)
 	--
 	-- Текущий размер буфера, равен размеру добавленного заголовка
 	--

@@ -15,7 +15,7 @@ local index = require('index')
 local fiber = require("fiber")
 local os = require('os')
 local netmsg_ptr = require("net").netmsg_ptr
-local object, varint32, packer = object, varint32, packer
+local object, varint32, tuple_packer = object, varint32, tuple_packer
 local safeptr, assertarg = safeptr, assertarg
 local lselect = select
 local pcall, xpcall, error, traceback = pcall, xpcall, error, debug.traceback
@@ -399,198 +399,232 @@ end
 --
 -- Получить данные записи из объекта
 --
-function ctuple(obj)
-	assert(obj ~= nil and obj.__tuple ~= nil)
-	return obj.__tuple
+function ctuple (_obj)
+	assert (_obj ~= nil and _obj.__tuple ~= nil)
+
+	return _obj.__tuple
 end
 
 --
--- Пустая мета-таблица только для обозначения таблицы как записи
+-- Пустая таблица только для обозначения объекта как записи
 --
-local tuple_mt = {}
+local tuple_op = {}
 
 --
--- Обозначить таблицу или заданный набор параметров как записи
+-- Пометить таблицу или заданный набор параметров как запись
 --
-function tuple(...)
-	local farg = lselect(1, ...)
-	if (type(farg) == 'table') then
-		return setmetatable(farg, tuple_mt)
+function tuple (...)
+	local first = lselect (1, ...)
+	if (type (first) == 'table') then
+		if (getmetatable (first) ~= nil) then
+			error ("can't mark as tuple table with metatable")
+		end
+
+		return setmetatable (first, tuple_op)
 	else
-		return setmetatable({...}, tuple_mt)
+		return setmetatable ({...}, tuple_op)
 	end
 end
 
-local wrapped = setmetatable({}, {__mode = "k"})
-function wrap(proc_body)
-        if type(proc_body) ~= "function" then
-                return nil
-        end
-        wrapped[proc_body] = true
+--
+-- Список функций для вызова со специальной передачей параметров и упаковкой
+-- результата в буфер вывода
+--
+local wrapped = setmetatable ({}, {__mode = "k"})
 
-        return proc_body
+--
+-- Новая версия передачи параметров в функцию (с шардом)
+--
+function wrap (_proc)
+	if type (_proc) ~= "function" then
+		return nil
+	end
+
+	wrapped[_proc] = true
+	return _proc
 end
 
-function wrap_old(proc_body)
-        if type(proc_body) ~= "function" then
-                return nil
-        end
-        wrapped[proc_body] = 'old'
+--
+-- Старая версия передачи параметров в функцию (без шарда)
+--
+function wrap_old (_proc)
+	if type (_proc) ~= "function" then
+		return nil
+	end
 
-        return proc_body
+	wrapped[_proc] = 'old'
+	return _proc
 end
 
-local u32ptr = ffi.typeof('uint32_t *')
-local uintptr = ffi.typeof('uintptr_t')
-local u32buf = ffi.new('uint32_t[1]')
-local p = packer()
+--
+-- Локальный массив 32-х битных целых без знака для преобразования любого числа
+-- в 32-х битное целое без знака
+--
+local u32buf = ffi.new ('uint32_t[1]')
 
-ffi.cdef 'void net_tuple_add(struct netmsg_head *h, struct tnt_object *obj);'
+--
+-- Используем глобальный объект упаковщика записей, так быстрее и меньше
+-- дёргается память
+--
+local p = tuple_packer ()
+
+ffi.cdef[[
+	void net_tuple_add (struct netmsg_head* _h, struct tnt_object* _obj);
+]]
 
 --
 -- Упаковка объекта в буфер для отправки клиенту
 --
 -- Поддерживаются только бинарные строки и записи
 --
-local function append_value(out, v)
+local function append_value (_out, _v)
 	--
 	-- Для бинарной строки просто пакуем её в буфер
 	--
-	if type(v) == "string" then
-		out:add_iov_string(v)
+	if type (_v) == "string" then
+		out:add_iov_string (_v)
 
 	--
 	-- Если это запись с уже имеющейся бинарной версией, то пакуем эту
 	-- версию ничего не перепаковывая
 	--
-	elseif type(v) == "table" and v.__obj then
-		ffi.C.net_tuple_add(out, v.__obj)
+	elseif type (_v) == "table" and _v.__obj then
+		ffi.C.net_tuple_add (_out, _v.__obj)
 
 	--
 	-- Если бинарной версии нет, но при этом таблица обозначена как
 	-- запись
 	--
-	elseif type(v) == "table" and getmetatable(v) == tuple_mt then
+	elseif type (_v) == "table" and getmetatable (_v) == tuple_op then
 		--
-		-- Добавляем место под bsize и cardinality
+		-- Инициализируем упаковщик для создания записи
 		--
-		p:string("....----")
+		p:reset ()
 
 		--
-		-- Теперь пакуем в запись все поля таблицы
+		-- Пакуем в запись все проиндексированные поля таблицы
 		--
-		for i = 1, #v do
-			p:field(v[i])
+		for i = 1, #_v do
+			p:str (_v[i])
 		end
 
 		--
-		-- Теперь можно задать поля в начале записи
+		-- Копируем готовую запись в буфер для передачи клиенту
 		--
-		local u32 = ffi.cast(u32ptr, p.ptr)
-		u32[0] = p:len() - 8 -- bsize = общему размеру записи минус место под
-							 -- bsize и cardinality
-		u32[1] = #v
-		out:add_iov_dup(p:pack())
+		_out:add_iov_dup (p:pack ())
 	else
-		error("unexpected type of result: " .. type(v), 2)
+		error ("unexpected type of result: " .. type (_v), 2)
 	end
 end
 
 --
 -- Упаковка результата в буфер для отправки клиенту
 --
-local function append(result, out)
-	out = netmsg_ptr(out)
-	p:reset()
+local function append (_result, _out)
+	--
+	-- Заголовок ответа в буфере уже сформирован поэтому его добавлять
+	-- не нужно
+	--
+	_out = netmsg_ptr (_out)
 
 	--
 	-- Если результат представляет собой список, то пакуем вначале количество
 	-- данных в списке, а затем сами данные. Для ускорения работы с наиболее
 	-- часто встречающимися случаями сделаны хуки (для избежания цикла)
 	--
-	if type(result) == "table" then
-		u32buf[0] = #result
-		out:add_iov_dup(u32buf, 4)
+	if type (_result) == "table" then
+		u32buf[0] = #_result
+		_out:add_iov_dup (u32buf, 4)
 
-		if #result == 1 then
-			append_value(out, result[1])
-		elseif #result == 2 then
-			append_value(out, result[1])
-			append_value(out, result[2])
-		elseif #result == 3 then
-			append_value(out, result[1])
-			append_value(out, result[2])
-			append_value(out, result[3])
+		if #_result == 1 then
+			append_value (_out, _result[1])
+		elseif #_result == 2 then
+			append_value (_out, _result[1])
+			append_value (_out, _result[2])
+		elseif #_result == 3 then
+			append_value (_out, _result[1])
+			append_value (_out, _result[2])
+			append_value (_out, _result[3])
 		else
-			for _, v in ipairs(result) do
-				append_value(out, v)
+			for _, v in ipairs (_result) do
+				append_value (_out, v)
 			end
 		end
 	--
 	-- Если результат представляет собой число, то пакуем его как 32-битное
 	-- беззнаковое целое
 	--
-	elseif type(result) == "number" then
-		out:add_iov_string(string.tou32(result))
+	elseif type (_result) == "number" then
+		_out:add_iov_string (string.tou32 (_result))
 	--
-	-- Другие варианты результата не поддерживаются
+	-- Другие типы результата не поддерживаются
 	--
 	else
-		error("unexpected type of result: " .. type(result), 2)
+		error ("unexpected type of result: " .. type (_result), 2)
 	end
 end
 
 --
--- Кэш функций для ускорения их вызова через entry
+-- Класс кэша функций для ускорения их вызова через entry
 --
-local fn_cache_mt = {__index = function(t, name)
-	--
-	-- Глобальное пространство имён
-	--
-	local fn = _G
+local fn_cache_op = fn_cache_op or {
+	__index = function (_self, _name)
+		--
+		-- Начинаем с глобального пространства имён
+		--
+		local fn = _G
 
-	--
-	-- Итеративно ищем функцию по всем вложенным пространствам имён
-	-- разбивая заданное имя по точкам
-	--
-	for k in name:gmatch('[^%.]+') do
-		fn = fn[k]
-		if not fn then
-			error("function '"..name.."' not found")
+		--
+		-- Итеративно ищем функцию по всем вложенным пространствам имён
+		-- разбивая заданное имя по точкам
+		--
+		for k in _name:gmatch ('[^%.]+') do
+			fn = fn[k]
+			if not fn then
+				error ("function '" .. _name .. "' not found")
+			end
 		end
+
+		--
+		-- Если найденный объект не является функцией
+		--
+		if type (fn) ~= 'function' then
+			error ("'" .. _name .. "' is not a function")
+		end
+
+		--
+		-- Запоминаем функцию под соответствующим именем, чтобы не искать
+		-- при повторном вызове
+		--
+		_self[_name] = fn
+
+		--
+		-- Возвращаем найденную функцию
+		--
+		return fn
 	end
+}
 
-	--
-	-- Если найденный объект не является функцией
-	--
-	if type(fn) ~= 'function' then
-		error("'"..name.."' is not a function")
-	end
-
-	--
-	-- Запоминаем функцию под соответствующим именем, чтобы не искать
-	-- при повторном вызове
-	--
-	t[name] = fn
-
-	--
-	-- Возвращаем найденную функцию
-	--
-	return fn
-end}
-local fn_cache = setmetatable({}, fn_cache_mt)
+--
+-- Глобальный кэш функций, вызываемых через entry
+--
+local fn_cache = setmetatable ({}, fn_cache_op)
 
 --
 -- Раз в секунду очищаем кэш, чтобы можно было перезагружать функции в
 -- процессе работы octopus
 --
-local function clear_cache()
+local function fn_cache_clear ()
 	while true do
-		fiber.sleep(1)
-		fn_cache = setmetatable({}, fn_cache_mt)
+		fiber.sleep (1)
+		fn_cache = setmetatable ({}, fn_cache_op)
 	end
 end
-fiber.create(clear_cache)
+
+--
+-- Запускаем отдельную нить для периодической чистки кэша функций
+--
+fiber.create (fn_cache_clear)
 
 --
 -- Вызов заданной функции с параметрами
@@ -624,16 +658,16 @@ fiber.create(clear_cache)
 --        функции box.wrap. Этот вариант является наиболее предпочтительным
 --        при разработке LUA-функций обработки данных шардов
 --
-function entry(name, wbuf, request, ...)
+function entry (_name, _wbuf, _req, ...)
 	--
 	-- Общее число вызовов функции с заданным именем
 	--
-	add_stat_exec_lua(name)
+	add_stat_exec_lua (_name)
 
 	--
 	-- Получаем код функции из кэша
 	--
-	local proc = fn_cache[name]
+	local proc = fn_cache[_name]
 	--
 	-- Вариант способа вызова и возврата результата
 	--
@@ -648,22 +682,23 @@ function entry(name, wbuf, request, ...)
 		-- первого параметра
 		--
 		if w == true then
-			rcode, res = proc(ushard(), ...)
+			rcode, res = proc (ushard (), ...)
 		--
 		-- Если используется вызов функции только с передачей заданных
 		-- в запросе параметров
 		--
 		else
-			rcode, res = proc(...)
+			rcode, res = proc (...)
 		end
 
 		--
 		-- Общее число вызовов функции с данным кодом ответа
 		--
-		add_stat_exec_lua_rcode(name, rcode)
+		add_stat_exec_lua_rcode (_name, rcode)
 
 		--
-		-- Функция упаковки результата, код ответа и результат для упаковки
+		-- Функция упаковки результата в буфер вывода, код ответа и результат
+		-- для упаковки
 		--
 		return append, rcode, res
 	end
@@ -672,8 +707,8 @@ function entry(name, wbuf, request, ...)
 	-- Просто вызваем функцию, которая должна самостоятельно упаковать
 	-- код ответа и результат в буфер для передачи клиенту
 	--
-	add_stat_exec_lua("not_wrapped")
-	add_stat_exec_lua(name..".not_wrapped")
-	proc(netmsg_ptr(wbuf), request, ...)
-	add_stat_exec_lua_ok(name)
+	add_stat_exec_lua ("not_wrapped")
+	add_stat_exec_lua (_name .. ".not_wrapped")
+	proc (netmsg_ptr (_wbuf), _req, ...)
+	add_stat_exec_lua_ok (_name)
 end
