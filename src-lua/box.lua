@@ -567,7 +567,7 @@ end
 --
 -- Класс кэша функций для ускорения их вызова через entry
 --
-local fn_cache_op = fn_cache_op or {
+local fn_cache_op = {
 	__index = function (_self, _name)
 		--
 		-- Начинаем с глобального пространства имён
@@ -608,7 +608,7 @@ local fn_cache_op = fn_cache_op or {
 --
 -- Глобальный кэш функций, вызываемых через entry
 --
-local fn_cache = setmetatable ({}, fn_cache_op)
+fn_cache = setmetatable ({}, fn_cache_op)
 
 --
 -- Раз в секунду очищаем кэш, чтобы можно было перезагружать функции в
