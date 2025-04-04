@@ -5,6 +5,8 @@
  *
  * @copyright Mail.RU
  */
+#include <string.h>
+
 #include <say.h>
 #include <tbuf.h>
 #include <pickle.h>
@@ -84,8 +86,8 @@ tbuf_destroy (struct tbuf* _b)
 	*_b = TBUF (NULL, 0, NULL);
 }
 
-const void*
-tbuf_data_nl (struct tbuf* _b)
+void*
+tbuf_data_nl(struct tbuf* _b)
 {
 	assert (_b);
 
@@ -98,6 +100,26 @@ tbuf_len_nl (struct tbuf* _b)
 	assert (_b);
 
 	return tbuf_len (_b);
+}
+
+int
+tbuf_find (struct tbuf* _b, int _i, const void* _p, int _sz)
+{
+	assert (_b);
+	assert (_i >= 0);
+	assert (_p);
+	assert (_sz >= 0);
+
+	if (_b->ptr)
+	{
+		for (void* p = _b->ptr + _i; (p + _sz) <= _b->end; ++p)
+		{
+			if (memcmp (p, _p, _sz) == 0)
+				return (p + _sz) - _b->ptr;
+		}
+	}
+
+	return -1;
 }
 
 u8

@@ -296,13 +296,13 @@ tbuf_expand(struct tbuf *b, size_t len)
 	return res;
 }
 
-void
-tbuf_append_field(struct tbuf *b, void *f)
+void*
+tbuf_append_field (struct tbuf* _b, void* _f)
 {
-	void *s = f;
-	u32 size = LOAD_VARINT32(f);
-	void *next = (u8 *)f + size;
-	tbuf_append(b, s, next - s);
+	void* s = _f;
+	u32 size = LOAD_VARINT32 (_f);
+	void* next = (u8*)_f + size;
+	return tbuf_append (_b, s, next - s);
 }
 
 void
@@ -324,41 +324,45 @@ tbuf_rtrim(struct tbuf *b, size_t diff)
 	b->free += diff;
 }
 
-void
-tbuf_vprintf(struct tbuf *b, const char *format, va_list ap)
+void*
+tbuf_vprintf (struct tbuf *_b, const char *_format, va_list _ap)
 {
 	int printed_len;
-	size_t free_len = tbuf_free(b);
+	size_t free_len = tbuf_free (_b);
 	va_list ap_copy;
 
-	va_copy(ap_copy, ap);
+	va_copy (ap_copy, _ap);
 
-	tbuf_assert(b);
-	printed_len = vsnprintf((char *)b->end, free_len, format, ap);
+	tbuf_assert (_b);
+	printed_len = vsnprintf ((char *)_b->end, free_len, _format, _ap);
 
 	/*
 	 * if buffer too short, resize buffer and
 	 * print it again
 	 */
-	if (free_len < printed_len + 1) {
-		tbuf_ensure(b, printed_len + 1);
-		free_len = tbuf_free(b);
-		printed_len = vsnprintf((char *)b->end, free_len, format, ap_copy);
+	if (free_len < printed_len + 1)
+	{
+		tbuf_ensure (_b, printed_len + 1);
+		free_len = tbuf_free (_b);
+		printed_len = vsnprintf ((char*)_b->end, free_len, _format, ap_copy);
 	}
 
-	tbuf_append(b, NULL, printed_len);
+	void* p = tbuf_append (_b, NULL, printed_len);
 
-	va_end(ap_copy);
+	va_end (ap_copy);
+	return p;
 }
 
-void
-tbuf_printf(struct tbuf *b, const char *format, ...)
+void*
+tbuf_printf (struct tbuf* _b, const char* _format, ...)
 {
 	va_list args;
 
-	va_start(args, format);
-	tbuf_vprintf(b, format, args);
-	va_end(args);
+	va_start (args, _format);
+	void* p = tbuf_vprintf (_b, _format, args);
+	va_end (args);
+
+	return p;
 }
 
 /*void

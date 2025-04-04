@@ -126,6 +126,49 @@ fiber_lua_yield (lua_State* _L)
 }
 
 /**
+ * @brief LUA fiber.idle
+ */
+static int
+fiber_lua_idle (lua_State* _L)
+{
+	//
+	// Проверяем возможность вызова функции в данном контексте
+	//
+	if (!fiber_lua_checkctx (_L, "fiber.idle"))
+		return 0;
+
+	//
+	// Функция вызывается без параметров
+	//
+	if (lua_gettop (_L) != 0)
+	{
+		lua_pushliteral (_L, "fiber.idle: none args expected");
+		lua_error (_L);
+	}
+
+	//
+	// Выполняем передачу выполнения потока управления на один
+	// цикл обработки событий
+	//
+	int r = -1;
+	@try
+	{
+		r = fiber_idle ();
+	}
+	@catch (...)
+	{
+		lua_pushliteral (_L, "fiber.idle: an unexpected event received");
+		lua_error (_L);
+	}
+
+	//
+	// Возвращаем результат работы функции idle
+	//
+	lua_pushinteger (_L, r);
+	return 1;
+}
+
+/**
  * @brief LUA fiber.sleep (таймаут в секундах)
  */
 static int
@@ -146,9 +189,25 @@ fiber_lua_sleep (lua_State* _L)
 		lua_error (_L);
 	}
 
-	lua_Number delay = luaL_checknumber (_L, 1);
-	fiber_sleep (delay);
-	return 0;
+	//
+	// Выполняем задержку потока выполнения на заданное время
+	//
+	int r = -1;
+	@try
+	{
+		r = fiber_sleep (luaL_checknumber (_L, 1));
+	}
+	@catch (...)
+	{
+		lua_pushliteral (_L, "fiber.sleep: an unexpected event received");
+		lua_error (_L);
+	}
+
+	//
+	// Возвращаем результат работы функции sleep
+	//
+	lua_pushinteger (_L, r);
+	return 1;
 }
 
 /**
@@ -171,6 +230,7 @@ fiber_lua_openlib (lua_State* _L)
 		{
 			{"create", fiber_lua_create},
 			{"yield" , fiber_lua_yield},
+			{"idle"  , fiber_lua_idle},
 			{"sleep" , fiber_lua_sleep},
 			{"gc"    , fiber_lua_gc},
 			{NULL, NULL}

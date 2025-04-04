@@ -8,15 +8,16 @@
 local ffi = require ("ffi")
 
 --
--- FIXME: нифига не могу понять, зачем это нужно, но без этого почему-то
---        данные функции не видны
+-- Импортируем глобальные функции в локальное пространство модуля
 --
-local type, tonumber = type, tonumber
+local type     = type
+local tonumber = tonumber
+local assert   = assert
 
 --
 -- Определяем модуль в новом и старом стиле
 --
-local tbuf = tbuf or {}
+local tbuf = {}
 module (...)
 
 --
@@ -36,15 +37,16 @@ ffi.cdef[[
 		struct palloc_pool* pool;
 	};
 
-	unsigned long long strtoll  (const char* b, char** e, int base);
+	long long strtoll (const char* b, char** e, int base);
 	unsigned long long strtoull (const char* b, char** e, int base);
 
 	void tbuf_roinit (struct tbuf* _b, void* _ptr, size_t _size);
 	void tbuf_rwinit (struct tbuf* _b);
 	void tbuf_destroy (struct tbuf* _b);
 
-	const void* tbuf_data_nl (struct tbuf* _b);
+	void* tbuf_data_nl (struct tbuf* _b);
 	int tbuf_len_nl (struct tbuf* _b);
+	int tbuf_find (struct tbuf* _b, int _i, const void* _p, int _sz);
 
 	int tbuf_enough (struct tbuf* _e, size_t _required);
 	void tbuf_willneed (struct tbuf* _b, size_t _required);
@@ -112,7 +114,7 @@ ffi.cdef[[
 -- Интерфейс развесистый и с дубликатами, но это нужно, чтобы сохранить
 -- совместимость с предыдущими реализациями.
 --
-local tbuf_op = tbuf_op or {
+local tbuf_op = {
 	--
 	-- Инициализация буфера только для чтения данных
 	--
@@ -224,6 +226,32 @@ local tbuf_op = tbuf_op or {
 	--
 	need = function (_self, _xbytes)
 		return ffi.C.tbuf_append (_self, NULL, _xbytes);
+	end,
+
+	--
+	-- Поиск подстроки _s в буфере начиная с позиции _i
+	--
+	-- Позиция _i может выходить за границы буфера. В этом случае метод вернёт
+	-- -1
+	--
+	-- ВНИМАНИЕ: в отличии от самого LUA позиция _i является 0-based (то есть
+	--           индексация позиции в буфере начинается с 0, а не с 1)
+	--
+	-- Возвращает позицию в буфере (0-based) следующую за найденной подстрокой
+	-- или -1, если подстрока не найдена
+	--
+	-- Данный метод не влияет на сам буфер и может вызываться как для RO-буферов,
+	-- так и для RW-буферов
+	--
+	find = function (_self, _s, _i)
+		assert (_s ~= nil and (type (_s) == "string") and (#_s > 0))
+
+		_i = tonumber (_i)
+		if (_i == nil) or (_i < 0) then
+			_i = 0
+		end
+
+		return ffi.C.tbuf_find (_self, _i, _s, #_s)
 	end,
 
 	--
@@ -440,7 +468,11 @@ local tbuf_op = tbuf_op or {
 	-- бинарную строку
 	--
 	read_string = function (_self, _n)
-		return ffi.string (ffi.C.read_bytes (_self, n), _n)
+		if _n == nil then
+			_n = _self:len ()
+		end
+
+		return ffi.string (ffi.C.read_bytes (_self, _n), _n)
 	end,
 
 	--
@@ -448,13 +480,21 @@ local tbuf_op = tbuf_op or {
 	-- новый буфер для чтения
 	--
 	read_tbuf = function (_self, _n)
-		return tbuf.ronew (ffi.C.read_bytes (_self, n), _n)
+		if _n == nil then
+			_n = _self:len ()
+		end
+
+		return tbuf.ronew (ffi.C.read_bytes (_self, _n), _n)
 	end,
 
 	--
 	-- Пропустить в буфере блок данных заданного размера
 	--
 	skip = function (_self, _n)
+		if _n == nil then
+			_n = _self:len ()
+		end
+
 		ffi.C.read_bytes (_self, _n)
 	end,
 
@@ -560,30 +600,40 @@ local tbuf_op = tbuf_op or {
 --
 -- Определяем тип для динамического буфера
 --
-local __tbuf_t = __tbuf_t or ffi.metatype (ffi.typeof ('struct tbuf'),
-								{
-									__index = tbuf_op,
-									__len = function (_self) return _self:len () end,
-									__gc = ffi.C.tbuf_destroy
-								})
+local __tbuf_t = ffi.metatype (ffi.typeof ('struct tbuf'),
+					{
+						__index = tbuf_op,
+						__len = function (_self) return _self:len () end,
+						__gc = ffi.C.tbuf_destroy
+					})
 
 --
--- Функция создания нового буфера
+-- Глобальная функция создания нового буфера
 --
-function tbuf.rwnew ()
+function rwnew ()
 	local b = __tbuf_t ()
 	b:rwinit ()
 	return b
 end
 
 --
--- Функция создания нового буфера
+-- ... в новом стиле
 --
-function tbuf.ronew (_ptr, _size)
+tbuf.rwnew = rwnew
+
+--
+-- Глобальная функция создания нового буфера
+--
+function ronew (_ptr, _size)
 	local b = __tbuf_t ()
 	b:roinit (_ptr, _size)
 	return b
 end
+
+--
+-- ... в новом стиле
+--
+tbuf.ronew = ronew
 
 --
 -- Возвращаем функции модуля

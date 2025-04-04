@@ -1,6 +1,11 @@
 --
 -- Реализация упаковщика/распаковщика данных для буфера/записи
 --
+-- После импорта глобальных функций с помощью require ("packer")
+-- необходимо дополнительно импортировать объявленя в локальное
+-- простантсво имён с помощью:
+--     local packer, tuple_packer, unpacker = packer, tuple_packer, unpacker
+--
 
 --
 -- Подключаем дополнительные модули
@@ -9,15 +14,19 @@ local ffi  = require ("ffi")
 local tbuf = require ("tbuf")
 
 --
--- FIXME: нифига не могу понять, зачем это нужно, но без этого почему-то
---        данные функции не видны
+-- Импортируем глобальные функции в локальное простанство модуля
 --
-local pcall, setmetatable = pcall, setmetatable
+local pcall        = pcall
+local setmetatable = setmetatable
 
 --
 -- Объявляем тип указателя на 32-битное целое без знака
 --
 local u32p = ffi.typeof ("uint32_t*")
+--
+-- Объявляем тип указатель как целое без знака
+--
+local uintptr_t = ffi.typeof ("uintptr_t")
 
 --
 -- Базовый упаковщик данных (по факту просто динамический буфер для записи)
@@ -36,7 +45,7 @@ end
 -- из которых состоит из размера данных поля в байтах закодированного в
 -- BER-формате и собственно данных.
 --
-local tuple_packer_op = tuple_packer_op or {
+local tuple_packer_op = {
 	--
 	-- Инициализировать упаковщик записей
 	--
@@ -280,12 +289,26 @@ local RAISE_ON_ERROR = 2
 -- Так же этот распаковщик обеспечивает обратную совместимость со
 -- старым кодом.
 --
-local unpacker_op = unpacker_op or {
+local unpacker_op = {
 	--
-	-- Текущая позиция чтения
+	-- Количество распакованных данных
+	--
+	unpacked = function (_self)
+		return tonumber (ffi.cast (uintptr_t, _self.p:data ()) - ffi.cast (uintptr_t, _self.b))
+	end,
+
+	--
+	-- Текущая позиция распаковки
 	--
 	pos = function (_self)
-		return _self.p:data () - _self.b
+		return tonumber (ffi.cast (uintptr_t, _self.p:data ()) - ffi.cast (uintptr_t, _self.b))
+	end,
+
+	--
+	-- Количество оставшихся данных для распаковки
+	--
+	rest = function (_self)
+		return _self.p:len ()
 	end,
 
 	--
@@ -350,12 +373,26 @@ local unpacker_op = unpacker_op or {
 				_self.err = _err:format (...) .. pos
 			end
 
-			if self.haserror == NO_ERROR then
-				self.haserror = HAS_ERROR
+			if _self.haserror == NO_ERROR then
+				_self.haserror = HAS_ERROR
 			else
 				error (_self.err, 3)
 			end
 		end
+	end,
+
+	--
+	-- Поиск заданной строки начиная с позиции _i
+	--
+	-- Если строка найдена, то возвращается индекс за найденной строкой, если
+	-- не найдена, то -1
+	--
+	find = function (_self, _s, _i)
+		if _self.haserror == HAS_ERROR then
+			return nil
+		end
+
+		return _self.p:find (_s, _i)
 	end,
 
 	--
@@ -371,7 +408,7 @@ local unpacker_op = unpacker_op or {
 			return result
 		end
 
-		set_error ("error %s at pos %d", result, _self:pos ())
+		_self:set_error ("error %s at pos %d", result, _self:pos ())
 		return nil
 	end,
 
@@ -388,7 +425,7 @@ local unpacker_op = unpacker_op or {
 			return result
 		end
 
-		set_error ("error %s at pos %d", result, _self:pos ())
+		_self:set_error ("error %s at pos %d", result, _self:pos ())
 		return nil
 	end,
 
@@ -405,7 +442,7 @@ local unpacker_op = unpacker_op or {
 			return result
 		end
 
-		set_error ("error %s at pos %d", result, _self:pos ())
+		_self:set_error ("error %s at pos %d", result, _self:pos ())
 		return nil
 	end,
 
@@ -422,7 +459,7 @@ local unpacker_op = unpacker_op or {
 			return result
 		end
 
-		set_error ("error %s at pos %d", result, _self:pos ())
+		_self:set_error ("error %s at pos %d", result, _self:pos ())
 		return nil
 	end,
 
@@ -439,7 +476,7 @@ local unpacker_op = unpacker_op or {
 			return result
 		end
 
-		set_error ("error %s at pos %d", result, _self:pos ())
+		_self:set_error ("error %s at pos %d", result, _self:pos ())
 		return nil
 	end,
 
@@ -456,7 +493,7 @@ local unpacker_op = unpacker_op or {
 			return result
 		end
 
-		set_error ("error %s at pos %d", result, _self:pos ())
+		_self:set_error ("error %s at pos %d", result, _self:pos ())
 		return nil
 	end,
 
@@ -473,7 +510,7 @@ local unpacker_op = unpacker_op or {
 			return result
 		end
 
-		set_error ("error %s at pos %d", result, _self:pos ())
+		_self:set_error ("error %s at pos %d", result, _self:pos ())
 		return nil
 	end,
 
@@ -490,7 +527,7 @@ local unpacker_op = unpacker_op or {
 			return result
 		end
 
-		set_error ("error %s at pos %d", result, _self:pos ())
+		_self:set_error ("error %s at pos %d", result, _self:pos ())
 		return nil
 	end,
 
@@ -507,7 +544,7 @@ local unpacker_op = unpacker_op or {
 			return result
 		end
 
-		set_error ("error %s at pos %d", result, _self:pos ())
+		_self:set_error ("error %s at pos %d", result, _self:pos ())
 		return nil
 	end,
 
@@ -531,7 +568,7 @@ local unpacker_op = unpacker_op or {
 								 })
 		end
 
-		set_error ("error %s at pos %d", result, _self:pos ())
+		_self:set_error ("error %s at pos %d", result, _self:pos ())
 		return nil
 	end,
 
@@ -548,7 +585,7 @@ local unpacker_op = unpacker_op or {
 			return
 		end
 
-		set_error ("error %s at pos %d", result, _self:pos ())
+		_self:set_error ("error %s at pos %d", result, _self:pos ())
 	end,
 
 	--
@@ -564,7 +601,7 @@ local unpacker_op = unpacker_op or {
 			return result
 		end
 
-		set_error ("error %s at pos %d", result, _self:pos ())
+		_self:set_error ("error %s at pos %d", result, _self:pos ())
 		return nil
 	end,
 
@@ -580,12 +617,12 @@ local unpacker_op = unpacker_op or {
 		local success, result = pcall (_self.p.read_ber, _self.p)
 		if success then
 			if result ~= _v then
-				self:set_error ("BER doesn't match: want %d, got %d", _v, result)
+				_self:set_error ("BER doesn't match: want %d, got %d", _v, result)
 			end
 			return
 		end
 
-		set_error ("error %s at pos %d", result, _self:pos ())
+		_self:set_error ("error %s at pos %d", result, _self:pos ())
 	end,
 
 	--
@@ -602,7 +639,7 @@ local unpacker_op = unpacker_op or {
 			return result
 		end
 
-		set_error ("error %s at pos %d", result, _self:pos ())
+		_self:set_error ("error %s at pos %d", result, _self:pos ())
 		return nil
 	end,
 
@@ -620,7 +657,7 @@ local unpacker_op = unpacker_op or {
 			return result
 		end
 
-		set_error ("error %s at pos %d", result, _self:pos ())
+		_self:set_error ("error %s at pos %d", result, _self:pos ())
 		return nil
 	end,
 
@@ -638,7 +675,7 @@ local unpacker_op = unpacker_op or {
 			return result
 		end
 
-		set_error ("error %s at pos %d", result, _self:pos ())
+		_self:set_error ("error %s at pos %d", result, _self:pos ())
 		return nil
 	end,
 
@@ -656,7 +693,7 @@ local unpacker_op = unpacker_op or {
 			return result
 		end
 
-		set_error ("error %s at pos %d", result, _self:pos ())
+		_self:set_error ("error %s at pos %d", result, _self:pos ())
 		return nil
 	end,
 
@@ -674,7 +711,7 @@ local unpacker_op = unpacker_op or {
 			return result
 		end
 
-		set_error ("error %s at pos %d", result, _self:pos ())
+		_self:set_error ("error %s at pos %d", result, _self:pos ())
 		return nil
 	end,
 
@@ -692,7 +729,7 @@ local unpacker_op = unpacker_op or {
 			return result
 		end
 
-		set_error ("error %s at pos %d", result, _self:pos ())
+		_self:set_error ("error %s at pos %d", result, _self:pos ())
 		return nil
 	end,
 
@@ -710,7 +747,7 @@ local unpacker_op = unpacker_op or {
 			return result
 		end
 
-		set_error ("error %s at pos %d", result, _self:pos ())
+		_self:set_error ("error %s at pos %d", result, _self:pos ())
 		return nil
 	end,
 
@@ -728,7 +765,7 @@ local unpacker_op = unpacker_op or {
 			return result
 		end
 
-		set_error ("error %s at pos %d", result, _self:pos ())
+		_self:set_error ("error %s at pos %d", result, _self:pos ())
 		return nil
 	end,
 
@@ -766,7 +803,7 @@ local unpacker_op = unpacker_op or {
 			result = field
 		end
 
-		set_error ("error %s at pos %d", result, _self:pos ())
+		_self:set_error ("error %s at pos %d", result, _self:pos ())
 		return nil
 	end,
 
@@ -783,7 +820,7 @@ local unpacker_op = unpacker_op or {
 			return result
 		end
 
-		set_error ("error %s at pos %d", result, _self:pos ())
+		_self:set_error ("error %s at pos %d", result, _self:pos ())
 		return nil
 	end,
 
@@ -807,7 +844,7 @@ local unpacker_op = unpacker_op or {
 								 })
 		end
 
-		set_error ("error %s at pos %d", result, _self:pos ())
+		_self:set_error ("error %s at pos %d", result, _self:pos ())
 		return nil
 	end,
 
@@ -824,7 +861,7 @@ local unpacker_op = unpacker_op or {
 			return
 		end
 
-		set_error ("error %s at pos %d", result, _self:pos ())
+		_self:set_error ("error %s at pos %d", result, _self:pos ())
 	end
 }
 
@@ -832,14 +869,95 @@ local unpacker_op = unpacker_op or {
 -- Распаковщик данных из заданной области памяти
 --
 -- Распаковщик данных представляет собой таблицу (структуру) из четырёх полей:
--- haserror -- признак ошибки, err -- сообщение об ошибке, b -- указатель на
--- начало блока данных (не меняется при работе и используется для возврата к
--- началу или заданному месту блока данных) и p -- буфера, из которого читаются
--- данные.
+-- haserror -- признак ошибки/способ обработки, err -- сообщение об ошибке,
+-- b -- указатель на начало блока данных (не меняется при работе и используется
+-- для возврата к началу или заданному месту блока данных) и p -- буфер, из
+-- которого читаются данные.
 --
 -- Распаковщик данных не копирует память, на которую указывает _ptr и не
 -- захватывает её. Поэтому вызывающий код отвечает за то, чтобы данная
 -- память была валидна в течении всего времени использования распаковщика.
+--
+-- Данную функцию удобно применять вместе с буфером для записи, в котором
+-- копятся данные от клиента. Используя данную функцию мы получаем распаковщик,
+-- который можно использовать для предпросмотра данных в буфере не убирая оттуда
+-- прочитанные данные и исключая их из него только если данные успешно прочитаны
+-- и ровно столько, сколько данных прочитано. В следующем примере показано как
+-- разобрать произвольный поток iproto-запросов от клиента:
+-- @code
+-- function handler (_peer)
+--     local buf = tbuf.rwnew ()
+--     while true do
+--         --
+--         -- Защищаемся от клиентов, которые бесконечно шлют непонятные данные
+--         -- или слишком большие запросы
+--         --
+--         if buf:len () > MAX_BUF_SIZE then
+--             say_error ("peer " .. _peer:name () .. " disconnected, size of buf: "
+--                            .. buf:len () .. " greate than: " .. MAX_BUF_SIZE)
+--             break
+--         end
+--
+--         --
+--         -- Приём данных от клиента с ожиданием либо данных либо закрытия
+--         -- соединения со стороны клиента либо истечения заданного таймаута
+--         --
+--         if _peer:recv (buf, 1.0) <= 0 then
+--             break
+--         end
+--
+--         --
+--         -- Разбираем из буфера все полученные запросы
+--         --
+--         while true do
+--             --
+--             -- Запрос может придти частично, поэтому используем unpacker
+--             -- для предпросмотра
+--             --
+--             local unp = unpacker (buf:data (), buf:len ())
+--
+--             --
+--             -- Читаем заголовок запроса
+--             --
+--             local msg = unp:u32 ()
+--             local len = unp:u32 ()
+--             local syn = unp:u32 ()
+--
+--             --
+--             -- Если в буфере не осталось полных запросов, то чистим
+--             -- память нити и идём на ожидание новых данных от клиента
+--             --
+--             -- Память unp будет освобождена автоматически при сборке
+--             -- мусора в LUA (не в fiber.gc!)
+--             --
+--             if unp:error () or (unp:rest () < len) then
+--                 fiber.gc ()
+--                 break
+--             end
+--
+--             --
+--             -- Выполняем обработку запроса и отправку ответа клиенту
+--             --
+--             -- Передаём в функцию именно unp, так как это позволяет не
+--             -- копировать данные из одного места в памяти в другое, то
+--             -- есть обеспечивает максимальную эффективность
+--             --
+--             do_request (_peer, msg, len, syn, unp)
+--
+--             --
+--             -- Вычёркиваем обработанный запрос из буфера и идём на разбор
+--             -- следующего (на assert требуем, чтобы do_request полностью
+--             -- прочитал запрос из unp, но ровно один)
+--             --
+--             assert (unp:unpacked () == (3*4 + len))
+--             buf:skip (unp:unpacked ())
+--         end
+--     end
+--
+--     buf:destroy ()
+--     _peer:close ()
+-- end
+-- @endcode
 --
 function unpacker (_ptr, _len)
 	if type (_ptr) == "string" and _len == nil then

@@ -14,6 +14,89 @@
 #include "socket_lua.h"
 
 /**
+ * @brief Проверка контекста вызова функции
+ */
+static bool
+socket_checkctx (const char* _fname)
+{
+	//
+	// Если данный участок LUA-скрипта в данной нити выполняется в рамках
+	// транзакции, то передавать управление другим нитям нельзя!!!
+	//
+	if (cfg.lua_yield_control && fiber->txn)
+	{
+		if (cfg.lua_yield_exception)
+			raise_fmt ("%s: %s can't yield control to other fibers inside transation", __func__, _fname);
+		else
+		{
+			say_warn ("%s: function %s are called inside transaction, ignore it", __func__, _fname);
+			return false;
+		}
+	}
+
+	//
+	// Никогда нельзя передавать управление из нити sched, так как это
+	// цикл обработки событий
+	//
+	if (fiber == sched)
+		raise_fmt ("%s: function %s can't be called from sched fiber", __func__, _fname);
+
+	return true;
+}
+
+const char*
+socket_peername (int _fd)
+{
+	//
+	// Проверяем валидность сокета
+	//
+	if (_fd < 0)
+		raise_fmt ("%s: invalid socket", __func__);
+
+	struct sockaddr_in addr;
+	socklen_t addrlen = sizeof (addr);
+	if (getpeername (_fd, (struct sockaddr *)&addr, &addrlen) != -1)
+		return sintoa (&addr, NULL);
+	return "unknown";
+}
+
+ssize_t
+socket_recv (int _fd, struct tbuf* _rbuf, double _timeout)
+{
+	//
+	// Проверяем валидность сокета
+	//
+	if (_fd < 0)
+		raise_fmt ("%s: invalid socket", __func__);
+
+	//
+	// Проверяем возможность вызова функции в данном контексте
+	//
+	if (!socket_checkctx ("socket.recv"))
+		raise_fmt ("%s: can't ignore transaction", __func__);
+
+	return fiber_recv (_fd, _rbuf, _timeout);
+}
+
+ssize_t
+socket_write (int _fd, const void *_buf, size_t _size, double _timeout)
+{
+	//
+	// Проверяем валидность сокета
+	//
+	if (_fd < 0)
+		raise_fmt ("%s: invalid socket", __func__);
+
+	//
+	// Проверяем возможность вызова функции в данном контексте
+	//
+	if (!socket_checkctx ("socket.recv"))
+		raise_fmt ("%s: can't ignore transaction", __func__);
+
+	return fiber_write (_fd, _buf, _size, _timeout);
+}
+
+/**
  * @brief Переменная для реализации TCP-сервера на LUA
  */
 struct __tcp_server
@@ -95,6 +178,10 @@ socket_lua_tcp_server_accept (int _fd, void* _data, struct tcp_server_state* _st
 	//
 	if (lua_pcall (fiber->L, 2, 0, -4) != 0)
 	{
+		//
+		// Закрываем сокет
+		//
+		close (_fd);
 		//
 		// Выводим ошибку в лог, так как её просто больше некуда девать
 		//

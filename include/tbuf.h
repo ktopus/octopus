@@ -172,20 +172,25 @@ void* tbuf_expand (struct tbuf *b, size_t len);
 #define tbuf_add_dup(b, data) do { \
 	memcpy(tbuf_expand((b), sizeof(*(data))), (data), sizeof(*(data))); \
 } while(0)
-static inline void
-tbuf_append_lit(struct tbuf *b, const char *s) {
-	size_t len = strlen(s);
-	tbuf_ensure(b, len+1);
-	memcpy(b->end, s, len+1);
-	b->end += len;
-	b->free -= len;
+static inline void*
+tbuf_append_lit (struct tbuf* _b, const char* _s)
+{
+	assert (_b);
+	assert (_s);
+
+	size_t len = strlen (_s);
+	tbuf_ensure (_b, len + 1);
+
+	void* p = _b->end;
+	memcpy (_b->end, _s, len + 1);
+	_b->end  += len;
+	_b->free -= len;
+	return p;
 }
 
-void tbuf_append_field(struct tbuf *b, void *f);
-void tbuf_vprintf(struct tbuf *b, const char *format, va_list ap)
-	__attribute__ ((format(FORMAT_PRINTF, 2, 0)));
-void tbuf_printf(struct tbuf *b, const char *format, ...)
-	__attribute__ ((format(FORMAT_PRINTF, 2, 3)));
+void* tbuf_append_field (struct tbuf* _b, void* _f);
+void* tbuf_vprintf (struct tbuf* _b, const char* _format, va_list _ap) __attribute__ ((format(FORMAT_PRINTF, 2, 0)));
+void* tbuf_printf (struct tbuf* _b, const char* _format, ...) __attribute__ ((format(FORMAT_PRINTF, 2, 3)));
 
 static inline void
 tbuf_putc(struct tbuf *b, char c)

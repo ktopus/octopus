@@ -28,12 +28,21 @@ void tbuf_destroy (struct tbuf* _b);
 /**
  * @brief Указатель на область актуальных данных в буфере
  */
-const void* tbuf_data_nl (struct tbuf* _b);
+void* tbuf_data_nl (struct tbuf* _b);
 
 /**
  * @brief Текущий размер занятой области буфера
  */
 int tbuf_len_nl (struct tbuf* _b);
+
+/**
+ * @brief Поиск в буфере заданной последовательности байт начиная с
+ *        позиции @a _i
+ *
+ * @return позицию за найденной последовательностью байт в буфере или -1
+ *         если последовательность байт не найдена
+ */
+int tbuf_find (struct tbuf* _b, int _i, const void* _p, int _sz);
 
 /**
  * @brief Прочитать из буфера 8-битное целое без знака

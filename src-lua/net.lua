@@ -20,13 +20,11 @@
 --
 -- Подключаем дополнительные модули
 --
-local ffi    = require ("ffi")
-local bit    = require ("bit")
-local socket = require ("socket")
+local ffi = require ("ffi")
+local bit = require ("bit")
 
 --
--- FIXME: нифига не могу понять, зачем это нужно, но без этого почему-то
---        глобальное пространство имён и функции не видны
+-- Импортируем глобальные имена в локальное пространство имен
 --
 local _G       = _G
 local assert   = assert
@@ -166,7 +164,7 @@ end
 --
 -- Определяем список методов для работы с буфером вывода
 --
-local netmsg_op = netmsg_op or {
+local netmsg_op = {
 	--
 	-- Поместить в буфер копию заданной области памяти
 	--
@@ -232,12 +230,12 @@ local netmsg_op = netmsg_op or {
 --
 -- Определяем тип для работы с буфером вывода
 --
-local __netmsg_head_t = netmsg_head_t or ffi.metatype (ffi.typeof ('struct netmsg_head'),
-											{
-												__index = netmsg_op,
-												__len = function (_self) return _self.bytes end,
-												__gc = ffi.C.netmsg_head_dealloc
-											})
+local __netmsg_head_t = ffi.metatype (ffi.typeof ('struct netmsg_head'),
+							{
+								__index = netmsg_op,
+								__len = function (_self) return _self.bytes end,
+								__gc = ffi.C.netmsg_head_dealloc
+							})
 
 --
 -- Глобальный тип для преобразования переменной в указатель на буфер вывода
