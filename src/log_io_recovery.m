@@ -910,17 +910,13 @@ rcvr_snapshot_request ()
 u16
 rcvr_shard_to (u16 _sid)
 {
-	assert (_sid < MAX_SHARDS);
-
-	return g_shards_translate_to[_sid];
+	return (_sid < MAX_SHARDS) ? g_shards_translate_to[_sid] : _sid;
 }
 
 u16
 rcvr_shard_from (u16 _sid)
 {
-	assert (_sid < MAX_SHARDS);
-
-	return g_shards_translate_from[_sid];
+	return (_sid < MAX_SHARDS) ? g_shards_translate_from[_sid] : _sid;
 }
 
 int

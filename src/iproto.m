@@ -1305,8 +1305,18 @@ iproto_reply_shard_translate (struct iproto_retcode* _reply)
 {
 	if (_reply->shard_id_translated)
 	{
-		_reply->shard_id_translated = 0;
-		_reply->shard_id            = rcvr_shard_from (_reply->shard_id);
+		_reply->shard_id = rcvr_shard_from (_reply->shard_id);
+
+		//
+		// Флаг трансляции сбрасываем только в случае, если идентификатор
+		// шарда находится в заданном диапазоне. Иначе считаем, что нам
+		// пришёл мусор и ничего не трогаем
+		//
+		// Такой подход позволяет корректно обрабатывать мусор вместо
+		// идентификатора шарда в запросах
+		//
+		if (_reply->shard_id < MAX_SHARDS)
+			_reply->shard_id_translated = 0;
 	}
 }
 
