@@ -1786,7 +1786,7 @@ peer_addr_eq (const struct sockaddr_in* _addr, u8 _peer, enum PortType _ptype)
 }
 
 struct iproto_egress*
-remote_add_peer_primary (const struct sockaddr_in* _daddr)
+peer_iproto_connect (const struct sockaddr_in* _daddr)
 {
 	//
 	// Если адрес не задан, то и подключаться не к чему

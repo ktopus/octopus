@@ -298,7 +298,7 @@ onlineconf_watch(ev_timer *w _unused_, int event _unused_)
 static void
 lua_onlineconf_callback(const char* name)
 {
-	lua_State *L = fiber->L;
+	lua_State *L = luaO_getL ();
 	lua_getglobal(L, "onlineconf");
 	lua_getfield(L, -1, "__call_callbacks");
 	lua_remove(L, -2);
@@ -495,7 +495,7 @@ init(void)
 	case 1: register_onlineconf_callback(lua_onlineconf_callback);
 	case 0: break;
 	case -1:
-		panic("unable to load `ckv' lua module: %s", lua_tostring(fiber->L, -1));
+		panic("unable to load `ckv' lua module: %s", lua_tostring(luaO_getL (), -1));
 	}
 #endif
 }

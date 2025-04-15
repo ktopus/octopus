@@ -1850,7 +1850,7 @@ rcvr_udp_notify_cb (struct iproto* _msg)
 		//
 		struct iproto_egress* new_proxy = NULL;
 		if ((_msg->msg_code == MSG_PING) && (peers_count > 0))
-			new_proxy = remote_add_peer_primary (peer_addr (cfg_peer_name (peers[0]), PORT_PRIMARY));
+			new_proxy = peer_iproto_connect (peer_addr (cfg_peer_name (peers[0]), PORT_PRIMARY));
 
 		//
 		// Если прокси появился, то регистрируем блок для учёта статистики
@@ -2771,7 +2771,7 @@ rcvr_shard_alter_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 			//
 			// Подключаемся к инстансу, который должен стать лидером
 			//
-			struct iproto_egress* follower = remote_add_peer_primary (apeer);
+			struct iproto_egress* follower = peer_iproto_connect (apeer);
 			if (!follower)
 				iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "can't connect "
 														   "to peer '%s'",

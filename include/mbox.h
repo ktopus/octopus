@@ -105,7 +105,7 @@ struct name {								\
 	ev_timer _0_w = { .coro = 1 };                                                \
 	if (_0_delay > 0)                                                             \
 	{                                                                             \
-		ev_timer_init (&_0_w, (void *)fiber, _0_delay, 0);                        \
+		ev_timer_init (&_0_w, (void*)fiber, _0_delay, 0);                         \
 		ev_timer_start (&_0_w);                                                   \
 	}                                                                             \
 	mbox_msgtype (_0_mbox) _0_msg = TAILQ_FIRST (&_0_mbox->msg_list);             \
@@ -113,7 +113,7 @@ struct name {								\
 	while (_0_mbox->msg_count < _0_count)                                         \
 	{                                                                             \
 		_0_msg = yield ();                                                        \
-		if (_0_msg == (void *)&_0_w) /* timeout */                                \
+		if (_0_msg == (void*)&_0_w) /* timeout */                                 \
 			_0_msg = NULL;                                                        \
 		if (!_0_msg) /* resume (..., NULL) или timeout */                         \
 			break;                                                                \
@@ -125,7 +125,7 @@ struct name {								\
 })
 
 /**
- * @brief Ждать прихода сообщения на mbox или прерывания с помощью
+ * @brief Ждать прихода одного ответа на mbox или прерывания с помощью
  *        resume (..., NULL)
  */
 #define mbox_wait(__mbox) mbox_timedwait (__mbox, 1, 0)

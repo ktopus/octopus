@@ -16,7 +16,7 @@
 #include "tbuf_lua.h"
 
 void
-tbuf_roinit (struct tbuf* _b, void* _ptr, size_t _size)
+luaO_tbuf_roinit (struct tbuf* _b, void* _ptr, size_t _size)
 {
 	assert (_b);
 
@@ -34,7 +34,7 @@ tbuf_roinit (struct tbuf* _b, void* _ptr, size_t _size)
 }
 
 void
-tbuf_rwinit (struct tbuf* _b)
+luaO_tbuf_rwinit (struct tbuf* _b)
 {
 	assert (_b);
 
@@ -48,7 +48,7 @@ tbuf_rwinit (struct tbuf* _b)
 	//
 	// Разрушаем текущий буфер
 	//
-	tbuf_destroy (_b);
+	luaO_tbuf_destroy (_b);
 
 	//
 	// Инициализация буфера
@@ -67,7 +67,7 @@ tbuf_rwinit (struct tbuf* _b)
 }
 
 void
-tbuf_destroy (struct tbuf* _b)
+luaO_tbuf_destroy (struct tbuf* _b)
 {
 	assert (_b);
 
@@ -86,16 +86,8 @@ tbuf_destroy (struct tbuf* _b)
 	*_b = TBUF (NULL, 0, NULL);
 }
 
-void*
-tbuf_data_nl(struct tbuf* _b)
-{
-	assert (_b);
-
-	return _b->ptr;
-}
-
 int
-tbuf_len_nl (struct tbuf* _b)
+luaO_tbuf_len (struct tbuf* _b)
 {
 	assert (_b);
 
@@ -103,7 +95,7 @@ tbuf_len_nl (struct tbuf* _b)
 }
 
 int
-tbuf_find (struct tbuf* _b, int _i, const void* _p, int _sz)
+luaO_tbuf_find (struct tbuf* _b, int _i, const void* _p, int _sz)
 {
 	assert (_b);
 	assert (_i >= 0);
@@ -123,7 +115,7 @@ tbuf_find (struct tbuf* _b, int _i, const void* _p, int _sz)
 }
 
 u8
-read_u8_nl (struct tbuf* _b)
+luaO_read_u8 (struct tbuf* _b)
 {
 	assert (_b);
 
@@ -131,7 +123,7 @@ read_u8_nl (struct tbuf* _b)
 }
 
 u16
-read_u16_nl (struct tbuf* _b)
+luaO_read_u16 (struct tbuf* _b)
 {
 	assert (_b);
 
@@ -139,7 +131,7 @@ read_u16_nl (struct tbuf* _b)
 }
 
 u32
-read_u32_nl (struct tbuf* _b)
+luaO_read_u32 (struct tbuf* _b)
 {
 	assert (_b);
 
@@ -147,7 +139,7 @@ read_u32_nl (struct tbuf* _b)
 }
 
 u64
-read_u64_nl (struct tbuf* _b)
+luaO_read_u64 (struct tbuf* _b)
 {
 	assert (_b);
 
@@ -155,7 +147,7 @@ read_u64_nl (struct tbuf* _b)
 }
 
 i8
-read_i8_nl (struct tbuf* _b)
+luaO_read_i8 (struct tbuf* _b)
 {
 	assert (_b);
 
@@ -163,7 +155,7 @@ read_i8_nl (struct tbuf* _b)
 }
 
 i16
-read_i16_nl (struct tbuf* _b)
+luaO_read_i16 (struct tbuf* _b)
 {
 	assert (_b);
 
@@ -171,7 +163,7 @@ read_i16_nl (struct tbuf* _b)
 }
 
 i32
-read_i32_nl (struct tbuf* _b)
+luaO_read_i32 (struct tbuf* _b)
 {
 	assert (_b);
 
@@ -179,7 +171,7 @@ read_i32_nl (struct tbuf* _b)
 }
 
 i64
-read_i64_nl (struct tbuf* _b)
+luaO_read_i64 (struct tbuf* _b)
 {
 	assert (_b);
 

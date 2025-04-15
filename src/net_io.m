@@ -145,12 +145,22 @@ netmsg_alloc (struct netmsg_head* _h)
 static struct iovec dummy;
 
 void
-netmsg_head_init (struct netmsg_head *h, struct netmsg_pool_ctx *ctx)
+netmsg_head_init (struct netmsg_head* _h, struct netmsg_pool_ctx* _ctx)
 {
-	TAILQ_INIT(&h->q);
-	h->ctx = ctx;
-	h->bytes = 0;
-	h->last_used_iov = &dummy;
+	if (!_ctx)
+	{
+		static struct netmsg_pool_ctx g_ctx = {.pool = NULL};
+		if (!g_ctx.pool)
+			netmsg_pool_ctx_init (&g_ctx, "netmsg_head_init", 64*1024);
+		netmsg_pool_ctx_gc (&g_ctx);
+
+		_ctx = &g_ctx;
+	}
+
+	TAILQ_INIT(&_h->q);
+	_h->ctx = _ctx;
+	_h->bytes = 0;
+	_h->last_used_iov = &dummy;
 }
 
 /**
@@ -202,14 +212,36 @@ netmsg_release (struct netmsg* _m, int _from, int _count)
 	// Если в списке были найдены ссылки на LUA-объекты, то их надо почистить
 	// с помощью LUA-функции
 	//
+	// Вызываем эту функцию либо в текущем контексте нити, либо в глобальном
+	// контексте
+	//
 	if (have_lua_refs)
 	{
 #if CFG_lua_path
-		lua_State* L = fiber->L;
-		lua_getglobal (L, "__netmsg_unref__");
+		lua_State* L = luaO_getL ();
+
+		static int g_netmsg_unref_i = 0;
+		if (!g_netmsg_unref_i)
+		{
+			lua_getglobal (L, "net");
+			lua_getfield (L, -1, "__netmsg_unref__");
+			lua_remove (L, -2);
+
+			g_netmsg_unref_i = luaL_ref (L, LUA_REGISTRYINDEX);
+		}
+
+		//
+		// Помещаем на стек функцию-враппер и параметры
+		//
+		lua_rawgeti (L, LUA_REGISTRYINDEX, g_netmsg_unref_i);
 		lua_pushlightuserdata (L, _m);
 		lua_pushinteger (L, _from);
 		lua_pushinteger (L, _count);
+
+		//
+		// Поскольку __netmsg_unref__ не вызывает никаких других LUA-функций,
+		// то обходимся обычным lua_call без обработки ошибок
+		//
 		lua_call (L, 3, 0);
 #else
 		abort ();
@@ -290,11 +322,11 @@ netmsg_dealloc (struct netmsg_tailq* _q, struct netmsg* _m)
 }
 
 void
-netmsg_head_dealloc (struct netmsg_head *h)
+netmsg_head_dealloc (struct netmsg_head* _h)
 {
 	struct netmsg* m;
 	struct netmsg* t;
-	TAILQ_FOREACH_SAFE (m, &h->q, link, t)
+	TAILQ_FOREACH_SAFE (m, &_h->q, link, t)
 		netmsg_free (m);
 }
 
@@ -796,6 +828,75 @@ netmsg_writev (int _fd, struct netmsg_head* _head)
 	return done;
 }
 
+void*
+netmsg_tobuf (struct tbuf* _buf, struct netmsg_head* _head)
+{
+	assert (_buf);
+	assert (_head);
+	assert ( _buf->pool || (tbuf_free (_buf) > _head->bytes));
+
+	//
+	// Проверяем, что программа не упадёт на assert при выделении свободной
+	// памяти в буфере
+	//
+	if (!tbuf_enough (_buf, _head->bytes + 1))
+		raise_fmt ("%s: can't write %zu bytes into buf %p", __func__, _head->bytes, _buf);
+
+	//
+	// Гарантируем наличие достаточного количества свободной памяти в буфере
+	//
+	tbuf_ensure (_buf, _head->bytes + 1);
+
+	//
+	// Начало области данных. Поскольку мы сразу зарезервировали достаточно
+	// памяти, то можно просто сохранить указатель, память перераспределяться
+	// не будет
+	//
+	void* p = _buf->end;
+
+	//
+	// Переносим все данные в буфер
+	//
+	// Код повторяет код функции tbuf_append. Можно было бы использовать и её,
+	// но во первых это постоянный call. А во вторых там каждый раз делается
+	// проверка на достаточность памяти. Это быстро, но всё равно излишне
+	//
+	for (struct netmsg* m = TAILQ_LAST (&_head->q, netmsg_tailq); m; m = TAILQ_PREV (m, netmsg_tailq, link))
+	{
+		for (int i = 0; i < m->count; ++i)
+		{
+			assert (m->iov[i].iov_base);
+			assert (m->iov[i].iov_len > 0);
+			assert (m->iov[i].iov_len < _buf->free);
+
+			//
+			// Копируем данные в буфер
+			//
+			memcpy (_buf->end, m->iov[i].iov_base, m->iov[i].iov_len);
+
+			//
+			// Маркируем данную область буфера как занятую
+			//
+			_buf->end  += m->iov[i].iov_len;
+			_buf->free -= m->iov[i].iov_len;
+		}
+	}
+
+	//
+	// Замыкаем данные в буфере (после добавления в буфер новых данных этот
+	// ноль будет перезаписан)
+	//
+	*((char*)_buf->end) = '\0';
+
+	//
+	// Чистим исходные данные, так как это перенос, а не копирование
+	//
+	_head->bytes = 0;
+	netmsg_reset (_head);
+
+	return p;
+}
+
 void
 netmsg_io_shutdown(struct netmsg_io *io, int how)
 {
@@ -823,21 +924,21 @@ netmsg_io_close(struct netmsg_io* _io)
 }
 
 ssize_t
-netmsg_io_write_for_cb (ev_io* ev, int events _unused_)
+netmsg_io_write_for_cb (ev_io* _ev, int _events _unused_)
 {
-	struct netmsg_io* io = container_of (ev, struct netmsg_io, out);
+	struct netmsg_io* io = container_of (_ev, struct netmsg_io, out);
 
-	ssize_t r = netmsg_writev (ev->fd, &io->wbuf);
+	ssize_t r = netmsg_writev (_ev->fd, &io->wbuf);
 	if ((r < 0) && (errno != EINTR) && (errno != EAGAIN) && (errno != EWOULDBLOCK))
 	{
-		say_syswarn ("%s: write to %i[%s] failed", __func__, ev->fd, net_fd_name (ev->fd));
+		say_syswarn ("%s: write to %i[%s] failed", __func__, _ev->fd, net_fd_name (_ev->fd));
 		[io close];
 		return r;
 	}
 
 	if (io->wbuf.bytes == 0)
 	{
-		ev_io_stop (ev);
+		ev_io_stop (_ev);
 
 		if (io->flags & NETMSG_IO_LINGER_CLOSE)
 		{
@@ -850,20 +951,31 @@ netmsg_io_write_for_cb (ev_io* ev, int events _unused_)
 }
 
 void
-netmsg_io_write_cb(ev_io *ev, int events)
+netmsg_io_write_cb (ev_io* _ev, int _events)
 {
-	netmsg_io_write_for_cb(ev, events);
+	netmsg_io_write_for_cb (_ev, _events);
 }
 
 ssize_t
-netmsg_io_read_for_cb (ev_io* _ev, int _revents _unused_)
+netmsg_io_read_for_cb (ev_io* _ev, int _events _unused_)
 {
 	struct netmsg_io* io = container_of (_ev, struct netmsg_io, in);
 
+	//
+	// Чистим память контекста
+	//
 	if ((io->flags & NETMSG_IO_SHARED_POOL) == 0)
 		netmsg_pool_ctx_gc (io->ctx);
 
+	//
+	// Гарантируем наличие свободного места в буфере для приёма данных и
+	// загружаем данные
+	//
 	ssize_t r = rbuf_recv (io, 16*1024);
+
+	//
+	// Данные приняты
+	//
 	[io data_ready];
 
 	//
@@ -884,9 +996,9 @@ netmsg_io_read_for_cb (ev_io* _ev, int _revents _unused_)
 }
 
 void
-netmsg_io_read_cb(ev_io *ev, int events)
+netmsg_io_read_cb (ev_io* _ev, int _events)
 {
-	netmsg_io_read_for_cb(ev, events);
+	netmsg_io_read_for_cb (_ev, _events);
 }
 
 void
@@ -895,8 +1007,8 @@ netmsg_io_init (struct netmsg_io* _io, struct netmsg_pool_ctx* _ctx, int _fd)
 	_io->rc = 0;
 	netmsg_io_retain (_io);
 
-	netmsg_head_init(&_io->wbuf, _ctx);
-	_io->rbuf = TBUF(NULL, 0, NULL);
+	netmsg_head_init (&_io->wbuf, _ctx);
+	_io->rbuf = TBUF (NULL, 0, NULL);
 	_io->ctx = _ctx;
 	ev_init (&_io->in, netmsg_io_read_cb);
 	ev_init (&_io->out, netmsg_io_write_cb);

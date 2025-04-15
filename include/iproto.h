@@ -102,8 +102,8 @@ struct netmsg_head;
 struct iproto_retcode* iproto_reply (struct netmsg_head* _h, const struct iproto* _req, u32 _rcode);
 struct iproto_retcode* iproto_reply_small (struct netmsg_head* _h, const struct iproto* _req, u32 _rcode);
 void iproto_reply_fixup (struct netmsg_head* _h, struct iproto_retcode* _reply);
-void iproto_error (struct netmsg_head* _h, const struct iproto* _req, u32 _rcode, const char* _msg);
-void iproto_error_fmt (struct netmsg_head* _h, const struct iproto* _req, u32 _rcode, const char* _fmt, ...);
+struct iproto_retcode* iproto_error (struct netmsg_head* _h, const struct iproto* _req, u32 _rcode, const char* _msg);
+struct iproto_retcode* iproto_error_fmt (struct netmsg_head* _h, const struct iproto* _req, u32 _rcode, const char* _fmt, ...);
 
 LIST_HEAD(iproto_future_list, iproto_future);
 @interface iproto_ingress: netmsg_io {
@@ -116,27 +116,82 @@ LIST_HEAD(iproto_future_list, iproto_future);
 
 @interface iproto_ingress_svc: iproto_ingress {
 @public
-	LIST_ENTRY(iproto_ingress_svc) link, prepare_link;
-	TAILQ_ENTRY(iproto_ingress_svc) processing_link;
+	/**
+	 * @brief Поле для включения соединения в список клиентов сервиса
+	 */
+	LIST_ENTRY (iproto_ingress_svc) client_link;
+
+	/**
+	 * @brief Поле для включения соединения в очередь на обработку запросов
+	 */
+	TAILQ_ENTRY (iproto_ingress_svc) processing_link;
+
+	/**
+	 * @brief Сервис, который принял подключение клиента
+	 */
 	struct iproto_service *service;
-	int batch;
-	ev_tstamp input_overflow_warn;
 }
 - (void)init:(int)fd_ service:(struct iproto_service *)service_;
 @end
 
-@interface iproto_egress: netmsg_io {
-@public
-	struct tac_state ts;
-	bool reply_with_retcode;
-	int unsent_limit;
-	SLIST_ENTRY(iproto_egress) link;
-	TAILQ_HEAD(,iproto_future) future;
-}
-@end
-SLIST_HEAD(iproto_egress_list, iproto_egress);
+/**
+ * @brief Исходящее iproto-соединение
+ *
+ * Данное соедининение обладает следующими параметрами:
+ *    # установка соединения выполняется асихронно;
+ *    # все отправленные запросы так или иначе получат ответы;
+ *    # даже если установлено бесконечное ожидание ответов на запросы все
+ *      равно время ожидания будет конечным;
+ *    # если поток запросов будет переполнять выходной буфер, то все запросы,
+ *      ожидающие ответы, будут завершены с ошибками вне зависимости от их
+ *      статуса и времени постановки запроса в очередь;
+ *    # при закрытии соединения все запросы, ожидающие ответы, будут завершены
+ *      с ошибками.
+ */
+@interface iproto_egress : netmsg_io
+	{
+	@public
+		/**
+		 * @brief Состояние фонового соединения с заданным iproto-сервером
+		 */
+		struct tac_state ts;
 
-@protocol Shard;
+		/**
+		 * @brief Если данный флаг установлен, то в лог будут выводиться
+		 *        сообщения о приёме ответов с ret_code != OK
+		 */
+		bool reply_with_retcode;
+
+		/**
+		 * @brief Список запросов, ожидающих ответов на данном соединении
+		 */
+		TAILQ_HEAD(,iproto_future) future;
+
+		/**
+		 * @brief Таймер для периодической чистки устаревших запросов
+		 */
+		ev_timer timer;
+
+		/**
+		 * @brief Служебное поле для связывания соединений в список для
+		 *        передачи в функции *broadcast
+		 */
+		SLIST_ENTRY(iproto_egress) link;
+	}
+
+	-(iproto_egress*) init;
+	-(void) data_ready;
+	-(void) close;
+	-(id) free;
+@end
+
+/**
+ * @brief Тип списка исходящих соединений
+ *
+ * @warning Исходящее соединение в один момент времени может входить только в
+ *          один список!
+ */
+SLIST_HEAD(iproto_egress_list, iproto_egress);
 
 /**
  * @brief Флаги запросов для регистрации
@@ -245,25 +300,60 @@ struct iproto_handler
 };
 
 struct iproto_service {
-	struct netmsg_pool_ctx ctx;
+	/**
+	 * @brief Имя сервиса
+	 */
 	const char *name;
+
+	/**
+	 * @brief Пул памяти для управления памятью выходных буферов
+	 */
+	struct netmsg_pool_ctx ctx;
+
+	/**
+	 * @brief Очередь на обработку входящих сообщений
+	 */
 	TAILQ_HEAD(ingress_tailq, iproto_ingress_svc) processing;
-	LIST_HEAD(, iproto_ingress_svc) clients, prepare;
+
+	/**
+	 * @brief Список клиентов
+	 */
+	LIST_HEAD(, iproto_ingress_svc) clients;
+
+	/**
+	 * @brief Нить приёма входящих соединений
+	 */
 	struct Fiber *acceptor;
-	SLIST_HEAD(, Fiber) workers; /* <- handlers */
+
+	/**
+	 * @brief Список нитей обработчиков запросов
+	 */
+	SLIST_HEAD(, Fiber) workers;
+
+	/**
+	 * @brief Ограничение на максимальное количество запросов, обрабатываемых
+	 *        клиентом за один раз
+	 */
 	int batch;
-	ev_prepare wakeup;
-	ev_prepare writeall;
+
+	/**
+	 * @brief Диспетчеризация очереди клиентов на обработку запросов
+	 */
+	ev_prepare processrq;
+
+	/**
+	 * @brief Диспетчеризация ввода/вывода для клиентов
+	 */
+	ev_prepare prepareio;
 
 	enum { SERVICE_SHARDED = 1 } options;
 	struct iproto_handler default_handler;
 	int ih_size, ih_mask;
 	struct iproto_handler *ih;
-	Class ingress_class;
 	void (*on_bind)(int fd);
 	const char *addr;
 };
-void iproto_service(struct iproto_service *service, const char *addr);
+void iproto_service (struct iproto_service* _service, const char* _addr);
 void iproto_service_info (struct tbuf* _out, struct iproto_service* _service);
 void iproto_worker(va_list _ap);
 #define SERVICE_DEFAULT_CAPA 0x100
@@ -291,91 +381,222 @@ void service_register_iproto_full (struct iproto_service* _s, u32 _cmd, const ch
  */
 void service_register_iproto (struct iproto_service* _s, u32 _cmd, iproto_cb _cb, int _flags);
 
-struct iproto_future {
-	TAILQ_ENTRY(iproto_future) link; /* shared by connection->future and mbox */
-	LIST_ENTRY(iproto_future) waiting_link; /* ingres, who waits for reply: either proxy or mbox */
-	struct iproto_egress *dst; /* always exists and connected */
-	u32 sync; /* new sync */
-	union {
-		struct {
-			struct iproto_ingress *ingress; /* always exists and connected */
-			struct iproto proxy_request; /* original requst */
-		};
-		struct {
-			struct iproto_mbox *mbox;
-			struct iproto *msg;
+/**
+ * @brief Запрос, отправленный через iproto_egress
+ *
+ * Данная структура позволяет правильно привязать ответ к исходному запросу
+ * и перенаправить его клиенту.
+ */
+struct iproto_future
+{
+	/**
+	 * @brief Поле для помещения данной структуры в очередь запросов, ожидающих
+	 *        ответов
+	 */
+	TAILQ_ENTRY(iproto_future) link;
+
+	/**
+	 * @brief Поле для помещения данной структуры в список запросов, которые
+	 *        ожидает либо mbox либо iproto_ingress
+	 */
+	LIST_ENTRY(iproto_future) waiting_link;
+
+	/**
+	 * @brief Тип запроса
+	 *
+	 * Типы ORPHAN и BLACKHOLE нужны во первых для того, чтобы зарезервировать
+	 * коды синхронизации, а во вторых, чтобы было сразу понятно, что делать
+	 * с полученными ответами и можно было корректно сообщать о ситуации в
+	 * лог.
+	 */
+	enum iproto_future_type
+	{
+		/**
+		 * @brief Ответ ожидается на mbox
+		 */
+		IPROTO_FUTURE_MBOX,
+
+		/**
+		 * @brief Ответ должен быть перенаправлен на ingress
+		 */
+		IPROTO_FUTURE_PROXY,
+
+		/**
+		 * @brief Ответа на данное сообщение больше никто не ждёт
+		 */
+		IPROTO_FUTURE_ORPHAN,
+
+		/**
+		 * @brief Ответа на данное сообщение изначально никто не ждал
+		 */
+		IPROTO_FUTURE_BLACKHOLE
+	} type;
+
+	/**
+	 * @brief Исходящее соединение, куда отправлен запрос
+	 */
+	struct iproto_egress* dst;
+
+	/**
+	 * @brief Код для синхронизации ответа с запросом
+	 */
+	u32 sync;
+
+	/**
+	 * @brief Время постановки запроса в очередь на ожидания ответа
+	 */
+	ev_tstamp tstamp;
+
+	/**
+	 * @brief Заголовок исходного запроса либо для проксирования ответа либо
+	 *        для генерации сообщения об ошибке
+	 */
+	struct iproto req;
+
+	/**
+	 * @brief Варианты дополнительных полей
+	 */
+	union
+	{
+		/**
+		 * @brief Исходное соединение, откуда был принят запрос
+		 *
+		 * Используется при проксировании для перенаправления ответа обратно
+		 * по данному соединению.
+		 */
+		struct iproto_ingress* ingress;
+
+		/**
+		 * @brief Дополнительные данные для привязки ответов к mbox
+		 */
+		struct
+		{
+			/**
+			 * @brief mbox, на котором выполняется ожидание ответа на данный
+			 *        запрос
+			 */
+			struct iproto_mbox* mbox;
+
+			/**
+			 * @brief Сообщение, полученное в ответ на запрос или сгенерированное
+			 *        сообщение об ошибке
+			 */
+			struct iproto* msg;
 		};
 	};
-	enum iproto_future_type { IPROTO_FUTURE_MBOX, IPROTO_FUTURE_PROXY, IPROTO_FUTURE_ORPHAN, IPROTO_FUTURE_BLACKHOLE } type;
 };
 
 /**
- * @brief Отвязать все запросы от заданного списка установив соответствующий
- *        тип запроса
+ * @brief Отвязать все запросы от заданного списка установив их в состояние
+ *        ORPHAN
  */
 void iproto_future_collect_orphans (struct iproto_future_list* _waiting);
 
 /**
- * @brief Диспетчеризация ответа, полученного по заданному соединению, в соответствии
- *        с запросом ожидающему его клиенту
+ * @brief Синхронизатор получения ответов на запросы, отправленные по одному
+ *        или нескольким соединениям
  */
-void iproto_future_resolve (struct iproto_egress* _peer, struct iproto* _msg);
-
-struct iproto_mbox {
+struct iproto_mbox
+{
+	/**
+	 * @brief Синхронизатор для запросов, представленных как iproto_future
+	 */
 	MBOX(, iproto_future);
+
+	/**
+	 * @brief Запросы, на которые ожидаются ответы
+	 */
 	struct iproto_future_list waiting;
+
+	/**
+	 * @brief Пул памяти, в котором будут распределяться ответы
+	 */
 	struct palloc_pool *pool;
+
+	/**
+	 * @brief Количество отправленных через данный синхронизатор запросов от
+	 *        момента его создания/сброса
+	 */
 	int sent;
 };
 
+/**
+ * @brief Инициализатор синхронизатора
+ */
 #define IPROTO_MBOX_INITIALIZER(mbox, pool) \
 	{ MBOX_INITIALIZER(mbox), LIST_HEAD_INITIALIZER(&mbox->waiting), pool, 0}
 
+/**
+ * @brief Функция инициализации синхронизатора
+ */
 #define iproto_mbox_init(mbox, xpool) ({ mbox_init((mbox)); LIST_INIT(&(mbox)->waiting); (mbox)->sent = 0; (mbox)->pool = (xpool); })
 
 /**
  * @brief Очистить @a _mbox
- *
- * @warning Перед очисткой из @a _mbox должны быть удалены все консьюмеры.
  */
 void iproto_mbox_release (struct iproto_mbox* _mbox);
 
 /**
  * @brief Получить первый ответ из @a _mbox с его отвязкой от него
+ *
+ * Память под сообщение распределена в пуле памяти, связанном с данным @a _mbox.
+ * Данная функция возвращает NULL только в случае отсутствия сообщений.
  */
 struct iproto* iproto_mbox_get (struct iproto_mbox *_mbox);
 
 /**
  * @brief Получить первый ответ из @a _mbox без отвязки от него
+ *
+ * Память под сообщение распределена в пуле памяти, связанном с данным @a _mbox.
+ * Данная функция возвращает NULL только в случае отсутствия сообщений.
  */
 struct iproto* iproto_mbox_peek (struct iproto_mbox* _mbox);
 
 /**
  * @brief Поместить сообщение в @a _mbox с уведомлением клиентов
+ *
+ * Сообщение не копируется, вызывающая процедура сама должна отвечать за
+ * управление памятью.
  */
 void iproto_mbox_put (struct iproto_mbox* _mbox, struct iproto* _msg);
 
+/**
+ * @brief Нить постоянной отправки PING сообщений по заданному списку
+ *        соединений
+ */
 void iproto_pinger (va_list ap);
 
+/**
+ * @brief Проверить наличие полного iproto-сообщения во входном буфере заданного
+ *        соединения
+ */
 struct iproto* iproto_rbuf_req (struct netmsg_io* _io);
 
-extern struct iproto_ingress* g_blackhole_ingress;
-extern struct iproto_mbox* g_blackhole_mbox;
-
 /**
- * @brief Отправить сообщение заданному инстансу
+ * @brief Отправить запрос по заданному соединению
+ *
+ * В данном случае сообщение отправляется без ожидания ответа. Предполагается,
+ * что ответ будет ожидаться на заданном @a _mbox или не будет ожидаться
+ * вообще (если @a _mbox == NULL)
  */
 int iproto_mbox_send (struct iproto_mbox* _mbox, struct iproto_egress* _peer, const struct iproto* _msg, const struct iovec* _iov, int _iovcnt);
 
 /**
- * @brief Отправить сообщение списку инстансов, заданному в виде @a iproto_egress_list
+ * @brief Отправить запрос по заданному списку соединений
+ *
+ * В данном случае сообщение отправляется без ожидания ответа. Предполагается,
+ * что ответы будут ожидаться на заданном @a _mbox или не будут ожидаться
+ * вообще (если @a _mbox == NULL)
  */
 int iproto_mbox_broadcast (struct iproto_mbox* _mbox, struct iproto_egress_list* _peers,
 						   const struct iproto* _msg, const struct iovec* _iov, int _iovcnt);
 
 /**
- * @brief Отправить сообщение списку инстансов, заданному в виде массива @a iproto_egress
- *        с заданным размером
+ * @brief Отправить запрос по заданному списку соединений
+ *
+ * В данном случае сообщение отправляется без ожидания ответа. Предполагается,
+ * что ответы будут ожидаться на заданном @a _mbox или не будут ожидаться
+ * вообще (если @a _mbox == NULL)
  *
  * Допускается наличие NULL соединений в массиве.
  */
@@ -383,30 +604,46 @@ int iproto_mbox_broadcast2 (struct iproto_mbox* _mbox, struct iproto_egress* _pe
 							const struct iproto* _msg, const struct iovec* _iov, int _iovcnt);
 
 /**
- * @brief Дождаться прихода ответов на все отправленные сообщения с заданным таймаутом
+ * @brief Дождаться на @a _mbox прихода ответов на все отправленные запросы
+ *        с заданным таймаутом
+ *
+ * Если таймаут равен нулю, то ответы будут ожидаться условно бесконечно, а
+ * точнее в течении заданного в коде TTL. Если возвращён NULL, значит либо
+ * истёк таймаут либо нить была прервана (что конкретно произошло можно
+ * проверить используя fiber_is_cancelled).
  */
-void iproto_mbox_wait_all (struct iproto_mbox* _mbox, ev_tstamp _timeout);
+struct iproto* iproto_mbox_wait (struct iproto_mbox* _mbox, ev_tstamp _timeout);
 
 /**
  * @brief Отправить запрос по заданному соединению с ожиданием ответа
+ *
+ * Ответ будет ожидаться условно бесконечно, а точнее в течении заданного в
+ * коде TTL.
  */
 struct iproto* iproto_sync_send (struct iproto_egress* _peer, const struct iproto* _msg, const struct iovec* _iov, int _iovcnt);
 
 /**
- * @brief Перенаправить запрос от заданного входящего соединения к заданному входящему
- *        с обёрткой в сообщение с заданным кодом
+ * @brief Перенаправить запрос от заданного входящего соединения (@a _from) к
+ *        заданному исходящему (@a _to) с обёрткой в сообщение с заданным
+ *        кодом
  *
- * Если @a _wrap_code равен нулю, то сообщение пересылается "как есть", без оборачивания.
+ * Если @a _wrap_code равен нулю, то сообщение пересылается "как есть", без
+ * оборачивания. Данная функция ничего не ожидает, ответ будет либо переслан
+ * на соединение @a _from, либо проигнорирован, если @a _from == NULL. Если
+ * ожидание ответа превысит заданный в коде TTL, то клиенту будет отправлено
+ * сообщение об ошибке.
  */
 int iproto_proxy_send (struct iproto_egress* _to, struct iproto_ingress* _from, const struct stat_name* _name,
 					   u32 _wrap_code, const struct iproto* _msg, const struct iovec* _iov, int _iovcnt);
 
 /**
- * @brief Создать/инициализировать соединение с заданным клиентом в заданном контексте
+ * @brief Создать/инициализировать соединение с заданным клиентом в заданном
+ *        контексте управления памятью
  *
- * Соединение начинает автоматические попытки реального соединения с клиентом. Если соединение
- * с заданным клиентом в заданном контексте уже есть, то новое не создаётся (если @a _peer равен
- * NULL), а увеличивается счётчик ссылок уже имеющегося.
+ * Соединение начинает автоматические попытки реального соединения с клиентом.
+ * Если соединение с заданным клиентом в заданном контексте уже есть, то новое
+ * не создаётся (если @a _peer равен NULL), а увеличивается счётчик ссылок уже
+ * имеющегося и оно и возвращается.
  */
 struct iproto_egress* iproto_remote_add_peer (struct iproto_egress* _peer, const struct sockaddr_in* _daddr, struct netmsg_pool_ctx* _ctx);
 

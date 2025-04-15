@@ -210,7 +210,7 @@ void tbuf_puti(struct tbuf *b, int32_t i);
 void tbuf_putul(struct tbuf *b, uint64_t u);
 void tbuf_putl(struct tbuf *b, int64_t i);
 
-ssize_t tbuf_recv (struct tbuf *_buf, int _fd);
+ssize_t tbuf_recv (struct tbuf* _buf, int _fd);
 char* tbuf_to_hex (const struct tbuf* _b, struct palloc_pool* _pool);
 
 #endif

@@ -1631,7 +1631,7 @@ stat_lua_cb (int _base, void* _data _unused_)
 	// Вызываем LUA-функцию stat.__get_current__ для записи данных в блок
 	// переменных с передачей ей параметра _base
 	//
-	lua_State* L = fiber->L;
+	lua_State* L = luaO_getL ();
 	int top = lua_gettop (L);
 	luaO_pushtraceback (L);
 

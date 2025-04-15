@@ -18,7 +18,7 @@
 #ifdef THREADS
 __thread
 #endif
-static int g_coro_switch_cnt;
+static unsigned g_coro_switch_cnt;
 
 /**
  * @brief Инициализация контекста
@@ -105,7 +105,7 @@ oc_coro_transfer (coro_context* _from, coro_context* _to)
 	// переключения между нитями там, где этого быть не должно (для примера
 	// смотри index.lua)
 	//
-	g_coro_switch_cnt = (int)((unsigned)g_coro_switch_cnt + 1);
+	++g_coro_switch_cnt;
 
 	//
 	// Реальное переключение контекста
@@ -135,8 +135,8 @@ oc_coro_transfer (coro_context* _from, coro_context* _to)
 	coro_transfer (_from, _to);
 }
 
-int
-fiber_switch_cnt ()
+unsigned
+oc_coro_switch_cnt ()
 {
 	return g_coro_switch_cnt;
 }

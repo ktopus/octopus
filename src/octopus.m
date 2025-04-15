@@ -1286,7 +1286,14 @@ octopus(int argc, char **argv)
 		return EXIT_FAILURE;
 
 #if CFG_lua_path
-	/* run Lua pre_init before module init */
+	//
+	// Инициализация LUA-подсистемы
+	//
+	luaO_init ();
+
+	//
+	// run Lua pre_init before module init
+	//
 	luaO_require_or_panic ("pre_init", false, NULL);
 #endif
 

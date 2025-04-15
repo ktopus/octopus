@@ -1,18 +1,13 @@
 /**
  * @file
- * @brief Интеграция LUA
- * @author Yuriy Vostrikov
+ * @brief Интеграция LUA в octopus
  * @author Sergey N. Yatskevich <syatskevich@mail.ru>
  *
  * @copyright Mail.RU
  */
-#include <third_party/luajit/src/lua.h>
-#include <third_party/luajit/src/lualib.h>
-#include <third_party/luajit/src/lauxlib.h>
-
-#import <say.h>
-#import <objc.h>
-#import <fiber.h>
+#include <say.h>
+#include <objc.h>
+#include <fiber.h>
 
 #include <sys/types.h>
 #include <sys/stat.h>
@@ -20,19 +15,21 @@
 
 #include "fiber_lua.h"
 #include "socket_lua.h"
+#include "iproto_lua.h"
 
 /**
- * @brief Основная виртуальная LUA-машина
+ * @brief Глобальный LUA-контекст выполнения
+ *
+ * Все вызовы LUA-функций и скриптов, которые не передают управление другим
+ * нитям должны делаться с помощью lua_pcall в этом контексте.
  */
-lua_State *root_L = NULL;
-
-struct lua_src* lua_src;
+static lua_State* g_rootL = NULL;
 
 /**
- * @brief Вывод всего стека виртуальной LUA-машины в лог
+ * @brief Вывод текущего LUA-стека в лог
  */
 static int
-luaO_print (struct lua_State* _L)
+luaO_print (lua_State* _L)
 {
 	int n = lua_gettop (_L);
 	for (int i = 1; i <= n; ++i)
@@ -41,10 +38,10 @@ luaO_print (struct lua_State* _L)
 }
 
 /**
- * @brief Ошибка в виде остановки программы
+ * @brief Полная остановка выполнения программы при ошибке
  */
 static int
-luaO_panic (struct lua_State* _L)
+luaO_panic (lua_State* _L)
 {
 	const char* err = "unknown error";
 	if (lua_isstring (_L, -1))
@@ -53,10 +50,10 @@ luaO_panic (struct lua_State* _L)
 }
 
 /**
- * @brief Ошибка в виде исключения
+ * @brief Генерация исключения при ошибке
  */
 static int
-luaO_error (struct lua_State* _L)
+luaO_error (lua_State* _L)
 {
 	const char* err = "unknown lua error";
 	if (lua_isstring (_L, -1))
@@ -70,13 +67,69 @@ luaO_error (struct lua_State* _L)
 static int/* FIXME: FFFI! */
 luaO_os_ctime (lua_State* _L)
 {
-	const char* filename = luaL_checkstring (_L, 1);
+	const char* fname = luaL_checkstring (_L, 1);
 
 	struct stat buf;
-	if (stat (filename, &buf) < 0)
-		luaL_error (_L, "stat(`%s'): %s", filename, strerror_o (errno));
-	lua_pushnumber(_L, buf.st_ctime + (lua_Number)buf.st_ctim.tv_nsec/1.0e9);
+	if (stat (fname, &buf) < 0)
+		luaL_error (_L, "stat(`%s'): %s", fname, strerror_o (errno));
+	lua_pushnumber (_L, buf.st_ctime + (lua_Number)buf.st_ctim.tv_nsec/1.0e9);
 	return 1;
+}
+
+lua_State*
+luaO_getrootL ()
+{
+	assert (g_rootL);
+
+	return g_rootL;
+}
+
+lua_State*
+luaO_getL ()
+{
+	//
+	// Если с данной нитью не связан LUA-поток или вызов выполняется из
+	// второй части yield процедуры, то возвращаем глобальный контекст
+	//
+	// Иначе возвращаем контекст выполняющегося LUA-потока
+	//
+	return (fiber->L && !fiber->Lyield) ? fiber->L : luaO_getrootL ();
+}
+
+bool
+luaO_checkctx (lua_State* _L, const char* _fname)
+{
+	assert (fiber != sched);
+
+	//
+	// Если данный участок LUA-скрипта в данной нити выполняется в рамках
+	// транзакции, то передавать управление другим нитям нельзя!!!
+	//
+	if (cfg.lua_yield_control && fiber->txn)
+	{
+		if (cfg.lua_yield_exception)
+		{
+			lua_pushfstring (_L, "%s can't yield control to other fibers inside transation", _fname);
+			lua_error (_L);
+		}
+		else
+		{
+			say_warn ("%s are called inside transaction, it may be ignored", _fname);
+			return false;
+		}
+	}
+
+	//
+	// Никогда нельзя передавать управление из функций, вызываемых в корневой
+	// LUA-машине
+	//
+	if (_L == luaO_getrootL ())
+	{
+		lua_pushfstring (_L, "%s can't be called from root LUA", _fname);
+		lua_error (_L);
+	}
+
+	return true;
 }
 
 /**
@@ -111,184 +164,169 @@ luaO_traceback (lua_State* _L)
 	}
 
 	//
-	// Печатаем LUA-строку
+	// Печатаем LUA-строку и стек вызовов
 	//
 	luaL_traceback (_L, _L, lua_tostring (_L, 1), 1);
 	return 1;
 }
 
 /**
- * @brief Идентификатор LUA-функции трассировки
+ * @brief Идентификатор LUA-функции трассировки для ускорения вызова
  */
-static int luaO_traceback_i = 0;
+static int g_traceback_i = 0;
 
 void
 luaO_pushtraceback (lua_State* _L)
 {
-	lua_rawgeti (_L, LUA_REGISTRYINDEX, luaO_traceback_i);
+	lua_rawgeti (_L, LUA_REGISTRYINDEX, g_traceback_i);
+}
+
+int
+luaO_require (const char* _fname)
+{
+	lua_State* L = luaO_getL ();
+
+	luaO_pushtraceback (L);
+	lua_getglobal (L, "require");
+	lua_pushstring (L, _fname);
+	if (lua_pcall (L, 1, 0, -3) == 0)
+	{
+		say_info ("Lua module '%s' loaded", _fname);
+		lua_pop (L, 1);
+		return 1;
+	}
+
+	const char* err = lua_tostring (L, -1);
+	char buf[64];
+	int r = 0;
+	snprintf (buf, sizeof (buf), "module '%s' not found", _fname);
+	if (strstr (err, buf) == NULL)
+	{
+		say_debug ("luaO_require(%s): failed with '%s'", _fname, err);
+		r = -1;
+	}
+	lua_remove (L, -2);
+	return r;
 }
 
 void
-luaO_fiber_init (Fiber* _fiber)
+luaO_require_or_panic (const char* _fname, bool _panic_on_missing, const char* _fmt)
 {
-	//
-	// Если отсутствует, то инициализируем корневую LUA-машину
-	//
-	if (!root_L)
-	{
-		//
-		// Создаём корневую LUA-машину
-		//
-		root_L = luaL_newstate ();
-		assert (root_L);
+	int r = luaO_require (_fname);
+	if (r == 1)
+		return;
 
-		//
-		// В процессе начальной инициализации LUA все ошибки считаем фатальными
-		//
-		lua_atpanic (root_L, luaO_panic);
+	if ((r == 0) && !_panic_on_missing)
+	{
+		lua_pop (luaO_getL (), 1);
+		return;
 	}
 
-	//
-	// В качестве виртуальных LUA-машин для отдельных нитей используем
-	// "потоки" в основной LUA-машине. Это позволяет разделять глобальные
-	// функции и данные между нитями
-	//
-	_fiber->L = lua_newthread (root_L);
+	if (!_fmt)
+		_fmt = "unable to load '%s' lua module: %s";
 
-	//
-	// Имя виртуальной LUA-машины, связанной с данной нитью регистрируем в
-	// глобальной виртуальной машине
-	//
-	char lua_reg_name[16];
+	panic (_fmt, _fname, lua_tostring (luaO_getL (), -1));
+}
+
+int
+luaO_find_proc ( const char* _fname, u32 _len)
+{
+	lua_pushvalue (luaO_getL (), LUA_GLOBALSINDEX);
+	do
 	{
-		static int lua_reg_cnt = 0;
-		sprintf (lua_reg_name, "_fiber:%i", lua_reg_cnt++);
-	}
-	lua_setfield (root_L, LUA_REGISTRYINDEX, lua_reg_name);
+		const char *e = memchr (_fname, '.', _len);
+		if (!e)
+			e = _fname + _len;
+
+		if (lua_isnil (luaO_getL (), -1))
+			return 0;
+
+		lua_pushlstring (luaO_getL (), _fname, e - _fname);
+		lua_gettable (luaO_getL (), -2);
+		lua_remove (luaO_getL (), -2);
+
+		_len -= e - _fname + 1;
+		_fname = e + 1;
+	} while (_len > 0);
+
+	return (lua_isnil (luaO_getL (), -1)) ? 0 : 1;
 }
 
 void
 luaO_init ()
 {
-	assert (root_L);
-	assert (sched && fiber && (sched == fiber));
+	assert (!g_rootL);
+
+	//
+	// Создаём корневую LUA-машину
+	//
+	g_rootL = luaL_newstate ();
+	if (!g_rootL)
+		panic ("%s: can't create root LUA", __func__);
+
+	//
+	// В процессе начальной инициализации LUA все ошибки считаем фатальными
+	//
+	lua_atpanic (g_rootL, luaO_panic);
 
 	//
 	// Инициализация базовых LUA-библиотек
 	//
-	luaL_openlibs (root_L);
+	luaL_openlibs (g_rootL);
 
 	//
-	// Глобальная функция печати в лог
+	// Запоминаем функцию трассировки в глобальном контексте для быстрого
+	// вызова
 	//
-	lua_register (root_L, "print", luaO_print);
+	lua_pushcfunction (g_rootL, luaO_traceback);
+	g_traceback_i = luaL_ref (g_rootL, LUA_REGISTRYINDEX);
 
 	//
-	// Регистрируем функции управления потоками
+	// Регистрация глобальной функций вывода в лог
 	//
-	fiber_lua_openlib (root_L);
+	lua_register (g_rootL, "print", luaO_print);
+
 	//
-	// Регистрируем функции управления сокетами
+	// Инициализация внутренних модулей
 	//
-	socket_lua_openlib (root_L);
+	luaO_fiber_openlib (g_rootL);
+	luaO_socket_openlib (g_rootL);
+	luaO_iproto_openlib (g_rootL);
 
 	//
 	// Если в конфигурации заданы пути поиска LUA-скриптов, то настраиваем их
 	//
 	if (cfg.lua_path)
 	{
-		lua_getglobal (root_L, "package");
-		lua_pushstring (root_L, cfg.lua_path);
-		lua_setfield (root_L, -2, "path");
-		lua_pop (root_L, 1);
+		lua_getglobal (g_rootL, "package");
+		lua_pushstring (g_rootL, cfg.lua_path);
+		lua_setfield (g_rootL, -2, "path");
+		lua_pop (g_rootL, 1);
 	}
 
-	lua_getglobal (root_L, "os");
-	lua_pushcfunction (root_L, luaO_os_ctime);
-	lua_setfield (root_L, -2, "ctime");
-	lua_pop (root_L, 1);
+	//
+	// Регистрируем функцию ctime как часть модуля os
+	//
+	lua_getglobal (g_rootL, "os");
+	lua_pushcfunction (g_rootL, luaO_os_ctime);
+	lua_setfield (g_rootL, -2, "ctime");
+	lua_pop (g_rootL, 1);
 
 	//
-	// Запускаем LUA-скрипт src-lua/prelude.lua
+	// Запускаем LUA-скрипт src-lua/prelude.lua с трассировкой ошибок
 	//
-	lua_pushcfunction (root_L, luaO_traceback);
-	lua_getglobal (root_L, "require");
-	lua_pushliteral (root_L, "prelude");
-	if (lua_pcall (root_L, 1, 0, -3))
-		panic ("lua_pcall failed: %s", lua_tostring (root_L, -1));
-
-	luaO_traceback_i = luaL_ref (root_L, LUA_REGISTRYINDEX);
+	luaO_pushtraceback (g_rootL);
+	lua_getglobal (g_rootL, "require");
+	lua_pushliteral (g_rootL, "prelude");
+	if (lua_pcall (g_rootL, 1, 0, -3))
+		panic ("%s: can't load prelude.lua with: %s", __func__, lua_tostring (g_rootL, -1));
 
 	//
 	// После загрузки базового функционала можно настроить в качестве
 	// реакции на ошибку выброс исключения, которая не останавливает
 	// работу инстанса
 	//
-	lua_atpanic (root_L, luaO_error);
-}
-
-int
-luaO_find_proc(lua_State *L, const char *fname, i32 len)
-{
-	lua_pushvalue(L, LUA_GLOBALSINDEX);
-	do {
-		const char *e = memchr(fname, '.', len);
-		if (e == NULL)
-			e = fname + len;
-
-		if (lua_isnil(L, -1))
-			return 0;
-		lua_pushlstring(L, fname, e - fname);
-		lua_gettable(L, -2);
-		lua_remove(L, -2);
-
-		len -= e - fname + 1;
-		fname = e + 1;
-	} while (len > 0);
-	if (lua_isnil(L, -1))
-		return 0;
-	return 1;
-}
-
-int
-luaO_require(const char *modname)
-{
-	struct lua_State *L = fiber->L;
-	luaO_pushtraceback(L);
-	lua_getglobal(L, "require");
-	lua_pushstring(L, modname);
-	if (!lua_pcall(L, 1, 0, -3)) {
-		say_info("Lua module '%s' loaded", modname);
-		lua_pop(L, 1);
-		return 1;
-	} else {
-		const char *err = lua_tostring(L, -1);
-		char buf[64];
-		int ret = 0;
-		snprintf(buf, sizeof(buf), "module '%s' not found", modname);
-		if (strstr(err, buf) == NULL) {
-			say_debug("luaO_require(%s): failed with `%s'", modname, err);
-			ret = -1;
-		}
-		lua_remove(L, -2);
-		return ret;
-	}
-}
-
-void
-luaO_require_or_panic(const char *modname, bool panic_on_missing, const char *error_format)
-{
-	int ret = luaO_require(modname);
-	if (ret == 1)
-		return;
-	if (ret == 0 && !panic_on_missing) {
-		lua_pop(fiber->L, 1);
-		return;
-	}
-	if (error_format == NULL) {
-		error_format = "unable to load `%s' lua module: %s";
-	}
-	panic(error_format, modname, lua_tostring(fiber->L, -1));
+	lua_atpanic (g_rootL, luaO_error);
 }
 
 register_source ()

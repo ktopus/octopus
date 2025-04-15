@@ -1,7 +1,6 @@
 /**
  * @file
  * @brief Интеграция функций управления нитями в LUA
- * @author Yuriy Vostrikov
  * @author Sergey N. Yatskevich <syatskevich@mail.ru>
  *
  * @copyright Mail.RU
@@ -9,13 +8,26 @@
 #ifndef __FIBER_LUA_H
 #define __FIBER_LUA_H
 
-#include <third_party/luajit/src/lua.h>
-#include <third_party/luajit/src/lualib.h>
-#include <third_party/luajit/src/lauxlib.h>
+#include "octopus_lua.h"
 
 /**
- * @brief Регистрация функций библиотеки socket.lib
+ * @brief Идентификатор текущей выполняемой нити
  */
-int fiber_lua_openlib (lua_State* _L);
+u32 luaO_fiber ();
+
+/**
+ * @brief Проверить флаг прерывания для заданной нити
+ */
+int luaO_fiber_is_cancelled (u32 _fid);
+
+/**
+ * @brief Асинхронно пнуть заданную нить, чтобы она продолжила выполнение
+ */
+void luaO_fiber_wake (u32 _fid, void* _arg);
+
+/**
+ * @brief Иницииализация библиотеки fiber.lib
+ */
+int luaO_fiber_openlib (lua_State* _L);
 
 #endif

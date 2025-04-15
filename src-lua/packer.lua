@@ -229,7 +229,7 @@ local tuple_packer_op = {
 			return nil
 		end
 
-		local head = ffi.cast (u32p, _self.p:data ())
+		local head = ffi.cast (u32p, _self.p.ptr)
 		head[0] = _self.p:len () - 8
 		head[1] = _self.n
 
@@ -248,7 +248,7 @@ local tuple_packer_op = {
 			return nil, 0
 		end
 
-		local head = ffi.cast (u32p, _self.p:data ())
+		local head = ffi.cast (u32p, _self.p.ptr)
 		head[0] = _self.p:len () - 8
 		head[1] = _self.n
 
@@ -294,14 +294,14 @@ local unpacker_op = {
 	-- Количество распакованных данных
 	--
 	unpacked = function (_self)
-		return tonumber (ffi.cast (uintptr_t, _self.p:data ()) - ffi.cast (uintptr_t, _self.b))
+		return tonumber (ffi.cast (uintptr_t, _self.p.ptr) - ffi.cast (uintptr_t, _self.b))
 	end,
 
 	--
 	-- Текущая позиция распаковки
 	--
 	pos = function (_self)
-		return tonumber (ffi.cast (uintptr_t, _self.p:data ()) - ffi.cast (uintptr_t, _self.b))
+		return tonumber (ffi.cast (uintptr_t, _self.p.ptr) - ffi.cast (uintptr_t, _self.b))
 	end,
 
 	--
@@ -344,7 +344,7 @@ local unpacker_op = {
 	--
 	reset = function (_self)
 		_self:clear_error ()
-		_self.p:roinit (_self.b, _self.p:len () + (_self.p:data () - _self.b))
+		_self.p:roinit (_self.b, _self.p:len () + (_self.p.ptr - _self.b))
 	end,
 
 	--
@@ -586,6 +586,36 @@ local unpacker_op = {
 		end
 
 		_self:set_error ("error %s at pos %d", result, _self:pos ())
+	end,
+
+	--
+	-- Прочитать заголовок iproto-запроса
+	--
+	-- В отличии от остальных методов чтения данный метод не устанавливает
+	-- признак ошибки, если чтение не удалось и не выбрасывает исключений,
+	-- а просто возвращает nil
+	--
+	iproto = function (_self)
+		if _self.haserror == HAS_ERROR then
+			return nil
+		end
+
+		return _self.p:read_iproto ()
+	end,
+
+	--
+	-- Прочитать заголовок iproto-ответа
+	--
+	-- В отличии от остальных методов чтения данный метод не устанавливает
+	-- признак ошибки, если чтение не удалось и не выбрасывает исключений,
+	-- а просто возвращает nil
+	--
+	iproto_retcode = function (_self)
+		if _self.haserror == HAS_ERROR then
+			return nil
+		end
+
+		return _self.p:read_iproto_retcode ()
 	end,
 
 	--
@@ -911,17 +941,10 @@ local unpacker_op = {
 --         --
 --         while true do
 --             --
---             -- Запрос может придти частично, поэтому используем unpacker
---             -- для предпросмотра
+--             -- Читаем заголовок запроса с проверкой наличия полного запроса
+--             -- в буфере
 --             --
---             local unp = unpacker (buf:data (), buf:len ())
---
---             --
---             -- Читаем заголовок запроса
---             --
---             local msg = unp:u32 ()
---             local len = unp:u32 ()
---             local syn = unp:u32 ()
+--             local req = buf:iproto ()
 --
 --             --
 --             -- Если в буфере не осталось полных запросов, то чистим
@@ -930,10 +953,20 @@ local unpacker_op = {
 --             -- Память unp будет освобождена автоматически при сборке
 --             -- мусора в LUA (не в fiber.gc!)
 --             --
---             if unp:error () or (unp:rest () < len) then
+--             if not req then
 --                 fiber.gc ()
 --                 break
 --             end
+--
+--             --
+--             -- Для того, чтобы исключить выход за границы запроса используем
+--             -- unpacker. Данные запроса из буфера выкидываем, так как по любому
+--             -- запрос будет считаться обработанным
+--             --
+--             -- Здесь вместо unpacker можно было бы использовать buf:read_tbuf,
+--             -- но тогда при ошибках распаковки будут выбрасываться исключения
+--             --
+--             local data = unpacker (buf:read_raw (req.data_len), req.data_len)
 --
 --             --
 --             -- Выполняем обработку запроса и отправку ответа клиенту
@@ -942,14 +975,14 @@ local unpacker_op = {
 --             -- копировать данные из одного места в памяти в другое, то
 --             -- есть обеспечивает максимальную эффективность
 --             --
---             do_request (_peer, msg, len, syn, unp)
+--             do_request (_peer, req, data)
 --
 --             --
 --             -- Вычёркиваем обработанный запрос из буфера и идём на разбор
 --             -- следующего (на assert требуем, чтобы do_request полностью
 --             -- прочитал запрос из unp, но ровно один)
 --             --
---             assert (unp:unpacked () == (3*4 + len))
+--             assert (unp:unpacked () == (sizeof (iproto_hdr) + iproto_hdr.data_len))
 --             buf:skip (unp:unpacked ())
 --         end
 --     end

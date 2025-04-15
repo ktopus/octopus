@@ -1050,7 +1050,7 @@ raft_wait4quorum (struct iproto_mbox* _mbox, u16 _sid, int _votes, int _quorum,
 			else
 			{
 				say_warn ("%s: shard:%"PRIu16" got invalid reply: %p%s", __func__,
-						  _sid, reply, reply ? " (mismatch cfg_peers_crc)" : "");
+						  _sid, reply, reply ? " (unsent or mismatch cfg_peers_crc)" : "");
 			}
 		}
 	}
@@ -1957,7 +1957,7 @@ raft_reconnect (Raft* _self, bool _reconn)
 			for (int i = 0; i < _self->m_peers_count; ++i)
 			{
 				if (_self->m_peers[i] != cfg_hostname_id ())
-					cpeers[i] = remote_add_peer_primary (peer_addr (cfg_peer_name (_self->m_peers[i]), PORT_PRIMARY));
+					cpeers[i] = peer_iproto_connect (peer_addr (cfg_peer_name (_self->m_peers[i]), PORT_PRIMARY));
 			}
 		}
 	}

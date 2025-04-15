@@ -1,0 +1,425 @@
+--
+-- LUA-интерфейс для выполнения iproto-запросов
+--
+
+--
+-- Подключаем дополнительные модули
+--
+local ffi = require ("ffi")
+local tbf = require ("tbuf")
+local ilb = require ("iproto.lib")
+
+--
+-- Импортируем глобальные определения локально
+--
+local type     = type
+local assert   = assert
+local tonumber = tonumber
+
+--
+-- Определяем модуль в новом и старом стиле
+--
+local iproto = {}
+module (...)
+
+--
+-- C-определения дескрипторов iproto-соединения с сервером и синхронизатора
+-- для отправки запросов/получения ответоа
+--
+-- Определение дескрипторов и функций должны полностью совпадать с определениями
+-- в файлах iproto.h и iproto_lua.h
+--
+-- Определения iproto_future_list и iproto_mbox берутся из mbox.h после его
+-- обработки командой cpp -I.. -I. iproto.h, запущенной из каталога include
+-- (так как ffi не понимает макросов)
+--
+-- Функции для работы с TCP-сервером доступны не через ffi, а через LUA-api и
+-- импортируются как модуль socket.lib. Такой вариант необходим, так как нужно
+-- регистрировать и вызывать LUA-функции из C-кода
+--
+ffi.cdef [[
+	union pack32
+	{
+		char ch[4];
+		u32 v32;
+	};
+
+	struct iproto;
+	struct iproto_egress;
+	struct luaO_iproto_egress
+	{
+		struct iproto_egress* peer;
+	};
+
+	struct iproto_mbox;
+	struct luaO_iproto_mbox
+	{
+		struct iproto_mbox* mbox;
+	};
+
+	void luaO_iproto_egress_init (struct luaO_iproto_egress* _e);
+	void luaO_iproto_egress_connect (struct luaO_iproto_egress* _e, const char* _addr);
+	const char* luaO_iproto_egress_peername (struct luaO_iproto_egress* _e);
+	void luaO_iproto_egress_close (struct luaO_iproto_egress* _e);
+
+	void luaO_iproto_mbox_init (struct luaO_iproto_mbox* _mbox);
+	int luaO_iproto_mbox_send (struct luaO_iproto_mbox* _mbox, struct luaO_iproto_egress* _e, u16 _msg, u16 _sid, void* _data, int _len);
+	int luaO_iproto_mbox_sent (struct luaO_iproto_mbox* _mbox);
+	int luaO_iproto_mbox_count (struct luaO_iproto_mbox* _mbox);
+	struct iproto* luaO_iproto_mbox_get (struct luaO_iproto_mbox* _mbox);
+	struct iproto* luaO_iproto_mbox_peek (struct luaO_iproto_mbox* _mbox);
+	void luaO_iproto_mbox_reset (struct luaO_iproto_mbox* _mbox);
+	void luaO_iproto_mbox_release (struct luaO_iproto_mbox* _mbox);
+]]
+
+--
+-- Сами типы объявлены в автогенерируемом файле cdef.lua
+--
+-- Для ffi.sizeof используем iproto*_0 типы, у которых обрезано объявление
+-- поля data. Если использовать тип с data[?] (iproto или iproto_retcode,
+-- то ffi.sizeof не сможет определить размер такого типа). Для указателей
+-- же используем объявление типа с полем data[?], чтобы можно было получать
+-- доступ к данным запроса
+--
+local iproto_t             = ffi.typeof ('struct iproto_0')
+local iproto_ptr_t         = ffi.typeof ('struct iproto*')
+local iproto_retcode_t     = ffi.typeof ('struct iproto_retcode_0')
+local iproto_retcode_ptr_t = ffi.typeof ('struct iproto_retcode*')
+--
+-- Отдельно для использования с ffi.new объявляем тип с полем data[?] чтобы
+-- можно было задать размер поля данных
+--
+local iproto_msg_t = ffi.typeof ('struct iproto')
+
+--
+-- Буфер для преобразования number в строку, содержащую его представление
+-- в виде 32-х битного беззнакового целого числа и обратно
+--
+local pack32 = ffi.new ('union pack32')
+
+--
+-- Методы управления iproto-соединением
+--
+local luaO_iproto_egress_op = {
+	--
+	-- Начальная инициализация соединения
+	--
+	init = ffi.C.luaO_iproto_egress_init,
+
+	--
+	-- Установить iproto-соединение с заданным адресом
+	--
+	-- Если соединение уже установлено, то оно будет предварительно закрыто
+	--
+	-- Соединение выполняется в фоне пока не будет установлено. Если соединение
+	-- было разорвано, то будут опять выполняться попытки переустановки пока
+	-- соединение не будет закрыто. Для одного и того же адреса открывается
+	-- только одно соединение, все остальные будут его разделять. Соединение
+	-- будет закрыто только когда будет удалена последняя ссылка на него
+	--
+	-- Для выполнения шардированных iproto-запросов внутрь кластера определены
+	-- два псевдо-адреса: __primary.local и __secondary.local. При их задании
+	-- в качестве адреса соединения выполняется полноценное локальное iproto-соединение
+	-- с соответствующим primary или secondary адресом, на котором данный инстанс
+	-- принимает шардированные iproto-запросы. Таким образом обмен данными будет
+	-- выполняться через сетевую подсистему операционной системы, на которой
+	-- работает данный инстанс octopus. С одной стороны это не очень оптимально
+	-- по скорости работы, зато очень просто и безопасно, так как LUA оказывается
+	-- полностью отделён от внутренней кухни обработки iproto-запросов и
+	-- взаимодействует с другими подсистемами octopus только через стандартную
+	-- и безопасную прослойку операционной системы. Дополнительным бонусом
+	-- является отличная параллелизация выполнения программы без дополнительных
+	-- усилий со стороны LUA-разработчика. При этом LUA получает весь набор
+	-- стандартных возможностей: локальную обработку запросов или проксирование
+	-- в зависимости от кода запроса и местоположения шарда/лидера, ожидание
+	-- при смене лидера, сообщения об ошибках, эффективную упаковку результата
+	-- обработки запроса в непрерывный буфер и прочее
+	--
+	-- NOTE: реализация взаимодействия LUA с octopus для выполнения шардированных
+	--       iproto-запросов напрямую без использования сетевой подсистемы требует
+	--       значительных переделок в коде octopus, так как необходимо реализовать
+	--       отдельный класс-обработчик взаимодействия с внутренними клиентами
+	--       (параллельно с iproto_ingress_svc) со всем необходимым обвесом. Со
+	--       стороны клиента так же придётся делать специальную поддержку событий
+	--       появления данных, которые уже нельзя будет повесить на ev_io. В общем
+	--       геморроя много, а будет ли от всего этого реальный профит не совсем
+	--       понятно (так как скорость обмена данными через loopback-интерфейс и
+	--       так весьма велика)
+	--
+	connect = ffi.C.luaO_iproto_egress_connect,
+
+	--
+	-- Читабельное имя для соединения
+	--
+	name = function (_self)
+		return ffi.string (ffi.C.luaO_iproto_egress_peername (_self))
+	end,
+
+	--
+	-- Отправка iproto-сообщения с ожиданием ответа
+	--
+	send = function (_self, _msg, _sid, _data, _len)
+		local v = ilb.egress_send (_self, _msg, _sid, _data, _len)
+		if v ~= nil then
+			v = ffi.cast (iproto_ptr_t, v)
+		end
+		return v
+	end,
+
+	--
+	-- Закрыть соединение
+	--
+	close = ffi.C.luaO_iproto_egress_close
+}
+
+--
+-- Определяем тип данных для работы с iproto-соединением
+--
+local luaO_iproto_egress_t = ffi.metatype (ffi.typeof ('struct luaO_iproto_egress'),
+						{
+							__index = luaO_iproto_egress_op,
+							__gc = ffi.C.luaO_iproto_egress_close
+						})
+
+--
+-- Выполнить iproto-соединение с заданным адресом
+--
+-- Соединение выполняется асинхронно
+--
+function iproto.connect (_addr)
+	local s = luaO_iproto_egress_t ()
+	s:init ()
+	s:connect (_addr)
+	return s
+end
+
+--
+-- Методы синхронизатора выполнения iproto-запроса
+--
+-- Объекты этого класса предназначены для организации параллельной работы
+-- с одним или несколькими соединениями
+--
+-- Получаемые ответы будут сохраняться в пуле памяти нити, в которой объявлен
+-- mbox. Поэтому нужно учитывать, что ответы должны быть обработаны до очистки
+-- памяти нити
+--
+local luaO_iproto_mbox_op = {
+	--
+	-- Инициализация синхронизатора
+	--
+	init = ffi.C.luaO_iproto_mbox_init,
+
+	--
+	-- Отправить запрос в заданное iproto-соединение
+	--
+	-- Через один синхронизатор можно отправлять запросы через разные соединения
+	-- и принимать и обрабатывать ответы
+	--
+	-- Данная функция не блокируется и только помещает сообщение в буфер вывода.
+	-- Реальная отправка будет выполнена позже. Присоединяемые данные будут
+	-- скопированы в пул памяти буфера вывода
+	--
+	send = ffi.C.luaO_iproto_mbox_send,
+
+	--
+	-- Подождать прихода заданного количества ответов в течении заданного
+	-- времени
+	--
+	-- Если в качестве _count задано число меньше или равное нулю, то будет
+	-- ожидаться приход ответов на сообщения, которые были отправлены с помощью
+	-- send с момента создания iproto_mbox или последнего reset
+	--
+	-- Метод возвращает -2 если ожидание было прервано другой нитью, -1
+	-- если ожидание было завершено по таймауту или число принятых ответов
+	-- (которое может быть равно 0)
+	--
+	-- _timeout == 0 означает условно бесконечное ожидание. Условно потому, что
+	-- ожидание все равно будет конечно, но будет регулироваться внутренними
+	-- таймаутами. При таком ожидании гарантируется, что на все запросы будут
+	-- получены ответы, но некоторые ответы могут быть сгенерированы автоматически
+	-- с сообщениями об ошибке ожидания
+	--
+	wait = ilb.mbox_wait,
+
+	--
+	-- Количество отправленных запросов от момента создания mbox
+	-- или вызова mbox:reset ()
+	--
+	sent = ffi.C.luaO_iproto_mbox_sent,
+
+	--
+	-- Число принятых ответов
+	--
+	count = ffi.C.luaO_iproto_mbox_count,
+
+	--
+	-- Извлечь первый iproto-ответ
+	--
+	-- Ответ будет удален из синхронизатора. nil может быть возвращён только
+	-- в случае, если больше ответов не осталось (count () == 0)
+	--
+	get = ffi.C.luaO_iproto_mbox_get,
+
+	--
+	-- Получить первый iproto-ответ
+	--
+	-- Сообщение НЕ будет удалено из синхронизатора. nil может быть возвращён
+	-- только в случае, если больше ответов не осталось (count () == 0)
+	--
+	peek = ffi.C.luaO_iproto_mbox_peek,
+
+	--
+	-- Полностью зачистить синхронизатор от сообщений и ответов
+	--
+	reset = ffi.C.luaO_iproto_mbox_reset
+}
+
+--
+-- Определяем тип данных для работы со списком сокетов
+--
+local luaO_iproto_mbox_t = ffi.metatype (ffi.typeof ('struct luaO_iproto_mbox'),
+							{
+								__index = luaO_iproto_mbox_op,
+								__gc    = ffi.C.luaO_iproto_mbox_release
+							})
+
+--
+-- Создать синхронизатор
+--
+function iproto.mbox ()
+	local s = luaO_iproto_mbox_t ()
+	s:init ()
+	return s
+end
+
+--
+-- Преобразование sync, который возвращает mbox:send и который задаётся
+-- в полях iproto.sync в ключ для использования в таблицах
+--
+-- Когда строим пакет запросов в виде ассоциативной таблицы для связывания
+-- ответа с исходным запросом необходимо использовать в качестве ключа
+-- возвращаемое send значение (для поиска исходного запроса по значению
+-- reply.sync). Непосредственно использовать результат send и значение
+-- поля reply.sync нельзя, так как LUA работает с таблицами, индексированными
+-- числами не как с ассоциативными, а пытается эмулировать обычный массив.
+-- Это приводит к тому, что при удалении элементов из такого массива исходная
+-- связь ответа с запросом теряется. Как заставить LUA использовать не массив
+-- а ассоциации для такого варианта я пока не нашёл, поэтому приходится
+-- преобразовывать number в бинарную строку и обратно. В этом случае LUA
+-- корректно работает с таблицей как с ассоциативным массивом
+--
+-- FIXME: поскольку это вариант с постоянным распределением памяти, то он
+--        крайне неэффективен. Нужно искать какое-то другое решение, но
+--        пока так. Можно сделать собственный тип хэш u32 на void*
+--
+function iproto.key (_sync)
+	pack32.v32 = _sync
+	return ffi.string (pack32.ch, 4)
+end
+
+--
+-- Обратное преобразование
+--
+-- Нужно редко, поэтому можно использовать излишества в виде assert и
+-- проверок
+--
+function iproto.sync (_key)
+	assert ((_key ~= nil) and (type (_key) == 'string') and (#_key == 4))
+
+	ffi.copy (pack32.ch, _key, 4)
+	return pack32.v32
+end
+
+--
+-- Полный размер iproto-сообщения
+--
+-- Вызывающия функция должна гарантировать, что память заголовка сообщения
+-- валидна
+--
+function iproto.size (_msg)
+	local msg = iproto_ptr_t (_msg)
+	return ffi.sizeof (iproto_t) + msg.data_len
+end
+
+--
+-- Проверить наличие в буфере (tbuf) полного iproto-сообщения без удаления
+-- его из буфера
+--
+function iproto.peek (_buf)
+	assert (_buf)
+
+	if _buf:len () < ffi.sizeof (iproto_t) then
+		return nil
+	end
+
+	if _buf:len () < iproto.size (_buf.ptr) then
+		return nil
+	end
+
+	return ffi.cast (iproto_ptr_t, _buf.ptr)
+end
+
+--
+-- Аналогичная функция для проверки полного iproto-ответа
+--
+function iproto.peek_retcode (_buf)
+	assert (_buf)
+
+	if _buf:len () < ffi.sizeof (iproto_retcode_t) then
+		return nil
+	end
+
+	if _buf:len () < iproto.size (_buf.ptr) then
+		return nil
+	end
+
+	return ffi.cast (iproto_retcode_ptr_t, _buf.ptr)
+end
+
+--
+-- Прочитать полный iproto-запрос из буфера
+--
+function iproto.read (_buf)
+	assert (_buf)
+
+	msg = iproto.peek (_buf)
+	if msg then
+		_buf:skip (iproto.size (msg))
+	end
+	return msg
+end
+
+--
+-- Аналогичная функция для чтения iproto-ответа
+--
+function iproto.read_retcode (_buf)
+	assert (_buf)
+
+	msg = iproto.peek_retcode (_buf)
+	if msg then
+		_buf:skip (iproto.size (msg))
+	end
+	return msg
+end
+
+--
+-- Создать копию iproto-сообщения в памяти под управлением сборщика
+-- мусора LUA
+--
+-- Если я правильно понял, то здесь можно применить ffi.sizeof к созданному
+-- сообщению, так как здесь LUA уже знает размер этого блока (после подстановки
+-- _msg.data_len в поле data[?]), но не к исходному указателю _msg, так как
+-- там LUA ничего о размере памяти не знает
+--
+function iproto.copy (_msg)
+	assert (_msg)
+
+	local msg = ffi.new (iproto_msg_t, _msg.data_len)
+	ffi.copy (msg, _msg, ffi.sizeof (msg))
+	return msg
+end
+
+--
+-- Возвращаем функции модуля
+--
+return iproto

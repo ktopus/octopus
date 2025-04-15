@@ -686,18 +686,6 @@ unregister_fid (struct Fiber* _fiber)
 }
 
 /**
- * @brief Получить указатель на нить по её идентификатору
- */
-static struct Fiber*
-fid2fiber (uint32_t _fid)
-{
-	u32 k = mh_i32_get (g_fibers_registry, _fid);
-	if (k == mh_end (g_fibers_registry))
-		return NULL;
-	return mh_i32_value (g_fibers_registry, k);
-}
-
-/**
  * @brief Выполнить автоматическое освобождение заданного объекта в зависимости
  *        от способа его регистрации
  */
@@ -794,7 +782,7 @@ autorelease_for (struct Fiber* _f, struct autorelease_pool* _pool)
 		//
 		// Удаляем сам блок
 		//
-		sfree (c);
+		slab_cache_free (&g_autorelease_cache, c);
 	}
 
 	//
@@ -973,7 +961,7 @@ fiber_create (const char* _name, void (*_f)(va_list va), ...)
 		//
 		++g_last_used_fid;
 	}
-	while (fid2fiber (g_last_used_fid));
+	while (fiber_byid (g_last_used_fid));
 	new->fid = g_last_used_fid;
 	register_fid (new);
 
@@ -1294,6 +1282,11 @@ fiber_write (int _fd, const void* _buf, size_t _size, double _timeout)
 	assert (fiber && !fiber_is_cancelled (fiber));
 	assert (_fd >= 0);
 
+	//
+	// Время, до которого данные должны быть отправлены
+	//
+	ev_tstamp deadline = ev_now () + _timeout;
+
 	ssize_t done = 0;
 	while (_buf && (_size > 0) && (done < _size))
 	{
@@ -1307,7 +1300,19 @@ fiber_write (int _fd, const void* _buf, size_t _size, double _timeout)
 
 				if ((errno == EAGAIN) || (errno == EWOULDBLOCK))
 				{
-					r = fiber_io_ready (_fd, EV_WRITE, _timeout);
+					//
+					// Вычисляем оставшееся время для отправки данных. Если времени не
+					// осталось, то выходим по таймауту
+					//
+					ev_tstamp timeout = 0.0;
+					if (_timeout > 0.0)
+					{
+						timeout = deadline - ev_now ();
+						if (timeout < BACKEND_MINTIME)
+							return 0;
+					}
+
+					r = fiber_io_ready (_fd, EV_WRITE, timeout);
 					if (r <= 0)
 						return r;
 					continue;
@@ -1337,6 +1342,11 @@ fiber_writev (int _fd, const struct iovec* _iov, int _cnt, double _timeout)
 	assert (fiber && !fiber_is_cancelled (fiber));
 	assert (_fd >= 0);
 	assert (_iov && (_cnt > 0));
+
+	//
+	// Время, до которого данные должны быть отправлены
+	//
+	ev_tstamp deadline = ev_now () + _timeout;
 
 	//
 	// Буфер для отправки, чтобы не портить входные данные
@@ -1373,7 +1383,19 @@ fiber_writev (int _fd, const struct iovec* _iov, int _cnt, double _timeout)
 
 				if ((errno == EAGAIN) || (errno == EWOULDBLOCK))
 				{
-					r = fiber_io_ready (_fd, EV_WRITE, _timeout);
+					//
+					// Вычисляем оставшееся время для отправки данных. Если времени не
+					// осталось, то выходим по таймауту
+					//
+					ev_tstamp timeout = 0.0;
+					if (_timeout > 0.0)
+					{
+						timeout = deadline - ev_now ();
+						if (timeout < BACKEND_MINTIME)
+							return 0;
+					}
+
+					r = fiber_io_ready (_fd, EV_WRITE, timeout);
 					if (r <= 0)
 						return r;
 					continue;
@@ -1460,6 +1482,18 @@ fiber_getv ()
 	void* v = fiber->value;
 	fiber->value = NULL;
 	return v;
+}
+
+/**
+ * @brief Получить указатель на нить по её идентификатору
+ */
+struct Fiber*
+fiber_byid (u32 _fid)
+{
+	u32 k = mh_i32_get (g_fibers_registry, _fid);
+	if (k == mh_end (g_fibers_registry))
+		return NULL;
+	return mh_i32_value (g_fibers_registry, k);
 }
 
 /**
@@ -1552,31 +1586,11 @@ fiber_init (const char* _sched_name)
 	slab_cache_init (&g_autorelease_cache, sizeof (struct autorelease_chain), SLAB_GROW, "autorelease_cache");
 
 	//
-	// Инициализация интерпретаторов выполняется в самом конце, так как там
-	// могут использоваться функции, которые требуют уже инициализированной
-	// подсистемы управления нитями
-	//
-#if CFG_lua_path
-	luaO_init ();
-#endif
-
-#if CFG_caml_path
-	extern void fiber_caml_init ();
-	fiber_caml_init ();
-#endif
-
-	//
 	// Регистрируем статистику по нитям
 	//
 	stat_register_any ("fiber", fiber_stat_cb, NULL, g_fiber_stat_ops, nelem (g_fiber_stat_ops));
 
 	say_debug ("%s: done", __func__);
-}
-
-struct Fiber*
-current_fiber ()
-{
-	return fiber;
 }
 
 //
@@ -1665,17 +1679,6 @@ init
 			.ctx = (void*)(uintptr_t)1
 		};
 	pool = palloc_create_pool (pool_cfg);
-
-	//
-	// Инициализация интерпретаторов для нити
-	//
-#if CFG_lua_path
-	luaO_fiber_init (self);
-#endif
-#if CFG_caml_path
-	if (ML.last_retaddr == 0)
-		ML.last_retaddr = 1;
-#endif
 
 	return self;
 }

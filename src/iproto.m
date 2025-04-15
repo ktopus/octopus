@@ -357,16 +357,6 @@ iproto_worker (va_list _ap)
 #endif
 
 		//
-		// Если открыт сокет соединения с клиентом, то запускаем ввод/вывод для
-		// передачи данных, накопленных в args.io->wbuf, клиенту
-		//
-		if ((warg.io->fd >= 0) && !warg.io->prepare_link.le_prev)
-		{
-			LIST_INSERT_HEAD (&service->prepare, warg.io, prepare_link);
-			ev_io_start (&warg.io->out);
-		}
-
-		//
 		// Освобождаем блокировку
 		//
 		if (warg.ih->flags&IPROTO_WLOCK)
@@ -440,87 +430,105 @@ report_ingress_cnt (int _base, void* _data _unused_)
 }
 
 @implementation iproto_ingress_svc
-- (void)
+-(void)
 data_ready
 {
-	/* client->service->processing will be traversed by wakeup_workers() */
-	if (processing_link.tqe_prev == NULL)
-		TAILQ_INSERT_TAIL(&service->processing, self, processing_link);
+	//
+	// Только помещаем себя в очередь обработку входящих запросов если
+	// уже там не находимся. Реальная обработка запросов будет запущена
+	// в service_processrq
+	//
+	if (!processing_link.tqe_prev)
+		TAILQ_INSERT_TAIL (&service->processing, self, processing_link);
 }
 
-- (void)
+-(void)
 close
 {
 	--g_ingress_cnt;
-	stat_sum_static(g_statbase, IPROTO_DISCONNECTED, 1);
-	if (processing_link.tqe_prev != NULL) {
-		TAILQ_REMOVE(&service->processing, self, processing_link);
+	stat_sum_static (g_statbase, IPROTO_DISCONNECTED, 1);
+
+	//
+	// Удаляем клиента из всех очередей и списков сервиса
+	//
+	if (processing_link.tqe_prev)
+	{
+		TAILQ_REMOVE (&service->processing, self, processing_link);
 		processing_link.tqe_prev = NULL;
 	}
-	if (prepare_link.le_prev != NULL) {
-		LIST_REMOVE(self, prepare_link);
-		prepare_link.le_prev = NULL;
-	}
-	LIST_REMOVE(self, link);
+	LIST_REMOVE (self, client_link);
+
 	[super close];
-	netmsg_io_release(self);
+	netmsg_io_release (self);
 }
 
+/**
+ * @brief Добавляем вывод статистики для чтения
+ */
 static void
-iproto_service_svc_read_cb(ev_io *ev, int events)
+iproto_service_svc_read_cb (ev_io* _ev, int _events)
 {
-	ssize_t r = netmsg_io_read_for_cb(ev, events);
+	ssize_t r = netmsg_io_read_for_cb (_ev, _events);
 	if (r > 0)
-		stat_sum_static(g_statbase, IPROTO_READ, r);
+		stat_sum_static (g_statbase, IPROTO_READ, r);
 }
 
+/**
+ * @brief Добавляем вывод статистики для отправки данных
+ */
 static void
-iproto_service_svc_write_cb(ev_io *ev, int events)
+iproto_service_svc_write_cb (ev_io* _ev, int _events)
 {
-	struct netmsg_io *io = container_of(ev, struct netmsg_io, out);
+	struct netmsg_io* io = container_of (_ev, struct netmsg_io, out);
+	netmsg_io_retain (io);
 
-	netmsg_io_retain(io);
-	ssize_t r = netmsg_io_write_for_cb(ev, events);
+	ssize_t r = netmsg_io_write_for_cb (_ev, _events);
 	if (r > 0)
-		stat_sum_static(g_statbase, IPROTO_WRITTEN, r);
+		stat_sum_static (g_statbase, IPROTO_WRITTEN, r);
 
-	if (io->fd >= 0 &&
-            ((rbuf_len(io) < cfg.input_low_watermark) || !iproto_rbuf_req(io) ) &&
-	    io->wbuf.bytes < cfg.output_low_watermark)
-		ev_io_start(&io->in);
-	netmsg_io_release(io);
+	netmsg_io_release (io);
 }
 
 - (id)
-init:(int)fd_ pool:(struct palloc_pool *)pool_
+init:(int)_fd pool:(struct palloc_pool*)_pool
 {
-	(void)fd_;
-	(void)pool_;
+	(void)_fd;
+	(void)_pool;
 
 	panic ("%s: don't call me", __func__);
 	return self;
 }
 
 - (void)
-init:(int)fd_ service:(struct iproto_service *)service_
+init:(int)_fd service:(struct iproto_service*)_service
 {
 	++g_ingress_cnt;
-	stat_sum_static(g_statbase, IPROTO_CONNECTED, 1);
-	service = service_;
-	netmsg_io_init(self, &service->ctx, fd_);
-	ev_init(&self->in, iproto_service_svc_read_cb);
-	ev_init(&self->out, iproto_service_svc_write_cb);
+	stat_sum_static (g_statbase, IPROTO_CONNECTED, 1);
+
+	//
+	// Подключаемся к сервису
+	//
+	service = _service;
+	LIST_INSERT_HEAD (&service->clients, self, client_link);
+
+	//
+	// Настраиваем ввод/вывод, но не включаем его. За диспетчеризацию
+	// ввода/вывода для клиентов отвечает сервис
+	//
 	self->flags |= NETMSG_IO_SHARED_POOL;
-	LIST_INSERT_HEAD(&service->clients, self, link);
-	ev_io_start(&in);
+	netmsg_io_init (self, &service->ctx, _fd);
+	ev_init (&self->in, iproto_service_svc_read_cb);
+	ev_init (&self->out, iproto_service_svc_write_cb);
 }
 @end
 
 static void
-iproto_accept_client(int fd, void *data)
+service_accept_client (int _fd, void* _data)
 {
-	struct iproto_service *service = data;
-	[[service->ingress_class alloc] init:fd service:service];
+	assert (_data);
+
+	struct iproto_service* service = _data;
+	[[iproto_ingress_svc alloc] init:_fd service:service];
 }
 
 static inline void
@@ -535,37 +543,57 @@ service_alloc_handlers(struct iproto_service *s, int capa)
 	}
 }
 
-static void iproto_wakeup_workers(ev_prepare *ev);
-static void iproto_write_data(ev_prepare *ev);
+static void service_processrq (ev_prepare* _ev);
+static void service_prepareio (ev_prepare* _ev);
+
 void
-iproto_service(struct iproto_service *service, const char *addr)
+iproto_service (struct iproto_service* _service, const char* _addr)
 {
-	char *name = xmalloc(strlen("iproto:") + strlen(addr) + 1);
-	sprintf(name, "iproto:%s", addr);
+	assert (_service);
+	assert (_addr);
 
-	TAILQ_INIT(&service->processing);
-	netmsg_pool_ctx_init(&service->ctx, name, 2 * 1024 * 1024);
-	service->name = name;
-	service->batch = 32;
-	service->addr = strdup(addr);
+	//
+	// Базовые параметры сервиса
+	//
+	char* name = xmalloc (strlen ("iproto:") + strlen (_addr) + 1);
+	sprintf (name, "iproto:%s", _addr);
+	_service->name  = name;
+	_service->batch = 32;
+	_service->addr  = strdup(_addr);
 
-	if (service->ingress_class == Nil)
-		service->ingress_class = [iproto_ingress_svc class];
-	service->acceptor = fiber_create("iproto/acceptor", tcp_server, addr,
-					 iproto_accept_client, service->on_bind, service);
-	if (service->acceptor == NULL)
-		panic("unable to start iproto_service `%s'", addr);
+	//
+	// Настраиваем управление памятью
+	//
+	netmsg_pool_ctx_init (&_service->ctx, _service->name, 2*1024*1024);
 
-	ev_prepare_init(&service->wakeup, (void *)iproto_wakeup_workers);
-	ev_prepare_start(&service->wakeup);
-	ev_prepare_init(&service->writeall, (void *)iproto_write_data);
-	ev_set_priority(&service->writeall, EV_MINPRI);
-	ev_prepare_start(&service->writeall);
+	//
+	// Инициализация обработчиков запросов по умолчанию
+	//
+	service_alloc_handlers  (_service, SERVICE_DEFAULT_CAPA);
+	service_register_iproto (_service, -1, err, IPROTO_NONBLOCK|IPROTO_LOCAL|IPROTO_NO_SHARDS_TRANSLATE);
+	service_register_iproto (_service, MSG_PING, iproto_ping, IPROTO_NONBLOCK|IPROTO_LOCAL|IPROTO_NO_SHARDS_TRANSLATE);
 
-	service_alloc_handlers(service, SERVICE_DEFAULT_CAPA);
+	//
+	// Запускаем приём входящих соединений
+	//
+	_service->acceptor = fiber_create ("iproto/acceptor", tcp_server, _addr,
+										service_accept_client, _service->on_bind,
+									   _service);
+	if (!_service->acceptor)
+		panic ("%s: unable to start iproto_service '%s'", __func__, _addr);
 
-	service_register_iproto(service, -1, err, IPROTO_NONBLOCK|IPROTO_LOCAL|IPROTO_NO_SHARDS_TRANSLATE);
-	service_register_iproto(service, MSG_PING, iproto_ping, IPROTO_NONBLOCK|IPROTO_LOCAL|IPROTO_NO_SHARDS_TRANSLATE);
+	//
+	// Запускаем диспетчеризацию очереди ввода/вывода для клиентов
+	//
+	ev_prepare_init  (&_service->prepareio, (void*)service_prepareio);
+	ev_prepare_start (&_service->prepareio);
+
+	//
+	// Запускаем диспетчеризацию очереди обработки запросов для клиентов
+	//
+	TAILQ_INIT (&_service->processing);
+	ev_prepare_init  (&_service->processrq, (void*)service_processrq);
+	ev_prepare_start (&_service->processrq);
 }
 
 void
@@ -625,11 +653,106 @@ service_register_iproto (struct iproto_service* _s, u32 _cmd, iproto_cb _cb, int
 }
 
 /**
+ * @brief Диспетчеризация ввода/вывода для клиента
+ */
+static void
+client_prepareio (struct iproto_ingress_svc* _io)
+{
+	//
+	// За проверку того, что соединение с клиентом активно и закрытие
+	// неактивного соединения отвечают netmsg_io_read_for_cb и
+	// netmsg_io_write_for_cb, поэтому соединения с клиентами
+	// по любому не зависнут
+	//
+
+	//
+	// Если не успеваем выгребать запросы для обработки, то тормозим приём
+	// данных от клиента. Как только запросы будут обработаны приём данных
+	// снова будет запущен. Наличие полного входящего запроса нужно проверять
+	// обязательно иначе очередь входящих запросов может быть полностью
+	// заблокирована запросом, превышающим cfg.input_low_watermark
+	//
+	// Так то должно быть input_high_watermark, но так сложилось исторически
+	// и проще не править в коде, чем на всех инсталляциях править конфиги
+	//
+	if (ev_is_active (&_io->in) && iproto_rbuf_req (_io) && (rbuf_len (_io) > cfg.input_low_watermark))
+	{
+		say_warn ("%s: input buffer overflow %i (%i), temporarily stop "
+				  "receiving data from '%s'", __func__, rbuf_len (_io),
+				  cfg.input_low_watermark, net_fd_name (_io->fd));
+		ev_io_stop (&_io->in);
+	}
+
+	//
+	// При снижении размеров буферов до приемлемых размеров снова запускаем
+	// приём данных от клиента
+	//
+	if ((rbuf_len (_io) < cfg.input_low_watermark) && (_io->wbuf.bytes < cfg.output_low_watermark))
+	{
+		if (!ev_is_active (&_io->in))
+		{
+			say_info ("%s: start receiving data for '%s'", __func__, net_fd_name (_io->fd));
+			ev_io_start (&_io->in);
+		}
+	}
+
+	//
+	// Если есть данные для отправки, то запускаем отправку данных клиенту
+	//
+	// Раньше здесь была и непосредственная отправка данных, но она не сильно
+	// ускоряет работу, зато мест где надо контролировать корректность кода
+	// увеличивается. Я решил, что лучше чуть проще, чем чуть быстрее
+	//
+	if (_io->wbuf.bytes > 0)
+	{
+		//
+		// Если данных для отправки клиенту слишком много, то останавливаем
+		// приём данных от клиента. Как только разгребём выходной буфер приём
+		// возобновится
+		//
+		if (ev_is_active (&_io->in) && (_io->wbuf.bytes > cfg.output_high_watermark))
+		{
+			say_warn ("%s: output buffer overflow %zu (%i), temporarily stop "
+					  "receiving data from '%s'", __func__, _io->wbuf.bytes,
+					  cfg.output_high_watermark, net_fd_name (_io->fd));
+			ev_io_stop (&_io->in);
+		}
+
+		//
+		// Запускаем отправку данных по готовности сокета
+		//
+		// Остановка отправки данных будет сделана в netmsg_io_write_for_cb
+		// как только все данные будут отправлены
+		//
+		ev_io_start (&_io->out);
+	}
+}
+
+/**
+ * @brief Выполнить один цикл диспетчеризации ввода/вывода для клиентов
+ */
+static void
+service_prepareio (ev_prepare* _ev)
+{
+	struct iproto_service* service = container_of (_ev, struct iproto_service, prepareio);
+
+	//
+	// В процессе соединение с клиентом может быть закрыто и он
+	// удалён из списка клиентов сервиса, поэтому используем SAFE
+	// вариант обхода списка
+	//
+	struct iproto_ingress_svc* c;
+	struct iproto_ingress_svc* t;
+	LIST_FOREACH_SAFE (c, &service->clients, client_link, t)
+		client_prepareio (c);
+}
+
+/**
  * @brief Выполнить запрос локально либо в нити обработки запроса, либо в
  *        отдельной нити-"обработчике"
  */
 static int
-local (struct iproto_ingress_svc* _io, struct iproto* _msg, struct iproto_handler* _ih)
+iproto_local (struct iproto_ingress_svc* _io, struct iproto* _msg, struct iproto_handler* _ih)
 {
 	//
 	// Если обработчик не передаёт управление другим нитям, то запускаем
@@ -715,8 +838,6 @@ local (struct iproto_ingress_svc* _io, struct iproto* _msg, struct iproto_handle
 		struct worker_arg wargs = {_ih, _msg, _io};
 		assert (wargs.ih && wargs.r && wargs.io);
 		resume (w, &wargs);
-
-		--_io->batch;
 	}
 
 	return 1;
@@ -889,11 +1010,6 @@ iproto_wait4proxy (va_list _ap)
 	netmsg_io_retain (io);
 
 	//
-	// Запрос отправлен на обработку
-	//
-	int noerror = 0;
-
-	//
 	// Постоянно повторяем полную проверку, поскольку лидером мог
 	// стать и данный инстанс, тогда сообщение надо обработать
 	// локально
@@ -920,7 +1036,7 @@ iproto_wait4proxy (va_list _ap)
 			// то сообщаем клиенту об ошибке. Если запустился процесс обработки
 			// запроса, то уже он должен запустить отправку сообщения клиенту
 			//
-			if (!(noerror = local (io, msg, ih)))
+			if (!iproto_local (io, msg, ih))
 				iproto_error (&io->wbuf, msg, ERR_CODE_LEADER_UNKNOW, "no leader, all local workers are busy");
 			break;
 		}
@@ -930,7 +1046,7 @@ iproto_wait4proxy (va_list _ap)
 		//
 		if (rcvr_proxy (msg->shard_id))
 		{
-			if (!(noerror = iproto_proxy_send (rcvr_proxy (msg->shard_id), io, ih->name, MSG_IPROXY, msg, NULL, 0)))
+			if (!iproto_proxy_send (rcvr_proxy (msg->shard_id), io, ih->name, MSG_IPROXY, msg, NULL, 0))
 				iproto_error (&io->wbuf, msg, ERR_CODE_LEADER_UNKNOW, "no leader, can't send message to leader");
 			break;
 		}
@@ -946,13 +1062,6 @@ iproto_wait4proxy (va_list _ap)
 	}
 
 	//
-	// Если сообщалось об ошибках и был открыт сокет соединения с клиентом, то
-	// запускаем ввод/вывод для передачи данных, накопленных в io->wbuf, клиенту
-	//
-	if ((noerror == 0) && (io->fd >= 0) && !io->prepare_link.le_prev && !ev_is_active (&io->out))
-		ev_io_start (&io->out);
-
-	//
 	// Освобождаем захваченную ссылку на ввод/вывод
 	//
 	netmsg_io_release (io);
@@ -965,7 +1074,7 @@ iproto_wait4proxy (va_list _ap)
 }
 
 /**
- * @brief Диспетчер @a iproto запросов
+ * @brief Диспетчер @a iproto запроса для клиента
  *
  * Отсутствие шарда не повод отказывать здесь в обработке запроса. Можно
  * или нет выполнить запрос в таких условиях решает код, реализующий
@@ -973,7 +1082,7 @@ iproto_wait4proxy (va_list _ap)
  * по маршрутизации запроса.
  */
 static int
-classify (struct iproto_ingress_svc* _io, struct iproto* _msg)
+iproto_classify (struct iproto_ingress_svc* _io, struct iproto* _msg)
 {
 	@try
 	{
@@ -1101,11 +1210,9 @@ classify (struct iproto_ingress_svc* _io, struct iproto* _msg)
 		}
 
 		//
-		// Запускаем локальную обработку команды (это может быть команда
-		// и не связанная с шардом, например ping, но такие команды можно
-		// обрабатывать только локально)
+		// Запускаем локальную обработку запроса
 		//
-		return local (_io, msg, ih);
+		return iproto_local (_io, msg, ih);
 	}
 	@catch (Error* e)
 	{
@@ -1115,186 +1222,116 @@ classify (struct iproto_ingress_svc* _io, struct iproto* _msg)
 	return 0;
 }
 
+/**
+ * @brief Запустить обработку входящих запросов для клиента
+ */
 static void
-process_requests (struct iproto_service* _service, struct iproto_ingress_svc* _io)
+client_processrq (struct iproto_service* _service, struct iproto_ingress_svc* _io)
 {
 	netmsg_io_retain (_io);
 
 	//
-	// Максимальное количество запросов, которые могут быть
-	// обработаны за один раз
+	// Максимальное количество запросов для обработки за один раз
 	//
-	_io->batch = _service->batch;
+	int batch = _service->batch;
 
 	//
-	// Обработка запросов, накопленных в буфере ввода, пока они не закончатся
-	// или не будет превышено ограничение на количество обрабатываемых за
-	// один раз запросов
+	// Обработка запросов, накопленных во входящем буфере, пока они не
+	// закончатся или не будет превышен лимит
 	//
 	struct iproto* msg;
-	while ((msg = iproto_rbuf_req (_io)) && (_io->batch > 0))
+	while ((msg = iproto_rbuf_req (_io)) && (batch > 0))
 	{
 		//
 		// Запускаем обработку запроса, если не хватает обработчиков, то
-		// прерываем цикл. Попробуем обработать запрос позже
+		// прерываем цикл. Попробуем обработать этот запрос позже
 		//
-		if (classify (_io, msg) == 0)
+		if (iproto_classify (_io, msg) == 0)
 			break;
 
 		//
-		// Выбрасываем обработанный запрос из буфера ввода
+		// Выбрасываем запрос из буфера ввода
 		//
 		rbuf_ltrim (_io, sizeof (*msg) + msg->data_len);
+		--batch;
 	}
 
 	//
-	// Обработчик может закрыть соединение
+	// Если в буфере не осталось полного запроса или соединение
+	// с клиентом было закрыто в процессе обработки запросов
 	//
-	if (_io->fd >= 0)
+	if (!iproto_rbuf_req (_io) || (_io->fd < 0))
 	{
 		//
-		// Если в буфере не осталось полного запроса, то перезапускаем ожидание
-		// данных
+		// Удаляем данного клиента из очереди на обработку входящих запросов,
+		// чтобы его зря не дёргали. Пока дополнительные данные от клиента
+		// не получены обработка запросов не имеет смысла
 		//
-		if (!iproto_rbuf_req (_io))
-		{
-			//
-			// Удаляем данный поток ввода/вывода из списка рабочих, чтобы его
-			// зря не дёргали, пока дополнительные данные не получены это не
-			// имеет смысла
-			//
-			TAILQ_REMOVE (&_service->processing, _io, processing_link);
-			_io->processing_link.tqe_prev = NULL;
+		TAILQ_REMOVE (&_service->processing, _io, processing_link);
+		_io->processing_link.tqe_prev = NULL;
+	}
 
-			ev_io_start (&_io->in);
-		}
-
-		//
-		// Иначе если в очереди остался хотя бы один необработанный запрос, то
-		// перемещаем данный поток ввода/вывода в конец очереди на обработку
-		//
-		else if (_io->batch < _service->batch)
-		{
-			TAILQ_REMOVE (&_service->processing, _io, processing_link);
-			TAILQ_INSERT_TAIL (&_service->processing, _io, processing_link);
-		}
+	//
+	// Иначе если в очереди остался хотя бы один необработанный
+	// запрос, то перемещаем данного клиента в конец очереди на
+	// обработку запросов (превышен лимит на обработку запросов
+	// в пачке)
+	//
+	else
+	{
+		TAILQ_REMOVE (&_service->processing, _io, processing_link);
+		TAILQ_INSERT_TAIL (&_service->processing, _io, processing_link);
 	}
 
 	netmsg_io_release (_io);
 }
 
+/**
+ * @brief Выполнить один цикл диспетчеризации очереди обработки входящих
+ *        запросов для клиентов
+ */
 static void
-service_prepare_io (struct iproto_ingress_svc* _io)
+service_processrq (ev_prepare* _ev)
 {
-	//
-	// Если накоплено слишком много данных для обработки, то тормозим приём
-	// запросов от клиентов. Как только данные будут обработаны приём запросов
-	// снова будет запущен
-	//
-	if ((rbuf_len (_io) >= cfg.input_low_watermark) && iproto_rbuf_req (_io))
-	{
-		if ((ev_now () - _io->input_overflow_warn) > 10)
-		{
-			say_warn ("%s: peer %s input buffer low watermark overflow (size %i)",
-					  __func__, net_fd_name (_io->fd), rbuf_len (_io));
-			_io->input_overflow_warn = ev_now ();
-		}
-
-		ev_io_stop (&_io->in);
-	}
-
-	//
-	// Если данные отправлены и уже принятые запросы обработаны, то запускаем
-	// приём запросов
-	//
-	if ((rbuf_len (_io) < cfg.input_low_watermark) && (_io->wbuf.bytes < cfg.output_low_watermark))
-		ev_io_start (&_io->in);
-
-#ifndef IPROTO_PESSIMISTIC_WRITES
-	//
-	// Если не заблокировано на этапе компиляции, то предполагаем, что ядро
-	// вполне справляется с отправкой данных, поэтому их сразу пишем здесь,
-	// не откладывая до проверки готовности сокета
-	//
-	if (_io->wbuf.bytes > 0)
-	{
-		ssize_t r = netmsg_writev (_io->fd, &_io->wbuf);
-		if ((r < 0) && (errno != EINTR) && (errno != EAGAIN) && (errno != EWOULDBLOCK))
-		{
-			say_syswarn ("%s: write to %s failed, closing connection", __func__,
-						 net_fd_name (_io->fd));
-			[_io close];
-			return;
-		}
-
-		if (r > 0)
-			stat_sum_static (g_statbase, IPROTO_WRITTEN, r);
-	}
-#endif
-
-	//
-	// Если часть данных по каким-либо причинам отправить не удалось, то
-	// запускаем отправку данных по готовности сокета
-	//
-	if (_io->wbuf.bytes > 0)
-	{
-		ev_io_start (&_io->out);
-
-		//
-		// Если данных для вывода слишком много, то останавливаем приём
-		// запросов от клиента. Как только данные будут отправлены приём
-		// возобновится
-		//
-		if (_io->wbuf.bytes >= cfg.output_high_watermark)
-		{
-			say_warn ("%s: peer %s output buffer high watermark (size %zi)",
-					  __func__, net_fd_name(_io->fd), _io->wbuf.bytes);
-			ev_io_stop (&_io->in);
-		}
-	}
-	//
-	// Если все данные отправлены, то останавливаем отправку по готовности
-	// сокета
-	//
-	else
-	{
-		ev_io_stop (&_io->out);
-	}
-}
-
-static void
-iproto_wakeup_workers(ev_prepare *ev)
-{
-	struct iproto_service *service = container_of(ev, struct iproto_service, wakeup);
-	struct iproto_ingress_svc *c, *tmp, *last;
-	do {
-		last = TAILQ_LAST(&service->processing, ingress_tailq);
-		TAILQ_FOREACH_SAFE(c, &service->processing, processing_link, tmp) {
-			if (c->prepare_link.le_prev == NULL)
-				LIST_INSERT_HEAD(&service->prepare, c, prepare_link);
-
-			process_requests(service, c);
-			/* process_requests() may move *c to the end of tailq */
-			if (c == last) break;
-		}
-	} while (!SLIST_EMPTY(&service->workers) && !TAILQ_EMPTY(&service->processing));
-	netmsg_pool_ctx_gc(&service->ctx);
-	fiber_gc ();
-}
-
-static void
-iproto_write_data (ev_prepare* _ev)
-{
-	struct iproto_service* service = container_of (_ev, struct iproto_service, writeall);
+	struct iproto_service* service = container_of (_ev, struct iproto_service, processrq);
 
 	struct iproto_ingress_svc* c;
-	struct iproto_ingress_svc* t;
-	LIST_FOREACH_SAFE (c, &service->prepare, prepare_link, t)
+	struct iproto_ingress_svc* tmp;
+	do
 	{
-		LIST_REMOVE (c, prepare_link);
-		c->prepare_link.le_prev = NULL;
-		service_prepare_io (c);
+		//
+		// Маркер конца очереди
+		//
+		struct iproto_ingress_svc* last = TAILQ_LAST (&service->processing, ingress_tailq);
+
+		//
+		// Делаем один проход по всей очереди входящих соединений, которые
+		// получили полные запросы от клиентов и ожидают запуска их обработки
+		//
+		TAILQ_FOREACH_SAFE (c, &service->processing, processing_link, tmp)
+		{
+			//
+			// Запускаем обработку очередного блока входящих запросов для
+			// клиента
+			//
+			client_processrq (service, c);
+
+			//
+			// В процессе обработки клиент может быть снова поставлен в очередь
+			// на обработку запросов, поэтому чтобы не зациклиться проверяем
+			// маркер конца очереди
+			//
+			if (c == last)
+				break;
+		}
 	}
+	while (!SLIST_EMPTY (&service->workers) && !TAILQ_EMPTY (&service->processing));
+
+	//
+	// Чистим память
+	//
+	netmsg_pool_ctx_gc (&service->ctx);
+	fiber_gc ();
 }
 
 /**
@@ -1355,16 +1392,17 @@ iproto_reply_fixup (struct netmsg_head* _h, struct iproto_retcode* _reply)
 	_reply->data_len = _h->bytes - _reply->data_len + sizeof (_reply->ret_code);
 }
 
-void
+struct iproto_retcode*
 iproto_error (struct netmsg_head* _h, const struct iproto* _req, u32 _rcode, const char* _msg)
 {
 	struct iproto_retcode* reply = iproto_reply (_h, _req, _rcode);
 	if (_msg && (strlen (_msg) > 0))
 		net_add_iov_dup (_h, _msg, strlen (_msg));
 	iproto_reply_fixup (_h, reply);
+	return reply;
 }
 
-void
+struct iproto_retcode*
 iproto_error_fmt (struct netmsg_head* _h, const struct iproto* _req, u32 _rcode, const char* _fmt, ...)
 {
 	static char msg[512];
@@ -1374,7 +1412,7 @@ iproto_error_fmt (struct netmsg_head* _h, const struct iproto* _req, u32 _rcode,
 	vsnprintf (msg, sizeof(msg), _fmt, ap);
 	va_end (ap);
 
-	iproto_error (_h, _req, _rcode, msg);
+	return iproto_error (_h, _req, _rcode, msg);
 }
 
 void
@@ -1382,7 +1420,7 @@ iproto_service_info (struct tbuf* _out, struct iproto_service* _service)
 {
 	tbuf_printf (_out, "%s:" CRLF, _service->name);
 	struct iproto_ingress_svc* c;
-	LIST_FOREACH (c, &_service->clients, link)
+	LIST_FOREACH (c, &_service->clients, client_link)
 	{
 		struct netmsg_io* io = c;
 		tbuf_printf (_out, "  - peer: %s" CRLF, net_fd_name (io->fd));

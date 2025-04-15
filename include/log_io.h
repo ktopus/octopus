@@ -1303,7 +1303,7 @@ const struct sockaddr_in* peer_addr (const char* _name, enum PortType _ptype);
 bool peer_addr_eq (const struct sockaddr_in* _addr, u8 _peer, enum PortType _ptype);
 
 /**
- * @brief Открыть соединение с заданным инстансом
+ * @brief Открыть iproto-соединение с заданным инстансом
  *
  * Если такое соединение уже есть, то возвращается ссылка на него. Удалять
  * такие соединения следует с помощью @a iproto_remote_stop_reconnect. Все
@@ -1320,6 +1320,6 @@ bool peer_addr_eq (const struct sockaddr_in* _addr, u8 _peer, enum PortType _pty
  * таких соединений не нужна логика диспетчеризации запросов и ответов,
  * реализованная в iproto_egress.
  */
-struct iproto_egress* remote_add_peer_primary (const struct sockaddr_in* _daddr);
+struct iproto_egress* peer_iproto_connect (const struct sockaddr_in* _daddr);
 
 #endif

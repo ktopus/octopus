@@ -97,12 +97,26 @@ struct netmsg_mark {
 	int offset;
 };
 
+/**
+ * @name Управление контекстом памяти для буферов вывода
+ */
+/** @{*/
 void netmsg_pool_ctx_init (struct netmsg_pool_ctx* _ctx, const char* _name, int _limit);
 void netmsg_pool_ctx_dealloc (struct netmsg_pool_ctx* _ctx);
 void netmsg_pool_ctx_gc (struct netmsg_pool_ctx* _ctx);
+/** @}*/
 
-void netmsg_head_init(struct netmsg_head *h, struct netmsg_pool_ctx *ctx);
-void netmsg_head_dealloc(struct netmsg_head *h);
+/**
+ * @brief Инициализация буфера с заданным контекстом памяти
+ *
+ * Если контекст не задан, то будет использован контекст по умолчанию.
+ */
+void netmsg_head_init (struct netmsg_head *h, struct netmsg_pool_ctx *_ctx);
+
+/**
+ * @brief Очистка буфера и освобождение памяти
+ */
+void netmsg_head_dealloc (struct netmsg_head* _h);
 
 /**
  * @brief Перенести весь контент из @a _src в @a _dst
@@ -173,16 +187,24 @@ void netmsg_verify_ownership(struct netmsg_head *h); /* debug method */
  * В отличии от fiber_writev, данная функция может вызываться в том числе
  * и из sched. Поэтому так же в отличии от fiber_writev данная функция не
  * использует ожидание готовности сокета, а просто возвращает какой-то
- * результат. Ожидание готовности сокета должен выполнять внешний код.
+ * результат. Ожидание готовности сокета должен выполнять вызывающий код.
  */
 ssize_t netmsg_writev (int _fd, struct netmsg_head* _head);
 
+/**
+ * @brief Перенести заданный буфер в заданный tbuf
+ *
+ * @a return указатель на начало области буфера @a _buf, занятой перенесёнными
+ *           данными
+ */
+void* netmsg_tobuf (struct tbuf* _buf, struct netmsg_head* _head);
+
 void netmsg_io_init (struct netmsg_io* _io, struct netmsg_pool_ctx* _ctx, int _fd);
 
-ssize_t netmsg_io_write_for_cb(ev_io *ev, int events);
-ssize_t netmsg_io_read_for_cb(ev_io *ev, int events);
-void netmsg_io_write_cb(ev_io *ev, int events);
-void netmsg_io_read_cb(ev_io *ev, int events);
+ssize_t netmsg_io_write_for_cb (ev_io* _ev, int _events);
+ssize_t netmsg_io_read_for_cb (ev_io* _ev, int _events);
+void netmsg_io_write_cb (ev_io* _ev, int _events);
+void netmsg_io_read_cb (ev_io* _ev, int _events);
 
 void netmsg_io_setfd(struct netmsg_io *io, int fd);
 

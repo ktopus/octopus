@@ -1,6 +1,7 @@
-local jit = require ('jit')
-local fiber_loop = require ('fiber_loop')
-local reload_files = {}
+local jit   = require ("jit")
+local fiber = require ("fiber")
+
+local reload_files   = {}
 local reload_modules = {}
 
 local function print_warn(name, msg)

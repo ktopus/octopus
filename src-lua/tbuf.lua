@@ -27,8 +27,12 @@ module (...)
 -- с данными выполняется через C-функции, поэтому проблем с пересечением
 -- имён полей и служебных слов языка LUA не возникает.
 --
+-- Разрешено обращение к полям tbuf.ptr и tbuf.free напрямую, но только
+-- для чтения. Модифицировать эти поля не разрешается.
+--
 ffi.cdef[[
 	struct palloc_pool;
+	struct netmsg_head;
 	struct tbuf
 	{
 		void* ptr;
@@ -40,18 +44,18 @@ ffi.cdef[[
 	long long strtoll (const char* b, char** e, int base);
 	unsigned long long strtoull (const char* b, char** e, int base);
 
-	void tbuf_roinit (struct tbuf* _b, void* _ptr, size_t _size);
-	void tbuf_rwinit (struct tbuf* _b);
-	void tbuf_destroy (struct tbuf* _b);
+	void luaO_tbuf_roinit (struct tbuf* _b, void* _ptr, size_t _size);
+	void luaO_tbuf_rwinit (struct tbuf* _b);
+	void luaO_tbuf_destroy (struct tbuf* _b);
 
-	void* tbuf_data_nl (struct tbuf* _b);
-	int tbuf_len_nl (struct tbuf* _b);
-	int tbuf_find (struct tbuf* _b, int _i, const void* _p, int _sz);
+	int luaO_tbuf_len (struct tbuf* _b);
+	int luaO_tbuf_find (struct tbuf* _b, int _i, const void* _p, int _sz);
 
 	int tbuf_enough (struct tbuf* _e, size_t _required);
 	void tbuf_willneed (struct tbuf* _b, size_t _required);
 
 	void* tbuf_append (struct tbuf* _b, const void* _data, size_t _len);
+	void* netmsg_tobuf (struct tbuf* _buf, struct netmsg_head* _head);
 
 	void write_u8  (struct tbuf* _b, u8  _v);
 	void write_u16 (struct tbuf* _b, u16 _v);
@@ -80,15 +84,15 @@ ffi.cdef[[
 	void read_must_have (struct tbuf* _b, i32 _n);
 	void read_must_end (struct tbuf* _b, const char* _e);
 
-	u8  read_u8_nl  (struct tbuf* _b);
-	u16 read_u16_nl (struct tbuf* _b);
-	u32 read_u32_nl (struct tbuf* _b);
-	u64 read_u64_nl (struct tbuf* _b);
+	u8  luaO_read_u8  (struct tbuf* _b);
+	u16 luaO_read_u16 (struct tbuf* _b);
+	u32 luaO_read_u32 (struct tbuf* _b);
+	u64 luaO_read_u64 (struct tbuf* _b);
 
-	i8  read_i8_nl  (struct tbuf* _b);
-	i16 read_i16_nl (struct tbuf* _b);
-	i32 read_i32_nl (struct tbuf* _b);
-	i64 read_i64_nl (struct tbuf* _b);
+	i8  luaO_read_i8  (struct tbuf* _b);
+	i16 luaO_read_i16 (struct tbuf* _b);
+	i32 luaO_read_i32 (struct tbuf* _b);
+	i64 luaO_read_i64 (struct tbuf* _b);
 
 	u8  read_field_u8  (struct tbuf* _b);
 	u16 read_field_u16 (struct tbuf* _b);
@@ -114,7 +118,7 @@ ffi.cdef[[
 -- Интерфейс развесистый и с дубликатами, но это нужно, чтобы сохранить
 -- совместимость с предыдущими реализациями.
 --
-local tbuf_op = {
+local luaO_tbuf_op = {
 	--
 	-- Инициализация буфера только для чтения данных
 	--
@@ -125,7 +129,7 @@ local tbuf_op = {
 	-- Данный метод может вызываться только для неинициализированных буферов или
 	-- для буферов, которые ранее были инициализированы только для чтения.
 	--
-	roinit = ffi.C.tbuf_roinit,
+	roinit = ffi.C.luaO_tbuf_roinit,
 
 	--
 	-- Инициализация буфера для чтения/записи данных
@@ -148,7 +152,7 @@ local tbuf_op = {
 	-- него вызывается reset и он перепривязывается к новому пулу памяти, а от
 	-- предыдущего отключается.
 	--
-	rwinit = ffi.C.tbuf_rwinit,
+	rwinit = ffi.C.luaO_tbuf_rwinit,
 
 	--
 	-- Явное разрушение буфера
@@ -158,22 +162,24 @@ local tbuf_op = {
 	-- перед завершением работы с ним. Это позволяет максимально быстро
 	-- освободить используемые им ресурсы.
 	--
-	destroy = ffi.C.tbuf_destroy,
+	destroy = ffi.C.luaO_tbuf_destroy,
 
 	--
 	-- Полная очистка буфера
 	--
-	reset = ffi.C.tbuf_rwinit,
-
+	-- reset отличается от destroy тем, что после него можно снова использовать
+	-- буфер. После destroy буфер необходимо сначала снова инициализировать, без
+	-- этого его использование невозможно
 	--
-	-- Указатель на актуальную область памяти в буфере
-	--
-	data = ffi.C.tbuf_data_nl,
+	reset = ffi.C.luaO_tbuf_rwinit,
 
 	--
 	-- Текущий размер актуальной области данных в буфере
 	--
-	len = ffi.C.tbuf_len_nl,
+	-- Функции data () нет, предлагается использовать прямое обращение к полю
+	-- буфера ptr. Это не намного, но все же ускоряет работу
+	--
+	len = ffi.C.luaO_tbuf_len,
 
 	--
 	-- Проверить возможность распределить в буфере заданный объём памяти
@@ -235,7 +241,7 @@ local tbuf_op = {
 	-- -1
 	--
 	-- ВНИМАНИЕ: в отличии от самого LUA позиция _i является 0-based (то есть
-	--           индексация позиции в буфере начинается с 0, а не с 1)
+	--           индексация позиций в буфере начинается с 0, а не с 1)
 	--
 	-- Возвращает позицию в буфере (0-based) следующую за найденной подстрокой
 	-- или -1, если подстрока не найдена
@@ -251,7 +257,7 @@ local tbuf_op = {
 			_i = 0
 		end
 
-		return ffi.C.tbuf_find (_self, _i, _s, #_s)
+		return ffi.C.luaO_tbuf_find (_self, _i, _s, #_s)
 	end,
 
 	--
@@ -329,6 +335,11 @@ local tbuf_op = {
 	-- Записать в буфер данные, заданные указателем и размером
 	--
 	raw = ffi.C.tbuf_append,
+
+	--
+	-- Перенести в буфер данные из сообщения
+	--
+	netmsg = ffi.C.netmsg_tobuf,
 
 	--
 	-- Записать в буфер число с кодированием его в BER-формате
@@ -426,42 +437,57 @@ local tbuf_op = {
 	--
 	-- Прочитать из буфера 8-битное целое без знака
 	--
-	read_u8 = ffi.C.read_u8_nl,
+	read_u8 = ffi.C.luaO_read_u8,
 
 	--
 	-- Прочитать из буфера 16-битное целое без знака
 	--
-	read_u16 = ffi.C.read_u16_nl,
+	read_u16 = ffi.C.luaO_read_u16,
 
 	--
 	-- Прочитать из буфера 32-битное целое без знака
 	--
-	read_u32 = ffi.C.read_u32_nl,
+	read_u32 = ffi.C.luaO_read_u32,
 
 	--
 	-- Прочитать из буфера 64-битное целое без знака
 	--
-	read_u64 = ffi.C.read_u64_nl,
+	read_u64 = ffi.C.luaO_read_u64,
 
 	--
 	-- Прочитать из буфера 8-битное целое со знаком
 	--
-	read_i8 = ffi.C.read_i8_nl,
+	read_i8 = ffi.C.luaO_read_i8,
 
 	--
 	-- Прочитать из буфера 16-битное целое со знаком
 	--
-	read_i16 = ffi.C.read_i16_nl,
+	read_i16 = ffi.C.luaO_read_i16,
 
 	--
 	-- Прочитать из буфера 32-битное целое со знаком
 	--
-	read_i32 = ffi.C.read_i32_nl,
+	read_i32 = ffi.C.luaO_read_i32,
 
 	--
 	-- Прочитать из буфера 64-битное целое со знаком
 	--
-	read_i64 = ffi.C.read_i64_nl,
+	read_i64 = ffi.C.luaO_read_i64,
+
+	--
+	-- Прочитать из буфера блок данных заданного размера
+	--
+	-- Используется память, которая была распределена в буфере, поэтому данные
+	-- необходимо использовать немедленно. Однако это очень эффективная функция,
+	-- поскольку она никакой дополнительной памяти не распределяет
+	--
+	read_raw = function (_self, _n)
+		if _n == nil then
+			_n = _self:len ()
+		end
+
+		return ffi.C.read_bytes (_self, _n)
+	end,
 
 	--
 	-- Прочитать из буфера блок данных заданного размера и вернуть как
@@ -478,6 +504,10 @@ local tbuf_op = {
 	--
 	-- Прочитать из буфера блок данных заданного размера и вернуть как
 	-- новый буфер для чтения
+	--
+	-- Используется память, которая была распределена в исходном буфере, поэтому
+	-- данные необходимо использовать немедленно. Однако это очень эффективная
+	-- функция, поскольку она никакой дополнительной памяти не распределяет
 	--
 	read_tbuf = function (_self, _n)
 		if _n == nil then
@@ -582,7 +612,7 @@ local tbuf_op = {
 	-- буфера
 	--
 	gets = function (_self)
-		return _self:data (), _self:len ()
+		return _self.ptr, _self:len ()
 	end,
 
 	--
@@ -600,40 +630,37 @@ local tbuf_op = {
 --
 -- Определяем тип для динамического буфера
 --
-local __tbuf_t = ffi.metatype (ffi.typeof ('struct tbuf'),
+local luaO_tbuf_t = ffi.metatype (ffi.typeof ('struct tbuf'),
 					{
-						__index = tbuf_op,
+						__index = luaO_tbuf_op,
 						__len = function (_self) return _self:len () end,
-						__gc = ffi.C.tbuf_destroy
+						__gc = ffi.C.luaO_tbuf_destroy
 					})
+
+--
+-- Проверка типа
+--
+function tbuf.is (_buf)
+	return ffi.istype (luaO_tbuf_t, _buf)
+end
 
 --
 -- Глобальная функция создания нового буфера
 --
-function rwnew ()
-	local b = __tbuf_t ()
+function tbuf.rwnew ()
+	local b = luaO_tbuf_t ()
 	b:rwinit ()
 	return b
 end
 
 --
--- ... в новом стиле
---
-tbuf.rwnew = rwnew
-
---
 -- Глобальная функция создания нового буфера
 --
-function ronew (_ptr, _size)
-	local b = __tbuf_t ()
+function tbuf.ronew (_ptr, _size)
+	local b = luaO_tbuf_t ()
 	b:roinit (_ptr, _size)
 	return b
 end
-
---
--- ... в новом стиле
---
-tbuf.ronew = ronew
 
 --
 -- Возвращаем функции модуля

@@ -40,8 +40,11 @@ endef
 	$(Q)$(LUAJIT_B)
 
 
+obj += src-lua/iproto_lua.o
+obj += src-lua/iproto.o
 obj += src-lua/octopus_lua.o
 obj += src-lua/fiber_lua.o
+obj += src-lua/fiber.o
 obj += src-lua/tbuf_lua.o
 obj += src-lua/tbuf.o
 obj += src-lua/socket_lua.o

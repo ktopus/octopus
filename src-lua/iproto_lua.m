@@ -1,0 +1,528 @@
+/**
+ * @file
+ * @brief Интеграция функций управления iproto-соединениями в LUA
+ * @author Sergey N. Yatskevich <syatskevich@mail.ru>
+ *
+ * @copyright Mail.RU
+ */
+#include <salloc.h>
+#include <say.h>
+#include <fiber.h>
+#include <log_io.h>
+#include <octopus.h>
+
+#include "iproto_lua.h"
+
+void
+luaO_iproto_egress_init (struct luaO_iproto_egress* _e)
+{
+	assert (_e);
+	assert (_e->peer == NULL);
+}
+
+const char*
+luaO_iproto_egress_peername (struct luaO_iproto_egress* _e)
+{
+	assert (_e);
+
+	return (_e->peer && (_e->peer->fd >= 0)) ? net_fd_name (_e->peer->fd) : "not connected";
+}
+
+void
+luaO_iproto_egress_connect (struct luaO_iproto_egress* _e, const char* _addr)
+{
+	assert (_e);
+
+	//
+	// Специальные имена для подключения к локальным сервисам обслуживания
+	// шардированных iproto-запросов через сетевую подсистему
+	//
+#if CFG_primary_addr
+	if (_addr && (strcasecmp (_addr, "__primary.local") == 0))
+		_addr = cfg.primary_addr;
+#if CFG_secondary_addr
+	else
+#endif
+#endif
+#if CFG_secondary_addr
+	if (_addr && (strcasecmp (_addr, "__secondary.local") == 0))
+		_addr = cfg.secondary_addr;
+#endif
+
+	//
+	// Проверяем валидность адреса
+	//
+	if (!_addr)
+		raise_fmt ("%s: invalid address", __func__);
+
+	//
+	// Преобразуем адрес из текстового вида во внутренний
+	//
+	struct sockaddr_in daddr;
+	if (atosaddr (_addr, (struct sockaddr*)&daddr) < 0)
+		raise_fmt ("%s: can't parse address %s", __func__, _addr);
+
+	//
+	// Закрываем предыдущее соединение
+	//
+	luaO_iproto_egress_close (_e);
+
+	//
+	// Собственно запускаем установку соединения
+	//
+	// Здесь может запускаться новая нить, но она не содержит LUA контекста
+	// и сразу же возвращает управление обратно. Уведомление ранее созданной
+	// нити о новых соединениях выполняется через асинхронную передачу
+	// сообщений. Поэтому здесь можно не мудрить с двуфазностью
+	//
+	_e->peer = peer_iproto_connect (&daddr);
+}
+
+/**
+ * @brief LUA iproto.egress.send вторая часть
+ */
+static int
+luaO_iproto_egress_send0 (lua_State* _L)
+{
+	assert (fiber != sched);
+	assert (_L);
+	assert (lua_gettop (_L) == 5);
+
+	//
+	// Параметры функции
+	//
+	const struct luaO_iproto_egress* e    = lua_topointer (_L, 1);
+	lua_Number                       msg  = lua_tonumber  (_L, 2);
+	lua_Number                       sid  = lua_tonumber  (_L, 3);
+	void*                            data = (void*)lua_topointer (_L, 4);
+	lua_Number                       size = lua_tonumber  (_L, 5);
+
+	//
+	// Отправляем сообщение с ожиданием ответа
+	//
+	struct iproto  head = {.msg_code = (u16)msg, .shard_id_full = (u16)sid, .data_len = 0};
+	struct iovec   body = {data, (size_t)size};
+	struct iproto* v    = iproto_sync_send (e->peer, &head, &body, 1);
+
+	//
+	// Замещаем результатом работы функции все параметры,
+	// которые были на стеке при вызове lua_yield
+	//
+	// Используем lightuserdata, поскольку LUA не должен управлять этой
+	// памятью
+	//
+	lua_settop (_L, 0);
+	lua_pushlightuserdata (_L, v);
+	return 1;
+}
+
+/**
+ * @brief LUA iproto.egress.send первая часть
+ */
+static int
+luaO_iproto_egress_send (lua_State* _L)
+{
+	assert (fiber != sched);
+	assert (_L);
+
+	//
+	// Проверяем контекст вызова
+	//
+	if (!luaO_checkctx (_L, "iproto.egress.send"))
+	{
+		lua_pushliteral (_L, "iproto.egress.send: can't run inside of transaction");
+		lua_error (_L);
+	}
+
+	//
+	// Первые два параметра обязательны
+	//
+	if (lua_gettop (_L) < 2)
+	{
+		lua_pushliteral (_L, "iproto.egress.send: expect at least egress pointer and message");
+		lua_error (_L);
+	}
+
+	//
+	// Третий параметр опционален
+	//
+	if ((lua_gettop (_L) < 3) || lua_isnil (_L, 3))
+	{
+		lua_pushnumber (_L, 0.0);
+		if (lua_gettop (_L) > 3)
+			lua_replace (_L, 3);
+	}
+
+	//
+	// Четвёртый параметр опционален, но может быть и nil
+	//
+	if (lua_gettop (_L) < 4)
+		lua_pushnil (_L);
+
+	//
+	// Пятый параметр опционален
+	//
+	if ((lua_gettop (_L) < 5) || lua_isnil (_L, 5))
+	{
+		lua_pushnumber (_L, 0.0);
+		if (lua_gettop (_L) > 5)
+			lua_replace (_L, 5);
+	}
+
+	//
+	// Если здесь количество агрументов не равно пяти, то это ошибка
+	//
+	if (lua_gettop (_L) != 5)
+	{
+		lua_pushliteral (_L, "iproto.egress.send: expect two or no more than five args");
+		lua_error (_L);
+	}
+
+	//
+	// Первым аргументом должен быть указатель
+	//
+	const struct luaO_iproto_egress* s = lua_topointer (_L, 1);
+	if (!s)
+	{
+		lua_pushliteral (_L, "iproto.egress.send: first arg must be a pointer");
+		lua_error (_L);
+	}
+
+	//
+	// Вторым аргументом должно быть число
+	//
+	if (!lua_isnumber (_L, 2))
+	{
+		lua_pushliteral (_L, "iproto.egress.send: second arg must be a number");
+		lua_error (_L);
+	}
+
+	//
+	// Третьим аргументом должно быть число
+	//
+	if (!lua_isnumber (_L, 3))
+	{
+		lua_pushliteral (_L, "iproto.egress.send: third arg must be a number");
+		lua_error (_L);
+	}
+
+	//
+	// Четвёртым аргументом должен быть указатель на область памяти
+ 	//
+	if (!lua_topointer (_L, 4))
+	{
+		lua_pushliteral (_L, "iproto.egress.send: four arg must be a pointer");
+		lua_error (_L);
+	}
+
+	//
+	// Пятым аргументом должно быть число
+	//
+	if (!lua_isnumber (_L, 5))
+	{
+		lua_pushliteral (_L, "iproto.egress.send: five arg must be a number");
+		lua_error (_L);
+	}
+
+	//
+	// Проверяем валидность соединения
+	//
+	if (!s->peer)
+	{
+		lua_pushliteral (_L, "iproto.egress.send: connection is invalid");
+		lua_error (_L);
+	}
+
+	//
+	// Передаём управление второй части функции
+	//
+	fiber->Lyield = luaO_iproto_egress_send0;
+	return lua_yield (_L, lua_gettop (_L));
+}
+
+void
+luaO_iproto_egress_close (struct luaO_iproto_egress* _e)
+{
+	assert (_e);
+
+	if (_e->peer)
+		iproto_remote_stop_reconnect (_e->peer);
+	_e->peer = NULL;
+}
+
+/**
+ * @brief slab-кэш для распределения mbox'ов
+ */
+static struct slab_cache g_luaO_iproto_mbox_cache;
+
+//
+// Отладка многопоточной работы с боксом сообщений
+//
+#define MBOX_POOL_CHECK 1
+#define MBOX_POOL_CHECK_INFO 0
+#if MBOX_POOL_CHECK
+#define luaO_checkpool(_mbox)                                                                      \
+	{                                                                                              \
+		const struct luaO_iproto_mbox* _0_mbox = (_mbox);                                          \
+		if (_0_mbox->mbox->pool != fiber->pool)                                                    \
+			panic ("%s: mbox %p, mbox->mbox %p, mbox->mbox->pool %p, fiber %p, fiber->pool %p",    \
+				   __func__, _0_mbox, _0_mbox->mbox, _0_mbox->mbox->pool, fiber, fiber->pool);     \
+		else if (MBOX_POOL_CHECK_INFO)                                                             \
+			say_info ("%s: mbox %p, mbox->mbox %p, mbox->mbox->pool %p, fiber %p, fiber->pool %p", \
+					  __func__, _0_mbox, _0_mbox->mbox, _0_mbox->mbox->pool, fiber, fiber->pool);  \
+	}
+#else
+#define luaO_checkpool(_mbox) ((void)0)
+#endif
+
+void
+luaO_iproto_mbox_init (struct luaO_iproto_mbox* _mbox)
+{
+	assert (_mbox);
+	assert (!_mbox->mbox);
+
+	_mbox->mbox = slab_cache_alloc (&g_luaO_iproto_mbox_cache);
+	iproto_mbox_init (_mbox->mbox, fiber->pool);
+	luaO_checkpool (_mbox);
+}
+
+int
+luaO_iproto_mbox_send (struct luaO_iproto_mbox* _mbox, struct luaO_iproto_egress* _e, u16 _msg, u16 _sid, void* _data, int _len)
+{
+	assert (_mbox && _mbox->mbox && _mbox->mbox->pool);
+	assert (_e);
+	luaO_checkpool (_mbox);
+
+	struct iproto msg = {.msg_code = _msg, .shard_id_full = _sid, .data_len = 0};
+	struct iovec data = {_data, _len};
+
+	return iproto_mbox_send (_mbox->mbox, _e->peer, &msg, &data, 1);
+}
+
+/**
+ * @brief LUA iproto_mbox.wait вторая часть
+ */
+static int
+luaO_iproto_mbox_wait0 (lua_State* _L)
+{
+	assert (fiber != sched);
+	assert (_L);
+	assert (lua_gettop (_L) == 3);
+
+	//
+	// Параметры функции
+	//
+	const struct luaO_iproto_mbox* b = lua_topointer (_L, 1);
+	lua_Number                     c = lua_tonumber  (_L, 2);
+	lua_Number                     t = lua_tonumber  (_L, 3);
+
+	//
+	// Ждём прихода сообщений
+	//
+	int r;
+	if (!mbox_timedwait (b->mbox, c, t))
+		r = fiber_is_cancelled (fiber) ? -2/*нить прервана*/ : -1/*таймаут*/;
+	else
+		r = mbox_count (b->mbox);
+
+	//
+	// Замещаем результатом работы функции все параметры,
+	// которые были на стеке при вызове lua_yield
+	//
+	lua_settop (_L, 0);
+	lua_pushnumber (_L, r);
+	return 1;
+}
+
+/**
+ * @brief LUA iproto_mbox.wait первая часть
+ */
+static int
+luaO_iproto_mbox_wait (lua_State* _L)
+{
+	assert (fiber != sched);
+	assert (_L);
+
+	//
+	// Проверяем контекст вызова
+	//
+	if (!luaO_checkctx (_L, "iproto_mbox.wait"))
+	{
+		lua_pushliteral (_L, "iproto_mbox.wait: can't run inside of transaction");
+		lua_error (_L);
+	}
+
+	//
+	// Первый параметр обязателей
+	//
+	if (lua_gettop (_L) < 1)
+	{
+		lua_pushliteral (_L, "iproto_mbox.wait: expect at least pointer");
+		lua_error (_L);
+	}
+
+	//
+	// Первым аргументом должен быть указатель на дескриптор бокса
+	//
+	const struct luaO_iproto_mbox* b = lua_topointer (_L, 1);
+	if (!b)
+	{
+		lua_pushliteral (_L, "iproto_mbox.wait: first arg must be a pointer");
+		lua_error (_L);
+	}
+
+	luaO_checkpool (b);
+
+	//
+	// Второй параметр опционален
+	//
+	if ((lua_gettop (_L) < 2) || lua_isnil (_L, 2))
+	{
+		lua_pushnumber (_L, b->mbox->sent);
+		if (lua_gettop (_L) > 2)
+			lua_replace (_L, 2);
+	}
+
+	//
+	// Третий параметр опционален
+	//
+	if ((lua_gettop (_L) < 3) || lua_isnil (_L, 3))
+	{
+		lua_pushnumber (_L, 0.0);
+		if (lua_gettop (_L) > 3)
+			lua_replace (_L, 3);
+	}
+
+	//
+	// Если здесь количество агрументов не равно трём, то это ошибка
+	//
+	if (lua_gettop (_L) != 3)
+	{
+		lua_pushliteral (_L, "iproto_mbox.wait: expect one or no more than three args");
+		lua_error (_L);
+	}
+
+	//
+	// Проверяем и корректируем значение счётчика ожидаемых сообщений
+	//
+	lua_Number count = lua_tonumber (_L, 2);
+	if ((count <= 0) || (b->mbox->sent < count))
+		count = b->mbox->sent;
+
+	//
+	// Если в итоге ожидаемое количество сообщений 0, то возвращаем его
+	// как результат, ждать нечего
+	//
+	if (count == 0)
+	{
+		lua_pushnumber (_L, count);
+		return 1;
+	}
+
+	//
+	// Если счётчик поменялся относительно заданного значения, то меняем
+	// соответствующий параметр на стеке
+	//
+	if (count != lua_tonumber (_L, 2))
+	{
+		lua_pushnumber (_L, count);
+		lua_replace (_L, 2);
+	}
+
+	//
+	// Передаём управление второй части функции
+	//
+	fiber->Lyield = luaO_iproto_mbox_wait0;
+	return lua_yield (_L, lua_gettop (_L));
+}
+
+int
+luaO_iproto_mbox_sent (struct luaO_iproto_mbox* _mbox)
+{
+	assert (_mbox && _mbox->mbox && _mbox->mbox->pool);
+	luaO_checkpool (_mbox);
+
+	return _mbox->mbox->sent;
+}
+
+int
+luaO_iproto_mbox_count (struct luaO_iproto_mbox* _mbox)
+{
+	assert (_mbox && _mbox->mbox && _mbox->mbox->pool);
+	luaO_checkpool (_mbox);
+
+	return mbox_count (_mbox->mbox);
+}
+
+struct iproto*
+luaO_iproto_mbox_get (struct luaO_iproto_mbox* _mbox)
+{
+	assert (_mbox && _mbox->mbox && _mbox->mbox->pool);
+	assert (_mbox->mbox->pool == fiber->pool);
+	luaO_checkpool (_mbox);
+
+	return iproto_mbox_get (_mbox->mbox);
+}
+
+struct iproto*
+luaO_iproto_mbox_peek (struct luaO_iproto_mbox* _mbox)
+{
+	assert (_mbox && _mbox->mbox && _mbox->mbox->pool);
+	assert (_mbox->mbox->pool == fiber->pool);
+	luaO_checkpool (_mbox);
+
+	return iproto_mbox_peek (_mbox->mbox);
+}
+
+void
+luaO_iproto_mbox_reset (struct luaO_iproto_mbox* _mbox)
+{
+	assert (_mbox && _mbox->mbox && _mbox->mbox->pool);
+	assert (_mbox->mbox->pool == fiber->pool);
+	luaO_checkpool (_mbox);
+
+	iproto_mbox_release (_mbox->mbox);
+}
+
+void
+luaO_iproto_mbox_release (struct luaO_iproto_mbox* _mbox)
+{
+	assert (_mbox && _mbox->mbox && _mbox->mbox->pool);
+
+	//
+	// Данная функция может вызываться из сборщика мусора, который
+	// может быть запущен другой нитью, поэтому отличие пула бокса
+	// от пула нити не проверяем. Внутри iproto_mbox_release есть
+	// другие проверки, которые обеспечивают достаточную защиту от
+	// попыток удаление mbox, на котором выполняется ожидание
+	//
+
+	iproto_mbox_release (_mbox->mbox);
+	slab_cache_free (&g_luaO_iproto_mbox_cache, _mbox->mbox);
+	_mbox->mbox = NULL;
+}
+
+int
+luaO_iproto_openlib (lua_State* _L)
+{
+	//
+	// Регистрируем аллокатор для боксов
+	//
+	slab_cache_init (&g_luaO_iproto_mbox_cache, sizeof (struct iproto_mbox), SLAB_GROW, "luaO_iproto_mbox_cache");
+
+	//
+	// Функции LUA-модуля iproto.lib
+	//
+	static const struct luaL_Reg lib [] =
+		{
+			{"egress_send", luaO_iproto_egress_send},
+			{"mbox_wait"  , luaO_iproto_mbox_wait  },
+			{NULL, NULL}
+		};
+
+	luaL_register (_L, "iproto.lib", lib);
+	lua_pop (_L, 1);
+	return 0;
+}
+
+register_source ()

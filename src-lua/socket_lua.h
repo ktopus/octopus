@@ -8,11 +8,22 @@
 #ifndef __SOCKET_LUA_H
 #define __SOCKET_LUA_H
 
-#include <third_party/luajit/src/lua.h>
-#include <third_party/luajit/src/lualib.h>
-#include <third_party/luajit/src/lauxlib.h>
-
 #include <tbuf.h>
+#include <fiber.h>
+#include <net_io.h>
+
+/**
+ * @brief Сокет
+ */
+struct luaO_socket
+{
+	int fd;
+};
+
+/**
+ * @brief Инициализация сокета
+ */
+void luaO_socket_init (struct luaO_socket* _s);
 
 /**
  * @brief Читабельное описание клиента
@@ -20,27 +31,86 @@
  * @return указатель на внутренний буфер, поэтому результат должен быть
  *         использован немедленно.
  */
-const char* socket_peername (int _fd);
+const char* luaO_socket_peername (struct luaO_socket* _s);
 
 /**
- * @brief Обёртка для fiber_recv, доступная через LUA-ffi
+ * @brief Связать файловый дескриптор с сокетом
+ */
+void luaO_socket_assignf (struct luaO_socket* _s, int _fd);
+
+/**
+ * @brief Отсоединить дескриптор от сокета
+ */
+int luaO_socket_detach (struct luaO_socket* _s);
+
+/**
+ * @brief Чтение данных из сокета в буфер
  *
- * Дополнительно к fiber_recv выполняется проверка вызова в рамках транзакции
- * по аналогии с методами LUA-модуля fiber.
+ * Буфер должен иметь свободную память. Данная функция не передаёт управление
+ * другим нитям, поэтому вызывается через ffi API.
  */
-ssize_t socket_recv (int _fd, struct tbuf* _rbuf, double _timeout);
+ssize_t luaO_socket_read (struct luaO_socket* _s, struct tbuf* _buf);
 
 /**
- * @brief Обёртка для fiber_write, доступная через LUA-ffi
+ * @brief Закрыть сокет
+ */
+void luaO_socket_close (struct luaO_socket* _s);
+
+/**
+ * @brief Список сокетов для отслеживания событий
  *
- * Дополнительно к fiber_write выполняется проверка вызова в рамках транзакции
- * по аналогии с методами LUA-модуля fiber.
+ * Внимание: предполагается, что количество параллельных соединений относительно
+ * невелико (не более пары десятков), поэтому они организованы в обычный список
+ * и выполняется линейный поиск при проверках.
+ *
+ * Список сокетов можно использовать из любой нити, так как никакой привязки
+ * к контексту нити у него нет.
  */
-ssize_t socket_write (int _fd, const void *_buf, size_t _size, double _timeout);
+struct luaO_sbox
+{
+	TAILQ_HEAD(luaO_sbox_tailq, luaO_sbox_entry) list;
+
+	Fiber* fb;
+};
 
 /**
- * @brief Регистрация функций библиотеки socket.lib
+ * @brief Инициализация списка сокетов
  */
-int socket_lua_openlib (lua_State* _L);
+void luaO_sbox_init (struct luaO_sbox* _sb);
+
+/**
+ * @brief Добавить сокет в список для реакции на заданные события
+ */
+void luaO_sbox_add (struct luaO_sbox* _sb, int _fd, int _events);
+
+/**
+ * @brief Удалить сокет из списка
+ */
+void luaO_sbox_rm (struct luaO_sbox* _sb, int _fd);
+
+/**
+ * @brief Запустить прослушивание событий на сокетах из списка
+ */
+void luaO_sbox_restart (struct luaO_sbox* _sb);
+
+/**
+ * @brief Остановить прослушивание событий на сокетах из списка
+ */
+void luaO_sbox_stop (struct luaO_sbox* _sb);
+
+/**
+ * @brief Число сокетов в списке
+ */
+int luaO_sbox_count (struct luaO_sbox* _sb);
+
+/**
+ * @brief Очистить список сокетов
+ */
+void luaO_sbox_reset (struct luaO_sbox* _sb);
+
+/**
+ * @brief Инициализация функций библиотеки socket
+ */
+int luaO_socket_openlib (lua_State* _L);
 
 #endif /* __SOCKET_LUA_H */
