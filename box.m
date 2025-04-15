@@ -1860,9 +1860,15 @@ box_init_finalize (struct iproto_service* _primary, struct iproto_service* _seco
 
 #if CFG_lua_path
 	//
-	// Инициализация подсистемы запуска Lua-скриптов
+	// Догружаем в LUA дополнительные скрипты для работы модуля
+	// Box (вкомпилированные в octopus)
 	//
-	luaT_openbox (root_L);
+	luaT_box_openlib (luaO_getL ());
+
+	//
+	// Загружаем дополнительный LUA-скрипт src-lua/box_init.lua, если он
+	// есть
+	//
 	luaO_require_or_panic ("box_init", false, NULL);
 #endif
 

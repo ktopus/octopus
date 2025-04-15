@@ -19,14 +19,13 @@
 #include <stdbool.h>
 #include <errno.h>
 
-#include <third_party/luajit/src/lj_obj.h> /* for LJ_TCDATA */
-
-#import <src-lua/octopus_lua.h>
 #import <mod/box/op.h>
 #import <mod/box/box.h>
 #import <mod/box/src-lua/moonbox.h>
 
 #import <log_io_recovery.h>
+
+#include <third_party/luajit/src/lj_obj.h> /* for LJ_TCDATA */
 
 const int object_space_max_idx = MAX_IDX;
 
@@ -152,7 +151,7 @@ box_small_tuple_palloc_clone (struct tnt_object* _obj)
  * @brief Разместить копию объекта на стеке LUA
  */
 static int
-push_obj (struct lua_State* _L, struct tnt_object* _obj)
+push_obj (lua_State* _L, struct tnt_object* _obj)
 {
 	if (_obj)
 	{
@@ -181,11 +180,91 @@ push_obj (struct lua_State* _L, struct tnt_object* _obj)
  * @brief Извлечь из стека LUA указатель на данные и их размер
  */
 static inline const char*
-luaT_checkdata (struct lua_State* _L, int _idx, size_t* _len)
+luaT_checkdata (lua_State* _L, int _idx, size_t* _len)
 {
 	char* const* p = lua_topointer (_L, _idx);
 	*_len = luaL_checkinteger (_L, _idx + 1);
 	return *p;
+}
+
+/**
+ * @brief LUA box._submit вторая часть
+ */
+static int
+luaT_box_submit0 (lua_State* _L)
+{
+	assert (_L);
+	assert (_L != luaO_getrootL ());
+	assert (fiber != sched);
+
+	//
+	// Транзакция для подтверждения
+	//
+	struct box_txn* txn = (void*)lua_topointer (_L, 1);
+
+	//
+	// Подтверждение транзакции
+	//
+	int r = box_submit (txn);
+
+	//
+	// Замещаем результатом работы функции все параметры,
+	// которые были на стеке при вызове lua_yield
+	//
+	lua_settop (_L, 0);
+	lua_pushinteger (_L, r);
+	return lua_gettop (_L);
+}
+
+/**
+ * @brief LUA box._submit первая часть
+ */
+static int
+luaT_box_submit (lua_State* _L)
+{
+	assert (fiber != sched);
+	assert (_L);
+
+	//
+	// Данная функция не может быть вызвана из корневого LUA-контекста
+	//
+	if (_L == luaO_getrootL ())
+	{
+		lua_pushfstring (_L, "box._submit can't be called from root LUA");
+		lua_error (_L);
+	}
+
+	//
+	// Функция вызывается с одним параметром
+	//
+	if (lua_gettop (_L) != 1)
+	{
+		lua_pushliteral (_L, "box._submit expect only one arg");
+		lua_error (_L);
+	}
+
+	//
+	// Должен быть передан указатель на транзакцию и он должен совпадать
+	// с текущей активной транзакцией нити
+	//
+	const struct box_txn* txn = lua_topointer (_L, 1);
+	if (!fiber->txn)
+	{
+		lua_pushstring (_L, "box._submit has no associated TXN");
+		lua_error (_L);
+	}
+	if (fiber->txn != txn)
+	{
+		lua_pushfstring (_L, "box._submit: associated TXN (%p) mismatch with given TXN (%p)",
+							fiber->txn, txn);
+		lua_error (_L);
+	}
+
+	//
+	// Передаём управление второй части функции
+	//
+	fiber->Lyield = luaT_box_submit0;
+	return lua_yield (_L, lua_gettop (_L));
 }
 
 /**
@@ -200,7 +279,7 @@ luaT_checkdata (struct lua_State* _L, int _idx, size_t* _len)
  * и fiber.sleep (см. octopus_lua.m).
  */
 static int
-luaT_box_dispatch (struct lua_State* _L)
+luaT_box_dispatch (lua_State* _L)
 {
 	//
 	// Модификации доступны только в рамках транзакции
@@ -255,16 +334,20 @@ luaT_box_dispatch (struct lua_State* _L)
 }
 
 void
-luaT_openbox (struct lua_State* _L)
+luaT_box_openlib (lua_State* _L)
 {
 	//
 	// Функция для выполнения модификации данных в рамках текущей транзакции
 	//
-	static const struct luaL_Reg boxlib [] =
+	static const struct luaL_Reg lib [] =
 		{
+			{"_submit"  , luaT_box_submit  },
 			{"_dispatch", luaT_box_dispatch},
 			{NULL, NULL}
 		};
+
+	luaL_register (_L, "box.lib", lib);
+	lua_pop (_L, 1);
 
 	lua_getglobal (_L, "package");
 	lua_getfield (_L, -1, "path");
@@ -273,26 +356,21 @@ luaT_openbox (struct lua_State* _L)
 	lua_setfield (_L, -2, "path");
 	lua_pop (_L, 1);
 
-	luaL_findtable (_L, LUA_GLOBALSINDEX, "box", 0);
-	luaL_register (_L, NULL, boxlib);
-	lua_pop (_L, 1);
-
 	luaO_pushtraceback (_L);
 	lua_getglobal (_L, "require");
 	lua_pushliteral (_L, "box_prelude");
 	if (lua_pcall (_L, 1, 0, -3) != 0)
-		panic ("moonbox: %s", lua_tostring(_L, -1));
+		panic ("%s: %s", __func__, lua_tostring(_L, -1));
 	lua_pop (_L, 1);
 }
 
 /**
- * @brief Восстановление стека виртуальной LUA-машины, связанной с данной
- *        нитью, в заданное значение
+ * @brief Восстановление стека виртуальной LUA-машины в заданное значение
  */
 static void
 restore_top (int* _top)
 {
-	lua_settop (fiber->L, *_top);
+	lua_settop (luaO_getL (), *_top);
 }
 
 /**
@@ -398,9 +476,11 @@ box_dispatch_lua (struct netmsg_head* _wbuf, struct iproto* _req)
 		//
 		{
 			//
-			// Виртуальная машина lua, связанная с данной нитью
+			// Текущий контекст запуска LUA-функции (это всегда корневой
+			// контекст, так как обработчики запросов не связаны с
+			// LUA-потоками)
 			//
-			lua_State* L = fiber->L;
+			lua_State* L = luaO_getL ();
 
 			//
 			// Запоминаем текущее положение стека виртуальной lua-машины

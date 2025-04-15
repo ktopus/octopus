@@ -15,6 +15,8 @@ local index = require('index')
 local fiber = require("fiber")
 local os = require('os')
 local netmsg_ptr = require("net").netmsg_ptr
+local blib = require ("box.lib")
+
 local object, varint32, tuple_packer = object, varint32, tuple_packer
 local safeptr, assertarg = safeptr, assertarg
 local lselect = select
@@ -35,7 +37,7 @@ end
 -- ссылку на ранее зарегистрированный блок с заданным именем и дубликаты
 -- появляться не будут
 --
-require('stat')
+local stat = require('stat')
 local box_stat = stat.new('lua.box')
 
 --
@@ -105,7 +107,6 @@ bool   box_is_primary (struct Box *box);
 int    shard_box_next_primary_n (int n);
 
 struct box_txn* box_txn_alloc (int _sid, const char* _name, bool _rlock);
-int    box_submit (struct box_txn* _txn);
 void   box_commit (struct box_txn* _txn);
 void   box_rollback (struct box_txn* _txn);
 
@@ -114,10 +115,11 @@ struct tnt_object* box_tuple_visible (struct tnt_object* _obj);
 ]]
 
 --
--- Функция _dispatch определена и подключена к LUA в moonbox.m
+-- Функция _dispatch определена и подключена к LUA в moonbox.m и загружается
+-- в модуле box.lib
 --
 local function dispatch(op, body, len)
-	return object(_dispatch(op, body, len))
+	return object(blib._dispatch(op, body, len))
 end
 
 local maxidx = tonumber(ffi.C.object_space_max_idx)
@@ -185,7 +187,7 @@ for _, v in pairs{'add', 'replace', 'delete', 'update'} do
         return dispatch(pack(1 --[[ flags = BOX_RETURN_TUPLE ]], object_space.n, ...))
     end
     object_space_mt.__index[v .. '_noret'] = function (object_space, ...)
-        _dispatch(pack(0, object_space.n, ...))
+        blib._dispatch(pack(0, object_space.n, ...))
     end
 end
 object_space_mt.__index.add     =     object_space_mt.__index.add_ret
@@ -266,7 +268,7 @@ for _, v in pairs{'add', 'replace', 'delete', 'update'} do
         return dispatch(pack(1, n, ...))
     end
     ushard_mt.__index[v..'_noret'] = function (shard, n, ...)
-        _dispatch(pack(0, n, ...))
+        blib._dispatch(pack(0, n, ...))
     end
 end
 
@@ -318,6 +320,9 @@ end
 -- Для простого примера использования данной функции, см.
 -- example_proc.m:drop_first_tuple
 --
+-- Функция _submit определена и подключена к LUA в moonbox.m и загружается
+-- в модуле box.lib
+--
 function with_named_txn (_sid, _name, _cb, ...)
 	--
 	-- Открываем транзакцию с блокировкой шарда (при завершении транзакции шард
@@ -343,7 +348,7 @@ function with_named_txn (_sid, _name, _cb, ...)
 	-- разблокирован
 	--
 	if ok then
-		if ffi.C.box_submit (txn) < 0 then
+		if blib._submit (txn) < 0 then
 			ffi.C.box_rollback (txn)
 			return false, "can't submit trasaction '" .. _name .. "'"
 		else
@@ -457,8 +462,8 @@ function wrap_old (_proc)
 end
 
 --
--- Локальный массив 32-х битных целых без знака для преобразования любого числа
--- в 32-х битное целое без знака
+-- Локальный массив 32-х битных целых без знака для преобразования любого
+-- числа в 32-х битное целое без знака
 --
 local u32buf = ffi.new ('uint32_t[1]')
 

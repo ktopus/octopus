@@ -1,10 +1,9 @@
-require("fiber")
-require("box")
-local index = require("index")
-local ffi = require("ffi")
-local bit = require("bit")
-local net = require("net")
-local require = require
+local fiber = require ("fiber")
+local box   = require ("box")
+local index = require ("index")
+local ffi   = require ("ffi")
+local bit   = require ("bit")
+local net   = require ("net")
 
 local assert, pcall, error, print, ipairs, pairs, type = assert, pcall, error, print, ipairs, pairs, type
 local string, tonumber, tostring, table, box, fiber = string, tonumber, tostring, table, box, fiber

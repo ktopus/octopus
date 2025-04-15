@@ -9,14 +9,15 @@
 #ifndef __MOONBOX_H
 #define __MOONBOX_H
 
-struct lua_State;
+#include <src-lua/octopus_lua.h>
+
 struct box_txn;
 struct tbuf;
 
 /**
  * @brief Доинициализация виртуальной LUA-машины для работы в рамках модуля Box
  */
-void luaT_openbox (struct lua_State* _L);
+void luaT_box_openlib (lua_State* _L);
 
 /**
  * @brief Функция запуска LUA-скрипта из iproto-запроса
