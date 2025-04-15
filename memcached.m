@@ -2835,7 +2835,8 @@ memcached_store_remote (u16 _sid, u16 _ocount, struct MC_Object* _nos[], u8 _res
  *        шарда
  *
  * Данная функция не должна вызываться из обработчиков @a iproto, так как она
- * самостоятельно блокирует/разблокирует локальный шард.
+ * самостоятельно блокирует/разблокирует локальный шард (если лидером шарда
+ * является данный инстанс).
  *
  * @param[out] _results u8[_count](0 - объект не сохранён, 1 - добавлен, 2 - заменён).
  */
@@ -5184,18 +5185,39 @@ memcached_handler (va_list _ap)
 			}
 
 			//
-			// Если есть что отправлять клиенту
+			// Пока есть что отправлять клиенту
 			//
-			if (wbuf.bytes > 0)
+			while (wbuf.bytes > 0)
 			{
+				//
+				// Текущий размер данных для отправки
+				//
 				size_t bytes = wbuf.bytes;
-				memcached_statsAddWritten (config, bytes);
-				if (netmsg_writev (fd, &wbuf) != bytes)
+
+				//
+				// Ждём готовности сокета для отправки данных
+				//
+				if (fiber_io_ready (fd, EV_WRITE, cfg.memcached_client_timeout) <= 0)
 				{
-					say_warn ("%s, can't send all data to client, closing connection",
+					say_warn ("%s, can't send data to client or timeout, closing connection",
 							  __func__);
 					break;
 				}
+
+				//
+				// Отправляем данные клиенту (сколько получится)
+				//
+				if (netmsg_writev (fd, &wbuf) <= 0)
+				{
+					say_warn ("%s, can't send data to client, closing connection",
+							  __func__);
+					break;
+				}
+
+				//
+				// Регистрируем отправленные данные
+				//
+				memcached_statsAddWritten (config, bytes - wbuf.bytes);
 			}
 
 			//
