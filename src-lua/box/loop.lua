@@ -6,6 +6,7 @@ local say_error = say_error
 local say_warn  = say_warn
 local print     = print
 local ev_now    = os.ev_now
+local tonumber  = tonumber
 local tostring  = tostring
 local pairs, ipairs, type = pairs, ipairs, type
 
@@ -64,7 +65,13 @@ local function loop (state, conf)
 	-- Максимальное время между итерациями. Устанавливаем в 0.05 секунды
 	-- при тестировании или в 1 секунду при нормальной работе
 	--
-	local end_sleep = conf.end_sleep or 1.0
+	local end_sleep = tonumber (conf.end_sleep) or 1.0
+	if end_sleep < 0.001 then
+		end_sleep = 0.001
+	end
+	if end_sleep > 60 then
+		end_sleep = 60
+	end
 
 	--
 	-- Первый шард для обхода
