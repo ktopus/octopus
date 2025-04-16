@@ -99,33 +99,32 @@ luaO_getL ()
 bool
 luaO_checkctx (lua_State* _L, const char* _fname)
 {
-	assert (fiber != sched);
-
 	//
 	// Если данный участок LUA-скрипта в данной нити выполняется в рамках
 	// транзакции, то передавать управление другим нитям нельзя!!!
 	//
-	if (cfg.lua_yield_control && fiber->txn)
+	if (fiber->txn)
 	{
-		if (cfg.lua_yield_exception)
-		{
-			lua_pushfstring (_L, "%s can't yield control to other fibers inside transation", _fname);
-			lua_error (_L);
-		}
-		else
-		{
-			say_warn ("%s are called inside transaction, it may be ignored", _fname);
-			return false;
-		}
+		lua_pushfstring (_L, "%s: can't yield control to other fibers inside transation", _fname);
+		lua_error (_L);
 	}
 
 	//
-	// Никогда нельзя передавать управление из функций, вызываемых в корневой
-	// LUA-машине
+	// Никогда нельзя передавать управление из функций, вызываемых в
+	// корневой LUA-машине
 	//
 	if (_L == luaO_getrootL ())
 	{
-		lua_pushfstring (_L, "%s can't be called from root LUA", _fname);
+		lua_pushfstring (_L, "%s: can't be called from root LUA", _fname);
+		lua_error (_L);
+	}
+
+	//
+	// Никогда нельзя передавать управление из основной нити процесса
+	//
+	if (fiber == sched)
+	{
+		lua_pushfstring (_L, "%s: can't be called from sched fiber", _fname);
 		lua_error (_L);
 	}
 

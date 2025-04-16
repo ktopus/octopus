@@ -94,14 +94,14 @@ luaO_iproto_egress_send0 (lua_State* _L)
 	const struct luaO_iproto_egress* e    = lua_topointer (_L, 1);
 	lua_Number                       msg  = lua_tonumber  (_L, 2);
 	lua_Number                       sid  = lua_tonumber  (_L, 3);
-	void*                            data = (void*)lua_topointer (_L, 4);
+	void* const*                     data = lua_topointer (_L, 4);
 	lua_Number                       size = lua_tonumber  (_L, 5);
 
 	//
 	// Отправляем сообщение с ожиданием ответа
 	//
 	struct iproto  head = {.msg_code = (u16)msg, .shard_id_full = (u16)sid, .data_len = 0};
-	struct iovec   body = {data, (size_t)size};
+	struct iovec   body = {*data, (size_t)size};
 	struct iproto* v    = iproto_sync_send (e->peer, &head, &body, 1);
 
 	//
@@ -128,9 +128,9 @@ luaO_iproto_egress_send (lua_State* _L)
 	//
 	// Проверяем контекст вызова
 	//
-	if (!luaO_checkctx (_L, "iproto.egress.send"))
+	if (!luaO_checkctx (_L, "egress.send"))
 	{
-		lua_pushliteral (_L, "iproto.egress.send: can't run inside of transaction");
+		lua_pushliteral (_L, "egress.send: can't run inside of transaction");
 		lua_error (_L);
 	}
 
@@ -139,7 +139,7 @@ luaO_iproto_egress_send (lua_State* _L)
 	//
 	if (lua_gettop (_L) < 2)
 	{
-		lua_pushliteral (_L, "iproto.egress.send: expect at least egress pointer and message");
+		lua_pushliteral (_L, "egress.send: expect at least egress pointer and message");
 		lua_error (_L);
 	}
 
@@ -174,7 +174,7 @@ luaO_iproto_egress_send (lua_State* _L)
 	//
 	if (lua_gettop (_L) != 5)
 	{
-		lua_pushliteral (_L, "iproto.egress.send: expect two or no more than five args");
+		lua_pushliteral (_L, "egress.send: expect two or no more than five args");
 		lua_error (_L);
 	}
 
@@ -184,7 +184,7 @@ luaO_iproto_egress_send (lua_State* _L)
 	const struct luaO_iproto_egress* s = lua_topointer (_L, 1);
 	if (!s)
 	{
-		lua_pushliteral (_L, "iproto.egress.send: first arg must be a pointer");
+		lua_pushliteral (_L, "egress.send: first arg must be a pointer");
 		lua_error (_L);
 	}
 
@@ -193,7 +193,7 @@ luaO_iproto_egress_send (lua_State* _L)
 	//
 	if (!lua_isnumber (_L, 2))
 	{
-		lua_pushliteral (_L, "iproto.egress.send: second arg must be a number");
+		lua_pushliteral (_L, "egress.send: second arg must be a number");
 		lua_error (_L);
 	}
 
@@ -202,16 +202,17 @@ luaO_iproto_egress_send (lua_State* _L)
 	//
 	if (!lua_isnumber (_L, 3))
 	{
-		lua_pushliteral (_L, "iproto.egress.send: third arg must be a number");
+		lua_pushliteral (_L, "egress.send: third arg must be a number");
 		lua_error (_L);
 	}
 
 	//
 	// Четвёртым аргументом должен быть указатель на область памяти
  	//
-	if (!lua_topointer (_L, 4))
+	void* const* data = lua_topointer (_L, 4);
+	if (!data || !*data)
 	{
-		lua_pushliteral (_L, "iproto.egress.send: four arg must be a pointer");
+		lua_pushliteral (_L, "egress.send: four arg must be a pointer");
 		lua_error (_L);
 	}
 
@@ -220,7 +221,7 @@ luaO_iproto_egress_send (lua_State* _L)
 	//
 	if (!lua_isnumber (_L, 5))
 	{
-		lua_pushliteral (_L, "iproto.egress.send: five arg must be a number");
+		lua_pushliteral (_L, "egress.send: five arg must be a number");
 		lua_error (_L);
 	}
 
@@ -229,7 +230,7 @@ luaO_iproto_egress_send (lua_State* _L)
 	//
 	if (!s->peer)
 	{
-		lua_pushliteral (_L, "iproto.egress.send: connection is invalid");
+		lua_pushliteral (_L, "egress.send: connection is invalid");
 		lua_error (_L);
 	}
 
@@ -346,9 +347,9 @@ luaO_iproto_mbox_wait (lua_State* _L)
 	//
 	// Проверяем контекст вызова
 	//
-	if (!luaO_checkctx (_L, "iproto_mbox.wait"))
+	if (!luaO_checkctx (_L, "mbox.wait"))
 	{
-		lua_pushliteral (_L, "iproto_mbox.wait: can't run inside of transaction");
+		lua_pushliteral (_L, "mbox.wait: can't run inside of transaction");
 		lua_error (_L);
 	}
 
@@ -357,7 +358,7 @@ luaO_iproto_mbox_wait (lua_State* _L)
 	//
 	if (lua_gettop (_L) < 1)
 	{
-		lua_pushliteral (_L, "iproto_mbox.wait: expect at least pointer");
+		lua_pushliteral (_L, "mbox.wait: expect at least pointer");
 		lua_error (_L);
 	}
 
@@ -367,7 +368,7 @@ luaO_iproto_mbox_wait (lua_State* _L)
 	const struct luaO_iproto_mbox* b = lua_topointer (_L, 1);
 	if (!b)
 	{
-		lua_pushliteral (_L, "iproto_mbox.wait: first arg must be a pointer");
+		lua_pushliteral (_L, "mbox.wait: first arg must be a pointer");
 		lua_error (_L);
 	}
 
@@ -398,7 +399,7 @@ luaO_iproto_mbox_wait (lua_State* _L)
 	//
 	if (lua_gettop (_L) != 3)
 	{
-		lua_pushliteral (_L, "iproto_mbox.wait: expect one or no more than three args");
+		lua_pushliteral (_L, "mbox.wait: expect one or no more than three args");
 		lua_error (_L);
 	}
 

@@ -19,7 +19,10 @@ static void
 luaO_fiber_stack (lua_State* _L)
 {
 	for (int i = lua_gettop (_L); i > 0; --i)
-		say_error ("\t%s", lua_tostring (_L, i));
+	{
+		const char* s = lua_tostring (_L, i);
+		say_error ("\t%s", s ?: "value can't be converted into string representation");
+	}
 }
 
 /**
@@ -473,7 +476,11 @@ luaO_fiber_is_cancelled (u32 _fid)
 {
 	Fiber* f = fiber_byid (_fid);
 
-	return f && !fiber_is_zombie (f) ? fiber_is_cancelled (f) : 1;
+	if (!f)
+		return -1;
+	if (fiber_is_zombie (f))
+		return 1;
+	return (int)fiber_is_cancelled (f);
 }
 
 void

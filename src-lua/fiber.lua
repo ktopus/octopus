@@ -6,6 +6,7 @@
 -- Подключаем дополнительные модули
 --
 local ffi  = require ("ffi")
+local os   = require ("os")
 local fbr  = require ("fiber.lib")
 local stat = require ("stat")
 
@@ -21,6 +22,7 @@ local unpack        = unpack
 local traceback     = debug.traceback
 local cut_traceback = cut_traceback
 local say_error     = say_error
+local print         = print
 
 --
 -- Определяем модуль в новом и старом стиле
@@ -119,7 +121,7 @@ fiber.cancel = fbr.cancel
 --
 -- Проверить установку флага прерывания для заданной нити
 --
--- Возвращает 0 если флаг не установлен, 1, если установлен или -1, если
+-- Возвращает 0 если нить работает, 1 если остановлена или -1, если
 -- нить с заданным id не существует
 --
 fiber.is_cancelled = ffi.C.luaO_fiber_is_cancelled
@@ -143,7 +145,7 @@ fiber.gc = ffi.C.fiber_gc
 --
 setmetatable (fiber, {
 	__index = function (_module, _key)
-		if _key == 'current' then
+		if _key == 'fid' then
 			return _module.current ()
 		elseif _key == 'switch_cnt' then
 			return _module.switch_cnt ()
@@ -284,7 +286,7 @@ local function loop_sleep (_self, _sleep, _while)
 		-- Цикл можно принудительно снять с ожидания либо с помощью
 		-- fiber.wake (..., nil) либо с помощью fiber.cancel
 		--
-		if (fiber.sleep (1) < 0) and fiber.is_cancelled (fiber.current ()) then
+		if (fiber.sleep (1) < 0) and (fiber.is_cancelled (fiber.current ()) == 0) then
 			return
 		end
 
@@ -348,7 +350,7 @@ local function loop_run (_self)
 	--
 	-- Пока цикл не остановлен
 	--
-	while _self.running and not fiber.is_cancelled (_self.fiber_id) do
+	while _self.running and (fiber.is_cancelled (_self.fiber_id) == 0) do
 		--
 		-- Если цикл приостановлен
 		--

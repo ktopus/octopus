@@ -80,9 +80,10 @@ ffi.cdef [[
 ]]
 
 --
--- Определяем тип буфера для проверки на assert
+-- Определяем типы буфера для проверки на assert и преобразований типов
 --
-local netmsg_head_t = ffi.typeof ("struct netmsg_head")
+local netmsg_t     = ffi.typeof ("struct netmsg_head")
+local netmsg_ptr_t = ffi.typeof ("struct netmsg_head*")
 
 --
 -- Методы управления сокетом
@@ -193,9 +194,7 @@ local luaO_socket_op = {
 	-- или прерывание нити
 	--
 	-- Здесь ничего проверять не нужно, так как в качестве буфера передаётся
-	-- нетипизированный указатель на данные, которые меняться не должны и
-	-- здесь использование в реализации lua_topointer полностью соответствует
-	-- смыслу
+	-- нетипизированный указатель на данные
 	--
 	write = slb.socket_write,
 
@@ -207,7 +206,17 @@ local luaO_socket_op = {
 	-- или прерывание нити
 	--
 	writev = function (_self, _buf, _timeout)
-		assert (ffi.istype (netmsg_head_t, _buf))
+		--
+		-- Здесь даст true как переменная типа netmsg_head, так и переменная
+		-- типа netmsg_head*. Однако socket_writev требует в качестве параметра
+		-- именно переменную типа netmsg_head*. Поэтому переменную netmsg_head
+		-- явно преобразуем в переменную netmsg_head*. Такой финт нужен, чтобы
+		-- пользователь мог передавать сюда переменные обоих типов
+		--
+		assert (ffi.istype (netmsg_t, _buf))
+		if not ffi.istype (netmsg_ptr_t, _buf) then
+			_buf = netmsg_ptr_t (_buf)
+		end
 
 		return slb.socket_writev (_self, _buf, _timeout)
 	end,

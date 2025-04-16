@@ -532,7 +532,7 @@ luaO_socket_write0 (lua_State* _L)
 	// Параметры функции
 	//
 	const struct luaO_socket* s = lua_topointer (_L, 1);
-	const void*               b = lua_topointer (_L, 2);
+	const void* const*        b = lua_topointer (_L, 2);
 	lua_Number                z = lua_tonumber  (_L, 3);
 	lua_Number                t = lua_tonumber  (_L, 4);
 
@@ -609,9 +609,12 @@ luaO_socket_write (lua_State* _L)
 
 	//
 	// Вторым аргументом должен быть указатель на область памяти
+	//
+	// Учитываем при этом, что это указатель не на саму область памяти, а
+	// указатель на переменную, где хранится область памяти
  	//
-	const void* b = lua_topointer (_L, 2);
-	if (!b)
+	const void* const* b = lua_topointer (_L, 2);
+	if (!b || !*b)
 	{
 		lua_pushliteral (_L, "socket.write: second arg must be a pointer");
 		lua_error (_L);
@@ -664,14 +667,14 @@ luaO_socket_writev0 (lua_State* _L)
 	//
 	// Параметры функции
 	//
-	const struct luaO_socket* s = lua_topointer (_L, 1);
-	struct netmsg_head*       w = (void*)lua_topointer (_L, 2);
-	lua_Number                t = lua_tonumber  (_L, 3);
+	const struct luaO_socket*  s = lua_topointer (_L, 1);
+	struct netmsg_head* const* w = lua_topointer (_L, 2);
+	lua_Number                 t = lua_tonumber  (_L, 3);
 
 	//
 	// Общее количество данных для отправки
 	//
-	size_t bytes = w->bytes;
+	size_t bytes = (*w)->bytes;
 
 	//
 	// Время, до которого данные должны быть отправлены
@@ -681,7 +684,7 @@ luaO_socket_writev0 (lua_State* _L)
 	//
 	// Пока есть что отправлять клиенту
 	//
-	while (w->bytes > 0)
+	while ((*w)->bytes > 0)
 	{
 		//
 		// Вычисляем оставшееся время для отправки данных. Если времени не
@@ -722,7 +725,7 @@ luaO_socket_writev0 (lua_State* _L)
 		//
 		// Отправляем оставшиеся данные из буфера
 		//
-		r = netmsg_writev (s->fd, w);
+		r = netmsg_writev (s->fd, (*w));
 		if (r <= 0)
 		{
 			//
@@ -807,9 +810,12 @@ luaO_socket_writev (lua_State* _L)
 
 	//
 	// Вторым аргументом должен быть указатель на буфер
+	//
+	// Ожидаем что в параметре будет именно указатель на буфер, то есть lua_topointer
+	// вернёт указатель на переменную, которая указывает на указатель на буфер
  	//
-	const struct netmsg_head* w = lua_topointer (_L, 2);
-	if (!w)
+	struct netmsg_head* const* w = lua_topointer (_L, 2);
+	if (!w || !*w)
 	{
 		lua_pushliteral (_L, "socket.writev: second arg must be a pointer to netmsg");
 		lua_error (_L);
@@ -838,7 +844,7 @@ luaO_socket_writev (lua_State* _L)
 	// вернуть 0, так как этот код зарезервирован для прерывания записи
 	// по таймауту
 	//
-	if (w->bytes == 0)
+	if ((*w)->bytes == 0)
 	{
 		lua_pushliteral (_L, "socket.writev: nothing to write");
 		lua_error (_L);

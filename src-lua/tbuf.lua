@@ -620,7 +620,7 @@ local luaO_tbuf_op = {
 	-- буфера
 	--
 	pack = function (_self)
-		local len = ffi.C.tbuf_len_nl (_self)
+		local len = ffi.C.luaO_tbuf_len (_self)
 		local ptr = ffi.C.read_bytes (_self, len);
 
 		return ptr, len
@@ -638,10 +638,17 @@ local luaO_tbuf_t = ffi.metatype (ffi.typeof ('struct tbuf'),
 					})
 
 --
+-- Указатель на динамический буфер
+--
+local luaO_tbuf_ptr_t = ffi.typeof ("struct tbuf*")
+
+--
 -- Проверка типа
 --
+-- Здесь жёстко проверяем, что это именно сам буфер, а не указатель на него
+--
 function tbuf.is (_buf)
-	return ffi.istype (luaO_tbuf_t, _buf)
+	return ffi.istype (luaO_tbuf_t, _buf) and not ffi.istype (luaO_tbuf_ptr_t, _buf)
 end
 
 --
