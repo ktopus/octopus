@@ -53,8 +53,8 @@ ffi.cdef [[
 -- функцию
 --
 function fiber.try (_callback, ...)
-	local success, result = xpcall (_callback, traceback, ...)
-	if not success then
+	local ok, result = xpcall (_callback, traceback, ...)
+	if not ok then
 		say_error (result)
 	end
 end

@@ -46,6 +46,7 @@
 #include <log_io_recovery.h>
 
 #include <octopus.h>
+#include <src-lua/octopus_lua.h>
 
 /**
  * @brief Подсказка по командам
@@ -131,67 +132,90 @@ fail (struct tbuf* _out, const struct tbuf* _err)
 }
 
 #if CFG_lua_path
-static lua_State *
-luaT_make_repl_env(int fd)
+static const char*
+tbuf_reader (lua_State* _L _unused_, void* _data, size_t* _size)
 {
-	lua_State *L = lua_newthread(fiber->L);
-	lua_getglobal(L, "make_repl_env");
-	lua_pushinteger(L, fd);
-	lua_call(L, 1, 0);
-	return L;
+	struct tbuf* code = _data;
+	*_size = tbuf_len (code);
+
+	return read_bytes (code, *size);
 }
 
-static const char *
-tbuf_reader(lua_State *L __attribute__((unused)), void *data, size_t *size)
-{
-	struct tbuf *code = data;
-	*size = tbuf_len(code);
-	return read_bytes(code, tbuf_len(code));
-}
-
+/**
+ * @brief Запустить заданный LUA код
+ */
 static void
-exec_lua(const char *str, size_t len, struct tbuf *out)
+exec_lua (const char* _code, size_t _len, struct tbuf* _out)
 {
-	lua_State* L = fiber->L;
-	if (!cfg.admin_exec_lua) {
-		tbuf_printf(out, "error: command is disabled" CRLF);
+	if (!cfg.admin_exec_lua)
+	{
+		tbuf_printf (_out, "error: command is disabled" CRLF);
 		return;
 	}
 
-	struct tbuf *code = tbuf_alloc(fiber->pool);
-	if (*str == '=' || *str == '!') {
-		if (*str == '=')
-			tbuf_append_lit(code, "print(");
+	//
+	// Поскольку данная нить не имеет ассоциированного LUA контекста, то
+	// вернётся корневой. Это гарантирует, что переключений нитей во время
+	// выполнения LUA кода не будет
+	//
+	lua_State* L = luaO_getL ();
+	//
+	// Исходное состояние стека
+	//
+	int top = lua_gettop (L);
+
+	//
+	// Обёртка кода в дополнительные фунции
+	//
+	struct tbuf code = TBUF (NULL, 0, fiber->pool);
+	if ((*_code == '=') || (*_code == '!'))
+	{
+		if ((*_code == '='))
+			tbuf_append_lit (&code, "print(");
 		else
-			tbuf_append_lit(code, "ddump(");
-		tbuf_append(code, str + 1, len - 1);
-		tbuf_append_lit(code, ")");
-	} else {
-		tbuf_append(code, str, len);
+			tbuf_append_lit (&code, "ddump(");
+		tbuf_append (&code, _code + 1, _len - 1);
+		tbuf_append_lit (&code, ")");
+	}
+	else
+	{
+		tbuf_append (&code, _code, _len);
 	}
 
-	int r = lua_load(L, tbuf_reader, code, "network_input");
-	if (r != 0) {
+	//
+	// Компилируем LUA код
+	//
+	int r = lua_load (L, tbuf_reader, &code, "network_input");
+	if (r != 0)
+	{
 		if (r == LUA_ERRSYNTAX)
-			tbuf_printf(out, "error: syntax, %s" CRLF, lua_tostring(L, -1));
+			tbuf_printf (_out, "error: syntax, %s" CRLF, lua_tostring(L, -1));
 		if (r == LUA_ERRMEM)
-			tbuf_printf(out, "error: memory, %s" CRLF, lua_tostring(L, -1));
+			tbuf_printf (_out, "error: memory, %s" CRLF, lua_tostring(L, -1));
+		lua_settop (L, top);
 		return;
 	}
 
-	if (lua_pcall(L, 0, 1, 0) != 0) {
-		tbuf_printf(out, "error: pcall: %s" CRLF, lua_tostring(L, -1));
+	//
+	// Выполняем LUA код
+	//
+	if (lua_pcall (L, 0, 1, 0) != 0)
+	{
+		tbuf_printf (_out, "error: pcall: %s" CRLF, lua_tostring(L, -1));
+		lua_settop (L, top);
 		return;
 	}
 
-	str = lua_tolstring(L, -1, &len);
-	tbuf_append(out, str, len);
-	if (len)
-		tbuf_append(out, CRLF, 2);
-	lua_pop(L, 1);
+	//
+	// Пишем результат в буфер
+	//
+	_code = lua_tolstring (L, -1, &_len);
+	tbuf_append (_out, _code, _len);
+	if (_len)
+		tbuf_append (_out, CRLF, 2);
+	lua_settop (L, top);
 }
 #endif
-
 
 static void
 log_level(struct tbuf *out, const char *strstart, const char *strend, int diff)
@@ -339,9 +363,6 @@ admin_dispatch (int _fd, struct tbuf* _rbuf)
 			fiber_write (_fd, out.ptr, tbuf_len (&out), 0.0);
 			tbuf_reset (&out);
 
-			lua_State* oldL = fiber->L;
-			fiber->L = luaT_make_repl_env (_fd);
-
 			while ((pe = rbuf_getline (_fd, _rbuf)) != NULL)
 			{
 				*pe++ = 0;
@@ -360,9 +381,6 @@ admin_dispatch (int _fd, struct tbuf* _rbuf)
 				fiber_write (_fd, "> ", 2, 0.0);
 				tbuf_reset (&out);
 			}
-
-			fiber->L = oldL;
-			lua_pop (fiber->L, 1);
 			if (pe == NULL)
 				return 0;
 			p = pe - 1;

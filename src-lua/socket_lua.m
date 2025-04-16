@@ -526,21 +526,20 @@ luaO_socket_write0 (lua_State* _L)
 {
 	assert (fiber != sched);
 	assert (_L);
-	assert (lua_gettop (_L) == 4);
+	assert (lua_gettop (_L) == 3);
 
 	//
 	// Параметры функции
 	//
 	const struct luaO_socket* s = lua_topointer (_L, 1);
-	const void* const*        b = lua_topointer (_L, 2);
-	lua_Number                z = lua_tonumber  (_L, 3);
+	const struct tbuf*        b = lua_topointer (_L, 2);
 	lua_Number                t = lua_tonumber  (_L, 4);
 
 	//
-	// Читаем данные. В этой точке управление может быть передано
-	// другим нитям
+	// Пишем данные в заданный сокет. В этой точке может быть передано
+	// управление другим нитям
 	//
-	ssize_t r = fiber_write (s->fd, b, (size_t)z, t);
+	ssize_t r = fiber_write (s->fd, b->ptr, tbuf_len (b), t);
 
 	//
 	// Замещаем результатом работы функции все параметры,
@@ -570,30 +569,30 @@ luaO_socket_write (lua_State* _L)
 	}
 
 	//
-	// Первые три параметра обязательны
+	// Первые два параметра обязательны
 	//
-	if (lua_gettop (_L) < 4)
+	if (lua_gettop (_L) < 3)
 	{
-		lua_pushliteral (_L, "socket.write: expect at least socket struct, pointer and buffer size");
+		lua_pushliteral (_L, "socket.write: expect at least socket and buffer");
 		lua_error (_L);
 	}
 
 	//
-	// Четвёртый параметр опционален, если его нет или он nil, то помещаем
+	// Третий параметр опционален, если его нет или он nil, то помещаем
 	// на стек 0
 	//
-	if (lua_isnoneornil (_L, 4))
+	if (lua_isnoneornil (_L, 3))
 	{
 		lua_settop (_L, 3);
 		lua_pushnumber (_L, 0.0);
 	}
 
 	//
-	// Если здесь количество агрументов не равно четырём, то это ошибка
+	// Если здесь количество агрументов не равно трём, то это ошибка
 	//
-	if (lua_gettop (_L) != 4)
+	if (lua_gettop (_L) != 3)
 	{
-		lua_pushliteral (_L, "socket.write: expect three or four args");
+		lua_pushliteral (_L, "socket.write: expect two or three args");
 		lua_error (_L);
 	}
 
@@ -608,15 +607,12 @@ luaO_socket_write (lua_State* _L)
 	}
 
 	//
-	// Вторым аргументом должен быть указатель на область памяти
+	// Вторым аргументом должен быть указатель на буфер
 	//
-	// Учитываем при этом, что это указатель не на саму область памяти, а
-	// указатель на переменную, где хранится область памяти
- 	//
-	const void* const* b = lua_topointer (_L, 2);
-	if (!b || !*b)
+	const struct tbuf* b = lua_topointer (_L, 2);
+	if (!b)
 	{
-		lua_pushliteral (_L, "socket.write: second arg must be a pointer");
+		lua_pushliteral (_L, "socket.write: second arg must be a pointer to buffer");
 		lua_error (_L);
 	}
 
@@ -630,20 +626,20 @@ luaO_socket_write (lua_State* _L)
 	}
 
 	//
-	// Четвёртым аргументом должно быть число
-	//
-	if (!lua_isnumber (_L, 4))
-	{
-		lua_pushliteral (_L, "socket.write: fourth arg must be a number");
-		lua_error (_L);
-	}
-
-	//
 	// Проверяем валидность сокета
 	//
 	if (s->fd < 0)
 	{
 		lua_pushliteral (_L, "socket.write: socket is invalid");
+		lua_error (_L);
+	}
+
+	//
+	// Проверяем, что есть что выводить
+	//
+	if (tbuf_len (b) == 0)
+	{
+		lua_pushliteral (_L, "socket.write: nothing to write");
 		lua_error (_L);
 	}
 
