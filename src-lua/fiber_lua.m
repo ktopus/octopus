@@ -170,9 +170,10 @@ luaO_fiber_thread (va_list _ap)
 	//
 	// При ошибках выводим стек
 	//
-	if (status != 0)
+	if (status != LUA_OK)
 	{
-		say_error ("%s: stack of done LUA thread %s:", __func__, lua_thread_name);
+		say_error ("%s: (%i) stack of done LUA thread %s:", __func__, status,
+				   lua_thread_name);
 		luaO_fiber_stack (fiber->L);
 	}
 

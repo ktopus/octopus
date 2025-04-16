@@ -15,6 +15,7 @@
 #include <limits.h>
 #include <unistd.h>
 #include <linux/falloc.h>
+#include <limits.h>
 
 #include <third_party/crc32.h>
 

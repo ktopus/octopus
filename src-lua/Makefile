@@ -68,7 +68,10 @@ obj += src-lua/jit/v.o
 obj += src-lua/jit/dump.o
 obj += src-lua/jit/bc.o
 obj += src-lua/jit/vmdef.o
-#obj += src-lua/jit/p.o Для luajit v2.1 раскомментировать
+#
+# Для luajit v2.1 следующую строку раскомментировать, для 2.0 -- закомментировать
+#
+obj += src-lua/jit/p.o
 obj += src-lua/jit/dis_x86.o
 obj += src-lua/jit/dis_x64.o
 

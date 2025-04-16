@@ -46,6 +46,7 @@
 
 #include <third_party/gopt/gopt.h>
 
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
