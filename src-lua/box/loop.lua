@@ -1,11 +1,14 @@
-local box = require 'box'
-local fiber = require 'fiber'
-local assert = assert
+local fiber = require ('fiber')
+local box   = require ('box')
+
+local assert    = assert
 local say_error = say_error
-local say_warn = say_warn
+local say_warn  = say_warn
+local print     = print
+local ev_now    = os.ev_now
+local tostring  = tostring
 local pairs, ipairs, type = pairs, ipairs, type
-local ev_now = os.ev_now
-local tostring = tostring
+
 local loops_stat = stat.new('loops')
 
 --
@@ -56,17 +59,17 @@ end
 -- Функция выполнения одной итерации по списку шардов с учетом состояния
 -- и времени между итерациями по каждому шарду
 --
-local function loop(state, conf)
+local function loop (state, conf)
 	--
 	-- Максимальное время между итерациями. Устанавливаем в 0.05 секунды
 	-- при тестировании или в 1 секунду при нормальной работе
 	--
-	local end_sleep = _M.testing and 0.05 or 1.0
+	local end_sleep = conf.end_sleep or 1.0
 
 	--
 	-- Первый шард для обхода
 	--
-	local ushardn = next_primary_ushardn(-1, conf)
+	local ushardn = next_primary_ushardn (-1, conf)
 	--
 	-- Если такого шарда нет, то завершаем итерацию с возвратом пустого
 	-- состояния и максимального времени между итерациями
@@ -243,8 +246,8 @@ local function loop(state, conf)
 	return state, ((min_sleep_till <= (now + 0.001)) and 0.001 or (min_sleep_till - now))
 end
 
-function start(conf)
-	assert(type(conf.name) == "string")
+function start (conf)
+	assert (type (conf.name) == "string")
 
 	--
 	-- Преобразуем конфигурацию из удобной для задания пользователем
@@ -281,5 +284,5 @@ function start(conf)
 	--
 	-- Запускаем цикл итерирования по шардам
 	--
-	fiber.loop(newconf.name, loop, newconf)
+	fiber.loop (newconf.name, loop, newconf)
 end

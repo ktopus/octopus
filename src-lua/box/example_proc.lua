@@ -1,9 +1,10 @@
-local fiber = require ("fiber")
-local box   = require ("box")
-local index = require ("index")
-local ffi   = require ("ffi")
-local bit   = require ("bit")
-local net   = require ("net")
+local fiber  = require ("fiber")
+local box    = require ("box")
+local index  = require ("index")
+local ffi    = require ("ffi")
+local bit    = require ("bit")
+local net    = require ("net")
+local expire = require ("box.expire")
 
 local assert, pcall, error, print, ipairs, pairs, type = assert, pcall, error, print, ipairs, pairs, type
 local string, tonumber, tostring, table, box, fiber = string, tonumber, tostring, table, box, fiber
@@ -534,7 +535,8 @@ end)
 --
 -- Вообще говоря запустить итератор вне транзакции довольно сложно, так как
 -- это требует специальных усилий, чтобы добраться до шарда, но при желании
--- всё же можно
+-- всё же можно. Но такое поведение не тестируем, так как это ну очень уж
+-- большая экзотика
 --
 user_proc.iterator3 = box.wrap(function (ushard)
 	local os = ushard:object_space(0)
@@ -721,17 +723,15 @@ user_proc.position = box.wrap(function(ushard, ind, i)
 end)
 
 user_proc.start_expire = box.wrap(function(ushard, n, ind)
-	local loop = require 'box.loop'
-	local expire = require 'box.expire'
-	loop.testing = true
-	ind = tonumber(ind) or 0
-	expire.start{
-		space = tonumber(n),
-		filter = function(tuple)
-			return tuple:strfield(1) > '0'
-		end,
-		index = ind,
+	ind = tonumber (ind) or 0
+	expire.start {
+		end_sleep  = 0.05,
+		space      = tonumber (n),
+		index      = ind,
 		batch_size = 4,
+		filter     = function (_t)
+			return _t:strfield (1) ~= '0'
+		end,
 	}
 
 	return 0, {}

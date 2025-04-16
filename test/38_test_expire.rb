@@ -84,7 +84,7 @@ Env.env_eval do
 			# Для остальных таблиц - по индексу из массива (0 или 1)
 			#
 			else
-				lua "user_proc.start_expire", o.to_s, (['', '0', '1'][o])
+				lua "user_proc.start_expire", o.to_s, (['-', '0', '1'][o])
 			end
 		end
 
@@ -92,7 +92,7 @@ Env.env_eval do
 		# Ждём, пока функции удаления записей полностью отработают на всех
 		# таблицах
 		#
-		sleep 0.5
+		sleep 1
 
 		#
 		# Для каждой таблицы

@@ -15,7 +15,7 @@ local index = require('index')
 local fiber = require("fiber")
 local os = require('os')
 local netmsg_ptr = require("net").netmsg_ptr
-local blib = require ("box.lib")
+local blb = require ("box.lib")
 
 local object, varint32, tuple_packer = object, varint32, tuple_packer
 local safeptr, assertarg = safeptr, assertarg
@@ -88,30 +88,34 @@ end
 user_proc = {}
 
 ffi.cdef[[
-struct object_space {
-	int n;
-	int cardinality;
-	int statbase;
-	size_t obj_bytes;
-	size_t slab_bytes;
-	const struct BasicIndex *index[10];
-};
-struct Box;
-struct Box* shard_box ();
-int    box_shard_id (struct Box* _box);
-int    shard_box_id ();
-int    box_opstate ();
-int    box_version ();
-struct object_space* object_space_l (struct Box* _box, int n);
-bool   box_is_primary (struct Box *box);
-int    shard_box_next_primary_n (int n);
+	struct object_space {
+		int n;
+		int cardinality;
+		int statbase;
+		size_t obj_bytes;
+		size_t slab_bytes;
+		const struct BasicIndex *index[10];
+	};
 
-struct box_txn* box_txn_alloc (int _sid, const char* _name, bool _rlock);
-void   box_commit (struct box_txn* _txn);
-void   box_rollback (struct box_txn* _txn);
+	struct Box;
+	struct box_txn;
+	struct tnt_object;
 
-extern const int object_space_max_idx;
-struct tnt_object* box_tuple_visible (struct tnt_object* _obj);
+	struct Box* shard_box ();
+	int    box_shard_id (struct Box* _box);
+	int    shard_box_id ();
+	int    box_opstate ();
+	int    box_version ();
+	struct object_space* object_space_l (struct Box* _box, int n);
+	bool   box_is_primary (struct Box *box);
+	int    shard_box_next_primary_n (int n);
+
+	struct box_txn* box_txn_alloc (int _sid, const char* _name, bool _rlock);
+	void   box_commit (struct box_txn* _txn);
+	void   box_rollback (struct box_txn* _txn);
+
+	extern const int object_space_max_idx;
+	struct tnt_object* box_tuple_visible (struct tnt_object* _obj);
 ]]
 
 --
@@ -119,7 +123,7 @@ struct tnt_object* box_tuple_visible (struct tnt_object* _obj);
 -- в модуле box.lib
 --
 local function dispatch(op, body, len)
-	return object(blib._dispatch(op, body, len))
+	return object(blb._dispatch(op, body, len))
 end
 
 local maxidx = tonumber(ffi.C.object_space_max_idx)
@@ -187,7 +191,7 @@ for _, v in pairs{'add', 'replace', 'delete', 'update'} do
         return dispatch(pack(1 --[[ flags = BOX_RETURN_TUPLE ]], object_space.n, ...))
     end
     object_space_mt.__index[v .. '_noret'] = function (object_space, ...)
-        blib._dispatch(pack(0, object_space.n, ...))
+        blb._dispatch(pack(0, object_space.n, ...))
     end
 end
 object_space_mt.__index.add     =     object_space_mt.__index.add_ret
@@ -268,7 +272,7 @@ for _, v in pairs{'add', 'replace', 'delete', 'update'} do
         return dispatch(pack(1, n, ...))
     end
     ushard_mt.__index[v..'_noret'] = function (shard, n, ...)
-        blib._dispatch(pack(0, n, ...))
+        blb._dispatch(pack(0, n, ...))
     end
 end
 
@@ -348,7 +352,7 @@ function with_named_txn (_sid, _name, _cb, ...)
 	-- разблокирован
 	--
 	if ok then
-		if blib._submit (txn) < 0 then
+		if blb._submit (txn) < 0 then
 			ffi.C.box_rollback (txn)
 			return false, "can't submit trasaction '" .. _name .. "'"
 		else

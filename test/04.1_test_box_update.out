@@ -47,11 +47,11 @@
 # continue wlog_run
 #
 join to threads started
-[["\x01\x00\x00\x00", "foobar"], ["\x03\x00\x00\x00", "baz"]]
+1
 
 2
 
-1
+[["\x01\x00\x00\x00", "foobar"], ["\x03\x00\x00\x00", "baz"]]
 
 join to threads done
 # c1.select(1)

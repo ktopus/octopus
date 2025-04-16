@@ -200,12 +200,12 @@ luaT_box_submit0 (lua_State* _L)
 	//
 	// Транзакция для подтверждения
 	//
-	struct box_txn* txn = (void*)lua_topointer (_L, 1);
+	struct box_txn* const* txn = lua_topointer (_L, 1);
 
 	//
 	// Подтверждение транзакции
 	//
-	int r = box_submit (txn);
+	int r = box_submit (*txn);
 
 	//
 	// Замещаем результатом работы функции все параметры,
@@ -222,7 +222,6 @@ luaT_box_submit0 (lua_State* _L)
 static int
 luaT_box_submit (lua_State* _L)
 {
-	assert (fiber != sched);
 	assert (_L);
 
 	//
@@ -230,7 +229,26 @@ luaT_box_submit (lua_State* _L)
 	//
 	if (_L == luaO_getrootL ())
 	{
-		lua_pushfstring (_L, "box._submit can't be called from root LUA");
+		lua_pushfstring (_L, "box._submit: can't be called from root LUA");
+		lua_error (_L);
+	}
+
+	//
+	// Данная функция не может быть вызвана из нити основного процесса
+	//
+	if (fiber == sched)
+	{
+		lua_pushfstring (_L, "box._submit: can't be called sched fiber");
+		lua_error (_L);
+	}
+
+	//
+	// Данная функция может быть вызвана только для нити с ассоциированной
+	// транзакцией
+	//
+	if (!fiber->txn)
+	{
+		lua_pushstring (_L, "box._submit: fiber has no associated TXN");
 		lua_error (_L);
 	}
 
@@ -239,7 +257,7 @@ luaT_box_submit (lua_State* _L)
 	//
 	if (lua_gettop (_L) != 1)
 	{
-		lua_pushliteral (_L, "box._submit expect only one arg");
+		lua_pushliteral (_L, "box._submit: expect only one arg");
 		lua_error (_L);
 	}
 
@@ -247,16 +265,26 @@ luaT_box_submit (lua_State* _L)
 	// Должен быть передан указатель на транзакцию и он должен совпадать
 	// с текущей активной транзакцией нити
 	//
-	const struct box_txn* txn = lua_topointer (_L, 1);
-	if (!fiber->txn)
+	// Учитываем то, что в самой переменной, указатель на которую мы здесь
+	// получаем хранится не указатель на транзакцию, а указатель на то место,
+	// где хранится указатель на транзакцию
+	//
+	struct box_txn* const* txn = lua_topointer (_L, 1);
+	if (!txn || !*txn)
 	{
-		lua_pushstring (_L, "box._submit has no associated TXN");
+		lua_pushstring (_L, "box._submit: has no TXN");
 		lua_error (_L);
 	}
-	if (fiber->txn != txn)
+	if (fiber->txn != *txn)
 	{
-		lua_pushfstring (_L, "box._submit: associated TXN (%p) mismatch with given TXN (%p)",
-							fiber->txn, txn);
+		lua_pushfstring (_L, "box._submit: associated TXN (%p) mismatch with TXN (%p)",
+							fiber->txn, *txn);
+		lua_error (_L);
+	}
+	if ((*txn)->fiber != fiber)
+	{
+		lua_pushfstring (_L, "box._submit: associated TXN fiber (%p) is not current fiber (%p)",
+							(*txn)->fiber, fiber);
 		lua_error (_L);
 	}
 

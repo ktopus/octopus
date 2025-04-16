@@ -1,5 +1,6 @@
-local box = require 'box'
-local loop = require 'box.loop'
+local box  = require ('box')
+local loop = require ('box.loop')
+
 local xpcall, error, assert, traceback = xpcall, error, assert, debug.traceback
 local say_warn = say_warn
 local ipairs, type = ipairs, type
