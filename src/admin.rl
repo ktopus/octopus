@@ -138,7 +138,7 @@ tbuf_reader (lua_State* _L _unused_, void* _data, size_t* _size)
 	struct tbuf* code = _data;
 	*_size = tbuf_len (code);
 
-	return read_bytes (code, *size);
+	return read_bytes (code, *_size);
 }
 
 /**
