@@ -28,7 +28,7 @@ Env.env_eval do
 	#
 	# Получаем идентификатор процесса записи данных на диск
 	#
-	wal_writer_pid = `pgrep -f "octopus:.*wlog_run"`.to_i
+	wal_writer_pid = wlog_writer(0, 23015)
 
 	#
 	# Открываем три параллельных соединения к серверу, каждое со своим
