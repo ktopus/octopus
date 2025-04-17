@@ -31,9 +31,20 @@ local type     = type
 local tonumber = tonumber
 
 --
--- Определяем модуль только в старом стиле
+-- Определяем модуль в новом и в старом стиле
 --
+local net = {}
 module (...)
+
+--
+-- Объявление необходимых структур и функций
+--
+ffi.cdef[[
+	struct tbuf;
+	struct netmsg_head;
+
+	void* netmsg_tobuf (struct tbuf* _buf, struct netmsg_head* _head);
+]]
 
 --
 -- Сами типы объявлены в автогенерируемом файле cdef.lua
@@ -44,11 +55,15 @@ module (...)
 -- же используем объявление типа с полем data[?], чтобы можно было получать
 -- доступ к данным запроса
 --
-local netmsg_ptr_t         = ffi.typeof ('struct netmsg*')
 local iproto_t             = ffi.typeof ('struct iproto_0')
 local iproto_ptr_t         = ffi.typeof ('struct iproto*')
 local iproto_retcode_t     = ffi.typeof ('struct iproto_retcode_0')
 local iproto_retcode_ptr_t = ffi.typeof ('struct iproto_retcode*')
+
+--
+-- Указатель на внутреннюю структуру из которых состоит буфер
+--
+local netmsg_ptr_t = ffi.typeof ('struct netmsg*')
 
 --
 -- Глобальный массив объектов LUA, которые отправляются через буфер вывода и
@@ -156,7 +171,7 @@ end
 --
 -- Определяем список методов для работы с буфером вывода
 --
-local netmsg_op = {
+local netmsg_head_op = {
 	--
 	-- Поместить в буфер ссылку на существующую область памяти
 	--
@@ -256,6 +271,15 @@ local netmsg_op = {
 	end,
 
 	--
+	-- Перенести данные из буфера в заданный tbuf
+	--
+	-- Данные именно переносятся, а не копируются. То есть после вызова
+	-- данного метода исходный буфер будет пуст. В выходной буфер данные
+	-- копируются, даже если в исходный буфер они были занесены по ссылке.
+	--
+	tobuf = ffi.C.netmsg_tobuf,
+
+	--
 	-- Размер данных в буфере в байтах
 	--
 	size = function (_self)
@@ -271,30 +295,46 @@ local netmsg_op = {
 }
 
 --
--- Определяем тип для работы с буфером вывода
+-- Буфер данных
 --
 local netmsg_head_t = ffi.metatype (ffi.typeof ('struct netmsg_head'),
 							{
-								__index = netmsg_op,
+								__index = netmsg_head_op,
 								__len = function (_self) return _self.bytes end,
 								__gc = ffi.C.netmsg_head_dealloc
 							})
 
 --
--- Глобальный тип для преобразования переменной в указатель на буфер вывода
+-- Указатель на буфер
 --
--- Исторически сложилось, что данный тип объявлен без суффикса _t. Менять
--- слишком сложно и больно.
---
-netmsg_ptr = ffi.typeof ('struct netmsg_head*')
+local netmsg_head_ptr_t = ffi.typeof ('struct netmsg_head*')
 
 --
--- Создать буфер для вывода данных
+-- Глобальный тип для преобразования переменной в указатель на буфер вывода
+-- для использования и в старом и в новом стиле
 --
--- В качестве контекста памяти будет использован контекст по умолчанию
+-- Исторически сложилось, что данный тип объявлен без head и суффикса _t.
+-- Менять слишком сложно и больно.
+--
+netmsg_ptr     = netmsg_head_ptr_t
+net.netmsg_ptr = netmsg_head_ptr_t
+
+--
+-- Глобальная функция создания буфера
+--
+-- В качестве контекста памяти будет использован контекст по умолчанию. Для
+-- совместимости объявлена так, чтобы можно было использовать в старом стиле
 --
 function netmsg ()
 	local h = netmsg_head_t ()
 	ffi.C.netmsg_head_init (h, nil)
 	return h
 end
+
+--
+-- Доступ к функционалу через переменную модуля
+--
+net.netmsg_t     = netmsg_head_t
+net.netmsg_ptr_t = netmsg_head_ptr_t
+net.netmsg       = netmsg
+return net

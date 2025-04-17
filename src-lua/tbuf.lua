@@ -23,16 +23,15 @@ module (...)
 --
 -- C-объявления для работы с динамическим буфером
 --
--- Объявление структуры нужно только для резервирования места, вся работа
--- с данными выполняется через C-функции, поэтому проблем с пересечением
--- имён полей и служебных слов языка LUA не возникает.
+-- Объявление структуры нужно только для резервирования места, работа с
+-- полем end выполняется через C-функции, поэтому проблем с совпадением
+-- имени поля и служебного слова языка LUA не возникает.
 --
 -- Разрешено обращение к полям tbuf.ptr и tbuf.free напрямую, но только
 -- для чтения. Модифицировать эти поля не разрешается.
 --
 ffi.cdef[[
 	struct palloc_pool;
-	struct netmsg_head;
 	struct tbuf
 	{
 		void* ptr;
@@ -55,7 +54,6 @@ ffi.cdef[[
 	void tbuf_willneed (struct tbuf* _b, size_t _required);
 
 	void* tbuf_append (struct tbuf* _b, const void* _data, size_t _len);
-	void* netmsg_tobuf (struct tbuf* _buf, struct netmsg_head* _head);
 
 	void write_u8  (struct tbuf* _b, u8  _v);
 	void write_u16 (struct tbuf* _b, u16 _v);
@@ -335,11 +333,6 @@ local luaO_tbuf_op = {
 	-- Записать в буфер данные, заданные указателем и размером
 	--
 	raw = ffi.C.tbuf_append,
-
-	--
-	-- Перенести в буфер данные из сообщения
-	--
-	netmsg = ffi.C.netmsg_tobuf,
 
 	--
 	-- Записать в буфер число с кодированием его в BER-формате
