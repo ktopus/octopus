@@ -939,7 +939,7 @@ feeder_worker (int _pfd, int _cfd, void* _data _unused_, int _len _unused_)
 	//
 	// Запускаем монитор соединения с родительским процессом
 	//
-	if (!fiber_create ("parent/monitor", feeder_monitor_parent, _pfd))
+	if (!fiber_create ("feeder/monitor/parent", feeder_monitor_parent, _pfd))
 		panic ("%s: can't start parent monitor", __func__);
 
 	//
@@ -1239,7 +1239,7 @@ feeder_spawner (va_list _ap _unused_)
 			//
 			if (sf->feeder.pid > 0)
 			{
-				if (!fiber_create ("feeder/child_monitor", feeder_monitor_child, sf))
+				if (!fiber_create ("feeder/monitor/child", feeder_monitor_child, sf))
 					panic ("%s: can't start feeder child monitor", __func__);
 			}
 		}
