@@ -87,6 +87,20 @@ def wait_for(reason = "deadline", deadline=5)
 end
 
 ##
+# Получить PID процесса записи журнала на диск
+#
+def wlog_writer(addr, adm_port)
+	TCPSocket.open(addr, adm_port) do |s|
+		s.puts "sh in brief"
+		s.puts "quit"
+		s.flush
+
+		info = YAML.load(s.read)
+		return info['info']['wlog_writer']
+	end
+end
+
+##
 # Вывод состояния шарда и роли заданного инстанса для заданного шарда
 #
 # Желательно без необходимости не включать сюда данные, которые могут

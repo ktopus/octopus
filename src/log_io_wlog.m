@@ -1066,6 +1066,7 @@ exit:
 	 * @name Реализация интерфейса WLog
 	 */
 	/** @{*/
+	-(pid_t) pid;
 	-(u32) mode;
 	-(const struct wlog_state*) wstate;
 	-(void) pack_prepare:(struct wlog_pack*)_pack;
@@ -1088,6 +1089,12 @@ init_with_wstate:(const struct wlog_state*)_wstate
 	m_seq = 0;
 
 	return self;
+}
+
+-(pid_t)
+pid
+{
+	return -1;
 }
 
 -(u32)
@@ -1257,7 +1264,7 @@ pack_submit:(struct wlog_pack*)_pack
 
 		/**
 		 * @brief Сокет для обмена данными с процессом сохранения записей в
-		 *        журнале
+		 *        журнале и PID процесса
 		 */
 		struct child m_wlog_pipe;
 	}
@@ -1268,6 +1275,7 @@ pack_submit:(struct wlog_pack*)_pack
 	 * @name Реализация интерфейса WLog
 	 */
 	/** @{*/
+	-(pid_t) pid;
 	-(u32) mode;
 	-(const struct wlog_state*) wstate;
 	-(void) pack_prepare:(struct wlog_pack*)_pack;
@@ -1607,6 +1615,12 @@ init_with_wstate:(const struct wlog_state*)_wstate
 	//
 	ev_io_start (&m_io->in);
 	return self;
+}
+
+-(pid_t)
+pid
+{
+	return m_wlog_pipe.pid;
 }
 
 -(u32)

@@ -1141,6 +1141,7 @@ rcvr_info_brief (struct tbuf* _out)
 	tbuf_printf (_out, "%shostname: '%s'"           CRLF, ind, cfg.hostname);
 	tbuf_printf (_out, "%sslab_bytes_used: %"PRIu64 CRLF, ind, slab_bytes_used);
 	tbuf_printf (_out, "%sslab_items: %"PRIu64      CRLF, ind, slab_items);
+	tbuf_printf (_out, "%swlog_writer: %"PRIi32     CRLF, ind, rcvr_wlog () ? [rcvr_wlog () pid] : -1);
 	tbuf_printf (_out, "%smode: '%s'"               CRLF, ind, rcvr_mode_a (rcvr_mode ()));
 	tbuf_printf (_out, "%sbeholder: %"PRIi32        CRLF, ind, beholder_is_run ());
 	tbuf_printf (_out, "%slsn: %"PRIu64             CRLF, ind, (rcvr_wstate () ? rcvr_wstate ()->lsn : 0));
