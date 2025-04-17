@@ -818,7 +818,7 @@ fiber_zombificate (struct Fiber* _f)
 	//
 	// Отмечаем нить как зомби
 	//
-	palloc_name (_f->pool, (_f->name = "fiber/zombi"));
+	palloc_name (_f->pool, (_f->name = "zombi"));
 
 	//
 	// Полностью чистим объекты

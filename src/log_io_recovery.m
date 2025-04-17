@@ -2338,7 +2338,7 @@ rcvr_nop_hb_get_worker ()
 			// Запускаемая нить обязательно вернёт нам управление по yield,
 			// поэтому паникуем, если этого не произошло
 			//
-			if (!fiber_create ("nop_hb/worker", rcvr_nop_hb_worker))
+			if (!fiber_create ("rcvr/nop_hb/worker", rcvr_nop_hb_worker))
 				panic ("%s: can't run nop_hb/worker", __func__);
 		}
 
@@ -3405,12 +3405,12 @@ rcvr_normal_support ()
 	// Запускаем процедуру периодической рассылки нотификаций другим инстансам
 	// о конфигурации шардов, для которых данный инстанс является лидером
 	//
-	fiber_create ("rcvr_udp_notify", rcvr_udp_notify);
+	fiber_create ("rcvr/udp_notify", rcvr_udp_notify);
 
 	//
 	// Запускаем процедуру периодической проверки доступности лидеров шардов
 	//
-	fiber_create ("rcvr_udp_check", rcvr_udp_check);
+	fiber_create ("rcvr/udp_check", rcvr_udp_check);
 
 	//
 	// Запускаем нить автоматической генерации NOP
@@ -4056,7 +4056,7 @@ rcvr_run_final (va_list _ap)
 
 			say_info ("%s: (%i primary workers configured)", __func__, wcount);
 			for (int i = 0; i < wcount; ++i)
-				fiber_create ("iproto[primary]/worker", iproto_worker, &g_rcvr_primary);
+				fiber_create ("iproto/worker/primary", iproto_worker, &g_rcvr_primary);
 		}
 
 		//
@@ -4070,7 +4070,7 @@ rcvr_run_final (va_list _ap)
 		if (g_rcvr_secondary.acceptor)
 		{
 			say_info ("%s: (%i secondary workers configured)", __func__, 1);
-			fiber_create ("iproto[secondary]/worker", iproto_worker, &g_rcvr_secondary);
+			fiber_create ("iproto/worker/secondary", iproto_worker, &g_rcvr_secondary);
 		}
 
 		//
@@ -4169,7 +4169,7 @@ rcvr_run (void (*_finalize)(struct iproto_service*, struct iproto_service*, void
 	// затем отреагировать на загрузку, а уже затем выполнить финальную
 	// инициализацию
 	//
-	fiber_create ("rcvr_run_final", rcvr_run_final, _finalize, _data);
+	fiber_create ("rcvr/run/final", rcvr_run_final, _finalize, _data);
 }
 
 /**

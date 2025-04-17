@@ -1818,7 +1818,7 @@ raft_wlog_entry (Raft* _self, struct log_entry* _le, bool _wait)
 			// отсекается в самом коде fiber_create завершением приложения, так что
 			// его не учитываем
 			//
-			if (fiber_create ("raft/wlog_entry_fb", raft_wlog_entry_fb, (int)_self->m_id, _le) && _wait)
+			if (fiber_create ("raft/wlog_entry", raft_wlog_entry_fb, (int)_self->m_id, _le) && _wait)
 			{
 				_le->flags |= LOG_ENRTY_FLAG_PERSIST_WAIT_SUBMIT;
 				_le->waiter = fiber;

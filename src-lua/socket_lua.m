@@ -1341,7 +1341,6 @@ static int
 luaO_tcp_acceptor_run (lua_State* _L)
 {
 	assert (_L);
-	say_info ("%s", __func__);
 
 	//
 	// Если аргументов недостаточно, то сообщаем об ошибке
@@ -1405,7 +1404,7 @@ luaO_tcp_acceptor_run (lua_State* _L)
 	//
 	// После запуска управление вернётся обратно в данную нить
 	//
-	s->acceptor = fiber_create ("socket.tcp_acceptor", tcp_server, a,
+	s->acceptor = fiber_create ("socket/tcp_acceptor", tcp_server, a,
 								luaO_tcp_acceptor_accept, NULL, s);
 	if (!s->acceptor)
 	{
@@ -1413,7 +1412,6 @@ luaO_tcp_acceptor_run (lua_State* _L)
 		lua_error (_L);
 	}
 
-	say_info ("%s done", __func__);
 	return 0;
 }
 
@@ -1428,7 +1426,6 @@ static int
 luaO_tcp_acceptor_stop (lua_State* _L)
 {
 	assert (_L);
-	say_info ("%s", __func__);
 
 	//
 	// Если аргументов недостаточно, то сообщаем об ошибке
@@ -1466,7 +1463,6 @@ luaO_tcp_acceptor_stop (lua_State* _L)
 		fiber_cancel (s->acceptor);
 	s->acceptor = nil;
 
-	say_info ("%s done", __func__);
 	return 0;
 }
 

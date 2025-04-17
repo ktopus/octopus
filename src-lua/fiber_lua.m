@@ -220,7 +220,7 @@ luaO_fiber_create (lua_State* _L)
 	//
 	// Запускаем новую нить для LUA потока
 	//
-	Fiber* f = fiber_create ("fiber/lua", luaO_fiber_thread, _L);
+	Fiber* f = fiber_create ("lua", luaO_fiber_thread, _L);
 	assert (f);
 
 	//

@@ -900,7 +900,7 @@ iproto_remote_add_peer (struct iproto_egress* _peer, const struct sockaddr_in* _
 
 	static Fiber* g_rendevouz_fiber = NULL;
 	if (!g_rendevouz_fiber)
-		g_rendevouz_fiber = fiber_create ("iproto_rendevouz", rendevouz, NULL, &g_iproto_tac_list);
+		g_rendevouz_fiber = fiber_create ("iproto/rendevouz", rendevouz, NULL, &g_iproto_tac_list);
 
 	struct tac_state* ts;
 	if (!_peer)

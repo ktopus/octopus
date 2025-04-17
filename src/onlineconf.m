@@ -289,7 +289,7 @@ onlineconf_watch(ev_timer *w _unused_, int event _unused_)
 				ckv_close(kv->ckv);
 			kv->ckv = new;
 			kv->force_reload = false;
-			fiber_create("onlineconf_callback", onlineconf_callback, kv->name);
+			fiber_create("onlineconf/callback", onlineconf_callback, kv->name);
 		}
 	}
 }
