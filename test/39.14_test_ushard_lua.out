@@ -75,9 +75,9 @@ p03['info']['shards'][10]['proxy_to'] = p01/127.0.0.1:23013
 Failed with: {code: 0x401, message: 'TXN is readonly
 stack traceback:
 	[C]: in function '_dispatch'
-	mod/box/src-lua/box.lua:126: in function 'add'
+	mod/box/src-lua/box.lua:131: in function 'add'
 	box_init.lua:4: in function 'proc'
-	mod/box/src-lua/box.lua:694: in function <mod/box/src-lua/box.lua:670>'}
+	mod/box/src-lua/box.lua:699: in function <mod/box/src-lua/box.lua:675>'}
 # p03.lua_ro("user_proc.get_all_tuples", "0", "0", {:shard=>10})
 [["foo1", "bar1"]]
 
@@ -97,9 +97,9 @@ stack traceback:
 Failed with: {code: 0x401, message: 'TXN is readonly
 stack traceback:
 	[C]: in function '_dispatch'
-	mod/box/src-lua/box.lua:126: in function 'add'
+	mod/box/src-lua/box.lua:131: in function 'add'
 	box_init.lua:4: in function 'proc'
-	mod/box/src-lua/box.lua:694: in function <mod/box/src-lua/box.lua:670>'}
+	mod/box/src-lua/box.lua:699: in function <mod/box/src-lua/box.lua:675>'}
 # p01.lua_ro("user_proc.get_all_tuples", "0", "0", {:shard=>10})
 [["foo3", "bar3"], ["foo1", "bar1"]]
 

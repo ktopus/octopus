@@ -31,7 +31,7 @@ Failed with: {code: 0x202, message: 'fiber.sleep: can't yield control to other f
 stack traceback:
 	[C]: in function 'sleep'
 	mod/box/src-lua/box/example_proc.lua:546: in function 'proc'
-	mod/box/src-lua/box.lua:694: in function <mod/box/src-lua/box.lua:670>'}
+	mod/box/src-lua/box.lua:699: in function <mod/box/src-lua/box.lua:675>'}
 List of snaps
 =============
 00000000000000000001.snap
@@ -45,5 +45,5 @@ List of pids
 
 Errors in octopus.log
 =====================
----/iproto[primary]/worker mod/box/src-lua/moonbox.m:698 [primary] E> box_dispatch_lua: lua script 'user_proc.iterator3' error[514]:fiber.sleep: can't yield control to other fibers inside transation
+---/iproto/worker/primary mod/box/src-lua/moonbox.m:698 [primary] E> box_dispatch_lua: lua script 'user_proc.iterator3' error[514]:fiber.sleep: can't yield control to other fibers inside transation
 

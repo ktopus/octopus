@@ -1,3 +1,15 @@
+local ffi   = require ("ffi")
+local bit   = require ("bit")
+local debug = require ("debug")
+local index = require ("index")
+local fiber = require ("fiber")
+local os    = require ("os")
+local blb   = require ("box.lib")
+-- local net   = require ("net")
+
+require ("net")
+local netmsg_ptr = net.netmsg_ptr
+
 local sddump = sddump
 
 local assert, error, print, type, pairs, ipairs, table, setmetatable, getmetatable =
@@ -9,13 +21,6 @@ local string, tostring, tonumber =
 local rawget, rawset = rawget, rawset
 local printf = printf
 local say_info, say_error, say_warn = say_info, say_error, say_warn
-
-local ffi, bit, debug = require("ffi"), require("bit"), require("debug")
-local index = require('index')
-local fiber = require("fiber")
-local os = require('os')
-local netmsg_ptr = require("net").netmsg_ptr
-local blb = require ("box.lib")
 
 local object, varint32, tuple_packer = object, varint32, tuple_packer
 local safeptr, assertarg = safeptr, assertarg

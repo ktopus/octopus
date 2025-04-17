@@ -2698,23 +2698,6 @@ box_proc_cb (struct netmsg_head* _wbuf, struct iproto* _request)
 
 	@try
 	{
-#if CFG_caml_path
-		//
-		// Запускаем Ocaml-процедуру, если она завершилась успешно, то
-		// коммитим изменения и завершаем обработку процедуры
-		//
-		int ret = box_dispach_ocaml (_wbuf, _request);
-		if (ret == 0)
-		{
-			box_commit (txn);
-			return;
-		}
-
-#if !CFG_lua_path
-		iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "no such proc '%.*s'", len, proc);
-#endif
-#endif
-
 #if CFG_lua_path
 		//
 		// Если запуск Ocaml-процедур не поддерживается или она завершилась
@@ -2723,6 +2706,8 @@ box_proc_cb (struct netmsg_head* _wbuf, struct iproto* _request)
 		//
 		box_dispatch_lua (_wbuf, _request);
 		box_commit (txn);
+#else
+		iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "LUA is not supported");
 #endif
 	}
 	@catch (Error* e)

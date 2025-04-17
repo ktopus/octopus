@@ -345,25 +345,25 @@ Failed with: {code: 0x202, message: 'fiber.yield: can't yield control to other f
 stack traceback:
 	[C]: in function 'yield'
 	mod/box/src-lua/box/example_proc.lua:705: in function 'proc'
-	mod/box/src-lua/box.lua:694: in function <mod/box/src-lua/box.lua:670>'}
+	mod/box/src-lua/box.lua:699: in function <mod/box/src-lua/box.lua:675>'}
 # box.lua("user_proc.test14")
 Failed with: {code: 0x202, message: 'fiber.sleep: can't yield control to other fibers inside transation
 stack traceback:
 	[C]: in function 'sleep'
 	mod/box/src-lua/box/example_proc.lua:709: in function 'proc'
-	mod/box/src-lua/box.lua:694: in function <mod/box/src-lua/box.lua:670>'}
+	mod/box/src-lua/box.lua:699: in function <mod/box/src-lua/box.lua:675>'}
 # box.lua_ro("user_proc.test13")
 Failed with: {code: 0x202, message: 'fiber.yield: can't yield control to other fibers inside transation
 stack traceback:
 	[C]: in function 'yield'
 	mod/box/src-lua/box/example_proc.lua:705: in function 'proc'
-	mod/box/src-lua/box.lua:694: in function <mod/box/src-lua/box.lua:670>'}
+	mod/box/src-lua/box.lua:699: in function <mod/box/src-lua/box.lua:675>'}
 # box.lua_ro("user_proc.test14")
 Failed with: {code: 0x202, message: 'fiber.sleep: can't yield control to other fibers inside transation
 stack traceback:
 	[C]: in function 'sleep'
 	mod/box/src-lua/box/example_proc.lua:709: in function 'proc'
-	mod/box/src-lua/box.lua:694: in function <mod/box/src-lua/box.lua:670>'}
+	mod/box/src-lua/box.lua:699: in function <mod/box/src-lua/box.lua:675>'}
 # box.truncate()
 :success
 
@@ -689,132 +689,132 @@ List of pids
 
 Errors in octopus.log
 =====================
----/iproto[primary]/worker mod/box/src-lua/moonbox.m:698 [primary] E> box_dispatch_lua: lua script 'user_proc.test13' error[514]:fiber.yield: can't yield control to other fibers inside transation
----/iproto[primary]/worker mod/box/src-lua/moonbox.m:698 [primary] E> box_dispatch_lua: lua script 'user_proc.test14' error[514]:fiber.sleep: can't yield control to other fibers inside transation
+---/iproto/worker/primary mod/box/src-lua/moonbox.m:698 [primary] E> box_dispatch_lua: lua script 'user_proc.test13' error[514]:fiber.yield: can't yield control to other fibers inside transation
+---/iproto/worker/primary mod/box/src-lua/moonbox.m:698 [primary] E> box_dispatch_lua: lua script 'user_proc.test14' error[514]:fiber.sleep: can't yield control to other fibers inside transation
 ---/sched mod/box/src-lua/moonbox.m:698 [primary] E> box_dispatch_lua: lua script 'user_proc.test13' error[514]:fiber.yield: can't yield control to other fibers inside transation
 ---/sched mod/box/src-lua/moonbox.m:698 [primary] E> box_dispatch_lua: lua script 'user_proc.test14' error[514]:fiber.sleep: can't yield control to other fibers inside transation
 
 grep "drop first tuple" in octopus.log
 ===============================
----/fiber/lua [primary] I> drop first tuple (fb): sleeping
----/fiber/lua [primary] I> drop first tuple (0): step=0 delete key={0} sid=0 osp=0
----/fiber/lua [primary] I> drop first tuple (0): step=1 delete key={1} sid=0 osp=0
----/fiber/lua [primary] I> drop first tuple (0): step=2 delete key={10} sid=0 osp=0
----/fiber/lua [primary] I> drop first tuple (0): step=3 delete key={11} sid=0 osp=0
----/fiber/lua [primary] I> drop first tuple (0): step=4 delete key={12} sid=0 osp=0
----/fiber/lua [primary] I> drop first tuple (fb): sleeping
----/fiber/lua [primary] I> drop first tuple (0): step=0 delete key={13} sid=0 osp=0
----/fiber/lua [primary] I> drop first tuple (0): step=1 delete key={14} sid=0 osp=0
----/fiber/lua [primary] I> drop first tuple (0): step=2 delete key={15} sid=0 osp=0
----/fiber/lua [primary] I> drop first tuple (0): step=3 delete key={16} sid=0 osp=0
----/fiber/lua [primary] I> drop first tuple (0): step=4 delete key={17} sid=0 osp=0
----/fiber/lua [primary] I> drop first tuple (fb): sleeping
----/fiber/lua [primary] I> drop first tuple (0): step=0 delete key={18} sid=0 osp=0
----/fiber/lua [primary] I> drop first tuple (0): step=1 delete key={19} sid=0 osp=0
----/fiber/lua [primary] I> drop first tuple (0): step=2 delete key={2} sid=0 osp=0
----/fiber/lua [primary] I> drop first tuple (0): step=3 delete key={20} sid=0 osp=0
----/fiber/lua [primary] I> drop first tuple (0): step=4 delete key={21} sid=0 osp=0
----/fiber/lua [primary] I> drop first tuple (fb): sleeping
----/fiber/lua [primary] I> drop first tuple (0): step=0 delete key={22} sid=0 osp=0
----/fiber/lua [primary] I> drop first tuple (0): step=1 delete key={23} sid=0 osp=0
----/fiber/lua [primary] I> drop first tuple (0): step=2 delete key={24} sid=0 osp=0
----/fiber/lua [primary] I> drop first tuple (0): step=3 delete key={25} sid=0 osp=0
----/fiber/lua [primary] I> drop first tuple (0): step=4 delete key={26} sid=0 osp=0
----/fiber/lua [primary] I> drop first tuple (fb): sleeping
----/fiber/lua [primary] I> drop first tuple (0): step=0 delete key={27} sid=0 osp=0
----/fiber/lua [primary] I> drop first tuple (0): step=1 delete key={28} sid=0 osp=0
----/fiber/lua [primary] I> drop first tuple (0): step=2 delete key={29} sid=0 osp=0
----/fiber/lua [primary] I> drop first tuple (0): step=3 delete key={3} sid=0 osp=0
----/fiber/lua [primary] I> drop first tuple (0): step=4 delete key={30} sid=0 osp=0
----/fiber/lua [primary] I> drop first tuple (fb): sleeping
----/fiber/lua [primary] I> drop first tuple (0): step=0 delete key={31} sid=0 osp=0
----/fiber/lua [primary] I> drop first tuple (0): step=1 delete key={32} sid=0 osp=0
----/fiber/lua [primary] I> drop first tuple (0): step=2 delete key={33} sid=0 osp=0
----/fiber/lua [primary] I> drop first tuple (0): step=3 delete key={34} sid=0 osp=0
----/fiber/lua [primary] I> drop first tuple (0): step=4 delete key={35} sid=0 osp=0
----/fiber/lua [primary] I> drop first tuple (fb): sleeping
----/fiber/lua [primary] I> drop first tuple (0): step=0 delete key={36} sid=0 osp=0
----/fiber/lua [primary] I> drop first tuple (0): step=1 delete key={37} sid=0 osp=0
----/fiber/lua [primary] I> drop first tuple (0): step=2 delete key={38} sid=0 osp=0
----/fiber/lua [primary] I> drop first tuple (0): step=3 delete key={39} sid=0 osp=0
----/fiber/lua [primary] I> drop first tuple (0): step=4 delete key={4} sid=0 osp=0
----/fiber/lua [primary] I> drop first tuple (fb): sleeping
----/fiber/lua [primary] I> drop first tuple (0): step=0 delete key={40} sid=0 osp=0
----/fiber/lua [primary] I> drop first tuple (0): step=1 delete key={41} sid=0 osp=0
----/fiber/lua [primary] I> drop first tuple (0): step=2 delete key={42} sid=0 osp=0
----/fiber/lua [primary] I> drop first tuple (0): step=3 delete key={43} sid=0 osp=0
----/fiber/lua [primary] I> drop first tuple (0): step=4 delete key={44} sid=0 osp=0
----/fiber/lua [primary] I> drop first tuple (fb): sleeping
----/fiber/lua [primary] I> drop first tuple (0): step=0 delete key={45} sid=0 osp=0
----/fiber/lua [primary] I> drop first tuple (0): step=1 delete key={46} sid=0 osp=0
----/fiber/lua [primary] I> drop first tuple (0): step=2 delete key={47} sid=0 osp=0
----/fiber/lua [primary] I> drop first tuple (0): step=3 delete key={48} sid=0 osp=0
----/fiber/lua [primary] I> drop first tuple (0): step=4 delete key={49} sid=0 osp=0
----/fiber/lua [primary] I> drop first tuple (fb): sleeping
----/fiber/lua [primary] I> drop first tuple (0): step=0 delete key={5} sid=0 osp=0
----/fiber/lua [primary] I> drop first tuple (0): step=1 delete key={50} sid=0 osp=0
----/fiber/lua [primary] I> drop first tuple (0): step=2 delete key={51} sid=0 osp=0
----/fiber/lua [primary] I> drop first tuple (0): step=3 delete key={52} sid=0 osp=0
----/fiber/lua [primary] I> drop first tuple (0): step=4 delete key={53} sid=0 osp=0
----/fiber/lua [primary] I> drop first tuple (fb): sleeping
----/fiber/lua [primary] I> drop first tuple (0): step=0 delete key={54} sid=0 osp=0
----/fiber/lua [primary] I> drop first tuple (0): step=1 delete key={55} sid=0 osp=0
----/fiber/lua [primary] I> drop first tuple (0): step=2 delete key={56} sid=0 osp=0
----/fiber/lua [primary] I> drop first tuple (0): step=3 delete key={57} sid=0 osp=0
----/fiber/lua [primary] I> drop first tuple (0): step=4 delete key={58} sid=0 osp=0
----/fiber/lua [primary] I> drop first tuple (fb): sleeping
----/fiber/lua [primary] I> drop first tuple (0): step=0 delete key={59} sid=0 osp=0
----/fiber/lua [primary] I> drop first tuple (0): step=1 delete key={6} sid=0 osp=0
----/fiber/lua [primary] I> drop first tuple (0): step=2 delete key={60} sid=0 osp=0
----/fiber/lua [primary] I> drop first tuple (0): step=3 delete key={61} sid=0 osp=0
----/fiber/lua [primary] I> drop first tuple (0): step=4 delete key={62} sid=0 osp=0
----/fiber/lua [primary] I> drop first tuple (fb): sleeping
----/fiber/lua [primary] I> drop first tuple (0): step=0 delete key={63} sid=0 osp=0
----/fiber/lua [primary] I> drop first tuple (0): step=1 delete key={64} sid=0 osp=0
----/fiber/lua [primary] I> drop first tuple (0): step=2 delete key={65} sid=0 osp=0
----/fiber/lua [primary] I> drop first tuple (0): step=3 delete key={66} sid=0 osp=0
----/fiber/lua [primary] I> drop first tuple (0): step=4 delete key={67} sid=0 osp=0
----/fiber/lua [primary] I> drop first tuple (fb): sleeping
----/fiber/lua [primary] I> drop first tuple (0): step=0 delete key={68} sid=0 osp=0
----/fiber/lua [primary] I> drop first tuple (0): step=1 delete key={69} sid=0 osp=0
----/fiber/lua [primary] I> drop first tuple (0): step=2 delete key={7} sid=0 osp=0
----/fiber/lua [primary] I> drop first tuple (0): step=3 delete key={70} sid=0 osp=0
----/fiber/lua [primary] I> drop first tuple (0): step=4 delete key={71} sid=0 osp=0
----/fiber/lua [primary] I> drop first tuple (fb): sleeping
----/fiber/lua [primary] I> drop first tuple (0): step=0 delete key={72} sid=0 osp=0
----/fiber/lua [primary] I> drop first tuple (0): step=1 delete key={73} sid=0 osp=0
----/fiber/lua [primary] I> drop first tuple (0): step=2 delete key={74} sid=0 osp=0
----/fiber/lua [primary] I> drop first tuple (0): step=3 delete key={75} sid=0 osp=0
----/fiber/lua [primary] I> drop first tuple (0): step=4 delete key={76} sid=0 osp=0
----/fiber/lua [primary] I> drop first tuple (fb): sleeping
----/fiber/lua [primary] I> drop first tuple (0): step=0 delete key={77} sid=0 osp=0
----/fiber/lua [primary] I> drop first tuple (0): step=1 delete key={78} sid=0 osp=0
----/fiber/lua [primary] I> drop first tuple (0): step=2 delete key={79} sid=0 osp=0
----/fiber/lua [primary] I> drop first tuple (0): step=3 delete key={8} sid=0 osp=0
----/fiber/lua [primary] I> drop first tuple (0): step=4 delete key={80} sid=0 osp=0
----/fiber/lua [primary] I> drop first tuple (fb): sleeping
----/fiber/lua [primary] I> drop first tuple (0): step=0 delete key={81} sid=0 osp=0
----/fiber/lua [primary] I> drop first tuple (0): step=1 delete key={82} sid=0 osp=0
----/fiber/lua [primary] I> drop first tuple (0): step=2 delete key={83} sid=0 osp=0
----/fiber/lua [primary] I> drop first tuple (0): step=3 delete key={84} sid=0 osp=0
----/fiber/lua [primary] I> drop first tuple (0): step=4 delete key={85} sid=0 osp=0
----/fiber/lua [primary] I> drop first tuple (fb): sleeping
----/fiber/lua [primary] I> drop first tuple (0): step=0 delete key={86} sid=0 osp=0
----/fiber/lua [primary] I> drop first tuple (0): step=1 delete key={87} sid=0 osp=0
----/fiber/lua [primary] I> drop first tuple (0): step=2 delete key={88} sid=0 osp=0
----/fiber/lua [primary] I> drop first tuple (0): step=3 delete key={89} sid=0 osp=0
----/fiber/lua [primary] I> drop first tuple (0): step=4 delete key={9} sid=0 osp=0
----/fiber/lua [primary] I> drop first tuple (fb): sleeping
----/fiber/lua [primary] I> drop first tuple (0): step=0 delete key={90} sid=0 osp=0
----/fiber/lua [primary] I> drop first tuple (0): step=1 delete key={91} sid=0 osp=0
----/fiber/lua [primary] I> drop first tuple (0): step=2 delete key={92} sid=0 osp=0
----/fiber/lua [primary] I> drop first tuple (0): step=3 delete key={93} sid=0 osp=0
----/fiber/lua [primary] I> drop first tuple (0): step=4 delete key={94} sid=0 osp=0
----/fiber/lua [primary] I> drop first tuple (fb): sleeping
----/fiber/lua [primary] I> drop first tuple (0): step=0 delete key={95} sid=0 osp=0
----/fiber/lua [primary] I> drop first tuple (0): step=1 delete key={96} sid=0 osp=0
----/fiber/lua [primary] I> drop first tuple (0): step=2 delete key={97} sid=0 osp=0
----/fiber/lua [primary] I> drop first tuple (0): step=3 delete key={98} sid=0 osp=0
----/fiber/lua [primary] I> drop first tuple (0): step=4 delete key={99} sid=0 osp=0
----/fiber/lua [primary] I> drop first tuple (fb) done with no tuple in sid=0 osp=0
+---/lua [primary] I> drop first tuple (fb): sleeping
+---/lua [primary] I> drop first tuple (0): step=0 delete key={0} sid=0 osp=0
+---/lua [primary] I> drop first tuple (0): step=1 delete key={1} sid=0 osp=0
+---/lua [primary] I> drop first tuple (0): step=2 delete key={10} sid=0 osp=0
+---/lua [primary] I> drop first tuple (0): step=3 delete key={11} sid=0 osp=0
+---/lua [primary] I> drop first tuple (0): step=4 delete key={12} sid=0 osp=0
+---/lua [primary] I> drop first tuple (fb): sleeping
+---/lua [primary] I> drop first tuple (0): step=0 delete key={13} sid=0 osp=0
+---/lua [primary] I> drop first tuple (0): step=1 delete key={14} sid=0 osp=0
+---/lua [primary] I> drop first tuple (0): step=2 delete key={15} sid=0 osp=0
+---/lua [primary] I> drop first tuple (0): step=3 delete key={16} sid=0 osp=0
+---/lua [primary] I> drop first tuple (0): step=4 delete key={17} sid=0 osp=0
+---/lua [primary] I> drop first tuple (fb): sleeping
+---/lua [primary] I> drop first tuple (0): step=0 delete key={18} sid=0 osp=0
+---/lua [primary] I> drop first tuple (0): step=1 delete key={19} sid=0 osp=0
+---/lua [primary] I> drop first tuple (0): step=2 delete key={2} sid=0 osp=0
+---/lua [primary] I> drop first tuple (0): step=3 delete key={20} sid=0 osp=0
+---/lua [primary] I> drop first tuple (0): step=4 delete key={21} sid=0 osp=0
+---/lua [primary] I> drop first tuple (fb): sleeping
+---/lua [primary] I> drop first tuple (0): step=0 delete key={22} sid=0 osp=0
+---/lua [primary] I> drop first tuple (0): step=1 delete key={23} sid=0 osp=0
+---/lua [primary] I> drop first tuple (0): step=2 delete key={24} sid=0 osp=0
+---/lua [primary] I> drop first tuple (0): step=3 delete key={25} sid=0 osp=0
+---/lua [primary] I> drop first tuple (0): step=4 delete key={26} sid=0 osp=0
+---/lua [primary] I> drop first tuple (fb): sleeping
+---/lua [primary] I> drop first tuple (0): step=0 delete key={27} sid=0 osp=0
+---/lua [primary] I> drop first tuple (0): step=1 delete key={28} sid=0 osp=0
+---/lua [primary] I> drop first tuple (0): step=2 delete key={29} sid=0 osp=0
+---/lua [primary] I> drop first tuple (0): step=3 delete key={3} sid=0 osp=0
+---/lua [primary] I> drop first tuple (0): step=4 delete key={30} sid=0 osp=0
+---/lua [primary] I> drop first tuple (fb): sleeping
+---/lua [primary] I> drop first tuple (0): step=0 delete key={31} sid=0 osp=0
+---/lua [primary] I> drop first tuple (0): step=1 delete key={32} sid=0 osp=0
+---/lua [primary] I> drop first tuple (0): step=2 delete key={33} sid=0 osp=0
+---/lua [primary] I> drop first tuple (0): step=3 delete key={34} sid=0 osp=0
+---/lua [primary] I> drop first tuple (0): step=4 delete key={35} sid=0 osp=0
+---/lua [primary] I> drop first tuple (fb): sleeping
+---/lua [primary] I> drop first tuple (0): step=0 delete key={36} sid=0 osp=0
+---/lua [primary] I> drop first tuple (0): step=1 delete key={37} sid=0 osp=0
+---/lua [primary] I> drop first tuple (0): step=2 delete key={38} sid=0 osp=0
+---/lua [primary] I> drop first tuple (0): step=3 delete key={39} sid=0 osp=0
+---/lua [primary] I> drop first tuple (0): step=4 delete key={4} sid=0 osp=0
+---/lua [primary] I> drop first tuple (fb): sleeping
+---/lua [primary] I> drop first tuple (0): step=0 delete key={40} sid=0 osp=0
+---/lua [primary] I> drop first tuple (0): step=1 delete key={41} sid=0 osp=0
+---/lua [primary] I> drop first tuple (0): step=2 delete key={42} sid=0 osp=0
+---/lua [primary] I> drop first tuple (0): step=3 delete key={43} sid=0 osp=0
+---/lua [primary] I> drop first tuple (0): step=4 delete key={44} sid=0 osp=0
+---/lua [primary] I> drop first tuple (fb): sleeping
+---/lua [primary] I> drop first tuple (0): step=0 delete key={45} sid=0 osp=0
+---/lua [primary] I> drop first tuple (0): step=1 delete key={46} sid=0 osp=0
+---/lua [primary] I> drop first tuple (0): step=2 delete key={47} sid=0 osp=0
+---/lua [primary] I> drop first tuple (0): step=3 delete key={48} sid=0 osp=0
+---/lua [primary] I> drop first tuple (0): step=4 delete key={49} sid=0 osp=0
+---/lua [primary] I> drop first tuple (fb): sleeping
+---/lua [primary] I> drop first tuple (0): step=0 delete key={5} sid=0 osp=0
+---/lua [primary] I> drop first tuple (0): step=1 delete key={50} sid=0 osp=0
+---/lua [primary] I> drop first tuple (0): step=2 delete key={51} sid=0 osp=0
+---/lua [primary] I> drop first tuple (0): step=3 delete key={52} sid=0 osp=0
+---/lua [primary] I> drop first tuple (0): step=4 delete key={53} sid=0 osp=0
+---/lua [primary] I> drop first tuple (fb): sleeping
+---/lua [primary] I> drop first tuple (0): step=0 delete key={54} sid=0 osp=0
+---/lua [primary] I> drop first tuple (0): step=1 delete key={55} sid=0 osp=0
+---/lua [primary] I> drop first tuple (0): step=2 delete key={56} sid=0 osp=0
+---/lua [primary] I> drop first tuple (0): step=3 delete key={57} sid=0 osp=0
+---/lua [primary] I> drop first tuple (0): step=4 delete key={58} sid=0 osp=0
+---/lua [primary] I> drop first tuple (fb): sleeping
+---/lua [primary] I> drop first tuple (0): step=0 delete key={59} sid=0 osp=0
+---/lua [primary] I> drop first tuple (0): step=1 delete key={6} sid=0 osp=0
+---/lua [primary] I> drop first tuple (0): step=2 delete key={60} sid=0 osp=0
+---/lua [primary] I> drop first tuple (0): step=3 delete key={61} sid=0 osp=0
+---/lua [primary] I> drop first tuple (0): step=4 delete key={62} sid=0 osp=0
+---/lua [primary] I> drop first tuple (fb): sleeping
+---/lua [primary] I> drop first tuple (0): step=0 delete key={63} sid=0 osp=0
+---/lua [primary] I> drop first tuple (0): step=1 delete key={64} sid=0 osp=0
+---/lua [primary] I> drop first tuple (0): step=2 delete key={65} sid=0 osp=0
+---/lua [primary] I> drop first tuple (0): step=3 delete key={66} sid=0 osp=0
+---/lua [primary] I> drop first tuple (0): step=4 delete key={67} sid=0 osp=0
+---/lua [primary] I> drop first tuple (fb): sleeping
+---/lua [primary] I> drop first tuple (0): step=0 delete key={68} sid=0 osp=0
+---/lua [primary] I> drop first tuple (0): step=1 delete key={69} sid=0 osp=0
+---/lua [primary] I> drop first tuple (0): step=2 delete key={7} sid=0 osp=0
+---/lua [primary] I> drop first tuple (0): step=3 delete key={70} sid=0 osp=0
+---/lua [primary] I> drop first tuple (0): step=4 delete key={71} sid=0 osp=0
+---/lua [primary] I> drop first tuple (fb): sleeping
+---/lua [primary] I> drop first tuple (0): step=0 delete key={72} sid=0 osp=0
+---/lua [primary] I> drop first tuple (0): step=1 delete key={73} sid=0 osp=0
+---/lua [primary] I> drop first tuple (0): step=2 delete key={74} sid=0 osp=0
+---/lua [primary] I> drop first tuple (0): step=3 delete key={75} sid=0 osp=0
+---/lua [primary] I> drop first tuple (0): step=4 delete key={76} sid=0 osp=0
+---/lua [primary] I> drop first tuple (fb): sleeping
+---/lua [primary] I> drop first tuple (0): step=0 delete key={77} sid=0 osp=0
+---/lua [primary] I> drop first tuple (0): step=1 delete key={78} sid=0 osp=0
+---/lua [primary] I> drop first tuple (0): step=2 delete key={79} sid=0 osp=0
+---/lua [primary] I> drop first tuple (0): step=3 delete key={8} sid=0 osp=0
+---/lua [primary] I> drop first tuple (0): step=4 delete key={80} sid=0 osp=0
+---/lua [primary] I> drop first tuple (fb): sleeping
+---/lua [primary] I> drop first tuple (0): step=0 delete key={81} sid=0 osp=0
+---/lua [primary] I> drop first tuple (0): step=1 delete key={82} sid=0 osp=0
+---/lua [primary] I> drop first tuple (0): step=2 delete key={83} sid=0 osp=0
+---/lua [primary] I> drop first tuple (0): step=3 delete key={84} sid=0 osp=0
+---/lua [primary] I> drop first tuple (0): step=4 delete key={85} sid=0 osp=0
+---/lua [primary] I> drop first tuple (fb): sleeping
+---/lua [primary] I> drop first tuple (0): step=0 delete key={86} sid=0 osp=0
+---/lua [primary] I> drop first tuple (0): step=1 delete key={87} sid=0 osp=0
+---/lua [primary] I> drop first tuple (0): step=2 delete key={88} sid=0 osp=0
+---/lua [primary] I> drop first tuple (0): step=3 delete key={89} sid=0 osp=0
+---/lua [primary] I> drop first tuple (0): step=4 delete key={9} sid=0 osp=0
+---/lua [primary] I> drop first tuple (fb): sleeping
+---/lua [primary] I> drop first tuple (0): step=0 delete key={90} sid=0 osp=0
+---/lua [primary] I> drop first tuple (0): step=1 delete key={91} sid=0 osp=0
+---/lua [primary] I> drop first tuple (0): step=2 delete key={92} sid=0 osp=0
+---/lua [primary] I> drop first tuple (0): step=3 delete key={93} sid=0 osp=0
+---/lua [primary] I> drop first tuple (0): step=4 delete key={94} sid=0 osp=0
+---/lua [primary] I> drop first tuple (fb): sleeping
+---/lua [primary] I> drop first tuple (0): step=0 delete key={95} sid=0 osp=0
+---/lua [primary] I> drop first tuple (0): step=1 delete key={96} sid=0 osp=0
+---/lua [primary] I> drop first tuple (0): step=2 delete key={97} sid=0 osp=0
+---/lua [primary] I> drop first tuple (0): step=3 delete key={98} sid=0 osp=0
+---/lua [primary] I> drop first tuple (0): step=4 delete key={99} sid=0 osp=0
+---/lua [primary] I> drop first tuple (fb) done with no tuple in sid=0 osp=0
 

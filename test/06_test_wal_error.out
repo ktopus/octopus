@@ -28,15 +28,15 @@ Errors in octopus.log
 ---/wlog_run log_io_wlog.m:--- E> _wlog_prepare: can't create xlog with lsn:2: Permission denied
 ---/wlog_run log_io_wlog.m:--- E> _wlog_run: append_row failed
 ---/sched log_io_wlog.m:--- [primary] E> wlog_pipe_recv: write to WLOG error [request/reply epoch:1/2]
----/iproto[primary]/worker log_io_raft.m:--- [primary] E> raft_append_snap: shard:0 can't store row:xlog/shard_create locally
+---/iproto/worker/primary log_io_raft.m:--- [primary] E> raft_append_snap: shard:0 can't store row:xlog/shard_create locally
 ---/wlog_run log_io_xlog.m:--- E> xdir_open_for_write: open of '//00000000000000000002.xlog.inprogress' for writing failed: Permission denied
 ---/wlog_run log_io_wlog.m:--- E> _wlog_prepare: can't create xlog with lsn:2: Permission denied
 ---/wlog_run log_io_wlog.m:--- E> _wlog_run: append_row failed
 ---/sched log_io_wlog.m:--- [primary] E> wlog_pipe_recv: write to WLOG error [request/reply epoch:2/3]
----/iproto[primary]/worker log_io_raft.m:--- [primary] E> raft_append_snap: shard:0 can't store row:xlog/shard_create locally
+---/iproto/worker/primary log_io_raft.m:--- [primary] E> raft_append_snap: shard:0 can't store row:xlog/shard_create locally
 ---/wlog_run log_io_xlog.m:--- E> xdir_open_for_write: open of '//00000000000000000002.xlog.inprogress' for writing failed: Permission denied
 ---/wlog_run log_io_wlog.m:--- E> _wlog_prepare: can't create xlog with lsn:2: Permission denied
 ---/wlog_run log_io_wlog.m:--- E> _wlog_run: append_row failed
 ---/sched log_io_wlog.m:--- [primary] E> wlog_pipe_recv: write to WLOG error [request/reply epoch:3/4]
----/iproto[primary]/worker log_io_raft.m:--- [primary] E> raft_append_snap: shard:0 can't store row:xlog/shard_create locally
+---/iproto/worker/primary log_io_raft.m:--- [primary] E> raft_append_snap: shard:0 can't store row:xlog/shard_create locally
 
