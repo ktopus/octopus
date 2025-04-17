@@ -181,7 +181,7 @@ octopus_ev_cb_invoke (void* _w, int _revents)
 		if (fiber_is_zombie ((Fiber*)((ev_watcher*)_w)->cb))
 		{
 			say_error ("%s: there is an event, that associated with zombie fiber. "
-					   "Probable this is bug in LUA code", __func__);
+					   "Probable there is a bug in LUA code", __func__);
 			return;
 		}
 
