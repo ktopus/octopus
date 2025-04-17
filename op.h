@@ -293,9 +293,9 @@ void box_rollback (struct box_txn* _txn);
  */
 void prepare_replace (struct box_op* _bop, size_t _cardinality, const void* _data, u32 _len);
 
-#if CFG_lua_path || CFG_caml_path
+#if CFG_lua_path
 /**
- * @brief Обработка вызова процедур Ocaml и/или LUA
+ * @brief Обработка вызова процедур LUA
  */
 void box_proc_cb (struct netmsg_head* _wbuf, struct iproto* _request);
 #endif

@@ -27,9 +27,6 @@
 #if CFG_lua_path
 #import <mod/box/src-lua/moonbox.h>
 #endif
-#if CFG_caml_path
-#import <mod/box/src-ml/camlbox.h>
-#endif
 
 #include <stdint.h>
 
@@ -2617,7 +2614,7 @@ box_txn_alloc (u16 _sid, const char* _name, bool _rlock)
 	return txn;
 }
 
-#if CFG_lua_path || CFG_caml_path
+#if CFG_lua_path
 void
 box_proc_cb (struct netmsg_head* _wbuf, struct iproto* _request)
 {
@@ -2698,17 +2695,12 @@ box_proc_cb (struct netmsg_head* _wbuf, struct iproto* _request)
 
 	@try
 	{
-#if CFG_lua_path
 		//
-		// Если запуск Ocaml-процедур не поддерживается или она завершилась
-		// неудачно, то запускаем LUA процедуру и коммитим изменения после
-		// её завершения
+		// Запускаем LUA процедуру и коммитим изменения после её
+		// завершения
 		//
 		box_dispatch_lua (_wbuf, _request);
 		box_commit (txn);
-#else
-		iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "LUA is not supported");
-#endif
 	}
 	@catch (Error* e)
 	{

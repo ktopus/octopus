@@ -1781,7 +1781,7 @@ box_init_primary (struct iproto_service* _primary)
 	service_register_iproto_full (_primary, DROP_INDEX         , "box_DROP_INDEX"         , box_meta_cb, IPROTO_ON_LEADER|IPROTO_WLOCK);
 	service_register_iproto_full (_primary, TRUNCATE           , "box_TRUNCATE"           , box_meta_cb, IPROTO_ON_LEADER|IPROTO_WLOCK);
 
-#if CFG_lua_path || CFG_caml_path
+#if CFG_lua_path
 	//
 	// LUA-скрипты, которые могут менять данные запускаются только на лидере.
 	// Таким образом гарантируется, что поведение octopus4 с точки зрения
@@ -1832,7 +1832,7 @@ box_init_secondary (struct iproto_service* _secondary)
 		service_register_iproto (_secondary, DROP_INDEX         , box_roerr, IPROTO_LOCAL|IPROTO_NONBLOCK);
 		service_register_iproto (_secondary, TRUNCATE           , box_roerr, IPROTO_LOCAL|IPROTO_NONBLOCK);
 
-#if CFG_lua_path || CFG_caml_path
+#if CFG_lua_path
 		//
 		// LUA-скрипты, которые могут менять данные заблокированы
 		//
@@ -1870,14 +1870,6 @@ box_init_finalize (struct iproto_service* _primary, struct iproto_service* _seco
 	// есть
 	//
 	luaO_require_or_panic ("box_init", false, NULL);
-#endif
-
-#if CFG_caml_path
-	//
-	// Инициализация подсистемы запуска Ocaml-скриптов
-	//
-	extern void oct_caml_plugins ();
-	oct_caml_plugins ();
 #endif
 
 	say_info ("%s: %s fully initialized", __func__, g_module_name);
