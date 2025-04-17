@@ -75,7 +75,6 @@ endif
 all: $(binary) $(foreach client,$(clients),$(client)_all)
 
 subdirs += third_party
-subdirs += src-ml
 subdirs += src-lua
 subdirs += $(foreach dir,$(modules),mod/$(dir))
 subdirs += $(foreach dir,$(clients),client/$(dir))
