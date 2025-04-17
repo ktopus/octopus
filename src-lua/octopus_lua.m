@@ -96,7 +96,7 @@ luaO_getL ()
 	return (fiber->L && !fiber->Lyield) ? fiber->L : luaO_getrootL ();
 }
 
-bool
+void
 luaO_checkctx (lua_State* _L, const char* _fname)
 {
 	//
@@ -127,8 +127,6 @@ luaO_checkctx (lua_State* _L, const char* _fname)
 		lua_pushfstring (_L, "%s: can't be called from sched fiber", _fname);
 		lua_error (_L);
 	}
-
-	return true;
 }
 
 /**

@@ -258,8 +258,7 @@ luaO_fiber_yield (lua_State* _L)
 	//
 	// Проверяем возможность вызова функции в данном контексте
 	//
-	if (!luaO_checkctx (_L, "fiber.yield"))
-		return 0;
+	luaO_checkctx (_L, "fiber.yield");
 
 	//
 	// Функция вызывается без параметров
@@ -318,8 +317,7 @@ luaO_fiber_idle (lua_State* _L)
 	//
 	// Проверяем возможность вызова функции в данном контексте
 	//
-	if (!luaO_checkctx (_L, "fiber.idle"))
-		return 0;
+	luaO_checkctx (_L, "fiber.idle");
 
 	//
 	// Функция вызывается без параметров
@@ -377,8 +375,7 @@ luaO_fiber_sleep (lua_State* _L)
 	//
 	// Проверяем возможность вызова функции в данном контексте
 	//
-	if (!luaO_checkctx (_L, "fiber.sleep"))
-		return 0;
+	luaO_checkctx (_L, "fiber.sleep");
 
 	//
 	// Функция вызывается с одним параметром
@@ -438,8 +435,7 @@ luaO_fiber_cancel (lua_State* _L)
 	//
 	// Проверяем возможность вызова функции в данном контексте
 	//
-	if (!luaO_checkctx (_L, "fiber.cancel"))
-		return 0;
+	luaO_checkctx (_L, "fiber.cancel");
 
 	//
 	// Функция вызывается с одним параметром

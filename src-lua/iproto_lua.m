@@ -128,11 +128,7 @@ luaO_iproto_egress_send (lua_State* _L)
 	//
 	// Проверяем контекст вызова
 	//
-	if (!luaO_checkctx (_L, "egress.send"))
-	{
-		lua_pushliteral (_L, "egress.send: can't run inside of transaction");
-		lua_error (_L);
-	}
+	luaO_checkctx (_L, "egress.send");
 
 	//
 	// Первые два параметра обязательны
@@ -347,11 +343,7 @@ luaO_iproto_mbox_wait (lua_State* _L)
 	//
 	// Проверяем контекст вызова
 	//
-	if (!luaO_checkctx (_L, "mbox.wait"))
-	{
-		lua_pushliteral (_L, "mbox.wait: can't run inside of transaction");
-		lua_error (_L);
-	}
+	luaO_checkctx (_L, "mbox.wait");
 
 	//
 	// Первый параметр обязателей

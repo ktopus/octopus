@@ -234,11 +234,7 @@ luaO_socket_connect (lua_State* _L)
 	//
 	// Проверяем возможность вызова функции в данном контексте
 	//
-	if (!luaO_checkctx (_L, "socket.connect"))
-	{
-		lua_pushliteral (_L, "socket.connect: can't run inside of transaction");
-		lua_error (_L);
-	}
+	luaO_checkctx (_L, "socket.connect");
 
 	//
 	// Первые два параметра обязателены
@@ -430,11 +426,7 @@ luaO_socket_recv (lua_State* _L)
 	//
 	// Проверяем контекст вызова
 	//
-	if (!luaO_checkctx (_L, "socket.recv"))
-	{
-		lua_pushliteral (_L, "socket.recv: can't run inside of transaction");
-		lua_error (_L);
-	}
+	luaO_checkctx (_L, "socket.recv");
 
 	//
 	// Первые два параметра обязательны
@@ -562,11 +554,7 @@ luaO_socket_write (lua_State* _L)
 	//
 	// Проверяем контекст вызова
 	//
-	if (!luaO_checkctx (_L, "socket.write"))
-	{
-		lua_pushliteral (_L, "socket.write: can't run inside of transaction");
-		lua_error (_L);
-	}
+	luaO_checkctx (_L, "socket.write");
 
 	//
 	// Первые два параметра обязательны
@@ -760,11 +748,7 @@ luaO_socket_writev (lua_State* _L)
 	//
 	// Проверяем контекст вызова
 	//
-	if (!luaO_checkctx (_L, "socket.writev"))
-	{
-		lua_pushliteral (_L, "socket.writev: can't run inside of transaction");
-		lua_error (_L);
-	}
+	luaO_checkctx (_L, "socket.writev");
 
 	//
 	// Первые два параметра обязательны
@@ -883,7 +867,7 @@ static struct slab_cache g_luaO_sbox_entry_cache;
 static struct luaO_sbox_entry*
 luaO_sbox_find_fd (struct luaO_sbox* _sb, int _fd)
 {
-	assert (_sb);
+	assert (_sb && _sb->fb);
 
 	struct luaO_sbox_entry* e;
 	TAILQ_FOREACH (e, &_sb->list, link)
@@ -901,7 +885,7 @@ luaO_sbox_find_fd (struct luaO_sbox* _sb, int _fd)
 static struct luaO_sbox_entry*
 luaO_sbox_find_io (struct luaO_sbox* _sb, void* _io)
 {
-	assert (_sb);
+	assert (_sb && _sb->fb);
 
 	struct luaO_sbox_entry* e;
 	TAILQ_FOREACH (e, &_sb->list, link)
@@ -917,9 +901,8 @@ void
 luaO_sbox_init (struct luaO_sbox* _sb)
 {
 	assert (fiber != sched);
-	assert (_sb);
+	assert (_sb && !_sb->fb);
 	assert (TAILQ_EMPTY (&_sb->list));
-	assert (!_sb->fb);
 
 	TAILQ_INIT (&_sb->list);
 	_sb->fb = fiber;
@@ -928,7 +911,7 @@ luaO_sbox_init (struct luaO_sbox* _sb)
 void
 luaO_sbox_add (struct luaO_sbox* _sb, int _fd, int _events)
 {
-	assert (_sb);
+	assert (_sb && _sb->fb);
 	assert (_fd >= 0);
 	assert (_events != 0);
 
@@ -958,7 +941,7 @@ luaO_sbox_add (struct luaO_sbox* _sb, int _fd, int _events)
 void
 luaO_sbox_rm (struct luaO_sbox* _sb, int _fd)
 {
-	assert (_sb);
+	assert (_sb && _sb->fb);
 	assert (_fd >= 0);
 
 	//
@@ -977,11 +960,16 @@ luaO_sbox_rm (struct luaO_sbox* _sb, int _fd)
 void
 luaO_sbox_restart (struct luaO_sbox* _sb)
 {
-	assert (_sb);
+	assert (_sb && _sb->fb);
 
 	//
 	// Рестартовать прослушивание событий на сокетах можно из
 	// любой нити, это безопасно
+	//
+	// FIXME: после вызова restart нить обязана так или иначе остановить
+	//        работу бокса до своего завершения, иначе уведомление о
+	//        событии может придти к зомби нити, так как удаление переменной
+	//        сборщиком мусора может быть выполнено позже
 	//
 
 	struct luaO_sbox_entry* e;
@@ -995,7 +983,7 @@ luaO_sbox_restart (struct luaO_sbox* _sb)
 void
 luaO_sbox_stop (struct luaO_sbox* _sb)
 {
-	assert (_sb);
+	assert (_sb && _sb->fb);
 
 	//
 	// Останавливать прослушивание событий на сокетах можно из
@@ -1123,11 +1111,7 @@ luaO_sbox_wait (lua_State* _L)
 	//
 	// Проверяем контекст вызова
 	//
-	if (!luaO_checkctx (_L, "sbox.wait"))
-	{
-		lua_pushliteral (_L, "sbox.wait: can't run inside of transaction");
-		lua_error (_L);
-	}
+	luaO_checkctx (_L, "sbox.wait");
 
 	//
 	// Первый параметр обязателен
@@ -1196,7 +1180,7 @@ luaO_sbox_wait (lua_State* _L)
 int
 luaO_sbox_count (struct luaO_sbox* _sb)
 {
-	assert (_sb);
+	assert (_sb && _sb->fb);
 
 	//
 	// Подсчитывать число сокетов можно из любой нити, это безопасно
@@ -1212,7 +1196,7 @@ luaO_sbox_count (struct luaO_sbox* _sb)
 void
 luaO_sbox_reset (struct luaO_sbox* _sb)
 {
-	assert (_sb);
+	assert (_sb && _sb->fb);
 
 	//
 	// Сбрасывать бокс в начальное состояние можно из любой нити, это

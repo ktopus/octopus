@@ -117,7 +117,7 @@ lua_State* luaO_getL ();
 /**
  * @brief Проверка контекста вызова функции для функций, передающих управление
  */
-bool luaO_checkctx (lua_State* _L, const char* _fname);
+void luaO_checkctx (lua_State* _L, const char* _fname);
 
 /**
  * @brief Вывод трассировки для виртуальной LUA-машины
