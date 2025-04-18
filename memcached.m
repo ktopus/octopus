@@ -1468,7 +1468,7 @@ memcached_send (struct iproto_egress* _peer, const struct iproto* _msg,
 				const struct iovec* _iov, int _iovcnt)
 {
 	struct iproto_mbox mbox = IPROTO_MBOX_INITIALIZER (mbox, fiber->pool);
-	if (iproto_mbox_send (&mbox, _peer, _msg, _iov, _iovcnt) <= 0)
+	if (!iproto_mbox_send (&mbox, _peer, _msg, _iov, _iovcnt))
 		return NULL;
 
 	struct iproto* reply = memcached_mbox_timedwait (&mbox, cfg.memcached_iproto_timeout);
@@ -1557,8 +1557,8 @@ memcached_broadcast (struct iproto_mbox* _mbox, bool _leader_only, u16 _scount,
 			// для соединения с данным инстансом (например, если инстанс не
 			// доступен и запросы отправить не удаётся)
 			//
-			int sync = iproto_mbox_send (_mbox, peer, &msg, _iov, _iovcnt);
-			if (sync <= 0)
+			uint32_t sync = iproto_mbox_send (_mbox, peer, &msg, _iov, _iovcnt);
+			if (sync == 0)
 				iproto_raise_fmt (ERR_CODE_LEADER_UNKNOW, "can't send request to leader "
 														  "of shard:%"PRIu16, _sids[i]);
 		}
