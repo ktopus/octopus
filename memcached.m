@@ -1557,8 +1557,7 @@ memcached_broadcast (struct iproto_mbox* _mbox, bool _leader_only, u16 _scount,
 			// для соединения с данным инстансом (например, если инстанс не
 			// доступен и запросы отправить не удаётся)
 			//
-			uint32_t sync = iproto_mbox_send (_mbox, peer, &msg, _iov, _iovcnt);
-			if (sync == 0)
+			if (!iproto_mbox_send (_mbox, peer, &msg, _iov, _iovcnt))
 				iproto_raise_fmt (ERR_CODE_LEADER_UNKNOW, "can't send request to leader "
 														  "of shard:%"PRIu16, _sids[i]);
 		}
