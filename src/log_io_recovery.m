@@ -258,7 +258,7 @@ static struct iproto*
 rcvr_send (struct iproto_egress* _peer, const struct iproto* _msg, const struct iovec* _iov, int _iovcnt)
 {
 	struct iproto_mbox mbox = IPROTO_MBOX_INITIALIZER (mbox, fiber->pool);
-	if (iproto_mbox_send (&mbox, _peer, _msg, _iov, _iovcnt) == 0)
+	if (!iproto_mbox_send (&mbox, _peer, _msg, _iov, _iovcnt))
 		return NULL;
 
 	struct iproto* msg = rcvr_mbox_timedwait (&mbox, 0.5);

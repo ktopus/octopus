@@ -246,7 +246,7 @@ vsay(int level, const char *filename, unsigned line,
 	ev_now_update();
 
 	if (fiber != nil)
-		p += snprintf(buf + p, len - p, "%.3f %i %i/%s", ev_now(), getpid(), fiber->fid, fiber->name);
+		p += snprintf(buf + p, len - p, "%.3f %i %"PRIu32"/%s", ev_now(), getpid(), fiber->fid, fiber->name);
 	else
 		p += snprintf(buf + p, len - p, "%.3f %i", ev_now(), getpid());
 

@@ -458,7 +458,7 @@ class RunEnv < TinyRakeEmbed
 			wal_fsync_delay = 0
 			nop_hb_delay = 5
 			rows_per_wal = 5000
-			coredump = 0.00017
+			coredump = 0.1
 			seed = "0b"
 		EOD
 

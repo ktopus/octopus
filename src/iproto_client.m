@@ -48,19 +48,19 @@
 #endif
 
 static struct slab_cache g_future_cache;
-static struct mh_i32_t* g_sync2future;
+static struct mh_u32_t* g_sync2future;
 
 /**
  * @brief Сгенерировать уникальный в пределах инстанса идентификатор запроса
  */
-static u32
+static uint32_t
 iproto_next_sync ()
 {
-	static u32 g_iproto_sync = 0;
+	static uint32_t g_iproto_sync = 0;
 
 	do
 		++g_iproto_sync;
-	while ((g_iproto_sync == 0) || mh_i32_exist (g_sync2future, g_iproto_sync));
+	while ((g_iproto_sync == 0) || mh_u32_exist (g_sync2future, g_iproto_sync));
 
 	return g_iproto_sync;
 }
@@ -87,7 +87,7 @@ mbox_future (struct iproto_egress* _dst, struct iproto_mbox* _mbox, const struct
 	// Помещаем регистратор в глобальный кэш для быстрого поиска при обработке
 	// ответа
 	//
-	mh_i32_put (g_sync2future, _sync, future, NULL);
+	mh_u32_put (g_sync2future, _sync, future, NULL);
 
 	//
 	// Добавляем регистратор в конец (!!!) очереди сообщений, ожидающих ответа.
@@ -139,7 +139,7 @@ proxy_future (struct iproto_egress* _dst, struct iproto_ingress* _src, const str
 	// Помещаем регистратор в глобальный кэш для быстрого поиска при обработке
 	// ответа
 	//
-	mh_i32_put (g_sync2future, _sync, future, NULL);
+	mh_u32_put (g_sync2future, _sync, future, NULL);
 
 	//
 	// Добавляем регистратор в конец (!!!) очереди сообщений, ожидающих ответа.
@@ -261,7 +261,7 @@ prepare (struct iproto_egress* _peer)
 		ev_io_start (&_peer->out);
 }
 
-static int
+static uint32_t
 msg_send_wrap (struct iproto_egress* _peer, u32 _wrap_code, const struct iproto* _msg, const struct iovec* _iov, int _iovcnt)
 {
 	assert (_peer);
@@ -327,7 +327,7 @@ msg_send_wrap (struct iproto_egress* _peer, u32 _wrap_code, const struct iproto*
 	return msg->sync;
 }
 
-static int
+static uint32_t
 msg_send (struct iproto_egress* _peer, const struct iproto* _msg, const struct iovec* _iov, int _iovcnt)
 {
 	assert (_peer);
@@ -357,7 +357,7 @@ msg_send (struct iproto_egress* _peer, const struct iproto* _msg, const struct i
 	return msg->sync;
 }
 
-int
+uint32_t
 iproto_mbox_send (struct iproto_mbox* _mbox, struct iproto_egress* _peer, const struct iproto* _msg, const struct iovec* _iov, int _iovcnt)
 {
 	assert (_mbox);
@@ -367,12 +367,12 @@ iproto_mbox_send (struct iproto_mbox* _mbox, struct iproto_egress* _peer, const 
 	//
 	// Отправляем запрос
 	//
-	int sync = msg_send (_peer, _msg, _iov, _iovcnt);
+	uint32_t sync = msg_send (_peer, _msg, _iov, _iovcnt);
 	//
 	// Если запрос успешно записан в выходной буфер и задан @a _mbox,
 	// то регистрируем @a _mbox для получения ответа
 	//
-	if (sync > 0)
+	if (sync)
 		mbox_future (_peer, _mbox, _msg, sync);
 
 	return sync;
@@ -390,7 +390,7 @@ iproto_mbox_broadcast (struct iproto_mbox* _mbox, struct iproto_egress_list* _pe
 	struct iproto_egress* peer;
 	SLIST_FOREACH (peer, _peers, link)
 	{
-		if (iproto_mbox_send (_mbox, peer, _msg, _iov, _iovcnt) > 0)
+		if (iproto_mbox_send (_mbox, peer, _msg, _iov, _iovcnt))
 			++count;
 	}
 
@@ -410,7 +410,7 @@ iproto_mbox_broadcast2 (struct iproto_mbox* _mbox, struct iproto_egress* _peers[
 	{
 		if (_peers[i])
 		{
-			if (iproto_mbox_send (_mbox, _peers[i], _msg, _iov, _iovcnt) > 0)
+			if (iproto_mbox_send (_mbox, _peers[i], _msg, _iov, _iovcnt))
 				++count;
 		}
 	}
@@ -480,7 +480,7 @@ iproto_sync_send (struct iproto_egress* _peer, const struct iproto* _msg, const 
 	return reply;
 }
 
-int
+uint32_t
 iproto_proxy_send (struct iproto_egress* _to, struct iproto_ingress* _from,
 				   const struct stat_name* _name _unused_, u32 _wrap_code,
 				   const struct iproto* _msg, const struct iovec* _iov, int _iovcnt)
@@ -489,7 +489,7 @@ iproto_proxy_send (struct iproto_egress* _to, struct iproto_ingress* _from,
 	assert (_from);
 	assert (_msg);
 
-	int sync = _wrap_code ? msg_send_wrap (_to, _wrap_code, _msg, _iov, _iovcnt) : msg_send (_to, _msg, _iov, _iovcnt);
+	uint32_t sync = _wrap_code ? msg_send_wrap (_to, _wrap_code, _msg, _iov, _iovcnt) : msg_send (_to, _msg, _iov, _iovcnt);
 	if (sync > 0)
 		proxy_future (_to, _from, _msg, sync);
 
@@ -593,7 +593,7 @@ iproto_future_err (struct iproto_future* _future)
 	//
 	// Удаляем запрос из глобального списка
 	//
-	mh_i32_remove (g_sync2future, _future->sync, NULL);
+	mh_u32_remove (g_sync2future, _future->sync, NULL);
 
 	//
 	// В зависимости от типа запроса либо сообщаем об ошибке либо просто
@@ -722,7 +722,7 @@ iproto_future_resolve (struct iproto_egress* _peer, struct iproto* _msg)
 	//
 	// Ищем в списке запрос, соответствующий ответу
 	//
-	u32 k = mh_i32_get (g_sync2future, _msg->sync);
+	u32 k = mh_u32_get (g_sync2future, _msg->sync);
 
 	//
 	// Если запрос найден, то удаляем его из списков ожидающих ответа
@@ -731,9 +731,9 @@ iproto_future_resolve (struct iproto_egress* _peer, struct iproto* _msg)
 	struct iproto_future* future = NULL;
 	if (k != mh_end (g_sync2future))
 	{
-		future = mh_i32_value (g_sync2future, k);
+		future = mh_u32_value (g_sync2future, k);
 		TAILQ_REMOVE (&_peer->future, future, link);
-		mh_i32_del (g_sync2future, k);
+		mh_u32_del (g_sync2future, k);
 	}
 
 	//
@@ -976,7 +976,7 @@ static void __attribute__((constructor))
 init_iproto_client (void)
 {
 	slab_cache_init (&g_future_cache, sizeof (struct iproto_future), SLAB_GROW, "net_io/iproto_future");
-	g_sync2future = mh_i32_init (xrealloc);
+	g_sync2future = mh_u32_init (xrealloc);
 }
 
 register_source ()

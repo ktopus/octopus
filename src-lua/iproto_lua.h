@@ -27,8 +27,7 @@ struct luaO_iproto_mbox
 };
 
 void luaO_iproto_mbox_init (struct luaO_iproto_mbox* _mbox);
-int luaO_iproto_mbox_send (struct luaO_iproto_mbox* _mbox, struct luaO_iproto_egress* _e, u16 _msg, u16 _sid, void* _data, int _len);
-//int gc_iproto_mbox_wait (struct luaO_iproto_mbox* _mbox, int _count, double _timeout);
+uint32_t luaO_iproto_mbox_send (struct luaO_iproto_mbox* _mbox, struct luaO_iproto_egress* _e, u16 _msg, u16 _sid, void* _data, int _len);
 int luaO_iproto_mbox_sent (struct luaO_iproto_mbox* _mbox);
 int luaO_iproto_mbox_count (struct luaO_iproto_mbox* _mbox);
 struct iproto* luaO_iproto_mbox_get (struct luaO_iproto_mbox* _mbox);

@@ -37,8 +37,18 @@
 #define mh_val_t void *
 #include <mhash.h>
 
+#define mh_name _u32
+#define mh_key_t u32
+#define mh_val_t void *
+#include <mhash.h>
+
 #define mh_name _i64
 #define mh_key_t i64
+#define mh_val_t void *
+#include <mhash.h>
+
+#define mh_name _u64
+#define mh_key_t u64
 #define mh_val_t void *
 #include <mhash.h>
 

@@ -78,7 +78,7 @@ static uint32_t g_last_used_fid;
  * Используется при назначении нити идентификатора для гарантии его
  * уникальности.
  */
-static struct mh_i32_t* g_fibers_registry = NULL;
+static struct mh_u32_t* g_fibers_registry = NULL;
 
 /**
  * @brief Очередь на асинхронную передачу управления
@@ -673,7 +673,7 @@ fiber_wait4child (pid_t _pid)
 static void
 register_fid (struct Fiber* _fiber)
 {
-	mh_i32_put (g_fibers_registry, _fiber->fid, _fiber, NULL);
+	mh_u32_put (g_fibers_registry, _fiber->fid, _fiber, NULL);
 }
 
 /**
@@ -682,7 +682,7 @@ register_fid (struct Fiber* _fiber)
 static void
 unregister_fid (struct Fiber* _fiber)
 {
-	mh_i32_remove (g_fibers_registry, _fiber->fid, NULL);
+	mh_u32_remove (g_fibers_registry, _fiber->fid, NULL);
 }
 
 /**
@@ -1490,10 +1490,10 @@ fiber_getv ()
 struct Fiber*
 fiber_byid (u32 _fid)
 {
-	u32 k = mh_i32_get (g_fibers_registry, _fid);
+	u32 k = mh_u32_get (g_fibers_registry, _fid);
 	if (k == mh_end (g_fibers_registry))
 		return NULL;
-	return mh_i32_value (g_fibers_registry, k);
+	return mh_u32_value (g_fibers_registry, k);
 }
 
 /**
@@ -1546,7 +1546,7 @@ fiber_init (const char* _sched_name)
 	//
 	// Хэш для связи идентификаторов нитей с нитями
 	//
-	g_fibers_registry = mh_i32_init (xrealloc);
+	g_fibers_registry = mh_u32_init (xrealloc);
 
 	//
 	// Создаём псевдо-нить, которая будет представлять основной поток, в

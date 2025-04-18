@@ -38,12 +38,6 @@ module (...)
 -- регистрировать и вызывать LUA-функции из C-кода
 --
 ffi.cdef [[
-	union pack32
-	{
-		char ch[4];
-		u32 v32;
-	};
-
 	struct iproto;
 	struct iproto_egress;
 	struct luaO_iproto_egress
@@ -63,7 +57,7 @@ ffi.cdef [[
 	void luaO_iproto_egress_close (struct luaO_iproto_egress* _e);
 
 	void luaO_iproto_mbox_init (struct luaO_iproto_mbox* _mbox);
-	int luaO_iproto_mbox_send (struct luaO_iproto_mbox* _mbox, struct luaO_iproto_egress* _e, u16 _msg, u16 _sid, void* _data, int _len);
+	uint32_t luaO_iproto_mbox_send (struct luaO_iproto_mbox* _mbox, struct luaO_iproto_egress* _e, u16 _msg, u16 _sid, void* _data, int _len);
 	int luaO_iproto_mbox_sent (struct luaO_iproto_mbox* _mbox);
 	int luaO_iproto_mbox_count (struct luaO_iproto_mbox* _mbox);
 	struct iproto* luaO_iproto_mbox_get (struct luaO_iproto_mbox* _mbox);
@@ -90,12 +84,6 @@ local iproto_retcode_ptr_t = ffi.typeof ('struct iproto_retcode*')
 -- можно было задать размер поля данных
 --
 local iproto_msg_t = ffi.typeof ('struct iproto')
-
---
--- Буфер для преобразования number в строку, содержащую его представление
--- в виде 32-х битного беззнакового целого числа и обратно
---
-local pack32 = ffi.new ('union pack32')
 
 --
 -- Методы управления iproto-соединением
@@ -312,23 +300,12 @@ end
 --        крайне неэффективен. Нужно искать какое-то другое решение, но
 --        пока так. Можно сделать собственный тип хэш u32 на void*
 --
-function iproto.key (_sync)
-	pack32.v32 = _sync
-	return ffi.string (pack32.ch, 4)
-end
+iproto.key = ilb.key
 
 --
 -- Обратное преобразование
 --
--- Нужно редко, поэтому можно использовать излишества в виде assert и
--- проверок
---
-function iproto.sync (_key)
-	assert ((_key ~= nil) and (type (_key) == 'string') and (#_key == 4))
-
-	ffi.copy (pack32.ch, _key, 4)
-	return pack32.v32
-end
+iproto.sync = ilb.sync
 
 --
 -- Полный размер iproto-сообщения

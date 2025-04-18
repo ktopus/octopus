@@ -1772,6 +1772,11 @@ static bool
 raft_wlog_entry (Raft* _self, struct log_entry* _le, bool _wait)
 {
 	assert (_self && _le);
+
+	if (_le->waiter || (_le->flags&(LOG_ENTRY_FLAG_PERSIST|LOG_ENTRY_FLAG_PERSIST_FAILED|LOG_ENRTY_FLAG_PERSIST_WAIT_SUBMIT)))
+		panic ("%s: _le->waiter = %p, _le->waitat = %s, _le->flags = %"PRIu8,
+			   __func__, _le->waiter, _le->waitat, _le->flags);
+
 	assert (!_le->waiter);
 	assert ((_le->flags&(LOG_ENTRY_FLAG_PERSIST|LOG_ENTRY_FLAG_PERSIST_FAILED|LOG_ENRTY_FLAG_PERSIST_WAIT_SUBMIT)) == 0);
 	assert ((_le->tag&TAG_TYPE_MASK) == TAG_TYPE_XLOG);
@@ -2315,7 +2320,7 @@ raft_as_candidate (Raft* _self, u64 _term)
 	if (_self->m_role_recursion++ == 0)
 	{
 		//
-		// Пре переходе к роли кандидата все закоммиченные записи должны
+		// При переходе к роли кандидата все закоммиченные записи должны
 		// быть применены к объекту состояния, а все нити работы с логом
 		// остановлены. Требовать полный коммит нельзя, так как кандидат
 		// как раз и должен сначала весь лог закоммитить

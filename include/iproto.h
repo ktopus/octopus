@@ -579,7 +579,7 @@ struct iproto* iproto_rbuf_req (struct netmsg_io* _io);
  * что ответ будет ожидаться на заданном @a _mbox или не будет ожидаться
  * вообще (если @a _mbox == NULL)
  */
-int iproto_mbox_send (struct iproto_mbox* _mbox, struct iproto_egress* _peer, const struct iproto* _msg, const struct iovec* _iov, int _iovcnt);
+uint32_t iproto_mbox_send (struct iproto_mbox* _mbox, struct iproto_egress* _peer, const struct iproto* _msg, const struct iovec* _iov, int _iovcnt);
 
 /**
  * @brief Отправить запрос по заданному списку соединений
@@ -633,8 +633,8 @@ struct iproto* iproto_sync_send (struct iproto_egress* _peer, const struct iprot
  * ожидание ответа превысит заданный в коде TTL, то клиенту будет отправлено
  * сообщение об ошибке.
  */
-int iproto_proxy_send (struct iproto_egress* _to, struct iproto_ingress* _from, const struct stat_name* _name,
-					   u32 _wrap_code, const struct iproto* _msg, const struct iovec* _iov, int _iovcnt);
+uint32_t iproto_proxy_send (struct iproto_egress* _to, struct iproto_ingress* _from, const struct stat_name* _name,
+							u32 _wrap_code, const struct iproto* _msg, const struct iovec* _iov, int _iovcnt);
 
 /**
  * @brief Создать/инициализировать соединение с заданным клиентом в заданном
