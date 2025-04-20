@@ -241,7 +241,8 @@ iproto_worker (va_list _ap)
 		// ситуации
 		//
 		struct worker_arg* w = yield ();
-		assert (!fiber_is_cancelled (fiber));
+		if (fiber_is_cancelled (fiber))
+			break;
 		assert (w && w->ih && w->r && w->io);
 
 		//
