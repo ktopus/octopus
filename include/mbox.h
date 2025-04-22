@@ -94,7 +94,7 @@ struct name {								\
 
 /**
  * @brief Ждать прихода заданного количества сообщений на mbox, таймаута
- *        или прерывания с помощью resume (..., NULL)
+ *        или прерывания с помощью fiber_resume/wake (..., NULL)
  */
 #define mbox_timedwait(__mbox, __count, __delay)                                  \
 ({                                                                                \
@@ -112,10 +112,10 @@ struct name {								\
 	LIST_INSERT_HEAD (&_0_mbox->consumer_list, &_0_consumer, conslink);           \
 	while (_0_mbox->msg_count < _0_count)                                         \
 	{                                                                             \
-		_0_msg = yield ();                                                        \
+		_0_msg = fiber_yield ();                                                  \
 		if (_0_msg == (void*)&_0_w) /* timeout */                                 \
 			_0_msg = NULL;                                                        \
-		if (!_0_msg) /* resume (..., NULL) или timeout */                         \
+		if (!_0_msg) /* fiber_resume/wake (..., NULL) или timeout */              \
 			break;                                                                \
 	}                                                                             \
 	LIST_REMOVE (&_0_consumer, conslink);                                         \
@@ -126,7 +126,7 @@ struct name {								\
 
 /**
  * @brief Ждать прихода одного ответа на mbox или прерывания с помощью
- *        resume (..., NULL)
+ *        fiber_resume/wake (..., NULL)
  */
 #define mbox_wait(__mbox) mbox_timedwait (__mbox, 1, 0)
 

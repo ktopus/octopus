@@ -222,11 +222,14 @@ int rbuf_len (const struct netmsg_io* _io);
 void rbuf_ltrim (struct netmsg_io* _io, int _size);
 ssize_t rbuf_recv (struct netmsg_io *_io, int _size);
 
-enum tac_result {
+enum tac_result
+{
 	tac_error = -1,
-	tac_wait = -2,
-	tac_alien_event = -3
+	tac_null = -2,
+	tac_alien_event = -3,
+	tac_wait = -4
 };
+
 enum tac_flag { TAC_RECONNECT = 1 };
 struct tac_state {
 	struct netmsg_io *io;
@@ -244,7 +247,7 @@ SLIST_HEAD(tac_list, tac_state);
  * @brief Асинхронная установка tcp соединени
  *
  * @param _s параметры соединения
- * @param _w результат, возвращённый yield при ожидании установки соединения
+ * @param _w результат, возвращённый fiber_yield при ожидании установки соединения
  * @param _src исходящий адрес
  * @param _timeout ожидания установки соединения
  */

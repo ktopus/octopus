@@ -44,7 +44,7 @@ luaO_fiber_stack (lua_State* _L)
  *               перечей управление другим нитям;
  *            б) удалить со стека переданные ей параметры (параметры должны
  *               быть замещены возвращаемыми значениями, так как это всё же
- *               не возврат из обычной функции, а resume потока)
+ *               не возврат из обычной функции, а fiber_resume потока)
  *            б) записать на стек результат и вернуть количество возвращённых
  *               параметров.
  *
@@ -231,7 +231,7 @@ luaO_fiber_create (lua_State* _L)
 }
 
 /**
- * @brief LUA fiber.yield вторая часть
+ * @brief LUA fiber.fiber_yield вторая часть
  */
 static int
 luaO_fiber_yield0 (lua_State* _L)
@@ -239,7 +239,7 @@ luaO_fiber_yield0 (lua_State* _L)
 	assert (fiber != sched);
 	assert (lua_gettop (_L) == 0);
 
-	yield ();
+	fiber_yield ();
 
 	//
 	// Замещаем результатом работы функции все параметры,

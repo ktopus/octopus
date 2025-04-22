@@ -55,9 +55,9 @@ oc_coro_create (struct octopus_coro* _coro, void (*_f) (void *), void *_data)
 	// размере стека "экономия" составит (16-4)*4096 = 48 Кбайт
 	//
 	// По умолчанию coro_stack_alloc распределяет стек размером 2Мб, что при
-	// большом количестве нитей получается жирновато. Пока используем 64K
+	// большом количестве нитей получается жирновато. Пока используем 32K
 	//
-	if (!coro_stack_alloc (&_coro->stack, 64*1024/sizeof (void*)))
+	if (!coro_stack_alloc (&_coro->stack, 32*1024/sizeof (void*)))
 		return NULL;
 
 	//

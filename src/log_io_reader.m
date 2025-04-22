@@ -1980,67 +1980,28 @@ reader_remote_connect (WLogReaderRemote* _self)
 		say_debug ("%s: connect to %s", __func__, sintoa (&_self->m_peer, NULL));
 
 		//
-		// Состояние соединения
-		//
-		struct tac_state s = {.daddr = _self->m_peer, .ev = {.fd = -1}};
-
-		//
-		// В данной переменной будем запоминать событие, которое вернёт yield для
-		// передачи в повторный вызов tcp_async_connect, чтобы он мог определить
-		// пришло ли событие изменения состояния сокета или таймаута
-		//
-		ev_watcher* w = NULL;
-
-		//
 		// Устанавливаем соединение
 		//
-		int state = tac_alien_event;
-		do
+		int state = tcp_connect (&_self->m_peer, NULL, 5/*timeout == 5 секунд*/);
+		switch (state)
 		{
-			state = tcp_async_connect (&s, w, NULL, 5/*timeout == 5 секунд*/);
-			switch (state)
-			{
-				//
-				// Ожидание установки соединения, таймаута или явного прерывания
-				//
-				case tac_wait:
-					w = yield ();
-					//
-					// Прерывание работы загрузчика
-					//
-					if (!w)
-					{
-						abort_tcp_async_connect (&s);
-						reader_state_add (_self, WLOG_READER_STATE_ABORT);
-						return -1;
-					}
-					break;
+			case tac_error:
+				say_warn ("%s: can't connect, %s", __func__, strerror_o (errno));
+				reader_state_add (_self, WLOG_READER_STATE_RETRY_LATER);
+				return -1;
 
-				//
-				// Соединение за заданное время установить не удалось или возникла
-				// ошибка настройки параметров сокета
-				//
-				case tac_error:
-					say_warn ("%s: can't connect, %s", __func__, strerror_o (errno));
-					reader_state_add (_self, WLOG_READER_STATE_RETRY_LATER);
-					return -1;
+			case tac_null:
+				say_warn ("%s: can't connect, cancelled", __func__);
+				reader_state_add (_self, WLOG_READER_STATE_ABORT);
+				return -1;
 
-				//
-				// Нас разбудило не событие из tac_state (ev или timer). Считаем
-				// это программной ошибкой и падаем
-				//
-				case tac_alien_event:
-					panic ("%s: wrong tcp_async_connect event", __func__);
-					return -1;
+			case tac_alien_event:
+				panic ("%s: wrong tcp_async_connect event", __func__);
+				return -1;
 
-				//
-				// Успешное соединение
-				//
-				default:
-					break;
-			}
+			default:
+				break;
 		}
-		while (state < 0);
 
 		//
 		// Настраиваем размер буфера для приёма данных. В неблокирующий режим

@@ -239,7 +239,7 @@ iproto_worker (va_list _ap)
 		// способ контроля передаваемого аргумента, чтобы ловить такие
 		// ситуации
 		//
-		struct worker_arg* w = yield ();
+		struct worker_arg* w = fiber_yield ();
 		if (fiber_is_cancelled (fiber))
 			break;
 		assert (w && w->ih && w->r && w->io);
@@ -836,7 +836,7 @@ iproto_local (struct iproto_ingress_svc* _io, struct iproto* _msg, struct iproto
 		stat_sum_static (g_statbase, IPROTO_BLOCK_OP, 1);
 		struct worker_arg wargs = {_ih, _msg, _io};
 		assert (wargs.ih && wargs.r && wargs.io);
-		resume (w, &wargs);
+		fiber_resume (w, &wargs);
 	}
 
 	return 1;

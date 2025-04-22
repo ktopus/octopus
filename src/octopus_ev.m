@@ -151,14 +151,14 @@ octopus_ev_cb_invoke (void* _w, int _revents)
 	assert (fiber == sched);
 	assert (_w);
 
-	((ev_watcher*)_w)->cb_revents = _revents;
-	if (((ev_watcher*)_w)->coro)
+	ev_watcher* w = _w;
+	w->cb_revents = _revents;
+	if (w->coro)
 	{
 		//
-		// Нить, которая вызывается через событие не должна находиться
-		// в состоянии вызова из какой-либо другой нити
+		// Нить, ожидающая данное событие
 		//
-		assert (!((Fiber*)((ev_watcher*)_w)->cb)->caller);
+		Fiber* f = (void*)w->cb;
 
 		//
 		// Из-за неправильного освобождения ресурсов при завершении
@@ -178,25 +178,43 @@ octopus_ev_cb_invoke (void* _w, int _revents)
 		//        новая нить? Она может начать получать не ожидаемые ею
 		//        события
 		//
-		if (fiber_is_zombie ((Fiber*)((ev_watcher*)_w)->cb))
+		if (fiber_is_zombie (f))
 		{
 			say_error ("%s: there is an event, that associated with zombie fiber. "
-					   "Probable there is a bug in LUA code", __func__);
+					   "Probable this is a bug", __func__);
 			return;
 		}
 
 		//
-		// Передаём управление заданной нити
+		// Нити, для которой установлен флаг CANCELLED события не посылаются
 		//
-		fiber         = (Fiber*)((ev_watcher*)_w)->cb;
-		fiber->caller = sched;
-		fiber->coro.w = _w;
-		EV_CB_LOG (((ev_watcher*)_w)->cb_src, fiber, _w);
-		oc_coro_transfer (&sched->coro.ctx, &fiber->coro.ctx);
+		if (fiber_is_cancelled (f))
+		{
+			say_error ("%s: there is an event, that associated with cancelled fiber. "
+					   "Probable this is a bug", __func__);
+			return;
+		}
+
+		//
+		// На критическом участке работы нити обработка событий запрещена
+		// даже если установлен флаг игнорирования CRITICAL
+		//
+		if (fiber_flags (f)&FIBER_FLAGS_CRITICAL)
+		{
+			say_error ("%s: there is an event, that associated with fiber in critical phase. "
+					   "Probable this is a bug", __func__);
+			return;
+		}
+
+		//
+		// Передаём управление заданной нити с ожиданием возврата
+		//
+		EV_CB_LOG (w->cb_src, f, _w);
+		fiber_resume (f, _w);
 	}
 	else
 	{
-		((ev_watcher*)_w)->cb ((ev_watcher*)_w, ((ev_watcher*)_w)->cb_revents);
+		w->cb (w, w->cb_revents);
 	}
 
 	//

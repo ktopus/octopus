@@ -89,78 +89,37 @@ luaO_socket_connect0 (lua_State* _L)
 #endif
 
 	//
-	// Состояние для выполнения асинхронного соединения
-	//
-	struct tac_state ts = {.ev = {.fd = -1}};
-
-	//
 	// Преобразуем адрес во внутренний формат (без проверки, она уже была
 	// сделана в первой части)
 	//
-	atosaddr (a, (struct sockaddr*)&ts.daddr);
+	struct sockaddr_in daddr;
+	atosaddr (a, (struct sockaddr*)&daddr);
 
 	//
-	// В данной переменной будем запоминать событие, которое вернёт yield для
-	// передачи в повторный вызов tcp_async_connect, чтобы он мог определить
-	// пришло ли событие изменения состояния сокета или таймаута
+	// Выполняем соединение
 	//
-	ev_watcher* w = NULL;
-
-	//
-	// Устанавливаем соединение
-	//
-	int state = tac_alien_event;
-	do
+	int state = tcp_connect (&daddr, NULL, t);
+	switch (state)
 	{
-		state = tcp_async_connect (&ts, w, NULL, t);
-		switch (state)
-		{
-			//
-			// Ожидание установки соединения, таймаута или явного прерывания
-			//
-			case tac_wait:
-				//
-				// Здесь управление передаётся другим нитям
-				//
-				w = yield ();
-				//
-				// Прерывание работы
-				//
-				if (!w)
-				{
-					say_error ("%s: connection to '%s' is cancelled", __func__, a);
-					abort_tcp_async_connect (&ts);
-					state = -1;
-				}
-				break;
+		case tac_error:
+			say_error ("%s: can't connect to '%s' with error %s", __func__, a,
+						strerror_o (errno));
+			state = -1;
+			break;
 
-			//
-			// Соединение за заданное время установить не удалось или возникла
-			// ошибка настройки параметров сокета
-			//
-			case tac_error:
-				say_error ("%s: can't connect to '%s' with error %s", __func__, a,
-						   strerror_o (errno));
-				state = -1;
-				break;
+		case tac_null:
+			say_error ("%s: connection to '%s' is cancelled", __func__, a);
+			state = -1;
+			break;
 
-			//
-			// Нас разбудило не событие из tac_state (ev или timer). Считаем
-			// это программной ошибкой и падаем
-			//
-			case tac_alien_event:
-				say_error ("%s: wrong tcp_async_connect event", __func__);
-				state = -1;
-				break;
+		case tac_alien_event:
+			say_error ("%s: wrong tcp_connect event", __func__);
+			state = -1;
+			break;
 
-			//
-			// Успешное соединение
-			//
-			default:
-				break;
-		}
+		default:
+			break;
 	}
-	while (state < 0);
 
 	//
 	// Настраиваем размер буфера для приёма данных. В неблокирующий режим
@@ -1025,7 +984,7 @@ luaO_sbox_wait0 (lua_State* _L)
 	//
 	// Передаём управление
 	//
-	void* w = yield ();
+	void* w = fiber_yield ();
 
 	//
 	// Чистим очередь асинхронной передачи управления и останавливаем

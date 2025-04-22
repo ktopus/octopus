@@ -168,7 +168,7 @@ slocker_worker (va_list _ap _unused_)
 		//
 		// Ждём сигнала об истечении времени простоя или задания на обработку
 		//
-		void* w = yield ();
+		void* w = fiber_yield ();
 		assert (!fiber_is_cancelled (fiber));
 		assert (w && ((fiber == SLIST_FIRST (&g_slocker_workers)) || (w == &timeout)));
 
@@ -412,7 +412,7 @@ slocker_recover_row (u16 _sid, const struct row_v14* _row, id<WLogReaderState> _
 		//
 		{
 			struct SLWArgs slwargs = {_sid, _row, _source};
-			resume (worker, &slwargs);
+			fiber_resume (worker, &slwargs);
 		}
 	}
 	@finally

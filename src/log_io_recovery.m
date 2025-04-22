@@ -2248,7 +2248,7 @@ rcvr_nop_hb_worker (va_list _ap _unused_)
 		//
 		// Ждём сигнала об истечении времени простоя или задания на обработку
 		//
-		void* w = yield ();
+		void* w = fiber_yield ();
 		assert (w && ((fiber == SLIST_FIRST (&g_nop_hb_workers)) || (w == &timeout)));
 
 		//
@@ -2449,7 +2449,7 @@ rcvr_nop_hb_writer (va_list _ap _unused_)
 						Fiber* worker = rcvr_nop_hb_get_worker ();
 						assert (worker);
 
-						resume (worker, &i);
+						fiber_resume (worker, &i);
 					}
 					//
 					// Иначе (синхронное схранением данных в журнале) сохраняем

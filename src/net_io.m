@@ -1128,6 +1128,9 @@ tcp_async_connect (struct tac_state* _s, ev_watcher* _w,
 		return tac_wait;
 	}
 
+	if (!_w)
+		return tac_null;
+
 	if ((_w != (ev_watcher*)&_s->ev) && (_w != (ev_watcher*)&_s->timer))
 		return tac_alien_event;
 
@@ -1190,14 +1193,13 @@ tcp_connect (struct sockaddr_in* _daddr, struct sockaddr_in* _saddr, ev_tstamp _
 		switch (r)
 		{
 			case tac_wait:
-				w = yield ();
+				w = fiber_yield ();
 				break;
 
 			case tac_error:
-				return -1;
-
+			case tac_null:
 			case tac_alien_event:
-				abort ();
+				abort_tcp_async_connect (&s);
 
 			default:
 				return r;
@@ -1229,7 +1231,7 @@ rendevouz (va_list ap)
 		// для того, чтобы явно пнуть данную нить при создании нового соединения,
 		// чтобы она начала его обработку как можно быстрее
 		//
-		ev_watcher* w = yield ();
+		ev_watcher* w = fiber_yield ();
 
 		//
 		// Проходим по всему списку соединений
@@ -1240,38 +1242,47 @@ rendevouz (va_list ap)
 		{
 			//
 			// Если соединение уже установлено или с предыдущей ошибки прошло
-			// слишком мало времени, то ничего не делаем
+			// слишком мало времени, то ничего не делаем для данного соединения
 			//
 			if ((ts->io->fd >= 0) || ((ev_now () - ts->error_tstamp) < 0.1))
 				continue;
 
 			//
-			// Выполняем очередную итерацию для соединения из списка
+			// Выполняем очередной шаг проверки для соединения из списка
 			//
 			int r = tcp_async_connect (ts, w, self_addr, 5);
 			switch (r)
 			{
 				//
-				// Если соединение пока не установлено или полученное от yield
-				// событие вообще не относится к данному соединению, то продолжаем
-				// проход по списку
-				//
-				case tac_wait:
-				case tac_alien_event:
-					continue;
-
-				//
 				// Ошибка соединения. Выводим сообщение только один раз иначе
 				// можем получить длинную простыню дубликатов сообщений в лог
-				//
-				// FIXME: может переделать на счётчик и выводит сообщение каждые
-				//        N итераций?
 				//
 				case tac_error:
 					if (!ts->error_printed)
 						say_syserror ("connect to %s failed", net_sin_name(&ts->daddr));
 					ts->error_printed = true;
 					break;
+
+				//
+				// Пришёл сигнал об обслуживании нового соединения, игнорируем
+				// его, мы и так в работе
+				//
+				case tac_null:
+					continue;
+
+				//
+				// Пришло событие, которое относится к другому соединению.
+				// Продолжаем работу
+				//
+				case tac_alien_event:
+					continue;
+
+				//
+				// Если соединение пока не установлено, то продолжаем проход
+				// по списку
+				//
+				case tac_wait:
+					continue;
 
 				//
 				// Соединение установлено, запускаем его в работу
@@ -1493,12 +1504,15 @@ tcp_server (va_list _ap)
 		for (;;)
 		{
 			//
-			// Ждём входящее соединение или прерывание
+			// Ждём входящее соединение или сообщения NULL
 			//
-			void* w = yield ();
+			void* w = fiber_yield ();
 			assert (!w || (w == &state.io));
 			if (!w)
 			{
+				//
+				// Сообщение NULL может прислать только fiber_cancel
+				//
 				assert (fiber_is_cancelled (fiber));
 				return;
 			}

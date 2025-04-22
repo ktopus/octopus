@@ -469,7 +469,7 @@ block_send_fb (va_list _ap _unused_)
 			// Встаём на ожидании новых блоков
 			//
 			g_block_send_fb = fiber;
-			void* w = yield ();
+			void* w = fiber_yield ();
 			assert (!w || (w == (void*)g_block_send_msg));
 
 			//
@@ -662,10 +662,10 @@ notify (struct iproto* _hdr, struct iovec* _iov, size_t _iovlen)
 			//
 			// Если нить отправки блоков простаивает, то снимаем её с ожидания.
 			// Для гарантии того, что пока нить не начала работу новые блоки в
-			// очередь не добавляются используем resume, а не fiber_wake
+			// очередь не добавляются используем fiber_resume, а не fiber_wake
 			//
 			if (g_block_send_fb)
-				resume (g_block_send_fb, (void*)g_block_send_msg);
+				fiber_resume (g_block_send_fb, (void*)g_block_send_msg);
 
 			//
 			// Регистрируем статистику по поставленным в очередь блокам

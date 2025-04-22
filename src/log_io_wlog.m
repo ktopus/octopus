@@ -1470,7 +1470,7 @@ wlog_pipe_recv (ev_io* _ev, int _revents _unused_)
 				// результат. При этом пакет, соответствующий данному ответу
 				// будет из очереди удалён в самой нити
 				//
-				resume (pack->fiber, reply);
+				fiber_resume (pack->fiber, reply);
 			}
 
 			//
@@ -1532,7 +1532,7 @@ wlog_pipe_recv (ev_io* _ev, int _revents _unused_)
 					// значением row_count. Подставить реальный пакет нельзя, так
 					// как мы его пока не получали, а откатить надо все пакеты
 					//
-					resume (pack0->fiber, &err_reply);
+					fiber_resume (pack0->fiber, &err_reply);
 				}
 
 				//
@@ -1754,7 +1754,7 @@ pack_submit:(struct wlog_pack*)_pack
 	//
 	// Ждём ответа от процесса записи журналов
 	//
-	struct wlog_reply* reply = yield ();
+	struct wlog_reply* reply = fiber_yield ();
 	if (will_say (DEBUG2))
 	{
 		if (!reply)

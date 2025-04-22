@@ -222,7 +222,7 @@ object_yield(struct tnt_object *obj)
 	ow[ows_used].waiter = fiber;
 	obj->flags |= YIELD;
 	ows_used++;
-	yield();
+	fiber_yield();
 	return;
 }
 

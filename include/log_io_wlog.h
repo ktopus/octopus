@@ -282,7 +282,7 @@ struct wlog_reply
 	 * нитей придёт отказ (reply->row_count == 0).
 	 *
 	 * Нужно учитывать, что в случае принудительного запуска нити по
-	 * resume (..., NULL) здесь будет возвращён NULL.
+	 * fiber_resume/wake (..., NULL) здесь будет возвращён NULL.
 	 */
 	-(const struct wlog_reply*) pack_submit:(struct wlog_pack*)_pack;
 @end
