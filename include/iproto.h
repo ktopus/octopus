@@ -328,7 +328,7 @@ struct iproto_service {
 	/**
 	 * @brief Список нитей обработчиков запросов
 	 */
-	SLIST_HEAD(, Fiber) workers;
+	WorkerList workers;
 
 	/**
 	 * @brief Ограничение на максимальное количество запросов, обрабатываемых

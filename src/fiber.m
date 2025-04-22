@@ -140,6 +140,28 @@ fiber_ev_cb (const char* _p, Fiber* _to, void* _arg)
 }
 #endif
 
+struct Fiber*
+fiber_winsert (WorkerList* _workers, struct Fiber* _f)
+{
+	assert (_workers);
+	assert (_f && !fiber_is_zombie (_f));
+	assert (!_f->worker_link.sle_next);
+
+	SLIST_INSERT_HEAD (_workers, _f, worker_link);
+	return _f;
+}
+
+struct Fiber*
+fiber_wremove (WorkerList* _workers, struct Fiber* _f)
+{
+	assert (_workers);
+	assert (_f && !fiber_is_zombie (_f));
+
+	SLIST_REMOVE (_workers, _f, Fiber, worker_link);
+	_f->worker_link.sle_next = NULL;
+	return _f;
+}
+
 /**
  * @brief Функция синхронной передачи управления без проверки на ожидание
  *        блокировки
@@ -148,7 +170,7 @@ fiber_ev_cb (const char* _p, Fiber* _to, void* _arg)
  * числе и нитям, ожидающим разблокировку.
  */
 static void
-_resume (struct Fiber* _f, void* _w)
+resume0 (struct Fiber* _f, void* _w)
 {
 	assert (_f && !fiber_is_zombie (_f));
 	assert (_f != sched);
@@ -172,7 +194,7 @@ resume (struct Fiber* _f, void* _w)
 {
 	assert (_f && !(_f->flags&FIBER_FLAGS_WAIT_RWLOCK));
 
-	_resume (_f, _w);
+	resume0 (_f, _w);
 }
 
 void*
@@ -198,7 +220,7 @@ yield (void)
 }
 
 bool
-on_yield (struct Fiber* _f)
+fiber_yielded (struct Fiber* _f)
 {
 	assert (_f && !fiber_is_zombie (_f));
 
@@ -221,7 +243,7 @@ fiber_cancel (struct Fiber* _f)
 	// ей управление, чтобы она максимально быстро могла отреагировать на
 	// запрос о её завершении. В качестве параметра передаём NULL
 	//
-	bool can_be_resumed = on_yield (_f) && !(_f->flags&FIBER_FLAGS_WAIT_RWLOCK);
+	bool can_be_resumed = fiber_yielded (_f) && !(_f->flags&FIBER_FLAGS_WAIT_RWLOCK);
 	if (can_be_resumed)
 		resume (_f, NULL);
 
@@ -299,6 +321,49 @@ fiber_wake_unzero_io_collect_interval ()
 }
 
 /**
+ * @brief Функция асинхронной передачи управления без проверки на ожидание
+ *        блокировки
+ *
+ * Нужна для использования в rwbroadcast для снятия с ожидания нитей, ожидающих
+ * разблокировку.
+ */
+static void
+fiber_wake0 (struct Fiber* _f, void* _arg)
+{
+	assert (_f && !fiber_is_cancelled (_f));
+	assert (_f != sched);
+	assert (_f->wake == g_fiber_wake_nil);
+
+	//
+	// При прерывании нити она может отпускать блокировку и тогда данная
+	// функция может вызываться для прерваной нити fiber. Поэтому assert
+	// на !fiber_is_cancelled (fiber) не ставим
+	//
+
+#ifdef FIBER_DEBUG
+	say_debug ("%s: %i/%s arg:%p", __func__, _f->fid, _f->name, _arg);
+#endif
+
+	//
+	// Чтобы быть помещённой в список ожидающих асинхронной передачи
+	// управления нить не может находится в списке, связанном через
+	// wake_link (например находится в списке ожидающих разблокировки)
+	//
+	assert (!_f->wake_link.tqe_prev);
+
+	//
+	// Запоминаем аргумент для передачи в заданную нить
+	//
+	_f->wake = _arg;
+
+	//
+	// Помещаем нить в список ожидающих асинхронной передачи управления
+	//
+	TAILQ_INSERT_TAIL (&g_wake_list, _f, wake_link);
+	++g_wake_list_count;
+}
+
+/**
  * @brief Запустить нити, ожидающие асинхронной передачи управления
  *
  * Гарантируется, что нити будут вызываться в том же порядке, что и были
@@ -339,7 +404,7 @@ fiber_wake_up (void)
 			// Первая нить из списка ожидающих получения управления
 			//
 			Fiber* f = TAILQ_FIRST (&g_wake_list);
-			assert (f && ((f == sched) || on_yield (f)));
+			assert (f && ((f == sched) || fiber_yielded (f)));
 
 			//
 			// Удаляем её из списка ожидающих
@@ -381,10 +446,14 @@ fiber_wake_up (void)
 			f->wake = (void*)g_fiber_wake_nil;
 
 			//
-			// Синхронно передаём управление нити с передачей ей заданного
-			// аргумента
+			// Передаём управление нити с заданным сообщением
 			//
-			_resume (f, wake);
+			// Здесь нельзя проверять, что установлен флаг критической
+			// секции и возвращать нить в очередь, так как на таких
+			// сообщениях основано снятие нити с блокировки, когда такой
+			// флаг как раз и установлен
+			//
+			resume0 (f, wake);
 		}
 	}
 
@@ -402,53 +471,12 @@ fiber_wake_up (void)
 		fiber_wake_unzero_io_collect_interval ();
 }
 
-/**
- * @brief Функция асинхронной передачи управления без проверки на ожидание
- *        блокировки
- *
- * Нужна для использования в rwbroadcast для снятия с ожидания нитей, ожидающих
- * разблокировку.
- */
-static void
-_fiber_wake (struct Fiber* _f, void* _arg)
-{
-	assert (_f && !fiber_is_cancelled (_f));
-	assert (_f != sched);
-	assert (_f->wake == g_fiber_wake_nil);
-
-	//
-	// При прерывании нити она может отпускать блокировку и тогда данная
-	// функция может вызываться для прерваной нити fiber. Поэтому assert
-	// на !fiber_is_cancelled (fiber) не ставим
-	//
-
-#ifdef FIBER_DEBUG
-	say_debug ("%s: %i/%s arg:%p", __func__, _f->fid, _f->name, _arg);
-#endif
-
-	//
-	// Чтобы быть помещённой в список ожидающих асинхронной передачи
-	// управления нить не может находится в списке, связанном через
-	// wake_link (например находится в списке ожидающих разблокировки)
-	//
-	assert (!_f->wake_link.tqe_prev);
-
-	//
-	// Запоминаем аргумент для передачи в заданную нить
-	//
-	_f->wake = _arg;
-
-	//
-	// Помещаем нить в список ожидающих асинхронной передачи управления
-	//
-	TAILQ_INSERT_TAIL (&g_wake_list, _f, wake_link);
-	++g_wake_list_count;
-}
-
 bool
 fiber_wake (struct Fiber* _f, void* _arg)
 {
-	assert (_f && !(_f->flags&FIBER_FLAGS_WAIT_RWLOCK));
+	assert (_f && !fiber_is_cancelled (_f));
+	assert (_f != sched);
+	assert (!(_f->flags&FIBER_FLAGS_WAIT_RWLOCK));
 
 	//
 	// Если нить уже находится в очереди на асинхронную передачу
@@ -457,7 +485,7 @@ fiber_wake (struct Fiber* _f, void* _arg)
 	if (_f->wake != g_fiber_wake_nil)
 		return false;
 
-	_fiber_wake (_f, _arg);
+	fiber_wake0 (_f, _arg);
 	return true;
 }
 
@@ -816,21 +844,21 @@ fiber_zombificate (struct Fiber* _f)
 	fiber_wake_cancel (_f);
 
 	//
-	// Отмечаем нить как зомби
-	//
-	palloc_name (_f->pool, (_f->name = "zombi"));
-
-	//
 	// Полностью чистим объекты
 	//
 	struct autorelease_pool top = {.chain = &_f->autorelease.top, .pos = 0};
 	autorelease_for (_f, &top);
 
 	//
-	// Освобождаем память с помощью palloc_gc, так как в пуле ещё могут
-	// оставаться защищённые блоки
+	// Освобождаем память
 	//
-	palloc_gc (_f->pool);
+	palloc_pool_unref (_f->pool);
+	_f->pool = NULL;
+
+	//
+	// Отмечаем нить как зомби
+	//
+	_f->name = "zombi";
 
 	//
 	// Сбрасываем флаги
@@ -899,27 +927,6 @@ fiber_loop (void* _data _unused_)
 	}
 }
 
-void
-fiber_pool_ref (struct palloc_pool* _pool)
-{
-	uintptr_t rc = (uintptr_t)palloc_ctx (_pool, NULL);
-	assert (rc > 0);
-
-	palloc_ctx (_pool, (void*)(rc + 1));
-}
-
-void
-fiber_pool_unref (struct palloc_pool* _pool)
-{
-	uintptr_t rc = (uintptr_t)palloc_ctx (_pool, NULL);
-	assert (rc > 0);
-
-	if (rc == 1)
-		palloc_destroy_pool (_pool);
-	else
-		palloc_ctx (_pool, (void*)(rc - 1));
-}
-
 struct Fiber*
 fiber_create (const char* _name, void (*_f)(va_list va), ...)
 {
@@ -938,9 +945,11 @@ fiber_create (const char* _name, void (*_f)(va_list va), ...)
 	}
 
 	//
-	// Имя нити
+	// Пул памяти
 	//
-	palloc_name (new->pool, (new->name = _name));
+	assert (!new->pool);
+	struct palloc_config pool_cfg = { .name = (new->name = _name) };
+	new->pool = palloc_create_pool_ref (pool_cfg);
 
 	//
 	// Назначаем идентификатор нити
@@ -1103,7 +1112,7 @@ fiber_cleanup_all (bool _force)
 		// Удаляем из списка "зомби" очередную нить
 		//
 		Fiber* zmb = SLIST_FIRST (&g_fibers_zombie);
-		SLIST_REMOVE (&g_fibers_zombie, zmb, Fiber, zombie_link);
+		SLIST_REMOVE_HEAD (&g_fibers_zombie, zombie_link);
 		--g_fibers_zombie_count;
 
 		//
@@ -1541,8 +1550,6 @@ fiber_stat_cb (int _base, void* _data _unused_)
 void
 fiber_init (const char* _sched_name)
 {
-	say_debug ("%s: started", __func__);
-
 	//
 	// Хэш для связи идентификаторов нитей с нитями
 	//
@@ -1566,7 +1573,8 @@ fiber_init (const char* _sched_name)
 	fiber = sched = [[Fiber alloc] init];
 	sched->fid  = 1;
 	sched->name = _sched_name ?: "sched";
-	palloc_name (sched->pool, sched->name);
+	struct palloc_config pool_cfg = { .name = sched->name };
+	sched->pool = palloc_create_pool_ref (pool_cfg);
 
 	//
 	// Идентификаторы остальных нитей начинаются с 101
@@ -1589,8 +1597,6 @@ fiber_init (const char* _sched_name)
 	// Регистрируем статистику по нитям
 	//
 	stat_register_any ("fiber", fiber_stat_cb, NULL, g_fiber_stat_ops, nelem (g_fiber_stat_ops));
-
-	say_debug ("%s: done", __func__);
 }
 
 //
@@ -1670,16 +1676,6 @@ init
 	autorelease.top.prev = &autorelease.top;
 	autorelease.current  = &autorelease.top;
 
-	//
-	// Инициализация пула памяти нити
-	//
-	static struct palloc_config pool_cfg =
-		{
-			.name = "fiber/init",
-			.ctx = (void*)(uintptr_t)1
-		};
-	pool = palloc_create_pool (pool_cfg);
-
 	return self;
 }
 
@@ -1711,25 +1707,13 @@ create
 free
 {
 	assert (self != sched);
+	assert (!pool);
 
 	--g_fibers_count;
 	SLIST_REMOVE (&g_fibers, self, Fiber, fiber_link);
 
-	fiber_pool_unref (pool);
 	oc_coro_destroy (&coro);
 	return [super free];
-}
-
--(void)
-setValue:(id)_val
-{
-	fiber_setv (self, _val, FIBER_FLAGS_ADD_WAITER_VALUE);
-}
-
--(void)
-setError:(id)_err
-{
-	fiber_setv (self, _err, FIBER_FLAGS_ADD_WAITER_ERROR);
 }
 @end
 
@@ -1804,7 +1788,7 @@ rwbroadcast (struct rwlock* _lock)
 		// с уникальным параметром для контроля, но без контроля флага
 		// RWLOCK_WAIT
 		//
-		_fiber_wake (f, (void*)g_rwlock_msg);
+		fiber_wake0 (f, (void*)g_rwlock_msg);
 	}
 }
 

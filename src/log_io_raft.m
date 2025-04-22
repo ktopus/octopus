@@ -7110,7 +7110,6 @@ force_follower
 force_leader:(ev_tstamp)_delay
 {
 	assert (raft_is_inited (self));
-	assert (m_role == SHARD_ROLE_FOLLOWER);
 	assert (m_watch);
 
 	if (rcvr_mode () != RCVR_MODE_PRIMARY)
@@ -7118,15 +7117,15 @@ force_leader:(ev_tstamp)_delay
 		say_info ("%s: force leader ignored due NOT STANDBY mode", __func__);
 		return;
 	}
-	if (!(fiber_flags (m_watch)&FIBER_FLAGS_WAIT_TIMEOUT))
-	{
-		say_info ("%s: force leader ignored due watch fiber in not waiting state",
-				  __func__);
-		return;
-	}
 	if (fiber_flags (m_watch)&FIBER_FLAGS_VALUE)
 	{
 		say_info ("%s: force leader ignored due watch fiber allready triggered",
+				  __func__);
+		return;
+	}
+	if (m_role != SHARD_ROLE_FOLLOWER)
+	{
+		say_info ("%s: force leader ignored due watch fiber in election now",
 				  __func__);
 		return;
 	}

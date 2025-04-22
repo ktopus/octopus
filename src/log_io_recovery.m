@@ -190,15 +190,11 @@ static u64 g_snapshot_lsn = 0;
  * контролируемым и не должно превышать относительно небольшое заданное
  * число иначе могут возникнуть проблемы с ресурсами.
  *
- * Для добавления нити в данный список используем поле worker_link пользуясь
- * тем фактом, что нить параллельной записи на диск не может быть одновременно
- * обработчиком других запросов.
- *
  * То, что нити всегда добавляют себя в начало списка свободных гарантирует,
  * что их всегда будет минимально необходимое количество, так как неиспользуемые
  * нити будут вытесняться в конец списка и завершаться по таймеру простоя.
  */
-static SLIST_HEAD(, Fiber) g_nop_hb_workers = SLIST_HEAD_INITIALIZER (g_nop_hb_workers);
+static WorkerList g_nop_hb_workers = SLIST_HEAD_INITIALIZER (g_nop_hb_workers);
 
 /**
  * @brief Глобальное общее число запущенных нитей для записи NOP HB
@@ -2239,11 +2235,10 @@ rcvr_nop_hb_worker (va_list _ap _unused_)
 		ev_timer_start (&timeout);
 
 		//
-		// Добавляем себя в начало глобального списка свободных нитей и
-		// сообщаем, что есть свободная нить
+		// Добавляем себя в список свободных нитей и сообщаем, что
+		// есть свободная нить
 		//
-		assert (!fiber->worker_link.sle_next);
-		SLIST_INSERT_HEAD (&g_nop_hb_workers, fiber, worker_link);
+		fiber_winsert (&g_nop_hb_workers, fiber);
 		//
 		// Если это первый свободный обработчик, то помещаем соответствующее
 		// сообщение в очередь сигнального объекта
@@ -2264,8 +2259,7 @@ rcvr_nop_hb_worker (va_list _ap _unused_)
 		//
 		if (--g_nop_hb_free_workers_count == 0)
 			mbox_get (&g_nop_hb_workers_mbox, link);
-		SLIST_REMOVE (&g_nop_hb_workers, fiber, Fiber, worker_link);
-		fiber->worker_link.sle_next = NULL;
+		fiber_wremove (&g_nop_hb_workers, fiber);
 
 		//
 		// В любом случае останавливаем таймер простоя. После записи NOP HB

@@ -64,35 +64,13 @@
 
 static struct slab_cache g_netmsg_cache;
 
-/* HACK WARNING: palloc_ctx() is used as integer counter */
-static void
-palloc_ref (struct palloc_pool* _pool)
-{
-	uintptr_t rc = (uintptr_t)palloc_ctx (_pool, NULL);
-	assert (rc > 0);
-
-	palloc_ctx (_pool, (void*)(rc + 1));
-}
-
-static void
-palloc_unref (struct palloc_pool* _pool)
-{
-	uintptr_t rc = (uintptr_t)palloc_ctx (_pool, NULL);
-	assert (rc > 0);
-
-	if (rc == 1)
-		palloc_destroy_pool (_pool);
-	else
-		palloc_ctx (_pool, (void*)(rc - 1));
-}
-
 void
 netmsg_pool_ctx_init (struct netmsg_pool_ctx* _ctx, const char* _name, int _limit)
 {
 	_ctx->cfg.name = _name;
-	_ctx->cfg.ctx  = (void*)(uintptr_t)1;
-	_ctx->pool     = palloc_create_pool (_ctx->cfg);
+	_ctx->cfg.ctx  = NULL;
 	_ctx->limit    = _limit;
+	_ctx->pool     = palloc_create_pool_ref (_ctx->cfg);
 }
 
 void
@@ -100,7 +78,7 @@ netmsg_pool_ctx_dealloc (struct netmsg_pool_ctx* _ctx)
 {
 	if (_ctx->pool)
 	{
-		palloc_unref (_ctx->pool);
+		palloc_pool_unref (_ctx->pool);
 		_ctx->pool = NULL;
 	}
 }
@@ -110,8 +88,8 @@ netmsg_pool_ctx_gc (struct netmsg_pool_ctx* _ctx)
 {
 	if (palloc_allocated (_ctx->pool) > _ctx->limit)
 	{
-		palloc_unref (_ctx->pool);
-		_ctx->pool = palloc_create_pool (_ctx->cfg);
+		palloc_pool_unref (_ctx->pool);
+		_ctx->pool = palloc_create_pool_ref (_ctx->cfg);
 	}
 }
 
@@ -123,7 +101,7 @@ netmsg_alloc (struct netmsg_head* _h)
 {
 	struct netmsg* m = slab_cache_alloc (&g_netmsg_cache);
 	m->pool = _h->ctx->pool;
-	palloc_ref (m->pool);
+	palloc_pool_ref (m->pool);
 
 	TAILQ_INSERT_HEAD (&_h->q, m, link);
 	_h->last_used_iov = m->iov;
@@ -301,7 +279,7 @@ static void
 netmsg_free (struct netmsg* _m)
 {
 	netmsg_releaser (_m, 0);
-	palloc_unref (_m->pool);
+	palloc_pool_unref (_m->pool);
 
 	slab_cache_free (&g_netmsg_cache, _m);
 }
@@ -555,7 +533,7 @@ rbuf_reset (struct netmsg_io* _io)
 {
 	if (_io->rbuf.pool)
 	{
-		palloc_unref (_io->rbuf.pool);
+		palloc_pool_unref (_io->rbuf.pool);
 		_io->rbuf = TBUF (NULL, 0, NULL);
 	}
 }
@@ -583,7 +561,7 @@ rbuf_alloc (struct netmsg_io* _io, int _size)
 	_io->rbuf.end  = buf;
 	_io->rbuf.pool = pool;
 
-	palloc_ref (pool);
+	palloc_pool_ref (pool);
 }
 
 ssize_t
@@ -634,7 +612,7 @@ rbuf_recv (struct netmsg_io* _io, int _size)
 			// Освобождаем собственную ссылку на старый пул. Если это последняя
 			// ссылка, то вся память пула будет освобождена
 			//
-			palloc_unref (pool);
+			palloc_pool_unref (pool);
 		}
 	}
 

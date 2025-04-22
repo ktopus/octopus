@@ -225,8 +225,7 @@ iproto_worker (va_list _ap)
 		// Добавляем себя в список свободных обработчиков для обслуживания
 		// запросов
 		//
-		assert (!fiber->worker_link.sle_next);
-		SLIST_INSERT_HEAD (&service->workers, fiber, worker_link);
+		fiber_winsert (&service->workers, fiber);
 
 		//
 		// Повисаем на ожидании передачи нам управления с заданными
@@ -248,8 +247,7 @@ iproto_worker (va_list _ap)
 		//
 		// Удаляем себя из списка обработчиков сервиса
 		//
-		SLIST_REMOVE_HEAD (&service->workers, worker_link);
-		fiber->worker_link.sle_next = NULL;
+		fiber_wremove (&service->workers, fiber);
 
 		//
 		// Копируем себе аргументы локально на стек, так как после возврата

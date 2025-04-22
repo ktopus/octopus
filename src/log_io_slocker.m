@@ -20,16 +20,12 @@
  * должно быть контролируемым и не должно превышать относительно небольшое
  * заданное число иначе могут возникнуть проблемы с ресурсами.
  *
- * Для добавления нити в данный список используем поле worker_link пользуясь
- * тем фактом, что обработчик параллельной записи на диск не может быть
- * одновременно обработчиком запросов.
- *
  * То, что обработчики всегда добавляют себя в начало списка свободных
  * гарантирует, что их всегда будет минимально необходимое количество,
  * так как неиспользуемые обработчики будут вытесняться в конец списка
  * и завершаться по таймеру простоя.
  */
-static SLIST_HEAD(, Fiber) g_slocker_workers = SLIST_HEAD_INITIALIZER (g_slocker_workers);
+static WorkerList g_slocker_workers = SLIST_HEAD_INITIALIZER (g_slocker_workers);
 
 /**
  * @brief Глобальное общее число запущенных обработчиков
@@ -161,8 +157,7 @@ slocker_worker (va_list _ap _unused_)
 		//
 		// Добавляем себя в начало глобального списка свободных обработчиков
 		//
-		assert (!fiber->worker_link.sle_next);
-		SLIST_INSERT_HEAD (&g_slocker_workers, fiber, worker_link);
+		fiber_winsert (&g_slocker_workers, fiber);
 		//
 		// Если это первый свободный обработчик, то помещаем соответствующее
 		// сообщение в очередь сигнального объекта
@@ -188,8 +183,7 @@ slocker_worker (va_list _ap _unused_)
 		//
 		if (--g_slocker_free_workers_count == 0)
 			mbox_get (&g_slocker_workers_mbox, link);
-		SLIST_REMOVE (&g_slocker_workers, fiber, Fiber, worker_link);
-		fiber->worker_link.sle_next = NULL;
+		fiber_wremove (&g_slocker_workers, fiber);
 
 		//
 		// В любом случае останавливаем таймер простоя. После обработки записи
