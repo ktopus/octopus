@@ -1154,7 +1154,7 @@ feeder_spawner (va_list _ap _unused_)
 			// Встаём на ожидании новых данных
 			//
 			g_feeder_spawn_fb = fiber;
-			void* w = yield ();
+			void* w = fiber_yield ();
 			assert (w == (void*)spawn_msg);
 			(void)w;
 			g_feeder_spawn_fb = nil;
@@ -1282,10 +1282,10 @@ feeder_send2feeder (int _cfd)
 	// Если нить диспетчера клиентов между фидерами простаивает,
 	// то снимаем её с ожидания. Для гарантии того, что пока нить
 	// не начала работу новые сокеты в очередь не добавляются
-	// используем resume, а не fiber_wake
+	// используем fiber_resume, а не fiber_wake
 	//
 	if (g_feeder_spawn_fb)
-		resume (g_feeder_spawn_fb, (void*)spawn_msg);
+		fiber_resume (g_feeder_spawn_fb, (void*)spawn_msg);
 }
 
 /**
