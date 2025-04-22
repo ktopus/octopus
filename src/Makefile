@@ -47,13 +47,6 @@ src/octopus.o: octopus_version.h
 no-extra-warns += src/octopus_ev.o
 src/octopus_ev.o: XCFLAGS := -U_FORTIFY_SOURCE -Wno-all
 
-# link with pthread if thread_pool used
-ifneq ($(findstring src/thread_pool.o,$(obj)),)
-  XCFLAGS += -DTHREADS
-  src/octopus_ev.o: XCFLAGS += -DTHREADS
-  LIBS += -pthread -lrt
-endif
-
 ifneq ($(findstring src/log_io_recovery.o,$(obj)),)
   obj += src/spawn_child.o
   src/octopus.o: XCFLAGS += -DOCT_RECOVERY=1
