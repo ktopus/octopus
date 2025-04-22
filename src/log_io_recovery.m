@@ -2184,11 +2184,10 @@ rcvr_nop_hb_write (u16 _sid)
 }
 
 /**
- * @brief Нить записи NOP
+ * @brief Нить-исполнитель записи NOP HB в журнал
  *
- * Увеличиваем скорость записи NOP за счёт распараллеливания этого процесса
- * при массовом сбросе NOP HB для шардов. Данный код функционально аналогичен
- * коду ShardLocker, но с некоторыми упрощениями.
+ * Увеличиваем скорость записи NOP от разных шардов за счёт распараллеливания
+ * этого процесса при массовом сбросе NOP HB.
  */
 static void
 rcvr_nop_hb_worker (va_list _ap _unused_)
@@ -2250,7 +2249,6 @@ rcvr_nop_hb_worker (va_list _ap _unused_)
 		// Ждём сигнала об истечении времени простоя или задания на обработку
 		//
 		void* w = yield ();
-		assert (!fiber_is_cancelled (fiber));
 		assert (w && ((fiber == SLIST_FIRST (&g_nop_hb_workers)) || (w == &timeout)));
 
 		//
@@ -2266,6 +2264,12 @@ rcvr_nop_hb_worker (va_list _ap _unused_)
 		// он должен быть перезапущен, так как данная нить была использована
 		//
 		ev_timer_stop (&timeout);
+
+		//
+		// Если нить остановлена, то завершаем работу
+		//
+		if (fiber_is_cancelled (fiber))
+			break;
 
 		//
 		// Если закончилось время простоя, то завершаем нить освобождая её
@@ -2329,7 +2333,7 @@ rcvr_nop_hb_get_worker ()
 		if (g_nop_hb_workers_count < MAX (1, cfg.wal_writer_inbox_size))
 		{
 			//
-			// Запускаемая нить обязательно вернёт нам управление по yield,
+			// Запускаемая нить должна вернуть нам управление по yield,
 			// поэтому паникуем, если этого не произошло
 			//
 			if (!fiber_create ("rcvr/nop_hb/worker", rcvr_nop_hb_worker))
@@ -2343,7 +2347,8 @@ rcvr_nop_hb_get_worker ()
 		else
 		{
 			mbox_wait (&g_nop_hb_workers_mbox);
-			assert (!fiber_is_cancelled (fiber));
+			if (fiber_is_cancelled (fiber))
+				break;
 		}
 	}
 

@@ -1025,9 +1025,7 @@ luaO_sbox_wait0 (lua_State* _L)
 	//
 	// Передаём управление
 	//
-	fiber_flags_add (fiber, FIBER_FLAGS_WAIT_IO);
 	void* w = yield ();
-	fiber_flags_remove (fiber, FIBER_FLAGS_WAIT_IO);
 
 	//
 	// Чистим очередь асинхронной передачи управления и останавливаем

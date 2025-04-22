@@ -192,7 +192,7 @@ fiber_resume (struct Fiber* _f, void* _w)
 resume (struct Fiber* _f, void* _w)
 #endif
 {
-	assert (_f && !(_f->flags&FIBER_FLAGS_WAIT_RWLOCK));
+	assert (_f && !(_f->flags&FIBER_FLAGS_CRITICAL));
 
 	resume0 (_f, _w);
 }
@@ -243,7 +243,7 @@ fiber_cancel (struct Fiber* _f)
 	// ей управление, чтобы она максимально быстро могла отреагировать на
 	// запрос о её завершении. В качестве параметра передаём NULL
 	//
-	bool can_be_resumed = fiber_yielded (_f) && !(_f->flags&FIBER_FLAGS_WAIT_RWLOCK);
+	bool can_be_resumed = fiber_yielded (_f) && !(_f->flags&FIBER_FLAGS_CRITICAL);
 	if (can_be_resumed)
 		resume (_f, NULL);
 
@@ -325,42 +325,63 @@ fiber_wake_unzero_io_collect_interval ()
  *        блокировки
  *
  * Нужна для использования в rwbroadcast для снятия с ожидания нитей, ожидающих
- * разблокировку.
+ * разблокировку и в fiber_wake_up для переноса нити в конец очереди.
  */
 static void
 fiber_wake0 (struct Fiber* _f, void* _arg)
 {
 	assert (_f && !fiber_is_cancelled (_f));
 	assert (_f != sched);
-	assert (_f->wake == g_fiber_wake_nil);
-
-	//
-	// При прерывании нити она может отпускать блокировку и тогда данная
-	// функция может вызываться для прерваной нити fiber. Поэтому assert
-	// на !fiber_is_cancelled (fiber) не ставим
-	//
 
 #ifdef FIBER_DEBUG
 	say_debug ("%s: %i/%s arg:%p", __func__, _f->fid, _f->name, _arg);
 #endif
 
 	//
-	// Чтобы быть помещённой в список ожидающих асинхронной передачи
-	// управления нить не может находится в списке, связанном через
-	// wake_link (например находится в списке ожидающих разблокировки)
+	// Сообщаем если перезатирается отправленный но не доставленный сигнал
 	//
-	assert (!_f->wake_link.tqe_prev);
+	if (_f->wake != g_fiber_wake_nil)
+		say_warn ("%s: fiber '%s' flags %"PRIu32" in wake queue allready",
+				  __func__, _f->name, _f->flags);
 
 	//
-	// Запоминаем аргумент для передачи в заданную нить
+	// Безусловно затираем предыдущий сигнал. Это нужно, чтобы rwbroadcast
+	// имел приоритет и не мог быть заблокирован
 	//
 	_f->wake = _arg;
 
 	//
 	// Помещаем нить в список ожидающих асинхронной передачи управления
+	// если она ещё там не находится
 	//
-	TAILQ_INSERT_TAIL (&g_wake_list, _f, wake_link);
-	++g_wake_list_count;
+	if (!_f->wake_link.tqe_prev)
+	{
+		TAILQ_INSERT_TAIL (&g_wake_list, _f, wake_link);
+		++g_wake_list_count;
+	}
+}
+
+bool
+fiber_wake (struct Fiber* _f, void* _arg)
+{
+	assert (_f && !fiber_is_cancelled (_f));
+	assert (_f != sched);
+
+	//
+	// Если нить уже находится в очереди на асинхронную передачу управления,
+	// то ничего не делаем, только возвращаем false чтобы нить-отправитель
+	// синала могла отреагировать, если надо (ну и выводим отладочное сообщение
+	// для анализа в процессе тестирования)
+	//
+	if (_f->wake != g_fiber_wake_nil)
+	{
+		say_warn ("%s: fiber '%s' flags %"PRIu32" in wake queue allready",
+				   __func__, _f->name, _f->flags);
+		return false;
+	}
+
+	fiber_wake0 (_f, _arg);
+	return true;
 }
 
 /**
@@ -442,18 +463,31 @@ fiber_wake_up (void)
 			// этой очереди. Поэтому до передачи управления очищаем данную
 			// переменную предварительно запомнив аргумент для передачи
 			//
-			void* wake = f->wake;
+			void* v = f->wake;
 			f->wake = (void*)g_fiber_wake_nil;
 
 			//
-			// Передаём управление нити с заданным сообщением
+			// Передаём управление нити с заданным сообщением если не установлен
+			// флаг CRITICAL или установлен флаг WAKE_FORCE
 			//
-			// Здесь нельзя проверять, что установлен флаг критической
-			// секции и возвращать нить в очередь, так как на таких
-			// сообщениях основано снятие нити с блокировки, когда такой
-			// флаг как раз и установлен
+			u32 flags = fiber_flags (f);
+			if ((flags&FIBER_FLAGS_WAKE_FORCE) || !(flags&FIBER_FLAGS_CRITICAL))
+			{
+				//
+				// Если установлен флаг завершения нити, то отправляемый сигнал
+				// выбрасываем
+				//
+				if (!(flags&FIBER_FLAGS_IS_CANCELLED))
+					resume0 (f, v);
+			}
 			//
-			resume0 (f, wake);
+			// Иначе перемещаем нить в конец очереди передачи сигналов,
+			// передадим его позже, когда будет снят флаг CRITICAL
+			//
+			else
+			{
+				fiber_wake0 (f, v);
+			}
 		}
 	}
 
@@ -469,24 +503,6 @@ fiber_wake_up (void)
 	//
 	else
 		fiber_wake_unzero_io_collect_interval ();
-}
-
-bool
-fiber_wake (struct Fiber* _f, void* _arg)
-{
-	assert (_f && !fiber_is_cancelled (_f));
-	assert (_f != sched);
-	assert (!(_f->flags&FIBER_FLAGS_WAIT_RWLOCK));
-
-	//
-	// Если нить уже находится в очереди на асинхронную передачу
-	// управления, то ничего не делаем
-	//
-	if (_f->wake != g_fiber_wake_nil)
-		return false;
-
-	fiber_wake0 (_f, _arg);
-	return true;
 }
 
 bool
@@ -531,9 +547,7 @@ fiber_sleep (double _timeout)
 	if (_timeout > 0.0)
 		ev_timer_start (&timeout);
 
-	fiber_flags_add (fiber, FIBER_FLAGS_WAIT_TIMEOUT);
 	void* w = yield ();
-	fiber_flags_remove (fiber, FIBER_FLAGS_WAIT_TIMEOUT);
 
 	fiber_wake_cancel (fiber);
 	ev_timer_stop (&timeout);
@@ -589,9 +603,7 @@ fiber_idle ()
 	ev_idle_init (&idle1, (void*)fiber);
 	ev_idle_start (&idle1);
 
-	fiber_flags_add (fiber, FIBER_FLAGS_WAIT_TIMEOUT);
 	void* w = yield ();
-	fiber_flags_remove (fiber, FIBER_FLAGS_WAIT_TIMEOUT);
 
 	ev_idle_stop (&idle1);
 	ev_check_stop (&idle0);
@@ -654,9 +666,7 @@ fiber_io_ready (int _fd, int _events, double _timeout)
 	if (_timeout > 0.0)
 		ev_timer_start (&timeout);
 
-	fiber_flags_add (fiber, FIBER_FLAGS_WAIT_IO);
 	void* w = yield ();
-	fiber_flags_remove (fiber, FIBER_FLAGS_WAIT_IO);
 
 	fiber_wake_cancel (fiber);
 	ev_timer_stop (&timeout);
@@ -682,9 +692,7 @@ fiber_wait4child (pid_t _pid)
 	ev_child_init  (&child, (void*)fiber, _pid, 0);
 	ev_child_start (&child);
 
-	fiber_flags_add (fiber, FIBER_FLAGS_WAIT_IO);
 	void* w = yield ();
-	fiber_flags_remove (fiber, FIBER_FLAGS_WAIT_IO);
 
 	fiber_wake_cancel (fiber);
 	ev_child_stop (&child);
@@ -1475,10 +1483,8 @@ fiber_setv (Fiber* _f, void* _value, u32 _flags)
 	assert (!_f->value);
 	assert ((_flags&FIBER_FLAGS_SYSALL) == 0);
 
-	_f->value = _value;
 	fiber_flags_add (_f, _flags|FIBER_FLAGS_VALUE);
-	if (_f->flags&FIBER_FLAGS_WAIT_TIMEOUT)
-		fiber_wake (_f, _f->value);
+	fiber_wake (_f, (_f->value = _value));
 }
 
 void*
@@ -1729,7 +1735,7 @@ rwcond_wait (struct rwlock* _lock)
 	// разблокировки
 	//
 	assert (!fiber->wake_link.tqe_prev);
-	assert (!(fiber->flags&FIBER_FLAGS_WAIT_RWLOCK));
+	assert (!(fiber->flags&FIBER_FLAGS_CRITICAL));
 
 	//
 	// Добавляем себя в конец списка нитей, ожидающих разблокировку
@@ -1740,11 +1746,11 @@ rwcond_wait (struct rwlock* _lock)
 	// Здесь нас может прервать только rwbroadcast. Всё остальное считаем
 	// ошибкой программиста
 	//
-	fiber_flags_add (fiber, FIBER_FLAGS_WAIT_RWLOCK);
+	fiber_flags_add (fiber, FIBER_FLAGS_CRITICAL|FIBER_FLAGS_WAKE_FORCE);
 	void* w = yield ();
 	assert (w == g_rwlock_msg);
 	assert (!fiber->wake_link.tqe_prev);
-	fiber_flags_remove (fiber, FIBER_FLAGS_WAIT_RWLOCK);
+	fiber_flags_remove (fiber, FIBER_FLAGS_CRITICAL|FIBER_FLAGS_WAKE_FORCE);
 }
 
 /**
@@ -1757,7 +1763,7 @@ rwcond_wait (struct rwlock* _lock)
 static void
 rwbroadcast (struct rwlock* _lock)
 {
-	assert (!(fiber->flags&FIBER_FLAGS_WAIT_RWLOCK));
+	assert (!(fiber->flags&(FIBER_FLAGS_CRITICAL|FIBER_FLAGS_WAKE_FORCE)));
 
 	//
 	// Переносим (это автоматически очистит список _lock->waiters) список
@@ -1775,7 +1781,7 @@ rwbroadcast (struct rwlock* _lock)
 	while (!TAILQ_EMPTY (&waiters))
 	{
 		Fiber* f = TAILQ_FIRST (&waiters);
-		assert (f && (f->flags&FIBER_FLAGS_WAIT_RWLOCK));
+		assert (f && (f->flags&(FIBER_FLAGS_CRITICAL|FIBER_FLAGS_WAKE_FORCE)));
 
 		//
 		// Убираем нить из очереди на разблокировку
@@ -1784,9 +1790,8 @@ rwbroadcast (struct rwlock* _lock)
 		f->wake_link.tqe_prev = NULL;
 
 		//
-		// И добавляем нить в очередь асинхронной передачи управления
-		// с уникальным параметром для контроля, но без контроля флага
-		// RWLOCK_WAIT
+		// Отправляем нити гарантировано уникальный сигнал для контроля в
+		// точке получения
 		//
 		fiber_wake0 (f, (void*)g_rwlock_msg);
 	}

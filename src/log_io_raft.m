@@ -119,7 +119,7 @@ enum raft_msg_code ENUM_INITIALIZER(RAFT_CODE);
 /**
  * @brief Флаг передачи ожидания перехода к процедуре перевыборов
  */
-#define RAFT_FLAGS_ADD_DEADLINE (1 << FIBER_FLAGS_UNUSED)
+#define RAFT_FLAGS_SET_DEADLINE (1 << FIBER_FLAGS_UNUSED)
 
 /**
  * @brief Текущая внутренняя версия протокола
@@ -4877,7 +4877,7 @@ raft_watch (va_list _ap)
 			if (r > 0)
 			{
 				assert (rcvr_mode () == RCVR_MODE_PRIMARY);
-				assert (r == RAFT_FLAGS_ADD_DEADLINE);
+				assert (r == RAFT_FLAGS_SET_DEADLINE);
 
 				ev_tstamp deadline = *(ev_tstamp*)fiber_getv ();
 				if (deadline < BACKEND_MINTIME)
@@ -7137,7 +7137,7 @@ force_leader:(ev_tstamp)_delay
 	//
 	ev_tstamp* d = palloc (m_watch->pool, sizeof (_delay));
 	*d = _delay;
-	fiber_setv (m_watch, d, RAFT_FLAGS_ADD_DEADLINE);
+	fiber_setv (m_watch, d, RAFT_FLAGS_SET_DEADLINE);
 }
 
 -(u64)
