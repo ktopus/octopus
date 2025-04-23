@@ -1579,7 +1579,7 @@ memcached_wait4replies (struct iproto_mbox* _mbox, ev_tstamp _timeout, u16 _coun
 	// получения достаточного количества положительных ответов
 	//
 	struct mbox_consumer consumer = { .fiber = fiber, .msg_count = _count };
-	LIST_INSERT_HEAD (&_mbox->consumer_list, &consumer, conslink);
+	LIST_INSERT_HEAD (&_mbox->consumers, &consumer, link);
 
 	//
 	// Таймер для ожидания таймаута с переключением контекста на заданную
@@ -1623,7 +1623,7 @@ memcached_wait4replies (struct iproto_mbox* _mbox, ev_tstamp _timeout, u16 _coun
 	//
 	// Убираем себя из списка нитей, ожидающих ответа на заданном @a _mbox
 	//
-	LIST_REMOVE (&consumer, conslink);
+	LIST_REMOVE (&consumer, link);
 
 	//
 	// Если ожидание не прервано и мы получили все сообщения, то возращаем
@@ -3977,7 +3977,7 @@ memcached_gets (const struct MC_Config* _config, const u8* _keys, struct MC_Obje
 		//
 		// Объединяем ответы
 		//
-		while (!TAILQ_EMPTY (&mbox.msg_list))
+		while (mbox_count (&mbox) > 0)
 		{
 			//
 			// Извлекаем очередной ответ и проверяем его
@@ -4109,7 +4109,7 @@ memcached_gets_op (const struct MC_Config* _config, const u8* _keys, struct MC_O
 													  "(got:%"PRIu16"/sent:%"PRIu16"/all:%"PRIu16")",
 							  mbox.msg_count, sent, fcount);
 
-		while (!TAILQ_EMPTY (&mbox.msg_list))
+		while (mbox_count (&mbox) > 0)
 		{
 			struct iproto_retcode* reply = (void*)iproto_mbox_get (&mbox);
 			MC_IPROTO_REPLY_CHECK (reply);
