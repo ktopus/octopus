@@ -71,6 +71,7 @@ struct luaO_sbox
 	TAILQ_HEAD(luaO_sbox_tailq, luaO_sbox_entry) list;
 
 	Fiber* fb;
+	uint32_t epoch;
 };
 
 /**

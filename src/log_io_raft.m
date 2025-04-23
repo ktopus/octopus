@@ -861,7 +861,7 @@ raft_wait4quorum (struct iproto_mbox* _mbox, u16 _sid, int _votes, int _quorum,
 	// момент получения достаточного количества положительных ответов
 	//
 	struct mbox_consumer consumer = { .fiber = fiber, .msg_count = 1 };
-	LIST_INSERT_HEAD (&_mbox->consumer_list, &consumer, conslink);
+	LIST_INSERT_HEAD (&_mbox->consumers, &consumer, link);
 
 	//
 	// Начинаем обработку ответов на @a _mbox
@@ -1058,7 +1058,7 @@ raft_wait4quorum (struct iproto_mbox* _mbox, u16 _sid, int _votes, int _quorum,
 	//
 	// Убираем себя из списка нитей, ожидающих ответа на заданном @a _mbox
 	//
-	LIST_REMOVE (&consumer, conslink);
+	LIST_REMOVE (&consumer, link);
 
 	//
 	// Возвращаем общее число собранных положительных ответов на запрос

@@ -55,6 +55,7 @@ ffi.cdef [[
 		} list;
 
 		struct Fiber* fb;
+		uint32_t epoch;
 	};
 
 	struct luaO_tcp_acceptor

@@ -174,14 +174,20 @@ octopus_ev_cb_invoke (void* _w, int _revents)
 		// в режим "зомби" сама проверка здесь нормально отработает и нить
 		// не упадёт
 		//
-		// FIXME: что будет если на основе данной "зомби" нити будет создана
-		//        новая нить? Она может начать получать не ожидаемые ею
-		//        события
-		//
 		if (fiber_is_zombie (f))
 		{
 			say_error ("%s: there is an event, that associated with zombie fiber. "
-					   "Probable this is a bug", __func__);
+					   "Probable there is a bug at %s", __func__, w->cb_src);
+			return;
+		}
+
+		//
+		// Если для события задана эпоха, то проверяем и её
+		//
+		if (w->epoch && (f->epoch != w->epoch))
+		{
+			say_error ("%s: there is an event, that associated with fiber in other epoch. "
+					   "Probable there is a bug at %s", __func__, w->cb_src);
 			return;
 		}
 
@@ -191,7 +197,7 @@ octopus_ev_cb_invoke (void* _w, int _revents)
 		if (fiber_is_cancelled (f))
 		{
 			say_error ("%s: there is an event, that associated with cancelled fiber. "
-					   "Probable this is a bug", __func__);
+					   "Probable there is a bug at %s", __func__, w->cb_src);
 			return;
 		}
 
@@ -202,7 +208,7 @@ octopus_ev_cb_invoke (void* _w, int _revents)
 		if (fiber_flags (f)&FIBER_FLAGS_CRITICAL)
 		{
 			say_error ("%s: there is an event, that associated with fiber in critical phase. "
-					   "Probable this is a bug", __func__);
+					   "Probable there is a bug at %s", __func__, w->cb_src);
 			return;
 		}
 

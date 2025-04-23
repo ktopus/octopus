@@ -864,7 +864,8 @@ luaO_sbox_init (struct luaO_sbox* _sb)
 	assert (TAILQ_EMPTY (&_sb->list));
 
 	TAILQ_INIT (&_sb->list);
-	_sb->fb = fiber;
+	_sb->fb    = fiber;
+	_sb->epoch = fiber->epoch;
 }
 
 void
@@ -876,14 +877,16 @@ luaO_sbox_add (struct luaO_sbox* _sb, int _fd, int _events)
 
 	//
 	// Добавлять новый сокет можно из любой нити, он привязывается
-	// к той нити, в которой бокс был ининциализирован
+	// к той нити, в которой бокс был ининциализирован причём с
+	// учётом эпохи
 	//
 
 	struct luaO_sbox_entry* e = luaO_sbox_find_fd (_sb, _fd);
 	if (!e)
 	{
 		e = slab_cache_alloc (&g_luaO_sbox_entry_cache);
-		e->io.coro = 1;
+		e->io.coro  = 1;
+		e->io.epoch = _sb->epoch;
 		ev_init (&e->io, (void*)_sb->fb);
 
 		TAILQ_INSERT_TAIL (&_sb->list, e, link);
@@ -1121,7 +1124,7 @@ luaO_sbox_wait (lua_State* _L)
 	// Ожидать событий на боксе можно только из той нити, в которой он был
 	// инициализирован, так как все сокеты и таймер привязаны к ней
 	//
-	if (s->fb != fiber)
+	if ((s->fb != fiber) || (s->epoch != fiber->epoch))
 	{
 		lua_pushliteral (_L, "sbox.wait: fiber for init/reset and wait must be the same");
 		lua_error (_L);
@@ -1170,7 +1173,8 @@ luaO_sbox_reset (struct luaO_sbox* _sb)
 		slab_cache_free (&g_luaO_sbox_entry_cache, e);
 	}
 
-	_sb->fb = nil;
+	_sb->fb    = nil;
+	_sb->epoch = 0;
 	luaO_sbox_init (_sb);
 }
 

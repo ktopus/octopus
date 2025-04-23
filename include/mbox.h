@@ -1,32 +1,19 @@
-/*
- * Copyright (C) 2010, 2011, 2014 Mail.RU
- * Copyright (C) 2011 Teodor Sigaev
- * Copyright (C) 2014 Yuriy Vostrikov
+/**
+ * @brief Шаблон упорядоченной очереди сообщений
  *
- * Redistribution and use in source and binary forms, with or without
- * modification, are permitted provided that the following conditions
- * are met:
- * 1. Redistributions of source code must retain the above copyright
- *    notice, this list of conditions and the following disclaimer.
- * 2. Redistributions in binary form must reproduce the above copyright
- *    notice, this list of conditions and the following disclaimer in the
- *    documentation and/or other materials provided with the distribution.
+ * @author Teodor Sigaev
+ * @author Yuriy Vostrikov
  *
- * THIS SOFTWARE IS PROVIDED BY AUTHOR AND CONTRIBUTORS ``AS IS'' AND
- * ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
- * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
- * ARE DISCLAIMED.  IN NO EVENT SHALL AUTHOR OR CONTRIBUTORS BE LIABLE
- * FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
- * DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS
- * OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
- * HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
- * LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY
- * OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
- * SUCH DAMAGE.
+ * Очередь сообщений гарантирует объединение поступающих сообщений в очередь
+ * и их обработку в порядке поступления. При этом обрабатывать сообщения может
+ * не одна нить, а множество, которые извлекают сообщения из очереди в порядке
+ * поступления.
+ *
+ * Это более развёрнутый механизм обмена сообщениями, когда fiber_wake уже не
+ * хватает.
  */
-
-#ifndef MBOX_H
-#define MBOX_H
+#ifndef __MBOX_H
+#define __MBOX_H
 
 #include <third_party/queue.h>
 
@@ -34,63 +21,133 @@
 #include <util.h>
 #include <fiber.h>
 
-struct mbox_consumer {
-	struct	Fiber			*fiber;
-	LIST_ENTRY(mbox_consumer)	conslink;
+/**
+ * @brief Регистратор исполнителя для обработки сообщений
+ */
+struct mbox_consumer
+{
+	/**
+	 * @brief Поле для связывания исполнителей в список
+	 *
+	 * Порядок запуска исполнителей для обработки поступивших сообщений
+	 * считается несущественным, поэтому используется LIST.
+	 *
+	 * Однако учитывается, что исполнитель может быть прерван внешним по
+	 * отношению к mbox синхронным сообщением или сигналом, поэтому для
+	 * простоты удаления его из списка используется двусвязный а не односвязный
+	 * список.
+	 */
+	LIST_ENTRY(mbox_consumer) link;
+
+	/**
+	 * @brief Дескриптор исполнителя
+	 */
+	struct Fiber* fiber;
+
+	/**
+	 * @brief Счётчик сообщений в очереди
+	 */
 	int msg_count;
 };
 
-#define MBOX(name, type)						\
-struct name {								\
-	LIST_HEAD(, mbox_consumer) consumer_list;			\
-	TAILQ_HEAD(, type) msg_list;					\
-	int msg_count;							\
-}
+/**
+ * @brief Объявление типа очереди сообщений заданного типа
+ */
+#define MBOX(__name, __type)                    \
+	struct __name                               \
+	{                                           \
+		LIST_HEAD  (, mbox_consumer) consumers; \
+		TAILQ_HEAD (, __type)        mqueue;    \
+		int msg_count;                          \
+	}
 
-#define MBOX_INITIALIZER(name)						\
-	{ LIST_HEAD_INITIALIZER(name.consumer_list),			\
-	  TAILQ_HEAD_INITIALIZER(name.msg_list),			\
-	  0 }
+/**
+ * @brief Инициализатор очереди сообщений при объявлении переменной
+ */
+#define MBOX_INITIALIZER(__name)                     \
+	{                                                \
+		LIST_HEAD_INITIALIZER  ((__name).consumers), \
+		TAILQ_HEAD_INITIALIZER ((__name).mqueue),    \
+		0                                            \
+	}
 
-#define mbox_init(mbox) ({						\
-	LIST_INIT(&(mbox)->consumer_list);				\
-	TAILQ_INIT(&(mbox)->msg_list);					\
-	(mbox)->msg_count = 0;						\
-})
+/**
+ * @brief Инициализатор очереди сообщений для ранее объявленной переменной
+ */
+#define mbox_init(__mbox)                  \
+	({                                     \
+		LIST_INIT  (&(__mbox)->consumers); \
+		TAILQ_INIT (&(__mbox)->mqueue);    \
+		(__mbox)->msg_count = 0;           \
+	})
 
-#define mbox_count(mbox) ((mbox)->msg_count)
+/**
+ * @brief Количество сообщений в очереди
+ */
+#define mbox_count(__mbox) ((__mbox)->msg_count)
 
-#define mbox_put(mbox, msg, link) ({					\
-	TAILQ_INSERT_TAIL(&(mbox)->msg_list, msg, link); 		\
-	(mbox)->msg_count++;						\
-	struct mbox_consumer *consumer;					\
-	LIST_FOREACH(consumer, &(mbox)->consumer_list, conslink)	\
-		if ((mbox)->msg_count >= consumer->msg_count)		\
-			fiber_wake(consumer->fiber, msg);		\
-})
+/**
+ * @brief Поместить сообщение в очередь с асинхронным уведомлением исполнителей
+ *
+ * Здесь предполагается, что сообщение имеет поле __link, предназначенное для
+ * связи сообщений в список.
+ *
+ * Конкретный исполнитель будет уведомлен о поступлении сообщения в очередь
+ * только если число сообщений в очереди достигнет заданное для исполнителя
+ * ограничение.
+ */
+#define mbox_put(__mbox, __msg, __link)                         \
+	({                                                          \
+		TAILQ_INSERT_TAIL (&(__mbox)->mqueue, (__msg), __link); \
+		++(__mbox)->msg_count;                                  \
+		struct mbox_consumer* c;                                \
+		LIST_FOREACH(c, &(__mbox)->consumers, link)             \
+		{                                                       \
+			if ((__mbox)->msg_count >= c->msg_count)            \
+				fiber_wake (c->fiber, (__msg));                 \
+		}                                                       \
+	})
 
-#define mbox_msgtype(mbox) typeof((mbox)->msg_list.tqh_first)
+/**
+ * @brief Тип сообщений для заданной очереди
+ */
+#define mbox_msgtype(__mbox) typeof ((__mbox)->mqueue.tqh_first)
 
-#define mbox_peek(mbox) TAILQ_FIRST(&(mbox)->msg_list);
+/**
+ * @brief Удалить заданное сообщение из очереди
+ */
+#define mbox_remove(__mbox, __msg, __link)                      \
+	({                                                          \
+		TAILQ_REMOVE (&(__mbox)->mqueue, (__msg), __link);      \
+		memset (&(__msg)->__link, 0, sizeof ((__msg)->__link)); \
+		--(__mbox)->msg_count;                                  \
+	})
 
-#define mbox_remove(mbox, msg) ({					\
-	TAILQ_REMOVE(&(mbox)->msg_list, (msg), link);			\
-	memset(&(msg)->link, 0, sizeof((msg)->link));			\
-	(mbox)->msg_count--;						\
-})
+/**
+ * @brief Полная очистка очереди сообщений
+ */
+#define mbox_clear(__mbox, __link)                               \
+	({                                                           \
+		mbox_msgtype(__mbox) msg, tmp;                           \
+		TAILQ_FOREACH_SAFE (msg, &(__mbox)->mqueue, __link, tmp) \
+			mbox_remove ((__mbox), msg, __link);                 \
+	})
 
-#define mbox_clear(mbox) ({						\
-	struct msg_void_ptr *msg, *tmp;					\
-	TAILQ_FOREACH_SAFE(msg, &(mbox)->msg_list, link, tmp)		\
-		mbox_remove((mbox), msg);				\
-})
+/**
+ * @brief Получить первое сообщение в очереди без его удаления из очереди
+ */
+#define mbox_peek(__mbox) TAILQ_FIRST (&(__mbox)->mqueue);
 
-#define mbox_get(mbox, link) ({						\
-	mbox_msgtype(mbox) msg = TAILQ_FIRST(&(mbox)->msg_list);	\
-	if (msg)							\
-		mbox_remove(mbox, msg);					\
-	msg;								\
-})
+/**
+ * @brief Извлечь первое сообщение из очереди с удалением
+ */
+#define mbox_get(__mbox, __link) \
+	({ \
+		mbox_msgtype(__mbox) msg = TAILQ_FIRST (&(__mbox)->mqueue);	\
+		if (msg)                                                    \
+			mbox_remove ((__mbox), msg, __link);                    \
+		msg;                                                        \
+	})
 
 /**
  * @brief Ждать прихода заданного количества сообщений на mbox, таймаута
@@ -108,8 +165,8 @@ struct name {								\
 		ev_timer_init (&_0_w, (void*)fiber, _0_delay, 0);                         \
 		ev_timer_start (&_0_w);                                                   \
 	}                                                                             \
-	mbox_msgtype (_0_mbox) _0_msg = TAILQ_FIRST (&_0_mbox->msg_list);             \
-	LIST_INSERT_HEAD (&_0_mbox->consumer_list, &_0_consumer, conslink);           \
+	mbox_msgtype (_0_mbox) _0_msg = TAILQ_FIRST (&_0_mbox->mqueue);               \
+	LIST_INSERT_HEAD (&_0_mbox->consumers, &_0_consumer, link);                   \
 	while (_0_mbox->msg_count < _0_count)                                         \
 	{                                                                             \
 		_0_msg = fiber_yield ();                                                  \
@@ -118,7 +175,7 @@ struct name {								\
 		if (!_0_msg) /* fiber_resume/wake (..., NULL) или timeout */              \
 			break;                                                                \
 	}                                                                             \
-	LIST_REMOVE (&_0_consumer, conslink);                                         \
+	LIST_REMOVE (&_0_consumer, link);                                             \
 	ev_timer_stop (&_0_w);                                                        \
 	fiber_wake_cancel (fiber);                                                    \
 	_0_msg;                                                                       \
@@ -130,10 +187,19 @@ struct name {								\
  */
 #define mbox_wait(__mbox) mbox_timedwait (__mbox, 1, 0)
 
-struct msg_void_ptr {
-	void *ptr;
+/**
+ * @brief Сообщение для нетипизированных указателей
+ */
+struct msg_void_ptr
+{
 	TAILQ_ENTRY(msg_void_ptr) link;
+
+	void* ptr;
 };
+
+/**
+ * @brief Очередь нетипизированных указателей
+ */
 MBOX(mbox_void_ptr, msg_void_ptr);
 
 #endif

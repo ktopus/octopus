@@ -44,7 +44,26 @@
 #include <unistd.h>
 #include <sysexits.h>
 
+/**
+ * @brief Односвязный список нитей
+ */
 SLIST_HEAD(SFiber, Fiber);
+
+/**
+ * @brief Структура для связывания нитей в список ожидания
+ */
+typedef struct fiber_consumer
+{
+	/**
+	 * @brief Поле для связывания нитей в очередь
+	 */
+	TAILQ_ENTRY(fiber_consumer) link;
+
+	/**
+	 * @brief Нить, ожидающая сообщения
+	 */
+	struct Fiber* fiber;
+} fiber_cosumer;
 
 /**
  * @brief Полный список нитей, запущенных в рамках потока
@@ -64,12 +83,8 @@ static struct SFiber g_fibers_zombie = SLIST_HEAD_INITIALIZER (g_fibers_zombie);
 static size_t g_fibers_zombie_count  = 0;
 
 struct Fiber* sched = nil;
-#ifdef THREADS
-__thread struct Fiber *fiber = nil;
-__thread int coro_switch_cnt;
-#else
 struct Fiber* fiber = nil;
-#endif
+
 static uint32_t g_last_used_fid;
 
 /**
@@ -123,7 +138,7 @@ static const char* g_fiber_wake_nil = "fiber->wake is nil";
  * rwbroadcast, а когда какие-то другие события. Нам здесь важен только
  * уникальный адрес, конкретное содержание текста не существенно.
  */
-static const char* g_rwlock_msg = "rwlock dummy msg";
+static const char* g_rwlock_sgn = "rwlock dummy msg";
 
 /**
  * @brief slab-кэш для распределения объектов autorelease_chain
@@ -165,7 +180,7 @@ fiber_wremove (WorkerList* _workers, struct Fiber* _f)
 void
 fiber_resume (struct Fiber* _f, void* _w)
 {
-	assert (_f && (!(_f->flags&FIBER_FLAGS_CRITICAL) || (_f->flags&FIBER_FLAGS_CRITICAL_IGNORE)));
+	assert (_f && (!(_f->flags&FIBER_FLAGS_CRITICAL) || (_f->flags&FIBER_FLAGS_WAKEUP_FORCE)));
 	assert (_f != sched);
 	assert (_f != fiber);
 	assert (!_f->caller);
@@ -453,7 +468,7 @@ fiber_wake_up (void)
 			// флаг CRITICAL или установлен флаг WAKE_FORCE
 			//
 			u32 flags = fiber_flags (f);
-			if ((flags&FIBER_FLAGS_CRITICAL_IGNORE) || !(flags&FIBER_FLAGS_CRITICAL))
+			if ((flags&FIBER_FLAGS_WAKEUP_FORCE) || !(flags&FIBER_FLAGS_CRITICAL))
 			{
 				//
 				// Если установлен флаг завершения нити, то отправляемый сигнал
@@ -965,6 +980,12 @@ fiber_create (const char* _name, void (*_f)(va_list va), ...)
 	register_fid (new);
 
 	//
+	// Переводим нить в новую "эпоху" исключая 0
+	//
+	while (!new->epoch)
+		++new->epoch;
+
+	//
 	// Запускаем нить с передачей специального параметра для контроля
 	//
 	new->f = _f;
@@ -981,7 +1002,7 @@ fiber_create (const char* _name, void (*_f)(va_list va), ...)
 		return NULL;
 
 	//
-	// Функция, переданная нити, где-то повисла на ожидании событий, можно
+	// Функция, переданная нити, где-то повисла на ожидании сообщений, можно
 	// использовать указатель на неё
 	//
 	return new;
@@ -1705,6 +1726,53 @@ free
 }
 @end
 
+void
+fiber_signal_one (struct fiber_signal* _s, void* _v)
+{
+	assert (_s);
+
+	struct fiber_consumer* c = TAILQ_FIRST (&_s->waiters);
+	if (c)
+		fiber_wake (c->fiber, _v);
+}
+
+void
+fiber_signal_broadcast (struct fiber_signal* _s, void* _v)
+{
+	assert (_s);
+
+	struct fiber_consumer* c;
+	TAILQ_FOREACH (c, &_s->waiters, link)
+		fiber_wake (c->fiber, _v);
+}
+
+void*
+fiber_signal_wait (struct fiber_signal* _s, double _timeout)
+{
+	assert (_s);
+
+	struct fiber_consumer consumer = { .fiber = fiber };
+	ev_timer timeout = { .coro = 1 };
+	if (_timeout > 0)
+	{
+		ev_timer_init (&timeout, (void*)fiber, _timeout, 0);
+		ev_timer_start (&timeout);
+	}
+
+	TAILQ_INSERT_TAIL (&_s->waiters, &consumer, link);
+	void* sgn = fiber_yield ();
+	assert (fiber == TAILQ_FIRST (&_s->waiters)->fiber);
+	TAILQ_REMOVE (&_s->waiters, &consumer, link);
+
+	ev_timer_stop (&timeout);
+	fiber_wake_cancel (fiber);
+
+	if (sgn == (void*)&timeout)
+		return NULL;
+
+	return sgn;
+}
+
 /**
  * @brief Поместить текущую нить в список ожидающих разблокировки
  */
@@ -1720,18 +1788,22 @@ rwcond_wait (struct rwlock* _lock)
 	assert (!(fiber->flags&FIBER_FLAGS_CRITICAL));
 
 	//
-	// Добавляем себя в конец списка нитей, ожидающих разблокировку
-	//
-	TAILQ_INSERT_TAIL (&_lock->waiters, fiber, link_wake);
-
-	//
 	// Здесь нас может прервать только rwbroadcast. Всё остальное считаем
 	// ошибкой программиста
 	//
-	fiber_flags_add (fiber, FIBER_FLAGS_CRITICAL|FIBER_FLAGS_CRITICAL_IGNORE);
-	void* w = fiber_yield ();
-	assert (w == g_rwlock_msg);
-	fiber_flags_remove (fiber, FIBER_FLAGS_CRITICAL|FIBER_FLAGS_CRITICAL_IGNORE);
+	fiber_flags_add (fiber, FIBER_FLAGS_CRITICAL|FIBER_FLAGS_WAKEUP_FORCE);
+
+	//
+	// Повисаем на ожидании сигнала на повторный захват блокировки
+	//
+	struct fiber_consumer consumer = { .fiber = fiber };
+	TAILQ_INSERT_TAIL (&_lock->waiters, &consumer, link);
+	void* sgn = fiber_yield ();
+	assert (sgn == g_rwlock_sgn);
+	assert (fiber == TAILQ_FIRST (&_lock->waiters)->fiber);
+	TAILQ_REMOVE (&_lock->waiters, &consumer, link);
+
+	fiber_flags_remove (fiber, FIBER_FLAGS_CRITICAL|FIBER_FLAGS_WAKEUP_FORCE);
 }
 
 /**
@@ -1744,38 +1816,17 @@ rwcond_wait (struct rwlock* _lock)
 static void
 rwbroadcast (struct rwlock* _lock)
 {
-	assert (!(fiber->flags&(FIBER_FLAGS_CRITICAL|FIBER_FLAGS_CRITICAL_IGNORE)));
-
-	//
-	// Переносим (это автоматически очистит список _lock->waiters) список
-	// во временный, так как нити могут снова добавлять себя в список ожидающих
-	// разблокировки
-	//
-	TAILQ_HEAD (, Fiber) waiters;
-	TAILQ_INIT (&waiters);
-	TAILQ_CONCAT (&waiters, &_lock->waiters, link_wake);
+	assert (!(fiber->flags&(FIBER_FLAGS_CRITICAL|FIBER_FLAGS_WAKEUP_FORCE)));
 
 	//
 	// Разблокируем все нити из списка. Кто не смог захватить блокировку
-	// снова добавят себя туда
+	// снова добавят себя в конец этого списка, так что порядок нарушен
+	// не будет, так как реализация рассылки сигнала гарантирует, что
+	// сигнал будет доставлен в порядке их отправки
 	//
-	while (!TAILQ_EMPTY (&waiters))
-	{
-		Fiber* f = TAILQ_FIRST (&waiters);
-		assert (f && (f->flags&(FIBER_FLAGS_CRITICAL|FIBER_FLAGS_CRITICAL_IGNORE)));
-
-		//
-		// Убираем нить из очереди на разблокировку
-		//
-		TAILQ_REMOVE (&waiters, f, link_wake);
-		f->link_wake.tqe_prev = NULL;
-
-		//
-		// Отправляем нити гарантировано уникальный сигнал для контроля в
-		// точке получения
-		//
-		fiber_wake0 (f, (void*)g_rwlock_msg);
-	}
+	struct fiber_consumer* c;
+	TAILQ_FOREACH (c, &_lock->waiters, link)
+		fiber_wake0 (c->fiber, (void*)g_rwlock_sgn);
 }
 
 void

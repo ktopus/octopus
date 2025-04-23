@@ -499,7 +499,7 @@ void iproto_future_collect_orphans (struct iproto_future_list* _waiting);
 struct iproto_mbox
 {
 	/**
-	 * @brief Синхронизатор для запросов, представленных как iproto_future
+	 * @brief Очередь для распределения ответов
 	 */
 	MBOX(, iproto_future);
 
@@ -511,7 +511,7 @@ struct iproto_mbox
 	/**
 	 * @brief Пул памяти, в котором будут распределяться ответы
 	 */
-	struct palloc_pool *pool;
+	struct palloc_pool* pool;
 
 	/**
 	 * @brief Количество отправленных через данный синхронизатор запросов от

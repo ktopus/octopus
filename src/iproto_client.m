@@ -182,9 +182,9 @@ iproto_mbox_release (struct iproto_mbox* _mbox)
 	//
 	struct iproto_future* future;
 	struct iproto_future* tmp;
-	TAILQ_FOREACH_SAFE (future, &_mbox->msg_list, link, tmp)
+	TAILQ_FOREACH_SAFE (future, &_mbox->mqueue, link, tmp)
 	{
-		mbox_remove (_mbox, future);
+		mbox_remove (_mbox, future, link);
 		slab_cache_free (&g_future_cache, future);
 	}
 
@@ -192,9 +192,9 @@ iproto_mbox_release (struct iproto_mbox* _mbox)
 	// Проверяем, что mbox не содержит данных и сбрасываем число отправленных
 	// запросов
 	//
-	assert (LIST_EMPTY (&_mbox->consumer_list));
+	assert (LIST_EMPTY (&_mbox->consumers));
 	assert (LIST_EMPTY (&_mbox->waiting));
-	assert (TAILQ_EMPTY (&_mbox->msg_list));
+	assert (TAILQ_EMPTY (&_mbox->mqueue));
 	_mbox->sent = 0;
 }
 
