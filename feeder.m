@@ -910,7 +910,7 @@ feeder_monitor_parent (va_list _ap)
 static int
 feeder_worker (int _pfd, int _cfd, void* _data _unused_, int _len _unused_)
 {
-	assert ((_pfd >= 0) && (fiber == sched));
+	assert ((_pfd >= 0) && fiber_is_sched ());
 
 	//
 	// Меняем наименование в таблице процессов
