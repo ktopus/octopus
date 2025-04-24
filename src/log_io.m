@@ -74,46 +74,6 @@ const i8 SHARD_STATE_REMOTE_SNAP = SHARD_STATE_REMOTE_SNAP_D;
 const i8 SHARD_STATE_REMOTE_XLOG = SHARD_STATE_REMOTE_XLOG_D;
 /** @}*/
 
-@implementation Unknown
--(id)
-init
-{
-	[super init];
-
-	m_rc = 1;
-
-	return self;
-}
-
--(int)
-refs
-{
-	assert (m_rc > 0);
-	return m_rc;
-}
-
--(id)
-retain
-{
-	assert (m_rc > 0);
-
-	++m_rc;
-
-	return self;
-}
-
--(id)
-release
-{
-	assert (m_rc > 0);
-
-	if (--m_rc == 0)
-		return [self free];
-
-	return self;
-}
-@end
-
 /**
  * @brief Сравнение двух указателей на имена для сортировки с использованием
  *        qsort и поиска с использованием bsearch
@@ -1481,12 +1441,12 @@ read_log (const char* _filename, u16 _sid, const struct tnt_module* _default_mod
 	}
 	@catch (IProtoError* e)
 	{
-		say_error ("%s[%"PRIu16":%s]: %s", __func__, e->code, errcode_desc (e->code), e->reason);
+		say_error ("%s[%"PRIu16":%s]: %s", __func__, e->code, errcode_desc (e->code), [e reason]);
 		[e release];
 	}
 	@catch (Error* e)
 	{
-		say_warn ("%s:%s", __func__, e->reason);
+		say_warn ("%s:%s", __func__, [e reason]);
 		[e release];
 	}
 	@catch (...)
@@ -1795,27 +1755,6 @@ peer_iproto_connect (const struct sockaddr_in* _daddr)
 		return NULL;
 
 	//
-	// Инициализируем статический контекст для управления памятью. Он
-	// должен существовать всё время, пока существуют соединения, так
-	// что его нельзя распределять на стеке
-	//
-	static struct netmsg_pool_ctx ctx = { .pool = NULL };
-	if (!ctx.pool)
-		netmsg_pool_ctx_init (&ctx, "log_io_pool_ctx", 64*1024);
-
-	//
-	// Удаляем пул памяти и аллоцируем новый, если лимит исчерпан. Это
-	// безопасно, так как для пула просто делается unref и распределяется
-	// новый, в котором будет аллоцироваться новая память. Старая будет
-	// почищена, когда все все ссылки на него будет удалены
-	//
-	// FIXME: не самое лучшее место, так как если долго нет реконнектов,
-	//        то и память чиститься не будет. А при нормальной работе
-	//        отсутствие реконнектов это обычная ситуация
-	//
-	netmsg_pool_ctx_gc (&ctx);
-
-	//
 	// Настраиваем маршрутизацию команд на мастер (существование соединения
 	// с заданным адресом будет проверено, так что заботиться об этом здесь
 	// не надо)
@@ -1824,7 +1763,7 @@ peer_iproto_connect (const struct sockaddr_in* _daddr)
 	// то гарантируется, что все соединения с мастерами не будут пересекаться
 	// с соединениями, созданными в других контекстах
 	//
-	return iproto_remote_add_peer (NULL, _daddr, &ctx);
+	return iproto_remote_add_peer (NULL, _daddr);
 }
 
 register_source ()

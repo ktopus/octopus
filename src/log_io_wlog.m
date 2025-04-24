@@ -1252,11 +1252,6 @@ pack_submit:(struct wlog_pack*)_pack
 		TAILQ_HEAD(wlog_pack_tailq, wlog_pack) m_queue;
 
 		/**
-		 * @brief Контекст управления памятью для буфера
-		 */
-		struct netmsg_pool_ctx m_ctx;
-
-		/**
 		 * @brief Буфер для обмена данными с процессом сохранения записей в
 		 *        журнале
 		 */
@@ -1298,7 +1293,7 @@ wlog_pipe_send (ev_io* _ev, int _revents _unused_)
 	//
 	// Отправляем данные из буфера
 	//
-	ssize_t r = netmsg_writev (_ev->fd, &wlog->m_io->wbuf);
+	ssize_t r = netmsg_wbuf_writev (_ev->fd, &wlog->m_io->wbuf);
 
 	//
 	// Если в процессе отправки возникла неустранимая ошибка, то паникуем
@@ -1333,12 +1328,6 @@ wlog_pipe_recv (ev_io* _ev, int _revents _unused_)
 	assert (wlog->m_io == container_of (_ev, struct netmsg_io, in));
 
 	//
-	// Чистим память. За то, что в буфере могли остатся необработанные
-	// данные не переживаем, всё корректно перенесётся
-	//
-	netmsg_pool_ctx_gc (&wlog->m_ctx);
-
-	//
 	// Загружаем данные во внутренний буфер
 	//
 	for (;;)
@@ -1346,7 +1335,7 @@ wlog_pipe_recv (ev_io* _ev, int _revents _unused_)
 		//
 		// Если данные успешно загружены, то идём дальше
 		//
-		ssize_t r = rbuf_recv (wlog->m_io, 4*1024);
+		ssize_t r = netmsg_rbuf_recv (wlog->m_io->fd, &wlog->m_io->rbuf, 4*1024);
 		if (r > 0)
 			break;
 
@@ -1383,7 +1372,7 @@ wlog_pipe_recv (ev_io* _ev, int _revents _unused_)
 	//
 	// Пока в буфере есть полные необработанные ответы
 	//
-	while ((rbuf_len (wlog->m_io) >= sizeof (u32)) && (rbuf_len (wlog->m_io) >= *(u32*)wlog->m_io->rbuf.ptr))
+	while ((tbuf_len (&wlog->m_io->rbuf) >= sizeof (u32)) && (tbuf_len (&wlog->m_io->rbuf) >= *(u32*)wlog->m_io->rbuf.ptr))
 	{
 		//
 		// Размер принятого ответа должен соответствовать размеру структуры
@@ -1547,7 +1536,7 @@ wlog_pipe_recv (ev_io* _ev, int _revents _unused_)
 		//
 		// Выбрасываем обработанный ответ из буфера
 		//
-		rbuf_ltrim (wlog->m_io, len);
+		netmsg_rbuf_ltrim (&wlog->m_io->rbuf, len);
 	}
 }
 
@@ -1578,16 +1567,10 @@ init_with_wstate:(const struct wlog_state*)_wstate
 		panic ("%s: unable to start WLOG writer", __func__);
 
 	//
-	// Создаём контекст, в котором будет распределяться память для
-	// буфера ввода/вывода
-	//
-	netmsg_pool_ctx_init (&m_ctx, "wlog_pool_ctx", 4*1024*1024);
-
-	//
 	// Создаём буфер для общения с процессом записи журналов
 	//
 	m_io = [[netmsg_io alloc] init];
-	netmsg_io_init (m_io, &m_ctx, m_wlog_pipe.fd);
+	netmsg_io_init (m_io, m_wlog_pipe.fd);
 
 	//
 	// Стандартный обработчик netmsg_io::out подменяем собственным, который
@@ -1654,7 +1637,7 @@ pack_prepare:(struct wlog_pack*)_pack
 	// Добавляем в буфер обмена данными с процессом сохранения записей на
 	// диске заголовок запроса и инициализируем его
 	//
-	_pack->request = net_add_alloc (&m_io->wbuf, sizeof (*_pack->request));
+	_pack->request = netmsg_wbuf_add_alloc (&m_io->wbuf, sizeof (*_pack->request));
 	_pack->request->packet_len = sizeof (*_pack->request);
 	_pack->request->row_count  = 0;
 	_pack->request->seq        = ++m_seq;
@@ -1698,7 +1681,7 @@ pack_append:(struct wlog_pack*)_pack row:(struct row_v14*)_row
 	// данных к записи и нужно будет корректировать её длину непосредственно
 	// в буфере
 	//
-	_pack->row = net_add_iov_dup (&m_io->wbuf, _row, len);
+	_pack->row = netmsg_wbuf_add_iov_dup (&m_io->wbuf, _row, len);
 
 	//
 	// Оставшееся число доступных для добавления в пакет записей
@@ -1725,7 +1708,7 @@ pack_append:(struct wlog_pack*)_pack len:(size_t) _len data:(const void*) _data
 	// Добавляем данные в буфер с копированием по тем же соображениям, что
 	// и при добавлении записи
 	//
-	net_add_iov_dup (&m_io->wbuf, _data, _len);
+	netmsg_wbuf_add_iov_dup (&m_io->wbuf, _data, _len);
 }
 
 -(const struct wlog_reply*)

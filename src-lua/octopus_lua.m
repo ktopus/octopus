@@ -122,7 +122,7 @@ luaO_checkctx (lua_State* _L, const char* _fname)
 	//
 	// Никогда нельзя передавать управление из основной нити процесса
 	//
-	if (fiber == sched)
+	if (fiber_is_sched ())
 	{
 		lua_pushfstring (_L, "%s: can't be called from sched fiber", _fname);
 		lua_error (_L);

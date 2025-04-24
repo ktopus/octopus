@@ -10,7 +10,6 @@
 
 #include <tbuf.h>
 #include <fiber.h>
-#include <net_io.h>
 
 /**
  * @brief Сокет

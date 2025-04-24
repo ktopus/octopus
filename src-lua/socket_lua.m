@@ -12,6 +12,8 @@
 #include <say.h>
 #include <fiber.h>
 #include <octopus.h>
+#include <net_buf.h>
+#include <net_io.h>
 
 #include "octopus_lua.h"
 #include "socket_lua.h"
@@ -611,7 +613,7 @@ luaO_socket_writev0 (lua_State* _L)
 	// Параметры функции
 	//
 	const struct luaO_socket*  s = lua_topointer (_L, 1);
-	struct netmsg_head* const* w = lua_topointer (_L, 2);
+	struct netmsg_wbuf* const* w = lua_topointer (_L, 2);
 	lua_Number                 t = lua_tonumber  (_L, 3);
 
 	//
@@ -668,7 +670,7 @@ luaO_socket_writev0 (lua_State* _L)
 		//
 		// Отправляем оставшиеся данные из буфера
 		//
-		r = netmsg_writev (s->fd, (*w));
+		r = netmsg_wbuf_writev (s->fd, (*w));
 		if (r <= 0)
 		{
 			//
@@ -753,7 +755,7 @@ luaO_socket_writev (lua_State* _L)
 	// Ожидаем что в параметре будет именно указатель на буфер, то есть lua_topointer
 	// вернёт указатель на переменную, которая указывает на указатель на буфер
  	//
-	struct netmsg_head* const* w = lua_topointer (_L, 2);
+	struct netmsg_wbuf* const* w = lua_topointer (_L, 2);
 	if (!w || !*w)
 	{
 		lua_pushliteral (_L, "socket.writev: second arg must be a pointer to netmsg");

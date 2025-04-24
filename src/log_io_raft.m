@@ -1376,7 +1376,7 @@ raft_msg_append_init (Raft* _self, const struct log_entry* _le, struct raft_msg_
  *       посмотреть, например, в memcached.m:memcached_set_cb.
  */
 static void
-raft_reply (Raft* _self, struct netmsg_head* _wbuf, const struct iproto* _msg, i8 _result)
+raft_reply (Raft* _self, struct netmsg_wbuf* _wbuf, const struct iproto* _msg, i8 _result)
 {
 	assert (_self && _wbuf && _msg);
 
@@ -1384,7 +1384,7 @@ raft_reply (Raft* _self, struct netmsg_head* _wbuf, const struct iproto* _msg, i
 	// Распределяем память под ответ в пуле @a netmsg_head. Она будет потом
 	// удалена при освобождении связанной с ним памяти
 	//
-	struct raft_msg_reply* reply = net_add_alloc (_wbuf, sizeof (struct raft_msg_reply));
+	struct raft_msg_reply* reply = netmsg_wbuf_add_alloc (_wbuf, sizeof (struct raft_msg_reply));
 
 	//
 	// Инициализация заголовка @a iproto
@@ -5583,7 +5583,7 @@ raft_check_request (Raft* _self, struct raft_msg* _mhd)
  * шарду выполняться не будут.
  */
 static void
-raft_vote_cb (struct netmsg_head* _wbuf, struct iproto* _msg)
+raft_vote_cb (struct netmsg_wbuf* _wbuf, struct iproto* _msg)
 {
 	struct Raft*          self = raft_getSelf (_msg);
 	struct raft_msg_vote* msg  = MSG_CAST (struct raft_msg_vote, _msg);
@@ -5758,7 +5758,7 @@ raft_vote_cb (struct netmsg_head* _wbuf, struct iproto* _msg)
  * синхронизацию с лидером.
  */
 static void
-raft_append_cb (struct netmsg_head* _wbuf, struct iproto* _msg)
+raft_append_cb (struct netmsg_wbuf* _wbuf, struct iproto* _msg)
 {
 	struct Raft*            self = raft_getSelf (_msg);
 	struct raft_msg_append* msg  = MSG_CAST (struct raft_msg_append, _msg);

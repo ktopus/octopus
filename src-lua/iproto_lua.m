@@ -84,7 +84,7 @@ luaO_iproto_egress_connect (struct luaO_iproto_egress* _e, const char* _addr)
 static int
 luaO_iproto_egress_send0 (lua_State* _L)
 {
-	assert (fiber != sched);
+	assert (!fiber_is_sched ());
 	assert (_L);
 	assert (lua_gettop (_L) == 5);
 
@@ -122,7 +122,7 @@ luaO_iproto_egress_send0 (lua_State* _L)
 static int
 luaO_iproto_egress_send (lua_State* _L)
 {
-	assert (fiber != sched);
+	assert (!fiber_is_sched ());
 	assert (_L);
 
 	//
@@ -302,7 +302,7 @@ luaO_iproto_mbox_send (struct luaO_iproto_mbox* _mbox, struct luaO_iproto_egress
 static int
 luaO_iproto_mbox_wait0 (lua_State* _L)
 {
-	assert (fiber != sched);
+	assert (!fiber_is_sched ());
 	assert (_L);
 	assert (lua_gettop (_L) == 3);
 
@@ -337,7 +337,7 @@ luaO_iproto_mbox_wait0 (lua_State* _L)
 static int
 luaO_iproto_mbox_wait (lua_State* _L)
 {
-	assert (fiber != sched);
+	assert (!fiber_is_sched ());
 	assert (_L);
 
 	//

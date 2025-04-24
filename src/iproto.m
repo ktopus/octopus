@@ -78,10 +78,10 @@ struct worker_arg
 static int
 exc_rc(Error *e)
 {
-	if ([e respondsTo:@selector(code)])
+	if ([e isKindOf:[IProtoError class]])
 		return [(id)e code];
 #if OCT_INDEX
-	if ([e isMemberOf:[IndexError class]])
+	if ([e isKindOf:[IndexError class]])
 		return ERR_CODE_ILLEGAL_PARAMS;
 #endif
 	return ERR_CODE_UNKNOWN_ERROR;
@@ -102,7 +102,7 @@ error (struct iproto_ingress_svc* _io, struct iproto* _msg, u32 _rc, const char*
 struct iproto*
 iproto_rbuf_req (struct netmsg_io* _io)
 {
-	int len = rbuf_len (_io);
+	int len = tbuf_len (&_io->rbuf);
 	if (len < sizeof (struct iproto))
 		return NULL;
 
@@ -327,7 +327,7 @@ iproto_worker (va_list _ap)
 			// до того, как обработчик начнёт писать в буфер данные для передачи
 			// клиенту
 			//
-			iproto_error (&warg.io->wbuf, warg.r, exc_rc (e), e->reason);
+			iproto_error (&warg.io->wbuf, warg.r, exc_rc (e), [e reason]);
 			[e release];
 		}
 
@@ -376,22 +376,22 @@ iproto_worker (va_list _ap)
 }
 
 static void
-err (struct netmsg_head* _h __attribute__((unused)), struct iproto* _r)
+err (struct netmsg_wbuf* _wbuf __attribute__((unused)), struct iproto* _r)
 {
 	iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "unknown iproto command 0x%x", _r->msg_code);
 }
 
 static void
-iproto_ping (struct netmsg_head* _h, struct iproto* _r)
+iproto_ping (struct netmsg_wbuf* _wbuf, struct iproto* _r)
 {
-	net_add_iov_dup (_h, _r, sizeof (*_r));
+	netmsg_wbuf_add_iov_dup (_wbuf, _r, sizeof (*_r));
 }
 
 @implementation iproto_ingress
 - (id)
-init:(int)fd_ pool:(struct netmsg_pool_ctx *)ctx_
+init_with_fd:(int)_fd
 {
-	netmsg_io_init(self, ctx_, fd_);
+	netmsg_io_init(self, _fd);
 	ev_io_start(&in);
 	return self;
 }
@@ -406,9 +406,10 @@ packet_ready:(struct iproto *)msg
 data_ready
 {
 	struct iproto *msg;
-	while ((msg = iproto_rbuf_req(self))) {
+	while ((msg = iproto_rbuf_req(self)))
+	{
 		[self packet_ready:msg];
-		rbuf_ltrim(self, sizeof(*msg) + msg->data_len);
+		netmsg_rbuf_ltrim (&self->rbuf, sizeof(*msg) + msg->data_len);
 	}
 }
 
@@ -515,7 +516,7 @@ init:(int)_fd service:(struct iproto_service*)_service
 	// ввода/вывода для клиентов отвечает сервис
 	//
 	self->flags |= NETMSG_IO_SHARED_POOL;
-	netmsg_io_init (self, &service->ctx, _fd);
+	netmsg_io_init (self, _fd);
 	ev_init (&self->in, iproto_service_svc_read_cb);
 	ev_init (&self->out, iproto_service_svc_write_cb);
 }
@@ -559,11 +560,6 @@ iproto_service (struct iproto_service* _service, const char* _addr)
 	_service->name  = name;
 	_service->batch = 32;
 	_service->addr  = strdup(_addr);
-
-	//
-	// Настраиваем управление памятью
-	//
-	netmsg_pool_ctx_init (&_service->ctx, _service->name, 2*1024*1024);
 
 	//
 	// Инициализация обработчиков запросов по умолчанию
@@ -674,10 +670,10 @@ client_prepareio (struct iproto_ingress_svc* _io)
 	// Так то должно быть input_high_watermark, но так сложилось исторически
 	// и проще не править в коде, чем на всех инсталляциях править конфиги
 	//
-	if (ev_is_active (&_io->in) && iproto_rbuf_req (_io) && (rbuf_len (_io) > cfg.input_low_watermark))
+	if (ev_is_active (&_io->in) && iproto_rbuf_req (_io) && (tbuf_len (&_io->rbuf) > cfg.input_low_watermark))
 	{
 		say_warn ("%s: input buffer overflow %i (%i), temporarily stop "
-				  "receiving data from '%s'", __func__, rbuf_len (_io),
+				  "receiving data from '%s'", __func__, tbuf_len (&_io->rbuf),
 				  cfg.input_low_watermark, net_fd_name (_io->fd));
 		ev_io_stop (&_io->in);
 	}
@@ -686,7 +682,7 @@ client_prepareio (struct iproto_ingress_svc* _io)
 	// При снижении размеров буферов до приемлемых размеров снова запускаем
 	// приём данных от клиента
 	//
-	if ((rbuf_len (_io) < cfg.input_low_watermark) && (_io->wbuf.bytes < cfg.output_low_watermark))
+	if ((tbuf_len (&_io->rbuf) < cfg.input_low_watermark) && (_io->wbuf.bytes < cfg.output_low_watermark))
 	{
 		if (!ev_is_active (&_io->in))
 		{
@@ -761,7 +757,7 @@ iproto_local (struct iproto_ingress_svc* _io, struct iproto* _msg, struct iproto
 	{
 		stat_sum_static (g_statbase, IPROTO_STREAM_OP, 1);
 		struct netmsg_mark header_mark;
-		netmsg_getmark (&_io->wbuf, &header_mark);
+		netmsg_wbuf_getmark (&_io->wbuf, &header_mark);
 
 #if CFG_warn_cb_time
 		//
@@ -782,8 +778,8 @@ iproto_local (struct iproto_ingress_svc* _io, struct iproto* _msg, struct iproto
 		@catch (Error* e)
 		{
 			say_debug ("%s", __func__);
-			netmsg_rewind (&_io->wbuf, &header_mark);
-			iproto_error (&_io->wbuf, _msg, exc_rc (e), e->reason);
+			netmsg_wbuf_rewind (&_io->wbuf, &header_mark);
+			iproto_error (&_io->wbuf, _msg, exc_rc (e), [e reason]);
 			[e release];
 		}
 
@@ -1215,7 +1211,7 @@ iproto_classify (struct iproto_ingress_svc* _io, struct iproto* _msg)
 	}
 	@catch (Error* e)
 	{
-		return error (_io, _msg, ERR_CODE_UNKNOWN_ERROR, e->reason);
+		return error (_io, _msg, ERR_CODE_UNKNOWN_ERROR, [e reason]);
 	}
 
 	return 0;
@@ -1251,7 +1247,7 @@ client_processrq (struct iproto_service* _service, struct iproto_ingress_svc* _i
 		//
 		// Выбрасываем запрос из буфера ввода
 		//
-		rbuf_ltrim (_io, sizeof (*msg) + msg->data_len);
+		netmsg_rbuf_ltrim (&_io->rbuf, sizeof (*msg) + msg->data_len);
 		--batch;
 	}
 
@@ -1329,7 +1325,6 @@ service_processrq (ev_prepare* _ev)
 	//
 	// Чистим память
 	//
-	netmsg_pool_ctx_gc (&service->ctx);
 	fiber_gc ();
 }
 
@@ -1357,12 +1352,12 @@ iproto_reply_shard_translate (struct iproto_retcode* _reply)
 }
 
 struct iproto_retcode*
-iproto_reply (struct netmsg_head* _h, const struct iproto* _req, u32 _rcode)
+iproto_reply (struct netmsg_wbuf* _wbuf, const struct iproto* _req, u32 _rcode)
 {
-	struct iproto_retcode* reply = net_add_alloc (_h, sizeof (*reply));
+	struct iproto_retcode* reply = netmsg_wbuf_add_alloc (_wbuf, sizeof (*reply));
 	reply->msg_code      = _req->msg_code;
 	reply->shard_id_full = _req->shard_id_full;
-	reply->data_len      = _h->bytes;
+	reply->data_len      = _wbuf->bytes;
 	reply->sync          = _req->sync;
 	reply->ret_code      = _rcode;
 
@@ -1370,9 +1365,9 @@ iproto_reply (struct netmsg_head* _h, const struct iproto* _req, u32 _rcode)
 }
 
 struct iproto_retcode*
-iproto_reply_small (struct netmsg_head* _h, const struct iproto* _req, u32 _rcode)
+iproto_reply_small (struct netmsg_wbuf* _wbuf, const struct iproto* _req, u32 _rcode)
 {
-	struct iproto_retcode* reply = net_add_alloc (_h, sizeof (*reply));
+	struct iproto_retcode* reply = netmsg_wbuf_add_alloc (_wbuf, sizeof (*reply));
 	reply->msg_code      = _req->msg_code;
 	reply->shard_id_full = _req->shard_id_full;
 	reply->data_len      = sizeof (_rcode);
@@ -1384,25 +1379,25 @@ iproto_reply_small (struct netmsg_head* _h, const struct iproto* _req, u32 _rcod
 }
 
 void
-iproto_reply_fixup (struct netmsg_head* _h, struct iproto_retcode* _reply)
+iproto_reply_fixup (struct netmsg_wbuf* _wbuf, struct iproto_retcode* _reply)
 {
 	iproto_reply_shard_translate (_reply);
 
-	_reply->data_len = _h->bytes - _reply->data_len + sizeof (_reply->ret_code);
+	_reply->data_len = _wbuf->bytes - _reply->data_len + sizeof (_reply->ret_code);
 }
 
 struct iproto_retcode*
-iproto_error (struct netmsg_head* _h, const struct iproto* _req, u32 _rcode, const char* _msg)
+iproto_error (struct netmsg_wbuf* _wbuf, const struct iproto* _req, u32 _rcode, const char* _msg)
 {
-	struct iproto_retcode* reply = iproto_reply (_h, _req, _rcode);
+	struct iproto_retcode* reply = iproto_reply (_wbuf, _req, _rcode);
 	if (_msg && (strlen (_msg) > 0))
-		net_add_iov_dup (_h, _msg, strlen (_msg));
-	iproto_reply_fixup (_h, reply);
+		netmsg_wbuf_add_iov_dup (_wbuf, _msg, strlen (_msg));
+	iproto_reply_fixup (_wbuf, reply);
 	return reply;
 }
 
 struct iproto_retcode*
-iproto_error_fmt (struct netmsg_head* _h, const struct iproto* _req, u32 _rcode, const char* _fmt, ...)
+iproto_error_fmt (struct netmsg_wbuf* _wbuf, const struct iproto* _req, u32 _rcode, const char* _fmt, ...)
 {
 	static char msg[512];
 
@@ -1411,7 +1406,7 @@ iproto_error_fmt (struct netmsg_head* _h, const struct iproto* _req, u32 _rcode,
 	vsnprintf (msg, sizeof(msg), _fmt, ap);
 	va_end (ap);
 
-	return iproto_error (_h, _req, _rcode, msg);
+	return iproto_error (_wbuf, _req, _rcode, msg);
 }
 
 void
@@ -1425,14 +1420,18 @@ iproto_service_info (struct tbuf* _out, struct iproto_service* _service)
 		tbuf_printf (_out, "  - peer: %s" CRLF, net_fd_name (io->fd));
 		tbuf_printf (_out, "    fd: %i" CRLF, io->fd);
 		tbuf_printf (_out, "    state: %s%s" CRLF, ev_is_active (&io->in) ? "in" : "", ev_is_active (&io->out) ? "out" : "");
-		tbuf_printf (_out, "    rbuf: %i" CRLF, rbuf_len(io));
+		tbuf_printf (_out, "    rbuf: %i" CRLF, tbuf_len(&io->rbuf));
 		tbuf_printf (_out, "    pending_bytes: %zi" CRLF, io->wbuf.bytes);
-		if (!TAILQ_EMPTY (&io->wbuf.q))
-			tbuf_printf (_out, "    out_messages:" CRLF);
 
-		struct netmsg* m;
-		TAILQ_FOREACH (m, &io->wbuf.q, link)
-			tbuf_printf (_out, "      - { count: %i }" CRLF, m->count);
+		//
+		// FIXME: реализовать вывод в net_buf.*
+		//
+		// if (!TAILQ_EMPTY (&io->wbuf.q))
+		// 	tbuf_printf (_out, "    out_messages:" CRLF);
+
+		// struct netmsg* m;
+		// TAILQ_FOREACH (m, &io->wbuf.q, link)
+		// 	tbuf_printf (_out, "      - { count: %i }" CRLF, m->count);
 	}
 }
 

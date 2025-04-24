@@ -1329,9 +1329,9 @@ octopus(int argc, char **argv)
 		foreach_module (m)
 			module_init (m);
 	}
-	@catch (id e)
+	@catch (IProtoError* e)
 	{
-		if ([e respondsTo:@selector(code)] && ([e code] == ERR_CODE_MEMORY_ISSUE))
+		if ([e code] == ERR_CODE_MEMORY_ISSUE)
 		{
 			say_error ("%s: can't allocate memory. Is slab_arena too small?", __func__);
 			exit (EX_OSFILE);

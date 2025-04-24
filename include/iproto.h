@@ -99,18 +99,18 @@ iproto_retcode (const struct tbuf* _t)
 }
 
 struct netmsg_head;
-struct iproto_retcode* iproto_reply (struct netmsg_head* _h, const struct iproto* _req, u32 _rcode);
-struct iproto_retcode* iproto_reply_small (struct netmsg_head* _h, const struct iproto* _req, u32 _rcode);
-void iproto_reply_fixup (struct netmsg_head* _h, struct iproto_retcode* _reply);
-struct iproto_retcode* iproto_error (struct netmsg_head* _h, const struct iproto* _req, u32 _rcode, const char* _msg);
-struct iproto_retcode* iproto_error_fmt (struct netmsg_head* _h, const struct iproto* _req, u32 _rcode, const char* _fmt, ...);
+struct iproto_retcode* iproto_reply (netmsg_wbuf* _h, const struct iproto* _req, u32 _rcode);
+struct iproto_retcode* iproto_reply_small (netmsg_wbuf* _h, const struct iproto* _req, u32 _rcode);
+void iproto_reply_fixup (netmsg_wbuf* _h, struct iproto_retcode* _reply);
+struct iproto_retcode* iproto_error (netmsg_wbuf* _h, const struct iproto* _req, u32 _rcode, const char* _msg);
+struct iproto_retcode* iproto_error_fmt (netmsg_wbuf* _h, const struct iproto* _req, u32 _rcode, const char* _fmt, ...);
 
 LIST_HEAD(iproto_future_list, iproto_future);
 @interface iproto_ingress: netmsg_io {
 @public
 	struct iproto_future_list waiting;
 }
-- (id)init:(int)fd_ pool:(struct netmsg_pool_ctx *)ctx;
+- (id)init_with_fd:(int)_fd;
 - (void)packet_ready:(struct iproto *)msg;
 @end
 
@@ -152,7 +152,8 @@ LIST_HEAD(iproto_future_list, iproto_future);
 	{
 	@public
 		/**
-		 * @brief Состояние фонового соединения с заданным iproto-сервером
+		 * @brief Состояние соединения с заданным iproto-сервером для
+		 *        обслуживания в rendevouz
 		 */
 		struct tac_state ts;
 
@@ -271,7 +272,7 @@ enum
 /**
  * @brief Тип обработчика запросов
  */
-typedef void (*iproto_cb)(struct netmsg_head*, struct iproto*);
+typedef void (*iproto_cb)(struct netmsg_wbuf*, struct iproto*);
 
 /**
  * @brief Структура для регистрации запроса
@@ -304,11 +305,6 @@ struct iproto_service {
 	 * @brief Имя сервиса
 	 */
 	const char *name;
-
-	/**
-	 * @brief Пул памяти для управления памятью выходных буферов
-	 */
-	struct netmsg_pool_ctx ctx;
 
 	/**
 	 * @brief Очередь на обработку входящих сообщений
@@ -645,7 +641,7 @@ uint32_t iproto_proxy_send (struct iproto_egress* _to, struct iproto_ingress* _f
  * не создаётся (если @a _peer равен NULL), а увеличивается счётчик ссылок уже
  * имеющегося и оно и возвращается.
  */
-struct iproto_egress* iproto_remote_add_peer (struct iproto_egress* _peer, const struct sockaddr_in* _daddr, struct netmsg_pool_ctx* _ctx);
+struct iproto_egress* iproto_remote_add_peer (struct iproto_egress* _peer, const struct sockaddr_in* _daddr);
 
 /**
  * @brief Остановить соединение с клиентом

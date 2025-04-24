@@ -26,6 +26,11 @@ int luaO_fiber_is_cancelled (u32 _fid);
 void luaO_fiber_wake (u32 _fid, void* _arg);
 
 /**
+ * @brief Отменить доставку сигнала для нити
+ */
+void luaO_fiber_wake_cancel (u32 _fid);
+
+/**
  * @brief Иницииализация библиотеки fiber.lib
  */
 int luaO_fiber_openlib (lua_State* _L);

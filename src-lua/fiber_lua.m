@@ -66,7 +66,7 @@ luaO_fiber_stack (lua_State* _L)
 static void
 luaO_fiber_thread (va_list _ap)
 {
-	assert (fiber != sched);
+	assert (!fiber_is_sched ());
 	assert (!fiber->L);
 	assert (!fiber->Lyield);
 
@@ -236,17 +236,21 @@ luaO_fiber_create (lua_State* _L)
 static int
 luaO_fiber_yield0 (lua_State* _L)
 {
-	assert (fiber != sched);
+	assert (!fiber_is_sched ());
 	assert (lua_gettop (_L) == 0);
 
-	fiber_yield ();
+	//
+	// Ждём прихода сообщения/сигнала/события
+	//
+	void* msg = fiber_yield ();
 
 	//
 	// Замещаем результатом работы функции все параметры,
-	// которые были на стеке при вызове lua_yield
+	// которые были на стеке при вызове luaO_fiber_yield
 	//
 	lua_settop (_L, 0);
-	return 0;
+	lua_pushlightuserdata (_L, msg);
+	return 1;
 }
 
 /**
@@ -282,7 +286,7 @@ luaO_fiber_yield (lua_State* _L)
 static int
 luaO_fiber_idle0 (lua_State* _L)
 {
-	assert (fiber != sched);
+	assert (!fiber_is_sched ());
 	assert (lua_gettop (_L) == 0);
 
 	//
@@ -301,7 +305,7 @@ luaO_fiber_idle0 (lua_State* _L)
 
 	//
 	// Замещаем результатом работы функции все параметры,
-	// которые были на стеке при вызове lua_yield
+	// которые были на стеке при вызове luaO_fiber_idle
 	//
 	lua_settop (_L, 0);
 	lua_pushinteger (_L, r);
@@ -341,7 +345,7 @@ luaO_fiber_idle (lua_State* _L)
 static int
 luaO_fiber_sleep0 (lua_State* _L)
 {
-	assert (fiber != sched);
+	assert (!fiber_is_sched ());
 	assert (lua_gettop (_L) == 1);
 
 	//
@@ -359,7 +363,7 @@ luaO_fiber_sleep0 (lua_State* _L)
 
 	//
 	// Замещаем результатом работы функции все параметры,
-	// которые были на стеке при вызове lua_yield
+	// которые были на стеке при вызове luaO_fiber_sleep
 	//
 	lua_settop (_L, 0);
 	lua_pushinteger (_L, r);
@@ -408,7 +412,7 @@ luaO_fiber_sleep (lua_State* _L)
 static int
 luaO_fiber_cancel0 (lua_State* _L)
 {
-	assert (fiber != sched);
+	assert (!fiber_is_sched ());
 	assert (lua_gettop (_L) == 1);
 
 	//
@@ -420,7 +424,7 @@ luaO_fiber_cancel0 (lua_State* _L)
 
 	//
 	// Замещаем результатом работы функции все параметры,
-	// которые были на стеке при вызове lua_yield
+	// которые были на стеке при вызове luaO_fiber_cancel
 	//
 	lua_settop (_L, 0);
 	return 0;
@@ -486,6 +490,14 @@ luaO_fiber_wake (u32 _fid, void* _arg)
 	Fiber* f = fiber_byid (_fid);
 	if (f)
 		fiber_wake (f, _arg);
+}
+
+void
+luaO_fiber_wake_cancel (u32 _fid)
+{
+	Fiber* f = fiber_byid (_fid);
+	if (f)
+		fiber_wake_cancel (f);
 }
 
 int

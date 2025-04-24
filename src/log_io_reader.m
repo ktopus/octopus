@@ -2507,7 +2507,7 @@ fetch
 	}
 	@catch (IProtoError* e)
 	{
-		say_error ("%s[%"PRIu16":%s]: %s", __func__, e->code, errcode_desc (e->code), e->reason);
+		say_error ("%s[%"PRIu16":%s]: %s", __func__, e->code, errcode_desc (e->code), [e reason]);
 		[e release];
 
 		//
@@ -2518,7 +2518,7 @@ fetch
 	}
 	@catch (Error* e)
 	{
-		say_error ("%s:%s", __func__, e->reason);
+		say_error ("%s:%s", __func__, [e reason]);
 		[e release];
 
 		reader_state_add (self, WLOG_READER_STATE_FAIL);

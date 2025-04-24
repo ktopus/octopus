@@ -105,6 +105,16 @@ struct lua_State;
 #define FIBER_FLAGS_UNUSED (5)
 /** @}*/
 
+#define FIBER_AUTORELEASE_CHAIN_CAPA 30
+struct fiber_autorelease_chain
+{
+	struct fiber_autorelease_chain* prev;
+	id objs[FIBER_AUTORELEASE_CHAIN_CAPA];
+	u32 cnt;
+};
+
+id fiber_autorelease (id _o);
+
 /**
  * @brief Нить (fiber)
  *
@@ -239,8 +249,8 @@ struct lua_State;
 		 */
 		struct
 		{
-			struct autorelease_chain* current;
-			struct autorelease_chain top;
+			struct fiber_autorelease_chain* current;
+			struct fiber_autorelease_chain top;
 		} autorelease;
 		/** @}*/
 
@@ -309,6 +319,13 @@ extern struct Fiber* fiber;
  * контекст, в котором работает основной цикл обработки событий.
  */
 extern struct Fiber* sched;
+
+/**
+ * @brief Текущей является основная нить основного потока процесса
+ *
+ * Функция для очень частого вида проверок.
+ */
+bool fiber_is_sched ();
 
 /**
  * @name Использование нитей как исполнителей
@@ -679,6 +696,14 @@ int fiber_opdelay ();
 void fiber_setv (Fiber* _f, void* _value, u32 _flags);
 
 /**
+ * @brief Получить переданное значение без его удаления и очистки флагов
+ *
+ * Данную функцию можно вызвать только для нити с установленным флагом
+ * FIBER_FLAGS_VALUE.
+ */
+void* fiber_peek ();
+
+/**
  * @brief Получить переданное значение
  *
  * @return значение @a _value, переданное функции fiber_setv.
@@ -697,9 +722,12 @@ Fiber* fiber_byid (u32 _fid);
 /**
  * @name Синхронизация нитей
  *
- * Данный синхронизатор позволяет явно отправлять дополнительные сигналы и
- * сообщения для нити. Нить будет удалена из очереди на ожидание и может
- * быть потом добавлена туда снова, но уже в другом порядке.
+ * Данный синхронизатор позволяет явно отправлять дополнительные сигналы (не
+ * через данный синхронизатор) и сообщения для нити. При этом нить будет
+ * удалена из очереди на ожидание и может быть потом добавлена туда снова,
+ * но уже в другом порядке. При отправке сигналов через данный синхронизатор
+ * порядок их доставки до ожидающих нитей соответствует порядку постановки
+ * в очередь ожидания на данном синхронизаторе.
  */
 /** @{*/
 /**
@@ -782,32 +810,31 @@ typedef struct rwlock
 	int readers;
 
 	/**
-	 * @brief Список нитей, ожидающих разблокировки
+	 * @brief Сигнал о разблокировке
 	 *
 	 * Для некоторых задач (например сохранения записей на диске) нам требуется,
-	 * чтобы разблокировка нитей шла в строго определённом порядке, поэтому
-	 * используем TAILQ, а не SLIST и соответствующим образом реализовываем
-	 * работу с блокировкой.
+	 * чтобы разблокировка нитей шла в строго определённом порядке. Это нам
+	 * гарантирует реализации fiber_signal и fiber_wake/wakeup.
 	 */
-	TAILQ_HEAD(, fiber_consumer) waiters;
+	fiber_signal unlocked;
 } rwlock;
 
 /**
  * @brief Инициализация блокировки при объявлении
  */
-#define RWLOCK_INITIALIZER(__rw_lock) {nil, 0, TAILQ_HEAD_INITIALIZER((__rw_lock).waiters)}
+#define RWLOCK_INITIALIZER(__rw_lock) {nil, 0, FIBER_SIGNAL_INITIALIZER((__rw_lock).unlocked)}
 
 /**
  * @brief Инициализация ранее объявленной блокировки
  */
-#define rwlock_init(__rw_lock)                    \
-	do                                            \
-	{                                             \
-		struct rwlock* __rw_lock_0 = (__rw_lock); \
-		__rw_lock_0->writer = nil;                \
-		__rw_lock_0->readers = 0;                 \
-		TAILQ_INIT (&__rw_lock_0->waiters);       \
-	}                                             \
+#define rwlock_init(__rw_lock)                      \
+	do                                              \
+	{                                               \
+		struct rwlock* __rw_lock_0 = (__rw_lock);   \
+		__rw_lock_0->writer = nil;                  \
+		__rw_lock_0->readers = 0;                   \
+		fiber_signal_init (&__rw_lock_0->unlocked); \
+	}                                               \
 	while (0)
 
 /**

@@ -51,20 +51,20 @@ struct gc_oct_object {
 };
 
 struct tnt_object* object_alloc (u8 type, int gc, size_t size);
-void object_free (struct tnt_object* obj);
+void object_free (struct tnt_object* _o);
 
-void object_ref (struct tnt_object *obj, int count);
-void object_incr_ref (struct tnt_object *obj);
-void object_incr_ref_autorelease (struct tnt_object *obj);
-void object_decr_ref (struct tnt_object *obj);
+void object_ref (struct tnt_object *_o, int count);
+void object_incr_ref (struct tnt_object *_o);
+void object_incr_ref_autorelease (struct tnt_object *_o);
+void object_decr_ref (struct tnt_object *_o);
 
-void object_ref_lua (struct tnt_object *obj, int count);
-void object_incr_ref_lua (struct tnt_object *obj);
-void object_decr_ref_lua (struct tnt_object *obj);
+void object_ref_lua (struct tnt_object *_o, int _count);
+void object_incr_ref_lua (struct tnt_object *_o);
+void object_decr_ref_lua (struct tnt_object *_o);
 
-void object_lock (struct tnt_object *obj);
-void object_yield (struct tnt_object *obj);
-void object_unlock (struct tnt_object *obj);
+void object_lock (struct tnt_object *_o);
+void object_yield (struct tnt_object *_o);
+void object_unlock (struct tnt_object *_o);
 
 #ifndef OBJECT_FUN_INLINE
 # if __GNUC__ && !__GNUC_STDC_INLINE__
@@ -73,13 +73,13 @@ void object_unlock (struct tnt_object *obj);
 #  define OBJECT_FUN_INLINE inline
 # endif
 #endif
-OBJECT_FUN_INLINE bool object_ghost(const struct tnt_object *obj)
+OBJECT_FUN_INLINE bool object_ghost(const struct tnt_object* _o)
 {
-	return obj->flags & GHOST;
+	return _o->flags & GHOST;
 }
-OBJECT_FUN_INLINE int object_type(const struct tnt_object *obj)
+OBJECT_FUN_INLINE int object_type(const struct tnt_object* _o)
 {
-	return obj->type;
+	return _o->type;
 }
 
 #endif

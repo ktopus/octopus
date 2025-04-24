@@ -61,7 +61,7 @@ luaO_tbuf_rwinit (struct tbuf* _b)
 	//
 	if (_b->pool)
 	{
-		palloc_pool_ref (_b->pool);
+		palloc_pool_ref_retain (_b->pool);
 		palloc_register_gc_root (_b->pool, _b, tbuf_gc);
 	}
 }
@@ -77,7 +77,7 @@ luaO_tbuf_destroy (struct tbuf* _b)
 	if (_b->pool)
 	{
 		palloc_unregister_gc_root (_b->pool, _b);
-		palloc_pool_unref (_b->pool);
+		palloc_pool_ref_release (_b->pool);
 	}
 
 	//

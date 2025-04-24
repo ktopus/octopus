@@ -48,833 +48,6 @@
 #include <unistd.h>
 #include <fcntl.h>
 
-#if HAVE_VALGRIND_VALGRIND_H && !defined(NVALGRIND)
-# include <valgrind/valgrind.h>
-# include <valgrind/memcheck.h>
-#else
-# define VALGRIND_MAKE_MEM_DEFINED(_qzz_addr, _qzz_len) (void)0
-# define VALGRIND_MAKE_MEM_UNDEFINED(_qzz_addr, _qzz_len) (void)0
-# define VALGRIND_MALLOCLIKE_BLOCK(addr, sizeB, rzB, is_zeroed) (void)0
-# define VALGRIND_FREELIKE_BLOCK(addr, rzB) (void)0
-#endif
-
-#if CFG_lua_path
-#import <src-lua/octopus_lua.h>
-#endif
-
-static struct slab_cache g_netmsg_cache;
-
-void
-netmsg_pool_ctx_init (struct netmsg_pool_ctx* _ctx, const char* _name, int _limit)
-{
-	_ctx->cfg.name = _name;
-	_ctx->cfg.ctx  = NULL;
-	_ctx->limit    = _limit;
-	_ctx->pool     = palloc_create_pool_ref (_ctx->cfg);
-}
-
-void
-netmsg_pool_ctx_dealloc (struct netmsg_pool_ctx* _ctx)
-{
-	if (_ctx->pool)
-	{
-		palloc_pool_unref (_ctx->pool);
-		_ctx->pool = NULL;
-	}
-}
-
-void
-netmsg_pool_ctx_gc (struct netmsg_pool_ctx* _ctx)
-{
-	if (palloc_allocated (_ctx->pool) > _ctx->limit)
-	{
-		palloc_pool_unref (_ctx->pool);
-		_ctx->pool = palloc_create_pool_ref (_ctx->cfg);
-	}
-}
-
-/**
- * @brief Добавить новый блок в начало списка
- */
-static struct netmsg*
-netmsg_alloc (struct netmsg_head* _h)
-{
-	struct netmsg* m = slab_cache_alloc (&g_netmsg_cache);
-	m->pool = _h->ctx->pool;
-	palloc_pool_ref (m->pool);
-
-	TAILQ_INSERT_HEAD (&_h->q, m, link);
-	_h->last_used_iov = m->iov;
-
-	VALGRIND_MAKE_MEM_DEFINED (&m->count, sizeof (m->count));
-	VALGRIND_MAKE_MEM_DEFINED (m->iov   , sizeof (m->iov));
-	VALGRIND_MAKE_MEM_DEFINED (m->ref   , sizeof (m->ref));
-	return m;
-}
-
-/**
- * @brief Специальный указатель, который блокирует простое увеличение
- *        предыдущего вектора при добавлении нового элемента массива
- *
- * Необходимо для объектов, которые управляются подсчётом ссылок для
- * того, чтобы указатель на каждый такой объект добавлялся как отдельный
- * @a iovec, даже если они находятся в массиве указателей на объекты.
- */
-static struct iovec dummy;
-
-void
-netmsg_head_init (struct netmsg_head* _h, struct netmsg_pool_ctx* _ctx)
-{
-	if (!_ctx)
-	{
-		static struct netmsg_pool_ctx g_ctx = {.pool = NULL};
-		if (!g_ctx.pool)
-			netmsg_pool_ctx_init (&g_ctx, "netmsg_head_init", 64*1024);
-		netmsg_pool_ctx_gc (&g_ctx);
-
-		_ctx = &g_ctx;
-	}
-
-	TAILQ_INIT(&_h->q);
-	_h->ctx = _ctx;
-	_h->bytes = 0;
-	_h->last_used_iov = &dummy;
-}
-
-/**
- * @brief Освободить ссылки в блоке в заданных позициях
- */
-static void
-netmsg_release (struct netmsg* _m, int _from, int _count)
-{
-	assert ((_from + _count) <= _m->count);
-
-	//
-	// Признак того, что найдены ссылки на объекты LUA и нужно вызвать
-	// __netmsg_unref для их удаления
-	//
-	bool have_lua_refs = 0;
-
-	//
-	// Сначала чистим массив ссылок на объекты добавленные через
-	// netmsg_add_obj_iov заодно проверяя нет ли ссылок на LUA-объекты
-	//
-	for (int i = _from; i < (_from + _count); ++i)
-	{
-		if (!_m->ref[i])
-			continue;
-
-		//
-		// Ссылки на объекты LUA пропускаем, их почистим отдельно с помощью
-		// LUA-функции
-		//
-		if (_m->ref[i] & 1)
-		{
-#if CFG_lua_path
-			have_lua_refs = 1;
-#else
-			abort ();
-#endif
-		}
-		else
-		{
-#if OCT_OBJECT
-			object_decr_ref ((struct tnt_object*)_m->ref[i]);
-#else
-			abort ();
-#endif
-		}
-	}
-
-	//
-	// Если в списке были найдены ссылки на LUA-объекты, то их надо почистить
-	// с помощью LUA-функции
-	//
-	// Вызываем эту функцию либо в текущем контексте нити, либо в глобальном
-	// контексте
-	//
-	if (have_lua_refs)
-	{
-#if CFG_lua_path
-		lua_State* L = luaO_getL ();
-
-		static int g_netmsg_unref_i = 0;
-		if (!g_netmsg_unref_i)
-		{
-			lua_getglobal (L, "net");
-			lua_getfield (L, -1, "__netmsg_unref__");
-			lua_remove (L, -2);
-
-			g_netmsg_unref_i = luaL_ref (L, LUA_REGISTRYINDEX);
-		}
-
-		//
-		// Помещаем на стек функцию-враппер и параметры
-		//
-		lua_rawgeti (L, LUA_REGISTRYINDEX, g_netmsg_unref_i);
-		lua_pushlightuserdata (L, _m);
-		lua_pushinteger (L, _from);
-		lua_pushinteger (L, _count);
-
-		//
-		// Поскольку __netmsg_unref__ не вызывает никаких других LUA-функций,
-		// то обходимся обычным lua_call без обработки ошибок
-		//
-		lua_call (L, 3, 0);
-#else
-		abort ();
-#endif
-	}
-}
-
-/**
- * @brief Удалить данные с заданной позиции блока и до конца
- */
-static void
-netmsg_releaser (struct netmsg* _m, int _from)
-{
-	netmsg_release (_m, _from, _m->count - _from);
-
-	memset(_m->ref + _from, 0, (_m->count - _from) * sizeof(_m->ref[0]));
-	memset(_m->iov + _from, 0, (_m->count - _from) * sizeof(_m->iov[0]));
-
-	_m->count = _from;
-}
-
-/**
- * @brief Удалить заданное число данных с начала блока
- */
-static void
-netmsg_releasel (struct netmsg* _m, int _count)
-{
-	netmsg_release (_m, 0, _count);
-
-	int leave = _m->count - _count;
-
-	memmove (_m->ref, _m->ref + _count, leave*sizeof (_m->ref[0]));
-	memmove (_m->iov, _m->iov + _count, leave*sizeof (_m->iov[0]));
-
-	memset (_m->ref + leave, 0, _count*sizeof (_m->ref[0]));
-	memset (_m->iov + leave, 0, _count*sizeof (_m->iov[0]));
-
-	_m->count -= _count;
-}
-
-/**
- * @brief Блок со свободными слотами для записи вектора
- *
- * Блоки связываются в список от конца к началу. То есть последний блок в
- * списке --- это первый блок в который записывались данные.
- */
-static struct netmsg*
-netmsg_first (struct netmsg_head* _h)
-{
-	struct netmsg *m = TAILQ_FIRST (&_h->q);
-	if (!m || (m->count == nelem (m->iov)))
-		m = netmsg_alloc (_h);
-	return m;
-}
-
-static void
-netmsg_free (struct netmsg* _m)
-{
-	netmsg_releaser (_m, 0);
-	palloc_pool_unref (_m->pool);
-
-	slab_cache_free (&g_netmsg_cache, _m);
-}
-
-/* WARNING: call only if tailq length > 2  */
-static void
-netmsg_dealloc (struct netmsg_tailq* _q, struct netmsg* _m)
-{
-	//
-	// Удаляем блок из списка
-	//
-	TAILQ_REMOVE (_q, _m, link);
-
-	//
-	// Полностью очищаем блок
-	//
-	netmsg_free (_m);
-}
-
-void
-netmsg_head_dealloc (struct netmsg_head* _h)
-{
-	struct netmsg* m;
-	struct netmsg* t;
-	TAILQ_FOREACH_SAFE (m, &_h->q, link, t)
-		netmsg_free (m);
-}
-
-void
-netmsg_reset (struct netmsg_head* _h)
-{
-	struct netmsg* m;
-	struct netmsg* t;
-	TAILQ_FOREACH_SAFE (m, &_h->q, link, t)
-		netmsg_dealloc (&_h->q, m);
-
-	_h->last_used_iov = &dummy;
-	_h->bytes = 0;
-}
-
-struct netmsg*
-netmsg_concat (struct netmsg_head* _dst, struct netmsg_head* _src)
-{
-	//
-	// Контекст памяти должен быть один и тот же
-	//
-	assert (_dst->ctx == _src->ctx);
-
-	//
-	// Собственно перенос всех данных
-	//
-	TAILQ_CONCAT (&_dst->q, &_src->q, link);
-
-	//
-	// Добавляем общий размер данных из исходного буфера  итоговый
-	//
-	_dst->bytes += _src->bytes;
-
-	//
-	// Полностью чистим исходный буфер, но без очистки памяти
-	//
-	_src->last_used_iov = &dummy;
-	_src->bytes = 0;
-
-	return TAILQ_FIRST (&_dst->q);
-}
-
-void
-netmsg_rewind (struct netmsg_head* _h, const struct netmsg_mark* _mark)
-{
-	struct netmsg* m;
-	struct netmsg* tvar;
-	TAILQ_FOREACH_SAFE (m, &_h->q, link, tvar)
-	{
-		if (m == _mark->m)
-			break;
-
-		for (int i = 0; i < m->count; ++i)
-			_h->bytes -= m->iov[i].iov_len;
-
-		netmsg_dealloc (&_h->q, m);
-	}
-
-	assert (m == _mark->m);
-	for (int i = _mark->offset; i < _mark->m->count; ++i)
-		_h->bytes -= _mark->m->iov[i].iov_len;
-	netmsg_releaser (_mark->m, _mark->offset);
-	*(m->iov + m->count) = _mark->iov;
-}
-
-void
-netmsg_getmark (struct netmsg_head* _o, struct netmsg_mark* _mark)
-{
-	struct netmsg* m = netmsg_first (_o);
-	_mark->m = m;
-	_mark->offset = m->count;
-	_mark->iov = m->iov[m->count];
-}
-
-void
-net_add_iov (struct netmsg_head* _o, const void* _buf, size_t _len)
-{
-	//
-	// Увеличиваем общий размер буфера
-	//
-	_o->bytes += _len;
-
-	//
-	// Последний добавленный вектор
-	//
-	struct iovec* v = _o->last_used_iov;
-
-	//
-	// Если новый блок памяти является продолжением предыдущего
-	// ветора, то просто увеличиваем размер предыдущего вектора
-	//
-	// Если в _o->last_used_iov был запомнен указатель на dummy,
-	// то ни один добавляемый блок памяти не будет являться его
-	// продолжением, поэтому специальной проверки на v != &dummy
-	// не делаем
-	//
-	if ((v->iov_base + v->iov_len) == _buf)
-	{
-		v->iov_len += _len;
-	}
-	else
-	{
-		//
-		// Текущий блок векторов
-		//
-		struct netmsg* m = netmsg_first (_o);
-
-		//
-		// Указатель на следующий пустой слот в блоке
-		//
-		v = &m->iov[m->count++];
-
-		//
-		// Заполняем пустой слот
-		//
-		v->iov_base = (void*)_buf;
-		v->iov_len  = _len;
-
-		//
-		// Запоминаем добавленный вектор как последний
-		//
-		_o->last_used_iov = v;
-	}
-}
-
-void*
-net_add_alloc (struct netmsg_head* _o, size_t _len)
-{
-	struct netmsg* m = netmsg_first (_o);
-	void* p = palloc (m->pool, _len);
-	net_add_iov (_o, p, _len);
-	return p;
-}
-
-void*
-net_add_iov_dup (struct netmsg_head* _o, const void* _buf, size_t _len)
-{
-	return memcpy (net_add_alloc (_o, _len), _buf, _len);
-}
-
-void
-net_add_ref_iov (struct netmsg_head* _h, uintptr_t _obj, const void* _buf, size_t _len)
-{
-	//
-	// Увеличиваем общий размер буфера
-	//
-	_h->bytes += _len;
-
-	//
-	// Текущий блок векторов
-	//
-	struct netmsg *m = netmsg_first (_h);
-
-	//
-	// Указатель на следующий пустой слот в блоке
-	//
-	struct iovec* v = &m->iov[m->count];
-	//
-	// Заполняем пустой слот
-	//
-	v->iov_base = (void*)_buf;
-	v->iov_len = _len;
-
-	//
-	// ... и соответствующий ему слот ссылки на объект
-	//
-	m->ref[m->count] = _obj;
-
-	//
-	// Увеличиваем счётчик использованных слотов в блоке
-	//
-	++m->count;
-
-	//
-	// Для того, чтобы в случае массива объектов каждый блок
-	// памяти добавлялся в отдельный вектор
-	//
-	_h->last_used_iov = &dummy;
-}
-
-#ifdef OCT_OBJECT
-void
-net_add_obj_iov (struct netmsg_head* _o, struct tnt_object* _obj, const void* _buf, size_t _len)
-{
-	//
-	// Проверяем, что объект задан и это не ссылка на объект, захваченная в
-	// LUA-скрипте (у таких ссылок всегда установлен младший бит)
-	//
-	// FIXME: комментарий от Юры: will work because sizeof(gc_oct_object->refs) == 4
-	//        Я так понимаю что-то с выравниванием в памяти, которое гарантирует,
-	//        что для объектов, для которых первое поле 4 байта начальный адрес
-	//        всегда будет кратен sizeof (gc_oct_object->refs) == 4 и поэтому
-	//        для них младший бит адреса всегда будет равен 0
-	//
-	assert (_obj && (((uintptr_t)_obj & 1) == 0));
-
-	object_incr_ref (_obj);
-	net_add_ref_iov (_o, (uintptr_t)_obj, _buf, _len);
-}
-#endif
-
-void
-netmsg_verify_ownership (struct netmsg_head* _h)
-{
-	struct netmsg* m;
-	TAILQ_FOREACH (m, &_h->q, link)
-	{
-		for (int i = 0; i < m->count; ++i)
-		{
-			if (m->ref[i])
-				assert (!palloc_owner (m->pool, m->iov[i].iov_base));
-			else
-				assert (palloc_owner (m->pool, m->iov[i].iov_base));
-		}
-	}
-}
-
-int
-rbuf_len (const struct netmsg_io* _io)
-{
-	return tbuf_len (&_io->rbuf);
-}
-
-static void
-rbuf_reset (struct netmsg_io* _io)
-{
-	if (_io->rbuf.pool)
-	{
-		palloc_pool_unref (_io->rbuf.pool);
-		_io->rbuf = TBUF (NULL, 0, NULL);
-	}
-}
-
-//
-// rbuf_ltrim может зачистить _io->rbuf, поэтому его надо вызывать
-// после того, как манипуляции с данными из _io->rbuf закончены
-//
-void
-rbuf_ltrim (struct netmsg_io* _io, int _size)
-{
-	tbuf_ltrim (&_io->rbuf, _size);
-	if (tbuf_len (&_io->rbuf) == 0)
-		rbuf_reset (_io);
-}
-
-static void
-rbuf_alloc (struct netmsg_io* _io, int _size)
-{
-	struct palloc_pool* pool = _io->ctx->pool;
-
-	void* buf = palloc (pool, 2*_size);
-	_io->rbuf.free = 2*_size;
-	_io->rbuf.ptr  = buf;
-	_io->rbuf.end  = buf;
-	_io->rbuf.pool = pool;
-
-	palloc_pool_ref (pool);
-}
-
-ssize_t
-rbuf_recv (struct netmsg_io* _io, int _size)
-{
-	//
-	// Если пула памяти ещё нет или он был удалён, то распределяем новый
-	// с двойным резервированием памяти под буфер
-	//
-	if (!_io->rbuf.pool)
-	{
-		rbuf_alloc (_io, 2*_size);
-	}
-	//
-	// Если памяти в буфере не хватает
-	//
-	else if (tbuf_free (&_io->rbuf) < _size)
-	{
-		//
-		// Если пул памяти в контексте не поменялся, то распределяем новую
-		// память в нём же
-		//
-		if (_io->rbuf.pool == _io->ctx->pool)
-		{
-			tbuf_ensure (&_io->rbuf, _size);
-		}
-		//
-		// Если пул памяти в контексте поменялся
-		//
-		else
-		{
-			//
-			// Сохраняем текущий пул и блок памяти в нём, который содержит
-			// актуальные данные
-			//
-			struct palloc_pool* pool = _io->rbuf.pool;
-			char* ptr = _io->rbuf.ptr;
-			int   len = rbuf_len (_io);
-
-			//
-			// Распределяем новый буфер в пуле памяти контекста и копируем туда
-			// актуальные данные
-			//
-			rbuf_alloc (_io, _size + len);
-			tbuf_append (&_io->rbuf, ptr, len);
-
-			//
-			// Освобождаем собственную ссылку на старый пул. Если это последняя
-			// ссылка, то вся память пула будет освобождена
-			//
-			palloc_pool_unref (pool);
-		}
-	}
-
-	return tbuf_recv (&_io->rbuf, _io->fd);
-}
-
-/**
- * @brief Скопировать в массив векторов заданного размера вектора из заданного
- *        списка блоков не более заданного количества
- */
-static struct iovec*
-netmsg2iovec (struct iovec* _iovb, size_t _cnt, struct netmsg* _m)
-{
-	for (; _m && (_cnt > 0); _m = TAILQ_PREV (_m, netmsg_tailq, link))
-	{
-		for (int i = 0; (i < _m->count) && (_cnt > 0); ++i)
-		{
-			assert (_m->iov[i].iov_base);
-			assert (_m->iov[i].iov_len > 0);
-
-			*(_iovb++) = _m->iov[i];
-			--_cnt;
-		}
-	}
-
-	return _iovb;
-}
-
-ssize_t
-netmsg_writev (int _fd, struct netmsg_head* _head)
-{
-	assert (_fd >= 0);
-	assert (_head);
-
-	ssize_t done = 0;
-	if (_head->bytes > 0)
-	{
-		//
-		// Память под массив векторов. Поскольку она по факту является
-		// локальной переменной, то её можно распределить на стеке или
-		// в пуле памяти. Однако поскольку данная функция никогда не
-		// отдаёт управление другим нитям, то для экономии памяти можно
-		// распределить её в виде статического массива
-		//
-		static struct iovec iovcache[IOV_MAX];
-
-		//
-		// Начало вектора для отправки
-		//
-		struct iovec* iovb = iovcache;
-		//
-		// Собираем векторы данных из буфера в общий массив. За один вызов
-		// netmsg_writev отправляем не более IOV_MAX векторов
-		//
-		struct iovec* iove = netmsg2iovec (iovb, IOV_MAX, TAILQ_LAST (&_head->q, netmsg_tailq));
-		//
-		// Общее количество векторов для отправки в массиве
-		//
-		size_t cnt = iove - iovb;
-
-		//
-		// Начинаем отправку массива векторов
-		//
-		while (iovb < iove)
-		{
-			ssize_t r = writev (_fd, iovb, iove - iovb);
-
-			//
-			// Ошибка отправки данных. Учитываем все отправленные данные
-			// и выходим. Ожидание готовности сокета для дальнейшей отправки
-			// данных должна организовывать вызывающая процедура
-			//
-			if (r <= 0)
-			{
-				if (r < 0)
-				{
-					//
-					// Если запись данных была прервана системой, то сразу же
-					// пробуем ещё раз
-					//
-					if (errno == EINTR)
-						continue;
-
-					//
-					// В случае возникновения неустранимой ошибки сокета плюём
-					// на отправленные данные и возвращаем ошибку, чтобы внешний
-					// код мог на неё отреагировать
-					//
-					if ((errno != EAGAIN) && (errno != EWOULDBLOCK))
-						return r;
-				}
-
-				//
-				// Запросы повторить отправку позже или закрытие сокета пусть
-				// обрабатывает внешний код после очистки буфера от ранее
-				// отправленных данных
-				//
-				break;
-			}
-
-			//
-			// Корректируем оставшиеся данные для отправки
-			//
-			_head->bytes -= r;
-			//
-			// Корректируем отправленные данные
-			//
-			done += r;
-
-			//
-			// Данные полностью отправлены. Можно сразу очистить буфер и вернуть
-			// результат ничего не распределяя
-			//
-			if (_head->bytes == 0)
-			{
-				netmsg_reset (_head);
-				return done;
-			}
-
-			//
-			// Данные отправлены не полностью, необходимо скорректировать
-			// массив векторов. Необходимо иметь в виду, что мы скорректировали
-			// вектор во врЕменном массиве векторов, а не в исходном буфере
-			//
-			while (r > 0)
-			{
-				//
-				// Если оставшееся число сохранённых данных находится
-				// в пределах очередного элемента вектора, то отрезаем
-				// соответствующий кусок начала элемента и прерываем
-				// цикл распределения результата. Переходим к очередной
-				// попытке отправки следующей части массива векторов
-				//
-				if (r < iovb->iov_len)
-				{
-					iovb->iov_base += r;
-					iovb->iov_len  -= r;
-					break;
-				}
-
-				//
-				// Элемент отправился полностью, переходим к следующему и
-				// уменьшаем число нераспределённых данных на его размер
-				//
-				r -= (iovb++)->iov_len;
-			}
-		}
-
-		//
-		// Количество неотправленных векторов из массива (включая, возможно,
-		// частично отправленный вектор)
-		//
-		size_t ucnt = iove - iovb;
-		//
-		// Количество полностью отправленных векторов в списке
-		//
-		cnt -= ucnt;
-
-		//
-		// Убираем из буфера полностью отправленные блоки кроме последнего
-		//
-		struct netmsg* m = TAILQ_LAST (&_head->q, netmsg_tailq);
-		while (m->count <= cnt)
-		{
-			struct netmsg* p = TAILQ_PREV (m, netmsg_tailq, link);
-			if (!p)
-				break;
-
-			cnt -= m->count;
-			netmsg_dealloc (&_head->q, m);
-			m = p;
-		}
-
-		//
-		// Если остались оправленные вектора, то убираем их из последнего
-		// из оставшихся блоков
-		//
-		if (cnt > 0)
-			netmsg_releasel (m, cnt);
-
-		//
-		// Если какие-то данные не были отправлены, то нужно скорректировать
-		// первый вектор первого блока буфера в соответствии с первым вектором
-		// из массива, который не был полностью отправлен, так как у него,
-		// возможно, изменились позиция и размер
-		//
-		if (ucnt > 0)
-			*m->iov = *iovb;
-	}
-
-	return done;
-}
-
-void*
-netmsg_tobuf (struct tbuf* _buf, struct netmsg_head* _head)
-{
-	assert (_buf);
-	assert (_head);
-	assert ( _buf->pool || (tbuf_free (_buf) > _head->bytes));
-
-	//
-	// Проверяем, что программа не упадёт на assert при выделении свободной
-	// памяти в буфере
-	//
-	if (!tbuf_enough (_buf, _head->bytes + 1))
-		raise_fmt ("%s: can't write %zu bytes into buf %p", __func__, _head->bytes, _buf);
-
-	//
-	// Гарантируем наличие достаточного количества свободной памяти в буфере
-	//
-	tbuf_ensure (_buf, _head->bytes + 1);
-
-	//
-	// Начало области данных. Поскольку мы сразу зарезервировали достаточно
-	// памяти, то можно просто сохранить указатель, память перераспределяться
-	// не будет
-	//
-	void* p = _buf->end;
-
-	//
-	// Переносим все данные в буфер
-	//
-	// Код повторяет код функции tbuf_append. Можно было бы использовать и её,
-	// но во первых это постоянный call. А во вторых там каждый раз делается
-	// проверка на достаточность памяти. Это быстро, но всё равно излишне
-	//
-	for (struct netmsg* m = TAILQ_LAST (&_head->q, netmsg_tailq); m; m = TAILQ_PREV (m, netmsg_tailq, link))
-	{
-		for (int i = 0; i < m->count; ++i)
-		{
-			assert (m->iov[i].iov_base);
-			assert (m->iov[i].iov_len > 0);
-			assert (m->iov[i].iov_len < _buf->free);
-
-			//
-			// Копируем данные в буфер
-			//
-			memcpy (_buf->end, m->iov[i].iov_base, m->iov[i].iov_len);
-
-			//
-			// Маркируем данную область буфера как занятую
-			//
-			_buf->end  += m->iov[i].iov_len;
-			_buf->free -= m->iov[i].iov_len;
-		}
-	}
-
-	//
-	// Замыкаем данные в буфере (при добавлении в буфер новых данных этот
-	// ноль будет перезаписан)
-	//
-	*((char*)_buf->end) = '\0';
-
-	//
-	// Чистим исходные данные, так как это перенос, а не копирование
-	//
-	_head->bytes = 0;
-	netmsg_reset (_head);
-
-	return p;
-}
-
 void
 netmsg_io_shutdown(struct netmsg_io *io, int how)
 {
@@ -906,7 +79,7 @@ netmsg_io_write_for_cb (ev_io* _ev, int _events _unused_)
 {
 	struct netmsg_io* io = container_of (_ev, struct netmsg_io, out);
 
-	ssize_t r = netmsg_writev (_ev->fd, &io->wbuf);
+	ssize_t r = netmsg_wbuf_writev (_ev->fd, &io->wbuf);
 	if ((r < 0) && (errno != EINTR) && (errno != EAGAIN) && (errno != EWOULDBLOCK))
 	{
 		say_syswarn ("%s: write to %i[%s] failed", __func__, _ev->fd, net_fd_name (_ev->fd));
@@ -917,7 +90,6 @@ netmsg_io_write_for_cb (ev_io* _ev, int _events _unused_)
 	if (io->wbuf.bytes == 0)
 	{
 		ev_io_stop (_ev);
-
 		if (io->flags & NETMSG_IO_LINGER_CLOSE)
 		{
 			netmsg_io_close (io);
@@ -940,16 +112,10 @@ netmsg_io_read_for_cb (ev_io* _ev, int _events _unused_)
 	struct netmsg_io* io = container_of (_ev, struct netmsg_io, in);
 
 	//
-	// Чистим память контекста
-	//
-	if ((io->flags & NETMSG_IO_SHARED_POOL) == 0)
-		netmsg_pool_ctx_gc (io->ctx);
-
-	//
 	// Гарантируем наличие свободного места в буфере для приёма данных и
 	// загружаем данные
 	//
-	ssize_t r = rbuf_recv (io, 16*1024);
+	ssize_t r = netmsg_rbuf_recv (io->fd, &io->rbuf, 16*1024);
 
 	//
 	// Данные приняты
@@ -980,15 +146,14 @@ netmsg_io_read_cb (ev_io* _ev, int _events)
 }
 
 void
-netmsg_io_init (struct netmsg_io* _io, struct netmsg_pool_ctx* _ctx, int _fd)
+netmsg_io_init (struct netmsg_io* _io, int _fd)
 {
-	_io->rc = 0;
-	netmsg_io_retain (_io);
+	_io->rc = 1;
 
-	netmsg_head_init (&_io->wbuf, _ctx);
-	_io->rbuf = TBUF (NULL, 0, NULL);
-	_io->ctx = _ctx;
-	ev_init (&_io->in, netmsg_io_read_cb);
+	netmsg_rbuf_init (&_io->rbuf);
+	netmsg_wbuf_init (&_io->wbuf);
+
+	ev_init (&_io->in , netmsg_io_read_cb );
 	ev_init (&_io->out, netmsg_io_write_cb);
 
 	if (_fd >= 0)
@@ -1013,10 +178,11 @@ retain
 	return self;
 }
 
--(void)
+-(id)
 release
 {
 	netmsg_io_release (self);
+	return (id)nil;
 }
 
 //
@@ -1027,8 +193,10 @@ free
 {
 	if (fd != -1)
 		[self close];
-	rbuf_reset (self);
-	netmsg_head_dealloc (&wbuf);
+
+	netmsg_rbuf_reset (&rbuf);
+	netmsg_wbuf_reset (&wbuf);
+
 	[super free];
 }
 
@@ -1071,8 +239,8 @@ linger_close
 @end
 
 enum tac_result
-tcp_async_connect (struct tac_state* _s, ev_watcher* _w,
-					struct sockaddr_in* _src, ev_tstamp _timeout)
+tcp_connect_async (struct tac_state* _s, void* _w, struct sockaddr_in* _src,
+				   ev_tstamp _timeout)
 {
 	int	optval = 1;
 
@@ -1118,12 +286,17 @@ tcp_async_connect (struct tac_state* _s, ev_watcher* _w,
 		}
 
 		_s->error_tstamp = 0;
-		ev_io_init (&_s->ev, (void *)fiber, fd, EV_WRITE);
-		ev_timer_init (&_s->timer, (void *)fiber, _timeout, 0.);
-		_s->ev.coro = _s->timer.coro = 1;
-		if (_timeout > 0)
-			ev_timer_start (&_s->timer);
+
+		_s->ev.coro  = 1;
+		_s->ev.epoch = fiber->epoch;
+		ev_io_init  (&_s->ev, (void*)fiber, fd, EV_WRITE);
 		ev_io_start (&_s->ev);
+
+		_s->timeout.coro  = 1;
+		_s->timeout.epoch = fiber->epoch;
+		ev_timer_init (&_s->timeout, (void *)fiber, _timeout, 0);
+		if (_timeout > 0)
+			ev_timer_start (&_s->timeout);
 
 		return tac_wait;
 	}
@@ -1131,14 +304,14 @@ tcp_async_connect (struct tac_state* _s, ev_watcher* _w,
 	if (!_w)
 		return tac_null;
 
-	if ((_w != (ev_watcher*)&_s->ev) && (_w != (ev_watcher*)&_s->timer))
+	if ((_w != &_s->ev) && (_w != &_s->timeout))
 		return tac_alien_event;
 
-	ev_timer_stop (&_s->timer);
-	ev_io_stop (&_s->ev);
+	ev_timer_stop (&_s->timeout);
+	ev_io_stop    (&_s->ev);
 	_s->ev.fd = -1;
 
-	if (_w == (ev_watcher*)&_s->timer)
+	if (_w == &_s->timeout)
 	{
 		errno = ETIMEDOUT;
 		say_syserror ("timeout");
@@ -1169,9 +342,9 @@ error:
 }
 
 void
-abort_tcp_async_connect (struct tac_state* _s)
+tcp_connect_async_stop (struct tac_state* _s)
 {
-	ev_timer_stop (&_s->timer);
+	ev_timer_stop (&_s->timeout);
 	ev_io_stop (&_s->ev);
 
 	if (_s->ev.fd >= 0)
@@ -1189,7 +362,7 @@ tcp_connect (struct sockaddr_in* _daddr, struct sockaddr_in* _saddr, ev_tstamp _
 	ev_watcher *w = NULL;
 	for(;;)
 	{
-		int r = tcp_async_connect (&s, w, _saddr, _timeout);
+		int r = tcp_connect_async (&s, w, _saddr, _timeout);
 		switch (r)
 		{
 			case tac_wait:
@@ -1199,7 +372,7 @@ tcp_connect (struct sockaddr_in* _daddr, struct sockaddr_in* _saddr, ev_tstamp _
 			case tac_error:
 			case tac_null:
 			case tac_alien_event:
-				abort_tcp_async_connect (&s);
+				tcp_connect_async_stop (&s);
 
 			default:
 				return r;
@@ -1214,10 +387,11 @@ rendevouz (va_list ap)
 	struct tac_list*    list      = va_arg (ap, struct tac_list*);
 
 	//
-	// Таймер принудительного обхода списка на предмет новых соединений
+	// Таймер принудительного обхода списка соединений. Он нужен для того,
+	// чтобы повторно инициировать установку соединения при ошибке
 	//
 	ev_timer timer = { .coro = 1 };
-	ev_timer_init (&timer, (void*)fiber, 0, 0.1);
+	ev_timer_init  (&timer, (void*)fiber, 0, 0.1);
 	ev_timer_start (&timer);
 
 	//
@@ -1226,23 +400,38 @@ rendevouz (va_list ap)
 	for (;;)
 	{
 		//
-		// Явное прерывание этой нити не предусмотрено, она запускается при
-		// создании первого соединения и работает всегда. NULL используется
-		// для того, чтобы явно пнуть данную нить при создании нового соединения,
-		// чтобы она начала его обработку как можно быстрее
+		// Ждём срабатывания таймера, сообщений или событий на списке
+		// соединений
 		//
 		ev_watcher* w = fiber_yield ();
+		if (!w && fiber_is_cancelled (fiber))
+		{
+			//
+			// Остановка соединения нужна так как события были ассоциированы
+			// с данной нитью. Если этого не сделать, то будут выводиться
+			// предупреждения
+			//
+			struct tac_state* ts;
+			LIST_FOREACH (ts, list, link)
+				tcp_connect_async_stop (ts);
+			break;
+		}
 
 		//
-		// Проходим по всему списку соединений
+		// Проходим по всему списку соединений. Делаем это в безопасном режиме,
+		// чтобы учесть возможность удаления соединения из списка при вызове
+		// tac_event
 		//
 		struct tac_state *ts;
 		struct tac_state *tmp;
-		SLIST_FOREACH_SAFE (ts, list, link, tmp)
+		LIST_FOREACH_SAFE (ts, list, link, tmp)
 		{
+			assert (ts->io);
+
 			//
-			// Если соединение уже установлено или с предыдущей ошибки прошло
-			// слишком мало времени, то ничего не делаем для данного соединения
+			// Если соединение уже установлено или с момента возникновения
+			// ошибки прошло слишком мало времени, то ничего не делаем для
+			// данного соединения
 			//
 			if ((ts->io->fd >= 0) || ((ev_now () - ts->error_tstamp) < 0.1))
 				continue;
@@ -1250,8 +439,8 @@ rendevouz (va_list ap)
 			//
 			// Выполняем очередной шаг проверки для соединения из списка
 			//
-			int r = tcp_async_connect (ts, w, self_addr, 5);
-			switch (r)
+			int state = tcp_connect_async (ts, w, self_addr, 5);
+			switch (state)
 			{
 				//
 				// Ошибка соединения. Выводим сообщение только один раз иначе
@@ -1264,15 +453,15 @@ rendevouz (va_list ap)
 					break;
 
 				//
-				// Пришёл сигнал об обслуживании нового соединения, игнорируем
-				// его, мы и так в работе
+				// Это было сообщение о постановке в очередь нового соединения.
+				// Игнорируем
 				//
 				case tac_null:
 					continue;
 
 				//
 				// Пришло событие, которое относится к другому соединению.
-				// Продолжаем работу
+				// Игнорируем
 				//
 				case tac_alien_event:
 					continue;
@@ -1285,7 +474,8 @@ rendevouz (va_list ap)
 					continue;
 
 				//
-				// Соединение установлено, запускаем его в работу
+				// Соединение установлено, связываем его с объектом ввода/вывода
+				// и запускаем его
 				//
 				// FIXME: Для особого случая, когда клиент и сервер должны быть
 				//        запущены на одной и той же машине, но при этом сервер
@@ -1304,8 +494,8 @@ rendevouz (va_list ap)
 				//
 				default:
 					assert (ts->io->fd < 0);
-					say_info ("connect(%i) to %s", r, net_sin_name (&ts->daddr));
-					netmsg_io_setfd (ts->io, r);
+					say_info ("connect(%i) to %s", state, net_sin_name (&ts->daddr));
+					netmsg_io_setfd (ts->io, state);
 					ev_io_start (&ts->io->in);
 					if (ts->io->wbuf.bytes > 0)
 						ev_io_start (&ts->io->out);
@@ -1313,13 +503,12 @@ rendevouz (va_list ap)
 					break;
 			}
 
-			[ts->io tac_event:r];
+			[ts->io tac_event:state];
 		}
 	}
 
 	//
-	// Никогда не сработает, но для чистоты кода оставим. Может что-то в будущем
-	// изменится, чтобы не забыть
+	// Останавливаем таймер при остановке нити
 	//
 	ev_timer_stop (&timer);
 }
@@ -1944,19 +1133,4 @@ net_fixup_addr(char **addr, int port)
 	return 0;
 }
 
-static void netmsg_ctor(void *ptr)
-{
-	struct netmsg *n = ptr;
-	memset(n->ref, 0, NETMSG_IOV_SIZE * sizeof(n->ref[0]));
-	memset(n->iov, 0, NETMSG_IOV_SIZE * sizeof(n->iov[0]));
-	n->count = 0;
-}
-
-static void __attribute__((constructor))
-init_slab_cache(void)
-{
-	slab_cache_init(&g_netmsg_cache, sizeof(struct netmsg), SLAB_GROW, "net_io/netmsg");
-	g_netmsg_cache.ctor = netmsg_ctor;
-}
-
-register_source()
+register_source ()

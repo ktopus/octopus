@@ -1,30 +1,9 @@
-/*
- * Copyright (C) 2011, 2013, 2014 Mail.RU
- * Copyright (C) 2011, 2013, 2014 Yuriy Vostrikov
+/**
+ * @brief Базовые классы иерархии объектов octopus
  *
- * Redistribution and use in source and binary forms, with or without
- * modification, are permitted provided that the following conditions
- * are met:
- * 1. Redistributions of source code must retain the above copyright
- *    notice, this list of conditions and the following disclaimer.
- * 2. Redistributions in binary form must reproduce the above copyright
- *    notice, this list of conditions and the following disclaimer in the
- *    documentation and/or other materials provided with the distribution.
- *
- * THIS SOFTWARE IS PROVIDED BY AUTHOR AND CONTRIBUTORS ``AS IS'' AND
- * ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
- * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
- * ARE DISCLAIMED.  IN NO EVENT SHALL AUTHOR OR CONTRIBUTORS BE LIABLE
- * FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
- * DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS
- * OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
- * HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
- * LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY
- * OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
- * SUCH DAMAGE.
+ * @author Yuriy Vostrikov
+ * @author Sergey N. Yatskevich <syatskevich@mail.ru>
  */
-
-
 #import <util.h>
 #import <fiber.h>
 #import <objc.h>
@@ -89,48 +68,26 @@ ivar_getOffset(Ivar_t ivar)
 #endif
 
 @implementation Object (Octopus)
-
-+ (id)
-palloc
-{
-	Class class = (Class)self;
-	id obj = p0alloc(fiber->pool, class_getInstanceSize(class));
-	object_setClass(obj, class);
-	return obj;
-}
-
-+ (id)
-palloc_from:(struct palloc_pool *)pool
-{
-	Class class = (Class)self;
-	id obj = p0alloc(pool, class_getInstanceSize(class));
-	object_setClass(obj, class);
-	return obj;
-}
-
-- (id)
-retain
-{
-	return self;
-}
-
-- (void)
-release
-{
-}
-
-- (id) autorelease
-{
-	return self;
-}
-
-+ (size_t) offsetOf: (const char*)ivar
++(size_t)
+offsetOf: (const char*)ivar
 {
 	return ivar_getOffset(class_getInstanceVariable(self, ivar));
 }
 
++(Class)
+class
+{
+	return self;
+}
+
++(const char *)
+name
+{
+	return class_getName(self);
+}
+
 #if !HAVE_OBJC_OBJC_API_H
-+ (id)
++(id)
 alloc
 {
 	Class class = (Class)self;
@@ -139,61 +96,55 @@ alloc
 	return obj;
 }
 
-- (id)
-free
-{
-	free(self);
-	return nil;
-}
-
-- (id)
+-(id)
 init
 {
 	return self;
 }
 
-- (BOOL)
-isMemberOf:(Class)class
+-(id)
+free
 {
-	Class obj_class = object_getClass(self);
-	return obj_class == class;
+	free (self);
+	return nil;
 }
 
-- (BOOL)
-isKindOf:(Class)kind
+-(BOOL)
+isKindOf:(Class)_kind
 {
-	for (Class class = object_getClass(self);
-	     class != Nil;
-	     class = class_getSuperclass(class)) {
-		if (class == kind)
+	for (Class class = object_getClass (self); class; class = class_getSuperclass (class))
+	{
+		if (class == _kind)
 			return 1;
 	}
+
 	return 0;
 }
 
-- (BOOL)
-respondsTo:(SEL)selector
+-(BOOL)
+conformsToProtocol:(Protocol*)_protocol
 {
-	Class class = object_getClass(self);
-	return class_respondsToSelector(class, selector);
+	return class_conformsToProtocol (object_getClass (self), _protocol);
+}
+
+-(BOOL)
+isMemberOf:(Class)_class
+{
+	Class class = object_getClass (self);
+	return class == _class;
+}
+
+-(BOOL)
+respondsTo:(SEL)_sel
+{
+	Class class = object_getClass (self);
+	return class_respondsToSelector (class, _sel);
 }
 
 - (IMP)
 methodFor:(SEL)aSel
 {
 	return objc_msg_lookup(self, aSel);
-}
-
-+ (Class)
-class
-{
-	return self;
-}
-
-+ (const char *)
-name
-{
-	return class_getName(self);
 }
 
 - (id)
@@ -235,76 +186,88 @@ subclassResponsibility:(SEL)cmd
 #endif
 @end
 
-void
-scoped_release(id *obj)
+@implementation Unknown
+-(id)
+init
 {
-	[*obj release];
-}
+	assert (rc == 0);
 
-@implementation Error
-+ (Error *)
-alloc
-{
-	abort(); /* + alloc should be called directly */
-}
-
-+ (Error *)
-palloc
-{
-	abort(); /* + palloc should be not be called directly */
-}
-
-- (id)
-retain
-{
-	rc++;
+	[super init];
+	rc = 1;
 	return self;
 }
 
-- (void)
-release
+-(int)
+refs
 {
-	if (--rc==0) {
-		free(self);
-	}
+	assert (rc > 0);
+
+	return rc;
 }
 
-- (id)
+-(id)
+retain
+{
+	assert (rc > 0);
+
+	++rc;
+	return self;
+}
+
+-(id)
+release
+{
+	assert (rc > 0);
+
+	if (--rc == 0)
+		return [self free];
+	return self;
+}
+
+-(id)
 autorelease
 {
 	//
 	// Гарантируем, что объект размещён по адресу, выровненному по двум
 	// байтам
 	//
-	assert (((uintptr_t)self & 1) == 0);
+	assert (((uintptr_t)self&1) == 0);
+	assert (rc > 0);
 
-	autorelease (self);
+	fiber_autorelease (self);
 	return self;
 }
+@end
 
-+ (id)
-alloc: (size_t)add
+@implementation Error
++(id)
+alloc
 {
-	Class class = (Class)self;
-	Error* obj = calloc(1, class_getInstanceSize(class) + add);
-	object_setClass(obj, class);
-	obj->rc = 1;
-	return obj;
+	panic ("%s should not be called, use +alloc:(size_t)_add instead", __func__);
 }
 
-+ (id)
++(id)
+alloc:(size_t)_add
+{
+	Class class = (Class)self;
+	Error* o = calloc (1, class_getInstanceSize (class) + _add);
+	object_setClass (o, class);
+	return o;
+}
+
++(id)
 with_reason: (const char*) reason
 {
 	Class class = (Class)self;
 	size_t len = strlen(reason);
-	Error *err = [class alloc: len+1];
+	Error *err = [[class alloc: len+1] init];
 	err->reason = (char*)err + class_getInstanceSize(class);
 	memcpy(err->reason, reason, len);
 	err->reason[len] = 0;
 	return err;
 }
 
-+ (id)
++(id)
 with_format: (const char*) format, ...
 {
 	Class class = (Class)self;
@@ -315,7 +278,7 @@ with_format: (const char*) format, ...
 	assert(len >= 0);
 	va_end(ap);
 
-	Error *err = [class alloc: len+1];
+	Error *err = [[class alloc: len+1] init];
 	err->reason = (char*)err + class_getInstanceSize(class);
 
 	va_start(ap, format);
@@ -324,7 +287,7 @@ with_format: (const char*) format, ...
 	return err;
 }
 
-+ (id)
++(id)
 with_backtrace: (const char *)backtrace
 	format: (const char*) format, ...
 {
@@ -337,7 +300,7 @@ with_backtrace: (const char *)backtrace
 	assert(rlen >= 0);
 	va_end(ap);
 
-	Error *err = [class alloc: blen+rlen+2];
+	Error *err = [[class alloc: blen+rlen+2] init];
 	err->reason = (char*)err + class_getInstanceSize(class);
 	err->backtrace = err->reason + rlen + 1;
 
@@ -349,14 +312,14 @@ with_backtrace: (const char *)backtrace
 	return err;
 }
 
-+ (id)
++(id)
 with_backtrace: (const char *)backtrace
 	reason: (const char*)reason;
 {
 	Class class = (Class)self;
 	size_t blen = strlen(backtrace);
 	size_t rlen = strlen(reason);
-	Error *err = [class alloc: blen+rlen+2];
+	Error *err = [[class alloc: blen+rlen+2] init];
 	err->reason = (char*)err + class_getInstanceSize(class);
 	err->backtrace = err->reason + rlen + 1;
 	memcpy(err->reason, reason, rlen);
@@ -366,34 +329,37 @@ with_backtrace: (const char *)backtrace
 	return err;
 }
 
-- (id)
-init_line:(unsigned)line_
-     file:(const char *)file_
+-(id)
+init_line:(unsigned)_line file:(const char*)_file
 {
-	line = line_;
-	file = file_;
+	line = _line;
+	file = _file;
 	return self;
 }
 
-- (const char*) reason
+-(const char*)
+reason
 {
 	return reason;
 }
 
-- (const char*) backtrace
+-(const char*)
+backtrace
 {
 	return backtrace;
 }
 
-- (const char*) file
-{
-	return file;
-}
-
-- (unsigned) line
+-(unsigned)
+line
 {
 	return line;
 }
+
+-(const char*)
+file
+{
+	return file;
+}
 @end
 
-register_source();
+register_source ()

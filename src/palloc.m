@@ -7,7 +7,7 @@
 #include <third_party/palloc/palloc.c>
 
 struct palloc_pool*
-palloc_create_pool_ref (struct palloc_config _cfg)
+palloc_pool_ref_create (struct palloc_config _cfg)
 {
 	assert (!_cfg.ctx);
 
@@ -23,7 +23,7 @@ palloc_create_pool_ref (struct palloc_config _cfg)
 }
 
 void
-palloc_pool_ref (struct palloc_pool* _pool)
+palloc_pool_ref_retain (struct palloc_pool* _pool)
 {
 	uintptr_t rc = (uintptr_t)palloc_ctx (_pool, NULL);
 	assert (rc > 0);
@@ -32,7 +32,7 @@ palloc_pool_ref (struct palloc_pool* _pool)
 }
 
 void
-palloc_pool_unref (struct palloc_pool* _pool)
+palloc_pool_ref_release (struct palloc_pool* _pool)
 {
 	uintptr_t rc = (uintptr_t)palloc_ctx (_pool, NULL);
 	assert (rc > 0);

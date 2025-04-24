@@ -39,11 +39,33 @@ module (...)
 --
 -- Объявление необходимых структур и функций
 --
+-- Генерируются: cpp -DOCT_OBJECT=1 -I. -I.. net_buf.h
+--
 ffi.cdef[[
 	struct tbuf;
-	struct netmsg_head;
 
-	void* netmsg_tobuf (struct tbuf* _buf, struct netmsg_head* _head);
+	struct netmsg;
+	struct iovec;
+	typedef struct netmsg_queue { struct netmsg *tqh_first; struct netmsg **tqh_last; } netmsg_queue;
+	typedef struct netmsg_wbuf
+	{
+		struct netmsg_queue q;
+		struct iovec* last_used_iov;
+		size_t bytes;
+	} netmsg_wbuf;
+
+	uintptr_t netmsg_get_ref (struct netmsg* _m, int _i);
+	void netmsg_wbuf_init (struct netmsg_wbuf* _wbuf);
+	void netmsg_wbuf_reset (struct netmsg_wbuf* _wbuf);
+	void netmsg_wbuf_dealloc (struct netmsg_wbuf* _wbuf);
+	struct netmsg_wbuf* netmsg_wbuf_concat (struct netmsg_wbuf* _dst, struct netmsg_wbuf* _src);
+	const void* netmsg_wbuf_add_iov (struct netmsg_wbuf* _wbuf, const void* _buf, size_t _len);
+	void* netmsg_wbuf_add_alloc (struct netmsg_wbuf* _wbuf, size_t _len);
+	void* netmsg_wbuf_add_iov_dup (struct netmsg_wbuf* _wbuf, const void* _buf, size_t _len);
+	const void* netmsg_wbuf_add_iov_ref (struct netmsg_wbuf* _wbuf, uintptr_t _o, const void* _buf, size_t _len);
+	const void* netmsg_wbuf_add_iov_obj (struct netmsg_wbuf* _wbuf, struct tnt_object* _o, const void* _buf, size_t _len);
+	ssize_t netmsg_wbuf_writev (int _fd, struct netmsg_wbuf* _wbuf);
+	void* netmsg_wbuf2buf (struct netmsg_wbuf* _wbuf, struct tbuf* _buf);
 ]]
 
 --
@@ -131,11 +153,11 @@ function __netmsg_unref__ (_m, _from, _count)
 	assert (_m ~= nil)
 
 	local m = netmsg_ptr_t (_m)
-	for i = _from, (_from + _count) do
+	for i = _from, (_from + _count - 1) do
 		--
 		-- Указатель на объект в заданной позиции
 		--
-		local rf = tonumber (m.ref[i])
+		local rf = tonumber (ffi.C.netmsg_get_ref (m, i))
 
 		--
 		-- Если это переменная LUA (установлен младший бит)
@@ -171,7 +193,7 @@ end
 --
 -- Определяем список методов для работы с буфером вывода
 --
-local netmsg_head_op = {
+local netmsg_wbuf_op = {
 	--
 	-- Поместить в буфер ссылку на существующую область памяти
 	--
@@ -179,12 +201,12 @@ local netmsg_head_op = {
 	-- буфер так или иначе не будет очищен переданная ему память будет
 	-- оставаться валидной
 	--
-	add_iov = ffi.C.net_add_iov,
+	add_iov = ffi.C.netmsg_wbuf_add_iov,
 
 	--
 	-- Поместить в буфер копию заданной области памяти
 	--
-	add_iov_dup = ffi.C.net_add_iov_dup,
+	add_iov_dup = ffi.C.netmsg_wbuf_add_iov_dup,
 
 	--
 	-- Поместить в буфер заданную область памяти с регистрацией ссылки
@@ -198,7 +220,7 @@ local netmsg_head_op = {
 	-- часть объекта, а не весь объект
 	--
 	add_iov_ref = function (_self, _v, _len, _obj)
-		ffi.C.net_add_ref_iov (_self, _obj or ref (_v), _v, _len)
+		ffi.C.netmsg_wbuf_add_iov_ref (_self, _obj or ref (_v), _v, _len)
 	end,
 
 	--
@@ -206,9 +228,9 @@ local netmsg_head_op = {
 	--
 	add_iov_string = function (_self, _s)
 		if #_s < 512 then
-			ffi.C.net_add_iov_dup (_self, _s, #_s)
+			ffi.C.netmsg_wbuf_add_iov_dup (_self, _s, #_s)
 		else
-			ffi.C.net_add_ref_iov (_self, ref (_s), _s, #_s)
+			ffi.C.netmsg_wbuf_add_iov_ref (_self, ref (_s), _s, #_s)
 		end
 	end,
 
@@ -267,7 +289,7 @@ local netmsg_head_op = {
 	-- функция, которая не приводит к перераспределению памяти
 	--
 	concat = function (_self, _other)
-		ffi.C.netmsg_concat (_self, _other)
+		ffi.C.netmsg_wbuf_concat (_self, _other)
 	end,
 
 	--
@@ -277,7 +299,7 @@ local netmsg_head_op = {
 	-- данного метода исходный буфер будет пуст. В выходной буфер данные
 	-- копируются, даже если в исходный буфер они были занесены по ссылке.
 	--
-	tobuf = ffi.C.netmsg_tobuf,
+	tobuf = ffi.C.netmsg_wbuf2buf,
 
 	--
 	-- Размер данных в буфере в байтах
@@ -289,35 +311,33 @@ local netmsg_head_op = {
 	--
 	-- Принудительная очистка буфера
 	--
-	reset = function (_self)
-		ffi.C.netmsg_reset (_self)
-	end
+	reset = ffi.C.netmsg_wbuf_reset
 }
 
 --
 -- Буфер данных
 --
-local netmsg_head_t = ffi.metatype (ffi.typeof ('struct netmsg_head'),
+local netmsg_wbuf_t = ffi.metatype (ffi.typeof ('struct netmsg_wbuf'),
 							{
-								__index = netmsg_head_op,
+								__index = netmsg_wbuf_op,
 								__len = function (_self) return _self.bytes end,
-								__gc = ffi.C.netmsg_head_dealloc
+								__gc = ffi.C.netmsg_wbuf_dealloc
 							})
 
 --
 -- Указатель на буфер
 --
-local netmsg_head_ptr_t = ffi.typeof ('struct netmsg_head*')
+local netmsg_wbuf_ptr_t = ffi.typeof ('struct netmsg_wbuf*')
 
 --
 -- Глобальный тип для преобразования переменной в указатель на буфер вывода
 -- для использования и в старом и в новом стиле
 --
--- Исторически сложилось, что данный тип объявлен без head и суффикса _t.
+-- Исторически сложилось, что данный тип объявлен без wbuf и суффикса _t.
 -- Менять слишком сложно и больно.
 --
-netmsg_ptr     = netmsg_head_ptr_t
-net.netmsg_ptr = netmsg_head_ptr_t
+netmsg_ptr     = netmsg_wbuf_ptr_t
+net.netmsg_ptr = netmsg_wbuf_ptr_t
 
 --
 -- Глобальная функция создания буфера
@@ -326,15 +346,15 @@ net.netmsg_ptr = netmsg_head_ptr_t
 -- совместимости объявлена так, чтобы можно было использовать в старом стиле
 --
 function netmsg ()
-	local h = netmsg_head_t ()
-	ffi.C.netmsg_head_init (h, nil)
+	local h = netmsg_wbuf_t ()
+	ffi.C.netmsg_wbuf_init (h, nil)
 	return h
 end
 
 --
 -- Доступ к функционалу через переменную модуля
 --
-net.netmsg_t     = netmsg_head_t
-net.netmsg_ptr_t = netmsg_head_ptr_t
+net.netmsg_t     = netmsg_wbuf_t
+net.netmsg_ptr_t = netmsg_wbuf_ptr_t
 net.netmsg       = netmsg
 return net

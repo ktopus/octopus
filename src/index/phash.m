@@ -40,7 +40,8 @@ struct hash {
 	struct ptr_hash_desc d;
 };
 
-@interface PHashImp: Hash {
+@interface PHashImp: Hash<HashResize>
+{
 @public
 	struct ptr_hash h;
 }

@@ -2556,7 +2556,7 @@ rcvr_nop_hb_writer (va_list _ap _unused_)
  * @brief Обработка @a iproto команд создания и управления шардом
  */
 static void
-rcvr_shard_alter_cb (struct netmsg_head* _wbuf, struct iproto* _req)
+rcvr_shard_alter_cb (struct netmsg_wbuf* _wbuf, struct iproto* _req)
 {
 	assert (_wbuf && _req);
 
@@ -3091,7 +3091,7 @@ rcvr_shard_alter_cb (struct netmsg_head* _wbuf, struct iproto* _req)
  * @brief Управление шардами через протокол @a iproto только для фолловера
  */
 static void
-rcvr_shard_alter_follower_cb (struct netmsg_head* _wbuf, struct iproto* _req)
+rcvr_shard_alter_follower_cb (struct netmsg_wbuf* _wbuf, struct iproto* _req)
 {
 	//
 	// Проверяем режим работы
@@ -3222,7 +3222,7 @@ rcvr_shard_alter_follower_cb (struct netmsg_head* _wbuf, struct iproto* _req)
  * это может оказаться не так.
  */
 static void
-rcvr_route_cb (struct netmsg_head* _wbuf, struct iproto* _req)
+rcvr_route_cb (struct netmsg_wbuf* _wbuf, struct iproto* _req)
 {
 	static struct sockaddr_in none = { .sin_family = AF_UNSPEC };
 
@@ -3301,7 +3301,7 @@ rcvr_route_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	// Выводим версию структуры ответа
 	//
 	static u8 version = 1;
-	net_add_iov (_wbuf, &version, sizeof (version));
+	netmsg_wbuf_add_iov (_wbuf, &version, sizeof (version));
 
 	//
 	// Выбираем формат ответа в зависимости от того, какой вариант займёт
@@ -3313,7 +3313,7 @@ rcvr_route_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	//
 	// Добавляем количество элементов ответа
 	//
-	net_add_iov_dup (_wbuf, &scount, sizeof (scount));
+	netmsg_wbuf_add_iov_dup (_wbuf, &scount, sizeof (scount));
 
 	//
 	// Чтобы лишний раз не бегать по массиву шардов проверяем известен ли
@@ -3340,8 +3340,8 @@ rcvr_route_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 				if (route->shard && ([route->shard role] == SHARD_ROLE_LEADER))
 				{
 					if (scount < MAX_SHARDS)
-						net_add_iov_dup (_wbuf, &i, sizeof (i));
-					net_add_iov_dup (_wbuf, &self, sizeof (self));
+						netmsg_wbuf_add_iov_dup (_wbuf, &i, sizeof (i));
+					netmsg_wbuf_add_iov_dup (_wbuf, &self, sizeof (self));
 				}
 				//
 				// Данный инстанс не является лидером шарда или копии шарда вовсе
@@ -3351,8 +3351,8 @@ rcvr_route_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 				else if (route->proxy)
 				{
 					if (scount < MAX_SHARDS)
-						net_add_iov_dup (_wbuf, &i, sizeof (i));
-					net_add_iov_dup (_wbuf, &route->proxy->ts.daddr, sizeof (route->proxy->ts.daddr));
+						netmsg_wbuf_add_iov_dup (_wbuf, &i, sizeof (i));
+					netmsg_wbuf_add_iov_dup (_wbuf, &route->proxy->ts.daddr, sizeof (route->proxy->ts.daddr));
 				}
 				//
 				// Лидер не известен, но выбран формат отправки в виде полного массива
@@ -3360,7 +3360,7 @@ rcvr_route_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 				//
 				else if (scount == MAX_SHARDS)
 				{
-					net_add_iov (_wbuf, &none, sizeof (none));
+					netmsg_wbuf_add_iov (_wbuf, &none, sizeof (none));
 				}
 			}
 		}
@@ -4081,7 +4081,7 @@ rcvr_run_final (va_list _ap)
 	// пустым. Поэтому проверку, что данная нить последняя нужно делать
 	// до разблокировки!
 	//
-	if (TAILQ_EMPTY (&g_run_lock.waiters))
+	if (TAILQ_EMPTY (&g_run_lock.unlocked.waiters))
 	{
 		//
 		// Начальная инициализация завершена

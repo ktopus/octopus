@@ -1,31 +1,11 @@
-/*
- * Copyright (C) 2011, 2013 Mail.RU
- * Copyright (C) 2011, 2013 Yuriy Vostrikov
+/**
+ * @brief Базовые классы иерархии объектов octopus
  *
- * Redistribution and use in source and binary forms, with or without
- * modification, are permitted provided that the following conditions
- * are met:
- * 1. Redistributions of source code must retain the above copyright
- *    notice, this list of conditions and the following disclaimer.
- * 2. Redistributions in binary form must reproduce the above copyright
- *    notice, this list of conditions and the following disclaimer in the
- *    documentation and/or other materials provided with the distribution.
- *
- * THIS SOFTWARE IS PROVIDED BY AUTHOR AND CONTRIBUTORS ``AS IS'' AND
- * ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
- * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
- * ARE DISCLAIMED.  IN NO EVENT SHALL AUTHOR OR CONTRIBUTORS BE LIABLE
- * FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
- * DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS
- * OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
- * HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
- * LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY
- * OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
- * SUCH DAMAGE.
+ * @author Yuriy Vostrikov
+ * @author Sergey N. Yatskevich <syatskevich@mail.ru>
  */
-
-#ifndef OBJECT_H
-#define OBJECT_H
+#ifndef __OBJECT_H
+#define __OBJECT_H
 
 #include <objc/Object.h>
 #include <palloc.h>
@@ -50,91 +30,180 @@ const char* sel_getName(SEL);
 #define	objc_lookUpClass objc_lookup_class
 #endif
 
+/**
+ * @brief Расширение корневой точки всех классов иерархии octopus дополнительным
+ *        функционалом
+ */
 @interface Object (Octopus)
-+ (id)palloc;
-+ (id)palloc_from:(struct palloc_pool *)pool;
-- (id)retain;
-- (void)release;
-- (id)autorelease;
-+ (size_t)offsetOf: (const char*)ivar;
+	/**
+	 * @brief Смещение поля класса с заданным именем
+	 */
+	+(size_t)offsetOf:(const char*)_ivar;
 #if !HAVE_OBJC_OBJC_API_H
-+ (id)alloc;
-- (id)free;
-- (id)init;
-- (BOOL)isMemberOf:(Class)class;
-- (BOOL)isKindOf:(Class)class;
-- (BOOL)respondsTo:(SEL)aSel;
-+ (Class)class;
-+ (const char *)name; /* class name */
-- (id)perform:(SEL)aSel;
-- (id)perform:(SEL)aSel with:(id)o;
-- (id)perform:(SEL)aSel with:(id)o1 with:(id)o2;
-- (IMP)methodFor:(SEL)aSel;
-- (id)subclassResponsibility:(SEL)cmd;
+	/**
+	 * @brief Дескриптор класса
+	 */
+	+(Class)class;
+
+	/**
+	 * @brief Имя класса
+	 */
+	+(const char*)name;
+
+	/**
+	 * @brief Распределить память для объекта класса
+	 */
+	+(id)alloc;
+
+	/**
+	 * @brief Инициализация объекта класса
+	 */
+	-(id)init;
+
+	/**
+	 * @brief Удалить объект класса
+	 */
+	-(id)free;
+
+	/**
+	 * @brief Является ли данный объект объектом заданного класса или одного
+	 *        из его подклассов
+	 *
+	 * Аналог C++ dynamic_cast и может быть заменено на него при портировании.
+	 */
+	-(BOOL)isKindOf:(Class)_class;
+
+	/**
+	 * @brief Проверить поддержку протокола объектом
+	 *
+	 * Например: [object conformsToProtocol:@protocol(MyProtocol)], что тоже
+	 * может быть заменено на dynamic_cast при портировании кода в C++.
+	 */
+	-(BOOL)conformsToProtocol:(Protocol*)_protocol;
+
+	//
+	// FIXME: Данные методы будут удалены после переработки index.lua и
+	//        удаления objc.lua, так как не имеют прямых аналогов в C++
+	//        и затрудняют портирование
+	//
+	-(BOOL)respondsTo:(SEL)aSel;
+	-(BOOL)isMemberOf:(Class)class;
+	-(id)perform:(SEL)aSel;
+	-(id)perform:(SEL)aSel with:(id)o;
+	-(id)perform:(SEL)aSel with:(id)o1 with:(id)o2;
+	-(IMP)methodFor:(SEL)aSel;
+	-(id)subclassResponsibility:(SEL)cmd;
 #endif
 @end
 
-#define AUTORELEASE_CHAIN_CAPA 30
-struct autorelease_chain {
-	u32 cnt;
-	struct autorelease_chain *prev;
-	id objs[AUTORELEASE_CHAIN_CAPA];
-};
+/**
+ * @brief Протокол управления временем жизни объекта
+ *
+ * При создании объекта он обязан иметь единичный счётчик ссылок, так что
+ * дополнительную ссылку можно не захватывать.
+ *
+ * Протокол вынесен отдельно для того, чтобы можно было при определении
+ * других протоколов требовать поддержку данного.
+ */
+@protocol Unknown
+	/**
+	 * @brief Текущее число ссылок на объект
+	 */
+	-(int) refs;
 
-/* autorelease_pool - just a pointer into autorelease chain stack */
-struct autorelease_pool {
-	struct autorelease_chain *chain;
-	u32 pos;
-};
-/* this functions are defined in a fiber.m */
-/* pop all pools including `pool` */
-void autorelease_pop(struct autorelease_pool *pool);
-void autorelease_top();
-/* pops autorelease pool and calls fiber_gc */
-void autorelease_pop_and_cut(struct autorelease_pool *pool);
-#define WITH_AUTORELEASE \
-	struct autorelease_pool __attribute__((cleanup(autorelease_pop))) AutoPooL = {\
-		.chain = fiber->autorelease.current, .pos = fiber->autorelease.current->cnt};
-#define WITH_AUTORELEASE_AND_CUTPOINT \
-	struct autorelease_pool __attribute__((cleanup(autorelease_pop_and_cut))) AutoPooL = {\
-		.chain = fiber->autorelease.current, .pos = fiber->autorelease.current->cnt};
-/* calls [obj release] on every object in a pool */
-void autorelease_drain(struct autorelease_pool *pool);
-id autorelease(id obj);
+	/**
+	 * @brief Захватить дополнительную ссылку на объект
+	 */
+	-(id) retain;
 
-void scoped_release(id *obj);
-#define SCOPE_RELEASED __attribute__((cleanup(scoped_release)))
+	/**
+	 * @brief Освободить ссылку на объект
+	 *
+	 * В случае, если это была последняя ссылка на объект, то он будет удалён
+	 * из памяти.
+	 */
+	-(id) release;
 
-@protocol Waiter
-- (void) setValue: (id)value;
-- (void) setError: (id)error;
+	/**
+	 * @brief Передать ссылку на объект сборщику мусора нити для освобождения
+	 *
+	 * @warning Новая ссылка при этом не захватывается!
+	 */
+	-(id) autorelease;
 @end
 
-@protocol AsyncResult
-- (id) value;
-- (void) then: (id<Waiter>)waiter;
+/**
+ * @brief Базовая реализация протокола Unknown
+ */
+@interface Unknown : Object<Unknown>
+	{
+		/**
+		 * @brief Счётчик ссылок на объект
+		 */
+		int rc;
+	}
+
+	/**
+	 * @brief Начальная инициализация счётчика ссылок
+	 */
+	-(id) init;
+
+	/**
+	 * @name Реализация протокола Unknown
+	 */
+	/** @{*/
+	-(int) refs;
+	-(id) retain;
+	-(id) release;
+	-(id) autorelease;
+	/** @}*/
 @end
 
-@interface Error : Object {
-@public
-	u32  rc;
-	char *reason;
-	char *backtrace;
-	unsigned line;
-	const char *file;
-}
-+ (id)with_reason: (const char *)reason;
-+ (id)with_format: (const char *)format, ...;
-+ (id)with_backtrace: (const char *)backtrace
-		  reason: (const char*)reason;
-+ (id)with_backtrace: (const char *)backtrace
-		  format: (const char*)format, ...;
-- (id)init_line:(unsigned)line_
-               file:(const char *)file_;
-- (const char*) reason;
-- (const char*) backtrace;
-- (const char*) file;
-- (unsigned)    line;
+/**
+ * @brief Ошибка с привязкой дополнительной информации о причинах и месте
+ *        возникновения для передачи в точку обработки
+ */
+@interface Error : Unknown
+	{
+		/**
+		 * @brief Причина возникновения ошибки
+		 *
+		 * Распределяется как часть объекта, отдельного освобождение не требует.
+		 */
+		char* reason;
+
+		/**
+		 * @brief Путь к месту возникновения ошибки
+		 *
+		 * Распределяется как часть объекта, отдельного освобождение не требует.
+		 */
+		char* backtrace;
+
+		/**
+		 * @brief Строка, сгенерировавшая ошибку
+		 */
+		unsigned line;
+
+		/**
+		 * @brief Файл, в котором была сгенерирована ошибка
+		 *
+		 * Указатель на статическую строку, освобождения не требует.
+		 */
+		const char* file;
+	}
+
+	+(id)alloc;
+	+(id)alloc: (size_t)_add;
+	+(id)with_reason:(const char*)reason;
+	+(id)with_format:(const char*)format, ...;
+	+(id)with_backtrace:(const char*)backtrace reason:(const char*)reason;
+	+(id)with_backtrace:(const char*)backtrace format:(const char*)format, ...;
+
+	-(id)init_line:(unsigned)_line file:(const char*)_file;
+	-(const char*)reason;
+	-(const char*)backtrace;
+	-(const char*)file;
+	-(unsigned) line;
 @end
 
 #define raise_fmt(fmt, ...)						\

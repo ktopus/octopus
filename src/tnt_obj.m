@@ -117,17 +117,17 @@ object_alloc (u8 _type, int _gc, size_t _size)
 }
 
 void
-object_free (struct tnt_object* obj)
+object_free (struct tnt_object* _o)
 {
 	--g_tnt_objects;
 
-	sfree (obj);
+	sfree (_o);
 }
 
 void
-object_ref (struct tnt_object* _obj, int _count)
+object_ref (struct tnt_object* _o, int _count)
 {
-	struct gc_oct_object* gco = container_of (_obj, struct gc_oct_object, obj);
+	struct gc_oct_object* gco = container_of (_o, struct gc_oct_object, obj);
 	assert ((gco->refs + _count) >= 0);
 
 	g_oct_object_refs += _count;
@@ -140,9 +140,9 @@ object_ref (struct tnt_object* _obj, int _count)
 }
 
 void
-object_incr_ref (struct tnt_object* _obj)
+object_incr_ref (struct tnt_object* _o)
 {
-	struct gc_oct_object* gco = container_of (_obj, struct gc_oct_object, obj);
+	struct gc_oct_object* gco = container_of (_o, struct gc_oct_object, obj);
 	assert ((gco->refs + 1) > 0);
 
 	++g_oct_object_refs;
@@ -150,12 +150,12 @@ object_incr_ref (struct tnt_object* _obj)
 }
 
 void
-object_incr_ref_autorelease (struct tnt_object* _obj)
+object_incr_ref_autorelease (struct tnt_object* _o)
 {
 	//
 	// Объект должен быть размещён по адресу, выровненному по двум байтам
 	//
-	struct gc_oct_object* gco = container_of (_obj, struct gc_oct_object, obj);
+	struct gc_oct_object* gco = container_of (_o, struct gc_oct_object, obj);
 	assert (((uintptr_t)gco & 1) == 0);
 	assert ((gco->refs + 1) > 0);
 
@@ -167,13 +167,13 @@ object_incr_ref_autorelease (struct tnt_object* _obj)
 	// использовать object_decr_ref (o), а не [o release] устанавливаем
 	// младший бит адреса
 	//
-	autorelease ((id)((uintptr_t)_obj | 1));
+	fiber_autorelease ((id)((uintptr_t)_o | 1));
 }
 
 void
-object_decr_ref (struct tnt_object* _obj)
+object_decr_ref (struct tnt_object* _o)
 {
-	struct gc_oct_object* gco = container_of (_obj, struct gc_oct_object, obj);
+	struct gc_oct_object* gco = container_of (_o, struct gc_oct_object, obj);
 	assert (gco->refs > 0);
 
 	--g_oct_object_refs;
@@ -185,42 +185,43 @@ object_decr_ref (struct tnt_object* _obj)
 }
 
 void
-object_ref_lua (struct tnt_object *obj, int count)
+object_ref_lua (struct tnt_object* _o, int _count)
 {
-	g_oct_object_refs_lua += count;
-	object_ref (obj, count);
+	g_oct_object_refs_lua += _count;
+	object_ref (_o, _count);
 }
 
 void
-object_incr_ref_lua (struct tnt_object *obj)
+object_incr_ref_lua (struct tnt_object* _o)
 {
 	++g_oct_object_refs_lua;
-	object_incr_ref (obj);
+	object_incr_ref (_o);
 }
 
 void
-object_decr_ref_lua (struct tnt_object *obj)
+object_decr_ref_lua (struct tnt_object* _o)
 {
 	--g_oct_object_refs_lua;
-	object_decr_ref (obj);
+	object_decr_ref (_o);
 }
 
-static struct { struct tnt_object *obj; struct Fiber *waiter; } *ow;
+static struct { struct tnt_object* obj; struct Fiber* waiter; }* ow;
 static int ows, ows_used;
 
 void
-object_yield(struct tnt_object *obj)
+object_yield (struct tnt_object* _o)
 {
-	if (ows_used == ows) {
+	if (ows_used == ows)
+	{
 		int ows2 = ows ? ows * 2 : 128;
 		ow = xrealloc(ow, ows2 * sizeof(*ow));
 		memset(ow + ows, 0, sizeof(*ow) * (ows2 - ows));
 		ows = ows2;
 	}
 
-	ow[ows_used].obj = obj;
+	ow[ows_used].obj = _o;
 	ow[ows_used].waiter = fiber;
-	obj->flags |= YIELD;
+	_o->flags |= YIELD;
 	ows_used++;
 	fiber_yield();
 	return;
@@ -228,32 +229,32 @@ object_yield(struct tnt_object *obj)
 
 
 void
-object_lock(struct tnt_object *obj)
+object_lock (struct tnt_object* _o)
 {
-	if (obj->flags & LOCKED)
+	if (_o->flags & LOCKED)
 		iproto_raise(ERR_CODE_NODE_IS_RO, "object is locked");
 
-	say_debug2("object_lock(%p)", obj);
-	obj->flags |= LOCKED;
+	say_debug2("object_lock(%p)", _o);
+	_o->flags |= LOCKED;
 }
 
 void
-object_unlock(struct tnt_object *obj)
+object_unlock (struct tnt_object* _o)
 {
-	assert(obj->flags & LOCKED);
+	assert(_o->flags & LOCKED);
 
-	say_debug2("object_unlock(%p)", obj);
-	obj->flags &= ~LOCKED;
+	say_debug2("object_unlock(%p)", _o);
+	_o->flags &= ~LOCKED;
 
-	if (obj->flags & YIELD) {
+	if (_o->flags & YIELD) {
 		int i, j = 0;
 		for (i = 0; i < ows_used; i++) {
-			if (ow[i].obj != obj) {
+			if (ow[i].obj != _o) {
 				if (j < i) ow[j] = ow[i];
 				j++;
 				continue;
 			}
-			obj->flags &= ~YIELD;
+			_o->flags &= ~YIELD;
 			fiber_wake(ow[i].waiter, NULL);
 		}
 		if (j < ows_used) {

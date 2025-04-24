@@ -214,36 +214,50 @@ static inline bool index_is_tree(const Index* index) {
 	return index_type_is_tree(index->conf.type);
 }
 
+/**
+ * @brief Протокол для резервирования размера хэша
+ *
+ * Не все хэши (например PHash) поддерживают полный HashIndex протокол, однако
+ * поддерживают метод резервирования размера. Поэтому данный метод вынесен в
+ * отдельный протокол.
+ */
+@protocol HashResize
+	-(void) resize:(u32)buckets;
+@end
 
-@protocol HashIndex <BasicIndex>
-- (void) resize:(u32)buckets;
+@protocol HashIndex<BasicIndex, HashResize>
 - (struct tnt_object *) get:(u32)i;
 - (u32)  cur_iter;
 - (void) iterator_init_pos: (u32)i;
 - (void) ordered_iterator_init; /* WARNING! after this the index become corrupt! */
 @end
 
-@interface Hash: Index {
+@interface Hash : Index
+{
 	size_t iter;
 }
 @end
 
-@interface PHash: Index
+@interface PHash : Index
 @end
 
-@interface CStringHash: Hash <HashIndex> {
+@interface CStringHash : Hash<HashIndex>
+{
 	struct mh_cstr_t *h;
 }
 @end
-@interface Int32Hash: Hash <HashIndex> {
+@interface Int32Hash : Hash<HashIndex>
+{
 	struct mh_i32_t *h;
 }
 @end
-@interface Int64Hash: Hash <HashIndex> {
+@interface Int64Hash: Hash<HashIndex>
+{
 	struct mh_i64_t *h;
 }
 @end
-@interface GenHash: Hash <HashIndex> {
+@interface GenHash: Hash<HashIndex>
+{
 	struct mh_gen_t *h;
 }
 @end

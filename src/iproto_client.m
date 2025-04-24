@@ -247,7 +247,7 @@ prepare (struct iproto_egress* _peer)
 					_peer->wbuf.bytes, cfg.output_high_watermark);
 
 		iproto_egress_future_err (_peer, 0);
-		netmsg_reset (&_peer->wbuf);
+		netmsg_wbuf_reset (&_peer->wbuf);
 	}
 
 	//
@@ -280,7 +280,7 @@ msg_send_wrap (struct iproto_egress* _peer, u32 _wrap_code, const struct iproto*
 	// Распределяем в буфере для записи блок памяти под проксируемое сообщение
 	// и исходное сообщение без дополнительных данных
 	//
-	struct iproto* wrap = net_add_alloc (&_peer->wbuf, sizeof (struct iproto) + mlen);
+	struct iproto* wrap = netmsg_wbuf_add_alloc (&_peer->wbuf, sizeof (struct iproto) + mlen);
 	//
 	// Память для копирования исходного сообщения
 	//
@@ -321,7 +321,7 @@ msg_send_wrap (struct iproto_egress* _peer, u32 _wrap_code, const struct iproto*
 	for (int i = 0; i < _iovcnt; ++i)
 	{
 		if (_iov[i].iov_len > 0)
-			net_add_iov_dup (&_peer->wbuf, _iov[i].iov_base, _iov[i].iov_len);
+			netmsg_wbuf_add_iov_dup (&_peer->wbuf, _iov[i].iov_base, _iov[i].iov_len);
 	}
 
 	return msg->sync;
@@ -342,7 +342,7 @@ msg_send (struct iproto_egress* _peer, const struct iproto* _msg, const struct i
 	// Запись отправляемого сообщения в выходной буфер
 	//
 	int msglen = sizeof (*_msg) + _msg->data_len;
-	struct iproto* msg = net_add_alloc (&_peer->wbuf, msglen);
+	struct iproto* msg = netmsg_wbuf_add_alloc (&_peer->wbuf, msglen);
 	memcpy (msg, _msg, msglen);
 	msg->sync = iproto_next_sync ();
 	for (int i = 0; i < _iovcnt; ++i)
@@ -350,7 +350,7 @@ msg_send (struct iproto_egress* _peer, const struct iproto* _msg, const struct i
 		if (_iov[i].iov_base && (_iov[i].iov_len > 0))
 		{
 			msg->data_len += _iov[i].iov_len;
-			net_add_iov_dup (&_peer->wbuf, _iov[i].iov_base, _iov[i].iov_len);
+			netmsg_wbuf_add_iov_dup (&_peer->wbuf, _iov[i].iov_base, _iov[i].iov_len);
 		}
 	}
 
@@ -821,7 +821,7 @@ iproto_future_resolve (struct iproto_egress* _peer, struct iproto* _msg)
 					_msg->shard_id            = rcvr_shard_from (_msg->shard_id);
 				}
 #endif
-				net_add_iov_dup (&future->ingress->wbuf, _msg, sizeof (*_msg) + _msg->data_len);
+				netmsg_wbuf_add_iov_dup (&future->ingress->wbuf, _msg, sizeof (*_msg) + _msg->data_len);
 				ev_io_start (&future->ingress->out);
 			}
 
@@ -871,7 +871,7 @@ data_ready
 		//
 		// Удаляем обработанный ответ из буфера
 		//
-		rbuf_ltrim (self, sizeof (*msg) + msg->data_len);
+		netmsg_rbuf_ltrim (&self->rbuf, sizeof (*msg) + msg->data_len);
 	}
 }
 
@@ -894,7 +894,7 @@ free
 static struct tac_list g_iproto_tac_list;
 
 struct iproto_egress*
-iproto_remote_add_peer (struct iproto_egress* _peer, const struct sockaddr_in* _daddr, struct netmsg_pool_ctx* _ctx)
+iproto_remote_add_peer (struct iproto_egress* _peer, const struct sockaddr_in* _daddr)
 {
 	assert (_daddr);
 
@@ -905,10 +905,10 @@ iproto_remote_add_peer (struct iproto_egress* _peer, const struct sockaddr_in* _
 	struct tac_state* ts;
 	if (!_peer)
 	{
-		SLIST_FOREACH (ts, &g_iproto_tac_list, link)
+		LIST_FOREACH (ts, &g_iproto_tac_list, link)
 		{
 			_peer = container_of (ts, struct iproto_egress, ts);
-			if ((memcmp (&ts->daddr, _daddr, sizeof (ts->daddr)) == 0) && (_peer->ctx == _ctx))
+			if ((memcmp (&ts->daddr, _daddr, sizeof (ts->daddr)) == 0))
 			{
 				//
 				// Увеличиваем число ссылок на соединение
@@ -925,7 +925,7 @@ iproto_remote_add_peer (struct iproto_egress* _peer, const struct sockaddr_in* _
 	// Инициализируем соединение. Здесь же выполняется приращение счётчика
 	// ссылок
 	//
-	netmsg_io_init (_peer, _ctx, -1);
+	netmsg_io_init (_peer, -1);
 
 	ts = &_peer->ts;
 	ts->io = _peer;
@@ -933,7 +933,7 @@ iproto_remote_add_peer (struct iproto_egress* _peer, const struct sockaddr_in* _
 	memcpy (&ts->daddr, _daddr, sizeof (ts->daddr));
 
 	ts->flags |= TAC_RECONNECT;
-	SLIST_INSERT_HEAD (&g_iproto_tac_list, ts, link);
+	LIST_INSERT_HEAD (&g_iproto_tac_list, ts, link);
 
 	//
 	// Пинаем нить установки соединения, чтобы она как можно скорее начала
@@ -960,11 +960,11 @@ iproto_remote_stop_reconnect (struct iproto_egress* _peer)
 		struct tac_state* ts = &_peer->ts;
 		if (ts->flags & TAC_RECONNECT)
 		{
-			abort_tcp_async_connect (ts);
+			tcp_connect_async_stop (ts);
 			ts->flags &= ~TAC_RECONNECT;
 		}
 
-		SLIST_REMOVE (&g_iproto_tac_list, ts, tac_state, link);
+		LIST_REMOVE (ts, link);
 	}
 
 	//

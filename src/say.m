@@ -351,12 +351,12 @@ panic_exc_fmt(Error *exc, const char *format, ...)
 {
 	va_list ap;
 	va_start(ap, format);
-	vpanic(EXIT_FAILURE, exc->file, exc->line, NULL, exc->backtrace, format, ap);
+	vpanic(EXIT_FAILURE, [exc file], [exc line], NULL, [exc backtrace], format, ap);
 }
 
 void __attribute__((noreturn))
 panic_exc(Error *exc)
 {
-	panic_exc_fmt(exc, "exception: %s", exc->reason);
+	panic_exc_fmt(exc, "exception: %s", [exc reason]);
 }
 
