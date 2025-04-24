@@ -330,8 +330,7 @@ netmsg_wbuf_reset (struct netmsg_wbuf* _wbuf)
 	assert (_wbuf);
 
 	struct netmsg* m;
-	struct netmsg* t;
-	TAILQ_FOREACH_SAFE (m, &_wbuf->q, link, t)
+	while ((m = TAILQ_FIRST (&_wbuf->q)))
 		netmsg_wbuf_mdealloc (_wbuf, m);
 
 	_wbuf->last_used_iov = &dummy;
