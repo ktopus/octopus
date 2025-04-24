@@ -355,7 +355,7 @@ netmsg_wbuf_concat (struct netmsg_wbuf* _dst, struct netmsg_wbuf* _src)
 	TAILQ_CONCAT (&_dst->q, &_src->q, link);
 
 	//
-	// Добавляем общий размер данных из исходного буфера  итоговый
+	// Добавляем общий размер данных из исходного буфера в итоговый
 	//
 	_dst->bytes += _src->bytes;
 
