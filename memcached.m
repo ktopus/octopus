@@ -482,12 +482,6 @@ static const char g_CRLF[] = CRLF;
 /** @}*/
 
 /**
- * @brief Глобальный контекст памяти для работы буферов ввода/вывода
- *        в обработчиках запросов по протоколу memcached
- */
-static struct netmsg_pool_ctx g_memcached_wbuf_ctx;
-
-/**
  * @brief Проверка ответа и генерация исключения из сообщения
  *
  * На вход можно подавать как struct iproto* так и struct iproto_retcode*,
@@ -519,14 +513,14 @@ static struct netmsg_pool_ctx g_memcached_wbuf_ctx;
 #define MC_CATCH_SAY_AND_RELEASE_ERROR(__noreply, __msg, __wbuf) \
 	@catch (IProtoError* e) \
 	{ \
-		say_error ("%s: [%"PRIu16":%s]: %s", __func__, e->code, errcode_desc (e->code), e->reason); \
+		say_error ("%s: [%"PRIu16":%s]: %s", __func__, e->code, errcode_desc (e->code), [e reason]); \
 		[e release]; \
 		\
 		MC_ADD_IOV_LIT_NR ((__noreply), (__msg), (__wbuf)); \
 	} \
 	@catch (Error* e) \
 	{ \
-		say_error ("%s: %s", __func__, e->reason); \
+		say_error ("%s: %s", __func__, [e reason]); \
 		[e release]; \
 		\
 		MC_ADD_IOV_LIT_NR ((__noreply), (__msg), (__wbuf)); \
@@ -1119,15 +1113,15 @@ memcached_config_sidx (const struct MC_Config* _config, const struct MC_Object* 
  * нужно, чтобы дополнительно не копировать данные.
  */
 static void
-memcached_write (const struct MC_Config* _config, struct MC_Object* _o, i8 _nover, struct netmsg_head* _wbuf)
+memcached_write (const struct MC_Config* _config, struct MC_Object* _o, i8 _nover, struct netmsg_wbuf* _wbuf)
 {
 	assert (_config);
 	assert (_o && !mc_o_moved (_o) && !mc_o_deleted (_o) && !mc_o_expired (_o));
 	assert (_wbuf);
 
 	MC_ADD_IOV_LIT (g_VALUE, _wbuf);
-	net_add_iov (_wbuf, mc_o_key (_o), _o->klen - 1);
-	net_add_iov (_wbuf, mc_o_sfx (_o), _o->slen);
+	netmsg_wbuf_add_iov (_wbuf, mc_o_key (_o), _o->klen - 1);
+	netmsg_wbuf_add_iov (_wbuf, mc_o_sfx (_o), _o->slen);
 	if (_nover < 0)
 	{
 		struct tbuf b = TBUF (NULL, 0, fiber->pool);
@@ -1147,10 +1141,10 @@ memcached_write (const struct MC_Config* _config, struct MC_Object* _o, i8 _nove
 						 _config->sids[six]);
 		}
 
-		net_add_iov (_wbuf, b.ptr, tbuf_len (&b));
+		netmsg_wbuf_add_iov (_wbuf, b.ptr, tbuf_len (&b));
 	}
 	MC_ADD_IOV_LIT (g_CRLF, _wbuf);
-	net_add_iov (_wbuf, mc_o_val (_o), _o->vlen);
+	netmsg_wbuf_add_iov (_wbuf, mc_o_val (_o), _o->vlen);
 	MC_ADD_IOV_LIT (g_CRLF, _wbuf);
 }
 
@@ -2313,7 +2307,7 @@ memcached_gets_local (u16 _sid, const u8* _keys, struct MC_Object* _oos[])
  *       MC_Object}.
  */
 static void
-memcached_gets_cb (struct netmsg_head* _wbuf, struct iproto* _req)
+memcached_gets_cb (struct netmsg_wbuf* _wbuf, struct iproto* _req)
 {
 	assert (_wbuf);
 	assert (_req);
@@ -2332,7 +2326,7 @@ memcached_gets_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	if (kcount == 0)
 	{
 		struct iproto_retcode* reply = iproto_reply (_wbuf, _req, ERR_CODE_OK);
-		net_add_iov_dup (_wbuf, &kcount, sizeof (kcount));
+		netmsg_wbuf_add_iov_dup (_wbuf, &kcount, sizeof (kcount));
 		iproto_reply_fixup (_wbuf, reply);
 		return;
 	}
@@ -2352,13 +2346,13 @@ memcached_gets_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	// Формируем ответ клиенту
 	//
 	struct iproto_retcode* reply = iproto_reply (_wbuf, _req, ERR_CODE_OK);
-	net_add_iov_dup (_wbuf, &ocount, sizeof (ocount));
+	netmsg_wbuf_add_iov_dup (_wbuf, &ocount, sizeof (ocount));
 	for (u16 i = 0; i < ocount; ++i)
 	{
 		u8 exists = (oos[i]) ? 1 : 0;
-		net_add_iov_dup (_wbuf, &exists, sizeof (exists));
+		netmsg_wbuf_add_iov_dup (_wbuf, &exists, sizeof (exists));
 		if (exists)
-			net_add_obj_iov (_wbuf, o_mc_get (oos[i]), oos[i], mc_o_len (oos[i]));
+			netmsg_wbuf_add_iov_obj (_wbuf, o_mc_get (oos[i]), oos[i], mc_o_len (oos[i]));
 	}
 	iproto_reply_fixup (_wbuf, reply);
 }
@@ -2414,7 +2408,7 @@ memcached_gets_op_local (u16 _sid, const u8* _keys, struct MC_OP _ops[])
  *               данные из MC_OP в заданном там порядке}.
  */
 static void
-memcached_gets_op_cb (struct netmsg_head* _wbuf, struct iproto* _req)
+memcached_gets_op_cb (struct netmsg_wbuf* _wbuf, struct iproto* _req)
 {
 	assert (_wbuf);
 	assert (_req);
@@ -2433,7 +2427,7 @@ memcached_gets_op_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	if (kcount == 0)
 	{
 		struct iproto_retcode* reply = iproto_reply (_wbuf, _req, ERR_CODE_OK);
-		net_add_iov_dup (_wbuf, &kcount, sizeof (kcount));
+		netmsg_wbuf_add_iov_dup (_wbuf, &kcount, sizeof (kcount));
 		iproto_reply_fixup (_wbuf, reply);
 		return;
 	}
@@ -2449,16 +2443,16 @@ memcached_gets_op_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	// Формируем ответ клиенту
 	//
 	struct iproto_retcode* reply = iproto_reply (_wbuf, _req, ERR_CODE_OK);
-	net_add_iov_dup (_wbuf, &ocount, sizeof (ocount));
+	netmsg_wbuf_add_iov_dup (_wbuf, &ocount, sizeof (ocount));
 	for (u16 i = 0; i < ocount; ++i)
 	{
-		net_add_iov_dup (_wbuf, &ops[i].exists, sizeof (ops[i].exists));
+		netmsg_wbuf_add_iov_dup (_wbuf, &ops[i].exists, sizeof (ops[i].exists));
 		if (ops[i].exists)
 		{
-			net_add_iov_dup (_wbuf, &ops[i].exptime, sizeof (ops[i].exptime));
-			net_add_iov_dup (_wbuf, &ops[i].uflags , sizeof (ops[i].uflags));
-			net_add_iov_dup (_wbuf, &ops[i].mflags , sizeof (ops[i].mflags));
-			net_add_iov_dup (_wbuf, &ops[i].version, sizeof (ops[i].version));
+			netmsg_wbuf_add_iov_dup (_wbuf, &ops[i].exptime, sizeof (ops[i].exptime));
+			netmsg_wbuf_add_iov_dup (_wbuf, &ops[i].uflags , sizeof (ops[i].uflags));
+			netmsg_wbuf_add_iov_dup (_wbuf, &ops[i].mflags , sizeof (ops[i].mflags));
+			netmsg_wbuf_add_iov_dup (_wbuf, &ops[i].version, sizeof (ops[i].version));
 		}
 	}
 	iproto_reply_fixup (_wbuf, reply);
@@ -2694,7 +2688,7 @@ memcached_store_local (u16 _sid, u16 _ocount, struct MC_Object* _nos[], u8 _resu
  *         * u8[count](0 - объект не сохранён, 1 - добавлен, 2 - заменён).
  */
 static void
-memcached_store_cb (struct netmsg_head* _wbuf, struct iproto* _req)
+memcached_store_cb (struct netmsg_wbuf* _wbuf, struct iproto* _req)
 {
 	assert (_wbuf);
 	assert (_req);
@@ -2712,7 +2706,7 @@ memcached_store_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	if (ocount == 0)
 	{
 		struct iproto_retcode* reply = iproto_reply (_wbuf, _req, ERR_CODE_OK);
-		net_add_iov_dup (_wbuf, &ocount, sizeof (ocount));
+		netmsg_wbuf_add_iov_dup (_wbuf, &ocount, sizeof (ocount));
 		iproto_reply_fixup (_wbuf, reply);
 		return;
 	}
@@ -2742,8 +2736,8 @@ memcached_store_cb (struct netmsg_head* _wbuf, struct iproto* _req)
 	// Формируем ответ клиенту
 	//
 	struct iproto_retcode* reply = iproto_reply (_wbuf, _req, ERR_CODE_OK);
-	net_add_iov_dup (_wbuf, &rcount, sizeof (rcount));
-	net_add_iov_dup (_wbuf, results, rcount);
+	netmsg_wbuf_add_iov_dup (_wbuf, &rcount, sizeof (rcount));
+	netmsg_wbuf_add_iov_dup (_wbuf, results, rcount);
 	iproto_reply_fixup (_wbuf, reply);
 }
 
@@ -2914,7 +2908,7 @@ memcached_flushAll_local (u16 _sid)
  * запрос.
  */
 static void
-memcached_flushAll_cb (struct netmsg_head* _wbuf, struct iproto* _req)
+memcached_flushAll_cb (struct netmsg_wbuf* _wbuf, struct iproto* _req)
 {
 	assert (_wbuf);
 	assert (_req);
@@ -2974,7 +2968,7 @@ memcached_balancer (va_list _ap)
 	//
 	// Данная функция не может вызываться из основной нити обработки событий
 	//
-	assert (fiber != sched);
+	assert (!fiber_is_sched ());
 
 	//
 	// Мемкеш, для которого запущен балансир
@@ -3330,14 +3324,14 @@ memcached_balancer (va_list _ap)
 					{
 						say_warn ("%s: shard:%"PRIu16" store on shard:%"PRIu16" [%"PRIu16":%s]: '%s', retry later",
 								  __func__, self_id, config->sids[j], e->code, errcode_desc (e->code),
-								  e->reason);
+								  [e reason]);
 						[e release];
 						continue;
 					}
 					@catch (Error* e)
 					{
 						say_warn ("%s: shard:%"PRIu16" store on shard:%"PRIu16" '%s', retry later",
-								  __func__, self_id, config->sids[j], e->reason);
+								  __func__, self_id, config->sids[j], [e reason]);
 						[e release];
 						continue;
 					}
@@ -3418,14 +3412,14 @@ memcached_balancer (va_list _ap)
 					@catch (IProtoError* e)
 					{
 						say_error ("%s: local store on shard:%"PRIu16" for shard:%"PRIu16" [%"PRIu16":%s]: '%s', retry later",
-								   __func__, self_id, config->sids[j], e->code, errcode_desc (e->code), e->reason);
+								   __func__, self_id, config->sids[j], e->code, errcode_desc (e->code), [e reason]);
 						[e release];
 						continue;
 					}
 					@catch (Error* e)
 					{
 						say_error ("%s: local store on shard:%"PRIu16" for shard:%"PRIu16" '%s', retry later",
-								   __func__, self_id, config->sids[j], e->reason);
+								   __func__, self_id, config->sids[j], [e reason]);
 						[e release];
 						continue;
 					}
@@ -3627,14 +3621,14 @@ apply:(u16)_tag len:(u32)_len data:(const void*)_data source:(u8)_source
 	}
 	@catch (IProtoError* e)
 	{
-		say_error ("%s[%"PRIu16":%s]: %s", __func__, e->code, errcode_desc (e->code), e->reason);
+		say_error ("%s[%"PRIu16":%s]: %s", __func__, e->code, errcode_desc (e->code), [e reason]);
 		[e release];
 
 		[self apply:shard_state|TAG_TYPE_SYS len:sizeof (SHARD_STATE_INVALID) data:&SHARD_STATE_INVALID source:_source];
 	}
 	@catch (Error* e)
 	{
-		say_error ("%s:%s", __func__, e->reason);
+		say_error ("%s:%s", __func__, [e reason]);
 		[e release];
 
 		[self apply:shard_state|TAG_TYPE_SYS len:sizeof (SHARD_STATE_INVALID) data:&SHARD_STATE_INVALID source:_source];
@@ -4172,7 +4166,7 @@ memcached_store (const struct MC_Config* _config, u16 _ocount, struct MC_Object*
 }
 
 void
-memcached_set (const struct MC_Config* _config, struct MC_Param* _param, struct netmsg_head* _wbuf)
+memcached_set (const struct MC_Config* _config, struct MC_Param* _param, struct netmsg_wbuf* _wbuf)
 {
 	assert (_config);
 	assert (_param);
@@ -4288,7 +4282,7 @@ memcached_set (const struct MC_Config* _config, struct MC_Param* _param, struct 
 }
 
 void
-memcached_add (const struct MC_Config* _config, struct MC_Param* _param, struct netmsg_head* _wbuf)
+memcached_add (const struct MC_Config* _config, struct MC_Param* _param, struct netmsg_wbuf* _wbuf)
 {
 	assert (_config);
 	assert (_param);
@@ -4359,7 +4353,7 @@ memcached_add (const struct MC_Config* _config, struct MC_Param* _param, struct 
 }
 
 void
-memcached_replace (const struct MC_Config* _config, struct MC_Param* _param, struct netmsg_head* _wbuf)
+memcached_replace (const struct MC_Config* _config, struct MC_Param* _param, struct netmsg_wbuf* _wbuf)
 {
 	assert (_config);
 	assert (_param);
@@ -4427,7 +4421,7 @@ memcached_replace (const struct MC_Config* _config, struct MC_Param* _param, str
 }
 
 void
-memcached_cas (const struct MC_Config* _config, struct MC_Param* _param, struct netmsg_head* _wbuf)
+memcached_cas (const struct MC_Config* _config, struct MC_Param* _param, struct netmsg_wbuf* _wbuf)
 {
 	assert (_config);
 	assert (_param);
@@ -4501,7 +4495,7 @@ memcached_cas (const struct MC_Config* _config, struct MC_Param* _param, struct 
 }
 
 void
-memcached_append (const struct MC_Config* _config, struct MC_Param* _param, i8 _back, struct netmsg_head* _wbuf)
+memcached_append (const struct MC_Config* _config, struct MC_Param* _param, i8 _back, struct netmsg_wbuf* _wbuf)
 {
 	assert (_config);
 	assert (_param);
@@ -4585,7 +4579,7 @@ memcached_append (const struct MC_Config* _config, struct MC_Param* _param, i8 _
 }
 
 void
-memcached_inc (const struct MC_Config* _config, struct MC_Param* _param, i8 _sign, struct netmsg_head* _wbuf)
+memcached_inc (const struct MC_Config* _config, struct MC_Param* _param, i8 _sign, struct netmsg_wbuf* _wbuf)
 {
 	assert (_config);
 	assert (_param);
@@ -4678,7 +4672,7 @@ memcached_inc (const struct MC_Config* _config, struct MC_Param* _param, i8 _sig
 			if (results[i] > 0)
 			{
 				if (!_param->noreply)
-					net_add_iov (_wbuf, values[i].ptr, tbuf_len (&values[i]));
+					netmsg_wbuf_add_iov (_wbuf, values[i].ptr, tbuf_len (&values[i]));
 				MC_ADD_IOV_LIT_NR (_param->noreply, g_CRLF, _wbuf);
 				++hits;
 			}
@@ -4695,7 +4689,7 @@ memcached_inc (const struct MC_Config* _config, struct MC_Param* _param, i8 _sig
 }
 
 void
-memcached_touch (const struct MC_Config* _config, struct MC_Param* _param, struct netmsg_head* _wbuf)
+memcached_touch (const struct MC_Config* _config, struct MC_Param* _param, struct netmsg_wbuf* _wbuf)
 {
 	assert (_config);
 	assert (_param);
@@ -4758,7 +4752,7 @@ memcached_touch (const struct MC_Config* _config, struct MC_Param* _param, struc
 }
 
 void
-memcached_del (const struct MC_Config* _config, struct MC_Param* _param, struct netmsg_head* _wbuf)
+memcached_del (const struct MC_Config* _config, struct MC_Param* _param, struct netmsg_wbuf* _wbuf)
 {
 	assert (_config);
 	assert (_param);
@@ -4825,7 +4819,7 @@ memcached_del (const struct MC_Config* _config, struct MC_Param* _param, struct 
 }
 
 void
-memcached_get (const struct MC_Config* _config, struct MC_Param* _param, i8 _nover, struct netmsg_head* _wbuf)
+memcached_get (const struct MC_Config* _config, struct MC_Param* _param, i8 _nover, struct netmsg_wbuf* _wbuf)
 {
 	assert (_config);
 	assert (_param);
@@ -4869,7 +4863,7 @@ memcached_get (const struct MC_Config* _config, struct MC_Param* _param, i8 _nov
 }
 
 void
-memcached_gat (const struct MC_Config* _config, struct MC_Param* _param, i8 _nover, struct netmsg_head* _wbuf)
+memcached_gat (const struct MC_Config* _config, struct MC_Param* _param, i8 _nover, struct netmsg_wbuf* _wbuf)
 {
 	assert (_config);
 	assert (_param);
@@ -4930,7 +4924,7 @@ memcached_gat (const struct MC_Config* _config, struct MC_Param* _param, i8 _nov
 }
 
 void
-memcached_flushAll (const struct MC_Config* _config _unused_, struct MC_Param* _param, struct netmsg_head* _wbuf)
+memcached_flushAll (const struct MC_Config* _config _unused_, struct MC_Param* _param, struct netmsg_wbuf* _wbuf)
 {
 	assert (_config);
 	assert (_param);
@@ -4986,7 +4980,7 @@ memcached_stats_cb (int _base, void* _data)
 }
 
 void
-memcached_stats (const struct MC_Config* _config _unused_, struct MC_Param* _param, struct netmsg_head* _wbuf)
+memcached_stats (const struct MC_Config* _config _unused_, struct MC_Param* _param, struct netmsg_wbuf* _wbuf)
 {
 	assert (_config);
 	assert (_param);
@@ -5025,22 +5019,22 @@ memcached_stats (const struct MC_Config* _config _unused_, struct MC_Param* _par
 	}
 
 	tbuf_append_lit (&out, g_END);
-	net_add_iov (_wbuf, out.ptr, tbuf_len (&out));
+	netmsg_wbuf_add_iov (_wbuf, out.ptr, tbuf_len (&out));
 }
 
 void
-memcached_version (const struct MC_Config* _config _unused_, struct MC_Param* _param _unused_, struct netmsg_head* _wbuf)
+memcached_version (const struct MC_Config* _config _unused_, struct MC_Param* _param _unused_, struct netmsg_wbuf* _wbuf)
 {
 	assert (_config);
 	assert (_wbuf);
 
 	struct tbuf out = TBUF (NULL, 0, fiber->pool);
 	tbuf_printf (&out, "VERSION %s"CRLF, octopus_version ());
-	net_add_iov (_wbuf, out.ptr, tbuf_len (&out));
+	netmsg_wbuf_add_iov (_wbuf, out.ptr, tbuf_len (&out));
 }
 
 void
-memcached_getsid (const struct MC_Config* _config, struct MC_Param* _param, struct netmsg_head* _wbuf)
+memcached_getsid (const struct MC_Config* _config, struct MC_Param* _param, struct netmsg_wbuf* _wbuf)
 {
 	assert (_config);
 	assert (_param);
@@ -5125,8 +5119,8 @@ memcached_handler (va_list _ap)
 	// Инициализируем буфер, который будет использоваться для формирования
 	// ответов
 	//
-	struct netmsg_head wbuf;
-	netmsg_head_init (&wbuf, &g_memcached_wbuf_ctx);
+	struct netmsg_wbuf wbuf;
+	netmsg_wbuf_init (&wbuf);
 
 	//
 	// Регистрируем функцию переноса необработанных данных буфера
@@ -5206,7 +5200,7 @@ memcached_handler (va_list _ap)
 				//
 				// Отправляем данные клиенту (сколько получится)
 				//
-				if (netmsg_writev (fd, &wbuf) <= 0)
+				if (netmsg_wbuf_writev (fd, &wbuf) <= 0)
 				{
 					say_warn ("%s, can't send data to client, closing connection",
 							  __func__);
@@ -5239,18 +5233,17 @@ memcached_handler (va_list _ap)
 			//
 			// Чистим память от накопившегося мусора
 			//
-			netmsg_pool_ctx_gc (wbuf.ctx);
 			fiber_gc ();
 		}
 	}
 	@catch (IProtoError* e)
 	{
-		say_error ("%s[%"PRIu16":%s]: %s", __func__, e->code, errcode_desc (e->code), e->reason);
+		say_error ("%s[%"PRIu16":%s]: %s", __func__, e->code, errcode_desc (e->code), [e reason]);
 		[e release];
 	}
 	@catch (Error* e)
 	{
-		say_warn ("%s:%s", __func__, e->reason);
+		say_warn ("%s:%s", __func__, [e reason]);
 		[e release];
 	}
 	@catch (...)
@@ -5260,7 +5253,7 @@ memcached_handler (va_list _ap)
 	@finally
 	{
 		palloc_unregister_gc_root (fiber->pool, &rbuf);
-		netmsg_head_dealloc (&wbuf);
+		netmsg_wbuf_dealloc (&wbuf);
 		close (fd);
 
 		STAT_STOP (config->statbase, CONNECTION_TIME);
@@ -5665,12 +5658,6 @@ memcached_init_finalize (struct iproto_service* _primary, struct iproto_service*
 static void
 memcached_init ()
 {
-	//
-	// Инициализируем контекст памяти, в котором будут распределяться
-	// буфера для нитей взаимодействия с клиентами по протоколу Memcached
-	//
-	netmsg_pool_ctx_init (&g_memcached_wbuf_ctx, "memcached/wbuf_ctx", MAX_SHARDS*1024);
-
 	//
 	// Запрашиваем модуль Recovery сделать начальный запуск и вызвать нас с
 	// заданной функцией после запуска в работу
