@@ -51,7 +51,7 @@ netmsg_pool_get ()
 	//
 	if (!g_netmsg_pool || (palloc_allocated (g_netmsg_pool) > 4*1024*1024))
 	{
-		static struct palloc_config netmsg_cfg = { .name = "netmsg pool" };
+		static struct palloc_config netmsg_cfg = { .name = "netmsg" };
 
 		if (g_netmsg_pool)
 			palloc_pool_ref_release (g_netmsg_pool);
