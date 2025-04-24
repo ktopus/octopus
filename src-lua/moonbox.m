@@ -195,7 +195,7 @@ luaT_box_submit0 (lua_State* _L)
 {
 	assert (_L);
 	assert (_L != luaO_getrootL ());
-	assert (fiber != sched);
+	assert (!fiber_is_sched ());
 
 	//
 	// Транзакция для подтверждения
@@ -236,7 +236,7 @@ luaT_box_submit (lua_State* _L)
 	//
 	// Данная функция не может быть вызвана из нити основного процесса
 	//
-	if (fiber == sched)
+	if (fiber_is_sched ())
 	{
 		lua_pushfstring (_L, "box._submit: can't be called sched fiber");
 		lua_error (_L);
@@ -347,13 +347,15 @@ luaT_box_dispatch (lua_State* _L)
 		//
 		return (bop->flags&BOX_RETURN_TUPLE) ? push_obj (_L, bop->ret_obj) : 0;
 	}
+	@catch (IProtoError* e)
+	{
+		lua_pushfstring (_L, "code:%d reason:%s", [e code], [e reason]);
+		[e release];
+		lua_error (_L);
+	}
 	@catch (Error* e)
 	{
-		if ([e respondsTo:@selector (code)])
-			lua_pushfstring (_L, "code:%d reason:%s", [(id)e code], e->reason);
-		else
-			lua_pushstring (_L, e->reason);
-
+		lua_pushstring (_L, [e reason]);
 		[e release];
 		lua_error (_L);
 	}
@@ -452,10 +454,8 @@ read_push_field (lua_State* _L, struct tbuf* _buf)
 }
 
 void
-box_dispatch_lua (struct netmsg_head* _wbuf, struct iproto* _req)
+box_dispatch_lua (struct netmsg_wbuf* _wbuf, struct iproto* _req)
 {
-	WITH_AUTORELEASE;
-
 	struct tbuf data = TBUF (_req->data, _req->data_len, fiber->pool);
 
 	//
@@ -478,9 +478,7 @@ box_dispatch_lua (struct netmsg_head* _wbuf, struct iproto* _req)
 
 	//
 	// Инициализируем временный буфер, который будет использоваться для
-	// формирования результата работы lua-скрипта с тем же контекстом
-	// памяти, что и буфер, в который затем будет перенесено содержание
-	// временного буфера для отправки клиенту
+	// формирования результата работы lua-скрипта
 	//
 	// Отдельный буфер нужен, чтобы можно было сформировать результат не
 	// трогая буфер для отправки ответов клиенту. Это позволяет сначала
@@ -489,8 +487,8 @@ box_dispatch_lua (struct netmsg_head* _wbuf, struct iproto* _req)
 	// записи в журнал буфер будет выброшен и клиенту будет отправлено
 	// сообщение об ошибке с использованием общего механизма исключений
 	//
-	struct netmsg_head wbuf;
-	netmsg_head_init (&wbuf, _wbuf->ctx);
+	struct netmsg_wbuf wbuf;
+	netmsg_wbuf_init (&wbuf);
 
 	//
 	// Весь код выполняем в блоке try, чтобы корректно очистить wbuf при
@@ -689,29 +687,29 @@ box_dispatch_lua (struct netmsg_head* _wbuf, struct iproto* _req)
 		// В данной точке уже не будет выброшено никаких исключений, так как
 		// при переносе данных из буфера в буфер просто меняются указатели
 		//
-		netmsg_concat (_wbuf, &wbuf);
-		netmsg_head_dealloc (&wbuf);
+		netmsg_wbuf_concat (_wbuf, &wbuf);
 	}
 	@catch (IProtoError* e)
 	{
-		netmsg_head_dealloc (&wbuf);
 		say_error ("%s: lua script '%.*s' error[%d]:%s", __func__,
 				   flen, fname, [e code], [e reason]);
 		@throw;
 	}
 	@catch (Error* e)
 	{
-		netmsg_head_dealloc (&wbuf);
 		say_error ("%s: lua script '%.*s' error:%s", __func__,
 				   flen, fname, [e reason]);
 		@throw;
 	}
 	@catch (...)
 	{
-		netmsg_head_dealloc (&wbuf);
 		say_error ("%s: lua script '%.*s' unknown error", __func__,
 				   flen, fname);
 		@throw;
+	}
+	@finally
+	{
+		netmsg_wbuf_dealloc (&wbuf);
 	}
 }
 

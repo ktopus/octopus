@@ -483,7 +483,7 @@ local u32buf = ffi.new ('uint32_t[1]')
 local p = tuple_packer ()
 
 ffi.cdef[[
-	void net_tuple_add (struct netmsg_head* _h, struct tnt_object* _obj);
+	void netmsg_wbuf_add_tuple (struct netmsg_wbuf* _wbuf, struct tnt_object* _obj);
 ]]
 
 --
@@ -503,7 +503,7 @@ local function append_value (_out, _v)
 	-- версию ничего не перепаковывая
 	--
 	elseif type (_v) == "table" and _v.__obj then
-		ffi.C.net_tuple_add (_out, _v.__obj)
+		ffi.C.netmsg_wbuf_add_tuple (_out, _v.__obj)
 
 	--
 	-- Если бинарной версии нет, но при этом таблица обозначена как

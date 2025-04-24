@@ -287,9 +287,9 @@ configure_index (int _i, int _j, Index* _pk)
 	// (для первичного ключа), либо по максимальному из приблизительного
 	// количества записей и размеру первичного ключа
 	//
-	// FIXME: пока актуально только для HASH индексов
+	// Актуально только для HASH индексов
 	//
-	if ([index respondsTo:@selector(resize:)])
+	if ([index conformsToProtocol:@protocol(HashResize)])
 	{
 		if (_pk)
 			[(id)index resize:MAX (cfg.object_space[_i]->estimated_rows, [_pk size])];
@@ -1722,7 +1722,7 @@ free
  * @brief Обработчик изменений БД для сервиса только-чтение
  */
 static void
-box_roerr (struct netmsg_head* _h __attribute__((unused)), struct iproto* _request __attribute__((unused)))
+box_roerr (struct netmsg_wbuf* _wbuf __attribute__((unused)), struct iproto* _request __attribute__((unused)))
 {
 	iproto_raise (ERR_CODE_NODE_IS_RO, "updates are forbidden");
 }

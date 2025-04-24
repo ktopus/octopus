@@ -213,7 +213,7 @@ create_index_fill_fb (va_list _ap)
 		// FIXME: здесь надо где-то запомнить результат выполнения транзакции,
 		//        чтобы клиенты могли сообщить об этом
 		//
-		say_error ("%s: create index failed with error: '%s'", __func__, e->reason);
+		say_error ("%s: create index failed with error: '%s'", __func__, [e reason]);
 		[e release];
 
 		//
@@ -253,7 +253,7 @@ create_index_fill_fb (va_list _ap)
 	}
 	@catch (Error* e)
 	{
-		panic_exc_fmt (e, "can't handle exception after WAL write: %s", e->reason);
+		panic_exc_fmt (e, "can't handle exception after WAL write: %s", [e reason]);
 	}
 	@catch (...)
 	{
@@ -1004,7 +1004,7 @@ box_meta_rollback (struct box_meta_txn* _txn)
 }
 
 void
-box_meta_cb (struct netmsg_head* _wbuf, struct iproto* _request)
+box_meta_cb (struct netmsg_wbuf* _wbuf, struct iproto* _request)
 {
 	say_debug2 ("%s: op:0x%02x sync:%u", __func__, _request->msg_code, _request->sync);
 
@@ -1102,7 +1102,7 @@ box_meta_cb (struct netmsg_head* _wbuf, struct iproto* _request)
 	}
 	@catch (Error* e)
 	{
-		panic_exc_fmt (e, "can't handle exception after WAL write: %s", e->reason);
+		panic_exc_fmt (e, "can't handle exception after WAL write: %s", [e reason]);
 	}
 	@catch (...)
 	{
@@ -1237,7 +1237,7 @@ box_meta_truncate0 (u16 _sid, int _n)
 	}
 	@catch (Error* e)
 	{
-		panic_exc_fmt (e, "can't handle exception after WAL write: %s", e->reason);
+		panic_exc_fmt (e, "can't handle exception after WAL write: %s", [e reason]);
 	}
 	@catch (...)
 	{

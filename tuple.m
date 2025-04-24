@@ -134,7 +134,7 @@ tuple_valid (struct tnt_object* _obj)
 	}
 	@catch (Error* e)
 	{
-		say_error ("%s: %s", __func__, e->reason);
+		say_error ("%s: %s", __func__, [e reason]);
 		[e release];
 		return 0;
 	}
@@ -270,9 +270,9 @@ tuple_field (struct tnt_object* _obj, size_t _i)
 }
 
 void
-net_tuple_add (struct netmsg_head* _h, struct tnt_object* _obj)
+netmsg_wbuf_add_tuple (netmsg_wbuf* _wbuf, struct tnt_object* _obj)
 {
-	assert (_h);
+	assert (_wbuf);
 	assert (_obj);
 
 	switch (_obj->type)
@@ -286,7 +286,7 @@ net_tuple_add (struct netmsg_head* _h, struct tnt_object* _obj)
 			// усложнять протокол. Память под него распределяется в пуле
 			// буфера и будет удалена вместе с ним
 			//
-			struct box_tuple* tuple = net_add_alloc (_h, sizeof (struct box_tuple) + small_tuple->bsize);
+			struct box_tuple* tuple = netmsg_wbuf_add_alloc (_wbuf, sizeof (struct box_tuple) + small_tuple->bsize);
 			tuple->bsize       = small_tuple->bsize;
 			tuple->cardinality = small_tuple->cardinality;
 			memcpy (tuple->data, small_tuple->data, small_tuple->bsize);
@@ -308,7 +308,7 @@ net_tuple_add (struct netmsg_head* _h, struct tnt_object* _obj)
 			//
 			// Вывод объекта в буфер
 			//
-			net_add_obj_iov (_h, _obj, tuple, size);
+			netmsg_wbuf_add_iov_obj (_wbuf, _obj, tuple, size);
 			break;
 		}
 

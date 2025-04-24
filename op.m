@@ -1580,7 +1580,7 @@ message_to_boxstat (enum messages _msg)
 /**
  * @brief Выполнить выборку данных из базы
  *
- * @param _h хендлер для отправки результатов
+ * @param _wbuf хендлер для отправки результатов
  * @param _idx индекс, по которому выполняются запросы
  * @param _limit количество записей в результате
  * @param _offset смещение окна результатов
@@ -1590,7 +1590,7 @@ message_to_boxstat (enum messages _msg)
  * @return количество найденых записей
  */
 static u32 __attribute__((noinline))
-process_select (struct netmsg_head* _h, Index<BasicIndex>* _idx, u32 _limit, u32 _offset, u32 _kcount, struct tbuf* _data)
+process_select (struct netmsg_wbuf* _wbuf, Index<BasicIndex>* _idx, u32 _limit, u32 _offset, u32 _kcount, struct tbuf* _data)
 {
 	say_debug ("SELECT");
 
@@ -1614,7 +1614,7 @@ process_select (struct netmsg_head* _h, Index<BasicIndex>* _idx, u32 _limit, u32
 	// и запоминаем указатель на него, чтобы можно было его корректировать
 	// в процессе поиска
 	//
-	uint32_t* tcount = net_add_alloc (_h, sizeof (uint32_t));
+	uint32_t* tcount = netmsg_wbuf_add_alloc (_wbuf, sizeof (uint32_t));
 	*tcount = 0;
 
 	//
@@ -1694,7 +1694,7 @@ process_select (struct netmsg_head* _h, Index<BasicIndex>* _idx, u32 _limit, u32
 			//
 			// Добавляем запись в результат
 			//
-			net_tuple_add (_h, obj);
+			netmsg_wbuf_add_tuple (_wbuf, obj);
 
 			//
 			// Уменьшаем число оставшихся записей для добавления в результат
@@ -1767,7 +1767,7 @@ process_select (struct netmsg_head* _h, Index<BasicIndex>* _idx, u32 _limit, u32
 				//
 				// Добавляем запись в результат
 				//
-				net_tuple_add (_h, obj);
+				netmsg_wbuf_add_tuple (_wbuf, obj);
 
 				//
 				// Уменьшаем число оставшихся записей для добавления в результат.
@@ -2159,7 +2159,7 @@ box_commit (struct box_txn* _txn)
 	}
 	@catch (Error* e)
 	{
-		panic_exc_fmt (e, "can't handle exception at commit time: %s", e->reason);
+		panic_exc_fmt (e, "can't handle exception at commit time: %s", [e reason]);
 	}
 	@catch (...)
 	{
@@ -2256,7 +2256,7 @@ box_rollback (struct box_txn* _txn)
 	}
 	@catch (Error* e)
 	{
-		panic_exc_fmt (e, "can't handle exception at rollback time: %s", e->reason);
+		panic_exc_fmt (e, "can't handle exception at rollback time: %s", [e reason]);
 	}
 	@catch (...)
 	{
@@ -2279,7 +2279,7 @@ box_submit (struct box_txn* _txn)
 	assert ((_txn->mode == RW) || !TAILQ_FIRST (&_txn->ops));
 	assert ((_txn->mode == RW) || (_txn->read_uncommitted == 0));
 	assert ((_txn->mode == RW) || (TAILQ_FIRST (&_txn->ops) == NULL));
-	assert ((_txn->mode == RO) || (fiber != sched));
+	assert ((_txn->mode == RO) || !fiber_is_sched ());
 
 	say_debug2 ("%s: txn:%i/%p state:%i", __func__, _txn->id, _txn, _txn->state);
 
@@ -2616,7 +2616,7 @@ box_txn_alloc (u16 _sid, const char* _name, bool _rlock)
 
 #if CFG_lua_path
 void
-box_proc_cb (struct netmsg_head* _wbuf, struct iproto* _request)
+box_proc_cb (struct netmsg_wbuf* _wbuf, struct iproto* _request)
 {
 	assert (_wbuf);
 	assert (_request);
@@ -2711,9 +2711,9 @@ box_proc_cb (struct netmsg_head* _wbuf, struct iproto* _request)
 		box_rollback (txn);
 
 		say_warn ("aborting proc request, [%s reason:\"%s\"] at %s:%d",
-				  [[e class] name], e->reason, e->file, e->line);
-		if (e->backtrace)
-			say_debug ("backtrace:\n%s", e->backtrace);
+				  [[e class] name], [e reason], [e file], [e line]);
+		if ([e backtrace])
+			say_debug ("backtrace:\n%s", [e backtrace]);
 
 		@throw;
 	}
@@ -2728,7 +2728,7 @@ box_proc_cb (struct netmsg_head* _wbuf, struct iproto* _request)
 #endif
 
 void
-box_cb (struct netmsg_head* _wbuf, struct iproto* _request)
+box_cb (struct netmsg_wbuf* _wbuf, struct iproto* _request)
 {
 	assert (_wbuf);
 	assert (_request);
@@ -2778,14 +2778,14 @@ box_cb (struct netmsg_head* _wbuf, struct iproto* _request)
 		//
 		// Добавляем в ответ количество изменённых записей
 		//
-		net_add_iov_dup (_wbuf, &txn->obj_affected, sizeof (txn->obj_affected));
+		netmsg_wbuf_add_iov_dup (_wbuf, &txn->obj_affected, sizeof (txn->obj_affected));
 
 		//
 		// Если установлен флаг запроса записи как результата выполнения операции и есть
 		// что возвращать, то добавляем запись в возвратный буфер
 		//
 		if ((bop->flags & BOX_RETURN_TUPLE) && bop->ret_obj)
-			net_tuple_add (_wbuf, bop->ret_obj);
+			netmsg_wbuf_add_tuple (_wbuf, bop->ret_obj);
 
 		//
 		// Закрываем ответ
@@ -2802,14 +2802,14 @@ box_cb (struct netmsg_head* _wbuf, struct iproto* _request)
 		//
 		// Пишем информацию в лог если для исключения задан файл исходного кода
 		//
-		if (e->file)
+		if ([e file])
 		{
 			say_warn ("aborting txn, [%s reason:\"%s\"] at %s:%d peer:%s",
-					  [[e class] name], e->reason, e->file, e->line,
+					  [[e class] name], [e reason], [e file], [e line],
 					  net_fd_name (container_of (_wbuf, struct netmsg_io, wbuf)->fd));
 
-			if (e->backtrace)
-				say_debug ("backtrace:\n%s", e->backtrace);
+			if ([e backtrace])
+				say_debug ("backtrace:\n%s", [e backtrace]);
 		}
 
 		//
@@ -2825,7 +2825,7 @@ box_cb (struct netmsg_head* _wbuf, struct iproto* _request)
 }
 
 void
-box_select_cb (struct netmsg_head* _wbuf, struct iproto* _request)
+box_select_cb (struct netmsg_wbuf* _wbuf, struct iproto* _request)
 {
 	assert (_wbuf);
 	assert (_request);

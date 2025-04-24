@@ -300,7 +300,7 @@ void* tuple_field (struct tnt_object* _obj, size_t _i);
 /**
  * @brief Добавить объект в буфер вывода
  */
-void net_tuple_add (struct netmsg_head* _h, struct tnt_object* _obj);
+void netmsg_wbuf_add_tuple (struct netmsg_wbuf* _wbuf, struct tnt_object* _obj);
 
 /**
  * @brief Создать структуру box_phi для заданных индекса, объекта и операции
