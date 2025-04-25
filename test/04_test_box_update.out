@@ -129,5 +129,6 @@ List of pids
 
 Errors in octopus.log
 =====================
-
+---/iproto/worker/primary iproto.m:--- [primary] E> iproto_worker: peer:--- code:0x202 reason:update of field beyond tuple cardinality at:mod/box/op.m[1219]
+---/iproto/worker/primary iproto.m:--- [primary] E> iproto_worker: peer:--- code:0x3802 reason:duplicate key value violates unique primary index 0:GenHash at:mod/box/op.m[542]
 

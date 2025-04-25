@@ -8,7 +8,7 @@
 :success
 
 # box.lua("user_proc.wrong_result", "0")
-Failed with: {code: 0x202, message: 'mod/box/src-lua/box.lua:556: unexpected type of result: table
+Failed with: {code: 0x2702, message: 'user_proc.wrong_result error:mod/box/src-lua/box.lua:556: unexpected type of result: table
 stack traceback:
 	[C]: in function 'error'
 	mod/box/src-lua/box.lua:530: in function 'append_value'
@@ -35,5 +35,5 @@ List of pids
 
 Errors in octopus.log
 =====================
----/iproto/worker/primary mod/box/src-lua/moonbox.m:698 [primary] E> box_dispatch_lua: lua script 'user_proc.wrong_result' error[514]:mod/box/src-lua/box.lua:556: unexpected type of result: table
+---/iproto/worker/primary iproto.m:--- [primary] E> iproto_worker: peer:--- code:0x2702 reason:user_proc.wrong_result error:mod/box/src-lua/box.lua:556: unexpected type of result: table
 

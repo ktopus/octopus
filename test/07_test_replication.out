@@ -274,7 +274,9 @@ List of pids
 
 Errors in octopus.log
 =====================
-
+---/sched iproto.m:--- [standby/remote] E> iproto_local: peer:--- code:0x202 reason:shard:0 in invalid state:-6 at:mod/box/box.m[116]
+---/iproto/worker/primary iproto.m:--- [standby/remote] E> iproto_worker: peer:--- code:0x202 reason:shard:0 is not a Box or can't start transaction at:mod/box/op.m[2736]
+---/iproto/worker/primary iproto.m:--- [standby/remote] E> iproto_worker: peer:--- code:0x401 reason:TXN is readonly at:mod/box/op.m[1847]
 
 !!!!!!!!!!!!!!!!!!!!!!
 ! Master environment !

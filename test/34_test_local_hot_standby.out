@@ -224,12 +224,12 @@ Failed with: {code: 0x401, message: 'TXN is readonly'}
 !!!!!!!!!!!!!!!!!!!
 Errors in octopus.log
 =====================
-
+---/iproto/worker/primary iproto.m:--- [standby/local] E> iproto_worker: peer:--- code:0x401 reason:TXN is readonly at:mod/box/op.m[1847]
 
 !!!!!!!!!!!!!!!!!!!
 ! i01 environment !
 !!!!!!!!!!!!!!!!!!!
 Errors in octopus.log
 =====================
-
+---/iproto/worker/primary iproto.m:--- [standby/local] E> iproto_worker: peer:--- code:0x401 reason:TXN is readonly at:mod/box/op.m[1847]
 

@@ -41,5 +41,8 @@ List of pids
 
 Errors in octopus.log
 =====================
-
+---/iproto/worker/primary iproto.m:--- [primary] E> iproto_worker: peer:--- code:0x202 reason:tuple cardinality must match object_space cardinality at:mod/box/op.m[1974]
+---/iproto/worker/primary iproto.m:--- [primary] E> iproto_worker: peer:--- code:0x202 reason:tuple cardinality must match object_space cardinality at:mod/box/op.m[1974]
+---/iproto/worker/primary iproto.m:--- [primary] E> iproto_worker: peer:--- code:0x202 reason:tuple cardinality must match object_space cardinality at:mod/box/op.m[1974]
+---/iproto/worker/primary iproto.m:--- [primary] E> iproto_worker: peer:--- code:0x202 reason:tuple cardinality must match object_space cardinality at:mod/box/op.m[1974]
 

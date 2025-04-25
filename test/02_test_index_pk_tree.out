@@ -77,7 +77,9 @@ List of pids
 
 Errors in octopus.log
 =====================
-
+---/iproto/worker/primary iproto.m:--- [primary] E> iproto_worker: peer:--- code:0x202 reason:expected u64 as tuple field to index at:mod/box/tuple_index.m[81]
+---/sched iproto.m:--- [primary] E> iproto_local: peer:--- code:0x202 reason:key is not i64 at:src/index/common.m[314]
+---/iproto/worker/primary iproto.m:--- [primary] E> iproto_worker: peer:--- code:0x3802 reason:duplicate key value violates unique index 2:TWLCompactTree at:mod/box/op.m[470]
 
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 ! Проверка блокировки вставки записей с недостаточным числом полей !
@@ -107,7 +109,9 @@ List of pids
 
 Errors in octopus.log
 =====================
-
+---/iproto/worker/primary iproto.m:--- [primary] E> iproto_worker: peer:--- code:0x202 reason:tuple cardinality can't be equal to 0 at:mod/box/op.m[641]
+---/iproto/worker/primary iproto.m:--- [primary] E> iproto_worker: peer:--- code:0x202 reason:tuple cardinality too small to index at:mod/box/tuple_index.m[123]
+---/iproto/worker/primary iproto.m:--- [primary] E> iproto_worker: peer:--- code:0x202 reason:tuple cardinality too small to index at:mod/box/tuple_index.m[190]
 
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 ! Проверяем разницу работы индексов с разными типами данных !

@@ -18,7 +18,7 @@
 :success
 
 # box.lua("user_proc.add", "0", "foo2", "bar2")
-Failed with: {code: 0x202, message: 'mod/box/src-lua/box.lua:235: no such object_space: 0
+Failed with: {code: 0x2702, message: 'mod/box/src-lua/box.lua:235: no such object_space: 0
 stack traceback:
 	[C]: in function 'error'
 	mod/box/src-lua/box.lua:235: in function 'object_space'
@@ -48,5 +48,6 @@ List of pids
 
 Errors in octopus.log
 =====================
----/iproto/worker/primary mod/box/src-lua/moonbox.m:698 [primary] E> box_dispatch_lua: lua script 'user_proc.add' error[514]:mod/box/src-lua/box.lua:235: no such object_space: 0
+---/iproto/worker/primary iproto.m:--- [primary] E> iproto_worker: peer:--- code:0x2702 reason:mod/box/src-lua/box.lua:235: no such object_space: 0
+---/sched iproto.m:--- [primary] E> iproto_local: peer:--- code:0x202 reason:object_space 0 is not exists at:mod/box/box.m[219]
 

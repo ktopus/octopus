@@ -65,7 +65,7 @@ List of pids
 
 Errors in octopus.log
 =====================
-
+---/iproto/worker/primary iproto.m:--- [primary] E> iproto_worker: peer:--- code:0x202 reason:shard 30 already exists anywere in the cluster at:src/log_io_recovery.m[1485]
 
 !!!!!!!!!!!!!!!!!!!
 ! p02 environment !
@@ -75,7 +75,7 @@ List of pids
 
 Errors in octopus.log
 =====================
-
+---/iproto/worker/primary iproto.m:--- [primary] E> iproto_worker: peer:--- code:0x202 reason:shard 30 already exists anywere in the cluster at:src/log_io_recovery.m[1485]
 
 !!!!!!!!!!!!!!!!!!!
 ! p01 environment !

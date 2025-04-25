@@ -2702,19 +2702,12 @@ box_proc_cb (struct netmsg_wbuf* _wbuf, struct iproto* _request)
 		box_dispatch_lua (_wbuf, _request);
 		box_commit (txn);
 	}
-	@catch (Error* e)
+	@catch (...)
 	{
 		//
-		// В случае ошибок откатываем транзакцию, печатаем сообщение и
-		// пробрасываем ошибку дальше
+		// В случае ошибок откатываем транзакцию и пробрасываем ошибку дальше
 		//
 		box_rollback (txn);
-
-		say_warn ("aborting proc request, [%s reason:\"%s\"] at %s:%d",
-				  [[e class] name], [e reason], [e file], [e line]);
-		if ([e backtrace])
-			say_debug ("backtrace:\n%s", [e backtrace]);
-
 		@throw;
 	}
 	@finally
@@ -2797,29 +2790,12 @@ box_cb (struct netmsg_wbuf* _wbuf, struct iproto* _request)
 		//
 		box_commit (txn);
 	}
-	@catch (Error* e)
+	@catch (...)
 	{
 		//
-		// Пишем информацию в лог если для исключения задан файл исходного кода
-		//
-		if ([e file])
-		{
-			say_warn ("aborting txn, [%s reason:\"%s\"] at %s:%d peer:%s",
-					  [[e class] name], [e reason], [e file], [e line],
-					  net_fd_name (container_of (_wbuf, struct netmsg_io, wbuf)->fd));
-
-			if ([e backtrace])
-				say_debug ("backtrace:\n%s", [e backtrace]);
-		}
-
-		//
-		// Откатываем транзакцию
+		// В случае ошибок откатываем транзакцию и пробрасываем ошибку дальше
 		//
 		box_rollback (txn);
-
-		//
-		// Пробрасываем исключение выше по стеку
-		//
 		@throw;
 	}
 }

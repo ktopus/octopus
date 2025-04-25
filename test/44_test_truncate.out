@@ -174,7 +174,7 @@ error: object space 1 in shard 0 is not exist
 [["\x01\x00\x00\x00", "abc"], ["\x02\x00\x00\x00", "klm"], ["\x03\x00\x00\x00", "xyz"]]
 
 # box.lua("user_proc.test12", "0")
-Failed with: {code: 0x202, message: 'mod/box/src-lua/box/example_proc.lua:687: error: can't run meta_truncate inside iproto handler, use admin interface or TRUNCATE iproto command
+Failed with: {code: 0x2702, message: 'mod/box/src-lua/box/example_proc.lua:687: error: can't run meta_truncate inside iproto handler, use admin interface or TRUNCATE iproto command
 stack traceback:
 	[C]: in function 'error'
 	mod/box/src-lua/box/example_proc.lua:687: in function 'proc'
@@ -201,5 +201,5 @@ List of pids
 
 Errors in octopus.log
 =====================
----/iproto/worker/primary mod/box/src-lua/moonbox.m:698 [primary] E> box_dispatch_lua: lua script 'user_proc.test12' error[514]:mod/box/src-lua/box/example_proc.lua:687: error: can't run meta_truncate inside iproto handler, use admin interface or TRUNCATE iproto command
+---/iproto/worker/primary iproto.m:--- [primary] E> iproto_worker: peer:--- code:0x2702 reason:mod/box/src-lua/box/example_proc.lua:687: error: can't run meta_truncate inside iproto handler, use admin interface or TRUNCATE iproto command
 

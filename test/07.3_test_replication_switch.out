@@ -412,7 +412,7 @@ List of pids
 
 Errors in octopus.log
 =====================
-
+---/iproto/worker/primary iproto.m:--- [standby/remote] E> iproto_worker: peer:--- code:0x401 reason:TXN is readonly at:mod/box/op.m[1847]
 
 !!!!!!!!!!!!!!!!!!!
 ! i02 environment !
@@ -430,7 +430,8 @@ List of pids
 
 Errors in octopus.log
 =====================
-
+---/iproto/worker/primary iproto.m:--- [standby/remote] E> iproto_worker: peer:--- code:0x401 reason:TXN is readonly at:mod/box/op.m[1847]
+---/iproto/worker/primary iproto.m:--- [standby/remote] E> iproto_worker: peer:--- code:0x401 reason:TXN is readonly at:mod/box/op.m[1847]
 
 !!!!!!!!!!!!!!!!!!!
 ! i01 environment !
@@ -448,5 +449,6 @@ List of pids
 
 Errors in octopus.log
 =====================
-
+---/iproto/worker/primary iproto.m:--- [standby/remote] E> iproto_worker: peer:--- code:0x401 reason:TXN is readonly at:mod/box/op.m[1847]
+---/iproto/worker/primary iproto.m:--- [standby/remote] E> iproto_worker: peer:--- code:0x401 reason:TXN is readonly at:mod/box/op.m[1847]
 
