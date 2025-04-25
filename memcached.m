@@ -5253,7 +5253,7 @@ memcached_handler (va_list _ap)
 	@finally
 	{
 		palloc_unregister_gc_root (fiber->pool, &rbuf);
-		netmsg_wbuf_dealloc (&wbuf);
+		netmsg_wbuf_destroy (&wbuf);
 		close (fd);
 
 		STAT_STOP (config->statbase, CONNECTION_TIME);
