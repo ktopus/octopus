@@ -57,7 +57,7 @@ ffi.cdef[[
 	uintptr_t netmsg_get_ref (struct netmsg* _m, int _i);
 	void netmsg_wbuf_init (struct netmsg_wbuf* _wbuf);
 	void netmsg_wbuf_reset (struct netmsg_wbuf* _wbuf);
-	void netmsg_wbuf_dealloc (struct netmsg_wbuf* _wbuf);
+	void netmsg_wbuf_destroy (struct netmsg_wbuf* _wbuf);
 	struct netmsg_wbuf* netmsg_wbuf_concat (struct netmsg_wbuf* _dst, struct netmsg_wbuf* _src);
 	const void* netmsg_wbuf_add_iov (struct netmsg_wbuf* _wbuf, const void* _buf, size_t _len);
 	void* netmsg_wbuf_add_alloc (struct netmsg_wbuf* _wbuf, size_t _len);
@@ -321,7 +321,7 @@ local netmsg_wbuf_t = ffi.metatype (ffi.typeof ('struct netmsg_wbuf'),
 							{
 								__index = netmsg_wbuf_op,
 								__len = function (_self) return _self.bytes end,
-								__gc = ffi.C.netmsg_wbuf_dealloc
+								__gc = ffi.C.netmsg_wbuf_destroy
 							})
 
 --
@@ -347,7 +347,7 @@ net.netmsg_ptr = netmsg_wbuf_ptr_t
 --
 function netmsg ()
 	local h = netmsg_wbuf_t ()
-	ffi.C.netmsg_wbuf_init (h, nil)
+	ffi.C.netmsg_wbuf_init (h)
 	return h
 end
 

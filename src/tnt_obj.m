@@ -167,7 +167,7 @@ object_incr_ref_autorelease (struct tnt_object* _o)
 	// использовать object_decr_ref (o), а не [o release] устанавливаем
 	// младший бит адреса
 	//
-	fiber_autorelease ((id)((uintptr_t)_o | 1));
+	fiber_autorelease ((void*)_o, (fiber_release_t)object_decr_ref);
 }
 
 void

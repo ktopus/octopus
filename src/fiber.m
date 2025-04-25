@@ -705,50 +705,24 @@ unregister_fid (struct Fiber* _fiber)
 }
 
 /**
- * @brief Выполнить автоматическое освобождение заданного объекта в зависимости
- *        от способа его регистрации
- */
-static void
-autorelease_object (id _o)
-{
-	assert (_o);
-
-#if OCT_OBJECT
-	//
-	// Если установлен младший бит адреса, то нужно его убрать и
-	// использовать функцию освобождения для gc_oct_object, так
-	// как это не объект Objective-C
-	//
-	uintptr_t p = (uintptr_t)_o;
-	if (p & 1)
-	{
-		p &= ~(uintptr_t)1;
-		struct tnt_object* o = (void*)p;
-
-		object_decr_ref (o);
-	}
-	else
-#endif
-	{
-		[_o release];
-	}
-}
-
-/**
  * @brief Освободить объекты в заданном блоке до заданной позиции включительно
  */
 static void
 fiber_autorelease_chain_to (struct fiber_autorelease_chain* _c, u32 _pos)
 {
 	assert (_c);
-	assert (_c->cnt <= nelem (_c->objs));
+	assert (_c->cnt <= nelem (_c->closures));
 	assert (_c->cnt >= _pos);
 
 	while (_c->cnt > _pos)
 	{
 		@try
 		{
-			autorelease_object (_c->objs[--_c->cnt]);
+			struct fiber_autorelease_closure* c = &_c->closures[--_c->cnt];
+
+			assert (c->releaser && c->o);
+			c->releaser (c->o);
+			c->releaser = c->o = NULL;
 		}
 		@catch (Error* e)
 		{
@@ -835,46 +809,6 @@ fiber_autorelease_top (struct Fiber* _f)
 
 	struct fiber_autorelease_pool top = {.chain = &_f->autorelease.top, .pos = 0};
 	fiber_autorelease_for (_f, &top);
-}
-
-//
-// Регистрация объекта для его автоосвобождения
-//
-id
-fiber_autorelease (id _o)
-{
-	assert (fiber && !fiber_is_zombie (fiber));
-	//
-	// Проверяем валидность счётчика объектов в текущем блоке
-	//
-	assert (fiber->autorelease.current->cnt <= nelem (fiber->autorelease.current->objs));
-
-	//
-	// Если текущий блок полностью заполнен, то создаём новый и добавляем
-	// в начало списка
-	//
-	if (fiber->autorelease.current->cnt == nelem (fiber->autorelease.current->objs))
-	{
-		//
-		// Получаем блок памяти из фиксированного slab-кэша
-		//
-		struct fiber_autorelease_chain* c = slab_cache_alloc (&g_autorelease_cache);
-		//
-		// ... и гарантируем его начальное состояние
-		//
-		bzero (c, sizeof (*c));
-
-		//
-		// Добавляем блок в список
-		//
-		c->prev = fiber->autorelease.current;
-		fiber->autorelease.current = c;
-	}
-
-	//
-	// Добавляем объект в следующую свободную позицию блока
-	//
-	return fiber->autorelease.current->objs[fiber->autorelease.current->cnt++] = _o;
 }
 
 /**
@@ -1114,6 +1048,50 @@ fiber_realloc (void* _op, size_t _ns)
 	// Возвращаем указатель на данные в новом блоке
 	//
 	return (void*)(np + 1);
+}
+
+//
+// Регистрация объекта для его автоосвобождения
+//
+void*
+fiber_autorelease (void* _o, fiber_release_t _f)
+{
+	assert (fiber && !fiber_is_zombie (fiber));
+	//
+	// Проверяем валидность счётчика объектов в текущем блоке
+	//
+	assert (fiber->autorelease.current->cnt <= nelem (fiber->autorelease.current->closures));
+
+	//
+	// Если текущий блок полностью заполнен, то создаём новый и добавляем
+	// в начало списка
+	//
+	if (fiber->autorelease.current->cnt == nelem (fiber->autorelease.current->closures))
+	{
+		//
+		// Получаем блок памяти из фиксированного slab-кэша
+		//
+		struct fiber_autorelease_chain* c = slab_cache_alloc (&g_autorelease_cache);
+		//
+		// ... и гарантируем его начальное состояние
+		//
+		bzero (c, sizeof (*c));
+
+		//
+		// Добавляем блок в список
+		//
+		c->prev = fiber->autorelease.current;
+		fiber->autorelease.current = c;
+	}
+
+	//
+	// Добавляем объект в следующую свободную позицию блока
+	//
+	struct fiber_autorelease_closure* c = &fiber->autorelease.current->closures[fiber->autorelease.current->cnt++];
+	c->releaser = _f;
+	c->o        = _o;
+
+	return _o;
 }
 
 void
@@ -1721,29 +1699,29 @@ free
 @end
 
 void
-fiber_signal_one (struct fiber_signal* _s, void* _v)
+cond_signal (struct cond* _c, void* _v)
 {
-	assert (_s);
+	assert (_c);
 
-	struct fiber_consumer* c = TAILQ_FIRST (&_s->waiters);
+	struct fiber_consumer* c = TAILQ_FIRST (&_c->waiters);
 	if (c)
 		fiber_wake (c->fiber, _v);
 }
 
 void
-fiber_signal_broadcast (struct fiber_signal* _s, void* _v)
+cond_broadcast (struct cond* _c, void* _v)
 {
-	assert (_s);
+	assert (_c);
 
 	struct fiber_consumer* c;
-	TAILQ_FOREACH (c, &_s->waiters, link)
+	TAILQ_FOREACH (c, &_c->waiters, link)
 		fiber_wake (c->fiber, _v);
 }
 
 void*
-fiber_signal_wait (struct fiber_signal* _s, double _timeout)
+cond_wait (struct cond* _c, double _timeout)
 {
-	assert (_s);
+	assert (_c);
 
 	struct fiber_consumer consumer = { .fiber = fiber };
 	ev_timer timeout = { .coro = 1 };
@@ -1753,10 +1731,10 @@ fiber_signal_wait (struct fiber_signal* _s, double _timeout)
 		ev_timer_start (&timeout);
 	}
 
-	TAILQ_INSERT_TAIL (&_s->waiters, &consumer, link);
+	TAILQ_INSERT_TAIL (&_c->waiters, &consumer, link);
 	void* sgn = fiber_yield ();
-	assert (fiber == TAILQ_FIRST (&_s->waiters)->fiber);
-	TAILQ_REMOVE (&_s->waiters, &consumer, link);
+	assert (fiber == TAILQ_FIRST (&_c->waiters)->fiber);
+	TAILQ_REMOVE (&_c->waiters, &consumer, link);
 
 	ev_timer_stop (&timeout);
 	fiber_wake_cancel (fiber);
@@ -1784,7 +1762,7 @@ rwlock_wait (struct rwlock* _lock)
 	// от fiber_signal_broadcast
 	//
 	fiber_flags_add (fiber, FIBER_FLAGS_CRITICAL|FIBER_FLAGS_WAKEUP_FORCE);
-	void* sgn = fiber_signal_wait (&_lock->unlocked, 0);
+	void* sgn = cond_wait (&_lock->waiting, 0);
 	assert (sgn == g_rwlock_sgn);
 	fiber_flags_remove (fiber, FIBER_FLAGS_CRITICAL|FIBER_FLAGS_WAKEUP_FORCE);
 }
@@ -1806,68 +1784,68 @@ wlock (struct rwlock* _lock)
 	//
 	// Пока захвачена исключительная блокировка продолжаем ждать
 	//
-	while (_lock->writer)
+	while (_lock->exclusive)
 		rwlock_wait (_lock);
 
 	//
 	// Захватываем исключительную блокировку
 	//
-	_lock->writer = fiber;
+	_lock->exclusive = fiber;
 
 	//
 	// Пока захвачена разделяемая блокировка ждём
 	//
-	while (_lock->readers > 0)
+	while (_lock->shared > 0)
 		rwlock_wait (_lock);
 }
 
 void
 wunlock (struct rwlock* _lock)
 {
-	assert (_lock->writer);
+	assert (_lock->exclusive);
 
 	//
 	// Освобождаем исключительную блокировку
 	//
-	_lock->writer = nil;
+	_lock->exclusive = nil;
 
 	//
 	// Уведомляем ожидающие нити о возможности попробовать захватить
 	// блокировку
 	//
-	fiber_signal_broadcast (&_lock->unlocked, (void*)g_rwlock_sgn);
+	cond_broadcast (&_lock->waiting, (void*)g_rwlock_sgn);
 }
 
 void
 rlock (struct rwlock* _lock)
 {
-	assert (_lock->readers >= 0);
+	assert (_lock->shared >= 0);
 	assert (!fiber->link_wake.tqe_prev);
 
 	//
 	// Пока захвачена исключительная блокировка продолжаем ждать
 	//
-	while (_lock->writer)
+	while (_lock->exclusive)
 		rwlock_wait (_lock);
 
 	//
 	// Захватываем разделяемую блокировку
 	//
-	++_lock->readers;
+	++_lock->shared;
 }
 
 void
 runlock (struct rwlock* _lock)
 {
-	assert (_lock->readers > 0);
+	assert (_lock->shared > 0);
 
 	//
 	// Если это последняя нить, которая освободила разделяемую блокировку,
 	// то уведомляем ожидающие нити о возможности попробовать захватить
 	// блокировку снова
 	//
-	if (--_lock->readers == 0)
-		fiber_signal_broadcast (&_lock->unlocked, (void*)g_rwlock_sgn);
+	if (--_lock->shared == 0)
+		cond_broadcast (&_lock->waiting, (void*)g_rwlock_sgn);
 }
 
 register_source ()

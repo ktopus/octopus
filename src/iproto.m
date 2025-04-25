@@ -290,6 +290,8 @@ iproto_worker (va_list _ap)
 		ev_tstamp start = ev_now ();
 #endif
 
+		struct netmsg_wbuf wbuf;
+		netmsg_wbuf_init (&wbuf);
 		@try
 		{
 			//
@@ -314,21 +316,39 @@ iproto_worker (va_list _ap)
 			//
 			// Запускаем обработку запроса
 			//
-			warg.ih->cb (&warg.io->wbuf, warg.r);
+			warg.ih->cb (&wbuf, warg.r);
+			//
+			// В случае успеха переносим сформированный ответ в выходной
+			// буфер для отправки клиенту
+			//
+			netmsg_wbuf_concat (&warg.io->wbuf, &wbuf);
 		}
 		@catch (Error* e)
 		{
+			char at[256];
+			bzero (at, sizeof (at));
+			if ([e file])
+				snprintf (at, sizeof (at) - 1, " at:%s[%d]", [e file], [e line]);
+
+			say_error ("%s: peer:%s code:0x%"PRIx32" reason:%s%s%s%s", __func__,
+					   net_fd_name (warg.io->fd), exc_rc (e), [e reason], at,
+					   [e backtrace] ? " backtrace:\n" : "",
+					   [e backtrace] ? [e backtrace] : "");
+
 			//
 			// Пишем в выходной буфер сообщение об ошибке для передачи клиенту
 			//
-			// У нас здесь нет возможности откатить изменения, сделанные
-			// обработчиком в warg.io->wbuf, поэтому на обработчики накладывается
-			// ограничение - все исключения при ошибках должны быть выброшены
-			// до того, как обработчик начнёт писать в буфер данные для передачи
-			// клиенту
-			//
 			iproto_error (&warg.io->wbuf, warg.r, exc_rc (e), [e reason]);
 			[e release];
+		}
+		@catch (...)
+		{
+			say_warn ("%s: peer:%s unknown exception", __func__, net_fd_name (warg.io->fd));
+			iproto_error (&warg.io->wbuf, warg.r, ERR_CODE_UNKNOWN_ERROR, "unknown exception");
+		}
+		@finally
+		{
+			netmsg_wbuf_destroy (&wbuf);
 		}
 
 #if CFG_warn_cb_time
@@ -756,8 +776,6 @@ iproto_local (struct iproto_ingress_svc* _io, struct iproto* _msg, struct iproto
 	if (_ih->flags&IPROTO_NONBLOCK)
 	{
 		stat_sum_static (g_statbase, IPROTO_STREAM_OP, 1);
-		struct netmsg_mark header_mark;
-		netmsg_wbuf_getmark (&_io->wbuf, &header_mark);
 
 #if CFG_warn_cb_time
 		//
@@ -771,16 +789,45 @@ iproto_local (struct iproto_ingress_svc* _io, struct iproto* _msg, struct iproto
 		ev_tstamp start = ev_now ();
 #endif
 
+		//
+		// Временный буфер для сборки ответа на запрос
+		//
+		struct netmsg_wbuf wbuf;
+		netmsg_wbuf_init (&wbuf);
 		@try
 		{
-			_ih->cb (&_io->wbuf, _msg);
+			//
+			// Вызываем обработчик
+			//
+			_ih->cb (&wbuf, _msg);
+			//
+			// В случае успеха переносим сформированный ответ в выходной
+			// буфер для отправки клиенту
+			//
+			netmsg_wbuf_concat (&_io->wbuf, &wbuf);
 		}
 		@catch (Error* e)
 		{
-			say_debug ("%s", __func__);
-			netmsg_wbuf_rewind (&_io->wbuf, &header_mark);
+			char at[256];
+			bzero (at, sizeof (at));
+			if ([e file])
+				snprintf (at, sizeof (at) - 1, " at:%s[%d]", [e file], [e line]);
+
+			say_error ("%s: peer:%s code:0x%"PRIx32" reason:%s%s%s%s", __func__,
+					   net_fd_name (_io->fd), exc_rc (e), [e reason], at,
+					   [e backtrace] ? " backtrace:\n" : "",
+					   [e backtrace] ? [e backtrace] : "");
 			iproto_error (&_io->wbuf, _msg, exc_rc (e), [e reason]);
 			[e release];
+		}
+		@catch (...)
+		{
+			say_error ("%s: peer:%s unknown exception", __func__, net_fd_name (_io->fd));
+			iproto_error (&_io->wbuf, _msg, ERR_CODE_UNKNOWN_ERROR, "unknown exception");
+		}
+		@finally
+		{
+			netmsg_wbuf_destroy (&wbuf);
 		}
 
 #if CFG_warn_cb_time
@@ -800,24 +847,24 @@ iproto_local (struct iproto_ingress_svc* _io, struct iproto* _msg, struct iproto
 		stat_aggregate_static (g_statbase, IPROTO_STREAM_OP_TIME, 1000.0*sop_time);
 
 		//
-		// Если время работы обработчика превышает верхний предел, заданный в
-		// конфигурации, то выводим предупреждение в лог
+		// Если время работы превышает верхний предел, заданный в конфигурации,
+		// то выводим предупреждение в лог
 		//
 		if (sop_time > cfg.warn_cb_time)
 			say_warn ("too long IPROTO_STREAM_OP:%i %.3f sec", _msg->msg_code, sop_time);
 #endif
 	}
 	//
-	// Иначе запускаем обработку запроса в отдельной нити
+	// Иначе передаём запрос исполнителю
 	//
 	else
 	{
 		//
-		// Берём первый обработчик
+		// Берём первого исполнителя
 		//
 		struct Fiber* w = SLIST_FIRST (&_io->service->workers);
 		//
-		// Если обработчиков нет, то указываем, что запрос должен быть обработан
+		// Если исполнителей нет, то указываем, что запрос должен быть обработан
 		// позже
 		//
 		if (!w)
@@ -827,7 +874,8 @@ iproto_local (struct iproto_ingress_svc* _io, struct iproto* _msg, struct iproto
 		}
 
 		//
-		// Запускаем запрос на обработку в отдельном обработчике
+		// Передаём запрос исполнителю. Поскольку исполнитель скопирует
+		// переданные параметры себе, то распределяем их на стеке
 		//
 		stat_sum_static (g_statbase, IPROTO_BLOCK_OP, 1);
 		struct worker_arg wargs = {_ih, _msg, _io};

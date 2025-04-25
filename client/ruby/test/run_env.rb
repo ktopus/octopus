@@ -902,7 +902,7 @@ class RunEnv < TinyRakeEmbed
 		#
 		puts 'Errors in octopus.log'
 		puts '====================='
-		puts `grep '[EF]>' octopus.log | grep -v 'Connection refused' | grep -v 'Connection reset by peer' | sed 's/^[^ ]\\+ [^ ]\\+ [0-9]\\+/---/;s/\\([^ ]\\+\\) \\([_.0-9a-zA-Z]\\+\\):[0-9]\\+ /\\1 \\2:--- /'`
+		puts `grep '[EF]>' octopus.log | grep -v 'Connection refused' | grep -v 'Connection reset by peer' | sed 's/^[^ ]\\+ [^ ]\\+ [0-9]\\+/---/;s/\\([^ ]\\+\\) \\([_.0-9a-zA-Z]\\+\\):[0-9]\\+ /\\1 \\2:--- /' | sed 's/peer:[^ ]\\+/peer:---/'`
 		puts
 	end
 

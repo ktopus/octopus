@@ -1,9 +1,9 @@
 /**
  * @brief Реализация буферов ввода/вывода
  *
- * Память для буферов ввода/вывода освобождается автоматически по мере сдвига
- * буферов ввода/вывода и исчезновения ссылок на данные. Поэтому специальных
- * дополнительных мер предпринимать не нужно.
+ * Использованная память для буферов ввода/вывода освобождается автоматически
+ * по мере сдвига буферов ввода/вывода и исчезновения ссылок на данные. Поэтому
+ * специальных дополнительных мер предпринимать не нужно.
  *
  * @author Yuriy Vostrikov
  * @author Sergey N. Yatskevich<syatskevich@mail.ru>
@@ -19,9 +19,10 @@
 #include <octopus.h>
 
 /**
- * @brief Блок векторов данных
+ * @brief Блок векторов данных (iovec)
  *
- * Определяется в net_buf.m.
+ * Определяется в net_buf.m и снаружи доступен только через интерфейсные
+ * функции.
  */
 struct netmsg;
 
@@ -36,7 +37,7 @@ typedef TAILQ_HEAD(netmsg_queue, netmsg) netmsg_queue;
 typedef struct netmsg_wbuf
 {
 	/**
-	 * @brief Очередь блоков данных в буфере
+	 * @brief Очередь блоков в буфере
 	 */
 	struct netmsg_queue q;
 
@@ -54,25 +55,13 @@ typedef struct netmsg_wbuf
 } netmsg_wbuf;
 
 /**
- * @brief Маркер текущей свободной области в буфере
- */
-struct netmsg_mark
-{
-	struct netmsg* m;
-	struct iovec iov;
-	int offset;
-};
-
-/**
  * @brief Получить ссылку на объект в заданной позиции блока векторов
  *        данных
  */
 uintptr_t netmsg_get_ref (struct netmsg* _m, int _i);
 
 /**
- * @brief Инициализация буфера вывода с заданным контекстом памяти
- *
- * Если контекст не задан, то будет использован контекст по умолчанию.
+ * @brief Инициализация буфера вывода
  */
 void netmsg_wbuf_init (struct netmsg_wbuf* _wbuf);
 
@@ -84,7 +73,7 @@ void netmsg_wbuf_reset (struct netmsg_wbuf* _wbuf);
 /**
  * @brief Очистка буфера вывода и освобождение памяти
  */
-void netmsg_wbuf_dealloc (struct netmsg_wbuf* _wbuf);
+void netmsg_wbuf_destroy (struct netmsg_wbuf* _wbuf);
 
 /**
  * @brief Перенести весь контент из @a _src в @a _dst
@@ -92,19 +81,6 @@ void netmsg_wbuf_dealloc (struct netmsg_wbuf* _wbuf);
  * После данной операции @a _src будет полностью очищен.
  */
 struct netmsg_wbuf* netmsg_wbuf_concat (struct netmsg_wbuf* _dst, struct netmsg_wbuf* _src);
-
-/**
- * @brief Запомнить текущую позицию свободной области буфера вывода
- */
-void netmsg_wbuf_getmark (struct netmsg_wbuf* _wbuf, struct netmsg_mark* _mark);
-
-/**
- * @brief Откатить буфер вывода к заданной позиции
- *
- * Откат можно делать только тогда, когда между getmark и rewind не было передачи
- * управления. Иначе буфер может быть уже изменён и позиция недействительна.
- */
-void netmsg_wbuf_rewind (struct netmsg_wbuf* _wbuf, const struct netmsg_mark* _mark);
 
 /**
  * @brief Добавить заданную область памяти для передачи в составе буфера

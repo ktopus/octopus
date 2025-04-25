@@ -6,6 +6,7 @@
  */
 #include <config.h>
 #include <cfg/defs.h>
+#include <cfg/octopus.h>
 
 #include <errno.h>
 
@@ -14,52 +15,9 @@
 #include <say.h>
 #include <net_buf.h>
 
-#if HAVE_VALGRIND_VALGRIND_H && !defined(NVALGRIND)
-# include <valgrind/valgrind.h>
-# include <valgrind/memcheck.h>
-#else
-# define VALGRIND_MAKE_MEM_DEFINED(_qzz_addr, _qzz_len) (void)0
-# define VALGRIND_MAKE_MEM_UNDEFINED(_qzz_addr, _qzz_len) (void)0
-# define VALGRIND_MALLOCLIKE_BLOCK(addr, sizeB, rzB, is_zeroed) (void)0
-# define VALGRIND_FREELIKE_BLOCK(addr, rzB) (void)0
-#endif
-
 #if CFG_lua_path
 #include <src-lua/octopus_lua.h>
 #endif
-
-/**
- * @brief Получить текущий глобальный пул памяти
- *
- * Если размер текущего пула превысил заданную величину, то ссылка на него
- * удаляется и вместо него создаётся новый. Старый пул памяти будет удалён
- * как только на него исчезнет последняя ссылка, то есть будут удалены все
- * данные, которые в нём распределены.
- */
-static struct palloc_pool*
-netmsg_pool_get ()
-{
-	//
-	// Текущий пул памяти, в котором распределяются новые данные для
-	// буферов ввода/вывода
-	//
-	static struct palloc_pool* g_netmsg_pool = NULL;
-
-	//
-	// Пока константу забиваем жёстко. В дальнейшем можно будет вынести её в
-	// конфигурацию
-	//
-	if (!g_netmsg_pool || (palloc_allocated (g_netmsg_pool) > 4*1024*1024))
-	{
-		static struct palloc_config netmsg_cfg = { .name = "netmsg" };
-
-		if (g_netmsg_pool)
-			palloc_pool_ref_release (g_netmsg_pool);
-		g_netmsg_pool = palloc_pool_ref_create (netmsg_cfg);
-	}
-
-	return g_netmsg_pool;
-}
 
 #define NETMSG_IOV_SIZE 64
 
@@ -95,6 +53,39 @@ struct netmsg
 	 */
 	int count;
 };
+
+/**
+ * @brief Получить текущий глобальный пул памяти
+ *
+ * Если размер текущего пула превысил заданную величину, то ссылка на него
+ * удаляется и вместо него создаётся новый. Старый пул памяти будет удалён
+ * как только на него исчезнет последняя ссылка, то есть будут удалены все
+ * данные, которые в нём распределены.
+ */
+static struct palloc_pool*
+netmsg_pool_get ()
+{
+	//
+	// Текущий пул памяти, в котором распределяются новые данные для
+	// буферов ввода/вывода
+	//
+	static struct palloc_pool* g_netmsg_pool = NULL;
+
+	//
+	// Пока константу забиваем жёстко. В дальнейшем можно будет вынести её в
+	// конфигурацию
+	//
+	if (!g_netmsg_pool || (palloc_allocated (g_netmsg_pool) > 16*1024*1024))
+	{
+		static struct palloc_config netmsg_cfg = { .name = "netmsg" };
+
+		if (g_netmsg_pool)
+			palloc_pool_ref_release (g_netmsg_pool);
+		g_netmsg_pool = palloc_pool_ref_create (netmsg_cfg);
+	}
+
+	return g_netmsg_pool;
+}
 
 uintptr_t
 netmsg_get_ref (struct netmsg* _m, int _i)
@@ -236,7 +227,7 @@ netmsg_releasel (struct netmsg* _m, int _count)
  * @brief Добавить новый блок в буфер
  */
 static struct netmsg*
-netmsg_wbuf_malloc (struct netmsg_wbuf* _wbuf)
+netmsg_wbuf_nmalloc (struct netmsg_wbuf* _wbuf)
 {
 	assert (_wbuf);
 
@@ -246,13 +237,12 @@ netmsg_wbuf_malloc (struct netmsg_wbuf* _wbuf)
 	struct palloc_pool* pool = netmsg_pool_get ();
 
 	//
-	// Распределяем новый блок в текущем пуле и захватываем ссылку на него
-	// сохраняя её в самом же блоке. Теперь пул не будет удалён пока не будет
-	// очищен сам блок
+	// Распределяем новый блок в пуле памяти и привязываем его к нему самому.
+	// Теперь пока последняя ссылка на пул памяти не будет удалена блок будет
+	// существовать
 	//
 	struct netmsg* m = p0alloc (pool, sizeof (struct netmsg));
-	m->pool = pool;
-	palloc_pool_ref_retain (m->pool);
+	palloc_pool_ref_retain ((m->pool = pool));
 
 	//
 	// Добавляем новый блок в конец очереди
@@ -260,23 +250,6 @@ netmsg_wbuf_malloc (struct netmsg_wbuf* _wbuf)
 	TAILQ_INSERT_TAIL (&_wbuf->q, m, link);
 	_wbuf->last_used_iov = m->iov;
 
-	VALGRIND_MAKE_MEM_DEFINED (&m->count, sizeof (m->count));
-	VALGRIND_MAKE_MEM_DEFINED (m->iov   , sizeof (m->iov));
-	VALGRIND_MAKE_MEM_DEFINED (m->ref   , sizeof (m->ref));
-	return m;
-}
-
-/**
- * @brief Блок со свободными слотами для записи вектора данных
- */
-static struct netmsg*
-netmsg_wbuf_mget (struct netmsg_wbuf* _wbuf)
-{
-	assert (_wbuf);
-
-	struct netmsg* m = TAILQ_LAST (&_wbuf->q, netmsg_queue);
-	if (!m || (m->count == nelem (m->iov)))
-		m = netmsg_wbuf_malloc (_wbuf);
 	return m;
 }
 
@@ -284,7 +257,7 @@ netmsg_wbuf_mget (struct netmsg_wbuf* _wbuf)
  * @brief Удалить заданный блок из буфера и из памяти
  */
 static void
-netmsg_wbuf_mdealloc (struct netmsg_wbuf* _wbuf, struct netmsg* _m)
+netmsg_wbuf_nmdealloc (struct netmsg_wbuf* _wbuf, struct netmsg* _m)
 {
 	assert (_wbuf);
 	assert (_m);
@@ -295,12 +268,26 @@ netmsg_wbuf_mdealloc (struct netmsg_wbuf* _wbuf, struct netmsg* _m)
 	TAILQ_REMOVE (&_wbuf->q, _m, link);
 
 	//
-	// Удаляем блок из памяти. Поскольку он распределялся в пуле памяти,
-	// то реально память будет освобождена после удаления последней ссылки
-	// на данный пул
+	// Чистим блок и удаляем ссылку на пул памяти. Память под сам блок
+	// будет удалена в составе пула когда исчезнет последняя ссылка на
+	// него
 	//
 	netmsg_releaser (_m, 0);
 	palloc_pool_ref_release (_m->pool);
+}
+
+/**
+ * @brief Блок со свободными слотами для записи вектора данных
+ */
+static struct netmsg*
+netmsg_wbuf_nmget (struct netmsg_wbuf* _wbuf)
+{
+	assert (_wbuf);
+
+	struct netmsg* m = TAILQ_LAST (&_wbuf->q, netmsg_queue);
+	if (!m || (m->count == nelem (m->iov)))
+		m = netmsg_wbuf_nmalloc (_wbuf);
+	return m;
 }
 
 /**
@@ -331,14 +318,14 @@ netmsg_wbuf_reset (struct netmsg_wbuf* _wbuf)
 
 	struct netmsg* m;
 	while ((m = TAILQ_FIRST (&_wbuf->q)))
-		netmsg_wbuf_mdealloc (_wbuf, m);
+		netmsg_wbuf_nmdealloc (_wbuf, m);
 
 	_wbuf->last_used_iov = &dummy;
 	_wbuf->bytes         = 0;
 }
 
 void
-netmsg_wbuf_dealloc (struct netmsg_wbuf* _wbuf)
+netmsg_wbuf_destroy (struct netmsg_wbuf* _wbuf)
 {
 	netmsg_wbuf_reset (_wbuf);
 }
@@ -365,51 +352,6 @@ netmsg_wbuf_concat (struct netmsg_wbuf* _dst, struct netmsg_wbuf* _src)
 	//
 	netmsg_wbuf_reset (_src);
 	return _dst;
-}
-
-void
-netmsg_wbuf_getmark (struct netmsg_wbuf* _wbuf, struct netmsg_mark* _mark)
-{
-	assert (_wbuf);
-	assert (_mark);
-
-	struct netmsg* m = netmsg_wbuf_mget (_wbuf);
-	_mark->m      = m;
-	_mark->offset = m->count;
-	_mark->iov    = m->iov[m->count];
-}
-
-void
-netmsg_wbuf_rewind (struct netmsg_wbuf* _wbuf, const struct netmsg_mark* _mark)
-{
-	assert (_wbuf);
-	assert (_mark);
-
-	//
-	// Удаляем все блоки от конца очереди к началу пока не дойдём до
-	// помеченного
-	//
-	struct netmsg* m;
-	struct netmsg* t;
-	TAILQ_FOREACH_REVERSE_SAFE (m, &_wbuf->q, netmsg_queue, link, t)
-	{
-		if (m == _mark->m)
-			break;
-
-		for (int i = 0; i < m->count; ++i)
-			_wbuf->bytes -= m->iov[i].iov_len;
-
-		netmsg_wbuf_mdealloc (_wbuf, m);
-	}
-
-	//
-	// Очищаем все вектора данных от метки и далее
-	//
-	assert (m == _mark->m);
-	for (int i = _mark->offset; i < _mark->m->count; ++i)
-		_wbuf->bytes -= _mark->m->iov[i].iov_len;
-	netmsg_releaser (_mark->m, _mark->offset);
-	*(m->iov + m->count) = _mark->iov;
 }
 
 const void*
@@ -451,7 +393,7 @@ netmsg_wbuf_add_iov (struct netmsg_wbuf* _wbuf, const void* _buf, size_t _len)
 		//
 		// Блок данных со свободными векторами
 		//
-		struct netmsg* m = netmsg_wbuf_mget (_wbuf);
+		struct netmsg* m = netmsg_wbuf_nmget (_wbuf);
 
 		//
 		// Указатель на первый пустой вектор в блоке сразу помечаем
@@ -480,7 +422,7 @@ netmsg_wbuf_add_iov (struct netmsg_wbuf* _wbuf, const void* _buf, size_t _len)
 void*
 netmsg_wbuf_add_alloc (struct netmsg_wbuf* _wbuf, size_t _len)
 {
-	return (void*)netmsg_wbuf_add_iov (_wbuf, palloc (netmsg_wbuf_mget (_wbuf)->pool, _len), _len);
+	return (void*)netmsg_wbuf_add_iov (_wbuf, palloc (netmsg_wbuf_nmget (_wbuf)->pool, _len), _len);
 }
 
 void*
@@ -502,7 +444,7 @@ netmsg_wbuf_add_iov_ref (struct netmsg_wbuf* _wbuf, uintptr_t _o, const void* _b
 	//
 	// Текущий блок векторов
 	//
-	struct netmsg *m = netmsg_wbuf_mget (_wbuf);
+	struct netmsg *m = netmsg_wbuf_nmget (_wbuf);
 
 	//
 	// Указатель на следующий пустой слот в блоке
@@ -729,7 +671,7 @@ netmsg_wbuf_writev (int _fd, struct netmsg_wbuf* _wbuf)
 				break;
 
 			cnt -= m->count;
-			netmsg_wbuf_mdealloc (_wbuf, m);
+			netmsg_wbuf_nmdealloc (_wbuf, m);
 			m = p;
 		}
 

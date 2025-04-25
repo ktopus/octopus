@@ -8,17 +8,14 @@
  */
 #include <string.h>
 #include <assert.h>
-#include <third_party/libcoro/coro.h>
 
-#import <coro.h>
+#include <third_party/libcoro/coro.h>
+#include <coro.h>
 
 /**
  * @brief Счётчик переключений контекста
  */
-#ifdef THREADS
-__thread
-#endif
-static unsigned g_coro_switch_cnt;
+static unsigned g_coro_switch_cnt = 0;
 
 /**
  * @brief Инициализация контекста
@@ -105,7 +102,8 @@ oc_coro_transfer (coro_context* _from, coro_context* _to)
 	// переключения между нитями там, где этого быть не должно (для примера
 	// смотри index.lua)
 	//
-	++g_coro_switch_cnt;
+	while (!g_coro_switch_cnt)
+		++g_coro_switch_cnt;
 
 	//
 	// Реальное переключение контекста

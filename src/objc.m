@@ -186,6 +186,15 @@ subclassResponsibility:(SEL)cmd
 #endif
 @end
 
+/**
+ * @brief Освобождение ссылки на объект в процессе сборки мусора
+ */
+static void
+unknown_releaser (void* _o)
+{
+	[(id)_o release];
+}
+
 @implementation Unknown
 -(id)
 init
@@ -234,7 +243,7 @@ autorelease
 	assert (((uintptr_t)self&1) == 0);
 	assert (rc > 0);
 
-	fiber_autorelease (self);
+	fiber_autorelease ((void*)self, unknown_releaser);
 	return self;
 }
 @end

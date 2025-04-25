@@ -208,7 +208,7 @@ static int g_nop_hb_workers_count = 0;
 /**
  * @brief Синхронизатор нити генерации NOP сообщений и нитей их записи в журнал
  */
-static fiber_signal g_nop_hb_workers_sync = FIBER_SIGNAL_INITIALIZER (g_nop_hb_workers_sync);
+static cond g_nop_hb_workers_sync = COND_INITIALIZER (g_nop_hb_workers_sync);
 
 /**
  * @name Сервисы для приёма @a iproto запросов
@@ -2226,7 +2226,7 @@ rcvr_nop_hb_worker (va_list _ap _unused_)
 		// есть свободный исполнитель первого ожидающего
 		//
 		fiber_winsert (&g_nop_hb_workers, fiber);
-		fiber_signal_one (&g_nop_hb_workers_sync, fiber);
+		cond_signal (&g_nop_hb_workers_sync, fiber);
 
 		//
 		// Ждём сигнала об истечении времени простоя или задания
@@ -2329,7 +2329,7 @@ rcvr_nop_hb_get_worker ()
 		//
 		else
 		{
-			fiber_signal_wait (&g_nop_hb_workers_sync, 0);
+			cond_wait (&g_nop_hb_workers_sync, 0);
 			if (fiber_is_cancelled (fiber))
 				break;
 		}
@@ -4075,13 +4075,15 @@ rcvr_run_final (va_list _ap)
 	// Последняя нить инициализации запускает рабочие нити для завершения
 	// инициализации и переходу к работе
 	//
-	// Сама нить, которая работает не находится в списке ждущих. Сама
-	// разблокировка на wunlock перемещает все нити из списка waiters
-	// в очередь fiber_wake и соответственно данный список становится
-	// пустым. Поэтому проверку, что данная нить последняя нужно делать
-	// до разблокировки!
+	// Сама нить, которая работает не находится в списке ждущих. Разблокировка
+	// на wunlock перемещает все нити из списка waiting.waiters в очередь
+	// fiber_wake и соответственно данный список становится пустым. Поэтому
+	// проверку, что данная нить последняя нужно делать до разблокировки!
 	//
-	if (TAILQ_EMPTY (&g_run_lock.unlocked.waiters))
+	// FIXME: хорошо бы проверку вынести в отдельную фукцию, чтобы не лезть
+	//        в потроха
+	//
+	if (TAILQ_EMPTY (&g_run_lock.waiting.waiters))
 	{
 		//
 		// Начальная инициализация завершена

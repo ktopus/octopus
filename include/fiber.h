@@ -105,15 +105,46 @@ struct lua_State;
 #define FIBER_FLAGS_UNUSED (5)
 /** @}*/
 
-#define FIBER_AUTORELEASE_CHAIN_CAPA 30
+/**
+ * @brief Тип функции освобождения заданного объекта/ресурса
+ */
+typedef void (*fiber_release_t) (void*);
+
+/**
+ * @brief Запись о регистрации объекта/ресурса для автоматического освобождения
+ *        в процессе сборки мусора
+ */
+struct fiber_autorelease_closure
+{
+	/**
+	 * @brief Фнукция освобождения объекта/ресурса
+	 */
+	fiber_release_t releaser;
+
+	/**
+	 * @brief Указатель на объект/ресурс
+	 */
+	void* o;
+};
+
+/**
+ * @brief Размер блока записей о регистрации освобождения объектов/ресурсов
+ *
+ * Для оптимизации использования памяти записи о регистрации пишутся блоками
+ * одинакового размера и распределяются в отдельном слабе. Это ускоряет работу
+ * и избавляет от фрагментации памяти.
+ */
+#define FIBER_AUTORELEASE_CHAIN_CAPA 32
+
+/**
+ * @brief Блок записей о регистрации освобождения объектов/ресурсов
+ */
 struct fiber_autorelease_chain
 {
 	struct fiber_autorelease_chain* prev;
-	id objs[FIBER_AUTORELEASE_CHAIN_CAPA];
+	struct fiber_autorelease_closure closures[FIBER_AUTORELEASE_CHAIN_CAPA];
 	u32 cnt;
 };
-
-id fiber_autorelease (id _o);
 
 /**
  * @brief Нить (fiber)
@@ -224,7 +255,7 @@ id fiber_autorelease (id _o);
 		 */
 		/** @{*/
 		/**
-		 * @brief Пул для распределения врЕменной памяти
+		 * @brief Пул для распределения памяти под временные данные
 		 *
 		 * Данный пул позволяет распределять память, которая явно никогда не
 		 * удаляется, а удаляется целиком только при вызове fiber_gc. Это позволяет
@@ -417,6 +448,12 @@ struct Fiber* fiber_create (const char *_name, void (*_f)(va_list va), ...);
  * @endcode
  */
 void* fiber_realloc (void* _op, size_t _ns);
+
+/**
+ * @brief Зарегистрировать ссылку на объект/ресурс вместе с функцией освобождения
+ *        для её вызова для него в процессе сборки мусора fiber_gc
+ */
+void* fiber_autorelease (void* _o, fiber_release_t _f);
 
 /**
  * @brief Очистить пул памяти нити
@@ -733,7 +770,7 @@ Fiber* fiber_byid (u32 _fid);
 /**
  * @brief Переменная синхронизации
  */
-typedef struct fiber_signal
+typedef struct cond
 {
 	/**
 	 * @brief Список нитей, ожидающих сигнала
@@ -744,40 +781,40 @@ typedef struct fiber_signal
 	 * работу с сигналом.
 	 */
 	TAILQ_HEAD(, fiber_consumer) waiters;
-} fiber_signal;
+} cond;
 
 /**
  * @brief Инициализация переменной синхронизации при объявлении
  */
-#define FIBER_SIGNAL_INITIALIZER(__s) {TAILQ_HEAD_INITIALIZER((__s).waiters)}
+#define COND_INITIALIZER(__s) {TAILQ_HEAD_INITIALIZER((__s).waiters)}
 
 /**
  * @brief Инициализация ранее объявленной переменной синхронизации
  */
-#define fiber_signal_init(__s)              \
-	do                                      \
-	{                                       \
-		struct fiber_signal* __s_0 = (__s); \
-		TAILQ_INIT (&__s_0->waiters);       \
-	}                                       \
+#define cond_init(__c)                \
+	do                                \
+	{                                 \
+		struct cond* __c_0 = (__c);   \
+		TAILQ_INIT (&__c_0->waiters); \
+	}                                 \
 	while (0)
 
 /**
  * @brief Отправить сигнал первой нити в очереди ожидания
  */
-void fiber_signal_one (struct fiber_signal* _s, void* _v);
+void cond_signal (struct cond* _c, void* _v);
 
 /**
  * @brief Отправить сигнал всем нитям в очереди ожидания
  */
-void fiber_signal_broadcast (struct fiber_signal* _s, void* _v);
+void cond_broadcast (struct cond* _c, void* _v);
 
 /**
  * @brief Дождаться прихода сигнала с заданным таймаутом
  *
  * Если таймаут равен 0, то ожидать прихода сигнала бесконечно.
  */
-void* fiber_signal_wait (struct fiber_signal* _s, double _timeout);
+void* cond_wait (struct cond* _c, double _timeout);
 /** @}*/
 
 /**
@@ -800,42 +837,43 @@ typedef struct rwlock
 	 *
 	 * Данную блокировку может захватить только одна нить.
 	 */
-	Fiber* writer;
+	Fiber* exclusive;
 
 	/**
 	 * @brief Счётчик нитей, захвативших разделяемую блокировку
 	 *
 	 * Данную блокировку может захватить множество нитей.
 	 */
-	int readers;
+	int shared;
 
 	/**
-	 * @brief Сигнал о разблокировке
+	 * @brief Нити, ожидающие сигнала о разблокировке
 	 *
 	 * Для некоторых задач (например сохранения записей на диске) нам требуется,
 	 * чтобы разблокировка нитей шла в строго определённом порядке. Это нам
-	 * гарантирует реализации fiber_signal и fiber_wake/wakeup.
+	 * гарантирует реализации cond и fiber_wake/wakeup.
 	 */
-	fiber_signal unlocked;
+	cond waiting;
 } rwlock;
 
 /**
  * @brief Инициализация блокировки при объявлении
  */
-#define RWLOCK_INITIALIZER(__rw_lock) {nil, 0, FIBER_SIGNAL_INITIALIZER((__rw_lock).unlocked)}
+#define RWLOCK_INITIALIZER(__lock) {nil, 0, COND_INITIALIZER((__lock).waiting)}
 
 /**
  * @brief Инициализация ранее объявленной блокировки
  */
-#define rwlock_init(__rw_lock)                      \
-	do                                              \
-	{                                               \
-		struct rwlock* __rw_lock_0 = (__rw_lock);   \
-		__rw_lock_0->writer = nil;                  \
-		__rw_lock_0->readers = 0;                   \
-		fiber_signal_init (&__rw_lock_0->unlocked); \
-	}                                               \
+#define rwlock_init(__lock)                 \
+	do                                      \
+	{                                       \
+		struct rwlock* __lock_0 = (__lock); \
+		__lock_0->exclusive = nil;          \
+		__lock_0->shared = 0;               \
+		cond_init (&__lock_0->waiting);     \
+	}                                       \
 	while (0)
+
 
 /**
  * @brief Захватить исключительную блокировку

@@ -61,7 +61,7 @@
 - (void)tac_event:(int)fd; /* called on tcp_async_connect() result */
 @end
 
-	void netmsg_io_init (struct netmsg_io* _io, int _fd);
+void netmsg_io_init (struct netmsg_io* _io, int _fd);
 
 ssize_t netmsg_io_write_for_cb (ev_io* _ev, int _events);
 ssize_t netmsg_io_read_for_cb (ev_io* _ev, int _events);

@@ -38,7 +38,7 @@ static WorkerList g_slocker_workers = SLIST_HEAD_INITIALIZER (g_slocker_workers)
 /**
  * @brief Синхронизатор исполнителей и нитей загрузки записей
  */
-static fiber_signal g_slocker_sync = FIBER_SIGNAL_INITIALIZER (g_slocker_sync);
+static cond g_slocker_sync = COND_INITIALIZER (g_slocker_sync);
 
 /**
  * @brief Параметры вызова обработчика
@@ -149,7 +149,7 @@ slocker_worker (va_list _ap _unused_)
 		//
 		// Сообщаем первому ожидающему, что есть свободный исполнитель
 		//
-		fiber_signal_one (&g_slocker_sync, fiber);
+		cond_signal (&g_slocker_sync, fiber);
 
 		//
 		// Ждём сигнала об истечении времени простоя или задания
@@ -257,7 +257,7 @@ slocker_get_worker (id<WLogReaderState> _source)
 		//
 		else
 		{
-			fiber_signal_wait (&g_slocker_sync, 0);
+			cond_wait (&g_slocker_sync, 0);
 		}
 	}
 
