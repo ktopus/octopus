@@ -5612,7 +5612,7 @@ memcached_config_reload (struct octopus_cfg* _old _unused_, struct octopus_cfg* 
 /**
  * @brief Для сокращения длинных строк
  */
-#define MC_COMMON_FLAGS (IPROTO_LOCAL|IPROTO_NO_SHARDS_TRANSLATE)
+#define MC_COMMON_FLAGS (IPROTO_LOCAL|IPROTO_NO_SHARD_TRANSLATE)
 
 /**
  * @brief Завершение инициализации после загрузки локальных данных
