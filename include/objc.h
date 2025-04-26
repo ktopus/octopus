@@ -39,6 +39,7 @@ const char* sel_getName(SEL);
 	 * @brief Смещение поля класса с заданным именем
 	 */
 	+(size_t)offsetOf:(const char*)_ivar;
+
 #if !HAVE_OBJC_OBJC_API_H
 	/**
 	 * @brief Дескриптор класса
@@ -56,12 +57,12 @@ const char* sel_getName(SEL);
 	+(id)alloc;
 
 	/**
-	 * @brief Инициализация объекта класса
+	 * @brief Конструктор объекта
 	 */
 	-(id)init;
 
 	/**
-	 * @brief Удалить объект класса
+	 * @brief Деструктор объекта
 	 */
 	-(id)free;
 
@@ -140,11 +141,11 @@ const char* sel_getName(SEL);
 		/**
 		 * @brief Счётчик ссылок на объект
 		 */
-		int rc;
+		int m_rc;
 	}
 
 	/**
-	 * @brief Начальная инициализация счётчика ссылок
+	 * @brief Конструктор объекта
 	 */
 	-(id) init;
 

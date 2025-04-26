@@ -585,8 +585,8 @@ iproto_service (struct iproto_service* _service, const char* _addr)
 	// Инициализация обработчиков запросов по умолчанию
 	//
 	service_alloc_handlers  (_service, SERVICE_DEFAULT_CAPA);
-	service_register_iproto (_service, -1, err, IPROTO_NONBLOCK|IPROTO_LOCAL|IPROTO_NO_SHARDS_TRANSLATE);
-	service_register_iproto (_service, MSG_PING, iproto_ping, IPROTO_NONBLOCK|IPROTO_LOCAL|IPROTO_NO_SHARDS_TRANSLATE);
+	service_register_iproto (_service, -1, err, IPROTO_NONBLOCK|IPROTO_LOCAL|IPROTO_NO_SHARD_TRANSLATE);
+	service_register_iproto (_service, MSG_PING, iproto_ping, IPROTO_NONBLOCK|IPROTO_LOCAL|IPROTO_NO_SHARD_TRANSLATE);
 
 	//
 	// Запускаем приём входящих соединений
@@ -644,9 +644,9 @@ void
 service_register_iproto_full (struct iproto_service* _s, u32 _cmd, const char* _name, iproto_cb _cb, int _flags)
 {
 	//
-	// IPROTO_NO_SHARDS_TRANSLATE может быть установлен только вместе с IPROTO_LOCAL
+	// IPROTO_NO_SHARD_TRANSLATE может быть установлен только вместе с IPROTO_LOCAL
 	//
-	assert (((_flags&IPROTO_NO_SHARDS_TRANSLATE) && (_flags&IPROTO_LOCAL)) || !(_flags&IPROTO_NO_SHARDS_TRANSLATE));
+	assert (((_flags&IPROTO_NO_SHARD_TRANSLATE) && (_flags&IPROTO_LOCAL)) || !(_flags&IPROTO_NO_SHARD_TRANSLATE));
 	//
 	// Если обработчик локальный, то ему имя не задаётся, а если нелокальный, то
 	// задаётся обязательно
@@ -1178,7 +1178,7 @@ iproto_classify (struct iproto_ingress_svc* _io, struct iproto* _msg)
 			// в запросе. Это автоматически приведёт к обратной трансляции
 			// идентификатора шарда в ответе
 			//
-			if (((ih->flags&IPROTO_NO_SHARDS_TRANSLATE) == 0) &&
+			if (((ih->flags&IPROTO_NO_SHARD_TRANSLATE) == 0) &&
 				(msg->shard_id != rcvr_shard_to (msg->shard_id)))
 			{
 				msg->shard_id_translated = 1;

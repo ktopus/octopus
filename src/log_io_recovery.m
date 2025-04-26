@@ -3433,7 +3433,7 @@ rcvr_services (struct iproto_service* _s)
 	// на данном инстансе
 	//
 	service_register_iproto (_s, MSG_SHARD_RT, rcvr_route_cb,
-							 IPROTO_LOCAL|IPROTO_NO_SHARDS_TRANSLATE|IPROTO_NONBLOCK);
+							 IPROTO_LOCAL|IPROTO_NO_SHARD_TRANSLATE|IPROTO_NONBLOCK);
 
 	//
 	// Регистрируем дополнительные обработчики для работы RAFT-шардов

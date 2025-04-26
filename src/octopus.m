@@ -342,8 +342,8 @@ module_init (struct tnt_module* _mod)
 	// находится в процессе инициализации
 	//
 	if (_mod->_state == TNT_MODULE_INPROGRESS)
-		say_error ("%s: circular module dependency detected on module %s",
-				   __func__, _mod->name);
+		panic ("%s: circular module dependency detected on module %s",
+				__func__, _mod->name);
 
 	//
 	// Начата инициализация модуля

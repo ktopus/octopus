@@ -71,7 +71,7 @@ ivar_getOffset(Ivar_t ivar)
 +(size_t)
 offsetOf: (const char*)ivar
 {
-	return ivar_getOffset(class_getInstanceVariable(self, ivar));
+	return ivar_getOffset (class_getInstanceVariable (self, ivar));
 }
 
 +(Class)
@@ -83,7 +83,7 @@ class
 +(const char *)
 name
 {
-	return class_getName(self);
+	return class_getName (self);
 }
 
 #if !HAVE_OBJC_OBJC_API_H
@@ -91,8 +91,8 @@ name
 alloc
 {
 	Class class = (Class)self;
-	id obj = calloc(1, class_getInstanceSize(class));
-	object_setClass(obj, class);
+	id obj = calloc (1, class_getInstanceSize (class));
+	object_setClass (obj, class);
 	return obj;
 }
 
@@ -199,36 +199,36 @@ unknown_releaser (void* _o)
 -(id)
 init
 {
-	assert (rc == 0);
+	assert (m_rc == 0);
 
 	[super init];
-	rc = 1;
+	m_rc = 1;
 	return self;
 }
 
 -(int)
 refs
 {
-	assert (rc > 0);
+	assert (m_rc > 0);
 
-	return rc;
+	return m_rc;
 }
 
 -(id)
 retain
 {
-	assert (rc > 0);
+	assert (m_rc > 0);
 
-	++rc;
+	++m_rc;
 	return self;
 }
 
 -(id)
 release
 {
-	assert (rc > 0);
+	assert (m_rc > 0);
 
-	if (--rc == 0)
+	if (--m_rc == 0)
 		return [self free];
 	return self;
 }
@@ -237,11 +237,7 @@ release
 autorelease
 {
 	//
-	// Гарантируем, что объект размещён по адресу, выровненному по двум
-	// байтам
-	//
-	assert (((uintptr_t)self&1) == 0);
-	assert (rc > 0);
+	assert (m_rc > 0);
 
 	fiber_autorelease ((void*)self, unknown_releaser);
 	return self;

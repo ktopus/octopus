@@ -7475,8 +7475,8 @@ raft_services (struct iproto_service* _s)
 	//
 	// Внутренние запросы RAFT
 	//
-	service_register_iproto (_s, RAFT_REQ_VOTE  , raft_vote_cb  , IPROTO_LOCAL|IPROTO_NO_SHARDS_TRANSLATE|IPROTO_WLOCK);
-	service_register_iproto (_s, RAFT_REQ_APPEND, raft_append_cb, IPROTO_LOCAL|IPROTO_NO_SHARDS_TRANSLATE);
+	service_register_iproto (_s, RAFT_REQ_VOTE  , raft_vote_cb  , IPROTO_LOCAL|IPROTO_NO_SHARD_TRANSLATE|IPROTO_WLOCK);
+	service_register_iproto (_s, RAFT_REQ_APPEND, raft_append_cb, IPROTO_LOCAL|IPROTO_NO_SHARD_TRANSLATE);
 }
 
 register_source ()
