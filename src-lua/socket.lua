@@ -83,8 +83,8 @@ ffi.cdef [[
 --
 -- Определяем типы буфера для проверки на assert и преобразований типов
 --
-local netmsg_t     = ffi.typeof ("struct netmsg_wbuf")
-local netmsg_ptr_t = ffi.typeof ("struct netmsg_wbuf*")
+local netmsg_t     = ffi.typeof ("struct net_wbuf")
+local netmsg_ptr_t = ffi.typeof ("struct net_wbuf*")
 
 --
 -- Методы управления сокетом

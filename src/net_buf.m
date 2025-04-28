@@ -227,7 +227,7 @@ netmsg_releasel (struct netmsg* _m, int _count)
  * @brief Добавить новый блок в буфер
  */
 static struct netmsg*
-netmsg_wbuf_nmalloc (struct netmsg_wbuf* _wbuf)
+net_wbuf_nmalloc (struct net_wbuf* _wbuf)
 {
 	assert (_wbuf);
 
@@ -257,7 +257,7 @@ netmsg_wbuf_nmalloc (struct netmsg_wbuf* _wbuf)
  * @brief Удалить заданный блок из буфера и из памяти
  */
 static void
-netmsg_wbuf_nmdealloc (struct netmsg_wbuf* _wbuf, struct netmsg* _m)
+net_wbuf_nmdealloc (struct net_wbuf* _wbuf, struct netmsg* _m)
 {
 	assert (_wbuf);
 	assert (_m);
@@ -280,13 +280,13 @@ netmsg_wbuf_nmdealloc (struct netmsg_wbuf* _wbuf, struct netmsg* _m)
  * @brief Блок со свободными слотами для записи вектора данных
  */
 static struct netmsg*
-netmsg_wbuf_nmget (struct netmsg_wbuf* _wbuf)
+net_wbuf_nmget (struct net_wbuf* _wbuf)
 {
 	assert (_wbuf);
 
 	struct netmsg* m = TAILQ_LAST (&_wbuf->q, netmsg_queue);
 	if (!m || (m->count == nelem (m->iov)))
-		m = netmsg_wbuf_nmalloc (_wbuf);
+		m = net_wbuf_nmalloc (_wbuf);
 	return m;
 }
 
@@ -302,7 +302,7 @@ netmsg_wbuf_nmget (struct netmsg_wbuf* _wbuf)
 static struct iovec dummy;
 
 void
-netmsg_wbuf_init (struct netmsg_wbuf* _wbuf)
+net_wbuf_init (struct net_wbuf* _wbuf)
 {
 	assert (_wbuf);
 
@@ -312,26 +312,26 @@ netmsg_wbuf_init (struct netmsg_wbuf* _wbuf)
 }
 
 void
-netmsg_wbuf_reset (struct netmsg_wbuf* _wbuf)
+net_wbuf_reset (struct net_wbuf* _wbuf)
 {
 	assert (_wbuf);
 
 	struct netmsg* m;
 	while ((m = TAILQ_FIRST (&_wbuf->q)))
-		netmsg_wbuf_nmdealloc (_wbuf, m);
+		net_wbuf_nmdealloc (_wbuf, m);
 
 	_wbuf->last_used_iov = &dummy;
 	_wbuf->bytes         = 0;
 }
 
 void
-netmsg_wbuf_destroy (struct netmsg_wbuf* _wbuf)
+net_wbuf_destroy (struct net_wbuf* _wbuf)
 {
-	netmsg_wbuf_reset (_wbuf);
+	net_wbuf_reset (_wbuf);
 }
 
-struct netmsg_wbuf*
-netmsg_wbuf_concat (struct netmsg_wbuf* _dst, struct netmsg_wbuf* _src)
+struct net_wbuf*
+net_wbuf_concat (struct net_wbuf* _dst, struct net_wbuf* _src)
 {
 	assert (_dst);
 	assert (_src);
@@ -350,12 +350,12 @@ netmsg_wbuf_concat (struct netmsg_wbuf* _dst, struct netmsg_wbuf* _src)
 	// Полностью чистим исходный буфер. Данные при этом удалены не будут,
 	// так как TAILQ_CONCAT заново инициализировал _src->q
 	//
-	netmsg_wbuf_reset (_src);
+	net_wbuf_reset (_src);
 	return _dst;
 }
 
 const void*
-netmsg_wbuf_add_iov (struct netmsg_wbuf* _wbuf, const void* _buf, size_t _len)
+net_wbuf_add_iov (struct net_wbuf* _wbuf, const void* _buf, size_t _len)
 {
 	assert (_wbuf);
 
@@ -393,7 +393,7 @@ netmsg_wbuf_add_iov (struct netmsg_wbuf* _wbuf, const void* _buf, size_t _len)
 		//
 		// Блок данных со свободными векторами
 		//
-		struct netmsg* m = netmsg_wbuf_nmget (_wbuf);
+		struct netmsg* m = net_wbuf_nmget (_wbuf);
 
 		//
 		// Указатель на первый пустой вектор в блоке сразу помечаем
@@ -420,19 +420,19 @@ netmsg_wbuf_add_iov (struct netmsg_wbuf* _wbuf, const void* _buf, size_t _len)
 }
 
 void*
-netmsg_wbuf_add_alloc (struct netmsg_wbuf* _wbuf, size_t _len)
+net_wbuf_add_alloc (struct net_wbuf* _wbuf, size_t _len)
 {
-	return (void*)netmsg_wbuf_add_iov (_wbuf, palloc (netmsg_wbuf_nmget (_wbuf)->pool, _len), _len);
+	return (void*)net_wbuf_add_iov (_wbuf, palloc (net_wbuf_nmget (_wbuf)->pool, _len), _len);
 }
 
 void*
-netmsg_wbuf_add_iov_dup (struct netmsg_wbuf* _wbuf, const void* _buf, size_t _len)
+net_wbuf_add_iov_dup (struct net_wbuf* _wbuf, const void* _buf, size_t _len)
 {
-	return memcpy (netmsg_wbuf_add_alloc (_wbuf, _len), _buf, _len);
+	return memcpy (net_wbuf_add_alloc (_wbuf, _len), _buf, _len);
 }
 
 const void*
-netmsg_wbuf_add_iov_ref (struct netmsg_wbuf* _wbuf, uintptr_t _o, const void* _buf, size_t _len)
+net_wbuf_add_iov_ref (struct net_wbuf* _wbuf, uintptr_t _o, const void* _buf, size_t _len)
 {
 	assert (_wbuf);
 
@@ -444,7 +444,7 @@ netmsg_wbuf_add_iov_ref (struct netmsg_wbuf* _wbuf, uintptr_t _o, const void* _b
 	//
 	// Текущий блок векторов
 	//
-	struct netmsg *m = netmsg_wbuf_nmget (_wbuf);
+	struct netmsg *m = net_wbuf_nmget (_wbuf);
 
 	//
 	// Указатель на следующий пустой слот в блоке
@@ -480,7 +480,7 @@ netmsg_wbuf_add_iov_ref (struct netmsg_wbuf* _wbuf, uintptr_t _o, const void* _b
 
 #ifdef OCT_OBJECT
 const void*
-netmsg_wbuf_add_iov_obj (struct netmsg_wbuf* _wbuf, struct tnt_object* _o, const void* _buf, size_t _len)
+net_wbuf_add_iov_obj (struct net_wbuf* _wbuf, struct tnt_object* _o, const void* _buf, size_t _len)
 {
 	assert (_wbuf);
 
@@ -497,7 +497,7 @@ netmsg_wbuf_add_iov_obj (struct netmsg_wbuf* _wbuf, struct tnt_object* _o, const
 	assert (_o && (((uintptr_t)_o&1) == 0));
 
 	object_incr_ref (_o);
-	return netmsg_wbuf_add_iov_ref (_wbuf, (uintptr_t)_o, _buf, _len);
+	return net_wbuf_add_iov_ref (_wbuf, (uintptr_t)_o, _buf, _len);
 }
 #endif
 
@@ -531,7 +531,7 @@ netmsg2iovec (struct iovec* _iovb, size_t _cnt, struct netmsg* _m)
 #endif
 
 ssize_t
-netmsg_wbuf_writev (int _fd, struct netmsg_wbuf* _wbuf)
+net_wbuf_writev (int _fd, struct net_wbuf* _wbuf)
 {
 	assert (_fd >= 0);
 	assert (_wbuf);
@@ -617,7 +617,7 @@ netmsg_wbuf_writev (int _fd, struct netmsg_wbuf* _wbuf)
 			//
 			if (_wbuf->bytes == 0)
 			{
-				netmsg_wbuf_reset (_wbuf);
+				net_wbuf_reset (_wbuf);
 				return done;
 			}
 
@@ -671,7 +671,7 @@ netmsg_wbuf_writev (int _fd, struct netmsg_wbuf* _wbuf)
 				break;
 
 			cnt -= m->count;
-			netmsg_wbuf_nmdealloc (_wbuf, m);
+			net_wbuf_nmdealloc (_wbuf, m);
 			m = p;
 		}
 
@@ -696,7 +696,7 @@ netmsg_wbuf_writev (int _fd, struct netmsg_wbuf* _wbuf)
 }
 
 void*
-netmsg_wbuf2buf (struct netmsg_wbuf* _wbuf, struct tbuf* _buf)
+net_wbuf2buf (struct net_wbuf* _wbuf, struct tbuf* _buf)
 {
 	assert (_wbuf);
 	assert (_buf);
@@ -759,13 +759,13 @@ netmsg_wbuf2buf (struct netmsg_wbuf* _wbuf, struct tbuf* _buf)
 	// Чистим исходные данные, так как это перенос, а не копирование
 	//
 	_wbuf->bytes = 0;
-	netmsg_wbuf_reset (_wbuf);
+	net_wbuf_reset (_wbuf);
 
 	return p;
 }
 
 void
-netmsg_rbuf_init (struct tbuf* _rbuf)
+net_rbuf_init (struct tbuf* _rbuf)
 {
 	assert (_rbuf);
 
@@ -773,7 +773,7 @@ netmsg_rbuf_init (struct tbuf* _rbuf)
 }
 
 void
-netmsg_rbuf_reset (struct tbuf* _rbuf)
+net_rbuf_reset (struct tbuf* _rbuf)
 {
 	assert (_rbuf);
 
@@ -785,18 +785,18 @@ netmsg_rbuf_reset (struct tbuf* _rbuf)
 }
 
 void
-netmsg_rbuf_ltrim (struct tbuf* _rbuf, int _size)
+net_rbuf_ltrim (struct tbuf* _rbuf, int _size)
 {
 	tbuf_ltrim (_rbuf, _size);
 	if (tbuf_len (_rbuf) == 0)
-		netmsg_rbuf_reset (_rbuf);
+		net_rbuf_reset (_rbuf);
 }
 
 /**
  * @brief Инициализировать буфер блоком памяти заданного размера
  */
 static void
-netmsg_rbuf_alloc (struct tbuf* _rbuf, int _size)
+net_rbuf_alloc (struct tbuf* _rbuf, int _size)
 {
 	assert (_rbuf);
 	assert (_size > 0);
@@ -812,7 +812,7 @@ netmsg_rbuf_alloc (struct tbuf* _rbuf, int _size)
 }
 
 void
-netmsg_rbuf_ensure (struct tbuf* _rbuf, int _size)
+net_rbuf_ensure (struct tbuf* _rbuf, int _size)
 {
 	assert (_rbuf);
 	assert (_size > 0);
@@ -823,7 +823,7 @@ netmsg_rbuf_ensure (struct tbuf* _rbuf, int _size)
 	//
 	if (!_rbuf->pool)
 	{
-		netmsg_rbuf_alloc (_rbuf, 2*_size);
+		net_rbuf_alloc (_rbuf, 2*_size);
 	}
 	//
 	// Если памяти в буфере не хватает
@@ -853,7 +853,7 @@ netmsg_rbuf_ensure (struct tbuf* _rbuf, int _size)
 			// Распределяем новый буфер в пуле памяти и копируем туда
 			// актуальные данные
 			//
-			netmsg_rbuf_alloc (_rbuf, _size + len);
+			net_rbuf_alloc (_rbuf, _size + len);
 			tbuf_append (_rbuf, ptr, len);
 
 			//
@@ -866,12 +866,12 @@ netmsg_rbuf_ensure (struct tbuf* _rbuf, int _size)
 }
 
 ssize_t
-netmsg_rbuf_recv (int _fd, struct tbuf* _rbuf, int _size)
+net_rbuf_recv (int _fd, struct tbuf* _rbuf, int _size)
 {
 	assert (_fd >= 0);
 	assert (_rbuf);
 	assert (_size > 0);
 
-	netmsg_rbuf_ensure (_rbuf, _size);
+	net_rbuf_ensure (_rbuf, _size);
 	return tbuf_recv (_rbuf, _fd);
 }

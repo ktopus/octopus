@@ -290,8 +290,8 @@ iproto_worker (va_list _ap)
 		ev_tstamp start = ev_now ();
 #endif
 
-		struct netmsg_wbuf wbuf;
-		netmsg_wbuf_init (&wbuf);
+		struct net_wbuf wbuf;
+		net_wbuf_init (&wbuf);
 		@try
 		{
 			//
@@ -321,7 +321,7 @@ iproto_worker (va_list _ap)
 			// В случае успеха переносим сформированный ответ в выходной
 			// буфер для отправки клиенту
 			//
-			netmsg_wbuf_concat (&warg.io->wbuf, &wbuf);
+			net_wbuf_concat (&warg.io->wbuf, &wbuf);
 		}
 		@catch (Error* e)
 		{
@@ -348,7 +348,7 @@ iproto_worker (va_list _ap)
 		}
 		@finally
 		{
-			netmsg_wbuf_destroy (&wbuf);
+			net_wbuf_destroy (&wbuf);
 		}
 
 #if CFG_warn_cb_time
@@ -396,15 +396,15 @@ iproto_worker (va_list _ap)
 }
 
 static void
-err (struct netmsg_wbuf* _wbuf __attribute__((unused)), struct iproto* _r)
+err (struct net_wbuf* _wbuf __attribute__((unused)), struct iproto* _r)
 {
 	iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "unknown iproto command 0x%x", _r->msg_code);
 }
 
 static void
-iproto_ping (struct netmsg_wbuf* _wbuf, struct iproto* _r)
+iproto_ping (struct net_wbuf* _wbuf, struct iproto* _r)
 {
-	netmsg_wbuf_add_iov_dup (_wbuf, _r, sizeof (*_r));
+	net_wbuf_add_iov_dup (_wbuf, _r, sizeof (*_r));
 }
 
 @implementation iproto_ingress
@@ -429,7 +429,7 @@ data_ready
 	while ((msg = iproto_rbuf_req(self)))
 	{
 		[self packet_ready:msg];
-		netmsg_rbuf_ltrim (&self->rbuf, sizeof(*msg) + msg->data_len);
+		net_rbuf_ltrim (&self->rbuf, sizeof(*msg) + msg->data_len);
 	}
 }
 
@@ -792,8 +792,8 @@ iproto_local (struct iproto_ingress_svc* _io, struct iproto* _msg, struct iproto
 		//
 		// Временный буфер для сборки ответа на запрос
 		//
-		struct netmsg_wbuf wbuf;
-		netmsg_wbuf_init (&wbuf);
+		struct net_wbuf wbuf;
+		net_wbuf_init (&wbuf);
 		@try
 		{
 			//
@@ -804,7 +804,7 @@ iproto_local (struct iproto_ingress_svc* _io, struct iproto* _msg, struct iproto
 			// В случае успеха переносим сформированный ответ в выходной
 			// буфер для отправки клиенту
 			//
-			netmsg_wbuf_concat (&_io->wbuf, &wbuf);
+			net_wbuf_concat (&_io->wbuf, &wbuf);
 		}
 		@catch (Error* e)
 		{
@@ -827,7 +827,7 @@ iproto_local (struct iproto_ingress_svc* _io, struct iproto* _msg, struct iproto
 		}
 		@finally
 		{
-			netmsg_wbuf_destroy (&wbuf);
+			net_wbuf_destroy (&wbuf);
 		}
 
 #if CFG_warn_cb_time
@@ -1295,7 +1295,7 @@ client_processrq (struct iproto_service* _service, struct iproto_ingress_svc* _i
 		//
 		// Выбрасываем запрос из буфера ввода
 		//
-		netmsg_rbuf_ltrim (&_io->rbuf, sizeof (*msg) + msg->data_len);
+		net_rbuf_ltrim (&_io->rbuf, sizeof (*msg) + msg->data_len);
 		--batch;
 	}
 
@@ -1400,9 +1400,9 @@ iproto_reply_shard_translate (struct iproto_retcode* _reply)
 }
 
 struct iproto_retcode*
-iproto_reply (struct netmsg_wbuf* _wbuf, const struct iproto* _req, u32 _rcode)
+iproto_reply (struct net_wbuf* _wbuf, const struct iproto* _req, u32 _rcode)
 {
-	struct iproto_retcode* reply = netmsg_wbuf_add_alloc (_wbuf, sizeof (*reply));
+	struct iproto_retcode* reply = net_wbuf_add_alloc (_wbuf, sizeof (*reply));
 	reply->msg_code      = _req->msg_code;
 	reply->shard_id_full = _req->shard_id_full;
 	reply->data_len      = _wbuf->bytes;
@@ -1413,9 +1413,9 @@ iproto_reply (struct netmsg_wbuf* _wbuf, const struct iproto* _req, u32 _rcode)
 }
 
 struct iproto_retcode*
-iproto_reply_small (struct netmsg_wbuf* _wbuf, const struct iproto* _req, u32 _rcode)
+iproto_reply_small (struct net_wbuf* _wbuf, const struct iproto* _req, u32 _rcode)
 {
-	struct iproto_retcode* reply = netmsg_wbuf_add_alloc (_wbuf, sizeof (*reply));
+	struct iproto_retcode* reply = net_wbuf_add_alloc (_wbuf, sizeof (*reply));
 	reply->msg_code      = _req->msg_code;
 	reply->shard_id_full = _req->shard_id_full;
 	reply->data_len      = sizeof (_rcode);
@@ -1427,7 +1427,7 @@ iproto_reply_small (struct netmsg_wbuf* _wbuf, const struct iproto* _req, u32 _r
 }
 
 void
-iproto_reply_fixup (struct netmsg_wbuf* _wbuf, struct iproto_retcode* _reply)
+iproto_reply_fixup (struct net_wbuf* _wbuf, struct iproto_retcode* _reply)
 {
 	iproto_reply_shard_translate (_reply);
 
@@ -1435,17 +1435,17 @@ iproto_reply_fixup (struct netmsg_wbuf* _wbuf, struct iproto_retcode* _reply)
 }
 
 struct iproto_retcode*
-iproto_error (struct netmsg_wbuf* _wbuf, const struct iproto* _req, u32 _rcode, const char* _msg)
+iproto_error (struct net_wbuf* _wbuf, const struct iproto* _req, u32 _rcode, const char* _msg)
 {
 	struct iproto_retcode* reply = iproto_reply (_wbuf, _req, _rcode);
 	if (_msg && (strlen (_msg) > 0))
-		netmsg_wbuf_add_iov_dup (_wbuf, _msg, strlen (_msg));
+		net_wbuf_add_iov_dup (_wbuf, _msg, strlen (_msg));
 	iproto_reply_fixup (_wbuf, reply);
 	return reply;
 }
 
 struct iproto_retcode*
-iproto_error_fmt (struct netmsg_wbuf* _wbuf, const struct iproto* _req, u32 _rcode, const char* _fmt, ...)
+iproto_error_fmt (struct net_wbuf* _wbuf, const struct iproto* _req, u32 _rcode, const char* _fmt, ...)
 {
 	static char msg[512];
 

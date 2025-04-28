@@ -486,7 +486,7 @@ u32 fiber_flags_add (struct Fiber* _f, u32 _flags);
 /**
  * @brief Сбросить заданный набор флагов
  */
-u32 fiber_flags_remove (struct Fiber* _f, u32 _flags);
+u32 fiber_flags_del (struct Fiber* _f, u32 _flags);
 
 #ifdef FIBER_EV_DEBUG
 void fiber_ev_cb (const char* _p, struct Fiber* _to, void* _arg);

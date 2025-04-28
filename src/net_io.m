@@ -79,7 +79,7 @@ netmsg_io_write_for_cb (ev_io* _ev, int _events _unused_)
 {
 	struct netmsg_io* io = container_of (_ev, struct netmsg_io, out);
 
-	ssize_t r = netmsg_wbuf_writev (_ev->fd, &io->wbuf);
+	ssize_t r = net_wbuf_writev (_ev->fd, &io->wbuf);
 	if ((r < 0) && (errno != EINTR) && (errno != EAGAIN) && (errno != EWOULDBLOCK))
 	{
 		say_syswarn ("%s: write to %i[%s] failed", __func__, _ev->fd, net_fd_name (_ev->fd));
@@ -115,7 +115,7 @@ netmsg_io_read_for_cb (ev_io* _ev, int _events _unused_)
 	// Гарантируем наличие свободного места в буфере для приёма данных и
 	// загружаем данные
 	//
-	ssize_t r = netmsg_rbuf_recv (io->fd, &io->rbuf, 16*1024);
+	ssize_t r = net_rbuf_recv (io->fd, &io->rbuf, 16*1024);
 
 	//
 	// Данные приняты
@@ -150,8 +150,8 @@ netmsg_io_init (struct netmsg_io* _io, int _fd)
 {
 	_io->rc = 1;
 
-	netmsg_rbuf_init (&_io->rbuf);
-	netmsg_wbuf_init (&_io->wbuf);
+	net_rbuf_init (&_io->rbuf);
+	net_wbuf_init (&_io->wbuf);
 
 	ev_init (&_io->in , netmsg_io_read_cb );
 	ev_init (&_io->out, netmsg_io_write_cb);
@@ -194,8 +194,8 @@ free
 	if (fd != -1)
 		[self close];
 
-	netmsg_rbuf_reset (&rbuf);
-	netmsg_wbuf_reset (&wbuf);
+	net_rbuf_reset (&rbuf);
+	net_wbuf_reset (&wbuf);
 
 	[super free];
 }

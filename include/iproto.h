@@ -99,11 +99,11 @@ iproto_retcode (const struct tbuf* _t)
 }
 
 struct netmsg_head;
-struct iproto_retcode* iproto_reply (netmsg_wbuf* _h, const struct iproto* _req, u32 _rcode);
-struct iproto_retcode* iproto_reply_small (netmsg_wbuf* _h, const struct iproto* _req, u32 _rcode);
-void iproto_reply_fixup (netmsg_wbuf* _h, struct iproto_retcode* _reply);
-struct iproto_retcode* iproto_error (netmsg_wbuf* _h, const struct iproto* _req, u32 _rcode, const char* _msg);
-struct iproto_retcode* iproto_error_fmt (netmsg_wbuf* _h, const struct iproto* _req, u32 _rcode, const char* _fmt, ...);
+struct iproto_retcode* iproto_reply (net_wbuf* _h, const struct iproto* _req, u32 _rcode);
+struct iproto_retcode* iproto_reply_small (net_wbuf* _h, const struct iproto* _req, u32 _rcode);
+void iproto_reply_fixup (net_wbuf* _h, struct iproto_retcode* _reply);
+struct iproto_retcode* iproto_error (net_wbuf* _h, const struct iproto* _req, u32 _rcode, const char* _msg);
+struct iproto_retcode* iproto_error_fmt (net_wbuf* _h, const struct iproto* _req, u32 _rcode, const char* _fmt, ...);
 
 LIST_HEAD(iproto_future_list, iproto_future);
 @interface iproto_ingress: netmsg_io {
@@ -272,7 +272,7 @@ enum
 /**
  * @brief Тип обработчика запросов
  */
-typedef void (*iproto_cb)(struct netmsg_wbuf*, struct iproto*);
+typedef void (*iproto_cb)(struct net_wbuf*, struct iproto*);
 
 /**
  * @brief Структура для регистрации запроса

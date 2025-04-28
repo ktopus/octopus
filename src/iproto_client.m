@@ -247,7 +247,7 @@ prepare (struct iproto_egress* _peer)
 					_peer->wbuf.bytes, cfg.output_high_watermark);
 
 		iproto_egress_future_err (_peer, 0);
-		netmsg_wbuf_reset (&_peer->wbuf);
+		net_wbuf_reset (&_peer->wbuf);
 	}
 
 	//
@@ -280,7 +280,7 @@ msg_send_wrap (struct iproto_egress* _peer, u32 _wrap_code, const struct iproto*
 	// Распределяем в буфере для записи блок памяти под проксируемое сообщение
 	// и исходное сообщение без дополнительных данных
 	//
-	struct iproto* wrap = netmsg_wbuf_add_alloc (&_peer->wbuf, sizeof (struct iproto) + mlen);
+	struct iproto* wrap = net_wbuf_add_alloc (&_peer->wbuf, sizeof (struct iproto) + mlen);
 	//
 	// Память для копирования исходного сообщения
 	//
@@ -321,7 +321,7 @@ msg_send_wrap (struct iproto_egress* _peer, u32 _wrap_code, const struct iproto*
 	for (int i = 0; i < _iovcnt; ++i)
 	{
 		if (_iov[i].iov_len > 0)
-			netmsg_wbuf_add_iov_dup (&_peer->wbuf, _iov[i].iov_base, _iov[i].iov_len);
+			net_wbuf_add_iov_dup (&_peer->wbuf, _iov[i].iov_base, _iov[i].iov_len);
 	}
 
 	return msg->sync;
@@ -342,7 +342,7 @@ msg_send (struct iproto_egress* _peer, const struct iproto* _msg, const struct i
 	// Запись отправляемого сообщения в выходной буфер
 	//
 	int msglen = sizeof (*_msg) + _msg->data_len;
-	struct iproto* msg = netmsg_wbuf_add_alloc (&_peer->wbuf, msglen);
+	struct iproto* msg = net_wbuf_add_alloc (&_peer->wbuf, msglen);
 	memcpy (msg, _msg, msglen);
 	msg->sync = iproto_next_sync ();
 	for (int i = 0; i < _iovcnt; ++i)
@@ -350,7 +350,7 @@ msg_send (struct iproto_egress* _peer, const struct iproto* _msg, const struct i
 		if (_iov[i].iov_base && (_iov[i].iov_len > 0))
 		{
 			msg->data_len += _iov[i].iov_len;
-			netmsg_wbuf_add_iov_dup (&_peer->wbuf, _iov[i].iov_base, _iov[i].iov_len);
+			net_wbuf_add_iov_dup (&_peer->wbuf, _iov[i].iov_base, _iov[i].iov_len);
 		}
 	}
 
@@ -741,7 +741,8 @@ iproto_future_resolve (struct iproto_egress* _peer, struct iproto* _msg)
 	//
 	if (!future)
 	{
-		say_warn ("martian reply from peer:%s op:0x%x sync:%u", net_fd_name (_peer->fd), _msg->msg_code, _msg->sync);
+		say_warn ("%s: martian reply from peer:%s op:0x%x sync:%u", __func__,
+				  net_fd_name (_peer->fd), _msg->msg_code, _msg->sync);
 		return;
 	}
 
@@ -751,8 +752,8 @@ iproto_future_resolve (struct iproto_egress* _peer, struct iproto* _msg)
 	//
 	if (future->dst != _peer)
 	{
-		say_error ("unexpected reply from peer:%s, sync:%u is expected to come from peer:%s",
-					net_fd_name (_peer->fd), _msg->sync, net_fd_name (future->dst->fd));
+		say_error ("%s: unexpected reply from peer:%s, sync:%u is expected to come from peer:%s",
+					__func__, net_fd_name (_peer->fd), _msg->sync, net_fd_name (future->dst->fd));
 		iproto_future_err (future);
 		return;
 	}
@@ -764,7 +765,7 @@ iproto_future_resolve (struct iproto_egress* _peer, struct iproto* _msg)
 	{
 		struct iproto_retcode* reply = (struct iproto_retcode*)_msg;
 		if (reply->ret_code != ERR_CODE_OK)
-			say_warn ("error from peer:%s op:0x%x sync:%u 0x%x %*s",
+			say_warn ("%s: error from peer:%s op:0x%x sync:%u 0x%x %*s", __func__,
 					  net_fd_name (_peer->fd), reply->msg_code, reply->sync, reply->ret_code,
 					  (int)(reply->data_len - sizeof (reply->ret_code)), reply->data);
 	}
@@ -821,7 +822,7 @@ iproto_future_resolve (struct iproto_egress* _peer, struct iproto* _msg)
 					_msg->shard_id            = rcvr_shard_from (_msg->shard_id);
 				}
 #endif
-				netmsg_wbuf_add_iov_dup (&future->ingress->wbuf, _msg, sizeof (*_msg) + _msg->data_len);
+				net_wbuf_add_iov_dup (&future->ingress->wbuf, _msg, sizeof (*_msg) + _msg->data_len);
 				ev_io_start (&future->ingress->out);
 			}
 
@@ -871,7 +872,7 @@ data_ready
 		//
 		// Удаляем обработанный ответ из буфера
 		//
-		netmsg_rbuf_ltrim (&self->rbuf, sizeof (*msg) + msg->data_len);
+		net_rbuf_ltrim (&self->rbuf, sizeof (*msg) + msg->data_len);
 	}
 }
 
@@ -908,7 +909,7 @@ iproto_remote_add_peer (struct iproto_egress* _peer, const struct sockaddr_in* _
 		LIST_FOREACH (ts, &g_iproto_tac_list, link)
 		{
 			_peer = container_of (ts, struct iproto_egress, ts);
-			if ((memcmp (&ts->daddr, _daddr, sizeof (ts->daddr)) == 0))
+			if (memcmp (&ts->daddr, _daddr, sizeof (ts->daddr)) == 0)
 			{
 				//
 				// Увеличиваем число ссылок на соединение

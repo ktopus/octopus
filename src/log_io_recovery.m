@@ -234,35 +234,6 @@ static int g_initialization_count = 0;
 static const u8 g_rcvr_version = 2;
 
 /**
- * @brief Ожидание ответа либо прерывания либо таймаута
- *
- * FIXME: дублирует аналогичную функцию в memcached.
- */
-static struct iproto*
-rcvr_mbox_timedwait (struct iproto_mbox* _mbox, ev_tstamp _timeout)
-{
-	struct iproto_future* msg = mbox_timedwait (_mbox, 1, _timeout);
-	return msg ? msg->msg : NULL;
-}
-
-/**
- * @brief Отправить @a iproto сообщение с ожиданием ответа
- *
- * FIXME: дублирует аналогичную функцию в memcached с разницей в таймауте.
- */
-static struct iproto*
-rcvr_send (struct iproto_egress* _peer, const struct iproto* _msg, const struct iovec* _iov, int _iovcnt)
-{
-	struct iproto_mbox mbox = IPROTO_MBOX_INITIALIZER (mbox, fiber->pool);
-	if (!iproto_mbox_send (&mbox, _peer, _msg, _iov, _iovcnt))
-		return NULL;
-
-	struct iproto* msg = rcvr_mbox_timedwait (&mbox, 0.5);
-	iproto_mbox_release (&mbox);
-	return msg;
-}
-
-/**
  * @brief Вывести информацию о шарде из таблицы в заданный буфер
  */
 static void
@@ -2432,6 +2403,15 @@ rcvr_nop_hb_writer (va_list _ap _unused_)
 						Fiber* worker = rcvr_nop_hb_get_worker ();
 						assert (worker);
 
+						//
+						// Здесь нельзя использовать взаимодействие через setv/getv,
+						// так как нужно дождаться установки g_shards[i].npw
+						//
+						// Передавать параметр прямо через указатель тоже нельзя,
+						// так как будут проблемы при передаче 0-го шарда (или
+						// надо править worker) и из-за этого тоже нельзя использовать
+						// getv/setv, так как i распределён на стеке
+						//
 						fiber_resume (worker, &i);
 					}
 					//
@@ -2556,7 +2536,7 @@ rcvr_nop_hb_writer (va_list _ap _unused_)
  * @brief Обработка @a iproto команд создания и управления шардом
  */
 static void
-rcvr_shard_alter_cb (struct netmsg_wbuf* _wbuf, struct iproto* _req)
+rcvr_shard_alter_cb (struct net_wbuf* _wbuf, struct iproto* _req)
 {
 	assert (_wbuf && _req);
 
@@ -2795,7 +2775,7 @@ rcvr_shard_alter_cb (struct netmsg_wbuf* _wbuf, struct iproto* _req)
 					{&force                , sizeof (force)         }
 				};
 
-			struct iproto_retcode* reply = (struct iproto_retcode*)rcvr_send (follower, &msg, data, nelem (data));
+			struct iproto_retcode* reply = (struct iproto_retcode*)iproto_sync_send (follower, &msg, data, nelem (data));
 			bool no_reply = !reply || (reply->data_len < sizeof (reply->ret_code));
 			if (no_reply || (reply->ret_code != ERR_CODE_OK))
 			{
@@ -3091,7 +3071,7 @@ rcvr_shard_alter_cb (struct netmsg_wbuf* _wbuf, struct iproto* _req)
  * @brief Управление шардами через протокол @a iproto только для фолловера
  */
 static void
-rcvr_shard_alter_follower_cb (struct netmsg_wbuf* _wbuf, struct iproto* _req)
+rcvr_shard_alter_follower_cb (struct net_wbuf* _wbuf, struct iproto* _req)
 {
 	//
 	// Проверяем режим работы
@@ -3222,7 +3202,7 @@ rcvr_shard_alter_follower_cb (struct netmsg_wbuf* _wbuf, struct iproto* _req)
  * это может оказаться не так.
  */
 static void
-rcvr_route_cb (struct netmsg_wbuf* _wbuf, struct iproto* _req)
+rcvr_route_cb (struct net_wbuf* _wbuf, struct iproto* _req)
 {
 	static struct sockaddr_in none = { .sin_family = AF_UNSPEC };
 
@@ -3301,7 +3281,7 @@ rcvr_route_cb (struct netmsg_wbuf* _wbuf, struct iproto* _req)
 	// Выводим версию структуры ответа
 	//
 	static u8 version = 1;
-	netmsg_wbuf_add_iov (_wbuf, &version, sizeof (version));
+	net_wbuf_add_iov (_wbuf, &version, sizeof (version));
 
 	//
 	// Выбираем формат ответа в зависимости от того, какой вариант займёт
@@ -3313,7 +3293,7 @@ rcvr_route_cb (struct netmsg_wbuf* _wbuf, struct iproto* _req)
 	//
 	// Добавляем количество элементов ответа
 	//
-	netmsg_wbuf_add_iov_dup (_wbuf, &scount, sizeof (scount));
+	net_wbuf_add_iov_dup (_wbuf, &scount, sizeof (scount));
 
 	//
 	// Чтобы лишний раз не бегать по массиву шардов проверяем известен ли
@@ -3340,8 +3320,8 @@ rcvr_route_cb (struct netmsg_wbuf* _wbuf, struct iproto* _req)
 				if (route->shard && ([route->shard role] == SHARD_ROLE_LEADER))
 				{
 					if (scount < MAX_SHARDS)
-						netmsg_wbuf_add_iov_dup (_wbuf, &i, sizeof (i));
-					netmsg_wbuf_add_iov_dup (_wbuf, &self, sizeof (self));
+						net_wbuf_add_iov_dup (_wbuf, &i, sizeof (i));
+					net_wbuf_add_iov_dup (_wbuf, &self, sizeof (self));
 				}
 				//
 				// Данный инстанс не является лидером шарда или копии шарда вовсе
@@ -3351,8 +3331,8 @@ rcvr_route_cb (struct netmsg_wbuf* _wbuf, struct iproto* _req)
 				else if (route->proxy)
 				{
 					if (scount < MAX_SHARDS)
-						netmsg_wbuf_add_iov_dup (_wbuf, &i, sizeof (i));
-					netmsg_wbuf_add_iov_dup (_wbuf, &route->proxy->ts.daddr, sizeof (route->proxy->ts.daddr));
+						net_wbuf_add_iov_dup (_wbuf, &i, sizeof (i));
+					net_wbuf_add_iov_dup (_wbuf, &route->proxy->ts.daddr, sizeof (route->proxy->ts.daddr));
 				}
 				//
 				// Лидер не известен, но выбран формат отправки в виде полного массива
@@ -3360,7 +3340,7 @@ rcvr_route_cb (struct netmsg_wbuf* _wbuf, struct iproto* _req)
 				//
 				else if (scount == MAX_SHARDS)
 				{
-					netmsg_wbuf_add_iov (_wbuf, &none, sizeof (none));
+					net_wbuf_add_iov (_wbuf, &none, sizeof (none));
 				}
 			}
 		}

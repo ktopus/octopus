@@ -3,7 +3,9 @@
  *
  * Использованная память для буферов ввода/вывода освобождается автоматически
  * по мере сдвига буферов ввода/вывода и исчезновения ссылок на данные. Поэтому
- * специальных дополнительных мер предпринимать не нужно.
+ * специальных дополнительных мер предпринимать не нужно. При этом память не
+ * зависит от пула текущей нити и управляется отдельно (то есть на неё не
+ * влияет fiber_gc).
  *
  * @author Yuriy Vostrikov
  * @author Sergey N. Yatskevich<syatskevich@mail.ru>
@@ -34,7 +36,7 @@ typedef TAILQ_HEAD(netmsg_queue, netmsg) netmsg_queue;
 /**
  * @brief Буфер вывода
  */
-typedef struct netmsg_wbuf
+typedef struct net_wbuf
 {
 	/**
 	 * @brief Очередь блоков в буфере
@@ -52,7 +54,7 @@ typedef struct netmsg_wbuf
 	 * @brief Общий размер данных в буфере
 	 */
 	size_t bytes;
-} netmsg_wbuf;
+} net_wbuf;
 
 /**
  * @brief Получить ссылку на объект в заданной позиции блока векторов
@@ -63,24 +65,24 @@ uintptr_t netmsg_get_ref (struct netmsg* _m, int _i);
 /**
  * @brief Инициализация буфера вывода
  */
-void netmsg_wbuf_init (struct netmsg_wbuf* _wbuf);
+void net_wbuf_init (struct net_wbuf* _wbuf);
 
 /**
  * @brief Сброс буфера вывода в начальное состояние
  */
-void netmsg_wbuf_reset (struct netmsg_wbuf* _wbuf);
+void net_wbuf_reset (struct net_wbuf* _wbuf);
 
 /**
  * @brief Очистка буфера вывода и освобождение памяти
  */
-void netmsg_wbuf_destroy (struct netmsg_wbuf* _wbuf);
+void net_wbuf_destroy (struct net_wbuf* _wbuf);
 
 /**
  * @brief Перенести весь контент из @a _src в @a _dst
  *
  * После данной операции @a _src будет полностью очищен.
  */
-struct netmsg_wbuf* netmsg_wbuf_concat (struct netmsg_wbuf* _dst, struct netmsg_wbuf* _src);
+struct net_wbuf* net_wbuf_concat (struct net_wbuf* _dst, struct net_wbuf* _src);
 
 /**
  * @brief Добавить заданную область памяти для передачи в составе буфера
@@ -89,25 +91,25 @@ struct netmsg_wbuf* netmsg_wbuf_concat (struct netmsg_wbuf* _dst, struct netmsg_
  * Вызывающий код должен гарантировать существование памяти до момента
  * передачи буфера по назначению.
  */
-const void* netmsg_wbuf_add_iov (struct netmsg_wbuf* _wbuf, const void* _buf, size_t _len);
+const void* net_wbuf_add_iov (struct net_wbuf* _wbuf, const void* _buf, size_t _len);
 
 /**
  * @brief Распределить блок памяти заданного размера в буфере вывода
  *
  * @return указатель на распределённый блок памяти для заполнения.
  */
-void* netmsg_wbuf_add_alloc (struct netmsg_wbuf* _wbuf, size_t _len);
+void* net_wbuf_add_alloc (struct net_wbuf* _wbuf, size_t _len);
 
 /**
  * @brief Скопировать заданный блок памяти в буфер вывода
  */
-void* netmsg_wbuf_add_iov_dup (struct netmsg_wbuf* _wbuf, const void* _buf, size_t _len);
+void* net_wbuf_add_iov_dup (struct net_wbuf* _wbuf, const void* _buf, size_t _len);
 
 /**
- * @brief Упрощённый вызов netmsg_wbuf_add_iov_dup для объектов, размер
+ * @brief Упрощённый вызов net_wbuf_add_iov_dup для объектов, размер
  *        которых может быть вычислен на этапе компиляции
  */
-#define netmsg_wbuf_add_dup (_wbuf, _buf) netmsg_wbuf_add_iov_dup ((_wbuf), (_buf), sizeof (*(_buf)))
+#define net_wbuf_add_dup (_wbuf, _buf) net_wbuf_add_iov_dup ((_wbuf), (_buf), sizeof (*(_buf)))
 
 #if OCT_OBJECT
 /**
@@ -117,13 +119,13 @@ void* netmsg_wbuf_add_iov_dup (struct netmsg_wbuf* _wbuf, const void* _buf, size
  * При удалении буфера для данной ссылки будет вызван object_decr_ref. При
  * добавлении object_incr_ref не вызывается!
  */
-const void* netmsg_wbuf_add_iov_ref (struct netmsg_wbuf* _wbuf, uintptr_t _o, const void* _buf, size_t _len);
+const void* net_wbuf_add_iov_ref (struct net_wbuf* _wbuf, uintptr_t _o, const void* _buf, size_t _len);
 
 /**
  * @brief Добавить заданный блок памяти в буфер вывода с запоминанием связанной
  *        с ним ссылки на объект с автоматическим увеличением его счётчика ссылок
  */
-const void* netmsg_wbuf_add_iov_obj (struct netmsg_wbuf* _wbuf, struct tnt_object* _o, const void* _buf, size_t _len);
+const void* net_wbuf_add_iov_obj (struct net_wbuf* _wbuf, struct tnt_object* _o, const void* _buf, size_t _len);
 #endif
 
 /**
@@ -137,7 +139,7 @@ const void* netmsg_wbuf_add_iov_obj (struct netmsg_wbuf* _wbuf, struct tnt_objec
  * использует ожидание готовности сокета, а просто возвращает какой-то
  * результат. Ожидание готовности сокета должен выполнять вызывающий код.
  */
-ssize_t netmsg_wbuf_writev (int _fd, struct netmsg_wbuf* _wbuf);
+ssize_t net_wbuf_writev (int _fd, struct net_wbuf* _wbuf);
 
 /**
  * @brief Перенести заданный буфер вывода в заданный tbuf
@@ -145,28 +147,31 @@ ssize_t netmsg_wbuf_writev (int _fd, struct netmsg_wbuf* _wbuf);
  * @a return указатель на начало области буфера @a _buf, занятой перенесёнными
  *           данными
  */
-void* netmsg_wbuf2buf (struct netmsg_wbuf* _wbuf, struct tbuf* _buf);
+void* net_wbuf2buf (struct net_wbuf* _wbuf, struct tbuf* _buf);
 
 /**
  * @brief Начальная инициализация буфера ввода
  */
-void netmsg_rbuf_init (struct tbuf* _rbuf);
+void net_rbuf_init (struct tbuf* _rbuf);
 
 /**
  * @brief Сбросить буфер ввода в начальное состояние
  */
-void netmsg_rbuf_reset (struct tbuf* _rbuf);
+void net_rbuf_reset (struct tbuf* _rbuf);
 
 /**
  * @brief Удалить из начала буфера ввода блок заданного размера
+ *
+ * Отличается от обычной tbuf_ltrim тем, что автоматически отсоединяет пул
+ * от буфера, если размер буфера становится равным 0.
  */
-void netmsg_rbuf_ltrim (struct tbuf* _rbuf, int _size);
+void net_rbuf_ltrim (struct tbuf* _rbuf, int _size);
 
 /**
  * @brief Гарантировать наличие в буфере ввода свободной памяти не менее
  *        заданного размера
  */
-void netmsg_rbuf_ensure (struct tbuf* _rbuf, int _size);
+void net_rbuf_ensure (struct tbuf* _rbuf, int _size);
 
 /**
  * @brief Загрузить данные из сокета в буфер ввода с гарантией наличия
@@ -174,6 +179,6 @@ void netmsg_rbuf_ensure (struct tbuf* _rbuf, int _size);
  *
  * Данная функция работает без ожидание в случае отсутствия данных.
  */
-ssize_t netmsg_rbuf_recv (int _fd, struct tbuf* _rbuf, int _size);
+ssize_t net_rbuf_recv (int _fd, struct tbuf* _rbuf, int _size);
 
 #endif

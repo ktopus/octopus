@@ -1180,7 +1180,7 @@ fiber_flags_add (struct Fiber* _f, u32 _flags)
 }
 
 u32
-fiber_flags_remove (struct Fiber* _f, u32 _flags)
+fiber_flags_del (struct Fiber* _f, u32 _flags)
 {
 	assert (_f && !fiber_is_zombie (_f));
 
@@ -1533,7 +1533,7 @@ fiber_getv ()
 	assert (fiber && !fiber_is_cancelled (fiber));
 	assert (fiber->flags&FIBER_FLAGS_VALUE);
 
-	fiber_flags_remove (fiber, (~FIBER_FLAGS_SYSALL)|FIBER_FLAGS_VALUE);
+	fiber_flags_del (fiber, (~FIBER_FLAGS_SYSALL)|FIBER_FLAGS_VALUE);
 	void* v = fiber->value;
 	fiber->value = NULL;
 	return v;
@@ -1764,7 +1764,7 @@ rwlock_wait (struct rwlock* _lock)
 	fiber_flags_add (fiber, FIBER_FLAGS_CRITICAL|FIBER_FLAGS_WAKEUP_FORCE);
 	void* sgn = cond_wait (&_lock->waiting, 0);
 	assert (sgn == g_rwlock_sgn);
-	fiber_flags_remove (fiber, FIBER_FLAGS_CRITICAL|FIBER_FLAGS_WAKEUP_FORCE);
+	fiber_flags_del (fiber, FIBER_FLAGS_CRITICAL|FIBER_FLAGS_WAKEUP_FORCE);
 }
 
 void

@@ -46,7 +46,7 @@
 @interface netmsg_io : Object {
 @public
 	struct tbuf rbuf;
-	struct netmsg_wbuf wbuf;
+	struct net_wbuf wbuf;
 	ev_io in;
 	ev_io out;
 	int fd;
