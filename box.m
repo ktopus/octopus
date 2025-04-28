@@ -1722,7 +1722,7 @@ free
  * @brief Обработчик изменений БД для сервиса только-чтение
  */
 static void
-box_roerr (struct netmsg_wbuf* _wbuf __attribute__((unused)), struct iproto* _request __attribute__((unused)))
+box_roerr (struct net_wbuf* _wbuf __attribute__((unused)), struct iproto* _request __attribute__((unused)))
 {
 	iproto_raise (ERR_CODE_NODE_IS_RO, "updates are forbidden");
 }

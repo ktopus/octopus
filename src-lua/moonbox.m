@@ -454,7 +454,7 @@ read_push_field (lua_State* _L, struct tbuf* _buf)
 }
 
 void
-box_dispatch_lua (struct netmsg_wbuf* _wbuf, struct iproto* _req)
+box_dispatch_lua (struct net_wbuf* _wbuf, struct iproto* _req)
 {
 	assert (_wbuf);
 	assert (_req);

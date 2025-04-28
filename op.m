@@ -1590,7 +1590,7 @@ message_to_boxstat (enum messages _msg)
  * @return количество найденых записей
  */
 static u32 __attribute__((noinline))
-process_select (struct netmsg_wbuf* _wbuf, Index<BasicIndex>* _idx, u32 _limit, u32 _offset, u32 _kcount, struct tbuf* _data)
+process_select (struct net_wbuf* _wbuf, Index<BasicIndex>* _idx, u32 _limit, u32 _offset, u32 _kcount, struct tbuf* _data)
 {
 	say_debug ("SELECT");
 
@@ -1614,7 +1614,7 @@ process_select (struct netmsg_wbuf* _wbuf, Index<BasicIndex>* _idx, u32 _limit, 
 	// и запоминаем указатель на него, чтобы можно было его корректировать
 	// в процессе поиска
 	//
-	uint32_t* tcount = netmsg_wbuf_add_alloc (_wbuf, sizeof (uint32_t));
+	uint32_t* tcount = net_wbuf_add_alloc (_wbuf, sizeof (uint32_t));
 	*tcount = 0;
 
 	//
@@ -1694,7 +1694,7 @@ process_select (struct netmsg_wbuf* _wbuf, Index<BasicIndex>* _idx, u32 _limit, 
 			//
 			// Добавляем запись в результат
 			//
-			netmsg_wbuf_add_tuple (_wbuf, obj);
+			net_wbuf_add_tuple (_wbuf, obj);
 
 			//
 			// Уменьшаем число оставшихся записей для добавления в результат
@@ -1767,7 +1767,7 @@ process_select (struct netmsg_wbuf* _wbuf, Index<BasicIndex>* _idx, u32 _limit, 
 				//
 				// Добавляем запись в результат
 				//
-				netmsg_wbuf_add_tuple (_wbuf, obj);
+				net_wbuf_add_tuple (_wbuf, obj);
 
 				//
 				// Уменьшаем число оставшихся записей для добавления в результат.
@@ -2616,7 +2616,7 @@ box_txn_alloc (u16 _sid, const char* _name, bool _rlock)
 
 #if CFG_lua_path
 void
-box_proc_cb (struct netmsg_wbuf* _wbuf, struct iproto* _request)
+box_proc_cb (struct net_wbuf* _wbuf, struct iproto* _request)
 {
 	assert (_wbuf);
 	assert (_request);
@@ -2721,7 +2721,7 @@ box_proc_cb (struct netmsg_wbuf* _wbuf, struct iproto* _request)
 #endif
 
 void
-box_cb (struct netmsg_wbuf* _wbuf, struct iproto* _request)
+box_cb (struct net_wbuf* _wbuf, struct iproto* _request)
 {
 	assert (_wbuf);
 	assert (_request);
@@ -2771,14 +2771,14 @@ box_cb (struct netmsg_wbuf* _wbuf, struct iproto* _request)
 		//
 		// Добавляем в ответ количество изменённых записей
 		//
-		netmsg_wbuf_add_iov_dup (_wbuf, &txn->obj_affected, sizeof (txn->obj_affected));
+		net_wbuf_add_iov_dup (_wbuf, &txn->obj_affected, sizeof (txn->obj_affected));
 
 		//
 		// Если установлен флаг запроса записи как результата выполнения операции и есть
 		// что возвращать, то добавляем запись в возвратный буфер
 		//
 		if ((bop->flags & BOX_RETURN_TUPLE) && bop->ret_obj)
-			netmsg_wbuf_add_tuple (_wbuf, bop->ret_obj);
+			net_wbuf_add_tuple (_wbuf, bop->ret_obj);
 
 		//
 		// Закрываем ответ
@@ -2801,7 +2801,7 @@ box_cb (struct netmsg_wbuf* _wbuf, struct iproto* _request)
 }
 
 void
-box_select_cb (struct netmsg_wbuf* _wbuf, struct iproto* _request)
+box_select_cb (struct net_wbuf* _wbuf, struct iproto* _request)
 {
 	assert (_wbuf);
 	assert (_request);

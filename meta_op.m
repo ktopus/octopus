@@ -1004,7 +1004,7 @@ box_meta_rollback (struct box_meta_txn* _txn)
 }
 
 void
-box_meta_cb (struct netmsg_wbuf* _wbuf, struct iproto* _request)
+box_meta_cb (struct net_wbuf* _wbuf, struct iproto* _request)
 {
 	say_debug2 ("%s: op:0x%02x sync:%u", __func__, _request->msg_code, _request->sync);
 

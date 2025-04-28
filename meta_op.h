@@ -54,7 +54,7 @@ void box_meta_rollback (struct box_meta_txn* _txn);
 /**
  * @brief Обработчик команд изменения мета-информации
  */
-void box_meta_cb (struct netmsg_wbuf* _wbuf, struct iproto* _request);
+void box_meta_cb (struct net_wbuf* _wbuf, struct iproto* _request);
 
 /**
  * @brief Удалить все данные из заданной таблицы заданного шарда
