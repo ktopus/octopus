@@ -163,7 +163,7 @@ memcached_quote (char* _out, const char* _p, int _len)
  */
 static void
 memcached_parseError (const struct MC_Config* _config, struct tbuf* _buf,
-					  struct MC_Param* _param, struct netmsg_wbuf* _wbuf,
+					  struct MC_Param* _param, struct net_wbuf* _wbuf,
 					  const char* _b, const char* _p, const char* _e,
 					  const char* _msg)
 {
@@ -210,7 +210,7 @@ memcached_parseError (const struct MC_Config* _config, struct tbuf* _buf,
 
 		if (!cfg.memcached_parse_adv)
 		{
-			netmsg_wbuf_add_iov (_wbuf, g_ERROR, g_ERROR_LEN);
+			net_wbuf_add_iov (_wbuf, g_ERROR, g_ERROR_LEN);
 		}
 		else
 		{
@@ -219,7 +219,7 @@ memcached_parseError (const struct MC_Config* _config, struct tbuf* _buf,
 			struct tbuf out = TBUF (NULL, 0, fiber->pool);
 			tbuf_printf (&out, "%.*s: %.*s"CRLF, g_ERROR_LEN, g_ERROR,
 						 tbuf_len (&msg), (char*)msg.ptr);
-			netmsg_wbuf_add_iov (_wbuf, out.ptr, tbuf_len (&out));
+			net_wbuf_add_iov (_wbuf, out.ptr, tbuf_len (&out));
 		}
 	}
 }
@@ -229,7 +229,7 @@ memcached_parseError (const struct MC_Config* _config, struct tbuf* _buf,
 
 int
 memcached_dispatch (const struct MC_Config* _config, struct tbuf* _rbuf,
-					struct netmsg_wbuf* _wbuf)
+					struct net_wbuf* _wbuf)
 {
 	assert (_config);
 	assert (_rbuf);

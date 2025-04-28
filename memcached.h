@@ -159,7 +159,7 @@ struct MC_Param
  * строк)
  */
 #define MC_ADD_IOV_LIT(__msg, __wbuf) \
-	netmsg_wbuf_add_iov ((__wbuf), (__msg), sizeof (__msg) - 1)
+	net_wbuf_add_iov ((__wbuf), (__msg), sizeof (__msg) - 1)
 
 /**
  * @brief Вывод сообщения в буфер с проверкой флага
@@ -185,52 +185,52 @@ void memcached_statsAddWritten (const struct MC_Config* _config, u64 _bytes);
 /**
  * @brief Реализация команды SET протокола memcached
  */
-void memcached_set (const struct MC_Config* _config, struct MC_Param* _param, struct netmsg_wbuf* _wbuf);
+void memcached_set (const struct MC_Config* _config, struct MC_Param* _param, struct net_wbuf* _wbuf);
 
 /**
  * @brief Реализация команды ADD протокола memcached
  */
-void memcached_add (const struct MC_Config* _config, struct MC_Param* _param, struct netmsg_wbuf* _wbuf);
+void memcached_add (const struct MC_Config* _config, struct MC_Param* _param, struct net_wbuf* _wbuf);
 
 /**
  * @brief Реализация команды REPLACE протокола memcached
  */
-void memcached_replace (const struct MC_Config* _config, struct MC_Param* _param, struct netmsg_wbuf* _wbuf);
+void memcached_replace (const struct MC_Config* _config, struct MC_Param* _param, struct net_wbuf* _wbuf);
 
 /**
  * @brief Реализация команды (C)heck (A)nd (S)et протокола memcached
  */
-void memcached_cas (const struct MC_Config* _config, struct MC_Param* _param, struct netmsg_wbuf* _wbuf);
+void memcached_cas (const struct MC_Config* _config, struct MC_Param* _param, struct net_wbuf* _wbuf);
 
 /**
  * @brief Реализация команд APPEND и PREPEND протокола memcached
  */
-void memcached_append (const struct MC_Config* _config, struct MC_Param* _param, i8 _back, struct netmsg_wbuf* _wbuf);
+void memcached_append (const struct MC_Config* _config, struct MC_Param* _param, i8 _back, struct net_wbuf* _wbuf);
 
 /**
  * @brief Реализация команд INCR и DECR протокола memcached
  */
-void memcached_inc (const struct MC_Config* _config, struct MC_Param* _param, i8 _sign, struct netmsg_wbuf* _wbuf);
+void memcached_inc (const struct MC_Config* _config, struct MC_Param* _param, i8 _sign, struct net_wbuf* _wbuf);
 
 /**
  * @brief Реализация команды TOUCH
  */
-void memcached_touch (const struct MC_Config* _config, struct MC_Param* _param, struct netmsg_wbuf* _wbuf);
+void memcached_touch (const struct MC_Config* _config, struct MC_Param* _param, struct net_wbuf* _wbuf);
 
 /**
  * @brief Реализация команды DELETE протокола memcached
  */
-void memcached_del (const struct MC_Config* _config, struct MC_Param* _param, struct netmsg_wbuf* _wbuf);
+void memcached_del (const struct MC_Config* _config, struct MC_Param* _param, struct net_wbuf* _wbuf);
 
 /**
  * @brief Реализация команд GET/GETS протокола memcached
  */
-void memcached_get (const struct MC_Config* _config, struct MC_Param* _param, i8 _nover, struct netmsg_wbuf* _wbuf);
+void memcached_get (const struct MC_Config* _config, struct MC_Param* _param, i8 _nover, struct net_wbuf* _wbuf);
 
 /**
  * @brief Реализация команд GAT/GATS ((G)et (A)nd (T)ouch) протокола memcached
  */
-void memcached_gat (const struct MC_Config* _config, struct MC_Param* _param, i8 _nover, struct netmsg_wbuf* _wbuf);
+void memcached_gat (const struct MC_Config* _config, struct MC_Param* _param, i8 _nover, struct net_wbuf* _wbuf);
 
 /**
  * @brief Реализация команды FLUSH_ALL протокола memcached
@@ -238,17 +238,17 @@ void memcached_gat (const struct MC_Config* _config, struct MC_Param* _param, i8
  * Данная команда работает только для отдельного шарда, который задаётся в
  * @a _param.
  */
-void memcached_flushAll (const struct MC_Config* _config, struct MC_Param* _param, struct netmsg_wbuf* _wbuf);
+void memcached_flushAll (const struct MC_Config* _config, struct MC_Param* _param, struct net_wbuf* _wbuf);
 
 /**
  * @brief Реализация команды STATS протокола memcached
  */
-void memcached_stats (const struct MC_Config* _config, struct MC_Param* _param, struct netmsg_wbuf* _wbuf);
+void memcached_stats (const struct MC_Config* _config, struct MC_Param* _param, struct net_wbuf* _wbuf);
 
 /**
  * @brief Реализация команды VERSION протокола memcached
  */
-void memcached_version (const struct MC_Config* _config, struct MC_Param* _param, struct netmsg_wbuf* _wbuf);
+void memcached_version (const struct MC_Config* _config, struct MC_Param* _param, struct net_wbuf* _wbuf);
 
 /**
  * @brief Реализация команды GETSID
@@ -258,7 +258,7 @@ void memcached_version (const struct MC_Config* _config, struct MC_Param* _param
  * параметром <номер шарда> и позволяет запросить данные с шарда, расположенного
  * на данном инстансе.
  */
-void memcached_getsid (const struct MC_Config* _config, struct MC_Param* _param, struct netmsg_wbuf* _wbuf);
+void memcached_getsid (const struct MC_Config* _config, struct MC_Param* _param, struct net_wbuf* _wbuf);
 
 /**
  * @brief Разобрать и выполнить одну команду
@@ -270,6 +270,6 @@ void memcached_getsid (const struct MC_Config* _config, struct MC_Param* _param,
  *
  * Реализован в memcached-parse.rl с использованием Ragel
  */
-int memcached_dispatch (const struct MC_Config* _config, struct tbuf* _rbuf, struct netmsg_wbuf* _wbuf);
+int memcached_dispatch (const struct MC_Config* _config, struct tbuf* _rbuf, struct net_wbuf* _wbuf);
 
 #endif /* __MEMCACHED_H */
