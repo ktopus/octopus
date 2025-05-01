@@ -400,7 +400,7 @@ luaT_box_openlib (lua_State* _L)
 static void
 restore_top (int* _top)
 {
-	lua_settop (luaO_getL (), *_top);
+	lua_settop (luaO_getrootL (), *_top);
 }
 
 /**
@@ -456,6 +456,7 @@ read_push_field (lua_State* _L, struct tbuf* _buf)
 void
 box_dispatch_lua (struct net_wbuf* _wbuf, struct iproto* _req)
 {
+	assert (!fiber->L);
 	assert (_wbuf);
 	assert (_req);
 
@@ -488,10 +489,11 @@ box_dispatch_lua (struct net_wbuf* _wbuf, struct iproto* _req)
 	//
 	{
 		//
-		// Текущий контекст запуска функции LUA (это всегда корневой контекст,
-		// так как обработчики запросов не имеют связанных с ними LUA нитей)
+		// Текущий контекст для запуска функции LUA (это всегда корневой
+		// контекст, так как обработчики запросов не имеют связанных с ними
+		// LUA нитей). Вызов всегда делается через lua_pcall
 		//
-		lua_State* L = luaO_getL ();
+		lua_State* L = luaO_getrootL ();
 
 		//
 		// Запоминаем текущее положение стека виртуальной машины LUA
