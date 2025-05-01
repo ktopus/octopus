@@ -724,6 +724,37 @@ log_entry_resume (struct log_entry* _le, u8 _flags, void* _w, bool _rv)
 		}
 	}
 }
+/**
+ * @brief Инициализация данных для ожидания для заданной записи
+ *
+ * Введение данной функции понадобилось чтобы задать одну точку контроля над
+ * количеством ожидающих при отладке.
+ */
+static inline void
+log_entry_wait_init (struct log_entry_waiter* _we, struct log_entry* _le,
+					 u8 _flags, const char* _func, unsigned _line)
+{
+	assert (_we);
+	assert (_le);
+
+	_we->flags  = _flags;
+	_we->waitat = _func;
+	_we->waitln = _line;
+	_we->waiter = fiber;
+	TAILQ_INSERT_TAIL (&_le->waiters, _we, link);
+}
+
+/**
+ * @brief Отключение от записи по завершению ожидания
+ */
+static inline void
+log_entry_wait_done (struct log_entry_waiter* _we, struct log_entry* _le)
+{
+	assert (_we);
+	assert (_le);
+
+	TAILQ_REMOVE (&_le->waiters, _we, link);
+}
 
 /**
  * @brief Вывести запись в заданный буфер в читабельном виде для вывода в лог
@@ -1651,16 +1682,10 @@ raft_wlog_commit (Raft* _self, struct log_entry* _le)
 	// Идёт как часть сохранения заданной записи и поэтому может быть
 	// прервана и заданная запись останется незакоммиченной
 	//
-	struct log_entry_waiter waiter =
-		{
-			.flags  = 0,
-			.waitat = __func__,
-			.waitln = __LINE__,
-			.waiter = fiber
-		};
-	TAILQ_INSERT_TAIL (&_le->waiters, &waiter, link);
+	struct log_entry_waiter waiter;
+	log_entry_wait_init (&waiter, _le, 0, __func__, __LINE__);
 	int r = raft_wlog_row (&row, iov, nelem (iov), NULL);
-	TAILQ_REMOVE (&_le->waiters, &waiter, link);
+	log_entry_wait_done (&waiter, _le);
 
 	return r;
 }
@@ -1891,7 +1916,7 @@ raft_wlog_entry (Raft* _self, struct log_entry* _le, bool _wait)
 	// на ожидании уже ранее запущенного сохранения (причём сама запись может
 	// быть запущена и ожидаться другой нитью)
 	//
-	struct log_entry_waiter waiter = {};
+	struct log_entry_waiter waiter = { .waiter = NULL };
 	if (_le->flags&LOG_ENTRY_FLAG_PERSIST_IN_PROGRESS)
 	{
 		//
@@ -1904,11 +1929,8 @@ raft_wlog_entry (Raft* _self, struct log_entry* _le, bool _wait)
 		//
 		// Иначе настраиваемся на ожидание
 		//
-		waiter.flags  = LOG_ENRTY_FLAG_PERSIST_WAIT_SUBMIT;
-		waiter.waitat = __func__;
-		waiter.waitln = __LINE__;
-		waiter.waiter = fiber;
-		TAILQ_INSERT_TAIL (&_le->waiters, &waiter, link);
+		log_entry_wait_init (&waiter, _le, LOG_ENRTY_FLAG_PERSIST_WAIT_SUBMIT,
+							 __func__, __LINE__);
 	}
 	//
 	// Если сохранение записи ещё не запущено
@@ -1935,13 +1957,8 @@ raft_wlog_entry (Raft* _self, struct log_entry* _le, bool _wait)
 			// приложения, так что его не учитываем
 			//
 			if (fiber_create ("raft/wlog_entry", raft_wlog_entry_fb, (int)_self->m_id, _le) && _wait)
-			{
-				waiter.flags  = LOG_ENRTY_FLAG_PERSIST_WAIT_SUBMIT;
-				waiter.waitat = __func__;
-				waiter.waitln = __LINE__;
-				waiter.waiter = fiber;
-				TAILQ_INSERT_TAIL (&_le->waiters, &waiter, link);
-			}
+				log_entry_wait_init (&waiter, _le, LOG_ENRTY_FLAG_PERSIST_WAIT_SUBMIT,
+									 __func__, __LINE__);
 		}
 		//
 		// Иначе выполняем синхронное сохранение записи в рамках текущей нити,
@@ -1967,7 +1984,7 @@ raft_wlog_entry (Raft* _self, struct log_entry* _le, bool _wait)
 		//
 		// Отключаемся от ожидания записи
 		//
-		TAILQ_REMOVE (&_le->waiters, &waiter, link);
+		log_entry_wait_done (&waiter, _le);
 	}
 
 	//
@@ -4246,16 +4263,10 @@ raft_log_entry_store (Raft* _self, struct log_entry* _le, u64* _new_term)
 			// (например при ошибке на параллельном сохранении в журнал
 			// предыдущей записи)
 			//
-			struct log_entry_waiter waiter =
-				{
-					.flags  = 0,
-					.waitat = __func__,
-					.waitln = __LINE__,
-					.waiter = fiber
-				};
-			TAILQ_INSERT_TAIL (&_le->waiters, &waiter, link);
+			struct log_entry_waiter waiter;
+			log_entry_wait_init (&waiter, _le, 0, __func__, __LINE__);
 			votes = raft_wait4quorum (&mbox, _self->m_id, votes, quorum, count, &max_term);
-			TAILQ_REMOVE (&_le->waiters, &waiter, link);
+			log_entry_wait_done (&waiter, _le);
 
 			//
 			// Если при запросе кворума пришёл ответ от инстанса из будущего, то
