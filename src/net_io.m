@@ -890,6 +890,132 @@ udp_acceptor (va_list _ap)
 }
 
 int
+preconnect (const struct sockaddr_in* _addr)
+{
+	assert (_addr);
+
+	//
+	// Создаём сокет
+	//
+	int fd = socket (AF_INET, SOCK_STREAM, 0);
+	if (fd < 0)
+	{
+		say_syserror ("socket");
+		return -1;
+	}
+
+	//
+	// Переключаем его в неблокирующий режим
+	//
+	int optval = 1;
+	if (ioctl (fd, FIONBIO, &optval) < 0)
+	{
+		say_syserror ("ioctl");
+		close (fd);
+		return -1;
+	}
+
+	//
+	// Устанавливаем переиспользование адреса
+	//
+	optval = 1;
+	if (setsockopt (fd, SOL_SOCKET, SO_REUSEADDR, &optval, sizeof (optval)) < 0)
+	{
+		say_syserror ("setsockopt");
+		close (fd);
+		return -1;
+	}
+
+	//
+	// Запускаем соединение с заданным адресом
+	//
+	if (connect (fd, (struct sockaddr*)_addr, sizeof (*_addr)) < 0)
+	{
+		if (errno != EINPROGRESS)
+		{
+			say_syserror ("connect");
+			close (fd);
+			return -1;
+		}
+	}
+
+	return fd;
+}
+
+int
+postconnect (const struct sockaddr_in* _addr, int _fd)
+{
+	assert (_fd >= 0);
+	assert (_addr);
+
+	//
+	// Проверяем отсутствие ошибок на сокете
+	//
+	int       optval = 1;
+	socklen_t optlen = sizeof (optval);
+	if (getsockopt (_fd, SOL_SOCKET, SO_ERROR, &optval, &optlen) < 0)
+	{
+		say_syserror ("%s: can't connect to %s, retry later", __func__,
+					  sintoa (_addr, NULL));
+		close (_fd);
+		return -1;
+	}
+	if (optval != 0)
+	{
+		errno = optval;
+		say_syserror ("%s: can't connect to %s, retry later", __func__,
+					  sintoa (_addr, NULL));
+		close (_fd);
+		return -1;
+	}
+
+	//
+	// Настраиваем размер буфера для приёма данных. Внимание!!! При
+	// задании маленького буфера приём данных начинает дико тормозить.
+	// Явное задание размера буфера осталось исторически, сейчас и с
+	// настройками сокета по умолчанию всё быстро работает
+	//
+	optval = 256*1024;
+	if (setsockopt (_fd, SOL_SOCKET, SO_RCVBUF, &optval, sizeof (optval)) < 0)
+	{
+		say_syserror ("%s: setsockopt", __func__);
+		close (_fd);
+		return -1;
+	}
+
+	//
+	// Настраиваем сохранение соединения после обмена данными
+	//
+	optval = 1;
+	if (setsockopt (_fd, SOL_SOCKET, SO_KEEPALIVE, &optval, sizeof (optval)) < 0)
+	{
+		say_syserror ("%s: setsockopt", __func__);
+		close (_fd);
+		return -1;
+	}
+
+#ifdef HAVE_TCP_KEEPIDLE
+	optval = 20;
+	if (setsockopt (_fd, IPPROTO_TCP, TCP_KEEPIDLE, &optval, sizeof (optval)) < 0)
+	{
+		say_syserror ("%s: setsockopt", __func__);
+		close (_fd);
+		return -1;
+	}
+
+	optval = 3;
+	if (setsockopt (_fd, IPPROTO_TCP, TCP_KEEPCNT, &optval, sizeof (optval)) < 0)
+	{
+		say_syserror ("%s: setsockopt", __func__);
+		close (_fd);
+		return -1;
+	}
+#endif
+
+	return _fd;
+}
+
+int
 atosin(const char* _in, struct sockaddr_in* _out)
 {
 	int port;

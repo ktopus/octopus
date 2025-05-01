@@ -668,56 +668,18 @@ fiber_io_ready (int _fd, int _events, double _timeout)
 int
 fiber_connect (const struct sockaddr_in* _addr, double _timeout)
 {
-	int optval;
+	assert (_addr);
 
 	//
-	// Создаём сокет
+	// Запускаем соединение с адресом
 	//
-	int fd = socket (AF_INET, SOCK_STREAM, 0);
+	int fd = preconnect (_addr);
 	if (fd < 0)
-	{
-		say_syserror ("socket");
 		return -3;
-	}
 
 	//
-	// Переключаем его в неблокирующий режим
-	//
-	optval = 1;
-	if (ioctl (fd, FIONBIO, &optval) < 0)
-	{
-		say_syserror ("ioctl");
-		close (fd);
-		return -3;
-	}
-
-	//
-	// Устанавливаем переиспользование адреса
-	//
-	optval = 1;
-	if (setsockopt (fd, SOL_SOCKET, SO_REUSEADDR, &optval, sizeof (optval)) < 0)
-	{
-		say_syserror ("setsockopt");
-		close (fd);
-		return -3;
-	}
-
-	//
-	// Запускаем соединение с заданным адресом
-	//
-	if (connect (fd, (struct sockaddr*)_addr, sizeof (*_addr)) < 0)
-	{
-		if (errno != EINPROGRESS)
-		{
-			say_syserror ("connect");
-			close (fd);
-			return -3;
-		}
-	}
-
-	//
-	// Установку соединения (или ошибку) определяем по готовности сокета
-	// для записи
+	// Установку соединения (или ошибку) определяем по готовности
+	// сокета к записи
 	//
 	@try
 	{
@@ -739,65 +701,11 @@ fiber_connect (const struct sockaddr_in* _addr, double _timeout)
 	}
 
 	//
-	// Проверяем отсутствие ошибок соединения
+	// Финализируем соединение с адресом
 	//
-	socklen_t optlen = sizeof (optval);
-	if (getsockopt (fd, SOL_SOCKET, SO_ERROR, &optval, &optlen) < 0)
-	{
-		say_syserror ("getsockopt");
-		close (fd);
+	fd = postconnect (_addr, fd);
+	if (fd < 0)
 		return -3;
-	}
-	if (optval != 0)
-	{
-		errno = optval;
-		say_syserror ("%s: connect", __func__);
-		close (fd);
-		return -3;
-	}
-
-	//
-	// Настраиваем размер буфера для приёма данных. Внимание!!! При задании
-	// маленького буфера приём данных начинает дико тормозить. Явное задание
-	// размера буфера осталось исторически, сейчас и с настройками сокета
-	// по умолчанию всё быстро работает
-	//
-	optval = 256*1024;
-	if (setsockopt (fd, SOL_SOCKET, SO_RCVBUF, &optval, sizeof (optval)) < 0)
-	{
-		say_syserror ("%s: setsockopt", __func__);
-		close (fd);
-		return -3;
-	}
-
-	//
-	// Настраиваем сохранение соединения после обмена данными
-	//
-	optval = 1;
-	if (setsockopt (fd, SOL_SOCKET, SO_KEEPALIVE, &optval, sizeof (optval)) < 0)
-	{
-		say_syserror ("%s: setsockopt", __func__);
-		close (fd);
-		return -3;
-	}
-
-#ifdef HAVE_TCP_KEEPIDLE
-	optval = 20;
-	if (setsockopt (fd, IPPROTO_TCP, TCP_KEEPIDLE, &optval, sizeof (optval)) < 0)
-	{
-		say_syserror ("%s: setsockopt", __func__);
-		close (fd);
-		return -3;
-	}
-
-	optval = 3;
-	if (setsockopt (fd, IPPROTO_TCP, TCP_KEEPCNT, &optval, sizeof (optval)) < 0)
-	{
-		say_syserror ("%s: setsockopt", __func__);
-		close (fd);
-		return -3;
-	}
-#endif
 
 	//
 	// Всё хорошо, возвращаем сокет готовый для работы

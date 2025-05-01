@@ -218,6 +218,22 @@ int tcp_connect (struct sockaddr_in* _daddr, struct sockaddr_in* _saddr, ev_tsta
  */
 void rendevouz (va_list ap);
 
+/**
+ * @name Соединение с заданным адресом
+ *
+ * Асинхронное соединение выполняется в три этапа:
+ *     1) запуск соединения preconnect
+ *     2) ожидание на сокете события готовности к записи или таймаута
+ *     3) финализация соединения postconnect
+ *
+ * Данный алгоритм и функции pre/postconnect используются при соединении
+ * с заданным адресом в методах класса net_egress и функции fiber_connect.
+ */
+/** @{*/
+int preconnect (const struct sockaddr_in* _addr);
+int postconnect (const struct sockaddr_in* _addr, int _fd);
+/** @}*/
+
 typedef void (*tcpacceptor) (int, void*);
 typedef void (*udpacceptor) (const void*, ssize_t, void*);
 
