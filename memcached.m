@@ -5242,7 +5242,7 @@ memcached_handler (va_list _ap)
  * @brief Принять входящее соединение по протоколу memcached
  */
 static void
-memcached_accept (int _fd, void* _data, struct tcp_server_state* _state _unused_)
+memcached_accept (int _fd, void* _data)
 {
 	//
 	// Здесь создание нити не проверяем, так как она может выполнить работу
@@ -5575,8 +5575,8 @@ memcached_config_reload (struct octopus_cfg* _old _unused_, struct octopus_cfg* 
 			//
 			// Запускаем нить приёма входящих соединений для данной конфигурации
 			//
-			g_mc_config[i]->acceptor = fiber_create ("memcached/acceptor", tcp_server, (*p)->addr,
-														memcached_accept, NULL, g_mc_config[i]);
+			g_mc_config[i]->acceptor = fiber_create ("memcached/acceptor", tcp_acceptor, (*p)->addr,
+														memcached_accept, g_mc_config[i]);
 			if (!g_mc_config[i]->acceptor)
 				panic ("%s: can't create memcached/acceptor of %s, exit", __func__, (*p)->addr);
 		}
