@@ -1627,11 +1627,15 @@ stat_collect_double (int _base, int _name, double _value)
 void
 stat_lua_cb (int _base, void* _data _unused_)
 {
+	assert (!fiber->L);
+
 	//
 	// Вызываем LUA-функцию stat.__get_current__ для записи данных в блок
 	// переменных с передачей ей параметра _base
 	//
-	lua_State* L = luaO_getL ();
+	// Вызов всегда делается в корневом LUA контексте
+	//
+	lua_State* L = luaO_getrootL ();
 	int top = lua_gettop (L);
 	luaO_pushtraceback (L);
 

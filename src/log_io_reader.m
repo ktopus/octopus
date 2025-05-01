@@ -1982,74 +1982,43 @@ reader_remote_connect (WLogReaderRemote* _self)
 		//
 		// Устанавливаем соединение
 		//
-		int state = tcp_connect (&_self->m_peer, NULL, 5/*timeout == 5 секунд*/);
+		int state = -4;
+		@try
+		{
+			state = fiber_connect (&_self->m_peer, 5/*timeout == 5 секунд*/);
+		}
+		@catch (...)
+		{}
+
+		//
+		// Дешифровка состояний
+		//
 		switch (state)
 		{
-			case tac_error:
-				say_warn ("%s: can't connect, %s", __func__, strerror_o (errno));
+			case -1:
+				say_error ("%s: connection to '%s' timeout", __func__,
+						   sintoa (&_self->m_peer, NULL));
 				reader_state_add (_self, WLOG_READER_STATE_RETRY_LATER);
 				return -1;
 
-			case tac_null:
-				say_warn ("%s: can't connect, cancelled", __func__);
+			case -2:
+				say_error ("%s: connection to '%s' is cancelled", __func__,
+						   sintoa (&_self->m_peer, NULL));
 				reader_state_add (_self, WLOG_READER_STATE_ABORT);
 				return -1;
 
-			case tac_alien_event:
-				panic ("%s: wrong tcp_async_connect event", __func__);
+			case -3:
+				say_error ("%s: can't connect to '%s' with error %s", __func__,
+						   sintoa (&_self->m_peer, NULL), strerror_o (errno));
+				reader_state_add (_self, WLOG_READER_STATE_RETRY_LATER);
 				return -1;
 
-			default:
-				break;
+			case -4:
+				say_error ("%s: wrong connect to '%s' event", __func__,
+						   sintoa (&_self->m_peer, NULL));
+				reader_state_add (_self, WLOG_READER_STATE_RETRY_LATER);
+				return -1;
 		}
-
-		//
-		// Настраиваем размер буфера для приёма данных. В неблокирующий режим
-		// соединение переведёт tcp_async_connect. Внимание!!! При задании
-		// маленького буфера загрузка начинает дико тормозить. Явное задание
-		// размера буфера осталось исторически, сейчас и с настройками сокета
-		// по умолчанию всё быстро работает
-		//
-		int param = 256*1024;
-		if (setsockopt (state, SOL_SOCKET, SO_RCVBUF, &param, sizeof (param)) < 0)
-		{
-			say_syserror ("%s: setsockopt", __func__);
-			reader_state_add (_self, WLOG_READER_STATE_RETRY_LATER);
-			close (state);
-			return -1;
-		}
-
-		//
-		// Настраиваем сохранение соединения после обмена данными
-		//
-		param = 1;
-		if (setsockopt (state, SOL_SOCKET, SO_KEEPALIVE, &param, sizeof (param)) < 0)
-		{
-			say_syserror ("%s: setsockopt", __func__);
-			reader_state_add (_self, WLOG_READER_STATE_RETRY_LATER);
-			close (state);
-			return -1;
-		}
-
-#ifdef HAVE_TCP_KEEPIDLE
-		param = 20;
-		if (setsockopt (state, IPPROTO_TCP, TCP_KEEPIDLE, &param, sizeof (param)) < 0)
-		{
-			say_syserror ("%s: setsockopt", __func__);
-			reader_state_add (_self, WLOG_READER_STATE_RETRY_LATER);
-			close (state);
-			return -1;
-		}
-
-		param = 3;
-		if (setsockopt (state, IPPROTO_TCP, TCP_KEEPCNT, &param, sizeof (param)) < 0)
-		{
-			say_syserror ("%s: setsockopt", __func__);
-			reader_state_add (_self, WLOG_READER_STATE_RETRY_LATER);
-			close (state);
-			return -1;
-		}
-#endif
 
 		//
 		// Соединение успешно установлено

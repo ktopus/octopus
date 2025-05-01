@@ -147,6 +147,8 @@ tbuf_reader (lua_State* _L _unused_, void* _data, size_t* _size)
 static void
 exec_lua (const char* _code, size_t _len, struct tbuf* _out)
 {
+	assert (!fiber->L);
+
 	if (!cfg.admin_exec_lua)
 	{
 		tbuf_printf (_out, "error: command is disabled" CRLF);
@@ -154,11 +156,9 @@ exec_lua (const char* _code, size_t _len, struct tbuf* _out)
 	}
 
 	//
-	// Поскольку данная нить не имеет ассоциированного LUA контекста, то
-	// вернётся корневой. Это гарантирует, что переключений нитей во время
-	// выполнения LUA кода не будет
+	// Всегда используем корневой LUA контекст
 	//
-	lua_State* L = luaO_getL ();
+	lua_State* L = luaO_getrootL ();
 	//
 	// Исходное состояние стека
 	//
@@ -588,7 +588,7 @@ admin2_restart (void)
 			{
 				if (cfg.admin_addr2)
 				{
-					if (!(g_admin2 = fiber_create ("admin/acceptor2", tcp_server, cfg.admin_addr2, admin_accept, NULL, NULL)))
+					if (!(g_admin2 = fiber_create ("admin/acceptor2", tcp_acceptor, cfg.admin_addr2, admin_accept, NULL)))
 						say_syserror ("can't start tcp_server on :`%s'", cfg.admin_addr2);
 				}
 			}
@@ -602,7 +602,7 @@ admin_init (void)
 	if (!cfg.admin_addr)
 		return;
 
-	if (!fiber_create ("admin/acceptor", tcp_server, cfg.admin_addr, admin_accept, NULL, NULL))
+	if (!fiber_create ("admin/acceptor", tcp_acceptor, cfg.admin_addr, admin_accept, NULL))
 		say_syserror ("can't start tcp_server on :`%s'", cfg.admin_addr);
 
 	admin2_restart ();

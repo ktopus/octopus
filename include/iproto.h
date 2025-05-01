@@ -346,7 +346,6 @@ struct iproto_service {
 	struct iproto_handler default_handler;
 	int ih_size, ih_mask;
 	struct iproto_handler *ih;
-	void (*on_bind)(int fd);
 	const char *addr;
 };
 void iproto_service (struct iproto_service* _service, const char* _addr);

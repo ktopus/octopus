@@ -181,6 +181,10 @@ luaO_pushtraceback (lua_State* _L)
 int
 luaO_require (const char* _fname)
 {
+	//
+	// Вызываться может и из нити без ассоциированного контекста LUA и
+	// из нити с таким контекстом. Поэтому используем luaO_getL
+	//
 	lua_State* L = luaO_getL ();
 
 	luaO_pushtraceback (L);

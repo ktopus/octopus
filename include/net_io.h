@@ -218,25 +218,15 @@ int tcp_connect (struct sockaddr_in* _daddr, struct sockaddr_in* _saddr, ev_tsta
  */
 void rendevouz (va_list ap);
 
-//
-// FIXME: перенести в net_utils.*
-//
-struct tcp_server_state {
-	const char *addr;
-	void (*handler)(int fd, void *data, struct tcp_server_state *state);
-	void (*on_bind)(int fd);
-	void *data;
-	struct sockaddr_storage saddr;
-	ev_io io;
-};
-void tcp_server (va_list _ap);
-void tcp_server_stop (struct tcp_server_state* _state);
-void udp_server (va_list _ap);
-int server_socket (int _type, struct sockaddr* _saddr, int _nonblock, void (*_on_bind)(int), int (*_sleep)(ev_tstamp));
+typedef void (*tcpacceptor) (int, void*);
+typedef void (*udpacceptor) (const void*, ssize_t, void*);
 
-int atosin(const char *orig, struct sockaddr_in *addr);
-int atosun(const char *orig, struct sockaddr_un *addr);
-int atosaddr(const char *orig, struct sockaddr *addr);
+void tcp_acceptor (va_list _ap);
+void udp_acceptor (va_list _ap);
+
+int atosin(const char* _in, struct sockaddr_in* _out);
+int atosun(const char* _in, struct sockaddr_un* _out);
+int atosaddr(const char* _in, struct sockaddr* _out);
 const char *sintoa(const struct sockaddr_in* _addr, char* _buf);
 const char *saddrtoa(const struct sockaddr* _addr, char* _buf);
 const char *net_fd_name(int fd);

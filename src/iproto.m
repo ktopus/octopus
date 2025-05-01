@@ -132,8 +132,7 @@ iproto_wait4alter (u16 _sid, int _flags)
 	// Проверять надо каждый раз перед другими проверками, так как шард
 	// мог быть удалён в период ожидания
 	//
-	id<Shard> shard = rcvr_shard (_sid);
-	while (shard)
+	for (id<Shard> shard = rcvr_shard (_sid); shard; shard = rcvr_shard (_sid))
 	{
 		//
 		// Если последней закоммиченной командой не является команда изменения
@@ -591,9 +590,8 @@ iproto_service (struct iproto_service* _service, const char* _addr)
 	//
 	// Запускаем приём входящих соединений
 	//
-	_service->acceptor = fiber_create ("iproto/acceptor", tcp_server, _addr,
-										service_accept_client, _service->on_bind,
-									   _service);
+	_service->acceptor = fiber_create ("iproto/acceptor", tcp_acceptor, _addr,
+										service_accept_client, _service);
 	if (!_service->acceptor)
 		panic ("%s: unable to start iproto_service '%s'", __func__, _addr);
 

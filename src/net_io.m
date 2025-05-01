@@ -513,11 +513,9 @@ rendevouz (va_list ap)
 	ev_timer_stop (&timer);
 }
 
-int
-server_socket (int _type, struct sockaddr *_saddr, int _nonblock, void (*_on_bind)(int), int (*_sleep)(ev_tstamp))
+static int
+server_socket (int _type, struct sockaddr *_saddr)
 {
-	_nonblock = !!_nonblock;
-
 	int fd;
 	if ((fd = socket (_saddr->sa_family, _type, 0)) < 0)
 	{
@@ -525,10 +523,10 @@ server_socket (int _type, struct sockaddr *_saddr, int _nonblock, void (*_on_bin
 		return -1;
 	}
 
-	int one = 1;
+	int optval = 1;
 	struct linger ling = { 0, 0 };
-	if ((setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof (one)) < 0) ||
-		(setsockopt(fd, SOL_SOCKET, SO_KEEPALIVE, &one, sizeof (one)) < 0) ||
+	if ((setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &optval, sizeof (optval)) < 0) ||
+		(setsockopt(fd, SOL_SOCKET, SO_KEEPALIVE, &optval, sizeof (optval)) < 0) ||
 		(setsockopt(fd, SOL_SOCKET, SO_LINGER, &ling, sizeof (ling))  < 0))
 	{
 		say_syserror ("setsockopt");
@@ -537,14 +535,14 @@ server_socket (int _type, struct sockaddr *_saddr, int _nonblock, void (*_on_bin
 
 	if ((_type == SOCK_STREAM) && (_saddr->sa_family == AF_INET))
 	{
-		if (setsockopt (fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof (one)) < 0)
+		if (setsockopt (fd, IPPROTO_TCP, TCP_NODELAY, &optval, sizeof (optval)) < 0)
 		{
 			say_syserror ("setsockopt");
 			goto error;
 		}
 	}
 
-	if (ioctl (fd, FIONBIO, &_nonblock) < 0)
+	if (ioctl (fd, FIONBIO, &optval) < 0)
 	{
 		say_syserror ("ioctl");
 		goto error;
@@ -558,38 +556,30 @@ server_socket (int _type, struct sockaddr *_saddr, int _nonblock, void (*_on_bin
 	const char* saddr_str = saddrtoa (_saddr, buf);
 	int saddr_size = (_saddr->sa_family == AF_INET) ? sizeof (struct sockaddr_in) : sizeof(struct sockaddr_un);
 
-	if (_on_bind)
-		_on_bind (-1);
-
 	//
 	// Начинаем привязку сокета к адресу
 	//
-	u32 bind_count = 0;
+	u32 count = 0;
 	while (bind (fd, _saddr, saddr_size) < 0)
 	{
-		if ((errno != EADDRINUSE) || !_sleep)
+		if (errno != EADDRINUSE)
 		{
-			say_syserror ("bind(%s)", saddr_str);
+			say_syserror ("%s: can't bind to %s", __func__, saddr_str);
 			goto error;
 		}
 
 		//
 		// Раз в 10 секунд выводим сообщение о попытках биндинга
 		//
-		if (((bind_count++)%100) == 0)
-		{
-			say_syserror ("bind(%s)", saddr_str);
-			say_info ("will retry binding after 1 seconds.");
-		}
+		if (((count++)%100) == 0)
+			say_syserror ("%s: can't bind to %s, retry after 1s", __func__, saddr_str);
 
 		//
-		// Ждём с помощью переданной функции в течении десятой секунды. Здесь
-		// нельзя ставить большое время ожидания, чтобы порт мог быть захвачен
-		// как можно быстрее
+		// Ждём 0.1 секунды. Больше нельзя, пытаемся захватить порт побыстрее
 		//
-		if (_sleep (0.1) < 0)
+		if (fiber_sleep (0.1) < 0)
 		{
-			say_warn ("%s: abort sleep on bind", __func__);
+			assert (fiber_is_cancelled (fiber));
 			goto error;
 		}
 
@@ -606,14 +596,11 @@ server_socket (int _type, struct sockaddr *_saddr, int _nonblock, void (*_on_bin
 #endif
 	}
 
-	if (_on_bind)
-		_on_bind (fd);
-
 	if (_type == SOCK_STREAM)
 	{
 		if (listen (fd, cfg.backlog) < 0)
 		{
-			say_syserror ("listen");
+			say_syserror ("%s: can't listen on %s", __func__, saddr_str);
 			goto error;
 		}
 	}
@@ -637,71 +624,51 @@ error:
 }
 
 void
-tcp_server_stop (struct tcp_server_state* _state)
+tcp_acceptor (va_list _ap)
 {
-	if (_state->io.fd == -1)
-		return;
+	const char* addr = va_arg (_ap, const char*);
+	tcpacceptor h    = va_arg (_ap, tcpacceptor);
+	void*       data = va_arg (_ap, void*);
 
-	if (((struct sockaddr *)&_state->saddr)->sa_family == AF_UNIX)
-		unlink (((struct sockaddr_un *)&_state->saddr)->sun_path);
-
-	ev_io_stop (&_state->io);
-	close (_state->io.fd);
-	_state->io.fd = -1;
-}
-
-void
-tcp_server (va_list _ap)
-{
-	struct tcp_server_state state;
-	state.io.coro = 1;
-	state.addr    = va_arg(_ap, const char*);
-	state.handler = va_arg(_ap, void (*)(int, void*, struct tcp_server_state*));
-	state.on_bind = va_arg(_ap, void (*)(int fd));
-	state.data    = va_arg(_ap, void*);
+	struct sockaddr_storage saddr;
+	int fd = 1;
 
 	//
 	// Проверяем корректность задания адреса
 	//
-	if (!state.addr)
+	if (!addr)
+	{
+		say_error ("%s: no addr", __func__);
 		return;
-	if (atosaddr (state.addr, (struct sockaddr *)&state.saddr) < 0)
+	}
+	if (atosaddr (addr, (struct sockaddr*)&saddr) < 0)
+	{
+		say_error ("%s: bad addr %s", __func__, addr);
 		return;
+	}
 
 	//
 	// Открываем сокет, на котором будем слушать входящие соединения
 	//
-	int fd;
-	if ((fd = server_socket (SOCK_STREAM, (struct sockaddr*)&state.saddr, 1, state.on_bind, fiber_sleep)) < 0)
+	if ((fd = server_socket (SOCK_STREAM, (struct sockaddr*)&saddr)) < 0)
 		return;
+
 	//
 	// Тип сокета
 	//
-	int af_inet = ((struct sockaddr *)&state.saddr)->sa_family == AF_INET;
-
+	int af_inet = ((struct sockaddr *)&saddr)->sa_family == AF_INET;
 	@try
 	{
-		//
-		// Запускаем обработку событий на сокете входящих соединений
-		//
-		ev_io_init (&state.io, (void *)fiber, fd, EV_READ);
-		ev_io_start (&state.io);
-
 		//
 		// Цикл приёма входящих соединений
 		//
 		for (;;)
 		{
 			//
-			// Ждём входящее соединение или сообщения NULL
+			// Ждём входящие соединения или сообщения NULL
 			//
-			void* w = fiber_yield ();
-			assert (!w || (w == &state.io));
-			if (!w)
+			if (fiber_io_ready (fd, EV_READ, 0) < 0)
 			{
-				//
-				// Сообщение NULL может прислать только fiber_cancel
-				//
 				assert (fiber_is_cancelled (fiber));
 				return;
 			}
@@ -713,17 +680,10 @@ tcp_server (va_list _ap)
 			while ((cfd = accept (fd, NULL, NULL)) > 0)
 			{
 				//
-				// Параметр для передачи в вызовы настройки сокета
+				// Переводим принятый сокет клиента в неблокирующий режим
 				//
-				static const int one = 1;
-
-				//
-				// Не удалось установить для сокета отсутствие блокировки при
-				// ожидании данных. Обрабатывать такие сокеты нельзя, так как
-				// это полностью заблокирует работу инстанса. Но и останавливать
-				// обработку нет смысла, возможно это временные проблемы
-				//
-				if (ioctl (cfd, FIONBIO, &one) < 0)
+				int optval = 1;
+				if (ioctl (cfd, FIONBIO, &optval) < 0)
 				{
 					say_syserror ("ioctl");
 					close (cfd);
@@ -736,27 +696,23 @@ tcp_server (va_list _ap)
 				if (af_inet)
 				{
 					//
-					// Ничего не делаем, ошибка не фатальная
+					// Ничего не делаем, ошибка не фатальная, только сообщаем
 					//
-					if (setsockopt (cfd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof (one)) < 0)
+					optval = 1;
+					if (setsockopt (cfd, IPPROTO_TCP, TCP_NODELAY, &optval, sizeof (optval)) < 0)
 						say_syserror ("setsockopt failed");
 				}
 
 				//
-				// Запускаем обработку входящего соединения
+				// Запускаем приём входящего соединения
 				//
-				state.handler (cfd, state.data, &state);
-
-				//
-				// Если обработчик запросил явную остановку обработки соединений
-				// (это ещё один способ прервать обработку входящих запросов)
-				//
-				if (fiber_is_cancelled (fiber) || !ev_is_active (&state.io))
+				h (cfd, data);
+				if (fiber_is_cancelled (fiber))
 					return;
 			}
 
 			//
-			// "Жёсткие" проблемы инстанса, останавливаем работу
+			// "Жёсткие" проблемы инстанса, останавливаем работу сервера
 			//
 			if ((errno == EINVAL) || (errno == EBADF) || (errno == ENOTSOCK))
 				return;
@@ -771,13 +727,12 @@ tcp_server (va_list _ap)
 				//
 				// Отключаем приём входящих соединений на время периода ожидания
 				//
-				ev_io_stop (&state.io);
 				if (fiber_sleep (0.5) < 0)
 				{
 					assert (fiber_is_cancelled (fiber));
 					return;
 				}
-				ev_io_start (&state.io);
+
 				continue;
 			}
 
@@ -792,47 +747,62 @@ tcp_server (va_list _ap)
 			// В случае всех прочих ошибок попробуем снова через секунду
 			//
 			say_syserror ("accept");
-			//
-			// Отключаем приём входящих соединений на время периода ожидания
-			//
-			ev_io_stop (&state.io);
 			if (fiber_sleep (1.0) < 0)
 			{
 				assert (fiber_is_cancelled (fiber));
 				return;
 			}
-			ev_io_start (&state.io);
+
+			//
+			// Чистим память нити
+			//
+			fiber_gc ();
 		}
+	}
+	@catch (...)
+	{
+		say_error ("%s: got exception", __func__);
 	}
 	@finally
 	{
-		tcp_server_stop (&state);
 		say_info ("tcp_server is stopped");
+		if (fd >= 0)
+		{
+			if (((struct sockaddr *)&saddr)->sa_family == AF_UNIX)
+				unlink (((struct sockaddr_un *)&saddr)->sun_path);
+			close (fd);
+		}
 	}
 }
 
 void
-udp_server (va_list _ap)
+udp_acceptor (va_list _ap)
 {
 	const char* addr = va_arg (_ap, const char*);
-	void (*handler) (const char*, ssize_t, void*) = va_arg (_ap, void (*)(const char*, ssize_t, void*));
-	void (*on_bind) (int) = va_arg (_ap, void (*)(int fd));
-	void* data = va_arg (_ap, void*);
+	udpacceptor h    = va_arg (_ap, udpacceptor);
+	void*       data = va_arg (_ap, void*);
+
+	struct sockaddr_in saddr;
+	int fd = -1;
 
 	//
 	// Проверяем корректность адреса входящих сообщений
 	//
 	if (!addr)
+	{
+		say_error ("%s: no addr", __func__);
 		return;
-	struct sockaddr_in saddr;
+	}
 	if (atosin (addr, &saddr) < 0)
+	{
+		say_error ("%s: bad addr %s", __func__, addr);
 		return;
+	}
 
 	//
 	// Сокет приёма входящих сообщений
 	//
-	int fd;
-	if ((fd = server_socket (SOCK_DGRAM, (struct sockaddr *)&saddr, 1, on_bind, NULL)) < 0)
+	if ((fd = server_socket (SOCK_DGRAM, (struct sockaddr *)&saddr)) < 0)
 		return;
 
 	//
@@ -871,8 +841,7 @@ udp_server (va_list _ap)
 			//
 			// Бесконечно ждём получения данных или остановки нити
 			//
-			int w = fiber_io_ready (fd, EV_READ, 0);
-			if (w < 0)
+			if (fiber_io_ready (fd, EV_READ, 0) < 0)
 			{
 				assert (fiber_is_cancelled (fiber));
 				break;
@@ -883,11 +852,11 @@ udp_server (va_list _ap)
 			while ((sz = recvmmsg (fd, msgvec, RECVMMSG_VEC, MSG_DONTWAIT, NULL)) > 0)
 			{
 				for (int i = 0; i < sz; ++i)
-					handler (msgvec[i].msg_hdr.msg_iov->iov_base, msgvec[i].msg_len, data);
+					h (msgvec[i].msg_hdr.msg_iov->iov_base, msgvec[i].msg_len, data);
 			}
 #else
 			while ((sz = recv (fd, buf, MAXUDPPACKETLEN, MSG_DONTWAIT)) > 0)
-				handler (buf, sz, data);
+				h (buf, sz, data);
 #endif
 			if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)
 				continue;
@@ -905,34 +874,40 @@ udp_server (va_list _ap)
 			fiber_gc ();
 		}
 	}
+	@catch (...)
+	{
+		say_error ("%s: got exception", __func__);
+	}
 	@finally
 	{
+		say_info ("udp_server is stopped");
+		if (fd >= 0)
+			close (fd);
 		free (buf);
 		free (iovec);
 		free (msgvec);
-		close (fd);
 	}
 }
 
 int
-atosin(const char *orig, struct sockaddr_in *addr)
+atosin(const char* _in, struct sockaddr_in* _out)
 {
 	int port;
-	addr->sin_family = AF_UNSPEC;
+	_out->sin_family = AF_UNSPEC;
 
-	if (orig == NULL || *orig == 0) {
+	if (_in == NULL || *_in == 0) {
 		say_warn("empty addr, using INADDR_ANY");
-		addr->sin_addr.s_addr = INADDR_ANY;
+		_out->sin_addr.s_addr = INADDR_ANY;
 		return -1;
 	}
 
-	if (strlen(orig) > 24) {
-		say_error("too long addr: %s", orig);
+	if (strlen(_in) > 24) {
+		say_error("too long addr: %s", _in);
 		return -1;
 	}
 
 	char str[25];
-	strncpy(str, orig, 25);
+	strncpy(str, _in, 25);
 	str[24] = 0;
 
 	char *colon = strchr(str, ':');
@@ -945,45 +920,45 @@ atosin(const char *orig, struct sockaddr_in *addr)
 	}
 
 	if (port <= 0 || port >= UINT16_MAX) {
-		say_error("bad port in addr: %s", orig);
+		say_error("bad port in addr: %s", _in);
 		return -1;
 	}
 
-	memset(addr, 0, sizeof(*addr));
+	memset(_out, 0, sizeof(*_out));
 
 	if (colon == NULL || colon == str) { /* "33013" ":33013" */
-		addr->sin_addr.s_addr = INADDR_ANY;
+		_out->sin_addr.s_addr = INADDR_ANY;
 	} else {
-		if (inet_aton(str, &addr->sin_addr) == 0) {
+		if (inet_aton(str, &_out->sin_addr) == 0) {
 			say_syserror("inet_aton");
 			return -1;
 		}
 	}
 
-	addr->sin_family = AF_INET;
-	addr->sin_port = htons(port);
+	_out->sin_family = AF_INET;
+	_out->sin_port = htons(port);
 	return 0;
 }
 
 int
-atosun(const char *str, struct sockaddr_un *addr)
+atosun(const char* _in, struct sockaddr_un* _out)
 {
-	if (strlen(str) + 1 > sizeof(addr->sun_path)) {
-		say_error("too long addr: %s", str);
+	if (strlen(_in) + 1 > sizeof(_out->sun_path)) {
+		say_error("too long addr: %s", _in);
 		return -1;
 	}
-	addr->sun_family = AF_UNIX;
-	strcpy(addr->sun_path, str);
+	_out->sun_family = AF_UNIX;
+	strcpy(_out->sun_path, _in);
 	return 0;
 }
 
 int
-atosaddr(const char *str, struct sockaddr *addr)
+atosaddr(const char* _in, struct sockaddr* _out)
 {
-	if ((*str == '.' && *(str + 1) == '/') || *str == '/')
-		return atosun(str, (struct sockaddr_un *)addr);
+	if ((*_in == '.' && *(_in + 1) == '/') || *_in == '/')
+		return atosun(_in, (struct sockaddr_un *)_out);
 	else
-		return atosin(str, (struct sockaddr_in *)addr);
+		return atosin(_in, (struct sockaddr_in *)_out);
 }
 
 const char*

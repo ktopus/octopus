@@ -246,7 +246,7 @@ notify_handler_find (u16 _code)
  * @brief Обработчик входящих блоков, содержащих @a iproto уведомления
  */
 static void
-notify_hadler (void* _buf, ssize_t _len, void* _revents _unused_)
+notify_acceptor (const void* _buf, ssize_t _len, void* _data _unused_)
 {
 	//
 	// Число обработанных уведомлений блока
@@ -427,8 +427,8 @@ notify_reload (struct octopus_cfg* _old _unused_, struct octopus_cfg* _new)
 	//
 #if CFG_primary_addr
 	if (_new->primary_addr)
-		g_notify_handler = fiber_create ("notify/receiver", udp_server, _new->primary_addr,
-										 notify_hadler, NULL, NULL);
+		g_notify_handler = fiber_create ("notify/receiver", udp_acceptor, _new->primary_addr,
+										 notify_acceptor, NULL);
 #endif
 }
 

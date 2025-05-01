@@ -85,7 +85,7 @@ struct iproto {
 		 * Данная форма используется только внутри octopus. Такое разделение
 		 * сделано, чтобы обработчики iproto-запросов в модулях не заморачивались
 		 * на предмет была ли выполнена трансляция идентификатора шарда или нет.
-		 * Они, как и прежде, могут пользоваться только shard_id.
+		 * Они, как и прежде, могут пользоваться только shard_id или shard_id_full.
 		 */
 		struct
 		{
@@ -123,7 +123,10 @@ struct iproto {
 } __attribute__((packed));
 
 /**
- * @brief Заголовок ответа
+ * @brief Заголовок ответа с кодом
+ *
+ * Наиболее часто используемый вариант ответного сообщения с кодом, который
+ * позволяет различать сообщения с результатами и сообщения об ошибках.
  *
  * Заголовок ответа включает общий заголовок протокола, при этом размер
  * данных (@a data_len) считается вместе с @a ret_code. То есть:
@@ -134,6 +137,10 @@ struct iproto {
 struct iproto_retcode {
 	/**
 	 * @name Заголовок iproto
+	 *
+	 * Должен полностью повторять определение iproto. Сделано так для того,
+	 * чтобы с точки зрения кода можно было использовать iproto_retcode
+	 * ровно так же как и iproto.
 	 */
 	/** @{*/
 	uint16_t msg_code;
@@ -179,9 +186,9 @@ union iproto_any_header {
  * завершающиеся на 0 - это не ошибки, они говорят, что запрос выполнен, но
  * возможны варианты.
  */
-#define ERROR_CODES(_)					    \
+#define ERROR_CODES(_) \
 	_(ERR_CODE_OK,                    0x00000000, "ok") \
-	_(ERR_CODE_NONMASTER,             0x00000102, "non master connection, but it should be") \
+	_(ERR_CODE_NONMASTER,             0x00000102, "non leader connection, but it should be") \
 	_(ERR_CODE_ILLEGAL_PARAMS,        0x00000202, "illegal parametrs") \
 	_(ERR_CODE_BAD_UID,               0x00000302, "uid not from this storage range") \
 	_(ERR_CODE_NODE_IS_RO,            0x00000401, "node is marked as read-only") \
@@ -190,12 +197,12 @@ union iproto_any_header {
 	_(ERR_CODE_MEMORY_ISSUE,          0x00000701, "some memory issues") \
 	_(ERR_CODE_BAD_INTEGRITY,         0x00000802, "bad integrity") \
 	_(ERR_CODE_UNSUPPORTED_COMMAND,   0x00000a02, "unsupported command") \
-	/* gap due to silverproxy */					\
+	/* gap due to silverproxy */ \
 	_(ERR_CODE_CANNOT_REGISTER,       0x00001801, "can't register new user") \
 	_(ERR_CODE_CANNOT_INIT_ALERT_ID,  0x00001a01, "can't generate alert id") \
 	_(ERR_CODE_CANNOT_DEL,            0x00001b02, "can't del node") \
 	_(ERR_CODE_USER_NOT_REGISTERED,   0x00001c02, "user isn't registered") \
-	/* silversearch error codes */					\
+	/* silversearch error codes */ \
 	_(ERR_CODE_SYNTAX_ERROR,          0x00001d02, "syntax error in query") \
 	_(ERR_CODE_WRONG_FIELD,           0x00001e02, "unknown field") \
 	_(ERR_CODE_WRONG_NUMBER,          0x00001f02, "number value is out of range") \
@@ -205,19 +212,19 @@ union iproto_any_header {
 	_(ERR_CODE_NOTHING,               0x00002400, "nothing to do (not an error)") \
 	_(ERR_CODE_UPDATE_ID,             0x00002502, "id's update") \
 	_(ERR_CODE_WRONG_VERSION,         0x00002602, "unsupported version of protocol") \
-	/* other generic error codes */					\
+	/* other generic error codes */ \
 	_(ERR_CODE_UNKNOWN_ERROR,         0x00002702, "unknown error") \
-	_(ERR_CODE_NODE_NOT_FOUND,	  0x00003102, "node isn't found")      \
-	_(ERR_CODE_NODE_FOUND,		  0x00003702, "node is found") \
-	_(ERR_CODE_INDEX_VIOLATION,	  0x00003802, "some index violation occur") \
-	_(ERR_CODE_NO_SUCH_NAMESPACE,	  0x00003902, "there is no such namespace") \
+	_(ERR_CODE_NODE_NOT_FOUND,        0x00003102, "node isn't found")      \
+	_(ERR_CODE_NODE_FOUND,            0x00003702, "node is found") \
+	_(ERR_CODE_INDEX_VIOLATION,       0x00003802, "some index violation occur") \
+	_(ERR_CODE_NO_SUCH_NAMESPACE,     0x00003902, "there is no such namespace") \
 	_(ERR_CODE_NAUTH_OK,              0x00004000, "non authoritative ok") \
 	_(ERR_CODE_REDIRECT,              0x00004102, "redirect")	\
-	_(ERR_CODE_LEADER_UNKNOW,	  0x00004202, "leader unknown") \
-	_(ERR_CODE_SERVER_TIMEOUT,	  0x00004301, "server timeout") \
+	_(ERR_CODE_LEADER_UNKNOW,         0x00004202, "leader unknown") \
+	_(ERR_CODE_SERVER_TIMEOUT,        0x00004301, "server timeout") \
  	_(ERR_CODE_BAD_CONNECTION,        0x00004402, "connect to other server is bad") \
 	/* rlimit error codes */ \
-	_(ERR_CODE_RATE_LIMIT_REACHED,	  0x00005002, "rate limit is reached")
+	_(ERR_CODE_RATE_LIMIT_REACHED,    0x00005002, "rate limit is reached")
 
 
 /* Macros to define enum and corresponding strings. */

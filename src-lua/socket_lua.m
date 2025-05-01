@@ -100,72 +100,40 @@ luaO_socket_connect0 (lua_State* _L)
 	//
 	// Выполняем соединение
 	//
-	int state = tcp_connect (&daddr, NULL, t);
+	int state = -4;
+	@try
+	{
+		state = fiber_connect (&daddr, t);
+	}
+	@catch (...)
+	{}
+
+	//
+	// Дешифровка состояний
+	//
 	switch (state)
 	{
-		case tac_error:
+		case -1:
+			say_error ("%s: connection to '%s' timeout", __func__, a);
+			state = -1;
+			break;
+
+		case -2:
+			say_error ("%s: connection to '%s' is cancelled", __func__, a);
+			state = -1;
+			break;
+
+		case -3:
 			say_error ("%s: can't connect to '%s' with error %s", __func__, a,
 						strerror_o (errno));
 			state = -1;
 			break;
 
-		case tac_null:
-			say_error ("%s: connection to '%s' is cancelled", __func__, a);
+		case -4:
+			say_error ("%s: wrong connect to '%s' event", __func__, a);
 			state = -1;
 			break;
-
-		case tac_alien_event:
-			say_error ("%s: wrong tcp_connect event", __func__);
-			state = -1;
-			break;
-
-		default:
-			break;
 	}
-
-	//
-	// Настраиваем размер буфера для приёма данных. В неблокирующий режим
-	// соединение переведёт tcp_async_connect. Внимание!!! При задании
-	// маленького буфера загрузка начинает дико тормозить. Явное задание
-	// размера буфера осталось исторически, сейчас и с настройками сокета
-	// по умолчанию всё быстро работает
-	//
-	int param = 256*1024;
-	if ((state >= 0) && (setsockopt (state, SOL_SOCKET, SO_RCVBUF, &param, sizeof (param)) < 0))
-	{
-		say_syserror ("%s: setsockopt", __func__);
-		close (state);
-		state = -1;
-	}
-
-	//
-	// Настраиваем сохранение соединения после обмена данными
-	//
-	param = 1;
-	if ((state >= 0) && (setsockopt (state, SOL_SOCKET, SO_KEEPALIVE, &param, sizeof (param)) < 0))
-	{
-		say_syserror ("%s: setsockopt", __func__);
-		close (state);
-		state = -1;
-	}
-
-#ifdef HAVE_TCP_KEEPIDLE
-	param = 20;
-	if ((state >= 0) && (setsockopt (state, IPPROTO_TCP, TCP_KEEPIDLE, &param, sizeof (param)) < 0))
-	{
-		say_syserror ("%s: setsockopt", __func__);
-		close (state);
-		state = -1;
-	}
-
-	param = 3;
-	if ((state >= 0) && (setsockopt (state, IPPROTO_TCP, TCP_KEEPCNT, &param, sizeof (param)) < 0))
-	{
-		say_syserror ("%s: setsockopt", __func__);
-		close (state);
-		state = -1;
-	}
-#endif
 
 	//
 	// Дескриптор сокета или -1 при ошибке
@@ -173,8 +141,8 @@ luaO_socket_connect0 (lua_State* _L)
 	s->fd = state;
 
 	//
-	// Замещаем результатом работы функции все параметры,
-	// которые были на стеке при вызове lua_yield
+	// Замещаем результатом работы функции все параметры, которые были
+	// на стеке при вызове lua_yield
 	//
 	lua_settop (_L, 0);
 	return 0;
@@ -1205,8 +1173,9 @@ struct luaO_tcp_acceptor
  * не имеет ассоциированного LUA-потока.
  */
 static void
-luaO_tcp_acceptor_accept (int _fd, void* _data, struct tcp_server_state* _state _unused_)
+luaO_tcp_acceptor_accept (int _fd, void* _data)
 {
+	assert (!fiber->L);
 	assert (_fd >= 0);
 	assert (_data);
 
@@ -1225,9 +1194,9 @@ luaO_tcp_acceptor_accept (int _fd, void* _data, struct tcp_server_state* _state 
 	}
 
 	//
-	// Контекст для вызова LUA-функции
+	// Контекст для вызова LUA-функции (всегда корневой контекст)
 	//
-	lua_State* L = luaO_getL ();
+	lua_State* L = luaO_getrootL ();
 
 	//
 	// Текущий размер стека
@@ -1367,8 +1336,8 @@ luaO_tcp_acceptor_run (lua_State* _L)
 	//
 	// После запуска управление вернётся обратно в данную нить
 	//
-	s->acceptor = fiber_create ("socket/tcp_acceptor", tcp_server, a,
-								luaO_tcp_acceptor_accept, NULL, s);
+	s->acceptor = fiber_create ("socket/tcp_acceptor", tcp_acceptor, a,
+								luaO_tcp_acceptor_accept, s);
 	if (!s->acceptor)
 	{
 		lua_pushliteral (_L, "socket.tcp_acceptor_run: can't start TCP-acceptor");

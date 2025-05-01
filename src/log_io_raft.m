@@ -350,9 +350,12 @@ struct raft_msg_reply
  */
 #define LOG_ENTRY_FLAG_PERSIST_IN_PROGRESS (1 << 1)
 /**
- * @brief Данный флаг показывает, что нить, указанная в поле log_entry::waiter
- *        ждёт завершения сохранения записи на диск, а не завершения какой-либо
- *        другой операции с записью
+ * @brief Это флаг не самой записи, а нити, которая ждёт завершения какой-либо
+ *        операции с этой записью
+ *
+ * Данный флаг показывает, что нить, указанная в поле log_entry::waiter
+ * ждёт завершения сохранения записи на диск, а не завершения какой-либо
+ * другой операции с записью.
  *
  * Например при сохранении записи на лидере в режиме RAFT мы можем ждать
  * ответов от других инстансов, параллельно запустив сохранение записи в
@@ -390,7 +393,53 @@ struct raft_msg_reply
  * либо загружены либо из генерируют запросы клиентов.
  */
 #define LOG_ENTRY_FLAG_SOURCE_LOCAL (1 << 6)
+
+/**
+ * @brief Маска для полного набора флагов
+ */
+#define LOG_ENTRY_FLAGS_ANY 0xFF
 /** @}*/
+
+/**
+ * @brief Структура для связывания нитей в список ожидания операций над
+ *        записью
+ */
+typedef struct log_entry_waiter
+{
+	/**
+	 * @brief Поле для связывания нитей в очередь
+	 */
+	TAILQ_ENTRY(log_entry_waiter) link;
+
+	/**
+	 * @brief Флаги, показывающие чего именно ждёт данная нить
+	 *
+	 * На текущий момент это только флаг LOG_ENRTY_FLAG_PERSIST_WAIT_SUBMIT
+	 * или его отсутствие для нитей, которые ожидают другой операции над
+	 * записью, а не сохранения на диск.
+	 */
+	u8 flags;
+
+	/**
+	 * @name Точка, в которой выполняется ожидание
+	 *
+	 * Здесь запоминаем имя функции, в которой нить @a waiter ожидает
+	 * результата выполнения какой-либо операции с записью. Данная информация
+	 * используется при отладке, чтобы понять, из какой точки была запущена
+	 * проблемная операция, так как сам стек вызовов функций в точке сбоя
+	 * данную информацию не содержит.
+	 */
+	/** @{*/
+	const char* waitat;
+	unsigned    waitln;
+	/** @}*/
+
+	/**
+	 * @brief Нить, ожидающая завершения операции над записью
+	 */
+	struct Fiber* waiter;
+} fiber_cosumer;
+
 
 /**
  * @brief Запись в логе
@@ -406,30 +455,27 @@ struct log_entry
 	int32_t refs;
 
 	/**
-	 * @brief Все записи в логе связаны в двусвязный список
+	 * @brief Все записи в логе связаны в очередь
 	 */
 	TAILQ_ENTRY(log_entry) link;
-
-	/**
-	 * @brief Нить, которая ожидает завершения какой-либо операции с данной
-	 *        записью лога (не обязательно сохранения на диск)
-	 */
-	struct Fiber* waiter;
-
-	/**
-	 * @brief Точка, в которой выполняется ожидание
-	 *
-	 * Здесь запоминаем имя функции, в которой нить @a waiter ожидает результата
-	 * выполнения какой-либо операции с записью. Данная информация используется
-	 * при отладке, чтобы понять, из какой точки была запущена проблемная операция,
-	 * так как сам стек вызовов функций в точке сбоя данную информацию не показывает.
-	 */
-	const char* waitat;
 
 	/**
 	 * @brief Флаги состояния записи
 	 */
 	u8 flags;
+
+	/**
+	 * @brief Очередь нитей, которые ожидают завершения какой-либо операции
+	 *        с данной записью (не обязательно сохранения записи на диск)
+	 *
+	 * На одной записи может оказаться несколько ожидающих. Например на быстрых
+	 * дисках при переключении в режим RAFT мы можем успеть получить запись
+	 * через feeder, но одновременно получить её и через append. Прерывать
+	 * в этом случае recovery нельзя, так как ошибки нет и отказывать лидеру
+	 * на append тоже причин нет. Поэтому обе нити будут ждать подтверждения
+	 * одной и той же записи.
+	 */
+	TAILQ_HEAD(log_entry_waiters, log_entry_waiter) waiters;
 
 	/**
 	 * @brief Серийный номер записи в локальном журнале
@@ -562,7 +608,7 @@ log_entry_unref (struct log_entry* _o)
 	--g_raft_log_entry_refs;
 	if (--_o->refs == 0)
 	{
-		assert (!_o->waiter);
+		assert (TAILQ_EMPTY (&_o->waiters));
 
 		--g_raft_log_entries;
 		sfree (_o);
@@ -617,6 +663,66 @@ log_entry_equal_to (struct log_entry* _le, u64 _scn, u64 _prev_term, u64 _ssn,
 		return false;
 
 	return true;
+}
+
+/**
+ * @brief Сообщить о результате нитям, ожидающим завершения операции над
+ *        записью
+ *
+ * Сообщение отправляется только нитям, для которых установлены все заданные
+ * флаги.
+ *
+ * Параметр @a _rv задаёт в каком порядке сообщать о результате нитям
+ * в очереди: в прямом (@a _rv == false) или обратном (@a _rv == true).
+ *
+ * Здесь нельзя использовать cond, так как рассылка сообщений должна
+ * выполняться синхронно (то есть та нить, которая запустила рассылку
+ * должна дождаться её завершения). Это важно для тех, кому нужно
+ * продолжить работу только после полного завершения работы всех
+ * ожидающих нитей (например для прерывания всех операций над
+ * записью).
+ */
+static void
+log_entry_resume (struct log_entry* _le, u8 _flags, void* _w, bool _rv)
+{
+	assert (_le);
+
+	//
+	// Если сохранение записи кто-то ждёт, и для него установлены
+	// все заданные флаги то сообщаем о результате
+	//
+	struct log_entry_waiter* c;
+	struct log_entry_waiter* t;
+	if (_rv)
+	{
+		TAILQ_FOREACH_REVERSE_SAFE (c, &_le->waiters, log_entry_waiters, link, t)
+		{
+			assert (c->waiter);
+			if ((c->flags&_flags) == c->flags)
+			{
+				say_debug3 ("%s: reverse resume %s with f = %"PRIu8" at %s:%d of "
+							"ssn:%"PRIu64, __func__, c->waiter->name, c->flags,
+							c->waitat, c->waitln, _le->ssn);
+
+				fiber_resume (c->waiter, _w);
+			}
+		}
+	}
+	else
+	{
+		TAILQ_FOREACH_SAFE (c, &_le->waiters, link, t)
+		{
+			assert (c->waiter);
+			if ((c->flags&_flags) == c->flags)
+			{
+				say_debug3 ("%s: resume %s with f = %"PRIu8" at %s:%d of ssn:%"PRIu64,
+							__func__, c->waiter->name, c->flags, c->waitat, c->waitln,
+							_le->ssn);
+
+				fiber_resume (c->waiter, _w);
+			}
+		}
+	}
 }
 
 /**
@@ -1506,7 +1612,7 @@ raft_wlog_commit (Raft* _self, struct log_entry* _le)
 {
 	assert (_self && _le);
 	assert (!TAILQ_EMPTY (&_self->m_log));
-	assert (!_le->waiter);
+	assert (TAILQ_EMPTY (&_le->waiters));
 	assert (_le->flags&LOG_ENTRY_FLAG_PERSIST);
 	assert (rcvr_wlog ());
 
@@ -1545,10 +1651,16 @@ raft_wlog_commit (Raft* _self, struct log_entry* _le)
 	// Идёт как часть сохранения заданной записи и поэтому может быть
 	// прервана и заданная запись останется незакоммиченной
 	//
-	_le->waiter = fiber;
-	_le->waitat = __func__;
+	struct log_entry_waiter waiter =
+		{
+			.flags  = 0,
+			.waitat = __func__,
+			.waitln = __LINE__,
+			.waiter = fiber
+		};
+	TAILQ_INSERT_TAIL (&_le->waiters, &waiter, link);
 	int r = raft_wlog_row (&row, iov, nelem (iov), NULL);
-	_le->waiter = nil;
+	TAILQ_REMOVE (&_le->waiters, &waiter, link);
 
 	return r;
 }
@@ -1742,8 +1854,7 @@ raft_wlog_entry_fb (va_list _ap)
 	//
 	// Если сохранение записи кто-то ждёт, то "возвращаем" результат
 	//
-	if ((le->flags&LOG_ENRTY_FLAG_PERSIST_WAIT_SUBMIT) && le->waiter)
-		fiber_resume (le->waiter, (void*)r);
+	log_entry_resume (le, LOG_ENRTY_FLAG_PERSIST_WAIT_SUBMIT, (void*)r, false);
 
 	//
 	// Освобождаем свою ссылку на запись
@@ -1757,33 +1868,30 @@ raft_wlog_entry_fb (va_list _ap)
  * @return Результат сохранения записи в журнале или результат запуска этого
  *         сохранения.
  *
- * Если журнал будет блокировать нить на время сохранения данных в журнал, то
- * всегда делаем сохранение записи через вспомогательную нить, так как даже
- * в режиме загрузки записей через recover_row сохранение записи может быть
- * отменено, но при этом отметки о сохранении записей должны быть проставлены,
- * чтобы не возникло проблем с дальнейшей работой.
+ * Если журнал будет блокировать нить на время сохранения данных в журнал
+ * (WLOG_MODE_SUBMIT_WOULDYIELD), то всегда делаем сохранение записи через
+ * вспомогательную нить, так как само сохранение записи может быть отменено
+ * только при ошибке, но при этом может быть прервано ожидание сохранения
+ * записи.
  *
  * Параметр @a _wait указывает надо ли повисать на ожидании сохранения записи
- * в журнале или надо только запустить нить сохранения и выйти.
+ * в журнале или надо только запустить нить сохранения и выйти для запуска
+ * параллельных операций.
  */
 static bool
 raft_wlog_entry (Raft* _self, struct log_entry* _le, bool _wait)
 {
-	assert (_self && _le);
-
-	if (_le->waiter || (_le->flags&(LOG_ENTRY_FLAG_PERSIST|LOG_ENTRY_FLAG_PERSIST_FAILED|LOG_ENRTY_FLAG_PERSIST_WAIT_SUBMIT)))
-		panic ("%s: _le->waiter = %p, _le->waitat = %s, _le->flags = %"PRIu8,
-			   __func__, _le->waiter, _le->waitat, _le->flags);
-
-	assert (!_le->waiter);
-	assert ((_le->flags&(LOG_ENTRY_FLAG_PERSIST|LOG_ENTRY_FLAG_PERSIST_FAILED|LOG_ENRTY_FLAG_PERSIST_WAIT_SUBMIT)) == 0);
+	assert (_self);
+	assert (_le);
 	assert ((_le->tag&TAG_TYPE_MASK) == TAG_TYPE_XLOG);
+	assert ((_le->flags&(LOG_ENTRY_FLAG_PERSIST|LOG_ENTRY_FLAG_PERSIST_FAILED)) == 0);
 
 	//
-	// Если запись находится в процессе сохранения в журнале, то повисаем на
-	// ожидании уже ранее запущенного сохранения. Это конечно практически
-	// невероятная ситуация, но теоретически возможная, поэтому её учитываем
+	// Если запись уже находится в процессе сохранения в журнале, то повисаем
+	// на ожидании уже ранее запущенного сохранения (причём сама запись может
+	// быть запущена и ожидаться другой нитью)
 	//
+	struct log_entry_waiter waiter = {};
 	if (_le->flags&LOG_ENTRY_FLAG_PERSIST_IN_PROGRESS)
 	{
 		//
@@ -1793,15 +1901,19 @@ raft_wlog_entry (Raft* _self, struct log_entry* _le, bool _wait)
 		if (!_wait)
 			return true;
 
-		_le->flags |= LOG_ENRTY_FLAG_PERSIST_WAIT_SUBMIT;
-		_le->waiter = fiber;
-		_le->waitat = __func__;
+		//
+		// Иначе настраиваемся на ожидание
+		//
+		waiter.flags  = LOG_ENRTY_FLAG_PERSIST_WAIT_SUBMIT;
+		waiter.waitat = __func__;
+		waiter.waitln = __LINE__;
+		waiter.waiter = fiber;
+		TAILQ_INSERT_TAIL (&_le->waiters, &waiter, link);
 	}
-
 	//
 	// Если сохранение записи ещё не запущено
 	//
-	if (!_le->waiter)
+	else
 	{
 		//
 		// Если журнал будет блокировать данную нить на ожидании сохранения
@@ -1810,22 +1922,25 @@ raft_wlog_entry (Raft* _self, struct log_entry* _le, bool _wait)
 		if ([rcvr_wlog () mode]&WLOG_MODE_SUBMIT_WOULDYIELD)
 		{
 			//
-			// В любом случае создаём нить и если она повисла на yield то только
-			// тогда проверяем нужно ли ждать сохранения записи и если да, то
-			// отмечаем себя для ожидания
+			// В любом случае создаём нить и если она повисла на yield то
+			// только тогда проверяем нужно ли ждать сохранения записи и
+			// если да, то настраиваемся на ожидание
 			//
-			// Если нить не создалась, то это значит, что всё отработало синхронно
-			// и можно сразу приступать к анализу результата ничего не ожидая
+			// Если нить не создалась, то это значит, что всё отработало
+			// синхронно и можно сразу приступать к анализу результата
+			// ничего не ожидая
 			//
-			// Случай невозможности создания нити по каким-либо системным причинам
-			// отсекается в самом коде fiber_create завершением приложения, так что
-			// его не учитываем
+			// Случай невозможности создания нити по каким-либо системным
+			// причинам отсекается в самом коде fiber_create завершением
+			// приложения, так что его не учитываем
 			//
 			if (fiber_create ("raft/wlog_entry", raft_wlog_entry_fb, (int)_self->m_id, _le) && _wait)
 			{
-				_le->flags |= LOG_ENRTY_FLAG_PERSIST_WAIT_SUBMIT;
-				_le->waiter = fiber;
-				_le->waitat = __func__;
+				waiter.flags  = LOG_ENRTY_FLAG_PERSIST_WAIT_SUBMIT;
+				waiter.waitat = __func__;
+				waiter.waitln = __LINE__;
+				waiter.waiter = fiber;
+				TAILQ_INSERT_TAIL (&_le->waiters, &waiter, link);
 			}
 		}
 		//
@@ -1839,18 +1954,21 @@ raft_wlog_entry (Raft* _self, struct log_entry* _le, bool _wait)
 	}
 
 	//
-	// Если нить сохранения записи висит на ожидании результата операции и
-	// данная нить должна подождать результат, то так же повисаем на ожидании
+	// Если было настроено ожидание сохранения записи
 	//
-	if (_le->waiter)
+	if (waiter.waiter)
+	{
+		//
+		// Повисаем на ожидании
+		//
 		fiber_yield ();
-	fiber_wake_cancel (fiber);
+		fiber_wake_cancel (fiber);
 
-	//
-	// Отключаемся от ожидания завершения сохранения записи
-	//
-	_le->flags &= ~LOG_ENRTY_FLAG_PERSIST_WAIT_SUBMIT;
-	_le->waiter = nil;
+		//
+		// Отключаемся от ожидания записи
+		//
+		TAILQ_REMOVE (&_le->waiters, &waiter, link);
+	}
 
 	//
 	// Возвращаем либо успех/неуспех сохранения записи или успех/неуспех
@@ -2019,8 +2137,8 @@ raft_waiters_break (Raft* _self)
 	// здесь так же выполнялась в обратном порядке
 	//
 	struct log_entry* le;
-	struct log_entry* tmp;
-	TAILQ_FOREACH_REVERSE_SAFE (le, &_self->m_log, log_tailq, link, tmp)
+	struct log_entry* t;
+	TAILQ_FOREACH_REVERSE_SAFE (le, &_self->m_log, log_tailq, link, t)
 	{
 		//
 		// Проходим только до закоммиченной записи, так как до неё никаких
@@ -2030,10 +2148,11 @@ raft_waiters_break (Raft* _self)
 			break;
 
 		//
-		// Прерываем ждущую нить. Если нить ждала сохранения записи на диск или
-		// кворума, то она сама вернёт результат клиенту. Поэтому прерываем нити
-		// с конца лога, чтобы возврат результатов выполнялся в порядке, обратном
-		// добавлению записей в журнал и правильно откатывались сделанные изменения
+		// Прерываем ждущие нити. Если нити ждали сохранения записи на диск или
+		// кворума, то они сами вернут результат клиенту. Поэтому прерываем нити
+		// с конца лога и с конца очереди ожидания, чтобы возврат результатов
+		// выполнялся в порядке, обратном добавлению записей в журнал и повисанию
+		// на ожидании и правильно откатывались сделанные изменения
 		//
 		// При этом прерывание делается в синхронном режиме, чтобы гарантировать
 		// что после завершения данной процедуры все обработчики будут прерваны
@@ -2041,13 +2160,7 @@ raft_waiters_break (Raft* _self)
 		// Здесь прерывание делаем именно с помощью fiber_resume (..., NULL), так
 		// как завершаться нити или нет она должна решать сама
 		//
-		if (le->waiter)
-		{
-			say_debug3 ("%s: shard:%"PRIu16" resume '%s' at '%s' of ssn:%"PRIu64,
-						__func__, _self->m_id, le->waiter->name, le->waitat, le->ssn);
-
-			fiber_resume (le->waiter, NULL);
-		}
+		log_entry_resume (le, LOG_ENTRY_FLAGS_ANY, NULL, true);
 	}
 }
 
@@ -2228,7 +2341,7 @@ raft_as_leader (Raft* _self)
 			struct log_entry* le;
 			TAILQ_FOREACH (le, &_self->m_log, link)
 			{
-				assert (!le->waiter && ((le->flags&LOG_ENTRY_FLAG_PERSIST) != 0));
+				assert (TAILQ_EMPTY (&le->waiters) && ((le->flags&LOG_ENTRY_FLAG_PERSIST) != 0));
 			}
 		}
 #endif
@@ -2329,7 +2442,7 @@ raft_as_candidate (Raft* _self, u64 _term)
 			struct log_entry* le;
 			TAILQ_FOREACH (le, &_self->m_log, link)
 			{
-				assert (!le->waiter && ((le->flags&LOG_ENTRY_FLAG_PERSIST) != 0));
+				assert (TAILQ_EMPTY (&le->waiters) && ((le->flags&LOG_ENTRY_FLAG_PERSIST) != 0));
 			}
 		}
 #endif
@@ -2576,9 +2689,8 @@ raft_log_entry_alloc_dummy (Raft* _self, u64 _prev_term, u64 _scn, u64 _term)
 	//
 	struct log_entry* le = salloc (sizeof (struct log_entry));
 	le->refs      = 1;
-	le->waiter    = nil;
-	le->waitat    = NULL;
 	le->flags     = LOG_ENTRY_FLAG_PERSIST|LOG_ENTRY_FLAG_DUMMY;
+	TAILQ_INIT (&le->waiters);
 	le->scn       = _scn;
 	le->prev_term = _prev_term;
 	le->ssn       = _scn;
@@ -2656,9 +2768,8 @@ raft_log_entry_alloc (Raft* _self, int _state, u64 _scn, u64 _prev_term, u64 _ss
 							"bad object size" : "can't allocate object");
 
 	le->refs      = 1;
-	le->waiter    = nil;
-	le->waitat    = NULL;
 	le->flags     = _state;
+	TAILQ_INIT (&le->waiters);
 	le->scn       = _scn;
 	le->prev_term = _prev_term;
 	le->ssn       = _ssn;
@@ -2779,7 +2890,7 @@ raft_log_truncate (Raft* _self, u64 _needle)
 	say_debug3 ("%s: shard:%"PRIu16" ssn:%"PRIu64, __func__, _self->m_id, _needle);
 
 	struct log_entry* le;
-	struct log_entry* tmp;
+	struct log_entry* t;
 
 	//
 	// Первый проход по списку записей с отменой нитей, ожидающих завершения
@@ -2788,7 +2899,7 @@ raft_log_truncate (Raft* _self, u64 _needle)
 	// При первом проходе удаление не делаем, так как прерванные нити могут
 	// сами удалять записи из лога в зависимости от локальных условий
 	//
-	TAILQ_FOREACH_REVERSE_SAFE (le, &_self->m_log, log_tailq, link, tmp)
+	TAILQ_FOREACH_REVERSE_SAFE (le, &_self->m_log, log_tailq, link, t)
 	{
 		//
 		// Останавливаемся, как только ушли за удаляемую запись
@@ -2802,24 +2913,18 @@ raft_log_truncate (Raft* _self, u64 _needle)
 		assert (_self->m_committed->ssn < le->ssn);
 
 		//
-		// Прерываем нить, ждущую сохранения записи в журнал или получения
+		// Прерываем нити, ждущие сохранения записи в журнал или получения
 		// кворума
 		//
 		// Здесь прерывание делаем именно с помощью fiber_resume (..., NULL),
 		// так как завершаться нити или нет она должна решать сама
 		//
-		if (le->waiter)
-		{
-			say_debug3 ("%s: shard:%"PRIu16" resume '%s' at '%s' of ssn:%"PRIu64,
-						__func__, _self->m_id, le->waiter->name, le->waitat, le->ssn);
-
-			fiber_resume (le->waiter, NULL);
-		}
+		log_entry_resume (le, LOG_ENTRY_FLAGS_ANY, NULL, true);
 
 		//
 		// Здесь запись уже никто не может держать
 		//
-		assert (!le->waiter);
+		assert (TAILQ_EMPTY (&le->waiters));
 	}
 
 	//
@@ -2827,7 +2932,7 @@ raft_log_truncate (Raft* _self, u64 _needle)
 	// поэтому их можно удалять из лога. Удаляем с конца, чтобы обеспечить
 	// контроль за порядком удаления
 	//
-	TAILQ_FOREACH_REVERSE_SAFE (le, &_self->m_log, log_tailq, link, tmp)
+	TAILQ_FOREACH_REVERSE_SAFE (le, &_self->m_log, log_tailq, link, t)
 	{
 		//
 		// Останавливаемся, как только ушли за удаляемую запись
@@ -2838,7 +2943,7 @@ raft_log_truncate (Raft* _self, u64 _needle)
 		//
 		// Здесь запись не должна держать никакая ожидающая нить
 		//
-		assert (!le->waiter);
+		assert (TAILQ_EMPTY (&le->waiters));
 
 		//
 		// Выводим сообщение об удалении в лог
@@ -2936,9 +3041,9 @@ raft_log_apply_to (Raft* _self)
 		assert ((le->flags&LOG_ENTRY_FLAG_DUMMY) == 0);
 
 		//
-		// Здесь у записи не должно быть ждущей нити
+		// Здесь у записи не должно быть ждущих нитей
 		//
-		assert (!le->waiter);
+		assert (TAILQ_EMPTY (&le->waiters));
 
 		//
 		// Применяем запись к шарду и сдвигаем указатель на последнюю
@@ -2952,8 +3057,8 @@ raft_log_apply_to (Raft* _self)
 	// больше не понадобятся
 	//
 	struct log_entry* le;
-	struct log_entry* tmp;
-	TAILQ_FOREACH_SAFE (le, &_self->m_log, link, tmp)
+	struct log_entry* t;
+	TAILQ_FOREACH_SAFE (le, &_self->m_log, link, t)
 	{
 		//
 		// Заканчиваем, как только добрались до последней применённой записи.
@@ -2969,9 +3074,9 @@ raft_log_apply_to (Raft* _self)
 		assert (le->ssn < _self->m_applied->ssn);
 
 		//
-		// Здесь у записи не должно быть ждущей нити
+		// Здесь у записи не должно быть ждущих нитей
 		//
-		assert (!le->waiter);
+		assert (TAILQ_EMPTY (&le->waiters));
 
 		//
 		// Удаляем запись с головы лога
@@ -3053,11 +3158,6 @@ raft_log_commit_to (Raft* _self, u64 _ssn)
 		assert ((le->flags&LOG_ENTRY_FLAG_DUMMY) == 0);
 
 		//
-		// Текущая нить не может быть в ожидающих на подтверждаемой записи
-		//
-		assert (le->waiter != fiber);
-
-		//
 		// Маркируем запись лога как закоммиченную
 		//
 		raft_log_entry_commit (_self, le);
@@ -3087,18 +3187,15 @@ raft_log_commit_to (Raft* _self, u64 _ssn)
 		// Здесь прерывание делаем именно с помощью fiber_resume (..., NULL),
 		// так как завершаться нити или нет она должна решать сама
 		//
-		if (le->waiter)
-		{
-			say_debug3 ("%s: shard:%"PRIu16" resume '%s' at '%s' for ssn:%"PRIu64" by ssn:%"PRIu64,
-						__func__, _self->m_id, le->waiter->name, le->waitat, le->ssn, _ssn);
-
-			fiber_resume (le->waiter, NULL);
-		}
+		// FIXME: а что если сейчас ждёт запись процесс recover_row, он
+		//        обломается?
+		//
+		log_entry_resume (le, LOG_ENTRY_FLAGS_ANY, NULL, false);
 
 		//
-		// Прерванная нить должна очистить поле le->waiter
+		// Больше нить никто не должен ждать
 		//
-		assert (!le->waiter);
+		assert (TAILQ_EMPTY (&le->waiters));
 	}
 
 	//
@@ -3959,7 +4056,6 @@ raft_append (Raft* _self, u8 _peer, u8 _flags, u64 _scn, u64 _prev_term, u64 _ss
 	struct log_entry* le = raft_log_entry_append (_self, after_le, _flags,
 												  _scn, _prev_term, _ssn, _term,
 												  _tag, _tm, _len, _data);
-
 	//
 	// Если запись не удалось добавить в лог, то переводим шард в невалидное
 	// состояние и сообщаем об этом лидеру (причина ошибки уже выведена в лог,
@@ -3972,62 +4068,82 @@ raft_append (Raft* _self, u8 _peer, u8 _flags, u64 _scn, u64 _prev_term, u64 _ss
 	}
 
 	//
-	// Если запись добавлена в лог, то пытаемся её сохранить в журнале на
-	// диске. Делаем это в рамках обработки запроса от лидера так как только
-	// в случае сохранения записи на диске мы можем отправить лидеру ok
+	// Данная функция может запуститься параллельно из recover_row и append_cb
+	// с одной и той же записью, когда у нас запись догружается через feeder и
+	// одновременно приходит от лидера через append запрос. Кто-то из них
+	// подтвердит запись и она будет удалена из внутреннего лога. Соответственно
+	// второй в конце функции при вызове raft_log_commit_to обратиться к уже
+	// отсутствующему в памяти объекту. Что может привести к падению программы.
 	//
-	if (!raft_log_entry_persist (_self, le, true))
+	// Чтобы этого не произошло перед сохранением записи на диск захватываем
+	// дополнительную ссылку. Теперь кто бы запись не подтвердил она останется
+	// в памяти пока не исчезнет последняя ссылка на неё
+	//
+	log_entry_ref (le);
+	@try
 	{
 		//
-		// Если запись сохранить не удалось в результате ошибки записи
+		// Если запись добавлена в лог, то пытаемся её сохранить в журнале на
+		// диске. Делаем это в рамках обработки запроса от лидера так как только
+		// в случае сохранения записи на диске мы можем отправить лидеру ok
 		//
-		if (le->flags&LOG_ENTRY_FLAG_PERSIST_FAILED)
+		if (!raft_log_entry_persist (_self, le, true))
 		{
 			//
-			// Выводим в лог диагностику, чтобы админы разбирались, почему
-			// записи не сохраняются
+			// Если запись сохранить не удалось в результате ошибки записи
 			//
-			say_error ("%s: shard:%"PRIu16" record with ssn:%"PRIu64" can't be stored",
-					   __func__, _self->m_id, le->ssn);
+			if (le->flags&LOG_ENTRY_FLAG_PERSIST_FAILED)
+			{
+				//
+				// Выводим в лог диагностику, чтобы админы разбирались, почему
+				// записи не сохраняются
+				//
+				say_error ("%s: shard:%"PRIu16" record with ssn:%"PRIu64" can't be stored",
+						   __func__, _self->m_id, le->ssn);
+
+				//
+				// Удаляем запись из лога
+				//
+				raft_log_entry_remove (_self, le, LOG_ENTRY_TAIL);
+
+				//
+				// При добавлении записи через запрос лидеру сообщаем, что он
+				// может попытаться повторить добавление записи позже. При
+				// добавлении записи через recover_row этот результат будет
+				// рассматриваться как ошибка
+				//
+				// Состояние шарда не меняем, так как нам нужно, чтобы лидер
+				// присылал нам новые записи и мы пытались их сохранить. Это
+				// нужно для того, чтобы в случае проблем со свободным местом
+				// на диске администраторам достаточно было его почистить,
+				// чтобы всё снова заработало
+				//
+				return SHARD_STATE_RETRY_LATER_D;
+			}
 
 			//
-			// Удаляем запись из лога
+			// В случае прерывания записи возвращаем 0. Это говорит о том, что
+			// запись добавлена не была, но и ошибок диагностировано не было. Это
+			// корректно сработает и при добавлении записи через recover_row и
+			// через запрос
 			//
-			raft_log_entry_remove (_self, le, LOG_ENTRY_TAIL);
-
-			//
-			// При добавлении записи через запрос лидеру сообщаем, что он
-			// может попытаться повторить добавление записи позже. При
-			// добавлении записи через recover_row этот результат будет
-			// рассматриваться как ошибка
-			//
-			// Состояние шарда не меняем, так как нам нужно, чтобы лидер
-			// присылал нам новые записи и мы пытались их сохранить. Это
-			// нужно для того, чтобы в случае проблем со свободным местом
-			// на диске администраторам достаточно было его почистить,
-			// чтобы всё снова заработало
-			//
-			return SHARD_STATE_RETRY_LATER_D;
+			return 0;
 		}
 
 		//
-		// В случае прерывания записи возвращаем 0. Это говорит о том, что
-		// запись добавлена не была, но и ошибок диагностировано не было. Это
-		// корректно сработает и при добавлении записи через recover_row и
-		// через запрос
+		// Если запись успешно сохранена, то запускаем коммит всех записей
+		// до той, которая в ней указана как закоммиченная на лидере
 		//
-		return 0;
+		// Это можно делать только если мы смогли сохранить запись в логе, так
+		// как этот факт собственно и есть подтверждение коммита для фолловера
+		//
+		raft_log_commit_to (_self, le->scn);
+		return 1;
 	}
-
-	//
-	// Если запись успешно сохранена, то запускаем коммит всех записей
-	// до той, которая в ней указана как закоммиченная на лидере
-	//
-	// Это можно делать только если мы смогли сохранить запись в логе, так
-	// как этот факт собственно и есть подтверждение коммита для фолловера
-	//
-	raft_log_commit_to (_self, le->scn);
-	return 1;
+	@finally
+	{
+		log_entry_unref (le);
+	}
 }
 
 /**
@@ -4125,12 +4241,21 @@ raft_log_entry_store (Raft* _self, struct log_entry* _le, u64* _new_term)
 			u64 max_term = 0;
 
 			//
-			// Ждём ответы от фолловеров
+			// Ждём ответы от фолловеров. Здесь регистрируемся на ожидании
+			// записи, чтобы нас могли сбросить при прерывании данной нити
+			// (например при ошибке на параллельном сохранении в журнал
+			// предыдущей записи)
 			//
-			_le->waiter = fiber;
-			_le->waitat = __func__;
+			struct log_entry_waiter waiter =
+				{
+					.flags  = 0,
+					.waitat = __func__,
+					.waitln = __LINE__,
+					.waiter = fiber
+				};
+			TAILQ_INSERT_TAIL (&_le->waiters, &waiter, link);
 			votes = raft_wait4quorum (&mbox, _self->m_id, votes, quorum, count, &max_term);
-			_le->waiter = nil;
+			TAILQ_REMOVE (&_le->waiters, &waiter, link);
 
 			//
 			// Если при запросе кворума пришёл ответ от инстанса из будущего, то
@@ -4734,9 +4859,9 @@ raft_check_log (Raft* _self)
 	//
 	{
 		struct log_entry* le;
-		struct log_entry* tmp;
+		struct log_entry* t;
 
-		TAILQ_FOREACH_REVERSE_SAFE (le, &_self->m_log, log_tailq, link, tmp)
+		TAILQ_FOREACH_REVERSE_SAFE (le, &_self->m_log, log_tailq, link, t)
 		{
 			//
 			// Останавливаемся, как только нашли первую запись, которая находится
@@ -4749,7 +4874,7 @@ raft_check_log (Raft* _self)
 			// Здесь запись, которую не удалось сохранить не может иметь
 			// ожидающей нити
 			//
-			assert (!le->waiter);
+			assert (TAILQ_EMPTY (&le->waiters));
 
 			//
 			// Выводим сообщение об удалении в лог
@@ -6403,7 +6528,7 @@ stop
 	raft_reconnect (self, false);
 
 	//
-	// FIXME: добавить отдельное состояние STOP?
+	// FIXME: добавить для шарда отдельное состояние STOP?
 	//
 }
 
@@ -6427,7 +6552,7 @@ free
 	{
 		struct log_entry* le;
 		TAILQ_FOREACH (le, &m_log, link)
-			assert (!le->waiter);
+			assert (TAILQ_EMPTY (&le->waiters));
 	}
 
 	for (int i = 0; i < nelem (m_cpeers); ++i)
@@ -6459,8 +6584,8 @@ free
 	//
 	{
 		struct log_entry* le;
-		struct log_entry* tmp;
-		TAILQ_FOREACH_SAFE (le, &m_log, link, tmp)
+		struct log_entry* t;
+		TAILQ_FOREACH_SAFE (le, &m_log, link, t)
 			raft_log_entry_remove (self, le, LOG_ENTRY_HEAD);
 	}
 
