@@ -1292,7 +1292,7 @@ feeder_send2feeder (int _cfd)
  * @brief Принять соединение с клиентом
  */
 static void
-feeder_accept (int _cfd, void* _data _unused_, struct tcp_server_state* _state _unused_)
+feeder_accept (int _cfd, void* _data _unused_)
 {
 	assert (_cfd >= 0);
 
@@ -1329,7 +1329,7 @@ feeder_init (void)
 	// Приём соединений с фидером на заданном порту
 	//
 	char buf[22] = {0};
-	if (!fiber_create ("feeder/acceptor", tcp_server, sintoa (wal_feeder, buf), feeder_accept, NULL, NULL))
+	if (!fiber_create ("feeder/acceptor", tcp_acceptor, sintoa (wal_feeder, buf), feeder_accept, NULL))
 		panic ("%s: can't start feeder acceptor", __func__);
 }
 
