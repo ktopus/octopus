@@ -701,6 +701,13 @@ tcp_acceptor (va_list _ap)
 					optval = 1;
 					if (setsockopt (cfd, IPPROTO_TCP, TCP_NODELAY, &optval, sizeof (optval)) < 0)
 						say_syserror ("setsockopt failed");
+
+					//
+					// Донастраиваем сокет
+					//
+					cfd = postconnect ((struct sockaddr_in*)&saddr, cfd);
+					if (cfd < 0)
+						continue;
 				}
 
 				//
