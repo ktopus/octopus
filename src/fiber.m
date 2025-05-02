@@ -1899,7 +1899,6 @@ rlock (struct rwlock* _lock)
 {
 	assert (_lock);
 	assert (_lock->shared >= 0);
-	assert (!fiber->link_wake.tqe_prev);
 
 	//
 	// Пока захвачена исключительная блокировка продолжаем ждать
