@@ -18,12 +18,12 @@
 :success
 
 # box.lua("user_proc.add", "0", "foo2", "bar2")
-Failed with: {code: 0x2702, message: 'mod/box/src-lua/box.lua:235: no such object_space: 0
+Failed with: {code: 0x2702, message: 'mod/box/src-lua/box.lua:234: no such object_space: 0
 stack traceback:
 	[C]: in function 'error'
-	mod/box/src-lua/box.lua:235: in function 'object_space'
+	mod/box/src-lua/box.lua:234: in function 'object_space'
 	box_init.lua:4: in function 'proc'
-	mod/box/src-lua/box.lua:699: in function <mod/box/src-lua/box.lua:675>'}
+	mod/box/src-lua/box.lua:701: in function <mod/box/src-lua/box.lua:677>'}
 # box.select("foo1", "foo2", "foo3")
 Failed with: {code: 0x202, message: 'object_space 0 is not exists'}
 # box.create_object_space(0, {:index=>{:type=>:HASH, :unique=>1, :field_0=>{:type=>:STRING, :index=>0}}})
@@ -48,6 +48,6 @@ List of pids
 
 Errors in octopus.log
 =====================
----/iproto/worker/primary iproto.m:--- [primary] E> iproto_worker: peer:--- code:0x2702 reason:mod/box/src-lua/box.lua:235: no such object_space: 0
+---/iproto/worker/primary iproto.m:--- [primary] E> iproto_worker: peer:--- code:0x2702 reason:mod/box/src-lua/box.lua:234: no such object_space: 0
 ---/sched iproto.m:--- [primary] E> iproto_local: peer:--- code:0x202 reason:object_space 0 is not exists at:mod/box/box.m[219]
 

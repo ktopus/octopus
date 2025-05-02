@@ -178,7 +178,7 @@ Failed with: {code: 0x2702, message: 'mod/box/src-lua/box/example_proc.lua:687: 
 stack traceback:
 	[C]: in function 'error'
 	mod/box/src-lua/box/example_proc.lua:687: in function 'proc'
-	mod/box/src-lua/box.lua:699: in function <mod/box/src-lua/box.lua:675>'}
+	mod/box/src-lua/box.lua:701: in function <mod/box/src-lua/box.lua:677>'}
 # box.select(1, 2, 3)
 [["\x01\x00\x00\x00", "abc"], ["\x02\x00\x00\x00", "klm"], ["\x03\x00\x00\x00", "xyz"]]
 
