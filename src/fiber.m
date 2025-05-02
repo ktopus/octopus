@@ -1145,6 +1145,17 @@ fiber_autorelease (void* _o, fiber_release_t _f)
 void
 fiber_gc ()
 {
+	//
+	// Транзакции распределяются в пуле памяти, поэтому при вызове gc
+	// транзакция должна быть завершена. Можно транзакцию вешать на
+	// autorelease с указанием отката, но тогда надо уметь как то
+	// убирать объекты из пула авторелиза. Поэтому пока assert (хотя
+	// можно в самом rollback делать проверку что откат делается только
+	// если транзакция совпадает с транзакцией нити, но пока путь будет
+	// assert)
+	//
+	assert (!fiber->txn);
+
 	fiber_autorelease_top (fiber);
 	if (palloc_allocated (fiber->pool) > 128*1024)
 		palloc_gc (fiber->pool);
@@ -1815,9 +1826,19 @@ rwlock_wait (struct rwlock* _lock)
 	fiber_flags_del (fiber, FIBER_FLAGS_CRITICAL|FIBER_FLAGS_WAKEUP_FORCE);
 }
 
+bool
+wlock_willwait (struct rwlock* _lock)
+{
+	assert (_lock);
+
+	return (_lock->exclusive != nil) || (_lock->shared > 0);
+}
+
 void
 wlock (struct rwlock* _lock)
 {
+	assert (_lock);
+
 	//
 	// Если нить встала на блокировку до того, как ей придёт уже находящийся
 	// в очереди на отправку сигнал быть не должно, так как здесь будет
@@ -1850,6 +1871,7 @@ wlock (struct rwlock* _lock)
 void
 wunlock (struct rwlock* _lock)
 {
+	assert (_lock);
 	assert (_lock->exclusive);
 
 	//
@@ -1864,9 +1886,18 @@ wunlock (struct rwlock* _lock)
 	cond_broadcast (&_lock->waiting, (void*)g_rwlock_sgn);
 }
 
+bool
+rlock_willwait (struct rwlock* _lock)
+{
+	assert (_lock);
+
+	return (_lock->exclusive != nil);
+}
+
 void
 rlock (struct rwlock* _lock)
 {
+	assert (_lock);
 	assert (_lock->shared >= 0);
 	assert (!fiber->link_wake.tqe_prev);
 
@@ -1885,6 +1916,7 @@ rlock (struct rwlock* _lock)
 void
 runlock (struct rwlock* _lock)
 {
+	assert (_lock);
 	assert (_lock->shared > 0);
 
 	//

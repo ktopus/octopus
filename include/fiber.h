@@ -888,6 +888,10 @@ typedef struct rwlock
 	}                                       \
 	while (0)
 
+/**
+ * @brief Исключительная блокировка повиснет на ожидании
+ */
+bool wlock_willwait (struct rwlock* _lock);
 
 /**
  * @brief Захватить исключительную блокировку
@@ -904,6 +908,11 @@ void wlock (struct rwlock* _lock);
  * @brief Освободить исключительную блокировку
  */
 void wunlock (struct rwlock* _lock);
+
+/**
+ * @brief Разделяемая блокировка повиснет на ожидании
+ */
+bool rlock_willwait (struct rwlock* _lock);
 
 /**
  * @brief Захватить разделяемую блокировку
