@@ -357,14 +357,11 @@ luaT_box_txn_alloc (lua_State* _L)
 	}
 
 	//
-	// Если только один параметр, то добавляем вторым параметром nil
+	// Второго параметра может не быть или в нём передаётся имя транзакции
+	// или nil
 	//
-	if (lua_gettop (_L) == 1)
+	if (lua_gettop (_L) < 2)
 		lua_pushnil (_L);
-
-	//
-	// Вторым передаётся имя транзакции или nil
-	//
 	if (!lua_isnil (_L, 2) && !lua_isstring (_L, 2))
 	{
 		lua_pushliteral (_L, "box._txn_alloc: second arg must be a string or nil");
