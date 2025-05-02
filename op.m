@@ -2044,7 +2044,7 @@ txn_cleanup (struct box_txn* _txn)
 	assert (_txn);
 	assert (fiber->txn == _txn);
 
-	say_debug3 ("%s: txn:%i/%p", __func__, _txn->id, _txn);
+	say_debug3 ("%s: txn:%i/%p (%s)", __func__, _txn->id, _txn, _txn->name ?: "noname");
 
 	//
 	// Если задано, то разблокируем шард
@@ -2053,7 +2053,8 @@ txn_cleanup (struct box_txn* _txn)
 		runlock (rcvr_lock (_txn->sid));
 
 	//
-	// Отключаем транзакцию от нити
+	// Отключаем транзакцию от нити. Из памяти она и её имя будут удалены
+	// при чистке памяти в fiber_gc
 	//
 	fiber->txn = NULL;
 
@@ -2131,7 +2132,8 @@ box_commit (struct box_txn* _txn)
 {
 	assert (_txn);
 
-	say_debug2 ("%s: txn:%i/%p state:%i", __func__, _txn->id, _txn, _txn->state);
+	say_debug2 ("%s: txn:%i/%p (%s) state:%i", __func__, _txn->id, _txn,
+				_txn->name ?: "noname", _txn->state);
 
 	@try
 	{
@@ -2213,7 +2215,8 @@ box_rollback (struct box_txn* _txn)
 {
 	assert (_txn);
 
-	say_debug2 ("%s: txn:%i/%p state:%i", __func__, _txn->id, _txn, _txn->state);
+	say_debug2 ("%s: txn:%i/%p (%s) state:%i", __func__, _txn->id, _txn,
+				_txn->name ?: "noname", _txn->state);
 
 	@try
 	{
@@ -2281,7 +2284,8 @@ box_submit (struct box_txn* _txn)
 	assert ((_txn->mode == RW) || (TAILQ_FIRST (&_txn->ops) == NULL));
 	assert ((_txn->mode == RO) || !fiber_is_sched ());
 
-	say_debug2 ("%s: txn:%i/%p state:%i", __func__, _txn->id, _txn, _txn->state);
+	say_debug2 ("%s: txn:%i/%p (%s) state:%i", __func__, _txn->id, _txn,
+				_txn->name ?: "noname", _txn->state);
 
 	//
 	// В момент запуска записи в журнал фиксируем статистику по времени
@@ -2465,60 +2469,13 @@ box_submit (struct box_txn* _txn)
 	return _txn->submit ?: -1;
 }
 
-/**
- * @brief Проверка необходимости отложить изменения до завершения
- *        реконфигурирования шарда
- *
- * Для пользовательских iproto-запросов реализована специальная процедура
- * ожидания, но для транзакций, открываемых из LUA-нитей данная проверка
- * будет работать.
- */
-static bool
-box_wait4alter (struct Box* _box)
-{
-	assert (_box);
-
-	//
-	// Если последней закоммиченной командой не является команда изменения
-	// конфигурации, то ничего откладывать не нужно
-	//
-	// Сначала проверяем данное условие, так как оно будет выполняться намного
-	// чаще, чем остальные и соответственно всё будет работать немного быстрее
-	//
-	if ([[_box shard] committed:NULL] != (shard_alter|TAG_TYPE_XLOG))
-		return true;
-
-	//
-	// Если данный инстанс не является лидером шарда, то откладывать нечего не
-	// нужно, так как данных шард так и так ничего писать не будет
-	//
-	if ([[_box shard] role] != SHARD_ROLE_LEADER)
-		return true;
-
-	//
-	// Если шард доступен (YES) или находится в неопределённом состоянии
-	// (UNDEFINED), то ничего откладывать не нужно
-	//
-	// Проверять дополнительно на режим POR/RAFT нет смысла, так как такая
-	// проверка полностью перекрывается проверкой availability
-	//
-	if ([[_box shard] availability] != SHARD_AVAILABILITY_NO)
-		return true;
-
-	//
-	// В остальных случаях транзакции не открываем
-	//
-	say_warn ("%s: have to delay transaction due alter command", __func__);
-	return false;
-}
-
 struct box_txn*
 box_txn_alloc (u16 _sid, const char* _name, bool _rlock)
 {
-	/**
-	 * @brief Глобальный счётчик транзакций для генерации их идентификаторов
-	 */
-	static int cnt = 0;
+	//
+	// Глобальный счётчик транзакций для генерации их идентификаторов
+	//
+	static int g_cnt = 0;
 
 	//
 	// Проверяем, что текущая нить ещё не имеет ассоциированной транзакции
@@ -2548,13 +2505,6 @@ box_txn_alloc (u16 _sid, const char* _name, bool _rlock)
 		return NULL;
 
 	//
-	// Проверяем необходимость отложить транзакцию из-за ожидания подтверждения
-	// конфигурации
-	//
-	if (!box_wait4alter (box))
-		return NULL;
-
-	//
 	// Распределяем память под транзакцию в пуле сопрограммы и инициализируем
 	// её нулями
 	//
@@ -2564,7 +2514,7 @@ box_txn_alloc (u16 _sid, const char* _name, bool _rlock)
 	// Инициализируем транзакцию
 	//
 	txn->box   = box;
-	txn->id    = cnt++;
+	txn->id    = g_cnt++;
 	txn->mode  = RO;
 	txn->state = UNDECIDED;
 	txn->start = ev_time ();
@@ -2587,29 +2537,19 @@ box_txn_alloc (u16 _sid, const char* _name, bool _rlock)
 	txn->fiber = fiber;
 
 	//
-	// Если задана расширенная статистика и это именованная транзакция
+	// Если задана расширенная статистика и это именованная транзакция,
+	// то запоминаем имя транзакции (гарантируем, что имя транзакции
+	// по любому будет завершаться '\0')
 	//
 	if ((cfg.box_extended_stat != 0) && _name && (_name[0] != '\0'))
 	{
-		//
-		// Запоминаем имя тразнакции
-		//
 		txn->namelen = strlen (_name);
-		txn->name    = palloc (fiber->pool, txn->namelen);
+		txn->name    = p0alloc (fiber->pool, txn->namelen + 1);
 		memcpy ((void*)txn->name, _name, txn->namelen);
-
-		say_debug2 ("%s: txn:%i/%p name:%.*s", __func__, txn->id, txn, (int)txn->namelen, txn->name);
-	}
-	else
-	{
-		say_debug2 ("%s: txn:%i/%p", __func__, txn->id, txn);
 	}
 
-	//
-	// Если задано, то блокируем шард на чтение
-	//
-	if (txn->rlock)
-		rlock (rcvr_lock (txn->sid));
+	say_debug2 ("%s: txn:%i/%p (%s)", __func__, txn->id, txn,
+				txn->name ?: "noname");
 
 	return txn;
 }

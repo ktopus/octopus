@@ -115,7 +115,6 @@ ffi.cdef[[
 	bool   box_is_primary (struct Box *box);
 	int    shard_box_next_primary_n (int n);
 
-	struct box_txn* box_txn_alloc (int _sid, const char* _name, bool _rlock);
 	void   box_commit (struct box_txn* _txn);
 	void   box_rollback (struct box_txn* _txn);
 
@@ -339,7 +338,10 @@ function with_named_txn (_sid, _name, _cb, ...)
 	-- транзакций не возникнет и будут проверены условия работы и соответствующим
 	-- образом выставлен режим работы транзакции
 	--
-	local txn = ffi.C.box_txn_alloc (_sid, _name, true)
+	-- Здесь выполнение данной нити может подвисать на ожидании блокировки и
+	-- подтверждения конфигурации
+	--
+	local txn = blb._txn_alloc (_sid, _name)
 	if txn == nil then
 		return false, "no such shard or can't start transaction '" .. _name .. "'"
 	end

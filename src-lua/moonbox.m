@@ -6,6 +6,8 @@
  *
  * @copyright Mail.RU
  */
+#include <math.h>
+
 #import <util.h>
 #import <fiber.h>
 #import <say.h>
@@ -188,6 +190,195 @@ luaT_checkdata (lua_State* _L, int _idx, size_t* _len)
 }
 
 /**
+ * @brief Подождать завершения завершения реконфигурирования шарда
+ *
+ * Данная проверка полностью аналогична такой же для iproto-запросов
+ * net_service_iproto_sharded_wait4alter. Все пояснения там. Единственная
+ * разница в том, что здесь всегда блокируем/разблокируем шард в
+ * разделяемом режиме.
+ *
+ * FIXME: можно попробовать сделать разделяемую функцию. Собственно нужно
+ *        только передавать дополнительный параметр с режимом блокировки/
+ *        разблокировки. Только непонятно, куда её пихать, может в log_io.*?
+ */
+static bool
+box_wait4alter (u16 _sid)
+{
+	assert (_sid < MAX_SHARDS);
+
+	ev_tstamp deadline = ev_now () + 3*cfg.nop_submit_delay;
+	for (id<Shard> shard = rcvr_shard (_sid); shard; shard = rcvr_shard (_sid))
+	{
+		if ([shard committed:NULL] != (shard_alter|TAG_TYPE_XLOG))
+			break;
+
+		if ([shard role] != SHARD_ROLE_LEADER)
+			break;
+
+		if ([shard availability] != SHARD_AVAILABILITY_NO)
+			break;
+
+		if (deadline < ev_now ())
+			return false;
+
+		runlock (rcvr_lock (_sid));
+		int r = fiber_sleep (cfg.nop_submit_delay/4);
+		rlock (rcvr_lock (_sid));
+
+		if (r < 0)
+			return false;
+	}
+
+	return true;
+}
+
+/**
+ * @brief LUA box._txn_alloc вторая часть
+ */
+static int
+luaT_box_txn_alloc0 (lua_State* _L)
+{
+	assert (_L);
+	assert (_L != luaO_getrootL ());
+	assert ((lua_gettop (_L) == 1) || (lua_gettop (_L) == 2));
+	assert (!fiber_is_sched ());
+
+	//
+	// Параметры функции
+	//
+	u16 sid = (u16)floor (lua_tonumber (_L, 1));
+	const char* name = NULL;
+	if (!lua_isnil (_L, 2))
+		name = lua_tostring (_L, 2);
+
+	//
+	// Захватываем разделяемую блокировку шарда. Здесь возможна передача
+	// управления другим нитям на ожидании блокировки, если шард заблокирован
+	// в исключительном режиме
+	//
+	rlock (rcvr_lock (sid));
+
+	//
+	// Проверяем конфигурацию. Здесь возможна передача управления другим
+	// нитям на задержке между проверками подтверждения конфигурации и
+	// ожидании блокировки
+	//
+	if (!box_wait4alter (sid))
+	{
+		say_warn ("%s: shard:%"PRIu16" is not available for txn:%s", __func__,
+				  sid, name ?: "noname");
+
+		lua_settop (_L, 0);
+		lua_pushnil (_L);
+		return lua_gettop (_L);
+ 	}
+
+	//
+	// Всё ок, можно начинать транзакцию с разблокировкой шарда по её
+	// завершении
+	//
+	struct box_txn* txn = box_txn_alloc (sid, name, true);
+	lua_settop (_L, 0);
+	if (txn)
+		lua_pushlightuserdata (_L, txn);
+	else
+		lua_pushnil (_L);
+	return lua_gettop (_L);
+}
+
+/**
+ * @brief LUA box._txn_alloc первая часть
+ */
+static int
+luaT_box_txn_alloc (lua_State* _L)
+{
+	assert (_L);
+
+	//
+	// Данная функция не может быть вызвана из корневого LUA-контекста
+	//
+	if (_L == luaO_getrootL ())
+	{
+		lua_pushfstring (_L, "box._txn_alloc: can't be called from root LUA");
+		lua_error (_L);
+	}
+
+	//
+	// Данная функция не может быть вызвана из нити основного процесса
+	//
+	if (fiber_is_sched ())
+	{
+		lua_pushfstring (_L, "box._txn_alloc: can't be called from sched fiber");
+		lua_error (_L);
+	}
+
+	//
+	// Данная функция может быть вызвана только для нити без ассоциированной
+	// транзакции
+	//
+	if (fiber->txn)
+	{
+		lua_pushstring (_L, "box._txn_alloc: recursive TXN is not allowed");
+		lua_error (_L);
+	}
+
+	//
+	// Функция вызывается с одним или двумя параметрами
+	//
+	if ((lua_gettop (_L) != 1) && (lua_gettop (_L) != 2))
+	{
+		lua_pushliteral (_L, "box._txn_txn_alloc: expect only one or two args");
+		lua_error (_L);
+	}
+
+	//
+	// Первым должен быть идентификатор шарда
+	//
+	if (!lua_isnumber (_L, 1))
+	{
+		lua_pushliteral (_L, "box._txn_alloc: first arg mus be number of shard");
+		lua_error (_L);
+	}
+	{
+		lua_Number sid = lua_tonumber (_L, 1);
+		if (sid != floor (sid))
+		{
+			lua_pushfstring (_L, "box._txn_alloc: shard number %f must be an integer", sid);
+			lua_error (_L);
+		}
+
+		int isid = floor (sid);
+		if ((isid < 0) || (isid >= MAX_SHARDS))
+		{
+			lua_pushfstring (_L, "box._txn_alloc: shard number %d must be in range [0, %d[",
+							 isid, MAX_SHARDS);
+			lua_error (_L);
+		}
+	}
+
+	//
+	// Если только один параметр, то добавляем вторым параметром nil
+	//
+	if (lua_gettop (_L) == 1)
+		lua_pushnil (_L);
+
+	//
+	// Вторым передаётся имя транзакции или nil
+	//
+	if (!lua_isnil (_L, 2) && !lua_isstring (_L, 2))
+	{
+		lua_pushliteral (_L, "box._txn_alloc: second arg must be a string or nil");
+		lua_error (_L);
+	}
+
+	//
+	// Передаём управление второй части функции
+	//
+	fiber->Lyield = luaT_box_txn_alloc0;
+	return lua_yield (_L, lua_gettop (_L));
+}
+
+/**
  * @brief LUA box._submit вторая часть
  */
 static int
@@ -200,12 +391,12 @@ luaT_box_submit0 (lua_State* _L)
 	//
 	// Транзакция для подтверждения
 	//
-	struct box_txn* const* txn = lua_topointer (_L, 1);
+	struct box_txn* txn = (void*)lua_topointer (_L, 1);
 
 	//
 	// Подтверждение транзакции
 	//
-	int r = box_submit (*txn);
+	int r = box_submit (txn);
 
 	//
 	// Замещаем результатом работы функции все параметры,
@@ -238,7 +429,7 @@ luaT_box_submit (lua_State* _L)
 	//
 	if (fiber_is_sched ())
 	{
-		lua_pushfstring (_L, "box._submit: can't be called sched fiber");
+		lua_pushfstring (_L, "box._submit: can't be called from sched fiber");
 		lua_error (_L);
 	}
 
@@ -262,29 +453,34 @@ luaT_box_submit (lua_State* _L)
 	}
 
 	//
-	// Должен быть передан указатель на транзакцию и он должен совпадать
-	// с текущей активной транзакцией нити
+	// Это должен быть light-указатель на транзакцию
 	//
-	// Учитываем то, что в самой переменной, указатель на которую мы здесь
-	// получаем хранится не указатель на транзакцию, а указатель на то место,
-	// где хранится указатель на транзакцию
-	//
-	struct box_txn* const* txn = lua_topointer (_L, 1);
-	if (!txn || !*txn)
+	if (!lua_islightuserdata (_L, 1))
 	{
-		lua_pushstring (_L, "box._submit: has no TXN");
+		lua_pushliteral (_L, "box._submit: expect pointer to TXN");
 		lua_error (_L);
 	}
-	if (fiber->txn != *txn)
+
+	//
+	// Указатель на транзакцию должен совпадать с текущей активной
+	// транзакцией нити
+	//
+	struct box_txn* txn = (void*)lua_topointer (_L, 1);
+	if (!txn)
+	{
+		lua_pushstring (_L, "box._submit: no TXN given");
+		lua_error (_L);
+	}
+	if (fiber->txn != txn)
 	{
 		lua_pushfstring (_L, "box._submit: associated TXN (%p) mismatch with TXN (%p)",
-							fiber->txn, *txn);
+							fiber->txn, txn);
 		lua_error (_L);
 	}
-	if ((*txn)->fiber != fiber)
+	if (txn->fiber != fiber)
 	{
 		lua_pushfstring (_L, "box._submit: associated TXN fiber (%p) is not current fiber (%p)",
-							(*txn)->fiber, fiber);
+							txn->fiber, fiber);
 		lua_error (_L);
 	}
 
@@ -371,8 +567,9 @@ luaT_box_openlib (lua_State* _L)
 	//
 	static const struct luaL_Reg lib [] =
 		{
-			{"_submit"  , luaT_box_submit  },
-			{"_dispatch", luaT_box_dispatch},
+			{"_txn_alloc", luaT_box_txn_alloc},
+			{"_submit"   , luaT_box_submit   },
+			{"_dispatch" , luaT_box_dispatch },
 			{NULL, NULL}
 		};
 
