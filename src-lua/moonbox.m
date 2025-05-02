@@ -240,7 +240,7 @@ luaT_box_txn_alloc0 (lua_State* _L)
 {
 	assert (_L);
 	assert (_L != luaO_getrootL ());
-	assert ((lua_gettop (_L) == 1) || (lua_gettop (_L) == 2));
+	assert (lua_gettop (_L) == 2);
 	assert (!fiber_is_sched ());
 
 	//
