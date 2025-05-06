@@ -147,9 +147,11 @@ slocker_worker (va_list _ap _unused_)
 		//
 		fiber_winsert (&g_slocker_workers, fiber);
 		//
-		// Сообщаем первому ожидающему, что есть свободный исполнитель
+		// Сообщаем всем, что есть свободный исполнитель (сообщаем сразу
+		// всем, так как нам нужна только асинхронная рассылка сообщений,
+		// иначе получится цикл из fiber_resume)
 		//
-		cond_signal (&g_slocker_sync, fiber);
+		cond_broadcast (&g_slocker_sync, fiber);
 
 		//
 		// Ждём сигнала об истечении времени простоя или задания
@@ -295,7 +297,8 @@ slocker_needwlock (u16 _sid, const struct row_v14* _row, id<WLogReaderState> _so
 
 	//
 	// Для обработки заданного набора тэгов нужна исключительная блокировка,
-	// так как они меняют состояние шарда
+	// так как они меняют состояние шарда и нужно, чтобы все следующие перед
+	// ними записи были подтверждены
 	//
 	switch (_row->tag)
 	{
@@ -376,7 +379,10 @@ slocker_recover_row (u16 _sid, const struct row_v14* _row, id<WLogReaderState> _
 		if (slocker_needwlock (_sid, _row, _source))
 		{
 			wlock (rcvr_lock (_sid));
-			slocker_process_row (_sid, _row, _source);
+			if (fiber_is_cancelled (fiber))
+				_row = NULL;
+			if (_row)
+				slocker_process_row (_sid, _row, _source);
 			wunlock (rcvr_lock (_sid));
 			return _row;
 		}

@@ -360,7 +360,6 @@ msg_send (struct iproto_egress* _peer, const struct iproto* _msg, const struct i
 uint32_t
 iproto_mbox_send (struct iproto_mbox* _mbox, struct iproto_egress* _peer, const struct iproto* _msg, const struct iovec* _iov, int _iovcnt)
 {
-	assert (_mbox);
 	assert (_peer);
 	assert (_msg);
 
@@ -449,7 +448,6 @@ iproto_mbox_peek (struct iproto_mbox* _mbox)
 	assert (_mbox);
 
 	struct iproto_future* future = mbox_peek (_mbox);
-
 	return future ? future->msg : NULL;
 }
 
@@ -530,10 +528,7 @@ iproto_pinger (va_list _ap)
 		// будет получен за конечное время
 		//
 		if (!iproto_mbox_wait (&mbox, 0))
-		{
-			iproto_mbox_release (&mbox);
 			break;
-		}
 
 		//
 		// Проверяем все полученные ответы
@@ -565,6 +560,7 @@ iproto_pinger (va_list _ap)
 		iproto_mbox_release (&mbox);
 		fiber_gc ();
 	}
+	iproto_mbox_release (&mbox);
 }
 
 void

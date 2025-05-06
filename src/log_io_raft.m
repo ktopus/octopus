@@ -1,6 +1,6 @@
 /**
  * @file
- * @brief Реализация протокола Shard для режимов репликации POR/RAFT
+ * @brief Реализация репликации POR/RAFT между копиями шарда
  * @author Sergey N. Yatskevich <syatskevich@mail.ru>
  *
  * @note Оставлю пока здесь. В связи с тем, что в Objective-C методы объёктов
@@ -319,6 +319,12 @@ struct raft_msg_reply
 
 /**
  * @name Флаги состояния записи лога
+ *
+ * Не смотря на то, что флаги ожидания (LOG_ENTRY_FLAG_WAIT_*) не являются
+ * флагами записи, а флагами нитей, которые ожидают завершения выполнения
+ * какой-либо операции с записью тем не менее они включены в общий список
+ * флагов записи для простоты, чтобы не заводиться с отдельными списками
+ * флагов.
  */
 /** @{*/
 /**
@@ -350,23 +356,9 @@ struct raft_msg_reply
  */
 #define LOG_ENTRY_FLAG_PERSIST_IN_PROGRESS (1 << 1)
 /**
- * @brief Это флаг не самой записи, а нити, которая ждёт завершения какой-либо
- *        операции с этой записью
- *
- * Данный флаг показывает, что нить, указанная в поле log_entry::waiter
- * ждёт завершения сохранения записи на диск, а не завершения какой-либо
- * другой операции с записью.
- *
- * Например при сохранении записи на лидере в режиме RAFT мы можем ждать
- * ответов от других инстансов, параллельно запустив сохранение записи в
- * журнал. В этом случае нам нужно, чтобы нить сохранения записи в журнал
- * только проставила флаг результата этого сохранения, но не пыталась снять
- * нить с ожидания. Флаги результата сохранения мы проверим позже и если
- * они ещё не установлены, то вот тогда и подождём. И в этом случае нам уже
- * нужно будет, чтобы нить сохранения записи в журнале сняла нас с этого
- * ожидания при завершении этой операции.
+ * @brief Ожидание завершения сохранения записи в локальном журнале
  */
-#define LOG_ENRTY_FLAG_PERSIST_WAIT_SUBMIT (1 << 2)
+#define LOG_ENRTY_FLAG_WAIT_SUBMIT (1 << 2)
 /**
  * @brief Запись сохранена в журнале
  */
@@ -393,11 +385,24 @@ struct raft_msg_reply
  * либо загружены либо из генерируют запросы клиентов.
  */
 #define LOG_ENTRY_FLAG_SOURCE_LOCAL (1 << 6)
-
+/**
+ * @brief Ожидание сохранения в журнале дополнительной подтверждающей записи
+ *        для данной
+ */
+#define LOG_ENTRY_FLAG_WAIT_COMMIT (1 << 7)
+/**
+ * @brief Ожидание сбора кворума для данной записи
+ *
+ * Данное ожидание выполняется параллельно с сохранением записи в локальном
+ * журнале, но не должно прерываться сообщением о сохранении записи. Факт
+ * сохранения записи как и возможное прерываемое ожидание будет проверен
+ * позже, после получения кворума.
+ */
+#define LOG_ENTRY_FLAG_WAIT_QUORUM (1 << 8)
 /**
  * @brief Маска для полного набора флагов
  */
-#define LOG_ENTRY_FLAGS_ANY 0xFF
+#define LOG_ENTRY_FLAGS_ANY 0xFFFF
 /** @}*/
 
 /**
@@ -418,7 +423,7 @@ typedef struct log_entry_waiter
 	 * или его отсутствие для нитей, которые ожидают другой операции над
 	 * записью, а не сохранения на диск.
 	 */
-	u8 flags;
+	u32 flags;
 
 	/**
 	 * @name Точка, в которой выполняется ожидание
@@ -452,7 +457,7 @@ struct log_entry
 	/**
 	 * @brief Все записи управляются с помощью подсчёта ссылок
 	 */
-	int32_t refs;
+	i32 refs;
 
 	/**
 	 * @brief Все записи в логе связаны в очередь
@@ -462,18 +467,23 @@ struct log_entry
 	/**
 	 * @brief Флаги состояния записи
 	 */
-	u8 flags;
+	u32 flags;
 
 	/**
 	 * @brief Очередь нитей, которые ожидают завершения какой-либо операции
-	 *        с данной записью (не обязательно сохранения записи на диск)
+	 *        с данной записью
 	 *
-	 * На одной записи может оказаться несколько ожидающих. Например на быстрых
-	 * дисках при переключении в режим RAFT мы можем успеть получить запись
-	 * через feeder, но одновременно получить её и через append. Прерывать
-	 * в этом случае recovery нельзя, так как ошибки нет и отказывать лидеру
-	 * на append тоже причин нет. Поэтому обе нити будут ждать подтверждения
-	 * одной и той же записи.
+	 * На одной записи может оказаться несколько ожидающих нитей. Например на
+	 * быстрых дисках при переключении в режим RAFT мы можем успеть получить
+	 * запись и через feeder и одновременно через append_cb. Прерывать в этом
+	 * случае ни ту ни ту нить нельзя, так как ошибки нет и нет причины ни
+	 * отказать в записи через recovery_row ни отказать лидеру на append_cb.
+	 * Поэтому обе нити будут ждать подтверждения одной и той же записи.
+	 *
+	 * Причём это не обязательно сохранения записи на диск, но и сохранение
+	 * дополнительной подтверждающей записи или получения кворума от других
+	 * инстансов. Запись в этих случаях выступает как объект синхронизации
+	 * например для возможности прерывания операций при каких-либо условиях.
 	 */
 	TAILQ_HEAD(log_entry_waiters, log_entry_waiter) waiters;
 
@@ -672,9 +682,6 @@ log_entry_equal_to (struct log_entry* _le, u64 _scn, u64 _prev_term, u64 _ssn,
  * Сообщение отправляется только нитям, для которых установлены все заданные
  * флаги.
  *
- * Параметр @a _rv задаёт в каком порядке сообщать о результате нитям
- * в очереди: в прямом (@a _rv == false) или обратном (@a _rv == true).
- *
  * Здесь нельзя использовать cond, так как рассылка сообщений должна
  * выполняться синхронно (то есть та нить, которая запустила рассылку
  * должна дождаться её завершения). Это важно для тех, кому нужно
@@ -683,7 +690,7 @@ log_entry_equal_to (struct log_entry* _le, u64 _scn, u64 _prev_term, u64 _ssn,
  * записью).
  */
 static void
-log_entry_resume (struct log_entry* _le, u8 _flags, void* _w, bool _rv)
+log_entry_resume (struct log_entry* _le, u32 _flags, void* _w, bool _rv)
 {
 	assert (_le);
 
@@ -700,7 +707,7 @@ log_entry_resume (struct log_entry* _le, u8 _flags, void* _w, bool _rv)
 			assert (c->waiter);
 			if ((c->flags&_flags) == c->flags)
 			{
-				say_debug3 ("%s: reverse resume %s with f = %"PRIu8" at %s:%d of "
+				say_debug3 ("%s: reverse resume %s with f = %"PRIu32" at %s:%d of "
 							"ssn:%"PRIu64, __func__, c->waiter->name, c->flags,
 							c->waitat, c->waitln, _le->ssn);
 
@@ -715,7 +722,7 @@ log_entry_resume (struct log_entry* _le, u8 _flags, void* _w, bool _rv)
 			assert (c->waiter);
 			if ((c->flags&_flags) == c->flags)
 			{
-				say_debug3 ("%s: resume %s with f = %"PRIu8" at %s:%d of ssn:%"PRIu64,
+				say_debug3 ("%s: resume %s with f = %"PRIu32" at %s:%d of ssn:%"PRIu64,
 							__func__, c->waiter->name, c->flags, c->waitat, c->waitln,
 							_le->ssn);
 
@@ -724,6 +731,7 @@ log_entry_resume (struct log_entry* _le, u8 _flags, void* _w, bool _rv)
 		}
 	}
 }
+
 /**
  * @brief Инициализация данных для ожидания для заданной записи
  *
@@ -732,10 +740,11 @@ log_entry_resume (struct log_entry* _le, u8 _flags, void* _w, bool _rv)
  */
 static inline void
 log_entry_wait_init (struct log_entry_waiter* _we, struct log_entry* _le,
-					 u8 _flags, const char* _func, unsigned _line)
+					 u32 _flags, const char* _func, unsigned _line)
 {
 	assert (_we);
 	assert (_le);
+	assert (_flags != 0);
 
 	_we->flags  = _flags;
 	_we->waitat = _func;
@@ -754,6 +763,7 @@ log_entry_wait_done (struct log_entry_waiter* _we, struct log_entry* _le)
 	assert (_le);
 
 	TAILQ_REMOVE (&_le->waiters, _we, link);
+	bzero (&_we->link, sizeof (_we->link));
 }
 
 /**
@@ -1196,6 +1206,7 @@ raft_wait4quorum (struct iproto_mbox* _mbox, u16 _sid, int _votes, int _quorum,
 	// Убираем себя из списка нитей, ожидающих ответа на заданном @a _mbox
 	//
 	LIST_REMOVE (&consumer, link);
+	bzero (&consumer.link, sizeof (consumer.link));
 
 	//
 	// Возвращаем общее число собранных положительных ответов на запрос
@@ -1394,7 +1405,7 @@ raft_getSelf (struct iproto* _msg)
 // Предварительные объявления некоторых функций
 //
 static Raft* raft_init_with_sop (Raft* _self, const struct ShardOp* _sop);
-static void raft_apply (Raft* _self, u8 _flags, u64 _ssn, u16 _tag, u32 _len, const void* _data);
+static void raft_apply (Raft* _self, u32 _flags, u64 _ssn, u16 _tag, u32 _len, const void* _data);
 static void raft_as_follower (Raft* _self, u64 _term, int _restart);
 static void raft_watch (va_list _ap);
 
@@ -1683,7 +1694,7 @@ raft_wlog_commit (Raft* _self, struct log_entry* _le)
 	// прервана и заданная запись останется незакоммиченной
 	//
 	struct log_entry_waiter waiter;
-	log_entry_wait_init (&waiter, _le, 0, __func__, __LINE__);
+	log_entry_wait_init (&waiter, _le, LOG_ENTRY_FLAG_WAIT_COMMIT, __func__, __LINE__);
 	int r = raft_wlog_row (&row, iov, nelem (iov), NULL);
 	log_entry_wait_done (&waiter, _le);
 
@@ -1879,7 +1890,7 @@ raft_wlog_entry_fb (va_list _ap)
 	//
 	// Если сохранение записи кто-то ждёт, то "возвращаем" результат
 	//
-	log_entry_resume (le, LOG_ENRTY_FLAG_PERSIST_WAIT_SUBMIT, (void*)r, false);
+	log_entry_resume (le, LOG_ENRTY_FLAG_WAIT_SUBMIT, (void*)r, false);
 
 	//
 	// Освобождаем свою ссылку на запись
@@ -1929,7 +1940,7 @@ raft_wlog_entry (Raft* _self, struct log_entry* _le, bool _wait)
 		//
 		// Иначе настраиваемся на ожидание
 		//
-		log_entry_wait_init (&waiter, _le, LOG_ENRTY_FLAG_PERSIST_WAIT_SUBMIT,
+		log_entry_wait_init (&waiter, _le, LOG_ENRTY_FLAG_WAIT_SUBMIT,
 							 __func__, __LINE__);
 	}
 	//
@@ -1957,7 +1968,7 @@ raft_wlog_entry (Raft* _self, struct log_entry* _le, bool _wait)
 			// приложения, так что его не учитываем
 			//
 			if (fiber_create ("raft/wlog_entry", raft_wlog_entry_fb, (int)_self->m_id, _le) && _wait)
-				log_entry_wait_init (&waiter, _le, LOG_ENRTY_FLAG_PERSIST_WAIT_SUBMIT,
+				log_entry_wait_init (&waiter, _le, LOG_ENRTY_FLAG_WAIT_SUBMIT,
 									 __func__, __LINE__);
 		}
 		//
@@ -2167,9 +2178,8 @@ raft_waiters_break (Raft* _self)
 		//
 		// Прерываем ждущие нити. Если нити ждали сохранения записи на диск или
 		// кворума, то они сами вернут результат клиенту. Поэтому прерываем нити
-		// с конца лога и с конца очереди ожидания, чтобы возврат результатов
-		// выполнялся в порядке, обратном добавлению записей в журнал и повисанию
-		// на ожидании и правильно откатывались сделанные изменения
+		// с конца лога, чтобы возврат результатов выполнялся в порядке, обратном
+		// добавлению записей в журнал и правильно откатывались сделанные изменения
 		//
 		// При этом прерывание делается в синхронном режиме, чтобы гарантировать
 		// что после завершения данной процедуры все обработчики будут прерваны
@@ -2887,6 +2897,7 @@ raft_log_entry_remove (Raft *_self, struct log_entry *_le, bool _head _unused_)
 	// Собственно удаляем запись из лога и из памяти
 	//
 	TAILQ_REMOVE (&_self->m_log, _le, link);
+	bzero (&_le->link, sizeof (_le->link));
 	--_self->m_log_size;
 
 	log_entry_unref (_le);
@@ -3247,7 +3258,7 @@ raft_log_commit_to (Raft* _self, u64 _ssn)
  * невалидное состояние).
  */
 static void
-raft_apply (Raft* _self, u8 _flags, u64 _ssn, u16 _tag, u32 _len, const void* _data)
+raft_apply (Raft* _self, u32 _flags, u64 _ssn, u16 _tag, u32 _len, const void* _data)
 {
 	assert (_self);
 	//
@@ -3742,55 +3753,6 @@ raft_log_find (struct Raft* _self, u64 _ssn)
 }
 
 /**
- * @brief Запуск синхронизации с заданным инстансом при добавлении записи
- *        через raft_append
- */
-static i8
-raft_append_load_from (Raft* _self, u8 _peer, u8 _flags)
-{
-	//
-	// Для загрузки обязательно должен быть задан инстанс. Если его нет, значит
-	// обнаружена необходимость закачки предыдущих записей при добавлении
-	// записи через recover_row:source:. Это всегда означает ошибку в коде,
-	// так как recover_row:source всегда начинается от известного локально
-	// состояния шарда и продолжается непрерывно
-	//
-	assert (_peer > 0);
-	assert (_peer != cfg_hostname_id ());
-
-	//
-	// С учётом того, что в raft_append_cb проверка наличия запущенной нити
-	// синхронизации делается в последовательном режиме, то здесь её быть не
-	// должно иначе не было бы начато добавление записи
-	//
-	assert (_self->m_load_from == 0);
-
-	//
-	// Проверка и настройка состояния шарда
-	//
-	// На случай, если данный инстанс сильно отстал от лидера переводим его в
-	// начальное состояние, чтобы дать возможность остальному коду отложить
-	// применение полученных данных до момента полной их загрузки
-	//
-	// Поскольку данная функция может быть вызвана только при добавлении записей
-	// через raft_append_cb, в котором перед вызовом проверяется, что шард
-	// находится в состоянии VALID, то можем ничего не проверяя здесь перевести
-	// шард в состояние INITIAL. Вызов не из raft_append_cb будет отсечён выше
-	// по коду в данной функции
-	//
-	RAFT_APPLY_STATE (_self, _flags, SHARD_STATE_INITIAL);
-
-	//
-	// Запускаем загрузку данных с того инстанса, который прислал append
-	// запрос, а не с лидером конфигурации, так как лидер мог уже смениться
-	// и мы должны загрузить новую конфигурацию уже с нового лидера
-	//
-	raft_load_start (_self, _peer);
-
-	return SHARD_STATE_RETRY_LATER_D;
-}
-
-/**
  * @brief Добавить запись в лог после заданной с отрезанием "хвоста" лога при
  *        необходимости
  */
@@ -3855,7 +3817,6 @@ raft_log_entry_append (Raft* _self, struct log_entry* _after_le, u8 _flags,
 					   __func__, _self->m_id,
 					   tbuf_len (&out_local), (char*)out_local.ptr,
 					   tbuf_len (&out_remote), (char*)out_remote.ptr);
-
 			return NULL;
 		}
 
@@ -3895,68 +3856,100 @@ raft_log_entry_append (Raft* _self, struct log_entry* _after_le, u8 _flags,
 }
 
 /**
+ * @name Статусы добавления записи в локальный журнал
+ */
+/** @{*/
+/**
+ * @brief Запись успешно добавлена в журнал
+ */
+#define RAFT_APPEND_SUCCESS 1
+/**
+ * @brief Запись не добавлена, так как она в прошлом относительно лога
+ *
+ * Это означает, что в принципе можно продолжать присылать новые записи,
+ * хотя и подтвердить сохранение присланной мы не можем. Может дальше
+ * журналы сойдутся, а может и нет, но сейчас ничего сказать нельзя.
+ */
+#define RAFT_APPEND_IN_PAST 0
+/**
+ * @brief Запись не добавлена, так как она в будущем относительно лога
+ *
+ * Обнаружена "дырка" в журнале и нужна повторная синхронизация. Можно
+ * это сделать или нет решает вызывающая функция.
+ */
+#define RAFT_APPEND_IN_FUTURE -1
+/**
+ * @brief Ошибка сохранения записи на диск
+ *
+ * Что с этим делать решает вызывающая функция.
+ */
+#define RAFT_APPEND_WLOG_FAIL -2
+/**
+ * @brief Ожидание сохранения записи на диск было прервано
+ *
+ * Что с этим делать решает вызывающая функция.
+ */
+#define RAFT_APPEND_ABORT -3
+/**
+ * @brief Фатальное расхождение присланной записи и локального журнала
+ *
+ * Установлен невалидный статус копии шарда.
+ */
+#define RAFT_APPEND_FATAL -4
+/** @}*/
+
+/**
  * @brief Добавить новую запись в лог
  *
- * @return Статус добавления записи в лог для передачи лидеру:
- *             * 1 - фолловер успешно добавил запись лидера в лог;
- *             * 0 - фолловер нормально работает, но добавить запись не может,
- *                   так как ему сначала необходимо скачать с лидера предыдущие
- *                   записи, чтобы синхронизировать логи;
- *             * <0 - фолловер сейчас не может принять данную запись от лидера.
+ * В этой функции учитывается, что запись может одновременно придти и начать
+ * сохраняться и через append_cb и через recovery_row (например при переключении
+ * в RAFT режим на быстрых дисках).
  *
- * Данный метод вызывается только для роли фолловера и только когда шард
- * полностью инициализирован.
+ * @return Статус добавления записи в журнал (RAFT_APPEND_*).
  */
 static i8
-raft_append (Raft* _self, u8 _peer, u8 _flags, u64 _scn, u64 _prev_term, u64 _ssn,
+raft_append (Raft* _self, u8 _flags, u64 _scn, u64 _prev_term, u64 _ssn,
 			 u64 _term, u16 _tag, double _tm, u32 _len, const void* _data)
 {
 	assert (_self);
-	assert (raft_is_inited (_self));
 	assert (_self->m_role == SHARD_ROLE_FOLLOWER);
 	assert (_prev_term > 0);
 	assert (_ssn > 0);
 	assert (_term > 0);
+	assert ((_tag&TAG_TYPE_MASK) == TAG_TYPE_XLOG);
+	assert (_tag != (shard_create|TAG_TYPE_XLOG));
 
 	//
-	// Проверяем случай, когда присланная запись находится до нашей закоммиченной
+	// Если шард вообще ещё не инициализирован, то любая запись является
+	// записью из будущего (такой могла бы не быть shard_create, но она
+	// сюла попасть не может)
 	//
-	// Несмотря на то, что с точки зрения алгоритма RAFT отправка такой записи
-	// лидером или кандидатом вполне допустима и данный инстанс должен в этом
-	// случае просто проверить что у него уже есть такая запись и она совпадает
-	// с присланной, в нашей реализации мы этого сделать не можем, так как все
-	// записи до закоммиченной из нашего лога уже могли быть удалены и прочесть
-	// их обратно из журнала мы не можем. Чтобы не обманывать лидера или
-	// кандидата возвращаем 0. То есть вроде и ошибки нет и в то же время мы
-	// ничего не подтверждаем. Если таких как мы большинство, то кандидат или
-	// лидер перейдёт в роль фолловера и будут назначены перевыборы
+	if (!raft_is_inited (_self))
+		return RAFT_APPEND_IN_FUTURE;
+
 	//
-	// Так же такие записи могут появляться, когда мы переключились с режима
-	// добавления записей через запросы на закачку записей через load_from и
-	// запросили у лидера уже имеющиеся у нас записи. В этом случае возвращаем
-	// 1, так как нам нельзя прерывать загрузку неподтверждением записи. Ошибки
-	// будут диагностированы позже, по контрольным суммам и новым записям
+	// Проверяем случай, когда присланная запись находится в прошлом и можно
+	// продолжать присылать следующие записи, возможно где-то логи сойдутся
 	//
 	if (_ssn < _self->m_committed->ssn)
 	{
-		say_warn ("%s: shard:%"PRIu16" skip log entry [ssn:%"PRIu64", "
+		say_info ("%s: shard:%"PRIu16" skip log entry [ssn:%"PRIu64", "
 				  "prev term:%"PRIu64", term:%"PRIu64"] due local commited "
 				  "ssn:%"PRIu64, __func__, _self->m_id, _ssn, _prev_term,
 				  _term, _self->m_committed->ssn);
-
-		return (_peer > 0) ? 0 : 1;
+		return RAFT_APPEND_IN_PAST;
 	}
 
 	//
-	// Проверяем совпадение присланной записи с закоммиченной записью. В отличии
-	// от предыдущего случая проверить такую запись уже возможно, так как она
-	// всегда есть в нашем логе
+	// Проверяем совпадение присланной записи с закоммиченной записью. В
+	// отличии от предыдущего случая проверить такую запись уже возможно,
+	// так как она всегда есть в нашем логе
 	//
 	if (_ssn == _self->m_committed->ssn)
 	{
 		//
-		// Если закоммиченная запись не совпадает с присланной, то наш лог
-		// восстановлению не подлежит, уходим в фатальную ошибку
+		// Если закоммиченная запись не совпадает с присланной, то переводим
+		// данную копию в невалидный режим
 		//
 		if (!log_entry_equal_to (_self->m_committed, _scn, _prev_term, _ssn,
 								 _term, _tag, _len, _data))
@@ -3975,43 +3968,28 @@ raft_append (Raft* _self, u8 _peer, u8 _flags, u64 _scn, u64 _prev_term, u64 _ss
 					   replaced_tag_s, _scn, _prev_term, _ssn, _term, _tm, tag_s);
 
 			RAFT_APPLY_STATE (_self, _flags, SHARD_STATE_INVALID_WLOG_MISMATCH);
-			return SHARD_STATE_INVALID_WLOG_MISMATCH_D;
+			return RAFT_APPEND_FATAL;
 		}
 
-		return 1;
+		//
+		// Присланная запись полностью совпала с нашей, считаем её
+		// успешно добавленной
+		//
+		return RAFT_APPEND_SUCCESS;
 	}
 
 	//
-	// Проверяем случай, когда добавляемая запись не является непосредственным
-	// продолжением нашего лога. То есть обнаружена "дырка" в логе, которую нам
-	// необходимо заполнить, скачав недостающие записи с лидера, прежде чем мы
-	// сможем добавлять присылаемые им новые записи
+	// Проверяем случай, когда добавляемая запись находится в будущем,
+	// то есть не является непосредственным продолжением текущего лога.
+	// Это "дырка" в логе, которую можно заполнить скачав недостающую
+	// часть журнала с лидера
 	//
 	if (TAILQ_LAST (&_self->m_log, log_tailq)->ssn < (_ssn - 1))
 	{
-		say_info ("%s: shard:%"PRIu16" gap in ssn found %"PRIu64"->%"PRIu64, __func__,
-				  _self->m_id, TAILQ_LAST (&_self->m_log, log_tailq)->ssn, _ssn);
-
-		//
-		// Если загрузка выполнялась через recover_row, то переходим в
-		// невалидное состояние и возвращаем признак остановки загрузки,
-		// мы с этим ничего уже не сделаем
-		//
-		if (!_peer)
-		{
-			say_error ("%s: shard:%"PRIu16" switch into invalid state", __func__,
-					   _self->m_id);
-			RAFT_APPLY_STATE (_self, _flags, SHARD_STATE_INVALID_WLOG_MISMATCH);
-			return SHARD_STATE_INVALID_WLOG_MISMATCH_D;
-		}
-
-		//
-		// Если запись прислал лидер через RAFT, то стартуем с него закачку
-		// недостающих данных
-		//
-		say_info ("%s: shard:%"PRIu16" start loading from: %s", __func__,
-				  _self->m_id, cfg_peer_name (_peer));
-		return raft_append_load_from (_self, _peer, _flags);
+		say_info ("%s: shard:%"PRIu16" gap in ssn found %"PRIu64"->%"PRIu64,
+				  __func__, _self->m_id, TAILQ_LAST (&_self->m_log, log_tailq)->ssn,
+				  _ssn);
+		return RAFT_APPEND_IN_FUTURE;
 	}
 
 	//
@@ -4025,20 +4003,16 @@ raft_append (Raft* _self, u8 _peer, u8 _flags, u64 _scn, u64 _prev_term, u64 _ss
 	assert (after_le && (after_le->ssn == (_ssn - 1)));
 
 	//
-	// Если выборный цикл найденной записи не совпадает с выборным циклом
-	// предыдущей записи на лидере, то присланная запись не может быть добавлена
-	// в наш лог, так как на лидере она следует за другой записью, нежели та,
-	// которая есть у нас. При этом наша локальная запись может иметь как
-	// меньший, так и больший терм, нежели предыдущая запись на лидере
+	// Если term предыдущей записи из лога не совпадает с prev_term присланной
+	// записи, то присланная запись не может быть добавлена в наш лог, так как
+	// на лидере она следует за другой записью, нежели та, которая есть у нас
 	//
 	if (after_le->term != _prev_term)
 	{
 		//
 		// Если найденная локальная запись, после которой мы пытаемся добавить
-		// новую и у которой не совпадает выборный срок с предыдущей записью
-		// на лидере, является закоммиченной, то что-либо делать бесполезно,
-		// синхронизироваться с лидером мы уже не сможем, так как невозможно
-		// перезаписать закоммиченные записи
+		// новую, является закоммиченной, то что-либо делать бесполезно. Журналы
+		// необратимо разъехались
 		//
 		if (after_le->ssn <= _self->m_committed->ssn)
 		{
@@ -4048,21 +4022,35 @@ raft_append (Raft* _self, u8 _peer, u8 _flags, u64 _scn, u64 _prev_term, u64 _ss
 					   _self->m_id, after_le->term, _prev_term, _ssn);
 
 			RAFT_APPLY_STATE (_self, _flags, SHARD_STATE_INVALID_WLOG_MISMATCH);
-			return SHARD_STATE_INVALID_WLOG_MISMATCH_D;
+			return RAFT_APPEND_FATAL;
 		}
 
 		//
-		// В случае, если найденная локальная запись ещё не закоммичена, то у
-		// нас ещё есть шанс синхронизироваться с лидером затерев незакоммиченную
-		// часть лога, но для этого надо загрузить с лидера все записи, начиная
-		// с последней закоммиченной
+		// В случае, если найденная локальная запись ещё не закоммичена, то
+		// если её term больше, чем prev_term присланной, то присланная запись
+		// находится в прошлом и можно продолжать присылать следующие записи,
+		// возможно где-то дальше логи сойдутся
+		//
+		if (after_le->term > _prev_term)
+		{
+			say_info ("%s: shard:%"PRIu16" ssn:%"PRIu64" term:%"PRIu64
+					  " in future relative remote ssn:%"PRIu64" term:%"PRIu64,
+					  __func__, _self->m_id, after_le->ssn, after_le->term,
+					  _ssn - 1, _prev_term);
+			return RAFT_APPEND_IN_PAST;
+		}
+
+		//
+		// Если term найденной локальной записи меньше, чем prev_term
+		// присланной, то необходимо заново синхронизироваться с лидером
+		// начиная с закоммиченного состояния. То есть это аналог "дырки",
+		// присланная запись находится в будущем
 		//
 		say_info ("%s: shard:%"PRIu16" ssn:%"PRIu64" term:%"PRIu64
-				  " is not equal to remote ssn:%"PRIu64" term:%"PRIu64
-				  ", start loading from: %s", __func__, _self->m_id,
-				  after_le->ssn, after_le->term, _ssn - 1, _prev_term,
-				  cfg_peer_name (_peer));
-		return raft_append_load_from (_self, _peer, _flags);
+				  " in past relative remote ssn:%"PRIu64" term:%"PRIu64
+				  " (gap detected)", __func__, _self->m_id, after_le->ssn,
+				  after_le->term, _ssn - 1, _prev_term);
+		return RAFT_APPEND_IN_FUTURE;
 	}
 
 	//
@@ -4075,13 +4063,13 @@ raft_append (Raft* _self, u8 _peer, u8 _flags, u64 _scn, u64 _prev_term, u64 _ss
 												  _tag, _tm, _len, _data);
 	//
 	// Если запись не удалось добавить в лог, то переводим шард в невалидное
-	// состояние и сообщаем об этом лидеру (причина ошибки уже выведена в лог,
-	// поэтому здесь ничего выводить не надо)
+	// состояние (причина ошибки уже выведена в лог, поэтому здесь ничего
+	// выводить не надо)
 	//
 	if (!le)
 	{
 		RAFT_APPLY_STATE (_self, _flags, SHARD_STATE_INVALID_WLOG_MISMATCH);
-		return SHARD_STATE_INVALID_WLOG_MISMATCH_D;
+		return RAFT_APPEND_FATAL;
 	}
 
 	//
@@ -4089,8 +4077,8 @@ raft_append (Raft* _self, u8 _peer, u8 _flags, u64 _scn, u64 _prev_term, u64 _ss
 	// с одной и той же записью, когда у нас запись догружается через feeder и
 	// одновременно приходит от лидера через append запрос. Кто-то из них
 	// подтвердит запись и она будет удалена из внутреннего лога. Соответственно
-	// второй в конце функции при вызове raft_log_commit_to обратиться к уже
-	// отсутствующему в памяти объекту. Что может привести к падению программы.
+	// второй в конце функции при вызове raft_log_commit_to обратится к уже
+	// отсутствующему в памяти объекту, что может привести к падению программы.
 	//
 	// Чтобы этого не произошло перед сохранением записи на диск захватываем
 	// дополнительную ссылку. Теперь кто бы запись не подтвердил она останется
@@ -4108,6 +4096,7 @@ raft_append (Raft* _self, u8 _peer, u8 _flags, u64 _scn, u64 _prev_term, u64 _ss
 		{
 			//
 			// Если запись сохранить не удалось в результате ошибки записи
+			// на диск
 			//
 			if (le->flags&LOG_ENTRY_FLAG_PERSIST_FAILED)
 			{
@@ -4122,29 +4111,13 @@ raft_append (Raft* _self, u8 _peer, u8 _flags, u64 _scn, u64 _prev_term, u64 _ss
 				// Удаляем запись из лога
 				//
 				raft_log_entry_remove (_self, le, LOG_ENTRY_TAIL);
-
-				//
-				// При добавлении записи через запрос лидеру сообщаем, что он
-				// может попытаться повторить добавление записи позже. При
-				// добавлении записи через recover_row этот результат будет
-				// рассматриваться как ошибка
-				//
-				// Состояние шарда не меняем, так как нам нужно, чтобы лидер
-				// присылал нам новые записи и мы пытались их сохранить. Это
-				// нужно для того, чтобы в случае проблем со свободным местом
-				// на диске администраторам достаточно было его почистить,
-				// чтобы всё снова заработало
-				//
-				return SHARD_STATE_RETRY_LATER_D;
+				return RAFT_APPEND_WLOG_FAIL;
 			}
 
 			//
-			// В случае прерывания записи возвращаем 0. Это говорит о том, что
-			// запись добавлена не была, но и ошибок диагностировано не было. Это
-			// корректно сработает и при добавлении записи через recover_row и
-			// через запрос
+			// Ожидание сохранения записи на диск было прервано
 			//
-			return 0;
+			return RAFT_APPEND_ABORT;
 		}
 
 		//
@@ -4155,7 +4128,7 @@ raft_append (Raft* _self, u8 _peer, u8 _flags, u64 _scn, u64 _prev_term, u64 _ss
 		// как этот факт собственно и есть подтверждение коммита для фолловера
 		//
 		raft_log_commit_to (_self, le->scn);
-		return 1;
+		return RAFT_APPEND_SUCCESS;
 	}
 	@finally
 	{
@@ -4264,7 +4237,7 @@ raft_log_entry_store (Raft* _self, struct log_entry* _le, u64* _new_term)
 			// предыдущей записи)
 			//
 			struct log_entry_waiter waiter;
-			log_entry_wait_init (&waiter, _le, 0, __func__, __LINE__);
+			log_entry_wait_init (&waiter, _le, LOG_ENTRY_FLAG_WAIT_QUORUM, __func__, __LINE__);
 			votes = raft_wait4quorum (&mbox, _self->m_id, votes, quorum, count, &max_term);
 			log_entry_wait_done (&waiter, _le);
 
@@ -4406,7 +4379,7 @@ raft_log_entry_approve (Raft* _self, struct log_entry* _le, u64* _new_term)
 	{
 		assert (_le->flags&LOG_ENTRY_FLAG_PERSIST);
 
-		say_debug3 ("%s: shard:%"PRIu16" commit entry with ssn:%"PRIu64" by followed entry",
+		say_debug3 ("%s: shard:%"PRIu16" commit entry ssn:%"PRIu64" by followed entry",
 					__func__, _self->m_id, _le->ssn);
 
 		//
@@ -4430,7 +4403,7 @@ raft_log_entry_approve (Raft* _self, struct log_entry* _le, u64* _new_term)
 	//
 	if (_le->flags&LOG_ENTRY_FLAG_PERSIST_FAILED)
 	{
-		say_warn ("%s: shard:%"PRIu16" can't persist record with ssn:%"PRIu64", "
+		say_warn ("%s: shard:%"PRIu16" can't persist ssn:%"PRIu64", "
 				  "remove it", __func__, _self->m_id, _le->ssn);
 
 		raft_log_entry_remove (_self, _le, LOG_ENTRY_TAIL);
@@ -4479,7 +4452,7 @@ raft_log_entry_approve (Raft* _self, struct log_entry* _le, u64* _new_term)
 	// всегда должны начинать операцию с полностью определённого состояния
 	//
 	_le->flags |= LOG_ENTRY_FLAG_AUTO_APPLY;
-	say_warn ("%s: shard:%"PRIu16" can't got enought votes for record:%"PRIu64
+	say_warn ("%s: shard:%"PRIu16" can't got enought votes for ssn:%"PRIu64
 			  " but keep it in internal log for later use", __func__, _self->m_id,
 			  _le->ssn);
 
@@ -5338,11 +5311,12 @@ raft_watch (va_list _ap)
 		}
 
 		//
-		// Поскольку в логе уже может находится какая-то устаревшая незакоммиченная
-		// конфигурация и перед тем как писать новую нам придётся сначала распространить
-		// и применить к себе старую, то переводим шард в режим отложенного применения
-		// конфигурации, чтобы не сбить процесс перехода в режим лидера, но при этом
-		// основывать свою новую конфигурацию на предыдущей из лога
+		// Поскольку в логе уже может находится какая-то устаревшая
+		// незакоммиченная конфигурация и перед тем как писать новую
+		// нам придётся сначала распространить и применить к себе старую,
+		// то переводим шард в режим отложенного применения конфигурации,
+		// чтобы не сбить процесс перехода в режим лидера, но при этом
+		// основывать свою новую конфигурацию на финальной из лога
 		//
 		RAFT_APPLY_STATE (self, 0, SHARD_STATE_INITIAL);
 
@@ -5606,8 +5580,8 @@ raft_check_request (Raft* _self, struct raft_msg* _mhd)
 	//
 	if (_mhd->cfg_peers_crc != cfg_peers_crc ())
 	{
-		say_warn ("%s: shard:%"PRIu16" ignore request from leader/candidate with incompatible "
-				  "cfg.peer configuration", __func__, _self->m_id);
+		say_warn ("%s: shard:%"PRIu16" ignore request from leader/candidate "
+				  "with incompatible cfg.peer configuration", __func__, _self->m_id);
 		return SHARD_STATE_RETRY_LATER_D;
 	}
 
@@ -5617,8 +5591,8 @@ raft_check_request (Raft* _self, struct raft_msg* _mhd)
 	//
 	if (rcvr_mode () != RCVR_MODE_PRIMARY)
 	{
-		say_warn ("%s: shard:%"PRIu16" ignore request from leader/candidate in non normal mode",
-				  __func__, _self->m_id);
+		say_warn ("%s: shard:%"PRIu16" ignore request from leader/candidate in "
+				  "not normal mode", __func__, _self->m_id);
 		return SHARD_STATE_RETRY_LATER_D;
 	}
 
@@ -5629,21 +5603,30 @@ raft_check_request (Raft* _self, struct raft_msg* _mhd)
 	//
 	if (!raft_is_inited (_self))
 	{
-		say_warn ("%s: shard:%"PRIu16" ignore request from leader/candidate in non inited state",
-				  __func__, _self->m_id);
+		say_warn ("%s: shard:%"PRIu16" ignore request from leader/candidate in "
+				  "not inited state", __func__, _self->m_id);
 		return SHARD_STATE_RETRY_LATER_D;
 	}
 
 	//
-	// Если мы находимся в нерабочем состоянии, то передаём его запросившему,
+	// Если мы не находимся в рабочем состоянии, то передаём его запросившему,
 	// чтобы он мог на него отреагировать
+	//
+	// Например после загрузки пока не добрались до конца журнала все запросы
+	// будут игнорироваться с этим сообщением. Однако это не гарантирует
+	// отстуствие параллельных нитей ожидающих одной и той же записи журнала,
+	// так как как только будет получен wlog_cut данная копия шарда перейдёт
+	// в рабочее состояние, но загрузка прервана будет только после прихода
+	// очередного запроса и поскольку лидер в режиме RAFT и пишет запись в
+	// журнал и передаёт её фолловерам, то возможен приход записи по обоим
+	// каналам
 	//
 	i8 state = [_self->m_executor state];
 	assert (state <= SHARD_STATE_VALID_D);
 	if (state != SHARD_STATE_VALID_D)
 	{
-		say_warn ("%s: shard:%"PRIu16" ignore request from leader/candidate in invalid state:%"PRIi8,
-				  __func__, _self->m_id, state);
+		say_info ("%s: shard:%"PRIu16" ignore request from leader/candidate in "
+				  "non nvalid state:%"PRIi8, __func__, _self->m_id, state);
 		return state;
 	}
 
@@ -5653,8 +5636,8 @@ raft_check_request (Raft* _self, struct raft_msg* _mhd)
 	//
 	if (_mhd->term < _self->m_term)
 	{
-		say_warn ("%s: shard:%"PRIu16" ignore request from stale leader/candidate with term %"PRIu64,
-				  __func__, _self->m_id, _mhd->term);
+		say_warn ("%s: shard:%"PRIu16" ignore request from stale leader/candidate "
+				  "with term %"PRIu64, __func__, _self->m_id, _mhd->term);
 		return SHARD_STATE_RETRY_LATER_D;
 	}
 
@@ -5671,8 +5654,8 @@ raft_check_request (Raft* _self, struct raft_msg* _mhd)
 	//
 	if ((_self->m_term == _mhd->term) && (_self->m_role != SHARD_ROLE_FOLLOWER))
 	{
-		say_warn ("%s: shard:%"PRIu16" ignore request from leader/candidate with the same term %"PRIu64,
-				  __func__, _self->m_id, _mhd->term);
+		say_warn ("%s: shard:%"PRIu16" ignore request from leader/candidate with "
+				  "the same term %"PRIu64, __func__, _self->m_id, _mhd->term);
 		return SHARD_STATE_RETRY_LATER_D;
 	}
 
@@ -5885,60 +5868,18 @@ raft_vote_cb (struct net_wbuf* _wbuf, struct iproto* _msg)
 /**
  * @brief Запрос на добавление записи от лидера
  *
- * Поскольку периодически лидер рассылает APPEND сообщения с nop, которые так же
- * пишутся в журнал и выстраиваются в лог, то выдумывать специальные keepalive
- * сообщения не требуется.
+ * Поскольку периодически лидер рассылает APPEND сообщения с nop, которые
+ * так же пишутся в журнал и выстраиваются в лог, то выдумывать специальные
+ * keepalive сообщения не требуется.
  *
  * Данная функция вызывается только если лидер находится в режиме RAFT. В
- * режиме POR нам могут приходить только запросы на голосование и запросы на
- * синхронизацию с лидером.
+ * режиме POR нам могут приходить только запросы на голосование.
  */
 static void
 raft_append_cb (struct net_wbuf* _wbuf, struct iproto* _msg)
 {
 	struct Raft*            self = raft_getSelf (_msg);
 	struct raft_msg_append* msg  = MSG_CAST (struct raft_msg_append, _msg);
-
-	//
-	// FIXME: отладочный вывод. Для удаления
-	//
-	say_debug ("%s: shard:%"PRIu16" request from %s", __func__, self->m_id,
-				cfg_peer_name (msg->header.peer));
-
-	//
-	// Если запущена загрузка данных с лидера
-	//
-	if (self->m_load_from != 0)
-	{
-		//
-		// Если гарантировано ещё не дотянуты все данные с лидера, то запрос
-		// отклоняем
-		//
-		// Проверка крайне примитивная и позволяет оптимизировать загрузку
-		// после старта инстанса. Более строгая проверка выполняется уже в
-		// raft_append
-		//
-		if (!raft_is_inited (self) || (TAILQ_LAST (&self->m_log, log_tailq)->ssn < (msg->ssn - 1)))
-		{
-			say_warn ("%s: shard:%"PRIu16" can't append ssn:%"PRIu64", is loading "
-					  "from: %s at ssn:%"PRIu64, __func__, self->m_id, msg->ssn,
-					  cfg_peer_name (self->m_load_from),
-					  (raft_is_inited (self) ? TAILQ_LAST (&self->m_log, log_tailq)->ssn : 0));
-			raft_reply (self, _wbuf, _msg, SHARD_STATE_RETRY_LATER_D);
-			return;
-		}
-
-		//
-		// Иначе останавливаем загрузку. Дальнейшее добавление данных должно
-		// выполняться только через APPEND-запросы (если конечно не обнаружится
-		// восстановимое расхождение журналов и загрузка не будет снова запущена
-		// или шард не перейдёт в невалидное состояние из-за невосстановимого
-		// расхождения журналов)
-		//
-		say_info ("%s: stop loading from: %s", __func__,
-				  cfg_peer_name (self->m_load_from));
-		raft_load_stop (self);
-	}
 
 	//
 	// Проверяем запрос на соответствие нашему состоянию
@@ -5952,29 +5893,114 @@ raft_append_cb (struct net_wbuf* _wbuf, struct iproto* _msg)
 		raft_deadline_update (self);
 
 		//
-		// При смене выборного срока подстраиваемся под лидера, приславшего
-		// данные
+		// При смене выборного срока подстраиваемся под лидера,
+		// приславшего запись
 		//
 		if (self->m_term < msg->header.term)
 			raft_as_follower (self, msg->header.term, RAFT_RESTART_ALL);
 
 		//
-		// Добавляем запись в лог, с установкой флага автоматического применения
-		// при получении подтверждающей записи
+		// Добавляем запись в журнал, с установкой флага автоматического
+		// применения при получении подтверждающей записи
 		//
-		state = raft_append (self, msg->header.peer, LOG_ENTRY_FLAG_AUTO_APPLY,
-							 msg->scn, msg->prev_term, msg->ssn, msg->term,
-							 msg->tag, msg->tm, msg->len, msg->data);
+		switch (raft_append (self, LOG_ENTRY_FLAG_AUTO_APPLY, msg->scn, msg->prev_term,
+							 msg->ssn, msg->term, msg->tag, msg->tm, msg->len, msg->data))
+		{
+			//
+			// Запись успешно добавлена
+			//
+			case RAFT_APPEND_SUCCESS:
+				//
+				// Проверяем наличие загрузки данных с лидера и останавливаем
+				// её если есть. Она больше не нужна, так как мы догнали лидера
+				// и можем теперь получать записи только через append_cb
+				//
+				// При этом до тех пор, пока от лидера не пришёл запрос append
+				// и мы не подтвердили, что можем добавить его себе в журнал
+				// загрузка через recovery_row должна продолжаться. Поэтому
+				// неизбежны ситуации, когда запись будет поступать по двум
+				// каналам связи одновременно
+				//
+				if (self->m_load_from != 0)
+				{
+					say_info ("%s: stop loading from: %s", __func__,
+							  cfg_peer_name (self->m_load_from));
+					raft_load_stop (self);
+				}
+				//
+				// Отмечаем время записи, чтобы отложить генерацию NOP HB
+				// при переключении в лидера
+				//
+				// Здесь используем именно время записи, так как с помощью
+				// append лидер присылает только свежесозданные записи
+				//
+				rcvr_shard_tm (msg->iproto.shard_id, msg->tm);
+				state = 1;
+				break;
 
-		//
-		// Если запись успешно добавлена в лог, то отмечаем время записи,
-		// чтобы отложить генерацию NOP HB
-		//
-		// Здесь используем именно время записи, так как с помощью append
-		// лидер присылает только свежесозданные записи
-		//
-		if (state == 1)
-			rcvr_shard_tm (msg->iproto.shard_id, msg->tm);
+			//
+			// Запись не добавлена из-за того, что она находится в прошлом.
+			// Невозможно ни подтвердить данную запись ни диагностировать
+			// ошибку. Так что отправляем лидеру 0, постепенно лидер доберётся
+			// до тех записей, что есть у нас и тогда либо продолжим нормально
+			// добавлять записи, либо уйдём в ошибку из-за несовпадения журналов
+			//
+			// При этом ни останавливать ни запускать загрузку через recovery_row
+			// не имеет никакого смысла, так как вообще не понятно что там на
+			// лидере находится
+			//
+			case RAFT_APPEND_IN_PAST:
+				state = 0;
+				break;
+
+			//
+			// Обнаружена "дырка" в журнале, нужна синхронизация с лидером.
+			// Запись не подтверждаем но вместе с этим запускаем загрузку
+			// данных с лидера с последнего закоммиченного состояния
+			//
+			case RAFT_APPEND_IN_FUTURE:
+				//
+				// Запускаем загрузку только если её нет. Иначе ничего делать
+				// не нужно, она уже и так идёт
+				//
+				if (self->m_load_from == 0)
+				{
+					//
+					// На случай, если данный инстанс сильно отстал от лидера
+					// переводим его в начальное состояние, чтобы дать возможность
+					// остальному коду отложить применение полученных данных до
+					// момента полной их загрузки
+					//
+					// С точки зрения данной копии шарда этот переход позволяет
+					// отложить применение загружаемых конфигураций до получения
+					// всех данных (так как смен конфигурации может быть не одна,
+					// а среагировать нам нужно только на финальную)
+					//
+					RAFT_APPLY_STATE (self, LOG_ENTRY_FLAG_AUTO_APPLY, SHARD_STATE_INITIAL);
+
+					say_info ("%s: start loading from: %s", __func__,
+							  cfg_peer_name (msg->header.peer));
+					raft_load_start (self, msg->header.peer);
+				}
+				state = 0;
+				break;
+
+			//
+			// Ошибка сохранения записи в локальный журнал или ожидание
+			// сохранения записи было прервано, запись просто не подтверждаем
+			//
+			case RAFT_APPEND_WLOG_FAIL:
+			case RAFT_APPEND_ABORT:
+				state = 0;
+				break;
+
+			//
+			// Фатальная ошибка журнала
+			//
+			default:
+				state = SHARD_STATE_INVALID_WLOG_MISMATCH_D;
+				break;
+		}
 	}
 
 	//
@@ -6102,7 +6128,7 @@ raft_return_row (Raft* _self, const struct row_v14* _row)
  * Данная функция является частью recovery_row.
  */
 static const struct row_v14*
-raft_append_snap (Raft* _self, const struct row_v14* _row, int _flags)
+raft_append_snap (Raft* _self, const struct row_v14* _row, u32 _flags)
 {
 	assert (_self);
 	assert (_row);
@@ -6639,7 +6665,7 @@ recover_row:(const struct row_v14*)_row source:(id<WLogReaderState>)_source
 	// Запись, полученная через recover_row всегда применяется
 	// автоматически
 	//
-	int flags = LOG_ENTRY_FLAG_AUTO_APPLY;
+	u32 flags = LOG_ENTRY_FLAG_AUTO_APPLY;
 
 	//
 	// Если запись загружена из локального журнала, то её снова
@@ -6788,14 +6814,6 @@ recover_row:(const struct row_v14*)_row source:(id<WLogReaderState>)_source
 		u64 term      = read_u64 (&data);
 
 		//
-		// FIXME: трассировка команды shard_alter. Для удаления после отладки
-		//
-		if (_row->tag == (shard_alter|TAG_TYPE_XLOG))
-		{
-			say_info ("%s: shard:%"PRIu16" process '%s'", __func__, m_id, xlog_tag_to_a (_row->tag, NULL));
-		}
-
-		//
 		// Здесь мы вызываем raft_append с флагом @a LOG_ENRTY_FLAG_PERSIST если
 		// запись получена из локального источника. В других случаях нам нужно
 		// сохранить запись в локальный журнал вне зависимости от режима. Так же
@@ -6807,20 +6825,51 @@ recover_row:(const struct row_v14*)_row source:(id<WLogReaderState>)_source
 		// Так же здесь будут применены к состоянию шарда все полученные ранее
 		// записи с @a ssn меньшим или равным, чем @a _row->scn
 		//
-		switch (raft_append (self, 0, flags, _row->scn, prev_term, _row->ssn, term,
+		switch (raft_append (self, flags, _row->scn, prev_term, _row->ssn, term,
 							 _row->tag, _row->tm, tbuf_len (&data), data.ptr))
 		{
 			//
 			// Запись успешно добавлена
 			//
-			case 1:
+			case RAFT_APPEND_SUCCESS:
+				//
+				// Если новая запись была успешно добавлена и имеет больший выборный
+				// цикл, то переходим в выборный цикл записи и сбрасываем свой голос.
+				// Отмечаем время загрузки записи чтобы отложить генерацию NOP HB
+				//
+				raft_set_term (self, term);
 				break;
 
 			//
-			// Сохранение записи в журнале было прервано, состояние должно быть
-			// установлено в вызванных процедурах
+			// Запись находится в прошлом, можно продолжать загружать новые
+			// записи. Пока не понятно, возможна такая ситуация или нет так
+			// что выводим диагностику (в raft_append) а там посмотрим. Но
+			// в любом случае ничего такого не случилось из-за чего стоит
+			// остановить загрузку
 			//
-			case 0:
+			case RAFT_APPEND_IN_PAST:
+				break;
+
+			//
+			// Для recovery_row обнаружение "дырки" это фатальная ошибка копии
+			// шарда. По второму разу запускать синхронизацию с лидером нет
+			// смысла и данные больше брать не откуда
+			//
+			case RAFT_APPEND_IN_FUTURE:
+				RAFT_APPLY_STATE (self, flags, SHARD_STATE_INVALID);
+				return raft_return_row (self, NULL);
+
+			//
+			// Запись невозможно сохранить в локальный журнал или ожидание
+			// сохранения записи было прервано. Прерываем загрузку данных
+			//
+			// FIXME: если это проблемы сохранения записи на диск, то мы здесь
+			//        в режиме RAFT получим цикл -- append_cb обнаруживает "дырку"
+			//        в журнале и запускает синхронизацию, recovery_row не может
+			//        сохранить запись и останавливает загрузку и так по кругу
+			//
+			case RAFT_APPEND_WLOG_FAIL:
+			case RAFT_APPEND_ABORT:
 				return raft_return_row (self, NULL);
 
 			//
@@ -6842,13 +6891,6 @@ recover_row:(const struct row_v14*)_row source:(id<WLogReaderState>)_source
 				return raft_return_row (self, NULL);
 			}
 		}
-
-		//
-		// Если новая запись была успешно добавлена и имеет больший выборный
-		// цикл, то переходим в выборный цикл записи и сбрасываем свой голос.
-		// Отмечаем время загрузки записи чтобы отложить генерацию NOP HB
-		//
-		raft_set_term (self, term);
 	}
 	@finally
 	{
@@ -7553,6 +7595,11 @@ run:(u8)_peer
 				// переводим его в начальное состояние, чтобы дать возможность
 				// остальному коду отложить применение полученных данных до
 				// момента полной их загрузки
+				//
+				// С точки зрения данной копии шарда этот переход позволяет
+				// отложить применение загружаемых конфигураций до получения
+				// всех данных (так как смен конфигурации может быть не одна,
+				// а среагировать нам нужно только на финальную)
 				//
 				RAFT_APPLY_STATE (self, 0, SHARD_STATE_INITIAL);
 			}

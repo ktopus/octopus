@@ -651,8 +651,7 @@ class RunEnv < TinyRakeEmbed
 					return if waitpid pid, WNOHANG
 
 					#
-					# Проверяем появление фразы о переходе к обработке
-					# событий в логе
+					# Проверяем переход инстанса в рабочий режим
 					#
 					File.read(LogFile).match(/global initialization done/)
 				end

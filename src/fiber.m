@@ -179,7 +179,7 @@ fiber_wremove (WorkerList* _workers, struct Fiber* _f)
 	assert (_f && !fiber_is_zombie (_f));
 
 	SLIST_REMOVE (_workers, _f, Fiber, link_worker);
-	_f->link_worker.sle_next = NULL;
+	bzero (&_f->link_worker, sizeof (_f->link_worker));
 	return _f;
 }
 
@@ -323,6 +323,11 @@ fiber_wake_unzero_io_collect_interval ()
  *
  * Гарантируется, что сигналы будут доставляться в том же порядке, что и были
  * помещены в эту очередь.
+ *
+ * Сигналы всегда доставляются даже нитям, для которых был установлен флаг
+ * CANCELLED. Иначе на той же блокировке нить не будет прерываться с помощью
+ * fiber_resume, но для неё будет установлен флаг CANCELLED и если таким нитям
+ * сигналы не доставлять, то они никогда не будут сняты с ожидания блокировки.
  */
 static void
 fiber_wakeup (void)
@@ -360,12 +365,13 @@ fiber_wakeup (void)
 			//
 			Fiber* f = TAILQ_FIRST (&g_wake_list);
 			assert (f && ((f == sched) || fiber_yielded (f)));
+			assert (!fiber_is_zombie (f));
 
 			//
 			// Удаляем её из списка ожидающих
 			//
 			TAILQ_REMOVE (&g_wake_list, f, link_wake);
-			f->link_wake.tqe_prev = NULL;
+			bzero (&f->link_wake, sizeof (f->link_wake));
 
 			//
 			// Если мы дошли до маркера, то прерываем итерацию обработки
@@ -406,22 +412,13 @@ fiber_wakeup (void)
 			//
 			u32 flags = fiber_flags (f);
 			if ((flags&FIBER_FLAGS_WAKEUP_FORCE) || !(flags&FIBER_FLAGS_CRITICAL))
-			{
-				//
-				// Если установлен флаг завершения нити, то отправляемый сигнал
-				// выбрасываем
-				//
-				if (!(flags&FIBER_FLAGS_IS_CANCELLED))
-					fiber_resume (f, v);
-			}
+				fiber_resume (f, v);
 			//
 			// Иначе перемещаем нить в конец очереди передачи сигналов,
 			// передадим его позже, когда будет снят флаг CRITICAL
 			//
 			else
-			{
 				fiber_wake (f, v);
-			}
 		}
 	}
 
@@ -442,7 +439,7 @@ fiber_wakeup (void)
 bool
 fiber_wake (struct Fiber* _f, void* _arg)
 {
-	assert (_f && !fiber_is_cancelled (_f));
+	assert (_f && !fiber_is_zombie (_f) && (!fiber_is_cancelled (_f) || (fiber_flags (_f)&FIBER_FLAGS_WAKEUP_FORCE)));
 	assert (_f != sched);
 
 	//
@@ -510,10 +507,10 @@ fiber_wake_cancel (struct Fiber* _f)
 	//
 	assert (_f->link_wake.tqe_prev);
 	TAILQ_REMOVE (&g_wake_list, _f, link_wake);
+	bzero (&_f->link_wake, sizeof (_f->link_wake));
 	--g_wake_list_count;
 
 	_f->wake = (void*)g_fiber_wake_nil;
-	_f->link_wake.tqe_prev = NULL;
 
 	return true;
 }
@@ -973,7 +970,7 @@ fiber_create (const char* _name, void (*_f)(va_list va), ...)
 	{
 		new = SLIST_FIRST (&g_fibers_zombie);
 		SLIST_REMOVE_HEAD (&g_fibers_zombie, link_zombie);
-		new->link_zombie.sle_next = NULL;
+		bzero (&new->link_zombie, sizeof (new->link_zombie));
 
 		--g_fibers_zombie_count;
 	}
@@ -1211,6 +1208,7 @@ fiber_cleanup_all (bool _force)
 		//
 		Fiber* zmb = SLIST_FIRST (&g_fibers_zombie);
 		SLIST_REMOVE_HEAD (&g_fibers_zombie, link_zombie);
+		bzero (&zmb->link_zombie, sizeof (zmb->link_zombie));
 		--g_fibers_zombie_count;
 
 		//
@@ -1751,6 +1749,7 @@ free
 
 	--g_fibers_count;
 	SLIST_REMOVE (&g_fibers, self, Fiber, link_fiber);
+	bzero (&link_fiber, sizeof (link_fiber));
 
 	oc_coro_destroy (&coro);
 	return [super free];
@@ -1764,7 +1763,7 @@ cond_signal (struct cond* _c, void* _v)
 
 	struct fiber_consumer* c = TAILQ_FIRST (&_c->waiters);
 	if (c)
-		fiber_wake (c->fiber, _v);
+		fiber_resume (c->fiber, _v);
 }
 
 void
@@ -1794,6 +1793,7 @@ cond_wait (struct cond* _c, double _timeout)
 	void* sgn = fiber_yield ();
 	assert (fiber == TAILQ_FIRST (&_c->waiters)->fiber);
 	TAILQ_REMOVE (&_c->waiters, &consumer, link);
+	bzero (&consumer.link, sizeof (consumer.link));
 
 	ev_timer_stop (&timeout);
 	fiber_wake_cancel (fiber);
