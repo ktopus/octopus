@@ -1725,11 +1725,14 @@ free
 
 /**
  * @brief Обработчик изменений БД для сервиса только-чтение
+ *
+ * Не выбрасываем исключения чтобы не засорять лог. Просто отправляем
+ * сообщение клиенту.
  */
 static void
-box_roerr (struct net_wbuf* _wbuf _unused_, const struct iproto* _request _unused_, void* _data _unused_)
+box_roerr (struct net_wbuf* _wbuf, const struct iproto* _req, void* _data _unused_)
 {
-	iproto_raise (ERR_CODE_NODE_IS_RO, "updates are forbidden");
+	iproto_error (_wbuf, _req, ERR_CODE_NODE_IS_RO, "updates are forbidden");
 }
 
 /**
