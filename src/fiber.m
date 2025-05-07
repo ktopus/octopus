@@ -16,7 +16,7 @@
 #import <stat.h>
 #import <pickle.h>
 #import <assoc.h>
-#import <net_io.h>
+#import <net.h>
 #import <objc.h>
 
 #if CFG_lua_path

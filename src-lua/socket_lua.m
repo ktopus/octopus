@@ -13,7 +13,8 @@
 #include <fiber.h>
 #include <octopus.h>
 #include <net_buf.h>
-#include <net_io.h>
+#include <net.h>
+#include <octopus_ev.h>
 
 #include "octopus_lua.h"
 #include "socket_lua.h"

@@ -12,7 +12,7 @@
 
 #include <octopus_ev.h>
 #include <fiber.h>
-#include <iproto.h>
+#include <net_service_iproto_sharded.h>
 
 #include <log_io.h>
 #include <log_io_slocker.h>
@@ -110,12 +110,12 @@ struct rwlock* rcvr_lock (u16 _sid);
 /**
  * @brief Соединение с лидером для шарда с заданным идентификатором
  */
-struct iproto_egress* rcvr_proxy (u16 _sid);
+net_egress_iproto* rcvr_leader (u16 _sid);
 
 /**
  * @brief Время обновления данных о соединении с лидером
  */
-ev_tstamp rcvr_proxy_alive (u16 _sid);
+ev_tstamp rcvr_leader_alive (u16 _sid);
 
 /**
  * @brief Статистика по проксированию запросов для шарда
@@ -125,7 +125,7 @@ void rcvr_proxy_stat (u16 _sid, const struct stat_name* _name, double _value);
 /**
  * @brief Принудительное закрытие прокси соединения с лидером
  */
-void rcvr_proxy_close (u16 _sid);
+void rcvr_leader_close (u16 _sid);
 
 /**
  * @brief Удалить шард с заданным идентификатором из таблицы марштуризации
@@ -273,6 +273,8 @@ bool rcvr_snapshot_request ();
  * все функции finalize будут вызваны по завершении глобальных настроек и
  * загрузки локальных данных.
  */
-void rcvr_run (void (*_finalize) (struct iproto_service*, struct iproto_service*, void*), void* _data);
+void rcvr_run (void (*_finalize) (net_service_iproto_sharded* _primary,
+								  net_service_iproto_sharded* _secondary, void*),
+			   void* _data);
 
 #endif

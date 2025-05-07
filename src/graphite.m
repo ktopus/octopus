@@ -15,6 +15,7 @@
 #include <octopus_ev.h>
 #include <tbuf.h>
 #include <pickle.h>
+#include <net.h>
 
 #include <log_io_recovery.h>
 #include <graphite.h>

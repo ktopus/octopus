@@ -39,31 +39,33 @@ module (...)
 --
 ffi.cdef [[
 	struct iproto;
-	struct iproto_egress;
-	struct luaO_iproto_egress
-	{
-		struct iproto_egress* peer;
-	};
-
 	struct iproto_mbox;
 	struct luaO_iproto_mbox
 	{
 		struct iproto_mbox* mbox;
 	};
 
+	void luaO_iproto_mbox_init (struct luaO_iproto_mbox* _mbox);
+	int luaO_iproto_mbox_sent (struct luaO_iproto_mbox* _mbox);
+	int luaO_iproto_mbox_count (struct luaO_iproto_mbox* _mbox);
+	struct iproto* luaO_iproto_mbox_peek (struct luaO_iproto_mbox* _mbox);
+	struct iproto* luaO_iproto_mbox_get (struct luaO_iproto_mbox* _mbox);
+	void luaO_iproto_mbox_reset (struct luaO_iproto_mbox* _mbox);
+	void luaO_iproto_mbox_release (struct luaO_iproto_mbox* _mbox);
+
+	struct net_egress_iproto;
+	struct luaO_iproto_egress
+	{
+		struct net_egress_iproto* peer;
+	};
+
 	void luaO_iproto_egress_init (struct luaO_iproto_egress* _e);
 	void luaO_iproto_egress_connect (struct luaO_iproto_egress* _e, const char* _addr);
 	const char* luaO_iproto_egress_peername (struct luaO_iproto_egress* _e);
+	uint32_t luaO_iproto_egress_send_mbox (struct luaO_iproto_egress* _e, struct luaO_iproto_mbox* _mbox,
+										   u16 _msg, u16 _sid, void* _data, int _len);
 	void luaO_iproto_egress_close (struct luaO_iproto_egress* _e);
-
-	void luaO_iproto_mbox_init (struct luaO_iproto_mbox* _mbox);
-	uint32_t luaO_iproto_mbox_send (struct luaO_iproto_mbox* _mbox, struct luaO_iproto_egress* _e, u16 _msg, u16 _sid, void* _data, int _len);
-	int luaO_iproto_mbox_sent (struct luaO_iproto_mbox* _mbox);
-	int luaO_iproto_mbox_count (struct luaO_iproto_mbox* _mbox);
-	struct iproto* luaO_iproto_mbox_get (struct luaO_iproto_mbox* _mbox);
-	struct iproto* luaO_iproto_mbox_peek (struct luaO_iproto_mbox* _mbox);
-	void luaO_iproto_mbox_reset (struct luaO_iproto_mbox* _mbox);
-	void luaO_iproto_mbox_release (struct luaO_iproto_mbox* _mbox);
+	void luaO_iproto_egress_release (struct luaO_iproto_egress* _e);
 ]]
 
 --
@@ -84,6 +86,96 @@ local iproto_retcode_ptr_t = ffi.typeof ('struct iproto_retcode*')
 -- можно было задать размер поля данных
 --
 local iproto_msg_t = ffi.typeof ('struct iproto')
+
+--
+-- Методы коллектора ответов на iproto-запросы
+--
+-- Объекты этого класса предназначены для организации параллельной работы
+-- с одним или несколькими соединениями
+--
+-- Получаемые ответы будут сохраняться в пуле памяти нити, в которой объявлен
+-- mbox. Поэтому нужно учитывать, что ответы должны быть обработаны до очистки
+-- памяти нити
+--
+local luaO_iproto_mbox_op = {
+	--
+	-- Инициализация коллектора сообщений
+	--
+	init = ffi.C.luaO_iproto_mbox_init,
+
+	--
+	-- Подождать прихода заданного количества ответов в течении заданного
+	-- времени
+	--
+	-- Если в качестве _count задано число меньше или равное нулю, то будет
+	-- ожидаться приход ответов на сообщения, которые были отправлены с помощью
+	-- send с момента создания iproto_mbox или последнего reset
+	--
+	-- Возвращает: 1 - если было получено заданное количество сообщений,
+	--             0 - если ожидание завершилось по таймауту,
+	--            -1 - если ожидание было прервано.
+	--
+	-- _timeout == 0 означает условно бесконечное ожидание. Условно потому, что
+	-- ожидание все равно будет конечно, но будет регулироваться внутренними
+	-- таймаутами. При таком ожидании гарантируется, что на все запросы будут
+	-- получены ответы, но некоторые ответы могут быть сгенерированы автоматически
+	-- с сообщениями об ошибке ожидания
+	--
+	wait = ilb.iproto_mbox_wait,
+
+	--
+	-- Количество отправленных запросов от момента создания коллектора или
+	-- вызова mbox:reset (). Данный счётчик уменьшается по мере выбирания
+	-- полученных ответов с помощью метода get.
+	--
+	sent = ffi.C.luaO_iproto_mbox_sent,
+
+	--
+	-- Число принятых ответов
+	--
+	count = ffi.C.luaO_iproto_mbox_count,
+
+	--
+	-- Получить первый iproto-ответ
+	--
+	-- Сообщение НЕ будет удалено из коллектора. nil может быть возвращён
+	-- только в случае, если больше ответов не осталось (count () == 0)
+	--
+	peek = ffi.C.luaO_iproto_mbox_peek,
+
+	--
+	-- Извлечь первый iproto-ответ
+	--
+	-- Ответ будет удален из коллектора и будет уменьшен счётчик отправленных
+	-- сообщений (sent). nil может быть возвращён только в случае, если больше
+	-- ответов не осталось (count () == 0), при этом sent () будет показывать
+	-- количество отправленных сообщений, на которые ещё не получены ответы
+	--
+	get = ffi.C.luaO_iproto_mbox_get,
+
+	--
+	-- Полностью зачистить синхронизатор от сообщений и ответов
+	--
+	reset = ffi.C.luaO_iproto_mbox_reset
+}
+
+--
+-- Определяем тип данных для работы со списком сокетов
+--
+local luaO_iproto_mbox_t = ffi.metatype (ffi.typeof ('struct luaO_iproto_mbox'),
+							{
+								__index = luaO_iproto_mbox_op,
+								__gc    = ffi.C.luaO_iproto_mbox_release
+							})
+
+--
+-- Создать синхронизатор
+--
+function iproto.mbox ()
+	local s = luaO_iproto_mbox_t ()
+	s:init ()
+	return s
+end
 
 --
 -- Методы управления iproto-соединением
@@ -144,6 +236,19 @@ local luaO_iproto_egress_op = {
 	end,
 
 	--
+	-- Отправить запрос в заданное iproto-соединение с ожиданием ответа на
+	-- заданном коллекторе сообщений
+	--
+	-- На одном коллекторе можно ожидать ответы, отправленные через разные
+	-- соединения
+	--
+	-- Данная функция не блокируется и только помещает сообщение в буфер вывода.
+	-- Реальная отправка будет выполнена позже. Присоединяемые данные будут
+	-- скопированы в пул памяти буфера вывода
+	--
+	send_mbox = ffi.C.luaO_iproto_egress_send_mbox,
+
+	--
 	-- Отправка iproto-сообщения с ожиданием ответа
 	--
 	send = function (_self, _msg, _sid, _data, _len)
@@ -157,6 +262,10 @@ local luaO_iproto_egress_op = {
 	--
 	-- Закрыть соединение
 	--
+	-- Вызов данного метода не сделает данную переменную невалидной,
+	-- но закроет соединение и запустит процедуру автоматического
+	-- пересоединения
+	--
 	close = ffi.C.luaO_iproto_egress_close
 }
 
@@ -166,7 +275,7 @@ local luaO_iproto_egress_op = {
 local luaO_iproto_egress_t = ffi.metatype (ffi.typeof ('struct luaO_iproto_egress'),
 						{
 							__index = luaO_iproto_egress_op,
-							__gc = ffi.C.luaO_iproto_egress_close
+							__gc = ffi.C.luaO_iproto_egress_release
 						})
 
 --
@@ -178,105 +287,6 @@ function iproto.connect (_addr)
 	local s = luaO_iproto_egress_t ()
 	s:init ()
 	s:connect (_addr)
-	return s
-end
-
---
--- Методы синхронизатора выполнения iproto-запроса
---
--- Объекты этого класса предназначены для организации параллельной работы
--- с одним или несколькими соединениями
---
--- Получаемые ответы будут сохраняться в пуле памяти нити, в которой объявлен
--- mbox. Поэтому нужно учитывать, что ответы должны быть обработаны до очистки
--- памяти нити
---
-local luaO_iproto_mbox_op = {
-	--
-	-- Инициализация синхронизатора
-	--
-	init = ffi.C.luaO_iproto_mbox_init,
-
-	--
-	-- Отправить запрос в заданное iproto-соединение
-	--
-	-- Через один синхронизатор можно отправлять запросы через разные соединения
-	-- и принимать и обрабатывать ответы
-	--
-	-- Данная функция не блокируется и только помещает сообщение в буфер вывода.
-	-- Реальная отправка будет выполнена позже. Присоединяемые данные будут
-	-- скопированы в пул памяти буфера вывода
-	--
-	send = ffi.C.luaO_iproto_mbox_send,
-
-	--
-	-- Подождать прихода заданного количества ответов в течении заданного
-	-- времени
-	--
-	-- Если в качестве _count задано число меньше или равное нулю, то будет
-	-- ожидаться приход ответов на сообщения, которые были отправлены с помощью
-	-- send с момента создания iproto_mbox или последнего reset
-	--
-	-- Метод возвращает -2 если ожидание было прервано другой нитью, -1
-	-- если ожидание было завершено по таймауту или число принятых ответов
-	-- (которое может быть равно 0)
-	--
-	-- _timeout == 0 означает условно бесконечное ожидание. Условно потому, что
-	-- ожидание все равно будет конечно, но будет регулироваться внутренними
-	-- таймаутами. При таком ожидании гарантируется, что на все запросы будут
-	-- получены ответы, но некоторые ответы могут быть сгенерированы автоматически
-	-- с сообщениями об ошибке ожидания
-	--
-	wait = ilb.mbox_wait,
-
-	--
-	-- Количество отправленных запросов от момента создания mbox
-	-- или вызова mbox:reset ()
-	--
-	sent = ffi.C.luaO_iproto_mbox_sent,
-
-	--
-	-- Число принятых ответов
-	--
-	count = ffi.C.luaO_iproto_mbox_count,
-
-	--
-	-- Извлечь первый iproto-ответ
-	--
-	-- Ответ будет удален из синхронизатора. nil может быть возвращён только
-	-- в случае, если больше ответов не осталось (count () == 0)
-	--
-	get = ffi.C.luaO_iproto_mbox_get,
-
-	--
-	-- Получить первый iproto-ответ
-	--
-	-- Сообщение НЕ будет удалено из синхронизатора. nil может быть возвращён
-	-- только в случае, если больше ответов не осталось (count () == 0)
-	--
-	peek = ffi.C.luaO_iproto_mbox_peek,
-
-	--
-	-- Полностью зачистить синхронизатор от сообщений и ответов
-	--
-	reset = ffi.C.luaO_iproto_mbox_reset
-}
-
---
--- Определяем тип данных для работы со списком сокетов
---
-local luaO_iproto_mbox_t = ffi.metatype (ffi.typeof ('struct luaO_iproto_mbox'),
-							{
-								__index = luaO_iproto_mbox_op,
-								__gc    = ffi.C.luaO_iproto_mbox_release
-							})
-
---
--- Создать синхронизатор
---
-function iproto.mbox ()
-	local s = luaO_iproto_mbox_t ()
-	s:init ()
 	return s
 end
 

@@ -19,7 +19,7 @@
 #include <octopus_ev.h>
 #include <tbuf.h>
 #include <pickle.h>
-#include <net_io.h>
+#include <net.h>
 
 #include <log_io.h>
 #include <log_io_recovery.h>
@@ -298,7 +298,7 @@ notify_acceptor (const void* _buf, ssize_t _len, void* _data _unused_)
 			@catch (IProtoError* e)
 			{
 				say_error ("%s: reason[%"PRIu32": %s]: '%s'",
-						   __func__, e->code, errcode_desc (e->code), [e reason]);
+						   __func__, [e code], errcode_desc ([e code]), [e reason]);
 				[e release];
 			}
 			@catch (Error* e)
@@ -320,7 +320,7 @@ notify_acceptor (const void* _buf, ssize_t _len, void* _data _unused_)
 	@catch (IProtoError* e)
 	{
 		say_error ("%s: reason[%"PRIu32": %s]: '%s'",
-				   __func__, e->code, errcode_desc (e->code), [e reason]);
+				   __func__, [e code], errcode_desc ([e code]), [e reason]);
 		[e release];
 	}
 	@catch (Error* e)

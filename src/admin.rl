@@ -38,7 +38,7 @@
 #include <salloc.h>
 #include <stat.h>
 #include <tbuf.h>
-#include <net_io.h>
+#include <net.h>
 #include <pickle.h>
 #include <say.h>
 

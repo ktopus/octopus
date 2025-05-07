@@ -27,6 +27,7 @@
 #include <tbuf.h>
 #include <pickle.h>
 #include <iproto.h>
+#include <net.h>
 #include <octopus.h>
 
 #include <log_io_reader.h>
@@ -803,7 +804,8 @@ sop_validate (u32 _len, const void* _data)
 	}
 	@catch (IProtoError* e)
 	{
-		say_error ("%s: sop invalid with reason[%"PRIu32": %s]: '%s'", __func__, e->code, errcode_desc (e->code), [e reason]);
+		say_error ("%s: sop invalid with reason[%"PRIu32": %s]: '%s'", __func__,
+				   [e code], errcode_desc ([e code]), [e reason]);
 		[e release];
 		return NULL;
 	}
@@ -1441,7 +1443,7 @@ read_log (const char* _filename, u16 _sid, const struct tnt_module* _default_mod
 	}
 	@catch (IProtoError* e)
 	{
-		say_error ("%s[%"PRIu16":%s]: %s", __func__, e->code, errcode_desc (e->code), [e reason]);
+		say_error ("%s[%"PRIu16":%s]: %s", __func__, [e code], errcode_desc ([e code]), [e reason]);
 		[e release];
 	}
 	@catch (Error* e)
@@ -1743,27 +1745,6 @@ peer_addr_eq (const struct sockaddr_in* _addr, u8 _peer, enum PortType _ptype)
 	const struct sockaddr_in* new_addr = peer_addr (cfg_peer_name (_peer), _ptype);
 
 	return new_addr && (memcmp (_addr, new_addr, sizeof (*_addr)) == 0);
-}
-
-struct iproto_egress*
-peer_iproto_connect (const struct sockaddr_in* _daddr)
-{
-	//
-	// Если адрес не задан, то и подключаться не к чему
-	//
-	if (!_daddr)
-		return NULL;
-
-	//
-	// Настраиваем маршрутизацию команд на мастер (существование соединения
-	// с заданным адресом будет проверено, так что заботиться об этом здесь
-	// не надо)
-	//
-	// Поскольку при проверке идентичности соединения используется контекст,
-	// то гарантируется, что все соединения с мастерами не будут пересекаться
-	// с соединениями, созданными в других контекстах
-	//
-	return iproto_remote_add_peer (NULL, _daddr);
 }
 
 register_source ()

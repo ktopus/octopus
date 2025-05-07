@@ -6,6 +6,8 @@
  * @copyright Mail.RU
  */
 #include <say.h>
+#include <net.h>
+
 #include <log_io_slocker.h>
 #include <log_io_recovery.h>
 #include <log_io_rpool.h>

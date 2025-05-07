@@ -1037,7 +1037,7 @@ exit:
  * @brief Реализация протокола WLog, которая просто подсчитывает количество
  *        добавленных в журнал записей
  */
-@interface WLogDummy : Object<WLog>
+@interface WLogDummy : Unknown<WLog>
 	{
 		/**
 		 * @brief Отслеживаем состояние журнала
@@ -1228,7 +1228,7 @@ pack_submit:(struct wlog_pack*)_pack
  * @brief Реализация XLogWriter протокола для реального сохранения данных
  *        в файлах журналов
  */
-@interface WLog : Object<WLog>
+@interface WLog : net_io<WLog>
 	{
 		/**
 		 * @brief Состояние журнала
@@ -1252,12 +1252,6 @@ pack_submit:(struct wlog_pack*)_pack
 		TAILQ_HEAD(wlog_pack_tailq, wlog_pack) m_queue;
 
 		/**
-		 * @brief Буфер для обмена данными с процессом сохранения записей в
-		 *        журнале
-		 */
-		struct netmsg_io* m_io;
-
-		/**
 		 * @brief Сокет для обмена данными с процессом сохранения записей в
 		 *        журнале и PID процесса
 		 */
@@ -1265,6 +1259,15 @@ pack_submit:(struct wlog_pack*)_pack
 	}
 
 	-(WLog*) init_with_wstate:(const struct wlog_state*)_wstate;
+
+	/**
+	 * @name Реализация функций ввода/вывода для net_io
+	 */
+	/** @{*/
+	-(void) close;
+	-(bool) received:(int)_bytes;
+	-(bool) sended:(int)_bytes;
+	/** @}*/
 
 	/**
 	 * @name Реализация интерфейса WLog
@@ -1281,114 +1284,86 @@ pack_submit:(struct wlog_pack*)_pack
 @end
 
 @implementation WLog
-/**
- * @brief Передача сформированных пакетов процессу записи журналов
- */
-static void
-wlog_pipe_send (ev_io* _ev, int _revents _unused_)
+-(WLog*)
+init_with_wstate:(const struct wlog_state*)_wstate
 {
-	WLog* wlog = _ev->data;
-	assert (wlog->m_io == container_of (_ev, struct netmsg_io, out));
+	assert (_wstate);
+	assert (_wstate->lsn > 0);
+
+	[super init];
+
+	memcpy (&m_wstate, _wstate, sizeof (m_wstate));
+	m_epoch = 1;
+	m_seq   = 0;
+	TAILQ_INIT (&m_queue);
 
 	//
-	// Отправляем данные из буфера
+	// Журнал должен позволять хранить не меньше 4-х записей
 	//
-	ssize_t r = net_wbuf_writev (_ev->fd, &wlog->m_io->wbuf);
+	if (cfg.rows_per_wal <= 4)
+		panic ("%s: inacceptable value of 'rows_per_wal'", __func__);
 
 	//
-	// Если в процессе отправки возникла неустранимая ошибка, то паникуем
+	// Запускаем процесс сохранения записей на диск
 	//
-	if ((r < 0) && (errno != EINTR) && (errno != EAGAIN) && (errno != EWOULDBLOCK))
-	{
-		rcvr_notify_forceall (MSG_PING_NL);
-		panic_syserror ("%s: write to WLOG[%s] failed", __func__, net_fd_name (_ev->fd));
-	}
+	m_wlog_pipe = spawn_child ("wlog_run", _wlog_run, -1, &m_wstate, sizeof (m_wstate));
+	if (m_wlog_pipe.pid < 0)
+		panic ("%s: unable to start WLOG writer", __func__);
 
 	//
-	// Если были отправлены все данные, то останавливаем ожидание готовности
-	// сокета для записи, чтобы не забивать очередь обработки событий
+	// Настраиваем буферезированный ввод/вывод для обмена данными
+	// с дочерним процессом
 	//
-	if (wlog->m_io->wbuf.bytes == 0)
-	{
-		unzero_io_collect_interval ();
-		ev_io_stop (_ev);
-	}
+	net_io_setfd (self, m_wlog_pipe.fd);
+	return self;
 }
 
-/**
- * @brief Обработчик ответов от процесса сохранения записей в журнале
- */
-static void
-wlog_pipe_recv (ev_io* _ev, int _revents _unused_)
+-(void)
+close
+{
+	[super close];
+
+	//
+	// Любое закрытие сокета обмена данными с процессом записи на диск
+	// означает невозможность продолжать работу. Рассылаем всем фолловерам
+	// сообщение что данный инстанс больше не может быть лидером
+	//
+	rcvr_notify_forceall (MSG_PING_NL);
+
+	//
+	// Падаем с сообщением
+	//
+	panic_syserror ("%s: write to WLOG failed", __func__);
+}
+
+-(bool)
+received:(int)_bytes
 {
 	//
-	// Инициатор передачи пакетов данных процессу сохранения запросов
+	// Буфер с полученными данными
 	//
-	WLog* wlog = _ev->data;
-	assert (wlog->m_io == container_of (_ev, struct netmsg_io, in));
-
-	//
-	// Загружаем данные во внутренний буфер
-	//
-	for (;;)
-	{
-		//
-		// Если данные успешно загружены, то идём дальше
-		//
-		ssize_t r = net_rbuf_recv (wlog->m_io->fd, &wlog->m_io->rbuf, 4*1024);
-		if (r > 0)
-			break;
-
-		//
-		// Если нас дёрнула подсистема ввода/вывода по событию прихода данных,
-		// а данных нет, то это значит, что что-то пошло не так (например упал
-		// процесс записи данных на диск)
-		//
-		if (r == 0)
-		{
-			rcvr_notify_forceall (MSG_PING_NL);
-			panic ("%s: WLOG writer is gone, send NO LEADER NOTIFY to all", __func__);
-		}
-
-		//
-		// Ошибка получения данных
-		//
-		if (r < 0)
-		{
-			if (errno == EINTR)
-				continue;
-
-			if ((errno == EAGAIN) || (errno == EWOULDBLOCK))
-				return;
-
-			//
-			// На остальные ошибки паникуем
-			//
-			rcvr_notify_forceall (MSG_PING_NL);
-			panic_syserror ("%s: WLOG writer error", __func__);
-		}
-	}
+	struct tbuf* rbuf = net_io_rbuf (self);
 
 	//
 	// Пока в буфере есть полные необработанные ответы
 	//
-	while ((tbuf_len (&wlog->m_io->rbuf) >= sizeof (u32)) && (tbuf_len (&wlog->m_io->rbuf) >= *(u32*)wlog->m_io->rbuf.ptr))
+	while ((tbuf_len (rbuf) >= sizeof (u32)) && (tbuf_len (rbuf) >= *(u32*)rbuf->ptr))
 	{
 		//
 		// Размер принятого ответа должен соответствовать размеру структуры
 		// ответа
 		//
-		u32 len = *(u32*)wlog->m_io->rbuf.ptr;
+		u32 len = *(u32*)rbuf->ptr;
 		assert (len == sizeof (struct wlog_reply));
 
 		//
 		// Ответ от процесса сохранения записей в журнале
 		//
-		struct wlog_reply* reply = wlog->m_io->rbuf.ptr;
+		struct wlog_reply* reply = rbuf->ptr;
 		//
 		// Первый пакет, для которого ждём ответы
 		//
-		struct wlog_pack* pack = TAILQ_FIRST (&wlog->m_queue);
+		struct wlog_pack* pack = TAILQ_FIRST (&m_queue);
 
 		//
 		// Здесь возможно получение ответа на пакет, которого уже нет в очереди,
@@ -1442,7 +1417,7 @@ wlog_pipe_recv (ev_io* _ev, int _revents _unused_)
 				// сохранённой записи
 				//
 				if (reply->lsn > 0)
-					wlog->m_wstate.lsn = reply->lsn;
+					m_wstate.lsn = reply->lsn;
 				//
 				// ... и состояние шарда, если оно определялось записью.
 				// Которое может быть в том числе и сброшено в 0 командой
@@ -1450,7 +1425,7 @@ wlog_pipe_recv (ev_io* _ev, int _revents _unused_)
 				// для шарда процесс записи на диск
 				//
 				if (pack->shard_id < MAX_SHARDS)
-					wlog->m_wstate.scn[pack->shard_id] = reply->scn;
+					m_wstate.scn[pack->shard_id] = reply->scn;
 
 				//
 				// ... и запускаем соответствующую нить с передачей ей ответа
@@ -1484,7 +1459,7 @@ wlog_pipe_recv (ev_io* _ev, int _revents _unused_)
 				//
 				struct wlog_pack* pack0;
 				struct wlog_pack* tmp;
-				TAILQ_FOREACH_REVERSE_SAFE (pack0, &wlog->m_queue, wlog_pack_tailq, link, tmp)
+				TAILQ_FOREACH_REVERSE_SAFE (pack0, &m_queue, wlog_pack_tailq, link, tmp)
 				{
 					//
 					// Если число сохранённых записей больше нуля, то ответ должен
@@ -1497,7 +1472,7 @@ wlog_pipe_recv (ev_io* _ev, int _revents _unused_)
 					// Эпоха пакетов должна быть равна текущей эпохе объекта
 					// сохранения записей в журнале
 					//
-					assert (pack0->epoch == wlog->m_epoch);
+					assert (pack0->epoch == m_epoch);
 
 					//
 					// Сообщение об ошибке
@@ -1529,75 +1504,30 @@ wlog_pipe_recv (ev_io* _ev, int _revents _unused_)
 				// что и процесс сохранения записей, который передал нам свою
 				// новую эпоху в ответе на запрос
 				//
-				wlog->m_epoch = reply->epoch;
+				m_epoch = reply->epoch;
 			}
 		}
 
 		//
 		// Выбрасываем обработанный ответ из буфера
 		//
-		net_rbuf_ltrim (&wlog->m_io->rbuf, len);
+		tbuf_ltrim (rbuf, len);
 	}
+
+	//
+	// Если входной буфер полностью опустошён то сбрасываем его, чтобы
+	// отвязять пул памяти для освобождения
+	//
+	if (tbuf_len (rbuf) == 0)
+		net_rbuf_reset (rbuf);
+
+	return [super received:_bytes];
 }
 
--(WLog*)
-init_with_wstate:(const struct wlog_state*)_wstate
+-(bool)
+sended:(int)_bytes
 {
-	assert (_wstate);
-	assert (_wstate->lsn > 0);
-
-	[super init];
-
-	memcpy (&m_wstate, _wstate, sizeof (m_wstate));
-	m_epoch = 1;
-	m_seq   = 0;
-	TAILQ_INIT (&m_queue);
-
-	//
-	// Журнал должен позволять хранить не меньше 4-х записей
-	//
-	if (cfg.rows_per_wal <= 4)
-		panic ("%s: inacceptable value of 'rows_per_wal'", __func__);
-
-	//
-	// Запускаем процесс сохранения записей на диск
-	//
-	m_wlog_pipe = spawn_child ("wlog_run", _wlog_run, -1, &m_wstate, sizeof (m_wstate));
-	if (m_wlog_pipe.pid < 0)
-		panic ("%s: unable to start WLOG writer", __func__);
-
-	//
-	// Создаём буфер для общения с процессом записи журналов
-	//
-	m_io = [[netmsg_io alloc] init];
-	netmsg_io_init (m_io, m_wlog_pipe.fd);
-
-	//
-	// Стандартный обработчик netmsg_io::out подменяем собственным, который
-	// будет отправлять данные процессу записи журналов. Нам нужна собственная
-	// обработка ошибок отправки - не закрытие сокета, а остановка программы
-	//
-	ev_init         (&m_io->out, wlog_pipe_send);
-	ev_set_priority (&m_io->out, EV_MAXPRI);
-	m_io->out.data = self;
-
-	//
-	// Стандартный обработчик netmsg_io::in подменяем собственным, который
-	// будет получать и обрабатывать сообщения от процесса записи журналов
-	//
-	// Устанавливаем для этого обработчика максимальный приоритет, чтобы
-	// сначала здесь были приняты ответы и отправлены пользователям и уже
-	// затем началась обработка других соединений
-	//
-	ev_init         (&m_io->in, wlog_pipe_recv);
-	ev_set_priority (&m_io->in, EV_MAXPRI);
-	m_io->in.data = self;
-
-	//
-	// Приём данных запускаем сразу. Он никогда не будет остановлен
-	//
-	ev_io_start (&m_io->in);
-	return self;
+	return [super sended:_bytes];
 }
 
 -(pid_t)
@@ -1613,7 +1543,7 @@ mode
 	// Реализация WLog всегда блокирует вызов submit для ожидания сохранения
 	// записи в журнале на диске
 	//
-	return WLOG_MODE_SUBMIT_WOULDYIELD;
+	return WLOG_MODE_SUBMIT_WOULDBLOCK;
 }
 
 -(const struct wlog_state*)
@@ -1637,7 +1567,7 @@ pack_prepare:(struct wlog_pack*)_pack
 	// Добавляем в буфер обмена данными с процессом сохранения записей на
 	// диске заголовок запроса и инициализируем его
 	//
-	_pack->request = net_wbuf_add_alloc (&m_io->wbuf, sizeof (*_pack->request));
+	_pack->request = net_wbuf_add_alloc (net_io_wbuf (self), sizeof (*_pack->request));
 	_pack->request->packet_len = sizeof (*_pack->request);
 	_pack->request->row_count  = 0;
 	_pack->request->seq        = ++m_seq;
@@ -1681,7 +1611,7 @@ pack_append:(struct wlog_pack*)_pack row:(struct row_v14*)_row
 	// данных к записи и нужно будет корректировать её длину непосредственно
 	// в буфере
 	//
-	_pack->row = net_wbuf_add_iov_dup (&m_io->wbuf, _row, len);
+	_pack->row = net_wbuf_add_iov_dup (net_io_wbuf (self), _row, len);
 
 	//
 	// Оставшееся число доступных для добавления в пакет записей
@@ -1708,7 +1638,7 @@ pack_append:(struct wlog_pack*)_pack len:(size_t) _len data:(const void*) _data
 	// Добавляем данные в буфер с копированием по тем же соображениям, что
 	// и при добавлении записи
 	//
-	net_wbuf_add_iov_dup (&m_io->wbuf, _data, _len);
+	net_wbuf_add_iov_dup (net_io_wbuf (self), _data, _len);
 }
 
 -(const struct wlog_reply*)
@@ -1726,13 +1656,9 @@ pack_submit:(struct wlog_pack*)_pack
 	assert (_pack == TAILQ_LAST (&m_queue, wlog_pack_tailq));
 
 	//
-	// Включаем отправку данных из буфера
+	// Запускаем отправку данных из буфера
 	//
-	if (!ev_is_active (&m_io->out))
-	{
-		zero_io_collect_interval ();
-		ev_io_start (&m_io->out);
-	}
+	net_io_start (self, EV_WRITE);
 
 	//
 	// Ждём ответа от процесса записи журналов

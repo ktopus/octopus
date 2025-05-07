@@ -1,0 +1,650 @@
+/**
+ * @brief Сервис сообщений для протокола TCP/iproto
+ *
+ * @author Sergey N. Yatskevich <syatskevich@mail.ru>
+ */
+#include <stat.h>
+#include <say.h>
+
+#include <log_io.h>
+#include <net.h>
+#include <net_service_iproto.h>
+
+#define STAT(_)                    \
+	_(IPROTO_STREAM_OP        , 0) \
+	_(IPROTO_STREAM_OP_TIME   , 1) \
+	_(IPROTO_BLOCK_OP         , 2) \
+	_(IPROTO_BLOCK_OP_TIME    , 3) \
+	_(IPROTO_CONNECTED        , 4) \
+	_(IPROTO_DISCONNECTED     , 5) \
+	_(IPROTO_WRITTEN          , 6) \
+	_(IPROTO_READ             , 7) \
+	_(IPROTO_CLIENTS          , 8)
+
+enum net_service_iproto_stat ENUM_INITIALIZER(STAT);
+static const char* const g_stat_ops[] = ENUM_STR_INITIALIZER(STAT);
+static int g_statbase = -1;
+
+static int g_net_ingress_iproto_cnt = 0;
+static void
+net_service_iproto_stat (int _base, void* _data _unused_)
+{
+	stat_gauge_static (_base, IPROTO_CLIENTS, g_net_ingress_iproto_cnt);
+}
+
+@implementation net_ingress_iproto
+/**
+ * @brief Отключение клиента от всех дескрипторов сообщений
+ */
+static void
+net_ingress_iproto_close (net_ingress_iproto* _self)
+{
+	assert (_self);
+
+	iproto_future_orphans (&_self->m_waiting);
+}
+
+-(net_ingress_iproto*)
+init_with_fd:(int)_fd service:(net_service_iproto*)_s
+{
+	++g_net_ingress_iproto_cnt;
+	stat_sum_static (g_statbase, IPROTO_CONNECTED, 1);
+
+	[super init_with_fd:_fd service:_s];
+	return self;
+}
+
+-(id)
+free
+{
+	stat_sum_static (g_statbase, IPROTO_DISCONNECTED, 1);
+	--g_net_ingress_iproto_cnt;
+
+	net_ingress_iproto_close (self);
+	return [super free];
+}
+
+-(void)
+close
+{
+	[super close];
+
+	net_ingress_iproto_close (self);
+}
+
+-(bool)
+received:(int)_bytes
+{
+	stat_sum_static (g_statbase, IPROTO_READ, _bytes);
+
+	//
+	// Буфер ввода
+	//
+	struct tbuf* rbuf = net_io_rbuf (self);
+
+	//
+	// Если не успеваем выгребать данные для обработки, то тормозим
+	// приём данных от клиента. Как только размер пришедших данных
+	// снизится приём данных снова будет запущен
+	//
+	// FIXME: необходимо следить за тем, чтобы input_low_watermark
+	//        был достаточно большим, чтобы туда влезал весь запрос
+	//
+	if (tbuf_len (rbuf) > cfg.input_low_watermark)
+	{
+		say_warn ("%s: input buffer overflow %i (%i), temporarely stop "
+				  "receiving data from %s", __func__, tbuf_len (rbuf),
+				  cfg.input_low_watermark, net_fd_name (net_io_getfd (self)));
+		net_io_stop (self, EV_READ);
+	}
+
+	return [super received:_bytes];
+}
+
+-(bool)
+sended:(int)_bytes
+{
+	stat_sum_static (g_statbase, IPROTO_WRITTEN, _bytes);
+
+	//
+	// Буфера вывода/вывода
+	//
+	struct tbuf*     rbuf = net_io_rbuf (self);
+	struct net_wbuf* wbuf = net_io_wbuf (self);
+
+	//
+	// Если не успеваем отправлять данные клиенту, то приостанавливаем
+	// приём данных от него
+	//
+	if (wbuf->bytes > cfg.output_high_watermark)
+	{
+		say_warn ("%s: output buffer overflow %zu (%i), temporarely stop "
+				  "receiving data from %s", __func__, wbuf->bytes,
+				  cfg.output_high_watermark, net_fd_name (net_io_getfd (self)));
+		net_io_stop (self, EV_READ);
+	}
+
+	//
+	// Как только все данные отправлены и объём входных данных снизился
+	// до безопасного размера снова запускаем приём данных
+	//
+	if ((tbuf_len (rbuf) < cfg.input_low_watermark) && (wbuf->bytes == 0))
+	{
+		//
+		// Выводим сообщение в лог только если до этого приём данных был
+		// приостановлен, чтобы не забивать лог бессмысленными сообщениями
+		// о возобовлении того, что и так работает
+		//
+		if (!(net_io_state (self)&EV_READ))
+			say_info ("%s: start receiving data from %s", __func__,
+					  net_fd_name (net_io_getfd (self)));
+		net_io_start (self, EV_READ);
+	}
+
+	return [super sended:_bytes];
+}
+
+void
+net_ingress_iproto_future (net_ingress_iproto* _self, struct iproto_future* _f)
+{
+	assert (_self);
+	assert (_f);
+	assert (!_f->link_waiting.le_prev);
+
+	LIST_INSERT_HEAD (&_self->m_waiting, _f, link_waiting);
+}
+@end
+
+/**
+ * @brief Размер таблицы обработчиков по умолчанию
+ */
+#define NET_SERVICE_IPROTO_DEFAULT_CAPA 0x100
+
+@implementation net_service_iproto
+/**
+ * @brief Создать таблицу обработчиков
+ */
+static void
+net_service_iproto_d_alloc (net_service_iproto* _self, int _capa)
+{
+	assert (_self);
+	assert (!_self->m_d);
+	assert (_capa > 1);
+
+	_self->m_d = xcalloc (_capa, sizeof (struct net_service_iproto_d));
+	_self->m_d_size = 0;
+	_self->m_d_mask = _capa - 1;
+
+	for (int i = 0; i < _capa; ++i)
+		_self->m_d[i].msg_code = -1;
+}
+
+/**
+ * @brief Добавить в таблицу обработчиков обработчик с заданным кодом
+ */
+static void
+net_service_iproto_d_set (net_service_iproto* _self, struct net_service_iproto_d* _d)
+{
+	assert (_self);
+	assert (_d);
+	assert (_self->m_d || (_d->msg_code == -1));
+
+	//
+	// Очистка таблицы обработчиков и регистрация обработчика по
+	// умолчанию
+	//
+	if (_d->msg_code == -1)
+	{
+		//
+		// Если таблица обработчиков существует, то её надо очистить
+		//
+		if (_self->m_d)
+		{
+			//
+			// Вызываем cb как деструктор data для всех обработчиков.
+			// Весь код, который data не использует будет работать как
+			// раньше
+			//
+			int d_capa = _self->m_d_mask + 1;
+			for (int i = 0; i < d_capa; ++i)
+			{
+				if ((_self->m_d[i].msg_code != -1) && _self->m_d[i].data)
+					_self->m_d[i].cb (NULL, NULL, _self->m_d[i].data);
+			}
+
+			//
+			// Теперь можно удалить таблицу
+			//
+			free (_self->m_d);
+			_self->m_d = NULL;
+		}
+
+		//
+		// ... и создать новую пустую
+		//
+		net_service_iproto_d_alloc (_self, NET_SERVICE_IPROTO_DEFAULT_CAPA);
+		_self->m_default = *_d;
+		return;
+	}
+
+	//
+	// Увеличение размера таблицы обработчиков
+	//
+	if (_self->m_d_size > (_self->m_d_mask/3))
+	{
+		//
+		// Здесь вызов "деструкторов" не нужен, так как мы
+		// просто переносим таблицу в другое место
+		//
+		struct net_service_iproto_d* d = _self->m_d;
+		int d_capa = _self->m_d_mask + 1;
+		_self->m_d = NULL;
+
+		net_service_iproto_d_alloc (_self, d_capa*2);
+		for (int i = 0; i < d_capa; ++i)
+		{
+			if (d[i].msg_code != -1)
+				net_service_iproto_d_set (_self, &d[i]);
+		}
+
+		free (d);
+	}
+
+	//
+	// Поиск позиции для замены/добавления обработчика
+	//
+	int pos = _d->msg_code & _self->m_d_mask;
+	int dlt = (_d->msg_code % _self->m_d_mask)|1;
+	while ((_self->m_d[pos].msg_code != _d->msg_code) && (_self->m_d[pos].msg_code != -1))
+		pos = (pos + dlt)&_self->m_d_mask;
+
+	//
+	// Добавление обработчика в таблицу
+	//
+	if (_self->m_d[pos].msg_code != _d->msg_code)
+		++_self->m_d_size;
+	_self->m_d[pos] = *_d;
+}
+
+-(net_service_iproto*)
+init_with_addr:(const char*)_addr workers:(int)_wlimit batch:(int)_blimit
+{
+	[super init_with_addr:_addr workers:_wlimit batch:_blimit];
+
+	//
+	// Устанавливаем базовый набор реакций
+	//
+	net_service_iproto_register (self,       -1, net_service_iproto_erro, NET_SERVICE_IPROTO_NONBLOCK);
+	net_service_iproto_register (self, MSG_PING, net_service_iproto_ping, NET_SERVICE_IPROTO_NONBLOCK);
+
+	return self;
+}
+
+-(id)
+free
+{
+	//
+	// Вызываем cb как деструктор data для всех обработчиков.
+	// Весь код, который data не использует будет работать как
+	// раньше
+	//
+	int d_capa = m_d_mask + 1;
+	for (int i = 0; i < d_capa; ++i)
+	{
+		if ((m_d[i].msg_code != -1) && m_d[i].data)
+			m_d[i].cb (NULL, NULL, m_d[i].data);
+	}
+	//
+	// Удаляем таблицу обработчиков
+	//
+	free (m_d);
+
+	return [super free];
+}
+
+-(void)
+accept:(int)_fd
+{
+	assert (_fd >= 0);
+
+	[[net_ingress_iproto alloc] init_with_fd:_fd service:self];
+}
+
+-(u16)
+preprocess:(net_io*)_io
+{
+	assert (_io);
+
+	//
+	// Проверяем валидность сообщения в начале входного буфера
+	//
+	// Если сообщение невалидно, то соединение будет закрыто в данной
+	// функции. Если это произошло, то больше ничего делать не нужно
+	//
+	if (!net_service_iproto_msg_is_valid (_io))
+		return 0;
+
+	//
+	// Входной буфер соединения
+	//
+	struct tbuf* rbuf = net_io_rbuf (_io);
+
+	//
+	// Первое сообщение в буфере
+	//
+	// Если полного сообщения нет, то убираем соединение из очереди
+	// обработки и идём на ожидание данных от клиента
+	//
+	struct iproto* msg = iproto_peek (rbuf);
+	if (!msg)
+		return 0;
+
+	//
+	// Ищем обработчик для сообщения
+	//
+	const struct net_service_iproto_d* d = net_service_iproto_find (self, msg->msg_code);
+	//
+	// Если данное сообщение гарантировано обрабатывается без ожидания
+	// каких-либо событий в процессе обработки
+	//
+	if (d->flags&NET_SERVICE_IPROTO_NONBLOCK)
+	{
+		//
+		// Извлекаем сообщение из буфера
+		//
+		msg = iproto_get (rbuf);
+
+		//
+		// Засекаем время начала обработки
+		//
+		ev_now_update ();
+		ev_tstamp start = ev_now ();
+
+		//
+		// Запускаем обработку сообщения с выводом результата во
+		// временный буфер
+		//
+		struct net_wbuf wbuf;
+		net_wbuf_init (&wbuf);
+		@try
+		{
+			//
+			// Обработка сообщения
+			//
+			d->cb (&wbuf, msg, d->data);
+
+			//
+			// Если ошибок нет, то перемещаем результат в буфер соединения
+			// для отправки клиенту
+			//
+			net_wbuf_concat (net_io_wbuf (_io), &wbuf);
+		}
+		@catch (IProtoError* e)
+		{
+			iproto_error (net_io_wbuf (_io), msg, [e code], [e reason]);
+			[e release];
+		}
+		@catch (Error* e)
+		{
+			iproto_error (net_io_wbuf (_io), msg, ERR_CODE_UNKNOWN_ERROR, [e reason]);
+			[e release];
+		}
+		@catch (...)
+		{
+			iproto_error (net_io_wbuf (_io), msg, ERR_CODE_UNKNOWN_ERROR, "unknown exception");
+		}
+		net_wbuf_destroy (&wbuf);
+
+		//
+		// Засекаем время завершения обработки и выводим статистику
+		//
+		ev_now_update ();
+		stat_aggregate_static (g_statbase, IPROTO_STREAM_OP_TIME, 1000.0*(ev_now () - start));
+		stat_sum_static (g_statbase, IPROTO_STREAM_OP, 1);
+
+#if CFG_warn_cb_time
+		//
+		// Если время работы обработчика превышает верхний предел, заданный в
+		// конфигурации, то выводим предупреждение в лог
+		//
+		if ((ev_now () - start) > cfg.warn_cb_time)
+			say_warn ("too long IPROTO_BLOCK_OP:%i %.3f sec", msg->msg_code, ev_now () - start);
+#endif
+
+		//
+		// Если в буфере остался заголовок следующего сообщения, то его
+		// нужно проверить
+		//
+		return (tbuf_len (rbuf) >= sizeof (struct iproto)) ?
+					NET_SERVICE_PROCESS_AGAIN : 0;
+	}
+
+	//
+	// Иначе передаём обработку исполнителю
+	//
+	u16 f = NET_SERVICE_POSTPROCESS;
+
+	//
+	// Если в буфере находится заголовок следующего сообщения, то
+	// его нужно проверить
+	//
+	if (tbuf_len (rbuf) >= (iproto_size (msg) + (sizeof (struct iproto))))
+		f |= NET_SERVICE_PROCESS_AGAIN;
+
+	return f;
+}
+
+-(void)
+postprocess:(net_io*)_io
+{
+	assert (_io);
+
+	//
+	// Извлекаем сообщение из буфера и кладём себе в память нити
+	//
+	struct iproto* msg = iproto_copy (iproto_get (net_io_rbuf (_io)), NULL);
+	assert (msg);
+
+	//
+	// Ищем обработчик для сообщения
+	//
+	const struct net_service_iproto_d* d = net_service_iproto_find (self, msg->msg_code);
+
+	//
+	// Засекаем время начала обработки
+	//
+	ev_now_update ();
+	ev_tstamp start = ev_now ();
+
+	//
+	// Запускаем обработку сообщения с выводом результата во временный
+	// буфер. Здесь нас уже никакие флаги обработчика не волнуют
+	//
+	struct net_wbuf wbuf;
+	net_wbuf_init (&wbuf);
+	@try
+	{
+		//
+		// Обработка сообщения
+		//
+		d->cb (&wbuf, msg, d->data);
+
+		//
+		// Если ошибок нет, то перемещаем результат в буфер соединения
+		// для отправки клиенту
+		//
+		net_wbuf_concat (net_io_wbuf (_io), &wbuf);
+	}
+	@catch (IProtoError* e)
+	{
+		iproto_error (net_io_wbuf (_io), msg, [e code], [e reason]);
+		[e release];
+	}
+	@catch (Error* e)
+	{
+		iproto_error (net_io_wbuf (_io), msg, ERR_CODE_UNKNOWN_ERROR, [e reason]);
+		[e release];
+	}
+	@catch (...)
+	{
+		iproto_error (net_io_wbuf (_io), msg, ERR_CODE_UNKNOWN_ERROR, "unknown exception");
+	}
+	net_wbuf_destroy (&wbuf);
+
+	//
+	// Засекаем время завершения обработки и выводим статистику
+	//
+	ev_now_update ();
+	stat_aggregate_static (g_statbase, IPROTO_BLOCK_OP_TIME, 1000.0*(ev_now () - start));
+	stat_sum_static (g_statbase, IPROTO_BLOCK_OP, 1);
+
+#if CFG_warn_cb_time
+	//
+	// Если время работы обработчика превышает верхний предел, заданный в
+	// конфигурации, то выводим предупреждение в лог
+	//
+	if ((ev_now () - start) > cfg.warn_cb_time)
+		say_warn ("too long IPROTO_BLOCK_OP:%i %.3f sec", msg->msg_code, ev_now () - start);
+#endif
+}
+
+const struct net_service_iproto_d*
+net_service_iproto_find (net_service_iproto* _self, int _msg_code)
+{
+	int pos = _msg_code&_self->m_d_mask;
+
+	if (_self->m_d[pos].msg_code == -1)
+		return &_self->m_default;
+
+	if (_self->m_d[pos].msg_code == _msg_code)
+		return &_self->m_d[pos];
+
+	int dlt = (_msg_code%_self->m_d_mask)|1;
+	do
+	{
+		pos = (pos + dlt)&_self->m_d_mask;
+		if (_self->m_d[pos].msg_code == _msg_code)
+			return &_self->m_d[pos];
+	}
+	while (_self->m_d[pos].msg_code != -1);
+
+	return &_self->m_default;
+}
+
+void
+net_service_iproto_register_full (net_service_iproto* _self, int _msg_code, const char* _name,
+								  net_service_iproto_cb _cb, void* _data, u16 _flags)
+{
+	struct net_service_iproto_d d;
+	d.name     = _name ? stat_name_alloc (0, _name, strlen (_name), NULL) : NULL;
+	d.msg_code = _msg_code;
+	d.cb       = _cb;
+	d.data     = _data;
+	d.flags    = _flags;
+
+	net_service_iproto_d_set (_self, &d);
+}
+
+void
+net_service_iproto_register (net_service_iproto* _self, int _msg_code, net_service_iproto_cb _cb,
+							 int _flags)
+{
+	net_service_iproto_register_full (_self, _msg_code, NULL, _cb, NULL, _flags);
+}
+@end
+
+bool
+net_service_iproto_msg_is_valid (net_io* _io)
+{
+	//
+	// Входной буфер
+	//
+	struct tbuf* rbuf = net_io_rbuf (_io);
+
+	//
+	// Если во входном буфере содержится заголовок сообщения, то
+	// проверяем его валидность. Таким образом защищаемся от клиентов,
+	// которые шлют какой-то мусор
+	//
+	if (tbuf_len (rbuf) >= sizeof (struct iproto))
+	{
+		struct iproto* head = rbuf->ptr;
+
+		//
+		// Если размер присылаемого сообщения больше чем ограничение
+		// на размер входного буфера, то закрываем соединение
+		//
+		if (iproto_size (head) > cfg.input_low_watermark)
+		{
+			say_warn ("%s: incoming message exceed input buffer size %"PRIu32
+					  " (%d), close connection from %s", __func__, iproto_size (head),
+					  cfg.input_low_watermark, net_fd_name (net_io_getfd (_io)));
+			[_io close];
+			return false;
+		}
+
+		//
+		// Если для входящего сообщения установлен бит трансляции
+		// шарда то закрываем соединение
+		//
+		if (head->shard_id_translated)
+		{
+			say_warn ("%s: incoming message has shard translated bit set, "
+					  "close connection from %s", __func__,
+					  net_fd_name (net_io_getfd (_io)));
+			[_io close];
+			return false;
+		}
+
+		//
+		// Если для входящего сообщения задан шард, выходящий за пределы
+		// возможных, то закрываем соединение
+		//
+		if (head->shard_id >= MAX_SHARDS)
+		{
+			say_warn ("%s: incoming message exceeded shard limit %"PRIu16
+					  " (%d), close connection from %s", __func__, head->shard_id,
+					  MAX_SHARDS, net_fd_name (net_io_getfd (_io)));
+			[_io close];
+			return false;
+		}
+	}
+
+	return true;
+}
+
+void
+net_service_iproto_erro (struct net_wbuf* _wbuf, const struct iproto* _msg, void* _data _unused_)
+{
+	say_warn ("%s: unknown iproto command 0x%x", __func__, _msg->msg_code);
+
+	iproto_error_fmt (_wbuf, _msg, ERR_CODE_ILLEGAL_PARAMS, "unknown iproto command 0x%x", _msg->msg_code);
+}
+
+void
+net_service_iproto_ping (struct net_wbuf* _wbuf, const struct iproto* _msg, void* _data _unused_)
+{
+	net_wbuf_add_iov_dup (_wbuf, _msg, iproto_size (_msg));
+}
+
+//
+// Модуль зависит от других динамических модулей, поэтому инициализация
+// динамическая
+//
+static void
+net_service_iproto_module_init (void)
+{
+	g_statbase = stat_register_any ("stat", net_service_iproto_stat, NULL,
+									g_stat_ops, nelem (g_stat_ops));
+}
+
+static const char* g_module_depend_on[] = {"?onlineconf", "net/service", NULL};
+static struct tnt_module g_net_service_iproto_module =
+{
+	.name         = "net/service/iproto",
+	.depend_on    = g_module_depend_on,
+	.init         = net_service_iproto_module_init,
+};
+
+register_module (g_net_service_iproto_module)
+register_source ()

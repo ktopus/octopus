@@ -7,6 +7,8 @@
  */
 #include <config.h>
 
+#include <cfg/defs.h>
+
 #include <ctype.h>
 #include <sys/stat.h>
 #include <sys/prctl.h>
@@ -21,10 +23,11 @@
 #include <say.h>
 #include <tbuf.h>
 #include <pickle.h>
-
-#include <cfg/defs.h>
-
 #include <graphite.h>
+
+#include <net.h>
+#include <net_egress_iproto.h>
+
 #include <log_io.h>
 #include <log_io_wlog.h>
 #include <log_io_reader.h>
@@ -107,14 +110,14 @@ struct Route
 	 * Это позволяет клиентам прозрачно работать с шардом при обращении к любому
 	 * инстансу кластера не анализируя его структуру.
 	 */
-	struct iproto_egress* proxy;
+	struct net_egress_iproto* leader;
 
 	/**
 	 * @brief Время прихода последнего UDP-сообщения от лидера
 	 *
 	 * Используется для контроля актуальности @a proxy.
 	 */
-	ev_tstamp proxy_alive;
+	ev_tstamp leader_alive;
 
 	/**
 	 * @brief Статистика по проксированию запросов для данного шарда
@@ -214,8 +217,8 @@ static cond g_nop_hb_workers_sync = COND_INITIALIZER (g_nop_hb_workers_sync);
  * @name Сервисы для приёма @a iproto запросов
  */
 /** @{*/
-static struct iproto_service g_rcvr_primary = { .name = NULL };
-static struct iproto_service g_rcvr_secondary = { .name = NULL };
+static net_service_iproto_sharded* g_rcvr_primary   = nil;
+static net_service_iproto_sharded* g_rcvr_secondary = nil;
 /** @}*/
 
 /**
@@ -266,9 +269,10 @@ rcvr_route_info (struct tbuf* _out, u16 _sid, u8 _ind)
 	//
 	// Если с лидером все хорошо
 	//
-	// Этот код нужно поддерживать в согласованности с iproto.m:iproto_need_route
+	// Этот код нужно поддерживать в согласованности с:
+	//     net_service_iproto_sharded.m:net_service_iproto_sharded_need_route
 	//
-	if (rcvr_proxy (_sid) && (rcvr_proxy_alive (_sid) > (ev_now () - 2*udp_delay)))
+	if (rcvr_leader (_sid) && (rcvr_leader_alive (_sid) > (ev_now () - 2*udp_delay)))
 	{
 		//
 		// Если у нас нет локального шарда или у локального шарда нет объекта
@@ -283,7 +287,8 @@ rcvr_route_info (struct tbuf* _out, u16 _sid, u8 _ind)
 		//
 		else
 			tbuf_printf (_out, "%sproxy: 'UPDATE'"CRLF, ind);
-		tbuf_printf (_out, "%sproxy_to: '%s'"CRLF, ind, net_sin_name (&rcvr_proxy (_sid)->ts.daddr));
+		tbuf_printf (_out, "%sproxy_to: '%s'"CRLF, ind,
+					 net_fd_name (net_io_getfd (rcvr_leader (_sid))));
 	}
 	//
 	// В случае проблем с лидером все запросы обрабатываем локально, даже если
@@ -296,10 +301,11 @@ rcvr_route_info (struct tbuf* _out, u16 _sid, u8 _ind)
 		// закрытия соединения с лидером может быть временной зазор, который
 		// мы обозначаем состоянием STALE
 		//
-		if (rcvr_proxy (_sid))
+		if (rcvr_leader (_sid))
 		{
 			tbuf_printf (_out, "%sproxy: 'STALE'"CRLF, ind);
-			tbuf_printf (_out, "%sproxy_to: '%s'"CRLF, ind, net_sin_name (&rcvr_proxy (_sid)->ts.daddr));
+			tbuf_printf (_out, "%sproxy_to: '%s'"CRLF, ind,
+						 net_fd_name (net_io_getfd (rcvr_leader (_sid))));
 		}
 		else
 		{
@@ -967,18 +973,18 @@ rcvr_lock (u16 _sid)
 	return &g_shards[_sid].lock;
 }
 
-struct iproto_egress*
-rcvr_proxy (u16 _sid)
+net_egress_iproto*
+rcvr_leader (u16 _sid)
 {
 	assert (_sid < MAX_SHARDS);
-	return g_shards[_sid].proxy;
+	return g_shards[_sid].leader;
 }
 
 ev_tstamp
-rcvr_proxy_alive (u16 _sid)
+rcvr_leader_alive (u16 _sid)
 {
 	assert (_sid < MAX_SHARDS);
-	return g_shards[_sid].proxy_alive;
+	return g_shards[_sid].leader_alive;
 }
 
 void
@@ -992,14 +998,14 @@ rcvr_proxy_stat (u16 _sid, const struct stat_name* _name, double _value)
 }
 
 void
-rcvr_proxy_close (u16 _sid)
+rcvr_leader_close (u16 _sid)
 {
 	assert (_sid < MAX_SHARDS);
 
-	if (g_shards[_sid].proxy)
-		iproto_remote_stop_reconnect (g_shards[_sid].proxy);
-	g_shards[_sid].proxy       = nil;
-	g_shards[_sid].proxy_alive = ev_now ();
+	if (g_shards[_sid].leader)
+		[g_shards[_sid].leader release];
+	g_shards[_sid].leader       = nil;
+	g_shards[_sid].leader_alive = ev_now ();
 }
 
 void
@@ -1077,7 +1083,7 @@ rcvr_shard_info (struct tbuf* _out)
 
 	for (u16 i = 0; i < MAX_SHARDS; ++i)
 	{
-		if (g_shards[i].shard || g_shards[i].proxy)
+		if (g_shards[i].shard || g_shards[i].leader)
 		{
 			tbuf_printf (_out, "  - shard: %"PRIu16 CRLF, i);
 			rcvr_route_info (_out, i, 2);
@@ -1237,7 +1243,7 @@ rcvr_info (struct tbuf* _out, const char* _what)
 		tbuf_printf (_out, "%sshards:" CRLF, ind1);
 		for (u16 i = 0; i < MAX_SHARDS; ++i)
 		{
-			if (g_shards[i].shard || g_shards[i].proxy)
+			if (g_shards[i].shard || g_shards[i].leader)
 			{
 				tbuf_printf (_out, "%s- shard: %"PRIu16 CRLF, ind2, i);
 				rcvr_route_info (_out, i, 3);
@@ -1262,7 +1268,7 @@ rcvr_info (struct tbuf* _out, const char* _what)
 		tbuf_printf (_out, "%sshards:" CRLF, ind1);
 		for (u16 i = 0; i < MAX_SHARDS; ++i)
 		{
-			if (bits_is (sids, i) && (g_shards[i].shard || g_shards[i].proxy))
+			if (bits_is (sids, i) && (g_shards[i].shard || g_shards[i].leader))
 			{
 				tbuf_printf (_out, "%s- shard: %"PRIu16 CRLF, ind2, i);
 				rcvr_route_info (_out, i, 3);
@@ -1286,11 +1292,11 @@ rcvr_info (struct tbuf* _out, const char* _what)
 	//
 	else if (strcmp (_what, "net") == 0)
 	{
-		if (g_rcvr_primary.name)
-			iproto_service_info (_out, &g_rcvr_primary);
+		if (g_rcvr_primary)
+			net_service_info (_out, g_rcvr_primary);
 
-		if (g_rcvr_secondary.name)
-			iproto_service_info (_out, &g_rcvr_secondary);
+		if (g_rcvr_secondary)
+			net_service_info (_out, g_rcvr_secondary);
 	}
 
 	//
@@ -1452,7 +1458,7 @@ rcvr_shard_create (u16 _sid, u8 _type, const char* _module, u8 _pcount, const ch
 	// командами управления шардами даже если возникнет, так что бороться с
 	// данной проблемой не будем, слишком сложно
 	//
-	if (g_shards[_sid].shard || g_shards[_sid].proxy)
+	if (g_shards[_sid].shard || g_shards[_sid].leader)
 		iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "shard %"PRIu16" already exists "
 												   "anywere in the cluster", _sid);
 
@@ -1816,15 +1822,15 @@ rcvr_udp_notify_cb (struct iproto* _msg)
 		// сообщение о том, что он потерял лидерство, в этом случае просто
 		// сбрасываем прокси
 		//
-		struct iproto_egress* new_proxy = NULL;
+		net_egress_iproto* new_leader = nil;
 		if ((_msg->msg_code == MSG_PING) && (peers_count > 0))
-			new_proxy = peer_iproto_connect (peer_addr (cfg_peer_name (peers[0]), PORT_PRIMARY));
+			new_leader = net_egress_iproto_connect (peer_addr (cfg_peer_name (peers[0]), PORT_PRIMARY));
 
 		//
 		// Если прокси появился, то регистрируем блок для учёта статистики
 		// проксирования
 		//
-		if (!route->proxy && new_proxy)
+		if (!route->leader && new_leader)
 		{
 			char buf[128];
 			snprintf (buf, sizeof (buf) - 1, "shard_%"PRIu16"_proxy", _msg->shard_id);
@@ -1833,7 +1839,7 @@ rcvr_udp_notify_cb (struct iproto* _msg)
 		//
 		// Если прокси пропал, то убираем блок для учёта статистики проксирования
 		//
-		else if (route->proxy && !new_proxy)
+		else if (route->leader && !new_leader)
 		{
 			if (route->proxy_statbase > -1)
 				stat_unregister (route->proxy_statbase);
@@ -1845,13 +1851,13 @@ rcvr_udp_notify_cb (struct iproto* _msg)
 		// нигде не используется, то оно будет здесь закрыто, а все висящие
 		// на нём клиенты отфутболены с ошибкой
 		//
-		if (route->proxy)
-			iproto_remote_stop_reconnect (route->proxy);
+		if (route->leader)
+			[route->leader release];
 
 		//
 		// Запоминаем новое соединение
 		//
-		route->proxy = new_proxy;
+		route->leader = new_leader;
 
 		//
 		// Обновляем время прихода валидного сообщения от лидера. В случае
@@ -1860,9 +1866,9 @@ rcvr_udp_notify_cb (struct iproto* _msg)
 		// шардам
 		//
 		if (peers_count > 0)
-			route->proxy_alive = ev_now ();
+			route->leader_alive = ev_now ();
 		else
-			route->proxy_alive = 0.0;
+			route->leader_alive = 0.0;
 
 		//
 		// Если локальный шард находится в невалидном состоянии, то пинги не
@@ -2017,7 +2023,7 @@ rcvr_udp_notify_cb (struct iproto* _msg)
 }
 
 /**
- * @brief Проверка таблицы шардов на наличие устаревших proxy-соединений
+ * @brief Проверка таблицы шардов на наличие устаревших leader-соединений
  */
 static void
 rcvr_udp_check ()
@@ -2059,13 +2065,13 @@ rcvr_udp_check ()
 			// Например при принудительной передаче лидерства
 			//
 			if (route->shard && ([route->shard role] == SHARD_ROLE_LEADER))
-				route->proxy_alive = ev_now ();
+				route->leader_alive = ev_now ();
 
 			//
 			// Пропускаем шарды, прокси для которых ещё не устарели или
 			// для которых они вообще не установлены
 			//
-			if (!route->proxy || (route->proxy_alive > (ev_now () - 2*udp_delay)))
+			if (!route->leader || (route->leader_alive > (ev_now () - 2*udp_delay)))
 				continue;
 
 			//
@@ -2074,14 +2080,10 @@ rcvr_udp_check ()
 			// если лидер не доступен, то клиенту надо сообщить о необходимости
 			// сделать повторный запрос а не заставлять его ждать бесконечно
 			//
-			if (route->proxy)
-			{
-				iproto_remote_stop_reconnect (route->proxy);
-				if (route->proxy_statbase > -1)
-					stat_unregister (route->proxy_statbase);
-				route->proxy_statbase = -1;
-			}
-			route->proxy = nil;
+			if (route->proxy_statbase > -1)
+				stat_unregister (route->proxy_statbase);
+			route->proxy_statbase = -1;
+			rcvr_leader_close (i);
 		}
 	}
 }
@@ -2400,7 +2402,7 @@ rcvr_nop_hb_writer (va_list _ap _unused_)
 					// то выполняем сохрание NOP в отдельной нити для
 					// параллелизации
 					//
-					if ([rcvr_wlog () mode]&WLOG_MODE_SUBMIT_WOULDYIELD)
+					if ([rcvr_wlog () mode]&WLOG_MODE_SUBMIT_WOULDBLOCK)
 					{
 						Fiber* worker = rcvr_nop_hb_get_worker ();
 						assert (worker);
@@ -2538,7 +2540,7 @@ rcvr_nop_hb_writer (va_list _ap _unused_)
  * @brief Обработка @a iproto команд создания и управления шардом
  */
 static void
-rcvr_shard_alter_cb (struct net_wbuf* _wbuf, struct iproto* _req)
+rcvr_shard_alter_cb (struct net_wbuf* _wbuf, const struct iproto* _req, void* _data _unused_)
 {
 	assert (_wbuf && _req);
 
@@ -2736,7 +2738,7 @@ rcvr_shard_alter_cb (struct net_wbuf* _wbuf, struct iproto* _req)
 			//
 			// Подключаемся к инстансу, который должен стать лидером
 			//
-			struct iproto_egress* follower = peer_iproto_connect (apeer);
+			net_egress_iproto* follower = net_egress_iproto_connect (apeer);
 			if (!follower)
 				iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "can't connect "
 														   "to peer '%s'",
@@ -2777,14 +2779,14 @@ rcvr_shard_alter_cb (struct net_wbuf* _wbuf, struct iproto* _req)
 					{&force                , sizeof (force)         }
 				};
 
-			struct iproto_retcode* reply = (struct iproto_retcode*)iproto_sync_send (follower, &msg, data, nelem (data));
+			struct iproto_retcode* reply = (struct iproto_retcode*)net_egress_iproto_send (follower, &msg, data, nelem (data));
 			bool no_reply = !reply || (reply->data_len < sizeof (reply->ret_code));
 			if (no_reply || (reply->ret_code != ERR_CODE_OK))
 			{
 				static const char no_reply_msg[] = "no reply";
 				int msg_len = no_reply ? sizeof (no_reply_msg) : (reply->data_len - sizeof (reply->ret_code));
 
-				iproto_remote_stop_reconnect (follower);
+				[follower release];
 				iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "can't force leader "
 														   "to peer '%s' with "
 														   "error:%.*s",
@@ -2794,7 +2796,7 @@ rcvr_shard_alter_cb (struct net_wbuf* _wbuf, struct iproto* _req)
 			//
 			// Отключаемся от инстанса
 			//
-			iproto_remote_stop_reconnect (follower);
+			[follower release];
 			break;
 		}
 
@@ -3073,7 +3075,7 @@ rcvr_shard_alter_cb (struct net_wbuf* _wbuf, struct iproto* _req)
  * @brief Управление шардами через протокол @a iproto только для фолловера
  */
 static void
-rcvr_shard_alter_follower_cb (struct net_wbuf* _wbuf, struct iproto* _req)
+rcvr_shard_alter_follower_cb (struct net_wbuf* _wbuf, const struct iproto* _req, void* _data _unused_)
 {
 	//
 	// Проверяем режим работы
@@ -3148,7 +3150,7 @@ rcvr_shard_alter_follower_cb (struct net_wbuf* _wbuf, struct iproto* _req)
 			// Если лидер шарда доступен и не задан признак принудительной
 			// смены лидера, то выполнить принудительную смену лидера нельзя
 			//
-			if (route->proxy && !force)
+			if (route->leader && !force)
 				iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "leader of shard:%"PRIu16
 														   " is alive", sid);
 
@@ -3204,7 +3206,7 @@ rcvr_shard_alter_follower_cb (struct net_wbuf* _wbuf, struct iproto* _req)
  * это может оказаться не так.
  */
 static void
-rcvr_route_cb (struct net_wbuf* _wbuf, struct iproto* _req)
+rcvr_route_cb (struct net_wbuf* _wbuf, const struct iproto* _req, void* _data _unused_)
 {
 	static struct sockaddr_in none = { .sin_family = AF_UNSPEC };
 
@@ -3269,7 +3271,7 @@ rcvr_route_cb (struct net_wbuf* _wbuf, struct iproto* _req)
 		if (bits_is (req_shard_ids, i))
 		{
 			struct Route* route = &g_shards[i];
-			if ((route->shard && ([route->shard role] == SHARD_ROLE_LEADER)) || route->proxy)
+			if ((route->shard && ([route->shard role] == SHARD_ROLE_LEADER)) || route->leader)
 				++scount;
 		}
 	}
@@ -3330,11 +3332,13 @@ rcvr_route_cb (struct net_wbuf* _wbuf, struct iproto* _req)
 				// нет на данном инстансе, но тем не менее лидер шарда известен,
 				// так как присылает UDP-сообщения
 				//
-				else if (route->proxy)
+				else if (route->leader)
 				{
 					if (scount < MAX_SHARDS)
 						net_wbuf_add_iov_dup (_wbuf, &i, sizeof (i));
-					net_wbuf_add_iov_dup (_wbuf, &route->proxy->ts.daddr, sizeof (route->proxy->ts.daddr));
+
+					const struct sockaddr_in* addr = net_egress_addr (route->leader);
+					net_wbuf_add_iov_dup (_wbuf, addr, sizeof (*addr));
 				}
 				//
 				// Лидер не известен, но выбран формат отправки в виде полного массива
@@ -3396,26 +3400,30 @@ rcvr_normal_support ()
  * @brief Регистрация сервисов для работы модуля recovery
  */
 static void
-rcvr_services (struct iproto_service* _s)
+rcvr_services (net_service_iproto_sharded* _s)
 {
 	//
 	// Регистрируем процедуру обработки команд создания и управления шардами,
 	// которые выполняются всегда локально на лидере шарда
 	//
-	service_register_iproto (_s, MSG_SHARD_ALTER, rcvr_shard_alter_cb,
-							 IPROTO_LOCAL|IPROTO_WLOCK);
+	net_service_iproto_register (_s, MSG_SHARD_ALTER, rcvr_shard_alter_cb,
+										NET_SERVICE_IPROTO_SHARDED_LOCAL|
+										NET_SERVICE_IPROTO_SHARDED_WLOCK);
 	//
 	// В этот запрос вынесены команды, которые выполняются только локально и
 	// только на фолловерах: SET_LEADER_FORCE и RESET
 	//
-	service_register_iproto (_s, MSG_SHARD_ALTER_FOLLOWER, rcvr_shard_alter_follower_cb,
-							 IPROTO_LOCAL|IPROTO_WLOCK);
+	net_service_iproto_register (_s, MSG_SHARD_ALTER_FOLLOWER, rcvr_shard_alter_follower_cb,
+										NET_SERVICE_IPROTO_SHARDED_LOCAL|
+										NET_SERVICE_IPROTO_SHARDED_WLOCK);
 	//
 	// Регистрируем процедуру ответа на запрос о списке лидеров шардов, известных
 	// на данном инстансе
 	//
-	service_register_iproto (_s, MSG_SHARD_RT, rcvr_route_cb,
-							 IPROTO_LOCAL|IPROTO_NO_SHARD_TRANSLATE|IPROTO_NONBLOCK);
+	net_service_iproto_register (_s, MSG_SHARD_RT, rcvr_route_cb,
+										NET_SERVICE_IPROTO_SHARDED_LOCAL|
+										NET_SERVICE_IPROTO_SHARDED_NOTRANSLATE|
+										NET_SERVICE_IPROTO_NONBLOCK);
 
 	//
 	// Регистрируем дополнительные обработчики для работы RAFT-шардов
@@ -3838,15 +3846,18 @@ rcvr_wait4primary (va_list _ap)
 	title (NULL);
 }
 
+typedef void (*finalize_t) (net_service_iproto_sharded* _primary,
+							net_service_iproto_sharded* _secondary,
+							void* _data);
+
 /**
  * @brief Нить, в которой выполняется реальный запуск работы модуля recovery
  */
 static void
 rcvr_run_final (va_list _ap)
 {
-	void (*finalize) (struct iproto_service*, struct iproto_service*, void*) =
-		va_arg (_ap, void (*) (struct iproto_service*, struct iproto_service*, void*));
-	void* data = va_arg (_ap, void*);
+	finalize_t finalize = va_arg (_ap, finalize_t);
+	void*      data     = va_arg (_ap, void*);
 
 	//
 	// Захватываем исключительную блокировку для гарантии отсутствия повторной
@@ -3915,28 +3926,38 @@ rcvr_run_final (va_list _ap)
 		title (NULL);
 
 		//
+		// Количество рабочих потоков для PRIMARY сервиса
+		//
+		int wlimit = MAX (1, cfg.wal_writer_inbox_size);
+
+		//
 		// Инициализируем первичный сервис для работы протокола iproto, он
 		// должен работать обязательно
 		//
 		// Для того, чтобы не возникала гонка за порты с процессом бихолдера,
 		// который может быть запущен параллельно и на больших данных загрузить
 		// их первым, захват портов делаем здесь. Заодно инстанс начнёт отвечать
-		// на PING-запросы. А уже остальную иницаилизацию сделаем после
-		// загрузки данных. То есть главная задача здесь как можно быстрее
-		// захватить порты
+		// на PING-запросы. Но главная задача здесь как можно быстрее захватить
+		// порты
 		//
 		say_info ("initialize primary service");
-		iproto_service (&g_rcvr_primary, cfg.primary_addr);
-		g_rcvr_primary.options = SERVICE_SHARDED;
+		g_rcvr_primary = (net_service_iproto_sharded*)[[net_service_iproto_sharded alloc]
+															init_with_addr:cfg.primary_addr
+																workers:wlimit batch:10];
 
 		//
 		// Если задан вторичный адрес, то захватываем и его
 		//
+		// В данном случае предполагается, что на данном адресе выполняются
+		// запросы только на чтение (то есть в режиме NONBLOCK), поэтому
+		// исполнителей не запускаем
+		//
 		if (cfg.secondary_addr && (strcmp (cfg.secondary_addr, cfg.primary_addr) != 0))
 		{
 			say_info ("initialize secondary service");
-			iproto_service (&g_rcvr_secondary, cfg.secondary_addr);
-			g_rcvr_secondary.options = SERVICE_SHARDED;
+			g_rcvr_secondary = (net_service_iproto_sharded*)[[net_service_iproto_sharded alloc]
+																init_with_addr:cfg.secondary_addr
+																	workers:0 batch:10];
 		}
 
 		//
@@ -4010,37 +4031,9 @@ rcvr_run_final (va_list _ap)
 		say_info ("%s: reader lsn:%"PRIu64, __func__, [g_rcvr_hot_standby.reader wstate]->lsn);
 
 		//
-		// Если запущен приём запросов на первичном порту, то запускаем заданное
-		// в конфигурации количество нитей (но не меньше одной) для обработки
-		// входящих запросов на первичном адресе
-		//
-		if (g_rcvr_primary.acceptor)
-		{
-			int wcount = MAX (1, cfg.wal_writer_inbox_size);
-
-			say_info ("%s: (%i primary workers configured)", __func__, wcount);
-			for (int i = 0; i < wcount; ++i)
-				fiber_create ("iproto/worker/primary", iproto_worker, &g_rcvr_primary);
-		}
-
-		//
-		// Если запущен приём соединений на вторичном порту, то запускаем для
-		// него нить для обработки LUA-скриптов, запущенных через запрос EXEC_LUA
-		//
-		// Здесь запускаем только одну нить, так как вторичный адрес предназначен
-		// для обслуживания только запросов на отдачу данных и нить нужна только
-		// для обработки особо сложных запросов или запросов с вызовом LUA-процедур
-		//
-		if (g_rcvr_secondary.acceptor)
-		{
-			say_info ("%s: (%i secondary workers configured)", __func__, 1);
-			fiber_create ("iproto/worker/secondary", iproto_worker, &g_rcvr_secondary);
-		}
-
-		//
 		// Регистрируем обработчики служебных запросов
 		//
-		rcvr_services (&g_rcvr_primary);
+		rcvr_services (g_rcvr_primary);
 	}
 
 	//
@@ -4051,7 +4044,7 @@ rcvr_run_final (va_list _ap)
 	// Мы не можем сделать это сами, так как не знаем что за сервисы будут
 	// регистрироваться и где
 	//
-	finalize (&g_rcvr_primary, g_rcvr_secondary.name ? &g_rcvr_secondary : NULL, data);
+	finalize (g_rcvr_primary, g_rcvr_secondary, data);
 
 	//
 	// Последняя нить инициализации запускает рабочие нити для завершения
@@ -4118,7 +4111,9 @@ rcvr_run_final (va_list _ap)
 }
 
 void
-rcvr_run (void (*_finalize)(struct iproto_service*, struct iproto_service*, void*), void* _data)
+rcvr_run (void (*_finalize)(net_service_iproto_sharded* _primary,
+							net_service_iproto_sharded*, void*),
+		  void* _data)
 {
 	//
 	// Инициализация и проверка конфигурации cfg.peers и cfg.hostname
@@ -4208,8 +4203,8 @@ rcvr_init (void)
 		struct Route* route = &g_shards[i];
 		route->shard = nil;
 		rwlock_init (&route->lock);
-		route->proxy = NULL;
-		route->proxy_alive = 0;
+		route->leader = NULL;
+		route->leader_alive = 0;
 		route->proxy_statbase = -1;
 	}
 
@@ -4233,13 +4228,43 @@ rcvr_config_check (struct octopus_cfg* _new)
 	int errors = 0;
 
 	//
-	// Проверяем наличие первичного адреса @a iproto, без него работать невозможно
+	// Запрещаем указывать разные порты в primary_addr и primary_port. Это
+	// какая-то ошибка администрирования
+	//
+	if (net_fixup_addr (&_new->primary_addr, _new->primary_port) < 0)
+	{
+		say_error ("%s: option 'primary_addr' is overridden by 'primary_port'",
+				   __func__);
+		++errors;
+	}
+	if (net_fixup_addr (&_new->secondary_addr, _new->secondary_port) < 0)
+	{
+		say_error ("%s: option 'secondary_addr' is overridden by 'secondary_port'",
+				   __func__);
+		++errors;
+	}
+
+	//
+	// Проверяем наличие первичного адреса TCP/iproto, без него работать
+	// невозможно
 	//
 	{
 		struct sockaddr_in paddr = {0};
 		if (atosin (_new->primary_addr, &paddr) < 0)
 		{
 			say_error ("%s: you must define primary_addr or primary_port", __func__);
+			++errors;
+		}
+	}
+	//
+	// Если задан вторичный адрес, то проверяем его корректность
+	//
+	if (_new->secondary_addr)
+	{
+		struct sockaddr_in saddr = {0};
+		if (atosin (_new->secondary_addr, &saddr) < 0)
+		{
+			say_error ("%s: wrong secondary_addr option", __func__);
 			++errors;
 		}
 	}

@@ -26,6 +26,8 @@
 #include <say.h>
 #include <stat.h>
 
+#include <net_egress_iproto.h>
+
 #include <log_io.h>
 #include <log_io_wlog.h>
 #include <log_io_rpool.h>
@@ -564,7 +566,7 @@ struct log_entry
 		u16   _0_flags = (__flags); \
 		\
 		say_error ("%s: shard:%"PRIu16" invalid with reason[%"PRIu32": %s]: '%s'", __func__, \
-				   _0_self->m_id, e->code, errcode_desc (e->code), [e reason]); \
+				   _0_self->m_id, [e code], errcode_desc ([e code]), [e reason]); \
 		RAFT_APPLY_STATE (_0_self, _0_flags, SHARD_STATE_INVALID); \
 		[e release]; \
 		return; \
@@ -1350,7 +1352,7 @@ raft_wlog_row (const struct row_v14* _row, const struct iovec* _iov, int _cnt,
  * @brief Получение указателя на RAFT-шард из сообщения с проверкой
  */
 static Raft*
-raft_getSelf (struct iproto* _msg)
+raft_getSelf (const struct iproto* _msg)
 {
 	assert (_msg);
 	assert (!_msg->shard_id_translated);
@@ -1535,20 +1537,21 @@ raft_reply (Raft* _self, struct net_wbuf* _wbuf, const struct iproto* _msg, i8 _
 	struct raft_msg_reply* reply = net_wbuf_add_alloc (_wbuf, sizeof (struct raft_msg_reply));
 
 	//
-	// Инициализация заголовка @a iproto
+	// Инициализация заголовка iproto
 	//
-	// Длину указываем с учётом того, что поле @a ret_code входит в эту длину
+	// Длину указываем с учётом того, что поле ret_code входит в эту длину
 	//
 	// Поскольку это внутренний протокол, то идентификатор шарда никогда не
 	// транслируется даже если задан параметр shards_translate для данного
 	// шарда
 	//
-	reply->iproto_reply.msg_code = _msg->msg_code;
-	reply->iproto_reply.shard_id = _msg->shard_id;
-	reply->iproto_reply.data_len = sizeof (*reply) - sizeof (struct iproto);
-	reply->iproto_reply.sync     = _msg->sync;
+	reply->iproto_reply.msg_code            = _msg->msg_code;
+	reply->iproto_reply.shard_id            = _msg->shard_id;
+	reply->iproto_reply.shard_id_translated = 0;
+	reply->iproto_reply.data_len            = sizeof (*reply) - sizeof (struct iproto);
+	reply->iproto_reply.sync                = _msg->sync;
 	//
-	// @a iproto_retcode заголовок сообщения
+	// iproto_retcode заголовок сообщения
 	//
 	reply->iproto_reply.ret_code = ERR_CODE_OK;
 
@@ -1952,7 +1955,7 @@ raft_wlog_entry (Raft* _self, struct log_entry* _le, bool _wait)
 		// Если журнал будет блокировать данную нить на ожидании сохранения
 		// записи, то выполняем сохранение в отдельной нити
 		//
-		if ([rcvr_wlog () mode]&WLOG_MODE_SUBMIT_WOULDYIELD)
+		if ([rcvr_wlog () mode]&WLOG_MODE_SUBMIT_WOULDBLOCK)
 		{
 			//
 			// В любом случае создаём нить и если она повисла на yield то
@@ -2025,7 +2028,7 @@ raft_run_crc_update (Raft* _self, u64 _ssn, u16 _tag, u32 _len, const void* _dat
 	assert ((_self->m_last_crc_ssn == 0) || (_self->m_last_crc_ssn + 1) == _ssn);
 
 	//
-	// Запоминаем новый @a _ssn
+	// Запоминаем новый _ssn
 	//
 	_self->m_last_crc_ssn = _ssn;
 
@@ -2066,7 +2069,7 @@ raft_run_crc_update (Raft* _self, u64 _ssn, u16 _tag, u32 _len, const void* _dat
 	//
 	// Причём сохраняем её и для nop|TAG_WXLOG и для run_crc|TAG_XLOG, так
 	// как хотя эти команды и не участвуют в расчёте контрольной суммы, но
-	// для них (для их @a ssn) контрольные суммы на общих основаниях могут
+	// для них (для их ssn) контрольные суммы на общих основаниях могут
 	// сбрасываться в журнал (так как они являются его частью) и приходить
 	// с других инстансов, в том числе и от предыдущих версий и нам надо
 	// их корректно проверять
@@ -2086,7 +2089,7 @@ raft_reconnect (Raft* _self, bool _reconn)
 	//
 	// Новый пустой список соединений
 	//
-	struct iproto_egress* cpeers[nelem (_self->m_cpeers)] = {nil};
+	net_egress_iproto* cpeers[nelem (_self->m_cpeers)] = {nil};
 
 	//
 	// Если задан реконнект и мы являемся лидером или кандидатом, то открываем
@@ -2106,7 +2109,7 @@ raft_reconnect (Raft* _self, bool _reconn)
 			for (int i = 0; i < _self->m_peers_count; ++i)
 			{
 				if (_self->m_peers[i] != cfg_hostname_id ())
-					cpeers[i] = peer_iproto_connect (peer_addr (cfg_peer_name (_self->m_peers[i]), PORT_PRIMARY));
+					cpeers[i] = net_egress_iproto_connect (peer_addr (cfg_peer_name (_self->m_peers[i]), PORT_PRIMARY));
 			}
 		}
 	}
@@ -2127,7 +2130,7 @@ raft_reconnect (Raft* _self, bool _reconn)
 	for (int i = 0; i < nelem (_self->m_cpeers); ++i)
 	{
 		if (_self->m_cpeers[i])
-			iproto_remote_stop_reconnect (_self->m_cpeers[i]);
+			[_self->m_cpeers[i] release];
 	}
 
 	//
@@ -2405,7 +2408,7 @@ raft_as_leader (Raft* _self)
 		//
 		// Закрываем прокси соединение с лидером, если оно было открыто
 		//
-		rcvr_proxy_close (_self->m_id);
+		rcvr_leader_close (_self->m_id);
 
 		//
 		// Запрашиваем рассылку уведомлений о конфигурации для данного шарда
@@ -2507,7 +2510,7 @@ raft_as_candidate (Raft* _self, u64 _term)
 		//
 		// Закрываем прокси соединение с лидером, если оно было открыто
 		//
-		rcvr_proxy_close (_self->m_id);
+		rcvr_leader_close (_self->m_id);
 	}
 
 	//
@@ -3172,7 +3175,7 @@ raft_log_commit_to (Raft* _self, u64 _ssn)
 	//
 	// Идём по всему списку записей, начиная от следующей за последней
 	// закоммиченной. Таким образом все записи мы подтверждаем только один
-	// раз, даже если нам повторно приходит один и тот же @a _ssn
+	// раз, даже если нам повторно приходит один и тот же _ssn
 	//
 	for (struct log_entry* le = TAILQ_NEXT (_self->m_committed, link);
 		 le && (le->ssn <= _ssn);
@@ -3350,8 +3353,8 @@ raft_apply (Raft* _self, u32 _flags, u64 _ssn, u16 _tag, u32 _len, const void* _
 				if (sop->peers_crc != 0)
 					iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "wrong sop peers_crc %"PRIu8" (must be 0)", sop->peers_crc);
 				//
-				// Сохранённые в конфигурации @a prev_term и @a term не проверяем,
-				// так как к моменту её применения лог уже мог измениться и вычислять
+				// Сохранённые в конфигурации prev_term и term не проверяем, так
+				// как к моменту её применения лог уже мог измениться и вычислять
 				// запись, на базе которой была создана конфигурация слишком сложно,
 				// да и бессмысленно, корректность лога в данном месте проверяется
 				// другими методами
@@ -3713,7 +3716,7 @@ raft_apply (Raft* _self, u32 _flags, u64 _ssn, u16 _tag, u32 _len, const void* _
 
 	//
 	// Накопленную контрольную сумму пересчитываем только для записей из журнала
-	// если задан @a ssn больше нуля, так как только такие записи гарантировано
+	// если задан ssn больше нуля, так как только такие записи гарантировано
 	// будут распространяться по всем журналам и могут быть выстроены в чёткую
 	// последовательность
 	//
@@ -3775,7 +3778,7 @@ raft_log_entry_append (Raft* _self, struct log_entry* _after_le, u8 _flags,
 				_scn, _prev_term, _ssn, _term, _tm, xlog_tag_to_a (_tag, NULL), _len);
 
 	//
-	// Следующая за @a _after_le запись в нашем логе, которая вместе со всем
+	// Следующая за _after_le запись в нашем логе, которая вместе со всем
 	// "хвостом" должна быть заменена на присланную запись
 	//
 	struct log_entry* replaced_le = TAILQ_NEXT (_after_le, link);
@@ -3842,9 +3845,9 @@ raft_log_entry_append (Raft* _self, struct log_entry* _after_le, u8 _flags,
 	}
 
 	//
-	// Здесь @a _after_le должна быть в любом случае последней записью в нашем
-	// логе, так как последующих записей либо изначально не было, либо они были
-	// отрезаны
+	// Здесь _after_le должна быть в любом случае последней записью в нашем
+	// логе, так как последующих записей либо изначально не было, либо они
+	// были отрезаны
 	//
 	assert (_after_le == TAILQ_LAST (&_self->m_log, log_tailq));
 
@@ -4216,8 +4219,8 @@ raft_log_entry_store (Raft* _self, struct log_entry* _le, u64* _new_term)
 		// как с самим собой соединение не устанавливается, а неустановленные
 		// соединения данная функция игнорирует)
 		//
-		int count = iproto_mbox_broadcast2 (&mbox, _self->m_cpeers, _self->m_peers_count,
-											&msg.iproto, &iov, 1);
+		int count = net_egress_iproto_broadcast2 (_self->m_cpeers, _self->m_peers_count, &mbox,
+													&msg.iproto, &iov, 1);
 
 		//
 		// Ждём дополнительных голосов от фолловеров, если конечно есть шанс их
@@ -4276,7 +4279,7 @@ raft_log_entry_store (Raft* _self, struct log_entry* _le, u64* _new_term)
 		//
 		// Вычищаем список рассылки, он больше не нужен
 		//
-		iproto_mbox_release (&mbox);
+		iproto_mbox_reset (&mbox);
 	}
 
 	//
@@ -4370,7 +4373,7 @@ raft_log_entry_approve (Raft* _self, struct log_entry* _le, u64* _new_term)
 	// подтверждены (пусть даже они сами ещё не собрали кворум - это уже не важно).
 	// Однако все подтверждаемые записи должны быть успешно сохранены на диске
 	//
-	// На самом деле здесь _le->ssn всегда будет равно закоммиченному @a ssn,
+	// На самом деле здесь _le->ssn всегда будет равно закоммиченному ssn,
 	// так как функция коммита передаёт нам управление зразу же как только нас
 	// закоммитит, но ещё до того, как закоммитит тех, кто идёт после нас. Но
 	// для общности оставляем проверку на <= а не только на ==
@@ -4496,7 +4499,7 @@ raft_submit (Raft* _self, int _state, u16 _tag, u32 _len, const void* _data, u64
 	struct log_entry* last_le = TAILQ_LAST (&_self->m_log, log_tailq);
 
 	//
-	// @a ssn новой записи всегда следует за @a ssn последней записи в логе
+	// ssn новой записи всегда следует за ssn последней записи в логе
 	//
 	u64 ssn = last_le->ssn + 1;
 
@@ -4686,8 +4689,8 @@ raft_request_votes (Raft* _self, int _votes, int _quorum, u64* _max_term)
 	//
 	// Рассылаем запрос по всему списку инстансов шарда
 	//
-	int count = iproto_mbox_broadcast2 (&mbox, _self->m_cpeers, _self->m_peers_count,
-										&msg.iproto, NULL, 0);
+	int count = net_egress_iproto_broadcast2 (_self->m_cpeers, _self->m_peers_count, &mbox,
+												&msg.iproto, NULL, 0);
 
 	//
 	// Ждём дополнительные голоса, если конечно есть шанс их дождаться
@@ -4698,7 +4701,7 @@ raft_request_votes (Raft* _self, int _votes, int _quorum, u64* _max_term)
 	//
 	// Вычищаем список ожидания ответов
 	//
-	iproto_mbox_release (&mbox);
+	iproto_mbox_reset (&mbox);
 
 	//
 	// Возвращаем общее число отданных за нас голосов
@@ -4775,7 +4778,7 @@ raft_run_crc_submit (va_list _ap)
 	tbuf_ensure (&buf, sizeof (scn) + sizeof (run_crc_val) + sizeof (run_crc_mod));
 
 	//
-	// Добавляем в буфер заданный @a scn шарда (до него просчитана
+	// Добавляем в буфер заданный scn шарда (до него просчитана
 	// контрольная сумма)
 	//
 	tbuf_append (&buf, &scn, sizeof (scn));
@@ -5702,7 +5705,7 @@ raft_check_request (Raft* _self, struct raft_msg* _mhd)
  * шарду выполняться не будут.
  */
 static void
-raft_vote_cb (struct net_wbuf* _wbuf, struct iproto* _msg)
+raft_vote_cb (struct net_wbuf* _wbuf, const struct iproto* _msg, void* _data _unused_)
 {
 	struct Raft*          self = raft_getSelf (_msg);
 	struct raft_msg_vote* msg  = MSG_CAST (struct raft_msg_vote, _msg);
@@ -5812,7 +5815,7 @@ raft_vote_cb (struct net_wbuf* _wbuf, struct iproto* _msg)
 			// term, then whichever log is longer is more up-to-date
 			// </citate>
 			//
-			// При сравнении @a ssn используем <= потому, что из двух равных
+			// При сравнении ssn используем <= потому, что из двух равных
 			// выигрывает тот, кто первый запросил голосование
 			//
 			// С учётом того, что state == SHARD_STATE_VALID == 0, то в случае,
@@ -5876,7 +5879,7 @@ raft_vote_cb (struct net_wbuf* _wbuf, struct iproto* _msg)
  * режиме POR нам могут приходить только запросы на голосование.
  */
 static void
-raft_append_cb (struct net_wbuf* _wbuf, struct iproto* _msg)
+raft_append_cb (struct net_wbuf* _wbuf, const struct iproto* _msg, void* _data _unused_)
 {
 	struct Raft*            self = raft_getSelf (_msg);
 	struct raft_msg_append* msg  = MSG_CAST (struct raft_msg_append, _msg);
@@ -6814,16 +6817,16 @@ recover_row:(const struct row_v14*)_row source:(id<WLogReaderState>)_source
 		u64 term      = read_u64 (&data);
 
 		//
-		// Здесь мы вызываем raft_append с флагом @a LOG_ENRTY_FLAG_PERSIST если
+		// Здесь мы вызываем raft_append с флагом LOG_ENRTY_FLAG_PERSIST если
 		// запись получена из локального источника. В других случаях нам нужно
 		// сохранить запись в локальный журнал вне зависимости от режима. Так же
-		// для записей журнала нужен флаг @a LOG_ENTRY_AUTO_APPLY, чтобы запись
+		// для записей журнала нужен флаг LOG_ENTRY_AUTO_APPLY, чтобы запись
 		// была автоматически применена к состоянию шарда при приходе следующей
-		// записи с большим @a _row->scn (при этом источник записи абсолютно не
+		// записи с большим _row->scn (при этом источник записи абсолютно не
 		// важен)
 		//
 		// Так же здесь будут применены к состоянию шарда все полученные ранее
-		// записи с @a ssn меньшим или равным, чем @a _row->scn
+		// записи с ssn меньшим или равным, чем _row->scn
 		//
 		switch (raft_append (self, flags, _row->scn, prev_term, _row->ssn, term,
 							 _row->tag, _row->tm, tbuf_len (&data), data.ptr))
@@ -7323,7 +7326,7 @@ snapshot:(XLog*)_snap ssn:(u64)_ssn;
 	assert (_ssn > 0);
 
 	//
-	// @a scn шарда
+	// scn шарда
 	//
 	u64 scn = [self scn];
 	if (!scn)
@@ -7648,7 +7651,7 @@ remove
 @end
 
 void
-raft_services (struct iproto_service* _s)
+raft_services (net_service_iproto_sharded* _s)
 {
 	//
 	// Статистика по использованию slab-памяти данным модулем
@@ -7658,8 +7661,13 @@ raft_services (struct iproto_service* _s)
 	//
 	// Внутренние запросы RAFT
 	//
-	service_register_iproto (_s, RAFT_REQ_VOTE  , raft_vote_cb  , IPROTO_LOCAL|IPROTO_NO_SHARD_TRANSLATE|IPROTO_WLOCK);
-	service_register_iproto (_s, RAFT_REQ_APPEND, raft_append_cb, IPROTO_LOCAL|IPROTO_NO_SHARD_TRANSLATE);
+	net_service_iproto_register (_s, RAFT_REQ_VOTE, raft_vote_cb,
+										NET_SERVICE_IPROTO_SHARDED_LOCAL|
+										NET_SERVICE_IPROTO_SHARDED_NOTRANSLATE|
+										NET_SERVICE_IPROTO_SHARDED_WLOCK);
+	net_service_iproto_register (_s, RAFT_REQ_APPEND, raft_append_cb,
+										NET_SERVICE_IPROTO_SHARDED_LOCAL|
+										NET_SERVICE_IPROTO_SHARDED_NOTRANSLATE);
 }
 
 register_source ()

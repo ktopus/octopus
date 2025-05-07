@@ -14,7 +14,9 @@
 
 #include <octopus_ev.h>
 #include <fiber.h>
-#include <iproto.h>
+
+#include <net_egress_iproto.h>
+#include <net_service_iproto_sharded.h>
 
 #include <log_io.h>
 #include <log_io_run_crc.h>
@@ -107,7 +109,7 @@ struct log_entry;
 		 * Специальных усилий по поддержанию соединения в актуальном состоянии не
 		 * предпринимаем, так как это делается автоматически в net_io.m:rendevouz.
 		 */
-		struct iproto_egress* m_cpeers[MAX_SHARD_PEERS];
+		net_egress_iproto* m_cpeers[MAX_SHARD_PEERS];
 
 		/**
 		 * @brief Текущий выборный цикл, который установлен для данного инстанса
@@ -388,6 +390,6 @@ struct log_entry;
  * @brief Регистрация обработчиков протокола @a iproto для режима синхронизации
  *        @a SHARD_MODE_RAFT
  */
-void raft_services (struct iproto_service* _s);
+void raft_services (net_service_iproto_sharded* _s);
 
 #endif

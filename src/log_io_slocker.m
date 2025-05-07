@@ -292,7 +292,7 @@ slocker_needwlock (u16 _sid, const struct row_v14* _row, id<WLogReaderState> _so
 	// выполнять операцию синхронно, то можно захватывать исключительную
 	// блокировку
 	//
-	if (!([rcvr_wlog () mode]&WLOG_MODE_SUBMIT_WOULDYIELD))
+	if (!([rcvr_wlog () mode]&WLOG_MODE_SUBMIT_WOULDBLOCK))
 		return true;
 
 	//

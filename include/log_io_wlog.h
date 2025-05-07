@@ -13,8 +13,9 @@
 
 #include <util.h>
 #include <fiber.h>
+#include <net_io.h>
 
-#import <log_io_xlog.h>
+#include <log_io_xlog.h>
 
 /**
  * @brief Максимальное число записей в одном пакете
@@ -182,7 +183,7 @@ struct wlog_reply
  * Если данный флаг не установлен, то сохранения записи в журнал будет
  * выполнено синхронно.
  */
-#define WLOG_MODE_SUBMIT_WOULDYIELD (1 << 0)
+#define WLOG_MODE_SUBMIT_WOULDBLOCK (1 << 0)
 
 /**
  * @brief Если данный флаг установлен, то журнал выполняет сохранение данных

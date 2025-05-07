@@ -1,8 +1,6 @@
 include $(VPATH)/src/index/Makefile
 
 obj += src/objc.o
-obj += src/net_buf.o
-obj += src/net_io.o
 obj += src/coro.o
 obj += src/fiber.o
 
@@ -21,6 +19,17 @@ obj += src/util.o
 obj += src/assoc.o
 obj += src/octopus.o
 obj += src/errcode.o
+
+obj += src/iproto.o
+obj += src/iproto_mbox.o
+obj += src/net_buf.o
+obj += src/net.o
+obj += src/net_io.o
+obj += src/net_egress.o
+obj += src/net_egress_iproto.o
+obj += src/net_service.o
+obj += src/net_service_iproto.o
+obj += src/net_service_iproto_sharded.o
 
 obj-log-io += src/log_io.o
 obj-log-io += src/log_io_xfile.o
@@ -51,7 +60,7 @@ src/octopus_ev.o: XCFLAGS := -U_FORTIFY_SOURCE -Wno-all
 ifneq ($(findstring src/log_io_recovery.o,$(obj)),)
   obj += src/spawn_child.o
   src/octopus.o: XCFLAGS += -DOCT_RECOVERY=1
-  src/iproto_client.o: XCFLAGS += -DOCT_RECOVERY=1
+  src/net_egress_iproto.o: XCFLAGS += -DOCT_RECOVERY=1
 endif
 
 ifneq ($(findstring src/spawn_child.o,$(obj)),)
@@ -63,7 +72,7 @@ ifneq ($(findstring src/onlineconf.o,$(obj)),)
 endif
 
 ifneq ($(findstring src/index/base.o,$(obj)),)
-  src/iproto.o: XCFLAGS += -DOCT_INDEX=1
+  src/net_service_iproto_sharded.o: XCFLAGS += -DOCT_INDEX=1
 endif
 
 ifneq (,$(TRACE))

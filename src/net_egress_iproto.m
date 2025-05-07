@@ -1,0 +1,815 @@
+/**
+ * @brief Исходящее соединение для протокола TCP/iproto
+ *
+ * @author Sergey N. Yatskevich <syatskevich@mail.ru>
+ */
+#include <cfg/octopus.h>
+#include <assoc.h>
+#include <say.h>
+
+#include <log_io_recovery.h>
+#include <net.h>
+#include <net_egress_iproto.h>
+
+/**
+ * @brief Максимальное время ожидания ответа по умолчанию
+ */
+#define REPLIES_TIMEOUT_DEFAULT (2.0)
+
+/**
+ * @brief Максимальное время ожидания ответа
+ *
+ * Сейчас берём максимальный из трёх таймаутов:
+ *     1. время ожидания всех ответов для RAFT
+ *     2. время ожидания кворума для RAFT
+ *     3. время ожидания ответа по умолчанию
+ *
+ * Формула такой и должна оставаться (иначе неправильной конфигурацией можно
+ * полностью вывести инстанс из строя), однако возможно стоит вынести время
+ * ожидания ответа по умолчанию в конфигурацию.
+ */
+#define REPLIES_TIMEOUT (MAX (cfg.all_replies_timeout, MAX (cfg.quorum_replies_timeout, REPLIES_TIMEOUT_DEFAULT)))
+
+/**
+ * @brief Общий список всех установленных исходящих соединений
+ *
+ * Исходящих соединений как правило немного, поэтому не заморачиваемся
+ * и организуем их в обычный список, только двусвязный для ускорения
+ * вставки/удаления. Поиск соединения по адресу выполняем линейным
+ * проходом.
+ */
+static LIST_HEAD(net_egress_iproto_list, net_egress_iproto)
+	g_net_egress_iproto_list = LIST_HEAD_INITIALIZER (g_net_egress_iproto_list);
+
+/**
+ * @brief Ассоциативный массив идентификаторов запросов и их
+ *        дескрипторов
+ *
+ * Список сделан глобальным, так как не хочется тянуть в отдельном
+ * соединении свой список.
+ */
+static struct mh_u32_t* g_sync2future;
+
+/**
+ * @brief Сгенерировать уникальный в пределах инстанса идентификатор
+ *        запроса
+ *
+ * То, что счётчик когда нибудь переполнится и начнёт считать опять с
+ * нуля не страшно, так как время жизни запроса гораздо меньше чем
+ * время оборачиваемости счётчика. Тем не менее такую особенность надо
+ * иметь в виду и не предполагать, что идентификаторы запросов всегда
+ * только увеличиваются. То есть их можно сравнивать только на равно/
+ * не равно.
+ */
+static u32
+net_egress_iproto_sync_next ()
+{
+	//
+	// 0 зарезервирован под неопределённое значение идентификатора
+	//
+	static u32 g_iproto_sync = 1;
+
+	//
+	// На всякий случай проверяем по хэшу идентификаторов, но скорее
+	// всего из-за короткого времени жизни запросов это никогда не
+	// понадобится
+	//
+	do
+		++g_iproto_sync;
+	while ((g_iproto_sync == 0) || mh_u32_exist (g_sync2future, g_iproto_sync));
+
+	return g_iproto_sync;
+}
+
+@implementation net_egress_iproto
+/**
+ * @brief Диспетчеризация полученных сообщений
+ */
+static void
+net_egress_iproto_resolve (net_egress_iproto* _self, struct iproto* _msg)
+{
+	assert (_self);
+	assert (_msg);
+	assert (!_msg->shard_id_translated);
+
+	//
+	// Ищем в списке дескриптор запроса, соответствующий сообщению
+	//
+	u32 k = mh_u32_get (g_sync2future, _msg->sync);
+
+	//
+	// Если дескриптор найден, то сразу удаляем его из глобального списка
+	// (освобождая идентификатор) и списка отправленных по соединению
+	//
+	struct iproto_future* future = NULL;
+	if (k != mh_end (g_sync2future))
+	{
+		future = mh_u32_value (g_sync2future, k);
+		mh_u32_del (g_sync2future, k);
+
+		TAILQ_REMOVE (&_self->m_sended, future, link);
+		bzero (&future->link, sizeof (future->link));
+	}
+
+	//
+	// Если дескриптора запроса для данного сообщения уже нет или
+	// никогда и не было
+	//
+	if (!future)
+	{
+		say_warn ("%s: martian reply from peer:%s op:0x%x sync:%u", __func__,
+				  net_fd_name (net_io_getfd (_self)), _msg->msg_code, _msg->sync);
+		return;
+	}
+
+	//
+	// Если запрос отправлялся не по данному соединению (вообще-то это
+	// assert, но чтобы не падать выводим в лог сообщение о внутренней
+	// ошибке, но сам полученный ответ отправляем по назначению)
+	//
+	if (future->to != _self)
+		say_error ("%s: unexpected reply from peer:%s, sync:%u is expected "
+				   "to come from peer:%s", __func__, net_fd_name (net_io_getfd (_self)),
+				   _msg->sync, net_fd_name (net_io_getfd (future->to)));
+
+	//
+	// Если для соединения установлен признак проверки кода ответа
+	//
+	if (_self->m_check_retcode)
+	{
+		struct iproto_retcode* reply = (struct iproto_retcode*)_msg;
+
+		//
+		// Если в ответе достаточно места для размещения кода ответа,
+		// то проверяем его и выводим сообщение из ответа (считается,
+		// что если retcode не OK, то к нему привязан текст с расшифровкой
+		// ошибки)
+		//
+		if (reply->data_len >= sizeof (reply->ret_code))
+		{
+			if (reply->ret_code != ERR_CODE_OK)
+				say_warn ("%s: error from peer:%s op:0x%x sync:%u 0x%x %*s", __func__,
+						  net_fd_name (net_io_getfd (_self)), reply->msg_code, reply->sync,
+						  reply->ret_code, (int)(reply->data_len - sizeof (reply->ret_code)),
+						  reply->data);
+		}
+		//
+		// Иначе сообщаем от отсутствии retcode в ответе
+		//
+		else
+		{
+			say_warn ("%s: no retcode received from peer:%s op:0x%x sync:%u 0x%x %*s",
+					  __func__, net_fd_name (net_io_getfd (_self)), reply->msg_code, reply->sync,
+					  reply->ret_code, (int)(reply->data_len - sizeof (reply->ret_code)),
+					  reply->data);
+		}
+	}
+
+	//
+	// Диспетчеризация ответа в зависимости от типа дескриптора
+	//
+	switch (future->type)
+	{
+		//
+		// Данный ответ ожидается на коллекторе сообщений
+		//
+		case IPROTO_FUTURE_MBOX:
+			assert (future->mbox);
+
+			//
+			// Удаляем запрос из списка ожидания коллектора сообщений
+			//
+			LIST_REMOVE (future, link_waiting);
+			bzero (&future->link_waiting, sizeof (future->link_waiting));
+
+			//
+			// Копируем ответ в пул памяти коллектора
+			//
+			future->msg = iproto_copy (_msg, future->mbox->pool);
+
+			//
+			// Подменяем обратно данные ответа
+			//
+			future->msg->sync = future->req.sync;
+#if OCT_RECOVERY
+			//
+			// Если для исходного запроса была выполнена трансляция
+			// шарда, то делаем её обратно
+			//
+			if (future->req.shard_id_translated)
+				future->msg->shard_id = rcvr_shard_from (future->msg->shard_id);
+#endif
+
+			//
+			// Перемещаем дескриптор в коллектор и уведомляем его
+			// клиентов. Далее за него отвечает уже коллектор
+			//
+			iproto_mbox_put (future->mbox, future);
+			break;
+
+		//
+		// Данный ответ должен быть перенаправлен на входящее соединение
+		//
+		case IPROTO_FUTURE_INGRESS:
+			assert (future->from);
+
+			//
+			// Удаляем запрос из списка ожидания входящего соединения
+			//
+			LIST_REMOVE (future, link_waiting);
+			bzero (&future->link_waiting, sizeof (future->link_waiting));
+
+			//
+			// Копируем ответ в буфер для отправки клиенту
+			//
+			struct iproto* msg = net_wbuf_add_iov_dup (net_io_wbuf (future->from),
+													   _msg, iproto_size (_msg));
+
+			//
+			// Подменяем обратно данные ответа
+			//
+			msg->sync = future->req.sync;
+#if OCT_RECOVERY
+			//
+			// Если для исходного запроса была выполнена трансляция
+			// шарда, то делаем её обратно
+			//
+			// Пересылка сообщения всегда делается без бита трансляции,
+			// так что сбрасывать его не нужно. То, что шард оттранслирован
+			// известно только по биту трансляции запроса
+			//
+			if (future->req.shard_id_translated)
+				msg->shard_id = rcvr_shard_from (msg->shard_id);
+#endif
+
+			//
+			// Запускаем отправку сообщения клиенту
+			//
+			net_io_start (future->from, EV_WRITE);
+
+			//
+			// Удаляем дескриптор, он больше не нужен
+			//
+			iproto_future_free (future);
+			break;
+
+		//
+		// Данный ответ никто не ждёт либо уже либо изначально. В
+		// любом случае удаляем дескриптор
+		//
+		case IPROTO_FUTURE_ORPHAN:
+			say_warn ("orphan reply from peer:%s op:0x%x sync:%u",
+					  net_fd_name (net_io_getfd (_self)), _msg->msg_code,
+					  _msg->sync);
+		case IPROTO_FUTURE_BLACKHOLE:
+			iproto_future_free (future);
+			break;
+	}
+}
+
+/**
+ * @brief Создать новый дескриптор запроса и привязать его к данному
+ *        соединению
+ *
+ * Созданный дескриптор имеет тип IPROTO_FUTURE_BLACKHOLE.
+ */
+static struct iproto_future*
+net_egress_iproto_future_add (net_egress_iproto* _self, const struct iproto* _msg,
+							  u32 _sync)
+{
+	assert (_self);
+	assert (_msg);
+	assert (_sync > 0);
+
+	//
+	// Распределяем и заполняем дескриптор
+	//
+	struct iproto_future* future = iproto_future_new ();
+	future->to     = _self;
+	future->sync   = _sync;
+	future->tstamp = ev_now ();
+	future->req    = *_msg;
+
+	//
+	// Помещаем дескриптор в глобальный кэш для быстрого поиска при
+	// обработке ответа
+	//
+	mh_u32_put (g_sync2future, _sync, future, NULL);
+
+	//
+	// Добавляем дескриптор в конец (!!!) очереди сообщений, ожидающих
+	// ответа. Таким образом у нас получается, что очередь упорядочена
+	// по неубыванию времени отправки (tstamp), что позволяет очень
+	// быстро чистить её от устаревших сообщений
+	//
+	TAILQ_INSERT_TAIL (&_self->m_sended, future, link);
+	return future;
+}
+
+/**
+ * @brief Привязать запрос к заданному соединению и коллектору
+ *        сообщений
+ */
+static void
+net_egress_iproto_future_mbox (net_egress_iproto* _self, struct iproto_mbox* _mbox,
+							   const struct iproto* _msg, u32 _sync)
+{
+	assert (_self);
+	assert (_msg);
+	assert (_sync > 0);
+
+	//
+	// Распределяем и заполняем дескриптор
+	//
+	struct iproto_future* future = net_egress_iproto_future_add (_self, _msg, _sync);
+	//
+	// Если ответ ожидается на коллекторе сообщений
+	//
+	if (_mbox)
+	{
+		LIST_INSERT_HEAD (&_mbox->waiting, future, link_waiting);
+		++_mbox->sent;
+
+		future->type = IPROTO_FUTURE_MBOX;
+		future->mbox = _mbox;
+	}
+}
+
+/**
+ * @brief Привязать запрос к заданному и входящему соединениям
+ */
+static void
+net_egress_iproto_future_from (net_egress_iproto* _self, net_ingress_iproto* _from,
+							   const struct iproto* _msg, u32 _sync)
+{
+	assert (_self);
+	assert (_msg);
+	assert (_sync > 0);
+
+	//
+	// Распределяем и заполняем дескриптор
+	//
+	struct iproto_future* future = net_egress_iproto_future_add (_self, _msg, _sync);
+	//
+	// Если ответ нужно перенаправить на входящее соединение
+	//
+	if (_from)
+	{
+		future->type = IPROTO_FUTURE_INGRESS;
+		future->from = _from;
+		net_ingress_iproto_future (future->from, future);
+	}
+}
+
+/**
+ * @brief Уведомление клиента об ошибке выполнения запроса
+ */
+static void
+net_egress_iproto_future_err (net_egress_iproto* _self, struct iproto_future* _future)
+{
+	assert (_self);
+	assert (_future);
+
+	//
+	// Текст сообщения об ошибке
+	//
+	static char g_error_msg[] = "bad connection or server timeout\0";
+	//
+	// Буфер под сообщение об ошибке
+	//
+	static char g_buf[sizeof (struct iproto_retcode) + sizeof (g_error_msg)];
+	//
+	// Заголовок сообщения об ошибке
+	//
+	static struct iproto_retcode* g_error = NULL;
+	if (!g_error)
+	{
+		//
+		// Параметры, которые инициализируются один раз при первом
+		// вызове и больше не меняются
+		//
+		g_error = (struct iproto_retcode*)g_buf;
+		g_error->data_len = sizeof (g_error->ret_code) + sizeof (g_error_msg);
+		g_error->shard_id_translated = 0;
+		memcpy (g_error->data, g_error_msg, sizeof (g_error_msg));
+	}
+
+	//
+	// Настраиваем сообщение об ошибке под конкретный запрос и
+	// текущее состояние соединения
+	//
+	g_error->msg_code = _future->req.msg_code;
+	g_error->shard_id = _future->req.shard_id;
+	g_error->sync     = _future->sync;
+	if (net_io_getfd (_self) < 0)
+		g_error->ret_code = ERR_CODE_BAD_CONNECTION;
+	else
+		g_error->ret_code = ERR_CODE_SERVER_TIMEOUT;
+
+	//
+	// Отправляем сгенерированное сообщение об ошибке как ответ
+	// на запрос
+	//
+	net_egress_iproto_resolve (_self, (struct iproto*)g_error);
+}
+
+/**
+ * @brief Очистить очередь запросов данного соединения по таймауту
+ */
+static void
+net_egress_iproto_future_cleanup (net_egress_iproto* _self, ev_tstamp _timeout)
+{
+	assert (_self);
+
+	//
+	// Проходим по всему списку запросов, которые ожидают ответы на
+	// данном соединении
+	//
+	// Если период устаревания не задан, то будут удалены все запросы вне
+	// зависимости от времени их отправки и статуса
+	//
+	struct iproto_future* future;
+	struct iproto_future* t;
+	TAILQ_FOREACH_SAFE (future, &_self->m_sended, link, t)
+	{
+		//
+		// Если задан период устаревания и он больше чем время ожидания
+		// очередного ответа, то завершаем цикл. Больше проверять ничего
+		// не надо, время ожидания остальных запросов гарантировано меньше
+		// таймаута
+		//
+		if ((_timeout > 0.0) && ((ev_now () - future->tstamp) < _timeout))
+			break;
+
+		//
+		// Иначе отправляем в ответ на исходный запрос сообщение об
+		// ошибке соединения
+		//
+		net_egress_iproto_future_err (_self, future);
+	}
+
+	//
+	// Если таймаут равен или меньше нуля, то очередь отправленных
+	// сообщений должна быть пуста
+	//
+	assert ((_timeout > 0.0) || TAILQ_EMPTY (&_self->m_sended));
+}
+
+/**
+ *@brief Функция отправки сообщения через заданное соединение
+ */
+static uint32_t
+net_egress_iproto_send0 (net_egress_iproto* _self, u16 _wrap, const struct iproto* _msg,
+						 const struct iovec* _iov, int _iovcnt)
+{
+	assert (_self);
+	assert (_msg);
+
+	//
+	// Чистим устаревшие запросы, считаем, что на них ответов уже не
+	// дождаться. В принципе можно оставить только очистку по времени
+	// и не чистить каждый раз при отправке, но и так тоже хорошо,
+	// чистка это очень быстро
+	//
+	net_egress_iproto_future_cleanup (_self, REPLIES_TIMEOUT);
+
+	//
+	// Выходной буфер соединения
+	//
+	struct net_wbuf* wbuf = net_io_wbuf (_self);
+
+	//
+	// Если превышено ограничение на размер данных в выходном буфере,
+	// то дочищаем все запросы, чистим буфер и закрываем соединение
+	//
+	// Ничего другого сделать здесь не получится, так как не понятно
+	// в каком состоянии находится связь, что уже отправлено, а что
+	// ещё нет. Но запросы в любом случае получат ответы хотя бы в
+	// виде сообщений об ошибках
+	//
+	if (wbuf->bytes > cfg.output_high_watermark)
+	{
+		say_error ("%s: cleanup wbuf %zu (%i) and requests queue", __func__,
+				   wbuf->bytes, cfg.output_high_watermark);
+
+		net_egress_iproto_future_cleanup (_self, 0);
+		net_wbuf_reset (wbuf);
+		[_self close];
+	}
+
+	//
+	// Если задано оборачивание отправляемого сообщения в сообщение
+	// с дополнительным кодом, то распределяем для него в буфере
+	// место под заголовок
+	//
+	struct iproto* wrap = NULL;
+	if (_wrap > 0)
+		wrap = net_wbuf_add_alloc (wbuf, sizeof (struct iproto));
+
+	//
+	// Копируем исходное сообщение в буфер
+	//
+	// Сбрасываем для копии сообщения бит трансляции и задаём новый
+	// идентификатор синхронизации
+	//
+	struct iproto* msg = net_wbuf_add_iov_dup (wbuf, _msg, iproto_size (_msg));
+	msg->shard_id_translated = 0;
+	msg->sync = net_egress_iproto_sync_next ();
+
+	//
+	// Если задано оборачивание сообщения, то заполняем заголовок
+	// обёртки по шаблону отправляемого сообщения с заменой кода
+	// сообщения и добавлением заголовка
+	//
+	if (wrap)
+	{
+		*wrap = *msg;
+
+		wrap->msg_code = _wrap;
+		wrap->data_len += sizeof (*msg);
+	}
+
+	//
+	// Копируем дополнительные данные в буфер и корректируем размеры
+	// в заголовках сообщений
+	//
+	for (int i = 0; _iov && (i < _iovcnt); ++i)
+	{
+		if (_iov[i].iov_base && (_iov[i].iov_len > 0))
+		{
+			net_wbuf_add_iov_dup (wbuf, _iov[i].iov_base, _iov[i].iov_len);
+
+			msg->data_len += _iov[i].iov_len;
+			if (wrap)
+				wrap->data_len += _iov[i].iov_len;
+		}
+	}
+
+	//
+	// Запускаем отправку сообщения
+	//
+	net_io_start (_self, EV_WRITE);
+	return msg->sync;
+}
+
+/**
+ * @brief Периодическая очистка устаревших запросов
+ */
+static void
+net_egress_iproto_cleanup (ev_timer* _ev, int _revents _unused_)
+{
+	struct net_egress_iproto* self = container_of (_ev, net_egress_iproto, m_cleanup_ev);
+
+	net_egress_iproto_future_cleanup (self, REPLIES_TIMEOUT);
+}
+
+-(net_egress_iproto*)
+init_with_addr:(const struct sockaddr_in*)_addr
+{
+	assert (_addr);
+
+	[super init_with_addr:_addr];
+
+	ev_timer_init  (&m_cleanup_ev, net_egress_iproto_cleanup, 0, 1/*раз в секунду*/);
+	ev_timer_start (&m_cleanup_ev);
+	TAILQ_INIT (&m_sended);
+
+	LIST_INSERT_HEAD (&g_net_egress_iproto_list, self, m_link);
+	return self;
+}
+
+-(id)
+free
+{
+	ev_timer_stop (&m_cleanup_ev);
+	net_egress_iproto_future_cleanup (self, 0);
+
+	LIST_REMOVE (self, m_link);
+	bzero (&m_link, sizeof (m_link));
+	return [super free];
+}
+
+-(bool)
+received:(int)_bytes
+{
+	//
+	// При приходе данных разбираем все полностью полученные сообщения
+	// в соответствии с отправленными через данное соединение запросами
+	//
+	struct iproto* msg;
+	while ((msg = iproto_get (net_io_rbuf (self))))
+		net_egress_iproto_resolve (self, msg);
+
+	//
+	// Если входной буфер пуст то сбрасываем его, чтобы отвязать
+	// пул памяти и освободить её
+	//
+	if (tbuf_len (net_io_rbuf (self)) == 0)
+		net_rbuf_reset (net_io_rbuf (self));
+
+	return [super received:_bytes];
+}
+
+-(bool)
+sended:(int)_bytes
+{
+	return [super sended:_bytes];
+}
+
+void
+net_egress_iproto_retcode (net_egress_iproto* _eg, bool _retcode)
+{
+	assert (_eg);
+
+	_eg->m_check_retcode = _retcode;
+}
+
+uint32_t
+net_egress_iproto_send_mbox (net_egress_iproto* _to, struct iproto_mbox* _mbox,
+							 const struct iproto* _msg, const struct iovec* _iov,
+							 int _iovcnt)
+{
+	assert (_to);
+	assert (_msg);
+
+	uint32_t sync = net_egress_iproto_send0 (_to, 0, _msg, _iov, _iovcnt);
+	if (sync > 0)
+		net_egress_iproto_future_mbox (_to, _mbox, _msg, sync);
+
+	return sync;
+}
+
+uint32_t
+net_egress_iproto_send_from (net_egress_iproto* _to, net_ingress_iproto* _from,
+							 const struct stat_name* _name _unused_, u32 _wrap,
+							 const struct iproto* _msg, const struct iovec* _iov,
+							 int _iovcnt)
+{
+	assert (_to);
+	assert (_msg);
+
+	uint32_t sync = net_egress_iproto_send0 (_to, _wrap, _msg, _iov, _iovcnt);
+	if (sync > 0)
+		net_egress_iproto_future_from (_to, _from, _msg, sync);
+
+#if OCT_RECOVERY
+	if ((sync > 0) && _name)
+		rcvr_proxy_stat (_msg->shard_id, _name, iproto_size (_msg) + ((_wrap > 0) ? sizeof (struct iproto) : 0));
+#endif
+
+	return sync;
+}
+
+struct iproto*
+net_egress_iproto_send (net_egress_iproto* _to, const struct iproto* _msg,
+						const struct iovec* _iov, int _iovcnt)
+{
+	assert (_to);
+	assert (_msg);
+
+	struct iproto_mbox mbox = IPROTO_MBOX_INITIALIZER (mbox, fiber->pool);
+
+	struct iproto* reply = NULL;
+	if (net_egress_iproto_send_mbox (_to, &mbox, _msg, _iov, _iovcnt) && (iproto_mbox_wait (&mbox, 0, 0) > 0))
+		reply = iproto_mbox_get (&mbox);
+
+	iproto_mbox_reset (&mbox);
+	return reply;
+}
+
+int
+net_egress_iproto_broadcast (struct iproto_mbox* _mbox, const struct iproto* _msg,
+							 const struct iovec* _iov, int _iovcnt)
+{
+	assert (_msg);
+
+	int count = 0;
+	net_egress_iproto* eg;
+	LIST_FOREACH (eg, &g_net_egress_iproto_list, m_link)
+	{
+		if (net_egress_iproto_send_mbox (eg, _mbox, _msg, _iov, _iovcnt))
+			++count;
+	}
+
+	return count;
+}
+
+int
+net_egress_iproto_broadcast2 (net_egress_iproto* _egs[], int _egsize,
+							  struct iproto_mbox* _mbox, const struct iproto* _msg,
+							  const struct iovec* _iov, int _iovcnt)
+{
+	assert (_egs);
+	assert (_msg);
+
+	int count = 0;
+	for (int i = 0; i < _egsize; ++i)
+	{
+		if (_egs[i] && net_egress_iproto_send_mbox (_egs[i], _mbox, _msg, _iov, _iovcnt))
+			++count;
+	}
+
+	return count;
+}
+
+net_egress_iproto*
+net_egress_iproto_connect (const struct sockaddr_in* _addr)
+{
+	assert (_addr);
+
+	net_egress_iproto* eg;
+	LIST_FOREACH (eg, &g_net_egress_iproto_list, m_link)
+	{
+		if (memcmp (net_egress_addr (eg), _addr, sizeof (*_addr)) == 0)
+			return [eg retain];
+	}
+
+	return (net_egress_iproto*)[[net_egress_iproto alloc] init_with_addr:_addr];
+}
+@end
+
+void
+net_egress_iproto_pinger (va_list _ap)
+{
+	static struct iproto g_ping = { .msg_code = MSG_PING };
+
+	//
+	// Период рассылки
+	//
+	ev_tstamp delay = va_arg (_ap, ev_tstamp);
+	if (delay < 1.0)
+		delay = 1.0;
+	if (delay > 60.0)
+		delay = 60.0;
+
+	struct iproto_mbox mbox = IPROTO_MBOX_INITIALIZER (mbox, fiber->pool);
+	for (;;)
+	{
+		//
+		// Рассылка раз в заданный период
+		//
+		if (fiber_sleep (delay) < 0)
+			break;
+
+		//
+		// Засекаем время начала рассылки
+		//
+		ev_tstamp sent = ev_now ();
+
+		//
+		// Рассылаем ping сообщение по всему списку исходящих соединений
+		//
+		net_egress_iproto_broadcast (&mbox, &g_ping, NULL, 0);
+
+		//
+		// Ждём прихода ответов на все отправленные запросы или прерывания
+		// нити (поскольку таймаут не задан). Ждать бесконечно здесь не будем,
+		// так как это гарантируется подсистемой отправки запросов и приёма
+		// ответов. Тот или иной ответ будет получен за конечное время
+		//
+		if (iproto_mbox_wait (&mbox, 0, 0) < 0)
+			break;
+
+		//
+		// Проверяем все полученные ответы
+		//
+		// В случае если истёк внутренний таймаут на ожидание ответа, то
+		// вернётся сообщение об ошибке. Поэтому анализируем ответы
+		//
+		int quorum = 0;
+		{
+			while (mbox_count (&mbox) > 0)
+			{
+				struct iproto_retcode* reply = (struct iproto_retcode*)iproto_mbox_get (&mbox);
+				if ((reply->data_len == sizeof (reply->ret_code)) && (reply->ret_code == ERR_CODE_OK))
+				{
+					++quorum;
+				}
+				else
+				{
+					if (reply->data_len < sizeof (reply->ret_code))
+						say_error ("ping reply with wrong retcode size");
+					else
+						say_error ("ping error reply: %"PRIu32" [%*s]", reply->ret_code,
+								   (int)(reply->data_len - 1), reply->data);
+				}
+			}
+		}
+
+		say_info ("ping q/c:%i:%i %.4f", quorum, mbox.sent, ev_now () - sent);
+		iproto_mbox_reset (&mbox);
+		fiber_gc ();
+	}
+	iproto_mbox_reset (&mbox);
+}
+
+/**
+ * @brief Инициализация конструктором
+ */
+static void __attribute__((constructor))
+net_egress_iproto_init (void)
+{
+	g_sync2future = mh_u32_init (xrealloc);
+}
+
+register_source ()

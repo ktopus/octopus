@@ -18,6 +18,7 @@
 #include <say.h>
 #include <pickle.h>
 #include <iproto.h>
+#include <net.h>
 
 #include "log_io_reader.h"
 
@@ -1483,17 +1484,6 @@ contains_full_row_v12 (struct tbuf* _b)
 }
 
 /**
- * @brief Проверить, что заданный буфер содержит полный @iproto ответ
- */
-static inline bool
-contains_full_iproto (struct tbuf* _b)
-{
-	return
-		(tbuf_len (_b) >= (sizeof (struct iproto))) &&
-		(tbuf_len (_b) >= (sizeof (struct iproto) + iproto (_b)->data_len));
-}
-
-/**
  * @brief Проверить, что заданый @a iproto ответ содержит полную запись
  *        версии 14
  */
@@ -2171,7 +2161,7 @@ recv:(ev_tstamp)_timeout
 	switch (m_version)
 	{
 		case 14:
-			if (contains_full_iproto (&m_rbuf))
+			if (iproto_peek (&m_rbuf))
 				return (size_t)tbuf_len (&m_rbuf);
 			break;
 
@@ -2181,7 +2171,7 @@ recv:(ev_tstamp)_timeout
 			break;
 
 		case 0:
-			if (contains_full_iproto (&m_rbuf))
+			if (iproto_peek (&m_rbuf))
 				return (size_t)tbuf_len (&m_rbuf);
 			break;
 
@@ -2254,22 +2244,16 @@ fetch
 				case 14:
 				{
 					//
-					// Если полное iproto-сообщение ещё не загружено в буфер
-					// переходим к ожиданию дополнительных данных
+					// Если полный ответ ещё не загружен в буфер переходим к
+					// ожиданию дополнительных данных
 					//
-					if (!contains_full_iproto (&m_rbuf))
+					if (!iproto_retcode_peek (&m_rbuf))
 						return NULL;
 
 					//
-					// Если iproto-сообщение не содержит заголовка iproto_retcode
+					// Загружаем ответ и проверяем его код
 					//
-					if ((sizeof (struct iproto) + iproto (&m_rbuf)->data_len) < sizeof (struct iproto_retcode))
-						iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "got not iproto retcode message");
-
-					//
-					// Проверяем @a iproto заголовок
-					//
-					struct iproto_retcode* reply = read_bytes (&m_rbuf, sizeof (struct iproto_retcode));
+					struct iproto_retcode* reply = iproto_retcode_get (&m_rbuf);
 					if (reply->ret_code != ERR_CODE_OK)
 						iproto_raise (reply->ret_code, (const char*)reply->data);
 
@@ -2288,30 +2272,35 @@ fetch
 					// шардов на одном инстансе сразу с заданием нескольких
 					// инстансов, на которых шарды должны находиться
 					//
-					if (reply->data_len == (sizeof (*reply) - sizeof (struct iproto) + sizeof (m_version)))
+					if (reply->data_len == (sizeof (reply->ret_code) + sizeof (m_version)))
 					{
 						//
 						// Читаем версию инстанса. Если нам версия неизвестна, то эта
 						// ошибка будет обнаружена и обработана на следующей итерации
 						// поэтому здесь не заморачиваемся
 						//
-						m_version = read_u32 (&m_rbuf);
+						m_version = *(u32*)reply->data;
 						break;
 					}
 
 					//
+					// В ответе содержится row_v14 запись
+					//
+					struct row_v14* r14 = (void*)reply->data;
+
+					//
 					// Считаем CRC32 заголовка записи
 					//
-					u32 head_crc = crc32c (0, m_rbuf.ptr + sizeof (u32), sizeof (struct row_v14) - sizeof (u32));
+					u32 head_crc = crc32c (0, reply->data + sizeof (u32), sizeof (struct row_v14) - sizeof (u32));
 					//
 					// ... проверяем корректность заголовка
 					//
-					if (_row_v14 (&m_rbuf)->head_crc != head_crc)
+					if (r14->head_crc != head_crc)
 					{
 						struct tbuf b = TBUF (NULL, 0, fiber->pool);
-						print_row (&b, _row_v14 (&m_rbuf), NULL, NULL);
+						print_row (&b, r14, NULL, NULL);
 						say_error ("%s: head crc32 mismatch: got (0x%08"PRIx32"), calc (0x%08"PRIx32"), row:[%.*s]",
-								   __func__, _row_v14 (&m_rbuf)->head_crc, head_crc, tbuf_len (&b), (const char*)b.ptr);
+								   __func__, r14->head_crc, head_crc, tbuf_len (&b), (const char*)b.ptr);
 
 						iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "header crc32c mismatch");
 					}
@@ -2319,24 +2308,24 @@ fetch
 					//
 					// Считаем CRC32 данных записи
 					//
-					u32 data_crc = crc32c (0, _row_v14 (&m_rbuf)->data, _row_v14 (&m_rbuf)->len);
+					u32 data_crc = crc32c (0, r14->data, r14->len);
 					//
 					// ... проверяем корректность данных
 					//
-					if (_row_v14 (&m_rbuf)->data_crc != data_crc)
+					if (r14->data_crc != data_crc)
 					{
 						struct tbuf b = TBUF (NULL, 0, fiber->pool);
-						print_row (&b, _row_v14 (&m_rbuf), NULL, NULL);
+						print_row (&b, r14, NULL, NULL);
 						say_error ("%s: data crc32 mismatch: got (0x%08"PRIx32"), calc (0x%08"PRIx32"), row:[%.*s]",
-								   __func__, _row_v14 (&m_rbuf)->data_crc, data_crc, tbuf_len (&b), (const char*)b.ptr);
+								   __func__, r14->data_crc, data_crc, tbuf_len (&b), (const char*)b.ptr);
 
 						iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "data crc32c mismatch");
 					}
 
 					//
-					// Читаем запись из буфера (здесь конвертировать ничего не надо)
+					// Загруженная запись (здесь ничего не надо конвертировать)
 					//
-					row = read_bytes (&m_rbuf, sizeof (struct row_v14) + _row_v14 (&m_rbuf)->len);
+					row = r14;
 					break;
 				}
 
@@ -2416,19 +2405,13 @@ fetch
 					// Если полный ответ ещё не загружен в буфер переходим к
 					// ожиданию дополнительных данных
 					//
-					if (!contains_full_iproto (&m_rbuf))
+					if (!iproto_retcode_peek (&m_rbuf))
 						return NULL;
 
 					//
-					// Если iproto-сообщение не содержит заголовка iproto_retcode
+					// Загружаем из буфера и проверяем код ответа
 					//
-					if ((sizeof (struct iproto) + iproto (&m_rbuf)->data_len) < sizeof (struct iproto_retcode))
-						iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "got not iproto retcode message");
-
-					//
-					// Проверяем @a iproto заголовок ответа
-					//
-					struct iproto_retcode* reply = read_bytes (&m_rbuf, sizeof (struct iproto_retcode));
+					struct iproto_retcode* reply = iproto_retcode_get (&m_rbuf);
 					if (reply->ret_code != ERR_CODE_OK)
 						iproto_raise (reply->ret_code, (const char*)reply->data);
 
@@ -2442,14 +2425,14 @@ fetch
 					//
 					// Если это версия инстанса
 					//
-					if (reply->data_len == (sizeof (*reply) - sizeof (struct iproto) + sizeof (m_version)))
+					if (reply->data_len == (sizeof (reply->ret_code) + sizeof (m_version)))
 					{
 						//
 						// Читаем версию инстанса. Если нам версия неизвестна, то эта
 						// ошибка будет обнаружена и обработана на следующей итерации
 						// поэтому здесь не заморачиваемся
 						//
-						m_version = read_u32 (&m_rbuf);
+						m_version = *(u32*)reply->data;
 					}
 					//
 					// Любые другие ответы просто пропускаем, так как могут приходить
@@ -2461,7 +2444,6 @@ fetch
 					else
 					{
 						say_debug ("%s: skip reply ..., wait for version", __func__);
-						read_bytes (&m_rbuf, reply->data_len - (sizeof (*reply) - sizeof (struct iproto)));
 					}
 
 					break;
@@ -2475,7 +2457,7 @@ fetch
 	}
 	@catch (IProtoError* e)
 	{
-		say_error ("%s[%"PRIu16":%s]: %s", __func__, e->code, errcode_desc (e->code), [e reason]);
+		say_error ("%s[%"PRIu16":%s]: %s", __func__, [e code], errcode_desc ([e code]), [e reason]);
 		[e release];
 
 		//
