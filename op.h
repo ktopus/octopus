@@ -296,17 +296,17 @@ void prepare_replace (struct box_op* _bop, size_t _cardinality, const void* _dat
 /**
  * @brief Обработка вызова процедур LUA
  */
-void box_proc_cb (struct net_wbuf* _wbuf, struct iproto* _request);
+void box_proc_cb (struct net_wbuf* _wbuf, const struct iproto* _request, void* _data);
 #endif
 
 /**
  * @brief Обработчик команд модификации данных базы
  */
-void box_cb (struct net_wbuf* _wbuf, struct iproto* _request);
+void box_cb (struct net_wbuf* _wbuf, const struct iproto* _request, void* _data);
 
 /**
  * @brief Обработчик выборок данных из базы
  */
-void box_select_cb (struct net_wbuf* _wbuf, struct iproto* _request);
+void box_select_cb (struct net_wbuf* _wbuf, const struct iproto* _request, void* _data);
 
 #endif // __BOX_OP_H

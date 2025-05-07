@@ -103,9 +103,9 @@ List of pids
 
 Errors in octopus.log
 =====================
----/iproto/worker/primary iproto.m:--- [standby/remote] E> iproto_worker: peer:--- code:0x401 reason:TXN is readonly
----/iproto/worker/primary iproto.m:--- [standby/remote] E> iproto_worker: peer:--- code:0x2702 reason:box_init.lua:31: fooo
----/sched iproto.m:--- [standby/remote] E> iproto_local: peer:--- code:0x2702 reason:box_init.lua:31: fooo
+---/net_service_iproto_sharded/23023/worker net_service_iproto_sharded.m:--- [standby/remote] E> net_service_iproto_sharded/postprocess: peer:--- code:0x401 reason:TXN is readonly
+---/net_service_iproto_sharded/23023/worker net_service_iproto_sharded.m:--- [standby/remote] E> net_service_iproto_sharded/postprocess: peer:--- code:0x2702 reason:box_init.lua:31: fooo
+---/sched net_service_iproto_sharded.m:--- [standby/remote] E> net_service_iproto_sharded/preprocess: peer:--- code:0x2702 reason:box_init.lua:31: fooo
 
 grep "drop first tuple" in octopus.log
 ===============================
@@ -129,7 +129,7 @@ List of pids
 
 Errors in octopus.log
 =====================
----/sched iproto.m:--- [primary] E> iproto_local: peer:--- code:0x401 reason:TXN is readonly
----/iproto/worker/primary iproto.m:--- [primary] E> iproto_worker: peer:--- code:0x2702 reason:box_init.lua:31: fooo
----/sched iproto.m:--- [primary] E> iproto_local: peer:--- code:0x2702 reason:box_init.lua:31: fooo
+---/sched net_service_iproto_sharded.m:--- [primary] E> net_service_iproto_sharded/preprocess: peer:--- code:0x401 reason:TXN is readonly
+---/net_service_iproto_sharded/23013/worker net_service_iproto_sharded.m:--- [primary] E> net_service_iproto_sharded/postprocess: peer:--- code:0x2702 reason:box_init.lua:31: fooo
+---/sched net_service_iproto_sharded.m:--- [primary] E> net_service_iproto_sharded/preprocess: peer:--- code:0x2702 reason:box_init.lua:31: fooo
 

@@ -5,7 +5,6 @@ obj += $(obj-log-io)
 obj += $(obj-index)
 obj += src/tnt_obj.o
 obj += src/iproto.o
-obj += src/iproto_client.o
 obj += src/onlineconf.o
 obj += src-lua/onlineconf.o
 obj += mod/box/common.o

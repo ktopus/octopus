@@ -648,7 +648,7 @@ read_push_field (lua_State* _L, struct tbuf* _buf)
 }
 
 void
-box_dispatch_lua (struct net_wbuf* _wbuf, struct iproto* _req)
+box_dispatch_lua (struct net_wbuf* _wbuf, const struct iproto* _req)
 {
 	assert (!fiber->L);
 	assert (_wbuf);
@@ -734,7 +734,7 @@ box_dispatch_lua (struct net_wbuf* _wbuf, struct iproto* _req)
 		lua_rawgeti (L, LUA_REGISTRYINDEX, g_box_entry_i);
 		lua_pushlstring (L, fname, flen);
 		lua_pushlightuserdata (L, _wbuf);
-		lua_pushlightuserdata (L, _req);
+		lua_pushlightuserdata (L, (void*)_req);
 
 		//
 		// Проверяем возможность размещения на стеке переданного в запросе

@@ -40,5 +40,5 @@ List of pids
 
 Errors in octopus.log
 =====================
----/iproto/worker/primary iproto.m:--- [primary] E> iproto_worker: peer:--- code:0x2702 reason:mod/box/src-lua/box/example_proc.lua:676: oops
+---/net_service_iproto_sharded/23013/worker net_service_iproto_sharded.m:--- [primary] E> net_service_iproto_sharded/postprocess: peer:--- code:0x2702 reason:mod/box/src-lua/box/example_proc.lua:676: oops
 

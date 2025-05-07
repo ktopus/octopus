@@ -142,7 +142,7 @@ List of pids
 
 Errors in octopus.log
 =====================
----/sched iproto.m:--- [primary] E> iproto_local: peer:--- code:0x401 reason:TXN is readonly
+---/sched net_service_iproto_sharded.m:--- [primary] E> net_service_iproto_sharded/preprocess: peer:--- code:0x401 reason:TXN is readonly
 
 !!!!!!!!!!!!!!!!!!!
 ! p02 environment !
@@ -162,5 +162,5 @@ List of pids
 
 Errors in octopus.log
 =====================
----/sched iproto.m:--- [primary] E> iproto_local: peer:--- code:0x401 reason:TXN is readonly
+---/sched net_service_iproto_sharded.m:--- [primary] E> net_service_iproto_sharded/preprocess: peer:--- code:0x401 reason:TXN is readonly
 

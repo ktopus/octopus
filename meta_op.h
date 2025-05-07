@@ -33,7 +33,7 @@ void box_meta_drop_osps_fb (va_list _ap);
  * @warning Используется только внутри модуля Box. Не использовать из
  *          LUA-скриптов.
  */
-void box_meta_prepare (struct box_meta_txn* _txn, struct tbuf* _data, struct iproto* _request);
+void box_meta_prepare (struct box_meta_txn* _txn, struct tbuf* _data, const struct iproto* _request);
 
 /**
  * @brief Подтвердить изменения в структуре
@@ -54,7 +54,7 @@ void box_meta_rollback (struct box_meta_txn* _txn);
 /**
  * @brief Обработчик команд изменения мета-информации
  */
-void box_meta_cb (struct net_wbuf* _wbuf, struct iproto* _request);
+void box_meta_cb (struct net_wbuf* _wbuf, const struct iproto* _request, void* _data);
 
 /**
  * @brief Удалить все данные из заданной таблицы заданного шарда

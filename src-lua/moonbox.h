@@ -29,6 +29,6 @@ void luaT_box_openlib (lua_State* _L);
  *
  * Подробности смотри в box.lua.
  */
-void box_dispatch_lua (struct net_wbuf* _wbuf, struct iproto* _req);
+void box_dispatch_lua (struct net_wbuf* _wbuf, const struct iproto* _req);
 
 #endif

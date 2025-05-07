@@ -467,7 +467,7 @@ prepare_create_osp (struct box_meta_txn* _txn, int _n, struct tbuf* _data)
  *       требуется.
  */
 static void __attribute__((noinline))
-prepare_create_index (struct box_meta_txn* _txn, int _n, struct tbuf* _data, struct iproto* _request)
+prepare_create_index (struct box_meta_txn* _txn, int _n, struct tbuf* _data, const struct iproto* _request)
 {
 	assert (_txn);
 
@@ -740,7 +740,7 @@ box_meta_drop_osps_fb (va_list _ap)
 }
 
 void
-                                                                                                 box_meta_prepare (struct box_meta_txn* _txn, struct tbuf* _data, struct iproto* _request)
+box_meta_prepare (struct box_meta_txn* _txn, struct tbuf* _data, const struct iproto* _request)
 {
 	assert (_txn);
 
@@ -1004,7 +1004,7 @@ box_meta_rollback (struct box_meta_txn* _txn)
 }
 
 void
-box_meta_cb (struct net_wbuf* _wbuf, struct iproto* _request)
+box_meta_cb (struct net_wbuf* _wbuf, const struct iproto* _request, void* _data _unused_)
 {
 	say_debug2 ("%s: op:0x%02x sync:%u", __func__, _request->msg_code, _request->sync);
 

@@ -6,33 +6,38 @@
  *
  * @copyright Mail.RU
  */
-#import <util.h>
-#import <fiber.h>
-#import <iproto.h>
-#import <log_io.h>
-#import <say.h>
-#import <stat.h>
-#import <octopus.h>
-#import <tbuf.h>
-#import <util.h>
-#import <objc.h>
-#import <index.h>
-#import <spawn_child.h>
+#include <cfg/defs.h>
+#include <cfg/octopus.h>
 
-#import <log_io.h>
-#import <log_io_recovery.h>
+#include <util.h>
+#include <fiber.h>
+#include <iproto.h>
+#include <log_io.h>
+#include <say.h>
+#include <stat.h>
+#include <octopus.h>
+#include <tbuf.h>
+#include <util.h>
+#include <objc.h>
+#include <index.h>
+#include <spawn_child.h>
 
-#import <mod/box/common.h>
-#import <mod/box/op.h>
-#import <mod/box/meta_op.h>
-#import <mod/box/box.h>
-#import <mod/box/src-lua/moonbox.h>
-#import <mod/box/box_version.h>
-#import <mod/box/print.h>
-#import <mod/box/tuple_index.h>
+#include <net_service_iproto_sharded.h>
+
+#include <log_io.h>
+#include <log_io_recovery.h>
+
+#include <mod/box/common.h>
+#include <mod/box/op.h>
+#include <mod/box/meta_op.h>
+#include <mod/box/box.h>
+#include <mod/box/src-lua/moonbox.h>
+#include <mod/box/box_version.h>
+#include <mod/box/print.h>
+#include <mod/box/tuple_index.h>
 
 #if CFG_lua_path
-#import <src-lua/octopus_lua.h>
+#include <src-lua/octopus_lua.h>
 #endif
 
 #include <third_party/crc32.h>
@@ -1722,7 +1727,7 @@ free
  * @brief Обработчик изменений БД для сервиса только-чтение
  */
 static void
-box_roerr (struct net_wbuf* _wbuf __attribute__((unused)), struct iproto* _request __attribute__((unused)))
+box_roerr (struct net_wbuf* _wbuf _unused_, const struct iproto* _request _unused_, void* _data _unused_)
 {
 	iproto_raise (ERR_CODE_NODE_IS_RO, "updates are forbidden");
 }
@@ -1731,7 +1736,7 @@ box_roerr (struct net_wbuf* _wbuf __attribute__((unused)), struct iproto* _reque
  * @brief Регистрация обработчиков первичного сервиса
  */
 static void
-box_init_primary (struct iproto_service* _primary)
+box_init_primary (net_service_iproto_sharded* _primary)
 {
 	assert (_primary);
 
@@ -1742,9 +1747,12 @@ box_init_primary (struct iproto_service* _primary)
 	// поэтому они выполняются в основной нити обработки запросов без
 	// передачи их в нити "воркеры", поскольку это бессмыслено
 	//
-	service_register_iproto_full (_primary, NOP         , "box_NOP"         , box_select_cb, IPROTO_NONBLOCK);
-	service_register_iproto_full (_primary, SELECT      , "box_SELECT"      , box_select_cb, IPROTO_NONBLOCK);
-	service_register_iproto_full (_primary, SELECT_LIMIT, "box_SELECT_LIMIT", box_select_cb, IPROTO_NONBLOCK);
+	net_service_iproto_register_full (_primary, NOP, "box_NOP", box_select_cb, NULL,
+											NET_SERVICE_IPROTO_NONBLOCK);
+	net_service_iproto_register_full (_primary, SELECT, "box_SELECT", box_select_cb, NULL,
+											NET_SERVICE_IPROTO_NONBLOCK);
+	net_service_iproto_register_full (_primary, SELECT_LIMIT, "box_SELECT_LIMIT", box_select_cb, NULL,
+											NET_SERVICE_IPROTO_NONBLOCK);
 
 	//
 	// Регистрируем обработчики команд модификации данных
@@ -1763,10 +1771,14 @@ box_init_primary (struct iproto_service* _primary)
 	// регистрировать обработчики без указания флага IPROTO_WLOCK и выполнять
 	// запросы "параллельно"
 	//
-	service_register_iproto_full (_primary, INSERT       , "box_INSERT"       , box_cb, IPROTO_ON_LEADER);
-	service_register_iproto_full (_primary, UPDATE_FIELDS, "box_UPDATE_FIELDS", box_cb, IPROTO_ON_LEADER);
-	service_register_iproto_full (_primary, DELETE       , "box_DELETE"       , box_cb, IPROTO_ON_LEADER);
-	service_register_iproto_full (_primary, DELETE_1_3   , "box_DELETE_1_3"   , box_cb, IPROTO_ON_LEADER);
+	net_service_iproto_register_full (_primary, INSERT, "box_INSERT", box_cb, NULL,
+									  NET_SERVICE_IPROTO_SHARDED_ONLEADER);
+	net_service_iproto_register_full (_primary, UPDATE_FIELDS, "box_UPDATE_FIELDS", box_cb, NULL,
+									  NET_SERVICE_IPROTO_SHARDED_ONLEADER);
+	net_service_iproto_register_full (_primary, DELETE, "box_DELETE", box_cb, NULL,
+									  NET_SERVICE_IPROTO_SHARDED_ONLEADER);
+	net_service_iproto_register_full (_primary, DELETE_1_3, "box_DELETE_1_3", box_cb, NULL,
+									  NET_SERVICE_IPROTO_SHARDED_ONLEADER);
 
 	//
 	// Регистрируем обработчики команд модификации структуры данных
@@ -1775,11 +1787,21 @@ box_init_primary (struct iproto_service* _primary)
 	// работы в режиме исключительного доступа к шарду и могут выполняться только
 	// на мастере, поэтому регистрируем их с флагами IPROTO_ON_LEADER и IPROTO_WLOCK
 	//
-	service_register_iproto_full (_primary, CREATE_OBJECT_SPACE, "box_CREATE_OBJECT_SPACE", box_meta_cb, IPROTO_ON_LEADER|IPROTO_WLOCK);
-	service_register_iproto_full (_primary, CREATE_INDEX       , "box_CREATE_INDEX"       , box_meta_cb, IPROTO_ON_LEADER|IPROTO_WLOCK);
-	service_register_iproto_full (_primary, DROP_OBJECT_SPACE  , "box_DROP_OBJECT_SPACE"  , box_meta_cb, IPROTO_ON_LEADER|IPROTO_WLOCK);
-	service_register_iproto_full (_primary, DROP_INDEX         , "box_DROP_INDEX"         , box_meta_cb, IPROTO_ON_LEADER|IPROTO_WLOCK);
-	service_register_iproto_full (_primary, TRUNCATE           , "box_TRUNCATE"           , box_meta_cb, IPROTO_ON_LEADER|IPROTO_WLOCK);
+	net_service_iproto_register_full (_primary, CREATE_OBJECT_SPACE, "box_CREATE_OBJECT_SPACE", box_meta_cb, NULL,
+									  NET_SERVICE_IPROTO_SHARDED_ONLEADER|
+									  NET_SERVICE_IPROTO_SHARDED_WLOCK);
+	net_service_iproto_register_full (_primary, CREATE_INDEX, "box_CREATE_INDEX", box_meta_cb, NULL,
+									  NET_SERVICE_IPROTO_SHARDED_ONLEADER|
+									  NET_SERVICE_IPROTO_SHARDED_WLOCK);
+	net_service_iproto_register_full (_primary, DROP_OBJECT_SPACE, "box_DROP_OBJECT_SPACE", box_meta_cb, NULL,
+									  NET_SERVICE_IPROTO_SHARDED_ONLEADER|
+									  NET_SERVICE_IPROTO_SHARDED_WLOCK);
+	net_service_iproto_register_full (_primary, DROP_INDEX, "box_DROP_INDEX", box_meta_cb, NULL,
+									  NET_SERVICE_IPROTO_SHARDED_ONLEADER|
+									  NET_SERVICE_IPROTO_SHARDED_WLOCK);
+	net_service_iproto_register_full (_primary, TRUNCATE, "box_TRUNCATE", box_meta_cb, NULL,
+									  NET_SERVICE_IPROTO_SHARDED_ONLEADER|
+									  NET_SERVICE_IPROTO_SHARDED_WLOCK);
 
 #if CFG_lua_path
 	//
@@ -1787,14 +1809,16 @@ box_init_primary (struct iproto_service* _primary)
 	// Таким образом гарантируется, что поведение octopus4 с точки зрения
 	// клиентов octopus3 не меняется
 	//
-	service_register_iproto_full (_primary, EXEC_LUA, "box_EXEC_LUA", box_proc_cb, IPROTO_ON_LEADER);
+	net_service_iproto_register_full (_primary, EXEC_LUA, "box_EXEC_LUA", box_proc_cb, NULL,
+									  NET_SERVICE_IPROTO_SHARDED_ONLEADER);
 
 	//
 	// LUA-скрипты, которые только выбирают данные запускаются на лидере или
 	// фолловерах. При этом они выполняются в основном потоке обработки запроса
 	// и не передаются воркерам (аналогично SELECT-запросам)
 	//
-	service_register_iproto_full (_primary, EXEC_LUA_RO, "box_EXEC_LUA_RO", box_proc_cb, IPROTO_NONBLOCK);
+	net_service_iproto_register_full (_primary, EXEC_LUA_RO, "box_EXEC_LUA_RO", box_proc_cb, NULL,
+									  NET_SERVICE_IPROTO_NONBLOCK);
 #endif
 }
 
@@ -1802,7 +1826,7 @@ box_init_primary (struct iproto_service* _primary)
  * @brief Регистрация обработчиков вторичного сервиса
  */
 static void
-box_init_secondary (struct iproto_service* _secondary)
+box_init_secondary (net_service_iproto_sharded* _secondary)
 {
 	//
 	// Если задан вторичный сервис для обработки @a iproto-запросов. Все операции
@@ -1815,34 +1839,62 @@ box_init_secondary (struct iproto_service* _secondary)
 		//
 		// Разрешены операции выборки данных
 		//
-		service_register_iproto (_secondary, NOP         , box_select_cb, IPROTO_LOCAL|IPROTO_NONBLOCK);
-		service_register_iproto (_secondary, SELECT      , box_select_cb, IPROTO_LOCAL|IPROTO_NONBLOCK);
-		service_register_iproto (_secondary, SELECT_LIMIT, box_select_cb, IPROTO_LOCAL|IPROTO_NONBLOCK);
+		net_service_iproto_register (_secondary, NOP, box_select_cb,
+									 NET_SERVICE_IPROTO_SHARDED_LOCAL|
+									 NET_SERVICE_IPROTO_NONBLOCK);
+		net_service_iproto_register (_secondary, SELECT, box_select_cb,
+									 NET_SERVICE_IPROTO_SHARDED_LOCAL|
+									 NET_SERVICE_IPROTO_NONBLOCK);
+		net_service_iproto_register (_secondary, SELECT_LIMIT, box_select_cb,
+									 NET_SERVICE_IPROTO_SHARDED_LOCAL|
+									 NET_SERVICE_IPROTO_NONBLOCK);
 
 		//
 		// Операции модификации данных заблокированы
 		//
-		service_register_iproto (_secondary, INSERT             , box_roerr, IPROTO_LOCAL|IPROTO_NONBLOCK);
-		service_register_iproto (_secondary, UPDATE_FIELDS      , box_roerr, IPROTO_LOCAL|IPROTO_NONBLOCK);
-		service_register_iproto (_secondary, DELETE             , box_roerr, IPROTO_LOCAL|IPROTO_NONBLOCK);
-		service_register_iproto (_secondary, DELETE_1_3         , box_roerr, IPROTO_LOCAL|IPROTO_NONBLOCK);
-		service_register_iproto (_secondary, CREATE_OBJECT_SPACE, box_roerr, IPROTO_LOCAL|IPROTO_NONBLOCK);
-		service_register_iproto (_secondary, CREATE_INDEX       , box_roerr, IPROTO_LOCAL|IPROTO_NONBLOCK);
-		service_register_iproto (_secondary, DROP_OBJECT_SPACE  , box_roerr, IPROTO_LOCAL|IPROTO_NONBLOCK);
-		service_register_iproto (_secondary, DROP_INDEX         , box_roerr, IPROTO_LOCAL|IPROTO_NONBLOCK);
-		service_register_iproto (_secondary, TRUNCATE           , box_roerr, IPROTO_LOCAL|IPROTO_NONBLOCK);
+		net_service_iproto_register (_secondary, INSERT, box_roerr,
+									 NET_SERVICE_IPROTO_SHARDED_LOCAL|
+									 NET_SERVICE_IPROTO_NONBLOCK);
+		net_service_iproto_register (_secondary, UPDATE_FIELDS, box_roerr,
+									 NET_SERVICE_IPROTO_SHARDED_LOCAL|
+									 NET_SERVICE_IPROTO_NONBLOCK);
+		net_service_iproto_register (_secondary, DELETE, box_roerr,
+									 NET_SERVICE_IPROTO_SHARDED_LOCAL|
+									 NET_SERVICE_IPROTO_NONBLOCK);
+		net_service_iproto_register (_secondary, DELETE_1_3, box_roerr,
+									 NET_SERVICE_IPROTO_SHARDED_LOCAL|
+									 NET_SERVICE_IPROTO_NONBLOCK);
+		net_service_iproto_register (_secondary, CREATE_OBJECT_SPACE, box_roerr,
+									 NET_SERVICE_IPROTO_SHARDED_LOCAL|
+									 NET_SERVICE_IPROTO_NONBLOCK);
+		net_service_iproto_register (_secondary, CREATE_INDEX, box_roerr,
+									 NET_SERVICE_IPROTO_SHARDED_LOCAL|
+									 NET_SERVICE_IPROTO_NONBLOCK);
+		net_service_iproto_register (_secondary, DROP_OBJECT_SPACE, box_roerr,
+									 NET_SERVICE_IPROTO_SHARDED_LOCAL|
+									 NET_SERVICE_IPROTO_NONBLOCK);
+		net_service_iproto_register (_secondary, DROP_INDEX, box_roerr,
+									 NET_SERVICE_IPROTO_SHARDED_LOCAL|
+									 NET_SERVICE_IPROTO_NONBLOCK);
+		net_service_iproto_register (_secondary, TRUNCATE, box_roerr,
+									 NET_SERVICE_IPROTO_SHARDED_LOCAL|
+									 NET_SERVICE_IPROTO_NONBLOCK);
 
 #if CFG_lua_path
 		//
 		// LUA-скрипты, которые могут менять данные заблокированы
 		//
-		service_register_iproto (_secondary, EXEC_LUA, box_roerr, IPROTO_LOCAL|IPROTO_NONBLOCK);
+		net_service_iproto_register (_secondary, EXEC_LUA, box_roerr,
+									 NET_SERVICE_IPROTO_SHARDED_LOCAL|
+									 NET_SERVICE_IPROTO_NONBLOCK);
 
 		//
 		// На втором порту можно выполнять LUA-скрипты только в режиме
 		// только-чтение
 		//
-		service_register_iproto (_secondary, EXEC_LUA_RO, box_proc_cb, IPROTO_LOCAL|IPROTO_NONBLOCK);
+		net_service_iproto_register (_secondary, EXEC_LUA_RO, box_proc_cb,
+									 NET_SERVICE_IPROTO_SHARDED_LOCAL|
+									 NET_SERVICE_IPROTO_NONBLOCK);
 #endif
 	}
 }
@@ -1851,7 +1903,9 @@ box_init_secondary (struct iproto_service* _secondary)
  * @brief Вторая часть инициализации
  */
 static void
-box_init_finalize (struct iproto_service* _primary, struct iproto_service* _secondary, void* _data _unused_)
+box_init_finalize (net_service_iproto_sharded* _primary,
+				   net_service_iproto_sharded* _secondary,
+				   void* _data _unused_)
 {
 	say_info ("%s: %s start initialization ...", __func__, g_module_name);
 

@@ -2556,7 +2556,7 @@ box_txn_alloc (u16 _sid, const char* _name, bool _rlock)
 
 #if CFG_lua_path
 void
-box_proc_cb (struct net_wbuf* _wbuf, struct iproto* _request)
+box_proc_cb (struct net_wbuf* _wbuf, const struct iproto* _request, void* _data _unused_)
 {
 	assert (_wbuf);
 	assert (_request);
@@ -2661,7 +2661,7 @@ box_proc_cb (struct net_wbuf* _wbuf, struct iproto* _request)
 #endif
 
 void
-box_cb (struct net_wbuf* _wbuf, struct iproto* _request)
+box_cb (struct net_wbuf* _wbuf, const struct iproto* _request, void* _data _unused_)
 {
 	assert (_wbuf);
 	assert (_request);
@@ -2741,7 +2741,7 @@ box_cb (struct net_wbuf* _wbuf, struct iproto* _request)
 }
 
 void
-box_select_cb (struct net_wbuf* _wbuf, struct iproto* _request)
+box_select_cb (struct net_wbuf* _wbuf, const struct iproto* _request, void* _data _unused_)
 {
 	assert (_wbuf);
 	assert (_request);
