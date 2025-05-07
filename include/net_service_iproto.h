@@ -143,9 +143,10 @@ struct net_service_iproto_d
 	 * @brief Дополнительные данные для обработчика
 	 *
 	 * При задании @a data отличным от NULL при разрушении таблицы
-	 * обработчиков для неё будет вызван cb с передачей в качестве
-	 * @a _wbuf и @a _msg NULL. В этом случае cb должен удалить
-	 * ресурсы, которые идентифицируются @a data
+	 * обработчиков (или при замене обработчика) для него будет вызван
+	 * cb с передачей в качестве @a _wbuf и @a _msg NULL. В этом случае
+	 * cb должен удалить ресурсы, которые идентифицируются @a data.
+	 * То есть сработать как "деструктор".
 	 */
 	void* data;
 
@@ -168,7 +169,7 @@ struct net_service_iproto_d
 		int m_d_mask;
 
 		/**
-		 * @brief Обработчик для сообщений с незаданным обработчиком
+		 * @brief Обработчик "по умолчанию"
 		 */
 		struct net_service_iproto_d m_default;
 	}
@@ -208,7 +209,20 @@ struct net_service_iproto_d
 const struct net_service_iproto_d* net_service_iproto_find (net_service_iproto* _self, int _msg_code);
 
 /**
+ * @brief Очистить таблицу обработчиков и обработчик по умолчанию
+ */
+void net_service_iproto_clear (net_service_iproto* _self);
+
+/**
  * @brief Регистрация обработчика для заданного кода сообщения
+ *
+ * Если в качестве кода сообщения задана -1, то данный обработчик будет
+ * вызываться при получении сообщения с кодом, для которого нет специально
+ * зарегистрированного обработчика.
+ *
+ * Такая возможность позволяет, например, реализовывать трансляторы шардов
+ * для любых сообщений или реализовать собственную таблицу обработчиков с
+ * дополнительными данными.
  */
 void net_service_iproto_register_full (net_service_iproto* _self, int _msg_code, const char* _name,
 									   net_service_iproto_cb _cb, void* _data, u16 _flags);
@@ -237,11 +251,16 @@ bool net_service_iproto_msg_is_valid (net_io* _io);
 
 /**
  * @brief Уведомление о невозможности обработать команду
+ *
+ * Это не обработчик а просто единая форма реакции на отсутствующий обработчик.
  */
-void net_service_iproto_erro (struct net_wbuf* _wbuf, const struct iproto* _msg, void* _data);
+void net_service_iproto_erro (struct net_wbuf* _wbuf, const struct iproto* _msg);
 
 /**
  * @brief Отклик на команду ping
+ *
+ * Данный обработчик возвращает приходящее iproto-сообщение обратно в том же
+ * виде, в каком оно получено.
  */
 void net_service_iproto_ping (struct net_wbuf* _wbuf, const struct iproto* _msg, void* _data);
 

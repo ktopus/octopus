@@ -174,9 +174,6 @@ net_service_iproto_d_alloc (net_service_iproto* _self, int _capa)
 	_self->m_d = xcalloc (_capa, sizeof (struct net_service_iproto_d));
 	_self->m_d_size = 0;
 	_self->m_d_mask = _capa - 1;
-
-	for (int i = 0; i < _capa; ++i)
-		_self->m_d[i].msg_code = -1;
 }
 
 /**
@@ -187,54 +184,41 @@ net_service_iproto_d_set (net_service_iproto* _self, struct net_service_iproto_d
 {
 	assert (_self);
 	assert (_d);
-	assert (_self->m_d || (_d->msg_code == -1));
+	assert (_d->cb);
+	assert ((_d->msg_code == -1) || (_d->msg_code > 0));
 
 	//
-	// Очистка таблицы обработчиков и регистрация обработчика по
-	// умолчанию
+	// Регистрация обработчика по умолчанию
 	//
 	if (_d->msg_code == -1)
 	{
 		//
-		// Если таблица обработчиков существует, то её надо очистить
+		// Если уже был зарегистрирован обработчик по умолчанию, то вызываем
+		// его как "деструктор"
 		//
-		if (_self->m_d)
-		{
-			//
-			// Вызываем cb как деструктор data для всех обработчиков.
-			// Весь код, который data не использует будет работать как
-			// раньше
-			//
-			int d_capa = _self->m_d_mask + 1;
-			for (int i = 0; i < d_capa; ++i)
-			{
-				if ((_self->m_d[i].msg_code != -1) && _self->m_d[i].data)
-					_self->m_d[i].cb (NULL, NULL, _self->m_d[i].data);
-			}
-
-			//
-			// Теперь можно удалить таблицу
-			//
-			free (_self->m_d);
-			_self->m_d = NULL;
-		}
-
+		if ((_self->m_default.msg_code == -1) && _self->m_default.data)
+			_self->m_default.cb (NULL, NULL, _self->m_default.data);
 		//
-		// ... и создать новую пустую
+		// Регистрируем новый обработчик по умолчанию
 		//
-		net_service_iproto_d_alloc (_self, NET_SERVICE_IPROTO_DEFAULT_CAPA);
 		_self->m_default = *_d;
 		return;
 	}
 
 	//
-	// Увеличение размера таблицы обработчиков
+	// Если таблиц ещё нет, то создаём пустую
+	//
+	if (!_self->m_d)
+		net_service_iproto_d_alloc (_self, NET_SERVICE_IPROTO_DEFAULT_CAPA);
+
+	//
+	// Увеличение размера таблицы обработчиков при необходимости
 	//
 	if (_self->m_d_size > (_self->m_d_mask/3))
 	{
 		//
-		// Здесь вызов "деструкторов" не нужен, так как мы
-		// просто переносим таблицу в другое место
+		// Здесь вызов "деструкторов" не нужен, так как мы просто переносим
+		// таблицу в другое место
 		//
 		struct net_service_iproto_d* d = _self->m_d;
 		int d_capa = _self->m_d_mask + 1;
@@ -243,7 +227,7 @@ net_service_iproto_d_set (net_service_iproto* _self, struct net_service_iproto_d
 		net_service_iproto_d_alloc (_self, d_capa*2);
 		for (int i = 0; i < d_capa; ++i)
 		{
-			if (d[i].msg_code != -1)
+			if (d[i].msg_code != 0)
 				net_service_iproto_d_set (_self, &d[i]);
 		}
 
@@ -255,14 +239,23 @@ net_service_iproto_d_set (net_service_iproto* _self, struct net_service_iproto_d
 	//
 	int pos = _d->msg_code & _self->m_d_mask;
 	int dlt = (_d->msg_code % _self->m_d_mask)|1;
-	while ((_self->m_d[pos].msg_code != _d->msg_code) && (_self->m_d[pos].msg_code != -1))
+	while ((_self->m_d[pos].msg_code != _d->msg_code) && (_self->m_d[pos].msg_code != 0))
 		pos = (pos + dlt)&_self->m_d_mask;
 
 	//
-	// Добавление обработчика в таблицу
+	// Если это обработчик сообщений с новым кодом
 	//
-	if (_self->m_d[pos].msg_code != _d->msg_code)
+	if (_self->m_d[pos].msg_code == 0)
 		++_self->m_d_size;
+	//
+	// Если уже был зарегистрирован обработчик с таким кодом, то вызываем
+	// его как "деструктор"
+	//
+	else if (_self->m_d[pos].data)
+		_self->m_d[pos].cb (NULL, NULL, _self->m_d[pos].data);
+	//
+	// Заносим в таблицу новый обработчик
+	//
 	_self->m_d[pos] = *_d;
 }
 
@@ -270,35 +263,17 @@ net_service_iproto_d_set (net_service_iproto* _self, struct net_service_iproto_d
 init_with_addr:(const char*)_addr workers:(int)_wlimit batch:(int)_blimit
 {
 	[super init_with_addr:_addr workers:_wlimit batch:_blimit];
-
 	//
-	// Устанавливаем базовый набор реакций
+	// По умолчанию никакие обработчики не устанавливаются и на любую
+	// команду будет выдаваться сообщение об ошибке
 	//
-	net_service_iproto_register (self,       -1, net_service_iproto_erro, NET_SERVICE_IPROTO_NONBLOCK);
-	net_service_iproto_register (self, MSG_PING, net_service_iproto_ping, NET_SERVICE_IPROTO_NONBLOCK);
-
 	return self;
 }
 
 -(id)
 free
 {
-	//
-	// Вызываем cb как деструктор data для всех обработчиков.
-	// Весь код, который data не использует будет работать как
-	// раньше
-	//
-	int d_capa = m_d_mask + 1;
-	for (int i = 0; i < d_capa; ++i)
-	{
-		if ((m_d[i].msg_code != -1) && m_d[i].data)
-			m_d[i].cb (NULL, NULL, m_d[i].data);
-	}
-	//
-	// Удаляем таблицу обработчиков
-	//
-	free (m_d);
-
+	net_service_iproto_clear (self);
 	return [super free];
 }
 
@@ -340,89 +315,105 @@ preprocess:(net_io*)_io
 		return 0;
 
 	//
+	// Флаги для возврата
+	//
+	u16 f = 0;
+
+	//
 	// Ищем обработчик для сообщения
 	//
 	const struct net_service_iproto_d* d = net_service_iproto_find (self, msg->msg_code);
-	//
-	// Если данное сообщение гарантировано обрабатывается без ожидания
-	// каких-либо событий в процессе обработки
-	//
-	if (d->flags&NET_SERVICE_IPROTO_NONBLOCK)
+	if (d)
 	{
 		//
-		// Извлекаем сообщение из буфера
+		// Если данное сообщение гарантировано обрабатывается без ожидания
+		// каких-либо событий в процессе обработки
 		//
-		msg = iproto_get (rbuf);
-
-		//
-		// Засекаем время начала обработки
-		//
-		ev_now_update ();
-		ev_tstamp start = ev_now ();
-
-		//
-		// Запускаем обработку сообщения с выводом результата во
-		// временный буфер
-		//
-		struct net_wbuf wbuf;
-		net_wbuf_init (&wbuf);
-		@try
+		if (d->flags&NET_SERVICE_IPROTO_NONBLOCK)
 		{
 			//
-			// Обработка сообщения
+			// Извлекаем сообщение из буфера
 			//
-			d->cb (&wbuf, msg, d->data);
+			msg = iproto_get (rbuf);
 
 			//
-			// Если ошибок нет, то перемещаем результат в буфер соединения
-			// для отправки клиенту
+			// Засекаем время начала обработки
 			//
-			net_wbuf_concat (net_io_wbuf (_io), &wbuf);
-		}
-		@catch (IProtoError* e)
-		{
-			iproto_error (net_io_wbuf (_io), msg, [e code], [e reason]);
-			[e release];
-		}
-		@catch (Error* e)
-		{
-			iproto_error (net_io_wbuf (_io), msg, ERR_CODE_UNKNOWN_ERROR, [e reason]);
-			[e release];
-		}
-		@catch (...)
-		{
-			iproto_error (net_io_wbuf (_io), msg, ERR_CODE_UNKNOWN_ERROR, "unknown exception");
-		}
-		net_wbuf_destroy (&wbuf);
+			ev_now_update ();
+			ev_tstamp start = ev_now ();
 
-		//
-		// Засекаем время завершения обработки и выводим статистику
-		//
-		ev_now_update ();
-		stat_aggregate_static (g_statbase, IPROTO_STREAM_OP_TIME, 1000.0*(ev_now () - start));
-		stat_sum_static (g_statbase, IPROTO_STREAM_OP, 1);
+			//
+			// Запускаем обработку сообщения с выводом результата во
+			// временный буфер
+			//
+			struct net_wbuf wbuf;
+			net_wbuf_init (&wbuf);
+			@try
+			{
+				//
+				// Обработка сообщения
+				//
+				d->cb (&wbuf, msg, d->data);
+
+				//
+				// Если ошибок нет, то перемещаем результат в буфер соединения
+				// для отправки клиенту
+				//
+				net_wbuf_concat (net_io_wbuf (_io), &wbuf);
+			}
+			@catch (IProtoError* e)
+			{
+				iproto_error (net_io_wbuf (_io), msg, [e code], [e reason]);
+				[e release];
+			}
+			@catch (Error* e)
+			{
+				iproto_error (net_io_wbuf (_io), msg, ERR_CODE_UNKNOWN_ERROR, [e reason]);
+				[e release];
+			}
+			@catch (...)
+			{
+				iproto_error (net_io_wbuf (_io), msg, ERR_CODE_UNKNOWN_ERROR, "unknown exception");
+			}
+			net_wbuf_destroy (&wbuf);
+
+			//
+			// Засекаем время завершения обработки и выводим статистику
+			//
+			ev_now_update ();
+			stat_aggregate_static (g_statbase, IPROTO_STREAM_OP_TIME, 1000.0*(ev_now () - start));
+			stat_sum_static (g_statbase, IPROTO_STREAM_OP, 1);
 
 #if CFG_warn_cb_time
-		//
-		// Если время работы обработчика превышает верхний предел, заданный в
-		// конфигурации, то выводим предупреждение в лог
-		//
-		if ((ev_now () - start) > cfg.warn_cb_time)
-			say_warn ("too long IPROTO_BLOCK_OP:%i %.3f sec", msg->msg_code, ev_now () - start);
+			//
+			// Если время работы обработчика превышает верхний предел, заданный в
+			// конфигурации, то выводим предупреждение в лог
+			//
+			if ((ev_now () - start) > cfg.warn_cb_time)
+				say_warn ("too long IPROTO_BLOCK_OP:%i %.3f sec", msg->msg_code, ev_now () - start);
 #endif
 
-		//
-		// Если в буфере остался заголовок следующего сообщения, то его
-		// нужно проверить
-		//
-		return (tbuf_len (rbuf) >= sizeof (struct iproto)) ?
-					NET_SERVICE_PROCESS_AGAIN : 0;
-	}
+			//
+			// Если в буфере остался заголовок следующего сообщения, то его
+			// нужно проверить
+			//
+			return (tbuf_len (rbuf) >= sizeof (struct iproto)) ?
+						NET_SERVICE_PROCESS_AGAIN : 0;
+		}
 
+		//
+		// Иначе передаём обработку исполнителю
+		//
+		f |= NET_SERVICE_POSTPROCESS;
+	}
 	//
-	// Иначе передаём обработку исполнителю
+	// Если обработчик отсутствует, то сообщаем об ошибке и удаляем сообщение
+	// из буфера
 	//
-	u16 f = NET_SERVICE_POSTPROCESS;
+	else
+	{
+		net_service_iproto_erro (net_io_wbuf (_io), iproto_get (rbuf));
+	}
 
 	//
 	// Если в буфере находится заголовок следующего сообщения, то
@@ -430,7 +421,6 @@ preprocess:(net_io*)_io
 	//
 	if (tbuf_len (rbuf) >= (iproto_size (msg) + (sizeof (struct iproto))))
 		f |= NET_SERVICE_PROCESS_AGAIN;
-
 	return f;
 }
 
@@ -446,9 +436,11 @@ postprocess:(net_io*)_io
 	assert (msg);
 
 	//
-	// Ищем обработчик для сообщения
+	// Ищем обработчик для сообщения. Здесь он обязательно должен быть, так
+	// как его отсуствие было проверено на этапе препроцессинга
 	//
 	const struct net_service_iproto_d* d = net_service_iproto_find (self, msg->msg_code);
+	assert (d);
 
 	//
 	// Засекаем время начала обработки
@@ -511,24 +503,69 @@ postprocess:(net_io*)_io
 const struct net_service_iproto_d*
 net_service_iproto_find (net_service_iproto* _self, int _msg_code)
 {
+	assert (_self);
+	assert (_msg_code > 0);
+
 	int pos = _msg_code&_self->m_d_mask;
 
-	if (_self->m_d[pos].msg_code == -1)
-		return &_self->m_default;
-
+	//
+	// Если в заданной позиции находится обработчик сообщений с заданым
+	// кодом то его и возвращаем
+	//
 	if (_self->m_d[pos].msg_code == _msg_code)
 		return &_self->m_d[pos];
 
-	int dlt = (_msg_code%_self->m_d_mask)|1;
-	do
+	//
+	// Иначе если в заданной позиции находится обработчик сообщений с
+	// другим кодом
+	//
+	if (_self->m_d[pos].msg_code != 0)
 	{
-		pos = (pos + dlt)&_self->m_d_mask;
-		if (_self->m_d[pos].msg_code == _msg_code)
-			return &_self->m_d[pos];
+		//
+		// Пытаемся найти нужный обработчки или выйти на пустую позицию
+		//
+		int dlt = (_msg_code%_self->m_d_mask)|1;
+		do
+		{
+			pos = (pos + dlt)&_self->m_d_mask;
+			if (_self->m_d[pos].msg_code == _msg_code)
+				return &_self->m_d[pos];
+		}
+		while (_self->m_d[pos].msg_code != 0);
 	}
-	while (_self->m_d[pos].msg_code != -1);
 
-	return &_self->m_default;
+	//
+	// Если ничего не нашли, то возвращаем либо обработчик кодов по
+	// умолчанию либо если он не задан то NULL
+	//
+	return (_self->m_default.msg_code == -1) ? &_self->m_default : NULL;
+}
+
+void
+net_service_iproto_clear (net_service_iproto* _self)
+{
+	assert (_self);
+
+	//
+	// Чистим таблицу обработчиков с вызовом их как "деструкторов"
+	//
+	int d_capa = _self->m_d_mask + 1;
+	for (int i = 0; i < d_capa; ++i)
+	{
+		if ((_self->m_d[i].msg_code != 0) && _self->m_d[i].data)
+			_self->m_d[i].cb (NULL, NULL, _self->m_d[i].data);
+	}
+	free (_self->m_d);
+	_self->m_d = NULL;
+	_self->m_d_size = 0;
+	_self->m_d_mask = 0;
+
+	//
+	// Чистим обработчик по умолчанию
+	//
+	if ((_self->m_default.msg_code == -1) && _self->m_default.data)
+		_self->m_default.cb (NULL, NULL, _self->m_default.data);
+	bzero (&_self->m_default, sizeof (_self->m_default));
 }
 
 void
@@ -614,11 +651,11 @@ net_service_iproto_msg_is_valid (net_io* _io)
 }
 
 void
-net_service_iproto_erro (struct net_wbuf* _wbuf, const struct iproto* _msg, void* _data _unused_)
+net_service_iproto_erro (struct net_wbuf* _wbuf, const struct iproto* _msg)
 {
 	say_warn ("%s: unknown iproto command 0x%x", __func__, _msg->msg_code);
 
-	iproto_error_fmt (_wbuf, _msg, ERR_CODE_ILLEGAL_PARAMS, "unknown iproto command 0x%x", _msg->msg_code);
+	iproto_error_fmt (_wbuf, _msg, ERR_CODE_UNSUPPORTED_COMMAND, "unknown iproto command 0x%x", _msg->msg_code);
 }
 
 void
