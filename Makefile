@@ -9,7 +9,6 @@ obj += src/log_io_reader.o
 #
 ifeq ($(modules),feeder)
 obj += src/iproto.o
-obj += src/iproto_client.o
 obj += src/spawn_child.o
 cfg_tmpl += cfg/replication.cfg_tmpl
 XCFLAGS += -DOCT_CHILDREN=1

@@ -26,6 +26,7 @@
 #include <util.h>
 #include <fiber.h>
 #include <spawn_child.h>
+#include <net.h>
 
 #include <log_io.h>
 #include <log_io_reader.h>
@@ -378,7 +379,7 @@ handshake (int _fd, id<WLogReader> _reader, const struct iproto* _req)
 	{
 		const char* reason     = [e reason];
 		u32         reason_len = strlen (reason) + 1;
-		if (send_reply (_fd, e->code, _req->shard_id_full, reason_len, reason) <= 0)
+		if (send_reply (_fd, [e code], _req->shard_id_full, reason_len, reason) <= 0)
 			say_syserror ("%s: can't send error:'%s' to client", __func__, reason);
 		[e release];
 		return false;
@@ -685,7 +686,7 @@ feeder_connect (va_list _ap)
 		// и на последнем запросе будут корректно диагностированы
 		//
 		struct iproto* req = NULL;
-		for (struct iproto* nreq = iproto_parse (&rbuf); nreq; nreq = iproto_parse (&rbuf))
+		for (struct iproto* nreq = iproto_get (&rbuf); nreq; nreq = iproto_get (&rbuf))
 			req = nreq;
 		if (req)
 		{
