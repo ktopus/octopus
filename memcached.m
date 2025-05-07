@@ -12,7 +12,6 @@
 #include <math.h>
 #include <stdlib.h>
 
-#include <iproto.h>
 #include <fiber.h>
 #include <index.h>
 #include <say.h>
@@ -21,6 +20,11 @@
 #include <stat.h>
 #include <util.h>
 #include <octopus_ev.h>
+#include <iproto.h>
+#include <iproto_mbox.h>
+#include <net.h>
+#include <net_egress_iproto.h>
+#include <net_service_iproto_sharded.h>
 
 #include <third_party/crc32.h>
 
@@ -513,7 +517,7 @@ static const char g_CRLF[] = CRLF;
 #define MC_CATCH_SAY_AND_RELEASE_ERROR(__noreply, __msg, __wbuf) \
 	@catch (IProtoError* e) \
 	{ \
-		say_error ("%s: [%"PRIu16":%s]: %s", __func__, e->code, errcode_desc (e->code), [e reason]); \
+		say_error ("%s: [%"PRIu16":%s]: %s", __func__, [e code], errcode_desc ([e code]), [e reason]); \
 		[e release]; \
 		\
 		MC_ADD_IOV_LIT_NR ((__noreply), (__msg), (__wbuf)); \
@@ -1499,8 +1503,8 @@ memcached_broadcast (struct iproto_mbox* _mbox, bool _leader_only, u16 _scount,
 			// небольшим, но всё же лагом, что не гарантирует целостность
 			// данных на момент запроса
 			//
-			struct iproto_egress* peer = rcvr_proxy (_sids[i]);
-			if (!peer)
+			net_egress_iproto* leader = rcvr_leader (_sids[i]);
+			if (!leader)
 				iproto_raise_fmt (ERR_CODE_LEADER_UNKNOW, "leader of shard:%"PRIu16
 														  " is not available", _sids[i]);
 
@@ -1523,7 +1527,7 @@ memcached_broadcast (struct iproto_mbox* _mbox, bool _leader_only, u16 _scount,
 			// для соединения с данным инстансом (например, если инстанс не
 			// доступен и запросы отправить не удаётся)
 			//
-			if (!iproto_mbox_send (_mbox, peer, &msg, _iov, _iovcnt))
+			if (!net_egress_iproto_send_mbox (leader, _mbox, &msg, _iov, _iovcnt))
 				iproto_raise_fmt (ERR_CODE_LEADER_UNKNOW, "can't send request to leader "
 														  "of shard:%"PRIu16, _sids[i]);
 		}
@@ -2279,7 +2283,7 @@ memcached_gets_local (u16 _sid, const u8* _keys, struct MC_Object* _oos[])
  *       MC_Object}.
  */
 static void
-memcached_gets_cb (struct net_wbuf* _wbuf, struct iproto* _req)
+memcached_gets_cb (struct net_wbuf* _wbuf, const struct iproto* _req, void* _data _unused_)
 {
 	assert (_wbuf);
 	assert (_req);
@@ -2380,7 +2384,7 @@ memcached_gets_op_local (u16 _sid, const u8* _keys, struct MC_OP _ops[])
  *               данные из MC_OP в заданном там порядке}.
  */
 static void
-memcached_gets_op_cb (struct net_wbuf* _wbuf, struct iproto* _req)
+memcached_gets_op_cb (struct net_wbuf* _wbuf, const struct iproto* _req, void* _date _unused_)
 {
 	assert (_wbuf);
 	assert (_req);
@@ -2660,7 +2664,7 @@ memcached_store_local (u16 _sid, u16 _ocount, struct MC_Object* _nos[], u8 _resu
  *         * u8[count](0 - объект не сохранён, 1 - добавлен, 2 - заменён).
  */
 static void
-memcached_store_cb (struct net_wbuf* _wbuf, struct iproto* _req)
+memcached_store_cb (struct net_wbuf* _wbuf, const struct iproto* _req, void* _data _unused_)
 {
 	assert (_wbuf);
 	assert (_req);
@@ -2730,8 +2734,8 @@ memcached_store_remote (u16 _sid, u16 _ocount, struct MC_Object* _nos[], u8 _res
 	//
 	// Соединение с лидером шарда
 	//
-	struct iproto_egress* proxy = rcvr_proxy (_sid);
-	if (!proxy)
+	net_egress_iproto* leader = rcvr_leader (_sid);
+	if (!leader)
 		iproto_raise_fmt (ERR_CODE_LEADER_UNKNOW, "leader of shard:%"PRIu16" is unknown", _sid);
 
 	//
@@ -2776,7 +2780,7 @@ memcached_store_remote (u16 _sid, u16 _ocount, struct MC_Object* _nos[], u8 _res
 	//
 	// Отправляем запрос с ожиданием ответа или таймаута соединения
 	//
-	struct iproto_retcode* reply = (struct iproto_retcode*)iproto_sync_send (proxy, &msg, data, nelem (data));
+	struct iproto_retcode* reply = (struct iproto_retcode*)net_egress_iproto_send (leader, &msg, data, nelem (data));
 	MC_IPROTO_REPLY_CHECK (reply);
 
 	//
@@ -2881,7 +2885,7 @@ memcached_flushAll_local (u16 _sid)
  * запрос.
  */
 static void
-memcached_flushAll_cb (struct net_wbuf* _wbuf, struct iproto* _req)
+memcached_flushAll_cb (struct net_wbuf* _wbuf, const struct iproto* _req, void* _data _unused_)
 {
 	assert (_wbuf);
 	assert (_req);
@@ -2897,15 +2901,15 @@ memcached_flushAll_cb (struct net_wbuf* _wbuf, struct iproto* _req)
 static int
 memcached_flushAll_remote (u16 _sid)
 {
-	struct iproto_egress* proxy = rcvr_proxy (_sid);
-	if (!proxy)
+	net_egress_iproto* leader = rcvr_leader (_sid);
+	if (!leader)
 		iproto_raise_fmt (ERR_CODE_LEADER_UNKNOW, "leader of shard:%"PRIu16" is unknown", _sid);
 
 	//
 	// Здесь ответ не важен, главное, чтобы он был ERR_CODE_OK
 	//
 	struct iproto msg = {MC_REQ_FLUSH_ALL, {_sid}, 0, 0};
-	struct iproto_retcode* reply = (struct iproto_retcode*)iproto_sync_send (proxy, &msg, NULL, 0);
+	struct iproto_retcode* reply = (struct iproto_retcode*)net_egress_iproto_send (leader, &msg, NULL, 0);
 	MC_IPROTO_REPLY_CHECK (reply);
 
 	return 0;
@@ -3297,7 +3301,7 @@ memcached_balancer (va_list _ap)
 					@catch (IProtoError* e)
 					{
 						say_warn ("%s: shard:%"PRIu16" store on shard:%"PRIu16" [%"PRIu16":%s]: '%s', retry later",
-								  __func__, self_id, config->sids[j], e->code, errcode_desc (e->code),
+								  __func__, self_id, config->sids[j], [e code], errcode_desc ([e code]),
 								  [e reason]);
 						[e release];
 						continue;
@@ -3386,7 +3390,7 @@ memcached_balancer (va_list _ap)
 					@catch (IProtoError* e)
 					{
 						say_error ("%s: local store on shard:%"PRIu16" for shard:%"PRIu16" [%"PRIu16":%s]: '%s', retry later",
-								   __func__, self_id, config->sids[j], e->code, errcode_desc (e->code), [e reason]);
+								   __func__, self_id, config->sids[j], [e code], errcode_desc ([e code]), [e reason]);
 						[e release];
 						continue;
 					}
@@ -3595,7 +3599,7 @@ apply:(u16)_tag len:(u32)_len data:(const void*)_data source:(u8)_source
 	}
 	@catch (IProtoError* e)
 	{
-		say_error ("%s[%"PRIu16":%s]: %s", __func__, e->code, errcode_desc (e->code), [e reason]);
+		say_error ("%s[%"PRIu16":%s]: %s", __func__, [e code], errcode_desc ([e code]), [e reason]);
 		[e release];
 
 		[self apply:shard_state|TAG_TYPE_SYS len:sizeof (SHARD_STATE_INVALID) data:&SHARD_STATE_INVALID source:_source];
@@ -3999,7 +4003,7 @@ memcached_gets (const struct MC_Config* _config, const u8* _keys, struct MC_Obje
 	}
 	@finally
 	{
-		iproto_mbox_release (&mbox);
+		iproto_mbox_reset (&mbox);
 	}
 
 	//
@@ -4108,7 +4112,7 @@ memcached_gets_op (const struct MC_Config* _config, const u8* _keys, struct MC_O
 	}
 	@finally
 	{
-		iproto_mbox_release (&mbox);
+		iproto_mbox_reset (&mbox);
 	}
 
 	return kcount;
@@ -5214,7 +5218,7 @@ memcached_handler (va_list _ap)
 	}
 	@catch (IProtoError* e)
 	{
-		say_error ("%s[%"PRIu16":%s]: %s", __func__, e->code, errcode_desc (e->code), [e reason]);
+		say_error ("%s[%"PRIu16":%s]: %s", __func__, [e code], errcode_desc ([e code]), [e reason]);
 		[e release];
 	}
 	@catch (Error* e)
@@ -5588,13 +5592,15 @@ memcached_config_reload (struct octopus_cfg* _old _unused_, struct octopus_cfg* 
 /**
  * @brief Для сокращения длинных строк
  */
-#define MC_COMMON_FLAGS (IPROTO_LOCAL|IPROTO_NO_SHARD_TRANSLATE)
+#define MC_COMMON_FLAGS (NET_SERVICE_IPROTO_SHARDED_LOCAL|NET_SERVICE_IPROTO_SHARDED_NOTRANSLATE)
 
 /**
  * @brief Завершение инициализации после загрузки локальных данных
  */
 static void
-memcached_init_finalize (struct iproto_service* _primary, struct iproto_service* _secondary, void* _data _unused_)
+memcached_init_finalize (net_service_iproto* _primary,
+						 net_service_iproto* _secondary,
+						 void* _data _unused_)
 {
 	say_info ("%s: %s start initialization ...", __func__, g_module_name);
 
@@ -5605,18 +5611,18 @@ memcached_init_finalize (struct iproto_service* _primary, struct iproto_service*
 	// то регистрируем его обработчики только для локального выполнения чтобы
 	// исключить не нужную здесь переадресацию
 	//
-	service_register_iproto (_primary, MC_REQ_FLUSH_ALL, memcached_flushAll_cb, MC_COMMON_FLAGS|IPROTO_WLOCK);
-	service_register_iproto (_primary, MC_REQ_GETS     , memcached_gets_cb    , MC_COMMON_FLAGS|IPROTO_NONBLOCK);
-	service_register_iproto (_primary, MC_REQ_GETS_OP  , memcached_gets_op_cb , MC_COMMON_FLAGS|IPROTO_NONBLOCK);
-	service_register_iproto (_primary, MC_REQ_STORE    , memcached_store_cb   , MC_COMMON_FLAGS);
+	net_service_iproto_register (_primary, MC_REQ_FLUSH_ALL, memcached_flushAll_cb, MC_COMMON_FLAGS|NET_SERVICE_IPROTO_SHARDED_WLOCK);
+	net_service_iproto_register (_primary, MC_REQ_GETS     , memcached_gets_cb    , MC_COMMON_FLAGS|NET_SERVICE_IPROTO_NONBLOCK);
+	net_service_iproto_register (_primary, MC_REQ_GETS_OP  , memcached_gets_op_cb , MC_COMMON_FLAGS|NET_SERVICE_IPROTO_NONBLOCK);
+	net_service_iproto_register (_primary, MC_REQ_STORE    , memcached_store_cb   , MC_COMMON_FLAGS);
 
 	//
 	// На вторичном порту регистрируем только обработчики stats и gets*
 	//
 	if (_secondary)
 	{
-		service_register_iproto (_secondary, MC_REQ_GETS   , memcached_gets_cb   , MC_COMMON_FLAGS|IPROTO_NONBLOCK);
-		service_register_iproto (_secondary, MC_REQ_GETS_OP, memcached_gets_op_cb, MC_COMMON_FLAGS|IPROTO_NONBLOCK);
+		net_service_iproto_register (_secondary, MC_REQ_GETS   , memcached_gets_cb   , MC_COMMON_FLAGS|NET_SERVICE_IPROTO_NONBLOCK);
+		net_service_iproto_register (_secondary, MC_REQ_GETS_OP, memcached_gets_op_cb, MC_COMMON_FLAGS|NET_SERVICE_IPROTO_NONBLOCK);
 	}
 
 	//
