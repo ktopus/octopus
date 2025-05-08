@@ -3929,6 +3929,11 @@ rcvr_run_final (va_list _ap)
 		// Количество рабочих потоков для PRIMARY сервиса
 		//
 		int wlimit = MAX (1, cfg.wal_writer_inbox_size);
+		//
+		// Количество обрабатываемых за один раз запросов равно количеству
+		// обработчиков, но не меньше чем 10 и не больше 1024
+		//
+		int blimit = MIN (MAX (wlimit, 10), 1024);
 
 		//
 		// Инициализируем первичный сервис для работы протокола iproto, он
@@ -3941,9 +3946,9 @@ rcvr_run_final (va_list _ap)
 		// порты
 		//
 		say_info ("initialize primary service");
-		g_rcvr_primary = (net_service_iproto_sharded*)[[net_service_iproto_sharded alloc]
-															init_with_addr:cfg.primary_addr
-																workers:wlimit batch:10];
+		g_rcvr_primary = [[net_service_iproto_sharded alloc]
+							init_with_addr:cfg.primary_addr
+								workers:wlimit batch:blimit];
 
 		//
 		// Если задан вторичный адрес, то захватываем и его
@@ -3955,9 +3960,9 @@ rcvr_run_final (va_list _ap)
 		if (cfg.secondary_addr && (strcmp (cfg.secondary_addr, cfg.primary_addr) != 0))
 		{
 			say_info ("initialize secondary service");
-			g_rcvr_secondary = (net_service_iproto_sharded*)[[net_service_iproto_sharded alloc]
-																init_with_addr:cfg.secondary_addr
-																	workers:0 batch:10];
+			g_rcvr_secondary = [[net_service_iproto_sharded alloc]
+									init_with_addr:cfg.secondary_addr
+										workers:0 batch:blimit];
 		}
 
 		//
@@ -4228,8 +4233,8 @@ rcvr_config_check (struct octopus_cfg* _new)
 	int errors = 0;
 
 	//
-	// Запрещаем указывать разные порты в primary_addr и primary_port. Это
-	// какая-то ошибка администрирования
+	// Запрещаем указывать разные порты в *_addr и *_port. Это какая-то
+	// ошибка администраторов
 	//
 	if (net_fixup_addr (&_new->primary_addr, _new->primary_port) < 0)
 	{
@@ -4264,7 +4269,7 @@ rcvr_config_check (struct octopus_cfg* _new)
 		struct sockaddr_in saddr = {0};
 		if (atosin (_new->secondary_addr, &saddr) < 0)
 		{
-			say_error ("%s: wrong secondary_addr option", __func__);
+			say_error ("%s: wrong secondary_addr or secondary_port option", __func__);
 			++errors;
 		}
 	}

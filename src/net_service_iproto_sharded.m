@@ -318,7 +318,7 @@ net_service_iproto_sharded_wait4alter (const struct net_service_iproto_d* _d,
 	 NET_SERVICE_IPROTO_SHARDED_NOTRANSLATE)
 
 @implementation net_service_iproto_sharded
--(net_service_iproto_sharded*)
+-(id)
 init_with_addr:(const char*)_addr workers:(int)_wlimit batch:(int)_blimit
 {
 	[super init_with_addr:_addr workers:_wlimit batch:_blimit];
@@ -363,11 +363,6 @@ preprocess:(net_io*)_io
 	struct iproto* msg = msg0;
 	if ((msg->msg_code == MSG_IPROXY) && (msg0->data_len >= sizeof (struct iproto)))
 		++msg;
-
-	//
-	// Флаги для постобработки
-	//
-	u16 f = 0;
 
 	//
 	// Ищем обработчик для исходного сообщения
@@ -530,7 +525,7 @@ preprocess:(net_io*)_io
 
 #if CFG_warn_cb_time
 			if ((ev_now () - start) > cfg.warn_cb_time)
-				say_warn ("too long IPROTO_BLOCK_OP:%i %.3f sec", msg->msg_code, ev_now () - start);
+				say_warn ("too long IPROTO_STREAM_OP:%i %.3f sec", msg->msg_code, ev_now () - start);
 #endif
 
 			return (tbuf_len (rbuf) >= sizeof (struct iproto)) ?
@@ -540,20 +535,19 @@ preprocess:(net_io*)_io
 		//
 		// Иначе передаём обработку исполнителю
 		//
-		f |= NET_SERVICE_POSTPROCESS;
+		u16 f = NET_SERVICE_POSTPROCESS;
+		if (tbuf_len (rbuf) >= (iproto_size (msg) + (sizeof (struct iproto))))
+			f |= NET_SERVICE_PROCESS_AGAIN;
+		return f;
 	}
+
 	//
 	// Если обработчик отсутствует, то сообщаем об ошибке и удаляем сообщение
 	// из буфера
 	//
-	else
-	{
-		net_service_iproto_unknown (net_io_wbuf (_io), iproto_get (rbuf));
-	}
-
-	if (tbuf_len (rbuf) >= (iproto_size (msg) + (sizeof (struct iproto))))
-		f |= NET_SERVICE_PROCESS_AGAIN;
-	return f;
+	net_service_iproto_unknown (net_io_wbuf (_io), iproto_get (rbuf));
+	return (tbuf_len (rbuf) >= sizeof (struct iproto)) ?
+				NET_SERVICE_PROCESS_AGAIN : 0;
 }
 
 -(void)

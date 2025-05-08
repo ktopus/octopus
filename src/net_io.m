@@ -38,22 +38,30 @@ net_io_recv (ev_io* _ev, int _events _unused_)
 	assert (_ev->fd == io->m_fd);
 
 	//
-	// Гарантируем наличие свободного места в буфере для приёма данных
-	// и загружаем данные из сокета
+	// Загружаем данные во входной буфер не более чем input_buffer_size
+	// за один раз
 	//
-	ssize_t r = net_rbuf_recv (io->m_fd, &io->m_rbuf, 16*1024);
+	ssize_t r = net_rbuf_recv (io->m_fd, &io->m_rbuf, cfg.input_buffer_size);
+
+	//
+	// Если были приняты какие-то данные, то в любом случае пытаемся
+	// их обработать
+	//
+	bool rcvd = true;
+	if (r > 0)
+		rcvd = [io received:r];
 
 	//
 	// При ошибке или если вернулся 0 (соединение закрыто с другой
 	// стороны) или если реализация не смогла обработать данные, то
 	// закрываем соединение
 	//
-	if (((r < 0) && (errno != EINTR) && (errno != EAGAIN) && (errno != EWOULDBLOCK)) || (r == 0) || ![io received:r])
+	if (((r < 0) && (errno != EINTR) && (errno != EAGAIN) && (errno != EWOULDBLOCK)) || (r == 0) || !rcvd)
 	{
 		if (r < 0)
 			say_syswarn ("%s: recv from %s (%i) failed", __func__, net_fd_name (io->m_fd), io->m_fd);
 		else if (r == 0)
-			say_warn ("%s: connection closed by peer: %s", __func__, net_fd_name (io->m_fd));
+			say_info ("%s: connection closed by peer: %s", __func__, net_fd_name (io->m_fd));
 
 		//
 		// close может удалить объект
@@ -75,16 +83,24 @@ net_io_send (ev_io* _ev, int _events _unused_)
 	assert (_ev->fd == io->m_fd);
 
 	//
-	// Отправляем данные из выходного буфера в сокет
+	// Отправляем данные из выходного буфера
 	//
 	ssize_t r = net_wbuf_writev (io->m_fd, &io->m_wbuf);
+
+	//
+	// Если были отправлены какие-то данные, то в любом случае пытаемся
+	// это обработать
+	//
+	bool sndd = true;
+	if (r > 0)
+		sndd = [io sended:r];
 
 	//
 	// При ошибке или если вернулся 0 (соединение закрыто с другой
 	// стороны) или если реализация не смогла обработать данные, то
 	// закрываем соединение
 	//
-	if (((r < 0) && (errno != EINTR) && (errno != EAGAIN) && (errno != EWOULDBLOCK)) || (r == 0) || ![io sended:r])
+	if (((r < 0) && (errno != EINTR) && (errno != EAGAIN) && (errno != EWOULDBLOCK)) || (r == 0) || !sndd)
 	{
 		if (r < 0)
 			say_syswarn ("%s: send to %s (%i) failed", __func__, net_fd_name (io->m_fd), io->m_fd);
@@ -107,7 +123,7 @@ net_io_send (ev_io* _ev, int _events _unused_)
 		net_io_stop (io, EV_WRITE);
 }
 
--(net_io*)
+-(id)
 init
 {
 	[super init];

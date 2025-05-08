@@ -553,7 +553,7 @@ net_egress_iproto_cleanup (ev_timer* _ev, int _revents _unused_)
 	net_egress_iproto_future_cleanup (self, REPLIES_TIMEOUT);
 }
 
--(net_egress_iproto*)
+-(id)
 init_with_addr:(const struct sockaddr_in*)_addr
 {
 	assert (_addr);
@@ -714,7 +714,7 @@ net_egress_iproto_connect (const struct sockaddr_in* _addr)
 			return [eg retain];
 	}
 
-	return (net_egress_iproto*)[[net_egress_iproto alloc] init_with_addr:_addr];
+	return [[net_egress_iproto alloc] init_with_addr:_addr];
 }
 @end
 

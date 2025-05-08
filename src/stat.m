@@ -1708,7 +1708,6 @@ stat_init ()
 	static ev_timer g_stat_shift_next;
 	ev_timer_init (&g_stat_shift_next, stat_shift_next, cfg.stat_collect_interval,
 				   cfg.stat_collect_delay);
-	ev_set_priority (&g_stat_shift_next, EV_MINPRI);
 	ev_timer_start (&g_stat_shift_next);
 
 #if CFG_lua_path

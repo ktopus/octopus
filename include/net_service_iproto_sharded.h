@@ -68,7 +68,7 @@
 	/**
 	 * @brief Конструктор
 	 */
-	-(net_service_iproto_sharded*) init_with_addr:(const char*)_addr workers:(int)_wlimit batch:(int)_blimit;
+	-(id) init_with_addr:(const char*)_addr workers:(int)_wlimit batch:(int)_blimit;
 
 	/**
 	 * @brief Препроцессирование сообщений

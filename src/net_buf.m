@@ -75,7 +75,7 @@ netmsg_pool_get ()
 	// Пока константу забиваем жёстко. В дальнейшем можно будет вынести её в
 	// конфигурацию
 	//
-	if (!g_netmsg_pool || (palloc_allocated (g_netmsg_pool) > 16*1024*1024))
+	if (!g_netmsg_pool || (palloc_allocated (g_netmsg_pool) > 2*1024*1024))
 	{
 		static struct palloc_config netmsg_cfg = { .name = "netmsg" };
 

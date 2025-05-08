@@ -451,7 +451,6 @@ graphite_reload (struct octopus_cfg* _old _unused_, struct octopus_cfg* _new)
 		else
 		{
 			ev_prepare_init (&g_flush, graphite_flush_cb);
-			ev_set_priority (&g_flush, EV_MINPRI);
 			graphite_send (NULL, 0);
 		}
 	}

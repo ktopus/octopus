@@ -1154,7 +1154,7 @@ fiber_gc ()
 	assert (!fiber->txn);
 
 	fiber_autorelease_top (fiber);
-	if (palloc_allocated (fiber->pool) > 128*1024)
+	if (palloc_allocated (fiber->pool) > 256*1024)
 		palloc_gc (fiber->pool);
 }
 

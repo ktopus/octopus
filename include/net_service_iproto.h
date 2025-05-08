@@ -31,7 +31,7 @@
 	/**
 	 * @brief Конструктор
 	 */
-	-(net_ingress_iproto*) init_with_fd:(int)_fd service:(net_service_iproto*)_s;
+	-(id) init_with_fd:(int)_fd service:(net_service_iproto*)_s;
 
 	/**
 	 * @brief Деструктор
@@ -180,7 +180,7 @@ struct net_service_iproto_d
 	 * По умолчанию никакие команды не устанавливаются, даже обработка
 	 * ошибок.
 	 */
-	-(net_service_iproto*) init_with_addr:(const char*)_addr workers:(int)_wlimit batch:(int)_blimit;
+	-(id) init_with_addr:(const char*)_addr workers:(int)_wlimit batch:(int)_blimit;
 
 	/**
 	 * @brief Деструктор

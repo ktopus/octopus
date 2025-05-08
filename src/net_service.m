@@ -61,7 +61,7 @@ net_ingress_detach (net_ingress* _self)
 	_self->m_service = nil;
 }
 
--(net_ingress*)
+-(id)
 init_with_fd:(int)_fd service:(net_service*)_s
 {
 	assert (_fd >= 0);
@@ -148,10 +148,7 @@ net_service_inque (net_service* _self, net_ingress* _c)
 	// ней не меняется
 	//
 	if (!_c->link_process.tqe_prev)
-	{
 		TAILQ_INSERT_TAIL (&_self->m_process, _c, link_process);
-		ev_prepare_start (&_self->m_process_ev);
-	}
 }
 
 static void
@@ -164,9 +161,6 @@ net_service_deque (net_service* _self, net_ingress* _c)
 	{
 		TAILQ_REMOVE (&_self->m_process, _c, link_process);
 		bzero (&_c->link_process, sizeof (_c->link_process));
-
-		if (TAILQ_EMPTY (&_self->m_process))
-			ev_prepare_stop (&_self->m_process_ev);
 	}
 }
 
@@ -366,14 +360,12 @@ net_service_process (ev_prepare* _ev, int _events _unused_)
 	//
 	// Обрабатываем не более m_blimit соединений за раз
 	//
-	for (int i = 0; i < self->m_blimit; ++i)
+	for (int i = 0; (i < self->m_blimit) && !TAILQ_EMPTY (&self->m_process); ++i)
 	{
 		//
 		// Извлекаем первое соединение из начала очереди
 		//
 		net_ingress* io = TAILQ_FIRST (&self->m_process);
-		if (!io)
-			break;
 		net_service_deque (self, io);
 
 		//
@@ -511,7 +503,7 @@ net_service_accept (int _fd, void* _data)
 	[self accept:_fd];
 }
 
--(net_service*)
+-(id)
 init_with_addr:(const char*)_addr workers:(int)_wlimit batch:(int)_blimit
 {
 	assert (_addr);
@@ -522,7 +514,7 @@ init_with_addr:(const char*)_addr workers:(int)_wlimit batch:(int)_blimit
 	// Устанавливаем лимиты
 	//
 	m_wlimit = _wlimit;
-	m_blimit = (_blimit <= 0) ? cfg.wal_writer_inbox_size : _blimit;
+	m_blimit = (_blimit <= 0) ? _wlimit : _blimit;
 
 	//
 	// Формируем имена
@@ -545,10 +537,11 @@ init_with_addr:(const char*)_addr workers:(int)_wlimit batch:(int)_blimit
 	LIST_INIT (&m_clients);
 
 	//
-	// Подготавливаем процессинг очереди соединений
+	// Запускаем процессинг очереди соединений
 	//
 	TAILQ_INIT (&m_process);
 	ev_prepare_init (&m_process_ev, (void*)net_service_process);
+	ev_prepare_start (&m_process_ev);
 
 	//
 	// Запускаем биндинг к заданному адресу и приём входящих соединений

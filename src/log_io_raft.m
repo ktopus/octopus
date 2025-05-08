@@ -6238,7 +6238,7 @@ raft_append_snap (Raft* _self, const struct row_v14* _row, u32 _flags)
 	return raft_return_row (_self, _row);
 }
 
--(Raft*)
+-(id)
 init_with_id:(u16)_id
 {
 	[super init];

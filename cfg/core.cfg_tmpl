@@ -156,6 +156,7 @@ output_low_watermark = 262144
 output_high_watermark = 524288
 input_high_watermark = 262144
 input_low_watermark = 4096
+input_buffer_size = 32768
 
 #
 # custom proc title is appended after normal

@@ -59,7 +59,7 @@
 	/**
 	 * @brief Конструктор объекта
 	 */
-	-(net_egress_iproto*) init_with_addr:(const struct sockaddr_in*)_addr;
+	-(id) init_with_addr:(const struct sockaddr_in*)_addr;
 
 	/**
 	 * @brief Деструктор объекта

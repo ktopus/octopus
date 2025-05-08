@@ -415,7 +415,6 @@ notify_reload (struct octopus_cfg* _old _unused_, struct octopus_cfg* _new)
 	// Настраиваем возможность запуска принудительной отправки блоков
 	//
 	ev_io_init (&g_flush, notify_flush_cb, g_sock, EV_WRITE);
-	ev_set_priority (&g_flush, EV_MINPRI);
 
 	//
 	// Запускаем нить обработки уведомлений от других инстансов

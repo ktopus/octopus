@@ -52,7 +52,7 @@
 	/**
 	 * @brief Конструктор
 	 */
-	-(net_ingress*) init_with_fd:(int)_fd service:(net_service*)_s;
+	-(id) init_with_fd:(int)_fd service:(net_service*)_s;
 
 	/**
 	 * @brief Деструктор
@@ -212,7 +212,7 @@
 	 *                    из очереди на обработку за один цикл обработки
 	 *                    событий
 	 */
-	-(net_service*) init_with_addr:(const char*)_addr workers:(int)_wlimit batch:(int)_blimit;
+	-(id) init_with_addr:(const char*)_addr workers:(int)_wlimit batch:(int)_blimit;
 
 	/**
 	 * @brief Деструктор

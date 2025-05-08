@@ -119,7 +119,7 @@ net_egress_ready (ev_io* _ev, int _events _unused_)
 	net_egress_close (self, false);
 }
 
--(net_egress*)
+-(id)
 init_with_addr:(const struct sockaddr_in*)_addr
 {
 	assert (_addr);
