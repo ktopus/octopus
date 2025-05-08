@@ -443,7 +443,7 @@ static u16 g_mc_config_count = 0;
 	/**
 	 * @brief Инициализация с привязкой к шарду
 	 */
-	-(Memcached*) init_with_shard:(id<Shard>) _shard;
+	-(id) init_with_shard:(id<Shard>) _shard;
 
 	/**
 	 * @name Реализация интерфейса Executor
@@ -3405,7 +3405,7 @@ memcached_shard_stat_cb (int _base, void* _data)
 	stat_gauge_static (self->m_statbase, SHARD_OBJECTS_IDX_BYTES , [self->m_index bytes]);
 }
 
--(Memcached*)
+-(id)
 init_with_shard:(id<Shard>)_shard
 {
 	[super init_with_shard:_shard];
