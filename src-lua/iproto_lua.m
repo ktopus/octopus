@@ -65,7 +65,7 @@ luaO_iproto_mbox_wait0 (lua_State* _L)
 	// Параметры функции
 	//
 	const struct luaO_iproto_mbox* b = lua_topointer (_L, 1);
-	lua_Number                     c = lua_tonumber  (_L, 2);
+	lua_Integer                    c = lua_tointeger (_L, 2);
 	lua_Number                     t = lua_tonumber  (_L, 3);
 
 	//
@@ -122,7 +122,7 @@ luaO_iproto_mbox_wait (lua_State* _L)
 	//
 	if ((lua_gettop (_L) < 2) || lua_isnil (_L, 2))
 	{
-		lua_pushnumber (_L, b->mbox->sent);
+		lua_pushinteger (_L, b->mbox->sent);
 		if (lua_gettop (_L) > 2)
 			lua_replace (_L, 2);
 	}
@@ -149,7 +149,7 @@ luaO_iproto_mbox_wait (lua_State* _L)
 	//
 	// Проверяем и корректируем значение счётчика ожидаемых сообщений
 	//
-	lua_Number count = lua_tonumber (_L, 2);
+	lua_Integer count = lua_tointeger (_L, 2);
 	if ((count <= 0) || (b->mbox->sent < count))
 		count = b->mbox->sent;
 
@@ -159,7 +159,7 @@ luaO_iproto_mbox_wait (lua_State* _L)
 	//
 	if (count == 0)
 	{
-		lua_pushnumber (_L, count);
+		lua_pushinteger (_L, count);
 		return 1;
 	}
 
@@ -167,9 +167,9 @@ luaO_iproto_mbox_wait (lua_State* _L)
 	// Если счётчик поменялся относительно заданного значения, то меняем
 	// соответствующий параметр на стеке
 	//
-	if (count != lua_tonumber (_L, 2))
+	if (count != lua_tointeger (_L, 2))
 	{
-		lua_pushnumber (_L, count);
+		lua_pushinteger (_L, count);
 		lua_replace (_L, 2);
 	}
 
@@ -273,7 +273,7 @@ luaO_iproto_key (lua_State* _L)
 	//
 	// Возвращаем ключ как строку
 	//
-	u32 v = (u32)lua_tonumber (_L, 1);
+	u32 v = (u32)lua_tointeger (_L, 1);
 	lua_pushlstring (_L, (void*)&v, sizeof (v));
 	return 1;
 }
@@ -306,7 +306,7 @@ luaO_iproto_sync (lua_State* _L)
 	//
 	// Возвращаем строку как число
 	//
-	lua_pushnumber (_L, *(u32*)key);
+	lua_pushinteger (_L, *(u32*)key);
 	return 1;
 }
 
@@ -404,10 +404,10 @@ luaO_iproto_egress_send0 (lua_State* _L)
 	// Параметры функции
 	//
 	const struct luaO_iproto_egress* e    = lua_topointer (_L, 1);
-	lua_Number                       msg  = lua_tonumber  (_L, 2);
-	lua_Number                       sid  = lua_tonumber  (_L, 3);
+	lua_Integer                      msg  = lua_tointeger (_L, 2);
+	lua_Integer                      sid  = lua_tointeger (_L, 3);
 	void* const*                     data = lua_topointer (_L, 4);
-	lua_Number                       size = lua_tonumber  (_L, 5);
+	lua_Integer                      size = lua_tointeger (_L, 5);
 
 	//
 	// Отправляем сообщение с ожиданием ответа
@@ -456,7 +456,7 @@ luaO_iproto_egress_send (lua_State* _L)
 	//
 	if ((lua_gettop (_L) < 3) || lua_isnil (_L, 3))
 	{
-		lua_pushnumber (_L, 0.0);
+		lua_pushinteger (_L, 0);
 		if (lua_gettop (_L) > 3)
 			lua_replace (_L, 3);
 	}
@@ -472,7 +472,7 @@ luaO_iproto_egress_send (lua_State* _L)
 	//
 	if ((lua_gettop (_L) < 5) || lua_isnil (_L, 5))
 	{
-		lua_pushnumber (_L, 0.0);
+		lua_pushinteger (_L, 0);
 		if (lua_gettop (_L) > 5)
 			lua_replace (_L, 5);
 	}
@@ -501,7 +501,7 @@ luaO_iproto_egress_send (lua_State* _L)
 	//
 	if (!lua_isnumber (_L, 2))
 	{
-		lua_pushliteral (_L, "egress.send: second arg must be a number");
+		lua_pushliteral (_L, "egress.send: second arg must be a message code");
 		lua_error (_L);
 	}
 
@@ -510,7 +510,7 @@ luaO_iproto_egress_send (lua_State* _L)
 	//
 	if (!lua_isnumber (_L, 3))
 	{
-		lua_pushliteral (_L, "egress.send: third arg must be a number");
+		lua_pushliteral (_L, "egress.send: third arg must be a shard id");
 		lua_error (_L);
 	}
 
@@ -520,7 +520,7 @@ luaO_iproto_egress_send (lua_State* _L)
 	void* const* data = lua_topointer (_L, 4);
 	if (!data || !*data)
 	{
-		lua_pushliteral (_L, "egress.send: four arg must be a pointer");
+		lua_pushliteral (_L, "egress.send: four arg must be a pointer to data");
 		lua_error (_L);
 	}
 
@@ -529,7 +529,7 @@ luaO_iproto_egress_send (lua_State* _L)
 	//
 	if (!lua_isnumber (_L, 5))
 	{
-		lua_pushliteral (_L, "egress.send: five arg must be a number");
+		lua_pushliteral (_L, "egress.send: five arg must be a data size");
 		lua_error (_L);
 	}
 

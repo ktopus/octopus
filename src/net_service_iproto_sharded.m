@@ -365,7 +365,7 @@ preprocess:(net_io*)_io
 		++msg;
 
 	//
-	// Флаги для возврата
+	// Флаги для постобработки
 	//
 	u16 f = 0;
 
@@ -548,7 +548,7 @@ preprocess:(net_io*)_io
 	//
 	else
 	{
-		net_service_iproto_erro (net_io_wbuf (_io), iproto_get (rbuf));
+		net_service_iproto_unknown (net_io_wbuf (_io), iproto_get (rbuf));
 	}
 
 	if (tbuf_len (rbuf) >= (iproto_size (msg) + (sizeof (struct iproto))))
@@ -628,8 +628,7 @@ postprocess:(net_io*)_io
 	}
 
 	//
-	// Пересылать ничего не понадобилось, обрабатываем сообщение
-	// локально
+	// Пересылать ничего не понадобилось, обрабатываем сообщение локально
 	//
 	// Синхронизируемся с другими нитями, которые работают с данным
 	// шардом в зависимости от флагов обработчика либо в исключительном

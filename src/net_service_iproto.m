@@ -122,8 +122,8 @@ sended:(int)_bytes
 	}
 
 	//
-	// Как только все данные отправлены и объём входных данных снизился
-	// до безопасного размера снова запускаем приём данных
+	// Как только объём входных и выходных данных снизился до безопасного
+	// размера снова запускаем приём данных
 	//
 	if ((tbuf_len (rbuf) < cfg.input_low_watermark) && (wbuf->bytes < cfg.output_low_watermark))
 	{
@@ -312,7 +312,7 @@ preprocess:(net_io*)_io
 		return 0;
 
 	//
-	// Флаги для возврата
+	// Флаги для постобработки
 	//
 	u16 f = 0;
 
@@ -409,7 +409,7 @@ preprocess:(net_io*)_io
 	//
 	else
 	{
-		net_service_iproto_erro (net_io_wbuf (_io), iproto_get (rbuf));
+		net_service_iproto_unknown (net_io_wbuf (_io), iproto_get (rbuf));
 	}
 
 	//
@@ -535,7 +535,7 @@ net_service_iproto_find (net_service_iproto* _self, int _msg_code)
 	// Если ничего не нашли, то возвращаем либо обработчик кодов по
 	// умолчанию либо если он не задан то NULL
 	//
-	return (_self->m_default.msg_code == -1) ? &_self->m_default : NULL;
+	return (_self->m_default.msg_code != 0) ? &_self->m_default : NULL;
 }
 
 void
@@ -558,9 +558,9 @@ net_service_iproto_clear (net_service_iproto* _self)
 	_self->m_d_mask = 0;
 
 	//
-	// Чистим обработчик по умолчанию
+	// Чистим обработчик по умолчанию с вызовом "деструктора"
 	//
-	if ((_self->m_default.msg_code == -1) && _self->m_default.data)
+	if ((_self->m_default.msg_code != 0) && _self->m_default.data)
 		_self->m_default.cb (NULL, NULL, _self->m_default.data);
 	bzero (&_self->m_default, sizeof (_self->m_default));
 }
@@ -610,7 +610,7 @@ net_service_iproto_msg_is_valid (net_io* _io)
 		//
 		if (iproto_size (head) > cfg.input_high_watermark)
 		{
-			say_warn ("%s: incoming message exceed input buffer size %"PRIu32
+			say_warn ("%s: incoming message exceed input buffer size limit %"PRIu32
 					  " (%d), close connection from %s", __func__, iproto_size (head),
 					  cfg.input_high_watermark, net_fd_name (net_io_getfd (_io)));
 			[_io close];
@@ -648,11 +648,11 @@ net_service_iproto_msg_is_valid (net_io* _io)
 }
 
 void
-net_service_iproto_erro (struct net_wbuf* _wbuf, const struct iproto* _msg)
+net_service_iproto_unknown (struct net_wbuf* _wbuf, const struct iproto* _msg)
 {
 	say_warn ("%s: unknown iproto command 0x%x", __func__, _msg->msg_code);
-
-	iproto_error_fmt (_wbuf, _msg, ERR_CODE_UNSUPPORTED_COMMAND, "unknown iproto command 0x%x", _msg->msg_code);
+	iproto_error_fmt (_wbuf, _msg, ERR_CODE_UNSUPPORTED_COMMAND,
+					  "unknown iproto command 0x%x", _msg->msg_code);
 }
 
 void

@@ -183,8 +183,8 @@ net_egress_iproto_resolve (net_egress_iproto* _self, struct iproto* _msg)
 			bzero (&future->link_waiting, sizeof (future->link_waiting));
 
 			//
-			// Копируем ответ в пул памяти коллектора. Здесь мы ждём ответ
-			// ровно в том виде, что получили. Ничего в нём не подменяем
+			// Копируем ответ в пул памяти коллектора. Здесь мы отдаём ответ
+			// ровно в том виде, что получили ничего в нём не меняем
 			//
 			future->msg = iproto_copy (_msg, future->mbox->pool);
 
@@ -214,7 +214,9 @@ net_egress_iproto_resolve (net_egress_iproto* _self, struct iproto* _msg)
 													   _msg, iproto_size (_msg));
 
 			//
-			// Подменяем обратно данные ответа
+			// Подменяем обратно код синхронизации ответа так как это уже
+			// наш ответ на исходный запрос, а не ответ сервиса на наш
+			// запрос
 			//
 			msg->sync = future->req.sync;
 #if OCT_RECOVERY

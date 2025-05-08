@@ -254,7 +254,7 @@ bool net_service_iproto_msg_is_valid (net_io* _io);
  *
  * Это не обработчик а просто единая форма реакции на отсутствующий обработчик.
  */
-void net_service_iproto_erro (struct net_wbuf* _wbuf, const struct iproto* _msg);
+void net_service_iproto_unknown (struct net_wbuf* _wbuf, const struct iproto* _msg);
 
 /**
  * @brief Отклик на команду ping

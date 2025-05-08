@@ -32,17 +32,7 @@ luaO_socket_peername (struct luaO_socket* _s)
 {
 	assert (_s);
 
-	//
-	// Проверяем валидность сокета
-	//
-	if (_s->fd < 0)
-		raise_fmt ("%s: invalid socket", __func__);
-
-	struct sockaddr_in addr;
-	socklen_t addrlen = sizeof (addr);
-	if (getpeername (_s->fd, (struct sockaddr *)&addr, &addrlen) != -1)
-		return sintoa (&addr, NULL);
-	return "unknown";
+	return net_fd_name (_s->fd);
 }
 
 void
@@ -209,7 +199,7 @@ luaO_socket_connect (lua_State* _L)
 	//
 	if (!lua_isstring (_L, 2))
 	{
-		lua_pushliteral (_L, "socket.connect: second arg must be a string");
+		lua_pushliteral (_L, "socket.connect: second arg must be an address as string");
 		lua_error (_L);
 	}
 
@@ -218,7 +208,7 @@ luaO_socket_connect (lua_State* _L)
 	//
 	if (!lua_isnumber (_L, 3))
 	{
-		lua_pushliteral (_L, "socket.connect: third arg must be a number");
+		lua_pushliteral (_L, "socket.connect: third arg must be a number of seconds");
 		lua_error (_L);
 	}
 
@@ -340,7 +330,7 @@ luaO_socket_recv0 (lua_State* _L)
 	// которые были на стеке при вызове lua_yield
 	//
 	lua_settop (_L, 0);
-	lua_pushnumber (_L, r);
+	lua_pushinteger (_L, r);
 	return 1;
 }
 
@@ -411,7 +401,7 @@ luaO_socket_recv (lua_State* _L)
 	//
 	if (!lua_isnumber (_L, 3))
 	{
-		lua_pushliteral (_L, "socket.recv: third arg must be a number");
+		lua_pushliteral (_L, "socket.recv: third arg must be a number of seconds");
 		lua_error (_L);
 	}
 
@@ -468,7 +458,7 @@ luaO_socket_write0 (lua_State* _L)
 	// которые были на стеке при вызове lua_yield
 	//
 	lua_settop (_L, 0);
-	lua_pushnumber (_L, r);
+	lua_pushinteger (_L, r);
 	return 1;
 }
 
@@ -539,7 +529,7 @@ luaO_socket_write (lua_State* _L)
 	//
 	if (!lua_isnumber (_L, 3))
 	{
-		lua_pushliteral (_L, "socket.write: third arg must be a number");
+		lua_pushliteral (_L, "socket.write: third arg must be a number of seconds");
 		lua_error (_L);
 	}
 
@@ -581,9 +571,9 @@ luaO_socket_writev0 (lua_State* _L)
 	//
 	// Параметры функции
 	//
-	const struct luaO_socket*  s = lua_topointer (_L, 1);
-	struct net_wbuf* const* w = lua_topointer (_L, 2);
-	lua_Number                 t = lua_tonumber  (_L, 3);
+	const struct luaO_socket* s = lua_topointer (_L, 1);
+	struct net_wbuf* const*   w = lua_topointer (_L, 2);
+	lua_Number                t = lua_tonumber  (_L, 3);
 
 	//
 	// Общее количество данных для отправки
@@ -615,7 +605,7 @@ luaO_socket_writev0 (lua_State* _L)
 				// которые были на стеке при вызове lua_yield
 				//
 				lua_settop (_L, 0);
-				lua_pushnumber (_L, 0);
+				lua_pushinteger (_L, 0);
 				return 1;
 			}
 		}
@@ -632,7 +622,7 @@ luaO_socket_writev0 (lua_State* _L)
 			// которые были на стеке при вызове lua_yield
 			//
 			lua_settop (_L, 0);
-			lua_pushnumber (_L, r);
+			lua_pushinteger (_L, r);
 			return 1;
 		}
 
@@ -647,7 +637,7 @@ luaO_socket_writev0 (lua_State* _L)
 			// которые были на стеке при вызове lua_yield
 			//
 			lua_settop (_L, 0);
-			lua_pushnumber (_L, r - 2);
+			lua_pushinteger (_L, r - 2);
 			return 1;
 		}
 	}
@@ -657,7 +647,7 @@ luaO_socket_writev0 (lua_State* _L)
 	// которые были на стеке при вызове lua_yield
 	//
 	lua_settop (_L, 0);
-	lua_pushnumber (_L, bytes);
+	lua_pushinteger (_L, bytes);
 	return 1;
 }
 
@@ -977,8 +967,8 @@ luaO_sbox_wait0 (lua_State* _L)
 		// которые были на стеке при вызове lua_yield
 		//
 		lua_settop (_L, 0);
-		lua_pushnumber (_L, -1);
-		lua_pushnumber (_L, -1);
+		lua_pushinteger (_L, -1);
+		lua_pushinteger (_L, -1);
 		return 2;
 	}
 
@@ -992,8 +982,8 @@ luaO_sbox_wait0 (lua_State* _L)
 		// которые были на стеке при вызове lua_yield
 		//
 		lua_settop (_L, 0);
-		lua_pushnumber (_L, 0);
-		lua_pushnumber (_L, -1);
+		lua_pushinteger (_L, 0);
+		lua_pushinteger (_L, -1);
 		return 2;
 	}
 
@@ -1007,8 +997,8 @@ luaO_sbox_wait0 (lua_State* _L)
 		// которые были на стеке при вызове lua_yield
 		//
 		lua_settop (_L, 0);
-		lua_pushnumber (_L, ((ev_io*)w)->cb_revents);
-		lua_pushnumber (_L, ((ev_io*)w)->fd);
+		lua_pushinteger (_L, ((ev_io*)w)->cb_revents);
+		lua_pushinteger (_L, ((ev_io*)w)->fd);
 		return 2;
 	}
 
@@ -1024,8 +1014,8 @@ luaO_sbox_wait0 (lua_State* _L)
 	// которые были на стеке при вызове lua_yield
 	//
 	lua_settop (_L, 0);
-	lua_pushnumber (_L, -2);
-	lua_pushnumber (_L, -1);
+	lua_pushinteger (_L, -2);
+	lua_pushinteger (_L, -1);
 	return 2;
 }
 
@@ -1087,7 +1077,7 @@ luaO_sbox_wait (lua_State* _L)
 	//
 	if (!lua_isnumber (_L, 2))
 	{
-		lua_pushliteral (_L, "sbox.wait: second arg must be a number");
+		lua_pushliteral (_L, "sbox.wait: second arg must be a number of seconds");
 		lua_error (_L);
 	}
 
