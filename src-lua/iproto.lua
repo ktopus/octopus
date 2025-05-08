@@ -252,7 +252,7 @@ local luaO_iproto_egress_op = {
 	-- Отправка iproto-сообщения с ожиданием ответа
 	--
 	send = function (_self, _msg, _sid, _data, _len)
-		local v = ilb.egress_send (_self, _msg, _sid, _data, _len)
+		local v = ilb.iproto_egress_send (_self, _msg, _sid, _data, _len)
 		if v ~= nil then
 			v = ffi.cast (iproto_ptr_t, v)
 		end
@@ -310,12 +310,12 @@ end
 --        крайне неэффективен. Нужно искать какое-то другое решение, но
 --        пока так. Может сделать собственный тип хэш u32 на void*?
 --
-iproto.key = ilb.key
+iproto.key = ilb.iproto_key
 
 --
 -- Обратное преобразование
 --
-iproto.sync = ilb.sync
+iproto.sync = ilb.iproto_sync
 
 --
 -- Полный размер iproto-сообщения

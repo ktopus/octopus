@@ -28,7 +28,7 @@
  * полностью вывести инстанс из строя), однако возможно стоит вынести время
  * ожидания ответа по умолчанию в конфигурацию.
  */
-#define REPLIES_TIMEOUT (MAX (cfg.all_replies_timeout, MAX (cfg.quorum_replies_timeout, REPLIES_TIMEOUT_DEFAULT)))
+#define REPLIES_TIMEOUT (MAX (cfg.quorum_replies_timeout, REPLIES_TIMEOUT_DEFAULT))
 
 /**
  * @brief Общий список всех установленных исходящих соединений
@@ -183,22 +183,10 @@ net_egress_iproto_resolve (net_egress_iproto* _self, struct iproto* _msg)
 			bzero (&future->link_waiting, sizeof (future->link_waiting));
 
 			//
-			// Копируем ответ в пул памяти коллектора
+			// Копируем ответ в пул памяти коллектора. Здесь мы ждём ответ
+			// ровно в том виде, что получили. Ничего в нём не подменяем
 			//
 			future->msg = iproto_copy (_msg, future->mbox->pool);
-
-			//
-			// Подменяем обратно данные ответа
-			//
-			future->msg->sync = future->req.sync;
-#if OCT_RECOVERY
-			//
-			// Если для исходного запроса была выполнена трансляция
-			// шарда, то делаем её обратно
-			//
-			if (future->req.shard_id_translated)
-				future->msg->shard_id = rcvr_shard_from (future->msg->shard_id);
-#endif
 
 			//
 			// Перемещаем дескриптор в коллектор и уведомляем его

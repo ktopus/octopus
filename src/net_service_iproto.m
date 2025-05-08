@@ -87,14 +87,11 @@ received:(int)_bytes
 	// приём данных от клиента. Как только размер пришедших данных
 	// снизится приём данных снова будет запущен
 	//
-	// FIXME: необходимо следить за тем, чтобы input_low_watermark
-	//        был достаточно большим, чтобы туда влезал весь запрос
-	//
-	if (tbuf_len (rbuf) > cfg.input_low_watermark)
+	if (tbuf_len (rbuf) > cfg.input_high_watermark)
 	{
 		say_warn ("%s: input buffer overflow %i (%i), temporarely stop "
 				  "receiving data from %s", __func__, tbuf_len (rbuf),
-				  cfg.input_low_watermark, net_fd_name (net_io_getfd (self)));
+				  cfg.input_high_watermark, net_fd_name (net_io_getfd (self)));
 		net_io_stop (self, EV_READ);
 	}
 
@@ -128,7 +125,7 @@ sended:(int)_bytes
 	// Как только все данные отправлены и объём входных данных снизился
 	// до безопасного размера снова запускаем приём данных
 	//
-	if ((tbuf_len (rbuf) < cfg.input_low_watermark) && (wbuf->bytes == 0))
+	if ((tbuf_len (rbuf) < cfg.input_low_watermark) && (wbuf->bytes < cfg.output_low_watermark))
 	{
 		//
 		// Выводим сообщение в лог только если до этого приём данных был
@@ -611,11 +608,11 @@ net_service_iproto_msg_is_valid (net_io* _io)
 		// Если размер присылаемого сообщения больше чем ограничение
 		// на размер входного буфера, то закрываем соединение
 		//
-		if (iproto_size (head) > cfg.input_low_watermark)
+		if (iproto_size (head) > cfg.input_high_watermark)
 		{
 			say_warn ("%s: incoming message exceed input buffer size %"PRIu32
 					  " (%d), close connection from %s", __func__, iproto_size (head),
-					  cfg.input_low_watermark, net_fd_name (net_io_getfd (_io)));
+					  cfg.input_high_watermark, net_fd_name (net_io_getfd (_io)));
 			[_io close];
 			return false;
 		}
