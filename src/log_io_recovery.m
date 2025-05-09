@@ -4811,12 +4811,10 @@ rcvr_config_reload (struct octopus_cfg* _old, struct octopus_cfg* _new)
 }
 
 //
-// Определение модуля ради реализации реакции на изменение конфигурации
+// Определение модуля ради зависимостей и реализации реакции на изменение
+// конфигурации
 //
-// Инициализация модуля spawner нужна для того, чтобы корректно был
-// запущен журнал
-//
-static const char* g_module_depend_on[] = {"?onlineconf", "wlog", NULL};
+static const char* g_module_depend_on[] = {"?onlineconf", "wlog", "net", NULL};
 static struct tnt_module g_module_rcvr =
 {
 	.name          = "recovery",

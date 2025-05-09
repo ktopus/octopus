@@ -1656,7 +1656,7 @@ pack_submit:(struct wlog_pack*)_pack
 	assert (_pack == TAILQ_LAST (&m_queue, wlog_pack_tailq));
 
 	//
-	// Запускаем отправку данных из буфера
+	// Включаем в расписание отправку данных из буфера
 	//
 	net_io_start (self, EV_WRITE);
 
