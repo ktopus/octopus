@@ -60,18 +60,32 @@ log_level = 4
 log_no_volatile = 0
 
 #
-# Size of slab arena in GiBs
+# Общий размер фиксированной области памяти для использования slab аллокаторами
+# в GiBs
 #
 slab_alloc_arena = 1.0, ro
 #
-# Size of minimal allocation unit
+# Минимальный размер блока выделяемой памяти в байтах
 #
 slab_alloc_minimal = 53, ro
 #
-# Growth factor, each subsecuent unit size is factor * prev unit size
+# Максимальный размер блока, который может быть выделен в slab арене
+# равен 2^slab_alloc_slab_power байт
+#
+slab_alloc_slab_power = 22, ro
+#
+# Множитель, который определяет прогрессию для деления распределяемых slab
+# блоков памяти slab_size[n] = slab_alloc_minimal*slab_alloc_factor*n,
+# slab_size[n] < (2^slab_alloc_slab_power)
+#
+# Увеличение данного множителя уменьшает количество slab'ов на которые будет
+# делиться арена и улучшает распределение памяти между slab'ами, но при этом
+# увеличивает средний размер неиспользованного пространства в одном slab'е.
+# Уменьшение данного множителя уменьшает средний размер неиспользованного
+# пространства в одном slab'е, но увеличивает общее неиспользуемое пространство
+# в целом (из-за недоиспользования блоков памяти в каждом slab'е)
 #
 slab_alloc_factor = 1.7325, ro
-slab_alloc_slab_power = 22, ro
 
 #
 # working directory (daemon will chdir(2) to it)
@@ -104,12 +118,12 @@ io_collect_interval = 0.0, ro
 #
 # Размер пакета блоков статистических переменных, обрабатываемого за один раз
 #
-stat_collect_blocks = 1000
+stat_collect_blocks = 1000, rw
 
 #
 # Перерыв между обработкой пакетов блоков в секундах
 #
-stat_collect_delay = 0.1
+stat_collect_delay = 0.1, rw
 
 #
 # Минимальный период сбора статистики в секундах для среза
@@ -150,13 +164,38 @@ stat_collect_interval = 60.0, ro
 backlog = 1024, ro
 
 #
-# net_io tunables
+# Предельный размер полученных от клиента данных при достижении которого
+# приём данных от клиента будет приостановлен
 #
-output_low_watermark = 262144
-output_high_watermark = 524288
-input_high_watermark = 262144
-input_low_watermark = 4096
-input_buffer_size = 32768
+input_high_watermark = 262144, rw
+
+#
+# Предельный размер данных для отправки клиенту при достижении которого
+# ПРИЁМ данных от клиента будет приостановлен
+#
+output_high_watermark = 524288, rw
+
+#
+# Размер полученных от клиента данных при снижении до которого будет снова
+# возобновлён ранее приостановленный ПРИЁМ данных от клиента
+#
+# Дополнительно должно быть выполнено условие output_low_watermark
+#
+input_low_watermark = 4096, rw
+
+#
+# Размер данных для отправки клиенту при снижении до которого будет снова
+# возобновлён ранее приостановленный ПРИЁМ данных от клиента
+#
+# Дополнительно должно быть выполнено условие input_low_watermark
+#
+output_low_watermark = 262144, rw
+
+#
+# Максимальный объём принятых от клиента данных, которые могут быть загружены
+# из ядра в буфер для обработки за один системный вызов
+#
+input_buffer_size = 32768, rw
 
 #
 # custom proc title is appended after normal
@@ -181,7 +220,7 @@ warn_loop_time = 0.2, rw
 # create /etc/security/limits.d/octopus.conf with content:
 # octopus    soft    memlock  unlimited
 # octopus    hard    memlock  unlimited
-# in systemd could be changed in /etc/systemd/user/octopus.conf value DefaultLimitMEMLOCK=
-# check limit for current user: ulimit -l
+# in systemd could be changed in /etc/systemd/user/octopus.conf value
+# DefaultLimitMEMLOCK= check limit for current user: ulimit -l
 #
 mlock = 0, rw

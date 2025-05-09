@@ -75,7 +75,7 @@ netmsg_pool_get ()
 	// Пока константу забиваем жёстко. В дальнейшем можно будет вынести её в
 	// конфигурацию
 	//
-	if (!g_netmsg_pool || (palloc_allocated (g_netmsg_pool) > 2*1024*1024))
+	if (!g_netmsg_pool || (palloc_allocated (g_netmsg_pool) > 16*1024*1024))
 	{
 		static struct palloc_config netmsg_cfg = { .name = "netmsg" };
 
@@ -664,7 +664,7 @@ net_wbuf_writev (int _fd, struct net_wbuf* _wbuf)
 		cnt -= ucnt;
 
 		//
-		// Убираем из буфера полностью отправленные блоки кроме последнего
+		// Убираем из буфера полностью отправленные блоки
 		//
 		struct netmsg* m = TAILQ_FIRST (&_wbuf->q);
 		while (m->count <= cnt)
@@ -796,8 +796,8 @@ net_rbuf_alloc (struct tbuf* _rbuf, int _size)
 
 	struct palloc_pool* pool = netmsg_pool_get ();
 
-	void* buf = palloc (pool, 2*_size);
-	_rbuf->free = 2*_size;
+	void* buf = palloc (pool, _size);
+	_rbuf->free = _size;
 	_rbuf->ptr  = buf;
 	_rbuf->end  = buf;
 	_rbuf->pool = pool;
@@ -846,7 +846,7 @@ net_rbuf_ensure (struct tbuf* _rbuf, int _size)
 			// Распределяем новый буфер в пуле памяти и копируем туда
 			// актуальные данные
 			//
-			net_rbuf_alloc (_rbuf, _size + len);
+			net_rbuf_alloc (_rbuf, 2*_size + len);
 			tbuf_append (_rbuf, ptr, len);
 
 			//

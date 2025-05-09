@@ -51,6 +51,7 @@ init_with_fd:(int)_fd service:(net_service_iproto*)_s
 	stat_sum_static (g_statbase, IPROTO_CONNECTED, 1);
 
 	[super init_with_fd:_fd service:_s];
+	LIST_INIT (&m_waiting);
 	return self;
 }
 

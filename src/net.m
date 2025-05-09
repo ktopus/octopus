@@ -663,7 +663,11 @@ tcp_acceptor (va_list _ap)
 					//
 					optval = 1;
 					if (setsockopt (cfd, IPPROTO_TCP, TCP_NODELAY, &optval, sizeof (optval)) < 0)
-						say_syserror ("setsockopt failed");
+					{
+						say_syserror ("setsockopt");
+						close (cfd);
+						continue;
+					}
 
 					//
 					// Донастраиваем сокет

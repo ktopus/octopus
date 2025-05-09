@@ -80,11 +80,24 @@ net_service_iproto_sharded_need_route (const struct net_service_iproto_d* _d,
 	assert (_msg);
 
 	//
-	// Сообщение может быть перенаправлено только в случае, если инстанс
-	// является основным процессом
+	// Сообщение можно перенаправить только в случае, если инстанс является
+	// основным процессом
 	//
 	if (rcvr_mode () != RCVR_MODE_PRIMARY)
 		return false;
+
+	//
+	// Сообщение можно обработать локально если данный шард размещён локально
+	// и он имеет определённое и валидное состояние и данный инстанс либо
+	// является лидером шарда либо обработчик не требует обработки сообщения
+	// только на лидере
+	//
+	id<Shard> shard = rcvr_shard (_msg->shard_id);
+	if (shard && [shard executor] && ([[shard executor] state] == SHARD_STATE_VALID_D) &&
+		(!(_d->flags&NET_SERVICE_IPROTO_SHARDED_ONLEADER) || ([shard role] == SHARD_ROLE_LEADER)))
+	{
+		return false;
+	}
 
 	//
 	// Частота рассылки UDP-сообщений (нужно поддерживать в синхронизации
@@ -103,19 +116,9 @@ net_service_iproto_sharded_need_route (const struct net_service_iproto_d* _d,
 		return false;
 
 	//
-	// Перенаправить сообщение необходимо в случаях если данный инстанс
-	// не входит в число инстансов, на которых размещён шард или этот
-	// шард ещё или уже не может обрабатывать сообщения или сообщение
-	// в принципе может быть обработано только на лидере, которым данный
-	// инстанс не является
+	// Иначе требуется перенаправить сообщение на лидер шарда
 	//
-	id<Shard> shard = rcvr_shard (_msg->shard_id);
-	return
-		(!shard ||
-		 ![shard executor] ||
-		 ([[shard executor] state] != SHARD_STATE_VALID_D) ||
-		 ((_d->flags&NET_SERVICE_IPROTO_SHARDED_ONLEADER) &&
-		  ([shard role] != SHARD_ROLE_LEADER)));
+	return true;
 }
 
 /**
@@ -174,7 +177,7 @@ net_service_iproto_sharded_wait4route (const struct net_service_iproto_d* _d,
 
 		//
 		// Локально сообщение не обработать и лидера нет. Придётся
-		// немного подождать и можно снова попробовать
+		// немного подождать и можно снова посмотреть
 		//
 		if (fiber_sleep (cfg.nop_submit_delay/4) < 0)
 			iproto_raise (ERR_CODE_LEADER_UNKNOW, "no route, cancelled");
@@ -361,7 +364,7 @@ preprocess:(net_io*)_io
 	// распаковываем его
 	//
 	struct iproto* msg = msg0;
-	if ((msg->msg_code == MSG_IPROXY) && (msg0->data_len >= sizeof (struct iproto)))
+	if ((msg->msg_code == MSG_IPROXY) && (msg->data_len >= sizeof (struct iproto)))
 		++msg;
 
 	//
@@ -533,7 +536,7 @@ preprocess:(net_io*)_io
 		}
 
 		//
-		// Иначе передаём обработку исполнителю
+		// Иначе передаём обработку запроса исполнителю
 		//
 		u16 f = NET_SERVICE_POSTPROCESS;
 		if (tbuf_len (rbuf) >= (iproto_size (msg) + (sizeof (struct iproto))))

@@ -8,6 +8,7 @@
 
 #include <net.h>
 #include <net_service.h>
+#include <net_service_iproto.h>
 
 #define STAT(_)                  \
 	_(NET_WORKER_STARVATION, 0 ) \
@@ -31,36 +32,9 @@ net_service_stat (int _base, void* _data _unused_)
 }
 
 static void net_service_attach (net_service* _self, net_ingress* _c);
-static void net_service_detach (net_service* _self, net_ingress* _c);
-
-static void net_service_inque (net_service* _self, net_ingress* _c);
-static void net_service_deque (net_service* _self, net_ingress* _c);
+static void net_service_inque  (net_service* _self, net_ingress* _c);
 
 @implementation net_ingress
-/**
- * @brief Отсоединение соединения с клиентом от сервиса
- *
- * Может вызываться и самим соединением и сервисом, если сервис
- * останавливается раньше соединения.
- *
- * @warning Внимание!!! данная функция не закрывает сокет для общения
- *          с клиентом и не останавливает приём/отправку данных. Всё
- *          это делает метод [net_ingress close]
- */
-static void
-net_ingress_detach (net_ingress* _self)
-{
-	assert (_self);
-
-	if (_self->m_service)
-	{
-		net_service_deque  (_self->m_service, _self);
-		net_service_detach (_self->m_service, _self);
-	}
-
-	_self->m_service = nil;
-}
-
 -(id)
 init_with_fd:(int)_fd service:(net_service*)_s
 {
@@ -83,7 +57,6 @@ free
 	stat_sum_static (g_statbase, NET_DISCONNECTED, 1);
 	--g_net_ingress_cnt;
 
-	net_ingress_detach (self);
 	return [super free];
 }
 
@@ -92,15 +65,27 @@ close
 {
 	[super close];
 
-	net_ingress_detach (self);
+	//
+	// Операция отключения соединения от сервиса обрабатывается
+	// через общую очередь
+	//
+	if (m_service)
+		net_service_inque (m_service, self);
+
+	//
+	// Обрываем связь соединения с сервисом. Это может сделать
+	// и клиент и сервис и сторонняя функция. Для сервиса это
+	// сигнал, что данное соединение нужно удалить
+	//
+	m_service = nil;
 }
 
 -(bool)
 received:(int)_bytes
 {
 	stat_sum_static (g_statbase, NET_READ, _bytes);
-	net_service_inque (m_service, self);
 
+	net_service_inque (m_service, self);
 	return [super received:_bytes];
 }
 
@@ -114,6 +99,9 @@ sended:(int)_bytes
 @end
 
 @implementation net_service
+/**
+ * @brief Подключение соединения к сервису
+ */
 static void
 net_service_attach (net_service* _self, net_ingress* _c)
 {
@@ -121,22 +109,43 @@ net_service_attach (net_service* _self, net_ingress* _c)
 	assert (_c->m_service == _self);
 	assert (!_c->link_client.le_prev);
 
+	//
+	// Ссылка на соединение передаётся во владение сервису, поэтому
+	// здесь retain не делаем
+	//
 	LIST_INSERT_HEAD (&_self->m_clients, _c, link_client);
 }
 
+/**
+ * @brief Отключение соединения от сервиса
+ */
 static void
 net_service_detach (net_service* _self _unused_, net_ingress* _c)
 {
 	assert (_c);
 	assert (_c->link_client.le_prev);
 
-	if (_c->link_client.le_prev)
-	{
-		LIST_REMOVE (_c, link_client);
-		bzero (&_c->link_client, sizeof (_c->link_client));
-	}
+	//
+	// Обрываем связь соединения с сервисом. Это может сделать
+	// и клиент и сам сервис
+	//
+	_c->m_service = nil;
+
+	//
+	// Удаляем соединение из списка клиентов сервиса
+	//
+	LIST_REMOVE (_c, link_client);
+	bzero (&_c->link_client, sizeof (_c->link_client));
+
+	//
+	// ... и собственную ссылку на него
+	//
+	[_c release];
 }
 
+/**
+ * @brief Поместить соединение в конец очереди для обработки
+ */
 static void
 net_service_inque (net_service* _self, net_ingress* _c)
 {
@@ -151,6 +160,9 @@ net_service_inque (net_service* _self, net_ingress* _c)
 		TAILQ_INSERT_TAIL (&_self->m_process, _c, link_process);
 }
 
+/**
+ * @brief Удалить соединение из очереди для оработки
+ */
 static void
 net_service_deque (net_service* _self, net_ingress* _c)
 {
@@ -165,7 +177,7 @@ net_service_deque (net_service* _self, net_ingress* _c)
 }
 
 /**
- * @brief Исполнитель для обработки соединений в отдельной нити
+ * @brief Исполнитель для обработки соединения в отдельной нити
  */
 static void
 net_service_worker (va_list _ap)
@@ -237,7 +249,7 @@ net_service_worker (va_list _ap)
 
 		//
 		// Захватываем свою ссылку, чтобы пока работаем с соединением
-		// его никто не удалил из памяти
+		// его никто не удалил из памяти (закрыть соединение можно)
 		//
 		[io retain];
 		@try
@@ -275,11 +287,9 @@ net_service_worker (va_list _ap)
 		}
 
 		//
-		// В результате постпроцессирования в выходной буфер соединения
-		// могли быть добавлены данные. Запускаем их отправку клиенту
+		// Добавляем в расписание отправку накопленных данных
 		//
-		if (net_io_wbuf (io)->bytes > 0)
-			net_io_start (io, EV_WRITE);
+		net_io_start (io, EV_WRITE);
 
 		//
 		// При этом входной буфер мог быть полностью опустошён. Сбрасываем
@@ -350,7 +360,7 @@ net_service_getworker (net_service* _self)
 }
 
 /**
- * @brief Процессирование очереди соединений
+ * @brief Процессинг очереди соединений
  */
 static void
 net_service_process (ev_prepare* _ev, int _events _unused_)
@@ -358,9 +368,31 @@ net_service_process (ev_prepare* _ev, int _events _unused_)
 	net_service* self = container_of (_ev, net_service, m_process_ev);
 
 	//
-	// Обрабатываем не более m_blimit соединений за раз
+	// Список соединений, которым не хватило исполнителей на данном
+	// цикле процессинга
 	//
-	for (int i = 0; (i < self->m_blimit) && !TAILQ_EMPTY (&self->m_process); ++i)
+	// При массовой нехватке исполнителей скорость обработки запросов
+	// может сильно снизиться из-за постоянного перепроцессинга очереди.
+	// Но считаем всё же такую ситуацию нестандартной и дополнительных
+	// усилий по борьбе с ней не предпринимаем
+	//
+	net_ingress_queue delayed = TAILQ_HEAD_INITIALIZER (delayed);
+
+	//
+	// Счётчик предупреждений о нехватке исполнителей. Нет смысла его
+	// выдавать чаще чем раз за цикл процессинга, так как если их не
+	// хватило один раз за цикл, то не хватит и все последующие разы
+	// пока цикл процессинга не завершится и управление не будет отдано
+	// исполнителям
+	//
+	int wcount = 0;
+
+	//
+	// Один цикл процессинга очереди соединений обрабатывает не более
+	// m_blimit соединений
+	//
+	int blimit = self->m_blimit;
+	while (!TAILQ_EMPTY (&self->m_process) && (blimit-- > 0))
 	{
 		//
 		// Извлекаем первое соединение из начала очереди
@@ -369,126 +401,190 @@ net_service_process (ev_prepare* _ev, int _events _unused_)
 		net_service_deque (self, io);
 
 		//
-		// Захватываем ссылку на соединение. Если этого не сделать, то
-		// при закрытии соединения оно будет удалено и программа упадёт
-		// при обращении к нему
+		// Если соединение отключили от сервиса, то удаляем его из
+		// списка соединений и освобождаем свою ссылку на него
 		//
-		[io retain];
-
-		u16 f = 0;
-		@try
+		if (!io->m_service)
 		{
-			//
-			// Засекаем время начала препроцессинга
-			//
-			ev_now_update ();
-			ev_tstamp start = ev_now ();
-
-			//
-			// Запускаем препроцессинг соединения
-			//
-			f = [self preprocess:(net_io*)io];
-
-			//
-			// Засекаем время завершения препроцессинга
-			//
-			ev_now_update ();
-			stat_aggregate_static (g_statbase, NET_PREPROCESS_TIME, 1000.0*(ev_now () - start));
-		}
-		@catch (Error* e)
-		{
-			say_error ("%s: %s %s, connection to %s closed", __func__,
-					   self->m_name, [e reason], net_fd_name (net_io_getfd (io)));
-
-			[e release];
-			[io close];
-		}
-		@catch (...)
-		{
-			say_error ("%s: %s unknown exception, connection to %s closed",
-					   __func__, self->m_name, net_fd_name (net_io_getfd (io)));
-
-			[io close];
+			net_service_detach (self, io);
+			continue;
 		}
 
 		//
-		// Препроцессор сообщил, что соединение нужно передать
-		// исполнителю
+		// Максимальное количество повторных обработок соединения за один
+		// цикл процессинга
 		//
-		if (f&NET_SERVICE_POSTPROCESS)
+		// Раньше это число ограничивало только количество POSTPROCESS
+		// обработок, но сейчас это общее ограничение. С одной стороны
+		// это замедляет обработку соединений в случае выполнения запросов
+		// на этапе препроцессирования (раньше этот этап не лимитировался).
+		// Но с другой стороны позволяет более равномерно распределять
+		// время одного цикла обработки событий и реже выходить за
+		// накладываемые на него ограничения. Это важно, так как сейчас
+		// у нас может быть много шардов, которые работают в RAFT режиме
+		// и для них тайминги запросов критичны
+		//
+		// FIXME: может вынести в параметры конструктора?
+		//
+		int qlimit = 16;
+
+		//
+		// Флаги препроцессирования
+		//
+		u16 f;
+
+		//
+		// Выполняем цикл обработок соединения пока не будет достигнут лимит
+		// или препроцессор не сообщит, что больше данное соединения обрабатывать
+		// не надо пока оно снова не будет включено в очередь на обработку
+		//
+		do
 		{
 			//
-			// Если разрешён запуск исполнителей
+			// Перед каждым циклом сбрасываем флаги, чтобы корректно обработать
+			// выход из цикла при исключении
 			//
-			if (self->m_wlimit > 0)
+			f = 0;
+			@try
 			{
-				Fiber* w = net_service_getworker (self);
-				if (!w)
-				{
-					say_warn ("%s: %s limit of workers exceeded (%d)", __func__,
-							  self->m_name, self->m_wlimit);
-					stat_sum_static (g_statbase, NET_WORKER_STARVATION, 1);
+				//
+				// Засекаем время начала препроцессинга
+				//
+				ev_now_update ();
+				ev_tstamp start = ev_now ();
 
-					//
-					// Переносим соединение в конец очереди. Завершать
-					// цикл обработки нельзя, так как в очереди могут
-					// содержаться соединения, которые не требуют
-					// исполнителя
-					//
-					// Это самый простой способ подождать освобождения
-					// обработчика. Все варианты здесь как-то что-то
-					// оптимизировать получаются слишком сложными
-					//
-					// По сути остановку приёма данных от клиента можно
-					// поручить только специализациям, так как только
-					// они знают протокол обмена данными с клиентом
-					//
-					net_service_inque (self, io);
+				//
+				// Выполняем очередной шаг препроцессинга
+				//
+				f = [self preprocess:(net_io*)io];
+
+				//
+				// Засекаем время завершения препроцессинга
+				//
+				ev_now_update ();
+				stat_aggregate_static (g_statbase, NET_PREPROCESS_TIME, 1000.0*(ev_now () - start));
+			}
+			@catch (Error* e)
+			{
+				say_error ("%s: %s %s, connection to %s closed", __func__,
+						   self->m_name, [e reason], net_fd_name (net_io_getfd (io)));
+
+				[e release];
+				[io close];
+			}
+			@catch (...)
+			{
+				say_error ("%s: %s unknown exception, connection to %s closed",
+						   __func__, self->m_name, net_fd_name (net_io_getfd (io)));
+
+				[io close];
+			}
+
+			//
+			// Препроцессор сообщил, что соединение нужно передать исполнителю
+			//
+			if (f&NET_SERVICE_POSTPROCESS)
+			{
+				//
+				// Если разрешён запуск исполнителей
+				//
+				if (self->m_wlimit > 0)
+				{
+					Fiber* w = net_service_getworker (self);
+					if (!w)
+					{
+						//
+						// Сообщение о нехватке исполнителей выводим только один
+						// раз на цикл процессинга очереди соединений
+						//
+						if (wcount++ == 0)
+							say_warn ("%s: %s limit of workers exceeded (%d)", __func__,
+									  self->m_name, self->m_wlimit);
+						stat_sum_static (g_statbase, NET_WORKER_STARVATION, 1);
+
+						//
+						// Соединения, которым не хватило обработчиков нет смысла
+						// пытаться снова запустить в обработку или поместить в
+						// очередь процессинга в текущем цикле, поэтому помещаем
+						// их в очередь отложенных, которая будет присоединена к
+						// очереди процессинга после завершения данного цикла.
+						// Так хотя бы не будем крутить их совсем в холостую, а
+						// дадим один цикл поработать исполнителям, может какой
+						// и освободится
+						//
+						TAILQ_INSERT_TAIL (&delayed, io, link_process);
+
+						//
+						// Прерываем цикл обработок для этого соединения
+						//
+						f = 0;
+					}
+					else
+					{
+						//
+						// Если протокол обмена данными с клиентом предполагает
+						// обмен сообщениями, то здесь исполнитель обязан сразу
+						// убрать первое сообщение из входного буфера чтобы можно
+						// было продолжить процессинг соединения
+						//
+						fiber_resume (w, (net_io*)io);
+					}
 				}
 				else
 				{
-					fiber_resume (w, (net_io*)io);
+					say_error ("%s: %s preprocess return NET_SERVICE_POSTPROCESS but no "
+							   "workers allowed (%d), connection to %s closed", __func__,
+							   self->m_name, self->m_wlimit, net_fd_name (net_io_getfd (io)));
+					//
+					// Закрываем соединение
+					//
+					[io close];
+					//
+					// ... и прерываем обработку сообщений для него
+					//
+					f = 0;
 				}
 			}
-			else
-			{
-				say_error ("%s: %s preprocess return NET_SERVICE_POSTPROCESS but no "
-						   "workers allowed (%d), connection to %s closed", __func__,
-						   self->m_name, self->m_wlimit, net_fd_name (net_io_getfd (io)));
-				[io close];
-			}
 		}
+		while ((f&NET_SERVICE_PROCESS_AGAIN) && (--qlimit > 0));
 
 		//
-		// Препроцессор сообщил, что соединение нужно переставить в
-		// конец очереди процессирования для повторной обработки
+		// Добавляем в расписание отправку накопленных данных
 		//
-		// Например протокол позволяет параллельную обработку запросов
-		// одного соединения и ещё не все запросы обработаны
+		// По результатам экспериментов выяснилось, что лучше отложить
+		// отправку на один цикл, так как возможно в буфер будут добавлены
+		// результаты и от параллельных операций выполняемых исполнителями
+		// и от операций выполненных в следующем цикле процессинга и общее
+		// количество системных вызовов уменьшится что улучшает скорость
+		// обработки сообщений
+		//
+		// Схема с отправкой по готовности сокета оказалась лучше схемы с
+		// отправкой в check фазе обработки событий. Возможно потому, что
+		// запускается отправка только для тех соединений, для которых нужно
+		//
+		net_io_start (io, EV_WRITE);
+
+		//
+		// Если препроцессор всё ещё просит дополнительной обработки для
+		// соединения то переставляем его в конец очереди, обработаем в
+		// одном из следующих циклов
 		//
 		if (f&NET_SERVICE_PROCESS_AGAIN)
 			net_service_inque (self, io);
 
 		//
-		// В результате препроцессирования в буфер вывода для соединения
-		// могли быть добавлены данные. Запускаем их отправку клиенту
-		//
-		if (net_io_wbuf (io)->bytes > 0)
-			net_io_start (io, EV_WRITE);
-
-		//
-		// При этом входной буфер мог быть полностью опустошён. Сбрасываем
-		// его, чтобы отвязять пул памяти для освобождения
+		// Проверяем входной буфер и если он полностью опустошён то сбрасываем
+		// его чтобы быстрее отвязять пул памяти и освободить её
 		//
 		if (tbuf_len (net_io_rbuf (io)) == 0)
 			net_rbuf_reset (net_io_rbuf (io));
-
-		//
-		// Убираем свою ссылку на соединение. В этой точке закрытое
-		// соединение может быть окончательно удалено
-		//
-		[io release];
 	}
+
+	//
+	// Снова помещаем отложенные соединения в очередь для обработки
+	// в следующем цикле
+	//
+	TAILQ_CONCAT (&self->m_process, &delayed, link_process);
 }
 
 /**
@@ -514,7 +610,9 @@ init_with_addr:(const char*)_addr workers:(int)_wlimit batch:(int)_blimit
 	// Устанавливаем лимиты
 	//
 	m_wlimit = _wlimit;
-	m_blimit = (_blimit <= 0) ? _wlimit : _blimit;
+	m_blimit = _blimit;
+	if (m_blimit <= 0)
+		m_blimit = (m_wlimit > 0) ? 2*m_wlimit : 32;
 
 	//
 	// Формируем имена
@@ -655,21 +753,13 @@ net_service_stop (net_service* _self)
 		fiber_cancel (SLIST_FIRST (&_self->m_workers));
 
 	//
-	// Отсоединяем соединение с клиентом от сервиса (только отсоединение,
-	// не закрытие сокета!!!) и освобождение связанной с сервисом ссылки
-	// на соединение
-	//
-	// FIXME: При остановке сервиса даже если исполнители продолжат
-	//        работу и подготовят ответы для отправки эти ответы могут
-	//        до клиентов не дойти, так как исполнители закроют свои
-	//        ссылки на соединения и они будут удалены до отправки данных.
-	//        Нужно ли с этим бороться я пока не уверен
+	// Чистим списки клиентов
 	//
 	while (!LIST_EMPTY (&_self->m_clients))
 	{
 		net_ingress* in = LIST_FIRST (&_self->m_clients);
-		net_ingress_detach (in);
-		[in release];
+		net_service_deque  (_self, in);
+		net_service_detach (_self, in);
 	}
 }
 @end

@@ -103,7 +103,7 @@ void out_warning(int v, char *format, ...);
  *        что обратная установка интервала обработки событий была выполнена
  *        только при последнем вызове unzero_io_collect_interval
  */
-static __thread int g_io_collect_zeroers = 0;
+static int g_io_collect_zeroers = 0;
 
 void
 zero_io_collect_interval ()
@@ -120,10 +120,7 @@ unzero_io_collect_interval ()
 	assert (g_io_collect_zeroers > 0);
 
 	if (--g_io_collect_zeroers == 0)
-	{
-		if (cfg.io_collect_interval > 0)
-			ev_set_io_collect_interval (cfg.io_collect_interval);
-	}
+		ev_set_io_collect_interval (cfg.io_collect_interval);
 }
 
 u64 seed[2] = {0, 0};
