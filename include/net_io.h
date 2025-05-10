@@ -140,10 +140,4 @@ void net_io_stop (net_io* _io, int _events);
  */
 int net_io_state (net_io* _io);
 
-/**
- * @brief Принудительная попытка отправки накопленных в выходном
- *        буфере данных
- */
-void net_io_flush (net_io* _io);
-
 #endif

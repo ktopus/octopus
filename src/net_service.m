@@ -102,7 +102,7 @@ sended:(int)_bytes
 /**
  * @brief Подключение соединения к сервису
  */
-static void
+static inline void
 net_service_attach (net_service* _self, net_ingress* _c)
 {
 	assert (_c);
@@ -119,7 +119,7 @@ net_service_attach (net_service* _self, net_ingress* _c)
 /**
  * @brief Отключение соединения от сервиса
  */
-static void
+static inline void
 net_service_detach (net_service* _self _unused_, net_ingress* _c)
 {
 	assert (_c);
@@ -146,7 +146,7 @@ net_service_detach (net_service* _self _unused_, net_ingress* _c)
 /**
  * @brief Поместить соединение в конец очереди для обработки
  */
-static void
+static inline void
 net_service_inque (net_service* _self, net_ingress* _c)
 {
 	assert (_self);
@@ -163,7 +163,7 @@ net_service_inque (net_service* _self, net_ingress* _c)
 /**
  * @brief Удалить соединение из очереди для оработки
  */
-static void
+static inline void
 net_service_deque (net_service* _self, net_ingress* _c)
 {
 	assert (_self);
@@ -427,7 +427,7 @@ net_service_process (ev_prepare* _ev, int _events _unused_)
 		//
 		// FIXME: может вынести в параметры конструктора?
 		//
-		int qlimit = 16;
+		int qlimit = 8;
 
 		//
 		// Флаги препроцессирования
@@ -564,9 +564,8 @@ net_service_process (ev_prepare* _ev, int _events _unused_)
 		// количество системных вызовов уменьшится что улучшает скорость
 		// обработки сообщений
 		//
-		// Схема с отправкой по готовности сокета оказалась лучше схемы с
-		// отправкой в check фазе обработки событий. Возможно потому, что
-		// запускается отправка только для тех соединений, для которых нужно
+		// Схема с отправкой по готовности сокета оказалась не хуже схемы
+		// с отправкой в check фазе обработки событий, но проще в реализации
 		//
 		net_io_start (io, EV_WRITE);
 

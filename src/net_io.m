@@ -262,19 +262,6 @@ net_io_state (net_io* _io)
 
 	return f;
 }
-
-void
-net_io_flush (net_io* _io)
-{
-	assert (_io);
-
-	if ((_io->m_fd >= 0) && (_io->m_wbuf.bytes > 0) && !ev_is_active (&_io->m_ou))
-	{
-		net_io_send (&_io->m_ou, EV_WRITE);
-		if (_io->m_wbuf.bytes > 0)
-			net_io_start (_io, EV_WRITE);
-	}
-}
 @end
 
 register_source ()
