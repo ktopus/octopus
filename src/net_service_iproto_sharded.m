@@ -87,19 +87,6 @@ net_service_iproto_sharded_need_route (const struct net_service_iproto_d* _d,
 		return false;
 
 	//
-	// Сообщение можно обработать локально если данный шард размещён локально
-	// и он имеет определённое и валидное состояние и данный инстанс либо
-	// является лидером шарда либо обработчик не требует обработки сообщения
-	// только на лидере
-	//
-	id<Shard> shard = rcvr_shard (_msg->shard_id);
-	if (shard && [shard executor] && ([[shard executor] state] == SHARD_STATE_VALID_D) &&
-		(!(_d->flags&NET_SERVICE_IPROTO_SHARDED_ONLEADER) || ([shard role] == SHARD_ROLE_LEADER)))
-	{
-		return false;
-	}
-
-	//
 	// Частота рассылки UDP-сообщений (нужно поддерживать в синхронизации
 	// с rcvr_udp_notify и rcvr_udp_notify_check)
 	//
@@ -112,13 +99,20 @@ net_service_iproto_sharded_need_route (const struct net_service_iproto_d* _d,
 	// то сообщение придётся обрабатывать локально в любом случае вне
 	// зависимости от флагов обработчика запроса и состояния шарда
 	//
+	// Ставим данную проверку до следующей, так как она гораздо быстрее
+	//
 	if (rcvr_leader_alive (_msg->shard_id) < (ev_now () - 2*udp_delay))
 		return false;
 
 	//
-	// Иначе требуется перенаправить сообщение на лидер шарда
+	// Сообщение можно обработать локально если данный шард размещён локально
+	// и он имеет определённое и валидное состояние и данный инстанс либо
+	// является лидером шарда либо обработчик не требует обработки сообщения
+	// только на лидере иначе его требуется перенаправить на лидер
 	//
-	return true;
+	id<Shard> shard = rcvr_shard (_msg->shard_id);
+	return (!shard || ![shard executor] || ([[shard executor] state] != SHARD_STATE_VALID_D) ||
+			((_d->flags&NET_SERVICE_IPROTO_SHARDED_ONLEADER) && ([shard role] != SHARD_ROLE_LEADER)));
 }
 
 /**
