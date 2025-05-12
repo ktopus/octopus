@@ -585,7 +585,7 @@ net_wbuf_add_iov (struct net_wbuf* _wbuf, const void* _buf, size_t _len)
 		m = net_wbuf_nmget (_wbuf);
 
 		//
-		// Указатель на первый пустой вектор в блоке отмечаем как занятый
+		// Первый пустой вектор в блоке отмечаем как занятый
 		//
 		mlast = &m->iov[m->count++];
 
