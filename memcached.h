@@ -156,19 +156,22 @@ struct MC_Param
  *
  * Используем макроопределение ради вычисления размера выводимой строки
  * на этапе компиляции (соответственно работает только для константных
- * строк)
+ * строк).
+ *
+ * Копируем запись в буфер ради возможности слияния нескольких векторов
+ * в один.
  */
-#define MC_ADD_IOV_LIT(__msg, __wbuf) \
-	net_wbuf_add_iov ((__wbuf), (__msg), sizeof (__msg) - 1)
+#define MC_ADD_IOV_LIT(__wbuf, __msg) \
+	net_wbuf_add_iov_dup ((__wbuf), (__msg), sizeof (__msg) - 1)
 
 /**
  * @brief Вывод сообщения в буфер с проверкой флага
  */
-#define MC_ADD_IOV_LIT_NR(__noreply, __msg, __wbuf) \
+#define MC_ADD_IOV_LIT_NR(__noreply, __wbuf, __msg) \
 	({ \
 		if (!(__noreply)) \
 		{ \
-			MC_ADD_IOV_LIT ((__msg), (__wbuf)); \
+			MC_ADD_IOV_LIT ((__wbuf), (__msg)); \
 		} \
 	})
 

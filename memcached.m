@@ -520,20 +520,20 @@ static const char g_CRLF[] = CRLF;
 		say_error ("%s: [%"PRIu16":%s]: %s", __func__, [e code], errcode_desc ([e code]), [e reason]); \
 		[e release]; \
 		\
-		MC_ADD_IOV_LIT_NR ((__noreply), (__msg), (__wbuf)); \
+		MC_ADD_IOV_LIT_NR ((__noreply), (__wbuf), (__msg)); \
 	} \
 	@catch (Error* e) \
 	{ \
 		say_error ("%s: %s", __func__, [e reason]); \
 		[e release]; \
 		\
-		MC_ADD_IOV_LIT_NR ((__noreply), (__msg), (__wbuf)); \
+		MC_ADD_IOV_LIT_NR ((__noreply), (__wbuf), (__msg)); \
 	} \
 	@catch (...) \
 	{ \
 		say_error ("%s: %s", __func__, "unknown error"); \
 		\
-		MC_ADD_IOV_LIT_NR ((__noreply), (__msg), (__wbuf)); \
+		MC_ADD_IOV_LIT_NR ((__noreply), (__wbuf), (__msg)); \
 	}
 
 /**
@@ -1112,9 +1112,9 @@ memcached_config_sidx (const struct MC_Config* _config, const struct MC_Object* 
  * @brief Записать версию объекта в заданный буфер в выходном формате для
  *        передачи ответа клиенту
  *
- * Предполагается, что объект хранится в пуле памяти данной нити. Это всегда
- * выполняется, если запрос объектов делается с помощью memcached_gets. Это
- * нужно, чтобы дополнительно не копировать данные.
+ * Всегда копируем данные в буфер так как в общем случае нет возможности
+ * гарантировать, что их не поменяет или удалит параллельная нить. Заодно
+ * по максимуму используем слияние памяти в буфере.
  */
 static void
 memcached_write (const struct MC_Config* _config, struct MC_Object* _o, i8 _nover, struct net_wbuf* _wbuf)
@@ -1123,9 +1123,9 @@ memcached_write (const struct MC_Config* _config, struct MC_Object* _o, i8 _nove
 	assert (_o && !mc_o_moved (_o) && !mc_o_deleted (_o) && !mc_o_expired (_o));
 	assert (_wbuf);
 
-	MC_ADD_IOV_LIT (g_VALUE, _wbuf);
-	net_wbuf_add_iov (_wbuf, mc_o_key (_o), _o->klen - 1);
-	net_wbuf_add_iov (_wbuf, mc_o_sfx (_o), _o->slen);
+	MC_ADD_IOV_LIT (_wbuf, g_VALUE);
+	net_wbuf_add_iov_dup (_wbuf, mc_o_key (_o), _o->klen - 1);
+	net_wbuf_add_iov_dup (_wbuf, mc_o_sfx (_o), _o->slen);
 	if (_nover < 0)
 	{
 		struct tbuf b = TBUF (NULL, 0, fiber->pool);
@@ -1145,11 +1145,11 @@ memcached_write (const struct MC_Config* _config, struct MC_Object* _o, i8 _nove
 						 _config->sids[six]);
 		}
 
-		net_wbuf_add_iov (_wbuf, b.ptr, tbuf_len (&b));
+		net_wbuf_add_iov_dup (_wbuf, b.ptr, tbuf_len (&b));
 	}
-	MC_ADD_IOV_LIT (g_CRLF, _wbuf);
-	net_wbuf_add_iov (_wbuf, mc_o_val (_o), _o->vlen);
-	MC_ADD_IOV_LIT (g_CRLF, _wbuf);
+	MC_ADD_IOV_LIT (_wbuf, g_CRLF);
+	net_wbuf_add_iov_dup (_wbuf, mc_o_val (_o), _o->vlen);
+	MC_ADD_IOV_LIT (_wbuf, g_CRLF);
 }
 
 /**
@@ -2253,16 +2253,15 @@ memcached_gets_cb (struct net_wbuf* _wbuf, const struct iproto* _req, void* _dat
 	//
 	// Выполняем локальный поиск данных
 	//
-	// Локальная функция гарантировано возвращает указатели на объекты, память
-	// которых управляется с помощью подсчёта ссылок. Поэтому далее можно
-	// использовать вывод в буфер с помощью net_add_obj_iov
-	//
 	struct MC_Object* oos[kcount];
 	u16 ocount = memcached_gets_local (_req->shard_id, _req->data, oos);
 	assert (ocount == kcount);
 
 	//
 	// Формируем ответ клиенту
+	//
+	// Всегда копируем объекты в буфер, так как возможно параллельное
+	// изменение или удаление версии (в Memcached нет MVC)
 	//
 	struct iproto_retcode* reply = iproto_reply (_wbuf, _req, ERR_CODE_OK);
 	net_wbuf_add_iov_dup (_wbuf, &ocount, sizeof (ocount));
@@ -2271,7 +2270,7 @@ memcached_gets_cb (struct net_wbuf* _wbuf, const struct iproto* _req, void* _dat
 		u8 exists = (oos[i]) ? 1 : 0;
 		net_wbuf_add_iov_dup (_wbuf, &exists, sizeof (exists));
 		if (exists)
-			net_wbuf_add_iov_obj (_wbuf, o_mc_get (oos[i]), oos[i], mc_o_len (oos[i]));
+			net_wbuf_add_iov_dup (_wbuf, oos[i], mc_o_len (oos[i]));
 	}
 	iproto_reply_fixup (_wbuf, reply);
 }
@@ -4186,12 +4185,12 @@ memcached_set (const struct MC_Config* _config, struct MC_Param* _param, struct 
 		{
 			if (results[i] > 0)
 			{
-				MC_ADD_IOV_LIT_NR (_param->noreply, g_STORED, _wbuf);
+				MC_ADD_IOV_LIT_NR (_param->noreply, _wbuf, g_STORED);
 				++hits;
 			}
 			else
 			{
-				MC_ADD_IOV_LIT_NR (_param->noreply, g_NOT_STORED, _wbuf);
+				MC_ADD_IOV_LIT_NR (_param->noreply, _wbuf, g_NOT_STORED);
 				++misses;
 			}
 		}
@@ -4231,7 +4230,7 @@ memcached_add (const struct MC_Config* _config, struct MC_Param* _param, struct 
 		{
 			if (ops[i].exists && !mc_op_deleted (&ops[i]) && !mc_op_expired (&ops[i]))
 			{
-				MC_ADD_IOV_LIT_NR (_param->noreply, g_NOT_STORED, _wbuf);
+				MC_ADD_IOV_LIT_NR (_param->noreply, _wbuf, g_NOT_STORED);
 				return;
 			}
 
@@ -4260,12 +4259,12 @@ memcached_add (const struct MC_Config* _config, struct MC_Param* _param, struct 
 		{
 			if (results[i] > 0)
 			{
-				MC_ADD_IOV_LIT_NR (_param->noreply, g_STORED, _wbuf);
+				MC_ADD_IOV_LIT_NR (_param->noreply, _wbuf, g_STORED);
 				++hits;
 			}
 			else
 			{
-				MC_ADD_IOV_LIT_NR (_param->noreply, g_NOT_STORED, _wbuf);
+				MC_ADD_IOV_LIT_NR (_param->noreply, _wbuf, g_NOT_STORED);
 				++misses;
 			}
 		}
@@ -4301,7 +4300,7 @@ memcached_replace (const struct MC_Config* _config, struct MC_Param* _param, str
 		{
 			if (!ops[i].exists || mc_op_deleted (&ops[i]) || mc_op_expired (&ops[i]))
 			{
-				MC_ADD_IOV_LIT_NR (_param->noreply, g_NOT_STORED, _wbuf);
+				MC_ADD_IOV_LIT_NR (_param->noreply, _wbuf, g_NOT_STORED);
 				return;
 			}
 		}
@@ -4328,12 +4327,12 @@ memcached_replace (const struct MC_Config* _config, struct MC_Param* _param, str
 		{
 			if (results[i] > 0)
 			{
-				MC_ADD_IOV_LIT_NR (_param->noreply, g_STORED, _wbuf);
+				MC_ADD_IOV_LIT_NR (_param->noreply, _wbuf, g_STORED);
 				++hits;
 			}
 			else
 			{
-				MC_ADD_IOV_LIT_NR (_param->noreply, g_NOT_STORED, _wbuf);
+				MC_ADD_IOV_LIT_NR (_param->noreply, _wbuf, g_NOT_STORED);
 				++misses;
 			}
 		}
@@ -4369,13 +4368,13 @@ memcached_cas (const struct MC_Config* _config, struct MC_Param* _param, struct 
 		{
 			if (!ops[i].exists || mc_op_deleted (&ops[i]) || mc_op_expired (&ops[i]))
 			{
-				MC_ADD_IOV_LIT_NR (_param->noreply, g_NOT_FOUND, _wbuf);
+				MC_ADD_IOV_LIT_NR (_param->noreply, _wbuf, g_NOT_FOUND);
 				return;
 			}
 
 			if (ops[i].version != _param->value)
 			{
-				MC_ADD_IOV_LIT_NR (_param->noreply, g_EXISTS, _wbuf);
+				MC_ADD_IOV_LIT_NR (_param->noreply, _wbuf, g_EXISTS);
 				return;
 			}
 		}
@@ -4402,12 +4401,12 @@ memcached_cas (const struct MC_Config* _config, struct MC_Param* _param, struct 
 		{
 			if (results[i] > 0)
 			{
-				MC_ADD_IOV_LIT_NR (_param->noreply, g_STORED, _wbuf);
+				MC_ADD_IOV_LIT_NR (_param->noreply, _wbuf, g_STORED);
 				++hits;
 			}
 			else
 			{
-				MC_ADD_IOV_LIT_NR (_param->noreply, g_NOT_STORED, _wbuf);
+				MC_ADD_IOV_LIT_NR (_param->noreply, _wbuf, g_NOT_STORED);
 				++misses;
 			}
 		}
@@ -4443,7 +4442,7 @@ memcached_append (const struct MC_Config* _config, struct MC_Param* _param, i8 _
 		{
 			if (!oos[i] || mc_o_deleted (oos[i]) || mc_o_expired (oos[i]))
 			{
-				MC_ADD_IOV_LIT_NR (_param->noreply, g_NOT_STORED, _wbuf);
+				MC_ADD_IOV_LIT_NR (_param->noreply, _wbuf, g_NOT_STORED);
 				return;
 			}
 
@@ -4486,12 +4485,12 @@ memcached_append (const struct MC_Config* _config, struct MC_Param* _param, i8 _
 		{
 			if (results[i] > 0)
 			{
-				MC_ADD_IOV_LIT_NR (_param->noreply, g_STORED, _wbuf);
+				MC_ADD_IOV_LIT_NR (_param->noreply, _wbuf, g_STORED);
 				++hits;
 			}
 			else
 			{
-				MC_ADD_IOV_LIT_NR (_param->noreply, g_NOT_STORED, _wbuf);
+				MC_ADD_IOV_LIT_NR (_param->noreply, _wbuf, g_NOT_STORED);
 				++misses;
 			}
 		}
@@ -4526,13 +4525,13 @@ memcached_inc (const struct MC_Config* _config, struct MC_Param* _param, i8 _sig
 		{
 			if (!oos[i] || mc_o_deleted (oos[i]) || mc_o_expired (oos[i]))
 			{
-				MC_ADD_IOV_LIT_NR (_param->noreply, g_NOT_FOUND, _wbuf);
+				MC_ADD_IOV_LIT_NR (_param->noreply, _wbuf, g_NOT_FOUND);
 				return;
 			}
 
 			if (!is_numeric (mc_o_val (oos[i]), oos[i]->vlen))
 			{
-				MC_ADD_IOV_LIT_NR (_param->noreply, g_CLIENT_ERROR, _wbuf);
+				MC_ADD_IOV_LIT_NR (_param->noreply, _wbuf, g_CLIENT_ERROR);
 				return;
 			}
 		}
@@ -4547,7 +4546,7 @@ memcached_inc (const struct MC_Config* _config, struct MC_Param* _param, i8 _sig
 			{
 				say_warn ("%s: can't convert value %.*s into u64 type due result overflow",
 						  __func__, (int)oos[i]->vlen, mc_o_val (oos[i]));
-				MC_ADD_IOV_LIT_NR (_param->noreply, g_CLIENT_ERROR, _wbuf);
+				MC_ADD_IOV_LIT_NR (_param->noreply, _wbuf, g_CLIENT_ERROR);
 				return;
 			}
 
@@ -4557,7 +4556,7 @@ memcached_inc (const struct MC_Config* _config, struct MC_Param* _param, i8 _sig
 				{
 					say_warn ("%s: can't add %"PRIu64" to %"PRIu64" due result overflow",
 							  __func__, _param->value, value);
-					MC_ADD_IOV_LIT_NR (_param->noreply, g_CLIENT_ERROR, _wbuf);
+					MC_ADD_IOV_LIT_NR (_param->noreply, _wbuf, g_CLIENT_ERROR);
 					return;
 				}
 			}
@@ -4595,13 +4594,13 @@ memcached_inc (const struct MC_Config* _config, struct MC_Param* _param, i8 _sig
 			if (results[i] > 0)
 			{
 				if (!_param->noreply)
-					net_wbuf_add_iov (_wbuf, values[i].ptr, tbuf_len (&values[i]));
-				MC_ADD_IOV_LIT_NR (_param->noreply, g_CRLF, _wbuf);
+					net_wbuf_add_iov_dup (_wbuf, values[i].ptr, tbuf_len (&values[i]));
+				MC_ADD_IOV_LIT_NR (_param->noreply, _wbuf, g_CRLF);
 				++hits;
 			}
 			else
 			{
-				MC_ADD_IOV_LIT_NR (_param->noreply, g_NOT_STORED, _wbuf);
+				MC_ADD_IOV_LIT_NR (_param->noreply, _wbuf, g_NOT_STORED);
 				++misses;
 			}
 		}
@@ -4636,7 +4635,7 @@ memcached_touch (const struct MC_Config* _config, struct MC_Param* _param, struc
 		{
 			if (!oos[i] || mc_o_deleted (oos[i]) || mc_o_expired (oos[i]))
 			{
-				MC_ADD_IOV_LIT_NR (_param->noreply, g_NOT_FOUND, _wbuf);
+				MC_ADD_IOV_LIT_NR (_param->noreply, _wbuf, g_NOT_FOUND);
 				return;
 			}
 		}
@@ -4659,12 +4658,12 @@ memcached_touch (const struct MC_Config* _config, struct MC_Param* _param, struc
 		{
 			if (results[i] > 0)
 			{
-				MC_ADD_IOV_LIT_NR (_param->noreply, g_TOUCHED, _wbuf);
+				MC_ADD_IOV_LIT_NR (_param->noreply, _wbuf, g_TOUCHED);
 				++hits;
 			}
 			else
 			{
-				MC_ADD_IOV_LIT_NR (_param->noreply, g_NOT_STORED, _wbuf);
+				MC_ADD_IOV_LIT_NR (_param->noreply, _wbuf, g_NOT_STORED);
 				++misses;
 			}
 		}
@@ -4699,7 +4698,7 @@ memcached_del (const struct MC_Config* _config, struct MC_Param* _param, struct 
 		{
 			if (!ops[i].exists || mc_op_deleted (&ops[i]) || mc_op_expired (&ops[i]))
 			{
-				MC_ADD_IOV_LIT_NR (_param->noreply, g_NOT_FOUND, _wbuf);
+				MC_ADD_IOV_LIT_NR (_param->noreply, _wbuf, g_NOT_FOUND);
 				return;
 			}
 		}
@@ -4726,12 +4725,12 @@ memcached_del (const struct MC_Config* _config, struct MC_Param* _param, struct 
 		{
 			if (results[i] > 0)
 			{
-				MC_ADD_IOV_LIT_NR (_param->noreply, g_DELETED, _wbuf);
+				MC_ADD_IOV_LIT_NR (_param->noreply, _wbuf, g_DELETED);
 				++hits;
 			}
 			else
 			{
-				MC_ADD_IOV_LIT_NR (_param->noreply, g_NOT_STORED, _wbuf);
+				MC_ADD_IOV_LIT_NR (_param->noreply, _wbuf, g_NOT_STORED);
 				++misses;
 			}
 		}
@@ -4777,7 +4776,7 @@ memcached_get (const struct MC_Config* _config, struct MC_Param* _param, i8 _nov
 			++misses;
 		}
 
-		MC_ADD_IOV_LIT (g_END, _wbuf);
+		MC_ADD_IOV_LIT (_wbuf, g_END);
 
 		stat_aggregate_static (_config->statbase, GET_KEYS, kcount);
 		MEMCACHED_STAT_STOP (_config->statbase, GET, hits, misses);
@@ -4838,7 +4837,7 @@ memcached_gat (const struct MC_Config* _config, struct MC_Param* _param, i8 _nov
 			++misses;
 		}
 
-		MC_ADD_IOV_LIT (g_END, _wbuf);
+		MC_ADD_IOV_LIT (_wbuf, g_END);
 
 		stat_aggregate_static (_config->statbase, GAT_KEYS, kcount);
 		MEMCACHED_STAT_STOP (_config->statbase, GAT, hits, misses);
@@ -4886,7 +4885,7 @@ memcached_flushAll (const struct MC_Config* _config _unused_, struct MC_Param* _
 			memcached_flushAll_remote (_param->sid);
 		}
 
-		MC_ADD_IOV_LIT_NR (_param->noreply, g_OK, _wbuf);
+		MC_ADD_IOV_LIT_NR (_param->noreply, _wbuf, g_OK);
 	}
 	MC_CATCH_SAY_AND_RELEASE_ERROR (_param->noreply, g_SERVER_ERROR, _wbuf);
 }
@@ -4942,7 +4941,7 @@ memcached_stats (const struct MC_Config* _config _unused_, struct MC_Param* _par
 	}
 
 	tbuf_append_lit (&out, g_END);
-	net_wbuf_add_iov (_wbuf, out.ptr, tbuf_len (&out));
+	net_wbuf_add_iov_dup (_wbuf, out.ptr, tbuf_len (&out));
 }
 
 void
@@ -4953,7 +4952,7 @@ memcached_version (const struct MC_Config* _config _unused_, struct MC_Param* _p
 
 	struct tbuf out = TBUF (NULL, 0, fiber->pool);
 	tbuf_printf (&out, "VERSION %s"CRLF, octopus_version ());
-	net_wbuf_add_iov (_wbuf, out.ptr, tbuf_len (&out));
+	net_wbuf_add_iov_dup (_wbuf, out.ptr, tbuf_len (&out));
 }
 
 void
@@ -4994,7 +4993,7 @@ memcached_getsid (const struct MC_Config* _config, struct MC_Param* _param, stru
 			}
 		}
 
-		MC_ADD_IOV_LIT (g_END, _wbuf);
+		MC_ADD_IOV_LIT (_wbuf, g_END);
 	}
 	MC_CATCH_SAY_AND_RELEASE_ERROR (false, g_SERVER_ERROR, _wbuf);
 }
@@ -5089,7 +5088,7 @@ memcached_handler (va_list _ap)
 			if (config->read_only)
 			{
 				say_warn ("%s: connection closed due configuration is read_only", __func__);
-				MC_ADD_IOV_LIT_NR (false, g_SERVER_ERROR, &wbuf);
+				MC_ADD_IOV_LIT_NR (false, &wbuf, g_SERVER_ERROR);
 				p = -1;
 			}
 			//
