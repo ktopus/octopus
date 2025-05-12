@@ -83,18 +83,22 @@ close
 -(bool)
 received:(int)_bytes
 {
-	stat_sum_static (g_statbase, NET_READ, _bytes);
+	if (![super received:_bytes])
+		return false;
 
+	stat_sum_static (g_statbase, NET_READ, _bytes);
 	net_service_inque (m_service, self);
-	return [super received:_bytes];
+	return true;
 }
 
 -(bool)
 sended:(int)_bytes
 {
-	stat_sum_static (g_statbase, NET_WRITTEN, _bytes);
+	if (![super sended:_bytes])
+		return false;
 
-	return [super sended:_bytes];
+	stat_sum_static (g_statbase, NET_WRITTEN, _bytes);
+	return true;
 }
 @end
 
@@ -255,22 +259,26 @@ net_service_worker (va_list _ap)
 		[io retain];
 		@try
 		{
+#ifndef NET_SERVICE_DISABLE_POSTPROCESS_STAT
 			//
 			// Засекаем время начала постпроцессинга
 			//
 			ev_now_update ();
 			ev_tstamp start = ev_now ();
+#endif
 
 			//
 			// Запускаем постпроцессинг
 			//
 			[self postprocess:io];
 
+#ifndef NET_SERVICE_DISABLE_POSTPROCESS_STAT
 			//
 			// Засекаем время завершения постпроцессинга
 			//
 			ev_now_update ();
 			stat_aggregate_static (g_statbase, NET_POSTPROCESS_TIME, 1000.0*(ev_now () - start));
+#endif
 		}
 		@catch (Error* e)
 		{
@@ -390,10 +398,10 @@ net_service_process (ev_prepare* _ev, int _events _unused_)
 
 	//
 	// Один цикл процессинга очереди соединений обрабатывает не более
-	// m_blimit соединений
+	// cfg.input_process_limit соединений
 	//
-	int blimit = self->m_blimit;
-	while (!TAILQ_EMPTY (&self->m_process) && (blimit-- > 0))
+	int plimit = cfg.input_process_limit;
+	while (!TAILQ_EMPTY (&self->m_process) && (plimit-- > 0))
 	{
 		//
 		// Извлекаем первое соединение из начала очереди
@@ -427,7 +435,7 @@ net_service_process (ev_prepare* _ev, int _events _unused_)
 		//
 		// FIXME: может вынести в параметры конструктора?
 		//
-		int qlimit = 8;
+		int alimit = cfg.input_again_limit;
 
 		//
 		// Флаги препроцессирования
@@ -448,22 +456,26 @@ net_service_process (ev_prepare* _ev, int _events _unused_)
 			f = 0;
 			@try
 			{
+#ifndef NET_SERVICE_DISABLE_PREPROCESS_STAT
 				//
 				// Засекаем время начала препроцессинга
 				//
 				ev_now_update ();
 				ev_tstamp start = ev_now ();
+#endif
 
 				//
 				// Выполняем очередной шаг препроцессинга
 				//
 				f = [self preprocess:(net_io*)io];
 
+#ifndef NET_SERVICE_DISABLE_PREPROCESS_STAT
 				//
 				// Засекаем время завершения препроцессинга
 				//
 				ev_now_update ();
 				stat_aggregate_static (g_statbase, NET_PREPROCESS_TIME, 1000.0*(ev_now () - start));
+#endif
 			}
 			@catch (Error* e)
 			{
@@ -552,7 +564,7 @@ net_service_process (ev_prepare* _ev, int _events _unused_)
 				}
 			}
 		}
-		while ((f&NET_SERVICE_PROCESS_AGAIN) && (--qlimit > 0));
+		while ((f&NET_SERVICE_PROCESS_AGAIN) && (--alimit > 0));
 
 		//
 		// Добавляем в расписание отправку накопленных данных
@@ -605,19 +617,16 @@ net_service_accept (int _fd, void* _data)
 }
 
 -(id)
-init_with_addr:(const char*)_addr workers:(int)_wlimit batch:(int)_blimit
+init_with_addr:(const char*)_addr workers:(int)_wlimit
 {
 	assert (_addr);
 
 	[super init];
 
 	//
-	// Устанавливаем лимиты
+	// Устанавливаем лимит
 	//
 	m_wlimit = _wlimit;
-	m_blimit = _blimit;
-	if (m_blimit <= 0)
-		m_blimit = (m_wlimit > 0) ? 2*m_wlimit : 32;
 
 	//
 	// Формируем имена

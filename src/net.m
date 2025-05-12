@@ -364,7 +364,7 @@ preconnect (const struct sockaddr_in* _addr)
 	int fd = socket (AF_INET, SOCK_STREAM, 0);
 	if (fd < 0)
 	{
-		say_syserror ("socket");
+		say_syserror ("%s: socket", __func__);
 		return -1;
 	}
 
@@ -374,18 +374,19 @@ preconnect (const struct sockaddr_in* _addr)
 	int optval = 1;
 	if (ioctl (fd, FIONBIO, &optval) < 0)
 	{
-		say_syserror ("ioctl");
+		say_syserror ("%s: ioctl FIONBIO", __func__);
 		close (fd);
 		return -1;
 	}
 
 	//
-	// Устанавливаем переиспользование адреса
+	// Разрешаем использовать один и тот же локальный порт для разных
+	// локальных адресов
 	//
 	optval = 1;
 	if (setsockopt (fd, SOL_SOCKET, SO_REUSEADDR, &optval, sizeof (optval)) < 0)
 	{
-		say_syserror ("setsockopt");
+		say_syserror ("%s: setsockopt SO_REUSEADDR", __func__);
 		close (fd);
 		return -1;
 	}
@@ -397,7 +398,7 @@ preconnect (const struct sockaddr_in* _addr)
 	{
 		if (errno != EINPROGRESS)
 		{
-			say_syserror ("connect");
+			say_syserror ("%s: connect", __func__);
 			close (fd);
 			return -1;
 		}
@@ -434,84 +435,173 @@ postconnect (const struct sockaddr_in* _addr, int _fd)
 	}
 
 	//
-	// Настраиваем размер буфера для приёма данных. Внимание!!! При
-	// задании маленького буфера приём данных начинает дико тормозить.
-	// Явное задание размера буфера осталось исторически, сейчас и с
-	// настройками сокета по умолчанию всё быстро работает
+	// Настраиваем размер буферов для приёма/отправки данных
+	//
+	// Внимание!!! При задании маленького буфера приём/отправка данных
+	// начинает дико тормозить. Явное задание размера буфера осталось
+	// исторически, сейчас и с настройками сокета по умолчанию всё быстро
+	// работает
 	//
 	optval = 256*1024;
+	if (setsockopt (_fd, SOL_SOCKET, SO_SNDBUF, &optval, sizeof (optval)) < 0)
+	{
+		say_syserror ("%s: setsockopt SO_SNDBUF", __func__);
+		close (_fd);
+		return -1;
+	}
 	if (setsockopt (_fd, SOL_SOCKET, SO_RCVBUF, &optval, sizeof (optval)) < 0)
 	{
-		say_syserror ("%s: setsockopt", __func__);
+		say_syserror ("%s: setsockopt SO_RCVBUF", __func__);
 		close (_fd);
 		return -1;
 	}
 
 	//
-	// Настраиваем сохранение соединения после обмена данными
+	// Включаем отправку keepalive сообщений для определения проблем с
+	// соединением
+	//
+	// https://habr.com/ru/companies/ispring/articles/869800/
+	//
+	// То есть данные настройки работают только если на сокете нет данных
+	// для отправки
 	//
 	optval = 1;
 	if (setsockopt (_fd, SOL_SOCKET, SO_KEEPALIVE, &optval, sizeof (optval)) < 0)
 	{
-		say_syserror ("%s: setsockopt", __func__);
+		say_syserror ("%s: setsockopt SO_KEEPALIVE", __func__);
 		close (_fd);
 		return -1;
 	}
 
 #ifdef HAVE_TCP_KEEPIDLE
-	optval = 20;
+	//
+	// Первый keepalive оправляется спустя 5 секунд бездействия
+	//
+	optval = 5;
 	if (setsockopt (_fd, IPPROTO_TCP, TCP_KEEPIDLE, &optval, sizeof (optval)) < 0)
 	{
-		say_syserror ("%s: setsockopt", __func__);
+		say_syserror ("%s: setsockopt TCP_KEEPIDLE", __func__);
 		close (_fd);
 		return -1;
 	}
-
-	optval = 3;
+	//
+	// И отправляется каждые 5 секунд пока не будет получено подтверждение
+	//
+	optval = 5;
+	if (setsockopt (_fd, IPPROTO_TCP, TCP_KEEPINTVL, &optval, sizeof (optval)) < 0)
+	{
+		say_syserror ("%s: setsockopt TCP_KEEPINTVL", __func__);
+		close (_fd);
+		return -1;
+	}
+	//
+	// Всего делаем 4 попытки и затем переводим сокет в состояние ошибки
+	//
+	optval = 5;
 	if (setsockopt (_fd, IPPROTO_TCP, TCP_KEEPCNT, &optval, sizeof (optval)) < 0)
 	{
-		say_syserror ("%s: setsockopt", __func__);
+		say_syserror ("%s: setsockopt TCP_KEEPCNT", __func__);
 		close (_fd);
 		return -1;
 	}
 #endif
 
+	//
+	// Отключаем задержку отправки данных ради объединения пакетов. То
+	// есть предпочитаем минимизацию задержки отправки данных максимизации
+	// скорости
+	//
+	optval = 1;
+	if (setsockopt (_fd, IPPROTO_TCP, TCP_NODELAY, &optval, sizeof (optval)) < 0)
+	{
+		say_syserror ("%s: setsockopt TCP_NODELAY", __func__);
+		close (_fd);
+		return -1;
+	}
+
+	//
+	// Включаем таймаут на закрытие сокета для ожидания отправки накопленных
+	// в буфере данных. Данная задержка необходима, так как в ряде случаев
+	// (например в интерфейсе администратора или memcached мы можем закрывать
+	// сокет по команде, но при этом ядру нужно дождаться отправки ответа на
+	// эту команду до реального закрытия сокета). При этом и ждать долго не
+	// стоит, так как это будет занимать сокет сервера
+	//
+	// Данная настройка не тормозит саму программу, так как действует
+	// настройка FIONBIO
+	//
+	struct linger ling = { 1, 1/*в секундах*/ };
+	if (setsockopt(_fd, SOL_SOCKET, SO_LINGER, &ling, sizeof (ling))  < 0)
+	{
+		say_syserror ("%s:  SO_LINGER", __func__);
+		close (_fd);
+		return -1;
+	}
+
 	return _fd;
 }
 
 static int
-server_socket (int _type, struct sockaddr *_saddr)
+server_socket_close (int _fd, const struct sockaddr *_saddr, const char* _at)
+{
+	assert (_saddr);
+
+	if (_fd >= 0)
+	{
+		if (_at)
+			say_syserror ("%s: %s", __func__, _at);
+
+		close (_fd);
+		if (_saddr->sa_family == AF_UNIX)
+			unlink (((struct sockaddr_un*)_saddr)->sun_path);
+	}
+
+	return -1;
+}
+
+static int
+server_socket (int _type, const struct sockaddr *_saddr)
 {
 	int fd;
 	if ((fd = socket (_saddr->sa_family, _type, 0)) < 0)
-	{
-		say_syserror ("socket");
-		return -1;
-	}
+		return server_socket_close (fd, _saddr, "socket");
 
+	//
+	// Включаем неблокируемый ввод/вывод на сокете, на котором будем
+	// принимать входящие соединения (по приходу данных)
+	//
 	int optval = 1;
-	struct linger ling = { 0, 0 };
-	if ((setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &optval, sizeof (optval)) < 0) ||
-		(setsockopt(fd, SOL_SOCKET, SO_KEEPALIVE, &optval, sizeof (optval)) < 0) ||
-		(setsockopt(fd, SOL_SOCKET, SO_LINGER, &ling, sizeof (ling))  < 0))
-	{
-		say_syserror ("setsockopt");
-		goto error;
-	}
+	if (ioctl (fd, FIONBIO, &optval) < 0)
+		return server_socket_close (fd, _saddr, "ioctl FIONBIO");
 
+	//
+	// Разрешаем использовать один и тот же локальный порт для разных
+	// локальных адресов
+	//
+	optval = 1;
+	if (setsockopt (fd, SOL_SOCKET, SO_REUSEADDR, &optval, sizeof (optval)) < 0)
+		return server_socket_close (fd, _saddr, "setsockopt SO_REUSEADDR");
+
+	//
+	// Полностью отключаем задержку на сокете приёма входящих соединений
+	// при закрытии
+	//
+	struct linger ling = { 1, 0 };
+	if (setsockopt(fd, SOL_SOCKET, SO_LINGER, &ling, sizeof (ling))  < 0)
+		return server_socket_close (fd, _saddr, "setsockopt SO_LINGER");
+
+	//
+	// Для TCP/IP сокета
+	//
 	if ((_type == SOCK_STREAM) && (_saddr->sa_family == AF_INET))
 	{
+		//
+		// Отключаем задержку отправки данных ради объединения пакетов. То
+		// есть предпочитаем минимизацию задержки отправки данных максимизации
+		// скорости
+		//
 		if (setsockopt (fd, IPPROTO_TCP, TCP_NODELAY, &optval, sizeof (optval)) < 0)
-		{
-			say_syserror ("setsockopt");
-			goto error;
-		}
-	}
-
-	if (ioctl (fd, FIONBIO, &optval) < 0)
-	{
-		say_syserror ("ioctl");
-		goto error;
+			return server_socket_close (fd, _saddr, "setsockopt TCP_NODELAY");
 	}
 
 #if OCT_CHILDREN
@@ -531,7 +621,7 @@ server_socket (int _type, struct sockaddr *_saddr)
 		if (errno != EADDRINUSE)
 		{
 			say_syserror ("%s: can't bind to %s", __func__, saddr_str);
-			goto error;
+			return server_socket_close (fd, _saddr, NULL);
 		}
 
 		//
@@ -546,7 +636,8 @@ server_socket (int _type, struct sockaddr *_saddr)
 		if (fiber_sleep (0.1) < 0)
 		{
 			assert (fiber_is_cancelled (fiber));
-			goto error;
+			say_info ("%s: CANCELLED", __func__);
+			return server_socket_close (fd, _saddr, NULL);
 		}
 
 #if OCT_CHILDREN
@@ -567,7 +658,7 @@ server_socket (int _type, struct sockaddr *_saddr)
 		if (listen (fd, cfg.backlog) < 0)
 		{
 			say_syserror ("%s: can't listen on %s", __func__, saddr_str);
-			goto error;
+			return server_socket_close (fd, _saddr, NULL);
 		}
 	}
 
@@ -577,16 +668,6 @@ server_socket (int _type, struct sockaddr *_saddr)
 		say_info ("bound to %s/%s", (_type == SOCK_STREAM) ? "TCP" : "UDP", saddr_str);
 
 	return fd;
-
-error:
-	if (fd >= 0)
-	{
-		close (fd);
-		if (_saddr->sa_family == AF_UNIX)
-			unlink (((struct sockaddr_un*)_saddr)->sun_path);
-	}
-
-	return -1;
 }
 
 void
@@ -643,7 +724,7 @@ tcp_acceptor (va_list _ap)
 			while (!fiber_is_cancelled (fiber) && ((cfd = accept (fd, NULL, NULL)) > 0))
 			{
 				//
-				// Переводим принятый сокет клиента в неблокирующий режим
+				// Все соединения переводим в неблокирующий режим
 				//
 				int optval = 1;
 				if (ioctl (cfd, FIONBIO, &optval) < 0)
@@ -654,21 +735,10 @@ tcp_acceptor (va_list _ap)
 				}
 
 				//
-				// Для сетевых соединений
+				// Для TCP/IP соединений
 				//
 				if (af_inet)
 				{
-					//
-					// Ничего не делаем, ошибка не фатальная, только сообщаем
-					//
-					optval = 1;
-					if (setsockopt (cfd, IPPROTO_TCP, TCP_NODELAY, &optval, sizeof (optval)) < 0)
-					{
-						say_syserror ("setsockopt");
-						close (cfd);
-						continue;
-					}
-
 					//
 					// Донастраиваем сокет
 					//
@@ -726,12 +796,7 @@ tcp_acceptor (va_list _ap)
 	@finally
 	{
 		say_info ("tcp_server is stopped");
-		if (fd >= 0)
-		{
-			if (((struct sockaddr *)&saddr)->sa_family == AF_UNIX)
-				unlink (((struct sockaddr_un *)&saddr)->sun_path);
-			close (fd);
-		}
+		server_socket_close (fd, (struct sockaddr*)&saddr, NULL);
 	}
 }
 

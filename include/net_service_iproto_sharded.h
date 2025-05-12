@@ -68,7 +68,7 @@
 	/**
 	 * @brief Конструктор
 	 */
-	-(id) init_with_addr:(const char*)_addr workers:(int)_wlimit batch:(int)_blimit;
+	-(id) init_with_addr:(const char*)_addr workers:(int)_wlimit;
 
 	/**
 	 * @brief Препроцессирование сообщений

@@ -322,9 +322,9 @@ net_service_iproto_sharded_wait4alter (const struct net_service_iproto_d* _d,
 
 @implementation net_service_iproto_sharded
 -(id)
-init_with_addr:(const char*)_addr workers:(int)_wlimit batch:(int)_blimit
+init_with_addr:(const char*)_addr workers:(int)_wlimit
 {
-	[super init_with_addr:_addr workers:_wlimit batch:_blimit];
+	[super init_with_addr:_addr workers:_wlimit];
 	//
 	// По умолчанию доступна только команда эха
 	//
@@ -489,18 +489,26 @@ preprocess:(net_io*)_io
 		if (d->flags&NET_SERVICE_IPROTO_NONBLOCK)
 		{
 			msg = iproto_get (rbuf);
+
+#ifndef NET_SERVICE_IPROTO_SHARDED_DISABLE_PREPROCESS_STAT
 			ev_now_update ();
 			ev_tstamp start = ev_now ();
+#endif
 
-			struct net_wbuf wbuf;
-			net_wbuf_init (&wbuf);
+			//
+			// Запускаем обработку сообщения с маркировкой и обрезкой при
+			// ошибках
+			//
+			struct net_wbuf_mark mark;
+			net_wbuf_mark (net_io_wbuf (_io), &mark);
 			@try
 			{
-				d->cb (&wbuf, msg, d->data);
-				net_wbuf_concat (net_io_wbuf (_io), &wbuf);
+				d->cb (net_io_wbuf (_io), msg, d->data);
 			}
 			@catch (Error* e)
 			{
+				net_wbuf_cut (net_io_wbuf (_io), &mark);
+
 				char at[256];
 				bzero (at, sizeof (at));
 				if ([e file])
@@ -516,12 +524,14 @@ preprocess:(net_io*)_io
 			}
 			@catch (...)
 			{
+				net_wbuf_cut (net_io_wbuf (_io), &mark);
+
 				say_error ("%s/%s: peer:%s unknown exception", [[self class] name],
 						   "preprocess", net_fd_name (net_io_getfd (_io)));
 				iproto_error (net_io_wbuf (_io), msg, ERR_CODE_UNKNOWN_ERROR, "unknown exception");
 			}
-			net_wbuf_destroy (&wbuf);
 
+#ifndef NET_SERVICE_IPROTO_SHARDED_DISABLE_PREPROCESS_STAT
 			ev_now_update ();
 			stat_aggregate_static (g_statbase, IPROTO_STREAM_OP_TIME, 1000.0*(ev_now () - start));
 			stat_sum_static (g_statbase, IPROTO_STREAM_OP, 1);
@@ -529,6 +539,7 @@ preprocess:(net_io*)_io
 #if CFG_warn_cb_time
 			if ((ev_now () - start) > cfg.warn_cb_time)
 				say_warn ("too long IPROTO_STREAM_OP:%i %.3f sec", msg->msg_code, ev_now () - start);
+#endif
 #endif
 
 			return (tbuf_len (rbuf) >= sizeof (struct iproto)) ?
@@ -566,8 +577,8 @@ postprocess:(net_io*)_io
 	assert (msg);
 
 	//
-	// Ищем обработчик для сообщения. Здесь он обязательно должен быть, так
-	// как его отсуствие было проверено на этапе препроцессинга
+	// Ищем обработчик для сообщения. Здесь он обязательно должен быть,
+	// так как его отсуствие было проверено на этапе препроцессинга
 	//
 	const struct net_service_iproto_d* d = net_service_iproto_find (self, msg->msg_code);
 	assert (d);
@@ -637,11 +648,13 @@ postprocess:(net_io*)_io
 	else
 		rlock (lock);
 
+#ifndef NET_SERVICE_IPROTO_SHARDED_DISABLE_POSTROCESS_STAT
 	//
 	// Засекаем время начала обработки
 	//
 	ev_now_update ();
 	ev_tstamp start = ev_now ();
+#endif
 
 	//
 	// Запускаем обработку сообщения с выводом результата во временный
@@ -706,6 +719,7 @@ postprocess:(net_io*)_io
 	}
 	net_wbuf_destroy (&wbuf);
 
+#ifndef NET_SERVICE_IPROTO_SHARDED_DISABLE_POSTPROCESS_STAT
 	//
 	// Засекаем время завершения обработки и выводим статистику
 	//
@@ -720,6 +734,7 @@ postprocess:(net_io*)_io
 	//
 	if ((ev_now () - start) > cfg.warn_cb_time)
 		say_warn ("too long IPROTO_BLOCK_OP:%i %.3f sec", msg->msg_code, ev_now () - start);
+#endif
 #endif
 
 	//

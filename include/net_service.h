@@ -202,17 +202,6 @@ typedef TAILQ_HEAD(net_ingress_queue, net_ingress) net_ingress_queue;
 		int m_wlimit;
 
 		/**
-		 * @brief Число обрабатываемых соединений с клиентами из очереди
-		 *        за один цикл обработки событий
-		 *
-		 * При этом не делается разницы выполнялась ли уже обработка
-		 * соединения в этом цикле и он просто был помещён в очередь
-		 * опять или нет. Всё равно пока очередь не пуста будет
-		 * обработано заданное количество соединений.
-		 */
-		int m_blimit;
-
-		/**
 		 * @brief Сервис запущен в работу
 		 */
 		bool m_is_run;
@@ -225,11 +214,8 @@ typedef TAILQ_HEAD(net_ingress_queue, net_ingress) net_ingress_queue;
 	 *                  соединения от клиентов
 	 * @param[in] _wlimit максимальное число исполнителей запросов, которое
 	 *                    разрешено использовать сервису
-	 * @param[in] _blimit максимальное количество обрабатываемых клиентов
-	 *                    из очереди на обработку за один цикл обработки
-	 *                    событий
 	 */
-	-(id) init_with_addr:(const char*)_addr workers:(int)_wlimit batch:(int)_blimit;
+	-(id) init_with_addr:(const char*)_addr workers:(int)_wlimit;
 
 	/**
 	 * @brief Деструктор

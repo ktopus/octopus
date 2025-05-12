@@ -76,6 +76,9 @@ close
 -(bool)
 received:(int)_bytes
 {
+	if (![super received:_bytes])
+		return false;
+
 	stat_sum_static (g_statbase, IPROTO_READ, _bytes);
 
 	//
@@ -96,12 +99,15 @@ received:(int)_bytes
 		net_io_stop (self, EV_READ);
 	}
 
-	return [super received:_bytes];
+	return true;
 }
 
 -(bool)
 sended:(int)_bytes
 {
+	if (![super sended:_bytes])
+		return false;
+
 	stat_sum_static (g_statbase, IPROTO_WRITTEN, _bytes);
 
 	//
@@ -139,7 +145,7 @@ sended:(int)_bytes
 		net_io_start (self, EV_READ);
 	}
 
-	return [super sended:_bytes];
+	return true;
 }
 
 void
@@ -258,9 +264,9 @@ net_service_iproto_d_set (net_service_iproto* _self, struct net_service_iproto_d
 }
 
 -(id)
-init_with_addr:(const char*)_addr workers:(int)_wlimit batch:(int)_blimit
+init_with_addr:(const char*)_addr workers:(int)_wlimit
 {
-	[super init_with_addr:_addr workers:_wlimit batch:_blimit];
+	[super init_with_addr:_addr workers:_wlimit];
 	//
 	// По умолчанию никакие обработчики не устанавливаются и
 	// на любую команду будет выдаваться сообщение об ошибке
@@ -329,47 +335,46 @@ preprocess:(net_io*)_io
 			//
 			msg = iproto_get (rbuf);
 
+#ifndef NET_SERVICE_IPROTO_DISABLE_PREPROCESS_STAT
 			//
 			// Засекаем время начала обработки
 			//
 			ev_now_update ();
 			ev_tstamp start = ev_now ();
+#endif
 
 			//
-			// Запускаем обработку сообщения с выводом результата во
-			// временный буфер
+			// Запускаем обработку сообщения с маркировкой и обрезкой при
+			// ошибках
 			//
-			struct net_wbuf wbuf;
-			net_wbuf_init (&wbuf);
+			struct net_wbuf_mark mark;
+			net_wbuf_mark (net_io_wbuf (_io), &mark);
 			@try
 			{
-				//
-				// Обработка сообщения
-				//
-				d->cb (&wbuf, msg, d->data);
-
-				//
-				// Если ошибок нет, то перемещаем результат в буфер соединения
-				// для отправки клиенту
-				//
-				net_wbuf_concat (net_io_wbuf (_io), &wbuf);
+				d->cb (net_io_wbuf (_io), msg, d->data);
 			}
 			@catch (IProtoError* e)
 			{
+				net_wbuf_cut (net_io_wbuf (_io), &mark);
+
 				iproto_error (net_io_wbuf (_io), msg, [e code], [e reason]);
 				[e release];
 			}
 			@catch (Error* e)
 			{
+				net_wbuf_cut (net_io_wbuf (_io), &mark);
+
 				iproto_error (net_io_wbuf (_io), msg, ERR_CODE_UNKNOWN_ERROR, [e reason]);
 				[e release];
 			}
 			@catch (...)
 			{
+				net_wbuf_cut (net_io_wbuf (_io), &mark);
+
 				iproto_error (net_io_wbuf (_io), msg, ERR_CODE_UNKNOWN_ERROR, "unknown exception");
 			}
-			net_wbuf_destroy (&wbuf);
 
+#ifndef NET_SERVICE_IPROTO_DISABLE_PREPROCESS_STAT
 			//
 			// Засекаем время завершения обработки и выводим статистику
 			//
@@ -384,6 +389,7 @@ preprocess:(net_io*)_io
 			//
 			if ((ev_now () - start) > cfg.warn_cb_time)
 				say_warn ("too long IPROTO_STREAM_OP:%i %.3f sec", msg->msg_code, ev_now () - start);
+#endif
 #endif
 
 			//
@@ -430,11 +436,13 @@ postprocess:(net_io*)_io
 	const struct net_service_iproto_d* d = net_service_iproto_find (self, msg->msg_code);
 	assert (d);
 
+#ifndef NET_SERVICE_IPROTO_DISABLE_POSTPROCESS_STAT
 	//
 	// Засекаем время начала обработки
 	//
 	ev_now_update ();
 	ev_tstamp start = ev_now ();
+#endif
 
 	//
 	// Запускаем обработку сообщения с выводом результата во временный
@@ -471,12 +479,14 @@ postprocess:(net_io*)_io
 	}
 	net_wbuf_destroy (&wbuf);
 
+#ifndef NET_SERVICE_IPROTO_DISABLE_POSTPROCESS_STAT
 	//
 	// Засекаем время завершения обработки и выводим статистику
 	//
 	ev_now_update ();
 	stat_aggregate_static (g_statbase, IPROTO_BLOCK_OP_TIME, 1000.0*(ev_now () - start));
 	stat_sum_static (g_statbase, IPROTO_BLOCK_OP, 1);
+#endif
 
 #if CFG_warn_cb_time
 	//

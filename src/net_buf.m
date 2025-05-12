@@ -10,6 +10,7 @@
 
 #include <errno.h>
 
+#include <salloc.h>
 #include <palloc.h>
 #include <objc.h>
 #include <say.h>
@@ -19,10 +20,42 @@
 #include <src-lua/octopus_lua.h>
 #endif
 
+/**
+ * @brief Максимальное количество векторов в блоке
+ */
 #define NETMSG_IOV_SIZE 64
 
 /**
- * @brief Блок данных, состоящий из векторов
+ * @brief Алокатор для блоков векторов
+ *
+ * Для увеличения эффективности слияния памяти при объединении буферов вывода
+ * блоки векторов распределяем в отдельном аллокаторе.
+ *
+ * Нужно, чтобы память самого блока не разбивала последовательно выделяемые
+ * области памяти в пуле на части и при объединении буферов была возможность
+ * слить память последнего и первого векторов буферов. Поскольку в программе
+ * под результаты выполнения запросов выделяются временные буферы, которые
+ * затем присоединяются к буферу вывода, то такой подход в ряде случаев
+ * заметно увеличивает скорость работы системы. Например при тестировании
+ * octopus с помощью octobench на пакетных запросах типа ping или box_select
+ * такое слияние даёт прирост скорости выполнения запросов в десятки и сотни
+ * раз. При реальной работе эффективность, конечно, значительно ниже.
+ *
+ * Эффективность подобного слияния блоков памяти в один вектор связана с тем,
+ * что palloc захватывает память в системе блоками фиксированного размера и
+ * выделяет запрашиваемую память в блоке последовательно, пока хватает места
+ * не записывая в неё никакой служебной информации. Таким образом несколько
+ * последовательных вызовов palloc могут образовывать непрерывную область
+ * памяти просто размеченную указателями на отдельные участки.
+ *
+ * Это активно используется во всех подсистемах когда для мелких областей
+ * памяти мы выбираем копирование в буфер вместо вставки ссылки на область
+ * памяти.
+ */
+static struct slab_cache g_netmsg_cache;
+
+/**
+ * @brief Блок векторов
  */
 struct netmsg
 {
@@ -32,13 +65,13 @@ struct netmsg
 	TAILQ_ENTRY(netmsg) link;
 
 	/**
-	 * @brief Ссылка на пул памяти, в котором распределён данный блок и
-	 *        связанные с ним данные, продублированные в буфер
+	 * @brief Ссылка на пул памяти, в котором распределены скопированные
+	 *        в блок данные
 	 */
 	struct palloc_pool* pool;
 
 	/**
-	 * @brief Список векторов данных из которых состоит блок
+	 * @brief Список векторов из которых состоит блок
 	 */
 	struct iovec iov[NETMSG_IOV_SIZE];
 
@@ -63,7 +96,7 @@ struct netmsg
  * данные, которые в нём распределены.
  */
 static struct palloc_pool*
-netmsg_pool_get ()
+net_buf_pool_get ()
 {
 	//
 	// Текущий пул памяти, в котором распределяются новые данные для
@@ -77,7 +110,7 @@ netmsg_pool_get ()
 	//
 	if (!g_netmsg_pool || (palloc_allocated (g_netmsg_pool) > 16*1024*1024))
 	{
-		static struct palloc_config netmsg_cfg = { .name = "netmsg" };
+		static struct palloc_config netmsg_cfg = { .name = "net_buf/pool" };
 
 		if (g_netmsg_pool)
 			palloc_pool_ref_release (g_netmsg_pool);
@@ -196,11 +229,12 @@ static void
 netmsg_releaser (struct netmsg* _m, int _from)
 {
 	assert (_m);
+	assert (_m->count >= _from);
 
 	netmsg_release (_m, _from, _m->count - _from);
 
-	memset (_m->ref + _from, 0, (_m->count - _from)*sizeof (_m->ref[0]));
-	memset (_m->iov + _from, 0, (_m->count - _from)*sizeof (_m->iov[0]));
+	bzero (_m->ref + _from, (_m->count - _from)*sizeof (_m->ref[0]));
+	bzero (_m->iov + _from, (_m->count - _from)*sizeof (_m->iov[0]));
 
 	_m->count = _from;
 }
@@ -212,18 +246,17 @@ static void
 netmsg_releasel (struct netmsg* _m, int _count)
 {
 	assert (_m);
+	assert (_m->count >= _count);
 
 	netmsg_release (_m, 0, _count);
 
-	int leave = _m->count - _count;
-
-	memmove (_m->ref, _m->ref + _count, leave*sizeof (_m->ref[0]));
-	memmove (_m->iov, _m->iov + _count, leave*sizeof (_m->iov[0]));
-
-	memset (_m->ref + leave, 0, _count*sizeof (_m->ref[0]));
-	memset (_m->iov + leave, 0, _count*sizeof (_m->iov[0]));
-
 	_m->count -= _count;
+
+	memmove (_m->ref, _m->ref + _count, _m->count*sizeof (_m->ref[0]));
+	memmove (_m->iov, _m->iov + _count, _m->count*sizeof (_m->iov[0]));
+
+	bzero (_m->ref + _m->count, _count*sizeof (_m->ref[0]));
+	bzero (_m->iov + _m->count, _count*sizeof (_m->iov[0]));
 }
 
 /**
@@ -235,29 +268,27 @@ net_wbuf_nmalloc (struct net_wbuf* _wbuf)
 	assert (_wbuf);
 
 	//
-	// Текущий глобальный пул памяти
+	// Распределяем память под новый блок
 	//
-	struct palloc_pool* pool = netmsg_pool_get ();
+	struct netmsg* m = slab_cache_alloc (&g_netmsg_cache);
+	bzero (m, sizeof (*m));
 
 	//
-	// Распределяем новый блок в пуле памяти и привязываем его к нему самому.
-	// Теперь пока последняя ссылка на пул памяти не будет удалена блок будет
-	// существовать
+	// Привязываем к нему текущий глобальный пул памяти
 	//
-	struct netmsg* m = p0alloc (pool, sizeof (struct netmsg));
-	palloc_pool_ref_retain ((m->pool = pool));
+	palloc_pool_ref_retain (m->pool = net_buf_pool_get ());
 
 	//
-	// Добавляем новый блок в конец очереди
+	// Добавляем новый блок в конец очереди буфера вывода
 	//
 	TAILQ_INSERT_TAIL (&_wbuf->q, m, link);
-	_wbuf->last_used_iov = m->iov;
 
 	return m;
 }
 
 /**
- * @brief Удалить заданный блок из буфера и из памяти
+ * @brief Удалить заданный блок из буфера и освободить связанную с ним
+ *        память
  */
 static void
 net_wbuf_nmdealloc (struct net_wbuf* _wbuf, struct netmsg* _m)
@@ -266,21 +297,51 @@ net_wbuf_nmdealloc (struct net_wbuf* _wbuf, struct netmsg* _m)
 	assert (_m);
 
 	//
-	// Удаляем блок из очереди
+	// Освобождаем ссылки на объекты в блоке
+	//
+	netmsg_releaser (_m, 0);
+
+	//
+	// Удаляем блок из очереди буфера вывода
 	//
 	TAILQ_REMOVE (&_wbuf->q, _m, link);
 
 	//
-	// Чистим блок и удаляем ссылку на пул памяти. Память под сам блок
-	// будет удалена в составе пула когда исчезнет последняя ссылка на
-	// него
+	// Отвязываем пул памяти
 	//
-	netmsg_releaser (_m, 0);
 	palloc_pool_ref_release (_m->pool);
+
+	//
+	// Освобождаем память блока
+	//
+	slab_cache_free (&g_netmsg_cache, _m);
+}
+
+/**
+ * @brief Пул памяти для копирования данных в заданный буфер
+ *
+ * Всегда предпочитаем использовать пул памяти последнего блока векторов
+ * буфера если в нём есть свободные слоты ради возможного слияния памяти.
+ * И только если свободных слотов нет, то разрешаем переключение на новый
+ * пул памяти, с которым будет связан следующий блок векторов.
+ *
+ * Условие на m->count < nelem (m->iov)) не приведёт к блокировке слияния
+ * для полностью заполненного блока пока глобальный пул памяти не сменился.
+ */
+static struct palloc_pool*
+net_wbuf_pool_get (struct net_wbuf* _wbuf)
+{
+	struct netmsg* m = TAILQ_LAST (&_wbuf->q, netmsg_queue);
+	if (m && (m->count < nelem (m->iov)))
+		return m->pool;
+	return net_buf_pool_get ();
 }
 
 /**
  * @brief Блок со свободными слотами для записи вектора данных
+ *
+ * @warning Условие распределения нового блока должно быть согласовано
+ *          с условием возврата пула памяти блока в net_wbuf_pool_get!
  */
 static struct netmsg*
 net_wbuf_nmget (struct net_wbuf* _wbuf)
@@ -293,17 +354,6 @@ net_wbuf_nmget (struct net_wbuf* _wbuf)
 	return m;
 }
 
-/**
- * @brief Специальный указатель, который блокирует простое увеличение
- *        предыдущего вектора при добавлении нового элемента массива
- *
- * Необходимо для объектов, которые управляются подсчётом ссылок для
- * того, чтобы указатель на каждый такой объект добавлялся как отдельный
- * @a iovec, даже если они находятся в массиве указателей на объекты, то
- * есть в непрерывной области памяти.
- */
-static struct iovec dummy;
-
 void
 net_wbuf_init (struct net_wbuf* _wbuf)
 {
@@ -311,7 +361,6 @@ net_wbuf_init (struct net_wbuf* _wbuf)
 
 	TAILQ_INIT (&_wbuf->q);
 	_wbuf->bytes = 0;
-	_wbuf->last_used_iov = &dummy;
 }
 
 void
@@ -323,14 +372,92 @@ net_wbuf_reset (struct net_wbuf* _wbuf)
 	while ((m = TAILQ_FIRST (&_wbuf->q)))
 		net_wbuf_nmdealloc (_wbuf, m);
 
-	_wbuf->last_used_iov = &dummy;
-	_wbuf->bytes         = 0;
+	_wbuf->bytes = 0;
 }
 
 void
 net_wbuf_destroy (struct net_wbuf* _wbuf)
 {
 	net_wbuf_reset (_wbuf);
+}
+
+void
+net_wbuf_mark (struct net_wbuf* _wbuf, struct net_wbuf_mark* _mark)
+{
+	assert (_wbuf);
+	assert (_mark);
+
+	struct netmsg* m = TAILQ_LAST (&_wbuf->q, netmsg_queue);
+
+	//
+	// Запоминаем текущий блок
+	//
+	_mark->m = m;
+
+	//
+	// Запоминаем позицию первого пустого слота блока
+	//
+	_mark->tail = m ? m->count : 0;
+
+	//
+	// Запоминаем параметры последнего непустого вектора блока
+	//
+	bzero (&_mark->iov, sizeof (_mark->iov));
+	if (_mark->tail > 0)
+		_mark->iov = m->iov[_mark->tail - 1];
+}
+
+void
+net_wbuf_cut (struct net_wbuf* _wbuf, const struct net_wbuf_mark* _mark)
+{
+	assert (_wbuf);
+	assert (_mark);
+
+	//
+	// Если до маркера буфер был пуст, то просто очищаем его
+	//
+	if (!_mark->m)
+	{
+		net_wbuf_reset (_wbuf);
+		return;
+	}
+
+	//
+	// Сначала чистим все блоки от конца буфера до маркера не включая
+	// сам маркированый блок
+	//
+	struct netmsg* m;
+	struct netmsg* t;
+	TAILQ_FOREACH_REVERSE_SAFE (m, &_wbuf->q, netmsg_queue, link, t)
+	{
+		if (m == _mark->m)
+			break;
+
+		for (int i = 0; i < m->count; ++i)
+			_wbuf->bytes -= m->iov[i].iov_len;
+		net_wbuf_nmdealloc (_wbuf, m);
+	}
+
+	//
+	// Полностью отсекаем "хвост" из векторов для маркированного блока
+	//
+	assert (m == _mark->m);
+	for (int i = _mark->tail; i < _mark->m->count; ++i)
+		_wbuf->bytes -= _mark->m->iov[i].iov_len;
+	netmsg_releaser (_mark->m, _mark->tail);
+
+	//
+	// Восстанавливаем состояние вектора до маркера (убираем результаты
+	// слияния памяти если они были после маркировки позиции)
+	//
+	if ((_mark->tail > 0) && (m->iov[_mark->tail - 1].iov_len != _mark->iov.iov_len))
+	{
+		assert (m->iov[_mark->tail - 1].iov_base == _mark->iov.iov_base);
+		assert (m->iov[_mark->tail - 1].iov_len > _mark->iov.iov_len);
+
+		_wbuf->bytes -= (m->iov[_mark->tail - 1].iov_len - _mark->iov.iov_len);
+		m->iov[_mark->tail - 1].iov_len = _mark->iov.iov_len;
+	}
 }
 
 struct net_wbuf*
@@ -340,20 +467,81 @@ net_wbuf_concat (struct net_wbuf* _dst, struct net_wbuf* _src)
 	assert (_src);
 
 	//
-	// Собственно перенос всех блоков данных
+	// Пытаемся присоединить память из первого вектора первого блока
+	// _src к последнему вектору последнего блока _dst
+	//
+	// Поскольку мы постоянно используем под ответы на запросы временными
+	// буферами вывода и распределяем в них память часто в пуле памяти (что
+	// приводит к появлению непрерывных участков памяти), то такая операция
+	// слияния может сильно поднять эффективность работы системы при этом
+	// не слишком её замедляя там, где такое слияние невозможно
+	//
+	// Заполнять "дырки" в блоках векторов _dst нет смысла, так как нам в
+	// принципе всё равно, есть ли "дырки" в блоках буфера или нет, всё и
+	// так будет корректно работать. С другой стороны проверять остальные
+	// вектора и блоки в _src кроме первого на предмет слияния тоже нет
+	// смысла, так как если они не были слиты при построении _src, то и
+	// здесь они слиты не будут, а если их не сливать, то и слияние первого
+	// вектора погоды не сделает
+	//
+	if (!TAILQ_EMPTY (&_dst->q) && !TAILQ_EMPTY (&_src->q))
+	{
+		struct netmsg* p = TAILQ_LAST  (&_dst->q, netmsg_queue);
+		struct netmsg* n = TAILQ_FIRST (&_src->q);
+		assert (p);
+		assert (n);
+
+		//
+		// Слияние делаем только если пулы памяти блоков совпадают
+		// и во втором буфере в первом блоке находится единственный
+		// вектор
+		//
+		if ((p->pool == n->pool) && (n->count == 1))
+		{
+			//
+			// Вектор, с которым возможно слияние памяти (слияние
+			// может быть выполнено даже если блок памяти полностью
+			// заполнен)
+			//
+			struct iovec* plast = NULL;
+			if ((p->count > 0) && !p->ref[p->count - 1])
+				plast = &p->iov[p->count - 1];
+			//
+			// Вектор, для которого возможно слияние памяти
+			//
+			struct iovec* nfirst = NULL;
+			if ((n->count > 0) && !n->ref[0])
+				nfirst = &n->iov[0];
+
+			//
+			// Если возможно, то присоединяем память из второго буфера к
+			// первому и удаляем блок из второго буфера, так как он после
+			// этого будет пустым
+			//
+			if (plast && nfirst && ((plast->iov_base + plast->iov_len) == nfirst->iov_base))
+			{
+				plast->iov_len += nfirst->iov_len;
+				net_wbuf_nmdealloc (_src, n);
+			}
+		}
+	}
+
+	//
+	// Оставшиеся блоки просто переносим
 	//
 	TAILQ_CONCAT (&_dst->q, &_src->q, link);
 
 	//
-	// Добавляем общий размер данных из исходного буфера в итоговый
+	// Добавляем общий размер данных из _src к _dst (здесь не важно, было
+	// ли выполнено слияние или нет, размер присоединённых данных от этого
+	// не меняется)
 	//
 	_dst->bytes += _src->bytes;
 
 	//
-	// Полностью чистим исходный буфер. Данные при этом удалены не будут,
-	// так как TAILQ_CONCAT заново инициализировал _src->q
+	// Заново инициализируем исходный буфер, так как все данные перенесены
 	//
-	net_wbuf_reset (_src);
+	net_wbuf_init (_src);
 	return _dst;
 }
 
@@ -361,60 +549,57 @@ const void*
 net_wbuf_add_iov (struct net_wbuf* _wbuf, const void* _buf, size_t _len)
 {
 	assert (_wbuf);
+	assert (_buf && (_len > 0));
 
 	//
-	// Если нечего добавлять, то ничего и не добавляем
+	// Последний блок в очереди буфера
 	//
-	if (!_buf || !_len)
-		return NULL;
+	struct netmsg* m = TAILQ_LAST (&_wbuf->q, netmsg_queue);
+	//
+	// Вектор, с которым возможно слияние по памяти (слияние
+	// может быть выполнено даже если блок памяти полностью
+	// заполнен). Случай, когда память была распределена в
+	// новом пуле автоматически приведёт к заполнению нового
+	// вектора так как она не может быть продолжением памяти
+	// из другого пула
+	//
+	struct iovec* mlast = NULL;
+	if (m && (m->count > 0) && !m->ref[m->count - 1])
+		mlast = &m->iov[m->count - 1];
+
+	//
+	// Если заданная память является продолжением памяти последнего
+	// вектора в блоке, то просто увеличиваем размер этого вектора
+	//
+	if (mlast && ((mlast->iov_base + mlast->iov_len) == _buf))
+	{
+		mlast->iov_len += _len;
+	}
+	else
+	{
+		//
+		// Блок данных со свободными векторами (не обязательно это последний
+		// блок буфера, может быть добавлен новый если последний полностью
+		// заполнен)
+		//
+		m = net_wbuf_nmget (_wbuf);
+
+		//
+		// Указатель на первый пустой вектор в блоке отмечаем как занятый
+		//
+		mlast = &m->iov[m->count++];
+
+		//
+		// Заполняем пустой вектор
+		//
+		mlast->iov_base = (void*)_buf;
+		mlast->iov_len  = _len;
+	}
 
 	//
 	// Увеличиваем общий размер буфера
 	//
 	_wbuf->bytes += _len;
-
-	//
-	// Предыдущий добавленный вектор данных
-	//
-	struct iovec* v = _wbuf->last_used_iov;
-
-	//
-	// Если новый вектор данных является продолжением предыдущего
-	// ветора, то просто увеличиваем размер предыдущего вектора
-	//
-	// Если в _wbuf->last_used_iov был запомнен указатель на dummy,
-	// то ни один добавляемый вектор данных не будет являться его
-	// продолжением, поэтому специальной проверки на v != &dummy
-	// не делаем
-	//
-	if ((v->iov_base + v->iov_len) == _buf)
-	{
-		v->iov_len += _len;
-	}
-	else
-	{
-		//
-		// Блок данных со свободными векторами
-		//
-		struct netmsg* m = net_wbuf_nmget (_wbuf);
-
-		//
-		// Указатель на первый пустой вектор в блоке сразу помечаем
-		// как занятый
-		//
-		v = &m->iov[m->count++];
-
-		//
-		// Заполняем пустой вектор
-		//
-		v->iov_base = (void*)_buf;
-		v->iov_len  = _len;
-
-		//
-		// Запоминаем добавленный вектор как последний
-		//
-		_wbuf->last_used_iov = v;
-	}
 
 	//
 	// Возвращаем указатель на добавленный в буфер блок памяти
@@ -425,7 +610,7 @@ net_wbuf_add_iov (struct net_wbuf* _wbuf, const void* _buf, size_t _len)
 void*
 net_wbuf_add_alloc (struct net_wbuf* _wbuf, size_t _len)
 {
-	return (void*)net_wbuf_add_iov (_wbuf, palloc (net_wbuf_nmget (_wbuf)->pool, _len), _len);
+	return (void*)net_wbuf_add_iov (_wbuf, palloc (net_wbuf_pool_get (_wbuf), _len), _len);
 }
 
 void*
@@ -440,12 +625,7 @@ net_wbuf_add_iov_ref (struct net_wbuf* _wbuf, uintptr_t _o, const void* _buf, si
 	assert (_wbuf);
 
 	//
-	// Увеличиваем общий размер буфера
-	//
-	_wbuf->bytes += _len;
-
-	//
-	// Текущий блок векторов
+	// Блок векторов со свободными слотами
 	//
 	struct netmsg *m = net_wbuf_nmget (_wbuf);
 
@@ -470,10 +650,9 @@ net_wbuf_add_iov_ref (struct net_wbuf* _wbuf, uintptr_t _o, const void* _buf, si
 	++m->count;
 
 	//
-	// Для того, чтобы в случае массива объектов каждый блок
-	// памяти добавлялся в отдельный вектор
+	// Увеличиваем общий размер буфера
 	//
-	_wbuf->last_used_iov = &dummy;
+	_wbuf->bytes += _len;
 
 	//
 	// Возвращаем указатель на добавленный в буфер блок памяти
@@ -794,7 +973,7 @@ net_rbuf_alloc (struct tbuf* _rbuf, int _size)
 	assert (_rbuf);
 	assert (_size > 0);
 
-	struct palloc_pool* pool = netmsg_pool_get ();
+	struct palloc_pool* pool = net_buf_pool_get ();
 
 	void* buf = palloc (pool, _size);
 	_rbuf->free = _size;
@@ -826,7 +1005,7 @@ net_rbuf_ensure (struct tbuf* _rbuf, int _size)
 		//
 		// Если пул памяти не поменялся, то распределяем новую память в нём
 		//
-		if (_rbuf->pool == netmsg_pool_get ())
+		if (_rbuf->pool == net_buf_pool_get ())
 		{
 			tbuf_ensure (_rbuf, _size);
 		}
@@ -867,4 +1046,21 @@ net_rbuf_recv (int _fd, struct tbuf* _rbuf, int _size)
 
 	net_rbuf_ensure (_rbuf, _size);
 	return tbuf_recv (_rbuf, _fd);
+}
+
+void
+net_rbuf_ltrim (struct tbuf* _rbuf, int _size)
+{
+	tbuf_ltrim (_rbuf, _size);
+	if (tbuf_len (_rbuf) == 0)
+		net_rbuf_reset (_rbuf);
+}
+
+/**
+ * @brief Инициализация модуля конструктором
+ */
+static void __attribute__((constructor))
+net_buf_init (void)
+{
+	slab_cache_init (&g_netmsg_cache, sizeof (struct netmsg), SLAB_GROW, "net_buf/netmsg");
 }

@@ -16,6 +16,8 @@
 #include <palloc.h>
 
 #include <objc.h>
+#include <pickle.h>
+#include <fiber.h>
 #include <net_buf.h>
 #include <iproto_def.h>
 
@@ -238,12 +240,26 @@ typedef TAILQ_HEAD(iproto_future_queue, iproto_future) iproto_future_queue;
  * Для вычисления результата достаточно заголовка. Если @a _msg равен
  * NULL, то возвращается 0.
  */
-int iproto_size (const struct iproto* _msg);
+static inline int
+iproto_size (const struct iproto* _msg)
+{
+	return _msg ? (sizeof (*_msg) + _msg->data_len) : 0;
+}
 
 /**
  * @brief Скопировать iproto-сообщение в заданный пул памяти.
  */
-struct iproto* iproto_copy (const struct iproto* _msg, struct palloc_pool* _pool);
+static inline struct iproto*
+iproto_copy (const struct iproto* _msg, struct palloc_pool* _pool)
+{
+	if (!_pool)
+		_pool = fiber->pool;
+
+	int size = iproto_size (_msg);
+	if (size > 0)
+		return memcpy (palloc (_pool, size), _msg, size);
+	return NULL;
+}
 
 /**
  * @brief Проверяет и возвращает iproto-сообщение если оно полностью
@@ -251,7 +267,21 @@ struct iproto* iproto_copy (const struct iproto* _msg, struct palloc_pool* _pool
  *
  * После возврата результата сообщение остаётся в буфере.
  */
-struct iproto* iproto_peek (struct tbuf* _b);
+static inline struct iproto*
+iproto_peek (struct tbuf* _b)
+{
+	assert (_b);
+
+	int len = tbuf_len (_b);
+	if (len < sizeof (struct iproto))
+		return NULL;
+
+	struct iproto* msg = _b->ptr;
+	if (len < iproto_size (msg))
+		return NULL;
+
+	return msg;
+}
 
 /**
  * @brief Проверяет и возвращает iproto-сообщение если оно полностью
@@ -260,7 +290,14 @@ struct iproto* iproto_peek (struct tbuf* _b);
  * После возврата результата сообщение удаляется из буфера, однако
  * память под сообщение остаётся частью памяти распределённой буферу.
  */
-struct iproto* iproto_get (struct tbuf* _b);
+static inline struct iproto*
+iproto_get (struct tbuf* _b)
+{
+	assert (_b);
+
+	struct iproto* msg = iproto_peek (_b);
+	return msg ? read_bytes (_b, iproto_size (msg)) : NULL;
+}
 
 /**
  * @brief Проверяет и возвращает iproto_retcode-сообщение если оно
@@ -268,7 +305,14 @@ struct iproto* iproto_get (struct tbuf* _b);
  *
  * После возврата результата сообщение остаётся в буфере.
  */
-struct iproto_retcode* iproto_retcode_peek (struct tbuf* _b);
+static inline struct iproto_retcode*
+iproto_retcode_peek (struct tbuf* _b)
+{
+	assert (_b);
+
+	struct iproto_retcode* msg = (struct iproto_retcode*)iproto_peek (_b);
+	return (msg && (msg->data_len >= sizeof (msg->ret_code))) ? msg : NULL;
+}
 
 /**
  * @brief Проверяет и возвращает iproto_retcode-сообщение если оно
@@ -277,7 +321,14 @@ struct iproto_retcode* iproto_retcode_peek (struct tbuf* _b);
  * После возврата результата сообщение удаляется из буфера, однако
  * память под сообщение остаётся частью памяти распределённой буферу.
  */
-struct iproto_retcode* iproto_retcode_get (struct tbuf* _b);
+static inline struct iproto_retcode*
+iproto_retcode_get (struct tbuf* _b)
+{
+	assert (_b);
+
+	struct iproto_retcode* msg = iproto_retcode_peek (_b);
+	return msg ? read_bytes (_b, iproto_size ((struct iproto*)msg)) : NULL;
+}
 
 /**
  * @brief Записать в буфер заголовок ответа на заданный запрос

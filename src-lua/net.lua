@@ -50,7 +50,6 @@ ffi.cdef[[
 	typedef struct net_wbuf
 	{
 		struct netmsg_queue q;
-		struct iovec* last_used_iov;
 		size_t bytes;
 	} net_wbuf;
 

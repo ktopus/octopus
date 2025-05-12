@@ -582,6 +582,9 @@ free
 -(bool)
 received:(int)_bytes
 {
+	if (![super received:_bytes])
+		return false;
+
 	//
 	// При приходе данных разбираем все полностью полученные сообщения
 	// в соответствии с отправленными через данное соединение запросами
@@ -597,7 +600,7 @@ received:(int)_bytes
 	if (tbuf_len (net_io_rbuf (self)) == 0)
 		net_rbuf_reset (net_io_rbuf (self));
 
-	return [super received:_bytes];
+	return true;
 }
 
 -(bool)

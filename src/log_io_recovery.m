@@ -3929,11 +3929,6 @@ rcvr_run_final (va_list _ap)
 		// Количество рабочих потоков для PRIMARY сервиса
 		//
 		int wlimit = MAX (1, cfg.wal_writer_inbox_size);
-		//
-		// Количество обрабатываемых за один цикл событий входящих
-		// соединений
-		//
-		int blimit = wlimit;
 
 		//
 		// Инициализируем первичный сервис для работы протокола iproto, он
@@ -3946,9 +3941,7 @@ rcvr_run_final (va_list _ap)
 		// порты
 		//
 		say_info ("initialize primary service");
-		g_rcvr_primary = [[net_service_iproto_sharded alloc]
-							init_with_addr:cfg.primary_addr
-								workers:wlimit batch:blimit];
+		g_rcvr_primary = [[net_service_iproto_sharded alloc] init_with_addr:cfg.primary_addr workers:wlimit];
 
 		//
 		// Если задан вторичный адрес, то захватываем и его
@@ -3960,9 +3953,7 @@ rcvr_run_final (va_list _ap)
 		if (cfg.secondary_addr && (strcmp (cfg.secondary_addr, cfg.primary_addr) != 0))
 		{
 			say_info ("initialize secondary service");
-			g_rcvr_secondary = [[net_service_iproto_sharded alloc]
-									init_with_addr:cfg.secondary_addr
-										workers:0 batch:blimit];
+			g_rcvr_secondary = [[net_service_iproto_sharded alloc] init_with_addr:cfg.secondary_addr workers:0];
 		}
 
 		//
