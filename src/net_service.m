@@ -12,13 +12,11 @@
 
 #define STAT(_)                  \
 	_(NET_WORKER_STARVATION, 0 ) \
-	_(NET_PREPROCESS_TIME  , 1 ) \
-	_(NET_POSTPROCESS_TIME , 2 ) \
-	_(NET_CONNECTED        , 3 ) \
-	_(NET_DISCONNECTED     , 4 ) \
-	_(NET_WRITTEN          , 5 ) \
-	_(NET_READ             , 6 ) \
-	_(NET_CLIENTS          , 7 )
+	_(NET_CONNECTED        , 1 ) \
+	_(NET_DISCONNECTED     , 2 ) \
+	_(NET_WRITTEN          , 3 ) \
+	_(NET_READ             , 4 ) \
+	_(NET_CLIENTS          , 5 )
 
 enum net_service_stat ENUM_INITIALIZER(STAT);
 static const char* const g_stat_ops[] = ENUM_STR_INITIALIZER(STAT);
@@ -41,10 +39,11 @@ init_with_fd:(int)_fd service:(net_service*)_s
 	assert (_fd >= 0);
 	assert (_s);
 
+	[super init];
+
 	++g_net_ingress_cnt;
 	stat_sum_static (g_statbase, NET_CONNECTED, 1);
 
-	[super init];
 	net_io_setfd (self, _fd);
 	net_service_attach ((m_service = _s), self);
 
@@ -259,26 +258,7 @@ net_service_worker (va_list _ap)
 		[io retain];
 		@try
 		{
-#ifndef NET_SERVICE_DISABLE_POSTPROCESS_STAT
-			//
-			// Засекаем время начала постпроцессинга
-			//
-			ev_now_update ();
-			ev_tstamp start = ev_now ();
-#endif
-
-			//
-			// Запускаем постпроцессинг
-			//
 			[self postprocess:io];
-
-#ifndef NET_SERVICE_DISABLE_POSTPROCESS_STAT
-			//
-			// Засекаем время завершения постпроцессинга
-			//
-			ev_now_update ();
-			stat_aggregate_static (g_statbase, NET_POSTPROCESS_TIME, 1000.0*(ev_now () - start));
-#endif
 		}
 		@catch (Error* e)
 		{
@@ -433,8 +413,6 @@ net_service_process (ev_prepare* _ev, int _events _unused_)
 		// у нас может быть много шардов, которые работают в RAFT режиме
 		// и для них тайминги запросов критичны
 		//
-		// FIXME: может вынести в параметры конструктора?
-		//
 		int alimit = cfg.input_again_limit;
 
 		//
@@ -456,26 +434,7 @@ net_service_process (ev_prepare* _ev, int _events _unused_)
 			f = 0;
 			@try
 			{
-#ifndef NET_SERVICE_DISABLE_PREPROCESS_STAT
-				//
-				// Засекаем время начала препроцессинга
-				//
-				ev_now_update ();
-				ev_tstamp start = ev_now ();
-#endif
-
-				//
-				// Выполняем очередной шаг препроцессинга
-				//
 				f = [self preprocess:(net_io*)io];
-
-#ifndef NET_SERVICE_DISABLE_PREPROCESS_STAT
-				//
-				// Засекаем время завершения препроцессинга
-				//
-				ev_now_update ();
-				stat_aggregate_static (g_statbase, NET_PREPROCESS_TIME, 1000.0*(ev_now () - start));
-#endif
 			}
 			@catch (Error* e)
 			{

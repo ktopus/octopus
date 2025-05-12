@@ -374,13 +374,13 @@ preprocess:(net_io*)_io
 				iproto_error (net_io_wbuf (_io), msg, ERR_CODE_UNKNOWN_ERROR, "unknown exception");
 			}
 
+			stat_sum_static (g_statbase, IPROTO_STREAM_OP, 1);
 #ifndef NET_SERVICE_IPROTO_DISABLE_PREPROCESS_STAT
 			//
 			// Засекаем время завершения обработки и выводим статистику
 			//
 			ev_now_update ();
 			stat_aggregate_static (g_statbase, IPROTO_STREAM_OP_TIME, 1000.0*(ev_now () - start));
-			stat_sum_static (g_statbase, IPROTO_STREAM_OP, 1);
 
 #if CFG_warn_cb_time
 			//
@@ -479,14 +479,13 @@ postprocess:(net_io*)_io
 	}
 	net_wbuf_destroy (&wbuf);
 
+	stat_sum_static (g_statbase, IPROTO_BLOCK_OP, 1);
 #ifndef NET_SERVICE_IPROTO_DISABLE_POSTPROCESS_STAT
 	//
 	// Засекаем время завершения обработки и выводим статистику
 	//
 	ev_now_update ();
 	stat_aggregate_static (g_statbase, IPROTO_BLOCK_OP_TIME, 1000.0*(ev_now () - start));
-	stat_sum_static (g_statbase, IPROTO_BLOCK_OP, 1);
-#endif
 
 #if CFG_warn_cb_time
 	//
@@ -495,6 +494,7 @@ postprocess:(net_io*)_io
 	//
 	if ((ev_now () - start) > cfg.warn_cb_time)
 		say_warn ("too long IPROTO_BLOCK_OP:%i %.3f sec", msg->msg_code, ev_now () - start);
+#endif
 #endif
 }
 

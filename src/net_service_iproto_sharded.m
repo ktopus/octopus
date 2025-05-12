@@ -13,11 +13,11 @@
 #include <net_egress_iproto.h>
 #include <net_service_iproto_sharded.h>
 
-#define STAT(_)                   \
-	_(IPROTO_STREAM_OP       , 0) \
-	_(IPROTO_STREAM_OP_TIME  , 1) \
-	_(IPROTO_BLOCK_OP        , 2) \
-	_(IPROTO_BLOCK_OP_TIME   , 3) \
+#define STAT(_)                        \
+	_(IPROTO_SHARDS_STREAM_OP     , 0) \
+	_(IPROTO_SHARDS_STREAM_OP_TIME, 1) \
+	_(IPROTO_SHARDS_BLOCK_OP      , 2) \
+	_(IPROTO_SHARDS_BLOCK_OP_TIME , 3) \
 	_(IPROTO_SHARDS_TRANSLATE, 4)
 
 enum net_service_iproto_stat ENUM_INITIALIZER(STAT);
@@ -322,7 +322,8 @@ init_with_addr:(const char*)_addr workers:(int)_wlimit
 	//
 	// По умолчанию доступна только команда эха
 	//
-	net_service_iproto_register (self, MSG_PING, net_service_iproto_ping, NET_SERVICE_IPROTO_SHARDED_DEFAULT);
+	net_service_iproto_register (self, MSG_PING, net_service_iproto_ping,
+								 NET_SERVICE_IPROTO_SHARDED_DEFAULT);
 	return self;
 }
 
@@ -525,14 +526,14 @@ preprocess:(net_io*)_io
 				iproto_error (net_io_wbuf (_io), msg, ERR_CODE_UNKNOWN_ERROR, "unknown exception");
 			}
 
+			stat_sum_static (g_statbase, IPROTO_SHARDS_STREAM_OP, 1);
 #ifndef NET_SERVICE_IPROTO_SHARDED_DISABLE_PREPROCESS_STAT
 			ev_now_update ();
-			stat_aggregate_static (g_statbase, IPROTO_STREAM_OP_TIME, 1000.0*(ev_now () - start));
-			stat_sum_static (g_statbase, IPROTO_STREAM_OP, 1);
+			stat_aggregate_static (g_statbase, IPROTO_SHARDS_STREAM_OP_TIME, 1000.0*(ev_now () - start));
 
 #if CFG_warn_cb_time
 			if ((ev_now () - start) > cfg.warn_cb_time)
-				say_warn ("too long IPROTO_STREAM_OP:%i %.3f sec", msg->msg_code, ev_now () - start);
+				say_warn ("too long IPROTO_SHARDS_STREAM_OP:%i %.3f sec", msg->msg_code, ev_now () - start);
 #endif
 #endif
 
@@ -713,13 +714,13 @@ postprocess:(net_io*)_io
 	}
 	net_wbuf_destroy (&wbuf);
 
-#ifndef NET_SERVICE_IPROTO_SHARDED_DISABLE_POSTPROCESS_STAT
+	stat_sum_static (g_statbase, IPROTO_SHARDS_BLOCK_OP, 1);
+#ifndef NET_SERVICE_IPROTO_SHARDED_DISABLE_POSTROCESS_STAT
 	//
 	// Засекаем время завершения обработки и выводим статистику
 	//
 	ev_now_update ();
-	stat_aggregate_static (g_statbase, IPROTO_BLOCK_OP_TIME, 1000.0*(ev_now () - start));
-	stat_sum_static (g_statbase, IPROTO_BLOCK_OP, 1);
+	stat_aggregate_static (g_statbase, IPROTO_SHARDS_BLOCK_OP_TIME, 1000.0*(ev_now () - start));
 
 #if CFG_warn_cb_time
 	//
@@ -727,7 +728,7 @@ postprocess:(net_io*)_io
 	// заданный в конфигурации, то выводим предупреждение в лог
 	//
 	if ((ev_now () - start) > cfg.warn_cb_time)
-		say_warn ("too long IPROTO_BLOCK_OP:%i %.3f sec", msg->msg_code, ev_now () - start);
+		say_warn ("too long IPROTO_SHARDS_BLOCK_OP:%i %.3f sec", msg->msg_code, ev_now () - start);
 #endif
 #endif
 

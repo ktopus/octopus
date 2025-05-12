@@ -75,11 +75,6 @@ ifneq ($(findstring src/index/base.o,$(obj)),)
   src/net_service_iproto_sharded.o: XCFLAGS += -DOCT_INDEX=1
 endif
 
-ifneq ($(findstring src/net_service.o,$(obj)),)
-  src/net_service.o: XCFLAGS += -DNET_SERVICE_DISABLE_PREPROCESS_STAT=1
-#  src/net_service.o: XCFLAGS += -DNET_SERVICE_DISABLE_POSTPROCESS_STAT=1
-endif
-
 ifneq ($(findstring src/net_service_iproto.o,$(obj)),)
   src/net_service_iproto.o: XCFLAGS += -DNET_SERVICE_IPROTO_DISABLE_PREPROCESS_STAT=1
 #  src/net_service_iproto.o: XCFLAGS += -DNET_SERVICE_IPROTO_DISABLE_POSTPROCESS_STAT=1
