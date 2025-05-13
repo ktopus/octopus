@@ -40,10 +40,6 @@
 #import <stat.h>
 #import <graphite.h>
 
-#if CFG_lua_path
-#import <src-lua/octopus_lua.h>
-#endif
-
 #include <third_party/gopt/gopt.h>
 
 #include <limits.h>
@@ -1004,20 +1000,16 @@ octopus(int argc, char **argv)
 		return 0;
 	}
 
-#if CFG_snap_dir
+#if CFG_snap_dir && CFG_wal_dir
 	if (gopt_arg(opt, 'C', &cat_filename)) {
 		salloc_init(0, 0, 0);
 		fiber_init(NULL);
 		set_proc_title("cat %s", cat_filename);
 		gopt_arg(opt, 'c', &cfg_filename);
-		fill_default_octopus_cfg(&cfg);
 
+		fill_default_octopus_cfg(&cfg);
 		bool config_loaded = false;
-#ifdef CAT_NEED_CONFIG
-		if (load_cfg(&cfg, 0) != 0)
-			panic("can't load config: %s", cfg_err);
-		config_loaded = true;
-#endif
+
 		//
 		// Декодируем шард
 		//
@@ -1087,13 +1079,17 @@ octopus(int argc, char **argv)
 			}
 
 			//
+			// Переход в рабочий каталог делаем до инициализации каталогов
+			// журналов, чтобы их можно было задавать относительно рабочего
+			//
+			if (cfg.work_dir && (chdir (cfg.work_dir) == -1))
+				say_syserror ("can't chdir to `%s'", cfg.work_dir);
+
+			//
 			// Инициализируем каталоги журнала
 			//
 			g_snap_dir = xdir_snap_new (cfg.snap_dir);
 			g_wlog_dir = xdir_wlog_new (cfg.wal_dir);
-
-			if (cfg.work_dir && (chdir (cfg.work_dir) == -1))
-				say_syserror ("can't chdir to `%s'", cfg.work_dir);
 
 			//
 			// Запускаем вывод записей журнала
@@ -1253,7 +1249,7 @@ octopus(int argc, char **argv)
 	if (cfg_err_offt)
 		say_warn ("%s: config warnings: %s", __func__, cfg_err);
 
-#if CFG_snap_dir
+#if CFG_snap_dir && CFG_wal_dir
 	g_snap_dir = xdir_snap_new (cfg.snap_dir);
 	g_wlog_dir = xdir_wlog_new (cfg.wal_dir);
 #endif
@@ -1273,27 +1269,42 @@ octopus(int argc, char **argv)
 	keepalive_pipe_init ();
 #endif
 
-#if OCT_SPAWNER
-	module_init (module ("spawner"));
-#endif
+	//
+	// Инициализация подсистемы управления памятью
+	//
+	u64 fixed_arena = cfg.slab_alloc_arena * (1 << 30);
+	if ((size_t)fixed_arena != fixed_arena)
+		panic ("%s: slab_alloc_arena overflow", __func__);
+
+	CFG_SLAB_SIZE = 1 << cfg.slab_alloc_slab_power;
+	if (CFG_SLAB_SIZE < 256*1024)
+		panic ("%s: slab_alloc_slab_power too small", __func__);
+	else if (CFG_SLAB_SIZE > 32*1024*1024)
+		panic ("%s: slab_alloc_slab_power too big", __func__);
+	salloc_init (fixed_arena, cfg.slab_alloc_minimal, cfg.slab_alloc_factor);
+
+	//
+	// Запуск подсистемы управления событиями
+	//
 	octopus_ev_init ();
 	octopus_ev_backgroud_tasks ();
+
+	//
+	// Запуск подсистемы управления нитями
+	//
 	fiber_init (NULL);
 
+	//
+	// Запуск подсистемы статистики
+	//
+	stat_init ();
+	stat_register_callback ("slab", slab_stat_report_cb, NULL);
+
+	//
+	// Если задано то защищаем память от свопа
+	//
 	if (cfg.mlock && apply_mlockall ())
 		return EXIT_FAILURE;
-
-#if CFG_lua_path
-	//
-	// Инициализация LUA-подсистемы
-	//
-	luaO_init ();
-
-	//
-	// run Lua pre_init before module init
-	//
-	luaO_require_or_panic ("pre_init", false, NULL);
-#endif
 
 #if OCT_RECOVERY
 	if (module ("feeder"))
@@ -1306,20 +1317,6 @@ octopus(int argc, char **argv)
 	ev_signal_init (&ev_sig, (void *)save_snapshot, SIGUSR1);
 	ev_signal_start (&ev_sig);
 #endif
-
-	u64 fixed_arena = cfg.slab_alloc_arena * (1 << 30);
-	if ((size_t)fixed_arena != fixed_arena)
-		panic ("%s: slab_alloc_arena overflow", __func__);
-
-	CFG_SLAB_SIZE = 1 << cfg.slab_alloc_slab_power;
-	if (CFG_SLAB_SIZE < 256*1024)
-		panic ("%s: slab_alloc_slab_power too small", __func__);
-	else if (CFG_SLAB_SIZE > 32*1024*1024)
-		panic ("%s: slab_alloc_slab_power too big", __func__);
-	salloc_init (fixed_arena, cfg.slab_alloc_minimal, cfg.slab_alloc_factor);
-
-	stat_init ();
-	stat_register_callback ("slab", slab_stat_report_cb, NULL);
 
 	@try
 	{
@@ -1337,10 +1334,6 @@ octopus(int argc, char **argv)
 		@throw;
 	}
 
-#if CFG_lua_path
-	/* run Lua init _after_ module init */
-	luaO_require_or_panic ("init", false, NULL);
-#endif
 #if CFG_snap_dir && CFG_wal_feeder_standalone && OCT_RECOVERY
 run_loop:
 #endif

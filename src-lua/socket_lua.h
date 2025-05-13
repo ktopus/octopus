@@ -108,9 +108,4 @@ int luaO_sbox_count (struct luaO_sbox* _sb);
  */
 void luaO_sbox_reset (struct luaO_sbox* _sb);
 
-/**
- * @brief Инициализация функций библиотеки socket
- */
-int luaO_socket_openlib (lua_State* _L);
-
 #endif /* __SOCKET_LUA_H */

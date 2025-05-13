@@ -510,8 +510,11 @@ luaO_fiber_wake_cancel (u32 _fid)
 		fiber_wake_cancel (f);
 }
 
-int
-luaO_fiber_openlib (lua_State* _L)
+/**
+ * @brief Инициализация модуля fiber
+ */
+static void
+luaO_module_fiber_init ()
 {
 	//
 	// Функции LUA-модуля fiber
@@ -526,9 +529,20 @@ luaO_fiber_openlib (lua_State* _L)
 			{NULL, NULL}
 		};
 
-	luaL_register (_L, "fiber.lib", lib);
-	lua_pop (_L, 1);
-	return 0;
+	luaL_register (luaO_getrootL (), "fiber.lib", lib);
+	lua_pop (luaO_getrootL (), 1);
 }
 
+/**
+ * @brief Инициализация модуля fiber
+ */
+static const char* g_module_fiber_depend_on[] = {"lua/root", NULL};
+static struct tnt_module g_module_fiber =
+{
+	.name      = "lua/fiber",
+	.depend_on = g_module_fiber_depend_on,
+	.init      = luaO_module_fiber_init
+};
+
+register_module (g_module_fiber)
 register_source ()

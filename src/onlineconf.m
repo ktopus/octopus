@@ -495,21 +495,20 @@ init(void)
 	ev_timer_init(&onlineconf_timer, onlineconf_watch, 2, 2);
 	load_config(&cfg);
 #if CFG_lua_path
-	switch (luaO_require("onlineconf")) {
-	case 1: register_onlineconf_callback(lua_onlineconf_callback);
-	case 0: break;
-	case -1:
-		panic("unable to load `ckv' lua module: %s", lua_tostring(luaO_getrootL (), -1));
-	}
+	luaO_require_or_panic ("onlineconf", true, NULL);
+	register_onlineconf_callback (lua_onlineconf_callback);
 #endif
 }
 
-static struct tnt_module onlineconf_mod = {
+static const char* g_module_onlineconf_depend_on[] = {"?lua", NULL};
+static struct tnt_module g_module_onlineconf =
+{
 	.name = "onlineconf",
+	.depend_on = g_module_onlineconf_depend_on,
 	.init = init,
 	.check_config = check_config,
 	.reload_config = reload_config,
 };
 
-register_module(onlineconf_mod)
+register_module(g_module_onlineconf)
 register_source()

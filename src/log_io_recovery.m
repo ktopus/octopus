@@ -4805,7 +4805,7 @@ rcvr_config_reload (struct octopus_cfg* _old, struct octopus_cfg* _new)
 // Определение модуля ради зависимостей и реализации реакции на изменение
 // конфигурации
 //
-static const char* g_module_depend_on[] = {"?onlineconf", "wlog", "net", NULL};
+static const char* g_module_depend_on[] = {"net", "?onlineconf", "wlog", NULL};
 static struct tnt_module g_module_rcvr =
 {
 	.name          = "recovery",

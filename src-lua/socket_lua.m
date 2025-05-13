@@ -1389,13 +1389,17 @@ luaO_tcp_acceptor_stop (lua_State* _L)
 	return 0;
 }
 
-int
-luaO_socket_openlib (lua_State* _L)
+/**
+ * @brief Инициализация модуля socket
+ */
+static void
+luaO_module_socket_init ()
 {
 	//
 	// Регистрируем аллокатор для списка сокетов
 	//
-	slab_cache_init (&g_luaO_sbox_entry_cache, sizeof (struct luaO_sbox_entry), SLAB_GROW, "luaO_sbox_entry_cache");
+	slab_cache_init (&g_luaO_sbox_entry_cache, sizeof (struct luaO_sbox_entry),
+					 SLAB_GROW, "luaO_sbox_entry_cache");
 
 	//
 	// Функции LUA-модуля socket.lib
@@ -1412,9 +1416,20 @@ luaO_socket_openlib (lua_State* _L)
 			{NULL, NULL}
 		};
 
-	luaL_register (_L, "socket.lib", lib);
-	lua_pop (_L, 1);
-	return 0;
+	luaL_register (luaO_getrootL (), "socket.lib", lib);
+	lua_pop (luaO_getrootL (), 1);
 }
 
+/**
+ * @brief Инициализация модуля socket
+ */
+static const char* g_module_socket_depend_on[] = {"lua/root", NULL};
+static struct tnt_module g_module_socket =
+{
+	.name      = "lua/socket",
+	.depend_on = g_module_socket_depend_on,
+	.init      = luaO_module_socket_init
+};
+
+register_module (g_module_socket)
 register_source ()

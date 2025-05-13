@@ -918,8 +918,7 @@ udp_acceptor (va_list _ap)
 // Это сборная инициализация всех модулей подсистемы для того, чтобы
 // не расписывать постоянно полный список зависимостей
 //
-static const char* g_module_depend_on[] = {"?onlineconf",
-										   "net/service",
+static const char* g_module_depend_on[] = {"net/service",
 										   "net/service/iproto",
 										   "net/service/iproto/sharded",
 										   NULL};

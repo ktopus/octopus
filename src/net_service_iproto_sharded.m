@@ -18,7 +18,7 @@
 	_(IPROTO_SHARDS_STREAM_OP_TIME, 1) \
 	_(IPROTO_SHARDS_BLOCK_OP      , 2) \
 	_(IPROTO_SHARDS_BLOCK_OP_TIME , 3) \
-	_(IPROTO_SHARDS_TRANSLATE, 4)
+	_(IPROTO_SHARDS_TRANSLATE     , 4)
 
 enum net_service_iproto_stat ENUM_INITIALIZER(STAT);
 static const char* const g_stat_ops[] = ENUM_STR_INITIALIZER(STAT);
@@ -752,7 +752,7 @@ net_service_iproto_sharded_module_init (void)
 	g_statbase = stat_register_static ("stat", g_stat_ops, nelem (g_stat_ops));
 }
 
-static const char* g_module_depend_on[] = {"?onlineconf", "net/service/iproto", NULL};
+static const char* g_module_depend_on[] = {"net/service/iproto", NULL};
 static struct tnt_module g_net_service_iproto_sharded_module =
 {
 	.name         = "net/service/iproto/sharded",

@@ -187,45 +187,87 @@ luaO_require (const char* _fname)
 	//
 	lua_State* L = luaO_getL ();
 
+	//
+	// Загружаем заданный модуль
+	//
 	luaO_pushtraceback (L);
 	lua_getglobal (L, "require");
 	lua_pushstring (L, _fname);
 	if (lua_pcall (L, 1, 0, -3) == 0)
 	{
-		say_info ("Lua module '%s' loaded", _fname);
+		say_info ("lua module '%s' loaded", _fname);
 		lua_pop (L, 1);
 		return 1;
 	}
 
-	const char* err = lua_tostring (L, -1);
-	char buf[64];
-	int r = 0;
-	snprintf (buf, sizeof (buf), "module '%s' not found", _fname);
-	if (strstr (err, buf) == NULL)
-	{
-		say_debug ("luaO_require(%s): failed with '%s'", _fname, err);
-		r = -1;
-	}
+	//
+	// Убираем со стека функцию трассировки
+	//
 	lua_remove (L, -2);
-	return r;
+
+	//
+	// Ошибка загрузки модуля в виде текстового сообщения расположена
+	// на вершине стека
+	//
+	const char* err = lua_tostring (L, -1);
+
+	//
+	// Проверяем, что это не ошибка поиска модуля
+	//
+	{
+		char buf[1024];
+		snprintf (buf, sizeof (buf), "module '%s' not found", _fname);
+		if (err && !strstr (err, buf))
+			return -1;
+	}
+
+	//
+	// Модуль не найден
+	//
+	return 0;
 }
 
 void
 luaO_require_or_panic (const char* _fname, bool _panic_on_missing, const char* _fmt)
 {
-	int r = luaO_require (_fname);
-	if (r == 1)
-		return;
-
-	if ((r == 0) && !_panic_on_missing)
-	{
-		lua_pop (luaO_getL (), 1);
-		return;
-	}
-
+	//
+	// Формат сообщения об ошибке по умолчанию
+	//
 	if (!_fmt)
 		_fmt = "unable to load '%s' lua module: %s";
 
+	//
+	// Загружаем заданный модуль
+	//
+	switch (luaO_require (_fname))
+	{
+		//
+		// Всё ok
+		//
+		case 1:
+			return;
+
+		//
+		// Модуль не найден
+		//
+		case 0:
+			if (!_panic_on_missing)
+			{
+				lua_pop (luaO_getL (), 1);
+				return;
+			}
+			break;
+
+		//
+		// Прочие ошибки загрузки
+		//
+		default:
+			break;
+	}
+
+	//
+	// Фатальная ошибка
+	//
 	panic (_fmt, _fname, lua_tostring (luaO_getL (), -1));
 }
 
@@ -253,13 +295,21 @@ luaO_find_proc ( const char* _fname, u32 _len)
 	return (lua_isnil (luaO_getL (), -1)) ? 0 : 1;
 }
 
-void
-luaO_init ()
+/**
+ * @brief Инициализация корневого контекста LUA
+ *
+ * До запуска всех остальных модулей требуется, чтобы был доступен корневой
+ * контекст LUA, в который и будут загружаться все функции и дополнительные
+ * модули. По максимуму загружаем туда всё, что не требует запуска других
+ * иодулей LUA.
+ */
+static void
+luaO_module_root_init ()
 {
 	assert (!g_rootL);
 
 	//
-	// Создаём корневую LUA-машину
+	// Создаём корневой контекст LUA
 	//
 	g_rootL = luaL_newstate ();
 	if (!g_rootL)
@@ -271,39 +321,14 @@ luaO_init ()
 	lua_atpanic (g_rootL, luaO_panic);
 
 	//
-	// Инициализация базовых LUA-библиотек
+	// Инициализация базовых LUA-библиотек из состава luajit
 	//
 	luaL_openlibs (g_rootL);
-
-	//
-	// Запоминаем функцию трассировки в глобальном контексте для быстрого
-	// вызова
-	//
-	lua_pushcfunction (g_rootL, luaO_traceback);
-	g_traceback_i = luaL_ref (g_rootL, LUA_REGISTRYINDEX);
 
 	//
 	// Регистрация глобальной функций вывода в лог
 	//
 	lua_register (g_rootL, "print", luaO_print);
-
-	//
-	// Инициализация внутренних модулей
-	//
-	luaO_fiber_openlib (g_rootL);
-	luaO_socket_openlib (g_rootL);
-	luaO_iproto_openlib (g_rootL);
-
-	//
-	// Если в конфигурации заданы пути поиска LUA-скриптов, то настраиваем их
-	//
-	if (cfg.lua_path)
-	{
-		lua_getglobal (g_rootL, "package");
-		lua_pushstring (g_rootL, cfg.lua_path);
-		lua_setfield (g_rootL, -2, "path");
-		lua_pop (g_rootL, 1);
-	}
 
 	//
 	// Регистрируем функцию ctime как часть модуля os
@@ -314,20 +339,107 @@ luaO_init ()
 	lua_pop (g_rootL, 1);
 
 	//
-	// Запускаем LUA-скрипт src-lua/prelude.lua с трассировкой ошибок
+	// Запоминаем функцию трассировки в глобальном контексте для быстрого
+	// вызова
 	//
-	luaO_pushtraceback (g_rootL);
-	lua_getglobal (g_rootL, "require");
-	lua_pushliteral (g_rootL, "prelude");
-	if (lua_pcall (g_rootL, 1, 0, -3))
-		panic ("%s: can't load prelude.lua with: %s", __func__, lua_tostring (g_rootL, -1));
+	lua_pushcfunction (g_rootL, luaO_traceback);
+	g_traceback_i = luaL_ref (g_rootL, LUA_REGISTRYINDEX);
 
+	//
+	// Если в конфигурации заданы пути поиска LUA-скриптов, то устанавливаем
+	// их в переменной package.path
+	//
+	if (cfg.lua_path)
+	{
+		lua_getglobal (g_rootL, "package");
+		lua_pushstring (g_rootL, cfg.lua_path);
+		lua_setfield (g_rootL, -2, "path");
+		lua_pop (g_rootL, 1);
+	}
+}
+
+/**
+ * @brief Инициализация LUA-подсистемы octopus
+ *
+ * Заключается в загрузке и выполнении скрипта prelude.lua, который
+ * собственно загружает и инициализирует все базовые компоненты.
+ */
+static void
+luaO_module_init ()
+{
 	//
 	// После загрузки базового функционала можно настроить в качестве
 	// реакции на ошибку выброс исключения, которая не останавливает
 	// работу инстанса
 	//
 	lua_atpanic (g_rootL, luaO_error);
+
+	//
+	// Запускаем встроенный в octopus LUA-скрипт prelude.lua, который
+	// обеспечивает загрузку нужного функционала LUA, который не задан
+	// в виде C-модулей
+	//
+	luaO_require_or_panic ("prelude", true, NULL);
 }
 
+/**
+ * @brief Загрузка init.lua
+ */
+static void
+luaO_module_lua_init ()
+{
+	//
+	// Если есть то запускаем скрипт init.lua, который позволяет
+	// администраторам загрузить и запустить всё, что не требует
+	// дополнительного функционала модулей (например не зависит
+	// от LUA части модуля Box)
+	//
+	luaO_require_or_panic ("init", false, NULL);
+}
+
+/**
+ * @brief Базовая часть инициализации LUA-подсистемы octopus
+ */
+static struct tnt_module g_module_lua_root =
+{
+	.name = "lua/root",
+	.init = luaO_module_root_init
+};
+
+/**
+ * @brief Финальная часть инициализации LUA-подсистемы octopus
+ */
+static const char* g_module_lua_depend_on[] = {"lua/root",
+											   "lua/tbuf",
+											   "lua/fiber",
+											   "lua/socket",
+											   "lua/iproto",
+											   NULL};
+static struct tnt_module g_module_lua =
+{
+	.name      = "lua",
+	.depend_on = g_module_lua_depend_on,
+	.init      = luaO_module_init
+};
+
+/**
+ * @brief Часть инициализации, которая требует инициализации дополнительных
+ *        модулей, которые тоже зависят от LUA подсистемы
+ *
+ * Нужно, чтобы скрипт init.lua грузился уже на полностью загруженной LUA
+ * подсистеме включая дополнительные модули. Те внешние модули, для которых
+ * существенно, чтобы init.lua был загружен до них могут указать lua/init в
+ * своих зависимостях.
+ */
+static const char* g_module_lua_init_depend_on[] = {"?onlineconf", "?stat", NULL};
+static struct tnt_module g_module_lua_init =
+{
+	.name      = "lua/init",
+	.depend_on = g_module_lua_init_depend_on,
+	.init      = luaO_module_lua_init
+};
+
+register_module (g_module_lua_root)
+register_module (g_module_lua)
+register_module (g_module_lua_init)
 register_source ()

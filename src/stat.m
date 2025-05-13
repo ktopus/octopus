@@ -1709,13 +1709,32 @@ stat_init ()
 	ev_timer_init (&g_stat_shift_next, stat_shift_next, cfg.stat_collect_interval,
 				   cfg.stat_collect_delay);
 	ev_timer_start (&g_stat_shift_next);
+}
 
+/**
+ * @brief Запускаем LUA часть модуля stat
+ */
+static void
+stat_module_init ()
+{
 #if CFG_lua_path
 	//
-	// Загружаем в LUA-машину модуль статистики (src-lua/stat.lua)
+	// Загружаем в корневой контекст LUA модуль статистики (stat.lua)
 	//
 	luaO_require_or_panic ("stat", true, NULL);
 #endif
 }
 
+/**
+ * @brief Отдельная инициализация LUA части модуля stat
+ */
+static const char* g_module_stat_depend_on[] = {"?lua", NULL};
+static struct tnt_module g_module_stat =
+{
+	.name      = "stat",
+	.depend_on = g_module_stat_depend_on,
+	.init      = stat_module_init
+};
+
+register_module (g_module_stat)
 register_source ()

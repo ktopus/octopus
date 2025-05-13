@@ -148,13 +148,4 @@ void luaO_require_or_panic (const char* _fname, bool _panic_on_missing, const ch
  */
 int luaO_find_proc (const char* _fname, u32 _len);
 
-/**
- * @brief Инициализация LUA-подсистемы octopus
- *
- * Она сделана явной, так как может занимать много времени и её лучше
- * выполнять в процессе запуска программы, когда ещё не открыты соединения
- * и сервер не принимает запросы.
- */
-void luaO_init ();
-
 #endif

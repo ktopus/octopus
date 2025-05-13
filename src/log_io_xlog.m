@@ -836,7 +836,12 @@ head_read:(struct wlog_state*)_wstate
 	static const char created_by[] = "Created-by:";
 	static const char octopus_vr[] = "Octopus-version:";
 
-	char buf[256];
+	//
+	// ВНИМАНИЕ!!! Буфер должен быть достаточной длины, чтобы вместить все
+	//             заголовки, самый длинный из которых Octopus-version,
+	//             в котором перечислены все вкомпилированные модули
+	//
+	char buf[PATH_MAX];
 	u16 sid;
 	u64 scn;
 
@@ -3177,11 +3182,4 @@ xdir_snap_new (const char* _dirname)
 }
 @end
 
-static const char* g_module_depend_on[] = {"?onlineconf", NULL};
-static struct tnt_module g_xlog_module =
-{
-	.depend_on = g_module_depend_on,
-};
-
-register_module (g_xlog_module)
 register_source ()

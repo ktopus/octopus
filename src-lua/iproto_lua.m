@@ -567,13 +567,17 @@ luaO_iproto_egress_release (struct luaO_iproto_egress* _e)
 	_e->peer = NULL;
 }
 
-int
-luaO_iproto_openlib (lua_State* _L)
+/**
+ * @brief Инициализация функций библиотеки iproto
+ */
+static void
+luaO_module_iproto_init ()
 {
 	//
 	// Регистрируем аллокатор для боксов
 	//
-	slab_cache_init (&g_luaO_iproto_mbox_cache, sizeof (struct iproto_mbox), SLAB_GROW, "luaO_iproto_mbox_cache");
+	slab_cache_init (&g_luaO_iproto_mbox_cache, sizeof (struct iproto_mbox),
+					 SLAB_GROW, "luaO_iproto_mbox_cache");
 
 	//
 	// Функции LUA-модуля iproto.lib
@@ -587,9 +591,20 @@ luaO_iproto_openlib (lua_State* _L)
 			{NULL, NULL}
 		};
 
-	luaL_register (_L, "iproto.lib", lib);
-	lua_pop (_L, 1);
-	return 0;
+	luaL_register (luaO_getrootL (), "iproto.lib", lib);
+	lua_pop (luaO_getrootL (), 1);
 }
 
+/**
+ * @brief Инициализация модуля iproto
+ */
+static const char* g_module_iproto_depend_on[] = {"net", "lua/root", NULL};
+static struct tnt_module g_module_iproto =
+{
+	.name      = "lua/iproto",
+	.depend_on = g_module_iproto_depend_on,
+	.init      = luaO_module_iproto_init
+};
+
+register_module (g_module_iproto)
 register_source ()

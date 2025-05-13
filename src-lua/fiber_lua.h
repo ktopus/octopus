@@ -94,9 +94,4 @@ void luaO_fiber_wake (u32 _fid, void* _arg);
  */
 void luaO_fiber_wake_cancel (u32 _fid);
 
-/**
- * @brief Иницииализация библиотеки fiber.lib
- */
-int luaO_fiber_openlib (lua_State* _L);
-
 #endif

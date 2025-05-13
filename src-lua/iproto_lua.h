@@ -39,9 +39,4 @@ uint32_t luaO_iproto_egress_send_mbox (struct luaO_iproto_egress* _e, struct lua
 void luaO_iproto_egress_close (struct luaO_iproto_egress* _e);
 void luaO_iproto_egress_release (struct luaO_iproto_egress* _e);
 
-/**
- * @brief Инициализация функций библиотеки iproto
- */
-int luaO_iproto_openlib (lua_State* _L);
-
 #endif /* __IPROTO_LUA_H */

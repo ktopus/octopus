@@ -738,18 +738,16 @@ net_service_stop (net_service* _self)
 // Модуль зависит от конфигурации, поэтому инициализация динамическая
 //
 static void
-net_service_init (void)
+net_service_module_init (void)
 {
 	g_statbase = stat_register_any ("stat", net_service_stat, NULL,
 									g_stat_ops, nelem (g_stat_ops));
 }
 
-static const char* g_module_depend_on[] = {"?onlineconf", NULL};
 static struct tnt_module g_net_service_module =
 {
-	.name         = "net/service",
-	.depend_on    = g_module_depend_on,
-	.init         = net_service_init,
+	.name = "net/service",
+	.init = net_service_module_init,
 };
 
 register_module (g_net_service_module)
