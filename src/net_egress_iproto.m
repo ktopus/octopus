@@ -559,6 +559,7 @@ init_with_addr:(const struct sockaddr_in*)_addr
 	assert (_addr);
 
 	[super init_with_addr:_addr];
+	net_io_set (self, net_egress_iproto_received, NULL);
 
 	ev_timer_init  (&m_cleanup_ev, net_egress_iproto_cleanup, 0, 1/*раз в секунду*/);
 	ev_timer_start (&m_cleanup_ev);
