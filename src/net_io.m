@@ -44,12 +44,12 @@ net_io_recv (ev_io* _ev, int _events _unused_)
 	ssize_t r = net_rbuf_recv (io->m_fd, &io->m_rbuf, cfg.input_buffer_size);
 
 	//
-	// Если были приняты какие-то данные, то в любом случае пытаемся
-	// их обработать
+	// Если были приняты какие-то данные, то вызываем дополнительную
+	// функцию обработки
 	//
 	bool rcvd = true;
-	if (r > 0)
-		rcvd = [io received:r];
+	if ((r > 0) && io->m_areceived)
+		rcvd = io->m_areceived (io, r);
 
 	//
 	// При ошибке или если вернулся 0 (соединение закрыто с другой
@@ -88,12 +88,12 @@ net_io_send (ev_io* _ev, int _events _unused_)
 	ssize_t r = net_wbuf_writev (io->m_fd, &io->m_wbuf);
 
 	//
-	// Если были отправлены какие-то данные, то в любом случае пытаемся
-	// это обработать
+	// Если были отправлены какие-то данные, то вызываем дополнительную
+	// функцию обработки
 	//
 	bool sndd = true;
-	if (r > 0)
-		sndd = [io sended:r];
+	if ((r > 0) && io->m_asended)
+		sndd = io->m_asended (io, r);
 
 	//
 	// При ошибке или если вернулся 0 (соединение закрыто с другой
@@ -158,18 +158,13 @@ close
 	net_io_close (self);
 }
 
--(bool)
-received:(int)_bytes
+void
+net_io_set (net_io* _io, net_io_action* _received, net_io_action* _sended)
 {
-	(void)_bytes;
-	return true;
-}
+	assert (_io);
 
--(bool)
-sended:(int)_bytes
-{
-	(void)_bytes;
-	return true;
+	_io->m_areceived = _received;
+	_io->m_asended   = _sended;
 }
 
 void

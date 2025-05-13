@@ -40,6 +40,7 @@ init_with_fd:(int)_fd service:(net_service*)_s
 	assert (_s);
 
 	[super init];
+	net_io_set (self, net_ingress_received, net_ingress_sended);
 
 	++g_net_ingress_cnt;
 	stat_sum_static (g_statbase, NET_CONNECTED, 1);
@@ -79,23 +80,21 @@ close
 	m_service = nil;
 }
 
--(bool)
-received:(int)_bytes
+bool
+net_ingress_received (net_io* _io, ssize_t _bytes)
 {
-	if (![super received:_bytes])
-		return false;
+	assert (_io);
+
+	net_ingress* self = (net_ingress*)_io;
 
 	stat_sum_static (g_statbase, NET_READ, _bytes);
-	net_service_inque (m_service, self);
+	net_service_inque (self->m_service, self);
 	return true;
 }
 
--(bool)
-sended:(int)_bytes
+bool
+net_ingress_sended (net_io* _io _unused_, ssize_t _bytes)
 {
-	if (![super sended:_bytes])
-		return false;
-
 	stat_sum_static (g_statbase, NET_WRITTEN, _bytes);
 	return true;
 }

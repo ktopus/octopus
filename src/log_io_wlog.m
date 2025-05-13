@@ -1261,12 +1261,10 @@ pack_submit:(struct wlog_pack*)_pack
 	-(WLog*) init_with_wstate:(const struct wlog_state*)_wstate;
 
 	/**
-	 * @name Реализация функций ввода/вывода для net_io
+	 * @name Реализация методов для net_io
 	 */
 	/** @{*/
 	-(void) close;
-	-(bool) received:(int)_bytes;
-	-(bool) sended:(int)_bytes;
 	/** @}*/
 
 	/**
@@ -1284,61 +1282,13 @@ pack_submit:(struct wlog_pack*)_pack
 @end
 
 @implementation WLog
--(WLog*)
-init_with_wstate:(const struct wlog_state*)_wstate
+static bool
+wlog_received (net_io* _io, ssize_t _bytes _unused_)
 {
-	assert (_wstate);
-	assert (_wstate->lsn > 0);
+	assert (_io);
 
-	[super init];
+	WLog* self = (WLog*)_io;
 
-	memcpy (&m_wstate, _wstate, sizeof (m_wstate));
-	m_epoch = 1;
-	m_seq   = 0;
-	TAILQ_INIT (&m_queue);
-
-	//
-	// Журнал должен позволять хранить не меньше 4-х записей
-	//
-	if (cfg.rows_per_wal <= 4)
-		panic ("%s: inacceptable value of 'rows_per_wal'", __func__);
-
-	//
-	// Запускаем процесс сохранения записей на диск
-	//
-	m_wlog_pipe = spawn_child ("wlog_run", _wlog_run, -1, &m_wstate, sizeof (m_wstate));
-	if (m_wlog_pipe.pid < 0)
-		panic ("%s: unable to start WLOG writer", __func__);
-
-	//
-	// Настраиваем буферезированный ввод/вывод для обмена данными
-	// с дочерним процессом
-	//
-	net_io_setfd (self, m_wlog_pipe.fd);
-	return self;
-}
-
--(void)
-close
-{
-	[super close];
-
-	//
-	// Любое закрытие сокета обмена данными с процессом записи на диск
-	// означает невозможность продолжать работу. Рассылаем всем фолловерам
-	// сообщение что данный инстанс больше не может быть лидером
-	//
-	rcvr_notify_forceall (MSG_PING_NL);
-
-	//
-	// Падаем с сообщением
-	//
-	panic_syserror ("%s: write to WLOG failed", __func__);
-}
-
--(bool)
-received:(int)_bytes
-{
 	//
 	// Буфер с полученными данными
 	//
@@ -1363,7 +1313,7 @@ received:(int)_bytes
 		//
 		// Первый пакет, для которого ждём ответы
 		//
-		struct wlog_pack* pack = TAILQ_FIRST (&m_queue);
+		struct wlog_pack* pack = TAILQ_FIRST (&self->m_queue);
 
 		//
 		// Здесь возможно получение ответа на пакет, которого уже нет в очереди,
@@ -1417,7 +1367,7 @@ received:(int)_bytes
 				// сохранённой записи
 				//
 				if (reply->lsn > 0)
-					m_wstate.lsn = reply->lsn;
+					self->m_wstate.lsn = reply->lsn;
 				//
 				// ... и состояние шарда, если оно определялось записью.
 				// Которое может быть в том числе и сброшено в 0 командой
@@ -1425,7 +1375,7 @@ received:(int)_bytes
 				// для шарда процесс записи на диск
 				//
 				if (pack->shard_id < MAX_SHARDS)
-					m_wstate.scn[pack->shard_id] = reply->scn;
+					self->m_wstate.scn[pack->shard_id] = reply->scn;
 
 				//
 				// ... и запускаем соответствующую нить с передачей ей ответа
@@ -1459,7 +1409,7 @@ received:(int)_bytes
 				//
 				struct wlog_pack* pack0;
 				struct wlog_pack* tmp;
-				TAILQ_FOREACH_REVERSE_SAFE (pack0, &m_queue, wlog_pack_tailq, link, tmp)
+				TAILQ_FOREACH_REVERSE_SAFE (pack0, &self->m_queue, wlog_pack_tailq, link, tmp)
 				{
 					//
 					// Если число сохранённых записей больше нуля, то ответ должен
@@ -1472,7 +1422,7 @@ received:(int)_bytes
 					// Эпоха пакетов должна быть равна текущей эпохе объекта
 					// сохранения записей в журнале
 					//
-					assert (pack0->epoch == m_epoch);
+					assert (pack0->epoch == self->m_epoch);
 
 					//
 					// Сообщение об ошибке
@@ -1504,7 +1454,7 @@ received:(int)_bytes
 				// что и процесс сохранения записей, который передал нам свою
 				// новую эпоху в ответе на запрос
 				//
-				m_epoch = reply->epoch;
+				self->m_epoch = reply->epoch;
 			}
 		}
 
@@ -1521,13 +1471,60 @@ received:(int)_bytes
 	if (tbuf_len (rbuf) == 0)
 		net_rbuf_reset (rbuf);
 
-	return [super received:_bytes];
+	return true;
 }
 
--(bool)
-sended:(int)_bytes
+-(WLog*)
+init_with_wstate:(const struct wlog_state*)_wstate
 {
-	return [super sended:_bytes];
+	assert (_wstate);
+	assert (_wstate->lsn > 0);
+
+	[super init];
+	net_io_set (self, wlog_received, NULL);
+
+	memcpy (&m_wstate, _wstate, sizeof (m_wstate));
+	m_epoch = 1;
+	m_seq   = 0;
+	TAILQ_INIT (&m_queue);
+
+	//
+	// Журнал должен позволять хранить не меньше 4-х записей
+	//
+	if (cfg.rows_per_wal <= 4)
+		panic ("%s: inacceptable value of 'rows_per_wal'", __func__);
+
+	//
+	// Запускаем процесс сохранения записей на диск
+	//
+	m_wlog_pipe = spawn_child ("wlog_run", _wlog_run, -1, &m_wstate, sizeof (m_wstate));
+	if (m_wlog_pipe.pid < 0)
+		panic ("%s: unable to start WLOG writer", __func__);
+
+	//
+	// Настраиваем буферезированный ввод/вывод для обмена данными
+	// с дочерним процессом
+	//
+	net_io_setfd (self, m_wlog_pipe.fd);
+	return self;
+}
+
+-(void)
+close
+{
+	[super close];
+
+	//
+	// Любое закрытие сокета обмена данными с процессом записи на диск
+	// означает невозможность продолжать работу. Рассылаем всем фолловерам
+	// сообщение что данный инстанс больше не может быть лидером
+	//
+	rcvr_notify_forceall (MSG_PING_NL);
+
+	//
+	// Падаем с сообщением
+	//
+	panic_syserror ("%s: write to WLOG failed", __func__);
 }
 
 -(pid_t)
@@ -1656,7 +1653,10 @@ pack_submit:(struct wlog_pack*)_pack
 	assert (_pack == TAILQ_LAST (&m_queue, wlog_pack_tailq));
 
 	//
-	// Включаем в расписание отправку данных из буфера
+	// Включаем в расписание отправку данных из буфера. В отличии
+	// от net_ingress* используем отправку данных по готовности
+	// сокета для того, чтобы собрать побольше данных в один блок
+	// и отправить в следующем цикле обработки событий
 	//
 	net_io_start (self, EV_WRITE);
 

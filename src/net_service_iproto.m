@@ -51,6 +51,8 @@ init_with_fd:(int)_fd service:(net_service_iproto*)_s
 	stat_sum_static (g_statbase, IPROTO_CONNECTED, 1);
 
 	[super init_with_fd:_fd service:_s];
+	net_io_set (self, net_ingress_iproto_received, net_ingress_iproto_sended);
+
 	LIST_INIT (&m_waiting);
 	return self;
 }
@@ -73,10 +75,12 @@ close
 	net_ingress_iproto_close (self);
 }
 
--(bool)
-received:(int)_bytes
+bool
+net_ingress_iproto_received (net_io* _io, ssize_t _bytes)
 {
-	if (![super received:_bytes])
+	assert (_io);
+
+	if (!net_ingress_received (_io, _bytes))
 		return false;
 
 	stat_sum_static (g_statbase, IPROTO_READ, _bytes);
@@ -84,7 +88,7 @@ received:(int)_bytes
 	//
 	// Буфер ввода
 	//
-	struct tbuf* rbuf = net_io_rbuf (self);
+	struct tbuf* rbuf = net_io_rbuf (_io);
 
 	//
 	// Если не успеваем выгребать данные для обработки, то тормозим
@@ -95,17 +99,19 @@ received:(int)_bytes
 	{
 		say_warn ("%s: input buffer overflow %i (%i), temporarely stop "
 				  "receiving data from %s", __func__, tbuf_len (rbuf),
-				  cfg.input_high_watermark, net_fd_name (net_io_getfd (self)));
-		net_io_stop (self, EV_READ);
+				  cfg.input_high_watermark, net_fd_name (net_io_getfd (_io)));
+		net_io_stop (_io, EV_READ);
 	}
 
 	return true;
 }
 
--(bool)
-sended:(int)_bytes
+bool
+net_ingress_iproto_sended (net_io* _io, ssize_t _bytes)
 {
-	if (![super sended:_bytes])
+	assert (_io);
+
+	if (!net_ingress_sended (_io, _bytes))
 		return false;
 
 	stat_sum_static (g_statbase, IPROTO_WRITTEN, _bytes);
@@ -113,8 +119,8 @@ sended:(int)_bytes
 	//
 	// Буфера вывода/вывода
 	//
-	struct tbuf*     rbuf = net_io_rbuf (self);
-	struct net_wbuf* wbuf = net_io_wbuf (self);
+	struct tbuf*     rbuf = net_io_rbuf (_io);
+	struct net_wbuf* wbuf = net_io_wbuf (_io);
 
 	//
 	// Если не успеваем отправлять данные клиенту, то приостанавливаем
@@ -124,8 +130,8 @@ sended:(int)_bytes
 	{
 		say_warn ("%s: output buffer overflow %zu (%i), temporarely stop "
 				  "receiving data from %s", __func__, wbuf->bytes,
-				  cfg.output_high_watermark, net_fd_name (net_io_getfd (self)));
-		net_io_stop (self, EV_READ);
+				  cfg.output_high_watermark, net_fd_name (net_io_getfd (_io)));
+		net_io_stop (_io, EV_READ);
 	}
 
 	//
@@ -139,10 +145,10 @@ sended:(int)_bytes
 		// приостановлен, чтобы не забивать лог бессмысленными сообщениями
 		// о возобовлении того, что и так работает
 		//
-		if (!(net_io_state (self)&EV_READ))
+		if (!(net_io_state (_io)&EV_READ))
 			say_info ("%s: start receiving data from %s", __func__,
-					  net_fd_name (net_io_getfd (self)));
-		net_io_start (self, EV_READ);
+					  net_fd_name (net_io_getfd (_io)));
+		net_io_start (_io, EV_READ);
 	}
 
 	return true;

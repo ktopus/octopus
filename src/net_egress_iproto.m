@@ -579,11 +579,12 @@ free
 	return [super free];
 }
 
--(bool)
-received:(int)_bytes
+bool
+net_egress_iproto_received (net_io* _io, ssize_t _bytes _unused_)
 {
-	if (![super received:_bytes])
-		return false;
+	assert (_io);
+
+	net_egress_iproto* self = (net_egress_iproto*)_io;
 
 	//
 	// При приходе данных разбираем все полностью полученные сообщения
@@ -601,12 +602,6 @@ received:(int)_bytes
 		net_rbuf_reset (net_io_rbuf (self));
 
 	return true;
-}
-
--(bool)
-sended:(int)_bytes
-{
-	return [super sended:_bytes];
 }
 
 void
