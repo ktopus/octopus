@@ -1370,7 +1370,7 @@ feeder_check (struct octopus_cfg* _cfg)
 	return errors;
 }
 
-static const char* g_feeder_depend_on[] = {"?onlineconf", "spawner", NULL};
+static const char* g_feeder_depend_on[] = {"spawner", "?onlineconf", NULL};
 static struct tnt_module g_feeder_module =
 {
 	.name         = "feeder",
