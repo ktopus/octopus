@@ -944,16 +944,324 @@ snap_insert_row (struct object_space* _osp, size_t _cardinality, const void* _da
 	}
 }
 
-static void box_init (void);
-static int box_config_check (struct octopus_cfg* _new);
-static void box_config_reload (struct octopus_cfg* _old, struct octopus_cfg* _new);
-static id<Executor> box_create (id<Shard> _shard);
+/**
+ * @brief Обработчик изменений БД для сервиса только-чтение
+ *
+ * Не выбрасываем исключения чтобы не засорять лог. Просто отправляем
+ * сообщение клиенту.
+ */
+static void
+box_roerr (struct net_wbuf* _wbuf, const struct iproto* _req, void* _data _unused_)
+{
+	iproto_error (_wbuf, _req, ERR_CODE_NODE_IS_RO, "updates are forbidden");
+}
+
+/**
+ * @brief Регистрация обработчиков первичного сервиса
+ */
+static void
+box_init_primary (net_service_iproto_sharded* _primary)
+{
+	assert (_primary);
+
+	//
+	// Регистрируем обработчики выборок
+	//
+	// Эти обработчики никогда не встают на ожидании каких-либо событий,
+	// поэтому они выполняются в основной нити обработки запросов без
+	// передачи их в нити "воркеры", поскольку это бессмыслено
+	//
+	net_service_iproto_register_full (_primary, NOP, "box_NOP", box_select_cb, NULL,
+											NET_SERVICE_IPROTO_NONBLOCK);
+	net_service_iproto_register_full (_primary, SELECT, "box_SELECT", box_select_cb, NULL,
+											NET_SERVICE_IPROTO_NONBLOCK);
+	net_service_iproto_register_full (_primary, SELECT_LIMIT, "box_SELECT_LIMIT", box_select_cb, NULL,
+											NET_SERVICE_IPROTO_NONBLOCK);
+
+	//
+	// Регистрируем обработчики команд модификации данных
+	//
+	// Данные команды запускаются в отдельных нитях, так как они могут повисать
+	// на ожидании в [shard submit:len:data]. В момент ожидания управление будет
+	// передано другим нитям обработки запросов
+	//
+	// Поскольку это команды модификации данных, то они могут быть запущены
+	// только на лидере шарда. Для этого регистрируем их с флагом IPROTO_ON_LEADER.
+	// Поскольку у нас реализованы транзакции, то данные обработчики могут
+	// выполняться "параллельно" добавляя новые модификации после предыдущих.
+	// При этом модификации никогда не смешиваются, а выстраиваются в очередь.
+	// Если возникнет сбой в одном из запросов, то будут отменены его модификации
+	// и модификации, сделанные всеми последующими запросами. Транзакции позволяют
+	// регистрировать обработчики без указания флага IPROTO_WLOCK и выполнять
+	// запросы "параллельно"
+	//
+	net_service_iproto_register_full (_primary, INSERT, "box_INSERT", box_cb, NULL,
+									  NET_SERVICE_IPROTO_SHARDED_ONLEADER);
+	net_service_iproto_register_full (_primary, UPDATE_FIELDS, "box_UPDATE_FIELDS", box_cb, NULL,
+									  NET_SERVICE_IPROTO_SHARDED_ONLEADER);
+	net_service_iproto_register_full (_primary, DELETE, "box_DELETE", box_cb, NULL,
+									  NET_SERVICE_IPROTO_SHARDED_ONLEADER);
+	net_service_iproto_register_full (_primary, DELETE_1_3, "box_DELETE_1_3", box_cb, NULL,
+									  NET_SERVICE_IPROTO_SHARDED_ONLEADER);
+
+	//
+	// Регистрируем обработчики команд модификации структуры данных
+	//
+	// Данные обработчики хотя и выполняются в рамках транзакций однако требуют
+	// работы в режиме исключительного доступа к шарду и могут выполняться только
+	// на мастере, поэтому регистрируем их с флагами IPROTO_ON_LEADER и IPROTO_WLOCK
+	//
+	net_service_iproto_register_full (_primary, CREATE_OBJECT_SPACE, "box_CREATE_OBJECT_SPACE", box_meta_cb, NULL,
+									  NET_SERVICE_IPROTO_SHARDED_ONLEADER|
+									  NET_SERVICE_IPROTO_SHARDED_WLOCK);
+	net_service_iproto_register_full (_primary, CREATE_INDEX, "box_CREATE_INDEX", box_meta_cb, NULL,
+									  NET_SERVICE_IPROTO_SHARDED_ONLEADER|
+									  NET_SERVICE_IPROTO_SHARDED_WLOCK);
+	net_service_iproto_register_full (_primary, DROP_OBJECT_SPACE, "box_DROP_OBJECT_SPACE", box_meta_cb, NULL,
+									  NET_SERVICE_IPROTO_SHARDED_ONLEADER|
+									  NET_SERVICE_IPROTO_SHARDED_WLOCK);
+	net_service_iproto_register_full (_primary, DROP_INDEX, "box_DROP_INDEX", box_meta_cb, NULL,
+									  NET_SERVICE_IPROTO_SHARDED_ONLEADER|
+									  NET_SERVICE_IPROTO_SHARDED_WLOCK);
+	net_service_iproto_register_full (_primary, TRUNCATE, "box_TRUNCATE", box_meta_cb, NULL,
+									  NET_SERVICE_IPROTO_SHARDED_ONLEADER|
+									  NET_SERVICE_IPROTO_SHARDED_WLOCK);
+
+#if CFG_lua_path
+	//
+	// LUA-скрипты, которые могут менять данные запускаются только на лидере.
+	// Таким образом гарантируется, что поведение octopus4 с точки зрения
+	// клиентов octopus3 не меняется
+	//
+	net_service_iproto_register_full (_primary, EXEC_LUA, "box_EXEC_LUA", box_proc_cb, NULL,
+									  NET_SERVICE_IPROTO_SHARDED_ONLEADER);
+
+	//
+	// LUA-скрипты, которые только выбирают данные запускаются на лидере или
+	// фолловерах. При этом они выполняются в основном потоке обработки запроса
+	// и не передаются воркерам (аналогично SELECT-запросам)
+	//
+	net_service_iproto_register_full (_primary, EXEC_LUA_RO, "box_EXEC_LUA_RO", box_proc_cb, NULL,
+									  NET_SERVICE_IPROTO_NONBLOCK);
+#endif
+}
+
+/**
+ * @brief Регистрация обработчиков вторичного сервиса
+ */
+static void
+box_init_secondary (net_service_iproto_sharded* _secondary)
+{
+	//
+	// Если задан вторичный сервис для обработки @a iproto-запросов. Все операции
+	// через второй порт выполняются только локально и не проксируются (это
+	// свзано с тем, что проксирование всегда выполняется только на первичный
+	// порт)
+	//
+	if (_secondary)
+	{
+		//
+		// Разрешены операции выборки данных
+		//
+		net_service_iproto_register (_secondary, NOP, box_select_cb,
+									 NET_SERVICE_IPROTO_SHARDED_LOCAL|
+									 NET_SERVICE_IPROTO_NONBLOCK);
+		net_service_iproto_register (_secondary, SELECT, box_select_cb,
+									 NET_SERVICE_IPROTO_SHARDED_LOCAL|
+									 NET_SERVICE_IPROTO_NONBLOCK);
+		net_service_iproto_register (_secondary, SELECT_LIMIT, box_select_cb,
+									 NET_SERVICE_IPROTO_SHARDED_LOCAL|
+									 NET_SERVICE_IPROTO_NONBLOCK);
+
+		//
+		// Операции модификации данных заблокированы
+		//
+		net_service_iproto_register (_secondary, INSERT, box_roerr,
+									 NET_SERVICE_IPROTO_SHARDED_LOCAL|
+									 NET_SERVICE_IPROTO_NONBLOCK);
+		net_service_iproto_register (_secondary, UPDATE_FIELDS, box_roerr,
+									 NET_SERVICE_IPROTO_SHARDED_LOCAL|
+									 NET_SERVICE_IPROTO_NONBLOCK);
+		net_service_iproto_register (_secondary, DELETE, box_roerr,
+									 NET_SERVICE_IPROTO_SHARDED_LOCAL|
+									 NET_SERVICE_IPROTO_NONBLOCK);
+		net_service_iproto_register (_secondary, DELETE_1_3, box_roerr,
+									 NET_SERVICE_IPROTO_SHARDED_LOCAL|
+									 NET_SERVICE_IPROTO_NONBLOCK);
+		net_service_iproto_register (_secondary, CREATE_OBJECT_SPACE, box_roerr,
+									 NET_SERVICE_IPROTO_SHARDED_LOCAL|
+									 NET_SERVICE_IPROTO_NONBLOCK);
+		net_service_iproto_register (_secondary, CREATE_INDEX, box_roerr,
+									 NET_SERVICE_IPROTO_SHARDED_LOCAL|
+									 NET_SERVICE_IPROTO_NONBLOCK);
+		net_service_iproto_register (_secondary, DROP_OBJECT_SPACE, box_roerr,
+									 NET_SERVICE_IPROTO_SHARDED_LOCAL|
+									 NET_SERVICE_IPROTO_NONBLOCK);
+		net_service_iproto_register (_secondary, DROP_INDEX, box_roerr,
+									 NET_SERVICE_IPROTO_SHARDED_LOCAL|
+									 NET_SERVICE_IPROTO_NONBLOCK);
+		net_service_iproto_register (_secondary, TRUNCATE, box_roerr,
+									 NET_SERVICE_IPROTO_SHARDED_LOCAL|
+									 NET_SERVICE_IPROTO_NONBLOCK);
+
+#if CFG_lua_path
+		//
+		// LUA-скрипты, которые могут менять данные заблокированы
+		//
+		net_service_iproto_register (_secondary, EXEC_LUA, box_roerr,
+									 NET_SERVICE_IPROTO_SHARDED_LOCAL|
+									 NET_SERVICE_IPROTO_NONBLOCK);
+
+		//
+		// На втором порту можно выполнять LUA-скрипты только в режиме
+		// только-чтение
+		//
+		net_service_iproto_register (_secondary, EXEC_LUA_RO, box_proc_cb,
+									 NET_SERVICE_IPROTO_SHARDED_LOCAL|
+									 NET_SERVICE_IPROTO_NONBLOCK);
+#endif
+	}
+}
+
+/**
+ * @brief Вторая часть инициализации
+ */
+static void
+box_init_finalize (net_service_iproto_sharded* _primary,
+				   net_service_iproto_sharded* _secondary,
+				   void* _data _unused_)
+{
+	say_info ("%s: %s start initialization ...", __func__, g_module_name);
+
+	box_init_primary (_primary);
+	box_init_secondary (_secondary);
+
+	say_info ("%s: %s fully initialized", __func__, g_module_name);
+}
+
+/**
+ * @brief Первая часть инициализации, которая непосредственно
+ *        вызывается для инициализации модуля
+ */
+static void
+box_init (void)
+{
+	//
+	// Инициализация системы управления памятью для box_phi и box_phi_cell
+	//
+	phi_cache_init ();
+
+	//
+	// Инициализация подсистемы печати
+	//
+	box_print_init ();
+
+#if CFG_lua_path
+	//
+	// Догружаем в LUA дополнительный функционал для работы модуля
+	// Box (из moonbox.m)
+	//
+	luaT_box_init ();
+#endif
+
+	//
+	// Запрашиваем модуль Recovery сделать начальный запуск и вызвать нас с
+	// заданной функцией после запуска в работу
+	//
+	rcvr_run (box_init_finalize, NULL);
+}
+
+/**
+ * @brief Проверка конфигурации
+ */
+static int
+box_config_check (struct octopus_cfg* _new)
+{
+	int errors = 0;
+
+	if (_new->object_space != NULL)
+	{
+		for (u16 i = 0; i < OBJECT_SPACE_MAX; ++i)
+		{
+			if (_new->object_space[i] == NULL)
+				break;
+
+			if (!CNF_STRUCT_DEFINED (_new->object_space[i]))
+				continue;
+
+			if (_new->object_space[i]->shards)
+			{
+				for (struct octopus_cfg_object_space_shards** p = _new->object_space[i]->shards; p && *p; ++p)
+				{
+					if (!CNF_STRUCT_DEFINED (*p))
+						continue;
+
+					if (((*p)->sid < 0) || ((*p)->sid >= MAX_SHARDS))
+					{
+							say_error ("%s: sid:%"PRIi32" of object_space:%"PRIu16" is out of range [0, %i]",
+									   __func__, (*p)->sid, i, MAX_SHARDS - 1);
+							++errors;
+					}
+				}
+			}
+
+			if (!_new->object_space[i]->index)
+			{
+				say_error ("%s: (object_space = %"PRIu32") at least one index must be defined",
+						   __func__, i);
+				++errors;
+			}
+
+			for (int j = 0; j < MAX_IDX; ++j)
+			{
+				if (!_new->object_space[i]->index[j])
+					break;
+
+				if (!CNF_STRUCT_DEFINED (_new->object_space[i]->index[j]))
+					continue;
+
+				struct index_conf* ic = cfg_box2index_conf (_new->object_space[i]->index[j], i, j, 0);
+				if (!ic)
+					++errors;
+				free (ic);
+			}
+		}
+	}
+
+	return (errors > 0) ? -1 : 0;
+}
+
+/**
+ * @brief Перезагрузка конфигурации
+ */
+static void
+box_config_reload (struct octopus_cfg* _old _unused_, struct octopus_cfg* _new _unused_)
+{
+	//
+	// Пока здесь ничего не делаем, так как конфигурация модуля Box не
+	// меняется на лету
+	//
+}
+
+/**
+ * @brief Создать блок управления состоянием для заданного
+ *        шарда
+ */
+static id<Executor>
+box_create (id<Shard> _shard)
+{
+	return [[Box alloc] init_with_shard:_shard];
+}
 
 //
-// Гарантируем инициализацию модулей конфигурации и Recovery до данного
-// модуля
+// Гарантируем инициализацию модулей lua, конфигурации и Recovery до
+// данного модуля. На всякий случай требуем, чтобы init.lua был загружен
+// до box_*.lua (lua/init в зависимостях)
 //
-static const char* g_module_depend_on[] = {"?onlineconf", "recovery", NULL};
+static const char* g_module_depend_on[] = {"?lua",
+										   "?lua/init",
+										   "?onlineconf",
+										   "recovery", NULL};
 static struct tnt_module g_module_box =
 {
 	.name          = g_module_name,
@@ -1722,321 +2030,6 @@ free
 	return [super free];
 }
 @end
-
-/**
- * @brief Обработчик изменений БД для сервиса только-чтение
- *
- * Не выбрасываем исключения чтобы не засорять лог. Просто отправляем
- * сообщение клиенту.
- */
-static void
-box_roerr (struct net_wbuf* _wbuf, const struct iproto* _req, void* _data _unused_)
-{
-	iproto_error (_wbuf, _req, ERR_CODE_NODE_IS_RO, "updates are forbidden");
-}
-
-/**
- * @brief Регистрация обработчиков первичного сервиса
- */
-static void
-box_init_primary (net_service_iproto_sharded* _primary)
-{
-	assert (_primary);
-
-	//
-	// Регистрируем обработчики выборок
-	//
-	// Эти обработчики никогда не встают на ожидании каких-либо событий,
-	// поэтому они выполняются в основной нити обработки запросов без
-	// передачи их в нити "воркеры", поскольку это бессмыслено
-	//
-	net_service_iproto_register_full (_primary, NOP, "box_NOP", box_select_cb, NULL,
-											NET_SERVICE_IPROTO_NONBLOCK);
-	net_service_iproto_register_full (_primary, SELECT, "box_SELECT", box_select_cb, NULL,
-											NET_SERVICE_IPROTO_NONBLOCK);
-	net_service_iproto_register_full (_primary, SELECT_LIMIT, "box_SELECT_LIMIT", box_select_cb, NULL,
-											NET_SERVICE_IPROTO_NONBLOCK);
-
-	//
-	// Регистрируем обработчики команд модификации данных
-	//
-	// Данные команды запускаются в отдельных нитях, так как они могут повисать
-	// на ожидании в [shard submit:len:data]. В момент ожидания управление будет
-	// передано другим нитям обработки запросов
-	//
-	// Поскольку это команды модификации данных, то они могут быть запущены
-	// только на лидере шарда. Для этого регистрируем их с флагом IPROTO_ON_LEADER.
-	// Поскольку у нас реализованы транзакции, то данные обработчики могут
-	// выполняться "параллельно" добавляя новые модификации после предыдущих.
-	// При этом модификации никогда не смешиваются, а выстраиваются в очередь.
-	// Если возникнет сбой в одном из запросов, то будут отменены его модификации
-	// и модификации, сделанные всеми последующими запросами. Транзакции позволяют
-	// регистрировать обработчики без указания флага IPROTO_WLOCK и выполнять
-	// запросы "параллельно"
-	//
-	net_service_iproto_register_full (_primary, INSERT, "box_INSERT", box_cb, NULL,
-									  NET_SERVICE_IPROTO_SHARDED_ONLEADER);
-	net_service_iproto_register_full (_primary, UPDATE_FIELDS, "box_UPDATE_FIELDS", box_cb, NULL,
-									  NET_SERVICE_IPROTO_SHARDED_ONLEADER);
-	net_service_iproto_register_full (_primary, DELETE, "box_DELETE", box_cb, NULL,
-									  NET_SERVICE_IPROTO_SHARDED_ONLEADER);
-	net_service_iproto_register_full (_primary, DELETE_1_3, "box_DELETE_1_3", box_cb, NULL,
-									  NET_SERVICE_IPROTO_SHARDED_ONLEADER);
-
-	//
-	// Регистрируем обработчики команд модификации структуры данных
-	//
-	// Данные обработчики хотя и выполняются в рамках транзакций однако требуют
-	// работы в режиме исключительного доступа к шарду и могут выполняться только
-	// на мастере, поэтому регистрируем их с флагами IPROTO_ON_LEADER и IPROTO_WLOCK
-	//
-	net_service_iproto_register_full (_primary, CREATE_OBJECT_SPACE, "box_CREATE_OBJECT_SPACE", box_meta_cb, NULL,
-									  NET_SERVICE_IPROTO_SHARDED_ONLEADER|
-									  NET_SERVICE_IPROTO_SHARDED_WLOCK);
-	net_service_iproto_register_full (_primary, CREATE_INDEX, "box_CREATE_INDEX", box_meta_cb, NULL,
-									  NET_SERVICE_IPROTO_SHARDED_ONLEADER|
-									  NET_SERVICE_IPROTO_SHARDED_WLOCK);
-	net_service_iproto_register_full (_primary, DROP_OBJECT_SPACE, "box_DROP_OBJECT_SPACE", box_meta_cb, NULL,
-									  NET_SERVICE_IPROTO_SHARDED_ONLEADER|
-									  NET_SERVICE_IPROTO_SHARDED_WLOCK);
-	net_service_iproto_register_full (_primary, DROP_INDEX, "box_DROP_INDEX", box_meta_cb, NULL,
-									  NET_SERVICE_IPROTO_SHARDED_ONLEADER|
-									  NET_SERVICE_IPROTO_SHARDED_WLOCK);
-	net_service_iproto_register_full (_primary, TRUNCATE, "box_TRUNCATE", box_meta_cb, NULL,
-									  NET_SERVICE_IPROTO_SHARDED_ONLEADER|
-									  NET_SERVICE_IPROTO_SHARDED_WLOCK);
-
-#if CFG_lua_path
-	//
-	// LUA-скрипты, которые могут менять данные запускаются только на лидере.
-	// Таким образом гарантируется, что поведение octopus4 с точки зрения
-	// клиентов octopus3 не меняется
-	//
-	net_service_iproto_register_full (_primary, EXEC_LUA, "box_EXEC_LUA", box_proc_cb, NULL,
-									  NET_SERVICE_IPROTO_SHARDED_ONLEADER);
-
-	//
-	// LUA-скрипты, которые только выбирают данные запускаются на лидере или
-	// фолловерах. При этом они выполняются в основном потоке обработки запроса
-	// и не передаются воркерам (аналогично SELECT-запросам)
-	//
-	net_service_iproto_register_full (_primary, EXEC_LUA_RO, "box_EXEC_LUA_RO", box_proc_cb, NULL,
-									  NET_SERVICE_IPROTO_NONBLOCK);
-#endif
-}
-
-/**
- * @brief Регистрация обработчиков вторичного сервиса
- */
-static void
-box_init_secondary (net_service_iproto_sharded* _secondary)
-{
-	//
-	// Если задан вторичный сервис для обработки @a iproto-запросов. Все операции
-	// через второй порт выполняются только локально и не проксируются (это
-	// свзано с тем, что проксирование всегда выполняется только на первичный
-	// порт)
-	//
-	if (_secondary)
-	{
-		//
-		// Разрешены операции выборки данных
-		//
-		net_service_iproto_register (_secondary, NOP, box_select_cb,
-									 NET_SERVICE_IPROTO_SHARDED_LOCAL|
-									 NET_SERVICE_IPROTO_NONBLOCK);
-		net_service_iproto_register (_secondary, SELECT, box_select_cb,
-									 NET_SERVICE_IPROTO_SHARDED_LOCAL|
-									 NET_SERVICE_IPROTO_NONBLOCK);
-		net_service_iproto_register (_secondary, SELECT_LIMIT, box_select_cb,
-									 NET_SERVICE_IPROTO_SHARDED_LOCAL|
-									 NET_SERVICE_IPROTO_NONBLOCK);
-
-		//
-		// Операции модификации данных заблокированы
-		//
-		net_service_iproto_register (_secondary, INSERT, box_roerr,
-									 NET_SERVICE_IPROTO_SHARDED_LOCAL|
-									 NET_SERVICE_IPROTO_NONBLOCK);
-		net_service_iproto_register (_secondary, UPDATE_FIELDS, box_roerr,
-									 NET_SERVICE_IPROTO_SHARDED_LOCAL|
-									 NET_SERVICE_IPROTO_NONBLOCK);
-		net_service_iproto_register (_secondary, DELETE, box_roerr,
-									 NET_SERVICE_IPROTO_SHARDED_LOCAL|
-									 NET_SERVICE_IPROTO_NONBLOCK);
-		net_service_iproto_register (_secondary, DELETE_1_3, box_roerr,
-									 NET_SERVICE_IPROTO_SHARDED_LOCAL|
-									 NET_SERVICE_IPROTO_NONBLOCK);
-		net_service_iproto_register (_secondary, CREATE_OBJECT_SPACE, box_roerr,
-									 NET_SERVICE_IPROTO_SHARDED_LOCAL|
-									 NET_SERVICE_IPROTO_NONBLOCK);
-		net_service_iproto_register (_secondary, CREATE_INDEX, box_roerr,
-									 NET_SERVICE_IPROTO_SHARDED_LOCAL|
-									 NET_SERVICE_IPROTO_NONBLOCK);
-		net_service_iproto_register (_secondary, DROP_OBJECT_SPACE, box_roerr,
-									 NET_SERVICE_IPROTO_SHARDED_LOCAL|
-									 NET_SERVICE_IPROTO_NONBLOCK);
-		net_service_iproto_register (_secondary, DROP_INDEX, box_roerr,
-									 NET_SERVICE_IPROTO_SHARDED_LOCAL|
-									 NET_SERVICE_IPROTO_NONBLOCK);
-		net_service_iproto_register (_secondary, TRUNCATE, box_roerr,
-									 NET_SERVICE_IPROTO_SHARDED_LOCAL|
-									 NET_SERVICE_IPROTO_NONBLOCK);
-
-#if CFG_lua_path
-		//
-		// LUA-скрипты, которые могут менять данные заблокированы
-		//
-		net_service_iproto_register (_secondary, EXEC_LUA, box_roerr,
-									 NET_SERVICE_IPROTO_SHARDED_LOCAL|
-									 NET_SERVICE_IPROTO_NONBLOCK);
-
-		//
-		// На втором порту можно выполнять LUA-скрипты только в режиме
-		// только-чтение
-		//
-		net_service_iproto_register (_secondary, EXEC_LUA_RO, box_proc_cb,
-									 NET_SERVICE_IPROTO_SHARDED_LOCAL|
-									 NET_SERVICE_IPROTO_NONBLOCK);
-#endif
-	}
-}
-
-/**
- * @brief Вторая часть инициализации
- */
-static void
-box_init_finalize (net_service_iproto_sharded* _primary,
-				   net_service_iproto_sharded* _secondary,
-				   void* _data _unused_)
-{
-	say_info ("%s: %s start initialization ...", __func__, g_module_name);
-
-	box_init_primary (_primary);
-	box_init_secondary (_secondary);
-
-#if CFG_lua_path
-	//
-	// Догружаем в LUA дополнительные скрипты для работы модуля
-	// Box (вкомпилированные в octopus)
-	//
-	luaT_box_openlib (luaO_getL ());
-
-	//
-	// Загружаем дополнительный LUA-скрипт src-lua/box_init.lua, если он
-	// есть
-	//
-	luaO_require_or_panic ("box_init", false, NULL);
-#endif
-
-	say_info ("%s: %s fully initialized", __func__, g_module_name);
-}
-
-/**
- * @brief Первая часть инициализации, которая непосредственно
- *        вызывается для инициализации модуля
- */
-static void
-box_init (void)
-{
-	//
-	// Инициализация системы управления памятью для box_phi и box_phi_cell
-	//
-	phi_cache_init ();
-
-	//
-	// Инициализация подсистемы печати
-	//
-	box_print_init ();
-
-	//
-	// Запрашиваем модуль Recovery сделать начальный запуск и вызвать нас с
-	// заданной функцией после запуска в работу
-	//
-	rcvr_run (box_init_finalize, NULL);
-}
-
-/**
- * @brief Проверка конфигурации
- */
-static int
-box_config_check (struct octopus_cfg* _new)
-{
-	int errors = 0;
-
-	if (_new->object_space != NULL)
-	{
-		for (u16 i = 0; i < OBJECT_SPACE_MAX; ++i)
-		{
-			if (_new->object_space[i] == NULL)
-				break;
-
-			if (!CNF_STRUCT_DEFINED (_new->object_space[i]))
-				continue;
-
-			if (_new->object_space[i]->shards)
-			{
-				for (struct octopus_cfg_object_space_shards** p = _new->object_space[i]->shards; p && *p; ++p)
-				{
-					if (!CNF_STRUCT_DEFINED (*p))
-						continue;
-
-					if (((*p)->sid < 0) || ((*p)->sid >= MAX_SHARDS))
-					{
-							say_error ("%s: sid:%"PRIi32" of object_space:%"PRIu16" is out of range [0, %i]",
-									   __func__, (*p)->sid, i, MAX_SHARDS - 1);
-							++errors;
-					}
-				}
-			}
-
-			if (!_new->object_space[i]->index)
-			{
-				say_error ("%s: (object_space = %"PRIu32") at least one index must be defined",
-						   __func__, i);
-				++errors;
-			}
-
-			for (int j = 0; j < MAX_IDX; ++j)
-			{
-				if (!_new->object_space[i]->index[j])
-					break;
-
-				if (!CNF_STRUCT_DEFINED (_new->object_space[i]->index[j]))
-					continue;
-
-				struct index_conf* ic = cfg_box2index_conf (_new->object_space[i]->index[j], i, j, 0);
-				if (!ic)
-					++errors;
-				free (ic);
-			}
-		}
-	}
-
-	return (errors > 0) ? -1 : 0;
-}
-
-/**
- * @brief Перезагрузка конфигурации
- */
-static void
-box_config_reload (struct octopus_cfg* _old _unused_, struct octopus_cfg* _new _unused_)
-{
-	//
-	// Пока здесь ничего не делаем, так как конфигурация модуля Box не
-	// меняется на лету
-	//
-}
-
-/**
- * @brief Создать блок управления состоянием для заданного
- *        шарда
- */
-static id<Executor>
-box_create (id<Shard> _shard)
-{
-	return [[Box alloc] init_with_shard:_shard];
-}
 
 register_module (g_module_box)
 register_source ()

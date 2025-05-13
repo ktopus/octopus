@@ -15,9 +15,9 @@ struct box_txn;
 struct tbuf;
 
 /**
- * @brief Доинициализация виртуальной LUA-машины для работы в рамках модуля Box
+ * @brief Дополнительная настройка корневого контекста LUA для модуля Box
  */
-void luaT_box_openlib (lua_State* _L);
+void luaT_box_init ();
 
 /**
  * @brief Функция запуска LUA-скрипта из iproto-запроса

@@ -557,8 +557,10 @@ luaT_box_dispatch (lua_State* _L)
 }
 
 void
-luaT_box_openlib (lua_State* _L)
+luaT_box_init ()
 {
+	lua_State* rootL = luaO_getrootL ();
+
 	//
 	// Функция для выполнения модификации данных в рамках текущей транзакции
 	//
@@ -569,23 +571,31 @@ luaT_box_openlib (lua_State* _L)
 			{"_dispatch" , luaT_box_dispatch },
 			{NULL, NULL}
 		};
+	luaL_register (rootL, "box.lib", lib);
+	lua_pop (rootL, 1);
 
-	luaL_register (_L, "box.lib", lib);
-	lua_pop (_L, 1);
+	//
+	// Добавляем дополнительный путь поиска LUA модулей к переменной
+	// package.path
+	//
+	lua_getglobal (rootL, "package");
+	lua_getfield (rootL, -1, "path");
+	lua_pushliteral (rootL, ";mod/box/src-lua/?.lua");
+	lua_concat (rootL, 2);
+	lua_setfield (rootL, -2, "path");
+	lua_pop (rootL, 1);
 
-	lua_getglobal (_L, "package");
-	lua_getfield (_L, -1, "path");
-	lua_pushliteral (_L, ";mod/box/src-lua/?.lua");
-	lua_concat (_L, 2);
-	lua_setfield (_L, -2, "path");
-	lua_pop (_L, 1);
+	//
+	// Запускаем вкомпилированный в Box LUA-скрипт box_prelude.lua
+	//
+	luaO_require_or_panic ("box_prelude", true, NULL);
 
-	luaO_pushtraceback (_L);
-	lua_getglobal (_L, "require");
-	lua_pushliteral (_L, "box_prelude");
-	if (lua_pcall (_L, 1, 0, -3) != 0)
-		panic ("%s: %s", __func__, lua_tostring(_L, -1));
-	lua_pop (_L, 1);
+	//
+	// Если есть то запускаем дополнительный LUA-скрипт box_init.lua,
+	// который позволяет администраторам загрузить и запустить всё,
+	// что требует дополнительного функционала модуля Box
+	//
+	luaO_require_or_panic ("box_init", false, NULL);
 }
 
 /**
