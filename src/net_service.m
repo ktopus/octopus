@@ -180,6 +180,30 @@ net_service_deque (net_service* _self, net_ingress* _c)
 }
 
 /**
+ * @brief Функция препроцессинга по умолчанию
+ */
+static u16
+net_service_preprocess0 (net_service* _s, net_io* _io)
+{
+	(void)_s;
+	(void)_io;
+
+	return NET_SERVICE_POSTPROCESS;
+}
+
+/**
+ * @brief Функция постпроцессинга по умолчанию
+ */
+static void
+net_service_postprocess0 (net_service* _s, net_io* _io)
+{
+	(void)_s;
+	(void)_io;
+
+	panic ("%s: postprocess must be set", __func__);
+}
+
+/**
  * @brief Исполнитель для обработки соединения в отдельной нити
  */
 static void
@@ -258,7 +282,10 @@ net_service_worker (va_list _ap)
 		[io retain];
 		@try
 		{
-			[self postprocess:io];
+			if (self->m_postprocess)
+				self->m_postprocess (self, io);
+			else
+				net_service_postprocess0 (self, io);
 		}
 		@catch (Error* e)
 		{
@@ -434,7 +461,10 @@ net_service_process (ev_prepare* _ev, int _events _unused_)
 			f = 0;
 			@try
 			{
-				f = [self preprocess:(net_io*)io];
+				if (self->m_preprocess)
+					f = self->m_preprocess (self, io);
+				else
+					f = net_service_preprocess0 (self, io);
 			}
 			@catch (Error* e)
 			{
@@ -644,20 +674,13 @@ accept:(int)_fd
 	[[net_ingress alloc] init_with_fd:_fd service:self];
 }
 
--(u16)
-preprocess:(net_io*)_io
+void
+net_service_set (net_service* _s, net_service_preprocess* _pre, net_service_postprocess* _post)
 {
-	(void)_io;
+	assert (_s);
 
-	return NET_SERVICE_POSTPROCESS;
-}
-
--(void)
-postprocess:(net_io*)_io
-{
-	(void)_io;
-
-	panic ("%s: must be implemented in subclass", __func__);
+	_s->m_preprocess  = _pre;
+	_s->m_postprocess = _post;
 }
 
 const char*

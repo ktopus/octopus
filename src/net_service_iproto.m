@@ -263,36 +263,16 @@ net_service_iproto_d_set (net_service_iproto* _self, struct net_service_iproto_d
 	_self->m_d[pos] = *_d;
 }
 
--(id)
-init_with_addr:(const char*)_addr workers:(int)_wlimit
+/**
+ * @brief Препроцессор
+ */
+static u16
+net_service_iproto_preprocess (net_service* _s, net_io* _io)
 {
-	[super init_with_addr:_addr workers:_wlimit];
-	//
-	// По умолчанию никакие обработчики не устанавливаются и
-	// на любую команду будет выдаваться сообщение об ошибке
-	//
-	return self;
-}
-
--(id)
-free
-{
-	net_service_iproto_clear (self);
-	return [super free];
-}
-
--(void)
-accept:(int)_fd
-{
-	assert (_fd >= 0);
-
-	[[net_ingress_iproto alloc] init_with_fd:_fd service:self];
-}
-
--(u16)
-preprocess:(net_io*)_io
-{
+	assert (_s);
 	assert (_io);
+
+	net_service_iproto* self = (net_service_iproto*)_s;
 
 	//
 	// Проверяем валидность сообщения в начале входного буфера
@@ -418,10 +398,16 @@ preprocess:(net_io*)_io
 				NET_SERVICE_PROCESS_AGAIN : 0;
 }
 
--(void)
-postprocess:(net_io*)_io
+/**
+ * @brief Построцессор
+ */
+static void
+net_service_iproto_postprocess (net_service* _s, net_io* _io)
 {
+	assert (_s);
 	assert (_io);
+
+	net_service_iproto* self = (net_service_iproto*)_s;
 
 	//
 	// Извлекаем сообщение из буфера и кладём себе в память нити
@@ -496,6 +482,34 @@ postprocess:(net_io*)_io
 		say_warn ("too long IPROTO_BLOCK_OP:%i %.3f sec", msg->msg_code, ev_now () - start);
 #endif
 #endif
+}
+
+-(id)
+init_with_addr:(const char*)_addr workers:(int)_wlimit
+{
+	[super init_with_addr:_addr workers:_wlimit];
+	net_service_set (self, net_service_iproto_preprocess, net_service_iproto_postprocess);
+
+	//
+	// По умолчанию никакие обработчики не устанавливаются и
+	// на любую команду будет выдаваться сообщение об ошибке
+	//
+	return self;
+}
+
+-(id)
+free
+{
+	net_service_iproto_clear (self);
+	return [super free];
+}
+
+-(void)
+accept:(int)_fd
+{
+	assert (_fd >= 0);
+
+	[[net_ingress_iproto alloc] init_with_fd:_fd service:self];
 }
 
 const struct net_service_iproto_d*

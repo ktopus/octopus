@@ -309,27 +309,17 @@ net_service_iproto_sharded_wait4alter (const struct net_service_iproto_d* _d,
 	return true;
 }
 
-#define NET_SERVICE_IPROTO_SHARDED_DEFAULT   \
-	(NET_SERVICE_IPROTO_NONBLOCK            |\
-	 NET_SERVICE_IPROTO_SHARDED_LOCAL       |\
-	 NET_SERVICE_IPROTO_SHARDED_NOTRANSLATE)
-
-@implementation net_service_iproto_sharded
--(id)
-init_with_addr:(const char*)_addr workers:(int)_wlimit
+/**
+ * @brief Препроцессор
+ */
+static u16
+net_service_iproto_sharded_preprocess (net_service* _s, net_io* _io)
 {
-	[super init_with_addr:_addr workers:_wlimit];
-	//
-	// По умолчанию доступна только команда эха
-	//
-	net_service_iproto_register (self, MSG_PING, net_service_iproto_ping,
-								 NET_SERVICE_IPROTO_SHARDED_DEFAULT);
-	return self;
-}
+	assert (_s);
+	assert (_io);
 
--(u16)
-preprocess:(net_io*)_io
-{
+	net_service_iproto_sharded* self = (net_service_iproto_sharded*)_s;
+
 	//
 	// Проверяем валидность сообщения в начале входного буфера
 	//
@@ -559,9 +549,17 @@ preprocess:(net_io*)_io
 				NET_SERVICE_PROCESS_AGAIN : 0;
 }
 
--(void)
-postprocess:(net_io*)_io
+/**
+ * @brief Построцессор
+ */
+static void
+net_service_iproto_sharded_postprocess (net_service* _s, net_io* _io)
 {
+	assert (_s);
+	assert (_io);
+
+	net_service_iproto_sharded* self = (net_service_iproto_sharded*)_s;
+
 	//
 	// Извлекаем сообщение из буфера и кладём себе в память нити
 	//
@@ -739,6 +737,26 @@ postprocess:(net_io*)_io
 		wunlock (lock);
 	else
 		runlock (lock);
+}
+
+#define NET_SERVICE_IPROTO_SHARDED_DEFAULT   \
+	(NET_SERVICE_IPROTO_NONBLOCK            |\
+	 NET_SERVICE_IPROTO_SHARDED_LOCAL       |\
+	 NET_SERVICE_IPROTO_SHARDED_NOTRANSLATE)
+
+@implementation net_service_iproto_sharded
+-(id)
+init_with_addr:(const char*)_addr workers:(int)_wlimit
+{
+	[super init_with_addr:_addr workers:_wlimit];
+	net_service_set (self, net_service_iproto_sharded_preprocess,
+						   net_service_iproto_sharded_postprocess);
+	//
+	// По умолчанию доступна только команда эха
+	//
+	net_service_iproto_register (self, MSG_PING, net_service_iproto_ping,
+								 NET_SERVICE_IPROTO_SHARDED_DEFAULT);
+	return self;
 }
 @end
 

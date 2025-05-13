@@ -191,16 +191,6 @@ struct net_service_iproto_d
 	 * @brief Принять входящее соединение
 	 */
 	-(void) accept:(int)_fd;
-
-	/**
-	 * @brief Препроцессирование входящих сообщений
-	 */
-	-(u16) preprocess:(net_io*)_io;
-
-	/**
-	 * @brief Обработка сообщений в отдельных исполнителях
-	 */
-	-(void) postprocess:(net_io*)_io;
 @end
 
 /**

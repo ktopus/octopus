@@ -69,16 +69,6 @@
 	 * @brief Конструктор
 	 */
 	-(id) init_with_addr:(const char*)_addr workers:(int)_wlimit;
-
-	/**
-	 * @brief Препроцессирование сообщений
-	 */
-	-(u16) preprocess:(net_io*)_io;
-
-	/**
-	 * @brief Обработка сообщений в отдельных исполнителях
-	 */
-	-(void) postprocess:(net_io*)_io;
 @end
 
 #endif
