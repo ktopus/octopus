@@ -180,6 +180,38 @@ net_service_deque (net_service* _self, net_ingress* _c)
 }
 
 /**
+ * @brief Поместить соединение в список для отправки данных
+ */
+static inline void
+net_service_influ (net_service* _self, net_ingress* _c)
+{
+	assert (_self);
+	assert (_c);
+
+	//
+	// Если соединение уже находится в списке, то ничего не делаем
+	//
+	if (!_c->link_flush.le_prev)
+		LIST_INSERT_HEAD (&_self->m_flush, _c, link_flush);
+}
+
+/**
+ * @brief Удалить соединение из списка для отправки данных
+ */
+static inline void
+net_service_deflu (net_service* _self, net_ingress* _c)
+{
+	assert (_self);
+	assert (_c);
+
+	if (_c->link_flush.le_prev)
+	{
+		LIST_REMOVE (_c, link_flush);
+		bzero (&_c->link_flush, sizeof (_c->link_flush));
+	}
+}
+
+/**
  * @brief Функция препроцессинга по умолчанию
  */
 static u16
@@ -273,7 +305,7 @@ net_service_worker (va_list _ap)
 		//
 		// Соединение для постпроцессинга
 		//
-		net_io* io = w;
+		net_ingress* io = w;
 
 		//
 		// Захватываем свою ссылку, чтобы пока работаем с соединением
@@ -305,7 +337,7 @@ net_service_worker (va_list _ap)
 		//
 		// Добавляем в расписание отправку накопленных данных
 		//
-		net_io_start (io, EV_WRITE);
+		net_service_influ (self, io);
 
 		//
 		// При этом входной буфер мог быть полностью опустошён. Сбрасываем
@@ -422,6 +454,7 @@ net_service_process (ev_prepare* _ev, int _events _unused_)
 		//
 		if (!io->m_service)
 		{
+			net_service_deflu  (self, io);
 			net_service_detach (self, io);
 			continue;
 		}
@@ -558,14 +591,12 @@ net_service_process (ev_prepare* _ev, int _events _unused_)
 		//
 		// Добавляем в расписание отправку накопленных данных
 		//
-		// Схема с отправкой по готовности сокета оказалась не сильно хуже
-		// схемы с отправкой в prepare/check фазе обработки событий на реальных
-		// а не синтетических задачах, но при этом она и проще в реализации и
-		// может давать небольшой дополнительный бонус в виде уменьшения
-		// количества системных вызовово за счёт объединения результатов
-		// выполнения запросов между фазами
+		// Схема с принудительной отправкой данных оказалась заметно быстрее
+		// схемы с отправкой по готовности сокета. Возможно это связано с тем
+		// что в этом случае нет дополнительных системных вызовов для слежения
+		// за сокетами
 		//
-		net_io_start (io, EV_WRITE);
+		net_service_influ (self, io);
 
 		//
 		// Если препроцессор всё ещё просит дополнительной обработки для
@@ -588,6 +619,22 @@ net_service_process (ev_prepare* _ev, int _events _unused_)
 	// в следующем цикле
 	//
 	TAILQ_CONCAT (&self->m_process, &delayed, link_process);
+}
+
+/**
+ * @brief Отправка данных клиентам
+ */
+static void
+net_service_flush (ev_prepare* _ev, int _events _unused_)
+{
+	net_service* self = container_of (_ev, net_service, m_flush_ev);
+
+	while (!LIST_EMPTY (&self->m_flush))
+	{
+		net_ingress* io = LIST_FIRST (&self->m_flush);
+		net_service_deflu (self, io);
+		net_io_flush (io);
+	}
 }
 
 /**
@@ -640,6 +687,18 @@ init_with_addr:(const char*)_addr workers:(int)_wlimit
 	TAILQ_INIT (&m_process);
 	ev_prepare_init (&m_process_ev, (void*)net_service_process);
 	ev_prepare_start (&m_process_ev);
+
+	//
+	// Настраиваем отправку данных клиентам
+	//
+	// Установка приоритета гарантирует, что данные будут отправлены
+	// после препроцессинга, а использование ev_prepare а не ev_check,
+	// что это будет сделано безотлагательно
+	//
+	LIST_INIT (&m_flush);
+	ev_prepare_init (&m_flush_ev, (void*)net_service_flush);
+	ev_set_priority (&m_flush_ev, EV_MINPRI);
+	ev_prepare_start (&m_flush_ev);
 
 	//
 	// Запускаем биндинг к заданному адресу и приём входящих соединений
@@ -726,6 +785,11 @@ net_service_stop (net_service* _self)
 	// выполнения работы для клиентов
 	//
 	_self->m_is_run = false;
+
+	//
+	// Останавливаем отправку данных
+	//
+	ev_prepare_stop (&_self->m_flush_ev);
 
 	//
 	// Останавливаем процессинг соединений

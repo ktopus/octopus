@@ -44,6 +44,12 @@
 		TAILQ_ENTRY(net_ingress) link_process;
 
 		/**
+		 * @brief Поле для добавления соединения в список соединений
+		 *        для отправки данных
+		 */
+		LIST_ENTRY(net_ingress) link_flush;
+
+		/**
 		 * @brief Сервис, к которому подключился клиент
 		 */
 		net_service* m_service;
@@ -255,6 +261,20 @@ typedef void (net_service_postprocess) (net_service* _s, net_io* _io);
 		 * @brief Запуск процессинга очереди соединений
 		 */
 		ev_prepare m_process_ev;
+
+		/**
+		 * @brief Список соединений ожидающих отправки данных
+		 */
+		net_ingress_list m_flush;
+
+		/**
+		 * @brief Запуск отправки данных
+		 *
+		 * Использование ev_prepare а не ev_check связано с тем, что мы
+		 * пытаемся отправить готовые данные как можно быстрее не ожидая
+		 * полного цикла обработки событий.
+		 */
+		ev_prepare m_flush_ev;
 
 		/**
 		 * @brief Идентификатор сервиса
