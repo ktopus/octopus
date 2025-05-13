@@ -30,7 +30,6 @@ $CPP -DOCT_OBJECT=1 $srcdir/include/iproto_def.h | $SED -n '/^struct iproto\(_re
 $CPP -DOCT_OBJECT=1 $srcdir/include/say.h | $SED -n '/^extern int.*max_level/p; /^enum say_level {/,/^}/p; /^void _say(/{s/$/;/;p;}'
 $CPP -DOCT_OBJECT=1 $srcdir/include/log_io_xlog.h | $SED -n '/^struct row_v14 {/,/^}/p; /^enum row_tag {/,/^}/p;'
 $CPP -DOCT_OBJECT=1 cfg/octopus.h | $SED -n 's/u_int32_t/uint32_t/; /^typedef struct octopus_.* {/,/^}/p'
-$CPP -DOCT_OBJECT=1 -DCFG_lua_path=1 $srcdir/include/stat.h | $SED -n '/stat_init/,$ { /^[[:alpha:]_]/p }'
 echo "]]"
 echo "autoconf = {}"
 cat include/config.h  | $SED '/^#define [^ ]* ["0-9]/!d; s/#define \([^ ]*\) \(.*\)/autoconf.\1 = \2/;'

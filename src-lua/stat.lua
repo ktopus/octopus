@@ -10,6 +10,26 @@
 local ffi = require 'ffi'
 
 --
+-- C-определения функций работы со статистикой
+--
+ffi.cdef [[
+	typedef void (*stat_cb) (int _base, void* _data);
+
+	void stat_lua_cb (int _base, void* _data);
+	int stat_register_callback (const char* _bname, stat_cb _cb, void* _cbdata);
+	int stat_register_named (const char* _bname);
+	void stat_unregister (int _base);
+
+	void stat_sum_named (int _base, const char* _name, int _len, double _value);
+	void stat_gauge_named (int _base, const char* _name, int _len, double _value);
+	void stat_aggregate_named (int _base, const char* _name, int _len, double _value);
+
+	void stat_report_sum (int _base, const char* _name, int _len, u32 _cnt, double _sum);
+	void stat_report_gauge (int _base, const char* _name, int _len, double _value);
+	void stat_report_aggregate (int _base, const char* _name, int _len, u32 _cnt, double _sum, double _sum2, double _min, double _max);
+]]
+
+--
 -- Функция проверки, что заданный объект является функциональным объектом
 --
 local function is_callable (_v)
@@ -208,7 +228,7 @@ function stat.klass.__index:report_sum (_name, _cnt, _sum)
 	local sb = assert (stat.collectors_by_base[self.base], "no collector registered")
 
 	local name = tostring (_name)
-	ffi.C.stat_report_sum_named (sb.base, name, #name, _cnt, _sum)
+	ffi.C.stat_report_sum (sb.base, name, #name, _cnt, _sum)
 end
 
 --
@@ -221,7 +241,7 @@ function stat.klass.__index:report_gauge (_name, _v)
 	local sb = assert (stat.collectors_by_base[self.base], "no collector registered")
 
 	local name = tostring (_name)
-	ffi.C.stat_report_gauge_named (sb.base, name, #name, _v)
+	ffi.C.stat_report_gauge (sb.base, name, #name, _v)
 end
 
 --
@@ -234,7 +254,7 @@ function stat.klass.__index:report_aggregate (_name, _cnt, _sum, _sum2, _min, _m
 	local sb = assert (stat.collectors_by_base[self.base], "no collector registered")
 
 	local name = tostring (_name)
-	ffi.C.stat_report_aggregate_named (sb.base, name, #name, _cnt, _sum, _sum2, _min, _max)
+	ffi.C.stat_report_aggregate (sb.base, name, #name, _cnt, _sum, _sum2, _min, _max)
 end
 
 --

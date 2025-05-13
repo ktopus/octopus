@@ -84,7 +84,11 @@ local kv_mt = {
     end
 }
 
-local callbacks = {}
+--
+-- Глобальный список, не очищаемый при перезагрузках модуля
+--
+callbacks = {} or callbacks
+
 function onlineconf.register_callback(name, callback_name, callback)
     if name == nil then name = '' end
     if not ffi.C.onlineconf_registered(name) then

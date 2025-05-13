@@ -18,11 +18,6 @@
 #include <palloc.h>
 #include <octopus_ev.h>
 
-/**
- * @brief Инициализация подсистемы сбора статистики
- */
-void stat_init (void);
-
 //
 // Предобъявление типа
 //

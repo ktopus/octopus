@@ -1270,7 +1270,68 @@ octopus(int argc, char **argv)
 #endif
 
 	//
-	// Инициализация подсистемы управления памятью
+	// Модуль spawner должен быть максимально облегчённой версией процесса
+	// octopus, поэтому запускаем его как можно раньше сразу после всей
+	// нужной ему инициализации
+	//
+#if OCT_SPAWNER
+	if (module ("spawner"))
+		module_init (module ("spawner"));
+#endif
+
+	//
+	// Запуск подсистемы управления событиями (строго после запуска
+	// spawner, так как в нём выполняется собственная инициализация
+	// управления событиями?)
+	//
+	octopus_ev_init ();
+	octopus_ev_backgroud_tasks ();
+
+	//
+	// Запуск подсистемы управления нитями строго после модуля spawner,
+	// так как он инициализирует её самостоятельно
+	//
+	fiber_init (NULL);
+
+	//
+	// Если задано то защищаем память от свопа
+	//
+	if (cfg.mlock && apply_mlockall ())
+		return EXIT_FAILURE;
+
+	//
+	// Для работы feeder нужна собранная поддержка RECOVERY
+	//
+#if OCT_RECOVERY
+#if CFG_wal_feeder_standalone
+	//
+	// feeder как отдельный процесс, работающий только на отдачу журнала
+	// запускаем до инициализации подсистемы управления памятью, так как
+	// она ему не нужна и не нужно, чтобы он хватал лишнее
+	//
+	if (cfg.wal_feeder_standalone)
+	{
+		if (!module ("feeder"))
+			panic ("%s: can't run standalone feeder without 'feeder' module",
+				   __func__);
+		module_init (module ("feeder"));
+		goto run_loop;
+	}
+#endif
+
+	//
+	// Устанавливаем запуск сброса снапшота по сигналу после запуска feeder,
+	// так как тот снапшоты не сбрасывает
+	//
+	ev_signal ev_sig = { .coro = 0 };
+	ev_signal_init (&ev_sig, (void *)save_snapshot, SIGUSR1);
+	ev_signal_start (&ev_sig);
+#endif
+
+	//
+	// Инициализацию подсистемы управления памятью делаем в последнюю
+	// очередь, чтобы остальные варианты запуска не захватывали не
+	// нужную им память
 	//
 	u64 fixed_arena = cfg.slab_alloc_arena * (1 << 30);
 	if ((size_t)fixed_arena != fixed_arena)
@@ -1282,42 +1343,11 @@ octopus(int argc, char **argv)
 	else if (CFG_SLAB_SIZE > 32*1024*1024)
 		panic ("%s: slab_alloc_slab_power too big", __func__);
 	salloc_init (fixed_arena, cfg.slab_alloc_minimal, cfg.slab_alloc_factor);
-
-	//
-	// Запуск подсистемы управления событиями
-	//
-	octopus_ev_init ();
-	octopus_ev_backgroud_tasks ();
-
-	//
-	// Запуск подсистемы управления нитями
-	//
-	fiber_init (NULL);
-
-	//
-	// Запуск подсистемы статистики
-	//
-	stat_init ();
 	stat_register_callback ("slab", slab_stat_report_cb, NULL);
 
 	//
-	// Если задано то защищаем память от свопа
+	// Инициализация всей подсистемы модулей
 	//
-	if (cfg.mlock && apply_mlockall ())
-		return EXIT_FAILURE;
-
-#if OCT_RECOVERY
-	if (module ("feeder"))
-		module_init (module ("feeder"));
-#if CFG_wal_feeder_standalone
-	if (cfg.wal_feeder_standalone)
-		goto run_loop;
-#endif
-	ev_signal ev_sig = { .coro = 0 };
-	ev_signal_init (&ev_sig, (void *)save_snapshot, SIGUSR1);
-	ev_signal_start (&ev_sig);
-#endif
-
 	@try
 	{
 		foreach_module (m)
@@ -1334,11 +1364,9 @@ octopus(int argc, char **argv)
 		@throw;
 	}
 
-#if CFG_snap_dir && CFG_wal_feeder_standalone && OCT_RECOVERY
+#if CFG_snap_dir && CFG_wal_dir && CFG_wal_feeder_standalone && OCT_RECOVERY
 run_loop:
 #endif
-	palloc_gc (fiber->pool);
-
 	//
 	// Устанавливаем начальную задержку цикла обработки событий
 	//
@@ -1383,10 +1411,10 @@ run_loop:
 		}
 	}
 
-	say_debug ("%s: entering event loop", __func__);
+	say_info ("%s: entering event loop", __func__);
 	ev_run (0);
 	ev_loop_destroy ();
-	say_debug ("%s: exiting loop", __func__);
+	say_info ("%s: exiting loop", __func__);
 
 	return EXIT_SUCCESS;
 }

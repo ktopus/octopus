@@ -1677,8 +1677,11 @@ stat_lua_cb (int _base, void* _data _unused_)
 }
 #endif
 
-void
-stat_init ()
+/**
+ * @brief Запускаем LUA часть модуля stat
+ */
+static void
+stat_module_init ()
 {
 	//
 	// Проверяем корректность задания параметров статистики
@@ -1709,14 +1712,7 @@ stat_init ()
 	ev_timer_init (&g_stat_shift_next, stat_shift_next, cfg.stat_collect_interval,
 				   cfg.stat_collect_delay);
 	ev_timer_start (&g_stat_shift_next);
-}
 
-/**
- * @brief Запускаем LUA часть модуля stat
- */
-static void
-stat_module_init ()
-{
 #if CFG_lua_path
 	//
 	// Загружаем в корневой контекст LUA модуль статистики (stat.lua)
@@ -1728,7 +1724,7 @@ stat_module_init ()
 /**
  * @brief Отдельная инициализация LUA части модуля stat
  */
-static const char* g_module_stat_depend_on[] = {"?lua", NULL};
+static const char* g_module_stat_depend_on[] = {"?lua", "?onlineconf", NULL};
 static struct tnt_module g_module_stat =
 {
 	.name      = "stat",

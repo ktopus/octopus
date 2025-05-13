@@ -147,13 +147,23 @@ iproto_future_orphans (iproto_future_list* _waiting)
 }
 
 /**
- * @brief Инициализация модуля конструктором
+ * @brief Инициализация модуля
+ *
+ * Используем динамическую инициализацию, чтобы не распределять кэш тогда,
+ * когда это не нужно.
  */
-static void __attribute__((constructor))
-iproto_future_init (void)
+static void
+iproto_module_init (void)
 {
 	slab_cache_init (&g_iproto_future_cache, sizeof (struct iproto_future),
 					 SLAB_GROW, "iproto/future");
 }
 
+static struct tnt_module g_iproto_module =
+{
+	.name = "iproto",
+	.init = iproto_module_init,
+};
+
+register_module (g_iproto_module)
 register_source ()
