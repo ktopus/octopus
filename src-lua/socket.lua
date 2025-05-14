@@ -78,6 +78,8 @@ ffi.cdef [[
 	void luaO_sbox_stop (struct luaO_sbox* _sb);
 	int luaO_sbox_count (struct luaO_sbox* _sb);
 	void luaO_sbox_reset (struct luaO_sbox* _sb);
+
+	void luaO_tcp_acceptor_init (struct luaO_tcp_acceptor* _s);
 ]]
 
 --
@@ -493,6 +495,11 @@ end
 --
 local luaO_tcp_acceptor_op = {
 	--
+	-- Инициализация
+	--
+	init = ffi.C.luaO_tcp_acceptor_init,
+
+	--
 	-- Запуск TCP-акцептора на заданном адресе с заданной функцией обработки
 	-- входящих соединений
 	--
@@ -538,6 +545,7 @@ end
 --
 function socket.tcp_acceptor (_addr, _callback)
 	local s = luaO_tcp_acceptor_t ()
+	s:init ()
 	s:run (_addr, _callback)
 	return s
 end

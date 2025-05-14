@@ -25,6 +25,10 @@
 #include <pickle.h>
 #include <graphite.h>
 
+#ifdef CFG_lua_path
+#include <src-lua/octopus_lua.h>
+#endif
+
 #include <net.h>
 #include <net_egress_iproto.h>
 
@@ -3844,6 +3848,13 @@ rcvr_wait4primary (va_list _ap)
 
 	say_info ("%s: now I am a primary process", __func__);
 	title (NULL);
+
+#ifdef CFG_lua_path
+	//
+	// Запуск LUA-скриптов после запуска сервиса в работу
+	//
+	luaO_require_or_panic ("run", false, NULL);
+#endif
 }
 
 typedef void (*finalize_t) (net_service_iproto_sharded* _primary,

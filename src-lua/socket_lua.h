@@ -108,4 +108,26 @@ int luaO_sbox_count (struct luaO_sbox* _sb);
  */
 void luaO_sbox_reset (struct luaO_sbox* _sb);
 
+/**
+ * @brief Переменная для реализации TCP-акцептора на LUA
+ */
+struct luaO_tcp_acceptor
+{
+	/**
+	 * @brief Нить обработки запросов на входящие соединения
+	 */
+	Fiber* acceptor;
+
+	/**
+	 * @brief Указатель на пользовательскую LUA-функцию обработки входящих
+	 *        соединений
+	 */
+	int user_callback;
+};
+
+/**
+ * @brief Инициализация TCP-сервера
+ */
+void luaO_tcp_acceptor_init (struct luaO_tcp_acceptor* _s);
+
 #endif /* __SOCKET_LUA_H */

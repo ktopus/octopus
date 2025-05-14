@@ -659,8 +659,11 @@ net_egress_iproto_send (net_egress_iproto* _to, const struct iproto* _msg,
 	struct iproto_mbox mbox = IPROTO_MBOX_INITIALIZER (mbox, fiber->pool);
 
 	struct iproto* reply = NULL;
-	if (net_egress_iproto_send_mbox (_to, &mbox, _msg, _iov, _iovcnt) && (iproto_mbox_wait (&mbox, 0, 0) > 0))
-		reply = iproto_mbox_get (&mbox);
+	if (net_egress_iproto_send_mbox (_to, &mbox, _msg, _iov, _iovcnt))
+	{
+		if (iproto_mbox_wait (&mbox, 0, 0) > 0)
+			reply = iproto_mbox_get (&mbox);
+	}
 
 	iproto_mbox_reset (&mbox);
 	return reply;

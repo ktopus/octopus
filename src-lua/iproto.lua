@@ -8,6 +8,7 @@
 local ffi = require ("ffi")
 local tbf = require ("tbuf")
 local ilb = require ("iproto.lib")
+local net = require ("net")
 
 --
 -- Импортируем глобальные определения локально
@@ -66,6 +67,18 @@ ffi.cdef [[
 										   u16 _msg, u16 _sid, void* _data, int _len);
 	void luaO_iproto_egress_close (struct luaO_iproto_egress* _e);
 	void luaO_iproto_egress_release (struct luaO_iproto_egress* _e);
+
+	struct net_service_iproto;
+	struct luaO_iproto_service
+	{
+		struct net_service_iproto* service;
+	};
+
+	void luaO_iproto_service_init (struct luaO_iproto_service* _s);
+	void luaO_iproto_service_bind (struct luaO_iproto_service* _s, const char* _addr, int _wlimit);
+	void luaO_iproto_service_clear (struct luaO_iproto_service* _s);
+	void luaO_iproto_service_stop (struct luaO_iproto_service* _s);
+	void luaO_iproto_service_release (struct luaO_iproto_service* _s);
 ]]
 
 --
@@ -86,6 +99,12 @@ local iproto_retcode_ptr_t = ffi.typeof ('struct iproto_retcode*')
 -- можно было задать размер поля данных
 --
 local iproto_msg_t = ffi.typeof ('struct iproto')
+
+--
+-- Типы данных, доступные снаружи пакета
+--
+iproto.ptr_t         = iproto_ptr_t
+iproto.retcode_ptr_t = iproto_retcode_ptr_t
 
 --
 -- Методы коллектора ответов на iproto-запросы
@@ -287,6 +306,82 @@ function iproto.connect (_addr)
 	local s = luaO_iproto_egress_t ()
 	s:init ()
 	s:connect (_addr)
+	return s
+end
+
+--
+-- Методы управления iproto-сервисом
+--
+local luaO_iproto_service_op = {
+	--
+	-- Начальная инициализация переменной
+	--
+	init = ffi.C.luaO_iproto_service_init,
+
+	--
+	-- Запустить iproto-сервис на аданном адресе с заданным ограничением
+	-- по обработчикам
+	--
+	bind = ffi.C.luaO_iproto_service_bind,
+
+	--
+	-- Полностью очистить таблицу обработчиков и установить обработчик
+	-- команды PING по умолчанию
+	--
+	clear = ffi.C.luaO_iproto_service_clear,
+
+	--
+	-- Регистрация обработчика
+	--
+	-- @param[in] _self переменная типа luaO_iproto_service_t
+	-- @param[in] _msg_code код команды (или -1, если задаётся обработчик дла
+	--                      тех команд, которые не имеют явно заданного обработчика)
+	-- @param[in] _function обработчик команды
+	-- @param[in] _flags (опционально или 0, если регистрируется обработчик,
+	--                    который может блокироваться или 1 если регистрируется
+	--                    обработчик, который не должен блокироваться)
+	--
+	-- _function принимает два параметра:
+	--     _wbuf типа указатель на net_buf из модуля net.lua
+	--     _msg  типа iproto_ptr_t (указатель на iproto-сообщение)
+	--
+	register = ilb.iproto_service_register,
+
+	--
+	-- Остановить работу сервиса и освободить порт
+	--
+	-- После данной операции сервис может быть только удалён.
+	--
+	stop = ffi.C.luaO_iproto_service_stop
+}
+
+--
+-- Враппер для вызова пользовательского обработчика
+--
+-- По сути нужен только для правильного преобразования типов указателей
+-- передаваемых в функцию, чтобы не возиться с этим в каждом обработчике
+--
+function __service_callback__ (_callback, _wbuf, _msg)
+	_callback (net.netmsg_ptr_t (_wbuf), iproto.ptr_t (_msg))
+end
+
+--
+-- Определяем тип данных для работы с iproto-сервисом
+--
+local luaO_iproto_service_t = ffi.metatype (ffi.typeof ('struct luaO_iproto_service'),
+						{
+							__index = luaO_iproto_service_op,
+							__gc = ffi.C.luaO_iproto_service_release
+						})
+
+--
+-- Запустить iproto-сервис на заданном адресе с заданным лимитом на
+-- исполнителей
+--
+function iproto.service (_addr, _wlimit)
+	local s = luaO_iproto_service_t ()
+	s:init ()
+	s:bind (_addr, _wlimit)
 	return s
 end
 

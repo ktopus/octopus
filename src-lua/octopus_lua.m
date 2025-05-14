@@ -5,13 +5,14 @@
  *
  * @copyright Mail.RU
  */
-#include <say.h>
-#include <objc.h>
-#include <fiber.h>
-
 #include <sys/types.h>
 #include <sys/stat.h>
 #include <unistd.h>
+
+#include <say.h>
+#include <objc.h>
+#include <fiber.h>
+#include <iproto.h>
 
 #include "fiber_lua.h"
 #include "socket_lua.h"
@@ -136,9 +137,9 @@ int
 luaO_traceback (lua_State* _L)
 {
 	//
-	// Если на стеке не LUA-строка
+	// Если на вершине стека размещена не LUA-строка
 	//
-	if (!lua_isstring(_L, 1))
+	if (!lua_isstring (_L, -1))
 	{
 		//
 		// Если объект не задан или представляет собой NIL-значение или не
@@ -146,24 +147,24 @@ luaO_traceback (lua_State* _L)
 		// вызова результат всё ещё не является строкой, то вызываем глобальную
 		// функцию tostring
 		//
-		if (lua_isnoneornil (_L, 1) || !luaL_callmeta (_L, 1, "__tostring") || !lua_isstring (_L, -1))
+		if (lua_isnoneornil (_L, -1) || !luaL_callmeta (_L, -1, "__tostring") || !lua_isstring (_L, -1))
 		{
-			lua_settop (_L, 1);
 			lua_getglobal (_L, "tostring");
 			lua_pushvalue (_L, -2);
 			lua_call (_L, 1, 0);
 		}
 
 		//
-		// Замещаем объект результатом вызова его метода __tostring
+		// Замещаем объект результатом вызова преобразования
+		// в строку
 		//
-		lua_remove (_L, 1);
+		lua_remove (_L, -2);
 	}
 
 	//
 	// Печатаем LUA-строку и стек вызовов
 	//
-	luaL_traceback (_L, _L, lua_tostring (_L, 1), 1);
+	luaL_traceback (_L, _L, lua_tostring (_L, -1), 1);
 	return 1;
 }
 
@@ -176,6 +177,42 @@ void
 luaO_pushtraceback (lua_State* _L)
 {
 	lua_rawgeti (_L, LUA_REGISTRYINDEX, g_traceback_i);
+}
+
+Error*
+luaO_exc (lua_State* _L)
+{
+	assert (_L);
+
+	//
+	// Если описание ошибки не содержит кода, то по умолчанию используем
+	// код неизвестной ошибки
+	//
+	int code = ERR_CODE_UNKNOWN_ERROR;
+
+	//
+	// Извлекаем со стека описание ошибки
+	//
+	const char* reason = lua_tostring (_L, -1);
+
+	//
+	// Если описание ошибки содержит её код и описание, то извлекаем их
+	// из строки
+	//
+	if (strncmp (reason, "code:", 5) == 0)
+	{
+		char* r = strchr (reason, 'r');
+		if (r && strncmp (r, "reason:", 7) == 0)
+		{
+			code = atoi (reason + 5);
+			reason = r + 7;
+		}
+	}
+
+	//
+	// Преобразуем ошибку в исключение
+	//
+	return iproto_exc (code, reason);
 }
 
 int

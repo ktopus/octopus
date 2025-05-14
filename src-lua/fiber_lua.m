@@ -8,22 +8,10 @@
 #include <say.h>
 #include <objc.h>
 #include <fiber.h>
+#include <iproto.h>
 
 #include "octopus_lua.h"
 #include "fiber_lua.h"
-
-/**
- * @brief Вывод текущего LUA-стека в лог
- */
-static void
-luaO_fiber_stack (lua_State* _L)
-{
-	for (int i = lua_gettop (_L); i > 0; --i)
-	{
-		const char* s = lua_tostring (_L, i);
-		say_error ("\t%s", s ?: "value can't be converted into string representation");
-	}
-}
 
 void
 luaO_tcall (lua_State* _L, int _nargs)
@@ -152,15 +140,22 @@ luaO_tcall (lua_State* _L, int _nargs)
 	assert (!fiber->Lyield);
 	if ((status != LUA_OK) && !ex)
 	{
-		if ((lua_gettop (fiber->L) < 1) || !lua_isstring (fiber->L, -1))
+		if (lua_gettop (fiber->L) < 1)
 		{
-			luaO_fiber_stack (fiber->L);
 			ex = [Error with_format:"%s: LUA error (gettop = %d) but no stack or error "
 									"message on it", __func__, lua_gettop (fiber->L)];
 		}
 		else
 		{
-			ex = [Error with_reason:lua_tostring (fiber->L, -1)];
+			//
+			// Пытаемся декодировать стек и представить его в виде строки
+			//
+			luaO_traceback (fiber->L);
+
+			//
+			// Преобразуем строку с вершины стека в исключение
+			//
+			ex = luaO_exc (fiber->L);
 		}
 	}
 

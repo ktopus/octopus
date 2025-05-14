@@ -172,6 +172,24 @@ net_ingress_iproto_future (net_ingress_iproto* _self, struct iproto_future* _f)
 
 @implementation net_service_iproto
 /**
+ * @brief Очистить заданный обработчик
+ */
+static void
+net_service_iproto_d_clear (struct net_service_iproto_d* _d)
+{
+	assert (_d);
+
+	//
+	// Вызов cb как деструктор
+	//
+	if ((_d->msg_code != 0) && _d->cb && _d->data)
+		_d->cb (NULL, NULL, _d->data);
+	free ((void*)_d->name);
+
+	bzero (_d, sizeof (*_d));
+}
+
+/**
  * @brief Создать таблицу обработчиков
  */
 static void
@@ -202,15 +220,7 @@ net_service_iproto_d_set (net_service_iproto* _self, struct net_service_iproto_d
 	//
 	if (_d->msg_code < 0)
 	{
-		//
-		// Если уже был зарегистрирован обработчик по умолчанию, то
-		// вызываем для него "деструктор"
-		//
-		if ((_self->m_default.msg_code != 0) && _self->m_default.data)
-			_self->m_default.cb (NULL, NULL, _self->m_default.data);
-		//
-		// Регистрируем новый обработчик по умолчанию
-		//
+		net_service_iproto_d_clear (&_self->m_default);
 		_self->m_default = *_d;
 		return;
 	}
@@ -236,10 +246,7 @@ net_service_iproto_d_set (net_service_iproto* _self, struct net_service_iproto_d
 
 		net_service_iproto_d_alloc (_self, d_capa*2);
 		for (int i = 0; i < d_capa; ++i)
-		{
-			if (d[i].msg_code != 0)
-				net_service_iproto_d_set (_self, &d[i]);
-		}
+			net_service_iproto_d_clear (&d[i]);
 
 		free (d);
 	}
@@ -343,6 +350,7 @@ net_service_iproto_preprocess (net_service* _s, net_io* _io)
 			{
 				net_wbuf_cut (net_io_wbuf (_io), &mark);
 
+				say_error ("%s: [%d] %s", __func__, [e code], [e reason]);
 				iproto_error (net_io_wbuf (_io), msg, [e code], [e reason]);
 				[e release];
 			}
@@ -350,6 +358,7 @@ net_service_iproto_preprocess (net_service* _s, net_io* _io)
 			{
 				net_wbuf_cut (net_io_wbuf (_io), &mark);
 
+				say_error ("%s: %s", __func__, [e reason]);
 				iproto_error (net_io_wbuf (_io), msg, ERR_CODE_UNKNOWN_ERROR, [e reason]);
 				[e release];
 			}
@@ -357,6 +366,7 @@ net_service_iproto_preprocess (net_service* _s, net_io* _io)
 			{
 				net_wbuf_cut (net_io_wbuf (_io), &mark);
 
+				say_error ("%s: unknown exception", __func__);
 				iproto_error (net_io_wbuf (_io), msg, ERR_CODE_UNKNOWN_ERROR, "unknown exception");
 			}
 
@@ -457,16 +467,19 @@ net_service_iproto_postprocess (net_service* _s, net_io* _io)
 	}
 	@catch (IProtoError* e)
 	{
+		say_error ("%s: [%d] %s", __func__, [e code], [e reason]);
 		iproto_error (net_io_wbuf (_io), msg, [e code], [e reason]);
 		[e release];
 	}
 	@catch (Error* e)
 	{
+		say_error ("%s: %s", __func__, [e reason]);
 		iproto_error (net_io_wbuf (_io), msg, ERR_CODE_UNKNOWN_ERROR, [e reason]);
 		[e release];
 	}
 	@catch (...)
 	{
+		say_error ("%s: unknown exception", __func__);
 		iproto_error (net_io_wbuf (_io), msg, ERR_CODE_UNKNOWN_ERROR, "unknown exception");
 	}
 	net_wbuf_destroy (&wbuf);
@@ -577,10 +590,7 @@ net_service_iproto_clear (net_service_iproto* _self)
 	{
 		int d_capa = _self->m_d_mask + 1;
 		for (int i = 0; i < d_capa; ++i)
-		{
-			if ((_self->m_d[i].msg_code != 0) && _self->m_d[i].data)
-				_self->m_d[i].cb (NULL, NULL, _self->m_d[i].data);
-		}
+			net_service_iproto_d_clear (&_self->m_d[i]);
 
 		free (_self->m_d);
 		_self->m_d = NULL;
@@ -591,9 +601,7 @@ net_service_iproto_clear (net_service_iproto* _self)
 	//
 	// Чистим обработчик по умолчанию с вызовом "деструктора"
 	//
-	if ((_self->m_default.msg_code != 0) && _self->m_default.data)
-		_self->m_default.cb (NULL, NULL, _self->m_default.data);
-	bzero (&_self->m_default, sizeof (_self->m_default));
+	net_service_iproto_d_clear (&_self->m_default);
 }
 
 void

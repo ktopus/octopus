@@ -10,6 +10,7 @@
 
 #include <iproto_mbox.h>
 #include <net_egress_iproto.h>
+#include <net_service_iproto.h>
 
 #include "octopus_lua.h"
 
@@ -38,5 +39,16 @@ uint32_t luaO_iproto_egress_send_mbox (struct luaO_iproto_egress* _e, struct lua
 									   u16 _msg, u16 _sid, void* _data, int _len);
 void luaO_iproto_egress_close (struct luaO_iproto_egress* _e);
 void luaO_iproto_egress_release (struct luaO_iproto_egress* _e);
+
+struct luaO_iproto_service
+{
+	net_service_iproto* service;
+};
+
+void luaO_iproto_service_init (struct luaO_iproto_service* _s);
+void luaO_iproto_service_bind (struct luaO_iproto_service* _s, const char* _addr, int _wlimit);
+void luaO_iproto_service_clear (struct luaO_iproto_service* _s);
+void luaO_iproto_service_stop (struct luaO_iproto_service* _s);
+void luaO_iproto_service_release (struct luaO_iproto_service* _s);
 
 #endif /* __IPROTO_LUA_H */

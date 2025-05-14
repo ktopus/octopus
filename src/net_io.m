@@ -163,8 +163,10 @@ net_io_set (net_io* _io, net_io_action* _received, net_io_action* _sended)
 {
 	assert (_io);
 
-	_io->m_areceived = _received;
-	_io->m_asended   = _sended;
+	if (_received)
+		_io->m_areceived = _received;
+	if (_sended)
+		_io->m_asended = _sended;
 }
 
 void

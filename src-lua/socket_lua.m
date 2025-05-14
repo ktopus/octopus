@@ -1139,22 +1139,14 @@ luaO_sbox_reset (struct luaO_sbox* _sb)
 	luaO_sbox_init (_sb);
 }
 
-/**
- * @brief Переменная для реализации TCP-акцептора на LUA
- */
-struct luaO_tcp_acceptor
+void
+luaO_tcp_acceptor_init (struct luaO_tcp_acceptor* _s)
 {
-	/**
-	 * @brief Нить обработки запросов на входящие соединения
-	 */
-	Fiber* acceptor;
+	assert (_s);
 
-	/**
-	 * @brief Указатель на пользовательскую LUA-функцию обработки входящих
-	 *        соединений
-	 */
-	int user_callback;
-};
+	_s->acceptor = nil;
+	_s->user_callback = -1;
+}
 
 /**
  * @brief Функция проброса входящего соединения в пользовательскую LUA-функцию
@@ -1178,14 +1170,16 @@ luaO_tcp_acceptor_accept (int _fd, void* _data)
 	//
 	// Проверяем возможность вызова пользовательской функции
 	//
-	if (s->user_callback <= 0)
+	if (s->user_callback < 0)
 	{
 		say_error ("%s: user callback is not callable", __func__);
 		return;
 	}
 
 	//
-	// Контекст для вызова LUA-функции (всегда корневой контекст)
+	// Контекст для вызова LUA-функции (всегда корневой контекст,
+	// так как данная функция вызывается из потока, с которым
+	// никакой контекст LUA не связан)
 	//
 	lua_State* L = luaO_getrootL ();
 
@@ -1197,8 +1191,8 @@ luaO_tcp_acceptor_accept (int _fd, void* _data)
 	//
 	// Кэшируем функцию-враппер для быстрого вызова
 	//
-	static int g_callback_i = 0;
-	if (g_callback_i == 0)
+	static int g_callback_i = -1;
+	if (g_callback_i < 0)
 	{
 		lua_getglobal (L, "socket");
 		lua_getfield (L, -1, "__tcp_acceptor_callback__");
@@ -1211,17 +1205,14 @@ luaO_tcp_acceptor_accept (int _fd, void* _data)
 	// Помещаем на стек функцию обработки ошибок
 	//
 	luaO_pushtraceback (L);
-
 	//
 	// Помещаем на стек функцию-враппер
 	//
 	lua_rawgeti (L, LUA_REGISTRYINDEX, g_callback_i);
-
 	//
 	// Помещаем на стек пользовательскую функцию
 	//
 	lua_rawgeti (L, LUA_REGISTRYINDEX, s->user_callback);
-
 	//
 	// Помещаем на стек дескриптор соединения с клиентом
 	//
@@ -1305,7 +1296,7 @@ luaO_tcp_acceptor_run (lua_State* _L)
 	//
 	// Повторно запустить сервер нельзя, его нужно сначала остановить
 	//
-	if (s->acceptor)
+	if (s->acceptor || (s->user_callback >= 0))
 	{
 		lua_pushliteral (_L, "tcp_acceptor_run: acceptor is running, stop it first");
 		lua_error (_L);
@@ -1373,9 +1364,8 @@ luaO_tcp_acceptor_stop (lua_State* _L)
 	// Удаляем ссылку на пользовательскую функцию обработки входящих
 	// соединений (повторный run запустит сервер с новой функцией)
 	//
-	if (s->user_callback > 0)
-		luaL_unref (_L, LUA_REGISTRYINDEX, s->user_callback);
-	s->user_callback = 0;
+	luaL_unref (_L, LUA_REGISTRYINDEX, s->user_callback);
+	s->user_callback = -1;
 
 	//
 	// Останавливаем нить приёма входящих соединений

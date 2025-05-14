@@ -8,12 +8,11 @@
 #include <salloc.h>
 #include <say.h>
 #include <fiber.h>
-//#include <log_io.h>
 #include <net.h>
 #include <octopus.h>
 
+#include "fiber_lua.h"
 #include "iproto_lua.h"
-
 
 /**
  * @brief slab-кэш для распределения mbox'ов
@@ -311,7 +310,7 @@ luaO_iproto_sync (lua_State* _L)
 }
 
 void
-luaO_iproto_egress_init (struct luaO_iproto_egress* _e)
+luaO_iproto_egress_init (struct luaO_iproto_egress* _e _unused_)
 {
 	assert (_e);
 	assert (_e->peer == NULL);
@@ -495,6 +494,14 @@ luaO_iproto_egress_send (lua_State* _L)
 		lua_pushliteral (_L, "egress.send: first arg must be a pointer");
 		lua_error (_L);
 	}
+	//
+	// Проверяем валидность соединения
+	//
+	if (!s->peer)
+	{
+		lua_pushliteral (_L, "egress.send: connection is invalid");
+		lua_error (_L);
+	}
 
 	//
 	// Вторым аргументом должно быть число
@@ -502,6 +509,15 @@ luaO_iproto_egress_send (lua_State* _L)
 	if (!lua_isnumber (_L, 2))
 	{
 		lua_pushliteral (_L, "egress.send: second arg must be a message code");
+		lua_error (_L);
+	}
+	//
+	// Код должен лежать в диапазоне [1, UINT16_MAX]
+	//
+	int msg_code = lua_tonumber (_L, 2);
+	if ((msg_code < 1) || (msg_code > UINT16_MAX))
+	{
+		lua_pushfstring (_L, "egress.send: msg_code must be between 1 and %d", UINT16_MAX);
 		lua_error (_L);
 	}
 
@@ -534,15 +550,6 @@ luaO_iproto_egress_send (lua_State* _L)
 	}
 
 	//
-	// Проверяем валидность соединения
-	//
-	if (!s->peer)
-	{
-		lua_pushliteral (_L, "egress.send: connection is invalid");
-		lua_error (_L);
-	}
-
-	//
 	// Передаём управление второй части функции
 	//
 	fiber->Lyield = luaO_iproto_egress_send0;
@@ -568,6 +575,351 @@ luaO_iproto_egress_release (struct luaO_iproto_egress* _e)
 }
 
 /**
+ * @brief Восстановление стека виртуальной LUA-машины в заданное значение
+ */
+static void
+restore_top (int* _top)
+{
+	lua_settop (luaO_getL (), *_top);
+}
+
+/**
+ * @brief Кэш функции враппера для вызова пользовательской функции
+ */
+static int g_iproto_service_callback_i = -1;
+
+/**
+ * @brief Вызов LUA функций, зарегистрированных с использованием флага
+ *        NONBLOCK
+ */
+static void
+luaO_iproto_service_nonblock_cb (struct net_wbuf* _wbuf, const struct iproto* _msg, void* _data)
+{
+	//
+	// В _data приходит ссылка на LUA функцию, зарегистрированную с
+	// помощью luaL_ref (_L, LUA_REGISTRYINDEX)
+	//
+	int callback = (int)(uintptr_t)_data;
+
+	//
+	// Проверяем возможность вызова пользовательской функции
+	//
+	if (callback < 0)
+		iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "registered callback is not callable");
+
+	//
+	// Контекст для вызова LUA-функции
+	//
+	// Может вызываться и из других потоков LUA (например потока reloadfile
+	// при деструкции функции)
+	//
+	lua_State* L = luaO_getL ();
+
+	//
+	// Если данную функцию вызвали как деструктор, то удаляем ссылку
+	// на пользовательскую функцию
+	//
+	if (!_wbuf || !_msg)
+	{
+		luaL_unref (L, LUA_REGISTRYINDEX, callback);
+		return;
+	}
+
+	//
+	// Текущий размер стека с автовосстановлением
+	//
+	int __attribute__((cleanup(restore_top))) top_to_restore = lua_gettop (L);
+
+	//
+	// Кэшируем функцию-враппер для быстрого вызова
+	//
+	if (g_iproto_service_callback_i < 0)
+	{
+		lua_getglobal (L, "iproto");
+		lua_getfield (L, -1, "__service_callback__");
+		lua_remove (L, -2);
+
+		g_iproto_service_callback_i = luaL_ref (L, LUA_REGISTRYINDEX);
+	}
+
+	//
+	// Помещаем на стек функцию обработки ошибок
+	//
+	luaO_pushtraceback (L);
+	//
+	// Помещаем на стек функцию-враппер
+	//
+	lua_rawgeti (L, LUA_REGISTRYINDEX, g_iproto_service_callback_i);
+	//
+	// Помещаем на стек пользовательскую функцию
+	//
+	lua_rawgeti (L, LUA_REGISTRYINDEX, callback);
+	//
+	// Помещаем на стек указатель на буфер вывода
+	//
+	lua_pushlightuserdata (L, _wbuf);
+	//
+	// ... и указатель на запрос
+	//
+	lua_pushlightuserdata (L, (void*)_msg);
+
+	//
+	// Вызываем функцию враппер с тремя аргументами и функцией обработки
+	// ошибок
+	//
+	if (lua_pcall (L, 3, 0, -5) != 0)
+		@throw luaO_exc (L);
+}
+
+/**
+ * @brief Вызов LUA функций, зарегистрированных без использования флага
+ *        NONBLOCK
+ */
+static void
+luaO_iproto_service_block_cb (struct net_wbuf* _wbuf, const struct iproto* _msg, void* _data)
+{
+	//
+	// В _data приходит ссылка на LUA функцию, зарегистрированную с
+	// помощью luaL_ref (_L, LUA_REGISTRYINDEX)
+	//
+	int callback = (int)(uintptr_t)_data;
+
+	//
+	// Проверяем возможность вызова пользовательской функции
+	//
+	if (callback < 0)
+		iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "registered callback is not callable");
+
+	//
+	// Контекст для вызова LUA-функции
+	//
+	// Может вызываться и из других потоков LUA (например потока reloadfile
+	// при деструкции функции)
+	//
+	lua_State* L = luaO_getL ();
+
+	//
+	// Если данную функцию вызвали как деструктор, то удаляем ссылку
+	// на пользовательскую функцию
+	//
+	if (!_wbuf || !_msg)
+	{
+		luaL_unref (L, LUA_REGISTRYINDEX, callback);
+		return;
+	}
+
+	//
+	// Текущий размер стека с автовосстановлением
+	//
+	int __attribute__((cleanup(restore_top))) top_to_restore = lua_gettop (L);
+
+	//
+	// Кэшируем функцию-враппер для быстрого вызова
+	//
+	if (g_iproto_service_callback_i < 0)
+	{
+		lua_getglobal (L, "iproto");
+		lua_getfield (L, -1, "__service_callback__");
+		lua_remove (L, -2);
+
+		g_iproto_service_callback_i = luaL_ref (L, LUA_REGISTRYINDEX);
+	}
+
+	//
+	// Помещаем на стек функцию-враппер
+	//
+	lua_rawgeti (L, LUA_REGISTRYINDEX, g_iproto_service_callback_i);
+	//
+	// Помещаем на стек пользовательскую функцию
+	//
+	lua_rawgeti (L, LUA_REGISTRYINDEX, callback);
+	//
+	// Помещаем на стек указатель на буфер вывода
+	//
+	lua_pushlightuserdata (L, _wbuf);
+	//
+	// ... и указатель на запрос
+	//
+	lua_pushlightuserdata (L, (void*)_msg);
+
+	//
+	// Вызываем функцию враппер с тремя аргументами в отдельном
+	// LUA потоке. При ошибке данная функция сама выбросит
+	// исключение
+	//
+	luaO_tcall (L, 3);
+}
+
+void
+luaO_iproto_service_init (struct luaO_iproto_service* _s _unused_)
+{
+	assert (_s);
+	assert (_s->service == NULL);
+}
+
+void
+luaO_iproto_service_bind (struct luaO_iproto_service* _s, const char* _addr, int _wlimit)
+{
+	assert (_s);
+
+	luaO_iproto_service_release (_s);
+	_s->service = [[net_service_iproto alloc] init_with_addr:_addr workers:_wlimit];
+	luaO_iproto_service_clear (_s);
+}
+
+void
+luaO_iproto_service_clear (struct luaO_iproto_service* _s)
+{
+	assert (_s);
+	assert (_s->service);
+
+	//
+	// Очищаем список обработчиков
+	//
+	net_service_iproto_clear (_s->service);
+
+	//
+	// По умолчанию всегда доступна команда эха
+	//
+	net_service_iproto_register (_s->service, MSG_PING, net_service_iproto_ping,
+								 NET_SERVICE_IPROTO_NONBLOCK);
+}
+
+/**
+ * @brief Регистрация обработчика
+ */
+static int
+luaO_iproto_service_register (lua_State* _L)
+{
+	assert (_L);
+
+	//
+	// Если аргументов недостаточно, то сообщаем об ошибке
+	//
+	if (lua_gettop (_L) < 3)
+	{
+		lua_pushliteral (_L, "iproto_service_register: at least three args are expected");
+		lua_error (_L);
+	}
+
+	//
+	// Первым аргументом должен быть указатель на дескриптор
+	//
+	struct luaO_iproto_service* s = (void*)lua_topointer (_L, 1);
+	if (!s)
+	{
+		lua_pushliteral (_L, "iproto_service_register: first arg must be a pointer");
+		lua_error (_L);
+	}
+	//
+	// Регистрация возможна только для запущенного сервиса
+	//
+	if (!s->service)
+	{
+		lua_pushliteral (_L, "iproto_service_register: service must be runned");
+		lua_error (_L);
+	}
+
+	//
+	// Вторым аргументом должен быть код сообщения
+	//
+	if (!lua_isnumber (_L, 2))
+	{
+		lua_pushliteral (_L, "iproto_service_register: second arg must be a number");
+		lua_error (_L);
+	}
+	//
+	// Код должен быть либо -1 либо лежать в диапазоне [1, UINT16_MAX]
+	//
+	int msg_code = lua_tonumber (_L, 2);
+	if ((msg_code != -1) && ((msg_code < 1) || (msg_code > UINT16_MAX)))
+	{
+		lua_pushfstring (_L, "iproto_service_register: msg_code must be a -1 or between 1 and %d", UINT16_MAX);
+		lua_error (_L);
+	}
+
+	//
+	// Третьим аргументом должна быть функция
+	//
+	if (!lua_isfunction (_L, 3))
+	{
+		lua_pushliteral (_L, "iproto_service_register: third arg must be function");
+		lua_error (_L);
+	}
+
+	//
+	// Четвёртым аргументом должно быть число, представляющее собой флаги или
+	// его может не быть
+	//
+	int flags = 0;
+	if (!lua_isnoneornil (_L, 4))
+	{
+		if (!lua_isnumber (_L, 4))
+		{
+			lua_pushliteral (_L, "iproto_service_register: four arg must be a number");
+			lua_error (_L);
+		}
+
+		//
+		// Обязательно снимаем флаги со стека! На вершине стека должна
+		// остаться функция
+		//
+		flags = lua_tointeger (_L, 4);
+		lua_pop (_L, 1);
+	}
+	//
+	// Проверяем корректность флагов
+	//
+	if ((flags&NET_SERVICE_IPROTO_NONBLOCK) != flags)
+	{
+		lua_pushfstring (_L, "iproto_service_register: wrong flags %i", flags);
+		lua_error (_L);
+	}
+
+	//
+	// Снимаем функцию с вершины стека и запоминаем ссылку на неё в
+	// глобальной таблице, так как нам нужно будет её вызывать позже
+	//
+	int callback = luaL_ref (_L, LUA_REGISTRYINDEX);
+
+	//
+	// Регистрируем враппер для вызываемой функции в записимости от
+	// флагов
+	//
+	if (flags&NET_SERVICE_IPROTO_NONBLOCK)
+		net_service_iproto_register_full (s->service, msg_code, NULL, luaO_iproto_service_nonblock_cb,
+										  (void*)(uintptr_t)callback, flags);
+	else
+		net_service_iproto_register_full (s->service, msg_code, NULL, luaO_iproto_service_block_cb,
+										  (void*)(uintptr_t)callback, flags);
+
+	//
+	// Убираем все оставшиеся аргументы со стека
+	//
+	lua_settop (_L, 0);
+	return 0;
+}
+
+void
+luaO_iproto_service_stop (struct luaO_iproto_service* _s)
+{
+	assert (_s);
+
+	if (_s->service)
+		net_service_stop (_s->service);
+}
+
+void
+luaO_iproto_service_release (struct luaO_iproto_service* _s)
+{
+	assert (_s);
+
+	if (_s->service)
+		[_s->service release];
+	_s->service = NULL;
+}
+
+/**
  * @brief Инициализация функций библиотеки iproto
  */
 static void
@@ -584,10 +936,11 @@ luaO_module_iproto_init ()
 	//
 	static const struct luaL_Reg lib [] =
 		{
-			{"iproto_key"        , luaO_iproto_key        },
-			{"iproto_sync"       , luaO_iproto_sync       },
-			{"iproto_egress_send", luaO_iproto_egress_send},
-			{"iproto_mbox_wait"  , luaO_iproto_mbox_wait  },
+			{"iproto_mbox_wait"       , luaO_iproto_mbox_wait       },
+			{"iproto_key"             , luaO_iproto_key             },
+			{"iproto_sync"            , luaO_iproto_sync            },
+			{"iproto_egress_send"     , luaO_iproto_egress_send     },
+			{"iproto_service_register", luaO_iproto_service_register},
 			{NULL, NULL}
 		};
 
