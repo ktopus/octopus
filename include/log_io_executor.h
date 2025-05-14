@@ -36,7 +36,7 @@
 	/**
 	 * @brief Инициализация объекта состояния
 	 */
-	-(DefaultExecutor*) init_with_shard:(id<Shard>)_shard;
+	-(id) init_with_shard:(id<Shard>)_shard;
 
 	/**
 	 * @brief Реализация протокола Executor
@@ -53,5 +53,13 @@
 	-(id) free;
 	/** @}*/
 @end
+
+/**
+ * @brief Проверка на валидность
+ *
+ * Без вызова виртуальных функций для большей скорости. Допустим nil как
+ * параметр.
+ */
+bool executor_is_valid (DefaultExecutor* _executor);
 
 #endif

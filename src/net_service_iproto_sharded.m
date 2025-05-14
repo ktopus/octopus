@@ -7,6 +7,7 @@
 #include <say.h>
 #include <index.h>
 
+#include <log_io_raft.h>
 #include <log_io_recovery.h>
 
 #include <net.h>
@@ -105,14 +106,15 @@ net_service_iproto_sharded_need_route (const struct net_service_iproto_d* _d,
 		return false;
 
 	//
-	// Сообщение можно обработать локально если данный шард размещён локально
-	// и он имеет определённое и валидное состояние и данный инстанс либо
-	// является лидером шарда либо обработчик не требует обработки сообщения
-	// только на лидере иначе его требуется перенаправить на лидер
+	// Если данный шард может быть изменён/прочитан, то маршрутизация
+	// не требуется
 	//
-	id<Shard> shard = rcvr_shard (_msg->shard_id);
-	return (!shard || ![shard executor] || ([[shard executor] state] != SHARD_STATE_VALID_D) ||
-			((_d->flags&NET_SERVICE_IPROTO_SHARDED_ONLEADER) && ([shard role] != SHARD_ROLE_LEADER)));
+	// FIXME: прибито к Raft реализации шарда. Благо у нас пока других
+	//        реализаций нет
+	//
+	return !((_d->flags&NET_SERVICE_IPROTO_SHARDED_ONLEADER) ?
+				raft_is_writeable (rcvr_shard (_msg->shard_id)) :
+				raft_is_readable  (rcvr_shard (_msg->shard_id)));
 }
 
 /**
@@ -237,14 +239,19 @@ net_service_iproto_sharded_wait4alter (const struct net_service_iproto_d* _d,
 		// выполняться намного чаще, чем остальные и соответственно
 		// всё будет работать немного быстрее
 		//
-		if ([shard committed:NULL] != (shard_alter|TAG_TYPE_XLOG))
+		// FIXME: прибито к Raft реализации шарда. Благо у нас пока других
+		//        реализаций нет
+		//
+		if (raft_committed (shard, NULL) != (shard_alter|TAG_TYPE_XLOG))
 			break;
 
 		//
-		// Если данный инстанс не является лидером шарда, то
-		// дожидаться нечего
+		// Если данный инстанс не является лидером шарда, то дожидаться нечего
 		//
-		if ([shard role] != SHARD_ROLE_LEADER)
+		// FIXME: прибито к Raft реализации шарда. Благо у нас пока других
+		//        реализаций нет
+		//
+		if (!raft_is_writeable (shard))
 			break;
 
 		//

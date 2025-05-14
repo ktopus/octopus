@@ -6845,12 +6845,7 @@ sop:(u32)_peers_crc
 -(u16)
 committed:(ev_tstamp*)_tm
 {
-	if (!raft_is_inited (self))
-		return 0;
-
-	if (_tm)
-		*_tm = m_committed->tm;
-	return m_committed->tag;
+	return raft_committed (self, _tm);
 }
 
 -(int)
@@ -7467,6 +7462,71 @@ remove
 	//
 	[self stop];
 	[self release];
+}
+
+/**
+ * @brief Для быстрого доступа к классу кэшируем его при первом вызове
+ */
+static inline Class
+raft_getClass ()
+{
+	static Class raft_class = nil;
+	if (!raft_class)
+		raft_class = [Raft class];
+
+	return raft_class;
+}
+
+id<Executor>
+raft_getExecutor (id<Shard> _shard)
+{
+	if (_shard && (object_getClass (_shard) == raft_getClass ()))
+		return ((Raft*)_shard)->m_executor;
+	return nil;
+}
+
+u16
+raft_committed (id<Shard> _shard, ev_tstamp* _tm)
+{
+	//
+	// Проверяем на то, что объект нужного нам класса и является лидером.
+	// Этого достаточно, так как невалидный шард не может быть лидером
+	//
+	if (_shard && (object_getClass (_shard) == raft_getClass ()))
+	{
+		Raft* self = (Raft*)_shard;
+
+		if (!raft_is_inited (self))
+			return 0;
+
+		if (_tm)
+			*_tm = self->m_committed->tm;
+		return self->m_committed->tag;
+	}
+
+	return 0;
+}
+
+bool
+raft_is_writeable (id<Shard> _shard)
+{
+	//
+	// Проверяем на то, что объект нужного нам класса и является лидером.
+	// Этого достаточно, так как невалидный шард не может быть лидером
+	//
+	if (_shard && (object_getClass (_shard) == raft_getClass ()))
+		return (((Raft*)_shard)->m_role == SHARD_ROLE_LEADER);
+
+	return false;
+}
+
+bool
+raft_is_readable (id<Shard> _shard)
+{
+	if (_shard && (object_getClass (_shard) == raft_getClass ()))
+		return executor_is_valid (((Raft*)_shard)->m_executor);
+
+	return false;
 }
 @end
 

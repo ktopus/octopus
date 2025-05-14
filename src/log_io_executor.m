@@ -14,7 +14,7 @@
 #include "log_io_executor.h"
 
 @implementation DefaultExecutor
--(DefaultExecutor*)
+-(id)
 init_with_shard:(id<Shard>)_shard
 {
 	[super init];
@@ -126,6 +126,12 @@ snapshot:(XLog*)_snap ssn:(u64)_ssn
 free
 {
 	return [super free];
+}
+
+bool
+executor_is_valid (DefaultExecutor* _executor)
+{
+	return _executor ? (_executor->m_state == SHARD_STATE_VALID_D) : false;
 }
 @end
 
