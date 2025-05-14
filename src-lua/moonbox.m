@@ -762,41 +762,11 @@ box_dispatch_lua (struct net_wbuf* _wbuf, const struct iproto* _req)
 			read_push_field (L, &data);
 
 		//
-		// Запускаем lua-скрипт через обёртку box.entry. При ошибке на стеке
-		// будет размещено её текстовое описание
+		// Запускаем lua-скрипт через обёртку box.entry. При ошибке на
+		// стеке будет размещено её текстовое описание
 		//
-		if (lua_pcall (L, 3 + nargs, LUA_MULTRET, top))
-		{
-			//
-			// Если описание ошибки не содержит кода, то по умолчанию используем
-			// код неизвестной ошибки
-			//
-			int code = ERR_CODE_UNKNOWN_ERROR;
-
-			//
-			// Извлекаем со стека описание ошибки
-			//
-			const char* reason = lua_tostring (L, -1);
-
-			//
-			// Если описание ошибки содержит её код и описание, то извлекаем их
-			// из строки
-			//
-			if (strncmp (reason, "code:", 5) == 0)
-			{
-				char* r = strchr (reason, 'r');
-				if (r && strncmp (r, "reason:", 7) == 0)
-				{
-					code = atoi (reason + 5);
-					reason = r + 7;
-				}
-			}
-
-			//
-			// Преобразуем ошибку в исключение
-			//
-			iproto_raise (code, reason);
-		}
+		if (lua_pcall (L, 3 + nargs, LUA_MULTRET, top) != 0)
+			@throw luaO_exc (L);
 
 		//
 		// Новое положение стека
