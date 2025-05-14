@@ -31,6 +31,7 @@
 #include <log_io.h>
 #include <log_io_reader.h>
 #include <log_io_executor.h>
+#include <log_io_raft.h>
 #include <log_io_recovery.h>
 
 #include "memcached.h"
@@ -1398,6 +1399,19 @@ memcached_statsAddWritten (const struct MC_Config* _config, u64 _bytes)
 }
 
 /**
+ * @brief Для быстрого доступа к классу кэшируем его при первом вызове
+ */
+static inline Class
+memcached_getClass ()
+{
+	static Class memcached_class = nil;
+	if (!memcached_class)
+		memcached_class = [Memcached class];
+
+	return memcached_class;
+}
+
+/**
  * @brief Получение указателя на объект состояния по идентификатору шарда
  */
 static Memcached*
@@ -1418,14 +1432,17 @@ memcached_getSelfByID (u16 _sid, bool _nothrow)
 	//
 	// Получаем указатель на объект состояния
 	//
-	id<Executor> self = [shard executor];
+	// FIXME: прибито к Raft реализации шарда. Благо у нас пока других
+	//        реализаций нет
+	//
+	id<Executor> self = raft_getExecutor (shard);
 
 	//
 	// Проверяем, что это действительно Memcached-шард
 	//
 	// Для C++ легко меняется на dynamic_cast<Memcached*>, поэтому оставляем
 	//
-	if (!self || ([(id)self class] != [Memcached class]))
+	if (!self || (object_getClass (self) != memcached_getClass ()))
 	{
 		if (_nothrow)
 			return nil;
@@ -1436,7 +1453,7 @@ memcached_getSelfByID (u16 _sid, bool _nothrow)
 	//
 	// Проверяем статус
 	//
-	if ([self state] != SHARD_STATE_VALID_D)
+	if (!executor_is_valid (self))
 	{
 		if (_nothrow)
 			return nil;
