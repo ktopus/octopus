@@ -25,6 +25,7 @@
 #include <net_service_iproto_sharded.h>
 
 #include <log_io.h>
+#include <log_io_raft.h>
 #include <log_io_recovery.h>
 
 #include <mod/box/common.h>
@@ -77,6 +78,19 @@
  */
 static const char g_module_name[] = "Box";
 
+/**
+ * @brief Для быстрого доступа к классу кэшируем его при первом вызове
+ */
+static inline Class
+box_getClass ()
+{
+	static Class box_class = nil;
+	if (!box_class)
+		box_class = [Box class];
+
+	return box_class;
+}
+
 Box*
 box_getSelfByID (u16 _sid, bool _nothrow)
 {
@@ -95,14 +109,17 @@ box_getSelfByID (u16 _sid, bool _nothrow)
 	//
 	// Получаем указатель на объект состояния
 	//
-	id<Executor> self = [shard executor];
+	// FIXME: прибито к Raft реализации шарда. Благо у нас пока других
+	//        реализаций нет
+	//
+	id<Executor> self = raft_getExecutor (shard);
 
 	//
-	// Проверяем, что это действительно Memcached-шард
+	// Проверяем, что это действительно Box-шард
 	//
 	// Для C++ легко меняется на dynamic_cast<Box*>, поэтому оставляем
 	//
-	if (!self || ([(id)self class] != [Box class]))
+	if (!self || (object_getClass (self) != box_getClass ()))
 	{
 		if (_nothrow)
 			return nil;
@@ -113,7 +130,7 @@ box_getSelfByID (u16 _sid, bool _nothrow)
 	//
 	// Проверяем статус
 	//
-	if ([self state] != SHARD_STATE_VALID_D)
+	if (!executor_is_valid (self))
 	{
 		if (_nothrow)
 			return nil;
