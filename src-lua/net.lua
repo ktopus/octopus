@@ -51,6 +51,7 @@ ffi.cdef[[
 	{
 		struct netmsg_queue q;
 		size_t bytes;
+		const void* ctx;
 	} net_wbuf;
 
 	uintptr_t netmsg_get_ref (struct netmsg* _m, int _i);
