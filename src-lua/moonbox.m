@@ -727,8 +727,8 @@ box_dispatch_lua (struct net_wbuf* _wbuf, const struct iproto* _req)
 		// При первом вызове кэшируем идентификатор функции-обёртки, через
 		// которую запускаем функции LUA
 		//
-		static int g_box_entry_i = 0;
-		if (g_box_entry_i == 0)
+		static int g_box_entry_i = -1;
+		if (g_box_entry_i < 0)
 		{
 			lua_getglobal (L, "box");
 			lua_getfield (L, -1, "entry");
