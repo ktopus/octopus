@@ -46,13 +46,13 @@ code
  *       этом не хотелось бы тянуть логику трансляции через все уровни вызовов.
  */
 static inline void
-iproto_reply_shard_translate (struct iproto_retcode* _reply)
+iproto_reply_shard_translate (struct iproto_retcode* _reply, const struct iproto_shard_translate_t* _ctx)
 {
 	assert (_reply);
 
 	if (_reply->shard_id_translated)
 	{
-		_reply->shard_id = iproto_shard_from (_reply->shard_id, NULL);
+		_reply->shard_id = iproto_shard_from (_reply->shard_id, _ctx);
 		_reply->shard_id_translated = 0;
 	}
 }
@@ -80,7 +80,7 @@ iproto_reply_fixup (struct net_wbuf* _wbuf, struct iproto_retcode* _reply)
 	assert (_reply);
 
 	_reply->data_len = _wbuf->bytes - _reply->data_len + sizeof (_reply->ret_code);
-	iproto_reply_shard_translate (_reply);
+	iproto_reply_shard_translate (_reply, _wbuf->ctx);
 }
 
 struct iproto_retcode*
@@ -96,7 +96,7 @@ iproto_reply_small (struct net_wbuf* _wbuf, const struct iproto* _req, u32 _rcod
 	reply->sync          = _req->sync;
 	reply->ret_code      = _rcode;
 
-	iproto_reply_shard_translate (reply);
+	iproto_reply_shard_translate (reply, _wbuf->ctx);
 	return reply;
 }
 
@@ -173,12 +173,12 @@ iproto_shards_translate_init (struct iproto_shard_translate_t* _tbl)
 }
 
 u16
-iproto_shard_to (u16 _sid, const struct iproto_shard_translate_t* _tbl)
+iproto_shard_to (u16 _sid, const struct iproto_shard_translate_t* _ctx)
 {
 	if (_sid < MAX_SHARDS)
 	{
-		if (_tbl)
-			return _tbl[_sid].to;
+		if (_ctx)
+			return _ctx[_sid].to;
 		return g_iproto_shards_translate[_sid].to;
 	}
 
@@ -186,12 +186,12 @@ iproto_shard_to (u16 _sid, const struct iproto_shard_translate_t* _tbl)
 }
 
 u16
-iproto_shard_from (u16 _sid, const struct iproto_shard_translate_t* _tbl)
+iproto_shard_from (u16 _sid, const struct iproto_shard_translate_t* _ctx)
 {
 	if (_sid < MAX_SHARDS)
 	{
-		if (_tbl)
-			return _tbl[_sid].from;
+		if (_ctx)
+			return _ctx[_sid].from;
 		return g_iproto_shards_translate[_sid].from;
 	}
 

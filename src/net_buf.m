@@ -358,6 +358,7 @@ net_wbuf_init (struct net_wbuf* _wbuf)
 
 	TAILQ_INIT (&_wbuf->q);
 	_wbuf->bytes = 0;
+	_wbuf->ctx   = NULL;
 }
 
 void

@@ -409,7 +409,7 @@ void iproto_shards_translate_init (struct iproto_shard_translate_t* _tbl);
  * @param[in] _tbl таблица трансляции шардов. Она всегда должна иметь MAX_SHARDS
  *                 элементов. Если NULL, то используется глобальная таблица
  */
-u16 iproto_shard_to (u16 _sid, const struct iproto_shard_translate_t* _tbl);
+u16 iproto_shard_to (u16 _sid, const struct iproto_shard_translate_t* _ctx);
 
 /**
  * @brief Обратная трансляция идентификатора шарда
@@ -421,6 +421,6 @@ u16 iproto_shard_to (u16 _sid, const struct iproto_shard_translate_t* _tbl);
  * @param[in] _tbl таблица трансляции шардов. Она всегда должна иметь MAX_SHARDS
  *                 элементов. Если NULL, то используется глобальная таблица
  */
-u16 iproto_shard_from (u16 _sid, const struct iproto_shard_translate_t* _tbl);
+u16 iproto_shard_from (u16 _sid, const struct iproto_shard_translate_t* _ctx);
 
 #endif
