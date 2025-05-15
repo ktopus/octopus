@@ -231,7 +231,8 @@ net_egress_iproto_resolve (net_egress_iproto* _self, struct iproto* _msg)
 			// остаётся делом только данного инстанса
 			//
 			if (future->req.shard_id_translated)
-				msg->shard_id = iproto_shard_from (msg->shard_id, NULL);
+				msg->shard_id = iproto_shard_from (msg->shard_id,
+												   net_io_wbuf (future->from)->ctx);
 
 			//
 			// Запускаем отправку сообщения клиенту

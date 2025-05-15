@@ -340,6 +340,10 @@ net_service_iproto_sharded_preprocess (net_service* _s, net_io* _io)
 	// Входной буфер соединения
 	//
 	struct tbuf* rbuf = net_io_rbuf (_io);
+	//
+	// Выходной буфер соединения
+	//
+	struct net_wbuf* wbuf = net_io_wbuf (_io);
 
 	//
 	// Первое сообщение в буфере
@@ -384,10 +388,10 @@ net_service_iproto_sharded_preprocess (net_service* _s, net_io* _io)
 			// дальше по этапам
 			//
 			if (!(d->flags&NET_SERVICE_IPROTO_SHARDED_NOTRANSLATE) &&
-				(msg->shard_id != iproto_shard_to (msg->shard_id, NULL)))
+				(msg->shard_id != iproto_shard_to (msg->shard_id, wbuf->ctx)))
 			{
 				msg->shard_id_translated = 1;
-				msg->shard_id            = iproto_shard_to (msg->shard_id, NULL);
+				msg->shard_id            = iproto_shard_to (msg->shard_id, wbuf->ctx);
 
 				stat_sum_static (g_statbase, IPROTO_SHARDS_TRANSLATE, 1);
 			}
@@ -411,7 +415,7 @@ net_service_iproto_sharded_preprocess (net_service* _s, net_io* _io)
 				if (msg != msg0)
 				{
 					tbuf_ltrim (rbuf, sizeof (*msg0));
-					iproto_error (net_io_wbuf (_io), iproto_get (rbuf), ERR_CODE_LEADER_UNKNOW,
+					iproto_error (wbuf, iproto_get (rbuf), ERR_CODE_LEADER_UNKNOW,
 									"iproto message route loop");
 
 					//
@@ -433,7 +437,7 @@ net_service_iproto_sharded_preprocess (net_service* _s, net_io* _io)
 					if (!net_egress_iproto_send_from (to, (net_ingress_iproto*)_io, d->name,
 													  MSG_IPROXY, msg, NULL, 0))
 					{
-						iproto_error (net_io_wbuf (_io), msg, ERR_CODE_LEADER_UNKNOW,
+						iproto_error (wbuf, msg, ERR_CODE_LEADER_UNKNOW,
 										"can't route iproto message");
 					}
 
@@ -493,14 +497,14 @@ net_service_iproto_sharded_preprocess (net_service* _s, net_io* _io)
 			// ошибках
 			//
 			struct net_wbuf_mark mark;
-			net_wbuf_mark (net_io_wbuf (_io), &mark);
+			net_wbuf_mark (wbuf, &mark);
 			@try
 			{
-				d->cb (net_io_wbuf (_io), msg, d->data);
+				d->cb (wbuf, msg, d->data);
 			}
 			@catch (Error* e)
 			{
-				net_wbuf_cut (net_io_wbuf (_io), &mark);
+				net_wbuf_cut (wbuf, &mark);
 
 				char at[256];
 				bzero (at, sizeof (at));
@@ -512,16 +516,16 @@ net_service_iproto_sharded_preprocess (net_service* _s, net_io* _io)
 						   net_fd_name (net_io_getfd (_io)), exc_rc (e), [e reason],
 						   at, [e backtrace] ? " backtrace:\n" : "",
 						   [e backtrace] ? [e backtrace] : "");
-				iproto_error (net_io_wbuf (_io), msg, exc_rc (e), [e reason]);
+				iproto_error (wbuf, msg, exc_rc (e), [e reason]);
 				[e release];
 			}
 			@catch (...)
 			{
-				net_wbuf_cut (net_io_wbuf (_io), &mark);
+				net_wbuf_cut (wbuf, &mark);
 
 				say_error ("%s/%s: peer:%s unknown exception", [[self class] name],
 						   "preprocess", net_fd_name (net_io_getfd (_io)));
-				iproto_error (net_io_wbuf (_io), msg, ERR_CODE_UNKNOWN_ERROR, "unknown exception");
+				iproto_error (wbuf, msg, ERR_CODE_UNKNOWN_ERROR, "unknown exception");
 			}
 
 			stat_sum_static (g_statbase, IPROTO_SHARDS_STREAM_OP, 1);
@@ -552,7 +556,7 @@ net_service_iproto_sharded_preprocess (net_service* _s, net_io* _io)
 	// Если обработчик отсутствует, то сообщаем об ошибке и удаляем сообщение
 	// из буфера
 	//
-	net_service_iproto_unknown (net_io_wbuf (_io), iproto_get (rbuf));
+	net_service_iproto_unknown (wbuf, iproto_get (rbuf));
 	return (tbuf_len (rbuf) >= sizeof (struct iproto)) ?
 				NET_SERVICE_PROCESS_AGAIN : 0;
 }
@@ -569,12 +573,21 @@ net_service_iproto_sharded_postprocess (net_service* _s, net_io* _io)
 	net_service_iproto_sharded* self = (net_service_iproto_sharded*)_s;
 
 	//
+	// Входной буфер соединения
+	//
+	struct tbuf* rbuf = net_io_rbuf (_io);
+	//
+	// Выходной буфер соединения
+	//
+	struct net_wbuf* wbuf = net_io_wbuf (_io);
+
+	//
 	// Извлекаем сообщение из буфера и кладём себе в память нити
 	//
 	// Здесь уже нет никаких прокси заголовков. Их по любому убрал
 	// препроцессор. Он же выполнил трансляцию шарда, если надо
 	//
-	struct iproto* msg = iproto_copy (iproto_get (net_io_rbuf (_io)), NULL);
+	struct iproto* msg = iproto_copy (iproto_get (rbuf), NULL);
 	assert (msg);
 
 	//
@@ -623,7 +636,7 @@ net_service_iproto_sharded_postprocess (net_service* _s, net_io* _io)
 					   net_fd_name (net_io_getfd (_io)), exc_rc (e), [e reason],
 					   at, [e backtrace] ? " backtrace:\n" : "",
 					   [e backtrace] ? [e backtrace] : "");
-			iproto_error (net_io_wbuf (_io), msg, exc_rc (e), [e reason]);
+			iproto_error (wbuf, msg, exc_rc (e), [e reason]);
 			[e release];
 			return;
 		}
@@ -631,7 +644,7 @@ net_service_iproto_sharded_postprocess (net_service* _s, net_io* _io)
 		{
 			say_error ("%s/%s: peer:%s unknown exception", [[self class] name],
 					   "postprocess", net_fd_name (net_io_getfd (_io)));
-			iproto_error (net_io_wbuf (_io), msg, ERR_CODE_UNKNOWN_ERROR, "unknown exception");
+			iproto_error (wbuf, msg, ERR_CODE_UNKNOWN_ERROR, "unknown exception");
 			return;
 		}
 	}
@@ -659,10 +672,12 @@ net_service_iproto_sharded_postprocess (net_service* _s, net_io* _io)
 
 	//
 	// Запускаем обработку сообщения с выводом результата во временный
-	// буфер
+	// буфер но с контекстом исходного буфера для персональной трансляции
+	// шардов
 	//
-	struct net_wbuf wbuf;
-	net_wbuf_init (&wbuf);
+	struct net_wbuf twb;
+	net_wbuf_init (&twb);
+	twb.ctx = wbuf->ctx;
 	@try
 	{
 		//
@@ -689,13 +704,13 @@ net_service_iproto_sharded_postprocess (net_service* _s, net_io* _io)
 		//
 		// Наконец-то запускаем локальную обработку сообщения
 		//
-		d->cb (&wbuf, msg, d->data);
+		d->cb (&twb, msg, d->data);
 
 		//
 		// Если ошибок нет, то перемещаем результат в буфер соединения
 		// для отправки клиенту
 		//
-		net_wbuf_concat (net_io_wbuf (_io), &wbuf);
+		net_wbuf_concat (wbuf, &twb);
 	}
 	@catch (Error* e)
 	{
@@ -709,16 +724,16 @@ net_service_iproto_sharded_postprocess (net_service* _s, net_io* _io)
 				   net_fd_name (net_io_getfd (_io)), exc_rc (e), [e reason],
 				   at, [e backtrace] ? " backtrace:\n" : "",
 				   [e backtrace] ? [e backtrace] : "");
-		iproto_error (net_io_wbuf (_io), msg, exc_rc (e), [e reason]);
+		iproto_error (wbuf, msg, exc_rc (e), [e reason]);
 		[e release];
 	}
 	@catch (...)
 	{
 		say_error ("%s/%s: peer:%s unknown exception", [[self class] name],
 				   "postprocess", net_fd_name (net_io_getfd (_io)));
-		iproto_error (net_io_wbuf (_io), msg, ERR_CODE_UNKNOWN_ERROR, "unknown exception");
+		iproto_error (wbuf, msg, ERR_CODE_UNKNOWN_ERROR, "unknown exception");
 	}
-	net_wbuf_destroy (&wbuf);
+	net_wbuf_destroy (&twb);
 
 	stat_sum_static (g_statbase, IPROTO_SHARDS_BLOCK_OP, 1);
 #ifndef NET_SERVICE_IPROTO_SHARDED_DISABLE_POSTROCESS_STAT
@@ -747,7 +762,26 @@ net_service_iproto_sharded_postprocess (net_service* _s, net_io* _io)
 		runlock (lock);
 }
 
-#define NET_SERVICE_IPROTO_SHARDED_DEFAULT   \
+@implementation net_ingress_iproto_sharded
+-(id)
+init_with_fd:(int)_fd service:(net_service_iproto_sharded*)_s
+		ctx:(const struct iproto_shard_translate_t*)_ctx
+{
+	[super init_with_fd:_fd service:_s];
+
+	iproto_shards_translate_retain (net_io_wbuf (self)->ctx = _ctx);
+	return self;
+}
+
+-(id)
+free
+{
+	iproto_shards_translate_release (net_io_wbuf (self)->ctx);
+	return [super free];
+}
+@end
+
+#define NET_SERVICE_IPROTO_SHARDED_PING      \
 	(NET_SERVICE_IPROTO_NONBLOCK            |\
 	 NET_SERVICE_IPROTO_SHARDED_LOCAL       |\
 	 NET_SERVICE_IPROTO_SHARDED_NOTRANSLATE)
@@ -763,8 +797,16 @@ init_with_addr:(const char*)_addr workers:(int)_wlimit
 	// По умолчанию доступна только команда эха
 	//
 	net_service_iproto_register (self, MSG_PING, net_service_iproto_ping,
-								 NET_SERVICE_IPROTO_SHARDED_DEFAULT);
+								 NET_SERVICE_IPROTO_SHARDED_PING);
 	return self;
+}
+
+-(void)
+accept:(int)_fd
+{
+	assert (_fd >= 0);
+
+	[[net_ingress_iproto_sharded alloc] init_with_fd:_fd service:self ctx:NULL];
 }
 @end
 

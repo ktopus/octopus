@@ -377,6 +377,7 @@ void
 net_wbuf_destroy (struct net_wbuf* _wbuf)
 {
 	net_wbuf_reset (_wbuf);
+	_wbuf->ctx = NULL;
 }
 
 void

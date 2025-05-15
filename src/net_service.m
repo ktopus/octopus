@@ -214,11 +214,8 @@ net_service_deflu (net_service* _self, net_ingress* _c)
  * @brief Функция препроцессинга по умолчанию
  */
 static u16
-net_service_preprocess0 (net_service* _s, net_io* _io)
+net_service_preprocess0 (net_service* _s _unused_, net_io* _io _unused_)
 {
-	(void)_s;
-	(void)_io;
-
 	return NET_SERVICE_POSTPROCESS;
 }
 
@@ -226,11 +223,8 @@ net_service_preprocess0 (net_service* _s, net_io* _io)
  * @brief Функция постпроцессинга по умолчанию
  */
 static void
-net_service_postprocess0 (net_service* _s, net_io* _io)
+net_service_postprocess0 (net_service* _s _unused_, net_io* _io _unused_)
 {
-	(void)_s;
-	(void)_io;
-
 	panic ("%s: postprocess must be set", __func__);
 }
 

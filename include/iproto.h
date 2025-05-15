@@ -397,7 +397,18 @@ void iproto_future_orphans (iproto_future_list* _waiting);
 /**
  * @brief Инициализация таблицы трансляции в начальное состояние
  */
-void iproto_shards_translate_init (struct iproto_shard_translate_t* _tbl);
+void iproto_shards_translate_init (struct iproto_shard_translate_t* _ctx);
+
+/**
+ * @name Таблица трансляции шардов, управляемая подсчётом ссылок
+ *
+ * new возвращает таблицу трансляции со счётчиком ссылок, установленным в 1.
+ */
+/** @{*/
+struct iproto_shard_translate_t* iproto_shards_translate_new ();
+void iproto_shards_translate_retain (const struct iproto_shard_translate_t* _ctx);
+void iproto_shards_translate_release (const struct iproto_shard_translate_t* _ctx);
+/** @}*/
 
 /**
  * @brief Трансляция идентификатора шарда

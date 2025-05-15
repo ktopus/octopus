@@ -147,8 +147,8 @@ free
 	//
 	net_io_close (self);
 
-	net_rbuf_reset (&m_rbuf);
-	net_wbuf_reset (&m_wbuf);
+	net_rbuf_reset   (&m_rbuf);
+	net_wbuf_destroy (&m_wbuf);
 	return [super free];
 }
 

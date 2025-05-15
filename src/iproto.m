@@ -46,7 +46,8 @@ code
  *       этом не хотелось бы тянуть логику трансляции через все уровни вызовов.
  */
 static inline void
-iproto_reply_shard_translate (struct iproto_retcode* _reply, const struct iproto_shard_translate_t* _ctx)
+iproto_reply_shard_translate (struct iproto_retcode* _reply,
+							  const struct iproto_shard_translate_t* _ctx)
 {
 	assert (_reply);
 
@@ -113,11 +114,11 @@ iproto_error (struct net_wbuf* _wbuf, const struct iproto* _req, u32 _rcode, con
 struct iproto_retcode*
 iproto_error_fmt (struct net_wbuf* _wbuf, const struct iproto* _req, u32 _rcode, const char* _fmt, ...)
 {
-	static char msg[512];
+	static char msg[1024];
 
 	va_list ap;
 	va_start (ap, _fmt);
-	vsnprintf (msg, sizeof (msg), _fmt, ap);
+	vsnprintf (msg, sizeof (msg) - 1, _fmt, ap);
 	va_end (ap);
 
 	return iproto_error (_wbuf, _req, _rcode, msg);
@@ -158,17 +159,53 @@ iproto_future_orphans (iproto_future_list* _waiting)
 }
 
 void
-iproto_shards_translate_init (struct iproto_shard_translate_t* _tbl)
+iproto_shards_translate_init (struct iproto_shard_translate_t* _ctx)
 {
-	assert (_tbl);
+	assert (_ctx);
 
 	//
 	// Сбрасываем таблицы трансляции в начальное состояние
 	//
 	for (u16 i = 0; i < MAX_SHARDS; ++i)
 	{
-		_tbl[i].to   = i;
-		_tbl[i].from = i;
+		_ctx[i].to   = i;
+		_ctx[i].from = i;
+	}
+}
+
+/**
+ * @brief Тип объекта
+ */
+#define IPROTO_SHARDS_TRANSLATE 1
+
+struct iproto_shard_translate_t*
+iproto_shards_translate_new ()
+{
+	struct tnt_object* o = object_alloc (IPROTO_SHARDS_TRANSLATE, 1/*USE REF CNT*/,
+										 MAX_SHARDS*sizeof (struct iproto_shard_translate_t));
+	struct iproto_shard_translate_t* ctx = (struct iproto_shard_translate_t*)o->data;
+	iproto_shards_translate_retain (ctx);
+	iproto_shards_translate_init (ctx);
+	return ctx;
+}
+
+void
+iproto_shards_translate_retain (const struct iproto_shard_translate_t* _ctx)
+{
+	if (_ctx)
+	{
+		struct tnt_object* o = container_of ((void*)_ctx, struct tnt_object, data);
+		object_incr_ref (o);
+	}
+}
+
+void
+iproto_shards_translate_release (const struct iproto_shard_translate_t* _ctx)
+{
+	if (_ctx)
+	{
+		struct tnt_object* o = container_of ((void*)_ctx, struct tnt_object, data);
+		object_decr_ref (o);
 	}
 }
 
