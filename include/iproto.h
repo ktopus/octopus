@@ -235,6 +235,22 @@ typedef LIST_HEAD(iproto_future_list, iproto_future) iproto_future_list;
 typedef TAILQ_HEAD(iproto_future_queue, iproto_future) iproto_future_queue;
 
 /**
+ * @brief Запись в таблице трансляции шардов
+ */
+struct iproto_shard_translate_t
+{
+	/**
+	 * @brief Прямая трансляция
+	 */
+	u16 to;
+
+	/**
+	 * @brief Обратная трансляция
+	 */
+	u16 from;
+};
+
+/**
  * @brief Размер iproto-сообщения
  *
  * Для вычисления результата достаточно заголовка. Если @a _msg равен
@@ -377,5 +393,34 @@ void iproto_future_free (struct iproto_future* _f);
  *        и очистить список
  */
 void iproto_future_orphans (iproto_future_list* _waiting);
+
+/**
+ * @brief Инициализация таблицы трансляции в начальное состояние
+ */
+void iproto_shards_translate_init (struct iproto_shard_translate_t* _tbl);
+
+/**
+ * @brief Трансляция идентификатора шарда
+ *
+ * В случае выхода идентификатора шарда за диапазон разрешённых он не
+ * транслируется.
+ *
+ * @param[in] _sid идентификатор шарда для которого выполняется трансляция
+ * @param[in] _tbl таблица трансляции шардов. Она всегда должна иметь MAX_SHARDS
+ *                 элементов. Если NULL, то используется глобальная таблица
+ */
+u16 iproto_shard_to (u16 _sid, const struct iproto_shard_translate_t* _tbl);
+
+/**
+ * @brief Обратная трансляция идентификатора шарда
+ *
+ * В случае выхода идентификатора шарда за диапазон разрешённых он не
+ * транслируется.
+ *
+ * @param[in] _sid идентификатор шарда для которого выполняется трансляция
+ * @param[in] _tbl таблица трансляции шардов. Она всегда должна иметь MAX_SHARDS
+ *                 элементов. Если NULL, то используется глобальная таблица
+ */
+u16 iproto_shard_from (u16 _sid, const struct iproto_shard_translate_t* _tbl);
 
 #endif

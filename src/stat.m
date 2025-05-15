@@ -1643,8 +1643,8 @@ stat_lua_cb (int _base, void* _data _unused_)
 	// При первом вызове кэшируем идентификатор функции для ускорения
 	// запусков
 	//
-	static int g_stat_get_current_i = 0;
-	if (g_stat_get_current_i == 0)
+	static int g_stat_get_current_i = -1;
+	if (g_stat_get_current_i < 0)
 	{
 		lua_getglobal (L, "stat");
 		lua_getfield (L, -1, "__get_current__");

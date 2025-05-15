@@ -7,9 +7,12 @@
 #include <assoc.h>
 #include <say.h>
 
-#include <log_io_recovery.h>
+#include <iproto.h>
 #include <net.h>
+#include <net_service.h>
 #include <net_egress_iproto.h>
+
+#include <log_io_recovery.h>
 
 /**
  * @brief Максимальное время ожидания ответа по умолчанию в секундах
@@ -218,18 +221,17 @@ net_egress_iproto_resolve (net_egress_iproto* _self, struct iproto* _msg)
 			// запрос
 			//
 			msg->sync = future->req.sync;
-#if OCT_RECOVERY
 			//
 			// Если для исходного запроса была выполнена трансляция
 			// шарда, то делаем её обратно
 			//
 			// Пересылка сообщения всегда делается без бита трансляции,
 			// так что сбрасывать его не нужно. То, что шард оттранслирован
-			// известно только по биту трансляции запроса
+			// известно только по биту трансляции запроса и этот бит всегда
+			// остаётся делом только данного инстанса
 			//
 			if (future->req.shard_id_translated)
-				msg->shard_id = rcvr_shard_from (msg->shard_id);
-#endif
+				msg->shard_id = iproto_shard_from (msg->shard_id, NULL);
 
 			//
 			// Запускаем отправку сообщения клиенту

@@ -6,13 +6,20 @@
 #include <salloc.h>
 #include <say.h>
 
-#include <log_io_recovery.h>
+#include <cfg/defs.h>
+#include <cfg/octopus.h>
+
 #include <iproto.h>
 
 /**
  * @brief Аллокатор для дескрипторов запросов
  */
 static struct slab_cache g_iproto_future_cache;
+
+/**
+ * @brief Глобальная таблица трансляции идентификаторов шардов
+ */
+static struct iproto_shard_translate_t g_iproto_shards_translate[MAX_SHARDS];
 
 @implementation IProtoError
 -(IProtoError*)
@@ -32,31 +39,30 @@ code
 @end
 
 /**
- * @brief Обратная трансляция идентификатора шарда в ответе
+ * @brief Обратная трансляция шарда
+ *
+ * @todo Надо как-то от этого избавиться. Проблема в том, что такая трансляция
+ *       нужна и для внутренних запросов, а не только при проксировании. Но при
+ *       этом не хотелось бы тянуть логику трансляции через все уровни вызовов.
  */
-static void
+static inline void
 iproto_reply_shard_translate (struct iproto_retcode* _reply)
 {
+	assert (_reply);
+
 	if (_reply->shard_id_translated)
 	{
-		_reply->shard_id = rcvr_shard_from (_reply->shard_id);
-
-		//
-		// Флаг трансляции сбрасываем только в случае, если идентификатор
-		// шарда находится в заданном диапазоне. Иначе считаем, что нам
-		// пришёл мусор и ничего не трогаем
-		//
-		// Такой подход позволяет корректно обрабатывать мусор вместо
-		// идентификатора шарда в запросах
-		//
-		if (_reply->shard_id < MAX_SHARDS)
-			_reply->shard_id_translated = 0;
+		_reply->shard_id = iproto_shard_from (_reply->shard_id, NULL);
+		_reply->shard_id_translated = 0;
 	}
 }
 
 struct iproto_retcode*
 iproto_reply (struct net_wbuf* _wbuf, const struct iproto* _req, u32 _rcode)
 {
+	assert (_wbuf);
+	assert (_req);
+
 	struct iproto_retcode* reply = net_wbuf_add_alloc (_wbuf, sizeof (*reply));
 	reply->msg_code      = _req->msg_code;
 	reply->shard_id_full = _req->shard_id_full;
@@ -70,14 +76,19 @@ iproto_reply (struct net_wbuf* _wbuf, const struct iproto* _req, u32 _rcode)
 void
 iproto_reply_fixup (struct net_wbuf* _wbuf, struct iproto_retcode* _reply)
 {
-	iproto_reply_shard_translate (_reply);
+	assert (_wbuf);
+	assert (_reply);
 
 	_reply->data_len = _wbuf->bytes - _reply->data_len + sizeof (_reply->ret_code);
+	iproto_reply_shard_translate (_reply);
 }
 
 struct iproto_retcode*
 iproto_reply_small (struct net_wbuf* _wbuf, const struct iproto* _req, u32 _rcode)
 {
+	assert (_wbuf);
+	assert (_req);
+
 	struct iproto_retcode* reply = net_wbuf_add_alloc (_wbuf, sizeof (*reply));
 	reply->msg_code      = _req->msg_code;
 	reply->shard_id_full = _req->shard_id_full;
@@ -146,6 +157,154 @@ iproto_future_orphans (iproto_future_list* _waiting)
 	}
 }
 
+void
+iproto_shards_translate_init (struct iproto_shard_translate_t* _tbl)
+{
+	assert (_tbl);
+
+	//
+	// Сбрасываем таблицы трансляции в начальное состояние
+	//
+	for (u16 i = 0; i < MAX_SHARDS; ++i)
+	{
+		_tbl[i].to   = i;
+		_tbl[i].from = i;
+	}
+}
+
+u16
+iproto_shard_to (u16 _sid, const struct iproto_shard_translate_t* _tbl)
+{
+	if (_sid < MAX_SHARDS)
+	{
+		if (_tbl)
+			return _tbl[_sid].to;
+		return g_iproto_shards_translate[_sid].to;
+	}
+
+	return _sid;
+}
+
+u16
+iproto_shard_from (u16 _sid, const struct iproto_shard_translate_t* _tbl)
+{
+	if (_sid < MAX_SHARDS)
+	{
+		if (_tbl)
+			return _tbl[_sid].from;
+		return g_iproto_shards_translate[_sid].from;
+	}
+
+	return _sid;
+}
+
+/**
+ * @brief Проверка новой конфигурации
+ */
+static int
+iproto_config_check (struct octopus_cfg* _new _unused_)
+{
+	int errors = 0;
+
+#ifdef CFG_shards_translate
+	//
+	// Проверяем корректность таблицы трансляции шардов
+	//
+	for (struct octopus_cfg_shards_translate** p = _new->shards_translate; p && *p; ++p)
+	{
+		if (!CNF_STRUCT_DEFINED (*p))
+			continue;
+
+		i32 sid_from = (*p)->from;
+		i32 sid_to   = (*p)->to;
+
+		if ((sid_from < 0) || (sid_from >= MAX_SHARDS))
+		{
+			say_error ("%s: shards_translate from:%i, it is out of range [0, %i]",
+					   __func__, sid_from, MAX_SHARDS - 1);
+			++errors;
+			continue;
+		}
+
+		if ((sid_to < 0) || (sid_to >= MAX_SHARDS))
+		{
+			say_error ("%s: shards_translate to:%i, it is out of range [0, %i]",
+					   __func__, sid_from, MAX_SHARDS - 1);
+			++errors;
+			continue;
+		}
+
+		//
+		// Проверяем, что нет повторных вхождений идентификаторов шардов
+		//
+		for (struct octopus_cfg_shards_translate** pp = p + 1; pp && *pp; ++pp)
+		{
+			if (!CNF_STRUCT_DEFINED (*pp))
+				continue;
+
+			if (sid_from == (*pp)->from)
+			{
+				say_error ("%s: shards_translate from shard:%i is duplicated", __func__, sid_from);
+				++errors;
+				break;
+			}
+
+			if (sid_to == (*pp)->to)
+			{
+				say_error ("%s: shards_translate to shard:%i is duplicated", __func__, sid_to);
+				++errors;
+				break;
+			}
+		}
+	}
+#endif
+
+	return (errors > 0) ? -1 : 0;
+}
+
+/**
+ * @brief Инициализация глобальной таблицы трансляции идентификаторов шардов
+ */
+static void
+iproto_g_shards_translate_init (struct octopus_cfg* _cfg)
+{
+	iproto_shards_translate_init (g_iproto_shards_translate);
+
+#ifdef CFG_shards_translate
+	//
+	// Инициализируем таблицы трансляции по конфигурации
+	//
+	for (struct octopus_cfg_shards_translate** p = _cfg->shards_translate; p && *p; ++p)
+	{
+		if (!CNF_STRUCT_DEFINED (*p))
+			continue;
+
+		g_iproto_shards_translate[(*p)->from].to   = (*p)->to;
+		g_iproto_shards_translate[(*p)->to  ].from = (*p)->from;
+	}
+#endif
+}
+
+/**
+ * @brief Перезагрузка конфигурации
+ *
+ * При вызове данной функции в качестве глобальной конфигурации уже
+ * установлена новая конфигурация, но всё равно лучше пользоваться
+ * переданным в параметре указателем.
+ *
+ * @see octopus.m:reload_cfg
+ */
+static void
+iproto_config_reload (struct octopus_cfg* _old _unused_, struct octopus_cfg* _new)
+{
+	assert (_new);
+
+	//
+	// Инициализация и загрузка таблицы трансляции идентификаторов шардов
+	//
+	iproto_g_shards_translate_init (_new);
+}
+
 /**
  * @brief Инициализация модуля
  *
@@ -157,12 +316,19 @@ iproto_module_init (void)
 {
 	slab_cache_init (&g_iproto_future_cache, sizeof (struct iproto_future),
 					 SLAB_GROW, "iproto/future");
+
+	//
+	// Инициализация и загрузка таблицы трансляции идентификаторов шардов
+	//
+	iproto_g_shards_translate_init (&cfg);
 }
 
 static struct tnt_module g_iproto_module =
 {
-	.name = "iproto",
-	.init = iproto_module_init,
+	.name          = "iproto",
+	.init          = iproto_module_init,
+	.check_config  = iproto_config_check,
+	.reload_config = iproto_config_reload,
 };
 
 register_module (g_iproto_module)

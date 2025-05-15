@@ -140,16 +140,6 @@ struct Route
 static struct Route g_shards[MAX_SHARDS] = {};
 
 /**
- * @brief Глобальная таблица трансляции идентификаторов шардов
- */
-static u16 g_shards_translate_to[MAX_SHARDS];
-
-/**
- * @brief Глобальная обратная таблица трансляции идентификаторов шардов
- */
-static u16 g_shards_translate_from[MAX_SHARDS];
-
-/**
  * @brief Загрузчик данных
  */
 static struct RPoolReader g_rcvr_hot_standby = {NULL, nil};
@@ -882,18 +872,6 @@ rcvr_snapshot_request ()
 	say_info ("%s: snapshow requested, it will be saved after %.3f seconds",
 			  __func__, delay);
 	return true;
-}
-
-u16
-rcvr_shard_to (u16 _sid)
-{
-	return (_sid < MAX_SHARDS) ? g_shards_translate_to[_sid] : _sid;
-}
-
-u16
-rcvr_shard_from (u16 _sid)
-{
-	return (_sid < MAX_SHARDS) ? g_shards_translate_from[_sid] : _sid;
 }
 
 int
@@ -3760,7 +3738,7 @@ rcvr_wait4primary (va_list _ap)
 	//
 	for (u16 i = 0; i < MAX_SHARDS; ++i)
 	{
-		u16 sto = rcvr_shard_to (i);
+		u16 sto = iproto_shard_to (i, NULL);
 		if (sto != i)
 		{
 			assert (!rcvr_shard (i));
@@ -4161,34 +4139,6 @@ rcvr_shards_route_init (struct octopus_cfg* _cfg)
 }
 
 /**
- * @brief Инициализация таблицы трансляции идентификаторов шардов
- */
-static void
-rcvr_shards_translate_init (struct octopus_cfg* _cfg)
-{
-	//
-	// Сбрасываем таблицы трансляции в начальное состояние
-	//
-	for (u16 i = 0; i < MAX_SHARDS; ++i)
-	{
-		g_shards_translate_to[i]   = i;
-		g_shards_translate_from[i] = i;
-	}
-
-	//
-	// Инициализируем таблицы трансляции по конфигурации
-	//
-	for (struct octopus_cfg_shards_translate** p = _cfg->shards_translate; p && *p; ++p)
-	{
-		if (!CNF_STRUCT_DEFINED (*p))
-			continue;
-
-		g_shards_translate_to  [(*p)->from] = (*p)->to;
-		g_shards_translate_from[(*p)->to  ] = (*p)->from;
-	}
-}
-
-/**
  * @brief Инициализация модуля Recovery
  */
 static void
@@ -4219,11 +4169,6 @@ rcvr_init (void)
 	// Инициализация и загрузка таблицы шардов
 	//
 	rcvr_shards_route_init (&cfg);
-
-	//
-	// Инициализация и загрузка таблицы трансляции идентификаторов шардов
-	//
-	rcvr_shards_translate_init (&cfg);
 }
 
 /**
@@ -4232,6 +4177,8 @@ rcvr_init (void)
 static int
 rcvr_config_check (struct octopus_cfg* _new)
 {
+	assert (_new);
+
 	int errors = 0;
 
 	//
@@ -4575,57 +4522,6 @@ rcvr_config_check (struct octopus_cfg* _new)
 		}
 	}
 
-	//
-	// Проверяем корректность таблицы трансляции шардов
-	//
-	for (struct octopus_cfg_shards_translate** p = _new->shards_translate; p && *p; ++p)
-	{
-		if (!CNF_STRUCT_DEFINED (*p))
-			continue;
-
-		i32 sid_from = (*p)->from;
-		i32 sid_to   = (*p)->to;
-
-		if ((sid_from < 0) || (sid_from >= MAX_SHARDS))
-		{
-			say_error ("%s: shards_translate from:%i, it is out of range [0, %i]",
-					   __func__, sid_from, MAX_SHARDS - 1);
-			++errors;
-			continue;
-		}
-
-		if ((sid_to < 0) || (sid_to >= MAX_SHARDS))
-		{
-			say_error ("%s: shards_translate to:%i, it is out of range [0, %i]",
-					   __func__, sid_from, MAX_SHARDS - 1);
-			++errors;
-			continue;
-		}
-
-		//
-		// Проверяем, что нет повторных вхождений идентификаторов шардов
-		//
-		for (struct octopus_cfg_shards_translate** pp = p + 1; pp && *pp; ++pp)
-		{
-			if (!CNF_STRUCT_DEFINED (*pp))
-				continue;
-
-			if (sid_from == (*pp)->from)
-			{
-				say_error ("%s: shards_translate from shard:%i is duplicated", __func__, sid_from);
-				++errors;
-				break;
-			}
-
-			if (sid_to == (*pp)->to)
-			{
-				say_error ("%s: shards_translate to shard:%i is duplicated", __func__, sid_to);
-				++errors;
-				break;
-			}
-		}
-	}
-
 	return (errors > 0) ? -1 : 0;
 }
 
@@ -4702,11 +4598,6 @@ rcvr_config_reload (struct octopus_cfg* _old, struct octopus_cfg* _new)
 	// Загрузка таблицы блокировки команды создания шарда
 	//
 	rcvr_shards_route_init (_new);
-
-	//
-	// Инициализация и загрузка таблицы трансляции идентификаторов шардов
-	//
-	rcvr_shards_translate_init (_new);
 
 	//
 	// Реакция на смену мастера для режима remote hot standby. Смена мастера

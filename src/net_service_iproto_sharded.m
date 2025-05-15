@@ -384,10 +384,10 @@ net_service_iproto_sharded_preprocess (net_service* _s, net_io* _io)
 			// дальше по этапам
 			//
 			if (!(d->flags&NET_SERVICE_IPROTO_SHARDED_NOTRANSLATE) &&
-				(msg->shard_id != rcvr_shard_to (msg->shard_id)))
+				(msg->shard_id != iproto_shard_to (msg->shard_id, NULL)))
 			{
 				msg->shard_id_translated = 1;
-				msg->shard_id            = rcvr_shard_to (msg->shard_id);
+				msg->shard_id            = iproto_shard_to (msg->shard_id, NULL);
 
 				stat_sum_static (g_statbase, IPROTO_SHARDS_TRANSLATE, 1);
 			}

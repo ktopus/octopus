@@ -105,7 +105,7 @@ luaO_iproto_mbox_wait (lua_State* _L)
 	}
 
 	//
-	// Первым аргументом должен быть указатель на дескриптор коллектора
+	// Первым аргументом _self должен быть указатель на дескриптор коллектора
 	//
 	const struct luaO_iproto_mbox* b = lua_topointer (_L, 1);
 	if (!b)
@@ -117,7 +117,7 @@ luaO_iproto_mbox_wait (lua_State* _L)
 	luaO_checkpool (b);
 
 	//
-	// Второй параметр опционален
+	// Второй параметр _sount опционален
 	//
 	if ((lua_gettop (_L) < 2) || lua_isnil (_L, 2))
 	{
@@ -127,7 +127,7 @@ luaO_iproto_mbox_wait (lua_State* _L)
 	}
 
 	//
-	// Третий параметр опционален
+	// Третий параметр _timeout опционален
 	//
 	if ((lua_gettop (_L) < 3) || lua_isnil (_L, 3))
 	{
@@ -316,15 +316,6 @@ luaO_iproto_egress_init (struct luaO_iproto_egress* _e _unused_)
 	assert (_e->peer == NULL);
 }
 
-const char*
-luaO_iproto_egress_peername (struct luaO_iproto_egress* _e)
-{
-	assert (_e);
-
-	return (_e->peer && (net_io_getfd (_e->peer) >= 0)) ?
-				net_fd_name (net_io_getfd (_e->peer)) : "not connected";
-}
-
 void
 luaO_iproto_egress_connect (struct luaO_iproto_egress* _e, const char* _addr)
 {
@@ -373,6 +364,15 @@ luaO_iproto_egress_connect (struct luaO_iproto_egress* _e, const char* _addr)
 	// сообщений. Поэтому здесь можно не мудрить с двуфазностью
 	//
 	_e->peer = net_egress_iproto_connect (&daddr);
+}
+
+const char*
+luaO_iproto_egress_peername (struct luaO_iproto_egress* _e)
+{
+	assert (_e);
+
+	return (_e->peer && (net_io_getfd (_e->peer) >= 0)) ?
+				net_fd_name (net_io_getfd (_e->peer)) : "not connected";
 }
 
 uint32_t

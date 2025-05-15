@@ -8,6 +8,7 @@
 #include <say.h>
 #include <net.h>
 
+#include <iproto.h>
 #include <log_io_slocker.h>
 #include <log_io_recovery.h>
 #include <log_io_rpool.h>
@@ -160,7 +161,7 @@ recover_row:(const struct row_v14*)_row source:(id<WLogReaderState>)_source;
 		// другого шарда
 		//
 		{
-			u64 sfrom = rcvr_shard_from (_row->shard_id);
+			u64 sfrom = iproto_shard_from (_row->shard_id, NULL);
 			if (sfrom != _row->shard_id)
 			{
 				//
@@ -197,11 +198,11 @@ recover_row:(const struct row_v14*)_row source:(id<WLogReaderState>)_source;
 						(cfg.disable_mixed_rows != 0))
 					{
 						panic ("%s: row:%"PRIu64" can't load xlogs with mixed rows of shards %"PRIu16" and %"PRIu16,
-							   __func__, _row->lsn, _row->shard_id, rcvr_shard_from (_row->shard_id));
+							   __func__, _row->lsn, _row->shard_id, iproto_shard_from (_row->shard_id, NULL));
 					}
 
 					say_warn ("%s: row:%"PRIu64" load xlogs with mixed rows of shards %"PRIu16" and %"PRIu16,
-							  __func__, _row->lsn, _row->shard_id, rcvr_shard_from (_row->shard_id));
+							  __func__, _row->lsn, _row->shard_id, iproto_shard_from (_row->shard_id, NULL));
 				}
 			}
 		}
@@ -210,10 +211,10 @@ recover_row:(const struct row_v14*)_row source:(id<WLogReaderState>)_source;
 		// Если задано, то транслируем идентификатор шарда
 		//
 		struct row_v14* row = (void*)_row;
-		if (rcvr_shard_to (_row->shard_id) != _row->shard_id)
+		if (iproto_shard_to (_row->shard_id, NULL) != _row->shard_id)
 		{
 			row = row_dup (row, fiber->pool);
-			row->shard_id = rcvr_shard_to (_row->shard_id);
+			row->shard_id = iproto_shard_to (_row->shard_id, NULL);
 		}
 
 		//

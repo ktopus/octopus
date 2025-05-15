@@ -27,17 +27,8 @@
 #include <octopus_ev.h>
 #include <util.h>
 
+#include <iproto_def.h>
 #include <log_io_xfile.h>
-
-/**
- * @brief Неопределённое значение идентификатора шарда
- */
-#define SHARD_ID_UNDEFINED UINT16_MAX
-
-/**
- * @brief Максимальное количество шардов в системе
- */
-#define MAX_SHARDS 4096
 
 /**
  * @brief Системные тэги записей в журналах

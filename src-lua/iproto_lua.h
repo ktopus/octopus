@@ -33,8 +33,8 @@ struct luaO_iproto_egress
 };
 
 void luaO_iproto_egress_init (struct luaO_iproto_egress* _e);
-const char* luaO_iproto_egress_peername (struct luaO_iproto_egress* _e);
 void luaO_iproto_egress_connect (struct luaO_iproto_egress* _e, const char* _addr);
+const char* luaO_iproto_egress_peername (struct luaO_iproto_egress* _e);
 uint32_t luaO_iproto_egress_send_mbox (struct luaO_iproto_egress* _e, struct luaO_iproto_mbox* _mbox,
 									   u16 _msg, u16 _sid, void* _data, int _len);
 void luaO_iproto_egress_close (struct luaO_iproto_egress* _e);
