@@ -5564,11 +5564,11 @@ memcached_init_finalize (net_service_iproto* _primary,
 	say_info ("%s: %s start initialization ...", __func__, g_module_name);
 
 	//
-	// Регистрируем собственные @a iproto обработчики для команд
+	// Регистрируем собственные iproto обработчики для команд
 	//
-	// Поскольку протокол @a iproto используется нами как вспомогательное,
-	// то регистрируем его обработчики только для локального выполнения чтобы
-	// исключить не нужную здесь переадресацию
+	// Поскольку протокол iproto используется только как внутренний, то
+	// регистрируем его обработчики только для локального выполнения без
+	// трансляции шардов
 	//
 	net_service_iproto_register (_primary, MC_REQ_FLUSH_ALL, memcached_flushAll_cb, MC_COMMON_FLAGS|NET_SERVICE_IPROTO_SHARDED_WLOCK);
 	net_service_iproto_register (_primary, MC_REQ_GETS     , memcached_gets_cb    , MC_COMMON_FLAGS|NET_SERVICE_IPROTO_NONBLOCK);
