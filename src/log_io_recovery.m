@@ -1026,6 +1026,118 @@ rcvr_shard_tm (u16 _sid, ev_tstamp _tm)
 	return tm;
 }
 
+bool
+rcvr_wait4alter (u16 _sid, bool _rw)
+{
+	assert (_sid < MAX_SHARDS);
+
+	//
+	// Ждём минимум 3*nop_submit_delay. Данная задержка должна быть больше,
+	// чем максимальная задержка рассылки конфигурации в raft_as_leader
+	//
+	ev_tstamp deadline = ev_now () + 3*cfg.nop_submit_delay;
+
+	//
+	// Если шард не существует, то и ждать нечего. Разрешаем обработку
+	// сообщения (важно для команд создания шарда либо при его удалении).
+	// Проверять надо каждый раз перед другими проверками, так как шард
+	// мог быть удалён в период ожидания
+	//
+	for (id<Shard> shard = rcvr_shard (_sid); shard; shard = rcvr_shard (_sid))
+	{
+		//
+		// Если последней закоммиченной командой не является команда
+		// изменения конфигурации, то ничего ждать не нужно, чтобы не
+		// нарушился механизм распараллеливание выполнения запросов.
+		// Иначе получится, что на каждую команду мы будем ждать
+		// генерацию подтверждающего NOP
+		//
+		// Сначала проверяем данное условие, так как оно будет
+		// выполняться намного чаще, чем остальные и соответственно
+		// всё будет работать немного быстрее
+		//
+		// FIXME: прибито к Raft реализации шарда. Благо у нас пока других
+		//        реализаций нет
+		//
+		if (raft_committed (shard, NULL) != (shard_alter|TAG_TYPE_XLOG))
+			break;
+
+		//
+		// Если данный инстанс не является лидером шарда, то дожидаться нечего
+		//
+		// FIXME: прибито к Raft реализации шарда. Благо у нас пока других
+		//        реализаций нет
+		//
+		if (!raft_is_writeable (shard))
+			break;
+
+		//
+		// Если шард доступен (YES) или находится в неопределённом
+		// состоянии (UNDEFINED), то ничего не ждём
+		//
+		// Проверять дополнительно на режим POR/RAFT нет смысла,
+		// так как такая проверка полностью перекрывается проверкой
+		// availability
+		//
+		if ([shard availability] != SHARD_AVAILABILITY_NO)
+			break;
+
+		//
+		// Проверяем, что время ожидания вышло
+		//
+		if (deadline < ev_now ())
+			return false;
+
+		//
+		// Ждём либо до истечения таймаута, либо в течении четверти
+		// периода генерации подтверждающего NOP. В принципе можно
+		// проверять и ещё чаще, но особого смысла в этом нет, только
+		// жечь процессорное время. Можно проверять и реже (но не реже
+		// чем раз в nop_submit_delay), однако это увеличивает среднюю
+		// задержку в выполнении запроса клиента
+		//
+		// Перед fiber_sleep необходимо разблокировать шард, чтобы дать
+		// работать нитям, которые параллельно захватывают шард. Если
+		// этого не делать, то в случае если до записи подтверждающего
+		// nop вклинится запрос с блокировкой на запись, то все нити
+		// подвиснут до истечения таймаута на подтверждение конфигурации
+		//
+		if (_rw)
+			wunlock (rcvr_lock (_sid));
+		else
+			runlock (rcvr_lock (_sid));
+
+		//
+		// Ждём за один шаг не больше четверти от nop_submit_delay, чтобы
+		// периодически проверять условие завершения ожидания, так как
+		// состояние шарда должно измениться быстрее, чем истечёт весь
+		// таймаут
+		//
+		int r = fiber_sleep (cfg.nop_submit_delay/4);
+
+		//
+		// Снова блокируем шард
+		//
+		if (_rw)
+			wlock (rcvr_lock (_sid));
+		else
+			rlock (rcvr_lock (_sid));
+
+		//
+		// Ожидание прервали тем или иным образом и установить состояние
+		// конфигурации невозможно
+		//
+		if (r < 0)
+			return false;
+	}
+
+	//
+	// Конфигурация валидна, подтверждена и данные шарда могут быть
+	// локально модифицированы
+	//
+	return true;
+}
+
 void
 rcvr_shard_log (u16 _sid, const char* _msg)
 {
@@ -3267,7 +3379,7 @@ rcvr_route_cb (struct net_wbuf* _wbuf, const struct iproto* _req, void* _data _u
 	// Выводим версию структуры ответа
 	//
 	static u8 version = 1;
-	net_wbuf_add_iov (_wbuf, &version, sizeof (version));
+	net_wbuf_add (_wbuf, &version, sizeof (version));
 
 	//
 	// Выбираем формат ответа в зависимости от того, какой вариант займёт
@@ -3279,7 +3391,7 @@ rcvr_route_cb (struct net_wbuf* _wbuf, const struct iproto* _req, void* _data _u
 	//
 	// Добавляем количество элементов ответа
 	//
-	net_wbuf_add_iov_dup (_wbuf, &scount, sizeof (scount));
+	net_wbuf_add_dup (_wbuf, &scount, sizeof (scount));
 
 	//
 	// Чтобы лишний раз не бегать по массиву шардов проверяем известен ли
@@ -3306,8 +3418,8 @@ rcvr_route_cb (struct net_wbuf* _wbuf, const struct iproto* _req, void* _data _u
 				if (route->shard && ([route->shard role] == SHARD_ROLE_LEADER))
 				{
 					if (scount < MAX_SHARDS)
-						net_wbuf_add_iov_dup (_wbuf, &i, sizeof (i));
-					net_wbuf_add_iov_dup (_wbuf, &self, sizeof (self));
+						net_wbuf_add_dup (_wbuf, &i, sizeof (i));
+					net_wbuf_add_dup (_wbuf, &self, sizeof (self));
 				}
 				//
 				// Данный инстанс не является лидером шарда или копии шарда вовсе
@@ -3317,10 +3429,10 @@ rcvr_route_cb (struct net_wbuf* _wbuf, const struct iproto* _req, void* _data _u
 				else if (route->leader)
 				{
 					if (scount < MAX_SHARDS)
-						net_wbuf_add_iov_dup (_wbuf, &i, sizeof (i));
+						net_wbuf_add_dup (_wbuf, &i, sizeof (i));
 
 					const struct sockaddr_in* addr = net_egress_addr (route->leader);
-					net_wbuf_add_iov_dup (_wbuf, addr, sizeof (*addr));
+					net_wbuf_add_dup (_wbuf, addr, sizeof (*addr));
 				}
 				//
 				// Лидер не известен, но выбран формат отправки в виде полного массива
@@ -3328,7 +3440,7 @@ rcvr_route_cb (struct net_wbuf* _wbuf, const struct iproto* _req, void* _data _u
 				//
 				else if (scount == MAX_SHARDS)
 				{
-					net_wbuf_add_iov (_wbuf, &none, sizeof (none));
+					net_wbuf_add (_wbuf, &none, sizeof (none));
 				}
 			}
 		}
@@ -3337,7 +3449,7 @@ rcvr_route_cb (struct net_wbuf* _wbuf, const struct iproto* _req, void* _data _u
 	//
 	// Корректируем параметры ответа
 	//
-	iproto_reply_fixup (_wbuf, reply);
+	iproto_fixup (_wbuf, (struct iproto*)reply);
 }
 
 /**

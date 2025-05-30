@@ -40,22 +40,48 @@ code
 
 /**
  * @brief Обратная трансляция шарда
- *
- * @todo Надо как-то от этого избавиться. Проблема в том, что такая трансляция
- *       нужна и для внутренних запросов, а не только при проксировании. Но при
- *       этом не хотелось бы тянуть логику трансляции через все уровни вызовов.
  */
 static inline void
-iproto_reply_shard_translate (struct iproto_retcode* _reply,
-							  const struct iproto_shard_translate_t* _ctx)
+iproto_msg_shard_translate (struct iproto* _msg, const struct iproto_shard_translate_t* _ctx)
 {
-	assert (_reply);
+	assert (_msg);
 
-	if (_reply->shard_id_translated)
+	if (_msg->shard_id_translated)
 	{
-		_reply->shard_id = iproto_shard_from (_reply->shard_id, _ctx);
-		_reply->shard_id_translated = 0;
+		_msg->shard_id = iproto_shard_from (_msg->shard_id, _ctx);
+		_msg->shard_id_translated = 0;
 	}
+}
+
+struct iproto*
+iproto_fixup (struct net_wbuf* _wbuf, struct iproto* _msg)
+{
+	assert (_wbuf);
+	assert (_msg);
+
+	_msg->data_len = _wbuf->bytes - _msg->data_len;
+	iproto_msg_shard_translate (_msg, _wbuf->ctx);
+	return _msg;
+}
+
+struct iproto*
+iproto_msg (struct net_wbuf* _wbuf, u16 _msg_code, u16 _sid_full, u32 _sync)
+{
+	assert (_wbuf);
+	assert (_msg_code > 0);
+	assert ((_sid_full&0x7FFF) < MAX_SHARDS);
+
+	struct iproto* msg = net_wbuf_add_alloc (_wbuf, sizeof (struct iproto));
+	msg->msg_code      = _msg_code;
+	msg->shard_id_full = _sid_full;
+	msg->sync          = _sync;
+	//
+	// В данном случае это не размер ответа, а маркер позиции в буфере,
+	// по которому в дальнейшем будет вычисляться размер ответа
+	//
+	msg->data_len = _wbuf->bytes;
+
+	return msg;
 }
 
 struct iproto_retcode*
@@ -64,24 +90,23 @@ iproto_reply (struct net_wbuf* _wbuf, const struct iproto* _req, u32 _rcode)
 	assert (_wbuf);
 	assert (_req);
 
-	struct iproto_retcode* reply = net_wbuf_add_alloc (_wbuf, sizeof (*reply));
+	//
+	// Распределяем заголовок в непрерывной области памяти!!!
+	//
+	struct iproto_retcode* reply = net_wbuf_add_alloc (_wbuf, sizeof (struct iproto_retcode));
 	reply->msg_code      = _req->msg_code;
 	reply->shard_id_full = _req->shard_id_full;
-	reply->data_len      = _wbuf->bytes;
 	reply->sync          = _req->sync;
 	reply->ret_code      = _rcode;
+	//
+	// В данном случае это не размер ответа, а маркер позиции в буфере,
+	// по которому в дальнейшем будет вычисляться размер ответа. Учитываем,
+	// что размер ret_code должен включаться в общий размер ответа а мы
+	// его УЖЕ записали
+	//
+	reply->data_len = _wbuf->bytes - sizeof (reply->ret_code);
 
 	return reply;
-}
-
-void
-iproto_reply_fixup (struct net_wbuf* _wbuf, struct iproto_retcode* _reply)
-{
-	assert (_wbuf);
-	assert (_reply);
-
-	_reply->data_len = _wbuf->bytes - _reply->data_len + sizeof (_reply->ret_code);
-	iproto_reply_shard_translate (_reply, _wbuf->ctx);
 }
 
 struct iproto_retcode*
@@ -90,25 +115,32 @@ iproto_reply_small (struct net_wbuf* _wbuf, const struct iproto* _req, u32 _rcod
 	assert (_wbuf);
 	assert (_req);
 
-	struct iproto_retcode* reply = net_wbuf_add_alloc (_wbuf, sizeof (*reply));
-	reply->msg_code      = _req->msg_code;
-	reply->shard_id_full = _req->shard_id_full;
-	reply->data_len      = sizeof (_rcode);
-	reply->sync          = _req->sync;
-	reply->ret_code      = _rcode;
+	struct iproto_retcode* reply = iproto_reply (_wbuf, _req, _rcode);
+	iproto_fixup (_wbuf, (struct iproto*)reply);
+	return reply;
+}
 
-	iproto_reply_shard_translate (reply, _wbuf->ctx);
+struct iproto_retcode*
+iproto_nerror (struct net_wbuf* _wbuf, const struct iproto* _req, u32 _rcode,
+			   const char* _msg, u32 _len)
+{
+	assert (_wbuf);
+	assert (_req);
+
+	struct iproto_retcode* reply = iproto_reply (_wbuf, _req, _rcode);
+	if (_msg && (_len > 0))
+		net_wbuf_add_dup (_wbuf, _msg, _len);
+	iproto_fixup (_wbuf, (struct iproto*)reply);
 	return reply;
 }
 
 struct iproto_retcode*
 iproto_error (struct net_wbuf* _wbuf, const struct iproto* _req, u32 _rcode, const char* _msg)
 {
-	struct iproto_retcode* reply = iproto_reply (_wbuf, _req, _rcode);
-	if (_msg && (strlen (_msg) > 0))
-		net_wbuf_add_iov_dup (_wbuf, _msg, strlen (_msg));
-	iproto_reply_fixup (_wbuf, reply);
-	return reply;
+	assert (_wbuf);
+	assert (_req);
+
+	return iproto_nerror (_wbuf, _req, _rcode, _msg, strlen (_msg));
 }
 
 struct iproto_retcode*
@@ -118,10 +150,10 @@ iproto_error_fmt (struct net_wbuf* _wbuf, const struct iproto* _req, u32 _rcode,
 
 	va_list ap;
 	va_start (ap, _fmt);
-	vsnprintf (msg, sizeof (msg) - 1, _fmt, ap);
+	int len = vsnprintf (msg, sizeof (msg) - 1, _fmt, ap);
 	va_end (ap);
 
-	return iproto_error (_wbuf, _req, _rcode, msg);
+	return iproto_nerror (_wbuf, _req, _rcode, msg, len);
 }
 
 struct iproto_future*
@@ -167,10 +199,7 @@ iproto_shards_translate_init (struct iproto_shard_translate_t* _ctx)
 	// Сбрасываем таблицы трансляции в начальное состояние
 	//
 	for (u16 i = 0; i < MAX_SHARDS; ++i)
-	{
-		_ctx[i].to   = i;
-		_ctx[i].from = i;
-	}
+		_ctx[i].to = _ctx[i].from = i;
 }
 
 /**

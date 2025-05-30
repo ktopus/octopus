@@ -1608,7 +1608,7 @@ pack_append:(struct wlog_pack*)_pack row:(struct row_v14*)_row
 	// данных к записи и нужно будет корректировать её длину непосредственно
 	// в буфере
 	//
-	_pack->row = net_wbuf_add_iov_dup (net_io_wbuf (self), _row, len);
+	_pack->row = net_wbuf_add_dup (net_io_wbuf (self), _row, len);
 
 	//
 	// Оставшееся число доступных для добавления в пакет записей
@@ -1635,7 +1635,7 @@ pack_append:(struct wlog_pack*)_pack len:(size_t) _len data:(const void*) _data
 	// Добавляем данные в буфер с копированием по тем же соображениям, что
 	// и при добавлении записи
 	//
-	net_wbuf_add_iov_dup (net_io_wbuf (self), _data, _len);
+	net_wbuf_add_dup (net_io_wbuf (self), _data, _len);
 }
 
 -(const struct wlog_reply*)

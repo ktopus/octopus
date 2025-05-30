@@ -14,6 +14,7 @@
 #include <palloc.h>
 #include <objc.h>
 #include <say.h>
+#include <pickle.h>
 #include <net_buf.h>
 
 #if CFG_lua_path
@@ -193,10 +194,7 @@ netmsg_release (struct netmsg* _m, int _from, int _count)
 		static int g_netmsg_unref_i = 0;
 		if (!g_netmsg_unref_i)
 		{
-			lua_getglobal (L, "net");
-			lua_getfield (L, -1, "__netmsg_unref__");
-			lua_remove (L, -2);
-
+			luaO_getglobal (L, "__M_net", "__netmsg_unref__");
 			g_netmsg_unref_i = luaL_ref (L, LUA_REGISTRYINDEX);
 		}
 
@@ -545,7 +543,7 @@ net_wbuf_concat (struct net_wbuf* _dst, struct net_wbuf* _src)
 }
 
 const void*
-net_wbuf_add_iov (struct net_wbuf* _wbuf, const void* _buf, size_t _len)
+net_wbuf_add (struct net_wbuf* _wbuf, const void* _buf, size_t _len)
 {
 	assert (_wbuf);
 	assert (_buf && (_len > 0));
@@ -609,17 +607,66 @@ net_wbuf_add_iov (struct net_wbuf* _wbuf, const void* _buf, size_t _len)
 void*
 net_wbuf_add_alloc (struct net_wbuf* _wbuf, size_t _len)
 {
-	return (void*)net_wbuf_add_iov (_wbuf, palloc (net_wbuf_pool_get (_wbuf), _len), _len);
+	assert (_wbuf);
+	assert (_len > 0);
+
+	return (void*)net_wbuf_add (_wbuf, p0alloc (net_wbuf_pool_get (_wbuf), _len), _len);
 }
 
 void*
-net_wbuf_add_iov_dup (struct net_wbuf* _wbuf, const void* _buf, size_t _len)
+net_wbuf_add_dup (struct net_wbuf* _wbuf, const void* _buf, size_t _len)
 {
+	assert (_wbuf);
+	assert (_buf);
+	assert (_len > 0);
+
 	return memcpy (net_wbuf_add_alloc (_wbuf, _len), _buf, _len);
 }
 
 const void*
-net_wbuf_add_iov_ref (struct net_wbuf* _wbuf, uintptr_t _o, const void* _buf, size_t _len)
+net_wbuf_add_varint32 (struct net_wbuf* _wbuf, u32 _len)
+{
+	assert (_wbuf);
+
+	//
+	// Выделяем буфер для сохранения максимального значения числа
+	//
+	// Здесь можно было бы использовать varint32_sizeof вместо задания
+	// максимально возможного размера, однако это привело бы к
+	// дополнительным вычислениям при сомнительной экономии памяти
+	//
+	u8  buf[5];
+	u8* end = save_varint32 (buf, _len);
+	u32 vsz = end - buf;
+
+	return net_wbuf_add_dup (_wbuf, buf, vsz);
+}
+
+const void*
+net_wbuf_add_field (struct net_wbuf* _wbuf, const void* _buf, size_t _len)
+{
+	assert (_wbuf);
+
+	//
+	// Выделяем буфер для сохранения максимального значения числа
+	//
+	// Здесь можно было бы использовать varint32_sizeof вместо задания
+	// максимально возможного размера, однако это привело бы к
+	// дополнительным вычислениям при сомнительной экономии памяти
+	//
+	u8  buf[5];
+	u8* end = save_varint32 (buf, (_buf ? _len : 0));
+	u32 vsz = end - buf;
+
+	void* p = net_wbuf_add_alloc (_wbuf, vsz + _len);
+	memcpy (p, buf, vsz);
+	if (_buf && (_len > 0))
+		memcpy (p + vsz, _buf, _len);
+	return p;
+}
+
+const void*
+net_wbuf_add_ref (struct net_wbuf* _wbuf, uintptr_t _o, const void* _buf, size_t _len)
 {
 	assert (_wbuf);
 
@@ -661,7 +708,7 @@ net_wbuf_add_iov_ref (struct net_wbuf* _wbuf, uintptr_t _o, const void* _buf, si
 
 #ifdef OCT_OBJECT
 const void*
-net_wbuf_add_iov_obj (struct net_wbuf* _wbuf, struct tnt_object* _o, const void* _buf, size_t _len)
+net_wbuf_add_obj (struct net_wbuf* _wbuf, struct tnt_object* _o, const void* _buf, size_t _len)
 {
 	assert (_wbuf);
 
@@ -678,7 +725,7 @@ net_wbuf_add_iov_obj (struct net_wbuf* _wbuf, struct tnt_object* _o, const void*
 	assert (_o && (((uintptr_t)_o&1) == 0));
 
 	object_incr_ref (_o);
-	return net_wbuf_add_iov_ref (_wbuf, (uintptr_t)_o, _buf, _len);
+	return net_wbuf_add_ref (_wbuf, (uintptr_t)_o, _buf, _len);
 }
 #endif
 

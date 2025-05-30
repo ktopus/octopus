@@ -1630,6 +1630,12 @@ stat_lua_cb (int _base, void* _data _unused_)
 	assert (!fiber->L);
 
 	//
+	// Блок статистики
+	//
+	struct stat_base* sb = &g_stat_bases[_base];
+	assert (sb->name && (sb->next_free == -2));
+
+	//
 	// Вызываем LUA-функцию stat.__get_current__ для записи данных в блок
 	// переменных с передачей ей параметра _base
 	//
@@ -1646,29 +1652,23 @@ stat_lua_cb (int _base, void* _data _unused_)
 	static int g_stat_get_current_i = -1;
 	if (g_stat_get_current_i < 0)
 	{
-		lua_getglobal (L, "stat");
-		lua_getfield (L, -1, "__get_current__");
-		lua_remove (L, -2);
-
+		luaO_getglobal (L, "__M_stat", "__get_current__");
 		g_stat_get_current_i = luaL_ref (L, LUA_REGISTRYINDEX);
 	}
 
 	//
-	// Настраиваем вызов функции запуска lua-скриптов с передачей ей в
-	// качестве параметра параметра _base
+	// Настраиваем вызов функции запуска lua-скриптов с передачей ей
+	// в качестве параметра имени блока статистических переменных
 	//
 	lua_rawgeti (L, LUA_REGISTRYINDEX, g_stat_get_current_i);
-	lua_pushinteger (L, _base);
+	lua_pushstring (L, sb->name);
 
 	//
 	// Запускаем LUA-функцию для регистрации статистики
 	//
-	if (lua_pcall (L, 1, 0, top + 1))
-	{
-		const char* reason = lua_tostring (L, -1);
-		say_error ("%s lua stat callback error ([%d:%s]): %s", __func__, _base,
-				   g_stat_bases[_base].name, reason);
-	}
+	if (lua_pcall (L, 1, 0, top + 1) != 0)
+		say_error ("%s lua stat callback error ([%d:%s]): %s", __func__,
+				   _base, sb->name, lua_tostring (L, -1));
 
 	//
 	// Восстанавливаем стек в начальное состояние

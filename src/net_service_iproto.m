@@ -697,7 +697,7 @@ net_service_iproto_unknown (struct net_wbuf* _wbuf, const struct iproto* _msg)
 void
 net_service_iproto_ping (struct net_wbuf* _wbuf, const struct iproto* _msg, void* _data _unused_)
 {
-	net_wbuf_add_iov_dup (_wbuf, _msg, iproto_size (_msg));
+	net_wbuf_add_dup (_wbuf, _msg, iproto_size (_msg));
 }
 
 //

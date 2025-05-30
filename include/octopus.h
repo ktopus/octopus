@@ -73,12 +73,16 @@ void object_unlock (struct tnt_object *_o);
 #  define OBJECT_FUN_INLINE inline
 # endif
 #endif
-OBJECT_FUN_INLINE bool object_ghost(const struct tnt_object* _o)
+OBJECT_FUN_INLINE bool object_ghost (const struct tnt_object* _o)
 {
+	assert (_o);
+
 	return _o->flags & GHOST;
 }
-OBJECT_FUN_INLINE int object_type(const struct tnt_object* _o)
+OBJECT_FUN_INLINE int object_type (const struct tnt_object* _o)
 {
+	assert (_o);
+
 	return _o->type;
 }
 

@@ -347,35 +347,65 @@ iproto_retcode_get (struct tbuf* _b)
 }
 
 /**
- * @brief Записать в буфер заголовок ответа на заданный запрос
+ * @brief Завершить формирование сообщения в буфере
+ *
+ * Это может быть любое сообщение и iproto и iproto_retcode. Повторно вызывать
+ * данную функцию нельзя! В том числе её нельзя вызывать для ответа, возвращённого
+ * функцией iproto_reply_small.
+ *
+ * Если для @a _wbuf задан контекст (_wbuf->ctx), то данная функция предполагает
+ * что что это таблица трансляции размером MAX_SHARDS и выполняет по ней обратную
+ * трансляцию шарда (если необходимо). Если контекст не задан, то трансляция
+ * выполняется по глобальной таблице.
  */
-struct iproto_retcode* iproto_reply (net_wbuf* _h, const struct iproto* _req,
-									 u32 _rcode);
+struct iproto* iproto_fixup (struct net_wbuf* _wbuf, struct iproto* _msg);
 
 /**
- * @brief Завершить формирование ответа в буфере
+ * @brief Записать в буфер заголовок сообщения
+ *
+ * @warning Обратите внимание, что здесь записывается полный идентификатор
+ *          шарда, то есть в дальнейшем при вызове iproto_fixup может
+ *          выполняться обратная трансляция идентификатора шарда
  */
-void iproto_reply_fixup (net_wbuf* _h, struct iproto_retcode* _reply);
+struct iproto* iproto_msg (struct net_wbuf* _wbuf, u16 _msg_code, u16 _sid_full, u32 _sync);
+
+/**
+ * @brief Записать в буфер заголовок ответа на заданный запрос
+ */
+struct iproto_retcode* iproto_reply (struct net_wbuf* _wbuf, const struct iproto* _req,
+									 u32 _rcode);
 
 /**
  * @brief Записать в буфер минимальный ответ на заданный запрос,
  *        состоящий только из кода
+ *
+ * Если для @a _wbuf задан контекст (_wbuf->ctx), то данная функция предполагает
+ * что что это таблица трансляции размером MAX_SHARDS и выполняет по ней обратную
+ * трансляцию шарда (если необходимо). Если контекст не задан, то трансляция
+ * выполняется по глобальной таблице.
  */
-struct iproto_retcode* iproto_reply_small (net_wbuf* _h, const struct iproto* _req,
+struct iproto_retcode* iproto_reply_small (struct net_wbuf* _wbuf, const struct iproto* _req,
 										   u32 _rcode);
+
+/**
+ * @brief Записать в буфер в качестве ответа на запрос сообщение об
+ *        ошибке с константным сообщением с заданной длиной
+ */
+struct iproto_retcode* iproto_nerror (struct net_wbuf* _wbuf, const struct iproto* _req,
+									  u32 _rcode, const char* _msg, u32 _len);
 
 /**
  * @brief Записать в буфер в качестве ответа на запрос сообщение об
  *        ошибке с константным сообщением
  */
-struct iproto_retcode* iproto_error (net_wbuf* _h, const struct iproto* _req,
+struct iproto_retcode* iproto_error (struct net_wbuf* _wbuf, const struct iproto* _req,
 									 u32 _rcode, const char* _msg);
 
 /**
  * @brief Записать в буфер в качестве ответа на запрос сообщение об
  *        ошибке с форматируемым сообщением
  */
-struct iproto_retcode* iproto_error_fmt (net_wbuf* _h, const struct iproto* _req,
+struct iproto_retcode* iproto_error_fmt (struct net_wbuf* _wbuf, const struct iproto* _req,
 										 u32 _rcode, const char* _fmt, ...);
 
 /**

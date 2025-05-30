@@ -39,7 +39,7 @@ endef
 	$(E) "LUAJIT	$@"
 	$(Q)$(LUAJIT_B)
 
-
+obj += src-lua/string_ext.o
 obj += src-lua/iproto_lua.o
 obj += src-lua/iproto.o
 obj += src-lua/octopus_lua.o
@@ -59,11 +59,9 @@ obj += src-lua/stat.o
 obj += src-lua/net.o
 obj += src-lua/cdef.o
 obj += src-lua/cdef_base.o
-obj += src-lua/wlog.o
 obj += src-lua/fiber_lock.o
 obj += src-lua/fiber_loop.o
 obj += src-lua/reloadfile.o
-obj += src-lua/repl.o
 obj += src-lua/jit/v.o
 obj += src-lua/jit/dump.o
 obj += src-lua/jit/bc.o

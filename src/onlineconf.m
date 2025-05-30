@@ -296,16 +296,14 @@ onlineconf_watch(ev_timer *w _unused_, int event _unused_)
 
 #if CFG_lua_path
 static void
-lua_onlineconf_callback(const char* name)
+lua_onlineconf_callback (const char* _name)
 {
 	assert (!fiber->L);
 
-	lua_State *L = luaO_getrootL ();
-	lua_getglobal(L, "onlineconf");
-	lua_getfield(L, -1, "__call_callbacks");
-	lua_remove(L, -2);
-	lua_pushstring(L, name);
-	lua_call(L, 1, 0);
+	lua_State* L = luaO_getrootL ();
+	luaO_getglobal (L, "__M_onlineconf", "__call_callbacks__");
+	lua_pushstring (L, _name);
+	lua_call (L, 1, 0);
 }
 #endif
 
@@ -495,7 +493,6 @@ init(void)
 	ev_timer_init(&onlineconf_timer, onlineconf_watch, 2, 2);
 	load_config(&cfg);
 #if CFG_lua_path
-	luaO_require_or_panic ("onlineconf", true, NULL);
 	register_onlineconf_callback (lua_onlineconf_callback);
 #endif
 }

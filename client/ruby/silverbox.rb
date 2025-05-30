@@ -811,16 +811,30 @@ class SilverBox < Octopus
 		reply = msg :code => BOX_OP_EXEC_LUA_RO, :shard => shard, :raw => raw
 
 		#
+		# Извлекаем из ответа число полей ключа
+		#
+		cardinality = reply.slice!(0 .. 3).unpack('L')[0]
+
+		#
 		# Извлекаем из ответа число ключей
 		#
 		count = reply.slice!(0 .. 3).unpack('L')[0]
 
 		#
-		# Распаковываем список ключей в массив
+		# Распаковываем ключи из ответа в массив (или массив массивов если
+		# число полей ключа больше 1)
 		#
 		pks = []
 		count.times do
-			pks << unpack_field!(reply)
+			if cardinality == 1 then
+				pks << unpack_field!(reply)
+			else
+				key = []
+				cardinality.times do
+					key << unpack_field!(reply)
+				end
+				pks << key
+			end
 		end
 
 		#

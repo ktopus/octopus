@@ -3,28 +3,26 @@
 --
 
 --
+-- Глобальный пакет определений модуля
+--
+-- Прямой доступ к глобальному пакету определений не предусмотрен
+--
+__M_socket = __M_socket or {}
+
+--
+-- Пакет определений модуля, возвращаемый функцией require
+--
+-- Весь функционал модуля доступен только через этот пакет
+--
+local __M = {}
+
+--
 -- Подключаем дополнительные модули
 --
 local ffi = require ("ffi")
-local fbr = require ("fiber")
 local tbf = require ("tbuf")
 local net = require ("net")
 local slb = require ("socket.lib")
-local dbg = require ("debug")
-
---
--- Подключаем глобальные функции и типы в локальное пространство модуля
---
-local assert     = assert
-local traceback  = dbg.traceback
-local xpcall     = xpcall
-local say_error  = say_error
-
---
--- Определяем модуль в новом и старом стиле
---
-local socket = {}
-module (...)
 
 --
 -- C-определения дескрипторов сокета, списка сокетов, TCP-сервера и функций
@@ -83,15 +81,44 @@ ffi.cdef [[
 ]]
 
 --
--- Определяем типы буфера для проверки на assert и преобразований типов
+-- Функция проверки типа буфера
 --
-local netmsg_t     = ffi.typeof ("struct net_wbuf")
-local netmsg_ptr_t = ffi.typeof ("struct net_wbuf*")
+-- Здесь жёстко проверяем, что это именно сам буфер, а не указатель на него.
+-- Это позволяет предсказуемо передавать буфер в функции C-API
+--
+local function isBuf (_buf)
+	return ffi.istype (tbf.tbuf_t, _buf) and not ffi.istype (tbf.tbuf_ptr_t, _buf)
+end
+
+--
+-- Гарантировать, что переменная _wbuf имеет тип net.wbuf_ptr_t
+--
+local function toWBufP (_wbuf)
+	--
+	-- Здесь даст true как переменная типа net.wbuf_t, так и переменная типа
+	-- net.wbuf_ptr_t. Однако slb.socket_writev требует в качестве параметра
+	-- именно переменную типа net.wbuf_ptr_t
+	--
+	assert (ffi.istype (net.wbuf_t, _wbuf))
+
+	--
+	-- Поэтому переменную типа net.wbuf_t явно преобразуем в переменную типа
+	-- net.wbuf_ptr_t. Такой финт нужен, чтобы пользователь мог передавать
+	-- переменные обоих типов а в функции slb.socket_writev можно было
+	-- гарантировано получить **net_wbuf
+	--
+	if not ffi.istype (net.wbuf_ptr_t, _wbuf) then
+		_wbuf = net.wbuf_ptr_t (_wbuf)
+	end
+
+	return _wbuf
+end
 
 --
 -- Методы управления сокетом
 --
-local luaO_socket_op = {
+local __socket_op =
+{
 	--
 	-- Начальная инициализация сокета
 	--
@@ -184,7 +211,7 @@ local luaO_socket_op = {
 	-- ожидание и получение данных
 	--
 	recv = function (_self, _buf, _timeout)
-		assert (tbf.is (_buf))
+		assert (isBuf (_buf))
 
 		return slb.socket_recv (_self, _buf, _timeout)
 	end,
@@ -218,7 +245,7 @@ local luaO_socket_op = {
 	--    s:write (tbuf.ronew (s, #s))
 	--
 	write = function (_self, _buf, _timeout)
-		assert (tbf.is (_buf))
+		assert (isBuf (_buf))
 
 		return slb.socket_write (_self, _buf, _timeout)
 	end,
@@ -231,19 +258,7 @@ local luaO_socket_op = {
 	-- или прерывание нити
 	--
 	writev = function (_self, _buf, _timeout)
-		--
-		-- Здесь даст true как переменная типа netmsg_head, так и переменная
-		-- типа netmsg_head*. Однако socket_writev требует в качестве параметра
-		-- именно переменную типа netmsg_head*. Поэтому переменную netmsg_head
-		-- явно преобразуем в переменную netmsg_head*. Такой финт нужен, чтобы
-		-- пользователь мог передавать сюда переменные обоих типов
-		--
-		assert (ffi.istype (netmsg_t, _buf))
-		if not ffi.istype (netmsg_ptr_t, _buf) then
-			_buf = netmsg_ptr_t (_buf)
-		end
-
-		return slb.socket_writev (_self, _buf, _timeout)
+		return slb.socket_writev (_self, toWBufP (_buf), _timeout)
 	end,
 
 	--
@@ -253,19 +268,24 @@ local luaO_socket_op = {
 }
 
 --
--- Определяем тип данных для работы сокета
+-- Метатаблица сокета
 --
-local luaO_socket_t = ffi.metatype (ffi.typeof ('struct luaO_socket'),
-						{
-							__index = luaO_socket_op,
-							__gc = ffi.C.luaO_socket_close
-						})
+local __socket_mt =
+{
+	__index = luaO_socket_op,
+	__gc    = ffi.C.luaO_socket_close
+}
 
 --
--- Связать заданный файловый дескриптор с сокетом
+-- Тип сокета
 --
-function socket.assignf (_fd)
-	local s = luaO_socket_t ()
+__M.socket_t = ffi.metatype (ffi.typeof ("struct luaO_socket"), __socket_mt)
+
+--
+-- Создать сокет, связанный с заданным файловым дескриптором
+--
+function __M_socket.assignf (_fd)
+	local s = __M.socket_t ()
 	s:init ()
 	s:assignf (_fd)
 	return s
@@ -278,8 +298,8 @@ end
 -- асинхронно в течении заданного таймаута. Если таймаут равен 0.0, то
 -- соединение будет выполняться пока не установится
 --
-function socket.connect (_addr, _timeout)
-	local s = luaO_socket_t ()
+function __M.connect (_addr, _timeout)
+	local s = __M.socket_t ()
 	s:init ()
 	s:connect (_addr, _timeout)
 	return s
@@ -293,9 +313,9 @@ end
 --
 -- Пример использования:
 -- @code
--- local tbuf   = require ("tbuf")
--- local socket = require ("socket")
--- local net    = require ("net")
+-- local tbf = require ("tbuf")
+-- local skt = require ("socket")
+-- local net = require ("net")
 --
 -- --
 -- -- Простейшая функция, которая проверяет получение полного ответа и
@@ -311,7 +331,7 @@ end
 --         return false
 --     end
 --
---     _out:add_iov_string (_resp:read_string (n))
+--     _out:add_string (_resp:read_string (n))
 --     return true
 -- end
 --
@@ -332,15 +352,15 @@ end
 --     --
 --     local connections = {}
 --     for _, v in pairs (_servers) do
---         local c = {s = socket.connect (v), b = tbuf.rwnew ()}
---         connections[c.s.fd] = c
+--         local c = {s = skt.connect (v), b = tbf.rwnew ()}
+--         connections[string.toi32 (c.s.fd)] = c
 --     end
 --
 --     --
 --     -- Рассылаем запрос по соединениям регистрируя сокеты в списке
 --     -- ожидания ответов
 --     --
---     local sb = socket.sbox ()
+--     local sb = skt.sbox ()
 --     for _, c in pairs (connections) do
 --         if (c.s:write (_req.ptr, _req:len ()) <= 0 then
 --             error ("can't send request to connection " .. c.s:name ())
@@ -372,7 +392,7 @@ end
 --         -- Читаем данные из сокета с предварительной гарантией наличия
 --         -- свободного места в соответствующем буфере
 --         --
---         local c = connections[fd]
+--         local c = connections[string.tou32 (fd)]
 --         if c.b.free < 512 then
 --             c.b:willneed (1024)
 --         end
@@ -387,14 +407,15 @@ end
 --         -- оставляем сокет в списке и ждём новые данные
 --         --
 --         if do_merge (_out, c.b) then
---             connections[c.s.fd] = nil // FIXME: исправить!!!
+--             connections[string.toi32 (c.s.fd)] = nil
 --             sb:rm (c.s.fd)
 --         end
 --     end
 -- end
 -- @endcode
 --
-local luaO_sbox_op = {
+local __sbox_op =
+{
 	--
 	-- Инициализация бокса для сокетов
 	--
@@ -470,21 +491,38 @@ local luaO_sbox_op = {
 }
 
 --
--- Определяем тип данных для работы со списком сокетов
+-- Метатаблица списка сокетов
 --
-local luaO_sbox_t = ffi.metatype (ffi.typeof ('struct luaO_sbox'),
-							{
-								__index = luaO_sbox_op,
-								__gc    = ffi.C.luaO_sbox_reset
-							})
+local __sbox_mt =
+{
+	__index = __sbox_op,
+	__gc    = ffi.C.luaO_sbox_reset
+}
+
+--
+-- Тип списка сокетов
+--
+__M.sbox_t = ffi.metatype (ffi.typeof ("struct luaO_sbox"), __sbox_mt)
 
 --
 -- Создать список сокетов
 --
-function socket.sbox ()
-	local s = luaO_sbox_t ()
+function __M.sbox ()
+	local s = __M.sbox_t ()
 	s:init ()
 	return s
+end
+
+--
+-- Глобальная функция-враппер, которая преобразует дескриптор сокета в
+-- объект для передачи в пользовательскую функцию
+--
+-- Данная функция вызывается из кода octopus в нити, которая принимает
+-- соединения с клиентами. Она вызывает переданную здесь функцию, которая,
+-- как правило, запускает отдельную нить для взаимодействия с клиентом
+--
+function __M_socket.__tcp_acceptor_callback__ (_callback, _fd)
+	_callback (__M_socket.assignf (_fd))
 end
 
 --
@@ -493,7 +531,8 @@ end
 -- Это базовый вариант работы с клиентом по протоколу TCP, позволяющий
 -- реализовать произвольное взаимодействие с ним
 --
-local luaO_tcp_acceptor_op = {
+local __tcp_acceptor_op =
+{
 	--
 	-- Инициализация
 	--
@@ -520,31 +559,24 @@ local luaO_tcp_acceptor_op = {
 }
 
 --
--- Определяем тип данных для работы TCP-акцептора
+-- Метатаблица TCP-акцептора
 --
-local luaO_tcp_acceptor_t = ffi.metatype (ffi.typeof ('struct luaO_tcp_acceptor'),
-							{
-								__index = luaO_tcp_acceptor_op,
-								__gc    = slb.luaO_tcp_acceptor_stop
-							})
+local __tcp_acceptor_mt =
+{
+	__index = __tcp_acceptor_op,
+	__gc    = slb.luaO_tcp_acceptor_stop
+}
 
 --
--- Глобальная функция-враппер, которая преобразует дескриптор сокета в
--- объект для передачи в пользовательскую функцию
+-- Тип TCP-акцептора
 --
--- Данная функция вызывается из кода octopus в нити, которая принимает
--- соединения с клиентами. Она вызывает переданную здесь функцию, которая,
--- как правило, запускает отдельную нить для взаимодействия с клиентом
---
-function __tcp_acceptor_callback__ (_callback, _fd)
-	_callback (socket.assignf (_fd))
-end
+__M.tcp_acceptor_t = ffi.metatype (ffi.typeof ('struct luaO_tcp_acceptor'), __tcp_acceptor_mt)
 
 --
--- Глобальная функция запуска TCP-акцептора
+-- Функция запуска TCP-акцептора
 --
-function socket.tcp_acceptor (_addr, _callback)
-	local s = luaO_tcp_acceptor_t ()
+function __M.tcp_acceptor (_addr, _callback)
+	local s = __M.tcp_acceptor_t ()
 	s:init ()
 	s:run (_addr, _callback)
 	return s
@@ -562,7 +594,7 @@ end
 -- Передать сообщение об ошибке клиенту здесь невозможно, так как неизвестен
 -- протокол общения с ним
 --
-function socket.try (_callback, _peer, ...)
+function __M.try (_callback, _peer, ...)
 	local ok, result = xpcall (_callback, traceback, _peer, ...)
 	if not ok then
 		say_error (result)
@@ -571,6 +603,6 @@ function socket.try (_callback, _peer, ...)
 end
 
 --
--- Возвращаем функции модуля
+-- Возвращаем определения модуля как результат require
 --
-return socket
+return __M

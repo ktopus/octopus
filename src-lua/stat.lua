@@ -1,13 +1,29 @@
 --
--- LUA-интерфейс к подсистеме статистики octopus. Поддерживается работа с
--- динамическими статистическими переменными и обратные вызовы для переноса
--- статистики из внутренних переменных LUA в блоки статистических переменных
+-- LUA-интерфейс к подсистеме статистики octopus
 --
+-- Поддерживается работа с динамическими статистическими переменными и
+-- обратные вызовы для переноса статистики из внутренних переменных LUA
+-- в блоки статистических переменных
+--
+
+--
+-- Глобальный пакет определений модуля
+--
+-- Прямой доступ к глобальному пакету определений не предусмотрен
+--
+__M_stat = __M_stat or {}
+
+--
+-- Пакет определений модуля, возвращаемый функцией require
+--
+-- Весь функционал модуля доступен только через этот пакет
+--
+__M = {}
 
 --
 -- Подключаем внешние модули
 --
-local ffi = require 'ffi'
+local ffi = require ("ffi")
 
 --
 -- C-определения функций работы со статистикой
@@ -33,36 +49,33 @@ ffi.cdef [[
 -- Функция проверки, что заданный объект является функциональным объектом
 --
 local function is_callable (_v)
-	return _v and ((type (_v) == 'function') or ((type (getmetatable (_v)) == 'table') and is_callable (getmetatable (_v).__call)))
+	return _v and
+				((type (_v) == 'function') or
+				 ((type (getmetatable (_v)) == 'table') and
+					is_callable (getmetatable (_v).__call)))
 end
 
 --
--- Глобальный объект stat, в котором будем копить зарегистрированные
--- статблоки с защитой от повторной загрузки данного модуля
+-- Глобальный список блоков статистических переменных, зарегистрированных
+-- из LUA-скриптов
 --
--- Защищаем переменную от сброса в начальное состояние при перезагрузке
--- модуля
+-- Блоки в этом списке организованы по именам. Регистрация по целочисленным
+-- идентификаторам затруднена особенностями реализации таблиц в LUA (см.
+-- комментарии к функции iproto.lua:key)
 --
-stat = stat or {}
+__M_stat.collectors = __M_stat.collectors or {}
 
 --
--- Глобальные списки блоков статистических переменных, зарегистрированных
--- из LUA-скриптов (по имени и по номеру)
+-- Глобальная функция, которая вызывается из модуля stat.m для сохранения
+-- данных в блоке статистических переменных если для блока для заданной
+-- _base был определён функциональный объект get_current
 --
-stat.collectors_by_name = {}
-stat.collectors_by_base = {}
-
---
--- Функция, которая вызывается из модуля stat.m для сохранения данных в блоке
--- статистических переменных если для блока для заданной _base был определён
--- функциональный объект get_current
---
-function stat.__get_current__ (_base)
+function __M_stat.__get_current__ (_name)
 	--
-	-- Запись о блоке статистических переменных в списке stat.collector,
-	-- которая соответствует _base
+	-- Запись о блоке статистических переменных в списке collectors, которая
+	-- соответствует _name
 	--
-	local sb = assert (stat.collectors_by_base[_base], "no collector registered")
+	local sb = assert (__M_stat.collectors[_name], "no collector registered")
 
 	--
 	-- Вызываем для него зарегистрированную функцию get_current с передачей
@@ -71,36 +84,141 @@ function stat.__get_current__ (_base)
 	-- Вызванная функция может дёргать любые методы преданного объекта для
 	-- сохранения статистических данных
 	--
-	sb.get_current (sb)
+	sb:get_current ()
 end
 
 --
--- Класс объекта статистики
+-- Операции блока статистики
 --
-stat.klass = {__index = {}}
+local __stat_op =
+{
+	--
+	-- Удаление блока статистических переменных
+	--
+	unregister = function (_self)
+		--
+		-- Проверяем, что данный блок ещё не был удалён из подсистемы статистики
+		--
+		local sb = assert (__M_stat.collectors[_self.name], "no collector registered")
+
+		__M_stat.collectors[sb.name] = nil
+		ffi.C.stat_unregister (sb.base)
+	end,
+
+	--
+	-- Вызов stat_sum_named с 1 в качестве значения
+	--
+	add1 = function (_self, _name)
+		--
+		-- Проверяем, что данный блок ещё не был удалён из подсистемы статистики
+		--
+		local sb = assert (__M_stat.collectors[_self.name], "no collector registered")
+
+		_name = tostring (_name)
+		ffi.C.stat_sum_named (sb.base, _name, #_name, 1)
+	end,
+
+	--
+	-- Вызов stat_sum_named с _v в качестве значения
+	--
+	add = function (_self, _name, _v)
+		--
+		-- Проверяем, что данный блок ещё не был удалён из подсистемы статистики
+		--
+		local sb = assert (__M_stat.collectors[_self.name], "no collector registered")
+
+		_name = tostring (_name)
+		ffi.C.stat_sum_named (sb.base, _name, #_name, _v)
+	end,
+
+	--
+	-- Вызов stat_gauge_named
+	--
+	gauge = function (_self, _name, _v)
+		--
+		-- Проверяем, что данный блок ещё не был удалён из подсистемы статистики
+		--
+		local sb = assert (__M_stat.collectors[_self.name], "no collector registered")
+
+		_name = tostring (_name)
+		ffi.C.stat_gauge_named (sb.base, _name, #_name, _v)
+	end,
+
+	--
+	-- Вызов stat_aggregate_named
+	--
+	avg = function (_self, _name, _v)
+		--
+		-- Проверяем, что данный блок ещё не был удалён из подсистемы статистики
+		--
+		local sb = assert (__M_stat.collectors[_self.name], "no collector registered")
+
+		_name = tostring (_name)
+		ffi.C.stat_aggregate_named (sb.base, _name, #_name, _v)
+	end,
+
+	--
+	-- Вызов stat_report_sum_named
+	--
+	report_sum = function (_self, _name, _cnt, _sum)
+		--
+		-- Проверяем, что данный блок ещё не был удалён из подсистемы статистики
+		--
+		local sb = assert (__M_stat.collectors[_self.name], "no collector registered")
+
+		_name = tostring (_name)
+		ffi.C.stat_report_sum (sb.base, _name, #_name, _cnt, _sum)
+	end,
+
+	--
+	-- Вызов stat_report_gauge_named
+	--
+	report_gauge = function (_self, _name, _v)
+		--
+		-- Проверяем, что данный блок ещё не был удалён из подсистемы статистики
+		--
+		local sb = assert (__M_stat.stat.collectors[_self.name], "no collector registered")
+
+		_name = tostring (_name)
+		ffi.C.stat_report_gauge (sb.base, _name, #_name, _v)
+	end,
+
+	--
+	-- Вызов stat_report_aggregate_named
+	--
+	report_aggregate = function (_self, _name, _cnt, _sum, _sum2, _min, _max)
+		--
+		-- Проверяем, что данный блок ещё не был удалён из подсистемы статистики
+		--
+		local sb = assert (__M_stat.stat.collectors[_self.name], "no collector registered")
+
+		_name = tostring (_name)
+		ffi.C.stat_report_aggregate (sb.base, _name, #_name, _cnt, _sum, _sum2, _min, _max)
+	end
+}
 
 --
--- Определяем метод класса для создания нового блока статистических переменных
--- с заданным именем и, возможно, заданной функцией сохранения статистических
--- данных в блоке
+-- Метатаблица объекта статистки
+--
+local __stat_mt =
+{
+	__index = __stat_op
+}
+
+--
+-- Глобальная функция регистрации блока статистики
 --
 -- Функцию _get_current надо задавать тогда, когда статистические данные
 -- собираются вне подсистемы статистики и должны быть в неё перенесены
 -- перед выполнением среза накопленной статистики. Перенос данных выполняется
 -- вызовом методов stat.klass для переданного в качестве параметра объекта
 --
-function stat.klass:new (_name, _get_current)
+function __M.new (_name, _get_current)
 	--
-	-- Наименование блока статистических переменных
+	-- Гарантируем что наименование блока статистических переменных
+	-- будет задано в виде строки
 	--
-	local name = tostring (_name)
-
-	--
-	-- Если блок с таким именем уже есть, то его и возвращаем
-	--
-	if stat.collectors_by_name[name] then
-		return stat.collectors_by_name[name]
-	end
+	_name = tostring (_name)
 
 	--
 	-- Проверяем, что если _get_current задан, то он является функциональным
@@ -111,150 +229,38 @@ function stat.klass:new (_name, _get_current)
 	end
 
 	--
-	-- Создаём описатель блока статистических переменных
+	-- Проверяем наличие блока с таким именем
 	--
-	local sb = setmetatable ({
-		name        = name,
-		get_current = _get_current,
-	}, self)
+	local sb = __M_stat.collectors[_name]
+	if not sb then
+		--
+		-- Создаём новый блок статистических переменных
+		--
+		sb = setmetatable ({ name = _name, get_current = _get_current }, __stat_mt)
 
-	--
-	-- Если задан параметр _get_current, то регистрируем блок с заданием
-	-- обратного вызова функции, которая перенаправит этот вызов через
-	-- функцию __get_current__ в заданный функциональный объект _get_current
-	--
-	if _get_current then
-		sb.base = ffi.C.stat_register_callback (name, ffi.C.stat_lua_cb, NULL)
-	--
-	-- Если _get_current не задана, то регистрируем блок только с динамическими
-	-- переменными
-	--
-	else
-		sb.base = ffi.C.stat_register_named (name)
+		--
+		-- Если задан параметр _get_current, то регистрируем блок в общей системе
+		-- статистики с заданием обратного вызова функции, которая перенаправит
+		-- этот вызов через функцию __get_current__ в заданный функциональный
+		-- объект _get_current
+		--
+		if _get_current then
+			sb.base = ffi.C.stat_register_callback (_name, ffi.C.stat_lua_cb, NULL)
+		--
+		-- Если _get_current не задана, то регистрируем блок только с динамическими
+		-- переменными
+		--
+		else
+			sb.base = ffi.C.stat_register_named (_name)
+		end
+
+		--
+		-- Запоминаем зарегистрированный блок в глобальной таблице
+		--
+		__M_stat.collectors[sb.name] = sb
 	end
 
-	--
-	-- Запоминаем зарегистрированный блок в глобальной таблице и под именем
-	-- и под идентификатором блока
-	--
-	stat.collectors_by_name[sb.name] = sb
-	stat.collectors_by_base[sb.base] = sb
-
 	return sb
-end
-
---
--- Глобальная функция регистрации блока
---
-function stat.new (_name, _get_current)
-	return stat.klass:new (_name, _get_current)
-end
-
---
--- Удаление блока статистических переменных
---
-function stat.klass.__index:unregister ()
-	--
-	-- Проверяем, что данный блок ещё не был удалён из подсистемы статистики
-	--
-	local sb = assert (stat.collectors_by_base[self.base], "no collector registered")
-
-	stat.collectors_by_name[sb.name] = nil
-	stat.collectors_by_base[sb.base] = nil
-	ffi.C.stat_unregister (sb.base)
-end
-
---
--- Метод объекта типа stat.klass для вызова stat_sum_named с 1 в качестве
--- значения
---
-function stat.klass.__index:add1 (_name)
-	--
-	-- Проверяем, что данный блок ещё не был удалён из подсистемы статистики
-	--
-	local sb = assert (stat.collectors_by_base[self.base], "no collector registered")
-
-	local name = tostring (_name)
-	ffi.C.stat_sum_named (sb.base, name, #name, 1)
-end
-
---
--- Метод объекта типа stat.klass для вызова stat_sum_named с _v в качестве
--- значения
---
-function stat.klass.__index:add (_name, _v)
-	--
-	-- Проверяем, что данный блок ещё не был удалён из подсистемы статистики
-	--
-	local sb = assert (stat.collectors_by_base[self.base], "no collector registered")
-
-	local name = tostring (_name)
-	ffi.C.stat_sum_named (sb.base, name, #name, _v)
-end
-
---
--- Метод объекта типа stat.klass для вызова stat_gauge_named
---
-function stat.klass.__index:gauge (_name, _v)
-	--
-	-- Проверяем, что данный блок ещё не был удалён из подсистемы статистики
-	--
-	local sb = assert (stat.collectors_by_base[self.base], "no collector registered")
-
-	local name = tostring (_name)
-	ffi.C.stat_gauge_named (sb.base, name, #name, _v)
-end
-
---
--- Метод объекта типа stat.klass для вызова stat_aggregate_named
---
-function stat.klass.__index:avg (_name, _v)
-	--
-	-- Проверяем, что данный блок ещё не был удалён из подсистемы статистики
-	--
-	local sb = assert (stat.collectors_by_base[self.base], "no collector registered")
-
-	local name = tostring (_name)
-	ffi.C.stat_aggregate_named (sb.base, name, #name, _v)
-end
-
---
--- Метод объекта типа stat.klass для вызова stat_report_sum_named
---
-function stat.klass.__index:report_sum (_name, _cnt, _sum)
-	--
-	-- Проверяем, что данный блок ещё не был удалён из подсистемы статистики
-	--
-	local sb = assert (stat.collectors_by_base[self.base], "no collector registered")
-
-	local name = tostring (_name)
-	ffi.C.stat_report_sum (sb.base, name, #name, _cnt, _sum)
-end
-
---
--- Метод объекта типа stat.klass для вызова stat_report_gauge_named
---
-function stat.klass.__index:report_gauge (_name, _v)
-	--
-	-- Проверяем, что данный блок ещё не был удалён из подсистемы статистики
-	--
-	local sb = assert (stat.collectors_by_base[self.base], "no collector registered")
-
-	local name = tostring (_name)
-	ffi.C.stat_report_gauge (sb.base, name, #name, _v)
-end
-
---
--- Метод объекта типа stat.klass для вызова stat_report_aggregate_named
---
-function stat.klass.__index:report_aggregate (_name, _cnt, _sum, _sum2, _min, _max)
-	--
-	-- Проверяем, что данный блок ещё не был удалён из подсистемы статистики
-	--
-	local sb = assert (stat.collectors_by_base[self.base], "no collector registered")
-
-	local name = tostring (_name)
-	ffi.C.stat_report_aggregate (sb.base, name, #name, _cnt, _sum, _sum2, _min, _max)
 end
 
 --
@@ -264,19 +270,19 @@ end
 -- можно добавлять регистрацию и других параметров использования LUA, для
 -- этого не нужно определять дополнительные функции.
 --
-local function stat_lua_cb (_sb)
+local function stat_cb (_sb)
 	_sb:gauge ("gc_count", collectgarbage ("count"))
 end
 
 --
 -- Регистрация блока статистики, в котором будет накапливаться информация
 -- по использованию LUA. Хранить возвращённую ссылку на блок отдельно не
--- нужно, она будет храниться в таблицах stat.collectors_by_* и передаваться
--- в качестве параметра при вызове stat_lua_cb.
+-- нужно, она будет храниться в глобальной таблице и передаваться в качестве
+-- параметра при вызове stat_cb
 --
-stat.new ("lua", stat_lua_cb)
+__M.new ("lua", stat_cb)
 
 --
--- Возвращаем глобальное описание модуля статистики
+-- Возвращаем определение модуля как результат require
 --
-return stat
+return __M

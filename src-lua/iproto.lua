@@ -3,25 +3,26 @@
 --
 
 --
+-- Глобальный пакет определений модуля
+--
+-- Прямой доступ к глобальному пакету определений не предусмотрен
+--
+__M_iproto = __M_iproto or {}
+
+--
+-- Пакет определений модуля, возвращаемый функцией require
+--
+-- Весь функционал модуля доступен только через этот пакет
+--
+local __M = {}
+
+--
 -- Подключаем дополнительные модули
 --
 local ffi = require ("ffi")
 local tbf = require ("tbuf")
-local ilb = require ("iproto.lib")
 local net = require ("net")
-
---
--- Импортируем глобальные определения локально
---
-local type     = type
-local assert   = assert
-local tonumber = tonumber
-
---
--- Определяем модуль в новом и старом стиле
---
-local iproto = {}
-module (...)
+local ilb = require ("iproto.lib")
 
 --
 -- C-определения дескрипторов iproto-соединения с сервером и синхронизатора
@@ -82,29 +83,9 @@ ffi.cdef [[
 ]]
 
 --
--- Сами типы объявлены в автогенерируемом файле cdef.lua
+-- Для использования с ffi.new объявляем тип с полем data[?]
 --
--- Для ffi.sizeof используем iproto*_0 типы, у которых обрезано объявление
--- поля data. Если использовать тип с data[?] (iproto или iproto_retcode,
--- то ffi.sizeof не сможет определить размер такого типа). Для указателей
--- же используем объявление типа с полем data[?], чтобы можно было получать
--- доступ к данным запроса
---
-local iproto_t             = ffi.typeof ('struct iproto_0')
-local iproto_ptr_t         = ffi.typeof ('struct iproto*')
-local iproto_retcode_t     = ffi.typeof ('struct iproto_retcode_0')
-local iproto_retcode_ptr_t = ffi.typeof ('struct iproto_retcode*')
---
--- Отдельно для использования с ffi.new объявляем типы с полем data[?] чтобы
--- можно было задать размер поля данных
---
-local iproto_msg_t= ffi.typeof ('struct iproto')
-
---
--- Типы данных, доступные снаружи пакета
---
-iproto.ptr_t         = iproto_ptr_t
-iproto.retcode_ptr_t = iproto_retcode_ptr_t
+local msg_t= ffi.typeof ("struct iproto")
 
 --
 -- Методы коллектора ответов на iproto-запросы
@@ -117,7 +98,7 @@ iproto.retcode_ptr_t = iproto_retcode_ptr_t
 -- mbox. Поэтому нужно учитывать, что ответы должны быть обработаны до очистки
 -- памяти нити или скопированы в более контролируемую область памяти
 --
-local luaO_iproto_mbox_op = {
+local __mbox_op = {
 	--
 	-- Начальная инициализация переменной
 	--
@@ -209,19 +190,24 @@ local luaO_iproto_mbox_op = {
 }
 
 --
--- Определяем тип коллектора сообщений
+-- Метатаблица коллектора сообщений
 --
-local luaO_iproto_mbox_t = ffi.metatype (ffi.typeof ('struct luaO_iproto_mbox'),
-							{
-								__index = luaO_iproto_mbox_op,
-								__gc    = ffi.C.luaO_iproto_mbox_release
-							})
+local __mbox_mt =
+{
+	__index = __mbox_op,
+	__gc    = ffi.C.luaO_iproto_mbox_release
+}
 
 --
--- Создать коллектор сообщений
+-- Глобальный тип коллектора сообщений
 --
-function iproto.mbox ()
-	local s = luaO_iproto_mbox_t ()
+__M.mbox_t = ffi.metatype (ffi.typeof ("struct luaO_iproto_mbox"), __mbox_mt)
+
+--
+-- Глобальная функция создания коллектора сообщений
+--
+function __M.mbox ()
+	local s = __M.mbox_t ()
 	s:init ()
 	return s
 end
@@ -229,7 +215,7 @@ end
 --
 -- Методы управления iproto-соединением
 --
-local luaO_iproto_egress_op = {
+local __egress_op = {
 	--
 	-- Начальная инициализация переменной
 	--
@@ -348,19 +334,24 @@ local luaO_iproto_egress_op = {
 }
 
 --
--- Определяем тип iproto-соединения
+-- Метатаблица iproto-соединения
 --
-local luaO_iproto_egress_t = ffi.metatype (ffi.typeof ('struct luaO_iproto_egress'),
-						{
-							__index = luaO_iproto_egress_op,
-							__gc = ffi.C.luaO_iproto_egress_release
-						})
+local __egress_mt =
+{
+	__index = __egress_op,
+	__gc    = ffi.C.luaO_iproto_egress_release
+}
 
 --
--- Создать iproto-соединение с заданным адресом
+-- Глобальный тип iproto-соединения
 --
-function iproto.connect (_addr)
-	local s = luaO_iproto_egress_t ()
+__M.egress_t = ffi.metatype (ffi.typeof ("struct luaO_iproto_egress"), __egress_mt)
+
+--
+-- Глобальная функция создания iproto-соединение с заданным адресом
+--
+function __M.connect (_addr)
+	local s = __M.egress_t ()
 	s:init ()
 	s:connect (_addr)
 	return s
@@ -369,7 +360,7 @@ end
 --
 -- Методы управления iproto-сервисом
 --
-local luaO_iproto_service_op = {
+local __service_op = {
 	--
 	-- Начальная инициализация переменной
 	--
@@ -442,61 +433,39 @@ local luaO_iproto_service_op = {
 }
 
 --
--- Враппер для вызова пользовательского обработчика
+-- Метатаблица управления iproto-сервисом
+--
+local __service_mt =
+{
+	__index = __service_op,
+	__gc    = ffi.C.luaO_iproto_service_release
+}
+
+--
+-- Глобальный враппер для вызова пользовательского обработчика
 --
 -- По сути нужен только для правильного преобразования типов указателей
 -- передаваемых в функцию, чтобы не возиться с этим в каждом обработчике
 --
-function __service_callback__ (_callback, _wbuf, _msg)
-	_callback (net.netmsg_ptr_t (_wbuf), iproto.ptr_t (_msg))
+function __M_iproto.__service_callback__ (_callback, _wbuf, _msg)
+	_callback (net.wbuf_ptr_t (_wbuf), iproto_ptr_t (_msg))
 end
 
 --
--- Определяем тип iproto-сервиса
+-- Глобальный тип iproto-сервиса
 --
-local luaO_iproto_service_t = ffi.metatype (ffi.typeof ('struct luaO_iproto_service'),
-						{
-							__index = luaO_iproto_service_op,
-							__gc = ffi.C.luaO_iproto_service_release
-						})
+__M.service_t = ffi.metatype (ffi.typeof ("struct luaO_iproto_service"), __service_mt)
 
 --
 -- Создать iproto-сервис для работы на заданном адресе с заданным лимитом
 -- на исполнителей
 --
-function iproto.service (_addr, _wlimit)
-	local s = luaO_iproto_service_t ()
+function __M.service (_addr, _wlimit)
+	local s = __M.service_t ()
 	s:init ()
 	s:bind (_addr, _wlimit)
 	return s
 end
-
---
--- Преобразование sync, который возвращает mbox:send и который задаётся
--- в полях iproto.sync в ключ для использования в таблицах
---
--- Когда строим пакет запросов в виде ассоциативной таблицы для связывания
--- ответа с исходным запросом необходимо использовать в качестве ключа
--- возвращаемое send значение (для поиска исходного запроса по значению
--- reply.sync). Непосредственно использовать результат send и значение
--- поля reply.sync нельзя, так как LUA работает с таблицами, индексированными
--- числами не как с ассоциативными, а пытается эмулировать обычный массив.
--- Это приводит к тому, что при удалении элементов из такого массива исходная
--- связь ответа с запросом теряется. Как заставить LUA использовать не массив
--- а ассоциации для такого варианта я пока не нашёл, поэтому приходится
--- преобразовывать number в бинарную строку и обратно. В этом случае LUA
--- корректно работает с таблицей как с ассоциативным массивом
---
--- FIXME: поскольку это вариант с постоянным распределением памяти, то он
---        не очень эффективен. Нужно искать какое-то другое решение, но
---        пока так. Может сделать собственный тип хэш u32 на void*?
---
-iproto.key = ilb.iproto_key
-
---
--- Обратное преобразование
---
-iproto.sync = ilb.iproto_sync
 
 --
 -- Полный размер iproto-сообщения
@@ -504,7 +473,7 @@ iproto.sync = ilb.iproto_sync
 -- Вызывающия функция должна гарантировать, что память заголовка сообщения
 -- валидна
 --
-function iproto.size (_msg)
+function __M.size (_msg)
 	local msg = iproto_ptr_t (_msg)
 	return ffi.sizeof (iproto_t) + msg.data_len
 end
@@ -513,14 +482,14 @@ end
 -- Проверить наличие в буфере (tbuf) полного iproto-сообщения без удаления
 -- его из буфера
 --
-function iproto.peek (_buf)
+function __M.peek (_buf)
 	assert (_buf)
 
 	if _buf:len () < ffi.sizeof (iproto_t) then
 		return nil
 	end
 
-	if _buf:len () < iproto.size (_buf.ptr) then
+	if _buf:len () < __M.size (_buf.ptr) then
 		return nil
 	end
 
@@ -530,14 +499,14 @@ end
 --
 -- Аналогичная функция для проверки полного iproto-ответа
 --
-function iproto.peek_retcode (_buf)
+function __M.peek_retcode (_buf)
 	assert (_buf)
 
 	if _buf:len () < ffi.sizeof (iproto_retcode_t) then
 		return nil
 	end
 
-	if _buf:len () < iproto.size (_buf.ptr) then
+	if _buf:len () < __M.size (_buf.ptr) then
 		return nil
 	end
 
@@ -547,12 +516,12 @@ end
 --
 -- Прочитать полный iproto-запрос из буфера
 --
-function iproto.read (_buf)
+function __M.get (_buf)
 	assert (_buf)
 
-	msg = iproto.peek (_buf)
+	msg = __M.peek (_buf)
 	if msg ~= nil then
-		_buf:skip (iproto.size (msg))
+		_buf:skip (__M.size (msg))
 	end
 	return msg
 end
@@ -560,12 +529,12 @@ end
 --
 -- Аналогичная функция для чтения iproto-ответа
 --
-function iproto.read_retcode (_buf)
+function __M.get_retcode (_buf)
 	assert (_buf)
 
-	msg = iproto.peek_retcode (_buf)
+	msg = __M.peek_retcode (_buf)
 	if msg ~= nil then
-		_buf:skip (iproto.size (msg))
+		_buf:skip (__M.size (msg))
 	end
 	return msg
 end
@@ -574,15 +543,15 @@ end
 -- Создать копию iproto-сообщения в памяти под управлением сборщика
 -- мусора LUA
 --
-function iproto.copy (_msg)
+function __M.copy (_msg)
 	assert (_msg)
 
-	local msg = ffi.new (iproto_msg_t, _msg.data_len)
-	ffi.copy (msg, _msg, iproto.size (_msg))
+	local msg = ffi.new (msg_t, _msg.data_len)
+	ffi.copy (msg, _msg, __M.size (_msg))
 	return msg
 end
 
 --
--- Возвращаем функции модуля
+-- Возвращаем определения модуля как результат require
 --
-return iproto
+return __M

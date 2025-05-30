@@ -18,6 +18,7 @@
 #include <third_party/queue.h>
 
 #include <tbuf.h>
+#include <iproto_def.h>
 #include <octopus.h>
 
 /**
@@ -149,7 +150,7 @@ struct net_wbuf* net_wbuf_concat (struct net_wbuf* _dst, struct net_wbuf* _src);
  * Вызывающий код должен гарантировать существование памяти до момента
  * передачи буфера по назначению.
  */
-const void* net_wbuf_add_iov (struct net_wbuf* _wbuf, const void* _buf, size_t _len);
+const void* net_wbuf_add (struct net_wbuf* _wbuf, const void* _buf, size_t _len);
 
 /**
  * @brief Распределить блок памяти заданного размера в буфере вывода
@@ -161,13 +162,21 @@ void* net_wbuf_add_alloc (struct net_wbuf* _wbuf, size_t _len);
 /**
  * @brief Скопировать заданный блок памяти в буфер вывода
  */
-void* net_wbuf_add_iov_dup (struct net_wbuf* _wbuf, const void* _buf, size_t _len);
+void* net_wbuf_add_dup (struct net_wbuf* _wbuf, const void* _buf, size_t _len);
 
 /**
- * @brief Упрощённый вызов net_wbuf_add_iov_dup для объектов, размер
- *        которых может быть вычислен на этапе компиляции
+ * @brief Поместить в буфер заданную длину в BER-формате
  */
-#define net_wbuf_add_dup (_wbuf, _buf) net_wbuf_add_iov_dup ((_wbuf), (_buf), sizeof (*(_buf)))
+const void* net_wbuf_add_varint32 (struct net_wbuf* _wbuf, u32 _len);
+
+/**
+ * @brief Скопировать заданный блок памяти в буфер вывода как поле
+ *
+ * Данным в поле предшествует размер данных, закодированный в BER-формате.
+ * Данная функция гарантирует, что поле в буфере будет занимать непрерывную
+ * область памяти.
+ */
+const void* net_wbuf_add_field (struct net_wbuf* _wbuf, const void* _buf, size_t _len);
 
 #if OCT_OBJECT
 /**
@@ -176,14 +185,17 @@ void* net_wbuf_add_iov_dup (struct net_wbuf* _wbuf, const void* _buf, size_t _le
  *
  * При удалении буфера для данной ссылки будет вызван object_decr_ref. При
  * добавлении object_incr_ref не вызывается!
+ *
+ * FIXME: добавить пояснения по поводу различия ссылок на tnt_object и
+ *        lua
  */
-const void* net_wbuf_add_iov_ref (struct net_wbuf* _wbuf, uintptr_t _o, const void* _buf, size_t _len);
+const void* net_wbuf_add_ref (struct net_wbuf* _wbuf, uintptr_t _o, const void* _buf, size_t _len);
 
 /**
  * @brief Добавить заданный блок памяти в буфер вывода с запоминанием связанной
  *        с ним ссылки на объект с автоматическим увеличением его счётчика ссылок
  */
-const void* net_wbuf_add_iov_obj (struct net_wbuf* _wbuf, struct tnt_object* _o, const void* _buf, size_t _len);
+const void* net_wbuf_add_obj (struct net_wbuf* _wbuf, struct tnt_object* _o, const void* _buf, size_t _len);
 #endif
 
 /**

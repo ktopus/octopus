@@ -156,7 +156,7 @@ exec_lua (const char* _code, size_t _len, struct tbuf* _out)
 	}
 
 	//
-	// Всегда используем корневой LUA контекст
+	// Для формирования вызова используем корневой LUA контекст
 	//
 	lua_State* L = luaO_getrootL ();
 	//
@@ -183,36 +183,59 @@ exec_lua (const char* _code, size_t _len, struct tbuf* _out)
 	}
 
 	//
-	// Компилируем LUA код
+	// Компилируем LUA код и помещаем его как функцию без параметров на стек
 	//
 	int r = lua_load (L, tbuf_reader, &code, "network_input");
-	if (r != 0)
+	switch (r)
 	{
-		if (r == LUA_ERRSYNTAX)
-			tbuf_printf (_out, "error: syntax, %s" CRLF, lua_tostring(L, -1));
-		if (r == LUA_ERRMEM)
-			tbuf_printf (_out, "error: memory, %s" CRLF, lua_tostring(L, -1));
+		case LUA_ERRSYNTAX:
+			tbuf_printf (_out, "error: syntax, %s" CRLF, lua_tostring (L, -1));
+			lua_settop (L, top);
+			return;
+
+		case LUA_ERRMEM:
+			tbuf_printf (_out, "error: memory, %s" CRLF, lua_tostring (L, -1));
+			lua_settop (L, top);
+			return;
+
+		default:
+			break;
+	}
+
+	//
+	// Выполняем LUA код в отдельном потоке (здесь перед передачей управления
+	// стек корневого контекста LUA будет приведён в начальное состояние)
+	//
+	@try
+	{
+		luaO_tcall (L, 0);
+	}
+	@catch (Error* e)
+	{
+		tbuf_printf (_out, "error: %s" CRLF, [e reason]);
+		lua_settop (L, top);
+		[e release];
+		return;
+	}
+	@catch (...)
+	{
+		tbuf_printf (_out, "error: unknown" CRLF);
 		lua_settop (L, top);
 		return;
 	}
 
 	//
-	// Выполняем LUA код
+	// Пишем в буфер результат, возвращённый вызванной функцией
 	//
-	if (lua_pcall (L, 0, 1, 0) != 0)
+	if (lua_gettop (L) > top)
 	{
-		tbuf_printf (_out, "error: pcall: %s" CRLF, lua_tostring(L, -1));
-		lua_settop (L, top);
-		return;
+		_code = lua_tolstring (L, -1, &_len);
+		if (_len > 0)
+		{
+			tbuf_append (_out, _code, _len);
+			tbuf_append (_out, CRLF, 2);
+		}
 	}
-
-	//
-	// Пишем результат в буфер
-	//
-	_code = lua_tolstring (L, -1, &_len);
-	tbuf_append (_out, _code, _len);
-	if (_len)
-		tbuf_append (_out, CRLF, 2);
 	lua_settop (L, top);
 }
 #endif

@@ -212,7 +212,7 @@ net_egress_iproto_resolve (net_egress_iproto* _self, struct iproto* _msg)
 			//
 			// Копируем ответ в буфер для отправки клиенту
 			//
-			struct iproto* msg = net_wbuf_add_iov_dup (net_io_wbuf (future->from),
+			struct iproto* msg = net_wbuf_add_dup (net_io_wbuf (future->from),
 													   _msg, iproto_size (_msg));
 
 			//
@@ -490,53 +490,46 @@ net_egress_iproto_send0 (net_egress_iproto* _self, u16 _wrap, const struct iprot
 	}
 
 	//
-	// Если задано оборачивание отправляемого сообщения в сообщение
-	// с дополнительным кодом, то распределяем для него в буфере
-	// место под заголовок
+	// Если задано оборачивание отправляемого сообщения в сообщение с
+	// дополнительным кодом, то формируем для него в буфере заголовок
+	//
+	// Здесь именно shard_id, а не shard_id_full, так как между инстансами
+	// никогда не пересылаются запросы с установленным битом трансляции
+	// шарда
 	//
 	struct iproto* wrap = NULL;
 	if (_wrap > 0)
-		wrap = net_wbuf_add_alloc (wbuf, sizeof (struct iproto));
+		wrap = iproto_msg (wbuf, _wrap, _msg->shard_id, 0);
 
 	//
-	// Копируем исходное сообщение в буфер
+	// Копируем в буфер исходное сообщение тоже без бита трансляции
 	//
-	// Сбрасываем для копии сообщения бит трансляции и задаём новый
-	// идентификатор синхронизации
+	struct iproto* msg = iproto_msg (wbuf, _msg->msg_code, _msg->shard_id, 0);
+	if (_msg->data_len > 0)
+		net_wbuf_add_dup (wbuf, _msg->data, _msg->data_len);
+
 	//
-	struct iproto* msg = net_wbuf_add_iov_dup (wbuf, _msg, iproto_size (_msg));
-	msg->shard_id_translated = 0;
+	// Задаём код синхронизации для сообщения
+	//
 	msg->sync = net_egress_iproto_sync_next ();
-
-	//
-	// Если задано оборачивание сообщения, то заполняем заголовок
-	// обёртки по шаблону отправляемого сообщения с заменой кода
-	// сообщения и добавлением размера заголовка к общей длине
-	// сообщения
-	//
 	if (wrap)
-	{
-		*wrap = *msg;
-
-		wrap->msg_code = _wrap;
-		wrap->data_len += sizeof (*msg);
-	}
+		wrap->sync = msg->sync;
 
 	//
-	// Копируем дополнительные данные в буфер и корректируем размеры
-	// в заголовках сообщений
+	// Копируем в буфер дополнительные данные
 	//
 	for (int i = 0; _iov && (i < _iovcnt); ++i)
 	{
 		if (_iov[i].iov_base && (_iov[i].iov_len > 0))
-		{
-			net_wbuf_add_iov_dup (wbuf, _iov[i].iov_base, _iov[i].iov_len);
-
-			msg->data_len += _iov[i].iov_len;
-			if (wrap)
-				wrap->data_len += _iov[i].iov_len;
-		}
+			net_wbuf_add_dup (wbuf, _iov[i].iov_base, _iov[i].iov_len);
 	}
+
+	//
+	// Корректируем размеры сообщений
+	//
+	if (wrap)
+		iproto_fixup (wbuf, wrap);
+	iproto_fixup (wbuf, msg);
 
 	//
 	// Запускаем отправку сообщения

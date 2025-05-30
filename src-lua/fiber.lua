@@ -3,32 +3,27 @@
 --
 
 --
+-- Глобальный пакет определений модуля
+--
+-- Прямой доступ к глобальному пакету определений не предусмотрен
+--
+__M_fiber = __M_fiber or {}
+
+--
+-- Пакет определений модуля, возвращаемый функцией require
+--
+-- Весь функционал модуля доступен только через этот пакет
+--
+local __M = {}
+
+--
 -- Подключаем дополнительные модули
 --
 local ffi  = require ("ffi")
 local os   = require ("os")
-local fbr  = require ("fiber.lib")
+local dbg  = require ("debug")
 local stat = require ("stat")
-
---
--- Импортируем локально глобальные функции
---
-local setmetatable  = setmetatable
-local type          = type
-local table_insert  = table_insert
-local table_remove  = table.remove
-local xpcall        = xpcall
-local unpack        = unpack
-local traceback     = debug.traceback
-local cut_traceback = cut_traceback
-local say_error     = say_error
-local print         = print
-
---
--- Определяем модуль в новом и старом стиле
---
-local fiber = {}
-module (...)
+local fbl  = require ("fiber.lib")
 
 --
 -- Подключаем часть функций через ffi
@@ -43,30 +38,12 @@ ffi.cdef [[
 ]]
 
 --
--- Глобальная функция вызова заданной функции с перехватом ошибки
---
--- Данная функция вызывается, как правило, уже в отдельной нити работы
--- с клиентом и гарантирует, что при возникновении исключения подробное
--- сообщение об ошибке вместе со стеком будет выведено в лог
---
--- В самой функции потока не устанавливается функция трассировки,
--- поэтому если нужны подробности, то можно использовать данную
--- функцию
---
-function fiber.try (_callback, ...)
-	local ok, result = xpcall (_callback, traceback, ...)
-	if not ok then
-		say_error (result)
-	end
-end
-
---
 -- Запуск заданной функции без параметров в отдельной нити
 --
 -- Возвращает идентификатор созданной нити. Если созданная нить завершится
 -- сразу после создания до возврата управления, то будет возвращён 0.
 --
-fiber.create = fbr.create
+__M.create = fbl.create
 
 --
 -- Безусловно вернуть управление и ожидать прихода сообщения/сигнала/события
@@ -75,7 +52,7 @@ fiber.create = fbr.create
 -- либо проигнорировать либо знать заранее, что это может быть и выполнить
 -- соответствующее преобразование типа.
 --
-fiber.yield = fbr.yield
+__M.yield = fbl.yield
 
 --
 -- Передать управление на один цикл обработки событий
@@ -83,7 +60,7 @@ fiber.yield = fbr.yield
 -- Возвращает 0, если управление вернулось после цикла, -1, если был установлен
 -- флаг прерывания данной нити и -2, если возникло неизвестное событие
 --
-fiber.idle = fbr.idle
+__M.idle = fbl.idle
 
 --
 -- Подождать заданное время
@@ -98,21 +75,21 @@ fiber.idle = fbr.idle
 --        флагов (число больше нуля или равное ему), однако пока получить само
 --        значение переданной переменной нельзя
 --
-fiber.sleep = fbr.sleep
+__M.sleep = fbl.sleep
 
 --
 -- Идентификатор текущей нити
 --
 -- Здесь несовместимость, раньше это было поле, а сейчас функция
 --
-fiber.current = ffi.C.luaO_fiber
+__M.current = ffi.C.luaO_fiber
 
 --
 -- Текущее значение счётчика переключения контекста
 --
 -- Здесь несовместимость, раньше это было поле, а сейчас функция
 --
-fiber.switch_cnt = ffi.C.oc_coro_switch_cnt
+__M.switch_cnt = ffi.C.oc_coro_switch_cnt
 
 --
 -- Запросить прерывание заданной нити
@@ -123,7 +100,7 @@ fiber.switch_cnt = ffi.C.oc_coro_switch_cnt
 -- то функция устанавливает для него флаг прерывания и передаёт ему управление.
 -- Как только поток завершится управление вернётся обратно в вызывающий поток
 --
-fiber.cancel = fbr.cancel
+__M.cancel = fbl.cancel
 
 --
 -- Проверить установку флага прерывания для заданной нити
@@ -131,7 +108,7 @@ fiber.cancel = fbr.cancel
 -- Возвращает 0 если нить работает, 1 если остановлена или -1, если
 -- нить с заданным id не существует
 --
-fiber.is_cancelled = ffi.C.luaO_fiber_is_cancelled
+__M.is_cancelled = ffi.C.luaO_fiber_is_cancelled
 
 --
 -- Отправить сигнал заданной нити
@@ -139,66 +116,64 @@ fiber.is_cancelled = ffi.C.luaO_fiber_is_cancelled
 -- При передаче дополнительного параметра вызывающая функция отвечает
 -- за его существование.
 --
-fiber.wake = ffi.C.luaO_fiber_wake
+__M.wake = ffi.C.luaO_fiber_wake
 
 --
 -- Отменить доставку сигнала для заданной нити
 --
-fiber.wake_cancel = ffi.C.luaO_fiber_wake_cancel
+__M.wake_cancel = ffi.C.luaO_fiber_wake_cancel
 
 --
 -- Запустить сборщик мусора нити
 --
-fiber.gc = ffi.C.fiber_gc
+__M.gc = ffi.C.fiber_gc
 
 --
--- Для совместимости даём возможность получить текущий идентификатор
--- потока и счётчик переключений контекста через поля модуля
+-- Функция модуля для вызова заданной функции с перехватом ошибки
 --
-setmetatable (fiber, {
-	__index = function (_module, _key)
-		if _key == 'fid' then
-			return _module.current ()
-		elseif _key == 'switch_cnt' then
-			return _module.switch_cnt ()
-		end
-
-		return nil
-	end
-})
-
+-- Данная функция вызывается, как правило, уже в отдельной нити работы
+-- с клиентом и гарантирует, что при возникновении исключения подробное
+-- сообщение об ошибке вместе со стеком будет выведено в лог
 --
--- Глобальный список блокировок
+-- В самой функции потока не устанавливается функция трассировки,
+-- поэтому если нужны подробности, то можно использовать данную
+-- функцию
 --
-_locks = _locks or {}
-
---
--- Глобальный список блокировок доступен и через модуль
---
-fiber._locks = _locks
-
---
--- Захватить заданный ключ с ожиданием его разблокировки
---
-function fiber._lock (_key)
-	if fiber._locks[_key] == nil then
-		fiber._locks[_key] = {}
-	else
-		table_insert (fiber._locks[_key], fiber.current ())
-		fiber.yield ()
+function __M.try (_callback, ...)
+	local ok, result = xpcall (_callback, dbg.traceback, ...)
+	if not ok then
+		say_error (result)
 	end
 end
 
 --
--- Разблокировать заданный ключ и пнуть на выполнение первый поток
--- в очереди ожидания
+-- Глобальный список блокировок хранится в глобальном пакете, чтобы он
+-- не удалялся при потенциальной перезагрузке данного модуля
 --
-function fiber._unlock (_key)
-	local q = fiber._locks[_key]
-	if #q == 0 then
-		fiber._locks[_key] = nil
+__M_fiber.locks = __M_fiber.locks or {}
+
+--
+-- Захватить заданный ключ с ожиданием его разблокировки
+--
+local function lock (_key)
+	if __M_fiber.locks[_key] == nil then
+		__M_fiber.locks[_key] = {}
 	else
-		fiber.wake (table_remove (q, 1))
+		table.insert (__M_fiber.locks[_key], __M.current ())
+		__M.yield ()
+	end
+end
+
+--
+-- Разблокировать заданный ключ и пнуть на выполнение первый
+-- поток в очереди ожидания
+--
+local function unlock (_key)
+	local q = __M_fiber.locks[_key]
+	if #q == 0 then
+		__M_fiber.locks[_key] = nil
+	else
+		__M.wake (table.remove (q, 1))
 	end
 end
 
@@ -206,57 +181,18 @@ end
 -- Вызвать заданную функцию в исключительном режиме по заданному ключу
 -- с трассировкой ошибок
 --
-function fiber.locked (_key, _callback, ...)
-	fiber._lock (_key)
-	local results = {xpcall (_callback, traceback, ...)}
-	fiber._unlock(_key)
+function __M.locked (_key, _callback, ...)
+	lock (_key)
+	local results = { xpcall (_callback, dbg.traceback, ...) }
+	unlock(_key)
+
 	if not results[1] then
 		error (cut_traceback (results[2]))
 	end
-	table_remove(results, 1)
+
+	table.remove (results, 1)
 	return unpack (results)
 end
-
---
--- Периодический запуск заданной функции
---
---     local fiber = require ("fiber")
---
---     local function loop_body (_state, _conf)
---         if _state == nil then
---             _state = initial_state (_conf)
---         end
---         local new_state, time_to_sleep = do_some_action (_state, _conf)
---         return new_state, time_to_sleep
---     end
---
---     local loop_conf = {some = 1, args = 2}
---
---     fiber.loop ("my_loop", loop_body, loop_conf)
---
---     -- is loop running?
---     fiber.loops.my_loop.running
---     -- is loop paused?
---     fiber.loops.my_loop:paused ()
---     -- pause loop (state remains)
---     fiber.loops.my_loop:pause ()
---     -- unpause loop
---     fiber.loops.my_loop:unpause ()
---     -- stop loop
---     fiber.loops.my_loop:stop ()
---     -- run loop again (is it were stopped) (clears state)
---     fiber.loops.my_loop:run ()
---     -- error that stucks loop
---     fiber.loops.my_loop.error
---     -- change function and config
---     fiber.loop ("my_loop", other_body, other_conf)
---
-
---
--- Глобальный список циклов
---
-loops = loops or {}
-fiber.loops = loops
 
 --
 -- Статистика по запуску циклов
@@ -274,13 +210,13 @@ local function loop_sleep (_self, _sleep, _while)
 	--
 	-- Перед ожиданием чистим память нити
 	--
-	fiber.gc ()
+	__M.gc ()
 
 	--
 	-- В любом случае гарантируем, что цикл не заблокирует весь octopus
 	--
 	if _sleep < 0.001 then
-		fiber.sleep (0.001)
+		__M.sleep (0.001)
 		return
 	end
 
@@ -296,9 +232,9 @@ local function loop_sleep (_self, _sleep, _while)
 	while till > (os.ev_now () + 1) do
 		--
 		-- Цикл можно принудительно снять с ожидания либо с помощью
-		-- fiber.wake (..., nil) либо с помощью fiber.cancel
+		-- wake (..., nil) либо с помощью cancel
 		--
-		if (fiber.sleep (1) < 0) and (fiber.is_cancelled (fiber.current ()) == 0) then
+		if (__M.sleep (1) < 0) and (__M.is_cancelled (__M.current ()) ~= 0) then
 			return
 		end
 
@@ -321,7 +257,7 @@ local function loop_sleep (_self, _sleep, _while)
 	-- Если осталось ещё немного подождать
 	--
 	if till > os.ev_now () then
-		fiber.sleep (till - os.ev_now ())
+		__M.sleep (till - os.ev_now ())
 	end
 end
 
@@ -346,29 +282,21 @@ local function loop_say_error (_self, _prefix)
 end
 
 --
--- Выполнение цикла вызовов заданной функции
+-- Выполнение вызовов заданной функции в цикле
 --
 local function loop_run (_self)
-	--
-	-- Идентификатор нити, в которой выполнется цикл
-	--
-	_self.fiber_id = fiber.current ()
+	assert (_self.fiber_id)
 
 	--
-	-- Имя счётчика циклов
+	-- Пока цикл не остановлен тем или иным способом
 	--
-	local name_cnt = _self.name .. "_cnt"
-
-	--
-	-- Пока цикл не остановлен
-	--
-	while _self.running and (fiber.is_cancelled (_self.fiber_id) == 0) do
+	while _self.running and (__M.is_cancelled (_self.fiber_id) == 0) do
 		--
 		-- Если цикл приостановлен
 		--
-		if _self._paused then
-			say_warn("Loop '%s' paused", self.name)
-			loop_sleep (_self, 5, function () return self._paused end)
+		if _self.paused then
+			say_warn ("loop '%s' paused", _self.name)
+			loop_sleep (_self, 5, function () return _self.paused end)
 		--
 		-- При ошибке
 		--
@@ -379,20 +307,21 @@ local function loop_run (_self)
 		--
 		else
 			--
-			-- Количество выполненных вызовов заданной функции
+			-- Вызываем заданную функцию с засечкой времени выполнения и
+			-- перехватом ошибок
 			--
-			loops_stat:add1 (name_cnt)
+			local start = os.ev_time ()
+			local ok, state_or_err, sleep = xpcall (_self.func, dbg.traceback, _self.state, _self.conf)
+			if ok then
+				loops_stat:avg (_self.name, (os.ev_time () - start)*1000)
+			end
 
-			--
-			-- Вызываем заданную функцию с перехватом ошибок
-			--
-			local ok, state_or_err, sleep = xpcall (_self.func, traceback, _self.state, _self.conf)
 			--
 			-- Если в функции возникла ошибка
 			--
 			if not ok then
 				_self.error = cut_traceback (state_or_err)
-				loop_say_error (_self, "Error")
+				loop_say_error (_self, "error")
 			--
 			-- Иначе всё нормально
 			--
@@ -411,7 +340,7 @@ local function loop_run (_self)
 				--
 				if type (sleep) ~= "number" then
 					_self.error = "sleep is not a number"
-					loop_say_error (_self, "Error")
+					loop_say_error (_self, "error")
 				--
 				-- Всё нормально, сохраняем состояние и ждём заданное время
 				--
@@ -425,90 +354,208 @@ local function loop_run (_self)
 
 	_self.running  = nil
 	_self.fiber_id = nil
+	_self.state    = nil
 end
 
 --
--- Методы класса цикла
+-- Глобальная таблица циклов
 --
-local Loop = {}
+-- Нужна для эмуляции старого поведения цикла, когда его можно было
+-- запустить и не запоминать переменную цикла
+--
+__M_fiber.loops = __M_fiber.loops or {}
 
 --
--- Запустить выполнение цикла в отдельном потоке
+-- Методы цикла
 --
-function Loop:run ()
-	if self.running == nil then
-		self.running = true
-		self.state   = nil
+local __loop_op =
+{
+	--
+	-- Переустановка тела и конфигурации цикла без его остановки
+	--
+	set = function (_self, _func, _conf)
+		_self.func = _func
+		_self.conf = _conf
+	end,
 
-		fiber.create (function ()
-			loop_run (self)
-		end)
-	end
-end
+	--
+	-- Запустить выполнение цикла в отдельной нити
+	--
+	run = function (_self)
+		if _self.running == nil then
+			assert (_self.fiber_id == nil)
 
---
--- Остановить выполнение цикла
---
-function Loop:stop ()
-	if self.running ~= nil and self.running ~= false then
-		self.running = false
-		fiber.cancel (self.fiber_id)
-	end
-end
-
---
--- Приостановить или продолжить выполнение цикла
---
-function Loop:pause (_pause)
-	if _pause == nil then
-		self._paused = true
-	else
-		self._paused = _pause or nil
-	end
-end
-
---
---  Проверить состояние приостановки цикла
---
-function Loop:paused ()
-	return self._paused
-end
-
---
--- Класс объектов цикла
---
-local loop_mt = { __index = Loop }
-
---
--- Создать/перезапустить/остановить цикл
---
-function fiber.loop (_name, _func, _conf)
-	local loop = fiber.loops[_name]
-
-	if loop == nil then
-		if _func == nil then
-			return nil
+			_self.running  = true
+			_self.fiber_id = __M.create (function ()
+				loop_run (_self)
+			end)
 		end
+	end,
 
-		loop = setmetatable ({name = _name, func = _func, conf = _conf}, loop_mt)
-		fiber.loops[_name] = loop
-		loop:run ()
-	else
+	--
+	-- Остановить выполнение цикла
+	--
+	-- Остановку делаем только сбросом переменной (без cancel) чтобы не
+	-- прерывать цикл внутри вызванной функции и дать ей нормально завершиться.
+	-- Это важно, например, при изменении данных в Box чтобы не мешать
+	-- текущей транзакции и не отменять параллельные. Никакой срочности
+	-- в завершении цикла нет. Не завершится в эту секунду так завершится
+	-- в следующую, без разницы
+	--
+	stop = function (_self)
+		if _self.running ~= nil then
+			_self.running = nil
+		end
+	end,
+
+	--
+	-- Приостановить или продолжить выполнение цикла
+	--
+	pause = function (_self, _pause)
+		if (_pause == nil) or (_pause == true) then
+			_self.paused = true
+		else
+			_self.paused = nil
+		end
+	end
+}
+
+--
+-- Метатаблица цикла
+--
+local __loop_mt =
+{
+	__index = __loop_op,
+
+	--
+	-- Удаление цикла. Вызываем _self:stop чисто для гарантии так
+	-- как пока переменную цикла можно удалить из глобальной таблицы
+	-- только вызвав done. Так что здесь он по любому будет остановлен.
+	-- Если done не вызывать, то цикл так и будет существовать дальше
+	-- пока кто-то не получит его снова и не завершит через done
+	--
+	__gc = function (_self) _self:stop () end
+}
+
+--
+-- Создать/переустановить цикл
+--
+--     local fbr = require ("fiber")
+--
+--     local function loop_body (_state, _conf)
+--         if _state == nil then
+--             _state = initial_state (_conf)
+--         end
+--         local new_state, time_to_sleep = do_some_action (_state, _conf)
+--         return new_state, time_to_sleep
+--     end
+--
+--     local loop_conf = {some = 1, args = 2}
+--
+--     --
+--     -- Создание и запуск цикла
+--     --
+--     local loop = fbr.loop ("my_loop", loop_body, loop_conf)
+--     --
+--     -- ... or
+--     --
+--     fbr.loop ("my_loop", loop_body, loop_conf)
+--
+--     --
+--     -- loop name
+--     --
+--     loop.name
+--
+--     --
+--     -- is loop running?
+--     --
+--     if loop.running then ...
+--
+--     --
+--     -- is loop paused?
+--     --
+--     if loop:paused then ...
+--
+--     --
+--     -- pause loop (state remains)
+--     --
+--     loop:pause ()
+--     --
+--     -- ... or
+--     --
+--     loop:pause (true)
+--
+--     --
+--     -- unpause loop (state remains)
+--     --
+--     loop:pause (false)
+--
+--     --
+--     -- error that stucks loop
+--     --
+--     if loop.error then ...
+--
+--     --
+--     -- change loop function and config
+--     --
+--     loop:set (other_body, other_conf)
+--     --
+--     -- ... or
+--     --
+--     fbr.loop ("my_loop", other_body, other_conf)
+--
+--     --
+--     -- stop loop
+--     --
+--     loop:stop ()
+--
+--     --
+--     -- start loop again with clear state
+--     --
+--     loop:run ()
+--
+--     --
+--     -- get loop again in current state
+--     --
+--     local loop = fbr.loop ("my_loop")
+--
+--     --
+--     -- stop and remove loop
+--     --
+--     fbr.done ("my_loop")
+--
+function __M.loop (_name, _func, _conf)
+	assert (_name)
+	assert (_func)
+
+	local loop = __M_fiber.loops[_name]
+	if loop ~= nil then
 		if _func ~= nil then
-			loop.func = _func
-			loop.conf = _conf
-			if loop.error then
-				loop.error = nil
-			end
-
-			fiber.wake (loop.fiber_id)
+			loop:set (_func, _conf)
 		end
+	else
+		loop = setmetatable ({name = _name, func = _func, conf = _conf}, __loop_mt)
+		__M_fiber.loops[_name] = loop
+		loop:run ()
 	end
 
 	return loop
 end
 
 --
--- Возвращаем функции модуля
+-- Завершить цикл с удалением из глобальной таблицы
 --
-return fiber
+function __M.done (_name)
+	assert (_name)
+
+	local loop = __M_fiber.loops[_name]
+	if loop ~= nil then
+		__M_fiber.loops[_name] = nil
+		loop:stop ()
+	end
+end
+
+--
+-- Возвращаем определения модуля как результат require
+--
+return __M

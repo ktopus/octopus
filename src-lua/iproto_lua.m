@@ -11,7 +11,6 @@
 #include <net.h>
 #include <octopus.h>
 
-#include "fiber_lua.h"
 #include "iproto_lua.h"
 
 /**
@@ -245,68 +244,6 @@ luaO_iproto_mbox_release (struct luaO_iproto_mbox* _mbox)
 	iproto_mbox_reset (_mbox->mbox);
 	slab_cache_free (&g_luaO_iproto_mbox_cache, _mbox->mbox);
 	_mbox->mbox = NULL;
-}
-
-/**
- * @brief Преобразовать число (изначально u32 iproto.sync) в строку чтобы
- *        использовать в table его как ключ в хэш-таблице а не индекс в
- *        массиве
- *
- * Пользуемся тем, что изначально iproto.sync является 32-х битным беззнаковым
- * целым. Это позволяет экономить память и чуть ускорить работу программы.
- */
-static int
-luaO_iproto_key (lua_State* _L)
-{
-	assert (_L);
-
-	//
-	// На входе должно быть число
-	//
-	if ((lua_gettop (_L) != 1) || !lua_isnumber (_L, 1))
-	{
-		lua_pushliteral (_L, "iproto.key: expect a number");
-		lua_error (_L);
-	}
-
-	//
-	// Возвращаем ключ как строку
-	//
-	u32 v = (u32)lua_tointeger (_L, 1);
-	lua_pushlstring (_L, (void*)&v, sizeof (v));
-	return 1;
-}
-
-/**
- * @brief Обратное преобразование строки в ключ
- */
-static int
-luaO_iproto_sync (lua_State* _L)
-{
-	assert (_L);
-
-	//
-	// На входе должна быть строка
-	//
-	if ((lua_gettop (_L) != 1) || !lua_isstring (_L, 1))
-	{
-		lua_pushliteral (_L, "iproto.sync: expect a key");
-		lua_error (_L);
-	}
-
-	size_t      len;
-	const char* key = lua_tolstring (_L, 1, &len);
-	if (len != sizeof (u32))
-	{
-		lua_pushfstring (_L, "iproto.sync: expect a key with size = %i", sizeof (u32));
-		lua_error (_L);
-	}
-
-	//
-	// Возвращаем строку как число
-	//
-	lua_pushinteger (_L, *(u32*)key);
-	return 1;
 }
 
 void
@@ -635,10 +572,7 @@ luaO_iproto_service_nonblock_cb (struct net_wbuf* _wbuf, const struct iproto* _m
 	//
 	if (g_iproto_service_callback_i < 0)
 	{
-		lua_getglobal (L, "iproto");
-		lua_getfield (L, -1, "__service_callback__");
-		lua_remove (L, -2);
-
+		luaO_getglobal (L, "__M_iproto", "__service_callback__");
 		g_iproto_service_callback_i = luaL_ref (L, LUA_REGISTRYINDEX);
 	}
 
@@ -718,10 +652,7 @@ luaO_iproto_service_block_cb (struct net_wbuf* _wbuf, const struct iproto* _msg,
 	//
 	if (g_iproto_service_callback_i < 0)
 	{
-		lua_getglobal (L, "iproto");
-		lua_getfield (L, -1, "__service_callback__");
-		lua_remove (L, -2);
-
+		luaO_getglobal (L, "__M_iproto", "__service_callback__");
 		g_iproto_service_callback_i = luaL_ref (L, LUA_REGISTRYINDEX);
 	}
 
@@ -745,7 +676,8 @@ luaO_iproto_service_block_cb (struct net_wbuf* _wbuf, const struct iproto* _msg,
 	//
 	// Вызываем функцию враппер с тремя аргументами в отдельном
 	// LUA потоке. При ошибке данная функция сама выбросит
-	// исключение
+	// исключение. Любые результаты, которые возвращает функция
+	// игнорируем
 	//
 	luaO_tcall (L, 3);
 }
@@ -937,8 +869,6 @@ luaO_module_iproto_init ()
 	static const struct luaL_Reg lib [] =
 		{
 			{"iproto_mbox_wait"       , luaO_iproto_mbox_wait       },
-			{"iproto_key"             , luaO_iproto_key             },
-			{"iproto_sync"            , luaO_iproto_sync            },
 			{"iproto_egress_send"     , luaO_iproto_egress_send     },
 			{"iproto_service_register", luaO_iproto_service_register},
 			{NULL, NULL}

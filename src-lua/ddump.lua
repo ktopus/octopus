@@ -237,13 +237,12 @@ disp = setmetatable({
     {__index = function(t, k) return dump_other end}
 )
 
-
-dump = function (value, w)
-    ref = {}
-    closure_count = 0
-    write = w or io_write
-    fill_ref(value)
-    dumpv(value)
+function dump (value, w)
+	ref = {}
+	closure_count = 0
+	write = w or io_write
+	fill_ref(value)
+	dumpv(value)
 end
 
 return dump

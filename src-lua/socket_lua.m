@@ -1194,10 +1194,7 @@ luaO_tcp_acceptor_accept (int _fd, void* _data)
 	static int g_callback_i = -1;
 	if (g_callback_i < 0)
 	{
-		lua_getglobal (L, "socket");
-		lua_getfield (L, -1, "__tcp_acceptor_callback__");
-		lua_remove (L, -2);
-
+		luaO_getglobal (L, "__M_socket", "__tcp_acceptor_callback__");
 		g_callback_i = luaL_ref (L, LUA_REGISTRYINDEX);
 	}
 

@@ -10,8 +10,8 @@
 --
 -- Подключаем дополнительные модули
 --
-local ffi  = require ("ffi")
-local tbuf = require ("tbuf")
+local ffi = require ("ffi")
+local tbf = require ("tbuf")
 
 --
 -- Импортируем глобальные функции в локальное простанство модуля
@@ -20,19 +20,10 @@ local pcall        = pcall
 local setmetatable = setmetatable
 
 --
--- Объявляем тип указателя на 32-битное целое без знака
---
-local u32p = ffi.typeof ("uint32_t*")
---
--- Объявляем тип указатель как целое без знака
---
-local uintptr_t = ffi.typeof ("uintptr_t")
-
---
 -- Базовый упаковщик данных (по факту просто динамический буфер для записи)
 --
 function packer ()
-	return tbuf.rwnew ()
+	return tbf.rwnew ()
 end
 
 --
@@ -229,7 +220,7 @@ local tuple_packer_op = {
 			return nil
 		end
 
-		local head = ffi.cast (u32p, _self.p.ptr)
+		local head = ffi.cast (u32p_t, _self.p.ptr)
 		head[0] = _self.p:len () - 8
 		head[1] = _self.n
 
@@ -248,7 +239,7 @@ local tuple_packer_op = {
 			return nil, 0
 		end
 
-		local head = ffi.cast (u32p, _self.p.ptr)
+		local head = ffi.cast (u32p_t, _self.p.ptr)
 		head[0] = _self.p:len () - 8
 		head[1] = _self.n
 
@@ -916,7 +907,7 @@ local unpacker_op = {
 -- разобрать произвольный поток iproto-запросов от клиента:
 -- @code
 -- function handler (_peer)
---     local buf = tbuf.rwnew ()
+--     local buf = tbf.rwnew ()
 --     while true do
 --         --
 --         -- Защищаемся от клиентов, которые бесконечно шлют непонятные данные
@@ -1000,7 +991,7 @@ function unpacker (_ptr, _len)
 	return setmetatable ({
 							haserror = NO_ERROR,
 							b = _ptr,
-							p = tbuf.ronew (_ptr, _len)
+							p = tbf.ronew (_ptr, _len)
 						 },
 						 {
 							__index = unpacker_op

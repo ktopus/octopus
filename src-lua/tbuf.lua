@@ -3,22 +3,16 @@
 --
 
 --
+-- Пакет определений модуля, возвращаемый функцией require
+--
+-- Весь функционал модуля доступен только через этот пакет
+--
+local __M = {}
+
+--
 -- Подключаем дополнительные модули
 --
 local ffi = require ("ffi")
-
---
--- Импортируем глобальные функции в локальное пространство модуля
---
-local type     = type
-local tonumber = tonumber
-local assert   = assert
-
---
--- Определяем модуль в новом и старом стиле
---
-local tbuf = {}
-module (...)
 
 --
 -- C-объявления для работы с динамическим буфером
@@ -116,7 +110,8 @@ ffi.cdef[[
 -- Интерфейс развесистый и с дубликатами, но это нужно, чтобы сохранить
 -- совместимость с предыдущими реализациями.
 --
-local luaO_tbuf_op = {
+local __tbuf_op =
+{
 	--
 	-- Инициализация буфера только для чтения данных
 	--
@@ -621,48 +616,46 @@ local luaO_tbuf_op = {
 }
 
 --
--- Определяем тип для динамического буфера
+-- Метатаблица буфера
 --
-local luaO_tbuf_t = ffi.metatype (ffi.typeof ('struct tbuf'),
-					{
-						__index = luaO_tbuf_op,
-						__len = function (_self) return _self:len () end,
-						__gc = ffi.C.luaO_tbuf_destroy
-					})
+local __tbuf_mt =
+{
+	__index = __tbuf_op,
+
+	__len = function (_self) return _self:len () end,
+
+	__gc = ffi.C.luaO_tbuf_destroy
+}
 
 --
--- Указатель на динамический буфер
+-- Тип динамического буфера
 --
-local luaO_tbuf_ptr_t = ffi.typeof ("struct tbuf*")
+__M.tbuf_t = ffi.metatype (ffi.typeof ("struct tbuf"), __tbuf_mt)
 
 --
--- Проверка типа
+-- Тип указателя на динамический буфер
 --
--- Здесь жёстко проверяем, что это именно сам буфер, а не указатель на него
---
-function tbuf.is (_buf)
-	return ffi.istype (luaO_tbuf_t, _buf) and not ffi.istype (luaO_tbuf_ptr_t, _buf)
-end
+__M.tbuf_ptr_t = ffi.typeof ("struct tbuf*")
 
 --
--- Глобальная функция создания нового буфера
+-- Глобальная функция создания нового буфера Read/Write
 --
-function tbuf.rwnew ()
-	local b = luaO_tbuf_t ()
+function __M.rwnew ()
+	local b = __M.tbuf_t ()
 	b:rwinit ()
 	return b
 end
 
 --
--- Глобальная функция создания нового буфера
+-- Глобальная функция создания нового буфера Read/Only
 --
-function tbuf.ronew (_ptr, _size)
-	local b = luaO_tbuf_t ()
-	b:roinit (_ptr, _size)
+function __M.ronew (_p, _size)
+	local b = __M.tbuf_t ()
+	b:roinit (_p, _size)
 	return b
 end
 
 --
--- Возвращаем функции модуля
+-- Возвращаем определения модуля как результат require
 --
-return tbuf
+return __M
