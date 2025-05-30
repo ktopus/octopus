@@ -46,6 +46,8 @@
 
 	/**
 	 * @brief Конструктор объекта
+	 *
+	 * Автоматически запускает установку соединения
 	 */
 	-(id) init_with_addr:(const struct sockaddr_in*)_addr;
 
@@ -73,5 +75,10 @@
  * логе, в том числе и если что-то идёт не так.
  */
 const struct sockaddr_in* net_egress_addr (net_egress* _e);
+
+/**
+ * @brief Принудительный запуск установки соединения
+ */
+void net_egress_connect (net_egress* _e);
 
 #endif

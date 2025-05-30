@@ -709,7 +709,10 @@ net_egress_iproto_connect (const struct sockaddr_in* _addr)
 	LIST_FOREACH (eg, &g_net_egress_iproto_list, m_link)
 	{
 		if (memcmp (net_egress_addr (eg), _addr, sizeof (*_addr)) == 0)
+		{
+			net_egress_connect (eg);
 			return [eg retain];
+		}
 	}
 
 	return [[net_egress_iproto alloc] init_with_addr:_addr];
