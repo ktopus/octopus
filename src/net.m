@@ -229,20 +229,20 @@ net_fd_name (int _fd)
 	// Не открытые и системные дескрипторы не учитываем
 	//
 	if (_fd < 3)
-		return "(fd less than 3)";
+		return "[fd less than 3]";
 
 	//
 	// Адрес, связанный с данным дескриптором
 	//
 	if (getpeername (_fd, (struct sockaddr*)&peer, &plen) < 0)
-		return "(getpeername failed)";
+		return "[getpeername failed]";
 
 	//
 	// Проверяем, что он не ноль
 	//
 	uint32_t zero = 0;
 	if (memcmp (&peer.sin_addr, &zero, sizeof (zero)) == 0)
-		return "(zero addr)";
+		return "[zero addr]";
 
 	//
 	// Возвращаем имя, ассоциированное с адресом

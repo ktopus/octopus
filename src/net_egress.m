@@ -15,7 +15,7 @@
 /**
  * @brief Таймаут перед попыткой повторной переустановки соединения
  */
-#define NET_EGRESS_RETRY_TIMEOUT (1)
+#define NET_EGRESS_RETRY_TIMEOUT (0.5)
 
 @implementation net_egress
 /**
@@ -167,7 +167,7 @@ close
 	//
 	// Запускаем пересоединение через заданное время
 	//
-	say_info ("%s: reconnect to:%s after %ds", __func__, sintoa (&m_addr, NULL),
+	say_info ("%s: reconnect to:%s after %fs", __func__, sintoa (&m_addr, NULL),
 			  NET_EGRESS_RETRY_TIMEOUT);
 	ev_timer_set   (&m_timeout, NET_EGRESS_RETRY_TIMEOUT, 0);
 	ev_timer_start (&m_timeout);
@@ -192,9 +192,9 @@ net_egress_connect (net_egress* _e)
 	if (net_io_getfd (_e) < 0)
 	{
 		//
-		// Если мы уже не находимся в ожидании установки соединения
+		// Если мы ещё не находимся в процессе установки соединения
 		//
-		if (!ev_is_active (&_e->m_ready))
+		if (_e->m_connection < 0)
 		{
 			//
 			// Даже если таймер на переустановку соединения запущен, то
