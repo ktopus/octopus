@@ -51,12 +51,12 @@ List of pids
 
 Errors in octopus.log
 =====================
----/net_service_iproto_sharded/23013/worker net_service_iproto_sharded.m:--- [primary] E> net_service_iproto_sharded/postprocess: peer:--- code:0x202 reason:object_space 1 is not exists at:mod/box/box.m[241]
----/net_service_iproto_sharded/23013/worker net_service_iproto_sharded.m:--- [primary] E> net_service_iproto_sharded/postprocess: peer:--- code:0x202 reason:object_space 2 is not exists at:mod/box/box.m[241]
----/net_service_iproto_sharded/23013/worker net_service_iproto_sharded.m:--- [primary] E> net_service_iproto_sharded/postprocess: peer:--- code:0x202 reason:object_space 1 is not exists at:mod/box/box.m[241]
----/net_service_iproto_sharded/23013/worker net_service_iproto_sharded.m:--- [primary] E> net_service_iproto_sharded/postprocess: peer:--- code:0x202 reason:object_space 2 is not exists at:mod/box/box.m[241]
----/net_service_iproto_sharded/23013/worker net_service_iproto_sharded.m:--- [primary] E> net_service_iproto_sharded/postprocess: peer:--- code:0x202 reason:object_space 1 is not exists at:mod/box/box.m[241]
----/net_service_iproto_sharded/23013/worker net_service_iproto_sharded.m:--- [primary] E> net_service_iproto_sharded/postprocess: peer:--- code:0x202 reason:object_space 2 is not exists at:mod/box/box.m[241]
----/sched net_service_iproto_sharded.m:--- [primary] E> net_service_iproto_sharded/preprocess: peer:--- code:0x202 reason:object_space 1 is not exists at:mod/box/box.m[241]
----/sched net_service_iproto_sharded.m:--- [primary] E> net_service_iproto_sharded/preprocess: peer:--- code:0x202 reason:object_space 2 is not exists at:mod/box/box.m[241]
+---/net_service_iproto_sharded/23013/worker net_service_iproto_sharded.m:--- [primary] E> net_service_iproto_sharded/postprocess: peer:--- code:0x202 reason:object_space 1 is not exists at:mod/box/box.m[245]
+---/net_service_iproto_sharded/23013/worker net_service_iproto_sharded.m:--- [primary] E> net_service_iproto_sharded/postprocess: peer:--- code:0x202 reason:object_space 2 is not exists at:mod/box/box.m[245]
+---/net_service_iproto_sharded/23013/worker net_service_iproto_sharded.m:--- [primary] E> net_service_iproto_sharded/postprocess: peer:--- code:0x202 reason:object_space 1 is not exists at:mod/box/box.m[245]
+---/net_service_iproto_sharded/23013/worker net_service_iproto_sharded.m:--- [primary] E> net_service_iproto_sharded/postprocess: peer:--- code:0x202 reason:object_space 2 is not exists at:mod/box/box.m[245]
+---/net_service_iproto_sharded/23013/worker net_service_iproto_sharded.m:--- [primary] E> net_service_iproto_sharded/postprocess: peer:--- code:0x202 reason:object_space 1 is not exists at:mod/box/box.m[245]
+---/net_service_iproto_sharded/23013/worker net_service_iproto_sharded.m:--- [primary] E> net_service_iproto_sharded/postprocess: peer:--- code:0x202 reason:object_space 2 is not exists at:mod/box/box.m[245]
+---/sched net_service_iproto_sharded.m:--- [primary] E> net_service_iproto_sharded/preprocess: peer:--- code:0x202 reason:object_space 1 is not exists at:mod/box/box.m[245]
+---/sched net_service_iproto_sharded.m:--- [primary] E> net_service_iproto_sharded/preprocess: peer:--- code:0x202 reason:object_space 2 is not exists at:mod/box/box.m[245]
 

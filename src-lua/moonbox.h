@@ -11,13 +11,26 @@
 
 #include <src-lua/octopus_lua.h>
 
-struct box_txn;
-struct tbuf;
-
 /**
  * @brief Дополнительная настройка корневого контекста LUA для модуля Box
  */
 void luaT_box_init ();
+
+/**
+ * @brief Указатель на начало поля (на закодированный размер в varint32)
+ */
+const void* luaT_tuple_field (u32 _bsize, int _cardinality, const void* _data, int _c, const void* _f);
+
+/**
+ * @brief Возвращает общий размер памяти, занимаемой полем вместе с памятью
+ *        под его длину
+ */
+u32 luaT_tuple_field_size (const void* _f);
+
+/**
+ * @brief Закешировать длины и позиции полей записи в пуле памяти нити
+ */
+u32* luaT_tuple_cache_update (int _cardinality, const void* _data);
 
 /**
  * @brief Функция запуска LUA-скрипта из iproto-запроса

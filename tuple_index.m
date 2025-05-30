@@ -29,7 +29,7 @@ box_tuple_u32_dtor (struct tnt_object* _obj, struct index_node* _node, void* _ar
 	//
 	// Получаем указатель на индексируемое поле и проверяем его валидность
 	//
-	u8* f = tuple_field (_obj, n);
+	const void* f = tuple_field (_obj, n);
 	if (!f)
 		index_raise ("tuple cardinality too small to index");
 	size_t size = LOAD_VARINT32 (f);
@@ -67,7 +67,7 @@ box_tuple_u64_dtor (struct tnt_object* _obj, struct index_node* _node, void* _ar
 	//
 	// Получаем указатель на индексируемое поле и проверяем его валидность
 	//
-	u8* f = tuple_field (_obj, n);
+	const void* f = tuple_field (_obj, n);
 	if (!f)
 		index_raise ("tuple cardinality too small to index");
 	//
@@ -118,7 +118,7 @@ box_tuple_lstr_dtor (struct tnt_object* _obj, struct index_node* _node, void* _a
 	//
 	// Получаем указатель на индексируемое поле и проверяем его валидность
 	//
-	u8* f = tuple_field (_obj, n);
+	const void* f = tuple_field (_obj, n);
 	if (!f)
 		index_raise ("tuple cardinality too small to index");
 	size_t size = LOAD_VARINT32 (f);
@@ -166,7 +166,7 @@ box_tuple_gen_dtor (struct tnt_object* _obj, struct index_node* _node, void* _ar
 		//
 		// Получаем указатель на индексируемое поле и проверяем его валидность
 		//
-		u8* f = tuple_field (_obj, desc->field[0].index);
+		const void* f = tuple_field (_obj, desc->field[0].index);
 		if (!f)
 			index_raise ("tuple cardinality too small to index");
 

@@ -87,7 +87,7 @@ NormalEnv.env_eval do
 		select 1, 2, 3
 		puts 'run truncate over admin telnet interface'
 		TCPSocket.open(0, I01_ADMIN_PORT) do |s|
-			s.puts 'exec lua return user_proc.meta_truncate (0, 0)'
+			s.puts 'exec lua return meta_truncate (0, 0)'
 			s.puts 'quit'
 			s.flush
 
@@ -171,7 +171,7 @@ AdminEnv.env_eval do
 		# Выполняем запуск команды для незаданного шарда
 		#
 		TCPSocket.open(0, I01_ADMIN_PORT) do |s|
-			s.puts 'exec lua return user_proc.meta_truncate ()'
+			s.puts 'exec lua return meta_truncate ()'
 			s.puts 'quit'
 			s.flush
 
@@ -185,7 +185,7 @@ AdminEnv.env_eval do
 		# Выполняем запуск команды для незаданной таблицы
 		#
 		TCPSocket.open(0, I01_ADMIN_PORT) do |s|
-			s.puts 'exec lua return user_proc.meta_truncate (0)'
+			s.puts 'exec lua return meta_truncate (0)'
 			s.puts 'quit'
 			s.flush
 
@@ -199,7 +199,7 @@ AdminEnv.env_eval do
 		# Выполняем запуск команды для некорректного идентификатора шарда
 		#
 		TCPSocket.open(0, I01_ADMIN_PORT) do |s|
-			s.puts 'exec lua return user_proc.meta_truncate (25000, 0)'
+			s.puts 'exec lua return meta_truncate (25000, 0)'
 			s.puts 'quit'
 			s.flush
 
@@ -213,7 +213,7 @@ AdminEnv.env_eval do
 		# Выполняем запуск команды для несуществующего шарда
 		#
 		TCPSocket.open(0, I01_ADMIN_PORT) do |s|
-			s.puts 'exec lua return user_proc.meta_truncate (1, 0)'
+			s.puts 'exec lua return meta_truncate (1, 0)'
 			s.puts 'quit'
 			s.flush
 
@@ -227,7 +227,7 @@ AdminEnv.env_eval do
 		# Выполняем запуск команды для некорректного идетификатора таблицы
 		#
 		TCPSocket.open(0, I01_ADMIN_PORT) do |s|
-			s.puts 'exec lua return user_proc.meta_truncate (0, -1)'
+			s.puts 'exec lua return meta_truncate (0, -1)'
 			s.puts 'quit'
 			s.flush
 
@@ -241,7 +241,7 @@ AdminEnv.env_eval do
 		# Выполняем запуск команды для несуществующей таблицы
 		#
 		TCPSocket.open(0, I01_ADMIN_PORT) do |s|
-			s.puts 'exec lua return user_proc.meta_truncate (0, 1)'
+			s.puts 'exec lua return meta_truncate (0, 1)'
 			s.puts 'quit'
 			s.flush
 
@@ -263,7 +263,7 @@ AdminEnv.env_eval do
 		# Выполняем запуск команды с корректными параметрами
 		#
 		TCPSocket.open(0, I01_ADMIN_PORT) do |s|
-			s.puts 'exec lua return user_proc.meta_truncate (0, 0)'
+			s.puts 'exec lua return meta_truncate (0, 0)'
 			s.puts 'quit'
 			s.flush
 

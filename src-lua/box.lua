@@ -1,105 +1,47 @@
-local ffi   = require ("ffi")
-local bit   = require ("bit")
-local debug = require ("debug")
-local index = require ("index")
-local fiber = require ("fiber")
-local os    = require ("os")
-local blb   = require ("box.lib")
--- local net   = require ("net")
-
-require ("net")
-local netmsg_ptr = net.netmsg_ptr
-
-local sddump = sddump
-
-local assert, error, print, type, pairs, ipairs, table, setmetatable, getmetatable =
-      assert, error, print, type, pairs, ipairs, table, setmetatable, getmetatable
-
-local string, tostring, tonumber =
-      string, tostring, tonumber
-
-local rawget, rawset = rawget, rawset
-local printf = printf
-local say_info, say_error, say_warn = say_info, say_error, say_warn
-
-local object, varint32, tuple_packer = object, varint32, tuple_packer
-local safeptr, assertarg = safeptr, assertarg
-local lselect = select
-local pcall, xpcall, error, traceback = pcall, xpcall, error, debug.traceback
-local unpack = unpack
-
-local dyn_tuple = require('box.dyn_tuple')
-local box_op = require('box.op')
-require('box.string_ext')
-for k, v in pairs(require('box.cast')) do
-	_G[k] = v
-end
+--
+-- Модуль доступа к функционалу Box
+--
+-- VERSION = 2.03
+--
 
 --
--- Регистрируем блок статистики по вызову LUA-функций из запросов
+-- Глобальный пакет определений модуля
 --
--- Здесь можно не бороться с повторной загрузкой, так как stat.new вернёт
--- ссылку на ранее зарегистрированный блок с заданным именем и дубликаты
--- появляться не будут
+-- Прямой доступ к глобальному пакету определений не предусмотрен
 --
-local stat = require('stat')
-local box_stat = stat.new('lua.box')
+__M_box = __M_box or {}
 
 --
--- Зарегистрировать вызов функции
+-- Пакет определений модуля, возвращаемый функцией require
 --
--- Так же используется для регистрации вызова not_wrapped-функций как в
--- целом, так и по каждой функции в отдельности
+-- Весь функционал модуля доступен только через этот пакет
 --
-local function add_stat_exec_lua(_name)
-	box_stat:add1(_name)
-end
+local __M = {}
 
 --
--- Зарегистрировать успешный вызов функции
+-- Подключаем дополнительные модули
 --
-local function add_stat_exec_lua_ok(_name)
-	box_stat:add1(_name..".ok")
-end
-
---
--- Зарегистрировать вызов функции с заданным кодом ответа
---
-local function add_stat_exec_lua_rcode(_name, _rcode)
-	if (_rcode == 0) then
-		add_stat_exec_lua_ok(_name)
-	else
-		add_stat_exec_lua(_name.."."..tostring(_rcode))
-	end
-end
-
-local _G = _G
-
-module(...)
-
-VERSION = 2.02
-
-local function cache_call(table, k)
-    local v = table[k]
-    if v then return v end
-    v = table.__ctor(k)
-    table[k] = v
-    return v
-end
-local function cache(fun)
-    return setmetatable({__ctor = fun}, {__call = cache_call })
-end
-
-user_proc = {}
+local ffi  = require ("ffi")
+local bit  = require ("bit")
+local dbg  = require ("debug")
+local idx  = require ("index")
+local fbr  = require ("fiber")
+local blb  = require ("box.lib")
+local net  = require ("net")
+local stat = require ("stat")
+local tpl  = require ("box.dyn_tuple")
+local bop  = require ("box.op")
 
 ffi.cdef[[
-	struct object_space {
+	struct BasicIndex;
+	struct object_space
+	{
 		int n;
 		int cardinality;
 		int statbase;
 		size_t obj_bytes;
 		size_t slab_bytes;
-		const struct BasicIndex *index[10];
+		const struct BasicIndex* index[10];
 	};
 
 	struct Box;
@@ -120,193 +62,443 @@ ffi.cdef[[
 
 	extern const int object_space_max_idx;
 	struct tnt_object* box_tuple_visible (struct tnt_object* _obj);
+
+	void net_wbuf_add_tuple (struct net_wbuf* _wbuf, struct tnt_object* _obj);
 ]]
 
 --
--- Функция _dispatch определена и подключена к LUA в moonbox.m и загружается
--- в модуле box.lib
+-- Сохраняем функцию доступа к переменному списку параметров, так как
+-- имя select будет использовано для доступа к таблицам
 --
-local function dispatch(op, body, len)
-	return object(blb._dispatch(op, body, len))
+local aselect = select
+
+--
+-- Экспортируем функцию получения записи из объекта из модуля dyn_tuple
+-- как часть модуля Box
+--
+__M.ctuple = tpl.ctuple
+
+--
+-- Экспортируем функцию получения записи из таблицы из модуля dyn_tuple
+-- как часть модуля Box
+--
+__M.tuple = tpl.tuple
+
+--
+-- Экпортируем функцию выделения ключа из записи из модуля dyn_tuple
+-- как часть модуля Box
+--
+__M.key = tpl.key
+
+--
+-- Регистрируем блок статистики по вызову LUA-функций из запросов
+--
+-- Здесь можно не бороться с повторной загрузкой, так как stat.new вернёт
+-- ссылку на ранее зарегистрированный блок с заданным именем и дубликаты
+-- появляться не будут
+--
+local box_stat = stat.new ("lua.box")
+
+--
+-- Зарегистрировать вызов функции
+--
+-- Так же используется для регистрации вызова not_wrapped-функций как в
+-- целом, так и по каждой функции в отдельности
+--
+local function add_stat_exec_lua (_name)
+	box_stat:add1 (_name)
 end
 
-local maxidx = tonumber(ffi.C.object_space_max_idx)
+--
+-- Зарегистрировать успешный вызов функции
+--
+local function add_stat_exec_lua_ok (_name)
+	box_stat:add1 (_name..".ok")
+end
 
 --
--- Доступ к таблице
+-- Зарегистрировать вызов функции с заданным кодом ответа
 --
-local object_space_mt = {
-	__index = {
-		index = function (self, i)
-			--
-			-- Номер индекса
-			--
-			i = tonumber(i)
+local function add_stat_exec_lua_rcode (_name, _rcode)
+	if (_rcode == 0) then
+		add_stat_exec_lua_ok (_name)
+	else
+		add_stat_exec_lua (_name.."."..tostring(_rcode))
+	end
+end
 
-			--
-			-- Всегда проверяем, что индекс существует, так как он может быть
-			-- удалён уже после кэширования
-			--
-			if (i == nil) or (i < 0) or (i >= maxidx) or (self.__ptr.index[i] == nil) then
-				if (i ~= nil) and (i >= 0) and (i < maxidx) then
-					self.__indexes[i] = nil
-				end
+--
+-- Максимальный номер таблицы
+--
+local maxidx = tonumber (ffi.C.object_space_max_idx)
 
-				error("no such index: %s", tostring(i))
+--
+-- Операции с таблицей
+--
+local __osp_op =
+{
+	--
+	-- Индекс таблицы с заданным номером
+	--
+	index = function (_self, _i)
+		--
+		-- Номер индекса
+		--
+		_i = tonumber (_i)
+
+		--
+		-- Всегда проверяем, что индекс существует, так как он может быть
+		-- удалён уже после кэширования
+		--
+		if (_i == nil) or (_i < 0) or (_i >= maxidx) or (_self.__ptr.index[_i] == nil) then
+			if (_i ~= nil) and (_i >= 0) and (_i < maxidx) then
+				_self.__indexes[_i] = nil
 			end
 
-			--
-			-- Если индекс ранее был закэширован и не изменился, то его и
-			-- возвращаем
-			--
-			if (self.__indexes[i] ~= nil) and (self.__indexes[i].__ptr == self.__ptr.index[i]) then
-				return self.__indexes[i]
+			error ("no such index: %s", tostring (_i))
+		end
+
+		--
+		-- Если индекс ранее был закэширован и не изменился, то его и
+		-- возвращаем
+		--
+		if (_self.__indexes[_i] ~= nil) and (_self.__indexes[_i].__ptr == _self.__ptr.index[_i]) then
+			return _self.__indexes[_i]
+		end
+
+		--
+		-- Иначе кэшируем индекс и возвращаем его
+		--
+		local ix = idx.cast (_self.__ptr.index[_i])
+		ix.__visible = ffi.C.box_tuple_visible
+		_self.__indexes[_i] = ix
+		return ix
+	end,
+
+	--
+	-- Операция выборки данных по заданному индексу для заданного списка
+	-- ключей
+	--
+	-- Возвращаем по одной записи на ключ. Если записи нет, то в таблицу ничего
+	-- не добавляется и в качестве результата возращается nil. Если отбирается
+	-- только одна запись то как результат она и возвращается. В остальных
+	-- случаях возвращается таблица записей в порядке перечисления ключей
+	--
+	select = function (_self, _ix, ...)
+		local ix = _self:index (tonumber (_ix))
+
+		local rs = {}
+		for i = 1, aselect ('#', ...) do
+			local k = aselect (i, ...)
+			local t = nil
+			if type (k) == "table" then
+				t = ix:find (unpack (k))
+			else
+				t = ix:find (k)
 			end
+			if t ~= nil then
+				table.insert (rs, t)
+			end
+		end
 
-			--
-			-- Иначе кэшируем индекс и возвращаем его
-			--
-			local ind = index.cast(self.__ptr.index[i])
-			ind.__visible = ffi.C.box_tuple_visible
-			self.__indexes[i] = ind
-			return ind
-		end,
+		if #rs < 1 then
+			return nil
+		elseif #rs == 1 then
+			return rs[1]
+		end
+		return rs
+	end,
 
-		size = function (self)
-			return self:index(0):size()
-		end,
+	--
+	-- Количество объектов в таблице
+	--
+	size = function (_self)
+		return _self:index (0):size ()
+	end,
 
-		bytes = function (self)
-			return tonumber(self.__ptr.obj_bytes)
-		end,
+	--
+	-- Объём памяти, занимаемой объектами таблицы
+	--
+	bytes = function (_self)
+		return tonumber (_self.__ptr.obj_bytes)
+	end,
 
-		slab_bytes = function (self)
-			return tonumber(self.__ptr.slab_bytes)
-		end,
-	},
-	__tostring = function(self)
-		return tostring(self.__ptr)
+	--
+	-- Объём памяти, распределённой для объектов таблицы
+	--
+	slab_bytes = function (_self)
+		return tonumber (_self.__ptr.slab_bytes)
 	end
 }
 
-for _, v in pairs{'add', 'replace', 'delete', 'update'} do
-    local pack = box_op.pack[v]
-    object_space_mt.__index[v .. '_ret'] = function (object_space, ...)
-        return dispatch(pack(1 --[[ flags = BOX_RETURN_TUPLE ]], object_space.n, ...))
-    end
-    object_space_mt.__index[v .. '_noret'] = function (object_space, ...)
-        blb._dispatch(pack(0, object_space.n, ...))
-    end
-end
-object_space_mt.__index.add     =     object_space_mt.__index.add_ret
-object_space_mt.__index.replace =     object_space_mt.__index.replace_ret
-object_space_mt.__index.update  =     object_space_mt.__index.update_ret
-object_space_mt.__index.delete  =     object_space_mt.__index.delete_ret
+--
+-- Генерируем методы для операций над записями таблицы
+--
+for _, v in pairs{"add", "replace", "delete", "update"} do
+	--
+	-- Функция упаковки данных операции
+	--
+	local op = bop[v]
 
-object_space_mt.__index.select = function (self, ...)
-    local index = self:object_space(self.n):index(0)
-    local result = {}
-    for k = 1, lselect('#', ...) do
-        result[k] = index[lselect(k, ...)]
-    end
-    return result
+	--
+	-- Операция с возвратом результата
+	--
+	__osp_op[v .. "_ret"] = function (_self, ...)
+		return object (blb._dispatch (op (1 --[[ flags = BOX_RETURN_TUPLE ]], _self.n, ...)))
+	end
+
+	--
+	-- Операция без возврата результата
+	--
+	__osp_op[v .. "_noret"] = function (_self, ...)
+		blb._dispatch (op (0, _self.n, ...))
+	end
 end
 
 --
--- Реализация доступа к таблицам шарда
+-- Операции без суффиксов эквивалентны операциям с возвратом результата
 --
-local ushard_mt = {
-	__index = {
-		object_space = function (self, n)
-			--
-			-- Номер таблицы
-			--
-			n = tonumber(n)
+__osp_op.add     = __osp_op.add_ret
+__osp_op.replace = __osp_op.replace_ret
+__osp_op.update  = __osp_op.update_ret
+__osp_op.delete  = __osp_op.delete_ret
 
-			--
-			-- Всегда проверяем существование таблицы, так как она может быть
-			-- удалена уже после кэширования. Заодно проверяем здесь корректность
-			-- параметра n
-			--
-			local ptr = ffi.C.object_space_l(self.__ptr, n)
-			if ptr == nil then
-				self.__spaces[n] = nil
-				error(string.format("no such object_space: %s", tostring(n)))
-			end
+--
+-- Метатаблица операций с Box-таблицами
+--
+local __osp_mt = {
+	__index = __osp_op,
 
-			--
-			-- Если таблица ранее уже была закэширована и не изменилась, то её
-			-- и возвращаем
-			--
-			if (self.__spaces[n] ~= nil) and (self.__spaces[n].__ptr == ptr) then
-				return self.__spaces[n]
-			end
-
-			--
-			-- Иначе кэшируем таблицу и возвращаем её
-			--
-			local space = setmetatable({
-								__shard = self,
-								__ptr = ptr,
-								n = ptr.n,
-								cardinality = ptr.cardinality,
-								__indexes = {},
-							}, object_space_mt)
-			self.__spaces[n] = space
-			return space
-		end,
-
-		is_primary = function(self)
-			return ffi.C.box_is_primary(self.__ptr)
-		end,
-
-		id = function(self)
-			return ffi.C.box_shard_id(self.__ptr)
-		end,
-
-		__tostring = function(self)
-			return tostring(self.__ptr)
-		end
-	}
+	__tostring = function (_self)
+		return tostring (_self.__ptr)
+	end
 }
 
-for _, v in pairs{'add', 'replace', 'delete', 'update'} do
-    local pack = box_op.pack[v]
-    ushard_mt.__index[v..'_ret'] = function (shard, n, ...)
-        return dispatch(pack(1, n, ...))
-    end
-    ushard_mt.__index[v..'_noret'] = function (shard, n, ...)
-        blb._dispatch(pack(0, n, ...))
-    end
+--
+-- Операции с шардом
+--
+local __ushard_op =
+{
+	object_space = function (_self, _n)
+		--
+		-- Номер таблицы
+		--
+		_n = tonumber (_n)
+
+		--
+		-- Всегда проверяем существование таблицы, так как она может быть
+		-- удалена уже после кэширования. Заодно проверяем здесь корректность
+		-- параметра n
+		--
+		local osp = ffi.C.object_space_l (_self.__ptr, _n)
+		if osp == nil then
+			_self.__spaces[_n] = nil
+			error (string.format ("no such object_space: %s", tostring (_n)))
+		end
+
+		--
+		-- Если таблица ранее уже была закэширована и не изменилась, то её
+		-- и возвращаем
+		--
+		if (_self.__spaces[_n] ~= nil) and (_self.__spaces[_n].__ptr == osp) then
+			return _self.__spaces[_n]
+		end
+
+		--
+		-- Иначе кэшируем таблицу и возвращаем её
+		--
+		local space = setmetatable
+						({
+							__ptr       = osp,
+							n           = osp.n,
+							cardinality = osp.cardinality,
+							__indexes   = {},
+						}, __osp_mt)
+		_self.__spaces[_n] = space
+		return space
+	end,
+
+	--
+	-- Операция выборки данных по первичному ключу заданной таблицы для
+	-- заданного списка ключей
+	--
+	select = function (_self, _n, ...)
+		return _self:object_space (tonumber (_n)):select (...)
+	end,
+
+	is_primary = function (_self)
+		return ffi.C.box_is_primary (_self.__ptr)
+	end,
+
+	id = function (_self)
+		return ffi.C.box_shard_id (_self.__ptr)
+	end
+}
+
+--
+-- Генерируем операции с записями таблиц для шарда
+--
+for _, v in pairs{"add", "replace", "delete", "update"} do
+	--
+	-- Функция упаковки данных операции
+	--
+	local op = bop[v]
+
+	--
+	-- Операция с возвратом результата
+	--
+	-- Реализуем напрямую а не через object_space так как так удобнее и
+	-- быстрее
+	--
+	__ushard_op[v .. "_ret"] = function (_self, _n, ...)
+		return object (blb._dispatch (op (1, _n, ...)))
+	end
+
+	--
+	-- Операция без возврата результата
+	--
+	-- Реализуем напрямую а не через object_space так как так удобнее и
+	-- быстрее
+	--
+	__ushard_op[v .. "_noret"] = function (_self, _n, ...)
+		blb._dispatch (op (0, _n, ...))
+	end
 end
 
-ushard_mt.__index.add     = ushard_mt.__index.add_ret
-ushard_mt.__index.replace = ushard_mt.__index.replace_ret
-ushard_mt.__index.update  = ushard_mt.__index.update_ret
-ushard_mt.__index.delete  = ushard_mt.__index.delete_ret
+--
+-- Операции без суффиксов эквивалентны операциям с возвратом результата
+--
+__ushard_op.add     = __ushard_op.add_ret
+__ushard_op.replace = __ushard_op.replace_ret
+__ushard_op.update  = __ushard_op.update_ret
+__ushard_op.delete  = __ushard_op.delete_ret
 
+--
+-- Метатаблица операций с шардом
+--
+local __ushard_mt = {
+	__index = __ushard_op,
+
+	__tostring = function (_self)
+		return tostring (_self.__ptr)
+	end
+}
+
+--
+-- Кэш шардов
+--
 local ushards = {}
-local function ushard()
-    local i = ffi.C.shard_box_id()
-    if i < 0 then
-        return nil
-    end
 
-    local version = ffi.C.box_version()
-    local cached = ushards[i]
-    if cached == nil or cached.__version ~= version then
-        ushards[i] = setmetatable({
-            __ptr = ffi.C.shard_box(),
-            __spaces = {},
-            __version = version
-        }, ushard_mt)
-    end
-    return ushards[i]
+--
+-- Текущий шард
+--
+function __M.ushard ()
+	local i = ffi.C.shard_box_id ()
+	if i < 0 then
+		return nil
+	end
+
+	--
+	-- Версия таблиц меняется каждый раз при изменении структуры. Это даёт
+	-- возможность перезагружать кэш только при изменении структуры
+	--
+	local version = ffi.C.box_version ()
+	assert (version >= 0)
+
+	local cached = ushards[i]
+	if (cached == nil) or (cached.__version ~= version) then
+		ushards[i] = setmetatable
+						({
+							__ptr     = ffi.C.shard_box (),
+							__spaces  = {},
+							__version = version
+						}, __ushard_mt)
+	end
+
+	return ushards[i]
 end
-_M.ushard = ushard
 
-function _M.next_primary_ushard_n(n)
-    return ffi.C.shard_box_next_primary_n(n)
+--
+-- Отмечаем текущее время так, чтобы первое сообщение о каждой устаревшей
+-- функции обязательно было выведено
+--
+local tss = {}
+
+--
+-- Сообщение об устаревшей функции выводится не чаще чем раз в 10 секунд
+--
+local function deprecate (_name)
+	local ts = tss[_name]
+
+	if (ts == nil) or (os.ev_now () > (ts + 10)) then
+		tss[_name] = os.ev_now ()
+
+		say_warn ("box." .. _name .. " is deprecated")
+	end
+end
+
+--
+-- Устаревшие функции модуля
+--
+local deprecated =
+{
+	"select",
+
+	"add",
+	"replace",
+	"delete",
+	"update",
+
+	"add_ret",
+	"replace_ret",
+	"delete_ret",
+	"update_ret",
+
+	"add_noret",
+	"replace_noret",
+	"delete_noret",
+	"update_noret"
+}
+
+--
+-- Генерируем реализации устаревших функций
+--
+for _, name in ipairs (deprecated) do
+	__M[name] = function (...)
+		deprecate (name)
+		local u = __M.ushard ()
+		return u[name] (u, ...)
+	end
+end
+
+--
+-- Для генерации устаревших вариантов доступа к таблице текущего шарда
+-- по индексу определяем специальный объект
+--
+local object_space = setmetatable ({},
+	{
+		__index = function (_self, _i)
+			deprecate ("object_space")
+			return __M.ushard ():object_space (_i)
+		end
+	})
+
+--
+-- Герерируем варианты устаревшего доступа к таблице шарда:
+--    box.object_space_registry (i)
+--    box.object_space (i)
+--    box.space (i)
+--
+for _, name in ipairs{"object_space_registry", "object_space", "space"} do
+	__M[name] = object_space
+end
+
+--
+-- Следующий шард типа Box относительно заданного для которого данный инстанс
+-- является лидером
+--
+function __M.next_primary_ushard_n (_n)
+	return ffi.C.shard_box_next_primary_n (_n)
 end
 
 --
@@ -326,12 +518,12 @@ end
 -- Для LUA-скриптов, которые запущены в рамках обработки iproto-запроса,
 -- транзакции открываются автоматически и явно этого делать не нужно.
 -- Для простого примера использования данной функции, см.
--- example_proc.m:drop_first_tuple
+-- example_proc.lua:drop_first_tuple
 --
--- Функция _submit определена и подключена к LUA в moonbox.m и загружается
--- в модуле box.lib
+-- Функции _txn_alloc и _submit определены и подключены к LUA в moonbox.m
+-- и загружаются в составе модуля box.lib
 --
-function with_named_txn (_sid, _name, _cb, ...)
+function __M.with_named_txn (_sid, _name, _cb, ...)
 	--
 	-- Открываем транзакцию с блокировкой шарда (при завершении транзакции шард
 	-- будет автоматически разблокирован). При этом гарантируется, что вложенных
@@ -343,15 +535,15 @@ function with_named_txn (_sid, _name, _cb, ...)
 	--
 	local txn = blb._txn_alloc (_sid, _name)
 	if txn == nil then
-		return false, "no such shard or can't start transaction '" .. _name .. "'"
+		return false, "can't start transaction '" .. _name .. "'"
 	end
 
 	--
-	-- Запускаем заданную функцию (предполагается, что все исключения будут
-	-- перехвачены внутри данного вызова, иначе транзакция зависнет)
+	-- Запускаем заданную функцию с перехватом ошибок и трассировкой стека
+	-- с упаковкой результатов в виде таблицы с целочисленными индексами
 	--
-	local ret = {xpcall (_cb, traceback, ushard(), ...)}
-	local ok  = ret[1]
+	local rs = {xpcall (_cb, dbg.traceback, __M.ushard (), ...)}
+	local ok = rs[1]
 	--
 	-- Пишем транзакцию в журнал и подтверждаем или откатываем её в зависимости
 	-- от результата выполнения функции и записи в журнал. В данном блоке
@@ -361,7 +553,7 @@ function with_named_txn (_sid, _name, _cb, ...)
 	if ok then
 		if blb._submit (txn) < 0 then
 			ffi.C.box_rollback (txn)
-			return false, "can't submit trasaction '" .. _name .. "'"
+			return false, "can't submit transaction '" .. _name .. "'"
 		else
 			ffi.C.box_commit (txn)
 		end
@@ -370,123 +562,19 @@ function with_named_txn (_sid, _name, _cb, ...)
 	end
 
 	--
-	-- Возвращаем то, что вернула вызываемая функция
+	-- Возвращаем то, что вернула вызываемая функция развёртывая таблицу
+	-- обратно на стек
 	--
-	return unpack (ret)
+	return unpack (rs)
 end
 
 --
 -- Обёртка для выполнения функции с аргументами в рамках транзакции если
 -- её имя не существено
 --
-function with_txn (_sid, _cb, ...)
+function __M.with_txn (_sid, _cb, ...)
 	return with_named_txn (_sid, "lua.unnamed", _cb, ...)
 end
-
-do
-    local ts = os.ev_now()
-    local function deprecate(name)
-        if os.ev_now() > ts + 10 then
-            say_warn("box."..name.." is deprecated")
-            ts = os.ev_now()
-        end
-    end
-    local deprecated = {'select', 'add', 'replace', 'delete', 'update',
-                        'add_ret', 'replace_ret', 'delete_ret', 'update_ret',
-                        'add_noret', 'replace_noret', 'delete_noret', 'update_noret'}
-    for _, name in ipairs(deprecated) do
-        _M[name] = function (...)
-            deprecate(name)
-            local sh = ushard()
-            return sh[name](sh, ...)
-        end
-    end
-    local object_space = setmetatable({},
-        { __index = function (t, i)
-            deprecate("object_space")
-            return ushard():object_space(i)
-        end}
-    )
-    for _, name in ipairs{'object_space_registry', 'space', 'object_space'} do
-        _M[name] = object_space
-    end
-end
-
---
--- Получить данные записи из объекта
---
-function ctuple (_obj)
-	assert (_obj ~= nil and _obj.__tuple ~= nil)
-
-	return _obj.__tuple
-end
-
---
--- Пустая таблица только для обозначения объекта как записи
---
-local tuple_op = {}
-
---
--- Пометить таблицу или заданный набор параметров как запись
---
-function tuple (...)
-	local first = lselect (1, ...)
-	if (type (first) == 'table') then
-		if (getmetatable (first) ~= nil) then
-			error ("can't mark as tuple table with metatable")
-		end
-
-		return setmetatable (first, tuple_op)
-	else
-		return setmetatable ({...}, tuple_op)
-	end
-end
-
---
--- Список функций для вызова со специальной передачей параметров и упаковкой
--- результата в буфер вывода
---
-local wrapped = setmetatable ({}, {__mode = "k"})
-
---
--- Новая версия передачи параметров в функцию (с шардом)
---
-function wrap (_proc)
-	if type (_proc) ~= "function" then
-		return nil
-	end
-
-	wrapped[_proc] = true
-	return _proc
-end
-
---
--- Старая версия передачи параметров в функцию (без шарда)
---
-function wrap_old (_proc)
-	if type (_proc) ~= "function" then
-		return nil
-	end
-
-	wrapped[_proc] = 'old'
-	return _proc
-end
-
---
--- Локальный массив 32-х битных целых без знака для преобразования любого
--- числа в 32-х битное целое без знака
---
-local u32buf = ffi.new ('uint32_t[1]')
-
---
--- Используем глобальный объект упаковщика записей, так быстрее и меньше
--- дёргается память
---
-local p = tuple_packer ()
-
-ffi.cdef[[
-	void net_wbuf_add_tuple (struct net_wbuf* _wbuf, struct tnt_object* _obj);
-]]
 
 --
 -- Упаковка объекта в буфер для отправки клиенту
@@ -495,39 +583,20 @@ ffi.cdef[[
 --
 local function append_value (_out, _v)
 	--
-	-- Для бинарной строки просто пакуем её в буфер
+	-- Для бинарной строки просто пакуем её в буфер как поле
 	--
 	if type (_v) == "string" then
-		out:add_iov_string (_v)
+		_out:add_string_field (_v)
 
 	--
-	-- Если это запись с уже имеющейся бинарной версией, то пакуем эту
-	-- версию ничего не перепаковывая
+	-- Если это запись, то используем её метод towbuf
 	--
-	elseif type (_v) == "table" and _v.__obj then
-		ffi.C.net_wbuf_add_tuple (_out, _v.__obj)
+	elseif tpl.isTuple (_v) then
+		_v:towbuf (_out)
 
 	--
-	-- Если бинарной версии нет, но при этом таблица обозначена как
-	-- запись
+	-- Другие типы данных не поддерживаются
 	--
-	elseif type (_v) == "table" and getmetatable (_v) == tuple_op then
-		--
-		-- Инициализируем упаковщик для создания записи
-		--
-		p:reset ()
-
-		--
-		-- Пакуем в запись все проиндексированные поля таблицы
-		--
-		for i = 1, #_v do
-			p:str (_v[i])
-		end
-
-		--
-		-- Копируем готовую запись в буфер для передачи клиенту
-		--
-		_out:add_iov_dup (p:pack ())
 	else
 		error ("unexpected type of result: " .. type (_v), 2)
 	end
@@ -541,17 +610,31 @@ local function append (_result, _out)
 	-- Заголовок ответа в буфере уже сформирован поэтому его добавлять
 	-- не нужно
 	--
-	_out = netmsg_ptr (_out)
+	_out = net.wbuf_ptr_t (_out)
 
 	--
-	-- Если результат представляет собой список, то пакуем вначале количество
-	-- данных в списке, а затем сами данные. Для ускорения работы с наиболее
+	-- Резервируем в буфере место под 32-х битное беззнаковое целое
+	--
+	local pcount = ffi.cast (u32p_t, _out:add_alloc (ffi.sizeof (u32_t)))
+
+	--
+	-- Если результат представляет собой одну запись
+	--
+	if tpl.isTuple (_result) then
+		pcount[0] = 1
+		_result:towbuf (_out)
+
+	--
+	-- Если результат представляет собой таблицу, то пакуем в начале количество
+	-- данных в таблице, а затем сами данные. Для ускорения работы с наиболее
 	-- часто встречающимися случаями сделаны хуки (для избежания цикла)
 	--
-	if type (_result) == "table" then
-		u32buf[0] = #_result
-		_out:add_iov_dup (u32buf, 4)
-
+	elseif type (_result) == "table" then
+		--
+		-- Пакуем количество ответов в результате в виде 32-х битного
+		-- беззнакового целого
+		--
+		pcount[0] = #_result
 		if #_result == 1 then
 			append_value (_out, _result[1])
 		elseif #_result == 2 then
@@ -566,12 +649,21 @@ local function append (_result, _out)
 				append_value (_out, v)
 			end
 		end
+
+	--
+	-- Если результат представляет собой строку
+	--
+	elseif type (_result) == "string" then
+		pcount[0] = 1
+		_out:add_string_field (_result)
+
 	--
 	-- Если результат представляет собой число, то пакуем его как 32-битное
 	-- беззнаковое целое
 	--
 	elseif type (_result) == "number" then
-		_out:add_iov_string (string.tou32 (_result))
+		pcount[0] = _result
+
 	--
 	-- Другие типы результата не поддерживаются
 	--
@@ -581,9 +673,13 @@ local function append (_result, _out)
 end
 
 --
--- Класс кэша функций для ускорения их вызова через entry
+-- Метатаблица кэша функций для ускорения их вызова через entry
 --
-local fn_cache_op = {
+local __fn_cache_mt = {
+	--
+	-- В данном случае в качестве индекса используем не таблицу операций
+	-- а функцию
+ 	--
 	__index = function (_self, _name)
 		--
 		-- Начинаем с глобального пространства имён
@@ -594,7 +690,7 @@ local fn_cache_op = {
 		-- Итеративно ищем функцию по всем вложенным пространствам имён
 		-- разбивая заданное имя по точкам
 		--
-		for k in _name:gmatch ('[^%.]+') do
+		for k in _name:gmatch ("[^%.]+") do
 			fn = fn[k]
 			if not fn then
 				error ("function '" .. _name .. "' not found")
@@ -604,7 +700,7 @@ local fn_cache_op = {
 		--
 		-- Если найденный объект не является функцией
 		--
-		if type (fn) ~= 'function' then
+		if type (fn) ~= "function" then
 			error ("'" .. _name .. "' is not a function")
 		end
 
@@ -622,28 +718,39 @@ local fn_cache_op = {
 }
 
 --
--- Глобальный кэш функций, вызываемых через entry
+-- Кэш функций, вызываемых через __entry__
 --
-fn_cache = setmetatable ({}, fn_cache_op)
+local fn_cache = setmetatable ({}, __fn_cache_mt)
 
 --
 -- Раз в секунду очищаем кэш, чтобы можно было перезагружать функции в
 -- процессе работы octopus
 --
-local function fn_cache_clear ()
-	while true do
-		fiber.sleep (1)
-		fn_cache = setmetatable ({}, fn_cache_op)
-	end
-end
+-- Использование fiber.loop позволяет не возиться с перезапуском цикла и
+-- автоматически ведёт подсчёт статистики. Конфигурации у нас нет, так
+-- что просто ничего не задаём
+--
+fbr.loop ("box_cache_clear", function ()
+		--
+		-- Сбрасываем кэш
+		--
+		fn_cache = setmetatable ({}, __fn_cache_mt)
+
+		--
+		-- Возвращаем state, sleep. Поскольку состояние нас не интересует,
+		-- то просто возвращаем хоть что-то чтобы задать позицию для sleep
+		--
+		return true, 1
+	end)
 
 --
--- Запускаем отдельную нить для периодической чистки кэша функций
+-- Список функций для вызова со специальной передачей параметров и упаковкой
+-- результата в буфер вывода
 --
-fiber.create (fn_cache_clear)
+local wrapped = setmetatable ({}, {__mode = "k"})
 
 --
--- Вызов заданной функции с параметрами
+-- Вызов заданной функции с параметрами из monboox.m
 --
 -- Всего реализовано три варианта, которые выбираются разработчиком функции:
 --     0. самый простой вариант, когда просто определяется глобальная
@@ -674,33 +781,33 @@ fiber.create (fn_cache_clear)
 --        функции box.wrap. Этот вариант является наиболее предпочтительным
 --        при разработке LUA-функций обработки данных шардов
 --
-function entry (_name, _wbuf, _req, ...)
+function __M_box.__entry__ (_name, _out, _req, ...)
 	--
 	-- Общее число вызовов функции с заданным именем
 	--
 	add_stat_exec_lua (_name)
 
 	--
-	-- Получаем код функции из кэша
+	-- Получаем код функции с заданным именем
 	--
 	local proc = fn_cache[_name]
 	--
 	-- Вариант способа вызова и возврата результата
 	--
-	local w = wrapped[proc]
+	local wrap = wrapped[proc]
 	--
-	-- Если используется вызов со стандартной упаковокой результата
+	-- Если используется вызов с упаковкой результата через доп.функцию
 	--
-	if w then
+	if wrap then
 		local rcode, res
 		--
 		-- Если используется вызов функции с передачей шарда в качестве
 		-- первого параметра
 		--
-		if w == true then
-			rcode, res = proc (ushard (), ...)
+		if wrap == true then
+			rcode, res = proc (__M.ushard (), ...)
 		--
-		-- Если используется вызов функции только с передачей заданных
+		-- Иначе используется вызов функции только с передачей заданных
 		-- в запросе параметров
 		--
 		else
@@ -725,6 +832,35 @@ function entry (_name, _wbuf, _req, ...)
 	--
 	add_stat_exec_lua ("not_wrapped")
 	add_stat_exec_lua (_name .. ".not_wrapped")
-	proc (netmsg_ptr (_wbuf), _req, ...)
+	proc (net.wbuf_ptr_t (_out), _req, ...)
 	add_stat_exec_lua_ok (_name)
 end
+
+--
+-- Старая версия передачи параметров в функцию (без шарда)
+--
+function __M.wrap_old (_proc)
+	if type (_proc) ~= "function" then
+		return nil
+	end
+
+	wrapped[_proc] = false
+	return _proc
+end
+
+--
+-- Новая версия передачи параметров в функцию (с шардом)
+--
+function __M.wrap (_proc)
+	if type (_proc) ~= "function" then
+		return nil
+	end
+
+	wrapped[_proc] = true
+	return _proc
+end
+
+--
+-- Возвращаем определения модуля как результат require
+--
+return __M

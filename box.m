@@ -222,7 +222,11 @@ box_opstate (Box* _box)
 int
 box_version ()
 {
-	return shard_box ()->version;
+	Box* box = shard_box ();
+	if (!box)
+		return -1;
+
+	return box->version;
 }
 
 struct object_space*

@@ -12,70 +12,80 @@ RUN_TEST_THREADS = 30
 RUN_TEST_OPS     = 1000
 
 ##
-# Меняем тип индекса на целое число и добавляем определение lua-функции
-# для выборки счётчика по ключу
+# Меняем тип индекса на целое число и добавляем определение lua-функций
+# для приращения и выборки счётчика по ключу
 #
 class Env < RunEnvBox
 	#
 	# Добавляем к инициализации окружения создание файла lua
 	#
-	task :setup => "box_init.lua"
+	task :setup => "run.lua"
 
 	#
 	# Файл lua, который будет автоматически загружаться сервером
 	#
-	file "box_init.lua" do
-		File.write "box_init.lua", <<~EOD
-			local box = require 'box'
-			local exp = require 'box.expire'
+	file "run.lua" do
+		File.write "run.lua", <<~EOD
+			local box = require ("box")
+			local exp = require ("box.expire")
+
+			--
+			-- Добавляем функции в глобальный пакет
+			--
+			user_proc = user_proc or {}
 
 			--
 			-- Функция увеличения счётчика на единицу, которая возвращает его
 			-- новое значение
 			--
-			user_proc.update_count = box.wrap(function (shard, n, key)
-				return 0, {shard:object_space(tonumber(n)):update({key}, {{1, 'add', 1}})}
+			-- Все счётчики находятся в таблице 0, каждый счётчик состоит из
+			-- строкового поля name и значения счётчика
+			--
+			user_proc.update_count = box.wrap (function (_u, _name)
+				return 0, _u:update (0, _name, {2, "add", 1})
 			end)
 
 			--
-			-- Функция получения значения счётчика (запускаем её в режиме
-			-- RO и RW)
+			-- Функция получения значения счётчика (запускаем её и в режиме
+			-- RO и в режиме RW)
 			--
-			user_proc.select_count = box.wrap(function (shard, n, key)
-				return 0, {shard:object_space(tonumber(n)):index(0):find(key)}
+			user_proc.select_count = box.wrap (function (_u, _name)
+				return 0, _u:select (0, 0, _name)
 			end)
 
 			--
 			-- Дополнительно параллельно запускаем приращение счётчика через
 			-- две нити expire, чтобы проверить работу транзакций в LUA-коде
 			--
-			exp.start{
+			-- Нумерация полей записи идёт с 1 как и любой таблицы в LUA
+			--
+			exp.start ({
 				name = "counter1",
 				space = 0,
 				index = 0,
 				batch_size = 1,
 				expires_per_second = 1,
-				filter = function(tuple, ctx)
+				filter = function (_t, _ctx)
 					return true
 				end,
-				action = function(tuple, ctx)
-					ctx.space:update_noret({tuple[0]}, {{1, 'add', 1}})
+				action = function (_t, _ctx)
+					_ctx.space:update_noret (_t[1], {2, "add", 1})
 				end
-			}
+			})
 
-			exp.start{
+			exp.start ({
 				name = "counter2",
 				space = 0,
 				index = 0,
 				batch_size = 1,
 				expires_per_second = 1,
-				filter = function(tuple, ctx)
+				filter = function (_t, _ctx)
 					return true
 				end,
-				action = function(tuple, ctx)
-					ctx.space:update_noret({tuple[0]}, {{1, 'add', 1}})
+				action = function (_t, _ctx)
+					_ctx.space:update_noret (_t[1], {2, "add", 1})
 				end
-			}
+			})
 		EOD
 	end
 
@@ -189,7 +199,7 @@ def run_test
 				#
 				# Обновляем счётчик (результат игнорируем)
 				#
-				c.lua_nolog('user_proc.update_count', '0', 'count')
+				c.lua_nolog('user_proc.update_count', 'count')
 
 				#
 				# Делаем выборку значения ключа с помощью LUA-функции, которая
@@ -197,14 +207,14 @@ def run_test
 				# возвращает результат, закоммиченный на момент вызова (результат
 				# игнорируем)
 				#
-				c.lua_ro_nolog('user_proc.select_count', '0', 'count')
+				c.lua_ro_nolog('user_proc.select_count', 'count')
 
 				#
 				# Делаем выборку значения ключа с помощью LUA-функции, которая
 				# ожидает завершения всех предыдущих транзакций (результат
 				# игнорируем)
 				#
-				c.lua_nolog('user_proc.select_count', '0', 'count')
+				c.lua_nolog('user_proc.select_count', 'count')
 			}
 		end
 	end

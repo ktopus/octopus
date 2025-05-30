@@ -29,24 +29,18 @@ class RunEnvX < RunEnvBox
 				-- Выборка записи с предопределённым значением ключа из заданной
 				-- таблицы
 				--
-				user_proc.select = box.wrap (function (shard, n)
-					local object_space = shard:object_space (n)
-					local pk = object_space:index (0)
-
-					return 0, { pk:find ('0') }
+				user_proc.select = box.wrap (function (_u, _n)
+					return 0, _u:select (_n, 0, '0')
 				end)
 
 				--
 				-- Модификация записи с предопределённым значением ключа в
-				-- заданной таблицы путём удаления заданного поля
+				-- заданной таблице путём удаления заданного поля (учитываем,
+				-- что в LUA поля нумеруются с 1, а не с 0. Тогда как при
+				-- вызове данной функции мы считаем поля с 0)
 				--
-				user_proc.update = box.wrap (function (shard, n, i)
-					i = tonumber(i)
-					local object_space = shard:object_space (n)
-					local pk = object_space:index (0)
-
-					object_space:update ('0', { i, 'delete' } )
-					return 0, { pk:find ('0') }
+				user_proc.update = box.wrap (function (_u, _n, _i)
+					return 0, _u:update (_n, '0', {tonumber (_i) + 1, "delete"})
 				end)
 
 				--

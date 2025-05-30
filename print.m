@@ -64,7 +64,7 @@ quote (int _c)
  *        с форматом
  */
 static void
-field_print (struct tbuf* _b, void* _f, bool _sep)
+field_print (struct tbuf* _b, const void* _f, bool _sep)
 {
 	//
 	// Размер поля для вывода с одновременной перемоткой
@@ -238,7 +238,7 @@ field_print (struct tbuf* _b, void* _f, bool _sep)
  * @param[in]  _f указатель на первое поле
  */
 static void
-tuple_data_print (struct tbuf* _b, u32 _c, void* _f)
+tuple_data_print (struct tbuf* _b, u32 _c, const void* _f)
 {
 	g_fmt = g_fmt_ini;
 	for (size_t i = 0; i < _c; _f = next_field (_f), ++i)

@@ -203,8 +203,8 @@ tuple_data (struct tnt_object* _obj)
 	}
 }
 
-void*
-next_field (void* _f)
+const void*
+next_field (const void* _f)
 {
 	assert (_f);
 
@@ -217,7 +217,7 @@ next_field (void* _f)
 	//
 	// Следующее поле объекта
 	//
-	return (u8*)_f + size;
+	return _f + size;
 }
 
 ssize_t
@@ -240,7 +240,7 @@ fields_bsize (u32 _cardinality, const void* _data, u32 _len)
 	return tmp.ptr - _data;
 }
 
-void*
+const void*
 tuple_field (struct tnt_object* _obj, size_t _i)
 {
 	assert (_obj);
@@ -254,7 +254,7 @@ tuple_field (struct tnt_object* _obj, size_t _i)
 	//
 	// Первое поле объекта
 	//
-	void* f = tuple_data (_obj);
+	const void* f = tuple_data (_obj);
 
 	//
 	// Последовательно идём по всем полям пока не дойдём до поля
@@ -269,7 +269,7 @@ tuple_field (struct tnt_object* _obj, size_t _i)
 	return f;
 }
 
-void
+const void*
 net_wbuf_add_tuple (net_wbuf* _wbuf, struct tnt_object* _obj)
 {
 	assert (_wbuf);
@@ -290,7 +290,7 @@ net_wbuf_add_tuple (net_wbuf* _wbuf, struct tnt_object* _obj)
 			tuple->bsize       = small_tuple->bsize;
 			tuple->cardinality = small_tuple->cardinality;
 			memcpy (tuple->data, small_tuple->data, small_tuple->bsize);
-			break;
+			return tuple;
 		}
 
 		case BOX_TUPLE:
@@ -308,8 +308,7 @@ net_wbuf_add_tuple (net_wbuf* _wbuf, struct tnt_object* _obj)
 			//
 			// Вывод объекта в буфер
 			//
-			net_wbuf_add_iov_obj (_wbuf, _obj, tuple, size);
-			break;
+			return net_wbuf_add_obj (_wbuf, _obj, tuple, size);
 		}
 
 		case BOX_PHI:
@@ -322,6 +321,8 @@ net_wbuf_add_tuple (net_wbuf* _wbuf, struct tnt_object* _obj)
 		default:
 			bad_object_type ();
 	}
+
+	return NULL;
 }
 
 struct box_phi*
@@ -455,7 +456,7 @@ tuple_match (struct index_conf *_ic, struct tnt_object *_obj)
 			//
 			if (!_ic->field[f].merged)
 			{
-				u8* fdata = tuple_field (_obj, _ic->field[f].index);
+				const void* fdata = tuple_field (_obj, _ic->field[f].index);
 				if (!fdata)
 				{
 					result = false;

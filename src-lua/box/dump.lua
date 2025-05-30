@@ -1,89 +1,430 @@
-local box = require("box")
-local index = require("index")
-local ffi = require("ffi")
-local string, tonumber, table, box, select = string, tonumber, table, box, select
+--
+-- Модуль итерирования по записям таблиц
+--
 
-dump = dump or {}
-local dump = dump
+--
+-- Пакет определений модуля, возвращаемый функцией require
+--
+-- Весь функционал модуля доступен только через этот пакет
+--
+local __M = {}
 
-module(...)
+--
+-- Загружаем необходимые дополнительные модули
+--
+local ffi = require ("ffi")
+local box = require ("box")
 
--- Возвращает все кортежи начиная с начала индекса или с элемента, следующего за переданным в аргументах после limit
--- Предпалагается использование в первый раз с пустым ключом, дальше передается ключ из последнего кортежа предыдущей выдачи,
--- поэтому первая запись при повторных вызовах игнорируется
-dump.iterator = box.wrap(function (ushard, obj_space_num, idx_num, limit, ...)
-	local os = ushard:object_space(obj_space_num)
-	local idx = os:index(idx_num)
-	local result = {}
+--
+-- Возвращает все записи таблицы _n для заданного индекса _ix начиная
+-- с начала индекса или с элемента, следующего за элементом с ключём,
+-- переданным в аргументах после _limit
+--
+-- При этом все поля ключа передаются во внутреннем формате, соответствующем
+-- типу поля, заданному в индексе и в том порядке, как это определено для
+-- индекса. При этом число полей ключа должно быть в точности равно числу
+-- полей в индексе
+--
+-- Предпалагается использование в первый раз с пустым ключом, дальше передается
+-- ключ из последнего кортежа предыдущей выдачи, поэтому первая запись при
+-- повторных вызовах игнорируется
+--
+-- Для эффективности функция написана без использования враппера
+--
+function __M.iterator (_out, _req, _n, _ix, _limit, ...)
+	assert (_out ~= nil)
+	assert (_req ~= nil)
 
-        -- Размер кортежа (ключа) в запросе
-        local keylen = select('#', ...)
-
-        -- Конфигурация индекса, по которому итерируемся
-        local idxconf = idx.__ptr.conf
-
-        -- Ключ в запросе должен быть или пустой или совпадать с выбранным индексом
-        if keylen ~= 0 and keylen ~= idxconf.cardinality then
-                error(string.format("index cardinality (%d) do not match key length (%d)", idxconf.cardinality, keylen))
-        end
-
-        -- Преобразуем кортеж из запроса из бинарных данных в конкретные типы,
-        -- согласно конфигурации индекса.
-        -- Это нужно потому, что далее метод iter (diter) у индекса принимает только типизированные данные на вход
-        local key = {}
-        if keylen > 0 then
-                for i = 0, idxconf.cardinality - 1 do
-                        local fdata = select(i+1, ...)
-                        local f = nil
-                        local ftype = tonumber(idxconf.field[i].type)
-                        if ftype == ffi.C.UNUM8 then
-                                f = string.getu8(fdata)
-                        elseif ftype == ffi.C.SNUM8 then
-                                f = string.geti8(fdata)
-                        elseif ftype == ffi.C.UNUM16 then
-                                f = string.getu16(fdata)
-                        elseif ftype == ffi.C.SNUM16 then
-                                f = string.geti16(fdata)
-                        elseif ftype == ffi.C.UNUM32 then
-                                f = string.getu32(fdata)
-                        elseif ftype == ffi.C.SNUM32 then
-                                f = string.geti32(fdata)
-                        elseif ftype == ffi.C.UNUM64 then
-                                f = string.getu64(fdata)
-                        elseif ftype == ffi.C.SNUM64 then
-                                f = string.geti64(fdata)
-                        else
-                                f = fdata
-                        end
-                        table.insert(key, f)
-                end
-        end
-
-        if limit == nil then
-                limit = 1024
-        else
-                limit = tonumber(limit)
+	--
+	-- Проверяем номер таблицы
+	--
+	_n = tonumber (_n)
+	if _n == nil then
+		error ("object space must be defined")
 	end
 
+	--
+	-- Проверяем номер индекса
+	--
+	_ix = tonumber (_ix)
+	if _ix == nil then
+		error ("index must be defined")
+	end
+
+	--
+	-- Устанавливаем ограничение на количество записей
+	--
+	_limit = tonumber (_limit)
+	if (_limit == nil) or (_limit <= 0) then
+		_limit = 1024
+	end
+
+	--
+	-- Индекс, из которого надо извлечь записи
+	--
+	local ix = box.ushard ():object_space (_n):index (_ix)
+
+	--
+	-- Конфигурация индекса, по которому итерируем
+	--
+	-- Здесь нужна именно конфигурация, а не просто маппинг поля индекса на
+	-- поле таблицы, так как нужна информация о типе
+	--
+	local ixc = ix.__ptr.conf
+
+	--
+	-- Количество полей ключа в запросе
+	--
+	local keylen = select ('#', ...)
+
+	--
+	-- Число полей ключа в запросе должно быть либо нулевым, либо совпадать
+	-- с числом полей выбранного индекса
+	--
+	if (keylen > 0) and (keylen ~= ixc.cardinality) then
+		error (string.format ("index cardinality (%d) do not match key length (%d)",
+								ixc.cardinality, keylen))
+	end
+
+	--
+	-- Преобразуем поля ключа из запроса из строк в соответствии с типами
+	-- из конфигурации индекса
+	--
+	local key = {}
+	if keylen > 0 then
+		for i = 1, ixc.cardinality do
+			local ftype = tonumber (ixc.field[i - 1].type)
+			local fdata = select (i, ...)
+
+			if ftype == ffi.C.UNUM8 then
+				table.insert (key, string.getu8 (fdata))
+			elseif ftype == ffi.C.SNUM8 then
+				table.insert (key, string.geti8 (fdata))
+			elseif ftype == ffi.C.UNUM16 then
+				table.insert (key, string.getu16 (fdata))
+			elseif ftype == ffi.C.SNUM16 then
+				table.insert (key, string.geti16 (fdata))
+			elseif ftype == ffi.C.UNUM32 then
+				table.insert (key, string.getu32 (fdata))
+			elseif ftype == ffi.C.SNUM32 then
+				table.insert (key, string.geti32 (fdata))
+			elseif ftype == ffi.C.UNUM64 then
+				table.insert (key, string.getu64 (fdata))
+			elseif ftype == ffi.C.SNUM64 then
+				table.insert (key, string.geti64 (fdata))
+			else
+				table.insert (key, fdata)
+			end
+		end
+	end
+
+	--
+	-- Переходим к первой записи для заданного ключа
+	--
 	local next, state
-	if idx:type() == 'TREE' then
-		next, state = idx:diter('forward', table.unpack(key))
+	if ix:type () == "TREE" then
+		next, state = ix:diter ("forward", table.unpack (key))
 	else
-		next, state = idx:iter(table.unpack(key))
+		next, state = ix:iter (table.unpack (key))
 	end
 
-        -- Если начинаем не с начала индекса, то пропускаем первую запись, поскольку ее выдали в прошлой выдаче
-        if keylen ~= 0 then
-                next(state)
-        end
+	--
+	-- Если начинаем не с начала индекса, то пропускаем первую запись,
+	-- поскольку считаем, что ее выдали в прошлой выдаче
+	--
+	if keylen ~= 0 then
+		next (state)
+	end
 
-	for tuple in next, state do
-		table.insert(result, tuple)
-		limit = limit - 1
-		if limit == 0 then
+	--
+	-- Формируем в буфере заголовок ответа (с кодом OK по умолчанию)
+	--
+	local reply = _out:add_iproto_reply (_req)
+
+	--
+	-- Добавляем в буфер место под общее число записей в виде 32-х битного
+	-- беззнакового целого числа
+	--
+	local pcount = ffi.cast (u32p_t, _out:add_alloc (ffi.sizeof (u32_t)))
+
+	--
+	-- Подсчёт записей делаем в отдельной переменной
+	--
+	-- Считать ключи непосредственно в pcount нельзя, так как ffi понимает
+	-- как преобразовать типы LUAJIT в некоторые типы C при присваивании, но
+	-- не понимает операций с ними (сам же LUAJIT работает только с числами
+	-- с плавающей точкой)
+	--
+	local count = 0
+
+	--
+	-- Проходим по всем записям индекса начиная с заданного пока не будет
+	-- исчерпан лимит или не закончатся записи
+	--
+	for t in next, state do
+		--
+		-- Пишем в буфер запись
+		--
+		t:towbuf (_out)
+
+		--
+		-- Увеличиваем число записанных в буфер записей
+		--
+		count = count + 1
+
+		--
+		-- Корректируем лимит и проверяем его
+		--
+		if count == _limit then
 			break
 		end
 	end
 
-	return 0, result
-end)
+	--
+	-- Устанавливаем счётчик записей (здесь будет выполнена запись в область
+	-- памяти pcount с преобразованием числа с правающей точкой в 32-х
+	-- битное целое число без знака, ffi с этим справится сам)
+	--
+	pcount[0] = count
+
+	--
+	-- Пересчитываем размер ответа и выполняем трансляцию шарда если нужно
+	--
+	_out:iproto_fixup (reply)
+end
+
+--
+-- Выдача всех записей заданной таблицы, которые находятся в её заданном
+-- индексе (это не обязательно должен быть первичный ключ) и в заданном
+-- индексом порядке
+--
+-- Для эффективности функция написана без использования враппера
+--
+function __M.get_all_tuples (_out, _req, _n, _ix)
+	assert (_out ~= nil)
+	assert (_req ~= nil)
+
+	--
+	-- Если не задано, то извлекаем записи из 0-й таблицы
+	--
+	_n = tonumber (_n)
+	if _n == nil then
+		_n = 0
+	end
+
+	--
+	-- Если не задано, то извлекаем записи в порядке, заданном первичным
+	-- ключем
+	--
+	_ix = tonumber (_ix)
+	if _ix == nil then
+		_ix = 0
+	end
+
+	--
+	-- Индекс, из которого надо извлечь ключи
+	--
+	local ix = box.ushard ():object_space (_n):index (_ix)
+
+	--
+	-- Формируем в буфере заголовок ответа (с кодом OK по умолчанию)
+	--
+	local reply = _out:add_iproto_reply (_req)
+
+	--
+	-- Добавляем в буфер место под общее число записей в виде 32-х битного
+	-- беззнакового целого числа
+	--
+	local pcount = ffi.cast (u32p_t, _out:add_alloc (ffi.sizeof (u32_t)))
+
+	--
+	-- Подсчёт записей делаем в отдельной переменной
+	--
+	-- Считать ключи непосредственно в pcount нельзя, так как ffi понимает
+	-- как преобразовать типы LUAJIT в некоторые типы C при присваивании, но
+	-- не понимает операций с ними (сам же LUAJIT работает только с числами
+	-- с плавающей точкой)
+	--
+	local count = 0
+
+	--
+	-- Идём по всему заданному индексу таблицы
+	--
+	for t in ix:iter () do
+		--
+		-- Пишем в буфер запись
+		--
+		t:towbuf (_out)
+
+		--
+		-- Увеличиваем число записанных в буфер записей
+		--
+		count = count + 1
+	end
+
+	--
+	-- Устанавливаем счётчик записей (здесь будет выполнена запись в область
+	-- памяти pcount с преобразованием числа с правающей точкой в 32-х
+	-- битное целое число без знака, ffi с этим справится сам)
+	--
+	pcount[0] = count
+
+	--
+	-- Пересчитываем размер ответа и выполняем трансляцию шарда если нужно
+	--
+	_out:iproto_fixup (reply)
+end
+
+--
+-- Функция упаковки значений индексируемых полей записи в порядке их
+-- перечисления в индексе
+--
+-- Пишем в буфер сразу поля записи, они уже закодированы правильным образом
+-- как varint32 + данные. Сам raw_field при этом никакую дополнительную память
+-- не распределяет, а возвращает указатель на данные внутри записи
+--
+-- Здесь буфер сам максимально эффективно делит ключи по блокам памяти
+-- равного размера, не фрагментируя память лишний раз
+--
+local function outkey (_out, _ix, _t)
+	assert (_out ~= nil)
+	assert (_ix  ~= nil)
+	assert (_t   ~= nil)
+
+	--
+	-- Частый случай одного поля обрабатываем без цикла
+	--
+	if (#_ix.__field_indexes == 1) then
+		_out:add_dup (_t:raw_field (_ix.__field_indexes[1]))
+
+	--
+	-- Иначе используем цикл
+	--
+	else
+		--
+		-- Индекс и указатель на предыдущее поле, записанное в буфер
+		--
+		local fxp = 0
+		local tfp = nil
+		--
+		-- По всем индексируемым полям в порядке перечисления в индексе
+		--
+		for _, fx in ipairs (_ix.__field_indexes) do
+			--
+			-- Если новое поле записи в индексе расположено не в порядке положения
+			-- полей в самой записи, то поиск нового поля начинаем с начала записи.
+			-- Иначе новое поле будет искаться начиная от предыдущего поля
+			--
+			if fx < fxp then
+				fxp = 0
+				tfp = nil
+			end
+
+			--
+			-- Область данных и размер поля. Здесь одновременно запоминаем и
+			-- указатель на само поле для поиска следующего поля относительно
+			-- него
+			--
+			tfp, len = _t:raw_field (fx - fxp, tfp)
+			_out:add_dup (tfp, len)
+
+			--
+			-- Запоминаем индекс записанного в буфер поля
+			--
+			fxp = fx
+		end
+	end
+end
+
+--
+-- Получить список всех ключей заданного индекса в порядке следования
+-- ключей и записей в индексе
+--
+-- Не используем обёртку box.wrap, так как нам нужно самостоятельно
+-- сформировать ответ в буфере для большей эффективности использования
+-- памяти
+--
+function __M.get_all_keys (_out, _req, _n, _ix)
+	assert (_out ~= nil)
+	assert (_req ~= nil)
+
+	--
+	-- Если не задано, то извлекаем ключи из 0-й таблицы
+	--
+	_n = tonumber (_n)
+	if _n == nil then
+		_n = 0
+	end
+
+	--
+	-- Если не задано, то извлекаем первичные ключи
+	--
+	_ix = tonumber (_ix)
+	if _ix == nil then
+		_ix = 0
+	end
+
+	--
+	-- Индекс, из которого надо извлечь ключи
+	--
+	local ix = box.ushard ():object_space (_n):index (_ix)
+
+	--
+	-- Формируем в буфере заголовок ответа (с кодом OK по умолчанию)
+	--
+	local reply = _out:add_iproto_reply (_req)
+
+	--
+	-- Добавляем в буфер число полей индекса в виде 32-х битного целого
+	--
+	local pcardinality = ffi.cast (u32p_t, _out:add_alloc (ffi.sizeof (u32_t)))
+	pcardinality[0] = #ix.__field_indexes
+
+	--
+	-- Добавляем в буфер место под общее число ключей в виде 32-х битного
+	-- беззнакового целого числа
+	--
+	local pcount = ffi.cast (u32p_t, _out:add_alloc (ffi.sizeof (u32_t)))
+
+	--
+	-- Подсчёт ключей делаем в отдельной переменной
+	--
+	-- Считать ключи непосредственно в pcount нельзя, так как ffi понимает
+	-- как преобразовать типы LUAJIT в некоторые типы C при присваивании, но
+	-- не понимает операций с ними (сам же LUAJIT работает только с числами
+	-- с плавающей точкой)
+	--
+	local count = 0
+
+	--
+	-- Идём по всему индексу таблицы
+	--
+	for t in ix:iter () do
+		--
+		-- Пишем в буфер ключ записи
+		--
+		outkey (_out, ix, t)
+
+		--
+		-- Увеличиваем число записанных в буфер ключей
+		--
+		count = count + 1
+	end
+
+	--
+	-- Устанавливаем счётчик ключей (здесь будет выполнена запись в область
+	-- памяти pcount с преобразованием числа с правающей точкой в 32-х
+	-- битное целое число без знака, ffi с этим справится сам)
+	--
+	pcount[0] = count
+
+	--
+	-- Пересчитываем размер ответа и выполняем трансляцию шарда если нужно
+	--
+	_out:iproto_fixup (reply)
+end
+
+--
+-- Возвращаем определения модуля как результат require
+--
+return __M

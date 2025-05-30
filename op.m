@@ -2711,7 +2711,7 @@ box_cb (struct net_wbuf* _wbuf, const struct iproto* _request, void* _data _unus
 		//
 		// Добавляем в ответ количество изменённых записей
 		//
-		net_wbuf_add_iov_dup (_wbuf, &txn->obj_affected, sizeof (txn->obj_affected));
+		net_wbuf_add_dup (_wbuf, &txn->obj_affected, sizeof (txn->obj_affected));
 
 		//
 		// Если установлен флаг запроса записи как результата выполнения операции и есть
@@ -2723,7 +2723,7 @@ box_cb (struct net_wbuf* _wbuf, const struct iproto* _request, void* _data _unus
 		//
 		// Закрываем ответ
 		//
-		iproto_reply_fixup (_wbuf, reply);
+		iproto_fixup (_wbuf, (struct iproto*)reply);
 
 		//
 		// Фиксируем транзакцию
@@ -2820,7 +2820,7 @@ box_select_cb (struct net_wbuf* _wbuf, const struct iproto* _request, void* _dat
 		//
 		// Корректируем размер ответа
 		//
-		iproto_reply_fixup (_wbuf, reply);
+		iproto_fixup (_wbuf, (struct iproto*)reply);
 
 		//
 		// Статистика в целом по шарду

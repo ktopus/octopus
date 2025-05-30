@@ -1,56 +1,62 @@
-local fiber = require ('fiber')
-local box   = require ('box')
-
-local assert    = assert
-local say_error = say_error
-local say_warn  = say_warn
-local print     = print
-local ev_now    = os.ev_now
-local tonumber  = tonumber
-local tostring  = tostring
-local pairs, ipairs, type = pairs, ipairs, type
-
-local loops_stat = stat.new('loops')
-
 --
--- Пример использования
+-- Модуль циклического запуска заданной функции в переделах транзакции для
+-- шардов, заданных конфигурацией
 --
--- local box = require 'box'
--- local loop = require 'box.loop'
+-- Пример использования:
+--
+-- local box  = require ("box")
+-- local loop = require ("box.loop")
 --
 -- local sleep = 0.1
--- local function action(ushard, state, conf)
---     if state == nil then
---         state = initial_state_for_ushard() -- we just entered into ushard
+-- local function action (_ushard, _state, _conf)
+--     if _state == nil then
+--         _state = initial_state_for_ushard () -- we just entered into ushard
 --     end
---     local space = ushard:object_space(conf.space)
---     if we_do_some_useful_things_and_succeed(state, space, conf) then
---         modify(state, conf)
---         if done_with_this_ushard(state, conf) then
+--     local space = _ushard:object_space (_conf.space)
+--     if we_do_some_useful_things_and_succeed (_state, space, _conf) then
+--         modify (_state, _conf)
+--         if done_with_this_ushard (_state, _conf) then
 --             return nil, sleep
 --         else
---             return state, sleep
+--             return _state, sleep
 --         end
 --     else -- go to next ushard
 --         return nil, sleep
 --     end
 -- end
 --
--- loop.start{name="some_loop", exec=action, space=1, other_op=2}}
+-- loop.start {name = "some_loop", exec = action, space = 1, other_op = 2}}
 --
 
-module(...)
+--
+-- Пакет определений модуля, возвращаемый функцией require
+--
+-- Весь функционал модуля доступен только через этот пакет
+--
+local __M = {}
+
+--
+-- Подключаем дополнительные модули
+--
+local fbr  = require ("fiber")
+local stat = require ("stat")
+local box  = require ("box")
+
+--
+-- Статистика циклов
+--
+local loops_stat = stat.new ("loops")
 
 --
 -- Следующий шард для обработки записей. Шард выбирается, если данный инстанс
 -- является для него лидером и либо список шардов не задан или шард находится
 -- в данном списке
 --
-local function next_primary_ushardn(_n, _conf)
+local function next_primary_ushardn (_n, _conf)
 	local n = _n
 
 	repeat
-		n = box.next_primary_ushard_n(n)
+		n = box.next_primary_ushard_n (n)
 	until (n == -1) or (_conf.shards == nil) or (_conf.shards[n] == true)
 
 	return n
@@ -60,12 +66,12 @@ end
 -- Функция выполнения одной итерации по списку шардов с учетом состояния
 -- и времени между итерациями по каждому шарду
 --
-local function loop (state, conf)
+local function loop (_state, _conf)
 	--
 	-- Максимальное время между итерациями. Устанавливаем в 0.05 секунды
 	-- при тестировании или в 1 секунду при нормальной работе
 	--
-	local end_sleep = tonumber (conf.end_sleep) or 1.0
+	local end_sleep = tonumber (_conf.end_sleep) or 1.0
 	if end_sleep < 0.001 then
 		end_sleep = 0.001
 	end
@@ -76,7 +82,7 @@ local function loop (state, conf)
 	--
 	-- Первый шард для обхода
 	--
-	local ushardn = next_primary_ushardn (-1, conf)
+	local ushardn = next_primary_ushardn (-1, _conf)
 	--
 	-- Если такого шарда нет, то завершаем итерацию с возвратом пустого
 	-- состояния и максимального времени между итерациями
@@ -90,14 +96,14 @@ local function loop (state, conf)
 	-- списков состояний и времени ожидания между итерациями по каждому
 	-- шарду
 	--
-	if state == nil then
-		state = {states = {}, sleeps = {}}
+	if _state == nil then
+		_state = {states = {}, sleeps = {}}
 	end
 
 	--
 	-- Текущее время
 	--
-	local now = ev_now()
+	local now = os.ev_now ()
 
 	--
 	-- Минимальное время между итерациями изначально равно
@@ -109,18 +115,19 @@ local function loop (state, conf)
 	-- Списки состояний и времени между итерациями по каждому шарду
 	-- после завершения итерации
 	--
-	local states, sleeps = {}, {}
+	local states = {}
+	local sleeps = {}
 
 	--
 	-- Имя для регистрации статистики по транзакциям для данной
 	-- итерации
 	--
-	local txn_name = "loop:"..conf.name
+	local txn_name = "loop:" .. _conf.name
 	--
 	-- Имя счетчика запусков функции обработки записей за одну
 	-- итерацию
 	--
-	local stat_name = conf.name .. "_box_cnt"
+	local stat_name = _conf.name .. "_box_cnt"
 
 	--
 	-- Начинаем обход шардов
@@ -130,11 +137,11 @@ local function loop (state, conf)
 		-- Время между итерациями для данного шарда (0, если время не
 		-- задано)
 		--
-		local sleep_till = state.sleeps[ushardn] or 0
+		local sleep_till = _state.sleeps[ushardn] or 0
 		--
 		-- Предыдущее состояние для продолжения итерирования
 		--
-		local ustate = state.states[ushardn]
+		local ustate = _state.states[ushardn]
 		--
 		-- Если время между итерациями для данного шарда истекло, то
 		-- запускаем заданную функцию обработки записей
@@ -143,19 +150,14 @@ local function loop (state, conf)
 			--
 			-- Увеличиваем счётчик запусков функции
 			--
-			loops_stat:add1(stat_name)
+			loops_stat:add1 (stat_name)
 
 			--
 			-- Запускаем функцию в рамках транзакции. Транзакция вернёт
 			-- признак ошибки, состояние для следующей итерации или сообщение
 			-- об ошибке и время до следующей итерации по данному шарду
 			--
-			local ok, state_or_err, sleep = box.with_named_txn(ushardn, txn_name, conf.exec, ustate, conf.user)
-
-			--
-			-- Подчищаем память нити
-			--
-			fiber.gc()
+			local ok, state_or_err, sleep = box.with_named_txn (ushardn, txn_name, _conf.exec, ustate, _conf.user)
 
 			--
 			-- Если транзакция завершилась с ошибкой
@@ -164,12 +166,12 @@ local function loop (state, conf)
 				--
 				-- Сообщаем об ошибке в лог инстанса
 				--
-				say_warn('box.loop "%s"@%d: %s', conf.name, ushardn, state_or_err)
+				say_warn ("box.loop \"%s\"@%d: %s", _conf.name, ushardn, state_or_err)
 
 				--
 				-- Увеличиваем счетчик ошибочных вызовов функции
 				--
-				loops_stat:add1(conf.name .. "_box_error")
+				loops_stat:add1 (_conf.name .. "_box_error")
 
 				--
 				-- Сбрасываем сообщение об ошибке и устанавливаем время
@@ -185,7 +187,7 @@ local function loop (state, conf)
 			-- значение (иначе оставляем то время, которое вернула функция,
 			-- то есть оно не может быть меньше максимального значения)
 			--
-			elseif state_or_err == nil and (sleep or 0) < end_sleep then
+			elseif (state_or_err == nil) and ((sleep or 0) < end_sleep) then
 				sleep = end_sleep
 			end
 
@@ -199,7 +201,7 @@ local function loop (state, conf)
 			-- пересчитываем время до следующей итерации по данному шарду
 			-- и запоминаем состояние для начала следующей итерации
 			--
-			now = ev_now()
+			now = os.ev_now ()
 			sleep_till = now + (sleep or end_sleep)
 			ustate = state_or_err
 		end
@@ -222,7 +224,7 @@ local function loop (state, conf)
 		--
 		-- Следующий шард для вызова функции
 		--
-		ushardn = next_primary_ushardn(ushardn, conf)
+		ushardn = next_primary_ushardn (ushardn, _conf)
 
 	--
 	-- Итерации продолжаем пока есть шарды для итерирования или для
@@ -243,29 +245,32 @@ local function loop (state, conf)
 	-- Запоминаем новые состояния шардов и времени ожидания между
 	-- итерациями
 	--
-	state.states = states
-	state.sleeps = sleeps
+	_state.states = states
+	_state.sleeps = sleeps
 
 	--
 	-- Возвращаем во внешний цикл состояние итерирования по шардам
 	-- и минимальное время ожидания между итерациями
 	--
-	return state, ((min_sleep_till <= (now + 0.001)) and 0.001 or (min_sleep_till - now))
+	return _state, ((min_sleep_till <= (now + 0.001)) and 0.001 or (min_sleep_till - now))
 end
 
-function start (conf)
-	assert (type (conf.name) == "string")
+--
+-- Запустить цикл с заданной конфигурацией
+--
+function __M.start (_conf)
+	assert (type (_conf.name) == "string")
 
 	--
 	-- Преобразуем конфигурацию из удобной для задания пользователем
-	-- удобную для работы программы
+	-- в удобную для работы программы
 	--
-	local newconf = {exec = conf.exec, name = conf.name, user={}}
+	local newconf = {exec = _conf.exec, name = _conf.name, user = {}}
 
 	--
 	-- Конфигурацию пользователя переносим в таблицу user
 	--
-	for k,v in pairs(conf) do
+	for k,v in pairs (_conf) do
 		newconf.user[k] = v
 	end
 
@@ -278,18 +283,23 @@ function start (conf)
 	-- Переводим список шардов из простого массива в ассоциативный
 	-- массив, где каждому элементу из исходного списка сопоставлен
 	-- true. Такой двухуровневый способ задания конфигурации принят
-	-- так как задавать список шардов удобнее списком, а вот проверять
-	-- ассоциативно
+	-- так как задавать список шардов удобнее простым перечислением,
+	-- а вот проверять по ассоциативному массиву
 	--
-	if conf.shards ~= nil then
+	if _conf.shards ~= nil then
 		newconf.shards = {}
-		for _, v in ipairs(conf.shards) do
-			newconf.shards[v] = true
+		for _, n in ipairs (_conf.shards) do
+			newconf.shards[n] = true
 		end
 	end
 
 	--
 	-- Запускаем цикл итерирования по шардам
 	--
-	fiber.loop (newconf.name, loop, newconf)
+	fbr.loop (newconf.name, loop, newconf)
 end
+
+--
+-- Возвращаем определения модуля как результат require
+--
+return __M

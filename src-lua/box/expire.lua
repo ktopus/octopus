@@ -1,296 +1,483 @@
-local box  = require ('box')
-local loop = require ('box.loop')
-
-local xpcall, error, assert, traceback = xpcall, error, assert, debug.traceback
-local say_warn = say_warn
-local ipairs, type = ipairs, type
-local insert = table.insert
-local format = string.format
-local ev_now = os.ev_now
-local setmetatable = setmetatable
-
--- simple usage
-
--- local box = require 'box'
--- local exp = require 'box.expire'
-
--- local function ex(tuple)
---    local n = box.cast.u32(tuple[0])
---    if n < 100 then
---       -- expire all tuples with tuple[0] < 100
---       return true
---    end
--- end
-
--- exp.start(0, ex)
-
--- advanced usage
-
--- local function action_on_tuple(tuple, ctx)
---    local space, ushard, conf = ctx.space, ctx.ushard, ctx.conf
---    local now = math.floor(os.ev_time())
---    space:update({tuple[0]}, {{1, 'set', now}, {2, 'add', 1}})
--- end
-
--- -- alternatively, you may work on whole batch of filtered records
--- local function action_on_batch(batch, ctx)
---    local space, ushard, conf = ctx.space, ctx.ushard, ctx.conf
---    local now = math.floor(os.ev_time())
---    for _, tuple in ipairs(batch) do
---      space:update({tuple[0]}, {{1, 'set', now}, {2, 'add', 1}})
---    end
--- end
-
--- local function filter_tuples(tuple, ctx)
---    return tuple:u32field(1) < math.floor(os.ev_time() - 3600)
+--
+-- LUA реализация цикла чистки устаревших записей
+--
+-- Простой вариант использования:
+--
+-- --
+-- -- Удалить все записи у которых первое поле < 100
+-- --
+-- local function ex (_t)
+--     return _t:numfield (0) < 100
 -- end
 --
--- local function precondition(ctx)
---    if ctx.space:slab_bytes() < 100*1024*1024 then
---      ctx.key = nil -- restart iteration
---      return false
---    end
+-- --
+-- -- Запускаем обработку нулевой таблицы всех шардов типа Box
+-- --
+-- exp.start (0, ex)
+--
+-- Более сложный вариант использования:
+--
+-- --
+-- -- Настраиваем выполняемое действие над записями. Все действия будут
+-- -- выполнены вне цикла прохода по индексу поэтому никак не могут изменить
+-- -- условия отбора записей
+-- --
+-- local function action_on_tuple (_t, _ctx)
+--     _ctx.space:update (_t, {{1, "set", math.floor (os.ev_time ())}, {2, "add", 1}})
 -- end
-
+-- --
+-- -- Или можно работать не с отдельными записями а со всем отобранным
+-- -- блоком
+-- --
+-- local function action_on_batch (_b, _ctx)
+--     local now = math.floor (os.ev_time ())
+--     for _, t in ipairs (_b) do
+--         _ctx.space:update (t, {{1, "set", now}, {2, "add", 1}})
+--     end
+-- end
+--
+-- --
+-- -- Отбираем для модификации только записи у которых второе поле
+-- -- содержит время которое меньше текущего на один час
+-- --
+-- local function filter_tuples (_t, _ctx)
+--     return _t:u32field (1) < math.floor (os.ev_time () - 3600)
+-- end
+--
+-- --
+-- -- Выполняем запуск операций только для таблицы, объем распределённой
+-- -- памяти которой больше 100Мб
+-- --
+-- local function precondition (_ctx)
+--     if _ctx.space:slab_bytes () < 100*1024*1024 then
+--         _ctx.key = nil -- перезапуск итерирования
+--         return false
+--     end
+-- end
+--
 -- exp.start{
---    space = 1,
+--     --
+--     -- Таблица для обхода
+--     --
+--     space = 1,
 --
---      -- index to iterate, default is 0 - primary key
---    index = 1,
+--     --
+--     -- Индекс для обхода записей, по умолчанию 0 - первичный ключ
+--     --
+--     index = 1,
 --
---    filter = filter_tuples,
+--     --
+--     -- Функция отбора записей при обходе
+--     --
+--     filter = filter_tuples,
+--     --
+--     -- Альтернативно можно задать поле, которое должно быть 32-х битным
+--     -- временем в секундах и период устаревания, который может быть либо
+--     -- nil (тогда переод устаревания будет равен одному часу) либо числом
+--     -- секунд либо функцией, которая вернёт число секунд
+--     -- field  = 1,
+--     -- period = 3600, -- function (_t, _ctx) return ... end
 --
---      -- alternative way is to specify field (it should be 32bit timestamp) and period
---    -- field = 1,
---      -- period could be nil, number
---      -- or function(tuple, ctx) return period end
---    -- period = 3600,
+--     --
+--     -- Действие над записью
+--     --
+--     action = action_on_tuple,
+--     --
+--     -- Альтернативно можно задать действие сразу над пакетом записей
+--     --
+--     -- По умолчанию действием является удаление всех отобранных записей
+--     -- action_batch = action_on_batch,
 --
---      -- action to perform on tuple
---    action = action_on_tuple,
+--     --
+--     -- Направление обхода индекса
+--     --
+--     -- nil        - "whole" для первичного или хэш-индекса, "head" для вторичного
+--     --              древовидного индекса
+--     -- "whole"    - обход всей таблицы от начала к концу
+--     -- "head"     - для древовидного индекса "forward", всегда начинать с начала
+--     --              и останавливаться на паузу когда функция фильтрации вернула
+--     --              false
+--     -- "tail"     - для древовидного индекса "backward", всегда начинать с начала
+--                     и останавливаться на паузу когда функция фильтрации вернула
+--                     false
+--     -- "backward" - обходить весь древовидный индекс от конца к началу
+--     direction = "head",
 --
---      -- `action_batch` is action on whole batch of filtered records
---      -- `action` and `action_batch` are mutually exclusive
---      -- if neither `action` nor `action_batch` were specified,
---      --    then default `action_batch` deletes all filtered tuples
---    -- action_batch  = action_on_batch,
+--     --
+--     -- Количество записей за одну итерацию, по умолчанию 25
+--     --
+--     batch_size = 10,
 --
---      -- direction is a way to iterate index
---      -- `nil`      - 'whole' on primary or hash index, 'head' on secondary tree
---      -- 'whole'    - whole space
---      -- 'head'     - tree index forward, always restarting, pause when filter returns false
---      -- 'tail'     - tree index backward, always restarting, pause when filter returns false
---      -- 'backward' - whole tree index backward
---    direction = 'head',
+--     --
+--     -- Количество записей в секунду, по умолчанию 1000, может быть функцией
+--     -- принимающей на вход ctx, который содержит общее число отобранных
+--     -- записей за текущую итерацию
+--     --
+--     expires_per_second = 100,
 --
---      -- how many tuples perform per iteration, default is 25
---    batch_size = 10,
+--     --
+--     -- Что будет использоваться как "batch_size":
+--     --     "filter" - число вызовов функции фильтрации (по умолчанию)
+--     --     "batch"  - размер блока записей
+--     encount = "filter",
 --
---      -- how many tuples encount per second, default is 1000,
---      -- could be function taking ctx,
---      -- ctx will contain amount of filtered tuples in this iteration
---    expires_per_second = 100,
+--     --
+--     -- Имя цикла, по умолчанию string.format ("box_expire_%d", space.n)
+--     --
+--     name = "expire_space_1",
 --
---      -- what to encount in `batch_size`:
---      --   'filter' - encount calls to filter (default)
---      --   'batch'  - encount batch sizes
---    encount = 'filter',
+--     --
+--     -- precondition будет вызываться в начале каждой итерации, может
+--     -- добавлять данные в _ctx, может изменять _ctx.key (при установке
+--     -- _ctx.key в nil цикл будет перезапущен)
+--     --
+--     -- _ctx.key для хэш индекса содержит позицию, а для древовидного при
+--     -- итерировании в режиме "whole" и "backward" содержит текущую запись
+--     -- а при итерировании в режиме "head" и "tail" содержит true
+--     --
+--     -- При возврате nil или true ничего не происходит, при возврате false
+--     -- итерирование приостанавливается на 1 секунду и перезапускается
+--     -- (_ctx.key становится равным nil), при возврате числа итерирование
+--     -- приостанавливается на данное число секунд и после продолжается
+--     -- дальше
+--     --
+--     precondition = precondition,
 --
---      -- name of fiber loop
---      -- default is format('box_expire_%d', space)
---    name = 'expire_space_1',
---
---      -- `precondition` is called in start of each iteration,
---      -- may analize and add values to ctx
---      -- may analize and change ctx.key (if it sets key to nil, iteration restarts)
---      -- (key is position for hash index,
---      --  tuple for tree index when iterating 'whole' and 'backward',
---      --  and `true` when iteration 'head' or 'tail')
---      -- if returns nil or true, nothing happen
---      -- if returns false, iteration paused for a second and restarted (key becomes nil)
---      -- if returns number, iteration paused for this number of seconds and not restarted
---    precondition = precondition,
+--     --
+--     -- Список шардов, для которых будет выполняться заданный цикл
+--     --
+--     shards = {2, 4, 6}
 -- }
+--
 
-module(...)
+--
+-- Пакет определений модуля, возвращаемый функцией require
+--
+-- Весь функционал модуля доступен только через этот пакет
+--
+local __M = {}
 
-expires_per_second = 1000
-batch_size = 25
+--
+-- Подключаем дополнительные модули
+--
+local box  = require ("box")
+local loop = require ("box.loop")
 
--- every space modification must be done _outside_ of iterator running
-local function delete_batch(batch, ctx)
-    local key = {}
-    local pk = ctx.space:index(0)
-    for _, tuple in ipairs(batch) do
-        for i,pos in ipairs(pk.__field_indexes) do
-            key[i] = tuple:strfield(pos)
-        end
-        ctx.space:delete_noret(key)
-    end
+--
+-- Значения по умолчанию
+--
+local expires_per_second_def = 1000
+local batch_size_def = 25
+
+--
+-- По умолчанию выполняем удаление всех отобранных записей
+--
+local function delete_batch (_b, _ctx)
+	local pk = _ctx.space:index (0)
+	for _, t in ipairs (_b) do
+		_ctx.space:delete_noret (t:key (pk))
+	end
 end
 
-local function iter_batch(batch, ctx)
-    for _, tuple in ipairs(batch) do
-        ctx.conf.action(tuple, ctx)
-    end
+--
+-- Выполнение заданного действия для отобранных записей
+--
+local function do_batch (_b, _ctx)
+	for _, t in ipairs (_b) do
+		_ctx.conf.action (t, _ctx)
+	end
 end
 
-local function loop_inner(ushard, key, conf)
-    local space = ushard:object_space(conf.space)
-    local indx = space:index(conf.index)
-    local ctx = {space = space, ushard = ushard, conf = conf}
+--
+-- Выполнение одного шага итерирования
+--
+local function loop_inner (_u, _key, _conf)
+	local osp = _u:object_space (_conf.space)
+	local idx = osp:index (_conf.index)
+	local ctx = { ushard = _u, space = osp, conf = _conf }
 
-    if conf.precondition then
-        ctx.key = key
-        local sleep = conf.precondition(ctx)
-        key, ctx.key = ctx.key, nil
-        if sleep ~= nil then
-            assert(type(sleep) == 'boolean' or type(sleep) == 'number')
-            if sleep == false then
-                return nil, false
-            elseif type(sleep) == 'number' then
-                return key, sleep
-            end
-        end
-    end
+	--
+	-- Если задана функция проверки предварительных условий
+	--
+	if _conf.precondition then
+		--
+		-- Предварительно устанавливаем ключ в контексте
+		--
+		ctx.key = _key
 
-    local newkey = nil
-    local batch = {}
+		--
+		-- Вызываем функцию проверки предварительных условий
+		--
+		local sleep = _conf.precondition (ctx)
 
-    local count = 0
-    if indx:type() == "HASH" then
-        if conf.direction and conf.direction ~= 'whole' then
-            error(format("iterate non-whole hash index %d of space %d (conf.direction = %s)",
-                    conf.index, conf.space, conf.direction))
-        end
-        local nxt = nil
-        for tuple in indx:iter_from_pos(key or 0) do
-            if tuple ~= nil and conf.filter(tuple, ctx) then
-                insert(batch, tuple)
-            end
-            count = count + 1
-            if count == conf.batch_size then
-                newkey = indx:cur_iter()
-                break
-            end
-        end
-    else
-        local direction = conf.direction
-        if not direction then
-            direction = conf.index == 0 and 'whole' or 'head'
-        end
-        local nxt, ix
-        if direction == 'whole' then
-            nxt, ix = indx:iter(key)
-        elseif direction == 'backward' then
-            nxt, ix = indx:riter(key)
-        elseif direction == 'head' then
-            nxt, ix = indx:iter()
-        elseif direction == 'tail' then
-            nxt, ix = indx:riter()
-        else
-            error(format("unknown direction %s", direction))
-        end
-        for tuple in nxt, ix do
-            if conf.filter(tuple, ctx) then
-                insert(batch, tuple)
-            elseif direction == 'head' or direction == 'tail' then
-                break
-            end
-            count = count + 1
-            if count == conf.batch_size then
-                if direction ~= 'head' and direction ~= 'tail' then
-                    newkey = nxt(ix)
-                    if newkey ~= nil then
-                        newkey:make_long_living()
-                    end
-                else
-                    newkey = true
-                end
-                break
-            end
-        end
-    end
+		--
+		-- Ключ, который вернула precondition становится ключём с которого
+		-- начнётся очередной шаг итерирования
+		--
+		_key, ctx.key = ctx.key, nil
 
-    if #batch > 0 then
-        conf.action_batch(batch, ctx)
-    end
+		--
+		-- Если вернули булевское значение и оно равно false, то перезапускаем
+		-- цикл итерирования
+		--
+		if (type (sleep) == "boolean") then
+			if sleep == false then
+				return nil, false
+			end
+		--
+		-- Если вернули число, то выполняем задержку итерирования на заданное
+		-- число секунд и потом продолжаем дальше
+		--
+		elseif type (sleep) == "number" then
+			return _key, sleep
+		end
+	end
 
-    if newkey == nil then
-        return nil, nil
-    end
+	local newkey = nil
+	local batch  = {}
+	local count  = 0
 
-    local expires_per_second = conf.expires_per_second
-    if type(expires_per_second) == 'function' then
-        ctx.batch_size = #batch
-        expires_per_second = expires_per_second(ctx)
-        if expires_per_second < 1 then
-            expires_per_second = 1
-        end
-    end
-    if conf.encount == 'batch' then
-        return newkey, (#batch + 1)*conf.batch_size/((conf.batch_size + 1)*expires_per_second)
-    elseif conf.encount == 'filter' then
-        return newkey, (count + 1)*conf.batch_size/((conf.batch_size + 1)*expires_per_second)
-    else
-        error("who the f@ck changed conf.encount?")
-    end
+	--
+	-- Для хэш индексов
+	--
+	if idx:type() == "HASH" then
+		if _conf.direction and _conf.direction ~= "whole" then
+			error (string.format ("iterate non-whole hash index %d of space %d (direction = %s)",
+					_conf.index, _conf.space, _conf.direction))
+		end
+
+		local nxt = nil
+		for t in idx:iter_from_pos (_key or 0) do
+			if (t ~= nil) and _conf.filter (t, ctx) then
+				table.insert (batch, t)
+			end
+
+			count = count + 1
+			if count == _conf.batch_size then
+				newkey = idx:cur_iter ()
+				break
+			end
+		end
+
+	--
+	-- Для древовидных индексов
+	--
+	else
+		local direction = _conf.direction
+		if not direction then
+			direction = (_conf.index == 0) and "whole" or "head"
+		end
+
+		--
+		-- Начало очередного шага итерирования
+		--
+		local nxt, state
+		if direction == "whole" then
+			nxt, state = idx:iter (_key)
+		elseif direction == "backward" then
+			nxt, state = idx:riter (_key)
+		elseif direction == "head" then
+			nxt, state = idx:iter ()
+		elseif direction == "tail" then
+			nxt, state = idx:riter ()
+		else
+			error (string.format ("unknown direction %s", direction))
+		end
+
+		--
+		-- Начинаем сбор пакета записей
+		--
+		for t in nxt, state do
+			--
+			-- Если очередная запись нам подходит
+			--
+			if _conf.filter (t, ctx) then
+				table.insert (batch, t)
+			--
+			-- Если не подходит
+			--
+			elseif (direction == "head") or (direction == "tail") then
+				break
+			end
+
+			--
+			-- Текущее число отобранных записей
+			--
+			count = count + 1
+
+			--
+			-- Если набран весь пакет
+			--
+			if count == _conf.batch_size then
+				if (direction ~= "head") and (direction ~= "tail") then
+					newkey = nxt (state)
+					if newkey ~= nil then
+						newkey:make_long_living ()
+					end
+				else
+					newkey = true
+				end
+				break
+			end
+		end
+	end
+
+	--
+	-- Если какие-то записи были набраны
+	--
+	if #batch > 0 then
+		_conf.action_batch (batch, ctx)
+	end
+
+	--
+	-- Если итерирование завершено, то начинаем сначала после стандартного
+	-- времени ожидания
+	--
+	if newkey == nil then
+		return nil, nil
+	end
+
+	--
+	-- Количество записей в секунду
+	--
+	local expires_per_second = _conf.expires_per_second
+	if type (expires_per_second) == "function" then
+		ctx.batch_size = #batch
+		expires_per_second = expires_per_second (ctx)
+		if expires_per_second < 1 then
+			expires_per_second = 1
+		end
+	end
+
+	--
+	-- Считаем задержку между шагами итерирования
+	--
+	if _conf.encount == "batch" then
+		return newkey, (#batch + 1)*_conf.batch_size/((_conf.batch_size + 1)*expires_per_second)
+	elseif _conf.encount == "filter" then
+		return newkey, (count + 1)*_conf.batch_size/((_conf.batch_size + 1)*expires_per_second)
+	else
+		error ("unknown encount type")
+	end
 end
 
-local period_filter_mt = {
-    __call = function(filter, tuple, ctx)
-        return tuple:u32field(filter.field) < ev_now() - filter.period(tuple, ctx)
-    end
+--
+-- Функтор вычисления периода итерирования
+--
+local period_filter_mt =
+{
+	__call = function (_self, _t, _ctx)
+		return _t:u32field (_self.field) < (os.ev_now () - _self.period (_t, _ctx))
+	end
 }
 
-function start(n, conf)
-    if type(n) == 'table' then
-        assert(conf == nil)
-        conf = n
-    elseif type(conf) == 'function' then
-        conf = {space = n, filter = conf}
-    else
-        conf.space = n
-    end
-    if conf.filter == nil and conf.field then
-        local period = conf.period
-        if type(period) == 'number' then
-            period = function() return conf.period end
-        elseif period == nil then
-            period = function() return 0 end
-        end
-        conf.filter = setmetatable({
-            field = conf.field,
-            period = period,
-        }, period_filter_mt)
-    end
-    assert(conf.filter ~= nil)
-    if not conf.index then
-        conf.index = 0
-    end
-    if conf.action then
-        if conf.action_batch then
-            error("box.expire.start: either action or action_batch should be specified, not both")
-        end
-        conf.action_batch = iter_batch
-    end
-    if not conf.action_batch then
-        conf.action_batch = delete_batch
-    end
-    if not conf.expires_per_second then
-        conf.expires_per_second = expires_per_second
-    end
-    if not conf.batch_size then
-        conf.batch_size = batch_size
-    end
-    if not conf.encount then
-        conf.encount = 'filter'
-    else
-        assert(conf.encount == 'filter' or conf.encount == 'batch')
-    end
-    if not conf.name then
-        conf.name = 'box_expire_'..conf.space
-    end
-    conf.exec = loop_inner
-    loop.start(conf)
+--
+-- Запустить цикл
+--
+function __M.start (_n, _conf)
+	_conf = _conf or {}
+
+	--
+	-- Если _n это таблица, то это и есть конфигурация
+	--
+	if type (_n) == "table" then
+		_conf = _n
+	--
+	-- Если _conf это функция, то _n это номер таблицы а _conf это фильтр
+	--
+	elseif type (_conf) == "function" then
+		_conf = { space = _n, filter = _conf }
+	--
+	-- В остальных случаях _n это номер таблицы
+	--
+	else
+		_conf.space = _n
+	end
+
+	--
+	-- Настраиваем фильтр записей
+	--
+	if _conf.filter == nil then
+		if _conf.field == nil then
+			_conf.field = 0
+		end
+
+		local period = _conf.period
+		if period == nil then
+			period = function () return 0 end
+		elseif type (period) == "number" then
+			period = function () return _conf.period end
+		end
+
+		_conf.filter = setmetatable ({field  = _conf.field, period = period}, period_filter_mt)
+	end
+
+	--
+	-- Настраиваем фильтр
+	--
+	if not _conf.index then
+		_conf.index = 0
+	end
+
+	--
+	-- Проверяем, что action и actin_batch не заданы одновременно
+	--
+	if _conf.action then
+		if _conf.action_batch then
+			error ("box.expire.start: either action or action_batch should be specified, not both")
+		end
+
+		_conf.action_batch = do_batch
+	end
+
+	--
+	-- Если не задано, то задаём действие по умолчанию
+	--
+	if not _conf.action_batch then
+		_conf.action_batch = delete_batch
+	end
+
+	--
+	-- Количество записей в секунду
+	--
+	if not _conf.expires_per_second then
+		_conf.expires_per_second = expires_per_second_def
+	end
+
+	--
+	-- Размер пакета записей для обработки
+	--
+	if not _conf.batch_size then
+		_conf.batch_size = batch_size_def
+	end
+
+	--
+	-- Настраиваем способ расчёта задержки
+	--
+	if not _conf.encount then
+		_conf.encount = "filter"
+	end
+	assert ((_conf.encount == "filter") or (_conf.encount == "batch"))
+
+	--
+	-- Настраиваем имя цикла
+	--
+	if not _conf.name then
+		_conf.name = "box_expire_" .. _conf.space
+	end
+
+	--
+	-- Функция итерирования
+	--
+	_conf.exec = loop_inner
+
+	--
+	-- Запускаем цикл
+	--
+	loop.start (_conf)
 end
+
+--
+-- Возвращаем определения модуля как результат require
+--
+return __M

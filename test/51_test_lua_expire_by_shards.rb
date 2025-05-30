@@ -11,45 +11,44 @@ class Env < RunEnvBox
 	#
 	# Добавляем к инициализации окружения создание файла lua
 	#
-	task :setup => "box_init.lua"
+	task :setup => "run.lua"
 
 	#
 	# Файл lua, который будет автоматически загружаться сервером
 	#
-	file "box_init.lua" do
-		File.write "box_init.lua", <<~EOD
-			local box = require 'box'
-			local exp = require 'box.expire'
+	file "run.lua" do
+		File.write "run.lua", <<~EOD
+			local exp = require ("box.expire")
 
 			--
-			-- По очищаем записи с чётными ключами
+			-- Очищаем записи с чётными ключами
 			--
-			exp.start{
+			exp.start ({
 				name = "cleanup1",
 				space = 0,
 				index = 0,
 				batch_size = 10,
 				expires_per_second = 1,
 				shards = {0, 2},
-				filter = function(tuple, ctx)
-					return tuple:numfield (0)%2 == 0
+				filter = function (_t, _ctx)
+					return _t:numfield (1)%2 == 0
 				end
-			}
+			})
 
 			--
-			-- По очищаем записи с нечётными ключами
+			-- Очищаем записи с нечётными ключами
 			--
-			exp.start{
+			exp.start ({
 				name = "cleanup2",
 				space = 0,
 				index = 0,
 				batch_size = 10,
 				expires_per_second = 1,
 				shards = {1, 3},
-				filter = function(tuple, ctx)
-					return tuple:numfield (0)%2 ~= 0
+				filter = function (_t, _ctx)
+					return _t:numfield (1)%2 ~= 0
 				end
-			}
+			})
 		EOD
 	end
 

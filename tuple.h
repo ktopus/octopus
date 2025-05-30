@@ -64,39 +64,6 @@ enum object_type
 };
 
 /**
- * @brief Объект, размер данных которого меньше 256 байт
- */
-struct box_small_tuple
-{
-	/**
-	 * @brief Размер блока данных, который начинается с @a data
-	 */
-	uint8_t bsize;
-
-	/**
-	 * @brief Реальное количество полей объекта
-	 */
-	uint8_t cardinality;
-
-	/**
-	 * @brief Начало блока данных
-	 */
-	uint8_t data[0];
-};
-
-/**
- * @brief Указатель на объект, извлекаемый из tnt_object
- *
- * @param[in] obj указатель на tnt_object
- */
-#define box_small_tuple(_obj) ((struct box_small_tuple*)((_obj) + 1))
-
-/**
- * @brief Полный размер заголовка для компактной записи объекта
- */
-#define box_small_tuple_overhead (sizeof (struct tnt_object) + sizeof (struct box_small_tuple))
-
-/**
  * @brief Объект, размер данных которого больше 255 байт
  */
 struct box_tuple
@@ -128,6 +95,39 @@ struct box_tuple
  * @brief Полный размер заголовка для обычной записи объекта
  */
 #define box_tuple_overhead (sizeof (struct tnt_object) + sizeof (struct box_tuple))
+
+/**
+ * @brief Объект, размер данных которого меньше 256 байт
+ */
+struct box_small_tuple
+{
+	/**
+	 * @brief Размер блока данных, который начинается с @a data
+	 */
+	u8 bsize;
+
+	/**
+	 * @brief Реальное количество полей объекта
+	 */
+	u8 cardinality;
+
+	/**
+	 * @brief Начало блока данных
+	 */
+	u8 data[0];
+} __attribute__((packed));
+
+/**
+ * @brief Указатель на объект, извлекаемый из tnt_object
+ *
+ * @param[in] obj указатель на tnt_object
+ */
+#define box_small_tuple(_obj) ((struct box_small_tuple*)((_obj) + 1))
+
+/**
+ * @brief Полный размер заголовка для компактной записи объекта
+ */
+#define box_small_tuple_overhead (sizeof (struct tnt_object) + sizeof (struct box_small_tuple))
 
 /**
  * @brief Объявляем список (phi_cells), который предназначен для
@@ -282,7 +282,7 @@ void* tuple_data (struct tnt_object* _obj);
 /**
  * @brief Получить указатель на начало следующего поля объекта
  */
-void* next_field (void* _f);
+const void* next_field (const void* _f);
 
 /**
  * @brief Общий размер объекта, посчитанный по включённым в него полям
@@ -295,12 +295,12 @@ ssize_t fields_bsize (u32 _cardinality, const void* _data, u32 _len);
  * @param[in] _obj объект
  * @param[in] _i индекс поля
  */
-void* tuple_field (struct tnt_object* _obj, size_t _i);
+const void* tuple_field (struct tnt_object* _obj, size_t _i);
 
 /**
  * @brief Добавить объект в буфер вывода
  */
-void net_wbuf_add_tuple (struct net_wbuf* _wbuf, struct tnt_object* _obj);
+const void* net_wbuf_add_tuple (struct net_wbuf* _wbuf, struct tnt_object* _obj);
 
 /**
  * @brief Создать структуру box_phi для заданных индекса, объекта и операции

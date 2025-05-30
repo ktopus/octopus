@@ -8,22 +8,23 @@
  */
 #include <math.h>
 
-#import <util.h>
-#import <fiber.h>
-#import <say.h>
-#import <pickle.h>
-#import <assoc.h>
-#import <net_io.h>
-#import <index.h>
+#include <util.h>
+#include <fiber.h>
+#include <say.h>
+#include <pickle.h>
+#include <assoc.h>
+#include <net_io.h>
+#include <index.h>
 
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdbool.h>
 #include <errno.h>
 
-#import <mod/box/op.h>
-#import <mod/box/box.h>
-#import <mod/box/src-lua/moonbox.h>
+#include <mod/box/op.h>
+#include <mod/box/meta_op.h>
+#include <mod/box/box.h>
+#include <mod/box/src-lua/moonbox.h>
 
 #import <log_io_recovery.h>
 
@@ -49,7 +50,7 @@ object_space_l (Box* _box, int _n)
 	{
 		return object_space (_box, _n);
 	}
-	@catch (Error* e)
+	@catch (...)
 	{
 		return NULL;
 	}
@@ -114,15 +115,63 @@ box_is_primary (Box* _box)
 	return [[_box shard] role] == SHARD_ROLE_LEADER;
 }
 
-/**
- * @brief Закешировать длины и позиции полей записи в памяти нити
- */
+const void*
+luaT_tuple_field (u32 _bsize, int _cardinality, const void* _data, int _c, const void* _f)
+{
+	assert (_data);
+	assert (_cardinality > 0);
+
+	if ((_c < 0) || (_c > _cardinality))
+		raise_fmt ("%s: field count %d out of range [0, %d[", __func__, _c, _cardinality);
+
+	//
+	// Первое поле
+	//
+	const void* f = _f;
+	if (!f)
+		f = _data;
+
+	//
+	// Проверяем, что указатель на поле находится в преределах области данных
+	//
+	if ((f < _data) || (f >= (_data + _bsize)))
+		raise_fmt ("%s: field pointer %p out of range [%p, %p[", __func__, f, _data, _data + _bsize);
+
+	//
+	// Дальше для безопасности будем использовать буфер
+	//
+	struct tbuf b = TBUF (f, _bsize - (f - _data), NULL);
+
+	//
+	// Последовательно идём по всем полям пока не дойдём до поля
+	// с заданным индексом
+	//
+	while (_c-- > 0)
+		f = read_field (&b);
+
+	//
+	// Возвращаем указатель на найденное поле
+	//
+	return f;
+}
+
+u32
+luaT_tuple_field_size (const void* _f)
+{
+	if (!_f)
+		return 0;
+
+	const void* f = _f;
+	u32 len = LOAD_VARINT32 (f);
+	return (f - _f) + len;
+}
+
 u32*
-box_tuple_cache_update (int _cardinality, const unsigned char* _data)
+luaT_tuple_cache_update (int _cardinality, const void* _data)
 {
 	u32* cache = palloc (fiber->pool, 2*_cardinality*sizeof (u32));
 
-	const unsigned char* field = _data;
+	const void* field = _data;
 	for (int i = 0; i < _cardinality; ++i)
 	{
 		u32 len = LOAD_VARINT32 (field);
@@ -137,42 +186,21 @@ box_tuple_cache_update (int _cardinality, const unsigned char* _data)
 }
 
 /**
- * @brief Создать копию объекта в пуле памяти нити
- */
-struct tnt_object*
-box_small_tuple_palloc_clone (struct tnt_object* _obj)
-{
-	assert (_obj->type == BOX_SMALL_TUPLE);
-
-	int osize = sizeof (struct tnt_object) + sizeof (struct box_small_tuple) + tuple_bsize (_obj);
-	struct tnt_object *copy = palloc (fiber->pool, osize);
-	return memcpy (copy, _obj, osize);
-}
-
-/**
- * @brief Разместить копию объекта на стеке LUA
+ * @brief Разместить указатель на объект на стеке LUA
+ *
+ * Возвращается простой указатель на объект, так как в большинстве случаев
+ * он нужен только в пределах транзакции. Если он нужен дольше, то за это
+ * отвечает уже тот, кто вызвал операцию (см. dyn_tuple.lua:make_long_living).
  */
 static int
 push_obj (lua_State* _L, struct tnt_object* _obj)
 {
 	if (_obj)
 	{
-		switch (_obj->type)
-		{
-			case BOX_TUPLE:
-				object_incr_ref_autorelease (_obj);
-				lua_pushlightuserdata (_L, _obj);
-				return 1;
+		assert ((_obj->type == BOX_TUPLE) || (_obj->type == BOX_SMALL_TUPLE));
 
-			case BOX_SMALL_TUPLE:
-				_obj = box_small_tuple_palloc_clone (_obj);
-				lua_pushlightuserdata (_L, _obj);
-				return 1;
-
-			default:
-				assert (false && "unexpected tuple type");
-				break;
-		}
+		lua_pushlightuserdata (_L, _obj);
+		return 1;
 	}
 
 	return 0;
@@ -187,49 +215,6 @@ luaT_checkdata (lua_State* _L, int _idx, size_t* _len)
 	char* const* p = lua_topointer (_L, _idx);
 	*_len = luaL_checkinteger (_L, _idx + 1);
 	return *p;
-}
-
-/**
- * @brief Подождать завершения завершения реконфигурирования шарда
- *
- * Данная проверка полностью аналогична такой же для iproto-запросов
- * net_service_iproto_sharded_wait4alter. Все пояснения там. Единственная
- * разница в том, что здесь всегда блокируем/разблокируем шард в
- * разделяемом режиме.
- *
- * FIXME: можно попробовать сделать разделяемую функцию. Собственно нужно
- *        только передавать дополнительный параметр с режимом блокировки/
- *        разблокировки. Только непонятно, куда её пихать, может в log_io.*?
- */
-static bool
-box_wait4alter (u16 _sid)
-{
-	assert (_sid < MAX_SHARDS);
-
-	ev_tstamp deadline = ev_now () + 3*cfg.nop_submit_delay;
-	for (id<Shard> shard = rcvr_shard (_sid); shard; shard = rcvr_shard (_sid))
-	{
-		if ([shard committed:NULL] != (shard_alter|TAG_TYPE_XLOG))
-			break;
-
-		if ([shard role] != SHARD_ROLE_LEADER)
-			break;
-
-		if ([shard availability] != SHARD_AVAILABILITY_NO)
-			break;
-
-		if (deadline < ev_now ())
-			return false;
-
-		runlock (rcvr_lock (_sid));
-		int r = fiber_sleep (cfg.nop_submit_delay/4);
-		rlock (rcvr_lock (_sid));
-
-		if (r < 0)
-			return false;
-	}
-
-	return true;
 }
 
 /**
@@ -257,17 +242,27 @@ luaT_box_txn_alloc0 (lua_State* _L)
 	// в исключительном режиме
 	//
 	rlock (rcvr_lock (sid));
+	if (fiber_is_cancelled (fiber))
+	{
+		say_warn ("box._txn_alloc: can't lock shard %d, cancelled", sid);
+
+		runlock (rcvr_lock (sid));
+		lua_settop (_L, 0);
+		lua_pushnil (_L);
+		return lua_gettop (_L);
+	}
 
 	//
 	// Проверяем конфигурацию. Здесь возможна передача управления другим
 	// нитям на задержке между проверками подтверждения конфигурации и
 	// ожидании блокировки
 	//
-	if (!box_wait4alter (sid))
+	if (!rcvr_wait4alter (sid, false))
 	{
-		say_warn ("%s: shard:%"PRIu16" is not available for txn:%s", __func__,
+		say_warn ("box._txn_alloc: shard:%"PRIu16" is not available for txn:%s",
 				  sid, name ?: "noname");
 
+		runlock (rcvr_lock (sid));
 		lua_settop (_L, 0);
 		lua_pushnil (_L);
 		return lua_gettop (_L);
@@ -277,7 +272,30 @@ luaT_box_txn_alloc0 (lua_State* _L)
 	// Всё ок, можно начинать транзакцию с разблокировкой шарда по её
 	// завершении
 	//
-	struct box_txn* txn = box_txn_alloc (sid, name, true);
+	struct box_txn* txn = NULL;
+	@try
+	{
+		txn = box_txn_alloc (sid, name, true);
+	}
+	@catch (Error* e)
+	{
+		say_error ("box._txn_alloc: %s", [e reason]);
+		[e release];
+	}
+	@catch (...)
+	{
+		say_error ("box._txn_alloc: unknown error");
+	}
+
+	//
+	// Если не удалось создать транзакцию, то разблокируем шард
+	//
+	if (!txn)
+		runlock (rcvr_lock (sid));
+
+	//
+	// Возврат результата
+	//
 	lua_settop (_L, 0);
 	if (txn)
 		lua_pushlightuserdata (_L, txn);
@@ -336,10 +354,13 @@ luaT_box_txn_alloc (lua_State* _L)
 	//
 	if (!lua_isnumber (_L, 1))
 	{
-		lua_pushliteral (_L, "box._txn_alloc: first arg mus be number of shard");
+		lua_pushliteral (_L, "box._txn_alloc: first arg must be number of shard");
 		lua_error (_L);
 	}
 	{
+		//
+		// Проверяем что номер шарда является целым числом
+		//
 		lua_Number sid = lua_tonumber (_L, 1);
 		if (sid != floor (sid))
 		{
@@ -347,11 +368,23 @@ luaT_box_txn_alloc (lua_State* _L)
 			lua_error (_L);
 		}
 
+		//
+		// Проверяем идентификатор шарда
+		//
 		int isid = floor (sid);
 		if ((isid < 0) || (isid >= MAX_SHARDS))
 		{
 			lua_pushfstring (_L, "box._txn_alloc: shard number %d must be in range [0, %d[",
 							 isid, MAX_SHARDS);
+			lua_error (_L);
+		}
+
+		//
+		// Проверяем наличие шарда и его тип
+		//
+		if (!box_getSelfByID (isid, true))
+		{
+			lua_pushfstring (_L, "box._txn_alloc: none of local shard %d", isid);
 			lua_error (_L);
 		}
 	}
@@ -489,6 +522,349 @@ luaT_box_submit (lua_State* _L)
 }
 
 /**
+ * @brief Основное тело процедуры truncate, вызываемой из LUA-скриптов
+ *
+ * @return 0 при успешном удалении данных и -1 при невозможности удалить
+ *         данные (необходимо смотреть лог для более подробной информации)
+ *
+ * Повторные проверки требуются так как во время ожидания блокировок может
+ * быть изменена конфигурация шарда и его состояние
+ */
+static int
+luaT_box_truncate0 (lua_State* _L)
+{
+	assert (_L);
+	assert (_L != luaO_getrootL ());
+	assert (!fiber_is_sched ());
+
+	//
+	// Параметры функции
+	//
+	u16 sid = (u16)floor (lua_tonumber (_L, 1));
+	int n   = (int)floor (lua_tonumber (_L, 2));
+
+	//
+	// Захватываем исключительную блокировку шарда. Здесь возможна передача
+	// управления другим нитям на ожидании блокировки, если шард заблокирован
+	//
+	wlock (rcvr_lock (sid));
+	if (fiber_is_cancelled (fiber))
+	{
+		say_warn ("box._truncate: can't lock shard %d, cancelled", sid);
+
+		wunlock (rcvr_lock (sid));
+		lua_settop (_L, 0);
+		lua_pushinteger (_L, -1);
+		return lua_gettop (_L);
+	}
+
+	//
+	// Проверяем конфигурацию. Здесь возможна передача управления другим
+	// нитям на задержке между проверками подтверждения конфигурации и
+	// ожидании блокировки
+	//
+	if (!rcvr_wait4alter (sid, true))
+	{
+		say_warn ("box._truncate: shard:%"PRIu16" is not available", sid);
+
+		wunlock (rcvr_lock (sid));
+		lua_settop (_L, 0);
+		lua_pushinteger (_L, -1);
+		return lua_gettop (_L);
+ 	}
+
+	//
+	// Проверяем, что шард с заданным идентификатором существует
+	//
+	// Проверка должна выполняться после блокировки шарда, чтобы между
+	// проверкой и блокировкой он не был создан параллельной командой
+	//
+	Box* box = NULL;
+	if (!(box = box_getSelfByID (sid, true)))
+	{
+		say_warn ("box._truncate: shard:%"PRIu16" is not exists locally", sid);
+
+		wunlock (rcvr_lock (sid));
+		lua_settop (_L, 0);
+		lua_pushinteger (_L, -1);
+		return lua_gettop (_L);
+ 	}
+
+	//
+	// Изменять состояние таблицы может только лидер
+	//
+	if ([[box shard] role] != SHARD_ROLE_LEADER)
+	{
+		say_warn ("box._truncate: no leader of local shard %d", n);
+
+		wunlock (rcvr_lock (sid));
+		lua_settop (_L, 0);
+		lua_pushinteger (_L, -1);
+		return lua_gettop (_L);
+	}
+
+	//
+	// Пакуем параметры команды в буфер
+	//
+	// Используем функции упаковки вместо простого сохранения в массив
+	// чтобы гарантировать, что при чтении с помощью функций read_u32
+	// данные будут корректно распакованы
+	//
+	u32 data[/*n*/sizeof (u32) + /*flags*/sizeof (u32)] = {0};
+	struct tbuf buf = TBUF_BUF (data);
+	write_u32 (&buf, n);
+	write_u32 (&buf, 0);
+
+	//
+	// Создаём мета-транзакцию
+	//
+	assert (box->mtxn.box == NULL);
+	box->mtxn.op  = TRUNCATE;
+	box->mtxn.box = box;
+
+	@try
+	{
+		//
+		// Подготавливаемся к выполнению мета-команды
+		//
+		box_meta_prepare (&box->mtxn, &TBUF_BUFL (buf.ptr, tbuf_len (&buf)), NULL);
+		assert ([box opstate] == 0);
+
+		//
+		// Записываем изменения в журнал
+		//
+		if (![[box shard] submit:(box->mtxn.op<<5)|TAG_TYPE_XLOG len:tbuf_len (&buf) data:buf.ptr])
+		{
+			box_stat_sum (box, SUBMIT_ERROR, 1);
+
+			//
+			// Сохранить запись в журнале не удалось
+			//
+			iproto_raise (ERR_CODE_UNKNOWN_ERROR, "unable write wal row");
+		}
+	}
+	@catch (Error* e)
+	{
+		//
+		// Выводим ошибку в лог
+		//
+		say_error ("box._trnucate: error %s", [e reason]);
+		[e release];
+
+		//
+		// В случае ошибок на этапе подготовки выполнения мета-команды
+		// откатываем её
+		//
+		box_meta_rollback (&box->mtxn);
+
+		//
+		// Возвращаем ошибку выполнения команды
+		//
+		wunlock (rcvr_lock (sid));
+		lua_settop (_L, 0);
+		lua_pushinteger (_L, -1);
+		return lua_gettop (_L);
+	}
+	@catch (...)
+	{
+		//
+		// Выводим ошибку в лог
+		//
+		say_error ("box._truncate: unknown error");
+
+		//
+		// В случае ошибок на этапе подготовки выполнения мета-команды
+		// откатываем её
+		//
+		box_meta_rollback (&box->mtxn);
+
+		//
+		// Возвращаем ошибку выполнения команды
+		//
+		wunlock (rcvr_lock (sid));
+		lua_settop (_L, 0);
+		lua_pushinteger (_L, -1);
+		return lua_gettop (_L);
+	}
+
+	@try
+	{
+		//
+		// Подтверждаем выполнение команды. Возникающие здесь исключения
+		// считаем фатальной ошибкой, так как они возникли уже после записи
+		// информации о команде в журнал
+		//
+		box_meta_commit (&box->mtxn);
+	}
+	@catch (Error* e)
+	{
+		panic_exc_fmt (e, "can't handle exception after WAL write: %s", [e reason]);
+	}
+	@catch (...)
+	{
+		panic ("can't handle unknown exception after WAL write");
+	}
+
+	//
+	// Всё в порядке
+	//
+	wunlock (rcvr_lock (sid));
+	lua_settop (_L, 0);
+	lua_pushinteger (_L, 0);
+	return lua_gettop (_L);
+}
+
+/**
+ * @brief Удалить все данные из заданной таблицы заданного шарда
+ *
+ * В качестве параметров функции должны задаваться идентификатор шарда и
+ * номер таблицы.
+ */
+static int
+luaT_box_truncate (lua_State* _L)
+{
+	assert (_L);
+
+	//
+	// Удаление данных с помощью данной процедуры нельзя сделать в рамках
+	// транзакции ни запускаемой при обработке iproto-запросов ни отдельно
+	// из LUA-скрипта, так как в этом случае шард уже заблокирован в RLOCK
+	// режиме, а данная процедура требует WLOCK уровня блокировки
+	//
+	if (fiber->txn)
+	{
+		lua_pushstring (_L, "box._truncate: can't truncate object space inside transaction, "
+							"use admin interface or TRUNCATE iproto command");
+		lua_error (_L);
+	}
+
+	//
+	// Данная функция не может быть вызвана из корневого LUA-контекста
+	//
+	if (_L == luaO_getrootL ())
+	{
+		lua_pushfstring (_L, "box._truncate: can't be called from root LUA");
+		lua_error (_L);
+	}
+
+	//
+	// Данная функция не может быть вызвана из нити основного процесса
+	//
+	if (fiber_is_sched ())
+	{
+		lua_pushfstring (_L, "box._truncate: can't be called from sched fiber");
+		lua_error (_L);
+	}
+
+	//
+	// Функция вызывается с двумя параметрами
+	//
+	if (lua_gettop (_L) != 2)
+	{
+		lua_pushliteral (_L, "box._truncate: expect exactly two args");
+		lua_error (_L);
+	}
+
+	//
+	// Первым параметром должен быть идентификатор шарда
+	//
+	if (!lua_isnumber (_L, 1))
+	{
+		lua_pushliteral (_L, "box._truncate: expect number of shard");
+		lua_error (_L);
+	}
+
+	Box* box = NULL;
+	{
+		//
+		// Проверяем что номер шарда является целым числом
+		//
+		lua_Number sid = lua_tonumber (_L, 1);
+		if (sid != floor (sid))
+		{
+			lua_pushfstring (_L, "box._truncate: shard number %f must be an integer", sid);
+			lua_error (_L);
+		}
+
+		//
+		// Проверяем идентификатор шарда
+		//
+		int isid = floor (sid);
+		if ((isid < 0) || (isid >= MAX_SHARDS))
+		{
+			lua_pushfstring (_L, "box._truncate: shard number %d must be in range [0, %d]",
+							 isid, MAX_SHARDS - 1);
+			lua_error (_L);
+		}
+
+		//
+		// Проверяем наличие шарда и его тип
+		//
+		if (!(box = box_getSelfByID (isid, true)))
+		{
+			lua_pushfstring (_L, "box._truncate: shard %d is not exists locally", isid);
+			lua_error (_L);
+		}
+
+		//
+		// Изменять состояние может только лидер
+		//
+		if ([[box shard] role] != SHARD_ROLE_LEADER)
+		{
+			lua_pushfstring (_L, "box._truncate: no leader of local shard %d", isid);
+			lua_error (_L);
+		}
+	}
+
+	//
+	// Вторым параметром должен быть идентификатор таблицы
+	//
+	if (!lua_isnumber (_L, 2))
+	{
+		lua_pushliteral (_L, "box._truncate: expect number of object space");
+		lua_error (_L);
+	}
+	{
+		//
+		// Проверяем что номер таблицы является целым числом
+		//
+		lua_Number n = lua_tonumber (_L, 2);
+		if (n != floor (n))
+		{
+			lua_pushfstring (_L, "box._truncate: object space number %f must be an integer", n);
+			lua_error (_L);
+		}
+
+		//
+		// Проверяем идентификатор таблицы
+		//
+		int in = floor (n);
+		if ((in < 0) || (in >= OBJECT_SPACE_MAX))
+		{
+			lua_pushfstring (_L, "box._truncate: object space number %d must be in range [0, %d]",
+							 in, OBJECT_SPACE_MAX - 1);
+			lua_error (_L);
+		}
+
+		//
+		// Проверяем наличие таблицы
+		//
+		if (!box->object_space_registry[in])
+		{
+			lua_pushfstring (_L, "box._truncate: object space %d in shard %d is not exists",
+							 in, [[box shard] id]);
+			lua_error (_L);
+		}
+	}
+
+	//
+	// Передаём управление второй части функции
+	//
+	fiber->Lyield = luaT_box_truncate0;
+	return lua_yield (_L, lua_gettop (_L));
+}
+
+/**
  * @brief Точка входа из LUA-скриптов для изменения данных
  *
  * Добавляет заданную операцию в транзакцию, связанную с данной нитью
@@ -569,6 +945,7 @@ luaT_box_init ()
 		{
 			{"_txn_alloc", luaT_box_txn_alloc},
 			{"_submit"   , luaT_box_submit   },
+			{"_truncate" , luaT_box_truncate },
 			{"_dispatch" , luaT_box_dispatch },
 			{NULL, NULL}
 		};
@@ -730,10 +1107,7 @@ box_dispatch_lua (struct net_wbuf* _wbuf, const struct iproto* _req)
 		static int g_box_entry_i = -1;
 		if (g_box_entry_i < 0)
 		{
-			lua_getglobal (L, "box");
-			lua_getfield (L, -1, "entry");
-			lua_remove (L, -2);
-
+			luaO_getglobal (L, "__M_box", "__entry__");
 			g_box_entry_i = luaL_ref (L, LUA_REGISTRYINDEX);
 		}
 
@@ -829,7 +1203,7 @@ box_dispatch_lua (struct net_wbuf* _wbuf, const struct iproto* _req)
 			//
 			// Пересчитываем параметры ответа
 			//
-			iproto_reply_fixup (_wbuf, reply);
+			iproto_fixup (_wbuf, (struct iproto*)reply);
 		}
 	}
 
