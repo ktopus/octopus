@@ -161,17 +161,17 @@ struct MC_Param
  * Копируем запись в буфер ради возможности слияния нескольких векторов
  * в один.
  */
-#define MC_ADD_IOV_LIT(__wbuf, __msg) \
-	net_wbuf_add_iov_dup ((__wbuf), (__msg), sizeof (__msg) - 1)
+#define MC_ADD_LIT(__wbuf, __msg) \
+	net_wbuf_add_dup ((__wbuf), (__msg), sizeof (__msg) - 1)
 
 /**
  * @brief Вывод сообщения в буфер с проверкой флага
  */
-#define MC_ADD_IOV_LIT_NR(__noreply, __wbuf, __msg) \
+#define MC_ADD_LIT_NR(__noreply, __wbuf, __msg) \
 	({ \
 		if (!(__noreply)) \
 		{ \
-			MC_ADD_IOV_LIT ((__wbuf), (__msg)); \
+			MC_ADD_LIT ((__wbuf), (__msg)); \
 		} \
 	})
 
