@@ -10,12 +10,12 @@
 /**
  * @brief Таймаут ожидания установки соединения
  */
-#define NET_EGRESS_CONNECTION_TIMEOUT (1)
+#define NET_EGRESS_CONNECTION_TIMEOUT (1.0)
 
 /**
  * @brief Таймаут перед попыткой повторной переустановки соединения
  */
-#define NET_EGRESS_RETRY_TIMEOUT (0.5)
+#define NET_EGRESS_RETRY_TIMEOUT (1.0)
 
 @implementation net_egress
 /**
@@ -99,6 +99,7 @@ net_egress_ready (ev_io* _ev, int _events _unused_)
 	assert (_ev->fd >= 0);
 
 	struct net_egress* self = container_of (_ev, struct net_egress, m_ready);
+	assert (self->m_connection >= 0);
 	assert (_ev->fd == self->m_connection);
 
 	//
@@ -134,7 +135,7 @@ init_with_addr:(const struct sockaddr_in*)_addr
 	//
 	// Сразу запускаем установку соединения
 	//
-	net_egress_connect (self);
+	net_egress_timeout (&m_timeout, EV_TIMER);
 	return self;
 }
 
@@ -179,34 +180,6 @@ net_egress_addr (net_egress* _e)
 	assert (_e);
 
 	return &_e->m_addr;
-}
-
-void
-net_egress_connect (net_egress* _e)
-{
-	assert (_e);
-
-	//
-	// Если соединения ещё нет
-	//
-	if (net_io_getfd (_e) < 0)
-	{
-		//
-		// Если мы ещё не находимся в процессе установки соединения
-		//
-		if (_e->m_connection < 0)
-		{
-			//
-			// Даже если таймер на переустановку соединения запущен, то
-			// останавливаем его
-			//
-			ev_timer_stop (&_e->m_timeout);
-			//
-			// Принудильно запускаем переустановку соединения
-			//
-			net_egress_timeout (&_e->m_timeout, EV_TIMER);
-		}
-	}
 }
 @end
 

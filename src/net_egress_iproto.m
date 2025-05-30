@@ -23,14 +23,17 @@
  * @brief Максимальное время ожидания ответа
  *
  * Сейчас берём максимальный из двух таймаутов:
- *     1. время ожидания кворума для RAFT
+ *     1. полуторное время ожидания кворума для RAFT (полуторное потому, что
+ *        при проксировании время ожидания ответа должно быть больше чем время
+ *        ожидания кворума, иначе можем не дождаться ответа, который точно должен
+ *        придти)
  *     2. время ожидания ответа по умолчанию
  *
  * Формула такой и должна оставаться (иначе неправильной конфигурацией
  * можно полностью вывести инстанс из строя), однако возможно стоит
  * вынести время ожидания ответа по умолчанию в конфигурацию.
  */
-#define REPLIES_TIMEOUT (MAX (cfg.quorum_replies_timeout, REPLIES_TIMEOUT_DEFAULT))
+#define REPLIES_TIMEOUT (MAX (cfg.quorum_replies_timeout*1.5, REPLIES_TIMEOUT_DEFAULT))
 
 /**
  * @brief Общий список всех установленных исходящих соединений
@@ -709,10 +712,7 @@ net_egress_iproto_connect (const struct sockaddr_in* _addr)
 	LIST_FOREACH (eg, &g_net_egress_iproto_list, m_link)
 	{
 		if (memcmp (net_egress_addr (eg), _addr, sizeof (*_addr)) == 0)
-		{
-			net_egress_connect (eg);
 			return [eg retain];
-		}
 	}
 
 	return [[net_egress_iproto alloc] init_with_addr:_addr];
