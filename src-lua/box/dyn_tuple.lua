@@ -105,10 +105,10 @@ local datacast_type_cache = setmetatable ({},
 -- Сформировать ключ по заданному индексу для записи, которая представлена
 -- таблицей с целочисленными индексами
 --
--- Учитываем, что поля записей имеют индексы в диапазоне [1, cardinality],
+-- Работает для записей, которые имеют индексы в диапазоне [1, cardinality],
 -- а индексы в конфигурации индекса в диапазоне [0, cardinality - 1]
 --
-function __M.key (_t, _ix)
+local function __key (_t, _ix)
 	assert ((_t ~= nil) and (type (_t) == 'table'))
 	assert (_ix ~= nil)
 
@@ -154,7 +154,7 @@ local __tuple_table_op =
 	--
 	-- Ключ для записи
 	--
-	key = __M.key,
+	key = __key,
 
 	--
 	-- Вывести таблицу как запись в буфер
@@ -240,6 +240,28 @@ function __M.tuple (...)
 end
 
 --
+-- Функция преобразования tnt_object в указатель на запись
+--
+local function __tuple (_o)
+	assert (_o ~= nil)
+
+	--
+	-- Получаем указатель на внутренние данные записи (после
+	-- struct tnt_object) с преобразованием к нужному типу
+	--
+	local tuple = nil
+	if (ffi.C.object_type (_o) == ffi.C.BOX_TUPLE) then
+		tuple = ffi.cast (box_tuplep_t, _o + 1)
+	elseif (ffi.C.object_type (_o) == ffi.C.BOX_SMALL_TUPLE) then
+		tuple = ffi.cast (box_small_tuplep_t, _o + 1)
+	else
+		error ("unknown tuple type " .. ffi.C.object_type (_o))
+	end
+
+	return tuple
+end
+
+--
 -- Таблица методов для работы с записью в виде константного блока данных
 --
 local __tuple_const_op =
@@ -250,23 +272,7 @@ local __tuple_const_op =
 	-- Работает только для записей, обёрнутых в структуру tnt_object.
 	--
 	raw_tuple = function (_self)
-		local tuple = nil
-
-		--
-		-- Получаем указатель на внутренние данные записи (после
-		-- struct tnt_object) с преобразованием к нужному типу
-		--
-		if (_self.__obj ~= nil) then
-			if (ffi.C.object_type (_self.__obj) == ffi.C.BOX_TUPLE) then
-				tuple = ffi.cast (box_tuplep_t, _self.__obj + 1)
-			elseif (ffi.C.object_type (_self.__obj) == ffi.C.BOX_SMALL_TUPLE) then
-				tuple = ffi.cast (box_small_tuplep_t, _self.__obj + 1)
-			else
-				error ("unknown tuple type " .. _self.__obj.type)
-			end
-		end
-
-		return tuple
+		return __tuple (_self.__obj)
 	end,
 
 	--
@@ -665,7 +671,7 @@ local __tuple_const_op =
 	--
 	-- Ключ для записи
 	--
-	key = __M.key,
+	key = __key,
 
 	--
 	-- Добавить запись в буфер
@@ -751,14 +757,33 @@ local __tuple_const_mt =
 }
 
 --
--- Создать LUA-переменную, описывающую заданную запись
+-- Функция преобразования tnt_object в LUA-переменную записи версии 1
 --
-local function meta (_obj, _cardinality, _data, _bsize)
+function __M.object_v1 (_o)
+	if _o == nil then
+		return nil
+	end
+
+	--
+	-- На вход поступает нетипизированный указатель, преобразуем его
+	-- в указатель на тип
+	--
+	local o = ffi.cast (object_ptr_t, _o)
+
+	--
+	-- Получаем указатель на внутренние данные записи (после struct tnt_object)
+	-- с преобразованием к нужному типу
+	--
+	local tuple = __tuple (o)
+
+	--
+	-- Возвращаем переменную LUA, через которую удобно работать с записью
+	--
 	return setmetatable ({
-							__obj       = _obj,
-							bsize       = _bsize,
-							cardinality = _cardinality,
-							data        = _data
+							__obj       = o,
+							bsize       = tuple.bsize,
+							cardinality = tuple.cardinality,
+							data        = tuple.data
 						 },
 						 __tuple_const_mt)
 end
@@ -795,52 +820,6 @@ function __M.isTuple (_v)
 				((getmetatable (_v) == __tuple_const_mt) or
 				 (getmetatable (_v) == __tuple_table_mt))
 end
-
---
--- Преобразовать запись типа BOX_TUPLE во внутреннем формате в LUA-переменную
---
--- Гарантированное время жизни версии объекта -- до конца транзакции. После
--- её завершения данную LUA переменную использовать нельзя. Если нужно дольше,
--- то следует использовать make_long_living
---
-local function box_tuple_cast (_obj)
-	--
-	-- Получаем указатель на внутренние данные записи (после struct tnt_object)
-	--
-	local tuple = ffi.cast (box_tuplep_t, _obj + 1)
-
-	--
-	-- Взвращаем переменную LUA, через которую удобно работать с записью
-	--
-	return meta (_obj, tonumber (tuple.cardinality), tuple.data, tonumber (tuple.bsize))
-end
-
---
--- Преобразовать запись типа BOX_SMALL_TUPLE во внутреннем формате в
--- LUA-переменную
---
--- Гарантированное время жизни версии объекта -- до конца транзакции. После
--- её завершения данную LUA переменную использовать нельзя. Если нужно дольше,
--- то следует использовать make_long_living
---
-local function box_small_tuple_cast (_obj)
-	--
-	-- Получаем указатель на внутренние данные записи (после struct tnt_object)
-	--
-	local tuple = ffi.cast (box_small_tuplep_t, _obj + 1)
-
-	--
-	-- Возвращаем переменную LUA, через которую удобно работать с записью
-	--
-	return meta (_obj, tonumber (tuple.cardinality), tuple.data, tonumber (tuple.bsize))
-end
-
---
--- Добавляем функции преобразования записей из внутреннего формата в
--- LUA-переменную через функцию object() в глобальную таблицу
---
-object_cast[ffi.C.BOX_TUPLE]       = box_tuple_cast
-object_cast[ffi.C.BOX_SMALL_TUPLE] = box_small_tuple_cast
 
 --
 -- Возвращаем определения модуля как результат require

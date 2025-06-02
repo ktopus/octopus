@@ -30,7 +30,7 @@ local typemap =
 }
 
 --
--- Импортируем определения функций
+-- Экпортируем определения функций для вызова через EXEC_LUA*
 --
 user_proc.iterator       = dmp.iterator
 user_proc.get_all_tuples = dmp.get_all_tuples

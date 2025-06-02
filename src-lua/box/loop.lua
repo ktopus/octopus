@@ -270,9 +270,7 @@ function __M.start (_conf)
 	--
 	-- Конфигурацию пользователя переносим в таблицу user
 	--
-	for k,v in pairs (_conf) do
-		newconf.user[k] = v
-	end
+	newconf.user = _conf
 
 	--
 	-- Сбрасываем ссылку на функцию итерирования

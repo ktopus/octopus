@@ -50,14 +50,14 @@
 Failed with: {code: 0x401, message: 'TXN is readonly
 stack traceback:
 	[C]: in function '_dispatch'
-	mod/box/src-lua/box.lua:354: in function 'update'
+	mod/box/src-lua/box.lua:248: in function 'update'
 	box_init.lua:18: in function 'proc'
 	mod/box/src-lua/box.lua:808: in function <mod/box/src-lua/box.lua:784>'}
 # master.lua_ro("user_proc.update", "0", "3")
 Failed with: {code: 0x401, message: 'TXN is readonly
 stack traceback:
 	[C]: in function '_dispatch'
-	mod/box/src-lua/box.lua:354: in function 'update'
+	mod/box/src-lua/box.lua:248: in function 'update'
 	box_init.lua:18: in function 'proc'
 	mod/box/src-lua/box.lua:808: in function <mod/box/src-lua/box.lua:784>'}
 # master.lua("user_proc.error", "0")

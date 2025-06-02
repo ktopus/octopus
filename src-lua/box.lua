@@ -33,7 +33,7 @@ local tpl  = require ("box.dyn_tuple")
 local bop  = require ("box.op")
 
 ffi.cdef[[
-	struct BasicIndex;
+	struct Index;
 	struct object_space
 	{
 		int n;
@@ -41,7 +41,7 @@ ffi.cdef[[
 		int statbase;
 		size_t obj_bytes;
 		size_t slab_bytes;
-		const struct BasicIndex* index[10];
+		const struct Index* index[32];
 	};
 
 	struct Box;
@@ -170,6 +170,7 @@ local __osp_op =
 		-- Иначе кэшируем индекс и возвращаем его
 		--
 		local ix = idx.cast (_self.__ptr.index[_i])
+		ix.__object  = _self.__object
 		ix.__visible = ffi.C.box_tuple_visible
 		_self.__indexes[_i] = ix
 		return ix
@@ -244,7 +245,7 @@ for _, v in pairs{"add", "replace", "delete", "update"} do
 	-- Операция с возвратом результата
 	--
 	__osp_op[v .. "_ret"] = function (_self, ...)
-		return object (blb._dispatch (op (1 --[[ flags = BOX_RETURN_TUPLE ]], _self.n, ...)))
+		return _self.__object (blb._dispatch (op (1 --[[ flags = BOX_RETURN_TUPLE ]], _self.n, ...)))
 	end
 
 	--
@@ -309,6 +310,7 @@ local __ushard_op =
 		--
 		local space = setmetatable
 						({
+							__object    = _self.__object,
 							__ptr       = osp,
 							n           = osp.n,
 							cardinality = osp.cardinality,
@@ -340,28 +342,19 @@ local __ushard_op =
 --
 for _, v in pairs{"add", "replace", "delete", "update"} do
 	--
-	-- Функция упаковки данных операции
-	--
-	local op = bop[v]
-
-	--
 	-- Операция с возвратом результата
 	--
-	-- Реализуем напрямую а не через object_space так как так удобнее и
-	-- быстрее
-	--
 	__ushard_op[v .. "_ret"] = function (_self, _n, ...)
-		return object (blb._dispatch (op (1, _n, ...)))
+		local osp = _self:object_space (_n)
+		return osp[v .. "_ret"] (osp, ...)
 	end
 
 	--
 	-- Операция без возврата результата
 	--
-	-- Реализуем напрямую а не через object_space так как так удобнее и
-	-- быстрее
-	--
 	__ushard_op[v .. "_noret"] = function (_self, _n, ...)
-		blb._dispatch (op (0, _n, ...))
+		local osp = _self:object_space (_n)
+		osp[v .. "_noret"] (osp, ...)
 	end
 end
 
@@ -385,9 +378,9 @@ local __ushard_mt = {
 }
 
 --
--- Кэш шардов
+-- Кэш шардов для интерфейсов версии 1
 --
-local ushards = {}
+local ushards_v1 = {}
 
 --
 -- Текущий шард
@@ -405,17 +398,18 @@ function __M.ushard ()
 	local version = ffi.C.box_version ()
 	assert (version >= 0)
 
-	local cached = ushards[i]
+	local cached = ushards_v1[i]
 	if (cached == nil) or (cached.__version ~= version) then
-		ushards[i] = setmetatable
+		ushards_v1[i] = setmetatable
 						({
+							__object  = tpl.object_v1,
 							__ptr     = ffi.C.shard_box (),
 							__spaces  = {},
 							__version = version
 						}, __ushard_mt)
 	end
 
-	return ushards[i]
+	return ushards_v1[i]
 end
 
 --
@@ -747,6 +741,12 @@ fbr.loop ("box_cache_clear", function ()
 -- Список функций для вызова со специальной передачей параметров и упаковкой
 -- результата в буфер вывода
 --
+-- Задаём специальный режим связи с данными в таблице при которой если на
+-- ключ таблицы остаётся ссылка только в данной таблице, то данные будут
+-- удалены при сборке мусора. Таким образом когда функция, обёрнутая во
+-- wrap, будет удалена из всех мест кроме данной таблицы то она будет
+-- удалена и из данной таблицы
+--
 local wrapped = setmetatable ({}, {__mode = "k"})
 
 --
@@ -792,23 +792,23 @@ function __M_box.__entry__ (_name, _out, _req, ...)
 	--
 	local proc = fn_cache[_name]
 	--
-	-- Вариант способа вызова и возврата результата
+	-- Версия способа вызова и возврата результата
 	--
 	local wrap = wrapped[proc]
 	--
-	-- Если используется вызов с упаковкой результата через доп.функцию
+	-- Если используется версионированный вызов функции
 	--
 	if wrap then
 		local rcode, res
 		--
-		-- Если используется вызов функции с передачей шарда в качестве
-		-- первого параметра
+		-- Если используется вызов функции с передачей шарда версии 0 в
+		-- качестве первого параметра
 		--
-		if wrap == true then
+		if wrap == 0 then
 			rcode, res = proc (__M.ushard (), ...)
 		--
 		-- Иначе используется вызов функции только с передачей заданных
-		-- в запросе параметров
+		-- в запросе параметров без шарда
 		--
 		else
 			rcode, res = proc (...)
@@ -827,8 +827,8 @@ function __M_box.__entry__ (_name, _out, _req, ...)
 	end
 
 	--
-	-- Просто вызваем функцию, которая должна самостоятельно упаковать
-	-- код ответа и результат в буфер для передачи клиенту
+	-- Иначе просто вызваем функцию, которая должна самостоятельно разобрать
+	-- параметры и упаковать код ответа с результатом в выходной буфер
 	--
 	add_stat_exec_lua ("not_wrapped")
 	add_stat_exec_lua (_name .. ".not_wrapped")
@@ -837,28 +837,44 @@ function __M_box.__entry__ (_name, _out, _req, ...)
 end
 
 --
--- Старая версия передачи параметров в функцию (без шарда)
+-- Версия передачи параметров в функцию без шарда, но с упаковкой результатов
+-- в выходной буфер через специальную функцию append (wrap_N(o)U(shard))
 --
-function __M.wrap_old (_proc)
+function __M.wrap_vNU (_proc)
 	if type (_proc) ~= "function" then
 		return nil
 	end
 
-	wrapped[_proc] = false
+	wrapped[_proc] = -1
 	return _proc
 end
 
 --
--- Новая версия передачи параметров в функцию (с шардом)
+-- Версия передачи параметров в функцию с шардом версии 0 и с упаковкой
+-- результатов в выходной буфер через специальную функцию append
 --
-function __M.wrap (_proc)
+function __M.wrap_v0 (_proc)
 	if type (_proc) ~= "function" then
 		return nil
 	end
 
-	wrapped[_proc] = true
+	wrapped[_proc] = 0
 	return _proc
 end
+
+--
+-- Для совместимости даём возможность использовать версию без шарда
+-- и под именем wrap_old
+--
+-- Сейчас считается что это не устаревший, а просто один из вариантов
+-- вызовов процедуры
+--
+__M.wrap_old = __M.wrap_vNU
+
+--
+-- Для совместимости в качестве базовой используем версию wrap_v0
+--
+__M.wrap = __M.wrap_v0
 
 --
 -- Возвращаем определения модуля как результат require

@@ -317,7 +317,7 @@
 [["abc", "defg", "foobar"], ["abc", "defg"], ["abc"]]
 
 # box.lua("user_proc.test2")
-[["cdata<const struct BasicIndex *>: 0xPTR", "cdata<const struct BasicIndex *>: 0xPTR", "\x01"]]
+[["cdata<const struct Index *>: 0xPTR", "cdata<const struct Index *>: 0xPTR", "\x01"]]
 
 # box.lua("user_proc.test3")
 [["cdata<struct box_small_tuple *>: 0xPTR", "11", "11"]]
