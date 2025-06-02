@@ -29,7 +29,6 @@ local fbl  = require ("fiber.lib")
 -- Подключаем часть функций через ffi
 --
 ffi.cdef [[
-	unsigned oc_coro_switch_cnt ();
 	u32 luaO_fiber ();
 	int luaO_fiber_is_cancelled (u32 _fid);
 	void luaO_fiber_wake (u32 _fid, void* _msg);
@@ -83,13 +82,6 @@ __M.sleep = fbl.sleep
 -- Здесь несовместимость, раньше это было поле, а сейчас функция
 --
 __M.current = ffi.C.luaO_fiber
-
---
--- Текущее значение счётчика переключения контекста
---
--- Здесь несовместимость, раньше это было поле, а сейчас функция
---
-__M.switch_cnt = ffi.C.oc_coro_switch_cnt
 
 --
 -- Запросить прерывание заданной нити

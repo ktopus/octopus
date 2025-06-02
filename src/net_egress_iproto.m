@@ -15,27 +15,6 @@
 #include <log_io_recovery.h>
 
 /**
- * @brief Максимальное время ожидания ответа по умолчанию в секундах
- */
-#define REPLIES_TIMEOUT_DEFAULT (2.0)
-
-/**
- * @brief Максимальное время ожидания ответа
- *
- * Сейчас берём максимальный из двух таймаутов:
- *     1. полуторное время ожидания кворума для RAFT (полуторное потому, что
- *        при проксировании время ожидания ответа должно быть больше чем время
- *        ожидания кворума, иначе можем не дождаться ответа, который точно должен
- *        придти)
- *     2. время ожидания ответа по умолчанию
- *
- * Формула такой и должна оставаться (иначе неправильной конфигурацией
- * можно полностью вывести инстанс из строя), однако возможно стоит
- * вынести время ожидания ответа по умолчанию в конфигурацию.
- */
-#define REPLIES_TIMEOUT (MAX (cfg.quorum_replies_timeout*1.5, REPLIES_TIMEOUT_DEFAULT))
-
-/**
  * @brief Общий список всех установленных исходящих соединений
  *
  * Исходящих соединений как правило немного, поэтому не заморачиваемся
@@ -466,7 +445,7 @@ net_egress_iproto_send0 (net_egress_iproto* _self, u16 _wrap, const struct iprot
 	// и не чистить каждый раз при отправке, но и так тоже хорошо,
 	// чистка это очень быстро
 	//
-	net_egress_iproto_future_cleanup (_self, REPLIES_TIMEOUT);
+	net_egress_iproto_future_cleanup (_self, cfg.reply_timeout);
 
 	//
 	// Выходной буфер соединения
@@ -549,7 +528,7 @@ net_egress_iproto_cleanup (ev_timer* _ev, int _revents _unused_)
 {
 	struct net_egress_iproto* self = container_of (_ev, net_egress_iproto, m_cleanup_ev);
 
-	net_egress_iproto_future_cleanup (self, REPLIES_TIMEOUT);
+	net_egress_iproto_future_cleanup (self, cfg.reply_timeout);
 }
 
 -(id)

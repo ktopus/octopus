@@ -967,68 +967,108 @@ raft_msg_reply_get (struct iproto* _msg)
  * @param[in] _mbox список рассылки на котором ждём ответы
  * @param[in] _votes число уже имеющихся положительных ответов на момент вызова
  *                   данной функции
+ * @param[in] _quorum минимально необходимое количество положительных ответов
  * @param[inout] _max_term максимальный выборный срок ответивших инстансов,
  *                         может быть NULL, если данный параметр не интересен
  *                         в точке вызова
  *
  * @return общее число положительно проголосовавших за запрос (включая
- *         @a _votes)
+ *         начальне значение @a _votes)
  */
 static int
-raft_wait4replies (struct iproto_mbox* _mbox, u16 _sid, int _votes, u64* _max_term)
+raft_wait4replies (struct iproto_mbox* _mbox, u16 _sid, int _votes, int _quorum, u64* _max_term)
 {
 	assert (_mbox);
 	assert (_sid < MAX_SHARDS);
 
 	//
-	// Ждём заданное время или все ответы. Если нас прервали, то возвращаем
-	// 0 как результат
+	// Итоговое время завершения ожидания ответов
 	//
-	if (iproto_mbox_wait (_mbox, 0, cfg.quorum_replies_timeout) < 0)
-		return 0;
+	ev_tstamp deadline = ev_now () + cfg.quorum_replies_timeout;
 
 	//
-	// Здесь нам не важно истёк ли таймаут или мы получили все ответы. Нужно
-	// обработать все что успели получить
+	// Если задано время ожидания всех ответов
 	//
-	while (mbox_count (_mbox) > 0)
+	if (cfg.all_replies_timeout >= BACKEND_MINTIME)
 	{
 		//
-		// Извлекаем очередной ответ и декодируем его
+		// Ждём ответы на все отправленные запросы заданное время. Если
+		// ожидание было прервано, то завершаемся с нулевым количеством
+		// голосов
 		//
-		struct raft_msg_reply* reply = raft_msg_reply_get (iproto_mbox_get (_mbox));
+		if (iproto_mbox_wait (_mbox, 0, cfg.all_replies_timeout) < 0)
+			return 0;
+	}
+
+	//
+	// Начинаем проверку принятых ответов и набор кворума
+	//
+	do
+	{
 		//
-		// Если пришёл валидный ответ
+		// Если на _mbox нет ни одного ответа, то придётся подождать, так
+		// как либо вообще ни одного ответа не было принято либо кворум
+		// пока не собран
 		//
-		if (reply && (reply->header.cfg_peers_crc == cfg_peers_crc ()))
+		if (mbox_count (_mbox) == 0)
 		{
 			//
-			// Если задано, то собираем максимальный выборный срок для всех
-			// ответивших инстансов
+			// Если время ожидания исчерпано
 			//
-			if (_max_term && (*_max_term < reply->header.term))
-				*_max_term = reply->header.term;
+			if (deadline < (ev_now () - BACKEND_MINTIME))
+				break;
 
 			//
-			// Если инстанс положительно ответил на запрос, то увеличиваем
-			// количество проголосовавших за результат
+			// Все ответы обрабатываем как только они получены, так как
+			// здесь нам нужно как можно быстрее набрать кворум
 			//
-			if (reply->result > 0)
+			if (iproto_mbox_wait (_mbox, 1, deadline - ev_now ()) < 0)
+				return 0;
+		}
+
+		//
+		// Обрабатываем все полученные ответы
+		//
+		while (mbox_count (_mbox) > 0)
+		{
+			//
+			// Извлекаем очередной ответ и декодируем его
+			//
+			struct raft_msg_reply* reply = raft_msg_reply_get (iproto_mbox_get (_mbox));
+			//
+			// Если пришёл валидный ответ
+			//
+			if (reply && (reply->header.cfg_peers_crc == cfg_peers_crc ()))
 			{
-				++_votes;
+				//
+				// Если задано, то собираем максимальный выборный срок для всех
+				// ответивших инстансов
+				//
+				if (_max_term && (*_max_term < reply->header.term))
+					*_max_term = reply->header.term;
+
+				//
+				// Если инстанс положительно ответил на запрос, то увеличиваем
+				// количество проголосовавших за результат
+				//
+				if (reply->result > 0)
+				{
+					++_votes;
+				}
+				else
+				{
+					say_warn ("%s: shard:%"PRIu16" got nonpositive answer %"PRIi8" from: %s",
+							  __func__, _sid, reply->result, cfg_peer_name (reply->header.peer));
+				}
 			}
 			else
 			{
-				say_warn ("%s: shard:%"PRIu16" got nonpositive answer %"PRIi8" from: %s",
-						  __func__, _sid, reply->result, cfg_peer_name (reply->header.peer));
+				say_warn ("%s: shard:%"PRIu16" got invalid reply: %p%s", __func__,
+						  _sid, reply, reply ? " (unsent or mismatch cfg_peers_crc)" : "");
 			}
 		}
-		else
-		{
-			say_warn ("%s: shard:%"PRIu16" got invalid reply: %p%s", __func__,
-					  _sid, reply, reply ? " (unsent or mismatch cfg_peers_crc)" : "");
-		}
 	}
+	while (_votes < _quorum);
 
 	//
 	// Возвращаем общее число положительно проголосовавших
@@ -4061,7 +4101,7 @@ raft_log_entry_store (Raft* _self, struct log_entry* _le, u64* _new_term)
 			//
 			struct log_entry_waiter waiter;
 			log_entry_wait_init (&waiter, _le, LOG_ENTRY_FLAG_WAIT_QUORUM, __func__, __LINE__);
-			votes = raft_wait4replies (&mbox, _self->m_id, votes, &max_term);
+			votes = raft_wait4replies (&mbox, _self->m_id, votes, quorum, &max_term);
 			log_entry_wait_done (&waiter, _le);
 
 			//
@@ -4516,7 +4556,7 @@ raft_request_votes (Raft* _self, int _votes, int _quorum, u64* _max_term)
 	// Ждём дополнительные голоса, если конечно есть шанс их дождаться
 	//
 	if ((_quorum - _votes) <= count)
-		_votes = raft_wait4replies (&mbox, _self->m_id, _votes, _max_term);
+		_votes = raft_wait4replies (&mbox, _self->m_id, _votes, _quorum, _max_term);
 
 	//
 	// Вычищаем список ожидания ответов

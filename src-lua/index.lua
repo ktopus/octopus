@@ -1,398 +1,522 @@
-local ffi = require('ffi')
-local bit = require('bit')
-local objc = require('objc')
-local object, varint32 = object, varint32
-local fiber = fiber
+--
+-- Модуль для работы с индексами
+--
 
-local assert = assert
-local tonumber = tonumber
-local error = error
-local type = type
-local tostring = tostring
-local format = string.format
-local select = select
-local pcall = pcall
-local table = table
-local assertarg = assertarg
-local setmetatable = setmetatable
+--
+-- Пакет определений модуля, возвращаемый функцией require
+--
+-- Весь функционал модуля доступен только через этот пакет
+--
+local __M = {}
 
-local ipairs, pairs = ipairs, pairs
-local string = string
-local loadstring = loadstring
-local print, printf = print, printf
+--
+-- Загружаем необходимые дополнительные модули
+--
+local ffi = require ("ffi")
+local bit = require ("bit")
+local obc = require ("objc")
 
-module(...)
-
+--
+-- Дополнительные C-определения
+--
 ffi.cdef[[
-struct BasicIndex {
-	struct { void *isa; };
-	const struct index_conf conf;
-};
-struct Tree {
-	struct { void *isa; };
-	const struct index_conf conf;
-};
+	//
+	// Учитываем, что Index является классом, то есть первым полем является
+	// указатель на описание класса
+	//
+	struct Index
+	{
+		struct
+		{
+			void* isa;
+		};
+
+		const struct index_conf conf;
+	};
 ]]
 
-local find_node = objc.msg_lookup('find_node:')
-local iterator_init = objc.msg_lookup("iterator_init")
-local iterator_init_with_node = objc.msg_lookup("iterator_init_with_node:")
-local iterator_init_with_object = objc.msg_lookup("iterator_init_with_object:")
-local iterator_init_with_direction = objc.msg_lookup("iterator_init_with_direction:")
-local iterator_init_with_node_direction = objc.msg_lookup("iterator_init_with_node:direction:")
-local iterator_init_with_object_direction = objc.msg_lookup("iterator_init_with_object:direction:")
-local iterator_next = objc.msg_lookup("iterator_next")
-local position_with_node = objc.msg_lookup("position_with_node:")
-local position_with_object = objc.msg_lookup("position_with_object:")
--- hash index methods
-local get = objc.msg_lookup('get:')
-local cur_iter = objc.msg_lookup('cur_iter')
-local iterator_init_pos = objc.msg_lookup('iterator_init_pos:')
+--
+-- Общие методы для всех типов индексов
+--
+local find_node                 = obc.msg_lookup ("find_node:")
+local index_size                = obc.msg_lookup ("size")
+local index_slots               = obc.msg_lookup ("slots")
+local iterator_init             = obc.msg_lookup ("iterator_init")
+local iterator_init_with_node   = obc.msg_lookup ("iterator_init_with_node:")
+local iterator_init_with_object = obc.msg_lookup ("iterator_init_with_object:")
+local iterator_next             = obc.msg_lookup ("iterator_next")
 
-local maxnodesize = ffi.sizeof('struct index_node') + 8 * ffi.sizeof('union index_field')
-local node = ffi.cast('struct index_node *', ffi.C.malloc(maxnodesize))
-local strbuf = ffi.new('char[?]', 5 + 0xffff)
-gen = {node = node, strbuf = strbuf}
+--
+-- Дополнительные методы для Tree-индексов
+--
+local iterator_init_with_direction        = obc.msg_lookup ("iterator_init_with_direction:")
+local iterator_init_with_node_direction   = obc.msg_lookup ("iterator_init_with_node:direction:")
+local iterator_init_with_object_direction = obc.msg_lookup ("iterator_init_with_object:direction:")
 
-local cgen_mt = {
-    __index = {
-        emit = function (self, fmt, lbindings)
-            for k, v in pairs(self.bindings) do
-                fmt = string.gsub(fmt, '$' .. k, v)
-            end
-            table.insert(self.code, fmt)
-        end,
-        bind = function (self, sym, value)
-            self.bindings[sym] = value
-            table.insert(self.sym_stack, sym)
-        end,
-        bind_pop = function (self, n)
-            for i = 1, n or 1 do
-                local sym = table.remove(self.sym_stack)
-                self.bindings[sym] = nil
-            end
-        end,
-        gen = function (self)
-            local code = table.concat(self.code, "\n")
-            return code
-        end
-    }
-}
+--
+-- Дополнительные методы для PosTree-индексов
+--
+local position_with_node   = obc.msg_lookup ("position_with_node:")
+local position_with_object = obc.msg_lookup ("position_with_object:")
 
-local function cgen(bindings)
-    return setmetatable({code = {},
-                         bindings = bindings or {},
-                         sym_stack = {}},
-                        cgen_mt)
-end
+--
+-- Дополнительные методы для HASH-индексов
+--
+local get               = obc.msg_lookup ("get:")
+local cur_iter          = obc.msg_lookup ("cur_iter")
+local iterator_init_pos = obc.msg_lookup ("iterator_init_pos:")
 
-local field_code = nil
-local function gen_packfield(e, index, i, key)
-    if field_code == nil then
-        field_code = {
-            [ffi.C.UNUM8]  = "    field.u32 = $key",
-            [ffi.C.SNUM8]  = "    field.u32 = $key",
-            [ffi.C.UNUM16] = "    field.u32 = $key",
-            [ffi.C.SNUM16] = "    field.u32 = $key",
-            [ffi.C.UNUM32] = "    field.u32 = $key",
-            [ffi.C.SNUM32] = "    field.u32 = $key",
-            [ffi.C.UNUM64] = "    field.u64 = $key",
-            [ffi.C.SNUM64] = "    field.u64 = $key",
-            [ffi.C.STRING] = [[
-    if #$key > 0xffff then error("key too big", 4) end
-    ffi.C.set_lstr_field_noninline(field, #$key, $key)
-    ]]
-       }
-    end
+--
+-- Типы для генерации ключей
+--
+local index_node_t   = ffi.typeof ("struct index_node")
+local index_nodep_t  = ffi.typeof ("struct index_node*")
+local index_field_t  = ffi.typeof ("union index_field")
+local index_fieldp_t = ffi.typeof ("union index_field*")
 
-    e:emit('do')
-    e:emit("    local field = ffi.cast(index_field, node.key.chr + $offset)")
-    local ftype = tonumber(index.conf.field[i].type)
-    local code = field_code[ftype]
-    if code then
-        e:emit(code)
-    else
-        error("unknown index field_type:" .. tostring(ftype), 4)
-    end
-    e:emit('end')
-end
+--
+-- Глобальный буфер для генерации ключей поиска
+--
+-- Размер буфера определяется максимально возможным размером ключа
+--
+local bufsize = ffi.sizeof (index_node_t) + 8*ffi.sizeof (index_field_t)
+local bufnode = ffi.cast (index_nodep_t, ffi.C.malloc (bufsize))
 
-local function gen_packnode(index)
-    local e = cgen()
+--
+-- Универсальный указатель для записи количества полей ключа в виде
+-- указателя на объект
+--
+local voidp_t = ffi.typeof ("void*")
 
-    e:emit('local ffi = require("ffi")')
-    e:emit('local node = index.gen.node')
-    e:emit('local strbuf = index.gen.strbuf')
-    e:emit('local void = ffi.typeof("void *")')
-    e:emit('local index_field = ffi.typeof("union index_field *")')
+--
+-- Для преобразования перечислений в целые числа
+--
+local int = ffi.typeof ("int")
 
-    local keys = {}
-    for i = 1, index.conf.cardinality do
-        table.insert(keys, 'k' .. i)
-    end
-    e:bind('args', 'self, ' .. table.concat(keys, ', '))
+--
+-- Таблица преобразований направлений итерирования
+--
+local directions = setmetatable
+	({
+		forward  = int (ffi.C.iterator_forward),
+		backward = int (ffi.C.iterator_backward),
+	},
+	{
+		__index = function (_self)
+			return int (ffi.C.iterator_forward)
+		end
+	})
 
-    e:emit('return function ($args)')
-    for i, key in ipairs(keys) do
-        e:bind('key',  key)
-        e:bind('offset', index.conf.field[i - 1].offset)
-        e:bind('i', i)
-        if i == 1 then
-            e:emit('    if $key == nil then error("empty key") end')
-        else
-            e:emit('    if $key == nil then return node end')
-        end
-        gen_packfield(e, index, i - 1, key)
-        e:emit('    node.obj = ffi.cast(void, $i)')
-        e:bind_pop(3)
-    end
-    e:emit('     return node')
-    e:emit('end')
+--
+-- Упаковать заданное значение ключа _v типа _type начиная с заданной
+-- позиции _offt в буфер _node
+--
+local function packfield (_node, _type, _offt, _v)
+	--
+	-- Позиция поля в ключе
+	--
+	local f = ffi.cast (index_fieldp_t, _node.key.chr + _offt)
 
-    return loadstring(e:gen())()
-end
-
-local function packerr(err, fname, index, ...)
-    local itype = {}
-    local atype = {}
-    for i = 0, index.conf.cardinality - 1 do
-	local t = "UNKNOWN"
-        local ftype = tonumber(index.conf.field[i].type)
-	if ftype == ffi.C.UNUM8 then
-	    t = "UNUM8"
-	elseif ftype == ffi.C.SNUM8 then
-	    t = "SNUM8"
-	elseif ftype == ffi.C.UNUM16 then
-	    t = "UNUM16"
-	elseif ftype == ffi.C.SNUM16 then
-	    t = "SNUM16"
-	elseif ftype == ffi.C.UNUM32 then
-	    t = "UNUM32"
-	elseif ftype == ffi.C.SNUM32 then
-	    t = "SNUM32"
-	elseif ftype == ffi.C.UNUM64 then
-	    t = "UNUM64"
-	elseif ftype == ffi.C.SNUM64 then
-	    t = "SNUM64"
-	elseif ftype == ffi.C.STRING then
-	    t = "STRING"
+	--
+	-- В зависимости от типа поля упаковываем значение
+	--
+	if _type == ffi.C.SNUM8 then
+		f.i32 = _v
+	elseif _type == ffi.C.UNUM8 then
+		f.u32 = _v
+	elseif _type == ffi.C.SNUM16 then
+		f.i32 = _v
+	elseif _type == ffi.C.UNUM16 then
+		f.u32 = _v
+	elseif _type == ffi.C.SNUM32 then
+		f.i32 = _v
+	elseif _type == ffi.C.UNUM32 then
+		f.u32 = _v
+	elseif _type == ffi.C.SNUM64 then
+		f.i64 = _v
+	elseif _type == ffi.C.UNUM64 then
+		f.u64 = _v
+	elseif _type == ffi.C.STRING then
+		ffi.C.set_lstr_field_noninline (f, #_v, _v)
 	else
-	    t = tostring(index.conf.field[i].type)
+		errorn ("unknown field type " .. _type)
 	end
-	table.insert(itype, t)
-    end
-    for i = 1, select('#', ...) do
-	table.insert(atype, tostring(type(select(i, ...))))
-	-- TODO: check string size
-    end
-    local msg = format("bad argument #? to method '%s' ({%s} expected, got {%s}) <%s> %s %s",
-		       fname, table.concat(itype, ', '), table.concat(atype, ', '),
-		       err, tostring(index), tostring(index.conf))
-    error(msg, 3)
 end
 
-local int32_t = ffi.typeof('int32_t')
-local uint32_t = ffi.typeof('uint32_t')
-local int = ffi.typeof('int')
-local dir_decode = setmetatable({ forward = ffi.C.iterator_forward,
-                                  backward = ffi.C.iterator_backward, },
-                                { __index = function() return ffi.C.iterator_forward end })
+--
+-- Следующий объект индекса
+--
+local function iter_next (_ix)
+	local p
+	local o
 
-local function iter_next(index)
-    if index.__switchcnt ~= fiber.switch_cnt then
-        error("context switch during index iteration", 2)
-    end
-    local ptr, obj
-    repeat
-       ptr = iterator_next(index.__ptr)
-       obj = object(index.__visible(ptr))
-    until obj ~= nil or ptr == nil
-    return obj
+	repeat
+		p = iterator_next (_ix.__ptr)
+		o = _ix.__object (_ix.__visible (p))
+	until (o ~= nil) or (p == nil)
+
+	return o
 end
 
-local function offset(off, itnxt, index)
-    if index.__switchcnt ~= fiber.switch_cnt then
-        error("context switch during index iteration", 2)
-    end
-    assert(itnxt == iter_next)
-    local obj
-    while off > 0 do
-        local obj = iterator_next(index.__ptr)
-        if obj == nil then break end
-        if index.__visible(obj) then off = off - 1 end
-    end
-    return itnxt, index
+--
+-- Перейти к заданной позиции индекса
+--
+local function offset (_off, _nxt, _ix)
+	assert (_nxt == iter_next)
+
+	local o = nil
+	while _off > 0 do
+		local o = iterator_next (_ix.__ptr)
+		if o == nil then
+			break
+		end
+		if _ix.__visible (o) then
+			_off = _off - 1
+		end
+	end
+
+	return _nxt, _ix
 end
 
-local function first(itnxt, index)
-    assert(itnxt == iter_next)
-    return itnxt(index)
+--
+-- Первый объект индекса
+--
+local function first (_nxt, _ix)
+	assert (_nxt == iter_next)
+
+	return _nxt (_ix)
 end
 
+--
+-- Общие методы для всех типов индексов
+--
 local basic_mt = {
-    __index = {
-        packnode = function(self, ...)
-            local ok, node = pcall(self.__packnode, self.__ptr, ...)
-            if not ok then
-                packerr(node, "find", self.__ptr, ...)
-            end
-            return node
-        end,
-        find = function(self, ...)
-            local node = self:packnode(...)
-            return object(self.__visible(find_node(self.__ptr, node)))
-        end,
-        size = function(self)
-            return tonumber(ffi.cast(uint32_t, objc.msg_send(self.__ptr, "size")))
-        end,
-        slots = function(self)
-            return tonumber(ffi.cast(uint32_t, objc.msg_send(self.__ptr, "slots")))
-        end,
-        type = function(self)
-            local tpe = self.__ptr.conf.type
-            if tpe == ffi.C.HASH or tpe == ffi.C.NUMHASH or tpe == ffi.C.PHASH then
-                return "HASH"
-            elseif tpe == ffi.C.COMPACTTREE or tpe == ffi.C.FASTTREE or tpe == ffi.C.SPTREE or tpe == ffi.C.POSTREE then
-                return "TREE"
-            else
-                error("bad index type: "..tpe, 2)
-            end
-        end,
-        iter = function (self, ...)
-            self.__switchcnt = fiber.switch_cnt
-            if select('#', ...) == 0 or select(1, ...) == nil then
-                iterator_init(self.__ptr)
-            elseif type(select(1, ...)) == 'table' then
-                local init = select(1, ...)
-                assert(init.__obj)
-                iterator_init_with_object(self.__ptr, init.__obj)
-            else
-                local node = self:packnode(...)
-                iterator_init_with_node(self.__ptr, node)
-            end
-            return iter_next, self
-        end
-    },
-    __tostring = function(self)
-        return tostring(self.__ptr)
-    end
+	__index =
+	{
+		--
+		-- Упаковать ключ из списка параметров в буфер для передачи
+		-- в функции индекса
+		--
+		packnode = function (_self, ...)
+			--
+			-- Число полей ключа
+			--
+			local kcount = select ('#', ...)
+			if kcount == 0 then
+				error ("empty key")
+			elseif kcount > _self.__ptr.conf.cardinality then
+				error ("number of keys " .. kcount .. " more than index cardinality "
+						.. tonumber (_self.__ptr.conf.cardinality))
+			end
+
+			--
+			-- Упаковываем в глобальный буфер число полей ключа
+			--
+			bufnode.obj = ffi.cast (voidp_t, kcount)
+
+			--
+			-- Упаковываем в глобальный буфер поля ключа в соответствии
+			-- с их типами и позицией в индексе
+			--
+			for i = 1, kcount do
+				local v = select (i, ...)
+				if v == nil then
+					error ("key value [" .. i .. "] is nil")
+				end
+
+				packfield (bufnode,
+							_self.__ptr.conf.field[i - 1].type,
+							_self.__ptr.conf.field[i - 1].offset,
+							v)
+			end
+
+			--
+			-- Возвращаем глобальный буфер
+			--
+			return bufnode
+		end,
+
+		--
+		-- Найти первый объект, соответствующий заданному ключу
+		--
+		find = function (_self, ...)
+			return _self.__object (_self.__visible (find_node (_self.__ptr, _self:packnode (...))))
+		end,
+
+		--
+		-- Количество объектов в индексе
+		--
+		size = function (_self)
+			return tonumber (index_size (_self.__ptr))
+		end,
+
+		--
+		-- Количество слотов в индексе
+		--
+		slots = function (_self)
+			return tonumber (index_slots (self.__ptr))
+		end,
+
+		--
+		-- Итератор по индексу
+		--
+		iter = function (_self, ...)
+			--
+			-- Если ключ не задан или первый элемент ключа nil
+			--
+			if select ('#', ...) == 0 or select (1, ...) == nil then
+				iterator_init (_self.__ptr)
+			--
+			-- Если ключ является таблицей
+			--
+			elseif type (select (1, ...)) == "table" then
+				local o = select (1, ...)
+
+				--
+				-- У таблицы должно быть задано специальное поле __obj
+				--
+				assert (o.__obj)
+				iterator_init_with_object (_self.__ptr, o.__obj)
+			--
+			-- Во всех остальных случаях рассматриваем параметры как список
+			-- полей ключа
+			--
+			else
+				iterator_init_with_node (_self.__ptr, _self:packnode (...))
+			end
+
+			--
+			-- Возвращаем функцию итерирования и индекс как состояние
+			--
+			return iter_next, _self
+		end
+	},
+
+	--
+	-- Строковое представление индекса
+	--
+	__tostring = function (_self)
+		return tostring (_self.__ptr)
+	end
 }
 
-local hash_mt = {
-    __index = {
-        get = function(self, i)
-            local ptr = get(self.__ptr, ffi.cast(int32_t, i))
-            if ptr == nil then
-                return nil
-            end
-            local obj = ffi.cast('struct tnt_object *', ptr)
-            return object(self.__visible(ptr))
-        end,
-        cur_iter = function(self)
-            return tonumber(ffi.cast(uint32_t, cur_iter(self.__ptr)))
-        end,
-        iter_from_pos = function(self, pos)
-            self.__switchcnt = fiber.switch_cnt
-            iterator_init_pos(self.__ptr, ffi.cast(uint32_t, pos or 0))
-            return iter_next, self
-        end,
-        type = function(self)
-            return "HASH"
-        end,
-    },
-    __tostring = basic_mt.__tostring
-}
-setmetatable(hash_mt.__index, basic_mt)
+--
+-- Хэш-индекс
+--
+local hash_mt =
+{
+	__index =
+	{
+		--
+		-- Объект в заданном слоте хэш-индекса
+		--
+		-- ВНИМАНИЕ!!! Это не позиция объекта в индексе а именно слот!
+		--
+		get = function (_self, _i)
+			local p = get (_self.__ptr, ffi.cast (i32_t, _i))
+			if p == nil then
+				return nil
+			end
 
-local tree_mt = {
-    __index = {
-        diter = function (self, direction, ...)
-            self.__switchcnt = fiber.switch_cnt
-            if type(direction) == 'string' then
-                direction = dir_decode[direction]
-            end
-            if select('#', ...) == 0 or select(1, ...) == nil then
-                iterator_init_with_direction(self.__ptr, int(direction))
-            elseif type(select(1, ...)) == 'table' then
-                local init = select(1, ...)
-                assert(init.__obj)
-                iterator_init_with_object_direction(self.__ptr, init.__obj, int(direction))
-            else
-                local node = self:packnode(...)
-                iterator_init_with_node_direction(self.__ptr, node, int(direction))
-            end
-            return iter_next, self
-        end,
-        iter = function(self, ...) return self:diter("forward", ...) end,
-	riter = function(self, ...) return self:diter("backward", ...) end,
-        first = function(self, ...)
-            return self:iter(...)(self)
-        end,
-        type = function(self)
-            return "TREE"
-        end,
-    },
-    __tostring = basic_mt.__tostring
-}
-setmetatable(tree_mt.__index, basic_mt)
+			return _self.__object (_self.__visible (p))
+		end,
 
-local postree_mt = {
-    __index = {
-        position = function (self, o, ...)
-            if type(o) == 'table' then
-                local init = o
-                assert(init.__obj)
-                local v = position_with_object(self.__ptr, init.__obj)
-                return tonumber(ffi.cast(uint32_t, v))
-            elseif o ~= nil then
-                local node = self:packnode(o, ...)
-                local v = position_with_node(self.__ptr, node)
-                return tonumber(ffi.cast(uint32_t, v))
-            else
-                error('bad call to index:position')
-            end
-        end
-    },
-    __tostring = basic_mt.__tostring
-}
-setmetatable(postree_mt.__index, tree_mt)
+		cur_iter = function (_self)
+			return tonumber (ffi.cast (u32_t, cur_iter (_self.__ptr)))
+		end,
 
-local index_mt = {
-    [tonumber(ffi.C.SPTREE)] = tree_mt,
-    [tonumber(ffi.C.FASTTREE)] = tree_mt,
-    [tonumber(ffi.C.COMPACTTREE)] = tree_mt,
-    [tonumber(ffi.C.POSTREE)] = postree_mt,
-    [tonumber(ffi.C.HASH)] = hash_mt,
-    [tonumber(ffi.C.NUMHASH)] = hash_mt,
-    [tonumber(ffi.C.PHASH)] = hash_mt,
-}
-setmetatable(index_mt, { __index = function() assert(false) end })
+		iter_from_pos = function (_self, _pos)
+			iterator_init_pos (_self.__ptr, ffi.cast (u32_t, _pos or 0))
+			return iter_next, _self
+		end,
 
-local function visible(ptr)
-    if ptr ~= nil and ffi.C.object_ghost(ptr)
-    then return nil
-    else return ptr
-    end
+		type = function (_self)
+			return "HASH"
+		end,
+	},
+
+	__tostring = basic_mt.__tostring
+}
+
+--
+-- Хэш-индекс является частным случаем индекса
+--
+setmetatable (hash_mt.__index, basic_mt)
+
+--
+-- Древовидный индекс
+--
+local tree_mt =
+{
+	__index =
+	{
+		--
+		-- Итератор для обхода древовидного индекса в заданном направлении
+		-- начиная с заданного ключа
+		--
+		diter = function (_self, _d, ...)
+			if type (_d) == "string" then
+				_d = directions[_d]
+			end
+
+			if (select ('#', ...) == 0) or (select (1, ...) == nil) then
+				iterator_init_with_direction (_self.__ptr, _d)
+			elseif type (select (1, ...)) == "table" then
+				local o = select (1, ...)
+
+				assert (o.__obj)
+				iterator_init_with_object_direction (_self.__ptr, o.__obj, _d)
+			else
+				iterator_init_with_node_direction (_self.__ptr, _self:packnode (...), _d)
+			end
+
+			return iter_next, _self
+		end,
+
+		iter = function (_self, ...)
+			return _self:diter ("forward", ...)
+		end,
+
+		riter = function (_self, ...)
+			return _self:diter ("backward", ...)
+		end,
+
+		first = function (_self, ...)
+			return _self:iter (...) (_self)
+		end,
+
+		type = function (_self)
+			return "TREE"
+		end,
+	},
+
+	__tostring = basic_mt.__tostring
+}
+
+--
+-- Древовидный-индекс является частным случаем индекса
+--
+setmetatable (tree_mt.__index, basic_mt)
+
+--
+-- Дополнительные методы для PosTree-индекса
+--
+local postree_mt =
+{
+	__index =
+	{
+		--
+		-- Позиция объекта или первого объекта с заданным ключем в индексе
+		--
+		position = function (_self, _o, ...)
+			if type (_o) == "table" then
+				assert (_o.__obj)
+				return tonumber (ffi.cast (u32_t, position_with_object (_self.__ptr, _o.__obj)))
+			elseif _o ~= nil then
+				return tonumber (ffi.cast (u32_t, position_with_node (_self.__ptr, _self:packnode (_o, ...))))
+			else
+				error ("bad call to postree:position")
+			end
+		end
+	},
+
+	__tostring = basic_mt.__tostring
+}
+
+--
+-- PosTree-индекс является частным случаем древовидного индекса
+--
+setmetatable (postree_mt.__index, tree_mt)
+
+--
+-- Список реализаций индексов
+--
+local index_mt = setmetatable
+	({
+		[tonumber(ffi.C.SPTREE     )] = tree_mt,
+		[tonumber(ffi.C.FASTTREE   )] = tree_mt,
+		[tonumber(ffi.C.COMPACTTREE)] = tree_mt,
+		[tonumber(ffi.C.POSTREE    )] = postree_mt,
+		[tonumber(ffi.C.HASH       )] = hash_mt,
+		[tonumber(ffi.C.NUMHASH    )] = hash_mt,
+		[tonumber(ffi.C.PHASH      )] = hash_mt
+	},
+	{
+		__index = function (_self, _key)
+			error ("unknown index type " .. _key)
+		end,
+
+		__newindex = function ()
+			error ("table of index implementations immutable")
+		end
+	})
+
+--
+-- Базовый вариант преобразования объекта в LUA-переменную
+--
+local function object (_o)
+	if _o == nil then
+		return nil
+	end
+
+	return ffi.cast (object_ptr_t, _o)
 end
 
-local function proxy(index)
-    local p = { __ptr = index,
-                __packnode = gen_packnode(index),
-                __switchcnt = 0,
-                __field_indexes = {},
-                __visible = visible
-              }
-    for i=1,index.conf.cardinality do
-        p.__field_indexes[i] = tonumber(index.conf.field[i-1].index)
-    end
-    return setmetatable(p, index_mt[tonumber(index.conf.type)])
+--
+-- Базовый вариант реализации функции видимости объекта
+--
+local function visible (_p)
+	if _p ~= nil and ffi.C.object_ghost (_p) then
+		return nil
+	end
+
+	return _p
 end
 
-function cast(cdata)
-    return proxy(cdata)
+--
+-- Функция преобразования указателя на индекс в переменную
+--
+-- _ix должен быть типа ffi.C.Index*
+--
+function __M.cast (_ix)
+	local ix =
+	{
+		__object        = object,
+		__visible       = visible,
+		__ptr           = _ix,
+		__field_indexes = {}
+	}
+
+	for i = 1, _ix.conf.cardinality do
+		ix.__field_indexes[i] = tonumber (_ix.conf.field[i - 1].index)
+	end
+
+	return setmetatable (ix, index_mt[tonumber (_ix.conf.type)])
 end
 
--- index.offset(1000, space:index(ix):iter(key))
-_M.offset = offset
--- index.first(space:index(ix):iter(key))
-_M.first = first
+--
+-- Смещение до заданной позиции
+--
+-- Пример использования:
+--     local idx = require ("index")
+--     index = ...
+--     key   = ...
+--     idx.offset (1000, index:iter (key))
+--
+__M.offset = offset
+
+--
+-- Первый объект индекса
+--
+-- Пример использования:
+--     local idx = require ("index")
+--     index = ...
+--     key   = ...
+--     idx.first (index:iter (key))
+--
+__M.first = first
+
+--
+-- Возвращаем определения модуля как результат require
+--
+return __M
