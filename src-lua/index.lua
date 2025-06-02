@@ -301,7 +301,7 @@ local basic_mt = {
 }
 
 --
--- Хэш-индекс
+-- Дополнительные методы для хэш-индексов
 --
 local hash_mt =
 {
@@ -344,7 +344,7 @@ local hash_mt =
 setmetatable (hash_mt.__index, basic_mt)
 
 --
--- Древовидный индекс
+-- Дополнительные методы для древовидных индексов
 --
 local tree_mt =
 {
@@ -399,7 +399,7 @@ local tree_mt =
 setmetatable (tree_mt.__index, basic_mt)
 
 --
--- Дополнительные методы для PosTree-индекса
+-- Дополнительные методы для PosTree-индексов
 --
 local postree_mt =
 {
