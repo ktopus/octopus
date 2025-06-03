@@ -174,11 +174,11 @@ error: box._truncate: object space 1 in shard 0 is not exists
 [["\x01\x00\x00\x00", "abc"], ["\x02\x00\x00\x00", "klm"], ["\x03\x00\x00\x00", "xyz"]]
 
 # box.lua("user_proc.test12", "0")
-Failed with: {code: 0x2702, message: 'mod/box/src-lua/box/example_proc.lua:559: error: box._truncate: can't truncate object space inside transaction, use admin interface or TRUNCATE iproto command
+Failed with: {code: 0x2702, message: 'mod/box/src-lua/box/example_proc.lua:665: error: box._truncate: can't truncate object space inside transaction, use admin interface or TRUNCATE iproto command
 stack traceback:
 	[C]: in function 'error'
-	mod/box/src-lua/box/example_proc.lua:559: in function 'proc'
-	mod/box/src-lua/box.lua:808: in function <mod/box/src-lua/box.lua:784>'}
+	mod/box/src-lua/box/example_proc.lua:665: in function 'proc'
+	mod/box/src-lua/box.lua:879: in function <mod/box/src-lua/box.lua:849>'}
 # box.select(1, 2, 3)
 [["\x01\x00\x00\x00", "abc"], ["\x02\x00\x00\x00", "klm"], ["\x03\x00\x00\x00", "xyz"]]
 
@@ -201,5 +201,5 @@ List of pids
 
 Errors in octopus.log
 =====================
----/net_service_iproto_sharded/23013/worker net_service_iproto_sharded.m:--- [primary] E> net_service_iproto_sharded/postprocess: peer:--- code:0x2702 reason:mod/box/src-lua/box/example_proc.lua:559: error: box._truncate: can't truncate object space inside transaction, use admin interface or TRUNCATE iproto command
+---/net_service_iproto_sharded/23013/worker net_service_iproto_sharded.m:--- [primary] E> net_service_iproto_sharded/postprocess: peer:--- code:0x2702 reason:mod/box/src-lua/box/example_proc.lua:665: error: box._truncate: can't truncate object space inside transaction, use admin interface or TRUNCATE iproto command
 

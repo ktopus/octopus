@@ -62,77 +62,21 @@ function __M.iterator (_out, _req, _n, _ix, _limit, ...)
 	--
 	-- Индекс, из которого надо извлечь записи
 	--
-	local ix = box.ushard ():object_space (_n):index (_ix)
+	-- Поскольку данную функцию можно вызывать только из запросов, то
+	-- транзакция здесь уже открыта и шард будет корректно получен
+	--
+	local ix = box.ushard (1):object_space (_n):index (_ix)
 
 	--
-	-- Конфигурация индекса, по которому итерируем
+	-- Инициализируем итератор по индексу заданным ключем
 	--
-	-- Здесь нужна именно конфигурация, а не просто маппинг поля индекса на
-	-- поле таблицы, так как нужна информация о типе
-	--
-	local ixc = ix.__ptr.conf
-
-	--
-	-- Количество полей ключа в запросе
-	--
-	local keylen = select ('#', ...)
-
-	--
-	-- Число полей ключа в запросе должно быть либо нулевым, либо совпадать
-	-- с числом полей выбранного индекса
-	--
-	if (keylen > 0) and (keylen ~= ixc.cardinality) then
-		error (string.format ("index cardinality (%d) do not match key length (%d)",
-								ixc.cardinality, keylen))
-	end
-
-	--
-	-- Преобразуем поля ключа из запроса из строк в соответствии с типами
-	-- из конфигурации индекса
-	--
-	local key = {}
-	if keylen > 0 then
-		for i = 1, ixc.cardinality do
-			local ftype = tonumber (ixc.field[i - 1].type)
-			local fdata = select (i, ...)
-
-			if ftype == ffi.C.UNUM8 then
-				table.insert (key, string.getu8 (fdata))
-			elseif ftype == ffi.C.SNUM8 then
-				table.insert (key, string.geti8 (fdata))
-			elseif ftype == ffi.C.UNUM16 then
-				table.insert (key, string.getu16 (fdata))
-			elseif ftype == ffi.C.SNUM16 then
-				table.insert (key, string.geti16 (fdata))
-			elseif ftype == ffi.C.UNUM32 then
-				table.insert (key, string.getu32 (fdata))
-			elseif ftype == ffi.C.SNUM32 then
-				table.insert (key, string.geti32 (fdata))
-			elseif ftype == ffi.C.UNUM64 then
-				table.insert (key, string.getu64 (fdata))
-			elseif ftype == ffi.C.SNUM64 then
-				table.insert (key, string.geti64 (fdata))
-			else
-				table.insert (key, fdata)
-			end
-		end
-	end
-
-	--
-	-- Переходим к первой записи для заданного ключа
-	--
-	local next, state
-	if ix:type () == "TREE" then
-		next, state = ix:diter ("forward", table.unpack (key))
-	else
-		next, state = ix:iter (table.unpack (key))
-	end
+	local next, state = ix:iter (...)
 
 	--
 	-- Если начинаем не с начала индекса, то пропускаем первую запись,
-	-- поскольку считаем, что ее выдали в прошлой выдаче
+	-- поскольку считаем, что ее выдали в прошлой раз
 	--
-	if keylen ~= 0 then
+	if select ('#', ...) ~= 0 then
 		next (state)
 	end
 
@@ -173,7 +117,7 @@ function __M.iterator (_out, _req, _n, _ix, _limit, ...)
 		count = count + 1
 
 		--
-		-- Корректируем лимит и проверяем его
+		-- Проверяем лимит на количество записей за одну выдачу
 		--
 		if count == _limit then
 			break
@@ -224,7 +168,10 @@ function __M.get_all_tuples (_out, _req, _n, _ix)
 	--
 	-- Индекс, из которого надо извлечь ключи
 	--
-	local ix = box.ushard ():object_space (_n):index (_ix)
+	-- Поскольку данную функцию можно вызывать только из запросов, то
+	-- транзакция здесь уже открыта и шард будет корректно получен
+	--
+	local ix = box.ushard (1):object_space (_n):index (_ix)
 
 	--
 	-- Формируем в буфере заголовок ответа (с кодом OK по умолчанию)
@@ -281,21 +228,23 @@ end
 --
 -- Пишем в буфер сразу поля записи, они уже закодированы правильным образом
 -- как varint32 + данные. Сам raw_field при этом никакую дополнительную память
--- не распределяет, а возвращает указатель на данные внутри записи
+-- не распределяет, а возвращает указатель на данные внутри записи, поэтому
+-- данная функция работает максимально эффективно
 --
 -- Здесь буфер сам максимально эффективно делит ключи по блокам памяти
 -- равного размера, не фрагментируя память лишний раз
 --
 local function outkey (_out, _ix, _t)
 	assert (_out ~= nil)
-	assert (_ix  ~= nil)
-	assert (_t   ~= nil)
+	assert (_ix ~= nil)
+	assert (_t ~= nil)
+	assert (_ix.__base == _t.__base)
 
 	--
 	-- Частый случай одного поля обрабатываем без цикла
 	--
 	if (#_ix.__field_indexes == 1) then
-		_out:add_dup (_t:raw_field (_ix.__field_indexes[1]))
+		_out:add_dup (_t:raw_field (_ix.__field_indexes[1] - _ix.__base))
 
 	--
 	-- Иначе используем цикл
@@ -304,7 +253,7 @@ local function outkey (_out, _ix, _t)
 		--
 		-- Индекс и указатель на предыдущее поле, записанное в буфер
 		--
-		local fxp = 0
+		local fxp = _ix.__base
 		local tfp = nil
 		--
 		-- По всем индексируемым полям в порядке перечисления в индексе
@@ -316,7 +265,7 @@ local function outkey (_out, _ix, _t)
 			-- Иначе новое поле будет искаться начиная от предыдущего поля
 			--
 			if fx < fxp then
-				fxp = 0
+				fxp = _ix.__base
 				tfp = nil
 			end
 
@@ -367,7 +316,10 @@ function __M.get_all_keys (_out, _req, _n, _ix)
 	--
 	-- Индекс, из которого надо извлечь ключи
 	--
-	local ix = box.ushard ():object_space (_n):index (_ix)
+	-- Поскольку данную функцию можно вызывать только из запросов, то
+	-- транзакция здесь уже открыта и шард будет корректно получен
+	--
+	local ix = box.ushard (1):object_space (_n):index (_ix)
 
 	--
 	-- Формируем в буфере заголовок ответа (с кодом OK по умолчанию)

@@ -157,7 +157,8 @@ local function loop (_state, _conf)
 			-- признак ошибки, состояние для следующей итерации или сообщение
 			-- об ошибке и время до следующей итерации по данному шарду
 			--
-			local ok, state_or_err, sleep = box.with_named_txn (ushardn, txn_name, _conf.exec, ustate, _conf.user)
+			local ok, state_or_err, sleep = box.with_named_txn (_conf.uversion, ushardn, txn_name,
+																_conf.exec, ustate, _conf.user)
 
 			--
 			-- Если транзакция завершилась с ошибкой
@@ -265,7 +266,13 @@ function __M.start (_conf)
 	-- Преобразуем конфигурацию из удобной для задания пользователем
 	-- в удобную для работы программы
 	--
-	local newconf = {exec = _conf.exec, name = _conf.name, user = {}}
+	local newconf =
+		{
+			uversion = _conf.uversion,
+			exec     = _conf.exec,
+			name     = _conf.name,
+			user = {}
+		}
 
 	--
 	-- Конфигурацию пользователя переносим в таблицу user

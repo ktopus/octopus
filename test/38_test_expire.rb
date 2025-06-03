@@ -79,12 +79,12 @@ Env.env_eval do
 			# по индексу по умолчанию (0)
 			#
 			if o == 0
-				lua "user_proc.start_expire", o.to_s
+				lua "user_proc.start_expire_v0", o.to_s
 			#
 			# Для остальных таблиц - по индексу из массива (0 или 1)
 			#
 			else
-				lua "user_proc.start_expire", o.to_s, (['-', '0', '1'][o])
+				lua "user_proc.start_expire_v1", o.to_s, (['-', '0', '1'][o])
 			end
 		end
 

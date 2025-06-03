@@ -1,6 +1,13 @@
 --
 -- Модуль для работы с записями как с LUA-переменными
 --
+-- Поддерживается работа как с записями с индексацией начиная с 0 (в старом
+-- стиле), так и с записями с индексацией начиная с 1 (в новом стиле, который
+-- соответствует идеологии LUA)
+--
+-- Вместе с записями так же работают и новые индексы. При этом __field_indexes
+-- полностью совпадает с индексируемыми записями и корректно инициализируется
+--
 
 --
 -- Пакет определений модуля, возвращаемый функцией require
@@ -103,14 +110,22 @@ local datacast_type_cache = setmetatable ({},
 
 --
 -- Сформировать ключ по заданному индексу для записи, которая представлена
--- таблицей с целочисленными индексами
+-- таблицей с целочисленными индексами. Все поля ключа будут представлены
+-- строками
 --
--- Работает для записей, которые имеют индексы в диапазоне [1, cardinality],
--- а индексы в конфигурации индекса в диапазоне [0, cardinality - 1]
+-- В принципе данная функция работает для любых таблиц с целочисленными
+-- индексами включая таблицы const tuple с любой базой. Однако если база
+-- для таблицы определена то она должна совпадать с базой индекса
 --
-local function __key (_t, _ix)
+local function tuple2key (_t, _ix)
 	assert ((_t ~= nil) and (type (_t) == 'table'))
 	assert (_ix ~= nil)
+	assert ((not _t.__base) or (_t.__base == _ix.__base))
+
+	--
+	-- База для определения индекса поля записи
+	--
+	local base = (_t.__base or 1) - _ix.__base
 
 	--
 	-- Результат
@@ -118,10 +133,10 @@ local function __key (_t, _ix)
 	local rs = {}
 
 	--
-	-- Частый случай одного поля обрабатываем без цикла
+	-- Частый случай одного поля обрабатываем без цикла для скорости
 	--
 	if (#_ix.__field_indexes == 1) then
-		table.insert (rs, _t[_ix.__field_indexes[1] + 1])
+		table.insert (rs, _t[_ix.__field_indexes[1] + base])
 
 	--
 	-- Иначе используем цикл
@@ -131,7 +146,7 @@ local function __key (_t, _ix)
 		-- По всем индексируемым полям в порядке перечисления в индексе
 		--
 		for _, fx in ipairs (_ix.__field_indexes) do
-			table.insert (rs, _t[fx + 1])
+			table.insert (rs, _t[fx + base])
 		end
 	end
 
@@ -154,7 +169,7 @@ local __tuple_table_op =
 	--
 	-- Ключ для записи
 	--
-	key = __key,
+	key = tuple2key,
 
 	--
 	-- Вывести таблицу как запись в буфер
@@ -317,7 +332,7 @@ local __tuple_const_op =
 		assert (_self.data ~= nil)
 		assert (_self.cardinality > 0)
 
-		if (_i < 1) or (_i > _self.cardinality) then
+		if (_i < _self.__base) or (_i > _self.cardinality - (1 - _self.__base)) then
 			error ("invalid field index", 2 + (_level or 0))
 		end
 
@@ -352,7 +367,7 @@ local __tuple_const_op =
 		-- Учитываем, что индексация полей в кэше начинается с 0, а
 		-- полей в таблице, которую эмулирует данная запись с 1
 		--
-		_i = (_i - 1)*2
+		_i = (_i - _self.__base)*2
 
 		--
 		-- Возвращаем "длину", "смещение"
@@ -661,8 +676,10 @@ local __tuple_const_op =
 	--
 	to_string_array = function (_self)
 		local arr = {}
+
+		local base = 1 - _self.__base
 		for i = 1, _self.cardinality do
-			arr[i] = _self[i]
+			table.insert (arr, _self[i - base])
 		end
 
 		return setmetatable (arr, __tuple_table_mt)
@@ -671,7 +688,7 @@ local __tuple_const_op =
 	--
 	-- Ключ для записи
 	--
-	key = __key,
+	key = tuple2key,
 
 	--
 	-- Добавить запись в буфер
@@ -718,6 +735,19 @@ local __tuple_const_op =
 }
 
 --
+-- Получение следующего поля записи
+--
+local function __tuple_const_next (_t, _i)
+	if _i == nil then
+		return _t.__base, _t[_t.__base]
+	elseif _i < (_t.cardinality + _t.__base) then
+		return _i + 1, _t[_i + 1]
+	end
+
+	return nil
+end
+
+--
 -- Определяем список методов для работы с записью в виде константного блока
 -- данных
 --
@@ -740,6 +770,13 @@ local __tuple_const_mt =
 	end,
 
 	--
+	-- Универсальный итератор по полям записи
+	--
+	__ipairs = function (_self)
+		return __tuple_const_next, _self
+	end,
+
+	--
 	-- Работает как #v только при включенном -DLUAJIT_ENABLE_LUA52COMPAT
 	-- иначе нужно вызывать явно. Сейчас luajit собирается без этого флага,
 	-- так как с ним LUA падает под нагрузкой
@@ -759,7 +796,7 @@ local __tuple_const_mt =
 --
 -- Функция преобразования tnt_object в LUA-переменную записи версии 1
 --
-function __M.object_v1 (_o)
+function __M.object (_o, _base)
 	if _o == nil then
 		return nil
 	end
@@ -781,6 +818,7 @@ function __M.object_v1 (_o)
 	--
 	return setmetatable ({
 							__obj       = o,
+							__base      = _base or 0,
 							bsize       = tuple.bsize,
 							cardinality = tuple.cardinality,
 							data        = tuple.data
@@ -792,10 +830,9 @@ end
 -- Создать LUA-переменную, описывающую новую запись, заданную количеством
 -- полей блоком данных и его размером
 --
--- Используется в op.lua
---
-function __M.new (_cardinality, _data, _bsize)
+function __M.new (_cardinality, _data, _bsize, _base)
 	return setmetatable ({
+							__base      = _base or 0,
 							bsize       = _bsize,
 							cardinality = _cardinality,
 							data        = _data

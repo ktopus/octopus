@@ -21,27 +21,30 @@ class Env < RunEnvBox
 			local exp = require ("box.expire")
 
 			--
-			-- Очищаем записи с чётными ключами
+			-- Очищаем записи с чётными ключами с использованием интерфейса
+			-- шардов версии 0
 			--
 			exp.start ({
-				name = "cleanup1",
-				space = 0,
-				index = 0,
+				name       = "cleanup1",
+				space      = 0,
+				index      = 0,
 				batch_size = 10,
 				expires_per_second = 1,
 				shards = {0, 2},
 				filter = function (_t, _ctx)
-					return _t:numfield (1)%2 == 0
+					return _t:numfield (0)%2 == 0
 				end
 			})
 
 			--
-			-- Очищаем записи с нечётными ключами
+			-- Очищаем записи с нечётными ключами с использованием интерфейса
+			-- шардов версии 1
 			--
 			exp.start ({
-				name = "cleanup2",
-				space = 0,
-				index = 0,
+				uversion   = 1,
+				name       = "cleanup2",
+				space      = 0,
+				index      = 0,
 				batch_size = 10,
 				expires_per_second = 1,
 				shards = {1, 3},

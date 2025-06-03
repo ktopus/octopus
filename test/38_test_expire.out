@@ -907,13 +907,13 @@
 # box.insert([100, "0"], {:object_space=>2})
 1
 
-# box.lua("user_proc.start_expire", "0")
+# box.lua("user_proc.start_expire_v0", "0")
 []
 
-# box.lua("user_proc.start_expire", "1", "0")
+# box.lua("user_proc.start_expire_v1", "1", "0")
 []
 
-# box.lua("user_proc.start_expire", "2", "1")
+# box.lua("user_proc.start_expire_v1", "2", "1")
 []
 
 # box.select(1, {:object_space=>0})

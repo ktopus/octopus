@@ -316,54 +316,81 @@
 # box.lua("user_proc.test1")
 [["abc", "defg", "foobar"], ["abc", "defg"], ["abc"]]
 
+# box.lua("user_proc.test101")
+[["abc", "defg", "foobar"], ["abc", "defg"], ["abc"]]
+
 # box.lua("user_proc.test2")
+[["cdata<const struct Index *>: 0xPTR", "cdata<const struct Index *>: 0xPTR", "\x01"]]
+
+# box.lua("user_proc.test102")
 [["cdata<const struct Index *>: 0xPTR", "cdata<const struct Index *>: 0xPTR", "\x01"]]
 
 # box.lua("user_proc.test3")
 [["cdata<struct box_small_tuple *>: 0xPTR", "11", "11"]]
 
+# box.lua("user_proc.test103")
+[["cdata<struct box_small_tuple *>: 0xPTR", "11", "11"]]
+
 # box.lua("user_proc.test4")
+[["300"]]
+
+# box.lua("user_proc.test104")
 [["300"]]
 
 # box.lua("user_proc.test5")
 [["\x00\x00\x00\x00", "\x00\x00\x00\x00", "\x00\x00\x00\x00\x00\x00\x00\x00"], ["\x00\x00\x00\x00", "\x00\x00\x00\x00", "\x00\x00\x00\x00\x00\x00\x00\x00"], ["\x00\x00\x00\x00", "\x00\x00\x00\x00", "\x00\x00\x00\x00\x00\x00\x00\x00"], ["\x00\x00\x00\x00", "\x00\x00\x00\x00", "\x00\x00\x00\x00\x00\x00\x00\x00"]]
 
+# box.lua("user_proc.test105")
+[["\x00\x00\x00\x00", "\x00\x00\x00\x00", "\x00\x00\x00\x00\x00\x00\x00\x00"], ["\x00\x00\x00\x00", "\x00\x00\x00\x00", "\x00\x00\x00\x00\x00\x00\x00\x00"], ["\x00\x00\x00\x00", "\x00\x00\x00\x00", "\x00\x00\x00\x00\x00\x00\x00\x00"], ["\x00\x00\x00\x00", "\x00\x00\x00\x00", "\x00\x00\x00\x00\x00\x00\x00\x00"]]
+
 # box.lua("user_proc.test6")
 [["\x00\x00\x00\x00", "\x00\x00\x00\x00", "\x00\x00\x00\x00"]]
 
+# box.lua("user_proc.test106")
+[["\x00\x00\x00\x00", "\x00\x00\x00\x00", "\x00\x00\x00\x00"]]
+
 # box.lua("user_proc.test7")
-[["99", "c\x00\x00\x00", "99"], ["99", "c\x00\x00\x00", "9999"], ["99", "c\x00\x00\x00", "9999"], ["nil"]]
+[["99", "c\x00\x00\x00", "99"], ["99", "c\x00\x00\x00", "9999"], ["99", "c\x00\x00\x00", "9999"], ["nil"], ["99", "c\x00\x00\x00", "99"]]
+
+# box.lua("user_proc.test107")
+[["99", "c\x00\x00\x00", "99"], ["99", "c\x00\x00\x00", "9999"], ["99", "c\x00\x00\x00", "9999"], ["nil"], ["99", "c\x00\x00\x00", "99"]]
 
 # box.lua("user_proc.test8")
-[["\x00\x00\x00\x00", "\x00\x00\x00\x00", "----"], ["\x00\x00\x00\x00", "\x00\x00\x00\x00", "9999"], ["\x00\x00\x00\x00", "\x00\x00\x00\x00", "9999"], ["nil"]]
+[["\x00\x00\x00\x00", "\x00\x00\x00\x00", "----"], ["\x00\x00\x00\x00", "\x00\x00\x00\x00", "9999"], ["\x00\x00\x00\x00", "\x00\x00\x00\x00", "9999"], ["nil"], ["\x00\x00\x00\x00", "\x00\x00\x00\x00", "----"]]
+
+# box.lua("user_proc.test108")
+[["\x00\x00\x00\x00", "\x00\x00\x00\x00", "----"], ["\x00\x00\x00\x00", "\x00\x00\x00\x00", "9999"], ["\x00\x00\x00\x00", "\x00\x00\x00\x00", "9999"], ["nil"], ["\x00\x00\x00\x00", "\x00\x00\x00\x00", "----"]]
 
 # box.lua("user_proc.test9")
+[["\x00\x00\x00\x00", "\x00\x00\x00\x00", "", "", ""], ["\x00\x00\x00\x00", "\x00\x00\x00\x00", "", "", ""], ["\x00\x00\x00\x00", "\x00\x00\x00\x00", "\x00\x00", "\x00\x00\x00\x00", "\x00\x00\x00\x00\x00\x00\x00\x00"], ["\x00\x00\x00\x00", "\x00\x00\x00\x00", "\x00\x00", "\x0E\x00\x00\x00", "c\x00\x00\x00\x00\x00\x00\x00"], ["\x00\x00\x00\x00", "\x00\x00\x00\x00", "\x00\x00", "\x0E\x00\x00\x00", "c\x00\x00\x00\x00\x00\x00\x00"]]
+
+# box.lua("user_proc.test109")
 [["\x00\x00\x00\x00", "\x00\x00\x00\x00", "", "", ""], ["\x00\x00\x00\x00", "\x00\x00\x00\x00", "", "", ""], ["\x00\x00\x00\x00", "\x00\x00\x00\x00", "\x00\x00", "\x00\x00\x00\x00", "\x00\x00\x00\x00\x00\x00\x00\x00"], ["\x00\x00\x00\x00", "\x00\x00\x00\x00", "\x00\x00", "\x0E\x00\x00\x00", "c\x00\x00\x00\x00\x00\x00\x00"], ["\x00\x00\x00\x00", "\x00\x00\x00\x00", "\x00\x00", "\x0E\x00\x00\x00", "c\x00\x00\x00\x00\x00\x00\x00"]]
 
 # box.lua("user_proc.test13")
 Failed with: {code: 0x2702, message: 'fiber.yield: can't yield control to other fibers inside transation
 stack traceback:
 	[C]: in function 'yield'
-	mod/box/src-lua/box/example_proc.lua:574: in function 'proc'
-	mod/box/src-lua/box.lua:808: in function <mod/box/src-lua/box.lua:784>'}
+	mod/box/src-lua/box/example_proc.lua:680: in function 'proc'
+	mod/box/src-lua/box.lua:873: in function <mod/box/src-lua/box.lua:849>'}
 # box.lua("user_proc.test14")
 Failed with: {code: 0x2702, message: 'fiber.sleep: can't yield control to other fibers inside transation
 stack traceback:
 	[C]: in function 'sleep'
-	mod/box/src-lua/box/example_proc.lua:583: in function 'proc'
-	mod/box/src-lua/box.lua:808: in function <mod/box/src-lua/box.lua:784>'}
+	mod/box/src-lua/box/example_proc.lua:689: in function 'proc'
+	mod/box/src-lua/box.lua:879: in function <mod/box/src-lua/box.lua:849>'}
 # box.lua_ro("user_proc.test13")
 Failed with: {code: 0x2702, message: 'fiber.yield: can't yield control to other fibers inside transation
 stack traceback:
 	[C]: in function 'yield'
-	mod/box/src-lua/box/example_proc.lua:574: in function 'proc'
-	mod/box/src-lua/box.lua:808: in function <mod/box/src-lua/box.lua:784>'}
+	mod/box/src-lua/box/example_proc.lua:680: in function 'proc'
+	mod/box/src-lua/box.lua:873: in function <mod/box/src-lua/box.lua:849>'}
 # box.lua_ro("user_proc.test14")
 Failed with: {code: 0x2702, message: 'fiber.sleep: can't yield control to other fibers inside transation
 stack traceback:
 	[C]: in function 'sleep'
-	mod/box/src-lua/box/example_proc.lua:583: in function 'proc'
-	mod/box/src-lua/box.lua:808: in function <mod/box/src-lua/box.lua:784>'}
+	mod/box/src-lua/box/example_proc.lua:689: in function 'proc'
+	mod/box/src-lua/box.lua:879: in function <mod/box/src-lua/box.lua:849>'}
 # box.truncate()
 :success
 

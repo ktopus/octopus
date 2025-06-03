@@ -59,7 +59,7 @@ end
 -- Упаковать ключ
 --
 local function key (_p, _key)
-	if type (_key) == 'table' then
+	if type (_key) == "table" then
 		_p:u32 (#_key)
 		for _, v in ipairs (_key) do
 			_p:field (v)
@@ -75,10 +75,10 @@ end
 --
 -- Поскольку нумерация полей идёт начиная с 1, то
 --
-local function mop (_req, _op)
+local function mop (_base, _req, _op)
 	assert (_op[1] > 0)
 
-	_req:u32 (_op[1] - 1)
+	_req:u32 (_op[1] - _base)
 	if (_op[2] == "set") then
 		_req:u8 (0)
 		_req:field (_op[3])
@@ -168,7 +168,7 @@ end
 --
 -- _flags == 1 => return tuple
 --
-function __M.replace (_flags, _n, ...)
+function __M.replace (_base, _flags, _n, ...)
 	return insert (_flags, _n, ...)
 end
 
@@ -177,14 +177,14 @@ end
 --
 -- _flags == 3 => return tuple + add tuple flags
 --
-function __M.add (_flags, _n, ...)
+function __M.add (_base, _flags, _n, ...)
 	return insert (bit.bor (_flags, 2), _n, ...)
 end
 
 --
 -- Операция удаления записи
 --
-function __M.delete (_flags, _n, _key)
+function __M.delete (_base, _flags, _n, _key)
 	assert (_n ~= nil)
 
 	local req = tbf.rwnew ()
@@ -198,7 +198,7 @@ end
 --
 -- Операция обновления полей записи
 --
-function __M.update (_flags, _n, _key, ...)
+function __M.update (_base, _flags, _n, _key, ...)
 	assert (_n ~= nil)
 
 	local tabarg = nil
@@ -219,11 +219,11 @@ function __M.update (_flags, _n, _key, ...)
 	req:u32 (nmops)
 	if tabarg then
 		for _, op in ipairs (tabarg) do
-			mop (req, op)
+			mop (_base, req, op)
 		end
 	else
 		for k = 1, nmops do
-			mop (req, select (k, ...))
+			mop (_base, req, select (k, ...))
 		end
 	end
 

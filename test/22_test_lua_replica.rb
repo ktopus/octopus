@@ -23,7 +23,7 @@ class RunEnvX < RunEnvBox
 	file "box_init.lua" do
 		File.open("box_init.lua", "w") do |io|
 			io.write <<~EOD
-				local box = require 'box'
+				local box = require ("box")
 
 				--
 				-- Выборка записи с предопределённым значением ключа из заданной
@@ -35,12 +35,10 @@ class RunEnvX < RunEnvBox
 
 				--
 				-- Модификация записи с предопределённым значением ключа в
-				-- заданной таблице путём удаления заданного поля (учитываем,
-				-- что в LUA поля нумеруются с 1, а не с 0. Тогда как при
-				-- вызове данной функции мы считаем поля с 0)
+				-- заданной таблице путём удаления заданного поля
 				--
 				user_proc.update = box.wrap (function (_u, _n, _i)
-					return 0, _u:update (_n, '0', {tonumber (_i) + 1, "delete"})
+					return 0, _u:update (_n, '0', {tonumber (_i), "delete"})
 				end)
 
 				--
@@ -50,7 +48,7 @@ class RunEnvX < RunEnvBox
 					error ('fooo')
 				end)
 
-				print ('box_init.lua loadded')
+				print ('box_init.lua loaded')
 			EOD
 		end
 	end

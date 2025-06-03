@@ -169,9 +169,7 @@ local __osp_op =
 		--
 		-- Иначе кэшируем индекс и возвращаем его
 		--
-		local ix = idx.cast (_self.__ptr.index[_i])
-		ix.__object  = _self.__object
-		ix.__visible = ffi.C.box_tuple_visible
+		local ix = idx.cast (_self.__ptr.index[_i], _self.__visible, _self.__object, _self.__base)
 		_self.__indexes[_i] = ix
 		return ix
 	end,
@@ -242,17 +240,17 @@ for _, v in pairs{"add", "replace", "delete", "update"} do
 	local op = bop[v]
 
 	--
-	-- Операция с возвратом результата
+	-- Операция с возвратом результата (flags = BOX_RETURN_TUPLE (1))
 	--
 	__osp_op[v .. "_ret"] = function (_self, ...)
-		return _self.__object (blb._dispatch (op (1 --[[ flags = BOX_RETURN_TUPLE ]], _self.n, ...)))
+		return _self.__object (blb._dispatch (op (_self.__base, 1, _self.n, ...)), _self.__base)
 	end
 
 	--
 	-- Операция без возврата результата
 	--
 	__osp_op[v .. "_noret"] = function (_self, ...)
-		blb._dispatch (op (0, _self.n, ...))
+		blb._dispatch (op (_self.__base, 0, _self.n, ...))
 	end
 end
 
@@ -310,7 +308,9 @@ local __ushard_op =
 		--
 		local space = setmetatable
 						({
+							__base      = _self.__base,
 							__object    = _self.__object,
+							__visible   = _self.__visible,
 							__ptr       = osp,
 							n           = osp.n,
 							cardinality = osp.cardinality,
@@ -328,12 +328,28 @@ local __ushard_op =
 		return _self:object_space (tonumber (_n)):select (...)
 	end,
 
+	--
+	-- Является ли данный инстанс лидером шарда
+	--
 	is_primary = function (_self)
 		return ffi.C.box_is_primary (_self.__ptr)
 	end,
 
+	--
+	-- Идентификатор шарда
+	--
 	id = function (_self)
 		return ffi.C.box_shard_id (_self.__ptr)
+	end,
+
+	--
+	-- Версия интерфейса шарда
+	--
+	-- На текущий момент совпадает с __base, но в общем случае это разные
+	-- сущности
+	--
+	version = function (_self)
+		return _self.__base
 	end
 }
 
@@ -378,6 +394,11 @@ local __ushard_mt = {
 }
 
 --
+-- Кэш шардов для интерфейсов версии 0
+--
+local ushards_v0 = {}
+
+--
 -- Кэш шардов для интерфейсов версии 1
 --
 local ushards_v1 = {}
@@ -385,7 +406,18 @@ local ushards_v1 = {}
 --
 -- Текущий шард
 --
-function __M.ushard ()
+-- Параметр _uversion задаёт версию интерфейса шардов:
+--     0 - версия шардов с полями записей, проиндексированных в диапазоне
+--         [0, cardinality - 1]
+--     1 - версия шардов с полями записей, проиндексированных стандартным
+--         для LUA способом в диапазоне [1, cardinality]
+--
+function __M.ushard (_uversion)
+	_uversion = tonumber (_uversion)
+	if _uversion == nil then
+		_uversion = 0
+	end
+
 	local i = ffi.C.shard_box_id ()
 	if i < 0 then
 		return nil
@@ -398,18 +430,39 @@ function __M.ushard ()
 	local version = ffi.C.box_version ()
 	assert (version >= 0)
 
-	local cached = ushards_v1[i]
+	--
+	-- Параметры версии интерфейса шарда
+	--
+	-- То, что base совпадает с версией это не обязательно, но в данный
+	-- момент это так и мы этим пользуемся для сокращения кода
+	--
+	local base    = _uversion
+	local ushards = nil
+	if _uversion == 0 then
+		ushards = ushards_v0
+	elseif _uversion == 1 then
+		ushards = ushards_v1
+	else
+		say_error ("unsupported ushard version " .. _uversion)
+		return nil
+	end
+
+	--
+	-- Создаём и возвращаем шард выбранной версии
+	--
+	local cached = ushards[i]
 	if (cached == nil) or (cached.__version ~= version) then
-		ushards_v1[i] = setmetatable
+		ushards[i] = setmetatable
 						({
-							__object  = tpl.object_v1,
+							__base    = base,
+							__object  = tpl.object,
+							__visible = ffi.C.box_tuple_visible,
 							__ptr     = ffi.C.shard_box (),
 							__spaces  = {},
 							__version = version
 						}, __ushard_mt)
 	end
-
-	return ushards_v1[i]
+	return ushards[i]
 end
 
 --
@@ -517,7 +570,7 @@ end
 -- Функции _txn_alloc и _submit определены и подключены к LUA в moonbox.m
 -- и загружаются в составе модуля box.lib
 --
-function __M.with_named_txn (_sid, _name, _cb, ...)
+function __M.with_named_txn (_uversion, _sid, _name, _cb, ...)
 	--
 	-- Открываем транзакцию с блокировкой шарда (при завершении транзакции шард
 	-- будет автоматически разблокирован). При этом гарантируется, что вложенных
@@ -533,10 +586,22 @@ function __M.with_named_txn (_sid, _name, _cb, ...)
 	end
 
 	--
+	-- Шард, с которым будет работать транзакция. Открываем только после
+	-- того, как создана транзакция, так как шард создаётся только при
+	-- условии открытии транзакции
+	--
+	local u = __M.ushard (_uversion)
+	if u == nil then
+		ffi.C.box_rollback (txn)
+		return false, "can't open shard with version " .. _uversion ..
+						" for transaction '" .. _name .. "'"
+	end
+
+	--
 	-- Запускаем заданную функцию с перехватом ошибок и трассировкой стека
 	-- с упаковкой результатов в виде таблицы с целочисленными индексами
 	--
-	local rs = {xpcall (_cb, dbg.traceback, __M.ushard (), ...)}
+	local rs = {xpcall (_cb, dbg.traceback, u, ...)}
 	local ok = rs[1]
 	--
 	-- Пишем транзакцию в журнал и подтверждаем или откатываем её в зависимости
@@ -566,8 +631,8 @@ end
 -- Обёртка для выполнения функции с аргументами в рамках транзакции если
 -- её имя не существено
 --
-function __M.with_txn (_sid, _cb, ...)
-	return with_named_txn (_sid, "lua.unnamed", _cb, ...)
+function __M.with_txn (_uv, _sid, _cb, ...)
+	return with_named_txn (_uv, _sid, "lua.unnamed", _cb, ...)
 end
 
 --
@@ -805,13 +870,24 @@ function __M_box.__entry__ (_name, _out, _req, ...)
 		-- качестве первого параметра
 		--
 		if wrap == 0 then
-			rcode, res = proc (__M.ushard (), ...)
+			rcode, res = proc (__M.ushard (0), ...)
+		--
+		-- Если используется вызов функции с передачей шарда версии 1 в
+		-- качестве первого параметра
+		--
+		elseif wrap == 1 then
+			rcode, res = proc (__M.ushard (1), ...)
 		--
 		-- Иначе используется вызов функции только с передачей заданных
 		-- в запросе параметров без шарда
 		--
-		else
+		elseif wrap == -1 then
 			rcode, res = proc (...)
+		--
+		-- Ошибка: неизвестная версия враппинга
+		--
+		else
+			error ("unsupported wrap version " .. wrap)
 		end
 
 		--
@@ -859,6 +935,19 @@ function __M.wrap_v0 (_proc)
 	end
 
 	wrapped[_proc] = 0
+	return _proc
+end
+
+--
+-- Версия передачи параметров в функцию с шардом версии 1 и с упаковкой
+-- результатов в выходной буфер через специальную функцию append
+--
+function __M.wrap_v1 (_proc)
+	if type (_proc) ~= "function" then
+		return nil
+	end
+
+	wrapped[_proc] = 1
 	return _proc
 end
 

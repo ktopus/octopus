@@ -47,7 +47,7 @@ user_proc.get_all_pkeys = dmp.get_all_keys
 --
 -- Пример реализации фоновой обработки данных и использования fiber.sleep
 --
-user_proc.drop_first_tuple = box.wrap (function (_u, _n, _bs)
+user_proc.drop_first_tuple = box.wrap_v1 (function (_u, _n, _bs)
 	--
 	-- Функция обработки данных, выполняемая в отдельной транзакции
 	--
@@ -89,7 +89,7 @@ user_proc.drop_first_tuple = box.wrap (function (_u, _n, _bs)
 	-- приводит к ошибкам. Работу с данными выполняем в отдельной функции, для
 	-- которой явно открываем транзакцию
 	--
-	local function drop_first_tuple_fb (_sid, _n, _bs)
+	local function drop_first_tuple_fb (_uversion, _sid, _n, _bs)
 		assert ((_n ~= nil) and (_n >= 0))
 		assert ((_bs ~= nil) and (_bs > 0))
 
@@ -119,7 +119,8 @@ user_proc.drop_first_tuple = box.wrap (function (_u, _n, _bs)
 			-- это единственный способ для вызываемой функции отменить все
 			-- изменения, сделанные в рамках транзакции
 			--
-			local ok, done_or_err, msg = box.with_named_txn (_sid, "drop_first_tuple_0", drop_first_tuple_0, _n, _bs)
+			local ok, done_or_err, msg = box.with_named_txn (_uversion, _sid, "drop_first_tuple_0",
+															 drop_first_tuple_0, _n, _bs)
 
 			--
 			-- Если транзакция закончилась неуспешно, то выводим сообщение в
@@ -171,14 +172,14 @@ user_proc.drop_first_tuple = box.wrap (function (_u, _n, _bs)
 	-- ВНИМАНИЕ: нить всегда оформляется как функция без параметров. Все
 	--           параметры передаются в теле функции
 	--
-	fbr.create (function () drop_first_tuple_fb (_u:id (), _n, _bs) end)
+	fbr.create (function () drop_first_tuple_fb (_u:version (), _u:id (), _n, _bs) end)
 	return 0
 end)
 
 --
 -- Сумма полей заданной записи (без использования внутреннего кэша записи)
 --
-user_proc.sum_u64 = box.wrap (function (_u, _n, _pk)
+user_proc.sum_u64 = box.wrap_v1 (function (_u, _n, _pk)
 	local osp = _u:object_space (_n)
 	local obj = osp:index (0):find (_pk)
 	if not obj then
@@ -215,7 +216,7 @@ end)
 -- Вторая версия функции суммирования полей записи (с использованием
 -- внутреннего кэша записи)
 --
-user_proc.sum_u64_v2 = box.wrap (function (_u, _n, _pk)
+user_proc.sum_u64_v2 = box.wrap_v1 (function (_u, _n, _pk)
 	local osp = _u:object_space (_n)
 	local obj = osp:index (0):find (_pk)
 	if not obj then
@@ -262,7 +263,7 @@ end)
 -- Если уж очень хочется удалять записи из таблицы самостоятельно то лучше
 -- использовать expire
 --
-user_proc.truncate = box.wrap (function (_u, _n)
+user_proc.truncate = box.wrap_v1 (function (_u, _n)
 	local osp = _u:object_space (_n)
 	if not osp then
 		error ("no such object_space:" .. _n .. " in shard:" .. _u:id ())
@@ -288,7 +289,7 @@ end)
 -- Функция для проверки обхода составных древовидных индексов в заданном
 -- порядке и заданным смещением и лимитом
 --
-user_proc.iterator = box.wrap (function (_u, _n, _key, _lim, _dir, _off)
+user_proc.iterator = box.wrap_v1 (function (_u, _n, _key, _lim, _dir, _off)
 	local osp = _u:object_space (_n)
 	if not osp then
 		error ("no such object_space:" .. _n .. "in shard:" .. _u:id ())
@@ -326,7 +327,7 @@ end)
 -- Функция для проверки обхода составных древовидных индексов в прямом
 -- порядке
 --
-user_proc.iterator2 = box.wrap (function (_u, _n, _key)
+user_proc.iterator2 = box.wrap_v1 (function (_u, _n, _key)
 	local osp = _u:object_space (0)
 	if not osp then
 		error ("no such object_space:" .. _n .. "in shard:" .. _u:id ())
@@ -346,7 +347,7 @@ end)
 -- Функция для проверки обхода составных древовидных индексов в обратном
 -- порядке
 --
-user_proc.iterator2r = box.wrap (function (_u, _n, _key)
+user_proc.iterator2r = box.wrap_v1 (function (_u, _n, _key)
 	local osp = _u:object_space (0)
 	if not osp then
 		error ("no such object_space:" .. _n .. "in shard:" .. _u:id ())
@@ -374,7 +375,7 @@ end)
 -- всё же можно. Но такое поведение не тестируем, так как это ну очень уж
 -- большая экзотика
 --
-user_proc.iterator3 = box.wrap (function (_u)
+user_proc.iterator3 = box.wrap_v1 (function (_u)
 	local pk = _u:object_space (0):index (0)
 
 	for t in pk:iter () do
@@ -390,11 +391,17 @@ end)
 user_proc.test0 = box.wrap (function ()
 	return 0, {box.tuple ("abc", "defg", "foobar"), box.tuple ("abc", "defg"), box.tuple ("abc")}
 end)
+user_proc.test100 = box.wrap_v1 (function ()
+	return 0, {box.tuple ("abc", "defg", "foobar"), box.tuple ("abc", "defg"), box.tuple ("abc")}
+end)
 
 --
 -- Проверяем возврат нескольких сгенерированных записей как результата
 --
 user_proc.test1 = box.wrap (function ()
+	return 0, {box.tuple ("abc", "defg", "foobar"), box.tuple ("abc", "defg"), box.tuple ("abc")}
+end)
+user_proc.test101 = box.wrap_v1 (function ()
 	return 0, {box.tuple ("abc", "defg", "foobar"), box.tuple ("abc", "defg"), box.tuple ("abc")}
 end)
 
@@ -419,11 +426,27 @@ user_proc.test2 = box.wrap (function (_u)
 	local b = tos (pk1)
 	return 0, box.tuple (a, b, string.tou8 (tostring (pk0) == tostring (pk1)))
 end)
+user_proc.test102 = box.wrap_v1 (function (_u)
+	local osp = _u:object_space (0)
+
+	local pk0 = osp:index (0)
+	local pk1 = osp:index (0)
+
+	local a = tos (pk0)
+	local b = tos (pk1)
+	return 0, box.tuple (a, b, string.tou8 (tostring (pk0) == tostring (pk1)))
+end)
 
 --
 -- Проверяем поиск по ключу и доступ к отдельным полям записи
 --
 user_proc.test3 = box.wrap (function (_u)
+	local pk  = _u:object_space (0):index (0)
+
+	local t = pk:find ("11")
+	return 0, box.tuple (tos (t), t:strfield (0), t[0])
+end)
+user_proc.test103 = box.wrap_v1 (function (_u)
 	local pk  = _u:object_space (0):index (0)
 
 	local t = pk:find ("11")
@@ -434,6 +457,41 @@ end)
 -- Проверяем работу индексов
 --
 user_proc.test4 = box.wrap (function (_u)
+	local osp = _u:object_space (0)
+
+	local k = {}
+	for i = 0, 1000 do
+		k[i] = tostring (i)
+	end
+
+	local n = 0
+
+	local pk = osp:index (0)
+	for i = 0, 1000 do
+		local t = pk:find (k[i])
+		if t ~= nil then
+			n = n + 1
+		end
+	end
+
+	local ix = osp:index (1)
+	for i = 0, 1000 do
+		local t = ix:find (k[i], i, k[i])
+		if t ~= nil then
+			n = n + 1
+		end
+	end
+
+	for i = 0, 1000 do
+		local t = ix:find (k[i], i)
+		if t ~= nil then
+			n = n + 1
+		end
+	end
+
+	return 0, box.tuple (tostring (n))
+end)
+user_proc.test104 = box.wrap_v1 (function (_u)
 	local osp = _u:object_space (0)
 
 	local k = {}
@@ -482,11 +540,24 @@ user_proc.test5 = box.wrap (function (_u)
 	table.insert (rs, osp:index (3):find (0))
 	return 0, rs
 end)
+user_proc.test105 = box.wrap_v1 (function (_u)
+	local osp = _u:object_space (1)
+
+	local rs = {}
+	table.insert (rs, osp:index (0):find (0))
+	table.insert (rs, osp:index (1):find (0))
+	table.insert (rs, osp:index (2):find (0))
+	table.insert (rs, osp:index (3):find (0))
+	return 0, rs
+end)
 
 --
 -- Проверяем операцию обновления данных
 --
 user_proc.test6 = box.wrap (function (_u)
+	return 0, _u:replace (0, "\0\0\0\0", "\0\0\0\0", "\0\0\0\0")
+end)
+user_proc.test106 = box.wrap_v1 (function (_u)
 	return 0, _u:replace (0, "\0\0\0\0", "\0\0\0\0", "\0\0\0\0")
 end)
 
@@ -497,9 +568,21 @@ user_proc.test7 = box.wrap (function (_u)
 	local rs = {}
 
 	table.insert (rs, _u:select (0, 0, "99"))
+	table.insert (rs, _u:update (0, "99", {2, "set", "9999"}))
+	table.insert (rs, _u:delete (0, "99"))
+	table.insert (rs, box.tuple (tostring (_u:select (0, 0, "99"))))
+	table.insert (rs, box.add (0, {"99", string.tou32 (99), "99"}))
+
+	return 0, rs
+end)
+user_proc.test107 = box.wrap_v1 (function (_u)
+	local rs = {}
+
+	table.insert (rs, _u:select (0, 0, "99"))
 	table.insert (rs, _u:update (0, "99", {3, "set", "9999"}))
 	table.insert (rs, _u:delete (0, "99"))
 	table.insert (rs, box.tuple (tostring (_u:select (0, 0, "99"))))
+	table.insert (rs, box.add (0, {"99", string.tou32 (99), "99"}))
 
 	return 0, rs
 end)
@@ -511,9 +594,21 @@ user_proc.test8 = box.wrap (function (_u)
 	local rs = {}
 
 	table.insert (rs, _u:select (2, 0, {0, 0}))
+	table.insert (rs, _u:update (2, {"\0\0\0\0", "\0\0\0\0"}, {2, "set", "9999"}))
+	table.insert (rs, _u:delete (2, {"\0\0\0\0", "\0\0\0\0"}))
+	table.insert (rs, box.tuple (tostring (_u:select (2, 0, {0, 0}))))
+	table.insert (rs, box.add (2, {"\0\0\0\0", "\0\0\0\0", "----"}))
+
+	return 0, rs
+end)
+user_proc.test108 = box.wrap_v1 (function (_u)
+	local rs = {}
+
+	table.insert (rs, _u:select (2, 0, {0, 0}))
 	table.insert (rs, _u:update (2, {"\0\0\0\0", "\0\0\0\0"}, {3, "set", "9999"}))
 	table.insert (rs, _u:delete (2, {"\0\0\0\0", "\0\0\0\0"}))
 	table.insert (rs, box.tuple (tostring (_u:select (2, 0, {0, 0}))))
+	table.insert (rs, box.add (2, {"\0\0\0\0", "\0\0\0\0", "----"}))
 
 	return 0, rs
 end)
@@ -522,6 +617,17 @@ end)
 -- Проверяем последовательность операций но через object_space
 --
 user_proc.test9 = box.wrap (function (_u)
+	local osp = _u:object_space (2)
+
+	local rs = {}
+	table.insert (rs, osp:replace ("\0\0\0\0", "\0\0\0\0", "", "", ""))
+	table.insert (rs, osp:index (0):find (0, 0))
+	table.insert (rs, osp:update ({"\0\0\0\0", "\0\0\0\0"}, {2, "set16", 0}, {3, "set32", 0 }, {4, "set64", 0 }))
+	table.insert (rs, osp:update ({"\0\0\0\0", "\0\0\0\0"}, {2, "add16", 0}, {3, "or32" , 14}, {4, "xor64", 99}))
+	table.insert (rs, osp:index (0):find (0, 0))
+	return 0, rs
+end)
+user_proc.test109 = box.wrap_v1 (function (_u)
 	local osp = _u:object_space (2)
 
 	local rs = {}
@@ -536,7 +642,7 @@ end)
 --
 -- Проверяем изменение записи в таблице через вызов LUA-процедуры
 --
-user_proc.test10 = box.wrap (function (_u)
+user_proc.test10 = box.wrap_v1 (function (_u)
 	return 0, _u:replace (0, "\0\0\0\0", "dead", "beef")
 end)
 
@@ -553,7 +659,7 @@ end)
 -- предназначенной для вызова только через интерфейс администратора, через
 -- протокол iproto с использованием LUA-обёртки
 --
-user_proc.test12 = box.wrap (function (_u, _n)
+user_proc.test12 = box.wrap_v1 (function (_u, _n)
 	local r = meta_truncate (_u:id (), tonumber (_n))
 	if r ~= "ok" then
 		error (r)
@@ -579,7 +685,7 @@ end)
 -- Проверяем, что попытки передать управление при открытой транзакции
 -- выбрасывают исключения
 --
-user_proc.test14 = box.wrap (function (_u)
+user_proc.test14 = box.wrap_v1 (function (_u)
 	fbr.sleep (1)
 	return 0
 end)
@@ -596,17 +702,37 @@ end)
 -- Запустить цикл удаления записей для заданной таблицы по заданному
 -- индексу
 --
-user_proc.start_expire = box.wrap (function (_u, _n, _ix)
+user_proc.start_expire_v0 = box.wrap (function (_u, _n, _ix)
 	_ix = tonumber (_ix) or 0
-	exp.start {
+	exp.start ({
 		end_sleep  = 0.05,
 		space      = tonumber (_n),
 		index      = _ix,
 		batch_size = 4,
 		filter     = function (_t)
-			return _t:strfield (2) ~= '0'
+			return _t[1] ~= '0'
 		end,
-	}
+	})
+
+	return 0, {}
+end)
+
+--
+-- Запустить цикл удаления записей для заданной таблицы по заданному
+-- индексу
+--
+user_proc.start_expire_v1 = box.wrap_v1 (function (_u, _n, _ix)
+	_ix = tonumber (_ix) or 0
+	exp.start ({
+		uversion   = _u:version (),
+		end_sleep  = 0.05,
+		space      = tonumber (_n),
+		index      = _ix,
+		batch_size = 4,
+		filter     = function (_t)
+			return _t[2] ~= '0'
+		end,
+	})
 
 	return 0, {}
 end)
@@ -615,7 +741,7 @@ end)
 -- Использовалось для тестирования частичных реплик, сейчас не используется,
 -- но оставлено пока как пример
 --
-user_proc.multi_insert_for_partial_shard = box.wrap (function (_u, _from, _to, _second)
+user_proc.multi_insert_for_partial_shard = box.wrap_v1 (function (_u, _from, _to, _second)
 	local osp = _u:object_space (0)
 	for i = tonumber (_from), tonumber (_to) do
 		osp:replace ({tostring (i), _second})

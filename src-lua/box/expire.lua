@@ -57,6 +57,14 @@
 --
 -- exp.start{
 --     --
+--     -- Версия интерфейса шардов, которая будет использована при открытии
+--     -- транзакций
+--     --
+--     -- Варианты: 0 и 1. Если не задано, то будет использована версия 0
+--     --
+--     uversion = 0,
+--
+--     --
 --     -- Таблица для обхода
 --     --
 --     space = 1,
@@ -374,7 +382,7 @@ local period_filter_mt =
 --
 -- Запустить цикл
 --
-function __M.start (_n, _conf)
+function __M.start (_n, _conf, _uversion)
 	_conf = _conf or {}
 
 	--
@@ -386,7 +394,7 @@ function __M.start (_n, _conf)
 	-- Если _conf это функция, то _n это номер таблицы а _conf это фильтр
 	--
 	elseif type (_conf) == "function" then
-		_conf = { space = _n, filter = _conf }
+		_conf = { space = _n, filter = _conf, uversion = _uversion }
 	--
 	-- В остальных случаях _n это номер таблицы
 	--

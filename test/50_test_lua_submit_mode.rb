@@ -41,7 +41,7 @@ class Env < RunEnvBox
 			-- Все счётчики находятся в таблице 0, каждый счётчик состоит из
 			-- строкового поля name и значения счётчика
 			--
-			user_proc.update_count = box.wrap (function (_u, _name)
+			user_proc.update_count = box.wrap_v1 (function (_u, _name)
 				return 0, _u:update (0, _name, {2, "add", 1})
 			end)
 
@@ -49,7 +49,7 @@ class Env < RunEnvBox
 			-- Функция получения значения счётчика (запускаем её и в режиме
 			-- RO и в режиме RW)
 			--
-			user_proc.select_count = box.wrap (function (_u, _name)
+			user_proc.select_count = box.wrap_v1 (function (_u, _name)
 				return 0, _u:select (0, 0, _name)
 			end)
 
@@ -57,26 +57,30 @@ class Env < RunEnvBox
 			-- Дополнительно параллельно запускаем приращение счётчика через
 			-- две нити expire, чтобы проверить работу транзакций в LUA-коде
 			--
-			-- Нумерация полей записи идёт с 1 как и любой таблицы в LUA
+			-- Для первой нити используем версию шарда 0 (по умолчанию)
 			--
 			exp.start ({
-				name = "counter1",
-				space = 0,
-				index = 0,
+				name       = "counter1",
+				space      = 0,
+				index      = 0,
 				batch_size = 1,
 				expires_per_second = 1,
 				filter = function (_t, _ctx)
 					return true
 				end,
 				action = function (_t, _ctx)
-					_ctx.space:update_noret (_t[1], {2, "add", 1})
+					_ctx.space:update_noret (_t[0], {1, "add", 1})
 				end
 			})
 
+			--
+			-- Для второй нити используем версию шарда 1
+			--
 			exp.start ({
-				name = "counter2",
-				space = 0,
-				index = 0,
+				uversion   = 1,
+				name       = "counter2",
+				space      = 0,
+				index      = 0,
 				batch_size = 1,
 				expires_per_second = 1,
 				filter = function (_t, _ctx)
