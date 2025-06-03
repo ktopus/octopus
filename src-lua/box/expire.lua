@@ -168,8 +168,9 @@ local __M = {}
 --
 -- Подключаем дополнительные модули
 --
-local box  = require ("box")
-local loop = require ("box.loop")
+local index = require ("index")
+local box   = require ("box")
+local loop  = require ("box.loop")
 
 --
 -- Значения по умолчанию
@@ -248,7 +249,7 @@ local function loop_inner (_u, _key, _conf)
 	--
 	-- Для хэш индексов
 	--
-	if idx:type() == "HASH" then
+	if index.isHash (idx) then
 		if _conf.direction and _conf.direction ~= "whole" then
 			error (string.format ("iterate non-whole hash index %d of space %d (direction = %s)",
 					_conf.index, _conf.space, _conf.direction))
