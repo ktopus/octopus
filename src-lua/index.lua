@@ -112,42 +112,42 @@ local function packfield (_node, _type, _offt, _v)
 	--
 	if _type == ffi.C.SNUM8 then
 		if type (_v) == "string" then
-			_v = string.geti8 (_v)
+			_v = _v:geti8 ()
 		end
 		f.i32 = _v
 	elseif _type == ffi.C.UNUM8 then
 		if type (_v) == "string" then
-			_v = string.getu8 (_v)
+			_v = _v:getu8 ()
 		end
 		f.u32 = _v
 	elseif _type == ffi.C.SNUM16 then
 		if type (_v) == "string" then
-			_v = string.geti16 (_v)
+			_v = _v:geti16 ()
 		end
 		f.i32 = _v
 	elseif _type == ffi.C.UNUM16 then
 		if type (_v) == "string" then
-			_v = string.getu16 (_v)
+			_v = _v:getu16 ()
 		end
 		f.u32 = _v
 	elseif _type == ffi.C.SNUM32 then
 		if type (_v) == "string" then
-			_v = string.geti32 (_v)
+			_v = _v:geti32 ()
 		end
 		f.i32 = _v
 	elseif _type == ffi.C.UNUM32 then
 		if type (_v) == "string" then
-			_v = string.getu32 (_v)
+			_v = _v:getu32 ()
 		end
 		f.u32 = _v
 	elseif _type == ffi.C.SNUM64 then
 		if type (_v) == "string" then
-			_v = string.geti64 (_v)
+			_v = _v:geti64 ()
 		end
 		f.i64 = _v
 	elseif _type == ffi.C.UNUM64 then
 		if type (_v) == "string" then
-			_v = string.getu64 (_v)
+			_v = _v:getu64 ()
 		end
 		f.u64 = _v
 	elseif _type == ffi.C.STRING then
@@ -233,31 +233,6 @@ local basic_mt = {
 	__index =
 	{
 		--
-		-- Найти первый объект, соответствующий заданному ключу
-		--
-		find = function (_self, ...)
-			return _self.__object (
-						_self.__visible (
-							ffi.C.luaO_index_find_node (
-								_self.__ptr, packnode (_self.__conf, ...))),
-						_self.__base)
-		end,
-
-		--
-		-- Количество объектов в индексе
-		--
-		size = function (_self)
-			return tonumber (ffi.C.luaO_index_size (_self.__ptr))
-		end,
-
-		--
-		-- Количество слотов в индексе
-		--
-		slots = function (_self)
-			return tonumber (ffi.C.luaO_index_slots (_self.__ptr))
-		end,
-
-		--
 		-- Итератор по индексу в "прямом" направлении
 		--
 		-- Для хэш-индексов итератор идёт в порядке нахождения объектов
@@ -289,6 +264,33 @@ local basic_mt = {
 			-- Возвращаем функцию итерирования и индекс как состояние
 			--
 			return iter_next, _self
+		end,
+
+		--
+		-- Найти первый объект, соответствующий заданному ключу
+		--
+		find = function (_self, ...)
+			return _self.__object (
+						_self.__visible (
+							ffi.C.luaO_index_find_node (
+								_self.__ptr, packnode (_self.__conf, ...))),
+						_self.__base)
+		end,
+
+		--
+		-- Количество объектов в индексе
+		--
+		size = function (_self)
+			return tonumber (ffi.C.luaO_index_size (_self.__ptr))
+		end,
+
+		--
+		-- Количество слотов в индексе
+		--
+		-- Семантика возвращаемого числа зависит от реализации индекса
+		--
+		slots = function (_self)
+			return tonumber (ffi.C.luaO_index_slots (_self.__ptr))
 		end
 	},
 
@@ -383,13 +385,6 @@ local tree_mt =
 			end
 
 			return iter_next, _self
-		end,
-
-		--
-		-- Итератор по индексу в "прямом" направлении
-		--
-		iter = function (_self, ...)
-			return _self:diter ("forward", ...)
 		end,
 
 		--
