@@ -318,11 +318,20 @@ local function loop_inner (_u, _key, _conf)
 			-- Если набран весь пакет
 			--
 			if count == _conf.batch_size then
+				--
+				-- Если будем продолжать с места остановки
+				--
 				if (direction ~= "head") and (direction ~= "tail") then
+					--
+					-- В следующий раз начнём со следующей записи
+					--
 					newkey = nxt (state)
 					if newkey ~= nil then
 						newkey:make_long_living ()
 					end
+				--
+				-- Иначе просто возвращаем что-то отличное от nil
+				--
 				else
 					newkey = true
 				end
