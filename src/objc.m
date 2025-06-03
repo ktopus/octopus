@@ -124,64 +124,13 @@ isKindOf:(Class)_kind
 -(BOOL)
 conformsToProtocol:(Protocol*)_protocol
 {
-	return class_conformsToProtocol (object_getClass (self), _protocol);
-}
+	for (Class class = object_getClass (self); class; class = class_getSuperclass (class))
+	{
+		if (class_conformsToProtocol (class, _protocol))
+			return 1;
+	}
 
--(BOOL)
-isMemberOf:(Class)_class
-{
-	Class class = object_getClass (self);
-	return class == _class;
-}
-
--(BOOL)
-respondsTo:(SEL)_sel
-{
-	Class class = object_getClass (self);
-	return class_respondsToSelector (class, _sel);
-}
-
-- (IMP)
-methodFor:(SEL)aSel
-{
-	return objc_msg_lookup(self, aSel);
-}
-
-- (id)
-perform:(SEL)selector
-{
-#if OBJC_GNU_RUNTIME
-	return objc_msg_lookup(self, selector)(self, selector);
-#elif OBJC_APPLE_RUNTIME
-	return objc_msgSend(self, selector);
-#else
-# error Unknown runtime
-#endif
-}
-
-- (id)
-perform:(SEL)selector with:(id)o
-{
-#if OBJC_GNU_RUNTIME
-	return objc_msg_lookup(self, selector)(self, selector, o);
-#elif OBJC_APPLE_RUNTIME
-	return objc_msgSend(self, selector, o);
-#endif
-}
-- (id)
-perform:(SEL)selector with:(id)o1 with:(id)o2
-{
-#if OBJC_GNU_RUNTIME
-	return objc_msg_lookup(self, selector)(self, selector, o1, o2);
-#elif OBJC_APPLE_RUNTIME
-	return objc_msgSend(self, selector, o1, o2);
-#endif
-}
-
--(id)
-subclassResponsibility:(SEL)cmd
-{
-	raise_fmt("[%s %s] should be overriden", [[self class] name], sel_getName(cmd));
+	return 0;
 }
 #endif
 @end

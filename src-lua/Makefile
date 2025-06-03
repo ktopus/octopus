@@ -42,6 +42,7 @@ endef
 obj += src-lua/string_ext.o
 obj += src-lua/iproto_lua.o
 obj += src-lua/iproto.o
+obj += src-lua/index_lua.o
 obj += src-lua/octopus_lua.o
 obj += src-lua/fiber_lua.o
 obj += src-lua/fiber.o
@@ -53,7 +54,6 @@ obj += src-lua/prelude.o
 obj += src-lua/packer.o
 obj += src-lua/pp.o
 obj += src-lua/ddump.o
-obj += src-lua/objc.o
 obj += src-lua/index.o
 obj += src-lua/stat.o
 obj += src-lua/net.o

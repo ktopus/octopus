@@ -1,6 +1,10 @@
 --
 -- Доопределение стандартного модуля string новыми функциями
 --
+
+--
+-- Подключаем дополнительные модули
+--
 local ffi = require ("ffi")
 local tbf = require ("tbuf")
 
@@ -33,7 +37,7 @@ local ptg = ffi.new ("pack_it_gently")
 -- 8-битного беззнакового целого
 --
 function string.tou8 (_i)
-	if type (_i) == 'string' then
+	if type (_i) == "string" then
 		ptg.u8 = tonumber (_i);
 	else
 		ptg.u8 = _i;
@@ -43,7 +47,7 @@ function string.tou8 (_i)
 end
 
 function string.tou16 (_i)
-	if type (_i) == 'string' then
+	if type (_i) == "string" then
 		ptg.u16 = tonumber (_i);
 	else
 		ptg.u16 = _i
@@ -53,7 +57,7 @@ function string.tou16 (_i)
 end
 
 function string.tou32 (_i)
-	if type (_i) == 'string' then
+	if type (_i) == "string" then
 		ptg.u32 = tonumber (_i)
 	else
 		ptg.u32 = _i;
@@ -63,7 +67,7 @@ function string.tou32 (_i)
 end
 
 function string.tou64 (_i)
-	if type (_i) == 'string' then
+	if type (_i) == "string" then
 		ptg.u64 = ffi.C.strtoull (_i, NULL, 10)
 	else
 		ptg.u64 = _i
@@ -77,7 +81,7 @@ end
 -- 8-битного целого со знаком
 --
 function string.toi8 (_i)
-	if type (_i) == 'string' then
+	if type (_i) == "string" then
 		ptg.i8 = tonumber (_i);
 	else
 		ptg.i8 = _i;
@@ -87,7 +91,7 @@ function string.toi8 (_i)
 end
 
 function string.toi16 (_i)
-	if type (_i) == 'string' then
+	if type (_i) == "string" then
 		ptg.i16 = tonumber (_i);
 	else
 		ptg.i16 = _i
@@ -97,7 +101,7 @@ function string.toi16 (_i)
 end
 
 function string.toi32 (_i)
-	if type (_i) == 'string' then
+	if type (_i) == "string" then
 		ptg.i32 = tonumber (_i)
 	else
 		ptg.i32 = _i;
@@ -107,7 +111,7 @@ function string.toi32 (_i)
 end
 
 function string.toi64 (_i)
-	if type (_i) == 'string' then
+	if type (_i) == "string" then
 		ptg.i64 = ffi.C.strtoll (_i, NULL, 10)
 	else
 		ptg.i64 = _i

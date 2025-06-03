@@ -81,19 +81,6 @@ const char* sel_getName(SEL);
 	 * может быть заменено на dynamic_cast при портировании кода в C++.
 	 */
 	-(BOOL)conformsToProtocol:(Protocol*)_protocol;
-
-	//
-	// FIXME: Данные методы будут удалены после переработки index.lua и
-	//        удаления objc.lua, так как не имеют прямых аналогов в C++
-	//        и затрудняют портирование
-	//
-	-(BOOL)respondsTo:(SEL)aSel;
-	-(BOOL)isMemberOf:(Class)class;
-	-(id)perform:(SEL)aSel;
-	-(id)perform:(SEL)aSel with:(id)o;
-	-(id)perform:(SEL)aSel with:(id)o1 with:(id)o2;
-	-(IMP)methodFor:(SEL)aSel;
-	-(id)subclassResponsibility:(SEL)cmd;
 #endif
 @end
 

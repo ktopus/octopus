@@ -642,6 +642,7 @@ static struct tnt_module g_module_lua_root =
 static const char* g_module_lua_depend_on[] = {"lua/root",
 											   "lua/tbuf",
 											   "lua/fiber",
+											   "lua/index",
 											   "lua/socket",
 											   "lua/iproto",
 											   NULL};
