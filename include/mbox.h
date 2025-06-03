@@ -161,17 +161,15 @@ struct mbox_consumer
 #define mbox_timedwait(__mbox, __count, __timeout)                                \
 ({                                                                                \
 	typeof (__mbox) _0_mbox = (__mbox);                                           \
-	ev_tstamp _0_timeout = (__timeout);                                           \
 	int _0_count = (__count);                                                     \
+	ev_tstamp _0_timeout = (__timeout);                                           \
 	struct mbox_consumer _0_consumer = { .fiber = fiber, .msg_count = _0_count }; \
-	ev_timer _0_w = { .coro = 1 };                                                \
-	if (_0_timeout > 0)                                                           \
-	{                                                                             \
-		ev_timer_init (&_0_w, (void*)fiber, _0_timeout, 0);                       \
-		ev_timer_start (&_0_w);                                                   \
-	}                                                                             \
-	mbox_msgtype (_0_mbox) _0_msg = TAILQ_FIRST (&_0_mbox->mqueue);               \
 	LIST_INSERT_HEAD (&_0_mbox->consumers, &_0_consumer, link);                   \
+	ev_timer _0_w = { .coro = 1 };                                                \
+	ev_timer_init (&_0_w, (void*)fiber, _0_timeout, 0);                           \
+	if (_0_timeout > 0)                                                           \
+		ev_timer_start (&_0_w);                                                   \
+	mbox_msgtype (_0_mbox) _0_msg = TAILQ_FIRST (&_0_mbox->mqueue);               \
 	while (_0_mbox->msg_count < _0_count)                                         \
 	{                                                                             \
 		_0_msg = fiber_yield ();                                                  \
@@ -180,9 +178,9 @@ struct mbox_consumer
 		if (!_0_msg) /* fiber_resume/wake (..., NULL) */                          \
 			break;                                                                \
 	}                                                                             \
-	LIST_REMOVE (&_0_consumer, link);                                             \
-	ev_timer_stop (&_0_w);                                                        \
 	fiber_wake_cancel (fiber);                                                    \
+	ev_timer_stop (&_0_w);                                                        \
+	LIST_REMOVE (&_0_consumer, link);                                             \
 	((_0_msg || (_0_count == 0)) ? ((_0_msg != (void*)&_0_w) ? 1 : 0) : -1);      \
 })
 
