@@ -149,7 +149,6 @@ release
 -(id)
 autorelease
 {
-	//
 	assert (m_rc > 0);
 
 	fiber_autorelease ((void*)self, unknown_releaser);
