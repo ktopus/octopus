@@ -59,6 +59,12 @@ struct iproto_mbox
 	({ mbox_init ((__mbox)); LIST_INIT (&(__mbox)->waiting); (__mbox)->sent = 0; (__mbox)->pool = (__pool); })
 
 /**
+ * @brief Количество отправленных сообщений на которые ещё не были получены
+ *        и обработаны ответы
+ */
+#define iproto_mbox_sent(__mbox) ((__mbox)->sent)
+
+/**
  * @brief Очистить коллектор
  */
 void iproto_mbox_reset (struct iproto_mbox* _mbox);

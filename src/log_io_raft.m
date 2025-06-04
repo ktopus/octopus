@@ -1003,6 +1003,17 @@ raft_wait4replies (struct iproto_mbox* _mbox, u16 _sid, int _votes, int _quorum,
 	//
 	// Начинаем проверку принятых ответов и набор кворума
 	//
+	// Продолжаем пока есть шанс дождаться каких-то ответов и кворум пока
+	// не собран
+	//
+	// Проверять на возможное количество ответов (iproto_mbox_sent) нужно
+	// обязательно, так как иначе при отсутствии кворума iproto_mbox_wait
+	// будет всегда возвращать 1 без ухода в цикл обработки событий и,
+	// соответственно, обновления ev_now. А поскольку ev_now не обновляется,
+	// то проверка на исчерпание времени всегда будет отрицательна и снова
+	// будет уход на wait. То есть возникнет бесконечный цикл со 100%
+	// загрузкой CPU
+	//
 	do
 	{
 		//
@@ -1015,7 +1026,7 @@ raft_wait4replies (struct iproto_mbox* _mbox, u16 _sid, int _votes, int _quorum,
 			//
 			// Если время ожидания исчерпано
 			//
-			if (deadline < (ev_now () - BACKEND_MINTIME))
+			if ((deadline - ev_now ()) < BACKEND_MINTIME)
 				break;
 
 			//
@@ -1068,7 +1079,7 @@ raft_wait4replies (struct iproto_mbox* _mbox, u16 _sid, int _votes, int _quorum,
 			}
 		}
 	}
-	while (_votes < _quorum);
+	while ((_votes < _quorum) && (iproto_mbox_sent (_mbox) > 0));
 
 	//
 	// Возвращаем общее число положительно проголосовавших

@@ -173,9 +173,9 @@ struct mbox_consumer
 	while (_0_mbox->msg_count < _0_count)                                         \
 	{                                                                             \
 		_0_msg = fiber_yield ();                                                  \
-		if (_0_msg == (void*)&_0_w) /* timeout */                                 \
-			break;                                                                \
 		if (!_0_msg) /* fiber_resume/wake (..., NULL) */                          \
+			break;                                                                \
+		if (_0_msg == (void*)&_0_w) /* timeout */                                 \
 			break;                                                                \
 	}                                                                             \
 	fiber_wake_cancel (fiber);                                                    \
