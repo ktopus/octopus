@@ -213,7 +213,9 @@ end
 --
 -- Следующий объект индекса
 --
-local function iter_next (_ix)
+local function __next (_ix)
+	assert (_ix)
+
 	local p
 	local o
 
@@ -238,7 +240,7 @@ end
 -- каждый раз LUA переменную
 --
 function __M.offset (_off, _nxt, _ix)
-	assert (_nxt == iter_next)
+	assert (_nxt == __next)
 	assert (_ix)
 
 	local o = nil
@@ -315,7 +317,7 @@ local basic_mt = {
 			--
 			-- Возвращаем функцию итерирования и индекс как состояние
 			--
-			return iter_next, _self
+			return __next, _self
 		end,
 
 		--
@@ -394,7 +396,7 @@ local hash_mt =
 		--
 		iter_from_pos = function (_self, _i)
 			ffi.C.luaO_index_iterator_init_pos (_self.__ptr, ffi.cast (u32_t, _i or 0))
-			return iter_next, _self
+			return __next, _self
 		end,
 
 		--
@@ -443,7 +445,7 @@ local tree_mt =
 				ffi.C.luaO_index_iterator_init_with_node_direction (_self.__ptr, packnode (_self.__conf, ...), _d)
 			end
 
-			return iter_next, _self
+			return __next, _self
 		end,
 
 		--
