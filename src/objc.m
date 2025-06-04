@@ -18,55 +18,26 @@
 #include <objc/objc-api.h>
 #include <objc/objc.h>
 size_t
-class_getInstanceSize(Class class)
+class_getInstanceSize (Class _class)
 {
-	return class_get_instance_size(class);
+	return class_get_instance_size (_class);
 }
 
 Class
-object_setClass(id obj, Class class)
+object_setClass (id _o, Class _class)
 {
-	if (!obj)
+	if (!_o)
 		return Nil;
 
-	Class old = obj->class_pointer;
-	obj->class_pointer = class;
-	return old;
-}
-
-void *
-object_getIndexedIvars(id obj)
-{
-	return (u8*)obj + class_get_instance_size(obj->class_pointer);
-}
-
-const char*
-sel_getName(SEL sel)
-{
-	return sel_get_name(sel);
-}
-
-Ivar_t
-class_getInstanceVariable(void *s, const char *ivar)
-{
-	struct objc_class *cl = s;
-	int i;
-	for (i = 0; i < cl->ivars->ivar_count; i++) {
-		if (strcmp(ivar, cl->ivars->ivar_list[i].ivar_name) == 0)
-			return &cl->ivars->ivar_list[i];
-	}
-	return NULL;
-}
-
-ptrdiff_t
-ivar_getOffset(Ivar_t ivar)
-{
-	return ivar->ivar_offset;
+	Class class = _o->class_pointer;
+	_o->class_pointer = _class;
+	return class;
 }
 #else
 # error Unknown runtime
 #endif
 
+#if !HAVE_OBJC_OBJC_API_H
 @implementation Object (Octopus)
 +(Class)
 class
@@ -74,13 +45,12 @@ class
 	return self;
 }
 
-+(const char *)
++(const char*)
 name
 {
 	return class_getName (self);
 }
 
-#if !HAVE_OBJC_OBJC_API_H
 +(id)
 alloc
 {
@@ -126,8 +96,8 @@ conformsToProtocol:(Protocol*)_protocol
 
 	return 0;
 }
-#endif
 @end
+#endif
 
 /**
  * @brief Освобождение ссылки на объект в процессе сборки мусора

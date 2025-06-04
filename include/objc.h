@@ -14,14 +14,14 @@
 #if HAVE_OBJC_RUNTIME_H
 #include <objc/runtime.h>
 #elif HAVE_OBJC_OBJC_API_H
-static inline Class object_getClass(id o) {
-	return o->class_pointer;
+static inline Class object_getClass (id _o)
+{
+	return _o->class_pointer;
 }
 #endif
-Class object_setClass(id, Class);
-size_t class_getInstanceSize(Class class);
-void *object_getIndexedIvars(id);
-const char* sel_getName(SEL);
+
+Class object_setClass (id, Class);
+size_t class_getInstanceSize (Class);
 
 #if HAVE_OBJC_RUNTIME_H
 #include <objc/runtime.h>
@@ -34,8 +34,8 @@ const char* sel_getName(SEL);
  * @brief Расширение корневой точки всех классов иерархии octopus дополнительным
  *        функционалом
  */
-@interface Object (Octopus)
 #if !HAVE_OBJC_OBJC_API_H
+@interface Object (Octopus)
 	/**
 	 * @brief Дескриптор класса
 	 */
@@ -66,18 +66,19 @@ const char* sel_getName(SEL);
 	 *        из его подклассов
 	 *
 	 * Аналог C++ dynamic_cast и может быть заменено на него при портировании.
+	 * Например: [o isKindOf:[Class class]];
 	 */
 	-(BOOL)isKindOf:(Class)_class;
 
 	/**
 	 * @brief Проверить поддержку протокола объектом
 	 *
-	 * Например: [object conformsToProtocol:@protocol(MyProtocol)], что тоже
+	 * Например: [o conformsToProtocol:@protocol(MyProtocol)], что тоже
 	 * может быть заменено на dynamic_cast при портировании кода в C++.
 	 */
 	-(BOOL)conformsToProtocol:(Protocol*)_protocol;
-#endif
 @end
+#endif
 
 /**
  * @brief Протокол управления временем жизни объекта
