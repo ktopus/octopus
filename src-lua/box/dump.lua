@@ -10,9 +10,19 @@
 local __M = {}
 
 --
+-- Глобальный пакет вспомогательных функций
+--
+utils = utils or {}
+--
+-- Глобальный субпакет для функций дампирования данных
+--
+utils.dump = utils.dump or {}
+
+--
 -- Загружаем необходимые дополнительные модули
 --
 local ffi = require ("ffi")
+local idx = require ("index")
 local box = require ("box")
 
 --
@@ -139,12 +149,12 @@ end
 
 --
 -- Выдача всех записей заданной таблицы, которые находятся в её заданном
--- индексе (это не обязательно должен быть первичный ключ) и в заданном
--- индексом порядке
+-- индексе (это не обязательно должен быть первичный ключ), в заданном
+-- индексом порядке и в заданном диапазоне
 --
 -- Для эффективности функция написана без использования враппера
 --
-function __M.get_all_tuples (_out, _req, _n, _ix)
+function __M.get_tuples (_out, _req, _n, _ix, _off, _limit)
 	assert (_out ~= nil)
 	assert (_req ~= nil)
 
@@ -163,6 +173,22 @@ function __M.get_all_tuples (_out, _req, _n, _ix)
 	_ix = tonumber (_ix)
 	if _ix == nil then
 		_ix = 0
+	end
+
+	--
+	-- Если не задано, то начинаем с первой записи
+	--
+	_off = tonumber (_off)
+	if _off == nil then
+		_off = 0
+	end
+
+	--
+	-- Если не задано, то выдаём все записи
+	--
+	_limit = tonumber (_limit)
+	if _limit == nil then
+		_limit = 0
 	end
 
 	--
@@ -195,9 +221,9 @@ function __M.get_all_tuples (_out, _req, _n, _ix)
 	local count = 0
 
 	--
-	-- Идём по всему заданному индексу таблицы
+	-- Идём по индексу таблицы начиная с заданного начального смещения
 	--
-	for t in ix:iter () do
+	for t in idx.offset (_off, ix:iter ()) do
 		--
 		-- Пишем в буфер запись
 		--
@@ -207,6 +233,13 @@ function __M.get_all_tuples (_out, _req, _n, _ix)
 		-- Увеличиваем число записанных в буфер записей
 		--
 		count = count + 1
+
+		--
+		-- Если задан лимит и он достигнут
+		--
+		if (_limit > 0) and (count == _limit) then
+			break
+		end
 	end
 
 	--
@@ -223,7 +256,7 @@ function __M.get_all_tuples (_out, _req, _n, _ix)
 end
 
 --
--- Функция упаковки значений индексируемых полей записи в порядке их
+-- Функция упаковки значений индексируемых полей записи в буфер в порядке их
 -- перечисления в индексе
 --
 -- Пишем в буфер сразу поля записи, они уже закодированы правильным образом
@@ -252,6 +285,10 @@ local function outkey (_out, _ix, _t)
 	else
 		--
 		-- Индекс и указатель на предыдущее поле, записанное в буфер
+		--
+		-- Когда поля в индексе идут в том же порядке, что и в записи, то
+		-- мы ускоряем переход к нужному полю за счёт отсчёта полей от ранее
+		-- найденного а не с начала записи
 		--
 		local fxp = _ix.__base
 		local tfp = nil
@@ -286,14 +323,14 @@ local function outkey (_out, _ix, _t)
 end
 
 --
--- Получить список всех ключей заданного индекса в порядке следования
--- ключей и записей в индексе
+-- Получить список всех ключей заданного индекса в заданном диапазоне в
+-- порядке следования ключей и записей в индексе
 --
 -- Не используем обёртку box.wrap, так как нам нужно самостоятельно
 -- сформировать ответ в буфере для большей эффективности использования
 -- памяти
 --
-function __M.get_all_keys (_out, _req, _n, _ix)
+function __M.get_keys (_out, _req, _n, _ix, _off, _limit)
 	assert (_out ~= nil)
 	assert (_req ~= nil)
 
@@ -311,6 +348,22 @@ function __M.get_all_keys (_out, _req, _n, _ix)
 	_ix = tonumber (_ix)
 	if _ix == nil then
 		_ix = 0
+	end
+
+	--
+	-- Если не задано, то начинаем с первой записи
+	--
+	_off = tonumber (_off)
+	if _off == nil then
+		_off = 0
+	end
+
+	--
+	-- Если не задано, то выдаём ключи всех записей
+	--
+	_limit = tonumber (_limit)
+	if _limit == nil then
+		_limit = 0
 	end
 
 	--
@@ -349,9 +402,9 @@ function __M.get_all_keys (_out, _req, _n, _ix)
 	local count = 0
 
 	--
-	-- Идём по всему индексу таблицы
+	-- Идём по индексу таблицы начиная с заданного начального смещения
 	--
-	for t in ix:iter () do
+	for t in idx.offset (_off, ix:iter ()) do
 		--
 		-- Пишем в буфер ключ записи
 		--
@@ -361,6 +414,13 @@ function __M.get_all_keys (_out, _req, _n, _ix)
 		-- Увеличиваем число записанных в буфер ключей
 		--
 		count = count + 1
+
+		--
+		-- Если задан лимит и он достигнут
+		--
+		if (_limit > 0) and (count == _limit) then
+			break
+		end
 	end
 
 	--
@@ -375,6 +435,36 @@ function __M.get_all_keys (_out, _req, _n, _ix)
 	--
 	_out:iproto_fixup (reply)
 end
+
+--
+-- Получить все записи из таблицы
+--
+__M.get_all_tuples = __M.get_tuples
+
+--
+-- Получить список всех ключей заданного индекса в порядке следования
+-- ключей и записей в индексе
+--
+__M.get_all_keys = __M.get_keys
+
+--
+-- Получить список всех первичных ключей для заданной таблицы
+--
+-- Поскольку если индекс не задан, то будет использоваться первичный
+-- ключ, то просто используем get_all_keys
+--
+__M.get_all_pkeys = __M.get_all_keys
+
+--
+-- Экпортируем определения функций в глобальный пакет для вызова через
+-- EXEC_LUA*
+--
+utils.dump.iterator       = __M.iterator
+utils.dump.get_tuples     = __M.get_tuples
+utils.dump.get_all_tuples = __M.get_all_tuples
+utils.dump.get_keys       = __M.get_keys
+utils.dump.get_all_keys   = __M.get_all_keys
+utils.dump.get_all_pkeys  = __M.get_all_pkeys
 
 --
 -- Возвращаем определения модуля как результат require

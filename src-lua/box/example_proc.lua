@@ -33,16 +33,11 @@ local typemap =
 -- Экпортируем определения функций для вызова через EXEC_LUA*
 --
 user_proc.iterator       = dmp.iterator
+user_proc.get_tuples     = dmp.get_tuples
 user_proc.get_all_tuples = dmp.get_all_tuples
+user_proc.get_keys       = dmp.get_keys
 user_proc.get_all_keys   = dmp.get_all_keys
-
---
--- Получить список всех первичных ключей для заданной таблицы
---
--- Поскольку если индекс не задан, то будет использоваться первичный ключ,
--- то просто используем get_all_keys
---
-user_proc.get_all_pkeys = dmp.get_all_keys
+user_proc.get_all_pkeys  = dmp.get_all_pkeys
 
 --
 -- Пример реализации фоновой обработки данных и использования fiber.sleep

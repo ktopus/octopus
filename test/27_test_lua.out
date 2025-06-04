@@ -371,25 +371,25 @@
 Failed with: {code: 0x2702, message: 'fiber.yield: can't yield control to other fibers inside transation
 stack traceback:
 	[C]: in function 'yield'
-	mod/box/src-lua/box/example_proc.lua:680: in function 'proc'
+	mod/box/src-lua/box/example_proc.lua:675: in function 'proc'
 	mod/box/src-lua/box.lua:873: in function <mod/box/src-lua/box.lua:849>'}
 # box.lua("user_proc.test14")
 Failed with: {code: 0x2702, message: 'fiber.sleep: can't yield control to other fibers inside transation
 stack traceback:
 	[C]: in function 'sleep'
-	mod/box/src-lua/box/example_proc.lua:689: in function 'proc'
+	mod/box/src-lua/box/example_proc.lua:684: in function 'proc'
 	mod/box/src-lua/box.lua:879: in function <mod/box/src-lua/box.lua:849>'}
 # box.lua_ro("user_proc.test13")
 Failed with: {code: 0x2702, message: 'fiber.yield: can't yield control to other fibers inside transation
 stack traceback:
 	[C]: in function 'yield'
-	mod/box/src-lua/box/example_proc.lua:680: in function 'proc'
+	mod/box/src-lua/box/example_proc.lua:675: in function 'proc'
 	mod/box/src-lua/box.lua:873: in function <mod/box/src-lua/box.lua:849>'}
 # box.lua_ro("user_proc.test14")
 Failed with: {code: 0x2702, message: 'fiber.sleep: can't yield control to other fibers inside transation
 stack traceback:
 	[C]: in function 'sleep'
-	mod/box/src-lua/box/example_proc.lua:689: in function 'proc'
+	mod/box/src-lua/box/example_proc.lua:684: in function 'proc'
 	mod/box/src-lua/box.lua:879: in function <mod/box/src-lua/box.lua:849>'}
 # box.truncate()
 :success

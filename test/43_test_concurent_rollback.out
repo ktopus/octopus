@@ -8,10 +8,10 @@
 1
 
 # box.lua("user_proc.test11")
-Failed with: {code: 0x2702, message: 'mod/box/src-lua/box/example_proc.lua:654: oops
+Failed with: {code: 0x2702, message: 'mod/box/src-lua/box/example_proc.lua:649: oops
 stack traceback:
 	[C]: in function 'error'
-	mod/box/src-lua/box/example_proc.lua:654: in function 'proc'
+	mod/box/src-lua/box/example_proc.lua:649: in function 'proc'
 	mod/box/src-lua/box.lua:873: in function <mod/box/src-lua/box.lua:849>'}
 # box.select("\u0000\u0000\u0000\u0000", "2")
 [["2", "sleep"]]
@@ -40,5 +40,5 @@ List of pids
 
 Errors in octopus.log
 =====================
----/net_service_iproto_sharded/23013/worker net_service_iproto_sharded.m:--- [primary] E> net_service_iproto_sharded/postprocess: peer:--- code:0x2702 reason:mod/box/src-lua/box/example_proc.lua:654: oops
+---/net_service_iproto_sharded/23013/worker net_service_iproto_sharded.m:--- [primary] E> net_service_iproto_sharded/postprocess: peer:--- code:0x2702 reason:mod/box/src-lua/box/example_proc.lua:649: oops
 
