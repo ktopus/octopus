@@ -35,11 +35,6 @@ const char* sel_getName(SEL);
  *        функционалом
  */
 @interface Object (Octopus)
-	/**
-	 * @brief Смещение поля класса с заданным именем
-	 */
-	+(size_t)offsetOf:(const char*)_ivar;
-
 #if !HAVE_OBJC_OBJC_API_H
 	/**
 	 * @brief Дескриптор класса

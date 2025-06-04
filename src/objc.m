@@ -68,12 +68,6 @@ ivar_getOffset(Ivar_t ivar)
 #endif
 
 @implementation Object (Octopus)
-+(size_t)
-offsetOf: (const char*)ivar
-{
-	return ivar_getOffset (class_getInstanceVariable (self, ivar));
-}
-
 +(Class)
 class
 {
