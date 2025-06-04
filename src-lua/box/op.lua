@@ -39,7 +39,7 @@ local function insert (_flags, _n, ...)
 	req:u32 (_n)
 	req:u32 (_flags)
 
-	if (select ('#', ...) == 1) and (type (select (1, ...)) == 'table') then
+	if (select ('#', ...) == 1) and (type (select (1, ...)) == "table") then
 		local t = select (1, ...)
 		req:u32 (#t)
 		for _, v in ipairs (t) do
