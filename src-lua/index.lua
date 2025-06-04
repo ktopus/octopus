@@ -193,8 +193,7 @@ local function packnode (_ixconf, ...)
 
 	--
 	-- Упаковываем в глобальный буфер поля ключа в соответствии
-	-- с их типами и позицией в индексе в порядке вхождения в
-	-- индекс
+	-- с их типами и позицией в индексе в порядке перечисления
 	--
 	for i = 1, kcount do
 		local v = select (i, ...)
@@ -227,16 +226,69 @@ local function iter_next (_ix)
 end
 
 --
+-- Смещение до заданной позиции в индексе в порядке итерирования
+--
+-- Пример использования:
+--     local idx = require ("index")
+--     index = ...
+--     key   = ...
+--     idx.offset (1000, index:iter (key))
+--
+-- Используем прямой вызов luaO_index_iterator_next чтобы не создавать
+-- каждый раз LUA переменную
+--
+function __M.offset (_off, _nxt, _ix)
+	assert (_nxt == iter_next)
+	assert (_ix)
+
+	local o = nil
+	while _off > 0 do
+		local o = ffi.C.luaO_index_iterator_next (_ix.__ptr)
+		if o == nil then
+			break
+		end
+		if _ix.__visible (o) then
+			_off = _off - 1
+		end
+	end
+
+	return _nxt, _ix
+end
+
+--
+-- Первый объект индекса в порядке итерирования
+--
+-- Пример использования:
+--     local idx = require ("index")
+--     index = ...
+--     key   = ...
+--     idx.first (index:iter (key))
+--
+function __M.first (_nxt, _ix)
+	assert (_nxt)
+	assert (_ix)
+
+	return _nxt (_ix)
+end
+
+--
 -- Общие методы для всех типов индексов
 --
 local basic_mt = {
 	__index =
 	{
 		--
-		-- Итератор по индексу в "прямом" направлении
+		-- Итератор по индексу в "прямом" направлении начиная с заданного
+		-- ключа
 		--
-		-- Для хэш-индексов итератор идёт в порядке нахождения объектов
-		-- в индексе по мере увеличения номера слота
+		-- Для хэш-индексов итератор идёт в порядке слотов для объектов в
+		-- индексе. Порядок объектов никак не определён и может произвольно
+		-- меняться. Объекты с частично совпадающими ключами могут быть
+		-- размещены по всему индексу
+		--
+		-- Для древовидных индексов порядок объектов определяется заданной
+		-- при создании сортировкой и объекты с частично совпадающими ключами
+		-- располагаются рядом
 		--
 		iter = function (_self, ...)
 			--
@@ -275,6 +327,13 @@ local basic_mt = {
 							ffi.C.luaO_index_find_node (
 								_self.__ptr, packnode (_self.__conf, ...))),
 						_self.__base)
+		end,
+
+		--
+		-- Первый объект в индексе с заданным ключём
+		--
+		first = function (_self, ...)
+			return __M.first (_self:iter (...))
 		end,
 
 		--
@@ -388,17 +447,11 @@ local tree_mt =
 		end,
 
 		--
-		-- Итератор по индексу в "обратном" направлении
+		-- Итератор по древовидному индексу в "обратном" направлении
+		-- начиная с заданного ключа
 		--
 		riter = function (_self, ...)
-			return _self:diter ("backward", ...)
-		end,
-
-		--
-		-- Первый объект в индексе с заданным ключём в "прямом" направлении
-		--
-		first = function (_self, ...)
-			return _self:iter (...) (_self)
+			return _self:diter (int (ffi.C.iterator_backward), ...)
 		end,
 
 		--
@@ -552,47 +605,6 @@ end
 --
 function __M.isPosTree (_ix)
 	return type (_ix == "table") and (getmetatable (_ix) == postree_mt)
-end
-
---
--- Смещение до заданной позиции в индексе в порядке итерирования
---
--- Пример использования:
---     local idx = require ("index")
---     index = ...
---     key   = ...
---     idx.offset (1000, index:iter (key))
---
-function __M.offset (_off, _nxt, _ix)
-	assert (_nxt == iter_next)
-
-	local o = nil
-	while _off > 0 do
-		local o = ffi.C.luaO_index_iterator_next (_ix.__ptr)
-		if o == nil then
-			break
-		end
-		if _ix.__visible (o) then
-			_off = _off - 1
-		end
-	end
-
-	return _nxt, _ix
-end
-
---
--- Первый объект индекса в порядке итерирования
---
--- Пример использования:
---     local idx = require ("index")
---     index = ...
---     key   = ...
---     idx.first (index:iter (key))
---
-function __M.first (_nxt, _ix)
-	assert (_nxt == iter_next)
-
-	return _nxt (_ix)
 end
 
 --
