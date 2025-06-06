@@ -20,12 +20,9 @@ local tbf = require ("tbuf")
 --
 local op =
 {
-	NOP           = 1,
 	INSERT        = 13,
 	UPDATE_FIELDS = 19,
-	DELETE        = 21,
-	BOX_OP        = 127,
-	BOX_MULTI_OP  = 128,
+	DELETE        = 21
 }
 
 --
