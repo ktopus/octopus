@@ -17,6 +17,29 @@
 void luaT_box_init ();
 
 /**
+ * @brief Проверить, находится ли заданный объект состояния на лидере шарда
+ */
+bool luaT_box_is_primary (Box* _box);
+
+/**
+ * @brief Распределить массив бит под список шардов
+ *
+ * Распределённая память должна быть освобождена с помощью free.
+ */
+u8* luaT_box_shard_alloc ();
+
+/**
+ * @brief Установить бит заданного шарда в заданное значение
+ */
+void luaT_box_shard_set (u8* _shards, int _sid, bool _v);
+
+/**
+ * @brief Следующий за заданным (по увеличению значения идентификатора) шард
+ *        типа Box, для которого данный инстанс является лидером
+ */
+int luaT_box_next_primary_n (int _n, u8* _shards);
+
+/**
  * @brief Указатель на начало поля (на закодированный размер в varint32)
  */
 const void* luaT_tuple_field (u32 _bsize, int _cardinality, const void* _data, int _c, const void* _f);

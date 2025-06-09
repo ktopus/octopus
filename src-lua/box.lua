@@ -54,8 +54,7 @@ ffi.cdef[[
 	int    box_opstate ();
 	int    box_version ();
 	struct object_space* object_space_l (struct Box* _box, int n);
-	bool   box_is_primary (struct Box *box);
-	int    shard_box_next_primary_n (int n);
+	bool   luaT_box_is_primary (struct Box *box);
 
 	void   box_commit (struct box_txn* _txn);
 	void   box_rollback (struct box_txn* _txn);
@@ -332,7 +331,7 @@ local __ushard_op =
 	-- Является ли данный инстанс лидером шарда
 	--
 	is_primary = function (_self)
-		return ffi.C.box_is_primary (_self.__ptr)
+		return ffi.C.luaT_box_is_primary (_self.__ptr)
 	end,
 
 	--
@@ -538,14 +537,6 @@ local object_space = setmetatable ({},
 --
 for _, name in ipairs{"object_space_registry", "object_space", "space"} do
 	__M[name] = object_space
-end
-
---
--- Следующий шард типа Box относительно заданного для которого данный инстанс
--- является лидером
---
-function __M.next_primary_ushard_n (_n)
-	return ffi.C.shard_box_next_primary_n (_n)
 end
 
 --

@@ -38,29 +38,25 @@ local __M = {}
 --
 -- Подключаем дополнительные модули
 --
+local ffi  = require ("ffi")
 local fbr  = require ("fiber")
 local stat = require ("stat")
 local box  = require ("box")
 
 --
+-- Функции для управления конфигурацией шардов
+--
+ffi.cdef[[
+	void free (void* _p);
+	u8*  luaT_box_shard_alloc ();
+	void luaT_box_shard_set (u8* _shards, int _sid, bool _v);
+	int  luaT_box_next_primary_n (int _n, u8* _shards);
+]]
+
+--
 -- Статистика циклов
 --
 local loops_stat = stat.new ("loops")
-
---
--- Следующий шард для обработки записей. Шард выбирается, если данный инстанс
--- является для него лидером и либо список шардов не задан или шард находится
--- в данном списке
---
-local function next_primary_ushardn (_n, _conf)
-	local n = _n
-
-	repeat
-		n = box.next_primary_ushard_n (n)
-	until (n == -1) or (_conf.shards == nil) or (_conf.shards[string.tou16 (n)] == true)
-
-	return n
-end
 
 --
 -- Функция выполнения одной итерации по списку шардов с учетом состояния
@@ -82,9 +78,9 @@ local function loop (_state, _conf)
 	--
 	-- Первый шард для обхода
 	--
-	local ushardn = next_primary_ushardn (-1, _conf)
+	local ushardn = ffi.C.luaT_box_next_primary_n (-1, _conf.shards)
 	--
-	-- Если такого шарда нет, то завершаем итерацию с возвратом пустого
+	-- Если подходящего шарда нет, то завершаем итерацию с возвратом пустого
 	-- состояния и максимального времени между итерациями
 	--
 	if ushardn == -1 then
@@ -223,16 +219,15 @@ local function loop (_state, _conf)
 		end
 
 		--
-		-- Следующий шард для вызова функции
+		-- Следующий подходящий шард для вызова функции
 		--
-		ushardn = next_primary_ushardn (ushardn, _conf)
-
+		ushardn = ffi.C.luaT_box_next_primary_n (ushardn, _conf.shards)
 	--
 	-- Итерации продолжаем пока есть шарды для итерирования или для
 	-- очередного шарда не оказалось задано время ожидания (то есть
-	-- пока не был завершён один проход по всем доступным шардам)
+	-- пока не был завершён один проход по всем подходящим шардам)
 	--
-	until ushardn == -1 or sleeps[ushardn]
+	until (ushardn == -1) or sleeps[ushardn]
 
 	--
 	-- Если шардов для итерирования нет, то переходим к ожиданию
@@ -285,21 +280,13 @@ function __M.start (_conf)
 	newconf.user.exec = nil
 
 	--
-	-- Переводим список шардов из простого массива в ассоциативный
-	-- массив, где каждому элементу из исходного списка сопоставлен
-	-- true. Такой двухуровневый способ задания конфигурации принят
-	-- так как задавать список шардов удобнее простым перечислением,
-	-- а вот проверять по ассоциативному массиву
-	--
-	-- В качестве ключей используем строки, а не числа, так как при
-	-- использовании чисел LUA использует не ассоциативный массив а
-	-- индексный массив
+	-- Распределяем и конфигурируем битовый массив шардов
 	--
 	newconf.shards = nil
 	if (_conf.shards ~= nil) and (#_conf.shards > 0) then
-		newconf.shards = {}
+		newconf.shards = ffi.gc (ffi.C.luaT_box_shard_alloc (), ffi.C.free)
 		for _, n in ipairs (_conf.shards) do
-			newconf.shards[string.tou16 (n)] = true
+			ffi.C.luaT_box_shard_set (newconf.shards, n, 1)
 		end
 	end
 

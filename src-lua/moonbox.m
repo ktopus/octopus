@@ -57,11 +57,38 @@ object_space_l (Box* _box, int _n)
 }
 
 /**
- * @brief Следующий за заданным (по увеличению значения идентификатора) шард
- *        типа Box, для которого данный инстанс является лидером
+ * @brief Проверить, находится ли заданный объект состояния на лидере шарда
  */
+bool
+luaT_box_is_primary (Box* _box)
+{
+	//
+	// Проверяем класс переданного объекта, чтобы гарантировать, что это
+	// именно Box. На тип можно не обращать внимание, так без проверки
+	// это просто указатель на некий класс Objective-C
+	//
+	if (!_box || ([_box class] != [Box class]))
+		return false;
+
+	return ([_box state] == SHARD_STATE_VALID_D) && ([[_box shard] role] == SHARD_ROLE_LEADER);
+}
+
+u8*
+luaT_box_shard_alloc ()
+{
+	return bits_alloc (MAX_SHARDS, NULL);
+}
+
+void
+luaT_box_shard_set (u8* _shards, int _sid, bool _v)
+{
+	if ((_sid < 0) || (_sid >= MAX_SHARDS))
+		raise_fmt ("sid %d is out of range [0, %d]", _sid, MAX_SHARDS);
+	bits_set (_shards, _sid, _v);
+}
+
 int
-shard_box_next_primary_n (int _n)
+luaT_box_next_primary_n (int _n, u8* _shards)
 {
 	//
 	// Если _n < 0, то начинаем поиск шарда с нулевого индекса, иначе начинаем
@@ -84,35 +111,24 @@ shard_box_next_primary_n (int _n)
 			_n = 0;
 
 		//
+		// Если задан список шардов и данный шард не входит в него то
+		// пропускаем шард даже не проверяя
+		//
+		if (_shards && !bits_is (_shards, _n))
+			continue;
+
+		//
 		// Если подходящий шард найден, то возвращаем его идентификатор
 		//
 		id<Shard> shard = rcvr_shard (_n);
-		if (shard && [shard executor] && ([(id)([shard executor]) class] == [Box class]) &&
-				([[shard executor] state] == SHARD_STATE_VALID_D) && ([shard role] == SHARD_ROLE_LEADER))
+		if (shard && luaT_box_is_primary ([shard executor]))
 			return _n;
 	}
 
 	//
-	// Ни одного подходящего шарда в списке нет (список пуст)
+	// Ни одного подходящего шарда нет
 	//
 	return -1;
-}
-
-/**
- * @brief Проверить, находится ли заданный объект состояния на лидере шарда
- */
-bool
-box_is_primary (Box* _box)
-{
-	//
-	// Проверяем класс переданного объекта, чтобы гарантировать, что это
-	// именно Box. На тип можно не обращать внимание, так без проверки
-	// это просто указатель на некий класс Objective-C
-	//
-	if ((id)([_box class]) != [Box class])
-		return false;
-
-	return [[_box shard] role] == SHARD_ROLE_LEADER;
 }
 
 const void*
