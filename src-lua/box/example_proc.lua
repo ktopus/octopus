@@ -301,7 +301,7 @@ user_proc.iterator = box.wrap_v1 (function (_u, _n, _key, _lim, _dir, _off)
 	end
 
 	local next, state
-	if pk:type () == "TREE" then
+	if idx.isTree (pk) then
 		next, state = pk:diter (_dir or "forward", _key)
 	else
 		next, state = pk:iter (_key)
@@ -349,8 +349,11 @@ user_proc.iterator2r = box.wrap_v1 (function (_u, _n, _key)
 	end
 
 	local pk = osp:index (_n)
-	local rs = {}
+	if not idx.isTree (pk) then
+		error ("primary index is not tree: " .. pk:type () .. ", can't reverse iterate on it")
+	end
 
+	local rs = {}
 	for t in pk:riter (tonumber (_key)) do
 		table.insert (rs, t)
 	end
@@ -550,10 +553,10 @@ end)
 -- Проверяем операцию обновления данных
 --
 user_proc.test6 = box.wrap (function (_u)
-	return 0, _u:replace (0, "\0\0\0\0", "\0\0\0\0", "\0\0\0\0")
+	return 0, _u:replace (0, u32_t (0), u32_t (0), u32_t (0))
 end)
 user_proc.test106 = box.wrap_v1 (function (_u)
-	return 0, _u:replace (0, "\0\0\0\0", "\0\0\0\0", "\0\0\0\0")
+	return 0, _u:replace (0, u32_t (0), u32_t (0), u32_t (0))
 end)
 
 --
@@ -589,10 +592,10 @@ user_proc.test8 = box.wrap (function (_u)
 	local rs = {}
 
 	table.insert (rs, _u:select (2, 0, {0, 0}))
-	table.insert (rs, _u:update (2, {"\0\0\0\0", "\0\0\0\0"}, {2, "set", "9999"}))
-	table.insert (rs, _u:delete (2, {"\0\0\0\0", "\0\0\0\0"}))
+	table.insert (rs, _u:update (2, {u32_t (0), u32_t (0)}, {2, "set", "9999"}))
+	table.insert (rs, _u:delete (2, {u32_t (0), u32_t (0)}))
 	table.insert (rs, box.tuple (tostring (_u:select (2, 0, {0, 0}))))
-	table.insert (rs, box.add (2, {"\0\0\0\0", "\0\0\0\0", "----"}))
+	table.insert (rs, box.add (2, {u32_t (0), i32_t (0), "----"}))
 
 	return 0, rs
 end)
@@ -600,10 +603,10 @@ user_proc.test108 = box.wrap_v1 (function (_u)
 	local rs = {}
 
 	table.insert (rs, _u:select (2, 0, {0, 0}))
-	table.insert (rs, _u:update (2, {"\0\0\0\0", "\0\0\0\0"}, {3, "set", "9999"}))
-	table.insert (rs, _u:delete (2, {"\0\0\0\0", "\0\0\0\0"}))
+	table.insert (rs, _u:update (2, {u32_t (0), u32_t (0)}, {3, "set", "9999"}))
+	table.insert (rs, _u:delete (2, {u32_t (0), u32_t (0)}))
 	table.insert (rs, box.tuple (tostring (_u:select (2, 0, {0, 0}))))
-	table.insert (rs, box.add (2, {"\0\0\0\0", "\0\0\0\0", "----"}))
+	table.insert (rs, box.add (2, {u32_t (0), u32_t (0), "----"}))
 
 	return 0, rs
 end)
@@ -615,10 +618,10 @@ user_proc.test9 = box.wrap (function (_u)
 	local osp = _u:object_space (2)
 
 	local rs = {}
-	table.insert (rs, osp:replace ("\0\0\0\0", "\0\0\0\0", "", "", ""))
+	table.insert (rs, osp:replace (u32_t (0), u32_t (0), "", "", ""))
 	table.insert (rs, osp:index (0):find (0, 0))
-	table.insert (rs, osp:update ({"\0\0\0\0", "\0\0\0\0"}, {2, "set16", 0}, {3, "set32", 0 }, {4, "set64", 0 }))
-	table.insert (rs, osp:update ({"\0\0\0\0", "\0\0\0\0"}, {2, "add16", 0}, {3, "or32" , 14}, {4, "xor64", 99}))
+	table.insert (rs, osp:update ({u32_t (0), u32_t (0)}, {2, "set16", 0}, {3, "set32", 0 }, {4, "set64", 0 }))
+	table.insert (rs, osp:update ({u32_t (0), u32_t (0)}, {2, "add16", 0}, {3, "or32" , 14}, {4, "xor64", 99}))
 	table.insert (rs, osp:index (0):find (0, 0))
 	return 0, rs
 end)
@@ -626,10 +629,10 @@ user_proc.test109 = box.wrap_v1 (function (_u)
 	local osp = _u:object_space (2)
 
 	local rs = {}
-	table.insert (rs, osp:replace ("\0\0\0\0", "\0\0\0\0", "", "", ""))
+	table.insert (rs, osp:replace (u32_t (0), u32_t (0), "", "", ""))
 	table.insert (rs, osp:index (0):find (0, 0))
-	table.insert (rs, osp:update ({"\0\0\0\0", "\0\0\0\0"}, {3, "set16", 0}, {4, "set32", 0 }, {5, "set64", 0 }))
-	table.insert (rs, osp:update ({"\0\0\0\0", "\0\0\0\0"}, {3, "add16", 0}, {4, "or32" , 14}, {5, "xor64", 99}))
+	table.insert (rs, osp:update ({u32_t (0), u32_t (0)}, {3, "set16", 0}, {4, "set32", 0 }, {5, "set64", 0 }))
+	table.insert (rs, osp:update ({u32_t (0), u32_t (0)}, {3, "add16", 0}, {4, "or32" , 14}, {5, "xor64", 99}))
 	table.insert (rs, osp:index (0):find (0, 0))
 	return 0, rs
 end)
@@ -638,14 +641,14 @@ end)
 -- Проверяем изменение записи в таблице через вызов LUA-процедуры
 --
 user_proc.test10 = box.wrap_v1 (function (_u)
-	return 0, _u:replace (0, "\0\0\0\0", "dead", "beef")
+	return 0, _u:replace (0, u32_t (0), "dead", "beef")
 end)
 
 --
 -- Проверяем, что в случае ошибки изменения не сохраняются
 --
 user_proc.test11 = box.wrap (function (_u)
-	_u:replace (0, "\0\0\0\0", "dead", "beef")
+	_u:replace (0, u32_t (0), "dead", "beef")
 	error ("oops")
 end)
 
@@ -705,7 +708,7 @@ user_proc.start_expire_v0 = box.wrap (function (_u, _n, _ix)
 		index      = _ix,
 		batch_size = 4,
 		filter     = function (_t)
-			return _t[1] ~= '0'
+			return _t[1] ~= "0"
 		end,
 	})
 
@@ -725,7 +728,7 @@ user_proc.start_expire_v1 = box.wrap_v1 (function (_u, _n, _ix)
 		index      = _ix,
 		batch_size = 4,
 		filter     = function (_t)
-			return _t[2] ~= '0'
+			return _t[2] ~= "0"
 		end,
 	})
 

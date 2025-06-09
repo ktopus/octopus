@@ -57,7 +57,7 @@ local function next_primary_ushardn (_n, _conf)
 
 	repeat
 		n = box.next_primary_ushard_n (n)
-	until (n == -1) or (_conf.shards == nil) or (_conf.shards[n] == true)
+	until (n == -1) or (_conf.shards == nil) or (_conf.shards[string.tou16 (n)] == true)
 
 	return n
 end
@@ -291,10 +291,15 @@ function __M.start (_conf)
 	-- так как задавать список шардов удобнее простым перечислением,
 	-- а вот проверять по ассоциативному массиву
 	--
-	if _conf.shards ~= nil then
+	-- В качестве ключей используем строки, а не числа, так как при
+	-- использовании чисел LUA использует не ассоциативный массив а
+	-- индексный массив
+	--
+	newconf.shards = nil
+	if (_conf.shards ~= nil) and (#_conf.shards > 0) then
 		newconf.shards = {}
 		for _, n in ipairs (_conf.shards) do
-			newconf.shards[n] = true
+			newconf.shards[string.tou16 (n)] = true
 		end
 	end
 

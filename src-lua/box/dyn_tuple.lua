@@ -51,6 +51,7 @@ ffi.cdef [[
 	u32 luaT_tuple_field_size (const void* _f);
 	u32* luaT_tuple_cache_update (int _cardinality, const void* _data);
 	const void* net_wbuf_add_tuple (struct net_wbuf* _wbuf, struct tnt_object* _obj);
+	const void* net_wbuf_add_obj (struct net_wbuf* _wbuf, struct tnt_object* _o, const void* _buf, size_t _len);
 ]]
 
 --
@@ -160,12 +161,321 @@ end
 -- оператором # считается cardinality соответствующей записи.
 --
 -- Если необходимо задать часть полей равными NULL, то используются строки с
--- нулевой длиной. Значениями таблицы могут быть любые типы к которым применима
--- функция tostring. Если необходимо передать в качестве полей записи данные
--- в бинарном формате, то они тоже должны быть представлены как строки
+-- нулевой длиной. Значениями таблицы могут быть любые типы, которые могут
+-- храниться в таблицах Box. Если необходимо передать в качестве полей записи
+-- произвольные данные в бинарном формате, то они должны быть представлены
+-- как строки
 --
 local __tuple_table_op =
 {
+	--
+	-- Поле в виде бинарной строки
+	--
+	strfield = function (_self, _i)
+		local v = _self[_i]
+
+		if ffi.istype (u8_t, v) then
+			return string.tou8 (v)
+		elseif ffi.istype (u16_t, v) then
+			return string.tou16 (v)
+		elseif ffi.istype (u32_t, v) then
+			return string.tou32 (v)
+		elseif ffi.istype (u64_t, v) then
+			return string.tou64 (v)
+		elseif ffi.istype (i8_t, v) then
+			return string.toi8 (v)
+		elseif ffi.istype (i16_t, v) then
+			return string.toi16 (v)
+		elseif ffi.istype (i32_t, v) then
+			return string.toi32 (v)
+		elseif ffi.istype (i64_t, v) then
+			return string.toi64 (v)
+		elseif type (v) == "string" then
+			return v
+		else
+			error ("not allowed datatype " .. type (v))
+		end
+	end,
+
+	--
+	-- Значение 8-битного поля
+	--
+	u8field = function (_self, _i)
+		local v = _self[_i]
+
+		if ffi.istype (u8_t, v) then
+			return v
+		elseif type (v) == "string" then
+			if #v ~= ffi.sizeof (u8_t) then
+				error ("field level not equal to " .. ffi.sizeof (u8_t), 2)
+			end
+
+			return ffi.cast (u8p_t, v)[0]
+		else
+			error ("not allowed datatype " .. type (v))
+		end
+	end,
+
+	--
+	-- Значение 16-битного поля
+	--
+	u16field = function (_self, _i)
+		local v = _self[_i]
+
+		if ffi.istype (u16_t, v) then
+			return v
+		elseif type (v) == "string" then
+			if #v ~= ffi.sizeof (u16_t) then
+				error ("field level not equal to " .. ffi.sizeof (u16_t), 2)
+			end
+
+			return ffi.cast (u16p_t, v)[0]
+		else
+			error ("not allowed datatype " .. type (v))
+		end
+	end,
+
+	--
+	-- Значение 32-битного поля
+	--
+	u32field = function (_self, _i)
+		local v = _self[_i]
+
+		if ffi.istype (u32_t, v) then
+			return v
+		elseif type (v) == "string" then
+			if #v ~= ffi.sizeof (u32_t) then
+				error ("field level not equal to " .. ffi.sizeof (u32_t), 2)
+			end
+
+			return ffi.cast (u32p_t, v)[0]
+		else
+			error ("not allowed datatype " .. type (v))
+		end
+	end,
+
+	--
+	-- Значение 64-битного поля
+	--
+	u64field = function (_self, _i)
+		local v = _self[_i]
+
+		if ffi.istype (u64_t, v) then
+			return v
+		elseif type (v) == "string" then
+			if #v ~= ffi.sizeof (u64_t) then
+				error ("field level not equal to " .. ffi.sizeof (u64_t), 2)
+			end
+
+			return ffi.cast (u64p_t, v)[0]
+		else
+			error ("not allowed datatype " .. type (v))
+		end
+	end,
+
+	--
+	-- Значение 8-битного поля со знаком
+	--
+	i8field = function (_self, _i)
+		local v = _self[_i]
+
+		if ffi.istype (i8_t, v) then
+			return v
+		elseif type (v) == "string" then
+			if #v ~= ffi.sizeof (i8_t) then
+				error ("field level not equal to " .. ffi.sizeof (i8_t), 2)
+			end
+
+			return ffi.cast (i8p_t, v)[0]
+		else
+			error ("not allowed datatype " .. type (v))
+		end
+	end,
+
+	--
+	-- Значение 16-битного поля со знаком
+	--
+	i16field = function (_self, _i)
+		local v = _self[_i]
+
+		if ffi.istype (i16_t, v) then
+			return v
+		elseif type (v) == "string" then
+			if #v ~= ffi.sizeof (i16_t) then
+				error ("field level not equal to " .. ffi.sizeof (i16_t), 2)
+			end
+
+			return ffi.cast (i16p_t, v)[0]
+		else
+			error ("not allowed datatype " .. type (v))
+		end
+	end,
+
+	--
+	-- Значение 32-битного поля со знаком
+	--
+	i32field = function (_self, _i)
+		local v = _self[_i]
+
+		if ffi.istype (i32_t, v) then
+			return v
+		elseif type (v) == "string" then
+			if #v ~= ffi.sizeof (i32_t) then
+				error ("field level not equal to " .. ffi.sizeof (i32_t), 2)
+			end
+
+			return ffi.cast (i32p_t, v)[0]
+		else
+			error ("not allowed datatype " .. type (v))
+		end
+	end,
+
+	--
+	-- Значение 64-битного поля со знаком
+	--
+	i64field = function (_self, _i)
+		local v = _self[_i]
+
+		if ffi.istype (i64_t, v) then
+			return v
+		elseif type (v) == "string" then
+			if #v ~= ffi.sizeof (i64_t) then
+				error ("field level not equal to " .. ffi.sizeof (i64_t), 2)
+			end
+
+			return ffi.cast (i64p_t, v)[0]
+		else
+			error ("not allowed datatype " .. type (v))
+		end
+	end,
+
+	--
+	-- Значение числового поля в виде числа LUA (кроме 64-х битных целых,
+	-- которые вовращаются как указатели на внутренние данные)
+	--
+	-- ВНИМАНИЕ!!! Все поля интерпретируются как беззнаковые целые
+	--
+	numfield = function (_self, _i)
+		local v = _self[_i]
+
+		if ffi.istype (u8_t, v) then
+			return tonumber (v)
+		elseif ffi.istype (u16_t, v) then
+			return tonumber (v)
+		elseif ffi.istype (u32_t, v) then
+			return tonumber (v)
+		elseif ffi.istype (u64_t, v) then
+			return v
+		elseif ffi.istype (i8_t, v) then
+			return tonumber (v)
+		elseif ffi.istype (i16_t, v) then
+			return tonumber (v)
+		elseif ffi.istype (i32_t, v) then
+			return tonumber (v)
+		elseif ffi.istype (i64_t, v) then
+			return v
+		elseif type (v) == "string" then
+			if #v == ffi.sizeof (u8_t) then
+				return tonumber (ffi.cast (u8p_t, v)[0])
+			elseif #v == ffi.sizeof (u16_t) then
+				return tonumber (ffi.cast (u16p_t, v)[0])
+			elseif #v == ffi.sizeof (u32_t) then
+				return tonumber (ffi.cast (u32p_t, v)[0])
+			elseif #v == ffi.sizeof (u64_t) then
+				return ffi.cast (u64p_t, v)[0]
+			else
+				error ("field length not equal to " ..
+							ffi.sizeof (u8_t) .. ", " ..
+							ffi.sizeof (u16_t) .. ", " ..
+							ffi.sizeof (u32_t) .. " or " ..
+							ffi.sizeof (u64_t), 2)
+			end
+		else
+			error ("not allowed datatype " .. type (v))
+		end
+	end,
+
+	--
+	-- Представить поле как массив из элементов типа _ctype
+	--
+	arrfield = function (_self, _i, _ctype)
+		local ctinfo = datacast_type_cache[_ctype]
+		local v = _self:strfield (_i)
+		if #v%ctinfo[2] ~= 0 then
+			error ("bad field len", 2)
+		end
+
+		local p = ffi.cast (ctinfo[1], v)
+		return safeptr (v, p, #v/ctinfo[2])
+	end,
+
+	--
+	-- Нетипизированный указатель на поле и его длина
+	--
+	ptrfield = function (_self, _i)
+		local v = _self[_i]
+
+		if ffi.istype (u8_t, v) then
+			return ffi.cast (u8p_t, v), ffi.sizeof (u8_t)
+		elseif ffi.istype (u16_t, v) then
+			return ffi.cast (u16p_t, v), ffi.sizeof (u16_t)
+		elseif ffi.istype (u32_t, v) then
+			return ffi.cast (u32p_t, v), ffi.sizeof (u32_t)
+		elseif ffi.istype (u64_t, v) then
+			return ffi.cast (u64p_t, v), ffi.sizeof (u64_t)
+		elseif ffi.istype (i8_t, v) then
+			return ffi.cast (i8p_t, v), ffi.sizeof (i8_t)
+		elseif ffi.istype (i16_t, v) then
+			return ffi.cast (i16p_t, v), ffi.sizeof (i16_t)
+		elseif ffi.istype (i32_t, v) then
+			return ffi.cast (i32p_t, v), ffi.sizeof (i32_t)
+		elseif ffi.istype (i64_t, v) then
+			return ffi.cast (i64p_t, v), ffi.sizeof (i64_t)
+		elseif type (v) == "string" then
+			return v, #v
+		else
+			error ("not allowed datatype " .. type (v))
+		end
+	end,
+
+	--
+	-- Преобразовать заданную _offt, _len область данных в заданный в
+	-- _ctype тип
+	--
+	-- К записям типа таблица данный метод неприменим
+	--
+	datacast = function (_self, _ctype, _offt, _len)
+		error ("unapplicable method")
+	end,
+
+	--
+	-- Привязать время жизни версии записи к времени жизни LUA переменной,
+	-- которая представляет данную версию записи
+	--
+	-- Записи типа таблица уже имеют время жизни равной времени жизни LUA
+	-- переменной, поэтому данный метод ничего не делает
+	--
+	make_long_living = function (_self)
+	end,
+
+	--
+	-- Вернуть поля записи как стандарную LUA таблицу проиндексированных в
+	-- диапазоне [1, _self.cardinality] строк, каждая из которых представляет
+	-- собой внутреннее представление поля по порядку их следования в записи
+	--
+	-- По сути это просто копия данной записи но со всеми полями, представленными
+	-- в виде строк
+	--
+	to_string_array = function (_self)
+		local arr = {}
+
+		for i = 1, #_self do
+			table.insert (arr, _self:strfield (i))
+		end
+
+		return arr
+	end,
+
 	--
 	-- Ключ для записи
 	--
@@ -181,8 +491,8 @@ local __tuple_table_op =
 		tuple.cardinality = #_self
 
 		tuple.bsize = _buf:len ()
-		for _, v in ipairs (_self) do
-			_buf:field (tostring (v))
+		for i = 1, #_self do
+			_buf:field_raw (_self:ptrfield (i))
 		end
 		tuple.bsize = _buf:len () - tuple.bsize
 
@@ -203,8 +513,8 @@ local __tuple_table_op =
 		tuple.cardinality = #_self
 
 		tuple.bsize = _wbuf.bytes
-		for _, v in ipairs (_self) do
-			_wbuf:add_string_field (tostring (v))
+		for i = 1, #_self do
+			_wbuf:add_field (_self:ptrfield (i))
 		end
 		tuple.bsize = _wbuf.bytes - tuple.bsize
 
@@ -679,10 +989,10 @@ local __tuple_const_op =
 
 		local base = 1 - _self.__base
 		for i = 1, _self.cardinality do
-			table.insert (arr, _self[i - base])
+			table.insert (arr, _self:strfield (i - base))
 		end
 
-		return setmetatable (arr, __tuple_table_mt)
+		return arr
 	end,
 
 	--

@@ -431,7 +431,7 @@ function __M.start (_n, _conf, _uversion)
 	end
 
 	--
-	-- Настраиваем фильтр
+	-- Настраиваем индекс
 	--
 	if not _conf.index then
 		_conf.index = 0

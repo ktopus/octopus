@@ -12,6 +12,7 @@ local __M = {}
 --
 -- Подключаем дополнительные модули
 --
+local ffi = require ("ffi")
 local bit = require ("bit")
 local tbf = require ("tbuf")
 
@@ -24,6 +25,33 @@ local op =
 	UPDATE_FIELDS = 19,
 	DELETE        = 21
 }
+
+--
+-- Записать в буфер переменную в соответствии с её типом
+--
+local function packfield (_b, _v)
+	if ffi.istype (u8_t, _v) then
+		_b:field_u8 (_v)
+	elseif ffi.istype (u16_t, _v) then
+		_b:field_u16 (_v)
+	elseif ffi.istype (u32_t, _v) then
+		_b:field_u32 (_v)
+	elseif ffi.istype (u64_t, _v) then
+		_b:field_u64 (_v)
+	elseif ffi.istype (i8_t, _v) then
+		_b:field_i8 (_v)
+	elseif ffi.istype (i16_t, _v) then
+		_b:field_i16 (_v)
+	elseif ffi.istype (i32_t, _v) then
+		_b:field_i32 (_v)
+	elseif ffi.istype (i64_t, _v) then
+		_b:field_i64 (_v)
+	elseif type (_v) == "string" then
+		_b:field (_v)
+	else
+		error ("not allowed datatype " .. type (_v))
+	end
+end
 
 --
 -- Упаковать параметры операции добавления/замены записи
@@ -39,12 +67,12 @@ local function insert (_flags, _n, ...)
 		local t = select (1, ...)
 		req:u32 (#t)
 		for _, v in ipairs (t) do
-			req:field (v)
+			packfield (req, v)
 		end
 	else
 		req:u32 (select ('#', ...))
 		for i = 1, select ('#', ...) do
-			req:field (select (i, ...))
+			packfield (req, select (i, ...))
 		end
 	end
 
@@ -58,11 +86,11 @@ local function key (_p, _key)
 	if type (_key) == "table" then
 		_p:u32 (#_key)
 		for _, v in ipairs (_key) do
-			_p:field (v)
+			packfield (_p, v)
 		end
 	else
 		_p:u32 (1)
-		_p:field (_key)
+		packfield (_p, _key)
 	end
 end
 
@@ -77,7 +105,7 @@ local function mop (_base, _req, _op)
 	_req:u32 (_op[1] - _base)
 	if (_op[2] == "set") then
 		_req:u8 (0)
-		_req:field (_op[3])
+		packfield (_req, _op[3])
 	elseif (_op[2] == "set16") then
 		_req:u8 (0)
 		_req:field_u16 (_op[3])
@@ -148,14 +176,14 @@ local function mop (_base, _req, _op)
 		else
 			s:u8 (0)
 		end
-		s:field (_op[5])
+		packfield (s, op[5])
 		_req:field_raw (s:pack ())
 	elseif (_op[2] == "delete") then
 		_req:u8 (6)
 		_req:u8 (0)
 	elseif (_op[2] == "insert") then
 		_req:u8 (7)
-		_req:field (_op[3])
+		packfield (_req, _op[3])
 	end
 end
 
