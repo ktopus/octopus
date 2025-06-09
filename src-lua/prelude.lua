@@ -75,7 +75,7 @@ object_ptr_t = ffi.typeof ("struct tnt_object*")
 --
 -- Добавляем к модулю os глобальные функции ev_time и ev_now
 --
--- FIXME: вынести в os_ext.lua по аналогии с string_ext.lua
+-- FIXME: вынести в os_ext.lua по аналогии с string_ext.lua?
 --
 function os.ev_time ()
 	return ffi.C.ev_time ()
