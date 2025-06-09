@@ -51,6 +51,8 @@ ffi.cdef[[
 	struct tnt_object* luaO_index_get (const struct Index* _ix, u32 _i);
 	u32 luaO_index_cur_iter (const struct Index* _ix);
 	void luaO_index_iterator_init_pos (const struct Index* _ix, u32 _i);
+
+	void free (void* _p);
 ]]
 
 --
@@ -67,7 +69,7 @@ local index_fieldp_t = ffi.typeof ("union index_field*")
 -- Размер буфера определяется максимально возможным размером ключа
 --
 local bufsize = ffi.sizeof (index_node_t) + 8*ffi.sizeof (index_field_t)
-local bufnode = ffi.cast (index_nodep_t, ffi.C.malloc (bufsize))
+local bufnode = ffi.cast (index_nodep_t, ffi.gc (ffi.C.malloc (bufsize), ffi.C.free))
 
 --
 -- Универсальный указатель для записи количества полей ключа в виде
