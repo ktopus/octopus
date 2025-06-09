@@ -83,8 +83,9 @@ void
 luaT_box_shard_set (u8* _shards, int _sid, bool _v)
 {
 	if ((_sid < 0) || (_sid >= MAX_SHARDS))
-		raise_fmt ("sid %d is out of range [0, %d]", _sid, MAX_SHARDS);
-	bits_set (_shards, _sid, _v);
+		say_error ("%s: sid %d is out of range [0, %d]", __func__, _sid, MAX_SHARDS - 1);
+	else
+		bits_set (_shards, _sid, _v);
 }
 
 int
