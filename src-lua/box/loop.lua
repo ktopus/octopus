@@ -25,7 +25,14 @@
 --     end
 -- end
 --
--- loop.start {name = "some_loop", exec = action, space = 1, other_op = 2}}
+-- loop.start ({
+--     name = "some_loop",
+--     uversion = 1,
+--     shards = {10, 12, 41},
+--     exec = action,
+--     space = 1,
+--     other_op = 2
+-- })
 --
 
 --
@@ -44,7 +51,7 @@ local stat = require ("stat")
 local box  = require ("box")
 
 --
--- Функции для управления конфигурацией шардов
+-- Функции управления конфигурацией шардов для цикла
 --
 ffi.cdef[[
 	void free (void* _p);
@@ -76,7 +83,10 @@ local function loop (_state, _conf)
 	end
 
 	--
-	-- Первый шард для обхода
+	-- Первый шард для обхода: шард входит в список шардов для данного
+	-- цикла (или список шардов не задан) и он существует на данном
+	-- инстансе, является Box'ом и данный инстанс является для него
+	-- лидером
 	--
 	local ushardn = ffi.C.luaT_box_next_primary_n (-1, _conf.shards)
 	--
@@ -219,13 +229,13 @@ local function loop (_state, _conf)
 		end
 
 		--
-		-- Следующий подходящий шард для вызова функции
+		-- Следующий подходящий шард для данного цикла
 		--
 		ushardn = ffi.C.luaT_box_next_primary_n (ushardn, _conf.shards)
 	--
 	-- Итерации продолжаем пока есть шарды для итерирования или для
-	-- очередного шарда не оказалось задано время ожидания (то есть
-	-- пока не был завершён один проход по всем подходящим шардам)
+	-- очередного шарда не задано время ожидания (то есть пока не был
+	-- завершён один проход по всем подходящим шардам)
 	--
 	until (ushardn == -1) or sleeps[ushardn]
 
@@ -255,6 +265,7 @@ end
 -- Запустить цикл с заданной конфигурацией
 --
 function __M.start (_conf)
+	assert (type (_conf) == "table")
 	assert (type (_conf.name) == "string")
 
 	--
