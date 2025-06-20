@@ -26,7 +26,7 @@ local net = require ("net")
 --
 -- Дополнительные C-определения
 --
-ffi.cdef [[
+ffi.cdef[[
 	enum object_type
 	{
 		BOX_TUPLE       = 1,
@@ -66,8 +66,7 @@ local box_small_tuplep_t = ffi.typeof ("struct box_small_tuple*")
 -- Кэш типов указателей на заданные типы. Тип может быть задан строкой
 -- или переменной ffi.ctype
 --
-local ptrof = setmetatable ({},
-{
+local ptrof = setmetatable ({}, {
 	__index = function (_self, _ctype)
 		--
 		-- Если тип задан не строкой, то считаем что это ffi.ctype и
@@ -89,8 +88,7 @@ local ptrof = setmetatable ({},
 -- Кэш типов указателей по размерам данных, на которые они указывают. Тип
 -- может быть задан строкой или переменной ffi.ctype
 --
-local datacast_type_cache = setmetatable ({},
-{
+local datacast_type_cache = setmetatable ({}, {
 	__index = function (_self, _ctype)
 		--
 		-- Если тип задан не строкой, то считаем, что это ffi.ctype и
@@ -166,8 +164,7 @@ end
 -- произвольные данные в бинарном формате, то они должны быть представлены
 -- как строки
 --
-local __tuple_table_op =
-{
+local __tuple_table_op = {
 	--
 	-- Поле в виде бинарной строки
 	--
@@ -207,10 +204,10 @@ local __tuple_table_op =
 			return v
 		elseif type (v) == "string" then
 			if #v ~= ffi.sizeof (u8_t) then
-				error ("field level not equal to " .. ffi.sizeof (u8_t), 2)
+				error ("field size not equal to " .. ffi.sizeof (u8_t))
 			end
 
-			return ffi.cast (u8p_t, v)[0]
+			return u8_t (ffi.cast (u8p_t, v)[0])
 		else
 			error ("not allowed datatype " .. type (v))
 		end
@@ -226,10 +223,10 @@ local __tuple_table_op =
 			return v
 		elseif type (v) == "string" then
 			if #v ~= ffi.sizeof (u16_t) then
-				error ("field level not equal to " .. ffi.sizeof (u16_t), 2)
+				error ("field size not equal to " .. ffi.sizeof (u16_t))
 			end
 
-			return ffi.cast (u16p_t, v)[0]
+			return u16_t (ffi.cast (u16p_t, v)[0])
 		else
 			error ("not allowed datatype " .. type (v))
 		end
@@ -245,10 +242,10 @@ local __tuple_table_op =
 			return v
 		elseif type (v) == "string" then
 			if #v ~= ffi.sizeof (u32_t) then
-				error ("field level not equal to " .. ffi.sizeof (u32_t), 2)
+				error ("field size not equal to " .. ffi.sizeof (u32_t))
 			end
 
-			return ffi.cast (u32p_t, v)[0]
+			return u32_t (ffi.cast (u32p_t, v)[0])
 		else
 			error ("not allowed datatype " .. type (v))
 		end
@@ -264,10 +261,10 @@ local __tuple_table_op =
 			return v
 		elseif type (v) == "string" then
 			if #v ~= ffi.sizeof (u64_t) then
-				error ("field level not equal to " .. ffi.sizeof (u64_t), 2)
+				error ("field size not equal to " .. ffi.sizeof (u64_t))
 			end
 
-			return ffi.cast (u64p_t, v)[0]
+			return u64_t (ffi.cast (u64p_t, v)[0])
 		else
 			error ("not allowed datatype " .. type (v))
 		end
@@ -283,10 +280,10 @@ local __tuple_table_op =
 			return v
 		elseif type (v) == "string" then
 			if #v ~= ffi.sizeof (i8_t) then
-				error ("field level not equal to " .. ffi.sizeof (i8_t), 2)
+				error ("field size not equal to " .. ffi.sizeof (i8_t))
 			end
 
-			return ffi.cast (i8p_t, v)[0]
+			return i8_t (ffi.cast (i8p_t, v)[0])
 		else
 			error ("not allowed datatype " .. type (v))
 		end
@@ -302,10 +299,10 @@ local __tuple_table_op =
 			return v
 		elseif type (v) == "string" then
 			if #v ~= ffi.sizeof (i16_t) then
-				error ("field level not equal to " .. ffi.sizeof (i16_t), 2)
+				error ("field size not equal to " .. ffi.sizeof (i16_t))
 			end
 
-			return ffi.cast (i16p_t, v)[0]
+			return i16_t (ffi.cast (i16p_t, v)[0])
 		else
 			error ("not allowed datatype " .. type (v))
 		end
@@ -321,10 +318,10 @@ local __tuple_table_op =
 			return v
 		elseif type (v) == "string" then
 			if #v ~= ffi.sizeof (i32_t) then
-				error ("field level not equal to " .. ffi.sizeof (i32_t), 2)
+				error ("field size not equal to " .. ffi.sizeof (i32_t))
 			end
 
-			return ffi.cast (i32p_t, v)[0]
+			return i32_t (ffi.cast (i32p_t, v)[0])
 		else
 			error ("not allowed datatype " .. type (v))
 		end
@@ -340,10 +337,10 @@ local __tuple_table_op =
 			return v
 		elseif type (v) == "string" then
 			if #v ~= ffi.sizeof (i64_t) then
-				error ("field level not equal to " .. ffi.sizeof (i64_t), 2)
+				error ("field size not equal to " .. ffi.sizeof (i64_t))
 			end
 
-			return ffi.cast (i64p_t, v)[0]
+			return i64_t (ffi.cast (i64p_t, v)[0])
 		else
 			error ("not allowed datatype " .. type (v))
 		end
@@ -384,11 +381,11 @@ local __tuple_table_op =
 			elseif #v == ffi.sizeof (u64_t) then
 				return ffi.cast (u64p_t, v)[0]
 			else
-				error ("field length not equal to " ..
+				error ("field size not equal to " ..
 							ffi.sizeof (u8_t) .. ", " ..
 							ffi.sizeof (u16_t) .. ", " ..
 							ffi.sizeof (u32_t) .. " or " ..
-							ffi.sizeof (u64_t), 2)
+							ffi.sizeof (u64_t))
 			end
 		else
 			error ("not allowed datatype " .. type (v))
@@ -402,7 +399,7 @@ local __tuple_table_op =
 		local ctinfo = datacast_type_cache[_ctype]
 		local v = _self:strfield (_i)
 		if #v%ctinfo[2] ~= 0 then
-			error ("bad field len", 2)
+			error ("bad field size " .. #v)
 		end
 
 		local p = ffi.cast (ctinfo[1], v)
@@ -539,8 +536,7 @@ local __tuple_table_op =
 --
 -- Записи такого типа можно свободно модифицировать и менять.
 --
-local __tuple_table_mt =
-{
+local __tuple_table_mt = {
 	__index = __tuple_table_op
 }
 
@@ -589,8 +585,7 @@ end
 --
 -- Таблица методов для работы с записью в виде константного блока данных
 --
-local __tuple_const_op =
-{
+local __tuple_const_op = {
 	--
 	-- Двоичное представление записи вместе с заголовком
 	--
@@ -638,12 +633,12 @@ local __tuple_const_op =
 	-- таблицы числовыми индексами в LUA
 	--
 	field = function (_self, _i, _level)
-		assertarg (_i, 'number', 1, _level or 0)
+		assertarg (_i, "number", 1, _level or 0)
 		assert (_self.data ~= nil)
 		assert (_self.cardinality > 0)
 
 		if (_i < _self.__base) or (_i > _self.cardinality - (1 - _self.__base)) then
-			error ("invalid field index", 2 + (_level or 0))
+			error ("invalid field index " .. _i)
 		end
 
 		--
@@ -709,10 +704,10 @@ local __tuple_const_op =
 	u8field = function (_self, _i)
 		local len, offt = _self:field (_i, 1)
 		if len ~= ffi.sizeof (u8_t) then
-			error ("field level not equal to " .. ffi.sizeof (u8_t), 2)
+			error ("field size not equal to " .. ffi.sizeof (u8_t))
 		end
 
-		return _self.data[offt]
+		return u8_t (_self.data[offt])
 	end,
 
 	--
@@ -722,10 +717,10 @@ local __tuple_const_op =
 	u16field = function (_self, _i)
 		local len, offt = _self:field (_i, 1)
 		if len ~= ffi.sizeof (u16_t) then
-			error ("field level not equal to " .. ffi.sizeof (u16_t), 2)
+			error ("field size not equal to " .. ffi.sizeof (u16_t))
 		end
 
-		return ffi.cast (u16p_t, _self.data + offt)[0]
+		return u16_t (ffi.cast (u16p_t, _self.data + offt)[0])
 	end,
 
 	--
@@ -735,10 +730,10 @@ local __tuple_const_op =
 	u32field = function (_self, _i)
 		local len, offt = _self:field (_i, 1)
 		if len ~= ffi.sizeof (u32_t) then
-			error ("field level not equal to " .. ffi.sizeof (u32_t), 2)
+			error ("field size not equal to " .. ffi.sizeof (u32_t))
 		end
 
-		return ffi.cast (u32p_t, _self.data + offt)[0]
+		return u32_t (ffi.cast (u32p_t, _self.data + offt)[0])
 	end,
 
 	--
@@ -748,10 +743,10 @@ local __tuple_const_op =
 	u64field = function (_self, _i)
 		local len, offt = _self:field (_i, 1)
 		if len ~= ffi.sizeof (u64_t) then
-			error ("field level not equal to " .. ffi.sizeof (u64_t), 2)
+			error ("field size not equal to " .. ffi.sizeof (u64_t))
 		end
 
-		return ffi.cast (u64p_t, _self.data + offt)[0]
+		return u64_t (ffi.cast (u64p_t, _self.data + offt)[0])
 	end,
 
 	--
@@ -761,10 +756,10 @@ local __tuple_const_op =
 	i8field = function (_self, _i)
 		local len, offt = _self:field (_i, 1)
 		if len ~= ffi.sizeof (i8_t) then
-			error ("field level not equal to " .. ffi.sizeof (i8_t), 2)
+			error ("field size not equal to " .. ffi.sizeof (i8_t))
 		end
 
-		return ffi.cast (i8p_t, _self.data + offt)[0]
+		return i8_t (ffi.cast (i8p_t, _self.data + offt)[0])
 	end,
 
 	--
@@ -774,10 +769,10 @@ local __tuple_const_op =
 	i16field = function (_self, _i)
 		local len, offt = _self:field (_i, 1)
 		if len ~= ffi.sizeof (i16_t) then
-			error ("field level not equal to " .. ffi.sizeof (i16_t), 2)
+			error ("field size not equal to " .. ffi.sizeof (i16_t))
 		end
 
-		return ffi.cast (i16p_t, _self.data + offt)[0]
+		return i16_t (ffi.cast (i16p_t, _self.data + offt)[0])
 	end,
 
 	--
@@ -787,10 +782,10 @@ local __tuple_const_op =
 	i32field = function (_self, _i)
 		local len, offt = _self:field (_i, 1)
 		if len ~= ffi.sizeof (i32_t) then
-			error ("field level not equal to " .. ffi.sizeof (i32_t), 2)
+			error ("field size not equal to " .. ffi.sizeof (i32_t))
 		end
 
-		return ffi.cast (i32p_t, _self.data + offt)[0]
+		return i32_t (ffi.cast (i32p_t, _self.data + offt)[0])
 	end,
 
 	--
@@ -800,10 +795,10 @@ local __tuple_const_op =
 	i64field = function (_self, _i)
 		local len, offt = _self:field (_i, 1)
 		if len ~= ffi.sizeof (i64_t) then
-			error ("field level not equal to " .. ffi.sizeof (i64_t), 2)
+			error ("field size not equal to " .. ffi.sizeof (i64_t))
 		end
 
-		return ffi.cast (i64p_t, _self.data + offt)[0]
+		return i64_t (ffi.cast (i64p_t, _self.data + offt)[0])
 	end,
 
 	--
@@ -824,11 +819,11 @@ local __tuple_const_op =
 		elseif len == ffi.sizeof (u64_t) then
 			return ffi.cast (u64p_t, _self.data + offt)[0]
 		else
-			error ("field length not equal to " ..
+			error ("field size not equal to " ..
 						ffi.sizeof (u8_t) .. ", " ..
 						ffi.sizeof (u16_t) .. ", " ..
 						ffi.sizeof (u32_t) .. " or " ..
-						ffi.sizeof (u64_t), 2)
+						ffi.sizeof (u64_t))
 		end
 	end,
 
@@ -845,7 +840,7 @@ local __tuple_const_op =
 		local ctinfo = datacast_type_cache[_ctype]
 		local len, offt = _self:field (_i, 1)
 		if len%ctinfo[2] ~= 0 then
-			error ("bad field len", 2)
+			error ("bad field size " .. len)
 		end
 
 		local p = ffi.cast (ctinfo[1], _self.data + offt)
@@ -878,7 +873,7 @@ local __tuple_const_op =
 	--
 	datacast = function (_self, _ctype, _offt, _len)
 		if _offt < 0 then
-			error ("out of bounds", 2)
+			error ("out of bounds")
 		end
 
 		--
@@ -903,7 +898,7 @@ local __tuple_const_op =
 		else
 			local ctinfo = datacast_type_cache[_ctype]
 			if ctinfo[2] > b:len () then
-				error ("out of bounds", 2)
+				error ("out of bounds")
 			end
 			return ffi.cast (ctinfo[1], b.ptr)[0]
 		end
@@ -1061,8 +1056,7 @@ end
 -- Определяем список методов для работы с записью в виде константного блока
 -- данных
 --
-local __tuple_const_mt =
-{
+local __tuple_const_mt = {
 	--
 	-- В случае целочисленного индекса возвращаем внутреннее представление
 	-- поля как строку (с кэшированием значения для ускорения последующих
@@ -1132,13 +1126,12 @@ function __M.object (_o, _base)
 							bsize       = tuple.bsize,
 							cardinality = tuple.cardinality,
 							data        = tuple.data
-						 },
-						 __tuple_const_mt)
+						 },  __tuple_const_mt)
 end
 
 --
 -- Создать LUA-переменную, описывающую новую запись, заданную количеством
--- полей блоком данных и его размером
+-- полей, блоком данных и его размером
 --
 function __M.new (_cardinality, _data, _bsize, _base)
 	return setmetatable ({
@@ -1146,8 +1139,7 @@ function __M.new (_cardinality, _data, _bsize, _base)
 							bsize       = _bsize,
 							cardinality = _cardinality,
 							data        = _data
-						 },
-						 __tuple_const_mt)
+						 }, __tuple_const_mt)
 end
 
 --

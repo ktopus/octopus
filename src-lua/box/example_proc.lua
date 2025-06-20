@@ -21,8 +21,7 @@ local dmp = require ("box.dump")
 --
 -- Таблица "размер типа" -> "указатель на тип"
 --
-local typemap =
-{
+local typemap = {
 	[ffi.sizeof (u8_t )] = u8p_t,
 	[ffi.sizeof (u16_t)] = u16p_t,
 	[ffi.sizeof (u32_t)] = u32p_t,
@@ -737,7 +736,7 @@ end)
 
 --
 -- Использовалось для тестирования частичных реплик, сейчас не используется,
--- но оставлено пока как пример
+-- но пока оставлено
 --
 user_proc.multi_insert_for_partial_shard = box.wrap_v1 (function (_u, _from, _to, _second)
 	local osp = _u:object_space (0)

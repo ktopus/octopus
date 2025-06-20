@@ -204,7 +204,7 @@ box_tuple_visible (struct tnt_object* _obj)
 			return tuple_visible_right (_obj);
 
 		default:
-			assert (false && "unknown transaction mode");
+			panic ("%s: unknown transaction mode", __func__);
 	}
 
 	return NULL;

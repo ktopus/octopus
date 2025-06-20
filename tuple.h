@@ -368,7 +368,7 @@ struct tnt_object* tuple_visible_right (struct tnt_object* _obj);
  *
  * Применимо только к реальным объектам, не к спискам версий.
  */
-bool tuple_match (struct index_conf* _ic, struct tnt_object* _obj);
+bool tuple_match (const struct index_conf* _ic, struct tnt_object* _obj);
 
 /**
  * @brief Инициализация аллокатора памяти для структур box_phi и box_phi_cell

@@ -54,10 +54,11 @@ local box  = require ("box")
 -- Функции управления конфигурацией шардов для цикла
 --
 ffi.cdef[[
-	void free (void* _p);
 	u8*  luaT_box_shard_alloc ();
 	void luaT_box_shard_set (u8* _shards, int _sid, bool _v);
 	int  luaT_box_next_primary_n (int _n, u8* _shards);
+
+	void free (void* _p);
 ]]
 
 --
@@ -186,22 +187,15 @@ local function loop (_state, _conf)
 				-- значение
 				--
 				state_or_err, sleep = nil, end_sleep
-
-			--
-			-- Если данная итерация завершила проход по всем записям и
-			-- время до следующей итерации меньше максимального значения
-			-- то устанавливаем время до следующей итерации в максимальное
-			-- значение (иначе оставляем то время, которое вернула функция,
-			-- то есть оно не может быть меньше максимального значения)
-			--
-			elseif (state_or_err == nil) and ((sleep or 0) < end_sleep) then
-				sleep = end_sleep
 			end
 
 			--
-			-- Иначе оставляем время до следующей итерации, которое вернула
-			-- функция
+			-- Гарантируем что время ожидания следующего цикла находится в
+			-- диапазоне от 0 до end_sleep
 			--
+			if (sleep == nil) or (sleep < 0) or (sleep > end_sleep) then
+				sleep = end_sleep
+			end
 
 			--
 			-- Поскольку транзакция могла выполняться какое-то время, то
@@ -209,7 +203,7 @@ local function loop (_state, _conf)
 			-- и запоминаем состояние для начала следующей итерации
 			--
 			now = os.ev_now ()
-			sleep_till = now + (sleep or end_sleep)
+			sleep_till = now + sleep
 			ustate = state_or_err
 		end
 
@@ -272,13 +266,12 @@ function __M.start (_conf)
 	-- Преобразуем конфигурацию из удобной для задания пользователем
 	-- в удобную для работы программы
 	--
-	local newconf =
-		{
-			uversion = _conf.uversion,
-			exec     = _conf.exec,
-			name     = _conf.name,
-			user = {}
-		}
+	local newconf = {
+		uversion = _conf.uversion,
+		exec     = _conf.exec,
+		name     = _conf.name,
+		user = {}
+	}
 
 	--
 	-- Конфигурацию пользователя переносим в таблицу user

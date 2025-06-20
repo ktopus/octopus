@@ -22,6 +22,9 @@
 -- -- выполнены вне цикла прохода по индексу поэтому никак не могут изменить
 -- -- условия отбора записей
 -- --
+-- -- Если для контекста задать параметр sleep, то он будет использован как
+-- -- задержка до следующей итерации при переходе к новому циклу итерирования
+-- --
 -- local function action_on_tuple (_t, _ctx)
 --     _ctx.space:update (_t, {{1, "set", math.floor (os.ev_time ())}, {2, "add", 1}})
 -- end
@@ -55,7 +58,7 @@
 --     end
 -- end
 --
--- exp.start{
+-- exp.start ({
 --     --
 --     -- Версия интерфейса шардов, которая будет использована при открытии
 --     -- транзакций
@@ -152,10 +155,10 @@
 --     precondition = precondition,
 --
 --     --
---     -- Список шардов, для которых будет выполняться заданный цикл
+--     -- Список шардов, для которых будет выполняться задача
 --     --
 --     shards = {2, 4, 6}
--- }
+-- })
 --
 
 --
@@ -206,6 +209,24 @@ local function loop_inner (_u, _key, _conf)
 	local ctx = { ushard = _u, space = osp, conf = _conf }
 
 	--
+	-- Если в качестве ключа пришло булевское значение, то считаем его
+	-- эквивалентным nil. Используем возврат булевского значения в случае
+	-- если необходимо начать цикл (то есть аналогично _key == nil), но
+	-- при этом через заданную задержку, а не задержку по умолчанию
+	--
+	-- Это обход проблемы luajit, когда он при выполнении unpack для
+	-- таблицы с nil значениями останавливается как только обнаруживает
+	-- первое nil значение и больше таблицу на стек не распаковывает.
+	-- таким образом при передаче результатов данной функции через
+	-- box.with_named_txn при возврате nil, sleep второй параметр
+	-- через данную функцию не пробрасывается и игнорируется при
+	-- расчёте задержки перед следующей итерацией
+	--
+	if type (_key) == "boolean" then
+		_key = nil
+	end
+
+	--
 	-- Если задана функция проверки предварительных условий
 	--
 	if _conf.precondition then
@@ -231,14 +252,14 @@ local function loop_inner (_u, _key, _conf)
 		--
 		if (type (sleep) == "boolean") then
 			if sleep == false then
-				return nil, false
+				return nil, nil
 			end
 		--
 		-- Если вернули число, то выполняем задержку итерирования на заданное
-		-- число секунд и потом продолжаем дальше
+		-- число секунд и потом продолжаем дальше (или начинаем снова)
 		--
 		elseif type (sleep) == "number" then
-			return _key, sleep
+			return _key or true, sleep
 		end
 	end
 
@@ -330,7 +351,9 @@ local function loop_inner (_u, _key, _conf)
 						newkey:make_long_living ()
 					end
 				--
-				-- Иначе просто возвращаем что-то отличное от nil
+				-- Иначе устанавливаем в качестве значения ключа булевское
+				-- значение, чтобы посчиталась задержка. Сам этот параметр
+				-- в следующем цикле будет эквивалентен nil
 				--
 				else
 					newkey = true
@@ -348,11 +371,16 @@ local function loop_inner (_u, _key, _conf)
 	end
 
 	--
-	-- Если итерирование завершено, то начинаем сначала после стандартного
-	-- времени ожидания
+	-- Если итерирование завершено, то начинаем сначала после заданного или
+	-- стандартного времени ожидания (возврат true в качестве ключа эквивалентен
+	-- nil)
+	--
+	-- Возможность задания времени ожидания между циклами необходима если
+	-- обработка состоит из множества шагов между которыми не должно быть
+	-- долгого времени ожидания
 	--
 	if newkey == nil then
-		return nil, nil
+		return true, ctx.sleep
 	end
 
 	--
@@ -371,12 +399,14 @@ local function loop_inner (_u, _key, _conf)
 	-- Считаем задержку между шагами итерирования
 	--
 	if _conf.encount == "batch" then
-		return newkey, (#batch + 1)*_conf.batch_size/((_conf.batch_size + 1)*expires_per_second)
+		sleep = (#batch + 1)*_conf.batch_size/((_conf.batch_size + 1)*expires_per_second)
 	elseif _conf.encount == "filter" then
-		return newkey, (count + 1)*_conf.batch_size/((_conf.batch_size + 1)*expires_per_second)
+		sleep = (count + 1)*_conf.batch_size/((_conf.batch_size + 1)*expires_per_second)
 	else
 		error ("unknown encount type")
 	end
+
+	return newkey, sleep
 end
 
 --
@@ -417,7 +447,7 @@ function __M.start (_n, _conf, _uversion)
 	--
 	if _conf.filter == nil then
 		if _conf.field == nil then
-			_conf.field = 0
+			_conf.field = _conf.uversion
 		end
 
 		local period = _conf.period

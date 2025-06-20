@@ -134,8 +134,7 @@ local maxidx = tonumber (ffi.C.object_space_max_idx)
 --
 -- Операции с таблицей
 --
-local __osp_op =
-{
+local __osp_op = {
 	--
 	-- Индекс таблицы с заданным номером
 	--
@@ -154,7 +153,7 @@ local __osp_op =
 				_self.__indexes[_i] = nil
 			end
 
-			error ("no such index: %s", tostring (_i))
+			error ("no such index: " .. tostring (_i))
 		end
 
 		--
@@ -275,8 +274,7 @@ local __osp_mt = {
 --
 -- Операции с шардом
 --
-local __ushard_op =
-{
+local __ushard_op = {
 	object_space = function (_self, _n)
 		--
 		-- Номер таблицы
@@ -451,8 +449,7 @@ function __M.ushard (_uversion)
 	--
 	local cached = ushards[i]
 	if (cached == nil) or (cached.__version ~= version) then
-		ushards[i] = setmetatable
-						({
+		ushards[i] = setmetatable ({
 							__base    = base,
 							__object  = tpl.object,
 							__visible = ffi.C.box_tuple_visible,
@@ -486,8 +483,7 @@ end
 --
 -- Устаревшие функции модуля
 --
-local deprecated =
-{
+local deprecated = {
 	"select",
 
 	"add",
@@ -521,8 +517,7 @@ end
 -- Для генерации устаревших вариантов доступа к таблице текущего шарда
 -- по индексу определяем специальный объект
 --
-local object_space = setmetatable ({},
-	{
+local object_space = setmetatable ({}, {
 		__index = function (_self, _i)
 			deprecate ("object_space")
 			return __M.ushard ():object_space (_i)
@@ -585,7 +580,7 @@ function __M.with_named_txn (_uversion, _sid, _name, _cb, ...)
 	if u == nil then
 		ffi.C.box_rollback (txn)
 		return false, "can't open shard with version " .. _uversion ..
-						" for transaction '" .. _name .. "'"
+						" for txn '" .. _name .. "'"
 	end
 
 	--
@@ -593,14 +588,13 @@ function __M.with_named_txn (_uversion, _sid, _name, _cb, ...)
 	-- с упаковкой результатов в виде таблицы с целочисленными индексами
 	--
 	local rs = {xpcall (_cb, dbg.traceback, u, ...)}
-	local ok = rs[1]
 	--
 	-- Пишем транзакцию в журнал и подтверждаем или откатываем её в зависимости
 	-- от результата выполнения функции и записи в журнал. В данном блоке
 	-- транзакция будет обязательно подтверждена или откачена, а шард
 	-- разблокирован
 	--
-	if ok then
+	if rs[1] then
 		if blb._submit (txn) < 0 then
 			ffi.C.box_rollback (txn)
 			return false, "can't submit transaction '" .. _name .. "'"

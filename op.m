@@ -489,16 +489,16 @@ object_space_insert (struct box_op* _bop, struct tnt_object* _pk_obj, struct tnt
  * @param[in] _obj новая версия объекта
  */
 static void
-object_space_replace (struct box_op* _bop, int _pk_modified, struct tnt_object* _pk_idx_old_obj,
+object_space_replace (struct box_op* _bop, int _pk_modified, struct tnt_object* _pk_idx_old,
 					  struct tnt_object* _old_obj, struct tnt_object* _obj)
 {
 	assert (_bop);
 
 	//
-	// Поскольку это операция замещения, то старая версия объекта должна
-	// существовать
+	// Поскольку это операция замещения, то старая версия объекта
+	// в первичном индексе должна существовать
 	//
-	assert (_pk_idx_old_obj && (phi_right (_pk_idx_old_obj) == _old_obj));
+	assert (_pk_idx_old && (phi_right (_pk_idx_old) == _old_obj));
 
 	//
 	// Проверяем тип предыдущей и новой версий объекта
@@ -518,7 +518,7 @@ object_space_replace (struct box_op* _bop, int _pk_modified, struct tnt_object* 
 	//
 	if (!_pk_modified)
 	{
-		phi_insert (_bop, osp->index[0], _pk_idx_old_obj, _obj);
+		phi_insert (_bop, osp->index[0], _pk_idx_old, _obj);
 	}
 	else
 	{
@@ -530,14 +530,14 @@ object_space_replace (struct box_op* _bop, int _pk_modified, struct tnt_object* 
 		// не совпадают с полями первичного ключа старой версии объекта, то
 		// это гарантированно должен быть объект, отличный от старого
 		//
-		struct tnt_object* pk_idx_obj = [osp->index[0] find_obj:_obj];
+		struct tnt_object* pk_idx_new = [osp->index[0] find_obj:_obj];
 
 		//
 		// Если такой объект был найден и его последняя версия актуальна, то
 		// диагностируем ошбку - попытка добавить в таблицу объект с неуникальным
 		// первичным ключём
 		//
-		if (phi_right (pk_idx_obj))
+		if (phi_right (pk_idx_new))
 		{
 			iproto_raise_fmt (ERR_CODE_INDEX_VIOLATION,
 								"duplicate key value violates unique primary index %i:%s",
@@ -547,11 +547,11 @@ object_space_replace (struct box_op* _bop, int _pk_modified, struct tnt_object* 
 		//
 		// Удаляем из первичного индекса предыдущую версию объекта
 		//
-		phi_insert (_bop, osp->index[0], _pk_idx_old_obj, NULL);
+		phi_insert (_bop, osp->index[0], _pk_idx_old, NULL);
 		//
 		// Добавляем в первичный индекс новую версию объекта
 		//
-		phi_insert (_bop, osp->index[0], pk_idx_obj, _obj);
+		phi_insert (_bop, osp->index[0], pk_idx_new, _obj);
 	}
 
 	//
@@ -560,14 +560,14 @@ object_space_replace (struct box_op* _bop, int _pk_modified, struct tnt_object* 
 	foreach_indexi (1, index, osp)
 	{
 		//
-		// Объект в индексе, соответсвующий новой версии объекта
+		// Объект в индексе, соответствующий новой версии объекта
 		//
 		// Здесь поиск ведётся по полям объекта, которые позволяют его однозначно
 		// идентифицировать, так как при создании неуникального индекса к нему
 		// неявно добавляются все поля первичного индекса, чтобы сделать его
 		// уникальным и контролировать наличие в индексе конкретного объекта
 		//
-		struct tnt_object* idx_obj = [index find_obj:_obj];
+		struct tnt_object* idx_new = [index find_obj:_obj];
 
 		//
 		// Если объект в индексе существует и содержит актуальную версию объекта,
@@ -579,7 +579,7 @@ object_space_replace (struct box_op* _bop, int _pk_modified, struct tnt_object* 
 		// (так как объекты с разными первичными ключами могут быть эквивалентны по
 		// индексируемым полям). Это проблема клиента, сообщаем ему об этом
 		//
-		if (phi_right (idx_obj) && (phi_right (idx_obj) != _old_obj))
+		if (phi_right (idx_new) && (phi_right (idx_new) != _old_obj))
 		{
 			iproto_raise_fmt (ERR_CODE_INDEX_VIOLATION,
 								"duplicate key value violates unique index %i:%s",
@@ -593,9 +593,9 @@ object_space_replace (struct box_op* _bop, int _pk_modified, struct tnt_object* 
 		// что дополнительно можно ничего не проверять и просто добавить в индекс
 		// новую версию объекта
 		//
-		if (phi_right (idx_obj) == _old_obj)
+		if (phi_right (idx_new) == _old_obj)
 		{
-			phi_insert (_bop, index, idx_obj, _obj);
+			phi_insert (_bop, index, idx_new, _obj);
 		}
 		//
 		// Если объекта с такими ключевыми полями в данном индексе нет (был из
@@ -604,9 +604,11 @@ object_space_replace (struct box_op* _bop, int _pk_modified, struct tnt_object* 
 		else
 		{
 			//
-			// Ищем в индексе предыдущую версию объекта
+			// Ищем в индексе предыдущую версию объекта. Если предыдущая версия
+			// объекта индексу не соответствовала то ничего здесь найдено не
+			// будет
 			//
-			struct tnt_object* idx_old_obj = [index find_obj:_old_obj];
+			struct tnt_object* idx_old = [index find_obj:_old_obj];
 
 			//
 			// Если такая версия есть и она актуальна (поскольку индекс может быть
@@ -616,15 +618,15 @@ object_space_replace (struct box_op* _bop, int _pk_modified, struct tnt_object* 
 			// делаем это не зависимо от того, попадает ли новая версия объекта в
 			// индекс или нет)
 			//
-			if (phi_right (idx_old_obj))
-				phi_insert (_bop, index, idx_old_obj, NULL);
+			if (phi_right (idx_old))
+				phi_insert (_bop, index, idx_old, NULL);
 
 			//
 			// Если новая версия объекта попадает под условие включения его в
 			// индекс, то добавляем её туда
 			//
 			if (tuple_match (&index->conf, _obj))
-				phi_insert (_bop, index, idx_obj, _obj);
+				phi_insert (_bop, index, idx_new, _obj);
 		}
 	}
 
@@ -1084,14 +1086,14 @@ prepare_update_fields (struct box_op* _bop, struct tbuf* _args)
 	Index<BasicIndex>* pk = _bop->object_space->index[0];
 
 	//
-	// Ищем предыдущую версию записи по первичному ключу. Это либо обычная
+	// Ищем предыдущую версию записи в первичном ключе. Это либо обычная
 	// запись, либо список версий
 	//
-	struct tnt_object* index_old = [pk find_key:_args cardinalty:key_cardinality];
+	struct tnt_object* pk_index_old = [pk find_key:_args cardinalty:key_cardinality];
 	//
 	// Получаем последнюю версию записи на момент начала операции
 	//
-	_bop->old_obj = phi_right (index_old);
+	_bop->old_obj = phi_right (pk_index_old);
 
 	//
 	// Если предыдущая версия записи не найдена, то завершаем работу, так как
@@ -1285,7 +1287,8 @@ prepare_update_fields (struct box_op* _bop, struct tbuf* _args)
 			//
 			case 0:
 				//
-				// Уменьшаем общий размер записи на размер модифицируемого поля
+				// Уменьшаем общий размер записи на размер предыдущей версии
+				// модифицируемого поля
 				//
 				bsize -= field_len (buf);
 				//
@@ -1511,7 +1514,7 @@ prepare_update_fields (struct box_op* _bop, struct tbuf* _args)
 	//
 	// Замещаем объект его новой версией
 	//
-	object_space_replace (_bop, pk_modified, index_old, _bop->old_obj, _bop->obj);
+	object_space_replace (_bop, pk_modified, pk_index_old, _bop->old_obj, _bop->obj);
 }
 
 /**

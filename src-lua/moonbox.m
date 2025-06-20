@@ -138,7 +138,12 @@ luaT_tuple_field (u32 _bsize, int _cardinality, const void* _data, int _c, const
 	assert (_data);
 	assert (_cardinality > 0);
 
-	if ((_c < 0) || (_c > _cardinality))
+	//
+	// Здесь мы проверяем только общие границы _c, так как если задано поле
+	// в середине записи, то _c будет откладываться от него и такой случай
+	// можно будет проверить только выходом за границы области данных
+	//
+	if ((_c < 0) || (_c >= _cardinality))
 		raise_fmt ("%s: field count %d out of range [0, %d[", __func__, _c, _cardinality);
 
 	//
@@ -157,14 +162,18 @@ luaT_tuple_field (u32 _bsize, int _cardinality, const void* _data, int _c, const
 	//
 	// Дальше для безопасности будем использовать буфер
 	//
-	struct tbuf b = TBUF (f, _bsize - (f - _data), NULL);
+	struct tbuf b = TBUF (_data, _bsize, NULL);
+	if (f != _data)
+		read_bytes (&b, f - _data);
 
 	//
-	// Последовательно идём по всем полям пока не дойдём до поля
-	// с заданным индексом
+	// Последовательно идём по всем полям пока не дойдём до поля с заданным
+	// индексом (учитываем что read_field возвращает указатель на поле, которое
+	// он прочитал, а не следующее за ним)
 	//
-	while (_c-- > 0)
+	do
 		f = read_field (&b);
+	while (_c-- > 0);
 
 	//
 	// Возвращаем указатель на найденное поле
@@ -1059,7 +1068,7 @@ box_dispatch_lua (struct net_wbuf* _wbuf, const struct iproto* _req)
 	assert (_wbuf);
 	assert (_req);
 
-	struct tbuf data = TBUF (_req->data, _req->data_len, fiber->pool);
+	struct tbuf data = TBUF (_req->data, _req->data_len, NULL);
 
 	//
 	// Игнорируем флаги

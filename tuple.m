@@ -441,49 +441,29 @@ tuple_visible_right (struct tnt_object* _obj)
 }
 
 bool
-tuple_match (struct index_conf *_ic, struct tnt_object *_obj)
+tuple_match (const struct index_conf *_ic, struct tnt_object *_obj)
 {
 	assert (_ic);
 	assert (_obj && (_obj->type != BOX_PHI));
 
-	bool result = true;
+	//
+	// Проверку делаем только для индексов, помеченных как частичные
+	//
 	if (_ic->notnull)
 	{
 		for (int f = 0; f < _ic->cardinality; ++f)
 		{
-			//
-			// Проверку делаем только для явно заданных в индексе полей
-			//
-			if (!_ic->field[f].merged)
-			{
-				const void* fdata = tuple_field (_obj, _ic->field[f].index);
-				if (!fdata)
-				{
-					result = false;
-					break;
-				}
+			const void* fdata = tuple_field (_obj, _ic->field[f].index);
+			if (!fdata)
+				return false;
 
-				u32 len = LOAD_VARINT32 (fdata);
-				if (len == 0)
-				{
-					result = false;
-					break;
-				}
-			}
+			u32 len = LOAD_VARINT32 (fdata);
+			if (len == 0)
+				return false;
 		}
 	}
 
-	//
-	// Обёртываем через will_say, чтобы не вычислять параметры для вывода
-	// в лог, если в лог всё равно ничего не будет выведено
-	//
-	if (will_say (DEBUG3))
-	{
-		say_debug3 ("%s: index:%d notnull:%d _obj:%p, dump(_obj):%s, result:%d",
-					__func__, _ic->n, _ic->notnull, _obj, dump (tuple_data (_obj), tuple_bsize (_obj)), result);
-	}
-
-	return result;
+	return true;
 }
 
 void
