@@ -85,12 +85,10 @@ local int = ffi.typeof ("int")
 --
 -- Таблица преобразований направлений итерирования
 --
-local directions = setmetatable
-	({
+local directions = setmetatable ({
 		forward  = int (ffi.C.iterator_forward),
 		backward = int (ffi.C.iterator_backward),
-	},
-	{
+	}, {
 		__index = function (_self)
 			return int (ffi.C.iterator_forward)
 		end
@@ -172,7 +170,6 @@ end
 -- распределить всю нужную память и больше её не дёргать, а при
 -- использовании буфера этого сделать не получится
 --
---
 local function packnode (_ixconf, ...)
 	assert (_ixconf)
 
@@ -237,8 +234,8 @@ end
 --     key   = ...
 --     idx.offset (1000, index:iter (key))
 --
--- Используем прямой вызов luaO_index_iterator_next чтобы не создавать
--- каждый раз LUA переменную
+-- Используем прямой вызов luaO_index_iterator_next, а не переданную
+-- функцию _nxt чтобы не создавать каждый раз LUA переменную
 --
 function __M.offset (_off, _nxt, _ix)
 	assert (_nxt == __next)
@@ -278,8 +275,7 @@ end
 -- Общие методы для всех типов индексов
 --
 local basic_mt = {
-	__index =
-	{
+	__index = {
 		--
 		-- Итератор по индексу в "прямом" направлении начиная с заданного
 		-- ключа
@@ -367,10 +363,8 @@ local basic_mt = {
 --
 -- Дополнительные методы для хэш-индексов
 --
-local hash_mt =
-{
-	__index =
-	{
+local hash_mt = {
+	__index = {
 		--
 		-- Объект в заданном слоте хэш-индекса
 		--
@@ -422,10 +416,8 @@ setmetatable (hash_mt.__index, basic_mt)
 --
 -- Дополнительные методы для древовидных индексов
 --
-local tree_mt =
-{
-	__index =
-	{
+local tree_mt = {
+	__index = {
 		--
 		-- Итератор для обхода древовидного индекса в заданном направлении
 		-- начиная с заданного ключа
@@ -479,10 +471,8 @@ setmetatable (tree_mt.__index, basic_mt)
 --
 -- Дополнительные методы для PosTree-индексов
 --
-local postree_mt =
-{
-	__index =
-	{
+local postree_mt = {
+	__index = {
 		--
 		-- Позиция объекта или первого объекта с заданным ключем в индексе
 		--
@@ -513,17 +503,15 @@ setmetatable (postree_mt.__index, tree_mt)
 --
 -- Список реализаций индексов
 --
-local index_mt = setmetatable
-	({
-		[tonumber(ffi.C.SPTREE     )] = tree_mt,
-		[tonumber(ffi.C.FASTTREE   )] = tree_mt,
-		[tonumber(ffi.C.COMPACTTREE)] = tree_mt,
-		[tonumber(ffi.C.POSTREE    )] = postree_mt,
-		[tonumber(ffi.C.HASH       )] = hash_mt,
-		[tonumber(ffi.C.NUMHASH    )] = hash_mt,
-		[tonumber(ffi.C.PHASH      )] = hash_mt
-	},
-	{
+local index_mt = setmetatable ({
+		[tonumber (ffi.C.SPTREE     )] = tree_mt,
+		[tonumber (ffi.C.FASTTREE   )] = tree_mt,
+		[tonumber (ffi.C.COMPACTTREE)] = tree_mt,
+		[tonumber (ffi.C.POSTREE    )] = postree_mt,
+		[tonumber (ffi.C.HASH       )] = hash_mt,
+		[tonumber (ffi.C.NUMHASH    )] = hash_mt,
+		[tonumber (ffi.C.PHASH      )] = hash_mt
+	}, {
 		__index = function (_self, _key)
 			error ("unknown index type " .. _key)
 		end,
@@ -561,12 +549,11 @@ end
 -- _ix уже должен быть типа ffi.C.Index*
 --
 function __M.cast (_ix, _visible, _object, _base)
-	_visible = _visible or _visible
+	_visible = _visible or visible
 	_object  = _object or object
 	_base    = _base or 0
 
-	local ix =
-	{
+	local ix = {
 		__base          = _base,
 		__object        = _object,
 		__visible       = _visible,
@@ -581,7 +568,7 @@ function __M.cast (_ix, _visible, _object, _base)
 	-- поля записи
 	--
 	for i = 1, ix.__conf.cardinality do
-		ix.__field_indexes[i] = _base + tonumber (ix.__conf.field[i - 1].index)
+		table.insert (ix.__field_indexes, _base + tonumber (ix.__conf.field[i - 1].index))
 	end
 
 	return setmetatable (ix, index_mt[tonumber (ix.__conf.type)])

@@ -21,6 +21,12 @@ luaO_tbuf_roinit (struct tbuf* _b, void* _ptr, size_t _size)
 	assert (_b);
 
 	//
+	// Проверяем, чтобы указатель существовал
+	//
+	if (!_ptr && (_size > 0))
+		raise_fast ("tbuf_roinit: buffer must exist");
+
+	//
 	// Нельзя переинициализировать буфер, который предназначен для
 	// чтения/записи
 	//

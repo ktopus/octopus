@@ -299,6 +299,7 @@ i32_init_pattern(struct tbuf *key, int cardinality,
 		index_raise("cardinality too big");
 	}
 }
+
 void
 u64_init_pattern(struct tbuf *key, int cardinality,
 		 struct index_node *pattern, void *x __attribute__((unused)))
@@ -599,50 +600,166 @@ gen_hash_node(const struct index_node *n, struct index_conf *ic)
 }
 
 void
-gen_set_field(union index_field *f, enum index_field_type type, int len, const void *data)
+gen_set_field (union index_field* _f, enum index_field_type _type, int _len, const void* _data)
 {
-	switch (type) {
-	case UNUM8:
-		if (len != sizeof(u8))
-			index_raise("key size mismatch, expected u8");
-		f->u32 = (u32)*(u8 *)data;
-		return;
-	case SNUM8:
-		if (len != sizeof(u8))
-			index_raise("key size mismatch, expected u8");
-		f->i32 = (i32)*(i8 *)data;
-		return;
-	case UNUM16:
-		if (len != sizeof(u16))
-			index_raise("key size mismatch, expected u16");
-		f->u32 = (u32)*(u16 *)data;
-		return;
-	case SNUM16:
-		if (len != sizeof(u16))
-			index_raise("key size mismatch, expected u16");
-		f->i32 = (i32)*(i16 *)data;
-		return;
-	case UNUM32:
-	case SNUM32:
-		if (len != sizeof(u32))
-			index_raise("key size mismatch, expected u32");
-		f->u32 = *(u32 *)data;
-		return;
-	case UNUM64:
-	case SNUM64:
-		if (len != sizeof(u64))
-			index_raise("key size mismatch, expected u64");
-		f->u64 = *(u64 *)data;
-		return;
-	case STRING:
-		if (len > 0xffff)
-			index_raise("string key too long");
-		set_lstr_field(f, len, data);
-		return;
-	case UNDEF:
-		abort();
+	switch (_type)
+	{
+		case UNUM8:
+			switch (_len)
+			{
+				case sizeof (u8):
+					_f->u32 = (u32)*(u8*)_data;
+					break;
+
+				default:
+					index_raise ("key size mismatch, expected u8");
+			}
+
+			return;
+
+		case SNUM8:
+			switch (_len)
+			{
+				case sizeof (i8):
+					_f->i32 = (i32)*(i8*)_data;
+					break;
+
+				default:
+					index_raise ("key size mismatch, expected i8");
+			}
+			return;
+
+		case UNUM16:
+			switch (_len)
+			{
+				case sizeof (u8):
+					_f->u32 = (u32)*(u8*)_data;
+					break;
+
+				case sizeof (u16):
+					_f->u32 = (u32)*(u16*)_data;
+					break;
+
+				default:
+					index_raise ("key size mismatch, expected u8 or u16");
+			}
+			return;
+
+		case SNUM16:
+			switch (_len)
+			{
+				case sizeof (i8):
+					_f->i32 = (i32)*(i8*)_data;
+					break;
+
+				case sizeof (i16):
+					_f->i32 = (i32)*(i16*)_data;
+					break;
+
+				default:
+					index_raise ("key size mismatch, expected i8 or i16");
+			}
+			return;
+
+		case UNUM32:
+			switch (_len)
+			{
+				case sizeof (u8):
+					_f->u32 = (u32)*(u8*)_data;
+					break;
+
+				case sizeof (u16):
+					_f->u32 = (u32)*(u16*)_data;
+					break;
+
+				case sizeof (u32):
+					_f->u32 = (u32)*(u32*)_data;
+					break;
+
+				default:
+					index_raise ("key size mismatch, expected u8 or u16 or u32");
+			}
+			return;
+
+		case SNUM32:
+			switch (_len)
+			{
+				case sizeof (i8):
+					_f->i32 = (i32)*(i8*)_data;
+					break;
+
+				case sizeof (i16):
+					_f->i32 = (i32)*(i16*)_data;
+					break;
+
+				case sizeof (i32):
+					_f->i32 = (i32)*(i32*)_data;
+					break;
+
+				default:
+					index_raise ("key size mismatch, expected i8 or i16 or i32");
+			}
+			return;
+
+		case UNUM64:
+			switch (_len)
+			{
+				case sizeof (u8):
+					_f->u64 = (u64)*(u8*)_data;
+					break;
+
+				case sizeof (u16):
+					_f->u64 = (u64)*(u16*)_data;
+					break;
+
+				case sizeof (u32):
+					_f->u64 = (u64)*(u32*)_data;
+					break;
+
+				case sizeof (u64):
+					_f->u64 = (u64)*(u64*)_data;
+					break;
+
+				default:
+					index_raise ("key size mismatch, expected u8 or u16 or u32 or u64");
+			}
+			return;
+
+		case SNUM64:
+			switch (_len)
+			{
+				case sizeof (i8):
+					_f->i64 = (i64)*(i8*)_data;
+					break;
+
+				case sizeof (i16):
+					_f->i64 = (i64)*(i16*)_data;
+					break;
+
+				case sizeof (i32):
+					_f->i64 = (i64)*(i32*)_data;
+					break;
+
+				case sizeof (i64):
+					_f->i64 = (i64)*(i64*)_data;
+					break;
+
+				default:
+					index_raise ("key size mismatch, expected i8 or i16 or i32 or i64");
+			}
+			return;
+
+		case STRING:
+			if (_len > 0xffff)
+				index_raise ("string key too long");
+			set_lstr_field (_f, _len, _data);
+			return;
+
+		case UNDEF:
+			panic ("%s: field type can't be undefined", __func__);
 	}
-	abort();
+
+	panic ("%s: field type can't be undefined", __func__);
 }
 
 void
@@ -712,47 +829,47 @@ index_conf_validate(struct index_conf *d)
 }
 
 void
-index_conf_merge_unique (struct index_conf* to, struct index_conf* from)
+index_conf_merge_unique (struct index_conf* _to, struct index_conf* _from)
 {
 	//
 	// Дополнять полями уникального индекса можно только поля
 	// неуникального индекса
 	//
-	assert (!to->unique && from->unique);
+	assert (!_to->unique && _from->unique);
 
 	//
 	// Запоминаем исходное число полей в индексе, который будем
 	// дополнять до уникального
 	//
-	int to_cardinality = to->cardinality;
+	int to_cardinality = _to->cardinality;
 
 	//
 	// По всем полям уникального индекса
 	//
-	for (int i = 0; i < from->cardinality; ++i)
+	for (int i = 0; i < _from->cardinality; ++i)
 	{
 		//
 		// Ищем соответствующее поле в неуникальном индексе
 		//
-		int j;
-		for (j = 0; j < to->cardinality; ++j)
+		int j = 0;
+		for (; j < _to->cardinality; ++j)
 		{
-			if (to->field[j].index == from->field[i].index)
+			if (_to->field[j].index == _from->field[i].index)
 				break;
 		}
 
 		//
-		// Если такое поле было явно задано в индексе, то ничего
-		// дополнять не надо
+		// Если такое поле из уникального индекса было найдено в неуникальном
+		// индексе то ничего больше делать не нужно
 		//
-		if (j < to->cardinality)
+		if (j < _to->cardinality)
 			continue;
 
 		//
 		// Если вышли за пределы максимального числа индексируемых
 		// полей
 		//
-		if (to->cardinality == nelem (to->field))
+		if (_to->cardinality == nelem (_to->field))
 			index_raise ("index_conf.cardinality is too big during merge");
 
 		//
@@ -762,24 +879,23 @@ index_conf_merge_unique (struct index_conf* to, struct index_conf* from)
 		// индексе, чтобы не нарушать порядок сканирования индекса при
 		// неполном задании списка полей
 		//
-		to->fill_order[j] = j;
-		to->field[j] = from->field[i];
-		to->field[j].merged = true;
-		++to->cardinality;
+		_to->fill_order[j] = j;
+		_to->field[j]      = _from->field[i];
+		_to->cardinality   = j + 1;
 	}
 
 	//
 	// Если неуникальный индекс был дополнен, то заново пересортируем
 	// его поля
 	//
-	if (to_cardinality != to->cardinality)
-		index_conf_sort_fields (to);
+	if (to_cardinality != _to->cardinality)
+		index_conf_sort_fields (_to);
 
 	//
 	// Объединённый индекс является уникальным, так как уникален один
 	// из исходных объединяемых индексов
 	//
-	to->unique = true;
+	_to->unique = true;
 }
 
 void
@@ -883,5 +999,4 @@ index_conf_write(struct tbuf *data, struct index_conf *c)
 	}
 }
 
-
-register_source();
+register_source()

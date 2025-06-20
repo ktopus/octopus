@@ -219,7 +219,6 @@ union iproto_any_header {
 	/* rlimit error codes */ \
 	_(ERR_CODE_RATE_LIMIT_REACHED,    0x00005002, "rate limit is reached")
 
-
 /* Macros to define enum and corresponding strings. */
 #ifndef ENUM_INITIALIZER
 #  define ENUM_DEF(s, v, d...) s = v,

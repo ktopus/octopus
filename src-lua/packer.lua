@@ -859,8 +859,7 @@ local unpacker_op = {
 									haserror = NO_ERROR,
 									b = result.data (),
 									p = result
-								 },
-								 {
+								 }, {
 									__index = unpacker_op
 								 })
 		end

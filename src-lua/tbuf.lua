@@ -61,10 +61,10 @@ ffi.cdef[[
 
 	void write_varint32 (struct tbuf* _b, u32 _v);
 
-	void write_field_u8  (struct tbuf* _b, i8  _v);
-	void write_field_u16 (struct tbuf* _b, i16 _v);
-	void write_field_u32 (struct tbuf* _b, i32 _v);
-	void write_field_u64 (struct tbuf* _b, i64 _v);
+	void write_field_u8  (struct tbuf* _b, u8  _v);
+	void write_field_u16 (struct tbuf* _b, u16 _v);
+	void write_field_u32 (struct tbuf* _b, u32 _v);
+	void write_field_u64 (struct tbuf* _b, u64 _v);
 
 	void write_field_i8  (struct tbuf* _b, i8  _v);
 	void write_field_i16 (struct tbuf* _b, i16 _v);
@@ -110,8 +110,7 @@ ffi.cdef[[
 -- Интерфейс развесистый и с дубликатами, но это нужно, чтобы сохранить
 -- совместимость с предыдущими реализациями.
 --
-local __tbuf_op =
-{
+local __tbuf_op = {
 	--
 	-- Инициализация буфера только для чтения данных
 	--
@@ -618,12 +617,9 @@ local __tbuf_op =
 --
 -- Метатаблица буфера
 --
-local __tbuf_mt =
-{
+local __tbuf_mt = {
 	__index = __tbuf_op,
-
 	__len = function (_self) return _self:len () end,
-
 	__gc = ffi.C.luaO_tbuf_destroy
 }
 

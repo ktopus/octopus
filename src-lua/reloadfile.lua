@@ -117,8 +117,7 @@ local function register (_name)
 		--
 		-- Дескриптор нового файла
 		--
-		local stat =
-		{
+		local stat = {
 			name    = _name,
 			module  = module,
 			ctm     = 0,

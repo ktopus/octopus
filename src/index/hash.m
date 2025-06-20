@@ -224,20 +224,43 @@ eq:(struct tnt_object *)obj_a :(struct tnt_object *)obj_b
 	return na->key.u32 == nb->key.u32;
 }
 
-- (struct tnt_object *)
-find_key:(struct tbuf *)key_data cardinalty:(u32)key_cardinality
+-(struct tnt_object*)
+find_key:(struct tbuf*)_key cardinalty:(u32)_cardinality
 {
-        if (key_cardinality != 1)
-		index_raise("hashed key has cardinality != 1");
-	u32 key_size = read_u8(key_data); /* key_size is actually varint */
-	if (key_size != sizeof(i32))
-		index_raise("key is not i32");
+	if (_cardinality != 1)
+		index_raise ("hashed key has cardinality != 1");
 
-	i32 num = read_u32(key_data);
+	u32 ksize = read_varint32 (_key);
+	switch (ksize)
+	{
+		case sizeof (u8):
+		case sizeof (u16):
+		case sizeof (u32):
+			break;
 
-        u32 k = mh_i32_get(h, num);
-        if (k != mh_end(h))
-		return mh_i32_value(h, k);
+		default:
+			index_raise ("key is not i32 compatible");
+	}
+
+	i32 num = 0;
+	switch (ksize)
+	{
+		case sizeof (u8):
+			num = read_u8 (_key);
+			break;
+
+		case sizeof (u16):
+			num = read_u16 (_key);
+			break;
+
+		case sizeof (u32):
+			num = read_u32 (_key);
+			break;
+	}
+
+	u32 k = mh_i32_get (h, num);
+	if (k != mh_end (h))
+		return mh_i32_value (h, k);
 	return NULL;
 }
 
@@ -276,20 +299,48 @@ eq:(struct tnt_object *)obj_a :(struct tnt_object *)obj_b
 	return na->key.u64 == nb->key.u64;
 }
 
-- (struct tnt_object *)
-find_key:(struct tbuf *)key_data cardinalty:(u32)key_cardinality
+-(struct tnt_object*)
+find_key:(struct tbuf*)_key cardinalty:(u32)_cardinality
 {
-        if (key_cardinality != 1)
-                index_raise("hashed key has cardinality != 1");
-	u32 key_size = read_u8(key_data); /* key_size is actually varint */
-	if (key_size != sizeof(i64))
-		index_raise("key is not i64");
+	if (_cardinality != 1)
+		index_raise ("hashed key has cardinality != 1");
 
-	i64 num = read_u64(key_data);
+	u32 ksize = read_varint32 (_key);
+	switch (ksize)
+	{
+		case sizeof (u8):
+		case sizeof (u16):
+		case sizeof (u32):
+		case sizeof (u64):
+			break;
 
-        u32 k = mh_i64_get(h, num);
-        if (k != mh_end(h))
-		return mh_i64_value(h, k);
+		default:
+			index_raise ("key is not i64 compatible");
+	}
+
+	i64 num = 0;
+	switch (ksize)
+	{
+		case sizeof (u8):
+			num = read_u8 (_key);
+			break;
+
+		case sizeof (u16):
+			num = read_u16 (_key);
+			break;
+
+		case sizeof (u32):
+			num = read_u32 (_key);
+			break;
+
+		case sizeof (u64):
+			num = read_u64 (_key);
+			break;
+	}
+
+	u32 k = mh_i64_get (h, num);
+	if (k != mh_end (h))
+		return mh_i64_value (h, k);
 	return NULL;
 }
 

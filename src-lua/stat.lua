@@ -28,7 +28,7 @@ local ffi = require ("ffi")
 --
 -- C-определения функций работы со статистикой
 --
-ffi.cdef [[
+ffi.cdef[[
 	typedef void (*stat_cb) (int _base, void* _data);
 
 	void stat_lua_cb (int _base, void* _data);
@@ -90,8 +90,7 @@ end
 --
 -- Операции блока статистики
 --
-local __stat_op =
-{
+local __stat_op = {
 	--
 	-- Удаление блока статистических переменных
 	--
@@ -200,8 +199,7 @@ local __stat_op =
 --
 -- Метатаблица объекта статистки
 --
-local __stat_mt =
-{
+local __stat_mt = {
 	__index = __stat_op
 }
 

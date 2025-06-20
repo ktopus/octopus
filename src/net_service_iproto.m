@@ -535,12 +535,11 @@ const struct net_service_iproto_d*
 net_service_iproto_find (net_service_iproto* _self, int _msg_code)
 {
 	assert (_self);
-	assert (_msg_code > 0);
 
 	//
-	// Если есть зарегистрированные обработчики
+	// Если код больше нуля и есть зарегистрированные обработчики
 	//
-	if (_self->m_d && (_self->m_d_size > 0))
+	if ((_msg_code > 0) && _self->m_d && (_self->m_d_size > 0))
 	{
 		int pos = _msg_code&_self->m_d_mask;
 

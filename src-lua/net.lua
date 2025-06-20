@@ -59,7 +59,7 @@ ffi.cdef[[
 	const void* net_wbuf_add_ref (struct net_wbuf* _wbuf, uintptr_t _o, const void* _buf, size_t _len);
 	const void* net_wbuf_add_obj (struct net_wbuf* _wbuf, struct tnt_object* _o, const void* _buf, size_t _len);
 	ssize_t net_wbuf_writev (int _fd, struct net_wbuf* _wbuf);
-	void* net_wbuf2buf (struct net_wbuf* _wbuf, struct tbuf* _buf);
+	void* net_wbuf2buf (struct net_wbuf* _wbuf, struct tbuf* _buf, bool _move);
 
 	struct iproto;
 	struct iproto_retcode;
@@ -181,8 +181,7 @@ end
 --
 -- Определяем список методов для работы с буфером вывода
 --
-local __wbuf_op =
-{
+local __wbuf_op = {
 	--
 	-- Инициализация буфера
 	--
@@ -316,13 +315,14 @@ local __wbuf_op =
 	concat = ffi.C.net_wbuf_concat,
 
 	--
-	-- Перенести данные из буфера в заданный tbuf
+	-- Скопировать/перенести данные из буфера в заданный tbuf
 	--
-	-- Данные именно переносятся, а не копируются. То есть после вызова
-	-- данного метода исходный буфер будет пуст. В выходной буфер данные
-	-- копируются, даже если в исходный буфер они были занесены по ссылке.
-	--
-	tobuf = ffi.C.net_wbuf2buf,
+	tobuf = function (_self, _wbuf, _move)
+		if _move == nil then
+			_move = 1
+		end
+		ffi.C.net_wbuf2buf (_self, _wbuf, _move)
+	end,
 
 	--
 	-- Принудительная очистка буфера
@@ -333,12 +333,9 @@ local __wbuf_op =
 --
 -- Метатаблица буфера
 --
-local __wbuf_mt =
-{
+local __wbuf_mt = {
 	__index = __wbuf_op,
-
 	__len = function (_self) return _self.bytes end,
-
 	__gc = ffi.C.net_wbuf_destroy
 }
 
@@ -359,8 +356,8 @@ __M.wbuf_ptr_t = ffi.typeof ("struct net_wbuf*")
 -- совместимости объявлена так, чтобы можно было использовать в старом стиле
 --
 function __M.wbuf ()
-	local h = __M.net_wbuf_t ()
-	h:init (h)
+	local h = __M.wbuf_t ()
+	h:init ()
 	return h
 end
 

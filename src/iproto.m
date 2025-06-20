@@ -68,8 +68,6 @@ struct iproto*
 iproto_msg (struct net_wbuf* _wbuf, u16 _msg_code, u16 _sid_full, u32 _sync)
 {
 	assert (_wbuf);
-	assert (_msg_code > 0);
-	assert ((_sid_full&0x7FFF) < MAX_SHARDS);
 
 	struct iproto* msg = net_wbuf_add_alloc (_wbuf, sizeof (struct iproto));
 	msg->msg_code      = _msg_code;

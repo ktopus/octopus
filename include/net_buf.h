@@ -217,7 +217,7 @@ ssize_t net_wbuf_writev (int _fd, struct net_wbuf* _wbuf);
  * @a return указатель на начало области буфера @a _buf, занятой перенесёнными
  *           данными
  */
-void* net_wbuf2buf (struct net_wbuf* _wbuf, struct tbuf* _buf);
+void* net_wbuf2buf (struct net_wbuf* _wbuf, struct tbuf* _buf, bool _move);
 
 /**
  * @brief Начальная инициализация буфера ввода

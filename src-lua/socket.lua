@@ -117,8 +117,7 @@ end
 --
 -- Методы управления сокетом
 --
-local __socket_op =
-{
+local __socket_op = {
 	--
 	-- Начальная инициализация сокета
 	--
@@ -270,10 +269,9 @@ local __socket_op =
 --
 -- Метатаблица сокета
 --
-local __socket_mt =
-{
+local __socket_mt = {
 	__index = luaO_socket_op,
-	__gc    = ffi.C.luaO_socket_close
+	__gc = ffi.C.luaO_socket_close
 }
 
 --
@@ -414,8 +412,7 @@ end
 -- end
 -- @endcode
 --
-local __sbox_op =
-{
+local __sbox_op = {
 	--
 	-- Инициализация бокса для сокетов
 	--
@@ -493,10 +490,9 @@ local __sbox_op =
 --
 -- Метатаблица списка сокетов
 --
-local __sbox_mt =
-{
+local __sbox_mt = {
 	__index = __sbox_op,
-	__gc    = ffi.C.luaO_sbox_reset
+	__gc = ffi.C.luaO_sbox_reset
 }
 
 --
@@ -531,8 +527,7 @@ end
 -- Это базовый вариант работы с клиентом по протоколу TCP, позволяющий
 -- реализовать произвольное взаимодействие с ним
 --
-local __tcp_acceptor_op =
-{
+local __tcp_acceptor_op = {
 	--
 	-- Инициализация
 	--
@@ -561,10 +556,9 @@ local __tcp_acceptor_op =
 --
 -- Метатаблица TCP-акцептора
 --
-local __tcp_acceptor_mt =
-{
+local __tcp_acceptor_mt = {
 	__index = __tcp_acceptor_op,
-	__gc    = slb.luaO_tcp_acceptor_stop
+	__gc = slb.luaO_tcp_acceptor_stop
 }
 
 --

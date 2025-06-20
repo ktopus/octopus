@@ -924,7 +924,7 @@ net_wbuf_writev (int _fd, struct net_wbuf* _wbuf)
 }
 
 void*
-net_wbuf2buf (struct net_wbuf* _wbuf, struct tbuf* _buf)
+net_wbuf2buf (struct net_wbuf* _wbuf, struct tbuf* _buf, bool _move)
 {
 	assert (_wbuf);
 	assert (_buf);
@@ -984,10 +984,10 @@ net_wbuf2buf (struct net_wbuf* _wbuf, struct tbuf* _buf)
 	*((char*)_buf->end) = '\0';
 
 	//
-	// Чистим исходные данные, так как это перенос, а не копирование
+	// Чистим исходные данные, если это перенос, а не копирование
 	//
-	_wbuf->bytes = 0;
-	net_wbuf_reset (_wbuf);
+	if (_move)
+		net_wbuf_reset (_wbuf);
 
 	return p;
 }

@@ -73,7 +73,6 @@ struct index_field_desc {
 		     union index_field *key = &node->key + index_conf->field[i].offset */,
 	   index /* of tuple field */;
 	char sort_order, type;
-	bool merged; // Признак поля, неявно добавленного к индексу
 };
 
 enum index_type {
@@ -100,7 +99,13 @@ struct index_conf {
 };
 void index_conf_validate(struct index_conf *d);
 void index_conf_sort_fields(struct index_conf *d);
-void index_conf_merge_unique(struct index_conf *to, struct index_conf *from);
+
+/**
+ * @brief Дополнить неуникальный индекс @a _to полями из уникального индекса
+ *        @a _from так, чтобы гарантировать уникальность индекса @a _to
+ */
+void index_conf_merge_unique (struct index_conf* _to, struct index_conf* _from);
+
 void index_conf_write(struct tbuf *data, struct index_conf *c);
 void index_conf_read(struct tbuf *data, struct index_conf *c);
 void index_conf_print(struct tbuf *out, const struct index_conf *c);
@@ -383,7 +388,7 @@ int tree_node_compare_with_addr(struct index_node *na, struct index_node *nb, st
 int tree_node_eq(struct index_node *na, struct index_node *nb, struct index_conf *ic);
 int tree_node_eq_with_addr(struct index_node *na, struct index_node *nb, struct index_conf *ic);
 void gen_init_pattern(struct tbuf *key_data, int cardinality, struct index_node *pattern_, void *arg);
-void gen_set_field(union index_field *f, enum index_field_type type, int len, const void *data);
+void gen_set_field (union index_field* _f, enum index_field_type _type, int _len, const void* _data);
 u64 gen_hash_node(const struct index_node *n, struct index_conf *ic);
 
 static inline int llexstrcmp(const void *a, const void *b)

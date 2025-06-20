@@ -383,8 +383,8 @@ net_service_iproto_sharded_preprocess (net_service* _s, net_io* _io)
 				if ([e file])
 					snprintf (at, sizeof (at) - 1, " at:%s[%d]", [e file], [e line]);
 
-				say_error ("%s/%s: peer:%s code:0x%"PRIx32" reason:%s%s%s%s",
-						   [[self class] name], "preprocess",
+				say_error ("%s/%s: shard:%"PRIu16" peer:%s code:0x%"PRIx32" reason:%s%s%s%s",
+						   [[self class] name], "preprocess", msg->shard_id_full,
 						   net_fd_name (net_io_getfd (_io)), exc_rc (e), [e reason],
 						   at, [e backtrace] ? " backtrace:\n" : "",
 						   [e backtrace] ? [e backtrace] : "");
@@ -503,8 +503,8 @@ net_service_iproto_sharded_postprocess (net_service* _s, net_io* _io)
 			if ([e file])
 				snprintf (at, sizeof (at) - 1, " at:%s[%d]", [e file], [e line]);
 
-			say_error ("%s/%s: peer:%s code:0x%"PRIx32" reason:%s%s%s%s",
-					   [[self class] name], "postprocess",
+			say_error ("%s/%s: shard:%"PRIu16" peer:%s code:0x%"PRIx32" reason:%s%s%s%s",
+					   [[self class] name], "postprocess", msg->shard_id_full,
 					   net_fd_name (net_io_getfd (_io)), exc_rc (e), [e reason],
 					   at, [e backtrace] ? " backtrace:\n" : "",
 					   [e backtrace] ? [e backtrace] : "");
@@ -591,8 +591,8 @@ net_service_iproto_sharded_postprocess (net_service* _s, net_io* _io)
 		if ([e file])
 			snprintf (at, sizeof (at) - 1, " at:%s[%d]", [e file], [e line]);
 
-		say_error ("%s/%s: peer:%s code:0x%"PRIx32" reason:%s%s%s%s",
-				   [[self class] name], "postprocess",
+		say_error ("%s/%s: shard:%"PRIu16" peer:%s code:0x%"PRIx32" reason:%s%s%s%s",
+				   [[self class] name], "postprocess", msg->shard_id_full,
 				   net_fd_name (net_io_getfd (_io)), exc_rc (e), [e reason],
 				   at, [e backtrace] ? " backtrace:\n" : "",
 				   [e backtrace] ? [e backtrace] : "");

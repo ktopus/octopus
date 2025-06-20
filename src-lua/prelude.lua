@@ -123,12 +123,12 @@ end
 --
 function assertarg (_arg, _expected, _n, _level)
 	local atype = type (_arg)
-	if atype == 'cdata' then
+	if atype == "cdata" then
 		if ffi.typeof (_arg) == _expected then
 			return
 		end
-	elseif type (_expected) == 'table' then
-		if atype == 'table' and getmetatable (_arg) == _expected then
+	elseif type (_expected) == "table" then
+		if (atype == "table") and (getmetatable (_arg) == _expected) then
 			return
 		end
 	else
@@ -137,11 +137,11 @@ function assertarg (_arg, _expected, _n, _level)
 		end
 	end
 
-	local fname = debug.getinfo (2 + (_level or 0), "n").name
-	local etype = type (_arg) ~= 'cdata' and type (_arg) or tostring (ffi.typeof (_arg))
+	local fname = dbg.getinfo (2 + (_level or 0), "n").name
+	local etype = (type (_arg) ~= "cdata") and type (_arg) or tostring (ffi.typeof (_arg))
 	local msg   = string.format ("bad argument #%s to '%s' (%s expected, got %s)",
 					_n and tostring (_n) or '?', fname, expected, etype)
-	error (msg, 3 + (_level or 0))
+	error (msg)
 end
 
 --
@@ -150,8 +150,7 @@ end
 -- FIXME: функции чтения и записи данного субмодуля не контролируют выход
 --        за границы памяти поэтому лучше использовать tbuf
 --
-varint32 =
-{
+varint32 = {
 	read = function (_p)
 		local p = ffi.cast (u8p_t, _p)
 
@@ -205,8 +204,7 @@ varint32 =
 -- и память (если конечно переменная является полноценной переменной LUA
 -- и владеет данной памятью а не просто ссылается на неё)
 --
-local __safeptr_mt =
-{
+local __safeptr_mt = {
 	__index = function (_self, _i)
 		if (_i < 1) or (_i > _self.nelem) then
 			error ("index out of bounds", 2)

@@ -39,7 +39,7 @@ local ilb = require ("iproto.lib")
 -- импортируются как модуль socket.lib. Такой вариант необходим, так как нужно
 -- регистрировать и вызывать LUA-функции из C-кода
 --
-ffi.cdef [[
+ffi.cdef[[
 	struct iproto;
 	struct iproto_mbox;
 	struct luaO_iproto_mbox
@@ -192,8 +192,7 @@ local __mbox_op = {
 --
 -- Метатаблица коллектора сообщений
 --
-local __mbox_mt =
-{
+local __mbox_mt = {
 	__index = __mbox_op,
 	__gc    = ffi.C.luaO_iproto_mbox_release
 }
@@ -336,8 +335,7 @@ local __egress_op = {
 --
 -- Метатаблица iproto-соединения
 --
-local __egress_mt =
-{
+local __egress_mt = {
 	__index = __egress_op,
 	__gc    = ffi.C.luaO_iproto_egress_release
 }
@@ -435,8 +433,7 @@ local __service_op = {
 --
 -- Метатаблица управления iproto-сервисом
 --
-local __service_mt =
-{
+local __service_mt = {
 	__index = __service_op,
 	__gc    = ffi.C.luaO_iproto_service_release
 }

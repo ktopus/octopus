@@ -158,17 +158,17 @@ class SilverBox < Octopus
 		#
 		# Извлекаем размер поля данных, упакованный в формате BER
 		#
-		byte_size = data.unpack('w')[0]
+		fsize = data.unpack('w')[0]
 		#
 		# Удаляем из массива данных извлечённый размер (повторная упаковка
 		# нужна, чтобы вычислить размер удаляемого блока данных)
 		#
-		data.slice!(0 .. [byte_size].pack('w').bytesize - 1)
+		data.slice!(0 .. [fsize].pack('w').bytesize - 1)
 		#
 		# Удаляем из данных извлечённое поле и возвращаем его значение
 		#
-		if byte_size > 0
-			return data.slice!(0 .. byte_size - 1)
+		if fsize > 0
+			return data.slice!(0 .. fsize - 1)
 		else
 			return ''
 		end
@@ -811,11 +811,6 @@ class SilverBox < Octopus
 		reply = msg :code => BOX_OP_EXEC_LUA_RO, :shard => shard, :raw => raw
 
 		#
-		# Извлекаем из ответа число полей ключа
-		#
-		cardinality = reply.slice!(0 .. 3).unpack('L')[0]
-
-		#
 		# Извлекаем из ответа число ключей
 		#
 		count = reply.slice!(0 .. 3).unpack('L')[0]
@@ -826,12 +821,29 @@ class SilverBox < Octopus
 		#
 		pks = []
 		count.times do
+			#
+			# Извлекаем из ответа размер области данных и число полей
+			#
+			bsize, cardinality = reply.slice!(0 .. 7).unpack ("LL")
+			#
+			# Извлекаем данные ключа
+			#
+			kdata = reply.slice!(0 .. bsize - 1)
+
+			#
+			# Если ключ состоит только из одного поля то его и помещаем
+			# в результат
+			#
 			if cardinality == 1 then
-				pks << unpack_field!(reply)
+				pks << unpack_field!(kdata)
+			#
+			# Иначе собираем все поля ключа в массив и уже его помещаем
+			# в результат
+			#
 			else
 				key = []
 				cardinality.times do
-					key << unpack_field!(reply)
+					key << unpack_field!(kdata)
 				end
 				pks << key
 			end
