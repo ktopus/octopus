@@ -168,8 +168,10 @@ luaT_tuple_field (u32 _bsize, int _cardinality, const void* _data, int _c, const
 
 	//
 	// Последовательно идём по всем полям пока не дойдём до поля с заданным
-	// индексом (учитываем что read_field возвращает указатель на поле, которое
-	// он прочитал, а не следующее за ним)
+	// индексом начиная от заданного (учитываем что read_field возвращает
+	// указатель на поле, которое он прочитал, а не следующее за ним,
+	// поэтому используем do ... while, заодно это гарантирует, что нужное
+	// поле находится в буфере и имеет корректную длину)
 	//
 	do
 		f = read_field (&b);
@@ -192,23 +194,23 @@ luaT_tuple_field_size (const void* _f)
 	return (f - _f) + len;
 }
 
-u32*
-luaT_tuple_cache_update (int _cardinality, const void* _data)
+u32
+luaT_tuple_field_len (const void* _f)
 {
-	u32* cache = palloc (fiber->pool, 2*_cardinality*sizeof (u32));
+	if (!_f)
+		return 0;
 
-	const void* field = _data;
-	for (int i = 0; i < _cardinality; ++i)
-	{
-		u32 len = LOAD_VARINT32 (field);
+	return LOAD_VARINT32 (_f);
+}
 
-		cache[i*2]     = len;
-		cache[i*2 + 1] = field - _data;
+const void*
+luaT_tuple_field_data (const void* _f)
+{
+	if (!_f)
+		return NULL;
 
-		field = field + len;
-	}
-
-	return cache;
+	u32 len = LOAD_VARINT32 (_f);
+	return (len > 0) ? _f : NULL;
 }
 
 /**

@@ -51,9 +51,14 @@ const void* luaT_tuple_field (u32 _bsize, int _cardinality, const void* _data, i
 u32 luaT_tuple_field_size (const void* _f);
 
 /**
- * @brief Закешировать длины и позиции полей записи в пуле памяти нити
+ * @brief Длина области данных поля
  */
-u32* luaT_tuple_cache_update (int _cardinality, const void* _data);
+u32 luaT_tuple_field_len (const void* _f);
+
+/**
+ * @brief Указатель на начало области данных поля
+ */
+const void* luaT_tuple_field_data (const void* _f);
 
 /**
  * @brief Функция запуска LUA-скрипта из iproto-запроса

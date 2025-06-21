@@ -49,7 +49,8 @@ ffi.cdef[[
 
 	const void* luaT_tuple_field (u32 _bsize, int _cardinality, const void* _data, int _i, const void* _f);
 	u32 luaT_tuple_field_size (const void* _f);
-	u32* luaT_tuple_cache_update (int _cardinality, const void* _data);
+	u32 luaT_tuple_field_len (const void* _f);
+	const void* luaT_tuple_field_data (const void* _f);
 	const void* net_wbuf_add_tuple (struct net_wbuf* _wbuf, struct tnt_object* _obj);
 	const void* net_wbuf_add_obj (struct net_wbuf* _wbuf, struct tnt_object* _o, const void* _buf, size_t _len);
 ]]
@@ -127,15 +128,15 @@ local function tuple2key (_t, _ix)
 	local base = (_t.__base or 1) - _ix.__base
 
 	--
-	-- Результат
+	-- Собранный ключ записи
 	--
-	local rs = {}
+	local key = {}
 
 	--
 	-- Частый случай одного поля обрабатываем без цикла для скорости
 	--
 	if (#_ix.__field_indexes == 1) then
-		table.insert (rs, _t[_ix.__field_indexes[1] + base])
+		table.insert (key, _t[_ix.__field_indexes[1] + base])
 
 	--
 	-- Иначе используем цикл
@@ -145,11 +146,11 @@ local function tuple2key (_t, _ix)
 		-- По всем индексируемым полям в порядке перечисления в индексе
 		--
 		for _, fx in ipairs (_ix.__field_indexes) do
-			table.insert (rs, _t[fx + base])
+			table.insert (key, _t[fx + base])
 		end
 	end
 
-	return rs
+	return key
 end
 
 --
@@ -164,7 +165,45 @@ end
 -- произвольные данные в бинарном формате, то они должны быть представлены
 -- как строки
 --
+-- На текущий момент между записью в табличной форме и записью в виде блока
+-- данных осталось одно существенное различие. При получении значения поля
+-- с помощью оператора [] табличная запись возвращает данные с тем типом,
+-- который использовался при их занесении в таблицу. Запись в виде блока
+-- данных всегда возвращает в этом случае string. К сожалению сделать по
+-- другому нельзя так как в самой записи никакой информации о типах полей
+-- не содержится. Более того для полей, которые не участвуют в каком либо
+-- индексе вообще нигде нет никакой информации о типе поля
+--
 local __tuple_table_op = {
+	--
+	-- Нетипизированный указатель на поле и его длина
+	--
+	ptrfield = function (_self, _i)
+		local v = _self[_i]
+
+		if ffi.istype (u8_t, v) then
+			return ffi.cast (u8p_t, v), ffi.sizeof (u8_t)
+		elseif ffi.istype (u16_t, v) then
+			return ffi.cast (u16p_t, v), ffi.sizeof (u16_t)
+		elseif ffi.istype (u32_t, v) then
+			return ffi.cast (u32p_t, v), ffi.sizeof (u32_t)
+		elseif ffi.istype (u64_t, v) then
+			return ffi.cast (u64p_t, v), ffi.sizeof (u64_t)
+		elseif ffi.istype (i8_t, v) then
+			return ffi.cast (i8p_t, v), ffi.sizeof (i8_t)
+		elseif ffi.istype (i16_t, v) then
+			return ffi.cast (i16p_t, v), ffi.sizeof (i16_t)
+		elseif ffi.istype (i32_t, v) then
+			return ffi.cast (i32p_t, v), ffi.sizeof (i32_t)
+		elseif ffi.istype (i64_t, v) then
+			return ffi.cast (i64p_t, v), ffi.sizeof (i64_t)
+		elseif type (v) == "string" then
+			return v, #v
+		else
+			error ("not allowed datatype " .. type (v))
+		end
+	end,
+
 	--
 	-- Поле в виде бинарной строки
 	--
@@ -347,8 +386,7 @@ local __tuple_table_op = {
 	end,
 
 	--
-	-- Значение числового поля в виде числа LUA (кроме 64-х битных целых,
-	-- которые вовращаются как указатели на внутренние данные)
+	-- Значение числового поля в виде числа LUA
 	--
 	-- ВНИМАНИЕ!!! Все поля интерпретируются как беззнаковые целые
 	--
@@ -404,35 +442,6 @@ local __tuple_table_op = {
 
 		local p = ffi.cast (ctinfo[1], v)
 		return safeptr (v, p, #v/ctinfo[2])
-	end,
-
-	--
-	-- Нетипизированный указатель на поле и его длина
-	--
-	ptrfield = function (_self, _i)
-		local v = _self[_i]
-
-		if ffi.istype (u8_t, v) then
-			return ffi.cast (u8p_t, v), ffi.sizeof (u8_t)
-		elseif ffi.istype (u16_t, v) then
-			return ffi.cast (u16p_t, v), ffi.sizeof (u16_t)
-		elseif ffi.istype (u32_t, v) then
-			return ffi.cast (u32p_t, v), ffi.sizeof (u32_t)
-		elseif ffi.istype (u64_t, v) then
-			return ffi.cast (u64p_t, v), ffi.sizeof (u64_t)
-		elseif ffi.istype (i8_t, v) then
-			return ffi.cast (i8p_t, v), ffi.sizeof (i8_t)
-		elseif ffi.istype (i16_t, v) then
-			return ffi.cast (i16p_t, v), ffi.sizeof (i16_t)
-		elseif ffi.istype (i32_t, v) then
-			return ffi.cast (i32p_t, v), ffi.sizeof (i32_t)
-		elseif ffi.istype (i64_t, v) then
-			return ffi.cast (i64p_t, v), ffi.sizeof (i64_t)
-		elseif type (v) == "string" then
-			return v, #v
-		else
-			error ("not allowed datatype " .. type (v))
-		end
 	end,
 
 	--
@@ -549,7 +558,7 @@ local __tuple_table_mt = {
 function __M.tuple (...)
 	local first = select (1, ...)
 
-	if (select ('#', ...) > 1) or (type (first) ~= 'table') then
+	if (select ('#', ...) > 1) or (type (first) ~= "table") then
 		return setmetatable ({...}, __tuple_table_mt)
 	end
 
@@ -589,7 +598,7 @@ local __tuple_const_op = {
 	--
 	-- Двоичное представление записи вместе с заголовком
 	--
-	-- Работает только для записей, обёрнутых в структуру tnt_object.
+	-- Работает только для записей, обёрнутых в структуру tnt_object
 	--
 	raw_tuple = function (_self)
 		return __tuple (_self.__obj)
@@ -615,69 +624,33 @@ local __tuple_const_op = {
 			_c = 0
 		end
 
-		local fld = ffi.C.luaT_tuple_field (_self.bsize, _self.cardinality, _self.data, _c, _f)
+		local fld = ffi.C.luaT_tuple_field (_self.bsize, _self.cardinality,
+											_self.data, _c, _f)
 		local len = ffi.C.luaT_tuple_field_size (fld)
 
 		return fld, len
 	end,
 
 	--
-	-- Общий метод доступа к полю записи
+	-- Нетипизированный указатель на поле и его длина
 	--
-	-- Возвращается пара {"длина поля", смещение от начала _self.data}. При
-	-- первом вызове для данной записи кэширует соответствующие значения для
-	-- всех полей в пуле памяти нити (то есть гарантировано данный кэш живёт
-	-- дольше чем транзакция)
+	-- В отличии от raw_field возвращается указатель на данные поля и длина
+	-- этих данных
 	--
-	-- _i задаётся в диапазоне [1, cardinality], то есть по правилам индексации
-	-- таблицы числовыми индексами в LUA
-	--
-	field = function (_self, _i, _level)
-		assertarg (_i, "number", 1, _level or 0)
+	ptrfield = function (_self, _i)
 		assert (_self.data ~= nil)
-		assert (_self.cardinality > 0)
 
-		if (_i < _self.__base) or (_i > _self.cardinality - (1 - _self.__base)) then
-			error ("invalid field index " .. _i)
+		_i = tonumber (_i)
+		if _i == nil then
+			_i = 0
 		end
 
-		--
-		-- Кэш полей записи инициализируем только по требованию
-		--
-		if _self.__cache == nil then
-			--
-			-- Кэшируем разметку полей в пуле памяти нити (данная память не
-			-- управляется LUA)
-			--
-			_self.__cache = ffi.C.luaT_tuple_cache_update (_self.cardinality, _self.data)
+		local fld = ffi.C.luaT_tuple_field (_self.bsize, _self.cardinality,
+											_self.data, _i - _self.__base, nil)
 
-			--
-			-- Если запись маркирована как long living, то копируем кэш в
-			-- память под управлением LUA, чтобы он жил пока живёт данная
-			-- переменная. При этом кэш, созданный в пуле памяти нити, будет
-			-- утерян и удалён при сборке мусора в fiber_gc
-			--
-			if _self._long_living then
-				local __cache = ffi.new ("u32[?]", _self.cardinality*2)
-				ffi.copy (__cache, _self.__cache, ffi.sizeof (__cache))
-				_self.__cache = __cache
-			end
-		end
-
-		--
-		-- Кэш представляет собой набор пар 32-х битных целых {"длина",
-		-- "смещение"} от начала данных для поля с индексом в диапазоне
-		-- [0, cardinality - 1]
-		--
-		-- Учитываем, что индексация полей в кэше начинается с 0, а
-		-- полей в таблице, которую эмулирует данная запись с 1
-		--
-		_i = (_i - _self.__base)*2
-
-		--
-		-- Возвращаем "длину", "смещение"
-		--
-		return _self.__cache[_i], _self.__cache[_i + 1]
+		local data = ffi.C.luaT_tuple_field_data (fld)
+		local len  = ffi.C.luaT_tuple_field_len (fld)
+		return data, len
 	end,
 
 	--
@@ -688,136 +661,139 @@ local __tuple_const_op = {
 	-- под него память каждый раз
 	--
 	strfield = function (_self, _i)
-		local len, offt = _self:field (_i, 1)
+		local data, len = _self:ptrfield (_i)
 
 		--
 		-- Кэшируем поле как элемент таблицы с соответствующим индексом
 		--
-		_self[_i] = ffi.string (_self.data + offt, len)
+		if len > 0 then
+			_self[_i] = ffi.string (data, len)
+		else
+			_self[_i] = ""
+		end
 		return _self[_i]
 	end,
 
 	--
-	-- Значение 8-битного поля в виде указателя соответствующего типа
-	-- на внутренние данные записи (FIXME: проверить, так ли это)
+	-- Значение 8-битного поля
 	--
 	u8field = function (_self, _i)
-		local len, offt = _self:field (_i, 1)
+		local data, len = _self:ptrfield (_i)
+
 		if len ~= ffi.sizeof (u8_t) then
 			error ("field size not equal to " .. ffi.sizeof (u8_t))
 		end
 
-		return u8_t (_self.data[offt])
+		return u8_t (ffi.cast (u8p_t, data)[0])
 	end,
 
 	--
-	-- Значение 16-битного поля в виде указателя соответствующего типа
-	-- на внутренние данные записи
+	-- Значение 16-битного поля
 	--
 	u16field = function (_self, _i)
-		local len, offt = _self:field (_i, 1)
+		local data, len = _self:ptrfield (_i)
+
 		if len ~= ffi.sizeof (u16_t) then
 			error ("field size not equal to " .. ffi.sizeof (u16_t))
 		end
 
-		return u16_t (ffi.cast (u16p_t, _self.data + offt)[0])
+		return u16_t (ffi.cast (u16p_t, data)[0])
 	end,
 
 	--
-	-- Значение 32-битного поля в виде указателя соответствующего типа
-	-- на внутренние данные записи
+	-- Значение 32-битного поля
 	--
 	u32field = function (_self, _i)
-		local len, offt = _self:field (_i, 1)
+		local data, len = _self:ptrfield (_i)
+
 		if len ~= ffi.sizeof (u32_t) then
 			error ("field size not equal to " .. ffi.sizeof (u32_t))
 		end
 
-		return u32_t (ffi.cast (u32p_t, _self.data + offt)[0])
+		return u32_t (ffi.cast (u32p_t, data)[0])
 	end,
 
 	--
-	-- Значение 64-битного поля в виде указателя соответствующего типа
-	-- на внутренние данные записи
+	-- Значение 64-битного поля
 	--
 	u64field = function (_self, _i)
-		local len, offt = _self:field (_i, 1)
+		local data, len = _self:ptrfield (_i)
+
 		if len ~= ffi.sizeof (u64_t) then
 			error ("field size not equal to " .. ffi.sizeof (u64_t))
 		end
 
-		return u64_t (ffi.cast (u64p_t, _self.data + offt)[0])
+		return u64_t (ffi.cast (u64p_t, data)[0])
 	end,
 
 	--
-	-- Значение 8-битного поля в виде указателя соответствующего типа
-	-- на внутренние данные записи (FIXME: проверить, так ли это)
+	-- Значение 8-битного поля со знаком
 	--
 	i8field = function (_self, _i)
-		local len, offt = _self:field (_i, 1)
+		local data, len = _self:ptrfield (_i)
+
 		if len ~= ffi.sizeof (i8_t) then
 			error ("field size not equal to " .. ffi.sizeof (i8_t))
 		end
 
-		return i8_t (ffi.cast (i8p_t, _self.data + offt)[0])
+		return i8_t (ffi.cast (i8p_t, data)[0])
 	end,
 
 	--
-	-- Значение 16-битного поля в виде указателя соответствующего типа
-	-- на внутренние данные записи
+	-- Значение 16-битного поля со знаком
 	--
 	i16field = function (_self, _i)
-		local len, offt = _self:field (_i, 1)
+		local data, len = _self:ptrfield (_i)
+
 		if len ~= ffi.sizeof (i16_t) then
 			error ("field size not equal to " .. ffi.sizeof (i16_t))
 		end
 
-		return i16_t (ffi.cast (i16p_t, _self.data + offt)[0])
+		return i16_t (ffi.cast (i16p_t, data)[0])
 	end,
 
 	--
-	-- Значение 32-битного поля в виде указателя соответствующего типа
-	-- на внутренние данные записи
+	-- Значение 32-битного поля со знаком
 	--
 	i32field = function (_self, _i)
-		local len, offt = _self:field (_i, 1)
+		local data, len = _self:ptrfield (_i)
+
 		if len ~= ffi.sizeof (i32_t) then
 			error ("field size not equal to " .. ffi.sizeof (i32_t))
 		end
 
-		return i32_t (ffi.cast (i32p_t, _self.data + offt)[0])
+		return i32_t (ffi.cast (i32p_t, data)[0])
 	end,
 
 	--
-	-- Значение 64-битного поля в виде указателя соответствующего типа
-	-- на внутренние данные записи
+	-- Значение 64-битного поля со знаком
 	--
 	i64field = function (_self, _i)
-		local len, offt = _self:field (_i, 1)
+		local data, len = _self:ptrfield (_i)
+
 		if len ~= ffi.sizeof (i64_t) then
 			error ("field size not equal to " .. ffi.sizeof (i64_t))
 		end
 
-		return i64_t (ffi.cast (i64p_t, _self.data + offt)[0])
+		return i64_t (ffi.cast (i64p_t, data)[0])
 	end,
 
 	--
-	-- Значение числового поля в виде числа LUA (кроме 64-х битных целых,
-	-- которые вовращаются как указатели на внутренние данные)
+	-- Значение числового поля в виде числа LUA
 	--
 	-- ВНИМАНИЕ!!! Все поля интерпретируются как беззнаковые целые
 	--
 	numfield = function (_self, _i)
-		local len, offt = _self:field (_i, 1)
+		local data, len = _self:ptrfield (_i)
 
 		if len == ffi.sizeof (u8_t) then
-			return tonumber (ffi.cast (u8p_t, _self.data + offt)[0])
+			return tonumber (ffi.cast (u8p_t, _data)[0])
 		elseif len == ffi.sizeof (u16_t) then
-			return tonumber (ffi.cast (u16p_t, _self.data + offt)[0])
+			return tonumber (ffi.cast (u16p_t, data)[0])
 		elseif len == ffi.sizeof (u32_t) then
-			return tonumber (ffi.cast (u32p_t, _self.data + offt)[0])
+			return tonumber (ffi.cast (u32p_t, data)[0])
 		elseif len == ffi.sizeof (u64_t) then
-			return ffi.cast (u64p_t, _self.data + offt)[0]
+			return ffi.cast (u64p_t, data)[0]
 		else
 			error ("field size not equal to " ..
 						ffi.sizeof (u8_t) .. ", " ..
@@ -838,21 +814,14 @@ local __tuple_const_op = {
 	--
 	arrfield = function (_self, _i, _ctype)
 		local ctinfo = datacast_type_cache[_ctype]
-		local len, offt = _self:field (_i, 1)
-		if len%ctinfo[2] ~= 0 then
+
+		local data, len = _self:ptrfield (_i)
+		if (len == 0) or (len%ctinfo[2] ~= 0) then
 			error ("bad field size " .. len)
 		end
 
-		local p = ffi.cast (ctinfo[1], _self.data + offt)
+		local p = ffi.cast (ctinfo[1], data)
 		return safeptr (_self, p, len/ctinfo[2])
-	end,
-
-	--
-	-- Нетипизированный указатель на поле и его длина
-	--
-	ptrfield = function (_self, _i)
-		local len, offt = _self:field (_i, 1)
-		return _self.data + offt, len
 	end,
 
 	--
@@ -860,18 +829,15 @@ local __tuple_const_op = {
 	-- _ctype тип
 	--
 	-- _len учитывается только если задан тип string, в остальных случаях
-	-- реальная длина определяется типом данных и _len можно не задавать
-	--
-	-- ВНИМАНИЕ!!! В зависимости от типа возвращается разное число параметров:
-	--                 * для типа string возвращается копия заданной области
-	--                   памяти как бинарная строка не зависящая от исходной
-	--                   памяти
-	--                 * для типа varint32 возвращается пара: {размер данных;
-	--                   смещение от начала data, с которого начинаются данные}
-	--                 * для остальных типов возвращается переменная заданного
-	--                   типа
+	-- реальная длина определяется типом данных и _len можно не задавать.
+	-- Если _len не задан для типа "string" то вернётся строка от заданного
+	-- смещения и до конца записи
 	--
 	datacast = function (_self, _ctype, _offt, _len)
+		_offt = tonumber (_offt)
+		if _offt == nil then
+			_offt = 0
+		end
 		if _offt < 0 then
 			error ("out of bounds")
 		end
@@ -882,26 +848,42 @@ local __tuple_const_op = {
 		local b = tbf.ronew (_self.data, _self.bsize)
 
 		--
-		-- Пропускаем все данные до смещения
+		-- Пропускаем все данные до заданного смещения
 		--
 		b:skip (_offt)
 
 		--
-		-- Декодируем данные начиная с заданной позиции
+		-- Для строки возвращаем саму строку и её длину
 		--
 		if _ctype == "string" then
-			return b:read_string (_len)
-		elseif _ctype == "varint32" then
+			local s = b:read_string (_len)
+			return s, #s
+		end
+
+		--
+		-- Для типа varint32 возвращаем смещение от начала области данных
+		-- записи до начала данных после "varint32" и значение "varint32".
+		-- То есть возвращаем "указатель" на поле данных и его длину
+		--
+		-- ВНИМАНИЕ!!! Здесь сначала возвращается длина, а уже затем смещение.
+		--             Это так и нужно для совместимости с предыдущими версиями
+		--             кода
+		--
+		if _ctype == "varint32" then
 			local v = b:read_varint32 ()
 			local n = b.ptr - _self.data
 			return v, n
-		else
-			local ctinfo = datacast_type_cache[_ctype]
-			if ctinfo[2] > b:len () then
-				error ("out of bounds")
-			end
-			return ffi.cast (ctinfo[1], b.ptr)[0]
 		end
+
+		--
+		-- Для всех остальных типов возвращаем значение соответствующего поля,
+		-- извлечённое из записи преобразованное к заданному типу и размер типа
+		--
+		local ctinfo = datacast_type_cache[_ctype]
+		if ctinfo[2] > b:len () then
+			error ("out of bounds")
+		end
+		return ffi.cast (ctinfo[1], b.ptr)[0], ctinfo[2]
 	end,
 
 	--
@@ -919,12 +901,10 @@ local __tuple_const_op = {
 	-- уже удалена из всех таблиц. Тогда нужно использовать данный метод
 	--
 	make_long_living = function (_self)
-		assert (_self.__obj ~= nil)
-
 		--
 		-- Если версия записи ещё не привязана к данной LUA переменной
 		--
-		if not _self._long_living then
+		if (_self.__obj ~= nil) and (not _self.__long_living) then
 			--
 			-- Указатель на заголовок записи
 			--
@@ -953,21 +933,10 @@ local __tuple_const_op = {
 			end
 
 			--
-			-- Сбрасываем кэш памяти. При необходимости он будет заново
-			-- инициализирован уже в памяти под управлением LUA
-			--
-			-- С копированием кэша здесь не заморачиваемся так как long living
-			-- записи как правило не используются для работы с данными а только
-			-- как маркеры завершения итераций
-			--
-			_self.__cache = nil
-
-			--
 			-- Отмечаем что версия записи привязана к переменной LUA для
-			-- игнорирования последующих вызовов make_long_living и для
-			-- корректной привязки кэша в методе field
+			-- игнорирования последующих вызовов make_long_living
 			--
-			_self._long_living = true
+			_self.__long_living = true
 		end
 	end,
 
@@ -1045,7 +1014,8 @@ local __tuple_const_op = {
 local function __tuple_const_next (_t, _i)
 	if _i == nil then
 		return _t.__base, _t[_t.__base]
-	elseif _i < (_t.cardinality + _t.__base) then
+	end
+	if _i < (_t.cardinality + _t.__base) then
 		return _i + 1, _t[_i + 1]
 	end
 
