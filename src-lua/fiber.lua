@@ -33,7 +33,7 @@ ffi.cdef[[
 	int luaO_fiber_is_cancelled (u32 _fid);
 	void luaO_fiber_wake (u32 _fid, void* _msg);
 	void luaO_fiber_wake_cancel (u32 _fid);
-	void fiber_gc ();
+	void luaO_fiber_gc ();
 ]]
 
 --
@@ -121,7 +121,7 @@ __M.wake_cancel = ffi.C.luaO_fiber_wake_cancel
 --
 -- Сборщик мусора очищает пул памяти нити и удаляет все autorelease данные
 --
-__M.gc = ffi.C.fiber_gc
+__M.gc = ffi.C.luaO_fiber_gc
 
 --
 -- Функция модуля для вызова заданной функции с перехватом ошибки

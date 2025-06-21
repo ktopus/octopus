@@ -94,7 +94,7 @@ fork_pair (int _type, int* _sock)
 	pid_t pid;
 
 	//
-	// Соединяем два сокета
+	// Открываем два соединённых сокета
 	//
 	if (socketpair (AF_UNIX, _type, 0, socks) == -1)
 	{

@@ -403,7 +403,7 @@ luaO_tcall (lua_State* _L, int _nargs)
 	// обычной переменной LUA и может быть удалён сборщиком мусора, если
 	// не сохранить на него ссылку
 	//
-	char lua_thread_name[16];
+	char lua_thread_name[32];
 	sprintf (lua_thread_name, "_fiber:%"PRIu32, fiber->fid);
 	lua_setfield (_L, LUA_REGISTRYINDEX, lua_thread_name);
 

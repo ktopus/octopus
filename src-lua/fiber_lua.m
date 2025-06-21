@@ -344,6 +344,15 @@ luaO_fiber_wake_cancel (u32 _fid)
 		fiber_wake_cancel (f);
 }
 
+void
+luaO_fiber_gc ()
+{
+	if (fiber->txn)
+		raise_fast ("don't use fiber.gc inside txn");
+
+	fiber_gc ();
+}
+
 /**
  * @brief Инициализация модуля fiber
  */

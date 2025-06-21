@@ -30,4 +30,12 @@ void luaO_fiber_wake (u32 _fid, void* _arg);
  */
 void luaO_fiber_wake_cancel (u32 _fid);
 
+/**
+ * @brief Сборка мусора
+ *
+ * Вынесено отдельно, чтобы при неверном использовании в рамках транзакции
+ * из LUA не приводить к падению программы на assert или разрушению памяти.
+ */
+void luaO_fiber_gc ();
+
 #endif
