@@ -57,19 +57,25 @@ user_proc.drop_first_tuple = box.wrap_v1 (function (_u, _n, _bs)
 
 		local pk = _u:object_space (_n):index (0)
 
-		local count = 0
+		local tuples = {}
 		for t in pk:iter () do
-			if count >= _bs then
-				return false
+			table.insert (tuples, t)
+			if #tuples == _bs then
+				break
 			end
-
-			local tkey = t:key (pk)
-			print ("drop first tuple (0): step=" .. count .. " delete key={" .. table.concat (tkey, ", ") .. "} sid=" .. _u:id () .. " osp=" .. _n)
-			_u:delete_noret (_n, tkey)
-
-			count = count + 1
 		end
 
+		for count, t in ipairs (tuples) do
+			local tkey = t:key (pk)
+			print ("drop first tuple (0): step=" .. (count - 1) ..
+					" delete key={" .. table.concat (tkey, ", ") ..
+					"} sid=" .. _u:id () .. " osp=" .. _n)
+			_u:delete_noret (_n, tkey)
+		end
+
+		if #tuples == _bs then
+			return false
+		end
 		return true, "no tuple in sid=" .. _u:id () .. " osp=" .. _n
 	end
 
@@ -263,19 +269,22 @@ user_proc.truncate = box.wrap_v1 (function (_u, _n)
 		error ("no such object_space:" .. _n .. " in shard:" .. _u:id ())
 	end
 
-	local pk = osp:index (0)
-	local c  = 0;
-
 	print ("truncating object_space:" .. _n .. " in shard:" .. _u:id ())
+	local pk = osp:index (0)
+
+	local tuples = {}
 	for t in pk:iter () do
+		table.insert (tuples, t)
+	end
+
+	for c, t in ipairs (tuples) do
 		osp:delete_noret (t:key (pk))
-		c = c + 1
 		if c % 1000000 == 0 then
 			print ("\tdelete " .. c / 1000000 .. "M tuples")
 		end
 	end
-	print ("truncated " .. c .. " tuples")
 
+	print ("truncated " .. #tuples .. " tuples")
 	return 0, 0
 end)
 
@@ -706,7 +715,7 @@ user_proc.start_expire_v0 = box.wrap (function (_u, _n, _ix)
 		space      = tonumber (_n),
 		index      = _ix,
 		batch_size = 4,
-		filter     = function (_t)
+		filter     = function (_t, _ctx)
 			return _t[1] ~= "0"
 		end,
 	})
@@ -726,7 +735,7 @@ user_proc.start_expire_v1 = box.wrap_v1 (function (_u, _n, _ix)
 		space      = tonumber (_n),
 		index      = _ix,
 		batch_size = 4,
-		filter     = function (_t)
+		filter     = function (_t, _ctx)
 			return _t[2] ~= "0"
 		end,
 	})

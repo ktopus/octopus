@@ -639,12 +639,9 @@ local __tuple_const_op = {
 	--
 	ptrfield = function (_self, _i)
 		assert (_self.data ~= nil)
+		assert (tonumber (_i) ~= nil)
 
 		_i = tonumber (_i)
-		if _i == nil then
-			_i = 0
-		end
-
 		local fld = ffi.C.luaT_tuple_field (_self.bsize, _self.cardinality,
 											_self.data, _i - _self.__base, nil)
 
@@ -666,11 +663,13 @@ local __tuple_const_op = {
 		--
 		-- Кэшируем поле как элемент таблицы с соответствующим индексом
 		--
-		if len > 0 then
-			_self[_i] = ffi.string (data, len)
-		else
-			_self[_i] = ""
-		end
+		_self[_i] = ffi.string (data, len)
+
+		--
+		-- Возвращаем закэшированный элемент. В дальнейшем мы сюда для этого
+		-- индекса больше не попадём, так как всё время будет возвращаться
+		-- закэшированный элемент. Это логика самого LUA
+		--
 		return _self[_i]
 	end,
 

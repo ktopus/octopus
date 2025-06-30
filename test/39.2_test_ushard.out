@@ -17,11 +17,11 @@ p01 has no shard:0
 p02 has no shard:0
 p03 has no shard:0
 # p01.select(1, 2, 3, {:shard=>0})
-Failed with: {code: 0x202, message: 'no such shard:0'}
+Failed with: {code: 0x202, message: 'no such shard'}
 # p02.select(1, 2, 3, {:shard=>0})
-Failed with: {code: 0x202, message: 'no such shard:0'}
+Failed with: {code: 0x202, message: 'no such shard'}
 # p03.select(1, 2, 3, {:shard=>0})
-Failed with: {code: 0x202, message: 'no such shard:0'}
+Failed with: {code: 0x202, message: 'no such shard'}
 p01 has no shard:0
 p02 has no shard:0
 p03 has no shard:0
@@ -33,7 +33,7 @@ List of pids
 
 Errors in octopus.log
 =====================
----/sched net_service_iproto_sharded.m:--- [primary] E> net_service_iproto_sharded/preprocess: peer:--- code:0x202 reason:no such shard:0 at:mod/box/box.m[106]
+---/sched net_service_iproto_sharded.m:--- [primary] E> net_service_iproto_sharded/preprocess: shard:0 peer:--- code:0x202 reason:no such shard at:mod/box/box.m[106]
 
 !!!!!!!!!!!!!!!!!!!
 ! p02 environment !
@@ -43,7 +43,7 @@ List of pids
 
 Errors in octopus.log
 =====================
----/sched net_service_iproto_sharded.m:--- [primary] E> net_service_iproto_sharded/preprocess: peer:--- code:0x202 reason:no such shard:0 at:mod/box/box.m[106]
+---/sched net_service_iproto_sharded.m:--- [primary] E> net_service_iproto_sharded/preprocess: shard:0 peer:--- code:0x202 reason:no such shard at:mod/box/box.m[106]
 
 !!!!!!!!!!!!!!!!!!!
 ! p01 environment !
@@ -53,5 +53,5 @@ List of pids
 
 Errors in octopus.log
 =====================
----/sched net_service_iproto_sharded.m:--- [primary] E> net_service_iproto_sharded/preprocess: peer:--- code:0x202 reason:no such shard:0 at:mod/box/box.m[106]
+---/sched net_service_iproto_sharded.m:--- [primary] E> net_service_iproto_sharded/preprocess: shard:0 peer:--- code:0x202 reason:no such shard at:mod/box/box.m[106]
 

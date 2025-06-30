@@ -194,7 +194,7 @@ int box_shard_id (Box* _box);
  * гарантируется уровень SERIALIZABLE изоляции транзакций в том числе и для
  * LUA-скриптов.
  */
-struct tnt_object* box_tuple_visible (struct tnt_object* _obj);
+struct tnt_object* box_tuple_visible (struct tnt_object* _obj, const Index* _idx);
 
 /**
  * @brief Статус выполнения длительной операции

@@ -107,16 +107,31 @@
 --     --
 --     -- Направление обхода индекса
 --     --
---     -- nil        - "whole" для первичного или хэш-индекса, "head" для вторичного
---     --              древовидного индекса
---     -- "whole"    - обход всей таблицы от начала к концу
---     -- "head"     - для древовидного индекса "forward", всегда начинать с начала
---     --              и останавливаться на паузу когда функция фильтрации вернула
---     --              false
---     -- "tail"     - для древовидного индекса "backward", всегда начинать с начала
---                     и останавливаться на паузу когда функция фильтрации вернула
---                     false
---     -- "backward" - обходить весь древовидный индекс от конца к началу
+--     -- nil        - "whole" для первичного индекса, "head" для вторичного
+--     --              индекса
+--     -- "whole"    - обход всего индекса от начала к концу (применяется и для
+--     --              хэш и для древовидных индексов) с фиксацией промежуточной
+--     --              точки для продолжения итерирования на следующем шаге. В
+--     --              случае активного изменения индекса, по которому выполняется
+--     --              обход, может приводить к пропускам или повторной обработке
+--     --              одних и тех же записей. Это надо учитывать
+--     -- "head"     - обход индекса на каждом шаге всегда начинается с начала (для
+--     --              древовидного индекса набор очередного пакета записей будет
+--     --              прерван если фильтр вернёт false и задержка в этом случае
+--     --              будет посчитана как для завершения итерации, для хэш индекса
+--     --              набор пакета будет выполняться пока не будет достигнуто
+--     --              ограничение или записи в индексе не закончатся). Такой
+--     --              вариант обхода гарантирует, что начинаться он всегда будет
+--     --              с первой записи, однако для полного обхода требуется либо
+--     --              чтобы записи были упорядочены в соответствии с заранее
+--     --              известным правилом (что возможно только для древовидных
+--     --              индексов) либо обрабатывались пока в индексе присутствуют
+--     --              записи
+--     -- "backward" - только для древовидных индексов: обход всего индекса от
+--     --              конца к началу. Особенности те же, что и для "whole"
+--     --              варианта обхода
+--     -- "tail"     - только для древовидных индексов: всегда начинать с конца
+--     --              с теми же особенностями, что и для "head" варианта обхода
 --     direction = "head",
 --
 --     --
@@ -264,7 +279,7 @@ local function loop_inner (_u, _key, _conf)
 
 		--
 		-- Если вернули булевское значение и оно равно false, то перезапускаем
-		-- цикл итерирования
+		-- цикл итерирования с задержкой по умолчанию
 		--
 		if (type (sleep) == "boolean") then
 			if sleep == false then
@@ -279,43 +294,80 @@ local function loop_inner (_u, _key, _conf)
 		end
 	end
 
+	--
+	-- Результаты итерирования по индексу
+	--
 	local newkey = nil
 	local batch  = {}
 	local count  = 0
 
 	--
-	-- Выполняем набор подходящих записей в пакет
+	-- Направление итерирования
+	--
+	local direction = _conf.direction
+	if not direction then
+		direction = (_conf.index == 0) and "whole" or "head"
+	end
+
+	--
+	-- Выполняем набор подходящих записей в пакет для обработки
 	--
 	-- Для хэш индексов
 	--
 	if index.isHash (idx) then
 		--
-		-- Для хэш-индексов возможно только итеративное сканирование
-		-- в прямом направлении
+		-- Начало очередного шага итерирования для хэш-индекса
 		--
-		if _conf.direction and _conf.direction ~= "whole" then
-			error (string.format ("iterate non-whole hash index %d of space %d (direction = %s)",
-					_conf.index, _conf.space, _conf.direction))
+		local pos = nil
+		if direction == "whole" then
+			pos = _key or 0
+		elseif direction == "head" then
+			pos = 0
+		else
+			error (string.format ("disallowed direction '%s' on hash index %d of space %d",
+					direction, _conf.index, _conf.space))
 		end
 
 		--
 		-- Выполняем сбор пакета записей
 		--
-		for t in idx:iter_from_pos (_key or 0) do
+		for t in idx:iter_from_pos (pos) do
 			--
-			-- Если очередная запись нам подходит, то добавляем её
-			-- в пакет
+			-- Если очередная запись нам подходит, то добавляем её в пакет
+			--
+			-- В отличии от древовидного индекса на возврат false итерирование
+			-- не останавливаем, так как порядок записей для хэш индексов не
+			-- определён и может произвольно меняться от итерации к итерации.
+			-- Поэтому останавливаемся только при полном исчерпании данных в
+			-- индексе или обходе заданного количества записей
 			--
 			if _conf.filter (t, ctx) then
 				table.insert (batch, t)
 			end
 
 			--
-			-- Если набран весь пакет
+			-- Подсчитываем число проверенных записей
 			--
 			count = count + 1
+
+			--
+			-- Если проверено заданное число записей
+			--
 			if count == _conf.batch_size then
-				newkey = idx:cur_iter ()
+				--
+				-- Если это итеративное сканирование
+				--
+				if direction == "whole" then
+					newkey = idx:cur_iter ()
+				--
+				-- Иначе устанавливаем newkey в true чтобы начать в следующий
+				-- раз опять с начала, но при этом если не установлен ctx.sleep
+				-- то посчитать задержку в соответствии с expires_per_second
+				--
+				else
+					newkey = true
+				end
+
 				break
 			end
 		end
@@ -324,25 +376,21 @@ local function loop_inner (_u, _key, _conf)
 	-- Для древовидных индексов
 	--
 	else
-		local direction = _conf.direction
-		if not direction then
-			direction = (_conf.index == 0) and "whole" or "head"
-		end
-
 		--
-		-- Начало очередного шага итерирования
+		-- Начало очередного шага итерирования для древовидного индекса
 		--
 		local nxt, state
 		if direction == "whole" then
 			nxt, state = idx:iter (_key)
-		elseif direction == "backward" then
-			nxt, state = idx:riter (_key)
 		elseif direction == "head" then
 			nxt, state = idx:iter ()
+		elseif direction == "backward" then
+			nxt, state = idx:riter (_key)
 		elseif direction == "tail" then
 			nxt, state = idx:riter ()
 		else
-			error (string.format ("unknown direction %s", direction))
+			error (string.format ("disallowed direction '%s' on tree index %d of space %d",
+					direction, _conf.index, _conf.space))
 		end
 
 		--
@@ -363,14 +411,18 @@ local function loop_inner (_u, _key, _conf)
 			end
 
 			--
-			-- Если набран весь пакет
+			-- Подсчитываем число проверенных записей
 			--
 			count = count + 1
+
+			--
+			-- Если проверено заданное число записей
+			--
 			if count == _conf.batch_size then
 				--
 				-- Если это итеративное сканирование
 				--
-				if (direction ~= "head") and (direction ~= "tail") then
+				if (direction == "whole") or (direction == "backward") then
 					--
 					-- В следующий раз начнём со следующей записи за той,
 					-- на которой остановились в этом цикле
@@ -379,6 +431,13 @@ local function loop_inner (_u, _key, _conf)
 					if newkey ~= nil then
 						newkey:make_long_living ()
 					end
+				--
+				-- Иначе устанавливаем newkey в true чтобы начать в следующий
+				-- раз опять с начала, но при этом если не установлен ctx.sleep
+				-- то посчитать задержку в соответствии с expires_per_second
+				--
+				else
+					newkey = true
 				end
 
 				break

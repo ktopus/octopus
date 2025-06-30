@@ -72,12 +72,7 @@ p03['info']['shards'][10]['proxy_to'] = p01/127.0.0.1:23013
 [["foo1", "bar1"]]
 
 # p03.lua_ro("user_proc.add", "0", "foo2", "bar2", {:shard=>10})
-Failed with: {code: 0x401, message: 'TXN is readonly
-stack traceback:
-	[C]: in function '_dispatch'
-	mod/box/src-lua/box.lua:244: in function 'add'
-	box_init.lua:4: in function 'proc'
-	mod/box/src-lua/box.lua:859: in function <mod/box/src-lua/box.lua:835>'}
+Failed with: {code: 0x401, message: 'TXN is readonly'}
 # p03.lua_ro("user_proc.get_all_tuples", "0", "0", {:shard=>10})
 [["foo1", "bar1"]]
 
@@ -94,12 +89,7 @@ stack traceback:
 [["foo3", "bar3"], ["foo1", "bar1"]]
 
 # p01.lua_ro("user_proc.add", "0", "foo4", "bar4", {:shard=>10})
-Failed with: {code: 0x401, message: 'TXN is readonly
-stack traceback:
-	[C]: in function '_dispatch'
-	mod/box/src-lua/box.lua:244: in function 'add'
-	box_init.lua:4: in function 'proc'
-	mod/box/src-lua/box.lua:859: in function <mod/box/src-lua/box.lua:835>'}
+Failed with: {code: 0x401, message: 'TXN is readonly'}
 # p01.lua_ro("user_proc.get_all_tuples", "0", "0", {:shard=>10})
 [["foo3", "bar3"], ["foo1", "bar1"]]
 
@@ -142,7 +132,7 @@ List of pids
 
 Errors in octopus.log
 =====================
----/sched net_service_iproto_sharded.m:--- [primary] E> net_service_iproto_sharded/preprocess: peer:--- code:0x401 reason:TXN is readonly
+---/sched net_service_iproto_sharded.m:--- [primary] E> net_service_iproto_sharded/preprocess: shard:10 peer:--- code:0x401 reason:TXN is readonly at:src-lua/octopus_lua.m[243]
 
 !!!!!!!!!!!!!!!!!!!
 ! p02 environment !
@@ -162,5 +152,5 @@ List of pids
 
 Errors in octopus.log
 =====================
----/sched net_service_iproto_sharded.m:--- [primary] E> net_service_iproto_sharded/preprocess: peer:--- code:0x401 reason:TXN is readonly
+---/sched net_service_iproto_sharded.m:--- [primary] E> net_service_iproto_sharded/preprocess: shard:10 peer:--- code:0x401 reason:TXN is readonly at:src-lua/octopus_lua.m[243]
 

@@ -411,7 +411,7 @@ cfg_box2index_conf (struct octopus_cfg_object_space_index* _c, int _sno, int _in
 			exception ("key %d fieldno must be between 0 and 255 (got %i)", d->cardinality, key_field->fieldno);
 		if (!eq (key_field->sort_order, "ASC") && !eq (key_field->sort_order, "DESC"))
 			exception ("key %d unknown sort order '%s'", d->cardinality, key_field->sort_order);
-		if (d->cardinality > nelem(d->field))
+		if (d->cardinality > nelem (d->field))
 			exception ("key %d index cardinality is too big", d->cardinality);
 	}
 

@@ -60,7 +60,7 @@ ffi.cdef[[
 	void   box_rollback (struct box_txn* _txn);
 
 	extern const int object_space_max_idx;
-	struct tnt_object* box_tuple_visible (struct tnt_object* _obj);
+	struct tnt_object* box_tuple_visible (struct tnt_object* _obj, const struct Index* _idx);
 
 	void net_wbuf_add_tuple (struct net_wbuf* _wbuf, struct tnt_object* _obj);
 ]]
@@ -642,7 +642,7 @@ local function append_value (_out, _v)
 	-- Другие типы данных не поддерживаются
 	--
 	else
-		error ("unexpected type of result: " .. type (_v), 2)
+		error ("unexpected type of result: " .. type (_v))
 	end
 end
 
@@ -712,7 +712,7 @@ local function append (_result, _out)
 	-- Другие типы результата не поддерживаются
 	--
 	else
-		error ("unexpected type of result: " .. type (_result), 2)
+		error ("unexpected type of result: " .. type (_result))
 	end
 end
 

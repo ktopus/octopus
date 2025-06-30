@@ -88,7 +88,7 @@ Failed with: {code: 0x202, message: 'remove all followers first from shard:1'}
 :success
 
 # p01.thread[1].select(0, {:shard=>1})
-Failed with: {code: 0x202, message: 'no such shard:1'}
+Failed with: {code: 0x202, message: 'no such shard'}
 # p01.thread[1].ping()
 :pong
 
@@ -96,7 +96,7 @@ Failed with: {code: 0x202, message: 'no such shard:1'}
 :pong
 
 # p01.thread[2].select(0, {:shard=>1})
-Failed with: {code: 0x202, message: 'no such shard:1'}
+Failed with: {code: 0x202, message: 'no such shard'}
 p01 has no shard:1
 p02 has no shard:1
 p03 has no shard:1
@@ -168,7 +168,7 @@ List of pids
 
 Errors in octopus.log
 =====================
----/net_service_iproto_sharded/23013/worker net_service_iproto_sharded.m:--- [primary] E> net_service_iproto_sharded/postprocess: peer:--- code:0x202 reason:remove all followers first from shard:1 at:src/log_io_recovery.m[2733]
----/sched net_service_iproto_sharded.m:--- [primary] E> net_service_iproto_sharded/preprocess: peer:--- code:0x202 reason:no such shard:1 at:mod/box/box.m[106]
----/sched net_service_iproto_sharded.m:--- [primary] E> net_service_iproto_sharded/preprocess: peer:--- code:0x202 reason:no such shard:1 at:mod/box/box.m[106]
+---/net_service_iproto_sharded/23013/worker net_service_iproto_sharded.m:--- [primary] E> net_service_iproto_sharded/postprocess: shard:1 peer:--- code:0x202 reason:remove all followers first from shard:1 at:src/log_io_recovery.m[2733]
+---/sched net_service_iproto_sharded.m:--- [primary] E> net_service_iproto_sharded/preprocess: shard:1 peer:--- code:0x202 reason:no such shard at:mod/box/box.m[106]
+---/sched net_service_iproto_sharded.m:--- [primary] E> net_service_iproto_sharded/preprocess: shard:1 peer:--- code:0x202 reason:no such shard at:mod/box/box.m[106]
 

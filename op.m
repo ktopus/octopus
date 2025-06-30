@@ -35,48 +35,32 @@
 enum txn_mode mode;
 
 /**
- * @brief Вывести в лог список модификаций, связанных с заданной операцией
- */
-#define TRACE_BOP_CELLS(_bop) \
-{ \
-	if (will_say (DEBUG3)) \
-	{ \
-		struct box_phi_cell* xxx_cell; \
-		TAILQ_FOREACH (xxx_cell, &(_bop)->cells, bop_link) \
-		{ \
-			struct tnt_object* prev_obj = TAILQ_PREV (xxx_cell, phi_cells, phi_link) ? \
-					TAILQ_PREV (xxx_cell, phi_cells, phi_link)->obj : xxx_cell->phi->obj; \
-			say_debug3 ("%s[bop cells]: index:%d cell:%p phi:%p prev obj:%p obj:%p", \
-						__func__, xxx_cell->phi->index->conf.n, xxx_cell, xxx_cell->phi, \
-						prev_obj, xxx_cell->obj); \
-		} \
-	} \
-}
-
-/**
- * @brief Вставить запись об изменении объекта в индекс
+ * @brief Вставить запись о замене объекта в индексе
  *
  * @param _bop текущая операция
- * @param _index индекс, в который вставляется объект
- * @param _idx_obj указатель на замещаемый объект в индексе (может указывать
- *                 либо на собственно замещаемый объект либо на список версий
- *                 объекта либо быть равным NULL)
- * @param _obj новая версия объекта для вставки в индекс
+ * @param _idx индекс, в котором изменяется объект
+ * @param _old указатель на замещаемый объект в индексе (может указывать либо
+ *             на собственно замещаемый объект либо на список версий объекта
+ *             либо быть равным NULL)
+ * @param _new новая версия объекта для вставки в индекс
  */
 static void
-phi_insert (struct box_op* _bop, Index<BasicIndex>* _index, struct tnt_object* _idx_obj, struct tnt_object* _obj)
+phi_insert (struct box_op* _bop, Index<BasicIndex>* _idx, struct tnt_object* _old, struct tnt_object* _new)
 {
-	assert (_bop && _index);
+	assert (_bop && _idx);
 	//
 	// Должен существовать либо замещаемый либо замещающий объект либо оба
 	//
-	assert (_idx_obj || _obj);
+	assert (_old || _new);
 	//
 	// Замещающий объект не может быть списком версий
 	//
-	assert (!_obj || (_obj->type != BOX_PHI));
-
-	say_debug3 ("%s: _bop:%p _idx:%d _idx_obj:%p _obj:%p", __func__, _bop, _index->conf.n, _idx_obj, _obj);
+	assert (!_new || (_new->type != BOX_PHI));
+	//
+	// И замещаемый и замещающий объекты должны соответствовать индексу
+	//
+	assert (!phi_right (_old) || tuple_match (&_idx->conf, phi_right (_old)));
+	assert (!phi_right (_new) || tuple_match (&_idx->conf, phi_right (_new)));
 
 	//
 	// Новая версия объекта
@@ -87,23 +71,23 @@ phi_insert (struct box_op* _bop, Index<BasicIndex>* _index, struct tnt_object* _
 	// В случае, если замещаемый объект представляет собой список версий
 	// объекта
 	//
-	if (_idx_obj && (_idx_obj->type == BOX_PHI))
+	if (_old && (_old->type == BOX_PHI))
 	{
 		//
 		// Список версий объекта
 		//
-		struct box_phi* phi = box_phi (_idx_obj);
+		struct box_phi* phi = box_phi (_old);
 
 		//
 		// Индекс, к которому привязан список версий должен совпадать с
 		// заданным индексом
 		//
-		assert (phi->index == _index);
+		assert (phi->index == _idx);
 
 		//
 		// Добавляем в список версий новую версию объекта
 		//
-		cell = phi_cell_alloc (phi, _obj, _bop);
+		cell = phi_cell_alloc (phi, _new, _bop);
 	}
 	//
 	// Если замещаемый объект в индексе отсутствует либо представляет собой
@@ -114,19 +98,19 @@ phi_insert (struct box_op* _bop, Index<BasicIndex>* _index, struct tnt_object* _
 		//
 		// Создаём список версий объекта
 		//
-		struct box_phi* phi = phi_alloc (_index, _idx_obj, _bop);
+		struct box_phi* phi = phi_alloc (_idx, _old, _bop);
 
 		//
 		// Добавляем в него запись о новой версии объекта
 		//
-		cell = phi_cell_alloc (phi, _obj, _bop);
+		cell = phi_cell_alloc (phi, _new, _bop);
 
 		//
 		// Замещаем объект в индексе списком его версий
 		//
 		@try
 		{
-			[_index replace:(struct tnt_object*)phi];
+			[_idx replace:(struct tnt_object*)phi];
 		}
 		@catch (...)
 		{
@@ -154,9 +138,6 @@ phi_commit (struct box_phi_cell* _cell)
 {
 	assert (_cell);
 
-	say_debug3 ("%s: index:%d phi:%p cell:%p obj:%p",
-				__func__, _cell->phi->index->conf.n, _cell->phi, _cell, _cell->obj);
-
 	//
 	// Список версий объекта, в котором находится данная версия
 	//
@@ -180,24 +161,24 @@ phi_commit (struct box_phi_cell* _cell)
 		assert (!_cell->obj || (_cell->obj->type != BOX_PHI));
 
 		//
-		// Если последняя операция добавила новую версию объекта, то замещаем
-		// список версий в индексе финальной версией объекта
+		// Если последняя операция добавила новую версию объекта, то заменяем
+		// цепочку версий в индексе финальной версией объекта
 		//
 		if (_cell->obj)
 			[phi->index replace:_cell->obj];
 		//
-		// Если операция удалила объект из индекса, то удаляем весь список
-		// версий из индекса
+		// Иначе просто удаляем цепочку версий из индекса
 		//
 		else
 			[phi->index remove:(struct tnt_object*)phi];
 
 		//
-		// Удаляем список версий объекта в индексе из памяти, он больше не нужен
+		// Удаляем список версий объекта в индексе из памяти, он больше не
+		// нужен
 		//
-		// Саму версию объекта из памяти не удаляем, так как она принадлежит операции
-		// и будет удалена вместе с ней. Из списка версий объекта в индексе её тоже не
-		// удаляем, так как удаляется сам список
+		// Саму версию объекта из памяти не удаляем, так как она принадлежит
+		// операции и будет удалена вместе с ней. Из списка версий объекта
+		// в индексе её тоже не удаляем, так как удаляется сам список
 		//
 		phi_free (phi);
 	}
@@ -214,11 +195,6 @@ phi_commit (struct box_phi_cell* _cell)
 		assert (_cell->obj || TAILQ_NEXT (_cell, phi_link)->obj);
 
 		//
-		// Фиксируем версию объекта как начальную для всей цепочки версий
-		//
-		phi->obj = _cell->obj;
-
-		//
 		// Удаляем версию объекта из списка версий объекта в индексе
 		//
 		// Саму версию объекта из памяти не удаляем, так как она принадлежит
@@ -232,13 +208,31 @@ phi_commit (struct box_phi_cell* _cell)
 		TAILQ_REMOVE (&phi->cells, _cell, phi_link);
 
 		//
-		// Теперь нам надо перезагрузить объект в индекс, так как в некоторых
-		// случаях ключ индекса указывает внутрь версии объекта и если ничего
-		// не трогать, то ключ будет указывать внутрь версии объекта, которую
-		// мы удалим после коммита. Перезагрузка объекта в индекс гарантирует,
-		// что ключи индекса всегда будут валидны
+		// Предыдущая версия объекта
 		//
-		[phi->index replace:(struct tnt_object*)phi];
+		struct tnt_object* old = phi->obj;
+
+		//
+		// Фиксируем новую версию объекта как начальную для всей цепочки
+		// версий
+		//
+		phi->obj = _cell->obj;
+
+		//
+		// Если это замена версии объекта то заново перезагружаем цепочку
+		// версий в индекс чтобы обновить соответствующий узел индекса (если
+		// этого не сделать, то программа может упасть или работать некорректно
+		// так как узел может ссылаться на память из удалённой версии объекта.
+		// Если это добавление новой версии объекта вместо отсутствующей то
+		// узел уже построен по ней и ничего делать не надо, см. phi_obj)
+		//
+		// Значения ключевых полей при этом не меняются, так как в цепочку
+		// версий по определению попадают только записи с эквивалентными
+		// значениями ключевых полей. Поэтому перед заменой ничего удалять
+		// не надо
+		//
+		if (old)
+			[phi->index replace:(struct tnt_object*)phi];
 	}
 }
 
@@ -249,9 +243,6 @@ static void
 phi_rollback (struct box_phi_cell* _cell)
 {
 	assert (_cell);
-
-	say_debug3 ("%s: index:%d phi:%p cell:%p obj:%p",
-				__func__, _cell->phi->index->conf.n, _cell->phi, _cell, _cell->obj);
 
 	//
 	// Список версий объекта в индексе, в котором находится данная версий
@@ -276,14 +267,14 @@ phi_rollback (struct box_phi_cell* _cell)
 		assert (!phi->obj || (phi->obj->type != BOX_PHI));
 
 		//
-		// Если объект существовал до начала транзакции, то вставляем его изначальную
-		// версию в индекс вместо списка версий
+		// Если объект существовал до начала транзакции, то вставляем его
+		// изначальную версию в индекс вместо списка версий
 		//
 		if (phi->obj)
 			[phi->index replace:phi->obj];
 		//
-		// Если до начала транзакции объекта не существовало, то просто удаляем
-		// список версий объекта из индекса
+		// Если до начала транзакции объекта не существовало, то просто
+		// удаляем список версий объекта из индекса
 		//
 		else
 			[phi->index remove:(struct tnt_object*)phi];
@@ -312,7 +303,8 @@ phi_rollback (struct box_phi_cell* _cell)
 		// Здесь ничего перезагружать в индекс не надо, так как объект, по
 		// которому строится индекс не удаляется (это либо phi->obj, либо
 		// первая версия записи в phi, см. phi_obj) и, следовательно, индекс
-		// остаётся валидным в любом случае
+		// остаётся валидным в любом случае причём без изменения ключевых
+		// полей объекта
 		//
 
 		//
@@ -328,13 +320,13 @@ phi_rollback (struct box_phi_cell* _cell)
  * @brief Удалить запись из таблицы
  */
 static void
-object_space_delete (struct box_op* _bop, struct tnt_object* _pk_obj, struct tnt_object* _old_obj)
+object_space_delete (struct box_op* _bop, struct tnt_object* _pko, struct tnt_object* _old)
 {
 	assert (_bop);
 	//
 	// Проверяем, что мы удаляем правильную версию объекта
 	//
-	assert (_pk_obj && _old_obj && (phi_right (_pk_obj) == _old_obj));
+	assert (_pko && _old && (phi_right (_pko) == _old));
 
 	//
 	// Модифицируемая таблица
@@ -347,29 +339,18 @@ object_space_delete (struct box_op* _bop, struct tnt_object* _pk_obj, struct tnt
 	// Первичный индекс не может быть частичным, так как он должен
 	// содержать все объекты таблицы
 	//
-	phi_insert (_bop, osp->index[0], _pk_obj, NULL);
+	phi_insert (_bop, osp->index[0], _pko, NULL);
 
 	//
 	// Проходим по всем остальным индексам
 	//
-	foreach_indexi (1, index, osp)
+	foreach_indexi (1, idx, osp)
 	{
 		//
-		// Должен ли объект находиться в индексе
+		// Ищем объект в индексе (в случае частичного индекса объекта может
+		// в индексе и не быть)
 		//
-		bool m = tuple_match (&index->conf, _old_obj);
-
-		//
-		// Ищем объект в индексе (в случае частичного индекса объекта может в
-		// индексе и не быть)
-		//
-		struct tnt_object* idx_obj = [index find_obj:_old_obj];
-
-		//
-		// Проверяем нахождение удаляемого объекта в индексе в зависимости
-		// от того, подходит ли он под условие включения в индекс или нет
-		//
-		assert ((m && (phi_right (idx_obj) == _old_obj)) || (!m && (phi_right (idx_obj) == NULL)));
+		struct tnt_object* old = [idx find_obj:_old];
 
 		//
 		// Если объект находится в индексе, то исключаем его оттуда
@@ -380,33 +361,31 @@ object_space_delete (struct box_op* _bop, struct tnt_object* _pk_obj, struct tnt
 		// индексе не должно быть двух операций исключения объекта из индекса
 		// подряд проверяется при подтверждении или откате тразнакции)
 		//
-		if (phi_right (idx_obj))
-			phi_insert (_bop, index, idx_obj, NULL);
+		if (phi_right (old))
+			phi_insert (_bop, idx, old, NULL);
 	}
-
-	TRACE_BOP_CELLS (_bop);
 }
 
 /**
  * @brief Добавить объект в таблицу
  *
  * @param[in] _bop выполняемая операция
- * @param[in] _pk_obj объект в первичном индексе, который модифицируется операцией
- * @param[in] _obj вставляемый объект
+ * @param[in] _pko объект в первичном индексе, который модифицируется операцией
+ * @param[in] _new вставляемый объект
  */
 static void
-object_space_insert (struct box_op* _bop, struct tnt_object* _pk_obj, struct tnt_object* _obj)
+object_space_insert (struct box_op* _bop, struct tnt_object* _pko, struct tnt_object* _new)
 {
 	assert (_bop);
 	//
 	// Последняя версия объекта в первичном индексе должна быть пустой,
 	// однако цепочка версий может присутствовать
 	//
-	assert (!phi_right (_pk_obj));
+	assert (!phi_right (_pko));
 	//
 	// Проверяем наличие и тип добавляемого в цепочку версий объёкта
 	//
-	assert (_obj && (_obj->type != BOX_PHI));
+	assert (_new && (_new->type != BOX_PHI));
 
 	//
 	// Модифицируемая таблица
@@ -422,12 +401,12 @@ object_space_insert (struct box_op* _bop, struct tnt_object* _pk_obj, struct tnt
 	// Проверку на наличие объекта с таким ключём в первичном индексе уже
 	// выполнила вызывающая процедура, поэтому здесь её не делаем
 	//
-	phi_insert (_bop, osp->index[0], _pk_obj, _obj);
+	phi_insert (_bop, osp->index[0], _pko, _new);
 
 	//
 	// Проходим по всем вторичным индексам
 	//
-	foreach_indexi (1, index, osp)
+	foreach_indexi (1, idx, osp)
 	{
 		//
 		// Объект в индексе, соответствующий новому объекту
@@ -441,15 +420,7 @@ object_space_insert (struct box_op* _bop, struct tnt_object* _pk_obj, struct tnt
 		// в индексе конкретного объекта, а не всех объектов с таким сочетанием
 		// значений индексируемых полей
 		//
-		struct tnt_object* idx_obj = [index find_obj:_obj];
-
-		//
-		// Поскольку при поиске объекта в неуникальном индексе учитываются поля
-		// первичного ключа (а его уникальность была проверена ранее), то наличие
-		// актуального объекта с заданным набором значений полей в неуникальном
-		// индексе является программной ошибкой
-		//
-		assert (index->conf.unique || !phi_right (idx_obj));
+		struct tnt_object* new = [idx find_obj:_new];
 
 		//
 		// Если объект должен быть включён в индекс
@@ -457,40 +428,36 @@ object_space_insert (struct box_op* _bop, struct tnt_object* _pk_obj, struct tnt
 		// Для объектов, которые не соответствуют условию включения в индекс
 		// ничего с индексом не делаем
 		//
-		if (tuple_match (&index->conf, _obj))
+		if (tuple_match (&idx->conf, _new))
 		{
 			//
-			// Для уникальных индексов наличие такого объекта не является программной
-			// ошибкой, так как для них поля первичного ключа к индексу не добавляются
-			// и фактически здесь мы проверяем уникальность объекта в пределах индекса,
-			// о нарушении которой необходимо сообщить пользователю
+			// Для уникальных индексов наличие такого объекта не является
+			// программной ошибкой, так как для них поля первичного ключа
+			// к индексу не добавляются и фактически здесь мы проверяем
+			// уникальность объекта в пределах индекса, о нарушении которой
+			// необходимо сообщить пользователю
 			//
-			if (phi_right (idx_obj))
-			{
+			if (phi_right (new))
 				iproto_raise_fmt (ERR_CODE_INDEX_VIOLATION,
 									"duplicate key value violates unique index %i:%s",
-									index->conf.n, [[index class] name]);
-			}
+									idx->conf.n, [[idx class] name]);
 
-			phi_insert (_bop, index, idx_obj, _obj);
+			phi_insert (_bop, idx, new, _new);
 		}
 	}
-
-	TRACE_BOP_CELLS (_bop);
 }
 
 /**
  * @brief Заменить объект в таблице
  *
  * @param[in] _bop операция, вызвавшая данное изменение
- * @parma[in] _pk_idx_old_obj объект в первичном индексе, который соответствует
- *                            предыдущей версии объекта
- * @parma[in] _old_obj предыдущая версия объекта
- * @param[in] _obj новая версия объекта
+ * @parma[in] _pko изменяемый объект в первичном индексе
+ * @parma[in] _old предыдущая версия объекта
+ * @param[in] _new новая версия объекта
  */
 static void
-object_space_replace (struct box_op* _bop, int _pk_modified, struct tnt_object* _pk_idx_old,
-					  struct tnt_object* _old_obj, struct tnt_object* _obj)
+object_space_replace (struct box_op* _bop, int _pk_modified, struct tnt_object* _pko,
+					  struct tnt_object* _old, struct tnt_object* _new)
 {
 	assert (_bop);
 
@@ -498,13 +465,13 @@ object_space_replace (struct box_op* _bop, int _pk_modified, struct tnt_object* 
 	// Поскольку это операция замещения, то старая версия объекта
 	// в первичном индексе должна существовать
 	//
-	assert (_pk_idx_old && (phi_right (_pk_idx_old) == _old_obj));
+	assert (_pko && (phi_right (_pko) == _old));
 
 	//
 	// Проверяем тип предыдущей и новой версий объекта
 	//
-	assert (_old_obj && (_old_obj->type != BOX_PHI));
-	assert (_obj && (_obj->type != BOX_PHI));
+	assert (_old && (_old->type != BOX_PHI));
+	assert (_new && (_new->type != BOX_PHI));
 
 	//
 	// Модифицируемая таблица
@@ -518,8 +485,11 @@ object_space_replace (struct box_op* _bop, int _pk_modified, struct tnt_object* 
 	//
 	if (!_pk_modified)
 	{
-		phi_insert (_bop, osp->index[0], _pk_idx_old, _obj);
+		phi_insert (_bop, osp->index[0], _pko, _new);
 	}
+	//
+	// Если поля первичного индекса изменены
+	//
 	else
 	{
 		//
@@ -530,44 +500,43 @@ object_space_replace (struct box_op* _bop, int _pk_modified, struct tnt_object* 
 		// не совпадают с полями первичного ключа старой версии объекта, то
 		// это гарантированно должен быть объект, отличный от старого
 		//
-		struct tnt_object* pk_idx_new = [osp->index[0] find_obj:_obj];
+		struct tnt_object* pkn = [osp->index[0] find_obj:_new];
+		assert (_pko != pkn);
 
 		//
 		// Если такой объект был найден и его последняя версия актуальна, то
 		// диагностируем ошбку - попытка добавить в таблицу объект с неуникальным
 		// первичным ключём
 		//
-		if (phi_right (pk_idx_new))
-		{
+		if (phi_right (pkn))
 			iproto_raise_fmt (ERR_CODE_INDEX_VIOLATION,
 								"duplicate key value violates unique primary index %i:%s",
 								0, [[osp->index[0] class] name]);
-		}
 
 		//
 		// Удаляем из первичного индекса предыдущую версию объекта
 		//
-		phi_insert (_bop, osp->index[0], _pk_idx_old, NULL);
+		phi_insert (_bop, osp->index[0], _pko, NULL);
 		//
 		// Добавляем в первичный индекс новую версию объекта
 		//
-		phi_insert (_bop, osp->index[0], pk_idx_new, _obj);
+		phi_insert (_bop, osp->index[0], pkn, _new);
 	}
 
 	//
 	// Проходим по всем вторичным индексам
 	//
-	foreach_indexi (1, index, osp)
+	foreach_indexi (1, idx, osp)
 	{
 		//
 		// Объект в индексе, соответствующий новой версии объекта
 		//
 		// Здесь поиск ведётся по полям объекта, которые позволяют его однозначно
 		// идентифицировать, так как при создании неуникального индекса к нему
-		// неявно добавляются все поля первичного индекса, чтобы сделать его
-		// уникальным и контролировать наличие в индексе конкретного объекта
+		// добавляются все поля первичного индекса, чтобы сделать его уникальным
+		// и контролировать наличие в индексе конкретного объекта
 		//
-		struct tnt_object* idx_new = [index find_obj:_obj];
+		struct tnt_object* new = [idx find_obj:_new];
 
 		//
 		// Если объект в индексе существует и содержит актуальную версию объекта,
@@ -579,23 +548,21 @@ object_space_replace (struct box_op* _bop, int _pk_modified, struct tnt_object* 
 		// (так как объекты с разными первичными ключами могут быть эквивалентны по
 		// индексируемым полям). Это проблема клиента, сообщаем ему об этом
 		//
-		if (phi_right (idx_new) && (phi_right (idx_new) != _old_obj))
-		{
+		if (phi_right (new) && (phi_right (new) != _old))
 			iproto_raise_fmt (ERR_CODE_INDEX_VIOLATION,
 								"duplicate key value violates unique index %i:%s",
-								index->conf.n, [[index class] name]);
-		}
+								idx->conf.n, [[idx class] name]);
 
 		//
-		// Если это тот же самый объект, то это означает, что его индексируемые
-		// поля для данного индекса не изменились, а следовательно не изменились
-		// и условия включения данного объекта в индекс, если он условный. Так
-		// что дополнительно можно ничего не проверять и просто добавить в индекс
+		// Если это тот же самый объект, то это означает, что его ключевые поля
+		// для данного индекса не изменились, а следовательно не изменились и
+		// условия включения данного объекта в индекс, если он условный. Так что
+		// дополнительно можно ничего не проверять и просто добавить в индекс
 		// новую версию объекта
 		//
-		if (phi_right (idx_new) == _old_obj)
+		if (phi_right (new) == _old)
 		{
-			phi_insert (_bop, index, idx_new, _obj);
+			phi_insert (_bop, idx, new, _new);
 		}
 		//
 		// Если объекта с такими ключевыми полями в данном индексе нет (был из
@@ -608,7 +575,7 @@ object_space_replace (struct box_op* _bop, int _pk_modified, struct tnt_object* 
 			// объекта индексу не соответствовала то ничего здесь найдено не
 			// будет
 			//
-			struct tnt_object* idx_old = [index find_obj:_old_obj];
+			struct tnt_object* old = [idx find_obj:_old];
 
 			//
 			// Если такая версия есть и она актуальна (поскольку индекс может быть
@@ -618,19 +585,17 @@ object_space_replace (struct box_op* _bop, int _pk_modified, struct tnt_object* 
 			// делаем это не зависимо от того, попадает ли новая версия объекта в
 			// индекс или нет)
 			//
-			if (phi_right (idx_old))
-				phi_insert (_bop, index, idx_old, NULL);
+			if (phi_right (old))
+				phi_insert (_bop, idx, old, NULL);
 
 			//
 			// Если новая версия объекта попадает под условие включения его в
 			// индекс, то добавляем её туда
 			//
-			if (tuple_match (&index->conf, _obj))
-				phi_insert (_bop, index, idx_new, _obj);
+			if (tuple_match (&idx->conf, _new))
+				phi_insert (_bop, idx, new, _new);
 		}
 	}
-
-	TRACE_BOP_CELLS (_bop);
 }
 
 void
@@ -1083,17 +1048,17 @@ prepare_update_fields (struct box_op* _bop, struct tbuf* _args)
 	//
 	// Первичный ключ модифицируемой таблицы
 	//
-	Index<BasicIndex>* pk = _bop->object_space->index[0];
+	Index<BasicIndex>* pkidx = _bop->object_space->index[0];
 
 	//
 	// Ищем предыдущую версию записи в первичном ключе. Это либо обычная
 	// запись, либо список версий
 	//
-	struct tnt_object* pk_index_old = [pk find_key:_args cardinalty:key_cardinality];
+	struct tnt_object* pko = [pkidx find_key:_args cardinalty:key_cardinality];
 	//
 	// Получаем последнюю версию записи на момент начала операции
 	//
-	_bop->old_obj = phi_right (pk_index_old);
+	_bop->old_obj = phi_right (pko);
 
 	//
 	// Если предыдущая версия записи не найдена, то завершаем работу, так как
@@ -1330,7 +1295,7 @@ prepare_update_fields (struct box_op* _bop, struct tbuf* _args)
 				//
 				// Поле, которое влияет на первичный ключ, удалять нельзя
 				//
-				if (idxAffected (pk, field_no))
+				if (idxAffected (pkidx, field_no))
 					iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "unable to delete field because PK is affected");
 
 				//
@@ -1360,7 +1325,7 @@ prepare_update_fields (struct box_op* _bop, struct tbuf* _args)
 				//
 				// Поле нельзя добавить, если это повлияет на первичный ключ
 				//
-				if (idxAffected (pk, field_no))
+				if (idxAffected (pkidx, field_no))
 					iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "unable to insert field because PK is affected");
 
 				//
@@ -1502,7 +1467,7 @@ prepare_update_fields (struct box_op* _bop, struct tbuf* _args)
 	// что по факту означает, что ключ не поменялся, хотя и было задано
 	// изменение его полей
 	//
-	int pk_modified = ![pk eq:_bop->old_obj :_bop->obj];
+	int pk_modified = ![pkidx eq:_bop->old_obj :_bop->obj];
 
 	//
 	// Если первичный ключ изменился, то изменение затрагивает по факту два
@@ -1514,7 +1479,7 @@ prepare_update_fields (struct box_op* _bop, struct tbuf* _args)
 	//
 	// Замещаем объект его новой версией
 	//
-	object_space_replace (_bop, pk_modified, pk_index_old, _bop->old_obj, _bop->obj);
+	object_space_replace (_bop, pk_modified, pko, _bop->old_obj, _bop->obj);
 }
 
 /**
@@ -1595,8 +1560,6 @@ message_to_boxstat (enum messages _msg)
 static u32 __attribute__((noinline))
 process_select (struct net_wbuf* _wbuf, Index<BasicIndex>* _idx, u32 _limit, u32 _offset, u32 _kcount, struct tbuf* _data)
 {
-	say_debug ("SELECT");
-
 	//
 	// Признак того, что индекс является хэшем
 	//
@@ -1841,8 +1804,6 @@ box_prepare (struct box_txn* _txn, int _op, const void* _data, u32 _len)
 {
 	assert (_txn);
 
-	say_debug ("%s op:%i/%s", __func__, _op, box_op_name (_op));
-
 	//
 	// Изменение данных в режиме "только чтение" заблокировано
 	//
@@ -2047,8 +2008,6 @@ txn_cleanup (struct box_txn* _txn)
 	assert (_txn);
 	assert (fiber->txn == _txn);
 
-	say_debug3 ("%s: txn:%i/%p (%s)", __func__, _txn->id, _txn, _txn->name ?: "noname");
-
 	//
 	// Если задано, то разблокируем шард
 	//
@@ -2077,8 +2036,6 @@ txn_cleanup (struct box_txn* _txn)
 static void
 box_op_commit (struct box_op* _bop)
 {
-	say_debug2 ("%s: old_obj:%p obj:%p", __func__, _bop->old_obj, _bop->obj);
-
 	if (!_bop->object_space)
 		return;
 
@@ -2093,8 +2050,6 @@ box_op_commit (struct box_op* _bop)
 	//
 	if (_bop->obj)
 		bytes_usage (_bop->object_space, _bop->obj, +1);
-
-	TRACE_BOP_CELLS (_bop);
 
 	//
 	// Проходим по всему списку изменений, которые привязаны к
@@ -2134,9 +2089,6 @@ void
 box_commit (struct box_txn* _txn)
 {
 	assert (_txn);
-
-	say_debug2 ("%s: txn:%i/%p (%s) state:%i", __func__, _txn->id, _txn,
-				_txn->name ?: "noname", _txn->state);
 
 	@try
 	{
@@ -2180,8 +2132,6 @@ box_op_rollback (struct box_op* _bop)
 {
 	assert (_bop);
 
-	say_debug3 ("%s:", __func__);
-
 	if (!_bop->object_space)
 		return;
 
@@ -2217,9 +2167,6 @@ void
 box_rollback (struct box_txn* _txn)
 {
 	assert (_txn);
-
-	say_debug2 ("%s: txn:%i/%p (%s) state:%i", __func__, _txn->id, _txn,
-				_txn->name ?: "noname", _txn->state);
 
 	@try
 	{
@@ -2286,9 +2233,6 @@ box_submit (struct box_txn* _txn)
 	assert ((_txn->mode == RW) || (_txn->read_uncommitted == 0));
 	assert ((_txn->mode == RW) || (TAILQ_FIRST (&_txn->ops) == NULL));
 	assert ((_txn->mode == RO) || !fiber_is_sched ());
-
-	say_debug2 ("%s: txn:%i/%p (%s) state:%i", __func__, _txn->id, _txn,
-				_txn->name ?: "noname", _txn->state);
 
 	//
 	// В момент запуска записи в журнал фиксируем статистику по времени
@@ -2551,9 +2495,6 @@ box_txn_alloc (u16 _sid, const char* _name, bool _rlock)
 		memcpy ((void*)txn->name, _name, txn->namelen);
 	}
 
-	say_debug2 ("%s: txn:%i/%p (%s)", __func__, txn->id, txn,
-				txn->name ?: "noname");
-
 	return txn;
 }
 
@@ -2563,8 +2504,6 @@ box_proc_cb (struct net_wbuf* _wbuf, const struct iproto* _request, void* _data 
 {
 	assert (_wbuf);
 	assert (_request);
-
-	say_debug ("%s: op:0x%02x sync:%u", __func__, _request->msg_code, _request->sync);
 
 	//
 	// Буфер, представляющий собой переданный запрос
@@ -2619,8 +2558,7 @@ box_proc_cb (struct net_wbuf* _wbuf, const struct iproto* _request, void* _data 
 	//
 	struct box_txn* txn = box_txn_alloc (_request->shard_id, txnname.ptr, false);
 	if (!txn)
-		iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "shard:%"PRIu16" is not a Box "
-							"or can't start transaction", _request->shard_id);
+		iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "shard is not a Box or can't start transaction");
 
 	//
 	// Из-за того, что функция box_txn_alloc может вызываться из LUA-скриптов,
@@ -2669,15 +2607,12 @@ box_cb (struct net_wbuf* _wbuf, const struct iproto* _request, void* _data _unus
 	assert (_wbuf);
 	assert (_request);
 
-	say_debug2 ("%s: c:%p op:0x%02x sync:%u", __func__, NULL, _request->msg_code, _request->sync);
-
 	//
 	// Создаём транзакцию для выполнения команд
 	//
 	struct box_txn* txn = box_txn_alloc (_request->shard_id, box_op_name (_request->msg_code), false);
 	if (!txn)
-		iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "shard:%"PRIu16" is not a Box "
-							"or can't start transaction", _request->shard_id);
+		iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "shard is not a Box or can't start transaction");
 
 	//
 	// Весь остальной блок выполняем в try, так как нужно корректно очистить
@@ -2748,8 +2683,6 @@ box_select_cb (struct net_wbuf* _wbuf, const struct iproto* _request, void* _dat
 {
 	assert (_wbuf);
 	assert (_request);
-
-	say_debug ("%s: select from shard:%"PRIu16, __func__, _request->shard_id);
 
 	//
 	// Блок данных для выборки

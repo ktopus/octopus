@@ -913,7 +913,6 @@ luaT_box_dispatch (lua_State* _L)
 	{
 		lua_pushstring (_L, "LUA has no associated transaction");
 		lua_error (_L);
-		return 0;
 	}
 
 	//

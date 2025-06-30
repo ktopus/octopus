@@ -414,7 +414,7 @@ phi_left (struct tnt_object* _obj)
 	if (_obj && (_obj->type == BOX_PHI))
 		_obj = box_phi (_obj)->obj;
 
-	assert ((_obj == NULL) || (_obj->type != BOX_PHI));
+	assert (!_obj || (_obj->type != BOX_PHI));
 	return _obj;
 }
 
@@ -424,7 +424,7 @@ phi_right (struct tnt_object* _obj)
 	if (_obj && (_obj->type == BOX_PHI))
 		_obj = TAILQ_LAST (&box_phi (_obj)->cells, phi_cells)->obj;
 
-	assert ((_obj == NULL) || (_obj->type != BOX_PHI));
+	assert (!_obj || (_obj->type != BOX_PHI));
 	return _obj;
 }
 
@@ -441,7 +441,7 @@ tuple_visible_right (struct tnt_object* _obj)
 }
 
 bool
-tuple_match (const struct index_conf *_ic, struct tnt_object *_obj)
+tuple_match (const struct index_conf* _ic, struct tnt_object* _obj)
 {
 	assert (_ic);
 	assert (_obj && (_obj->type != BOX_PHI));

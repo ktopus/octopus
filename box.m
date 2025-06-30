@@ -103,7 +103,7 @@ box_getSelfByID (u16 _sid, bool _nothrow)
 		if (_nothrow)
 			return nil;
 
-		iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "no such shard:%"PRIu16, _sid);
+		iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "no such shard");
 	}
 
 	//
@@ -124,7 +124,7 @@ box_getSelfByID (u16 _sid, bool _nothrow)
 		if (_nothrow)
 			return nil;
 
-		iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "no box shard:%"PRIu16, _sid);
+		iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "no box shard");
 	}
 
 	//
@@ -135,8 +135,8 @@ box_getSelfByID (u16 _sid, bool _nothrow)
 		if (_nothrow)
 			return nil;
 
-		iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "shard:%"PRIu16" in invalid state:%"PRIi8,
-						  _sid, [self state]);
+		iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "shard in invalid state:%"PRIi8,
+						  [self state]);
 	}
 
 	return (Box*)self;
@@ -180,7 +180,7 @@ box_shard_id (Box* _box)
 }
 
 struct tnt_object*
-box_tuple_visible (struct tnt_object* _obj)
+box_tuple_visible (struct tnt_object* _obj, const Index* _idx _unused_)
 {
 	if (!fiber->txn)
 		raise_fmt ("%s: data access without transaction are forbidden", __func__);
@@ -189,12 +189,16 @@ box_tuple_visible (struct tnt_object* _obj)
 	switch (txn->mode)
 	{
 		case RO:
+			assert (!tuple_visible_left (_obj) || tuple_match (&_idx->conf, tuple_visible_left (_obj)));
+
 			//
 			// Здесь никогда не будет просмотрен неподтверждённый объект
 			//
 			return tuple_visible_left (_obj);
 
 		case RW:
+			assert (!tuple_visible_right (_obj) || tuple_match (&_idx->conf, tuple_visible_right (_obj)));
+
 			//
 			// Если просматриваем неподверждённый объект, то увеличиваем
 			// общий счётчик таких объектов для транзакции
@@ -313,7 +317,8 @@ configure_index (int _i, int _j, Index* _pk)
 	// (для первичного ключа), либо по максимальному из приблизительного
 	// количества записей и размеру первичного ключа
 	//
-	// Актуально только для HASH индексов
+	// FIXME: используется только при создании таблицы из конфигурации, так что
+	//        сейчас практически бесполезно
 	//
 	if ([index conformsToProtocol:@protocol(HashResize)])
 	{
