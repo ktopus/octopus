@@ -81,7 +81,7 @@ static const char* g_block_send_msg = "block/send";
 /**
  * @brief Событие для запуска процедуры принудительной отправки буфера
  */
-static ev_prepare g_flush;
+static ev_prepare g_flush_ev;
 
 /**
  * @brief Список констант для определения статического списка переменных
@@ -316,20 +316,21 @@ graphite_send (const char* _vbuf, int _vlen)
 	}
 
 	//
-	// Если буфер не пуст и ещё не была запланирована принудительная отправка
-	// метрик из него, то планируем её. Это нужно, чтобы как только завершена
-	// запись метрик все они были отправлены в Графит вне зависимости от того,
-	// сформирован полный блок метрик или нет
+	// Если буфер не пуст то планируем принудительную отправку. Это нужно,
+	// чтобы как только завершена запись метрик все они были отправлены в
+	// Графит вне зависимости от того, сформирован полный блок метрик или
+	// нет
 	//
-	if (graphite_is_active () && (g_buf_len > 0))
+	// На счёт совсем уж "немедленной" отправки с использованием ev_idle
+	// здесь не заморачиваемся -- плюс/минус доли секунды здесь роли не
+	// сыграют
+	//
+	if (graphite_is_active ())
 	{
-		if (!ev_is_active (&g_flush))
-			ev_prepare_start (&g_flush);
-	}
-	else
-	{
-		if (ev_is_active (&g_flush))
-			ev_prepare_stop (&g_flush);
+		if (g_buf_len > 0)
+			ev_prepare_start (&g_flush_ev);
+		else
+			ev_prepare_stop (&g_flush_ev);
 	}
 }
 
@@ -421,8 +422,8 @@ graphite_reload (struct octopus_cfg* _old _unused_, struct octopus_cfg* _new)
 	//
 	if (g_sock > -1)
 	{
-		if (ev_is_active (&g_flush))
-			ev_prepare_stop (&g_flush);
+		if (ev_is_active (&g_flush_ev))
+			ev_prepare_stop (&g_flush_ev);
 		close (g_sock);
 		g_sock = -1;
 	}
@@ -450,7 +451,7 @@ graphite_reload (struct octopus_cfg* _old _unused_, struct octopus_cfg* _new)
 		}
 		else
 		{
-			ev_prepare_init (&g_flush, graphite_flush_cb);
+			ev_prepare_init (&g_flush_ev, graphite_flush_cb);
 			graphite_send (NULL, 0);
 		}
 	}
@@ -536,7 +537,7 @@ graphite_init ()
 	//
 	// Настраиваем возможность запуска принудительной отправки буфера
 	//
-	ev_prepare_init (&g_flush, graphite_flush_cb);
+	ev_prepare_init (&g_flush_ev, graphite_flush_cb);
 
 	//
 	// Запускаем нить отправки блоков

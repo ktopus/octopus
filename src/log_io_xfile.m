@@ -558,11 +558,6 @@ xf_io_ready (XFile* _xf, int _events, ev_tstamp _deadline)
 	if ((fiber != sched) && ((xf_mode (_xf)&XLOG_MODE_MASK) == XLOG_MODE_ASYNC))
 	{
 		//
-		// Ускоряем возврат управления обратно
-		//
-		zero_io_collect_interval ();
-
-		//
 		// Вычисляем оставшееся время ожидания
 		//
 		ev_tstamp delay = 0.0;
@@ -582,9 +577,8 @@ xf_io_ready (XFile* _xf, int _events, ev_tstamp _deadline)
 			xf_add (_xf, XLOG_STATE_TIMEOUT);
 
 		//
-		// Отменяем ускорение и возвращаем результат ожидания
+		// Возвращаем результат ожидания
 		//
-		unzero_io_collect_interval ();
 		return r;
 	}
 

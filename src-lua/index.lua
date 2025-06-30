@@ -152,7 +152,7 @@ local function packfield (_node, _type, _offt, _v)
 	elseif _type == ffi.C.STRING then
 		ffi.C.set_lstr_field_noninline (f, #_v, _v)
 	else
-		errorn ("unknown field type " .. _type)
+		error ("unknown field type " .. _type)
 	end
 end
 
@@ -219,7 +219,7 @@ local function __next (_ix)
 
 	repeat
 		p = ffi.C.luaO_index_iterator_next (_ix.__ptr)
-		o = _ix.__object (_ix.__visible (p), _ix.__base)
+		o = _ix.__object (_ix.__visible (p, _ix.__ptr), _ix.__base)
 	until (o ~= nil) or (p == nil)
 
 	return o
@@ -247,7 +247,7 @@ function __M.offset (_off, _nxt, _ix)
 		if o == nil then
 			break
 		end
-		if _ix.__visible (o) then
+		if _ix.__visible (o, _ix.__ptr) then
 			_off = _off - 1
 		end
 	end
@@ -318,13 +318,14 @@ local basic_mt = {
 		end,
 
 		--
-		-- Найти первый объект, соответствующий заданному ключу
+		-- Найти объект, соответствующий заданному ключу
 		--
 		find = function (_self, ...)
 			return _self.__object (
 						_self.__visible (
 							ffi.C.luaO_index_find_node (
-								_self.__ptr, packnode (_self.__conf, ...))),
+								_self.__ptr, packnode (_self.__conf, ...)),
+							_self.__ptr),
 						_self.__base)
 		end,
 
@@ -376,7 +377,7 @@ local hash_mt = {
 				return nil
 			end
 
-			return _self.__object (_self.__visible (p), _self.__base)
+			return _self.__object (_self.__visible (p, _self.__ptr), _self.__base)
 		end,
 
 		--
@@ -524,7 +525,7 @@ local index_mt = setmetatable ({
 --
 -- Базовый вариант реализации функции видимости объекта
 --
-local function visible (_p)
+local function visible (_p, _ix)
 	if (_p ~= nil) and ffi.C.object_ghost (_p) then
 		return nil
 	end

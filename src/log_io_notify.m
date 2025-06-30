@@ -88,7 +88,7 @@ static const char* g_block_send_msg = "block/send";
 /**
  * @brief Событие для принудительной отправки блока
  */
-static ev_io g_flush;
+static ev_io g_flush_ev;
 
 /**
  * @brief Обработчик уведомлений на стороне получателя
@@ -396,7 +396,7 @@ notify_reload (struct octopus_cfg* _old _unused_, struct octopus_cfg* _new)
 	//
 	if (g_sock >= 0)
 	{
-		ev_io_stop (&g_flush);
+		ev_io_stop (&g_flush_ev);
 		close (g_sock);
 		g_sock = -1;
 	}
@@ -414,7 +414,7 @@ notify_reload (struct octopus_cfg* _old _unused_, struct octopus_cfg* _new)
 	//
 	// Настраиваем возможность запуска принудительной отправки блоков
 	//
-	ev_io_init (&g_flush, notify_flush_cb, g_sock, EV_WRITE);
+	ev_io_init (&g_flush_ev, notify_flush_cb, g_sock, EV_WRITE);
 
 	//
 	// Запускаем нить обработки уведомлений от других инстансов
@@ -701,15 +701,12 @@ notify (struct iproto* _hdr, struct iovec* _iov, size_t _iovlen)
 	//
 	// Если буфер не пуст
 	//
-	if ((g_sock >= 0) && (g_buf_len > 0))
+	if (g_sock >= 0)
 	{
-		if (!ev_is_active (&g_flush))
-			ev_io_start (&g_flush);
-	}
-	else
-	{
-		if (ev_is_active (&g_flush))
-			ev_io_stop (&g_flush);
+		if (g_buf_len > 0)
+			ev_io_start (&g_flush_ev);
+		else
+			ev_io_stop (&g_flush_ev);
 	}
 }
 

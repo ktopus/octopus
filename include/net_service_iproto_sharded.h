@@ -32,6 +32,12 @@
 			ctx:(const struct iproto_shard_translate_t*)_ctx;
 
 	/**
+	 * @brief Конструктор
+	 */
+	-(id) init_with_io:(net_io*)_io service:(net_service_iproto_sharded*)_s
+			ctx:(const struct iproto_shard_translate_t*)_ctx;
+
+	/**
 	 * @brief Деструктор
 	 */
 	-(id) free;
@@ -99,7 +105,12 @@
 	/**
 	 * @brief Принять входящее соединение
 	 */
-	-(void) accept:(int)_fd;
+	-(net_io*) accept_with_fd:(int)_fd;
+
+	/**
+	 * @brief Принять входящее соединение
+	 */
+	-(net_io*) accept_with_io:(net_io*)_io;
 @end
 
 #endif

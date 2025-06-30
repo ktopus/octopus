@@ -28,17 +28,17 @@
 #include <sys/ioctl.h>
 #include <sys/types.h>
 
-#import <net_io.h>
-#import <spawn_child.h>
-#import <fiber.h>
-#import <say.h>
-#import <util.h>
-#import <palloc.h>
-#import <net_io.h>
-#import <octopus.h>
+#include <spawn_child.h>
+#include <fiber.h>
+#include <say.h>
+#include <util.h>
+#include <salloc.h>
+#include <palloc.h>
+#include <net.h>
+#include <octopus.h>
 
 #if CFG_snap_dir
-#import <log_io.h>
+#include <log_io.h>
 #endif
 
 /**
@@ -334,6 +334,12 @@ spawner ()
 	sa.sa_handler = SIG_IGN;
 	if (sigaction (SIGCHLD, &sa, 0) == -1)
 		say_syserror ("%s: sigaction", __func__);
+
+	//
+	// Инициализируем salloc без fixed арены но чтобы можно было полноценно
+	// использовать salloc в порождённых процессах в любом виде
+	//
+	salloc_init (0, cfg.slab_alloc_minimal, cfg.slab_alloc_factor);
 
 	//
 	// В процессе-шаблоне входим в бесконечный цикл опроса сокета связи с основным

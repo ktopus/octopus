@@ -108,92 +108,115 @@ new_conf:(const struct index_conf*)ic dtor:(const struct dtor_conf*)dc
 	conf.unique ? (index_cmp)type##_eq : (index_cmp)type##_eq_with_addr;
 
 - (id)
-init:(const struct index_conf *)ic dtor:(const struct dtor_conf *)dc
+init:(const struct index_conf*)_ic dtor:(const struct dtor_conf*)_dc
 {
 	[super init];
-	if (ic == NULL)
+
+	if (!_ic)
 		return self;
-	memcpy(&conf, ic, sizeof(*ic));
-	if (ic->cardinality == 1) {
-		int ftype = ic->field[0].type;
+
+	memcpy (&conf, _ic, sizeof (*_ic));
+
+	if (_ic->cardinality == 1)
+	{
 		conf.field[0].offset = 0;
-		switch(ftype) {
-		case SNUM32:
-		case UNUM32:
-			node_size = sizeof(struct tnt_object *) + sizeof(u32);
-			eq = EQ(u32);
-			dtor = dc->u32;
-			dtor_arg = (void *)(uintptr_t)ic->field[0].index;
-			break;
-		case SNUM64:
-		case UNUM64:
-			node_size = sizeof(struct tnt_object *) + sizeof(u64);
-			eq = EQ(u64);
-			dtor = dc->u64;
-			dtor_arg = (void *)(uintptr_t)ic->field[0].index;
-			break;
-		case STRING:
-			node_size = sizeof(struct tnt_object *) + field_sizeof(union index_field, str);
-			init_pattern = lstr_init_pattern;
-			eq = EQ(lstr);
-			compare = COMPARE(lstr);
-			dtor = dc->lstr;
-			dtor_arg = (void *)(uintptr_t)ic->field[0].index;
-		default:
-			break;
-		}
 
-		switch(ftype) {
-		case SNUM32:
-			init_pattern = i32_init_pattern;
-			compare = COMPARE(i32);
-			break;
-		case UNUM32:
-			init_pattern = u32_init_pattern;
-			compare = COMPARE(u32);
-			break;
-		case SNUM64:
-			init_pattern = i64_init_pattern;
-			compare = COMPARE(i64);
-			break;
-		case UNUM64:
-			init_pattern = u64_init_pattern;
-			compare = COMPARE(u64);
-			break;
-		default:
-			break;
-		}
-
-	}
-
-	if (node_size == 0) {
-		int offset = 0;
-		for (int i = 0; i < ic->cardinality; i++) {
-			conf.field[i].offset = offset;
-			switch (ic->field[i].type) {
-			case SNUM8:
-			case UNUM8:
-			case SNUM16:
-			case UNUM16:
+		switch (_ic->field[0].type)
+		{
 			case SNUM32:
 			case UNUM32:
-				offset += field_sizeof(union index_field, u32); break;
+				node_size = sizeof (struct tnt_object*) + sizeof (u32);
+				eq        = EQ (u32);
+				dtor      = _dc->u32;
+				dtor_arg  = (void*)(uintptr_t)_ic->field[0].index;
+				break;
+
 			case SNUM64:
 			case UNUM64:
-				offset += field_sizeof(union index_field, u64); break;
+				node_size = sizeof (struct tnt_object*) + sizeof (u64);
+				eq        = EQ (u64);
+				dtor      = _dc->u64;
+				dtor_arg  = (void*)(uintptr_t)_ic->field[0].index;
+				break;
+
 			case STRING:
-				offset += field_sizeof(union index_field, str); break;
-			case UNDEF: abort(); // FIXME: abort - это как-то очень жёстко
+				node_size    = sizeof(struct tnt_object*) + field_sizeof (union index_field, str);
+				init_pattern = lstr_init_pattern;
+				eq           = EQ (lstr);
+				compare      = COMPARE (lstr);
+				dtor         = _dc->lstr;
+				dtor_arg     = (void*)(uintptr_t)_ic->field[0].index;
+
+			default:
+				break;
+		}
+
+		switch (_ic->field[0].type)
+		{
+			case SNUM32:
+				init_pattern = i32_init_pattern;
+				compare      = COMPARE (i32);
+				break;
+
+			case UNUM32:
+				init_pattern = u32_init_pattern;
+				compare      = COMPARE (u32);
+				break;
+
+			case SNUM64:
+				init_pattern = i64_init_pattern;
+				compare      = COMPARE (i64);
+				break;
+
+			case UNUM64:
+				init_pattern = u64_init_pattern;
+				compare      = COMPARE (u64);
+				break;
+
+			default:
+				break;
+		}
+	}
+
+	if (node_size == 0)
+	{
+		int offset = 0;
+		for (int i = 0; i < _ic->cardinality; ++i)
+		{
+			conf.field[i].offset = offset;
+			switch (_ic->field[i].type)
+			{
+				case SNUM8:
+				case UNUM8:
+				case SNUM16:
+				case UNUM16:
+				case SNUM32:
+				case UNUM32:
+					offset += field_sizeof (union index_field, u32);
+					break;
+
+				case SNUM64:
+				case UNUM64:
+					offset += field_sizeof (union index_field, u64);
+					break;
+
+				case STRING:
+					offset += field_sizeof (union index_field, str);
+					break;
+
+				case UNDEF:
+					panic ("%s: unknown field [%i] type %"PRIu8, __func__, i, _ic->field[i].type);
 			}
 		}
-		node_size = sizeof(struct tnt_object *) + offset;
 
+		node_size    = sizeof (struct tnt_object*) + offset;
 		init_pattern = gen_init_pattern;
-		eq = conf.unique ? (index_cmp)tree_node_eq : (index_cmp)tree_node_eq_with_addr;
-		compare = conf.unique ? (index_cmp)tree_node_compare : (index_cmp)tree_node_compare_with_addr;
-		dtor = dc->generic;
-		dtor_arg = &conf;
+		eq           = conf.unique ? (index_cmp)tree_node_eq : (index_cmp)tree_node_eq_with_addr;
+		compare      = conf.unique ? (index_cmp)tree_node_compare : (index_cmp)tree_node_compare_with_addr;
+		dtor         = _dc->generic;
+		dtor_arg     = &conf;
 	}
+
 	return self;
 }
 
@@ -248,7 +271,7 @@ size
 info
 {
 	struct tbuf *b = tbuf_alloc(fiber->pool);
-	tbuf_printf(b, "%s", [[self class] name]);
+	tbuf_printf(b, "%s ", [[self class] name]);
 	index_conf_print(b, &conf);
 	return b->ptr;
 }

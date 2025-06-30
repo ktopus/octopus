@@ -44,10 +44,10 @@
 		TAILQ_ENTRY(net_ingress) link_process;
 
 		/**
-		 * @brief Поле для добавления соединения в список соединений
+		 * @brief Поле для добавления соединения в очередь соединений
 		 *        для отправки данных
 		 */
-		LIST_ENTRY(net_ingress) link_flush;
+		TAILQ_ENTRY(net_ingress) link_flush;
 
 		/**
 		 * @brief Сервис, к которому подключился клиент
@@ -59,6 +59,11 @@
 	 * @brief Конструктор
 	 */
 	-(id) init_with_fd:(int)_fd service:(net_service*)_s;
+
+	/**
+	 * @brief Конструктор
+	 */
+	-(id) init_with_io:(net_io*)_io service:(net_service*)_s;
 
 	/**
 	 * @brief Деструктор
@@ -226,6 +231,24 @@ typedef void (net_service_postprocess) (net_service* _s, net_io* _io);
 @interface net_service : Unknown
 	{
 		/**
+		 * @brief Все сервисы, которые обслуживают внешние (AF_INET) адреса
+		 *        связаны в глобальный список
+		 *
+		 * Используем этот список для того, чтобы открывать парные UNIX-сокеты
+		 * для быстрой связи с сервисом если соединение выполняется в рамках
+		 * одного процесса.
+		 *
+		 * Если сервис уже и так слушает AF_UNIX сокет, то такой сервис в этот
+		 * список не попадает так как всё равно больше уже связь с ним не ускоришь.
+		 */
+		LIST_ENTRY(net_service) m_link;
+
+		/**
+		 * @brief Адрес, на котором запущен сервис
+		 */
+		struct sockaddr_in m_addr;
+
+		/**
 		 * @brief Нить приёма входящих соединений
 		 */
 		Fiber* m_acceptor;
@@ -253,29 +276,48 @@ typedef void (net_service_postprocess) (net_service* _s, net_io* _io);
 		 * @brief Очередь соединений на процессинг
 		 *
 		 * В данную очередь помещаются соединения, которые требуют каких-либо
-		 * действий со стороны сервиса (в том числе и удаление соединения из
+		 * действий со стороны сервиса (в том числе и удаления соединения из
 		 * списка соединений данного сервиса).
+		 *
+		 * Обработка соединения в этой очереди гарантированно выполняется
+		 * на следующем цикле обработки событий без ожидания событий ввода/
+		 * вывода.
 		 */
 		net_ingress_queue m_process;
 
 		/**
-		 * @brief Запуск процессинга очереди соединений
-		 */
-		ev_prepare m_process_ev;
-
-		/**
-		 * @brief Список соединений ожидающих отправки данных
-		 */
-		net_ingress_list m_flush;
-
-		/**
-		 * @brief Запуск отправки данных
+		 * @name Запуск процессинга очереди соединений
 		 *
-		 * Использование ev_prepare а не ev_check связано с тем, что мы
-		 * пытаемся отправить готовые данные как можно быстрее не ожидая
-		 * полного цикла обработки событий.
+		 * Для максимальной скорости обработки очереди соединений используем
+		 * два вида событий: ev_prepare и ev_idle.
+		 *
+		 * Пояснения смотри в комментариях к fiber.m:[g_wake_up0, g_wake_up1]
 		 */
-		ev_prepare m_flush_ev;
+		/** @{*/
+		ev_prepare m_process_ev0;
+		ev_idle    m_process_ev1;
+		/** @}*/
+
+		/**
+		 * @brief Очередь соединений ожидающих отправки данных
+		 *
+		 * Обработка соединения в этой очереди гарантированно выполняется
+		 * на следующем цикле обработки событий без ожидания событий ввода/
+		 * вывода, что быстрее чем запуск через net_io_start (..., EV_READ).
+		 */
+		net_ingress_queue m_flush;
+
+		/**
+		 * @name Отправка данных клиентам
+		 *
+		 * Так же как и для процессинга очереди соединений для максимальной
+		 * скорости обработки очереди отправки данных клиентам используем
+		 * комбинацию из двух событий.
+		 */
+		/** @{*/
+		ev_prepare m_flush_ev0;
+		ev_idle    m_flush_ev1;
+		/** @}*/
 
 		/**
 		 * @brief Идентификатор сервиса
@@ -348,13 +390,31 @@ typedef void (net_service_postprocess) (net_service* _s, net_io* _io);
 	/**
 	 * @brief Принять входящее соединение
 	 */
-	-(void) accept:(int)_fd;
+	-(net_io*) accept_with_fd:(int)_fd;
+
+	/**
+	 * @brief Принять входящее соединение
+	 */
+	-(net_io*) accept_with_io:(net_io*)_io;
 @end
 
 /**
  * @brief Задать функции пре/постпроцессинга
  */
 void net_service_set (net_service* _s, net_service_preprocess* _pre, net_service_postprocess* _post);
+
+/**
+ * @brief Сервис нормально работает
+ */
+bool net_service_is_run (net_service* _s);
+
+/**
+ * @brief Адрес на котором запущен сервис
+ *
+ * Адрес возвращается всегда, но валидным он будет только если сервис запущен
+ * на AF_INET адресе.
+ */
+const struct sockaddr_in* net_service_addr (net_service* _s);
 
 /**
  * @brief Имя сервиса
@@ -376,5 +436,10 @@ void net_service_info (struct tbuf* _out, net_service* _s);
  * время пока работают исполнители и подключаются клиенты.
  */
 void net_service_stop (net_service* _s);
+
+/**
+ * @brief Найти локальный сервис по заданному адресу
+ */
+net_service* net_service_find (const struct sockaddr_in* _addr);
 
 #endif

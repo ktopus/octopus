@@ -24,10 +24,11 @@
  * SUCH DAMAGE.
  */
 
-#import <util.h>
-#import <palloc.h>
-#import <pickle.h>
-#import <tbuf.h>
+#include <util.h>
+#include <objc.h>
+#include <palloc.h>
+#include <pickle.h>
+#include <tbuf.h>
 
 #include <third_party/luajit/src/lua.h>
 #include <third_party/luajit/src/lauxlib.h>
@@ -73,26 +74,26 @@ tbuf_alloc(struct palloc_pool *pool)
 }
 
 void
-tbuf_ensure_resize(struct tbuf *e, size_t required)
+tbuf_ensure_resize (struct tbuf* _e, size_t _required)
 {
-	tbuf_assert(e);
-	assert(e->pool != NULL); /* attemp to resize fixed size tbuf */
+	tbuf_assert(_e);
+	assert (_e->pool != NULL); /* attemp to resize fixed size tbuf */
 
-	size_t size = tbuf_size(e);
-	size_t len = tbuf_len(e);
-	size_t req = required - e->free;
-	size_t diff = size / 2;
-	if (diff < req) {
-		diff = req + required / 2;
-	}
-	assert((size + diff) < TBUF_SIZE_MAX);
+	size_t sze = tbuf_size (_e);
+	size_t len = tbuf_len (_e);
+	size_t req = _required - _e->free;
+	size_t diff = sze/2;
+	if (diff < req)
+		diff = req + _required/2;
 
-	void *p = prealloc(e->pool, e->ptr, size, size + diff);
+	assert ((sze + diff) < TBUF_SIZE_MAX);
+	void *p = prealloc (_e->pool, _e->ptr, sze, sze + diff);
 
-	e->ptr = p;
-	e->end = p + len;
-	e->free += diff;
-	tbuf_assert(e);
+	_e->ptr = p;
+	_e->end = p + len;
+	_e->free += diff;
+
+	tbuf_assert (_e);
 }
 
 /**
@@ -142,8 +143,8 @@ tbuf_willneed (struct tbuf* _b, size_t _required)
 {
 	assert (tbuf_len (_b) <= tbuf_size (_b));
 
-	if (unlikely (tbuf_free(_b) < _required))
-		tbuf_ensure_resize(_b, _required);
+	if (unlikely (tbuf_free (_b) < _required))
+		tbuf_ensure_resize (_b, _required);
 }
 
 struct tbuf *

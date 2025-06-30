@@ -34,6 +34,11 @@
 	-(id) init_with_fd:(int)_fd service:(net_service_iproto*)_s;
 
 	/**
+	 * @brief Конструктор
+	 */
+	-(id) init_with_io:(net_io*)_io service:(net_service_iproto*)_s;
+
+	/**
 	 * @brief Деструктор
 	 */
 	-(id) free;
@@ -191,7 +196,12 @@ struct net_service_iproto_d
 	/**
 	 * @brief Принять входящее соединение
 	 */
-	-(void) accept:(int)_fd;
+	-(net_io*) accept_with_fd:(int)_fd;
+
+	/**
+	 * @brief Принять входящее соединение
+	 */
+	-(net_io*) accept_with_io:(net_io*)_io;
 @end
 
 /**

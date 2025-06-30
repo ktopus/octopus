@@ -24,239 +24,230 @@
  * OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
  * SUCH DAMAGE.
  */
-
-#import <util.h>
-#import <fiber.h>
-#import <iproto.h>
-#import <assoc.h>
-#import <index.h>
-#import <pickle.h>
-#include <third_party/qsort_arg.h>
-#include <third_party/ptr_hash.h>
 #include <stdio.h>
+#include <stdlib.h>
 
-struct hash {
-	struct ptr_hash h;
-	struct ptr_hash_desc d;
-};
-
-@interface PHashImp: Hash<HashResize>
-{
-@public
-	struct ptr_hash h;
-}
-@end
-
-@implementation PHash
-+ (PHashImp*) alloc
-{
-	return [PHashImp alloc];
-}
-@end
-
-PHashImp *phash_debug;
-
-@implementation PHashImp
-- (struct tnt_object *)
-find_key:(struct tbuf *)key_data cardinalty:(u32)cardinality
-{
-	init_pattern(key_data, cardinality, &node_a, dtor_arg);
-	return ph_get_key(&h, (uintptr_t)&node_a, self);
-}
-
-- (struct tnt_object *)
-find_obj:(struct tnt_object *)obj
-{
-	dtor(obj, &node_a, dtor_arg);
-	return ph_get_key(&h, (uintptr_t)&node_a, self);
-}
-
-- (struct tnt_object *)
-find_node:(const struct index_node *)node
-{
-	return ph_get_key(&h, (uintptr_t)node, self);
-}
-
-- (void)
-resize:(u32)buckets
-{
-	ph_resize(&h, buckets, self);
-}
-
-- (u32)
-size
-{
-	return h.size;
-}
-
-- (u32)
-slots
-{
-	return ph_capa(&h);
-}
-
-- (size_t)
-bytes
-{
-	return ph_bytes(&h);
-}
-
-- (void)
-replace:(struct tnt_object *)obj
-{
-	dtor(obj, &node_a, dtor_arg);
-	ph_insert(&h, obj, (uintptr_t)&node_a, self);
-}
-
-- (int)
-remove:(struct tnt_object *)obj
-{
-	dtor(obj, &node_a, dtor_arg);
-	return ph_delete_key(&h, (uintptr_t)&node_a, self) != NULL;
-}
-
-- (void)
-iterator_init
-{
-	iter = 0;
-}
-
-- (struct tnt_object *)
-iterator_next
-{
-	struct tnt_object* obj = NULL;
-	while (iter != SIZE_MAX && obj == NULL) {
-		obj = ph_iter_fetch(&h, iter);
-		iter = ph_iter_next(&h, iter);
-	}
-	return obj;
-}
-
-
-
-- (void)
-iterator_init_with_object: (struct tnt_object*)obj
-{
-	dtor(obj, &node_a, dtor_arg);
-	iter = ph_get_key_iter(&h, (uintptr_t)&node_a, self);
-}
-
-- (void)
-iterator_init_with_node: (const struct index_node*)node
-{
-	iter = ph_get_key_iter(&h, (uintptr_t)node, self);
-}
-
-- (void)
-iterator_init_with_key:(struct tbuf *)key_data cardinalty:(u32)cardinality
-{
-	init_pattern(key_data, cardinality, &node_a, dtor_arg);
-	iter = ph_get_key_iter(&h, (uintptr_t)&node_a, self);
-}
-
-- (struct tnt_object*)
-get:(u32)i
-{
-	return ph_iter_fetch(&h, i);
-}
-
-- (u32)
-cardinality
-{
-	struct index_conf *ic = dtor_arg;
-	return ic->cardinality;
-}
-
-static u64
-hash_key(void *h, u64 key)
-{
-	PHashImp *ph = h;
-	struct index_node *n = (typeof(n))(uintptr_t)key;
-	return gen_hash_node(n, &ph->conf);
-}
-
-static u64
-hash_object(void *h, void *a)
-{
-	PHashImp *ph = h;
-	struct tnt_object *o = (typeof(o))a;
-	ph->dtor(o, &ph->search_pattern, ph->dtor_arg);
-	return gen_hash_node(&ph->search_pattern, &ph->conf);
-}
-
-static int
-equal_key(void *h, void *a, u64 key)
-{
-	PHashImp *ph = h;
-	struct tnt_object *o = (typeof(o))a;
-	struct index_node *n = (typeof(n))(uintptr_t)key;
-	ph->dtor(o, &ph->search_pattern, ph->dtor_arg);
-	return ph->eq(n, &ph->search_pattern, &ph->conf);
-}
+//#include <third_party/qsort_arg.h>
+#include <third_party/ptr_hash.h>
+#include <index.h>
 
 #define KNUTH_MULT 0x5851f42d4c957f2dULL
+
 static u64
-hash_key32(void *h _unused_, u64 key)
+hash_key32 (void* _h _unused_, u64 _key)
 {
-	struct index_node *n = (typeof(n))(uintptr_t)key;
-	u64 s = 0xbada5515bad ^ n->key.u32;
-	s ^= s >> 11; s ^= s >> 13;
+	struct index_node* n = (struct index_node*)(uintptr_t)_key;
+
+	u64 s = 0xbada5515bad^n->key.u32;
+	s ^= s >> 11;
+	s ^= s >> 13;
 	s *= KNUTH_MULT;
+
 	return s;
 }
 
 static u64
-hash_object32(void *h, void *a)
+hash_object32 (void* _h, void* _o)
 {
-	PHashImp *ph = h;
-	struct tnt_object *o = (typeof(o))a;
-	ph->dtor(o, &ph->search_pattern, ph->dtor_arg);
-	u64 s = 0xbada5515bad ^ ph->search_pattern.key.u32;
-	s ^= s >> 11; s ^= s >> 13;
+	PHash* h = _h;
+
+	struct tnt_object* o = (struct tnt_object*)_o;
+	h->dtor (o, &h->search_pattern, h->dtor_arg);
+
+	u64 s = 0xbada5515bad^h->search_pattern.key.u32;
+	s ^= s >> 11;
+	s ^= s >> 13;
 	s *= KNUTH_MULT;
+
 	return s;
 }
 
 static int
-equal_key32(void *h, void *a, u64 key)
+equal_key32 (void* _h, void* _o, u64 _key)
 {
-	PHashImp *ph = h;
-	struct tnt_object *o = (typeof(o))a;
-	struct index_node *n = (typeof(n))(uintptr_t)key;
-	ph->dtor(o, &ph->search_pattern, ph->dtor_arg);
-	return n->key.u32 == ph->search_pattern.key.u32;
+	PHash* h = _h;
+
+	struct index_node* n = (struct index_node*)(uintptr_t)_key;
+	struct tnt_object* o = (struct tnt_object*)_o;
+	h->dtor (o, &h->search_pattern, h->dtor_arg);
+
+	return n->key.u32 == h->search_pattern.key.u32;
 }
 
-static const struct ptr_hash_desc generic = {
-	.hash = hash_object,
-	.hashKey = hash_key,
-	.equalToKey = equal_key
-};
-
-static const struct ptr_hash_desc num32 = {
-	.hash = hash_object32,
-	.hashKey = hash_key32,
-	.equalToKey = equal_key32
-};
-
-- (id)
-init:(struct index_conf*)ic dtor:(const struct dtor_conf*)dc
+static u64
+hash_key (void* _h, u64 _key)
 {
-	[super init:ic dtor:dc];
-	memset(&h, 0, sizeof(h));
-	int type = ic->field[0].type;
-	if (ic->cardinality == 1 && (type == UNUM32 || type == SNUM32 || type == UNUM8 || type == SNUM8 || type == UNUM16 || type == SNUM16)) {
-		h.desc = &num32;
-	} else {
-		h.desc = &generic;
-	}
+	PHash* h = _h;
+
+	struct index_node* n = (struct index_node*)(uintptr_t)_key;
+
+	return gen_hash_node (n, &h->conf);
+}
+
+static u64
+hash_object (void* _h, void* _o)
+{
+	PHash* h = _h;
+
+	struct tnt_object* o = (struct tnt_object*)_o;
+	h->dtor (o, &h->search_pattern, h->dtor_arg);
+
+	return gen_hash_node (&h->search_pattern, &h->conf);
+}
+
+static int
+equal_key (void* _h, void* _o, u64 _key)
+{
+	PHash* h = _h;
+
+	struct index_node* n = (struct index_node*)(uintptr_t)_key;
+	struct tnt_object* o = (struct tnt_object*)_o;
+	h->dtor (o, &h->search_pattern, h->dtor_arg);
+
+	return h->eq (n, &h->search_pattern, &h->conf);
+}
+
+static const struct ptr_hash_desc num32 =
+	{
+		.hash       = hash_object32,
+		.hashKey    = hash_key32,
+		.equalToKey = equal_key32
+	};
+
+static const struct ptr_hash_desc generic =
+	{
+		.hash       = hash_object,
+		.hashKey    = hash_key,
+		.equalToKey = equal_key
+	};
+
+@implementation PHash
+-(id)
+init:(struct index_conf*)_ic dtor:(const struct dtor_conf*)_dc
+{
+	[super init:_ic dtor:_dc];
+
+	h = malloc (sizeof (struct ptr_hash));
+	memset (h, 0, sizeof (*h));
+
+	int type = _ic->field[0].type;
+	if ((_ic->cardinality == 1) && ((type == UNUM32) || (type == SNUM32) || (type == UNUM8) || (type == SNUM8) || (type == UNUM16) || (type == SNUM16)))
+		h->desc = &num32;
+	else
+		h->desc = &generic;
+
 	return self;
 }
 
-- (void)
+-(void)
+clear
+{
+	ph_destroy (h, self);
+}
+
+-(void)
 free
 {
-	ph_destroy(&h, self);
+	ph_destroy (h, self);
+	free (h);
+
 	[super free];
+}
+
+-(struct tnt_object*)
+get:(u32)_i
+{
+	return ph_iter_fetch (h, _i);
+}
+
+-(void)
+resize:(u32)_buckets
+{
+	ph_resize (h, _buckets, self);
+}
+
+-(struct tnt_object*)
+find_key:(struct tbuf*)_key cardinalty:(u32)_cardinality
+{
+	init_pattern (_key, _cardinality, &node_a, dtor_arg);
+	return ph_get_key (h, (uintptr_t)&node_a, self);
+}
+
+-(struct tnt_object*)
+find_obj:(struct tnt_object*)_obj
+{
+	dtor (_obj, &node_a, dtor_arg);
+	return ph_get_key (h, (uintptr_t)&node_a, self);
+}
+
+-(struct tnt_object*)
+find_node:(const struct index_node*)_node
+{
+	return ph_get_key (h, (uintptr_t)_node, self);
+}
+
+-(u32)
+size
+{
+	return h->size;
+}
+
+-(u32)
+slots
+{
+	return ph_capa (h);
+}
+
+-(size_t)
+bytes
+{
+	return ph_bytes (h);
+}
+
+-(void)
+replace:(struct tnt_object*)_obj
+{
+	dtor (_obj, &node_a, dtor_arg);
+	ph_insert (h, _obj, (uintptr_t)&node_a, self);
+}
+
+-(int)
+remove:(struct tnt_object*)_obj
+{
+	dtor (_obj, &node_a, dtor_arg);
+	return ph_delete_key (h, (uintptr_t)&node_a, self) != NULL;
+}
+
+-(struct tnt_object*)
+iterator_next
+{
+	struct tnt_object* obj = NULL;
+	while ((iter != SIZE_MAX) && !obj)
+	{
+		obj  = ph_iter_fetch (h, iter);
+		iter = ph_iter_next (h, iter);
+	}
+
+	return obj;
+}
+
+-(void)
+iterator_init_with_object:(struct tnt_object*)_obj
+{
+	dtor (_obj, &node_a, dtor_arg);
+	iter = ph_get_key_iter (h, (uintptr_t)&node_a, self);
+}
+
+-(void)
+iterator_init_with_node:(const struct index_node*)_node
+{
+	iter = ph_get_key_iter (h, (uintptr_t)_node, self);
+}
+
+-(void)
+iterator_init_with_key:(struct tbuf*)_key cardinalty:(u32)_cardinality
+{
+	init_pattern (_key, _cardinality, &node_a, dtor_arg);
+	iter = ph_get_key_iter (h, (uintptr_t)&node_a, self);
 }
 @end

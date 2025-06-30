@@ -136,6 +136,11 @@ struct cstr_slot {
 #include <string.h>
 #include <math.h>
 #include <assert.h>
+#include <stdio.h>
+
+#ifndef MH_INCREMENTAL_BATCH
+#define MH_INCREMENTAL_BATCH 64
+#endif
 
 #ifndef MH_HELPER_MACRO
 #define MH_HELPER_MACRO
@@ -145,9 +150,13 @@ struct cstr_slot {
 #define mh_unlikely(x)  __builtin_expect((x),0)
 #endif
 
+//
+// Комментарий от Юры:
+//     incremental resize interacts badly with slot mutation and should
+//     be enabled explicitly
+//
 #ifndef MH_INCREMENTAL_RESIZE
 #define MH_INCREMENTAL_RESIZE 0
-/* incremental resize interacts badly with slot mutation and should be enabled explicitly */
 #endif
 
 #ifdef MH_INCREMENTAL_CONST
@@ -553,90 +562,222 @@ _mh(get)(const struct mhash_t *h, mh_key_t key)
 	}
 }
 
+/**
+ * @brief Быстрый поиск свободного места под вставку элемента с заданным
+ *        ключём
+ *
+ * Отсутствует проверка на то, что элемент с таким ключём уже находится в
+ * хэше.
+ */
 static inline uint32_t
-_mh(short_mark)(struct mhash_t *h, mh_key_t key)
+_mh(short_mark) (struct mhash_t* _h, mh_key_t _key)
 {
-	unsigned k = mh_hash(h, key);
-	struct _mh(find_loop) l;
-	_mh(find_loop_init)(&l, k, h->n_mask);
-	for(;;) {
-		if (mh_exist(h, l.i)) {
-			if (mh_need_dirty(l)) mh_setdirty(h, l.i);
-		} else {
-			mh_map_t hk = mh_get_hashik(k);
-			if (!mh_occupied_as_dirty(h, l.i))
-				h->n_occupied++;
-			mh_setexist(h, l.i, hk);
-			h->size++;
-			return l.i;
+	//
+	// Вычисляем хэш заданного ключа
+	//
+	unsigned k = mh_hash (_h, _key);
+
+	//
+	// Цикл поиска свободного слота
+	//
+	struct _mh(find_loop) loop;
+	_mh(find_loop_init) (&loop, k, _h->n_mask);
+	for(;;)
+	{
+		//
+		// Если нужный слот уже занят
+		//
+		if (mh_exist (_h, loop.i))
+		{
+			//
+			// Если нужна отметка чтобы при освобождении слота он не разрывал
+			// цепочку открытой адресации то ставим её
+			//
+			// Отметка может быть не нужна если удаление элементов из хэша не
+			// нужно, например он очищается сразу весь и тогда можно сэкономить
+			// на мапах и времени вычислений
+			//
+			if (mh_need_dirty (loop))
+				mh_setdirty (_h, loop.i);
+		}
+		//
+		// Если нужный слот свободен
+		//
+		else
+		{
+			//
+			// Если этот слот или следующий не являются частью цепочки открытой
+			// адресации, то увеличиваем число занятых слотов (если является, то
+			// счётчик использованных слотов уже содержит нужное число)
+			//
+			// Таким образом контролируем заполнение хэша чтобы иметь возможность
+			// определить надо ли уже изменять размер хэша или нет
+			//
+			if (!mh_occupied_as_dirty (_h, loop.i))
+				++_h->n_occupied;
+
+			//
+			// Маркируем слот как занятый и увеличиваем количество элементов
+			// хэша
+			//
+			mh_map_t hk = mh_get_hashik (k);
+			mh_setexist (_h, loop.i, hk);
+			++_h->size;
+
+			//
+			// Позиция занятого слота
+			//
+			return loop.i;
 		}
 
-		_mh(find_loop_step)(&l, h->n_mask);
+		//
+		// Продолжаем поиск свободного слота
+		//
+		_mh(find_loop_step) (&loop, _h->n_mask);
 	}
 }
 
 static inline uint32_t
-_mh(mark)(struct mhash_t *h, mh_key_t key, int *exist)
+_mh(mark) (struct mhash_t* _h, mh_key_t _key, int* _exist)
 {
-	unsigned k = mh_hash(h, key), p = 0;
-	mh_map_t hk = mh_get_hashik(k);
-	struct _mh(find_loop) l;
-	_mh(find_loop_init)(&l, k, h->n_mask);
+	unsigned k  = mh_hash (_h, _key);
+	mh_map_t hk = mh_get_hashik (k);
+	*_exist = 1;
 
-	*exist = 1;
-	do {
-		if (mh_mayequal(h, l.i, hk) && mh_slot_key_eq(h, l.i, key)) {
-			return l.i;
+	unsigned p = 0;
+	struct _mh(find_loop) loop;
+	_mh(find_loop_init) (&loop, k, _h->n_mask);
+	do
+	{
+		//
+		// Если нужный слот уже занят элементом с заданным ключём то просто
+		// возвращаем индекс слота
+		//
+		if (mh_mayequal (_h, loop.i, hk) && mh_slot_key_eq (_h, loop.i, _key))
+			return loop.i;
+
+		//
+		// Если нужный слот уже занят
+		//
+		if (mh_exist (_h, loop.i))
+		{
+			//
+			// Если нужна отметка чтобы при освобождении слота он не разрывал
+			// цепочку открытой адресации то ставим её
+			//
+			if (mh_need_dirty (loop))
+				mh_setdirty (_h, loop.i);
 		}
-		if (mh_exist(h, l.i)) {
-			if (mh_need_dirty(l)) mh_setdirty(h, l.i);
-		} else if (mh_need_dirty(l) && !mh_dirty(h, l.i)) {
-			if (!mh_occupied_as_dirty_opt(h, l.i))
-				h->n_occupied++;
-			h->size++;
-			mh_setexist(h, l.i, hk);
-			*exist = 0;
-			return l.i;
-		} else {
-			p = l.i+1;
+		//
+		// Если нужный слот свободен
+		//
+		else if (mh_need_dirty (loop) && !mh_dirty (_h, loop.i))
+		{
+			//
+			// Если следующий в потенциальной цепочке слот тоже отмечен как
+			// свободный, то увеличиваем число занятых слотов
+			//
+			if (!mh_occupied_as_dirty_opt (_h, loop.i))
+				++_h->n_occupied;
+
+			//
+			// Маркируем слот как занятый и увеличиваем количество элементов
+			// хэша
+			//
+			mh_setexist (_h, loop.i, hk);
+			++_h->size;
+			*_exist = 0;
+
+			return loop.i;
+		}
+		//
+		// Иначе пропускаем один слот в цепочке открытой адресации
+		//
+		// FIXME: разобраться нафига это нужно?
+		//
+		else
+		{
+			p = loop.i + 1;
 		}
 
-		_mh(find_loop_step)(&l, h->n_mask);
-	} while (!p);
+		//
+		// Продолжаем поиск свободного слота
+		//
+		_mh(find_loop_step) (&loop, _h->n_mask);
+	}
+	while (!p);
 
-	for (;;) {
-		if (mh_mayequal(h, l.i, hk) && mh_slot_key_eq(h, l.i, key)) {
+	for (;;)
+	{
+		if (mh_mayequal (_h, loop.i, hk) && mh_slot_key_eq (_h, loop.i, _key))
+		{
 #if MH_INCREMENTAL_RESIZE
-			if (mh_unlikely(h->resize_position))
-				return l.i;
+			if (mh_unlikely (_h->resize_position > 0))
+				return loop.i;
 #endif
-			_mh(slot_copy)(h, p-1, mh_slot(h, l.i));
-			mh_setfree(h, l.i);
-			mh_setexist(h, p-1, hk);
-			return p-1;
+
+			//
+			// Сокращаем цепочку открытой адресации
+			//
+			_mh(slot_copy) (_h, p - 1, mh_slot (_h, loop.i));
+			mh_setfree (_h, loop.i);
+			mh_setexist (_h, p - 1, hk);
+			return p - 1;
 		}
-		if (mh_need_dirty(l) && !mh_dirty(h, l.i)) {
-			h->size++;
-			if (!mh_occupied_as_dirty_opt(h, p-1))
-				h->n_occupied++;
-			mh_setexist(h, p-1, hk);
-			*exist = 0;
-			return p-1;
+
+		if (mh_need_dirty (loop) && !mh_dirty (_h, loop.i))
+		{
+			++_h->size;
+
+			if (!mh_occupied_as_dirty_opt (_h, p - 1))
+				++_h->n_occupied;
+
+			mh_setexist (_h, p - 1, hk);
+			*_exist = 0;
+			return p - 1;
 		}
-		_mh(find_loop_step)(&l, h->n_mask);
+
+		_mh(find_loop_step) (&loop, _h->n_mask);
 	}
 }
 
 static inline void
-_mh(resize_if_need)(struct mhash_t *h)
+_mh(resize_if_need) (struct mhash_t* _h)
 {
+	//
+	// Если мы уже находимся в режиме изменения размера хэша то
+	// делаем следующий шаг (для копии таблицы данная проверка
+	// всегда даст false)
+	//
 #if MH_INCREMENTAL_RESIZE
-	if (mh_unlikely(h->resize_position))
-		_mh(resize_step)(h);
+	if (mh_unlikely (_h->resize_position > 0))
+		_mh(resize_step) (_h);
 	else
 #endif
-	if (mh_unlikely(h->n_occupied >= h->upper_bound))
-		_mh(start_resize)(h, 0);
+
+	//
+	// Изменение размера можно запустить только для основной таблицы
+	//
+	if (_h->shadow)
+	{
+		//
+		// Если количество используемых слотов превысило верхнюю границу,
+		// то запускаем изменение размера хэша с автоматическим выбором
+		// размера новой хэш-таблицы
+		//
+		if (mh_unlikely (_h->n_occupied >= _h->upper_bound))
+			_mh(start_resize) (_h, 0);
+	}
+	else
+	{
+		//
+		// Для копии таблицы выполнение условия на ресайз означает, что
+		// что-то очень странное произошло с верхней границей из-за чего
+		// копия не успевает создаваться когда новая граница тоже оказывается
+		// достигнутой
+		//
+		assert (_h->n_occupied < _h->upper_bound);
+	}
 }
 
 static inline uint32_t
@@ -661,23 +802,41 @@ _mh(iput)(struct mhash_t *h, mh_key_t key, int *ret)
 }
 
 static inline void
-_mh(del)(struct mhash_t *h, uint32_t x)
+_mh(del) (struct mhash_t* _h, uint32_t _x)
 {
-	mh_setfree(h, x);
-	h->size--;
-	if (!mh_occupied_as_dirty(h, x))
-		h->n_occupied--;
+	//
+	// Отмечаем слот как свободный
+	//
+	// Данная операция не должна приводить к невалидности связанного со слотом
+	// ключа!!!
+	//
+	mh_setfree (_h, _x);
+	--_h->size;
 
+	//
+	// Если этот или следующий слот не является частью цепочки открытой
+	// адресации то уменьшаем счётчик использованных слотов
+	//
+	if (!mh_occupied_as_dirty (_h, _x))
+		--_h->n_occupied;
+
+	//
+	// В случае итеративного изменения размера хэш-таблицы в случае если
+	// данный элемент уже был скопирован в строящуюся копию нужно удалить
+	// его и из неё
+	//
 #if MH_INCREMENTAL_RESIZE
-	if (mh_unlikely(h->resize_position)) {
-		if (x < h->resize_position) {
-			mh_key_t key = mh_slot_key(h, mh_slot(h, x)); /* mh_setfree() MUST keep key valid */
-			struct mhash_t *s = h->shadow;
-			uint32_t y = _mh(get)(s, key);
-			assert(y != mh_end(s));
-			_mh(del)(s, y);
+	if (mh_unlikely (_h->resize_position > 0))
+	{
+		if (_x < _h->resize_position)
+		{
+			mh_key_t key = mh_slot_key (_h, mh_slot (_h, _x));
+			struct mhash_t* s = _h->shadow;
+			uint32_t y = _mh(get) (s, key);
+			assert (y != mh_end (s));
+			_mh(del) (s, y);
 
-			_mh(resize_step)(h);
+			_mh(resize_step) (_h);
 		}
 	}
 #endif
@@ -697,19 +856,36 @@ _mh(sget)(const struct mhash_t *h, mh_slot_t const *slot)
 }
 
 static inline int
-_mh(sput)(struct mhash_t *h, mh_slot_t const *slot, mh_slot_t *prev_slot)
+_mh(sput) (struct mhash_t* _h, const mh_slot_t* _slot, mh_slot_t* _prev_slot)
 {
+	_mh(resize_if_need) (_h);
+
+	//
+	// Ищем слот для вставки объекта с ключём из заданного слота
+	//
 	int exist;
-	_mh(resize_if_need)(h);
-	uint32_t x = _mh(mark)(h, mh_slot_key(h, slot), &exist);
+	uint32_t x = _mh(mark) (_h, mh_slot_key (_h, _slot), &exist);
 
-	if (exist && prev_slot)
-		mh_slot_copy(d, prev_slot, mh_slot(h, x));
+	//
+	// Если такой слот уже занят и задано место под предыдущее значение слота,
+	// то копируем предыдущее значение слота в заданное место
+	//
+	if (exist && _prev_slot)
+		mh_slot_copy (_h, _prev_slot, mh_slot (_h, x));
 
-	_mh(slot_copy)(h, x, slot); /* always copy: overwrite old slot val if exists */
+	//
+	// Сохраняем заданный слот в найденной позиции. Предыдущее значение
+	// будет перезаписано
+	//
+	_mh(slot_copy) (_h, x, _slot);
+
+	//
+	// Если найденная позиция слота уже была сохранена в копии то сохраняем
+	// её и туда
+	//
 #if MH_INCREMENTAL_RESIZE
-	if (x < h->resize_position)
-		_mh(slot_copy_to_shadow)(h, x, exist);
+	if (x < _h->resize_position)
+		_mh(slot_copy_to_shadow) (_h, x, exist);
 #endif
 
 	return !exist;
@@ -852,39 +1028,43 @@ _mh(hijack_slot_free)(struct mhash_t *d, uint32_t dx)
 #define load_factor 0.73
 #endif
 
-MH_DECL struct mhash_t *
-_mh(init)(void *(*custom_realloc)(void *, size_t))
+MH_DECL struct mhash_t*
+_mh(init) (void* (*_custom_realloc) (void*, size_t))
 {
-	custom_realloc = custom_realloc ?: realloc;
-	struct mhash_t *h = custom_realloc(NULL, sizeof(*h));
-	memset(h, 0, sizeof(*h));
-	h->realloc = custom_realloc;
-	_mh(initialize)(h);
+	_custom_realloc = _custom_realloc ?: realloc;
+	struct mhash_t* h = _custom_realloc (NULL, sizeof(*h));
+	memset (h, 0, sizeof (*h));
+
+	h->realloc = _custom_realloc;
+	_mh(initialize) (h);
 	return h;
 }
 
 MH_DECL void
-_mh(initialize)(struct mhash_t *h)
+_mh(initialize) (struct mhash_t* _h)
 {
-	h->realloc = h->realloc ?: realloc;
-	h->node_size = h->node_size ?: sizeof(mh_slot_t);
+	_h->realloc   = _h->realloc ?: realloc;
+	_h->node_size = _h->node_size ?: sizeof (mh_slot_t);
 
-	h->shadow = mh_calloc(h, 1, sizeof(*h));
-	h->n_mask = mh_neighbors * 4 - 1;
+	_h->shadow = mh_calloc (_h, 1, sizeof (*_h));
+	_h->n_mask = mh_neighbors*4;
+	if (_h->n_mask < MH_INCREMENTAL_BATCH)
+		_h->n_mask = MH_INCREMENTAL_BATCH;
+	_h->n_mask -= 1;
 
-	h->slots = mh_calloc(h, mh_end(h), mh_slot_size(h));
+	_h->slots = mh_calloc (_h, mh_end (_h), mh_slot_size (_h));
 #ifndef mh_custom_map
 #if mh_byte_map
-	h->map = mh_calloc(h, mh_end(h), sizeof(mh_map_t)); /* 4 maps per char */
+	_h->map = mh_calloc (_h, mh_end (_h), sizeof (mh_map_t)); /* 4 maps per char */
 #else
-	h->map = mh_calloc(h, (mh_end(h) + 15) / 16, 4); /* 4 maps per char */
+	_h->map = mh_calloc (_h, (mh_end (_h) + 15)/16, 4); /* 4 maps per char */
 #endif
 #endif
-	h->size = 0;
-	h->n_occupied = 0;
-	h->upper_bound = h->n_mask * load_factor;
-	h->resize_position = 0;
-	h->resize_batch = 0;
+	_h->size            = 0;
+	_h->n_occupied      = 0;
+	_h->upper_bound     = _h->n_mask*load_factor;
+	_h->resize_position = 0;
+	_h->resize_batch    = 0;
 }
 
 MH_DECL void
@@ -894,120 +1074,206 @@ _mh(slot_move)(struct mhash_t *h, uint32_t dx, uint32_t sx)
 	mh_setfree(h, sx);
 }
 
-
 MH_DECL void
-_mh(resize_step)(struct mhash_t *h)
+_mh(resize_step) (struct mhash_t* _h)
 {
-	struct mhash_t *s = h->shadow;
-	uint32_t start = h->resize_position,
-		   end = mh_end(h);
+	//
+	// Изменение размера можно делать только для основной хэш-таблицы,
+	// а не для копии
+	//
+	struct mhash_t* s = _h->shadow;
+	assert (s);
+
+	//
+	// Текущие начальная и конечная позиции очередного шага
+	//
+	uint32_t start = _h->resize_position;
+	uint32_t end   = mh_end (_h);
 
 #if MH_INCREMENTAL_RESIZE
-	uint32_t batch_end = h->resize_position + h->resize_batch;
+	//
+	// Если данный хэш поддерживает инкрементное изменение размера,
+	// то корректируем конечную позицию. Начальная уже та, которая
+	// нужна
+	//
+	uint32_t batch_end = _h->resize_position + _h->resize_batch;
 	if (batch_end < end)
 		end = batch_end;
 
-	h->resize_position += h->resize_batch;
+	//
+	// Новая начальная позиция
+	//
+	_h->resize_position += _h->resize_batch;
 #endif
+
+	//
+	// Копируем все слоты заданного участка в копию
+	//
 	uint32_t o;
-	for (o = start; o < end; o++) {
-		if (mh_exist(h, o)) {
-			mh_slot_t *slot = mh_slot(h, o);
-			uint32_t n = _mh(short_mark)(s, mh_slot_key(s, slot));
-			_mh(slot_copy)(s, n, slot);
+	for (o = start; o < end; ++o)
+	{
+		if (mh_exist (_h, o))
+		{
+			mh_slot_t* slot = mh_slot (_h, o);
+			uint32_t n = _mh(short_mark) (s, mh_slot_key (s, slot));
+			_mh(slot_copy) (s, n, slot);
 		}
 	}
 
-	if (end == mh_end(h)) {
-		assert(s->size == h->size);
-		mh_free(h, h->slots);
+	//
+	// Если всё скопировано то заменяем исходную таблицу новой и
+	// зачищаем копию
+	//
+	if (end == mh_end (_h))
+	{
+		assert (s->size == _h->size);
+		mh_free (_h, _h->slots);
 #ifndef mh_custom_map
-		mh_free(h, h->map);
+		mh_free (_h, _h->map);
 #endif
-		memcpy(h, s, sizeof(*h));
-		memset(s, 0, sizeof(*s));
+		memcpy (_h, s, sizeof (*_h));
+		memset (s , 0, sizeof (* s));
+		_h->shadow = s;
 	}
 }
 
 MH_DECL void
-_mh(slot_copy_to_shadow)(struct mhash_t *h, uint32_t o, int exist)
+_mh(slot_copy_to_shadow) (struct mhash_t* _h, uint32_t _o, int _exist)
 {
-	struct mhash_t *s = h->shadow;
+	struct mhash_t* s = _h->shadow;
 
-	mh_slot_t *slot = mh_slot(h, o);
-	if (exist) {
-		uint32_t n = _mh(get)(s, mh_slot_key(s, slot));
-		_mh(slot_copy)(s, n, slot);
-	} else {
-		_mh(sput)(s, slot, NULL);
+	mh_slot_t* slot = mh_slot (_h, _o);
+	if (_exist)
+	{
+		uint32_t n = _mh(get) (s, mh_slot_key (s, slot));
+		_mh(slot_copy) (s, n, slot);
+	}
+	else
+	{
+		_mh(sput) (s, slot, NULL);
 	}
 }
 
 MH_DECL void
-_mh(start_resize)(struct mhash_t *h, uint32_t want_size)
+_mh(start_resize) (struct mhash_t* _h, uint32_t _wsize)
 {
-	if (h->resize_position)
+	//
+	// Изменение размера хэш-таблицы можно запустить только если
+	// он ещё не был запущен
+	//
+	// Функция может вызываться извне так что assert не ставим
+	//
+	if (_h->resize_position > 0)
 		return;
-	struct mhash_t *s = h->shadow;
-	uint32_t upper_bound;
-	uint32_t n_buckets;
 
-	if (h->size + 1 > want_size) want_size = h->size + 1;
-	if ((double)want_size < (1u << 31) * (load_factor * 0.84)) {
-		want_size = want_size / (load_factor * 0.85) + 1;
-	} else if (want_size < (1u << 31)) {
-		want_size = (1u << 31);
-	} else {
-		abort();
-	}
-	n_buckets = mh_neighbors * 4;
-	while (n_buckets < want_size) n_buckets *= 2;
-	if (n_buckets < (1u << 31)) {
-		upper_bound = n_buckets * load_factor;
-	} else {
-		upper_bound = h->upper_bound + (want_size - h->upper_bound) / 2;
-	}
+	//
+	// Если задан размер хэша и он укладывается в уже распределённый
+	// хэш то ничего не делаем
+	//
+	if ((_wsize > 0) && (_wsize <= _h->upper_bound))
+		return;
+
+	//
+	// При автовыборе размера если текущее количество использованных
+	// элементов меньше чем верхняя граница то тоже ничего не делаем
+	//
+	// Это на случай если будет вызов извне с автовыбором размера в
+	// функциях хэша старт ресайза всегда делается при достижении
+	// верхней границы, так что здесь это условие всегда будет false
+	//
+	if ((_wsize == 0) && (_h->n_occupied < _h->upper_bound))
+		return;
+
+	//
+	// Если задан внешний размер и он меньше размера хэша или задан
+	// автовыбор размера, то начинаем сразу с размера хэша плюс
+	// константа
+	//
+	if ((_wsize == 0) || (_wsize < (mh_end (_h) + MH_INCREMENTAL_BATCH)))
+		_wsize = mh_end (_h) + MH_INCREMENTAL_BATCH;
+
+	//
+	// Вычисляем число слотов в новой хэш-таблице чтобы оно было равно
+	// степени двойки но при этом не меньше чем желаемое число слотов,
+	// либо при достижении размера, когда степень двойки уже влезает в
+	// uint32_t то просто устанавливаем его в желаемый размер
+	//
+	uint32_t n_buckets = mh_neighbors*4;
+	if (n_buckets < MH_INCREMENTAL_BATCH)
+		n_buckets = MH_INCREMENTAL_BATCH;
+	while ((n_buckets < _wsize) && (n_buckets < (1u << 31)))
+		n_buckets *= 2;
+	if (n_buckets < _wsize)
+		n_buckets = _wsize;
+
+	//
+	// Вычисляем новую верхнюю границу использованных слотов хэша после
+	// достижения которой снова начнётся изменение размера
+	//
+	uint32_t upper_bound;
+	if (n_buckets < (1u << 31))
+		upper_bound = n_buckets*load_factor;
+	else
+		upper_bound = _h->upper_bound + (_wsize - _h->upper_bound)/2;
+	//
+	// Новая верхняя граница должна быть больше предыдущей иначе ресайз
+	// не имеет смысла
+	//
+	assert (_h->upper_bound < upper_bound);
 
 #if MH_INCREMENTAL_RESIZE
-	h->resize_batch = 64;
+	_h->resize_batch = MH_INCREMENTAL_BATCH;
 #endif
-	memcpy(s, h, sizeof(*h));
+
+	//
+	// Запустить изменение размера возможно только для исходного хэша
+	//
+	struct mhash_t* s = _h->shadow;
+	assert (s != NULL);
+
+	//
+	// Инициализируем копию хэш-таблицы, в которую будет постепенно
+	// переносить данные из основной таблицы
+	//
+	memcpy (s, _h, sizeof (*_h));
+	s->shadow          = NULL;
 	s->resize_position = 0;
-	s->n_mask = n_buckets - 1;
-	s->upper_bound = upper_bound;
-	s->n_occupied = 0;
-	s->size = 0;
-	s->slots = mh_calloc(h, (size_t)mh_end(s), mh_slot_size(h));
+	s->n_mask          = n_buckets - 1;
+	s->upper_bound     = upper_bound;
+	s->n_occupied      = 0;
+	s->size            = 0;
+	s->slots           = mh_calloc (s, (size_t)mh_end (s), mh_slot_size (s));
 #ifndef mh_custom_map
 #if mh_byte_map
-	s->map = mh_calloc(h, mh_end(s), sizeof(mh_map_t)); /* 4 maps per char */
+	s->map = mh_calloc (s, mh_end (s), sizeof (mh_map_t)); /* 4 maps per char */
 #else
-	s->map = mh_calloc(h, (mh_end(s) + 15) / 16, 4); /* 4 maps per char */
+	s->map = mh_calloc (s, (mh_end (s) + 15)/16, 4); /* 4 maps per char */
 #endif
 #endif
 
-	_mh(resize_step)(h);
+	//
+	// Всегда безусловно делаем первый шаг
+	//
+	_mh(resize_step) (_h);
 }
 
 MH_DECL size_t
-_mh(bytes)(struct mhash_t *h)
+_mh(bytes) (struct mhash_t* _h)
 {
-	return h->resize_position ? _mh(bytes)(h->shadow) : 0 +
-		sizeof(*h) +
-		((size_t)mh_end(h)) * mh_slot_size(h) +
+	return (_h->resize_position > 0) ? _mh(bytes) (_h->shadow) :
+		0 + sizeof (*_h) + ((size_t)mh_end (_h)) * mh_slot_size (_h) +
 #ifndef mh_custom_map
 #if mh_byte_map == 0
-		((size_t)h->n_mask / 16 + 1) *  sizeof(uint32_t)
+		((size_t)_h->n_mask/16 + 1)* sizeof (uint32_t)
 #elif mh_byte_map == 1
-		(size_t)h->n_mask
+		(size_t)_h->n_mask
 #elif mh_byte_map == 2
-		(size_t)h->n_mask * 2
+		(size_t)_h->n_mask*2
 #endif
 #else
 		0
 #endif
 		;
-
 }
 
 MH_DECL void
@@ -1018,28 +1284,29 @@ _mh(clear)(struct mhash_t *h)
 }
 
 MH_DECL void
-_mh(destruct)(struct mhash_t *h)
+_mh(destruct) (struct mhash_t* _h)
 {
 #ifdef MH_INCREMENTAL_RESIZE
-	if (h->shadow->slots) {
-		mh_free(h, h->shadow->slots);
+	if (_h->shadow->slots)
+	{
+		mh_free (_h, _h->shadow->slots);
 #ifndef mh_custom_map
-		mh_free(h, h->shadow->map);
+		mh_free (_h, _h->shadow->map);
 #endif
 	}
 #endif
-	mh_free(h, h->shadow);
+	mh_free (_h, _h->shadow);
 #ifndef mh_custom_map
-	mh_free(h, h->map);
+	mh_free (_h, _h->map);
 #endif
-	mh_free(h, h->slots);
+	mh_free (_h, _h->slots);
 }
 
 MH_DECL void
-_mh(destroy)(struct mhash_t *h)
+_mh(destroy) (struct mhash_t* _h)
 {
-	_mh(destruct)(h);
-	mh_free(h, h);
+	_mh(destruct) (_h);
+	mh_free (_h, _h);
 }
 
 #ifdef MH_DEBUG

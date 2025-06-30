@@ -128,20 +128,21 @@ static inline int __attribute__((pure)) tbuf_free (const struct tbuf* b)
  */
 struct tbuf* tbuf_alloc (struct palloc_pool* _pool);
 
-void tbuf_ensure_resize(struct tbuf *e, size_t bytes_required);
-int tbuf_enough(struct tbuf* _e, size_t _required);
-static __attribute__((always_inline)) inline void
-tbuf_ensure(struct tbuf *e, size_t required)
+void tbuf_ensure_resize (struct tbuf* _e, size_t _required);
+int tbuf_enough (struct tbuf* _e, size_t _required);
+
+static __attribute__((always_inline)) inline void tbuf_ensure (struct tbuf* _e, size_t _required)
 {
 #ifdef TBUF_PARANOIA
-	assert(tbuf_len(e) <= tbuf_size(e));
+	assert (tbuf_len (_e) <= tbuf_size (_e));
 #endif
-	if (unlikely(tbuf_free(e) < required))
-		tbuf_ensure_resize(e, required);
+	if (unlikely (tbuf_free (_e) < _required))
+		tbuf_ensure_resize (_e, _required);
 }
 
 /**
- * @brief Аналог tbuf_ensure, но только без встраивания
+ * @brief Аналог tbuf_ensure, но только без встраивания и с дополнительной
+ *        проверкой возможности распределить заданный объём памяти в буфере
  */
 void tbuf_willneed (struct tbuf* _b, size_t _required);
 

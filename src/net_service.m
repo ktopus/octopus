@@ -10,13 +10,14 @@
 #include <net_service.h>
 #include <net_service_iproto.h>
 
-#define STAT(_)                  \
-	_(NET_WORKER_STARVATION, 0 ) \
-	_(NET_CONNECTED        , 1 ) \
-	_(NET_DISCONNECTED     , 2 ) \
-	_(NET_WRITTEN          , 3 ) \
-	_(NET_READ             , 4 ) \
-	_(NET_CLIENTS          , 5 )
+#define STAT(_)                 \
+	_(NET_WORKER_STARVATION, 0) \
+	_(NET_CONNECTED        , 1) \
+	_(NET_CONNECTED_LOCAL  , 2) \
+	_(NET_DISCONNECTED     , 3) \
+	_(NET_WRITTEN          , 4) \
+	_(NET_READ             , 5) \
+	_(NET_CLIENTS          , 6)
 
 enum net_service_stat ENUM_INITIALIZER(STAT);
 static const char* const g_stat_ops[] = ENUM_STR_INITIALIZER(STAT);
@@ -28,6 +29,17 @@ net_service_stat (int _base, void* _data _unused_)
 {
 	stat_gauge_static (_base, NET_CLIENTS, g_net_ingress_cnt);
 }
+
+/**
+ * @brief Общий список всех сервисов данного процесса, которые слушают
+ *        AF_INET адреса
+ *
+ * Сервисов как правило немного, поэтому не заморачиваемся и организуем их
+ * в обычный список, только двусвязный для ускорения вставки/удаления. Поиск
+ * сервиса по адресу выполняем линейным проходом.
+ */
+static LIST_HEAD(net_service_list, net_service)
+	g_net_service_list = LIST_HEAD_INITIALIZER (g_net_service_list);
 
 static void net_service_attach (net_service* _self, net_ingress* _c);
 static void net_service_inque  (net_service* _self, net_ingress* _c);
@@ -48,6 +60,27 @@ init_with_fd:(int)_fd service:(net_service*)_s
 	net_io_setfd (self, _fd);
 	net_service_attach ((m_service = _s), self);
 
+	say_info ("%s: peer connected: %s", __func__, net_fd_name (net_io_getfd (self)));
+	return self;
+}
+
+-(id)
+init_with_io:(net_io*)_io service:(net_service*)_s
+{
+	assert (_io);
+	assert (_s);
+
+	[super init];
+	net_io_set (self, net_ingress_received, net_ingress_sended);
+
+	++g_net_ingress_cnt;
+	stat_sum_static (g_statbase, NET_CONNECTED_LOCAL, 1);
+
+	net_io_setio (self, _io);
+	net_io_setio (_io, self);
+	net_service_attach ((m_service = _s), self);
+
+	say_info ("%s: self connected: io<->io", __func__);
 	return self;
 }
 
@@ -63,6 +96,14 @@ free
 -(void)
 close
 {
+	if (net_io_getflags (self)&NET_IO_FLAGS_FD)
+		say_info ("%s: peer disconnected: %s", __func__, net_fd_name (net_io_getfd (self)));
+	else
+		say_info ("%s: self disconnected: io<->io", __func__);
+
+	//
+	// Закрываем свою сторону соединения
+	//
 	[super close];
 
 	//
@@ -86,16 +127,19 @@ net_ingress_received (net_io* _io, ssize_t _bytes)
 	assert (_io);
 
 	net_ingress* self = (net_ingress*)_io;
-
-	stat_sum_static (g_statbase, NET_READ, _bytes);
-	net_service_inque (self->m_service, self);
+	if (_bytes > 0)
+	{
+		stat_sum_static (g_statbase, NET_READ, _bytes);
+		net_service_inque (self->m_service, self);
+	}
 	return true;
 }
 
 bool
 net_ingress_sended (net_io* _io _unused_, ssize_t _bytes)
 {
-	stat_sum_static (g_statbase, NET_WRITTEN, _bytes);
+	if (_bytes > 0)
+		stat_sum_static (g_statbase, NET_WRITTEN, _bytes);
 	return true;
 }
 @end
@@ -160,6 +204,12 @@ net_service_inque (net_service* _self, net_ingress* _c)
 	//
 	if (!_c->link_process.tqe_prev)
 		TAILQ_INSERT_TAIL (&_self->m_process, _c, link_process);
+
+	//
+	// Запускаем процессинг очереди соединений в idle фазе обработки
+	// событий
+	//
+	ev_idle_start (&_self->m_process_ev1);
 }
 
 /**
@@ -189,9 +239,15 @@ net_service_influ (net_service* _self, net_ingress* _c)
 
 	//
 	// Если соединение уже находится в списке, то ничего не делаем
+	// иначе добавляем его в конец очереди
 	//
-	if (!_c->link_flush.le_prev)
-		LIST_INSERT_HEAD (&_self->m_flush, _c, link_flush);
+	if (!_c->link_flush.tqe_prev)
+		TAILQ_INSERT_TAIL (&_self->m_flush, _c, link_flush);
+
+	//
+	// Запускаем отправку данных в idle фазе обработки событий
+	//
+	ev_idle_start (&_self->m_flush_ev1);
 }
 
 /**
@@ -203,9 +259,9 @@ net_service_deflu (net_service* _self, net_ingress* _c)
 	assert (_self);
 	assert (_c);
 
-	if (_c->link_flush.le_prev)
+	if (_c->link_flush.tqe_prev)
 	{
-		LIST_REMOVE (_c, link_flush);
+		TAILQ_REMOVE (&_self->m_flush, _c, link_flush);
 		bzero (&_c->link_flush, sizeof (_c->link_flush));
 	}
 }
@@ -404,10 +460,8 @@ net_service_getworker (net_service* _self)
  * @brief Процессинг очереди соединений
  */
 static void
-net_service_process (ev_prepare* _ev, int _events _unused_)
+net_service_process (net_service* _self)
 {
-	net_service* self = container_of (_ev, net_service, m_process_ev);
-
 	//
 	// Список соединений, которым не хватило исполнителей на данном
 	// цикле процессинга
@@ -433,13 +487,13 @@ net_service_process (ev_prepare* _ev, int _events _unused_)
 	// cfg.input_process_limit соединений
 	//
 	int plimit = cfg.input_process_limit;
-	while (!TAILQ_EMPTY (&self->m_process) && (plimit-- > 0))
+	while (!TAILQ_EMPTY (&_self->m_process) && (plimit-- > 0))
 	{
 		//
 		// Извлекаем первое соединение из начала очереди
 		//
-		net_ingress* io = TAILQ_FIRST (&self->m_process);
-		net_service_deque (self, io);
+		net_ingress* io = TAILQ_FIRST (&_self->m_process);
+		net_service_deque (_self, io);
 
 		//
 		// Если соединение отключили от сервиса, то удаляем его из
@@ -447,8 +501,8 @@ net_service_process (ev_prepare* _ev, int _events _unused_)
 		//
 		if (!io->m_service)
 		{
-			net_service_deflu  (self, io);
-			net_service_detach (self, io);
+			net_service_deflu  (_self, io);
+			net_service_detach (_self, io);
 			continue;
 		}
 
@@ -487,15 +541,15 @@ net_service_process (ev_prepare* _ev, int _events _unused_)
 			f = 0;
 			@try
 			{
-				if (self->m_preprocess)
-					f = self->m_preprocess (self, io);
+				if (_self->m_preprocess)
+					f = _self->m_preprocess (_self, io);
 				else
-					f = net_service_preprocess0 (self, io);
+					f = net_service_preprocess0 (_self, io);
 			}
 			@catch (Error* e)
 			{
 				say_error ("%s: %s %s, connection to %s closed", __func__,
-						   self->m_name, [e reason], net_fd_name (net_io_getfd (io)));
+						   _self->m_name, [e reason], net_fd_name (net_io_getfd (io)));
 
 				[e release];
 				[io close];
@@ -503,7 +557,7 @@ net_service_process (ev_prepare* _ev, int _events _unused_)
 			@catch (...)
 			{
 				say_error ("%s: %s unknown exception, connection to %s closed",
-						   __func__, self->m_name, net_fd_name (net_io_getfd (io)));
+						   __func__, _self->m_name, net_fd_name (net_io_getfd (io)));
 
 				[io close];
 			}
@@ -516,9 +570,9 @@ net_service_process (ev_prepare* _ev, int _events _unused_)
 				//
 				// Если разрешён запуск исполнителей
 				//
-				if (self->m_wlimit > 0)
+				if (_self->m_wlimit > 0)
 				{
-					Fiber* w = net_service_getworker (self);
+					Fiber* w = net_service_getworker (_self);
 					if (!w)
 					{
 						//
@@ -527,7 +581,7 @@ net_service_process (ev_prepare* _ev, int _events _unused_)
 						//
 						if (wcount++ == 0)
 							say_warn ("%s: %s limit of workers exceeded (%d)", __func__,
-									  self->m_name, self->m_wlimit);
+									  _self->m_name, _self->m_wlimit);
 						stat_sum_static (g_statbase, NET_WORKER_STARVATION, 1);
 
 						//
@@ -567,7 +621,7 @@ net_service_process (ev_prepare* _ev, int _events _unused_)
 				{
 					say_error ("%s: %s preprocess return NET_SERVICE_POSTPROCESS but no "
 							   "workers allowed (%d), connection to %s closed", __func__,
-							   self->m_name, self->m_wlimit, net_fd_name (net_io_getfd (io)));
+							   _self->m_name, _self->m_wlimit, net_fd_name (net_io_getfd (io)));
 					//
 					// Закрываем соединение
 					//
@@ -585,11 +639,9 @@ net_service_process (ev_prepare* _ev, int _events _unused_)
 		// Добавляем в расписание отправку накопленных данных
 		//
 		// Схема с принудительной отправкой данных оказалась заметно быстрее
-		// схемы с отправкой по готовности сокета. Возможно это связано с тем
-		// что в этом случае нет дополнительных системных вызовов для слежения
-		// за сокетами
+		// схемы с отправкой по готовности сокета
 		//
-		net_service_influ (self, io);
+		net_service_influ (_self, io);
 
 		//
 		// Если препроцессор всё ещё просит дополнительной обработки для
@@ -597,7 +649,7 @@ net_service_process (ev_prepare* _ev, int _events _unused_)
 		// одном из следующих циклов
 		//
 		if (f&NET_SERVICE_PROCESS_AGAIN)
-			net_service_inque (self, io);
+			net_service_inque (_self, io);
 
 		//
 		// Проверяем входной буфер и если он полностью опустошён то сбрасываем
@@ -611,23 +663,79 @@ net_service_process (ev_prepare* _ev, int _events _unused_)
 	// Снова помещаем отложенные соединения в очередь для обработки
 	// в следующем цикле
 	//
-	TAILQ_CONCAT (&self->m_process, &delayed, link_process);
+	TAILQ_CONCAT (&_self->m_process, &delayed, link_process);
+
+	//
+	// Отключаем процессинг в idle-фазе обработки событий если все соединения из
+	// очереди были обработаны или не хватает свободных обработчиков
+	//
+	// При нехватке обработчиков таким образом даём им больше времени для
+	// завершения работы. Если обработчиков не хватает крутить здесь пустые
+	// циклы нет никакого смысла, лучше просто немного подождать. Заодно это
+	// немного притормозит клиентов, чтобы они не забивали octopus запросами
+	//
+	if (TAILQ_EMPTY (&_self->m_process) || (wcount > 0))
+		ev_idle_stop (&_self->m_process_ev1);
+}
+
+/**
+ * @brief Процессинг очереди соединений в prepare-фазе
+ */
+static void
+net_service_process0 (ev_prepare* _ev, int _events _unused_)
+{
+	net_service_process (container_of (_ev, net_service, m_process_ev0));
+}
+
+/**
+ * @brief Процессинг очереди соединений в idle-фазе
+ */
+static void
+net_service_process1 (ev_idle* _ev, int _events _unused_)
+{
+	net_service_process (container_of (_ev, net_service, m_process_ev1));
 }
 
 /**
  * @brief Отправка данных клиентам
  */
 static void
-net_service_flush (ev_prepare* _ev, int _events _unused_)
+net_service_flush (net_service* _self)
 {
-	net_service* self = container_of (_ev, net_service, m_flush_ev);
+	assert (_self);
 
-	while (!LIST_EMPTY (&self->m_flush))
+	int plimit = cfg.input_process_limit;
+	while (!TAILQ_EMPTY (&_self->m_flush) && (plimit-- > 0))
 	{
-		net_ingress* io = LIST_FIRST (&self->m_flush);
-		net_service_deflu (self, io);
+		net_ingress* io = TAILQ_FIRST (&_self->m_flush);
+		net_service_deflu (_self, io);
 		net_io_flush (io);
 	}
+
+	//
+	// Отключаем отправку данных в idle-фазе обработки событий
+	// если вся очередь была полностью отправлена
+	//
+	if (TAILQ_EMPTY (&_self->m_flush))
+		ev_idle_stop (&_self->m_flush_ev1);
+}
+
+/**
+ * @brief Отправка данных клиентам из prepare-фазы
+ */
+static void
+net_service_flush0 (ev_prepare* _ev, int _events _unused_)
+{
+	net_service_flush (container_of (_ev, net_service, m_flush_ev0));
+}
+
+/**
+ * @brief Отправка данных клиентам из idle-фазы
+ */
+static void
+net_service_flush1 (ev_idle* _ev, int _events _unused_)
+{
+	net_service_flush (container_of (_ev, net_service, m_flush_ev1));
 }
 
 /**
@@ -639,7 +747,7 @@ net_service_accept (int _fd, void* _data)
 	assert (_data);
 
 	net_service* self = _data;
-	[self accept:_fd];
+	[self accept_with_fd:_fd];
 }
 
 -(id)
@@ -648,6 +756,19 @@ init_with_addr:(const char*)_addr workers:(int)_wlimit
 	assert (_addr);
 
 	[super init];
+
+	//
+	// Запоминаем собственный адрес
+	//
+	if (_addr)
+	{
+		struct sockaddr_storage addr;
+		if (atosaddr (_addr, (struct sockaddr*)&addr) == 0)
+		{
+			if (addr.ss_family == AF_INET)
+				memcpy (&m_addr, (struct sockaddr_in*)&addr, sizeof (m_addr));
+		}
+	}
 
 	//
 	// Устанавливаем лимит
@@ -678,20 +799,22 @@ init_with_addr:(const char*)_addr workers:(int)_wlimit
 	// Настраиваем процессинг очереди соединений
 	//
 	TAILQ_INIT (&m_process);
-	ev_prepare_init (&m_process_ev, (void*)net_service_process);
-	ev_prepare_start (&m_process_ev);
+	ev_idle_init (&m_process_ev1, net_service_process1);
+	ev_prepare_init (&m_process_ev0, net_service_process0);
+	ev_prepare_start (&m_process_ev0);
 
 	//
 	// Настраиваем отправку данных клиентам
 	//
-	// Установка приоритета гарантирует, что данные будут отправлены
-	// после препроцессинга, а использование ev_prepare а не ev_check,
-	// что это будет сделано безотлагательно
+	// Установка приоритета для prepare гарантирует, что данные будут отправлены
+	// после препроцессинга в том же цикле обработки событий
 	//
-	LIST_INIT (&m_flush);
-	ev_prepare_init (&m_flush_ev, (void*)net_service_flush);
-	ev_set_priority (&m_flush_ev, EV_MINPRI);
-	ev_prepare_start (&m_flush_ev);
+	TAILQ_INIT (&m_flush);
+	ev_idle_init (&m_flush_ev1, net_service_flush1);
+	ev_set_priority (&m_flush_ev1, EV_MINPRI);
+	ev_prepare_init (&m_flush_ev0, (void*)net_service_flush0);
+	ev_set_priority (&m_flush_ev0, EV_MINPRI);
+	ev_prepare_start (&m_flush_ev0);
 
 	//
 	// Запускаем биндинг к заданному адресу и приём входящих соединений
@@ -703,6 +826,8 @@ init_with_addr:(const char*)_addr workers:(int)_wlimit
 	else
 		m_is_run = true;
 
+	if (m_addr.sin_family == AF_INET)
+		LIST_INSERT_HEAD (&g_net_service_list, self, m_link);
 	return self;
 }
 
@@ -715,15 +840,26 @@ free
 	free (m_name_acceptor);
 	free (m_name_worker);
 
+	if (m_addr.sin_family == AF_INET)
+		LIST_REMOVE (self, m_link);
+
 	return [super free];
 }
 
--(void)
-accept:(int)_fd
+-(net_io*)
+accept_with_fd:(int)_fd
 {
 	assert (_fd >= 0);
 
-	[[net_ingress alloc] init_with_fd:_fd service:self];
+	return [[net_ingress alloc] init_with_fd:_fd service:self];
+}
+
+-(net_io*)
+accept_with_io:(net_io*)_io
+{
+	assert (_io);
+
+	return [[net_ingress alloc] init_with_io:_io service:self];
 }
 
 void
@@ -733,6 +869,20 @@ net_service_set (net_service* _s, net_service_preprocess* _pre, net_service_post
 
 	_s->m_preprocess  = _pre;
 	_s->m_postprocess = _post;
+}
+
+bool
+net_service_is_run (net_service* _s)
+{
+	return _s && _s->m_is_run;
+}
+
+const struct sockaddr_in*
+net_service_addr (net_service* _s)
+{
+	assert (_s);
+
+	return &_s->m_addr;
 }
 
 const char*
@@ -782,12 +932,12 @@ net_service_stop (net_service* _self)
 	//
 	// Останавливаем отправку данных
 	//
-	ev_prepare_stop (&_self->m_flush_ev);
+	ev_prepare_stop (&_self->m_flush_ev0);
 
 	//
 	// Останавливаем процессинг соединений
 	//
-	ev_prepare_stop (&_self->m_process_ev);
+	ev_prepare_stop (&_self->m_process_ev0);
 
 	//
 	// Останавливаем приём входящих соединений
@@ -811,6 +961,21 @@ net_service_stop (net_service* _self)
 		net_service_deque  (_self, in);
 		net_service_detach (_self, in);
 	}
+}
+
+net_service*
+net_service_find (const struct sockaddr_in* _addr)
+{
+	assert (_addr);
+
+	net_service* s;
+	LIST_FOREACH (s, &g_net_service_list, m_link)
+	{
+		if (memcmp (net_service_addr (s), _addr, sizeof (*_addr)) == 0)
+			return s;
+	}
+
+	return nil;
 }
 @end
 

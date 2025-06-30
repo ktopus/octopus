@@ -86,10 +86,10 @@ static inline bool index_type_is_tree(enum index_type tp) {
 }
 
 struct index_conf {
-	char min_tuple_cardinality /* minimum required tuple cardinality */,
-	     cardinality;
+	char min_tuple_cardinality /* минимальное количество полей записи */;
+	char cardinality; /* количество полей индекса */
 	char type;
-	bool unique;
+	bool unique; /* признак уникальности индекса. В итоге все индексы уникальны */
 	bool notnull; /* будут ли индексироваться объекты с NULL значениями индексируемых
 					 полей (notnull == 0) или не будут (notnull != 0) */
 	char n;
@@ -109,10 +109,6 @@ void index_conf_merge_unique (struct index_conf* _to, struct index_conf* _from);
 void index_conf_write(struct tbuf *data, struct index_conf *c);
 void index_conf_read(struct tbuf *data, struct index_conf *c);
 void index_conf_print(struct tbuf *out, const struct index_conf *c);
-const char * index_type(enum index_type t);
-const char * index_field_type(enum index_field_type t);
-const char * index_sort_order(enum index_sort_order t);
-
 const char * index_type(enum index_type t);
 const char * index_field_type(enum index_field_type t);
 const char * index_sort_order(enum index_sort_order t);
@@ -160,63 +156,70 @@ typedef struct tnt_object* tnt_ptr;
 */
 
 @protocol BasicIndex
-- (int)eq:(struct tnt_object *)a :(struct tnt_object *)b;
-- (struct tnt_object *)find:(const char *)key;
-- (struct tnt_object *)find_obj:(struct tnt_object *)obj;
-- (struct tnt_object *)find_node:(const struct index_node *)obj;
-- (struct tnt_object *) find_key:(struct tbuf *)key_data cardinalty:(u32)key_cardinality;
-- (int) remove: (struct tnt_object *)obj;
-- (void) replace: (struct tnt_object *)obj;
-- (void) valid_object: (struct tnt_object *)obj;
+	-(int) eq:(struct tnt_object*)_a :(struct tnt_object*)_b;
+	-(struct tnt_object*) find:(const char*)_key;
+	-(struct tnt_object*) find_obj:(struct tnt_object*)_obj;
+	-(struct tnt_object*) find_node:(const struct index_node*)_node;
+	-(struct tnt_object*) find_key:(struct tbuf*)_key cardinalty:(u32)_cardinality;
+	-(int) remove: (struct tnt_object*)_obj;
+	-(void) replace: (struct tnt_object*)_obj;
+	-(void) valid_object: (struct tnt_object*)_obj;
 
-- (void)iterator_init;
-- (void)iterator_init_with_key:(struct tbuf *)key_data cardinalty:(u32)cardinality;
-- (void)iterator_init_with_object:(struct tnt_object *)obj;
-- (void)iterator_init_with_node:(const struct index_node *)node;
-- (struct tnt_object *)iterator_next;
-- (u32)size;
-- (u32)slots;
-- (size_t) bytes;
-- (u32)cardinality;
-- (void)clear;
+	-(void) iterator_init;
+	-(void) iterator_init_with_key:(struct tbuf*)_key cardinalty:(u32)_cardinality;
+	-(void) iterator_init_with_object:(struct tnt_object*)_obj;
+	-(void) iterator_init_with_node:(const struct index_node*)_node;
+	-(struct tnt_object*) iterator_next;
+	-(u32) size;
+	-(u32) slots;
+	-(size_t) bytes;
+	-(u32) cardinality;
+	-(void) clear;
 @end
 
 #define GET_NODE(obj, node) ({ dtor(obj, &node, dtor_arg); &node; })
 @interface Index: Object {
-@public
-	struct index_conf conf;
-	Index *next;
+	@public
+		struct index_conf conf;
+		Index* next;
 
-	size_t node_size;
-	index_dtor *dtor;
-	void *dtor_arg;
+		size_t node_size;
+		index_dtor* dtor;
+		void* dtor_arg;
 
-	int (*eq)(const void *a, const void *b, void *);
-	int (*compare)(const void *a, const void *b, void *);
-	void (*init_pattern)(struct tbuf *key, int cardinality,
-			     struct index_node *pattern, void *);
+		int (*eq) (const void* _a, const void* _b, void*);
+		int (*compare) (const void* _a, const void* _b, void*);
+		void (*init_pattern) (struct tbuf* _key, int _cardinality, struct index_node* _pattern, void*);
 
-	struct index_node node_a;
-	union index_field  __padding_a[7];
-	struct index_node search_pattern;
-	union index_field __tree_padding[7];
-}
+		struct index_node node_a;
+		union index_field  __padding_a[7];
 
-+ (id)new_conf:(const struct index_conf *)ic dtor:(const struct dtor_conf *)dc;
-- (id)init:(const struct index_conf *)ic dtor:(const struct dtor_conf *)dc;
-- (void) valid_object:(struct tnt_object*)obj;
-- (u32)cardinality;
-/* common method */
-- (int)eq:(struct tnt_object *)a :(struct tnt_object*)b;
-- (struct tnt_object *)find:(const char *)key;
-- (u32)size;
-- (const char *)info;
+		struct index_node search_pattern;
+		union index_field __tree_padding[7];
+	}
+
+	+ (id)new_conf:(const struct index_conf *)ic dtor:(const struct dtor_conf *)dc;
+	- (id)init:(const struct index_conf *)ic dtor:(const struct dtor_conf *)dc;
+	- (void) valid_object:(struct tnt_object*)obj;
+	- (u32)cardinality;
+
+	/* common method */
+	- (int)eq:(struct tnt_object*)_a :(struct tnt_object*)_b;
+	- (struct tnt_object*)find:(const char*)_key;
+	- (u32)size;
+	- (const char*)info;
 @end
-static inline bool index_is_hash(const Index* index) {
-	return index_type_is_hash(index->conf.type);
+
+static inline bool
+index_is_hash (const Index* _idx)
+{
+	return index_type_is_hash (_idx->conf.type);
 }
-static inline bool index_is_tree(const Index* index) {
-	return index_type_is_tree(index->conf.type);
+
+static inline bool
+index_is_tree (const Index* _idx)
+{
+	return index_type_is_tree (_idx->conf.type);
 }
 
 /**
@@ -227,44 +230,53 @@ static inline bool index_is_tree(const Index* index) {
  * отдельный протокол.
  */
 @protocol HashResize
-	-(void) resize:(u32)buckets;
+	-(void) resize:(u32)_buckets;
 @end
 
 @protocol HashIndex<BasicIndex, HashResize>
-- (struct tnt_object *) get:(u32)i;
-- (u32)  cur_iter;
-- (void) iterator_init_pos: (u32)i;
-- (void) ordered_iterator_init; /* WARNING! after this the index become corrupt! */
+	-(struct tnt_object*) get:(u32)_i;
+	-(u32) cur_iter;
+	-(void) iterator_init_pos:(u32)_i;
 @end
 
-@interface Hash : Index
-{
-	size_t iter;
-}
+@interface Hash: Index
+	{
+		size_t iter;
+	}
+
+	-(void) iterator_init;
+	-(void) iterator_init_pos:(u32)_pos;
+	-(u32) cur_iter;
 @end
 
-@interface PHash : Index
+@interface Int32Hash: Hash<HashIndex>
+	{
+		struct mh_i32_t* h;
+	}
 @end
 
-@interface CStringHash : Hash<HashIndex>
-{
-	struct mh_cstr_t *h;
-}
-@end
-@interface Int32Hash : Hash<HashIndex>
-{
-	struct mh_i32_t *h;
-}
-@end
 @interface Int64Hash: Hash<HashIndex>
-{
-	struct mh_i64_t *h;
-}
+	{
+		struct mh_i64_t* h;
+	}
 @end
+
+@interface CStringHash: Hash<HashIndex>
+	{
+		struct mh_cstr_t* h;
+	}
+@end
+
 @interface GenHash: Hash<HashIndex>
-{
-	struct mh_gen_t *h;
-}
+	{
+		struct mh_gen_t* h;
+	}
+@end
+
+@interface PHash: Hash<HashIndex>
+	{
+		struct ptr_hash* h;
+	}
 @end
 
 /* must be same as sptree_direction_t */
@@ -405,36 +417,43 @@ static inline int llexstrcmp(const void *a, const void *b)
 }
 
 static inline void
-lstr_load_prefix(union index_field *f, const u8* s, u32 len)
+lstr_load_prefix (union index_field* _f, const u8* _s, u32 _len)
 {
 	u32 p1 = 0;
 	u16 p2 = 0;
-	switch(len) {
-	case 6: p2 |= s[5];
-	case 5: p2 |= (u16)s[4]<<8;
-	case 4: p1 |= s[3];
-	case 3: p1 |= (u32)s[2]<<8;
-	case 2: p1 |= (u32)s[1]<<16;
-	case 1: p1 |= (u32)s[0]<<24;
+
+	switch (_len)
+	{
+		case 6: p2 |= ((u16)_s[5]);
+		case 5: p2 |= ((u16)_s[4]) << 8;
+
+		case 4: p1 |= ((u32)_s[3]);
+		case 3: p1 |= ((u32)_s[2]) << 8;
+		case 2: p1 |= ((u32)_s[1]) << 16;
+		case 1: p1 |= ((u32)_s[0]) << 24;
 	}
-	f->str.prefix1 = p1;
-	f->str.prefix2 = p2;
+
+	_f->str.prefix1 = p1;
+	_f->str.prefix2 = p2;
 }
 
 static inline void
-set_lstr_field(union index_field *f, u32 len, const u8* s)
+set_lstr_field (union index_field* _f, u32 _len, const u8* _s)
 {
-	f->str.len = len;
-	if (len <= 6) {
-		lstr_load_prefix(f, s, len);
-	} else {
-		lstr_load_prefix(f, s, 6);
-		if (len <= 14) {
-			f->str.data.u64 = 0;
-			memcpy(f->str.data.bytes, s+6, len - 6);
-		} else {
-			f->str.data.ptr = s+6;
-		}
+	_f->str.len      = _len;
+	_f->str.data.ptr = NULL;
+
+	if (_len <= 6)
+	{
+		lstr_load_prefix (_f, _s, _len);
+	}
+	else
+	{
+		lstr_load_prefix (_f, _s, 6);
+		if (_len <= 14)
+			memcpy (_f->str.data.bytes, _s + 6, _len - 6);
+		else
+			_f->str.data.ptr = _s + 6;
 	}
 }
 

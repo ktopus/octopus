@@ -3,8 +3,14 @@
  *
  * @author Sergey N. Yatskevich <syatskevich@mail.ru>
  */
+#include <sys/ioctl.h>
+#include <sys/socket.h>
+
+#include <cfg/octopus.h>
 #include <say.h>
 #include <net.h>
+#include <net_service.h>
+
 #include <net_egress.h>
 
 /**
@@ -56,6 +62,98 @@ net_egress_timeout (ev_timer* _ev, int _events _unused_)
 		say_info ("%s: try to connect to: %s", __func__, sintoa (&self->m_addr, NULL));
 
 		//
+		// Сначала проверяем возможность локального подключения к сервису
+		//
+		// Результаты тестирования после оптимизации работы сетевой подсистемы
+		// octopus показали, что максимальную скорость ожидаемо даёт вариант
+		// прямого соединения буферов, затем идёт вариант UNIX-pair и наихудший
+		// результат показывает вариант TCP/IP, впрочем не сильно отставая от
+		// UNIX-pair
+		//
+		// Впрочем я оставил все варианты для дальнейших экспериментов
+		//
+		if ((self->m_addr.sin_family == AF_INET) && ((cfg.net_egress_local == 1) || (cfg.net_egress_local == 2)))
+		{
+			//
+			// Ищем локальный сервис для заданного адреса
+			//
+			net_service* s = net_service_find (&self->m_addr);
+			//
+			// Если такой сервис запущен
+			//
+			if (net_service_is_run (s))
+			{
+				switch (cfg.net_egress_local)
+				{
+					//
+					// Соединяем себя с сервисом через UNIX-пару
+					//
+					case 1:
+					{
+						//
+						// Создаём связанную пару сокетов
+						//
+						int socks[2];
+						if (socketpair (AF_UNIX, SOCK_STREAM, 0, socks) < 0)
+						{
+							say_syserror ("%s: can't pair sockets", __func__);
+							[self close];
+							return;
+						}
+
+						//
+						// Настраиваем сокеты для неблокирующегося ввода/вывода
+						//
+						int opt = 1;
+						if (ioctl (socks[0], FIONBIO, &opt) < 0)
+						{
+							say_syserror ("%s: can't set socket [0] into NONBLOCK mode", __func__);
+							close (socks[0]);
+							close (socks[1]);
+							[self close];
+							return;
+						}
+						if (ioctl (socks[1], FIONBIO, &opt) < 0)
+						{
+							say_syserror ("%s: can't set socket [1] into NONBLOCK mode", __func__);
+							close (socks[0]);
+							close (socks[1]);
+							[self close];
+							return;
+						}
+
+						//
+						// Соединяемся через сокеты с сервисом
+						//
+						[s accept_with_fd:socks[0]];
+						net_io_setfd (self, socks[1]);
+						say_info ("%s: connected locally by UNIX pair to: %s", __func__, net_sin_name (&self->m_addr));
+						break;
+					}
+
+					//
+					// Соединяем себя с сервисом напрямую минуя сетевую подсистему
+					// операционной системы
+					//
+					default:
+						[s accept_with_io:self];
+						say_info ("%s: connected locally io<->io to: %s", __func__, net_sin_name (&self->m_addr));
+						break;
+				}
+
+				//
+				// Финализируем подключение
+				//
+				net_egress_close (self, false);
+
+				//
+				// Соединение установлено
+				//
+				return;
+			}
+		}
+
+		//
 		// Запускаем процесс соединения с адресом
 		//
 		self->m_connection = preconnect (&self->m_addr);
@@ -93,7 +191,7 @@ net_egress_timeout (ev_timer* _ev, int _events _unused_)
  * @brief Обработчик событий готовности сокета для работы
  */
 static void
-net_egress_ready (ev_io* _ev, int _events _unused_)
+net_egress_ready_fd (ev_io* _ev, int _events _unused_)
 {
 	assert (_ev);
 	assert (_ev->fd >= 0);
@@ -115,9 +213,13 @@ net_egress_ready (ev_io* _ev, int _events _unused_)
 	//
 	// Соединение установлено, начинаем работу
 	//
-	say_info ("%s: connected to:%s", __func__, net_fd_name (self->m_connection));
 	net_io_setfd (self, self->m_connection);
+	//
+	// Финализируем подключение
+	//
 	net_egress_close (self, false);
+
+	say_info ("%s: connected to: %s", __func__, net_fd_name (net_io_getfd (self)));
 }
 
 -(id)
@@ -130,7 +232,7 @@ init_with_addr:(const struct sockaddr_in*)_addr
 	m_connection = -1;
 	m_addr       = *_addr;
 	ev_init (&m_timeout, net_egress_timeout);
-	ev_init (&m_ready  , net_egress_ready);
+	ev_init (&m_ready  , net_egress_ready_fd);
 
 	//
 	// Сразу запускаем установку соединения

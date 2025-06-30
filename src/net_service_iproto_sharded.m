@@ -646,6 +646,16 @@ init_with_fd:(int)_fd service:(net_service_iproto_sharded*)_s
 }
 
 -(id)
+init_with_io:(net_io*)_io service:(net_service_iproto_sharded*)_s
+		ctx:(const struct iproto_shard_translate_t*)_ctx
+{
+	[super init_with_io:_io service:_s];
+
+	iproto_shards_translate_retain (net_io_wbuf (self)->ctx = _ctx);
+	return self;
+}
+
+-(id)
 free
 {
 	iproto_shards_translate_release (net_io_wbuf (self)->ctx);
@@ -673,12 +683,20 @@ init_with_addr:(const char*)_addr workers:(int)_wlimit
 	return self;
 }
 
--(void)
-accept:(int)_fd
+-(net_io*)
+accept_with_fd:(int)_fd
 {
 	assert (_fd >= 0);
 
-	[[net_ingress_iproto_sharded alloc] init_with_fd:_fd service:self ctx:NULL];
+	return [[net_ingress_iproto_sharded alloc] init_with_fd:_fd service:self ctx:NULL];
+}
+
+-(net_io*)
+accept_with_io:(net_io*)_io
+{
+	assert (_io);
+
+	return [[net_ingress_iproto_sharded alloc] init_with_io:_io service:self ctx:NULL];
 }
 @end
 

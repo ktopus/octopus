@@ -16,10 +16,11 @@
 	_(IPROTO_BLOCK_OP         , 2) \
 	_(IPROTO_BLOCK_OP_TIME    , 3) \
 	_(IPROTO_CONNECTED        , 4) \
-	_(IPROTO_DISCONNECTED     , 5) \
-	_(IPROTO_WRITTEN          , 6) \
-	_(IPROTO_READ             , 7) \
-	_(IPROTO_CLIENTS          , 8)
+	_(IPROTO_CONNECTED_LOCAL  , 5) \
+	_(IPROTO_DISCONNECTED     , 6) \
+	_(IPROTO_WRITTEN          , 7) \
+	_(IPROTO_READ             , 8) \
+	_(IPROTO_CLIENTS          , 9)
 
 enum net_service_iproto_stat ENUM_INITIALIZER(STAT);
 static const char* const g_stat_ops[] = ENUM_STR_INITIALIZER(STAT);
@@ -58,6 +59,19 @@ init_with_fd:(int)_fd service:(net_service_iproto*)_s
 }
 
 -(id)
+init_with_io:(net_io*)_io service:(net_service_iproto*)_s
+{
+	++g_net_ingress_iproto_cnt;
+	stat_sum_static (g_statbase, IPROTO_CONNECTED_LOCAL, 1);
+
+	[super init_with_io:_io service:_s];
+	net_io_set (self, net_ingress_iproto_received, net_ingress_iproto_sended);
+
+	LIST_INIT (&m_waiting);
+	return self;
+}
+
+-(id)
 free
 {
 	stat_sum_static (g_statbase, IPROTO_DISCONNECTED, 1);
@@ -80,7 +94,7 @@ net_ingress_iproto_received (net_io* _io, ssize_t _bytes)
 {
 	assert (_io);
 
-	if (!net_ingress_received (_io, _bytes))
+	if (!net_ingress_received (_io, _bytes) || (_bytes <= 0))
 		return false;
 
 	stat_sum_static (g_statbase, IPROTO_READ, _bytes);
@@ -111,7 +125,7 @@ net_ingress_iproto_sended (net_io* _io, ssize_t _bytes)
 {
 	assert (_io);
 
-	if (!net_ingress_sended (_io, _bytes))
+	if (!net_ingress_sended (_io, _bytes) || (_bytes <= 0))
 		return false;
 
 	stat_sum_static (g_statbase, IPROTO_WRITTEN, _bytes);
@@ -523,12 +537,20 @@ free
 	return [super free];
 }
 
--(void)
-accept:(int)_fd
+-(net_io*)
+accept_with_fd:(int)_fd
 {
 	assert (_fd >= 0);
 
-	[[net_ingress_iproto alloc] init_with_fd:_fd service:self];
+	return [[net_ingress_iproto alloc] init_with_fd:_fd service:self];
+}
+
+-(net_io*)
+accept_with_io:(net_io*)_io
+{
+	assert (_io);
+
+	return [[net_ingress_iproto alloc] init_with_io:_io service:self];
 }
 
 const struct net_service_iproto_d*

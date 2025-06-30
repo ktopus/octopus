@@ -208,7 +208,7 @@ octopus_ev_cb_invoke (void* _w, int _revents)
 		if (fiber_flags (f)&FIBER_FLAGS_CRITICAL)
 		{
 			say_error ("%s: there is an event, that associated with fiber in critical phase. "
-					   "Probable there is a bug at %s", __func__, w->cb_src);
+					   "Probably there is a bug at %s", __func__, w->cb_src);
 			return;
 		}
 

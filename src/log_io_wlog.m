@@ -1506,6 +1506,7 @@ init_with_wstate:(const struct wlog_state*)_wstate
 	// с дочерним процессом
 	//
 	net_io_setfd (self, m_wlog_pipe.fd);
+
 	return self;
 }
 

@@ -703,7 +703,7 @@ tcp_acceptor (va_list _ap)
 	//
 	// Тип сокета
 	//
-	int af_inet = ((struct sockaddr *)&saddr)->sa_family == AF_INET;
+	int af_inet = ((struct sockaddr*)&saddr)->sa_family == AF_INET;
 	@try
 	{
 		//

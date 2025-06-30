@@ -31,204 +31,202 @@
 #import <pickle.h>
 #include <third_party/qsort_arg.h>
 
-
 typedef const void* lstr;
 typedef const void* cstr;
 
-/* All hashes use same layout
-   {
-      mh_val_t obj;
-      mh_key_t key;
-   }
-*/
+//
+// All hashes use same layout
+// {
+//     mh_val_t obj;
+//     mh_key_t key;
+// }
+//
 
+//
+// FIXME: при включении этой опции при активной модификации хэша в процессе
+//        инкрементального изменения размера возникает попытка изменить размер
+//        уже shadow хэша, что приводит к падению программы (сейчас на assert)
+//
+// Без этой опции на больших хэшах могут возникать тормоза на копировании
+// большого количества объектов
+//
 #define MH_INCREMENTAL_RESIZE 1
+
+//
+// Сгенерированные функции хэш-таблиц будут доступны только в рамках данного
+// файла
+//
 #define MH_STATIC 1
 
-#define mh_var_slot(h,i) ((typeof((h)->slots))((char *)(h)->slots + (i) * mh_slot_size(h)))
+#define mh_var_slot(_h, _i) ((typeof ((_h)->slots))((char*)(_h)->slots + (_i)*mh_slot_size (_h)))
 
 #define mh_may_skip 1
 #define mh_name _i32
 #define mh_slot_t struct index_node
-#define mh_slot_key(h, slot) (slot)->key.u32
-#define mh_slot_val(slot) (slot)->obj
-#define mh_slot_size(h) (sizeof(void *) + sizeof(u32))
+#define mh_slot_key(_h, _slot) (_slot)->key.u32
+#define mh_slot_val(_slot) (_slot)->obj
+#define mh_slot_size(_h) (sizeof (void*) + sizeof (u32))
 #define mh_slot mh_var_slot
 #include <mhash.h>
-#undef mh_slot_t
-#undef mh_slot_key
 
 #define mh_name _i64
 #define mh_slot_t struct index_node
-#define mh_slot_key(h, slot) (slot)->key.u64
-#define mh_slot_val(slot) (slot)->obj
-#define mh_slot_size(h) (sizeof(void *) + sizeof(u64))
+#define mh_slot_key(_h, _slot) (_slot)->key.u64
+#define mh_slot_val(_slot) (_slot)->obj
+#define mh_slot_size(_h) (sizeof (void*) + sizeof (u64))
 #define mh_slot mh_var_slot
-#define mh_hash(h, a) ({ (uint32_t)((a)>>33^(a)^(a)<<11); })
+#define mh_hash(_h, _a) ({ (uint32_t)((_a)>>33^(_a)^(_a)<<11); })
 #include <mhash.h>
-
 
 #include <third_party/murmur_hash2.c>
 #define mh_name _cstr
 #define mh_slot_t struct index_node
-#define mh_slot_key(h, slot) (slot)->key.ptr
-#define mh_slot_val(slot) (slot)->obj
-#define mh_slot_size(h) (sizeof(void *) + sizeof(void *))
+#define mh_slot_key(_h, _slot) (_slot)->key.ptr
+#define mh_slot_val(_slot) (_slot)->obj
+#define mh_slot_size(_h) (sizeof (void*) + sizeof (void*))
 #define mh_slot mh_var_slot
-#define mh_hash(h, key) ({ MurmurHash2((key), strlen(key), 13); })
-#define mh_eq(h, a, b) ({ strcmp((a), (b)) == 0; })
+#define mh_hash(_h, _key) ({ MurmurHash2 ((_key), strlen (_key), 13); })
+#define mh_eq(_h, _a, _b) ({ strcmp ((_a), (_b)) == 0; })
 #include <mhash.h>
 
-
 @implementation Hash
-- (void)
+-(void)
 iterator_init
 {
 	iter = 0;
 }
 
-- (void)
-iterator_init_pos: (u32)pos
+-(void)
+iterator_init_pos:(u32)_pos
 {
-	iter = pos;
+	iter = _pos;
 }
-- (u32)
+
+-(u32)
 cur_iter
 {
 	return iter;
 }
 @end
 
-#define DEFINE_METHODS(type)						\
-- (id)									\
-init:(struct index_conf *)ic dtor:(const struct dtor_conf *)dc          \
-{									\
-	[super init:ic dtor:dc];					\
-	h = mh_##type##_init(xrealloc);					\
-	return self;							\
-}									\
-- (void)								\
-clear									\
-{									\
-	mh_##type##_clear(h);						\
-}									\
-- (id)									\
-free									\
-{									\
-	mh_##type##_destroy(h);						\
-	return [super free];						\
-}									\
-- (struct tnt_object *)							\
-get:(u32)i								\
-{									\
-	if (i >= mh_end(h) || !mh_##type##_slot_occupied(h, i))		\
-		return NULL;						\
-	return mh_##type##_value(h, i);					\
-}									\
-- (void)								\
-resize:(u32)buckets							\
-{									\
-	mh_##type##_start_resize(h, buckets);				\
-}									\
-- (struct tnt_object *)							\
-find_obj:(struct tnt_object *)obj					\
-{									\
-	struct index_node *node_ = GET_NODE(obj, node_a);		\
-	u32 k = mh_##type##_sget(h, (void *)node_);			\
-	if (k != mh_end(h)) 						\
-		return mh_##type##_value(h, k);				\
-	return NULL;							\
-}									\
-- (struct tnt_object *)							\
-find_node:(const struct index_node *)node				\
-{									\
-	u32 k = mh_##type##_sget(h, (void *)node);			\
-	if (k != mh_end(h)) 						\
-		return mh_##type##_value(h, k);				\
-	return NULL;							\
-}									\
-- (void)								\
-replace:(struct tnt_object *)obj					\
-{									\
-	struct index_node *node_ = GET_NODE(obj, node_a);		\
-        mh_##type##_sput(h, (void *)node_, NULL);			\
-}									\
-- (int)									\
-remove:(struct tnt_object *)obj						\
-{									\
-	struct index_node *node_ = GET_NODE(obj, node_a);		\
-	u32 k = mh_##type##_sget(h, (void *)node_);			\
-	if (k != mh_end(h)) {						\
-		node_->obj = NULL;					\
-		mh_##type##_del(h, k);					\
-		return 1;						\
-	}								\
-	return 0;							\
-}									\
-- (void)								\
-iterator_init_with_object:(struct tnt_object *)obj			\
-{									\
-	struct index_node *node_ = GET_NODE(obj, node_a);		\
-	iter = mh_##type##_sget(h, (void *)node_);			\
-}									\
-- (void)								\
-iterator_init_with_node:(const struct index_node *)node			\
-{									\
-	iter = mh_##type##_sget(h, (void *)node);			\
-}									\
-- (struct tnt_object *)							\
-iterator_next								\
-{									\
-	for (; iter < mh_end(h); iter++) {				\
-		if (!mh_##type##_slot_occupied(h, iter))		\
-			continue;					\
-		return mh_##type##_value(h, iter++);			\
-	}								\
-	return NULL;							\
-}									\
-- (void)								\
-ordered_iterator_init							\
-{									\
-	int j = 0;							\
-	[self iterator_init];						\
-	/* assert(j + 1 == ..) assumes that hash has at least one elem */ \
-	if (mh_size(h) == 0)						\
-		return;							\
-	for (int i = 1; i < mh_end(h); i++) {				\
-		if (!mh_##type##_slot_occupied(h, i))			\
-			continue;					\
-		while (mh_##type##_slot_occupied(h, j) && j < i)	\
-			j++;						\
-		if (j == i)						\
-			continue;					\
-		assert(!mh_##type##_slot_occupied(h, j));		\
-		mh_##type##_slot_move(h, j, i);				\
-	}								\
-	assert(j + 1 == mh_size(h));					\
-	qsort_arg(h->slots, mh_size(h), node_size, compare, self);	\
-}									\
-- (u32) size { return mh_size(h); }					\
-- (u32) slots { return mh_end(h); }					\
-- (size_t) bytes { return mh_##type##_bytes(h); }
-
-
-@implementation Int32Hash
-DEFINE_METHODS(i32)
-
-- (int)
-eq:(struct tnt_object *)obj_a :(struct tnt_object *)obj_b
-{
-	struct index_node node_b;
-	struct index_node *na = GET_NODE(obj_a, node_a),
-			  *nb = GET_NODE(obj_b, node_b);
-	return na->key.u32 == nb->key.u32;
+/**
+ * @brief Шаблон реализации базовых методов для целочисленных хэшей
+ */
+#define DEFINE_METHODS(_type)                                      \
+-(id)                                                              \
+init:(struct index_conf*)_ic dtor:(const struct dtor_conf*)_dc     \
+{                                                                  \
+	[super init:_ic dtor:_dc];                                     \
+	h = mh_##_type##_init (xrealloc);                              \
+	return self;                                                   \
+}                                                                  \
+-(void)                                                            \
+clear                                                              \
+{                                                                  \
+	mh_##_type##_clear (h);                                        \
+}                                                                  \
+-(id)                                                              \
+free                                                               \
+{                                                                  \
+	mh_##_type##_destroy (h);                                      \
+	return [super free];                                           \
+}                                                                  \
+-(struct tnt_object*)                                              \
+get:(u32)_i                                                        \
+{                                                                  \
+	if ((_i >= mh_end (h)) || !mh_##_type##_slot_occupied (h, _i)) \
+		return NULL;                                               \
+	return mh_##_type##_value (h, _i);                             \
+}                                                                  \
+-(void)                                                            \
+resize:(u32)_buckets                                               \
+{                                                                  \
+	mh_##_type##_start_resize (h, _buckets);                       \
+}                                                                  \
+-(struct tnt_object*)                                              \
+find_obj:(struct tnt_object*)_obj                                  \
+{                                                                  \
+	struct index_node* node = GET_NODE (_obj, node_a);             \
+	u32 k = mh_##_type##_sget (h, (void*)node);                    \
+	if (k != mh_end (h))                                           \
+		return mh_##_type##_value (h, k);                          \
+	return NULL;                                                   \
+}                                                                  \
+-(struct tnt_object*)                                              \
+find_node:(const struct index_node*)_node                          \
+{                                                                  \
+	u32 k = mh_##_type##_sget (h, (void*)_node);                   \
+	if (k != mh_end (h))                                           \
+		return mh_##_type##_value (h, k);                          \
+	return NULL;                                                   \
+}                                                                  \
+-(void)                                                            \
+replace:(struct tnt_object*)_obj                                   \
+{                                                                  \
+	struct index_node* node = GET_NODE (_obj, node_a);             \
+	mh_##_type##_sput (h, (void*)node, NULL);                      \
+}                                                                  \
+-(int)                                                             \
+remove:(struct tnt_object*)_obj                                    \
+{                                                                  \
+	struct index_node* node = GET_NODE (_obj, node_a);             \
+	u32 k = mh_##_type##_sget (h, (void*)node);                    \
+	if (k != mh_end (h))                                           \
+	{                                                              \
+		node->obj = NULL;                                          \
+		mh_##_type##_del (h, k);                                   \
+		return 1;                                                  \
+	}                                                              \
+	return 0;                                                      \
+}                                                                  \
+-(void)                                                            \
+iterator_init_with_object:(struct tnt_object*)_obj                 \
+{                                                                  \
+	struct index_node* node = GET_NODE (_obj, node_a);             \
+	iter = mh_##_type##_sget (h, (void*)node);                     \
+}                                                                  \
+-(void)                                                            \
+iterator_init_with_node:(const struct index_node*)_node            \
+{                                                                  \
+	iter = mh_##_type##_sget (h, (void*)_node);                    \
+}                                                                  \
+-(struct tnt_object*)                                              \
+iterator_next                                                      \
+{                                                                  \
+	for (; iter < mh_end (h); ++iter)                              \
+	{                                                              \
+		if (!mh_##_type##_slot_occupied (h, iter))                 \
+			continue;                                              \
+		return mh_##_type##_value (h, iter++);                     \
+	}                                                              \
+	return NULL;                                                   \
+}                                                                  \
+-(u32)                                                             \
+size                                                               \
+{                                                                  \
+	return mh_size (h);                                            \
+}                                                                  \
+-(u32)                                                             \
+slots                                                              \
+{                                                                  \
+	return mh_end (h);                                             \
+}                                                                  \
+-(size_t)                                                          \
+bytes                                                              \
+{                                                                  \
+	return mh_##_type##_bytes (h);                                 \
 }
 
--(struct tnt_object*)
-find_key:(struct tbuf*)_key cardinalty:(u32)_cardinality
+/**
+ * @brief Прочитать заданный ключ как 32-х битное целое
+ */
+static i32
+key2num32 (struct tbuf* _key, u32 _cardinality)
 {
+	assert (_key);
+
 	if (_cardinality != 1)
-		index_raise ("hashed key has cardinality != 1");
+		index_raise ("hash cardinality must match key cardinality");
 
 	u32 ksize = read_varint32 (_key);
 	switch (ksize)
@@ -258,52 +256,17 @@ find_key:(struct tbuf*)_key cardinalty:(u32)_cardinality
 			break;
 	}
 
-	u32 k = mh_i32_get (h, num);
-	if (k != mh_end (h))
-		return mh_i32_value (h, k);
-	return NULL;
+	return num;
 }
 
-- (struct tnt_object *)
-find:(const char *)key
-{
-	i32 num = *(i32 *)key;
-	u32 k = mh_i32_get(h, num);
-	if (k != mh_end(h))
-		return mh_i32_value(h, k);
-	return NULL;
-}
-
-- (void)
-iterator_init_with_key:(struct tbuf *)key_data cardinalty:(u32)cardinality
-{
-	if (cardinality != 1)
-		index_raise("cardinality too big");
-	u32 len = read_varint32(key_data);
-	if (len != sizeof(i32))
-		index_raise("key is not u32");
-	iter = mh_i32_get(h, read_u32(key_data));
-}
-
-@end
-
-@implementation Int64Hash
-DEFINE_METHODS(i64)
-
-- (int)
-eq:(struct tnt_object *)obj_a :(struct tnt_object *)obj_b
-{
-	struct index_node node_b;
-	struct index_node *na = GET_NODE(obj_a, node_a),
-			  *nb = GET_NODE(obj_b, node_b);
-	return na->key.u64 == nb->key.u64;
-}
-
--(struct tnt_object*)
-find_key:(struct tbuf*)_key cardinalty:(u32)_cardinality
+/**
+ * @brief Прочитать заданный ключ как 64-х битное целое
+ */
+static i64
+key2num64 (struct tbuf* _key, u32 _cardinality)
 {
 	if (_cardinality != 1)
-		index_raise ("hashed key has cardinality != 1");
+		index_raise ("hash cardinality must match key cardinality");
 
 	u32 ksize = read_varint32 (_key);
 	switch (ksize)
@@ -338,265 +301,336 @@ find_key:(struct tbuf*)_key cardinalty:(u32)_cardinality
 			break;
 	}
 
+	return num;
+}
+
+@implementation Int32Hash
+DEFINE_METHODS (i32)
+
+-(int)
+eq:(struct tnt_object*)_obj_a :(struct tnt_object*)_obj_b
+{
+	struct index_node node_b;
+	struct index_node* na = GET_NODE (_obj_a, node_a);
+	struct index_node* nb = GET_NODE (_obj_b, node_b);
+
+	return na->key.u32 == nb->key.u32;
+}
+
+-(struct tnt_object*)
+find:(const char*)_key
+{
+	i32 num = *(i32*)_key;
+	u32 k = mh_i32_get (h, num);
+	if (k != mh_end (h))
+		return mh_i32_value (h, k);
+
+	return NULL;
+}
+
+-(struct tnt_object*)
+find_key:(struct tbuf*)_key cardinalty:(u32)_cardinality
+{
+	i32 num = key2num32 (_key, _cardinality);
+	u32 k = mh_i32_get (h, num);
+	if (k != mh_end (h))
+		return mh_i32_value (h, k);
+	return NULL;
+}
+
+-(void)
+iterator_init_with_key:(struct tbuf*)_key cardinalty:(u32)_cardinality
+{
+	i32 num = key2num32 (_key, _cardinality);
+	iter = mh_i32_get (h, num);
+}
+@end
+
+@implementation Int64Hash
+DEFINE_METHODS (i64)
+
+-(int)
+eq:(struct tnt_object*)_obj_a :(struct tnt_object*)_obj_b
+{
+	struct index_node node_b;
+	struct index_node* na = GET_NODE (_obj_a, node_a);
+	struct index_node* nb = GET_NODE (_obj_b, node_b);
+
+	return na->key.u64 == nb->key.u64;
+}
+
+-(struct tnt_object*)
+find:(const char*)_key
+{
+	i64 num = *(i64*)_key;
 	u32 k = mh_i64_get (h, num);
 	if (k != mh_end (h))
 		return mh_i64_value (h, k);
 	return NULL;
 }
 
-- (struct tnt_object *)
-find:(const char *)key
+-(struct tnt_object*)
+find_key:(struct tbuf*)_key cardinalty:(u32)_cardinality
 {
-	i64 num = *(i64 *)key;
-	u32 k = mh_i64_get(h, num);
-	if (k != mh_end(h))
-		return mh_i64_value(h, k);
+	i64 num = key2num64 (_key, _cardinality);
+	u32 k = mh_i64_get (h, num);
+	if (k != mh_end (h))
+		return mh_i64_value (h, k);
 	return NULL;
 }
 
-- (void)
-iterator_init_with_key:(struct tbuf *)key_data cardinalty:(u32)cardinality
+-(void)
+iterator_init_with_key:(struct tbuf*)_key cardinalty:(u32)_cardinality
 {
-	if (cardinality != 1)
-		index_raise("cardinality too big");
-	u32 len = read_varint32(key_data);
-	if (len != sizeof(i64))
-		index_raise("key is not i64");
-	iter = mh_i64_get(h, read_u64(key_data));
+	i64 num = key2num64 (_key, _cardinality);
+	iter = mh_i64_get (h, num);
 }
-
 @end
 
 @implementation CStringHash
-DEFINE_METHODS(cstr)
+DEFINE_METHODS (cstr)
 
-- (id)
-init:(void *)ic
+-(id)
+init:(void*)_ic
 {
+	(void)_ic;
 	[super init];
-	(void)ic;
-	h = mh_cstr_init(xrealloc);
-	node_size = sizeof(struct tnt_object *) + sizeof(cstr);
-	compare = (index_cmp)cstr_compare;
+
+	h         = mh_cstr_init (xrealloc);
+	node_size = sizeof (struct tnt_object*) + sizeof (cstr);
+	compare   = (index_cmp)cstr_compare;
+
 	return self;
 }
 
-- (int)
-eq:(struct tnt_object *)obj_a :(struct tnt_object *)obj_b
+-(int)
+eq:(struct tnt_object*)_obj_a :(struct tnt_object*)_obj_b
 {
 	struct index_node node_b;
-	struct index_node *na = GET_NODE(obj_a, node_a),
-			  *nb = GET_NODE(obj_b, node_b);
-	return strcmp(na->key.ptr, nb->key.ptr) == 0;
+	struct index_node* na = GET_NODE (_obj_a, node_a);
+	struct index_node* nb = GET_NODE (_obj_b, node_b);
+
+	return strcmp (na->key.ptr, nb->key.ptr) == 0;
 }
 
-- (struct tnt_object *)
-find_key:(struct tbuf *)key_data cardinalty:(u32)key_cardinality
+-(struct tnt_object*)
+find:(const char*)_key
 {
-        if (key_cardinality != 1)
-                index_raise("hashed key has cardinality != 1");
-
-	void *f = read_field(key_data);
-        u32 k = mh_cstr_get(h, f);
-        if (k != mh_end(h))
-		return mh_cstr_value(h, k);
+	u32 k = mh_cstr_get (h, _key);
+	if (k != mh_end (h))
+		return mh_cstr_value (h, k);
 	return NULL;
 }
 
-- (struct tnt_object *)
-find:(const char *)key
+-(struct tnt_object*)
+find_key:(struct tbuf*)_key cardinalty:(u32)_cardinality
 {
-	u32 k = mh_cstr_get(h, key);
-	if (k != mh_end(h))
-		return mh_cstr_value(h, k);
+	if (_cardinality != 1)
+		index_raise ("hash cardinality must match key cardinality");
+
+	void* f = read_field (_key);
+	u32 k = mh_cstr_get (h, f);
+	if (k != mh_end (h))
+		return mh_cstr_value (h, k);
+
 	return NULL;
 }
 
-- (void)
-iterator_init_with_key:(struct tbuf *)key_data cardinalty:(u32)cardinality
+-(void)
+iterator_init_with_key:(struct tbuf*)_key cardinalty:(u32)_cardinality
 {
-	if (cardinality != 1)
-		index_raise("cardinality too big");
-	iter = mh_cstr_get(h, read_field(key_data));
+	if (_cardinality != 1)
+		index_raise ("cardinality too big");
+	iter = mh_cstr_get (h, read_field (_key));
 }
-
 @end
 
-#define mh_byte_map 1
-#define mh_may_skip 1
-#define mh_neighbors 2
-#define MH_QUADRATIC_PROBING 1
-#define mh_name _gen
-struct gen_slot {
+struct mh_gen_t;
+
+typedef struct gen_slot_t
+{
 	tnt_ptr ptr;
 	uint8_t hsh : 7;
 	uint8_t collision : 1;
-} __attribute__((packed));
-typedef struct gen_slot gen_slot_t;
-#define mh_slot_t gen_slot_t
-#define mh_custom_map
-#define mh_map_t uint8_t
-#define mh_get_hashik(k)      (k % 125 + 1)
-#define mh_exist(h, i)       (mh_slot(h, i)->hsh)
-#define mh_setfree(h, i)      mh_slot(h, i)->hsh = 0
-#define mh_mayequal(h, i, hk) (mh_slot(h, i)->hsh == hk)
-#define mh_setexist(h, i, hk) mh_slot(h, i)->hsh = hk
-#define mh_dirty(h, i)        (mh_slot(h, i)->collision)
-#define mh_setdirty(h, i)     mh_slot(h, i)->collision = 1
-#define mh_slot_copy(h, a, b) (a)->ptr = (b)->ptr
-#define mh_arg_t GenHash*
+} __attribute__((packed)) gen_slot_t;
 
-static const struct index_node* gen_hash_slot_key(struct mh_gen_t const * h, gen_slot_t const * slot);
-#define mh_slot_key(h, slot) gen_hash_slot_key(h, slot)
-#define mh_slot_key_eq(h, i, key) ({ \
-		GenHash *hs = (h)->arg; \
-		hs->dtor(tnt_ptr2obj(mh_slot(h, i)->ptr), &hs->search_pattern, hs->dtor_arg); \
-		hs->eq(key, &hs->search_pattern, &hs->conf); \
-		})
-#define mh_slot_set_key(h, slot, key)
-#define mh_hash(h, key) ({ gen_hash_node((key), &(h)->arg->conf); })
+static const struct index_node* gen_hash_slot_key (const struct mh_gen_t* _h, const gen_slot_t* _slot);
+
+#define mh_byte_map              1
+#define mh_may_skip              1
+#define mh_neighbors             2
+#define MH_QUADRATIC_PROBING     1
+#define mh_name                  _gen
+#define mh_slot_t                gen_slot_t
+#define mh_custom_map            1
+#define mh_map_t                 uint8_t
+#define mh_get_hashik(_k)        ((_k)%125 + 1)
+#define mh_exist(_h, _i)         (mh_slot (_h, _i)->hsh)
+#define mh_setfree(_h, _i)       (mh_slot (_h, _i)->hsh = 0)
+#define mh_mayequal(_h, _i, _hk) (mh_slot (_h, _i)->hsh == _hk)
+#define mh_setexist(_h, _i, _hk) (mh_slot (_h, _i)->hsh = _hk)
+#define mh_dirty(_h, _i)         (mh_slot (_h, _i)->collision)
+#define mh_setdirty(_h, _i)      (mh_slot (_h, _i)->collision = 1)
+#define mh_slot_copy(_h, _a, _b) ((_a)->ptr = (_b)->ptr)
+#define mh_arg_t                 GenHash*
+
+#define mh_slot_key(_h, _slot) gen_hash_slot_key (_h, _slot)
+#define mh_slot_key_eq(_h, _i, _key)                                                       \
+	({                                                                                     \
+		GenHash* hs = (_h)->arg;                                                           \
+		hs->dtor (tnt_ptr2obj (mh_slot (_h, _i)->ptr), &hs->search_pattern, hs->dtor_arg); \
+		hs->eq (_key, &hs->search_pattern, &hs->conf);                                     \
+	})
+#define mh_slot_set_key(_h, _slot, _key)
+#define mh_hash(_h, _key) ({ gen_hash_node ((_key), &(_h)->arg->conf); })
 #include <mhash.h>
 
 static const struct index_node*
-gen_hash_slot_key(struct mh_gen_t const * h, gen_slot_t const * slot)
+gen_hash_slot_key (const struct mh_gen_t* _h, const gen_slot_t* _slot)
 {
-	GenHash *hs = (h)->arg;
-	hs->dtor(tnt_ptr2obj(slot->ptr), &hs->node_a, hs->dtor_arg);
+	assert (_h && _h->arg);
+
+	GenHash* hs = _h->arg;
+	hs->dtor (tnt_ptr2obj (_slot->ptr), &hs->node_a, hs->dtor_arg);
 	return &hs->node_a;
 }
 
 @implementation GenHash
-- (id)
-init:(struct index_conf*)ic dtor:(const struct dtor_conf*)dc
+-(id)
+init:(struct index_conf*)_ic dtor:(const struct dtor_conf*)_dc
 {
-	[super init:ic dtor:dc];
-	h = mh_gen_init(xrealloc);
+	[super init:_ic dtor:_dc];
+
+	h = mh_gen_init (xrealloc);
 	h->arg = self;
+
 	return self;
 }
-- (void)
+
+-(void)
 clear
 {
-	mh_gen_clear(h);
+	mh_gen_clear (h);
 }
-- (id)
+
+-(id)
 free
 {
-	mh_gen_destroy(h);
+	mh_gen_destroy (h);
+
 	return [super free];
 }
 
-- (struct tnt_object*)
-get:(u32)i
+-(struct tnt_object*)
+get:(u32)_i
 {
-	if (i >= mh_end(h) || !mh_gen_slot_occupied(h, i)) {
+	if ((_i >= mh_end (h)) || !mh_gen_slot_occupied (h, _i))
 		return NULL;
-	}
-	return tnt_ptr2obj(mh_gen_slot(h, i)->ptr);
+
+	return tnt_ptr2obj (mh_gen_slot (h, _i)->ptr);
 }
-- (void)
-resize:(u32)buckets
+
+-(void)
+resize:(u32)_buckets
 {
-	mh_gen_start_resize(h, buckets);
+	mh_gen_start_resize (h, _buckets);
 }
-- (struct tnt_object*)
-find_obj:(struct tnt_object*)obj
+
+-(struct tnt_object*)
+find_obj:(struct tnt_object*)_obj
 {
-	gen_slot_t p = {.ptr = tnt_obj2ptr(obj), .hsh = 0, .collision= 0} ;
-	u32 k = mh_gen_sget(h, &p);
-	if (k != mh_end(h))
-		return tnt_ptr2obj(mh_gen_slot(h, k)->ptr);
+	gen_slot_t p = {.ptr = tnt_obj2ptr (_obj), .hsh = 0, .collision = 0};
+	u32 k = mh_gen_sget (h, &p);
+	if (k != mh_end (h))
+		return tnt_ptr2obj (mh_gen_slot (h, k)->ptr);
 	return NULL;
 }
-- (struct tnt_object*)
-find_node:(const struct index_node *)node
+
+-(struct tnt_object*)
+find_node:(const struct index_node*)_node
 {
-	u32 k = mh_gen_sget_by_key(h, node);
-	if (k != mh_end(h))
-		return tnt_ptr2obj(mh_gen_slot(h, k)->ptr);
+	u32 k = mh_gen_sget_by_key (h, _node);
+	if (k != mh_end (h))
+		return tnt_ptr2obj (mh_gen_slot (h, k)->ptr);
+
 	return NULL;
 }
-- (void)
-replace:(struct tnt_object *)obj
+
+-(void)
+replace:(struct tnt_object*)_obj
 {
-	gen_slot_t p = {.ptr = tnt_obj2ptr(obj), .hsh = 0, .collision= 0} ;
-	mh_gen_sput(h, &p, NULL);
+	gen_slot_t p = {.ptr = tnt_obj2ptr (_obj), .hsh = 0, .collision = 0};
+	mh_gen_sput (h, &p, NULL);
 }
-- (int)
-remove:(struct tnt_object *)obj
+
+-(int)
+remove:(struct tnt_object*)_obj
 {
-	gen_slot_t p = {.ptr = tnt_obj2ptr(obj), .hsh = 0, .collision= 0} ;
-	return mh_gen_sremove(h, &p, NULL);
+	gen_slot_t p = {.ptr = tnt_obj2ptr (_obj), .hsh = 0, .collision = 0};
+	return mh_gen_sremove (h, &p, NULL);
 }
-- (void)
-iterator_init_with_object:(struct tnt_object*)obj
+
+-(void)
+iterator_init_with_object:(struct tnt_object*)_obj
 {
-	gen_slot_t p = {.ptr = tnt_obj2ptr(obj), .hsh = 0, .collision= 0} ;
-	iter = mh_gen_sget(h, &p);
+	gen_slot_t p = {.ptr = tnt_obj2ptr (_obj), .hsh = 0, .collision = 0};
+	iter = mh_gen_sget (h, &p);
 }
-- (void)
-iterator_init_with_node:(const struct index_node*)node
+
+-(void)
+iterator_init_with_node:(const struct index_node*)_node
 {
-	iter = mh_gen_sget_by_key(h, node);
+	iter = mh_gen_sget_by_key (h, _node);
 }
-- (struct tnt_object*)
+
+-(struct tnt_object*)
 iterator_next
 {
-	for (; iter < mh_end(h); iter++) {
-		if (!mh_gen_slot_occupied(h, iter))
+	for (; iter < mh_end (h); ++iter)
+	{
+		if (!mh_gen_slot_occupied (h, iter))
 			continue;
-		return tnt_ptr2obj(mh_gen_slot(h, iter++)->ptr);
+
+		return tnt_ptr2obj (mh_gen_slot (h, iter++)->ptr);
 	}
 	return NULL;
 }
-- (void)
-ordered_iterator_init
-{
-	int i = 0;
-	[self iterator_init];
-	/* assert(j + 1 == ..) assumes that hash has at least one elem */
-	if (mh_size(h) == 0)
-		return;
-	char *slots = xcalloc(mh_size(h), node_size);
-	char *current = slots;
-	for (i = 0; i < mh_end(h); i++) {
-		if (!mh_gen_slot_occupied(h, i))
-			continue;
 
-		dtor(tnt_ptr2obj(mh_gen_slot(h, i)->ptr), (struct index_node*)current, dtor_arg);
-		current += node_size;
-	}
-	qsort_arg(slots, mh_size(h), node_size, compare, self);
-	current = slots;
-	for (i = 0; i < mh_size(h); i++) {
-		gen_slot_t ptr = {.ptr = tnt_obj2ptr(*(void**)current), .hsh = 0, .collision= 0} ;
-		mh_gen_hijack_slot_put(h, i, &ptr);
-		current += node_size;
-	}
-	for (; i < mh_end(h); i++) {
-		mh_gen_hijack_slot_free(h, i);
-	}
-	free(slots);
-}
-- (u32) size { return mh_size(h); }
-- (u32) slots { return mh_end(h); }
-- (size_t) bytes { return mh_gen_bytes(h); }
-
-- (struct tnt_object *)
-find_key:(struct tbuf *)key_data cardinalty:(u32)cardinality
+-(u32)
+size
 {
-	if (cardinality != conf.cardinality)
-		index_raise("cardinality should match");
-	init_pattern(key_data, cardinality, &node_a, dtor_arg);
-	return [self find_node: &node_a];
+	return mh_size (h);
 }
 
-- (void)
-iterator_init_with_key:(struct tbuf *)key_data cardinalty:(u32)cardinality
+-(u32)
+slots
 {
-	if (cardinality != conf.cardinality)
-		index_raise("cardinality should match");
-	init_pattern(key_data, cardinality, &node_a, dtor_arg);
-	[self iterator_init_with_node: &node_a];
+	return mh_end (h);
+}
+
+-(size_t)
+bytes
+{
+	return mh_gen_bytes (h);
+}
+
+-(struct tnt_object*)
+find_key:(struct tbuf*)_key cardinalty:(u32)_cardinality
+{
+	if (_cardinality != conf.cardinality)
+		index_raise ("hash cardinality should match key cardinality");
+
+	init_pattern (_key, _cardinality, &node_a, dtor_arg);
+	return [self find_node:&node_a];
+}
+
+-(void)
+iterator_init_with_key:(struct tbuf*)_key cardinalty:(u32)_cardinality
+{
+	if (_cardinality != conf.cardinality)
+		index_raise ("hash cardinality should match key cardinality");
+
+	init_pattern (_key, _cardinality, &node_a, dtor_arg);
+	[self iterator_init_with_node:&node_a];
 }
 @end
