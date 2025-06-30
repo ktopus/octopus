@@ -27,6 +27,7 @@
 #include <fiber.h>
 #include <spawn_child.h>
 #include <net.h>
+#include <net_buf.h>
 
 #include <log_io.h>
 #include <log_io_reader.h>
@@ -60,17 +61,13 @@ feeder_deadline (struct ev_timer* _tm, int _revents _unused_)
 }
 
 /**
- * @brief Отправить клиенту ответ
- *
- * Юра писал, что надо здесь сделать буферизацию. Я попробовал, в общем
- * конкретно здесь буферизация ничего не улучшает.
+ * @brief Немедленно и с ожиданием завершения операции отправить клиенту ответ
  */
 static int
-send_reply (int _cfd, u32 _code, u16 _sid, u32 _len, const void* _data)
+send_reply (int _cfd, u32 _rcode, u16 _sid, u32 _len, const void* _data)
 {
 	assert (_cfd >= 0);
-	assert (_len > 0);
-	assert (_data);
+	assert ((_sid < MAX_SHARDS) || (_sid == SHARD_ID_UNDEFINED));
 
 	struct iproto_retcode reply;
 	memset (&reply, 0, sizeof (reply));
@@ -78,22 +75,10 @@ send_reply (int _cfd, u32 _code, u16 _sid, u32 _len, const void* _data)
 	reply.shard_id = _sid;
 	reply.data_len = sizeof (reply) - sizeof (struct iproto) + _len;
 	reply.sync     = 0;
-	reply.ret_code = _code;
+	reply.ret_code = _rcode;
 
 	struct iovec iov[] = {{&reply, sizeof (reply)}, {(void*)_data, _len}};
 	return fiber_writev (_cfd, iov, nelem (iov), 0.0);
-}
-
-/**
- * @brief Отправить запись клиенту как @a iproto ответ
- */
-static inline int
-send_row (int _cfd, const struct row_v14* _row)
-{
-	assert (_cfd >= 0);
-	assert (_row);
-
-	return send_reply (_cfd, ERR_CODE_OK, _row->shard_id, sizeof (*_row) + _row->len, _row);
 }
 
 /**
@@ -105,6 +90,24 @@ send_row (int _cfd, const struct row_v14* _row)
 		 * @brief Сокет клиента
 		 */
 		int m_cfd;
+
+		/**
+		 * @brief Буфер для накопления отправляемых данных
+		 *
+		 * Все попытки сделать так чтобы в режиме POR при максимальной
+		 * загрузке лидера фолловер всё же успевал читать данные упёрлись
+		 * в wal_rescan_interval. Если клиент или несколько клиентов
+		 * пишут данные параллельно в несколько потоков, то скорость
+		 * записи данных лидером у меня на машине получается на столько
+		 * высокой что feeder просто не успевает все их прочитать и
+		 * отправить даже с учётом буферизации.
+		 */
+		net_wbuf m_wbuf;
+
+		/**
+		 * @brief Событие для отправки данных клиенту
+		 */
+		ev_io m_wbuf_ev;
 
 		/**
 		 * @brief @a lsn последней отправленной записи
@@ -135,6 +138,69 @@ send_row (int _cfd, const struct row_v14* _row)
 @end
 
 @implementation Transmitter
+/**
+ * @brief Отправка данных из буфера клиенту
+ */
+static inline void
+transmitter_send_wbuf (Transmitter* _self)
+{
+	assert (_self);
+
+	net_wbuf_writev (_self->m_cfd, &_self->m_wbuf);
+	if (_self->m_wbuf.bytes == 0)
+		ev_io_stop (&_self->m_wbuf_ev);
+}
+
+/**
+ * @brief Отправка данных из буфера клиенту по готовности сокета
+ */
+static void
+transmitter_send_wbuf_ev (ev_io* _ev, int _events _unused_)
+{
+	assert (_ev);
+
+	transmitter_send_wbuf (container_of (_ev, Transmitter, m_wbuf_ev));
+}
+
+/**
+ * @brief Отправить клиенту произвольный iproto ответ через буфер
+ */
+static void
+transmitter_send_reply (Transmitter* _self, u32 _rcode, u16 _sid, u32 _len, const void* _data)
+{
+	assert (_self);
+	assert ((_sid < MAX_SHARDS) || (_sid == SHARD_ID_UNDEFINED));
+
+	//
+	// Размещаем заданный ответ в буфере
+	//
+	struct iproto_retcode* reply = net_wbuf_add_alloc (&_self->m_wbuf, sizeof (struct iproto_retcode) + _len);
+	reply->msg_code = MSG_REPLICA;
+	reply->shard_id = _sid;
+	reply->data_len = sizeof (reply->ret_code) + _len;
+	reply->sync     = 0;
+	reply->ret_code = _rcode;
+	if (_data && (_len > 0))
+		memcpy (reply->data, _data, _len);
+
+	//
+	// Запускаем отправку буфера клиенту
+	//
+	ev_io_start (&_self->m_wbuf_ev);
+}
+
+/**
+ * @brief Отправить запись клиенту как iproto ответ
+ */
+static inline void
+transmitter_send_row (Transmitter* _self, const struct row_v14* _row)
+{
+	assert (_self);
+	assert (_row);
+
+	transmitter_send_reply (_self, ERR_CODE_OK, _row->shard_id, sizeof (*_row) + _row->len, _row);
+}
+
 -(Transmitter*)
 init_with_fd:(int)_cfd
 {
@@ -147,12 +213,19 @@ init_with_fd:(int)_cfd
 	m_tag = TAG_TYPE_INVALID;
 	m_tm  = 0;
 
+	net_wbuf_init (&m_wbuf);
+	ev_io_init    (&m_wbuf_ev, transmitter_send_wbuf_ev, _cfd, EV_WRITE);
+
 	return self;
 }
 
 -(id)
 free
 {
+	transmitter_send_wbuf (self);
+	ev_io_stop (&m_wbuf_ev);
+	net_wbuf_destroy (&m_wbuf);
+
 	return [super free];
 }
 
@@ -160,6 +233,12 @@ free
 tm
 {
 	return m_tm;
+}
+
+-(void)
+send_reply:(u32)_rcode sid:(u16)_sid len:(u32)_len data:(const void*)_data
+{
+	transmitter_send_reply (self, _rcode, _sid, _len, _data);
 }
 
 -(const struct row_v14*)
@@ -194,45 +273,28 @@ recover_row:(const struct row_v14*)_row source:(id<WLogReaderState>)_source
 	if ((m_lsn != _row->lsn) || (m_tag != _row->tag) || (_row->tag != (wlog_cut|TAG_TYPE_SYS)))
 	{
 		//
-		// Отправляем запись клиенту
+		// Отправляем запись клиенту. Здесь ожидания и прерывания нити никогда
+		// не возникнет, так как по сути идёт запись в буфер и реальная отправка
+		// будет выполнена на следующий цикл обработки событий
 		//
-		int r = send_row (m_cfd, _row);
-		//
-		// Если запись успешно отправлена
-		//
-		if (r > 0)
-		{
-			//
-			// nop|TAG_SYS не учитываем как отправленные данные, так как эти
-			// сообщения мы отправляем для поддержания канала связи, никакого
-			// отношения к работе с журналом они не имеют
-			//
-			if (_row->tag != (nop|TAG_TYPE_SYS))
-			{
-				m_lsn = _row->lsn;
-				m_tag = _row->tag;
-			}
+		transmitter_send_row (self, _row);
 
-			//
-			// При этом время отправки последнего сообщения мы меряем по
-			// каждому отправленному сообщению, включая nop|TAG_SYS
-			//
-			m_tm = ev_now ();
-		}
 		//
-		// Нить прервана или возникли ошибки отправки
+		// nop|TAG_SYS не учитываем как отправленные данные, так как эти
+		// сообщения мы отправляем для поддержания канала связи, никакого
+		// отношения к работе с журналом они не имеют
 		//
-		else
+		if (_row->tag != (nop|TAG_TYPE_SYS))
 		{
-			//
-			// r == 0, если клиент закрыл соединение и r < 0 если возникла
-			// ошибка на сокете или нить была прервана. Предупреждение потому,
-			// что клиент мог сам закрыть соединение
-			//
-			if ((r < 0) && !fiber_is_cancelled (fiber))
-				say_syswarn ("%s: can't send row to client", __func__);
-			return NULL;
+			m_lsn = _row->lsn;
+			m_tag = _row->tag;
 		}
+
+		//
+		// При этом время отправки последнего сообщения мы меряем по
+		// каждому отправленному сообщению, включая nop|TAG_SYS
+		//
+		m_tm = ev_now ();
 	}
 
 	return _row;
@@ -489,11 +551,9 @@ feeder_hot_standby (va_list _ap)
 				if ([reader state]&WLOG_READER_STATE_FAIL)
 				{
 					static const char msg_err[] = "can't read local wlog, please call admin";
-					if (!send_reply (cfd, ERR_CODE_UNKNOWN_ERROR, SHARD_ID_UNDEFINED,
-									 sizeof (msg_err), msg_err))
-						say_syserror ("%s: can't send error message '%s' to client",
-									  __func__, msg_err);
+
 					say_error ("%s: %s", __func__, msg_err);
+					[transmit send_reply:ERR_CODE_UNKNOWN_ERROR sid:SHARD_ID_UNDEFINED len:sizeof (msg_err) data:msg_err];
 					break;
 				}
 
@@ -917,6 +977,13 @@ feeder_worker (int _pfd, int _cfd, void* _data _unused_, int _len _unused_)
 	// Меняем наименование в таблице процессов
 	//
 	title ("%i", getpid ());
+
+	//
+	// Доинициализация необходимых для работы в отдельном процессе модулей,
+	// так как при создании spawn-процесса была выполнена только минимальная
+	// инициализация
+	//
+	module_init (module ("net/buf"));
 
 	//
 	// Настраиваем таймер простоя, но без запуска
@@ -1370,7 +1437,7 @@ feeder_check (struct octopus_cfg* _cfg)
 	return errors;
 }
 
-static const char* g_feeder_depend_on[] = {"spawner", "?onlineconf", NULL};
+static const char* g_feeder_depend_on[] = {"spawner", "net/buf", "?onlineconf", NULL};
 static struct tnt_module g_feeder_module =
 {
 	.name         = "feeder",
