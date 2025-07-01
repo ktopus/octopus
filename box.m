@@ -189,29 +189,29 @@ box_tuple_visible (struct tnt_object* _obj, const Index* _idx _unused_)
 	switch (txn->mode)
 	{
 		case RO:
-			assert (!tuple_visible_left (_obj) || tuple_match (&_idx->conf, tuple_visible_left (_obj)));
+			_obj = tuple_visible_left (_obj);
 
-			//
-			// Здесь никогда не будет просмотрен неподтверждённый объект
-			//
-			return tuple_visible_left (_obj);
+			assert (!_obj || tuple_match (&_idx->conf, _obj));
+			break;
 
 		case RW:
-			assert (!tuple_visible_right (_obj) || tuple_match (&_idx->conf, tuple_visible_right (_obj)));
-
 			//
 			// Если просматриваем неподверждённый объект, то увеличиваем
 			// общий счётчик таких объектов для транзакции
 			//
 			if (_obj && (_obj->type == BOX_PHI))
 				++txn->read_uncommitted;
-			return tuple_visible_right (_obj);
+			_obj = tuple_visible_right (_obj);
+
+			assert (!_obj || tuple_match (&_idx->conf, _obj));
+			break;
 
 		default:
 			panic ("%s: unknown transaction mode", __func__);
+			break;
 	}
 
-	return NULL;
+	return _obj;
 }
 
 int

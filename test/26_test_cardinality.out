@@ -41,8 +41,8 @@ List of pids
 
 Errors in octopus.log
 =====================
----/net_service_iproto_sharded/23013/worker net_service_iproto_sharded.m:--- [primary] E> net_service_iproto_sharded/postprocess: shard:0 peer:--- code:0x202 reason:tuple cardinality must match object_space cardinality at:mod/box/op.m[1938]
----/net_service_iproto_sharded/23013/worker net_service_iproto_sharded.m:--- [primary] E> net_service_iproto_sharded/postprocess: shard:0 peer:--- code:0x202 reason:tuple cardinality must match object_space cardinality at:mod/box/op.m[1938]
----/net_service_iproto_sharded/23013/worker net_service_iproto_sharded.m:--- [primary] E> net_service_iproto_sharded/postprocess: shard:0 peer:--- code:0x202 reason:tuple cardinality must match object_space cardinality at:mod/box/op.m[1938]
----/net_service_iproto_sharded/23013/worker net_service_iproto_sharded.m:--- [primary] E> net_service_iproto_sharded/postprocess: shard:0 peer:--- code:0x202 reason:tuple cardinality must match object_space cardinality at:mod/box/op.m[1938]
+---/net_service_iproto_sharded/23013/worker net_service_iproto_sharded.m:--- [primary] E> net_service_iproto_sharded/postprocess: shard:0 peer:--- code:0x202 reason:tuple cardinality must match object_space cardinality at:mod/box/op.m[1944]
+---/net_service_iproto_sharded/23013/worker net_service_iproto_sharded.m:--- [primary] E> net_service_iproto_sharded/postprocess: shard:0 peer:--- code:0x202 reason:tuple cardinality must match object_space cardinality at:mod/box/op.m[1944]
+---/net_service_iproto_sharded/23013/worker net_service_iproto_sharded.m:--- [primary] E> net_service_iproto_sharded/postprocess: shard:0 peer:--- code:0x202 reason:tuple cardinality must match object_space cardinality at:mod/box/op.m[1944]
+---/net_service_iproto_sharded/23013/worker net_service_iproto_sharded.m:--- [primary] E> net_service_iproto_sharded/postprocess: shard:0 peer:--- code:0x202 reason:tuple cardinality must match object_space cardinality at:mod/box/op.m[1944]
 

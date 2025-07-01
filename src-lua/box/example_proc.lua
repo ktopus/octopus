@@ -462,81 +462,50 @@ end)
 --
 -- Проверяем работу индексов
 --
-user_proc.test4 = box.wrap (function (_u)
+local function test4_104 (_u)
 	local osp = _u:object_space (0)
 
 	local k = {}
 	for i = 0, 1000 do
-		k[i] = tostring (i)
+		table.insert (k, tostring (i))
 	end
+
+	local pk = osp:index (0)
+	local ix = osp:index (1)
 
 	local n = 0
 
-	local pk = osp:index (0)
-	for i = 0, 1000 do
-		local t = pk:find (k[i])
+	for _, v in ipairs (k) do
+		local t = pk:find (v)
 		if t ~= nil then
 			n = n + 1
 		end
 	end
 
-	local ix = osp:index (1)
-	for i = 0, 1000 do
-		local t = ix:find (k[i], i, k[i])
+	for _, v in ipairs (k) do
+		local t = ix:find (v, tonumber (v), v)
 		if t ~= nil then
 			n = n + 1
 		end
 	end
 
-	for i = 0, 1000 do
-		local t = ix:find (k[i], i)
+	for _, v in ipairs (k) do
+		local t = ix:find (v, tonumber (v))
 		if t ~= nil then
 			n = n + 1
 		end
 	end
 
 	return 0, box.tuple (tostring (n))
-end)
-user_proc.test104 = box.wrap_v1 (function (_u)
-	local osp = _u:object_space (0)
+end
 
-	local k = {}
-	for i = 0, 1000 do
-		k[i] = tostring (i)
-	end
-
-	local n = 0
-
-	local pk = osp:index (0)
-	for i = 0, 1000 do
-		local t = pk:find (k[i])
-		if t ~= nil then
-			n = n + 1
-		end
-	end
-
-	local ix = osp:index (1)
-	for i = 0, 1000 do
-		local t = ix:find (k[i], i, k[i])
-		if t ~= nil then
-			n = n + 1
-		end
-	end
-
-	for i = 0, 1000 do
-		local t = ix:find (k[i], i)
-		if t ~= nil then
-			n = n + 1
-		end
-	end
-
-	return 0, box.tuple (tostring (n))
-end)
+user_proc.test4   = box.wrap    (test4_104)
+user_proc.test104 = box.wrap_v1 (test4_104)
 
 --
 -- Проверяем работу индексов
 --
-user_proc.test5 = box.wrap (function (_u)
+local function test5_105 (_u)
 	local osp = _u:object_space (1)
 
 	local rs = {}
@@ -545,105 +514,79 @@ user_proc.test5 = box.wrap (function (_u)
 	table.insert (rs, osp:index (2):find (0))
 	table.insert (rs, osp:index (3):find (0))
 	return 0, rs
-end)
-user_proc.test105 = box.wrap_v1 (function (_u)
-	local osp = _u:object_space (1)
+end
 
-	local rs = {}
-	table.insert (rs, osp:index (0):find (0))
-	table.insert (rs, osp:index (1):find (0))
-	table.insert (rs, osp:index (2):find (0))
-	table.insert (rs, osp:index (3):find (0))
-	return 0, rs
-end)
+user_proc.test5   = box.wrap    (test5_105)
+user_proc.test105 = box.wrap_v1 (test5_105)
 
 --
 -- Проверяем операцию обновления данных
 --
-user_proc.test6 = box.wrap (function (_u)
+local function test6_106 (_u)
 	return 0, _u:replace (0, u32_t (0), u32_t (0), u32_t (0))
-end)
-user_proc.test106 = box.wrap_v1 (function (_u)
-	return 0, _u:replace (0, u32_t (0), u32_t (0), u32_t (0))
-end)
+end
+
+user_proc.test6   = box.wrap    (test6_106)
+user_proc.test106 = box.wrap_v1 (test6_106)
 
 --
 -- Проверяем последовательность операций
 --
-user_proc.test7 = box.wrap (function (_u)
+local function test7_107 (_u)
+	local bs = _u.__base
 	local rs = {}
 
 	table.insert (rs, _u:select (0, 0, "99"))
-	table.insert (rs, _u:update (0, "99", {2, "set", "9999"}))
+	table.insert (rs, _u:update (0, "99", {2 + bs, "set", "9999"}))
 	table.insert (rs, _u:delete (0, "99"))
 	table.insert (rs, box.tuple (tostring (_u:select (0, 0, "99"))))
 	table.insert (rs, box.add (0, {"99", string.tou32 (99), "99"}))
 
 	return 0, rs
-end)
-user_proc.test107 = box.wrap_v1 (function (_u)
-	local rs = {}
+end
 
-	table.insert (rs, _u:select (0, 0, "99"))
-	table.insert (rs, _u:update (0, "99", {3, "set", "9999"}))
-	table.insert (rs, _u:delete (0, "99"))
-	table.insert (rs, box.tuple (tostring (_u:select (0, 0, "99"))))
-	table.insert (rs, box.add (0, {"99", string.tou32 (99), "99"}))
-
-	return 0, rs
-end)
+user_proc.test7   = box.wrap    (test7_107)
+user_proc.test107 = box.wrap_v1 (test7_107)
 
 --
 -- Проверяем последовательность операций для таблицы с составным ключем
 --
-user_proc.test8 = box.wrap (function (_u)
+local function test8_108 (_u)
+	local bs = _u.__base
 	local rs = {}
 
 	table.insert (rs, _u:select (2, 0, {0, 0}))
-	table.insert (rs, _u:update (2, {u32_t (0), u32_t (0)}, {2, "set", "9999"}))
+	table.insert (rs, _u:update (2, {u32_t (0), u32_t (0)}, {2 + bs, "set", "9999"}))
 	table.insert (rs, _u:delete (2, {u32_t (0), u32_t (0)}))
 	table.insert (rs, box.tuple (tostring (_u:select (2, 0, {0, 0}))))
 	table.insert (rs, box.add (2, {u32_t (0), i32_t (0), "----"}))
 
 	return 0, rs
-end)
-user_proc.test108 = box.wrap_v1 (function (_u)
-	local rs = {}
+end
 
-	table.insert (rs, _u:select (2, 0, {0, 0}))
-	table.insert (rs, _u:update (2, {u32_t (0), u32_t (0)}, {3, "set", "9999"}))
-	table.insert (rs, _u:delete (2, {u32_t (0), u32_t (0)}))
-	table.insert (rs, box.tuple (tostring (_u:select (2, 0, {0, 0}))))
-	table.insert (rs, box.add (2, {u32_t (0), u32_t (0), "----"}))
-
-	return 0, rs
-end)
+user_proc.test8   = box.wrap    (test8_108)
+user_proc.test108 = box.wrap_v1 (test8_108)
 
 --
 -- Проверяем последовательность операций но через object_space
 --
-user_proc.test9 = box.wrap (function (_u)
+local function test9_109 (_u)
 	local osp = _u:object_space (2)
 
+	local bs = osp.__base
 	local rs = {}
-	table.insert (rs, osp:replace (u32_t (0), u32_t (0), "", "", ""))
-	table.insert (rs, osp:index (0):find (0, 0))
-	table.insert (rs, osp:update ({u32_t (0), u32_t (0)}, {2, "set16", 0}, {3, "set32", 0 }, {4, "set64", 0 }))
-	table.insert (rs, osp:update ({u32_t (0), u32_t (0)}, {2, "add16", 0}, {3, "or32" , 14}, {4, "xor64", 99}))
-	table.insert (rs, osp:index (0):find (0, 0))
-	return 0, rs
-end)
-user_proc.test109 = box.wrap_v1 (function (_u)
-	local osp = _u:object_space (2)
 
-	local rs = {}
 	table.insert (rs, osp:replace (u32_t (0), u32_t (0), "", "", ""))
 	table.insert (rs, osp:index (0):find (0, 0))
-	table.insert (rs, osp:update ({u32_t (0), u32_t (0)}, {3, "set16", 0}, {4, "set32", 0 }, {5, "set64", 0 }))
-	table.insert (rs, osp:update ({u32_t (0), u32_t (0)}, {3, "add16", 0}, {4, "or32" , 14}, {5, "xor64", 99}))
+	table.insert (rs, osp:update ({u32_t (0), u32_t (0)}, {2 + bs, "set16", 0}, {3 + bs, "set32", 0 }, {4 + bs, "set64", 0 }))
+	table.insert (rs, osp:update ({u32_t (0), u32_t (0)}, {2 + bs, "add16", 0}, {3 + bs, "or32" , 14}, {4 + bs, "xor64", 99}))
 	table.insert (rs, osp:index (0):find (0, 0))
+
 	return 0, rs
-end)
+end
+
+user_proc.test9   = box.wrap    (test9_109)
+user_proc.test109 = box.wrap_v1 (test9_109)
 
 --
 -- Проверяем изменение записи в таблице через вызов LUA-процедуры

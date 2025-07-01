@@ -275,8 +275,8 @@ List of pids
 Errors in octopus.log
 =====================
 ---/sched net_service_iproto_sharded.m:--- [standby/remote] E> net_service_iproto_sharded/preprocess: shard:0 peer:--- code:0x202 reason:shard in invalid state:-6 at:mod/box/box.m[138]
----/net_service_iproto_sharded/23023/worker net_service_iproto_sharded.m:--- [standby/remote] E> net_service_iproto_sharded/postprocess: shard:0 peer:--- code:0x202 reason:shard is not a Box or can't start transaction at:mod/box/op.m[2615]
----/net_service_iproto_sharded/23023/worker net_service_iproto_sharded.m:--- [standby/remote] E> net_service_iproto_sharded/postprocess: shard:0 peer:--- code:0x401 reason:TXN is readonly at:mod/box/op.m[1811]
+---/net_service_iproto_sharded/23023/worker net_service_iproto_sharded.m:--- [standby/remote] E> net_service_iproto_sharded/postprocess: shard:0 peer:--- code:0x202 reason:shard is not a Box or can't start transaction at:mod/box/op.m[2621]
+---/net_service_iproto_sharded/23023/worker net_service_iproto_sharded.m:--- [standby/remote] E> net_service_iproto_sharded/postprocess: shard:0 peer:--- code:0x401 reason:TXN is readonly at:mod/box/op.m[1817]
 
 !!!!!!!!!!!!!!!!!!!!!!
 ! Master environment !

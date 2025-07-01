@@ -108,6 +108,12 @@ phi_insert (struct box_op* _bop, Index<BasicIndex>* _idx, struct tnt_object* _ol
 		//
 		// Замещаем объект в индексе списком его версий
 		//
+		// Здесь индекс может менять структуру, поэтому даже вроде бы не
+		// изменяющие состав индекса операции (типа удаления или изменения
+		// данных без изменения ключевых полей) всё равно могут влиять на
+		// текущие итераторы, поэтому любые изменения данных при итерировании
+		// по индексу запрещены
+		//
 		@try
 		{
 			[_idx replace:(struct tnt_object*)phi];
@@ -1043,7 +1049,7 @@ prepare_update_fields (struct box_op* _bop, struct tbuf* _args)
 	// модифицируемой таблицы
 	//
 	if (key_cardinality != _bop->object_space->index[0]->conf.cardinality)
-		iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "key fields count doesn't match");
+		iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "key fields count doesn't match primary key cardinality");
 
 	//
 	// Первичный ключ модифицируемой таблицы
