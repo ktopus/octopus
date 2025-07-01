@@ -257,11 +257,11 @@ varint32_sizeof (u32 _v)
 }
 
 u32
-_load_varint32 (void** _pp)
+_load_varint32 (const void** _pp)
 {
 	u32 v = 0;
 
-	u8* p = *_pp;
+	const u8* p = *_pp;
 	do
 		v = (v << 7) | (*p & 0x7f);
 	while ((*p++ & 0x80) && ((p - (u8 *)*_pp) < 5));
