@@ -179,6 +179,12 @@ sysstat_init ()
 	stat_register_any ("sys", sysstat_cb, NULL, g_sys_statnames, nelem (g_sys_statnames));
 }
 
+//
+// Инициализация модуля сбора статистики о системе
+//
+// Данный модуль не имеет имени и запускается только при полной инициализации
+// основного процесса
+//
 static struct tnt_module g_sysstat_module =
 {
 	.init = sysstat_init,

@@ -710,6 +710,12 @@ notify (struct iproto* _hdr, struct iovec* _iov, size_t _iovlen)
 	}
 }
 
+//
+// Инициализация модуля отправки/получения нотификаций
+//
+// Данный модуль не имеет имени и запускается только при полной инициализации
+// основного процесса
+//
 static const char* g_module_depend_on[] = {"?onlineconf", NULL};
 static struct tnt_module g_notify_module =
 {

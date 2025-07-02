@@ -336,8 +336,8 @@ spawner ()
 		say_syserror ("%s: sigaction", __func__);
 
 	//
-	// Инициализируем salloc без fixed арены но чтобы можно было полноценно
-	// использовать salloc в порождённых процессах в любом виде
+	// Инициализируем salloc без fixed арены для того чтобы можно было полноценно
+	// использовать salloc в порождённых дочерних процессах
 	//
 	salloc_init (0, cfg.slab_alloc_minimal, cfg.slab_alloc_factor);
 
@@ -595,7 +595,7 @@ spawn_child (const char* _name, int (*_h) (int, int, void*, int), int _fd, const
 }
 
 /**
- * @brief Запуск процесса шаблона для порождения процессов-обработчиков
+ * @brief Запуск процесса шаблона для порождения дочерних процессов
  */
 static void
 spawner_init ()

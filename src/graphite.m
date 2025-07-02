@@ -545,6 +545,12 @@ graphite_init ()
 	fiber_create ("graphite/sender", block_send_fb);
 }
 
+//
+// Инициализация модуля отправки данных в графит
+//
+// Данный модуль не имеет имени и запускается только при полной инициализации
+// основного процесса
+//
 static const char* g_module_depend_on[] = {"?onlineconf", NULL};
 static struct tnt_module g_graphite_module =
 {

@@ -1674,23 +1674,43 @@ stat_lua_cb (int _base, void* _data _unused_)
 #endif
 
 /**
+ * @brief Проверка новой конфигурации
+ */
+static int
+stat_config_check (struct octopus_cfg* _new)
+{
+	int errors = 0;
+
+	if (_new->stat_collect_blocks < 10)
+	{
+		say_error ("%s: stat_collect_blocks can't be less than 10", __func__);
+		++errors;
+	}
+
+	if ((_new->stat_collect_delay < BACKEND_MINTIME) || (_new->stat_collect_delay > 1.0))
+	{
+		panic ("%s: stat_collect_delay can't be less than %0.3f second or greater than 1 second",
+			   __func__, BACKEND_MINTIME);
+		++errors;
+	}
+
+	if ((_new->stat_collect_interval < 1.0) || (_new->stat_collect_interval > 60.0))
+	{
+		panic ("%s: stat_collect_interval can't be less than 1 second or greater than 60 seconds",
+			   __func__);
+		++errors;
+	}
+
+	return (errors > 0) ? -1 : 0;
+}
+
+
+/**
  * @brief Запускаем LUA часть модуля stat
  */
 static void
 stat_module_init ()
 {
-	//
-	// Проверяем корректность задания параметров статистики
-	//
-	if (cfg.stat_collect_blocks < 10)
-		panic ("%s: stat_collect_block can't be less than 10", __func__);
-	if ((cfg.stat_collect_delay < BACKEND_MINTIME) || (cfg.stat_collect_delay > 1.0))
-		panic ("%s: stat_collect_delay can't be less than %0.3f second or greater than 1 second",
-			   __func__, BACKEND_MINTIME);
-	if (cfg.stat_collect_interval < 1.0 || (cfg.stat_collect_interval > 60.0))
-		panic ("%s: stat_collect_interval can't be less than 1 second or greater than 60 seconds",
-			   __func__);
-
 	//
 	// Запускаем обработку статистики с начальной задержкой stat_collect_interval
 	// и периодом stat_collect_delay. Начальная задержка нужна, чтобы успела
@@ -1717,15 +1737,29 @@ stat_module_init ()
 #endif
 }
 
-/**
- * @brief Отдельная инициализация LUA части модуля stat
- */
+//
+// Инициализация модуля статистики
+//
+// Данный модуль не имеет имени и имеет специфическую инициализацию, состоящую
+// из двух частей:
+//     1) первая часть, связанная с регистрацией блоков статистики инициализируется
+//        при первом вызове и может быть использована в любое время
+//     2) вторая часть инициализируется функцией инициализации модуля, которая
+//        будет запущена только при полной инициализации системы. Эта часть
+//        запускает сдвиг и отправку статистики.
+//
+// Такая схема инициализации необходима чтобы отправка статистики выполнялась
+// только из основного процесса octopus и не работала в дочерних процессах,
+// запущенных через процесс-шаблон spawner и в самом процессе-шаблоне при том,
+// что используемые в этих процессах модули могут регистрировать блоки
+// статистических переменных.
+//
 static const char* g_module_stat_depend_on[] = {"?lua", "?onlineconf", NULL};
 static struct tnt_module g_module_stat =
 {
-	.name      = "stat",
-	.depend_on = g_module_stat_depend_on,
-	.init      = stat_module_init
+	.depend_on    = g_module_stat_depend_on,
+	.init         = stat_module_init,
+	.check_config = stat_config_check
 };
 
 register_module (g_module_stat)

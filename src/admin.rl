@@ -592,7 +592,7 @@ static Fiber* g_admin2 = nil;
 void
 admin2_restart (void)
 {
-	if (cfg.local_hot_standby)
+	if (cfg.local_hot_standby && cfg.admin_addr2)
 	{
 		if (g_admin2)
 		{

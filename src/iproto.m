@@ -266,24 +266,24 @@ iproto_shard_from (u16 _sid, const struct iproto_shard_translate_t* _ctx)
  * @brief Проверка новой конфигурации
  */
 static int
-iproto_config_check (struct octopus_cfg* _new _unused_)
+iproto_config_check (struct octopus_cfg* _new)
 {
 	int errors = 0;
 
 	//
 	// Проверяем корректность задания quorum_replies_timeout
 	//
-	if (cfg.quorum_replies_timeout < (MAX (cfg.all_replies_timeout, 0) + BACKEND_MINTIME))
+	if (_new->quorum_replies_timeout < (MAX (_new->all_replies_timeout, 0) + BACKEND_MINTIME))
 	{
 		say_error ("%s: quorum_replies_timeout must be not less than %f", __func__,
-				   (MAX (cfg.all_replies_timeout, 0) + BACKEND_MINTIME));
+				   (MAX (_new->all_replies_timeout, 0) + BACKEND_MINTIME));
 		++errors;
 	}
 
 	//
 	// Проверяем корректность задания reply_timeout
 	//
-	if (cfg.reply_timeout < (1.5*cfg.quorum_replies_timeout))
+	if (_new->reply_timeout < (1.5*_new->quorum_replies_timeout))
 	{
 		say_error ("%s: reply_timeout must be not less than 1.5*quorum_replies_timeout",
 				   __func__);
