@@ -980,7 +980,7 @@ feeder_worker (int _pfd, int _cfd, void* _data _unused_, int _len _unused_)
 
 	//
 	// Доинициализация необходимых для работы в отдельном процессе модулей,
-	// так как при создании spawn-процесса была выполнена только минимальная
+	// так как при создании spawner-процесса была выполнена только минимальная
 	// инициализация
 	//
 	module_init (module ("net/buf"));
@@ -1405,38 +1405,44 @@ feeder_init (void)
  * @brief Проверка конфигурации
  */
 static int
-feeder_check (struct octopus_cfg* _cfg)
+feeder_config_check (struct octopus_cfg* _new)
 {
 	int errors = 0;
 
 #if CFG_wal_feeder_bind_addr && CFG_wal_feeder_bind_port
-	if (_cfg->wal_feeder_bind_addr && (!strchr (_cfg->wal_feeder_bind_addr, ':') && !strchr (_cfg->wal_feeder_bind_addr, '/') && !_cfg->wal_feeder_bind_port))
+	if (_new->wal_feeder_bind_addr && (!strchr (_new->wal_feeder_bind_addr, ':') && !strchr (_new->wal_feeder_bind_addr, '/') && !_new->wal_feeder_bind_port))
 	{
 		say_error ("%s: option 'wal_feeder_bind_port' is not set", __func__);
 		++errors;
 	}
 
-	if (net_fixup_addr (&_cfg->wal_feeder_bind_addr, _cfg->wal_feeder_bind_port) < 0)
+	if (net_fixup_addr (&_new->wal_feeder_bind_addr, _new->wal_feeder_bind_port) < 0)
 		say_warn ("%s: option 'wal_feeder_bind_addr' is overridden by 'wal_feeder_bind_port'", __func__);
 #endif
 
-	if (_cfg->wal_feeder_timeout < 15.0)
+	if (_new->wal_feeder_timeout < 15.0)
 	{
 		say_error ("%s: wal_feeder_exit_timeout can't be less than 15 seconds (%0.3f)",
-				   __func__, _cfg->wal_feeder_timeout);
+				   __func__, _new->wal_feeder_timeout);
 		++errors;
 	}
 
-	if (_cfg->wal_feeder_clients < 1)
+	if (_new->wal_feeder_clients < 1)
 	{
 		say_error ("%s: wal_feeder_exit_timeout can't be less than 15 seconds (%d)",
-				   __func__, _cfg->wal_feeder_clients);
+				   __func__, _new->wal_feeder_clients);
 		++errors;
 	}
 
 	return errors;
 }
 
+/**
+ * @brief Инициализация модуля feeder
+ *
+ * Данная инициализация выполняется только в рамках основного процесса octopus.
+ * Часть feeder, запускаемая через spawner, выполняет собственную инициализацию.
+ */
 static const char* g_feeder_depend_on[] = {"spawner", "net/buf", "?onlineconf", NULL};
 static struct tnt_module g_feeder_module =
 {
@@ -1444,7 +1450,7 @@ static struct tnt_module g_feeder_module =
 	.version      = feeder_version_string,
 	.depend_on    = g_feeder_depend_on,
 	.init         = feeder_init,
-	.check_config = feeder_check
+	.check_config = feeder_config_check
 };
 
 register_module (g_feeder_module)
