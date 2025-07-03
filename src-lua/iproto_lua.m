@@ -690,12 +690,12 @@ luaO_iproto_service_init (struct luaO_iproto_service* _s _unused_)
 }
 
 void
-luaO_iproto_service_bind (struct luaO_iproto_service* _s, const char* _addr, int _wlimit)
+luaO_iproto_service_bind (struct luaO_iproto_service* _s, const char* _addr, int _climit, int _wlimit)
 {
 	assert (_s);
 
 	luaO_iproto_service_release (_s);
-	_s->service = [[net_service_iproto alloc] init_with_addr:_addr workers:_wlimit];
+	_s->service = [[net_service_iproto alloc] init_with_addr:_addr clients:_climit workers:_wlimit];
 	luaO_iproto_service_clear (_s);
 }
 

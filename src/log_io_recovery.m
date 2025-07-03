@@ -1386,11 +1386,7 @@ rcvr_info (struct tbuf* _out, const char* _what)
 	//
 	else if (strcmp (_what, "net") == 0)
 	{
-		if (g_rcvr_primary)
-			net_service_info (_out, g_rcvr_primary);
-
-		if (g_rcvr_secondary)
-			net_service_info (_out, g_rcvr_secondary);
+		net_service_info_all (_out);
 	}
 
 	//
@@ -4042,7 +4038,7 @@ rcvr_run_final (va_list _ap)
 		// порты
 		//
 		say_info ("initialize primary service");
-		g_rcvr_primary = [[net_service_iproto_sharded alloc] init_with_addr:cfg.primary_addr workers:wlimit];
+		g_rcvr_primary = [[net_service_iproto_sharded alloc] init_with_addr:cfg.primary_addr clients:0 workers:wlimit];
 
 		//
 		// Если задан вторичный адрес, то захватываем и его
@@ -4054,7 +4050,7 @@ rcvr_run_final (va_list _ap)
 		if (cfg.secondary_addr && (strcmp (cfg.secondary_addr, cfg.primary_addr) != 0))
 		{
 			say_info ("initialize secondary service");
-			g_rcvr_secondary = [[net_service_iproto_sharded alloc] init_with_addr:cfg.secondary_addr workers:0];
+			g_rcvr_secondary = [[net_service_iproto_sharded alloc] init_with_addr:cfg.secondary_addr clients:0 workers:0];
 		}
 
 		//

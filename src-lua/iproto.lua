@@ -76,7 +76,7 @@ ffi.cdef[[
 	};
 
 	void luaO_iproto_service_init (struct luaO_iproto_service* _s);
-	void luaO_iproto_service_bind (struct luaO_iproto_service* _s, const char* _addr, int _wlimit);
+	void luaO_iproto_service_bind (struct luaO_iproto_service* _s, const char* _addr, int _climit, int _wlimit);
 	void luaO_iproto_service_clear (struct luaO_iproto_service* _s);
 	void luaO_iproto_service_stop (struct luaO_iproto_service* _s);
 	void luaO_iproto_service_release (struct luaO_iproto_service* _s);
@@ -365,7 +365,9 @@ local __service_op = {
 	-- @param[in] _self переменная типа luaO_iproto_service_t
 	-- @param[in] _addr строка адреса, на которой будут приниматься входящие
 	--                  соединения
-	-- @param[]in _wlimit максимальное число нитей-исполнителей, которые могут
+	-- @param[in] _climit максимальное число входящих соединений (0 или меньше
+	--                    без ограничений)
+	-- @param[in] _wlimit максимальное число нитей-исполнителей, которые могут
 	--                    быть запущены для параллельного выполнения блокируемых
 	--                    запросов. Исполнители запускаются по необходимости,
 	--                    если не хватает уже запущенных. Исполнители используются
@@ -447,10 +449,10 @@ __M.service_t = ffi.metatype (ffi.typeof ("struct luaO_iproto_service"), __servi
 -- Создать iproto-сервис для работы на заданном адресе с заданным лимитом
 -- на исполнителей
 --
-function __M.service (_addr, _wlimit)
+function __M.service (_addr, _climit, _wlimit)
 	local s = __M.service_t ()
 	s:init ()
-	s:bind (_addr, _wlimit)
+	s:bind (_addr, _climit, _wlimit)
 	return s
 end
 

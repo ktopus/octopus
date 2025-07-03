@@ -107,6 +107,14 @@ function printf (...)
 	__print (string.format (...))
 end
 
+--
+-- Определяем глобальную функцию ddump
+--
+ddump = dmp
+
+--
+-- Определяем глобальную функцию sddump
+--
 function sddump (_x)
 	local msg = {}
 	ddump (_x,

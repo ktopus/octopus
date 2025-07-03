@@ -186,7 +186,7 @@ struct net_service_iproto_d
 	 * По умолчанию никакие команды не устанавливаются, даже обработка
 	 * ошибок.
 	 */
-	-(id) init_with_addr:(const char*)_addr workers:(int)_wlimit;
+	-(id) init_with_addr:(const char*)_addr clients:(int)_climit workers:(int)_wlimit;
 
 	/**
 	 * @brief Деструктор

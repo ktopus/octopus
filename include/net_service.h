@@ -25,6 +25,11 @@
  * этим должны заниматься специализированные реализации соединения/
  * сервиса, так как только они знают особенности протокола.
  *
+ * @note При закрытии соединения не делается принудительная отправка
+ *       данных из буфера клиенту поскольку неизвестна причина закрытия.
+ *       Обработчик должен сам в случае закрытия соединения по условию
+ *       озаботиться отправкой имеющихся данных клиенту.
+ *
  * FIXME: как в Objective-C предоставить доступ к элементам класса
  *        только для класса net_service?
  */
@@ -53,6 +58,16 @@
 		 * @brief Сервис, к которому подключился клиент
 		 */
 		net_service* m_service;
+
+		/**
+		 * @brief Дополнительное состояние, связанное с клиентом
+		 */
+		void* m_state;
+
+		/**
+		 * @brief Функция освобождения текущего состояния
+		 */
+		void (*m_state_releaser) (void*);
 	}
 
 	/**
@@ -87,6 +102,25 @@
 bool net_ingress_received (net_io* _io, ssize_t _bytes);
 bool net_ingress_sended (net_io* _io, ssize_t _bytes);
 /** @}*/
+
+/**
+ * @brief Сервис, к которому подключён данный клиент
+ *
+ * Обработчики, которые могут длительное время работать с клиентом должны
+ * реагировать на отключение соединения от сервиса прекращением обработки
+ * запросов клиентов.
+ */
+net_service* net_ingress_service (net_ingress* _io);
+
+/**
+ * @brief Получить связанное с данным клиентом состояние
+ */
+void* net_ingress_state_get (net_ingress* _io);
+
+/**
+ * @brief Связать состояние с данным клиентом
+ */
+void net_ingress_state_set (net_ingress* _io, void* _state, void (*_releaser) (void*));
 
 /**
  * @brief Флаг, возвращаемый препроцессором соединения, который
@@ -341,6 +375,16 @@ typedef void (net_service_postprocess) (net_service* _s, net_io* _io);
 		char* m_name_worker;
 
 		/**
+		 * @brief Общее число клиентов
+		 */
+		int m_ccount;
+
+		/**
+		 * @brief Максимальное число клиентов
+		 */
+		int m_climit;
+
+		/**
 		 * @brief Список свободных исполнителей
 		 */
 		WorkerList m_workers;
@@ -370,6 +414,16 @@ typedef void (net_service_postprocess) (net_service* _s, net_io* _io);
 		 * @brief Сервис запущен в работу
 		 */
 		bool m_is_run;
+
+		/**
+		 * @brief Дополнительное состояние, связанное с сервисом
+		 */
+		void* m_state;
+
+		/**
+		 * @brief Функция освобождения текущего состояния
+		 */
+		void (*m_state_releaser) (void*);
 	}
 
 	/**
@@ -380,7 +434,7 @@ typedef void (net_service_postprocess) (net_service* _s, net_io* _io);
 	 * @param[in] _wlimit максимальное число исполнителей запросов, которое
 	 *                    разрешено использовать сервису
 	 */
-	-(id) init_with_addr:(const char*)_addr workers:(int)_wlimit;
+	-(id) init_with_addr:(const char*)_addr clients:(int)_climit workers:(int)_wlimit;
 
 	/**
 	 * @brief Деструктор
@@ -422,9 +476,24 @@ const struct sockaddr_in* net_service_addr (net_service* _s);
 const char* net_service_name (net_service* _s);
 
 /**
+ * @brief Получить связанное с данным сервисом состояние
+ */
+void* net_service_state_get (net_service* _s);
+
+/**
+ * @brief Связать состояние с данным сервисом
+ */
+void net_service_state_set (net_service* _s, void* _state, void (*_releaser) (void*));
+
+/**
  * @brief Вывести в заданный буфер информацию о сервисе
  */
 void net_service_info (struct tbuf* _out, net_service* _s);
+
+/**
+ * @brief Вывести в заданный буфер информацию обо всех сервисах
+ */
+void net_service_info_all (struct tbuf* _out);
 
 /**
  * @brief Остановить работу сервиса

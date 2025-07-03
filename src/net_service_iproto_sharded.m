@@ -670,9 +670,9 @@ free
 
 @implementation net_service_iproto_sharded
 -(id)
-init_with_addr:(const char*)_addr workers:(int)_wlimit
+init_with_addr:(const char*)_addr clients:(int)_climit workers:(int)_wlimit
 {
-	[super init_with_addr:_addr workers:_wlimit];
+	[super init_with_addr:_addr clients:_climit workers:_wlimit];
 	net_service_set (self, net_service_iproto_sharded_preprocess,
 						   net_service_iproto_sharded_postprocess);
 	//

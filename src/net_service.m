@@ -90,12 +90,22 @@ free
 	stat_sum_static (g_statbase, NET_DISCONNECTED, 1);
 	--g_net_ingress_cnt;
 
+	//
+	// Отключаем связанное состояние, так как не обязательно ранее был
+	// вызван метод close и состояние было освобождено. При простом
+	// release close не вызывается
+	//
+	net_ingress_state_set (self, NULL, NULL);
+
 	return [super free];
 }
 
 -(void)
 close
 {
+	//
+	// Выводим в лог информацию о закрытии соединения
+	//
 	if (net_io_getflags (self)&NET_IO_FLAGS_FD)
 		say_info ("%s: peer disconnected: %s", __func__, net_fd_name (net_io_getfd (self)));
 	else
@@ -105,6 +115,14 @@ close
 	// Закрываем свою сторону соединения
 	//
 	[super close];
+
+	//
+	// Отключаем связанное состояние. Здесь это необходимо сделать так как
+	// в состоянии могут находиться запущенные таймеры и другие реакции на
+	// события и их надо остановить. То есть привести соединение в неактивное
+	// состояние, поскольку когда оно будет окончательно освобождено не ясно
+	//
+	net_ingress_state_set (self, NULL, NULL);
 
 	//
 	// Операция отключения соединения от сервиса обрабатывается
@@ -142,6 +160,43 @@ net_ingress_sended (net_io* _io _unused_, ssize_t _bytes)
 		stat_sum_static (g_statbase, NET_WRITTEN, _bytes);
 	return true;
 }
+
+net_service*
+net_ingress_service (net_ingress* _io)
+{
+	assert (_io);
+
+	return _io->m_service;
+}
+
+void*
+net_ingress_state_get (net_ingress* _io)
+{
+	assert (_io);
+
+	return _io->m_state;
+}
+
+void
+net_ingress_state_set (net_ingress* _io, void* _state, void (*_releaser) (void*))
+{
+	assert (_io);
+
+	if (_io->m_state)
+	{
+		if (_io->m_state_releaser)
+			_io->m_state_releaser (_io->m_state);
+
+		_io->m_state          = NULL;
+		_io->m_state_releaser = NULL;
+	}
+
+	if (_state)
+	{
+		_io->m_state          = _state;
+		_io->m_state_releaser = _releaser;
+	}
+}
 @end
 
 @implementation net_service
@@ -160,6 +215,17 @@ net_service_attach (net_service* _self, net_ingress* _c)
 	// здесь retain не делаем
 	//
 	LIST_INSERT_HEAD (&_self->m_clients, _c, link_client);
+
+	//
+	// Сразу после соединения клиент прогоняется по циклу процессинга
+	// чтобы обработчик мог отреагировать на подключение
+	//
+	net_service_inque (_self, _c);
+
+	//
+	// Увеличиваем текущее число клиентов сервиса
+	//
+	++_self->m_ccount;
 }
 
 /**
@@ -501,6 +567,11 @@ net_service_process (net_service* _self)
 		//
 		if (!io->m_service)
 		{
+			//
+			// Уменьшаем текущее число клиентов сервиса
+			//
+			--_self->m_ccount;
+
 			net_service_deflu  (_self, io);
 			net_service_detach (_self, io);
 			continue;
@@ -541,10 +612,8 @@ net_service_process (net_service* _self)
 			f = 0;
 			@try
 			{
-				if (_self->m_preprocess)
-					f = _self->m_preprocess (_self, io);
-				else
-					f = net_service_preprocess0 (_self, io);
+				f = (_self->m_preprocess) ? _self->m_preprocess (_self, io) :
+											net_service_preprocess0 (_self, io);
 			}
 			@catch (Error* e)
 			{
@@ -751,7 +820,7 @@ net_service_accept (int _fd, void* _data)
 }
 
 -(id)
-init_with_addr:(const char*)_addr workers:(int)_wlimit
+init_with_addr:(const char*)_addr clients:(int)_climit workers:(int)_wlimit
 {
 	assert (_addr);
 
@@ -771,8 +840,9 @@ init_with_addr:(const char*)_addr workers:(int)_wlimit
 	}
 
 	//
-	// Устанавливаем лимит
+	// Устанавливаем лимиты
 	//
+	m_climit = _climit;
 	m_wlimit = _wlimit;
 
 	//
@@ -835,6 +905,7 @@ init_with_addr:(const char*)_addr workers:(int)_wlimit
 free
 {
 	net_service_stop (self);
+	net_service_state_set (self, NULL, NULL);
 
 	free (m_name);
 	free (m_name_acceptor);
@@ -850,6 +921,13 @@ free
 accept_with_fd:(int)_fd
 {
 	assert (_fd >= 0);
+
+	if ((m_climit > 0) && (m_climit <= m_ccount))
+	{
+		say_warn ("%s: clients limit %d exceeded", __func__, m_climit);
+		close (_fd);
+		return NULL;
+	}
 
 	return [[net_ingress alloc] init_with_fd:_fd service:self];
 }
@@ -893,6 +971,35 @@ net_service_name (net_service* _s)
 	return _s->m_name;
 }
 
+void*
+net_service_state_get (net_service* _s)
+{
+	assert (_s);
+
+	return _s->m_state;
+}
+
+void
+net_service_state_set (net_service* _s, void* _state, void (*_releaser) (void*))
+{
+	assert (_s);
+
+	if (_s->m_state)
+	{
+		if (_s->m_state_releaser)
+			_s->m_state_releaser (_s->m_state);
+
+		_s->m_state          = NULL;
+		_s->m_state_releaser = NULL;
+	}
+
+	if (_state)
+	{
+		_s->m_state          = _state;
+		_s->m_state_releaser = _releaser;
+	}
+}
+
 void
 net_service_info (struct tbuf* _out, net_service* _s)
 {
@@ -900,6 +1007,7 @@ net_service_info (struct tbuf* _out, net_service* _s)
 	assert (_s);
 
 	tbuf_printf (_out, "%s:" CRLF, _s->m_name);
+	tbuf_printf (_out, "  state: %s" CRLF, net_service_is_run (_s) ? "run" : "stop");
 
 	struct net_ingress* c;
 	LIST_FOREACH (c, &_s->m_clients, link_client)
@@ -915,6 +1023,16 @@ net_service_info (struct tbuf* _out, net_service* _s)
 		tbuf_printf (_out, "    rbuf: %i" CRLF, tbuf_len (net_io_rbuf (c)));
 		tbuf_printf (_out, "    pending_bytes: %zi" CRLF, net_io_wbuf (c)->bytes);
 	}
+}
+
+void
+net_service_info_all (struct tbuf* _out)
+{
+	assert (_out);
+
+	net_service* s;
+	LIST_FOREACH (s, &g_net_service_list, m_link)
+		net_service_info (_out, s);
 }
 
 void
@@ -953,7 +1071,8 @@ net_service_stop (net_service* _self)
 		fiber_cancel (SLIST_FIRST (&_self->m_workers));
 
 	//
-	// Чистим списки клиентов
+	// Чистим список соединений с клиентами. Они должны сами среагировать
+	// на отключение от сервиса завершением обработки данных от клиентов
 	//
 	while (!LIST_EMPTY (&_self->m_clients))
 	{

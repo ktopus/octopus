@@ -46,7 +46,7 @@ struct luaO_iproto_service
 };
 
 void luaO_iproto_service_init (struct luaO_iproto_service* _s);
-void luaO_iproto_service_bind (struct luaO_iproto_service* _s, const char* _addr, int _wlimit);
+void luaO_iproto_service_bind (struct luaO_iproto_service* _s, const char* _addr, int _climit, int _wlimit);
 void luaO_iproto_service_clear (struct luaO_iproto_service* _s);
 void luaO_iproto_service_stop (struct luaO_iproto_service* _s);
 void luaO_iproto_service_release (struct luaO_iproto_service* _s);
