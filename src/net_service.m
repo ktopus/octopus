@@ -122,6 +122,8 @@ close
 	// события и их надо остановить. То есть привести соединение в неактивное
 	// состояние, поскольку когда оно будет окончательно освобождено не ясно
 	//
+	// Выполнить такую отвязку необходимо до отключения от сервиса
+	//
 	net_ingress_state_set (self, NULL, NULL);
 
 	//
@@ -905,7 +907,6 @@ init_with_addr:(const char*)_addr clients:(int)_climit workers:(int)_wlimit
 free
 {
 	net_service_stop (self);
-	net_service_state_set (self, NULL, NULL);
 
 	free (m_name);
 	free (m_name_acceptor);
@@ -969,6 +970,14 @@ net_service_name (net_service* _s)
 	assert (_s);
 
 	return _s->m_name;
+}
+
+int
+net_service_clients (net_service* _s)
+{
+	assert (_s);
+
+	return _s->m_ccount;
 }
 
 void*
@@ -1040,12 +1049,8 @@ net_service_stop (net_service* _self)
 {
 	assert (_self);
 
-	//
-	// Устанавливаем признак остановки сервиса для тех исполнителей,
-	// которые находятся в работе. Они завершатся сами по завершении
-	// выполнения работы для клиентов
-	//
-	_self->m_is_run = false;
+	if (_self->m_is_run)
+		say_info ("%s: stop %s", __func__, _self->m_name);
 
 	//
 	// Останавливаем отправку данных
@@ -1080,6 +1085,19 @@ net_service_stop (net_service* _self)
 		net_service_deque  (_self, in);
 		net_service_detach (_self, in);
 	}
+
+	//
+	// Отключаем состояние. После остановки сервиса его нужно привязывать
+	// заново
+	//
+	net_service_state_set (_self, NULL, NULL);
+
+	//
+	// Устанавливаем признак остановки сервиса для тех исполнителей,
+	// которые находятся в работе. Они завершатся сами по завершении
+	// выполнения работы для клиентов
+	//
+	_self->m_is_run = false;
 }
 
 net_service*

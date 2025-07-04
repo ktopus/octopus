@@ -287,6 +287,8 @@ struct admin_ingress_state
 static void
 admin_ingress_state_release (void* _s)
 {
+	assert (_s);
+
 	struct admin_ingress_state* s = _s;
 	ev_timer_stop  (&s->timeout);
 
@@ -319,10 +321,12 @@ admin_ingress_timeout (ev_timer* _ev, int _events _unused_)
 static struct admin_ingress_state*
 admin_ingress_state_get (net_io* _io)
 {
+	assert (_io);
+
 	struct admin_ingress_state* s = net_ingress_state_get ((net_ingress*)_io);
 	if (!s)
 	{
-		s = malloc (sizeof (struct admin_ingress_state));
+		s = xmalloc (sizeof (struct admin_ingress_state));
 		bzero (s, sizeof (*s));
 
 		s->io = _io;
@@ -347,6 +351,8 @@ admin_ingress_state_get (net_io* _io)
 static char*
 admin_getline (net_io* _io)
 {
+	assert (_io);
+
 	//
 	// Проверяем не только наличие данных в буфере, но и подключение
 	// клиента к сервису, так как отсутствие такого подключения является
@@ -711,6 +717,17 @@ admin_dispatch (net_service* _s, net_io* _io)
 		// Пишем ответ на запрос в выходной буфер
 		//
 		net_wbuf_add_dup (net_io_wbuf (_io), out.ptr, tbuf_len (&out));
+		//
+		// Если накоплены какие-то данные то запускаем их отправку клиенту
+		// чтобы пока мы ждём завершения какой-либо операции данные уже
+		// отправлялись
+		//
+		net_io_start (_io, EV_WRITE);
+
+		//
+		// Перед следующим циклом чистим мусор, накопленный нитью
+		//
+		fiber_gc ();
 	}
 
 	//

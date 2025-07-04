@@ -426,42 +426,52 @@ register_module_ (struct tnt_module* _m)
 	g_modules_head = _m;
 }
 
-const char *
-octopus_version(void)
+const char*
+octopus_version ()
 {
-	static char *version;
-	if (version)
-		return version;
+	//
+	// В версии перечисляются только модули с именами и версиями. Это
+	// позволяет однозначно идентифицировать сборку octopus и при этом
+	// обеспечивает минимальный размер строки версии
+	//
+	static char* g_version = NULL;
+	if (!g_version)
+	{
+		//
+		// Вычисляем размер строки версии
+		//
+		size_t len = 1; /* '\0' */
+		len += strlen ("bundle:") + strlen (octopus_bundle_string) + 1/* ' ' */;
+		len += strlen ("core:") + strlen (octopus_version_string);
+		foreach_module (m)
+		{
+			if (m->name && m->version)
+				len += 1/* ' ' */ + strlen (m->name) + 1/* ':' */ + strlen (m->version);
+		}
 
-	size_t len = 1; /* terminating \0 */
-	len += strlen("bundle:") + strlen(octopus_bundle_string) + strlen(" ");
-	len += strlen("core:") + strlen(octopus_version_string);
+		//
+		// Конструируем строку версии
+		//
+		g_version    = xmalloc (len);
+		g_version[0] = 0;
+		strcat (g_version, "bundle:");
+		strcat (g_version, octopus_bundle_string);
+		strcat (g_version, " ");
+		strcat (g_version, "core:");
+		strcat (g_version, octopus_version_string);
+		foreach_module (m)
+		{
+			if (!m->name || !m->version)
+				continue;
 
-	foreach_module (m) {
-		if (!m->name)
-			continue;
-		len += strlen(" ") + strlen(m->name) + strlen(":");
-		len += strlen(m->version ? m->version : "UNK");
+			strcat (g_version, " ");
+			strcat (g_version, m->name);
+			strcat (g_version, ":");
+			strcat (g_version, m->version);
+		}
 	}
 
-	version = xmalloc(len);
-	version[0] = 0;
-
-	strcat(version, "bundle:");
-	strcat(version, octopus_bundle_string);
-	strcat(version, " ");
-	strcat(version, "core:");
-	strcat(version, octopus_version_string);
-	foreach_module (m) {
-		if (!m->name)
-			continue;
-		strcat(version, " ");
-		strcat(version, m->name);
-		strcat(version, ":");
-		strcat(version, m->version ? m->version : "UNK");
-	}
-
-	return version;
+	return g_version;
 }
 
 unsigned

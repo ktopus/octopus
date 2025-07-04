@@ -337,18 +337,17 @@ net_service_iproto_preprocess (net_service* _s, net_io* _io)
 		//
 		if (d->flags&NET_SERVICE_IPROTO_NONBLOCK)
 		{
-			//
-			// Извлекаем сообщение из буфера
-			//
-			msg = iproto_get (rbuf);
-
 #ifndef NET_SERVICE_IPROTO_DISABLE_PREPROCESS_STAT
 			//
 			// Засекаем время начала обработки
 			//
-			ev_now_update ();
-			ev_tstamp start = ev_now ();
+			ev_tstamp start = ev_time ();
 #endif
+
+			//
+			// Извлекаем сообщение из буфера
+			//
+			msg = iproto_get (rbuf);
 
 			//
 			// Запускаем обработку сообщения с маркировкой и обрезкой при
@@ -386,20 +385,24 @@ net_service_iproto_preprocess (net_service* _s, net_io* _io)
 
 			stat_sum_static (g_statbase, IPROTO_STREAM_OP, 1);
 #ifndef NET_SERVICE_IPROTO_DISABLE_PREPROCESS_STAT
-			//
-			// Засекаем время завершения обработки и выводим статистику
-			//
-			ev_now_update ();
-			stat_aggregate_static (g_statbase, IPROTO_STREAM_OP_TIME, 1000.0*(ev_now () - start));
-
+			{
+				//
+				// Засекаем время завершения обработки
+				//
+				ev_tstamp end = ev_time ();
+				//
+				// Выводим статистику
+				//
+				stat_aggregate_static (g_statbase, IPROTO_STREAM_OP_TIME, 1000.0*(end - start));
 #if CFG_warn_cb_time
-			//
-			// Если время работы обработчика превышает верхний предел, заданный в
-			// конфигурации, то выводим предупреждение в лог
-			//
-			if ((ev_now () - start) > cfg.warn_cb_time)
-				say_warn ("too long IPROTO_STREAM_OP:%i %.3f sec", msg->msg_code, ev_now () - start);
+				//
+				// Если время работы обработчика превышает верхний предел, заданный в
+				// конфигурации, то выводим предупреждение в лог
+				//
+				if ((end - start) > cfg.warn_cb_time)
+					say_warn ("too long IPROTO_STREAM_OP:%i %.3f sec", msg->msg_code, end - start);
 #endif
+			}
 #endif
 
 			//
@@ -456,8 +459,7 @@ net_service_iproto_postprocess (net_service* _s, net_io* _io)
 	//
 	// Засекаем время начала обработки
 	//
-	ev_now_update ();
-	ev_tstamp start = ev_now ();
+	ev_tstamp start = ev_time ();
 #endif
 
 	//
@@ -500,20 +502,24 @@ net_service_iproto_postprocess (net_service* _s, net_io* _io)
 
 	stat_sum_static (g_statbase, IPROTO_BLOCK_OP, 1);
 #ifndef NET_SERVICE_IPROTO_DISABLE_POSTPROCESS_STAT
-	//
-	// Засекаем время завершения обработки и выводим статистику
-	//
-	ev_now_update ();
-	stat_aggregate_static (g_statbase, IPROTO_BLOCK_OP_TIME, 1000.0*(ev_now () - start));
-
+	{
+		//
+		// Засекаем время завершения обработки
+		//
+		ev_tstamp end = ev_time ();
+		//
+		// ... и выводим статистику
+		//
+		stat_aggregate_static (g_statbase, IPROTO_BLOCK_OP_TIME, 1000.0*(end - start));
 #if CFG_warn_cb_time
-	//
-	// Если время работы обработчика превышает верхний предел, заданный в
-	// конфигурации, то выводим предупреждение в лог
-	//
-	if ((ev_now () - start) > cfg.warn_cb_time)
-		say_warn ("too long IPROTO_BLOCK_OP:%i %.3f sec", msg->msg_code, ev_now () - start);
+		//
+		// Если время работы обработчика превышает верхний предел, заданный в
+		// конфигурации, то выводим предупреждение в лог
+		//
+		if ((end - start) > cfg.warn_cb_time)
+			say_warn ("too long IPROTO_BLOCK_OP:%i %.3f sec", msg->msg_code, end - start);
 #endif
+	}
 #endif
 }
 

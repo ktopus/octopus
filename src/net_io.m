@@ -387,14 +387,11 @@ net_io_flush (net_io* _io)
 
 	if (_io->m_flags&NET_IO_FLAGS_FD)
 	{
-		assert (_io->m_fd >= 0);
+		assert ((_io->m_fd >= 0) && (_io->m_fd == _io->m_ou.fd));
 
-		if ((_io->m_wbuf.bytes > 0) && !ev_is_active (&_io->m_ou))
-		{
+		if (_io->m_wbuf.bytes > 0)
 			net_io_send (&_io->m_ou, EV_WRITE);
-			if (_io->m_wbuf.bytes > 0)
-				net_io_start (_io, EV_WRITE);
-		}
+		net_io_start (_io, EV_WRITE);
 	}
 
 	else if (_io->m_flags&NET_IO_FLAGS_IO)
@@ -411,7 +408,10 @@ net_io_flush (net_io* _io)
 			{
 				//
 				// Гарантируем необходимое количество свободного места в буфере
-				// принимающей стороны
+				// принимающей стороны (+1 так как wbuf2buf пишет дополнительный
+				// '\0' так же как это делает tbuf_append, при этом этот символ
+				// не входит в общее число записанных байт. Так проще поскольку
+				// можно вывести содержимое буфера как строку)
 				//
 				net_rbuf_ensure (net_io_rbuf (_io->m_io), r + 1);
 

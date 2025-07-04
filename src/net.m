@@ -795,7 +795,6 @@ tcp_acceptor (va_list _ap)
 	}
 	@finally
 	{
-		say_info ("tcp_server is stopped");
 		server_socket_close (fd, (struct sockaddr*)&saddr, NULL);
 	}
 }
