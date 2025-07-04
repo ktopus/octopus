@@ -461,13 +461,13 @@ octopus_version ()
 		strcat (g_version, octopus_version_string);
 		foreach_module (m)
 		{
-			if (!m->name || !m->version)
-				continue;
-
-			strcat (g_version, " ");
-			strcat (g_version, m->name);
-			strcat (g_version, ":");
-			strcat (g_version, m->version);
+			if (m->name && m->version)
+			{
+				strcat (g_version, " ");
+				strcat (g_version, m->name);
+				strcat (g_version, ":");
+				strcat (g_version, m->version);
+			}
 		}
 	}
 
@@ -475,13 +475,13 @@ octopus_version ()
 }
 
 unsigned
-tnt_uptime (void)
+tnt_uptime ()
 {
 	static ev_tstamp boot = 0.0;
-	if (unlikely(boot == 0))
-		boot = ev_now();
+	if (unlikely (boot == 0))
+		boot = ev_now ();
 
-	return (unsigned)(ev_now() - boot);
+	return (unsigned)(ev_now () - boot);
 }
 
 #if OCT_RECOVERY

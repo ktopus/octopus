@@ -218,9 +218,8 @@ extern int cfg_err_len;
 int reload_cfg(void);
 
 void octopus_ev_init(void);
-const char *octopus_version(void);
-void octopus_info(struct tbuf *out);
-unsigned tnt_uptime(void);
+const char* octopus_version ();
+unsigned tnt_uptime ();
 
 char **init_set_proc_title(int argc, char **argv);
 void set_proc_title(const char *format, ...);
