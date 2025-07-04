@@ -23,6 +23,7 @@
 #include <iproto.h>
 #include <iproto_mbox.h>
 #include <net.h>
+#include <net_service.h>
 #include <net_egress_iproto.h>
 #include <net_service_iproto_sharded.h>
 
@@ -242,7 +243,12 @@ enum MC_ObjectType
 	/**
 	 * @brief Версия объекта ключ/данные
 	 */
-	MC_OBJECT = 1
+	MC_OBJECT = 1,
+
+	/**
+	 * @brief Конфигурация сервиса
+	 */
+	MC_CONFIG = 2
 };
 
 /**
@@ -299,7 +305,7 @@ struct MC_OP
 	 * @brief Версия объекта
 	 */
 	u64 version;
-};
+} __attribute__((packed));
 
 /**
  * @brief Версия объекта вида ключ/значение с дополнительными параметрами для
@@ -405,14 +411,14 @@ struct MC_Shard_Stats
 };
 
 /**
- * @brief Массив конфигураций
+ * @brief Массив сервисов Memcached
  */
-static struct MC_Config** g_mc_config = NULL;
+static net_service** g_mc_services = NULL;
 
 /**
- * @brief Количество конфигураций в массиве
+ * @brief Количество сервисов в массиве
  */
-static u16 g_mc_config_count = 0;
+static u16 g_mc_service_count = 0;
 
 /**
  * @brief In Memory хранилище ключ/объект
@@ -492,58 +498,53 @@ static const char g_CRLF[] = CRLF;
  * На вход можно подавать как struct iproto* так и struct iproto_retcode*,
  * всё будет работать корректно.
  */
-#define MC_IPROTO_REPLY_CHECK(__reply) \
-	{ \
-		const struct iproto_retcode* _0_reply = (void*)(__reply); \
+#define MC_IPROTO_REPLY_CHECK(__reply)                                                                              \
+	{                                                                                                               \
+		const struct iproto_retcode* _0_reply = (void*)(__reply);                                                   \
 		if (!_0_reply || (_0_reply->data_len < sizeof (_0_reply->ret_code)) || (_0_reply->ret_code != ERR_CODE_OK)) \
-		{ \
-			u32 _0_msg_code = ERR_CODE_BAD_CONNECTION; \
-			int _0_msg_len  = sizeof (g_NO_REPLY) - 1; \
-			const char* _0_msg = g_NO_REPLY; \
-			\
-			if (_0_reply && (_0_reply->data_len >= sizeof (_0_reply->ret_code))) \
-			{ \
-				_0_msg_code = _0_reply->ret_code; \
-				_0_msg_len  = _0_reply->data_len - sizeof (_0_reply->ret_code); \
-				_0_msg      = (const char*)_0_reply->data; \
-			} \
-			\
-			iproto_raise_fmt (_0_msg_code, "%.*s", _0_msg_len, _0_msg); \
-		} \
+		{                                                                                                           \
+			u32 _0_msg_code = ERR_CODE_BAD_CONNECTION;                                                              \
+			int _0_msg_len  = sizeof (g_NO_REPLY) - 1;                                                              \
+			const char* _0_msg = g_NO_REPLY;                                                                        \
+			if (_0_reply && (_0_reply->data_len >= sizeof (_0_reply->ret_code)))                                    \
+			{                                                                                                       \
+				_0_msg_code = _0_reply->ret_code;                                                                   \
+				_0_msg_len  = _0_reply->data_len - sizeof (_0_reply->ret_code);                                     \
+				_0_msg      = (const char*)_0_reply->data;                                                          \
+			}                                                                                                       \
+			iproto_raise_fmt (_0_msg_code, "%.*s", _0_msg_len, _0_msg);                                             \
+		}                                                                                                           \
 	}
 
 /**
  * @brief Перехват исключений с сообщением и очисткой
  */
-#define MC_CATCH_SAY_AND_RELEASE_ERROR(__noreply, __msg, __wbuf) \
-	@catch (IProtoError* e) \
-	{ \
+#define MC_CATCH_SAY_AND_RELEASE_ERROR(__config, __param, __msg, __wbuf)                               \
+	@catch (IProtoError* e)                                                                            \
+	{                                                                                                  \
 		say_error ("%s: [%"PRIu16":%s]: %s", __func__, [e code], errcode_desc ([e code]), [e reason]); \
-		[e release]; \
-		\
-		MC_ADD_LIT_NR ((__noreply), (__wbuf), (__msg)); \
-	} \
-	@catch (Error* e) \
-	{ \
-		say_error ("%s: %s", __func__, [e reason]); \
-		[e release]; \
-		\
-		MC_ADD_LIT_NR ((__noreply), (__wbuf), (__msg)); \
-	} \
-	@catch (...) \
-	{ \
-		say_error ("%s: %s", __func__, "unknown error"); \
-		\
-		MC_ADD_LIT_NR ((__noreply), (__wbuf), (__msg)); \
+		[e release];                                                                                   \
+		MC_ADD_LIT ((__config), (__param), (__wbuf), (__msg));                                         \
+	}                                                                                                  \
+	@catch (Error* e)                                                                                  \
+	{                                                                                                  \
+		say_error ("%s: %s", __func__, [e reason]);                                                    \
+		[e release];                                                                                   \
+		MC_ADD_LIT ((__config), (__param), (__wbuf), (__msg));                                         \
+	}                                                                                                  \
+	@catch (...)                                                                                       \
+	{                                                                                                  \
+		say_error ("%s: %s", __func__, "unknown error");                                               \
+		MC_ADD_LIT ((__config), (__param), (__wbuf), (__msg));                                         \
 	}
 
 /**
  * @brief Проверка размера значения
  */
-#define CHECK_VLEN(_vlen) \
-	{ \
-		u32 vlen = (_vlen); \
-		if (vlen > 1*1024*1024) \
+#define CHECK_VLEN(_vlen)                                                                \
+	{                                                                                    \
+		u32 vlen = (_vlen);                                                              \
+		if (vlen > 1*1024*1024)                                                          \
 			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "value too large:%"PRIu32, vlen); \
 	}
 
@@ -902,11 +903,18 @@ cmp_sids (const void* _a, const void* _b)
  * @brief Указатель на обёртку tnt_object для конфигурации
  */
 static inline struct tnt_object*
-memcached_config_o (struct MC_Config* _config)
+memcached_cfg2tnt (struct MC_Config* _config)
 {
-	assert (_config);
+	return _config ? container_of ((void*)_config, struct tnt_object, data) : NULL;
+}
 
-	return container_of ((void*)_config, struct tnt_object, data);
+/**
+ * @brief Преобразовать объект в указатель на конфигурацию
+ */
+static inline struct MC_Config*
+memcached_tnt2cfg (struct tnt_object* _o)
+{
+	return _o ? (struct MC_Config*)_o->data : NULL;
 }
 
 /**
@@ -919,7 +927,7 @@ memcached_config_new (int _hashing, int _sharding, int _onmaster, int _read_only
 {
 	assert ((_hashing == 0) || (_hashing == 1));
 	assert ((_sharding == 0) || (_sharding == 1));
-	assert ((((_onmaster == 0) && (_scount > 0)) || ((_onmaster != 0) && (_scount > 1))) && _sids);
+	assert ((((_onmaster != 0) && (_scount > 0)) || ((_onmaster == 0) && (_scount > 1))) && _sids);
 	assert ((_scount_ext == 0) || _sids_ext);
 
 	//
@@ -930,13 +938,13 @@ memcached_config_new (int _hashing, int _sharding, int _onmaster, int _read_only
 	//
 	// Распределяем новую конфигурацию
 	//
-	struct tnt_object* o = object_alloc (MC_OBJECT, 1/*USE REF CNT*/, size);
+	struct tnt_object* o = object_alloc (MC_CONFIG, 1/*USE REF CNT*/, size);
 	object_incr_ref (o);
 
 	//
 	// Заполняем параметры конфигурации
 	//
-	struct MC_Config* config = (struct MC_Config*)o->data;
+	struct MC_Config* config = memcached_tnt2cfg (o);
 	config->statbase    = -1;
 	config->hashing     = _hashing;
 	config->sharding    = _sharding;
@@ -946,61 +954,62 @@ memcached_config_new (int _hashing, int _sharding, int _onmaster, int _read_only
 	config->query_all   = (_query_all != 0);
 	config->scount      = _scount;
 	config->scount_all  = _scount + _scount_ext;
-
 	//
 	// Копируем списки идентификаторов
 	//
 	memcpy (config->sids, _sids, _scount*sizeof (u16));
 	if (_scount_ext > 0)
 		memcpy (config->sids + _scount, _sids_ext, _scount_ext*sizeof (u16));
+	//
+	// Сортируем списки идентификаторов
+	//
+	if (_scount > 2)
+		qsort (config->sids + 1, _scount - 1, sizeof (*config->sids), cmp_sids);
+	if (_scount_ext > 1)
+		qsort (config->sids + _scount, _scount_ext, sizeof (*config->sids), cmp_sids);
 
 	return config;
 }
 
 /**
- * @brief Очистить список конфигураций
+ * @brief Очистить список сервисов
  */
 static void
-memcached_config_free ()
+memcached_services_free ()
 {
-	if (g_mc_config && (g_mc_config_count > 0))
+	if (g_mc_services && (g_mc_service_count > 0))
 	{
-		for (u16 i = 0; i < g_mc_config_count; ++i)
+		for (u16 i = 0; i < g_mc_service_count; ++i)
 		{
-			struct MC_Config* config = g_mc_config[i];
+			assert (g_mc_services[i]);
+
+			//
+			// Отключаем статистику
+			//
+			struct MC_Config* config = memcached_tnt2cfg (net_service_state_get (g_mc_services[i]));
 			if (config)
 			{
-				//
-				// Останавливаем нить приёма запросов для данной конфигурации
-				//
-				if (config->acceptor)
-					fiber_cancel (config->acceptor);
-				//
-				// Отключаем статистику
-				//
 				if (config->statbase > -1)
 					stat_unregister (config->statbase);
 				config->statbase = -1;
-
-				//
-				// Переводим конфигурацию в режим только-чтение для того, чтобы
-				// имеющиеся соединения с клиентами не могли сохранять данные в
-				// кэш с устаревшей конфигурацией и клиенты переоткрыли их заново
-				//
-				config->read_only = true;
-				//
-				// Освобождаем глобальную ссылку на конфигурацию
-				//
-				object_decr_ref (memcached_config_o (config));
 			}
+
+			//
+			// Останавливаем работу сервиса
+			//
+			net_service_stop (g_mc_services[i]);
+			//
+			// ... и удаляем сервис из памяти
+			//
+			[g_mc_services[i] release];
 		}
 
 		//
-		// Очищаем конфигурации
+		// Очищаем массив сервисов
 		//
-		free (g_mc_config);
-		g_mc_config      = NULL;
-		g_mc_config_count = 0;
+		free (g_mc_services);
+		g_mc_services      = NULL;
+		g_mc_service_count = 0;
 	}
 }
 
@@ -1014,9 +1023,14 @@ memcached_config_free ()
 static struct MC_Config*
 memcached_config_find (u16 _sid)
 {
-	for (u16 i = 0; g_mc_config && (i < g_mc_config_count); ++i)
+	for (u16 i = 0; g_mc_services && (i < g_mc_service_count); ++i)
 	{
-		struct MC_Config* config = g_mc_config[i];
+		assert (g_mc_services[i]);
+
+		//
+		// Конфигурация сервиса
+		//
+		struct MC_Config* config = memcached_tnt2cfg (net_service_state_get (g_mc_services[i]));
 		if (config && (config->scount_all > 0))
 		{
 			//
@@ -1124,17 +1138,17 @@ memcached_write (const struct MC_Config* _config, struct MC_Object* _o, i8 _nove
 	assert (_o && !mc_o_moved (_o) && !mc_o_deleted (_o) && !mc_o_expired (_o));
 	assert (_wbuf);
 
-	MC_ADD_LIT (_wbuf, g_VALUE);
-	net_wbuf_add_dup (_wbuf, mc_o_key (_o), _o->klen - 1);
-	net_wbuf_add_dup (_wbuf, mc_o_sfx (_o), _o->slen);
+	MC_ADD_LIT (_config, NULL, _wbuf, g_VALUE);
+	MC_ADD_DUP (_config, NULL, _wbuf, mc_o_key (_o), _o->klen - 1);
+	MC_ADD_DUP (_config, NULL, _wbuf, mc_o_sfx (_o), _o->slen);
 	if (_nover < 0)
 	{
 		struct tbuf b = TBUF (NULL, 0, fiber->pool);
 		tbuf_printf (&b, " %"PRIu64, _o->version);
 
 		//
-		// Если _nover < -1, то дополнительно выводим на каком шарде
-		// должен размешаться данный объект
+		// Если _nover < -1, то выводим дополнительную отладочную информацию
+		// по объекту
 		//
 		if (_nover < -1)
 		{
@@ -1146,11 +1160,11 @@ memcached_write (const struct MC_Config* _config, struct MC_Object* _o, i8 _nove
 						 _config->sids[six]);
 		}
 
-		net_wbuf_add_dup (_wbuf, b.ptr, tbuf_len (&b));
+		MC_ADD_DUP (_config, NULL, _wbuf, b.ptr, tbuf_len (&b));
 	}
-	MC_ADD_LIT (_wbuf, g_CRLF);
-	net_wbuf_add_dup (_wbuf, mc_o_val (_o), _o->vlen);
-	MC_ADD_LIT (_wbuf, g_CRLF);
+	MC_ADD_LIT (_config, NULL, _wbuf, g_CRLF);
+	MC_ADD_DUP (_config, NULL, _wbuf, mc_o_val (_o), _o->vlen);
+	MC_ADD_LIT (_config, NULL, _wbuf, g_CRLF);
 }
 
 /**
@@ -1381,7 +1395,7 @@ memcached_dtor (struct tnt_object* _o, struct index_node* _n, void* _arg _unused
 }
 
 void
-memcached_statsAddRead (const struct MC_Config* _config, u64 _bytes)
+memcached_statsAddRead (const struct MC_Config* _config, u64 _bytes _unused_)
 {
 	assert (_config);
 
@@ -1539,10 +1553,6 @@ memcached_broadcast (struct iproto_mbox* _mbox, bool _leader_only, u16 _scount,
 
 			//
 			// Отправляем запрос
-			//
-			// Запрос может быть не отправлен из-за переполнения буфера записи
-			// для соединения с данным инстансом (например, если инстанс не
-			// доступен и запросы отправить не удаётся)
 			//
 			if (!net_egress_iproto_send_mbox (leader, _mbox, &msg, _iov, _iovcnt))
 				iproto_raise_fmt (ERR_CODE_LEADER_UNKNOW, "can't send request to leader "
@@ -3006,7 +3016,7 @@ memcached_balancer (va_list _ap)
 		// при сборке мусора. Это нужно сделать, так как конфигурация может
 		// быть перезагружена пока данная функция будет работать
 		//
-		object_incr_ref_autorelease (memcached_config_o (config));
+		object_incr_ref_autorelease (memcached_cfg2tnt (config));
 
 		//
 		// Собственный идентификатор шарда
@@ -4202,12 +4212,12 @@ memcached_set (const struct MC_Config* _config, struct MC_Param* _param, struct 
 		{
 			if (results[i] > 0)
 			{
-				MC_ADD_LIT_NR (_param->noreply, _wbuf, g_STORED);
+				MC_ADD_LIT (_config, _param, _wbuf, g_STORED);
 				++hits;
 			}
 			else
 			{
-				MC_ADD_LIT_NR (_param->noreply, _wbuf, g_NOT_STORED);
+				MC_ADD_LIT (_config, _param, _wbuf, g_NOT_STORED);
 				++misses;
 			}
 		}
@@ -4217,7 +4227,7 @@ memcached_set (const struct MC_Config* _config, struct MC_Param* _param, struct 
 		//
 		MEMCACHED_STAT_STOP (_config->statbase, SET, hits, misses);
 	}
-	MC_CATCH_SAY_AND_RELEASE_ERROR (_param->noreply, g_SERVER_ERROR, _wbuf);
+	MC_CATCH_SAY_AND_RELEASE_ERROR (_config, _param, g_SERVER_ERROR, _wbuf);
 }
 
 void
@@ -4247,7 +4257,7 @@ memcached_add (const struct MC_Config* _config, struct MC_Param* _param, struct 
 		{
 			if (ops[i].exists && !mc_op_deleted (&ops[i]) && !mc_op_expired (&ops[i]))
 			{
-				MC_ADD_LIT_NR (_param->noreply, _wbuf, g_NOT_STORED);
+				MC_ADD_LIT (_config, _param, _wbuf, g_NOT_STORED);
 				return;
 			}
 
@@ -4276,19 +4286,19 @@ memcached_add (const struct MC_Config* _config, struct MC_Param* _param, struct 
 		{
 			if (results[i] > 0)
 			{
-				MC_ADD_LIT_NR (_param->noreply, _wbuf, g_STORED);
+				MC_ADD_LIT (_config, _param, _wbuf, g_STORED);
 				++hits;
 			}
 			else
 			{
-				MC_ADD_LIT_NR (_param->noreply, _wbuf, g_NOT_STORED);
+				MC_ADD_LIT (_config, _param, _wbuf, g_NOT_STORED);
 				++misses;
 			}
 		}
 
 		MEMCACHED_STAT_STOP (_config->statbase, ADD, hits, misses);
 	}
-	MC_CATCH_SAY_AND_RELEASE_ERROR (_param->noreply, g_SERVER_ERROR, _wbuf);
+	MC_CATCH_SAY_AND_RELEASE_ERROR (_config, _param, g_SERVER_ERROR, _wbuf);
 }
 
 void
@@ -4317,7 +4327,7 @@ memcached_replace (const struct MC_Config* _config, struct MC_Param* _param, str
 		{
 			if (!ops[i].exists || mc_op_deleted (&ops[i]) || mc_op_expired (&ops[i]))
 			{
-				MC_ADD_LIT_NR (_param->noreply, _wbuf, g_NOT_STORED);
+				MC_ADD_LIT (_config, _param, _wbuf, g_NOT_STORED);
 				return;
 			}
 		}
@@ -4344,19 +4354,19 @@ memcached_replace (const struct MC_Config* _config, struct MC_Param* _param, str
 		{
 			if (results[i] > 0)
 			{
-				MC_ADD_LIT_NR (_param->noreply, _wbuf, g_STORED);
+				MC_ADD_LIT (_config, _param, _wbuf, g_STORED);
 				++hits;
 			}
 			else
 			{
-				MC_ADD_LIT_NR (_param->noreply, _wbuf, g_NOT_STORED);
+				MC_ADD_LIT (_config, _param, _wbuf, g_NOT_STORED);
 				++misses;
 			}
 		}
 
 		MEMCACHED_STAT_STOP (_config->statbase, REPLACE, hits, misses);
 	}
-	MC_CATCH_SAY_AND_RELEASE_ERROR (_param->noreply, g_SERVER_ERROR, _wbuf);
+	MC_CATCH_SAY_AND_RELEASE_ERROR (_config, _param, g_SERVER_ERROR, _wbuf);
 }
 
 void
@@ -4385,13 +4395,13 @@ memcached_cas (const struct MC_Config* _config, struct MC_Param* _param, struct 
 		{
 			if (!ops[i].exists || mc_op_deleted (&ops[i]) || mc_op_expired (&ops[i]))
 			{
-				MC_ADD_LIT_NR (_param->noreply, _wbuf, g_NOT_FOUND);
+				MC_ADD_LIT (_config, _param, _wbuf, g_NOT_FOUND);
 				return;
 			}
 
 			if (ops[i].version != _param->value)
 			{
-				MC_ADD_LIT_NR (_param->noreply, _wbuf, g_EXISTS);
+				MC_ADD_LIT (_config, _param, _wbuf, g_EXISTS);
 				return;
 			}
 		}
@@ -4418,19 +4428,19 @@ memcached_cas (const struct MC_Config* _config, struct MC_Param* _param, struct 
 		{
 			if (results[i] > 0)
 			{
-				MC_ADD_LIT_NR (_param->noreply, _wbuf, g_STORED);
+				MC_ADD_LIT (_config, _param, _wbuf, g_STORED);
 				++hits;
 			}
 			else
 			{
-				MC_ADD_LIT_NR (_param->noreply, _wbuf, g_NOT_STORED);
+				MC_ADD_LIT (_config, _param, _wbuf, g_NOT_STORED);
 				++misses;
 			}
 		}
 
 		MEMCACHED_STAT_STOP (_config->statbase, CAS, hits, misses);
 	}
-	MC_CATCH_SAY_AND_RELEASE_ERROR (_param->noreply, g_SERVER_ERROR, _wbuf);
+	MC_CATCH_SAY_AND_RELEASE_ERROR (_config, _param, g_SERVER_ERROR, _wbuf);
 }
 
 void
@@ -4459,7 +4469,7 @@ memcached_append (const struct MC_Config* _config, struct MC_Param* _param, i8 _
 		{
 			if (!oos[i] || mc_o_deleted (oos[i]) || mc_o_expired (oos[i]))
 			{
-				MC_ADD_LIT_NR (_param->noreply, _wbuf, g_NOT_STORED);
+				MC_ADD_LIT (_config, _param, _wbuf, g_NOT_STORED);
 				return;
 			}
 
@@ -4502,19 +4512,19 @@ memcached_append (const struct MC_Config* _config, struct MC_Param* _param, i8 _
 		{
 			if (results[i] > 0)
 			{
-				MC_ADD_LIT_NR (_param->noreply, _wbuf, g_STORED);
+				MC_ADD_LIT (_config, _param, _wbuf, g_STORED);
 				++hits;
 			}
 			else
 			{
-				MC_ADD_LIT_NR (_param->noreply, _wbuf, g_NOT_STORED);
+				MC_ADD_LIT (_config, _param, _wbuf, g_NOT_STORED);
 				++misses;
 			}
 		}
 
 		MEMCACHED_STAT_STOP (_config->statbase, APPEND, hits, misses);
 	}
-	MC_CATCH_SAY_AND_RELEASE_ERROR (_param->noreply, g_SERVER_ERROR, _wbuf);
+	MC_CATCH_SAY_AND_RELEASE_ERROR (_config, _param, g_SERVER_ERROR, _wbuf);
 }
 
 void
@@ -4542,13 +4552,13 @@ memcached_inc (const struct MC_Config* _config, struct MC_Param* _param, i8 _sig
 		{
 			if (!oos[i] || mc_o_deleted (oos[i]) || mc_o_expired (oos[i]))
 			{
-				MC_ADD_LIT_NR (_param->noreply, _wbuf, g_NOT_FOUND);
+				MC_ADD_LIT (_config, _param, _wbuf, g_NOT_FOUND);
 				return;
 			}
 
 			if (!is_numeric (mc_o_val (oos[i]), oos[i]->vlen))
 			{
-				MC_ADD_LIT_NR (_param->noreply, _wbuf, g_CLIENT_ERROR);
+				MC_ADD_LIT (_config, _param, _wbuf, g_CLIENT_ERROR);
 				return;
 			}
 		}
@@ -4563,7 +4573,7 @@ memcached_inc (const struct MC_Config* _config, struct MC_Param* _param, i8 _sig
 			{
 				say_warn ("%s: can't convert value %.*s into u64 type due result overflow",
 						  __func__, (int)oos[i]->vlen, mc_o_val (oos[i]));
-				MC_ADD_LIT_NR (_param->noreply, _wbuf, g_CLIENT_ERROR);
+				MC_ADD_LIT (_config, _param, _wbuf, g_CLIENT_ERROR);
 				return;
 			}
 
@@ -4573,7 +4583,7 @@ memcached_inc (const struct MC_Config* _config, struct MC_Param* _param, i8 _sig
 				{
 					say_warn ("%s: can't add %"PRIu64" to %"PRIu64" due result overflow",
 							  __func__, _param->value, value);
-					MC_ADD_LIT_NR (_param->noreply, _wbuf, g_CLIENT_ERROR);
+					MC_ADD_LIT (_config, _param, _wbuf, g_CLIENT_ERROR);
 					return;
 				}
 			}
@@ -4610,21 +4620,20 @@ memcached_inc (const struct MC_Config* _config, struct MC_Param* _param, i8 _sig
 		{
 			if (results[i] > 0)
 			{
-				if (!_param->noreply)
-					net_wbuf_add_dup (_wbuf, values[i].ptr, tbuf_len (&values[i]));
-				MC_ADD_LIT_NR (_param->noreply, _wbuf, g_CRLF);
+				MC_ADD_DUP (_config, _param, _wbuf, values[i].ptr, tbuf_len (&values[i]));
+				MC_ADD_LIT (_config, _param, _wbuf, g_CRLF);
 				++hits;
 			}
 			else
 			{
-				MC_ADD_LIT_NR (_param->noreply, _wbuf, g_NOT_STORED);
+				MC_ADD_LIT (_config, _param, _wbuf, g_NOT_STORED);
 				++misses;
 			}
 		}
 
 		MEMCACHED_STAT_STOP (_config->statbase, INC, hits, misses);
 	}
-	MC_CATCH_SAY_AND_RELEASE_ERROR (_param->noreply, g_SERVER_ERROR, _wbuf);
+	MC_CATCH_SAY_AND_RELEASE_ERROR (_config, _param, g_SERVER_ERROR, _wbuf);
 }
 
 void
@@ -4652,7 +4661,7 @@ memcached_touch (const struct MC_Config* _config, struct MC_Param* _param, struc
 		{
 			if (!oos[i] || mc_o_deleted (oos[i]) || mc_o_expired (oos[i]))
 			{
-				MC_ADD_LIT_NR (_param->noreply, _wbuf, g_NOT_FOUND);
+				MC_ADD_LIT (_config, _param, _wbuf, g_NOT_FOUND);
 				return;
 			}
 		}
@@ -4675,19 +4684,19 @@ memcached_touch (const struct MC_Config* _config, struct MC_Param* _param, struc
 		{
 			if (results[i] > 0)
 			{
-				MC_ADD_LIT_NR (_param->noreply, _wbuf, g_TOUCHED);
+				MC_ADD_LIT (_config, _param, _wbuf, g_TOUCHED);
 				++hits;
 			}
 			else
 			{
-				MC_ADD_LIT_NR (_param->noreply, _wbuf, g_NOT_STORED);
+				MC_ADD_LIT (_config, _param, _wbuf, g_NOT_STORED);
 				++misses;
 			}
 		}
 
 		MEMCACHED_STAT_STOP (_config->statbase, TOUCH, hits, misses);
 	}
-	MC_CATCH_SAY_AND_RELEASE_ERROR (_param->noreply, g_SERVER_ERROR, _wbuf);
+	MC_CATCH_SAY_AND_RELEASE_ERROR (_config, _param, g_SERVER_ERROR, _wbuf);
 }
 
 void
@@ -4715,7 +4724,7 @@ memcached_del (const struct MC_Config* _config, struct MC_Param* _param, struct 
 		{
 			if (!ops[i].exists || mc_op_deleted (&ops[i]) || mc_op_expired (&ops[i]))
 			{
-				MC_ADD_LIT_NR (_param->noreply, _wbuf, g_NOT_FOUND);
+				MC_ADD_LIT (_config, _param, _wbuf, g_NOT_FOUND);
 				return;
 			}
 		}
@@ -4742,19 +4751,19 @@ memcached_del (const struct MC_Config* _config, struct MC_Param* _param, struct 
 		{
 			if (results[i] > 0)
 			{
-				MC_ADD_LIT_NR (_param->noreply, _wbuf, g_DELETED);
+				MC_ADD_LIT (_config, _param, _wbuf, g_DELETED);
 				++hits;
 			}
 			else
 			{
-				MC_ADD_LIT_NR (_param->noreply, _wbuf, g_NOT_STORED);
+				MC_ADD_LIT (_config, _param, _wbuf, g_NOT_STORED);
 				++misses;
 			}
 		}
 
 		MEMCACHED_STAT_STOP (_config->statbase, DEL, hits, misses);
 	}
-	MC_CATCH_SAY_AND_RELEASE_ERROR (_param->noreply, g_SERVER_ERROR, _wbuf);
+	MC_CATCH_SAY_AND_RELEASE_ERROR (_config, _param, g_SERVER_ERROR, _wbuf);
 }
 
 void
@@ -4793,12 +4802,12 @@ memcached_get (const struct MC_Config* _config, struct MC_Param* _param, i8 _nov
 			++misses;
 		}
 
-		MC_ADD_LIT (_wbuf, g_END);
+		MC_ADD_LIT (_config, NULL, _wbuf, g_END);
 
 		stat_aggregate_static (_config->statbase, GET_KEYS, kcount);
 		MEMCACHED_STAT_STOP (_config->statbase, GET, hits, misses);
 	}
-	MC_CATCH_SAY_AND_RELEASE_ERROR (false, g_SERVER_ERROR, _wbuf);
+	MC_CATCH_SAY_AND_RELEASE_ERROR (_config, NULL, g_SERVER_ERROR, _wbuf);
 }
 
 void
@@ -4854,12 +4863,12 @@ memcached_gat (const struct MC_Config* _config, struct MC_Param* _param, i8 _nov
 			++misses;
 		}
 
-		MC_ADD_LIT (_wbuf, g_END);
+		MC_ADD_LIT (_config, NULL, _wbuf, g_END);
 
 		stat_aggregate_static (_config->statbase, GAT_KEYS, kcount);
 		MEMCACHED_STAT_STOP (_config->statbase, GAT, hits, misses);
 	}
-	MC_CATCH_SAY_AND_RELEASE_ERROR (false, g_SERVER_ERROR, _wbuf);
+	MC_CATCH_SAY_AND_RELEASE_ERROR (_config, NULL, g_SERVER_ERROR, _wbuf);
 }
 
 void
@@ -4902,9 +4911,9 @@ memcached_flushAll (const struct MC_Config* _config _unused_, struct MC_Param* _
 			memcached_flushAll_remote (_param->sid);
 		}
 
-		MC_ADD_LIT_NR (_param->noreply, _wbuf, g_OK);
+		MC_ADD_LIT (_config, _param, _wbuf, g_OK);
 	}
-	MC_CATCH_SAY_AND_RELEASE_ERROR (_param->noreply, g_SERVER_ERROR, _wbuf);
+	MC_CATCH_SAY_AND_RELEASE_ERROR (_config, _param, g_SERVER_ERROR, _wbuf);
 }
 
 static void
@@ -4912,10 +4921,7 @@ memcached_stats_cb (int _base, void* _data)
 {
 	assert (_data);
 
-	struct MC_Config* config = _data;
-	assert (config->statbase == _base);
-
-	stat_gauge_static (_base, CONNECTIONS, config->connections);
+	stat_gauge_static (_base, CONNECTIONS, net_service_clients (_data));
 }
 
 void
@@ -4958,7 +4964,7 @@ memcached_stats (const struct MC_Config* _config _unused_, struct MC_Param* _par
 	}
 
 	tbuf_append_lit (&out, g_END);
-	net_wbuf_add_dup (_wbuf, out.ptr, tbuf_len (&out));
+	MC_ADD_DUP (_config, NULL, _wbuf, out.ptr, tbuf_len (&out));
 }
 
 void
@@ -4969,7 +4975,7 @@ memcached_version (const struct MC_Config* _config _unused_, struct MC_Param* _p
 
 	struct tbuf out = TBUF (NULL, 0, fiber->pool);
 	tbuf_printf (&out, "VERSION %s"CRLF, octopus_version ());
-	net_wbuf_add_dup (_wbuf, out.ptr, tbuf_len (&out));
+	MC_ADD_DUP (_config, NULL, _wbuf, out.ptr, tbuf_len (&out));
 }
 
 void
@@ -4987,11 +4993,11 @@ memcached_getsid (const struct MC_Config* _config, struct MC_Param* _param, stru
 
 		//
 		// Функция memcached_gets_local выбрасывает исключение, если шарда нет
-		// локально, поэтому предварительно проверяем наличие шарда. Считаем,
-		// что в этом случае просто возвращается пустой список. Для тестирования
-		// так удобнее
+		// локально или он не тот или не в том состоянии, поэтому предварительно
+		// всё это проверяем без выброса исключения. Считаем, что в этом случае
+		// просто возвращается пустой список. Для тестирования так удобнее
 		//
-		if (rcvr_shard (_param->sid))
+		if (memcached_getSelfByID (_param->sid, true))
 		{
 			const u8* keys = memcached_keysparse (_param, 0);
 			u16 kcount = memcached_keyscount (keys);
@@ -5010,213 +5016,244 @@ memcached_getsid (const struct MC_Config* _config, struct MC_Param* _param, stru
 			}
 		}
 
-		MC_ADD_LIT (_wbuf, g_END);
+		MC_ADD_LIT (_config, NULL, _wbuf, g_END);
 	}
-	MC_CATCH_SAY_AND_RELEASE_ERROR (false, g_SERVER_ERROR, _wbuf);
+	MC_CATCH_SAY_AND_RELEASE_ERROR (_config, NULL, g_SERVER_ERROR, _wbuf);
 }
 
 /**
- * @brief Основная нить взаимодействия с пользователем по протоколу
- *        memcached
+ * @brief Состояние, связанное с входящим соединением клиента
+ */
+struct memcached_ingress_state
+{
+	/**
+	 * @brief Соединение к которому привязано данное состояние
+	 */
+	net_io* io;
+
+	/**
+	 * @brief Таймер для отслеживания неактивности клиента
+	 */
+	ev_timer timeout;
+
+	/**
+	 * @brief Время подключения клиента
+	 *
+	 * Замеряем время работы клиентов с сервисом только при нормальном
+	 * отключении клиентов. При остановке сервиса время не замеряем, так
+	 * как оно не имеет смысла и только будет портить статистику.
+	 */
+	ev_tstamp connected;
+};
+
+/**
+ * @brief Удаление состояния клиента
  *
- * Нить работает пока пользователь явно не завершит взаимодействие или
- * не возникнет неустранимая проблема. Нить периодически отдаёт управление
- * на ожидании данных от пользователя или передаче ему ответов.
+ * Заодно замеряем время соединения с клиентом.
  */
 static void
-memcached_handler (va_list _ap)
+memcached_ingress_state_release (void* _s)
 {
-	//
-	// Соединение с клиентом
-	//
-	int fd = va_arg (_ap, int);
-	//
-	// Конфигурация мемкэша для выполнения команд
-	//
-	struct MC_Config* config = (struct MC_Config*)va_arg (_ap, struct MC_Config*);
-	//
-	// Захватываем собственную ссылку на конфигурацию, так как конфигурация
-	// может быть перезагружена без сброса соединения с клиентом и ссылка
-	// нужна, чтобы инстанс не упал когда конфигурация будет изменена
-	//
-	// Захват с помощью autorelease не делаем, так как нужно, чтобы данная
-	// ссылка существовала вне завимимости от сборки мусора. Это конечно
-	// потеря памяти при использовании fiber_destroy_all, но незначительная
-	//
-	object_incr_ref (memcached_config_o (config));
+	assert (_s);
+
+	struct memcached_ingress_state* s = _s;
 
 	//
-	// Общее число соединений в рамках данной конфигурации
+	// Останавливаем таймер бездействия
 	//
-	++config->connections;
-	//
-	// Засекаем время начала соединения
-	//
-	STAT_START (config->statbase, true);
+	ev_timer_stop  (&s->timeout);
 
 	//
-	// Инициализируем буфер, который будет использоваться для формирования
-	// ответов
+	// Статистика по продолжительности рабочей сессии клиента
 	//
-	struct net_wbuf wbuf;
-	net_wbuf_init (&wbuf);
-
-	//
-	// Регистрируем функцию переноса необработанных данных буфера
-	// в новый пул
-	//
-	struct tbuf rbuf = TBUF (NULL, 0, fiber->pool);
-	palloc_register_gc_root (fiber->pool, &rbuf, tbuf_gc);
-
-	@try
+	net_service* srv = net_ingress_service ((net_ingress*)s->io);
+	if (srv)
 	{
-		int p = 0;
-		for (;;)
+		struct MC_Config* config = memcached_tnt2cfg (net_service_state_get (srv));
+		assert (config);
+
+		stat_aggregate_static (config->statbase, CONNECTION_TIME, 1000.0*(ev_time () - s->connected));
+	}
+
+	free (s);
+}
+
+/**
+ * @brief Реакция на таймаут соединения
+ *
+ * При закрытии соединения связанное с ним состояние будет автоматически
+ * удалено с помощью admin_ingress_state_release.
+ */
+static void
+memcached_ingress_timeout (ev_timer* _ev, int _events _unused_)
+{
+	assert (_ev);
+
+	say_info ("%s: memcached connection timeout, close it", __func__);
+
+	struct memcached_ingress_state* s = container_of (_ev, struct memcached_ingress_state, timeout);
+	net_io_flush (s->io);
+	[s->io close];
+}
+
+/**
+ * @brief Получить текущее состояние клиента
+ *
+ * При необходимости с клиентом будет связано новое состояние.
+ */
+static struct memcached_ingress_state*
+memcached_ingress_state_get (net_io* _io)
+{
+	assert (_io);
+
+	struct memcached_ingress_state* s = net_ingress_state_get ((net_ingress*)_io);
+	if (!s)
+	{
+		s = xmalloc (sizeof (struct memcached_ingress_state));
+		bzero (s, sizeof (*s));
+
+		s->io = _io;
+		ev_init (&s->timeout, memcached_ingress_timeout);
+		s->connected = ev_time ();
+
+		net_ingress_state_set ((net_ingress*)_io, s, memcached_ingress_state_release);
+	}
+
+	//
+	// Всегда перезапускаем таймер на новый период
+	//
+	ev_timer_stop  (&s->timeout);
+	ev_timer_set   (&s->timeout, cfg.memcached_client_timeout, 0);
+	ev_timer_start (&s->timeout);
+
+	return s;
+}
+
+/**
+ * @brief Функция взаимодействия с клиентом
+ *
+ * Данная функция запускается для заданного клиента (при этом поскольку
+ * клиент может находиться в очереди на обработку только в единственном
+ * экземпляре и мы останавливаем получение новых данных от клиента, то
+ * по сути гарантируется что с одним клиентом будет работать только одна
+ * нить). Данная функция разбирает полученные от клиента запросы по
+ * одному последовательно и формирует ответы в соответствии с порядком
+ * получения запросов. Обработанные тем или иным образом запросы убираются
+ * из буфера. После окончания обработки в буфере может остаться частично
+ * полученный запрос. После этого функция завершает работу и для данного
+ * клиента запускается ожидание новых данных.
+ */
+static void
+memcached_process (net_service* _s, net_io* _io)
+{
+	assert (_s);
+	assert (_io);
+
+	//
+	// Текущее состояние соединения с клиентом (либо получаем текущее либо
+	// инициализируем новое). Здесь нам нужна только настройка параметров,
+	// которую выполняет данная функция, в остальном состояние соединения
+	// с клиентом не используется
+	//
+	memcached_ingress_state_get (_io);
+
+	//
+	// Проверяем наличие данных в буфере (буфер может быть пуст если это
+	// реакция на подключение клиента и он ещё не успел прислать никаких
+	// данных)
+	//
+	if (tbuf_len (net_io_rbuf (_io)) == 0)
+		return;
+
+	//
+	// Проверяем признак закрытия соединения Ctrl-D
+	//
+	if (*(char*)(net_io_rbuf (_io)->ptr) == 0x04/*Ctrl-D*/)
+	{
+		say_info ("%s: got Ctrl-D, closing connection", __func__);
+
+		net_io_flush (_io);
+		[_io close];
+		return;
+	}
+
+	//
+	// Останавливаем приём данных от клиента чтобы пока мы обрабатываем
+	// пришедшие запросы новые данные от клиента во входной буфер не
+	// поступали и его память не перераспределялась. Это нужно чтобы
+	// оставались валидными указатели, которыми оперирует memcached_dispatch
+	// даже если в процессе обработки команды будет отдано управление на
+	// время ожидания завершения операции
+	//
+	net_io_stop (_io, EV_READ);
+
+	//
+	// Пока соединение подключено к сервису (проверка на равно -- это так,
+	// чисто на всякий случай чтобы потом можно было использовать _s как
+	// указатель на сервис а не вызывать каждый раз функцию)
+	//
+	while (net_ingress_service ((net_ingress*)_io) == _s)
+	{
+		//
+		// Конфигурация сервиса
+		//
+		struct MC_Config* config = memcached_tnt2cfg (net_service_state_get (_s));
+		assert (config);
+		//
+		// Захватываем собственную ссылку на конфигурацию с автоматическим
+		// освобождением её при сборке мусора. Это нужно, так как пока мы
+		// ждём завершения обработки команды сервис может быть остановлен а
+		// конфигурация удалена
+		//
+		object_incr_ref_autorelease (memcached_cfg2tnt (config));
+
+		//
+		// Пытаемся разобрать и выполнить очередную команду
+		//
+		int r = memcached_dispatch (config, net_io_rbuf (_io), net_io_wbuf (_io));
+		//
+		// Пришла команда закрытия соединения с клиентом, отправляем все данные
+		// из буфера и закрываем соединение
+		//
+		if (r < 0)
 		{
-			//
-			// Ждём данные от пользователя
-			//
-			if (fiber_recv (fd, &rbuf, cfg.memcached_client_timeout) <= 0)
-			{
-				say_debug ("%s: timeout, cancel, close or error, closing connection", __func__);
-				break;
-			}
+			say_info ("%s: got QUIT command, closing connection", __func__);
 
-			//
-			// Проверяем закрытие соединения по Ctrl-D
-			//
-			if ((tbuf_len (&rbuf) > 0) && (*(char*)(rbuf.ptr) == 0x04)/*Ctrl-D*/)
-			{
-				say_debug ("%s, got Ctrl-D, closing connection", __func__);
-				break;
-			}
-
-		dispatch:
-			//
-			// Если конфигурация переведена в режим read-only то отправляем
-			// клиенту сообщение об ошибке сервера и закрываем соединение
-			//
-			// Это будет работать и при перезагрузке конфигурации и если
-			// конфигурация переведена в режим read-only. В обоих случаях
-			// нужно клиентов обламывать, так как шардирование может работать
-			// некорректно
-			//
-			p = 0;
-			if (config->read_only)
-			{
-				say_warn ("%s: connection closed due configuration is read_only", __func__);
-				MC_ADD_LIT_NR (false, &wbuf, g_SERVER_ERROR);
-				p = -1;
-			}
-			//
-			// Иначе пытаемся разбрать и выполнить очередную команду из буфера
-			//
-			else
-			{
-				p = memcached_dispatch (config, &rbuf, &wbuf);
-			}
-
-			//
-			// Пока есть что отправлять клиенту
-			//
-			while (wbuf.bytes > 0)
-			{
-				//
-				// Текущий размер данных для отправки
-				//
-				size_t bytes = wbuf.bytes;
-
-				//
-				// Ждём готовности сокета для отправки данных
-				//
-				if (fiber_io_ready (fd, EV_WRITE, cfg.memcached_client_timeout) <= 0)
-				{
-					say_warn ("%s, can't send data to client or timeout, closing connection",
-							  __func__);
-					break;
-				}
-
-				//
-				// Отправляем данные клиенту (сколько получится)
-				//
-				if (net_wbuf_writev (fd, &wbuf) <= 0)
-				{
-					say_warn ("%s, can't send data to client, closing connection",
-							  __func__);
-					break;
-				}
-
-				//
-				// Регистрируем отправленные данные
-				//
-				memcached_statsAddWritten (config, bytes - wbuf.bytes);
-			}
-
-			//
-			// Если пришёл признак принудительного закрытия соединения
-			//
-			if (p < 0)
-			{
-				say_debug ("%s, dispatch (%d), closing connection", __func__, p);
-				break;
-			}
-
-			//
-			// Если был выполнен полный разбор предыдущей команды и в буфере
-			// ещё остались данные, то сразу переходим на их разбор без ожидания
-			// дополнительных данных от клиента
-			//
-			if ((p > 0) && (tbuf_len (&rbuf) > 0))
-				goto dispatch;
-
-			//
-			// Чистим память от накопившегося мусора
-			//
-			fiber_gc ();
+			net_io_flush (_io);
+			[_io close];
+			return;
 		}
-	}
-	@catch (IProtoError* e)
-	{
-		say_error ("%s[%"PRIu16":%s]: %s", __func__, [e code], errcode_desc ([e code]), [e reason]);
-		[e release];
-	}
-	@catch (Error* e)
-	{
-		say_warn ("%s:%s", __func__, [e reason]);
-		[e release];
-	}
-	@catch (...)
-	{
-		say_sysinfo ("%s", __func__);
-	}
-	@finally
-	{
-		palloc_unregister_gc_root (fiber->pool, &rbuf);
-		net_wbuf_destroy (&wbuf);
-		close (fd);
 
-		STAT_STOP (config->statbase, CONNECTION_TIME);
-		--config->connections;
-		object_decr_ref (memcached_config_o (config));
+		//
+		// Если в буфере закончились запросы то завершаем цикл и идём
+		// на ожидание новых данных от клиента
+		//
+		if (r == 0)
+			break;
+
+		//
+		// В остальных случаях продолжаем разбор буфера и выполнение запросов
+		// а пока, если есть данные для отправки клиенту, то запускаем её чтобы
+		// пока данная нить ждёт завершения очередной операции уже подготовленные
+		// данные отправлялись клиенту
+		//
+		net_io_start (_io, EV_WRITE);
+
+		//
+		// Чистим мусор перед каждым новым запросом, чтобы при обработке потока
+		// запросов не копить его
+		//
+		fiber_gc ();
 	}
+
+	//
+	// Снова запускаем приём данных от клиента
+	//
+	net_io_start (_io, EV_READ);
 }
 
 /**
- * @brief Принять входящее соединение по протоколу memcached
- */
-static void
-memcached_accept (int _fd, void* _data)
-{
-	//
-	// Здесь создание нити не проверяем, так как она может выполнить работу
-	// за один проход и завершиться, что означает, что нить не была создана,
-	// но не означает, что работа не выполнена
-	//
-	fiber_create ("memcached/handler", memcached_handler, _fd, _data);
-}
-
-/**
- * @brief Проверка конфигурации
+ * @brief Проверка конфигурации сервисов
  */
 static int
 memcached_config_check (struct octopus_cfg* _new)
@@ -5229,7 +5266,8 @@ memcached_config_check (struct octopus_cfg* _new)
 	int errors = 0;
 
 	//
-	// Пул памяти для разбора конфигурации
+	// Пул памяти для разбора конфигурации создаём отдельно, чтобы не
+	// зависеть от инициализации подсистемы управления нитями
 	//
 	struct palloc_config config = { .name = __func__ };
 	struct palloc_pool* config_pool = palloc_create_pool (config);
@@ -5262,7 +5300,7 @@ memcached_config_check (struct octopus_cfg* _new)
 			struct sockaddr_in addr = {0};
 			if (atosin ((*p)->addr, &addr) < 0)
 			{
-				say_error ("%s: you must define valid address of memcache '%s'", __func__,
+				say_error ("%s: you must define valid IP address of memcache '%s'", __func__,
 						   (((*p)->addr) ? (*p)->addr : "NULL"));
 				++errors;
 				continue;
@@ -5318,7 +5356,7 @@ memcached_config_check (struct octopus_cfg* _new)
 			// Добавляем идентификатор шарда в общий список и досортируем его
 			// для быстрого поиска
 			//
-			tbuf_append (&sids, &sid, sizeof (sid));
+			write_u16 (&sids, sid);
 			if ((tbuf_len (&sids)/sizeof (sid)) > 1)
 				qsort (sids.ptr, tbuf_len (&sids)/sizeof (sid), sizeof (sid), cmp_sids);
 
@@ -5386,6 +5424,15 @@ memcached_config_check (struct octopus_cfg* _new)
 		switch ((*p)->onmaster)
 		{
 			case 0:
+				if (shards_active < 2)
+				{
+					say_error ("%s: enabled shards %i of memcache '%s' must be more than 1",
+							   __func__, shards_active, (*p)->addr);
+					++errors;
+				}
+				break;
+
+			case 1:
 				if (shards_active < 1)
 				{
 					say_error ("%s: enabled shards %i of memcache '%s' must be more than 0",
@@ -5395,12 +5442,9 @@ memcached_config_check (struct octopus_cfg* _new)
 				break;
 
 			default:
-				if (shards_active < 2)
-				{
-					say_error ("%s: enabled shards %i of memcache '%s' must be more than 1",
-							   __func__, shards_active, (*p)->addr);
-					++errors;
-				}
+				say_error ("%s: unknown onmaster value %i of memcache '%s'",
+						   __func__, (*p)->onmaster, (*p)->addr);
+				++errors;
 				break;
 		}
 	}
@@ -5421,30 +5465,31 @@ memcached_config_reload (struct octopus_cfg* _old _unused_, struct octopus_cfg* 
 	assert (_new);
 
 	//
-	// Останавливаем акцепторы, отключаем статистику и очищаем предыдущую
-	// конфигурацию, если нужно
+	// Останавливаем текущие сервисы, оптимизировать перезапуск пока
+	// не будем, так как сравнивать придётся все параметры, а это
+	// не просто
 	//
-	memcached_config_free ();
+	memcached_services_free ();
 
 	//
 	// Подсчитываем общее число конфигураций
 	//
-	g_mc_config_count = 0;
+	g_mc_service_count = 0;
 	for (struct octopus_cfg_memcached** p = _new->memcached; p && *p; ++p)
 	{
 		if (CNF_STRUCT_DEFINED (*p))
-			++g_mc_config_count;
+			++g_mc_service_count;
 	}
 
 	//
 	// Если определена хоть одна конфигурация
 	//
-	if (g_mc_config_count > 0)
+	if (g_mc_service_count > 0)
 	{
 		//
-		// Распределяем память под указатели на конфигурации
+		// Распределяем память под указатели на сервисы
 		//
-		g_mc_config = xmalloc (sizeof (struct MC_Config*)*g_mc_config_count);
+		g_mc_services = xmalloc (sizeof (net_service*)*g_mc_service_count);
 
 		//
 		// Пул памяти для временных буферов под идентификаторы шардов
@@ -5469,7 +5514,7 @@ memcached_config_reload (struct octopus_cfg* _old _unused_, struct octopus_cfg* 
 				continue;
 
 			//
-			// Очищаем буфера
+			// Очищаем буферы
 			//
 			tbuf_reset (&sids);
 			tbuf_reset (&sids_ext);
@@ -5495,7 +5540,7 @@ memcached_config_reload (struct octopus_cfg* _old _unused_, struct octopus_cfg* 
 					//
 					// Добавляем идентификатор в список активных шардов
 					//
-					tbuf_append (&sids, &sid, sizeof (sid));
+					write_u16 (&sids, sid);
 
 					//
 					// Если это ещё и мастер-шард, то при необходимости перемещаем
@@ -5513,35 +5558,39 @@ memcached_config_reload (struct octopus_cfg* _old _unused_, struct octopus_cfg* 
 				//
 				else
 				{
-					tbuf_append (&sids_ext, &sid, sizeof (sid));
+					write_u16 (&sids_ext, sid);
 				}
 			}
 
 			//
 			// Создаём конфигурацию
 			//
-			g_mc_config[i] = memcached_config_new ((*p)->hashing, (*p)->sharding, (*p)->onmaster,
-												   (*p)->read_only, (*p)->leader_only, (*p)->query_all,
+			struct MC_Config* config = memcached_config_new ((*p)->hashing, (*p)->sharding, (*p)->onmaster,
+													(*p)->read_only, (*p)->leader_only, (*p)->query_all,
 													tbuf_len (&sids)/sizeof (u16), (u16*)sids.ptr,
 													tbuf_len (&sids_ext)/sizeof (u16), (u16*)sids_ext.ptr);
-
 			//
-			// Статистика по мемкэшу всегда привязана к идентификатору мастер-шарда
+			// Запускаем сервис
+			//
+			g_mc_services[i] = [[net_service alloc] init_with_addr:(*p)->addr clients:(*p)->climit workers:(*p)->wlimit];
+			//
+			// Привязываем к сервису обработчик запросов клиентов
+			//
+			net_service_set (g_mc_services[i], NULL, memcached_process);
+			//
+			// Привязываем к сервису конфигурацию
+			//
+			net_service_state_set (g_mc_services[i], memcached_cfg2tnt (config), (void*)object_decr_ref);
+			//
+			// Статистика по мемкэшу всегда привязана к идентификатору
+			// мастер-шарда
 			//
 			{
 				char buf[128];
-				snprintf (buf, sizeof (buf) - 1, "memcached_%"PRIu16, g_mc_config[i]->sids[0]);
-				g_mc_config[i]->statbase = stat_register_any (buf, memcached_stats_cb, g_mc_config[i],
-															  g_memcached_statnames, nelem (g_memcached_statnames));
+				snprintf (buf, sizeof (buf) - 1, "memcached_%"PRIu16, config->sids[0]);
+				config->statbase = stat_register_any (buf, memcached_stats_cb, g_mc_services[i],
+													  g_memcached_statnames, nelem (g_memcached_statnames));
 			}
-
-			//
-			// Запускаем нить приёма входящих соединений для данной конфигурации
-			//
-			g_mc_config[i]->acceptor = fiber_create ("memcached/acceptor", tcp_acceptor, (*p)->addr,
-														memcached_accept, g_mc_config[i]);
-			if (!g_mc_config[i]->acceptor)
-				panic ("%s: can't create memcached/acceptor of %s, exit", __func__, (*p)->addr);
 		}
 
 		palloc_destroy_pool (config_pool);

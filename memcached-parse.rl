@@ -162,22 +162,22 @@ memcached_quote (char* _out, const char* _p, int _len)
  *        клиенту соответствующий код и сообщение
  */
 static void
-memcached_parseError (const struct MC_Config* _config, struct tbuf* _buf,
-					  struct MC_Param* _param, struct net_wbuf* _wbuf,
-					  const char* _b, const char* _p, const char* _e,
-					  const char* _msg)
+memcached_parseError (const struct MC_Config* _config, struct MC_Param* _param,
+					  struct tbuf* _rbuf, struct net_wbuf* _wbuf, const char* _b,
+					  const char* _p, const char* _e, const char* _msg)
 {
 	static char prefix[40*2 + 3 + 1];
 	static char errorm[40*2 + 3 + 1];
 	static char suffix[40*2 + 3 + 1];
 
 	//
-	// Проверяем, что все указатели находятся в пределах буфера
+	// Проверяем, что все указатели находятся в пределах буфера и правильно
+	// расположены по отношению друг к другу
 	//
-	assert ((char*)_buf->ptr <= _b);
+	assert ((char*)_rbuf->ptr <= _b);
 	assert (_b <= _p);
 	assert (_p <= _e);
-	assert (_e <= (char*)_buf->end);
+	assert (_e <= (char*)_rbuf->end);
 
 	//
 	// Сообщение об ошибке
@@ -199,7 +199,7 @@ memcached_parseError (const struct MC_Config* _config, struct tbuf* _buf,
 	// снова попробовать разбор команды или ждать данные от клиента
 	//
 	memcached_statsAddRead (_config, _e - _b);
-	tbuf_ltrim (_buf, _e - _b);
+	tbuf_ltrim (_rbuf, _e - _b);
 
 	//
 	// Отдаём сообщение клиенту
@@ -303,7 +303,7 @@ memcached_dispatch (const struct MC_Config* _config, struct tbuf* _rbuf,
 					// Выводим сообщение об ошибке в лог, обрезаем буфер и
 					// отправляем соответствующий код клиенту
 					//
-					memcached_parseError (_config, _rbuf, &param, _wbuf, _rbuf->ptr, p, pe,
+					memcached_parseError (_config, &param, _rbuf, _wbuf, _rbuf->ptr, p, pe,
 										  "key size exceeded limit of 256 bytes");
 					return 1;
 				}
@@ -357,7 +357,7 @@ memcached_dispatch (const struct MC_Config* _config, struct tbuf* _rbuf,
 					// Выводим сообщение об ошибке в лог, обрезаем буфер и
 					// отправляем соответствующий код клиенту
 					//
-					memcached_parseError (_config, _rbuf, &param, _wbuf, _rbuf->ptr, p, pe,
+					memcached_parseError (_config, &param, _rbuf, _wbuf, _rbuf->ptr, p, pe,
 										  "key size exceeded limit of 256 bytes");
 					return 1;
 				}
@@ -385,7 +385,7 @@ memcached_dispatch (const struct MC_Config* _config, struct tbuf* _rbuf,
 				// Выводим сообщение об ошибке в лог, обрезаем буфер и
 				// отправляем соответствующий код клиенту
 				//
-				memcached_parseError (_config, _rbuf, &param, _wbuf, _rbuf->ptr, p, pe,
+				memcached_parseError (_config, &param, _rbuf, _wbuf, _rbuf->ptr, p, pe,
 									  "uflags exceeded limit of u16 type");
 				return 1;
 			}
@@ -405,7 +405,7 @@ memcached_dispatch (const struct MC_Config* _config, struct tbuf* _rbuf,
 				// Выводим сообщение об ошибке в лог, обрезаем буфер и
 				// отправляем соответствующий код клиенту
 				//
-				memcached_parseError (_config, _rbuf, &param, _wbuf, _rbuf->ptr, p, pe,
+				memcached_parseError (_config, &param, _rbuf, _wbuf, _rbuf->ptr, p, pe,
 									  "exptime exceeded limit of u32 type");
 				return 1;
 			}
@@ -425,7 +425,7 @@ memcached_dispatch (const struct MC_Config* _config, struct tbuf* _rbuf,
 				// Выводим сообщение об ошибке в лог, обрезаем буфер и
 				// отправляем соответствующий код клиенту
 				//
-				memcached_parseError (_config, _rbuf, &param, _wbuf, _rbuf->ptr, p, pe,
+				memcached_parseError (_config, &param, _rbuf, _wbuf, _rbuf->ptr, p, pe,
 									  "value size exceeded limit of u64 type");
 				return 1;
 			}
@@ -445,7 +445,7 @@ memcached_dispatch (const struct MC_Config* _config, struct tbuf* _rbuf,
 				// Выводим сообщение об ошибке в лог, обрезаем буфер и
 				// отправляем соответствующий код клиенту
 				//
-				memcached_parseError (_config, _rbuf, &param, _wbuf, _rbuf->ptr, p, pe,
+				memcached_parseError (_config, &param, _rbuf, _wbuf, _rbuf->ptr, p, pe,
 									  "value size too large");
 				return 1;
 			}
@@ -465,7 +465,7 @@ memcached_dispatch (const struct MC_Config* _config, struct tbuf* _rbuf,
 				// Выводим сообщение об ошибке в лог, обрезаем буфер и
 				// отправляем соответствующий код клиенту
 				//
-				memcached_parseError (_config, _rbuf, &param, _wbuf, _rbuf->ptr, p, pe,
+				memcached_parseError (_config, &param, _rbuf, _wbuf, _rbuf->ptr, p, pe,
 									  "value exceeded limit of u64 type");
 				return 1;
 			}
@@ -485,7 +485,7 @@ memcached_dispatch (const struct MC_Config* _config, struct tbuf* _rbuf,
 				// Выводим сообщение об ошибке в лог, обрезаем буфер и
 				// отправляем соответствующий код клиенту
 				//
-				memcached_parseError (_config, _rbuf, &param, _wbuf, _rbuf->ptr, p, pe,
+				memcached_parseError (_config, &param, _rbuf, _wbuf, _rbuf->ptr, p, pe,
 									  "sid exceeded limit of u16 type");
 				return 1;
 			}
@@ -505,7 +505,7 @@ memcached_dispatch (const struct MC_Config* _config, struct tbuf* _rbuf,
 				// Выводим сообщение об ошибке в лог, обрезаем буфер и
 				// отправляем соответствующий код клиенту
 				//
-				memcached_parseError (_config, _rbuf, &param, _wbuf, _rbuf->ptr, p, pe,
+				memcached_parseError (_config, &param, _rbuf, _wbuf, _rbuf->ptr, p, pe,
 									  "sid value too large");
 				return 1;
 			}
@@ -530,7 +530,7 @@ memcached_dispatch (const struct MC_Config* _config, struct tbuf* _rbuf,
 				// Выводим сообщение об ошибке в лог, обрезаем буфер и
 				// отправляем соответствующий код клиенту
 				//
-				memcached_parseError (_config, _rbuf, &param, _wbuf, _rbuf->ptr, p + param.bytes, pp,
+				memcached_parseError (_config, &param, _rbuf, _wbuf, _rbuf->ptr, p + param.bytes, pp,
 									  "no CRLF found after given amount of bytes");
 				return 1;
 			}
@@ -641,7 +641,7 @@ memcached_dispatch (const struct MC_Config* _config, struct tbuf* _rbuf,
 		// Выводим сообщение об ошибке в лог, обрезаем буфер и отправляем
 		// соответствующий код клиенту
 		//
-		memcached_parseError (_config, _rbuf, &param, _wbuf, _rbuf->ptr, p, pe,
+		memcached_parseError (_config, &param, _rbuf, _wbuf, _rbuf->ptr, p, pe,
 							  "can't parse command due sytax error");
 	}
 
