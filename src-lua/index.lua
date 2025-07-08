@@ -102,7 +102,7 @@ local function packfield (_node, _type, _offt, _v)
 	assert (_node)
 
 	--
-	-- Указатель на позицию поля в ключе
+	-- Указатель на позицию значения поля в ключе
 	--
 	local f = ffi.cast (index_fieldp_t, _node.key.chr + _offt)
 
@@ -150,7 +150,7 @@ local function packfield (_node, _type, _offt, _v)
 		end
 		f.u64 = _v
 	elseif _type == ffi.C.STRING then
-		ffi.C.set_lstr_field_noninline (f, #_v, _v)
+		ffi.C.set_str_field (f, #_v, _v)
 	else
 		error ("unknown field type " .. _type)
 	end

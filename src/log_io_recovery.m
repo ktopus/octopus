@@ -308,6 +308,18 @@ rcvr_route_info (struct tbuf* _out, u16 _sid, u8 _ind)
 	}
 }
 
+net_service_iproto_sharded*
+rcvr_primary ()
+{
+	return g_rcvr_primary;
+}
+
+net_service_iproto_sharded*
+rcvr_secondary ()
+{
+	return g_rcvr_secondary;
+}
+
 const struct wlog_state*
 rcvr_wstate ()
 {

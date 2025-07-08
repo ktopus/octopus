@@ -57,6 +57,14 @@ extern bool g_rcvr_force_storage_initialization;
 /** @}*/
 
 /**
+ * @name Сервисы обслуживания шардированных iproto-заапрсов
+ */
+/** @{*/
+net_service_iproto_sharded* rcvr_primary ();
+net_service_iproto_sharded* rcvr_secondary ();
+/** @}*/
+
+/**
  * @brief Состояние локального журнала
  *
  * В случае невозможности определить текущее состояние журнала возвращается

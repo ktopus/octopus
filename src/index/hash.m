@@ -23,16 +23,13 @@
  * OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
  * SUCH DAMAGE.
  */
-
-#import <util.h>
-#import <fiber.h>
-#import <iproto.h>
-#import <index.h>
-#import <pickle.h>
 #include <third_party/qsort_arg.h>
 
-typedef const void* lstr;
-typedef const void* cstr;
+#include <util.h>
+#include <fiber.h>
+#include <iproto.h>
+#include <index.h>
+#include <pickle.h>
 
 //
 // All hashes use same layout
@@ -76,17 +73,6 @@ typedef const void* cstr;
 #define mh_slot_size(_h) (sizeof (void*) + sizeof (u64))
 #define mh_slot mh_var_slot
 #define mh_hash(_h, _a) ({ (uint32_t)((_a)>>33^(_a)^(_a)<<11); })
-#include <mhash.h>
-
-#include <third_party/murmur_hash2.c>
-#define mh_name _cstr
-#define mh_slot_t struct index_node
-#define mh_slot_key(_h, _slot) (_slot)->key.ptr
-#define mh_slot_val(_slot) (_slot)->obj
-#define mh_slot_size(_h) (sizeof (void*) + sizeof (void*))
-#define mh_slot mh_var_slot
-#define mh_hash(_h, _key) ({ MurmurHash2 ((_key), strlen (_key), 13); })
-#define mh_eq(_h, _a, _b) ({ strcmp ((_a), (_b)) == 0; })
 #include <mhash.h>
 
 @implementation Hash
@@ -308,11 +294,11 @@ key2num64 (struct tbuf* _key, u32 _cardinality)
 DEFINE_METHODS (i32)
 
 -(int)
-eq:(struct tnt_object*)_obj_a :(struct tnt_object*)_obj_b
+eq:(struct tnt_object*)_a :(struct tnt_object*)_b
 {
 	struct index_node node_b;
-	struct index_node* na = GET_NODE (_obj_a, node_a);
-	struct index_node* nb = GET_NODE (_obj_b, node_b);
+	struct index_node* na = GET_NODE (_a, node_a);
+	struct index_node* nb = GET_NODE (_b, node_b);
 
 	return na->key.u32 == nb->key.u32;
 }
@@ -329,9 +315,9 @@ find:(const char*)_key
 }
 
 -(struct tnt_object*)
-find_key:(struct tbuf*)_key cardinalty:(u32)_cardinality
+find_key:(struct tbuf*)_key cardinalty:(u32)_c
 {
-	i32 num = key2num32 (_key, _cardinality);
+	i32 num = key2num32 (_key, _c);
 	u32 k = mh_i32_get (h, num);
 	if (k != mh_end (h))
 		return mh_i32_value (h, k);
@@ -339,9 +325,9 @@ find_key:(struct tbuf*)_key cardinalty:(u32)_cardinality
 }
 
 -(void)
-iterator_init_with_key:(struct tbuf*)_key cardinalty:(u32)_cardinality
+iterator_init_with_key:(struct tbuf*)_key cardinalty:(u32)_c
 {
-	i32 num = key2num32 (_key, _cardinality);
+	i32 num = key2num32 (_key, _c);
 	iter = mh_i32_get (h, num);
 }
 @end
@@ -350,11 +336,11 @@ iterator_init_with_key:(struct tbuf*)_key cardinalty:(u32)_cardinality
 DEFINE_METHODS (i64)
 
 -(int)
-eq:(struct tnt_object*)_obj_a :(struct tnt_object*)_obj_b
+eq:(struct tnt_object*)_a :(struct tnt_object*)_b
 {
 	struct index_node node_b;
-	struct index_node* na = GET_NODE (_obj_a, node_a);
-	struct index_node* nb = GET_NODE (_obj_b, node_b);
+	struct index_node* na = GET_NODE (_a, node_a);
+	struct index_node* nb = GET_NODE (_b, node_b);
 
 	return na->key.u64 == nb->key.u64;
 }
@@ -370,9 +356,9 @@ find:(const char*)_key
 }
 
 -(struct tnt_object*)
-find_key:(struct tbuf*)_key cardinalty:(u32)_cardinality
+find_key:(struct tbuf*)_key cardinalty:(u32)_c
 {
-	i64 num = key2num64 (_key, _cardinality);
+	i64 num = key2num64 (_key, _c);
 	u32 k = mh_i64_get (h, num);
 	if (k != mh_end (h))
 		return mh_i64_value (h, k);
@@ -380,68 +366,10 @@ find_key:(struct tbuf*)_key cardinalty:(u32)_cardinality
 }
 
 -(void)
-iterator_init_with_key:(struct tbuf*)_key cardinalty:(u32)_cardinality
+iterator_init_with_key:(struct tbuf*)_key cardinalty:(u32)_c
 {
-	i64 num = key2num64 (_key, _cardinality);
+	i64 num = key2num64 (_key, _c);
 	iter = mh_i64_get (h, num);
-}
-@end
-
-@implementation CStringHash
-DEFINE_METHODS (cstr)
-
--(id)
-init:(void*)_ic
-{
-	(void)_ic;
-	[super init];
-
-	h         = mh_cstr_init (xrealloc);
-	node_size = sizeof (struct tnt_object*) + sizeof (cstr);
-	compare   = (index_cmp)cstr_compare;
-
-	return self;
-}
-
--(int)
-eq:(struct tnt_object*)_obj_a :(struct tnt_object*)_obj_b
-{
-	struct index_node node_b;
-	struct index_node* na = GET_NODE (_obj_a, node_a);
-	struct index_node* nb = GET_NODE (_obj_b, node_b);
-
-	return strcmp (na->key.ptr, nb->key.ptr) == 0;
-}
-
--(struct tnt_object*)
-find:(const char*)_key
-{
-	u32 k = mh_cstr_get (h, _key);
-	if (k != mh_end (h))
-		return mh_cstr_value (h, k);
-	return NULL;
-}
-
--(struct tnt_object*)
-find_key:(struct tbuf*)_key cardinalty:(u32)_cardinality
-{
-	if (_cardinality != 1)
-		index_raise ("hash cardinality must match key cardinality");
-
-	void* f = read_field (_key);
-	u32 k = mh_cstr_get (h, f);
-	if (k != mh_end (h))
-		return mh_cstr_value (h, k);
-
-	return NULL;
-}
-
--(void)
-iterator_init_with_key:(struct tbuf*)_key cardinalty:(u32)_cardinality
-{
-	if (_cardinality != 1)
-		index_raise ("cardinality too big");
-	iter = mh_cstr_get (h, read_field (_key));
 }
 @end
 
@@ -615,22 +543,22 @@ bytes
 }
 
 -(struct tnt_object*)
-find_key:(struct tbuf*)_key cardinalty:(u32)_cardinality
+find_key:(struct tbuf*)_key cardinalty:(u32)_c
 {
-	if (_cardinality != conf.cardinality)
+	if (_c != conf.cardinality)
 		index_raise ("hash cardinality should match key cardinality");
 
-	init_pattern (_key, _cardinality, &node_a, dtor_arg);
+	init_pattern (_key, _c, &node_a, dtor_arg);
 	return [self find_node:&node_a];
 }
 
 -(void)
-iterator_init_with_key:(struct tbuf*)_key cardinalty:(u32)_cardinality
+iterator_init_with_key:(struct tbuf*)_key cardinalty:(u32)_c
 {
-	if (_cardinality != conf.cardinality)
+	if (_c != conf.cardinality)
 		index_raise ("hash cardinality should match key cardinality");
 
-	init_pattern (_key, _cardinality, &node_a, dtor_arg);
+	init_pattern (_key, _c, &node_a, dtor_arg);
 	[self iterator_init_with_node:&node_a];
 }
 @end

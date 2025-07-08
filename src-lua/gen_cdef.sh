@@ -21,7 +21,7 @@ $CPP -DOCT_OBJECT=1 $srcdir/include/octopus.h | $SED '/^\(extern \)\?\(inline \)
 $CPP -DOCT_OBJECT=1 $srcdir/include/octopus.h | $SED -n '/^extern struct octopus_cfg/p;'
 $CPP -DOCT_OBJECT=1 $srcdir/include/index.h | $SED -n '/^\(struct\|union\|enum\) index_[a-z_]\+ \+{/,/^}/p'
 $CPP -DOCT_OBJECT=1 $srcdir/include/index.h | $SED -n '/^enum iterator_direction\+ \+{/,/^}/p'
-$CPP -DOCT_OBJECT=1 $srcdir/include/index.h | $SED -n '/set_lstr_field_noninline/p'
+$CPP -DOCT_OBJECT=1 $srcdir/include/index.h | $SED -n '/set_str_field/p'
 echo "typedef void* id;"
 $CPP -DOCT_OBJECT=1 $srcdir/include/palloc.h | $SED -n '/^typedef.*palloc/p; /^struct palloc_config {/,/^}/p; /palloc(/p'
 $CPP -DOCT_OBJECT=1 $srcdir/include/octopus_ev.h | $SED -n '/^typedef [a-z]\+ ev_tstamp/p; /typedef struct ev_\(io\|timer\)/,/^}/p;'

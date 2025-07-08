@@ -19,7 +19,7 @@ static struct slab_cache g_iproto_future_cache;
 /**
  * @brief Глобальная таблица трансляции идентификаторов шардов
  */
-static struct iproto_shard_translate_t g_iproto_shards_translate[MAX_SHARDS];
+static struct iproto_shard_translate_t g_iproto_shards_translate[MAX_SHARDS] = {};
 
 @implementation IProtoError
 -(IProtoError*)

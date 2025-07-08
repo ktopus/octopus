@@ -248,7 +248,7 @@ struct iproto_shard_translate_t
 	 * @brief Обратная трансляция
 	 */
 	u16 from;
-};
+} __attribute__((packed));
 
 /**
  * @brief Размер iproto-сообщения

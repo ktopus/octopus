@@ -24,153 +24,195 @@
  * SUCH DAMAGE.
  */
 
-#import <util.h>
+#include <util.h>
 #include <stdbool.h>
 
-#import <tbuf.h>
-#import <fiber.h>
-#import <pickle.h>
-#import <index.h>
-#import <say.h>
+#include <tbuf.h>
+#include <fiber.h>
+#include <pickle.h>
+#include <say.h>
+#include <index.h>
 
 @implementation IndexError
 @end
 
-@implementation Index
-+(id)
-new_conf:(const struct index_conf*)ic dtor:(const struct dtor_conf*)dc
+void __attribute__((noreturn)) oct_cold
+index_raise_ (const char* _file, int _line, const char* _msg)
 {
-	Index* i = nil;
-	if (ic->type == NUMHASH)
-	{
-		if (!ic->unique)
-			index_raise ("NUMHASH index must be unique");
-
-		if (ic->cardinality != 1)
-			index_raise ("NUMHASH can index only one field");
-
-		switch (ic->field[0].type)
-		{
-			case SNUM8:
-			case UNUM8:
-			case SNUM16:
-			case UNUM16:
-			case SNUM32:
-			case UNUM32:
-				i = [Int32Hash alloc];
-				break;
-
-			case SNUM64:
-			case UNUM64:
-				i = [Int64Hash alloc];
-				break;
-
-			default:
-				index_raise("field type of NUMHASH index must be one of the numeric type");
-		}
-	}
-	else if ((ic->type == HASH) || (ic->type == PHASH))
-	{
-		if (!ic->unique)
-			index_raise ("HASH index must be unique");
-
-		i = (ic->type == HASH) ? [GenHash alloc] : [PHash alloc];
-	}
-	else if (ic->type == SPTREE)
-	{
-		i = [SPTree alloc];
-	}
-	else if (ic->type == FASTTREE)
-	{
-		i = [TWLFastTree alloc];
-	}
-	else if (ic->type == COMPACTTREE)
-	{
-		i = [TWLCompactTree alloc];
-	}
-	else if (ic->type == POSTREE)
-	{
-		i = [NIHCompactTree alloc];
-	}
-	else
-	{
-		index_raise ("unknown index type");
-	}
-
-	return [i init:ic dtor:dc];
+	@throw [[IndexError with_reason: _msg] init_line:_line file:_file];
 }
 
-#define COMPARE(type)										\
-	conf.field[0].sort_order != DESC ?								\
-	(conf.unique ? (index_cmp)type##_compare : (index_cmp)type##_compare_with_addr) :	\
-	(conf.unique ? (index_cmp)type##_compare_desc : (index_cmp)type##_compare_with_addr_desc)
-#define EQ(type) \
-	conf.unique ? (index_cmp)type##_eq : (index_cmp)type##_eq_with_addr;
+/**
+ * @brief Выбрать функцию сравнения в зависимости от сочетания полей
+ *        sort_order и unique
+ */
+#define COMPARE(_type, _conf)                                                                             \
+	((_conf)->field[0].sort_order != DESC) ?                                                              \
+		((_conf)->unique ? (index_cmp)_type##_compare      : (index_cmp)_type##_compare_with_addr     ) : \
+		((_conf)->unique ? (index_cmp)_type##_compare_desc : (index_cmp)_type##_compare_with_addr_desc)
 
-- (id)
+/**
+ * @brief Выбрать функцию сравнения на эквивалентность
+ */
+#define EQ(_type, _conf) ((_conf)->unique ? (index_cmp)_type##_eq : (index_cmp)_type##_eq_with_addr)
+
+@implementation Index
++(id)
+new_conf:(const struct index_conf*)_ic dtor:(const struct dtor_conf*)_dc
+{
+	Index* ix = nil;
+
+	//
+	// Проверяем тип индекса и распределяем память для индекса
+	// соответствующего типа
+	//
+	switch (_ic->type)
+	{
+		case NUMHASH:
+			if (!_ic->unique)
+				index_raise ("NUMHASH index must be unique");
+
+			if (_ic->cardinality != 1)
+				index_raise ("NUMHASH can index only one field");
+
+			switch (_ic->field[0].type)
+			{
+				case SNUM8:
+				case UNUM8:
+				case SNUM16:
+				case UNUM16:
+				case SNUM32:
+				case UNUM32:
+					ix = [Int32Hash alloc];
+					break;
+
+				case SNUM64:
+				case UNUM64:
+					ix = [Int64Hash alloc];
+					break;
+
+				default:
+					index_raise ("field type of NUMHASH index must be one of the numeric type");
+			}
+			break;
+
+		case HASH:
+			if (!_ic->unique)
+				index_raise ("HASH index must be unique");
+
+			ix = [GenHash alloc];
+			break;
+
+		case PHASH:
+			if (!_ic->unique)
+				index_raise ("PHASH index must be unique");
+
+			ix = [PHash alloc];
+			break;
+
+		case SPTREE:
+			ix = [SPTree alloc];
+			break;
+
+		case FASTTREE:
+			ix = [TWLFastTree alloc];
+			break;
+
+		case COMPACTTREE:
+			ix = [TWLCompactTree alloc];
+			break;
+
+		case POSTREE:
+			ix = [NIHCompactTree alloc];
+			break;
+
+		default:
+			index_raise ("unknown index type");
+			break;
+	}
+
+	//
+	// Инициализируем и возвращаем индекс
+	//
+	return [ix init:_ic dtor:_dc];
+}
+
+-(id)
 init:(const struct index_conf*)_ic dtor:(const struct dtor_conf*)_dc
 {
-	[super init];
+	assert (_ic);
+	assert (_dc);
 
-	if (!_ic)
-		return self;
+	[super init];
 
 	memcpy (&conf, _ic, sizeof (*_ic));
 
+	//
+	// Для большей скорости в случае одноколоночных индексов определённых
+	// типов используем специализированные варианты функций вместо функций
+	// общего вида
+	//
 	if (_ic->cardinality == 1)
 	{
 		conf.field[0].offset = 0;
 
+		//
+		// Настройка общих параметров для типов со знаком и без знака
+		//
 		switch (_ic->field[0].type)
 		{
 			case SNUM32:
 			case UNUM32:
-				node_size = sizeof (struct tnt_object*) + sizeof (u32);
-				eq        = EQ (u32);
+				node_size = sizeof (struct tnt_object*) + field_sizeof (union index_field, u32);
+				eq        = EQ (u32, &conf);
 				dtor      = _dc->u32;
 				dtor_arg  = (void*)(uintptr_t)_ic->field[0].index;
 				break;
 
 			case SNUM64:
 			case UNUM64:
-				node_size = sizeof (struct tnt_object*) + sizeof (u64);
-				eq        = EQ (u64);
+				node_size = sizeof (struct tnt_object*) + field_sizeof (union index_field, u64);
+				eq        = EQ (u64, &conf);
 				dtor      = _dc->u64;
 				dtor_arg  = (void*)(uintptr_t)_ic->field[0].index;
 				break;
 
 			case STRING:
 				node_size    = sizeof(struct tnt_object*) + field_sizeof (union index_field, str);
-				init_pattern = lstr_init_pattern;
-				eq           = EQ (lstr);
-				compare      = COMPARE (lstr);
-				dtor         = _dc->lstr;
+				init_pattern = str_init_pattern;
+				eq           = EQ (str, &conf);
+				compare      = COMPARE (str, &conf);
+				dtor         = _dc->str;
 				dtor_arg     = (void*)(uintptr_t)_ic->field[0].index;
 
 			default:
 				break;
 		}
 
+		//
+		// Донастройка дополнительных параметров для типов со знаком и
+		// без знака
+		//
 		switch (_ic->field[0].type)
 		{
 			case SNUM32:
 				init_pattern = i32_init_pattern;
-				compare      = COMPARE (i32);
+				compare      = COMPARE (i32, &conf);
 				break;
 
 			case UNUM32:
 				init_pattern = u32_init_pattern;
-				compare      = COMPARE (u32);
+				compare      = COMPARE (u32, &conf);
 				break;
 
 			case SNUM64:
 				init_pattern = i64_init_pattern;
-				compare      = COMPARE (i64);
+				compare      = COMPARE (i64, &conf);
 				break;
 
 			case UNUM64:
 				init_pattern = u64_init_pattern;
-				compare      = COMPARE (u64);
+				compare      = COMPARE (u64, &conf);
 				break;
 
 			default:
@@ -187,15 +229,21 @@ init:(const struct index_conf*)_ic dtor:(const struct dtor_conf*)_dc
 			switch (_ic->field[i].type)
 			{
 				case SNUM8:
-				case UNUM8:
 				case SNUM16:
-				case UNUM16:
 				case SNUM32:
+					offset += field_sizeof (union index_field, i32);
+					break;
+
+				case UNUM8:
+				case UNUM16:
 				case UNUM32:
 					offset += field_sizeof (union index_field, u32);
 					break;
 
 				case SNUM64:
+					offset += field_sizeof (union index_field, i64);
+					break;
+
 				case UNUM64:
 					offset += field_sizeof (union index_field, u64);
 					break;
@@ -204,83 +252,116 @@ init:(const struct index_conf*)_ic dtor:(const struct dtor_conf*)_dc
 					offset += field_sizeof (union index_field, str);
 					break;
 
-				case UNDEF:
+				default:
 					panic ("%s: unknown field [%i] type %"PRIu8, __func__, i, _ic->field[i].type);
 			}
 		}
 
 		node_size    = sizeof (struct tnt_object*) + offset;
 		init_pattern = gen_init_pattern;
-		eq           = conf.unique ? (index_cmp)tree_node_eq : (index_cmp)tree_node_eq_with_addr;
-		compare      = conf.unique ? (index_cmp)tree_node_compare : (index_cmp)tree_node_compare_with_addr;
-		dtor         = _dc->generic;
+		eq           = conf.unique ? (index_cmp)gen_eq : (index_cmp)gen_eq_with_addr;
+		compare      = conf.unique ? (index_cmp)gen_compare : (index_cmp)gen_compare_with_addr;
+		dtor         = _dc->gen;
 		dtor_arg     = &conf;
 	}
 
+	assert (node_size > 0);
+	assert (init_pattern);
+	assert (eq);
+	assert (compare);
+	assert (dtor);
 	return self;
 }
 
-- (void)
-valid_object:(struct tnt_object*)obj
-{
-	dtor(obj, &node_a, dtor_arg);
-}
-
-- (u32)
+-(u32)
 cardinality
 {
 	return conf.cardinality;
 }
 
-- (int)
-eq:(struct tnt_object *)obj_a :(struct tnt_object *)obj_b
+-(int)
+eq:(struct tnt_object*)_a :(struct tnt_object*)_b
 {
 	struct index_node node_b[8];
-	dtor(obj_a, &node_a, dtor_arg);
-	dtor(obj_b, node_b, dtor_arg);
-	return eq(&node_a, node_b, self->dtor_arg);
+
+	dtor (_a, &node_a, dtor_arg);
+	dtor (_b,  node_b, dtor_arg);
+
+	return eq (&node_a, node_b, self->dtor_arg);
 }
 
-- (struct tnt_object *)
-find:(const char *)key
+-(void)
+valid_object:(struct tnt_object*)_o
 {
-	switch (conf.field[0].type) {
-	case SNUM8:  node_a.key.i32 = (i32)*(i8 *)key; break;
-	case UNUM8:  node_a.key.u32 = (u32)*(u8 *)key; break;
-	case SNUM16: node_a.key.i32 = (i32)*(i16 *)key; break;
-	case UNUM16: node_a.key.u32 = (u32)*(u16 *)key; break;
-	case SNUM32:
-	case UNUM32: node_a.key.u32 = *(u32 *)key; break;
-	case SNUM64:
-	case UNUM64: node_a.key.u64 = *(u64 *)key; break;
-	case STRING: set_lstr_field(&node_a.key, strlen(key), (const u8*)key); break;
-	default: abort();
+	dtor (_o, &node_a, dtor_arg);
+}
+
+-(struct tnt_object*)
+find:(const char*)_key
+{
+	node_a.obj = (void*)(uintptr_t)1; /* cardinality */
+	switch (conf.field[0].type)
+	{
+		case SNUM8:
+			node_a.key.i32 = (i32)*(i8*)_key;
+			break;
+
+		case UNUM8:
+			node_a.key.u32 = (u32)*(u8*)_key;
+			break;
+
+		case SNUM16:
+			node_a.key.i32 = (i32)*(i16*)_key;
+			break;
+
+		case UNUM16:
+			node_a.key.u32 = (u32)*(u16*)_key;
+			break;
+
+		case SNUM32:
+			node_a.key.i32 = *(i32*)_key;
+			break;
+
+		case UNUM32:
+			node_a.key.u32 = *(u32*)_key;
+			break;
+
+		case SNUM64:
+			node_a.key.i64 = *(i64*)_key;
+			break;
+
+		case UNUM64:
+			node_a.key.u64 = *(u64*)_key;
+			break;
+
+		case STRING:
+			set_str_field (&node_a.key, strlen (_key), (const u8*)_key);
+			break;
+
+		default:
+			panic ("%s: unknown field type %i", __func__, (int)conf.field[0].type);
 	}
-	node_a.obj = (void *)(uintptr_t)1; /* cardinality */
+
 	return [(id<BasicIndex>)self find_node: &node_a];
 }
 
-- (u32)
+-(u32)
 size
 {
-	raise_fmt("Subclass responsibility");
+	raise_fmt ("must be implemented in subclass");
+
 	return 0;
 }
 
-- (const char *)
+-(const char*)
 info
 {
-	struct tbuf *b = tbuf_alloc(fiber->pool);
-	tbuf_printf(b, "%s ", [[self class] name]);
-	index_conf_print(b, &conf);
-	return b->ptr;
+	struct tbuf b = TBUF (NULL, 0, fiber->pool);
+
+	tbuf_printf (&b, "%s ", [[self class] name]);
+	index_conf_print (&b, &conf);
+	return b.ptr;
 }
 @end
-
-void __attribute__((noreturn)) oct_cold
-index_raise_(const char *file, int line, const char *msg)
-{
-	@throw [[IndexError with_reason: msg] init_line:line file:file];
-}
 
 register_source()

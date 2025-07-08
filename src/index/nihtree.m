@@ -301,4 +301,4 @@ find_node:(const struct index_node *)node
 
 @end
 
-register_source();
+register_source ()

@@ -111,6 +111,11 @@
 	 * @brief Принять входящее соединение
 	 */
 	-(net_io*) accept_with_io:(net_io*)_io;
+
+	/**
+	 * @brief Принять входящее соединение с заданной таблицей трансляции шардов
+	 */
+	-(net_io*) accept_with_fd:(int)_fd ctx:(const struct iproto_shard_translate_t*)_ctx;
 @end
 
 #endif

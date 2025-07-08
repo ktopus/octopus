@@ -1,31 +1,13 @@
-/*
- * Copyright (C) 2010, 2011, 2012, 2013, 2014, 2016 Mail.RU
- * Copyright (C) 2010, 2011, 2012, 2013, 2014, 2016 Yuriy Vostrikov
+/**
+ * @file
+ * @brief Управление индексами
+ * @author Yuriy Vostrikov
+ * @author Sergey N. Yatskevich <syatskevich@mail.ru>
  *
- * Redistribution and use in source and binary forms, with or without
- * modification, are permitted provided that the following conditions
- * are met:
- * 1. Redistributions of source code must retain the above copyright
- *    notice, this list of conditions and the following disclaimer.
- * 2. Redistributions in binary form must reproduce the above copyright
- *    notice, this list of conditions and the following disclaimer in the
- *    documentation and/or other materials provided with the distribution.
- *
- * THIS SOFTWARE IS PROVIDED BY AUTHOR AND CONTRIBUTORS ``AS IS'' AND
- * ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
- * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
- * ARE DISCLAIMED.  IN NO EVENT SHALL AUTHOR OR CONTRIBUTORS BE LIABLE
- * FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
- * DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS
- * OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
- * HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
- * LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY
- * OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
- * SUCH DAMAGE.
+ * @copyright Mail.RU
  */
-
-#ifndef INDEX_H
-#define INDEX_H
+#ifndef __INDEX_H
+#define __INDEX_H
 
 #include <util.h>
 #include <pickle.h>
@@ -36,13 +18,204 @@
 #include <third_party/twltree/twltree.h>
 #include <third_party/nihtree/nihtree.h>
 
+/**
+ * @brief Варианты упорядочивания объектов в индексе
+ *
+ * По умолчанию используется сортировка ASC с заданием -1, 0, 1 в зависимости
+ * от результатов сравнения. Для того, чтобы преобразовать сортировку ASC в
+ * сортировку DESC с учётом конфигурации индекса достаточно умножить результат
+ * сравнения на значение из конфигурации. Тогда результат при сортировке ASC
+ * останется неизменным, а при сортировке DESC отразится ровно на обратный.
+ */
+enum index_sort_order {
+	/**
+	 * @brief В порядке увеличения значения поля ключа
+	 */
+	ASC = 1,
 
+	/**
+	 * @brief В порядке уменьшения значения поля ключа
+	 */
+	DESC = -1
+};
+
+/**
+ * @brief Тип значения индексируемого поля ключа
+ *
+ * Порядок в данном списке менять нельзя, иначе будет нарушена совместимость
+ * со всеми уже накопленными и сохранёнными на дисках данными, так как код
+ * типа сохраняется при сохранении описаний структуры данных например для
+ * модуля Box.
+ */
+enum index_field_type {
+	UNDEF,
+	UNUM16,
+	SNUM16,
+	UNUM32,
+	SNUM32,
+	UNUM64,
+	SNUM64,
+	STRING,
+	UNUM8,
+	SNUM8,
+	MAX_FIELD_TYPE
+};
+
+/**
+ * @brief Описание индексируемого поля ключа
+ *
+ * Позволяет плотно упаковывать значения полей ключа в памяти с учётом того,
+ * что для разных типов значений нужно разное количество памяти.
+ */
+struct index_field_desc {
+	/**
+	 * @brief Смещение положения значения поля ключа в index_node
+	 *
+	 * @code
+	 * struct index_conf ic = ...
+	 * struct index_node nd = ...
+	 *
+	 * union index_field* fkey = &nd.key + ic.field[i].offset
+	 * @endcode
+	 */
+	u8 offset;
+
+	/**
+	 * @brief Положение поля в индексируемой записи
+	 */
+	u8 index;
+
+	/**
+	 * @brief Порядок сортировки объектов по значению данного поля
+	 */
+	char sort_order;
+
+	/**
+	 * @brief Тип значения поля
+	 */
+	char type;
+};
+
+/**
+ * @brief Тип индекса
+ *
+ * Порядок в данном списке менять нельзя, иначе будет нарушена совместимость
+ * со всеми уже накопленными и сохранёнными на дисках данными, так как код
+ * типа сохраняется при сохранении описаний структуры данных например для
+ * модуля Box.
+ */
+enum index_type {
+	HASH,
+	NUMHASH,
+	SPTREE,
+	FASTTREE,
+	COMPACTTREE,
+	POSTREE,
+	PHASH,
+	MAX_INDEX_TYPE
+};
+
+/**
+ * @brief Конфигурация индекса
+ */
+struct index_conf {
+	/**
+	 * @brief Минимальное количество полей объекта для корректного помещения
+	 *        его в данный индекс
+	 */
+	char min_tuple_cardinality;
+
+	/**
+	 * @brief Количество полей ключа индекса
+	 *
+	 * Это значение определяет реальное количество элементов массивов
+	 * fill_order и field.
+	 */
+	char cardinality;
+
+	/**
+	 * @brief Тип индекса
+	 */
+	char type;
+
+	/**
+	 * @brief Индекс допускает хранение только уникальных по значениям ключа
+	 *        объектов
+	 *
+	 * В настоящий момент в итоге все индексы должны быть уникальными иначе
+	 * нет возможности удалять конкретные объекты из индекса. Однако при
+	 * описании конфигурации данное поле может быть установлено в true и
+	 * тогда конкретный модуль должен автоматически доопределить индекс
+	 * полями, которые обеспечат его уникальность.
+	 */
+	bool unique;
+
+	/**
+	 * @brief Должны ли в данный индекс включаться объекты одно из значений
+	 *        ключа которых равно NULL
+	 *
+	 * Что такое NULL значение поля и включать или не включать объект в индекс
+	 * по данному признаку это ответственность использующего индекс кода. В
+	 * самом индексе данное поле не используется и понятие NULL значения не
+	 * определяется.
+	 */
+	bool notnull;
+
+	/**
+	 * @brief Номер индекса в конфигурации таблицы
+	 */
+	char n;
+
+	/**
+	 * @brief Позиция описания значения поля ключа в массиве field
+	 *
+	 * Данный список отсортирован в порядке увеличения значений field.index
+	 * и позволяет выполнять заполнение ключа при последовательном обходе
+	 * значений полей объекта в порядке увеличения индекса соответствующего
+	 * поля в объекте.
+	 *
+	 * Это позволяет ускорить построение ключа в случае если поля объектов
+	 * упакованы для уменьшения размера объекта и доступ к конкретному
+	 * значению может быть получен только последовательным проходом по
+	 * всем предшестующим значениям.
+	 */
+	char fill_order[8];
+
+	/**
+	 * @brief Описание полей ключа
+	 */
+	struct index_field_desc field[8];
+};
+
+/**
+ * @brief Значение поля ключа в зависимости от типа
+ *
+ * Обеспечивает хранение значений со специальной упаковкой строковых
+ * значений, когда начальная часть строки хранится непосредственно в
+ * ключе, а часть представляет собой указатель на оставщуюся часть
+ * строки в памяти, распределённой объекту.
+ *
+ * Все значения типов, размеры которых меньше sizeof (u32) хранятся
+ * в 32-х битном поле с соответствующим знаком. Это нужно для того,
+ * чтобы и значения упаковать с минимальным размером и обеспечить
+ * оптимальное выравнивание поля в памяти.
+ *
+ * Строки всегда представлены парой {длина, значение} для того, чтобы
+ * в качестве ключа можно было использовать произвольные данные. Такая
+ * сложная схема сохранения строки в поле ключа призвана по максимуму
+ * использовать память поля, так как всё равно где-то нужно хранить
+ * размер поля (16-бит) и указатель на данные и мы по любому выходим
+ * за размер в 64 бита (16+64). Для того, чтобы все поля были выровнены
+ * по 32-м битам для скорости доступа к памяти добавляем (32+16)-битный
+ * префикс и храним в нём начало строки. Это так же позволяет чуть ускорить
+ * сравнение строк за счёт использования арифметических команд сравнения
+ * процессора а не побайтное сравнение.
+ */
 union index_field {
 	i32 i32;
 	u32 u32;
 	i64 i64;
 	u64 u64;
-	const void *ptr;
 	char chr[16]; /* for LuaJIT casts */
 	struct {
 		u32 prefix1;
@@ -56,49 +229,75 @@ union index_field {
 	} str __attribute__((packed));
 };
 
+/**
+ * @brief Значение ключа и связанный с ним объект (или количество полей
+ *        ключа)
+ */
 struct index_node {
-	struct tnt_object *obj;
-	union index_field key; /* array with overlapping tails.
-				  Unused tail part of union used by next key */
+	/**
+	 * @brief Указатель на объект или количество полей ключа
+	 *
+	 * Различение того, что именно хранит данное поле делается в предположении,
+	 * что адрес объекта всегда > 8. Поэтому при необходимости увеличении
+	 * максимального количества индексируемых полей следует быть очень
+	 * внимательным.
+	 */
+	struct tnt_object* obj;
+
+	/**
+	 * @brief Список значений полей ключа
+	 *
+	 * Для экономии памяти размер элемента в этом списке может меняться в
+	 * зависимости от типа. Конкретная позиция и размер элемента списка
+	 * определяются полями index_field_desc::offset и index_field_desc::type
+	 * в описании индекса.
+	 */
+	union index_field key;
 };
 
-enum index_sort_order {
-	ASC = 1, DESC = -1
-};
-enum index_field_type {
-	UNDEF, UNUM16, SNUM16, UNUM32, SNUM32, UNUM64, SNUM64, STRING, UNUM8, SNUM8
-};
-struct index_field_desc {
-	u8 offset /* offset of key part in index_node,
-		     union index_field *key = &node->key + index_conf->field[i].offset */,
-	   index /* of tuple field */;
-	char sort_order, type;
-};
-
-enum index_type {
-	HASH, NUMHASH, SPTREE, FASTTREE, COMPACTTREE, POSTREE, PHASH, MAX_INDEX_TYPE
-};
-static inline bool index_type_is_hash(enum index_type tp) {
-	return tp == HASH || tp == NUMHASH || tp == PHASH;
+/**
+ * @brief Индекс является хэшем
+ */
+static inline bool
+index_type_is_hash (enum index_type _tp)
+{
+	return (_tp == HASH) || (_tp == NUMHASH) || (_tp == PHASH);
 }
-static inline bool index_type_is_tree(enum index_type tp) {
-	return tp == SPTREE || tp == FASTTREE || tp == COMPACTTREE || tp == POSTREE;
+
+/**
+ * @brief Индекс является древовидным индексом
+ */
+static inline bool
+index_type_is_tree (enum index_type _tp)
+{
+	return (_tp == SPTREE) || (_tp == FASTTREE) || (_tp == COMPACTTREE) || (_tp == POSTREE);
 }
 
-struct index_conf {
-	char min_tuple_cardinality /* минимальное количество полей записи */;
-	char cardinality; /* количество полей индекса */
-	char type;
-	bool unique; /* признак уникальности индекса. В итоге все индексы уникальны */
-	bool notnull; /* будут ли индексироваться объекты с NULL значениями индексируемых
-					 полей (notnull == 0) или не будут (notnull != 0) */
-	char n;
-	char fill_order[8]; /* indexes of field[] ordered as they appear in tuple,
-			       used by sequential scan in box_tuple_gen_dtor */
-	struct index_field_desc field[8]; /* key fields ordered as they appear in index */
-};
-void index_conf_validate(struct index_conf *d);
-void index_conf_sort_fields(struct index_conf *d);
+/**
+ * @brief Текстовое представление типа индекса
+ */
+const char* index_type (enum index_type _t);
+
+/**
+ * @brief Текстовое представление типа поля
+ */
+const char* index_field_type (enum index_field_type _t);
+
+/**
+ * @brief Текстовое представление порядка сортировки
+ */
+const char* index_sort_order (enum index_sort_order _t);
+
+/**
+ * @brief Отсотрировать поле _d->fill_order в соответствии с порядком
+ *        заполнения полей ключа
+ */
+void index_conf_sort_fields (struct index_conf* _d);
+
+/**
+ * @brief Проверка конфигурации индекса
+ */
+void index_conf_validate (struct index_conf* _d);
 
 /**
  * @brief Дополнить неуникальный индекс @a _to полями из уникального индекса
@@ -106,16 +305,56 @@ void index_conf_sort_fields(struct index_conf *d);
  */
 void index_conf_merge_unique (struct index_conf* _to, struct index_conf* _from);
 
-void index_conf_write(struct tbuf *data, struct index_conf *c);
-void index_conf_read(struct tbuf *data, struct index_conf *c);
-void index_conf_print(struct tbuf *out, const struct index_conf *c);
-const char * index_type(enum index_type t);
-const char * index_field_type(enum index_field_type t);
-const char * index_sort_order(enum index_sort_order t);
+/**
+ * @brief Сохранить конфигурацию индекса в буфере
+ */
+void index_conf_write (struct tbuf* _b, struct index_conf* _ic);
 
-typedef struct index_node *(index_dtor)(struct tnt_object *obj, struct index_node *node, void *arg);
-struct dtor_conf {
-	index_dtor *u32, *u64, *lstr, *generic;
+/**
+ * @brief Загрузить конфигурацию индекса из буфера
+ */
+void index_conf_read (struct tbuf* _b, struct index_conf* _ic);
+
+/**
+ * @brief Вывести конфигурацию индекса в буфер в читабельном виде
+ */
+void index_conf_print (struct tbuf* _b, const struct index_conf* _ic);
+
+/**
+ * @brief Тип функции заполнения узла индекса по значениям полей объекта
+ */
+typedef struct index_node* (index_dtor) (struct tnt_object* _o, struct index_node* _n, void* _arg);
+
+/**
+ * @brief Набор функций заполнения узла по типам индекса
+ *
+ * Задание нескольких вариантов функции заполнения позволяет ускорить построение
+ * узлов для определённых типов индексов.
+ */
+struct dtor_conf
+{
+	/**
+	 * @brief Функция заполнения узла для одноколоночного индекса с типом
+	 *        значения размером равным u32
+	 */
+	index_dtor* u32;
+
+	/**
+	 * @brief Функция заполнения узла для одноколоночного индекса с типом
+	 *        значения размером равным u64
+	 */
+	index_dtor* u64;
+
+	/**
+	 * @brief Функция заполнения узла для одноколоночного индекса с типом
+	 *        значения STRING
+	 */
+	index_dtor* str;
+
+	/**
+	 * @brief Универсальная функция заполнения узла для любого типа индекса
+	 */
+	index_dtor* gen;
 };
 
 #ifdef __amd64__
@@ -129,47 +368,111 @@ struct dtor_conf {
  *
  * Данный тип используется в TWLCompactTree для минимизации использования
  * памяти индексом за счёт хранения в индексе только указателей на объекты
- * с динамическим вычислением ключа индекса. Используя указанные выше сведения
+ * с динамическим вычислением значение ключа. Используя указанные выше сведения
  * дополнительно экономим по два байта на объект.
  */
 struct ptr_for_index
 {
 	intptr_t ptr:48;
 } __attribute__((packed));
+
 typedef struct ptr_for_index tnt_ptr;
-#define tnt_ptr2obj(p) ((struct tnt_object*)(intptr_t)(p).ptr)
-#define tnt_obj2ptr(o) ((tnt_ptr){ .ptr = (intptr_t)o })
+
+#define tnt_ptr2obj(_p) ((struct tnt_object*)(intptr_t) (_p).ptr)
+#define tnt_obj2ptr(_o) ((tnt_ptr){ .ptr = (intptr_t)_o })
+
 #else
+/**
+ * @brief Для других типов архитектур храним в индексе неупакованные указатели
+ */
 typedef struct tnt_object* tnt_ptr;
-#define tnt_ptr2obj(p) (p)
-#define tnt_obj2ptr(o) (o)
+
+#define tnt_ptr2obj(_p) (_p)
+#define tnt_obj2ptr(_o) (_o)
 #endif
 
-/* Following selectors used by LuaJIT bindings and MUST NOT throw exceptions:
-   find:
-   find_by_node:
-   get:
-   iterator_init
-   iterator_init_with_node:
-   iterator_init_with_object:
-   iterator_next
-*/
-
 @protocol BasicIndex
+	/**
+	 * @brief Сравнение двух ключей на равенство
+	 */
 	-(int) eq:(struct tnt_object*)_a :(struct tnt_object*)_b;
-	-(struct tnt_object*) find:(const char*)_key;
-	-(struct tnt_object*) find_obj:(struct tnt_object*)_obj;
-	-(struct tnt_object*) find_node:(const struct index_node*)_node;
-	-(struct tnt_object*) find_key:(struct tbuf*)_key cardinalty:(u32)_cardinality;
-	-(int) remove: (struct tnt_object*)_obj;
-	-(void) replace: (struct tnt_object*)_obj;
-	-(void) valid_object: (struct tnt_object*)_obj;
 
+	/**
+	 * @brief Проверка соответствия объекта индексу
+	 */
+	-(void) valid_object:(struct tnt_object*)_obj;
+
+	/**
+	 * @brief Упрощённая функция поиска объекта по ключу
+	 *
+	 * Конкретная интерпретация параметра @a _key зависит от реализации. Как
+	 * правило реализована так, чтобы быть удобной для поиска по одному полю
+	 * индекса.
+	 */
+	-(struct tnt_object*) find:(const char*)_key;
+
+	/**
+	 * @brief Поиск объекта в индексе по заданному объекту
+	 *
+	 * Позволяет удобно проверять наличие объекта в индексе, а так же
+	 * удалять и модифицировать объекты.
+	 */
+	-(struct tnt_object*) find_obj:(struct tnt_object*)_obj;
+
+	/**
+	 * @brief Поиск объекта по сгенерированному ключу
+	 */
+	-(struct tnt_object*) find_node:(const struct index_node*)_node;
+
+	/**
+	 * @brief Поиск объекта по ключу с заданным @a _c количеством полей
+	 *
+	 * Описание полей в @a _key закодировано парами {varint32, value}.
+	 */
+	-(struct tnt_object*) find_key:(struct tbuf*)_key cardinalty:(u32)_c;
+
+	/**
+	 * @brief Удалить из индекса заданный объект
+	 */
+	-(int) remove:(struct tnt_object*)_obj;
+
+	/**
+	 * @brief Заменить объект в индексе или добавить его туда
+	 */
+	-(void) replace:(struct tnt_object*)_obj;
+
+	/**
+	 * @brief Инициализация полного обхода индекса
+	 */
 	-(void) iterator_init;
-	-(void) iterator_init_with_key:(struct tbuf*)_key cardinalty:(u32)_cardinality;
+
+	/**
+	 * @brief Инициализация обхода индекса начиная с объекта, идентифицируемого
+	 *        заданным ключом
+	 */
+	-(void) iterator_init_with_key:(struct tbuf*)_key cardinalty:(u32)_c;
+
+	/**
+	 * @brief Инициализация обхода индекса начиная с заданного объекта
+	 */
 	-(void) iterator_init_with_object:(struct tnt_object*)_obj;
+
+	/**
+	 * @brief Инициализация обхода индекса начиная с объекта, идентифицируемого
+	 *        заданным ключом
+	 */
 	-(void) iterator_init_with_node:(const struct index_node*)_node;
+
+	/**
+	 * @brief Переход к следующему объекту
+	 *
+	 * Что такое "следующий объект" индекса определяется его реализацией. Надо
+	 * учитывать, что данная функция не проверяет соответствие следующего объекта
+	 * условию начала итерирования, поэтому завершение итерирования нужно проверять
+	 * дополнительно.
+	 */
 	-(struct tnt_object*) iterator_next;
+
 	-(u32) size;
 	-(u32) slots;
 	-(size_t) bytes;
@@ -177,37 +480,119 @@ typedef struct tnt_object* tnt_ptr;
 	-(void) clear;
 @end
 
-#define GET_NODE(obj, node) ({ dtor(obj, &node, dtor_arg); &node; })
-@interface Index: Object {
+/**
+ * @brief Сгенерировать ключ по заданному объекту
+ */
+#define GET_NODE(_o, _n) ({ dtor (_o, &_n, dtor_arg); &_n; })
+
+/**
+ * @brief Реализация некоторых общих методов для всех классов
+ *
+ * Поскольку Objective-C не допускает описания классов с не полным
+ * определением интерфейсов, поэтому здесь не задаём реализуемый
+ * интерфейс, а только реализуем нужные методы.
+ */
+@interface Index : Object {
 	@public
+		/**
+		 * @brief Конфигурация индекса
+		 */
 		struct index_conf conf;
+
+		/**
+		 * @brief Поле для связывания индексов в односвязный список
+		 */
 		Index* next;
 
+		/**
+		 * @brief Максимальный размер поля ключа
+		 *
+		 * Данный размер определяет максимальную область памяти, которая будет
+		 * использована для генерации ключей индекса.
+		 */
 		size_t node_size;
+
+		/**
+		 * @brief Конструкторы ключей для разных вариантов полей
+		 */
 		index_dtor* dtor;
+
+		/**
+		 * @brief Дополнительный аргумент для передачи в функции сравнения и
+		 *        генерации ключей
+		 */
 		void* dtor_arg;
 
-		int (*eq) (const void* _a, const void* _b, void*);
-		int (*compare) (const void* _a, const void* _b, void*);
-		void (*init_pattern) (struct tbuf* _key, int _cardinality, struct index_node* _pattern, void*);
+		/**
+		 * @brief Указатель на функцию сравнения двух ключей на равенство
+		 */
+		int (*eq) (const void*, const void*, void*);
 
+		/**
+		 * @brief Указатель на функцию сравнения двух ключей на меньше/равно/больше
+		 */
+		int (*compare) (const void*, const void*, void*);
+
+		/**
+		 * @brief Указатель на функцию генерации ключа
+		 */
+		void (*init_pattern) (struct tbuf*, int, struct index_node*, void*);
+
+		/**
+		 * @brief Блок памяти для генерации ключа
+		 *
+		 * Поле index_node::obj и первое поле ключа.
+		 */
 		struct index_node node_a;
-		union index_field  __padding_a[7];
+		/**
+		 * @brief 7 дополнительных полей ключа
+		 *
+		 * Здесь нам не важно, будут ли они выровнены или нет, главное что общий
+		 * объём непрерывной памяти (node_a + __padding_a) будет достаточен для
+		 * хранения ключа максимального размера.
+		 */
+		union index_field __padding_a[7];
 
+		/**
+		 * @brief Блок памяти для генерации ключа поиска
+		 *
+		 * Поле index_node::obj и первое поле ключа.
+		 */
 		struct index_node search_pattern;
-		union index_field __tree_padding[7];
+		/**
+		 * @brief 7 дополнительных полей ключа
+		 *
+		 * Здесь нам не важно, будут ли они выровнены или нет, главное что общий
+		 * объём непрерывной памяти (search_pattern + __padding_search_pattern)
+		 * будет достаточен для хранения ключа максимального размера.
+		 */
+		union index_field __padding_search_pattern[7];
 	}
 
-	+ (id)new_conf:(const struct index_conf *)ic dtor:(const struct dtor_conf *)dc;
-	- (id)init:(const struct index_conf *)ic dtor:(const struct dtor_conf *)dc;
-	- (void) valid_object:(struct tnt_object*)obj;
-	- (u32)cardinality;
+	/**
+	 * @brief Создание класса с заданной конфигурацией
+	 *
+	 * Эта функция создаёт объект нужного класса (исходя из заданной
+	 * конфигурации) и инициализирует его.
+	 */
+	+(id)new_conf:(const struct index_conf*)_ic dtor:(const struct dtor_conf*)_dc;
 
-	/* common method */
-	- (int)eq:(struct tnt_object*)_a :(struct tnt_object*)_b;
-	- (struct tnt_object*)find:(const char*)_key;
-	- (u32)size;
-	- (const char*)info;
+	/**
+	 * @brief Базовая инициализация индекса
+	 */
+	-(id)init:(const struct index_conf*)_ic dtor:(const struct dtor_conf*)_dc;
+
+	/**
+	 * @name Частичная реализация методов интерфейса BasicIndex
+	 */
+	/** @{*/
+	-(void) valid_object:(struct tnt_object*)obj;
+	-(u32) cardinality;
+	-(int) eq:(struct tnt_object*)_a :(struct tnt_object*)_b;
+	-(struct tnt_object*) find:(const char*)_key;
+	-(u32) size;
+	-(const char*) info;
+	/** @}*/
 @end
 
 static inline bool
@@ -261,12 +646,6 @@ index_is_tree (const Index* _idx)
 	}
 @end
 
-@interface CStringHash: Hash<HashIndex>
-	{
-		struct mh_cstr_t* h;
-	}
-@end
-
 @interface GenHash: Hash<HashIndex>
 	{
 		struct mh_gen_t* h;
@@ -285,35 +664,37 @@ enum iterator_direction {
 	iterator_backward = -1
 };
 
-@protocol IterIndex
-- (void)iterator_init_with_direction:(enum iterator_direction)direction;
-- (void)iterator_init_with_key:(struct tbuf *)key_data cardinalty:(u32)cardinality direction:(enum iterator_direction)direction;
-- (void)iterator_init_with_object:(struct tnt_object *)obj direction:(enum iterator_direction)direction;
-- (void)iterator_init_with_node:(const struct index_node *)node direction:(enum iterator_direction)direction;
+typedef int (*index_cmp) (const void*, const void*, void*);
 
-typedef int (*index_cmp)(const void *, const void *, void *);
-- (struct tnt_object *)iterator_next_check:(index_cmp)check;
-- (index_cmp) compare;
+@protocol IterIndex
+	-(void)iterator_init_with_direction:(enum iterator_direction)_d;
+	-(void)iterator_init_with_key:(struct tbuf*)_key cardinalty:(u32)_c direction:(enum iterator_direction)_d;
+	-(void)iterator_init_with_object:(struct tnt_object*)_obj direction:(enum iterator_direction)_d;
+	-(void)iterator_init_with_node:(const struct index_node*)_n direction:(enum iterator_direction)_d;
+
+	-(struct tnt_object*) iterator_next_check:(index_cmp)_cmp;
+	-(index_cmp) compare;
 @end
 
-typedef void (*ixsort_on_duplicate)(void* arg, struct index_node* a, struct index_node* b, uint32_t position);
+typedef void (*ixsort_on_duplicate) (void*, struct index_node*, struct index_node*, uint32_t);
+
 @interface Tree: Index <BasicIndex, IterIndex>
-- (void)set_sorted_nodes:(void *)nodes_ count:(size_t)count;
-- (bool)sort_nodes:(void *)nodes_ count:(size_t)count onduplicate:(ixsort_on_duplicate)ondup arg:(void*)arg;
+	-(void)set_sorted_nodes:(void*)_nodes_ count:(size_t)_count;
+	-(bool)sort_nodes:(void*)_nodes count:(size_t)_count onduplicate:(ixsort_on_duplicate)_ondup arg:(void*)_x;
 @end
 
 @interface SPTree: Tree {
-@public
-        struct sptree_t *tree;
-	struct sptree_iterator *iterator;
-}
+	@public
+		struct sptree_t *tree;
+		struct sptree_iterator *iterator;
+	}
 @end
 
 @interface TWLTree : Tree {
-@public
-	struct twltree_t tree;
-	struct twliterator_t iter;
-}
+	@public
+		struct twltree_t tree;
+		struct twliterator_t iter;
+	}
 @end
 
 @interface TWLFastTree : TWLTree
@@ -323,21 +704,21 @@ typedef void (*ixsort_on_duplicate)(void* arg, struct index_node* a, struct inde
 @end
 
 @interface NIHTree : Tree {
-@public
-	nihtree_t tree;
-	nihtree_conf_t tconf;
+	@public
+		nihtree_t tree;
+		nihtree_conf_t tconf;
 
-        //stat counter:
-        size_t used_bytes;
-        uint32_t used_slots;
+		size_t used_bytes;
+		uint32_t used_slots;
 
-	struct index_node node_b;
-	union index_field __padding_b[7];
-	nihtree_iter_t iter;
-	void* __iter_padding[2*6]; /* spare space for iter */
-}
-- (uint32_t) position_with_node:(const struct index_node *)key;
-- (uint32_t) position_with_object:(struct tnt_object*)obj;
+		struct index_node node_b;
+		union index_field __padding_b[7];
+		nihtree_iter_t iter;
+		void* __iter_padding[2*6]; /* spare space for iter */
+	}
+
+	-(uint32_t) position_with_node:(const struct index_node*)_key;
+	-(uint32_t) position_with_object:(struct tnt_object*)_obj;
 @end
 
 @interface NIHCompactTree : NIHTree
@@ -346,117 +727,136 @@ typedef void (*ixsort_on_duplicate)(void* arg, struct index_node* a, struct inde
 @interface IndexError: Error
 @end
 
-void index_raise_(const char *file, int line, const char *msg)
-	__attribute__((noreturn)) oct_cold;
+void index_raise_ (const char* _file, int _line, const char* _msg) __attribute__((noreturn)) oct_cold;
+
 #define index_raise(msg) index_raise_(__FILE__, __LINE__, (msg))
 
+/**
+ * @name Группа функций сравнения
+ */
+/** @{*/
+/**
+ * @name Группа функций сравнения данных в порядке ASC
+ *
+ * Индекс поля объекта (!), по которому выполняется сортировка, передаётся
+ * как @a _x. Однако в данных функциях предполагается, что сравнение
+ * выполняется по первому и единственному полю ключа типа, который
+ * определяется назначенной функцией сортировки.
+ *
+ * Для всех функций сравнения гарантируется, что в случае сравнения ключа
+ * с объектом ключ будет передаваться как @a _na.
+ *
+ * @return -1 если @a _na < @a _nb, 0 если @a _na == @a _nb и 1 если @a _na > @a _nb
+ */
+ /** @}*/
+int u32_compare (const struct index_node* _na, const struct index_node* _nb, void* _x);
+int i32_compare (const struct index_node* _na, const struct index_node* _nb, void* _x);
+int u64_compare (const struct index_node* _na, const struct index_node* _nb, void* _x);
+int i64_compare (const struct index_node* _na, const struct index_node* _nb, void* _x);
+int str_compare (const struct index_node* _na, const struct index_node* _nb, void* _x);
+/** @}*/
 
-int u32_compare(const struct index_node *na, const struct index_node *nb, void *x __attribute__((unused)));
-int i32_compare(const struct index_node *na, const struct index_node *nb, void *x __attribute__((unused)));
-int u64_compare(const struct index_node *na, const struct index_node *nb, void *x __attribute__((unused)));
-int i64_compare(const struct index_node *na, const struct index_node *nb, void *x __attribute__((unused)));
-int lstr_compare(const struct index_node *na, const struct index_node *nb, void *x __attribute__((unused)));
-int cstr_compare(const struct index_node *na, const struct index_node *nb, void *x __attribute__((unused)));
+/**
+ * @name Группа функций сравнения данных в порядке DESC
+ *
+ * @return -1 если @a _na > @a _nb, 0 если @a _na == @a _nb и 1 если @a _na < @a _nb
+ */
+ /** @}*/
+int u32_compare_desc (const struct index_node* _na, const struct index_node* _nb, void* _x);
+int i32_compare_desc (const struct index_node* _na, const struct index_node* _nb, void* _x);
+int u64_compare_desc (const struct index_node* _na, const struct index_node* _nb, void* _x);
+int i64_compare_desc (const struct index_node* _na, const struct index_node* _nb, void* _x);
+int str_compare_desc (const struct index_node* _na, const struct index_node* _nb, void* _x);
+/** @}*/
 
-int u32_compare_desc(const struct index_node *na, const struct index_node *nb, void *x __attribute__((unused)));
-int i32_compare_desc(const struct index_node *na, const struct index_node *nb, void *x __attribute__((unused)));
-int u64_compare_desc(const struct index_node *na, const struct index_node *nb, void *x __attribute__((unused)));
-int i64_compare_desc(const struct index_node *na, const struct index_node *nb, void *x __attribute__((unused)));
-int lstr_compare_desc(const struct index_node *na, const struct index_node *nb, void *x __attribute__((unused)));
-int cstr_compare_desc(const struct index_node *na, const struct index_node *nb, void *x __attribute__((unused)));
+/**
+ * @name Группа функций сравнения данных в порядке ASC и DESC с учётом адреса
+ *       объекта или cardinality ключа
+ *
+ * Для данных функций вполне допустимо возвращать 0 для объектов с разными
+ * адресами. В этом случае функции начала итерирования будут останавливаться
+ * на первом из эквивалентных объектов. Однако это не позволяет по объекту
+ * однозначно идентифицировать его в индексе для удаления или изменения,
+ * поэтому функции сравнения с учётом адреса всё таки реализованы так, чтобы
+ * обеспечить уникальную идентификацию объектов в индексе в случае неуникальных
+ * индексов. Таким образом все индексы по факту превращаются в уникальные с
+ * неявным добавлением для неуникальных индексов адреса объекта в качестве поля
+ * индексации.
+ *
+ * Сортировка по адресу объекта всегда выполняется в порядке ASC.
+ */
+ /** @}*/
+int u32_compare_with_addr (const struct index_node* _na, const struct index_node* _nb, void* _x);
+int i32_compare_with_addr (const struct index_node* _na, const struct index_node* _nb, void* _x);
+int u64_compare_with_addr (const struct index_node* _na, const struct index_node* _nb, void* _x);
+int i64_compare_with_addr (const struct index_node* _na, const struct index_node* _nb, void* _x);
+int str_compare_with_addr (const struct index_node* _na, const struct index_node* _nb, void* _x);
 
-int u32_compare_with_addr(const struct index_node *na, const struct index_node *nb, void *x __attribute__((unused)));
-int i32_compare_with_addr(const struct index_node *na, const struct index_node *nb, void *x __attribute__((unused)));
-int u64_compare_with_addr(const struct index_node *na, const struct index_node *nb, void *x __attribute__((unused)));
-int i64_compare_with_addr(const struct index_node *na, const struct index_node *nb, void *x __attribute__((unused)));
-int lstr_compare_with_addr(const struct index_node *na, const struct index_node *nb, void *x __attribute__((unused)));
-int cstr_compare_with_addr(const struct index_node *na, const struct index_node *nb, void *x __attribute__((unused)));
+int u32_compare_with_addr_desc (const struct index_node* _na, const struct index_node* _nb, void* _x);
+int i32_compare_with_addr_desc (const struct index_node* _na, const struct index_node* _nb, void* _x);
+int u64_compare_with_addr_desc (const struct index_node* _na, const struct index_node* _nb, void* _x);
+int i64_compare_with_addr_desc (const struct index_node* _na, const struct index_node* _nb, void* _x);
+int str_compare_with_addr_desc (const struct index_node* _na, const struct index_node* _nb, void* _x);
+/** @*/
 
-int u32_compare_with_addr_desc(const struct index_node *na, const struct index_node *nb, void *x __attribute__((unused)));
-int i32_compare_with_addr_desc(const struct index_node *na, const struct index_node *nb, void *x __attribute__((unused)));
-int u64_compare_with_addr_desc(const struct index_node *na, const struct index_node *nb, void *x __attribute__((unused)));
-int i64_compare_with_addr_desc(const struct index_node *na, const struct index_node *nb, void *x __attribute__((unused)));
-int lstr_compare_with_addr_desc(const struct index_node *na, const struct index_node *nb, void *x __attribute__((unused)));
-int cstr_compare_with_addr_desc(const struct index_node *na, const struct index_node *nb, void *x __attribute__((unused)));
+/**
+ * @name Группа функций проверки на равенство
+ *
+ * Поскольку при проверке на равенство знак не существеннен, то реализуем и
+ * используем один вариант функции сравнения для типов со знаком и типов без
+ * знака.
+ *
+ * @return 1 если _na == _nb и 0 если _na != _nb
+ */
+ /** @}*/
+int u32_eq (const struct index_node* _na, const struct index_node* _nb, void* _x);
+int u64_eq (const struct index_node* _na, const struct index_node* _nb, void* _x);
+int str_eq (const struct index_node* _na, const struct index_node* _nb, void* _x);
 
-int u32_eq(const struct index_node *na, const struct index_node *nb, void *x __attribute__((unused)));
-int u64_eq(const struct index_node *na, const struct index_node *nb, void *x __attribute__((unused)));
-int lstr_eq(const struct index_node *na, const struct index_node *nb, void *x __attribute__((unused)));
-int cstr_eq(const struct index_node *na, const struct index_node *nb, void *x __attribute__((unused)));
+int u32_eq_with_addr (const struct index_node* _na, const struct index_node* _nb, void* _x);
+int u64_eq_with_addr (const struct index_node* _na, const struct index_node* _nb, void* _x);
+int str_eq_with_addr (const struct index_node* _na, const struct index_node* _nb, void* _x);
+/** @}*/
 
-int u32_eq_with_addr(const struct index_node *na, const struct index_node *nb, void *x __attribute__((unused)));
-int u64_eq_with_addr(const struct index_node *na, const struct index_node *nb, void *x __attribute__((unused)));
-int cstr_eq_with_addr(const struct index_node *na, const struct index_node *nb, void *x __attribute__((unused)));
-int lstr_eq_with_addr(const struct index_node *na, const struct index_node *nb, void *x __attribute__((unused)));
+/**
+ * @name Обобщённые функции сравнения и проверки на равенство
+ *
+ * В качестве дополнительного параметра передаётся указатель на конфигурацию
+ * индекса.
+ */
+/** @{*/
+int gen_compare (struct index_node* _na, struct index_node* _nb, struct index_conf* _ic);
+int gen_compare_with_addr (struct index_node* _na, struct index_node* _nb, struct index_conf* _ic);
+int gen_eq (struct index_node* _na, struct index_node* _nb, struct index_conf* _ic);
+int gen_eq_with_addr (struct index_node* _na, struct index_node* _nb, struct index_conf* _ic);
+/** @}*/
+/** @}*/
 
-void i32_init_pattern(struct tbuf *key, int cardinality, struct index_node *pattern, void *x __attribute__((unused)));
-void u32_init_pattern(struct tbuf *key, int cardinality, struct index_node *pattern, void *x __attribute__((unused)));
-void i64_init_pattern(struct tbuf *key, int cardinality, struct index_node *pattern, void *x __attribute__((unused)));
-void u64_init_pattern(struct tbuf *key, int cardinality, struct index_node *pattern, void *x __attribute__((unused)));
-void lstr_init_pattern(struct tbuf *key, int cardinality, struct index_node *pattern, void *x __attribute__((unused)));
+/**
+ * @name Конструкторы ключа по заданному значению
+ */
+/** @{*/
+void i32_init_pattern (struct tbuf* _key, int _c, struct index_node* _n, void* _x);
+void u32_init_pattern (struct tbuf* _key, int _c, struct index_node* _n, void* _x);
+void i64_init_pattern (struct tbuf* _key, int _c, struct index_node* _n, void* _x);
+void u64_init_pattern (struct tbuf* _key, int _c, struct index_node* _n, void* _x);
+void str_init_pattern (struct tbuf* _key, int _c, struct index_node* _n, void* _x);
+void gen_init_pattern (struct tbuf* _key, int _c, struct index_node* _n, void* _x);
+/** @}*/
 
-int tree_node_compare(struct index_node *na, struct index_node *nb, struct index_conf *ic);
-int tree_node_compare_with_addr(struct index_node *na, struct index_node *nb, struct index_conf *ic);
-int tree_node_eq(struct index_node *na, struct index_node *nb, struct index_conf *ic);
-int tree_node_eq_with_addr(struct index_node *na, struct index_node *nb, struct index_conf *ic);
-void gen_init_pattern(struct tbuf *key_data, int cardinality, struct index_node *pattern_, void *arg);
+/**
+ * @brief Сохранить заданную строку в поле ключа
+ */
+void set_str_field (union index_field* _f, u32 _len, const u8* _s);
+
+/**
+ * @brief Функции задания значения поля из произвольных данных
+ */
 void gen_set_field (union index_field* _f, enum index_field_type _type, int _len, const void* _data);
-u64 gen_hash_node(const struct index_node *n, struct index_conf *ic);
 
-static inline int llexstrcmp(const void *a, const void *b)
-{
-	int al, bl;
-	int r;
-
-	al = LOAD_VARINT32(a);
-	bl = LOAD_VARINT32(b);
-
-	r = memcmp(a, b, al <= bl ? al : bl);
-
-	return r != 0 ? r : al - bl;
-}
-
-static inline void
-lstr_load_prefix (union index_field* _f, const u8* _s, u32 _len)
-{
-	u32 p1 = 0;
-	u16 p2 = 0;
-
-	switch (_len)
-	{
-		case 6: p2 |= ((u16)_s[5]);
-		case 5: p2 |= ((u16)_s[4]) << 8;
-
-		case 4: p1 |= ((u32)_s[3]);
-		case 3: p1 |= ((u32)_s[2]) << 8;
-		case 2: p1 |= ((u32)_s[1]) << 16;
-		case 1: p1 |= ((u32)_s[0]) << 24;
-	}
-
-	_f->str.prefix1 = p1;
-	_f->str.prefix2 = p2;
-}
-
-static inline void
-set_lstr_field (union index_field* _f, u32 _len, const u8* _s)
-{
-	_f->str.len      = _len;
-	_f->str.data.ptr = NULL;
-
-	if (_len <= 6)
-	{
-		lstr_load_prefix (_f, _s, _len);
-	}
-	else
-	{
-		lstr_load_prefix (_f, _s, 6);
-		if (_len <= 14)
-			memcpy (_f->str.data.bytes, _s + 6, _len - 6);
-		else
-			_f->str.data.ptr = _s + 6;
-	}
-}
-
-void set_lstr_field_noninline(union index_field *f, u32 len, const u8* s);
+/**
+ * @brief Функция вычисления хэш-значения для заданного узла индекса
+ */
+u64 gen_hash_node (const struct index_node* _n, struct index_conf* _ic);
 
 #endif

@@ -884,7 +884,7 @@ init_with_addr:(const char*)_addr clients:(int)_climit workers:(int)_wlimit
 	TAILQ_INIT (&m_flush);
 	ev_idle_init (&m_flush_ev1, net_service_flush1);
 	ev_set_priority (&m_flush_ev1, EV_MINPRI);
-	ev_prepare_init (&m_flush_ev0, (void*)net_service_flush0);
+	ev_prepare_init (&m_flush_ev0, net_service_flush0);
 	ev_set_priority (&m_flush_ev0, EV_MINPRI);
 	ev_prepare_start (&m_flush_ev0);
 

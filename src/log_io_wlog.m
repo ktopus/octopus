@@ -338,8 +338,6 @@ struct _Pack
 /**
  * @brief Отправить результаты обработки пакетов обратно процессу, который
  *        передал записи для сохранения
- *
- * FIXME: переделать под fiber_writev?
  */
 static int
 _wlog_send (int _fd, const struct _Pack* _packs, size_t _count)

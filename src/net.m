@@ -712,7 +712,7 @@ tcp_acceptor (va_list _ap)
 		while (!fiber_is_cancelled (fiber))
 		{
 			//
-			// Ждём входящие соединения или сообщения NULL
+			// Ждём входящее соединение или NULL-сообщение
 			//
 			if (fiber_io_ready (fd, EV_READ, 0) < 0)
 				break;
@@ -755,18 +755,20 @@ tcp_acceptor (va_list _ap)
 			}
 
 			//
-			// "Жёсткие" проблемы инстанса, останавливаем работу сервера
+			// "Жёсткие" проблемы инстанса, останавливаем работу
 			//
 			if ((errno == EINVAL) || (errno == EBADF) || (errno == ENOTSOCK))
 				break;
 
 			//
-			// Слишком много входящих запросов, попробуем снова через полсекунды
+			// Слишком много входящих запросов, попробуем их разобрать снова
+			// через полсекунды
 			//
 			if (errno == EMFILE)
 			{
 				say_error ("can't accept, too many open files, throttling");
-				fiber_sleep (0.5);
+				if (fiber_sleep (0.5) < 0)
+					break;
 			}
 
 			//

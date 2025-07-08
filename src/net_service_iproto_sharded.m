@@ -701,6 +701,14 @@ accept_with_io:(net_io*)_io
 
 	return [[net_ingress_iproto_sharded alloc] init_with_io:_io service:self ctx:NULL];
 }
+
+-(net_io*)
+accept_with_fd:(int)_fd ctx:(const struct iproto_shard_translate_t*)_ctx
+{
+	assert (_fd >= 0);
+
+	return [[net_ingress_iproto_sharded alloc] init_with_fd:_fd service:self ctx:_ctx];
+}
 @end
 
 //
