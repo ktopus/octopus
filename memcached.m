@@ -427,8 +427,13 @@ static u16 g_mc_service_count = 0;
 	{
 		/**
 		 * @brief Индекс, в котором хранятся все данные
+		 *
+		 * @todo На текущий момент в качестве ключей могут быть использованы
+		 *       только C-строки. Это наследие прошлы реализаций. Для того,
+		 *       чтобы можно было использовать в качестве ключей произвольные
+		 *       данные (при реализации бинарного протокола).
 		 */
-		CStringHash* m_index;
+		Index<HashIndex>* m_index;
 
 		/**
 		 * @brief Дополнительная статистика по шарду
@@ -1387,10 +1392,32 @@ memcached_dtor (struct tnt_object* _o, struct index_node* _n, void* _arg _unused
 {
 	assert (_o);
 	assert (_n);
+	assert ((uintptr_t)_arg == 0);
 
-	_n->obj     = _o;
-	_n->key.ptr = mc_o_key (mc_o_get (_o));
+	//
+	// Индексируемый объект
+	//
+	_n->obj = _o;
 
+	//
+	// Индексируемый объект мемкэша
+	//
+	struct MC_Object* m = mc_o_get (_o);
+
+	//
+	// Устанавливаем значение ключа
+	//
+	// Длину ключа задаём без завершающего '\0', только значащие символы!!!
+	// Это связано с тем, что при поиске с использованием метода find индекса
+	// при конструировании ключа будет использована строка без завершающего
+	// '\0' и если здесь сгенерировать ключ с '\0' то ни один объект найден
+	// не будет
+	//
+	set_str_field (&_n->key, m->klen - 1, (const u8*)mc_o_key (m));
+
+	//
+	// Сгенерированный ключ
+	//
 	return _n;
 }
 
@@ -1764,62 +1791,61 @@ static struct tnt_module g_memcached_module =
  * память будет освобождена вместе с памятью всего процесса.
  */
 static void
-memcached_free_idx (CStringHash* _index, u32 _blimit)
+memcached_free_idx (Index<HashIndex>* _idx, u32 _blimit)
 {
-	assert (_index);
+	assert (_idx);
+
+	//
+	// Исходный размер индекса
+	//
+	u32 total = [_idx size];
+	//
+	// Счётчик удалённых записей
+	//
+	u32 count = 0;
 
 	//
 	// Выводим параметры запуска
 	//
 	say_debug ("%s: start %s(%"PRIu32") for cache size %"PRIu32" ...", __func__,
-			   ((_blimit > 0) ? "async" : "sync"), _blimit, [_index size]);
+			   ((_blimit > 0) ? "async" : "sync"), _blimit, total);
 
 	//
 	// Удаляем объекты явно, так как они не будут удалены при удалении
-	// индекса
+	// самого индекса
 	//
-	u32 idx_size = [_index size];
-	for (u32 count = 0; [_index size] > 0; ++count)
+	[_idx iterator_init];
+	struct tnt_object* o = NULL;
+	while ((o = [_idx iterator_next]))
 	{
 		//
-		// Трек операции в логе
+		// Каждые _blimit объектов отдаём управление
 		//
-		if (count%1000000 == 0)
-		{
-			float pct = 100.0*count/idx_size;
-			say_info ("%s: fiber %"PRIu32" drop cache %.1fM/%.2f%%)",
-					  __func__, fiber->fid, count/1000000.0, pct);
-		}
-
-		//
-		// Если задано асинхронное выполнение удаления, то каждые
-		// _blimit записей отдаём управление
-		//
-		// В случае прерывания операции не паникуем, а продолжаем дальше. Нас
-		// пытается остановить процедура принудительной остановки нитей, но нам
-		// нужно сначала полностью очистить память
-		//
-		if ((_blimit > 0) && (count%_blimit == 0))
+		if ((_blimit > 0) && ((++count%_blimit) == 0))
 			fiber_opdelay ();
 
 		//
-		// Берём любой объект и удаляем его из индекса и из памяти. Это
-		// медленнее, чем сначала вычистить все объекты из памяти, а затем
-		// удалить индекс, однако так мы получаем полный контроль над
-		// асинхронностью очистки памяти, в том числе и индекса, для которого
-		// контроль над очисткой не предусмотрен
+		// Трек удаления объектов в лог
 		//
-		[_index iterator_init];
-		struct tnt_object* o = [_index iterator_next];
-		[_index remove:o];
+		if (count%1000000 == 0)
+			say_info ("%s: fiber %"PRIu32" drop cache %.1fM/%.2f%%)", __func__,
+					  fiber->fid, count/1000000.0, (100.0*count)/total);
+
+		//
+		// Запись не должна быть заблокирована
+		//
+		assert (o && !(o->flags&(LOCKED|YIELD)));
+
+		//
+		// Удаляем объект из памяти
+		//
 		object_decr_ref (o);
 	}
 
 	//
-	// Удаляем сам индекс. Здесь он уже должен быть пуст
+	// Удаляем сам индекс вместе со всеми внутренними данными
 	//
-	assert ([_index size] == 0);
-	[_index free];
+	[_idx free];
 
 	say_debug ("%s: done", __func__);
 }
@@ -1832,9 +1858,9 @@ memcached_free_idx_fb (va_list _ap)
 {
 	say_debug ("%s", __func__);
 
-	CStringHash* index = va_arg (_ap, CStringHash*);
+	Index<HashIndex>* idx = va_arg (_ap, Index<HashIndex>*);
 	u32 blimit = va_arg (_ap, u32);
-	memcached_free_idx (index, blimit);
+	memcached_free_idx (idx, blimit);
 
 	say_debug ("%s: done", __func__);
 }
@@ -1843,9 +1869,9 @@ memcached_free_idx_fb (va_list _ap)
  * @brief Запускаем синхронное/асинхронное удаление кэша
  */
 static void
-memcached_free_idx_run (CStringHash* _index, int _blimit)
+memcached_free_idx_run (Index<HashIndex>* _idx, int _blimit)
 {
-	assert (_index);
+	assert (_idx);
 	say_debug ("%s", __func__);
 
 	//
@@ -1853,13 +1879,13 @@ memcached_free_idx_run (CStringHash* _index, int _blimit)
 	// операции, то удаление кэша будем делать асинхронно, чтобы не
 	// блокировать работу инстанса
 	//
-	if ((_blimit > 0) && ([_index size] > (u32)_blimit))
+	if ((_blimit > 0) && ([_idx size] > (u32)_blimit))
 	{
 		//
 		// Здесь обязательно должна быть создана нить, так как данных в кэше
 		// больше, чем один блок освобождения памяти
 		//
-		if (!fiber_create ("memcached/free_idx", memcached_free_idx_fb, _index, (u32)_blimit))
+		if (!fiber_create ("memcached/free_idx", memcached_free_idx_fb, _idx, (u32)_blimit))
 			panic ("%s: can't run memcached/free_idx fiber", __func__);
 	}
 	//
@@ -1867,7 +1893,7 @@ memcached_free_idx_run (CStringHash* _index, int _blimit)
 	//
 	else
 	{
-		memcached_free_idx (_index, 0);
+		memcached_free_idx (_idx, 0);
 	}
 
 	say_debug ("%s: done", __func__);
@@ -2001,27 +2027,60 @@ static void
 memcached_flushAllOnly (Memcached* _self)
 {
 	//
-	// Подменяем кэш на пустой
+	// Конфигурация индекса
 	//
-	// Чтобы не заморачиваться с настройкой конфигурации индекса "вручную"
-	// настраиваем конструктор ключа индекса из объекта
+	// Индекс должен быть обязательно хэш-индексом!!! На это полагается
+	// алгоритм обхода индекса при балансировке данных мемкэша между
+	// шардами для ускорения обхода. Поскольку данных в мемкэше может
+	// храниться очень много, то используем PHASH
 	//
-	CStringHash* index = _self->m_index;
-	_self->m_index = [[CStringHash alloc] init:NULL dtor:NULL];
-	_self->m_index->dtor = memcached_dtor;
+	static struct index_conf ic = {
+		.min_tuple_cardinality = 1,
+		.cardinality = 1,
+		.type        = PHASH,
+		.unique      = true,
+		.notnull     = false,
+		.n           = 0,
+		.fill_order  = {0},
+		.field       = {{
+				.offset     = -1,
+				.index      = 0,
+				.sort_order = ASC,
+				.type       = STRING
+			}
+		}
+	};
+
+	//
+	// Конструкторы ключа
+	//
+	// Заполняем только для типа STRING, остальные варианты не нужны
+	//
+	static struct dtor_conf dc = {
+		.str = memcached_dtor
+	};
+
+	//
+	// Запоминаем текущий кэш
+	//
+	Index<HashIndex>* idx = _self->m_index;
+
+	//
+	// Заменяем его на пустой
+	//
+	_self->m_index = [Index new_conf:&ic dtor:&dc];
 
 	//
 	// Очищаем статистику
 	//
-	_self->m_stats.obj_bytes = 0;
+	_self->m_stats.obj_bytes  = 0;
 	_self->m_stats.slab_bytes = 0;
 
 	//
-	// Запускаем синхронное или асинхронное освобождение памяти если есть
-	// что освобождать
+	// Запускаем синхронное или асинхронное удаление предыдущего кэша
 	//
-	if (index)
-		memcached_free_idx_run (index, cfg.long_op_batch_limit);
+	if (idx)
+		memcached_free_idx_run (idx, cfg.long_op_batch_limit);
 }
 
 /**
@@ -2460,8 +2519,13 @@ memcached_store_local (u16 _sid, u16 _ocount, struct MC_Object* _nos[], u8 _resu
 			// устанавливается только локально функцией балансировки и
 			// только на лидере шарда
 			//
+			assert (oos[i]);
+			assert (!mc_o_moved (mc_o_get (oos[i])));
+
+			//
+			// Объект мемкэша
+			//
 			struct MC_Object* oo = mc_o_get (oos[i]);
-			assert (!mc_o_moved (oo));
 
 			//
 			// Если версия о перемещении имеет меньший номер, чем версия из
@@ -5135,13 +5199,13 @@ memcached_ingress_state_get (net_io* _io)
  * Данная функция запускается для заданного клиента (при этом поскольку
  * клиент может находиться в очереди на обработку только в единственном
  * экземпляре и мы останавливаем получение новых данных от клиента, то
- * по сути гарантируется что с одним клиентом будет работать только одна
- * нить). Данная функция разбирает полученные от клиента запросы по
- * одному последовательно и формирует ответы в соответствии с порядком
- * получения запросов. Обработанные тем или иным образом запросы убираются
- * из буфера. После окончания обработки в буфере может остаться частично
- * полученный запрос. После этого функция завершает работу и для данного
- * клиента запускается ожидание новых данных.
+ * по сути гарантируется что с одним клиентом в один момент времени будет
+ * работать только одна нить). Данная функция разбирает полученные от
+ * клиента запросы последовательно по одному и формирует ответы в соответствии
+ * с порядком получения запросов. Обработанные тем или иным образом запросы
+ * убираются из буфера. После окончания обработки в буфере может остаться
+ * частично полученный запрос. После этого функция завершает работу и для
+ * данного клиента запускается ожидание новых данных.
  */
 static void
 memcached_process (net_service* _s, net_io* _io)

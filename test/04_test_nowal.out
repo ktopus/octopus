@@ -2044,7 +2044,7 @@ List of pids
 
 Errors in octopus.log
 =====================
----/net_service_iproto_sharded/23013/worker net_service_iproto_sharded.m:--- [primary] E> net_service_iproto_sharded/postprocess: shard:0 peer:--- code:0x202 reason:max shard instance count exceded: 3/1 at:src/log_io_recovery.m[1590]
+---/net_service_iproto_sharded/23013/worker net_service_iproto_sharded.m:--- [primary] E> net_service_iproto_sharded/postprocess: shard:0 peer:--- code:0x202 reason:max shard instance count exceded: 3/1 at:src/log_io_recovery.m[1602]
 
 !!!!!!!!!!!!!!!!!!!
 ! p02 environment !
@@ -2061,7 +2061,7 @@ List of pids
 
 Errors in octopus.log
 =====================
----/net_service_iproto_sharded/23023/worker net_service_iproto_sharded.m:--- [primary] E> net_service_iproto_sharded/postprocess: shard:0 peer:--- code:0x202 reason:max shard instance count exceded: 3/1 at:src/log_io_recovery.m[1590]
+---/net_service_iproto_sharded/23023/worker net_service_iproto_sharded.m:--- [primary] E> net_service_iproto_sharded/postprocess: shard:0 peer:--- code:0x202 reason:max shard instance count exceded: 3/1 at:src/log_io_recovery.m[1602]
 
 !!!!!!!!!!!!!!!!!!!
 ! p03 environment !
@@ -2078,7 +2078,7 @@ List of pids
 
 Errors in octopus.log
 =====================
----/net_service_iproto_sharded/23033/worker net_service_iproto_sharded.m:--- [primary] E> net_service_iproto_sharded/postprocess: shard:0 peer:--- code:0x202 reason:max shard instance count exceded: 3/1 at:src/log_io_recovery.m[1590]
+---/net_service_iproto_sharded/23033/worker net_service_iproto_sharded.m:--- [primary] E> net_service_iproto_sharded/postprocess: shard:0 peer:--- code:0x202 reason:max shard instance count exceded: 3/1 at:src/log_io_recovery.m[1602]
 
 !!!!!!!!!!!!!!!!!!!
 ! p04 environment !
@@ -2095,7 +2095,7 @@ List of pids
 
 Errors in octopus.log
 =====================
----/net_service_iproto_sharded/23043/worker net_service_iproto_sharded.m:--- [primary] E> net_service_iproto_sharded/postprocess: shard:0 peer:--- code:0x202 reason:max shard instance count exceded: 3/1 at:src/log_io_recovery.m[1590]
+---/net_service_iproto_sharded/23043/worker net_service_iproto_sharded.m:--- [primary] E> net_service_iproto_sharded/postprocess: shard:0 peer:--- code:0x202 reason:max shard instance count exceded: 3/1 at:src/log_io_recovery.m[1602]
 
 !!!!!!!!!!!!!!!!!!!
 ! p05 environment !
