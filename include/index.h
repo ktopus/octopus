@@ -509,7 +509,8 @@ typedef struct tnt_object* tnt_ptr;
 @end
 
 /**
- * @brief Сгенерировать ключ по заданному объекту
+ * @brief Сгенерировать ключ для заданного объекта в заданном буфере и
+ *        вернуть указатель на него
  */
 #define GET_NODE(_o, _n) ({ dtor (_o, &_n, dtor_arg); &_n; })
 
@@ -614,9 +615,9 @@ typedef struct tnt_object* tnt_ptr;
 	 * @name Частичная реализация методов интерфейса BasicIndex
 	 */
 	/** @{*/
-	-(void) valid_object:(struct tnt_object*)obj;
 	-(u32) cardinality;
 	-(int) eq:(struct tnt_object*)_a :(struct tnt_object*)_b;
+	-(void) valid_object:(struct tnt_object*)_obj;
 	-(struct tnt_object*) find:(const char*)_key;
 	-(u32) size;
 	-(const char*) info;
