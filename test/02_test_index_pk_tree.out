@@ -34,7 +34,7 @@
 # box.insert([0], {:object_space=>1})
 Failed with: {code: 0x202, message: 'expected u64 as tuple field to index'}
 # box.select([0], {:object_space=>1})
-Failed with: {code: 0x202, message: 'key is not i64'}
+Failed with: {code: 0x202, message: 'key is not u64'}
 # box.insert(["00000000", "00000000", "1"], {:object_space=>1})
 1
 
@@ -77,8 +77,8 @@ List of pids
 
 Errors in octopus.log
 =====================
----/net_service_iproto_sharded/23013/worker net_service_iproto_sharded.m:--- [primary] E> net_service_iproto_sharded/postprocess: shard:0 peer:--- code:0x202 reason:expected u64 as tuple field to index at:mod/box/tuple_index.m[81]
----/sched net_service_iproto_sharded.m:--- [primary] E> net_service_iproto_sharded/preprocess: shard:0 peer:--- code:0x202 reason:key is not i64 at:src/index/common.m[315]
+---/net_service_iproto_sharded/23013/worker net_service_iproto_sharded.m:--- [primary] E> net_service_iproto_sharded/postprocess: shard:0 peer:--- code:0x202 reason:expected u64 as tuple field to index at:mod/box/tuple_index.m[86]
+---/sched net_service_iproto_sharded.m:--- [primary] E> net_service_iproto_sharded/preprocess: shard:0 peer:--- code:0x202 reason:key is not u64 at:src/index/common.m[644]
 ---/net_service_iproto_sharded/23013/worker net_service_iproto_sharded.m:--- [primary] E> net_service_iproto_sharded/postprocess: shard:0 peer:--- code:0x3802 reason:duplicate key value violates unique index 2:TWLCompactTree at:mod/box/op.m[447]
 
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
@@ -110,8 +110,8 @@ List of pids
 Errors in octopus.log
 =====================
 ---/net_service_iproto_sharded/23013/worker net_service_iproto_sharded.m:--- [primary] E> net_service_iproto_sharded/postprocess: shard:0 peer:--- code:0x202 reason:tuple cardinality can't be equal to 0 at:mod/box/op.m[614]
----/net_service_iproto_sharded/23013/worker net_service_iproto_sharded.m:--- [primary] E> net_service_iproto_sharded/postprocess: shard:0 peer:--- code:0x202 reason:tuple cardinality too small to index at:mod/box/tuple_index.m[123]
----/net_service_iproto_sharded/23013/worker net_service_iproto_sharded.m:--- [primary] E> net_service_iproto_sharded/postprocess: shard:0 peer:--- code:0x202 reason:tuple cardinality too small to index at:mod/box/tuple_index.m[190]
+---/net_service_iproto_sharded/23013/worker net_service_iproto_sharded.m:--- [primary] E> net_service_iproto_sharded/postprocess: shard:0 peer:--- code:0x202 reason:tuple cardinality too small to index at:mod/box/tuple_index.m[128]
+---/net_service_iproto_sharded/23013/worker net_service_iproto_sharded.m:--- [primary] E> net_service_iproto_sharded/postprocess: shard:0 peer:--- code:0x202 reason:tuple cardinality too small to index at:mod/box/tuple_index.m[160]
 
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 ! Проверяем разницу работы индексов с разными типами данных !

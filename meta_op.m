@@ -284,23 +284,15 @@ drop_osp (struct object_space* _osp, u32 _blimit)
 	//
 	u32 count   = 0;
 	u32 pk_size = [_osp->index[0] size];
+	if (pk_size > 0)
 	{
 		//
 		// Удаляем записи из памяти
 		//
 		[_osp->index[0] iterator_init];
-		for (struct tnt_object* o = [_osp->index[0] iterator_next]; o; o = [_osp->index[0] iterator_next])
+		struct tnt_object* o = NULL;
+		while ((o = [_osp->index[0] iterator_next]))
 		{
-			//
-			// Трек операции в логе
-			//
-			if (count%1000000 == 0)
-			{
-				float pct = 100.0*count/pk_size;
-				say_info ("%s: fiber %"PRIu32" drop osp:%i %.1fM/%.2f%%)",
-						  __func__, fiber->fid, _osp->n, count/1000000.0, pct);
-			}
-
 			//
 			// Если задано асинхронное выполнение удаления, то каждые _blimit
 			// записей отдаём управление
@@ -312,10 +304,11 @@ drop_osp (struct object_space* _osp, u32 _blimit)
 			}
 
 			//
-			// Запись не должна иметь версий (то есть не должно быть открыто
-			// транзакций по изменению записи)
+			// Трек операции в логе
 			//
-			assert (o && (tuple_visible_left (o) == o));
+			if (count%1000000 == 0)
+				say_info ("%s: fiber %"PRIu32" drop osp:%i %.1fM/%.2f%%)", __func__,
+						  fiber->fid, _osp->n, count/1000000.0, (100.0*count)/pk_size);
 
 			//
 			// Удаляем запись из памяти
