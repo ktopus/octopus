@@ -1,4 +1,4 @@
-﻿/**
+/**
  * @file
  * @brief Модуль реализации индивидуальной трансляции шардов
  * @author Sergey N. Yatskevich <syatskevich@mail.ru>
