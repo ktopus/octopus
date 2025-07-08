@@ -1,20 +1,7 @@
-obj += mod/feeder/feeder.o
-obj += src/log_io.o
-obj += src/log_io_xlog.o
-obj += src/log_io_reader.o
-
-#
-# Standalone feeder (FIXME: после рефакторинга пока
-# не собирается)
-#
-ifeq ($(modules),feeder)
 obj += src/iproto.o
-obj += src/spawn_child.o
-cfg_tmpl += cfg/replication.cfg_tmpl
-XCFLAGS += -DOCT_CHILDREN=1
-endif
+obj += mod/stranslate/stranslate.o
 
-cfg_tmpl += mod/feeder/feeder_cfg.cfg_tmpl
-cfg_tmpl += cfg/log_io.cfg_tmpl
+cfg_tmpl += cfg/iproto.cfg_tmpl
+cfg_tmpl += mod/stranslate/stranslate_cfg.cfg_tmpl
 
-mod/feeder/feeder.o: mod/feeder/feeder_version.h
+mod/stranslate/stranslate.o: mod/stranslate/stranslate_version.h
