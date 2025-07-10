@@ -29,17 +29,17 @@ Errors in octopus.log
 ---/wlog_run log_io_wlog.m:--- E> _wlog_run: append_row failed
 ---/sched log_io_wlog.m:--- [primary] E> wlog_received: write to WLOG error [request/reply epoch:1/2]
 ---/net_service_iproto_sharded/23013/worker log_io_raft.m:--- [primary] E> raft_append_snap: shard:0 can't store row:xlog/shard_create locally
----/net_service_iproto_sharded/23013/worker net_service_iproto_sharded.m:--- [primary] E> net_service_iproto_sharded/postprocess: shard:0 peer:--- code:0x2702 reason:can't create shard: unable submit sop to shard:0 at:src/log_io_recovery.m[1495]
+---/net_service_iproto_sharded/23013/worker net_service_iproto_sharded.m:--- [primary] E> net_service_iproto_sharded/postprocess: shard:0 peer:--- code:0x2702 reason:can't create shard: unable submit sop to shard:0 at:src/log_io_recovery.m[1490]
 ---/wlog_run log_io_xlog.m:--- E> xdir_open_for_write: open of '//00000000000000000002.xlog.inprogress' for writing failed: Permission denied
 ---/wlog_run log_io_wlog.m:--- E> _wlog_prepare: can't create xlog with lsn:2: Permission denied
 ---/wlog_run log_io_wlog.m:--- E> _wlog_run: append_row failed
 ---/sched log_io_wlog.m:--- [primary] E> wlog_received: write to WLOG error [request/reply epoch:2/3]
 ---/net_service_iproto_sharded/23013/worker log_io_raft.m:--- [primary] E> raft_append_snap: shard:0 can't store row:xlog/shard_create locally
----/net_service_iproto_sharded/23013/worker net_service_iproto_sharded.m:--- [primary] E> net_service_iproto_sharded/postprocess: shard:0 peer:--- code:0x2702 reason:can't create shard: unable submit sop to shard:0 at:src/log_io_recovery.m[1495]
+---/net_service_iproto_sharded/23013/worker net_service_iproto_sharded.m:--- [primary] E> net_service_iproto_sharded/postprocess: shard:0 peer:--- code:0x2702 reason:can't create shard: unable submit sop to shard:0 at:src/log_io_recovery.m[1490]
 ---/wlog_run log_io_xlog.m:--- E> xdir_open_for_write: open of '//00000000000000000002.xlog.inprogress' for writing failed: Permission denied
 ---/wlog_run log_io_wlog.m:--- E> _wlog_prepare: can't create xlog with lsn:2: Permission denied
 ---/wlog_run log_io_wlog.m:--- E> _wlog_run: append_row failed
 ---/sched log_io_wlog.m:--- [primary] E> wlog_received: write to WLOG error [request/reply epoch:3/4]
 ---/net_service_iproto_sharded/23013/worker log_io_raft.m:--- [primary] E> raft_append_snap: shard:0 can't store row:xlog/shard_create locally
----/net_service_iproto_sharded/23013/worker net_service_iproto_sharded.m:--- [primary] E> net_service_iproto_sharded/postprocess: shard:0 peer:--- code:0x2702 reason:can't create shard: unable submit sop to shard:0 at:src/log_io_recovery.m[1495]
+---/net_service_iproto_sharded/23013/worker net_service_iproto_sharded.m:--- [primary] E> net_service_iproto_sharded/postprocess: shard:0 peer:--- code:0x2702 reason:can't create shard: unable submit sop to shard:0 at:src/log_io_recovery.m[1490]
 

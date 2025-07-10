@@ -634,17 +634,13 @@ luaT_box_truncate0 (lua_State* _L)
 	//
 	// Пакуем параметры команды в буфер
 	//
-	// Используем функции упаковки вместо простого сохранения в массив
-	// чтобы гарантировать, что при чтении с помощью функций read_u32
-	// данные будут корректно распакованы
-	//
 	u32 data[/*n*/sizeof (u32) + /*flags*/sizeof (u32)] = {0};
 	struct tbuf buf = TBUF_BUF (data);
 	write_u32 (&buf, n);
 	write_u32 (&buf, 0);
 
 	//
-	// Создаём мета-транзакцию
+	// Открываем мета-транзакцию
 	//
 	assert (box->mtxn.box == NULL);
 	box->mtxn.op  = TRUNCATE;
@@ -654,6 +650,9 @@ luaT_box_truncate0 (lua_State* _L)
 	{
 		//
 		// Подготавливаемся к выполнению мета-команды
+		//
+		// Данные передаём через временный буфер, так как нам потребуется
+		// ещё писать данные в журнал
 		//
 		box_meta_prepare (&box->mtxn, &TBUF_BUFL (buf.ptr, tbuf_len (&buf)), NULL);
 		assert ([box opstate] == 0);
@@ -761,13 +760,16 @@ luaT_box_truncate (lua_State* _L)
 	//
 	if (fiber->txn)
 	{
-		lua_pushstring (_L, "box._truncate: can't truncate object space inside transaction, "
-							"use admin interface or TRUNCATE iproto command");
+		lua_pushstring (_L, "box._truncate: can't truncate object space inside "
+							"transaction, use admin interface or TRUNCATE iproto "
+							"command");
 		lua_error (_L);
 	}
 
 	//
-	// Данная функция не может быть вызвана из корневого LUA-контекста
+	// Данная функция не может быть вызвана из корневого LUA-контекста,
+	// так как возможно ей придётся ожидать пока сможет захватить шард
+	// в исключительном режиме
 	//
 	if (_L == luaO_getrootL ())
 	{
@@ -776,7 +778,8 @@ luaT_box_truncate (lua_State* _L)
 	}
 
 	//
-	// Данная функция не может быть вызвана из нити основного процесса
+	// Данная функция не может быть вызвана из нити основного процесса,
+	// так как ей нужно будет отдавать управление
 	//
 	if (fiber_is_sched ())
 	{

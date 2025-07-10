@@ -132,7 +132,7 @@ List of pids
 
 Errors in octopus.log
 =====================
----/sched net_service_iproto_sharded.m:--- [primary] E> net_service_iproto_sharded/preprocess: shard:10 peer:--- code:0x401 reason:TXN is readonly at:src-lua/octopus_lua.m[243]
+---/sched net_service_iproto_sharded.m:--- [primary] E> net_service_iproto_sharded/preprocess: shard:10 peer:--- code:0x401 reason:TXN is readonly at:src-lua/octopus_lua.m[244]
 
 !!!!!!!!!!!!!!!!!!!
 ! p02 environment !
@@ -152,5 +152,5 @@ List of pids
 
 Errors in octopus.log
 =====================
----/sched net_service_iproto_sharded.m:--- [primary] E> net_service_iproto_sharded/preprocess: shard:10 peer:--- code:0x401 reason:TXN is readonly at:src-lua/octopus_lua.m[243]
+---/sched net_service_iproto_sharded.m:--- [primary] E> net_service_iproto_sharded/preprocess: shard:10 peer:--- code:0x401 reason:TXN is readonly at:src-lua/octopus_lua.m[244]
 

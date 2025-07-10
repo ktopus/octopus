@@ -49,11 +49,11 @@ octopus.pid
 
 Errors in octopus.log
 =====================
----/rcvr/run/final log_io_xlog.m:--- [startup] E> xlog_open_for_read: unexpected EOF reading './00000000000000000002.xlog'
----/rcvr/run/final log_io_xlog.m:--- [startup] E> xdir_find_with_wstate: can't open xlog with lsn:1 in '.'
----/rcvr/run/final log_io_reader.m:--- [startup] E> -[WLogReaderLocal recv:]: xlog containing required scns not found
----/rcvr/run/final log_io_recovery.m:--- [startup] F> rcvr_run_final: can't load local wlogs with state:1
----/rcvr/run/final [startup] F> backtrace:
+---/rcvr/run log_io_xlog.m:--- [startup] E> xlog_open_for_read: unexpected EOF reading './00000000000000000002.xlog'
+---/rcvr/run log_io_xlog.m:--- [startup] E> xdir_find_with_wstate: can't open xlog with lsn:1 in '.'
+---/rcvr/run log_io_reader.m:--- [startup] E> -[WLogReaderLocal recv:]: xlog containing required scns not found
+---/rcvr/run log_io_recovery.m:--- [startup] F> rcvr_run: can't load local wlogs with state:1
+---/rcvr/run [startup] F> backtrace:
 
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 ! Проверяем, что в случае испорченного файла журнала (файл с заголовком !
@@ -88,7 +88,7 @@ octopus.pid
 
 Errors in octopus.log
 =====================
----/rcvr/run/final log_io_reader.m:--- [startup] E> -[WLogReaderLocal recv:]: unrecoverable error in xlog './00000000000000000002.xlog' found. No valid rows in xlog file
----/rcvr/run/final log_io_recovery.m:--- [startup] F> rcvr_run_final: can't load local wlogs with state:1
----/rcvr/run/final [startup] F> backtrace:
+---/rcvr/run log_io_reader.m:--- [startup] E> -[WLogReaderLocal recv:]: unrecoverable error in xlog './00000000000000000002.xlog' found. No valid rows in xlog file
+---/rcvr/run log_io_recovery.m:--- [startup] F> rcvr_run: can't load local wlogs with state:1
+---/rcvr/run [startup] F> backtrace:
 

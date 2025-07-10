@@ -997,12 +997,12 @@ box_init_primary (net_service_iproto_sharded* _primary)
 	// поэтому они выполняются в основной нити обработки запросов без
 	// передачи их в нити "воркеры", поскольку это бессмыслено
 	//
-	net_service_iproto_register_full (_primary, NOP, "box_NOP", box_select_cb, NULL,
-											NET_SERVICE_IPROTO_NONBLOCK);
-	net_service_iproto_register_full (_primary, SELECT, "box_SELECT", box_select_cb, NULL,
-											NET_SERVICE_IPROTO_NONBLOCK);
-	net_service_iproto_register_full (_primary, SELECT_LIMIT, "box_SELECT_LIMIT", box_select_cb, NULL,
-											NET_SERVICE_IPROTO_NONBLOCK);
+	net_service_iproto_register_full (_primary, NOP, "box_NOP", box_select_cb,
+									  NULL, NET_SERVICE_IPROTO_NONBLOCK);
+	net_service_iproto_register_full (_primary, SELECT, "box_SELECT", box_select_cb,
+									  NULL, NET_SERVICE_IPROTO_NONBLOCK);
+	net_service_iproto_register_full (_primary, SELECT_LIMIT, "box_SELECT_LIMIT", box_select_cb,
+									  NULL, NET_SERVICE_IPROTO_NONBLOCK);
 
 	//
 	// Регистрируем обработчики команд модификации данных
@@ -1021,14 +1021,14 @@ box_init_primary (net_service_iproto_sharded* _primary)
 	// регистрировать обработчики без указания флага IPROTO_WLOCK и выполнять
 	// запросы "параллельно"
 	//
-	net_service_iproto_register_full (_primary, INSERT, "box_INSERT", box_cb, NULL,
-									  NET_SERVICE_IPROTO_SHARDED_ONLEADER);
-	net_service_iproto_register_full (_primary, UPDATE_FIELDS, "box_UPDATE_FIELDS", box_cb, NULL,
-									  NET_SERVICE_IPROTO_SHARDED_ONLEADER);
-	net_service_iproto_register_full (_primary, DELETE, "box_DELETE", box_cb, NULL,
-									  NET_SERVICE_IPROTO_SHARDED_ONLEADER);
-	net_service_iproto_register_full (_primary, DELETE_1_3, "box_DELETE_1_3", box_cb, NULL,
-									  NET_SERVICE_IPROTO_SHARDED_ONLEADER);
+	net_service_iproto_register_full (_primary, INSERT, "box_INSERT", box_cb,
+									  NULL, NET_SERVICE_IPROTO_SHARDED_ONLEADER);
+	net_service_iproto_register_full (_primary, UPDATE_FIELDS, "box_UPDATE_FIELDS", box_cb,
+									  NULL, NET_SERVICE_IPROTO_SHARDED_ONLEADER);
+	net_service_iproto_register_full (_primary, DELETE, "box_DELETE", box_cb,
+									  NULL, NET_SERVICE_IPROTO_SHARDED_ONLEADER);
+	net_service_iproto_register_full (_primary, DELETE_1_3, "box_DELETE_1_3", box_cb,
+									  NULL, NET_SERVICE_IPROTO_SHARDED_ONLEADER);
 
 	//
 	// Регистрируем обработчики команд модификации структуры данных
@@ -1037,20 +1037,20 @@ box_init_primary (net_service_iproto_sharded* _primary)
 	// работы в режиме исключительного доступа к шарду и могут выполняться только
 	// на мастере, поэтому регистрируем их с флагами IPROTO_ON_LEADER и IPROTO_WLOCK
 	//
-	net_service_iproto_register_full (_primary, CREATE_OBJECT_SPACE, "box_CREATE_OBJECT_SPACE", box_meta_cb, NULL,
-									  NET_SERVICE_IPROTO_SHARDED_ONLEADER|
+	net_service_iproto_register_full (_primary, CREATE_OBJECT_SPACE, "box_CREATE_OBJECT_SPACE",
+									  box_meta_cb, NULL, NET_SERVICE_IPROTO_SHARDED_ONLEADER|
 									  NET_SERVICE_IPROTO_SHARDED_WLOCK);
-	net_service_iproto_register_full (_primary, CREATE_INDEX, "box_CREATE_INDEX", box_meta_cb, NULL,
-									  NET_SERVICE_IPROTO_SHARDED_ONLEADER|
+	net_service_iproto_register_full (_primary, CREATE_INDEX, "box_CREATE_INDEX",
+									  box_meta_cb, NULL, NET_SERVICE_IPROTO_SHARDED_ONLEADER|
 									  NET_SERVICE_IPROTO_SHARDED_WLOCK);
-	net_service_iproto_register_full (_primary, DROP_OBJECT_SPACE, "box_DROP_OBJECT_SPACE", box_meta_cb, NULL,
-									  NET_SERVICE_IPROTO_SHARDED_ONLEADER|
+	net_service_iproto_register_full (_primary, DROP_OBJECT_SPACE, "box_DROP_OBJECT_SPACE",
+									  box_meta_cb, NULL, NET_SERVICE_IPROTO_SHARDED_ONLEADER|
 									  NET_SERVICE_IPROTO_SHARDED_WLOCK);
-	net_service_iproto_register_full (_primary, DROP_INDEX, "box_DROP_INDEX", box_meta_cb, NULL,
-									  NET_SERVICE_IPROTO_SHARDED_ONLEADER|
+	net_service_iproto_register_full (_primary, DROP_INDEX, "box_DROP_INDEX",
+									  box_meta_cb, NULL, NET_SERVICE_IPROTO_SHARDED_ONLEADER|
 									  NET_SERVICE_IPROTO_SHARDED_WLOCK);
-	net_service_iproto_register_full (_primary, TRUNCATE, "box_TRUNCATE", box_meta_cb, NULL,
-									  NET_SERVICE_IPROTO_SHARDED_ONLEADER|
+	net_service_iproto_register_full (_primary, TRUNCATE, "box_TRUNCATE",
+									  box_meta_cb, NULL, NET_SERVICE_IPROTO_SHARDED_ONLEADER|
 									  NET_SERVICE_IPROTO_SHARDED_WLOCK);
 
 #if CFG_lua_path
@@ -1059,16 +1059,16 @@ box_init_primary (net_service_iproto_sharded* _primary)
 	// Таким образом гарантируется, что поведение octopus4 с точки зрения
 	// клиентов octopus3 не меняется
 	//
-	net_service_iproto_register_full (_primary, EXEC_LUA, "box_EXEC_LUA", box_proc_cb, NULL,
-									  NET_SERVICE_IPROTO_SHARDED_ONLEADER);
+	net_service_iproto_register_full (_primary, EXEC_LUA, "box_EXEC_LUA", box_proc_cb,
+									  NULL, NET_SERVICE_IPROTO_SHARDED_ONLEADER);
 
 	//
 	// LUA-скрипты, которые только выбирают данные запускаются на лидере или
 	// фолловерах. При этом они выполняются в основном потоке обработки запроса
 	// и не передаются воркерам (аналогично SELECT-запросам)
 	//
-	net_service_iproto_register_full (_primary, EXEC_LUA_RO, "box_EXEC_LUA_RO", box_proc_cb, NULL,
-									  NET_SERVICE_IPROTO_NONBLOCK);
+	net_service_iproto_register_full (_primary, EXEC_LUA_RO, "box_EXEC_LUA_RO", box_proc_cb,
+									  NULL, NET_SERVICE_IPROTO_NONBLOCK);
 #endif
 }
 
@@ -1140,7 +1140,7 @@ box_init_secondary (net_service_iproto_sharded* _secondary)
 
 		//
 		// На втором порту можно выполнять LUA-скрипты только в режиме
-		// только-чтение
+		// чтения данных
 		//
 		net_service_iproto_register (_secondary, EXEC_LUA_RO, box_proc_cb,
 									 NET_SERVICE_IPROTO_SHARDED_LOCAL|
@@ -1150,59 +1150,13 @@ box_init_secondary (net_service_iproto_sharded* _secondary)
 }
 
 /**
- * @brief Вторая часть инициализации
- */
-static void
-box_init_finalize (net_service_iproto_sharded* _primary,
-				   net_service_iproto_sharded* _secondary,
-				   void* _data _unused_)
-{
-	say_info ("%s: %s start initialization ...", __func__, g_module_name);
-
-	box_init_primary (_primary);
-	box_init_secondary (_secondary);
-
-	say_info ("%s: %s fully initialized", __func__, g_module_name);
-}
-
-/**
- * @brief Первая часть инициализации, которая непосредственно
- *        вызывается для инициализации модуля
- */
-static void
-box_init (void)
-{
-	//
-	// Инициализация системы управления памятью для box_phi и box_phi_cell
-	//
-	phi_cache_init ();
-
-	//
-	// Инициализация подсистемы печати
-	//
-	box_print_init ();
-
-#if CFG_lua_path
-	//
-	// Догружаем в LUA дополнительный функционал для работы модуля
-	// Box (из moonbox.m)
-	//
-	luaT_box_init ();
-#endif
-
-	//
-	// Запрашиваем модуль Recovery сделать начальный запуск и вызвать нас с
-	// заданной функцией после запуска в работу
-	//
-	rcvr_run (box_init_finalize, NULL);
-}
-
-/**
  * @brief Проверка конфигурации
  */
 static int
 box_config_check (struct octopus_cfg* _new)
 {
+	assert (_new);
+
 	int errors = 0;
 
 	if (_new->object_space != NULL)
@@ -1258,15 +1212,44 @@ box_config_check (struct octopus_cfg* _new)
 }
 
 /**
- * @brief Перезагрузка конфигурации
+ * @brief Первичная инициализация модуля
  */
 static void
-box_config_reload (struct octopus_cfg* _old _unused_, struct octopus_cfg* _new _unused_)
+box_init (void)
 {
 	//
-	// Пока здесь ничего не делаем, так как конфигурация модуля Box не
-	// меняется на лету
+	// Инициализация системы управления памятью для box_phi и box_phi_cell
 	//
+	phi_cache_init ();
+
+	//
+	// Инициализация подсистемы вывода записей журнала
+	//
+	box_print_init ();
+
+#if CFG_lua_path
+	//
+	// Догружаем в LUA дополнительный функционал для работы модуля
+	// Box (из moonbox.m)
+	//
+	luaT_box_init ();
+#endif
+}
+
+/**
+ * @brief Перезапуск модуля
+ *
+ * В данном случае выполняется только регистрация обработчиков шардированных
+ * iproto-запросов как только будут доступны соответствующие сервисы.
+ */
+static void
+box_restart (void)
+{
+	if (rcvr_primary ())
+		box_init_primary (rcvr_primary ());
+
+	if (rcvr_secondary ())
+		box_init_secondary (rcvr_secondary ());
 }
 
 /**
@@ -1284,18 +1267,19 @@ box_create (id<Shard> _shard)
 // данного модуля. На всякий случай требуем, чтобы init.lua был загружен
 // до box_*.lua (lua/init в зависимостях)
 //
-static const char* g_module_depend_on[] = {"?lua",
-										   "?lua/init",
-										   "?onlineconf",
-										   "recovery", NULL};
+static const char* g_module_depend[] = {"?lua",
+										"?lua/init",
+										"?onlineconf",
+										"recovery",
+										NULL};
 static struct tnt_module g_module_box =
 {
 	.name          = g_module_name,
 	.version       = box_version_string,
-	.depend_on     = g_module_depend_on,
+	.depend        = g_module_depend,
 	.init          = box_init,
+	.restart       = box_restart,
 	.check_config  = box_config_check,
-	.reload_config = box_config_reload,
 	.print_row     = box_print_row,
 	.create        = box_create
 };
