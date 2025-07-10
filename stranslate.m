@@ -186,21 +186,25 @@ stranslate_config_check (struct octopus_cfg* _new)
 	return (errors > 0) ? -1 : 0;
 }
 
+/**
+ * @brief Функция перезапуска акцепторов входящих соединений в привязке к
+ *        таблицам трансляции
+ */
 static void
 stranslate_config_reload (struct octopus_cfg* _old _unused_, struct octopus_cfg* _new)
 {
 	//
-	// Буфер для генерации имён
-	//
-	struct tbuf name = TBUF (NULL, 0, fiber->pool);
-	tbuf_ensure (&name, 1024);
-
-	//
-	// Останавливаем текущие сервисы, оптимизировать перезапуск вообще нет
-	// никакого смысла, так как это даже не аффектит текущие соединения.
-	// Они будут продолжать работать с уже настроенными таблицами трансляции
+	// Останавливаем текущие сервисы
 	//
 	stranslate_free ();
+
+	//
+	// Запуск подсистемы возможен только для основного процесса, чтобы startup
+	// и standby/* режимы не засирали логи и не перехватывали сокет получения
+	// сообщений у primary)
+	//
+	if (rcvr_mode () != RCVR_MODE_PRIMARY)
+		return;
 
 	//
 	// Подсчитываем общее число конфигураций
@@ -217,6 +221,12 @@ stranslate_config_reload (struct octopus_cfg* _old _unused_, struct octopus_cfg*
 	//
 	if (g_stranslator_count > 0)
 	{
+		//
+		// Буфер для генерации имён
+		//
+		struct tbuf name = TBUF (NULL, 0, fiber->pool);
+		tbuf_ensure (&name, 1024);
+
 		//
 		// Распределяем память
 		//
@@ -267,8 +277,15 @@ stranslate_config_reload (struct octopus_cfg* _old _unused_, struct octopus_cfg*
 	}
 }
 
+/**
+ * @brief Инициализация модуля
+ *
+ * @todo Как бы отложить запуск модуля до перехода в режим primary, чтобы
+ *       не выводить постоянно в лог информацию о невозможности забиндиться
+ *       на порт.
+ */
 static void
-stranslate_init ()
+stranslate_restart ()
 {
 	stranslate_config_reload (NULL, &cfg);
 }
@@ -277,13 +294,14 @@ stranslate_init ()
 // Гарантируем инициализацию модулей конфигурации и Recovery до данного
 // модуля
 //
-static const char* g_module_depend_on[] = {"?onlineconf", "recovery", NULL};
+static const char* g_module_depend[] = {"?onlineconf", "recovery", NULL};
 static struct tnt_module g_stranslate_module =
 {
 	.name          = "stranslate",
 	.version       = stranslate_version_string,
-	.depend_on     = g_module_depend_on,
-	.init          = stranslate_init,
+	.depend        = g_module_depend,
+	.init          = stranslate_restart,
+	.restart       = stranslate_restart,
 	.check_config  = stranslate_config_check,
 	.reload_config = stranslate_config_reload
 };
