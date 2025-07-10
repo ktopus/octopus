@@ -1751,7 +1751,7 @@ memcached_gets_op_merge (u16 _ocount, struct MC_OP* _ops0, struct MC_OP* _ops)
 	return _ocount;
 }
 
-static void memcached_init ();
+static void memcached_restart ();
 static int memcached_config_check (struct octopus_cfg* _new);
 static void memcached_config_reload (struct octopus_cfg* _old, struct octopus_cfg* _new);
 static id<Executor> memcached_create (id<Shard> _shard);
@@ -1760,13 +1760,13 @@ static id<Executor> memcached_create (id<Shard> _shard);
 // Гарантируем инициализацию модулей конфигурации и Recovery до данного
 // модуля
 //
-static const char* g_module_depend_on[] = {"?onlineconf", "recovery", NULL};
+static const char* g_module_depend[] = {"?onlineconf", "recovery", NULL};
 static struct tnt_module g_memcached_module =
 {
 	.name          = g_module_name,
 	.version       = memcached_version_string,
-	.depend_on     = g_module_depend_on,
-	.init          = memcached_init,
+	.depend        = g_module_depend,
+	.restart       = memcached_restart,
 	.check_config  = memcached_config_check,
 	.reload_config = memcached_config_reload,
 	.print_row     = memcached_print_row,
@@ -5529,14 +5529,19 @@ memcached_config_reload (struct octopus_cfg* _old _unused_, struct octopus_cfg* 
 	assert (_new);
 
 	//
-	// Останавливаем текущие сервисы, оптимизировать перезапуск пока
-	// не будем, так как сравнивать придётся все параметры, а это
-	// не просто
+	// Останавливаем текущие сервисы
 	//
 	memcached_services_free ();
 
 	//
-	// Подсчитываем общее число конфигураций
+	// Запуск мемкэшей возможен только для основного процесса, чтобы startup
+	// и standby/* режимы не засирали логи и не перехватывали сокеты)
+	//
+	if (rcvr_mode () != RCVR_MODE_PRIMARY)
+		return;
+
+	//
+	// Подсчитываем общее число конфигураций мемкэшей
 	//
 	g_mc_service_count = 0;
 	for (struct octopus_cfg_memcached** p = _new->memcached; p && *p; ++p)
@@ -5667,14 +5672,15 @@ memcached_config_reload (struct octopus_cfg* _old _unused_, struct octopus_cfg* 
 #define MC_COMMON_FLAGS (NET_SERVICE_IPROTO_SHARDED_LOCAL|NET_SERVICE_IPROTO_SHARDED_NOTRANSLATE)
 
 /**
- * @brief Завершение инициализации после загрузки локальных данных
+ * @brief Перезапуск модуля
  */
 static void
-memcached_init_finalize (net_service_iproto* _primary,
-						 net_service_iproto* _secondary,
-						 void* _data _unused_)
+memcached_restart ()
 {
-	say_info ("%s: %s start initialization ...", __func__, g_module_name);
+	//
+	// Перезапускаем все мемкэши из конфигурации
+	//
+	memcached_config_reload (NULL, &cfg);
 
 	//
 	// Регистрируем собственные iproto обработчики для команд
@@ -5683,40 +5689,31 @@ memcached_init_finalize (net_service_iproto* _primary,
 	// регистрируем его обработчики только для локального выполнения без
 	// трансляции шардов
 	//
-	net_service_iproto_register (_primary, MC_REQ_FLUSH_ALL, memcached_flushAll_cb, MC_COMMON_FLAGS|NET_SERVICE_IPROTO_SHARDED_WLOCK);
-	net_service_iproto_register (_primary, MC_REQ_GETS     , memcached_gets_cb    , MC_COMMON_FLAGS|NET_SERVICE_IPROTO_NONBLOCK);
-	net_service_iproto_register (_primary, MC_REQ_GETS_OP  , memcached_gets_op_cb , MC_COMMON_FLAGS|NET_SERVICE_IPROTO_NONBLOCK);
-	net_service_iproto_register (_primary, MC_REQ_STORE    , memcached_store_cb   , MC_COMMON_FLAGS);
+	// С проверкой того, были ли уже зарегистрированы обработчики не
+	// заморачиваемся, просто регистрируем их повторно
+	//
+	if (rcvr_primary ())
+	{
+		net_service_iproto_register (rcvr_primary (), MC_REQ_FLUSH_ALL, memcached_flushAll_cb,
+									 MC_COMMON_FLAGS|NET_SERVICE_IPROTO_SHARDED_WLOCK);
+		net_service_iproto_register (rcvr_primary (), MC_REQ_GETS, memcached_gets_cb,
+									 MC_COMMON_FLAGS|NET_SERVICE_IPROTO_NONBLOCK);
+		net_service_iproto_register (rcvr_primary (), MC_REQ_GETS_OP, memcached_gets_op_cb,
+									 MC_COMMON_FLAGS|NET_SERVICE_IPROTO_NONBLOCK);
+		net_service_iproto_register (rcvr_primary (), MC_REQ_STORE, memcached_store_cb,
+									 MC_COMMON_FLAGS);
+	}
 
 	//
 	// На вторичном порту регистрируем только обработчики stats и gets*
 	//
-	if (_secondary)
+	if (rcvr_secondary ())
 	{
-		net_service_iproto_register (_secondary, MC_REQ_GETS   , memcached_gets_cb   , MC_COMMON_FLAGS|NET_SERVICE_IPROTO_NONBLOCK);
-		net_service_iproto_register (_secondary, MC_REQ_GETS_OP, memcached_gets_op_cb, MC_COMMON_FLAGS|NET_SERVICE_IPROTO_NONBLOCK);
+		net_service_iproto_register (rcvr_secondary (), MC_REQ_GETS, memcached_gets_cb,
+									 MC_COMMON_FLAGS|NET_SERVICE_IPROTO_NONBLOCK);
+		net_service_iproto_register (rcvr_secondary (), MC_REQ_GETS_OP, memcached_gets_op_cb,
+									 MC_COMMON_FLAGS|NET_SERVICE_IPROTO_NONBLOCK);
 	}
-
-	//
-	// Разбираем конфигурацию и запускаем акцепторы на заданных портах в
-	// привязке к конфигурации
-	//
-	memcached_config_reload (NULL, &cfg);
-
-	say_info ("%s: %s fully initialized", __func__, g_module_name);
-}
-
-/**
- * @brief Инициализация модуля
- */
-static void
-memcached_init ()
-{
-	//
-	// Запрашиваем модуль Recovery сделать начальный запуск и вызвать нас с
-	// заданной функцией после запуска в работу
-	//
-	rcvr_run (memcached_init_finalize, NULL);
 }
 
 /**
