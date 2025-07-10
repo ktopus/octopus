@@ -32,6 +32,7 @@
 #include <log_io.h>
 #include <log_io_reader.h>
 #include <log_io_rpool.h>
+#include <log_io_recovery.h>
 
 #include "feeder_version.h"
 
@@ -1376,29 +1377,59 @@ feeder_accept (int _cfd, void* _data _unused_)
 static void
 feeder_init (void)
 {
-	const struct sockaddr_in* wal_feeder = feeder_bind_addr (&cfg, NULL);
-	if (!wal_feeder)
-	{
-		say_info ("WLOG feeder is disabled");
-		return;
-	}
-
 	if (!cfg.wal_dir || !cfg.snap_dir)
 		panic ("%s: can't start feeder without snap_dir or wal_dir is set", __func__);
+
+	if (!feeder_bind_addr (&cfg, NULL))
+		say_info ("WLOG feeder is disabled");
+}
+
+/**
+ * @brief Перезапуск модуля
+ */
+static void
+feeder_restart (void)
+{
+	//
+	// Запуск фидера выполняется только когда данный процесс находится
+	// в нормальном или одном из standby/{local, remote} режимах
+	//
+	switch (rcvr_mode ())
+	{
+		case RCVR_MODE_PRIMARY:
+		case RCVR_MODE_STANDBY_LOCAL:
+		case RCVR_MODE_STANDBY_REMOTE:
+			break;
+
+		default:
+			return;
+	}
 
 	//
 	// Если фидеры будут запускаться в отдельных процессах, то стартуем
 	// нить их запуска
 	//
-	if (cfg.wal_feeder_spawn != 0)
-		fiber_create ("feeder/spawner", feeder_spawner);
+	static Fiber* g_feeder_spawner = nil;
+	if (!g_feeder_spawner && (cfg.wal_feeder_spawn != 0))
+		g_feeder_spawner = fiber_create ("feeder/spawner", feeder_spawner);
 
 	//
-	// Приём соединений с фидером на заданном порту
+	// Запуск приёма соединений с фидером на заданном порту
 	//
-	char buf[22] = {0};
-	if (!fiber_create ("feeder/acceptor", tcp_acceptor, sintoa (wal_feeder, buf), feeder_accept, NULL))
-		panic ("%s: can't start feeder acceptor", __func__);
+	static Fiber* g_feeder_acceptor = nil;
+	if (!g_feeder_acceptor)
+	{
+		const struct sockaddr_in* wal_feeder = feeder_bind_addr (&cfg, NULL);
+		if (wal_feeder)
+		{
+			char buf[22] = {0};
+			g_feeder_acceptor = fiber_create ("feeder/acceptor", tcp_acceptor,
+											  sintoa (wal_feeder, buf), feeder_accept,
+											  NULL);
+			if (!g_feeder_acceptor)
+				panic ("%s: can't start feeder acceptor", __func__);
+		}
+	}
 }
 
 /**
@@ -1443,13 +1474,14 @@ feeder_config_check (struct octopus_cfg* _new)
  * Данная инициализация выполняется только в рамках основного процесса octopus.
  * Часть feeder, запускаемая через spawner, выполняет собственную инициализацию.
  */
-static const char* g_feeder_depend_on[] = {"spawner", "net/buf", "?onlineconf", NULL};
+static const char* g_module_depend[] = {"?onlineconf", NULL};
 static struct tnt_module g_feeder_module =
 {
 	.name         = "feeder",
 	.version      = feeder_version_string,
-	.depend_on    = g_feeder_depend_on,
+	.depend       = g_module_depend,
 	.init         = feeder_init,
+	.restart      = feeder_restart,
 	.check_config = feeder_config_check
 };
 
