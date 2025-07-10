@@ -221,11 +221,6 @@ static net_service_iproto_sharded* g_rcvr_secondary = nil;
 bool g_rcvr_force_storage_initialization = false;
 
 /**
- * @brief Счётчик запуска rcvr_run_final, а задно признак режима
- */
-static int g_initialization_count = 0;
-
-/**
  * @brief Текущая версия протокола управления шардами
  */
 static const u8 g_rcvr_version = 2;
@@ -3466,7 +3461,7 @@ rcvr_route_cb (struct net_wbuf* _wbuf, const struct iproto* _req, void* _data _u
  * Их можно только запустить, но нельзя остановить. Это связано с тем, что
  * переход возможен только в одном направлении --- из standby, где они
  * изначально не запущены в normal, где они запускаются. Вернуться обратно
- * можно только перезагрузкой.
+ * можно только полным перезапуском инстанса.
  */
 static void
 rcvr_normal_support ()
@@ -3743,7 +3738,7 @@ rcvr_local_check ()
 			i8 state = [[shard executor] state];
 			if (shard_state_invalid (state))
 			{
-				say_error ("%s: shard:%"PRIu16" is invalid (state:%"PRIi8")",
+				say_error ("%s: shard:%"PRIu16" are invalid (state:%"PRIi8")",
 						   __func__, i, state);
 				++invalid;
 			}
@@ -3788,93 +3783,283 @@ rcvr_run_wlog (struct wlog_state* _state)
 }
 
 /**
- * @brief Нить перехода из local hot standby режима в режим основного процесса
+ * @brief Нить, в которой выполняется реальный запуск инстанса
+ *
+ * Данная нить не работает постоянно, а выполняет начальную загрузку данных,
+ * инициирует работу шардов и модулей и завершается.
  */
 static void
-rcvr_wait4primary (va_list _ap)
+rcvr_run (va_list _ap _unused_)
 {
 	//
-	// Загрузчик
+	// В первую очередь отдаём управление чтобы смогли инициироваться
+	// все остальные модули. После запуска цикла обработки событий мы
+	// получим здесь управление обратно и сможем продолжить запуск
 	//
-	struct RPoolReader* r = va_arg (_ap, struct RPoolReader*);
-	assert (r && r->reader && ([r->reader source] == SHARD_ROW_LOCAL));
+	if (fiber_idle () < 0)
+		panic ("%s: initialization cancelled", __func__);
 
 	//
-	// Новый режим работы
+	// Начинаем отсчёт времени работы программы
 	//
+	tnt_uptime ();
+
+	//
+	// Начали инициализацию
+	//
+	say_info ("%s: global initialization ...", __func__);
 	title (NULL);
 
 	//
-	// Ждём возможности запуститься, как основной процесс
+	// Запускаем сервисы приёма шардированных iproto-запросов
+	//
+	// Инстанс может обслуживать такие запросы даже в режиме local hot standby
+	// для того, чтобы можно было использовать копии инстансов для более полного
+	// использования ресурсов процессора
+	//
+	// Данный способ использования остался в наследие от предыдущих версий
+	// octopus но удалять его я посчитал не правильным, хотя ту же задачу
+	// сейчас проще решать запуском дополнительных инстансов octopus в
+	// рамках кластера и копированием на эти инстансы необходимых данных
+	//
+	// Чтобы избежать ситуации когда порты оказались захвачены local hot standby
+	// процессом, который стартовал чуть позже, но умудрился на загрузке данных
+	// обогнать основной процесс запускаем сервисы обслуживания шардированных
+	// iproto запросов в первую очередь, чтобы порты успел захватить именно
+	// основной процесс. Заодно инстанс может начать принимать соединения и
+	// отвечать на PING-запросы
+	//
+	// В режиме beholder или local hot standby в качестве резерва порты могут
+	// быть заняты другим процессом и данный процесс будет ждать пока они
+	// освободятся. Это нормально, предыдущие версии octopus работали так же.
+	// Недостатком является постоянная генерация сообщений в лог, но с этим
+	// приходится мириться
+	//
+	{
+		//
+		// Количество рабочих потоков для PRIMARY сервиса
+		//
+		int wlimit = MAX (1, cfg.wal_writer_inbox_size);
+
+		//
+		// Запускаем первичный сервис для работы протокола iproto, он
+		// должен работать обязательно
+		//
+		g_rcvr_primary = [[net_service_iproto_sharded alloc] init_with_addr:cfg.primary_addr clients:0 workers:wlimit];
+		say_info ("primary service are runned");
+
+		//
+		// Если задан вторичный адрес, то запускаем и вторичный сервис
+		//
+		// В данном случае предполагается, что на данном адресе выполняются
+		// запросы только на чтение (то есть в режиме NONBLOCK), поэтому
+		// исполнителей не запускаем
+		//
+		if (cfg.secondary_addr && (strcmp (cfg.secondary_addr, cfg.primary_addr) != 0))
+		{
+			g_rcvr_secondary = [[net_service_iproto_sharded alloc] init_with_addr:cfg.secondary_addr clients:0 workers:0];
+			say_info ("secondary service are runned");
+		}
+	}
+
+	//
+	// Создаём загрузчик локальных данных начиная с самого свежего снапшота
+	//
+	assert (!g_rcvr_hot_standby.reader);
+	g_rcvr_hot_standby.reader = [[WLogReaderLocal alloc] init];
+	[g_rcvr_hot_standby.reader restart_with_wstate:NULL];
+
+	//
+	// Если локальный журнал не имеет ни одного снапшота
+	//
+	if ([g_rcvr_hot_standby.reader wstate]->lsn == 0)
+	{
+		assert ([g_rcvr_hot_standby.reader state]&WLOG_READER_STATE_FAIL);
+
+		//
+		// Если не задан ключ начальной инициализации, то паникуем. Автоматом
+		// ничего не создаём, так как были случаи когда админы по ошибке
+		// запускались на пустом журнале, а потом долго разбирались куда
+		// пропали данные
+		//
+		if (!g_rcvr_force_storage_initialization)
+		{
+			say_error ("%s: no local data found, run with --init-storage "
+					   "for initial snapshot", __func__);
+			exit (EXIT_FAILURE);
+		}
+
+		//
+		// Ждём пока наш процесс не сможет захватить каталог снапшотов для
+		// записи начального снапшота
+		//
+		if (!rcvr_lock (RCVR_LOCK_SNAPS))
+			exit (EXIT_FAILURE);
+
+		//
+		// Пытаемся записать начальный снапшот. Если кто-то успел это сделать
+		// за время пока мы ждали захват каталогов, то мы здесь просто обломаемся,
+		// но ничего не порушим
+		//
+		static const struct wlog_state initial = {1, {0}};
+		if (rcvr_snapshot_write (&initial) < 0)
+			panic ("%s: can't write initial snapshot in %s", __func__,
+				   xdir_dirname (g_snap_dir));
+
+		//
+		// Особождаем каталог снапшотов
+		//
+		rcvr_dirs_unlock (RCVR_LOCK_SNAPS);
+
+		say_info ("%s: initial snapshot are done", __func__);
+		exit (EXIT_SUCCESS);
+	}
+
+	//
+	// При установке флага принудительной инициализации если уже есть
+	// данные, то считаем это ошибкой
+	//
+	if (g_rcvr_force_storage_initialization)
+	{
+		say_error ("%s: local data found, run without --init-storage", __func__);
+		exit (EXIT_FAILURE);
+	}
+
+	//
+	// Загружаем локальные данные без ограничения по времени. Если не
+	// загрузились, то паникуем, без них работать невозможно
+	//
+	if (![g_rcvr_hot_standby.reader load:rpool_recovery () timeout:0])
+		panic ("%s: can't load local wlogs with state:%"PRIu16, __func__,
+			   [g_rcvr_hot_standby.reader state]);
+	say_info ("%s: reader lsn:%"PRIu64, __func__, [g_rcvr_hot_standby.reader wstate]->lsn);
+
+	//
+	// Проверяем, что после загрузки локальных данных шарды находятся
+	// в рабочем состоянии
+	//
+	if (rcvr_local_check () != 0)
+		panic ("%s: can't load local data", __func__);
+
+	//
+	// Начальная загрузка данных завершена и их корректность проверена
+	//
+	g_rcvr_startup = false;
+
+	//
+	// Регистрируем обработчики служебных запросов
+	//
+	rcvr_services (g_rcvr_primary);
+
+	//
+	// Перезапускаем модули для реакции на успешную загрузку локальных
+	// данных
+	//
+	module_restart_next ();
+	foreach_module (m)
+		module_restart (m);
+
+	//
+	// Этап начальной загрузки завершён
+	//
+	say_info ("%s: global initialization done", __func__);
+	title (NULL);
+
+	//
+	// Запускаем наблюдение за локальными данными реализуя режим local hot
+	// standby. Здесь нам сразу вернут управление без какой-либо загрузки
+	// и мы дальше решим нужно по факту что-то грузить или нет
+	//
+	fiber_create ("rcvr/hot_standby", rpool_hot_standby, &g_rcvr_hot_standby);
+
+	//
+	// Ждём запуска в качестве основного процесса. Если здесь возникнет
+	// ожидание то нить наблюдения за локальными данными начнёт реальную
+	// их догрузку
 	//
 	if (!wait4primary_pid ())
 		exit (EXIT_FAILURE);
 
 	//
-	// Ждём возможности захватить журнал для записи
+	// Ждём захвата локального журнала для записи. Если здесь возникнет
+	// ожидание, то нить наблюдения за локальными данными будет продолжать
+	// догрузку
 	//
 	if (!rcvr_dirs_lock (RCVR_LOCK_ALL))
 		exit (EXIT_FAILURE);
 
 	//
-	// Здесь необходимо догрузить данные, так как между загрузкой данных в
-	// rpool_hot_standby и захватом журнала инстанс, который писал в журнал до
-	// этого, мог записать ещё несколько записей (а мог и не записать, поэтому
-	// выставляем ограниченный таймаут, так как если данных нет, то ждать их
-	// бессмысленно, так как журнал мы уже захватили и никто в него писать
-	// больше не сможет)
+	// Останавливаем нить подгрузки локальных данных, чтобы она не мешалась
+	//
+	// Если ожидания перехода в режим основного процесса и захвата журнала
+	// на запись не было, то нить наблюдения за локальными данными будет
+	// сразу остановлена без выполнения реальной работы
+	//
+	rpool_stop (&g_rcvr_hot_standby);
+
+	//
+	// Теперь необходимо догрузить локальные данные, так как между последней
+	// загрузкой данных в rpool_hot_standby и захватом журнала инстанс, который
+	// писал в журнал до нас, мог успеть записать ещё несколько записей (а мог
+	// и не записать, поэтому выставляем ограниченный таймаут, так как если
+	// данных нет, то ждать их бессмысленно, поскольку журнал мы уже захватили
+	// и никто в него писать больше не сможет)
 	//
 	// FIXME: может добавить в реализацию WLogReaderLocal реакцию на
 	//        задание timeout < 0, чтобы в этом случае код ничего не
 	//        ждал, а просто выходил, если данных нет, без установки
 	//        каких-либо флагов?
 	//
-	if (![r->reader load:rpool_recovery () timeout:BACKEND_MINTIME])
+	if (![g_rcvr_hot_standby.reader load:rpool_recovery () timeout:BACKEND_MINTIME])
 	{
 		//
 		// Если чтение данных завершилось таймаутом, значит дополнительных
 		// данных нет. В остальных случаях ненулевого состояния паникуем,
 		// так как работать дальше невозможно
 		//
-		if (([r->reader state]&WLOG_READER_STATE_TIMEOUT) == 0)
+		if (([g_rcvr_hot_standby.reader state]&WLOG_READER_STATE_TIMEOUT) == 0)
 			panic ("%s: can't load local xlogs with state:%"PRIu16, __func__,
-				   [r->reader state]);
+				   [g_rcvr_hot_standby.reader state]);
 	}
 
 	//
-	// Копируем текущее состояние локального загрузчика и удаляем его с
-	// остановкой нити загрузки локальных данных, они больше не нужны
+	// Копируем текущее состояние локального загрузчика и удаляем его, он
+	// больше не нужен
 	//
 	struct wlog_state* wstate = palloc (fiber->pool, sizeof (struct wlog_state));
-	memcpy (wstate, [r->reader wstate], sizeof (*wstate));
-	rpool_free (r);
+	memcpy (wstate, [g_rcvr_hot_standby.reader wstate], sizeof (*wstate));
+	rpool_free (&g_rcvr_hot_standby);
 
 	//
-	// Учитываем, что в случае трансляции шардов у нас в загрузчике могут
-	// быть установлены состояния для тех шардов, которых на самом деле нет
-	// на данном инстансе (из-за того, что они были оттранслированы в другие
-	// шарды) и соответствующие состояния в заголовок файла журнала записаться
-	// не должны
+	// Учитываем, что в случае трансляции шардов у нас в загрузчике могут быть
+	// установлены состояния для тех шардов, которых на самом деле нет на данном
+	// инстансе (из-за того, что они были оттранслированы в другие шарды) и их
+	// состояния в заголовок следующего файла журнала записаться не должны
 	//
 	for (u16 i = 0; i < MAX_SHARDS; ++i)
 	{
-		u16 sto = iproto_shard_to (i, NULL);
-		if (sto != i)
+		u16 to = iproto_shard_to (i, NULL);
+		if (to != i)
 		{
+			//
+			// Самого шарда, данные которого были оттранслированы в другой,
+			// быть не должно
+			//
 			assert (!rcvr_shard (i));
 
 			//
 			// Если состояние шарда куда мы транслируем записи ещё не
 			// установлено, то переносим состояние шарда (состояние может
 			// быть установлено, если записи для шардов смешивались при
-			// загрузке)
+			// загрузке, в этом случае его трогать не надо, оно должно
+			// быть более новым)
 			//
-			if (wstate->scn[sto] == 0)
-				wstate->scn[sto] = wstate->scn[i];
+			if (wstate->scn[to] == 0)
+				wstate->scn[to] = wstate->scn[i];
 
 			//
-			// Состояние шарда из которого была загрузка в любом случае
-			// сбрасываем в 0 так как его нет на данном инстансе
+			// Состояние шарда из которого выполнялась трансляция в любом
+			// случае сбрасываем в 0 так как его нет на данном инстансе
 			//
 			wstate->scn[i] = 0;
 		}
@@ -3887,30 +4072,29 @@ rcvr_wait4primary (va_list _ap)
 	rcvr_run_wlog (wstate);
 
 	//
-	// Если дальше нужно продолжить централизовано грузить данные но уже
-	// с другого инстанса
+	// Если в конфигурации задано что нужно продолжить централизовано
+	// грузить данные но уже с другого инстанса (remote hot standby)
 	//
 	const struct sockaddr_in* wal_feeder = peer_addr ("[[cfg.wal_feeder_addr]]", PORT_FEEDER);
 	if (wal_feeder)
 	{
 		//
-		// Сначала нужно создать загрузчик данных с заданного инстанса
-		// начиная с того состояния, с которым закончили чтение локальных
-		// данных, но при этом сбросив значение lsn, так как это наш
-		// локальный номер и он не должен влиять на позицию начала
-		// загрузки на другом инстансе
+		// Сначала нужно создать загрузчик данных с заданного инстанса начиная
+		// с того состояния, с которым закончили чтение локальных данных, но при
+		// этом сбросив значение lsn, так как это наш локальный номер и он не
+		// должен влиять на позицию начала загрузки на другом инстансе, которая
+		// должна определяться только по состояниям локальных шардов
 		//
 		wstate->lsn = 0;
-		r->reader = [[WLogReaderRemote alloc] init_with_peer:wal_feeder ver:cfg.wal_feeder_ver];
-		[r->reader restart_with_wstate:wstate];
+		g_rcvr_hot_standby.reader = [[WLogReaderRemote alloc] init_with_peer:wal_feeder ver:cfg.wal_feeder_ver];
+		[g_rcvr_hot_standby.reader restart_with_wstate:wstate];
 
 		//
-		// Запускаем наблюдение за данными с другого инстанса. Одновременно
-		// будут подгружены и те данные с другого инстанса, которые в нём
-		// появились после тех состояний шардов, которые мы загрузили из
-		// локального журнала
+		// Запускаем нить наблюдения за данными с другого инстанса, которая
+		// сначала подгрузит с другого инстанса дополнительные данные, а затем
+		// будет проверять и скачивать появляющиеся на нём новые данные
 		//
-		fiber_create ("rcvr/hot_standby", rpool_hot_standby, r);
+		fiber_create ("rcvr/hot_standby", rpool_hot_standby, &g_rcvr_hot_standby);
 	}
 	//
 	// Иначе переходим в нормальный режим работы
@@ -3919,6 +4103,12 @@ rcvr_wait4primary (va_list _ap)
 	{
 		rcvr_normal_support ();
 	}
+
+	//
+	// Новый режим работы
+	//
+	say_info ("%s: now I am a primary process", __func__);
+	title (NULL);
 
 	//
 	// Сообщаем шардам, что они должны начать работать самостоятельно
@@ -3930,324 +4120,22 @@ rcvr_wait4primary (va_list _ap)
 	}
 
 	//
-	// Перезапускаем отправку и получение UDP-сообщений
+	// Перезапускаем модули для адаптации к новому режиму
 	//
-	notify_restart ();
-
-	//
-	// Перезапускаем отправку статистики в Графит
-	//
-	graphite_restart ();
-
-	//
-	// Перезапускаем второй порт администрирования
-	//
-	admin2_restart ();
-
-	say_info ("%s: now I am a primary process", __func__);
-	title (NULL);
-
-#ifdef CFG_lua_path
-	//
-	// Запуск LUA-скриптов после запуска сервиса в работу
-	//
-	luaO_require_or_panic ("run", false, NULL);
-#endif
-}
-
-typedef void (*finalize_t) (net_service_iproto_sharded* _primary,
-							net_service_iproto_sharded* _secondary,
-							void* _data);
-
-/**
- * @brief Нить, в которой выполняется реальный запуск работы модуля recovery
- */
-static void
-rcvr_run_final (va_list _ap)
-{
-	finalize_t finalize = va_arg (_ap, finalize_t);
-	void*      data     = va_arg (_ap, void*);
-
-	//
-	// Захватываем исключительную блокировку для гарантии отсутствия повторной
-	// глобальной инициализации и того, что обратные функции для всех модулей,
-	// запустивших данную нить будут вызваны только после завершения глобальной
-	// инициализации
-	//
-	// Здесь нить прерываться не может, поэтому исключения не обрабатываем
-	//
-	static struct rwlock g_run_lock = RWLOCK_INITIALIZER(g_run_lock);
-	wlock (&g_run_lock);
-
-	//
-	// Первая нить инициализации выполняет всю подготовительную работу
-	//
-	if (g_initialization_count++ == 0)
-	{
-		//
-		// Переводим себя в очередь обработки событий и возвращаем управление
-		// для того, чтобы сначала прошёл запуск всех нитей инициализации для
-		// всех модулей и они повисли на g_run_lock, а уже затем запустилась
-		// дальнейшая инициализация, когда основная нить программы войдёт в
-		// цикл обработки событий
-		//
-		// То есть порядок действий получается такой:
-		//     * каждый модуль, которому требуется запуск дополнительной
-		//       инициализации в процессе вызова init для модулей вызывает
-		//       функцию rcvr_run с передачей ей функции пост-инициализации;
-		//
-		//     * каждый запуск rcvr_run запускает отдельную нить rcvr_run_final
-		//       с передачей ей функции пост-инициализации;
-		//
-		//     * первая нить захватывает g_run_lock, проходит сюда и отдаёт
-		//       управление на fiber_idle, что даёт возможность запуститься
-		//       остальным нитям и повиснуть на ожидании разблокировки
-		//       g_run_lock;
-		//
-		//     * после инициализации всех модулей основная программа входит в
-		//       цикл обработки событий и у неё всего одна нить ожидает передачи
-		//       управления --- это первая нить на fiber_idle;
-		//
-		//     * когда управление вернётся сюда все нити инициализации запущены
-		//       и находятся в ожидании разблокировки g_run_lock, кроме первой,
-		//       которой вернули управление в fiber_idle;
-		//
-		//     * первая нить rcvr_run_final выполняет инициализацию, вызывает
-		//       свою функцию пост-инициализации и после разблокировки g_run_lock
-		//       завершается, что передаёт управление следующей нити, которая
-		//       просто вызывает свою функцию пост-инициализации;
-		//
-		//     * последняя нить инициализации запускает финальные нити, которые
-		//       будут выполнять основную работу и тоже завершается
-		//
-		if (fiber_idle () < 0)
-			panic ("%s: initialization cancelled", __func__);
-
-		//
-		// Начинаем отсчёт времени работы программы
-		//
-		tnt_uptime ();
-
-		//
-		// Начали инициализацию
-		//
-		say_info ("%s: global initialization ...", __func__);
-		title (NULL);
-
-		//
-		// Количество рабочих потоков для PRIMARY сервиса
-		//
-		int wlimit = MAX (1, cfg.wal_writer_inbox_size);
-
-		//
-		// Инициализируем первичный сервис для работы протокола iproto, он
-		// должен работать обязательно
-		//
-		// Для того, чтобы не возникала гонка за порты с процессом бихолдера,
-		// который может быть запущен параллельно и на больших данных загрузить
-		// их первым, захват портов делаем здесь. Заодно инстанс начнёт отвечать
-		// на PING-запросы. Но главная задача здесь как можно быстрее захватить
-		// порты
-		//
-		say_info ("initialize primary service");
-		g_rcvr_primary = [[net_service_iproto_sharded alloc] init_with_addr:cfg.primary_addr clients:0 workers:wlimit];
-
-		//
-		// Если задан вторичный адрес, то захватываем и его
-		//
-		// В данном случае предполагается, что на данном адресе выполняются
-		// запросы только на чтение (то есть в режиме NONBLOCK), поэтому
-		// исполнителей не запускаем
-		//
-		if (cfg.secondary_addr && (strcmp (cfg.secondary_addr, cfg.primary_addr) != 0))
-		{
-			say_info ("initialize secondary service");
-			g_rcvr_secondary = [[net_service_iproto_sharded alloc] init_with_addr:cfg.secondary_addr clients:0 workers:0];
-		}
-
-		//
-		// Локальный загрузчик начиная с самого свежего снапшота
-		//
-		assert (!g_rcvr_hot_standby.reader);
-		g_rcvr_hot_standby.reader = [[WLogReaderLocal alloc] init];
-		[g_rcvr_hot_standby.reader restart_with_wstate:NULL];
-
-		//
-		// Если локальный журнал не имеет ни одного снапшота
-		//
-		if ([g_rcvr_hot_standby.reader wstate]->lsn == 0)
-		{
-			assert ([g_rcvr_hot_standby.reader state]&WLOG_READER_STATE_FAIL);
-
-			//
-			// Если не задана начальная инициализация, то паникуем. Автоматом
-			// ничего не создаём, так как были случаи когда админы запускались
-			// на пустом журнале, а потом долго разбирались куда пропали данные
-			//
-			if (!g_rcvr_force_storage_initialization)
-			{
-				say_error ("%s: no local data found, run with --init-storage "
-						   "for initial snapshot", __func__);
-				exit (EXIT_FAILURE);
-			}
-
-			//
-			// Ждём пока наш процесс не сможет захватить каталог снапшотов для
-			// записи начального снапшота
-			//
-			if (!rcvr_lock (RCVR_LOCK_SNAPS))
-				exit (EXIT_FAILURE);
-
-			//
-			// Пытаемся записать начальный снапшот
-			//
-			static const struct wlog_state initial = {1, {0}};
-			if (rcvr_snapshot_write (&initial) < 0)
-				panic ("%s: can't write initial snapshot in %s", __func__,
-					   xdir_dirname (g_snap_dir));
-
-			//
-			// Особождаем каталог снапшотов
-			//
-			rcvr_dirs_unlock (RCVR_LOCK_SNAPS);
-
-			say_info ("%s: initial snapshot is done", __func__);
-			exit (EXIT_SUCCESS);
-		}
-
-		//
-		// При установке флага принудительно инициализации если уже есть
-		// данные, то считаем это ошибкой
-		//
-		if (g_rcvr_force_storage_initialization)
-		{
-			say_error ("%s: local data found, run without --init-storage "
-					   "for reqular work", __func__);
-			exit (EXIT_FAILURE);
-		}
-
-		//
-		// Загружаем локальные данные без ограничений по времени. Если не
-		// загрузились, то паникуем, без них работать невозможно
-		//
-		if (![g_rcvr_hot_standby.reader load:rpool_recovery () timeout:0])
-			panic ("%s: can't load local wlogs with state:%"PRIu16, __func__,
-				   [g_rcvr_hot_standby.reader state]);
-		say_info ("%s: reader lsn:%"PRIu64, __func__, [g_rcvr_hot_standby.reader wstate]->lsn);
-
-		//
-		// Регистрируем обработчики служебных запросов
-		//
-		rcvr_services (g_rcvr_primary);
-	}
-
-	//
-	// Запускаем пользовательскую функцию, которая должна отработать после
-	// полного запуска всех подсистем. Она должна выполнить настройку
-	// сервисов обслуживания входящих соединений
-	//
-	// Мы не можем сделать это сами, так как не знаем что за сервисы будут
-	// регистрироваться и где
-	//
-	finalize (g_rcvr_primary, g_rcvr_secondary, data);
-
-	//
-	// Последняя нить инициализации запускает рабочие нити для завершения
-	// инициализации и переходу к работе
-	//
-	// Сама нить, которая работает не находится в списке ждущих. Разблокировка
-	// на wunlock перемещает все нити из списка waiting.waiters в очередь
-	// fiber_wake и соответственно данный список становится пустым. Поэтому
-	// проверку, что данная нить последняя нужно делать до разблокировки!
-	//
-	// FIXME: хорошо бы проверку вынести в отдельную фукцию, чтобы не лезть
-	//        в потроха
-	//
-	if (TAILQ_EMPTY (&g_run_lock.waiting.waiters))
-	{
-		//
-		// Начальная инициализация завершена
-		//
-		say_info ("%s: global initialization done", __func__);
-		g_rcvr_startup = false;
-
-		//
-		// Проверяем, что после загрузки локальных данных шарды не находятся
-		// в невалидном состоянии
-		//
-		if (rcvr_local_check () != 0)
-			panic ("%s: can't load local data", __func__);
-
-		//
-		// Запускаем наблюдение за локальными данными. Это гарантирует, что
-		// между завершением начального чтения локальных данных и захватом
-		// журнала на запись не вклинится кто-то, кто успеет захватить
-		// журнал на запись раньше, а так же реализует режим local hot
-		// standby
-		//
-		fiber_create ("rcvr/hot_standby", rpool_hot_standby, &g_rcvr_hot_standby);
-
-		//
-		// Запускаем нить захвата локального журнала на запись для перехода
-		// в следующий режим работы
-		//
-		fiber_create ("rcvr/dirs_lock_wait", rcvr_wait4primary, &g_rcvr_hot_standby);
-
-		//
-		// Запускаем отправку и получение UDP-сообщений
-		//
-		notify_restart ();
-
-		//
-		// Запускаем отправку статистики в Графит
-		//
-		graphite_restart ();
-
-		//
-		// Перезапускаем второй порт администрирования
-		//
-		admin2_restart ();
-	}
-
-	//
-	// Первичная инициализация закончена, разблокируем
-	//
-	wunlock (&g_run_lock);
-}
-
-void
-rcvr_run (void (*_finalize)(net_service_iproto_sharded* _primary,
-							net_service_iproto_sharded*, void*),
-		  void* _data)
-{
-	//
-	// Инициализация и проверка конфигурации cfg.peers и cfg.hostname
-	//
-	if (cfg_hostname_id () == 0)
-		panic ("%s: can't initialize peer configuration, exit", __func__);
-
-	//
-	// Остальную инициализацию делаем в отдельной нити, а эту отпускаем,
-	// чтобы она перешла в режим цикла обрабоки событий
-	//
-	// Разделение инициализации модуля на два этапа нужно для того,
-	// чтобы модули могли сначала подготовиться для загрузки данных,
-	// затем отреагировать на загрузку, а уже затем выполнить финальную
-	// инициализацию
-	//
-	fiber_create ("rcvr/run/final", rcvr_run_final, _finalize, _data);
+	module_restart_next ();
+	foreach_module (m)
+		module_restart (m);
 }
 
 /**
- * @brief Настройка таблицы маршрутизации шардов по конфигурационному
- *        файлу
+ * @brief Настройка блокировки шардов
  *
  * Влияет только на признак возможности создания шарда с помощью iproto-команды
  * MSG_SHARD_CREATE. На ранее созданные шарды, загрузку шардов из снапшота или
  * журнала и на управление созданными шардами не влияет.
  */
 static void
-rcvr_shards_route_init (struct octopus_cfg* _cfg)
+rcvr_shards_disable (struct octopus_cfg* _cfg)
 {
 	for (struct octopus_cfg_shards_create** p = _cfg->shards_create; p && *p; ++p)
 	{
@@ -4286,9 +4174,22 @@ rcvr_init (void)
 	}
 
 	//
-	// Инициализация и загрузка таблицы шардов
+	// Проверяем блокировку шардов
 	//
-	rcvr_shards_route_init (&cfg);
+	rcvr_shards_disable (&cfg);
+
+	//
+	// Инициализация и проверка конфигурации cfg.peers и cfg.hostname
+	//
+	if (cfg_hostname_id () == 0)
+		panic ("%s: can't initialize peer configuration", __func__);
+
+	//
+	// Запускаем нить инициализации и загрузки данных. Эта нить в первую
+	// очередь вернёт управление обратно и инициализация будет продолжена
+	//
+	if (!fiber_create ("rcvr/run", rcvr_run))
+		panic ("%s: can't start initialization", __func__);
 }
 
 /**
@@ -4658,6 +4559,9 @@ rcvr_config_check (struct octopus_cfg* _new)
 static void
 rcvr_config_reload (struct octopus_cfg* _old, struct octopus_cfg* _new)
 {
+	assert (_old);
+	assert (_new);
+
 	//
 	// Создаём таблицу трансляции старых идентификаторов в имена и заполняем
 	// её. Поскольку таблица трансляции имён в идентификаторы ещё не сброшена,
@@ -4715,21 +4619,19 @@ rcvr_config_reload (struct octopus_cfg* _old, struct octopus_cfg* _new)
 	}
 
 	//
-	// Загрузка таблицы блокировки команды создания шарда
+	// Проверяем блокировку шардов
 	//
-	rcvr_shards_route_init (_new);
+	rcvr_shards_disable (_new);
 
 	//
 	// Реакция на смену мастера для режима remote hot standby. Смена мастера
-	// возможна только если в настоящий момент инстанс снят с режима local
-	// hot standby (или сразу запускался в режиме remote hot standby) и
-	// перешёл в режим remote hot standby в rcvr_dirs_lock_wait. Во всех
-	// остальных случаях ничего не делаем
+	// возможна только если в настоящий момент инстанс уже находится в режиме
+	// remote hot standby. В остальных случаях ничего не делаем
 	//
 	if (g_rcvr_hot_standby.reader && ([g_rcvr_hot_standby.reader source] == SHARD_ROW_REMOTE))
 	{
 		//
-		// Буфера для хранения адресов
+		// Буферы для хранения адресов
 		//
 		struct sockaddr_in buf1;
 		struct sockaddr_in buf2;
@@ -4800,6 +4702,15 @@ rcvr_config_reload (struct octopus_cfg* _old, struct octopus_cfg* _new)
 			{
 				rcvr_normal_support ();
 			}
+
+			//
+			// Перезапускаем модули в новом режиме. Для переподключения к
+			// другому инстансу при сохранении режима тоже перезапускаем
+			// чтобы можно было среагировать на смену инстанса
+			//
+			module_restart_next ();
+			foreach_module (m)
+				module_restart (m);
 		}
 	}
 
@@ -4827,11 +4738,11 @@ rcvr_config_reload (struct octopus_cfg* _old, struct octopus_cfg* _new)
 // Определение модуля ради зависимостей и реализации реакции на изменение
 // конфигурации
 //
-static const char* g_module_depend_on[] = {"net", "?onlineconf", "wlog", NULL};
+static const char* g_module_depend[] = {"net", "?onlineconf", "wlog", NULL};
 static struct tnt_module g_module_rcvr =
 {
 	.name          = "recovery",
-	.depend_on     = g_module_depend_on,
+	.depend        = g_module_depend,
 	.init          = rcvr_init,
 	.check_config  = rcvr_config_check,
 	.reload_config = rcvr_config_reload,

@@ -920,17 +920,17 @@ udp_acceptor (va_list _ap)
 // не расписывать постоянно полный список зависимостей для тех, кому
 // это надо
 //
-static const char* g_module_depend_on[] = {"iproto",
-										   "net/buf",
-										   "net/egress/iproto",
-										   "net/service",
-										   "net/service/iproto",
-										   "net/service/iproto/sharded",
-										   NULL};
+static const char* g_module_depend[] = {"iproto",
+										"net/buf",
+										"net/egress/iproto",
+										"net/service",
+										"net/service/iproto",
+										"net/service/iproto/sharded",
+										NULL};
 static struct tnt_module g_net_module =
 {
-	.name      = "net",
-	.depend_on = g_module_depend_on
+	.name   = "net",
+	.depend = g_module_depend
 };
 
 register_module (g_net_module)

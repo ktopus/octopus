@@ -109,12 +109,17 @@ struct tnt_module
 	/**
 	 * @brief Внутреннее поле - следующее описание модуля в списке
 	 */
-	struct tnt_module* next;
+	struct tnt_module* __next;
 
 	/**
 	 * @brief Внутреннее поле - текущее состояние инициализации модуля
 	 */
-	int _state;
+	int __state;
+
+	/**
+	 * @brief Внутреннее поле - счётчик перезапусков
+	 */
+	u32 __restarted;
 
 	/**
 	 * @brief Наименование модуля
@@ -131,12 +136,12 @@ struct tnt_module
 	 *        данный модуль
 	 *
 	 * Это зависимости наоборот. То есть настройка по действию аналогичная
-	 * @a depend_on, только зависимость указывается в списках того модуля,
+	 * @a depend, только зависимость указывается в списках того модуля,
 	 * после инициализации которого должны быть инициализированы указанные.
-	 * Данная зависимость нежёсткая, и если модуль, до которого должен быть
+	 * Данная зависимость не жёсткая, и если модуль, до которого должен быть
 	 * инициализирован данный, отсутствует, то программа продолжает работать.
 	 */
-	const char** init_before;
+	const char** before;
 
 	/**
 	 * @brief Список имён модулей, которые должны быть инициализированы
@@ -151,12 +156,17 @@ struct tnt_module
 	 * жёсткая и данный модуль должен быть обязательно скомпилирован и
 	 * инициализирован до данного.
 	 */
-	const char** depend_on;
+	const char** depend;
 
 	/**
-	 * @brief Функция инициализации модуля
+	 * @brief Функция начальной инициализации модуля
 	 */
 	void (*init) (void);
+
+	/**
+	 * @brief Функция перезапуска модуля при переходе в другой режим работы
+	 */
+	void (*restart) (void);
 
 	/**
 	 * @brief Функция проверки конфигурации модуля
@@ -169,16 +179,10 @@ struct tnt_module
 	void (*reload_config) (struct octopus_cfg* _old, struct octopus_cfg* _new);
 
 	/**
-	 * @brief Используется в интерфейсе администратора для запуска заданной
-	 *        здесь функции модуля по умолчанию
+	 * @brief Функция вывода строки журнала в заданный буфер
 	 *
-	 * В некоторых модулях используется для выполнения специфических для них
-	 * команд, которые не вынесены в парсер интерфейса.
-	 */
-	void (*exec) (char* _s, int _len, struct tbuf* _out);
-
-	/**
-	 * @brief Функция печати строки в заданный буфер
+	 * Используется в команде --cat для расшифровки данных журнала, сгенерированных
+	 * модулем.
 	 */
 	void (*print_row) (struct tbuf* _out, u16 _tag, struct tbuf* _data);
 
@@ -190,21 +194,45 @@ struct tnt_module
 
 extern struct tnt_module* g_modules_head;
 
+/**
+ * @brief Найти модуль с заданным именем
+ */
 struct tnt_module* module (const char* _name);
 
-void module_init (struct tnt_module* _mod);
+/**
+ * @brief Начальная инициализация модуля
+ */
+void module_init (struct tnt_module* _m);
 
-void register_module_ (struct tnt_module*);
+/**
+ * @brief Начать очередной цикл перезапуска модулей
+ *
+ * В отличии от инициализации модулей их перезапуск может делаться много раз.
+ */
+void module_restart_next ();
 
-#define register_module(name) \
-	__attribute__((constructor)) \
-	static void \
-	register_module##name (void) \
-	{			\
-		register_module_ (&name); \
+/**
+ * @brief Перезапуск модуля
+ *
+ * Перезапуск модулей делается по тому же принципу, что и инициализация с
+ * учётом тех же зависимостей.
+ */
+void module_restart (struct tnt_module* _m);
+
+/**
+ * @brief Регистрация модуля
+ */
+void __register_module (struct tnt_module*);
+
+#define register_module(name)      \
+	__attribute__((constructor))   \
+	static void                    \
+	register_module##name (void)   \
+	{                              \
+		__register_module (&name); \
 	}
 
-#define foreach_module(m) for (struct tnt_module* m = g_modules_head; m != NULL; m = m->next)
+#define foreach_module(m) for (struct tnt_module* m = g_modules_head; m != NULL; m = m->__next)
 
 extern struct octopus_cfg cfg;
 extern struct tbuf *cfg_out;

@@ -39,11 +39,6 @@ typedef void (*notify_cb) (struct iproto*);
 void notify_handler_register (u16 _code, notify_cb _cb);
 
 /**
- * @brief Запуск или перезапуск подсистемы нотификации
- */
-void notify_restart (void);
-
-/**
  * @brief Отправить заданное @a iproto уведомление ко всем инстансам кластера
  *        кроме отправителя
  *

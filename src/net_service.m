@@ -1123,12 +1123,12 @@ net_service_module_init (void)
 									g_stat_ops, nelem (g_stat_ops));
 }
 
-static const char* g_module_depend_on[] = {"net/buf", NULL};
+static const char* g_module_depend[] = {"net/buf", NULL};
 static struct tnt_module g_net_service_module =
 {
-	.name      = "net/service",
-	.depend_on = g_module_depend_on,
-	.init      = net_service_module_init,
+	.name   = "net/service",
+	.depend = g_module_depend,
+	.init   = net_service_module_init,
 };
 
 register_module (g_net_service_module)

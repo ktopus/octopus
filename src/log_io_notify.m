@@ -357,33 +357,13 @@ static void
 notify_reload (struct octopus_cfg* _old _unused_, struct octopus_cfg* _new)
 {
 	//
-	// Запуск подсистемы возможен только для основного процесса, чтобы startup
-	// и standby/* режимы не засирали логи и не перехватывали сокет получения
-	// сообщений у primary)
-	//
-	if (rcvr_mode () != RCVR_MODE_PRIMARY)
-		return;
-
-	switch (rcvr_mode ())
-	{
-		case RCVR_MODE_STARTUP:
-		case RCVR_MODE_STANDBY_LOCAL:
-		case RCVR_MODE_STANDBY_REMOTE:
-		case RCVR_MODE_STANDBY_BEHOLDER:
-			return;
-
-		default:
-			break;
-	}
-
-	//
 	// Сбрасываем список адресов пиров
 	//
 	free (g_peer_addrs);
 	g_peer_addrs = NULL;
 
 	//
-	// Останавливаем обработчик входящий сообщений
+	// Останавливаем обработчик входящих сообщений
 	//
 	if (g_notify_handler)
 	{
@@ -402,6 +382,14 @@ notify_reload (struct octopus_cfg* _old _unused_, struct octopus_cfg* _new)
 	}
 
 	//
+	// Запуск подсистемы возможен только для основного процесса, чтобы startup
+	// и standby/* режимы не засирали логи и не перехватывали сокет получения
+	// сообщений у primary-процесса)
+	//
+	if (rcvr_mode () != RCVR_MODE_PRIMARY)
+		return;
+
+	//
 	// Открываем сокет оправки сообщений
 	//
 	g_sock = socket (PF_INET, SOCK_DGRAM, 0);
@@ -413,6 +401,7 @@ notify_reload (struct octopus_cfg* _old _unused_, struct octopus_cfg* _new)
 
 	//
 	// Настраиваем возможность запуска принудительной отправки блоков
+	// по готовности сокета
 	//
 	ev_io_init (&g_flush_ev, notify_flush_cb, g_sock, EV_WRITE);
 
@@ -603,10 +592,13 @@ DONE:
 	g_block_queue = TBUF (NULL, 0, NULL);
 }
 
-void
+/**
+ * @brief Запуск или перезапуск подсистемы нотификации
+ */
+static void
 notify_restart (void)
 {
-	notify_reload (&cfg, &cfg);
+	notify_reload (NULL, &cfg);
 }
 
 /**
@@ -716,11 +708,12 @@ notify (struct iproto* _hdr, struct iovec* _iov, size_t _iovlen)
 // Данный модуль не имеет имени и запускается только при полной инициализации
 // основного процесса
 //
-static const char* g_module_depend_on[] = {"?onlineconf", NULL};
+static const char* g_module_depend[] = {"?onlineconf", NULL};
 static struct tnt_module g_notify_module =
 {
-	.depend_on     = g_module_depend_on,
+	.depend        = g_module_depend,
 	.init          = notify_init,
+	.restart       = notify_restart,
 	.reload_config = notify_reload
 };
 

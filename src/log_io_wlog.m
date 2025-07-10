@@ -1701,11 +1701,11 @@ wlog_create (const struct wlog_state* _wstate)
 // Определение модуля ради гарантии запуска процесса spawner и загрузки
 // модуля управления конфигурацией до запуска журнала
 //
-static const char* g_module_depend_on[] = {"?onlineconf", "spawner", NULL};
+static const char* g_module_depend[] = {"?onlineconf", NULL};
 static struct tnt_module g_module_wlog =
 {
-	.name      = "wlog",
-	.depend_on = g_module_depend_on
+	.name   = "wlog",
+	.depend = g_module_depend
 };
 
 register_module (g_module_wlog)

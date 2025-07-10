@@ -164,11 +164,11 @@ luaO_index_iterator_init_pos (const struct Index* _ix, u32 _i)
  * Вообще говоря данная библиотека не требует специальной инициализации,
  * но всё равно резервируем под неё место для правильного порядка.
  */
-static const char* g_module_index_depend_on[] = {"lua/root", NULL};
+static const char* g_module_depend[] = {"lua/root", NULL};
 static struct tnt_module g_module_index =
 {
-	.name      = "lua/index",
-	.depend_on = g_module_index_depend_on
+	.name   = "lua/index",
+	.depend = g_module_depend
 };
 
 register_module (g_module_index)

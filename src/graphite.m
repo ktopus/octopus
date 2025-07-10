@@ -399,6 +399,20 @@ graphite_reload (struct octopus_cfg* _old _unused_, struct octopus_cfg* _new)
 	assert (_new);
 
 	//
+	// Каждая перезагрузка конфигурации переоткрывает сокет
+	//
+	// Вообще-то это не так важно для UDP-соединений, поскольку они не зависят
+	// от адреса, но на всякий случай делаем. Вдруг понадобится принудительно
+	// переоткрыть сокет не останавливая программу
+	//
+	if (g_sock > -1)
+	{
+		ev_prepare_stop (&g_flush_ev);
+		close (g_sock);
+		g_sock = -1;
+	}
+
+	//
 	// Запуск подсистемы возможен только в нормальном режиме и режимах
 	// standby/local, standby/remote, чтобы startup и standby/beholder
 	// режимы не засирали Графит)
@@ -411,21 +425,6 @@ graphite_reload (struct octopus_cfg* _old _unused_, struct octopus_cfg* _new)
 
 		default:
 			break;
-	}
-
-	//
-	// Каждая перезагрузка конфигурации переоткрывает сокет
-	//
-	// Вообще-то это не так важно для UDP-соединений, поскольку они не зависят
-	// от адреса, но на всякий случай делаем. Вдруг понадобится принудительно
-	// переоткрыть сокет не останавливая программу
-	//
-	if (g_sock > -1)
-	{
-		if (ev_is_active (&g_flush_ev))
-			ev_prepare_stop (&g_flush_ev);
-		close (g_sock);
-		g_sock = -1;
 	}
 
 	//
@@ -457,10 +456,13 @@ graphite_reload (struct octopus_cfg* _old _unused_, struct octopus_cfg* _new)
 	}
 }
 
-void
+/**
+ * @brief Запуск или перезапуск подсистемы отправки данных в Графит
+ */
+static void
 graphite_restart (void)
 {
-	graphite_reload (&cfg, &cfg);
+	graphite_reload (NULL, &cfg);
 }
 
 /**
@@ -551,11 +553,12 @@ graphite_init ()
 // Данный модуль не имеет имени и запускается только при полной инициализации
 // основного процесса
 //
-static const char* g_module_depend_on[] = {"?onlineconf", NULL};
+static const char* g_module_depend[] = {"?onlineconf", NULL};
 static struct tnt_module g_graphite_module =
 {
-	.depend_on     = g_module_depend_on,
+	.depend        = g_module_depend,
 	.init          = graphite_init,
+	.restart       = graphite_restart,
 	.reload_config = graphite_reload
 };
 

@@ -1410,12 +1410,12 @@ luaO_module_socket_init ()
 /**
  * @brief Инициализация модуля socket
  */
-static const char* g_module_socket_depend_on[] = {"lua/root", NULL};
+static const char* g_module_depend[] = {"lua/root", NULL};
 static struct tnt_module g_module_socket =
 {
-	.name      = "lua/socket",
-	.depend_on = g_module_socket_depend_on,
-	.init      = luaO_module_socket_init
+	.name   = "lua/socket",
+	.depend = g_module_depend,
+	.init   = luaO_module_socket_init
 };
 
 register_module (g_module_socket)

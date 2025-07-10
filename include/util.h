@@ -352,12 +352,4 @@ u16 sumbur32 (u32 _hsh, u16 _N);
 u16 sumbur64 (u64 _hsh, u16 _N);
 /** @}*/
 
-/**
- * @brief Презапуск порта администрирования для режимов запуска, standby/local
- *        и standby/beholder
- *
- * Функция определена в файле admin.rl.
- */
-void admin2_restart (void);
-
 #endif

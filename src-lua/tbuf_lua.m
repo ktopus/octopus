@@ -190,11 +190,11 @@ luaO_read_i64 (struct tbuf* _b)
  * Вообще говоря данная библиотека не требует специальной инициализации,
  * но всё равно резервируем под неё место для правильного порядка.
  */
-static const char* g_module_tbuf_depend_on[] = {"lua/root", NULL};
+static const char* g_module_depend[] = {"lua/root", NULL};
 static struct tnt_module g_module_tbuf =
 {
-	.name      = "lua/tbuf",
-	.depend_on = g_module_tbuf_depend_on
+	.name   = "lua/tbuf",
+	.depend = g_module_depend
 };
 
 register_module (g_module_tbuf)

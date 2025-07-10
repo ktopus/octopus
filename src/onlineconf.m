@@ -497,13 +497,15 @@ init(void)
 #endif
 }
 
-static const char* g_module_onlineconf_depend_on[] = {"?lua", NULL};
+static const char* g_module_depend[] = {"?lua", NULL};
+static const char* g_module_before[] = {"lua/init", NULL};
 static struct tnt_module g_module_onlineconf =
 {
-	.name = "onlineconf",
-	.depend_on = g_module_onlineconf_depend_on,
-	.init = init,
-	.check_config = check_config,
+	.name          = "onlineconf",
+	.depend        = g_module_depend,
+	.before        = g_module_before,
+	.init          = init,
+	.check_config  = check_config,
 	.reload_config = reload_config,
 };
 

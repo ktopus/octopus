@@ -881,12 +881,12 @@ luaO_module_iproto_init ()
 /**
  * @brief Инициализация модуля iproto
  */
-static const char* g_module_iproto_depend_on[] = {"net", "lua/root", NULL};
+static const char* g_module_depend[] = {"net", "lua/root", NULL};
 static struct tnt_module g_module_iproto =
 {
-	.name      = "lua/iproto",
-	.depend_on = g_module_iproto_depend_on,
-	.init      = luaO_module_iproto_init
+	.name   = "lua/iproto",
+	.depend = g_module_depend,
+	.init   = luaO_module_iproto_init
 };
 
 register_module (g_module_iproto)

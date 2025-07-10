@@ -98,4 +98,9 @@ ssize_t recvfd (int _sock, int* _fd, struct iovec* _iov, int _iovlen);
  */
 struct child spawn_child (const char* _name, int (*_h) (int, int, void*, int), int _fd, const void* _data, int _len);
 
+/**
+ * @brief Запуск процесса шаблона для порождения дочерних процессов
+ */
+void spawner_init ();
+
 #endif /* __SPAWN_CHILD_H */

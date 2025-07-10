@@ -378,15 +378,19 @@ rpool_hot_standby (va_list _ap)
 	// Начинаем работу нити загрузки
 	//
 	r->hot_standby = fiber;
-	say_debug ("%s: loading from [%s] start (state:%"PRIu16")", __func__,
-			   peer, [reader state]);
 
 	//
-	// Однократно отдаём управление, чтобы как можно больше нитей успело
-	// отработать и что-то успеть сделать или добавить
+	// Сразу отдаём управление. Здесь нас могут сразу же прервать и тогда
+	// ничего грузиться по факту не будет. Это очень важно при начальной
+	// загрузке, чтобы упростить логику rcvr_run. В остальных случаях
+	// такой приём позволяет максимально быстро завершиться запускающей
+	// функции
 	//
 	if (fiber_idle () == 0)
 	{
+		say_debug ("%s: loading from [%s] start (state:%"PRIu16")", __func__,
+				   peer, [reader state]);
+
 		//
 		// Повторно запускаем цикл загрузки данных, пока нить не будет
 		// остановлена и есть что загружать
@@ -499,10 +503,10 @@ rpool_hot_standby (va_list _ap)
 			[rpool_recovery () recover_row:control_row (SHARD_ID_UNDEFINED, wlog_cut|TAG_TYPE_SYS,
 														0, NULL, fiber->pool) source:reader];
 		}
-	}
 
-	say_debug ("%s: loading from [%s] done (state:%"PRIu16")", __func__,
-			   peer, [reader state]);
+		say_debug ("%s: loading from [%s] done (state:%"PRIu16")", __func__,
+				   peer, [reader state]);
+	}
 
 	assert (r->hot_standby == fiber);
 	r->hot_standby = nil;

@@ -273,6 +273,9 @@ flush_and_exit (void)
 	_exit (0);
 }
 
+/**
+ * @brief Форк процесса-шаблона
+ */
 static int
 spawner ()
 {
@@ -496,7 +499,8 @@ spawn_child (const char* _name, int (*_h) (int, int, void*, int), int _fd, const
 	//
 	// Процесс-шаблон должен быть уже запущен
 	//
-	assert (g_spawner_fd != -1);
+	if (g_spawner_fd < 0)
+		panic ("%s: spanwer process is not run", __func__);
 
 	//
 	// Запрос на форк к процессу-щаблону
@@ -594,21 +598,11 @@ spawn_child (const char* _name, int (*_h) (int, int, void*, int), int _fd, const
 	return (struct child){ .pid = reply.pid, .fd = child_fd };
 }
 
-/**
- * @brief Запуск процесса шаблона для порождения дочерних процессов
- */
-static void
+void
 spawner_init ()
 {
 	if (spawner () < 0)
 		panic ("%s: unable to fork spawner", __func__);
 }
 
-static struct tnt_module g_spawner_module =
-{
-	.name = "spawner",
-	.init = spawner_init,
-};
-
-register_module (g_spawner_module)
 register_source ()

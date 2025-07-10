@@ -785,12 +785,12 @@ net_egress_iproto_module_init (void)
 	g_sync2future = mh_u32_init (xrealloc);
 }
 
-static const char* g_module_depend_on[] = {"iproto", "net/buf", NULL};
+static const char* g_module_depend[] = {"iproto", "net/buf", NULL};
 static struct tnt_module g_net_egress_iproto_module =
 {
-	.name      = "net/egress/iproto",
-	.depend_on = g_module_depend_on,
-	.init      = net_egress_iproto_module_init,
+	.name   = "net/egress/iproto",
+	.depend = g_module_depend,
+	.init   = net_egress_iproto_module_init,
 };
 
 register_module (g_net_egress_iproto_module)

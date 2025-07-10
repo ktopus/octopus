@@ -738,12 +738,12 @@ net_service_iproto_module_init (void)
 									g_stat_ops, nelem (g_stat_ops));
 }
 
-static const char* g_module_depend_on[] = {"net/service", NULL};
+static const char* g_module_depend[] = {"net/service", NULL};
 static struct tnt_module g_net_service_iproto_module =
 {
-	.name         = "net/service/iproto",
-	.depend_on    = g_module_depend_on,
-	.init         = net_service_iproto_module_init,
+	.name   = "net/service/iproto",
+	.depend = g_module_depend,
+	.init   = net_service_iproto_module_init,
 };
 
 register_module (g_net_service_iproto_module)

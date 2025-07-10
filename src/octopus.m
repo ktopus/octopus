@@ -71,6 +71,10 @@
 
 #include <sched.h>
 
+#if OCT_SPAWNER
+#include <spawn_child.h>
+#endif
+
 #include <log_io.h>
 #include <log_io_recovery.h>
 
@@ -327,14 +331,14 @@ module_init (struct tnt_module* _mod)
 	//
 	// Пропускаем уже инициализированные модули
 	//
-	if (_mod->_state == TNT_MODULE_INITED)
+	if (_mod->__state == TNT_MODULE_INITED)
 		return;
 
 	//
 	// Ошибка. Повторная попытка инициализировать модуль, который уже
 	// находится в процессе инициализации
 	//
-	if (_mod->_state == TNT_MODULE_INPROGRESS)
+	if (_mod->__state == TNT_MODULE_INPROGRESS)
 		panic ("%s: circular module dependency detected on module %s",
 				__func__, _mod->name);
 
@@ -342,43 +346,43 @@ module_init (struct tnt_module* _mod)
 	// Начата инициализация модуля
 	//
 	say_debug ("%s: initialize module '%s' ...", __func__, _mod->name ?: "");
-	_mod->_state = TNT_MODULE_INPROGRESS;
+	_mod->__state = TNT_MODULE_INPROGRESS;
 
 	//
-	// Инициализация всех модулей, в списках @a init_before которых указан
+	// Инициализация всех модулей, в списке before которых указан
 	// данный модуль
 	//
 	if (_mod->name)
 	{
 		foreach_module (m)
 		{
-			if (!m->init_before)
+			if (!m->before)
 				continue;
 
-			for (int i = 0; m->init_before[i]; ++i)
+			for (int i = 0; m->before[i]; ++i)
 			{
-				if (strcasecmp (m->init_before[i], _mod->name) == 0)
+				if (strcasecmp (m->before[i], _mod->name) == 0)
 					module_init (m);
 			}
 		}
 	}
 
 	//
-	// Инициализация всех модулей, который должны быть инициализированы
+	// Инициализация всех модулей, которые должны быть инициализированы
 	// перед данным модулем
 	//
-	if (_mod->depend_on)
+	if (_mod->depend)
 	{
-		for (int i = 0; _mod->depend_on[i]; ++i)
+		for (int i = 0; _mod->depend[i]; ++i)
 		{
 			//
 			// Имя модуля в списке зависимостей может начинаться с '?'
 			//
 			struct tnt_module* dep = NULL;
-			if (_mod->depend_on[i][0] == '?')
-				dep = module (_mod->depend_on[i] + 1);
+			if (_mod->depend[i][0] == '?')
+				dep = module (_mod->depend[i] + 1);
 			else
-				dep = module (_mod->depend_on[i]);
+				dep = module (_mod->depend[i]);
 
 			//
 			// Если модуля нет
@@ -390,12 +394,12 @@ module_init (struct tnt_module* _mod)
 				// зависимость не критическая и данный модуль может отсутствовать
 				// в скомилированном бинарнике
 				//
-				if (_mod->depend_on[i][0] == '?')
+				if (_mod->depend[i][0] == '?')
 					say_warn ("%s: dependency module '%s' not registered",
-							  __func__, _mod->depend_on[i] + 1);
+							  __func__, _mod->depend[i] + 1);
 				else
 					panic ("%s: dependency module '%s' not registered",
-						   __func__, _mod->depend_on[i]);
+						   __func__, _mod->depend[i]);
 				continue;
 			}
 
@@ -407,7 +411,7 @@ module_init (struct tnt_module* _mod)
 	}
 
 	//
-	// Если есть, то запускаем инициализацию заданного модуля
+	// Если задано, то запускаем инициализацию заданного модуля
 	//
 	if (_mod->init)
 		_mod->init ();
@@ -415,14 +419,110 @@ module_init (struct tnt_module* _mod)
 	//
 	// Инициализация модуля завершена
 	//
-	_mod->_state = TNT_MODULE_INITED;
+	_mod->__state = TNT_MODULE_INITED;
 	say_debug ("%s: initialize module '%s' done", __func__, _mod->name ?: "");
 }
 
+/**
+ * @brief Счётчик перезапусков
+ *
+ * Поскольку данный счётчик проверяется только на равно, то его сброс в 0
+ * при переполнении нас не волнует.
+ */
+static u32 g_module_restart = 0;
+
 void
-register_module_ (struct tnt_module* _m)
+module_restart_next ()
 {
-	_m->next = g_modules_head;
+	++g_module_restart;
+}
+
+void
+module_restart (struct tnt_module* _m)
+{
+	assert (_m);
+
+	//
+	// Пропускаем уже перезапущенные для данного рестарта модули
+	//
+	if (_m->__restarted == g_module_restart)
+		return;
+
+	//
+	// Начат перезапуск модуля
+	//
+	say_debug ("%s: restart module '%s' ...", __func__, _m->name ?: "");
+
+	//
+	// Перезапуск всех модулей, в списке before которых указан
+	// данный модуль
+	//
+	if (_m->name)
+	{
+		foreach_module (m)
+		{
+			if (!m->before)
+				continue;
+
+			for (int i = 0; m->before[i]; ++i)
+			{
+				if (strcasecmp (m->before[i], _m->name) == 0)
+					module_restart (m);
+			}
+		}
+	}
+
+	//
+	// Перезапуск всех модулей, которые должны быть перезапущены
+	// перед данным модулем
+	//
+	if (_m->depend)
+	{
+		for (int i = 0; _m->depend[i]; ++i)
+		{
+			//
+			// Имя модуля в списке зависимостей может начинаться с '?'
+			//
+			struct tnt_module* dep = NULL;
+			if (_m->depend[i][0] == '?')
+				dep = module (_m->depend[i] + 1);
+			else
+				dep = module (_m->depend[i]);
+
+			//
+			// Если модуля нет, то просто его пропускаем, так как проверка
+			// корректности такой ситуации была выполнена на этапе начальной
+			// инициализации
+			//
+			if (!dep)
+				continue;
+
+			//
+			// Перезапускаем модуль, от которого зависит данный
+			//
+			module_restart (dep);
+		}
+	}
+
+	//
+	// Если задано, то перезапускаем заданный модуль
+	//
+	if (_m->restart)
+		_m->restart ();
+
+	//
+	// Перезапуск модуля завершён
+	//
+	_m->__restarted = g_module_restart;
+	say_debug ("%s: restart module '%s' done", __func__, _m->name ?: "");
+}
+
+void
+__register_module (struct tnt_module* _m)
+{
+	assert (_m);
+
+	_m->__next = g_modules_head;
 	g_modules_head = _m;
 }
 
@@ -1281,12 +1381,11 @@ octopus(int argc, char **argv)
 
 	//
 	// Модуль spawner должен быть максимально облегчённой версией процесса
-	// octopus, поэтому запускаем его как можно раньше сразу после всей
-	// нужной ему инициализации
+	// octopus, поэтому запускаем его как можно раньше сразу после базовой
+	// инициализации
 	//
 #if OCT_SPAWNER
-	if (module ("spawner"))
-		module_init (module ("spawner"));
+	spawner_init ();
 #endif
 
 	//
@@ -1444,4 +1543,4 @@ main(int argc, char **argv)
 	}
 }
 
-register_source();
+register_source ()

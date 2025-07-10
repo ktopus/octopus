@@ -721,12 +721,12 @@ net_service_iproto_sharded_module_init (void)
 	g_statbase = stat_register_static ("stat", g_stat_ops, nelem (g_stat_ops));
 }
 
-static const char* g_module_depend_on[] = {"net/service/iproto", NULL};
+static const char* g_module_depend[] = {"net/service/iproto", NULL};
 static struct tnt_module g_net_service_iproto_sharded_module =
 {
-	.name         = "net/service/iproto/sharded",
-	.depend_on    = g_module_depend_on,
-	.init         = net_service_iproto_sharded_module_init,
+	.name   = "net/service/iproto/sharded",
+	.depend = g_module_depend,
+	.init   = net_service_iproto_sharded_module_init,
 };
 
 register_module (g_net_service_iproto_sharded_module)

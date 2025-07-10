@@ -379,12 +379,12 @@ luaO_module_fiber_init ()
 /**
  * @brief Инициализация модуля fiber
  */
-static const char* g_module_fiber_depend_on[] = {"lua/root", NULL};
+static const char* g_module_depend[] = {"lua/root", NULL};
 static struct tnt_module g_module_fiber =
 {
-	.name      = "lua/fiber",
-	.depend_on = g_module_fiber_depend_on,
-	.init      = luaO_module_fiber_init
+	.name   = "lua/fiber",
+	.depend = g_module_depend,
+	.init   = luaO_module_fiber_init
 };
 
 register_module (g_module_fiber)

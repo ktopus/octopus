@@ -13,6 +13,7 @@
 #include <objc.h>
 #include <fiber.h>
 #include <iproto.h>
+#include <log_io_recovery.h>
 
 #include "fiber_lua.h"
 #include "socket_lua.h"
@@ -662,6 +663,21 @@ luaO_module_lua_init ()
 }
 
 /**
+ * @brief Загрузка run.lua
+ */
+static void
+luaO_module_lua_run ()
+{
+	//
+	// Если есть то запускаем скрипт run.lua, который позволяет
+	// администраторам загрузить и запустить всё, что должно
+	// работать после запуска инстанса в нормальном режиме
+	//
+	if (rcvr_mode () == RCVR_MODE_PRIMARY)
+		luaO_require_or_panic ("run", false, NULL);
+}
+
+/**
  * @brief Базовая часть инициализации LUA-подсистемы octopus
  */
 static struct tnt_module g_module_lua_root =
@@ -673,38 +689,49 @@ static struct tnt_module g_module_lua_root =
 /**
  * @brief Финальная часть инициализации LUA-подсистемы octopus
  */
-static const char* g_module_lua_depend_on[] = {"lua/root",
-											   "lua/tbuf",
-											   "lua/fiber",
-											   "lua/index",
-											   "lua/socket",
-											   "lua/iproto",
-											   NULL};
+static const char* g_module_lua_depend[] = {"lua/root",
+											"lua/tbuf",
+											"lua/fiber",
+											"lua/index",
+											"lua/socket",
+											"lua/iproto",
+											NULL};
 static struct tnt_module g_module_lua =
 {
-	.name      = "lua",
-	.depend_on = g_module_lua_depend_on,
-	.init      = luaO_module_init
+	.name   = "lua",
+	.depend = g_module_lua_depend,
+	.init   = luaO_module_init
 };
 
 /**
- * @brief Часть инициализации, которая требует инициализации дополнительных
- *        модулей, которые тоже зависят от LUA подсистемы
+ * @brief Запуск скрипта init.lua
  *
- * Нужно, чтобы скрипт init.lua грузился уже на полностью загруженной LUA
- * подсистеме включая дополнительные модули. Те внешние модули, для которых
- * существенно, чтобы init.lua был загружен до них могут указать lua/init в
- * своих зависимостях.
+ * Запуск скрипта init.lua сделан отдельным этапом инициализации, чтобы
+ * дополнительные модули могли указать, что они должны быть запущены до
+ * его выполнения, чтобы их функционал был доступен в нём (для примера
+ * смотри stat.m и onlineconf.m задание зависимости before).
  */
-static const char* g_module_lua_init_depend_on[] = {"?onlineconf", "?stat", NULL};
+static const char* g_module_lua_init_depend[] = {"lua", NULL};
 static struct tnt_module g_module_lua_init =
 {
-	.name      = "lua/init",
-	.depend_on = g_module_lua_init_depend_on,
-	.init      = luaO_module_lua_init
+	.name   = "lua/init",
+	.depend = g_module_lua_init_depend,
+	.init   = luaO_module_lua_init
+};
+
+/**
+ * @brief Запуск скрипта run.lua
+ */
+static const char* g_module_lua_run_depend[] = {"lua/init", NULL};
+static struct tnt_module g_module_lua_run =
+{
+	.name    = "lua/run",
+	.depend  = g_module_lua_run_depend,
+	.restart = luaO_module_lua_run
 };
 
 register_module (g_module_lua_root)
 register_module (g_module_lua)
 register_module (g_module_lua_init)
+register_module (g_module_lua_run)
 register_source ()

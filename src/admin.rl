@@ -1,27 +1,10 @@
-/*
- * Copyright (C) 2010, 2011, 2012, 2013, 2014 Mail.RU
- * Copyright (C) 2010, 2011, 2012, 2013, 2014 Yuriy Vostrikov
+/**
+ * @file
+ * @brief Реализация интерфейса администратора
+ * @author Yuriy Vostrikov
+ * @author Sergey N. Yatskevich <syatskevich@mail.ru>
  *
- * Redistribution and use in source and binary forms, with or without
- * modification, are permitted provided that the following conditions
- * are met:
- * 1. Redistributions of source code must retain the above copyright
- *    notice, this list of conditions and the following disclaimer.
- * 2. Redistributions in binary form must reproduce the above copyright
- *    notice, this list of conditions and the following disclaimer in the
- *    documentation and/or other materials provided with the distribution.
- *
- * THIS SOFTWARE IS PROVIDED BY AUTHOR AND CONTRIBUTORS ``AS IS'' AND
- * ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
- * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
- * ARE DISCLAIMED.  IN NO EVENT SHALL AUTHOR OR CONTRIBUTORS BE LIABLE
- * FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
- * DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS
- * OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
- * HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
- * LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY
- * OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
- * SUCH DAMAGE.
+ * @copyright Mail.RU
  */
 #include <config.h>
 
@@ -30,12 +13,10 @@
 #include <unistd.h>
 #include <stdlib.h>
 
-#include <third_party/luajit/src/lua.h>
-
 #include <util.h>
-#include <fiber.h>
 #include <palloc.h>
 #include <salloc.h>
+#include <fiber.h>
 #include <stat.h>
 #include <tbuf.h>
 #include <net.h>
@@ -79,11 +60,14 @@ static const char help[] =
 	" - ch[eck] sl[ab]"CRLF
 	" - re[load] co[nfiguration]"CRLF;
 
+/**
+ * @brief Сообщение о неизвестной команде
+ */
 static const char unknown_command[] = "Unknown command. Try typing help." CRLF;
 
 %%{
 	machine admin;
-	write data;
+	write   data;
 }%%
 
 static void
@@ -101,7 +85,9 @@ end (struct tbuf* _out, u8 _fmt)
 	else
 		tbuf_printf (_out, "END"CRLF);
 
-	/* dirty hack to compile with clang */
+	//
+	// Хак для сборки с clang
+	//
 	(void)admin_error;
 	(void)admin_en_main;
 	(void)admin_first_final;
@@ -159,11 +145,11 @@ exec_lua (const char* _code, int _len, struct tbuf* _out)
 	int top = lua_gettop (L);
 
 	//
-	// Формируем C-строку завершённую '\0' (tbuf_append добавит его
-	// автоматически)
+	// Формируем C-строку завершённую '\0'
 	//
 	struct tbuf code = TBUF (NULL, 0, fiber->pool);
 	tbuf_append (&code, _code, _len);
+	tbuf_putc   (&code, '\0');
 
 	//
 	// Компилируем LUA код и помещаем его как функцию без параметров
@@ -198,7 +184,8 @@ exec_lua (const char* _code, int _len, struct tbuf* _out)
 	}
 
 	//
-	// Выполняем LUA код в отдельном потоке
+	// Выполняем LUA код в отдельном LUA-потоке, чтобы дать возможность
+	// запускать функции передающие управление
 	//
 	@try
 	{
@@ -213,7 +200,7 @@ exec_lua (const char* _code, int _len, struct tbuf* _out)
 	}
 	@catch (...)
 	{
-		tbuf_printf (_out, "error: unknown" CRLF);
+		tbuf_append_lit (_out, "error: unknown" CRLF);
 		lua_settop (L, top);
 		return;
 	}
@@ -227,8 +214,8 @@ exec_lua (const char* _code, int _len, struct tbuf* _out)
 		const char* rs = lua_tolstring (L, -1, &len);
 		if (rs && (len > 0))
 		{
-			tbuf_append (_out, rs, len);
-			tbuf_append (_out, CRLF, 2);
+			tbuf_append     (_out, rs, len);
+			tbuf_append_lit (_out, CRLF);
 		}
 	}
 
@@ -237,21 +224,25 @@ exec_lua (const char* _code, int _len, struct tbuf* _out)
 #endif
 
 static void
-log_level(struct tbuf *out, const char *strstart, const char *strend, int diff)
+log_level (struct tbuf* _out, const char* _strstart, const char* _strend, int _diff)
 {
-	const char *too_long = "too long source";
-	const char *not_found = "unknown source";
-	int len = strend ? strend - strstart : strlen(strstart);
-	if (len > 64) {
-		fail(out, &TBUF(too_long, strlen(too_long), NULL));
-	} else {
-		char *filename = alloca(len + 1);
-		memcpy(filename, strstart, len);
-		filename[len] = 0;
-		if (say_level_source(filename, diff))
-			ok (out, NULL);
+	static const char* too_long  = "too long source";
+	static const char* not_found = "unknown source";
+
+	int len = _strend ? (_strend - _strstart) : strlen (_strstart);
+	if (len > 64)
+	{
+		fail (_out, &TBUF (too_long, sizeof (too_long) - 1, NULL));
+	}
+	else
+	{
+		char* filename = alloca (len + 1);
+		memcpy (filename, _strstart, len);
+		filename[len] = '\0';
+		if (say_level_source (filename, _diff))
+			ok (_out, NULL);
 		else
-			fail (out, &TBUF (not_found, strlen (not_found), NULL));
+			fail (_out, &TBUF (not_found, sizeof (not_found) - 1, NULL));
 	}
 }
 
@@ -428,8 +419,12 @@ admin_dispatch (net_service* _s, net_io* _io)
 	char* pe;
 	while ((pe = admin_getline (_io)))
 	{
+		//
+		// Буфер для ответов клиенту. Поскольку мы после каждого цикла используем
+		// fiber_gc, то каждый раз инициализируем буфер заново, а не сбрасываем
+		// его (fiber_gc может очистить память буфера)
+		//
 		struct tbuf out = TBUF (NULL, 0, fiber->pool);
-		struct tbuf err = TBUF (NULL, 0, fiber->pool);
 
 		//
 		// Заменяем все '\r' и '\n' на '\0' и находим конец буфера или начало
@@ -438,11 +433,11 @@ admin_dispatch (net_service* _s, net_io* _io)
 		while ((pe != net_io_rbuf (_io)->end) && ((*pe == '\r') || (*pe == '\n')))
 			*(pe++) = '\0';
 		//
-		// Извлекаем запрос из входного буфера
+		// Извлекаем весь запрос из входного буфера (включая все '\0')
 		//
 		char* p = read_bytes (net_io_rbuf (_io), (void*)pe - net_io_rbuf (_io)->ptr);
 		//
-		// Ищем конец запроса
+		// Ищем конец запроса пропуская все '\0'
 		//
 		while (*(pe - 1) == '\0')
 			--pe;
@@ -485,7 +480,6 @@ admin_dispatch (net_service* _s, net_io* _io)
 		//
 		else
 		{
-			int   cs;
 			char* eof         = pe;
 			char* strstart    = NULL;
 			char* strend      = NULL;
@@ -494,6 +488,7 @@ admin_dispatch (net_service* _s, net_io* _io)
 			u8    stat_prefix = 0;
 			int   info_string = 0;
 
+			int cs;
 			%%{
 				action show_configuration {
 					start (&out, IFMT_YAML);
@@ -594,21 +589,8 @@ admin_dispatch (net_service* _s, net_io* _io)
 #endif
 				}
 
-				action mod_exec {
-					//
-					// FIXME: реализовать возможность запуска команды для заданного
-					//        модуля а не только для модуля по умолчанию
-					//
-					start (&out, IFMT_YAML);
-					if (module (NULL)->exec)
-						module (NULL)->exec (strstart, strend - strstart, &out);
-					else
-						tbuf_printf (&out, "unimplemented" CRLF);
-					end (&out, IFMT_YAML);
-				}
-
 				action reload_configuration {
-					if (reload_cfg() < 0)
+					if (reload_cfg () < 0)
 						fail (&out, &TBUF (cfg_err, cfg_err_len, NULL));
 					else
 						ok (&out, NULL);
@@ -635,8 +617,8 @@ admin_dispatch (net_service* _s, net_io* _io)
 					}
 					else
 					{
-						tbuf_printf (&err, "%s", strerror_o (errno));
-						fail (&out, &err);
+						const char* e = strerror_o (errno);
+						fail (&out, &TBUF (e, strlen (e), NULL));
 					}
 				}
 
@@ -653,7 +635,6 @@ admin_dispatch (net_service* _s, net_io* _io)
 				info = "in"("f"("o")?)?;
 				log = "log"("_"("l"("e"("v"("e"("l")?)?)?)?)?)?;
 				lua = "lu"("a")?;
-				mod = "mo"("d")?;
 				palloc = "pa"("l"("l"("o"("c")?)?)?)?;
 				reload = "re"("l"("o"("a"("d")?)?)?)?;
 				save = "sa"("v"("e")?)?;
@@ -692,7 +673,6 @@ admin_dispatch (net_service* _s, net_io* _io)
 					decr " "+ log         	  %{log_level (&out, "ALL", NULL, -1); }                                        |
 					incr " "+ log " "+ string %{log_level (&out, strstart, strend, 1); }                                    |
 					decr " "+ log " "+ string %{log_level (&out, strstart, strend, -1); }                                   |
-					exec " "+ mod " "+ string %mod_exec                                                                     |
 					exec " "+ lua " "+ string %lua_exec                                                                     |
 					exec " "+ lua             %lua_repl                                                                     |
 					check " "+ slab           %{ slab_validate (); ok (&out, NULL); }                                       |
@@ -706,6 +686,9 @@ admin_dispatch (net_service* _s, net_io* _io)
 			}%%
 		}
 
+		//
+		// Если команду не удалось полностью разобрать
+		//
 		if (p != pe)
 		{
 			start (&out, IFMT_YAML);
@@ -714,7 +697,7 @@ admin_dispatch (net_service* _s, net_io* _io)
 		}
 
 		//
-		// Пишем ответ на запрос в выходной буфер
+		// Копируем ответ на запрос в выходной буфер
 		//
 		net_wbuf_add_dup (net_io_wbuf (_io), out.ptr, tbuf_len (&out));
 		//
@@ -737,20 +720,45 @@ admin_dispatch (net_service* _s, net_io* _io)
 }
 
 /**
- * @brief Сервис, принимающий соединения на основном порту
+ * @brief Сервис, принимающий соединения на основном порту администратора
  */
 static net_service* g_admin = nil;
 
 /**
- * @brief Сервис, принимающий соединения на втором порту
+ * @brief Сервис, принимающий соединения на дополнительном порту администратора
  */
 static net_service* g_admin2 = nil;
 
-void
-admin2_restart (void)
+/**
+ * @brief Презапуск модуля с запуском/остановкой сервисов обслуживания портов
+ *        администратора в зависимости от текущего состояния процесса
+ */
+static void
+admin_restart (void)
 {
+	//
+	// Сервис на основном порту запускаем если данный процесс смог захватить
+	// блокировку. Это позволяет запустить обслуживание запросов как можно
+	// раньше при старте программы, чтобы в процессе загрузки процесс уже
+	// мого отвечать на запросы администратора
+	//
+	if (!g_admin && cfg.admin_addr && primary_pid_locked ())
+	{
+		g_admin = [[net_service alloc] init_with_addr:cfg.admin_addr clients:16 workers:16];
+		net_service_set (g_admin, NULL, admin_dispatch);
+	}
+
+	//
+	// Если разрешён запуск в режиме локальной копии, то возможно придётся
+	// использовать дополнительный порт, так как основной будет занят
+	// другим процессом
+	//
 	if (cfg.local_hot_standby)
 	{
+		//
+		// Если сервис на дополнительном порту уже запущен, то проверяем
+		// условия его остановки
+		//
 		if (g_admin2)
 		{
 			if ((rcvr_mode () != RCVR_MODE_STARTUP) &&
@@ -762,6 +770,10 @@ admin2_restart (void)
 				g_admin2 = nil;
 			}
 		}
+		//
+		// Иначе проверяем условия запуска сервиса на дополнительном
+		// порту
+		//
 		else
 		{
 			if ((!primary_pid_locked () && (rcvr_mode () == RCVR_MODE_STARTUP)) ||
@@ -784,37 +796,30 @@ admin2_restart (void)
 static void
 admin_init (void)
 {
-	if (cfg.admin_addr)
-	{
-		g_admin = [[net_service alloc] init_with_addr:cfg.admin_addr clients:16 workers:16];
-		net_service_set (g_admin, NULL, admin_dispatch);
-	}
-
-	admin2_restart ();
+	admin_restart ();
 }
 
 /**
  * @brief Приводим адреса к стандартному виду
  */
 static int
-admin_fixup_addr(struct octopus_cfg* _new)
+admin_fixup_addr (struct octopus_cfg* _new)
 {
-	extern void out_warning (int v, char *format, ...);
-
 	if (net_fixup_addr (&_new->admin_addr, _new->admin_port) < 0)
-		out_warning (0, "Option 'admin_addr' is overridden by 'admin_port'");
+		say_warn ("Option 'admin_addr' is overridden by 'admin_port'");
 
 	if (net_fixup_addr (&_new->admin_addr2, _new->admin_port2) < 0)
-		out_warning (0, "Option 'admin_addr2' is overridden by 'admin_port2'");
+		say_warn ("Option 'admin_addr2' is overridden by 'admin_port2'");
 
 	return 0;
 }
 
-static const char* g_admin_depend_on[] = {"?onlineconf", "net/service", NULL};
+static const char* g_module_depend[] = {"?onlineconf", "net/service", NULL};
 static struct tnt_module g_admin_module =
 {
-	.depend_on    = g_admin_depend_on,
+	.depend       = g_module_depend,
 	.init         = admin_init,
+	.restart      = admin_restart,
 	.check_config = admin_fixup_addr
 };
 
