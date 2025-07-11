@@ -2043,12 +2043,11 @@ memcached_flushAll_do (Memcached* _self)
 		.n           = 0,
 		.fill_order  = {0},
 		.field       = {{
-				.offset     = -1,
-				.index      = 0,
-				.sort_order = ASC,
-				.type       = STRING
-			}
-		}
+			.offset     = -1,
+			.index      = 0,
+			.sort_order = ASC,
+			.type       = STRING
+		}}
 	};
 
 	//
