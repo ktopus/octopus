@@ -162,7 +162,7 @@ all_modules = $(sort $(modules) $(foreach path,$(wildcard mod/*),$(notdir $(path
 $(foreach mod,$(all_modules),mod/$(mod)/$(mod)_version.h): FORCE
 	@mkdir -p $(dir $@)
 	@echo -n 'const char $(subst -,_,$(subst .h,,$(notdir $@)))_string[] = "' > $@_
-	@(cd $(srcdir)/$(dir $@) && $(GIT) describe --always HEAD) | sed 's/.*-g/g/' | tr -d \\n >> $@_
+	@(cd $(srcdir)/$(dir $@) && $(GIT) describe --always HEAD) | tr -d \\n >> $@_
 	@(cd $(srcdir)/$(dir $@) && $(GIT) branch) | grep  '\*' | cut -f2 -d' ' | sed 's/^$(mod)$$//' | tr -d \\n | sed 's/^/\@/' >> $@_
 	@echo '";' >> $@_
 	@diff -q $@ $@_ 2>/dev/null >/dev/null || (echo "GEN	$@"; cp $@_ $@)
