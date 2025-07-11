@@ -176,6 +176,25 @@ end
 --
 local __tuple_table_op = {
 	--
+	-- Двоичное представление записи вместе с заголовком не поддерживается
+	-- для записей в виде таблиц так как они не являются tnt-объектами
+	--
+	-- Работает только для записей, обёрнутых в структуру tnt_object
+	--
+	raw_tuple = function (_self)
+		error ("raw_tuple method is not supported for tuple as table")
+	end,
+
+	--
+	-- Указатель на поле записи во внутреннем представлении не поддерживается
+	-- для записей в виде таблиц, так как для них отсутствует указатель на
+	-- начало данных (data)
+	--
+	raw_field = function (_self, _c, _f)
+		error ("raw_field method is not supported for tuple as table")
+	end,
+
+	--
 	-- Нетипизированный указатель на поле и его длина
 	--
 	ptrfield = function (_self, _i)
@@ -459,7 +478,7 @@ local __tuple_table_op = {
 	-- К записям типа таблица данный метод неприменим
 	--
 	datacast = function (_self, _ctype, _offt, _len)
-		error ("unapplicable method")
+		error ("datacast method is not supported for tuple as table")
 	end,
 
 	--
