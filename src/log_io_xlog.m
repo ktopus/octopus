@@ -2936,7 +2936,7 @@ xdir_find_with_lsn (XDir* _xdir, u64 _lsn)
 	// Нужный файл найден (он должен быть обязательно найден, так как ранее
 	// мы проверили единственный случай при котором он мог быть не найден)
 	//
-	assert ((count > 0) && "xlog are contained required LSN not found");
+	assert ((count > 0) && "xlog that is contained required LSN not found");
 	return *lsns;
 }
 
@@ -2985,7 +2985,7 @@ xdir_find_with_wstate (XDir* _xdir, u16 _mode, double _iorl, const struct wlog_s
 	//
 	if ((_wstate->lsn > 0) && (_wstate->lsn < *lsns))
 	{
-		say_error ("%s: requested xlog are missed for given lsn:%"PRIu64, __func__,
+		say_error ("%s: requested xlog is missed for given lsn:%"PRIu64, __func__,
 				   _wstate->lsn);
 		return nil;
 	}
@@ -3150,7 +3150,7 @@ xdir_find_with_wstate (XDir* _xdir, u16 _mode, double _iorl, const struct wlog_s
 		--count;
 	}
 
-	say_error ("%s: requested xlog are missed for given lsn:%"PRIu64, __func__,
+	say_error ("%s: requested xlog is missed for given lsn:%"PRIu64, __func__,
 			   _wstate->lsn);
 	return nil;
 }

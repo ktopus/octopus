@@ -3733,7 +3733,7 @@ rcvr_local_check ()
 			i8 state = [[shard executor] state];
 			if (shard_state_invalid (state))
 			{
-				say_error ("%s: shard:%"PRIu16" are invalid (state:%"PRIi8")",
+				say_error ("%s: shard:%"PRIu16" is invalid (state:%"PRIi8")",
 						   __func__, i, state);
 				++invalid;
 			}
@@ -3906,7 +3906,7 @@ rcvr_run (va_list _ap _unused_)
 		//
 		rcvr_dirs_unlock (RCVR_LOCK_SNAPS);
 
-		say_info ("%s: initial snapshot are done", __func__);
+		say_info ("%s: initial snapshot is done", __func__);
 		exit (EXIT_SUCCESS);
 	}
 
@@ -4512,7 +4512,7 @@ rcvr_config_check (struct octopus_cfg* _new)
 	{
 		if (CNF_STRUCT_DEFINED (*p) && (((*p)->sid < 0) || ((*p)->sid >= MAX_SHARDS)))
 		{
-			say_error ("%s: shards_create sid:%i are out of range [0, %"PRIu16"]",
+			say_error ("%s: shards_create sid:%i is out of range [0, %"PRIu16"]",
 					   __func__, (*p)->sid, MAX_SHARDS - 1);
 			++errors;
 		}
