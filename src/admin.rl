@@ -737,10 +737,10 @@ static void
 admin_restart (void)
 {
 	//
-	// Сервис на основном порту запускаем если данный процесс смог захватить
-	// блокировку. Это позволяет запустить обслуживание запросов как можно
+	// Сервис на основном порту запускаем если данный процесс смог стать
+	// основным. Это позволяет запустить обслуживание запросов как можно
 	// раньше при старте программы, чтобы в процессе загрузки процесс уже
-	// мого отвечать на запросы администратора
+	// мог отвечать на запросы администратора
 	//
 	if (!g_admin && cfg.admin_addr && primary_pid_locked ())
 	{
@@ -761,9 +761,11 @@ admin_restart (void)
 		//
 		if (g_admin2)
 		{
-			if ((rcvr_mode () != RCVR_MODE_STARTUP) &&
-				(rcvr_mode () != RCVR_MODE_STANDBY_LOCAL) &&
-				(rcvr_mode () != RCVR_MODE_STANDBY_BEHOLDER))
+			//
+			// Останавливаем сервис сразу же как только удалось стать основным
+			// процессом не важно в каком режиме
+			//
+			if (primary_pid_locked ())
 			{
 				net_service_stop (g_admin2);
 				[g_admin2 release];
@@ -776,15 +778,16 @@ admin_restart (void)
 		//
 		else
 		{
-			if ((!primary_pid_locked () && (rcvr_mode () == RCVR_MODE_STARTUP)) ||
-				(rcvr_mode () == RCVR_MODE_STANDBY_LOCAL) ||
-				(rcvr_mode () == RCVR_MODE_STANDBY_BEHOLDER))
+			//
+			// Условием запуска сервиса администрирования на дополнительном
+			// порту является запуск второго процесса на той же конфигурации.
+			// В остальных случаях администраторы должны сами разводить
+			// инстансы по разным портам, если им это надо
+			//
+			if (cfg.admin_addr2 && !primary_pid_locked ())
 			{
-				if (cfg.admin_addr2)
-				{
-					g_admin2 = [[net_service alloc] init_with_addr:cfg.admin_addr2 clients:16 workers:16];
-					net_service_set (g_admin2, NULL, admin_dispatch);
-				}
+				g_admin2 = [[net_service alloc] init_with_addr:cfg.admin_addr2 clients:16 workers:16];
+				net_service_set (g_admin2, NULL, admin_dispatch);
 			}
 		}
 	}

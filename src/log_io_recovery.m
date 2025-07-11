@@ -3842,7 +3842,6 @@ rcvr_run (va_list _ap _unused_)
 		// протоколу iproto, он должен работать обязательно
 		//
 		g_rcvr_primary = [[net_service_iproto_sharded alloc] init_with_addr:cfg.primary_addr clients:0 workers:wlimit];
-		say_info ("primary service are runned");
 
 		//
 		// Если задан вторичный адрес, то запускаем и вторичный сервис
@@ -3852,10 +3851,7 @@ rcvr_run (va_list _ap _unused_)
 		// исполнителей не запускаем
 		//
 		if (cfg.secondary_addr && (strcmp (cfg.secondary_addr, cfg.primary_addr) != 0))
-		{
 			g_rcvr_secondary = [[net_service_iproto_sharded alloc] init_with_addr:cfg.secondary_addr clients:0 workers:0];
-			say_info ("secondary service are runned");
-		}
 	}
 
 	//
