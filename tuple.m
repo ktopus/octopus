@@ -465,9 +465,8 @@ tuple_match (const struct index_conf* _ic, struct tnt_object* _obj)
 			return false;
 
 		//
-		// Чтобы ускорить проверку по возможности выполняем итеративный
-		// проход по полям записи а не сканируем запись каждый раз с
-		// начала
+		// Чтобы ускорить проверку выполняем итеративный проход по полям
+		// записи а не сканируем запись каждый раз с начала
 		//
 		u8          fxp = 0;
 		const void* tfp = tuple_data (_obj);
@@ -485,15 +484,11 @@ tuple_match (const struct index_conf* _ic, struct tnt_object* _obj)
 		for (int f = 0; f < _ic->cardinality; ++f)
 		{
 			//
-			// Если индексируемое поле находится в записи до предыдущего
-			// индексируемого поля то начинаем сканирование с начала записи
-			// так как шагать назад мы не умеем
+			// Идём по массиву fill_order, в котором все индексируемые поля
+			// перечислены в порядке их следования в записи. Это позволяет
+			// идти по записи в порядке следования полей без возвратов
 			//
-			if (_ic->field[f].index < fxp)
-			{
-				fxp = 0;
-				tfp = tuple_data (_obj);
-			}
+			u8 n = _ic->fill_order[f];
 
 			//
 			// Идём от предыдущего поля до нужного
@@ -501,7 +496,7 @@ tuple_match (const struct index_conf* _ic, struct tnt_object* _obj)
 			// Проверять, что индексируемое поле присутствует в записи не
 			// надо, это уже было проверено ранее
 			//
-			for (u8 i = _ic->field[f].index - fxp; i > 0; --i)
+			for (u8 i = _ic->field[n].index - fxp; i > 0; --i)
 				tfp = next_field (tfp);
 
 			//
@@ -516,7 +511,7 @@ tuple_match (const struct index_conf* _ic, struct tnt_object* _obj)
 			//
 			// Запоминаем индекс поля, до которого добрались
 			//
-			fxp = _ic->field[f].index;
+			fxp = _ic->field[n].index;
 		}
 	}
 
