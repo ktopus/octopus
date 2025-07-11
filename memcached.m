@@ -1928,7 +1928,7 @@ memcached_bytesUsage (Memcached* _self, struct tnt_object* _obj, int _sign)
  * @brief Восстановление данных в кэше из журнала
  */
 static void
-memcached_addOrReplaceOneOnly (Memcached* _self, struct MC_Object* _m)
+memcached_addOrReplaceOne_do (Memcached* _self, struct MC_Object* _m)
 {
 	assert (_self);
 	assert (_m);
@@ -1975,7 +1975,7 @@ memcached_addOrReplaceOneOnly (Memcached* _self, struct MC_Object* _m)
  * флагов объекта.
  */
 static void
-memcached_eraseOneOnly (Memcached* _self, const char* _key)
+memcached_eraseOne_do (Memcached* _self, const char* _key)
 {
 	assert (_self);
 	assert (_key);
@@ -2024,7 +2024,7 @@ memcached_eraseOneOnly (Memcached* _self, const char* _key)
  * @brief Выполнить команду очистки кэша в заданном шарде
  */
 static void
-memcached_flushAllOnly (Memcached* _self)
+memcached_flushAll_do (Memcached* _self)
 {
 	//
 	// Конфигурация индекса
@@ -2907,7 +2907,7 @@ memcached_flushAll_local (u16 _sid)
 	//
 	// Выполняем очистку кэша
 	//
-	memcached_flushAllOnly (self);
+	memcached_flushAll_do (self);
 	return 0;
 }
 
@@ -3514,7 +3514,7 @@ init_with_shard:(id<Shard>)_shard
 	//
 	// Инициализация пустого кэша делается так же, как и его очистка
 	//
-	memcached_flushAllOnly (self);
+	memcached_flushAll_do (self);
 
 	return self;
 }
@@ -3583,7 +3583,7 @@ apply:(u16)_tag len:(u32)_len data:(const void*)_data source:(u8)_source
 										  (int)m->klen, mc_o_key (m));
 
 					say_debug ("%s: ADD_OR_REPLACE key:'%s'", __func__, mc_o_key (m));
-					memcached_addOrReplaceOneOnly (self, m);
+					memcached_addOrReplaceOne_do (self, m);
 				}
 				break;
 			}
@@ -3616,14 +3616,14 @@ apply:(u16)_tag len:(u32)_len data:(const void*)_data source:(u8)_source
 					const char* key = read_bytes (&op, strlen (op.ptr) + 1);
 
 					say_debug3 ("%s: ERASE(v00) key:'%s'", __func__, key);
-					memcached_eraseOneOnly (self, key);
+					memcached_eraseOne_do (self, key);
 				}
 				break;
 			}
 
 			case mc_flush_all|TAG_TYPE_XLOG:
 				say_debug3 ("%s: FLUSH ALL", __func__);
-				memcached_flushAllOnly (self);
+				memcached_flushAll_do (self);
 				break;
 
 			default:
