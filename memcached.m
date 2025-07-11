@@ -2576,8 +2576,8 @@ memcached_store_local (u16 _sid, u16 _ocount, struct MC_Object* _nos[], u8 _resu
 				mc_o_print (&boo, oo);
 				mc_o_print (&bno, _nos[i]);
 
-				say_warn ("%s: shard:%"PRIu16" cached version%.*s are newer than "
-						  "new version%.*s, new version are skipped", __func__,
+				say_warn ("%s: shard:%"PRIu16" cached version%.*s is newer than "
+						  "new version%.*s, new version skipped", __func__,
 						  [[self shard] id], tbuf_len (&boo), (const char*)boo.ptr,
 											 tbuf_len (&bno), (const char*)bno.ptr);
 				continue;
