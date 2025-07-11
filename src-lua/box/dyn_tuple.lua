@@ -205,6 +205,14 @@ local __tuple_table_op = {
 	end,
 
 	--
+	-- Метод field не поддерживается для записей в виде таблиц, так как
+	-- для них отсутствует указатель на начало данных (data)
+	--
+	field = function (_self, _i)
+		error ("field method is not supported for tuple as table")
+	end,
+
+	--
 	-- Поле в виде бинарной строки
 	--
 	strfield = function (_self, _i)
@@ -648,6 +656,24 @@ local __tuple_const_op = {
 		local data = ffi.C.luaT_tuple_field_data (fld)
 		local len  = ffi.C.luaT_tuple_field_len (fld)
 		return data, len
+	end,
+
+	--
+	-- Длина поля и смещение в байтах относительно начала данных (data)
+	--
+	-- Данный метод реализован больше для совместимости. В новых приложениях
+	-- рекомендуется использовать ptrfield, который сразу возвращает указатель
+	-- на данные
+	--
+	field = function (_self, _i)
+		local data, len = _self:ptrfield (_i)
+
+		--
+		-- Пересчитываем указатель на данные в смещение относительно начала
+		-- data (которое уже задано в виде указателя на u8, поэтому кастовать
+		-- не нужно)
+		--
+		return len, ffi.cast (u8p_t, data) - _self.data
 	end,
 
 	--
