@@ -183,7 +183,7 @@ struct tnt_object*
 box_tuple_visible (struct tnt_object* _obj, const Index* _idx _unused_)
 {
 	if (!fiber->txn)
-		raise_fmt ("%s: data access without transaction are forbidden", __func__);
+		raise_fmt ("%s: data access without transaction forbidden", __func__);
 
 	struct box_txn* txn = fiber->txn;
 	switch (txn->mode)
