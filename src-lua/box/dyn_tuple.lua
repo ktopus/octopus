@@ -182,7 +182,7 @@ local __tuple_table_op = {
 	-- Работает только для записей, обёрнутых в структуру tnt_object
 	--
 	raw_tuple = function (_self)
-		error ("raw_tuple method is not supported for tuple as table")
+		error ("raw_tuple method is not supported for table as tuple")
 	end,
 
 	--
@@ -191,7 +191,7 @@ local __tuple_table_op = {
 	-- начало данных (data)
 	--
 	raw_field = function (_self, _c, _f)
-		error ("raw_field method is not supported for tuple as table")
+		error ("raw_field method is not supported for table as tuple")
 	end,
 
 	--
@@ -228,7 +228,7 @@ local __tuple_table_op = {
 	-- для них отсутствует указатель на начало данных (data)
 	--
 	field = function (_self, _i)
-		error ("field method is not supported for tuple as table")
+		error ("field method is not supported for table as tuple")
 	end,
 
 	--
@@ -478,7 +478,7 @@ local __tuple_table_op = {
 	-- К записям типа таблица данный метод неприменим
 	--
 	datacast = function (_self, _ctype, _offt, _len)
-		error ("datacast method is not supported for tuple as table")
+		error ("datacast method is not supported for table as tuple")
 	end,
 
 	--
