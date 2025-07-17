@@ -261,32 +261,32 @@ local __tuple_table_op = {
 	end,
 
 	--
-	-- Значение 8-битного поля
+	-- Значение 8-битного поля в виде числа (тип number)
 	--
 	u8field = function (_self, _i)
 		local v = _self[_i]
 
 		if ffi.istype (u8_t, v) then
-			return v
+			return tonumber (v)
 		elseif type (v) == "string" then
 			if #v ~= ffi.sizeof (u8_t) then
 				error ("field size not equal to " .. ffi.sizeof (u8_t))
 			end
 
-			return u8_t (ffi.cast (u8p_t, v)[0])
+			return ffi.cast (u8p_t, v)[0]
 		else
 			error ("not allowed datatype " .. type (v))
 		end
 	end,
 
 	--
-	-- Значение 16-битного поля
+	-- Значение 16-битного поля в виде числа (тип number)
 	--
 	u16field = function (_self, _i)
 		local v = _self[_i]
 
 		if ffi.istype (u16_t, v) then
-			return v
+			return tonumber (v)
 		elseif type (v) == "string" then
 			if #v ~= ffi.sizeof (u16_t) then
 				error ("field size not equal to " .. ffi.sizeof (u16_t))
@@ -299,26 +299,26 @@ local __tuple_table_op = {
 	end,
 
 	--
-	-- Значение 32-битного поля
+	-- Значение 32-битного поля в виде числа (тип number)
 	--
 	u32field = function (_self, _i)
 		local v = _self[_i]
 
 		if ffi.istype (u32_t, v) then
-			return v
+			return tonumber (v)
 		elseif type (v) == "string" then
 			if #v ~= ffi.sizeof (u32_t) then
 				error ("field size not equal to " .. ffi.sizeof (u32_t))
 			end
 
-			return u32_t (ffi.cast (u32p_t, v)[0])
+			return ffi.cast (u32p_t, v)[0]
 		else
 			error ("not allowed datatype " .. type (v))
 		end
 	end,
 
 	--
-	-- Значение 64-битного поля
+	-- Значение 64-битного поля в виде CDATA
 	--
 	u64field = function (_self, _i)
 		local v = _self[_i]
@@ -337,64 +337,64 @@ local __tuple_table_op = {
 	end,
 
 	--
-	-- Значение 8-битного поля со знаком
+	-- Значение 8-битного поля со знаком в виде числа (тип number)
 	--
 	i8field = function (_self, _i)
 		local v = _self[_i]
 
 		if ffi.istype (i8_t, v) then
-			return v
+			return tonumber (v)
 		elseif type (v) == "string" then
 			if #v ~= ffi.sizeof (i8_t) then
 				error ("field size not equal to " .. ffi.sizeof (i8_t))
 			end
 
-			return i8_t (ffi.cast (i8p_t, v)[0])
+			return ffi.cast (i8p_t, v)[0]
 		else
 			error ("not allowed datatype " .. type (v))
 		end
 	end,
 
 	--
-	-- Значение 16-битного поля со знаком
+	-- Значение 16-битного поля со знаком в виде числа (тип number)
 	--
 	i16field = function (_self, _i)
 		local v = _self[_i]
 
 		if ffi.istype (i16_t, v) then
-			return v
+			return tonumber (v)
 		elseif type (v) == "string" then
 			if #v ~= ffi.sizeof (i16_t) then
 				error ("field size not equal to " .. ffi.sizeof (i16_t))
 			end
 
-			return i16_t (ffi.cast (i16p_t, v)[0])
+			return ffi.cast (i16p_t, v)[0]
 		else
 			error ("not allowed datatype " .. type (v))
 		end
 	end,
 
 	--
-	-- Значение 32-битного поля со знаком
+	-- Значение 32-битного поля со знаком в виде числа (тип number)
 	--
 	i32field = function (_self, _i)
 		local v = _self[_i]
 
 		if ffi.istype (i32_t, v) then
-			return v
+			return tonumber (v)
 		elseif type (v) == "string" then
 			if #v ~= ffi.sizeof (i32_t) then
 				error ("field size not equal to " .. ffi.sizeof (i32_t))
 			end
 
-			return i32_t (ffi.cast (i32p_t, v)[0])
+			return ffi.cast (i32p_t, v)[0]
 		else
 			error ("not allowed datatype " .. type (v))
 		end
 	end,
 
 	--
-	-- Значение 64-битного поля со знаком
+	-- Значение 64-битного поля со знаком в виде CDATA
 	--
 	i64field = function (_self, _i)
 		local v = _self[_i]
@@ -415,7 +415,10 @@ local __tuple_table_op = {
 	--
 	-- Значение числового поля в виде числа LUA
 	--
-	-- ВНИМАНИЕ!!! Все поля интерпретируются как беззнаковые целые
+	-- ВНИМАНИЕ!!! Все поля интерпретируются как целые числа и возвращаются как
+	--             тип number кроме 64-х битных полей, которые возвращаются как
+	--             CDATA без преобразования. При преобразовании полей типа
+	--             string они интерпретируются как беззнаковые целые числа
 	--
 	numfield = function (_self, _i)
 		local v = _self[_i]
@@ -438,11 +441,11 @@ local __tuple_table_op = {
 			return v
 		elseif type (v) == "string" then
 			if #v == ffi.sizeof (u8_t) then
-				return tonumber (ffi.cast (u8p_t, v)[0])
+				return ffi.cast (u8p_t, v)[0]
 			elseif #v == ffi.sizeof (u16_t) then
-				return tonumber (ffi.cast (u16p_t, v)[0])
+				return ffi.cast (u16p_t, v)[0]
 			elseif #v == ffi.sizeof (u32_t) then
-				return tonumber (ffi.cast (u32p_t, v)[0])
+				return ffi.cast (u32p_t, v)[0]
 			elseif #v == ffi.sizeof (u64_t) then
 				return ffi.cast (u64p_t, v)[0]
 			else
@@ -719,7 +722,7 @@ local __tuple_const_op = {
 	end,
 
 	--
-	-- Значение 8-битного поля
+	-- Значение 8-битного поля в виде числа (тип number)
 	--
 	u8field = function (_self, _i)
 		local data, len = _self:ptrfield (_i)
@@ -728,11 +731,11 @@ local __tuple_const_op = {
 			error ("field size not equal to " .. ffi.sizeof (u8_t))
 		end
 
-		return u8_t (ffi.cast (u8p_t, data)[0])
+		return ffi.cast (u8p_t, data)[0]
 	end,
 
 	--
-	-- Значение 16-битного поля
+	-- Значение 16-битного поля в виде числа (тип number)
 	--
 	u16field = function (_self, _i)
 		local data, len = _self:ptrfield (_i)
@@ -741,11 +744,11 @@ local __tuple_const_op = {
 			error ("field size not equal to " .. ffi.sizeof (u16_t))
 		end
 
-		return u16_t (ffi.cast (u16p_t, data)[0])
+		return ffi.cast (u16p_t, data)[0]
 	end,
 
 	--
-	-- Значение 32-битного поля
+	-- Значение 32-битного поля в виде числа (тип number)
 	--
 	u32field = function (_self, _i)
 		local data, len = _self:ptrfield (_i)
@@ -754,11 +757,11 @@ local __tuple_const_op = {
 			error ("field size not equal to " .. ffi.sizeof (u32_t))
 		end
 
-		return u32_t (ffi.cast (u32p_t, data)[0])
+		return ffi.cast (u32p_t, data)[0]
 	end,
 
 	--
-	-- Значение 64-битного поля
+	-- Значение 64-битного поля в виде CDATA
 	--
 	u64field = function (_self, _i)
 		local data, len = _self:ptrfield (_i)
@@ -767,11 +770,11 @@ local __tuple_const_op = {
 			error ("field size not equal to " .. ffi.sizeof (u64_t))
 		end
 
-		return u64_t (ffi.cast (u64p_t, data)[0])
+		return ffi.cast (u64p_t, data)[0]
 	end,
 
 	--
-	-- Значение 8-битного поля со знаком
+	-- Значение 8-битного поля со знаком в виде числа (тип number)
 	--
 	i8field = function (_self, _i)
 		local data, len = _self:ptrfield (_i)
@@ -780,11 +783,11 @@ local __tuple_const_op = {
 			error ("field size not equal to " .. ffi.sizeof (i8_t))
 		end
 
-		return i8_t (ffi.cast (i8p_t, data)[0])
+		return ffi.cast (i8p_t, data)[0]
 	end,
 
 	--
-	-- Значение 16-битного поля со знаком
+	-- Значение 16-битного поля со знаком в виде числа (тип number)
 	--
 	i16field = function (_self, _i)
 		local data, len = _self:ptrfield (_i)
@@ -793,11 +796,11 @@ local __tuple_const_op = {
 			error ("field size not equal to " .. ffi.sizeof (i16_t))
 		end
 
-		return i16_t (ffi.cast (i16p_t, data)[0])
+		return ffi.cast (i16p_t, data)[0]
 	end,
 
 	--
-	-- Значение 32-битного поля со знаком
+	-- Значение 32-битного поля со знаком в виде числа (тип number)
 	--
 	i32field = function (_self, _i)
 		local data, len = _self:ptrfield (_i)
@@ -806,11 +809,11 @@ local __tuple_const_op = {
 			error ("field size not equal to " .. ffi.sizeof (i32_t))
 		end
 
-		return i32_t (ffi.cast (i32p_t, data)[0])
+		return ffi.cast (i32p_t, data)[0]
 	end,
 
 	--
-	-- Значение 64-битного поля со знаком
+	-- Значение 64-битного поля со знаком в виде CDATA
 	--
 	i64field = function (_self, _i)
 		local data, len = _self:ptrfield (_i)
@@ -819,23 +822,25 @@ local __tuple_const_op = {
 			error ("field size not equal to " .. ffi.sizeof (i64_t))
 		end
 
-		return i64_t (ffi.cast (i64p_t, data)[0])
+		return ffi.cast (i64p_t, data)[0]
 	end,
 
 	--
 	-- Значение числового поля в виде числа LUA
 	--
-	-- ВНИМАНИЕ!!! Все поля интерпретируются как беззнаковые целые
+	-- ВНИМАНИЕ!!! Все поля интерпретируются как беззнаковые целые числа и
+	--             возвращаются как тип number кроме 64-х битных полей, которые
+	--             возвращаются как CDATA без преобразования
 	--
 	numfield = function (_self, _i)
 		local data, len = _self:ptrfield (_i)
 
 		if len == ffi.sizeof (u8_t) then
-			return tonumber (ffi.cast (u8p_t, _data)[0])
+			return ffi.cast (u8p_t, data)[0]
 		elseif len == ffi.sizeof (u16_t) then
-			return tonumber (ffi.cast (u16p_t, data)[0])
+			return ffi.cast (u16p_t, data)[0]
 		elseif len == ffi.sizeof (u32_t) then
-			return tonumber (ffi.cast (u32p_t, data)[0])
+			return ffi.cast (u32p_t, data)[0]
 		elseif len == ffi.sizeof (u64_t) then
 			return ffi.cast (u64p_t, data)[0]
 		else

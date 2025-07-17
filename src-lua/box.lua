@@ -241,14 +241,14 @@ for _, v in pairs{"add", "replace", "delete", "update"} do
 	-- Операция с возвратом результата (flags = BOX_RETURN_TUPLE (1))
 	--
 	__osp_op[v .. "_ret"] = function (_self, ...)
-		return _self.__object (blb._dispatch (op (_self.__base, 1, _self.n, ...)), _self.__base)
+		return _self.__object (blb._dispatch (op (_self, 1, ...)), _self.__base)
 	end
 
 	--
 	-- Операция без возврата результата
 	--
 	__osp_op[v .. "_noret"] = function (_self, ...)
-		blb._dispatch (op (_self.__base, 0, _self.n, ...))
+		blb._dispatch (op (_self, 0, ...))
 	end
 end
 

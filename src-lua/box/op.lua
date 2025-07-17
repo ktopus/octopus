@@ -28,29 +28,50 @@ local op = {
 --
 -- Записать в буфер переменную в соответствии с её типом
 --
-local function packfield (_b, _v, _i)
+-- Если типом переменной для упаковки является число, то упаковываем её
+-- с использованием дополнительного типа. Это позволяет меньше заботиться
+-- о преобразованиях типов переменных при задании ключей в операциях
+-- удаления и обновления
+--
+local function packfield (_b, _v, _i, _type)
 	if _i == nil then
 		_i = "-"
 	end
 
-	if ffi.istype (u8_t, _v) then
-		_b:field_u8 (_v)
-	elseif ffi.istype (u16_t, _v) then
-		_b:field_u16 (_v)
-	elseif ffi.istype (u32_t, _v) then
-		_b:field_u32 (_v)
-	elseif ffi.istype (u64_t, _v) then
-		_b:field_u64 (_v)
-	elseif ffi.istype (i8_t, _v) then
+	if ffi.istype (i8_t, _v) then
 		_b:field_i8 (_v)
+	elseif ffi.istype (u8_t, _v) then
+		_b:field_u8 (_v)
 	elseif ffi.istype (i16_t, _v) then
 		_b:field_i16 (_v)
+	elseif ffi.istype (u16_t, _v) then
+		_b:field_u16 (_v)
 	elseif ffi.istype (i32_t, _v) then
 		_b:field_i32 (_v)
+	elseif ffi.istype (u32_t, _v) then
+		_b:field_u32 (_v)
 	elseif ffi.istype (i64_t, _v) then
 		_b:field_i64 (_v)
+	elseif ffi.istype (u64_t, _v) then
+		_b:field_u64 (_v)
 	elseif type (_v) == "string" then
 		_b:field (_v)
+	elseif type (_v) == "number" then
+		if _type == ffi.C.SNUM8 then
+			_b:field_i8 (_v)
+		elseif _type == ffi.C.UNUM8 then
+			_b:field_u8 (_v)
+		elseif _type == ffi.C.SNUM16 then
+			_b:field_i16 (_v)
+		elseif _type == ffi.C.UNUM16 then
+			_b:field_u16 (_v)
+		elseif _type == ffi.C.SNUM32 then
+			_b:field_i32 (_v)
+		elseif _type == ffi.C.UNUM32 then
+			_b:field_u32 (_v)
+		else
+			error ("not allowed datatype [" .. _i .. "] = '" .. type (_v) .. "'")
+		end
 	else
 		error ("not allowed datatype [" .. _i .. "] = '" .. type (_v) .. "'")
 	end
@@ -59,115 +80,117 @@ end
 --
 -- Упаковать параметры операции добавления/замены записи
 --
-local function insert (_flags, _n, ...)
-	assert (_n ~= nil)
+local function insert (_osp, _flags, ...)
+	assert (_osp ~= nil)
 
-	local req = tbf.rwnew ()
-	req:u32 (_n)
-	req:u32 (_flags)
+	local b = tbf.rwnew ()
+	b:u32 (_osp.n)
+	b:u32 (_flags)
 
 	if (select ('#', ...) == 1) and (type (select (1, ...)) == "table") then
 		local t = select (1, ...)
-		req:u32 (#t)
+		b:u32 (#t)
 		for i, v in ipairs (t) do
-			packfield (req, v, i)
+			packfield (b, v, i)
 		end
 	else
-		req:u32 (select ('#', ...))
+		b:u32 (select ('#', ...))
 		for i = 1, select ('#', ...) do
-			packfield (req, select (i, ...), i)
+			packfield (b, select (i, ...), i)
 		end
 	end
 
-	return op.INSERT, req:pack ()
+	return op.INSERT, b:pack ()
 end
 
 --
 -- Упаковать ключ
 --
-local function key (_p, _key)
+local function packkey (_b, _ix, _key)
+	assert (_b   ~= nil)
+	assert (_ix  ~= nil)
+	assert (_key ~= nil)
+
 	if type (_key) == "table" then
-		_p:u32 (#_key)
+		_b:u32 (#_key)
 		for i, v in ipairs (_key) do
-			packfield (_p, v, i)
+			packfield (_b, v, i, _ix.__conf.field[i - 1].type)
 		end
 	else
-		_p:u32 (1)
-		packfield (_p, _key, 1)
+		_b:u32 (1)
+		packfield (_b, _key, 1, _ix.__conf.field[0].type)
 	end
 end
 
 --
 -- Упаковать операцию изменения записи
 --
--- Поскольку нумерация полей идёт начиная с 1, то
---
-local function mop (_base, _req, _op)
+local function mop (_b, _osp, _op)
 	assert (_op[1] > 0)
 
-	_req:u32 (_op[1] - _base)
+	_b:u32 (_op[1] - _osp.__base)
 	if (_op[2] == "set") then
-		_req:u8 (0)
-		packfield (_req, _op[3], 3)
+		_b:u8 (0)
+		packfield (_b, _op[3], 3)
 	elseif (_op[2] == "set16") then
-		_req:u8 (0)
-		_req:field_u16 (_op[3])
+		_b:u8 (0)
+		_b:field_u16 (_op[3])
 	elseif (_op[2] == "set32") then
-		_req:u8 (0)
-		_req:field_u32 (_op[3])
+		_b:u8 (0)
+		_b:field_u32 (_op[3])
 	elseif (_op[2] == "set64") then
-		_req:u8 (0)
-		_req:field_u64 (_op[3])
+		_b:u8 (0)
+		_b:field_u64 (_op[3])
 	elseif (_op[2] == "add") then
-		_req:u8 (1)
-		_req:field_u32 (_op[3])
+		_b:u8 (1)
+		_b:field_u32 (_op[3])
 	elseif (_op[2] == "and") then
-		_req:u8 (2)
-		_req:field_u32 (_op[3])
+		_b:u8 (2)
+		_b:field_u32 (_op[3])
 	elseif (_op[2] == "or") then
-		_req:u8 (3)
-		_req:field_u32 (_op[3])
+		_b:u8 (3)
+		_b:field_u32 (_op[3])
 	elseif (_op[2] == "xor") then
-		_req:u8 (4)
-		_req:field_u32 (_op[3])
+		_b:u8 (4)
+		_b:field_u32 (_op[3])
 	elseif (_op[2] == "add16") then
-		_req:u8 (1)
-		_req:field_u16 (_op[3])
+		_b:u8 (1)
+		_b:field_u16 (_op[3])
 	elseif (_op[2] == "and16") then
-		_req:u8 (2)
-		_req:field_u16 (_op[3])
+		_b:u8 (2)
+		_b:field_u16 (_op[3])
 	elseif (_op[2] == "or16") then
-		_req:u8 (3)
-		_req:field_u16 (_op[3])
+		_b:u8 (3)
+		_b:field_u16 (_op[3])
 	elseif (_op[2] == "xor16") then
-		_req:u8 (4)
-		_req:field_u16 (_op[3])
+		_b:u8 (4)
+		_b:field_u16 (_op[3])
 	elseif (_op[2] == "add32") then
-		_req:u8 (1)
-		_req:field_u32 (_op[3])
+		_b:u8 (1)
+		_b:field_u32 (_op[3])
 	elseif (_op[2] == "and32") then
-		_req:u8 (2)
-		_req:field_u32 (_op[3])
+		_b:u8 (2)
+		_b:field_u32 (_op[3])
 	elseif (_op[2] == "or32") then
-		_req:u8 (3)
-		_req:field_u32 (_op[3])
+		_b:u8 (3)
+		_b:field_u32 (_op[3])
 	elseif (_op[2] == "xor32") then
-		_req:u8 (4)
-		_req:field_u32 (_op[3])
+		_b:u8 (4)
+		_b:field_u32 (_op[3])
 	elseif (_op[2] == "add64") then
-		_req:u8 (1)
-		_req:field_u64 (_op[3])
+		_b:u8 (1)
+		_b:field_u64 (_op[3])
 	elseif (_op[2] == "and64") then
-		_req:u8 (2)
-		_req:field_u64 (_op[3])
+		_b:u8 (2)
+		_b:field_u64 (_op[3])
 	elseif (_op[2] == "or64") then
-		_req:u8 (3)
-		_req:field_u64 (_op[3])
+		_b:u8 (3)
+		_b:field_u64 (_op[3])
 	elseif (_op[2] == "xor64") then
-		_req:u8 (4)
-		_req:field_u64 (_op[3])
+		_b:u8 (4)
+		_b:field_u64 (_op[3])
 	elseif (_op[2] == "splice") then
-		_req:u8(5)
+		_b:u8(5)
 		local s = tbf.rwnew ()
 		if _op[3] then
 			s:field_u32 (_op[3])
@@ -180,13 +203,13 @@ local function mop (_base, _req, _op)
 			s:u8 (0)
 		end
 		packfield (s, op[5], 5)
-		_req:field_raw (s:pack ())
+		_b:field_raw (s:pack ())
 	elseif (_op[2] == "delete") then
-		_req:u8 (6)
-		_req:u8 (0)
+		_b:u8 (6)
+		_b:u8 (0)
 	elseif (_op[2] == "insert") then
-		_req:u8 (7)
-		packfield (_req, _op[3], 3)
+		_b:u8 (7)
+		packfield (_b, _op[3], 3)
 	end
 end
 
@@ -195,8 +218,8 @@ end
 --
 -- _flags == 1 => return tuple
 --
-function __M.replace (_base, _flags, _n, ...)
-	return insert (_flags, _n, ...)
+function __M.replace (_osp, _flags, ...)
+	return insert (_osp, _flags, ...)
 end
 
 --
@@ -204,57 +227,57 @@ end
 --
 -- _flags == 3 => return tuple + add tuple flags
 --
-function __M.add (_base, _flags, _n, ...)
-	return insert (bit.bor (_flags, 2), _n, ...)
+function __M.add (_osp, _flags, ...)
+	return insert (_osp, bit.bor (_flags, 2), ...)
 end
 
 --
 -- Операция удаления записи
 --
-function __M.delete (_base, _flags, _n, _key)
-	assert (_n ~= nil)
+function __M.delete (_osp, _flags, _key)
+	assert (_osp ~= nil)
 
-	local req = tbf.rwnew ()
-	req:u32 (_n)
-	req:u32 (_flags)
-	key (req, _key)
+	local b = tbf.rwnew ()
+	b:u32 (_osp.n)
+	b:u32 (_flags)
+	packkey (b, _osp:index (0), _key)
 
-	return op.DELETE, req:pack ()
+	return op.DELETE, b:pack ()
 end
 
 --
 -- Операция обновления полей записи
 --
-function __M.update (_base, _flags, _n, _key, ...)
-	assert (_n ~= nil)
+function __M.update (_osp, _flags, _key, ...)
+	assert (_osp ~= nil)
 
 	local tabarg = nil
 	local nmops  = select ('#', ...)
 	if nmops == 1 then
 		local arg = select (1, ...)
-		if type (arg[1]) == 'table' then
+		if type (arg[1]) == "table" then
 			tabarg = arg
 			nmops  = #arg
 		end
 	end
 
-	local req = tbf.rwnew ()
-	req:u32 (_n)
-	req:u32 (_flags)
-	key (req, _key)
+	local b = tbf.rwnew ()
+	b:u32 (_osp.n)
+	b:u32 (_flags)
+	packkey (b, _osp:index (0), _key)
 
-	req:u32 (nmops)
+	b:u32 (nmops)
 	if tabarg then
 		for _, op in ipairs (tabarg) do
-			mop (_base, req, op)
+			mop (b, _osp, op)
 		end
 	else
 		for k = 1, nmops do
-			mop (_base, req, select (k, ...))
+			mop (b, _osp, select (k, ...))
 		end
 	end
 
-	return op.UPDATE_FIELDS, req:pack ()
+	return op.UPDATE_FIELDS, b:pack ()
 end
 
 --
