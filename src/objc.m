@@ -167,82 +167,90 @@ alloc
 alloc:(size_t)_add
 {
 	Class class = (Class)self;
-	Error* o = calloc (1, class_getInstanceSize (class) + _add);
-	object_setClass (o, class);
-	return o;
-}
-
-+(id)
-with_reason: (const char*) reason
-{
-	Class class = (Class)self;
-	size_t len = strlen(reason);
-	Error *err = [[class alloc: len+1] init];
-	err->reason = (char*)err + class_getInstanceSize(class);
-	memcpy(err->reason, reason, len);
-	err->reason[len] = 0;
+	Error* err = calloc (1, class_getInstanceSize (class) + _add);
+	object_setClass (err, class);
 	return err;
 }
 
 +(id)
-with_format: (const char*) format, ...
+with_reason:(const char*)_reason
 {
 	Class class = (Class)self;
+	size_t len = strlen (_reason);
+	Error* err = [[class alloc:len + 1] init];
+	err->reason = (char*)err + class_getInstanceSize (class);
+	memcpy (err->reason, _reason, len);
+	err->reason[len] = '\0';
+	return err;
+}
+
++(id)
+with_format:(const char*)_format, ...
+{
+	Class class = (Class)self;
+
 	int len;
 	va_list ap;
-	va_start(ap, format);
-	len = vsnprintf(NULL, 0, format, ap);
-	assert(len >= 0);
-	va_end(ap);
+	va_start (ap, _format);
+	len = vsnprintf (NULL, 0, _format, ap);
+	assert (len >= 0);
+	va_end (ap);
 
-	Error *err = [[class alloc: len+1] init];
-	err->reason = (char*)err + class_getInstanceSize(class);
+	Error* err = [[class alloc:len + 1] init];
+	err->reason = (char*)err + class_getInstanceSize (class);
 
-	va_start(ap, format);
-	vsnprintf(err->reason, len+1, format, ap);
-	va_end(ap);
+	va_start (ap, _format);
+	vsnprintf (err->reason, len + 1, _format, ap);
+	va_end (ap);
 	return err;
 }
 
 +(id)
-with_backtrace: (const char *)backtrace
-	format: (const char*) format, ...
+with_backtrace:(const char*)_backtrace format:(const char*)_format, ...
 {
 	Class class = (Class)self;
-	size_t blen = strlen(backtrace);
+
+	size_t blen = strlen (_backtrace);
+
 	int rlen;
 	va_list ap;
-	va_start(ap, format);
-	rlen = vsnprintf(NULL, 0, format, ap);
-	assert(rlen >= 0);
-	va_end(ap);
+	va_start (ap, _format);
+	rlen = vsnprintf (NULL, 0, _format, ap);
+	assert (rlen >= 0);
+	va_end (ap);
 
-	Error *err = [[class alloc: blen+rlen+2] init];
-	err->reason = (char*)err + class_getInstanceSize(class);
+	Error* err = [[class alloc:blen + rlen + 2] init];
+	err->reason = (char*)err + class_getInstanceSize (class);
 	err->backtrace = err->reason + rlen + 1;
 
-	va_start(ap, format);
-	vsnprintf(err->reason, rlen+1, format, ap);
-	va_end(ap);
-	memcpy(err->backtrace, backtrace, blen);
-	err->backtrace[blen] = 0;
+	va_start (ap, _format);
+	vsnprintf (err->reason, rlen + 1, _format, ap);
+	va_end (ap);
+
+	memcpy (err->backtrace, _backtrace, blen);
+	err->backtrace[blen] = '\0';
+
 	return err;
 }
 
 +(id)
-with_backtrace: (const char *)backtrace
-	reason: (const char*)reason;
+with_backtrace:(const char*)_backtrace reason:(const char*)_reason;
 {
 	Class class = (Class)self;
-	size_t blen = strlen(backtrace);
-	size_t rlen = strlen(reason);
-	Error *err = [[class alloc: blen+rlen+2] init];
-	err->reason = (char*)err + class_getInstanceSize(class);
+
+	size_t blen = strlen(_backtrace);
+	size_t rlen = strlen(_reason);
+
+	Error* err = [[class alloc:blen + rlen + 2] init];
+	err->reason = (char*)err + class_getInstanceSize (class);
 	err->backtrace = err->reason + rlen + 1;
-	memcpy(err->reason, reason, rlen);
-	err->reason[rlen] = 0;
-	memcpy(err->backtrace, backtrace, blen);
-	err->backtrace[blen] = 0;
+
+	memcpy (err->reason, _reason, rlen);
+	err->reason[rlen] = '\0';
+
+	memcpy (err->backtrace, _backtrace, blen);
+	err->backtrace[blen] = '\0';
+
 	return err;
 }
 

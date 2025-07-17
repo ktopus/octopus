@@ -176,17 +176,17 @@ size_t class_getInstanceSize (Class);
 		const char* file;
 	}
 
-	+(id)alloc;
-	+(id)alloc: (size_t)_add;
-	+(id)with_reason:(const char*)reason;
-	+(id)with_format:(const char*)format, ...;
-	+(id)with_backtrace:(const char*)backtrace reason:(const char*)reason;
-	+(id)with_backtrace:(const char*)backtrace format:(const char*)format, ...;
+	+(id) alloc;
+	+(id) alloc: (size_t)_add;
+	+(id) with_reason:(const char*)_reason;
+	+(id) with_format:(const char*)_format, ...;
+	+(id) with_backtrace:(const char*)_backtrace reason:(const char*)_reason;
+	+(id) with_backtrace:(const char*)_backtrace format:(const char*)_format, ...;
 
-	-(id)init_line:(unsigned)_line file:(const char*)_file;
-	-(const char*)reason;
-	-(const char*)backtrace;
-	-(const char*)file;
+	-(id) init_line:(unsigned)_line file:(const char*)_file;
+	-(const char*) reason;
+	-(const char*) backtrace;
+	-(const char*) file;
 	-(unsigned) line;
 @end
 

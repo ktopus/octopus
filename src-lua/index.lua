@@ -150,6 +150,10 @@ local function packfield (_node, _type, _offt, _v)
 		end
 		f.u64 = _v
 	elseif _type == ffi.C.STRING then
+		if type (_v) ~= "string" then
+			error ("not allowed data type " .. type (_v))
+		end
+
 		ffi.C.set_str_field (f, #_v, _v)
 	else
 		error ("unknown field type " .. _type)
