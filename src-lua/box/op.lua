@@ -33,45 +33,48 @@ local op = {
 -- о преобразованиях типов переменных при задании ключей в операциях
 -- удаления и обновления
 --
+-- Проверку типов ведём от наиболее часто на практике встречающихся случаев
+-- к наиболее редким для ускорения упаковки
+--
 local function packfield (_b, _v, _i, _type)
 	if _i == nil then
 		_i = "-"
 	end
 
-	if ffi.istype (i8_t, _v) then
-		_b:field_i8 (_v)
-	elseif ffi.istype (u8_t, _v) then
-		_b:field_u8 (_v)
-	elseif ffi.istype (i16_t, _v) then
-		_b:field_i16 (_v)
-	elseif ffi.istype (u16_t, _v) then
-		_b:field_u16 (_v)
-	elseif ffi.istype (i32_t, _v) then
-		_b:field_i32 (_v)
-	elseif ffi.istype (u32_t, _v) then
-		_b:field_u32 (_v)
-	elseif ffi.istype (i64_t, _v) then
-		_b:field_i64 (_v)
-	elseif ffi.istype (u64_t, _v) then
-		_b:field_u64 (_v)
-	elseif type (_v) == "string" then
-		_b:field (_v)
-	elseif type (_v) == "number" then
-		if _type == ffi.C.SNUM8 then
-			_b:field_i8 (_v)
-		elseif _type == ffi.C.UNUM8 then
-			_b:field_u8 (_v)
+	if type (_v) == "number" then
+		if _type == ffi.C.SNUM32 then
+			_b:field_i32 (_v)
+		elseif _type == ffi.C.UNUM32 then
+			_b:field_u32 (_v)
 		elseif _type == ffi.C.SNUM16 then
 			_b:field_i16 (_v)
 		elseif _type == ffi.C.UNUM16 then
 			_b:field_u16 (_v)
-		elseif _type == ffi.C.SNUM32 then
-			_b:field_i32 (_v)
-		elseif _type == ffi.C.UNUM32 then
-			_b:field_u32 (_v)
+		elseif _type == ffi.C.SNUM8 then
+			_b:field_i8 (_v)
+		elseif _type == ffi.C.UNUM8 then
+			_b:field_u8 (_v)
 		else
 			error ("not allowed datatype [" .. _i .. "] = '" .. type (_v) .. "'")
 		end
+	elseif type (_v) == "string" then
+		_b:field (_v)
+	elseif ffi.istype (i64_t, _v) then
+		_b:field_i64 (_v)
+	elseif ffi.istype (u64_t, _v) then
+		_b:field_u64 (_v)
+	elseif ffi.istype (i32_t, _v) then
+		_b:field_i32 (_v)
+	elseif ffi.istype (u32_t, _v) then
+		_b:field_u32 (_v)
+	elseif ffi.istype (i16_t, _v) then
+		_b:field_i16 (_v)
+	elseif ffi.istype (u16_t, _v) then
+		_b:field_u16 (_v)
+	elseif ffi.istype (i8_t, _v) then
+		_b:field_i8 (_v)
+	elseif ffi.istype (u8_t, _v) then
+		_b:field_u8 (_v)
 	else
 		error ("not allowed datatype [" .. _i .. "] = '" .. type (_v) .. "'")
 	end

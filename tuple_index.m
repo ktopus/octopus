@@ -198,7 +198,7 @@ box_tuple_gen_dtor (struct tnt_object* _o, struct index_node* _n, void* _arg)
 			//
 			// Заполняем очередную часть ключа индекса
 			//
-			gen_set_field ((void*)&_n->key + field->offset, field->type, size, data);
+			gen_set_field ((union index_field*)(_n->bytes + field->offset), field->type, size, data);
 
 			//
 			// Переходим к следующему полю индекса

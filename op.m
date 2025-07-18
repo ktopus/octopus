@@ -1576,7 +1576,7 @@ process_select (struct net_wbuf* _wbuf, Index<BasicIndex>* _idx, u32 _limit, u32
 	// в случае его обхода по неполному совпадению количества полей ключа в
 	// запросе с ключом индекса
 	//
-	index_cmp cmp = NULL;
+	index_cmp_t cmp = NULL;
 	if (!is_hash)
 		cmp = [(Tree*)_idx compare];
 

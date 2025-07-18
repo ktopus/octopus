@@ -445,8 +445,6 @@ box_idx_print_dups_obj (void* _vargs, struct tnt_object* _a, struct tnt_object* 
 
 /**
  * @brief Функция вывода информации о найденных дубликатах в лог
- *
- * Вариант для функции предварительной сортировки узлов.
  */
 static void
 box_idx_print_dups_nodes (void* _vargs, struct index_node* _a, struct index_node* _b, uint32_t _pos _unused_)
@@ -498,7 +496,7 @@ build_secondary (struct object_space* _osp)
 	//
 	// Разделяем все вторичные индексы на древовидные и остальные, поскольку
 	// для древовидных индексов можно использовать более быстрый способ
-	// построения индекса с предварительной сортировкой узлов
+	// построения индекса с предварительной сортировкой объектов по ключам
 	//
 	for (int i = 1; i < MAX_IDX; ++i)
 	{
@@ -547,17 +545,17 @@ build_secondary (struct object_space* _osp)
 			// Резервируем память под все объекты таблицы даже для частичных
 			// индексов, так проще. Подсчёт реального количества объектов,
 			// подходящих под условие включения в частичный индекс сделаем
-			// одновременно с инициализацией соответствующих узлов
+			// одновременно с генерацией ключей объектов
 			//
 			void* nodes = xmalloc (ntuples*trees[i]->node_size);
 
 			//
-			// Число инициализированных узлов
+			// Число сгенерированных ключей
 			//
 			u32 t = 0;
 
 			//
-			// Инициализируем массив узлов индекса
+			// Генерируем массив ключей индекса
 			//
 			struct tnt_object* obj = NULL;
 			[pk iterator_init];
@@ -569,17 +567,17 @@ build_secondary (struct object_space* _osp)
 				if (tuple_match (&trees[i]->conf, obj))
 				{
 					//
-					// Узел индекса для инициализации
+					// Ключ объекта
 					//
 					struct index_node* node = nodes + t*trees[i]->node_size;
 
 					//
-					// Инициализация узла
+					// Генерация ключа объекта
 					//
 					trees[i]->dtor (obj, node, trees[i]->dtor_arg);
 
 					//
-					// Число инициализированных узлов
+					// Число сгенерированных ключей
 					//
 					++t;
 				}
@@ -591,14 +589,15 @@ build_secondary (struct object_space* _osp)
 			struct PrintDupArgs args = {.space = _osp->n, .index = trees[i]->conf.n};
 
 			//
-			// Сортируем массив узлов индекса по возрастанию. При нахождении
-			// дубликатов выводим их в лог и завершаем работу программы
+			// Сортируем массив ключей индекса. При нахождении дубликатов выводим
+			// их в лог и завершаем работу программы
 			//
 			if (![trees[i] sort_nodes:nodes count:ntuples onduplicate:box_idx_print_dups_nodes arg:(void*)&args])
 				panic ("duplicate tuples found, see logs for details");
 
 			//
-			// Строим индексы по массиву предварительно отсортированных узлов
+			// Строим индекс по массиву предварительно сгенерированных
+			// и отсортированных ключей
 			//
 			[trees[i] set_sorted_nodes:nodes count:t];
 		}

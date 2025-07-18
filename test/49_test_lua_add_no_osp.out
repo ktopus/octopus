@@ -23,7 +23,7 @@ stack traceback:
 	[C]: in function 'error'
 	mod/box/src-lua/box.lua:292: in function 'object_space'
 	box_init.lua:4: in function 'proc'
-	mod/box/src-lua/box.lua:858: in function <mod/box/src-lua/box.lua:834>'}
+	mod/box/src-lua/box.lua:873: in function <mod/box/src-lua/box.lua:849>'}
 # box.select("foo1", "foo2", "foo3")
 Failed with: {code: 0x202, message: 'object_space 0 is not exists'}
 # box.create_object_space(0, {:index=>{:type=>:HASH, :unique=>1, :field_0=>{:type=>:STRING, :index=>0}}})
