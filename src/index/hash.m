@@ -1,48 +1,17 @@
-/*
- * Copyright (C) 2010, 2011, 2012, 2013, 2014 Mail.RU
- * Copyright (C) 2010, 2011, 2012, 2013, 2014 Yuriy Vostrikov
+/**
+ * @file
+ * @brief Реализация хэш-индексов
+ * @author Yuriy Vostrikov
+ * @author Sergey N. Yatskevich <syatskevich@mail.ru>
  *
- * Redistribution and use in source and binary forms, with or without
- * modification, are permitted provided that the following conditions
- * are met:
- * 1. Redistributions of source code must retain the above copyright
- *    notice, this list of conditions and the following disclaimer.
- * 2. Redistributions in binary form must reproduce the above copyright
- *    notice, this list of conditions and the following disclaimer in the
- *    documentation and/or other materials provided with the distribution.
- *
- * THIS SOFTWARE IS PROVIDED BY AUTHOR AND CONTRIBUTORS ``AS IS'' AND
- * ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
- * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
- * ARE DISCLAIMED.  IN NO EVENT SHALL AUTHOR OR CONTRIBUTORS BE LIABLE
- * FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
- * DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS
- * OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
- * HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
- * LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY
- * OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
- * SUCH DAMAGE.
+ * @copyright Mail.RU
  */
 #include <third_party/qsort_arg.h>
 
 #include <util.h>
-#include <fiber.h>
-#include <iproto.h>
 #include <index.h>
 #include <pickle.h>
 
-//
-// All hashes use same layout
-// {
-//     mh_val_t obj;
-//     mh_key_t key;
-// }
-//
-
-//
-// FIXME: при включении этой опции при активной модификации хэша в процессе
-//        инкрементального изменения размера возникает попытка изменить размер
-//        уже shadow хэша, что приводит к падению программы (сейчас на assert)
 //
 // Без этой опции на больших хэшах могут возникать тормоза на копировании
 // большого количества объектов
@@ -207,11 +176,11 @@ bytes                                                              \
  * @brief Прочитать заданный ключ как 32-х битное целое
  */
 static i32
-key2num32 (struct tbuf* _key, u32 _cardinality)
+key2num32 (struct tbuf* _key, u32 _c)
 {
 	assert (_key);
 
-	if (_cardinality != 1)
+	if (_c != 1)
 		index_raise ("hash cardinality must match key cardinality");
 
 	u32 ksize = read_varint32 (_key);
@@ -249,9 +218,9 @@ key2num32 (struct tbuf* _key, u32 _cardinality)
  * @brief Прочитать заданный ключ как 64-х битное целое
  */
 static i64
-key2num64 (struct tbuf* _key, u32 _cardinality)
+key2num64 (struct tbuf* _key, u32 _c)
 {
-	if (_cardinality != 1)
+	if (_c != 1)
 		index_raise ("hash cardinality must match key cardinality");
 
 	u32 ksize = read_varint32 (_key);
@@ -403,16 +372,25 @@ static const struct index_node* gen_hash_slot_key (const struct mh_gen_t* _h, co
 #define mh_arg_t                 GenHash*
 
 #define mh_slot_key(_h, _slot) gen_hash_slot_key (_h, _slot)
-#define mh_slot_key_eq(_h, _i, _key)                                                       \
-	({                                                                                     \
-		GenHash* hs = (_h)->arg;                                                           \
-		hs->dtor (tnt_ptr2obj (mh_slot (_h, _i)->ptr), &hs->search_pattern, hs->dtor_arg); \
-		hs->eq (_key, &hs->search_pattern, &hs->conf);                                     \
+#define mh_slot_key_eq(_h, _i, _key)                                           \
+	({                                                                         \
+		GenHash* hs = (_h)->arg;                                               \
+		struct index_node node_b;                                              \
+		hs->dtor (tnt_ptr2obj (mh_slot (_h, _i)->ptr), &node_b, hs->dtor_arg); \
+		hs->eq (_key, &node_b, &hs->conf);                                     \
 	})
 #define mh_slot_set_key(_h, _slot, _key)
 #define mh_hash(_h, _key) ({ gen_hash_node ((_key), &(_h)->arg->conf); })
 #include <mhash.h>
 
+/**
+ * @brief Ключ для заданного слота хэш-таблицы
+ *
+ * @warning Следует учитывать, что ключ генерируется во временном буфере
+ *          Index::node_a, поэтому он валиден только пока не сгенерирован
+ *          ключ для другого слота или пока этот буфер не был использован
+ *          для других целей.
+ */
 static const struct index_node*
 gen_hash_slot_key (const struct mh_gen_t* _h, const gen_slot_t* _slot)
 {
@@ -521,6 +499,7 @@ iterator_next
 
 		return tnt_ptr2obj (mh_gen_slot (h, iter++)->ptr);
 	}
+
 	return NULL;
 }
 
@@ -548,8 +527,8 @@ find_key:(struct tbuf*)_key cardinalty:(u32)_c
 	if (_c != conf.cardinality)
 		index_raise ("hash cardinality should match key cardinality");
 
-	init_pattern (_key, _c, &node_a, dtor_arg);
-	return [self find_node:&node_a];
+	init_pattern (_key, _c, &search_pattern, dtor_arg);
+	return [self find_node:&search_pattern];
 }
 
 -(void)
@@ -558,7 +537,7 @@ iterator_init_with_key:(struct tbuf*)_key cardinalty:(u32)_c
 	if (_c != conf.cardinality)
 		index_raise ("hash cardinality should match key cardinality");
 
-	init_pattern (_key, _c, &node_a, dtor_arg);
-	[self iterator_init_with_node:&node_a];
+	init_pattern (_key, _c, &search_pattern, dtor_arg);
+	[self iterator_init_with_node:&search_pattern];
 }
 @end

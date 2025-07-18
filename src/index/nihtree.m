@@ -277,7 +277,7 @@ iterator_next
 }
 
 - (struct tnt_object *)
-iterator_next_check:(index_cmp)check
+iterator_next_check:(index_cmp_t)check
 {
 	tnt_ptr *o;
 	while ((o = nihtree_iter_next(&iter))) {

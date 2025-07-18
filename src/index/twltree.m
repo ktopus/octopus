@@ -282,7 +282,7 @@ iterator_next
 }
 
 - (struct tnt_object *)
-iterator_next_check:(index_cmp)check
+iterator_next_check:(index_cmp_t)check
 {
 	struct index_node *r;
 	while ((r = twltree_iterator_next(&iter))) {
@@ -382,20 +382,29 @@ iterator_next
 	return r ? tnt_ptr2obj(*r) : NULL;
 }
 
-- (struct tnt_object *)
-iterator_next_check:(index_cmp)check
+-(struct tnt_object*)
+iterator_next_check:(index_cmp_t)check
 {
-	tnt_ptr *o;
-	while ((o = twltree_iterator_next(&iter))) {
-		static struct index_node node_b[8];
-		struct index_node *r = GET_NODE(tnt_ptr2obj(*o), node_b[0]);
-		switch (check(&search_pattern, r, self->dtor_arg)) {
-		case 0: return tnt_ptr2obj(*o);
-		case -1:
-		case 1: return NULL;
-		case 2: continue;
+	struct index_node node_b;
+
+	tnt_ptr* o;
+	while ((o = twltree_iterator_next (&iter)))
+	{
+		struct index_node* r = GET_NODE (tnt_ptr2obj (*o), node_b);
+		switch (check (&search_pattern, r, self->dtor_arg))
+		{
+			case 0:
+				return tnt_ptr2obj (*o);
+
+			case -1:
+			case 1:
+				return NULL;
+
+			case 2:
+				continue;
 		}
 	}
+
 	return NULL;
 }
 

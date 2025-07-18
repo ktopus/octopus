@@ -1,33 +1,15 @@
-/*
- * Copyright (C) 2010, 2011, 2012, 2013, 2014 Mail.RU
- * Copyright (C) 2010, 2011, 2012, 2013, 2014 Yuriy Vostrikov
- * Copyright (C) 2014 Sokolov Yurii
+/**
+ * @file
+ * @brief Реализация PHash
+ * @author Yuriy Vostrikov
+ * @author Yuriy Sokolov
+ * @author Sergey N. Yatskevich <syatskevich@mail.ru>
  *
- * Redistribution and use in source and binary forms, with or without
- * modification, are permitted provided that the following conditions
- * are met:
- * 1. Redistributions of source code must retain the above copyright
- *    notice, this list of conditions and the following disclaimer.
- * 2. Redistributions in binary form must reproduce the above copyright
- *    notice, this list of conditions and the following disclaimer in the
- *    documentation and/or other materials provided with the distribution.
- *
- * THIS SOFTWARE IS PROVIDED BY AUTHOR AND CONTRIBUTORS ``AS IS'' AND
- * ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
- * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
- * ARE DISCLAIMED.  IN NO EVENT SHALL AUTHOR OR CONTRIBUTORS BE LIABLE
- * FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
- * DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS
- * OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
- * HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
- * LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY
- * OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
- * SUCH DAMAGE.
+ * @copyright Mail.RU
  */
 #include <stdio.h>
 #include <stdlib.h>
 
-//#include <third_party/qsort_arg.h>
 #include <third_party/ptr_hash.h>
 #include <index.h>
 
@@ -52,14 +34,10 @@ hash_object32 (void* _h, void* _o)
 	PHash* h = _h;
 
 	struct tnt_object* o = (struct tnt_object*)_o;
-	h->dtor (o, &h->search_pattern, h->dtor_arg);
 
-	u64 s = 0xbada5515bad^h->search_pattern.key.u32;
-	s ^= s >> 11;
-	s ^= s >> 13;
-	s *= KNUTH_MULT;
-
-	return s;
+	struct index_node node_b;
+	h->dtor (o, &node_b, h->dtor_arg);
+	return hash_key32 (_h, (uintptr_t)&node_b);
 }
 
 static int
@@ -69,9 +47,10 @@ equal_key32 (void* _h, void* _o, u64 _key)
 
 	struct index_node* n = (struct index_node*)(uintptr_t)_key;
 	struct tnt_object* o = (struct tnt_object*)_o;
-	h->dtor (o, &h->search_pattern, h->dtor_arg);
 
-	return n->key.u32 == h->search_pattern.key.u32;
+	struct index_node node_b;
+	h->dtor (o, &node_b, h->dtor_arg);
+	return n->key.u32 == node_b.key.u32;
 }
 
 static u64
@@ -90,9 +69,10 @@ hash_object (void* _h, void* _o)
 	PHash* h = _h;
 
 	struct tnt_object* o = (struct tnt_object*)_o;
-	h->dtor (o, &h->search_pattern, h->dtor_arg);
 
-	return gen_hash_node (&h->search_pattern, &h->conf);
+	struct index_node node_b;
+	h->dtor (o, &node_b, h->dtor_arg);
+	return gen_hash_node (&node_b, &h->conf);
 }
 
 static int
@@ -102,9 +82,10 @@ equal_key (void* _h, void* _o, u64 _key)
 
 	struct index_node* n = (struct index_node*)(uintptr_t)_key;
 	struct tnt_object* o = (struct tnt_object*)_o;
-	h->dtor (o, &h->search_pattern, h->dtor_arg);
 
-	return h->eq (n, &h->search_pattern, &h->conf);
+	struct index_node node_b;
+	h->dtor (o, &node_b, h->dtor_arg);
+	return h->eq (n, &node_b, &h->conf);
 }
 
 static const struct ptr_hash_desc num32 =

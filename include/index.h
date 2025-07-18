@@ -116,6 +116,11 @@ enum index_type {
 };
 
 /**
+ * @brief Максимальное количество полей индекса
+ */
+#define MAX_INDEX_CARDINALITY (8)
+
+/**
  * @brief Конфигурация индекса
  */
 struct index_conf {
@@ -179,12 +184,12 @@ struct index_conf {
 	 * значению может быть получен только последовательным проходом по
 	 * всем предшестующим значениям.
 	 */
-	char fill_order[8];
+	char fill_order[MAX_INDEX_CARDINALITY];
 
 	/**
 	 * @brief Описание полей ключа
 	 */
-	struct index_field_desc field[8];
+	struct index_field_desc field[MAX_INDEX_CARDINALITY];
 };
 
 /**
@@ -192,13 +197,13 @@ struct index_conf {
  *
  * Обеспечивает хранение значений со специальной упаковкой строковых
  * значений, когда начальная часть строки хранится непосредственно в
- * ключе, а часть представляет собой указатель на оставщуюся часть
- * строки в памяти, распределённой объекту.
+ * ключе, а часть в памяти, распределённой объекту (при этом в ключе
+ * хранится указатель на эту часть).
  *
  * Все значения типов, размеры которых меньше sizeof (u32) хранятся
  * в 32-х битном поле с соответствующим знаком. Это нужно для того,
  * чтобы и значения упаковать с минимальным размером и обеспечить
- * оптимальное выравнивание поля в памяти.
+ * оптимальное выравнивание поля в памяти для скорости.
  *
  * Строки всегда представлены парой {длина, значение} для того, чтобы
  * в качестве ключа можно было использовать произвольные данные. Такая
@@ -216,7 +221,6 @@ union index_field {
 	u32 u32;
 	i64 i64;
 	u64 u64;
-	char chr[16]; /* for LuaJIT casts */
 	struct {
 		u32 prefix1;
 		u16 prefix2;
@@ -231,29 +235,44 @@ union index_field {
 
 /**
  * @brief Значение ключа и связанный с ним объект (или количество полей
- *        ключа)
+ *        ключа для ключей поиска)
+ *
+ * Нам нужно, чтобы список значений полей следовал сразу же после указателя
+ * на obj, поэтому задаём атрибут packed. На этом основано вычисление реального
+ * размера ключа для хранения в некоторых индексах.
  */
 struct index_node {
 	/**
 	 * @brief Указатель на объект или количество полей ключа
 	 *
 	 * Различение того, что именно хранит данное поле делается в предположении,
-	 * что адрес объекта всегда > 8. Поэтому при необходимости увеличении
-	 * максимального количества индексируемых полей следует быть очень
+	 * что адрес объекта всегда > MAX_INDEX_CARDINALITY. Поэтому при необходимости
+	 * увеличения максимального количества индексируемых полей следует быть очень
 	 * внимательным.
 	 */
 	struct tnt_object* obj;
 
 	/**
-	 * @brief Список значений полей ключа
+	 * @brief Массив значений полей ключа
 	 *
-	 * Для экономии памяти размер элемента в этом списке может меняться в
-	 * зависимости от типа. Конкретная позиция и размер элемента списка
-	 * определяются полями index_field_desc::offset и index_field_desc::type
-	 * в описании индекса.
+	 * Для экономии памяти размер поля ключа может меняться в зависимости от
+	 * типа. Конкретная позиция и тип поля заданы в index_field_desc::offset
+	 * и index_field_desc::type. Полный размер ключа определяется полем индекса
+	 * Index::node_size.
 	 */
-	union index_field key;
-};
+	union {
+		/**
+		 * @brief Упрощённый доступ к первому полю ключа
+		 */
+		union index_field key;
+
+		/**
+		 * @brief Память под максимальное количество полей ключа максимального
+		 *        размера
+		 */
+		u8 bytes[MAX_INDEX_CARDINALITY*sizeof (union index_field)];
+	};
+} __attribute__((packed));
 
 /**
  * @brief Индекс является хэшем
@@ -295,7 +314,7 @@ const char* index_sort_order (enum index_sort_order _t);
 void index_conf_sort_fields (struct index_conf* _d);
 
 /**
- * @brief Проверка конфигурации индекса
+ * @brief Проверка конфигурации индекса и доопределение некоторых полей
  */
 void index_conf_validate (struct index_conf* _d);
 
@@ -321,40 +340,40 @@ void index_conf_read (struct tbuf* _b, struct index_conf* _ic);
 void index_conf_print (struct tbuf* _b, const struct index_conf* _ic);
 
 /**
- * @brief Тип функции заполнения узла индекса по значениям полей объекта
+ * @brief Тип функции генерации ключа индекса для объекта
  */
-typedef struct index_node* (index_dtor) (struct tnt_object* _o, struct index_node* _n, void* _arg);
+typedef struct index_node* (index_dtor_t) (struct tnt_object* _o, struct index_node* _n, void* _arg);
 
 /**
- * @brief Набор функций заполнения узла по типам индекса
+ * @brief Набор функций генерации ключа по типам индекса
  *
- * Задание нескольких вариантов функции заполнения позволяет ускорить построение
- * узлов для определённых типов индексов.
+ * Задание нескольких вариантов функции генерации позволяет ускорить построение
+ * ключей для определённых типов индексов.
  */
 struct dtor_conf
 {
 	/**
-	 * @brief Функция заполнения узла для одноколоночного индекса с типом
+	 * @brief Функция генерации ключа для одноколоночного индекса с типом
 	 *        значения i32/u32
 	 */
-	index_dtor* u32;
+	index_dtor_t* u32;
 
 	/**
-	 * @brief Функция заполнения узла для одноколоночного индекса с типом
+	 * @brief Функция генерации ключа для одноколоночного индекса с типом
 	 *        значения i64/u64
 	 */
-	index_dtor* u64;
+	index_dtor_t* u64;
 
 	/**
-	 * @brief Функция заполнения узла для одноколоночного индекса с типом
+	 * @brief Функция генерации ключа для одноколоночного индекса с типом
 	 *        значения STRING
 	 */
-	index_dtor* str;
+	index_dtor_t* str;
 
 	/**
-	 * @brief Универсальная функция заполнения узла для любого типа индекса
+	 * @brief Универсальная функция генерации ключа для любого типа индекса
 	 */
-	index_dtor* gen;
+	index_dtor_t* gen;
 };
 
 #ifdef __amd64__
@@ -366,20 +385,18 @@ struct dtor_conf
  * с помощью только максимум 48-битных адресов, так как и так объём адресуемой
  * памяти получается более чем достаточным.
  *
- * Данный тип используется в TWLCompactTree для минимизации использования
- * памяти индексом за счёт хранения в индексе только указателей на объекты
- * с динамическим вычислением значение ключа. Используя указанные выше сведения
- * дополнительно экономим по два байта на объект.
+ * Данный тип используется в TWLCompactTree и в GenHash для уменьшения размера
+ * служебных данных индекса. Используя указанные выше сведения дополнительно
+ * экономим по два байта на объект, в которых можно разместить дополнительную
+ * информацию для индексируемого объекта.
  */
-struct ptr_for_index
+typedef struct tnt_ptr
 {
-	intptr_t ptr:48;
-} __attribute__((packed));
+	uintptr_t ptr:48;
+} __attribute__((packed)) tnt_ptr;
 
-typedef struct ptr_for_index tnt_ptr;
-
-#define tnt_ptr2obj(_p) ((struct tnt_object*)(intptr_t) (_p).ptr)
-#define tnt_obj2ptr(_o) ((tnt_ptr){ .ptr = (intptr_t)_o })
+#define tnt_ptr2obj(_p) ((struct tnt_object*)(uintptr_t)(_p).ptr)
+#define tnt_obj2ptr(_o) ((tnt_ptr){.ptr = (uintptr_t)_o})
 
 #else
 /**
@@ -534,17 +551,17 @@ typedef struct tnt_object* tnt_ptr;
 		Index* next;
 
 		/**
-		 * @brief Максимальный размер поля ключа
+		 * @brief Размер ключа
 		 *
-		 * Данный размер определяет максимальную область памяти, которая будет
-		 * использована для генерации ключей индекса.
+		 * Данный размер определяет область памяти, которая будет использована
+		 * для ключей индекса (реально используемая память в index_node).
 		 */
 		size_t node_size;
 
 		/**
-		 * @brief Конструкторы ключей для разных вариантов полей
+		 * @brief Функция генерации ключа для объекта
 		 */
-		index_dtor* dtor;
+		index_dtor_t* dtor;
 
 		/**
 		 * @brief Дополнительный аргумент для передачи в функции сравнения и
@@ -553,7 +570,7 @@ typedef struct tnt_object* tnt_ptr;
 		void* dtor_arg;
 
 		/**
-		 * @brief Указатель на функцию сравнения двух ключей на равенство
+		 * @brief Указатель на функцию проверки двух ключей на равенство
 		 */
 		int (*eq) (const void*, const void*, void*);
 
@@ -563,39 +580,19 @@ typedef struct tnt_object* tnt_ptr;
 		int (*compare) (const void*, const void*, void*);
 
 		/**
-		 * @brief Указатель на функцию генерации ключа
+		 * @brief Указатель на функцию генерации ключа из данных буфера
 		 */
 		void (*init_pattern) (struct tbuf*, int, struct index_node*, void*);
 
 		/**
-		 * @brief Блок памяти для генерации ключа
-		 *
-		 * Поле index_node::obj и первое поле ключа.
+		 * @brief Буфер для генерации ключа объекта
 		 */
 		struct index_node node_a;
-		/**
-		 * @brief 7 дополнительных полей ключа
-		 *
-		 * Здесь нам не важно, будут ли они выровнены или нет, главное что общий
-		 * объём непрерывной памяти (node_a + __padding_a) будет достаточен для
-		 * хранения ключа максимального размера.
-		 */
-		union index_field __padding_a[7];
 
 		/**
-		 * @brief Блок памяти для генерации ключа поиска
-		 *
-		 * Поле index_node::obj и первое поле ключа.
+		 * @brief Буфер для генерации ключа поиска
 		 */
 		struct index_node search_pattern;
-		/**
-		 * @brief 7 дополнительных полей ключа
-		 *
-		 * Здесь нам не важно, будут ли они выровнены или нет, главное что общий
-		 * объём непрерывной памяти (search_pattern + __padding_search_pattern)
-		 * будет достаточен для хранения ключа максимального размера.
-		 */
-		union index_field __padding_search_pattern[7];
 	}
 
 	/**
@@ -637,23 +634,25 @@ index_is_tree (const Index* _idx)
 }
 
 /**
- * @brief Протокол для резервирования размера хэша
- *
- * Не все хэши (например PHash) поддерживают полный HashIndex протокол, однако
- * поддерживают метод резервирования размера. Поэтому данный метод вынесен в
- * отдельный протокол.
+ * @brief Интерфейс резервирования размера хэша
  */
 @protocol HashResize
 	-(void) resize:(u32)_buckets;
 @end
 
+/**
+ * @brief Полный интерфейс хэш-индекса
+ */
 @protocol HashIndex<BasicIndex, HashResize>
 	-(struct tnt_object*) get:(u32)_i;
 	-(u32) cur_iter;
 	-(void) iterator_init_pos:(u32)_i;
 @end
 
-@interface Hash: Index
+/**
+ * @brief Базовая реализация хэш-индекса
+ */
+@interface Hash : Index
 	{
 		size_t iter;
 	}
@@ -663,25 +662,25 @@ index_is_tree (const Index* _idx)
 	-(u32) cur_iter;
 @end
 
-@interface Int32Hash: Hash<HashIndex>
+@interface Int32Hash : Hash<HashIndex>
 	{
 		struct mh_i32_t* h;
 	}
 @end
 
-@interface Int64Hash: Hash<HashIndex>
+@interface Int64Hash : Hash<HashIndex>
 	{
 		struct mh_i64_t* h;
 	}
 @end
 
-@interface GenHash: Hash<HashIndex>
+@interface GenHash : Hash<HashIndex>
 	{
 		struct mh_gen_t* h;
 	}
 @end
 
-@interface PHash: Hash<HashIndex>
+@interface PHash : Hash<HashIndex>
 	{
 		struct ptr_hash* h;
 	}
@@ -693,26 +692,32 @@ enum iterator_direction {
 	iterator_backward = -1
 };
 
-typedef int (*index_cmp) (const void*, const void*, void*);
+typedef int (*index_cmp_t) (const void*, const void*, void*);
 
+/**
+ * @brief Интерфейс итерирования по древовидному индексу
+ */
 @protocol IterIndex
 	-(void)iterator_init_with_direction:(enum iterator_direction)_d;
 	-(void)iterator_init_with_key:(struct tbuf*)_key cardinalty:(u32)_c direction:(enum iterator_direction)_d;
 	-(void)iterator_init_with_object:(struct tnt_object*)_obj direction:(enum iterator_direction)_d;
 	-(void)iterator_init_with_node:(const struct index_node*)_n direction:(enum iterator_direction)_d;
 
-	-(struct tnt_object*) iterator_next_check:(index_cmp)_cmp;
-	-(index_cmp) compare;
+	-(struct tnt_object*) iterator_next_check:(index_cmp_t)_cmp;
+	-(index_cmp_t) compare;
 @end
 
 typedef void (*ixsort_on_duplicate) (void*, struct index_node*, struct index_node*, uint32_t);
 
-@interface Tree: Index <BasicIndex, IterIndex>
-	-(void)set_sorted_nodes:(void*)_nodes_ count:(size_t)_count;
-	-(bool)sort_nodes:(void*)_nodes count:(size_t)_count onduplicate:(ixsort_on_duplicate)_ondup arg:(void*)_x;
+/**
+ * @brief Базовая реализация древовидного индекса
+ */
+@interface Tree : Index<BasicIndex, IterIndex>
+	-(void) set_sorted_nodes:(void*)_nodes_ count:(size_t)_count;
+	-(bool) sort_nodes:(void*)_nodes count:(size_t)_count onduplicate:(ixsort_on_duplicate)_ondup arg:(void*)_x;
 @end
 
-@interface SPTree: Tree {
+@interface SPTree : Tree {
 	@public
 		struct sptree_t *tree;
 		struct sptree_iterator *iterator;
@@ -741,7 +746,7 @@ typedef void (*ixsort_on_duplicate) (void*, struct index_node*, struct index_nod
 		uint32_t used_slots;
 
 		struct index_node node_b;
-		union index_field __padding_b[7];
+
 		nihtree_iter_t iter;
 		void* __iter_padding[2*6]; /* spare space for iter */
 	}
@@ -753,7 +758,7 @@ typedef void (*ixsort_on_duplicate) (void*, struct index_node*, struct index_nod
 @interface NIHCompactTree : NIHTree
 @end
 
-@interface IndexError: Error
+@interface IndexError : Error
 @end
 
 void index_raise_ (const char* _file, int _line, const char* _msg) __attribute__((noreturn)) oct_cold;
@@ -884,7 +889,7 @@ void set_str_field (union index_field* _f, u32 _len, const u8* _s);
 void gen_set_field (union index_field* _f, enum index_field_type _type, int _len, const void* _data);
 
 /**
- * @brief Функция вычисления хэш-значения для заданного узла индекса
+ * @brief Функция вычисления хэш-значения для заданного ключа
  */
 u64 gen_hash_node (const struct index_node* _n, struct index_conf* _ic);
 

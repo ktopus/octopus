@@ -10,7 +10,14 @@
 
 #include <index.h>
 
+//
+// Конфигурация индекса
+//
 const struct index_conf* luaO_index_conf (const struct Index* _ix);
+//
+// Буфер для генерации ключа поиска
+//
+struct index_node* luaO_index_searchpattern (const struct Index* _ix);
 
 //
 // Общие методы для всех типов индексов

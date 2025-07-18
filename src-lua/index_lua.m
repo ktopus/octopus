@@ -13,7 +13,17 @@
 const struct index_conf*
 luaO_index_conf (const struct Index* _ix)
 {
+	assert (_ix);
+
 	return &_ix->conf;
+}
+
+struct index_node*
+luaO_index_searchpattern (const struct Index* _ix)
+{
+	assert (_ix);
+
+	return &((struct Index*)_ix)->search_pattern;
 }
 
 struct tnt_object*

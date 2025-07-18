@@ -107,7 +107,7 @@ iterator_init_with_direction:(enum iterator_direction)direction
 - (void)
 iterator_init_with_object:(struct tnt_object *)obj direction:(enum iterator_direction)direction
 {
-        dtor(obj, &search_pattern, dtor_arg);
+	dtor(obj, &search_pattern, dtor_arg);
 	sptree_iterator_init_set(tree, &iterator, &search_pattern, direction);
 }
 
@@ -127,7 +127,7 @@ iterator_next
 }
 
 - (struct tnt_object *)
-iterator_next_check:(index_cmp)check
+iterator_next_check:(index_cmp_t)check
 {
 	struct index_node *r;
 	while ((r = sptree_iterator_next(iterator))) {

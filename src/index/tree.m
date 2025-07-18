@@ -36,13 +36,14 @@
 - (int)
 eq:(struct tnt_object *)obj_a :(struct tnt_object *)obj_b
 {
-	static struct index_node node_b[8];
-	struct index_node *na = GET_NODE(obj_a, node_a),
-			  *nb = GET_NODE(obj_b, node_b[0]);
-	return eq(na, nb, self->dtor_arg);
+	struct index_node node_b;
+	struct index_node* na = GET_NODE (obj_a, node_a);
+	struct index_node* nb = GET_NODE (obj_b, node_b);
+
+	return eq (na, nb, self->dtor_arg);
 }
 
-- (index_cmp)
+-(index_cmp_t)
 compare
 {
 	return compare;
@@ -178,7 +179,7 @@ iterator_next
 }
 
 - (struct tnt_object *)
-iterator_next_check:(index_cmp)check
+iterator_next_check:(index_cmp_t)check
 {
 	raise_fmt("Subclass responsibility");
 	(void)check;
@@ -196,19 +197,19 @@ set_sorted_nodes:(void *)nodes_ count:(size_t)count
 sort_nodes:(void *)nodes_ count:(size_t)count onduplicate:(ixsort_on_duplicate)ondup arg:(void*)arg
 {
 	//
-	// Сортируем узлы индекса
+	// Сортируем ключи индекса
 	//
 	qsort_arg (nodes_, count, node_size, compare, dtor_arg);
 
 	//
-	// Ищем дубликаты начиная со второго узла (если узел один, то дубликатов
+	// Ищем дубликаты начиная со второго ключа (если ключ один, то дубликатов
 	// нет по определению)
 	//
 	bool no_dups = true;
 	for (int i = 1; i < count; ++i)
 	{
 		//
-		// Поскольку узлы отсортированы, то дубликаты расположены строго подряд
+		// Поскольку ключи отсортированы, то дубликаты расположены строго подряд
 		//
 		struct index_node* node = nodes_ + i*node_size;
 		struct index_node* prev = nodes_ + (i - 1)*node_size;
@@ -218,8 +219,8 @@ sort_nodes:(void *)nodes_ count:(size_t)count onduplicate:(ixsort_on_duplicate)o
 		//
 		int cmp = compare (node, prev, dtor_arg);
 		//
-		// Поскольку узлы отсортированы в порядке возрастания, то предыдущий узел
-		// не может быть больше последующего
+		// Поскольку ключи отсортированы, то предыдущий ключ не может быть
+		// "больше" последующего
 		//
 		assert (cmp >= 0);
 
@@ -237,8 +238,8 @@ sort_nodes:(void *)nodes_ count:(size_t)count onduplicate:(ixsort_on_duplicate)o
 			//
 			// Если задана функция реагирования на найденные дубликаты, то
 			// вызываем её, передавая ей параметры сортировки, а так же
-			// предыдущий и текущий дублирующиеся узлы индекса и позицию
-			// дубликата в массиве узлов
+			// предыдущий и текущий дублирующиеся ключи индекса и позицию
+			// дубликата в массиве ключей
 			//
 			if (ondup)
 				ondup (arg, prev, node, i);

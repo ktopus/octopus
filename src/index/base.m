@@ -46,15 +46,15 @@ index_raise_ (const char* _file, int _line, const char* _msg)
  * @brief Выбрать функцию сравнения в зависимости от сочетания полей
  *        sort_order и unique
  */
-#define COMPARE(_type, _conf)                                                                             \
-	((_conf)->field[0].sort_order != DESC) ?                                                              \
-		((_conf)->unique ? (index_cmp)_type##_compare      : (index_cmp)_type##_compare_with_addr     ) : \
-		((_conf)->unique ? (index_cmp)_type##_compare_desc : (index_cmp)_type##_compare_with_addr_desc)
+#define COMPARE(_type, _conf)                                                                                 \
+	((_conf)->field[0].sort_order != DESC) ?                                                                  \
+		((_conf)->unique ? (index_cmp_t)_type##_compare      : (index_cmp_t)_type##_compare_with_addr     ) : \
+		((_conf)->unique ? (index_cmp_t)_type##_compare_desc : (index_cmp_t)_type##_compare_with_addr_desc)
 
 /**
  * @brief Выбрать функцию сравнения на эквивалентность
  */
-#define EQ(_type, _conf) ((_conf)->unique ? (index_cmp)_type##_eq : (index_cmp)_type##_eq_with_addr)
+#define EQ(_type, _conf) ((_conf)->unique ? (index_cmp_t)_type##_eq : (index_cmp_t)_type##_eq_with_addr)
 
 @implementation Index
 +(id)
@@ -178,12 +178,13 @@ init:(const struct index_conf*)_ic dtor:(const struct dtor_conf*)_dc
 				break;
 
 			case STRING:
-				node_size    = sizeof(struct tnt_object*) + field_sizeof (union index_field, str);
+				node_size    = sizeof (struct tnt_object*) + field_sizeof (union index_field, str);
 				init_pattern = str_init_pattern;
 				eq           = EQ (str, &conf);
 				compare      = COMPARE (str, &conf);
 				dtor         = _dc->str;
 				dtor_arg     = (void*)(uintptr_t)_ic->field[0].index;
+				break;
 
 			default:
 				break;
@@ -259,8 +260,8 @@ init:(const struct index_conf*)_ic dtor:(const struct dtor_conf*)_dc
 
 		node_size    = sizeof (struct tnt_object*) + offset;
 		init_pattern = gen_init_pattern;
-		eq           = conf.unique ? (index_cmp)gen_eq : (index_cmp)gen_eq_with_addr;
-		compare      = conf.unique ? (index_cmp)gen_compare : (index_cmp)gen_compare_with_addr;
+		eq           = conf.unique ? (index_cmp_t)gen_eq : (index_cmp_t)gen_eq_with_addr;
+		compare      = conf.unique ? (index_cmp_t)gen_compare : (index_cmp_t)gen_compare_with_addr;
 		dtor         = _dc->gen;
 		dtor_arg     = &conf;
 	}
@@ -282,12 +283,12 @@ cardinality
 -(int)
 eq:(struct tnt_object*)_a :(struct tnt_object*)_b
 {
-	struct index_node node_b[8];
+	struct index_node node_b;
 
 	dtor (_a, &node_a, dtor_arg);
-	dtor (_b,  node_b, dtor_arg);
+	dtor (_b, &node_b, dtor_arg);
 
-	return eq (&node_a, node_b, self->dtor_arg);
+	return eq (&node_a, &node_b, self->dtor_arg);
 }
 
 -(void)
@@ -299,50 +300,50 @@ valid_object:(struct tnt_object*)_o
 -(struct tnt_object*)
 find:(const char*)_key
 {
-	node_a.obj = (void*)(uintptr_t)1; /* cardinality */
+	search_pattern.obj = (void*)(uintptr_t)1; /* cardinality */
 	switch (conf.field[0].type)
 	{
 		case SNUM8:
-			node_a.key.i32 = (i32)*(i8*)_key;
+			search_pattern.key.i32 = (i32)*(i8*)_key;
 			break;
 
 		case UNUM8:
-			node_a.key.u32 = (u32)*(u8*)_key;
+			search_pattern.key.u32 = (u32)*(u8*)_key;
 			break;
 
 		case SNUM16:
-			node_a.key.i32 = (i32)*(i16*)_key;
+			search_pattern.key.i32 = (i32)*(i16*)_key;
 			break;
 
 		case UNUM16:
-			node_a.key.u32 = (u32)*(u16*)_key;
+			search_pattern.key.u32 = (u32)*(u16*)_key;
 			break;
 
 		case SNUM32:
-			node_a.key.i32 = *(i32*)_key;
+			search_pattern.key.i32 = *(i32*)_key;
 			break;
 
 		case UNUM32:
-			node_a.key.u32 = *(u32*)_key;
+			search_pattern.key.u32 = *(u32*)_key;
 			break;
 
 		case SNUM64:
-			node_a.key.i64 = *(i64*)_key;
+			search_pattern.key.i64 = *(i64*)_key;
 			break;
 
 		case UNUM64:
-			node_a.key.u64 = *(u64*)_key;
+			search_pattern.key.u64 = *(u64*)_key;
 			break;
 
 		case STRING:
-			set_str_field (&node_a.key, strlen (_key), (const u8*)_key);
+			set_str_field (&search_pattern.key, strlen (_key), (const u8*)_key);
 			break;
 
 		default:
 			panic ("%s: unknown field type %i", __func__, (int)conf.field[0].type);
 	}
 
-	return [(id<BasicIndex>)self find_node: &node_a];
+	return [(id<BasicIndex>)self find_node: &search_pattern];
 }
 
 -(u32)

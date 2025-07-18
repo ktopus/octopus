@@ -24,6 +24,7 @@ ffi.cdef[[
 	// Общие методы для всех типов индексов
 	//
 	const struct index_conf* luaO_index_conf (const struct Index* _ix);
+	struct index_node* luaO_index_searchpattern (const struct Index* _ix);
 	struct tnt_object* luaO_index_find_node (const struct Index* _ix, const struct index_node* _node);
 	u32 luaO_index_size (const struct Index* _ix);
 	u32 luaO_index_slots (const struct Index* _ix);
@@ -56,67 +57,72 @@ ffi.cdef[[
 ]]
 
 --
--- Типы для генерации ключей
+-- Указатель на поле ключа
 --
-local index_node_t   = ffi.typeof ("struct index_node")
-local index_nodep_t  = ffi.typeof ("struct index_node*")
-local index_field_t  = ffi.typeof ("union index_field")
-local index_fieldp_t = ffi.typeof ("union index_field*")
-
---
--- Глобальный буфер для генерации ключей поиска
---
--- Размер буфера определяется максимально возможным размером ключа
---
-local bufsize = ffi.sizeof (index_node_t) + 8*ffi.sizeof (index_field_t)
-local bufnode = ffi.cast (index_nodep_t, ffi.gc (ffi.C.malloc (bufsize), ffi.C.free))
+local index_field_ptr_t = ffi.typeof ("union index_field*")
 
 --
 -- Универсальный указатель для записи количества полей ключа в виде
 -- указателя на объект
 --
-local voidp_t = ffi.typeof ("void*")
+local void_ptr_t = ffi.typeof ("void*")
 
 --
 -- Для преобразования перечислений в целые числа
 --
-local int = ffi.typeof ("int")
+local int_t = ffi.typeof ("int")
 
 --
 -- Таблица преобразований направлений итерирования
 --
 local directions = setmetatable ({
-		forward  = int (ffi.C.iterator_forward),
-		backward = int (ffi.C.iterator_backward),
+		forward  = int_t (ffi.C.iterator_forward),
+		backward = int_t (ffi.C.iterator_backward),
 	}, {
 		__index = function (_self)
-			return int (ffi.C.iterator_forward)
+			return int_t (ffi.C.iterator_forward)
 		end
 	})
 
 --
--- Упаковать заданное значение ключа _v типа _type начиная с заданной
--- позиции _offt в буфер _node
+-- Упаковать заданное значение поля _v типа _type начиная с заданной
+-- позиции _offt в ключ _node
 --
 local function packfield (_node, _type, _offt, _v)
-	assert (_node)
+	assert (_node ~= nil)
 
 	--
-	-- Указатель на позицию значения поля в ключе
+	-- Указатель на поле в ключе
 	--
-	local f = ffi.cast (index_fieldp_t, _node.key.chr + _offt)
+	local f = ffi.cast (index_field_ptr_t, _node.bytes + _offt)
 
 	--
 	-- В зависимости от типа поля упаковываем значение
 	--
-	if _type == ffi.C.SNUM8 then
+	if _type == ffi.C.STRING then
+		if type (_v) ~= "string" then
+			error ("not allowed data type " .. type (_v))
+		end
+
+		ffi.C.set_str_field (f, #_v, _v)
+	elseif _type == ffi.C.SNUM64 then
 		if type (_v) == "string" then
-			_v = _v:geti8 ()
+			_v = _v:geti64 ()
+		end
+		f.i64 = _v
+	elseif _type == ffi.C.UNUM64 then
+		if type (_v) == "string" then
+			_v = _v:getu64 ()
+		end
+		f.u64 = _v
+	elseif _type == ffi.C.SNUM32 then
+		if type (_v) == "string" then
+			_v = _v:geti32 ()
 		end
 		f.i32 = _v
-	elseif _type == ffi.C.UNUM8 then
+	elseif _type == ffi.C.UNUM32 then
 		if type (_v) == "string" then
-			_v = _v:getu8 ()
+			_v = _v:getu32 ()
 		end
 		f.u32 = _v
 	elseif _type == ffi.C.SNUM16 then
@@ -129,52 +135,32 @@ local function packfield (_node, _type, _offt, _v)
 			_v = _v:getu16 ()
 		end
 		f.u32 = _v
-	elseif _type == ffi.C.SNUM32 then
+	elseif _type == ffi.C.SNUM8 then
 		if type (_v) == "string" then
-			_v = _v:geti32 ()
+			_v = _v:geti8 ()
 		end
 		f.i32 = _v
-	elseif _type == ffi.C.UNUM32 then
+	elseif _type == ffi.C.UNUM8 then
 		if type (_v) == "string" then
-			_v = _v:getu32 ()
+			_v = _v:getu8 ()
 		end
 		f.u32 = _v
-	elseif _type == ffi.C.SNUM64 then
-		if type (_v) == "string" then
-			_v = _v:geti64 ()
-		end
-		f.i64 = _v
-	elseif _type == ffi.C.UNUM64 then
-		if type (_v) == "string" then
-			_v = _v:getu64 ()
-		end
-		f.u64 = _v
-	elseif _type == ffi.C.STRING then
-		if type (_v) ~= "string" then
-			error ("not allowed data type " .. type (_v))
-		end
-
-		ffi.C.set_str_field (f, #_v, _v)
 	else
 		error ("unknown field type " .. _type)
 	end
 end
 
 --
--- Упаковать ключ из списка параметров в буфер для передачи
--- в функции индекса в соответствии с конфигурацией индекса
+-- Сгенерировать ключ из списка параметров для передачи в функции индекса в
+-- соответствии с конфигурацией индекса в заданном буфере
 --
--- В интерфейсе BasicIndex имеется вспомогательная функция
--- iterator_init_with_key, которая генерирует node из буфера
--- и cardinality, но пользоваться ей из LUA не очень удобно,
--- так как всё равно нужно упаковывать поля в соответствии с
--- типами индексов, но при этом добавляется этап перепаковки
+-- В интерфейсе BasicIndex имеется вспомогательная функция iterator_init_with_key,
+-- которая генерирует ключ из буфера и cardinality, но пользоваться ей из LUA не
+-- очень удобно, так как всё равно нужно упаковывать поля в соответствии с типами
+-- индексов, но при этом добавляется этап перепаковки
 --
--- К тому же при прямой упаковке ключа в node мы заранее можем
--- распределить всю нужную память и больше её не дёргать, а при
--- использовании буфера этого сделать не получится
---
-local function packnode (_ixconf, ...)
+local function packnode (_node, _ixconf, ...)
+	assert (_node)
 	assert (_ixconf)
 
 	--
@@ -185,17 +171,17 @@ local function packnode (_ixconf, ...)
 		error ("empty key")
 	elseif kcount > _ixconf.cardinality then
 		error ("number of keys " .. kcount .. " more than index cardinality "
-				.. tonumber (_ixconf.cardinality))
+				.. _ixconf.cardinality)
 	end
 
 	--
 	-- Упаковываем в глобальный буфер число полей ключа
 	--
-	bufnode.obj = ffi.cast (voidp_t, kcount)
+	_node.obj = ffi.cast (void_ptr_t, kcount)
 
 	--
-	-- Упаковываем в глобальный буфер поля ключа в соответствии
-	-- с их типами и позицией в индексе в порядке перечисления
+	-- Упаковываем заданные значения в глобальный буфер для ключа в
+	-- соответствии с их типами и позицией в порядке перечисления
 	--
 	for i = 1, kcount do
 		local v = select (i, ...)
@@ -203,13 +189,13 @@ local function packnode (_ixconf, ...)
 			error ("key value [" .. i .. "] is nil")
 		end
 
-		packfield (bufnode, _ixconf.field[i - 1].type, _ixconf.field[i - 1].offset, v)
+		packfield (_node, _ixconf.field[i - 1].type, _ixconf.field[i - 1].offset, v)
 	end
 
 	--
-	-- Возвращаем глобальный буфер
+	-- Возвращаем буфер
 	--
-	return bufnode
+	return _node
 end
 
 --
@@ -312,7 +298,9 @@ local basic_mt = {
 			-- полей ключа
 			--
 			else
-				ffi.C.luaO_index_iterator_init_with_node (_self.__ptr, packnode (_self.__conf, ...))
+				ffi.C.luaO_index_iterator_init_with_node (_self.__ptr,
+					packnode (ffi.C.luaO_index_searchpattern (_self.__ptr),
+								_self.__conf, ...))
 			end
 
 			--
@@ -327,8 +315,9 @@ local basic_mt = {
 		find = function (_self, ...)
 			return _self.__object (
 						_self.__visible (
-							ffi.C.luaO_index_find_node (
-								_self.__ptr, packnode (_self.__conf, ...)),
+							ffi.C.luaO_index_find_node (_self.__ptr,
+								packnode (ffi.C.luaO_index_searchpattern (_self.__ptr),
+											_self.__conf, ...)),
 							_self.__ptr),
 						_self.__base)
 		end,
@@ -440,7 +429,9 @@ local tree_mt = {
 
 				ffi.C.luaO_index_iterator_init_with_object_direction (_self.__ptr, o.__obj, _d)
 			else
-				ffi.C.luaO_index_iterator_init_with_node_direction (_self.__ptr, packnode (_self.__conf, ...), _d)
+				ffi.C.luaO_index_iterator_init_with_node_direction (_self.__ptr,
+					packnode (ffi.C.luaO_index_searchpattern (_self.__ptr),
+								_self.__conf, ...), _d)
 			end
 
 			return __next, _self
@@ -451,7 +442,7 @@ local tree_mt = {
 		-- начиная с заданного ключа
 		--
 		riter = function (_self, ...)
-			return _self:diter (int (ffi.C.iterator_backward), ...)
+			return _self:diter (int_t (ffi.C.iterator_backward), ...)
 		end,
 
 		--
@@ -485,9 +476,11 @@ local postree_mt = {
 			assert ((type (_o) ~= "table") or _o.__obj)
 
 			if type (_o) == "table" then
-				return tonumber (ffi.cast (u32_t, ffi.C.luaO_index_position_with_object (_self.__ptr, _o.__obj)))
+				return tonumber (ffi.C.luaO_index_position_with_object (_self.__ptr, _o.__obj))
 			elseif _o ~= nil then
-				return tonumber (ffi.cast (u32_t, ffi.C.luaO_index_position_with_node (_self.__ptr, packnode (_self.__conf, _o, ...))))
+				return tonumber (ffi.C.luaO_index_position_with_node (_self.__ptr,
+									packnode (ffi.C.luaO_index_searchpattern (_self.__ptr),
+										_self.__conf, _o, ...)))
 			else
 				error ("bad call of postree:position")
 			end

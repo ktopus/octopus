@@ -467,7 +467,8 @@ gen_compare (struct index_node* _na, struct index_node* _nb, struct index_conf* 
 #endif
 
 	//
-	// Число сравниваемых полей
+	// Число сравниваемых полей берём либо из ключей либо из конфигурации
+	// индекса. Нам нужно минимальное значение
 	//
 	uintptr_t n = MIN ((uintptr_t)_na->obj, (uintptr_t)_nb->obj);
 	if (n > _ic->cardinality)
@@ -481,11 +482,11 @@ gen_compare (struct index_node* _na, struct index_node* _nb, struct index_conf* 
 		//
 		// Извлекаем поля
 		//
-		union index_field* fa = (void*)&_na->key + _ic->field[i].offset;
-		union index_field* fb = (void*)&_nb->key + _ic->field[i].offset;
+		union index_field* fa = (union index_field*)(_na->bytes + _ic->field[i].offset);
+		union index_field* fb = (union index_field*)(_nb->bytes + _ic->field[i].offset);
 
 		//
-		// Сравниваем поля
+		// Сравниваем значения
 		//
 		int r = field_compare (fa, fb, _ic->field[i].type);
 		if (r)
@@ -493,15 +494,17 @@ gen_compare (struct index_node* _na, struct index_node* _nb, struct index_conf* 
 	}
 
 	//
-	// Если сравнивались два ключа, то они упорядочиваются по cardinality
-	// и равны только если равны их cardinality
+	// Если сравнивались два ключа без привязки к объектам, то они
+	// упорядочиваются по cardinality и равны только если равны их
+	// cardinality
 	//
 	if (((uintptr_t)_na->obj < _ic->cardinality) && ((uintptr_t)_nb->obj < _ic->cardinality))
-		return addr_compare (_na, _nb);
+		return CMP (_na->obj, _nb->obj);
 
 	//
-	// Если ключ сравнивался с объектом, то они совпадают если совпадают
-	// их поля, заданные ключом
+	// Если ключ сравнивался с объектом или сравнивались ключи двух
+	// объектов, то они совпадают если совпадают их поля, заданные
+	// ключом с меньшим cardinality
 	//
 	return 0;
 }
@@ -523,14 +526,15 @@ gen_compare_with_addr (struct index_node* _na, struct index_node* _nb, struct in
 	int r = gen_compare (_na, _nb, _ic);
 
 	//
-	// Если объекты не совпадают или один из них является ключом то возвращаем
-	// результат сравнения как есть
+	// Если объекты не совпадают или один из них является ключом без
+	// привязки к объекту то возвращаем результат сравнения как есть
 	//
 	if (r || ((uintptr_t)_na->obj < _ic->cardinality) || ((uintptr_t)_nb->obj < _ic->cardinality))
 		return r;
 
 	//
-	// При сравнении объектов упорядочиваем их по адресам
+	// При сравнении объектов с равными ключами упорядочиваем их по
+	// адресам
 	//
 	return addr_compare (_na, _nb);
 }
@@ -735,7 +739,7 @@ gen_init_pattern (struct tbuf* _key, int _c, struct index_node* _n, void* _x)
 		u32   len = read_varint32 (_key);
 		void* key = read_bytes (_key, len);
 
-		union index_field* f = (void*)&_n->key + ic->field[i].offset;
+		union index_field* f = (union index_field*)(_n->bytes + ic->field[i].offset);
 		gen_set_field (f, ic->field[i].type, len, key);
 	}
 }
@@ -1083,7 +1087,7 @@ gen_hash_node (const struct index_node* _n, struct index_conf* _ic)
 
 	for (int i = 0; i < c; ++i)
 	{
-		union index_field* f = (void*)&_n->key + _ic->field[i].offset;
+		union index_field* f = (union index_field*)(_n->bytes + _ic->field[i].offset);
 		switch(_ic->field[i].type)
 		{
 			case SNUM8:
