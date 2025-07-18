@@ -94,7 +94,7 @@ net_io_recv (ev_io* _ev, int _events _unused_)
 		if (r < 0)
 			say_syswarn ("%s: recv from %s (%i) failed", __func__, net_fd_name (io->m_fd), io->m_fd);
 		else if (r == 0)
-			say_info ("%s: connection closed by peer: %s", __func__, net_fd_name (io->m_fd));
+			say_debug ("%s: connection closed by peer: %s", __func__, net_fd_name (io->m_fd));
 
 		//
 		// close может удалить объект

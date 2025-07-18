@@ -60,7 +60,7 @@ init_with_fd:(int)_fd service:(net_service*)_s
 	net_io_setfd (self, _fd);
 	net_service_attach ((m_service = _s), self);
 
-	say_info ("%s: peer connected: %s", __func__, net_fd_name (net_io_getfd (self)));
+	say_debug ("%s: peer connected: %s", __func__, net_fd_name (net_io_getfd (self)));
 	return self;
 }
 
@@ -80,7 +80,7 @@ init_with_io:(net_io*)_io service:(net_service*)_s
 	net_io_setio (_io, self);
 	net_service_attach ((m_service = _s), self);
 
-	say_info ("%s: self connected: io<->io", __func__);
+	say_debug ("%s: self connected: io<->io", __func__);
 	return self;
 }
 
@@ -107,9 +107,9 @@ close
 	// Выводим в лог информацию о закрытии соединения
 	//
 	if (net_io_getflags (self)&NET_IO_FLAGS_FD)
-		say_info ("%s: peer disconnected: %s", __func__, net_fd_name (net_io_getfd (self)));
+		say_debug ("%s: peer disconnected: %s", __func__, net_fd_name (net_io_getfd (self)));
 	else
-		say_info ("%s: self disconnected: io<->io", __func__);
+		say_debug ("%s: self disconnected: io<->io", __func__);
 
 	//
 	// Закрываем свою сторону соединения
