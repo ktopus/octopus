@@ -268,7 +268,7 @@ function __M_onlineconf.__call_callbacks__ (_name)
 	--
 	-- Текущий набор функций для заданного конфигурационного пространства
 	--
-	local cbs = callbacks[_name]
+	local cbs = __M_onlineconf.callbacks[_name]
 	if cbs == nil then
 		return
 	end
