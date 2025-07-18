@@ -736,6 +736,8 @@ static net_service* g_admin2 = nil;
 static void
 admin_restart (void)
 {
+	int admin_limit = MIN (cfg.admin_limit, 1024);
+
 	//
 	// Сервис на основном порту запускаем если данный процесс смог стать
 	// основным. Это позволяет запустить обслуживание запросов как можно
@@ -744,7 +746,7 @@ admin_restart (void)
 	//
 	if (!g_admin && cfg.admin_addr && primary_pid_locked ())
 	{
-		g_admin = [[net_service alloc] init_with_addr:cfg.admin_addr clients:16 workers:16];
+		g_admin = [[net_service alloc] init_with_addr:cfg.admin_addr clients:admin_limit workers:1024];
 		net_service_set (g_admin, NULL, admin_dispatch);
 	}
 
@@ -786,7 +788,7 @@ admin_restart (void)
 			//
 			if (cfg.admin_addr2 && !primary_pid_locked ())
 			{
-				g_admin2 = [[net_service alloc] init_with_addr:cfg.admin_addr2 clients:16 workers:16];
+				g_admin2 = [[net_service alloc] init_with_addr:cfg.admin_addr2 clients:admin_limit workers:1024];
 				net_service_set (g_admin2, NULL, admin_dispatch);
 			}
 		}
