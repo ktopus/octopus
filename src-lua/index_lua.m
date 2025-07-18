@@ -1,6 +1,6 @@
 /**
  * @file
- * @brief Вспомогательные функций работы с динамическим буфером из LUA
+ * @brief Вспомогательные функций работы с индексами из LUA
  * @author Sergey N. Yatskevich <syatskevich@mail.ru>
  *
  * @copyright Mail.RU
