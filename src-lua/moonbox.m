@@ -529,7 +529,7 @@ luaT_box_submit (lua_State* _L)
 		lua_pushstring (_L, "box._submit: no TXN given");
 		lua_error (_L);
 	}
-	if (fiber->txn != txn)
+	if (container_of (fiber->txn, struct box_txn, txn) != txn)
 	{
 		lua_pushfstring (_L, "box._submit: associated TXN (%p) mismatch with TXN (%p)",
 							fiber->txn, txn);
@@ -643,6 +643,7 @@ luaT_box_truncate0 (lua_State* _L)
 	// Открываем мета-транзакцию
 	//
 	assert (box->mtxn.box == NULL);
+	box->mtxn.txn.type = BOX_META_OP_TXN_TYPE;
 	box->mtxn.op  = TRUNCATE;
 	box->mtxn.box = box;
 
@@ -919,6 +920,15 @@ luaT_box_dispatch (lua_State* _L)
 	}
 
 	//
+	// Транзакция должна быть нужного типа
+	//
+	if (fiber->txn->type != BOX_OP_TXN_TYPE)
+	{
+		lua_pushfstring (_L, "LUA associate with wrong transaction type %"PRIu32, fiber->txn->type);
+		lua_error (_L);
+	}
+
+	//
 	// Код операции размещён в первом параметре функции
 	//
 	int op = luaL_checkinteger (_L, 1);
@@ -938,7 +948,7 @@ luaT_box_dispatch (lua_State* _L)
 		//
 		// Выполняем операцию без фиксации тразакции
 		//
-		struct box_op* bop = box_prepare (fiber->txn, op, req, len);
+		struct box_op* bop = box_prepare (container_of (fiber->txn, struct box_txn, txn), op, req, len);
 
 		//
 		// Результат выполнения операции в зависимости от запроса на возврат
@@ -1069,6 +1079,8 @@ void
 box_dispatch_lua (struct net_wbuf* _wbuf, const struct iproto* _req)
 {
 	assert (!fiber->L);
+	assert (fiber->txn);
+	assert (fiber->txn->type == BOX_OP_TXN_TYPE);
 	assert (_wbuf);
 	assert (_req);
 
@@ -1242,7 +1254,7 @@ box_dispatch_lua (struct net_wbuf* _wbuf, const struct iproto* _req)
 	// этой точке управление может быть передано другим нитям и могут быть
 	// запущены параллельные транзакции
 	//
-	if (fiber->txn && (box_submit (fiber->txn) < 0))
+	if (box_submit (container_of (fiber->txn, struct box_txn, txn)) < 0)
 		iproto_raise_fmt (ERR_CODE_UNKNOWN_ERROR, "%*s error:unable write wal row",
 						  flen, fname);
 }

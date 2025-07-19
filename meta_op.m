@@ -1041,6 +1041,7 @@ box_meta_cb (struct net_wbuf* _wbuf, const struct iproto* _request, void* _data 
 	// Создаём мета-транзакцию
 	//
 	assert (box->mtxn.box == NULL);
+	box->mtxn.txn.type = BOX_META_OP_TXN_TYPE;
 	box->mtxn.op  = _request->msg_code;
 	box->mtxn.box = box;
 

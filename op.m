@@ -2012,7 +2012,8 @@ static void
 txn_cleanup (struct box_txn* _txn)
 {
 	assert (_txn);
-	assert (fiber->txn == _txn);
+	assert (container_of (fiber->txn, struct box_txn, txn) == _txn);
+	assert (fiber->txn->type == BOX_OP_TXN_TYPE);
 
 	//
 	// Если задано, то разблокируем шард
@@ -2095,6 +2096,8 @@ void
 box_commit (struct box_txn* _txn)
 {
 	assert (_txn);
+	assert (container_of (fiber->txn, struct box_txn, txn) == _txn);
+	assert (fiber->txn->type == BOX_OP_TXN_TYPE);
 
 	@try
 	{
@@ -2173,6 +2176,8 @@ void
 box_rollback (struct box_txn* _txn)
 {
 	assert (_txn);
+	assert (container_of (fiber->txn, struct box_txn, txn) == _txn);
+	assert (fiber->txn->type == BOX_OP_TXN_TYPE);
 
 	@try
 	{
@@ -2235,6 +2240,8 @@ box_submit (struct box_txn* _txn)
 	// только в отдельных нитях
 	//
 	assert (_txn);
+	assert (container_of (fiber->txn, struct box_txn, txn) == _txn);
+	assert (fiber->txn->type == BOX_OP_TXN_TYPE);
 	assert ((_txn->mode == RW) || !TAILQ_FIRST (&_txn->ops));
 	assert ((_txn->mode == RW) || (_txn->read_uncommitted == 0));
 	assert ((_txn->mode == RW) || (TAILQ_FIRST (&_txn->ops) == NULL));
@@ -2466,6 +2473,7 @@ box_txn_alloc (u16 _sid, const char* _name, bool _rlock)
 	//
 	// Инициализируем транзакцию
 	//
+	txn->txn.type = BOX_OP_TXN_TYPE;
 	txn->box   = box;
 	txn->id    = g_cnt++;
 	txn->mode  = RO;
@@ -2486,7 +2494,7 @@ box_txn_alloc (u16 _sid, const char* _name, bool _rlock)
 	//
 	// Привязываем транзакцию к нити, а нить к транзакции
 	//
-	fiber->txn = txn;
+	fiber->txn = &txn->txn;
 	txn->fiber = fiber;
 
 	//

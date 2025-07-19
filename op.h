@@ -87,10 +87,20 @@ enum txn_state
 };
 
 /**
+ * @brief Тип транзакции по изменению данных
+ */
+#define BOX_OP_TXN_TYPE (2)
+
+/**
  * @brief Транзакция
  */
 struct box_txn
 {
+	/**
+	 * @brief Тип транзакции
+	 */
+	struct fiber_txn txn;
+
 	/**
 	 * @brief Модуль, в котором выполняется транзакция
 	 */

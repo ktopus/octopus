@@ -109,8 +109,8 @@ box_getSelfByID (u16 _sid, bool _nothrow)
 	//
 	// Получаем указатель на объект состояния
 	//
-	// FIXME: прибито к Raft реализации шарда. Благо у нас пока других
-	//        реализаций нет
+	// FIXME: для скорости прибито к Raft реализации шарда. Благо у нас пока
+	//        других реализаций нет
 	//
 	id<Executor> self = raft_getExecutor (shard);
 
@@ -153,15 +153,16 @@ shard_box ()
 		return NULL;
 
 	//
-	// FIXME: работает только в данный момент, поскольку только модуль
-	//        Box устанавливает указатель на транзакцию. Если какой-либо
-	//        ещё модуль будет использовать данный указатель и данные
-	//        модули будут работать параллельно, то данная конструкция
-	//        работать перестанет, если только внешним кодом не будет
-	//        гарантировано, что вызов будет исключительно для модуля
-	//        Box
+	// Если с нитью ассоциирована не Box транзакция по изменению данных,
+	// то доступ к данным с использованием интерфейса Box невозможен
 	//
-	return ((struct box_txn*)fiber->txn)->box;
+	if (fiber->txn->type != BOX_OP_TXN_TYPE)
+		return NULL;
+
+	//
+	// Это транзакция Box для изменения данных, можно работать
+	//
+	return container_of (fiber->txn, struct box_txn, txn)->box;
 }
 
 int
@@ -182,10 +183,10 @@ box_shard_id (Box* _box)
 struct tnt_object*
 box_tuple_visible (struct tnt_object* _obj, const Index* _idx _unused_)
 {
-	if (!fiber->txn)
-		raise_fmt ("%s: data access without transaction forbidden", __func__);
+	if (!fiber->txn || (fiber->txn->type != BOX_OP_TXN_TYPE))
+		raise_fmt ("%s: data access without transaction ot with wrong transaction type is forbidden", __func__);
 
-	struct box_txn* txn = fiber->txn;
+	struct box_txn* txn = container_of (fiber->txn, struct box_txn, txn);
 	switch (txn->mode)
 	{
 		case RO:
@@ -1523,6 +1524,7 @@ apply:(u16)_tag len:(u32)_len data:(const void*)_data source:(u8)_source
 		// Создаём мета-транзакцию
 		//
 		assert (mtxn.box == NULL);
+		mtxn.txn.type = BOX_META_OP_TXN_TYPE;
 		mtxn.op  = (tag >> 5);
 		mtxn.box = self;
 
@@ -1557,8 +1559,13 @@ apply:(u16)_tag len:(u32)_len data:(const void*)_data source:(u8)_source
 			// на фолловерах как в режиме начальной загрузки, так и при
 			// репликации данных с лидера
 			//
-			struct box_txn txn = {.box = self, .mode = RW, .ops = TAILQ_HEAD_INITIALIZER (txn.ops)};
-			fiber->txn = &txn;
+			struct box_txn txn = {
+				.txn  = {.type = BOX_OP_TXN_TYPE},
+				.box  = self,
+				.mode = RW,
+				.ops  = TAILQ_HEAD_INITIALIZER (txn.ops)
+			};
+			fiber->txn = &txn.txn;
 			@try
 			{
 				struct tbuf data = TBUF (_data, _len, NULL);

@@ -245,7 +245,7 @@ for _, v in pairs{"add", "replace", "delete", "update"} do
 	end
 
 	--
-	-- Операция без возврата результата
+	-- Операция без возврата результата (flags = 0)
 	--
 	__osp_op[v .. "_noret"] = function (_self, ...)
 		blb._dispatch (op (_self, 0, ...))
@@ -410,14 +410,27 @@ local ushards_v1 = {}
 --         для LUA способом в диапазоне [1, cardinality]
 --
 function __M.ushard (_uversion)
+	--
+	-- Проверяем доступность шарда
+	--
+	-- В случае если данная функция вызвана вне транзакции шард не будет
+	-- доступен и здесь вернётся -1. В этом случае работа с данными будет
+	-- невозможна и здесь будет сгенерирована ошибка
+	--
+	local i = ffi.C.shard_box_id ()
+	if i < 0 then
+		error ("shard is not available")
+	end
+
+	--
+	-- Определяемся с версией интерфейса к данным
+	--
 	_uversion = tonumber (_uversion)
 	if _uversion == nil then
 		_uversion = 0
 	end
-
-	local i = ffi.C.shard_box_id ()
-	if i < 0 then
-		return nil
+	if (_uversion ~= 0) and (_uversion ~= 1) then
+		error ("wrong version " .. _uversion)
 	end
 
 	--
@@ -462,26 +475,29 @@ function __M.ushard (_uversion)
 end
 
 --
--- Отмечаем текущее время так, чтобы первое сообщение о каждой устаревшей
--- функции обязательно было выведено
+-- Время вывода сообщения об устаревшей функции
 --
 local tss = {}
 
 --
--- Сообщение об устаревшей функции выводится не чаще чем раз в 10 секунд
+-- Сообщение об устаревшей функции выводится не чаще чем раз в 60 секунд
 --
 local function deprecate (_name)
 	local ts = tss[_name]
 
-	if (ts == nil) or (os.ev_now () > (ts + 10)) then
-		tss[_name] = os.ev_now ()
-
+	if (ts == nil) or (os.ev_now () > (ts + 60)) then
 		say_warn ("box." .. _name .. " is deprecated")
+		tss[_name] = os.ev_now ()
 	end
 end
 
 --
 -- Устаревшие функции модуля
+--
+-- Устаревшими являются функции, вызываемые без явного обращения к шарду,
+-- что не даёт возможности указать версию. Поэтому все эти функции работают
+-- только с нулевой версией интерфейса к данным, поскольку это необходимо
+-- для обеспечения совместимости с имеющимся кодом
 --
 local deprecated = {
 	"select",
@@ -514,8 +530,8 @@ for _, name in ipairs (deprecated) do
 end
 
 --
--- Для генерации устаревших вариантов доступа к таблице текущего шарда
--- по индексу определяем специальный объект
+-- Для реализации устаревших вариантов доступа к таблицам текущего шарда
+-- по их номерам в качестве индекса определяем специальный объект
 --
 local object_space = setmetatable ({}, {
 		__index = function (_self, _i)
@@ -525,10 +541,10 @@ local object_space = setmetatable ({}, {
 	})
 
 --
--- Герерируем варианты устаревшего доступа к таблице шарда:
---    box.object_space_registry (i)
---    box.object_space (i)
---    box.space (i)
+-- Генерируем варианты устаревшего доступа к таблицам текущего шарда:
+--    box.object_space_registry[i]
+--    box.object_space[i]
+--    box.space[i]
 --
 for _, name in ipairs{"object_space_registry", "object_space", "space"} do
 	__M[name] = object_space
