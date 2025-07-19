@@ -34,6 +34,13 @@ ffi.cdef[[
 	void luaO_index_iterator_init_with_object (const struct Index* _ix, struct tnt_object* _o);
 
 	//
+	// Дополнительные методы для HASH-индексов
+	//
+	struct tnt_object* luaO_index_get (const struct Index* _ix, u32 _i);
+	u32 luaO_index_cur_iter (const struct Index* _ix);
+	void luaO_index_iterator_init_pos (const struct Index* _ix, u32 _i);
+
+	//
 	// Дополнительные методы для Tree-индексов
 	//
 	void luaO_index_iterator_init_with_direction (const struct Index* _ix, enum iterator_direction _d);
@@ -45,15 +52,6 @@ ffi.cdef[[
 	//
 	u32 luaO_index_position_with_node (const struct Index* _ix, const struct index_node* _n);
 	u32 luaO_index_position_with_object (const struct Index* _ix, struct tnt_object* _o);
-
-	//
-	// Дополнительные методы для HASH-индексов
-	//
-	struct tnt_object* luaO_index_get (const struct Index* _ix, u32 _i);
-	u32 luaO_index_cur_iter (const struct Index* _ix);
-	void luaO_index_iterator_init_pos (const struct Index* _ix, u32 _i);
-
-	void free (void* _p);
 ]]
 
 --
@@ -85,8 +83,9 @@ local directions = setmetatable ({
 	})
 
 --
--- Упаковать заданное значение поля _v типа _type начиная с заданной
--- позиции _offt в ключ _node
+-- Упаковать заданное значение _v для типа поля _type начиная с заданной
+-- позиции _offt в ключ _node. При необходимости и возможности выполняется
+-- преобразование значения _v к нужному типу
 --
 local function packfield (_node, _type, _offt, _v)
 	assert (_node ~= nil)
@@ -157,7 +156,10 @@ end
 -- В интерфейсе BasicIndex имеется вспомогательная функция iterator_init_with_key,
 -- которая генерирует ключ из буфера и cardinality, но пользоваться ей из LUA не
 -- очень удобно, так как всё равно нужно упаковывать поля в соответствии с типами
--- индексов, но при этом добавляется этап перепаковки
+-- полей индекса, но при этом добавляется этап перепаковки. Сейчас же мы сразу
+-- пакуем данные во внутренний поисковый буфер индекса и для ряда индексов не
+-- нужно даже копировать сгенерированный ключ во внутренний буфер, что даёт
+-- максимальный выигрыш по скорости
 --
 local function packnode (_node, _ixconf, ...)
 	assert (_node)
@@ -216,16 +218,22 @@ local function __next (_ix)
 end
 
 --
--- Смещение до заданной позиции в индексе в порядке итерирования
+-- Смещение до заданной позиции в индексе в порядке итерирования. Возвращает
+-- пару {функция итерирования, состояние} поэтому может быть использована там,
+-- где используется метод index:iter, как промежуточная функция, смещающая
+-- итератор к заданной позиции
 --
 -- Пример использования:
 --     local idx = require ("index")
 --     index = ...
 --     key   = ...
---     idx.offset (1000, index:iter (key))
+--     for t in idx.offset (1000, index:iter (key)) do
+--         ...
+--     end
 --
--- Используем прямой вызов luaO_index_iterator_next, а не переданную
--- функцию _nxt чтобы не создавать каждый раз LUA переменную
+-- Используем прямой вызов luaO_index_iterator_next, а не переданную функцию
+-- _nxt чтобы не создавать каждый раз LUA переменную, поэтому данная функция
+-- работает быстрее чем итерирование по индексу только средствами LUA
 --
 function __M.offset (_off, _nxt, _ix)
 	assert (_nxt == __next)
@@ -250,9 +258,13 @@ end
 --
 -- Пример использования:
 --     local idx = require ("index")
---     index = ...
---     key   = ...
---     idx.first (index:iter (key))
+--     local index = ...
+--     local key   = ...
+--
+--     local t = idx.first (index:iter (key))
+--
+-- Можно использовать совместно и с __M.offset:
+--     local t = idx.first (idx.offset (1000, index:iter (key)))
 --
 function __M.first (_nxt, _ix)
 	assert (_nxt)
@@ -299,8 +311,7 @@ local basic_mt = {
 			--
 			else
 				ffi.C.luaO_index_iterator_init_with_node (_self.__ptr,
-					packnode (ffi.C.luaO_index_searchpattern (_self.__ptr),
-								_self.__conf, ...))
+					packnode (_self.__searchpattern, _self.__conf, ...))
 			end
 
 			--
@@ -316,8 +327,7 @@ local basic_mt = {
 			return _self.__object (
 						_self.__visible (
 							ffi.C.luaO_index_find_node (_self.__ptr,
-								packnode (ffi.C.luaO_index_searchpattern (_self.__ptr),
-											_self.__conf, ...)),
+								packnode (_self.__searchpattern, _self.__conf, ...)),
 							_self.__ptr),
 						_self.__base)
 		end,
@@ -430,8 +440,7 @@ local tree_mt = {
 				ffi.C.luaO_index_iterator_init_with_object_direction (_self.__ptr, o.__obj, _d)
 			else
 				ffi.C.luaO_index_iterator_init_with_node_direction (_self.__ptr,
-					packnode (ffi.C.luaO_index_searchpattern (_self.__ptr),
-								_self.__conf, ...), _d)
+					packnode (_self.__searchpattern, _self.__conf, ...), _d)
 			end
 
 			return __next, _self
@@ -479,8 +488,7 @@ local postree_mt = {
 				return tonumber (ffi.C.luaO_index_position_with_object (_self.__ptr, _o.__obj))
 			elseif _o ~= nil then
 				return tonumber (ffi.C.luaO_index_position_with_node (_self.__ptr,
-									packnode (ffi.C.luaO_index_searchpattern (_self.__ptr),
-										_self.__conf, _o, ...)))
+									packnode (_self.__searchpattern, _self.__conf, _o, ...)))
 			else
 				error ("bad call of postree:position")
 			end
@@ -551,12 +559,20 @@ function __M.cast (_ix, _visible, _object, _base)
 	_object  = _object or object
 	_base    = _base or 0
 
+	--
+	-- Настраиваем параметры индекса
+	--
+	-- Для того, чтобы избежать постоянных преобразований внуренних
+	-- структур индекса в ffi-типы дополнительно сразу запоминаем
+	-- часто используемые данные в таблице LUA-индекса
+	--
 	local ix = {
 		__base          = _base,
 		__object        = _object,
 		__visible       = _visible,
 		__ptr           = _ix,
 		__conf          = ffi.C.luaO_index_conf (_ix),
+		__searchpattern = ffi.C.luaO_index_searchpattern (_ix),
 		__field_indexes = {}
 	}
 
