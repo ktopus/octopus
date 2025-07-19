@@ -470,14 +470,14 @@ gen_compare (struct index_node* _na, struct index_node* _nb, struct index_conf* 
 	// Число сравниваемых полей берём либо из ключей либо из конфигурации
 	// индекса. Нам нужно минимальное значение
 	//
-	uintptr_t n = MIN ((uintptr_t)_na->obj, (uintptr_t)_nb->obj);
+	int n = MIN ((uintptr_t)_na->obj, (uintptr_t)_nb->obj);
 	if (n > _ic->cardinality)
 		n = _ic->cardinality;
 
 	//
 	// Сравниваем поля
 	//
-	for (uintptr_t i = 0; i < n; ++i)
+	for (int i = 0; i < n; ++i)
 	{
 		//
 		// Извлекаем поля
