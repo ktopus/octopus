@@ -296,11 +296,11 @@ net_service_iproto_d_set (net_service_iproto* _self, struct net_service_iproto_d
 	if (_self->m_d[pos].msg_code == 0)
 		++_self->m_d_size;
 	//
-	// Если уже был зарегистрирован обработчик с таким кодом,
-	// то вызываем для него "деструктор"
+	// Иначе зачищаем предыдущий обработчик
 	//
-	else if (_self->m_d[pos].data)
+	else
 		net_service_iproto_d_clear (&_self->m_d[pos]);
+
 	//
 	// Заносим в таблицу новый обработчик
 	//
