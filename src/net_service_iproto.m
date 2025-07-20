@@ -300,7 +300,7 @@ net_service_iproto_d_set (net_service_iproto* _self, struct net_service_iproto_d
 	// то вызываем для него "деструктор"
 	//
 	else if (_self->m_d[pos].data)
-		_self->m_d[pos].cb (NULL, NULL, _self->m_d[pos].data);
+		net_service_iproto_d_clear (&_self->m_d[pos]);
 	//
 	// Заносим в таблицу новый обработчик
 	//
