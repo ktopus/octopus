@@ -251,17 +251,34 @@ net_service_iproto_d_set (net_service_iproto* _self, struct net_service_iproto_d
 	if (_self->m_d_size > (_self->m_d_mask/3))
 	{
 		//
-		// Здесь вызов "деструкторов" не нужен, так как мы просто
-		// переносим таблицу в другое место
+		// Запоминаем старую таблицу обработчиков и её параметры
 		//
 		struct net_service_iproto_d* d = _self->m_d;
 		int d_capa = _self->m_d_mask + 1;
 		_self->m_d = NULL;
 
+		//
+		// Распределяем память под новую таблицу
+		//
 		net_service_iproto_d_alloc (_self, d_capa*2);
-		for (int i = 0; i < d_capa; ++i)
-			net_service_iproto_d_clear (&d[i]);
 
+		//
+		// Переносим все имеющиеся обработчики в новую таблицу с
+		// помощью *_d_set, так как они будут распределены в новые
+		// слоты из-за изменения размеров таблицы
+		//
+		for (int i = 0; i < d_capa; ++i)
+		{
+			if (d[i].msg_code > 0)
+				net_service_iproto_d_set (_self, &d[i]);
+		}
+
+		//
+		// Удаляем старую таблицу
+		//
+		// Здесь вызов "деструкторов" не нужен, так как мы просто
+		// переносим все обработчики в другое место
+		//
 		free (d);
 	}
 
