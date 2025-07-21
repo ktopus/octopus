@@ -146,8 +146,10 @@ endif
 
 FORCE:
 .PHONY: FORCE
-ifeq (1,$(HAVE_GIT))
+ifeq ($(HAVE_GIT),1)
+ifeq ($(BUNDLE),)
 BUNDLE=NONE
+endif
 
 octopus_version.h: FORCE
 	@echo -n 'const char octopus_version_string[] = "' > $@_
