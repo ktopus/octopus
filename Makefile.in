@@ -148,6 +148,7 @@ FORCE:
 .PHONY: FORCE
 ifeq (1,$(HAVE_GIT))
 BUNDLE=NONE
+
 octopus_version.h: FORCE
 	@echo -n 'const char octopus_version_string[] = "' > $@_
 	@(cd $(srcdir) && $(GIT) describe --always HEAD) | tr -d \\n >> $@_
@@ -158,7 +159,6 @@ octopus_version.h: FORCE
 	@rm $@_
 
 all_modules = $(sort $(modules) $(foreach path,$(wildcard mod/*),$(notdir $(path))))
-
 $(foreach mod,$(all_modules),mod/$(mod)/$(mod)_version.h): FORCE
 	@mkdir -p $(dir $@)
 	@echo -n 'const char $(subst -,_,$(subst .h,,$(notdir $@)))_string[] = "' > $@_
