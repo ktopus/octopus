@@ -456,8 +456,14 @@ box_idx_print_dups_nodes (void* _vargs, struct index_node* _a, struct index_node
 /**
  * @brief Построение вторичных индексов для таблицы
  *
- * Данную функцию можно вызывать произвольное количество раз, заполняет
- * она только ранее не заполненные индексы.
+ * Данную функцию можно вызывать произвольное количество раз, заполняет она
+ * только ранее не заполненные индексы.
+ *
+ * @note Заполнение данными вторичных индексов сейчас не используется, так как
+ *       данная функция вызывается только при создании таблиц из конфигурации,
+ *       когда ещё никаких данных нет. При загрузке данных из снапшота и журнала
+ *       данная функция не вызывается, там запускается заполнение индекса в фоне,
+ *       чтобы не блокировать работу других шардов.
  */
 static void
 build_secondary (struct object_space* _osp)
@@ -517,7 +523,6 @@ build_secondary (struct object_space* _osp)
 		return;
 
 	title ("building_indexes/object_space: %i", _osp->n);
-
 	say_info ("Building secondary indexes of object space %i", _osp->n);
 
 	//
@@ -593,7 +598,7 @@ build_secondary (struct object_space* _osp)
 			// Сортируем массив ключей индекса. При нахождении дубликатов выводим
 			// их в лог и завершаем работу программы
 			//
-			if (![trees[i] sort_nodes:nodes count:ntuples onduplicate:box_idx_print_dups_nodes arg:(void*)&args])
+			if ([trees[i] sort_nodes:nodes count:ntuples onduplicate:box_idx_print_dups_nodes arg:(void*)&args] > 0)
 				panic ("duplicate tuples found, see logs for details");
 
 			//
@@ -1812,6 +1817,7 @@ snapshot:(XLog*)_snap ssn:(u64)_ssn
 			//
 			// Трек операции в заголовке процесса и в логе
 			//
+			if (total_rows > 0)
 			{
 				float pct = 100.0*rows/total_rows;
 
@@ -1936,7 +1942,7 @@ snapshot:(XLog*)_snap ssn:(u64)_ssn
 				//
 				// Трек операции в заголовке процесса и в логе
 				//
-				if (++rows%1000000 == 0)
+				if ((total_rows > 0) && (++rows%1000000 == 0))
 				{
 					float pct = 100.0*rows/total_rows;
 

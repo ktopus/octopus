@@ -72,8 +72,7 @@ create_index_fill (Index<BasicIndex>* _from, Index<BasicIndex>* _to, bool _uniqu
 		if (count%1000000 == 0)
 		{
 			float pct = 100.0*count/from_size;
-			say_info ("%s: fiber %"PRIu32" fill index %.1fM/%.2f%%)",
-					  __func__, fiber->fid, count/1000000.0, pct);
+			say_info ("%s: fill index %.1fM/%.2f%%)", __func__, count/1000000.0, pct);
 		}
 
 		//
