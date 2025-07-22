@@ -586,23 +586,31 @@ tnt_uptime ()
 
 #if OCT_RECOVERY
 /**
+ * @brief Сброс снапшота по сигналу делаем в отдельной нити, так как
+ *        она может повиснуть на yield
+ */
+static void
+save_snapshot_fb ()
+{
+	//
+	// Принудительно разрываем журнал
+	//
+	if (!rcvr_wlog_cut ())
+		return;
+	//
+	// Запускаем сброс снапшота
+	//
+	if (!rcvr_snapshot_request ())
+		say_warn ("%s: can't requrest snapshot, check mode, shards state and request it again ...", __func__);
+}
+
+/**
  * @brief Запланировать сброс снапшота по сигналу @a SIGUSR1
  */
 static void
 save_snapshot (void* _ev _unused_, int _events _unused_)
 {
-	//
-	// Принудительно разрываем журнал. Делаем это через запуск отдельной
-	// нити, так как в данной функции будет выполняться yield, для которого
-	// нужно кому-то вернуть управление
-	//
-	fiber_create ("octopus/snapshot", (void*)rcvr_wlog_cut);
-
-	//
-	// Запрашиваем сброс снапшота
-	//
-	if (!rcvr_snapshot_request ())
-		say_warn ("%s: can't requrest snapshot, check mode, shards state and request it again ...", __func__);
+	fiber_create ("octopus/snapshot", (void*)save_snapshot_fb);
 }
 
 /**

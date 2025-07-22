@@ -36,9 +36,9 @@
 - (int)
 eq:(struct tnt_object *)obj_a :(struct tnt_object *)obj_b
 {
-	struct index_node node_b;
-	struct index_node* na = GET_NODE (obj_a, node_a);
-	struct index_node* nb = GET_NODE (obj_b, node_b);
+	struct index_node* node_b = alloca (node_size);
+	struct index_node* na = GET_NODE (obj_a, &node_a);
+	struct index_node* nb = GET_NODE (obj_b,  node_b);
 
 	return eq (na, nb, self->dtor_arg);
 }
@@ -186,54 +186,47 @@ iterator_next_check:(index_cmp_t)check
 	return NULL;
 }
 
-- (void)
-set_sorted_nodes:(void *)nodes_ count:(size_t)count
-{
-	raise_fmt("Subclass responsibility");
-	(void)nodes_; (void)count;
-}
-
-- (bool)
-sort_nodes:(void *)nodes_ count:(size_t)count onduplicate:(ixsort_on_duplicate)ondup arg:(void*)arg
+-(size_t)
+sort_nodes:(void*)_nodes count:(size_t)_count onduplicate:(ixsort_on_duplicate)_ondup arg:(void*)_arg
 {
 	//
-	// Сортируем ключи индекса
+	// Сортируем массив ключей
 	//
-	qsort_arg (nodes_, count, node_size, compare, dtor_arg);
+	qsort_arg (_nodes, _count, node_size, compare, dtor_arg);
 
 	//
 	// Ищем дубликаты начиная со второго ключа (если ключ один, то дубликатов
 	// нет по определению)
 	//
-	bool no_dups = true;
-	for (int i = 1; i < count; ++i)
+	size_t dups = 0;
+	for (size_t i = 1; i < _count; ++i)
 	{
 		//
 		// Поскольку ключи отсортированы, то дубликаты расположены строго подряд
 		//
-		struct index_node* node = nodes_ + i*node_size;
-		struct index_node* prev = nodes_ + (i - 1)*node_size;
+		struct index_node* prev = (struct index_node*)(_nodes + (i - 1)*node_size);
+		struct index_node* node = (struct index_node*)(_nodes + (i - 0)*node_size);
 
 		//
 		// Сравниваем текущий и предыдущий узел
 		//
-		int cmp = compare (node, prev, dtor_arg);
+		int r = compare (prev, node, dtor_arg);
 		//
 		// Поскольку ключи отсортированы, то предыдущий ключ не может быть
 		// "больше" последующего
 		//
-		assert (cmp >= 0);
+		assert (r <= 0);
 
 		//
-		// Если для индекса задана уникальность записей и текущий узел является
+		// Если для индекса задана уникальность записей и текущий ключ является
 		// дубликатом предыдущего
 		//
-		if (conf.unique && (cmp == 0))
+		if (conf.unique && (r == 0))
 		{
 			//
-			// В дереве есть дубликаты
+			// Увеличиваем общее число найденных дубликатов
 			//
-			no_dups = false;
+			++dups;
 
 			//
 			// Если задана функция реагирования на найденные дубликаты, то
@@ -241,12 +234,21 @@ sort_nodes:(void *)nodes_ count:(size_t)count onduplicate:(ixsort_on_duplicate)o
 			// предыдущий и текущий дублирующиеся ключи индекса и позицию
 			// дубликата в массиве ключей
 			//
-			if (ondup)
-				ondup (arg, prev, node, i);
+			if (_ondup)
+				_ondup (_arg, prev, node, i);
 		}
 	}
 
-	return no_dups;
+	return dups;
+}
+
+-(void)
+set_sorted_nodes:(void*)_nodes count:(size_t)_count
+{
+	(void)_nodes;
+	(void)_count;
+
+	raise_fast ("Subclass responsibility");
 }
 @end
 

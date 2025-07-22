@@ -101,7 +101,7 @@ resize:(u32)_buckets                                               \
 -(struct tnt_object*)                                              \
 find_obj:(struct tnt_object*)_obj                                  \
 {                                                                  \
-	struct index_node* node = GET_NODE (_obj, node_a);             \
+	struct index_node* node = GET_NODE (_obj, &node_a);            \
 	u32 k = mh_##_type##_sget (h, (void*)node);                    \
 	if (k != mh_end (h))                                           \
 		return mh_##_type##_value (h, k);                          \
@@ -118,13 +118,13 @@ find_node:(const struct index_node*)_node                          \
 -(void)                                                            \
 replace:(struct tnt_object*)_obj                                   \
 {                                                                  \
-	struct index_node* node = GET_NODE (_obj, node_a);             \
+	struct index_node* node = GET_NODE (_obj, &node_a);            \
 	mh_##_type##_sput (h, (void*)node, NULL);                      \
 }                                                                  \
 -(int)                                                             \
 remove:(struct tnt_object*)_obj                                    \
 {                                                                  \
-	struct index_node* node = GET_NODE (_obj, node_a);             \
+	struct index_node* node = GET_NODE (_obj, &node_a);            \
 	u32 k = mh_##_type##_sget (h, (void*)node);                    \
 	if (k != mh_end (h))                                           \
 	{                                                              \
@@ -137,7 +137,7 @@ remove:(struct tnt_object*)_obj                                    \
 -(void)                                                            \
 iterator_init_with_object:(struct tnt_object*)_obj                 \
 {                                                                  \
-	struct index_node* node = GET_NODE (_obj, node_a);             \
+	struct index_node* node = GET_NODE (_obj, &node_a);            \
 	iter = mh_##_type##_sget (h, (void*)node);                     \
 }                                                                  \
 -(void)                                                            \
@@ -265,9 +265,9 @@ DEFINE_METHODS (i32)
 -(int)
 eq:(struct tnt_object*)_a :(struct tnt_object*)_b
 {
-	struct index_node node_b;
-	struct index_node* na = GET_NODE (_a, node_a);
-	struct index_node* nb = GET_NODE (_b, node_b);
+	struct index_node* node_b = alloca (node_size);
+	struct index_node* na = GET_NODE (_a, &node_a);
+	struct index_node* nb = GET_NODE (_b,  node_b);
 
 	return na->key.u32 == nb->key.u32;
 }
@@ -307,9 +307,9 @@ DEFINE_METHODS (i64)
 -(int)
 eq:(struct tnt_object*)_a :(struct tnt_object*)_b
 {
-	struct index_node node_b;
-	struct index_node* na = GET_NODE (_a, node_a);
-	struct index_node* nb = GET_NODE (_b, node_b);
+	struct index_node* node_b = alloca (node_size);
+	struct index_node* na = GET_NODE (_a, &node_a);
+	struct index_node* nb = GET_NODE (_b,  node_b);
 
 	return na->key.u64 == nb->key.u64;
 }
@@ -372,12 +372,12 @@ static const struct index_node* gen_hash_slot_key (const struct mh_gen_t* _h, co
 #define mh_arg_t                 GenHash*
 
 #define mh_slot_key(_h, _slot) gen_hash_slot_key (_h, _slot)
-#define mh_slot_key_eq(_h, _i, _key)                                           \
-	({                                                                         \
-		GenHash* hs = (_h)->arg;                                               \
-		struct index_node node_b;                                              \
-		hs->dtor (tnt_ptr2obj (mh_slot (_h, _i)->ptr), &node_b, hs->dtor_arg); \
-		hs->eq (_key, &node_b, &hs->conf);                                     \
+#define mh_slot_key_eq(_h, _i, _key)                                          \
+	({                                                                        \
+		GenHash* hs = (_h)->arg;                                              \
+		void* keybuf = alloca (hs->node_size);                                \
+		hs->dtor (tnt_ptr2obj (mh_slot (_h, _i)->ptr), keybuf, hs->dtor_arg); \
+		hs->eq (_key, keybuf, &hs->conf);                                     \
 	})
 #define mh_slot_set_key(_h, _slot, _key)
 #define mh_hash(_h, _key) ({ gen_hash_node ((_key), &(_h)->arg->conf); })

@@ -1421,4 +1421,18 @@ index_conf_print (struct tbuf* _out, const struct index_conf* _ic)
 	}
 }
 
+void*
+index_node2ptr (void* _nodes, size_t _count, size_t _nmemb)
+{
+	for (size_t i = 0; i < _count; ++i)
+	{
+		struct index_node* src = _nodes + i*_nmemb;
+		struct tnt_ptr*    dst = _nodes + i*sizeof (struct tnt_ptr);
+
+		*dst = tnt_obj2ptr (src->obj);
+	}
+
+	return _nodes;
+}
+
 register_source ()

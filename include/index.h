@@ -416,6 +416,16 @@ typedef struct tnt_object* tnt_ptr;
 #endif
 
 /**
+ * @brief Преобразовать заданный массив ключей (struct index_node) в массив
+ *        указателей (tnt_ptr)
+ *
+ * @return Указатель на тот же самый блок памяти @a _nodes, так как размер
+ *         tnt_ptr гарантировано меньше размера index_node и все преобразования
+ *         делаются в том же блоке памяти.
+ */
+void* index_node2ptr (void* _nodes, size_t _count, size_t _nmemb);
+
+/**
  * @brief Базовый протокол работы с индексом
  *
  * @warning Функции итерирования дожны использоваться только вне функций
@@ -553,7 +563,7 @@ typedef struct tnt_object* tnt_ptr;
  * Данный макрос можно использовать только в методах индекса, так как
  * выполняет обращение к его внутреннему полю.
  */
-#define GET_NODE(_o, _n) ({ dtor (_o, &_n, dtor_arg); &_n; })
+#define GET_NODE(_o, _n) ({ dtor (_o, _n, dtor_arg); _n; })
 
 /**
  * @brief Определение общих данных для всех реализаций индексов и реализация
@@ -731,14 +741,28 @@ typedef int (*index_cmp_t) (const void*, const void*, void*);
 	-(index_cmp_t) compare;
 @end
 
+/**
+ * @brief Функция реагирования на найденные дубликаты
+ */
 typedef void (*ixsort_on_duplicate) (void*, struct index_node*, struct index_node*, uint32_t);
 
 /**
  * @brief Базовая реализация древовидного индекса
  */
 @interface Tree : Index<BasicIndex, IterIndex>
-	-(void) set_sorted_nodes:(void*)_nodes_ count:(size_t)_count;
-	-(bool) sort_nodes:(void*)_nodes count:(size_t)_count onduplicate:(ixsort_on_duplicate)_ondup arg:(void*)_x;
+	/**
+	 * @brief Отсортировать массив ключей с реагированием на найденные дубликаты
+	 *
+	 * @return Количество найденных дубликатов если данный индекс является
+	 *         уникальным. Если дубликатов нет или в индексе могут храниться
+	 *         дубликаты, то возвращается 0
+	 */
+	-(size_t) sort_nodes:(void*)_nodes count:(size_t)_count onduplicate:(ixsort_on_duplicate)_ondup arg:(void*)_x;
+
+	/**
+	 * @brief Загрузить в индекс массив отсортированных ключей
+	 */
+	-(void) set_sorted_nodes:(void*)_nodes count:(size_t)_count;
 @end
 
 @interface SPTree : Tree {

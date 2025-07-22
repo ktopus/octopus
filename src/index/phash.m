@@ -35,9 +35,9 @@ hash_object32 (void* _h, void* _o)
 
 	struct tnt_object* o = (struct tnt_object*)_o;
 
-	struct index_node node_b;
-	h->dtor (o, &node_b, h->dtor_arg);
-	return hash_key32 (_h, (uintptr_t)&node_b);
+	struct index_node* node_b = alloca (h->node_size);
+	h->dtor (o, node_b, h->dtor_arg);
+	return hash_key32 (_h, (uintptr_t)node_b);
 }
 
 static int
@@ -48,9 +48,9 @@ equal_key32 (void* _h, void* _o, u64 _key)
 	struct index_node* n = (struct index_node*)(uintptr_t)_key;
 	struct tnt_object* o = (struct tnt_object*)_o;
 
-	struct index_node node_b;
-	h->dtor (o, &node_b, h->dtor_arg);
-	return n->key.u32 == node_b.key.u32;
+	struct index_node* node_b = alloca (h->node_size);
+	h->dtor (o, node_b, h->dtor_arg);
+	return n->key.u32 == node_b->key.u32;
 }
 
 static u64
@@ -70,9 +70,9 @@ hash_object (void* _h, void* _o)
 
 	struct tnt_object* o = (struct tnt_object*)_o;
 
-	struct index_node node_b;
-	h->dtor (o, &node_b, h->dtor_arg);
-	return gen_hash_node (&node_b, &h->conf);
+	struct index_node* node_b = alloca (h->node_size);
+	h->dtor (o, node_b, h->dtor_arg);
+	return gen_hash_node (node_b, &h->conf);
 }
 
 static int
@@ -83,9 +83,9 @@ equal_key (void* _h, void* _o, u64 _key)
 	struct index_node* n = (struct index_node*)(uintptr_t)_key;
 	struct tnt_object* o = (struct tnt_object*)_o;
 
-	struct index_node node_b;
-	h->dtor (o, &node_b, h->dtor_arg);
-	return h->eq (n, &node_b, &h->conf);
+	struct index_node* node_b = alloca (h->node_size);
+	h->dtor (o, node_b, h->dtor_arg);
+	return h->eq (n, node_b, &h->conf);
 }
 
 static const struct ptr_hash_desc num32 =
