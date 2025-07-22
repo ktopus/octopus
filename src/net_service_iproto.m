@@ -90,14 +90,14 @@ close
 }
 
 bool
-net_ingress_iproto_received (net_io* _io, ssize_t _bytes)
+net_ingress_iproto_received (net_io* _io, ssize_t _r)
 {
 	assert (_io);
 
-	if (!net_ingress_received (_io, _bytes) || (_bytes <= 0))
+	if (!net_ingress_received (_io, _r))
 		return false;
 
-	stat_sum_static (g_statbase, IPROTO_READ, _bytes);
+	stat_sum_static (g_statbase, IPROTO_READ, _r);
 
 	//
 	// Буфер ввода
@@ -121,14 +121,14 @@ net_ingress_iproto_received (net_io* _io, ssize_t _bytes)
 }
 
 bool
-net_ingress_iproto_sended (net_io* _io, ssize_t _bytes)
+net_ingress_iproto_sended (net_io* _io, ssize_t _r)
 {
 	assert (_io);
 
-	if (!net_ingress_sended (_io, _bytes) || (_bytes <= 0))
+	if (!net_ingress_sended (_io, _r))
 		return false;
 
-	stat_sum_static (g_statbase, IPROTO_WRITTEN, _bytes);
+	stat_sum_static (g_statbase, IPROTO_WRITTEN, _r);
 
 	//
 	// Буфера вывода/вывода

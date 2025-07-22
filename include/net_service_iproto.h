@@ -55,8 +55,8 @@
  * Должны обязательно вызываться из соответствующих функций дочерних классов.
  */
 /** @{*/
-bool net_ingress_iproto_received (net_io* _io, ssize_t _bytes);
-bool net_ingress_iproto_sended (net_io* _io, ssize_t _bytes);
+bool net_ingress_iproto_received (net_io* _io, ssize_t _r);
+bool net_ingress_iproto_sended (net_io* _io, ssize_t _r);
 /** @}*/
 
 /**

@@ -142,24 +142,26 @@ close
 }
 
 bool
-net_ingress_received (net_io* _io, ssize_t _bytes)
+net_ingress_received (net_io* _io, ssize_t _r)
 {
 	assert (_io);
 
 	net_ingress* self = (net_ingress*)_io;
-	if (_bytes > 0)
+	if (_r > 0)
 	{
-		stat_sum_static (g_statbase, NET_READ, _bytes);
+		stat_sum_static (g_statbase, NET_READ, _r);
 		net_service_inque (self->m_service, self);
 	}
+
 	return true;
 }
 
 bool
-net_ingress_sended (net_io* _io _unused_, ssize_t _bytes)
+net_ingress_sended (net_io* _io _unused_, ssize_t _r)
 {
-	if (_bytes > 0)
-		stat_sum_static (g_statbase, NET_WRITTEN, _bytes);
+	if (_r > 0)
+		stat_sum_static (g_statbase, NET_WRITTEN, _r);
+
 	return true;
 }
 
