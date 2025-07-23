@@ -13,7 +13,6 @@
 #include <stdbool.h>
 #include <string.h>
 
-#include <fiber.h>
 #include <util.h>
 #include <say.h>
 
@@ -241,14 +240,6 @@ ckv_errcb (void* _arg _unused_, const char* _path, const char* _call, int _num)
 		say_error ("onlineconf %s(%s): %s", _call, _path, strerror_o (_num));
 }
 
-static void
-onlineconf_callback_fb (va_list _arg)
-{
-	const char* name = va_arg (_arg, const char*);
-	for(int i = 0; i < g_onlineconf_callbacks_n; ++i)
-		g_onlineconf_callbacks[i] (name);
-}
-
 static bool
 stat_same (const struct stat* _oldstat, const struct stat* _newstat)
 {
@@ -258,6 +249,16 @@ stat_same (const struct stat* _oldstat, const struct stat* _newstat)
 		(_oldstat->st_mode  == _newstat->st_mode) &&
 		(_oldstat->st_size  == _newstat->st_size) &&
 		(_oldstat->st_ctime == _newstat->st_ctime);
+}
+
+/**
+ * @brief Выполнить вызов зарегистрированных функций
+ */
+static void
+onlineconf_callback_do (const char* _name)
+{
+	for (int i = 0; i < g_onlineconf_callbacks_n; ++i)
+		g_onlineconf_callbacks[i] (_name);
 }
 
 /**
@@ -294,7 +295,7 @@ onlineconf_watch (ev_timer* _w _unused_, int _event _unused_)
 			if (!new)
 				break;
 
-			if (stat (kv->path, &newstat) == -1)
+			if (stat (kv->path, &newstat) < 0)
 			{
 				say_syserror ("stat(%s)", kv->path);
 				ckv_close (new);
@@ -313,9 +314,10 @@ onlineconf_watch (ev_timer* _w _unused_, int _event _unused_)
 		{
 			if (kv->ckv)
 				ckv_close (kv->ckv);
-			kv->ckv = new;
+			kv->ckv          = new;
 			kv->force_reload = false;
-			fiber_create ("onlineconf/callback", onlineconf_callback_fb, kv->name);
+
+			onlineconf_callback_do (kv->name);
 		}
 	}
 }
@@ -563,11 +565,32 @@ reload_config (struct octopus_cfg* _old _unused_, struct octopus_cfg* _new)
 static void
 lua_onlineconf_callback (const char* _name)
 {
-	assert (!fiber->L);
+	//
+	// Контекст для вызова LUA-функций (по факту всегда корневой)
+	//
+	lua_State* L = luaO_getL ();
 
-	lua_State* L = luaO_getrootL ();
-	luaO_getglobal (L, "__M_onlineconf", "__call_callbacks__");
+	//
+	// Функция-враппер
+	//
+	static int g_onlineconf_callbacks_i = 0;
+	if (!g_onlineconf_callbacks_i)
+	{
+		luaO_getglobal (L, "__M_onlineconf", "__call_callbacks__");
+		g_onlineconf_callbacks_i = luaL_ref (L, LUA_REGISTRYINDEX);
+	}
+
+	//
+	// Помещаем на стек функцию-враппер и параметры
+	//
+	lua_rawgeti (L, LUA_REGISTRYINDEX, g_onlineconf_callbacks_i);
 	lua_pushstring (L, _name);
+
+	//
+	// Поскольку __call_callbacks__ сама перехватывает и обрабатывает
+	// ошибки при вызове других LUA-функций, то обходимся обычным
+	// lua_call без обработки ошибок
+	//
 	lua_call (L, 1, 0);
 }
 #endif
