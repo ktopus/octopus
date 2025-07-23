@@ -470,11 +470,6 @@ static u16 g_mc_service_count = 0;
 @end
 
 /**
- * @brief Имя данного модуля
- */
-static const char g_module_name[] = "Memcached";
-
-/**
  * @brief Сообщение об отсутствии ответа от сервера
  */
 static const char g_NO_REPLY[] = "no reply or cancelled";
@@ -1760,10 +1755,10 @@ static id<Executor> memcached_create (id<Shard> _shard);
 // Гарантируем инициализацию модулей конфигурации и Recovery до данного
 // модуля
 //
-static const char* g_module_depend[] = {"?onlineconf", "recovery", NULL};
+static const char* g_module_depend[] = {"recovery", NULL};
 static struct tnt_module g_memcached_module =
 {
-	.name          = g_module_name,
+	.name          = "Memcached",
 	.version       = memcached_version_string,
 	.depend        = g_module_depend,
 	.restart       = memcached_restart,
