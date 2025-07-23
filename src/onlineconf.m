@@ -216,7 +216,7 @@ onlineconf_unregister (onlineconf_cb_f _cb)
 	{
 		if (g_onlineconf_callbacks[i] == _cb)
 		{
-			if (i < g_onlineconf_callbacks_n - 1)
+			if (i < (g_onlineconf_callbacks_n - 1))
 				g_onlineconf_callbacks[i] = g_onlineconf_callbacks[g_onlineconf_callbacks_n - 1];
 			--g_onlineconf_callbacks_n;
 		}
