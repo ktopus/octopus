@@ -70,15 +70,6 @@
 }
 
 /**
- * @brief Имя модуля
- *
- * В качестве имени используем имя, совпадающее с именем класса
- * для совместимости с версиями до рефакторинга, так как там в
- * качестве имени модуля использовалось имя класс.
- */
-static const char g_module_name[] = "Box";
-
-/**
  * @brief Для быстрого доступа к классу кэшируем его при первом вызове
  */
 static inline Class
@@ -1274,12 +1265,11 @@ box_create (id<Shard> _shard)
 //
 static const char* g_module_depend[] = {"?lua",
 										"?lua/init",
-										"?onlineconf",
 										"recovery",
 										NULL};
 static struct tnt_module g_module_box =
 {
-	.name          = g_module_name,
+	.name          = "Box",
 	.version       = box_version_string,
 	.depend        = g_module_depend,
 	.init          = box_init,

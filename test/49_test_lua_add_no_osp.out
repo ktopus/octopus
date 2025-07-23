@@ -49,5 +49,5 @@ List of pids
 Errors in octopus.log
 =====================
 ---/net_service_iproto_sharded/23013/worker net_service_iproto_sharded.m:--- [primary] E> net_service_iproto_sharded/postprocess: shard:0 peer:--- code:0x2702 reason:no such object_space: 0
----/sched net_service_iproto_sharded.m:--- [primary] E> net_service_iproto_sharded/preprocess: shard:0 peer:--- code:0x202 reason:object_space 0 is not exists at:mod/box/box.m[250]
+---/sched net_service_iproto_sharded.m:--- [primary] E> net_service_iproto_sharded/preprocess: shard:0 peer:--- code:0x202 reason:object_space 0 is not exists at:mod/box/box.m[241]
 
