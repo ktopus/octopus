@@ -212,7 +212,6 @@ onlineconf_register (onlineconf_cb_f _cb)
 void
 onlineconf_unregister (onlineconf_cb_f _cb)
 {
-	int n = g_onlineconf_callbacks_n;
 	for (int i = 0; i < g_onlineconf_callbacks_n; ++i)
 	{
 		if (g_onlineconf_callbacks[i] == _cb)
@@ -227,9 +226,6 @@ onlineconf_unregister (onlineconf_cb_f _cb)
 			--g_onlineconf_callbacks_n;
 		}
 	}
-
-	if (g_onlineconf_callbacks_n < n)
-		g_onlineconf_callbacks = xrealloc (g_onlineconf_callbacks, g_onlineconf_callbacks_n*sizeof (_cb));
 }
 
 static void
