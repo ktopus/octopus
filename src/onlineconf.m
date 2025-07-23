@@ -316,22 +316,6 @@ onlineconf_watch (ev_timer* _w _unused_, int _event _unused_)
 	}
 }
 
-#if CFG_lua_path
-/**
- * @brief Проброс вызова при изменении конфигурационного файла в LUA
- */
-static void
-lua_onlineconf_callback (const char* _name)
-{
-	assert (!fiber->L);
-
-	lua_State* L = luaO_getrootL ();
-	luaO_getglobal (L, "__M_onlineconf", "__call_callbacks__");
-	lua_pushstring (L, _name);
-	lua_call (L, 1, 0);
-}
-#endif
-
 /**
  * @brief Тип конфигурационного файла
  */
@@ -439,13 +423,13 @@ check_namespace (const char* _name)
 	//
 	// Список имён конфигураций, которые нельзя использовать из-за того, что
 	// под этими именами должны быть доступны методы модуля или специальные
-	// конфигурации
+	// конфигурации (конфигурация по умолчанию)
 	//
 	static const char* reserved[] =
 	{
 		"",
 		"get",
-		"json",
+		"json", // на будущее
 		"json_raw",
 		"geti",
 		"geti64",
@@ -453,7 +437,6 @@ check_namespace (const char* _name)
 		"register",
 		"register_callback",
 		"unregister",
-		"__call_callbacks__",
 		"additional"
 	};
 
@@ -568,6 +551,22 @@ reload_config (struct octopus_cfg* _old _unused_, struct octopus_cfg* _new)
 {
 	load_config (_new);
 }
+
+#if CFG_lua_path
+/**
+ * @brief Проброс вызова при изменении конфигурационного файла в LUA
+ */
+static void
+lua_onlineconf_callback (const char* _name)
+{
+	assert (!fiber->L);
+
+	lua_State* L = luaO_getrootL ();
+	luaO_getglobal (L, "__M_onlineconf", "__call_callbacks__");
+	lua_pushstring (L, _name);
+	lua_call (L, 1, 0);
+}
+#endif
 
 static void
 init ()
