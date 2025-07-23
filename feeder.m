@@ -1474,12 +1474,10 @@ feeder_config_check (struct octopus_cfg* _new)
  * Данная инициализация выполняется только в рамках основного процесса octopus.
  * Часть feeder, запускаемая через spawner, выполняет собственную инициализацию.
  */
-static const char* g_module_depend[] = {"?onlineconf", NULL};
 static struct tnt_module g_feeder_module =
 {
 	.name         = "feeder",
 	.version      = feeder_version_string,
-	.depend       = g_module_depend,
 	.init         = feeder_init,
 	.restart      = feeder_restart,
 	.check_config = feeder_config_check
