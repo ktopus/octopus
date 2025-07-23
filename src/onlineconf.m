@@ -205,6 +205,15 @@ onlineconf_registered (const char* _name)
 void
 onlineconf_register (onlineconf_cb_f _cb)
 {
+	for (int i = 0; i < g_onlineconf_callbacks_n; ++i)
+	{
+		if (g_onlineconf_callbacks[i] == _cb)
+		{
+			say_warn ("callback %p is allready registered", _cb);
+			return;
+		}
+	}
+
 	g_onlineconf_callbacks = xrealloc (g_onlineconf_callbacks, (g_onlineconf_callbacks_n + 1)*sizeof (_cb));
 	g_onlineconf_callbacks[g_onlineconf_callbacks_n++] = _cb;
 }
