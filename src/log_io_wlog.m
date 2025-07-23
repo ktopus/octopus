@@ -1740,11 +1740,9 @@ wlog_config_check (struct octopus_cfg* _new)
 // Определение модуля ради гарантии запуска процесса spawner и загрузки
 // модуля управления конфигурацией до запуска журнала
 //
-static const char* g_module_depend[] = {"?onlineconf", NULL};
 static struct tnt_module g_module_wlog =
 {
 	.name         = "wlog",
-	.depend       = g_module_depend,
 	.check_config = wlog_config_check
 };
 

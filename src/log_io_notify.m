@@ -705,13 +705,9 @@ notify (struct iproto* _hdr, struct iovec* _iov, size_t _iovlen)
 //
 // Инициализация модуля отправки/получения нотификаций
 //
-// Данный модуль не имеет имени и запускается только при полной инициализации
-// основного процесса
-//
-static const char* g_module_depend[] = {"?onlineconf", NULL};
 static struct tnt_module g_notify_module =
 {
-	.depend        = g_module_depend,
+	.name          = "notify",
 	.init          = notify_init,
 	.restart       = notify_restart,
 	.reload_config = notify_reload

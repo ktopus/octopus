@@ -550,13 +550,9 @@ graphite_init ()
 //
 // Инициализация модуля отправки данных в графит
 //
-// Данный модуль не имеет имени и запускается только при полной инициализации
-// основного процесса
-//
-static const char* g_module_depend[] = {"?onlineconf", NULL};
 static struct tnt_module g_graphite_module =
 {
-	.depend        = g_module_depend,
+	.name          = "graphite",
 	.init          = graphite_init,
 	.restart       = graphite_restart,
 	.reload_config = graphite_reload

@@ -38,7 +38,7 @@ local dbg = require ("debug")
 ffi.cdef[[
 	struct ckv_str
 	{
-		char const * str;
+		const char* str;
 		int len;
 	};
 

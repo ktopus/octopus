@@ -275,7 +275,8 @@ tnt_init ()
 
 static struct tnt_module g_tnt_module =
 {
-	.init = tnt_init,
+	.name = "tnt_obj",
+	.init = tnt_init
 };
 
 register_module (g_tnt_module)

@@ -815,7 +815,7 @@ admin_fixup_addr (struct octopus_cfg* _new)
 	return 0;
 }
 
-static const char* g_module_depend[] = {"?onlineconf", "net/service", NULL};
+static const char* g_module_depend[] = {"net/service", NULL};
 static struct tnt_module g_admin_module =
 {
 	.depend       = g_module_depend,

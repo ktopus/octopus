@@ -4713,7 +4713,7 @@ rcvr_config_reload (struct octopus_cfg* _old, struct octopus_cfg* _new)
 //
 // Подсистема оформлена как внутренний модуль
 //
-static const char* g_module_depend[] = {"net", "?onlineconf", "wlog", NULL};
+static const char* g_module_depend[] = {"net", "wlog", "notify", NULL};
 static struct tnt_module g_module_rcvr =
 {
 	.name          = "recovery",

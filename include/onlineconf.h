@@ -27,25 +27,36 @@
 #ifndef ONLINECONF_H
 #define ONLINECONF_H
 
+#include <inttypes.h>
+
 #include <third_party/ckv/ckv.h>
 
 // callback will accept name of registered onlineconf file.
 // it should recheck that name matches.
-typedef void (*onlineconf_cb_f)(const char* name);
-// register function which will be called on onlineconf file change
-void register_onlineconf_callback(onlineconf_cb_f cb);
+typedef void (*onlineconf_cb_f) (const char* name);
 
-bool onlineconf_registered(const char* name);
+// register function which will be called on onlineconf file change
+void register_onlineconf_callback (onlineconf_cb_f cb);
+
+bool onlineconf_registered (const char* name);
 
 // get key value.
 // returns 1 if key exists, 0 if key doesn't exists
 int onlineconf_get(const char* name, const char* key, struct ckv_str* result);
+
 // get key value if format it json
 int onlineconf_get_json(const char* name, const char* key, struct ckv_str* result);
+
 // get integer value
 // if no key exists, then _default returned
 int onlineconf_geti(const char* name, const char* key, int _default);
+
+// get integer 64-bit value
+// if no key exists, then _default returned
+int64_t onlineconf_geti64 (const char* name, const char* key, int64_t _default);
+
 // get bool value
 // if no key exists, then false returned
 bool onlineconf_get_bool(const char* name, const char* key);
+
 #endif
