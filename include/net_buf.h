@@ -13,6 +13,8 @@
  *
  * @author Yuriy Vostrikov
  * @author Sergey N. Yatskevich<syatskevich@mail.ru>
+ *
+ * @copyright Mail.RU
  */
 #ifndef __NET_BUF_H
 #define __NET_BUF_H

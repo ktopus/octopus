@@ -1,10 +1,20 @@
-# onlineconf file name
-# it will be appeared as "" namespace
+#######################################################################
+# onlineconf
+#
+
+#
+# Имя конфигурационного файла onlineconf, который будет доступен как
+# пространство имён с пустым именем ""
+#
 onlineconf = NULL, rw
-# other onlineconf files
+
+#
+# Дополнительные onlineconf файлы, которые будут доступны как простанства
+# имен с соответствующими именами
+#
 onlineconf_additional = [
-  {
-    namespace = NULL, rw, required
-    file = NULL, rw, required
-  }, rw
+	{
+		namespace = NULL, rw, required
+		file      = NULL, rw, required
+	}, rw
 ], rw

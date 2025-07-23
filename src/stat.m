@@ -1758,7 +1758,7 @@ stat_module_init ()
 // запуска скрипта init.lua, чтобы функционал данного модуля уже был в нём
 // доступен
 //
-static const char* g_module_depend[]   = {"?lua", NULL};
+static const char* g_module_depend[] = {"?lua", NULL};
 static const char* g_module_before[] = {"lua/init", NULL};
 static struct tnt_module g_module_stat =
 {

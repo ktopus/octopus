@@ -10,19 +10,7 @@
 __M_onlineconf = __M_onlineconf or {}
 
 --
--- Глобальный пакет определений модуля
---
--- Доступен для работы с конфигурацией в неименованном конфигурационном
--- пространстве и функциями регистрации/дерегистрации наблюдателей за
--- изменениями конфигурации
---
-onlineconf = onlineconf or {}
-
---
 -- Пакет определений модуля, возвращаемый функцией require
---
--- В данном случае будет возвращаться не стандартный пакет, а специальный
--- прокси пакет
 --
 local __M = {}
 
@@ -57,10 +45,10 @@ ffi.cdef[[
 local result = ffi.new (ffi.typeof ("struct ckv_str[1]"));
 
 --
--- Глобальная функция получения значение параметра конфигурации неименованного
+-- Метод получения значение параметра конфигурации неименованного
 -- конфигурационного пространства в виде строки
 --
-function onlineconf.get (_key)
+function __M.get (_key)
 	if ffi.C.onlineconf_get (nil, _key, result) == 1 then
 		return ffi.string (result[0].str, result[0].len)
 	else
@@ -69,10 +57,10 @@ function onlineconf.get (_key)
 end
 
 --
--- Глобальная функция получения значение параметра конфигурации неименованного
+-- Метод получения значение параметра конфигурации неименованного
 -- конфигурационного пространства в виде строки в формате JSON
 --
-function onlineconf.json_raw (_key)
+function __M.json_raw (_key)
 	if ffi.C.onlineconf_get_json (nil, _key, result) == 1 then
 		return ffi.string (result[0].str, result[0].len)
 	else
@@ -81,27 +69,27 @@ function onlineconf.json_raw (_key)
 end
 
 --
--- Глобальная функция получения значение параметра конфигурации неименованного
+-- Метод получения значение параметра конфигурации неименованного
 -- конфигурационного пространства в виде числа
 --
-function onlineconf.geti (_key, _default)
+function __M.geti (_key, _default)
 	return ffi.C.onlineconf_geti (nil, _key, _default or -1)
 end
 
 --
--- Глобальная функция получения значение параметра конфигурации неименованного
+-- Метод получения значение параметра конфигурации неименованного
 -- конфигурационного пространства в виде 64-х битного целого числа типа
 -- ffi.u64_t
 --
-function onlineconf.geti64 (_key, _default)
+function __M.geti64 (_key, _default)
 	return ffi.C.onlineconf_geti64 (nil, _key, _default or -1)
 end
 
 --
--- Глобальная функция получения значение параметра конфигурации неименованного
+-- Метод получения значение параметра конфигурации неименованного
 -- конфигурационного пространства в виде булевского значения
 --
-function onlineconf.bool (_key)
+function __M.bool (_key)
 	return ffi.C.onlineconf_get_bool (nil, _key)
 end
 
@@ -111,17 +99,21 @@ end
 __M_onlineconf.callbacks = __M_onlineconf.callbacks or {}
 
 --
--- Глобальная функция регистрации LUA-функции под именем _fname для реакции
--- на изменение конфигурационного пространства с именем _name
+-- Метод регистрации LUA-функции под именем _fname для реакции на изменение
+-- конфигурационного пространства с именем _name
 --
 -- Задаваемой функции при вызове будет передано два параметра: _name и
 -- _kv прокси таблица для доступа к параметрам конфигурации конфигурационного
 -- пространства с именем _name
 --
-function onlineconf.register (_name, _fname, _f)
+function __M.register (_name, _fname, _f)
 	assert (_fname)
 	assert (_f and (type (_f) == "function"))
 
+	--
+	-- Если имя не задано, то используем пустое имя в качестве пространства
+	-- имён
+	--
 	if _name == nil then
 		_name = ""
 	end
@@ -149,13 +141,13 @@ end
 --
 -- Для совместимости со старым кодом
 --
-onlineconf.register_callback = onlineconf.register
+__M.register_callback = __M.register
 
 --
--- Глобальная функция завершения регистрации LUA-функции под именем _fname
--- для реакции на изменение конфигурационного пространства с именем _name
+-- Метод завершения регистрации LUA-функции под именем _fname для реакции на
+-- изменение конфигурационного пространства с именем _name
 --
-function onlineconf.unregister (_name, _fname)
+function __M.unregister (_name, _fname)
 	assert (_fname)
 
 	if _name == nil then
@@ -259,6 +251,11 @@ local function proxy (_name)
 end
 
 --
+-- Функция доступа к заданному пространству имён
+--
+__M.additional = proxy
+
+--
 -- Глобальная функция модуля для вызова зарегистрированных LUA-функций при
 -- изменении конфигурации. Вызывается из onlineconf.m
 --
@@ -300,8 +297,16 @@ function __M_onlineconf.__call_callbacks__ (_name)
 end
 
 --
--- Определяем пустую таблицу модуля с проксированием обращений к её полям
--- в обращения к конфигурационным пространствам с соответствующими именами
+-- При обращении к незаданным полям модуля реализуем доступ к конфигурационным
+-- пространствам с соответствующими именами как альтернативу доступа через
+-- функцию additional
+--
+-- То есть вариант:
+--     local onlineconf = require ("onlineconf")
+--     local onamespace = onlineconf.additional ("onamespace")
+-- аналогичен варианту:
+--     local onlineconf = require ("onlineconf")
+--     local onamespace = onlineconf["onamespace"]
 --
 __M = setmetatable (__M,
 	{
