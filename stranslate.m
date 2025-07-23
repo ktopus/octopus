@@ -294,7 +294,7 @@ stranslate_restart ()
 // Гарантируем инициализацию модулей конфигурации и Recovery до данного
 // модуля
 //
-static const char* g_module_depend[] = {"?onlineconf", "recovery", NULL};
+static const char* g_module_depend[] = {"recovery", NULL};
 static struct tnt_module g_stranslate_module =
 {
 	.name          = "stranslate",
