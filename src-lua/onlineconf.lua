@@ -178,15 +178,14 @@ end
 --
 -- Мы используем метатаблицу для проксирования полей таблицы в имена
 -- параметров конфигурации. Однако необходимо дополнительно передавать
--- имя самого конфигурационного пространства, в котором будут искаться
--- эти параметры
+-- имя самой конфигурации, в которой будут искаться эти параметры
 --
--- Эта задача решается через установку дополнительного поля таблицы kv_key
+-- Эта задача решается через установку дополнительного поля таблицы kv_name
 -- в значение имени конфигурации. Чтобы гарантировать непересечение этого
 -- поля таблицы с любым именем, которое может задать пользователь используем
 -- newproxy для создания специального пустого но уникального имени поля
 --
-local kv_key = newproxy ()
+local kv_name = newproxy ()
 
 --
 -- Таблица методов прокси объекта
@@ -197,7 +196,7 @@ local __kv_op =
 	-- Получить значение параметра конфигурации в виде строки
 	--
 	get = function (_self, _key)
-		if ffi.C.onlineconf_get (_self[kv_key], _key, result) == 1 then
+		if ffi.C.onlineconf_get (_self[kv_name], _key, result) == 1 then
 			return ffi.string (result[0].str, result[0].len)
 		else
 			return nil
@@ -208,7 +207,7 @@ local __kv_op =
 	-- Получить значение параметра конфигурации в виде строки в формате JSON
 	--
 	json_raw = function (_self, _key)
-		if ffi.C.onlineconf_get_json (_self[kv_key], _key, result) == 1 then
+		if ffi.C.onlineconf_get_json (_self[kv_name], _key, result) == 1 then
 			return ffi.string (result[0].str, result[0].len)
 		else
 			return nil
@@ -219,21 +218,21 @@ local __kv_op =
 	-- Получить значение параметра конфигурации в виде числа
 	--
 	geti = function (_self, _key, _default)
-		return ffi.C.onlineconf_geti (_self[kv_key], _key, _default or -1)
+		return ffi.C.onlineconf_geti (_self[kv_name], _key, _default or -1)
 	end,
 
 	--
 	-- Получить значение параметра конфигурации в виде 64-х битного числа
 	--
 	geti64 = function (_self, _key, _default)
-		return ffi.C.onlineconf_geti64 (_self[kv_key], _key, _default or -1)
+		return ffi.C.onlineconf_geti64 (_self[kv_name], _key, _default or -1)
 	end,
 
 	--
 	-- Получить значение параметра конфигурации в виде булевского значения
 	--
 	bool = function (_self, _key)
-		return ffi.C.onlineconf_get_bool (_self[kv_key], _key)
+		return ffi.C.onlineconf_get_bool (_self[kv_name], _key)
 	end
 }
 
@@ -261,7 +260,7 @@ local function proxy (_name)
 		error ("onlineconf namespace '" .. _name .. "' is not registered")
 	end
 
-	return setmetatable ({[kv_key] = _name}, __kv_mt)
+	return setmetatable ({[kv_name] = _name}, __kv_mt)
 end
 
 --
@@ -290,7 +289,7 @@ function __M_onlineconf.__call_callbacks__ (_name)
 	--
 	local cbs_f = {}
 	for _, f in pairs (cbs) do
-		cbs_f[#cbs_f + 1] = f
+		table.insert (cbs_f, f)
 	end
 
 	--
