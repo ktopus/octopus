@@ -98,8 +98,7 @@ onlineconf_get_json (const char* _name, const char* _key, struct ckv_str* _resul
 		if (((fmt.len == 1) && (fmt.str[0] == 'j')) || ((fmt.len == 4) && (memcmp (fmt.str, "json", 4) == 0)))
 			return 1;
 
-		_result->str = NULL;
-		_result->len = 0;
+		bzero (_result, sizeof (*_result));
 	}
 
 	return 0;
