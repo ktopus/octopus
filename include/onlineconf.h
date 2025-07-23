@@ -18,30 +18,6 @@
 #include <third_party/ckv/ckv.h>
 
 /**
- * @brief Тип функции для реагирования на изменение конфигураций
- *
- * Функция сама должна отбирать нужные конфигурации, так как она будет
- * вызываться при изменении любой из них с передачей соответствующего
- * имени.
- */
-typedef void (*onlineconf_cb_f) (const char* _name);
-
-/**
- * @brief Проверить наличие конфигурации с заданным именем
- */
-bool onlineconf_registered (const char* _name);
-
-/**
- * @brief Зарегистрировать функцию реакции на изменение конфигураций
- */
-void onlineconf_register (onlineconf_cb_f _cb);
-
-/**
- * @brief Отменить регистрацию функции реакции на изменение конфигурации
- */
-void onlineconf_unregister (onlineconf_cb_f _cb);
-
-/**
  * @brief Получить нетипизированное значение из заданной конфигурации
  *
  * @return 1 если заданный ключ существует в заданной конфигурации и 0 -- если
@@ -72,5 +48,29 @@ int64_t onlineconf_geti64 (const char* _name, const char* _key, int64_t _default
  *        false
  */
 bool onlineconf_get_bool (const char* _name, const char* _key);
+
+/**
+ * @brief Тип функции для реагирования на изменение конфигураций
+ *
+ * Функция сама должна отбирать нужные конфигурации, так как она будет
+ * вызываться при изменении любой из них с передачей соответствующего
+ * имени.
+ */
+typedef void (*onlineconf_cb_f) (const char* _name);
+
+/**
+ * @brief Проверить наличие конфигурации с заданным именем
+ */
+bool onlineconf_registered (const char* _name);
+
+/**
+ * @brief Зарегистрировать функцию реакции на изменение конфигураций
+ */
+void onlineconf_register (onlineconf_cb_f _cb);
+
+/**
+ * @brief Отменить регистрацию функции реакции на изменение конфигурации
+ */
+void onlineconf_unregister (onlineconf_cb_f _cb);
 
 #endif
