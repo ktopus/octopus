@@ -203,10 +203,33 @@ onlineconf_registered (const char* _name)
 }
 
 void
-register_onlineconf_callback (onlineconf_cb_f _cb)
+onlineconf_register (onlineconf_cb_f _cb)
 {
 	g_onlineconf_callbacks = xrealloc (g_onlineconf_callbacks, (g_onlineconf_callbacks_n + 1)*sizeof (_cb));
 	g_onlineconf_callbacks[g_onlineconf_callbacks_n++] = _cb;
+}
+
+void
+onlineconf_unregister (onlineconf_cb_f _cb)
+{
+	int n = g_onlineconf_callbacks_n;
+	for (int i = 0; i < g_onlineconf_callbacks_n; ++i)
+	{
+		if (g_onlineconf_callbacks[i] == _cb)
+		{
+			if (i < g_onlineconf_callbacks_n - 1)
+			{
+				onlineconf_cb_f cb = g_onlineconf_callbacks[g_onlineconf_callbacks_n - 1];
+				g_onlineconf_callbacks[g_onlineconf_callbacks_n - 1] = g_onlineconf_callbacks[i];
+				g_onlineconf_callbacks[i] = cb;
+			}
+
+			--g_onlineconf_callbacks_n;
+		}
+	}
+
+	if (g_onlineconf_callbacks_n < n)
+		g_onlineconf_callbacks = xrealloc (g_onlineconf_callbacks, g_onlineconf_callbacks_n*sizeof (_cb));
 }
 
 static void
@@ -557,7 +580,7 @@ init ()
 	load_config (&cfg);
 
 #if CFG_lua_path
-	register_onlineconf_callback (lua_onlineconf_callback);
+	onlineconf_register (lua_onlineconf_callback);
 #endif
 }
 
