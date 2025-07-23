@@ -291,10 +291,19 @@ function cut_traceback (_deep)
 end
 
 --
--- Кэшируем все модули для быстрой загрузки
+-- Делаем модуль stat доступным через глобальную переменную без require
+--
+stat = require ("stat")
+--
+-- Для совместимости добавляем дополнительное имя для функции регистрации
+-- блока статистических переменных
+--
+stat.new_with_graphite = stat.new
+
+--
+-- Кэшируем остальные модули для быстрой загрузки
 --
 require ("string_ext")
-require ("stat")
 require ("fiber")
 require ("tbuf")
 require ("net")
