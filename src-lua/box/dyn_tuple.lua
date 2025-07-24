@@ -292,7 +292,7 @@ local __tuple_table_op = {
 				error ("field size not equal to " .. ffi.sizeof (u16_t))
 			end
 
-			return u16_t (ffi.cast (u16p_t, v)[0])
+			return ffi.cast (u16p_t, v)[0]
 		else
 			error ("not allowed datatype " .. type (v))
 		end
@@ -330,7 +330,7 @@ local __tuple_table_op = {
 				error ("field size not equal to " .. ffi.sizeof (u64_t))
 			end
 
-			return u64_t (ffi.cast (u64p_t, v)[0])
+			return ffi.cast (u64p_t, v)[0]
 		else
 			error ("not allowed datatype " .. type (v))
 		end
@@ -406,7 +406,7 @@ local __tuple_table_op = {
 				error ("field size not equal to " .. ffi.sizeof (i64_t))
 			end
 
-			return i64_t (ffi.cast (i64p_t, v)[0])
+			return ffi.cast (i64p_t, v)[0]
 		else
 			error ("not allowed datatype " .. type (v))
 		end
