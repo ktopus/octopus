@@ -112,6 +112,10 @@ __M.is_loaded = ffi.C.onlineconf_registered
 -- поэтому она не может прямо или косвенно передавать управление с помощью
 -- fiber.yield
 --
+-- Допускается регистрация/дерегистрация функций для ешё не загруженных
+-- конфигураций. Это позволяет запустить приложение, а конфигурацию
+-- подключить и загрузить позже
+--
 function __M.register (_name, _fname, _f)
 	assert (_fname)
 	assert (_f and (type (_f) == "function"))
@@ -124,15 +128,8 @@ function __M.register (_name, _fname, _f)
 	end
 
 	--
-	-- Проверяем наличие конфигурации с именем _name
-	--
-	if not ffi.C.onlineconf_registered (_name) then
-		error ("onlineconf namespace '" .. _name .. "' is not registered")
-	end
-
-	--
-	-- Если это первая регистрируемая функция, то создаём необходимую
-	-- таблицу
+	-- Если это первая регистрируемая функция для заданной конфигурации,
+	-- то создаём необходимую таблицу
 	--
 	if __M_onlineconf.callbacks[_name] == nil then
 		__M_onlineconf.callbacks[_name] = {}
@@ -164,20 +161,13 @@ function __M.unregister (_name, _fname)
 	end
 
 	--
-	-- Проверяем наличие конфигурации с именем _name
-	--
-	if not ffi.C.onlineconf_registered (_name) then
-		error ("onlineconf namespace '" .. _name .. "' is not registered")
-	end
-
-	--
 	-- Удаляем регистрацию функции из таблицы
 	--
 	__M_onlineconf.callbacks[_name][_fname] = nil
 
 	--
-	-- Если это последняя зарегистрированная функция, то удаляем и саму
-	-- таблицу
+	-- Если это последняя зарегистрированная функция для заданной
+	-- конфигурации, то удаляем и саму таблицу
 	--
 	if rawequal (next (__M_onlineconf.callbacks[_name]), nil) then
 		__M_onlineconf.callbacks[_name] = nil
@@ -266,7 +256,7 @@ local __kv_mt =
 --
 local function proxy (_name)
 	if not ffi.C.onlineconf_registered (_name) then
-		error ("onlineconf namespace '" .. _name .. "' is not registered")
+		error ("onlineconf namespace '" .. _name .. "' is not loaded")
 	end
 
 	return setmetatable ({[kv_name] = _name}, __kv_mt)

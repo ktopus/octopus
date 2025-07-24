@@ -334,10 +334,10 @@ ckv_kind_by_path (const char* _path)
 }
 
 /**
- * @brief Регистрация нового пространства имён
+ * @brief Регистрация новой конфигурации
  */
 static void
-register_onlineconf_or_fail (const char* _name, const char* _path)
+onlineconf_namespace_register (const char* _name, const char* _path)
 {
 	assert (_name);
 	assert (_path);
@@ -359,7 +359,7 @@ register_onlineconf_or_fail (const char* _name, const char* _path)
 	kv.ckv  = ckv_open (_path, kv.kind, 0, ckv_errcb, NULL);
 	if (!kv.ckv)
 	{
-		say_error ("can't load onlineconf namespace '%s'", _name);
+		say_error ("can't load onlineconf namespace '%s' from path '%s'", _name, _path);
 		return;
 	}
 
@@ -378,7 +378,12 @@ register_onlineconf_or_fail (const char* _name, const char* _path)
 	say_info ("successfully registered onlineconf namespace '%s' at path '%s'", _name, _path);
 
 	//
-	// Запускаем таймер перезагрузки при изменениях файлов
+	// Запускаем функции реагирования на изменение конфигурации
+	//
+	onlineconf_callback_do (kv.name);
+
+	//
+	// Запускаем таймер перезагрузки при изменениях файлов конфигураций
 	//
 	if (!ev_is_active (&g_onlineconf_timer))
 		ev_timer_start (&g_onlineconf_timer);
@@ -511,7 +516,7 @@ load_name_path (const char* _name, const char* _path)
 	struct onlineconf* kv = onlineconf_by_name (_name);
 	if (!kv)
 	{
-		register_onlineconf_or_fail (_name, _path);
+		onlineconf_namespace_register (_name, _path);
 		return;
 	}
 
