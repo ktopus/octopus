@@ -129,6 +129,7 @@ end
 -- Упаковать операцию изменения записи
 --
 local function mop (_b, _osp, _op)
+	assert (type (_op) == "table")
 	assert (_op[1] > 0)
 
 	_b:u32 (_op[1] - _osp.__base)
@@ -193,7 +194,7 @@ local function mop (_b, _osp, _op)
 		_b:u8 (4)
 		_b:field_u64 (_op[3])
 	elseif (_op[2] == "splice") then
-		_b:u8(5)
+		_b:u8 (5)
 		local s = tbf.rwnew ()
 		if _op[3] then
 			s:field_u32 (_op[3])
@@ -205,7 +206,7 @@ local function mop (_b, _osp, _op)
 		else
 			s:u8 (0)
 		end
-		packfield (s, op[5], 5)
+		packfield (s, _op[5], 5)
 		_b:field_raw (s:pack ())
 	elseif (_op[2] == "delete") then
 		_b:u8 (6)
@@ -254,13 +255,13 @@ end
 function __M.update (_osp, _flags, _key, ...)
 	assert (_osp ~= nil)
 
-	local tabarg = nil
-	local nmops  = select ('#', ...)
+	local targs = nil
+	local nmops = select ('#', ...)
 	if nmops == 1 then
-		local arg = select (1, ...)
-		if type (arg[1]) == "table" then
-			tabarg = arg
-			nmops  = #arg
+		local a1 = select (1, ...)
+		if (type (a1) == "table") and (type (a1[1]) == "table") then
+			targs = a1
+			nmops = #a1
 		end
 	end
 
@@ -270,8 +271,8 @@ function __M.update (_osp, _flags, _key, ...)
 	packkey (b, _osp:index (0), _key)
 
 	b:u32 (nmops)
-	if tabarg then
-		for _, op in ipairs (tabarg) do
+	if targs then
+		for _, op in ipairs (targs) do
 			mop (b, _osp, op)
 		end
 	else
