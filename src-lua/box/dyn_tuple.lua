@@ -662,7 +662,8 @@ local __tuple_const_op = {
 	-- Нетипизированный указатель на поле и его длина
 	--
 	-- В отличии от raw_field возвращается указатель на данные поля и длина
-	-- этих данных
+	-- этих данных. Указатель на данные возвращаем как указатель на u8, чтобы
+	-- можно было выполнять арифметические действия с указателем
 	--
 	ptrfield = function (_self, _i)
 		assert (_self.data ~= nil)
@@ -674,7 +675,7 @@ local __tuple_const_op = {
 
 		local data = ffi.C.luaT_tuple_field_data (fld)
 		local len  = ffi.C.luaT_tuple_field_len (fld)
-		return data, len
+		return ffi.cast (u8p_t, data), len
 	end,
 
 	--
@@ -692,7 +693,7 @@ local __tuple_const_op = {
 		-- data (которое уже задано в виде указателя на u8, поэтому кастовать
 		-- не нужно)
 		--
-		return len, ffi.cast (u8p_t, data) - _self.data
+		return len, data - _self.data
 	end,
 
 	--
