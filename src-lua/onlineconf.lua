@@ -97,6 +97,13 @@ end
 __M_onlineconf.callbacks = __M_onlineconf.callbacks or {}
 
 --
+-- Проверить наличие конфигурации с заданным именем
+--
+function __M.is_loaded (_name)
+	return ffi.C.onlineconf_registered (_name)
+end
+
+--
 -- Зарегистрировать LUA-функцию под именем _fname для реакции на изменение
 -- конфигурации с именем _name
 --

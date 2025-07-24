@@ -152,6 +152,9 @@ local function do_reload (_name)
 	--
 	-- Функция загрузки файла блоками с поиском версии в тексте модуля
 	--
+	-- Версия должна располагаться в первых 256 байтах файла иначе она будет
+	-- проигнорирована
+	--
 	local version = nil
 	local function do_load ()
 		local chunk = file:read ((version == nil) and 256 or 4096)
