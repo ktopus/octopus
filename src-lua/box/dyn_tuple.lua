@@ -203,21 +203,21 @@ local __tuple_table_op = {
 		if ffi.istype (u8_t, v) then
 			return ffi.cast (u8p_t, v), ffi.sizeof (u8_t)
 		elseif ffi.istype (u16_t, v) then
-			return ffi.cast (u16p_t, v), ffi.sizeof (u16_t)
+			return ffi.cast (u8p_t, v), ffi.sizeof (u16_t)
 		elseif ffi.istype (u32_t, v) then
-			return ffi.cast (u32p_t, v), ffi.sizeof (u32_t)
+			return ffi.cast (u8p_t, v), ffi.sizeof (u32_t)
 		elseif ffi.istype (u64_t, v) then
-			return ffi.cast (u64p_t, v), ffi.sizeof (u64_t)
+			return ffi.cast (u8p_t, v), ffi.sizeof (u64_t)
 		elseif ffi.istype (i8_t, v) then
-			return ffi.cast (i8p_t, v), ffi.sizeof (i8_t)
+			return ffi.cast (u8p_t, v), ffi.sizeof (i8_t)
 		elseif ffi.istype (i16_t, v) then
-			return ffi.cast (i16p_t, v), ffi.sizeof (i16_t)
+			return ffi.cast (u8p_t, v), ffi.sizeof (i16_t)
 		elseif ffi.istype (i32_t, v) then
-			return ffi.cast (i32p_t, v), ffi.sizeof (i32_t)
+			return ffi.cast (u8p_t, v), ffi.sizeof (i32_t)
 		elseif ffi.istype (i64_t, v) then
-			return ffi.cast (i64p_t, v), ffi.sizeof (i64_t)
+			return ffi.cast (u8p_t, v), ffi.sizeof (i64_t)
 		elseif type (v) == "string" then
-			return v, #v
+			return ffi.cast (u8p_t, v), #v
 		else
 			error ("not allowed datatype " .. type (v))
 		end
