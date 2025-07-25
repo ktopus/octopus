@@ -518,6 +518,11 @@ onlineconf_namespace_unregister (int _i)
 	memcpy (name, g_onlineconfs[_i].name, namelen);
 
 	//
+	// Был ли загружен файл конфигурации
+	//
+	struct ckv* ckv = g_onlineconfs[_i].ckv;
+
+	//
 	// Удаляем конфигурацию
 	//
 	free ((void*)g_onlineconfs[_i].name);
@@ -530,9 +535,11 @@ onlineconf_namespace_unregister (int _i)
 	say_info ("successfully unregistered onlineconf namespace '%s'", name);
 
 	//
-	// Запускаем реакции на удаление конфигурации
+	// Запускаем реакции на удаление конфигурации если ранее конфигурационный
+	// файл был загружен
 	//
-	onlineconf_callback_do (name);
+	if (ckv)
+		onlineconf_callback_do (name);
 
 	//
 	// Если конфигураций больше нет то останавливаем таймер проверки
