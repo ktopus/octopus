@@ -64,7 +64,7 @@ typedef void (*onlineconf_cb_f) (const char* _name);
 /**
  * @brief Проверить наличие конфигурации с заданным именем
  */
-bool onlineconf_registered (const char* _name);
+bool onlineconf_is_loaded (const char* _name);
 
 /**
  * @brief Зарегистрировать функцию реакции на изменение конфигураций

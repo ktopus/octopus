@@ -195,7 +195,7 @@ onlineconf_get_bool (const char* _name, const char* _key)
 }
 
 bool
-onlineconf_registered (const char* _name)
+onlineconf_is_loaded (const char* _name)
 {
 	return onlineconf_by_name (_name ?: nullname) != NULL;
 }
@@ -385,8 +385,47 @@ onlineconf_namespace_register (const char* _name, const char* _path)
 	//
 	// Запускаем таймер перезагрузки при изменениях файлов конфигураций
 	//
-	if (!ev_is_active (&g_onlineconf_timer))
-		ev_timer_start (&g_onlineconf_timer);
+	ev_timer_start (&g_onlineconf_timer);
+}
+
+/**
+ * @brief Выгрузка заданной конфигурации из памяти
+ */
+static void
+onlineconf_namespace_unregister (int _i)
+{
+	assert ((_i >= 0) && (_i < g_onlineconfs_n));
+
+	//
+	// Копируем имя на стек, так как после удаления конфигурации нам ещё
+	// запускать функции с этим именем
+	//
+	int namelen = strlen (g_onlineconfs[_i].name);
+	char* name = alloca (namelen + 1);
+	memcpy (name, g_onlineconfs[_i].name, namelen);
+	name[namelen] = '\0';
+
+	//
+	// Удаляем конфигурацию
+	//
+	free ((void*)g_onlineconfs[_i].name);
+	free ((void*)g_onlineconfs[_i].path);
+	ckv_close (g_onlineconfs[_i].ckv);
+	if (_i < (g_onlineconfs_n - 1))
+		g_onlineconfs[_i] = g_onlineconfs[g_onlineconfs_n - 1];
+	--g_onlineconfs_n;
+	say_info ("successfully unregistered onlineconf namespace '%s'", name);
+
+	//
+	// Запускаем реакции на удаление конфигурации
+	//
+	onlineconf_callback_do (name);
+
+	//
+	// Останавливаем таймер перезагрузки при изменениях файлов конфигураций
+	//
+	if (g_onlineconfs_n == 0)
+		ev_timer_stop (&g_onlineconf_timer);
 }
 
 #ifndef O_CLOEXEC
@@ -463,16 +502,19 @@ check_namespace (const char* _name)
 static int
 check_config (struct octopus_cfg* _new)
 {
-	if (!_new->onlineconf && (g_onlineconf_default > 0))
+	if (_new->onlineconf_noremove != 0)
 	{
-		say_warn ("new onlineconf is empty, but old is not");
-		return -1;
-	}
+		if (!_new->onlineconf && (g_onlineconf_default > 0))
+		{
+			say_warn ("new onlineconf is empty, but old is not");
+			return -1;
+		}
 
-	if (!_new->onlineconf_additional && ((g_onlineconfs_n - g_onlineconf_default) > 0))
-	{
-		say_warn ("new onlineconf_additional section is empty, but old is not");
-		return -1;
+		if (!_new->onlineconf_additional && ((g_onlineconfs_n - g_onlineconf_default) > 0))
+		{
+			say_warn ("new onlineconf_additional section is empty, but old is not");
+			return -1;
+		}
 	}
 
 	int res = 0;
@@ -491,18 +533,23 @@ check_config (struct octopus_cfg* _new)
 			const char* name = _new->onlineconf_additional[i]->namespace;
 			const char* path = _new->onlineconf_additional[i]->file;
 			if (!check_namespace (name))
-				say_warn ("onlineconf additional namespace could not be named '%s'", name);
+				say_warn ("onlineconf additional namespace could not be named '%s'",
+						  name);
 			else
 				res = check_name_path (name, path, names, res);
 		}
 	}
 
-	for (int i = 0; i < g_onlineconfs_n; ++i)
+	if (_new->onlineconf_noremove != 0)
 	{
-		if (mh_cstr_get (names, g_onlineconfs[i].name) == mh_end (names))
+		for (int i = 0; i < g_onlineconfs_n; ++i)
 		{
-			say_warn ("onlineconf old name '%s' is not defined in new config", g_onlineconfs[i].name);
-			res = -1;
+			if (mh_cstr_get (names, g_onlineconfs[i].name) == mh_end (names))
+			{
+				say_warn ("onlineconf old name '%s' is not defined in new config",
+						  g_onlineconfs[i].name);
+				res = -1;
+			}
 		}
 	}
 
@@ -517,21 +564,23 @@ load_name_path (const char* _name, const char* _path)
 	if (!kv)
 	{
 		onlineconf_namespace_register (_name, _path);
-		return;
 	}
-
-	enum ckv_kind kind = ckv_kind_by_path (_path);
-	if ((strcmp (kv->path, _path) != 0) || (kv->kind != kind))
+	else
 	{
-		free ((void*)kv->path);
+		enum ckv_kind kind = ckv_kind_by_path (_path);
+		if ((strcmp (kv->path, _path) != 0) || (kv->kind != kind))
+		{
+			free ((void*)kv->path);
 
-		kv->path = xstrdup (_path);
-		kv->kind = kind;
+			kv->path = xstrdup (_path);
+			kv->kind = kind;
 
-		//
-		// Планируем перезагрузку при следующем тике таймера
-		//
-		kv->force_reload = true;
+			//
+			// Планируем принудительную перезагрузку при следующем тике
+			// таймера
+			//
+			kv->force_reload = true;
+		}
 	}
 }
 
@@ -543,7 +592,17 @@ load_config (struct octopus_cfg* _new)
 		load_name_path (nullname, _new->onlineconf);
 		g_onlineconf_default = 1;
 	}
+	else
+	{
+		struct onlineconf* kv = onlineconf_by_name (nullname);
+		if (kv)
+		{
+			onlineconf_namespace_unregister (kv - g_onlineconfs);
+			g_onlineconf_default = 0;
+		}
+	}
 
+	struct mh_cstr_t* names = mh_cstr_init (xrealloc);
 	if (_new->onlineconf_additional)
 	{
 		for (int i = 0; _new->onlineconf_additional[i]; ++i)
@@ -552,8 +611,17 @@ load_config (struct octopus_cfg* _new)
 				continue;
 
 			load_name_path (_new->onlineconf_additional[i]->namespace, _new->onlineconf_additional[i]->file);
+			mh_cstr_put (names, _new->onlineconf_additional[i]->namespace, NULL, NULL);
 		}
 	}
+	for (int i = 0; i < g_onlineconfs_n;)
+	{
+		if (mh_cstr_get (names, g_onlineconfs[i].name) == mh_end (names))
+			onlineconf_namespace_unregister (i);
+		else
+			++i;
+	}
+	mh_cstr_destroy (names);
 }
 
 static void

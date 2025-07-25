@@ -35,7 +35,7 @@ ffi.cdef[[
 	int onlineconf_geti (const char* _name, const char* _key, int _default);
 	int64_t onlineconf_geti64 (const char* _name, const char* _key, int64_t _default);
 	bool onlineconf_get_bool (const char* _name, const char* _key);
-	bool onlineconf_registered (const char* _name);
+	bool onlineconf_is_loaded (const char* _name);
 ]]
 
 --
@@ -99,7 +99,7 @@ __M_onlineconf.callbacks = __M_onlineconf.callbacks or {}
 --
 -- Проверить наличие конфигурации с заданным именем
 --
-__M.is_loaded = ffi.C.onlineconf_registered
+__M.is_loaded = ffi.C.onlineconf_is_loaded
 
 --
 -- Зарегистрировать LUA-функцию под именем _fname для реакции на изменение
@@ -252,13 +252,11 @@ local __kv_mt =
 
 --
 -- Создать прокси таблицу для доступа к параметрам конфигурации с заданным
--- именем с проверкой наличия такой конфигурации
+-- именем
+--
+-- Отсутствие конфигурации эквивалентно пустой конфигурации
 --
 local function proxy (_name)
-	if not ffi.C.onlineconf_registered (_name) then
-		error ("onlineconf namespace '" .. _name .. "' is not loaded")
-	end
-
 	return setmetatable ({[kv_name] = _name}, __kv_mt)
 end
 
