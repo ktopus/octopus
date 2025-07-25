@@ -13,39 +13,84 @@
 #include <stdbool.h>
 #include <string.h>
 
-#include <util.h>
-#include <say.h>
-
-#include <onlineconf.h>
 #include <cfg/defs.h>
 #include <cfg/octopus.h>
 #include <assoc.h>
+#include <say.h>
 
 #include <octopus_ev.h>
 #if CFG_lua_path
 #include <src-lua/octopus_lua.h>
 #endif
 
-static ev_timer g_onlineconf_timer;
+#include <onlineconf.h>
 
-static onlineconf_cb_f* g_onlineconf_callbacks = NULL;
-static int g_onlineconf_callbacks_n = 0;
-
-static const char* const nullname = "";
-
+/**
+ * @brief Описание конфигурации
+ */
 struct onlineconf
 {
+	/**
+	 * @brief Имя конфигурации
+	 */
 	char const* name;
-	char const* path;
-	uint32_t name_hash;
-	enum ckv_kind kind;
-	bool force_reload;
-	struct ckv* ckv;
-} *g_onlineconfs = NULL;
 
+	/**
+	 * @brief Имя конфигурационного файла
+	 */
+	char const* path;
+
+	/**
+	 * @brief Хэш имени конфигурации для ускорения поиска
+	 */
+	uint32_t name_hash;
+
+	/**
+	 * @brief Тип конфигурационного файла
+	 */
+	enum ckv_kind kind;
+
+	/**
+	 * @brief Загруженные из конфигурационного файла параметры
+	 */
+	struct ckv* ckv;
+
+	/**
+	 * @brief Признак принудительной перезагрузки конфигурационного файла
+	 */
+	bool force_reload;
+};
+
+/**
+ * @name Список конфигураций
+ */
+/** @{*/
+static struct onlineconf* g_onlineconfs = NULL;
 static int g_onlineconfs_n = 0;
 static int g_onlineconf_default = 0;
+/** @}*/
 
+/**
+ * @name Список реакций на изменение конфигураций
+ */
+/** @{*/
+static onlineconf_cb_f* g_onlineconf_callbacks = NULL;
+static int g_onlineconf_callbacks_n = 0;
+/** @}*/
+
+/**
+ * @brief Пустое имя
+ */
+static const char* const g_nullname = "";
+
+/**
+ * @brief Таймер проверки изменения конфигурационных файлов
+ */
+static ev_timer g_onlineconf_timer;
+
+/**
+ * @brief Вычисление хэша для имени конфигурации
+ */
 static uint32_t
 onlineconf_name_hash (const char *_name)
 {
@@ -57,6 +102,9 @@ onlineconf_name_hash (const char *_name)
 	return h;
 }
 
+/**
+ * @brief Поиск описания конфигурации по её имени в списке конфигураций
+ */
 static struct onlineconf*
 onlineconf_by_name (const char* _name)
 {
@@ -72,11 +120,21 @@ onlineconf_by_name (const char* _name)
 	return NULL;
 }
 
+/**
+ * @brief Получить конфигурационный параметр с заданным именем из заданной
+ *        конфигурации вместе с его форматом
+ *
+ * В случае отсутствия конфигурации с заданным именем функция работает так,
+ * как будто заданный конфигурационный параметр в заданной конфигурации не
+ * определён.
+ */
 static int
 onlineconf_get_generic (const char* _name, const char* _key, struct ckv_str* _result, struct ckv_str* _format)
 {
-	struct onlineconf* kv = onlineconf_by_name (_name ?: nullname);
-	if (kv)
+	assert (_key);
+
+	struct onlineconf* kv = onlineconf_by_name (_name ?: g_nullname);
+	if (kv && kv->ckv)
 		return ckv_key_get (kv->ckv, _key, strlen (_key), _result, _format);
 
 	bzero (_result, sizeof (*_result));
@@ -197,12 +255,15 @@ onlineconf_get_bool (const char* _name, const char* _key)
 bool
 onlineconf_is_loaded (const char* _name)
 {
-	return onlineconf_by_name (_name ?: nullname) != NULL;
+	struct onlineconf* kv = onlineconf_by_name (_name ?: g_nullname);
+	return kv && kv->ckv;
 }
 
 void
 onlineconf_register (onlineconf_cb_f _cb)
 {
+	assert (_cb);
+
 	for (int i = 0; i < g_onlineconf_callbacks_n; ++i)
 	{
 		if (g_onlineconf_callbacks[i] == _cb)
@@ -219,6 +280,8 @@ onlineconf_register (onlineconf_cb_f _cb)
 void
 onlineconf_unregister (onlineconf_cb_f _cb)
 {
+	assert (_cb);
+
 	for (int i = 0; i < g_onlineconf_callbacks_n; ++i)
 	{
 		if (g_onlineconf_callbacks[i] == _cb)
@@ -230,6 +293,9 @@ onlineconf_unregister (onlineconf_cb_f _cb)
 	}
 }
 
+/**
+ * @brief Функция реагирования на ошибки при загрузке конфигурационного файла
+ */
 static void
 ckv_errcb (void* _arg _unused_, const char* _path, const char* _call, int _num)
 {
@@ -239,94 +305,145 @@ ckv_errcb (void* _arg _unused_, const char* _path, const char* _call, int _num)
 		say_error ("onlineconf %s(%s): %s", _call, _path, strerror_o (_num));
 }
 
+/**
+ * @brief Проверка эквивалентности состояний файлов
+ */
 static bool
 stat_same (const struct stat* _oldstat, const struct stat* _newstat)
 {
+	assert (_oldstat);
+	assert (_newstat);
+
 	return
-		(_oldstat->st_dev   == _newstat->st_dev ) &&
-		(_oldstat->st_ino   == _newstat->st_ino ) &&
-		(_oldstat->st_mode  == _newstat->st_mode) &&
-		(_oldstat->st_size  == _newstat->st_size) &&
+		(_oldstat->st_dev   == _newstat->st_dev  ) &&
+		(_oldstat->st_ino   == _newstat->st_ino  ) &&
+		(_oldstat->st_mode  == _newstat->st_mode ) &&
+		(_oldstat->st_size  == _newstat->st_size ) &&
+		(_oldstat->st_mtime == _newstat->st_mtime) &&
 		(_oldstat->st_ctime == _newstat->st_ctime);
 }
 
 /**
- * @brief Выполнить вызов зарегистрированных функций
+ * @brief Открыть заданный конфигурационный файл
+ *
+ * Открытие конфигурационного файла чуть сложнее чем просто ckv_open из-за
+ * того, что открытие может происходить как раз в момент изменения файла.
+ */
+static struct ckv*
+onlineconf_ckv_open (const char* _path, enum ckv_kind _kind)
+{
+	assert (_path);
+
+	struct ckv* new = NULL;
+	for (;;)
+	{
+		//
+		// Открываем и загружаем файл
+		//
+		new = ckv_open (_path, _kind, CKV_MMAP_MALLOC_ON_FAIL, ckv_errcb, NULL);
+		if (!new)
+			break;
+
+		//
+		// Текущее состояние файла конфигурации
+		//
+		struct stat newstat;
+		if (stat (_path, &newstat) < 0)
+		{
+			say_syserror ("stat(%s)", _path);
+			ckv_close (new);
+			new = NULL;
+			break;
+		}
+
+		//
+		// Если состояние на момент начала загрузки файла не отличается от
+		// текущего состояния файла то завершаем загрузку
+		//
+		if (stat_same (ckv_fstat (new), &newstat))
+			break;
+
+		//
+		// Если состояние файла в течении загрузки изменилось, то закрываем
+		// его и идём на повторную загрузку
+		//
+		ckv_close (new);
+	}
+
+	return new;
+}
+
+/**
+ * @brief Выполнить вызов зарегистрированных реакций на изменение заданной
+ *        конфигурации
  */
 static void
 onlineconf_callback_do (const char* _name)
 {
+	assert (_name);
+
 	for (int i = 0; i < g_onlineconf_callbacks_n; ++i)
 		g_onlineconf_callbacks[i] (_name);
 }
 
 /**
  * @brief Проверка и перезагрузка конфигураций при их изменении на диске c
- *        запуском зарегистрированных функций в отдельных нитях
+ *        запуском зарегистрированных реакций
  */
 static void
 onlineconf_watch (ev_timer* _w _unused_, int _event _unused_)
 {
 	struct onlineconf* kv = g_onlineconfs;
-	assert (kv != NULL);
-
-	for (int i = 0; i < g_onlineconfs_n; ++i, ++kv)
+	for (int i = 0; kv && (i < g_onlineconfs_n); ++i, ++kv)
 	{
-		struct stat newstat, *oldstat;
-		if (stat (kv->path, &newstat) == -1)
+		//
+		// Текущее состояние файла конфигурации
+		//
+		struct stat newstat;
+		if (stat (kv->path, &newstat) < 0)
 		{
 			say_syserror ("stat(%s)", kv->path);
 			continue;
 		}
 
-		if (!kv->force_reload && kv->ckv)
-		{
-			oldstat = ckv_fstat (kv->ckv);
-			if (stat_same (oldstat, &newstat))
-				continue;
-		}
+		//
+		// Если не задана принудительная перезагрузка конфигурации и есть
+		// ранее уже загруженный вариант и состояние файла конфигурации не
+		// изменилось, то идём дальше
+		//
+		if (!kv->force_reload && kv->ckv && stat_same (ckv_fstat (kv->ckv), &newstat))
+			continue;
 
-		say_debug ("reloading %s", kv->name);
-		struct ckv* new = NULL;
-		for (;;)
-		{
-			new = ckv_open (kv->path, kv->kind, 0, ckv_errcb, NULL);
-			if (!new)
-				break;
-
-			if (stat (kv->path, &newstat) < 0)
-			{
-				say_syserror ("stat(%s)", kv->path);
-				ckv_close (new);
-				new = NULL;
-				break;
-			}
-
-			oldstat = ckv_fstat (new);
-			if (stat_same (oldstat, &newstat))
-				break;
-
-			ckv_close (new);
-		}
-
+		//
+		// Загружаем конфигурационный файл
+		//
+		struct ckv* new = onlineconf_ckv_open (kv->path, kv->kind);
 		if (new)
 		{
+			say_info ("onlineconf namespace '%s' at path '%s' is reloaded",
+					  kv->name, kv->path);
+
 			if (kv->ckv)
 				ckv_close (kv->ckv);
 			kv->ckv          = new;
 			kv->force_reload = false;
 
+			//
+			// Запускаем реакции на перезагрузку конфигурации
+			//
 			onlineconf_callback_do (kv->name);
 		}
 	}
 }
 
 /**
- * @brief Тип конфигурационного файла
+ * @brief Определение типа конфигурационного файла по расширению
  */
 static enum ckv_kind
 ckv_kind_by_path (const char* _path)
 {
+	assert (_path);
+
 	const char* dotp = rindex (_path, '.');
 	if (dotp && (strcmp (dotp, ".cdb") == 0))
 		return CKV_CDB_BYTEFORMAT;
@@ -334,7 +451,7 @@ ckv_kind_by_path (const char* _path)
 }
 
 /**
- * @brief Регистрация новой конфигурации
+ * @brief Регистрация и загрузка новой конфигурации
  */
 static void
 onlineconf_namespace_register (const char* _name, const char* _path)
@@ -352,44 +469,40 @@ onlineconf_namespace_register (const char* _name, const char* _path)
 	}
 
 	//
-	// Создаём запись о регистрации и загружаем конфигурацию
+	// Создаём описание конфигурации. Загрузка будет выполняться по таймеру,
+	// так как это несколько более сложный процесс чем просто открыть файл
 	//
 	struct onlineconf kv;
-	kv.kind = ckv_kind_by_path (_path);
-	kv.ckv  = ckv_open (_path, kv.kind, 0, ckv_errcb, NULL);
-	if (!kv.ckv)
-	{
-		say_error ("can't load onlineconf namespace '%s' from path '%s'", _name, _path);
-		return;
-	}
-
-	//
-	// Копируем параметры в запись о регистрации
-	//
+	bzero (&kv, sizeof (kv));
 	kv.name      = xstrdup (_name);
 	kv.path      = xstrdup (_path);
 	kv.name_hash = onlineconf_name_hash (kv.name);
+	kv.kind      = ckv_kind_by_path (kv.path);
+	kv.ckv       = onlineconf_ckv_open (kv.path, kv.kind);
 
 	//
-	// Регистрируем конфигурацию в общем списке
+	// Помещаем описание новой конфигурации в список
 	//
 	g_onlineconfs = xrealloc (g_onlineconfs, (g_onlineconfs_n + 1)*sizeof (*g_onlineconfs));
 	g_onlineconfs[g_onlineconfs_n++] = kv;
 	say_info ("successfully registered onlineconf namespace '%s' at path '%s'", _name, _path);
 
 	//
-	// Запускаем функции реагирования на изменение конфигурации
+	// Запускаем реакции на загрузку конфигурации
 	//
-	onlineconf_callback_do (kv.name);
+	if (kv.ckv)
+		onlineconf_callback_do (kv.name);
 
 	//
-	// Запускаем таймер перезагрузки при изменениях файлов конфигураций
+	// Запускаем таймер проверки изменений файлов конфигураций
 	//
 	ev_timer_start (&g_onlineconf_timer);
 }
 
 /**
  * @brief Выгрузка заданной конфигурации из памяти
+ *
+ * Конфигурация задаётся позицией в списке конфигураций.
  */
 static void
 onlineconf_namespace_unregister (int _i)
@@ -398,19 +511,19 @@ onlineconf_namespace_unregister (int _i)
 
 	//
 	// Копируем имя на стек, так как после удаления конфигурации нам ещё
-	// запускать функции с этим именем
+	// запускать реакции с этим именем
 	//
-	int namelen = strlen (g_onlineconfs[_i].name);
-	char* name = alloca (namelen + 1);
+	int namelen = strlen (g_onlineconfs[_i].name) + 1;
+	char* name = alloca (namelen);
 	memcpy (name, g_onlineconfs[_i].name, namelen);
-	name[namelen] = '\0';
 
 	//
 	// Удаляем конфигурацию
 	//
 	free ((void*)g_onlineconfs[_i].name);
 	free ((void*)g_onlineconfs[_i].path);
-	ckv_close (g_onlineconfs[_i].ckv);
+	if (g_onlineconfs[_i].ckv)
+		ckv_close (g_onlineconfs[_i].ckv);
 	if (_i < (g_onlineconfs_n - 1))
 		g_onlineconfs[_i] = g_onlineconfs[g_onlineconfs_n - 1];
 	--g_onlineconfs_n;
@@ -422,49 +535,16 @@ onlineconf_namespace_unregister (int _i)
 	onlineconf_callback_do (name);
 
 	//
-	// Останавливаем таймер перезагрузки при изменениях файлов конфигураций
+	// Если конфигураций больше нет то останавливаем таймер проверки
+	// изменений файлов конфигураций
 	//
 	if (g_onlineconfs_n == 0)
 		ev_timer_stop (&g_onlineconf_timer);
 }
 
-#ifndef O_CLOEXEC
-#define O_CLOEXEC 0
-#endif
-
-static int
-check_name_path (const char* _name, const char* _path, struct mh_cstr_t* _names, int _res)
-{
-	if (!mh_cstr_put (_names, _name, NULL, NULL))
-	{
-		say_warn ("onlineconf name '%s' duplicates", _name);
-		_res = -1;
-	}
-
-	struct stat pstat;
-	if (stat (_path, &pstat) == -1)
-	{
-		say_warn ("onlineconf stat(%s): %s", _path, strerror_o (errno));
-		_res = -1;
-	}
-
-	int fd = open (_path, O_RDONLY|O_CLOEXEC);
-	if (fd < 0)
-	{
-		say_warn ("onlineconf read(%s): %s", _path, strerror_o (errno));
-		_res = -1;
-	}
-	else
-	{
-		close (fd);
-	}
-
-	return _res;
-}
-
 /**
- * @brief Проверка имени пространства имён на пересечение с заданным
- *        списком зарезервированных имён
+ * @brief Проверить имя конфигурации на пересечение с заданным списком
+ *        зарезервированных имён
  */
 static bool
 check_namespace (const char* _name)
@@ -476,7 +556,7 @@ check_namespace (const char* _name)
 	//
 	static const char* reserved[] =
 	{
-		"",
+		g_nullname,
 		"get",
 		"json", // на будущее
 		"json_raw",
@@ -499,66 +579,59 @@ check_namespace (const char* _name)
 	return true;
 }
 
+#ifndef O_CLOEXEC
+#define O_CLOEXEC 0
+#endif
+
+/**
+ * @brief Проверить наличие и доступность заданного файла конфигурации
+ *
+ * Если файл доступен то имя соответствующей конфигурации помещается в список
+ * @a _names
+ */
 static int
-check_config (struct octopus_cfg* _new)
+check_namepath (const char* _name, const char* _path, struct mh_cstr_t* _names, int _res)
 {
-	if (_new->onlineconf_noremove != 0)
-	{
-		if (!_new->onlineconf && (g_onlineconf_default > 0))
-		{
-			say_warn ("new onlineconf is empty, but old is not");
-			return -1;
-		}
+	assert (_name);
+	assert (_path);
+	assert (_names);
 
-		if (!_new->onlineconf_additional && ((g_onlineconfs_n - g_onlineconf_default) > 0))
-		{
-			say_warn ("new onlineconf_additional section is empty, but old is not");
-			return -1;
-		}
+	if (!check_namespace (_name))
+	{
+		say_error ("onlineconf additional namespace could not be named '%s'", _name);
+		return -1;
 	}
 
-	int res = 0;
-	struct mh_cstr_t* names = mh_cstr_init (xrealloc);
-
-	if (_new->onlineconf)
-		res = check_name_path ("", _new->onlineconf, names, res);
-
-	if (_new->onlineconf_additional)
+	if (!mh_cstr_put (_names, _name, NULL, NULL))
 	{
-		for (int i = 0; _new->onlineconf_additional[i]; ++i)
-		{
-			if (!CNF_STRUCT_DEFINED (_new->onlineconf_additional[i]))
-				continue;
-
-			const char* name = _new->onlineconf_additional[i]->namespace;
-			const char* path = _new->onlineconf_additional[i]->file;
-			if (!check_namespace (name))
-				say_warn ("onlineconf additional namespace could not be named '%s'",
-						  name);
-			else
-				res = check_name_path (name, path, names, res);
-		}
+		say_error ("onlineconf name '%s' duplicates", _name);
+		return -1;
 	}
 
-	if (_new->onlineconf_noremove != 0)
+	struct stat newstat;
+	if (stat (_path, &newstat) < 0)
 	{
-		for (int i = 0; i < g_onlineconfs_n; ++i)
-		{
-			if (mh_cstr_get (names, g_onlineconfs[i].name) == mh_end (names))
-			{
-				say_warn ("onlineconf old name '%s' is not defined in new config",
-						  g_onlineconfs[i].name);
-				res = -1;
-			}
-		}
+		say_error ("onlineconf stat(%s): %s", _path, strerror_o (errno));
+		return -1;
 	}
 
-	mh_cstr_destroy (names);
-	return res;
+	int fd = open (_path, O_RDONLY|O_CLOEXEC);
+	if (fd < 0)
+	{
+		say_error ("onlineconf read(%s): %s", _path, strerror_o (errno));
+		return -1;
+	}
+	close (fd);
+
+	return _res;
 }
 
+/**
+ * @brief Зарегистрировать новую или назначить перезагрузку имеющейся
+ *        конфигурации
+ */
 static void
-load_name_path (const char* _name, const char* _path)
+load_namepath (const char* _name, const char* _path)
 {
 	struct onlineconf* kv = onlineconf_by_name (_name);
 	if (!kv)
@@ -567,11 +640,14 @@ load_name_path (const char* _name, const char* _path)
 	}
 	else
 	{
+		//
+		// Имеющаяся конфигурация перезагружается только если изменено
+		// имя файла или тип конфигурации
+		//
 		enum ckv_kind kind = ckv_kind_by_path (_path);
 		if ((strcmp (kv->path, _path) != 0) || (kv->kind != kind))
 		{
 			free ((void*)kv->path);
-
 			kv->path = xstrdup (_path);
 			kv->kind = kind;
 
@@ -584,25 +660,43 @@ load_name_path (const char* _name, const char* _path)
 	}
 }
 
-static void
-load_config (struct octopus_cfg* _new)
+/**
+ * @brief Проверить новую конфигурацию модуля
+ */
+static int
+check_config (struct octopus_cfg* _new)
 {
-	if (_new->onlineconf)
+	//
+	// Проверяем полное удаление из конфигурации octopus параметров onlineconf
+	// и onlineconf_additional
+	//
+	if (_new->onlineconf_noremove != 0)
 	{
-		load_name_path (nullname, _new->onlineconf);
-		g_onlineconf_default = 1;
-	}
-	else
-	{
-		struct onlineconf* kv = onlineconf_by_name (nullname);
-		if (kv)
+		if (!_new->onlineconf && (g_onlineconf_default > 0))
 		{
-			onlineconf_namespace_unregister (kv - g_onlineconfs);
-			g_onlineconf_default = 0;
+			say_error ("new onlineconf is empty, but old is not");
+			return -1;
+		}
+
+		if (!_new->onlineconf_additional && ((g_onlineconfs_n - g_onlineconf_default) > 0))
+		{
+			say_error ("new onlineconf_additional section is empty, but old is not");
+			return -1;
 		}
 	}
 
+	int res = 0;
 	struct mh_cstr_t* names = mh_cstr_init (xrealloc);
+
+	//
+	// Проверяем конфигурацию по умолчанию
+	//
+	if (_new->onlineconf)
+		res = check_namepath (g_nullname, _new->onlineconf, names, res);
+
+	//
+	// Проверяем именованные конфигурации
+	//
 	if (_new->onlineconf_additional)
 	{
 		for (int i = 0; _new->onlineconf_additional[i]; ++i)
@@ -610,7 +704,63 @@ load_config (struct octopus_cfg* _new)
 			if (!CNF_STRUCT_DEFINED (_new->onlineconf_additional[i]))
 				continue;
 
-			load_name_path (_new->onlineconf_additional[i]->namespace, _new->onlineconf_additional[i]->file);
+			const char* name = _new->onlineconf_additional[i]->namespace;
+			const char* path = _new->onlineconf_additional[i]->file;
+			res = check_namepath (name, path, names, res);
+		}
+	}
+
+	//
+	// Проверяем удаление именованных конфигураций
+	//
+	if (_new->onlineconf_noremove != 0)
+	{
+		for (int i = 0; i < g_onlineconfs_n; ++i)
+		{
+			if (mh_cstr_get (names, g_onlineconfs[i].name) == mh_end (names))
+			{
+				say_error ("onlineconf old name '%s' is not defined in new config",
+							g_onlineconfs[i].name);
+				res = -1;
+			}
+		}
+	}
+
+	mh_cstr_destroy (names);
+	return res;
+}
+
+/**
+ * @brief Загрузить предварительно проверенную конфигурацию модуля
+ */
+static void
+load_config (struct octopus_cfg* _new)
+{
+	struct mh_cstr_t* names = mh_cstr_init (xrealloc);
+	if (_new->onlineconf)
+	{
+		load_namepath (g_nullname, _new->onlineconf);
+		mh_cstr_put (names, g_nullname, NULL, NULL);
+		g_onlineconf_default = 1;
+	}
+	else
+	{
+		struct onlineconf* kv = onlineconf_by_name (g_nullname);
+		if (kv)
+		{
+			onlineconf_namespace_unregister (kv - g_onlineconfs);
+			g_onlineconf_default = 0;
+		}
+	}
+
+	if (_new->onlineconf_additional)
+	{
+		for (int i = 0; _new->onlineconf_additional[i]; ++i)
+		{
+			if (!CNF_STRUCT_DEFINED (_new->onlineconf_additional[i]))
+				continue;
+
+			load_namepath (_new->onlineconf_additional[i]->namespace, _new->onlineconf_additional[i]->file);
 			mh_cstr_put (names, _new->onlineconf_additional[i]->namespace, NULL, NULL);
 		}
 	}
@@ -624,6 +774,9 @@ load_config (struct octopus_cfg* _new)
 	mh_cstr_destroy (names);
 }
 
+/**
+ * @brief Перезагрузить предварительно проверенную конфигурацию модуля
+ */
 static void
 reload_config (struct octopus_cfg* _old _unused_, struct octopus_cfg* _new)
 {
@@ -632,11 +785,13 @@ reload_config (struct octopus_cfg* _old _unused_, struct octopus_cfg* _new)
 
 #if CFG_lua_path
 /**
- * @brief Проброс вызова при изменении конфигурационного файла в LUA
+ * @brief Проброс реакции при изменении конфигурации в LUA
  */
 static void
 lua_onlineconf_callback (const char* _name)
 {
+	assert (_name);
+
 	//
 	// Контекст для вызова LUA-функций (по факту всегда корневой)
 	//
@@ -667,6 +822,9 @@ lua_onlineconf_callback (const char* _name)
 }
 #endif
 
+/**
+ * @brief Инициализация модуля
+ */
 static void
 init ()
 {
@@ -681,7 +839,7 @@ init ()
 //
 // Перед загрузкой модуля должны быть инициализированы все встроенные LUA-модули,
 // но сам модуль должен запускаться до запуска init.lua, чтобы в нём был уже
-// доступен его функционал
+// доступны все заданные конфигурации если они успешно были загружены
 //
 static const char* g_module_depend[] = {"?lua", NULL};
 static const char* g_module_before[] = {"lua/init", NULL};

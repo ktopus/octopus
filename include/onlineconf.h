@@ -67,12 +67,12 @@ typedef void (*onlineconf_cb_f) (const char* _name);
 bool onlineconf_is_loaded (const char* _name);
 
 /**
- * @brief Зарегистрировать функцию реакции на изменение конфигураций
+ * @brief Зарегистрировать реакцию на изменение конфигураций
  */
 void onlineconf_register (onlineconf_cb_f _cb);
 
 /**
- * @brief Отменить регистрацию функции реакции на изменение конфигурации
+ * @brief Отменить регистрацию реакции на изменение конфигурации
  */
 void onlineconf_unregister (onlineconf_cb_f _cb);
 
