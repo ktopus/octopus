@@ -597,13 +597,13 @@ check_namespace (const char* _name)
  * @a _names
  */
 static int
-check_namepath (const char* _name, const char* _path, struct mh_cstr_t* _names, int _res)
+check_namepath (const char* _name, const char* _path, bool _is_default, struct mh_cstr_t* _names, int _res)
 {
 	assert (_name);
 	assert (_path);
 	assert (_names);
 
-	if (!check_namespace (_name))
+	if (!_is_default && !check_namespace (_name))
 	{
 		say_error ("onlineconf additional namespace could not be named '%s'", _name);
 		return -1;
@@ -699,7 +699,7 @@ check_config (struct octopus_cfg* _new)
 	// Проверяем конфигурацию по умолчанию
 	//
 	if (_new->onlineconf)
-		res = check_namepath (g_nullname, _new->onlineconf, names, res);
+		res = check_namepath (g_nullname, _new->onlineconf, true, names, res);
 
 	//
 	// Проверяем именованные конфигурации
@@ -713,7 +713,7 @@ check_config (struct octopus_cfg* _new)
 
 			const char* name = _new->onlineconf_additional[i]->namespace;
 			const char* path = _new->onlineconf_additional[i]->file;
-			res = check_namepath (name, path, names, res);
+			res = check_namepath (name, path, false, names, res);
 		}
 	}
 
