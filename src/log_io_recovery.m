@@ -4539,6 +4539,7 @@ rcvr_config_check (struct octopus_cfg* _new)
 static void
 rcvr_config_reload (struct octopus_cfg* _old, struct octopus_cfg* _new)
 {
+	assert (fiber != sched);
 	assert (_old);
 	assert (_new);
 
