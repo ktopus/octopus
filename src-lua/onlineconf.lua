@@ -31,10 +31,14 @@ ffi.cdef[[
 	};
 
 	int onlineconf_get (const char* _name, const char* _key, struct ckv_str* _result);
-	int onlineconf_get_json (const char* _name, const char* _key, struct ckv_str* _result);
 	int onlineconf_geti (const char* _name, const char* _key, int _default);
+	unsigned int onlineconf_getu (const char* _name, const char* _key, unsigned int _default);
 	int64_t onlineconf_geti64 (const char* _name, const char* _key, int64_t _default);
-	bool onlineconf_get_bool (const char* _name, const char* _key);
+	uint64_t onlineconf_getu64 (const char* _name, const char* _key, uint64_t _default);
+	double onlineconf_getf (const char* _name, const char* _key, double _default);
+	bool onlineconf_getb (const char* _name, const char* _key, bool _default);
+	int onlineconf_get_json (const char* _name, const char* _key, struct ckv_str* _result);
+
 	bool onlineconf_is_loaded (const char* _name);
 ]]
 
@@ -42,53 +46,77 @@ ffi.cdef[[
 -- Определяем локальную переменную для получения результатов вызова функций,
 -- чтобы потом не дёргать память
 --
-local result = ffi.new (ffi.typeof ("struct ckv_str[1]"));
+local result = ffi.new (ffi.typeof ("struct ckv_str"));
 
 --
--- Получить значение параметра конфигурации по умолчанию в виде строки
+-- Получить строку
 --
 function __M.get (_key)
 	if ffi.C.onlineconf_get (nil, _key, result) == 1 then
-		return ffi.string (result[0].str, result[0].len)
+		return ffi.string (result.str, result.len)
 	else
 		return nil
 	end
 end
 
 --
--- Получить значение параметра конфигурации по умолчанию в виде строки
--- в формате JSON
---
-function __M.json_raw (_key)
-	if ffi.C.onlineconf_get_json (nil, _key, result) == 1 then
-		return ffi.string (result[0].str, result[0].len)
-	else
-		return nil
-	end
-end
-
---
--- Получить значение параметра конфигурации по умолчанию в виде числа
+-- Получить целое число со знаком
 --
 function __M.geti (_key, _default)
 	return ffi.C.onlineconf_geti (nil, _key, _default or -1)
 end
 
 --
--- Получить значение параметра конфигурации по умолчанию в виде 64-х
--- битного числа
+-- Получить целое число без знака
 --
-function __M.geti64 (_key, _default)
-	return ffi.C.onlineconf_geti64 (nil, _key, _default or -1)
+function __M.getu (_key, _default)
+	return ffi.C.onlineconf_getu (nil, _key, _default or 0)
 end
 
 --
--- Получить значение параметра конфигурации по умолчанию в виде булевского
--- значения
+-- Получить целое 64-х битное число со знаком
 --
-function __M.bool (_key)
-	return ffi.C.onlineconf_get_bool (nil, _key)
+function __M.geti64 (_key, _default)
+	return ffi.C.onlineconf_geti64 (nil, _key, _default or i64_t (-1))
 end
+
+--
+-- Получить целое 64-х битное число без знака
+--
+function __M.getu64 (_key, _default)
+	return ffi.C.onlineconf_getu64 (nil, _key, _default or u64_t (0))
+end
+
+--
+-- Получить число с плавающей точкой
+--
+function __M.getf (_key, _default)
+	return ffi.C.onlineconf_getf (nil, _key, _default or 0.0)
+end
+
+--
+-- Получить логическое значение
+--
+function __M.getb (_key, _default)
+	return ffi.C.onlineconf_getb (nil, _key, _default or false)
+end
+
+--
+-- Получить строку в формате JSON без разбора
+--
+function __M.get_json (_key)
+	if ffi.C.onlineconf_get_json (nil, _key, result) == 1 then
+		return ffi.string (result.str, result.len)
+	else
+		return nil
+	end
+end
+
+--
+-- Варианты для обратной совместимости
+--
+__M.bool     = __M.getb
+__M.json_raw = __M.get_json
 
 --
 -- Глобальный список LUA реакций на изменение конфигураций, не очищаемый
@@ -192,47 +220,74 @@ local kv_name = newproxy ()
 local __kv_op =
 {
 	--
-	-- Получить значение параметра конфигурации в виде строки
+	-- Получить строку
 	--
 	get = function (_self, _key)
 		if ffi.C.onlineconf_get (_self[kv_name], _key, result) == 1 then
-			return ffi.string (result[0].str, result[0].len)
+			return ffi.string (result.str, result.len)
 		else
 			return nil
 		end
 	end,
 
 	--
-	-- Получить значение параметра конфигурации в виде строки в формате JSON
-	--
-	json_raw = function (_self, _key)
-		if ffi.C.onlineconf_get_json (_self[kv_name], _key, result) == 1 then
-			return ffi.string (result[0].str, result[0].len)
-		else
-			return nil
-		end
-	end,
-
-	--
-	-- Получить значение параметра конфигурации в виде числа
+	-- Получить целое число со знаком
 	--
 	geti = function (_self, _key, _default)
 		return ffi.C.onlineconf_geti (_self[kv_name], _key, _default or -1)
 	end,
 
 	--
-	-- Получить значение параметра конфигурации в виде 64-х битного числа
+	-- Получить целое число без знака
 	--
-	geti64 = function (_self, _key, _default)
-		return ffi.C.onlineconf_geti64 (_self[kv_name], _key, _default or -1)
+	getu = function (_self, _key, _default)
+		return ffi.C.onlineconf_getu (_self[kv_name], _key, _default or 0)
 	end,
 
 	--
-	-- Получить значение параметра конфигурации в виде булевского значения
+	-- Получить целое 64-х битное число со знаком
 	--
-	bool = function (_self, _key)
-		return ffi.C.onlineconf_get_bool (_self[kv_name], _key)
-	end
+	geti64 = function (_self, _key, _default)
+		return ffi.C.onlineconf_geti64 (_self[kv_name], _key, _default or i64_t (-1))
+	end,
+
+	--
+	-- Получить целое 64-х битное число без знака
+	--
+	getu64 = function (_self, _key, _default)
+		return ffi.C.onlineconf_getu64 (_self[kv_name], _key, _default or u64_t (0))
+	end,
+
+	--
+	-- Получить число с плавающей точкой
+	--
+	getf = function (_self, _key, _default)
+		return ffi.C.onlineconf_getf (_self[kv_name], _key, _default or 0.0)
+	end,
+
+	--
+	-- Получить логическое значение
+	--
+	getb = function (_self, _key, _default)
+		return ffi.C.onlineconf_getb (_self[kv_name], _key, _default or false)
+	end,
+
+	--
+	-- Получить строку в формате JSON без разбора
+	--
+	get_json = function (_self, _key)
+		if ffi.C.onlineconf_get_json (_self[kv_name], _key, result) == 1 then
+			return ffi.string (result.str, result.len)
+		else
+			return nil
+		end
+	end,
+
+	--
+	-- Варианты для обратной совместимости
+	--
+	bool     = getb,
+	json_raw = get_json
 }
 
 --

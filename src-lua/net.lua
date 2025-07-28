@@ -46,6 +46,8 @@ ffi.cdef[[
 		const void* ctx;
 	} net_wbuf;
 
+	bool net_addr_is_valid (const char* _addr);
+
 	uintptr_t netmsg_get_ref (struct netmsg* _m, int _i);
 	void net_wbuf_init (struct net_wbuf* _wbuf);
 	void net_wbuf_reset (struct net_wbuf* _wbuf);
@@ -340,20 +342,22 @@ local __wbuf_mt = {
 }
 
 --
--- Глобальный тип буфера данных
+-- Функция проверки валидности адреса
+--
+__M.addr_is_valid = ffi.C.net_addr_is_valid
+
+--
+-- Тип буфера данных
 --
 __M.wbuf_t = ffi.metatype (ffi.typeof ("struct net_wbuf"), __wbuf_mt)
 
 --
--- Глобальный тип указателя на буфер
+-- Указателя на буфер
 --
 __M.wbuf_ptr_t = ffi.typeof ("struct net_wbuf*")
 
 --
--- Глобальная функция создания буфера
---
--- В качестве контекста памяти будет использован контекст по умолчанию. Для
--- совместимости объявлена так, чтобы можно было использовать в старом стиле
+-- Функция создания буфера
 --
 function __M.wbuf ()
 	local h = __M.wbuf_t ()

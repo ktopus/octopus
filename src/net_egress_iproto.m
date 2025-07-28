@@ -132,7 +132,7 @@ net_egress_iproto_resolve (net_egress_iproto* _self, struct iproto* _msg)
 		if (reply->data_len >= sizeof (reply->ret_code))
 		{
 			if (reply->ret_code != ERR_CODE_OK)
-				say_warn ("%s: error from peer:%s op:0x%x sync:%u 0x%x %*s", __func__,
+				say_warn ("%s: error from peer:%s op:0x%x sync:%u 0x%x %.*s", __func__,
 						  net_fd_name (net_io_getfd (_self)), reply->msg_code, reply->sync,
 						  reply->ret_code, (int)(reply->data_len - sizeof (reply->ret_code)),
 						  reply->data);
@@ -142,7 +142,7 @@ net_egress_iproto_resolve (net_egress_iproto* _self, struct iproto* _msg)
 		//
 		else
 		{
-			say_warn ("%s: no retcode received from peer:%s op:0x%x sync:%u 0x%x %*s",
+			say_warn ("%s: no retcode received from peer:%s op:0x%x sync:%u 0x%x %.*s",
 					  __func__, net_fd_name (net_io_getfd (_self)), reply->msg_code, reply->sync,
 					  reply->ret_code, (int)(reply->data_len - sizeof (reply->ret_code)),
 					  reply->data);
@@ -760,7 +760,7 @@ net_egress_iproto_pinger (va_list _ap)
 					if (reply->data_len < sizeof (reply->ret_code))
 						say_error ("ping reply with wrong retcode size");
 					else
-						say_error ("ping error reply: %"PRIu32" [%*s]", reply->ret_code,
+						say_error ("ping error reply: %"PRIu32" [%.*s]", reply->ret_code,
 								   (int)(reply->data_len - 1), reply->data);
 				}
 			}

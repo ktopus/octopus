@@ -1728,13 +1728,6 @@ stat_module_init ()
 	ev_timer_init (&g_stat_shift_next, stat_shift_next, cfg.stat_collect_interval,
 				   cfg.stat_collect_delay);
 	ev_timer_start (&g_stat_shift_next);
-
-#if CFG_lua_path
-	//
-	// Загружаем в корневой контекст LUA модуль статистики (stat.lua)
-	//
-	luaO_require_or_panic ("stat", true, NULL);
-#endif
 }
 
 //
@@ -1746,25 +1739,19 @@ stat_module_init ()
 //        в зависимостях модуль stat не нужно
 //     2) вторая часть инициализируется функцией инициализации модуля, которая
 //        может быть запущена только при полной инициализации системы. Эта часть
-//        запускает сдвиг и отправку статистики.
+//        запускает сдвиг и отправку статистики
 //
 // Такая схема инициализации необходима чтобы отправка статистики выполнялась
 // только из основного процесса octopus и не работала в дочерних процессах,
 // запущенных через процесс-шаблон spawner и в самом процессе-шаблоне при том,
 // что используемые в этих процессах модули могут регистрировать блоки
-// статистических переменных.
-//
-// Дополнительно указываем, что данный модуль должен быть инициализирован до
-// запуска скрипта init.lua, чтобы функционал данного модуля уже был в нём
-// доступен
+// статистических переменных
 //
 static const char* g_module_depend[] = {"?lua", NULL};
-static const char* g_module_before[] = {"lua/init", NULL};
 static struct tnt_module g_module_stat =
 {
 	.name         = "stat",
 	.depend       = g_module_depend,
-	.before       = g_module_before,
 	.init         = stat_module_init,
 	.check_config = stat_config_check
 };

@@ -30,6 +30,11 @@ const char* net_fd_name (int _fd);
 const char* net_sin_name (const struct sockaddr_in* _addr);
 
 /**
+ * @brief Проверка строки на наличие распознаваемого адреса
+ */
+bool net_addr_is_valid (const char* _addr);
+
+/**
  * @brief Перезапись порта, заданного для адреса заданным портом
  *
  * @return 1 - порт дописан к адресу, 0 - исправления не потребовались

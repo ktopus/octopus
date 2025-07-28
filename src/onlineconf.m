@@ -12,6 +12,8 @@
 #include <fcntl.h>
 #include <stdbool.h>
 #include <string.h>
+#include <strings.h>
+#include <stdlib.h>
 
 #include <cfg/defs.h>
 #include <cfg/octopus.h>
@@ -89,6 +91,25 @@ static const char* const g_nullname = "";
 static ev_timer g_onlineconf_timer;
 
 /**
+ * @brief Получить из структуры ckv_str указатель на строку, гарантированно
+ *        завершающуюся на '\0' с автоосвобождением занятых ресурсов
+ *
+ * Данный макрос нельзя оформлять как функцию, так как используется alloca,
+ * которая распределяет память на стеке вызвавшей функции. Эта память поэтому
+ * доступна только в пределах этой функции.
+ */
+#define GETCKVS(_r) ({                                                           \
+		const struct ckv_str* __0_r = &(_r);                                     \
+		const char* __0_nptr = __0_r->str;                                       \
+		if ((__0_r->len < 1) || (__0_nptr[__0_r->len - 1] != '\0'))              \
+		{                                                                        \
+			__0_nptr = memcpy (alloca (__0_r->len + 1), __0_r->str, __0_r->len); \
+			*((char*)__0_nptr + __0_r->len) = '\0';                              \
+		}                                                                        \
+		__0_nptr;                                                                \
+	})
+
+/**
  * @brief Вычисление хэша для имени конфигурации
  */
 static uint32_t
@@ -148,51 +169,40 @@ onlineconf_get (const char* _name, const char* _key, struct ckv_str* _result)
 }
 
 int
-onlineconf_get_json (const char* _name, const char* _key, struct ckv_str* _result)
-{
-	struct ckv_str fmt = {NULL, 0};
-	if (onlineconf_get_generic (_name, _key, _result, &fmt))
-	{
-		if (((fmt.len == 1) && (fmt.str[0] == 'j')) || ((fmt.len == 4) && (memcmp (fmt.str, "json", 4) == 0)))
-			return 1;
-
-		bzero (_result, sizeof (*_result));
-	}
-
-	return 0;
-}
-
-int
 onlineconf_geti (const char* _name, const char* _key, int _default)
 {
 	struct ckv_str r = {NULL, 0};
 	if (onlineconf_get_generic (_name, _key, &r, NULL))
 	{
-		int sum = 0;
-		int neg = 1;
+		const char* nptr = GETCKVS (r);
+		char* eptr = NULL;
+		int v = strtol (nptr, &eptr, 0);
+		if (eptr && (*eptr == '\0'))
+			return v;
 
-		const char* e = r.str + r.len;
-		if (r.str == e)
-			return _default;
+		say_warn ("%s: can't convert %s%s%s = '%s' to int, return default(%i)",
+				  __func__, _name ?: g_nullname, _name ? "." : "", _key, nptr,
+				  _default);
+	}
 
-		switch (*r.str)
-		{
-			case '-':
-				neg = -1;
-			case '+':
-				r.str++;
-			default:
-				break;
-		}
+	return _default;
+}
 
-		if (r.str == e)
-			return _default;
+unsigned int
+onlineconf_getu (const char* _name, const char* _key, unsigned int _default)
+{
+	struct ckv_str r = {NULL, 0};
+	if (onlineconf_get_generic (_name, _key, &r, NULL))
+	{
+		const char* nptr = GETCKVS (r);
+		char*       eptr = NULL;
+		unsigned int v = strtoul (nptr, &eptr, 0);
+		if (eptr && (*eptr == '\0'))
+			return v;
 
-		for (; (r.str != e) && (*r.str >= '0') && (*r.str <= '9'); ++r.str)
-			sum = sum*10 + (*r.str - '0');
-
-		if (r.str == e)
-			return sum*neg;
+		say_warn ("%s: can't convert %s%s%s = '%s' to unsigned int, return default(%u)",
+				  __func__, _name ?: g_nullname, _name ? "." : "", _key, nptr,
+				  _default);
 	}
 
 	return _default;
@@ -204,52 +214,116 @@ onlineconf_geti64 (const char* _name, const char* _key, int64_t _default)
 	struct ckv_str r = {NULL, 0};
 	if (onlineconf_get_generic (_name, _key, &r, NULL))
 	{
-		int64_t sum = 0;
-		int64_t neg = 1;
+		const char* nptr = GETCKVS (r);
+		char*       eptr = NULL;
+		int64_t v = strtoll (nptr, &eptr, 0);
+		if (eptr && (*eptr == '\0'))
+			return v;
 
-		const char* e = r.str + r.len;
-		if (r.str == e)
-			return _default;
+		say_warn ("%s: can't convert %s%s%s = '%s' to i64, return default(%"PRIi64")",
+				  __func__, _name ?: g_nullname, _name ? "." : "", _key, nptr,
+				  _default);
+	}
 
-		switch (*r.str)
-		{
-			case '-':
-				neg = -1;
-			case '+':
-				++r.str;
-			default:
-				break;
-		}
+	return _default;
+}
 
-		if (r.str == e)
-			return _default;
+uint64_t
+onlineconf_getu64 (const char* _name, const char* _key, uint64_t _default)
+{
+	struct ckv_str r = {NULL, 0};
+	if (onlineconf_get_generic (_name, _key, &r, NULL))
+	{
+		const char* nptr = GETCKVS (r);
+		char*       eptr = NULL;
+		uint64_t v = strtoull (nptr, &eptr, 0);
+		if (eptr && (*eptr == '\0'))
+			return v;
 
-		for (; (r.str != e) && (*r.str >= '0') && (*r.str <= '9'); ++r.str)
-			sum = sum*10 + (*r.str - '0');
+		say_warn ("%s: can't convert %s%s%s = '%s' to u64, return default(%"PRIu64")",
+				  __func__, _name ?: g_nullname, _name ? "." : "", _key, nptr,
+				  _default);
+	}
 
-		if (r.str == e)
-			return sum*neg;
+	return _default;
+}
+
+double
+onlineconf_getf (const char* _name, const char* _key, double _default)
+{
+	struct ckv_str r = {NULL, 0};
+	if (onlineconf_get_generic (_name, _key, &r, NULL))
+	{
+		const char* nptr = GETCKVS (r);
+		char*       eptr = NULL;
+		double v = strtod (nptr, &eptr);
+		if (eptr && (*eptr == '\0'))
+			return v;
+
+		say_warn ("%s: can't convert %s%s%s = '%s' to double, return default(%f)",
+				  __func__, _name ?: g_nullname, _name ? "." : "", _key, nptr,
+				  _default);
 	}
 
 	return _default;
 }
 
 bool
-onlineconf_get_bool (const char* _name, const char* _key)
+onlineconf_getb (const char* _name, const char* _key, bool _default)
 {
 	struct ckv_str r = {NULL, 0};
 	if (onlineconf_get_generic (_name, _key, &r, NULL))
 	{
-		if (r.len == 0)
-			return false;
+		const char* nptr = GETCKVS (r);
+		switch (strlen (nptr))
+		{
+			case 0:
+				return false;
 
-		if ((r.len == 1) && (*r.str == '0'))
-			return false;
+			case 1:
+				if ((*nptr == '0') || (*nptr == 'f') || (*nptr == 'F'))
+					return false;
+				if ((*nptr == '1') || (*nptr == 't') || (*nptr == 'T'))
+					return true;
+				break;
 
-		return true;
+			case 4:
+				if (strcasecmp (nptr, "true") == 0)
+					return true;
+				break;
+
+			case 5:
+				if (strcasecmp (nptr, "false") == 0)
+					return false;
+				break;
+
+			default:
+				break;
+		}
+
+		say_warn ("%s: can't convert %s%s%s = '%s' to bool, return default(%s)",
+				  __func__, _name ?: g_nullname, _name ? "." : "", _key, nptr,
+				  _default ? "true" : "false");
 	}
 
-	return false;
+	return _default;
+}
+
+int
+onlineconf_get_json (const char* _name, const char* _key, struct ckv_str* _result)
+{
+	struct ckv_str fmt = {NULL, 0};
+	if (onlineconf_get_generic (_name, _key, _result, &fmt))
+	{
+		if (((fmt.len == 1) && (fmt.str[0] == 'j')) || ((fmt.len == 4) && (memcmp (fmt.str, "json", 4) == 0)))
+			return 1;
+
+		say_warn ("%s: %s%s%s has no JSON format '%.*s'", __func__,
+				  _name ?: g_nullname, _name ? "." : "", _key, fmt.len, fmt.str);
+		bzero (_result, sizeof (*_result));
+	}
+
+	return 0;
 }
 
 bool
@@ -514,13 +588,12 @@ onlineconf_namespace_unregister (int _i)
 	// запускать реакции с этим именем
 	//
 	int namelen = strlen (g_onlineconfs[_i].name) + 1;
-	char* name = alloca (namelen);
-	memcpy (name, g_onlineconfs[_i].name, namelen);
+	char* name = memcpy (alloca (namelen), g_onlineconfs[_i].name, namelen);
 
 	//
 	// Был ли загружен файл конфигурации
 	//
-	struct ckv* ckv = g_onlineconfs[_i].ckv;
+	bool ckv_is_loaded = !!g_onlineconfs[_i].ckv;
 
 	//
 	// Удаляем конфигурацию
@@ -538,7 +611,7 @@ onlineconf_namespace_unregister (int _i)
 	// Запускаем реакции на удаление конфигурации если ранее конфигурационный
 	// файл был загружен
 	//
-	if (ckv)
+	if (ckv_is_loaded)
 		onlineconf_callback_do (name);
 
 	//
@@ -597,13 +670,13 @@ check_namespace (const char* _name)
  * @a _names
  */
 static int
-check_namepath (const char* _name, const char* _path, bool _is_default, struct mh_cstr_t* _names, int _res)
+check_namepath (const char* _name, const char* _path, struct mh_cstr_t* _names, int _res)
 {
 	assert (_name);
 	assert (_path);
 	assert (_names);
 
-	if (!_is_default && !check_namespace (_name))
+	if ((_name != g_nullname) && !check_namespace (_name))
 	{
 		say_error ("onlineconf additional namespace could not be named '%s'", _name);
 		return -1;
@@ -699,7 +772,7 @@ check_config (struct octopus_cfg* _new)
 	// Проверяем конфигурацию по умолчанию
 	//
 	if (_new->onlineconf)
-		res = check_namepath (g_nullname, _new->onlineconf, true, names, res);
+		res = check_namepath (g_nullname, _new->onlineconf, names, res);
 
 	//
 	// Проверяем именованные конфигурации
@@ -713,7 +786,7 @@ check_config (struct octopus_cfg* _new)
 
 			const char* name = _new->onlineconf_additional[i]->namespace;
 			const char* path = _new->onlineconf_additional[i]->file;
-			res = check_namepath (name, path, false, names, res);
+			res = check_namepath (name, path, names, res);
 		}
 	}
 
@@ -845,8 +918,9 @@ init ()
 
 //
 // Перед загрузкой модуля должны быть инициализированы все встроенные LUA-модули,
-// но сам модуль должен запускаться до запуска init.lua, чтобы в нём был уже
-// доступны все заданные конфигурации если они успешно были загружены
+// но сам модуль должен запускаться до запуска init.lua, чтобы гарантировать для
+// запускаемого в нём кода загруженность всех перечисленных в конфигурации octopus
+// динамических конфигураций
 //
 static const char* g_module_depend[] = {"?lua", NULL};
 static const char* g_module_before[] = {"lua/init", NULL};

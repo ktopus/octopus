@@ -116,10 +116,9 @@ atosun (const char* _in, struct sockaddr_un* _out)
 int
 atosaddr (const char* _in, struct sockaddr* _out)
 {
-	assert (_in);
 	assert (_out);
 
-	if (((*_in == '.') && (*(_in + 1) == '/')) || (*_in == '/'))
+	if (_in && (((*_in == '.') && (*(_in + 1) == '/')) || (*_in == '/')))
 		return atosun (_in, (struct sockaddr_un*)_out);
 	else
 		return atosin (_in, (struct sockaddr_in*)_out);
@@ -248,6 +247,14 @@ net_fd_name (int _fd)
 	// Возвращаем имя, ассоциированное с адресом
 	//
 	return net_sin_name (&peer);
+}
+
+bool
+net_addr_is_valid (const char* _addr)
+{
+	struct sockaddr out;
+
+	return atosaddr (_addr, &out) == 0;
 }
 
 int
