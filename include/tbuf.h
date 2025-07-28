@@ -193,6 +193,21 @@ void* tbuf_append_field (struct tbuf* _b, void* _f);
 void* tbuf_vprintf (struct tbuf* _b, const char* _format, va_list _ap) __attribute__ ((format(FORMAT_PRINTF, 2, 0)));
 void* tbuf_printf (struct tbuf* _b, const char* _format, ...) __attribute__ ((format(FORMAT_PRINTF, 2, 3)));
 
+/**
+ * @brief Сформировать строку в заданном буфере в соответствии с заданным
+ *        форматом и вернуть указатель на её начало
+ *
+ * Идея состоит в постоянном переиспользовании для форматирования одного и того
+ * же буфера, чтобы обеспечить минимальное количество перераспределений памяти
+ * буфера за счёт её повторного использования.
+ */
+#define TBUF_PRINTF(_b, _fmt, ...) ({              \
+		struct tbuf* __0_b = (_b);                 \
+		tbuf_reset  (__0_b);                       \
+		tbuf_printf (__0_b, (_fmt), __VA_ARGS__);  \
+		(const char*)__0_b->ptr;                   \
+	})
+
 static inline void
 tbuf_putc(struct tbuf *b, char c)
 {
