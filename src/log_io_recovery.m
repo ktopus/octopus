@@ -4543,10 +4543,9 @@ rcvr_config_reload (struct octopus_cfg* _old, struct octopus_cfg* _new)
 	assert (_new);
 
 	//
-	// На редкий, но возможный случай параллельного запуска нескольких
-	// команд reload config через разные соединения выстраиваем их в
-	// цепочку и не даём запуститься следующей пока полностью не
-	// завершится предыдущая
+	// На теоретически возможный случай параллельного запуска нескольких команд
+	// reload config через разные соединения выстраиваем их в цепочку и не даём
+	// запуститься следующей пока полностью не завершится предыдущая
 	//
 	static rwlock g_rcvr_config_reload_lock = RWLOCK_INITIALIZER (g_rcvr_config_reload_lock);
 	wlock (&g_rcvr_config_reload_lock);
