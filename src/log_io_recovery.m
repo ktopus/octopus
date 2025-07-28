@@ -1422,6 +1422,9 @@ rcvr_shard_create_stub (u16 _sid, u8 _type)
  * @brief Создать шард с заданным идентификатором и заданной конфигурацией
  *        в глобальной таблице с сохранением в журнале записи о создании
  *        шарда и запуском его в самостоятельную работу
+ *
+ * Блокировка шарда должна быть выполнена вызывающим кодом (даже если его
+ * не существует).
  */
 static Raft*
 rcvr_shard_create_wlog (u16 _sid, struct ShardOp* _sop)
@@ -4109,7 +4112,11 @@ rcvr_run (va_list _ap _unused_)
 	for (u16 i = 0; i < MAX_SHARDS; ++i)
 	{
 		if (rcvr_shard (i))
+		{
+			wlock (rcvr_lock (i));
 			[rcvr_shard (i) run];
+			wunlock (rcvr_lock (i));
+		}
 	}
 
 	//
@@ -4703,10 +4710,14 @@ rcvr_config_reload (struct octopus_cfg* _old, struct octopus_cfg* _new)
 	// нового режима работы и/или новых идентификаторов инстансов и их
 	// новых адресов и портов
 	//
-	for (u16 sid = 0; sid < MAX_SHARDS; ++sid)
+	for (u16 i = 0; i < MAX_SHARDS; ++i)
 	{
-		if (rcvr_shard (sid))
-			[rcvr_shard (sid) run];
+		if (rcvr_shard (i))
+		{
+			wlock (rcvr_lock (i));
+			[rcvr_shard (i) run];
+			wunlock (rcvr_lock (i));
+		}
 	}
 }
 
