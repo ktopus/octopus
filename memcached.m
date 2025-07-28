@@ -34,6 +34,7 @@
 #include <log_io_executor.h>
 #include <log_io_raft.h>
 #include <log_io_recovery.h>
+#include <onlineconf.h>
 
 #include "memcached.h"
 #include "memcached_version.h"
@@ -421,6 +422,37 @@ static net_service** g_mc_services = NULL;
 static u16 g_mc_service_count = 0;
 
 /**
+ * @brief Таймаут ожидания данных от клиента (в секундах)
+ */
+static ev_tstamp g_mc_client_timeout = 1.0;
+
+/**
+ * @brief Расширенная информация об ошибках разбора запросов
+ */
+static bool g_mc_parse_adv = false;
+
+/**
+ * @brief Блокировка удаления данных по истечению времени жизни
+ */
+static bool g_mc_no_expire = false;
+
+/**
+ * @brief Время жизни для объектов, для которых явно не указано время жизни
+ */
+static ev_tstamp g_mc_expire_force = 30.0;
+
+/**
+ * @brief Максимальное количество записей, которые будут обработаны за один
+ *        раз функцией балансировки
+ */
+static int g_mc_balancer_per_loop = 1000;
+
+/**
+ * @brief Время, за которое функция балансировки должна обойти все записи
+ */
+static ev_tstamp g_mc_balancer_full_sweep = 3600;
+
+/**
  * @brief In Memory хранилище ключ/объект
  */
 @interface Memcached : DefaultExecutor
@@ -695,7 +727,7 @@ mc_op_deleted (const struct MC_OP* _op)
 static inline bool
 mc_expired (u32 _exptime)
 {
-	return (cfg.memcached_no_expire == 0) && (_exptime > 0) && (_exptime < (u32)floor (ev_now ()));
+	return !g_mc_no_expire && (_exptime > 0) && (_exptime < (u32)floor (ev_now ()));
 }
 
 /**
@@ -774,8 +806,8 @@ mc_o_construct (struct tbuf* _out, const char* _key, u16 _uflags, u16 _mflags,
 		// установки времени устаревания, то устанавливаем его в заданное
 		// в конфигурации значение
 		//
-		if ((_exptime == 0) && (cfg.memcached_expire_force > 0))
-			_exptime = (u32)floor (ev_now () + cfg.memcached_expire_force*24*60*60);
+		if ((_exptime == 0) && (g_mc_expire_force > 0))
+			_exptime = (u32)floor (ev_now () + g_mc_expire_force*24*60*60);
 
 		//
 		// Если время задано, но оно меньше 30 дней, то считаем его заданным
@@ -921,19 +953,24 @@ memcached_tnt2cfg (struct tnt_object* _o)
  * @brief Создаём заданную конфигурацию мемкэша
  */
 static struct MC_Config*
-memcached_config_new (int _hashing, int _sharding, int _onmaster, int _read_only,
-					  int _leader_only, int _query_all, u16 _scount, const u16* _sids,
-					  u16 _scount_ext, const u16* _sids_ext)
+memcached_config_new (const char* _addr, const char* _name, int _nlen, int _climit,
+					  int _wlimit, int _hashing, int _sharding, bool _onmaster,
+					  bool _read_only, bool _leader_only, bool _query_all, u16 _master,
+					  u16 _scount, const u16* _sids, u16 _scounte, const u16* _sidse)
 {
+	assert (_addr);
+	assert (_name && (_nlen > 0) && (_nlen < field_sizeof (struct MC_Config, name)));
 	assert ((_hashing == 0) || (_hashing == 1));
 	assert ((_sharding == 0) || (_sharding == 1));
-	assert ((((_onmaster != 0) && (_scount > 0)) || ((_onmaster == 0) && (_scount > 1))) && _sids);
-	assert ((_scount_ext == 0) || _sids_ext);
+	assert (_onmaster || (_scount > 0));
+	assert (_master < MAX_SHARDS);
+	assert ((_scount == 0) || _sids);
+	assert ((_scounte == 0) || _sidse);
 
 	//
 	// Общий размер памяти под конфигурацию
 	//
-	size_t size = sizeof (struct MC_Config) + (_scount + _scount_ext)*sizeof (u16);
+	size_t size = sizeof (struct MC_Config) + (1 + _scount + _scounte)*sizeof (u16);
 
 	//
 	// Распределяем новую конфигурацию
@@ -944,31 +981,75 @@ memcached_config_new (int _hashing, int _sharding, int _onmaster, int _read_only
 	//
 	// Заполняем параметры конфигурации
 	//
-	struct MC_Config* config = memcached_tnt2cfg (o);
+	struct MC_Config* config = (struct MC_Config*)o->data;
+	strncpy (config->addr, _addr, sizeof (config->addr));
+	memcpy (config->name, _name, _nlen);
+	config->name[_nlen] = '\0';
 	config->statbase    = -1;
+	config->climit      = _climit;
+	config->wlimit      = _wlimit;
 	config->hashing     = _hashing;
 	config->sharding    = _sharding;
-	config->onmaster    = (_onmaster != 0);
-	config->read_only   = (_read_only != 0);
-	config->leader_only = (_leader_only != 0);
-	config->query_all   = (_query_all != 0);
-	config->scount      = _scount;
-	config->scount_all  = _scount + _scount_ext;
+	config->onmaster    = _onmaster;
+	config->read_only   = _read_only;
+	config->leader_only = _leader_only;
+	config->query_all   = _query_all;
+	config->scount      = 1 + _scount;
+	config->scount_all  = 1 + _scount + _scounte;
 	//
 	// Копируем списки идентификаторов
 	//
-	memcpy (config->sids, _sids, _scount*sizeof (u16));
-	if (_scount_ext > 0)
-		memcpy (config->sids + _scount, _sids_ext, _scount_ext*sizeof (u16));
+	config->sids[0] = _master;
+	if (_scount > 0)
+		memcpy (config->sids + 1, _sids, _scount*sizeof (u16));
+	if (_scounte > 0)
+		memcpy (config->sids + 1 + _scount, _sidse, _scounte*sizeof (u16));
 	//
 	// Сортируем списки идентификаторов
 	//
-	if (_scount > 2)
-		qsort (config->sids + 1, _scount - 1, sizeof (*config->sids), cmp_sids);
-	if (_scount_ext > 1)
-		qsort (config->sids + _scount, _scount_ext, sizeof (*config->sids), cmp_sids);
+	if (_scount > 1)
+		qsort (config->sids + 1, _scount, sizeof (u16), cmp_sids);
+	if (_scounte > 1)
+		qsort (config->sids + 1 + _scount, _scounte, sizeof (u16), cmp_sids);
 
 	return config;
+}
+
+static bool
+memcached_config_contains (struct MC_Config* _config, u16 _sid)
+{
+	assert (_config);
+	assert (_sid < MAX_SHARDS);
+
+	if (_config->scount_all > 0)
+	{
+		//
+		// Проверяем идентификатор мастер-шарда
+		//
+		if (_config->sids[0] == _sid)
+			return true;
+
+		//
+		// Ищем по списку шардов хранения, если надо
+		//
+		if (_config->scount > 1)
+		{
+			if (bsearch (&_sid, _config->sids + 1, _config->scount - 1, sizeof (u16), cmp_sids))
+				return true;
+		}
+
+		//
+		// Ищем по дополнительному списку шардов, если надо
+		//
+		if (_config->scount < _config->scount_all)
+		{
+			if (bsearch (&_sid, _config->sids + _config->scount, _config->scount_all - _config->scount,
+						 sizeof (u16), cmp_sids))
+				return true;
+		}
+	}
+
+	return false;
 }
 
 /**
@@ -1031,33 +1112,8 @@ memcached_config_find (u16 _sid)
 		// Конфигурация сервиса
 		//
 		struct MC_Config* config = memcached_tnt2cfg (net_service_state_get (g_mc_services[i]));
-		if (config && (config->scount_all > 0))
-		{
-			//
-			// Проверяем идентификатор мастер-шарда
-			//
-			if (config->sids[0] == _sid)
-				return config;
-
-			//
-			// Ищем по списку активных шардов, если надо
-			//
-			if (config->scount > 1)
-			{
-				if (bsearch (&_sid, config->sids + 1, config->scount - 1, sizeof (u16), cmp_sids))
-					return config;
-			}
-
-			//
-			// Ищем по дополнительному списку шардов, если надо
-			//
-			if (config->scount < config->scount_all)
-			{
-				if (bsearch (&_sid, config->sids + config->scount, config->scount_all - config->scount,
-							 sizeof (u16), cmp_sids))
-					return config;
-			}
-		}
+		if (config && memcached_config_contains (config, _sid))
+			return config;
 	}
 
 	return NULL;
@@ -1416,6 +1472,12 @@ memcached_dtor (struct tnt_object* _o, struct index_node* _n, void* _arg _unused
 	return _n;
 }
 
+bool
+memcached_parseAdv ()
+{
+	return g_mc_parse_adv;
+}
+
 void
 memcached_statsAddRead (const struct MC_Config* _config, u64 _bytes _unused_)
 {
@@ -1746,26 +1808,24 @@ memcached_gets_op_merge (u16 _ocount, struct MC_OP* _ops0, struct MC_OP* _ops)
 	return _ocount;
 }
 
+static void memcached_init ();
 static void memcached_restart ();
-static int memcached_config_check (struct octopus_cfg* _new);
-static void memcached_config_reload (struct octopus_cfg* _old, struct octopus_cfg* _new);
 static id<Executor> memcached_create (id<Shard> _shard);
 
 //
 // Гарантируем инициализацию модулей конфигурации и Recovery до данного
 // модуля
 //
-static const char* g_module_depend[] = {"recovery", NULL};
+static const char* g_module_depend[] = {"onlineconf", "recovery", NULL};
 static struct tnt_module g_memcached_module =
 {
-	.name          = "Memcached",
-	.version       = memcached_version_string,
-	.depend        = g_module_depend,
-	.restart       = memcached_restart,
-	.check_config  = memcached_config_check,
-	.reload_config = memcached_config_reload,
-	.print_row     = memcached_print_row,
-	.create        = memcached_create
+	.name      = "memcached",
+	.version   = memcached_version_string,
+	.depend    = g_module_depend,
+	.init      = memcached_init,
+	.restart   = memcached_restart,
+	.print_row = memcached_print_row,
+	.create    = memcached_create
 };
 
 /**
@@ -2947,18 +3007,20 @@ memcached_flushAll_remote (u16 _sid)
  *
  * Данная нить запускается при переходе объекта состояния в состояние
  * *VALID и останавливается при переходе в любые другие состояния. Она
- * обрабатывает не более чем cfg.memcached_balancer_per_loop объектов за
- * раз пытаясь равномерно ходить по всему индексу и сделать один проход по
- * нему приблизительно за cfg.memcached_balancer_full_sweep секунд. Если
- * на предыдущем проходе по всему индексу не было затронуто ни одного
+ * обрабатывает не более чем g_mc_balancer_per_loop объектов за раз
+ * пытаясь равномерно ходить по всему индексу и сделать один проход по
+ * нему приблизительно за g_mc_balancer_full_sweep секунд. Если на
+ * предыдущем проходе по всему индексу не было затронуто ни одного
  * объекта, то делается максимально возможный перерыв между итерациями
  * в одну секунду (это позволяет разгрузить инстанс от "бессмысленной"
  * работы при большом количестве данных и/или малых значениях параметра
- * cfg.memcached_balancer_full_sweep).
+ * g_mc_balancer_full_sweep).
  *
  * Данная нить запускается и на лидерах и на фолловерах и решает две задачи:
  *    1. чистит кэш от версий объектов, которые более не нужны и на лидерах
- *       и на фолловерах;
+ *       и на фолловерах. Это позволяет отказаться от специальной команды
+ *       удаления записей при истечении времени жизни и уменьшить размер
+ *       журнала;
  *
  *    2. переносит версии объектов на другие шарды в соответствии с функцией
  *       шардирования (только для лидеров шардов). Не смотря на то, что обычно
@@ -3012,13 +3074,13 @@ memcached_balancer (va_list _ap)
 			//
 			// Число блоков полного индекса, округлённое в большую сторону
 			//
-			u32 blocks = [self->m_index slots]/(u32)cfg.memcached_balancer_per_loop + 1;
+			u32 blocks = [self->m_index slots]/(u32)g_mc_balancer_per_loop + 1;
 
 			//
 			// Вычисляем временнУю задержку между итерациями в секундах исходя
 			// из числа блоков и того, за какое время надо обойти весь индекс
 			//
-			delay = (double)cfg.memcached_balancer_full_sweep/blocks;
+			delay = g_mc_balancer_full_sweep/blocks;
 
 			//
 			// Ограничиваем задержку снизу
@@ -3116,7 +3178,7 @@ memcached_balancer (va_list _ap)
 		// может получиться, что какие-то версии будем проходить чаще, а
 		// какие-то реже
 		//
-		for (int j = 0; (j < cfg.memcached_balancer_per_loop) && (i < [self->m_index slots]); ++j, ++i)
+		for (int j = 0; (j < g_mc_balancer_per_loop) && (i < [self->m_index slots]); ++j, ++i)
 		{
 			struct tnt_object* o = [self->m_index get:i];
 			//
@@ -5181,7 +5243,7 @@ memcached_ingress_state_get (net_io* _io)
 	// Всегда перезапускаем таймер на новый период
 	//
 	ev_timer_stop  (&s->timeout);
-	ev_timer_set   (&s->timeout, cfg.memcached_client_timeout, 0);
+	ev_timer_set   (&s->timeout, g_mc_client_timeout, 0);
 	ev_timer_start (&s->timeout);
 
 	return s;
@@ -5311,331 +5373,449 @@ memcached_process (net_service* _s, net_io* _io)
 }
 
 /**
- * @brief Проверка конфигурации сервисов
+ * @brief Сформировать ключ в заданном буфере и вернуть указатель на его
+ *        начало
+ *
+ * Идея состоит в постоянном переиспользовании для форматирования одного и того
+ * же буфера, чтобы обеспечить минимальное количество перераспределений памяти
+ * буфера за счёт её повторного использования.
  */
-static int
-memcached_config_check (struct octopus_cfg* _new)
-{
-	assert (_new);
-
-	//
-	// Общий счётчик ошибок
-	//
-	int errors = 0;
-
-	//
-	// Пул памяти для разбора конфигурации создаём отдельно, чтобы не
-	// зависеть от инициализации подсистемы управления нитями
-	//
-	struct palloc_config config = { .name = __func__ };
-	struct palloc_pool* config_pool = palloc_create_pool (config);
-
-	//
-	// Общий список шардов всех конфигураций мемкэшей для проверки глобальной
-	// уникальности идентификаторов
-	//
-	struct tbuf sids = TBUF (NULL, 0, config_pool);
-
-	//
-	// Разбираем конфигурацию и проверяем возможность запуска акцепторов на
-	// заданных портах к другим шардам
-	//
-	// Не блокируем запуск, если не определён ни один порт для акцепторов протокола
-	// Memcached, так как во-первых у нас остаётся возможность работы по служебному
-	// протоколу @a iptoto, а во-вторых модуль может быть вкопилирован, но не
-	// использоваться, а соответственно некорректно требовать от администраторов
-	// обязательно задавать конфигурацию неиспользуемого модуля
-	//
-	for (struct octopus_cfg_memcached** p = _new->memcached; p && *p; ++p)
-	{
-		if (!CNF_STRUCT_DEFINED (*p))
-			continue;
-
-		//
-		// Проверяем адрес
-		//
-		{
-			struct sockaddr_in addr = {0};
-			if (atosin ((*p)->addr, &addr) < 0)
-			{
-				say_error ("%s: you must define valid IP address of memcache '%s'", __func__,
-						   (((*p)->addr) ? (*p)->addr : "NULL"));
-				++errors;
-				continue;
-			}
-		}
-
-		//
-		// Число активных шардов, отмеченных как мастер-шард, для заданной
-		// конфигурации мемкэша
-		//
-		int shards_master = 0;
-
-		//
-		// Общее число активных шардов
-		//
-		int shards_active = 0;
-
-		//
-		// Проходим по всем идентификаторам шардов и проверяем сразу все условия
-		// не пропуская какие-либо из них из-за предыдущих ошибок
-		//
-		for (struct octopus_cfg_memcached_shards** sp = (*p)->shards; sp && *sp; ++sp)
-		{
-			if (!CNF_STRUCT_DEFINED (*sp))
-				continue;
-
-			//
-			// Проверяем само значение конфигурации
-			//
-			u16 sid = (*sp)->sid;
-			if (sid >= MAX_SHARDS)
-			{
-				say_error ("%s: sid:%i of memcache '%s' is out of range [0, %i]",
-						   __func__, sid, (*p)->addr, MAX_SHARDS - 1);
-				++errors;
-			}
-
-			//
-			// Проверяем, что заданный идентификатор шарда уникален в пределах
-			// всех сконфигурированных мемкэшей
-			//
-			if ((tbuf_len (&sids)/sizeof (sid)) > 0)
-			{
-				if (bsearch (&sid, sids.ptr, tbuf_len (&sids)/sizeof (sid), sizeof (sid), cmp_sids))
-				{
-					say_error ("%s: sid:%i of memcache '%s' allready in use",
-							   __func__, sid, (*p)->addr);
-					++errors;
-				}
-			}
-
-			//
-			// Добавляем идентификатор шарда в общий список и досортируем его
-			// для быстрого поиска
-			//
-			write_u16 (&sids, sid);
-			if ((tbuf_len (&sids)/sizeof (sid)) > 1)
-				qsort (sids.ptr, tbuf_len (&sids)/sizeof (sid), sizeof (sid), cmp_sids);
-
-			//
-			// Подсчитываем число активных шардов
-			//
-			if ((*sp)->enabled != 0)
-			{
-				++shards_active;
-
-				//
-				// Подсчитываем число активных мастер-шардов
-				//
-				if ((*sp)->master != 0)
-					++shards_master;
-			}
-		}
-
-		//
-		// Число мастер-шардов должно быть равно 1
-		//
-		if (shards_master != 1)
-		{
-			say_error ("%s: only one enabled master-shard must be defined for memcache '%s' (got %i)",
-					   __func__, (*p)->addr, shards_master);
-			++errors;
-		}
-
-		//
-		// Проверяем алгоритм хэширования
-		//
-		switch ((*p)->hashing)
-		{
-			case 0:
-			case 1:
-				break;
-
-			default:
-				say_error ("%s: hashing:%i is out of range [0, 1] of memcache '%s'",
-						   __func__, (*p)->hashing, (*p)->addr);
-				++errors;
-				break;
-		}
-
-		//
-		// Проверяем алгоритм шардирования
-		//
-		switch ((*p)->sharding)
-		{
-			case 0:
-			case 1:
-				break;
-
-			default:
-				say_error ("%s: sharding:%i is out of range [0, 1] of memcache '%s'",
-						   __func__, (*p)->sharding, (*p)->addr);
-				++errors;
-				break;
-		}
-
-		//
-		// Проверяем число активных шардов в зависимости от того, используется
-		// ли мастер-шард для хранения данных
-		//
-		switch ((*p)->onmaster)
-		{
-			case 0:
-				if (shards_active < 2)
-				{
-					say_error ("%s: enabled shards %i of memcache '%s' must be more than 1",
-							   __func__, shards_active, (*p)->addr);
-					++errors;
-				}
-				break;
-
-			case 1:
-				if (shards_active < 1)
-				{
-					say_error ("%s: enabled shards %i of memcache '%s' must be more than 0",
-							   __func__, shards_active, (*p)->addr);
-					++errors;
-				}
-				break;
-
-			default:
-				say_error ("%s: unknown onmaster value %i of memcache '%s'",
-						   __func__, (*p)->onmaster, (*p)->addr);
-				++errors;
-				break;
-		}
-	}
-
-	palloc_destroy_pool (config_pool);
-	return (errors > 0) ? -1 : 0;
-}
+#define MC_PRINTF(_b, _fmt, ...) ({                \
+		struct tbuf* __0_b = (_b);                 \
+		tbuf_reset  (__0_b);                       \
+		tbuf_printf (__0_b, (_fmt), __VA_ARGS__);  \
+		(const char*)__0_b->ptr;                   \
+	})
 
 /**
- * @brief Перезагрузка конфигурации
- *
- * Предполагается, что конфигурация предварительно проверена и гарантировано
- * не содержит ошибок
+ * @brief Перезагрузить конфигурацию memcached
  */
 static void
-memcached_config_reload (struct octopus_cfg* _old _unused_, struct octopus_cfg* _new)
+memcached_config_reload (const char* _name)
 {
-	assert (_new);
+	assert (_name);
+
+	struct ckv_str r;
 
 	//
-	// Останавливаем текущие сервисы
+	// Если изменилась нужная конфигурация (нас будут вызывать при изменении
+	// любой динамической конфигурации и мы сами отбираем нужную)
 	//
-	memcached_services_free ();
-
-	//
-	// Запуск мемкэшей возможен только для основного процесса, чтобы startup
-	// и standby/* режимы не засирали логи и не перехватывали сокеты)
-	//
-	if (rcvr_mode () != RCVR_MODE_PRIMARY)
-		return;
-
-	//
-	// Подсчитываем общее число конфигураций мемкэшей
-	//
-	g_mc_service_count = 0;
-	for (struct octopus_cfg_memcached** p = _new->memcached; p && *p; ++p)
-	{
-		if (CNF_STRUCT_DEFINED (*p))
-			++g_mc_service_count;
-	}
-
-	//
-	// Если определена хоть одна конфигурация
-	//
-	if (g_mc_service_count > 0)
+	if (strcasecmp (_name, g_memcached_module.name) == 0)
 	{
 		//
-		// Распределяем память под указатели на сервисы
+		// Запуск мемкэшей возможен только для основного процесса, чтобы
+		// startup и standby/* режимы не засирали логи и не перехватывали
+		// сокеты)
 		//
-		g_mc_services = xmalloc (sizeof (net_service*)*g_mc_service_count);
-
-		//
-		// Пул памяти для временных буферов под идентификаторы шардов
-		//
-		struct palloc_config config = { .name = __func__ };
-		struct palloc_pool* config_pool = palloc_create_pool (config);
-
-		//
-		// Для всех конфигураций используем одни и те же буфера, чтобы не
-		// занимать много памяти и меньше её перераспределять
-		//
-		struct tbuf sids     = TBUF (NULL, 0, config_pool);
-		struct tbuf sids_ext = TBUF (NULL, 0, config_pool);
-
-		//
-		// Снова идём по всем конфигурациям
-		//
-		int i = 0;
-		for (struct octopus_cfg_memcached** p = _new->memcached; p && *p; ++i, ++p)
+		if (rcvr_mode () != RCVR_MODE_PRIMARY)
 		{
-			if (!CNF_STRUCT_DEFINED (*p))
-				continue;
+			memcached_services_free ();
+			return;
+		}
 
-			//
-			// Очищаем буферы
-			//
-			tbuf_reset (&sids);
-			tbuf_reset (&sids_ext);
+		say_info ("%s(%s): ...", __func__, _name);
 
-			//
-			// Снова заполняем списки шардов
-			//
-			for (struct octopus_cfg_memcached_shards** sp = (*p)->shards; sp && *sp; ++sp)
+		//
+		// Проверяем разрешение на запуск
+		//
+		bool enabled = onlineconf_is_loaded (_name) && onlineconf_getb (_name, "enabled", true);
+		if (!enabled)
+		{
+			say_info ("%s: %s is blocked, wait until unblock ...", __func__, _name);
+			memcached_services_free ();
+			say_info ("%s(%s): done", __func__, _name);
+			return;
+		}
+
+		//
+		// Строка имён мемкэшей
+		//
+		if (onlineconf_get (_name, "services", &r) != 1)
+		{
+			say_error ("%s: no %s.services is defined, break reloading",
+					   __func__, _name);
+			return;
+		}
+
+		//
+		// Разбираем строку наименований мемкэшей на список
+		//
+		struct tbuf names = TBUF (NULL, 0, fiber->pool);
+		int names_n = tbuf_parsenames (&names, r.str, r.len, field_sizeof (struct MC_Config, name));
+		if (names_n < 0)
+		{
+			say_error ("%s: can't parse %s.services, break reloading",
+					   __func__, _name);
+			return;
+		}
+		if (names_n == 0)
+		{
+			say_error ("%s: no names in %s.services found, break reloading. "
+					   "To disable memcached set %s.enabled to false or remove "
+					   "memcached configuration from onlineconf_additional",
+					   __func__, _name, _name);
+			return;
+		}
+
+		//
+		// Проверяем уникальность идентификаторов. Проверка более жёсткая чем
+		// можно было бы сделать, но я решил, что лучше игнорировать разницу
+		// в регистре имён при проверке на дубликаты чтобы было меньше проблем
+		//
+		{
+			const u8* inext = names.ptr;
+			for (int i = 0; i < (names_n - 1); ++i)
 			{
-				if (!CNF_STRUCT_DEFINED (*sp))
-					continue;
-
-				//
-				// Очередной идентификатор шарда
-				//
-				u16 sid = (*sp)->sid;
-
-				//
-				// Если шард не заблокирован
-				//
-				if ((*sp)->enabled != 0)
+				const u8* jnext = inext + 1 + *inext;
+				for (int j = i + 1; j < names_n; ++j)
 				{
-					//
-					// Добавляем идентификатор в список активных шардов
-					//
-					write_u16 (&sids, sid);
-
-					//
-					// Если это ещё и мастер-шард, то при необходимости перемещаем
-					// этот идентификатор в начальную позицию
-					//
-					if (((*sp)->master != 0) && ((tbuf_len (&sids)/sizeof (sid)) > 1))
+					if (*inext == *jnext)
 					{
-						((u16*)sids.ptr)[(tbuf_len (&sids)/sizeof (sid)) - 1] = ((u16*)sids.ptr)[0];
-						((u16*)sids.ptr)[0] = sid;
+						if (strncasecmp ((char*)(inext + 1), (char*)(jnext + 1), *inext) == 0)
+						{
+							say_error ("%s: duplicates found in %s.services '%.*s', break reloading",
+									   __func__, _name, *jnext, (char*)(jnext + 1));
+							return;
+						}
 					}
+
+					jnext = jnext + 1 + *jnext;
 				}
-				//
-				// Если шард заблокирован, то добавляем его в дополнительный
-				// список
-				//
-				else
+
+				inext = inext + 1 +*inext;
+			}
+		}
+
+		//
+		// Буфер для генерации имён параметров конфигурации
+		//
+		struct tbuf keyname = TBUF (NULL, 0, fiber->pool);
+		//
+		// Буфер для адреса
+		//
+		struct tbuf addr = TBUF (NULL, 0, fiber->pool);
+		//
+		// Буфер для формирования списка шардов хранения
+		//
+		struct tbuf storages = TBUF (NULL, 0, fiber->pool);
+		//
+		// Буфер для формирования списка дополнительных шардов
+		//
+		struct tbuf externs = TBUF (NULL, 0, fiber->pool);
+
+		//
+		// Список конфигураций
+		//
+		struct MC_Config* mconfigs[names_n] = {};
+		int mconfigs_n = 0;
+
+		//
+		// Проверяем и создаём конфигурации мемкэшей
+		//
+		const u8* next = names.ptr;
+		for (int n = 0; n < names_n; ++n)
+		{
+			//
+			// Имя конфигурации и его длина
+			//
+			int namelen = *next;
+			const char* name = (const char*)(next + 1);
+
+			//
+			// Получаем адрес мемкэша
+			//
+			if (onlineconf_get (_name, MC_PRINTF (&keyname, "%.*s.addr", namelen, name), &r) != 1)
+			{
+				say_error ("%s: no %s.%s is defined, break reloading", __func__, _name,
+						   (char*)keyname.ptr);
+				return;
+			}
+			//
+			// Проверяем адрес
+			//
+			{
+				struct sockaddr_in ain;
+				if (atosin (MC_PRINTF (&addr, "%.*s", r.len, r.str), &ain) < 0)
 				{
-					write_u16 (&sids_ext, sid);
+					say_error ("%s: invalid address '%s' in %s.%s, break reloading", __func__,
+							   (char*)addr.ptr, _name, (char*)keyname.ptr);
+					return;
 				}
 			}
+
+			//
+			// Идентификатор мастер-шарда
+			//
+			int master = onlineconf_geti (_name, MC_PRINTF (&keyname, "%.*s.master", namelen, name), -1);
+			if ((master < 0) || (master >= MAX_SHARDS))
+			{
+				say_error ("%s: wrong master shard %i of %s.%s, break reloading",
+						   __func__, master, _name, (char*)keyname.ptr);
+				return;
+			}
+
+			//
+			// Используется ли мастер-шард для хранения данных
+			//
+			bool onmaster = onlineconf_getb (_name, MC_PRINTF (&keyname, "%.*s.onmaster", namelen, name), true);
+
+			//
+			// Список шардов хранения
+			//
+			int storages_n = 0;
+			tbuf_reset (&storages);
+			if (onlineconf_get (_name, MC_PRINTF (&keyname, "%.*s.storages", namelen, name), &r) == 1)
+			{
+				//
+				// Разбираем список шардов хранения
+				//
+				storages_n = tbuf_parseshards (&storages, r.str, r.len, MAX_SHARDS);
+				if (storages_n < 0)
+				{
+					say_error ("%s: can't parse %s.%s, break reloading",
+							   __func__, _name, (char*)keyname.ptr);
+					return;
+				}
+			}
+
+			//
+			// Шарды хранения не задаются только если данные могут храниться на
+			// мастер-щарде. В другом случае должен быть задан хотя бы один шард
+			// хранения
+			//
+			if ((storages_n == 0) && !onmaster)
+			{
+				say_error ("%s: no shards in %s.%s found, break reloading",
+						   __func__, _name, (char*)keyname.ptr);
+				return;
+			}
+
+			//
+			// Список дополнительных шардов
+			//
+			int externs_n = 0;
+			tbuf_reset (&externs);
+			if ((onlineconf_get (_name, MC_PRINTF (&keyname, "%.*s.externs", namelen, name), &r) == 1))
+			{
+				//
+				// Разбираем список дополнительных шардов
+				//
+				externs_n = tbuf_parseshards (&externs, r.str, r.len, MAX_SHARDS);
+				if (externs_n < 0)
+				{
+					say_error ("%s: can't parse %s.%s, break reloading",
+							   __func__, _name, (char*)keyname.ptr);
+					return;
+				}
+			}
+
+			//
+			// Сортируем списки
+			//
+			if (storages_n > 1)
+				qsort (storages.ptr, storages_n, sizeof (u16), cmp_sids);
+			if (externs_n > 1)
+				qsort (externs.ptr, externs_n, sizeof (u16), cmp_sids);
+
+			//
+			// Проверяем дубликаты шардов
+			//
+			{
+				//
+				// Ищем дубликаты мастер-шарда в storages и externs
+				//
+				{
+					u16 msid = (u16)master;
+					if (bsearch (&msid, storages.ptr, storages_n, sizeof (u16), cmp_sids))
+					{
+						say_error ("%s: master %i found in %s.%.*s.storages, break reloading",
+								   __func__, master, _name, namelen, name);
+						return;
+					}
+					if (bsearch (&msid, externs.ptr, externs_n, sizeof (u16), cmp_sids))
+					{
+						say_error ("%s: master %i found in %s.%.*s.externs, break reloading",
+								   __func__, master, _name, namelen, name);
+						return;
+					}
+				}
+
+				//
+				// Ищем дубликаты из storages в самом себе и в externs
+				//
+				const u16* storages_a = (u16*)storages.ptr;
+				for (int i = 0; i < storages_n; ++i)
+				{
+					if ((i > 0) && (storages_a[i - 1] == storages_a[i]))
+					{
+						say_error ("%s: duplicates of %"PRIu16" in %s.%.*s.storages found. break reloading",
+								   __func__, storages_a[i], _name, namelen, name);
+						return;
+					}
+					if (bsearch (&storages_a[i], externs.ptr, externs_n, sizeof (u16), cmp_sids))
+					{
+						say_error ("%s: duplicates of %"PRIu16" from %s.%.*s.storages found in %s.%.*s.externs, "
+								   "break reloading", __func__, storages_a[i], _name, namelen, name, _name,
+								   namelen, name);
+						return;
+					}
+				}
+
+				//
+				// Ищем дубликаты из externs в самом себе
+				//
+				const u16* externs_a = (u16*)externs.ptr;
+				for (int i = 0; i < externs_n; ++i)
+				{
+					if ((i > 0) && (externs_a[i - 1] == externs_a[i]))
+					{
+						say_error ("%s: duplicates of %"PRIu16" in %s.%.*s.externs found, break reloading",
+								   __func__, externs_a[i], _name, namelen, name);
+						return;
+					}
+				}
+			}
+
+			//
+			// Грузим и проверяем дополнительные параметры мемкэшей
+			//
+			int hashing = onlineconf_geti (_name, MC_PRINTF (&keyname, "%.*s.hashing", namelen, name), 0);
+			if ((hashing != 0) && (hashing != 1))
+			{
+				say_error ("%s: invalid %s.%s value %i, break reloading",
+						   __func__, _name, (char*)keyname.ptr, hashing);
+				return;
+			}
+			int sharding = onlineconf_geti (_name, MC_PRINTF (&keyname, "%.*s.sharding", namelen, name), 0);
+			if ((sharding != 0) && (sharding != 1))
+			{
+				say_error ("%s: invalid %s.%s value %i, break reloading",
+						   __func__, _name, (char*)keyname.ptr, sharding);
+				return;
+			}
+			int wlimit = onlineconf_geti (_name, MC_PRINTF (&keyname, "%.*s.wlimit", namelen, name), 1024);
+			if (wlimit < 1)
+			{
+				say_error ("%s: invalid %s.%s value %i, break reloading. "
+						   " You can't serve requests with no workers",
+						   __func__, _name, (char*)keyname.ptr, sharding);
+				return;
+			}
+			int  climit      = onlineconf_geti (_name, MC_PRINTF (&keyname, "%.*s.climit", namelen, name), 0);
+			bool read_only   = onlineconf_getb (_name, MC_PRINTF (&keyname, "%.*s.read_only", namelen, name), false);
+			bool leader_only = onlineconf_getb (_name, MC_PRINTF (&keyname, "%.*s.leader_only", namelen, name), false);
+			bool query_all   = onlineconf_getb (_name, MC_PRINTF (&keyname, "%.*s.query_all", namelen, name), false);
 
 			//
 			// Создаём конфигурацию
 			//
-			struct MC_Config* config = memcached_config_new ((*p)->hashing, (*p)->sharding, (*p)->onmaster,
-													(*p)->read_only, (*p)->leader_only, (*p)->query_all,
-													tbuf_len (&sids)/sizeof (u16), (u16*)sids.ptr,
-													tbuf_len (&sids_ext)/sizeof (u16), (u16*)sids_ext.ptr);
+			mconfigs[mconfigs_n++] = memcached_config_new (addr.ptr, name, namelen, climit, wlimit, hashing, sharding,
+														   onmaster, read_only, leader_only, query_all, master,
+														   storages_n, storages.ptr, externs_n, externs.ptr);
+			//
+			// Добавляем ссылку на конфигурацию в список автоосвобождаемых
+			// объектов
+			//
+			object_incr_ref_autorelease (memcached_cfg2tnt (mconfigs[mconfigs_n - 1]));
+			//
+			// Свою локальную ссылку освобождаем, чтобы в случае выхода по ошибке
+			// уже созданные конфигурации были удалены при сборке мусора
+			//
+			object_decr_ref (memcached_cfg2tnt (mconfigs[mconfigs_n - 1]));
+
+			//
+			// Переходим к следующей конфигурации
+			//
+			next = (const u8*)(name + namelen);
+		}
+
+		//
+		// Проверяем дубликаты шардов между конфигурациями мемкэшей
+		//
+		for (int i = 0; i < (mconfigs_n - 1); ++i)
+		{
+			for (int j = i + 1; i < mconfigs_n; ++j)
+			{
+				for (u16 s = 0; s < mconfigs[i]->scount_all; ++s)
+				{
+					if (memcached_config_contains (mconfigs[j], mconfigs[i]->sids[s]))
+					{
+						say_error ("%s: shard %"PRIu16" is duplicated in %s and %s, break reloading",
+								   __func__, mconfigs[i]->sids[s], mconfigs[i]->name, mconfigs[j]->name);
+						return;
+					}
+				}
+			}
+		}
+
+		//
+		// Проверяем глобальные параметры
+		//
+		ev_tstamp mc_client_timeout = onlineconf_getf (_name, "client_timeout", 1.0);
+		if ((mc_client_timeout < 1.0) || (mc_client_timeout > 60.0))
+		{
+			say_error ("%s: %s.client_timeout = %f must be between %f and %f seconds, break reloading",
+					   __func__, _name, mc_client_timeout, 1.0, 60.0);
+			return;
+		}
+
+		int mc_balancer_per_loop = onlineconf_geti (_name, "balancer_per_loop", 1000);
+		if ((mc_balancer_per_loop < 10) || (mc_balancer_per_loop > 5000))
+		{
+			say_error ("%s: %s.balancer_per_loop = %i must be between %i and %i, break reloading",
+					   __func__, _name, mc_balancer_per_loop, 10, 5000);
+			return;
+		}
+
+		ev_tstamp mc_balancer_full_sweep = onlineconf_getf (_name, "balancer_full_sweep", 3600.0);
+		if ((mc_balancer_full_sweep < 1.0) || (mc_balancer_full_sweep > 3600.0))
+		{
+			say_error ("%s: %s.balancer_full_sweep = %f must be between %f and %f seconds, break reloading",
+					   __func__, _name, mc_balancer_full_sweep, 1.0, 3600.0);
+			return;
+		}
+
+		//
+		// Устанавливаем глобальные параметры
+		//
+		g_mc_client_timeout      = mc_client_timeout;
+		g_mc_balancer_per_loop   = mc_balancer_per_loop;
+		g_mc_balancer_full_sweep = mc_balancer_full_sweep;
+		g_mc_parse_adv           = onlineconf_getb (_name, "parse_adv", false);
+		g_mc_no_expire           = onlineconf_getb (_name, "no_expire", false);
+		g_mc_expire_force        = onlineconf_getf (_name, "expire_force", 30.0);
+
+		//
+		// Останавливаем запущенные сервисы
+		//
+		memcached_services_free ();
+
+		//
+		// Распределяем память под указатели на сервисы
+		//
+		g_mc_service_count = mconfigs_n;
+		g_mc_services = xmalloc (sizeof (net_service*)*g_mc_service_count);
+
+		//
+		// Запускаем новые сервисы мемкэшей
+		//
+		for (int i = 0; i < mconfigs_n; ++i)
+		{
+			//
+			// Конфигурация мемкэша
+			//
+			struct MC_Config* config = mconfigs[i];
+			//
+			// Захватываем ссылку на конфигурацию (она будет удалена при
+			// удалении сервиса)
+			//
+			object_incr_ref (memcached_cfg2tnt (config));
+
 			//
 			// Запускаем сервис
 			//
-			g_mc_services[i] = [[net_service alloc] init_with_addr:(*p)->addr clients:(*p)->climit workers:(*p)->wlimit];
+			g_mc_services[i] = [[net_service alloc] init_with_addr:config->addr clients:config->climit workers:config->wlimit];
 			//
 			// Привязываем к сервису обработчик запросов клиентов
 			//
@@ -5645,18 +5825,17 @@ memcached_config_reload (struct octopus_cfg* _old _unused_, struct octopus_cfg* 
 			//
 			net_service_state_set (g_mc_services[i], memcached_cfg2tnt (config), (void*)object_decr_ref);
 			//
-			// Статистика по мемкэшу всегда привязана к идентификатору
-			// мастер-шарда
+			// Статистика в целом по мемкэшу всегда привязана к его имени
 			//
 			{
-				char buf[128];
-				snprintf (buf, sizeof (buf) - 1, "memcached_%"PRIu16, config->sids[0]);
+				char buf[10 + 16 + 1];
+				snprintf (buf, sizeof (buf), "memcached.%s", config->name);
 				config->statbase = stat_register_any (buf, memcached_stats_cb, g_mc_services[i],
 													  g_memcached_statnames, nelem (g_memcached_statnames));
 			}
 		}
 
-		palloc_destroy_pool (config_pool);
+		say_info ("%s(%s): done", __func__, _name);
 	}
 }
 
@@ -5664,6 +5843,15 @@ memcached_config_reload (struct octopus_cfg* _old _unused_, struct octopus_cfg* 
  * @brief Для сокращения длинных строк
  */
 #define MC_COMMON_FLAGS (NET_SERVICE_IPROTO_SHARDED_LOCAL|NET_SERVICE_IPROTO_SHARDED_NOTRANSLATE)
+
+/**
+ * @brief Запуск модуля
+ */
+static void
+memcached_init ()
+{
+	onlineconf_register (memcached_config_reload);
+}
 
 /**
  * @brief Перезапуск модуля
@@ -5674,7 +5862,7 @@ memcached_restart ()
 	//
 	// Перезапускаем все мемкэши из конфигурации
 	//
-	memcached_config_reload (NULL, &cfg);
+	memcached_config_reload (g_memcached_module.name);
 
 	//
 	// Регистрируем собственные iproto обработчики для команд

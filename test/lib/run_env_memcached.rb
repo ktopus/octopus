@@ -35,21 +35,40 @@ class RunEnvMemcached < RunEnv
 		cfg = super(hostname)
 
 		#
-		# Включаем подробную диагностику ошибок разбора
+		# Записываем onlineconf конфигурацию мемкэша
 		#
-		cfg << <<~EOD
-			memcached_parse_adv = 1
-		EOD
+		File.open("memcached.oconf", "w") do |io|
+			io.write <<~EOD
+				#
+				# Включаем подробную диагностику ошибок разбора
+				#
+				parse_adv true
 
-		#
-		# Включаем ускоренный обход кэша функцией балансировки (полный обход
-		# за 1 секунду) и ускоренное подтверждение коммита (0.2 секунды) для
-		# RAFT режима
-		#
-		cfg << <<~EOD
-			memcached_balancer_full_sweep = 1.0
-			nop_submit_delay = 0.2
-		EOD
+				#
+				# Включаем ускоренный обход кэша функцией балансировки
+				# (полный обход за 1 секунду)
+				#
+				balancer_full_sweep 1.0
+
+				#
+				# Увеличенный таймаут соединения с клиентами
+				#
+				client_timeout 30.0
+
+				#
+				# Конфигурируем мемкэш
+				#
+				services memc_test01
+				memc_test01.addr 0.0.0.0:#{memcport}
+				memc_test01.hashing 1
+				memc_test01.sharding 0
+				memc_test01.onmaster true
+				memc_test01.leader_only true
+				memc_test01.query_all false
+				memc_test01.master 0
+				memc_test01.storages 1 2 3
+			EOD
+		end
 
 		#
 		# Описание конфигурации кластера одинаково на всех инстансах
@@ -60,6 +79,7 @@ class RunEnvMemcached < RunEnv
 		# так как без этого не будет работать управление шардами
 		#
 		cfg << <<~EOD
+			nop_submit_delay = 0.2
 			hostname = "#{hostname}"
 			peer = [
 				{ name = "p01" addr = "127.0.0.1:23013" feeder_port = 23016 },
@@ -68,28 +88,12 @@ class RunEnvMemcached < RunEnv
 				{ name = "p04" addr = "127.0.0.1:23043" feeder_port = 23046 },
 				{ name = "p05" addr = "127.0.0.1:23053" feeder_port = 23056 },
 				{ name = "p06" addr = "127.0.0.1:23063" feeder_port = 23066 }]
-		EOD
 
-		#
-		# Описание конфигурации мемкэша
-		#
-		cfg << <<~EOD
-			memcached_client_timeout = 10.0
-			memcached = [
-				{
-					addr = "0.0.0.0:#{memcport}"
-					hashing = 1
-					sharding = 0
-					onmaster = 1
-					leader_only = 1
-					query_all = 0
-					shards = [
-						{ sid = 0 enabled = 1 master = 1 },
-						{ sid = 1 enabled = 1 },
-						{ sid = 2 enabled = 1 },
-						{ sid = 3 enabled = 1 }
-					]
-				}
+			#
+			# Подключаем конфигурацию мемкэша
+			#
+			onlineconf_additional = [
+				{ namespace = "memcached" file = "memcached.oconf" }
 			]
 		EOD
 

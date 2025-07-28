@@ -29,6 +29,26 @@ struct MC_Config
 	int statbase;
 
 	/**
+	 * @brief Адрес сервиса
+	 */
+	char addr[22];
+
+	/**
+	 * @brief Имя мемкэша
+	 */
+	char name[16];
+
+	/**
+	 * @brief Максимальное число клиентов
+	 */
+	int climit;
+
+	/**
+	 * @brief Максимальное число рабочих нитей
+	 */
+	int wlimit;
+
+	/**
 	 * @brief Алгоритм вычисления хэш-значения
 	 */
 	int hashing;
@@ -135,6 +155,11 @@ struct MC_Param
 	 */
 	char* data;
 };
+
+/**
+ * @brief Расширенное сообщение об ошибке
+ */
+bool memcached_parseAdv ();
 
 /**
  * @brief Добавить к статистике количество полученных байт

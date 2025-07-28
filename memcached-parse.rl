@@ -208,7 +208,7 @@ memcached_parseError (const struct MC_Config* _config, struct MC_Param* _param,
 	{
 		int g_ERROR_LEN = sizeof (g_ERROR) - 1;
 
-		if (!cfg.memcached_parse_adv)
+		if (!memcached_parseAdv ())
 		{
 			net_wbuf_add (_wbuf, g_ERROR, g_ERROR_LEN);
 		}
