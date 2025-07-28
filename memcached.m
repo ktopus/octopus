@@ -5373,21 +5373,6 @@ memcached_process (net_service* _s, net_io* _io)
 }
 
 /**
- * @brief Сформировать строку в заданном буфере в соответствии с заданным
- *        форматом и вернуть указатель на её начало
- *
- * Идея состоит в постоянном переиспользовании для форматирования одного и того
- * же буфера, чтобы обеспечить минимальное количество перераспределений памяти
- * буфера за счёт её повторного использования.
- */
-#define MC_PRINTF(_b, _fmt, ...) ({                \
-		struct tbuf* __0_b = (_b);                 \
-		tbuf_reset  (__0_b);                       \
-		tbuf_printf (__0_b, (_fmt), __VA_ARGS__);  \
-		(const char*)__0_b->ptr;                   \
-	})
-
-/**
  * @brief Перезагрузить конфигурацию memcached
  */
 static void
@@ -5429,9 +5414,9 @@ memcached_config_reload (const char* _name)
 		}
 
 		//
-		// Строка имён мемкэшей
+		// Строка наименований мемкэшей
 		//
-		if (onlineconf_get (_name, "services", &r) != 1)
+		if (!onlineconf_get (_name, "services", &r))
 		{
 			say_error ("%s: no %s.services is defined, break reloading",
 					   __func__, _name);
@@ -5459,9 +5444,10 @@ memcached_config_reload (const char* _name)
 		}
 
 		//
-		// Проверяем уникальность идентификаторов. Проверка более жёсткая чем
+		// Проверяем уникальность наименований. Проверка более жёсткая чем
 		// можно было бы сделать, но я решил, что лучше игнорировать разницу
 		// в регистре имён при проверке на дубликаты чтобы было меньше проблем
+		// при конфигурировании
 		//
 		{
 			const u8* inext = names.ptr;
@@ -5517,7 +5503,7 @@ memcached_config_reload (const char* _name)
 		for (int n = 0; n < names_n; ++n)
 		{
 			//
-			// Имя конфигурации и его длина
+			// Наименование мемкэша и его длина
 			//
 			int namelen = *next;
 			const char* name = (const char*)(next + 1);
@@ -5525,7 +5511,7 @@ memcached_config_reload (const char* _name)
 			//
 			// Получаем адрес мемкэша
 			//
-			if (onlineconf_get (_name, MC_PRINTF (&keyname, "%.*s.addr", namelen, name), &r) != 1)
+			if (!onlineconf_get (_name, TBUF_PRINTF (&keyname, "%.*s.addr", namelen, name), &r))
 			{
 				say_error ("%s: no %s.%s is defined, break reloading", __func__, _name,
 						   (char*)keyname.ptr);
@@ -5534,20 +5520,17 @@ memcached_config_reload (const char* _name)
 			//
 			// Проверяем адрес
 			//
+			if (!net_addr_is_valid (TBUF_PRINTF (&addr, "%.*s", r.len, r.str)))
 			{
-				struct sockaddr_in ain;
-				if (atosin (MC_PRINTF (&addr, "%.*s", r.len, r.str), &ain) < 0)
-				{
-					say_error ("%s: invalid address '%s' in %s.%s, break reloading", __func__,
-							   (char*)addr.ptr, _name, (char*)keyname.ptr);
-					return;
-				}
+				say_error ("%s: invalid address '%s' in %s.%s, break reloading", __func__,
+						   (char*)addr.ptr, _name, (char*)keyname.ptr);
+				return;
 			}
 
 			//
 			// Идентификатор мастер-шарда
 			//
-			int master = onlineconf_geti (_name, MC_PRINTF (&keyname, "%.*s.master", namelen, name), -1);
+			int master = onlineconf_geti (_name, TBUF_PRINTF (&keyname, "%.*s.master", namelen, name), -1);
 			if ((master < 0) || (master >= MAX_SHARDS))
 			{
 				say_error ("%s: wrong master shard %i of %s.%s, break reloading",
@@ -5556,16 +5539,16 @@ memcached_config_reload (const char* _name)
 			}
 
 			//
-			// Используется ли мастер-шард для хранения данных
+			// Использование мастер-шарда для хранения данных
 			//
-			bool onmaster = onlineconf_getb (_name, MC_PRINTF (&keyname, "%.*s.onmaster", namelen, name), true);
+			bool onmaster = onlineconf_getb (_name, TBUF_PRINTF (&keyname, "%.*s.onmaster", namelen, name), true);
 
 			//
 			// Список шардов хранения
 			//
 			int storages_n = 0;
 			tbuf_reset (&storages);
-			if (onlineconf_get (_name, MC_PRINTF (&keyname, "%.*s.storages", namelen, name), &r) == 1)
+			if (onlineconf_get (_name, TBUF_PRINTF (&keyname, "%.*s.storages", namelen, name), &r))
 			{
 				//
 				// Разбираем список шардов хранения
@@ -5596,7 +5579,7 @@ memcached_config_reload (const char* _name)
 			//
 			int externs_n = 0;
 			tbuf_reset (&externs);
-			if ((onlineconf_get (_name, MC_PRINTF (&keyname, "%.*s.externs", namelen, name), &r) == 1))
+			if (onlineconf_get (_name, TBUF_PRINTF (&keyname, "%.*s.externs", namelen, name), &r))
 			{
 				//
 				// Разбираем список дополнительных шардов
@@ -5680,21 +5663,21 @@ memcached_config_reload (const char* _name)
 			//
 			// Грузим и проверяем дополнительные параметры мемкэшей
 			//
-			int hashing = onlineconf_geti (_name, MC_PRINTF (&keyname, "%.*s.hashing", namelen, name), 0);
+			int hashing = onlineconf_geti (_name, TBUF_PRINTF (&keyname, "%.*s.hashing", namelen, name), 0);
 			if ((hashing != 0) && (hashing != 1))
 			{
 				say_error ("%s: invalid %s.%s value %i, break reloading",
 						   __func__, _name, (char*)keyname.ptr, hashing);
 				return;
 			}
-			int sharding = onlineconf_geti (_name, MC_PRINTF (&keyname, "%.*s.sharding", namelen, name), 0);
+			int sharding = onlineconf_geti (_name, TBUF_PRINTF (&keyname, "%.*s.sharding", namelen, name), 0);
 			if ((sharding != 0) && (sharding != 1))
 			{
 				say_error ("%s: invalid %s.%s value %i, break reloading",
 						   __func__, _name, (char*)keyname.ptr, sharding);
 				return;
 			}
-			int wlimit = onlineconf_geti (_name, MC_PRINTF (&keyname, "%.*s.wlimit", namelen, name), 1024);
+			int wlimit = onlineconf_geti (_name, TBUF_PRINTF (&keyname, "%.*s.wlimit", namelen, name), 1024);
 			if (wlimit < 1)
 			{
 				say_error ("%s: invalid %s.%s value %i, break reloading. "
@@ -5702,10 +5685,10 @@ memcached_config_reload (const char* _name)
 						   __func__, _name, (char*)keyname.ptr, sharding);
 				return;
 			}
-			int  climit      = onlineconf_geti (_name, MC_PRINTF (&keyname, "%.*s.climit", namelen, name), 0);
-			bool read_only   = onlineconf_getb (_name, MC_PRINTF (&keyname, "%.*s.read_only", namelen, name), false);
-			bool leader_only = onlineconf_getb (_name, MC_PRINTF (&keyname, "%.*s.leader_only", namelen, name), false);
-			bool query_all   = onlineconf_getb (_name, MC_PRINTF (&keyname, "%.*s.query_all", namelen, name), false);
+			int  climit      = onlineconf_geti (_name, TBUF_PRINTF (&keyname, "%.*s.climit", namelen, name), 0);
+			bool read_only   = onlineconf_getb (_name, TBUF_PRINTF (&keyname, "%.*s.read_only", namelen, name), false);
+			bool leader_only = onlineconf_getb (_name, TBUF_PRINTF (&keyname, "%.*s.leader_only", namelen, name), false);
+			bool query_all   = onlineconf_getb (_name, TBUF_PRINTF (&keyname, "%.*s.query_all", namelen, name), false);
 
 			//
 			// Создаём конфигурацию
