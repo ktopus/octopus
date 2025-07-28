@@ -51,7 +51,7 @@ p03 has no shard:1
 [["\x01\x00\x00\x00", "one"], ["\x02\x00\x00\x00", "two"], ["\x03\x00\x00\x00", "three"]]
 
 p01['info']['mode'] = primary
-p01['info']['shards'][1]['module'] = Box
+p01['info']['shards'][1]['module'] = box
 p01['info']['shards'][1]['state'] = VALID
 p01['info']['shards'][1]['mode'] = POR
 p01['info']['shards'][1]['role'] = LEADER
@@ -60,7 +60,7 @@ p01['info']['shards'][1]['sterm'] = 1
 p01['info']['shards'][1]['peers'] = ["p01", "p02"]
 
 p02['info']['mode'] = primary
-p02['info']['shards'][1]['module'] = Box
+p02['info']['shards'][1]['module'] = box
 p02['info']['shards'][1]['state'] = VALID
 p02['info']['shards'][1]['mode'] = POR
 p02['info']['shards'][1]['role'] = FOLLOWER

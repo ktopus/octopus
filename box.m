@@ -1269,7 +1269,7 @@ static const char* g_module_depend[] = {"?lua",
 										NULL};
 static struct tnt_module g_module_box =
 {
-	.name          = "Box",
+	.name          = "box",
 	.version       = box_version_string,
 	.depend        = g_module_depend,
 	.init          = box_init,

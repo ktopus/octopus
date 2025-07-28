@@ -26,7 +26,7 @@ p03 has no shard:10
 :success
 
 p01['info']['mode'] = primary
-p01['info']['shards'][10]['module'] = Box
+p01['info']['shards'][10]['module'] = box
 p01['info']['shards'][10]['state'] = VALID
 p01['info']['shards'][10]['mode'] = POR
 p01['info']['shards'][10]['role'] = LEADER
@@ -35,7 +35,7 @@ p01['info']['shards'][10]['sterm'] = 1
 p01['info']['shards'][10]['peers'] = ["p01", "p02", "p03"]
 
 p02['info']['mode'] = primary
-p02['info']['shards'][10]['module'] = Box
+p02['info']['shards'][10]['module'] = box
 p02['info']['shards'][10]['state'] = VALID
 p02['info']['shards'][10]['mode'] = POR
 p02['info']['shards'][10]['role'] = FOLLOWER
@@ -46,7 +46,7 @@ p02['info']['shards'][10]['proxy'] = UPDATE
 p02['info']['shards'][10]['proxy_to'] = p01/127.0.0.1:23013
 
 p03['info']['mode'] = primary
-p03['info']['shards'][10]['module'] = Box
+p03['info']['shards'][10]['module'] = box
 p03['info']['shards'][10]['state'] = VALID
 p03['info']['shards'][10]['mode'] = POR
 p03['info']['shards'][10]['role'] = FOLLOWER
@@ -94,7 +94,7 @@ Failed with: {code: 0x401, message: 'TXN is readonly'}
 [["foo3", "bar3"], ["foo1", "bar1"]]
 
 p01['info']['mode'] = primary
-p01['info']['shards'][10]['module'] = Box
+p01['info']['shards'][10]['module'] = box
 p01['info']['shards'][10]['state'] = VALID
 p01['info']['shards'][10]['mode'] = POR
 p01['info']['shards'][10]['role'] = LEADER
@@ -103,7 +103,7 @@ p01['info']['shards'][10]['sterm'] = 1
 p01['info']['shards'][10]['peers'] = ["p01", "p02", "p03"]
 
 p02['info']['mode'] = primary
-p02['info']['shards'][10]['module'] = Box
+p02['info']['shards'][10]['module'] = box
 p02['info']['shards'][10]['state'] = VALID
 p02['info']['shards'][10]['mode'] = POR
 p02['info']['shards'][10]['role'] = FOLLOWER
@@ -114,7 +114,7 @@ p02['info']['shards'][10]['proxy'] = UPDATE
 p02['info']['shards'][10]['proxy_to'] = p01/127.0.0.1:23013
 
 p03['info']['mode'] = primary
-p03['info']['shards'][10]['module'] = Box
+p03['info']['shards'][10]['module'] = box
 p03['info']['shards'][10]['state'] = VALID
 p03['info']['shards'][10]['mode'] = POR
 p03['info']['shards'][10]['role'] = FOLLOWER

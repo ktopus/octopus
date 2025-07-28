@@ -54,7 +54,7 @@ Failed with: {code: 0x401, message: 'TXN is readonly'}
 []
 
 i01['info']['mode'] = primary
-i01['info']['shards'][0]['module'] = Box
+i01['info']['shards'][0]['module'] = box
 i01['info']['shards'][0]['state'] = VALID
 i01['info']['shards'][0]['mode'] = POR
 i01['info']['shards'][0]['role'] = LEADER
@@ -63,7 +63,7 @@ i01['info']['shards'][0]['sterm'] = 1
 i01['info']['shards'][0]['peers'] = ["p01"]
 
 i02['info']['mode'] = standby/local
-i02['info']['shards'][0]['module'] = Box
+i02['info']['shards'][0]['module'] = box
 i02['info']['shards'][0]['state'] = VALID
 i02['info']['shards'][0]['mode'] = POR
 i02['info']['shards'][0]['role'] = FOLLOWER
@@ -72,7 +72,7 @@ i02['info']['shards'][0]['sterm'] = 1
 i02['info']['shards'][0]['peers'] = ["p01"]
 
 i01['info']['mode'] = standby/local
-i01['info']['shards'][0]['module'] = Box
+i01['info']['shards'][0]['module'] = box
 i01['info']['shards'][0]['state'] = VALID
 i01['info']['shards'][0]['mode'] = POR
 i01['info']['shards'][0]['role'] = FOLLOWER
@@ -81,7 +81,7 @@ i01['info']['shards'][0]['sterm'] = 1
 i01['info']['shards'][0]['peers'] = ["p01"]
 
 i02['info']['mode'] = primary
-i02['info']['shards'][0]['module'] = Box
+i02['info']['shards'][0]['module'] = box
 i02['info']['shards'][0]['state'] = VALID
 i02['info']['shards'][0]['mode'] = POR
 i02['info']['shards'][0]['role'] = LEADER
@@ -137,7 +137,7 @@ Failed with: {code: 0x401, message: 'TXN is readonly'}
 []
 
 i01['info']['mode'] = standby/local
-i01['info']['shards'][0]['module'] = Box
+i01['info']['shards'][0]['module'] = box
 i01['info']['shards'][0]['state'] = VALID
 i01['info']['shards'][0]['mode'] = POR
 i01['info']['shards'][0]['role'] = FOLLOWER
@@ -146,7 +146,7 @@ i01['info']['shards'][0]['sterm'] = 1
 i01['info']['shards'][0]['peers'] = ["p01"]
 
 i02['info']['mode'] = primary
-i02['info']['shards'][0]['module'] = Box
+i02['info']['shards'][0]['module'] = box
 i02['info']['shards'][0]['state'] = VALID
 i02['info']['shards'][0]['mode'] = POR
 i02['info']['shards'][0]['role'] = LEADER
@@ -155,7 +155,7 @@ i02['info']['shards'][0]['sterm'] = 1
 i02['info']['shards'][0]['peers'] = ["p01"]
 
 i01['info']['mode'] = primary
-i01['info']['shards'][0]['module'] = Box
+i01['info']['shards'][0]['module'] = box
 i01['info']['shards'][0]['state'] = VALID
 i01['info']['shards'][0]['mode'] = POR
 i01['info']['shards'][0]['role'] = LEADER
@@ -164,7 +164,7 @@ i01['info']['shards'][0]['sterm'] = 1
 i01['info']['shards'][0]['peers'] = ["p01"]
 
 i02['info']['mode'] = standby/local
-i02['info']['shards'][0]['module'] = Box
+i02['info']['shards'][0]['module'] = box
 i02['info']['shards'][0]['state'] = VALID
 i02['info']['shards'][0]['mode'] = POR
 i02['info']['shards'][0]['role'] = FOLLOWER

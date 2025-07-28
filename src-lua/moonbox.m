@@ -1169,7 +1169,7 @@ box_dispatch_lua (struct net_wbuf* _wbuf, const struct iproto* _req)
 		//
 		if (!lua_checkstack (L, nargs))
 			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "too many args (%"PRIu32") "
-													   "to exec: %*s",
+													   "to exec: %.*s",
 							  nargs, flen, fname);
 		//
 		// Размещаем аргументы lua-скрипта на стеке виртуальной машины
@@ -1205,7 +1205,7 @@ box_dispatch_lua (struct net_wbuf* _wbuf, const struct iproto* _req)
 			//
 			if ((newtop != (top + 3)) && (newtop != (top + 2)))
 				iproto_raise_fmt (ERR_CODE_UNKNOWN_ERROR, "unexpected number of results "
-														  "for wrapped %*s",
+														  "for wrapped %.*s",
 								  flen, fname);
 
 			//
@@ -1238,7 +1238,7 @@ box_dispatch_lua (struct net_wbuf* _wbuf, const struct iproto* _req)
 				// на стеке
 				//
 				if (lua_pcall (L, 2, 0, top))
-					iproto_raise_fmt (ERR_CODE_UNKNOWN_ERROR, "%*s error:%s",
+					iproto_raise_fmt (ERR_CODE_UNKNOWN_ERROR, "%.*s error:%s",
 									  flen, fname, lua_tostring (L, -1));
 			}
 
@@ -1255,7 +1255,7 @@ box_dispatch_lua (struct net_wbuf* _wbuf, const struct iproto* _req)
 	// запущены параллельные транзакции
 	//
 	if (box_submit (container_of (fiber->txn, struct box_txn, txn)) < 0)
-		iproto_raise_fmt (ERR_CODE_UNKNOWN_ERROR, "%*s error:unable write wal row",
+		iproto_raise_fmt (ERR_CODE_UNKNOWN_ERROR, "%.*s error:unable write wal row",
 						  flen, fname);
 }
 

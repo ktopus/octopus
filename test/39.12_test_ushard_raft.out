@@ -42,7 +42,7 @@ p03 has no shard:1
 [["\x01\x00\x00\x00", "one"]]
 
 p01['info']['mode'] = primary
-p01['info']['shards'][1]['module'] = Box
+p01['info']['shards'][1]['module'] = box
 p01['info']['shards'][1]['state'] = VALID
 p01['info']['shards'][1]['mode'] = RAFT
 p01['info']['shards'][1]['role'] = LEADER
@@ -51,7 +51,7 @@ p01['info']['shards'][1]['sterm'] = 1
 p01['info']['shards'][1]['peers'] = ["p01", "p02", "p03"]
 
 p02['info']['mode'] = primary
-p02['info']['shards'][1]['module'] = Box
+p02['info']['shards'][1]['module'] = box
 p02['info']['shards'][1]['state'] = VALID
 p02['info']['shards'][1]['mode'] = RAFT
 p02['info']['shards'][1]['role'] = FOLLOWER
@@ -62,7 +62,7 @@ p02['info']['shards'][1]['proxy'] = UPDATE
 p02['info']['shards'][1]['proxy_to'] = p01/127.0.0.1:23013
 
 p03['info']['mode'] = primary
-p03['info']['shards'][1]['module'] = Box
+p03['info']['shards'][1]['module'] = box
 p03['info']['shards'][1]['state'] = VALID
 p03['info']['shards'][1]['mode'] = RAFT
 p03['info']['shards'][1]['role'] = FOLLOWER

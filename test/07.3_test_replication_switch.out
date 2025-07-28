@@ -67,7 +67,7 @@ Failed with: {code: 0x401, message: 'TXN is readonly'}
 []
 
 i01['info']['mode'] = primary
-i01['info']['shards'][0]['module'] = Box
+i01['info']['shards'][0]['module'] = box
 i01['info']['shards'][0]['state'] = VALID
 i01['info']['shards'][0]['mode'] = POR
 i01['info']['shards'][0]['role'] = LEADER
@@ -76,7 +76,7 @@ i01['info']['shards'][0]['sterm'] = 1
 i01['info']['shards'][0]['peers'] = ["p01"]
 
 i02['info']['mode'] = standby/remote
-i02['info']['shards'][0]['module'] = Box
+i02['info']['shards'][0]['module'] = box
 i02['info']['shards'][0]['state'] = VALID
 i02['info']['shards'][0]['mode'] = POR
 i02['info']['shards'][0]['role'] = FOLLOWER
@@ -85,7 +85,7 @@ i02['info']['shards'][0]['sterm'] = 1
 i02['info']['shards'][0]['peers'] = ["p01"]
 
 i03['info']['mode'] = standby/remote
-i03['info']['shards'][0]['module'] = Box
+i03['info']['shards'][0]['module'] = box
 i03['info']['shards'][0]['state'] = VALID
 i03['info']['shards'][0]['mode'] = POR
 i03['info']['shards'][0]['role'] = FOLLOWER
@@ -162,7 +162,7 @@ Failed with: {code: 0x401, message: 'TXN is readonly'}
 []
 
 i01['info']['mode'] = standby/remote
-i01['info']['shards'][0]['module'] = Box
+i01['info']['shards'][0]['module'] = box
 i01['info']['shards'][0]['state'] = VALID
 i01['info']['shards'][0]['mode'] = POR
 i01['info']['shards'][0]['role'] = FOLLOWER
@@ -171,7 +171,7 @@ i01['info']['shards'][0]['sterm'] = 1
 i01['info']['shards'][0]['peers'] = ["p01"]
 
 i02['info']['mode'] = primary
-i02['info']['shards'][0]['module'] = Box
+i02['info']['shards'][0]['module'] = box
 i02['info']['shards'][0]['state'] = VALID
 i02['info']['shards'][0]['mode'] = POR
 i02['info']['shards'][0]['role'] = LEADER
@@ -180,7 +180,7 @@ i02['info']['shards'][0]['sterm'] = 1
 i02['info']['shards'][0]['peers'] = ["p01"]
 
 i03['info']['mode'] = standby/remote
-i03['info']['shards'][0]['module'] = Box
+i03['info']['shards'][0]['module'] = box
 i03['info']['shards'][0]['state'] = VALID
 i03['info']['shards'][0]['mode'] = POR
 i03['info']['shards'][0]['role'] = FOLLOWER
@@ -257,7 +257,7 @@ Failed with: {code: 0x401, message: 'TXN is readonly'}
 []
 
 i01['info']['mode'] = standby/remote
-i01['info']['shards'][0]['module'] = Box
+i01['info']['shards'][0]['module'] = box
 i01['info']['shards'][0]['state'] = VALID
 i01['info']['shards'][0]['mode'] = POR
 i01['info']['shards'][0]['role'] = FOLLOWER
@@ -266,7 +266,7 @@ i01['info']['shards'][0]['sterm'] = 1
 i01['info']['shards'][0]['peers'] = ["p01"]
 
 i02['info']['mode'] = standby/remote
-i02['info']['shards'][0]['module'] = Box
+i02['info']['shards'][0]['module'] = box
 i02['info']['shards'][0]['state'] = VALID
 i02['info']['shards'][0]['mode'] = POR
 i02['info']['shards'][0]['role'] = FOLLOWER
@@ -275,7 +275,7 @@ i02['info']['shards'][0]['sterm'] = 1
 i02['info']['shards'][0]['peers'] = ["p01"]
 
 i03['info']['mode'] = primary
-i03['info']['shards'][0]['module'] = Box
+i03['info']['shards'][0]['module'] = box
 i03['info']['shards'][0]['state'] = VALID
 i03['info']['shards'][0]['mode'] = POR
 i03['info']['shards'][0]['role'] = LEADER
@@ -352,7 +352,7 @@ Failed with: {code: 0x401, message: 'TXN is readonly'}
 []
 
 i01['info']['mode'] = primary
-i01['info']['shards'][0]['module'] = Box
+i01['info']['shards'][0]['module'] = box
 i01['info']['shards'][0]['state'] = VALID
 i01['info']['shards'][0]['mode'] = POR
 i01['info']['shards'][0]['role'] = LEADER
@@ -361,7 +361,7 @@ i01['info']['shards'][0]['sterm'] = 1
 i01['info']['shards'][0]['peers'] = ["p01"]
 
 i02['info']['mode'] = standby/remote
-i02['info']['shards'][0]['module'] = Box
+i02['info']['shards'][0]['module'] = box
 i02['info']['shards'][0]['state'] = VALID
 i02['info']['shards'][0]['mode'] = POR
 i02['info']['shards'][0]['role'] = FOLLOWER
@@ -370,7 +370,7 @@ i02['info']['shards'][0]['sterm'] = 1
 i02['info']['shards'][0]['peers'] = ["p01"]
 
 i03['info']['mode'] = standby/remote
-i03['info']['shards'][0]['module'] = Box
+i03['info']['shards'][0]['module'] = box
 i03['info']['shards'][0]['state'] = VALID
 i03['info']['shards'][0]['mode'] = POR
 i03['info']['shards'][0]['role'] = FOLLOWER

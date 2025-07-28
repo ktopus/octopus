@@ -33,7 +33,7 @@ Failed with: {code: 0x202, message: 'shard 30 already exists anywere in the clus
 # p03.create_shard(30)
 Failed with: {code: 0x202, message: 'shard 30 already exists anywere in the cluster'}
 p01['info']['mode'] = primary
-p01['info']['shards'][30]['module'] = Box
+p01['info']['shards'][30]['module'] = box
 p01['info']['shards'][30]['state'] = VALID
 p01['info']['shards'][30]['mode'] = POR
 p01['info']['shards'][30]['role'] = LEADER
@@ -42,7 +42,7 @@ p01['info']['shards'][30]['sterm'] = 1
 p01['info']['shards'][30]['peers'] = ["p01", "p02"]
 
 p02['info']['mode'] = primary
-p02['info']['shards'][30]['module'] = Box
+p02['info']['shards'][30]['module'] = box
 p02['info']['shards'][30]['state'] = VALID
 p02['info']['shards'][30]['mode'] = POR
 p02['info']['shards'][30]['role'] = FOLLOWER

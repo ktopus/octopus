@@ -34,7 +34,7 @@ Failed with: {code: 0x202, message: 'key fields count doesn't match primary key 
 HEADER BEGIN (lsn:1)
 HEADER END
 
-lsn:2 shard:0 scn:1 ssn:1 prev_term:UN term:UN tag:xlog/shard_create ver:1 type:0 mode:POR scn:1 prev_term:UN term:1 sterm:1 run_crc:0x00000000 peers_crc:0x00000000 module:Box peers:['p01']
+lsn:2 shard:0 scn:1 ssn:1 prev_term:UN term:UN tag:xlog/shard_create ver:1 type:0 mode:POR scn:1 prev_term:UN term:1 sterm:1 run_crc:0x00000000 peers_crc:0x00000000 module:box peers:['p01']
 lsn:3 shard:0 scn:2 ssn:2 prev_term:1 term:1 tag:xlog/usr240 CREATE_OBJECT_SPACE n:0 flags:00000003 cardinalty:-1 PK: i:0 min_tuple_cardinality:0 cardinality:2 type:COMPACTTREE unique:1 notnull:0 field0:{index:0 type:STRING sort:ASC} field1:{index:1 type:STRING sort:ASC}
 lsn:4 shard:0 scn:3 ssn:3 prev_term:1 term:1 tag:xlog/usr13 INSERT n:0 flags:00000000 <"1", "2", "3">
 lsn:5 shard:0 scn:4 ssn:4 prev_term:1 term:1 tag:xlog/usr20 DELETE_1_3 n:0 <"1", "2">

@@ -22,7 +22,7 @@
 [["\x01\x00\x00\x00", "\x02\x00\x00\x00", "abc", "def"]]
 
 master['info']['mode'] = primary
-master['info']['shards'][0]['module'] = Box
+master['info']['shards'][0]['module'] = box
 master['info']['shards'][0]['state'] = VALID
 master['info']['shards'][0]['mode'] = POR
 master['info']['shards'][0]['role'] = LEADER
@@ -31,7 +31,7 @@ master['info']['shards'][0]['sterm'] = 1
 master['info']['shards'][0]['peers'] = ["p01"]
 
 slave['info']['mode'] = standby/remote
-slave['info']['shards'][0]['module'] = Box
+slave['info']['shards'][0]['module'] = box
 slave['info']['shards'][0]['state'] = VALID
 slave['info']['shards'][0]['mode'] = POR
 slave['info']['shards'][0]['role'] = FOLLOWER
@@ -55,7 +55,7 @@ slave['info']['shards'][0]['peers'] = ["p01"]
 [["\x01\x00\x00\x00", "\x02\x00\x00\x00", "abc", "def"], ["\x02\x00\x00\x00", "\x03\x00\x00\x00", "abc", "def"]]
 
 master['info']['mode'] = primary
-master['info']['shards'][0]['module'] = Box
+master['info']['shards'][0]['module'] = box
 master['info']['shards'][0]['state'] = VALID
 master['info']['shards'][0]['mode'] = POR
 master['info']['shards'][0]['role'] = LEADER
@@ -64,7 +64,7 @@ master['info']['shards'][0]['sterm'] = 1
 master['info']['shards'][0]['peers'] = ["p01"]
 
 slave['info']['mode'] = standby/remote
-slave['info']['shards'][0]['module'] = Box
+slave['info']['shards'][0]['module'] = box
 slave['info']['shards'][0]['state'] = VALID
 slave['info']['shards'][0]['mode'] = POR
 slave['info']['shards'][0]['role'] = FOLLOWER

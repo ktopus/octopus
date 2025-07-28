@@ -23,7 +23,7 @@ p03 has no shard:3
 :success
 
 p01['info']['mode'] = primary
-p01['info']['shards'][3]['module'] = Box
+p01['info']['shards'][3]['module'] = box
 p01['info']['shards'][3]['state'] = VALID
 p01['info']['shards'][3]['mode'] = POR
 p01['info']['shards'][3]['role'] = LEADER
@@ -48,7 +48,7 @@ p03['info']['shards'][3]['proxy_to'] = p01/127.0.0.1:23013
 :success
 
 p01['info']['mode'] = primary
-p01['info']['shards'][3]['module'] = Box
+p01['info']['shards'][3]['module'] = box
 p01['info']['shards'][3]['state'] = VALID
 p01['info']['shards'][3]['mode'] = POR
 p01['info']['shards'][3]['role'] = LEADER
@@ -57,7 +57,7 @@ p01['info']['shards'][3]['sterm'] = 1
 p01['info']['shards'][3]['peers'] = ["p01", "p02"]
 
 p02['info']['mode'] = primary
-p02['info']['shards'][3]['module'] = Box
+p02['info']['shards'][3]['module'] = box
 p02['info']['shards'][3]['state'] = VALID
 p02['info']['shards'][3]['mode'] = POR
 p02['info']['shards'][3]['role'] = FOLLOWER
@@ -79,7 +79,7 @@ p03['info']['shards'][3]['proxy_to'] = p01/127.0.0.1:23013
 :success
 
 p01['info']['mode'] = primary
-p01['info']['shards'][3]['module'] = Box
+p01['info']['shards'][3]['module'] = box
 p01['info']['shards'][3]['state'] = VALID
 p01['info']['shards'][3]['mode'] = POR
 p01['info']['shards'][3]['role'] = LEADER
