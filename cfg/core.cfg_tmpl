@@ -261,7 +261,7 @@ input_again_limit = 32, rw
 net_egress_local = 2, rw
 
 #
-# custom proc title is appended after normal
+# Дополнительный заголовок процесса и вывода в Графит
 #
 custom_proc_title = NULL, ro
 
@@ -272,7 +272,8 @@ custom_proc_title = NULL, ro
 seed = NULL, ro
 
 #
-# issue warning if running all pending events took longer
+# Время при превышении которого в цикле обработки событий будет выдано
+# предупреждение
 #
 warn_loop_time = 0.2, rw
 
