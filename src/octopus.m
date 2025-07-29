@@ -98,31 +98,6 @@ int keepalive_pipe[2] = {-1, -1};
 extern int daemonize(int nochdir, int noclose);
 void out_warning(int v, char *format, ...);
 
-/**
- * @brief Счётчик вызовов zero_io_collect_interval, чтобы гарантировать,
- *        что обратная установка интервала обработки событий была выполнена
- *        только при последнем вызове unzero_io_collect_interval
- */
-static int g_io_collect_zeroers = 0;
-
-void
-zero_io_collect_interval ()
-{
-	assert (g_io_collect_zeroers >= 0);
-
-	if (g_io_collect_zeroers++ == 0)
-		ev_set_io_collect_interval (0.0);
-}
-
-void
-unzero_io_collect_interval ()
-{
-	assert (g_io_collect_zeroers > 0);
-
-	if (--g_io_collect_zeroers == 0)
-		ev_set_io_collect_interval (cfg.io_collect_interval);
-}
-
 u64 seed[2] = {0, 0};
 
 static void
@@ -223,86 +198,163 @@ load_cfg (struct octopus_cfg* _conf, i32 _check_rdonly)
 	return 0;
 }
 
-// We need to revert all changes in case of any failure inside core_reload_config
+/**
+ * @brief Перезагрузка конфигурации базовой части octopus
+ *
+ * Некоторые вещи нельзя проверить чисто по данным конфигурации не попробовав
+ * применить их. Поэтому в отличии от остальных функций применения конфигурации
+ * данная функция может вернуть ошибку чтобы вызывающая функция могла прервать
+ * применение конфигурации.
+ */
 static int
-core_reload_config(struct octopus_cfg *old_cfg, struct octopus_cfg *new_cfg)
+core_reload_config (struct octopus_cfg* _old, struct octopus_cfg* _new)
 {
+	if ((_old->mlock == 0) && (_new->mlock == 1))
+	{
+		if (apply_mlockall () < 0)
+			return -1;
+	}
+	else if ((_old->mlock == 1) && (_new->mlock == 0))
+	{
+		if (apply_munlockall () < 0)
+			return -1;
+	}
 
-        if (old_cfg->mlock == 0 && new_cfg->mlock == 1) {
-                if (apply_mlockall()) {
-                        return -1;
-                }
-        }
-        else if (old_cfg->mlock == 1 && new_cfg->mlock == 0) {
-
-                if (apply_munlockall()) {
-                        return -1;
-                }
-        }
-
-        return 0;
+	return 0;
 }
 
 int
-reload_cfg(void)
+reload_cfg ()
 {
-	struct octopus_cfg new_cfg1, new_cfg2, old_cfg;
-	int ret;
+	//
+	// Перезагрузку конфигурации можно вызывать только из дополнительных
+	// нитей, так как потенциально функции перезагрузки конфигурации модулей
+	// могут отдавать управление ожидания выполнения каких-то условий
+	//
+	assert (fiber != sched);
 
-	memset(&new_cfg1, 0, sizeof(new_cfg1));
-	memset(&new_cfg2, 0, sizeof(new_cfg2));
-
-        say_info("reload config");
-
-	// Load with checking readonly params
-	if (dup_octopus_cfg(&new_cfg1, &cfg) != 0) {
-		destroy_octopus_cfg(&new_cfg1);
-		return -1;
-	}
-	ret = load_cfg(&new_cfg1, 1);
-	if (ret == -1) {
-		destroy_octopus_cfg(&new_cfg1);
-		return -1;
-	}
-	// Load without checking readonly params
-	if (fill_default_octopus_cfg(&new_cfg2) != 0) {
-		destroy_octopus_cfg(&new_cfg2);
-		return -1;
-	}
-	ret = load_cfg(&new_cfg2, 0);
-	if (ret == -1) {
-		destroy_octopus_cfg(&new_cfg1);
-		return -1;
-	}
-	// Compare only readonly params
-	char *diff = cmp_octopus_cfg(&new_cfg1, &new_cfg2, 1);
-	if (diff != NULL) {
-		destroy_octopus_cfg(&new_cfg1);
-		destroy_octopus_cfg(&new_cfg2);
-		out_warning(0, "Could not accept read only '%s' option", diff);
-		return -1;
-	}
-	destroy_octopus_cfg(&new_cfg1);
-	old_cfg = cfg;
-	cfg = new_cfg2;
-
-	if (core_reload_config(&old_cfg, &new_cfg2) ) {
-		cfg = old_cfg;
-		destroy_octopus_cfg(&new_cfg2);
-		return -1;
-	}
-
-	foreach_module (m)
+	//
+	// Блокируем параллельный запуск нескольких перезагрузок
+	// конфигурации
+	//
+	static bool g_reload_cfg_run = false;
+	if (g_reload_cfg_run)
 	{
-		if (m->reload_config != NULL)
-			m->reload_config(&old_cfg, &new_cfg2);
+		say_warn ("%s: concurrent reload config is disallowed", __func__);
+		return -1;
 	}
-	destroy_octopus_cfg(&old_cfg);
+	g_reload_cfg_run = true;
 
-	if (cfg_err_offt)
-		say_warn("config warnings: %s", cfg_err);
+	//
+	// Загружаем конфигурацию
+	//
+	@try
+	{
+		say_info ("reload config");
 
-	say_info("reload config: OK");
+		//
+		// Загрузка всей конфигурации вместе с параметрами
+		// "только для чтения" поверх копии текущего набора
+		// конфигурационных параметров
+		//
+		struct octopus_cfg newc1;
+		memset (&newc1, 0, sizeof (newc1));
+		if (dup_octopus_cfg (&newc1, &cfg) != 0)
+		{
+			destroy_octopus_cfg (&newc1);
+			return -1;
+		}
+		if (load_cfg (&newc1, 1) < 0)
+		{
+			destroy_octopus_cfg (&newc1);
+			return -1;
+		}
+
+		//
+		// Загрузка конфигурации без параметров "только для чтения"
+		// поверх конфигурации "по умолчанию"
+		//
+		struct octopus_cfg newc2;
+		memset (&newc2, 0, sizeof (newc2));
+		if (fill_default_octopus_cfg (&newc2) != 0)
+		{
+			destroy_octopus_cfg (&newc2);
+			return -1;
+		}
+		if (load_cfg (&newc2, 0) < 0)
+		{
+			destroy_octopus_cfg (&newc1);
+			return -1;
+		}
+
+		//
+		// Сравниваем параметры "только для чтения"
+		//
+		char* diff = cmp_octopus_cfg (&newc1, &newc2, 1);
+		if (diff)
+		{
+			destroy_octopus_cfg (&newc1);
+			destroy_octopus_cfg (&newc2);
+
+			say_warn ("%s: could not accept read only '%s' option", __func__, diff);
+			return -1;
+		}
+
+		//
+		// Удаляем конфигурацию, загруженную поверх текущего набора
+		// параметров без параметров "только для чтения". Она нужна
+		// была только для проверки
+		//
+		destroy_octopus_cfg (&newc1);
+		//
+		// Запоминаем предыдущую конфигурацию (здесь копирование не нужно,
+		// так как это "перемещение" конфигурации а не "копирование")
+		//
+		struct octopus_cfg oldc = cfg;
+		//
+		// Новой конфигурацией является конфигурация, загруженная
+		// без параметров "только для чтения" поверх значений по
+		// умолчанию (так же делаем "перемещение" а не "копирование")
+		//
+		cfg = newc2;
+
+		//
+		// Применяем конфигурацию с откатом при ошибке
+		//
+		if (core_reload_config (&oldc, &newc2) < 0)
+		{
+			cfg = oldc;
+			destroy_octopus_cfg (&newc2);
+			return -1;
+		}
+		//
+		// Применяем конфигурацию к модулям
+		//
+		foreach_module (m)
+		{
+			if (m->reload_config)
+				m->reload_config (&oldc, &newc2);
+		}
+
+		//
+		// Удаляем старую конфигурациб
+		//
+		destroy_octopus_cfg (&oldc);
+
+		//
+		// Если были, то выводим предупреждения загрузки
+		// конфигурации
+		//
+		if (cfg_err_offt)
+			say_warn ("%s: config warnings: %s", __func__, cfg_err);
+
+		say_info ("reload config: OK");
+	}
+	@finally
+	{
+		g_reload_cfg_run = false;
+	}
+
 	return 0;
 }
 
@@ -1388,6 +1440,13 @@ octopus(int argc, char **argv)
 #endif
 
 	//
+	// Устанавливаем шаг обработки событий. Делаем это до всех форков чтобы
+	// данный параметр наследовали все порождённые процессы
+	//
+	if (cfg.io_collect_interval >= BACKEND_MINTIME)
+		ev_set_io_collect_interval (cfg.io_collect_interval);
+
+	//
 	// Процесс spawner должен быть максимально облегчённой версией процесса
 	// octopus, поэтому запускаем его как можно раньше сразу после базовой
 	// инициализации
@@ -1485,12 +1544,6 @@ octopus(int argc, char **argv)
 #if CFG_snap_dir && CFG_wal_dir && CFG_wal_feeder_standalone && OCT_RECOVERY
 run_loop:
 #endif
-	//
-	// Устанавливаем начальную задержку цикла обработки событий
-	//
-	zero_io_collect_interval ();
-	unzero_io_collect_interval ();
-
 	//
 	// Устанавливаем разрешённые для работы процессоры
 	//

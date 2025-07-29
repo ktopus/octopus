@@ -267,7 +267,7 @@ extern char *binary_filename;
 
 extern char *cfg_err;
 extern int cfg_err_len;
-int reload_cfg(void);
+int reload_cfg ();
 
 void octopus_ev_init(void);
 const char* octopus_version ();
@@ -275,9 +275,6 @@ unsigned tnt_uptime ();
 
 char **init_set_proc_title(int argc, char **argv);
 void set_proc_title(const char *format, ...);
-
-void zero_io_collect_interval();
-void unzero_io_collect_interval();
 
 /**
  * @brief Проверить, захвачена ли блокировка на PID-файл основного процесса

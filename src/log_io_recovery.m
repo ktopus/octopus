@@ -4544,14 +4544,6 @@ rcvr_config_reload (struct octopus_cfg* _old, struct octopus_cfg* _new)
 	assert (_new);
 
 	//
-	// На теоретически возможный случай параллельного запуска нескольких команд
-	// reload config через разные соединения выстраиваем их в цепочку и не даём
-	// запуститься следующей пока полностью не завершится предыдущая
-	//
-	static rwlock g_rcvr_config_reload_lock = RWLOCK_INITIALIZER (g_rcvr_config_reload_lock);
-	wlock (&g_rcvr_config_reload_lock);
-
-	//
 	// Создаём таблицу трансляции старых идентификаторов в имена и заполняем
 	// её. Поскольку таблица трансляции имён в идентификаторы ещё не сброшена,
 	// то она соответствует старой (!) конфигурации. При этом, поскольку старая
@@ -4728,11 +4720,6 @@ rcvr_config_reload (struct octopus_cfg* _old, struct octopus_cfg* _new)
 			wunlock (rcvr_lock (i));
 		}
 	}
-
-	//
-	// Разрешаем выполнение других команд reload config
-	//
-	wunlock (&g_rcvr_config_reload_lock);
 }
 
 //
