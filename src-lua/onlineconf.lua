@@ -220,6 +220,13 @@ local kv_name = newproxy ()
 local __kv_op =
 {
 	--
+	-- Имя конфигурации
+	--
+	name = function (_self)
+		return _self[kv_name]
+	end,
+
+	--
 	-- Получить строку
 	--
 	get = function (_self, _key)
