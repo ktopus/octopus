@@ -16,8 +16,12 @@ package.loaders[4] = nil
 -- Системные модули, нужные для дальнейшей загрузки
 --
 local ffi = require ("ffi")
-local dmp = require ("ddump")
 local dbg = require ("debug")
+
+--
+-- Модуль для отладки
+--
+local dmp = require ("ddump")
 
 --
 -- Загружаем определения, сгенерированные автоматически
@@ -85,18 +89,20 @@ function os.ev_now ()
 end
 
 --
--- Переопределяем глобальную функцию print для большего удобства использования
--- в LUA (например данных, которые не имеют формата но имеют функцию перевода
--- в строку)
+-- Функция print для вывода переданного в качестве параметров списка
+-- в лог с уровнем Info по одной строке в логе на параметр
 --
 local __print = print
+
+--
+-- Переопределяем глобальную функцию print для вывода списка параметров в
+-- виде одной записи в логе с разделением символом табуляции
+--
 function print (...)
 	local msg = {}
 	for i = 1, select ('#', ...) do
-		local v = select (i, ...)
-		msg[#msg + 1] = tostring (v) or 'nil'
+		table.insert (msg, tostring (select (i, ...)) or "nil")
 	end
-
 	__print (table.concat (msg, '\t'))
 end
 
@@ -108,18 +114,20 @@ function printf (...)
 end
 
 --
--- Определяем глобальную функцию ddump
+-- Делаем функцию ddump для вывода переменных в читабельном виде глобальной
 --
 ddump = dmp
 
 --
--- Определяем глобальную функцию sddump
+-- Определяем глобальную функцию sddump для вывода переменных в
+-- читабельном виде в лог octopus
 --
-function sddump (_x)
+function sddump (_v)
 	local msg = {}
-	ddump (_x,
+	table.insert (msg, '\n')
+	dmp (_v,
 		function (...)
-			for i = 1, select ('#',...) do
+			for i = 1, select ('#', ...) do
 				table.insert (msg, (select (i, ...)))
 			end
 		end)
