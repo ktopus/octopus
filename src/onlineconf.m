@@ -636,9 +636,8 @@ check_namespace (const char* _name)
 	//
 	static const char* reserved[] =
 	{
-		g_nullname,
+		"",
 		"get",
-		"json", // на будущее
 		"json_raw",
 		"geti",
 		"geti64",
