@@ -1058,11 +1058,13 @@ net_service_stop (net_service* _self)
 	// Останавливаем отправку данных
 	//
 	ev_prepare_stop (&_self->m_flush_ev0);
+	ev_idle_stop    (&_self->m_flush_ev1);
 
 	//
 	// Останавливаем процессинг соединений
 	//
 	ev_prepare_stop (&_self->m_process_ev0);
+	ev_idle_stop    (&_self->m_process_ev1);
 
 	//
 	// Останавливаем приём входящих соединений
@@ -1084,6 +1086,7 @@ net_service_stop (net_service* _self)
 	while (!LIST_EMPTY (&_self->m_clients))
 	{
 		net_ingress* in = LIST_FIRST (&_self->m_clients);
+		net_service_deflu  (_self, in);
 		net_service_deque  (_self, in);
 		net_service_detach (_self, in);
 	}
