@@ -920,11 +920,11 @@ function __M_box.__entry__ (_name, _out, _req, ...)
 
 	--
 	-- Иначе просто вызваем функцию, которая должна самостоятельно разобрать
-	-- параметры и упаковать код ответа с результатом в выходной буфер
+	-- запрос и упаковать ответ в формате iproto-ответа в выходной буфер
 	--
 	add_stat_exec_lua ("not_wrapped")
 	add_stat_exec_lua (_name .. ".not_wrapped")
-	proc (net.wbuf_ptr_t (_out), _req, ...)
+	proc (net.wbuf_ptr_t (_out), iproto_ptr_t (_req), ...)
 	add_stat_exec_lua_ok (_name)
 end
 
