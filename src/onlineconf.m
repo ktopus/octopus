@@ -638,14 +638,20 @@ check_namespace (const char* _name)
 	{
 		"",
 		"get",
-		"json_raw",
 		"geti",
+		"getu",
 		"geti64",
-		"bool",
+		"getu64",
+		"getf",
+		"getb",
+		"get_json",
 		"register",
-		"register_callback",
 		"unregister",
-		"additional"
+		"additional",
+
+		"bool",
+		"json_raw",
+		"register_callback"
 	};
 
 	assert (_name);
