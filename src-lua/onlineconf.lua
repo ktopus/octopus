@@ -52,9 +52,7 @@ local result = ffi.new (ffi.typeof ("struct ckv_str"));
 -- Получить строку
 --
 function __M.get (_key)
-	if not _key then
-		error ("gave no key of default namespace")
-	end
+	assert (_key)
 
 	if ffi.C.onlineconf_get (nil, _key, result) == 1 then
 		return ffi.string (result.str, result.len)
@@ -67,9 +65,7 @@ end
 -- Получить целое число со знаком
 --
 function __M.geti (_key, _default)
-	if not _key then
-		error ("gave no key of default namespace")
-	end
+	assert (_key)
 
 	return ffi.C.onlineconf_geti (nil, _key, _default or -1)
 end
@@ -78,9 +74,7 @@ end
 -- Получить целое число без знака
 --
 function __M.getu (_key, _default)
-	if not _key then
-		error ("gave no key of default namespace")
-	end
+	assert (_key)
 
 	return ffi.C.onlineconf_getu (nil, _key, _default or 0)
 end
@@ -89,9 +83,7 @@ end
 -- Получить целое 64-х битное число со знаком
 --
 function __M.geti64 (_key, _default)
-	if not _key then
-		error ("gave no key of default namespace")
-	end
+	assert (_key)
 
 	return ffi.C.onlineconf_geti64 (nil, _key, _default or i64_t (-1))
 end
@@ -100,9 +92,7 @@ end
 -- Получить целое 64-х битное число без знака
 --
 function __M.getu64 (_key, _default)
-	if not _key then
-		error ("gave no key of default namespace")
-	end
+	assert (_key)
 
 	return ffi.C.onlineconf_getu64 (nil, _key, _default or u64_t (0))
 end
@@ -111,9 +101,7 @@ end
 -- Получить число с плавающей точкой
 --
 function __M.getf (_key, _default)
-	if not _key then
-		error ("gave no key of default namespace")
-	end
+	assert (_key)
 
 	return ffi.C.onlineconf_getf (nil, _key, _default or 0.0)
 end
@@ -122,9 +110,7 @@ end
 -- Получить логическое значение
 --
 function __M.getb (_key, _default)
-	if not _key then
-		error ("gave no key of default namespace")
-	end
+	assert (_key)
 
 	return ffi.C.onlineconf_getb (nil, _key, _default or false)
 end
@@ -133,9 +119,7 @@ end
 -- Получить строку в формате JSON без разбора
 --
 function __M.get_json (_key)
-	if not _key then
-		error ("gave no key of default namespace")
-	end
+	assert (_key)
 
 	if ffi.C.onlineconf_get_json (nil, _key, result) == 1 then
 		return ffi.string (result.str, result.len)
@@ -302,9 +286,7 @@ end
 -- Получить параметр
 --
 function __kv_op.getp (_self, _key)
-	if not _key then
-		error ("gave no key of '" .. tostring (_self[kv_name]))
-	end
+	assert (_key)
 
 	return proxy (_self[kv_name], _key)
 end
@@ -313,9 +295,7 @@ end
 -- Получить строку
 --
 function __kv_op.get (_self, _key)
-	if not _key then
-		error ("gave no key of '" .. tostring (_self[kv_name]))
-	end
+	assert (_key)
 
 	if ffi.C.onlineconf_get (_self[kv_name], _key, result) == 1 then
 		return ffi.string (result.str, result.len)
@@ -335,9 +315,7 @@ end
 -- Получить целое число со знаком
 --
 function __kv_op.geti (_self, _key, _default)
-	if not _key then
-		error ("gave no key of '" .. tostring (_self[kv_name]))
-	end
+	assert (_key)
 
 	return ffi.C.onlineconf_geti (_self[kv_name], _key, _default or -1)
 end
@@ -353,9 +331,7 @@ end
 -- Получить целое число без знака
 --
 function __kv_op.getu (_self, _key, _default)
-	if not _key then
-		error ("gave no key of '" .. tostring (_self[kv_name]))
-	end
+	assert (_key)
 
 	return ffi.C.onlineconf_getu (_self[kv_name], _key, _default or 0)
 end
@@ -371,9 +347,7 @@ end
 -- Получить целое 64-х битное число со знаком
 --
 function __kv_op.geti64 (_self, _key, _default)
-	if not _key then
-		error ("gave no key of '" .. tostring (_self[kv_name]))
-	end
+	assert (_key)
 
 	return ffi.C.onlineconf_geti64 (_self[kv_name], _key, _default or i64_t (-1))
 end
@@ -389,9 +363,7 @@ end
 -- Получить целое 64-х битное число без знака
 --
 function __kv_op.getu64 (_self, _key, _default)
-	if not _key then
-		error ("gave no key of '" .. tostring (_self[kv_name]))
-	end
+	assert (_key)
 
 	return ffi.C.onlineconf_getu64 (_self[kv_name], _key, _default or u64_t (0))
 end
@@ -407,9 +379,7 @@ end
 -- Получить число с плавающей точкой
 --
 function __kv_op.getf (_self, _key, _default)
-	if not _key then
-		error ("gave no key of '" .. tostring (_self[kv_name]))
-	end
+	assert (_key)
 
 	return ffi.C.onlineconf_getf (_self[kv_name], _key, _default or 0.0)
 end
@@ -425,9 +395,7 @@ end
 -- Получить логическое значение
 --
 function __kv_op.getb (_self, _key, _default)
-	if not _key then
-		error ("gave no key of '" .. tostring (_self[kv_name]))
-	end
+	assert (_key)
 
 	return ffi.C.onlineconf_getb (_self[kv_name], _key, _default or false)
 end
@@ -443,9 +411,7 @@ end
 -- Получить строку в формате JSON без разбора
 --
 function __kv_op.get_json (_self, _key)
-	if not _key then
-		error ("gave no key of '" .. tostring (_self[kv_name]))
-	end
+	assert (_key)
 
 	if ffi.C.onlineconf_get_json (_self[kv_name], _key, result) == 1 then
 		return ffi.string (result.str, result.len)
