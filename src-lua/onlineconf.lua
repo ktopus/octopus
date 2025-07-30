@@ -52,6 +52,10 @@ local result = ffi.new (ffi.typeof ("struct ckv_str"));
 -- Получить строку
 --
 function __M.get (_key)
+	if not _key then
+		error ("gave no key of default namespace")
+	end
+
 	if ffi.C.onlineconf_get (nil, _key, result) == 1 then
 		return ffi.string (result.str, result.len)
 	else
@@ -63,6 +67,10 @@ end
 -- Получить целое число со знаком
 --
 function __M.geti (_key, _default)
+	if not _key then
+		error ("gave no key of default namespace")
+	end
+
 	return ffi.C.onlineconf_geti (nil, _key, _default or -1)
 end
 
@@ -70,6 +78,10 @@ end
 -- Получить целое число без знака
 --
 function __M.getu (_key, _default)
+	if not _key then
+		error ("gave no key of default namespace")
+	end
+
 	return ffi.C.onlineconf_getu (nil, _key, _default or 0)
 end
 
@@ -77,6 +89,10 @@ end
 -- Получить целое 64-х битное число со знаком
 --
 function __M.geti64 (_key, _default)
+	if not _key then
+		error ("gave no key of default namespace")
+	end
+
 	return ffi.C.onlineconf_geti64 (nil, _key, _default or i64_t (-1))
 end
 
@@ -84,6 +100,10 @@ end
 -- Получить целое 64-х битное число без знака
 --
 function __M.getu64 (_key, _default)
+	if not _key then
+		error ("gave no key of default namespace")
+	end
+
 	return ffi.C.onlineconf_getu64 (nil, _key, _default or u64_t (0))
 end
 
@@ -91,6 +111,10 @@ end
 -- Получить число с плавающей точкой
 --
 function __M.getf (_key, _default)
+	if not _key then
+		error ("gave no key of default namespace")
+	end
+
 	return ffi.C.onlineconf_getf (nil, _key, _default or 0.0)
 end
 
@@ -98,6 +122,10 @@ end
 -- Получить логическое значение
 --
 function __M.getb (_key, _default)
+	if not _key then
+		error ("gave no key of default namespace")
+	end
+
 	return ffi.C.onlineconf_getb (nil, _key, _default or false)
 end
 
@@ -105,6 +133,10 @@ end
 -- Получить строку в формате JSON без разбора
 --
 function __M.get_json (_key)
+	if not _key then
+		error ("gave no key of default namespace")
+	end
+
 	if ffi.C.onlineconf_get_json (nil, _key, result) == 1 then
 		return ffi.string (result.str, result.len)
 	else
@@ -151,9 +183,7 @@ function __M.register (_name, _fname, _f)
 	--
 	-- Если имя не задано, то используем имя конфигурации по умолчанию
 	--
-	if _name == nil then
-		_name = ""
-	end
+	_name = _name or ""
 
 	--
 	-- Если это первая регистрируемая функция для заданной конфигурации,
@@ -184,9 +214,7 @@ function __M.unregister (_name, _fname)
 	--
 	-- Если имя не задано, то используем имя конфигурации по умолчанию
 	--
-	if _name == nil then
-		_name = ""
-	end
+	_name = _name or ""
 
 	--
 	-- Удаляем регистрацию функции из таблицы
@@ -215,87 +243,14 @@ end
 local kv_name = newproxy ()
 
 --
--- Таблица методов прокси объекта
+-- Аналогично для привязки имени параметра
 --
-local __kv_op =
-{
-	--
-	-- Имя конфигурации
-	--
-	name = function (_self)
-		return _self[kv_name]
-	end,
+local pv_name = newproxy ()
 
-	--
-	-- Получить строку
-	--
-	get = function (_self, _key)
-		if ffi.C.onlineconf_get (_self[kv_name], _key, result) == 1 then
-			return ffi.string (result.str, result.len)
-		else
-			return nil
-		end
-	end,
-
-	--
-	-- Получить целое число со знаком
-	--
-	geti = function (_self, _key, _default)
-		return ffi.C.onlineconf_geti (_self[kv_name], _key, _default or -1)
-	end,
-
-	--
-	-- Получить целое число без знака
-	--
-	getu = function (_self, _key, _default)
-		return ffi.C.onlineconf_getu (_self[kv_name], _key, _default or 0)
-	end,
-
-	--
-	-- Получить целое 64-х битное число со знаком
-	--
-	geti64 = function (_self, _key, _default)
-		return ffi.C.onlineconf_geti64 (_self[kv_name], _key, _default or i64_t (-1))
-	end,
-
-	--
-	-- Получить целое 64-х битное число без знака
-	--
-	getu64 = function (_self, _key, _default)
-		return ffi.C.onlineconf_getu64 (_self[kv_name], _key, _default or u64_t (0))
-	end,
-
-	--
-	-- Получить число с плавающей точкой
-	--
-	getf = function (_self, _key, _default)
-		return ffi.C.onlineconf_getf (_self[kv_name], _key, _default or 0.0)
-	end,
-
-	--
-	-- Получить логическое значение
-	--
-	getb = function (_self, _key, _default)
-		return ffi.C.onlineconf_getb (_self[kv_name], _key, _default or false)
-	end,
-
-	--
-	-- Получить строку в формате JSON без разбора
-	--
-	get_json = function (_self, _key)
-		if ffi.C.onlineconf_get_json (_self[kv_name], _key, result) == 1 then
-			return ffi.string (result.str, result.len)
-		else
-			return nil
-		end
-	end,
-
-	--
-	-- Варианты для обратной совместимости
-	--
-	bool     = getb,
-	json_raw = get_json
-}
+--
+-- Предобъявление таблицы методов прокси объекта
+--
+local __kv_op = {}
 
 --
 -- Метатаблица для проксирования обращения к полям таблицы в обращение
@@ -314,13 +269,203 @@ local __kv_mt =
 
 --
 -- Создать прокси таблицу для доступа к параметрам конфигурации с заданным
--- именем
+-- именем и, возможно, с привязкой ключа
 --
 -- Отсутствие конфигурации эквивалентно пустой конфигурации
 --
-local function proxy (_name)
-	return setmetatable ({[kv_name] = _name}, __kv_mt)
+local function proxy (_name, _key)
+	return setmetatable ({[kv_name] = _name, [pv_name] = _key}, __kv_mt)
 end
+
+--
+-- Загружена ли конфигурация
+--
+function __kv_op.is_loaded (_self)
+	return ffi.C.onlineconf_is_loaded (_self[kv_name])
+end
+
+--
+-- Имя конфигурации
+--
+function __kv_op.name (_self)
+	return _self[kv_name]
+end
+
+--
+-- Имя параметра
+--
+function __kv_op.key (_self)
+	return _self[pv_name]
+end
+
+--
+-- Получить параметр
+--
+function __kv_op.getp (_self, _key)
+	if not _key then
+		error ("gave no key of '" .. tostring (_self[kv_name]))
+	end
+
+	return proxy (_self[kv_name], _key)
+end
+
+--
+-- Получить строку
+--
+function __kv_op.get (_self, _key)
+	if not _key then
+		error ("gave no key of '" .. tostring (_self[kv_name]))
+	end
+
+	if ffi.C.onlineconf_get (_self[kv_name], _key, result) == 1 then
+		return ffi.string (result.str, result.len)
+	else
+		return nil
+	end
+end
+
+--
+-- Получить строку для параметра
+--
+function __kv_op.pget (_self)
+	return _self:get (_self[pv_name])
+end
+
+--
+-- Получить целое число со знаком
+--
+function __kv_op.geti (_self, _key, _default)
+	if not _key then
+		error ("gave no key of '" .. tostring (_self[kv_name]))
+	end
+
+	return ffi.C.onlineconf_geti (_self[kv_name], _key, _default or -1)
+end
+
+--
+-- Получить целое число со знаком для параметра
+--
+function __kv_op.pgeti (_self, _default)
+	return _self:geti (_self[pv_name], _default)
+end
+
+--
+-- Получить целое число без знака
+--
+function __kv_op.getu (_self, _key, _default)
+	if not _key then
+		error ("gave no key of '" .. tostring (_self[kv_name]))
+	end
+
+	return ffi.C.onlineconf_getu (_self[kv_name], _key, _default or 0)
+end
+
+--
+-- Получить целое число без знака для параметра
+--
+function __kv_op.pgetu (_self, _default)
+	return _self:getu (_self[pv_name], _default)
+end
+
+--
+-- Получить целое 64-х битное число со знаком
+--
+function __kv_op.geti64 (_self, _key, _default)
+	if not _key then
+		error ("gave no key of '" .. tostring (_self[kv_name]))
+	end
+
+	return ffi.C.onlineconf_geti64 (_self[kv_name], _key, _default or i64_t (-1))
+end
+
+--
+-- Получить целое 64-х битное число со знаком для параметра
+--
+function __kv_op.pgeti64 (_self, _default)
+	return _self:geti64 (_self[pv_name], _default)
+end
+
+--
+-- Получить целое 64-х битное число без знака
+--
+function __kv_op.getu64 (_self, _key, _default)
+	if not _key then
+		error ("gave no key of '" .. tostring (_self[kv_name]))
+	end
+
+	return ffi.C.onlineconf_getu64 (_self[kv_name], _key, _default or u64_t (0))
+end
+
+--
+-- Получить целое 64-х битное число без знака для параметра
+--
+function __kv_op.pgetu64 (_self, _default)
+	return _self:getu64 (_self[pv_name], _default)
+end
+
+--
+-- Получить число с плавающей точкой
+--
+function __kv_op.getf (_self, _key, _default)
+	if not _key then
+		error ("gave no key of '" .. tostring (_self[kv_name]))
+	end
+
+	return ffi.C.onlineconf_getf (_self[kv_name], _key, _default or 0.0)
+end
+
+--
+-- Получить число с плавающей точкой для параметра
+--
+function __kv_op.pgetf (_self, _default)
+	return _self:getf (_self[pv_name], _default)
+end
+
+--
+-- Получить логическое значение
+--
+function __kv_op.getb (_self, _key, _default)
+	if not _key then
+		error ("gave no key of '" .. tostring (_self[kv_name]))
+	end
+
+	return ffi.C.onlineconf_getb (_self[kv_name], _key, _default or false)
+end
+
+--
+-- Получить логическое значение для параметра
+--
+function __kv_op.pgetb (_self, _default)
+	return _self:getb (_self[pv_name], _default)
+end
+
+--
+-- Получить строку в формате JSON без разбора
+--
+function __kv_op.get_json (_self, _key)
+	if not _key then
+		error ("gave no key of '" .. tostring (_self[kv_name]))
+	end
+
+	if ffi.C.onlineconf_get_json (_self[kv_name], _key, result) == 1 then
+		return ffi.string (result.str, result.len)
+	else
+		return nil
+	end
+end
+
+--
+-- Получить строку в формате JSON без разбора для параметра
+--
+function __kv_op.pget_json (_self, _default)
+	return _self:get_json (_self[pv_name], _default)
+end
+
+--
+-- Варианты для обратной совместимости
+--
+__kv_op.bool     = __kv_op.getb
+__kv_op.json_raw = __kv_op.get_json
 
 --
 -- Функция для доступа к параметрам конфигурации с заданным именем
@@ -338,7 +483,7 @@ function __M_onlineconf.__call_callbacks__ (_name)
 	-- Текущий набор функций для заданной конфигурации
 	--
 	local cbs = __M_onlineconf.callbacks[_name]
-	if cbs == nil then
+	if not cbs then
 		return
 	end
 
