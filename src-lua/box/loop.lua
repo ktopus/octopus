@@ -9,7 +9,7 @@
 --
 -- local sleep = 0.1
 -- local function action (_ushard, _state, _conf)
---     if not _state then
+--     if _state == nil then
 --         _state = initial_state_for_ushard () -- we just entered into ushard
 --     end
 --     local space = _ushard:object_space (_conf.space)
@@ -104,7 +104,7 @@ local function loop (_state, _conf)
 	-- списков состояний и времени ожидания между итерациями по каждому
 	-- шарду
 	--
-	if not _state then
+	if _state == nil then
 		_state = {states = {}, sleeps = {}}
 	end
 
@@ -193,7 +193,7 @@ local function loop (_state, _conf)
 			-- Гарантируем что время ожидания следующего цикла находится в
 			-- диапазоне от 0 до end_sleep
 			--
-			if not sleep or (sleep < 0) or (sleep > end_sleep) then
+			if (sleep == nil) or (sleep < 0) or (sleep > end_sleep) then
 				sleep = end_sleep
 			end
 

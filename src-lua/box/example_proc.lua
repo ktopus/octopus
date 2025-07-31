@@ -51,9 +51,9 @@ user_proc.drop_first_tuple = box.wrap_v1 (function (_u, _n, _bs)
 	-- остановки итераций (true) и сообщение для вывода в лог
 	--
 	local function drop_first_tuple_0 (_u, _n, _bs)
-		assert (_u)
-		assert (_n and (_n >= 0))
-		assert (_bs and (_bs > 0))
+		assert (_u ~= nil)
+		assert ((_n ~= nil) and (_n >= 0))
+		assert ((_bs ~= nil) and (_bs > 0))
 
 		local pk = _u:object_space (_n):index (0)
 
@@ -90,8 +90,8 @@ user_proc.drop_first_tuple = box.wrap_v1 (function (_u, _n, _bs)
 	-- которой явно открываем транзакцию
 	--
 	local function drop_first_tuple_fb (_uversion, _sid, _n, _bs)
-		assert (_n and (_n >= 0))
-		assert (_bs and (_bs > 0))
+		assert ((_n ~= nil) and (_n >= 0))
+		assert ((_bs ~= nil) and (_bs > 0))
 
 		--
 		-- Нить будет работать пока вызываемая функция не вернёт результат
@@ -302,11 +302,11 @@ user_proc.iterator = box.wrap_v1 (function (_u, _n, _key, _lim, _dir, _off)
 	local rs = {}
 
 	_off = tonumber (_off)
-	if not _off then
+	if _off == nil then
 		_off = 0
 	end
 	_lim = tonumber (_lim)
-	if not _lim then
+	if _lim == nil then
 		_lim = 1024
 	end
 
@@ -479,21 +479,21 @@ local function test4_104 (_u)
 
 	for _, v in ipairs (k) do
 		local t = pk:find (v)
-		if t then
+		if t ~= nil then
 			n = n + 1
 		end
 	end
 
 	for _, v in ipairs (k) do
 		local t = ix:find (v, tonumber (v), v)
-		if t then
+		if t ~= nil then
 			n = n + 1
 		end
 	end
 
 	for _, v in ipairs (k) do
 		local t = ix:find (v, tonumber (v))
-		if t then
+		if t ~= nil then
 			n = n + 1
 		end
 	end

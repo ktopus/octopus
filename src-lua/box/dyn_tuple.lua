@@ -119,8 +119,8 @@ local datacast_type_cache = setmetatable ({}, {
 --
 local function tuple2key (_t, _ix)
 	assert (type (_t) == "table")
-	assert (_ix)
-	assert (not _t.__base or (_t.__base == _ix.__base))
+	assert (_ix ~= nil)
+	assert ((_t.__base == nil) or (_t.__base == _ix.__base))
 
 	--
 	-- База для определения индекса поля записи
@@ -600,7 +600,7 @@ end
 -- Функция преобразования tnt_object в указатель на запись
 --
 local function __tuple (_o)
-	assert (_o)
+	assert (_o ~= nil)
 
 	--
 	-- Получаем указатель на внутренние данные записи (после
@@ -645,9 +645,9 @@ local __tuple_const_op = {
 	-- не индекс поля в записи, в счётчик!!!
 	--
 	raw_field = function (_self, _c, _f)
-		assert (_self.data)
+		assert (_self.data ~= nil)
 
-		if not _c then
+		if _c == nil then
 			_c = 0
 		end
 
@@ -669,7 +669,7 @@ local __tuple_const_op = {
 		assert (_self.data)
 
 		_i = tonumber (_i)
-		if not _i then
+		if _i == nil then
 			error ("index of field must be given as a number")
 		end
 
@@ -884,7 +884,7 @@ local __tuple_const_op = {
 	--
 	datacast = function (_self, _ctype, _offt, _len)
 		_offt = tonumber (_offt)
-		if not _offt then
+		if _offt == nil then
 			_offt = 0
 		end
 		if _offt < 0 then
@@ -953,7 +953,7 @@ local __tuple_const_op = {
 		--
 		-- Если версия записи ещё не привязана к данной LUA переменной
 		--
-		if _self.__obj and not _self.__long_living then
+		if (_self.__obj ~= nil) and not _self.__long_living then
 			--
 			-- Указатель на заголовок записи
 			--
@@ -1058,7 +1058,7 @@ local __tuple_const_op = {
 -- Получение следующего поля записи
 --
 local function __tuple_const_next (_t, _i)
-	if not _i then
+	if _i == nil then
 		return _t.__base, _t[_t.__base]
 	end
 	if _i < (_t.cardinality + _t.__base) then
@@ -1115,7 +1115,7 @@ local __tuple_const_mt = {
 -- Функция преобразования tnt_object в LUA-переменную записи версии 1
 --
 function __M.object (_o, _base)
-	if not _o then
+	if _o == nil then
 		return nil
 	end
 
@@ -1160,7 +1160,7 @@ end
 -- Получить данные записи из объекта
 --
 function __M.ctuple (_obj)
-	assert (_obj and _obj.__obj)
+	assert ((_obj ~= nil) and (_obj.__obj ~= nil))
 
 	return _obj:raw_tuple ()
 end

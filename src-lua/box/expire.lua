@@ -428,7 +428,7 @@ local function loop_inner (_u, _key, _conf)
 					-- на которой остановились в этом цикле
 					--
 					newkey = nxt (state)
-					if newkey then
+					if newkey ~= nil then
 						newkey:make_long_living ()
 					end
 				--
@@ -557,13 +557,13 @@ function __M.start (_n, _conf, _uversion)
 	--
 	-- Настраиваем фильтр записей
 	--
-	if not _conf.filter then
-		if not _conf.field then
+	if _conf.filter == nil then
+		if _conf.field == nil then
 			_conf.field = _conf.uversion
 		end
 
 		local period = _conf.period
-		if not period then
+		if period == nil then
 			period = function () return 0 end
 		elseif type (period) == "number" then
 			period = function () return _conf.period end

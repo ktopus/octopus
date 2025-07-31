@@ -11,7 +11,7 @@
 Failed with: {code: 0x2702, message: 'oops
 stack traceback:
 	[C]: in function 'error'
-	mod/box/src-lua/box/example_proc.lua:603: in function 'proc'
+	mod/box/src-lua/box/example_proc.lua:605: in function 'proc'
 	mod/box/src-lua/box.lua:889: in function <mod/box/src-lua/box.lua:865>'}
 # box.select("\u0000\u0000\u0000\u0000", "2")
 [["2", "sleep"]]
