@@ -308,16 +308,23 @@ net_service_influ (net_service* _self, net_ingress* _c)
 	assert (_c);
 
 	//
-	// Если соединение уже находится в списке, то ничего не делаем
-	// иначе добавляем его в конец очереди
+	// Если клиент ещё не отключён от сервиса, то планируем отправку данных
+	// клиенту
 	//
-	if (!_c->link_flush.tqe_prev)
-		TAILQ_INSERT_TAIL (&_self->m_flush, _c, link_flush);
+	if (_c->m_service == _self)
+	{
+		//
+		// Если соединение уже находится в списке, то ничего не делаем
+		// иначе добавляем его в конец очереди
+		//
+		if (!_c->link_flush.tqe_prev)
+			TAILQ_INSERT_TAIL (&_self->m_flush, _c, link_flush);
 
-	//
-	// Запускаем отправку данных в idle фазе обработки событий
-	//
-	ev_idle_start (&_self->m_flush_ev1);
+		//
+		// Запускаем отправку данных в idle фазе обработки событий
+		//
+		ev_idle_start (&_self->m_flush_ev1);
+	}
 }
 
 /**
