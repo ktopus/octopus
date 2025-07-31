@@ -7,6 +7,7 @@
 --
 local ffi = require ("ffi")
 local tbf = require ("tbuf")
+local ipt = require ("iproto")
 
 --
 -- Базовый упаковщик данных (по факту просто динамический буфер для записи,
@@ -518,6 +519,8 @@ local __unpacker_op = {
 	--
 	-- Распаковать строку заданного размера
 	--
+	-- Если n не задан, то строка будет распакована до конца распаковщика
+	--
 	string = function (_self, _n)
 		if _self.haserror == HAS_ERROR then
 			return nil
@@ -563,6 +566,38 @@ local __unpacker_op = {
 	end,
 
 	--
+	-- Прочитать iproto-запрос
+	--
+	-- В отличии от остальных методов чтения данный метод не устанавливает
+	-- признак ошибки, если чтение не удалось и не выбрасывает исключений,
+	-- а просто возвращает nil. В этом случае позиция чтения в буфере не
+	-- смещается
+	--
+	iproto = function (_self)
+		if _self.haserror == HAS_ERROR then
+			return nil
+		end
+
+		return ipt.get (_self.p)
+	end,
+
+	--
+	-- Прочитать iproto-ответ
+	--
+	-- В отличии от остальных методов чтения данный метод не устанавливает
+	-- признак ошибки, если чтение не удалось и не выбрасывает исключений,
+	-- а просто возвращает nil. В этом случае позиция чтения в буфере не
+	-- смещается
+	--
+	iproto_retcode = function (_self)
+		if _self.haserror == HAS_ERROR then
+			return nil
+		end
+
+		return ipt.get_retcode (_self.p)
+	end,
+
+	--
 	-- Пропустить блок данных заданного размера
 	--
 	skip = function (_self, _n)
@@ -576,36 +611,6 @@ local __unpacker_op = {
 		end
 
 		_self:set_error ("error %s at pos %d", result, _self:pos ())
-	end,
-
-	--
-	-- Прочитать заголовок iproto-запроса
-	--
-	-- В отличии от остальных методов чтения данный метод не устанавливает
-	-- признак ошибки, если чтение не удалось и не выбрасывает исключений,
-	-- а просто возвращает nil
-	--
-	iproto = function (_self)
-		if _self.haserror == HAS_ERROR then
-			return nil
-		end
-
-		return _self.p:read_iproto ()
-	end,
-
-	--
-	-- Прочитать заголовок iproto-ответа
-	--
-	-- В отличии от остальных методов чтения данный метод не устанавливает
-	-- признак ошибки, если чтение не удалось и не выбрасывает исключений,
-	-- а просто возвращает nil
-	--
-	iproto_retcode = function (_self)
-		if _self.haserror == HAS_ERROR then
-			return nil
-		end
-
-		return _self.p:read_iproto_retcode ()
 	end,
 
 	--

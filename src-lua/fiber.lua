@@ -151,12 +151,10 @@ __M_fiber.locks = __M_fiber.locks or {}
 -- Захватить заданный ключ с ожиданием его разблокировки
 --
 local function lock (_key)
-	if __M_fiber.locks[_key] == nil then
-		__M_fiber.locks[_key] = {}
-	else
-		table.insert (__M_fiber.locks[_key], __M.current ())
-		__M.yield ()
-	end
+	__M_fiber.locks[_key] = __M_fiber.locks[_key] or {}
+
+	table.insert (__M_fiber.locks[_key], __M.current ())
+	__M.yield ()
 end
 
 --
@@ -165,10 +163,13 @@ end
 --
 local function unlock (_key)
 	local q = __M_fiber.locks[_key]
+	if not q or (#q == 0) then
+		error ("unlock without lock")
+	end
+
+	__M.wake (table.remove (q, 1))
 	if #q == 0 then
 		__M_fiber.locks[_key] = nil
-	else
-		__M.wake (table.remove (q, 1))
 	end
 end
 
@@ -436,7 +437,7 @@ local __loop_mt = {
 --     local fbr = require ("fiber")
 --
 --     local function loop_body (_state, _conf)
---         if _state == nil then
+--         if not _state then
 --             _state = initial_state (_conf)
 --         end
 --         local new_state, time_to_sleep = do_some_action (_state, _conf)
@@ -518,12 +519,12 @@ local __loop_mt = {
 --     fbr.done ("my_loop")
 --
 function __M.loop (_name, _func, _conf)
-	assert (_name)
-	assert (_func)
+	assert (type (_name) == "string")
+	assert (type (_func) == "function")
 
 	local loop = __M_fiber.loops[_name]
-	if loop ~= nil then
-		if _func ~= nil then
+	if loop then
+		if _func then
 			loop:set (_func, _conf)
 		end
 	else
@@ -542,7 +543,7 @@ function __M.done (_name)
 	assert (_name)
 
 	local loop = __M_fiber.loops[_name]
-	if loop ~= nil then
+	if loop then
 		__M_fiber.loops[_name] = nil
 		loop:stop ()
 	end

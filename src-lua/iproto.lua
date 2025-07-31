@@ -304,7 +304,7 @@ local __egress_op = {
 	--
 	send = function (_self, _msg, _sid, _data, _len)
 		local v = ilb.iproto_egress_send (_self, _msg, _sid, _data, _len)
-		if v ~= nil then
+		if v then
 			v = ffi.cast (iproto_ptr_t, v)
 		end
 		return v
@@ -509,7 +509,7 @@ function __M.get (_buf)
 	assert (_buf)
 
 	msg = __M.peek (_buf)
-	if msg ~= nil then
+	if msg then
 		_buf:skip (__M.size (msg))
 	end
 	return msg
@@ -522,7 +522,7 @@ function __M.get_retcode (_buf)
 	assert (_buf)
 
 	msg = __M.peek_retcode (_buf)
-	if msg ~= nil then
+	if msg then
 		_buf:skip (__M.size (msg))
 	end
 	return msg

@@ -88,7 +88,7 @@ local directions = setmetatable ({
 -- преобразование значения _v к нужному типу
 --
 local function packfield (_node, _type, _offt, _v)
-	assert (_node ~= nil)
+	assert (_node)
 
 	--
 	-- Указатель на поле в ключе
@@ -212,7 +212,7 @@ local function __next (_ix)
 	repeat
 		p = ffi.C.luaO_index_iterator_next (_ix.__ptr)
 		o = _ix.__object (_ix.__visible (p, _ix.__ptr), _ix.__base)
-	until (o ~= nil) or (p == nil)
+	until o or not p
 
 	return o
 end
@@ -242,7 +242,7 @@ function __M.offset (_off, _nxt, _ix)
 	local o = nil
 	while _off > 0 do
 		local o = ffi.C.luaO_index_iterator_next (_ix.__ptr)
-		if o == nil then
+		if not o then
 			break
 		end
 		if _ix.__visible (o, _ix.__ptr) then
@@ -295,7 +295,7 @@ local basic_mt = {
 			--
 			-- Если ключ не задан или первый элемент ключа nil
 			--
-			if select ('#', ...) == 0 or select (1, ...) == nil then
+			if (select ('#', ...) == 0) or (select (1, ...) == nil) then
 				ffi.C.luaO_index_iterator_init (_self.__ptr)
 			--
 			-- Если ключ является таблицей, то это должен быть объект
@@ -376,7 +376,7 @@ local hash_mt = {
 		--
 		get = function (_self, _i)
 			local p = ffi.C.luaO_index_get (_self.__ptr, ffi.cast (u32_t, _i))
-			if p == nil then
+			if not p then
 				return nil
 			end
 
@@ -542,7 +542,7 @@ end
 -- Базовый вариант преобразования объекта в LUA-переменную
 --
 local function object (_o, _base)
-	if _o == nil then
+	if not _o then
 		return nil
 	end
 
