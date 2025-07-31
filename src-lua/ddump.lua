@@ -30,7 +30,7 @@ fdisp = {
 			return
 		end
 
-		if dbg.getupvalue (_v, 1) then
+		if dbg.getupvalue (_v, 1) ~= nil then
 			local i = 1
 			while true do
 				local name, upvalue = dbg.getupvalue (_v, i)
@@ -187,7 +187,7 @@ disp = setmetatable({
 
         if ref[value] then write('closure(', ref[value], ')'); return end
 
-        if not dbg.getupvalue (value, 1) then
+        if dbg.getupvalue (value, 1) == nil then
             dumpf(value)
         else
             closure_count = closure_count + 1
@@ -199,7 +199,7 @@ disp = setmetatable({
             local i = 1
             while true do
                 local name, upvalue = dbg.getupvalue(value, i)
-                if not name then break
+                if name == nil then break
                 elseif i ~= 1 then write(',\n') end
 
                 dumpk(name)
@@ -217,7 +217,7 @@ disp = setmetatable({
         end
 
         local meta = dbg.getmetatable(value)
-        if not ref[value] then
+        if ref[value] == nil then
             if meta then
                 write('setmetatable({')
             else
@@ -240,7 +240,7 @@ disp = setmetatable({
             end
             dumpv(meta)
             write(')')
-        elseif ref[value] then
+        elseif ref[value] ~= nil then
             write(')')
         end
 

@@ -163,7 +163,7 @@ end
 --
 local function unlock (_key)
 	local q = __M_fiber.locks[_key]
-	if not q or (#q == 0) then
+	if (q == nil) or (#q == 0) then
 		error ("unlock without lock")
 	end
 
@@ -437,7 +437,7 @@ local __loop_mt = {
 --     local fbr = require ("fiber")
 --
 --     local function loop_body (_state, _conf)
---         if not _state then
+--         if _state == nil then
 --             _state = initial_state (_conf)
 --         end
 --         local new_state, time_to_sleep = do_some_action (_state, _conf)
@@ -520,14 +520,14 @@ local __loop_mt = {
 --
 function __M.loop (_name, _func, _conf)
 	assert (type (_name) == "string")
-	assert (type (_func) == "function")
+	assert ((_func == nil) or (type (_func) == "function"))
 
 	local loop = __M_fiber.loops[_name]
-	if loop then
-		if _func then
+	if loop ~= nil then
+		if _func ~= nil then
 			loop:set (_func, _conf)
 		end
-	else
+	elseif _func ~= nil then
 		loop = setmetatable ({name = _name, func = _func, conf = _conf}, __loop_mt)
 		__M_fiber.loops[_name] = loop
 		loop:run ()
@@ -540,7 +540,7 @@ end
 -- Завершить цикл с удалением из глобальной таблицы
 --
 function __M.done (_name)
-	assert (_name)
+	assert (type (_name) == "string")
 
 	local loop = __M_fiber.loops[_name]
 	if loop then

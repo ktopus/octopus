@@ -304,7 +304,7 @@ local __egress_op = {
 	--
 	send = function (_self, _msg, _sid, _data, _len)
 		local v = ilb.iproto_egress_send (_self, _msg, _sid, _data, _len)
-		if v then
+		if v ~= nil then
 			v = ffi.cast (iproto_ptr_t, v)
 		end
 		return v
@@ -506,10 +506,10 @@ end
 -- Прочитать полный iproto-запрос из буфера
 --
 function __M.get (_buf)
-	assert (_buf)
+	assert (_buf ~= nil)
 
 	msg = __M.peek (_buf)
-	if msg then
+	if msg ~= nil then
 		_buf:skip (__M.size (msg))
 	end
 	return msg
@@ -519,10 +519,10 @@ end
 -- Аналогичная функция для чтения iproto-ответа
 --
 function __M.get_retcode (_buf)
-	assert (_buf)
+	assert (_buf ~= nil)
 
 	msg = __M.peek_retcode (_buf)
-	if msg then
+	if msg ~= nil then
 		_buf:skip (__M.size (msg))
 	end
 	return msg
@@ -533,7 +533,7 @@ end
 -- мусора LUA
 --
 function __M.copy (_msg)
-	assert (_msg)
+	assert (_msg ~= nil)
 
 	local msg = ffi.new (msg_t, _msg.data_len)
 	ffi.copy (msg, _msg, __M.size (_msg))

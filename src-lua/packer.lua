@@ -910,23 +910,23 @@ local __unpacker_op = {
 --
 function unpacker (_ptr, _len)
 	if type (_ptr) == "string" then
-		if not _len or (_len > #_ptr) then
+		if (_len == nil) or (_len > #_ptr) then
 			_len = #_ptr
 		end
 		_ptr = ffi.cast (u8p_t, _ptr)
 	elseif ffi.istype (tbf.tbuf_t, _ptr) then
-		if not _len or (_len > _ptr:len ()) then
+		if (_len == nil) or (_len > _ptr:len ()) then
 			_len = _ptr:len ()
 		end
 		_ptr = _ptr.ptr
 	elseif ffi.istype (iproto_ptr_t, _ptr) then
-		if not _len or (_len > _ptr.data_len) then
+		if (_len == nil) or (_len > _ptr.data_len) then
 			_len = _ptr.data_len
 		end
 		_ptr = _ptr.data
 	elseif ffi.istype (iproto_retcode_ptr_t, _ptr) then
 		local plen = _ptr.data_len - ffi.sizeof (u32_t)
-		if not _len or (_len > plen) then
+		if (_len == nil) or (_len > plen) then
 			_len = plen
 		end
 		_ptr = _ptr.data
