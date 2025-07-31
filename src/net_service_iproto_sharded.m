@@ -361,6 +361,9 @@ net_service_iproto_sharded_preprocess (net_service* _s, net_io* _io)
 			ev_tstamp start = ev_time ();
 #endif
 
+			//
+			// Забираем запрос из буфера
+			//
 			msg = iproto_get (rbuf);
 
 			//

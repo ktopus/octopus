@@ -308,10 +308,10 @@ net_service_influ (net_service* _self, net_ingress* _c)
 	assert (_c);
 
 	//
-	// Если клиент ещё не отключён от сервиса, то планируем отправку данных
-	// клиенту
+	// Если клиент ещё не отключён от сервиса и ему есть что отправлять,
+	// то планируем отправку данных клиенту
 	//
-	if (_c->m_service == _self)
+	if ((_c->m_service == _self) && (net_io_wbuf (_c)->bytes > 0))
 	{
 		//
 		// Если соединение уже находится в списке, то ничего не делаем
@@ -623,8 +623,10 @@ net_service_process (net_service* _self)
 			f = 0;
 			@try
 			{
-				f = (_self->m_preprocess) ? _self->m_preprocess (_self, io) :
-											net_service_preprocess0 (_self, io);
+				if (_self->m_preprocess)
+					f = _self->m_preprocess (_self, io);
+				else
+					f = net_service_preprocess0 (_self, io);
 			}
 			@catch (Error* e)
 			{
