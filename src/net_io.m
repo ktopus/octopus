@@ -390,8 +390,11 @@ net_io_flush (net_io* _io)
 		assert ((_io->m_fd >= 0) && (_io->m_fd == _io->m_ou.fd));
 
 		if (_io->m_wbuf.bytes > 0)
+		{
 			net_io_send (&_io->m_ou, EV_WRITE);
-		net_io_start (_io, EV_WRITE);
+			if (_io->m_wbuf.bytes > 0)
+				net_io_start (_io, EV_WRITE);
+		}
 	}
 
 	else if (_io->m_flags&NET_IO_FLAGS_IO)
