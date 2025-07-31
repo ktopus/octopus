@@ -148,8 +148,8 @@ local __osp_op = {
 		-- Всегда проверяем, что индекс существует, так как он может быть
 		-- удалён уже после кэширования
 		--
-		if (_i == nil) or (_i < 0) or (_i >= maxidx) or (_self.__ptr.index[_i] == nil) then
-			if (_i ~= nil) and (_i >= 0) and (_i < maxidx) then
+		if not _i or (_i < 0) or (_i >= maxidx) or not _self.__ptr.index[_i] then
+			if _i and (_i >= 0) and (_i < maxidx) then
 				_self.__indexes[_i] = nil
 			end
 
@@ -160,7 +160,7 @@ local __osp_op = {
 		-- Если индекс ранее был закэширован и не изменился, то его и
 		-- возвращаем
 		--
-		if (_self.__indexes[_i] ~= nil) and (_self.__indexes[_i].__ptr == _self.__ptr.index[_i]) then
+		if _self.__indexes[_i] and (_self.__indexes[_i].__ptr == _self.__ptr.index[_i]) then
 			return _self.__indexes[_i]
 		end
 
@@ -193,7 +193,7 @@ local __osp_op = {
 			else
 				t = ix:find (k)
 			end
-			if t ~= nil then
+			if t then
 				table.insert (rs, t)
 			end
 		end
@@ -287,7 +287,7 @@ local __ushard_op = {
 		-- параметра n
 		--
 		local osp = ffi.C.object_space_l (_self.__ptr, _n)
-		if osp == nil then
+		if not osp then
 			_self.__spaces[_n] = nil
 			error (string.format ("no such object_space: %s", tostring (_n)))
 		end
@@ -296,7 +296,7 @@ local __ushard_op = {
 		-- Если таблица ранее уже была закэширована и не изменилась, то её
 		-- и возвращаем
 		--
-		if (_self.__spaces[_n] ~= nil) and (_self.__spaces[_n].__ptr == osp) then
+		if _self.__spaces[_n] and (_self.__spaces[_n].__ptr == osp) then
 			return _self.__spaces[_n]
 		end
 
@@ -426,7 +426,7 @@ function __M.ushard (_uversion)
 	-- Определяемся с версией интерфейса к данным
 	--
 	_uversion = tonumber (_uversion)
-	if _uversion == nil then
+	if not _uversion then
 		_uversion = 0
 	end
 	if (_uversion ~= 0) and (_uversion ~= 1) then
@@ -461,7 +461,7 @@ function __M.ushard (_uversion)
 	-- Создаём и возвращаем шард выбранной версии
 	--
 	local cached = ushards[i]
-	if (cached == nil) or (cached.__version ~= version) then
+	if not cached or (cached.__version ~= version) then
 		ushards[i] = setmetatable ({
 							__base    = base,
 							__object  = tpl.object,
@@ -485,7 +485,7 @@ local tss = {}
 local function deprecate (_name)
 	local ts = tss[_name]
 
-	if (ts == nil) or (os.ev_now () > (ts + 60)) then
+	if not ts or (os.ev_now () > (ts + 60)) then
 		say_warn ("box." .. _name .. " is deprecated")
 		tss[_name] = os.ev_now ()
 	end
@@ -583,7 +583,7 @@ function __M.with_named_txn (_uversion, _sid, _name, _cb, ...)
 	-- подтверждения конфигурации
 	--
 	local txn = blb._txn_alloc (_sid, _name)
-	if txn == nil then
+	if not txn then
 		return false, "can't start transaction '" .. _name .. "'"
 	end
 
@@ -593,7 +593,7 @@ function __M.with_named_txn (_uversion, _sid, _name, _cb, ...)
 	-- условии открытии транзакции
 	--
 	local u = __M.ushard (_uversion)
-	if u == nil then
+	if not u then
 		ffi.C.box_rollback (txn)
 		return false, "can't open shard with version " .. _uversion ..
 						" for txn '" .. _name .. "'"

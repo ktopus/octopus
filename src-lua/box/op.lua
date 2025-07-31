@@ -37,7 +37,7 @@ local op = {
 -- к наиболее редким для ускорения упаковки
 --
 local function packfield (_b, _v, _i, _type)
-	if _i == nil then
+	if not _i then
 		_i = "-"
 	end
 
@@ -84,7 +84,7 @@ end
 -- Упаковать параметры операции добавления/замены записи
 --
 local function insert (_osp, _flags, ...)
-	assert (_osp ~= nil)
+	assert (_osp)
 
 	local b = tbf.rwnew ()
 	b:u32 (_osp.n)
@@ -110,9 +110,9 @@ end
 -- Упаковать ключ
 --
 local function packkey (_b, _ix, _key)
-	assert (_b   ~= nil)
-	assert (_ix  ~= nil)
-	assert (_key ~= nil)
+	assert (_b)
+	assert (_ix)
+	assert (_key)
 
 	if type (_key) == "table" then
 		_b:u32 (#_key)
@@ -239,7 +239,7 @@ end
 -- Операция удаления записи
 --
 function __M.delete (_osp, _flags, _key)
-	assert (_osp ~= nil)
+	assert (_osp)
 
 	local b = tbf.rwnew ()
 	b:u32 (_osp.n)
@@ -253,7 +253,7 @@ end
 -- Операция обновления полей записи
 --
 function __M.update (_osp, _flags, _key, ...)
-	assert (_osp ~= nil)
+	assert (_osp)
 
 	local targs = nil
 	local nmops = select ('#', ...)

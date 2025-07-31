@@ -42,14 +42,14 @@ local box = require ("box")
 -- Для эффективности функция написана без использования враппера
 --
 function __M.iterator (_out, _req, _n, _ix, _limit, ...)
-	assert (_out ~= nil)
-	assert (_req ~= nil)
+	assert (_out)
+	assert (_req)
 
 	--
 	-- Проверяем номер таблицы
 	--
 	_n = tonumber (_n)
-	if _n == nil then
+	if not _n then
 		error ("object space must be defined")
 	end
 
@@ -57,7 +57,7 @@ function __M.iterator (_out, _req, _n, _ix, _limit, ...)
 	-- Проверяем номер индекса
 	--
 	_ix = tonumber (_ix)
-	if _ix == nil then
+	if not _ix then
 		error ("index must be defined")
 	end
 
@@ -65,7 +65,7 @@ function __M.iterator (_out, _req, _n, _ix, _limit, ...)
 	-- Устанавливаем ограничение на количество записей
 	--
 	_limit = tonumber (_limit)
-	if (_limit == nil) or (_limit <= 0) then
+	if not _limit or (_limit <= 0) then
 		_limit = 1024
 	end
 
@@ -156,14 +156,14 @@ end
 -- Для эффективности функция написана без использования враппера
 --
 function __M.get_tuples (_out, _req, _n, _ix, _off, _limit)
-	assert (_out ~= nil)
-	assert (_req ~= nil)
+	assert (_out)
+	assert (_req)
 
 	--
 	-- Если не задано, то извлекаем записи из 0-й таблицы
 	--
 	_n = tonumber (_n)
-	if _n == nil then
+	if not _n then
 		_n = 0
 	end
 
@@ -172,7 +172,7 @@ function __M.get_tuples (_out, _req, _n, _ix, _off, _limit)
 	-- ключем
 	--
 	_ix = tonumber (_ix)
-	if _ix == nil then
+	if not _ix then
 		_ix = 0
 	end
 
@@ -180,7 +180,7 @@ function __M.get_tuples (_out, _req, _n, _ix, _off, _limit)
 	-- Если не задано, то начинаем с первой записи
 	--
 	_off = tonumber (_off)
-	if _off == nil then
+	if not _off then
 		_off = 0
 	end
 
@@ -188,7 +188,7 @@ function __M.get_tuples (_out, _req, _n, _ix, _off, _limit)
 	-- Если не задано, то выдаём все записи
 	--
 	_limit = tonumber (_limit)
-	if _limit == nil then
+	if not _limit then
 		_limit = 0
 	end
 
@@ -270,9 +270,9 @@ end
 -- равного размера, не фрагментируя память лишний раз
 --
 local function outkey (_out, _ix, _t)
-	assert (_out ~= nil)
-	assert (_ix ~= nil)
-	assert (_t ~= nil)
+	assert (_out)
+	assert (_ix)
+	assert (_t)
 	assert (_ix.__base == _t.__base)
 
 	--
@@ -363,14 +363,14 @@ end
 -- ключи
 --
 function __M.get_keys (_out, _req, _n, _ix, _off, _limit)
-	assert (_out ~= nil)
-	assert (_req ~= nil)
+	assert (_out)
+	assert (_req)
 
 	--
 	-- Если не задано, то извлекаем ключи из 0-й таблицы
 	--
 	_n = tonumber (_n)
-	if _n == nil then
+	if not _n then
 		_n = 0
 	end
 
@@ -378,7 +378,7 @@ function __M.get_keys (_out, _req, _n, _ix, _off, _limit)
 	-- Если не задано, то извлекаем первичные ключи
 	--
 	_ix = tonumber (_ix)
-	if _ix == nil then
+	if not _ix then
 		_ix = 0
 	end
 
@@ -386,7 +386,7 @@ function __M.get_keys (_out, _req, _n, _ix, _off, _limit)
 	-- Если не задано, то начинаем с первой записи
 	--
 	_off = tonumber (_off)
-	if _off == nil then
+	if not _off then
 		_off = 0
 	end
 
@@ -394,7 +394,7 @@ function __M.get_keys (_out, _req, _n, _ix, _off, _limit)
 	-- Если не задано, то выдаём ключи всех записей
 	--
 	_limit = tonumber (_limit)
-	if _limit == nil then
+	if not _limit then
 		_limit = 0
 	end
 

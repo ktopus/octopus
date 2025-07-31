@@ -9,7 +9,7 @@
 --
 -- local sleep = 0.1
 -- local function action (_ushard, _state, _conf)
---     if _state == nil then
+--     if not _state then
 --         _state = initial_state_for_ushard () -- we just entered into ushard
 --     end
 --     local space = _ushard:object_space (_conf.space)
@@ -104,7 +104,7 @@ local function loop (_state, _conf)
 	-- списков состояний и времени ожидания между итерациями по каждому
 	-- шарду
 	--
-	if _state == nil then
+	if not _state then
 		_state = {states = {}, sleeps = {}}
 	end
 
@@ -193,7 +193,7 @@ local function loop (_state, _conf)
 			-- Гарантируем что время ожидания следующего цикла находится в
 			-- диапазоне от 0 до end_sleep
 			--
-			if (sleep == nil) or (sleep < 0) or (sleep > end_sleep) then
+			if not sleep or (sleep < 0) or (sleep > end_sleep) then
 				sleep = end_sleep
 			end
 
@@ -288,7 +288,7 @@ function __M.start (_conf)
 	-- Распределяем и конфигурируем битовый массив шардов
 	--
 	newconf.shards = nil
-	if (_conf.shards ~= nil) and (#_conf.shards > 0) then
+	if (type (_conf.shards) == "table") and (#_conf.shards > 0) then
 		newconf.shards = ffi.gc (ffi.C.luaT_box_shard_alloc (), ffi.C.free)
 		for _, n in ipairs (_conf.shards) do
 			ffi.C.luaT_box_shard_set (newconf.shards, n, 1)

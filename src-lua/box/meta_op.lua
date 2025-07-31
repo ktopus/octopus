@@ -31,7 +31,7 @@ function meta_truncate (_sid, _n)
 	-- Идентификатор шарда
 	--
 	_sid = tonumber (_sid)
-	if _sid == nil then
+	if not _sid then
 		return "error: shard number is not defined"
 	end
 
@@ -39,7 +39,7 @@ function meta_truncate (_sid, _n)
 	-- Идентификатор таблицы
 	--
 	_n = tonumber (_n)
-	if _n == nil then
+	if not _n then
 		return "error: object space number is not defined"
 	end
 

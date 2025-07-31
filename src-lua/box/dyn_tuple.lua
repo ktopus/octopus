@@ -118,9 +118,9 @@ local datacast_type_cache = setmetatable ({}, {
 -- для таблицы определена то она должна совпадать с базой индекса
 --
 local function tuple2key (_t, _ix)
-	assert ((_t ~= nil) and (type (_t) == 'table'))
-	assert (_ix ~= nil)
-	assert ((not _t.__base) or (_t.__base == _ix.__base))
+	assert (type (_t) == "table")
+	assert (_ix)
+	assert (not _t.__base or (_t.__base == _ix.__base))
 
 	--
 	-- База для определения индекса поля записи
@@ -589,7 +589,7 @@ function __M.tuple (...)
 		return setmetatable ({...}, __tuple_table_mt)
 	end
 
-	if ((first == nil) or (getmetatable (first) ~= nil)) then
+	if (first == nil) or getmetatable (first) then
 		error ("can't mark as tuple nil value or table with metatable")
 	end
 
@@ -600,7 +600,7 @@ end
 -- Функция преобразования tnt_object в указатель на запись
 --
 local function __tuple (_o)
-	assert (_o ~= nil)
+	assert (_o)
 
 	--
 	-- Получаем указатель на внутренние данные записи (после
@@ -645,9 +645,9 @@ local __tuple_const_op = {
 	-- не индекс поля в записи, в счётчик!!!
 	--
 	raw_field = function (_self, _c, _f)
-		assert (_self.data ~= nil)
+		assert (_self.data)
 
-		if _c == nil then
+		if not _c then
 			_c = 0
 		end
 
@@ -666,10 +666,13 @@ local __tuple_const_op = {
 	-- можно было выполнять арифметические действия с указателем
 	--
 	ptrfield = function (_self, _i)
-		assert (_self.data ~= nil)
-		assert (tonumber (_i) ~= nil)
+		assert (_self.data)
 
 		_i = tonumber (_i)
+		if not _i then
+			error ("index of field must be given as a number")
+		end
+
 		local fld = ffi.C.luaT_tuple_field (_self.bsize, _self.cardinality,
 											_self.data, _i - _self.__base, nil)
 
@@ -881,7 +884,7 @@ local __tuple_const_op = {
 	--
 	datacast = function (_self, _ctype, _offt, _len)
 		_offt = tonumber (_offt)
-		if _offt == nil then
+		if not _offt then
 			_offt = 0
 		end
 		if _offt < 0 then
@@ -950,7 +953,7 @@ local __tuple_const_op = {
 		--
 		-- Если версия записи ещё не привязана к данной LUA переменной
 		--
-		if (_self.__obj ~= nil) and (not _self.__long_living) then
+		if _self.__obj and not _self.__long_living then
 			--
 			-- Указатель на заголовок записи
 			--
@@ -1055,7 +1058,7 @@ local __tuple_const_op = {
 -- Получение следующего поля записи
 --
 local function __tuple_const_next (_t, _i)
-	if _i == nil then
+	if not _i then
 		return _t.__base, _t[_t.__base]
 	end
 	if _i < (_t.cardinality + _t.__base) then
@@ -1112,7 +1115,7 @@ local __tuple_const_mt = {
 -- Функция преобразования tnt_object в LUA-переменную записи версии 1
 --
 function __M.object (_o, _base)
-	if _o == nil then
+	if not _o then
 		return nil
 	end
 
@@ -1157,7 +1160,7 @@ end
 -- Получить данные записи из объекта
 --
 function __M.ctuple (_obj)
-	assert ((_obj ~= nil) and (_obj.__obj ~= nil))
+	assert (_obj and _obj.__obj)
 
 	return _obj:raw_tuple ()
 end
