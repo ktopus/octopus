@@ -520,6 +520,13 @@ fiber_wake_cancel (struct Fiber* _f)
 	bzero (&_f->link_wake, sizeof (_f->link_wake));
 	--g_wake_list_count;
 
+	//
+	// Если это был последняя нить в очереди, то отключаем быстрый
+	// перезапуск
+	//
+	if (TAILQ_EMPTY (&g_wake_list))
+		ev_idle_stop (&g_wake_up1);
+
 	return true;
 }
 
