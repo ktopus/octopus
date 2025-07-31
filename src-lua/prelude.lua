@@ -128,7 +128,7 @@ function sddump (_v)
 	dmp (_v,
 		function (...)
 			for i = 1, select ('#', ...) do
-				table.insert (msg, (select (i, ...)))
+				table.insert (msg, select (i, ...))
 			end
 		end)
 	__print (table.concat (msg))
