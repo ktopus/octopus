@@ -31,7 +31,7 @@ net_io_close (net_io* _io)
 
 		net_io_stop (_io, EV_READ|EV_WRITE);
 		close (_io->m_fd);
-		_io->m_in.fd = _io->m_ou.fd = -1;
+		_io->m_fd = _io->m_in.fd = _io->m_ou.fd = -1;
 	}
 
 	else if (_io->m_flags&NET_IO_FLAGS_IO)
