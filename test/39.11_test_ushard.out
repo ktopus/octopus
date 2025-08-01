@@ -168,7 +168,7 @@ List of pids
 
 Errors in octopus.log
 =====================
----/net_service_iproto_sharded/23013/worker net_service_iproto_sharded.m:--- [primary] E> net_service_iproto_sharded/postprocess: shard:1 peer:--- code:0x202 reason:remove all followers first from shard:1 at:src/log_io_recovery.m[2732]
+---/net_service_iproto_sharded/23013/worker net_service_iproto_sharded.m:--- [primary] E> net_service_iproto_sharded/postprocess: shard:1 peer:--- code:0x202 reason:remove all followers first from shard:1 at:src/log_io_recovery.m[2730]
 ---/sched net_service_iproto_sharded.m:--- [primary] E> net_service_iproto_sharded/preprocess: shard:1 peer:--- code:0x202 reason:no such shard at:mod/box/box.m[97]
 ---/sched net_service_iproto_sharded.m:--- [primary] E> net_service_iproto_sharded/preprocess: shard:1 peer:--- code:0x202 reason:no such shard at:mod/box/box.m[97]
 
