@@ -60,7 +60,7 @@ init_with_fd:(int)_fd service:(net_service*)_s
 	net_io_setfd (self, _fd);
 	net_service_attach ((m_service = _s), self);
 
-	say_debug ("%s: peer connected: %s", __func__, net_fd_name (net_io_getfd (self)));
+	say_debug ("%s: peer connected to: %s", __func__, net_io_peer (self));
 	return self;
 }
 
@@ -80,7 +80,7 @@ init_with_io:(net_io*)_io service:(net_service*)_s
 	net_io_setio (_io, self);
 	net_service_attach ((m_service = _s), self);
 
-	say_debug ("%s: self connected: io<->io", __func__);
+	say_debug ("%s: self connected to: io<->io", __func__);
 	return self;
 }
 
@@ -106,10 +106,7 @@ close
 	//
 	// Выводим в лог информацию о закрытии соединения
 	//
-	if (net_io_getflags (self)&NET_IO_FLAGS_FD)
-		say_debug ("%s: peer disconnected: %s", __func__, net_fd_name (net_io_getfd (self)));
-	else
-		say_debug ("%s: self disconnected: io<->io", __func__);
+	say_debug ("%s: peer disconnected from: %s", __func__, net_io_peer (self));
 
 	//
 	// Закрываем свою сторону соединения
@@ -311,7 +308,7 @@ net_service_influ (net_service* _self, net_ingress* _c)
 	// Если клиент ещё не отключён от сервиса и ему есть что отправлять,
 	// то планируем отправку данных клиенту
 	//
-	if ((_c->m_service == _self) && (net_io_wbuf (_c)->bytes > 0))
+	if (!net_io_is_closed (_c) && (net_io_wbuf (_c)->bytes > 0))
 	{
 		//
 		// Если соединение уже находится в списке, то ничего не делаем
@@ -447,16 +444,15 @@ net_service_worker (va_list _ap)
 		}
 		@catch (Error* e)
 		{
-			say_error ("%s: %s %s, connection to %s closed", __func__,
-					   self->m_name, [e reason], net_fd_name (net_io_getfd (io)));
-
-			[e release];
+			say_error ("%s: %s %s, connection to %s will be closed", __func__,
+					   self->m_name, [e reason], net_io_peer (io));
 			[io close];
+			[e release];
 		}
 		@catch (...)
 		{
-			say_error ("%s: %s unknown exception, connection to %s closed",
-					   __func__, self->m_name, net_fd_name (net_io_getfd (io)));
+			say_error ("%s: %s unknown exception, connection to %s will be closed",
+					   __func__, self->m_name, net_io_peer (io));
 			[io close];
 		}
 
@@ -630,16 +626,16 @@ net_service_process (net_service* _self)
 			}
 			@catch (Error* e)
 			{
-				say_error ("%s: %s %s, connection to %s closed", __func__,
-						   _self->m_name, [e reason], net_fd_name (net_io_getfd (io)));
+				say_error ("%s: %s %s, connection to %s will be closed", __func__,
+						   _self->m_name, [e reason], net_io_peer (io));
 
 				[e release];
 				[io close];
 			}
 			@catch (...)
 			{
-				say_error ("%s: %s unknown exception, connection to %s closed",
-						   __func__, _self->m_name, net_fd_name (net_io_getfd (io)));
+				say_error ("%s: %s unknown exception, connection to %s will be closed",
+						   __func__, _self->m_name, net_io_peer (io));
 
 				[io close];
 			}
@@ -702,8 +698,8 @@ net_service_process (net_service* _self)
 				else
 				{
 					say_error ("%s: %s preprocess return NET_SERVICE_POSTPROCESS but no "
-							   "workers allowed (%d), connection to %s closed", __func__,
-							   _self->m_name, _self->m_wlimit, net_fd_name (net_io_getfd (io)));
+							   "workers allowed (%d), connection to %s will be closed",
+							   __func__, _self->m_name, _self->m_wlimit, net_io_peer (io));
 					//
 					// Закрываем соединение
 					//
@@ -1034,7 +1030,7 @@ net_service_info (struct tbuf* _out, net_service* _s)
 	{
 		int state = net_io_state (c);
 
-		tbuf_printf (_out, "  - peer: %s" CRLF, net_fd_name (net_io_getfd (c)));
+		tbuf_printf (_out, "  - peer: %s" CRLF, net_io_peer (c));
 		tbuf_printf (_out, "    fd: %i" CRLF, net_io_getfd (c));
 		tbuf_printf (_out, "    state:%s%s%s" CRLF,
 						(state ? " " : ""),

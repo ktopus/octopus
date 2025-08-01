@@ -222,7 +222,7 @@ function __M.new (_name, _get_current)
 	-- Проверяем, что если _get_current задан, то он является функциональным
 	-- объектом
 	--
-	if _get_current and not is_callable (_get_current) then
+	if (_get_current ~= nil) and not is_callable (_get_current) then
 		error ('stat collector get_current should be callable or empty')
 	end
 
@@ -242,7 +242,7 @@ function __M.new (_name, _get_current)
 		-- этот вызов через функцию __get_current__ в заданный функциональный
 		-- объект _get_current
 		--
-		if _get_current then
+		if _get_current ~= nil then
 			sb.base = ffi.C.stat_register_callback (_name, ffi.C.stat_lua_cb, NULL)
 		--
 		-- Если _get_current не задана, то регистрируем блок только с динамическими

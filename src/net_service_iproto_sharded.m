@@ -131,10 +131,11 @@ net_service_iproto_sharded_need_route (const struct net_service_iproto_d* _d,
  * работы исполнителя выбрасывается исключение.
  */
 static net_egress_iproto*
-net_service_iproto_sharded_wait4route (const struct net_service_iproto_d* _d,
+net_service_iproto_sharded_wait4route (net_io* _io, const struct net_service_iproto_d* _d,
 										const struct iproto* _msg)
 {
 	assert (fiber != sched);
+	assert (_io);
 	assert (_d && !(_d->flags&NET_SERVICE_IPROTO_SHARDED_LOCAL));
 	assert (_msg);
 
@@ -162,6 +163,14 @@ net_service_iproto_sharded_wait4route (const struct net_service_iproto_d* _d,
 		// Сообщение можно обработать локально
 		//
 		if (!net_service_iproto_sharded_need_route (_d, _msg))
+			break;
+
+		//
+		// Если соединение-инициатор запроса закрыто, то можно ничего
+		// не ждать и не перенаправлять так как результат уже никому
+		// не интересен
+		//
+		if (net_io_is_closed (_io))
 			break;
 
 		//
@@ -381,14 +390,14 @@ net_service_iproto_sharded_preprocess (net_service* _s, net_io* _io)
 				net_wbuf_cut (wbuf, &mark);
 
 				char at[256];
-				bzero (at, sizeof (at));
+				at[sizeof (at) - 1] = '\0';
 				if ([e file])
 					snprintf (at, sizeof (at) - 1, " at:%s[%d]", [e file], [e line]);
 
 				say_error ("%s/%s: shard:%"PRIu16" peer:%s code:0x%"PRIx32" reason:%s%s%s%s",
 						   [[self class] name], "preprocess", msg->shard_id_full,
-						   net_fd_name (net_io_getfd (_io)), exc_rc (e), [e reason],
-						   at, [e backtrace] ? " backtrace:\n" : "",
+						   net_io_peer (_io), exc_rc (e), [e reason], at,
+						   [e backtrace] ? " backtrace:\n" : "",
 						   [e backtrace] ? [e backtrace] : "");
 				iproto_error (wbuf, msg, exc_rc (e), [e reason]);
 				[e release];
@@ -398,7 +407,7 @@ net_service_iproto_sharded_preprocess (net_service* _s, net_io* _io)
 				net_wbuf_cut (wbuf, &mark);
 
 				say_error ("%s/%s: peer:%s unknown exception", [[self class] name],
-						   "preprocess", net_fd_name (net_io_getfd (_io)));
+						   "preprocess", net_io_peer (_io));
 				iproto_error (wbuf, msg, ERR_CODE_UNKNOWN_ERROR, "unknown exception");
 			}
 
@@ -479,7 +488,8 @@ net_service_iproto_sharded_postprocess (net_service* _s, net_io* _io)
 	//
 	// Функция wait4route гарантирует, что если сообщение больше не
 	// требует пересылки или лидер доступен, то никакой задержки не
-	// будет
+	// будет. Если в процессе ожидания исходное соединение было закрыто,
+	// то ничего дальше обрабатывать не нужно, просто выходим
 	//
 	// Эта часть кода не зависит от шарда, поэтому выполняется вне
 	// его блокировки!
@@ -488,7 +498,7 @@ net_service_iproto_sharded_postprocess (net_service* _s, net_io* _io)
 	{
 		@try
 		{
-			net_egress_iproto* to = net_service_iproto_sharded_wait4route (d, msg);
+			net_egress_iproto* to = net_service_iproto_sharded_wait4route (_io, d, msg);
 			if (to)
 			{
 				if (!net_egress_iproto_send_from (to, (net_ingress_iproto*)_io, d->name,
@@ -498,18 +508,25 @@ net_service_iproto_sharded_postprocess (net_service* _s, net_io* _io)
 				}
 				return;
 			}
+
+			if (net_io_is_closed (_io))
+			{
+				say_warn ("%s: the initial connection is closed, no request "
+						  "processing is needed", __func__);
+				return;
+			}
 		}
 		@catch (Error* e)
 		{
 			char at[256];
-			bzero (at, sizeof (at));
+			at[sizeof (at) - 1] = '\0';
 			if ([e file])
 				snprintf (at, sizeof (at) - 1, " at:%s[%d]", [e file], [e line]);
 
 			say_error ("%s/%s: shard:%"PRIu16" peer:%s code:0x%"PRIx32" reason:%s%s%s%s",
 					   [[self class] name], "postprocess", msg->shard_id_full,
-					   net_fd_name (net_io_getfd (_io)), exc_rc (e), [e reason],
-					   at, [e backtrace] ? " backtrace:\n" : "",
+					   net_io_peer (_io), exc_rc (e), [e reason], at,
+					   [e backtrace] ? " backtrace:\n" : "",
 					   [e backtrace] ? [e backtrace] : "");
 			iproto_error (wbuf, msg, exc_rc (e), [e reason]);
 			[e release];
@@ -518,7 +535,7 @@ net_service_iproto_sharded_postprocess (net_service* _s, net_io* _io)
 		@catch (...)
 		{
 			say_error ("%s/%s: peer:%s unknown exception", [[self class] name],
-					   "postprocess", net_fd_name (net_io_getfd (_io)));
+					   "postprocess", net_io_peer (_io));
 			iproto_error (wbuf, msg, ERR_CODE_UNKNOWN_ERROR, "unknown exception");
 			return;
 		}
@@ -558,8 +575,9 @@ net_service_iproto_sharded_postprocess (net_service* _s, net_io* _io)
 		// Локальный шард может находиться на этапе реконфигурации,
 		// поэтому нужно подождать пока реконфигурация завершится
 		//
-		// Если ждать не требуется, то данная функция просто вернёт
-		// true
+		// Если ничего ждать не требуется, то данная функция просто
+		// вернёт true. То, что ожидания не требуется не значит, что
+		// запрос может быть выполнен
 		//
 		if (!rcvr_wait4alter (msg->shard_id, d->flags&NET_SERVICE_IPROTO_SHARDED_WLOCK))
 		{
@@ -595,8 +613,8 @@ net_service_iproto_sharded_postprocess (net_service* _s, net_io* _io)
 
 		say_error ("%s/%s: shard:%"PRIu16" peer:%s code:0x%"PRIx32" reason:%s%s%s%s",
 				   [[self class] name], "postprocess", msg->shard_id_full,
-				   net_fd_name (net_io_getfd (_io)), exc_rc (e), [e reason],
-				   at, [e backtrace] ? " backtrace:\n" : "",
+				   net_io_peer (_io), exc_rc (e), [e reason], at,
+				   [e backtrace] ? " backtrace:\n" : "",
 				   [e backtrace] ? [e backtrace] : "");
 		iproto_error (wbuf, msg, exc_rc (e), [e reason]);
 		[e release];
@@ -604,7 +622,7 @@ net_service_iproto_sharded_postprocess (net_service* _s, net_io* _io)
 	@catch (...)
 	{
 		say_error ("%s/%s: peer:%s unknown exception", [[self class] name],
-				   "postprocess", net_fd_name (net_io_getfd (_io)));
+				   "postprocess", net_io_peer (_io));
 		iproto_error (wbuf, msg, ERR_CODE_UNKNOWN_ERROR, "unknown exception");
 	}
 	net_wbuf_destroy (&twb);

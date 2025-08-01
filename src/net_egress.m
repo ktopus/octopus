@@ -219,7 +219,7 @@ net_egress_ready_fd (ev_io* _ev, int _events _unused_)
 	//
 	net_egress_close (self, false);
 
-	say_info ("%s: connected to: %s", __func__, net_fd_name (net_io_getfd (self)));
+	say_info ("%s: connected to: %s", __func__, net_io_peer (self));
 }
 
 -(id)

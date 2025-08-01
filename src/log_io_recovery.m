@@ -276,8 +276,7 @@ rcvr_route_info (struct tbuf* _out, u16 _sid, u8 _ind)
 		//
 		else
 			tbuf_printf (_out, "%sproxy: 'UPDATE'"CRLF, ind);
-		tbuf_printf (_out, "%sproxy_to: '%s'"CRLF, ind,
-					 net_fd_name (net_io_getfd (rcvr_leader (_sid))));
+		tbuf_printf (_out, "%sproxy_to: '%s'"CRLF, ind, net_io_peer (rcvr_leader (_sid)));
 	}
 	//
 	// В случае проблем с лидером все запросы обрабатываем локально, даже если
@@ -293,8 +292,7 @@ rcvr_route_info (struct tbuf* _out, u16 _sid, u8 _ind)
 		if (rcvr_leader (_sid))
 		{
 			tbuf_printf (_out, "%sproxy: 'STALE'"CRLF, ind);
-			tbuf_printf (_out, "%sproxy_to: '%s'"CRLF, ind,
-						 net_fd_name (net_io_getfd (rcvr_leader (_sid))));
+			tbuf_printf (_out, "%sproxy_to: '%s'"CRLF, ind, net_io_peer (rcvr_leader (_sid)));
 		}
 		else
 		{

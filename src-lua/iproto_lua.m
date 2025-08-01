@@ -308,8 +308,7 @@ luaO_iproto_egress_peername (struct luaO_iproto_egress* _e)
 {
 	assert (_e);
 
-	return (_e->peer && (net_io_getfd (_e->peer) >= 0)) ?
-				net_fd_name (net_io_getfd (_e->peer)) : "not connected";
+	return _e->peer ? net_io_peer (_e->peer) : "not connected";
 }
 
 uint32_t

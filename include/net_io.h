@@ -250,4 +250,17 @@ int net_io_state (net_io* _io);
  */
 void net_io_flush (net_io* _io);
 
+/**
+ * @brief Текстовое описание соединения
+ */
+const char* net_io_peer (net_io* _io);
+
+/**
+ * @brief Является ли соединение закрытым
+ *
+ * Такая проверка иногда нужна чтобы не ждать наступления каких-то
+ * событий когда инициатору это уже не интересно.
+ */
+bool net_io_is_closed (net_io* _io);
+
 #endif

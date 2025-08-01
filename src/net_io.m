@@ -92,9 +92,9 @@ net_io_recv (ev_io* _ev, int _events _unused_)
 	if (((r < 0) && (errno != EINTR) && (errno != EAGAIN) && (errno != EWOULDBLOCK)) || (r == 0) || !rcvd)
 	{
 		if (r < 0)
-			say_syswarn ("%s: recv from %s (%i) failed", __func__, net_fd_name (io->m_fd), io->m_fd);
+			say_syswarn ("%s: recv from %s failed", __func__, net_io_peer (io));
 		else if (r == 0)
-			say_debug ("%s: connection closed by peer: %s", __func__, net_fd_name (io->m_fd));
+			say_debug ("%s: connection closed by peer: %s", __func__, net_io_peer (io));
 
 		//
 		// close может удалить объект
@@ -137,9 +137,9 @@ net_io_send (ev_io* _ev, int _events _unused_)
 	if (((r < 0) && (errno != EINTR) && (errno != EAGAIN) && (errno != EWOULDBLOCK)) || (r == 0) || !sndd)
 	{
 		if (r < 0)
-			say_syswarn ("%s: send to %s (%i) failed", __func__, net_fd_name (io->m_fd), io->m_fd);
+			say_syswarn ("%s: send to %s failed", __func__, net_io_peer (io));
 		else if (r == 0)
-			say_warn ("%s: connection closed by peer: %s", __func__, net_fd_name (io->m_fd));
+			say_warn ("%s: connection closed by peer: %s", __func__, net_io_peer (io));
 
 		//
 		// close может удалить объект, поэтому здесь надо обработчик
@@ -452,6 +452,31 @@ net_io_flush (net_io* _io)
 			}
 		}
 	}
+}
+
+const char*
+net_io_peer (net_io* _io)
+{
+	assert (_io);
+
+	if (net_io_is_closed (_io))
+		return "closed";
+
+	if (net_io_getflags (_io)&NET_IO_FLAGS_IO)
+		return "io<->io";
+
+	if (net_io_getfd (_io) < 0)
+		return "not connected";
+
+	return net_fd_name (net_io_getfd (_io));
+}
+
+bool
+net_io_is_closed (net_io* _io)
+{
+	assert (_io);
+
+	return (_io->m_flags == 0);
 }
 @end
 

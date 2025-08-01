@@ -102,7 +102,7 @@ net_egress_iproto_resolve (net_egress_iproto* _self, struct iproto* _msg)
 	if (!future)
 	{
 		say_warn ("%s: martian reply from peer:%s op:0x%x sync:%u", __func__,
-				  net_fd_name (net_io_getfd (_self)), _msg->msg_code, _msg->sync);
+				  net_io_peer (_self), _msg->msg_code, _msg->sync);
 		return;
 	}
 
@@ -113,8 +113,8 @@ net_egress_iproto_resolve (net_egress_iproto* _self, struct iproto* _msg)
 	//
 	if (future->to != _self)
 		say_error ("%s: unexpected reply from peer:%s, sync:%u is expected "
-				   "to come from peer:%s", __func__, net_fd_name (net_io_getfd (_self)),
-				   _msg->sync, net_fd_name (net_io_getfd (future->to)));
+				   "to come from peer:%s", __func__, net_io_peer (_self),
+				   _msg->sync, net_io_peer (future->to));
 
 	//
 	// Если для соединения установлен признак проверки кода ответа
@@ -133,9 +133,8 @@ net_egress_iproto_resolve (net_egress_iproto* _self, struct iproto* _msg)
 		{
 			if (reply->ret_code != ERR_CODE_OK)
 				say_warn ("%s: error from peer:%s op:0x%x sync:%u 0x%x %.*s", __func__,
-						  net_fd_name (net_io_getfd (_self)), reply->msg_code, reply->sync,
-						  reply->ret_code, (int)(reply->data_len - sizeof (reply->ret_code)),
-						  reply->data);
+						  net_io_peer (_self), reply->msg_code, reply->sync, reply->ret_code,
+						  (int)(reply->data_len - sizeof (reply->ret_code)), reply->data);
 		}
 		//
 		// Иначе сообщаем от отсутствии retcode в ответе
@@ -143,7 +142,7 @@ net_egress_iproto_resolve (net_egress_iproto* _self, struct iproto* _msg)
 		else
 		{
 			say_warn ("%s: no retcode received from peer:%s op:0x%x sync:%u 0x%x %.*s",
-					  __func__, net_fd_name (net_io_getfd (_self)), reply->msg_code, reply->sync,
+					  __func__, net_io_peer (_self), reply->msg_code, reply->sync,
 					  reply->ret_code, (int)(reply->data_len - sizeof (reply->ret_code)),
 					  reply->data);
 		}
@@ -229,12 +228,13 @@ net_egress_iproto_resolve (net_egress_iproto* _self, struct iproto* _msg)
 
 		//
 		// Данный ответ никто не ждёт либо уже либо изначально. В
-		// любом случае удаляем дескриптор
+		// любом случае удаляем дескриптор. Обращаться к полям
+		// future:from или future:{mbox, msg} нельзя, так как они
+		// уже недействительны
 		//
 		case IPROTO_FUTURE_ORPHAN:
 			say_warn ("orphan reply from peer:%s op:0x%x sync:%u",
-					  net_fd_name (net_io_getfd (_self)), _msg->msg_code,
-					  _msg->sync);
+					  net_io_peer (_self), _msg->msg_code, _msg->sync);
 		case IPROTO_FUTURE_BLACKHOLE:
 			iproto_future_free (future);
 			break;

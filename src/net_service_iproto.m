@@ -113,7 +113,7 @@ net_ingress_iproto_received (net_io* _io, ssize_t _r)
 	{
 		say_warn ("%s: input buffer overflow %i (%i), temporarely stop "
 				  "receiving data from %s", __func__, tbuf_len (rbuf),
-				  cfg.input_high_watermark, net_fd_name (net_io_getfd (_io)));
+				  cfg.input_high_watermark, net_io_peer (_io));
 		net_io_stop (_io, EV_READ);
 	}
 
@@ -144,7 +144,7 @@ net_ingress_iproto_sended (net_io* _io, ssize_t _r)
 	{
 		say_warn ("%s: output buffer overflow %zu (%i), temporarely stop "
 				  "receiving data from %s", __func__, wbuf->bytes,
-				  cfg.output_high_watermark, net_fd_name (net_io_getfd (_io)));
+				  cfg.output_high_watermark, net_io_peer (_io));
 		net_io_stop (_io, EV_READ);
 	}
 
@@ -160,8 +160,7 @@ net_ingress_iproto_sended (net_io* _io, ssize_t _r)
 		// о возобовлении того, что и так работает
 		//
 		if (!(net_io_state (_io)&EV_READ))
-			say_info ("%s: start receiving data from %s", __func__,
-					  net_fd_name (net_io_getfd (_io)));
+			say_info ("%s: start receiving data from %s", __func__, net_io_peer (_io));
 		net_io_start (_io, EV_READ);
 	}
 
@@ -695,7 +694,7 @@ net_service_iproto_msg_is_valid (net_io* _io)
 		{
 			say_warn ("%s: incoming message exceed input buffer size limit %"PRIu32
 					  " (%d), close connection from %s", __func__, iproto_size (head),
-					  cfg.input_high_watermark, net_fd_name (net_io_getfd (_io)));
+					  cfg.input_high_watermark, net_io_peer (_io));
 			[_io close];
 			return false;
 		}
@@ -707,8 +706,7 @@ net_service_iproto_msg_is_valid (net_io* _io)
 		if (head->shard_id_translated)
 		{
 			say_warn ("%s: incoming message has shard translated bit set, "
-					  "close connection from %s", __func__,
-					  net_fd_name (net_io_getfd (_io)));
+					  "close connection from %s", __func__, net_io_peer (_io));
 			[_io close];
 			return false;
 		}
@@ -721,7 +719,7 @@ net_service_iproto_msg_is_valid (net_io* _io)
 		{
 			say_warn ("%s: incoming message exceeded shard limit %"PRIu16
 					  " (%d), close connection from %s", __func__, head->shard_id,
-					  MAX_SHARDS, net_fd_name (net_io_getfd (_io)));
+					  MAX_SHARDS, net_io_peer (_io));
 			[_io close];
 			return false;
 		}
