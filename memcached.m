@@ -5808,11 +5808,13 @@ memcached_config_reload (const char* _name)
 			//
 			net_service_state_set (g_mc_services[i], memcached_cfg2tnt (config), (void*)object_decr_ref);
 			//
-			// Статистика в целом по мемкэшу всегда привязана к его имени
+			// Статистика в целом по мемкэшу всегда привязана к его имени и
+			// находится под общим префиксом apps.memcached.*
 			//
 			{
-				char buf[10 + 16 + 1];
-				snprintf (buf, sizeof (buf), "memcached.%s", config->name);
+				char buf[15 + 16 + 1];
+				buf[sizeof (buf) - 1] = '\0';
+				snprintf (buf, sizeof (buf) - 1, "apps.memcached.%s", config->name);
 				config->statbase = stat_register_any (buf, memcached_stats_cb, g_mc_services[i],
 													  g_memcached_statnames, nelem (g_memcached_statnames));
 			}
