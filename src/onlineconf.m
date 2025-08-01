@@ -413,23 +413,25 @@ onlineconf_ckv_open (const char* _path, enum ckv_kind _kind)
 	assert (_path);
 
 	//
-	// Открываем и загружаем файл
-	//
-	struct ckv* new = ckv_open (_path, _kind, CKV_MMAP_MALLOC_ON_FAIL, ckv_errcb, NULL);
-	if (!new)
-		return NULL;
-
-	//
 	// Проверяем возможность получить текущее состояние загруженного
-	// файла. Если это невозможно, то считаем файл незагруженным
+	// файла. Если это невозможно, то считаем файл незагруженным.
+	// Делаем эту проверку до загрузки файла так как всё равно её
+	// придётся делать но если здесь возникнет ошибка то не придётся
+	// грузить и выгружать файл
 	//
 	struct stat newstat;
 	if (stat (_path, &newstat) < 0)
 	{
 		say_syserror ("%s: stat(%s)", __func__, _path);
-		ckv_close (new);
 		return NULL;
 	}
+
+	//
+	// Открываем и загружаем файл
+	//
+	struct ckv* new = ckv_open (_path, _kind, CKV_MMAP_MALLOC_ON_FAIL, ckv_errcb, NULL);
+	if (!new)
+		return NULL;
 
 	//
 	// Если состояние на момент начала загрузки файла отличается от
