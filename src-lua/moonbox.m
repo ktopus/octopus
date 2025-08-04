@@ -1022,57 +1022,9 @@ luaT_box_init ()
 static void
 restore_top (int* _top)
 {
+	assert (_top);
+
 	lua_settop (luaO_getrootL (), *_top);
-}
-
-/**
- * @brief Разместить на стеке виртуальной LUA-машины следующий аргумент
- *        LUA-скрипта, прочитанный из буфера
- */
-static void
-read_push_field (lua_State* _L, struct tbuf* _buf)
-{
-	//
-	// Запоминаем начальное положение указателя на данные в буфере для
-	// восстановления в случае ошибки
-	//
-	void* p = _buf->ptr;
-	@try
-	{
-		//
-		// Читаем размер поля
-		//
-		u32 data_len = read_varint32 (_buf);
-
-		//
-		// Помещаем указатель на аргумент вызова LUA-функции на стек виртуальной
-		// LUA-машины
-		//
-		// Хотя все данные помещаются в виде "строк" на самом деле они могут
-		// представлять собой любые бинарные данные в зависимости от того, как
-		// договорились между собой разработчик LUA-функции и её пользователь.
-		// Поскольку в LUA строка представляет собой произвольный набор байт
-		// вместе с их количеством туда можно запихнуть что угодно
-		//
-		// Единственное надо учитывать, что никаких преобразований данных при
-		// этом не делается и при передаче чисел, если нужна независимость от
-		// архитектуры, то нужно что-то придумывать и со стороны клиента и со
-		// стороны разработчика LUA-функции
-		//
-		lua_pushlstring (_L, read_bytes (_buf, data_len), data_len);
-	}
-	@catch (...)
-	{
-		//
-		// Возвращаем буфер в начальное состояние
-		//
-		_buf->ptr = p;
-
-		//
-		// ... и пробрасываем исключение дальше
-		//
-		@throw;
-	}
 }
 
 void
@@ -1127,18 +1079,7 @@ box_dispatch_lua (struct net_wbuf* _wbuf, const struct iproto* _req)
 		// стек он всегда будет возвращен в начальное состояние и не будет
 		// утечек памяти стека)
 		//
-		int __attribute__((cleanup(restore_top))) top_to_restore = lua_gettop (L);
-
-		//
-		// На вершину стека помещаем функцию трассировки
-		//
-		luaO_pushtraceback (L);
-
-		//
-		// Текущее положение стека с учётом помещённой на него функции
-		// трассировки
-		//
-		int top = lua_gettop (L);
+		int __attribute__((cleanup(restore_top))) top = lua_gettop (L);
 
 		//
 		// При первом вызове кэшируем идентификатор функции-обёртки, через
@@ -1150,6 +1091,11 @@ box_dispatch_lua (struct net_wbuf* _wbuf, const struct iproto* _req)
 			luaO_getglobal (L, "__M_box", "__entry__");
 			g_box_entry_i = luaL_ref (L, LUA_REGISTRYINDEX);
 		}
+
+		//
+		// На вершину стека помещаем функцию трассировки
+		//
+		luaO_pushtraceback (L);
 
 		//
 		// Настраиваем вызов функции-обёртки LUA с передачей ей в качестве
@@ -1172,14 +1118,24 @@ box_dispatch_lua (struct net_wbuf* _wbuf, const struct iproto* _req)
 		//
 		// Размещаем аргументы LUA-функции на стеке виртуальной машины
 		//
-		for (int i = 0; i < nargs; ++i)
-			read_push_field (L, &data);
+		for (u32 i = 0; i < nargs; ++i)
+		{
+			//
+			// Читаем размер аргумента, закодированный как BER
+			//
+			u32 len = read_varint32 (&data);
+
+			//
+			// Помещаем аргумент на стек виртуальной LUA-машины как строку
+			//
+			lua_pushlstring (L, read_bytes (&data, len), len);
+		}
 
 		//
 		// Запускаем LUA-функцию через обёртку __M_box.__entry__. При ошибке
 		// на стеке будет размещено её текстовое описание
 		//
-		if (lua_pcall (L, 3 + nargs, LUA_MULTRET, top) != 0)
+		if (lua_pcall (L, 3 + nargs, LUA_MULTRET, top + 1) != 0)
 			@throw luaO_exc (L);
 	}
 
@@ -1197,7 +1153,6 @@ box_dispatch_lua (struct net_wbuf* _wbuf, const struct iproto* _req)
 	//             работы LUA-функции могло быть и не сделано никаких изменений
 	//             и записывать в журнал ничего не нужно
 	//
-	assert (fiber->txn && (fiber->txn->type == BOX_OP_TXN_TYPE));
 	if (box_submit (container_of (fiber->txn, struct box_txn, txn)) < 0)
 		iproto_raise_fmt (ERR_CODE_UNKNOWN_ERROR, "%.*s error:unable write wal row",
 						  flen, fname);
