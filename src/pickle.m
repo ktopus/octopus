@@ -37,7 +37,7 @@
 void __attribute__((noreturn))
 tbuf_too_short ()
 {
-	@throw [Error with_reason:"tbuf too short"];
+	raise_fast ("tbuf too short");
 }
 
 void
@@ -50,7 +50,7 @@ void
 read_must_end (struct tbuf* _b, const char* _e)
 {
 	if (unlikely (tbuf_len (_b) != 0))
-		@throw [Error with_reason:(_e ?: "tbuf not empty")];
+		raise_fast (_e ?: "tbuf not empty");
 }
 
 u8*
