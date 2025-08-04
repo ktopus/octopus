@@ -1015,6 +1015,60 @@ memcached_config_new (const char* _addr, const char* _name, int _nlen, int _clim
 	return config;
 }
 
+/**
+ * @brief Проверка двух конфигураций на равенство
+ */
+static bool
+memcached_config_eq (struct MC_Config* _c1, struct MC_Config* _c2)
+{
+	assert (_c1);
+	assert (_c2);
+
+	if (_c1 == _c2)
+		return true;
+
+	if (strncmp (_c1->name, _c2->name, field_sizeof (struct MC_Config, name)) != 0)
+		return false;
+
+	if (strncmp (_c1->addr, _c2->addr, field_sizeof (struct MC_Config, addr)) != 0)
+		return false;
+
+	if (_c1->climit != _c2->climit)
+		return false;
+
+	if (_c1->wlimit != _c2->wlimit)
+		return false;
+
+	if (_c1->hashing != _c2->hashing)
+		return false;
+
+	if (_c1->sharding != _c2->sharding)
+		return false;
+
+	if (_c1->onmaster != _c2->onmaster)
+		return false;
+
+	if (_c1->read_only != _c2->read_only)
+		return false;
+
+	if (_c1->leader_only != _c2->leader_only)
+		return false;
+
+	if (_c1->query_all != _c2->query_all)
+		return false;
+
+	if (_c1->scount != _c2->scount)
+		return false;
+
+	if (_c1->scount_all != _c2->scount_all)
+		return false;
+
+	if (memcmp (_c1->sids, _c2->sids, _c1->scount_all*sizeof (u16)) != 0)
+		return false;
+
+	return true;
+}
+
 static bool
 memcached_config_contains (struct MC_Config* _config, u16 _sid)
 {
@@ -1058,12 +1112,10 @@ memcached_config_contains (struct MC_Config* _config, u16 _sid)
 static void
 memcached_services_free ()
 {
-	if (g_mc_services && (g_mc_service_count > 0))
+	for (u16 i = 0; i < g_mc_service_count; ++i)
 	{
-		for (u16 i = 0; i < g_mc_service_count; ++i)
+		if (g_mc_services[i])
 		{
-			assert (g_mc_services[i]);
-
 			//
 			// Отключаем статистику
 			//
@@ -1084,14 +1136,14 @@ memcached_services_free ()
 			//
 			[g_mc_services[i] release];
 		}
-
-		//
-		// Очищаем массив сервисов
-		//
-		free (g_mc_services);
-		g_mc_services      = NULL;
-		g_mc_service_count = 0;
 	}
+
+	//
+	// Очищаем массив сервисов
+	//
+	free (g_mc_services);
+	g_mc_services      = NULL;
+	g_mc_service_count = 0;
 }
 
 /**
@@ -5770,55 +5822,104 @@ memcached_config_reload (const char* _name)
 		g_mc_expire_force        = onlineconf_getf (_name, "expire_force", 30.0);
 
 		//
-		// Останавливаем запущенные сервисы
+		// Распределяем память под новый список сервисов
 		//
-		memcached_services_free ();
+		u16 mc_service_count = mconfigs_n;
+		net_service** mc_services = xcalloc (mc_service_count, sizeof (net_service*));
 
 		//
-		// Распределяем память под указатели на сервисы
+		// Переносим сервисы с неизменившейся конфигурацией в новый список
 		//
-		g_mc_service_count = mconfigs_n;
-		g_mc_services = xmalloc (sizeof (net_service*)*g_mc_service_count);
-
-		//
-		// Запускаем новые сервисы мемкэшей
+		// Это нужно чтобы лишний раз не отключать клиентов от сервисов,
+		// конфигурация которых не изменилась
 		//
 		for (int i = 0; i < mconfigs_n; ++i)
 		{
 			//
-			// Конфигурация мемкэша
+			// Ищем уже запущенный сервис с такой же конфигурацией
 			//
-			struct MC_Config* config = mconfigs[i];
-			//
-			// Захватываем ссылку на конфигурацию (она будет удалена при
-			// удалении сервиса)
-			//
-			object_incr_ref (memcached_cfg2tnt (config));
-
-			//
-			// Запускаем сервис
-			//
-			g_mc_services[i] = [[net_service alloc] init_with_addr:config->addr clients:config->climit workers:config->wlimit];
-			//
-			// Привязываем к сервису обработчик запросов клиентов
-			//
-			net_service_set (g_mc_services[i], NULL, memcached_process);
-			//
-			// Привязываем к сервису конфигурацию
-			//
-			net_service_state_set (g_mc_services[i], memcached_cfg2tnt (config), (void*)object_decr_ref);
-			//
-			// Статистика в целом по мемкэшу всегда привязана к его имени и
-			// находится под общим префиксом apps.memcached.*
-			//
+			for (int j = 0; j < g_mc_service_count; ++j)
 			{
-				char buf[15 + 16 + 1];
-				buf[sizeof (buf) - 1] = '\0';
-				snprintf (buf, sizeof (buf) - 1, "apps.memcached.%s", config->name);
-				config->statbase = stat_register_any (buf, memcached_stats_cb, g_mc_services[i],
-													  g_memcached_statnames, nelem (g_memcached_statnames));
+				if (g_mc_services[j])
+				{
+					//
+					// Если такой сервис найден, то просто переносим его в
+					// новый список. Новая конфигурация при этом будет удалена
+					// при сборке мусора
+					//
+					if (memcached_config_eq (mconfigs[i], memcached_tnt2cfg (net_service_state_get (g_mc_services[j]))))
+					{
+						mc_services[i]   = g_mc_services[j];
+						g_mc_services[j] = NULL;
+						break;
+					}
+				}
 			}
 		}
+
+		//
+		// Останавливаем запущенные сервисы, которые не были перенесены
+		// в новый список и удаляем текущий список сервисов
+		//
+		memcached_services_free ();
+
+		//
+		// Запускаем новые сервисы, которые ещё не были запущены
+		//
+		// Такие сложности с несколькими проходами нужны для того, чтобы
+		// в логах не появлялось ложных сообщений о занятых портах если
+		// на порту, который занимал один сервис запускается другой либо
+		// тот же но с немного изменённой конфигурацией. То есть запуск
+		// новых сервисов выполняем только после остановки ненужных. Таким
+		// образом сообщения в лог о занятых портах действительно сообщают
+		// о каких-то проблемах с общей конфигурацией всей системы
+		//
+		for (int i = 0; i < mconfigs_n; ++i)
+		{
+			if (!mc_services[i])
+			{
+				//
+				// Конфигурация мемкэша
+				//
+				struct MC_Config* config = mconfigs[i];
+
+				//
+				// Захватываем ссылку на конфигурацию (она будет удалена при
+				// удалении сервиса)
+				//
+				object_incr_ref (memcached_cfg2tnt (config));
+
+				//
+				// Запускаем сервис
+				//
+				mc_services[i] = [[net_service alloc] init_with_addr:config->addr clients:config->climit workers:config->wlimit];
+				//
+				// Привязываем к сервису обработчик запросов клиентов
+				//
+				net_service_set (mc_services[i], NULL, memcached_process);
+				//
+				// Привязываем к сервису конфигурацию
+				//
+				net_service_state_set (mc_services[i], memcached_cfg2tnt (config), (void*)object_decr_ref);
+				//
+				// Статистика в целом по мемкэшу всегда привязана к его имени и
+				// находится под общим префиксом apps.memcached.*
+				//
+				{
+					char buf[15 + 16 + 1];
+					buf[sizeof (buf) - 1] = '\0';
+					snprintf (buf, sizeof (buf) - 1, "apps.memcached.%s", config->name);
+					config->statbase = stat_register_any (buf, memcached_stats_cb, mc_services[i],
+														  g_memcached_statnames, nelem (g_memcached_statnames));
+				}
+			}
+		}
+
+		//
+		// Устанавливаем новый список сервисов
+		//
+		g_mc_service_count = mc_service_count;
+		g_mc_services      = mc_services;
 
 		say_info ("%s(%s): done", __func__, _name);
 	}
