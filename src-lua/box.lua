@@ -99,30 +99,28 @@ __M.key = tpl.key
 local box_stat = stat.new ("lua.box")
 
 --
--- Зарегистрировать вызов функции
+-- Зарегистрировать вызов функции с типом вызова и кодом ответа
 --
--- Так же используется для регистрации вызова not_wrapped-функций как в
--- целом, так и по каждой функции в отдельности
---
-local function add_stat_exec_lua (_name)
-	box_stat:add1 (_name)
-end
+local function add_stat_exec_lua (_name, _wrap, _rcode)
+	assert (type (_name) == "string")
 
---
--- Зарегистрировать успешный вызов функции
---
-local function add_stat_exec_lua_ok (_name)
-	box_stat:add1 (_name .. ".ok")
-end
-
---
--- Зарегистрировать вызов функции с заданным кодом ответа
---
-local function add_stat_exec_lua_rcode (_name, _rcode)
-	if (_rcode == 0) then
-		add_stat_exec_lua_ok (_name)
+	if _wrap == nil then
+		_wrap = "direct"
+	elseif _wrap == -1 then
+		_wrap = "NU"
+	elseif _wrap == 0 then
+		_wrap = "v0"
+	elseif _wrap == 1 then
+		_wrap = "v1"
 	else
-		add_stat_exec_lua (_name.. "." .. tostring (_rcode))
+		_wrap = "unknown"
+	end
+
+	_rcode = _rcode or 0
+	if _rcode == 0 then
+		box_stat:add1 (_wrap .. "." .. _name .. ".ok")
+	else
+		box_stat:add1 (_wrap .. "." .. _name .. "." .. tostring (_rcode))
 	end
 end
 
@@ -903,23 +901,36 @@ function __M_box.__entry__ (_name, _out, _req, ...)
 	_req = iproto_ptr_t (_req)
 
 	--
+	-- Результаты вызова функции
+	--
+	local rcode = nil
+	local res   = nil
+
+	--
 	-- Общее число вызовов функции с заданным именем
 	--
-	add_stat_exec_lua (_name)
+	box_stat:add1 (_name)
 
 	--
 	-- Получаем код функции с заданным именем
 	--
 	local proc = fn_cache[_name]
+
 	--
 	-- Версия способа вызова и возврата результата
 	--
 	local wrap = wrapped[proc]
+
 	--
-	-- Если используется версионированный вызов функции
+	-- Если используется неверсионированный вызов функции
 	--
-	if wrap ~= nil then
-		local rcode, res
+	if wrap == nil then
+		proc (_out, _req, ...)
+
+	--
+	-- Иначе используется версионированный вызов функции
+	--
+	else
 		--
 		-- Если используется вызов функции с передачей шарда версии 0 в
 		-- качестве первого параметра
@@ -946,25 +957,16 @@ function __M_box.__entry__ (_name, _out, _req, ...)
 		end
 
 		--
-		-- Общее число вызовов функции с данным кодом ответа
-		--
-		add_stat_exec_lua_rcode (_name, rcode or 0)
-
-		--
 		-- Упаковываем результат в выходной буфер
 		--
 		append (_out, _req, rcode, res)
+	end
 
 	--
-	-- Иначе просто вызваем функцию, которая должна самостоятельно разобрать
-	-- запрос и упаковать ответ в формате iproto-ответа в выходной буфер
+	-- Общее число завершённых вызовов функции в разрезе способов вызова
+	-- и кодов результата
 	--
-	else
-		add_stat_exec_lua ("not_wrapped")
-		add_stat_exec_lua (_name .. ".not_wrapped")
-		proc (_out, _req, ...)
-		add_stat_exec_lua_ok (_name)
-	end
+	add_stat_exec_lua (_name, wrap, rcode)
 end
 
 --
