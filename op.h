@@ -92,7 +92,7 @@ enum txn_state
 #define BOX_OP_TXN_TYPE (2)
 
 /**
- * @brief Транзакция
+ * @brief Транзакция изменения данных
  */
 struct box_txn
 {
