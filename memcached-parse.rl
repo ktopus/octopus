@@ -30,7 +30,7 @@ static const char g_CRLF[] = CRLF;
 /**
  * @brief Длина строки CRLF
  */
-#define g_CRLF_LEN (sizeof (g_CRLF) - 1)
+#define g_CRLF_LEN ((ssize_t)sizeof (g_CRLF) - 1)
 
 /**
  * @brief Конструктор набора параметров команды
