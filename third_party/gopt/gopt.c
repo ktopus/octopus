@@ -308,7 +308,7 @@ void gopt_help(const void *opt_def){
     }
     if (opt->help) {
       const char *help = opt->help;
-      while (strlen(help) > help_width) {
+      while ((int)strlen(help) > help_width) {
 	const char *p = help + help_width;
 	while (p > help && *p != ' ')
 	  p--;
