@@ -28,6 +28,8 @@
 #include <net_service_iproto_sharded.h>
 
 #include <third_party/crc32.h>
+#include <third_party/murmur_hash2.c>
+#include <third_party/murmur_hash3.c>
 
 #include <log_io.h>
 #include <log_io_reader.h>
@@ -960,7 +962,7 @@ memcached_config_new (const char* _addr, const char* _name, int _nlen, int _clim
 {
 	assert (_addr);
 	assert (_name && (_nlen > 0) && (_nlen < (int)field_sizeof (struct MC_Config, name)));
-	assert ((_hashing == 0) || (_hashing == 1));
+	assert ((_hashing == 0) || (_hashing == 1) || (_hashing == 2) || (_hashing == 3));
 	assert ((_sharding == 0) || (_sharding == 1));
 	assert (_onmaster || (_scount > 0));
 	assert (_master < MAX_SHARDS);
@@ -1180,9 +1182,10 @@ static u16
 memcached_config_sidx0 (const struct MC_Config* _config, u16 _klen, const char* _key, u64* _hsh)
 {
 	assert (_config);
-	assert ((_config->hashing == 0) || (_config->hashing == 1));
+	assert ((_config->hashing == 0) || (_config->hashing == 1) || (_config->hashing == 2) || (_config->hashing == 3));
 	assert ((_config->sharding == 0) || (_config->sharding == 1));
 	assert ((_klen > 0) && _key);
+	assert (sizeof (unsigned int) == sizeof (u32));
 
 	switch (_config->hashing)
 	{
@@ -1197,12 +1200,12 @@ memcached_config_sidx0 (const struct MC_Config* _config, u16 _klen, const char* 
 				case 0:
 					return (_config->onmaster) ? hsh%_config->scount : hsh%(_config->scount - 1) + 1;
 
-				default:
+				case 1:
 					return (_config->onmaster) ? sumbur32 (hsh, _config->scount) : sumbur32 (hsh, (_config->scount - 1)) + 1;
 			}
 		}
 
-		default:
+		case 1:
 		{
 			u64 hsh = hash_name (_key, _klen);
 			if (_hsh)
@@ -1213,11 +1216,46 @@ memcached_config_sidx0 (const struct MC_Config* _config, u16 _klen, const char* 
 				case 0:
 					return (_config->onmaster) ? hsh%_config->scount : hsh%(_config->scount - 1) + 1;
 
-				default:
+				case 1:
 					return (_config->onmaster) ? sumbur64 (hsh, _config->scount) : sumbur64 (hsh, (_config->scount - 1)) + 1;
 			}
 		}
+
+		case 2:
+		{
+				u32 hsh = MurmurHash2 ((void*)_key, _klen, 13);
+				if (_hsh)
+					*_hsh = hsh;
+
+				switch (_config->sharding)
+				{
+					case 0:
+						return (_config->onmaster) ? hsh%_config->scount : hsh%(_config->scount - 1) + 1;
+
+					case 1:
+						return (_config->onmaster) ? sumbur32 (hsh, _config->scount) : sumbur32 (hsh, (_config->scount - 1)) + 1;
+				}
+		}
+
+		case 3:
+		{
+				u32 hsh = MurmurHash3 ((void*)_key, _klen, 13);
+				if (_hsh)
+					*_hsh = hsh;
+
+				switch (_config->sharding)
+				{
+					case 0:
+						return (_config->onmaster) ? hsh%_config->scount : hsh%(_config->scount - 1) + 1;
+
+					case 1:
+						return (_config->onmaster) ? sumbur32 (hsh, _config->scount) : sumbur32 (hsh, (_config->scount - 1)) + 1;
+				}
+		}
 	}
+
+	assert (false && "unknown hashing or sharding algorithm");
+	return 0;
 }
 
 /**
@@ -5716,8 +5754,8 @@ memcached_config_reload (const char* _name)
 			//
 			// Грузим и проверяем дополнительные параметры мемкэшей
 			//
-			int hashing = onlineconf_geti (_name, TBUF_PRINTF (&keyname, "%.*s.hashing", namelen, name), 0);
-			if ((hashing != 0) && (hashing != 1))
+			int hashing = onlineconf_geti (_name, TBUF_PRINTF (&keyname, "%.*s.hashing", namelen, name), 3);
+			if ((hashing != 0) && (hashing != 1) && (hashing != 2) && (hashing != 3))
 			{
 				say_error ("%s: invalid %s.%s value %i, break reloading",
 						   __func__, _name, (char*)keyname.ptr, hashing);
