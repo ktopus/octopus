@@ -59,7 +59,7 @@ class RunEnvMemcached < RunEnv
 				# Конфигурируем мемкэш
 				#
 				services memc_test01
-				memc_test01.addr 0.0.0.0:#{memcport}
+				memc_test01.addr #{memcport}
 				memc_test01.hashing 1
 				memc_test01.sharding 0
 				memc_test01.onmaster true

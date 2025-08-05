@@ -647,47 +647,47 @@ Errors in octopus.log
 
 Parse errors in p01/octopus.log
 ===============================
----/net_service/0.0.0.0:11211/worker [primary] W> memcached_parseError: parse failed at: 'add key_1 65536[ ]0 11\r\n' uflags exceeded limit of u16 type
----/net_service/0.0.0.0:11211/worker [primary] W> memcached_parseError: parse failed at: 'v[a]lue 11211\r\n' can't parse command due sytax error
----/net_service/0.0.0.0:11211/worker [primary] W> memcached_parseError: parse failed at: 'add key_1 655350[ ]0 11\r\n' uflags exceeded limit of u16 type
----/net_service/0.0.0.0:11211/worker [primary] W> memcached_parseError: parse failed at: 'v[a]lue 11211\r\n' can't parse command due sytax error
----/net_service/0.0.0.0:11211/worker [primary] W> memcached_parseError: parse failed at: 'add key_1 0 4294967296[ ]11\r\n' exptime exceeded limit of u32 type
----/net_service/0.0.0.0:11211/worker [primary] W> memcached_parseError: parse failed at: 'v[a]lue 11211\r\n' can't parse command due sytax error
----/net_service/0.0.0.0:11211/worker [primary] W> memcached_parseError: parse failed at: 'add key_1 0 42949672950[ ]11\r\n' exptime exceeded limit of u32 type
----/net_service/0.0.0.0:11211/worker [primary] W> memcached_parseError: parse failed at: 'v[a]lue 11211\r\n' can't parse command due sytax error
----/net_service/0.0.0.0:11211/worker [primary] W> memcached_parseError: parse failed at: 'add key_1 65535 4294967295 1844674407370...[\r]\n' value size exceeded limit of u64 type
----/net_service/0.0.0.0:11211/worker [primary] W> memcached_parseError: parse failed at: 'v[a]lue 11211\r\n' can't parse command due sytax error
----/net_service/0.0.0.0:11211/worker [primary] W> memcached_parseError: parse failed at: 'add key_1 65535 4294967295 1844674407370...[\r]\n' value size exceeded limit of u64 type
----/net_service/0.0.0.0:11211/worker [primary] W> memcached_parseError: parse failed at: 'v[a]lue 11211\r\n' can't parse command due sytax error
----/net_service/0.0.0.0:11211/worker [primary] W> memcached_parseError: parse failed at: 'getsid 65536[ ]key_1\r\n' sid exceeded limit of u16 type
----/net_service/0.0.0.0:11211/worker [primary] W> memcached_parseError: parse failed at: 'getsid [-]1 key_1\r\n' can't parse command due sytax error
----/net_service/0.0.0.0:11211/worker [primary] W> memcached_parseError: parse failed at: 'getsid 4096[ ]key_1\r\n' sid value too large
----/net_service/0.0.0.0:11211/worker [primary] W> memcached_parseError: parse failed at: 'a[K]d key_1 0 0 11\r\n' can't parse command due sytax error
----/net_service/0.0.0.0:11211/worker [primary] W> memcached_parseError: parse failed at: 'v[a]lue 11211\r\n' can't parse command due sytax error
----/net_service/0.0.0.0:11211/worker [primary] W> memcached_parseError: parse failed at: 'add key_1 0 11[\r]\n' can't parse command due sytax error
----/net_service/0.0.0.0:11211/worker [primary] W> memcached_parseError: parse failed at: 'v[a]lue 11211\r\n' can't parse command due sytax error
----/net_service/0.0.0.0:11211/worker [primary] W> memcached_parseError: parse failed at: 'add key_1 0 0 0 [1]1\r\n' can't parse command due sytax error
----/net_service/0.0.0.0:11211/worker [primary] W> memcached_parseError: parse failed at: 'v[a]lue 11211\r\n' can't parse command due sytax error
----/net_service/0.0.0.0:11211/worker [primary] W> memcached_parseError: parse failed at: 'add key_1 [a]bc 0 11\r\n' can't parse command due sytax error
----/net_service/0.0.0.0:11211/worker [primary] W> memcached_parseError: parse failed at: 'v[a]lue 11211\r\n' can't parse command due sytax error
----/net_service/0.0.0.0:11211/worker [primary] W> memcached_parseError: parse failed at: 'add key_1 0 [c]ba 11\r\n' can't parse command due sytax error
----/net_service/0.0.0.0:11211/worker [primary] W> memcached_parseError: parse failed at: 'v[a]lue 11211\r\n' can't parse command due sytax error
----/net_service/0.0.0.0:11211/worker [primary] W> memcached_parseError: parse failed at: 'add key_1 0 0 11 no[e]rply\r\n' can't parse command due sytax error
----/net_service/0.0.0.0:11211/worker [primary] W> memcached_parseError: parse failed at: 'v[a]lue 11211\r\n' can't parse command due sytax error
----/net_service/0.0.0.0:11211/worker [primary] W> memcached_parseError: parse failed at: 'add key_1 0 0 7\r\nvalue 1[1]211\r\n' no CRLF found after given amount of bytes
----/net_service/0.0.0.0:11211/worker [primary] W> memcached_parseError: parse failed at: 'add key_1 0 0 15\r\nvalue 11211\r\nge[t] key_1\r\n' no CRLF found after given amount of bytes
----/net_service/0.0.0.0:11211/worker [primary] W> memcached_parseError: parse failed at: 'add key_1 0 0 2097152[\r]\n' value size too large
----/net_service/0.0.0.0:11211/worker [primary] W> memcached_parseError: parse failed at: 'v[a]lue 11211\r\n' can't parse command due sytax error
----/net_service/0.0.0.0:11211/worker [primary] W> memcached_parseError: parse failed at: 'inc[c] key_1 10\r\n' can't parse command due sytax error
----/net_service/0.0.0.0:11211/worker [primary] W> memcached_parseError: parse failed at: 'incr[c] key_1 10\r\n' can't parse command due sytax error
----/net_service/0.0.0.0:11211/worker [primary] W> memcached_parseError: parse failed at: 'inc[ ]key_1 10\r\n' can't parse command due sytax error
----/net_service/0.0.0.0:11211/worker [primary] W> memcached_parseError: parse failed at: 'incr key_1 1[a]bc\r\n' can't parse command due sytax error
----/net_service/0.0.0.0:11211/worker [primary] W> memcached_parseError: parse failed at: 'incr key_1______________________________...[_]____ 10\r\n' key size exceeded limit of 256 bytes
----/net_service/0.0.0.0:11211/worker [primary] W> memcached_parseError: parse failed at: 'get key_1 key_1_________________________...[_]_____' key size exceeded limit of 256 bytes
----/net_service/0.0.0.0:11211/worker [primary] W> memcached_parseError: parse failed at: ' [k]ey_2\r\n' can't parse command due sytax error
----/net_service/0.0.0.0:11211/worker [primary] W> memcached_parseError: parse failed at: 'ver[i]son\r\n' can't parse command due sytax error
----/net_service/0.0.0.0:11211/worker [primary] W> memcached_parseError: parse failed at: '[w]ersion\r\n' can't parse command due sytax error
----/net_service/0.0.0.0:11211/worker [primary] W> memcached_parseError: parse failed at: 'versio[s]\r\n' can't parse command due sytax error
----/net_service/0.0.0.0:11211/worker [primary] W> memcached_inc: can't convert value 18446744073709551616 into u64 type due result overflow
----/net_service/0.0.0.0:11211/worker [primary] W> memcached_inc: can't add 20 to 18446744073709551610 due result overflow
+---/net_service/11211/worker [primary] W> memcached_parseError: parse failed at: 'add key_1 65536[ ]0 11\r\n' uflags exceeded limit of u16 type
+---/net_service/11211/worker [primary] W> memcached_parseError: parse failed at: 'v[a]lue 11211\r\n' can't parse command due sytax error
+---/net_service/11211/worker [primary] W> memcached_parseError: parse failed at: 'add key_1 655350[ ]0 11\r\n' uflags exceeded limit of u16 type
+---/net_service/11211/worker [primary] W> memcached_parseError: parse failed at: 'v[a]lue 11211\r\n' can't parse command due sytax error
+---/net_service/11211/worker [primary] W> memcached_parseError: parse failed at: 'add key_1 0 4294967296[ ]11\r\n' exptime exceeded limit of u32 type
+---/net_service/11211/worker [primary] W> memcached_parseError: parse failed at: 'v[a]lue 11211\r\n' can't parse command due sytax error
+---/net_service/11211/worker [primary] W> memcached_parseError: parse failed at: 'add key_1 0 42949672950[ ]11\r\n' exptime exceeded limit of u32 type
+---/net_service/11211/worker [primary] W> memcached_parseError: parse failed at: 'v[a]lue 11211\r\n' can't parse command due sytax error
+---/net_service/11211/worker [primary] W> memcached_parseError: parse failed at: 'add key_1 65535 4294967295 1844674407370...[\r]\n' value size exceeded limit of u64 type
+---/net_service/11211/worker [primary] W> memcached_parseError: parse failed at: 'v[a]lue 11211\r\n' can't parse command due sytax error
+---/net_service/11211/worker [primary] W> memcached_parseError: parse failed at: 'add key_1 65535 4294967295 1844674407370...[\r]\n' value size exceeded limit of u64 type
+---/net_service/11211/worker [primary] W> memcached_parseError: parse failed at: 'v[a]lue 11211\r\n' can't parse command due sytax error
+---/net_service/11211/worker [primary] W> memcached_parseError: parse failed at: 'getsid 65536[ ]key_1\r\n' sid exceeded limit of u16 type
+---/net_service/11211/worker [primary] W> memcached_parseError: parse failed at: 'getsid [-]1 key_1\r\n' can't parse command due sytax error
+---/net_service/11211/worker [primary] W> memcached_parseError: parse failed at: 'getsid 4096[ ]key_1\r\n' sid value too large
+---/net_service/11211/worker [primary] W> memcached_parseError: parse failed at: 'a[K]d key_1 0 0 11\r\n' can't parse command due sytax error
+---/net_service/11211/worker [primary] W> memcached_parseError: parse failed at: 'v[a]lue 11211\r\n' can't parse command due sytax error
+---/net_service/11211/worker [primary] W> memcached_parseError: parse failed at: 'add key_1 0 11[\r]\n' can't parse command due sytax error
+---/net_service/11211/worker [primary] W> memcached_parseError: parse failed at: 'v[a]lue 11211\r\n' can't parse command due sytax error
+---/net_service/11211/worker [primary] W> memcached_parseError: parse failed at: 'add key_1 0 0 0 [1]1\r\n' can't parse command due sytax error
+---/net_service/11211/worker [primary] W> memcached_parseError: parse failed at: 'v[a]lue 11211\r\n' can't parse command due sytax error
+---/net_service/11211/worker [primary] W> memcached_parseError: parse failed at: 'add key_1 [a]bc 0 11\r\n' can't parse command due sytax error
+---/net_service/11211/worker [primary] W> memcached_parseError: parse failed at: 'v[a]lue 11211\r\n' can't parse command due sytax error
+---/net_service/11211/worker [primary] W> memcached_parseError: parse failed at: 'add key_1 0 [c]ba 11\r\n' can't parse command due sytax error
+---/net_service/11211/worker [primary] W> memcached_parseError: parse failed at: 'v[a]lue 11211\r\n' can't parse command due sytax error
+---/net_service/11211/worker [primary] W> memcached_parseError: parse failed at: 'add key_1 0 0 11 no[e]rply\r\n' can't parse command due sytax error
+---/net_service/11211/worker [primary] W> memcached_parseError: parse failed at: 'v[a]lue 11211\r\n' can't parse command due sytax error
+---/net_service/11211/worker [primary] W> memcached_parseError: parse failed at: 'add key_1 0 0 7\r\nvalue 1[1]211\r\n' no CRLF found after given amount of bytes
+---/net_service/11211/worker [primary] W> memcached_parseError: parse failed at: 'add key_1 0 0 15\r\nvalue 11211\r\nge[t] key_1\r\n' no CRLF found after given amount of bytes
+---/net_service/11211/worker [primary] W> memcached_parseError: parse failed at: 'add key_1 0 0 2097152[\r]\n' value size too large
+---/net_service/11211/worker [primary] W> memcached_parseError: parse failed at: 'v[a]lue 11211\r\n' can't parse command due sytax error
+---/net_service/11211/worker [primary] W> memcached_parseError: parse failed at: 'inc[c] key_1 10\r\n' can't parse command due sytax error
+---/net_service/11211/worker [primary] W> memcached_parseError: parse failed at: 'incr[c] key_1 10\r\n' can't parse command due sytax error
+---/net_service/11211/worker [primary] W> memcached_parseError: parse failed at: 'inc[ ]key_1 10\r\n' can't parse command due sytax error
+---/net_service/11211/worker [primary] W> memcached_parseError: parse failed at: 'incr key_1 1[a]bc\r\n' can't parse command due sytax error
+---/net_service/11211/worker [primary] W> memcached_parseError: parse failed at: 'incr key_1______________________________...[_]____ 10\r\n' key size exceeded limit of 256 bytes
+---/net_service/11211/worker [primary] W> memcached_parseError: parse failed at: 'get key_1 key_1_________________________...[_]_____' key size exceeded limit of 256 bytes
+---/net_service/11211/worker [primary] W> memcached_parseError: parse failed at: ' [k]ey_2\r\n' can't parse command due sytax error
+---/net_service/11211/worker [primary] W> memcached_parseError: parse failed at: 'ver[i]son\r\n' can't parse command due sytax error
+---/net_service/11211/worker [primary] W> memcached_parseError: parse failed at: '[w]ersion\r\n' can't parse command due sytax error
+---/net_service/11211/worker [primary] W> memcached_parseError: parse failed at: 'versio[s]\r\n' can't parse command due sytax error
+---/net_service/11211/worker [primary] W> memcached_inc: can't convert value 18446744073709551616 into u64 type due result overflow
+---/net_service/11211/worker [primary] W> memcached_inc: can't add 20 to 18446744073709551610 due result overflow
 
