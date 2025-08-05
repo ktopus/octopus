@@ -7105,7 +7105,7 @@ submit:(u16)_tag len:(u32)_len data:(const void*)_data
 		// Контрольная сумма сбрасывается не чаще заданного в конфигурации
 		// периода времени и заданного количества записей
 		//
-		if (!m_run_crc_submit && (++m_run_crc_submit_count > cfg.run_crc_count) && (cfg.run_crc_delay < (ev_now () - m_run_crc_submit_ts)))
+		if (!m_run_crc_submit && (++m_run_crc_submit_count > (u32)cfg.run_crc_count) && (cfg.run_crc_delay < (ev_now () - m_run_crc_submit_ts)))
 			fiber_create ("raft/run_crc_submit", raft_run_crc_submit, self, ssn, m_run_crc, (u32)0);
 	}
 

@@ -1377,11 +1377,12 @@ fiber_read (int _fd, void* _buf, ssize_t _size, double _timeout)
 }
 
 ssize_t
-fiber_write (int _fd, const void* _buf, size_t _size, double _timeout)
+fiber_write (int _fd, const void* _buf, ssize_t _size, double _timeout)
 {
 	assert (fiber != sched);
 	assert (fiber && !fiber_is_cancelled (fiber));
 	assert (_fd >= 0);
+	assert (_size > 0);
 
 	//
 	// Время, до которого данные должны быть отправлены
@@ -1531,7 +1532,7 @@ fiber_writev (int _fd, const struct iovec* _iov, int _cnt, double _timeout)
 			// цикл распределения результата. Переходим к очередной
 			// попытке сохранения
 			//
-			if (r < iovp->iov_len)
+			if (r < (ssize_t)iovp->iov_len)
 			{
 				iovp->iov_base += r;
 				iovp->iov_len  -= r;

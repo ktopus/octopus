@@ -1037,7 +1037,7 @@ net_service_info (struct tbuf* _out, net_service* _s)
 						((state&EV_READ) ? "in" : ""),
 						((state&EV_WRITE) ? "out" : ""));
 		tbuf_printf (_out, "    rbuf: %i" CRLF, tbuf_len (net_io_rbuf (c)));
-		tbuf_printf (_out, "    pending_bytes: %zi" CRLF, net_io_wbuf (c)->bytes);
+		tbuf_printf (_out, "    pending_bytes: %d" CRLF, net_io_wbuf (c)->bytes);
 	}
 }
 

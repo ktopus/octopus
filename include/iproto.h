@@ -289,7 +289,7 @@ iproto_peek (struct tbuf* _b)
 	assert (_b);
 
 	int len = tbuf_len (_b);
-	if (len < sizeof (struct iproto))
+	if (len < (int)sizeof (struct iproto))
 		return NULL;
 
 	struct iproto* msg = _b->ptr;

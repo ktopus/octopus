@@ -108,7 +108,7 @@ void stat_lua_cb (int _base, void* _data);
  * Объединение переменных разных блоков не выполняется. Уникальность имён
  * блоков не контролируется.
  */
-int stat_register_any (char const* _bname, stat_cb _cb, void* _cbdata, char const* const* _vnames, size_t _vcount);
+int stat_register_any (char const* _bname, stat_cb _cb, void* _cbdata, char const* const* _vnames, int _vcount);
 
 /**
  * @brief Обёртка для упрощённого создания блока, в котором используется только
@@ -121,7 +121,7 @@ int stat_register_callback (const char* _bname, stat_cb _cb, void* _cbdata);
  *        пользовательская функция и используются и динамические и статические
  *        переменные
  */
-int stat_register_static (const char* _bname, const char* const* _vnames, size_t _vcount);
+int stat_register_static (const char* _bname, const char* const* _vnames, int _vcount);
 
 /**
  * @brief Обёртка для упрощённого создания блока, в котором используются только

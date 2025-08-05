@@ -154,7 +154,7 @@ twl_compact_realloc (void* _old, size_t _nsize)
 		assert (twltree_compact_conf.page_sizes_n != 0);
 
 		twl_compact_slabs = xcalloc (twltree_compact_conf.page_sizes_n, sizeof (*twl_compact_slabs));
-		for (int i = 0; i < twltree_compact_conf.page_sizes_n; ++i)
+		for (u_int32_t i = 0; i < twltree_compact_conf.page_sizes_n; ++i)
 		{
 			slab_cache_init (&twl_compact_slabs[i],
 							 twltree_page_header_size () + sizeof (tnt_ptr)*twltree_compact_conf.page_sizes[i],
@@ -166,7 +166,7 @@ twl_compact_realloc (void* _old, size_t _nsize)
 	// Пытаемся распределить память для страницы в слабах по умолчанию
 	//
 	void* new = NULL;
-	for (int i = 0; i < twltree_compact_conf.page_sizes_n; ++i)
+	for (u_int32_t i = 0; i < twltree_compact_conf.page_sizes_n; ++i)
 	{
 		if (_nsize == twl_compact_slabs[i].item_size)
 		{

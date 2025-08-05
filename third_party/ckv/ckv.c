@@ -424,7 +424,7 @@ ckv_cdb_get(struct ckv *ckv, char const* key, int key_len, struct ckv_str* val, 
 		if (h.a == hash) {
 			char const * stkey = ckv->mem + h.b + 8;
 			read_cdb_pair(ckv->mem + h.b, &kv);
-			if (key_len == kv.a && memcmp(stkey, key, key_len) == 0) {
+			if (key_len == (int)kv.a && memcmp(stkey, key, key_len) == 0) {
 				if (val != NULL) {
 					val->str = stkey + kv.a;
 					val->len = kv.b;

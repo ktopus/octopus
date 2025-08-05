@@ -56,7 +56,7 @@ typedef struct net_wbuf
 	/**
 	 * @brief Общий размер данных в буфере
 	 */
-	size_t bytes;
+	int bytes;
 
 	/**
 	 * @brief Дополнительный контекст, ассоциированный с буфером

@@ -1118,7 +1118,7 @@ stat_info (struct tbuf* _out, u8 _ind, u8 _fmt, const char* _pfx)
 			}
 			else
 			{
-				if ((strlen (sb->name) < pfxlen) || (strncasecmp (_pfx, sb->name, pfxlen) != 0))
+				if (((int)strlen (sb->name) < pfxlen) || (strncasecmp (_pfx, sb->name, pfxlen) != 0))
 					continue;
 			}
 		}
@@ -1176,7 +1176,7 @@ stat_info (struct tbuf* _out, u8 _ind, u8 _fmt, const char* _pfx)
 
 int
 stat_register_any (char const* _bname, stat_cb _cb, void* _cbdata,
-				   char const* const* _vnames, size_t _vcount)
+				   char const* const* _vnames, int _vcount)
 {
 	assert (_bname);
 
@@ -1367,7 +1367,7 @@ stat_register_callback (const char* _bname, stat_cb _cb, void* _cbdata)
 }
 
 int
-stat_register_static (const char* _bname, const char* const* _vnames, size_t _vcount)
+stat_register_static (const char* _bname, const char* const* _vnames, int _vcount)
 {
 	return stat_register_any (_bname, NULL, NULL, _vnames, _vcount);
 }

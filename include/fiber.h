@@ -732,7 +732,7 @@ ssize_t fiber_read (int _fd, void* _buf, ssize_t _size, double _timeout);
  * нитям при ожидании готовности сокета. Поведение и результат аналогичны функции
  * fiber_recv.
  */
-ssize_t fiber_write (int _fd, const void *_buf, size_t _size, double _timeout);
+ssize_t fiber_write (int _fd, const void *_buf, ssize_t _size, double _timeout);
 
 /**
  * @brief Отправка вектора данных в заданный сокет

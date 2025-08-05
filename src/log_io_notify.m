@@ -423,7 +423,7 @@ notify_reload (struct octopus_cfg* _old _unused_, struct octopus_cfg* _new)
 /**
  * @brief Общий размер блока в очереди
  */
-#define BLK_SIZE(_blk) (sizeof (*(_blk)) + *(_blk))
+#define BLK_SIZE(_blk) ((int)(sizeof (*(_blk)) + *(_blk)))
 
 /**
  * @brief Нить отправки блоков из очереди получателям
@@ -583,7 +583,7 @@ block_send_fb (va_list _ap _unused_)
 		//
 		// Блок так или иначе обработан, убираем его из очереди
 		//
-		assert (tbuf_len (&g_block_queue) > sizeof (u32));
+		assert (tbuf_len (&g_block_queue) > (int)sizeof (u32));
 		read_bytes (&g_block_queue, BLK_SIZE ((u32*)g_block_queue.ptr));
 	}
 

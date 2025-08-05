@@ -125,7 +125,7 @@ char* xstrdup(const char* _s);
 #define __offsetof offsetof
 #endif
 
-#define nelem(x)     (sizeof((x))/sizeof((x)[0]))
+#define nelem(x) ((int)(sizeof((x))/sizeof((x)[0])))
 
 #ifndef container_of
 /**

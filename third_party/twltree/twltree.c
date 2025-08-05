@@ -96,7 +96,7 @@ static u_int32_t default_sizes[] = {29, 33, 37, 41, 45, 49, 53, 57};
 #define LARGEST(tt) ((tt)->conf->page_sizes[(tt)->conf->page_sizes_n - 1])
 static inline u_int32_t
 next_size(twltree_t *tt, u_int32_t size, int maybe_resize_first) {
-	int i;
+	u_int32_t i;
 	if (maybe_resize_first && size < SMALLEST(tt) && tt->page_index == NULL) {
 		i = 7;
 		while (i <= size) i *= 2;
@@ -667,7 +667,7 @@ restart:
 		if (r == TWL_OK && replace) {
 			memcpy(TUPITH(tt, s.page, s.pos), tuple_key, tt->sizeof_tuple_key);
 
-			if (s.pos == s.page->n_tuple_keys-1) {
+			if (s.pos == (int32_t)s.page->n_tuple_keys - 1) {
 				/* update key of upper index */
 				free_index_key(tt, s.key);
 				copy_current_index_key_to_upper(tt, s.key, tt->search_index_key->key);
@@ -705,12 +705,12 @@ restart:
 		}
 	}
 
-	if (s.pos != s.page->n_tuple_keys)
+	if (s.pos != (int32_t)s.page->n_tuple_keys)
 		TUPMOVE(tt, s.page, s.pos+1, s.pos, s.page->n_tuple_keys - s.pos);
 
 	memcpy(TUPITH(tt, s.page, s.pos), tuple_key, tt->sizeof_tuple_key);
 
-	if (s.page->right == NULL && s.pos == s.page->n_tuple_keys) {
+	if (s.page->right == NULL && s.pos == (int32_t)s.page->n_tuple_keys) {
 		/* update key of right-most page */
 		free_index_key(tt, s.key);
 		copy_current_index_key_to_upper(tt, s.key, tt->search_index_key->key);
@@ -871,7 +871,7 @@ twltree_delete(twltree_t *tt, void *tuple_key) {
 		return TWL_OK;
 	}
 
-	if (s.pos != s.page->n_tuple_keys - 1) {
+	if (s.pos != (int32_t)s.page->n_tuple_keys - 1) {
 		TUPMOVE(tt, s.page, s.pos, s.pos+1, s.page->n_tuple_keys - s.pos - 1);
 	} else {
 		/* we need to rewrite stored key in inner twltree */

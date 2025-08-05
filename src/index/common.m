@@ -471,8 +471,8 @@ gen_compare (struct index_node* _na, struct index_node* _nb, struct index_conf* 
 	// индекса. Нам нужно минимальное значение
 	//
 	uintptr_t n = MIN ((uintptr_t)_na->obj, (uintptr_t)_nb->obj);
-	if (n > _ic->cardinality)
-		n = _ic->cardinality;
+	if (n > (uintptr_t)_ic->cardinality)
+		n = (uintptr_t)_ic->cardinality;
 
 	//
 	// Сравниваем поля
@@ -498,7 +498,7 @@ gen_compare (struct index_node* _na, struct index_node* _nb, struct index_conf* 
 	// упорядочиваются по cardinality и равны только если равны их
 	// cardinality
 	//
-	if (((uintptr_t)_na->obj < _ic->cardinality) && ((uintptr_t)_nb->obj < _ic->cardinality))
+	if (((uintptr_t)_na->obj < (uintptr_t)_ic->cardinality) && ((uintptr_t)_nb->obj < (uintptr_t)_ic->cardinality))
 		return CMP (_na->obj, _nb->obj);
 
 	//
@@ -529,7 +529,7 @@ gen_compare_with_addr (struct index_node* _na, struct index_node* _nb, struct in
 	// Если объекты не совпадают или один из них является ключом без
 	// привязки к объекту то возвращаем результат сравнения как есть
 	//
-	if (r || ((uintptr_t)_na->obj < _ic->cardinality) || ((uintptr_t)_nb->obj < _ic->cardinality))
+	if (r || ((uintptr_t)_na->obj < (uintptr_t)_ic->cardinality) || ((uintptr_t)_nb->obj < (uintptr_t)_ic->cardinality))
 		return r;
 
 	//

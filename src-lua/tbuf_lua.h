@@ -13,7 +13,7 @@
 /**
  * @brief Инициализация динамического буфера только для чтения
  */
-void luaO_tbuf_roinit (struct tbuf* _b, void* _ptr, size_t _size);
+void luaO_tbuf_roinit (struct tbuf* _b, void* _ptr, int _size);
 
 /**
  * @brief Инициализация динамического буфера

@@ -227,7 +227,7 @@ ssize_t xf_read (XFile* _xf, void* _buf, ssize_t _size, ev_tstamp _timeout);
 /**
  * @brief Записать данные заданного размера из заданного буфера
  */
-ssize_t xf_write (XFile* _xf, const void* _buf, size_t _size, ev_tstamp _timeout);
+ssize_t xf_write (XFile* _xf, const void* _buf, ssize_t _size, ev_tstamp _timeout);
 
 /**
  * @brief Записать данные, заданные в виде вектора

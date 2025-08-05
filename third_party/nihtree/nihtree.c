@@ -727,7 +727,7 @@ simulate(nihnode_t* node, int pos, int size_max, struct reorg_action acts[1]) {
 	if ((node->height > 1 || !child->leaf.last_op_delete) && child_cnt >= size_max/2-1 && child_cnt < size_max)
 		return 0;
 
-	uint32_t sum = 0;
+	int      sum = 0;
 	uint32_t sizes[5];
 	int opos = pos - offset;
 	int j, l, r;
@@ -735,11 +735,11 @@ simulate(nihnode_t* node, int pos, int size_max, struct reorg_action acts[1]) {
 		sizes[j] = node->children[offset+j]->common.cnt;
 		sum += sizes[j];
 	}
-	if (opos > 0 && sizes[opos-1] + child_cnt <= size_max - 2) {
+	if (opos > 0 && (int)sizes[opos-1] + child_cnt <= size_max - 2) {
 		acts[0].act = RA_JOIN;
 		acts[0].pos = pos-1;
 		return 1;
-	} else if (opos < n-1 && sizes[opos+1] + child_cnt <= size_max - 2) {
+	} else if (opos < n-1 && (int)sizes[opos+1] + child_cnt <= size_max - 2) {
 		acts[0].act = RA_JOIN;
 		acts[0].pos = pos;
 		return 1;
@@ -752,8 +752,8 @@ simulate(nihnode_t* node, int pos, int size_max, struct reorg_action acts[1]) {
 		return 1;
 	}
 	l = 0; r = n;
-	while (l<opos && sizes[l] >= size_max-2) { sum -= sizes[l]; l++; }
-	while (r>opos+1 && sizes[r-1] >= size_max-2) { sum -= sizes[r-1]; r--; }
+	while (l<opos && (int)sizes[l] >= size_max-2) { sum -= (int)sizes[l]; l++; }
+	while (r>opos+1 && (int)sizes[r-1] >= size_max-2) { sum -= (int)sizes[r-1]; r--; }
 	if (r - l <= 1 && child_cnt < size_max)
 		return 0;
 
@@ -1214,7 +1214,7 @@ nihtree_compact_root_node(nihtree_conf_t* conf, nihnode_t* node) {
 	}
 	if (node->height == 1 && node->cnt == 2) {
 		int maxcapa = conf->leaf_max * 3 / 2;
-		if (node->total < maxcapa - 3) {
+		if ((int)node->total < maxcapa - 3) {
 			int newcapa = nih_flexi_capa(node->total+2, maxcapa);
 			nihleaf_t *newroot = nihleaf_alloc(conf, newcapa);
 			if (newroot == NULL)
@@ -1489,9 +1489,9 @@ nihtree_append_buf(nihtree_t *tt, nihtree_conf_t* conf, void *tuples, uint32_t c
 	ctx.added = 0;
 	if (tt->root == NULL) {
 		uint32_t max_capa = conf->leaf_max * 3 / 2;
-		uint32_t cnt  = !conf->flexi_size ?  conf->leaf_max :
+		uint32_t cnt  = !conf->flexi_size ?  (uint32_t)conf->leaf_max :
 			(ctx.cnt > max_capa ?  max_capa :
-			 nih_flexi_capa(ctx.cnt, max_capa));
+			 (uint32_t)nih_flexi_capa(ctx.cnt, max_capa));
 		nihleaf_t* leaf = nihleaf_alloc(conf, cnt);
 		if (leaf == NULL) return NIH_NOMEMORY;
 		cnt = cnt < ctx.cnt ? cnt : ctx.cnt;

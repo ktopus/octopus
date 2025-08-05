@@ -493,7 +493,7 @@ sptree_walk_cb(sptree_t *t, int (*cb)(void*, void*), void *cb_arg ) {
 typedef struct sptree_iterator {
     sptree_t             *t;
     int                  level;
-    int                  max_depth;
+    spnode_t             max_depth;
     sptree_direction_t	 direction;
     spnode_t             stack[0];
 } sptree_iterator;

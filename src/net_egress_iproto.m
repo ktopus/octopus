@@ -463,7 +463,7 @@ net_egress_iproto_send0 (net_egress_iproto* _self, u16 _wrap, const struct iprot
 	//
 	if (wbuf->bytes > cfg.output_high_watermark)
 	{
-		say_error ("%s: cleanup wbuf %zu (%i) and requests queue", __func__,
+		say_error ("%s: cleanup wbuf %d(%d) and requests queue", __func__,
 				   wbuf->bytes, cfg.output_high_watermark);
 
 		net_egress_iproto_future_cleanup (_self, 0);

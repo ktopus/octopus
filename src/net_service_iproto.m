@@ -142,7 +142,7 @@ net_ingress_iproto_sended (net_io* _io, ssize_t _r)
 	//
 	if (wbuf->bytes > cfg.output_high_watermark)
 	{
-		say_warn ("%s: output buffer overflow %zu (%i), temporarely stop "
+		say_warn ("%s: output buffer overflow %d(%d), temporarely stop "
 				  "receiving data from %s", __func__, wbuf->bytes,
 				  cfg.output_high_watermark, net_io_peer (_io));
 		net_io_stop (_io, EV_READ);
@@ -425,7 +425,7 @@ net_service_iproto_preprocess (net_service* _s, net_io* _io)
 			// Если в буфере остался заголовок следующего сообщения, то его
 			// нужно проверить
 			//
-			return (tbuf_len (rbuf) >= sizeof (struct iproto)) ?
+			return (tbuf_len (rbuf) >= (int)sizeof (struct iproto)) ?
 						NET_SERVICE_PROCESS_AGAIN : 0;
 		}
 
@@ -433,7 +433,7 @@ net_service_iproto_preprocess (net_service* _s, net_io* _io)
 		// Иначе передаём обработку исполнителю
 		//
 		u16 f = NET_SERVICE_POSTPROCESS;
-		if (tbuf_len (rbuf) >= (iproto_size (msg) + (sizeof (struct iproto))))
+		if (tbuf_len (rbuf) >= (iproto_size (msg) + (int)sizeof (struct iproto)))
 			f |= NET_SERVICE_PROCESS_AGAIN;
 		return f;
 	}
@@ -443,7 +443,7 @@ net_service_iproto_preprocess (net_service* _s, net_io* _io)
 	// из буфера
 	//
 	net_service_iproto_unknown (net_io_wbuf (_io), iproto_get (rbuf));
-	return (tbuf_len (rbuf) >= sizeof (struct iproto)) ?
+	return (tbuf_len (rbuf) >= (int)sizeof (struct iproto)) ?
 				NET_SERVICE_PROCESS_AGAIN : 0;
 }
 
@@ -682,7 +682,7 @@ net_service_iproto_msg_is_valid (net_io* _io)
 	// проверяем его валидность. Таким образом защищаемся от клиентов,
 	// которые шлют какой-то мусор
 	//
-	if (tbuf_len (rbuf) >= sizeof (struct iproto))
+	if (tbuf_len (rbuf) >= (int)sizeof (struct iproto))
 	{
 		struct iproto* head = rbuf->ptr;
 

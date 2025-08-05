@@ -391,7 +391,7 @@ _wlog_send (int _fd, const struct _Pack* _packs, size_t _count)
 			// Если размер текущего блока данных меньше или равен размеру
 			// переданных данных
 			//
-			if (iov->iov_len <= r)
+			if ((ssize_t)iov->iov_len <= r)
 			{
 				//
 				// Уменьшаем размер переданных данных на размер блока
@@ -447,7 +447,7 @@ _wlog_pack_size (struct tbuf* _rbuf)
 	//
 	// Если размер буфера недостаточен для хранения заголовка пакета
 	//
-	if (len < sizeof (struct wlog_request))
+	if (len < (int)sizeof (struct wlog_request))
 		return -1;
 
 	//
@@ -458,7 +458,7 @@ _wlog_pack_size (struct tbuf* _rbuf)
 	//
 	// Если пакет не находится в буфере целиком
 	//
-	if (len < req->packet_len)
+	if (len < (int)req->packet_len)
 		return -1;
 
 	//
@@ -968,7 +968,7 @@ _wlog_run (int _parent_fd, int _fd _unused_, void* _wstate, int _len _unused_)
 			//        команд, ведь то, что она не выполнена, пусть даже и не по своей
 			//        вине - это ошибка и её надо обработать в вышестоящем коде!
 			//
-			for (int j = 0; j < packs[i].reply.row_count; ++j)
+			for (u32 j = 0; j < packs[i].reply.row_count; ++j)
 				_wlog_commit_row (wlog, &packs[i].reply, packs[i].rows[j]);
 
 			//
@@ -1305,7 +1305,7 @@ wlog_received (net_io* _io, ssize_t _r)
 		//
 		// Пока в буфере есть полные необработанные ответы
 		//
-		while ((tbuf_len (rbuf) >= sizeof (u32)) && (tbuf_len (rbuf) >= *(u32*)rbuf->ptr))
+		while ((tbuf_len (rbuf) >= (int)sizeof (u32)) && (tbuf_len (rbuf) >= (int)*(u32*)rbuf->ptr))
 		{
 			//
 			// Размер принятого ответа должен соответствовать размеру структуры

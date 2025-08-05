@@ -1224,7 +1224,7 @@ rcvr_is_sids (const char* _what, u32 _wlen)
 {
 	assert (_what && (_wlen > 0));
 
-	for (int i = 0; i < _wlen; ++i)
+	for (int i = 0; i < (int)_wlen; ++i)
 	{
 		if (!isblank (_what[i]) && !isdigit (_what[i]))
 			return false;
@@ -3331,7 +3331,7 @@ rcvr_route_cb (struct net_wbuf* _wbuf, const struct iproto* _req, void* _data _u
 		// Читаем шарды из запроса, пока он не будет исчерпан
 		//
 		bits_setall (req_shard_ids, MAX_SHARDS, false);
-		while (tbuf_len (&req) >= sizeof (u16))
+		while (tbuf_len (&req) >= (int)sizeof (u16))
 		{
 			u16 sid = read_u16 (&req);
 			if (sid >= MAX_SHARDS)

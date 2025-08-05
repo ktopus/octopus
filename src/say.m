@@ -125,7 +125,7 @@ say_level_source(const char *file, int diff)
 {
 	int max = 0;
 	int found = 0;
-	for (int k = 0; k < mh_end(filter); k++) {
+	for (uint32_t k = 0; k < mh_end(filter); k++) {
 		if (!mh_cstr_slot_occupied(filter, k))
 		    continue;
 		struct node *n = mh_cstr_slot(filter, k);
@@ -144,7 +144,7 @@ void
 say_list_sources(void)
 {
 	puts("ALL");
-	for (int k = 0; k < mh_end(filter); k++) {
+	for (uint32_t k = 0; k < mh_end(filter); k++) {
 		if (!mh_cstr_slot_occupied(filter, k))
 		    continue;
 		puts(mh_cstr_slot(filter, k)->key);

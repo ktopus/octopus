@@ -74,15 +74,15 @@ tbuf_alloc(struct palloc_pool *pool)
 }
 
 void
-tbuf_ensure_resize (struct tbuf* _e, size_t _required)
+tbuf_ensure_resize (struct tbuf* _e, int _required)
 {
 	tbuf_assert(_e);
 	assert (_e->pool != NULL); /* attemp to resize fixed size tbuf */
 
-	size_t sze = tbuf_size (_e);
-	size_t len = tbuf_len (_e);
-	size_t req = _required - _e->free;
-	size_t diff = sze/2;
+	int sze = tbuf_size (_e);
+	int len = tbuf_len (_e);
+	int req = _required - _e->free;
+	int diff = sze/2;
 	if (diff < req)
 		diff = req + _required/2;
 
@@ -111,7 +111,7 @@ tbuf_ensure_resize (struct tbuf* _e, size_t _required)
  * выявления не пытаясь сейчас исправить всё.
  */
 int
-tbuf_enough (struct tbuf* _e, size_t _required)
+tbuf_enough (struct tbuf* _e, int _required)
 {
 	//
 	// Не используем логику проверки приращения размера буфера для
@@ -119,7 +119,7 @@ tbuf_enough (struct tbuf* _e, size_t _required)
 	// так как в этом случае tbuf_ensure_resize вызываться не будет
 	// и попытки нарастить буфер так же делаться не будет
 	//
-	if (_required <= _e->free)
+	if (_required <= (int)_e->free)
 		return 1;
 
 	//
@@ -129,9 +129,9 @@ tbuf_enough (struct tbuf* _e, size_t _required)
 	// гарантировать, что tbuf_ensure_resize не упадёт на assert при
 	// вычислении приращения буфера
 	//
-	size_t size = tbuf_size (_e);
-	size_t req = _required - _e->free;
-	size_t diff = size/2;
+	int size = tbuf_size (_e);
+	int req = _required - (int)_e->free;
+	int diff = size/2;
 	if (diff < req)
 		diff = req + _required/2;
 
@@ -139,7 +139,7 @@ tbuf_enough (struct tbuf* _e, size_t _required)
 }
 
 void
-tbuf_willneed (struct tbuf* _b, size_t _required)
+tbuf_willneed (struct tbuf* _b, int _required)
 {
 	assert (tbuf_len (_b) <= tbuf_size (_b));
 
@@ -207,43 +207,44 @@ tbuf_gc(struct palloc_pool* _pool, void* _p)
 }
 
 struct tbuf *
-tbuf_split(struct tbuf *orig, size_t at)
+tbuf_split (struct tbuf* _b, int _at)
 {
-	tbuf_assert(orig);
-	assert(at <= tbuf_len(orig));
+	tbuf_assert (_b);
+	assert(_at <= tbuf_len (_b));
 
-	struct tbuf *h = palloc(orig->pool, sizeof(*h));
-	h->ptr = orig->ptr;
-	h->end = orig->ptr + at;
+	struct tbuf *h = palloc (_b->pool, sizeof (*h));
+	h->ptr  = _b->ptr;
+	h->end  = _b->ptr + _at;
 	h->free = 0;
-	h->pool = orig->pool;
+	h->pool = _b->pool;
 
-	tbuf_ltrim(orig, at);
+	tbuf_ltrim (_b, _at);
 	return h;
 }
 
 void
-tbuf_reset(struct tbuf *b)
+tbuf_reset (struct tbuf* _b)
 {
-	tbuf_assert(b);
-	poison(b->ptr, tbuf_len(b));
-	b->free += tbuf_len(b);
-	b->end = b->ptr;
+	tbuf_assert (_b);
+	poison (_b->ptr, tbuf_len (_b));
+	_b->free += tbuf_len (_b);
+	_b->end = _b->ptr;
 }
 
 void
-tbuf_reset_to(struct tbuf *b, size_t len)
+tbuf_reset_to (struct tbuf *_b, int _len)
 {
-	tbuf_assert(b);
-	size_t oldlen = tbuf_len(b);
-	assert(oldlen >= len);
-	poison(b->ptr + len, oldlen - len);
-	b->free += oldlen - len;
-	b->end = b->ptr + len;
+	tbuf_assert (_b);
+
+	int len = tbuf_len (_b);
+	assert (len >= _len);
+	poison (_b->ptr + _len, len - _len);
+	_b->free += len - _len;
+	_b->end = _b->ptr + _len;
 }
 
 void*
-tbuf_append (struct tbuf* _b, const void* _data, size_t _len)
+tbuf_append (struct tbuf* _b, const void* _data, int _len)
 {
 	tbuf_assert (_b);
 
@@ -287,13 +288,14 @@ tbuf_append (struct tbuf* _b, const void* _data, size_t _len)
 }
 
 void*
-tbuf_expand(struct tbuf *b, size_t len)
+tbuf_expand (struct tbuf* _b, int _len)
 {
-	tbuf_assert(b);
-	tbuf_ensure(b, len);
-	void *res = b->end;
-	b->end += len;
-	b->free -= len;
+	tbuf_assert (_b);
+	tbuf_ensure (_b, _len);
+
+	void* res = _b->end;
+	_b->end  += _len;
+	_b->free -= _len;
 	return res;
 }
 
@@ -307,29 +309,29 @@ tbuf_append_field (struct tbuf* _b, void* _f)
 }
 
 void
-tbuf_ltrim(struct tbuf *b, size_t diff)
+tbuf_ltrim (struct tbuf* _b, int _diff)
 {
-	tbuf_assert(b);
-	assert(diff <= tbuf_len(b));
+	tbuf_assert (_b);
+	assert (_diff <= tbuf_len (_b));
 
-	b->ptr += diff;
+	_b->ptr += _diff;
 }
 
 void
-tbuf_rtrim(struct tbuf *b, size_t diff)
+tbuf_rtrim (struct tbuf* _b, int _diff)
 {
-	tbuf_assert(b);
-	assert(diff <= tbuf_len(b));
+	tbuf_assert (_b);
+	assert(_diff <= tbuf_len (_b));
 
-	b->end -= diff;
-	b->free += diff;
+	_b->end  -= _diff;
+	_b->free += _diff;
 }
 
 void*
 tbuf_vprintf (struct tbuf *_b, const char *_format, va_list _ap)
 {
 	int printed_len;
-	size_t free_len = tbuf_free (_b);
+	int free_len = tbuf_free (_b);
 	va_list ap_copy;
 
 	va_copy (ap_copy, _ap);
@@ -424,7 +426,7 @@ tbuf_to_hex (const struct tbuf* _b, struct palloc_pool* _pool)
 	assert (_b && _pool);
 
 	const unsigned char* data = _b->ptr;
-	size_t len = tbuf_len (_b);
+	int len = tbuf_len (_b);
 
 	char* out = palloc (_pool, len*3 + 1);
 

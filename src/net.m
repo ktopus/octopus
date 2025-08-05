@@ -635,7 +635,8 @@ server_socket (int _type, const struct sockaddr *_saddr)
 		// Раз в 10 секунд выводим сообщение о попытках биндинга
 		//
 		if (((count++)%100) == 0)
-			say_syserror ("%s: can't bind to %s, retry after 1s", __func__, saddr_str);
+			say_syserror ("%s: can't bind to %s, retry every 0.1s", __func__,
+						  saddr_str);
 
 		//
 		// Ждём 0.1 секунды. Больше нельзя, пытаемся захватить порт побыстрее
@@ -643,7 +644,7 @@ server_socket (int _type, const struct sockaddr *_saddr)
 		if (fiber_sleep (0.1) < 0)
 		{
 			assert (fiber_is_cancelled (fiber));
-			say_info ("%s: CANCELLED", __func__);
+			say_info ("%s: wait for binding is cancelled", __func__);
 			return server_socket_close (fd, _saddr, NULL);
 		}
 

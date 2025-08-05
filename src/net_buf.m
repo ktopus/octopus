@@ -788,7 +788,7 @@ net_wbuf_writev (int _fd, struct net_wbuf* _wbuf)
 		//
 		// Общее количество векторов для отправки в массиве
 		//
-		size_t cnt = iove - iovb;
+		ssize_t cnt = iove - iovb;
 
 		//
 		// Начинаем отправку массива векторов
@@ -863,7 +863,7 @@ net_wbuf_writev (int _fd, struct net_wbuf* _wbuf)
 				// цикл распределения результата. Переходим к очередной
 				// попытке отправки следующей части массива векторов
 				//
-				if (r < iovb->iov_len)
+				if (r < (ssize_t)iovb->iov_len)
 				{
 					iovb->iov_base += r;
 					iovb->iov_len  -= r;
@@ -882,7 +882,7 @@ net_wbuf_writev (int _fd, struct net_wbuf* _wbuf)
 		// Количество неотправленных векторов из массива (включая, возможно,
 		// частично отправленный вектор)
 		//
-		size_t ucnt = iove - iovb;
+		ssize_t ucnt = iove - iovb;
 		//
 		// Количество полностью отправленных векторов в списке
 		//
@@ -935,7 +935,7 @@ net_wbuf2buf (struct net_wbuf* _wbuf, struct tbuf* _buf, bool _move)
 	// памяти в буфере
 	//
 	if (!tbuf_enough (_buf, _wbuf->bytes + 1))
-		raise_fmt ("%s: can't write %zu bytes into buf %p", __func__, _wbuf->bytes, _buf);
+		raise_fmt ("%s: can't write %d bytes into buf %p", __func__, _wbuf->bytes, _buf);
 
 	//
 	// Гарантируем наличие достаточного количества свободной памяти в буфере

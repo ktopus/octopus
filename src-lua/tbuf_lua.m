@@ -16,7 +16,7 @@
 #include "tbuf_lua.h"
 
 void
-luaO_tbuf_roinit (struct tbuf* _b, void* _ptr, size_t _size)
+luaO_tbuf_roinit (struct tbuf* _b, void* _ptr, int _size)
 {
 	assert (_b);
 

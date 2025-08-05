@@ -112,10 +112,10 @@ close_all_xcpt(int fdc, ...)
 	if (getrlimit(RLIMIT_NOFILE, &nofile) != 0)
 		nofile.rlim_cur = 10000;
 
-	for (int i = 3; i < nofile.rlim_cur; i++) {
+	for (rlim_t i = 3; i < nofile.rlim_cur; i++) {
 		bool found = false;
 		for (int j = 0; j < fdc; j++) {
-			if (keep[j] == i) {
+			if ((rlim_t)keep[j] == i) {
 				found = true;
 				break;
 			}

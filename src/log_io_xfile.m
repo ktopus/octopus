@@ -704,7 +704,7 @@ xf_read (XFile* _xf, void* _buf, ssize_t _size, ev_tstamp _timeout)
 						//
 						// Если позиция чтения в ядре определяется корректно
 						//
-						if ((r >= 0) && (r <= (sizeof (_xf->m_buf) - used)))
+						if ((r >= 0) && (r <= ((ssize_t)sizeof (_xf->m_buf) - used)))
 							break;
 						//
 						// Позицию с ядром синхронизировать невозможно, lseek
@@ -740,7 +740,7 @@ xf_read (XFile* _xf, void* _buf, ssize_t _size, ev_tstamp _timeout)
 }
 
 ssize_t
-xf_write (XFile* _xf, const void* _buf, size_t _size, ev_tstamp _timeout)
+xf_write (XFile* _xf, const void* _buf, ssize_t _size, ev_tstamp _timeout)
 {
 	assert (_xf);
 	assert (_xf->m_fd >= 0);
@@ -765,7 +765,7 @@ xf_write (XFile* _xf, const void* _buf, size_t _size, ev_tstamp _timeout)
 		//
 		// Если в буфере ещё есть свободное место
 		//
-		if (_xf->m_buf_pos < (_xf->m_buf_beg + sizeof (_xf->m_buf)))
+		if (_xf->m_buf_pos < (_xf->m_buf_beg + (off_t)sizeof (_xf->m_buf)))
 		{
 			//
 			// Количество данных в буфере
@@ -797,7 +797,7 @@ xf_write (XFile* _xf, const void* _buf, size_t _size, ev_tstamp _timeout)
 		// но сначала проверяем не были ли установлены флаги на одном из
 		// предыдущих шагов и если установлены, то больше ничего не делаем
 		//
-		assert ((done < _size) && (_xf->m_buf_pos == (_xf->m_buf_beg + sizeof (_xf->m_buf))));
+		assert ((done < _size) && (_xf->m_buf_pos == (_xf->m_buf_beg + (off_t)sizeof (_xf->m_buf))));
 		if (xf_state (_xf) != 0)
 			break;
 
@@ -846,7 +846,7 @@ xf_writev (XFile* _xf, const struct iovec* _iov, int _cnt, ev_tstamp _timeout)
 		{
 			ssize_t r = xf_write (_xf, _iov[i].iov_base, _iov[i].iov_len, _timeout);
 			done += r;
-			if (r != _iov[i].iov_len)
+			if (r != (ssize_t)_iov[i].iov_len)
 				break;
 		}
 	}

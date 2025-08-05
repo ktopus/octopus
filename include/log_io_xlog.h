@@ -590,7 +590,7 @@ struct row_v14* convert_row_v12_to_v14 (struct tbuf* _b, u16 _type);
  * буфер, иначе используется внешний буфер, который должен быть не менее
  * чем 150*3 символов.
  */
-const char* buf_to_hex (size_t _len, const u8* _data, char* _out);
+const char* buf_to_hex (int _len, const u8* _data, char* _out);
 
 /**
  * @brief Тип функции обратного вызова для наблюдения за добавлением записей в
@@ -668,14 +668,14 @@ u64 xlog_lsn_last (XLog* _xlog);
  * В случае записи данных это число включает так же число неподтверждённых
  * записей (неподтверждённых в смысле фиксации данных на диске).
  */
-size_t xlog_rows (XLog* _xlog);
+int xlog_rows (XLog* _xlog);
 
 /**
  * @brief Число неподтверждённых записей
  *
  * Для логов, открытых только для чтения или для снапшотов всегда возвращает 0.
  */
-size_t xlog_wet_rows (XLog* _xlog);
+int xlog_wet_rows (XLog* _xlog);
 
 /**
  * @brief Находится ли файл снапшота/журнал в режиме начального создания

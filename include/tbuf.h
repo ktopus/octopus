@@ -128,10 +128,10 @@ static inline int __attribute__((pure)) tbuf_free (const struct tbuf* b)
  */
 struct tbuf* tbuf_alloc (struct palloc_pool* _pool);
 
-void tbuf_ensure_resize (struct tbuf* _e, size_t _required);
-int tbuf_enough (struct tbuf* _e, size_t _required);
+void tbuf_ensure_resize (struct tbuf* _e, int _required);
+int tbuf_enough (struct tbuf* _e, int _required);
 
-static __attribute__((always_inline)) inline void tbuf_ensure (struct tbuf* _e, size_t _required)
+static __attribute__((always_inline)) inline void tbuf_ensure (struct tbuf* _e, int _required)
 {
 #ifdef TBUF_PARANOIA
 	assert (tbuf_len (_e) <= tbuf_size (_e));
@@ -144,7 +144,7 @@ static __attribute__((always_inline)) inline void tbuf_ensure (struct tbuf* _e, 
  * @brief Аналог tbuf_ensure, но только без встраивания и с дополнительной
  *        проверкой возможности распределить заданный объём памяти в буфере
  */
-void tbuf_willneed (struct tbuf* _b, size_t _required);
+void tbuf_willneed (struct tbuf* _b, int _required);
 
 struct tbuf *tbuf_clone(struct palloc_pool *pool, const struct tbuf *orig);
 
@@ -156,20 +156,19 @@ struct tbuf *tbuf_clone(struct palloc_pool *pool, const struct tbuf *orig);
  */
 void tbuf_gc (struct palloc_pool* _pool, void* _p);
 
-struct tbuf *tbuf_split(struct tbuf *e, size_t at);
-void tbuf_reset(struct tbuf *b);
-void tbuf_reset_to(struct tbuf *b, size_t len);
-void *tbuf_peek(struct tbuf *b, size_t count);
-void tbuf_ltrim(struct tbuf *b, size_t diff);
-void tbuf_rtrim(struct tbuf *b, size_t diff);
+struct tbuf* tbuf_split (struct tbuf* _b, int _at);
+void tbuf_reset (struct tbuf *_b);
+void tbuf_reset_to (struct tbuf* _b, int _len);
+void tbuf_ltrim (struct tbuf* _b, int _diff);
+void tbuf_rtrim (struct tbuf* _b, int _diff);
 
 /**
  * @brief Добавить в буфер данные заданного размера и вернуть указатель на
  *        начало этих данных в буфере
  */
-void* tbuf_append (struct tbuf *_b, const void *_data, size_t _len);
+void* tbuf_append (struct tbuf *_b, const void *_data, int _len);
 
-void* tbuf_expand (struct tbuf *b, size_t len);
+void* tbuf_expand (struct tbuf* _b, int _len);
 #define tbuf_add_dup(b, data) do { \
 	memcpy(tbuf_expand((b), sizeof(*(data))), (data), sizeof(*(data))); \
 } while(0)
@@ -179,7 +178,7 @@ tbuf_append_lit (struct tbuf* _b, const char* _s)
 	assert (_b);
 	assert (_s);
 
-	size_t len = strlen (_s);
+	int len = (int)strlen (_s);
 	tbuf_ensure (_b, len + 1);
 
 	void* p = _b->end;

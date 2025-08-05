@@ -303,7 +303,7 @@ net_service_iproto_sharded_preprocess (net_service* _s, net_io* _io)
 					// Если в буфере остался заголовок следующего сообщения,
 					// то его нужно проверить
 					//
-					return (tbuf_len (rbuf) >= sizeof (struct iproto)) ?
+					return (tbuf_len (rbuf) >= (int)sizeof (struct iproto)) ?
 								NET_SERVICE_PROCESS_AGAIN : 0;
 				}
 
@@ -326,7 +326,7 @@ net_service_iproto_sharded_preprocess (net_service* _s, net_io* _io)
 					// Если в буфере остался заголовок следующего сообщения,
 					// то его нужно проверить
 					//
-					return (tbuf_len (rbuf) >= sizeof (struct iproto)) ?
+					return (tbuf_len (rbuf) >= (int)sizeof (struct iproto)) ?
 								NET_SERVICE_PROCESS_AGAIN : 0;
 				}
 
@@ -342,7 +342,7 @@ net_service_iproto_sharded_preprocess (net_service* _s, net_io* _io)
 				// Если в буфере находится заголовок следующего сообщения, то
 				// его нужно проверить
 				//
-				if (tbuf_len (rbuf) >= (iproto_size (msg) + (sizeof (struct iproto))))
+				if (tbuf_len (rbuf) >= (iproto_size (msg) + (int)sizeof (struct iproto)))
 					f |= NET_SERVICE_PROCESS_AGAIN;
 
 				return f;
@@ -423,7 +423,7 @@ net_service_iproto_sharded_preprocess (net_service* _s, net_io* _io)
 			}
 #endif
 
-			return (tbuf_len (rbuf) >= sizeof (struct iproto)) ?
+			return (tbuf_len (rbuf) >= (int)sizeof (struct iproto)) ?
 						NET_SERVICE_PROCESS_AGAIN : 0;
 		}
 
@@ -431,7 +431,7 @@ net_service_iproto_sharded_preprocess (net_service* _s, net_io* _io)
 		// Иначе передаём обработку запроса исполнителю
 		//
 		u16 f = NET_SERVICE_POSTPROCESS;
-		if (tbuf_len (rbuf) >= (iproto_size (msg) + (sizeof (struct iproto))))
+		if (tbuf_len (rbuf) >= (iproto_size (msg) + (int)sizeof (struct iproto)))
 			f |= NET_SERVICE_PROCESS_AGAIN;
 		return f;
 	}
@@ -441,7 +441,7 @@ net_service_iproto_sharded_preprocess (net_service* _s, net_io* _io)
 	// из буфера
 	//
 	net_service_iproto_unknown (wbuf, iproto_get (rbuf));
-	return (tbuf_len (rbuf) >= sizeof (struct iproto)) ?
+	return (tbuf_len (rbuf) >= (int)sizeof (struct iproto)) ?
 				NET_SERVICE_PROCESS_AGAIN : 0;
 }
 

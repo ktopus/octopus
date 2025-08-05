@@ -42,7 +42,7 @@ ffi.cdef[[
 	typedef struct net_wbuf
 	{
 		struct netmsg_queue q;
-		size_t bytes;
+		int bytes;
 		const void* ctx;
 	} net_wbuf;
 

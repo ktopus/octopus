@@ -524,7 +524,7 @@ bytes
 -(struct tnt_object*)
 find_key:(struct tbuf*)_key cardinalty:(u32)_c
 {
-	if (_c != conf.cardinality)
+	if (_c != (u32)conf.cardinality)
 		index_raise ("hash cardinality should match key cardinality");
 
 	init_pattern (_key, _c, &search_pattern, dtor_arg);
@@ -534,7 +534,7 @@ find_key:(struct tbuf*)_key cardinalty:(u32)_c
 -(void)
 iterator_init_with_key:(struct tbuf*)_key cardinalty:(u32)_c
 {
-	if (_c != conf.cardinality)
+	if (_c != (u32)conf.cardinality)
 		index_raise ("hash cardinality should match key cardinality");
 
 	init_pattern (_key, _c, &search_pattern, dtor_arg);

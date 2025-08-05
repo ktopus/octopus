@@ -113,7 +113,7 @@ static int g_graphite_statbase = -1;
 /**
  * @brief Общий размер блока в очереди
  */
-#define BLK_SIZE(_blk) (sizeof (*(_blk)) + *(_blk))
+#define BLK_SIZE(_blk) ((int)(sizeof (*(_blk)) + *(_blk)))
 
 /**
  * @brief Нить отправки блоков из очереди
@@ -234,7 +234,7 @@ block_send_fb (va_list _ap _unused_)
 		//
 		// Блок так или иначе обработан, убираем его из очереди
 		//
-		assert (tbuf_len (&g_block_queue) > sizeof (u32));
+		assert (tbuf_len (&g_block_queue) > (int)sizeof (u32));
 		read_bytes (&g_block_queue, BLK_SIZE ((u32*)g_block_queue.ptr));
 	}
 
@@ -257,7 +257,7 @@ block_send_fb (va_list _ap _unused_)
 static void
 graphite_send (const char* _vbuf, int _vlen)
 {
-	assert (!_vbuf || ((_vlen > 0) && (_vlen < sizeof (g_buf))));
+	assert (!_vbuf || ((_vlen > 0) && (_vlen < (int)sizeof (g_buf))));
 
 	//
 	// Если есть метрики для отправки и либо задана принудительная отправка
@@ -356,7 +356,7 @@ graphite_send1 (char const* _name, double _value)
 {
 	int vlen = snprintf (g_vbuf + g_vbuf_pfx_len, sizeof (g_vbuf) - g_vbuf_pfx_len,
 						 "%s %.3f %d\n", _name, _value, (u32)ev_now ());
-	if ((vlen > 0) && ((g_vbuf_pfx_len + vlen) < sizeof (g_vbuf)))
+	if ((vlen > 0) && ((g_vbuf_pfx_len + vlen) < (int)sizeof (g_vbuf)))
 		graphite_send (g_vbuf, g_vbuf_pfx_len + vlen);
 	else
 		say_error ("%s: graphite variable '%.*s.%s %.3f %d' doesn't fit into "
@@ -369,7 +369,7 @@ graphite_send2 (char const* _base, char const* _name, double _value)
 {
 	int vlen = snprintf (g_vbuf + g_vbuf_pfx_len, sizeof (g_vbuf) - g_vbuf_pfx_len,
 						 "%s.%s %.3f %d\n", _base, _name, _value, (u32)ev_now ());
-	if ((vlen > 0) && ((g_vbuf_pfx_len + vlen) < sizeof (g_vbuf)))
+	if ((vlen > 0) && ((g_vbuf_pfx_len + vlen) < (int)sizeof (g_vbuf)))
 		graphite_send (g_vbuf, g_vbuf_pfx_len + vlen);
 	else
 		say_error ("%s: graphite variable '%.*s.%s.%s %.3f %d' doesn't fit into "
@@ -382,7 +382,7 @@ graphite_send3 (char const* _base, char const* _name, char const* _sfx, double _
 {
 	int vlen = snprintf (g_vbuf + g_vbuf_pfx_len, sizeof (g_vbuf) - g_vbuf_pfx_len,
 						 "%s.%s.%s %.3f %d\n", _base, _name, _sfx, _value, (u32)ev_now ());
-	if ((vlen > 0) && ((g_vbuf_pfx_len + vlen) < sizeof (g_vbuf)))
+	if ((vlen > 0) && ((g_vbuf_pfx_len + vlen) < (int)sizeof (g_vbuf)))
 		graphite_send (g_vbuf, g_vbuf_pfx_len + vlen);
 	else
 		say_error ("%s: graphite variable '%.*s.%s.%s.%s %.3f %d' doesn't "
@@ -500,7 +500,7 @@ graphite_init ()
 	// префиксе начиная с имени хоста на '_' (без последней точки). За
 	// валидность custom_proc_title отвечает администратор
 	//
-	if (g_vbuf_pfx_len < (sizeof (g_vbuf)/4))
+	if (g_vbuf_pfx_len < (int)(sizeof (g_vbuf)/4))
 	{
 		for (int i = strlen (g_pfx) + (cfg.custom_proc_title ? strlen (cfg.custom_proc_title) : 0);
 			 i < (g_vbuf_pfx_len - 1); ++i)

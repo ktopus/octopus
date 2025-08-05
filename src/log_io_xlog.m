@@ -453,7 +453,7 @@ convert_row_v12_to_v14 (struct tbuf* _b, u16 _type)
 }
 
 const char*
-buf_to_hex (size_t _len, const u8* _data, char* _out)
+buf_to_hex (int _len, const u8* _data, char* _out)
 {
 	//
 	// Набор шестнадцатеричных символов
@@ -617,7 +617,7 @@ buf_to_hex (size_t _len, const u8* _data, char* _out)
 		 * @brief Число подтверждённых записей, сохранённых в файле или число
 		 *        прочитанных из файла записей
 		 */
-		size_t m_rows;
+		int m_rows;
 
 		/**
 		 * @brief Использовать ли механизм подтверждения сохранения записей в
@@ -637,7 +637,7 @@ buf_to_hex (size_t _len, const u8* _data, char* _out)
 		 * Записи переходят в разряд подтверждённых только при успешном сбросе
 		 * данных на диск
 		 */
-		size_t m_wet_rows;
+		int m_wet_rows;
 
 		/**
 		 * @brief Буфер, в котором хранятся смещения от начала файла до конца
@@ -648,7 +648,7 @@ buf_to_hex (size_t _len, const u8* _data, char* _out)
 		/**
 		 * @brief Размер буфера для хранения смещений неподтверждённых записей
 		 */
-		size_t m_wet_rows_offset_size;
+		int m_wet_rows_offset_size;
 
 		/**
 		 * @brief Объём прочитанных/сохранённых данных по периодам
@@ -1443,7 +1443,7 @@ xlog_lsn_next (XLog* _xlog)
 	return _xlog->m_lsn_last + _xlog->m_wet_rows + 1;
 }
 
-size_t
+int
 xlog_rows (XLog* _xlog)
 {
 	assert (_xlog);
@@ -1451,7 +1451,7 @@ xlog_rows (XLog* _xlog)
 	return _xlog->m_rows + _xlog->m_wet_rows;
 }
 
-size_t
+int
 xlog_wet_rows (XLog* _xlog)
 {
 	assert (_xlog);
@@ -2070,14 +2070,14 @@ xlog_confirm (XLog* _xlog)
 			//
 			// Проверяем какие записи были полностью сохранены
 			//
-			for (size_t i = 0; i < _xlog->m_wet_rows; ++i)
+			for (int i = 0; i < _xlog->m_wet_rows; ++i)
 			{
 				//
 				// Если нашли запись, которая уже не полностью сохранена
 				//
 				if (tail < _xlog->m_wet_rows_offset[i])
 				{
-					say_error ("%s: failed to sync %"PRIu64" rows", __func__,
+					say_error ("%s: failed to sync %i rows", __func__,
 							   _xlog->m_wet_rows - i);
 
 					//

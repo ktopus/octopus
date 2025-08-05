@@ -37,17 +37,17 @@ ffi.cdef[[
 	long long strtoll (const char* b, char** e, int base);
 	unsigned long long strtoull (const char* b, char** e, int base);
 
-	void luaO_tbuf_roinit (struct tbuf* _b, void* _ptr, size_t _size);
+	void luaO_tbuf_roinit (struct tbuf* _b, void* _ptr, int _size);
 	void luaO_tbuf_rwinit (struct tbuf* _b);
 	void luaO_tbuf_destroy (struct tbuf* _b);
 
 	int luaO_tbuf_len (struct tbuf* _b);
 	int luaO_tbuf_find (struct tbuf* _b, int _i, const void* _p, int _sz);
 
-	int tbuf_enough (struct tbuf* _e, size_t _required);
-	void tbuf_willneed (struct tbuf* _b, size_t _required);
+	int tbuf_enough (struct tbuf* _e, int _required);
+	void tbuf_willneed (struct tbuf* _b, int _required);
 
-	void* tbuf_append (struct tbuf* _b, const void* _data, size_t _len);
+	void* tbuf_append (struct tbuf* _b, const void* _data, int _len);
 
 	void write_u8  (struct tbuf* _b, u8  _v);
 	void write_u16 (struct tbuf* _b, u16 _v);

@@ -1479,8 +1479,8 @@ static bool
 contains_full_row_v12 (struct tbuf* _b)
 {
 	return
-		(tbuf_len (_b) >= sizeof (struct row_v12)) &&
-		(tbuf_len (_b) >= (sizeof (struct row_v12) + _row_v12 (_b)->len));
+		(tbuf_len (_b) >= (int)sizeof (struct row_v12)) &&
+		(tbuf_len (_b) >= (int)(sizeof (struct row_v12) + _row_v12 (_b)->len));
 }
 
 /**
@@ -1743,7 +1743,7 @@ reader_remote_handshake_v2 (WLogReaderRemote* _self)
 		//
 		// Отправляем запрос
 		//
-		if (reader_remote_send (_self->m_fd, &req, data, nelem (data)) != (sizeof (req) + req.data_len))
+		if (reader_remote_send (_self->m_fd, &req, data, nelem (data)) != (ssize_t)(sizeof (req) + req.data_len))
 		{
 			say_debug ("%s: can't send handshake to:%s", __func__,
 					   sintoa (&_self->m_peer, NULL));
@@ -1888,7 +1888,7 @@ reader_remote_handshake_v3 (WLogReaderRemote* _self)
 	// Размер запроса будет скорректирован в данной функции, поэтому
 	// после вызова его можно использовать для проверки
 	//
-	if (reader_remote_send (_self->m_fd, &req, data, nelem (data)) != (sizeof (req) + req.data_len))
+	if (reader_remote_send (_self->m_fd, &req, data, nelem (data)) != (ssize_t)(sizeof (req) + req.data_len))
 	{
 		say_error ("%s: can't send handshake request to:%s for feeder:%s",
 				   __func__, sintoa (&_self->m_peer, NULL), feeder);

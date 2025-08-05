@@ -229,7 +229,7 @@ log_level (struct tbuf* _out, const char* _strstart, const char* _strend, int _d
 	static const char* too_long  = "too long source";
 	static const char* not_found = "unknown source";
 
-	int len = _strend ? (_strend - _strstart) : strlen (_strstart);
+	int len = _strend ? (_strend - _strstart) : (int)strlen (_strstart);
 	if (len > 64)
 	{
 		fail (_out, &TBUF (too_long, sizeof (too_long) - 1, NULL));
