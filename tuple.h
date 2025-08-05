@@ -295,7 +295,7 @@ ssize_t fields_bsize (u32 _cardinality, const void* _data, u32 _len);
  * @param[in] _obj объект
  * @param[in] _i индекс поля
  */
-const void* tuple_field (struct tnt_object* _obj, size_t _i);
+const void* tuple_field (struct tnt_object* _obj, int _i);
 
 /**
  * @brief Добавить объект в буфер вывода

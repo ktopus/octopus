@@ -691,7 +691,7 @@ prepare_replace (struct box_op* _bop, size_t _cardinality, const void* _data, u3
 static void
 do_field_arith (u8 _op, struct tbuf* _field, const void* _arg, u32 _arg_size)
 {
-	if (tbuf_len (_field) != _arg_size)
+	if (tbuf_len (_field) != (int)_arg_size)
 		iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "num op arg size (%d) not equal to field size (%d)",
 						  _arg_size, tbuf_len (_field));
 
@@ -888,8 +888,8 @@ do_field_splice (struct tbuf* _buf, const void* _args, u32 _size)
 	//
 	// Принудительно обрезаем смещение по размеру буфера
 	//
-	if (noffset > tbuf_len (_buf))
-		noffset = tbuf_len (_buf);
+	if ((int)noffset > tbuf_len (_buf))
+		noffset = (u32)tbuf_len (_buf);
 
 	//
 	// Длина вырезаемой части буфера по направлению от его начала до конца
@@ -928,14 +928,14 @@ do_field_splice (struct tbuf* _buf, const void* _args, u32 _size)
 			// нормализованную длину в 0 (то есть ничего не вырезаем, а просто
 			// вставляем новые данные в заданную позицию)
 			//
-			if ((tbuf_len (_buf) - noffset) < -length)
+			if ((tbuf_len (_buf) - (int)noffset) < -length)
 				nlength = 0;
 			//
 			// Иначе преобразуем длину в длину относительно нормализованного
 			// смещения по направлению к концу буфера
 			//
 			else
-				nlength = tbuf_len (_buf) - noffset + length;
+				nlength = (u32)(tbuf_len (_buf) - (int)noffset + (int)length);
 		}
 		//
 		// Иначе длина и так указана относительно нормализованного смещения
@@ -1048,7 +1048,7 @@ prepare_update_fields (struct box_op* _bop, struct tbuf* _args)
 	// Размерность ключа записи должна совпадать с размерностью первичного индекса
 	// модифицируемой таблицы
 	//
-	if (key_cardinality != _bop->object_space->index[0]->conf.cardinality)
+	if ((int)key_cardinality != (int)_bop->object_space->index[0]->conf.cardinality)
 		iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "key fields count doesn't match primary key cardinality");
 
 	//
@@ -1188,7 +1188,7 @@ prepare_update_fields (struct box_op* _bop, struct tbuf* _args)
 			// Проверяем, что индекс модифицируемого поля не выходит за пределы
 			// полей записи
 			//
-			if (field_no >= cardinality)
+			if ((int)field_no >= cardinality)
 				iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "update of field beyond tuple cardinality");
 
 			//
@@ -1339,7 +1339,7 @@ prepare_update_fields (struct box_op* _bop, struct tbuf* _args)
 				// field_no равен cardinality то это означает, что поле будет добавлено
 				// в конец записи
 				//
-				if (field_no > cardinality)
+				if ((int)field_no > cardinality)
 					iproto_raise (ERR_CODE_ILLEGAL_PARAMS, "update of field beyond tuple cardinality");
 
 				//
@@ -1358,7 +1358,7 @@ prepare_update_fields (struct box_op* _bop, struct tbuf* _args)
 				//
 				// Освобождаем место под вставляемое поле
 				//
-				for (int i = cardinality - 1; i >= field_no; --i)
+				for (int i = cardinality - 1; i >= (int)field_no; --i)
 					buffers[i + 1] = buffers[i];
 
 				//
@@ -1609,7 +1609,7 @@ process_select (struct net_wbuf* _wbuf, Index<BasicIndex>* _idx, u32 _limit, u32
 		// то получается, что данный код нормально работает и в случае
 		// неуникального древовидного индекса
 		//
-		if (_idx->conf.cardinality == c)
+		if ((int)_idx->conf.cardinality == (int)c)
 		{
 			//
 			// Ищем запись по индексу. Поскольку данные запакованы в буфер,

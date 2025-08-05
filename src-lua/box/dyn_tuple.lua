@@ -58,10 +58,10 @@ ffi.cdef[[
 --
 -- Локальные типы данных
 --
-local box_tuple_t        = ffi.typeof ("struct box_tuple")
-local box_tuplep_t       = ffi.typeof ("struct box_tuple*")
-local box_small_tuple_t  = ffi.typeof ("struct box_small_tuple")
-local box_small_tuplep_t = ffi.typeof ("struct box_small_tuple*")
+local box_tuple_t           = ffi.typeof ("struct box_tuple")
+local box_tuple_ptr_t       = ffi.typeof ("struct box_tuple*")
+local box_small_tuple_t     = ffi.typeof ("struct box_small_tuple")
+local box_small_tuple_ptr_t = ffi.typeof ("struct box_small_tuple*")
 
 --
 -- Кэш типов указателей на заданные типы. Тип может быть задан строкой
@@ -520,7 +520,7 @@ local __tuple_table_op = {
 	tobuf = function (_self, _buf)
 		assert (ffi.istype (tbf.tbuf_t, _buf))
 
-		local tuple       = ffi.cast (box_tuplep_t, _buf:need (ffi.sizeof (box_tuple_t)))
+		local tuple       = ffi.cast (box_tuple_ptr_t, _buf:need (ffi.sizeof (box_tuple_t)))
 		tuple.cardinality = #_self
 
 		tuple.bsize = _buf:len ()
@@ -542,7 +542,7 @@ local __tuple_table_op = {
 	towbuf = function (_self, _wbuf)
 		assert (ffi.istype (net.wbuf_t, _wbuf))
 
-		local tuple       = ffi.cast (box_tuplep_t, _wbuf:add_alloc (ffi.sizeof (box_tuple_t)))
+		local tuple       = ffi.cast (box_tuple_ptr_t, _wbuf:add_alloc (ffi.sizeof (box_tuple_t)))
 		tuple.cardinality = #_self
 
 		tuple.bsize = _wbuf.bytes
@@ -608,9 +608,9 @@ local function __tuple (_o)
 	--
 	local tuple = nil
 	if (ffi.C.object_type (_o) == ffi.C.BOX_TUPLE) then
-		tuple = ffi.cast (box_tuplep_t, _o + 1)
+		tuple = ffi.cast (box_tuple_ptr_t, _o + 1)
 	elseif (ffi.C.object_type (_o) == ffi.C.BOX_SMALL_TUPLE) then
-		tuple = ffi.cast (box_small_tuplep_t, _o + 1)
+		tuple = ffi.cast (box_small_tuple_ptr_t, _o + 1)
 	else
 		error ("unknown tuple type " .. ffi.C.object_type (_o))
 	end
@@ -964,7 +964,7 @@ local __tuple_const_op = {
 			-- настраиваем сборщик мусора LUA для её освобождения при удалении
 			-- данной переменной
 			--
-			if ffi.istype (box_tuplep_t, tuple) then
+			if ffi.istype (box_tuple_ptr_t, tuple) then
 				ffi.gc (_self.__obj, ffi.C.object_decr_ref_lua)
 				ffi.C.object_incr_ref_lua (_self.__obj)
 			--
@@ -973,12 +973,17 @@ local __tuple_const_op = {
 			-- запись будет удалена после исчезновения последней ссылки
 			-- на неё
 			--
-			else
+			elseif ffi.istype (box_small_tuple_ptr_t, tuple) then
 				local size  = ffi.sizeof (object_t) + ffi.sizeof (box_small_tuple_t) + _self.bsize
 				local clone = ffi.new ('char[?]', size)
 				ffi.copy (clone, _self.__obj, size)
 				_self.__obj = ffi.cast (object_ptr_t, clone)
-				_self.data  = ffi.cast (box_small_tuplep_t, _self.__obj + 1).data
+				_self.data  = ffi.cast (box_small_tuple_ptr_t, _self.__obj + 1).data
+			--
+			-- Для контроля проверяем оба варианта, не ленимся
+			--
+			else
+				error ("unknown tuple type")
 			end
 
 			--
@@ -1017,7 +1022,7 @@ local __tuple_const_op = {
 		assert (_self.data)
 		assert (ffi.istype (tbf.tbuf_t, _buf))
 
-		local tuple = ffi.cast (box_tuplep_t, _buf:need (ffi.sizeof (box_tuple) + _self.bsize))
+		local tuple = ffi.cast (box_tuple_ptr_t, _buf:need (ffi.sizeof (box_tuple_t) + _self.bsize))
 		tuple.bsize       = _self.bsize
 		tuple.cardinality = _self.cardinality
 		_buf:raw (_self.data, _self.bsize)
@@ -1035,9 +1040,9 @@ local __tuple_const_op = {
 		local tuple = nil
 
 		if (_self.__obj) then
-			tuple = ffi.cast (box_tuplep_t, ffi.C.net_wbuf_add_tuple (_wbuf, _self.__obj))
+			tuple = ffi.cast (box_tuple_ptr_t, ffi.C.net_wbuf_add_tuple (_wbuf, _self.__obj))
 		else
-			tuple = ffi.cast (box_tuplep_t, _wbuf:add_alloc (ffi.sizeof (box_tuple_t)))
+			tuple = ffi.cast (box_tuple_ptr_t, _wbuf:add_alloc (ffi.sizeof (box_tuple_t)))
 			tuple.bsize       = _self.bsize
 			tuple.cardinality = _self.cardinality
 			_wbuf:add_dup (_self.data, _self.bsize)

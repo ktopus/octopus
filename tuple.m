@@ -231,7 +231,7 @@ fields_bsize (u32 _cardinality, const void* _data, u32 _len)
 	//
 	// Читаем все поля объекта
 	//
-	for (int i = 0; i < _cardinality; ++i)
+	for (int i = 0; i < (int)_cardinality; ++i)
 		read_field (&tmp);
 
 	//
@@ -241,7 +241,7 @@ fields_bsize (u32 _cardinality, const void* _data, u32 _len)
 }
 
 const void*
-tuple_field (struct tnt_object* _obj, size_t _i)
+tuple_field (struct tnt_object* _obj, int _i)
 {
 	assert (_obj);
 
