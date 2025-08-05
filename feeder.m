@@ -1137,7 +1137,7 @@ feeder_get ()
 	// число клиентов или свободных слотов больше нет, то возвращаем слот
 	// фидера с наименьшим числом клиентов
 	//
-	if (smin && (!sfree || (smin->clients < cfg.wal_feeder_clients)))
+	if (smin && (!sfree || ((int)smin->clients < cfg.wal_feeder_clients)))
 		return smin;
 
 	//
@@ -1182,7 +1182,7 @@ feeder_monitor_child (va_list _ap)
 		// В буфере должно находиться число клиентов, возможно в виде
 		// множества 32-х разрядных чисел
 		//
-		while (tbuf_len (&rbuf) >= sizeof (u32))
+		while (tbuf_len (&rbuf) >= (int)sizeof (u32))
 			sf->clients = read_u32 (&rbuf);
 		fiber_gc ();
 	}
@@ -1239,7 +1239,7 @@ feeder_spawner (va_list _ap _unused_)
 		//
 		// Берём очередной дескриптор клиента из очереди
 		//
-		assert (tbuf_len (&g_feeder_spawn_queue) >= sizeof (int));
+		assert (tbuf_len (&g_feeder_spawn_queue) >= (int)sizeof (int));
 		int cfd = *(int*)read_bytes (&g_feeder_spawn_queue, sizeof (int));
 		assert (cfd >= 0);
 
