@@ -971,21 +971,21 @@ gen_set_field (union index_field* _f, enum index_field_type _type, int _len, con
 #define MULT2 0xacd5ad43274593b1ULL
 #define ROTL32(_h) (((_h) << 32) | ((_h) >> 32))
 
-static void
+static inline void
 mix_u32 (u32 _v, u64* _a, u64* _b)
 {
 	*_a = ROTL32 (*_a); *_a ^= _v; *_a *= MULT1;
 	*_b = ROTL32 (*_b); *_b ^= _v; *_b *= MULT2;
 }
 
-static void
+static inline void
 mix_u64 (u64 _v, u64* _a, u64* _b)
 {
 	*_a ^= _v; *_a = ROTL32 (*_a); *_a *= MULT1;
 	*_b = ROTL32 (*_b); *_b ^= _v; *_b *= MULT2;
 }
 
-static u64
+static inline u64
 fin (u64 _a, u64 _b)
 {
 	_a ^= _a >> 32;

@@ -566,8 +566,8 @@ onlineconf_namespace_register (const char* _name, const char* _path)
 	//
 	g_onlineconfs = xrealloc (g_onlineconfs, (g_onlineconfs_n + 1)*sizeof (*g_onlineconfs));
 	g_onlineconfs[g_onlineconfs_n++] = kv;
-	say_info ("%s: successfully registered onlineconf namespace '%s' at path '%s'",
-			  __func__, _name, _path);
+	say_info ("%s: successfully registered onlineconf namespace '%s' at path '%s' (%s)",
+			  __func__, _name, _path, kv.ckv ? "loaded" : "not loaded");
 
 	//
 	// Запускаем реакции на загрузку конфигурации если она удалась

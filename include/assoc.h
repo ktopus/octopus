@@ -27,6 +27,8 @@
 #ifndef ASSOC_H
 #define ASSOC_H
 
+#include <third_party/murmur_hash2.c>
+
 #include <util.h>
 #include <pickle.h>
 
@@ -34,30 +36,29 @@
 
 #define mh_name _i32
 #define mh_key_t i32
-#define mh_val_t void *
+#define mh_val_t void*
 #include <mhash.h>
 
 #define mh_name _u32
 #define mh_key_t u32
-#define mh_val_t void *
+#define mh_val_t void*
 #include <mhash.h>
 
 #define mh_name _i64
 #define mh_key_t i64
-#define mh_val_t void *
+#define mh_val_t void*
 #include <mhash.h>
 
 #define mh_name _u64
 #define mh_key_t u64
-#define mh_val_t void *
+#define mh_val_t void*
 #include <mhash.h>
 
 #define mh_name _cstr
-#define mh_key_t const char *
-#define mh_val_t void *
-#include <third_party/murmur_hash2.c>
-#define mh_hash(h, key) ({ MurmurHash2((key), strlen(key), 13); })
-#define mh_eq(h, a, b) ({ strcmp((a), (b)) == 0; })
+#define mh_key_t const char*
+#define mh_val_t void*
+#define mh_hash(_h, _key) ({ const void* __0_key = (_key); MurmurHash2 (__0_key, strlen (__0_key), 13); })
+#define mh_eq(_h, _a, _b) ({ strcmp ((_a), (_b)) == 0; })
 #include <mhash.h>
 
 #endif
