@@ -42,7 +42,7 @@ static LIST_HEAD(net_service_list, net_service)
 	g_net_service_list = LIST_HEAD_INITIALIZER (g_net_service_list);
 
 static void net_service_attach (net_service* _self, net_ingress* _c);
-static void net_service_inque  (net_service* _self, net_ingress* _c);
+static void net_service_inpro  (net_service* _self, net_ingress* _c);
 
 @implementation net_ingress
 -(id)
@@ -128,7 +128,7 @@ close
 	// через общую очередь
 	//
 	if (m_service)
-		net_service_inque (m_service, self);
+		net_service_inpro (m_service, self);
 
 	//
 	// Обрываем связь соединения с сервисом. Это может сделать
@@ -147,7 +147,7 @@ net_ingress_received (net_io* _io, ssize_t _r)
 	if (_r > 0)
 	{
 		stat_sum_static (g_statbase, NET_READ, _r);
-		net_service_inque (self->m_service, self);
+		net_service_inpro (self->m_service, self);
 	}
 
 	return true;
@@ -221,7 +221,7 @@ net_service_attach (net_service* _self, net_ingress* _c)
 	// Сразу после соединения клиент прогоняется по циклу процессинга
 	// чтобы обработчик мог отреагировать на подключение
 	//
-	net_service_inque (_self, _c);
+	net_service_inpro (_self, _c);
 
 	//
 	// Увеличиваем текущее число клиентов сервиса
@@ -260,7 +260,7 @@ net_service_detach (net_service* _self _unused_, net_ingress* _c)
  * @brief Поместить соединение в конец очереди для обработки
  */
 static inline void
-net_service_inque (net_service* _self, net_ingress* _c)
+net_service_inpro (net_service* _self, net_ingress* _c)
 {
 	assert (_self);
 	assert (_c);
@@ -270,20 +270,22 @@ net_service_inque (net_service* _self, net_ingress* _c)
 	// ней не меняется
 	//
 	if (!_c->link_process.tqe_prev)
+	{
 		TAILQ_INSERT_TAIL (&_self->m_process, _c, link_process);
 
-	//
-	// Запускаем процессинг очереди соединений в idle фазе обработки
-	// событий
-	//
-	ev_idle_start (&_self->m_process_ev1);
+		//
+		// Запускаем процессинг очереди соединений в idle фазе обработки
+		// событий
+		//
+		ev_idle_start (&_self->m_process_ev1);
+	}
 }
 
 /**
  * @brief Удалить соединение из очереди для оработки
  */
 static inline void
-net_service_deque (net_service* _self, net_ingress* _c)
+net_service_depro (net_service* _self, net_ingress* _c)
 {
 	assert (_self);
 	assert (_c);
@@ -315,12 +317,14 @@ net_service_influ (net_service* _self, net_ingress* _c)
 		// иначе добавляем его в конец очереди
 		//
 		if (!_c->link_flush.tqe_prev)
+		{
 			TAILQ_INSERT_TAIL (&_self->m_flush, _c, link_flush);
 
-		//
-		// Запускаем отправку данных в idle фазе обработки событий
-		//
-		ev_idle_start (&_self->m_flush_ev1);
+			//
+			// Запускаем отправку данных в idle фазе обработки событий
+			//
+			ev_idle_start (&_self->m_flush_ev1);
+		}
 	}
 }
 
@@ -341,7 +345,8 @@ net_service_deflu (net_service* _self, net_ingress* _c)
 }
 
 /**
- * @brief Функция препроцессинга по умолчанию
+ * @brief Функция препроцессинга по умолчанию просто отправляет соединение
+ *        на постпроцессинг
  */
 static u16
 net_service_preprocess0 (net_service* _s _unused_, net_io* _io _unused_)
@@ -566,7 +571,7 @@ net_service_process (net_service* _self)
 		// Извлекаем первое соединение из начала очереди
 		//
 		net_ingress* io = TAILQ_FIRST (&_self->m_process);
-		net_service_deque (_self, io);
+		net_service_depro (_self, io);
 
 		//
 		// Если соединение отключили от сервиса, то удаляем его из
@@ -727,7 +732,7 @@ net_service_process (net_service* _self)
 		// одном из следующих циклов
 		//
 		if (f&NET_SERVICE_PROCESS_AGAIN)
-			net_service_inque (_self, io);
+			net_service_inpro (_self, io);
 
 		//
 		// Проверяем входной буфер и если он полностью опустошён то сбрасываем
@@ -1092,7 +1097,7 @@ net_service_stop (net_service* _self)
 	{
 		net_ingress* in = LIST_FIRST (&_self->m_clients);
 		net_service_deflu  (_self, in);
-		net_service_deque  (_self, in);
+		net_service_depro  (_self, in);
 		net_service_detach (_self, in);
 	}
 
