@@ -6,8 +6,8 @@
 #include <inttypes.h>
 #include <string.h>
 
-#ifndef __MURMUR_HASH3_C
-#define __MURMUR_HASH3_C
+#ifndef __MURMUR_HASH3_H
+#define __MURMUR_HASH3_H
 
 static inline uint32_t
 MurmurHash3_scramble (uint32_t _k)

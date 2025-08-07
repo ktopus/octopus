@@ -27,7 +27,7 @@
 #ifndef ASSOC_H
 #define ASSOC_H
 
-#include <third_party/murmur_hash2.c>
+#include <third_party/murmur_hash2.h>
 
 #include <util.h>
 #include <pickle.h>

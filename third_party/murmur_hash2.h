@@ -12,8 +12,8 @@
 //
 #include <inttypes.h>
 
-#ifndef __MURMUR_HASH2_C
-#define __MURMUR_HASH2_C
+#ifndef __MURMUR_HASH2_H
+#define __MURMUR_HASH2_H
 
 static inline uint32_t
 MurmurHash2 (const void* _key, int _len, uint32_t _seed)
