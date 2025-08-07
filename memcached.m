@@ -28,8 +28,8 @@
 #include <net_service_iproto_sharded.h>
 
 #include <third_party/crc32.h>
-#include <third_party/murmur_hash2.c>
-#include <third_party/murmur_hash3.c>
+#include <third_party/murmur_hash2.h>
+#include <third_party/murmur_hash3.h>
 
 #include <log_io.h>
 #include <log_io_reader.h>
