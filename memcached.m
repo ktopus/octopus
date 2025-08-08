@@ -984,7 +984,8 @@ memcached_config_new (const char* _addr, const char* _name, int _nlen, int _clim
 	// Заполняем параметры конфигурации
 	//
 	struct MC_Config* config = (struct MC_Config*)o->data;
-	strncpy (config->addr, _addr, sizeof (config->addr));
+	config->addr[sizeof (config->addr) - 1] = '\0';
+	strncpy (config->addr, _addr, sizeof (config->addr) - 1);
 	memcpy (config->name, _name, _nlen);
 	config->name[_nlen] = '\0';
 	config->statbase    = -1;
