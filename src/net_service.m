@@ -219,7 +219,7 @@ net_service_attach (net_service* _self, net_ingress* _c)
 
 	//
 	// Сразу после соединения клиент прогоняется по циклу процессинга
-	// чтобы обработчик мог отреагировать на подключение
+	// чтобы обработчик мог отреагировать на подключение клиента
 	//
 	net_service_inpro (_self, _c);
 
@@ -298,7 +298,7 @@ net_service_depro (net_service* _self, net_ingress* _c)
 }
 
 /**
- * @brief Поместить соединение в список для отправки данных
+ * @brief Поместить соединение в конец очереди для отправки данных
  */
 static inline void
 net_service_influ (net_service* _self, net_ingress* _c)
@@ -307,24 +307,19 @@ net_service_influ (net_service* _self, net_ingress* _c)
 	assert (_c);
 
 	//
-	// Если клиент ещё не отключён от сервиса и ему есть что отправлять,
+	// Если клиент ещё не отключён от сервиса и ему есть что отправлять
+	// и он ещё не находится в списке соединений для отправки данных,
 	// то планируем отправку данных клиенту
 	//
-	if (!net_io_is_closed (_c) && (net_io_wbuf (_c)->bytes > 0))
+	if (!_c->link_flush.tqe_prev && (net_io_wbuf (_c)->bytes > 0) && !net_io_is_closed (_c))
 	{
-		//
-		// Если соединение уже находится в списке, то ничего не делаем
-		// иначе добавляем его в конец очереди
-		//
-		if (!_c->link_flush.tqe_prev)
-		{
-			TAILQ_INSERT_TAIL (&_self->m_flush, _c, link_flush);
+		TAILQ_INSERT_TAIL (&_self->m_flush, _c, link_flush);
 
-			//
-			// Запускаем отправку данных в idle фазе обработки событий
-			//
-			ev_idle_start (&_self->m_flush_ev1);
-		}
+		//
+		// Планируем отправку данных в idle фазе обработки событий для
+		// ускорения запуска
+		//
+		ev_idle_start (&_self->m_flush_ev1);
 	}
 }
 
