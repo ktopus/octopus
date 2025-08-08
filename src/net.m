@@ -109,7 +109,8 @@ atosun (const char* _in, struct sockaddr_un* _out)
 	}
 
 	_out->sun_family = AF_UNIX;
-	strncpy (_out->sun_path, _in, sizeof (_out->sun_path));
+	_out->sun_path[sizeof (_out->sun_path) - 1] = '\0';
+	strncpy (_out->sun_path, _in, sizeof (_out->sun_path) - 1);
 	return 0;
 }
 
