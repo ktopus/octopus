@@ -208,17 +208,13 @@ AC_MSG_RESULT($ac_cv__builtin_expect)
 
 AC_CC_FLAG_CHECK([-Werror], [WCFLAGS="-Werror $WCFLAGS"])
 AC_CC_FLAG_CHECK([-Wno-implicit-fallthrough], [WCFLAGS="-Wno-implicit-fallthrough $WCFLAGS"])
-#AC_CC_FLAG_CHECK([-Wno-stringop-truncation], [WCFLAGS="-Wno-stringop-truncation $WCFLAGS"])
 AC_CC_FLAG_CHECK([-Wno-enum-conversion], [WCFLAGS="-Wno-enum-conversion $WCFLAGS"])
-#AC_CC_FLAG_CHECK([-Wno-overflow], [WCFLAGS="-Wno-overflow $WCFLAGS"])
-#AC_CC_FLAG_CHECK([-Wno-array-bounds], [WCFLAGS="-Wno-array-bounds $WCFLAGS"])
 AC_CC_FLAG_CHECK([-Wno-dangling-pointer], [WCFLAGS="-Wno-dangling-pointer $WCFLAGS"])
 AC_CC_FLAG_CHECK([-Wextra], [WCFLAGS="-Wextra $WCFLAGS"])
 AC_SUBST(WCFLAGS)
 
 XCFLAGS=-Wall
 AC_CC_FLAG_CHECK([-Wno-address-of-packed-member], [XCFLAGS="-Wno-address-of-packed-member $XCFLAGS"])
-#AC_CC_FLAG_CHECK([-fno-omit-frame-pointer], [XCFLAGS="-fno-omit-frame-pointer $XCFLAGS"])
 AC_CC_FLAG_CHECK([-fasm], [XCFLAGS="-fasm $XCFLAGS"])
 AC_CC_FLAG_CHECK([-pipe], [XCFLAGS="-pipe $XCFLAGS"])
 AC_CC_FLAG_CHECK([-std=gnu11], [XCFLAGS="-std=gnu11 $XCFLAGS"])
