@@ -12,6 +12,7 @@
 
 #include <octopus_ev.h>
 #include <fiber.h>
+#include <net_egress_iproto.h>
 #include <net_service_iproto_sharded.h>
 
 #include <log_io.h>
