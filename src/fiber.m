@@ -813,7 +813,7 @@ fiber_autorelease_for (struct Fiber* _f, struct fiber_autorelease_pool* _pool)
 		//
 		// Для того, чтобы эта проверка гарантировала, что отметка @a _pool
 		// задана для данной нити нужно, чтобы autorelease.top.prev указывала
-		// на autorelease.top (см. fiber_reset)
+		// на autorelease.top (см. fiber::init)
 		//
 		assert (c != &_f->autorelease.top);
 
