@@ -3234,7 +3234,7 @@ raft_apply (Raft* _self, u32 _flags, u64 _ssn, u16 _tag, u32 _len, const void* _
 				//
 				// Проверяем на корректность имя модуля
 				//
-				if (strcmp (sop_module (sop), [_self->m_executor module]->name) != 0)
+				if (strcasecmp (sop_module (sop), [_self->m_executor module]->name) != 0)
 					iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "wrong module name %s", sop_module (sop));
 
 				//
