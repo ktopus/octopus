@@ -197,8 +197,8 @@ function string.geti32 (_s, _i)
 end
 
 function string.geti64 (_s, _i)
-	if not i then
-		i = 1
+	if not _i then
+		_i = 1
 	end
 
 	ptg.ch[0], ptg.ch[1], ptg.ch[2], ptg.ch[3] = _s:byte (_i, _i + 3)

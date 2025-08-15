@@ -299,6 +299,12 @@ function cut_traceback (_deep)
 end
 
 --
+-- Для совместимости делаем модуль fiber доступным через глобальную
+-- переменную без использования require
+--
+fiber = require ("fiber")
+
+--
 -- Для совместимости делаем модуль stat доступным через глобальную переменную
 -- без использования require
 --
@@ -313,7 +319,6 @@ stat.new_with_graphite = stat.new
 -- Кэшируем остальные модули для быстрой загрузки
 --
 require ("string_ext")
-require ("fiber")
 require ("tbuf")
 require ("net")
 require ("iproto")
