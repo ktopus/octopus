@@ -134,8 +134,8 @@ __M.gc = ffi.C.luaO_fiber_gc
 -- поэтому если нужны подробности, то можно использовать данную
 -- функцию
 --
-function __M.try (_callback, ...)
-	local ok, result = xpcall (_callback, dbg.traceback, ...)
+function __M.try (_func, ...)
+	local ok, result = xpcall (_func, dbg.traceback, ...)
 	if not ok then
 		say_error (result)
 	end
@@ -148,13 +148,27 @@ end
 __M_fiber.locks = __M_fiber.locks or {}
 
 --
--- Захватить заданный ключ с ожиданием его разблокировки
+-- Захватить заданный ключ с ожиданием его разблокировки при необходимости
+--
+-- Внутри транзакции будет работать только если ключ не заблокирован где-то
+-- извне в другом потоке. В противном случае будет генерироваться ошибка из-за
+-- попытки отдать управление по yield. Если ключ не заблокирован, то нормально
+-- отработает. Однако использование такого способа синхронизации доступа к
+-- данным сейчас не имеет большого смысла, транзакции и так гарантируют, что
+-- данные не будут меняться конкурентно а только последовательно, но при при
+-- этом ещё и обеспечат большую скорость работы
 --
 local function lock (_key)
-	__M_fiber.locks[_key] = __M_fiber.locks[_key] or {}
-
-	table.insert (__M_fiber.locks[_key], __M.current ())
-	__M.yield ()
+	if __M_fiber.locks[_key] == nil then
+		__M_fiber.locks[_key] = {}
+	else
+		table.insert (__M_fiber.locks[_key], __M.current ())
+		local ok, ex = pcall (__M.yield ())
+		if not ok then
+			table.remove (__M_fiber.locks[_key])
+			error (ex)
+		end
+	end
 end
 
 --
@@ -163,13 +177,14 @@ end
 --
 local function unlock (_key)
 	local q = __M_fiber.locks[_key]
-	if (q == nil) or (#q == 0) then
+	if q == nil then
 		error ("unlock without lock")
 	end
 
-	__M.wake (table.remove (q, 1))
 	if #q == 0 then
 		__M_fiber.locks[_key] = nil
+	else
+		__M.wake (table.remove (q, 1))
 	end
 end
 
@@ -177,9 +192,9 @@ end
 -- Вызвать заданную функцию в исключительном режиме по заданному ключу
 -- с трассировкой ошибок
 --
-function __M.locked (_key, _callback, ...)
+function __M.locked (_key, _func, ...)
 	lock (_key)
-	local rs = {xpcall (_callback, dbg.traceback, ...)}
+	local rs = {xpcall (_func, dbg.traceback, ...)}
 	unlock(_key)
 
 	if not rs[1] then
