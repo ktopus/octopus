@@ -148,6 +148,11 @@ static ev_idle    g_wake_up1;
 /** @}*/
 
 /**
+ * @brief Периодическая чистка "зомби" нитей
+ */
+static ev_timer g_zombie_cleanup;
+
+/**
  * @brief Сообщение для контроля запуска нитей только через fiber_create
  *
  * Используем для того, чтобы гарантировать, что запустить новую нить может
@@ -188,6 +193,44 @@ fiber_ev_cb (const char* _p, Fiber* _to, void* _arg)
 	say_debug ("%s >>= %s (%p)", _p, to, _arg);
 }
 #endif
+
+/**
+ * @brief Очистить список "зомби" нитей, оставив не более @a _limit
+ *
+ * Все "зомби" нити находятся в состоянии yield в функции fiber_loop. При этом
+ * кроме указателя на текущее положение PC, регистров, сохранённых на стеке и
+ * самого стека больше ничего кроме самого объекта нити у неё нет. Поэтому
+ * достаточно удалить объект вместе со стеком чтобы полностью очистить все
+ * ресурсы, связанные с нитью.
+ */
+static void
+fiber_zombie_cut (size_t _limit)
+{
+	while (!SLIST_EMPTY (&g_fibers_zombie) && (_limit < g_fibers_zombie_count))
+	{
+		//
+		// Удаляем из списка "зомби" очередную нить
+		//
+		Fiber* zmb = SLIST_FIRST (&g_fibers_zombie);
+		SLIST_REMOVE_HEAD (&g_fibers_zombie, link_zombie);
+		bzero (&zmb->link_zombie, sizeof (zmb->link_zombie));
+		--g_fibers_zombie_count;
+
+		//
+		// Освобождаем все ресурсы, распределённые для нити
+		//
+		[zmb free];
+	}
+}
+
+/**
+ * @brief Запускаемая по таймеру чистка "зомби" нитей
+ */
+static void
+fiber_zombie_cleanup (void)
+{
+	fiber_zombie_cut (cfg.fiber_zombie_limit);
+}
 
 bool
 fiber_is_sched ()
@@ -967,7 +1010,6 @@ fiber_create (const char* _name, void (*_f)(va_list va), ...)
 		new = SLIST_FIRST (&g_fibers_zombie);
 		SLIST_REMOVE_HEAD (&g_fibers_zombie, link_zombie);
 		bzero (&new->link_zombie, sizeof (new->link_zombie));
-
 		--g_fibers_zombie_count;
 	}
 	else
@@ -1186,32 +1228,16 @@ fiber_cleanup_all (bool _force)
 				continue;
 
 			//
-			// Если после предыдущего этапа нить всё ещё активна, то
-			// переводим её в состояние "зомби"
+			// Переводим нить в состояние "зомби"
 			//
-			if (!fiber_is_zombie (fb))
-				fiber_zombificate (fb);
+			fiber_zombificate (fb);
 		}
 	}
 
 	//
 	// Чистим всех "зомби"
 	//
-	while (!SLIST_EMPTY (&g_fibers_zombie))
-	{
-		//
-		// Удаляем из списка "зомби" очередную нить
-		//
-		Fiber* zmb = SLIST_FIRST (&g_fibers_zombie);
-		SLIST_REMOVE_HEAD (&g_fibers_zombie, link_zombie);
-		bzero (&zmb->link_zombie, sizeof (zmb->link_zombie));
-		--g_fibers_zombie_count;
-
-		//
-		// Освобождаем все ресурсы, распределённые для нити
-		//
-		[zmb free];
-	}
+	fiber_zombie_cut (0);
 }
 
 u32
@@ -1249,18 +1275,21 @@ fiber_info (struct tbuf* _out)
 
 	tbuf_append_lit (_out, "fibers:"CRLF);
 
-	Fiber* fiber;
-	SLIST_FOREACH (fiber, &g_fibers, link_fiber)
+	Fiber* fb;
+	SLIST_FOREACH (fb, &g_fibers, link_fiber)
 	{
-		void* stack_bot = fiber->coro.stack.sptr;
-		void* stack_top = fiber->coro.stack.sptr + fiber->coro.stack.ssze;
-		void* stack_cur = *fiber->coro.ctx.sp;
+		if (!fiber_is_zombie (fb))
+		{
+			void* stack_bot = fb->coro.stack.sptr;
+			void* stack_top = fb->coro.stack.sptr + fb->coro.stack.ssze;
+			void* stack_cur = *fb->coro.ctx.sp;
 
-		tbuf_printf (_out, "  - fid: %4i"CRLF, fiber->fid);
-		tbuf_printf (_out, "    name: %s"CRLF, fiber->name);
-		tbuf_printf (_out, "    stack_bottom: %p"CRLF, stack_bot);
-		tbuf_printf (_out, "    stack_top: %p"CRLF, stack_top);
-		tbuf_printf (_out, "    stack_current: %p"CRLF, stack_cur);
+			tbuf_printf (_out, "  - fid: %i"CRLF, fb->fid);
+			tbuf_printf (_out, "    name: %s"CRLF, fb->name);
+			tbuf_printf (_out, "    stack_bottom: %p"CRLF, stack_bot);
+			tbuf_printf (_out, "    stack_top: %p"CRLF, stack_top);
+			tbuf_printf (_out, "    stack_current: %p"CRLF, stack_cur);
+		}
 	}
 }
 
@@ -1689,6 +1718,12 @@ fiber_init (const char* _sched_name)
 	ev_prepare_start (&g_wake_up0);
 
 	//
+	// Настраиваем периодическую чистку "зомби" нитей
+	//
+	ev_timer_init (&g_zombie_cleanup, (void*)fiber_zombie_cleanup, 1.0, 1.0);
+	ev_timer_start (&g_zombie_cleanup);
+
+	//
 	// Инициализация блочного аллокатора для autorelease_chain
 	//
 	slab_cache_init (&g_autorelease_cache, sizeof (struct fiber_autorelease_chain), SLAB_GROW, "autorelease_cache");
@@ -1742,6 +1777,7 @@ create
 free
 {
 	assert (self != sched);
+	assert (fiber_is_zombie (self));
 	assert (!pool);
 
 	--g_fibers_count;
