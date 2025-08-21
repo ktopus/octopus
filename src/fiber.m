@@ -977,7 +977,8 @@ fiber_loop (Fiber* _self)
 		// Здесь нить не должна быть "зомби" и не должна быть нитью диспетчером
 		// событий
 		//
-		assert (_self && (_self != sched) && !fiber_is_zombie (_self));
+		assert (_self && (_self != sched) && (_self == fiber));
+		assert (!fiber_is_zombie (_self));
 		assert (_self->f);
 
 		//
@@ -1065,7 +1066,7 @@ fiber_create (const char* _name, void (*_f)(va_list va), ...)
 	//
 	// Переводим нить в новую "эпоху" исключая 0
 	//
-	while (!new->epoch)
+	while (new->epoch == 0)
 		++new->epoch;
 
 	//
