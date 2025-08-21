@@ -194,44 +194,6 @@ fiber_ev_cb (const char* _p, Fiber* _to, void* _arg)
 }
 #endif
 
-/**
- * @brief Очистить список "зомби" нитей, оставив не более @a _limit
- *
- * Все "зомби" нити находятся в состоянии yield в функции fiber_loop. При этом
- * кроме указателя на текущее положение PC, регистров, сохранённых на стеке и
- * самого стека больше ничего кроме самого объекта нити у неё нет. Поэтому
- * достаточно удалить объект вместе со стеком чтобы полностью очистить все
- * ресурсы, связанные с нитью.
- */
-static void
-fiber_zombie_cut (size_t _limit)
-{
-	while (!SLIST_EMPTY (&g_fibers_zombie) && (_limit < g_fibers_zombie_count))
-	{
-		//
-		// Удаляем из списка "зомби" очередную нить
-		//
-		Fiber* zmb = SLIST_FIRST (&g_fibers_zombie);
-		SLIST_REMOVE_HEAD (&g_fibers_zombie, link_zombie);
-		bzero (&zmb->link_zombie, sizeof (zmb->link_zombie));
-		--g_fibers_zombie_count;
-
-		//
-		// Освобождаем все ресурсы, распределённые для нити
-		//
-		[zmb free];
-	}
-}
-
-/**
- * @brief Запускаемая по таймеру чистка "зомби" нитей
- */
-static void
-fiber_zombie_cleanup (void)
-{
-	fiber_zombie_cut (cfg.fiber_zombie_limit);
-}
-
 bool
 fiber_is_sched ()
 {
@@ -913,19 +875,21 @@ fiber_zombificate (struct Fiber* _f)
 	// остаётся на совести программиста
 	//
 	// Проверять, что нить там не находится не имеет смысла, так как при
-	// прерывании нитей в функции fiber_destroy_all могут прерываться и
+	// прерывании нитей в функции fiber_cleanup_all могут прерываться и
 	// нити ожидающие разблокировки и это нормально
 	//
 	fiber_wake_cancel (_f);
 
 	//
-	// Полностью чистим объекты
+	// Полностью чистим объекты из списка автоосвобождения
 	//
 	fiber_autorelease_top (_f);
 
 	//
-	// Освобождаем память
+	// Чистим и отключаем пул памяти. Если данный пул был присоединён только
+	// к нити, то вся память будет освобождена
 	//
+	palloc_gc (_f->pool);
 	palloc_pool_ref_release (_f->pool);
 	_f->pool = NULL;
 
@@ -954,8 +918,58 @@ fiber_zombificate (struct Fiber* _f)
 	++g_fibers_zombie_count;
 }
 
+/**
+ * @brief Очистить список "зомби" нитей на @a _blimit нитей, оставив не более
+ *        @a _limit
+ *
+ * Все "зомби" нити находятся в состоянии yield в функции fiber_loop. При этом
+ * кроме указателя на текущее положение PC, регистров, сохранённых на стеке и
+ * самого стека больше ничего кроме самого объекта нити у неё нет. Поэтому
+ * достаточно удалить объект вместе со стеком чтобы полностью очистить все
+ * ресурсы, связанные с нитью "остановив" её.
+ *
+ * На случай если "зомби" нитей очень много даём возможность ограничить количество
+ * нитей, удаляемых за один шаг.
+ */
 static void
-fiber_loop (void* _data _unused_)
+fiber_zombie_purge (size_t _limit, size_t _batch)
+{
+	for (size_t c = 0; !SLIST_EMPTY (&g_fibers_zombie) && (_limit < g_fibers_zombie_count) && ((_batch == 0) || (c < _batch)); ++c)
+	{
+		//
+		// Удаляем из списка "зомби" очередную нить
+		//
+		Fiber* zmb = SLIST_FIRST (&g_fibers_zombie);
+		SLIST_REMOVE_HEAD (&g_fibers_zombie, link_zombie);
+		bzero (&zmb->link_zombie, sizeof (zmb->link_zombie));
+		--g_fibers_zombie_count;
+
+		//
+		// Освобождаем все ресурсы, распределённые для нити
+		//
+		[zmb free];
+	}
+}
+
+/**
+ * @brief Запускаемая по таймеру чистка "зомби" нитей
+ */
+static void
+fiber_zombie_cleanup ()
+{
+	fiber_zombie_purge (cfg.fiber_zombie_limit, 128);
+}
+
+/**
+ * @brief Основная функция нити
+ *
+ * Данная функция не захватывает никаких ресурсов кроме размещения данных
+ * на стеке нити. Соответственно при переходе нити в "зомби" состояние
+ * достаточно удалить стек чтобы все ресурсы, связанные с нитью были
+ * освобождены.
+ */
+static void
+fiber_loop (Fiber* _self)
 {
 	for (;;)
 	{
@@ -963,7 +977,8 @@ fiber_loop (void* _data _unused_)
 		// Здесь нить не должна быть "зомби" и не должна быть нитью диспетчером
 		// событий
 		//
-		assert (fiber && (fiber != sched) && !fiber_is_zombie (fiber));
+		assert (_self && (_self != sched) && !fiber_is_zombie (_self));
+		assert (_self->f);
 
 		//
 		// Запускаем заданную нить. Нить должна сама перехватывать все
@@ -974,7 +989,7 @@ fiber_loop (void* _data _unused_)
 		//
 		@try
 		{
-			fiber->f (fiber->ap);
+			_self->f (_self->ap);
 		}
 		@catch (Error *e)
 		{
@@ -982,14 +997,14 @@ fiber_loop (void* _data _unused_)
 		}
 		@catch (...)
 		{
-			panic ("uncaught exception in fiber %s, exiting", fiber->name);
+			panic ("uncaught exception in fiber %s, exiting", _self->name);
 		}
 
 		//
 		// Помещаем нить в список "зомби"
 		//
-		fiber_zombificate (fiber);
-		assert (!fiber_is_waked (fiber));
+		fiber_zombificate (_self);
+		assert (!fiber_is_waked (_self));
 
 		//
 		// Отдаём управление обратно. Продолжить выполнение данной нити может
@@ -1075,31 +1090,6 @@ fiber_create (const char* _name, void (*_f)(va_list va), ...)
 	//
 	return new;
 }
-
-#ifdef THREADS
-/* create fake fiber structure for use in worker threads */
-void
-fiber_create_fake(const char *name)
-{
-	assert(fiber == nil);
-	fiber = [Fiber alloc];
-	fiber->name = name;
-	fiber_alloc(fiber);
-	fiber->fid = ~0;
-	fiber->f = NULL;
-}
-
-void
-fiber_destroy_fake()
-{
-	assert(fiber->fid == ~0 && fiber->f == NULL);
-	autorelease_top();
-	prelease(fiber->pool);
-	palloc_destroy_pool(fiber->pool);
-	[fiber free];
-	fiber = NULL;
-}
-#endif
 
 void*
 fiber_realloc (void* _op, size_t _ns)
@@ -1237,7 +1227,7 @@ fiber_cleanup_all (bool _force)
 	//
 	// Чистим всех "зомби"
 	//
-	fiber_zombie_cut (0);
+	fiber_zombie_purge (0, 0);
 }
 
 u32
@@ -1480,7 +1470,10 @@ fiber_writev (int _fd, const struct iovec* _iov, int _cnt, double _timeout)
 	ev_tstamp deadline = ev_now () + _timeout;
 
 	//
-	// Буфер для отправки, чтобы не портить входные данные
+	// Буфер для отправки, чтобы не портить входные данные. Поскольку в
+	// данной функции управление может отдаваться другим нитям, которые
+	// тоже могут вызвать данную функцию то массив векторов для отправки
+	// распределяем на стеке
 	//
 	struct iovec iovb[_cnt];
 	memcpy (iovb, _iov, sizeof (iovb));
@@ -1757,7 +1750,7 @@ create
 	//
 	// Инициализируем стек для нити
 	//
-	if (!oc_coro_create (&coro, fiber_loop, NULL))
+	if (!oc_coro_create (&coro, (void*)fiber_loop, self))
 		panic ("%s: can't create fiber stack", __func__);
 
 	//

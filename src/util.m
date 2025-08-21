@@ -632,38 +632,42 @@ const char* strerror_o(int eno)
 #endif
 #endif
 
-int apply_mlockall()
+int
+apply_mlockall ()
 {
+	int sres = mlockall (MCL_CURRENT | MCL_FUTURE);
+	if ((sres == -1) && errno)
+	{
+		say_error ("failed to call mlockall, reason: '%s'", strerror (errno));
+		if (errno == ENOMEM)
+		{
+			struct rlimit lim;
+			if (getrlimit (RLIMIT_MEMLOCK, &lim) != 0)
+			{
+					say_error ("failed to get RLIMIT_MEMLOCK");
+					return -1;
+			}
 
-        int sres = mlockall(MCL_CURRENT | MCL_FUTURE);
-        if (sres == -1 && errno) {
-                say_error("failed to call mlockall, reason: '%s'", strerror(errno));
-                if (errno == ENOMEM) {
-                        struct rlimit lim;
+			say_info ("user max locked memory: cur: %zu, max: %zu\n", lim.rlim_cur, lim.rlim_max);
+		}
 
-                        if (getrlimit(RLIMIT_MEMLOCK, &lim) != 0) {
+		return -1;
+	}
 
-                                say_error("failed to get RLIMIT_MEMLOCK");
-                                return -1;
-                        }
-                        say_info("user max locked memory: cur: %zu, max: %zu\n", lim.rlim_cur, lim.rlim_max);
-                }
-                return -1;
-        }
-
-        return 0;
+	return 0;
 }
 
-int apply_munlockall()
+int
+apply_munlockall ()
 {
+	int sres = munlockall ();
+	if ((sres == -1) && errno)
+	{
+		say_error ("failed to call munlockall, reason: '%s'", strerror (errno));
+		return -1;
+	}
 
-        int sres = munlockall();
-        if (sres == -1 && errno) {
-                say_error("failed to call munlockall, reason: '%s'", strerror(errno));
-                return -1;
-        }
-
-        return 0;
+	return 0;
 }
 
 bool
@@ -689,7 +693,7 @@ is_numeric (const char* _value, u32 _vlen)
  *        переполнения с использованием __builtin_add_overflow
  */
 #define INC_TEMPLATE(_name, _type)                      \
-    bool                                  \
+    bool                                                \
     _name (_type* _vinc, _type _v)                      \
     {                                                   \
         assert (_vinc);                                 \
@@ -705,7 +709,7 @@ is_numeric (const char* _value, u32 _vlen)
  *        переполнения без использования __builtin_add_overflow
  */
 #define INC_TEMPLATE(_name, _type)            \
-    bool                        \
+    bool                                      \
     _name (_type* _vinc, _type _v)            \
     {                                         \
         assert (_vinc);                       \
