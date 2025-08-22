@@ -2263,12 +2263,6 @@ rcvr_nop_hb_worker (va_list _ap _unused_)
 	++g_nop_hb_workers_count;
 
 	//
-	// Счётчик записанных данным исполнителем NOP HB для периодического сброса
-	// использованной памяти
-	//
-	u64 nop_count = 0;
-
-	//
 	// Таймер простоя исполнителя
 	//
 	ev_timer timeout = {.coro = 1};
@@ -2336,10 +2330,9 @@ rcvr_nop_hb_worker (va_list _ap _unused_)
 		rcvr_nop_hb_write (sid);
 
 		//
-		// Каждые 1k NOP чистим использованную память
+		// Чистим использованную память
 		//
-		if ((++nop_count%1024) == 0)
-			fiber_gc ();
+		fiber_gc ();
 	}
 
 	//
