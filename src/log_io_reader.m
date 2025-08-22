@@ -403,6 +403,11 @@ reader_load_done (WLogReader* _self)
 	// Освобождаем ранее захваченную ссылку на загрузчик
 	//
 	[_self release];
+
+	//
+	// Чистим память нити
+	//
+	fiber_gc ();
 }
 
 /**
@@ -493,11 +498,6 @@ reader_load (WLogReader* _self, id<RecoverRow> _recovr, ev_tstamp _timeout)
 			if (!row)
 			{
 				//
-				// Чистим использованную память
-				//
-				fiber_gc ();
-
-				//
 				// Если не смогли за заданное время отправить на recovery
 				// ни одной записи, то прерываемся по таймауту отсутствия
 				// данных
@@ -583,6 +583,11 @@ reader_load (WLogReader* _self, id<RecoverRow> _recovr, ev_tstamp _timeout)
 			//
 			recovt = ev_now ();
 		}
+
+		//
+		// Чистим использованную память
+		//
+		fiber_gc ();
 	}
 
 	//
