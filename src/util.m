@@ -598,7 +598,10 @@ title (const char* _fmt, ...)
 		cat (buf, sizeof (buf), " feed:", cfg.wal_feeder_bind_addr, "");
 #endif
 #if CFG_admin_addr
-		cat (buf, sizeof (buf), " adm:", cfg.admin_addr, "");
+		if (primary_pid_locked ())
+			cat (buf, sizeof (buf), " adm:", cfg.admin_addr, "");
+		else
+			cat (buf, sizeof (buf), " adm:", cfg.admin_addr2, "");
 #endif
 	}
 
