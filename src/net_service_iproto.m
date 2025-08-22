@@ -687,6 +687,18 @@ net_service_iproto_msg_is_valid (net_io* _io)
 		struct iproto* head = rbuf->ptr;
 
 		//
+		// Если размер входящего сообщения слишком велик, то закрываем
+		// соединение
+		//
+		if (iproto_size (head) < 0)
+		{
+			say_error ("%s: incoming message exceed max size limit, close "
+					   "connection from %s", __func__, net_io_peer (_io));
+			[_io close];
+			return false;
+		}
+
+		//
 		// Если размер присылаемого сообщения больше чем ограничение
 		// на размер входного буфера, то закрываем соединение
 		//

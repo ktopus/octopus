@@ -159,8 +159,9 @@ tbuf_clone(struct palloc_pool *pool, const struct tbuf *orig)
 void
 tbuf_gc(struct palloc_pool* _pool, void* _p)
 {
+	assert (_p);
+
 	struct tbuf* b = _p;
-	tbuf_assert (b);
 
 	//
 	// Размер памяти для распределения в новом пуле

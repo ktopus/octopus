@@ -44,7 +44,7 @@ __attribute__((noreturn)) void tbuf_too_short ();
 static inline void
 _read_must_have (struct tbuf* _b, i32 _n)
 {
-	if (unlikely (tbuf_len (_b) < _n))
+	if ((_n < 0) || (tbuf_len (_b) < _n))
 		tbuf_too_short ();
 }
 

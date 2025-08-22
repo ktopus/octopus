@@ -253,17 +253,20 @@ struct iproto_shard_translate_t
 /**
  * @brief Размер iproto-сообщения
  *
- * Для вычисления результата достаточно заголовка. Если @a _msg равен
- * NULL, то возвращается 0.
+ * Для вычисления результата достаточно заголовка. Если @a _msg равен NULL
+ * или размер сообщения слишком велик, то возвращаем -1 как признак ошибки.
  */
 static inline int
 iproto_size (const struct iproto* _msg)
 {
-	return _msg ? (sizeof (*_msg) + _msg->data_len) : 0;
+	if (!_msg || (_msg->data_len > (INT32_MAX - sizeof (*_msg))))
+		return -1;
+
+	return sizeof (*_msg) + _msg->data_len;
 }
 
 /**
- * @brief Скопировать iproto-сообщение в заданный пул памяти.
+ * @brief Скопировать iproto-сообщение в заданный пул памяти
  */
 static inline struct iproto*
 iproto_copy (const struct iproto* _msg, struct palloc_pool* _pool)
@@ -281,7 +284,10 @@ iproto_copy (const struct iproto* _msg, struct palloc_pool* _pool)
  * @brief Проверяет и возвращает iproto-сообщение если оно полностью
  *        содержится в буфере
  *
- * После возврата результата сообщение остаётся в буфере.
+ * После возврата результата сообщение остаётся в буфере. Необходимо учитывать,
+ * что если размер сообщения слишком велик, то здесь так же вернётся не NULL.
+ * Это нужно, чтобы вызывающий код мог сам проверять размер сообщений, если в
+ * буфере что-то есть и оно слишком большое (и даже выходящее за его границы).
  */
 static inline struct iproto*
 iproto_peek (struct tbuf* _b)
@@ -305,6 +311,9 @@ iproto_peek (struct tbuf* _b)
  *
  * После возврата результата сообщение удаляется из буфера, однако
  * память под сообщение остаётся частью памяти распределённой буферу.
+ *
+ * Если размер сообщения слишком велик (iproto_size вернул -1), то
+ * здесь возникнет ошибка что размер буфера недостаточен.
  */
 static inline struct iproto*
 iproto_get (struct tbuf* _b)
