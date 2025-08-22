@@ -777,6 +777,9 @@ feeder_connect (va_list _ap)
 				break;
 			}
 
+			//
+			// Извлекаем запрос из буфера
+			//
 			req = iproto_get (&rbuf);
 		}
 
