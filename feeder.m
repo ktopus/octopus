@@ -627,6 +627,11 @@ feeder_hot_standby (va_list _ap)
 }
 
 /**
+ * @brief Максимальный размер запроса
+ */
+#define MAX_REQ_SIZE ((int)sizeof (u8) + UINT8_MAX + (int)sizeof (struct wlog_state))
+
+/**
  * @brief Обработка запросов клиента на передачу данных
  *
  * После запуска нити отправки данных данная нить продолжит слушать
@@ -713,7 +718,7 @@ feeder_connect (va_list _ap)
 	//
 	struct tbuf rbuf = TBUF (NULL, 0, fiber->pool);
 	palloc_register_gc_root (fiber->pool, &rbuf, tbuf_gc);
-	for (;;)
+	while (reader.reader)
 	{
 		//
 		// Принимаем данные от клиента
@@ -740,10 +745,46 @@ feeder_connect (va_list _ap)
 		// разработчика, а вот старт, это штатная ситуация. А ошибки загрузчика
 		// и на последнем запросе будут корректно диагностированы
 		//
+		// Поскольку безопасники периодически сканируют нас присылая всякий
+		// мусор то всё же определённую проверку на валидность запросов
+		// делаем
+		//
 		struct iproto* req = NULL;
-		for (struct iproto* nreq = iproto_get (&rbuf); nreq; nreq = iproto_get (&rbuf))
-			req = nreq;
-		if (req)
+		while (iproto_peek (&rbuf))
+		{
+			//
+			// Размер запроса определить невозможно
+			//
+			if (iproto_size (rbuf.ptr) < 0)
+			{
+				say_error ("%s: incoming message exceed max size limit, close "
+						   "connection from '%s'", __func__, peer);
+
+				rpool_free (&reader);
+				break;
+			}
+
+			//
+			// Запрос превышает максимально возможный размер
+			//
+			if (iproto_size (rbuf.ptr) > MAX_REQ_SIZE)
+			{
+				say_error ("%s: incoming message exceed size limit %i (%i), close "
+						   "connection from '%s'", __func__, iproto_size (rbuf.ptr),
+						   MAX_REQ_SIZE, peer);
+
+				rpool_free (&reader);
+				break;
+			}
+
+			req = iproto_get (&rbuf);
+		}
+
+		//
+		// Если есть входящий запрос и обработка запросов от клиента не
+		// остановлена на шаге получения запроса из буфера
+		//
+		if (reader.reader && req)
 		{
 			//
 			// Останавливаем нить чтения/отправки данных, так как нужно
