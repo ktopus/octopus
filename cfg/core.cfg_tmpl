@@ -288,7 +288,7 @@ seed = NULL, ro
 # Время при превышении которого в цикле обработки событий будет выдано
 # предупреждение
 #
-warn_loop_time = 0.2, rw
+warn_loop_time = 0.3, rw
 
 #
 # lock all of the calling process's virtual address space into RAM, preventing
