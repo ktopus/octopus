@@ -318,13 +318,14 @@ net_service_iproto_preprocess (net_service* _s, net_io* _io)
 	net_service_iproto* self = (net_service_iproto*)_s;
 
 	//
-	// Проверяем валидность сообщения в начале входного буфера
-	//
-	// Если сообщение невалидно, то соединение будет закрыто в данной
-	// функции. Если это произошло, то больше ничего делать не нужно
+	// Проверяем валидность сообщения в начале входного буфера. Если
+	// сообщение невалидно, то закрываем соединение
 	//
 	if (!net_service_iproto_msg_is_valid (_io))
+	{
+		[_io close];
 		return 0;
+	}
 
 	//
 	// Входной буфер соединения
@@ -685,16 +686,16 @@ net_service_iproto_msg_is_valid (net_io* _io)
 	if (tbuf_len (rbuf) >= (int)sizeof (struct iproto))
 	{
 		struct iproto* head = rbuf->ptr;
+		int sz = iproto_size (head);
 
 		//
 		// Если размер входящего сообщения слишком велик, то закрываем
 		// соединение
 		//
-		if (iproto_size (head) < 0)
+		if (sz < 0)
 		{
 			say_error ("%s: incoming message exceed max size limit, close "
 					   "connection from %s", __func__, net_io_peer (_io));
-			[_io close];
 			return false;
 		}
 
@@ -702,12 +703,11 @@ net_service_iproto_msg_is_valid (net_io* _io)
 		// Если размер присылаемого сообщения больше чем ограничение
 		// на размер входного буфера, то закрываем соединение
 		//
-		if (iproto_size (head) > cfg.input_high_watermark)
+		if (sz > cfg.iproto_size_limit)
 		{
-			say_warn ("%s: incoming message exceed input buffer size limit %"PRIu32
-					  " (%d), close connection from %s", __func__, iproto_size (head),
-					  cfg.input_high_watermark, net_io_peer (_io));
-			[_io close];
+			say_error ("%s: incoming message exceed size limit %d (%d), "
+					   "close connection from %s", __func__, sz,
+					   cfg.iproto_size_limit, net_io_peer (_io));
 			return false;
 		}
 
@@ -719,7 +719,6 @@ net_service_iproto_msg_is_valid (net_io* _io)
 		{
 			say_warn ("%s: incoming message has shard translated bit set, "
 					  "close connection from %s", __func__, net_io_peer (_io));
-			[_io close];
 			return false;
 		}
 
@@ -732,7 +731,6 @@ net_service_iproto_msg_is_valid (net_io* _io)
 			say_warn ("%s: incoming message exceeded shard limit %"PRIu16
 					  " (%d), close connection from %s", __func__, head->shard_id,
 					  MAX_SHARDS, net_io_peer (_io));
-			[_io close];
 			return false;
 		}
 	}

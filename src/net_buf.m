@@ -450,7 +450,7 @@ net_wbuf_cut (struct net_wbuf* _wbuf, const struct net_wbuf_mark* _mark)
 	if ((_mark->tail > 0) && (m->iov[_mark->tail - 1].iov_len != _mark->iov.iov_len))
 	{
 		assert (m->iov[_mark->tail - 1].iov_base == _mark->iov.iov_base);
-		assert (m->iov[_mark->tail - 1].iov_len > _mark->iov.iov_len);
+		assert (m->iov[_mark->tail - 1].iov_len  >  _mark->iov.iov_len);
 
 		_wbuf->bytes -= (m->iov[_mark->tail - 1].iov_len - _mark->iov.iov_len);
 		m->iov[_mark->tail - 1].iov_len = _mark->iov.iov_len;
@@ -462,6 +462,12 @@ net_wbuf_concat (struct net_wbuf* _dst, struct net_wbuf* _src)
 {
 	assert (_dst);
 	assert (_src);
+
+	//
+	// Проверяем переполнение буфера
+	//
+	if (((size_t)_dst->bytes + (size_t)_src->bytes) > INT32_MAX)
+		raise_fast ("net_wbuf overflow");
 
 	//
 	// Пытаемся присоединить память из первого вектора первого блока
@@ -547,6 +553,12 @@ net_wbuf_add (struct net_wbuf* _wbuf, const void* _buf, size_t _len)
 {
 	assert (_wbuf);
 	assert (_buf && (_len > 0));
+
+	//
+	// Проверяем переполнение буфера
+	//
+	if (((size_t)_wbuf->bytes + _len) > INT32_MAX)
+		raise_fast ("net_wbuf overflow");
 
 	//
 	// Последний блок в очереди буфера
@@ -669,6 +681,12 @@ const void*
 net_wbuf_add_ref (struct net_wbuf* _wbuf, uintptr_t _o, const void* _buf, size_t _len)
 {
 	assert (_wbuf);
+
+	//
+	// Проверяем переполнение буфера
+	//
+	if (((size_t)_wbuf->bytes + _len) > INT32_MAX)
+		raise_fast ("net_wbuf overflow");
 
 	//
 	// Блок векторов со свободными слотами
@@ -941,8 +959,7 @@ net_wbuf2buf (struct net_wbuf* _wbuf, struct tbuf* _buf, bool _move)
 	assert (_buf->pool || (tbuf_free (_buf) > _wbuf->bytes));
 
 	//
-	// Проверяем, что программа не упадёт на assert при выделении свободной
-	// памяти в буфере
+	// Проверяем, что данные поместятся в буфере
 	//
 	if (!tbuf_enough (_buf, _wbuf->bytes + 1))
 		raise_fmt ("%s: can't write %d bytes into buf %p", __func__, _wbuf->bytes, _buf);

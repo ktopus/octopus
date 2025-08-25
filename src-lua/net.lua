@@ -302,7 +302,7 @@ local __wbuf_op = {
 	-- заданный iproto-запрос
 	--
 	add_iproto_error = function (_self, _req, _rcode, _msg)
-		assert (type (_msg) == 'string')
+		assert (type (_msg) == "string")
 
 		return ffi.C.iproto_nerror (_self, _req, _rcode, _msg, #_msg)
 	end,

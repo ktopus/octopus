@@ -74,7 +74,17 @@ net_egress_iproto_resolve (net_egress_iproto* _self, struct iproto* _msg)
 {
 	assert (_self);
 	assert (_msg);
-	assert (!_msg->shard_id_translated);
+
+	//
+	// Сообщения с установленным битом трансляции шарда игнорируем. Это
+	// внутренний флаг и он не должен передаваться по сети
+	//
+	if (_msg->shard_id_translated)
+	{
+		say_warn ("%s: reply with translate bit set from peer:%s op:0x%x sync:%u",
+				  __func__, net_io_peer (_self), _msg->msg_code, _msg->sync);
+		return;
+	}
 
 	//
 	// Ищем в списке дескриптор запроса, соответствующий сообщению
@@ -191,7 +201,7 @@ net_egress_iproto_resolve (net_egress_iproto* _self, struct iproto* _msg)
 			bzero (&future->link_waiting, sizeof (future->link_waiting));
 
 			//
-			// Копируем ответ в буфер для отправки клиенту
+			// Копируем ответ в буфер входящего соединения для отправки клиенту
 			//
 			struct iproto* msg = net_wbuf_add_dup (net_io_wbuf (future->from),
 													   _msg, iproto_size (_msg));
@@ -347,7 +357,7 @@ net_egress_iproto_future_err (net_egress_iproto* _self, struct iproto_future* _f
 	//
 	// Текст сообщения об ошибке
 	//
-	static char g_error_msg[] = "bad connection or server timeout\0";
+	static char g_error_msg[] = "bad connection or server timeout";
 	//
 	// Буфер под сообщение об ошибке
 	//
@@ -363,22 +373,18 @@ net_egress_iproto_future_err (net_egress_iproto* _self, struct iproto_future* _f
 		// вызове и больше не меняются
 		//
 		g_error = (struct iproto_retcode*)g_buf;
-		g_error->data_len = sizeof (g_error->ret_code) + sizeof (g_error_msg);
+		g_error->data_len            = sizeof (g_error->ret_code) + sizeof (g_error_msg);
 		g_error->shard_id_translated = 0;
+		g_error->ret_code            = ERR_CODE_BAD_CONNECTION;
 		memcpy (g_error->data, g_error_msg, sizeof (g_error_msg));
 	}
 
 	//
-	// Настраиваем сообщение об ошибке под конкретный запрос и
-	// текущее состояние соединения
+	// Настраиваем сообщение об ошибке под конкретный запрос
 	//
 	g_error->msg_code = _future->req.msg_code;
 	g_error->shard_id = _future->req.shard_id;
 	g_error->sync     = _future->sync;
-	if (net_io_getfd (_self) < 0)
-		g_error->ret_code = ERR_CODE_BAD_CONNECTION;
-	else
-		g_error->ret_code = ERR_CODE_SERVER_TIMEOUT;
 
 	//
 	// Отправляем сгенерированное сообщение об ошибке как ответ
@@ -463,8 +469,9 @@ net_egress_iproto_send0 (net_egress_iproto* _self, u16 _wrap, const struct iprot
 	//
 	if (wbuf->bytes > cfg.output_high_watermark)
 	{
-		say_error ("%s: cleanup wbuf %d(%d) and requests queue", __func__,
-				   wbuf->bytes, cfg.output_high_watermark);
+		say_error ("%s: cleanup wbuf and requests queue due output high "
+				   "watermark overflow %d(%d)", __func__, wbuf->bytes,
+				   cfg.output_high_watermark);
 
 		net_egress_iproto_future_cleanup (_self, 0);
 		net_wbuf_reset (wbuf);
@@ -569,9 +576,51 @@ net_egress_iproto_received (net_io* _io, ssize_t _bytes _unused_)
 	// При приходе данных разбираем все полностью полученные сообщения
 	// в соответствии с отправленными через данное соединение запросами
 	//
-	struct iproto* msg;
-	while ((msg = iproto_get (net_io_rbuf (self))))
-		net_egress_iproto_resolve (self, msg);
+	while (iproto_peek (net_io_rbuf (self)))
+	{
+		//
+		// Размер входящего сообщения
+		//
+		int sz = iproto_size (iproto_peek (net_io_rbuf (self)));
+
+		//
+		// Если в ответе пришло непонятно что, то сбрасываем все данные в
+		// буферах и закрываем соединение, придётся начинать всё заново
+		//
+		if (sz < 0)
+		{
+			say_error ("%s: cleanup wbuf, rbuf and requests queue due wrong "
+					   "response from peer %s, connection is closed", __func__,
+					   net_io_peer (self));
+
+			net_egress_iproto_future_cleanup (self, 0);
+			net_wbuf_reset (net_io_wbuf (self));
+			net_rbuf_reset (net_io_rbuf (self));
+			return false;
+		}
+
+		//
+		// Если размер входящего сообщения превышает лимит, то сбрасываем
+		// всё, закрываем соединение и пытаемся начать заново
+		//
+		if (sz > cfg.iproto_size_limit)
+		{
+			say_error ("%s: cleanup wbuf, rbuf and requests queue due iproto "
+					   "response from peer %s exceed size limit %d(%d), connection "
+					   "is closed", __func__, net_io_peer (self), sz,
+					   cfg.iproto_size_limit);
+
+			net_egress_iproto_future_cleanup (self, 0);
+			net_wbuf_reset (net_io_wbuf (self));
+			net_rbuf_reset (net_io_rbuf (self));
+			return false;
+		}
+
+		//
+		// Извлекаем сообщение из буфера и отправляем на обработку
+		//
+		net_egress_iproto_resolve (self, iproto_get (net_io_rbuf (self)));
+	}
 
 	//
 	// Если входной буфер пуст то сбрасываем его, чтобы отвязать

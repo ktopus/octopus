@@ -290,6 +290,15 @@ iproto_config_check (struct octopus_cfg* _new)
 		++errors;
 	}
 
+	//
+	// Проверяем ограничение на размер iproto-сообщений
+	//
+	if (cfg.iproto_size_limit < 4096)
+	{
+		say_error ("%s: iproto size limit can't be less than %d", __func__, 4096);
+		++errors;
+	}
+
 #ifdef CFG_shards_translate
 	//
 	// Проверяем корректность таблицы трансляции шардов
