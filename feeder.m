@@ -746,16 +746,21 @@ feeder_connect (va_list _ap)
 		// и на последнем запросе будут корректно диагностированы
 		//
 		// Поскольку безопасники периодически сканируют нас присылая всякий
-		// мусор то всё же определённую проверку на валидность запросов
+		// мусор то всё же определённую проверку на валидность запросов здесь
 		// делаем
 		//
 		struct iproto* req = NULL;
 		while (iproto_peek (&rbuf))
 		{
 			//
+			// Размер запроса
+			//
+			int sz = iproto_size (iproto_peek (&rbuf));
+
+			//
 			// Размер запроса определить невозможно
 			//
-			if (iproto_size (rbuf.ptr) < 0)
+			if (sz < 0)
 			{
 				say_error ("%s: incoming message exceed max size limit, close "
 						   "connection from '%s'", __func__, peer);
@@ -767,11 +772,10 @@ feeder_connect (va_list _ap)
 			//
 			// Запрос превышает максимально возможный размер
 			//
-			if (iproto_size (rbuf.ptr) > MAX_REQ_SIZE)
+			if (sz > MAX_REQ_SIZE)
 			{
 				say_error ("%s: incoming message exceed size limit %i (%i), close "
-						   "connection from '%s'", __func__, iproto_size (rbuf.ptr),
-						   MAX_REQ_SIZE, peer);
+						   "connection from '%s'", __func__, sz, MAX_REQ_SIZE, peer);
 
 				rpool_free (&reader);
 				break;
