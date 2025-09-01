@@ -106,10 +106,12 @@ net_ingress_iproto_received (net_io* _io, ssize_t _r)
 
 	//
 	// Если не успеваем выгребать данные для обработки, то тормозим
-	// приём данных от клиента. Как только размер пришедших данных
+	// приём данных от клиента, но только если в буфере либо нет
+	// сообщений либо оно полностью находится в буфере, иначе его
+	// необходимо сначала принять. Как только размер пришедших данных
 	// снизится приём данных снова будет запущен
 	//
-	if (tbuf_len (rbuf) > cfg.input_high_watermark)
+	if ((tbuf_len (rbuf) > cfg.input_high_watermark) && iproto_peek (rbuf))
 	{
 		say_warn ("%s: input buffer overflow %i (%i), temporarely stop "
 				  "receiving data from %s", __func__, tbuf_len (rbuf),
@@ -152,7 +154,7 @@ net_ingress_iproto_sended (net_io* _io, ssize_t _r)
 	// Как только объём входных и выходных данных снизился до безопасного
 	// размера снова запускаем приём данных
 	//
-	if ((tbuf_len (rbuf) < cfg.input_low_watermark) && (wbuf->bytes < cfg.output_low_watermark))
+	if (((tbuf_len (rbuf) < cfg.input_low_watermark) || !iproto_peek (rbuf)) && (wbuf->bytes < cfg.output_low_watermark))
 	{
 		//
 		// Выводим сообщение в лог только если до этого приём данных был

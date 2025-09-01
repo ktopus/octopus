@@ -299,6 +299,13 @@ iproto_config_check (struct octopus_cfg* _new)
 		++errors;
 	}
 
+	//
+	// Проверяем несогласованность конфигурации
+	//
+	if (cfg.iproto_size_limit > cfg.input_high_watermark)
+		say_warn ("%s: iproto_size_limit (%d) is greater than input_high_watermark (%d)",
+				  __func__, cfg.iproto_size_limit, cfg.input_high_watermark);
+
 #ifdef CFG_shards_translate
 	//
 	// Проверяем корректность таблицы трансляции шардов
