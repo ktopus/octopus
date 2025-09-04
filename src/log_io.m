@@ -1398,7 +1398,6 @@ read_log (const char* _filename, u16 _sid, const struct tnt_module* _default_mod
 	//
 	@try
 	{
-		int row_count = 0;
 		const struct row_v14* row = NULL;
 		while ((row = xlog_fetch_row (log)))
 		{
@@ -1431,14 +1430,9 @@ read_log (const char* _filename, u16 _sid, const struct tnt_module* _default_mod
 			}
 
 			//
-			// Каждые 1024 строки сбрасываем накопленную память и заново
-			// регистрируем точку отсечки
+			// Чистим накопленную память
 			//
-			if (++row_count > 1024)
-			{
-				fiber_gc ();
-				row_count = 0;
-			}
+			fiber_gc ();
 		}
 	}
 	@catch (IProtoError* e)
