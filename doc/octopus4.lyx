@@ -791,6 +791,20 @@ literal "false"
  полностью нивелирует его преимущества в более гибком и полном использовании ресурсов.
 \end_layout
 
+\begin_layout Standard
+Резюмируя сопоставление octopus4 и 
+\begin_inset CommandInset href
+LatexCommand href
+name "Tarantool"
+target "https://www.tarantool.io/ru/"
+literal "false"
+
+\end_inset
+
+ можно сказать,
+ что каждый из проектов имеет свои преимущества и выбор между ними не однозначен и должен делаться на основе анализа стоящих перед проектом задач и имеющихся ресурсов с учётом перспектив развития.
+\end_layout
+
 \begin_layout Section
 \begin_inset CommandInset label
 LatexCommand label
