@@ -1175,12 +1175,13 @@ fiber_gc ()
 	// Транзакции распределяются в пуле памяти, поэтому при вызове gc
 	// транзакция уже должна быть завершена. Можно транзакцию вешать на
 	// autorelease с указанием функции отката, но тогда надо уметь как
-	// то убирать объекты из пула авторелиза. Поэтому пока assert
+	// то убирать объекты из пула авторелиза, а мы не умеем. Поэтому пока
+	// assert
 	//
 	assert (!fiber->txn);
 
 	fiber_autorelease_top (fiber);
-	if (palloc_allocated (fiber->pool) > 256*1024)
+	if (palloc_allocated (fiber->pool) > (size_t)((cfg.fiber_palloc_limit < 256) ? 256 : cfg.fiber_palloc_limit)*1024)
 		palloc_gc (fiber->pool);
 }
 
@@ -1223,9 +1224,9 @@ fiber_cleanup_all (bool _force)
 	}
 
 	//
-	// Чистим всех "зомби"
+	// Чистим "зомби" в зависимости от флага _force
 	//
-	fiber_zombie_purge (0, 0);
+	fiber_zombie_purge (_force ? 0 : cfg.fiber_zombie_limit, 0);
 }
 
 u32
