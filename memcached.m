@@ -765,9 +765,9 @@ mc_o_print (struct tbuf* _out, struct MC_Object* _m)
 	assert (_m);
 
 	tbuf_printf (_out, " [key:'%s' exptime:%"PRIu32" uflags:0x%"PRIx16
-					   " mflags:0x%"PRIx16" version:%"PRIu64" value:%.*s]",
+					   " mflags:0x%"PRIx16" version:%"PRIu64" value:%s]",
 				 mc_o_key (_m), _m->exptime, _m->uflags, _m->mflags, _m->version,
-				 (int)_m->vlen, mc_o_val (_m));
+				 buf2prn (_m->vlen, (const u8*)mc_o_val (_m), NULL));
 }
 
 /**
@@ -2273,6 +2273,10 @@ memcached_addOrReplace (Memcached* _self, u16 _ocount, struct tnt_object* _oos[]
 		// включая GHOST, перемещённые, удалённые и с истёкшим временем жизни,
 		// для которых есть новые версии, так как замена версий должна работать
 		// и для них тоже, иначе они будут потеряны после их замены в индексе
+		//
+		// FIXME: из-за того, что здесь объекты лочатся списком без предварительной
+		//        сортировки ключей, то нельзя ждать освобождения объектов или
+		//        нужна логика решения ситуации deadlock по таймауту блокировки
 		//
 		for (; i < _ocount; ++i)
 		{
