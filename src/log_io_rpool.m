@@ -7,6 +7,7 @@
  */
 #include <say.h>
 #include <net.h>
+#include <util.h>
 
 #include <iproto.h>
 #include <log_io_slocker.h>
@@ -242,10 +243,10 @@ recover_row:(const struct row_v14*)_row source:(id<WLogReaderState>)_source;
 				{
 					if (row->tag == (shard_create|TAG_TYPE_SNAP))
 						panic ("%s: snap:%"PRIu64" row:%"PRIu64" SHARD_CREATE has invalid sop:[%s]",
-							   __func__, row->lsn, row->ssn, buf_to_hex (row->len, row->data, NULL));
+							   __func__, row->lsn, row->ssn, buf2hex (row->len, row->data, NULL));
 
 					panic ("%s: row:%"PRIu64" SHARD_CREATE has invalid sop:[%s]", __func__,
-						   row->lsn, buf_to_hex (row->len, row->data, NULL));
+						   row->lsn, buf2hex (row->len, row->data, NULL));
 				}
 
 				shard = rcvr_shard_create_stub (row->shard_id, sop->type);

@@ -942,4 +942,119 @@ drand (double _top)
 SUMBUR_TEMPLATE (sumbur32, u32, UINT32_MAX)
 SUMBUR_TEMPLATE (sumbur64, u64, UINT64_MAX)
 
+//
+// Набор шестнадцатеричных символов
+//
+static const char* g_hex = "0123456789ABCDEF";
+
+const char*
+buf2hex (int _len, const u8* _data, char* _out)
+{
+	//
+	// Выходной буфер по умолчанию
+	//
+	static char buf[256] = {0};
+
+	//
+	// Буфер для записи данных в шестнадцатеричном виде
+	//
+	char* out = _out ? _out : buf;
+
+	//
+	// Текущая позиция записи
+	//
+	char* p = out;
+
+	//
+	// Пока не конец данных и не конец буфера
+	//
+	for (const u8* e = _data; e < (_data + _len) && (p < (out + sizeof (buf) - 5)); ++e)
+	{
+		u8 c = *e;
+
+		*p++ = '\\';
+		*p++ = 'x';
+		*p++ = g_hex[c >> 4];
+		*p++ = g_hex[c&0x0F];
+	}
+
+	//
+	// Если достигнут конец буфера, то по возможности пишем "..."
+	//
+	if (p >= (out + sizeof (buf) - 4))
+	{
+		if (p < (out + sizeof (buf) - 3))
+			*p++ = '.';
+		if (p < (out + sizeof (buf) - 2))
+			*p++ = '.';
+		if (p < (out + sizeof (buf) - 1))
+			*p++ = '.';
+	}
+
+	*p = '\0';
+
+	return out;
+}
+
+const char*
+buf2prn (int _len, const u8* _data, char* _out)
+{
+	//
+	// Выходной буфер по умолчанию
+	//
+	static char buf[256] = {0};
+
+	//
+	// Буфер для записи строкового представления данных
+	//
+	char* out = _out ? _out : buf;
+
+	//
+	// Текущая позиция записи
+	//
+	char* p = out;
+
+	//
+	// Пока не конец данных и не конец буфера
+	//
+	for (const u8* e = _data; e < (_data + _len) && (p < (out + sizeof (buf) - 5)); ++e)
+	{
+		u8 c = *e;
+
+		if (c == '\\')
+		{
+			*p++ = '\\';
+			*p++ = '\\';
+		}
+		else if (isprint (c) && isascii (c))
+		{
+			*p++ = c;
+		}
+		else
+		{
+			*p++ = '\\';
+			*p++ = 'x';
+			*p++ = g_hex[c >> 4];
+			*p++ = g_hex[c&0x0F];
+		}
+	}
+
+	//
+	// Если достигнут конец буфера, то по возможности пишем "..."
+	//
+	if (p >= (out + sizeof (buf) - 4))
+	{
+		if (p < (out + sizeof (buf) - 3))
+			*p++ = '.';
+		if (p < (out + sizeof (buf) - 2))
+			*p++ = '.';
+		if (p < (out + sizeof (buf) - 1))
+			*p++ = '.';
+	}
+
+	*p = '\0';
+
+	return out;
+}
+
 register_source ()

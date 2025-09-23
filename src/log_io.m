@@ -1070,7 +1070,7 @@ hexdump (struct tbuf* _out, u16 _tag _unused_, struct tbuf* _data)
 	int       len  = tbuf_len (_data);
 	const u8* data = read_bytes (_data, len);
 
-	tbuf_printf (_out, "[%s]", buf_to_hex (len, data, NULL));
+	tbuf_printf (_out, "[%s]", buf2hex (len, data, NULL));
 }
 
 /**

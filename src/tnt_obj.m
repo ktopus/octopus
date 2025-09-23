@@ -205,61 +205,129 @@ object_decr_ref_lua (struct tnt_object* _o)
 	object_decr_ref (_o);
 }
 
-static struct { struct tnt_object* obj; struct Fiber* waiter; }* ow;
-static int ows, ows_used;
+/**
+ * @brief Массив слотов под ожидающие нити
+ */
+static struct
+{
+	struct tnt_object* obj;
+	struct Fiber* waiter;
+}* g_ow = NULL;
+
+/**
+ * @brief Общее число слотов в массиве
+ */
+static int g_ows = 0;
+
+/**
+ * @brief Число занятых слотов
+ */
+static int g_ows_used = 0;
 
 void
 object_yield (struct tnt_object* _o)
 {
-	if (ows_used == ows)
+	//
+	// Если исчерпано количество слотов под ожидающие нити,
+	// то увеличиваем их число
+	//
+	if (!g_ow || (g_ows_used == g_ows))
 	{
-		int ows2 = ows ? ows * 2 : 128;
-		ow = xrealloc(ow, ows2 * sizeof(*ow));
-		memset(ow + ows, 0, sizeof(*ow) * (ows2 - ows));
-		ows = ows2;
+		int ows = g_ows ? g_ows*2 : 128;
+		g_ow = xrealloc (g_ow, sizeof (*g_ow)*ows);
+		memset (g_ow + g_ows, 0, sizeof (*g_ow)*(ows - g_ows));
+		g_ows = ows;
 	}
 
-	ow[ows_used].obj = _o;
-	ow[ows_used].waiter = fiber;
+	//
+	// Запоминаем текущую нить в свободном слоте
+	//
+	g_ow[g_ows_used].obj    = _o;
+	g_ow[g_ows_used].waiter = fiber;
 	_o->flags |= YIELD;
-	ows_used++;
-	fiber_yield();
-	return;
-}
+	++g_ows_used;
 
+	//
+	// Отдаём управление
+	//
+	fiber_yield ();
+}
 
 void
 object_lock (struct tnt_object* _o)
 {
-	if (_o->flags & LOCKED)
-		iproto_raise(ERR_CODE_NODE_IS_RO, "object is locked");
+	if (_o->flags&LOCKED)
+		iproto_raise (ERR_CODE_NODE_IS_RO, "object is locked");
 
-	say_debug2("object_lock(%p)", _o);
+	say_debug2 ("object_lock(%p)", _o);
 	_o->flags |= LOCKED;
 }
 
 void
 object_unlock (struct tnt_object* _o)
 {
-	assert(_o->flags & LOCKED);
+	assert (_o->flags&LOCKED);
 
-	say_debug2("object_unlock(%p)", _o);
+	say_debug2 ("object_unlock(%p)", _o);
+
+	//
+	// Сбрасываем блокировку
+	//
 	_o->flags &= ~LOCKED;
 
-	if (_o->flags & YIELD) {
-		int i, j = 0;
-		for (i = 0; i < ows_used; i++) {
-			if (ow[i].obj != _o) {
-				if (j < i) ow[j] = ow[i];
-				j++;
+	//
+	// Если есть нити, которые ожидают разблокировки данного объекта
+	//
+	if (_o->flags&YIELD)
+	{
+		int j = 0;
+
+		//
+		// Ищем первую же нить, которая ожидает разблокировки данного объекта
+		//
+		for (int i = 0; i < g_ows_used; ++i)
+		{
+			//
+			// Если ожидается не заданный объект
+			//
+			if (g_ow[i].obj != _o)
+			{
+				//
+				// Если были найдены нити, ожидающие разблокировки заданного
+				// объект, то смещаем текущую нить в свободную позицию
+				//
+				if (j < i)
+					g_ow[j] = g_ow[i];
+
+				//
+				// Смещаем свободную позицию
+				//
+				++j;
 				continue;
 			}
+
+			//
+			// В любом случае сбрасываем флаг ожидания, так как все нити,
+			// которые ждут данный объект будут перемещены в очередь на
+			// запуск и кто-то из них его захватит, а остальные должны
+			// будут опять перейти в режим ожидания
+			//
 			_o->flags &= ~YIELD;
-			fiber_wake(ow[i].waiter, NULL);
+
+			//
+			// Уведомляем нить, что объект разблокирован
+			//
+			fiber_wake (g_ow[i].waiter, _o);
 		}
-		if (j < ows_used) {
-			memset(ow+j, 0, sizeof(*ow) * (ows_used - j));
-			ows_used = j;
+
+		//
+		// Если были освобождены слоты, то чистим их и меняем общее число
+		// занятых слотов
+		//
+		if (j < g_ows_used)
+		{
+			memset (g_ow + j, 0, sizeof (*g_ow)*(g_ows_used - j));
+			g_ows_used = j;
 		}
 	}
 }

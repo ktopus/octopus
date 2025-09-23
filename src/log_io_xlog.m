@@ -452,59 +452,6 @@ convert_row_v12_to_v14 (struct tbuf* _b, u16 _type)
 	return _row_v14 (&b);
 }
 
-const char*
-buf_to_hex (int _len, const u8* _data, char* _out)
-{
-	//
-	// Набор шестнадцатеричных символов
-	//
-	static const char* hex = "0123456789ABCDEF";
-
-	//
-	// Выходной буфер резервируем для представления 150 байт с учётом того, что
-	// каждый байт представлен 2 символами с предшествующей запятой, если это
-	// не первый байт
-	//
-	static char buf[150*3] = {0};
-
-	char* out = _out ? _out : buf;
-
-	//
-	// Текущая позиция записи
-	//
-	char* p = out;
-
-	//
-	// Пока не конец данных и не конец буфера
-	//
-	for (const u8* e = _data; e < (_data + _len) && (p < (out + sizeof (buf) - 4)); ++e)
-	{
-		u8 c = *e;
-
-		if (p != out)
-			*p++ = ',';
-		*p++ = hex[c >> 4];
-		*p++ = hex[c&0x0F];
-	}
-
-	//
-	// Если достигнут конец буфера, то по возможности пишем "..."
-	//
-	if (p >= (out + sizeof (buf) - 4))
-	{
-		if (p < (out + sizeof (buf) - 3))
-			*p++ = '.';
-		if (p < (out + sizeof (buf) - 2))
-			*p++ = '.';
-		if (p < (out + sizeof (buf) - 1))
-			*p++ = '.';
-	}
-
-	*p = '\0';
-
-	return out;
-}
-
 /**
  * @name Флаги открытие файла
  */
