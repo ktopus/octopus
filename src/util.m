@@ -953,7 +953,7 @@ buf2hex (int _len, const u8* _data, char* _out)
 	//
 	// Выходной буфер по умолчанию
 	//
-	static char buf[256] = {0};
+	static char buf[128] = {0};
 
 	//
 	// Буфер для записи данных в шестнадцатеричном виде
@@ -1002,7 +1002,7 @@ buf2prn (int _len, const u8* _data, char* _out)
 	//
 	// Выходной буфер по умолчанию
 	//
-	static char buf[256] = {0};
+	static char buf[128] = {0};
 
 	//
 	// Буфер для записи строкового представления данных
