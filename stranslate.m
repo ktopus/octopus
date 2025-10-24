@@ -19,12 +19,12 @@
 #include "stranslate_version.h"
 
 /**
- * @brief Приём клиентов с индивидуальной трансляцией шардов
+ * @brief Приём соединений от клиентов с индивидуальной трансляцией шардов
  */
 struct stranslate_t
 {
 	/**
-	 * @brief Нить приёма запросов
+	 * @brief Нить приёма входящих соединений
 	 */
 	Fiber* acceptor;
 
@@ -40,12 +40,12 @@ struct stranslate_t
 };
 
 /**
- * @brief Массив трансляторов
+ * @brief Список трансляторов
  */
 static struct stranslate_t* g_stranslators = NULL;
 
 /**
- * @brief Количество трансляторов в массиве
+ * @brief Количество трансляторов в списке
  */
 static u16 g_stranslator_count = 0;
 
@@ -84,9 +84,9 @@ stranslate_free ()
 }
 
 /**
- * @brief Приём входящего соединения и перенаправление его на сервис обслуживания
- *        шардированных iproto-запросов с указанием индивидуальной таблицы
- *        трансляции шардов
+ * @brief Приём входящего соединения и перенаправление его на общий сервис
+ *        обслуживания шардированных iproto-запросов с заданием индивидуальной
+ *        таблицы трансляции шардов
  */
 static void
 stranslate_accept (int _fd, void* _data)
@@ -100,7 +100,7 @@ stranslate_accept (int _fd, void* _data)
 }
 
 /**
- * @brief Проверка корректности задания таблиц трансляции
+ * @brief Проверка корректности задания таблиц трансляции в конфигурации
  */
 static int
 stranslate_config_check (struct octopus_cfg* _new)
@@ -194,7 +194,7 @@ static void
 stranslate_config_reload (struct octopus_cfg* _old _unused_, struct octopus_cfg* _new)
 {
 	//
-	// Останавливаем текущие сервисы
+	// Останавливаем текущие нити приёма входящих соединений
 	//
 	stranslate_free ();
 
@@ -279,10 +279,6 @@ stranslate_config_reload (struct octopus_cfg* _old _unused_, struct octopus_cfg*
 
 /**
  * @brief Инициализация модуля
- *
- * @todo Как бы отложить запуск модуля до перехода в режим primary, чтобы
- *       не выводить постоянно в лог информацию о невозможности забиндиться
- *       на порт.
  */
 static void
 stranslate_restart ()
@@ -291,8 +287,7 @@ stranslate_restart ()
 }
 
 //
-// Гарантируем инициализацию модулей конфигурации и Recovery до данного
-// модуля
+// Гарантируем инициализацию модуля Recovery до данного модуля
 //
 static const char* g_module_depend[] = {"recovery", NULL};
 static struct tnt_module g_stranslate_module =
