@@ -1,9 +1,9 @@
 AC_SUBST([BUNDLE])
 AC_ARG_ENABLE([modules],
-              [AS_HELP_STRING([--enable-modules[[="box memcached stranslate feeder"]]],
+              [AS_HELP_STRING([--enable-modules[[="box stranslate feeder"]]],
                               [select module to build, silver(box), feeder and stranslate by default])],
               [octopus_modules=$enableval],
-              [octopus_modules=${bundled_modules:-box memcached stranslate feeder}])
+              [octopus_modules=${bundled_modules:-box stranslate feeder}])
 
 AC_ARG_ENABLE([update],
               [AS_HELP_STRING([--enable-update[[=yes]]], [enable update from git])],
