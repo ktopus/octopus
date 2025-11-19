@@ -11,45 +11,53 @@
 ;
 ; The atoms of representation in the protocol include:
 ;
-; int8 - a single 8-bit byte (i.e. an octet)
+; uint8 - a single 8-bit byte (i.e. an octet)
 ;
-; int32 - a 32-bit integer in big-endian format (Intel x86)
+; uint16 - a 16-bit integer in big-endian format (Intel x86)
 ;
-; int32_varint - a 1 to 5 byte representation of an integer
+; uint32 - a 32-bit integer in big-endian format (Intel x86)
+;
+; uint32_varint - a 1 to 5 byte representation of an integer
 ;
 ; This is what Perl's "pack" function calls "BER compressed 
 ; integer (BER stands for Basic Encoding Rules, but in reality it
 ; has little to do with ASN.1 standard). 
 ; See http://en.wikipedia.org/wiki/LEB128
-; for encoding description, or core/pickle.c for implementation
+; for encoding description, or src/pickle.m for implementation
 ; in octopus.
-
+;
 ; All requests and responses utilize the same basic structure:
-
+;
 <packet> ::= <request> | <response>
-
 <request> ::= <header><request_body>
-
 <response> ::= <header><return_code>{<response_body>}
 
 ;
 ; <header> has a fixed structure of three 4-byte integers (12 bytes):
-
+;
 <header> ::= <type><body_length><request_id>
 
+;
 ; <type> represents a request type, a single server command,
 ; such as PING, SELECT, UPDATE, DELETE, INSERT, etc.
 ; <type> is replicated intact in the response header.
 ; The currently supported types are:
+; - 65280 -- <ping>
+;
+; iproto/box subprotocol append follow types:
 ; - 13    -- <insert>
 ; - 17    -- <select>
 ; - 19    -- <update>
 ; - 20    -- <delete>
-; - 65280 -- <ping>
 ; This list is sparse since a number of old commands
 ; were deprecated and removed.
-
-<type> ::= <int32>
+;
+; in sharded version of iproto protocol <type> contains two parts:
+; <subtype> and <shardid>
+;
+<type> ::= <uint32> | <subtype><shardid>
+<subtype> ::= uint16
+<shardid> ::= uint16
 
 ;
 ; <body_length> tells the sender or receiver the length of data
@@ -60,8 +68,8 @@
 ; so is response. In other words, <ping> request packet
 ; consists solely of a 12-byte header (65280, 0, 0)
 ; and gets the same 12-byte header in response.
-
-<body_length> ::= <int32>
+;
+<body_length> ::= <uint32>
 
 ;
 ; <request_id> is a unique request identifier set by the client,
@@ -73,14 +81,16 @@
 ; response header as-is.
 ; Consequently, <request_id> can be 0 or two requests
 ; can have an identical id.
+;
+<request_id> ::= <uint32>
 
-<request_id> ::= <int32>
-
+;
 ; <request_body> holds actual command data. It is 
 ; only present if <return_code> is 0 (success).
 ; Its format and interpretation are defined by the value of
-; request <type>.
-
+; request <type>. For example in iproto/box subprotocol
+; <request_body> is defined as:
+;
 <request_body> ::= <select_request_body> |
                    <insert_request_body> |
                    <update_request_body> |
@@ -89,12 +99,12 @@
 ;
 ; <response_body> carries command reply
 ; 
-
 <response_body> ::= <select_response_body> |
                     <insert_response_body> |
                     <update_response_body> |
                     <delete_response_body>
 
+;
 ; <select_request_body> (required <header> <type> is 17):
 ;
 ; Specify which namespace to query, which index in the namespace
@@ -107,41 +117,45 @@
 ; must be non-zero.
 ; To select all keys in the namespace, use
 ;
-
 <select_request_body> ::= <namespace_no><index_no>
                           <offset><limit><count><tuple>+
 
+;
 ; Namespace number is a non-negative integer, starting from 0.
 ; All namespaces are defined in the server configuration file,
 ; and then referred to by numeric id.
+;
+<namespace_no> ::= <uint32>
 
-<namespace_no> ::= <int32>
-
+;
 ; Tarantool supports HASH and TREE indexes. Indexes are
 ; enumerated similarly to namespaces, starting from 0.
 ; Each namespace has at least index #0, which defines
 ; the primary key.
+;
+<index_no> ::= <uint32>
 
-<index_no> ::= <int32>
-
+;
 ; offset in the result set
+;
+<offset> ::= <uint32>
 
-<offset> ::= <int32>
-
+;
 ; limit for the result set
+;
+<limit> ::= <uint32>
 
-<limit> ::= <int32>
-
+;
 ; key count in the disjunctive set
-
-<count> ::= <int32>
+;
+<count> ::= <uint32>
 
 ;
 ; A tuple that represents a search key simply lists all key
 ; fields, preceded with key cardinality (number of list
 ; elements). Each key in <select_request_body> can have a
 ; different cardinality.
-
+;
 <tuple> ::= <cardinality><field>+
 
 ;
@@ -149,8 +163,7 @@
 ; than the corresponding index, each unspecified field is treated
 ; as a wildcard.
 ;
-
-<cardinality> ::= <int32>
+<cardinality> ::= <uint32>
 
 ;
 ; A field represents a single atom of storage. In key/value
@@ -160,20 +173,18 @@
 ; treated as "data". To do a <select> the user only needs to
 ; define fields of those key that is used for search.
 ;
-
-<field> ::= <int32_varint><data>
+<field> ::= <uint32_varint><data>
 
 ;
 ; Compressed integer
 ;
+<uint32_varint> ::= <uint8>+
 
-<int32_varint> ::= <int8>+
 ;
 ; SELECT may return zero, one or several tuples.
 ; <select_response_body> starts with the number of found
 ; tuples:
 ;
-
 <select_response_body> ::= <count><fq_tuple>*
 
 ;
@@ -188,31 +199,30 @@
 ; fully qualified tuples are also used to identify tuple
 ; boundaries: in Tarantool, tuples have variable cardinality.
 ;
-
 <fq_tuple> ::= <size><cardinality><tuple>
-
-<size> ::= <int32>
+<size> ::= <uint32>
 
 ;
 ; It is not possible to insert more than one tuple at a time.
 ; Thus <insert_request_body> (<header> <type> = 13) simply
 ; holds one tuple, and which namespace to put it into.
 ;
-
 <insert_request_body> ::= <namespace_no><flags><tuple>
 
+;
 ; The only defined flag BOX_RETURN_TUPLE (0x01) indicates
 ; that it is required to return the inserted tuple back:
-
-<flags> ::= <int32>
+;
+<flags> ::= <uint32>
 
 ;
 ; A tuple may already exist. In that case INSERT
 ; returns 0 for tuple count in response. If BOX_RETURN_TUPLE
 ; is set, the inserted tuple will be sent back:
-
+;
 <insert_response_body> ::= <count> | <count><fq_tuple>
 
+;
 ; <update> request, <type> = 19 is similar to <insert>:
 ; - <namespace_no>: same as in <select> or <insert>
 ; - <flags>, <tuple>: same as in <insert>
@@ -222,21 +232,18 @@
 ; primary keys are always single-dimensioned.
 ; - <count> specifies possibly zero operation count
 ;
-
 <update_request_body> ::= <namespace_no><flags><tuple><count><operation>+
 
 ;
 ; Operations are optional and exist primarily to allow
 ; updates of individual fields.
 ;
-
 <operation> ::= <field_no><op_code><op_arg>
 
 ;
 ; Field index, specifies argument(s) of the operation
 ;
-
-<field_no> ::= <int32>
+<field_no> ::= <uint32>
 
 ;
 ; 0 - assign operation argument to field <field_no>
@@ -247,16 +254,14 @@
 ; 2 - bitwise AND of argument and field <field_no>
 ; 3 - bitwise XOR of argument and field <field_no>
 ; 4 - bitwise OR of argument and field <field_no>
-
+;
 <op_code> ::= 0 | 1 | 2 | 3
 
 ;
 ; It's an error to specify an argument of a type that
 ; differs from expected type.
 ;
-
 <op_arg> ::= <field>
-
 <update_response_body> ::= <insert_response_body>
 
 ;
@@ -264,14 +269,12 @@
 ; Similarly to updates, <delete> always uses the
 ; primary key.
 ;
-
 <delete_request_body> ::= <namespace_no><tuple>
 
 ;
 ; Return the number of deleted tuples.
 ; Currently it's always 0 or 1
 ;
-
 <delete_response_body> ::= <count>
 
 ;
@@ -280,9 +283,9 @@
 ; a lower 1-byte completion status part, and a higher 3-byte
 ; error code part.
 ;
+<return_code> ::= <uint32>
 
-<return_code> ::= <int32>
-
+;
 ; Currently, the completion status is complementary:
 ; it can be deduced from the error code.
 ;
