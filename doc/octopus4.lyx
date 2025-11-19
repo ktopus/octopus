@@ -828,7 +828,16 @@ name "fig:noWAL"
 \end_layout
 
 \begin_layout Subsection
-Сравнение octopus и tarantool
+Сравнение octopus и 
+\begin_inset CommandInset href
+LatexCommand href
+name "tarantool"
+target "https://www.tarantool.io"
+literal "false"
+
+\end_inset
+
+
 \end_layout
 
 \begin_layout Standard
