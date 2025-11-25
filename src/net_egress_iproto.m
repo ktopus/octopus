@@ -109,7 +109,7 @@ net_egress_iproto_resolve (net_egress_iproto* _self, struct iproto* _msg)
 		//
 		if (future->to != _self)
 		{
-			say_error ("%s: unexpected reply from peer:%s, sync:%u is expected "
+			say_error ("%s: unexpected reply from peer:%s, sync:%"PRIu32" is expected "
 					   "to come from peer:%s", __func__, net_io_peer (_self),
 					   _msg->sync, net_io_peer (future->to));
 			return;
