@@ -92,15 +92,37 @@ net_egress_iproto_resolve (net_egress_iproto* _self, struct iproto* _msg)
 	u32 k = mh_u32_get (g_sync2future, _msg->sync);
 
 	//
-	// Если дескриптор найден, то сразу удаляем его из глобального списка
-	// (освобождая идентификатор) и списка отправленных по соединению
+	// Если дескриптор найден
 	//
 	struct iproto_future* future = NULL;
 	if (k != mh_end (g_sync2future))
 	{
+		//
+		// Найденный дескриптор
+		//
 		future = mh_u32_value (g_sync2future, k);
+
+		//
+		// Если запрос отправлялся не по данному соединению (мало ли кто
+		// по ошибке или намеренно пытается подменить ответ не на свой
+		// запрос), то такой ответ игнорируем
+		//
+		if (future->to != _self)
+		{
+			say_error ("%s: unexpected reply from peer:%s, sync:%u is expected "
+					   "to come from peer:%s", __func__, net_io_peer (_self),
+					   _msg->sync, net_io_peer (future->to));
+			return;
+		}
+
+		//
+		// Удаляем дескриптор из глобального списка (освобождая значение sync)
+		//
 		mh_u32_del (g_sync2future, k);
 
+		//
+		// ... и списка отправленных по соединению
+		//
 		TAILQ_REMOVE (&_self->m_sended, future, link);
 		bzero (&future->link, sizeof (future->link));
 	}
@@ -115,16 +137,6 @@ net_egress_iproto_resolve (net_egress_iproto* _self, struct iproto* _msg)
 				  net_io_peer (_self), _msg->msg_code, _msg->sync);
 		return;
 	}
-
-	//
-	// Если запрос отправлялся не по данному соединению (вообще-то это
-	// assert, но чтобы не падать выводим в лог сообщение о внутренней
-	// ошибке, но сам полученный ответ отправляем по назначению)
-	//
-	if (future->to != _self)
-		say_error ("%s: unexpected reply from peer:%s, sync:%u is expected "
-				   "to come from peer:%s", __func__, net_io_peer (_self),
-				   _msg->sync, net_io_peer (future->to));
 
 	//
 	// Если для соединения установлен признак проверки кода ответа
