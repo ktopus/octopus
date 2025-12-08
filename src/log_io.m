@@ -1364,14 +1364,14 @@ read_log (const char* _filename, u16 _sid, const struct tnt_module* _default_mod
 	//
 	// Заголовок файла
 	//
-	// Распределяем на стеке, чтобы не зависеть от чистки памяти в palloc
+	// Распределяем на стеке, чтобы не зависеть от чистки памяти в fiber_gc
 	//
 	struct wlog_state wstate = {0, {0}};
 
 	//
 	// Список модулей для обработки записей шардов
 	//
-	// Распределяем на стеке, чтобы не зависеть от чистки памяти в palloc
+	// Распределяем на стеке, чтобы не зависеть от чистки памяти в fiber_gc
 	//
 	const struct tnt_module* modules[MAX_SHARDS] = {NULL};
 
