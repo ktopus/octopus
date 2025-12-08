@@ -1364,18 +1364,22 @@ read_log (const char* _filename, u16 _sid, const struct tnt_module* _default_mod
 	//
 	// Заголовок файла
 	//
-	struct wlog_state* wstate = palloc (fiber->pool, sizeof (*wstate));
+	// Распределяем на стеке, чтобы не зависеть от чистки памяти в palloc
+	//
+	struct wlog_state wstate = {0, {0}};
 
 	//
 	// Список модулей для обработки записей шардов
 	//
-	const struct tnt_module** modules = p0alloc (fiber->pool, sizeof (struct tnt_module*)*MAX_SHARDS);
+	// Распределяем на стеке, чтобы не зависеть от чистки памяти в palloc
+	//
+	const struct tnt_module* modules[MAX_SHARDS] = {NULL};
 
 	//
 	// Открываем заданный журнал для чтения просто по имени в синхронном
 	// режиме и без ограничений на скорость обмена данными с диском
 	//
-	XLog* log = xlog_open_for_read (NULL, XLOG_MODE_SYNC, 0, _filename, wstate);
+	XLog* log = xlog_open_for_read (NULL, XLOG_MODE_SYNC, 0, _filename, &wstate);
 	if (!log)
 	{
 		say_syserror ("%s: unable open file:'%s'", __func__, _filename);
@@ -1388,8 +1392,8 @@ read_log (const char* _filename, u16 _sid, const struct tnt_module* _default_mod
 	fprintf (stdout, "HEADER BEGIN (lsn:%"PRIu64")\n", xlog_lsn (log));
 	for (u16 i = 0; i < MAX_SHARDS; ++i)
 	{
-		if ((wstate->scn[i] > 0) && ((_sid == SHARD_ID_UNDEFINED) || (i == _sid)))
-			fprintf (stdout, "shard:%"PRIu16" scn:%"PRIu64"\n", i, wstate->scn[i]);
+		if ((wstate.scn[i] > 0) && ((_sid == SHARD_ID_UNDEFINED) || (i == _sid)))
+			fprintf (stdout, "shard:%"PRIu16" scn:%"PRIu64"\n", i, wstate.scn[i]);
 	}
 	fprintf (stdout, "HEADER END\n\n");
 
