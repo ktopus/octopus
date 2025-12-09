@@ -69,6 +69,10 @@ reader_wstate (WLogReader* _self)
 
 /**
  * @brief Нужно ли рестартовать чтение журнала для нового состояния шарда
+ *
+ * Рестартовать чтение журнала нужно если мы уже проскочили за заданный @a _scn.
+ * Если заданный @a _scn находится в будущем, то мы и так постепенно до него
+ * доберёмся просто пропуская ненужные записи.
  */
 static inline bool
 reader_restart_if_scn (const WLogReader* _self, u16 _sid, u64 _scn)
@@ -76,7 +80,7 @@ reader_restart_if_scn (const WLogReader* _self, u16 _sid, u64 _scn)
 	assert (_self);
 	assert (_sid < MAX_SHARDS);
 
-	return (_scn == reader_scn (_self, _sid));
+	return (_scn <= reader_scn (_self, _sid));
 }
 
 /**
@@ -298,7 +302,7 @@ reader_process_if (WLogReader* _self, const struct row_v14* _row)
 				// сохранённое как множество записей. Поэтому его можно
 				// прочитать только целиком
 				//
-				//if (_row->tag == (shard_final|TAG_TYPE_SNAP))
+				if (_row->tag == (shard_final|TAG_TYPE_SNAP))
 				{
 					if ((reader_scn (_self, _row->shard_id) < _row->scn))
 						_self->m_wstate.scn[_row->shard_id] = _row->scn;
@@ -890,7 +894,7 @@ restart_with_wstate:(const struct wlog_state*)_wstate
 			if (reader_zcount (self) > 0)
 			{
 				m_xlog = xdir_find_with_wstate (g_snap_dir, XLOG_MODE_ASYNC, cfg.xlog_io_rate_limit,
-												/*_wstate ? _wstate : */reader_wstate_const (self));
+												_wstate ? _wstate : reader_wstate_const (self));
 				if (m_xlog)
 				{
 					//
@@ -906,7 +910,7 @@ restart_with_wstate:(const struct wlog_state*)_wstate
 					// админов
 					//
 					say_info ("%s: no snapshot file found for lsn:%"PRIu64,
-							  __func__, /*_wstate ? _wstate->lsn : */reader_wstate_const (self)->lsn);
+							  __func__, _wstate ? _wstate->lsn : reader_wstate_const (self)->lsn);
 					reader_state_add (self, WLOG_READER_STATE_FAIL);
 				}
 			}
@@ -927,7 +931,7 @@ restart_with_wstate:(const struct wlog_state*)_wstate
 				// снапшоты
 				//
 				m_xlog = xdir_find_with_wstate (g_wlog_dir, XLOG_MODE_ASYNC, cfg.xlog_io_rate_limit,
-												/*_wstate ? _wstate : */reader_wstate_const (self));
+												_wstate ? _wstate : reader_wstate_const (self));
 				if (m_xlog)
 				{
 					//
@@ -971,8 +975,8 @@ set:(u16)_sid scn:(u64)_scn
 {
 	//
 	// Если установка данного _scn не приведёт к необходимости
-	// рестарта загрузки журнала (то есть заданный _scn больше
-	// либо равен текущему), то просто устанавливаем новый _scn
+	// рестарта загрузки журнала, то просто устанавливаем новый
+	// _scn
 	//
 	if (!reader_restart_if_scn (self, _sid, _scn))
 		return reader_scn_set (self, _sid, _scn);
