@@ -1508,25 +1508,27 @@ octopus(int argc, char **argv)
 		return EXIT_FAILURE;
 
 	//
-	// Для работы feeder нужна собранная поддержка RECOVERY
-	//
-#if OCT_RECOVERY
-#if CFG_wal_feeder_standalone
-	//
 	// feeder как отдельный процесс, работающий только на отдачу журнала
 	// запускаем до инициализации подсистемы управления памятью, так как
-	// она ему не нужна и не нужно, чтобы он хватал лишнее
+	// он её инициализирует самостоятельно так как ему нужно, чтобы не
+	// хватать лишнее
 	//
+#if CFG_wal_feeder_standalone
 	if (cfg.wal_feeder_standalone)
 	{
 		if (!module ("feeder"))
 			panic ("%s: can't run standalone feeder without 'feeder' module",
 				   __func__);
 		module_init (module ("feeder"));
+		module_restart (module ("feeder"));
 		goto run_loop;
 	}
 #endif
 
+	//
+	// Для сброса снапшотов нужна собранная поддержка RECOVERY
+	//
+#if OCT_RECOVERY
 	//
 	// Устанавливаем запуск сброса снапшота по сигналу после запуска spawner
 	// и feeder в режиме standalone, так как они снапшоты не сбрасывают
