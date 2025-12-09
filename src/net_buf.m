@@ -557,7 +557,7 @@ net_wbuf_add (struct net_wbuf* _wbuf, const void* _buf, size_t _len)
 	//
 	// Проверяем переполнение буфера
 	//
-	if (((size_t)_wbuf->bytes + _len) > INT32_MAX)
+	if (((size_t)_wbuf->bytes + _len) > ((size_t)INT32_MAX))
 		raise_fast ("net_wbuf overflow");
 
 	//
@@ -927,7 +927,7 @@ net_wbuf_writev (int _fd, struct net_wbuf* _wbuf)
 
 		//
 		// Либо все данные должны быть отправлены либо последний блок
-		// должен быть отправлен не полностью
+		// должен быть отправлен не полностью (или вообще не отправлен)
 		//
 		assert ((!m && (cnt == 0)) || (m && (cnt < m->count)));
 

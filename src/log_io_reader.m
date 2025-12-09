@@ -288,6 +288,18 @@ reader_process_if (WLogReader* _self, const struct row_v14* _row)
 				//
 				if ((reader_scn (_self, _row->shard_id) != 0) && (_row->scn != reader_scn (_self, _row->shard_id)))
 					process = false;
+
+				//
+				// Состояние меняем только в конце чтения снапшота для шарда
+				// если до этого оно не было установлено. Это позволяет повторно
+				// грузить данные того же снапшота если произошёл обрыв канала
+				//
+				// Нужно иметь в виду, что снапшот -- это одно состояние,
+				// сохранённое как множество записей. Поэтому его можно
+				// прочитать только целиком
+				//
+				if ((reader_scn (_self, _row->shard_id) == 0) && (_row->tag == (shard_final|TAG_TYPE_SNAP)))
+					_self->m_wstate.scn[_row->shard_id] = _row->scn;
 			}
 			//
 			// Для лога
@@ -319,13 +331,13 @@ reader_process_if (WLogReader* _self, const struct row_v14* _row)
 					if (_row->scn < reader_scn (_self, _row->shard_id))
 						process = false;
 				}
-			}
 
-			//
-			// Состояние журнала по щардам меняем только в большую сторону
-			//
-			if (_self->m_wstate.scn[_row->shard_id] < _row->scn)
-				_self->m_wstate.scn[_row->shard_id] = _row->scn;
+				//
+				// Состояние журнала по щардам меняем только в большую сторону
+				//
+				if (_self->m_wstate.scn[_row->shard_id] < _row->scn)
+					_self->m_wstate.scn[_row->shard_id] = _row->scn;
+			}
 		}
 
 		//
@@ -863,14 +875,19 @@ restart_with_wstate:(const struct wlog_state*)_wstate
 			//
 			// Если в новом состоянии журнала есть хоть один шард в неопределённом
 			// состоянии, то необходимо начинать загрузку со снапшота с lsn не
-			// более заданного. В log_io_raft шарды в уже загруженном состоянии
-			// отфильтруют ненужные им данные снапшота, если они до них даже и
-			// дойдут
+			// более заданного (поэтому и используем переданное нам состояние,
+			// так как для собственного состояния lsn не устанавливается, это
+			// важно при чтении данных через сеть при обраве канала связи на
+			// загрузке снапшота, когда нужно восстановить чтение с того же самого
+			// снапшота а не со снапшота с максимальным lsn, который мог появиться
+			// уже в процессе загрузки). В log_io_raft шарды в уже загруженном
+			// состоянии отфильтруют ненужные им данные снапшота, если они до них
+			// даже и дойдут
 			//
 			if (reader_zcount (self) > 0)
 			{
 				m_xlog = xdir_find_with_wstate (g_snap_dir, XLOG_MODE_ASYNC, cfg.xlog_io_rate_limit,
-												reader_wstate_const (self));
+												_wstate ? _wstate : reader_wstate_const (self));
 				if (m_xlog)
 				{
 					//
@@ -886,25 +903,28 @@ restart_with_wstate:(const struct wlog_state*)_wstate
 					// админов
 					//
 					say_info ("%s: no snapshot file found for lsn:%"PRIu64,
-							  __func__, reader_wstate_const (self)->lsn);
+							  __func__, _wstate ? _wstate->lsn : reader_wstate_const (self)->lsn);
 					reader_state_add (self, WLOG_READER_STATE_FAIL);
 				}
 			}
 			//
 			// Иначе если все из неотфильтрованных шардов имеют ненулевые
 			// состояния, то грузимся с наиболее подходящего файла лога c
-			// a lsn не более заданного
+			// lsn не более заданного. Здесь так же важно продолжить чтение
+			// именно с того файла лога, на котором закончили чтение при обрыве
+			// связи, хотя мог уже появиться новый файл лога с подходящим
+			// состоянием шардов (например при удалении и воссоздании шарда
+			// уже в процессе загрузки журнала и нам нужно начать не с него
+			// а с точки остановки)
 			//
 			else if (reader_scount (self) > 0)
 			{
 				//
 				// Файла лога может и не быть, если в журнале есть только
-				// снапшоты. При этом менять lsn загрузчика не нужно, так
-				// как новый файл лога должен начаться точно после lsn
-				// снапшота
+				// снапшоты
 				//
 				m_xlog = xdir_find_with_wstate (g_wlog_dir, XLOG_MODE_ASYNC, cfg.xlog_io_rate_limit,
-												&m_wstate);
+												_wstate ? _wstate : reader_wstate_const (self));
 				if (m_xlog)
 				{
 					//
@@ -1969,7 +1989,7 @@ reader_remote_connect (WLogReaderRemote* _self)
 	//
 	if (_self->m_fd < 0)
 	{
-		say_debug ("%s: connect to %s", __func__, sintoa (&_self->m_peer, NULL));
+		say_info ("%s: connect to %s", __func__, sintoa (&_self->m_peer, NULL));
 
 		//
 		// Устанавливаем соединение
@@ -2089,6 +2109,12 @@ restart_with_wstate:(const struct wlog_state*)_wstate
 	// загрузчик перезапросить журнал с учётом нового состояния без
 	// переустановки соединения. Это сработает и если соединение ещё
 	// не было установлено
+	//
+	// Здесь никогда не устанавливаем lsn, так как он в данном загрузчике
+	// отражает состояние lsn на другом инстансе, который мы изначально
+	// никак узнать не можем. Поэтому грузим только по состоянию шардов
+	//
+	// FIXME: надо ли здесь сбрасывать текущее состояние lsn в 0?
 	//
 	if (restart)
 	{
