@@ -141,6 +141,8 @@ send_reply (int _cfd, u32 _rcode, u16 _sid, u32 _len, const void* _data)
 @implementation Transmitter
 /**
  * @brief Отправка данных из буфера клиенту
+ *
+ * Ошибки отправки данных клиенту будет обрабатывать код feeder_connect
  */
 static inline void
 transmitter_send_wbuf (Transmitter* _self)
@@ -171,6 +173,48 @@ transmitter_send_reply (Transmitter* _self, u32 _rcode, u16 _sid, u32 _len, cons
 {
 	assert (_self);
 	assert ((_sid < MAX_SHARDS) || (_sid == SHARD_ID_UNDEFINED));
+
+	//
+	// Тормозим отправку данных клиенту если они не успевают отправляться иначе
+	// журнал будет бесконтрольно засасываться в память. Особенно это актуально
+	// при начальной загрузки шардов, если качаются большие снапшоты и файлы
+	// журналов и сразу для нескольких клиентов
+	//
+	{
+		//
+		// Тормозим запись в буфер если клиент не готов принимать данные
+		//
+		// Возврат делаем в случае прерывания нити. Сама реакция на остановку
+		// нити реализуется вызывающим кодом
+		//
+		if (fiber_io_ready (_self->m_cfd, EV_WRITE, 0.0) != EV_WRITE)
+			return;
+
+		//
+		// Если размер отправляемых данных превысил заданное ограничение ждём
+		// его снижения
+		//
+		if (_self->m_wbuf.bytes > cfg.output_high_watermark)
+		{
+			say_info ("%s: output buffer overflow %d(%d), temporarely stop "
+					  "reading data for %s", __func__, _self->m_wbuf.bytes,
+					  cfg.output_high_watermark, net_fd_name (_self->m_cfd));
+
+			while (_self->m_wbuf.bytes > cfg.output_low_watermark)
+			{
+				//
+				// При прерывании нити чтения записей из журнала не подвисаем в
+				// бесконечном цикле
+				//
+				if (fiber_sleep (BACKEND_MINTIME) < 0)
+					return;
+			}
+
+			say_info ("%s: output buffer underflow %d(%d), continue reading "
+					  "data for %s", __func__, _self->m_wbuf.bytes, cfg.output_low_watermark,
+					  net_fd_name (_self->m_cfd));
+		}
+	}
 
 	//
 	// Размещаем заданный ответ в буфере
