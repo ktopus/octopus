@@ -129,6 +129,7 @@ send_reply (int _cfd, u32 _rcode, u16 _sid, u32 _len, const void* _data)
 	-(Transmitter*) init_with_fd:(int)_cfd;
 	-(id) free;
 	-(ev_tstamp) tm;
+	-(bool) send_reply:(u32)_rcode sid:(u16)_sid len:(u32)_len data:(const void*)_data;
 
 	/**
 	 * @brief Реализация интерфейса RecoverRow
@@ -168,7 +169,7 @@ transmitter_send_wbuf_ev (ev_io* _ev, int _events _unused_)
 /**
  * @brief Отправить клиенту произвольный iproto ответ через буфер
  */
-static void
+static bool
 transmitter_send_reply (Transmitter* _self, u32 _rcode, u16 _sid, u32 _len, const void* _data)
 {
 	assert (_self);
@@ -180,40 +181,31 @@ transmitter_send_reply (Transmitter* _self, u32 _rcode, u16 _sid, u32 _len, cons
 	// при начальной загрузки шардов, если качаются большие снапшоты и файлы
 	// журналов и сразу для нескольких клиентов
 	//
+	// На готовность сокета к записи данных не проверяем, это дело функции
+	// отправки данных из буфера
+	//
+	if (_self->m_wbuf.bytes > cfg.output_high_watermark)
 	{
-		//
-		// Тормозим запись в буфер если клиент не готов принимать данные
-		//
-		// Возврат делаем в случае прерывания нити. Сама реакция на остановку
-		// нити реализуется вызывающим кодом
-		//
-		if (fiber_io_ready (_self->m_cfd, EV_WRITE, 0.0) != EV_WRITE)
-			return;
+		say_info ("%s: output buffer overflow %d(%d), temporarely stop "
+				  "reading data for %s", __func__, _self->m_wbuf.bytes,
+				  cfg.output_high_watermark, net_fd_name (_self->m_cfd));
 
 		//
-		// Если размер отправляемых данных превысил заданное ограничение ждём
-		// его снижения
+		// Ждём снижения данных в буфере
 		//
-		if (_self->m_wbuf.bytes > cfg.output_high_watermark)
+		while (_self->m_wbuf.bytes > cfg.output_low_watermark)
 		{
-			say_info ("%s: output buffer overflow %d(%d), temporarely stop "
-					  "reading data for %s", __func__, _self->m_wbuf.bytes,
-					  cfg.output_high_watermark, net_fd_name (_self->m_cfd));
-
-			while (_self->m_wbuf.bytes > cfg.output_low_watermark)
-			{
-				//
-				// При прерывании нити чтения записей из журнала не подвисаем в
-				// бесконечном цикле
-				//
-				if (fiber_sleep (BACKEND_MINTIME) < 0)
-					return;
-			}
-
-			say_info ("%s: output buffer underflow %d(%d), continue reading "
-					  "data for %s", __func__, _self->m_wbuf.bytes, cfg.output_low_watermark,
-					  net_fd_name (_self->m_cfd));
+			//
+			// При прерывании нити чтения записей из журнала не подвисаем в
+			// бесконечном цикле
+			//
+			if (fiber_sleep (BACKEND_MINTIME) < 0)
+				return false;
 		}
+
+		say_info ("%s: output buffer underflow %d(%d), continue reading "
+				  "data for %s", __func__, _self->m_wbuf.bytes, cfg.output_low_watermark,
+				  net_fd_name (_self->m_cfd));
 	}
 
 	//
@@ -232,18 +224,19 @@ transmitter_send_reply (Transmitter* _self, u32 _rcode, u16 _sid, u32 _len, cons
 	// Запускаем отправку буфера клиенту
 	//
 	ev_io_start (&_self->m_wbuf_ev);
+	return true;
 }
 
 /**
  * @brief Отправить запись клиенту как iproto ответ
  */
-static inline void
+static inline bool
 transmitter_send_row (Transmitter* _self, const struct row_v14* _row)
 {
 	assert (_self);
 	assert (_row);
 
-	transmitter_send_reply (_self, ERR_CODE_OK, _row->shard_id, sizeof (*_row) + _row->len, _row);
+	return transmitter_send_reply (_self, ERR_CODE_OK, _row->shard_id, sizeof (*_row) + _row->len, _row);
 }
 
 -(Transmitter*)
@@ -280,10 +273,10 @@ tm
 	return m_tm;
 }
 
--(void)
+-(bool)
 send_reply:(u32)_rcode sid:(u16)_sid len:(u32)_len data:(const void*)_data
 {
-	transmitter_send_reply (self, _rcode, _sid, _len, _data);
+	return transmitter_send_reply (self, _rcode, _sid, _len, _data);
 }
 
 -(const struct row_v14*)
@@ -318,11 +311,11 @@ recover_row:(const struct row_v14*)_row source:(id<WLogReaderState>)_source
 	if ((m_lsn != _row->lsn) || (m_tag != _row->tag) || (_row->tag != (wlog_cut|TAG_TYPE_SYS)))
 	{
 		//
-		// Отправляем запись клиенту. Здесь ожидания и прерывания нити никогда
-		// не возникнет, так как по сути идёт запись в буфер и реальная отправка
-		// будет выполнена на следующий цикл обработки событий
+		// Отправляем запись клиенту. Здесь нить может встать на ожидание
+		// освобождения буфера и быть прервана
 		//
-		transmitter_send_row (self, _row);
+		if (!transmitter_send_row (self, _row))
+			return NULL;
 
 		//
 		// nop|TAG_SYS не учитываем как отправленные данные, так как эти
@@ -640,7 +633,7 @@ feeder_hot_standby (va_list _ap)
 			// сообщение для поддержки канала связи но только если нить не
 			// прервана. Если нить прервана, то что-то отправлять нет смысла
 			//
-			if (!!fiber_is_cancelled (fiber) && (timeout > BACKEND_MINTIME) && ((ev_now () - [transmit tm]) > timeout))
+			if ((timeout > BACKEND_MINTIME) && ((ev_now () - [transmit tm]) > timeout))
 			{
 				if (![transmit recover_row:control_row (SHARD_ID_UNDEFINED, nop|TAG_TYPE_SYS,
 														0, NULL, fiber->pool) source:reader])
