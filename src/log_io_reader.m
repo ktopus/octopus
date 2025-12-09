@@ -298,7 +298,7 @@ reader_process_if (WLogReader* _self, const struct row_v14* _row)
 				// сохранённое как множество записей. Поэтому его можно
 				// прочитать только целиком
 				//
-				if ((reader_scn (_self, _row->shard_id) == 0) && (_row->tag == (shard_final|TAG_TYPE_SNAP)))
+				if ((reader_scn (_self, _row->shard_id) < _row->scn)/* && (_row->tag == (shard_final|TAG_TYPE_SNAP))*/)
 					_self->m_wstate.scn[_row->shard_id] = _row->scn;
 			}
 			//
