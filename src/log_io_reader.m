@@ -340,7 +340,7 @@ reader_process_if (WLogReader* _self, const struct row_v14* _row)
 				}
 
 				//
-				// Состояние журнала по щардам меняем только в большую сторону
+				// Состояние журнала по шардам меняем только в большую сторону
 				//
 				if (_self->m_wstate.scn[_row->shard_id] < _row->scn)
 					_self->m_wstate.scn[_row->shard_id] = _row->scn;
