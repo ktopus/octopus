@@ -463,7 +463,7 @@ handshake (int _fd, id<WLogReader> _reader, const struct iproto* _req)
 
 					say_info ("%s: /%s?shard=%"PRIu16"&lsn=%"PRIu64"(%"PRIu64")&scount=%"PRIu16,
 							  __func__, feeder, _req->shard_id_full,
-							  wstate->lsn, [reader wstate]->lsn, [_reader scount]);
+							  wstate->lsn, [_reader wstate]->lsn, [_reader scount]);
 					break;
 				}
 
@@ -637,9 +637,10 @@ feeder_hot_standby (va_list _ap)
 			// на данные или потому, что новых данных в журнале не появилось.
 			//
 			// Проверяем задержку отправки данных и если надо, отправляем
-			// сообщение для поддержки канала связи
+			// сообщение для поддержки канала связи но только если нить не
+			// прервана. Если нить прервана, то что-то отправлять нет смысла
 			//
-			if ((timeout > BACKEND_MINTIME) && ((ev_now () - [transmit tm]) > timeout))
+			if (!!fiber_is_cancelled (fiber) && (timeout > BACKEND_MINTIME) && ((ev_now () - [transmit tm]) > timeout))
 			{
 				if (![transmit recover_row:control_row (SHARD_ID_UNDEFINED, nop|TAG_TYPE_SYS,
 														0, NULL, fiber->pool) source:reader])
