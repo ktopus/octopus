@@ -460,9 +460,10 @@ handshake (int _fd, id<WLogReader> _reader, const struct iproto* _req)
 				{
 					struct wlog_state* wstate = decode_wstate (_req->shard_id_full, &req_data);
 					[_reader restart_with_wstate:wstate];
-					say_info ("%s: /%s?shard=%"PRIu16"&lsn=%"PRIu64"&scount=%"PRIu16,
+
+					say_info ("%s: /%s?shard=%"PRIu16"&lsn=%"PRIu64"(%"PRIu64")&scount=%"PRIu16,
 							  __func__, feeder, _req->shard_id_full,
-							  wstate->lsn, [_reader scount]);
+							  wstate->lsn, [reader wstate]->lsn, [_reader scount]);
 					break;
 				}
 
