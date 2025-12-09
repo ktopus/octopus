@@ -1485,18 +1485,27 @@ feeder_restart (void)
 {
 	//
 	// Запуск фидера выполняется только когда данный процесс находится
-	// в нормальном или одном из standby/{local, remote} режимах
+	// в нормальном или одном из standby/{local, remote} режимах или
+	// если octopus запущен только как процесс, принимающий соединения
+	// на отдачу журнала
 	//
-	switch (rcvr_mode ())
+#if CFG_wal_feeder_standalone
+	if (!cfg.wal_feeder_standalone)
 	{
-		case RCVR_MODE_PRIMARY:
-		case RCVR_MODE_STANDBY_LOCAL:
-		case RCVR_MODE_STANDBY_REMOTE:
-			break;
+#endif
+		switch (rcvr_mode ())
+		{
+			case RCVR_MODE_PRIMARY:
+			case RCVR_MODE_STANDBY_LOCAL:
+			case RCVR_MODE_STANDBY_REMOTE:
+				break;
 
-		default:
-			return;
+			default:
+				return;
+		}
+#if CFG_wal_feeder_standalone
 	}
+#endif
 
 	//
 	// Если фидеры будут запускаться в отдельных процессах, то стартуем
