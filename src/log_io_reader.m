@@ -887,7 +887,7 @@ restart_with_wstate:(const struct wlog_state*)_wstate
 			if (reader_zcount (self) > 0)
 			{
 				m_xlog = xdir_find_with_wstate (g_snap_dir, XLOG_MODE_ASYNC, cfg.xlog_io_rate_limit,
-												_wstate ? _wstate : reader_wstate_const (self));
+												/*_wstate ? _wstate : */reader_wstate_const (self));
 				if (m_xlog)
 				{
 					//
@@ -903,7 +903,7 @@ restart_with_wstate:(const struct wlog_state*)_wstate
 					// админов
 					//
 					say_info ("%s: no snapshot file found for lsn:%"PRIu64,
-							  __func__, _wstate ? _wstate->lsn : reader_wstate_const (self)->lsn);
+							  __func__, /*_wstate ? _wstate->lsn : */reader_wstate_const (self)->lsn);
 					reader_state_add (self, WLOG_READER_STATE_FAIL);
 				}
 			}
@@ -924,7 +924,7 @@ restart_with_wstate:(const struct wlog_state*)_wstate
 				// снапшоты
 				//
 				m_xlog = xdir_find_with_wstate (g_wlog_dir, XLOG_MODE_ASYNC, cfg.xlog_io_rate_limit,
-												_wstate ? _wstate : reader_wstate_const (self));
+												/*_wstate ? _wstate : */reader_wstate_const (self));
 				if (m_xlog)
 				{
 					//
