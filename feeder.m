@@ -801,8 +801,8 @@ feeder_connect (va_list _ap)
 			//
 			if (sz < 0)
 			{
-				say_error ("%s: incoming message exceed max size limit, close "
-						   "connection from '%s'", __func__, peer);
+				say_warn ("%s: incoming message exceed max size limit, close "
+						  "connection from '%s'", __func__, peer);
 
 				rpool_free (&reader);
 				break;
@@ -813,8 +813,8 @@ feeder_connect (va_list _ap)
 			//
 			if (sz > MAX_REQ_SIZE)
 			{
-				say_error ("%s: incoming message exceed size limit %i (%i), close "
-						   "connection from '%s'", __func__, sz, MAX_REQ_SIZE, peer);
+				say_warn ("%s: incoming message exceed size limit %i (%i), close "
+						  "connection from '%s'", __func__, sz, MAX_REQ_SIZE, peer);
 
 				rpool_free (&reader);
 				break;
