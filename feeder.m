@@ -668,7 +668,7 @@ feeder_hot_standby (va_list _ap)
 /**
  * @brief Максимальный размер запроса
  */
-#define MAX_REQ_SIZE (sizeof (struct iproto) + (int)sizeof (u8) + UINT8_MAX + (int)sizeof (struct wlog_state))
+#define MAX_REQ_SIZE ((int)sizeof (struct iproto) + (int)sizeof (u8) + UINT8_MAX + (int)sizeof (struct wlog_state))
 
 /**
  * @brief Обработка запросов клиента на передачу данных
