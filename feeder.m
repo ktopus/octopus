@@ -204,7 +204,7 @@ transmitter_send_reply (Transmitter* _self, u32 _rcode, u16 _sid, u32 _len, cons
 				return false;
 		}
 
-		say_info ("%s: output buffer underflow %d(%d), continue reading "
+		say_info ("%s: output buffer ready for write %d(%d), continue reading "
 				  "data for %s", __func__, _self->m_wbuf.bytes, cfg.output_low_watermark,
 				  net_fd_name (_self->m_cfd));
 	}
