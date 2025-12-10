@@ -857,6 +857,21 @@ restart_with_wstate:(const struct wlog_state*)_wstate
 		//
 		if (m_xlog && (xlog_type (m_xlog) == TAG_TYPE_SNAP))
 		{
+			//
+			// Если переданный lsn не нулевой и не совпадает с lsn снапшота,
+			// то что-то пошло не так
+			//
+			{
+				u64 lsn = _wstate ? _wstate->lsn : reader_wstate_const (self)->lsn;
+				if ((lsn != 0) && (lsn != xlog_lsn (m_xlog)))
+				{
+					say_error ("%s: can't reopen snapshot file with given lsn=%"PRIu64
+							   ", expect 0 or %"PRIu64, __func__, lsn, xlog_lsn (m_xlog));
+					reader_state_add (self, WLOG_READER_STATE_FAIL);
+					return self;
+				}
+			}
+
 			m_xlog = xlog_reopen_for_read (m_xlog, NULL);
 			if (m_xlog)
 			{
@@ -872,6 +887,7 @@ restart_with_wstate:(const struct wlog_state*)_wstate
 				//
 				say_error ("%s: can't reopen snapshot file", __func__);
 				reader_state_add (self, WLOG_READER_STATE_FAIL);
+				return self;
 			}
 		}
 		//
@@ -917,6 +933,7 @@ restart_with_wstate:(const struct wlog_state*)_wstate
 					say_info ("%s: no snapshot file found for lsn:%"PRIu64,
 							  __func__, _wstate ? _wstate->lsn : reader_wstate_const (self)->lsn);
 					reader_state_add (self, WLOG_READER_STATE_FAIL);
+					return self;
 				}
 			}
 			//
@@ -937,13 +954,11 @@ restart_with_wstate:(const struct wlog_state*)_wstate
 				//
 				m_xlog = xdir_find_with_wstate (g_wlog_dir, XLOG_MODE_ASYNC, cfg.xlog_io_rate_limit,
 												_wstate ? _wstate : reader_wstate_const (self));
+				//
+				// Сообщаем, что начато чтение очередного файла
+				//
 				if (m_xlog)
-				{
-					//
-					// Сообщаем, что начато чтение очередного файла
-					//
 					say_info ("%s: reading from '%s'", __func__, xlog_filename (m_xlog));
-				}
 			}
 			//
 			// Если все шарды отфильтрованы, то никаких файлов не открываем,
