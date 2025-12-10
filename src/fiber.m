@@ -1328,7 +1328,7 @@ fiber_recv (int _fd, struct tbuf* _rbuf, double _timeout)
 					continue;
 				}
 
-				say_syserror ("%s", __func__);
+				say_syswarn ("%s", __func__);
 			}
 
 			//
