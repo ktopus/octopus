@@ -200,7 +200,7 @@ transmitter_send_reply (Transmitter* _self, u32 _rcode, u16 _sid, u32 _len, cons
 			// Это может быть эффективнее нежели постоянно крутиться в цикле
 			// с ожиданием по времени на fiber_sleep
 			//
-			if (fiber_is_cancelled (fiber) || (fiber_io_ready (_self->m_cfd, EV_WRITE, 0.0) != EV_WRITE))
+			if (fiber_io_ready (_self->m_cfd, EV_WRITE, 0.0) != EV_WRITE)
 				return false;
 		}
 
