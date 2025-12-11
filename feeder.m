@@ -27,7 +27,6 @@
 #include <fiber.h>
 #include <spawn_child.h>
 #include <net.h>
-#include <net_buf.h>
 
 #include <log_io.h>
 #include <log_io_reader.h>
