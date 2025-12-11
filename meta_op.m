@@ -44,7 +44,8 @@ link_index (struct object_space* _osp)
  * @brief Заполнение индекса @a _to по данным из индекса @a _from
  */
 static void __attribute__((noinline))
-create_index_fill (Index<BasicIndex>* _from, Index<BasicIndex>* _to, bool _unique, u32 _blimit)
+create_index_fill (u16 _sid, int _n, Index<BasicIndex>* _from, Index<BasicIndex>* _to,
+				   bool _unique, u32 _blimit)
 {
 	assert (_from);
 	assert (_to);
@@ -72,7 +73,8 @@ create_index_fill (Index<BasicIndex>* _from, Index<BasicIndex>* _to, bool _uniqu
 		if (count%1000000 == 0)
 		{
 			float pct = 100.0*count/from_size;
-			say_info ("%s: fill index %.1fM/%.2f%%)", __func__, count/1000000.0, pct);
+			say_info ("shard[%"PRIu16"] osp:%d fill index:%d %.1fM/%.2f%%)",
+					  _sid, _n, _to->conf.n, count/1000000.0, pct);
 		}
 
 		//
@@ -183,7 +185,8 @@ create_index_fill_fb (va_list _ap)
 		//
 		// Cтроим новый индекс с периодической передачей управления
 		//
-		create_index_fill (pk, txn->index, unique, cfg.long_op_batch_limit);
+		create_index_fill ([[txn->box shard] id], txn->object_space->n, pk, txn->index,
+						   unique, cfg.long_op_batch_limit);
 
 		//
 		// Если индексация была вызвана запросом клиента, то записываем её данные
@@ -559,7 +562,7 @@ prepare_create_index (struct box_meta_txn* _txn, int _n, struct tbuf* _data, con
 	//
 	else if (pk_size > 0)
 	{
-		create_index_fill (pk, _txn->index, unique, 0);
+		create_index_fill ([[_txn->box shard] id], _txn->object_space->n, pk, _txn->index, unique, 0);
 	}
 	//
 	// Иначе данных нет и добавлять в индекс нечего

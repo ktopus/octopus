@@ -867,18 +867,20 @@ verify_indexes (u16 _sid, struct object_space* _osp)
 			// то это ошибка
 			//
 			if (m && !index_obj)
-				say_error ("index %i of object space %i violation found at "
-						   "position %zi (object not found in index)",
-						   index->conf.n, _osp->n, pk_rows);
+				say_error ("parent[%"PRIu32"] shard[%"PRIu16"] index %i of object "
+						   "space %i violation found at position %zi (object not "
+						   "found in index)", getppid (), _sid, index->conf.n,
+						   _osp->n, pk_rows);
 
 			//
 			// Если объект не должен находиться в индексе, но находится там,
 			// то это ошибка
 			//
 			if (!m && index_obj)
-				say_error ("index %i of object space %i violation found at "
-						   "position %zi (object found in index)",
-						   index->conf.n, _osp->n, pk_rows);
+				say_error ("parent[%"PRIu32"] shard[%"PRIu16"] index %i of object "
+						   "space %i violation found at position %zi (object found "
+						   "in index)", getppid (), _sid, index->conf.n, _osp->n,
+						   pk_rows);
 		}
 
 		//
@@ -1835,7 +1837,9 @@ snapshot:(XLog*)_snap ssn:(u64)_ssn
 			//
 			if (!xlog_append (_snap, sid, scn, ++_ssn, (CREATE_OBJECT_SPACE<<5)|TAG_TYPE_SNAP, tbuf_len (&buf), buf.ptr))
 			{
-				say_error ("%s: can't write object space configuration [%i] into snapshot", __func__, osp->n);
+				say_error ("parent[%"PRIu32"] shard[%"PRIu16"] can't write object "
+						   "space configuration [%i] into snapshot", getppid (),
+						   sid, osp->n);
 				return 0;
 			}
 
@@ -1867,18 +1871,18 @@ snapshot:(XLog*)_snap ssn:(u64)_ssn
 						break;
 
 					case BOX_PHI:
-						say_error ("%s: heap invariant violation: n:%i tuple %p "
-								   "is a PHI (PHI recursion found in %p)", __func__,
-								   n, obj, origin);
+						say_error ("parent[%"PRIu32"] shard[%"PRIu16"] heap invariant "
+								   "violation: n:%i tuple %p is a PHI (PHI recursion "
+								   "found in %p)", getppid (), sid, n, obj, origin);
 						if (origin->type == BOX_PHI)
 							TRACE_PHI_CELLS (box_phi (origin));
 						TRACE_PHI_CELLS (box_phi (obj));
 						return 0;
 
 					default:
-						say_error ("%s: heap invariant violation: n:%i tuple %p "
-								   "with wrong type %i found in %p", __func__,
-								   n, obj, obj->type, origin);
+						say_error ("parent[%"PRIu32"] shard[%"PRIu16"] heap invariant "
+								   "violation: n:%i tuple %p with wrong type %i found "
+								   "in %p", getppid (), sid, n, obj, obj->type, origin);
 						if (origin->type == BOX_PHI)
 							TRACE_PHI_CELLS (box_phi (origin));
 						return 0;
@@ -1889,7 +1893,9 @@ snapshot:(XLog*)_snap ssn:(u64)_ssn
 				//
 				if (!tuple_valid (obj))
 				{
-					say_error ("%s: heap invariant violation: n:%i invalid tuple %p", __func__, n, obj);
+					say_error ("parent[%"PRIu32"] shard[%"PRIu16"] heap invariant "
+							   "violation: n:%i invalid tuple %p", getppid (), sid,
+							   n, obj);
 					return 0;
 				}
 
@@ -1898,7 +1904,9 @@ snapshot:(XLog*)_snap ssn:(u64)_ssn
 				//
 				if ((obj->type == BOX_TUPLE) && (container_of (obj, struct gc_oct_object, obj)->refs <= 0))
 				{
-					say_error ("%s: heap invariant violation: n:%i obj->refs == %i", __func__, n, container_of (obj, struct gc_oct_object, obj)->refs);
+					say_error ("parent[%"PRIu32"] shard[%"PRIu16"] heap invariant "
+							   "violation: n:%i obj->refs == %i", getppid (), sid,
+							   n, container_of (obj, struct gc_oct_object, obj)->refs);
 					return 0;
 				}
 
@@ -1977,7 +1985,9 @@ snapshot:(XLog*)_snap ssn:(u64)_ssn
 				//
 				if (!xlog_append (_snap, sid, scn, ++_ssn, (CREATE_INDEX<<5)|TAG_TYPE_SNAP, tbuf_len (&buf), buf.ptr))
 				{
-					say_error ("%s: can't write index configuration into snapshot", __func__);
+					say_error ("parent[%"PRIu32"] shard[%"PRIu16"] can't write "
+							   "index %d configuration of osp:%d into snapshot",
+							   getppid (), sid, index->conf.n, osp->n);
 					return 0;
 				}
 			}
