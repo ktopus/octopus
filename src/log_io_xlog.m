@@ -2896,7 +2896,15 @@ xdir_find_with_wstate (XDir* _xdir, u16 _mode, double _iorl, const struct wlog_s
 	assert (_wstate);
 
 	//
-	// Для каталога снапшотов
+	// Для каталога снапшотов для ускорения загрузки мы используем хитрость, когда
+	// для неопределённого значения lsn ищем максимально свежий снапшот а не тот,
+	// который соответствует всем переданным состояниям шардов (имеет все scn
+	// меньше или равные заданным, если scn определён)
+	//
+	// Это прокатывает, поскольку для уже загруженных шардов снапшот в принципе
+	// игнорируется а переход на файлы логов в дальнейшем будет делаться с учётом
+	// состояния всех шардов и это не обязательно файл лога, который максимально
+	// близок к прочитанному снапшоту
 	//
 	if (xdir_type (_xdir) == TAG_TYPE_SNAP)
 	{
@@ -2934,8 +2942,8 @@ xdir_find_with_wstate (XDir* _xdir, u16 _mode, double _iorl, const struct wlog_s
 	//
 	if ((_wstate->lsn > 0) && (_wstate->lsn < *lsns))
 	{
-		say_error ("%s: requested xlog is missed for given lsn:%"PRIu64, __func__,
-				   _wstate->lsn);
+		say_error ("%s: requested xlog is missed for given lsn:%"PRIu64" in '%s'",
+				   __func__, _wstate->lsn, xdir_dirname (_xdir));
 		return nil;
 	}
 
@@ -3099,8 +3107,8 @@ xdir_find_with_wstate (XDir* _xdir, u16 _mode, double _iorl, const struct wlog_s
 		--count;
 	}
 
-	say_error ("%s: requested xlog is missed for given lsn:%"PRIu64, __func__,
-			   _wstate->lsn);
+	say_error ("%s: requested xlog is missed for given lsn:%"PRIu64" in '%s'",
+			   __func__, _wstate->lsn, xdir_dirname (_xdir));
 	return nil;
 }
 
