@@ -93,24 +93,6 @@ send_reply (int _cfd, u32 _rcode, u16 _sid, u32 _len, const void* _data)
 		int m_cfd;
 
 		/**
-		 * @brief Буфер для накопления отправляемых данных
-		 *
-		 * Все попытки сделать так чтобы в режиме POR при максимальной
-		 * загрузке лидера фолловер всё же успевал читать данные упёрлись
-		 * в wal_rescan_interval. Если клиент или несколько клиентов
-		 * пишут данные параллельно в несколько потоков, то скорость
-		 * записи данных лидером у меня на машине получается на столько
-		 * высокой что feeder просто не успевает все их прочитать и
-		 * отправить даже с учётом буферизации.
-		 */
-		net_wbuf m_wbuf;
-
-		/**
-		 * @brief Событие для отправки данных клиенту
-		 */
-		ev_io m_wbuf_ev;
-
-		/**
 		 * @brief @a lsn последней отправленной записи
 		 */
 		u64 m_lsn;
@@ -141,91 +123,22 @@ send_reply (int _cfd, u32 _rcode, u16 _sid, u32 _len, const void* _data)
 
 @implementation Transmitter
 /**
- * @brief Отправка данных из буфера клиенту
- *
- * Ошибки отправки данных клиенту будет обрабатывать код feeder_connect
+ * @brief Отправить клиенту произвольный iproto ответ
  */
-static inline void
-transmitter_send_wbuf (Transmitter* _self)
-{
-	assert (_self);
-
-	net_wbuf_writev (_self->m_cfd, &_self->m_wbuf);
-	if (_self->m_wbuf.bytes == 0)
-		ev_io_stop (&_self->m_wbuf_ev);
-}
-
-/**
- * @brief Отправка данных из буфера клиенту по готовности сокета
- */
-static void
-transmitter_send_wbuf_ev (ev_io* _ev, int _events _unused_)
-{
-	assert (_ev);
-
-	transmitter_send_wbuf (container_of (_ev, Transmitter, m_wbuf_ev));
-}
-
-/**
- * @brief Отправить клиенту произвольный iproto ответ через буфер
- */
-static bool
+static inline bool
 transmitter_send_reply (Transmitter* _self, u32 _rcode, u16 _sid, u32 _len, const void* _data)
 {
 	assert (_self);
 	assert ((_sid < MAX_SHARDS) || (_sid == SHARD_ID_UNDEFINED));
 
 	//
-	// Тормозим отправку данных клиенту если они не успевают отправляться иначе
-	// журнал будет бесконтрольно засасываться в память. Особенно это актуально
-	// при начальной загрузке шардов, если качаются большие снапшоты и файлы
-	// журналов и сразу для нескольких клиентов
+	// Отправляем ответ клиенту
 	//
-	if (_self->m_wbuf.bytes > cfg.output_high_watermark)
-	{
-		say_info ("%s: output buffer overflow %d(%d), temporarely stop "
-				  "sending data to %s", __func__, _self->m_wbuf.bytes,
-				  cfg.output_high_watermark, net_fd_name (_self->m_cfd));
-
-		//
-		// Ждём снижения данных в буфере
-		//
-		while (_self->m_wbuf.bytes > cfg.output_low_watermark)
-		{
-			//
-			// При прерывании нити чтения записей из журнала не подвисаем в
-			// бесконечном цикле. Ждём по сигналу готовности сокета клиента
-			// для записи. Пока сокет не готов что-либо проверять нет смысла
-			//
-			// Это может быть эффективнее нежели постоянно крутиться в цикле
-			// с ожиданием по времени на fiber_sleep
-			//
-			if (fiber_io_ready (_self->m_cfd, EV_WRITE, 0.0) != EV_WRITE)
-				return false;
-		}
-
-		say_info ("%s: output buffer ready for write %d(%d), continue sending "
-				  "data to %s", __func__, _self->m_wbuf.bytes, cfg.output_low_watermark,
-				  net_fd_name (_self->m_cfd));
-	}
-
+	// Здесь, возможно, будет тормозиться отправка на ожидании готовности
+	// клиента, но это и хорошо. Попытки ввести внутреннюю буферизацию
+	// никакого выигрыша не дали
 	//
-	// Размещаем заданный ответ в буфере
-	//
-	struct iproto_retcode* reply = net_wbuf_add_alloc (&_self->m_wbuf, sizeof (struct iproto_retcode) + _len);
-	reply->msg_code = MSG_REPLICA;
-	reply->shard_id = _sid;
-	reply->data_len = sizeof (reply->ret_code) + _len;
-	reply->sync     = 0;
-	reply->ret_code = _rcode;
-	if (_data && (_len > 0))
-		memcpy (reply->data, _data, _len);
-
-	//
-	// Запускаем отправку буфера клиенту
-	//
-	ev_io_start (&_self->m_wbuf_ev);
-	return true;
+	return send_reply (_self->m_cfd, _rcode, _sid, _len, _data) > 0;
 }
 
 /**
@@ -252,19 +165,12 @@ init_with_fd:(int)_cfd
 	m_tag = TAG_TYPE_INVALID;
 	m_tm  = 0;
 
-	net_wbuf_init (&m_wbuf);
-	ev_io_init    (&m_wbuf_ev, transmitter_send_wbuf_ev, _cfd, EV_WRITE);
-
 	return self;
 }
 
 -(id)
 free
 {
-	transmitter_send_wbuf (self);
-	ev_io_stop (&m_wbuf_ev);
-	net_wbuf_destroy (&m_wbuf);
-
 	return [super free];
 }
 
