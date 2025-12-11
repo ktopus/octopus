@@ -138,7 +138,7 @@ octopus.pid
 
 Errors in octopus.log
 =====================
----/rcvr/run log_io_xlog.m:--- [startup] E> xdir_find_with_wstate: requested xlog is missed for given lsn:1
+---/rcvr/run log_io_xlog.m:--- [startup] E> xdir_find_with_wstate: requested xlog is missed for given lsn:1 in '.'
 ---/rcvr/run log_io_reader.m:--- [startup] E> -[WLogReaderLocal recv:]: xlog containing required scns not found
 ---/rcvr/run log_io_recovery.m:--- [startup] F> rcvr_run: can't load local wlogs with state:1
 ---/rcvr/run [startup] F> backtrace:
