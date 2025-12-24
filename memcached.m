@@ -5510,7 +5510,7 @@ memcached_config_reload (const char* _name)
 		//
 		// Проверяем разрешение на запуск
 		//
-		bool enabled = onlineconf_is_loaded (_name) && onlineconf_getb (_name, "enabled", true);
+		bool enabled = onlineconf_is_loaded (_name) && onlineconf_getb (_name, "enabled", false);
 		if (!enabled)
 		{
 			say_info ("%s: %s is blocked, wait until unblock ...", __func__, _name);

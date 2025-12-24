@@ -40,6 +40,11 @@ class RunEnvMemcached < RunEnv
 		File.open("memcached.oconf", "w") do |io|
 			io.write <<~EOD
 				#
+				# Запускаем memcached
+				#
+				enabled true
+
+				#
 				# Включаем подробную диагностику ошибок разбора
 				#
 				parse_adv true
