@@ -138,7 +138,7 @@ uint64_t onlineconf_getu64 (const char* _name, const char* _key, uint64_t _defau
 double onlineconf_getf (const char* _name, const char* _key, double _default);
 
 /**
- * @brief Получить значение типа ищщд, если значение отсутвует, то будет возвращён
+ * @brief Получить значение типа bool, если значение отсутвует, то будет возвращён
  *        false
  *
  * В случае отсутствия @a _name используется конфигурация по умолчанию, задаваемая

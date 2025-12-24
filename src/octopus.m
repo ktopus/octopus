@@ -358,6 +358,15 @@ reload_cfg ()
 	return 0;
 }
 
+/**
+ * @brief Запустить перезагрузку конфигурации по сигналу @a SIGUSR2
+ */
+static void
+reload_config (void* _ev _unused_, int _events _unused_)
+{
+	fiber_create ("octopus/reload_cfg", (void*)reload_cfg);
+}
+
 struct tnt_module*
 module (const char* _name)
 {
@@ -756,10 +765,6 @@ signal_init(void)
 		goto error;
 	}
 #endif
-
-	sa.sa_handler = maximize_core_rlimit;
-	if (sigaction (SIGUSR2, &sa, 0) == -1)
-		goto error;
 
 	return;
 
@@ -1533,10 +1538,19 @@ octopus(int argc, char **argv)
 	// Устанавливаем запуск сброса снапшота по сигналу после запуска spawner
 	// и feeder в режиме standalone, так как они снапшоты не сбрасывают
 	//
-	ev_signal ev_sig = { .coro = 0 };
-	ev_signal_init (&ev_sig, (void *)save_snapshot, SIGUSR1);
-	ev_signal_start (&ev_sig);
+	ev_signal ev_sigusr1 = { .coro = 0 };
+	ev_signal_init (&ev_sigusr1, (void*)save_snapshot, SIGUSR1);
+	ev_signal_start (&ev_sigusr1);
 #endif
+
+	//
+	// Устанавливаем перезагрузку конфигурации по сигналу после запуска
+	// spawner и feeder в режиме standalone, так как они конфигурацию
+	// не перезагружают
+	//
+	ev_signal ev_sigusr2 = { .coro = 0 };
+	ev_signal_init (&ev_sigusr2, (void*)reload_config, SIGUSR2);
+	ev_signal_start (&ev_sigusr2);
 
 	//
 	// Инициализацию подсистемы управления памятью делаем в последнюю
