@@ -289,6 +289,11 @@ stranslate_restart ()
 //
 // Гарантируем инициализацию модуля Recovery до данного модуля
 //
+// Здесь нужен именно модуль Recovery, так как именно в процессе его
+// инициализации поднимается сервис на первичном порту, который мы и
+// будем использовать непосредственно для маршрутизации iproto
+// запросов
+//
 static const char* g_module_depend[] = {"recovery", NULL};
 static struct tnt_module g_stranslate_module =
 {
