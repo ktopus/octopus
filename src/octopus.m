@@ -161,7 +161,7 @@ reset_cfg_err()
 }
 
 static i32
-load_cfg (struct octopus_cfg* _conf, i32 _check_rdonly)
+load_cfg (struct octopus_cfg* _conf, i32 _check_rdonly, i32 _check_modules)
 {
 	reset_cfg_err ();
 
@@ -189,10 +189,13 @@ load_cfg (struct octopus_cfg* _conf, i32 _check_rdonly)
 	if ((n_accepted == 0) || (n_skipped != 0))
 		return -1;
 
-	foreach_module (m)
+	if (_check_modules)
 	{
-		if (m->check_config && (m->check_config (_conf) < 0))
-			return -1;
+		foreach_module (m)
+		{
+			if (m->check_config && (m->check_config (_conf) < 0))
+				return -1;
+		}
 	}
 
 	return 0;
@@ -255,7 +258,11 @@ reload_cfg ()
 		//
 		// Загрузка всей конфигурации вместе с параметрами
 		// "только для чтения" поверх копии текущего набора
-		// конфигурационных параметров
+		// конфигурационных параметров. Проверку конфигурации
+		// функциями модулей не делаем, так как конфигурация
+		// будет накладываться на текущую и может получиться
+		// месиво. Нам это нужно только чтобы проверить не
+		// изменились ли параметры только для чтения
 		//
 		struct octopus_cfg newc1;
 		memset (&newc1, 0, sizeof (newc1));
@@ -264,7 +271,7 @@ reload_cfg ()
 			destroy_octopus_cfg (&newc1);
 			return -1;
 		}
-		if (load_cfg (&newc1, 1) < 0)
+		if (load_cfg (&newc1, 1, 0) < 0)
 		{
 			destroy_octopus_cfg (&newc1);
 			return -1;
@@ -272,7 +279,8 @@ reload_cfg ()
 
 		//
 		// Загрузка конфигурации без параметров "только для чтения"
-		// поверх конфигурации "по умолчанию"
+		// поверх конфигурации "по умолчанию". Здесь уже запускаем
+		// проверку конфигурации для всех модулей
 		//
 		struct octopus_cfg newc2;
 		memset (&newc2, 0, sizeof (newc2));
@@ -281,7 +289,7 @@ reload_cfg ()
 			destroy_octopus_cfg (&newc2);
 			return -1;
 		}
-		if (load_cfg (&newc2, 0) < 0)
+		if (load_cfg (&newc2, 0, 1) < 0)
 		{
 			destroy_octopus_cfg (&newc1);
 			return -1;
@@ -1269,7 +1277,7 @@ octopus(int argc, char **argv)
 			//
 			if (!config_loaded)
 			{
-				if (load_cfg (&cfg, 0) != 0)
+				if (load_cfg (&cfg, 0, 1) != 0)
 					panic ("can't load config: %s", cfg_err);
 			}
 
@@ -1324,7 +1332,7 @@ octopus(int argc, char **argv)
 		strcat(cfg_filename_fullpath, cfg_filename);
 	}
 
-	if ((fill_default_octopus_cfg (&cfg) != 0) || (load_cfg (&cfg, 0) != 0))
+	if ((fill_default_octopus_cfg (&cfg) != 0) || (load_cfg (&cfg, 0, 1) != 0))
 	{
 		say_error("check_config FAILED%s", cfg_err);
 		return 1;

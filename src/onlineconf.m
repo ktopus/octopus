@@ -465,6 +465,9 @@ onlineconf_callback_do (const char* _name)
 /**
  * @brief Проверка и перезагрузка конфигураций при их изменении на диске c
  *        запуском зарегистрированных реакций
+ *
+ * Проблемы с получением статы по файлу выдаём как предупреждение, так как
+ * на нормальную работу это не влияет.
  */
 static void
 onlineconf_watch (ev_timer* _w _unused_, int _event _unused_)
@@ -478,7 +481,7 @@ onlineconf_watch (ev_timer* _w _unused_, int _event _unused_)
 		struct stat newstat;
 		if (stat (kv->path, &newstat) < 0)
 		{
-			say_syserror ("%s: stat(%s)", __func__, kv->path);
+			say_syswarn ("%s: stat(%s)", __func__, kv->path);
 			continue;
 		}
 
@@ -492,7 +495,9 @@ onlineconf_watch (ev_timer* _w _unused_, int _event _unused_)
 
 		//
 		// Пытаемся загрузить конфигурационный файл. Если не удалось, то
-		// попробуем в следующий раз
+		// попробуем в следующий раз. Сообщения о проблемах будут выдаваться
+		// в функции onlineconf_ckv_open и ниже, поэтому здесь ничего не
+		// сообщаем
 		//
 		struct ckv* new = onlineconf_ckv_open (kv->path, kv->kind);
 		if (new)
@@ -679,13 +684,16 @@ check_namespace (const char* _name)
 #endif
 
 /**
- * @brief Проверить наличие и доступность заданного файла конфигурации
+ * @brief Проверить заданный файл конфигурации
  *
- * Если файл доступен то имя соответствующей конфигурации помещается в список
- * @a _names
+ * Факт доступности и читабельности файла конфигурации не проверяем,
+ * так как на момент загрузки или перезагрузки конфигурации он может
+ * либо отсутствовать либо по каким-то причинам быть недоступен.
+ * Функция наблюдения за файлами будет периодически проверять возможность
+ * его загрузки и предупреждать о недоступности файла в лог.
  */
 static int
-check_namepath (const char* _name, const char* _path, struct mh_cstr_t* _names, int _res)
+check_namepath (const char* _name, const char* _path _unused_, struct mh_cstr_t* _names, int _res)
 {
 	assert (_name);
 	assert (_path);
@@ -703,21 +711,6 @@ check_namepath (const char* _name, const char* _path, struct mh_cstr_t* _names, 
 		say_error ("%s: onlineconf name '%s' duplicates", __func__, _name);
 		return -1;
 	}
-
-	struct stat newstat;
-	if (stat (_path, &newstat) < 0)
-	{
-		say_error ("%s: onlineconf stat(%s): %s", __func__, _path, strerror_o (errno));
-		return -1;
-	}
-
-	int fd = open (_path, O_RDONLY|O_CLOEXEC);
-	if (fd < 0)
-	{
-		say_error ("%s: onlineconf read(%s): %s", __func__, _path, strerror_o (errno));
-		return -1;
-	}
-	close (fd);
 
 	return _res;
 }
