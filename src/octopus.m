@@ -268,11 +268,14 @@ reload_cfg ()
 		memset (&newc1, 0, sizeof (newc1));
 		if (dup_octopus_cfg (&newc1, &cfg) != 0)
 		{
+			say_error ("%s: can't duplicate current config", __func__);
 			destroy_octopus_cfg (&newc1);
 			return -1;
 		}
 		if (load_cfg (&newc1, 1, 0) < 0)
 		{
+			say_error ("%s: can't load new config %s without module checking", __func__,
+					   cfg_filename_fullpath);
 			destroy_octopus_cfg (&newc1);
 			return -1;
 		}
@@ -286,11 +289,14 @@ reload_cfg ()
 		memset (&newc2, 0, sizeof (newc2));
 		if (fill_default_octopus_cfg (&newc2) != 0)
 		{
+			say_error ("%s: can't set defaults for new config", __func__);
 			destroy_octopus_cfg (&newc2);
 			return -1;
 		}
 		if (load_cfg (&newc2, 0, 1) < 0)
 		{
+			say_error ("%s: can't load new config %s with module checking", __func__,
+					   cfg_filename_fullpath);
 			destroy_octopus_cfg (&newc1);
 			return -1;
 		}
@@ -304,7 +310,7 @@ reload_cfg ()
 			destroy_octopus_cfg (&newc1);
 			destroy_octopus_cfg (&newc2);
 
-			say_warn ("%s: could not accept read only '%s' option", __func__, diff);
+			say_error ("%s: could not accept read only '%s' option", __func__, diff);
 			return -1;
 		}
 
