@@ -184,17 +184,28 @@ load_cfg (struct octopus_cfg* _conf, i32 _check_rdonly, i32 _check_modules)
 	fclose (f);
 
 	if (check_cfg_octopus_cfg (_conf) != 0)
+	{
+		say_error ("%s: check config options failed", __func__);
 		return -1;
+	}
 
 	if ((n_accepted == 0) || (n_skipped != 0))
+	{
+		say_error ("%s: accepted options %"PRIi32" is 0 or skipped options %"PRIi32" is not 0",
+				   __func__, n_accepted, n_skipped);
 		return -1;
+	}
 
 	if (_check_modules)
 	{
 		foreach_module (m)
 		{
 			if (m->check_config && (m->check_config (_conf) < 0))
+			{
+				say_error ("%s: module %s check is failed", __func__,
+						   m->name ? m->name : "noname");
 				return -1;
+			}
 		}
 	}
 
@@ -275,7 +286,7 @@ reload_cfg ()
 		if (load_cfg (&newc1, 1, 0) < 0)
 		{
 			say_error ("%s: can't load new config %s without module checking", __func__,
-					   cfg_filename_fullpath);
+					   cfg_filename_fullpath ? cfg_filename_fullpath : cfg_filename);
 			destroy_octopus_cfg (&newc1);
 			return -1;
 		}
@@ -289,14 +300,14 @@ reload_cfg ()
 		memset (&newc2, 0, sizeof (newc2));
 		if (fill_default_octopus_cfg (&newc2) != 0)
 		{
-			say_error ("%s: can't set defaults for new config", __func__);
+			say_error ("%s: can't set defaults for config placeholder", __func__);
 			destroy_octopus_cfg (&newc2);
 			return -1;
 		}
 		if (load_cfg (&newc2, 0, 1) < 0)
 		{
 			say_error ("%s: can't load new config %s with module checking", __func__,
-					   cfg_filename_fullpath);
+					   cfg_filename_fullpath ? cfg_filename_fullpath : cfg_filename);
 			destroy_octopus_cfg (&newc1);
 			return -1;
 		}
