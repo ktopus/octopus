@@ -183,16 +183,19 @@ load_cfg (struct octopus_cfg* _conf, i32 _check_rdonly, i32 _check_modules)
 	parse_cfg_file_octopus_cfg (_conf, f, _check_rdonly, &n_accepted, &n_skipped, &n_optional);
 	fclose (f);
 
-	if (check_cfg_octopus_cfg (_conf) != 0)
+	//
+	// Проверяем загруженные из конфигурационного файла параметры
+	//
+	if (_check_rdonly && ((n_accepted == 0) || (n_skipped != 0)))
 	{
-		say_error ("%s: check config options failed", __func__);
+		say_error ("%s: accepted options is 0 (really %"PRIi32") or skipped options is not 0 (really %"PRIi32")",
+				   __func__, n_accepted, n_skipped);
 		return -1;
 	}
 
-	if ((n_accepted == 0) || (n_skipped != 0))
+	if (check_cfg_octopus_cfg (_conf) != 0)
 	{
-		say_error ("%s: accepted options %"PRIi32" is 0 or skipped options %"PRIi32" is not 0",
-				   __func__, n_accepted, n_skipped);
+		say_error ("%s: check config options failed", __func__);
 		return -1;
 	}
 
@@ -267,98 +270,68 @@ reload_cfg ()
 		say_info ("reload config");
 
 		//
-		// Загрузка всей конфигурации вместе с параметрами
-		// "только для чтения" поверх копии текущего набора
-		// конфигурационных параметров. Проверку конфигурации
-		// функциями модулей не делаем, так как конфигурация
-		// будет накладываться на текущую и может получиться
-		// месиво. Нам это нужно только чтобы проверить не
-		// изменились ли параметры только для чтения
+		// Загружаем новую конфигурацию поверх конфигурации "по умолчанию"
+		// вместе с параметрами "только для чтения" и с проверкой корректности
+		// параметров для модулей
 		//
-		struct octopus_cfg newc1;
-		memset (&newc1, 0, sizeof (newc1));
-		if (dup_octopus_cfg (&newc1, &cfg) != 0)
-		{
-			say_error ("%s: can't duplicate current config", __func__);
-			destroy_octopus_cfg (&newc1);
-			return -1;
-		}
-		if (load_cfg (&newc1, 1, 0) < 0)
-		{
-			say_error ("%s: can't load new config %s without module checking: %s", __func__,
-					   cfg_filename_fullpath ? cfg_filename_fullpath : cfg_filename, cfg_err);
-			destroy_octopus_cfg (&newc1);
-			return -1;
-		}
-
-		//
-		// Загрузка конфигурации без параметров "только для чтения"
-		// поверх конфигурации "по умолчанию". Здесь уже запускаем
-		// проверку конфигурации для всех модулей
-		//
-		struct octopus_cfg newc2;
-		memset (&newc2, 0, sizeof (newc2));
-		if (fill_default_octopus_cfg (&newc2) != 0)
+		struct octopus_cfg newc;
+		memset (&newc, 0, sizeof (newc));
+		if (fill_default_octopus_cfg (&newc) != 0)
 		{
 			say_error ("%s: can't set defaults for config placeholder", __func__);
-			destroy_octopus_cfg (&newc2);
+
+			destroy_octopus_cfg (&newc);
 			return -1;
 		}
-		if (load_cfg (&newc2, 0, 1) < 0)
+		if (load_cfg (&newc, 0, 1) < 0)
 		{
 			say_error ("%s: can't load new config %s with module checking: %s", __func__,
 					   cfg_filename_fullpath ? cfg_filename_fullpath : cfg_filename, cfg_err);
-			destroy_octopus_cfg (&newc1);
+
+			destroy_octopus_cfg (&newc);
 			return -1;
 		}
 
 		//
-		// Сравниваем параметры "только для чтения"
+		// Сравниваем параметры "только для чтения" для текущего конфига и
+		// нового (они не должны поменять свои значения)
 		//
-		char* diff = cmp_octopus_cfg (&newc1, &newc2, 1);
+		char* diff = cmp_octopus_cfg (&cfg, &newc, 1);
 		if (diff)
 		{
-			destroy_octopus_cfg (&newc1);
-			destroy_octopus_cfg (&newc2);
-
 			say_error ("%s: could not accept read only '%s' option", __func__, diff);
+
+			destroy_octopus_cfg (&newc);
 			return -1;
 		}
 
 		//
-		// Удаляем конфигурацию, загруженную поверх текущего набора
-		// параметров без параметров "только для чтения". Она нужна
-		// была только для проверки
-		//
-		destroy_octopus_cfg (&newc1);
-		//
-		// Запоминаем предыдущую конфигурацию (здесь копирование не нужно,
-		// так как это "перемещение" конфигурации а не "копирование")
+		// Перемещаем предыдущую конфигурацию во временную переменную
 		//
 		struct octopus_cfg oldc = cfg;
 		//
-		// Новой конфигурацией является конфигурация, загруженная
-		// без параметров "только для чтения" поверх значений по
-		// умолчанию (так же делаем "перемещение" а не "копирование")
+		// Перемещаем новую конфигурацию в текущую
 		//
-		cfg = newc2;
+		cfg = newc;
 
 		//
-		// Применяем конфигурацию с откатом при ошибке
+		// Применяем базовые конфигурационные параметры с откатом при ошибке
 		//
-		if (core_reload_config (&oldc, &newc2) < 0)
+		if (core_reload_config (&oldc, &newc) < 0)
 		{
+			say_error ("%s: could not apply core option", __func__);
+
+			destroy_octopus_cfg (&newc);
 			cfg = oldc;
-			destroy_octopus_cfg (&newc2);
 			return -1;
 		}
 		//
-		// Применяем конфигурацию к модулям
+		// Применяем новую конфигурацию к модулям (здесь ошибок не ожидаем)
 		//
 		foreach_module (m)
 		{
 			if (m->reload_config)
-				m->reload_config (&oldc, &newc2);
+				m->reload_config (&oldc, &newc);
 		}
 
 		//
@@ -367,8 +340,7 @@ reload_cfg ()
 		destroy_octopus_cfg (&oldc);
 
 		//
-		// Если были, то выводим предупреждения загрузки
-		// конфигурации
+		// Если были, то выводим предупреждения загрузки конфигурации
 		//
 		if (cfg_err_offt)
 			say_warn ("%s: config warnings: %s", __func__, cfg_err);
