@@ -161,7 +161,7 @@ reset_cfg_err()
 }
 
 static i32
-load_cfg (struct octopus_cfg* _conf, i32 _check_rdonly, i32 _check_modules)
+load_cfg (struct octopus_cfg* _conf, i32 _check_rdonly)
 {
 	reset_cfg_err ();
 
@@ -192,23 +192,24 @@ load_cfg (struct octopus_cfg* _conf, i32 _check_rdonly, i32 _check_modules)
 				   __func__, n_accepted, n_skipped);
 		return -1;
 	}
-
 	if (check_cfg_octopus_cfg (_conf) != 0)
 	{
 		say_error ("%s: check config options failed", __func__);
 		return -1;
 	}
 
-	if (_check_modules)
+	//
+	// Запускаем процедуру проверки конфигурации для модулей. Это необходимо
+	// делать всегда при загрузке конфигурации, так как эти процедуры могут
+	// модифицировать параметры конфигурации
+	//
+	foreach_module (m)
 	{
-		foreach_module (m)
+		if (m->check_config && (m->check_config (_conf) < 0))
 		{
-			if (m->check_config && (m->check_config (_conf) < 0))
-			{
-				say_error ("%s: module %s check is failed", __func__,
-						   m->name ? m->name : "noname");
-				return -1;
-			}
+			say_error ("%s: module %s check is failed", __func__,
+					   m->name ? m->name : "noname");
+			return -1;
 		}
 	}
 
@@ -283,7 +284,7 @@ reload_cfg ()
 			destroy_octopus_cfg (&newc);
 			return -1;
 		}
-		if (load_cfg (&newc, 0, 1) < 0)
+		if (load_cfg (&newc, 0) < 0)
 		{
 			say_error ("%s: can't load new config %s with module checking: %s", __func__,
 					   cfg_filename_fullpath ? cfg_filename_fullpath : cfg_filename, cfg_err);
@@ -1266,7 +1267,7 @@ octopus(int argc, char **argv)
 			//
 			if (!config_loaded)
 			{
-				if (load_cfg (&cfg, 0, 1) != 0)
+				if (load_cfg (&cfg, 0) != 0)
 					panic ("can't load config: %s", cfg_err);
 			}
 
@@ -1321,7 +1322,7 @@ octopus(int argc, char **argv)
 		strcat(cfg_filename_fullpath, cfg_filename);
 	}
 
-	if ((fill_default_octopus_cfg (&cfg) != 0) || (load_cfg (&cfg, 0, 1) != 0))
+	if ((fill_default_octopus_cfg (&cfg) != 0) || (load_cfg (&cfg, 0) != 0))
 	{
 		say_error("check_config FAILED%s", cfg_err);
 		return 1;
