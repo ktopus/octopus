@@ -192,7 +192,7 @@ load_cfg (struct octopus_cfg* _conf, i32 _check_rdonly, i32 _check_modules)
 	if ((n_accepted == 0) || (n_skipped != 0))
 	{
 		say_error ("%s: accepted options %"PRIi32" is 0 or skipped options %"PRIi32" is not 0",
-				   __func__, n_accepted, n_skipped);
+				   __func__, n_accepted, n_skipped, cfg_err);
 		return -1;
 	}
 
@@ -285,8 +285,8 @@ reload_cfg ()
 		}
 		if (load_cfg (&newc1, 1, 0) < 0)
 		{
-			say_error ("%s: can't load new config %s without module checking", __func__,
-					   cfg_filename_fullpath ? cfg_filename_fullpath : cfg_filename);
+			say_error ("%s: can't load new config %s without module checking: %s", __func__,
+					   cfg_filename_fullpath ? cfg_filename_fullpath : cfg_filename, cfg_err);
 			destroy_octopus_cfg (&newc1);
 			return -1;
 		}
@@ -306,8 +306,8 @@ reload_cfg ()
 		}
 		if (load_cfg (&newc2, 0, 1) < 0)
 		{
-			say_error ("%s: can't load new config %s with module checking", __func__,
-					   cfg_filename_fullpath ? cfg_filename_fullpath : cfg_filename);
+			say_error ("%s: can't load new config %s with module checking: %s", __func__,
+					   cfg_filename_fullpath ? cfg_filename_fullpath : cfg_filename, cfg_err);
 			destroy_octopus_cfg (&newc1);
 			return -1;
 		}
