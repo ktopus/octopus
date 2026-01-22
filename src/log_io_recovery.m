@@ -872,7 +872,7 @@ rcvr_snapshot_request ()
 	ev_timer_set (&g_snapshot_timer, delay, 0.0);
 	ev_timer_start (&g_snapshot_timer);
 
-	say_info ("%s: snapshow requested, it will be saved after %.3f seconds",
+	say_info ("%s: snapshot requested, it will be saved after %.3f seconds",
 			  __func__, delay);
 	return true;
 }
