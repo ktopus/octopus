@@ -473,7 +473,7 @@ tbuf_parseshards (struct tbuf* _out, const char* _s, int _slen, int _smax)
 	//
 	// Очередной идентификатор
 	//
-	int sid = 0;
+	int sid = -1;
 
 	//
 	// Общее количество идентификаторов
@@ -494,11 +494,11 @@ tbuf_parseshards (struct tbuf* _out, const char* _s, int _slen, int _smax)
 			//
 			// Новое значение идентификатора
 			//
-			sid = sid*10 + (ch - '0');
+			sid = ((sid < 0) ? 0 : sid*10) + (ch - '0');
 			//
 			// Проверяем его
 			//
-			if (sid >= _smax)
+			if ((sid < 0) || (sid >= _smax))
 			{
 				say_error ("%s: wrong shard id %i", __func__, sid);
 				return -1;
@@ -508,10 +508,10 @@ tbuf_parseshards (struct tbuf* _out, const char* _s, int _slen, int _smax)
 		//
 		// Иначе если набран идентификатор то пишем его в буфер
 		//
-		else if (sid > 0)
+		else if (sid >= 0)
 		{
 			write_u16 (_out, (u16)sid);
-			sid = 0;
+			sid = -1;
 			++n;
 		}
 	}
@@ -520,10 +520,10 @@ tbuf_parseshards (struct tbuf* _out, const char* _s, int _slen, int _smax)
 	// Если входной буфер закончился но при этом последний идентификатор
 	// не был записан в буфер
 	//
-	if (sid > 0)
+	if (sid >= 0)
 	{
 		write_u16 (_out, (u16)sid);
-		sid = 0;
+		sid = -1;
 		++n;
 	}
 
