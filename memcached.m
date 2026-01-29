@@ -504,6 +504,11 @@ static ev_tstamp g_mc_balancer_full_sweep = 3600;
 @end
 
 /**
+ * @brief Наименование модуля
+ */
+static const char g_MEMCACHED_NAME[] = "memcached";
+
+/**
  * @brief Сообщение об отсутствии ответа от сервера
  */
 static const char g_NO_REPLY[] = "no reply or cancelled";
@@ -581,6 +586,30 @@ static const char g_CRLF[] = CRLF;
 		if (vlen > 1*1024*1024)                                                          \
 			iproto_raise_fmt (ERR_CODE_ILLEGAL_PARAMS, "value too large:%"PRIu32, vlen); \
 	}
+
+//
+// Предварительное объявление функций для определения модуля
+//
+static void memcached_init ();
+static void memcached_restart ();
+static void memcached_print_row (struct tbuf* _out, u16 _tag, struct tbuf* _op);
+static id<Executor> memcached_create (id<Shard> _shard);
+
+//
+// Гарантируем инициализацию модулей конфигурации и Recovery до данного
+// модуля
+//
+static const char* g_module_depend[] = {"onlineconf", "recovery", NULL};
+static struct tnt_module g_memcached_module =
+{
+	.name      = g_MEMCACHED_NAME,
+	.version   = memcached_version_string,
+	.depend    = g_module_depend,
+	.init      = memcached_init,
+	.restart   = memcached_restart,
+	.print_row = memcached_print_row,
+	.create    = memcached_create
+};
 
 /**
  * @brief Имя загруженного файла конфигурации
@@ -1898,26 +1927,6 @@ memcached_gets_op_merge (u16 _ocount, struct MC_OP* _ops0, struct MC_OP* _ops)
 
 	return _ocount;
 }
-
-static void memcached_init ();
-static void memcached_restart ();
-static id<Executor> memcached_create (id<Shard> _shard);
-
-//
-// Гарантируем инициализацию модулей конфигурации и Recovery до данного
-// модуля
-//
-static const char* g_module_depend[] = {"onlineconf", "recovery", NULL};
-static struct tnt_module g_memcached_module =
-{
-	.name      = "memcached",
-	.version   = memcached_version_string,
-	.depend    = g_module_depend,
-	.init      = memcached_init,
-	.restart   = memcached_restart,
-	.print_row = memcached_print_row,
-	.create    = memcached_create
-};
 
 /**
  * @brief Освобождение памяти внутреннего индекса вместе с объектами
@@ -5492,7 +5501,7 @@ memcached_config_reload (const char* _name)
 	// Если изменилась нужная конфигурация (нас будут вызывать при изменении
 	// любой динамической конфигурации и мы сами отбираем нужную)
 	//
-	if (strcasecmp (_name, g_memcached_module.name) == 0)
+	if (strcasecmp (_name, g_MEMCACHED_NAME) == 0)
 	{
 		//
 		// Запуск мемкэшей возможен только для основного процесса, чтобы
@@ -5562,14 +5571,11 @@ memcached_config_reload (const char* _name)
 				const u8* jnext = inext + 1 + *inext;
 				for (int j = i + 1; j < names_n; ++j)
 				{
-					if (*inext == *jnext)
+					if ((*inext == *jnext) && (strncasecmp ((char*)(inext + 1), (char*)(jnext + 1), *inext) == 0))
 					{
-						if (strncasecmp ((char*)(inext + 1), (char*)(jnext + 1), *inext) == 0)
-						{
-							say_error ("%s: duplicates found in %s.services '%.*s', break reloading",
-									   __func__, _name, *jnext, (char*)(jnext + 1));
-							return;
-						}
+						say_error ("%s: duplicates found in %s.services '%.*s', break reloading",
+								   __func__, _name, *jnext, (char*)(jnext + 1));
+						return;
 					}
 
 					jnext = jnext + 1 + *jnext;
@@ -6002,7 +6008,7 @@ memcached_restart ()
 	//
 	// Перезапускаем все мемкэши из конфигурации
 	//
-	memcached_config_reload (g_memcached_module.name);
+	memcached_config_reload (g_MEMCACHED_NAME);
 
 	//
 	// Регистрируем собственные iproto обработчики для команд
