@@ -105,13 +105,10 @@ stranslate_accept (int _fd, void* _data)
 {
 	assert (_data);
 
-	if (!rcvr_primary ())
-	{
+	if (rcvr_primary ())
+		[rcvr_primary () accept_with_fd:_fd ctx:((struct stranslate_t*)_data)->translate];
+	else
 		say_error ("%s: primary service is not run", __func__);
-		return;
-	}
-
-	[rcvr_primary () accept_with_fd:_fd ctx:((struct stranslate_t*)_data)->translate];
 }
 
 /**
