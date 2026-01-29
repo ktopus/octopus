@@ -10,13 +10,20 @@
 #include <ctype.h>
 #include <stdlib.h>
 
+#include <pickle.h>
 #include <say.h>
 #include <net.h>
 #include <net_service_iproto_sharded.h>
 
 #include <log_io_recovery.h>
+#include <onlineconf.h>
 
 #include "stranslate_version.h"
+
+/**
+ * @brief Наименование модуля
+ */
+static const char g_STRANSLATE_NAME[] = "stranslate";
 
 /**
  * @brief Приём соединений от клиентов с индивидуальной трансляцией шардов
@@ -30,6 +37,9 @@ struct stranslate_t
 
 	/**
 	 * @brief Имя данной нити
+	 *
+	 * Нужна отдельная переменная для имени нити, так как сама нить
+	 * хранит только указатель на имя.
 	 */
 	char* name;
 
@@ -55,32 +65,34 @@ static u16 g_stranslator_count = 0;
 static void
 stranslate_free ()
 {
-	if (g_stranslators && (g_stranslator_count > 0))
+	for (u16 n = 0; g_stranslators && (n < g_stranslator_count); ++n)
 	{
-		for (u16 i = 0; i < g_stranslator_count; ++i)
-		{
-			//
-			// Останавливаем приём входящих соединений
-			//
-			if (g_stranslators[i].acceptor)
-				fiber_cancel (g_stranslators[i].acceptor);
-			//
-			// Удаляем сгенерированное имя
-			//
-			free (g_stranslators[i].name);
-			//
-			// Освобождаем таблицу трансляции
-			//
-			iproto_shards_translate_release (g_stranslators[i].translate);
-		}
+		//
+		// Сообщаем в лог об остановке транслятора
+		//
+		say_info ("%s: stop %s", __func__, g_stranslators[n].name ?: "unnamed");
 
 		//
-		// Очищаем массив
+		// Останавливаем приём входящих соединений
 		//
-		free (g_stranslators);
-		g_stranslators      = NULL;
-		g_stranslator_count = 0;
+		if (g_stranslators[n].acceptor)
+			fiber_cancel (g_stranslators[n].acceptor);
+		//
+		// Удаляем сгенерированное имя
+		//
+		free (g_stranslators[n].name);
+		//
+		// Освобождаем таблицу трансляции
+		//
+		iproto_shards_translate_release (g_stranslators[n].translate);
 	}
+
+	//
+	// Очищаем массив
+	//
+	free (g_stranslators);
+	g_stranslators      = NULL;
+	g_stranslator_count = 0;
 }
 
 /**
@@ -93,197 +105,360 @@ stranslate_accept (int _fd, void* _data)
 {
 	assert (_data);
 
-	if (rcvr_primary ())
-		say_warn ("%s: primary service is not run", __func__);
+	if (!rcvr_primary ())
+	{
+		say_error ("%s: primary service is not run", __func__);
+		return;
+	}
 
 	[rcvr_primary () accept_with_fd:_fd ctx:((struct stranslate_t*)_data)->translate];
 }
 
 /**
- * @brief Проверка корректности задания таблиц трансляции в конфигурации
- */
-static int
-stranslate_config_check (struct octopus_cfg* _new)
-{
-	int errors = 0;
-
-	//
-	// Для всех заданных таблиц трансляции
-	//
-	for (struct octopus_cfg_stranslate** s = _new->stranslate; s && *s; ++s)
-	{
-		if (!CNF_STRUCT_DEFINED (*s))
-			continue;
-
-		//
-		// Проверяем адрес
-		//
-		{
-			struct sockaddr_in addr = {0};
-			if (atosin ((*s)->addr, &addr) < 0)
-			{
-				say_error ("%s: you must define valid IP address of stranslate '%s'", __func__,
-						   (*s)->addr ?: "NULL");
-				++errors;
-				continue;
-			}
-		}
-
-		//
-		// Проверяем корректность таблицы трансляции шардов
-		//
-		for (struct octopus_cfg_stranslate_shards_translate** st = (*s)->shards_translate; st && *st; ++st)
-		{
-			if (!CNF_STRUCT_DEFINED (*st))
-				continue;
-
-			i32 sid_from = (*st)->from;
-			i32 sid_to   = (*st)->to;
-
-			if ((sid_from < 0) || (sid_from >= MAX_SHARDS))
-			{
-				say_error ("%s: addr '%s' shards_translate from:%i, it is out of range [0, %i]",
-						   __func__, (*s)->addr ?: "NULL", sid_from, MAX_SHARDS - 1);
-				++errors;
-				continue;
-			}
-
-			if ((sid_to < 0) || (sid_to >= MAX_SHARDS))
-			{
-				say_error ("%s: addr '%s' shards_translate to:%i, it is out of range [0, %i]",
-						   __func__, (*s)->addr ?: "NULL", sid_from, MAX_SHARDS - 1);
-				++errors;
-				continue;
-			}
-
-			//
-			// Проверяем, что нет повторных вхождений идентификаторов шардов
-			//
-			for (struct octopus_cfg_stranslate_shards_translate** stt = st + 1; stt && *stt; ++stt)
-			{
-				if (!CNF_STRUCT_DEFINED (*stt))
-					continue;
-
-				if (sid_from == (*stt)->from)
-				{
-					say_error ("%s: addr '%s' shards_translate from shard:%i is duplicated",
-							   __func__, (*s)->addr ?: "NULL", sid_from);
-					++errors;
-					break;
-				}
-
-				if (sid_to == (*stt)->to)
-				{
-					say_error ("%s: addr '%s' shards_translate to shard:%i is duplicated",
-							   __func__, (*s)->addr ?: "NULL", sid_to);
-					++errors;
-					break;
-				}
-			}
-		}
-	}
-
-	return (errors > 0) ? -1 : 0;
-}
-
-/**
- * @brief Функция перезапуска акцепторов входящих соединений в привязке к
- *        таблицам трансляции
+ * @brief Функция перезагрузки конфигурации с предварительной проверкой
  */
 static void
-stranslate_config_reload (struct octopus_cfg* _old _unused_, struct octopus_cfg* _new)
+stranslate_config_reload (const char* _name)
 {
-	//
-	// Останавливаем текущие нити приёма входящих соединений
-	//
-	stranslate_free ();
+	assert (_name);
+
+	struct ckv_str r;
 
 	//
-	// Запуск подсистемы возможен только для основного процесса, чтобы startup
-	// и standby/* режимы не засирали логи и не перехватывали сокет получения
-	// сообщений у primary)
+	// Если изменилась нужная конфигурация (нас будут вызывать при изменении
+	// любой динамической конфигурации и мы сами отбираем нужную)
 	//
-	if (rcvr_mode () != RCVR_MODE_PRIMARY)
-		return;
-
-	//
-	// Подсчитываем общее число конфигураций
-	//
-	g_stranslator_count = 0;
-	for (struct octopus_cfg_stranslate** s = _new->stranslate; s && *s; ++s)
-	{
-		if (CNF_STRUCT_DEFINED (*s))
-			++g_stranslator_count;
-	}
-
-	//
-	// Если определена хоть одна конфигурация
-	//
-	if (g_stranslator_count > 0)
+	if (strcasecmp (_name, g_STRANSLATE_NAME) == 0)
 	{
 		//
-		// Буфер для генерации имён
+		// Запуск трансляторов возможен только для основного процесса, чтобы
+		// startup и standby/* режимы не засирали логи и не перехватывали
+		// сокеты)
 		//
-		struct tbuf name = TBUF (NULL, 0, fiber->pool);
-		tbuf_ensure (&name, 1024);
-
-		//
-		// Распределяем память
-		//
-		g_stranslators = xmalloc (sizeof (struct stranslate_t)*g_stranslator_count);
-
-		//
-		// Для всех заданных таблиц трансляции
-		//
-		int i = 0;
-		for (struct octopus_cfg_stranslate** s = _new->stranslate; s && *s; ++i, ++s)
+		if (rcvr_mode () != RCVR_MODE_PRIMARY)
 		{
-			if (!CNF_STRUCT_DEFINED (*s))
-				continue;
+			stranslate_free ();
+			return;
+		}
+
+		say_info ("%s(%s): ...", __func__, _name);
+
+		//
+		// Проверяем разрешение на запуск
+		//
+		bool enabled = onlineconf_is_loaded (_name) && onlineconf_getb (_name, "enabled", false);
+		if (!enabled)
+		{
+			say_info ("%s: %s is blocked, wait until unblock ...", __func__, _name);
+			stranslate_free ();
+			say_info ("%s(%s): done", __func__, _name);
+			return;
+		}
+
+		//
+		// Строка наименований трансляторов
+		//
+		if (!onlineconf_get (_name, "services", &r))
+		{
+			say_error ("%s: no %s.services is defined, break reloading",
+					   __func__, _name);
+			return;
+		}
+
+		//
+		// Разбираем строку наименований трансляторов на список
+		//
+		struct tbuf names = TBUF (NULL, 0, fiber->pool);
+		int names_n = tbuf_parsenames (&names, r.str, r.len, 16);
+		if (names_n < 0)
+		{
+			say_error ("%s: can't parse %s.services, break reloading",
+					   __func__, _name);
+			return;
+		}
+		if (names_n == 0)
+		{
+			say_error ("%s: no names in %s.services found, break reloading. "
+					   "To disable stranslate set %s.enabled to false or remove "
+					   "stranslate configuration from onlineconf_additional",
+					   __func__, _name, _name);
+			return;
+		}
+
+		//
+		// Проверяем уникальность наименований. Проверка более жёсткая чем
+		// можно было бы сделать, но я решил, что лучше игнорировать разницу
+		// в регистре имён при проверке на дубликаты чтобы было меньше проблем
+		// при конфигурировании
+		//
+		{
+			const u8* inext = names.ptr;
+			for (int i = 0; i < (names_n - 1); ++i)
+			{
+				const u8* jnext = inext + 1 + *inext;
+				for (int j = i + 1; j < names_n; ++j)
+				{
+					if ((*inext == *jnext) && (strncasecmp ((char*)(inext + 1), (char*)(jnext + 1), *inext) == 0))
+					{
+						say_error ("%s: duplicates found in %s.services '%.*s', break reloading",
+								   __func__, _name, *jnext, (char*)(jnext + 1));
+						return;
+					}
+
+					jnext = jnext + 1 + *jnext;
+				}
+
+				inext = inext + 1 +*inext;
+			}
+		}
+
+		//
+		// Буфер для генерации имён параметров конфигурации
+		//
+		struct tbuf keyname = TBUF (NULL, 0, fiber->pool);
+		//
+		// Буфер для адреса
+		//
+		struct tbuf addr = TBUF (NULL, 0, fiber->pool);
+		//
+		// Буфер для формирования списка исходных шардов
+		//
+		struct tbuf from = TBUF (NULL, 0, fiber->pool);
+		//
+		// Буфер для формирования списка целевых шардов
+		//
+		struct tbuf to = TBUF (NULL, 0, fiber->pool);
+		//
+		// Первым проходом проверяем конфигурацию трансляторов. Если
+		// конфигурация имеет ошибки, то ничего не рестартуем
+		//
+		const u8* next = names.ptr;
+		for (int n = 0; n < names_n; ++n)
+		{
+			//
+			// Наименование транслятора и его длина
+			//
+			int namelen = *next;
+			const char* name = (const char*)(next + 1);
+
+			//
+			// Получаем адрес транслятора
+			//
+			if (!onlineconf_get (_name, TBUF_PRINTF (&keyname, "%.*s.addr", namelen, name), &r))
+			{
+				say_error ("%s: no %s.%s is defined, break reloading", __func__, _name,
+						   (char*)keyname.ptr);
+				return;
+			}
+			//
+			// Проверяем адрес
+			//
+			if (!net_addr_is_valid (TBUF_PRINTF (&addr, "%.*s", r.len, r.str)))
+			{
+				say_error ("%s: invalid address '%s' in %s.%s, break reloading", __func__,
+						   (char*)addr.ptr, _name, (char*)keyname.ptr);
+				return;
+			}
+
+			//
+			// Список исходных шардов для трансляции
+			//
+			if (!onlineconf_get (_name, TBUF_PRINTF (&keyname, "%.*s.from", namelen, name), &r))
+			{
+				say_error ("%s: no %s.%s is defined , break reloading",
+						   __func__, _name, (char*)keyname.ptr);
+				return;
+			}
+			//
+			// Разбираем список исходных шардов
+			//
+			int from_n = 0;
+			tbuf_reset (&from);
+			from_n = tbuf_parseshards (&from, r.str, r.len, MAX_SHARDS);
+			if (from_n < 0)
+			{
+				say_error ("%s: can't parse %s.%s, break reloading",
+						   __func__, _name, (char*)keyname.ptr);
+				return;
+			}
+
+			//
+			// Исходные шарды обязательно должны быть заданы
+			//
+			if (from_n == 0)
+			{
+				say_error ("%s: no shards in %s.%s found, break reloading",
+						   __func__, _name, (char*)keyname.ptr);
+				return;
+			}
+
+			//
+			// Проверяем список исходных шардов и целевые шарды
+			//
+			for (int f = 0; f < from_n; ++f)
+			{
+				//
+				// Проверяем дубликаты исходных шардов. Я не представляю зачем
+				// нужно было бы их задавать, так что это скорее всего опечатки
+				//
+				for (int f1 = f + 1; f1 < from_n; ++f1)
+				{
+					if (((const u16*)from.ptr)[f] == ((const u16*)from.ptr)[f1])
+					{
+						say_error ("%s: duplicated %"PRIu16" %s.%s found, break reloading",
+								   __func__, ((const u16*)from.ptr)[f], _name, (char*)keyname.ptr);
+						return;
+					}
+				}
+
+				//
+				// Список целевых шардов
+				//
+				int to_n = 0;
+				tbuf_reset (&to);
+				if (onlineconf_get (_name, TBUF_PRINTF (&keyname, "%.*s.%"PRIu16,
+														namelen, name, ((const u16*)from.ptr)[f]),
+									&r))
+				{
+					//
+					// Разбираем список целевых шардов
+					//
+					to_n = tbuf_parseshards (&to, r.str, r.len, MAX_SHARDS);
+					if (to_n < 0)
+					{
+						say_error ("%s: can't parse %s.%s.%"PRIu16", break reloading",
+								   __func__, _name, (char*)keyname.ptr, ((const u16*)from.ptr)[f]);
+						return;
+					}
+				}
+
+				//
+				// Целевой шард должен быть задан и может быть только один
+				//
+				if (to_n != 1)
+				{
+					say_error ("%s: no shards or more than one shard in %s.%s.%"PRIu16
+							   " found, break reloading", __func__, _name, (char*)keyname.ptr,
+							   ((const u16*)from.ptr)[f]);
+					return;
+				}
+			}
+		}
+
+		//
+		// Конфигурация проверена, можно очищать предыдущие и создавать новые
+		// трансляторы
+		//
+		stranslate_free ();
+
+		//
+		// Распределяем и инициализируем память под новую таблицу трансляторов
+		//
+		g_stranslator_count = names_n;
+		g_stranslators = xcalloc (g_stranslator_count, sizeof (struct stranslate_t));
+
+		//
+		// Буфер для генерации имён трансляторов
+		//
+		struct tbuf nameb = TBUF (NULL, 0, fiber->pool);
+		tbuf_ensure (&nameb, 1024);
+
+		//
+		// Снова проходим по конфигурации. Двойной проход по конфигурации
+		// проще, чем откатывать всё назад при ошибке в ней
+		//
+		for (int n = 0; n < names_n; ++n)
+		{
+			//
+			// Наименование транслятора и его длина
+			//
+			int namelen = *next;
+			const char* name = (const char*)(next + 1);
 
 			//
 			// Создаём таблицу трансляции
 			//
-			g_stranslators[i].translate = iproto_shards_translate_new ();
+			g_stranslators[n].translate = iproto_shards_translate_new ();
+
+			//
+			// Получаем адрес транслятора
+			//
+			onlineconf_get (_name, TBUF_PRINTF (&keyname, "%.*s.addr", namelen, name), &r);
+
+			//
+			// Список исходных шардов
+			//
+			int from_n = 0;
+			tbuf_reset (&from);
+			onlineconf_get (_name, TBUF_PRINTF (&keyname, "%.*s.from", namelen, name), &r);
+			from_n = tbuf_parseshards (&from, r.str, r.len, MAX_SHARDS);
 
 			//
 			// Заполняем таблицу трансляции
 			//
-			for (struct octopus_cfg_stranslate_shards_translate** st = (*s)->shards_translate; st && *st; ++st)
+			for (int f = 0; f < from_n; ++f)
 			{
-				if (!CNF_STRUCT_DEFINED (*st))
-					continue;
+				//
+				// Список целевых шардов
+				//
+				tbuf_reset (&to);
+				onlineconf_get (_name, TBUF_PRINTF (&keyname, "%.*s.%"PRIu16,
+														namelen, name, ((const u16*)from.ptr)[f]),
+								&r);
+				tbuf_parseshards (&to, r.str, r.len, MAX_SHARDS);
 
-				g_stranslators[i].translate[(*st)->from].to   = (*st)->to;
-				g_stranslators[i].translate[(*st)->to  ].from = (*st)->from;
+				//
+				// Запоминаем трансляцию для исходного шарда в таблице
+				//
+				g_stranslators[n].translate[((const u16*)from.ptr)[f]].to = *(const u16*)to.ptr;
+				g_stranslators[n].translate[*(const u16*)to.ptr].from     = ((const u16*)from.ptr)[f];
 			}
 
 			//
 			// Создаём индивидуальное имя для нити для удобства просмотра
 			// логов и списка запущенных нитей
 			//
-			tbuf_reset (&name);
-			tbuf_printf (&name, "stranslate/%s", (*s)->addr);
-			g_stranslators[i].name = xstrdup (name.ptr);
+			tbuf_reset (&nameb);
+			tbuf_printf (&nameb, "stranslate/%.*s(%s)", namelen, name, (char*)addr.ptr);
+			g_stranslators[n].name = xstrdup (nameb.ptr);
+			say_info ("%s(%s): run %s", __func__, _name, g_stranslators[n].name);
 
 			//
-			// Запускаем нить приёма соединений
+			// Запускаем нить приёма входящих соединений
 			//
-			g_stranslators[i].acceptor = fiber_create (g_stranslators[i].name, tcp_acceptor, (*s)->addr,
-														stranslate_accept, &g_stranslators[i]);
-			if (!g_stranslators[i].acceptor)
-				say_error ("%s: can't start acceptor %s", __func__, g_stranslators[i].name);
+			g_stranslators[n].acceptor = fiber_create (g_stranslators[n].name, tcp_acceptor, (char*)addr.ptr,
+														stranslate_accept, &g_stranslators[n]);
+			//
+			// Невозможно запустить нить приёма входящих соединений. Это
+			// нефатальная ошибка, так что просто сообщаем о ней в лог,
+			// но не завершаем работу программы
+			//
+			if (!g_stranslators[n].acceptor)
+				say_error ("%s: can't start acceptor %s", __func__, g_stranslators[n].name);
 		}
+
+		say_info ("%s(%s): done", __func__, _name);
 	}
 }
 
 /**
- * @brief Инициализация модуля
+ * @brief Запуск модуля
+ */
+static void
+stranslate_init ()
+{
+	onlineconf_register (stranslate_config_reload);
+}
+
+/**
+ * @brief Перезапуск модуля
+ *
+ * Перезапускаем все трансляторы из конфигурации.
  */
 static void
 stranslate_restart ()
 {
-	stranslate_config_reload (NULL, &cfg);
+	stranslate_config_reload (g_STRANSLATE_NAME);
 }
 
 //
@@ -294,16 +469,14 @@ stranslate_restart ()
 // будем использовать непосредственно для маршрутизации iproto
 // запросов
 //
-static const char* g_module_depend[] = {"recovery", NULL};
+static const char* g_module_depend[] = {"onlineconf", "recovery", NULL};
 static struct tnt_module g_stranslate_module =
 {
-	.name          = "stranslate",
+	.name          = g_STRANSLATE_NAME,
 	.version       = stranslate_version_string,
 	.depend        = g_module_depend,
-	.init          = stranslate_restart,
-	.restart       = stranslate_restart,
-	.check_config  = stranslate_config_check,
-	.reload_config = stranslate_config_reload
+	.init          = stranslate_init,
+	.restart       = stranslate_restart
 };
 
 register_module (g_stranslate_module)
