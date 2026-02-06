@@ -239,8 +239,6 @@ stranslate_config_reload (const char* _name)
 				int namelen = *next;
 				const char* name = (const char*)(next + 1);
 
-				say_info ("%s: %.*s", __func__, namelen, name);
-
 				//
 				// Получаем адрес транслятора
 				//
@@ -382,8 +380,6 @@ stranslate_config_reload (const char* _name)
 				//
 				int namelen = *next;
 				const char* name = (const char*)(next + 1);
-
-				say_info ("%s: %.*s", __func__, namelen, name);
 
 				//
 				// Создаём таблицу трансляции
