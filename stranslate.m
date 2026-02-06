@@ -229,116 +229,125 @@ stranslate_config_reload (const char* _name)
 		// Первым проходом проверяем конфигурацию трансляторов. Если
 		// конфигурация имеет ошибки, то ничего не рестартуем
 		//
-		const u8* next = names.ptr;
-		for (int n = 0; n < names_n; ++n)
 		{
-			//
-			// Наименование транслятора и его длина
-			//
-			int namelen = *next;
-			const char* name = (const char*)(next + 1);
-
-			//
-			// Получаем адрес транслятора
-			//
-			if (!onlineconf_get (_name, TBUF_PRINTF (&keyname, "%.*s.addr", namelen, name), &r))
-			{
-				say_error ("%s: no %s.%s is defined, break reloading", __func__, _name,
-						   (char*)keyname.ptr);
-				return;
-			}
-			//
-			// Проверяем адрес
-			//
-			if (!net_addr_is_valid (TBUF_PRINTF (&addr, "%.*s", r.len, r.str)))
-			{
-				say_error ("%s: invalid address '%s' in %s.%s, break reloading", __func__,
-						   (char*)addr.ptr, _name, (char*)keyname.ptr);
-				return;
-			}
-
-			//
-			// Список исходных шардов для трансляции
-			//
-			if (!onlineconf_get (_name, TBUF_PRINTF (&keyname, "%.*s.from", namelen, name), &r))
-			{
-				say_error ("%s: no %s.%s is defined , break reloading",
-						   __func__, _name, (char*)keyname.ptr);
-				return;
-			}
-			//
-			// Разбираем список исходных шардов
-			//
-			int from_n = 0;
-			tbuf_reset (&from);
-			from_n = tbuf_parseshards (&from, r.str, r.len, MAX_SHARDS);
-			if (from_n < 0)
-			{
-				say_error ("%s: can't parse %s.%s, break reloading",
-						   __func__, _name, (char*)keyname.ptr);
-				return;
-			}
-
-			//
-			// Исходные шарды обязательно должны быть заданы
-			//
-			if (from_n == 0)
-			{
-				say_error ("%s: no shards in %s.%s found, break reloading",
-						   __func__, _name, (char*)keyname.ptr);
-				return;
-			}
-
-			//
-			// Проверяем список исходных шардов и целевые шарды
-			//
-			for (int f = 0; f < from_n; ++f)
+			const u8* next = names.ptr;
+			for (int n = 0; n < names_n; ++n)
 			{
 				//
-				// Проверяем дубликаты исходных шардов. Я не представляю зачем
-				// нужно было бы их задавать, так что это скорее всего опечатки
+				// Наименование транслятора и его длина
 				//
-				for (int f1 = f + 1; f1 < from_n; ++f1)
+				int namelen = *next;
+				const char* name = (const char*)(next + 1);
+
+				say_info ("%s: %.*s", __func__, namelen, name);
+
+				//
+				// Получаем адрес транслятора
+				//
+				if (!onlineconf_get (_name, TBUF_PRINTF (&keyname, "%.*s.addr", namelen, name), &r))
 				{
-					if (((const u16*)from.ptr)[f] == ((const u16*)from.ptr)[f1])
-					{
-						say_error ("%s: duplicated %"PRIu16" %s.%s found, break reloading",
-								   __func__, ((const u16*)from.ptr)[f], _name, (char*)keyname.ptr);
-						return;
-					}
-				}
-
-				//
-				// Список целевых шардов
-				//
-				int to_n = 0;
-				tbuf_reset (&to);
-				if (onlineconf_get (_name, TBUF_PRINTF (&keyname, "%.*s.%"PRIu16,
-														namelen, name, ((const u16*)from.ptr)[f]),
-									&r))
-				{
-					//
-					// Разбираем список целевых шардов
-					//
-					to_n = tbuf_parseshards (&to, r.str, r.len, MAX_SHARDS);
-					if (to_n < 0)
-					{
-						say_error ("%s: can't parse %s.%s.%"PRIu16", break reloading",
-								   __func__, _name, (char*)keyname.ptr, ((const u16*)from.ptr)[f]);
-						return;
-					}
-				}
-
-				//
-				// Целевой шард должен быть задан и может быть только один
-				//
-				if (to_n != 1)
-				{
-					say_error ("%s: no shards or more than one shard in %s.%s.%"PRIu16
-							   " found, break reloading", __func__, _name, (char*)keyname.ptr,
-							   ((const u16*)from.ptr)[f]);
+					say_error ("%s: no %s.%s is defined, break reloading", __func__, _name,
+							   (char*)keyname.ptr);
 					return;
 				}
+				//
+				// Проверяем адрес
+				//
+				if (!net_addr_is_valid (TBUF_PRINTF (&addr, "%.*s", r.len, r.str)))
+				{
+					say_error ("%s: invalid address '%s' in %s.%s, break reloading", __func__,
+							   (char*)addr.ptr, _name, (char*)keyname.ptr);
+					return;
+				}
+
+				//
+				// Список исходных шардов для трансляции
+				//
+				if (!onlineconf_get (_name, TBUF_PRINTF (&keyname, "%.*s.from", namelen, name), &r))
+				{
+					say_error ("%s: no %s.%s is defined , break reloading",
+							   __func__, _name, (char*)keyname.ptr);
+					return;
+				}
+				//
+				// Разбираем список исходных шардов
+				//
+				int from_n = 0;
+				tbuf_reset (&from);
+				from_n = tbuf_parseshards (&from, r.str, r.len, MAX_SHARDS);
+				if (from_n < 0)
+				{
+					say_error ("%s: can't parse %s.%s, break reloading",
+							   __func__, _name, (char*)keyname.ptr);
+					return;
+				}
+
+				//
+				// Исходные шарды обязательно должны быть заданы
+				//
+				if (from_n == 0)
+				{
+					say_error ("%s: no shards in %s.%s found, break reloading",
+							   __func__, _name, (char*)keyname.ptr);
+					return;
+				}
+
+				//
+				// Проверяем список исходных шардов и целевые шарды
+				//
+				for (int f = 0; f < from_n; ++f)
+				{
+					//
+					// Проверяем дубликаты исходных шардов. Я не представляю зачем
+					// нужно было бы их задавать, так что это скорее всего опечатки
+					//
+					for (int f1 = f + 1; f1 < from_n; ++f1)
+					{
+						if (((const u16*)from.ptr)[f] == ((const u16*)from.ptr)[f1])
+						{
+							say_error ("%s: duplicated %"PRIu16" %s.%s found, break reloading",
+									   __func__, ((const u16*)from.ptr)[f], _name, (char*)keyname.ptr);
+							return;
+						}
+					}
+
+					//
+					// Список целевых шардов
+					//
+					int to_n = 0;
+					tbuf_reset (&to);
+					if (onlineconf_get (_name, TBUF_PRINTF (&keyname, "%.*s.%"PRIu16,
+															namelen, name, ((const u16*)from.ptr)[f]),
+										&r))
+					{
+						//
+						// Разбираем список целевых шардов
+						//
+						to_n = tbuf_parseshards (&to, r.str, r.len, MAX_SHARDS);
+						if (to_n < 0)
+						{
+							say_error ("%s: can't parse %s.%s.%"PRIu16", break reloading",
+									   __func__, _name, (char*)keyname.ptr, ((const u16*)from.ptr)[f]);
+							return;
+						}
+					}
+
+					//
+					// Целевой шард должен быть задан и может быть только один
+					//
+					if (to_n != 1)
+					{
+						say_error ("%s: no shards or more than one shard in %s.%s.%"PRIu16
+								   " found, break reloading", __func__, _name, (char*)keyname.ptr,
+								   ((const u16*)from.ptr)[f]);
+						return;
+					}
+				}
+
+				//
+				// Переходим к следующему транслятору
+				//
+				next = (const u8*)(name + namelen);
 			}
 		}
 
@@ -364,74 +373,85 @@ stranslate_config_reload (const char* _name)
 		// Снова проходим по конфигурации. Двойной проход по конфигурации
 		// проще, чем откатывать всё назад при ошибке в ней
 		//
-		for (int n = 0; n < names_n; ++n)
 		{
-			//
-			// Наименование транслятора и его длина
-			//
-			int namelen = *next;
-			const char* name = (const char*)(next + 1);
-
-			//
-			// Создаём таблицу трансляции
-			//
-			g_stranslators[n].translate = iproto_shards_translate_new ();
-
-			//
-			// Получаем адрес транслятора
-			//
-			onlineconf_get (_name, TBUF_PRINTF (&keyname, "%.*s.addr", namelen, name), &r);
-
-			//
-			// Список исходных шардов
-			//
-			int from_n = 0;
-			tbuf_reset (&from);
-			onlineconf_get (_name, TBUF_PRINTF (&keyname, "%.*s.from", namelen, name), &r);
-			from_n = tbuf_parseshards (&from, r.str, r.len, MAX_SHARDS);
-
-			//
-			// Заполняем таблицу трансляции
-			//
-			for (int f = 0; f < from_n; ++f)
+			const u8* next = names.ptr;
+			for (int n = 0; n < names_n; ++n)
 			{
 				//
-				// Список целевых шардов
+				// Наименование транслятора и его длина
 				//
-				tbuf_reset (&to);
-				onlineconf_get (_name, TBUF_PRINTF (&keyname, "%.*s.%"PRIu16,
-														namelen, name, ((const u16*)from.ptr)[f]),
-								&r);
-				tbuf_parseshards (&to, r.str, r.len, MAX_SHARDS);
+				int namelen = *next;
+				const char* name = (const char*)(next + 1);
+
+				say_info ("%s: %.*s", __func__, namelen, name);
 
 				//
-				// Запоминаем трансляцию для исходного шарда в таблице
+				// Создаём таблицу трансляции
 				//
-				g_stranslators[n].translate[((const u16*)from.ptr)[f]].to = *(const u16*)to.ptr;
-				g_stranslators[n].translate[*(const u16*)to.ptr].from     = ((const u16*)from.ptr)[f];
+				g_stranslators[n].translate = iproto_shards_translate_new ();
+
+				//
+				// Получаем адрес транслятора
+				//
+				onlineconf_get (_name, TBUF_PRINTF (&keyname, "%.*s.addr", namelen, name), &r);
+				TBUF_PRINTF (&addr, "%.*s", r.len, r.str);
+
+				//
+				// Список исходных шардов
+				//
+				int from_n = 0;
+				tbuf_reset (&from);
+				onlineconf_get (_name, TBUF_PRINTF (&keyname, "%.*s.from", namelen, name), &r);
+				from_n = tbuf_parseshards (&from, r.str, r.len, MAX_SHARDS);
+
+				//
+				// Заполняем таблицу трансляции
+				//
+				for (int f = 0; f < from_n; ++f)
+				{
+					//
+					// Список целевых шардов
+					//
+					tbuf_reset (&to);
+					onlineconf_get (_name, TBUF_PRINTF (&keyname, "%.*s.%"PRIu16,
+															namelen, name, ((const u16*)from.ptr)[f]),
+									&r);
+					tbuf_parseshards (&to, r.str, r.len, MAX_SHARDS);
+
+					//
+					// Запоминаем трансляцию для исходного шарда в таблице
+					//
+					g_stranslators[n].translate[((const u16*)from.ptr)[f]].to = *(const u16*)to.ptr;
+					g_stranslators[n].translate[*(const u16*)to.ptr].from     = ((const u16*)from.ptr)[f];
+				}
+
+				//
+				// Создаём индивидуальное имя для нити для удобства просмотра
+				// логов и списка запущенных нитей
+				//
+				tbuf_reset (&nameb);
+				tbuf_printf (&nameb, "stranslate/%.*s(%s)", namelen, name, (char*)addr.ptr);
+				g_stranslators[n].name = xstrdup (nameb.ptr);
+				say_info ("%s(%s): run %s", __func__, _name, g_stranslators[n].name);
+
+				//
+				// Запускаем нить приёма входящих соединений
+				//
+				g_stranslators[n].acceptor = fiber_create (g_stranslators[n].name, tcp_acceptor, (char*)addr.ptr,
+															stranslate_accept, &g_stranslators[n]);
+				//
+				// Невозможно запустить нить приёма входящих соединений. Это
+				// нефатальная ошибка, так что просто сообщаем о ней в лог,
+				// но не завершаем работу программы
+				//
+				if (!g_stranslators[n].acceptor)
+					say_error ("%s: can't start acceptor %s", __func__, g_stranslators[n].name);
+
+				//
+				// Переходим к следующему транслятору
+				//
+				next = (const u8*)(name + namelen);
 			}
-
-			//
-			// Создаём индивидуальное имя для нити для удобства просмотра
-			// логов и списка запущенных нитей
-			//
-			tbuf_reset (&nameb);
-			tbuf_printf (&nameb, "stranslate/%.*s(%s)", namelen, name, (char*)addr.ptr);
-			g_stranslators[n].name = xstrdup (nameb.ptr);
-			say_info ("%s(%s): run %s", __func__, _name, g_stranslators[n].name);
-
-			//
-			// Запускаем нить приёма входящих соединений
-			//
-			g_stranslators[n].acceptor = fiber_create (g_stranslators[n].name, tcp_acceptor, (char*)addr.ptr,
-														stranslate_accept, &g_stranslators[n]);
-			//
-			// Невозможно запустить нить приёма входящих соединений. Это
-			// нефатальная ошибка, так что просто сообщаем о ней в лог,
-			// но не завершаем работу программы
-			//
-			if (!g_stranslators[n].acceptor)
-				say_error ("%s: can't start acceptor %s", __func__, g_stranslators[n].name);
 		}
 
 		say_info ("%s(%s): done", __func__, _name);
