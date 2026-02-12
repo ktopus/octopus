@@ -424,7 +424,7 @@ rpool_hot_standby (va_list _ap)
 				//
 				if (state&WLOG_READER_STATE_ABORT)
 				{
-					say_debug ("%s: loading from [%s] CANCELLED", __func__, peer);
+					say_info ("%s: loading from [%s] CANCELLED", __func__, peer);
 					break;
 				}
 
@@ -579,7 +579,7 @@ rpool_set (u16 _sid, u8 _peer, u64 _scn)
 	//
 	if ((peer != 0) && ((peer != _peer) || (_scn == UINT64_MAX)))
 	{
-		say_debug ("%s: disconnect shard:%"PRIu16" from %s", __func__,
+		say_info ("%s: disconnect shard:%"PRIu16" from %s", __func__,
 				   _sid, cfg_peer_name (peer));
 
 		struct RPoolReader* r = &g_rpool[peer];
@@ -603,7 +603,7 @@ rpool_set (u16 _sid, u8 _peer, u64 _scn)
 	//
 	if ((_peer != 0) && (_peer != peer) && (_scn < UINT64_MAX))
 	{
-		say_debug ("%s: connect shard:%"PRIu16" to %s", __func__,
+		say_info ("%s: connect shard:%"PRIu16" to %s", __func__,
 				   _sid, cfg_peer_name (_peer));
 
 		struct RPoolReader* r = &g_rpool[_peer];

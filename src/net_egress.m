@@ -125,7 +125,16 @@ net_egress_timeout (ev_timer* _ev, int _events _unused_)
 						//
 						// Соединяемся через сокеты с сервисом
 						//
-						[s accept_with_fd:socks[0]];
+						if (![s accept_with_fd:socks[0]])
+						{
+							//
+							// socks[0] при ошибке будет закрыт в accept_with_fd:
+							//
+							close (socks[1]);
+							[self close];
+							return;
+						}
+
 						net_io_setfd (self, socks[1]);
 						say_info ("%s: connected locally by UNIX pair to: %s", __func__, net_sin_name (&self->m_addr));
 						break;

@@ -713,6 +713,13 @@ accept_with_fd:(int)_fd
 {
 	assert (_fd >= 0);
 
+	if ((m_climit > 0) && (m_climit <= m_ccount))
+	{
+		say_warn ("%s: clients limit %d exceeded", __func__, m_climit);
+		close (_fd);
+		return NULL;
+	}
+
 	return [[net_ingress_iproto_sharded alloc] init_with_fd:_fd service:self ctx:NULL];
 }
 
@@ -720,6 +727,9 @@ accept_with_fd:(int)_fd
 accept_with_io:(net_io*)_io
 {
 	assert (_io);
+
+	if ((m_climit > 0) && (m_climit <= m_ccount))
+		say_warn ("%s: clients limit %d exceeded (accept anyway)", __func__, m_climit);
 
 	return [[net_ingress_iproto_sharded alloc] init_with_io:_io service:self ctx:NULL];
 }

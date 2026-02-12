@@ -8,7 +8,6 @@
 
 #include <net.h>
 #include <net_service.h>
-#include <net_service_iproto.h>
 
 #define STAT(_)                 \
 	_(NET_WORKER_STARVATION, 0) \
@@ -237,6 +236,11 @@ net_service_detach (net_service* _self _unused_, net_ingress* _c)
 {
 	assert (_c);
 	assert (_c->link_client.le_prev);
+
+	//
+	// Уменьшаем текущее число клиентов сервиса
+	//
+	--_self->m_ccount;
 
 	//
 	// Обрываем связь соединения с сервисом. Это может сделать
@@ -574,11 +578,6 @@ net_service_process (net_service* _self)
 		//
 		if (!io->m_service)
 		{
-			//
-			// Уменьшаем текущее число клиентов сервиса
-			//
-			--_self->m_ccount;
-
 			net_service_deflu  (_self, io);
 			net_service_detach (_self, io);
 			continue;
@@ -944,6 +943,9 @@ accept_with_fd:(int)_fd
 accept_with_io:(net_io*)_io
 {
 	assert (_io);
+
+	if ((m_climit > 0) && (m_climit <= m_ccount))
+		say_warn ("%s: clients limit %d exceeded (accept anyway)", __func__, m_climit);
 
 	return [[net_ingress alloc] init_with_io:_io service:self];
 }

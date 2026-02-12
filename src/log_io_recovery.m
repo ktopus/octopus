@@ -2090,6 +2090,31 @@ rcvr_udp_notify_cb (struct iproto* _msg)
 					[route->shard run:peers[0]];
 					wunlock (&route->lock);
 				}
+				//
+				// Если по каким-то причинам лидер в режиме POR сваливается в
+				// фолловера, но мы в итоге его восстанавливаем делая force-leader
+				// на него же и при этом у нас в конфигурации шарда более двух
+				// инстансов, то запустится голосовалка и закачка данных на
+				// фолловерах остановится (см. raft_vote_cb). При этом с точки
+				// зрения конфигурации лидер не поменялся и при приходе уведомлений
+				// в предыдущей ветке рестарта шарда не происходит. Если в этом
+				// случае не сделать проверку на наличие загрузки, то она никогда
+				// не стартует пока не сменится лидер
+				//
+				// Можно было бы добавить ещё одно условие в предыдущий if, но я
+				// решил данную ветку оформить отдельно, так как это специфический
+				// случай и его хотелось бы явно выделить и откомментить
+				//
+				else if ((sop->mode == SHARD_MODE_POR) && ([route->shard mode] == SHARD_MODE_POR) &&
+						 (peers[0] == [route->shard peer:0]) && !rpool_load_from ([route->shard id]))
+				{
+					say_warn ("%s: shard:%"PRIu16" no data loading from %s, start it again!",
+							  __func__, [route->shard id], cfg_peer_name (peers[0]));
+
+					wlock (&route->lock);
+					[route->shard run:peers[0]];
+					wunlock (&route->lock);
+				}
 			}
 			//
 			// Если это сообщение о недоступности лидера
@@ -3828,12 +3853,16 @@ rcvr_run (va_list _ap _unused_)
 		// Количество рабочих потоков для PRIMARY порта
 		//
 		int wlimit = MAX (1, cfg.wal_writer_inbox_size);
+		//
+		// Максимальное количество клиентов
+		//
+		int climit = MAX (0, cfg.iproto_client_limit);
 
 		//
 		// Запускаем первичный сервис для приёма шардированных запросов по
 		// протоколу iproto, он должен работать обязательно
 		//
-		g_rcvr_primary = [[net_service_iproto_sharded alloc] init_with_addr:cfg.primary_addr clients:0 workers:wlimit];
+		g_rcvr_primary = [[net_service_iproto_sharded alloc] init_with_addr:cfg.primary_addr clients:climit workers:wlimit];
 
 		//
 		// Если задан вторичный адрес, то запускаем и вторичный сервис
@@ -3843,7 +3872,7 @@ rcvr_run (va_list _ap _unused_)
 		// исполнителей не запускаем
 		//
 		if (cfg.secondary_addr && (strcmp (cfg.secondary_addr, cfg.primary_addr) != 0))
-			g_rcvr_secondary = [[net_service_iproto_sharded alloc] init_with_addr:cfg.secondary_addr clients:0 workers:0];
+			g_rcvr_secondary = [[net_service_iproto_sharded alloc] init_with_addr:cfg.secondary_addr clients:climit workers:0];
 	}
 
 	//
